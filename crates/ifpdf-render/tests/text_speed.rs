@@ -1,9 +1,9 @@
-//! A11 (бриф S1-18): скорость текста против gs. Две страницы A4 — 10 000 глифов
-//! TrueType разных кеглей; 5 000 глифов Type 1 и CFF с поворотами — при 300 и 600 dpi,
-//! release, лучшее из трёх. gs — рецепт эталона (`tiffsep`, профили `gsref.txt`), по
-//! одному процессу. Вдвое медленнее gs — провал. Отдельно: загрузка шрифтов страницы
-//! (страница с одним глифом каждого шрифта) и доля хука байткода (глифы страницы
-//! TrueType через `Fonts::glyph` с хуком и без).
+//! A11 (brief S1-18): text speed against gs. Two A4 pages: 10 000 TrueType glyphs of different
+//! sizes; 5 000 Type 1 and CFF glyphs with rotations: at 300 and 600 dpi, release, the best of
+//! three. gs is the reference recipe (`tiffsep`, the profiles `gsref.txt`), one process each. Twice
+//! as slow as gs is a failure. Separately: the font load of a page (a page with one glyph of each
+//! font) and the share of the bytecode hook (the glyphs of a TrueType page through `Fonts::glyph`
+//! with the hook and without).
 //!
 //!     cargo test --release -p ifpdf-render --test text_speed -- --ignored --nocapture
 
@@ -34,7 +34,7 @@ fn read(path: &str) -> Vec<u8> {
     std::fs::read(format!("{ROOT}/{path}")).unwrap()
 }
 
-/// Части PFB: открытая, зашифрованная, хвост.
+/// Parts of a PFB: the open one, the encrypted one, the tail.
 fn pfb(data: &[u8]) -> Vec<Vec<u8>> {
     let mut parts = Vec::new();
     let mut at = 0;
@@ -46,8 +46,8 @@ fn pfb(data: &[u8]) -> Vec<Vec<u8>> {
     parts
 }
 
-/// Простой шрифт `/F<i>` объектами `first`, `first + 1`, `first + 2`: словарь,
-/// дескриптор, программа.
+/// A simple font `/F<i>` with the objects `first`, `first + 1`, `first + 2`: dictionary,
+/// descriptor, program.
 fn font(pdf: &mut Pdf, first: usize, subtype: &str, key: &str, program: Vec<u8>, dict: &str) {
     let widths = vec!["556"; 95].join(" ");
     pdf.objects.push(
@@ -69,7 +69,7 @@ fn font(pdf: &mut Pdf, first: usize, subtype: &str, key: &str, program: Vec<u8>,
     pdf.objects.push(stream(dict, &program));
 }
 
-/// Страница: `/F0` TrueType (Liberation Sans 2.1.5), `/F1` Type 1 (`t1.pfb`), `/F2` CFF.
+/// A page: `/F0` TrueType (Liberation Sans 2.1.5), `/F1` Type 1 (`t1.pfb`), `/F2` CFF.
 fn page(content: String) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 595 842", &content);
     pdf.resources = "/Font << /F0 5 0 R /F1 8 0 R /F2 11 0 R >>".into();
@@ -90,7 +90,7 @@ fn page(content: String) -> Vec<u8> {
 
 const TEXT: &str = "Hamburgefonstiv 0123456789 ABCDEFGHIJKLMNOPQRSTUVW";
 
-/// 10 000 глифов TrueType: 200 строк по 50, кегли 4–23,5 pt.
+/// 10 000 TrueType glyphs: 200 rows of 50, sizes 4–23.5 pt.
 fn truetype() -> Vec<u8> {
     let mut c = String::from("BT ");
     for line in 0..200u32 {
@@ -102,7 +102,7 @@ fn truetype() -> Vec<u8> {
     page(c)
 }
 
-/// 5 000 глифов Type 1 и CFF: 100 строк по 50, кегли 6–25 pt, поворот 3,6° на строку.
+/// 5 000 Type 1 and CFF glyphs: 100 rows of 50, sizes 6–25 pt, rotation 3.6° per row.
 fn type1_cff() -> Vec<u8> {
     let mut c = String::from("BT ");
     for line in 0..100u32 {
@@ -119,7 +119,7 @@ fn type1_cff() -> Vec<u8> {
     page(c)
 }
 
-/// Страница с одним глифом каждого шрифта: загрузка шрифтов.
+/// A page with one glyph of each font: font loading.
 fn one_each() -> Vec<u8> {
     page(
         "BT /F0 12 Tf 50 700 Td (A) Tj /F1 12 Tf 50 0 Td (A) Tj /F2 12 Tf 50 0 Td (A) Tj ET".into(),
@@ -142,7 +142,8 @@ impl Sink for Shown {
     }
 }
 
-/// Глифы страницы через `Fonts::glyph` с хуком байткода и без: время каждого прохода.
+/// The page glyphs through `Fonts::glyph` with the bytecode hook and without: the time of each
+/// pass.
 fn hook_share(bytes: &[u8], dpi: u32) -> (Duration, Duration) {
     let doc = open(bytes);
     let page = doc.page(1).unwrap().unwrap();
@@ -199,7 +200,7 @@ fn text_against_gs() {
             });
             let ratio = ours.as_secs_f64() / gs.as_secs_f64();
             eprintln!(
-                "{name}, {dpi} dpi: свой {:.3} с, gs {:.3} с, отношение {ratio:.2}, запросов глифа {glyphs}",
+                "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, glyph requests {glyphs}",
                 ours.as_secs_f64(),
                 gs.as_secs_f64()
             );
@@ -221,16 +222,19 @@ fn text_against_gs() {
         render(&doc, &page, &Options::new(300)).unwrap();
     });
     eprintln!(
-        "загрузка трёх шрифтов страницы (по глифу каждого, 300 dpi): {:.1} мс, пустая страница {:.1} мс",
+        "loading three fonts of a page (by a glyph of each, 300 dpi): {:.1} ms, an empty page {:.1} ms",
         fonts.as_secs_f64() * 1e3,
         empty.as_secs_f64() * 1e3
     );
     let (with, without) = hook_share(&truetype(), 300);
     eprintln!(
-        "10 000 глифов TrueType через Fonts::glyph, 300 dpi: с хуком {:.1} мс, без {:.1} мс, доля хука {:.0} %",
+        "10 000 TrueType glyphs through Fonts::glyph, 300 dpi: with the hook {:.1} ms, without {:.1} ms, share of the hook {:.0} %",
         with.as_secs_f64() * 1e3,
         without.as_secs_f64() * 1e3,
         100.0 * (1.0 - without.as_secs_f64() / with.as_secs_f64())
     );
-    assert!(slow.is_empty(), "медленнее gs вдвое и больше: {slow:?}");
+    assert!(
+        slow.is_empty(),
+        "slower than gs by a factor of two or more: {slow:?}"
+    );
 }

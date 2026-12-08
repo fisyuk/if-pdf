@@ -1,6 +1,6 @@
-//! Синтетика `run` (бриф S1-56, П2, «Проверки»): проход рисований (Т1), запись на место,
-//! освобождение недостижимого (Т18). Ожидания — из формул брифа (Т2: размер ⌊W/f⌋ при
-//! f = ppi / цель, ppi рисования — W / (сторона в pt / 72)), не из вывода `run`.
+//! Synthetics of `run` (brief S1-56, P2, 'Checks'): the drawings pass (T1), write in place, freeing
+//! the unreachable (T18). Expectations — from the formulas of the brief (T2: size ⌊W/f⌋ at f = ppi
+//! / target, the drawing ppi — W / (side in pt / 72)), not from the output of `run`.
 use std::collections::BTreeSet;
 use std::io::Write as _;
 
@@ -13,7 +13,7 @@ use ifpdf_downsample::{
 };
 use ifpdf_model::{Body, Bytes, Dict, Document, Limits as DocLimits, ObjId, SaveOptions};
 
-/// PDF из объектов `objs` (номер, тело без `obj`/`endobj`); корень — 1.
+/// A PDF from the objects `objs` (number, body without `obj`/`endobj`); the root — 1.
 fn pdf(objs: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let size = objs.iter().map(|o| o.0).max().unwrap_or(0) + 1;
@@ -45,14 +45,14 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     v
 }
 
-/// Серое 8 бит `w × h`: отсчёт (x + 3y) mod 256.
+/// Grey 8 bit `w × h`: the sample (x + 3y) mod 256.
 fn gray(w: u32, h: u32) -> Vec<u8> {
     (0..h)
         .flat_map(|y| (0..w).map(move |x| ((x + 3 * y) % 256) as u8))
         .collect()
 }
 
-/// Страница 612×792 с содержимым `content` и ресурсами `res`; объекты 1–4.
+/// A 612×792 page with content `content` and resources `res`; objects 1–4.
 fn page(content: &str, res: &str, extra: &[(u32, Vec<u8>)]) -> Document {
     let mut objs = vec![
         (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
@@ -122,9 +122,9 @@ fn saved(doc: &Document) -> Vec<u8> {
     doc.save(&SaveOptions::default()).unwrap().bytes.to_vec()
 }
 
-/// Т1: изображение нарисовано дважды — 100 pt (216 ppi) и 300 pt (72 ppi); один объект,
-/// размер по наименьшему ppi: f = 72 / 36 = 2 → ⌊300 / 2⌋ = 150 (по наибольшему было бы
-/// f = 6 → 50). Номер прежний, поток страницы — байт в байт.
+/// T1: an image drawn twice — 100 pt (216 ppi) and 300 pt (72 ppi); one object, the size by the
+/// smallest ppi: f = 72 / 36 = 2 → ⌊300 / 2⌋ = 150 (by the largest it would be f = 6 → 50). The
+/// number is the same, the page stream — byte for byte.
 #[test]
 fn twice_painted_by_smallest_ppi() {
     let content = "q 100 0 0 100 0 0 cm /Im0 Do Q q 300 0 0 300 200 0 cm /Im0 Do Q";
@@ -143,12 +143,12 @@ fn twice_painted_by_smallest_ppi() {
             assert_eq!(a.data.range(), b.data.range());
             assert_eq!(a.dict, b.dict);
         }
-        _ => panic!("поток содержимого"),
+        _ => panic!("content stream"),
     }
 }
 
-/// Т1: рисование под выключенным `BDC /OC` крупнее видимого — размер по нему: видимое
-/// 100 pt (216 ppi), скрытое 300 pt (72 ppi): f = 72 / 36 = 2 → 150; без скрытого
+/// T1: a drawing under a switched-off `BDC /OC` larger than the visible one — the size is by it:
+/// visible 100 pt (216 ppi), hidden 300 pt (72 ppi): f = 72 / 36 = 2 → 150; without the hidden one
 /// f = 216 / 36 = 6 → 50.
 #[test]
 fn hidden_bdc_painting_counts() {
@@ -173,8 +173,8 @@ fn hidden_bdc_painting_counts() {
     assert_eq!(int(&d, b"Width"), Some(150));
 }
 
-/// Т1: страница с неполным прогоном (предел операторов после рисования) — изображение её
-/// ресурсов не тронуто, причина в `Report`.
+/// T1: a page with an incomplete run (operator limit after a drawing) — the image of its resources
+/// is not touched, the reason is in `Report`.
 #[test]
 fn incomplete_run_keeps_images() {
     let content = "q 100 0 0 100 0 0 cm /Im0 Do Q q Q q Q q Q q Q";
@@ -191,8 +191,8 @@ fn incomplete_run_keeps_images() {
     );
 }
 
-/// Т18: косвенный `/DecodeParms` переписанного изображения освобождён (стал
-/// недостижимым), недостижимый во входе объект — тоже; без изменений — ничего.
+/// T18: the indirect `/DecodeParms` of the rewritten image is freed (became unreachable), an object
+/// unreachable in the input too; without changes — nothing.
 #[test]
 fn frees_unreachable_after_change() {
     let content = "q 100 0 0 100 0 0 cm /Im0 Do Q";
@@ -210,7 +210,7 @@ fn frees_unreachable_after_change() {
         (6, b"<< /Predictor 1 >>".to_vec()),
         (7, b"(orphan)".to_vec()),
     ];
-    // Без изменений (цель выше ppi): документ не тронут, запись та же.
+    // Without changes (target above ppi): the document is not touched, the write is the same.
     let mut same = page(content, "<< /XObject << /Im0 5 0 R >> >>", &extra);
     let plain = saved(&same);
     let report = run(&mut same, &plan(1000.0), &Limits::default()).unwrap();
@@ -224,7 +224,7 @@ fn frees_unreachable_after_change() {
     assert_eq!((report.freed_became, report.freed_input), (1, 1));
 }
 
-/// Принцип 5: одинаковый вход и план — одинаковые байты.
+/// Principle 5: the same input and plan — the same bytes.
 #[test]
 fn deterministic() {
     let content = "q 100 0 0 100 0 0 cm /Im0 Do Q";
@@ -236,7 +236,7 @@ fn deterministic() {
     assert_eq!(make(), make());
 }
 
-/// RGB 8 бит `w × h`.
+/// RGB 8 bit `w × h`.
 fn rgb(w: u32, h: u32) -> Vec<u8> {
     (0..h)
         .flat_map(|y| {
@@ -272,8 +272,8 @@ fn name(d: &Dict, k: &[u8]) -> Option<Vec<u8>> {
     d.get(k).and_then(|o| o.as_name()).map(<[u8]>::to_vec)
 }
 
-/// Т2: ppi рисования — меньшая ось: 100×300 отсчётов на квадрате 100 pt — оси 72 и
-/// 216 ppi; f = 72 / 36 = 2 → 50×150 (по большей оси f = 6 → 16×50).
+/// T2: the drawing ppi is the smaller axis: 100×300 samples on a 100 pt square — axes 72 and 216
+/// ppi; f = 72 / 36 = 2 → 50×150 (by the larger axis f = 6 → 16×50).
 #[test]
 fn ppi_by_smaller_axis() {
     let img = "/Type /XObject /Subtype /Image /Width 100 /Height 300 /ColorSpace /DeviceGray /BitsPerComponent 8";
@@ -286,8 +286,8 @@ fn ppi_by_smaller_axis() {
     );
 }
 
-/// Т7, Т4: Indexed при `Dct` и `recompress: Lossy` — понижен выбором отсчёта, фильтр
-/// Flate, битность прежняя.
+/// T7, T4: Indexed with `Dct` and `recompress: Lossy` — downsampled by sample choice, filter Flate,
+/// bit depth as before.
 #[test]
 fn indexed_goes_flate() {
     let lookup: String = (0..256).map(|i| format!("{i:02x}{i:02x}{i:02x}")).collect();
@@ -305,7 +305,7 @@ fn indexed_goes_flate() {
     assert_eq!(report.color.flate_instead, 1);
 }
 
-/// Т4, Т6, Т7: цветовой ключ при `Dct` и `depth: Some(4)` — Flate, 8 бит, `/Mask` прежний.
+/// T4, T6, T7: a colour key with `Dct` and `depth: Some(4)` — Flate, 8 bit, `/Mask` as before.
 #[test]
 fn color_key_flate_and_depth() {
     let img = "/Type /XObject /Subtype /Image /Width 300 /Height 300 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Mask [0 10 0 10 0 10]";
@@ -322,8 +322,8 @@ fn color_key_flate_and_depth() {
     assert_eq!(report.color.depth_skipped, 1);
 }
 
-/// Т5: `/SMask` без `/Matte` — класс G и своё ppi: маска 150×150 на квадрате 100 pt —
-/// 108 ppi, цель G 54 → f = 2 → 75 (с f родителя, 216 / 72 = 3, было бы 50).
+/// T5: `/SMask` without `/Matte` — class G and its own ppi: a 150×150 mask on a 100 pt square — 108
+/// ppi, target G 54 → f = 2 → 75 (with the parent's f, 216 / 72 = 3, it would be 50).
 #[test]
 fn smask_own_class_and_ppi() {
     let img = "/Type /XObject /Subtype /Image /Width 300 /Height 300 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 6 0 R";
@@ -342,7 +342,7 @@ fn smask_own_class_and_ppi() {
     assert_eq!(int(&dict(&doc, 6).unwrap(), b"Width"), Some(75));
 }
 
-/// Т5, табл. 143: `/SMask` с `/Matte` — размер маски = размеру родителя после записи.
+/// T5, Table 143: `/SMask` with `/Matte` — the mask size = the parent size after writing.
 #[test]
 fn matte_follows_parent() {
     let img = "/Type /XObject /Subtype /Image /Width 300 /Height 300 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 6 0 R";
@@ -367,13 +367,13 @@ fn matte_follows_parent() {
     assert_eq!(report.matte_pairs, 1);
 }
 
-// ---- Встроенные (Т10) ----
+// ---- Inline images (T10) ----
 
-/// Распакованные данные потока `n`.
+/// Decompressed data of stream `n`.
 fn decoded(doc: &Document, n: u32) -> Vec<u8> {
     let p = doc.get(ObjId::new(n, 0)).unwrap().unwrap();
     let Body::Stream(s) = &p.body else {
-        panic!("не поток")
+        panic!("not a stream")
     };
     let mut out = Vec::new();
     doc.decode(
@@ -391,7 +391,7 @@ fn ops(doc: &Document, n: u32) -> Vec<ifpdf_content::edit::OpRecord> {
         .unwrap()
 }
 
-/// Байты потока вне span всех `BI … EI`.
+/// Stream bytes outside the spans of all `BI … EI`.
 fn outside_inline(bytes: &[u8], records: &[ifpdf_content::edit::OpRecord]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let mut at = 0usize;
@@ -428,9 +428,10 @@ fn page_bytes(content: &[u8], res: &str, extra: &[(u32, Vec<u8>)]) -> Document {
     Document::open(Bytes::from(pdf(&objs)), &DocLimits::default()).unwrap()
 }
 
-/// Т10: два встроенных 300×300 на 100 pt (216 ppi), цель 72 → f = 3 → 100×100. Каждый
-/// `BI … EI` заменён одним span, байты потока вне них прежние, операторы те же; ключи —
-/// сокращения, `/F /Fl`; `/L` — только у того, у кого он был во входе (версия 1.7).
+/// T10: two 300×300 inline images on 100 pt (216 ppi), target 72 → f = 3 → 100×100. Each `BI … EI`
+/// is replaced by one span, the stream bytes outside them are as before, the operators are the
+/// same; keys — abbreviations, `/F /Fl`; `/L` — only for the one that had it in the input (version
+/// 1.7).
 #[test]
 fn inline_replaced_by_one_span() {
     let data = gray(300, 300);
@@ -476,8 +477,8 @@ fn inline_replaced_by_one_span() {
     }
 }
 
-/// Т1, Т10: встроенное в форме, нарисованной дважды (100 pt и 300 pt: 216 и 72 ppi), —
-/// одно решение по меньшему ppi: цель 36 → f = 2 → 150.
+/// T1, T10: an inline image in a form drawn twice (100 pt and 300 pt: 216 and 72 ppi) — one
+/// decision by the smaller ppi: target 36 → f = 2 → 150.
 #[test]
 fn inline_in_form_twice_by_smallest_ppi() {
     let form = inline_content("", "/W 300 /H 300 /CS /G /BPC 8", &gray(300, 300), "");
@@ -497,8 +498,8 @@ fn inline_in_form_twice_by_smallest_ppi() {
     assert_eq!(int(&d, b"W"), Some(150));
 }
 
-/// Отсчёты 16×16, при которых Flate выхода (`ifpdf_image::encode`) содержит «пробельный,
-/// `EI`, разделитель» (подбор: xorshift с номера 29670).
+/// 16×16 samples for which the Flate output (`ifpdf_image::encode`) contains 'white space, `EI`,
+/// delimiter' (search: xorshift from number 29670).
 fn false_ei_samples() -> Vec<u8> {
     let mut x = 29670u64.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
     (0..256)
@@ -511,9 +512,9 @@ fn false_ei_samples() -> Vec<u8> {
         .collect()
 }
 
-/// Т10, решение координатора 6: новые данные с концом `EI` внутри — встроенное не
-/// тронуто (поток байт в байт), причина «ложный `EI`». Вход 32×32 из блоков 2×2 на 16 pt
-/// (144 ppi), цель 72 → f = 2 → 16×16 с отсчётами `false_ei_samples`.
+/// T10, coordinator decision 6: new data with an `EI` end inside — the inline image is not touched
+/// (stream byte for byte), the reason 'false `EI`'. Input 32×32 of 2×2 blocks at 16 pt (144 ppi),
+/// target 72 → f = 2 → 16×16 with the samples `false_ei_samples`.
 #[test]
 fn inline_false_ei_kept() {
     let small = false_ei_samples();
@@ -539,7 +540,7 @@ fn inline_false_ei_kept() {
             && enc
                 .get(at + 2)
                 .is_none_or(|b| ws(*b) || b"()<>[]{}/%".contains(b))),
-        "подбор данных устарел: Flate выхода без ложного EI"
+        "the data fit is stale: the Flate of the output has no false EI"
     );
     let big: Vec<u8> = (0..32)
         .flat_map(|y| {
@@ -566,10 +567,10 @@ fn inline_false_ei_kept() {
     );
 }
 
-// ---- Т13, Т17 ----
+// ---- T13, T17 ----
 
-/// Т13: изображение только в неиспользуемом ресурсе и миниатюра страницы — не рисуются,
-/// байт в байт, счёт в `Report`.
+/// T13: an image only in an unused resource and a page thumbnail — are not drawn, byte for byte,
+/// the count is in `Report`.
 #[test]
 fn unpainted_counted_and_kept() {
     let img = "/Type /XObject /Subtype /Image /Width 300 /Height 300 /ColorSpace /DeviceGray /BitsPerComponent 8";
@@ -601,8 +602,8 @@ fn unpainted_counted_and_kept() {
     );
 }
 
-/// Т17: повреждённое — байт в байт, причина «повреждено»: Flate с неверной контрольной
-/// суммой (строки все, распаковка с починкой) и оборванный Flate.
+/// T17: damaged — byte for byte, the reason 'damaged': Flate with a wrong checksum (all rows,
+/// decompression with repair) and truncated Flate.
 #[test]
 fn damaged_kept() {
     for cut in [false, true] {
@@ -634,8 +635,8 @@ fn damaged_case(cut: bool) {
     );
 }
 
-// ---- Геометрия рисований (замер gs: `measurements.md`, «§2. Разрешение по рисованиям»:
-// вход 300×300, цель 72, Average) ----
+// ---- Geometry of drawings (gs measurement: `measurements.md`, '§2. Resolution by drawings': input
+// 300×300, target 72, Average) ----
 
 fn avg_plan(target: f64) -> ImagePlan {
     let mut p = plan(target);
@@ -655,8 +656,8 @@ fn size_after(content: &str, res: &str, extra: &[(u32, Vec<u8>)]) -> (i64, i64) 
 
 const IM: &str = "<< /XObject << /Im0 5 0 R >> >>";
 
-/// Поворот 90° и 30° — как без поворота (216 ppi, f = 3 → 100×100); сдвиг
-/// `[100 0 50 100]` — меньшая ось 111,8 pt (193,2 ppi), f = 2,683 → 111×111, как gs.
+/// A rotation of 90° and 30° — as without rotation (216 ppi, f = 3 → 100×100); the skew `[100 0 50
+/// 100]` — the smaller axis 111.8 pt (193.2 ppi), f = 2.683 → 111×111, as gs.
 #[test]
 fn rotation_and_shear_as_gs() {
     assert_eq!(
@@ -673,8 +674,8 @@ fn rotation_and_shear_as_gs() {
     );
 }
 
-/// Форма с `/Matrix [0.5 0 0 0.5 0 0]` (изображение 200 pt формы), ячейка узора на всю
-/// плитку 100×100, печатная аннотация 100×100 — ppi по полной CTM: 100×100, как gs.
+/// A form with `/Matrix [0.5 0 0 0.5 0 0]` (an image of 200 pt of the form), a pattern cell over
+/// the whole 100×100 tile, a printed annotation 100×100 — ppi by the full CTM: 100×100, as gs.
 #[test]
 fn form_pattern_annotation_full_ctm() {
     let form = (
@@ -703,7 +704,7 @@ fn form_pattern_annotation_full_ctm() {
         ),
         (100, 100)
     );
-    // Аннотация: вид 1×1 на `/Rect` 100×100.
+    // Annotation: a 1×1 appearance on a 100×100 `/Rect`.
     let objs = vec![
         (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
         (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec()),
@@ -730,8 +731,8 @@ fn form_pattern_annotation_full_ctm() {
     assert_eq!(int(&dict(&doc, 5).unwrap(), b"Width"), Some(100));
 }
 
-/// Т1: форма с выключенным `/OC`, где изображение нарисовано крупно, и аннотация с
-/// выключенным `/OC` — изображение не тронуто, причина «скрытый слой».
+/// T1: a form with `/OC` off where the image is drawn large, and an annotation with `/OC` off — the
+/// image is not touched, the reason 'hidden layer'.
 #[test]
 fn hidden_form_and_annotation_kept() {
     for annot in [false, true] {
@@ -773,18 +774,18 @@ fn hidden_form_and_annotation_kept() {
         let mut doc = Document::open(Bytes::from(pdf(&objs)), &DocLimits::default()).unwrap();
         let plain = saved(&doc);
         let report = run(&mut doc, &plan(36.0), &Limits::default()).unwrap();
-        assert_eq!(saved(&doc), plain, "аннотация: {annot}");
+        assert_eq!(saved(&doc), plain, "annotation: {annot}");
         assert!(
             report
                 .kept
                 .contains(&(Target::Object(ObjId::new(5, 0)), Reason::HiddenLayer)),
-            "аннотация: {annot}: {report:?}"
+            "annotation: {annot}: {report:?}"
         );
     }
 }
 
-/// Т1: заметка `pdf.content` (шрифт с `/FirstChar` больше `/LastChar`) прогон не обрывает —
-/// изображение понижено (216 ppi, цель 72 → 100).
+/// T1: a `pdf.content` note (a font with `/FirstChar` greater than `/LastChar`) does not break the
+/// run — the image is downsampled (216 ppi, target 72 → 100).
 #[test]
 fn content_note_still_downsamples() {
     let font = (
@@ -801,7 +802,7 @@ fn content_note_still_downsamples() {
     assert_eq!(int(&dict(&doc, 5).unwrap(), b"Width"), Some(100));
 }
 
-/// Т4: `/ImageMask` и поток `/Mask` — класс M (правило `mono`), не C и не G.
+/// T4: `/ImageMask` and a `/Mask` stream — class M (the `mono` rule), not C and not G.
 #[test]
 fn stencil_and_mask_stream_are_mono() {
     let bits = vec![0b1010_1010u8; 38 * 300];
@@ -842,7 +843,7 @@ fn stencil_and_mask_stream_are_mono() {
     assert_eq!(int(&dict(&doc, 5).unwrap(), b"Width"), Some(300));
 }
 
-/// Т6: DCT 16 → 8 — `/BitsPerComponent 8`, `/Decode` прежний.
+/// T6: DCT 16 → 8 — `/BitsPerComponent 8`, `/Decode` as before.
 #[test]
 fn dct_from_16_bits() {
     let data: Vec<u8> = gray(300, 300).iter().flat_map(|v| [*v, *v]).collect();
@@ -867,8 +868,8 @@ fn dct_from_16_bits() {
     assert_eq!(int(&d, b"Width"), Some(100));
 }
 
-/// Т9: JPX CMYK без `/ColorSpace` при `reencode_jpx` — `/DeviceCMYK`, `/BitsPerComponent`
-/// есть, `/Decode` входа снят.
+/// T9: JPX CMYK without `/ColorSpace` with `reencode_jpx` — `/DeviceCMYK`, `/BitsPerComponent`
+/// present, the input's `/Decode` removed.
 #[test]
 fn jpx_gets_space_bits_and_loses_decode() {
     let jp2 = include_bytes!("../../ifpdf-image/tests/fixtures/prec3_cmyk.jp2");
@@ -888,8 +889,8 @@ fn jpx_gets_space_bits_and_loses_decode() {
     assert!(d.get(b"Decode").is_none());
 }
 
-/// Бомба: 2³¹ отсчётов при коротких данных — ошибка предела или «оставлено», не паника;
-/// документ не тронут.
+/// Bomb: 2³¹ samples with short data — a limit error or 'kept', not a panic; the document is not
+/// touched.
 #[test]
 fn bomb_is_error_not_panic() {
     let mut doc = image_page(
@@ -905,9 +906,9 @@ fn bomb_is_error_not_panic() {
     assert_eq!(saved(&doc), plain);
 }
 
-/// Невмешательство: при понижении изображения 5 все прочие объекты — с прежними номерами
-/// и прежними значениями (потоки — тот же отрезок данных входа), изображение ниже порога
-/// (объект 6, 300 pt — 72 ppi при цели 72) — тоже.
+/// Non-interference: when image 5 is downsampled all other objects keep their numbers and values
+/// (streams — the same data range of the input), an image below the threshold (object 6, 300 pt —
+/// 72 ppi at target 72) — also.
 #[test]
 fn non_images_untouched() {
     let font = (
@@ -943,9 +944,9 @@ fn non_images_untouched() {
     }
 }
 
-/// Глиф Type 3 и группа мягкой маски — ppi по полной CTM (Т1, Т2): изображение 100 pt на
-/// странице (глиф: 100 единиц × `FontMatrix` 0,01 × кегль 100; группа — в CTM `gs`),
-/// 216 ppi, цель 72 → 100×100.
+/// A Type 3 glyph and a soft mask group — ppi by the full CTM (T1, T2): a 100 pt image on the page
+/// (glyph: 100 units × `FontMatrix` 0.01 × size 100; group — in the CTM of `gs`), 216 ppi, target
+/// 72 → 100×100.
 #[test]
 fn type3_glyph_and_soft_mask_group_full_ctm() {
     let font = (
@@ -978,7 +979,7 @@ fn type3_glyph_and_soft_mask_group_full_ctm() {
     );
 }
 
-/// Шум 8 бит длины `n` (линейный конгруэнтный ряд): Flate его не сжимает.
+/// 8-bit noise of length `n` (a linear congruential sequence): Flate does not compress it.
 fn noise(n: usize, seed: u32) -> Vec<u8> {
     let mut x = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
     (0..n)
@@ -989,10 +990,10 @@ fn noise(n: usize, seed: u32) -> Vec<u8> {
         .collect()
 }
 
-/// Предел документа (проверка безопасности): четыре изображения, каждое под пределом
-/// изображения (90 000 байт входа при пределе 100 000), правка каждого — 100×100 шума
-/// (не меньше 10 000 байт: Flate шум не сжимает); сумма выше предела документа 25 000 →
-/// `transform.limit`, документ байт в байт; с пределом выше суммы — понижены все четыре.
+/// Document limit (a safety check): four images, each under the image limit (90,000 input bytes at
+/// a limit of 100,000), the edit of each — 100×100 noise (at least 10,000 bytes: Flate does not
+/// compress noise); the sum above the document limit 25,000 → `transform.limit`, the document byte
+/// for byte; with a limit above the sum — all four are downsampled.
 #[test]
 fn document_limit_counts_all_changes() {
     let content: String = (0..4)
@@ -1023,9 +1024,9 @@ fn document_limit_counts_all_changes() {
     assert_eq!(report.gray.downsampled, 4, "{report:?}");
 }
 
-/// Постановление координатора 2026-12-05, вариант (а): изображение-XObject с выключенным
-/// `/OC` на нём самом (все `Do` скрыты, события изображения нет) — байт в байт, причина
-/// «скрытый слой»; видимое изображение того же прогона понижено.
+/// Coordinator ruling 2026-12-05, variant (a): an image XObject with `/OC` off on itself (all `Do`
+/// hidden, no image event) — byte for byte, the reason 'hidden layer'; a visible image of the same
+/// run is downsampled.
 #[test]
 fn hidden_image_xobject_kept() {
     let objs = vec![
@@ -1079,8 +1080,8 @@ fn auto_rule(target: f64) -> ClassRule {
     r
 }
 
-/// Indexed и цветовой ключ при `Auto` — `Flate` (Т7, решение координатора 2); DCT с ключом
-/// при `reencode_dct: Masked` — пересжат в `Flate` тех же размеров, `/Mask` прежний.
+/// Indexed and a colour key with `Auto` — `Flate` (T7, coordinator decision 2); DCT with a key with
+/// `reencode_dct: Masked` — recompressed to `Flate` of the same dimensions, `/Mask` as before.
 #[test]
 fn indexed_and_key_flate_under_auto_and_masked() {
     let lookup: String = (0..256).map(|i| format!("{i:02x}{i:02x}{i:02x}")).collect();
@@ -1130,8 +1131,8 @@ fn indexed_and_key_flate_under_auto_and_masked() {
     assert_eq!(report.color.reencoded, 1, "{report:?}");
 }
 
-/// Т5 и Т17: маска с `/Matte` повреждена (неверная сумма Adler-32) — маска и родитель
-/// байт в байт, причины «повреждено» и `/Matte`.
+/// T5 and T17: a mask with `/Matte` is damaged (a wrong Adler-32 sum) — the mask and the parent
+/// byte for byte, the reasons 'damaged' and `/Matte`.
 #[test]
 fn damaged_matte_mask_keeps_parent() {
     let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
@@ -1164,8 +1165,8 @@ fn damaged_matte_mask_keeps_parent() {
     );
 }
 
-/// Т5, табл. 143: маска с `/Matte` (6), общая у A (5) и B (7) — RGB 300×300 в 100 pt.
-/// `b` — словарь и данные B, `content` — поток страницы, `res` — ресурсы страницы.
+/// T5, Table 143: a mask with `/Matte` (6), shared by A (5) and B (7) — RGB 300×300 at 100 pt. `b`
+/// — the dictionary and data of B, `content` — the page stream, `res` — the page resources.
 fn shared_matte(b: (&str, &[u8]), content: &str, res: &str) -> Document {
     let a = "/Type /XObject /Subtype /Image /Width 300 /Height 300 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 6 0 R";
     let m = "/Type /XObject /Subtype /Image /Width 300 /Height 300 /ColorSpace /DeviceGray /BitsPerComponent 8 /Matte [0 0 0]";
@@ -1180,7 +1181,8 @@ fn shared_matte(b: (&str, &[u8]), content: &str, res: &str) -> Document {
     )
 }
 
-/// Родитель маски с `/Matte` оставлен — A, B и маска байт в байт, в счёте понижения нет.
+/// The parent of a mask with `/Matte` is kept — A, B and the mask byte for byte, no downsampling in
+/// the count.
 fn assert_matte_kept(doc: &Document, plain: &[u8], report: &ifpdf_downsample::Report) {
     assert_eq!(saved(doc), plain, "{report:?}");
     for n in [5, 6] {
@@ -1208,7 +1210,7 @@ const AB: &str = "q 100 0 0 100 0 0 cm /A Do Q q 100 0 0 100 200 0 cm /B Do Q";
 const AB_RES: &str = "<< /XObject << /A 5 0 R /B 7 0 R >> >>";
 const B_DICT: &str = "/Type /XObject /Subtype /Image /Width 300 /Height 300 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 6 0 R";
 
-/// Т5: у B испорчен Adler-32 (оставлен, «повреждено») — A и маска не понижаются.
+/// T5: B has a spoiled Adler-32 (kept, 'damaged') — A and the mask are not downsampled.
 #[test]
 fn shared_matte_damaged_parent_keeps_all() {
     let mut z = ZlibEncoder::new(Vec::new(), Compression::default());
@@ -1228,7 +1230,8 @@ fn shared_matte_damaged_parent_keeps_all() {
     );
 }
 
-/// Т5: B в ресурсах, но не рисуется (Т13) — его размер прежний, A и маска не понижаются.
+/// T5: B is in the resources but not drawn (T13) — its size is as before, A and the mask are not
+/// downsampled.
 #[test]
 fn shared_matte_unpainted_holder_keeps_all() {
     let rgb300 = rgb(300, 300);
@@ -1238,8 +1241,8 @@ fn shared_matte_unpainted_holder_keeps_all() {
     assert_matte_kept(&doc, &plain, &report);
 }
 
-/// Т5: A в 100 pt (f = 3), B в 300 pt (f = 1, не понижается) — разные f: все оставлены,
-/// A в счёте понижения нет.
+/// T5: A at 100 pt (f = 3), B at 300 pt (f = 1, not downsampled) — different f: all kept, no
+/// downsampling of A in the count.
 #[test]
 fn shared_matte_different_f_keeps_all() {
     let rgb300 = rgb(300, 300);
@@ -1253,9 +1256,9 @@ fn shared_matte_different_f_keeps_all() {
     assert_matte_kept(&doc, &plain, &report);
 }
 
-/// Т4, `research/24` §10.2: `/SMask` — класс G и при 1 бите. Родитель RGB 300×300 в
-/// 100 pt (216 ppi), маска DeviceGray 1 бит 300×300; цель G 54, у M понижения нет:
-/// маска — по правилу G, f = 216 / 54 = 4 → 75×75 (по правилу M осталась бы 300×300).
+/// T4, `research/24` §10.2: `/SMask` — class G at 1 bit too. The parent RGB 300×300 at 100 pt (216
+/// ppi), the mask DeviceGray 1 bit 300×300; target G 54, M has no downsampling: the mask — by the G
+/// rule, f = 216 / 54 = 4 → 75×75 (by the M rule it would stay 300×300).
 #[test]
 fn one_bit_smask_is_gray_class() {
     let img = "/Type /XObject /Subtype /Image /Width 300 /Height 300 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 6 0 R";
@@ -1283,8 +1286,8 @@ fn one_bit_smask_is_gray_class() {
     assert_eq!((report.gray.downsampled, report.mono.below), (1, 0));
 }
 
-/// Т18: переписанный JBIG2 (K26, 32×8, 1 бит; 1152 ppi, цель M 300) — его `/JBIG2Globals`
-/// без других ссылок освобождён.
+/// T18: a rewritten JBIG2 (K26, 32×8, 1 bit; 1152 ppi, target M 300) — its `/JBIG2Globals` without
+/// other references is freed.
 #[test]
 fn jbig2_globals_freed() {
     let fx = |n: &str| std::fs::read(format!("../ifpdf-image/tests/fixtures/{n}")).unwrap();
@@ -1313,9 +1316,9 @@ fn jbig2_globals_freed() {
     assert_eq!(report.freed_became, 1, "{report:?}");
 }
 
-/// Множители выборки H·V компонент (SOF, ITU-T T.81 B.2.2) и байт преобразования маркера
-/// Adobe (APP14: `Adobe`, версия, два слова флагов, байт) первого JPEG в `out`: обход
-/// маркеров от SOI до SOS.
+/// The sampling factors H·V of the components (SOF, ITU-T T.81 B.2.2) and the transform byte of the
+/// Adobe marker (APP14: `Adobe`, version, two flag words, a byte) of the first JPEG in `out`: a
+/// walk over the markers from SOI to SOS.
 fn jpeg_marks(out: &[u8]) -> (Vec<u8>, Option<u8>) {
     let soi = out
         .windows(3)
@@ -1336,8 +1339,8 @@ fn jpeg_marks(out: &[u8]) -> (Vec<u8>, Option<u8>) {
     (hv, adobe)
 }
 
-/// Профиль ICC v2 «матрица + гамма 2,2» (ICC.1: `wtpt`, `rXYZ`, `gXYZ`, `bXYZ`, `rTRC`,
-/// `gTRC`, `bTRC`) с колорантами `rgb` (XYZ, D50).
+/// An ICC v2 profile 'matrix + gamma 2.2' (ICC.1: `wtpt`, `rXYZ`, `gXYZ`, `bXYZ`, `rTRC`, `gTRC`,
+/// `bTRC`) with the colourants `rgb` (XYZ, D50).
 fn matrix_icc(rgb: [[f64; 3]; 3]) -> Vec<u8> {
     let xyz = |c: [f64; 3]| {
         let mut t = b"XYZ \0\0\0\0".to_vec();
@@ -1384,18 +1387,18 @@ fn matrix_icc(rgb: [[f64; 3]; 3]) -> Vec<u8> {
     [p, table, body].concat()
 }
 
-/// Колоранты sRGB, адаптированные к D50 (профиль sRGB ICC): красный, зелёный, синий.
+/// The sRGB colourants adapted to D50 (the sRGB ICC profile): red, green, blue.
 const SRGB_D50: [[f64; 3]; 3] = [
     [0.4361, 0.2225, 0.0139],
     [0.3851, 0.7169, 0.0971],
     [0.1431, 0.0606, 0.7141],
 ];
 
-/// Выборка и байт Adobe выходного DCT (`research/24` §10.10.2): у 3 компонент — по классу
-/// пространства выхода («RGB» — по плану, байт 1 при любом `transform`; «Lab» — по плану,
-/// байт 0; «иное» — 1×1 у всех, байт по `transform`, без него 1); у 4 — по плану, YCCK
-/// (байт 2) только при `transform` `Some(true)`; у 1 — `transform` не действует. План —
-/// `[2 1 1 2]` (`S420`).
+/// Sampling and the Adobe byte of the output DCT (`research/24` §10.10.2): for 3 components — by
+/// the output space class ('RGB' — by the plan, byte 1 at any `transform`; 'Lab' — by the plan,
+/// byte 0; 'other' — 1×1 for all, the byte by `transform`, without it 1); for 4 — by the plan, YCCK
+/// (byte 2) only at `transform` `Some(true)`; for 1 — `transform` does not apply. The plan — `[2 1
+/// 1 2]` (`S420`).
 #[test]
 fn dct_sampling_by_space_class() {
     let calrgb = "/WhitePoint [0.9505 1 1.089]";
@@ -1411,7 +1414,7 @@ fn dct_sampling_by_space_class() {
         )
     };
     let (s420, s444) = ([0x22, 0x11, 0x11], [0x11, 0x11, 0x11]);
-    // (что, пространство, объекты, `transform`, выборка, байт Adobe)
+    // (what, space, objects, `transform`, sampling, Adobe byte)
     type Case = (
         &'static str,
         String,
@@ -1486,7 +1489,7 @@ fn dct_sampling_by_space_class() {
             1,
         ),
         (
-            "DeviceN → DeviceRGB, R и G переставлены",
+            "DeviceN → DeviceRGB, R and G swapped",
             "[/DeviceN [/A /B /C] /DeviceRGB 7 0 R]".into(),
             vec![fn4(b"{ 3 1 roll exch 3 -1 roll }", 3)],
             None,
@@ -1552,9 +1555,9 @@ fn dct_sampling_by_space_class() {
     }
 }
 
-/// То же правило у JPX на входе (`research/24` §10.10.2, случай стенда К4, К5): ICCBased с
-/// профилем, у которого колоранты красного и зелёного переставлены, — «иное», 1×1; тот же
-/// поток с колорантами sRGB — 2×2.
+/// The same rule for JPX on input (`research/24` §10.10.2, the stand cases K4, K5): ICCBased with a
+/// profile whose red and green colourants are swapped — 'other', 1×1; the same stream with sRGB
+/// colourants — 2×2.
 #[test]
 fn dct_sampling_jpx_icc() {
     let jp2 = include_bytes!("../../ifpdf-jpx/tests/fixtures/rgb8_97_ict.jp2");
@@ -1572,7 +1575,7 @@ fn dct_sampling_jpx_icc() {
     let [r, g, b] = SRGB_D50;
     for (what, colorants, hv) in [
         ("sRGB", [r, g, b], vec![0x22, 0x11, 0x11]),
-        ("R и G переставлены", [g, r, b], vec![0x11, 0x11, 0x11]),
+        ("R and G swapped", [g, r, b], vec![0x11, 0x11, 0x11]),
     ] {
         let mut doc = image_page(
             "/Type /XObject /Subtype /Image /Width 96 /Height 64 /Filter /JPXDecode /BitsPerComponent 8 /ColorSpace [/ICCBased 6 0 R]",
@@ -1588,8 +1591,8 @@ fn dct_sampling_jpx_icc() {
     }
 }
 
-/// JP2 `jp2` с полем `colr` (метод и далее, ISO/IEC 15444-1, I.5.3.3) `payload`: длины
-/// `colr` и надъящика `jp2h` пересчитаны.
+/// A JP2 `jp2` with a `colr` field (method onward, ISO/IEC 15444-1, I.5.3.3) `payload`: the lengths
+/// of `colr` and of the super box `jp2h` are recomputed.
 fn with_colr(jp2: &[u8], payload: &[u8]) -> Vec<u8> {
     let at = |tag: &[u8]| jp2.windows(4).position(|w| w == tag).unwrap() - 4;
     let len = |i: usize| u32::from_be_bytes(jp2[i..i + 4].try_into().unwrap()) as usize;
@@ -1605,10 +1608,10 @@ fn with_colr(jp2: &[u8], payload: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Т9 (стенд П2, остаток): JPX без `/ColorSpace` с `colr` 16 (`SRgb`), 17 (`SGray`) и
-/// ICC файла (метод 2; профили «GRAY» и «RGB ») — байт в байт, причина `Jpx`; тот же
-/// поток с `colr` 12 (`Cmyk`) переписывается (контроль). Синтетика: в фикстурах таких
-/// `colr` нет.
+/// T9 (stand P2, remainder): a JPX without `/ColorSpace` with `colr` 16 (`SRgb`), 17 (`SGray`) and
+/// the file's ICC (method 2; profiles 'GRAY' and 'RGB ') — byte for byte, reason `Jpx`; the same
+/// stream with `colr` 12 (`Cmyk`) is rewritten (control). Synthetic: the fixtures have no such
+/// `colr`.
 #[test]
 fn jpx_srgb_sgray_icc_kept() {
     let jp2 = include_bytes!("../../ifpdf-image/tests/fixtures/prec3_cmyk.jp2");
@@ -1647,9 +1650,9 @@ fn jpx_srgb_sgray_icc_kept() {
     }
 }
 
-/// Т9: JPX с `SMaskInData` ≠ 0 — байт в байт с причиной; JPX с `/ColorSpace` в словаре —
-/// пространство и `/Decode` прежние; JPX-бомба (размеры SIZ и `ihdr` 60000×60000) —
-/// ошибка или «оставлено», не падение, документ байт в байт.
+/// T9: JPX with `SMaskInData` ≠ 0 — byte for byte with a reason; a JPX with `/ColorSpace` in the
+/// dictionary — the space and `/Decode` as before; a JPX bomb (SIZ and `ihdr` dimensions
+/// 60000×60000) — an error or 'kept', not a crash, the document byte for byte.
 #[test]
 fn jpx_kept_space_kept_and_bomb() {
     let jp2 = include_bytes!("../../ifpdf-image/tests/fixtures/prec3_cmyk.jp2");

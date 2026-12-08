@@ -1,7 +1,7 @@
-//! Таблица Indexed у `/Interpolate` (ревью диффа S1-17 части 3, п. 5; пробы ревьюера
-//! p1, p2): читается тем же кодом, что у перевода цвета (`ifpdf-color`). Отношения:
-//! короткая таблица с `/Interpolate` и без — один и тот же вид жалобы gs, в
-//! «черновике» — `Ok`; длинная таблица — как таблица ровно нужной длины.
+//! The Indexed table of `/Interpolate` (diff review of S1-17 part 3, item 5; reviewer's probes p1,
+//! p2): read by the same code as in the colour conversion (`ifpdf-color`). Relations: a short table
+//! with `/Interpolate` and without — one and the same gs complaint kind, in the 'draft' — `Ok`; a
+//! long table — as a table of exactly the needed length.
 
 mod common;
 
@@ -10,8 +10,8 @@ use ifpdf_render::{Error, Options, Rendered, render};
 
 const DRAW: &str = "q 8 0 0 8 1 1 cm /Im0 Do Q";
 
-/// Страница с Indexed DeviceGray hival 1, 2 × 1, отсчёты 0 и 1; `lookup` — таблица в
-/// словаре пространства, `extra` — объект 6.
+/// A page with Indexed DeviceGray hival 1, 2 × 1, samples 0 and 1; `lookup` — the table in the
+/// space dictionary, `extra` — object 6.
 fn page(lookup: &str, interpolate: bool, extra: Option<Vec<u8>>) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 10 10", DRAW);
     pdf.resources = "/XObject << /Im0 5 0 R >>".into();
@@ -35,14 +35,14 @@ fn go(bytes: &[u8], draft: bool) -> Result<Rendered, Error> {
     render(&doc, &page, &options)
 }
 
-/// Виды отказа «неготово»: (задача, вид).
+/// 'Not ready' refusal kinds: (task, kind).
 fn kinds(result: &Result<Rendered, Error>) -> Vec<(String, String)> {
     match result {
         Err(Error::NotReady(missing)) => missing
             .iter()
             .flat_map(|m| m.kinds.iter().map(|k| (m.task.to_string(), k.clone())))
             .collect(),
-        other => panic!("ждали render.not_ready, вышло {:?}", other.as_ref().err()),
+        other => panic!("expected render.not_ready, got {:?}", other.as_ref().err()),
     }
 }
 
@@ -66,10 +66,11 @@ fn short_table_is_the_same_repair_with_interpolate() {
     }
 }
 
-/// Длинная таблица — первые (hival + 1)·m байт (S1-15, замер В5): рисунок как у таблицы
-/// ровно нужной длины, с `/Interpolate` и без, строкой и потоком; на обоих путях одно и то
-/// же предупреждение «таблица Indexed длиннее…» (общее чтение `lookup_table`; решения
-/// координатора по повторному ревью части 3, п. 5), у точной — без него.
+/// A long table — the first (hival + 1)·m bytes (S1-15, measurement V5): the drawing as for a table
+/// of exactly the needed length, with `/Interpolate` and without, as a string and as a stream; on
+/// both paths the same warning 'Indexed table longer than…' (the shared reading `lookup_table`; the
+/// coordinator's decisions on the repeated review of part 3, item 5), for the exact one — without
+/// it.
 #[test]
 fn long_table_is_its_first_bytes() {
     let longer = |r: &Rendered| {
@@ -84,9 +85,9 @@ fn long_table_is_its_first_bytes() {
             ("<00ff1234>", None),
         ] {
             let long = go(&page(lookup, interpolate, extra), false)
-                .unwrap_or_else(|e| panic!("длинная {lookup}, {interpolate}: {e}"));
+                .unwrap_or_else(|e| panic!("long {lookup}, {interpolate}: {e}"));
             let exact = go(&page("<00ff>", interpolate, None), false)
-                .unwrap_or_else(|e| panic!("ровно, {interpolate}: {e}"));
+                .unwrap_or_else(|e| panic!("exact, {interpolate}: {e}"));
             assert_eq!(long.plates, exact.plates, "{lookup}, {interpolate}");
             assert_eq!(
                 (longer(&long), longer(&exact)),
@@ -98,9 +99,9 @@ fn long_table_is_its_first_bytes() {
     }
 }
 
-/// `/Interpolate` у Indexed с базой Lab (и ICCBased): байт записи масштабируется к области
-/// компоненты базы (ISO 32000-1 §8.6.6.3), а выход фильтра — в [0, 1] — R7+ (не сделано);
-/// с базой DeviceGray — рисуется.
+/// `/Interpolate` of Indexed with a Lab base (and ICCBased): the entry byte is scaled to the
+/// component range of the base (ISO 32000-1 §8.6.6.3), and the filter output — in [0, 1] — R7+ (not
+/// done); with a DeviceGray base — drawn.
 #[test]
 fn interpolate_on_lab_base_is_r7_plus() {
     let lab = |interpolate: bool| {

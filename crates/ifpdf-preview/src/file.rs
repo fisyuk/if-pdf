@@ -1,22 +1,22 @@
-//! Файл превью страницы (бриф S1-21, Р7; API — бриф S1-46, Р3): превью на своём рендере —
-//! пластины, композит, sRGB и простое сглаживание ([`crate::preview`]), файл PNG или JPEG.
+//! The page preview file (brief S1-21, R7; API — brief S1-46, R3): a preview on our own render —
+//! plates, composite, sRGB and simple antialiasing ([`crate::preview`]), a PNG or JPEG file.
 //!
-//! Ход [`preview_file`]:
-//! 1. Вход больше 64 МиБ — `preview.limit`; опции — `preview.ticket`, `preview.scale`.
-//! 2. `ifpdf_model::Document::open`: шифрованный файл (и с пустым паролем) —
-//!    `preview.encrypted`, прочие отказы открытия — `preview.open`; нет страницы —
-//!    `preview.page`.
-//! 3. Размер выхода при dpi до рендера: пустой — `preview.scale`, больше 2²⁷ пикселей или
-//!    сторона JPEG больше 65 500 — `preview.limit`.
-//! 4. Превью при пределе памяти ресурсов (бриф S1-36, Р3: умолчание библиотеки — 4 ГиБ);
-//!    k — из опций (сглаживание — 4), не по памяти (бриф S1-21, Р6, Р11); отказ рендера —
-//!    как есть: `render.not_ready` со списком, `render.limit`, `pdf.*`.
-//! 5. Файл, предупреждения (без повторов, не больше 100; пропущенное «черновиком» —
-//!    `render.draft` рендера), данные. Предупреждения документа и страницы — и при отказе
-//!    шагов 3–4.
+//! The course of [`preview_file`]:
+//! 1. The input is larger than 64 MiB — `preview.limit`; options — `preview.ticket`,
+//!    `preview.scale`.
+//! 2. `ifpdf_model::Document::open`: an encrypted file (also with an empty password) —
+//!    `preview.encrypted`, other open refusals — `preview.open`; no page — `preview.page`.
+//! 3. The output size at dpi before the render: empty — `preview.scale`, more than 2²⁷ pixels or a
+//!    JPEG side larger than 65,500 — `preview.limit`.
+//! 4. The preview at the resource memory limit (brief S1-36, R3: the library default is 4 GiB); k —
+//!    from the options (antialiasing — 4), not by memory (brief S1-21, R6, R11); a render refusal —
+//!    as is: `render.not_ready` with a list, `render.limit`, `pdf.*`.
+//! 5. The file, warnings (without repeats, at most 100; what 'draft' skipped — `render.draft` of
+//!    the render), the data. The document and page warnings are given also on a refusal of steps
+//!    3–4.
 //!
-//! Превью — цветопроба печати на встроенном наборе профилей (ISO Coated v2 → sRGB,
-//! `crates/ifpdf-color/profiles/`), не экранный вид (бриф S1-21, Р5 п. 8).
+//! The preview is a print proof on the built-in profile set (ISO Coated v2 → sRGB,
+//! `crates/ifpdf-color/profiles/`), not a screen view (brief S1-21, R5 item 8).
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -256,8 +256,8 @@ fn encode(
     for warning in page.warnings() {
         notes.add(Some(number), warning);
     }
-    // Предупреждения документа и страницы — в итоге и при отказе (ревью диффа части 4
-    // брифа S1-21, Ж5).
+    // The document and page warnings — in the result also on a refusal (diff review of part 4 of
+    // brief S1-21, Zh5).
     let (result, bytes) = draw(&doc, &page, s, resources, notes)?;
     Ok(Encoded {
         bytes,
@@ -274,7 +274,7 @@ fn encode(
     })
 }
 
-/// Превью страницы и файл; предупреждения рендера — в `notes`.
+/// The page preview and file; the render warnings — in `notes`.
 fn draw(
     doc: &Document,
     page: &Page<'_>,
@@ -283,8 +283,8 @@ fn draw(
     notes: &mut Notes,
 ) -> Result<(Preview, Vec<u8>), Error> {
     let options = s.preview(resources);
-    // Размер выхода при dpi — до рендера. Отказ геометрии — у `preview`: после переписи,
-    // как у рендера (неготовое — списком).
+    // The output size at dpi — before the render. A geometry refusal — in `preview`: after the
+    // census, as with the render (what is not ready — as a list).
     if let Ok(size) = geometry(page, &options.render).map(|read| read.value) {
         check_size(s.format, s.dpi, size.width, size.height)?;
     }
@@ -294,15 +294,15 @@ fn draw(
         Format::Jpeg => result.jpeg(s.dpi, s.quality),
     }
     .map_err(|e| Error::new("preview.encode", e.0))?;
-    // Пропущенное «черновиком» рендер уже назвал предупреждением `render.draft`.
+    // What 'draft' skipped the render has already named by the warning `render.draft`.
     for warning in &result.warnings {
         notes.add(Some(s.page), warning);
     }
     Ok((result, file))
 }
 
-/// Размер выхода при dpi: пустой — `preview.scale`; больше [`MAX_OUTPUT_PIXELS`] или сторона
-/// JPEG больше [`ifpdf_plates::JPEG_MAX_SIDE`] — `preview.limit`.
+/// The output size at dpi: empty — `preview.scale`; more than [`MAX_OUTPUT_PIXELS`] or a JPEG side
+/// larger than [`ifpdf_plates::JPEG_MAX_SIDE`] — `preview.limit`.
 pub(crate) fn check_size(format: Format, dpi: u32, width: u32, height: u32) -> Result<(), Error> {
     if width == 0 || height == 0 {
         return Err(scale_error(format!(
@@ -331,7 +331,8 @@ pub(crate) fn check_size(format: Format, dpi: u32, width: u32, height: u32) -> R
     Ok(())
 }
 
-/// Неготовое задачами, с видами после прохода: `R8+: text_x; Илья: gs_repair (вид)`.
+/// What is not ready by the tasks, with kinds after the pass: `R8+: text_x; Ilya: gs_repair
+/// (kind)`.
 fn missing_list(missing: &Missing) -> String {
     let names: Vec<&str> = missing.features.iter().map(|f| f.name()).collect();
     if missing.kinds.is_empty() {
@@ -346,7 +347,7 @@ fn missing_list(missing: &Missing) -> String {
     }
 }
 
-/// Отказ рендера — код как есть (`render.not_ready`, `render.limit`, `pdf.*`).
+/// A render refusal — the code as is (`render.not_ready`, `render.limit`, `pdf.*`).
 fn render_error(number: u32, error: &ifpdf_render::Error) -> Error {
     match error {
         ifpdf_render::Error::NotReady(missing) => Error::new(
@@ -372,8 +373,8 @@ fn render_error(number: u32, error: &ifpdf_render::Error) -> Error {
     }
 }
 
-/// Предупреждения итога: «стр. N: …», без повторов (код и текст), не больше
-/// [`MESSAGES_MAX`], затем одно `preview.messages`.
+/// The warnings of the result: 'page N: …', without repeats (code and text), at most
+/// [`MESSAGES_MAX`], then one `preview.messages`.
 #[derive(Default)]
 struct Notes {
     kept: Vec<(&'static str, String)>,

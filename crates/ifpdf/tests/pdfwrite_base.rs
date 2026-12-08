@@ -1,7 +1,7 @@
-//! `pdfwrite`, основа (бриф S1-47, П2, Р8, «Стык с S1-52»): копия без ключей,
-//! недостижимое — путь (А), ключи основы, значения-умолчания, «не готово», отказы,
-//! условия по файлу, без страниц, битый вход, stdout, `%d`, версия и раскладка записи.
-//! Без gs: сверка с gs — `pdfwrite_gs.rs`.
+//! `pdfwrite`, base (brief S1-47, P2, R8, 'Seam with S1-52'): a copy without keys,
+//! the unreachable — path (A), base keys, default values, 'not ready', refusals,
+//! conditions on the file, without pages, a broken input, stdout, `%d`, version and write layout.
+//! Without gs: the check against gs is `pdfwrite_gs.rs`.
 
 mod common;
 
@@ -17,16 +17,16 @@ use ifpdf::pdfwrite::keys::{KEYS, State, TRANSFORM_NOT_READY};
 use ifpdf::{GsEnv, run};
 use ifpdf_model::{BoxKind, Layout, SaveOptions};
 
-/// Итог запуска в процессе.
+/// The outcome of an in-process run.
 struct Ran {
     code: i32,
     out: Vec<u8>,
     err: String,
 }
 
-/// `gs -q -sDEVICE=pdfwrite …` в процессе; `{d}` в аргументах — папка теста.
+/// `gs -q -sDEVICE=pdfwrite …` in process; `{d}` in the arguments is the test folder.
 fn pdfwrite(d: &Path, args: &[&str]) -> Ran {
-    let dir = d.to_str().expect("путь UTF-8");
+    let dir = d.to_str().expect("UTF-8 path");
     let mut all: Vec<OsString> = vec!["-q".into(), "-sDEVICE=pdfwrite".into()];
     all.extend(args.iter().map(|a| OsString::from(a.replace("{d}", dir))));
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -45,7 +45,7 @@ fn pdfwrite(d: &Path, args: &[&str]) -> Ran {
 }
 
 fn write(d: &Path, name: &str, bytes: &[u8]) {
-    std::fs::write(d.join(name), bytes).expect("синтетика");
+    std::fs::write(d.join(name), bytes).expect("synthetics");
 }
 
 fn read(d: &Path, name: &str) -> Vec<u8> {
@@ -56,8 +56,8 @@ fn has(bytes: &[u8], needle: &str) -> bool {
     bytes.windows(needle.len()).any(|w| w == needle.as_bytes())
 }
 
-/// Без ключей — копия выбранных страниц (С-3): все объекты байт в байт, версия входа,
-/// невстроенный шрифт невстроенным, изображение прежним; два запуска — одни байты.
+/// Without keys — a copy of the selected pages (S-3): all objects byte for byte, the input version,
+/// a non-embedded font stays non-embedded, an image stays as before; two runs — the same bytes.
 #[test]
 fn copy_without_switches() {
     let d = dir("pw-copy");
@@ -76,7 +76,7 @@ fn copy_without_switches() {
                 ),
             ],
         );
-        // Версия входа 1.4: без ключей выход остаётся 1.4 (gs пишет 1.7).
+        // Input version 1.4: without keys the output stays 1.4 (gs writes 1.7).
         b[5..8].copy_from_slice(b"1.4");
         b
     };
@@ -87,20 +87,23 @@ fn copy_without_switches() {
     assert_eq!(
         untouched(&input, &a, &[]),
         raws(&input).len(),
-        "все объекты прежние"
+        "all objects are as before"
     );
     let doc = open(&a);
     assert_eq!(doc.version(), ifpdf_model::Version { major: 1, minor: 4 });
     let facts = ifpdf_info::info(&doc, &ifpdf_info::Limits::default())
-        .expect("сведения")
+        .expect("info")
         .data;
-    assert!(facts.fonts.iter().all(|f| !f.embedded), "шрифт невстроен");
+    assert!(
+        facts.fonts.iter().all(|f| !f.embedded),
+        "the font is not embedded"
+    );
     assert_eq!(facts.images.len(), 1);
-    // Принцип 5: одинаковый вход и ключи — одинаковые байты.
+    // Principle 5: the same input and keys — the same bytes.
     let r = pdfwrite(&d, &["-o", "{d}/b.pdf", "{d}/in.pdf"]);
     assert_eq!(r.code, 0, "{}", r.err);
     assert_eq!(a, read(&d, "b.pdf"));
-    // Строки хода без `-q` — как gs (Р8).
+    // Progress lines without `-q` — as gs (R8).
     let o = call(&bin(), &["-sDEVICE=pdfwrite", "-o", "c.pdf", "in.pdf"], &d);
     assert_eq!(
         String::from_utf8_lossy(&o.stdout),
@@ -111,11 +114,11 @@ fn copy_without_switches() {
     );
 }
 
-/// Путь (А) Р8: выбор страниц и склейка — объектов удалённых страниц в выходе нет
-/// (метки `%page-N` в несжатом содержимом; положительный контроль — метка оставшейся
-/// страницы), ссылки на удалённые страницы — `null` по правилу переноса, ссылки на
-/// оставшиеся — на месте. Откаты: `strip_unreachable: false` и без замены ссылок —
-/// метки 1 и 3 в выходе, тест красный.
+/// Path (A) R8: page selection and merge — the objects of removed pages are not in the output
+/// (`%page-N` marks in the uncompressed content; the positive control is the mark of a remaining
+/// page), references to removed pages are `null` by the transfer rule, references to the remaining
+/// ones are in place. Rollbacks: `strip_unreachable: false` and without replacing references —
+/// marks 1 and 3 are in the output, the test is red.
 #[test]
 fn unreachable_not_written() {
     let d = dir("pw-path-a");
@@ -135,10 +138,10 @@ fn unreachable_not_written() {
     );
     assert_eq!(r.code, 0, "{}", r.err);
     let o = read(&d, "o.pdf");
-    assert!(has(&o, "%page-2"), "положительный контроль");
+    assert!(has(&o, "%page-2"), "positive control");
     assert!(
         !has(&o, "%page-1") && !has(&o, "%page-3"),
-        "удалённые страницы в выходе"
+        "removed pages in the output"
     );
     assert!(
         r.err.contains("Warning: pdfwrite.page_ref: ") && r.err.contains(": 8\n"),
@@ -147,14 +150,14 @@ fn unreachable_not_written() {
     );
     let objects = raws(&o);
     for gone in [3, 5, 6, 8] {
-        assert!(!objects.contains_key(&gone), "объект {gone} записан");
+        assert!(!objects.contains_key(&gone), "object {gone} is written");
     }
     let text = |n: u32| String::from_utf8_lossy(&objects[&n]).into_owned();
-    // o1, o3: назначение на удалённую страницу снято целиком; o2 — на месте.
+    // o1, o3: the destination to a removed page is removed as a whole; o2 is in place.
     assert!(!text(10).contains("/Dest"), "{}", text(10));
     assert!(text(11).contains("/D [4 0 R /Fit]"), "{}", text(11));
     assert!(!text(12).contains("/Dest"), "{}", text(12));
-    // Дерево имён и `/Dests`: элемент массива — `null`, `/D` — снят.
+    // The name tree and `/Dests`: an array element is `null`, `/D` is removed.
     assert!(text(13).contains("[null /Fit]"), "{}", text(13));
     assert!(text(13).contains("[4 0 R /Fit]"), "{}", text(13));
     assert!(
@@ -162,14 +165,15 @@ fn unreachable_not_written() {
         "{}",
         text(14)
     );
-    // Ссылки страницы 2: на удалённые — без назначения, на оставшуюся — на месте.
+    // References of page 2: to removed ones — without a destination, to the remaining one — in
+    // place.
     assert!(!text(15).contains("/Dest"), "{}", text(15));
     assert!(!text(16).contains("/D "), "{}", text(16));
     assert!(text(19).contains("/Dest [4 0 R /Fit]"), "{}", text(19));
-    // Прочие объекты — байт в байт с прежними номерами.
+    // Other objects — byte for byte with the old numbers.
     let same = untouched(&nav, &o, &[10, 12, 13, 14, 15, 16]);
     assert!(same >= 6, "{same}");
-    // Склейка двух входов с выбором страниц — то же.
+    // A merge of two inputs with a page selection — the same.
     let r = pdfwrite(
         &d,
         &[
@@ -185,13 +189,13 @@ fn unreachable_not_written() {
     let m = read(&d, "m.pdf");
     assert!(
         has(&m, "%a-page-1") && has(&m, "%b-page-3"),
-        "положительный контроль"
+        "positive control"
     );
     for gone in ["%a-page-2", "%a-page-3", "%b-page-1", "%b-page-2"] {
-        assert!(!has(&m, gone), "{gone} в выходе склейки");
+        assert!(!has(&m, gone), "{gone} in the merge output");
     }
     assert_eq!(open(&m).page_count(), 2);
-    // Склейка всех страниц двух входов: страницы всех входов на месте.
+    // A merge of all pages of two inputs: the pages of all inputs are in place.
     let r = pdfwrite(&d, &["-o", "{d}/all.pdf", "{d}/a.pdf", "{d}/b.pdf"]);
     assert_eq!(r.code, 0, "{}", r.err);
     let all = read(&d, "all.pdf");
@@ -201,33 +205,33 @@ fn unreachable_not_written() {
     assert_eq!(open(&all).page_count(), 6);
 }
 
-/// Ссылки страницы `n` выхода: левый край `/Rect` → словарь аннотации.
+/// References of the output page `n`: the left edge of `/Rect` → the annotation dictionary.
 fn links(
     doc: &ifpdf_model::Document,
     n: usize,
 ) -> std::collections::BTreeMap<i64, ifpdf_model::Dict> {
     use ifpdf_model::Object;
-    let page = doc.page(n).expect("страница").expect("читается");
+    let page = doc.page(n).expect("page").expect("readable");
     let Some(Object::Array(annots)) = page.dict().get(b"Annots") else {
-        panic!("стр. {n}: нет /Annots");
+        panic!("page {n}: no /Annots");
     };
     annots
         .iter()
         .map(|a| {
             let Object::Ref(id) = a else {
-                panic!("прямая аннотация")
+                panic!("a direct annotation")
             };
-            let value = doc.value(*id).expect("читается").expect("есть");
-            let dict = value.dict().expect("словарь").clone();
+            let value = doc.value(*id).expect("readable").expect("exists");
+            let dict = value.dict().expect("dictionary").clone();
             let Some(Object::Array(rect)) = dict.get(b"Rect") else {
-                panic!("нет /Rect")
+                panic!("no /Rect")
             };
-            (rect[0].as_int().expect("целое"), dict)
+            (rect[0].as_int().expect("integer"), dict)
         })
         .collect()
 }
 
-/// Страница, на которую ведёт явное назначение `/Dest` (или `/D` действия `/A`) ссылки.
+/// The page to which the explicit destination `/Dest` (or `/D` of the `/A` action) of a link leads.
 fn goes_to(doc: &ifpdf_model::Document, link: &ifpdf_model::Dict) -> Option<ifpdf_model::ObjId> {
     use ifpdf_model::Object;
     let action;
@@ -245,8 +249,8 @@ fn goes_to(doc: &ifpdf_model::Document, link: &ifpdf_model::Dict) -> Option<ifpd
     }
 }
 
-/// Страница, на которую ведёт `/D` действия `key` словаря `/AA` у `dict` (ссылки по пути
-/// разыменовываются).
+/// The page to which `/D` of the action `key` of the `/AA` dictionary of `dict` leads (references
+/// along the path are dereferenced).
 fn aa_goes_to(
     doc: &ifpdf_model::Document,
     dict: &ifpdf_model::Dict,
@@ -267,23 +271,23 @@ fn aa_goes_to(
     }
 }
 
-/// Склейка (ревью диффа П2, решения 2 и 3; повторное ревью П2, решение 1): именованные
-/// назначения ссылок второго входа — `/Dest`, `/A`, `/AA` ссылки и `/AA` страницы — явными
-/// на его же страницы (у `nav.pdf` имена совпадают, как у документов LaTeX); ссылки
-/// первого входа — именами по его дереву; оглавление второго входа не переносится —
-/// `Warning: pdfwrite.outline_dropped`; `transfer.named_dest` не печатается. Имени нет во
-/// входе — назначение снято, `Warning: pdfwrite.named_dest` со счётом; имя вне `/Dest`,
-/// `/A`, `/AA` (частный ключ ссылки) остаётся — `Warning: pdfwrite.named_dest` с числом
-/// оставленных. Откаты: без развёртывания — ссылка второго входа ведёт через имя первого,
-/// тест красный; без `/AA` в развёртывании — `/AA` страницы и ссылки ведут через имена
-/// первого входа, красный; без предупреждения об оставленных — красный; без
-/// предупреждения об оглавлении — красный.
+/// A merge (diff review P2, decisions 2 and 3; re-review P2, decision 1): the named destinations of
+/// the links of the second input — `/Dest`, `/A`, `/AA` of a link and `/AA` of a page — made
+/// explicit onto its own pages (in `nav.pdf` the names coincide, as in LaTeX documents); the links
+/// of the first input — by names through its tree; the outline of the second input is not
+/// transferred — `Warning: pdfwrite.outline_dropped`; `transfer.named_dest` is not printed. No name
+/// in the input — the destination is removed, `Warning: pdfwrite.named_dest` with a count; a name
+/// outside `/Dest`, `/A`, `/AA` (a private link key) stays — `Warning: pdfwrite.named_dest` with
+/// the number of the left ones. Rollbacks: without expansion — a link of the second input leads
+/// through the name of the first, the test is red; without `/AA` in the expansion — the `/AA` of
+/// the page and of links lead through the names of the first input, red; without the warning about
+/// the left ones — red; without the outline warning — red.
 #[test]
 fn merge_named_destinations() {
     let d = dir("pw-named");
     write(&d, "a.pdf", &nav_pdf("a-"));
-    // Второй вход: у стр. 2 прямой `/AA` (`/O` → `(n3)`) и ссылка x = 50 с косвенным `/AA`
-    // (`/E` → косвенное действие `(n1)`).
+    // The second input: page 2 has a direct `/AA` (`/O` → `(n3)`) and a link x = 50 with an
+    // indirect `/AA` (`/E` → an indirect action `(n1)`).
     let mut b = nav_objs("b-");
     b[3] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 36] /Contents 7 0 R \
             /Resources << >> /Annots [15 0 R 16 0 R 17 0 R 18 0 R 19 0 R 20 0 R] \
@@ -316,16 +320,16 @@ fn merge_named_destinations() {
     );
     let m = open(&read(&d, "m.pdf"));
     assert_eq!(m.page_count(), 6);
-    let page = |n: usize| m.page(n).expect("стр.").expect("читается").id();
-    // Второй вход: стр. 5 выхода — его стр. 2; `(n3)` → его стр. 3 (6 выхода), `/d1` →
-    // его стр. 1 (4 выхода), явные — как были.
+    let page = |n: usize| m.page(n).expect("page").expect("readable").id();
+    // The second input: output page 5 is its page 2; `(n3)` → its page 3 (6 of the output), `/d1` →
+    // its page 1 (4 of the output), the explicit ones — as they were.
     let b = links(&m, 5);
     assert_eq!(goes_to(&m, &b[&20]), page(6), "{:?}", b[&20]);
     assert_eq!(goes_to(&m, &b[&30]), page(4), "{:?}", b[&30]);
     assert_eq!(goes_to(&m, &b[&0]), page(4));
     assert_eq!(goes_to(&m, &b[&10]), page(6));
     assert_eq!(goes_to(&m, &b[&40]), page(5));
-    let five = m.page(5).expect("стр.").expect("читается");
+    let five = m.page(5).expect("page").expect("readable");
     assert_eq!(
         aa_goes_to(&m, five.dict(), b"O"),
         page(6),
@@ -333,15 +337,15 @@ fn merge_named_destinations() {
         five.dict()
     );
     assert_eq!(aa_goes_to(&m, &b[&50], b"E"), page(4), "{:?}", b[&50]);
-    // Первый вход: имена на месте, дерево имён — его.
+    // The first input: the names in place, the name tree is its own.
     let a = links(&m, 2);
     assert!(
         matches!(a[&20].get(b"Dest"), Some(ifpdf_model::Object::Str(s)) if s == b"n3"),
         "{:?}",
         a[&20]
     );
-    // Имени нет; строка по дереву; имя по `/Dests` со значением-словарём через
-    // косвенное действие; имя под частным ключом ссылки — остаётся.
+    // No such name; a string by the tree; a name by `/Dests` with a dictionary value through an
+    // indirect action; a name under a private link key — stays.
     let named = page_pdf(
         "",
         "",
@@ -378,15 +382,15 @@ fn merge_named_destinations() {
     );
     assert!(!r.err.contains("outline_dropped"), "{}", r.err);
     let n = open(&read(&d, "n.pdf"));
-    let second = n.page(2).expect("стр.").expect("читается").id();
+    let second = n.page(2).expect("page").expect("readable").id();
     let l = links(&n, 2);
     assert!(l[&0].get(b"Dest").is_none(), "{:?}", l[&0]);
     assert_eq!(goes_to(&n, &l[&10]), second, "{:?}", l[&10]);
     assert_eq!(goes_to(&n, &l[&20]), second, "{:?}", l[&20]);
 }
 
-/// Выбор страниц, перестановка повтором входа, `%d`, stdout: число и порядок страниц
-/// (по размеру), рендер страниц выхода равен рендеру тех же страниц входа.
+/// Page selection, a permutation by repeating an input, `%d`, stdout: the number and order of pages
+/// (by size), the render of the output pages equals the render of the same pages of the input.
 #[test]
 fn pages_order_and_render() {
     let d = dir("pw-pages");
@@ -397,7 +401,7 @@ fn pages_order_and_render() {
         let doc = open(bytes);
         (1..=doc.page_count())
             .map(|n| {
-                let m = doc.page(n).expect("стр.").expect("читается").media_box();
+                let m = doc.page(n).expect("page").expect("readable").media_box();
                 (m.right - m.left, m.top - m.bottom)
             })
             .collect()
@@ -425,12 +429,12 @@ fn pages_order_and_render() {
         for (k, &p) in pages.iter().enumerate() {
             assert!(
                 plates(&o, k + 1, &options) == plates(&input, p, &options),
-                "{a:?}: рендер стр. {} выхода ≠ стр. {p} входа",
+                "{a:?}: render of output page {} ≠ input page {p}",
                 k + 1
             );
         }
     }
-    // `%d`: файл на страницу, номера сквозные по входам (замер П2, шаг 0).
+    // `%d`: a file per page, numbers run through the inputs (measurement P2, step 0).
     let r = pdfwrite(
         &d,
         &[
@@ -449,12 +453,12 @@ fn pages_order_and_render() {
             assert_eq!(
                 has(&one, &format!("%size-{q}")),
                 q == p,
-                "p{k:02}: метка {q}"
+                "p{k:02}: mark {q}"
             );
         }
     }
     assert!(!d.join("p05.pdf").exists());
-    // `-` — stdout: те же байты, что файл.
+    // `-` — stdout: the same bytes as the file.
     let r = pdfwrite(&d, &["-o", "-", "{d}/s.pdf"]);
     assert_eq!(r.code, 0, "{}", r.err);
     let r2 = pdfwrite(&d, &["-o", "{d}/f.pdf", "{d}/s.pdf"]);
@@ -462,9 +466,9 @@ fn pages_order_and_render() {
     assert_eq!(r.out, read(&d, "f.pdf"));
 }
 
-/// `-dUse<Box>Box` (Р8; замер П2, шаг 0, P2-D): MediaBox — бокс, прижатый к MediaBox,
-/// прочие боксы сняты; без бокса — MediaBox и CropBox на месте, Bleed, Trim, Art сняты.
-/// Рендер выхода равен рендеру входа с тем же боксом.
+/// `-dUse<Box>Box` (R8; measurement P2, step 0, P2-D): MediaBox is the box clamped to MediaBox,
+/// other boxes are removed; without a box — MediaBox and CropBox in place, Bleed, Trim, Art
+/// removed. The render of the output equals the render of the input with the same box.
 #[test]
 fn use_box() {
     let d = dir("pw-box");
@@ -491,7 +495,7 @@ fn use_box() {
             "rot.pdf",
             boxes_pdf("0 0 200 200", "/TrimBox [20 20 180 100] /Rotate 90"),
         ),
-        // TrimBox нулевой площади — как бокса нет (замер `method/s147_p2_boxes.py`).
+        // A TrimBox of zero area — as if there were no box (measurement `method/s147_p2_boxes.py`).
         (
             "zerotrim.pdf",
             boxes_pdf(
@@ -503,7 +507,7 @@ fn use_box() {
     for (name, bytes) in &files {
         write(&d, name, bytes);
     }
-    // Вход, ключ, бокс рендера, MediaBox выхода, боксы, оставшиеся в выходе.
+    // Input, key, render box, MediaBox of the output, boxes left in the output.
     type Case<'a> = (&'a str, &'a str, BoxKind, [f64; 4], &'a [BoxKind]);
     let cases: [Case; 7] = [
         (
@@ -561,12 +565,12 @@ fn use_box() {
         assert_eq!(r.code, 0, "{name} {switch}: {}", r.err);
         let o = read(&d, "o.pdf");
         let doc = open(&o);
-        let page = doc.page(1).expect("стр.").expect("читается");
+        let page = doc.page(1).expect("page").expect("readable");
         let m = page.media_box();
         assert_eq!([m.left, m.bottom, m.right, m.top], media, "{name} {switch}");
         for k in [BoxKind::Crop, BoxKind::Bleed, BoxKind::Trim, BoxKind::Art] {
-            let declared = page.declared(k).expect("бокс").value;
-            // CropBox, равный MediaBox, — то же, что его нет (§14.11.2).
+            let declared = page.declared(k).expect("box").value;
+            // A CropBox equal to MediaBox is the same as none (§14.11.2).
             let present = declared.is_some_and(|c| c.normalized() != m);
             assert_eq!(present, kept.contains(&k), "{name} {switch}: {k:?}");
         }
@@ -575,20 +579,20 @@ fn use_box() {
         let input = files
             .iter()
             .find(|(n, _)| *n == name)
-            .expect("вход")
+            .expect("input")
             .1
             .clone();
         assert!(
             plates(&o, 1, &options) == plates(&input, 1, &options),
-            "{name} {switch}: рендер"
+            "{name} {switch}: render"
         );
-        // Прочие объекты — прежние.
+        // Other objects — as before.
         untouched(&input, &o, &[]);
     }
 }
 
-/// `-dNoUserUnit` (Р8): `/UserUnit` снят, боксы прежние; рендер выхода при 144 dpi равен
-/// рендеру входа с `/UserUnit 2` при 72 dpi.
+/// `-dNoUserUnit` (R8): `/UserUnit` is removed, the boxes as before; the render of the output at
+/// 144 dpi equals the render of the input with `/UserUnit 2` at 72 dpi.
 #[test]
 fn no_user_unit() {
     let d = dir("pw-uu");
@@ -598,7 +602,7 @@ fn no_user_unit() {
     assert_eq!(r.code, 0, "{}", r.err);
     let o = read(&d, "o.pdf");
     let doc = open(&o);
-    let page = doc.page(1).expect("стр.").expect("читается");
+    let page = doc.page(1).expect("page").expect("readable");
     assert_eq!(page.user_unit(), 1.0);
     assert!(!has(&o, "/UserUnit"));
     let at = |dpi| {
@@ -607,20 +611,20 @@ fn no_user_unit() {
         options
     };
     assert!(plates(&o, 1, &at(144)) == plates(&input, 1, &at(72)));
-    // Без ключа `/UserUnit` на месте.
+    // Without the key `/UserUnit` is in place.
     let r = pdfwrite(&d, &["-o", "{d}/k.pdf", "{d}/uu.pdf"]);
     assert_eq!(r.code, 0, "{}", r.err);
     assert_eq!(
         open(&read(&d, "k.pdf"))
             .page(1)
-            .expect("стр.")
-            .expect("чит.")
+            .expect("page")
+            .expect("read")
             .user_unit(),
         2.0
     );
 }
 
-/// Аргумент ключа со значением `v` по строке таблицы.
+/// A key argument with the value `v` by the table row.
 fn arg(name: &str, v: &str) -> Option<String> {
     let numeric = v.parse::<f64>().is_ok();
     if matches!(v, "true" | "false") || numeric || v.starts_with('/') {
@@ -632,7 +636,7 @@ fn arg(name: &str, v: &str) -> Option<String> {
     }
 }
 
-/// Значение-умолчание gs по строке таблицы (С-4) — код 0, выход как без ключа.
+/// The gs default value by the table row (S-4) — code 0, the output as without the key.
 #[test]
 fn defaults_are_no_switch() {
     let d = dir("pw-defaults");
@@ -658,13 +662,14 @@ fn defaults_are_no_switch() {
             assert!(r.err.is_empty(), "{switch}: {}", r.err);
             assert!(
                 read(&d, "k.pdf") == base,
-                "{switch}: выход ≠ выходу без ключа"
+                "{switch}: the output ≠ the output without the key"
             );
             tried += 1;
         }
     }
     assert!(tried >= 25, "{tried}");
-    // Без действия по замеру правок П2 (P2-E): выход gs с ключом и без него один.
+    // No action by the measurement of edits P2 (P2-E): the gs output with the key and without it is
+    // one.
     for switches in [
         &["-dDOPDFMARKS"][..],
         &["-dDOPDFMARKS=false"],
@@ -678,13 +683,13 @@ fn defaults_are_no_switch() {
         assert!(r.err.is_empty(), "{switches:?}: {}", r.err);
         assert!(
             read(&d, "k.pdf") == base,
-            "{switches:?}: выход ≠ выходу без ключа"
+            "{switches:?}: the output ≠ the output without the key"
         );
     }
 }
 
-/// Каждый ключ «не готово» — код 1, файла нет, текст по владельцу («Стык с S1-52»,
-/// п. 6). Откат: `plan::check`, молча пропускающий ключ, — код 0, тест красный.
+/// Every 'not ready' key — code 1, no file, the text by owner ('Seam with S1-52',
+/// item 6). Rollback: `plan::check` that skips the key silently — code 0, the test is red.
 #[test]
 fn not_ready() {
     let d = dir("pw-not-ready");
@@ -707,23 +712,23 @@ fn not_ready() {
             if key.owner.starts_with("S1-52") {
                 assert_eq!(key.hint, TRANSFORM_NOT_READY, "{switch}");
             }
-            assert!(!d.join("o.pdf").exists(), "{switch}: файл записан");
+            assert!(!d.join("o.pdf").exists(), "{switch}: the file is written");
             tried += 1;
         }
     }
-    // S1-52 «П1д–П3» made `-sColorConversionStrategy=CMYK`, `-dPreserveSeparation=false`
+    // S1-52 'P1d–P3' made `-sColorConversionStrategy=CMYK`, `-dPreserveSeparation=false`
     // and `-dPreserveDeviceN=false` ready (`tests/pdfwrite_transform.rs`): the set is empty.
     assert_eq!(tried, 0);
 }
 
-/// Отказы по таблице и по замеру шага 0 — код 1, файла нет.
+/// Refusals by the table and by the step 0 measurement — code 1, no file.
 #[test]
 fn refused() {
     let d = dir("pw-refused");
     write(&d, "one.pdf", &pdf(&["0 0 0 1 k 0 0 9 9 re f"]));
-    // Постановление 3 S1-56, п. 1: `-dDownsampleColorImages=true` и
-    // `-dAutoFilterColorImages=false` без `/FlateEncode` исполняет S1-56
-    // (`tests/pdfwrite_images.rs`), их отказы отсюда убраны.
+    // Ruling 3 of S1-56, item 1: `-dDownsampleColorImages=true` and
+    // `-dAutoFilterColorImages=false` without `/FlateEncode` are executed by S1-56
+    // (`tests/pdfwrite_images.rs`), their refusals are removed from here.
     let cases: [(&str, &str); 17] = [
         ("-dFIXEDMEDIA", "clips the content"),
         ("-dFIXEDMEDIA=false", "clips the content"),
@@ -761,7 +766,7 @@ fn refused() {
         );
         assert!(!d.join("o.pdf").exists(), "{switch}");
     }
-    // Вместе с `/FlateEncode` — без действия (таблица S1-52).
+    // Together with `/FlateEncode` — no action (the S1-52 table).
     let r = pdfwrite(
         &d,
         &[
@@ -773,9 +778,9 @@ fn refused() {
         ],
     );
     assert_eq!(r.code, 0, "{}", r.err);
-    // «Последнее значение `/DCTEncode` — отказ» убрано (постановление 3 S1-56,
-    // п. 1): `/DCTEncode` исполняет S1-56.
-    std::fs::remove_file(d.join("o.pdf")).expect("убрать");
+    // 'The last value `/DCTEncode` is a refusal' removed (ruling 3 of S1-56,
+    // item 1): `/DCTEncode` is executed by S1-56.
+    std::fs::remove_file(d.join("o.pdf")).expect("remove");
     // A level below the document lowers it (brief S1-88, D2): PDF 1.4 written.
     let r = pdfwrite(
         &d,
@@ -785,7 +790,7 @@ fn refused() {
     let out = std::fs::read(d.join("o.pdf")).expect("output");
     assert!(out.starts_with(b"%PDF-1.4"));
     std::fs::remove_file(d.join("o.pdf")).expect("remove");
-    // The same under -dPDFA (diff review П1, 2): PDF 1.5 written.
+    // The same under -dPDFA (diff review P1, 2): PDF 1.5 written.
     let r = pdfwrite(
         &d,
         &[
@@ -810,10 +815,11 @@ fn refused() {
     assert!(!d.join("o.pdf").exists());
 }
 
-/// Условия по выбранным страницам (таблица S1-52): `/HT` — отказ; без него — код 0.
-/// Ключи аннотаций (S1-57 П3, Р5) — код 0: печатный виджет с видом впечатан (`/Widget`
-/// в выходе нет, S1-57 `measurements.md` §1 п. 1), `/AcroForm` снят (§3 п. 6). Невстроенный шрифт с ключами встраивания — код 0: шрифт
-/// встраивается (S1-58 П3; проверки — `pdfwrite_embed.rs`).
+/// Conditions on the selected pages (the S1-52 table): `/HT` — a refusal; without it — code 0.
+/// Annotation keys (S1-57 P3, R5) — code 0: a printable widget with an appearance is stamped
+/// (`/Widget` is not in the output, S1-57 `measurements.md` §1 item 1), `/AcroForm` is removed (§3
+/// item 6). A non-embedded font with embedding keys — code 0: the font is embedded (S1-58 P3;
+/// checks — `pdfwrite_embed.rs`).
 #[test]
 fn file_conditions() {
     let d = dir("pw-cond");
@@ -837,8 +843,8 @@ fn file_conditions() {
         )
     };
     let square = common::annot_pdf(Some(4), "Square", true);
-    // Печатный виджет — с `/FT` и `/T` (поле), иначе вход битый для чтения аннотаций; с
-    // видом `/AP /N` — его впечатывают.
+    // A printable widget — with `/FT` and `/T` (a field), otherwise the input is broken for reading
+    // annotations; with an appearance `/AP /N` — it is stamped.
     let widget = page_pdf(
         "",
         "",
@@ -886,11 +892,17 @@ fn file_conditions() {
                 assert_eq!(r.code, 0, "{switch} {file}: {}", r.err);
                 let out = read(&d, "o.pdf");
                 if file == "widget.pdf" {
-                    assert!(!has(&out, "/Widget"), "{switch}: виджет не впечатан");
-                    assert!(has(&out, "0 0 1 rg"), "{switch}: вида нет в выходе");
+                    assert!(!has(&out, "/Widget"), "{switch}: the widget is not stamped");
+                    assert!(
+                        has(&out, "0 0 1 rg"),
+                        "{switch}: the appearance is not in the output"
+                    );
                 }
                 if file == "form.pdf" {
-                    assert!(!has(&out, "/AcroForm"), "{switch}: /AcroForm не снят");
+                    assert!(
+                        !has(&out, "/AcroForm"),
+                        "{switch}: /AcroForm is not removed"
+                    );
                 }
             }
             Some(text) => {
@@ -904,16 +916,16 @@ fn file_conditions() {
             }
         }
     }
-    // Без ключа — копия (С-3): условие не проверяется.
+    // Without a key — a copy (S-3): the condition is not checked.
     let r = pdfwrite(&d, &["-o", "{d}/o.pdf", "{d}/widget.pdf"]);
     assert_eq!(r.code, 0, "{}", r.err);
 }
 
-/// Условие `/HT` на цепочке вложенных форм (ревью диффа П2, п. 1): `/HT` — в последней
-/// форме. 3 формы — отказ с `/HT`; 10 000 — `pdf.limit` (предел вложенности
-/// интерпретатора), код 1, а не аварийное завершение; без ключа — копия, код 0. Бинарник
-/// — отдельным процессом: переполнение стека дало бы код 134, а не падение набора тестов.
-/// Откат: рекурсивный обход (до правки) — код 134, тест красный.
+/// The `/HT` condition on a chain of nested forms (diff review P2, item 1): `/HT` is in the last
+/// form. 3 forms — a refusal with `/HT`; 10,000 — `pdf.limit` (the nesting limit of the
+/// interpreter), code 1, not an abnormal exit; without a key — a copy, code 0. The binary as a
+/// separate process: a stack overflow would give code 134, not a crash of the test suite. Rollback:
+/// the recursive walk (before the edit) — code 134, the test is red.
 #[test]
 fn halftone_deep_forms() {
     let d = dir("pw-ht-deep");
@@ -962,9 +974,9 @@ fn halftone_deep_forms() {
     assert_eq!(code, Some(0), "{err}");
 }
 
-/// Без страниц (`FirstPage > LastPage`, `FirstPage` за концом, без входов; с `%d` и без)
-/// — код 1 `pages.none`, файла нет; номер `PageList` за концом — `pages.not_found`;
-/// битый или отсутствующий вход среди нескольких — код 1, файла нет.
+/// Without pages (`FirstPage > LastPage`, `FirstPage` past the end, without inputs; with `%d` and
+/// without) — code 1 `pages.none`, no file; a `PageList` number past the end — `pages.not_found`; a
+/// broken or missing input among several — code 1, no file.
 #[test]
 fn nothing_written() {
     let d = dir("pw-none");
@@ -1031,14 +1043,14 @@ fn nothing_written() {
             r.err
         );
         let left: Vec<_> = std::fs::read_dir(&d)
-            .expect("папка")
+            .expect("folder")
             .filter_map(|e| e.ok())
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n.starts_with('o'))
             .collect();
         assert!(left.is_empty(), "{args:?}: {left:?}");
     }
-    // Один из входов без страниц — предупреждение, прочие записаны.
+    // One of the inputs without pages — a warning, the others are written.
     let r = pdfwrite(
         &d,
         &[
@@ -1058,8 +1070,8 @@ fn nothing_written() {
     assert_eq!(open(&read(&d, "w.pdf")).page_count(), 2);
 }
 
-/// `-dCompatibilityLevel` поднимает версию (`require_version`); `-dWriteObjStms=false`,
-/// `-dWriteXRefStm=false` — таблица xref без объектных потоков; без них — как у входа.
+/// `-dCompatibilityLevel` raises the version (`require_version`); `-dWriteObjStms=false`,
+/// `-dWriteXRefStm=false` — an xref table without object streams; without them — as in the input.
 #[test]
 fn version_and_layout() {
     let d = dir("pw-write");
@@ -1081,7 +1093,7 @@ fn version_and_layout() {
     );
     assert_eq!(r.code, 0, "{}", r.err);
     assert_eq!(read(&d, "o.pdf")[..8], *b"%PDF-1.4");
-    // Вход с потоком xref и объектными потоками: запись движка `Layout::Compact`.
+    // An input with an xref stream and object streams: the engine write `Layout::Compact`.
     let compact = {
         let doc = open(&raw_pdf(&[
             "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
@@ -1094,7 +1106,7 @@ fn version_and_layout() {
             layout: Layout::Compact,
             ..SaveOptions::default()
         };
-        doc.save(&options).expect("запись").bytes.to_vec()
+        doc.save(&options).expect("record").bytes.to_vec()
     };
     assert!(has(&compact, "/ObjStm"));
     write(&d, "c.pdf", &compact);
@@ -1107,7 +1119,7 @@ fn version_and_layout() {
         let cl = read(&d, "cl.pdf");
         assert!(!has(&cl, "/ObjStm") && has(&cl, "\nxref\n"), "{switch}");
     }
-    // Последнее значение ключа действует.
+    // The last value of the key applies.
     let r = pdfwrite(
         &d,
         &[
@@ -1122,8 +1134,8 @@ fn version_and_layout() {
     assert!(has(&read(&d, "l.pdf"), "/ObjStm"));
 }
 
-/// Сбой записи после начала вывода: файлы этого запуска удаляются (Р10). Второй файл
-/// `%d` — в папку, которой нет.
+/// A write failure after the output started: the files of this run are deleted (R10). The second
+/// file `%d` — into a folder that does not exist.
 #[test]
 fn written_files_removed_on_failure() {
     let d = dir("pw-fail");
@@ -1132,19 +1144,20 @@ fn written_files_removed_on_failure() {
         "two.pdf",
         &pdf(&["0 0 0 1 k 0 0 9 9 re f", "1 0 0 0 k 0 0 9 9 re f"]),
     );
-    // Шаблон с номером в имени папки: `o1/x.pdf` можно создать, если папка есть.
-    std::fs::create_dir_all(d.join("o1")).expect("папка");
+    // A template with the number in the folder name: `o1/x.pdf` can be created if the folder
+    // exists.
+    std::fs::create_dir_all(d.join("o1")).expect("folder");
     let r = pdfwrite(&d, &["-o", "{d}/o%d/x.pdf", "{d}/two.pdf"]);
     assert_eq!(r.code, 1);
     assert!(r.err.starts_with("Error: output.write: "), "{}", r.err);
     assert!(
         !d.join("o1").join("x.pdf").exists(),
-        "файл первой страницы остался"
+        "the file of the first page remained"
     );
 }
 
-/// Каждый ключ таблицы `pdfwrite` — в справке `-h` (Р12); каждое имя общей таблицы
-/// и ключей `pdfwrite` растра — в таблице `pdfwrite`.
+/// Every key of the `pdfwrite` table is in the `-h` help (R12); every name of the common table
+/// and of the `pdfwrite` keys of the raster is in the `pdfwrite` table.
 #[test]
 fn table_complete() {
     use ifpdf::gs::switches::{PDFWRITE_KEYS, ROWS};
@@ -1155,25 +1168,25 @@ fn table_complete() {
                 help.contains(&format!("d{name}"))
                     || help.contains(&format!("s{name}"))
                     || help.contains(&format!("-{name}")),
-                "{name} нет в справке"
+                "{name} is not in the help"
             );
         }
     }
     let named: BTreeSet<&str> = KEYS.iter().flat_map(|k| k.names.iter().copied()).collect();
     for row in ROWS {
         for name in row.names {
-            assert!(named.contains(name), "{name}: нет строки pdfwrite");
+            assert!(named.contains(name), "{name}: no pdfwrite line");
         }
     }
     for name in PDFWRITE_KEYS {
-        assert!(named.contains(name), "{name}: нет строки pdfwrite");
+        assert!(named.contains(name), "{name}: no pdfwrite line");
     }
-    // Значения строк — словами, без отладочной печати Rust; `-sstdout` (ревью диффа П2,
-    // п. 11).
+    // Row values in words, without Rust debug printing; `-sstdout` (diff review P2,
+    // item 11).
     for debug in [
         "Bool(", "Name(", "Names(", "Int(", "Ints(", "Levels(", "Range(", "Whole]",
     ] {
-        assert!(!help.contains(debug), "{debug} в справке");
+        assert!(!help.contains(debug), "{debug} in the help");
     }
     assert!(
         help.contains("-sstdout (value: %stderr): base;") && !help.contains("-dstdout"),

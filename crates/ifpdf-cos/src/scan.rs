@@ -1,10 +1,10 @@
-//! Скан файла по лексемам §7.2 для перестройки xref (бриф S1-61, Р3, «Скан») и позиции
-//! ключевых слов `endstream` и `endobj` для границы потока (Р4, Р8).
+//! A scan of the file by the tokens of §7.2 for the xref rebuild (brief S1-61, R3, 'Scan') and the
+//! positions of the keywords `endstream` and `endobj` for the stream boundary (R4, R8).
 //!
-//! Один линейный проход от `%PDF-` до конца: заголовки тел `N G obj`, `endobj`,
-//! словари после `trailer` и числа после `startxref`. Строки, комментарии и данные
-//! потоков скрывают своё содержимое. Курсор идёт только вперёд; прыжок через данные
-//! потока — двоичным поиском в позициях `endstream`, собранных одним поиском по байтам.
+//! One linear pass from `%PDF-` to the end: the body headers `N G obj`, `endobj`, the dictionaries
+//! after `trailer` and the numbers after `startxref`. Strings, comments and stream data hide their
+//! content. The cursor goes only forward; a jump over stream data is by binary search in the
+//! `endstream` positions collected by one search over the bytes.
 
 use crate::error::{Error, Limits, limit};
 use crate::indirect;
@@ -14,8 +14,8 @@ use crate::object::{Dict, ObjId};
 const ENDSTREAM: &[u8] = b"endstream";
 const ENDOBJ: &[u8] = b"endobj";
 
-/// Позиции `endstream` и `endobj` по байтам (вне лексем: и внутри строк и данных), по
-/// возрастанию. Каждого слова — не больше `Limits::chain_entries` (Р8).
+/// The positions of `endstream` and `endobj` by bytes (outside tokens: also inside strings and
+/// data), in ascending order. At most `Limits::chain_entries` of each word (R8).
 #[derive(Debug, Default)]
 pub(crate) struct Keywords {
     endstream: Vec<usize>,
@@ -23,7 +23,7 @@ pub(crate) struct Keywords {
 }
 
 impl Keywords {
-    /// Один проход по байтам с `from`.
+    /// One pass over the bytes from `from`.
     pub(crate) fn find(bytes: &[u8], from: usize, limits: &Limits) -> Result<Self, Error> {
         let mut keywords = Keywords::default();
         let mut at = from;
@@ -46,12 +46,12 @@ impl Keywords {
         Ok(keywords)
     }
 
-    /// Первый `endstream`, который начинается не раньше `at`.
+    /// The first `endstream` that starts not earlier than `at`.
     pub(crate) fn endstream_from(&self, at: usize) -> Option<usize> {
         first_from(&self.endstream, at)
     }
 
-    /// Первое слово `word`, которое начинается не раньше `at`.
+    /// The first word `word` that starts not earlier than `at`.
     pub(crate) fn from(&self, word: crate::indirect::Word, at: usize) -> Option<usize> {
         match word {
             crate::indirect::Word::Endstream => self.endstream_from(at),
@@ -59,7 +59,7 @@ impl Keywords {
         }
     }
 
-    /// Первый `endobj`, который начинается не раньше `at`.
+    /// The first `endobj` that starts not earlier than `at`.
     pub(crate) fn endobj_from(&self, at: usize) -> Option<usize> {
         first_from(&self.endobj, at)
     }
@@ -79,65 +79,67 @@ fn push(list: &mut Vec<usize>, at: usize, limits: &Limits, what: &str) -> Result
     Ok(())
 }
 
-/// Данные потока по скану: `stream` и первый `endstream` после него.
+/// The stream data by the scan: `stream` and the first `endstream` after it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Data {
-    /// `stream` на `keyword`, первый `endstream` после него — на `endstream`.
+    /// `stream` at `keyword`, the first `endstream` after it at `endstream`.
     Ended { keyword: usize, endstream: usize },
-    /// После `stream` на `keyword` нет `endstream` до конца файла: остаток — данные (п. 4).
+    /// After `stream` at `keyword` there is no `endstream` to the end of the file: the rest is the
+    /// data (item 4).
     Truncated { keyword: usize },
 }
 
-/// Заголовок тела, найденный сканом.
+/// A body header found by the scan.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Header {
     pub(crate) id: ObjId,
-    /// Начало `N`.
+    /// The start of `N`.
     pub(crate) start: usize,
-    /// Конец `endobj` этого тела; `None` — до следующего заголовка или конца файла его нет.
+    /// The end of the `endobj` of this body; `None` — there is none before the next header or the
+    /// end of the file.
     pub(crate) end: Option<usize>,
     pub(crate) data: Option<Data>,
 }
 
-/// Словарь после `trailer`.
+/// A dictionary after `trailer`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Trailer {
-    /// Начало слова `trailer`.
+    /// The start of the word `trailer`.
     pub(crate) at: usize,
     pub(crate) dict: Dict,
 }
 
-/// Итог скана; позиции — в срезе, который сканировался.
+/// The result of the scan; positions are in the slice that was scanned.
 #[derive(Debug, Default)]
 pub(crate) struct Scan {
     pub(crate) headers: Vec<Header>,
     pub(crate) trailers: Vec<Trailer>,
-    /// Начало слова `startxref` и число за ним.
+    /// The start of the word `startxref` and the number after it.
     pub(crate) startxrefs: Vec<(usize, u64)>,
     pub(crate) keywords: Keywords,
 }
 
-/// Словарь после `trailer`, который ещё не закрыт.
+/// A dictionary after `trailer` that is not yet closed.
 struct Pending {
     at: usize,
     start: usize,
     depth: usize,
 }
 
-/// Скан с `from` (начало `%PDF-`) до конца `bytes` (Р3, «Скан», п. 1–6).
+/// A scan from `from` (the start of `%PDF-`) to the end of `bytes` (R3, 'Scan', items 1–6).
 pub(crate) fn scan(bytes: &[u8], from: usize, limits: &Limits) -> Result<Scan, Error> {
     let keywords = Keywords::find(bytes, from, limits)?;
     let mut scan = Scan::default();
     let mut lexer = Lexer::new(bytes, from);
-    // Две лексемы перед текущей: заголовок — целое, целое, `obj` подряд.
+    // The two tokens before the current one: a header is an integer, an integer, `obj` in a row.
     let mut previous: [Option<Token>; 2] = [None, None];
-    // Тело, у которого ещё нет `endobj`.
+    // A body that has no `endobj` yet.
     let mut open = false;
     let mut after_trailer: Option<usize> = None;
     let mut after_startxref: Option<usize> = None;
     let mut pending: Option<Pending> = None;
     let mut items_left = limits.value_items;
-    // После незакрытой `<…` закрывающей `>` дальше нет: одиночная `<` — ошибка лексемы.
+    // After an unclosed `<…` there is no closing `>` further: a lone `<` is a token error.
     let mut angle_closes = true;
     loop {
         lexer.skip_trivia();
@@ -152,7 +154,7 @@ pub(crate) fn scan(bytes: &[u8], from: usize, limits: &Limits) -> Result<Scan, E
             match lexer.next() {
                 Ok(Some(token)) => Some(token),
                 Ok(None) => break,
-                // Незакрытая строка поглощает остаток файла (п. 2).
+                // An unclosed string swallows the rest of the file (item 2).
                 Err(_) if byte == b'(' => break,
                 Err(_) => {
                     angle_closes &= !lone_angle;
@@ -160,7 +162,7 @@ pub(crate) fn scan(bytes: &[u8], from: usize, limits: &Limits) -> Result<Scan, E
                 }
             }
         };
-        // Ошибка лексемы вне строк и комментариев — байт пропускается (п. 5).
+        // A token error outside strings and comments — the byte is skipped (item 5).
         let Some(token) = token else {
             lexer.set_position(at + 1);
             previous = [None, None];
@@ -215,7 +217,7 @@ pub(crate) fn scan(bytes: &[u8], from: usize, limits: &Limits) -> Result<Scan, E
                 && [&b"obj"[..], b"endobj", b"stream", b"trailer", b"startxref"]
                     .contains(&token.bytes(bytes))
             {
-                // Ключевое слово тела или файла в словаре — словарь не закрыт.
+                // A body or file keyword in a dictionary — the dictionary is not closed.
                 pending = None;
             }
         }
@@ -248,7 +250,7 @@ pub(crate) fn scan(bytes: &[u8], from: usize, limits: &Limits) -> Result<Scan, E
         } else if word(b"startxref") {
             after_startxref = Some(token.span.start);
         } else if word(b"stream") {
-            // Прыжок к первому `endstream` по байтам; `/Length` не используется (п. 3).
+            // A jump to the first `endstream` by bytes; `/Length` is not used (item 3).
             let keyword = token.span.start;
             let Some(endstream) = keywords.endstream_from(token.span.end) else {
                 if open && let Some(header) = scan.headers.last_mut() {
@@ -260,13 +262,13 @@ pub(crate) fn scan(bytes: &[u8], from: usize, limits: &Limits) -> Result<Scan, E
                 header.data = Some(Data::Ended { keyword, endstream });
             }
             let after = endstream + ENDSTREAM.len();
-            // Следующая лексема за `endstream` (п. 3): пробельные и комментарии — лексером,
-            // комментарий равен пробелу (§7.2.3). Первый `endobj` по байтам от её начала —
-            // она сама, если она `endobj` (тело кончается ею; `endobj` без границы лексер
-            // дальше прочтёт как другое слово); иначе — следующий `endobj`; нет — конец
-            // скана. Лексема за пробельными не разбирается: длинная строка или комментарий
-            // за `endstream` иначе читались бы здесь, а после возврата к `endobj` внутри
-            // них — снова, у каждого `stream` в них (n², Р8). Курсор назад не уходит.
+            // The next token after `endstream` (item 3): white space and comments by the lexer, a
+            // comment equals a space (§7.2.3). The first `endobj` by bytes from its start — it
+            // itself, if it is `endobj` (the body ends with it; an `endobj` without a boundary the
+            // lexer would later read as another word); otherwise the next `endobj`; none — the end
+            // of the scan. The token after the white space is not parsed: a long string or comment
+            // after `endstream` would otherwise be read here, and after the return to an `endobj`
+            // inside them — again, for every `stream` in them (n², R8). The cursor never goes back.
             let mut ahead = Lexer::new(bytes, after);
             ahead.skip_trivia();
             let Some(next) = keywords.endobj_from(ahead.position()) else {

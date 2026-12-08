@@ -1,13 +1,14 @@
-//! `-dKPreserve` растра (бриф S1-54 Ч1а, «Проверки», CLI). Ожидания — пиксели gs 10.08.0 на
-//! той же синтетике (`docs/tasks/S1-54/method/s154_ch1a_gs.py --dump`, строка `icc_cgats` без
-//! `/ri`; DeviceCMYK под `-sDefaultCMYKProfile` у gs совпала с ней, `measurements.md` §3), ±1.
+//! Raster `-dKPreserve` (brief S1-54 Ch1a, 'Checks', CLI). The expectations are gs 10.08.0 pixels
+//! on the same synthetics (`docs/tasks/S1-54/method/s154_ch1a_gs.py --dump`, the row `icc_cgats`
+//! without `/ri`; DeviceCMYK under `-sDefaultCMYKProfile` in gs coincided with it,
+//! `measurements.md` §3), ±1.
 mod common;
 
 use std::path::{Path, PathBuf};
 
 use common::{bin, call, dir};
 
-/// Входы: шесть значений §3, `0.5 0 0 1`, `0.5 0.3 0.2 0.1`.
+/// Inputs: the six values of §3, `0.5 0 0 1`, `0.5 0.3 0.2 0.1`.
 const VALS: [&str; 8] = [
     "0 0 0 1",
     "0 0 0 0.5",
@@ -43,7 +44,8 @@ const PAM: [[[u8; 4]; 8]; 2] = [
     ],
 ];
 
-/// gs `pamcmyk32`: `-dKPreserve=1 -dBlackPtComp=0` (замер ревью диффа Ч1а, `measurements.md`).
+/// gs `pamcmyk32`: `-dKPreserve=1 -dBlackPtComp=0` (measurement of the diff review Ch1a,
+/// `measurements.md`).
 const PAM_NO_BPC: [[u8; 4]; 8] = [
     [0, 0, 0, 255],
     [0, 0, 0, 140],
@@ -55,7 +57,7 @@ const PAM_NO_BPC: [[u8; 4]; 8] = [
     [143, 86, 61, 23],
 ];
 
-/// gs `tiffsep`, пластины Cyan, Magenta, Yellow, Black (0 — полная краска): `=1`, `=2`.
+/// gs `tiffsep`, the plates Cyan, Magenta, Yellow, Black (0 — full ink): `=1`, `=2`.
 const TIFFSEP: [[[u8; 4]; 8]; 2] = [
     [
         [255, 255, 255, 0],
@@ -87,7 +89,7 @@ fn fixture(path: &str) -> String {
         .to_string()
 }
 
-/// Профили — абсолютными путями (с относительным gs 10.08 падает).
+/// Profiles by absolute paths (with a relative one gs 10.08 fails).
 fn profile_keys() -> [String; 2] {
     [
         format!(
@@ -101,7 +103,7 @@ fn profile_keys() -> [String; 2] {
     ]
 }
 
-/// Страница 80 × 10 pt: восемь квадратов DeviceCMYK 10 × 10 входов [`VALS`].
+/// A page 80 × 10 pt: eight 10 × 10 DeviceCMYK squares of the inputs [`VALS`].
 fn write_input(d: &Path) {
     let content: String = VALS
         .iter()
@@ -115,7 +117,7 @@ fn write_input(d: &Path) {
             .to_string(),
         common::stream("", &content),
     ];
-    std::fs::write(d.join("in.pdf"), common::raw_pdf(&objs)).expect("вход");
+    std::fs::write(d.join("in.pdf"), common::raw_pdf(&objs)).expect("input");
 }
 
 fn run(d: &Path, device: &str, keys: &[&str], out: &str) -> std::process::Output {
@@ -138,12 +140,12 @@ fn run_with(
     call(&bin(), &args, d)
 }
 
-/// Пиксели центров квадратов `pamcmyk32`.
+/// Pixels of the square centres of `pamcmyk32`.
 fn pam_pixels(bytes: &[u8]) -> Vec<[u8; 4]> {
     let end = bytes
         .windows(7)
         .position(|w| w == b"ENDHDR\n")
-        .expect("заголовок PAM")
+        .expect("PAM header")
         + 7;
     let head = String::from_utf8_lossy(&bytes[..end]);
     let width: usize = head
@@ -160,7 +162,7 @@ fn pam_pixels(bytes: &[u8]) -> Vec<[u8; 4]> {
         .collect()
 }
 
-/// Отсчёты несжатого 8-битного TIFF одной плоскости (little-endian, как пишет `tiffsep`).
+/// Samples of an uncompressed 8-bit TIFF of one plane (little-endian, as `tiffsep` writes).
 fn tiff_samples(bytes: &[u8]) -> (usize, Vec<u8>) {
     let u16_at = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]) as usize;
     let u32_at = |at: usize| {
@@ -179,7 +181,7 @@ fn tiff_samples(bytes: &[u8]) -> (usize, Vec<u8>) {
         };
         tags.insert(u16_at(at), (kind, count, value));
     }
-    assert_eq!(tags.get(&259).map(|t| t.2), Some(1), "без сжатия");
+    assert_eq!(tags.get(&259).map(|t| t.2), Some(1), "no compression");
     let list = |tag: usize| -> Vec<usize> {
         let (kind, count, value) = tags[&tag];
         if count == 1 {
@@ -228,8 +230,8 @@ fn near(got: &[[u8; 4]], want: &[[u8; 4]; 8], what: &str) {
     }
 }
 
-/// `-dKPreserve=1|2` на `pamcmyk32` и `tiffsep`, `-dKPreserve=1 -dBlackPtComp=0` на
-/// `pamcmyk32` — пиксели gs ±1.
+/// `-dKPreserve=1|2` on `pamcmyk32` and `tiffsep`, `-dKPreserve=1 -dBlackPtComp=0` on
+/// `pamcmyk32` — gs pixels ±1.
 #[test]
 fn kpreserve_matches_gs() {
     let d = dir("kpreserve_gs");
@@ -271,8 +273,8 @@ fn kpreserve_matches_gs() {
     );
 }
 
-/// `-dKPreserve=0` и `-dKPreserve=1 -dKPreserve=0` (действует последнее) — выход побайтно
-/// как без ключа, код 0, без `Warning`.
+/// `-dKPreserve=0` and `-dKPreserve=1 -dKPreserve=0` (the last applies) — the output byte for byte
+/// as without the key, code 0, no `Warning`.
 #[test]
 fn kpreserve_zero_is_default() {
     let d = dir("kpreserve_zero");
@@ -287,19 +289,20 @@ fn kpreserve_zero_is_default() {
         assert!(!stderr.contains("Warning"), "{keys:?}: {stderr}");
         assert!(
             std::fs::read(d.join("zero.pam")).expect("PAM") == plain,
-            "{keys:?}: выход не как без ключа"
+            "{keys:?}: the output is not as without the key"
         );
     }
 }
 
-/// Отказ — код 1, файла нет: `-dKPreserve=1` на RGB-устройстве, `-dKPreserve=3`,
+/// A refusal — code 1, no file: `-dKPreserve=1` on an RGB device, `-dKPreserve=3`,
 /// `-dTextKPreserve=3`.
 #[test]
 fn kpreserve_refusals() {
     let d = dir("kpreserve_refused");
     write_input(&d);
-    // RGB — пробный оттиск `png16m -difPDFProof` (`png16m` без него отклоняется и без ключа;
-    // `-sOutputICCProfile` при пробном оттиске отклоняется сам): без ключа — код 0, файл есть.
+    // RGB is a proof print `png16m -difPDFProof` (`png16m` without it is rejected even without the
+    // key; `-sOutputICCProfile` is rejected by itself at a proof print): without a key — code 0,
+    // the file exists.
     let proof = ["-sDEVICE=png16m", "-difPDFProof"];
     let cmyk_only = &profile_keys()[1..];
     let plain = run_with(&d, &proof, cmyk_only, &[], "p.png");
@@ -309,7 +312,7 @@ fn kpreserve_refusals() {
         "{proof:?}: {}",
         String::from_utf8_lossy(&plain.stderr)
     );
-    assert!(d.join("p.png").exists(), "{proof:?}: файла нет");
+    assert!(d.join("p.png").exists(), "{proof:?}: no file");
     let refused = run_with(&d, &proof, cmyk_only, &["-dKPreserve=1"], "r.png");
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert_eq!(
@@ -319,7 +322,7 @@ fn kpreserve_refusals() {
     );
     assert!(
         !d.join("r.png").exists(),
-        "{proof:?} -dKPreserve=1: файл есть"
+        "{proof:?} -dKPreserve=1: the file exists"
     );
     assert!(stderr.contains("-dKPreserve=1"), "{proof:?}: {stderr}");
     for (device, key, out) in [
@@ -328,6 +331,6 @@ fn kpreserve_refusals() {
     ] {
         let result = run(&d, device, &[key], out);
         assert_eq!(result.status.code(), Some(1), "{device} {key}");
-        assert!(!d.join(out).exists(), "{device} {key}: файл есть");
+        assert!(!d.join(out).exists(), "{device} {key}: the file exists");
     }
 }

@@ -1,16 +1,15 @@
-//! CFF (бриф S1-18, Р5; research/25 §4.4): границы до FreeType, единичная
-//! FontMatrix в Top DICT, голый CFF из OpenType.
+//! CFF (brief S1-18, R5; research/25 §4.4): bounds before FreeType, an identity FontMatrix in the
+//! Top DICT, a bare CFF from OpenType.
 //!
-//! Вставка FontMatrix: Top DICT INDEX собирается заново, все смещения в
-//! переписанных словарях — 5-байтовые (оператор 29), поэтому длина нового Top
-//! DICT от значений смещений не зависит. Абсолютные смещения сдвигаются на
-//! разницу длины Top DICT INDEX: `CharStrings`, `Private`, `charset` > 2,
-//! `Encoding` > 1, `FDSelect`; `charset` 0–2 и `Encoding` 0–1 — встроенные
-//! таблицы (`src/cff/cffload.c` FreeType). FDArray собирается заново в конце
-//! программы со сдвинутыми `Private` своих словарей; FontMatrix подшрифтов не
-//! трогается (research/25 §18.4). `Subrs` отсчитывается от Private и не
-//! меняется. CFF2 и несколько шрифтов — `Later`; смещение внутрь заголовка,
-//! Name, Top DICT, String или Global Subr INDEX — `Broken`.
+//! FontMatrix insertion: the Top DICT INDEX is built anew, all offsets in the rewritten
+//! dictionaries are 5 bytes (operator 29), so the length of the new Top DICT does not depend on the
+//! offset values. Absolute offsets shift by the difference in the length of the Top DICT INDEX:
+//! `CharStrings`, `Private`, `charset` > 2, `Encoding` > 1, `FDSelect`; `charset` 0–2 and
+//! `Encoding` 0–1 are built-in tables (`src/cff/cffload.c` of FreeType). The FDArray is built anew
+//! at the end of the program with the shifted `Private` of its dictionaries; the FontMatrix of the
+//! sub-fonts is not touched (research/25 §18.4). `Subrs` is counted from Private and does not
+//! change. CFF2 and several fonts — `Later`; an offset into the header, Name, Top DICT, String or
+//! Global Subr INDEX — `Broken`.
 
 use crate::bytes::{be, byte, slice};
 use crate::program::{DEFAULT_MATRIX, Fault};
@@ -18,13 +17,13 @@ use crate::program::{DEFAULT_MATRIX, Fault};
 const BAD_INDEX: Fault = Fault::Broken("CFF: INDEX past the end of the program");
 const BAD_DICT: Fault = Fault::Broken("CFF: broken DICT");
 
-/// INDEX: конец и элементы (абсолютные диапазоны).
+/// INDEX: the end and the items (absolute ranges).
 pub(crate) struct Index {
     pub end: usize,
     pub items: Vec<(usize, usize)>,
 }
 
-/// INDEX с проверкой: `offSize` 1–4, смещения не убывают, конец в программе.
+/// INDEX with a check: `offSize` 1–4, offsets do not decrease, the end is within the program.
 pub(crate) fn read_index(data: &[u8], pos: usize) -> Result<Index, Fault> {
     let count = be(data, pos, 2).ok_or(BAD_INDEX)?;
     if count == 0 {
@@ -63,14 +62,14 @@ pub(crate) fn read_index(data: &[u8], pos: usize) -> Result<Index, Fault> {
     Ok(Index { end, items })
 }
 
-/// Операнд DICT: значение и диапазон сырых байтов.
+/// A DICT operand: the value and the range of the raw bytes.
 #[derive(Clone, Debug)]
 pub(crate) struct Operand {
     pub value: f64,
     pub raw: (usize, usize),
 }
 
-/// Запись DICT: оператор (`12 x` — 1200 + x), операнды, диапазон оператора.
+/// A DICT entry: the operator (`12 x` — 1200 + x), the operands, the range of the operator.
 #[derive(Clone, Debug)]
 pub(crate) struct Entry {
     pub op: u16,
@@ -78,7 +77,7 @@ pub(crate) struct Entry {
     pub op_raw: (usize, usize),
 }
 
-/// Вещественный операнд (оператор 30): nibble-запись; `i` — первый байт после 30.
+/// A real operand (operator 30): nibble notation; `i` — the first byte after 30.
 fn real(data: &[u8], mut i: usize, end: usize) -> Result<(f64, usize), Fault> {
     let mut text = String::new();
     loop {
@@ -101,7 +100,7 @@ fn real(data: &[u8], mut i: usize, end: usize) -> Result<(f64, usize), Fault> {
     }
 }
 
-/// Разбор DICT в `data[start..end]`.
+/// Parsing a DICT in `data[start..end]`.
 pub(crate) fn parse_dict(data: &[u8], start: usize, end: usize) -> Result<Vec<Entry>, Fault> {
     if end > data.len() || start > end {
         return Err(BAD_DICT);
@@ -181,14 +180,14 @@ pub(crate) fn parse_dict(data: &[u8], start: usize, end: usize) -> Result<Vec<En
     Ok(out)
 }
 
-/// 5-байтовое целое (оператор 29).
+/// A 5-byte integer (operator 29).
 fn int5(v: isize) -> Result<[u8; 5], Fault> {
     let v = i32::try_from(v).map_err(|_| Fault::Broken("CFF: offset is greater than 2³¹"))?;
     let b = v.to_be_bytes();
     Ok([29, b[0], b[1], b[2], b[3]])
 }
 
-/// INDEX из элементов (offSize — наименьший достаточный).
+/// An INDEX from items (offSize — the smallest sufficient).
 pub(crate) fn build_index(items: &[Vec<u8>]) -> Vec<u8> {
     if items.is_empty() {
         return vec![0, 0];
@@ -236,10 +235,10 @@ const FD_SELECT: u16 = 1237;
 #[cfg(test)]
 const CID_FONT_NAME: u16 = 1238;
 
-/// Единичная FontMatrix: `1 0 0 1 0 0 FontMatrix`.
+/// The identity FontMatrix: `1 0 0 1 0 0 FontMatrix`.
 const IDENTITY: [u8; 8] = [140, 139, 139, 140, 139, 139, 12, 7];
 
-/// Единственный неотрицательный целый операнд.
+/// The only non-negative integer operand.
 fn single(entry: &Entry) -> Result<usize, Fault> {
     match entry.operands.as_slice() {
         [o] if o.value >= 0.0 && o.value.fract() == 0.0 && o.value < 2_147_483_648.0 => {
@@ -249,7 +248,7 @@ fn single(entry: &Entry) -> Result<usize, Fault> {
     }
 }
 
-/// `Private`: размер и смещение.
+/// `Private`: size and offset.
 fn private(entry: &Entry) -> Result<(usize, usize), Fault> {
     match entry.operands.as_slice() {
         [size, offset]
@@ -263,7 +262,7 @@ fn private(entry: &Entry) -> Result<(usize, usize), Fault> {
     }
 }
 
-/// Сдвигается ли смещение записи: встроенные `charset` 0–2 и `Encoding` 0–1 — нет.
+/// Whether the offset of an entry shifts: the built-in `charset` 0–2 and `Encoding` 0–1 — no.
 fn shifts(entry: &Entry) -> Result<bool, Fault> {
     Ok(match entry.op {
         CHARSET => single(entry)? > 2,
@@ -273,7 +272,7 @@ fn shifts(entry: &Entry) -> Result<bool, Fault> {
     })
 }
 
-/// Абсолютное смещение лежит за заголовочными INDEX и в программе.
+/// The absolute offset lies beyond the header INDEXes and within the program.
 fn check_offset(offset: usize, header_end: usize, len: usize) -> Result<(), Fault> {
     if offset < header_end {
         return Err(Fault::Broken("CFF: offset into the header INDEXes"));
@@ -302,8 +301,8 @@ fn copy(out: &mut Vec<u8>, data: &[u8], range: (usize, usize)) -> Result<(), Fau
     Ok(())
 }
 
-/// Словарь заново: сдвигаемые смещения — 5-байтовые плюс `delta`; `FDArray` —
-/// `fd_array`; FontMatrix убирается, если `drop_matrix`.
+/// The dictionary anew: the shifted offsets are 5 bytes plus `delta`; `FDArray` — `fd_array`; the
+/// FontMatrix is removed if `drop_matrix`.
 fn rewrite(
     data: &[u8],
     entries: &[Entry],
@@ -335,14 +334,14 @@ fn rewrite(
     Ok(out)
 }
 
-/// FontMatrix записи: шесть чисел; иначе `None`.
+/// The FontMatrix of an entry: six numbers; otherwise `None`.
 fn matrix_of(entries: &[Entry]) -> Option<Option<[f64; 6]>> {
     let e = entries.iter().find(|e| e.op == FONT_MATRIX)?;
     let v: Vec<f64> = e.operands.iter().map(|o| o.value).collect();
     Some(<[f64; 6]>::try_from(v).ok())
 }
 
-/// Разобранный CFF: заголовочные INDEX и Top DICT.
+/// A parsed CFF: the header INDEXes and the Top DICT.
 pub(crate) struct Parsed {
     pub name: Index,
     pub top: Index,
@@ -352,7 +351,7 @@ pub(crate) struct Parsed {
     pub entries: Vec<Entry>,
 }
 
-/// Заголовок, Name, Top DICT, String и Global Subr INDEX.
+/// Header, Name, Top DICT, String and Global Subr INDEX.
 pub(crate) fn parse(data: &[u8]) -> Result<Parsed, Fault> {
     if data.len() < 4 {
         return Err(Fault::Broken("CFF: header is shorter than 4 bytes"));
@@ -389,13 +388,13 @@ pub(crate) fn parse(data: &[u8]) -> Result<Parsed, Fault> {
     })
 }
 
-/// Итог подготовки CFF.
+/// Result of the CFF preparation.
 pub(crate) struct Normalized {
     pub bytes: Vec<u8>,
     pub matrix: [f64; 6],
     pub cid: bool,
-    /// Матрицы ширины `/W` у CIDFontType0 (`research/25` §25.2); `None` — FDSelect не
-    /// читается.
+    /// The width matrices `/W` of a CIDFontType0 (`research/25` §25.2); `None` — the FDSelect is
+    /// not readable.
     pub widths: Option<CidMatrices>,
 }
 
@@ -438,13 +437,13 @@ impl CidMatrices {
     }
 }
 
-/// Линейная часть FontMatrix во `f32`.
+/// The linear part of the FontMatrix in `f32`.
 fn linear(m: [f64; 6]) -> [f32; 4] {
     [m[0] as f32, m[1] as f32, m[2] as f32, m[3] as f32]
 }
 
-/// Произведение a × b (строка на матрицу) во `f64` от `f32`, элементы — `f32`
-/// (`research/25` §25.1 п. 2).
+/// The product a × b (row by matrix) in `f64` from `f32`, the elements — `f32` (`research/25` §25.1
+/// item 2).
 fn product(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     let [a0, a1, a2, a3] = a.map(f64::from);
     let [b0, b1, b2, b3] = b.map(f64::from);
@@ -456,7 +455,7 @@ fn product(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     ]
 }
 
-/// FDSelect (форматы 0 и 3): FD по GID; битый — `None`.
+/// FDSelect (formats 0 and 3): the FD by GID; a broken one — `None`.
 fn fd_select(data: &[u8], at: usize, glyphs: usize, fds: usize) -> Option<Vec<u8>> {
     let ok = |fd: u8| usize::from(fd) < fds;
     match byte(data, at)? {
@@ -484,7 +483,7 @@ fn fd_select(data: &[u8], at: usize, glyphs: usize, fds: usize) -> Option<Vec<u8
     }
 }
 
-/// Матрицы ширины `/W` (см. [`CidMatrices`]).
+/// The width matrices `/W` (see [`CidMatrices`]).
 fn cid_matrices(
     data: &[u8],
     entries: &[Entry],
@@ -533,9 +532,9 @@ fn cid_matrices(
         .zip(fds.iter().skip(1))
         .filter_map(|(&cid, &fd)| Some((u16::try_from(cid).ok()?, fd)))
         .collect();
-    // Повтор CID в charset (битый charset): здесь остаётся наименьший FD, а FreeType
-    // рисует глиф последнего GID с этим CID (`src/cff/cffload.c:863` 2.15.0) — ширина и
-    // глиф могут взять разные FD (ревью диффа шага 6, п. 6: отметка, не правка).
+    // A repeated CID in the charset (a broken charset): here the smallest FD stays, while FreeType
+    // draws the glyph of the last GID with this CID (`src/cff/cffload.c:863` of 2.15.0) — the width
+    // and the glyph may take different FDs (diff review of step 6, item 6: a note, not an edit).
     by_cid.sort_unstable();
     by_cid.dedup_by_key(|&mut (cid, _)| cid);
     Some(CidMatrices {
@@ -545,7 +544,7 @@ fn cid_matrices(
     })
 }
 
-/// Голый CFF с единичной FontMatrix в Top DICT; границы проверены.
+/// A bare CFF with an identity FontMatrix in the Top DICT; the bounds are checked.
 pub(crate) fn normalize(data: &[u8]) -> Result<Normalized, Fault> {
     let p = parse(data)?;
     let entries = &p.entries;
@@ -593,7 +592,7 @@ pub(crate) fn normalize(data: &[u8]) -> Result<Normalized, Fault> {
     }
     check_private(entries, p.header_end, data.len())?;
 
-    // Длина нового Top DICT не зависит от значений смещений (все 5-байтовые).
+    // The length of the new Top DICT does not depend on the offset values (all are 5 bytes).
     let mut probe = rewrite(data, entries, 0, 0, true)?;
     probe.extend_from_slice(&IDENTITY);
     let old_len = p.top.end - p.name.end;
@@ -628,12 +627,13 @@ pub(crate) fn normalize(data: &[u8]) -> Result<Normalized, Fault> {
     })
 }
 
-/// Верхний словарь CID-keyed CFF без FontMatrix, у FD — FontMatrix (`research/25`
-/// §25.2): gs берёт FD × 1000 при верхней [0,001 …] по умолчанию, M = FD. FreeType
-/// применяет FontMatrix FD после единичной верхнего словаря (нормализация), так что
-/// для матрицы символа FontMatrix программы — единичная (ревью диффа шага 6, п. 1);
-/// иначе глиф — 10⁻³ от нужного. `true` — так; FontMatrix у части FD — `GsOnly`:
-/// FD без неё gs ведёт по причуде §25.2 (не замерено), FreeType — единичной.
+/// The top dictionary of a CID-keyed CFF without a FontMatrix, with a FontMatrix in the FD
+/// (`research/25` §25.2): gs takes the FD × 1000 with the top one [0.001 …] by default, M = FD.
+/// FreeType applies the FD FontMatrix after the identity one of the top dictionary (normalization),
+/// so for the glyph matrix the FontMatrix of the program is the identity (diff review of step 6,
+/// item 1); otherwise the glyph is 10⁻³ of what is needed. `true` — so; a FontMatrix in some of the
+/// FDs — `GsOnly`: gs handles an FD without it by a quirk of §25.2 (not measured), FreeType — as
+/// the identity.
 fn fd_scaled(entries: &[Entry], fd_dicts: &[Vec<Entry>]) -> Result<bool, Fault> {
     if matrix_of(entries).is_some() || !entries.iter().any(|e| e.op == ROS) {
         return Ok(false);
@@ -651,8 +651,9 @@ fn fd_scaled(entries: &[Entry], fd_dicts: &[Vec<Entry>]) -> Result<bool, Fault> 
     }
 }
 
-/// FontMatrix верхнего словаря и FD: есть ли ROS, верхняя, по FD (`None` — записи нет,
-/// `Some(None)` — битая). Для сухого прогона корпуса ([`crate::probe::font_matrices`]).
+/// The FontMatrix of the top dictionary and the FDs: whether there is a ROS, the top one, per FD
+/// (`None` — no entry, `Some(None)` — broken). For a dry run of the corpus
+/// ([`crate::probe::font_matrices`]).
 pub(crate) type Matrices = (
     bool,
     Option<Option<[f64; 6]>>,
@@ -674,15 +675,15 @@ pub(crate) fn font_matrices(data: &[u8]) -> Result<Matrices, Fault> {
     ))
 }
 
-/// Строка по SID: стандартные (0–390) — `None`, свои — из String INDEX.
+/// A string by SID: standard (0–390) — `None`, own — from the String INDEX.
 #[cfg(test)]
 fn string(data: &[u8], p: &Parsed, sid: usize) -> Option<Vec<u8>> {
     let (s, t) = *p.strings.items.get(sid.checked_sub(391)?)?;
     slice(data, s, t).map(<[u8]>::to_vec)
 }
 
-/// Имена шрифта (Name INDEX, FullName/FamilyName/CIDFontName по SID) — для
-/// теста Reserved Font Name (Р15).
+/// The font names (Name INDEX, FullName/FamilyName/CIDFontName by SID) — for the Reserved Font Name
+/// test (R15).
 #[cfg(test)]
 pub(crate) fn names(data: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
     let p = parse(data)?;
@@ -711,8 +712,8 @@ pub(crate) fn names(data: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
     Ok(out)
 }
 
-/// CID по charset CID-keyed CFF (форматы 0–2), без CID 0; не CID-keyed — пусто.
-/// Для сверки A5 на программах корпуса.
+/// The CIDs by the charset of a CID-keyed CFF (formats 0–2), without CID 0; not CID-keyed — empty.
+/// For the A5 comparison on the programs of the corpus.
 pub(crate) fn cids(data: &[u8]) -> Result<Vec<u32>, Fault> {
     let p = parse(data)?;
     if !p.entries.iter().any(|e| e.op == ROS) {
@@ -727,7 +728,7 @@ pub(crate) fn cids(data: &[u8]) -> Result<Vec<u32>, Fault> {
     charset_cids(data, &p.entries, glyphs)
 }
 
-/// CID глифов 1… по charset (форматы 0–2) Top DICT `entries`.
+/// The CIDs of glyphs 1… by the charset (formats 0–2) of the Top DICT `entries`.
 fn charset_cids(data: &[u8], entries: &[Entry], glyphs: usize) -> Result<Vec<u32>, Fault> {
     let Some(charset) = entries.iter().find(|e| e.op == CHARSET) else {
         return Ok((1..glyphs as u32).collect());
@@ -768,7 +769,7 @@ fn charset_cids(data: &[u8], entries: &[Entry], glyphs: usize) -> Result<Vec<u32
 mod widths_tests {
     use super::*;
 
-    /// Запись DICT с операндами `values` (сырые диапазоны не нужны правилу).
+    /// A DICT entry with operands `values` (the raw ranges are not needed by the rule).
     fn entry(op: u16, values: &[f64]) -> Entry {
         Entry {
             op,
@@ -784,9 +785,9 @@ mod widths_tests {
         entry(FONT_MATRIX, &[k, 0.0, 0.0, k, 0.0, 0.0])
     }
 
-    /// `research/25` §25.2: M = f32(FD × верхний); умолчания — [0,001 …] и единичная; нет
-    /// у верхнего, есть у FD — FD × 1000; без ROS — FontMatrix программы. Числа — правило
-    /// описания от входа (опыты e19).
+    /// `research/25` §25.2: M = f32(FD × top); the defaults — [0.001 …] and the identity; absent in
+    /// the top one, present in the FD — FD × 1000; without a ROS — the FontMatrix of the program.
+    /// The numbers — the rule of the description from the input (experiments e19).
     #[test]
     fn fd_matrix_by_rule() {
         let ros = entry(ROS, &[391.0, 392.0, 0.0]);
@@ -810,7 +811,7 @@ mod widths_tests {
             (f64::from((1.0f64 / 3.0) as f32) * f64::from(0.003f32)) as f32
         );
         assert_eq!(m(None, None), 0.001f32);
-        // Без ROS — FontMatrix программы, FD не в счёт.
+        // Without a ROS — the FontMatrix of the program, the FDs do not count.
         let plain = cid_matrices(&[], &[diag(1.0 / 2048.0)], &[], 10).unwrap();
         assert_eq!(
             plain.of_cid(7),
@@ -818,10 +819,10 @@ mod widths_tests {
         );
     }
 
-    /// Матрица символа CID-keyed CFF (ревью диффа шага 6, п. 1): без FontMatrix у
-    /// верхнего словаря и с FontMatrix у каждого FD — единичная (M = FD, §25.2); есть у
-    /// верхнего, нет у всех FD или нет ROS — FontMatrix программы; FontMatrix у части FD
-    /// — `GsOnly`.
+    /// The glyph matrix of a CID-keyed CFF (diff review of step 6, item 1): without a FontMatrix in
+    /// the top dictionary and with a FontMatrix in every FD — the identity (M = FD, §25.2); present
+    /// in the top one, absent in all FDs or no ROS — the FontMatrix of the program; a FontMatrix in
+    /// some of the FDs — `GsOnly`.
     #[test]
     fn fd_scaled_by_rule() {
         let ros = entry(ROS, &[391.0, 392.0, 0.0]);
@@ -847,16 +848,17 @@ mod widths_tests {
             with(None, &[None, Some(0.001)]),
             Err(Fault::GsOnly(_))
         ));
-        // Без ROS FD не в счёт.
+        // Without a ROS the FDs do not count.
         assert_eq!(fd_scaled(&[], &[vec![diag(0.001)]]), Ok(false));
     }
 
-    /// FDSelect форматов 3 и 0 и charset формата 2: FD глифа — по CID (CID ≠ GID); CID вне
-    /// charset — FD глифа 0; битый FDSelect (номер FD за FDArray) — `None`.
+    /// FDSelect of formats 3 and 0 and charset of format 2: the FD of a glyph — by CID (CID ≠ GID);
+    /// a CID outside the charset — the FD of glyph 0; a broken FDSelect (an FD number beyond the
+    /// FDArray) — `None`.
     #[test]
     fn fd_by_cid() {
-        // charset формата 2 с 3 (0–2 — встроенные): CID 100…108 у GID 1…9; FDSelect формата
-        // 3 с 10: GID 0…4 — FD 1, 5…9 — FD 0.
+        // A charset of format 2 with 3 (0–2 are built-in): CID 100…108 at GID 1…9; FDSelect of
+        // format 3 with 10: GID 0…4 — FD 1, 5…9 — FD 0.
         let mut data = vec![0u8; 3];
         data.extend_from_slice(&[2, 0, 100, 0, 8]);
         while data.len() < 10 {
@@ -878,12 +880,12 @@ mod widths_tests {
         );
         assert_eq!(fd(104), 0.001f32, "GID 5");
         assert_eq!(fd(108), 0.001f32, "GID 9");
-        assert_eq!(fd(50), fd(103), "вне charset — FD глифа 0");
-        // Номер FD за FDArray — FDSelect не читается.
+        assert_eq!(fd(50), fd(103), "outside the charset — FD of glyph 0");
+        // An FD number beyond the FDArray — the FDSelect is not readable.
         let mut broken = data.clone();
         broken[15] = 2;
         assert_eq!(cid_matrices(&broken, &entries, &fds, 10), None);
-        // FDSelect формата 0 (ревью диффа шага 6, п. 4): FD на каждый GID 0…9.
+        // FDSelect of format 0 (diff review of step 6, item 4): an FD for each GID 0…9.
         let mut zero = data[..10].to_vec();
         zero.extend_from_slice(&[0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0]);
         let entries = vec![
@@ -899,8 +901,8 @@ mod widths_tests {
         assert_eq!(fd(102), 0.001f32, "GID 3");
         assert_eq!(fd(107), half, "GID 8");
         assert_eq!(fd(108), 0.001f32, "GID 9");
-        assert_eq!(fd(50), half, "вне charset — FD глифа 0");
-        // Короче числа глифов — не читается.
+        assert_eq!(fd(50), half, "outside the charset — FD of glyph 0");
+        // Shorter than the glyph count — not readable.
         assert_eq!(cid_matrices(&zero[..20], &entries, &fds, 10), None);
     }
 }

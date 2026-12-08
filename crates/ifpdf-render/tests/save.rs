@@ -1,7 +1,8 @@
-//! A6 (бриф S1-25, часть 4): модель видит правки. Документ, правленный в памяти (новый
-//! поток `/Contents` страницы и новый MediaBox), рисуется так же, как он же после записи
-//! и нового открытия: `render(doc) == render(open(save(doc)))` побайтно, при полной записи.
-//! Дописывание — у продукта (бриф S1-51, Т1): `pdfe-incremental/tests/render_save.rs`.
+//! A6 (brief S1-25, part 4): the model sees edits. A document edited in memory (a new `/Contents`
+//! stream of the page and a new MediaBox) is rendered the same way as the same document after
+//! saving and reopening: `render(doc) == render(open(save(doc)))` byte for byte, with a full save.
+//! An incremental update belongs to the product (brief S1-51, T1):
+//! `pdfe-incremental/tests/render_save.rs`.
 mod common;
 
 use common::{Pdf, open, stream};
@@ -15,7 +16,7 @@ fn plates(doc: &Document) -> Plates {
     render(doc, &page, &Options::new(72)).unwrap().plates
 }
 
-/// Записи: полная `Auto`, `Compact`.
+/// Saves: full `Auto`, `Compact`.
 fn options() -> [SaveOptions; 2] {
     [
         SaveOptions::default(),
@@ -26,7 +27,7 @@ fn options() -> [SaveOptions; 2] {
     ]
 }
 
-/// Правка в памяти: новое содержимое и новый MediaBox страницы 3.
+/// Edit in memory: new content and a new MediaBox of page 3.
 fn edited() -> Document {
     let mut doc = open(&Pdf::new("0 0 60 40", "0 0 0 1 k 5 5 20 10 re f").bytes());
     let contents = doc
@@ -58,7 +59,7 @@ fn render_sees_edits_as_the_saved_file() {
     ));
     let doc = edited();
     let before = plates(&doc);
-    // Правка видна: другой размер и другие пластины, чем у исходника.
+    // The edit is visible: a different size and different plates than the source has.
     assert_eq!((before.width, before.height), (80, 50));
     assert_ne!(before, original);
     for options in options() {
@@ -68,8 +69,8 @@ fn render_sees_edits_as_the_saved_file() {
     }
 }
 
-/// Итог рендера страницы 1: пластины или ошибка без смещения — место ошибки в файле
-/// после полной записи другое.
+/// Result of rendering page 1: plates, or an error without an offset; after a full save the place
+/// of the error in the file is different.
 fn outcome(doc: &Document) -> Result<Plates, String> {
     let page = doc.page(1).unwrap().unwrap();
     render(doc, &page, &Options::new(72))
@@ -82,11 +83,11 @@ fn outcome(doc: &Document) -> Result<Plates, String> {
         })
 }
 
-/// Второй вид правки (ревью диффа части 4, п. 8): словарь потока формы `/X1` правится
-/// без смены данных (данные `Encoded` — ASCIIHex исходника как есть; новая `/Matrix`),
-/// форма `/X2` освобождена (`free`). Рендер в памяти равен рендеру после записи и нового
-/// открытия: пластины побайтно, когда содержимое рисует только `/X1`; та же ошибка
-/// (ресурс ссылается на отсутствующий объект), когда рисует и `/X2`.
+/// Second kind of edit (diff review of part 4, item 8): the dictionary of the form stream `/X1` is
+/// edited without changing its data (the data stay `Encoded`, the source's ASCIIHex as is; a new
+/// `/Matrix`), form `/X2` is freed (`free`). The in-memory render equals the render after saving
+/// and reopening: the plates byte for byte when the content draws only `/X1`; the same error (a
+/// resource refers to a missing object) when it draws `/X2` too.
 #[test]
 fn render_sees_stream_dict_edits_and_freed_resources_as_the_saved_file() {
     let hex: String = b"1 0 0 0 k 0 0 20 10 re f"
@@ -111,7 +112,7 @@ fn render_sees_stream_dict_edits_and_freed_resources_as_the_saved_file() {
         let mut doc = open(&bytes);
         doc.edit(ObjId::new(5, 0), |put| {
             let Put::Stream { dict, data } = put else {
-                panic!("не поток");
+                panic!("not a stream");
             };
             assert!(matches!(data, StreamData::Encoded(_)));
             dict.insert(
@@ -123,7 +124,7 @@ fn render_sees_stream_dict_edits_and_freed_resources_as_the_saved_file() {
         .unwrap();
         doc.free(ObjId::new(6, 0)).unwrap();
         let before = outcome(&doc);
-        // Правка видна: итог другой, чем у исходника.
+        // The edit is visible: the result differs from the source's.
         assert!(original.is_ok(), "{content}");
         assert_ne!(before, original, "{content}");
         if content.contains("X2") {

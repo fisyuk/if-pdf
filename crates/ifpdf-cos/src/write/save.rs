@@ -1,6 +1,6 @@
-//! Запись файла (бриф S1-25): полная запись (Р4), `/ID` (Р6), проверка выхода (Р14).
-//! Общие части — тела, трейлер, `/ID` — здесь; ими же продукт пишет секцию обновления
-//! (дописывание — `pdfe-incremental`, бриф S1-51, Т1) через [`super::update`].
+//! Writing a file (brief S1-25): the full write (R4), `/ID` (R6), the check of the output (R14).
+//! The shared parts — bodies, trailer, `/ID` — are here; the product writes the update section with
+//! them too (appending is `pdfe-incremental`, brief S1-51, T1) through [`super::update`].
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -268,7 +268,7 @@ pub fn trailer(store: &Store, size: u32) -> Result<Dict, Error> {
     Dict::from_pairs(pairs)
 }
 
-/// Первые 16 байт SHA-256.
+/// The first 16 bytes of SHA-256.
 fn digest16(parts: &[&[u8]]) -> Vec<u8> {
     let mut hasher = Sha256::new();
     for part in parts {
@@ -310,8 +310,8 @@ pub fn file_id(
     Object::Array(vec![Object::Str(first), Object::Str(second)])
 }
 
-/// Первая строка `/ID` исходника: прямой массив двух строк или ссылка на него. Иной
-/// `/ID` — как нет, с предупреждением `pdf.id`.
+/// The first `/ID` line of the source: a direct array of two strings or a reference to it. Any
+/// other `/ID` is as none, with the warning `pdf.id`.
 fn source_id(store: &Store, warnings: &mut Vec<Warning>) -> Option<Vec<u8>> {
     let value = store.trailer().get(b"ID")?;
     let resolved = match value {
@@ -327,7 +327,7 @@ fn source_id(store: &Store, warnings: &mut Vec<Warning>) -> Option<Vec<u8>> {
     if let Some(Object::Array(items)) = &resolved
         && let [Object::Str(first), Object::Str(_)] = items.as_slice()
     {
-        // An empty first string is no identifier (ISO 32000-1, 14.4; S1-60 Т24): as no /ID.
+        // An empty first string is no identifier (ISO 32000-1, 14.4; S1-60 T24): as no /ID.
         if first.is_empty() {
             warnings.push(Warning::new(
                 "pdf.id",
@@ -423,8 +423,8 @@ mod source_id_tests {
         (id, warnings)
     }
 
-    /// An empty first string gives the /ID of a source without /ID, with `pdf.id`; a
-    /// non-empty one is carried over without a warning (S1-60 Т24).
+    /// An empty first string gives the /ID of a source without /ID, with `pdf.id`; a non-empty one
+    /// is carried over without a warning (S1-60 T24).
     #[test]
     fn empty_first_string_is_no_id() {
         let empty = store("/Size 5 /Root 1 0 R /ID [<> <0102>]");

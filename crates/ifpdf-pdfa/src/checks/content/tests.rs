@@ -1,7 +1,7 @@
 use super::*;
 use ifpdf_cos::Bytes;
 
-/// Классический PDF из тел объектов с номера 1 (каталог — 1).
+/// A classic PDF from object bodies starting at number 1 (the catalog is 1).
 fn pdf(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let mut offsets = Vec::new();
@@ -54,10 +54,9 @@ fn run_pass(bytes: Vec<u8>, number: u8) -> Pass {
 
 const FORM: &str = "/Type /XObject /Subtype /Form /BBox [0 0 10 10]";
 
-/// Все виды потоков Т46: `/Contents` из двух частей и одной; форма по `Do` на двух
-/// страницах; неиспользуемая форма; ячейка узора; `/CharProcs` Type 3 (показанный и
-/// непоказанный глиф); `/G` мягкой маски прямого `ExtGState`; вид аннотации; кнопка с
-/// двумя состояниями.
+/// All kinds of T46 streams: `/Contents` of two parts and of one; a form by `Do` on two pages; an
+/// unused form; a pattern cell; Type 3 `/CharProcs` (a shown and a not shown glyph); the `/G` of
+/// the soft mask of a direct `ExtGState`; an annotation appearance; a button with two states.
 fn every_kind() -> Vec<u8> {
     pdf(&[
         obj("<< /Type /Catalog /Pages 2 0 R >>"),
@@ -175,7 +174,7 @@ fn used_set_and_stream_list_with_owners() {
     .collect();
     assert_eq!(pass.streams, expected);
     assert_eq!(pass.lexed, expected.len());
-    // Лексика без правил: факты потоков.
+    // The lexis without rules: the stream facts.
     let lexis = |target: Target| pass.lexis.get(&target).unwrap();
     assert_eq!(lexis(Target::Object(id(17))).unknown.count, 1);
     assert_eq!(lexis(Target::Object(id(20))).refs.count, 1);
@@ -184,10 +183,10 @@ fn used_set_and_stream_list_with_owners() {
     assert!(pass.lexis.values().all(|lexis| lexis.halt.is_none()));
 }
 
-/// 10⁴ страниц с одной формой: лексика формы — один раз (проверка 6).
+/// 10⁴ pages with one form: the lexis of the form — once (check 6).
 ///
-/// Size (S1-81-P5, audit B5): 10² pages. The assertion is a count (`lexed` = pages + 1), so a
-/// form lexed per page fails at any page count above 1.
+/// Size (S1-81-P5, audit B5): 10² pages. The assertion is a count (`lexed` = pages + 1), so a form
+/// lexed per page fails at any page count above 1.
 #[test]
 fn shared_form_is_lexed_once() {
     const PAGES: usize = 100;
@@ -216,8 +215,8 @@ fn shared_form_is_lexed_once() {
     assert_eq!(form.owners.len(), 1);
 }
 
-/// Лексер Т27 потока содержимого: `R`, `stream`, `endobj` — слова; хвост `ID…EI` не
-/// лексемы; после конца последней записи проход кончается на `BI`.
+/// The T27 lexer of a content stream: `R`, `stream`, `endobj` are words; the `ID…EI` tail is not
+/// tokens; after the end of the last record the pass ends at `BI`.
 #[test]
 fn content_lexer_has_no_object_stop_words() {
     let bytes = b"1 0 R 3000000000 stream 3000000001 endobj <0> BI /W 1 ID <1> EI <2> BI <3>";
@@ -232,8 +231,9 @@ fn content_lexer_has_no_object_stop_words() {
     assert!(scan.top.is_empty());
 }
 
-/// Лексер Т27 потока содержимого: стек открытых массивов и словарей ограничен (ревью диффа
-/// П3а-1а, п. 1) — поток из одних `[` кончает проход на пределе, `deep` — смещение лишнего.
+/// The T27 lexer of a content stream: the stack of open arrays and dictionaries is bounded (diff
+/// review of P3a-1a, item 1) — a stream of only `[` ends the pass at the limit, `deep` is the
+/// offset of the excess one.
 #[test]
 fn content_lexer_depth_is_bounded() {
     let bytes = vec![b'['; 1 << 20];
@@ -245,9 +245,9 @@ fn content_lexer_depth_is_bounded() {
     assert_eq!(content_depth(&Limits::default()), 65);
 }
 
-/// «Не проверено» прохода без повторов (ревью диффа П3а-1а, п. 7): 10⁴ отказов одного
-/// правила с одной причиной — одна запись с первой причиной и числом, другая причина —
-/// своя запись.
+/// 'Unchecked' of the pass without repeats (diff review of P3a-1a, item 7): 10⁴ refusals of one
+/// rule with one reason — one entry with the first reason and the number, another reason — an entry
+/// of its own.
 #[test]
 fn skipped_keeps_one_record_per_rule_and_cause() {
     let mut skipped = Skipped::default();
@@ -276,8 +276,8 @@ fn one_page(contents: &str, extra: &[Vec<u8>]) -> Vec<u8> {
     pdf(&objects)
 }
 
-/// 10⁵ + 1 вложенных `q` (проверка 6): перепись отказывает (`Limit` — `Engine`), лексика
-/// `/Contents` идёт и без стека считает глубину.
+/// 10⁵ + 1 nested `q` (check 6): the census refuses (`Limit` — `Engine`), the lexis of `/Contents`
+/// goes on and counts the depth without a stack.
 #[test]
 fn nested_saves_bomb() {
     let pass = run_pass(one_page(&"q ".repeat(100_001), &[]), 2);
@@ -292,7 +292,7 @@ fn nested_saves_bomb() {
     assert!(lexis.halt.is_none());
 }
 
-/// Форма, вызывающая себя (проверка 6): без паники, форма в перечне и лексика — раз.
+/// A form that calls itself (check 6): no panic, the form is in the list and its lexis — once.
 #[test]
 fn self_calling_form() {
     let form = stream(
@@ -304,8 +304,8 @@ fn self_calling_form() {
     assert!(pass.streams.contains_key(&Target::Object(id(5))));
 }
 
-/// Бюджет шагов кончился (проверка 6): лексика потока — `Budget`, записей не больше
-/// списанных шагов.
+/// The step budget ran out (check 6): the lexis of the stream — `Budget`, no more records than the
+/// steps charged.
 #[test]
 fn step_budget_runs_out() {
     let doc = Document::open(
@@ -327,9 +327,10 @@ fn step_budget_runs_out() {
     assert_eq!(budget, 0);
 }
 
-/// Повторная распаковка `each_operator` — в счёт бюджета вызова (ревью диффа П3а-1а, п. 4):
-/// перепись и распаковка прохода уложились (по 100 000 байт под Flate), на третью копию
-/// остатка нет — записей нет, лексика потока — `Unpack` (`Engine`).
+/// The repeated decompression of `each_operator` is charged to the call budget (diff review of
+/// P3a-1a, item 4): the census and the decompression of the pass fit (100,000 bytes each under
+/// Flate), nothing is left for a third copy — no records, the lexis of the stream — `Unpack`
+/// (`Engine`).
 #[test]
 fn second_unpack_is_charged_before_each_operator() {
     let data = ifpdf_cos::testing::zlib("0 g ".repeat(25_000).as_bytes());
@@ -366,8 +367,8 @@ fn second_unpack_is_charged_before_each_operator() {
     assert_eq!(work.left(), 50_000);
 }
 
-/// Бомба аннотаций `pdfa_p1::annotation_bomb_is_bounded` в размере `pages` × `refs`:
-/// страницы с одним массивом `/Annots` из `refs` ссылок на одну аннотацию с видом-формой.
+/// The annotation bomb `pdfa_p1::annotation_bomb_is_bounded` of size `pages` × `refs`: pages with
+/// one `/Annots` array of `refs` references to one annotation with a form appearance.
 fn annotation_bomb(pages: usize, refs: usize) -> Vec<u8> {
     let annots = pages + 3;
     let kids: Vec<String> = (0..pages)
@@ -397,7 +398,7 @@ fn annotation_bomb(pages: usize, refs: usize) -> Vec<u8> {
     pdf(&objects)
 }
 
-/// Проход с бюджетом шагов `budget`: списано шагов и сам проход.
+/// A pass with step budget `budget`: the steps charged and the pass itself.
 fn spent(bytes: Vec<u8>, budget: u64) -> (u64, Pass) {
     let doc = Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).unwrap();
     let limits = Limits::default();
@@ -411,13 +412,13 @@ fn spent(bytes: Vec<u8>, budget: u64) -> (u64, Pass) {
     (budget - left, pass)
 }
 
-/// Бомба аннотаций по счёту работы (ответ координатора 2026-12-06 в `stop.md`): работа
-/// прохода линейна по числу входов `/Annots` — у 300 × 2 000 входов их в 100 раз больше,
-/// чем у 30 × 200, и шагов не больше чем в 100 раз; вид-форма лексируется раз. Бюджет
-/// кончился — отказ переписи страниц (`Engine`), не паника.
+/// The annotation bomb by the work count (the coordinator's answer of 2026-12-06 in `stop.md`): the
+/// work of the pass is linear in the number of `/Annots` entries — 300 × 2,000 has 100 times more
+/// entries than 30 × 200, and no more than 100 times more steps; a form appearance is lexed once.
+/// The budget ran out — a refusal of the page census (`Engine`), not a panic.
 #[test]
 fn annotation_bomb_work_is_linear() {
-    // Без потолка шагов: счёт работы не обрезан бюджетом.
+    // No step cap: the work count is not cut by the budget.
     let full = u64::MAX;
     let (small, pass) = spent(annotation_bomb(30, 200), full);
     assert!(pass.cut.is_empty(), "{:?}", pass.cut);
@@ -425,7 +426,7 @@ fn annotation_bomb_work_is_linear() {
     let (big, pass) = spent(annotation_bomb(300, 2_000), full);
     assert!(pass.cut.is_empty(), "{:?}", pass.cut);
     assert_eq!(pass.lexed, 300 + 1);
-    println!("шаги прохода: 30 × 200 — {small}, 300 × 2 000 — {big}");
+    println!("pass steps: 30 × 200 — {small}, 300 × 2,000 — {big}");
     assert!(big > small && big <= 100 * small, "{small} → {big}");
     let (short, pass) = spent(annotation_bomb(300, 2_000), small);
     assert_eq!(short, small);
@@ -437,10 +438,10 @@ fn annotation_bomb_work_is_linear() {
     );
 }
 
-/// П3а-1б: набор, виды и перечень (бриф П3а-1б, шаг 1). `ExtGState` в форме `/G` и в виде
-/// аннотации; узор-заливка с `/ExtGState`, у которого мягкая маска с `/G`; форма с `/OC`
-/// OFF с `gs`, `Do` изображения и вложенной формы; имена в скрытом `BDC /OC`; форма двух
-/// видов (`Do` и вид аннотации).
+/// P3a-1b: the set, the appearances and the list (brief P3a-1b, step 1). An `ExtGState` in a form's
+/// `/G` and in an annotation appearance; a shading pattern with an `/ExtGState` whose soft mask has
+/// a `/G`; a form with `/OC` OFF with `gs`, `Do` of an image and of a nested form; names in a
+/// hidden `BDC /OC`; a form of two kinds (`Do` and an annotation appearance).
 #[test]
 fn graphics_set_kinds_and_list() {
     let bytes = pdf(&[
@@ -524,13 +525,13 @@ fn graphics_set_kinds_and_list() {
     assert_eq!(kinds(19), Some(Kinds::MASK));
     assert_eq!(kinds(21), Some(Kinds::MASK));
     assert!(kinds(16).unwrap().any(Kinds::APPEARANCE));
-    // Каждый поток перечня лексирован раз.
+    // Each stream of the list is lexed once.
     assert_eq!(pass.lexed, pass.streams.len());
     assert_eq!(pass.lexis.len(), pass.streams.len());
     assert!(pass.lexis.values().all(|lexis| lexis.names.is_empty()));
 }
 
-/// Ворота: проход идёт и при одних правилах П3а-1б; Т27 его не запускает.
+/// The gate: the pass runs also with the P3a-1b rules alone; T27 does not start it.
 #[test]
 fn gate_opens_for_graphics_rules() {
     assert!(gated(2, |tail| tail == "6.2.5-1"));
@@ -540,14 +541,14 @@ fn gate_opens_for_graphics_rules() {
     assert!(!gated(1, |_| false));
 }
 
-/// Приёмник, считающий находки по правилам и «не проверено» (проверка 6).
+/// A sink that counts the findings by rule and the 'unchecked' ones (check 6).
 #[derive(Default)]
 struct Count {
     found: BTreeMap<&'static str, usize>,
     unchecked: usize,
-    /// Причины «не проверено» по порядку.
+    /// The 'unchecked' reasons, in order.
     causes: Vec<Cause>,
-    /// Rules and reasons of «не проверено», in order (S1-60-P3b, K6).
+    /// Rules and reasons of 'unchecked', in order (S1-60-P3b, K6).
     reasons: Vec<(&'static str, String)>,
 }
 
@@ -575,8 +576,8 @@ impl super::super::Out for Count {
     fn note(&mut self, _code: &'static str, _text: String) {}
 }
 
-/// Проверка 6: 10⁴ страниц с одним `ExtGState` с `/TR` — в наборе одна запись (`graphics`
-/// судит запись набора раз: приёмник насчитывает одну находку).
+/// Check 6: 10⁴ pages with one `ExtGState` with `/TR` — one entry in the set (`graphics` judges a
+/// set entry once: the sink counts one finding).
 #[test]
 fn one_state_on_many_pages() {
     // Size (S1-81-P5, audit B5): 10² pages; the assertions are counts (one record, one
@@ -620,7 +621,7 @@ fn one_state_on_many_pages() {
     };
     let pass = pass(&doc, 2, &limits, &mut meter);
     super::super::graphics::run(&mut cx, &pass);
-    // Суд `graphics`: словарь `/TR` на 10⁴ страницах — одна находка 6.2.5-1.
+    // The `graphics` judgement: a `/TR` dictionary on 10⁴ pages — one finding of 6.2.5-1.
     let found: Vec<_> = count.found.iter().collect();
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(
@@ -636,12 +637,12 @@ fn one_state_on_many_pages() {
         .collect();
     assert_eq!(states.len(), 1);
     assert_eq!(states[0].1.page, 1);
-    // `/Contents` — поток каждой страницы (П3а-1а).
+    // `/Contents` is the stream of each page (P3a-1a).
     assert_eq!(pass.lexed, pages);
 }
 
-/// Проверка 6, Т53: скрытая форма зовёт себя по имени; цепочка из 10⁴ скрытых форм.
-/// Каждый поток лексирован раз, без паники.
+/// Check 6, T53: a hidden form calls itself by name; a chain of 10⁴ hidden forms. Each stream is
+/// lexed once, no panic.
 #[test]
 fn hidden_forms_are_lexed_once() {
     let hidden = |forms: usize| {
@@ -655,7 +656,7 @@ fn hidden_forms_are_lexed_once() {
             obj("<< /Type /OCG /Name (L) >>"),
         ];
         for index in 0..forms {
-            // Последняя форма зовёт первую (при одной — себя).
+            // The last form calls the first (with one form — itself).
             let next = if index + 1 == forms { 6 } else { index + 7 };
             objects.push(stream(
                 &format!("{FORM} /OC 5 0 R /Resources << /XObject << /H {next} 0 R >> >>"),
@@ -672,8 +673,7 @@ fn hidden_forms_are_lexed_once() {
     assert!(many.lexis.values().all(|lexis| lexis.halt.is_none()));
 }
 
-/// Страница с ресурсами `resources` и содержимым `contents` (объекты 1–4); `extra` — с
-/// номера 5.
+/// A page with resources `resources` and content `contents` (objects 1–4); `extra` — from number 5.
 fn color_page(resources: &str, contents: &str, extra: &[Vec<u8>]) -> Vec<u8> {
     let mut objects = vec![
         obj("<< /Type /Catalog /Pages 2 0 R >>"),
@@ -688,7 +688,7 @@ fn color_page(resources: &str, contents: &str, extra: &[Vec<u8>]) -> Vec<u8> {
     pdf(&objects)
 }
 
-/// Число мест Device-цвета потока `target` по семействам (Gray, RGB, CMYK).
+/// The number of places of the Device colour of stream `target` by family (Gray, RGB, CMYK).
 fn device(pass: &Pass, target: Target) -> [u64; 3] {
     pass.colors.device.get(&target).map_or([0; 3], |hits| {
         [hits.gray.count, hits.rgb.count, hits.cmyk.count]
@@ -697,8 +697,8 @@ fn device(pass: &Pass, target: Target) -> [u64; 3] {
 
 const PAGE: Target = Target::Contents(1);
 
-/// Т60 (а), (б): Device-операторы — по лексике, начальное DeviceGray — по рисованию;
-/// `BI /CS /RGB`; выбор без рисования — тоже употребление.
+/// T60 (a), (b): Device operators — by the lexis, the initial DeviceGray — by painting; `BI /CS
+/// /RGB`; a selection without painting is a use too.
 #[test]
 fn device_color_by_lexis_and_initial_gray() {
     let pass = run_pass(color_page("", "1 0 0 rg 0 0 1 1 re f", &[]), 2);
@@ -718,9 +718,9 @@ fn device_color_by_lexis_and_initial_gray() {
     assert_eq!(device(&pass, PAGE), [0, 1, 0]);
 }
 
-/// Т60 (б), Т85: `SC` and `sc` select no space, so the places of a Device space they set
-/// are those without them — the initial DeviceGray, a selection in the stream (counted
-/// once, by the lexis) and a colour inherited by a form.
+/// T60 (b), T85: `SC` and `sc` select no space, so the places of a Device space they set are those
+/// without them — the initial DeviceGray, a selection in the stream (counted once, by the lexis)
+/// and a colour inherited by a form.
 #[test]
 fn color_setter_without_selection_keeps_places() {
     let places = |contents: &str| device(&run_pass(color_page("", contents, &[]), 2), PAGE);
@@ -746,8 +746,8 @@ fn color_setter_without_selection_keeps_places() {
     );
 }
 
-/// Т61: независимый `/DefaultRGB` — запись употреблена, Device-цвета нет; Device-значение
-/// и ICC другого числа компонент — `/Default*` нет.
+/// T61: an independent `/DefaultRGB` — the entry is used, there is no Device colour; a Device value
+/// and an ICC with another number of components — there is no `/Default*`.
 #[test]
 fn default_spaces_replace_device_color() {
     let icc = |n: u8| stream(&format!("/N {n}"), "profile");
@@ -777,7 +777,7 @@ fn default_spaces_replace_device_color() {
         );
         assert_eq!(device(&pass, PAGE), [0, 1, 0], "{value}");
     }
-    // Ч.2: `/DefaultCMYK` DeviceN на 4 краски — независимый; ч.1 — нет.
+    // Part 2: a `/DefaultCMYK` DeviceN with 4 colourants is independent; part 1 — not.
     let devicen = "/ColorSpace << /DefaultCMYK [/DeviceN [/C /M /Y /K] /DeviceCMYK 5 0 R] >>";
     let tint = stream(
         "/FunctionType 4 /Domain [0 1 0 1 0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
@@ -788,9 +788,10 @@ fn default_spaces_replace_device_color() {
     assert_eq!(device(&run_pass(file, 1), PAGE), [0, 0, 1]);
 }
 
-/// Т61 (б): цвет, выбранный у страницы и унаследованный формой, — Device-цвет формы,
-/// если у формы нет своего `/Default*`; явный выбор пространства, равного `/DefaultCMYK`
-/// страницы, — не Device-цвет; с `k` у страницы — восстанавливается (остаток «строже»).
+/// T61 (b): a colour selected on the page and inherited by a form is the Device colour of the form
+/// if the form has no `/Default*` of its own; an explicit selection of a space equal to the page's
+/// `/DefaultCMYK` is not a Device colour; with `k` on the page — it is restored (the remainder is
+/// 'stricter').
 #[test]
 fn inherited_color_is_restored_by_the_form_context() {
     let form = stream(&format!("{FORM} /Resources << >>"), "0 0 1 1 re f");
@@ -809,8 +810,8 @@ fn inherited_color_is_restored_by_the_form_context() {
     assert_eq!(device(&pass, Target::Object(id(5))), [0, 0, 1]);
 }
 
-/// Т60 (в): `/CS` группы прозрачности страницы — Device-цвет страницы; `/Group` без
-/// `/S /Transparency` — не употребление.
+/// T60 (v): the `/CS` of the page transparency group is a Device colour of the page; a `/Group`
+/// without `/S /Transparency` is not a use.
 #[test]
 fn transparency_group_space_is_used() {
     let file = |group: &str| {
@@ -830,8 +831,8 @@ fn transparency_group_space_is_used() {
     assert_eq!(device(&pass, PAGE), [1, 0, 0]);
 }
 
-/// Т66: прозрачность страницы — `ca` < 1, `/BM /Compatible`, группа формы, изображение со
-/// `/SMask`; без них — нет.
+/// T66: page transparency — `ca` < 1, `/BM /Compatible`, a form group, an image with an `/SMask`;
+/// without them — none.
 #[test]
 fn page_transparency() {
     let transparent = |resources: &str, contents: &str, extra: &[Vec<u8>]| {
@@ -880,8 +881,8 @@ fn page_transparency() {
     ));
 }
 
-/// 6.2.4.2-2: OPM 1 при наложении и заливке ICC CMYK; наложение только заливки и обводка
-/// ICC CMYK — тоже; без наложения — нет.
+/// 6.2.4.2-2: OPM 1 with overprint and a fill of ICC CMYK; overprint of the fill only and a stroke
+/// of ICC CMYK — also; without overprint — none.
 #[test]
 fn overprint_mode_with_icc_cmyk() {
     let resources =
@@ -905,8 +906,8 @@ fn overprint_mode_with_icc_cmyk() {
     assert!(!opm("/OP true /OPM 1", "/G0 gs /C cs 0 0 0 1 sc"));
 }
 
-/// Проверка 6: словарь ресурсов, общий для страниц, разбирается на `/Default*` раз; у
-/// страниц с прямыми ресурсами — по разу на страницу.
+/// Check 6: a resource dictionary shared by pages is parsed for `/Default*` once; for pages with
+/// direct resources — once per page.
 #[test]
 fn defaults_are_read_once_per_resources() {
     let pages = 50;
@@ -952,8 +953,8 @@ fn gate_opens_for_color_rules() {
     assert!(gated(3, |tail| tail == "6.2.10-2"));
 }
 
-/// Итог суда правил П3а-2 (проверка 6 брифа П3а-2): приёмник, счётчики суда, шагов и
-/// байтов распаковки, потраченных судом.
+/// The outcome of the judgement of the P3a-2 rules (check 6 of brief P3a-2): the sink, the
+/// judgement counters, the steps and the decompression bytes spent by the judgement.
 struct Judged {
     count: Count,
     counts: super::super::color::Counts,
@@ -962,7 +963,7 @@ struct Judged {
 }
 
 impl Judged {
-    /// Находок правила с хвостом `tail`.
+    /// The findings of the rule with tail `tail`.
     fn found(&self, tail: &str) -> usize {
         self.count
             .found
@@ -972,7 +973,7 @@ impl Judged {
             .sum()
     }
 
-    /// Бюджет кончился: все правила П3а-2 части «не проверено» (`Engine`) — по разу.
+    /// The budget ran out: all P3a-2 rules of the part are 'unchecked' (`Engine`) — once each.
     fn exhausted(&self, number: u8) -> bool {
         self.count.unchecked == color_rules(number).len()
             && self
@@ -983,8 +984,8 @@ impl Judged {
     }
 }
 
-/// Проход по файлу `bytes` с полным бюджетом, затем суд правил П3а-2 части `number` с
-/// бюджетом шагов `budget` (`None` — остаток после прохода).
+/// A pass over file `bytes` with the full budget, then the judgement of the P3a-2 rules of part
+/// `number` with step budget `budget` (`None` — the remainder after the pass).
 fn judge_color(bytes: Vec<u8>, number: u8, budget: Option<u64>) -> Judged {
     let doc = Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).unwrap();
     let limits = Limits::default();
@@ -1022,7 +1023,7 @@ fn judge_color(bytes: Vec<u8>, number: u8, budget: Option<u64>) -> Judged {
     }
 }
 
-/// Поток с двоичными данными `data`.
+/// A stream with binary data `data`.
 fn binary(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
     out.extend_from_slice(data);
@@ -1030,7 +1031,7 @@ fn binary(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Заголовок профиля ICC версии 2: класс `class`, пространство `space`.
+/// An ICC version 2 profile header: class `class`, space `space`.
 fn icc_header(class: &[u8; 4], space: &[u8; 4]) -> Vec<u8> {
     let mut header = vec![0u8; 128];
     header[0..4].copy_from_slice(&128u32.to_be_bytes());
@@ -1041,10 +1042,10 @@ fn icc_header(class: &[u8; 4], space: &[u8; 4]) -> Vec<u8> {
     header
 }
 
-/// Проверка 6: Indexed с базой — собой и Separation с запасным — собой: обход конечен,
-/// каждая маска считается раз, находок и «не проверено» нет.
-/// Selection only (Т60 (а)): the content interpreter refuses these spaces, so a paint
-/// after them is in the initial DeviceGray (Т60 (б)), a finding outside the walk.
+/// Check 6: an Indexed with itself as its base and a Separation with itself as its alternate: the
+/// traversal is finite, each mask is counted once, there are no findings and no 'unchecked'.
+/// Selection only (T60 (a)): the content interpreter refuses these spaces, so a paint after them is
+/// in the initial DeviceGray (T60 (b)), a finding outside the walk.
 #[test]
 fn color_space_cycles_end() {
     for number in [1, 2] {
@@ -1061,18 +1062,19 @@ fn color_space_cycles_end() {
             number,
             None,
         );
-        assert_eq!(judged.counts.masks, 2, "часть {number}");
+        assert_eq!(judged.counts.masks, 2, "part {number}");
         assert!(judged.count.found.is_empty(), "{:?}", judged.count.found);
         assert_eq!(judged.count.unchecked, 0);
     }
 }
 
-/// Проверка 6: DeviceN на 10⁶ имён — находка 6.1.13-9 (ч.1 — 6.1.12-9) до обхода имён;
-/// с бюджетом 1 000 имена после бюджета не обходятся: шагов — ровно бюджет, правила
-/// «не проверено» (`Engine`), находка числа красок остаётся.
+/// Check 6: a DeviceN of 10⁶ names — the finding of 6.1.13-9 (part 1 — 6.1.12-9) before the names
+/// are traversed; with a budget of 1,000 the names after the budget are not traversed: the steps
+/// are exactly the budget, the rules are 'unchecked' (`Engine`), the finding of the colourant count
+/// stays.
 ///
-/// Size (S1-81-P5, audit B5): 10⁴ names, not 10⁶ — still ten times the budget of 1 000 and
-/// far above the colorant limit, so both the full walk and the cut one are reached.
+/// Size (S1-81-P5, audit B5): 10⁴ names, not 10⁶ — still ten times the budget of 1 000 and far
+/// above the colorant limit, so both the full walk and the cut one are reached.
 #[test]
 fn device_n_with_a_million_names() {
     const NAMES: u64 = 10_000;
@@ -1101,12 +1103,12 @@ fn device_n_with_a_million_names() {
     assert_eq!(first.count.unchecked, 0);
 }
 
-/// Проверка 6: `/Colorants` на 10⁵ записей, все — один косвенный Separation: шагов
-/// линейно по записям (запись — шаг цикла и шаг пространства), маска Separation — раз;
-/// с бюджетом 1 000 — «не проверено» (`Engine`) без паники.
+/// Check 6: `/Colorants` of 10⁵ entries, all one indirect Separation: the steps are linear in the
+/// entries (an entry is a loop step and a space step), the Separation mask — once; with a budget of
+/// 1,000 — 'unchecked' (`Engine`), no panic.
 ///
-/// Size (S1-81-P5, audit B5): 10⁴ entries, not 10⁵ — the step count is asserted per entry,
-/// and 10⁴ is still ten times the budget of 1 000.
+/// Size (S1-81-P5, audit B5): 10⁴ entries, not 10⁵ — the step count is asserted per entry, and 10⁴
+/// is still ten times the budget of 1 000.
 #[test]
 fn colorants_with_a_hundred_thousand_entries() {
     let entries = 10_000u64;
@@ -1140,8 +1142,8 @@ fn colorants_with_a_hundred_thousand_entries() {
     assert!(cut.exhausted(2), "{:?}", cut.count.causes);
 }
 
-/// Проверка 6: 10⁴ Separation одного имени с разными потоками `tintTransform` — каждый
-/// сравнивается раз с первым (сравнений 10⁴ − 1, не попарно), 6.2.4.4-2 нарушено.
+/// Check 6: 10⁴ Separations of one name with different `tintTransform` streams — each is compared
+/// once with the first (10⁴ − 1 comparisons, not pairwise), 6.2.4.4-2 is violated.
 #[test]
 fn separations_of_one_name_are_compared_with_the_first() {
     let spaces = 10_000usize;
@@ -1173,9 +1175,9 @@ fn separations_of_one_name_are_compared_with_the_first() {
     assert_eq!(judged.count.unchecked, 0);
 }
 
-/// Review of the П3а-2 diff, remark 2: two Separations of one name whose tint functions
-/// differ only past the comparison depth give 6.2.4.4-2 "unchecked" (`File`), not a pass;
-/// the same pair nested 4 levels is compared and is a finding.
+/// Review of the P3a-2 diff, remark 2: two Separations of one name whose tint functions differ only
+/// past the comparison depth give 6.2.4.4-2 "unchecked" (`File`), not a pass; the same pair nested
+/// 4 levels is compared and is a finding.
 #[test]
 fn deep_tint_functions_are_unchecked() {
     let pair = |levels: usize, number: u8| {
@@ -1223,9 +1225,9 @@ fn deep_tint_functions_are_unchecked() {
     }
 }
 
-/// Проверка 6: бомба Flate в профиле ICC (16 МиБ из 128 байт заголовка и нулей) —
-/// распаковка в бюджете вызова [`ICC_BUDGET`](super::super::color::ICC_BUDGET), заголовок
-/// прочитан и судится (класс `abst` — 6.2.4.2-1), прочие правила не «не проверено».
+/// Check 6: a Flate bomb in an ICC profile (16 MiB from a 128-byte header and zeros) — the
+/// decompression is within the call budget [`ICC_BUDGET`](super::super::color::ICC_BUDGET), the
+/// header is read and judged (class `abst` — 6.2.4.2-1), the other rules are not 'unchecked'.
 #[test]
 fn icc_flate_bomb_reads_the_header() {
     let mut profile = icc_header(b"abst", b"RGB ");
@@ -1251,7 +1253,7 @@ fn icc_flate_bomb_reads_the_header() {
     );
 }
 
-/// Изображение JPX с данными `data` на странице.
+/// A JPX image with data `data` on a page.
 fn jpx_page(data: &[u8]) -> Vec<u8> {
     color_page(
         "/XObject << /Im0 5 0 R >>",
@@ -1263,7 +1265,7 @@ fn jpx_page(data: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Коробка JP2: длина `length`, тип `kind`, тело `body`.
+/// A JP2 box: length `length`, type `kind`, body `body`.
 fn jp2_box(length: u32, kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = length.to_be_bytes().to_vec();
     out.extend_from_slice(kind);
@@ -1271,11 +1273,11 @@ fn jp2_box(length: u32, kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Проверка 6: JPX с 10⁵ коробок `colr` — шаг на коробку, все спецификации прочитаны
-/// (APPROX 1 ни у одной — 6.2.8.3-2); с бюджетом 1 000 — «не проверено» (`Engine`).
+/// Check 6: a JPX with 10⁵ `colr` boxes — a step per box, all specifications read (none has APPROX
+/// 1 — 6.2.8.3-2); with a budget of 1,000 — 'unchecked' (`Engine`).
 ///
-/// Size (S1-81-P5, audit B5): 10⁴ boxes, not 10⁵ — the step count is asserted per box, and
-/// 10⁴ is still ten times the budget of 1 000.
+/// Size (S1-81-P5, audit B5): 10⁴ boxes, not 10⁵ — the step count is asserted per box, and 10⁴ is
+/// still ten times the budget of 1 000.
 #[test]
 fn jpx_with_a_hundred_thousand_colr_boxes() {
     let boxes = 10_000u64;
@@ -1294,8 +1296,8 @@ fn jpx_with_a_hundred_thousand_colr_boxes() {
     assert!(cut.exhausted(2), "{:?}", cut.count.causes);
 }
 
-/// Проверка 6: коробка `jp2h` длиннее потока — тело до конца потока, вложенные коробки
-/// прочитаны (`ihdr` на 5 каналов — 6.2.8.3-1), без паники.
+/// Check 6: a `jp2h` box longer than the stream — the body goes to the end of the stream, the
+/// nested boxes are read (`ihdr` with 5 channels — 6.2.8.3-1), no panic.
 #[test]
 fn jpx_box_longer_than_the_stream() {
     let ihdr = jp2_box(22, b"ihdr", &[0, 0, 0, 1, 0, 0, 0, 1, 0, 5, 7, 7, 0, 0]);
@@ -1305,8 +1307,8 @@ fn jpx_box_longer_than_the_stream() {
     assert_eq!(judged.count.unchecked, 0);
 }
 
-/// 10⁴ страниц с ресурсами `resources(n)` и содержимым `contents`; объекты с номера 5 —
-/// `extra`, страницы — после них.
+/// 10⁴ pages with resources `resources(n)` and content `contents`; the objects from number 5 are
+/// `extra`, the pages come after them.
 fn many_pages(
     pages: usize,
     resources: impl Fn(usize) -> String,
@@ -1334,8 +1336,8 @@ fn many_pages(
     pdf(&objects)
 }
 
-/// Проверка 6: 10⁴ страниц с одним общим `/DefaultRGB` и одним профилем — профиль
-/// прочитан раз, Device-цвета нет.
+/// Check 6: 10⁴ pages with one shared `/DefaultRGB` and one profile — the profile is read once,
+/// there is no Device colour.
 ///
 /// Size (S1-81-P5, audit B5): 10² pages; the assertion is a count (one profile read).
 #[test]
@@ -1359,9 +1361,9 @@ fn one_default_profile_on_many_pages_is_read_once() {
     assert_eq!(judged.count.unchecked, 0);
 }
 
-/// Проверка 6: 10⁴ страниц, у каждой прямой `/DefaultRGB [/ICCBased 5 0 R]`, общий
-/// Indexed DeviceRGB — маска Indexed считается раз, профиль прочитан раз, находок
-/// Device-цвета нет.
+/// Check 6: 10⁴ pages, each with a direct `/DefaultRGB [/ICCBased 5 0 R]`, a shared Indexed
+/// DeviceRGB — the Indexed mask is counted once, the profile is read once, there are no Device
+/// colour findings.
 ///
 /// Size (S1-81-P5, audit B5): 10² pages; the assertions are counts (one mask, one profile).
 #[test]
@@ -1428,9 +1430,9 @@ fn deep_color_space_chain_is_cut() {
     }
 }
 
-/// Font facts of П3б (S1-60-P3b, step 1): shows by font object with the codes of the
-/// strings shown, split by render mode 3; a direct font by the name of its lookup; a font
-/// only referenced by `Tf` is in the used set and not shown.
+/// Font facts of P3b (S1-60-P3b, step 1): shows by font object with the codes of the strings shown,
+/// split by render mode 3; a direct font by the name of its lookup; a font only referenced by `Tf`
+/// is in the used set and not shown.
 #[test]
 fn font_facts_follow_the_shows() {
     let helvetica = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
@@ -1482,7 +1484,7 @@ fn font_facts_follow_the_shows() {
     assert_eq!(facts.code_bytes, bytes);
 }
 
-/// A set with only П3б rules runs the pass (S1-60-P3b, step 1 gate).
+/// A set with only P3b rules runs the pass (S1-60-P3b, step 1 gate).
 #[test]
 fn font_rules_open_the_gate() {
     assert!(gated(2, |tail| tail == "6.2.11.4.1-1"));

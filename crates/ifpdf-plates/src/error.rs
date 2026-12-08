@@ -1,4 +1,4 @@
-//! Ошибка кодеров пластин.
+//! Error of the plate encoders.
 
 use std::fmt;
 

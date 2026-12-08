@@ -1,13 +1,14 @@
-//! JPX `colr` 17 (серое) без `/ColorSpace` (бриф S1-17, Р11): gs переводит серое своим
-//! профилем, а не рецептом, поэтому перевод — таблица чёрного ящика «серое → 4 пластины»
-//! `data/jpx-sgray.tsv`, снятая с gs 10.08.0 под рецептом S1-15 (`method/m4_colr.py`,
-//! замер М4). Таблица верна только при профиле вывода рецепта (`ISOcoated_v2_bas.ICC`):
-//! выбор — по равенству байтов профиля вывода [`Options::profiles`](crate::Options).
+//! JPX `colr` 17 (gray) without `/ColorSpace` (brief S1-17, R11): gs converts the gray with its own
+//! profile, not the recipe's, so the conversion is the table of the black box 'gray → 4 plates'
+//! `data/jpx-sgray.tsv`, taken from gs 10.08.0 under the S1-15 recipe (`method/m4_colr.py`,
+//! measurement M4). The table is valid only with the recipe output profile
+//! (`ISOcoated_v2_bas.ICC`): the choice — by equality of the bytes of the output profile
+//! [`Options::profiles`](crate::Options).
 //!
-//! Замер М4: вход таблицы — число после `/Decode` (у `[1 0]` выход отражён); 8 бит — 256
-//! входов; `tiffsep` = `psdcmyk16` >> 8 у всех строк; `/Intent` словаря и `ri` состояния
-//! меняют выход — по таблице на намерение. 16 бит gs различает 32 359 выходов, и вход —
-//! не старший байт: R7+.
+//! Measurement M4: the table input is the number after `/Decode` (for `[1 0]` the output is
+//! reflected); 8 bit — 256 inputs; `tiffsep` = `psdcmyk16` >> 8 for all rows; the `/Intent` of the
+//! dictionary and the `ri` of the state change the output — a table per intent. At 16 bit gs
+//! distinguishes 32 359 outputs, and the input is not the high byte: R7+.
 
 use std::sync::OnceLock;
 
@@ -15,14 +16,15 @@ use ifpdf_color::Intent;
 
 const TABLE: &str = include_str!("../../data/jpx-sgray.tsv");
 
-/// Профиль вывода рецепта S1-15 (`crates/ifpdf-color/profiles/gsref.txt`).
+/// The output profile of the S1-15 recipe (`crates/ifpdf-color/profiles/gsref.txt`).
 pub(crate) const RECIPE_OUTPUT: &[u8] =
     include_bytes!("../../../ifpdf-color/profiles/ISOcoated_v2_bas.ICC");
 
-/// RGB рецепта: `colr` 16 — ICCBased с ним (Р11), у gs равно `DeviceRGB` при нём (М4).
+/// The RGB of the recipe: `colr` 16 — ICCBased with it (R11), in gs equal to `DeviceRGB` with it
+/// (M4).
 pub(crate) const RECIPE_RGB: &[u8] = include_bytes!("../../../ifpdf-color/profiles/sRGB.icc");
 
-/// Значения C, M, Y, K (16 бит) на вход 0…255.
+/// The C, M, Y, K values (16 bit) for the input 0…255.
 pub(crate) type Table = [[u16; 4]; 256];
 
 const INTENTS: [Intent; 4] = [
@@ -41,7 +43,7 @@ fn name(intent: Intent) -> &'static str {
     }
 }
 
-/// Таблица намерения `intent`.
+/// The table of the intent `intent`.
 pub(crate) fn table(intent: Intent) -> &'static Table {
     static TABLES: OnceLock<Box<[Table; 4]>> = OnceLock::new();
     let tables = TABLES.get_or_init(|| Box::new(parse(TABLE)));
@@ -54,8 +56,8 @@ pub(crate) fn table(intent: Intent) -> &'static Table {
     }
 }
 
-/// Разбор файла: строки «намерение, вход, C M Y K»; неполный файл — ошибка сборки
-/// теста (`tests` ниже), а не рендера.
+/// File parsing: lines 'intent, input, C M Y K'; an incomplete file — an error of the test build
+/// (`tests` below), not of the render.
 fn parse(text: &str) -> [Table; 4] {
     let mut out = [[[0u16; 4]; 256]; 4];
     for line in text
@@ -84,8 +86,8 @@ fn parse(text: &str) -> [Table; 4] {
     out
 }
 
-/// Вход таблицы для числа `f` 8-битного отсчёта после `/Decode` («тождество» или
-/// «инверсия», §3.2: f = байт · f32(1/255)).
+/// The table input for the number `f` of an 8-bit sample after `/Decode` ('identity' or
+/// 'inversion', §3.2: f = byte · f32(1/255)).
 pub(crate) fn input(f: f32) -> usize {
     (f64::from(f) * 255.0).round().clamp(0.0, 255.0) as usize
 }
@@ -94,8 +96,8 @@ pub(crate) fn input(f: f32) -> usize {
 mod tests {
     use super::*;
 
-    /// Файл полон: 4 намерения × 256 входов, у каждого — 4 числа; крайние строки — как
-    /// в выводе замера (вход 0 — C M Y K, отличные от 0; вход 255 — белое, 0).
+    /// The file is complete: 4 intents × 256 inputs, each with 4 numbers; the edge rows — as in the
+    /// measurement output (input 0 — C M Y K other than 0; input 255 — white, 0).
     #[test]
     fn table_is_complete() {
         let mut seen = [[false; 256]; 4];
@@ -108,10 +110,10 @@ mod tests {
             let i = INTENTS
                 .iter()
                 .position(|&k| name(k) == f[0])
-                .expect("намерение");
+                .expect("intent");
             let input: usize = f[1].parse().unwrap();
             assert_eq!(f[2].split(' ').count(), 4, "{line}");
-            assert!(!seen[i][input], "повтор {line}");
+            assert!(!seen[i][input], "repeat {line}");
             seen[i][input] = true;
         }
         assert!(seen.iter().all(|s| s.iter().all(|&b| b)));
@@ -120,7 +122,7 @@ mod tests {
         assert_eq!(relative[255], [0; 4]);
     }
 
-    /// Вход — байт отсчёта и после «инверсии»: f = b·f32(1/255) даёт b у всех 256.
+    /// The input is the sample byte also after 'inversion': f = b·f32(1/255) gives b for all 256.
     #[test]
     fn input_round_trips_bytes() {
         for b in 0..=255u8 {

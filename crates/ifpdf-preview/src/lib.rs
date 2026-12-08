@@ -6,6 +6,8 @@
 //!   flat image with PNG, JPEG and TIFF files ([`Image`]).
 //! - An RGB or gray device page by the standard (brief S1-71 P2b): rendering in device space and
 //!   k × k averaging ([`device_max_k`]).
+//! - The 1-bit image of the gray path (brief S1-78 P5b): screen or error diffusion of a gray
+//!   [`Image`] ([`Image::halftone`]) and its PBM, PNG and TIFF files ([`OneBitImage`]).
 //!
 //! # Examples
 //!
@@ -35,12 +37,13 @@
     )
 )]
 
-// Превью из пластин (бриф S1-21, Р5, Р6, Р11) и файл превью на нём (Р7).
+// The preview from plates (brief S1-21, R5, R6, R11) and the preview file on it (R7).
 mod composite;
 mod device;
 mod encode;
 mod file;
 mod image;
+mod onebit;
 mod plates;
 mod srgb;
 pub use composite::{Composed, NO_EQUIVALENT, block_average, compose, shift};
@@ -50,6 +53,7 @@ pub use file::{
     Outcome, check_input, preview_file,
 };
 pub use image::{FileProfile, Image, Samples, TiffCompression, png_keyword};
+pub use onebit::{Halftone, OneBitCompression, OneBitImage, Screen, ScreenInk};
 pub use plates::{
     DevicePage, NO_AA, Preview, PreviewOptions, device_max_k, device_memory, own_memory, preview,
     preview_max_k,

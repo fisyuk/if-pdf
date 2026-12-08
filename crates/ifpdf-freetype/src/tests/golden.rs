@@ -1,12 +1,11 @@
-//! A4 одним тестом (бриф S1-18): те же вызовы у фасада (с хуком Р4) и у
-//! FreeType Homebrew через `dlopen` (macOS) — ошибки, cbox,
-//! `linearHoriAdvance`, метрики, сегменты контура и растры с `left`/`top`
-//! побайтно равны; выход фасада по каждому случаю равен эталонному хешу
-//! `tests/golden.txt` на всех ОС. Хеши пишутся только из прогона со сверкой с
-//! Homebrew: `PDFE_GOLDEN_WRITE=1 cargo test -p ifpdf-freetype golden`.
+//! A4 as one test (brief S1-18): the same calls on the facade (with the R4 hook) and on Homebrew
+//! FreeType through `dlopen` (macOS) — errors, cbox, `linearHoriAdvance`, metrics, outline segments
+//! and rasters with `left`/`top` are equal byte for byte; the facade's output for each case equals
+//! the reference hash in `tests/golden.txt` on all OSes. The hashes are written only from a run
+//! with a comparison against Homebrew: `PDFE_GOLDEN_WRITE=1 cargo test -p ifpdf-freetype golden`.
 //!
-//! Случаи с пометкой `llp64` — переполнение `FT_Long` на Windows (бриф, A4):
-//! расхождение там — строка в stderr, не провал.
+//! Cases marked `llp64` — an `FT_Long` overflow on Windows (brief, A4): a divergence there is a
+//! line on stderr, not a failure.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -21,16 +20,16 @@ fn golden_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden.txt")
 }
 
-/// Программа шрифта A4.
+/// An A4 font program.
 #[derive(Clone)]
 pub(crate) struct Font {
     pub name: String,
     pub bytes: Arc<[u8]>,
-    /// TrueType: растр с ppem 2048 и флаги TrueType; иначе 1000 и флаги PS.
+    /// TrueType: a raster with ppem 2048 and the TrueType flags; otherwise 1000 and the PS flags.
     pub truetype: bool,
 }
 
-/// Liberation и фикстуры Р15 (если уже собраны).
+/// Liberation and the R15 fixtures (if already built).
 pub(crate) fn fonts() -> Vec<Font> {
     let mut out: Vec<Font> = LIBERATION
         .iter()
@@ -65,7 +64,7 @@ pub(crate) fn fonts() -> Vec<Font> {
     out
 }
 
-/// Одна сторона сверки: фасад или Homebrew. Ошибка — код `FT_Error`.
+/// One side of the comparison: the facade or Homebrew. An error — the `FT_Error` code.
 pub(crate) trait Side {
     fn set_size(&mut self, w: i64, h: i64, xr: u32, yr: u32) -> Result<(), i32>;
     fn set_transform(&mut self, m: [i64; 4]);
@@ -73,11 +72,11 @@ pub(crate) trait Side {
     fn name_index(&mut self, name: &str) -> u32;
     fn glyph_name(&mut self, gid: u32) -> Option<String>;
     fn untrick(&mut self);
-    /// Числа загрузки: cbox, линейные ширины, advance, метрики, точки, контуры.
+    /// Load numbers: cbox, linear widths, advance, metrics, points, outlines.
     fn load(&mut self, gid: u32, flags: LoadFlags) -> Result<Vec<i64>, i32>;
     fn outline(&mut self) -> Result<Vec<(i32, [i64; 6])>, i32>;
     fn render(&mut self, ppem: u16) -> Result<(Vec<i64>, Vec<u8>), i32>;
-    /// Сведения грани: число глифов, upem, флаги, bbox, cmap.
+    /// Face data: the number of glyphs, upem, flags, bbox, cmap.
     fn info(&self) -> Vec<i64>;
     fn select_charmap(&mut self, index: usize) -> Result<(), i32>;
 }
@@ -265,7 +264,7 @@ mod reference {
     }
 }
 
-/// Запись выхода стороны.
+/// Writing a side's output.
 #[derive(Default)]
 pub(crate) struct Out(pub Vec<u8>);
 
@@ -294,7 +293,7 @@ impl Out {
     }
 }
 
-/// Случай A4: шрифт, размер 26.6, разрешение, матрица 16.16, флаги, глифы.
+/// An A4 case: the font, the 26.6 size, the resolution, the 16.16 matrix, the flags, the glyphs.
 #[derive(Clone)]
 pub(crate) struct Case {
     pub name: String,
@@ -304,16 +303,16 @@ pub(crate) struct Case {
     pub matrix: [i64; 4],
     pub flags: LoadFlags,
     pub chars: Vec<u32>,
-    /// Глифы по номеру (сверх символов): `.notdef`, вне `num_glyphs`.
+    /// Glyphs by number (beyond the characters): `.notdef`, outside `num_glyphs`.
     pub gids: Vec<u32>,
     pub untrick: bool,
-    /// Переполнение `FT_Long` на Windows возможно.
+    /// An `FT_Long` overflow on Windows is possible.
     pub llp64: bool,
-    /// Растрировать глифы (у огромных кеглей — только контур).
+    /// Rasterize the glyphs (for huge point sizes — the outline only).
     pub render: bool,
 }
 
-/// Выход случая на фасаде; грань не открылась — код ошибки.
+/// The case output on the facade; the face did not open — the error code.
 pub(crate) fn run_facade(lib: &Library, font: &Font, case: &Case) -> Vec<u8> {
     match Face::new(lib, font.bytes.clone()) {
         Ok(mut face) => run_case(&mut face, font, case),
@@ -328,7 +327,7 @@ fn open_error(code: i32) -> Vec<u8> {
     out.0
 }
 
-/// Выход одного случая на стороне.
+/// The output of one case on a side.
 pub(crate) fn run_case(side: &mut dyn Side, font: &Font, case: &Case) -> Vec<u8> {
     let mut out = Out::default();
     out.nums(&side.info());
@@ -339,7 +338,7 @@ pub(crate) fn run_case(side: &mut dyn Side, font: &Font, case: &Case) -> Vec<u8>
     out.result(&sized);
     side.set_transform(case.matrix);
     let ppem = if font.truetype { 2048 } else { 1000 };
-    // Каждая таблица cmap: глиф «A» и «0xF041», затем возврат к выбранной.
+    // Every cmap table: the glyph 'A' and '0xF041', then back to the selected one.
     let info = side.info();
     let selected = info.last().copied().unwrap_or(-1);
     let maps = (info.len().saturating_sub(9)) / 3;
@@ -393,10 +392,9 @@ pub(crate) fn run_case(side: &mut dyn Side, font: &Font, case: &Case) -> Vec<u8>
 const ASCII: &str = "Hamburgefonstiv0123";
 const CYRILLIC: &str = "ЖёлтыйЯщик";
 
-/// Случаи A4: кегли 4–700 pt при 72/300/600 dpi, повороты, наклон,
-/// анизотропия, зеркала, переполнение; флаги §5.1 и `NO_AUTOHINT`. Повороты —
-/// готовые числа 16.16 (cos, −sin, sin, cos, округление к ближайшему): без
-/// тригонометрии, одинаково на всех ОС.
+/// A4 cases: point sizes 4–700 pt at 72/300/600 dpi, rotations, skew, anisotropy, mirrors,
+/// overflow; the §5.1 flags and `NO_AUTOHINT`. The rotations are ready 16.16 numbers (cos, −sin,
+/// sin, cos, rounded to nearest): no trigonometry, the same on all OSes.
 pub(crate) fn cases(fonts: &[Font]) -> Vec<Case> {
     let matrices: [(&str, [i64; 4]); 13] = [
         ("id", [0x10000, 0, 0, 0x10000]),
@@ -462,7 +460,7 @@ pub(crate) fn cases(fonts: &[Font]) -> Vec<Case> {
                 }
             }
         }
-        // Переполнение: матрица у 2³¹ и кегль 10⁵ pt (бриф, A4, LLP64).
+        // Overflow: a matrix at 2³¹ and a point size of 10⁵ pt (brief, A4, LLP64).
         let flags = if font.truetype { TT_FLAGS } else { PS_FLAGS };
         for (name, size, dpi, matrix) in [
             ("big-matrix", 12 * 64, 72, [0x7fff_0000, 0, 0, 0x7fff_0000]),
@@ -488,8 +486,8 @@ pub(crate) fn cases(fonts: &[Font]) -> Vec<Case> {
                 chars: "o".chars().map(u32::from).collect(),
                 gids: Vec::new(),
                 untrick: name == "tiny",
-                // `big-size-600`: запрос размера за 2³¹ — на LLP64 фасад отвечает, как
-                // FreeType с 64 битами (`request_overflows_long`), расхождения нет.
+                // `big-size-600`: a size request beyond 2³¹ — on LLP64 the facade answers as
+                // FreeType with 64 bits does (`request_overflows_long`), no divergence.
                 llp64: name.starts_with("big") && name != "big-size-600",
                 render: !name.starts_with("big-ppem"),
             });
@@ -498,15 +496,15 @@ pub(crate) fn cases(fonts: &[Font]) -> Vec<Case> {
     out
 }
 
-/// Эталон арифметики: (`FT_MulFix` или `FT_Matrix_Multiply`, a, b) → числа.
+/// The arithmetic reference: (`FT_MulFix` or `FT_Matrix_Multiply`, a, b) → numbers.
 type Reference<'a> = dyn Fn(bool, [i64; 4], [i64; 4]) -> Vec<i64> + 'a;
 
-/// Случаи арифметики: `FT_MulFix` и `FT_Matrix_Multiply` на случайных входах
-/// (значения > 2³¹ — пометка `llp64`).
+/// Arithmetic cases: `FT_MulFix` and `FT_Matrix_Multiply` on random inputs (values > 2³¹ — the
+/// `llp64` mark).
 fn arithmetic(out: &mut Vec<(String, Vec<u8>, bool)>, reference: Option<&Reference>) {
     let mut rng = XorShift(0x5EED_F7F7_0000_0018);
-    // narrow — |v| < 2²², итог помещается в 32-битный FT_Fixed (без пометки);
-    // int32 — входы 32-битные, итог до 2⁴⁶ (LLP64); wide — 48-битные входы.
+    // narrow — |v| < 2²², the result fits a 32-bit FT_Fixed (no mark); int32 — 32-bit inputs, the
+    // result up to 2⁴⁶ (LLP64); wide — 48-bit inputs.
     for (kind, llp64) in [("narrow", false), ("int32", true), ("wide", true)] {
         let mut ours = Out::default();
         let mut theirs = Out::default();
@@ -529,7 +527,7 @@ fn arithmetic(out: &mut Vec<(String, Vec<u8>, bool)>, reference: Option<&Referen
             }
         }
         if reference.is_some() {
-            assert!(ours.0 == theirs.0, "арифметика FreeType {kind}");
+            assert!(ours.0 == theirs.0, "FreeType arithmetic {kind}");
         }
         out.push((format!("arith/{kind}"), ours.0, llp64));
     }
@@ -554,11 +552,11 @@ fn golden() {
     let write = std::env::var_os("PDFE_GOLDEN_WRITE").is_some_and(|v| v == "1");
     assert!(
         !write || check_homebrew,
-        "PDFE_GOLDEN_WRITE=1 — только вместе со сверкой с Homebrew"
+        "PDFE_GOLDEN_WRITE=1 only together with the Homebrew comparison"
     );
     assert!(
         std::env::var_os("FREETYPE_PROPERTIES").is_none(),
-        "FREETYPE_PROPERTIES задана: эталон Homebrew её читает (бриф, A4)"
+        "FREETYPE_PROPERTIES is set: the Homebrew reference reads it (brief, A4)"
     );
 
     let mut results: Vec<(String, Vec<u8>, bool)> = Vec::new();
@@ -575,7 +573,7 @@ fn golden() {
         use crate::ffi::homebrew::FreeType;
         let ft = FreeType::open();
         let hb = ft.library();
-        assert_eq!(hb.version(), lib.version(), "версия FreeType Homebrew");
+        assert_eq!(hb.version(), lib.version(), "Homebrew FreeType version");
         let mut differ = Vec::new();
         for (case, (name, ours, _)) in cases.iter().zip(&results) {
             let font = &fonts[case.font];
@@ -587,7 +585,7 @@ fn golden() {
                 differ.push(name.clone());
             }
         }
-        assert!(differ.is_empty(), "фасад ≠ Homebrew: {differ:?}");
+        assert!(differ.is_empty(), "facade ≠ Homebrew: {differ:?}");
         let refn = |mul: bool, a: [i64; 4], b: [i64; 4]| -> Vec<i64> {
             if mul {
                 vec![ft.mul_fix(a[0], b[0])]
@@ -616,24 +614,27 @@ fn golden() {
             ));
         }
         fs::write(golden_path(), text).unwrap();
-        eprintln!("golden: записано {} случаев", results.len());
+        eprintln!("golden: {} cases written", results.len());
         return;
     }
 
     let golden = read_golden();
-    assert_eq!(golden.len(), results.len(), "число случаев в golden.txt");
+    assert_eq!(golden.len(), results.len(), "number of cases in golden.txt");
     let mut failed = Vec::new();
     for (name, bytes, llp64) in &results {
         let want = golden
             .get(name)
-            .unwrap_or_else(|| panic!("{name}: нет в golden.txt"));
+            .unwrap_or_else(|| panic!("{name}: not in golden.txt"));
         if &sha256_hex(bytes) != want {
             if *llp64 && cfg!(windows) {
-                eprintln!("golden: {name} — расхождение LLP64 на Windows (бриф, A4)");
+                eprintln!("golden: {name} — an LLP64 divergence on Windows (brief, A4)");
             } else {
                 failed.push(name.clone());
             }
         }
     }
-    assert!(failed.is_empty(), "хеш не равен golden.txt: {failed:?}");
+    assert!(
+        failed.is_empty(),
+        "hash differs from golden.txt: {failed:?}"
+    );
 }

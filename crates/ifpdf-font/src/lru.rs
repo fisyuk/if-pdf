@@ -1,5 +1,5 @@
-//! LRU с ёмкостью в байтах (бриф S1-18, Р12). Порядок вытеснения — по счётчику
-//! обращений, детерминированно.
+//! An LRU with a capacity in bytes (brief S1-18, R12). The eviction order is by an access counter,
+//! deterministic.
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
@@ -27,7 +27,7 @@ impl<K: Clone + Eq + Hash, V> Lru<K, V> {
         }
     }
 
-    /// Байтов в кеше.
+    /// Bytes in the cache.
     pub(crate) fn bytes(&self) -> usize {
         self.bytes
     }
@@ -36,7 +36,7 @@ impl<K: Clone + Eq + Hash, V> Lru<K, V> {
         self.map.contains_key(key)
     }
 
-    /// Значение с отметкой обращения.
+    /// A value with an access mark.
     pub(crate) fn get(&mut self, key: &K) -> Option<&mut V> {
         let item = self.map.get_mut(key)?;
         self.order.remove(&item.stamp);
@@ -68,7 +68,7 @@ impl<K: Clone + Eq + Hash, V> Lru<K, V> {
         Some(item.value)
     }
 
-    /// Вытеснить давние, пока байтов больше `capacity`; `keep` не вытесняется.
+    /// Evict the oldest while the bytes exceed `capacity`; `keep` is not evicted.
     pub(crate) fn shrink(&mut self, capacity: usize, keep: Option<&K>) {
         while self.bytes > capacity {
             let victim = self.order.values().find(|k| keep != Some(*k)).cloned();

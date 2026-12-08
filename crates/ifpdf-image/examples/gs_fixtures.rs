@@ -1,16 +1,16 @@
-//! Фикстуры выхода gs 10.08.0 для понижения разрешения и сжатия (бриф S1-56, П1, шаг 0).
+//! Fixtures of gs 10.08.0 output for downsampling and compression (brief S1-56, P1, step 0).
 //!
-//! Запуск — на маке с эталонным gs (манифест `gsref`, `GS_VERSION` 10.08.0):
-//! `cargo run -p ifpdf-image --example gs_fixtures -- [папка]`, папка по умолчанию —
-//! `crates/ifpdf-image/tests/fixtures/downsample`. gs — только внешняя программа: вход —
-//! своя синтетика ([`synth::input`]), выход разбирают `ifpdf-model`, `ifpdf-content` и
+//! Run — on a Mac with the reference gs (the `gsref` manifest, `GS_VERSION` 10.08.0): `cargo run -p
+//! ifpdf-image --example gs_fixtures -- [folder]`, the default folder is
+//! `crates/ifpdf-image/tests/fixtures/downsample`. gs is only an external program: the input is its
+//! own synthetics ([`synth::input`]), the output is parsed by `ifpdf-model`, `ifpdf-content` and
 //! `ifpdf-image`.
 //!
-//! Файл фикстуры — строки шапки `# …` (версия gs, команда, случай, sha256 отсчётов
-//! входа, выход), пустая строка, затем данные: отсчёты выхода строками (Flate
-//! принудительно) или поток DCT gs. `auto.txt` — выбор фильтра gs без ключей,
-//! `auto_low.txt` — у серого 2 и 4 бит с понижением ×2 и `-dGrayImageDepth=8`.
-//! Модуль [`synth`] подключают тесты (`tests/gs_fixtures.rs`).
+//! A fixture file is the header lines `# …` (gs version, command, case, sha256 of the input
+//! samples, the output), an empty line, then the data: the output samples as lines (Flate forced)
+//! or gs's DCT stream. `auto.txt` — gs's filter choice without keys, `auto_low.txt` — for gray of 2
+//! and 4 bits with ×2 downsampling and `-dGrayImageDepth=8`. The module [`synth`] is included by
+//! the tests (`tests/gs_fixtures.rs`).
 
 pub mod synth {
     use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ pub mod synth {
     use ifpdf_model::{Bytes, Document, Limits as DocLimits};
     use sha2::{Digest, Sha256};
 
-    /// Ключи gs всех прогонов (как `measurements.md`, шапка).
+    /// gs keys of all runs (as in the `measurements.md` header).
     pub const BASE: [&str; 12] = [
         "-q",
         "-dNOPAUSE",
@@ -38,13 +38,13 @@ pub mod synth {
         "-dMaxInlineImageSize=0",
     ];
 
-    /// Пространство входа.
+    /// The input space.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum Space {
         Gray,
         Rgb,
         Cmyk,
-        /// `[/Lab << /WhitePoint [0.9505 1 1.089] >>]`, `/Range` по умолчанию.
+        /// `[/Lab << /WhitePoint [0.9505 1 1.089] >>]`, `/Range` by default.
         Lab,
     }
 
@@ -64,7 +64,7 @@ pub mod synth {
                 Space::Lab => "[/Lab << /WhitePoint [0.9505 1 1.089] >>]",
             }
         }
-        /// Класс ключей gs.
+        /// The gs key class.
         pub fn class(self) -> &'static str {
             match self {
                 Space::Gray => "Gray",
@@ -73,8 +73,8 @@ pub mod synth {
         }
     }
 
-    /// Синтетический вход: компоненты подряд, строки упакованы по `bits` бит (8 — байт на
-    /// отсчёт).
+    /// A synthetic input: components in sequence, rows packed by `bits` bits (8 — a byte per
+    /// sample).
     #[derive(Clone, Debug)]
     pub struct Input {
         pub name: String,
@@ -95,7 +95,7 @@ pub mod synth {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// Генератор `rand()` libc (как `method/s156_gs_probe.py`, `lcg`).
+    /// The libc `rand()` generator (as in `method/s156_gs_probe.py`, `lcg`).
     struct Lcg(u32);
 
     impl Iterator for Lcg {
@@ -110,7 +110,7 @@ pub mod synth {
         v.clamp(0, 255) as u8
     }
 
-    /// Серое: рампа по x с шумом ±15 (`gray_noise` скрипта замеров).
+    /// Gray: a ramp along x with ±15 noise (`gray_noise` of the measurement script).
     fn gray_noise(w: u32, h: u32) -> Vec<u8> {
         let mut r = Lcg(3);
         let mut out = Vec::new();
@@ -123,7 +123,7 @@ pub mod synth {
         out
     }
 
-    /// Серый шум без рампы, размах ±20 (шум ревьюера, `measurements.md` §9).
+    /// Gray noise without a ramp, amplitude ±20 (the reviewer's noise, `measurements.md` §9).
     fn gray_flat_noise(w: u32, h: u32) -> Vec<u8> {
         let mut r = Lcg(5);
         (0..w * h)
@@ -131,7 +131,7 @@ pub mod synth {
             .collect()
     }
 
-    /// RGB «фото»: градиенты с шумом ±20 (`rgb_photo`).
+    /// RGB 'photo': gradients with ±20 noise (`rgb_photo`).
     fn rgb_photo(w: u32, h: u32) -> Vec<u8> {
         let mut r = Lcg(7);
         let mut out = Vec::new();
@@ -146,7 +146,7 @@ pub mod synth {
         out
     }
 
-    /// RGB: четыре цвета блоками (`rgb_flat`).
+    /// RGB: four colours in blocks (`rgb_flat`).
     fn rgb_flat(w: u32, h: u32) -> Vec<u8> {
         let colors = [[255, 0, 0], [0, 128, 255], [255, 255, 255], [20, 20, 20]];
         let mut out = Vec::new();
@@ -159,7 +159,7 @@ pub mod synth {
         out
     }
 
-    /// RGB: градиенты без шума (`rgb_grad`).
+    /// RGB: gradients without noise (`rgb_grad`).
     fn rgb_grad(w: u32, h: u32) -> Vec<u8> {
         let mut out = Vec::new();
         for y in 0..h {
@@ -170,7 +170,7 @@ pub mod synth {
         out
     }
 
-    /// xorshift64 проб ревью диффа П1 (`zz_probe_auto.rs`, `zz_probe_low.rs`).
+    /// The xorshift64 of the probes of diff review P1 (`zz_probe_auto.rs`, `zz_probe_low.rs`).
     struct XorShift(u64);
 
     impl XorShift {
@@ -187,9 +187,9 @@ pub mod synth {
         }
     }
 
-    /// Случайный 8-битный вход пробы ревью диффа П1 (`zz_probe_auto.rs`, М7): серое, RGB
-    /// или CMYK; рампа, клетки, пила или «узор»; шум до ±30. `big` — 66…420 × 20…160,
-    /// иначе W·H·n < 10 000.
+    /// A random 8-bit input of the diff review P1 probe (`zz_probe_auto.rs`, M7): gray, RGB or
+    /// CMYK; a ramp, cells, a sawtooth or a 'pattern'; noise up to ±30. `big` — 66…420 × 20…160,
+    /// otherwise W·H·n < 10 000.
     fn mixed(seed: u64, big: bool) -> (u32, u32, Space, Vec<u8>) {
         let mut r = XorShift::new(seed);
         let space = match r.below(3) {
@@ -233,8 +233,8 @@ pub mod synth {
         (w as u32, h as u32, space, pixels)
     }
 
-    /// Серое 2 или 4 бит пробы ревью диффа П1 (`zz_probe_low.rs`, М2): чётное зерно —
-    /// 4 бит, нечётное — 2; рампа, клетки или пила с шумом до ±3 уровней.
+    /// Gray of 2 or 4 bits of the diff review P1 probe (`zz_probe_low.rs`, M2): an even seed — 4
+    /// bits, an odd one — 2; a ramp, cells or a sawtooth with noise up to ±3 levels.
     fn low(seed: u64) -> (u32, u32, u8, Vec<u8>) {
         let mut r = XorShift::new(seed);
         let bits: u8 = if seed.is_multiple_of(2) { 4 } else { 2 };
@@ -269,7 +269,7 @@ pub mod synth {
         (w, h, bits, data)
     }
 
-    /// Вход по имени.
+    /// An input by name.
     pub fn input(name: &str) -> Option<Input> {
         if let Some(seed) = name.strip_prefix("low") {
             let (width, height, bits, pixels) = low(seed.parse().ok()?);
@@ -308,7 +308,8 @@ pub mod synth {
             "photo300" => (300, 300, Space::Rgb, rgb_photo(300, 300)),
             "flat300" => (300, 300, Space::Rgb, rgb_flat(300, 300)),
             "grad300" => (300, 300, Space::Rgb, rgb_grad(300, 300)),
-            // CMYK из «фото»: (r, g, b, ⌊r/3⌋), как группа `step0` скрипта замеров.
+            // CMYK from the 'photo': (r, g, b, ⌊r/3⌋), as the `step0` group of the measurement
+            // script.
             "cmyk300" => (
                 300,
                 300,
@@ -343,7 +344,8 @@ pub mod synth {
         })
     }
 
-    /// Случай понижения: вход, сторона квадрата рисования (pt), тип, порог; цель 72.
+    /// A downsampling case: the input, the side of the drawing square (pt), the type, the
+    /// threshold; the target 72.
     #[derive(Clone, Debug)]
     pub struct Case {
         pub input: String,
@@ -359,7 +361,7 @@ pub mod synth {
                 self.input, self.side, self.kind, self.threshold
             )
         }
-        /// Ключи gs: Flate принудительно, понижение класса до 72.
+        /// gs keys: Flate forced, downsampling of the class to 72.
         pub fn keys(&self, space: Space) -> Vec<String> {
             let c = space.class();
             vec![
@@ -373,8 +375,9 @@ pub mod synth {
         }
     }
 
-    /// Случаи понижения (бриф, П1, шаг 0): синтетика, три типа, f ≈ 2, 3, 4, 2,057, 2,4,
-    /// 4,17 и 1,04 при пороге 1,0; стороны — двоичные дроби (числа pdfi читает точно).
+    /// Downsampling cases (brief, P1, step 0): synthetics, three types, f ≈ 2, 3, 4, 2.057, 2.4,
+    /// 4.17 and 1.04 at threshold 1.0; the sides are binary fractions (pdfi reads the numbers
+    /// exactly).
     pub fn cases() -> Vec<Case> {
         let mut out = Vec::new();
         let mut add = |input: &str, side: f64, kinds: &[&str], threshold: f64| {
@@ -416,12 +419,14 @@ pub mod synth {
         out
     }
 
-    /// Входы сверки DCT (`-dAutoFilter…=false`, без понижения: DCT s = 90, `[2 1 1 2]`).
+    /// Inputs of the DCT comparison (`-dAutoFilter…=false`, without downsampling: DCT s = 90, `[2 1
+    /// 1 2]`).
     pub const DCT: [&str; 4] = ["photo300", "grayramp300", "cmyk300", "lab300"];
 
-    /// Входы выбора фильтра без ключей (М§7, §9; S1-52 §11). `mix…` — случайные входы
-    /// пробы ревью диффа П1 (М7) с W·n, не кратным 4, у которых выбор решает «фото» только
-    /// при перекосе строк оценщика (§10.10.3): без перекоса выбор другой.
+    /// Inputs of the filter choice without keys (M§7, §9; S1-52 §11). `mix…` — random inputs of the
+    /// diff review P1 probe (M7) with W·n not a multiple of 4, where the choice is decided as
+    /// 'photo' only with the skew of the estimator's rows (§10.10.3): without the skew the choice
+    /// is different.
     pub const AUTO: [&str; 15] = [
         "photo300",
         "flat300",
@@ -440,11 +445,11 @@ pub mod synth {
         "mixb10391",
     ];
 
-    /// Серое 2 и 4 бит: выбор фильтра gs с понижением ×2 (Subsample) и
-    /// `-dGrayImageDepth=8` — единственный путь 1–4 бит к DCT (ревью диффа П1, М2).
+    /// Gray of 2 and 4 bits: gs's filter choice with ×2 downsampling (Subsample) and
+    /// `-dGrayImageDepth=8` — the only path of 1–4 bits to DCT (diff review P1, M2).
     pub const AUTO_LOW: [&str; 1] = ["low14"];
 
-    /// Ключи gs выбора фильтра у [`AUTO_LOW`].
+    /// The gs filter-choice keys for [`AUTO_LOW`].
     pub fn low_keys() -> Vec<String> {
         [
             "-dDownsampleGrayImages=true",
@@ -456,17 +461,17 @@ pub mod synth {
         .to_vec()
     }
 
-    /// Сторона рисования у [`AUTO_LOW`]: f = 2 по меньшей стороне.
+    /// The drawing side for [`AUTO_LOW`]: f = 2 by the smaller side.
     pub fn low_side(input: &Input) -> f64 {
         f64::from(input.width.min(input.height)) / 2.0
     }
 
-    /// Матрица рисования квадрата `side` pt.
+    /// The drawing matrix of a square `side` pt.
     pub fn matrix(side: f64) -> [f64; 6] {
         [side, 0.0, 0.0, side, 10.0, 10.0]
     }
 
-    /// Страница с изображением `input` в квадрате `side` pt (Flate без предиктора).
+    /// A page with the image `input` in a square `side` pt (Flate without a predictor).
     pub fn pdf(input: &Input, side: f64) -> Vec<u8> {
         use std::io::Write;
         let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
@@ -516,7 +521,7 @@ pub mod synth {
         out
     }
 
-    /// Командная строка gs для шапки.
+    /// The gs command line for the header.
     pub fn command(keys: &[String]) -> String {
         let mut parts: Vec<String> = vec!["gs".into()];
         parts.extend(BASE.iter().map(|s| s.to_string()));
@@ -525,7 +530,8 @@ pub mod synth {
         parts.join(" ")
     }
 
-    /// Прогнать gs: вход `pdf` с ключами `keys` в папке `dir`; итог — байты выхода.
+    /// Run gs: the input `pdf` with the keys `keys` in the folder `dir`; the result is the output
+    /// bytes.
     pub fn run_gs(gs: &Path, dir: &Path, pdf: &[u8], keys: &[String]) -> Result<Vec<u8>, String> {
         let input = dir.join("in.pdf");
         let output = dir.join("out.pdf");
@@ -559,7 +565,7 @@ pub mod synth {
         }
     }
 
-    /// Первое изображение выхода: раскладка, фильтры, отсчёты строками и сырой поток.
+    /// The first image of the output: layout, filters, samples as lines and the raw stream.
     pub struct Output {
         pub layout: Layout,
         pub filters: Vec<String>,
@@ -581,7 +587,7 @@ pub mod synth {
         interpreter
             .run(&page, &mut grab)
             .map_err(|e| e.to_string())?;
-        let image = grab.0.first().ok_or("нет изображения")?;
+        let image = grab.0.first().ok_or("no image")?;
         let filters = image
             .filters
             .iter()
@@ -609,7 +615,7 @@ pub mod synth {
             })
             .map_err(|e| e.to_string())?;
         if !notes.repairs.is_empty() || !notes.not_ready.is_empty() {
-            return Err(format!("выход gs открыт с замечаниями: {notes:?}"));
+            return Err(format!("gs output opened with notes: {notes:?}"));
         }
         Ok(Output {
             layout,
@@ -619,7 +625,7 @@ pub mod synth {
         })
     }
 
-    /// Фикстура: шапка и данные.
+    /// A fixture: the header and the data.
     #[derive(Clone, Debug, PartialEq)]
     pub struct Fixture {
         pub header: Vec<String>,
@@ -650,7 +656,7 @@ pub mod synth {
             })
         }
 
-        /// Значение строки шапки `ключ: значение`.
+        /// The value of a header line `key: value`.
         pub fn field(&self, key: &str) -> Option<&str> {
             self.header
                 .iter()
@@ -658,9 +664,9 @@ pub mod synth {
         }
     }
 
-    /// Фикстура понижения: прогон gs по случаю.
+    /// A downsampling fixture: a gs run for a case.
     pub fn downsample(gs: &Path, dir: &Path, case: &Case) -> Result<Fixture, String> {
-        let input = input(&case.input).ok_or("нет входа")?;
+        let input = input(&case.input).ok_or("no input")?;
         let keys = case.keys(input.space);
         let out = output(&run_gs(gs, dir, &pdf(&input, case.side), &keys)?)?;
         let l = &out.layout;
@@ -686,9 +692,9 @@ pub mod synth {
         })
     }
 
-    /// Фикстура DCT: поток DCT gs для входа без понижения.
+    /// A DCT fixture: gs's DCT stream for an input without downsampling.
     pub fn dct(gs: &Path, dir: &Path, name: &str) -> Result<Fixture, String> {
-        let input = input(name).ok_or("нет входа")?;
+        let input = input(name).ok_or("no input")?;
         let keys = vec![format!("-dAutoFilter{}Images=false", input.space.class())];
         let out = output(&run_gs(gs, dir, &pdf(&input, 100.0), &keys)?)?;
         Ok(Fixture {
@@ -703,9 +709,9 @@ pub mod synth {
         })
     }
 
-    /// Выбор фильтра gs без ключей.
+    /// gs's filter choice without keys.
     pub fn auto(gs: &Path, dir: &Path, name: &str) -> Result<String, String> {
-        let input = input(name).ok_or("нет входа")?;
+        let input = input(name).ok_or("no input")?;
         let out = output(&run_gs(gs, dir, &pdf(&input, 100.0), &[])?)?;
         Ok(format!(
             "{name} {} {}",
@@ -714,9 +720,9 @@ pub mod synth {
         ))
     }
 
-    /// Выбор фильтра gs у входа [`AUTO_LOW`] с ключами [`low_keys`].
+    /// gs's filter choice for the input [`AUTO_LOW`] with the keys [`low_keys`].
     pub fn auto_low(gs: &Path, dir: &Path, name: &str) -> Result<String, String> {
-        let input = input(name).ok_or("нет входа")?;
+        let input = input(name).ok_or("no input")?;
         let out = output(&run_gs(
             gs,
             dir,
@@ -730,12 +736,12 @@ pub mod synth {
         ))
     }
 
-    /// Папка фикстур в исходниках.
+    /// The fixture folder in the sources.
     pub fn folder() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/downsample")
     }
 
-    /// Эталонный gs найден и сверен с манифестом.
+    /// The reference gs is found and checked against the manifest.
     pub fn reference_gs() -> Result<PathBuf, String> {
         let gs = PathBuf::from(gsref::manifest::DEFAULT_GS);
         gsref::manifest::verify(&gs).map_err(|e| e.to_string())?;
@@ -786,6 +792,6 @@ fn main() -> Result<(), String> {
     total += low.len();
     std::fs::write(folder.join("auto_low.txt"), low).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&dir);
-    println!("фикстуры: {} — {total} байт", folder.display());
+    println!("fixtures: {} — {total} bytes", folder.display());
     Ok(())
 }

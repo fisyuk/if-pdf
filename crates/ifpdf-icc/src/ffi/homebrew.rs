@@ -1,25 +1,25 @@
-//! LittleCMS 2.19.1 Homebrew через `dlopen` — сторона эталона в A4 (бриф
-//! S1-23, Р12). Прослойку фасада не использует: своя таблица значений
-//! `lcms2.h` 2.19.1 с номерами строк (Р8), иначе откаты испортили бы обе стороны.
+//! LittleCMS 2.19.1 Homebrew via `dlopen` — the reference side in A4 (brief S1-23, R12). It does
+//! not use the facade shim: its own table of `lcms2.h` 2.19.1 values with line numbers (R8),
+//! otherwise the rollbacks would spoil both sides.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
 
-/// Путь эталонной библиотеки.
+/// The path of the reference library.
 pub(crate) const DYLIB: &CStr = c"/opt/homebrew/opt/little-cms2/lib/liblcms2.2.dylib";
 
-// lcms2.h: COLORSPACE_SH(s) = s << 16 (стр. 714), CHANNELS_SH(c) = c << 3
-// (стр. 721), BYTES_SH(b) = b (стр. 722).
-/// `TYPE_GRAY_16` (стр. 778), `PT_GRAY` = 3 (стр. 742).
+// lcms2.h: COLORSPACE_SH(s) = s << 16 (p. 714), CHANNELS_SH(c) = c << 3 (p. 721), BYTES_SH(b) = b
+// (p. 722).
+/// `TYPE_GRAY_16` (p. 778), `PT_GRAY` = 3 (p. 742).
 pub(crate) const TYPE_GRAY_16: u32 = (3 << 16) | (1 << 3) | 2;
-/// `TYPE_RGB_16` (стр. 793), `PT_RGB` = 4 (стр. 743).
+/// `TYPE_RGB_16` (p. 793), `PT_RGB` = 4 (p. 743).
 pub(crate) const TYPE_RGB_16: u32 = (4 << 16) | (3 << 3) | 2;
-/// `TYPE_CMYK_16` (стр. 840), `PT_CMYK` = 6 (стр. 745).
+/// `TYPE_CMYK_16` (p. 840), `PT_CMYK` = 6 (p. 745).
 pub(crate) const TYPE_CMYK_16: u32 = (6 << 16) | (4 << 3) | 2;
-/// `TYPE_Lab_16` (стр. 911), `PT_Lab` = 10 (стр. 749).
+/// `TYPE_Lab_16` (p. 911), `PT_Lab` = 10 (p. 749).
 pub(crate) const TYPE_LAB_16: u32 = (10 << 16) | (3 << 3) | 2;
-/// `cmsFLAGS_HIGHRESPRECALC` (стр. 1756).
+/// `cmsFLAGS_HIGHRESPRECALC` (p. 1756).
 pub(crate) const FLAGS_HIGHRESPRECALC: u32 = 0x0400;
-/// `cmsFLAGS_BLACKPOINTCOMPENSATION` (стр. 1754).
+/// `cmsFLAGS_BLACKPOINTCOMPENSATION` (p. 1754).
 pub(crate) const FLAGS_BLACKPOINTCOMPENSATION: u32 = 0x2000;
 
 // <dlfcn.h> macOS SDK: RTLD_NOW 0x2, RTLD_LOCAL 0x4.
@@ -50,14 +50,14 @@ type DeleteTransform = unsafe extern "C" fn(*mut c_void);
 type CloseProfile = unsafe extern "C" fn(*mut c_void) -> c_int;
 type EncodedVersion = unsafe extern "C" fn() -> c_int;
 
-/// Профиль на стороне эталона.
+/// A profile on the reference side.
 #[derive(Clone, Copy)]
 pub(crate) enum Profile<'a> {
     Bytes(&'a [u8]),
     LabD50,
 }
 
-/// Функции LittleCMS из dylib Homebrew.
+/// LittleCMS functions from the Homebrew dylib.
 pub(crate) struct Lcms {
     open_profile_from_mem: OpenProfileFromMem,
     create_lab4_profile: CreateLab4Profile,
@@ -68,21 +68,22 @@ pub(crate) struct Lcms {
 }
 
 fn last_dl_error() -> String {
-    // SAFETY: `dlerror` возвращает NULL или строку C, живую до следующего вызова dl*.
+    // SAFETY: `dlerror` returns NULL or a C string alive until the next dl* call.
     let text = unsafe { dlerror() };
     if text.is_null() {
         String::new()
     } else {
-        // SAFETY: см. выше; строка завершена нулём.
+        // SAFETY: see above; the string is NUL-terminated.
         unsafe { CStr::from_ptr(text) }
             .to_string_lossy()
             .into_owned()
     }
 }
 
-/// Адрес функции `name` в библиотеке `handle`; проверяет, что она из dylib Homebrew.
+/// The address of the function `name` in the library `handle`; checks that it is from the Homebrew
+/// dylib.
 fn symbol(handle: *mut c_void, name: &CStr) -> *mut c_void {
-    // SAFETY: `handle` получен от `dlopen`, `name` — строка C.
+    // SAFETY: `handle` was obtained from `dlopen`, `name` is a C string.
     let ptr = unsafe { dlsym(handle, name.as_ptr()) };
     assert!(!ptr.is_null(), "dlsym {name:?}: {}", last_dl_error());
     let mut info = DlInfo {
@@ -91,32 +92,32 @@ fn symbol(handle: *mut c_void, name: &CStr) -> *mut c_void {
         dli_sname: std::ptr::null(),
         dli_saddr: std::ptr::null_mut(),
     };
-    // SAFETY: `ptr` — адрес из `dlsym`, `info` — своя структура раскладки `Dl_info`.
+    // SAFETY: `ptr` is an address from `dlsym`, `info` is its own struct of the `Dl_info` layout.
     let found = unsafe { dladdr(ptr, &mut info) };
     assert!(found != 0 && !info.dli_fname.is_null(), "dladdr {name:?}");
-    // SAFETY: `dli_fname` — строка C, живая, пока загружена библиотека.
+    // SAFETY: `dli_fname` is a C string, alive while the library is loaded.
     let file = unsafe { CStr::from_ptr(info.dli_fname) }
         .to_string_lossy()
         .into_owned();
     assert!(
         file.contains("liblcms2"),
-        "{name:?} взят не из dylib Homebrew, а из {file}"
+        "{name:?} was taken not from the Homebrew dylib, but from {file}"
     );
     ptr
 }
 
 impl Lcms {
-    /// Загружает dylib Homebrew; на macOS без Homebrew — падение теста (A3).
+    /// Loads the Homebrew dylib; on macOS without Homebrew — the test fails (A3).
     pub(crate) fn open() -> Lcms {
-        // SAFETY: путь — строка C; библиотека загружается и не выгружается.
+        // SAFETY: the path is a C string; the library is loaded and not unloaded.
         let handle = unsafe { dlopen(DYLIB.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
         assert!(!handle.is_null(), "dlopen {DYLIB:?}: {}", last_dl_error());
-        // SAFETY: у каждого символа сигнатура из `lcms2.h` 2.19.1; указатель
-        // функции того же размера, что `*mut c_void`.
+        // SAFETY: each symbol has the signature from `lcms2.h` 2.19.1; a function pointer has the
+        // same size as `*mut c_void`.
         unsafe {
             let version: EncodedVersion =
                 std::mem::transmute(symbol(handle, c"cmsGetEncodedCMMversion"));
-            assert_eq!(version(), 2190, "версия LittleCMS в {DYLIB:?}");
+            assert_eq!(version(), 2190, "the LittleCMS version in {DYLIB:?}");
             Lcms {
                 open_profile_from_mem: std::mem::transmute::<*mut c_void, OpenProfileFromMem>(
                     symbol(handle, c"cmsOpenProfileFromMem"),
@@ -148,18 +149,18 @@ impl Lcms {
     fn open_profile(&self, profile: Profile<'_>) -> *mut c_void {
         let ptr = match profile {
             Profile::Bytes(bytes) => {
-                let len = u32::try_from(bytes.len()).expect("профиль короче 4 ГиБ");
-                // SAFETY: байты живы на время вызова; lcms2 копирует их.
+                let len = u32::try_from(bytes.len()).expect("a profile shorter than 4 GiB");
+                // SAFETY: the bytes are alive for the duration of the call; lcms2 copies them.
                 unsafe { (self.open_profile_from_mem)(bytes.as_ptr().cast(), len) }
             }
-            // SAFETY: NULL — белая точка D50 по умолчанию.
+            // SAFETY: NULL — the default D50 white point.
             Profile::LabD50 => unsafe { (self.create_lab4_profile)(std::ptr::null()) },
         };
-        assert!(!ptr.is_null(), "эталон не открыл профиль");
+        assert!(!ptr.is_null(), "the reference did not open the profile");
         ptr
     }
 
-    /// Преобразование эталоном: `cmsCreateTransform` + `cmsDoTransform`.
+    /// A transform by the reference: `cmsCreateTransform` + `cmsDoTransform`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn transform(
         &self,
@@ -178,7 +179,7 @@ impl Lcms {
         let mut output = vec![0u16; pixels * out_channels];
         let src_profile = self.open_profile(src);
         let dst_profile = self.open_profile(dst);
-        // SAFETY: профили открыты этой библиотекой; форматы — из таблицы выше.
+        // SAFETY: the profiles were opened by this library; the formats are from the table above.
         let xform = unsafe {
             (self.create_transform)(
                 src_profile,
@@ -189,14 +190,17 @@ impl Lcms {
                 flags,
             )
         };
-        assert!(!xform.is_null(), "эталон не построил преобразование");
-        // SAFETY: буферы ровно на `pixels` пикселей своих форматов.
+        assert!(
+            !xform.is_null(),
+            "the reference did not build the transform"
+        );
+        // SAFETY: the buffers are exactly `pixels` pixels of their formats.
         unsafe {
             (self.do_transform)(
                 xform,
                 input.as_ptr().cast(),
                 output.as_mut_ptr().cast(),
-                u32::try_from(pixels).expect("меньше 2³² пикселей"),
+                u32::try_from(pixels).expect("fewer than 2³² pixels"),
             );
             (self.delete_transform)(xform);
             (self.close_profile)(src_profile);

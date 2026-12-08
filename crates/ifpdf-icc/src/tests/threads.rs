@@ -1,5 +1,5 @@
-//! A8 `ifpdf-icc`: детерминизм и потоки. `apply(&self)`: одно преобразование
-//! делится между потоками (Р3).
+//! A8 `ifpdf-icc`: determinism and threads. `apply(&self)`: one transform is shared between threads
+//! (R3).
 
 use super::{FOGRA39, PAIRS, SRGB, XorShift, input, profile, run};
 use crate::{Limits, Model, Options, Transform};
@@ -10,9 +10,8 @@ fn apply(t: &Transform, data: &[u16], out_channels: usize, in_channels: usize) -
     out
 }
 
-/// Одно `Transform` на 8 потоков, у каждого свой вход: выходы равны
-/// однопоточному прогону; счёт памяти не меняется ни от 1 000 вызовов, ни от
-/// потоков.
+/// One `Transform` in 8 threads, each with its own input: the outputs equal the single-thread run;
+/// the memory count changes neither with 1,000 calls nor with the threads.
 #[test]
 fn shared_transform_across_threads() {
     let src = profile(SRGB);
@@ -39,7 +38,7 @@ fn shared_transform_across_threads() {
     for _ in 0..1000 {
         apply(&t, small, 4, 3);
     }
-    assert_eq!(t.memory(), before, "1 000 вызовов apply");
+    assert_eq!(t.memory(), before, "1,000 apply calls");
 
     let threaded: Vec<Vec<u16>> = std::thread::scope(|s| {
         let handles: Vec<_> = inputs
@@ -49,10 +48,10 @@ fn shared_transform_across_threads() {
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
     assert_eq!(threaded, single);
-    assert_eq!(t.memory(), before, "после 8 потоков");
+    assert_eq!(t.memory(), before, "after 8 threads");
 }
 
-/// Один `Profile` у 8 потоков, каждый строит своё преобразование: выходы равны.
+/// One `Profile` in 8 threads, each builds its own transform: the outputs are equal.
 #[test]
 fn shared_profile_across_threads() {
     let pair = &PAIRS[0];
@@ -88,7 +87,7 @@ fn shared_profile_across_threads() {
     });
 }
 
-/// Дважды — побайтно равно.
+/// Twice — byte-equal.
 #[test]
 fn twice_is_identical() {
     for pair in &PAIRS {

@@ -1,8 +1,7 @@
-//! Правила без gs на внутренних функциях (бриф S1-18, A3, Р5, Р6, Р15):
-//! программы и FontMatrix, карта, AGL, кодировки, порог и разложение.
+//! Rules without gs on internal functions (brief S1-18, A3, R5, R6, R15): programs and FontMatrix,
+//! the map, AGL, encodings, the threshold and the decomposition.
 
 mod programs;
-mod snap;
 mod tables;
 
 use std::path::PathBuf;

@@ -1,9 +1,9 @@
-//! Свои случаи записи по §7.5 (бриф S1-25, A3): секции и номера, потоки xref и
-//! `/ObjStm`, линеаризация, недостижимые и дефектные номера, `/ID`, хвост и версия,
-//! поколения, косвенный `/Length`, трейлер. Каждый случай — во всех видах полной
-//! записи: выход открывается теми же пределами и сходится со входом (A3 (а)–(г));
-//! свободные записи и их поколения (д) — по таблице выхода. Дописывание (без правок и с
-//! пробной правкой A4) — у продукта (бриф S1-51, Т1): `pdfe-incremental/tests/save_cases.rs`.
+//! Own write cases by §7.5 (brief S1-25, A3): sections and numbers, xref streams and `/ObjStm`,
+//! linearization, unreachable and defective numbers, `/ID`, tail and version, generations, an
+//! indirect `/Length`, the trailer. Each case in all kinds of the full write: the output opens with
+//! the same limits and converges with the input (A3 (a)–(g)); free entries and their generations
+//! (d) — by the output table. Appending (without edits and with the trial edit A4) belongs to the
+//! product (brief S1-51, T1): `pdfe-incremental/tests/save_cases.rs`.
 use std::collections::BTreeSet;
 
 use ifpdf_cos::testing::compare::{Failure, Roundtrip, roundtrip};
@@ -13,7 +13,7 @@ use ifpdf_cos::{
     Version,
 };
 
-/// Виды полной записи шапки A3: `Classic`, `Compact`, `Auto`.
+/// The kinds of the full write of the A3 header: `Classic`, `Compact`, `Auto`.
 fn kinds() -> Vec<SaveOptions> {
     [Layout::Classic, Layout::Compact, Layout::Auto]
         .into_iter()
@@ -24,12 +24,12 @@ fn kinds() -> Vec<SaveOptions> {
         .collect()
 }
 
-/// Полная запись `Compact`.
+/// The full write `Compact`.
 fn compact_full(done: &Roundtrip) -> bool {
     done.saved.summary.layout == Layout::Compact
 }
 
-/// Полная запись `Classic`.
+/// The full write `Classic`.
 fn classic(done: &Roundtrip) -> bool {
     done.saved.summary.layout == Layout::Classic
 }
@@ -42,7 +42,7 @@ fn set(numbers: &[u32]) -> BTreeSet<u32> {
     numbers.iter().copied().collect()
 }
 
-/// Запись во всех видах без правок.
+/// The write in all kinds without edits.
 fn all(bytes: &[u8], missing: &[u32]) -> Vec<Roundtrip> {
     all_edited(bytes, missing, |_| Ok(()))
 }
@@ -61,7 +61,7 @@ fn all_edited(
         .collect()
 }
 
-/// Отказ записи во всех видах полной записи.
+/// A write refusal in all kinds of the full write.
 fn refused(
     bytes: &[u8],
     edit: impl Fn(&mut ifpdf_cos::Store) -> Result<(), ifpdf_cos::Error>,
@@ -71,18 +71,21 @@ fn refused(
         .map(
             |options| match roundtrip(bytes, options, &BTreeSet::new(), &edit) {
                 Err(Failure::Save(error)) => error,
-                other => panic!("{options:?}: ждали отказ, а не {:?}", other.map(|_| ())),
+                other => panic!(
+                    "{options:?}: expected a refusal, not {:?}",
+                    other.map(|_| ())
+                ),
             },
         )
         .collect()
 }
 
-/// Записи классической таблицы выхода: (поле, поколение, `n`).
+/// The entries of the output classic table: (field, generation, `n`).
 fn rows(bytes: &[u8]) -> Vec<(u64, u16, bool)> {
     let at = bytes
         .windows(6)
         .rposition(|window| window == b"\nxref\n")
-        .expect("нет таблицы");
+        .expect("no table");
     let text = &bytes[at + 6..];
     let line_end = text.iter().position(|byte| *byte == b'\n').unwrap();
     let header = std::str::from_utf8(&text[..line_end]).unwrap();
@@ -91,7 +94,7 @@ fn rows(bytes: &[u8]) -> Vec<(u64, u16, bool)> {
     (0..count)
         .map(|index| {
             let row = &rows[index * 20..index * 20 + 20];
-            assert_eq!(&row[18..], b" \n", "запись xref — 20 байт с SP LF");
+            assert_eq!(&row[18..], b" \n", "xref entry — 20 bytes with SP LF");
             let field = std::str::from_utf8(&row[..10]).unwrap().parse().unwrap();
             let r#gen = std::str::from_utf8(&row[11..16]).unwrap().parse().unwrap();
             (field, r#gen, row[17] == b'n')
@@ -99,8 +102,8 @@ fn rows(bytes: &[u8]) -> Vec<(u64, u16, bool)> {
         .collect()
 }
 
-/// Свободные записи выхода с поколениями; у таблицы — ещё список: голова → … → 0 по
-/// возрастанию (§7.5.4). Список потока xref строит та же функция записи.
+/// The free entries of the output with generations; for the table, also the list: head → … → 0 in
+/// ascending order (§7.5.4). The xref stream list is built by the same write function.
 fn free_list(done: &Roundtrip) -> Vec<(u32, u16)> {
     let free: Vec<(u32, u16)> = done
         .output
@@ -129,31 +132,31 @@ fn free_list(done: &Roundtrip) -> Vec<(u32, u16)> {
     assert!(!head.2);
     let mut next = head.0;
     for (number, _) in &free {
-        assert_eq!(next, u64::from(*number), "список свободных");
+        assert_eq!(next, u64::from(*number), "free list");
         next = rows[*number as usize].0;
     }
-    assert_eq!(next, 0, "хвост списка — 0");
+    assert_eq!(next, 0, "list tail — 0");
     free
 }
 
 fn body(file: &File, number: u32) -> Object {
     match &file.get(id(number)).unwrap().unwrap().body {
         Body::Object(object) => object.clone(),
-        Body::Stream(_) => panic!("поток"),
+        Body::Stream(_) => panic!("stream"),
     }
 }
 
 fn trailer_id(file: &File) -> (Vec<u8>, Vec<u8>) {
     let Some(Object::Array(items)) = file.trailer().get(b"ID") else {
-        panic!("нет /ID")
+        panic!("no /ID")
     };
     match items.as_slice() {
         [Object::Str(first), Object::Str(second)] => (first.clone(), second.clone()),
-        _ => panic!("/ID не две строки"),
+        _ => panic!("/ID is not two strings"),
     }
 }
 
-/// Один файл: объекты 1–4 (`base`), `extra` и таблица с трейлером `trailer`.
+/// One file: objects 1–4 (`base`), `extra` and the table with the trailer `trailer`.
 fn file_with(version: &str, extra: &[(u32, u16, &[u8])], trailer: &str) -> Vec<u8> {
     let mut builder = Builder::new(version);
     let mut rows = builder.base(RED);
@@ -174,13 +177,13 @@ fn free_entries_generations_and_holes() {
     rows.push((5, Row::Free(3)));
     let six = builder.obj(6, 0, b"<< /Six true >>");
     rows.push((6, Row::At(six, 0)));
-    // Номер 7 не встречается ни в одной секции; 8 — живой.
+    // Number 7 occurs in no section; 8 is in use.
     let eight = builder.obj(8, 2, b"(eight)");
     rows.push((8, Row::At(eight, 2)));
     let xref = builder.table(&rows, "/Size 9 /Root 1 0 R");
     builder.startxref(xref);
     for done in all_edited(&builder.0, &[], |store| store.free(id(6))) {
-        // 5 — свободный во входе — его поколение; 6 освобождён — +1; 7 — не встречался — 0.
+        // 5 is free in the input — its generation; 6 is freed — +1; 7 did not occur — 0.
         assert_eq!(free_list(&done), [(5, 3), (6, 1), (7, 0)]);
         let eight = ObjId::new(8, 2);
         assert_eq!(
@@ -211,7 +214,7 @@ fn size_above_largest_keeps_references_into_the_gap() {
             assert_eq!(done.output.index().size, 100);
             assert_eq!(rows(&done.saved.bytes).len(), 100);
         } else if compact_full(&done) {
-            // Новые /ObjStm и поток xref — за /Size входа, не в зазоре.
+            // The new /ObjStm and xref stream are beyond the input /Size, not in the gap.
             assert!(done.output.index().size > 100);
         } else {
             assert_eq!(done.output.index().size, 100);
@@ -227,9 +230,9 @@ fn size_above_largest_keeps_references_into_the_gap() {
     }
 }
 
-/// Цепочка из `count` секций: каждая переопределяет 5; вторая добавляет 6, третья
-/// освобождает 6 (поколение +1), четвёртая снова его оживляет с поколением 1. Секции —
-/// таблицы и потоки xref по `streams`.
+/// A chain of `count` sections: each overrides 5; the second adds 6, the third frees 6 (generation
+/// +1), the fourth revives it again with generation 1. The sections are xref tables and streams by
+/// `streams`.
 fn chain(count: usize, streams: impl Fn(usize) -> bool) -> Vec<u8> {
     let mut builder = Builder::new("1.7");
     let mut rows = builder.base(RED);
@@ -322,7 +325,8 @@ fn chains_of_two_to_nine_sections() {
     }
 }
 
-/// Поток xref с `/ObjStm` 6 (члены 5 и 7) и `/ObjStm` 8 с `/Extends 6 0 R` (член 9).
+/// An xref stream with `/ObjStm` 6 (compressed objects 5 and 7) and `/ObjStm` 8 with `/Extends 6 0
+/// R` (compressed object 9).
 fn object_streams() -> Vec<u8> {
     let mut builder = Builder::new("1.5");
     let pages = builder.obj(2, 0, PAGES);
@@ -384,16 +388,17 @@ fn xref_stream_and_object_streams() {
     }
 }
 
-/// Смещения линеаризованного файла для `/H`.
+/// The offsets of a linearized file for `/H`.
 struct Offsets {
     hint: usize,
     end: usize,
     content: usize,
 }
 
-/// Линеаризованный файл: словарь 10 первым телом, hint-поток 11 с косвенным `/Length` 12,
-/// затем 1–4. `/H` — по смещениям `h`; `hint` — ключи hint-потока без `/Length`;
-/// `content_length` — `/Length` содержимого 4 с данными той же длины, что hint-таблица.
+/// A linearized file: dictionary 10 as the first body, hint stream 11 with an indirect `/Length`
+/// 12, then 1–4. `/H` is by the offsets `h`; `hint` is the keys of the hint stream without
+/// `/Length`; `content_length` is the `/Length` of the content 4 with data of the same length as
+/// the hint table.
 struct Linear {
     h: fn(&Offsets) -> (usize, usize),
     hint: &'static str,
@@ -512,7 +517,7 @@ fn linearization_dictionary_and_hint_stream_are_dropped() {
 
 #[test]
 fn hostile_hint_range_drops_only_the_hint_stream() {
-    // Диапазон /H накрывает весь файл: прочие тела в нём не трогаются.
+    // The /H range covers the whole file: the other bodies in it are not touched.
     let bytes = linearized(&Linear {
         h: |at| (at.hint, 1_000_000_000),
         ..Linear::default()
@@ -526,7 +531,7 @@ fn hostile_hint_range_drops_only_the_hint_stream() {
             assert!(done.output.get(id(number)).unwrap().is_some());
         }
     }
-    // /H на смещение 0: hint-потока там нет — отброшен только словарь.
+    // /H at offset 0: there is no hint stream there — only the dictionary is dropped.
     let bytes = linearized(&Linear {
         h: |_| (0, 1_000_000_000),
         ..Linear::default()
@@ -538,7 +543,7 @@ fn hostile_hint_range_drops_only_the_hint_stream() {
 
 #[test]
 fn referenced_candidates_are_kept_with_a_warning() {
-    // /H на поток содержимого страницы: поток остаётся, страница цела.
+    // /H at a page content stream: the stream stays, the page is intact.
     let bytes = linearized(&Linear {
         h: |at| (at.content, 40),
         ..Linear::default()
@@ -548,7 +553,7 @@ fn referenced_candidates_are_kept_with_a_warning() {
         assert_eq!(done.saved.summary.dropped.linearization, [id(10)]);
         assert_eq!(linearization_warnings(&done), [id(4)]);
     }
-    // Каталог с /Linearized первым телом: на него ссылается /Root.
+    // A catalog with /Linearized as the first body: /Root refers to it.
     let bytes = linearized(&Linear {
         catalog_first: true,
         ..Linear::default()
@@ -557,7 +562,7 @@ fn referenced_candidates_are_kept_with_a_warning() {
         assert!(done.saved.summary.dropped.linearization.is_empty());
         assert_eq!(linearization_warnings(&done), [id(1)]);
     }
-    // Основной hint-поток без /S (табл. F.2).
+    // The primary hint stream without /S (Table F.2).
     let bytes = linearized(&Linear {
         hint: "",
         ..Linear::default()
@@ -572,7 +577,7 @@ fn referenced_candidates_are_kept_with_a_warning() {
 
 #[test]
 fn shared_length_object_is_kept() {
-    // Содержимое 4 берёт тот же объект /Length 12, что hint-поток.
+    // The content 4 takes the same object /Length 12 as the hint stream.
     let bytes = linearized(&Linear {
         content_length: "12 0 R",
         ..Linear::default()
@@ -608,7 +613,7 @@ fn unreachable_objects_and_strip() {
     assert!(done.output.get(id(7)).unwrap().is_none());
     assert!(done.output.get(id(6)).unwrap().is_some());
     assert_eq!(free_list(&done), [(5, 1), (7, 1)]);
-    // Достижимый объект с ошибкой get — отказ.
+    // A reachable object with a get error — a refusal.
     let broken = file_with(
         "1.7",
         &[(5, 0, b"<< /A 99999999999999999999 >>")],
@@ -624,7 +629,7 @@ fn unreachable_objects_and_strip() {
 
 #[test]
 fn zero_offset_and_orphan_bodies() {
-    // ZeroOffset без ссылок — свободная запись с поколением +1.
+    // ZeroOffset without references — a free entry with generation +1.
     let mut builder = Builder::new("1.7");
     let mut rows = builder.base(RED);
     builder.obj(5, 2, b"<< /Body true >>");
@@ -636,7 +641,7 @@ fn zero_offset_and_orphan_bodies() {
         assert_eq!(done.saved.summary.dropped.not_live, 1);
         assert_eq!(free_list(&done), [(5, 3)]);
     }
-    // Тело вне секций, чей номер живой в другой ревизии, — не дефект.
+    // A body outside the sections whose number is in use in another revision is not a defect.
     let mut builder = Builder::new("1.7");
     let mut rows = builder.base(RED);
     let five = builder.obj(5, 0, b"<< /Live true >>");
@@ -658,8 +663,8 @@ fn zero_offset_and_orphan_bodies() {
 
 #[test]
 fn stripped_objects_may_reference_defective_numbers() {
-    // ZeroOffset 5 и недостижимый 6 со ссылкой на него: без strip_unreachable — отказ
-    // Р8; со strip_unreachable 6 не пишется, и его ссылка не мешает записи.
+    // ZeroOffset 5 and an unreachable 6 with a reference to it: without strip_unreachable — refusal
+    // R8; with strip_unreachable 6 is not written, and its reference does not hinder the write.
     let mut builder = Builder::new("1.7");
     let mut rows = builder.base(RED);
     rows.push((5, Row::At(0, 0)));
@@ -684,8 +689,8 @@ fn stripped_objects_may_reference_defective_numbers() {
     }
 }
 
-/// Таблица 1–5 и тело 6 вне секций (`pdf.gap`): наибольший номер в секциях — 5, у
-/// сироты — 6. `dangling` — объект 5 ссылается на 6.
+/// A table 1–5 and a body 6 outside the sections (`pdf.gap`): the greatest number in the sections
+/// is 5, the orphan's is 6. `dangling` — object 5 refers to 6.
 fn orphan_above_sections(dangling: bool) -> Vec<u8> {
     let mut builder = Builder::new("1.7");
     let mut rows = builder.base(RED);
@@ -706,8 +711,9 @@ fn orphan_above_sections(dangling: bool) -> Vec<u8> {
 
 #[test]
 fn new_objects_are_numbered_above_orphan_bodies() {
-    // Номер нового объекта — выше тела вне секций (отклонение от буквы Р2): иначе
-    // полная запись видит ссылку на новый объект как ссылку на дефектный номер (Р8).
+    // The number of a new object is above the body outside the sections (a deviation from the
+    // letter of R2): otherwise the full write sees a reference to the new object as a reference to
+    // a defective number (R8).
     let bytes = orphan_above_sections(false);
     let input = File::open(Bytes::from(bytes.clone()), &Limits::default()).unwrap();
     assert!(input.index().orphans.contains(&id(6)));
@@ -722,7 +728,7 @@ fn new_objects_are_numbered_above_orphan_bodies() {
             panic!()
         };
         let Some(Object::Ref(probe)) = catalog.get(b"PDFEProbe") else {
-            panic!("нет пробной правки")
+            panic!("no trial edit")
         };
         assert!(probe.num > 6, "{probe:?}");
     }
@@ -731,7 +737,7 @@ fn new_objects_are_numbered_above_orphan_bodies() {
 #[test]
 fn file_identifier() {
     let first = "00112233445566778899AABBCCDDEEFF";
-    // Прямой и косвенный /ID: первая часть сохраняется.
+    // A direct and an indirect /ID: the first part is kept.
     let direct = file_with(
         "1.7",
         &[],
@@ -752,14 +758,15 @@ fn file_identifier() {
             assert!(done.saved.warnings.is_empty());
         }
     }
-    // Нет /ID: обе части равны (дописывание — первая от байтов исходника, у продукта).
+    // No /ID: both parts are equal (appending — the first part from the bytes of the original, in
+    // the product).
     let none = file_with("1.7", &[], "/Size 5 /Root 1 0 R");
     for done in all(&none, &[]) {
         let (one, two) = trailer_id(&done.output);
         assert_eq!(one, two);
         assert!(done.saved.warnings.is_empty());
     }
-    // Одна строка — как нет, с pdf.id: обе части равны.
+    // One string — as none, with pdf.id: both parts are equal.
     let single = file_with("1.7", &[], &format!("/Size 5 /Root 1 0 R /ID [<{first}>]"));
     for done in all(&single, &[]) {
         let (one, two) = trailer_id(&done.output);
@@ -771,7 +778,7 @@ fn file_identifier() {
                 .any(|warning| warning.code == "pdf.id")
         );
     }
-    // Правка одного трейлера меняет вторую часть, первая — та же.
+    // An edit of the trailer alone changes the second part, the first is the same.
     for options in kinds() {
         let plain = roundtrip(&direct, &options, &BTreeSet::new(), |_| Ok(())).unwrap();
         let edited = roundtrip(&direct, &options, &BTreeSet::new(), |store| {
@@ -783,7 +790,7 @@ fn file_identifier() {
         assert_eq!(one, edited_one);
         assert_ne!(two, edited_two);
     }
-    // Выход 2.0 с первой строкой короче 16 байт — перенесена, pdf.id.
+    // A 2.0 output with a first string shorter than 16 bytes — carried over, pdf.id.
     let short = file_with("2.0", &[], "/Size 5 /Root 1 0 R /ID [<0102> <0304>]");
     for done in all(&short, &[]) {
         assert_eq!(trailer_id(&done.output).0, [1, 2]);
@@ -808,7 +815,7 @@ fn header_versions_are_kept_and_raised() {
     for version in ["2.0", "1.8", "1.4"] {
         let bytes = file_with(version, &[], "/Size 5 /Root 1 0 R");
         for done in all(&bytes, &[]) {
-            // Compact — не ниже 1.5 (§7.5.8.1).
+            // Compact — not below 1.5 (§7.5.8.1).
             let expected = if compact_full(&done) && version == "1.4" {
                 "1.5"
             } else {
@@ -829,8 +836,8 @@ fn header_versions_are_kept_and_raised() {
         assert_eq!(done.saved.summary.version, Version { major: 2, minor: 0 });
         assert!(done.saved.bytes.starts_with(b"%PDF-2.0\n"));
     }
-    // У входа /Version каталога ниже требуемой: полная запись её не трогает (дописывание
-    // поднимает до 2.0 — у продукта).
+    // An input whose catalog /Version is below the required one: the full write does not touch it
+    // (appending raises it to 2.0 — in the product).
     let bytes = catalog_with_version("1.4", "1.5", "/Size 5 /Root 1 0 R");
     for done in all_edited(&bytes, &[], |store| {
         store.require_version(Version { major: 2, minor: 0 });
@@ -847,7 +854,7 @@ fn header_versions_are_kept_and_raised() {
     }
 }
 
-/// Объекты 1–4 с `/Version /{catalog}` в каталоге, заголовок `header`.
+/// Objects 1–4 with `/Version /{catalog}` in the catalog, the header `header`.
 fn catalog_with_version(header: &str, catalog: &str, trailer: &str) -> Vec<u8> {
     let body = format!("<< /Type /Catalog /Pages 2 0 R /Version /{catalog} >>");
     let mut builder = Builder::new(header);
@@ -866,8 +873,8 @@ fn catalog_with_version(header: &str, catalog: &str, trailer: &str) -> Vec<u8> {
 
 #[test]
 fn catalog_version_is_the_effective_version_of_a_full_output() {
-    // Действующая версия — наибольшая из заголовка и /Version каталога (§7.5.2): от неё
-    // сжатие (Flate с 1.2), pdf.id при 2.0 и Summary::version; заголовок прежний.
+    // The effective version is the greater of the header and the catalog /Version (§7.5.2): from it
+    // come compression (Flate from 1.2), pdf.id at 2.0 and Summary::version; the header stays.
     let add = |store: &mut ifpdf_cos::Store| {
         store
             .add(Put::Stream {
@@ -925,7 +932,7 @@ fn generations_are_kept() {
     }
 }
 
-/// Поток 5 с косвенным `/Length` 6.
+/// Stream 5 with an indirect `/Length` 6.
 fn indirect_length() -> Vec<u8> {
     let data = b"0 0 m 10 10 l S";
     let mut stream = b"<< /Length 6 0 R >>\nstream\n".to_vec();
@@ -942,14 +949,14 @@ fn indirect_length() -> Vec<u8> {
 #[test]
 fn stream_with_indirect_length() {
     let bytes = indirect_length();
-    // Нетронутый — байтами исходника, объект длины сохранён.
+    // An untouched one — by the bytes of the original, the length object is kept.
     for done in all(&bytes, &[]) {
-        // Нетронутые — все шесть, кроме правленых пробной правкой (каталог).
+        // Untouched — all six, except those edited by the trial edit (the catalog).
         let edited = done.store.changed().filter(|id| id.num <= 6).count();
         assert_eq!(done.report.raw, 6 - edited);
         assert_eq!(done.output.length_ref(id(5)), Some(id(6)));
     }
-    // Объект длины изменён или освобождён — словарь потока заново с прямым /Length.
+    // The length object is changed or freed — the stream dictionary anew with a direct /Length.
     for edit in [
         (|store: &mut ifpdf_cos::Store| store.put(id(6), Put::Object(Object::Int(999))))
             as fn(&mut ifpdf_cos::Store) -> Result<(), ifpdf_cos::Error>,
@@ -957,7 +964,8 @@ fn stream_with_indirect_length() {
     ] {
         for done in all_edited(&bytes, &[], edit) {
             assert_eq!(done.output.length_ref(id(5)), None);
-            // Переписан поток 5 и записаны живые правки (у пробной — каталог и поток).
+            // Stream 5 is rewritten and the live edits are written (for the trial one — the catalog
+            // and the stream).
             let written = done
                 .store
                 .changed()
@@ -984,7 +992,7 @@ fn trailer_keys_are_carried() {
     for done in all_edited(&bytes, &[], |store| {
         store.set_trailer(Name::new("Added"), Some(Object::Bool(true)))
     }) {
-        // Ключи потока xref и /Prev обновления пишет запись.
+        // The xref stream keys and the /Prev of the update are written by the write.
         let stream_keys = [
             &b"Type"[..],
             b"W",
@@ -1030,10 +1038,11 @@ const OBJECT_STREAM_KEYS: &str = "/N 3 /First 7 /Extends 4 0 R";
 
 #[test]
 fn stream_keys_of_the_input_trailer_are_not_carried() {
-    // У выхода с потоком xref трейлер — словарь потока: чужой /F, /Filter или /W из
-    // трейлера входа читатели разобрали бы как ключ потока (внешний файл вместо данных,
-    // другой фильтр, другие поля). Чужой ключ /CheckSum переносится. Ключи словаря
-    // потока (табл. 5) — только у таблицы: поток xref с /F свой разбор не открывает.
+    // For an output with an xref stream the trailer is the stream dictionary: a foreign /F, /Filter
+    // or /W from the input trailer would be parsed by readers as a stream key (an external file
+    // instead of data, another filter, other fields). A foreign /CheckSum key is carried over. The
+    // stream dictionary keys (Table 5) are only for the table: an xref stream with /F is not opened
+    // by our own parse.
     let table = file_with(
         "1.7",
         &[],
@@ -1083,7 +1092,8 @@ fn stream_keys_of_the_input_trailer_are_not_carried() {
 
 #[test]
 fn xref_stream_with_png_predictor() {
-    // Вход — поток xref с PNG Up (выход Compact со сжатием): читается и пишется всеми видами.
+    // The input is an xref stream with PNG Up (output Compact with compression): read and written
+    // in all kinds.
     let compact = SaveOptions {
         layout: Layout::Compact,
         ..SaveOptions::default()
@@ -1095,7 +1105,7 @@ fn xref_stream_with_png_predictor() {
         .to_vec();
     let input = File::open(Bytes::from(bytes.clone()), &Limits::default()).unwrap();
     let Some(Object::Dict(parameters)) = input.trailer().get(b"DecodeParms") else {
-        panic!("нет /DecodeParms")
+        panic!("no /DecodeParms")
     };
     assert_eq!(parameters.get(b"Predictor"), Some(&Object::Int(12)));
     for done in all(&bytes, &[]) {
@@ -1132,7 +1142,7 @@ fn broken_member_is_refused_and_broken_direct_is_copied() {
     for error in refused(&builder.0, |_| Ok(())) {
         assert_eq!(error, member_error);
     }
-    // Без битого члена прямой объект с ошибкой значения копируется байтами.
+    // Without a broken compressed object a direct object with a value error is copied by bytes.
     for done in all_edited(&builder.0, &[], |store| {
         store.put(id(5), Put::Object(Object::Null))
     }) {
@@ -1153,7 +1163,7 @@ fn compact() -> SaveOptions {
 
 #[test]
 fn compact_packs_members_and_raises_the_header() {
-    // Поток xref при заголовке 1.4: Auto → Compact, заголовок 1.5, pdf.version уходит.
+    // An xref stream with header 1.4: Auto → Compact, header 1.5, pdf.version goes away.
     let bytes = ifpdf_cos::testing::stream_document(
         "1.4",
         &[
@@ -1169,7 +1179,7 @@ fn compact_packs_members_and_raises_the_header() {
     assert!(done.saved.bytes.starts_with(b"%PDF-1.5\n"));
     assert!(done.report.vanished.contains_key("pdf.version"));
     assert!(done.output.warnings().is_empty());
-    // 250 мелких объектов: контейнеры по 100, номера — за /Size входа.
+    // 250 small objects: containers of 100, the numbers are beyond the input /Size.
     let extra: Vec<(u32, u16, Vec<u8>)> = (5..255)
         .map(|number| (number, 0, format!("[{number}]").into_bytes()))
         .collect();
@@ -1179,7 +1189,7 @@ fn compact_packs_members_and_raises_the_header() {
         .collect();
     let bytes = file_with("1.7", &extra, "/Size 255 /Root 1 0 R");
     let done = roundtrip(&bytes, &compact(), &BTreeSet::new(), |_| Ok(())).unwrap();
-    // Члены — все объекты, кроме потока 4: 253 → 100 + 100 + 53.
+    // The compressed objects are all objects except stream 4: 253 → 100 + 100 + 53.
     assert_eq!(done.saved.summary.object_streams, 3);
     let packed: Vec<u32> = done
         .output
@@ -1191,7 +1201,7 @@ fn compact_packs_members_and_raises_the_header() {
             _ => None,
         })
         .map(|(number, stream, index)| {
-            assert!(stream >= 255, "контейнер {stream} в зазоре");
+            assert!(stream >= 255, "container {stream} in the gap");
             assert!(index < 100);
             number
         })
@@ -1254,7 +1264,7 @@ fn structural_budget_keeps_the_rest_direct() {
     let first_direct = (1..400)
         .find(|number| *number > 4 && matches!(entries.get(number), Some(Entry::Direct { .. })))
         .unwrap();
-    // До первого прямого — члены, после него — все прямые.
+    // Before the first direct one — compressed objects, after it — all direct ones.
     assert!(
         (5..first_direct).all(|number| matches!(entries.get(&number), Some(Entry::Packed { .. })))
     );
@@ -1291,7 +1301,7 @@ fn plain_streams_are_compressed_from_pdf_1_2() {
             assert_eq!(filter, expected, "{version} {options:?}");
         }
     }
-    // compress: false — без фильтра.
+    // compress: false — without a filter.
     let bytes = file_with("1.7", &[], "/Size 5 /Root 1 0 R");
     let options = SaveOptions {
         compress: false,

@@ -1,11 +1,11 @@
-//! Запись значений (бриф S1-25, Р5, A2): запись → разбор → равенство; вид лексем;
-//! длина строк; API `Dict` и `Real::new`.
+//! Writing values (brief S1-25, R5, A2): write → parse → equality; the kind of tokens; the line
+//! length; the `Dict` API and `Real::new`.
 use super::*;
 use crate::error::{ErrorKind, Limits};
 use crate::lexer::Lexer;
 use crate::object::{ObjId, Real, Values};
 
-/// Разбор ровно одного значения своим разбором.
+/// Parsing exactly one value with the own parse.
 fn parse(bytes: &[u8]) -> Object {
     let mut values = Values::new(Lexer::new(bytes, 0), None, &Limits::default(), |at| at);
     let value = values.single().unwrap();
@@ -84,7 +84,7 @@ fn every_variant_reads_back_equal() {
     let value = sample();
     let bytes = written(&value);
     assert_eq!(parse(&bytes), value);
-    // Словарь верхним уровнем — тот же путь.
+    // A dictionary as the top level — the same path.
     let Object::Array(items) = &value else {
         panic!()
     };
@@ -183,7 +183,7 @@ fn lines_are_at_most_255_bytes_except_a_single_longer_token() {
     let mut longer = 0;
     for line in bytes.split(|byte| *byte == b'\n') {
         if line.len() > LINE {
-            // Только одна лексема: строка из 400 байт.
+            // Only one token: a string of 400 bytes.
             assert_eq!(line.len(), 402, "{}", String::from_utf8_lossy(line));
             longer += 1;
         }
@@ -205,7 +205,7 @@ fn deep_value_does_not_use_the_stack() {
         out.split(|byte| *byte == b'\n')
             .all(|line| line.len() <= LINE)
     );
-    // Глубокое значение освобождается тоже без рекурсии.
+    // A deep value is also freed without recursion.
     let mut current = value;
     while let Object::Array(mut items) = current {
         current = items.pop().unwrap_or(Object::Null);
@@ -231,7 +231,8 @@ fn dict_insert_remove_and_index() {
     assert_eq!(dict.remove(b"A"), Some(Object::Int(3)));
     assert_eq!(dict.remove(b"A"), None);
     assert_eq!(keys(&dict), [b"B".to_vec()]);
-    // От 32 пар — индекс: поиск верен после вставок в конец, замен и удалений.
+    // From 32 pairs there is an index: the lookup is correct after insertions at the end,
+    // replacements and deletions.
     let mut big = Dict::default();
     for index in (0..100).rev() {
         big.insert(Name::new(format!("K{index:03}")), Object::Int(index));
@@ -251,7 +252,7 @@ fn dict_insert_remove_and_index() {
     assert_eq!(big.get(b"A"), Some(&Object::Int(-1)));
     assert_eq!(keys(&big).first(), Some(&b"K099".to_vec()));
     assert_eq!(keys(&big).last(), Some(&b"A".to_vec()));
-    // Сократился ниже 32 пар — линейный поиск.
+    // Shrunk below 32 pairs — a linear lookup.
     for index in 0..90 {
         big.remove(format!("K{index:03}").as_bytes());
     }

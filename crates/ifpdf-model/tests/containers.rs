@@ -1,5 +1,5 @@
-//! Ручка правки страниц, контейнеры, ресурсы, аннотации и даты (бриф S1-26, часть 3а,
-//! A4): синтетика на `ifpdf_cos::testing::Builder`.
+//! The page edit handle, containers, resources, annotations and dates (brief S1-26, part 3a, A4):
+//! synthetics on `ifpdf_cos::testing::Builder`.
 mod common;
 
 use std::collections::BTreeSet;
@@ -34,7 +34,7 @@ fn dict_of(doc: &Document, number: u32) -> Dict {
     match &doc.get(id(number)).unwrap().unwrap().body {
         Body::Object(Object::Dict(dict)) => dict.clone(),
         Body::Stream(stream) => stream.dict.clone(),
-        other => panic!("не словарь: {other:?}"),
+        other => panic!("not a dictionary: {other:?}"),
     }
 }
 
@@ -42,8 +42,8 @@ fn pairs(list: &[(&str, Object)]) -> Dict {
     Dict::from_pairs(list.iter().map(|(k, v)| (name(k), v.clone())).collect()).unwrap()
 }
 
-/// Две страницы 3 и 4 под корнем 2 с общими косвенными контейнерами: `/Contents` 10
-/// (массив [11 12]), `/Annots` 20 (массив [21]), `/Resources` 30 с `/Font` 31 по ссылке.
+/// Two pages 3 and 4 under root 2 with shared indirect containers: `/Contents` 10 (an array [11
+/// 12]), `/Annots` 20 (an array [21]), `/Resources` 30 with `/Font` 31 by reference.
 fn shared() -> Vec<u8> {
     let mut list = objects(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
@@ -71,7 +71,7 @@ fn shared() -> Vec<u8> {
     build("1.7", &list, "", &[])
 }
 
-// --- Ручка (Р2) --------------------------------------------------------------------------
+// --- Handle (R2) --------------------------------------------------------------------------
 
 #[test]
 fn handle_reads_its_own_edits_and_rolls_back() {
@@ -87,7 +87,7 @@ fn handle_reads_its_own_edits_and_rolls_back() {
                 &BTreeSet::new(),
             )?;
             assert_eq!(first, name("pdfe1"));
-            // Чтение внутри видит свою правку.
+            // A read inside sees its own edit.
             let resources = edit.resources(1)?;
             let fonts = resources.get(b"Font").unwrap().as_dict().unwrap().clone();
             assert!(fonts.contains_key(b"pdfe1"));
@@ -98,7 +98,7 @@ fn handle_reads_its_own_edits_and_rolls_back() {
                     .as_dict()
                     .is_some()
             );
-            // Равное значение — прежнее имя.
+            // An equal value — the former name.
             let same =
                 edit.add_resource(1, Category::Font, font.clone(), None, &BTreeSet::new())?;
             assert_eq!(same, name("F1"));
@@ -112,17 +112,17 @@ fn handle_reads_its_own_edits_and_rolls_back() {
         dict_of(&doc, 3).get(b"Resources"),
         Some(&Object::Ref(id(30)))
     );
-    // Паника в замыкании — тот же откат.
+    // A panic in the closure — the same rollback.
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _ = doc.edit_pages(|edit| -> Result<(), ifpdf_model::Error> {
             edit.set_contents(1, &[])?;
-            panic!("проба");
+            panic!("probe");
         });
     }));
     assert!(panicked.is_err());
     assert!(changed(&doc).is_empty());
     assert!(dict_of(&doc, 3).contains_key(b"Contents"));
-    // Удачная правка — видна после выхода.
+    // A successful edit — visible after the exit.
     doc.edit_pages(|edit| edit.set_contents(1, &[id(12), id(11)]))
         .unwrap();
     assert_eq!(changed(&doc), set(&[3]));
@@ -139,12 +139,12 @@ fn handle_reads_its_own_edits_and_rolls_back() {
     assert_eq!(contents, [12, 11]);
 }
 
-// --- Контейнеры (Р9) ---------------------------------------------------------------------
+// --- Containers (R9) ---------------------------------------------------------------------
 
 #[test]
 fn container_edits_copy_into_the_page() {
     let source = shared();
-    // /Resources и /Font по ссылке, общие у двух страниц.
+    // /Resources and /Font by reference, shared by two pages.
     let mut doc = open(&source);
     let added = doc
         .add_resource(
@@ -171,7 +171,7 @@ fn container_edits_copy_into_the_page() {
         dict_of(&doc, 4).get(b"Resources"),
         Some(&Object::Ref(id(30)))
     );
-    // /Annots по ссылке: новая аннотация — в копию массива у страницы.
+    // /Annots by reference: a new annotation goes into a copy of the array for the page.
     let mut doc = open(&source);
     let annot = doc
         .add_annotation(
@@ -195,7 +195,7 @@ fn container_edits_copy_into_the_page() {
         Some(&Object::Ref(id(3)))
     );
     assert_eq!(dict_of(&doc, 4).get(b"Annots"), Some(&Object::Ref(id(20))));
-    // /Contents по ссылке на массив; пустой список — ключа нет.
+    // /Contents by reference to an array; an empty list — no key.
     let mut doc = open(&source);
     doc.edit_pages(|edit| {
         assert_eq!(edit.contents(1)?, [id(11), id(12)]);
@@ -208,7 +208,7 @@ fn container_edits_copy_into_the_page() {
         dict_of(&doc, 4).get(b"Contents"),
         Some(&Object::Ref(id(10)))
     );
-    // Выход открывается, страницы те же.
+    // The output opens, the pages are the same.
     let out = open(&doc.save(&SaveOptions::default()).unwrap().bytes);
     assert!(
         out.page(1)
@@ -247,7 +247,7 @@ fn inherited_resources_are_copied_into_the_page() {
             &BTreeSet::new(),
         )
         .unwrap();
-    // Равное значение у унаследованного ресурса — без правки.
+    // An equal value at an inherited resource — without an edit.
     assert_eq!(name, self::name("X1"));
     assert!(changed(&doc).is_empty());
     let avoid: BTreeSet<Name> = [self::name("X1")].into();
@@ -273,13 +273,13 @@ fn inherited_resources_are_copied_into_the_page() {
     assert!(!page.dict().contains_key(b"Resources"));
 }
 
-// --- add_resource (Р12) ------------------------------------------------------------------
+// --- add_resource (R12) ------------------------------------------------------------------
 
 #[test]
 fn resource_names() {
     let mut doc = open(&shared());
     let none = BTreeSet::new();
-    // Занятое `hint` в категории — `pdfeN`; свободное — оно.
+    // A used `hint` in the category — `pdfeN`; a free one — itself.
     let taken = doc
         .add_resource(
             1,
@@ -300,7 +300,7 @@ fn resource_names() {
         )
         .unwrap();
     assert_eq!(free, name("Mark"));
-    // Занятое `hint` в `avoid` — `pdfeN` от наибольшего занятого.
+    // A used `hint` in `avoid` — `pdfeN` from the greatest used.
     let avoid: BTreeSet<Name> = [name("Free"), name("pdfe7")].into();
     let next = doc
         .add_resource(
@@ -312,7 +312,7 @@ fn resource_names() {
         )
         .unwrap();
     assert_eq!(next, name("pdfe8"));
-    // Байт 0 — ошибка вызова; длиннее 127 байт — `pdfeN`.
+    // Byte 0 — a call error; longer than 127 bytes — `pdfeN`.
     let error = doc
         .add_resource(
             1,
@@ -335,7 +335,7 @@ fn resource_names() {
     assert_eq!(long, name("pdfe9"));
 }
 
-/// `pdfeN` — от наибольшего занятого `pdfeN` + 1; имена не вида `pdfeN` не считаются.
+/// `pdfeN` — from the greatest used `pdfeN` + 1; names not of the form `pdfeN` do not count.
 #[test]
 fn pdfe_names_follow_the_largest() {
     let list = objects(&[
@@ -373,8 +373,8 @@ fn pdfe_names_follow_the_largest() {
     assert_eq!(second, name("pdfe12"));
 }
 
-/// Вершина счётчика `pdfeN` (ревью безопасности): имя `/pdfe18446744073709551615` в
-/// ресурсах или в `avoid` — новое имя свободно, прежний ресурс цел.
+/// The top of the `pdfeN` counter (security review): the name `/pdfe18446744073709551615` in the
+/// resources or in `avoid` — the new name is free, the former resource is intact.
 #[test]
 fn pdfe_counter_at_the_top_never_overwrites() {
     let top = name("pdfe18446744073709551615");
@@ -408,7 +408,7 @@ fn pdfe_counter_at_the_top_never_overwrites() {
             .unwrap()
             .clone()
     };
-    // Вершина — в ресурсах страницы.
+    // The top is in the page resources.
     let mut doc = page("/pdfe18446744073709551615 1");
     let added = doc
         .add_resource(
@@ -424,7 +424,7 @@ fn pdfe_counter_at_the_top_never_overwrites() {
     assert_eq!(after.get(top.as_bytes()), Some(&Object::Int(1)));
     assert_eq!(after.get(added.as_bytes()), Some(&Object::Int(0)));
     assert_eq!(after.len(), 2);
-    // Вершина — в `avoid`, `pdfe1` занят в ресурсах.
+    // The top is in `avoid`, `pdfe1` is used in the resources.
     let mut doc = page("/pdfe1 1");
     let avoid: BTreeSet<Name> = [top.clone()].into();
     let added = doc
@@ -438,7 +438,7 @@ fn pdfe_counter_at_the_top_never_overwrites() {
     assert_eq!(after.len(), 2);
 }
 
-// --- Аннотации (Р13) ---------------------------------------------------------------------
+// --- Annotations (R13) ---------------------------------------------------------------------
 
 #[test]
 fn annotation_arguments() {
@@ -472,7 +472,7 @@ fn annotation_arguments() {
         ErrorKind::Unsupported
     );
     assert!(changed(&doc).is_empty());
-    // `/P` этой страницы — допустим.
+    // `/P` of this page — allowed.
     doc.add_annotation(1, square(&[("P", Object::Ref(id(3)))]))
         .unwrap();
 }
@@ -505,33 +505,33 @@ fn removing_annotations() {
             other => panic!("{other:?}"),
         }
     };
-    // Разметка уходит со своей всплывающей.
+    // Markup leaves with its own popup.
     let removed = doc.remove_annotation(1, id(10)).unwrap();
     assert!(removed.warnings.is_empty());
     assert_eq!(annots(&doc), [12, 13, 14]);
-    // Всплывающая отдельно — предупреждение, родитель не правится.
+    // A popup alone — a warning, the parent is not edited.
     let removed = doc.remove_annotation(1, id(13)).unwrap();
     assert_eq!(removed.warnings[0].code, "edit.annot_popup");
     assert_eq!(annots(&doc), [12, 14]);
     assert!(!changed(&doc).contains(&14));
-    // Виджет — поле остаётся.
+    // A widget — the field stays.
     let removed = doc.remove_annotation(1, id(12)).unwrap();
     assert_eq!(removed.warnings[0].code, "edit.page_widgets");
-    // Нет в /Annots — ошибка вызова.
+    // Not in /Annots — a call error.
     assert_eq!(
         doc.remove_annotation(1, id(10)).unwrap_err().kind,
         ErrorKind::Argument
     );
-    // Последняя — ключа /Annots нет; объекты живы.
+    // The last one — there is no /Annots key; the objects are in use.
     doc.remove_annotation(1, id(14)).unwrap();
     assert!(!dict_of(&doc, 3).contains_key(b"Annots"));
     assert!(doc.get(id(14)).unwrap().is_some());
     assert_eq!(changed(&doc), set(&[3]));
 }
 
-// --- /PieceInfo и даты (Р15) -------------------------------------------------------------
+// --- /PieceInfo and dates (R15) -------------------------------------------------------------
 
-/// Страница 3 с `/PieceInfo` из данных с датами `dates` и прежней `/LastModified`.
+/// Page 3 with a `/PieceInfo` from data with the dates `dates` and the former `/LastModified`.
 fn piece(
     dates: &[&str],
     previous: Option<&str>,
@@ -584,7 +584,7 @@ fn last_modified(doc: &Document, number: u32, key: &str) -> Option<String> {
 
 #[test]
 fn last_modified_from_the_ticket_and_fallback() {
-    // Дата тикета.
+    // The ticket date.
     let (doc, edited) = touch(
         &piece(&["D:20240101120000Z"], None, "", "", &[]),
         Some("D:20251130101500+01'00"),
@@ -597,9 +597,9 @@ fn last_modified_from_the_ticket_and_fallback() {
     assert_eq!(edited.warnings.len(), 1);
     assert_eq!(edited.warnings[0].code, "edit.piece_info");
     assert!(edited.warnings[0].text.contains("of page 1"));
-    // Страница без /PieceInfo не тронута.
+    // A page without /PieceInfo is not touched.
     assert_eq!(changed(&doc), set(&[3]));
-    // Запасной путь: наибольшая дата + 1 с, переносы по календарю, пояса.
+    // The fallback path: the greatest date + 1 s, calendar carries, time zones.
     for (dates, previous, expected) in [
         (&["D:20231231235959Z"][..], None, "D:20240101000000Z"),
         (&["D:20240228235959"][..], None, "D:20240229000000Z"),
@@ -611,7 +611,7 @@ fn last_modified_from_the_ticket_and_fallback() {
         ),
         (&["D:2024"][..], Some("D:20240615"), "D:20240615000001Z"),
         (&["junk"][..], Some("also junk"), "D:19700101000000Z"),
-        // Год — четыре цифры (§7.9.4): после 9999-12-31T23:59:59Z и до 0000 — край.
+        // The year is four digits (§7.9.4): after 9999-12-31T23:59:59Z and before 0000 — the edge.
         (&["D:99991231235959Z"][..], None, "D:99991231235959Z"),
         (&["D:99991231235959-23'59"][..], None, "D:99991231235959Z"),
         (&["D:00000101000000+14'00"][..], None, "D:00000101000000Z"),
@@ -624,7 +624,7 @@ fn last_modified_from_the_ticket_and_fallback() {
             "{dates:?}"
         );
     }
-    // Дата тикета равна дате данных — запасной путь и пометка.
+    // The ticket date equals the data date — the fallback path and a mark.
     let (doc, edited) = touch(
         &piece(&["D:20240101120000Z"], None, "", "", &[]),
         Some("D:20240101130000+01'00"),
@@ -635,7 +635,7 @@ fn last_modified_from_the_ticket_and_fallback() {
         Some("D:20240101120001Z")
     );
     assert!(edited.warnings[0].text.contains("matches"));
-    // Неразборчивая дата тикета — ошибка вызова.
+    // An illegible ticket date — a call error.
     let (doc, edited) = touch(&piece(&[], None, "", "", &[]), Some("вчера"));
     assert_eq!(edited.unwrap_err().kind, ErrorKind::Argument);
     assert!(changed(&doc).is_empty());
@@ -643,7 +643,7 @@ fn last_modified_from_the_ticket_and_fallback() {
 
 #[test]
 fn piece_info_of_forms_and_catalog() {
-    // Форма с /PieceInfo — её /LastModified.
+    // A form XObject with /PieceInfo — its /LastModified.
     let mut list = objects(&[
         (
             1,
@@ -672,7 +672,8 @@ fn piece_info_of_forms_and_catalog() {
         last_modified(&doc, 5, "LastModified").as_deref(),
         Some("D:20220101000001Z")
     );
-    // Каталог: /ModDate словаря /Info — тот же номер, наибольшая из дат + 1 с.
+    // The catalog: the /ModDate of the /Info dictionary — the same number, the greatest of the
+    // dates + 1 s.
     assert_eq!(
         last_modified(&doc, 6, "ModDate").as_deref(),
         Some("D:20240101000001Z")
@@ -683,7 +684,7 @@ fn piece_info_of_forms_and_catalog() {
     );
     assert_eq!(edited.warnings.len(), 2);
     assert_eq!(changed(&doc), set(&[5, 6]));
-    // Без /Info — новый словарь /Info.
+    // Without /Info — a new /Info dictionary.
     let bytes = build("1.7", &list, "", &[]);
     let mut doc = open(&bytes);
     doc.edit_pages(|edit| edit.touch_contents(&[], &[id(5)], &EditOptions::default()))
@@ -693,15 +694,15 @@ fn piece_info_of_forms_and_catalog() {
         info.get(b"ModDate"),
         Some(&Object::Str(b"D:20240101000001Z".to_vec()))
     );
-    // Прямой /Info трейлера модель не открывает (`Malformed` при `open`): случая нет.
-    // Ничего не правили — ничего не тронуто.
+    // A direct trailer /Info is not opened by the model (`Malformed` at `open`): there is no such
+    // case. Nothing was edited — nothing is touched.
     let mut doc = open(&bytes);
     doc.edit_pages(|edit| edit.touch_contents(&[], &[], &EditOptions::default()))
         .unwrap();
     assert!(changed(&doc).is_empty());
 }
 
-/// Сырые правки той же транзакции через `batch()`: новый поток и ссылка на него.
+/// The raw edits of the same transaction through `batch()`: a new stream and a reference to it.
 #[test]
 fn raw_edits_through_the_handle() {
     let mut doc = open(&shared());

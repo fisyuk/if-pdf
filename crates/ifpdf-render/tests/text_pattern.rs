@@ -1,12 +1,12 @@
-//! Текст узором (бриф S1-73 П2): отношения без gs на сценах
-//! `docs/tasks/S1-73/method/s173_p2.py` (`tests/fixtures/s173_p2/`; Helvetica 60 pt, «HH»,
-//! `3 w`; Ph — осевой узор-шейдинг C 0 → 1 по x 0…200, у текста C > 0 везде).
+//! Text with a pattern (brief S1-73 P2): relations without gs on the scenes of
+//! `docs/tasks/S1-73/method/s173_p2.py` (`tests/fixtures/s173_p2/`; Helvetica 60 pt, 'HH', `3 w`;
+//! Ph is an axial shading pattern with C 0 → 1 along x 0…200, and C > 0 everywhere at the text).
 
 mod common;
 
 use ifpdf_render::{Error, Rendered, Samples};
 
-/// Сцена набора `s173_p2.py`.
+/// A scene of the `s173_p2.py` set.
 fn scene(name: &str) -> Vec<u8> {
     let path = format!(
         "{}/tests/fixtures/s173_p2/{name}.pdf",
@@ -17,7 +17,7 @@ fn scene(name: &str) -> Vec<u8> {
 
 fn draw(pdf: &[u8], dpi: u32, gs_mode: bool) -> Result<Rendered, Error> {
     let doc = common::open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page can be read");
     let mut options = common::gs_options(dpi);
     options.gs_mode = gs_mode;
     ifpdf_render::render(&doc, &page, &options)
@@ -25,36 +25,36 @@ fn draw(pdf: &[u8], dpi: u32, gs_mode: bool) -> Result<Rendered, Error> {
 
 fn drawn(name: &str, dpi: u32, gs_mode: bool) -> Rendered {
     draw(&scene(name), dpi, gs_mode)
-        .unwrap_or_else(|e| panic!("{name}, {dpi} dpi, режим gs {gs_mode}: {e}"))
+        .unwrap_or_else(|e| panic!("{name}, {dpi} dpi, gs mode {gs_mode}: {e}"))
 }
 
-/// Пиксели с краской на пластине `plate`.
+/// Pixels with colourant on the plate `plate`.
 fn inked(r: &Rendered, plate: &[u8]) -> Vec<bool> {
     let plane = r
         .plates
         .planes
         .iter()
         .find(|p| p.name.as_bytes() == plate)
-        .unwrap_or_else(|| panic!("нет пластины {}", String::from_utf8_lossy(plate)));
+        .unwrap_or_else(|| panic!("no plate {}", String::from_utf8_lossy(plate)));
     match &plane.samples {
         Samples::U8(v) => v.iter().map(|&x| x != 0).collect(),
         Samples::U16(v) => v.iter().map(|&x| x != 0).collect(),
     }
 }
 
-/// Двойники 8 бит, 72 и 300 dpi.
+/// 8-bit twins, 72 and 300 dpi.
 const DPIS: [u32; 2] = [72, 300];
 
-/// Т1: узор-шейдинг Ph красит у текста ту же область, что сплошной голубой (ISO 32000-2
-/// §9.3.6: «the same effects for a text object as they do for a path object»): заливка
-/// `Tr` 0 (h1), обводка `Tr` 1 (a5), 2 по глифу с заливкой K (b3), 5 с обтравкой (c2),
-/// обводка с наложением (e3; `OPM` к шейдингу не применяется — пурпурная пластина иная).
-/// Без `TK` false; в режиме gs и вне его.
+/// T1: the shading pattern Ph paints at the text the same area as solid cyan (ISO 32000-2 §9.3.6:
+/// 'the same effects for a text object as they do for a path object'): fill `Tr` 0 (h1), stroke
+/// `Tr` 1 (a5), 2 with a K fill per glyph (b3), 5 with a clip (c2), stroke with overprint (e3;
+/// `OPM` does not apply to the shading pattern, so the magenta plate is different). Without `TK`
+/// false; in the gs mode and outside it.
 #[test]
 fn shading_covers_like_solid() {
     let pairs: [(&str, &str, &[&[u8]]); 8] = [
         ("h1_fill_shade", "h1s_fill_plain", &[b"Cyan"]),
-        // Компоновщик (шаг 2, Т4): `CA` 0,5 у пути и текста, `Tr` 0 с `ca` 0,5.
+        // The compositor (step 2, T4): `CA` 0.5 for the path and the text, `Tr` 0 with `ca` 0.5.
         ("p2_path_shade_ca", "p1_path_plain_ca", &[b"Cyan"]),
         ("d3_shade_ca", "d1_plain_ca", &[b"Cyan"]),
         ("d5_fill_shade_ca", "d5s_fill_plain_ca", &[b"Cyan"]),
@@ -71,12 +71,12 @@ fn shading_covers_like_solid() {
                     let (x, y) = (inked(&a, plate), inked(&b, plate));
                     assert!(
                         x.iter().any(|&p| p),
-                        "{name}, {dpi} dpi: пластина {} пуста",
+                        "{name}, {dpi} dpi: plate {} is empty",
                         String::from_utf8_lossy(plate)
                     );
                     assert!(
                         x == y,
-                        "{name} ≠ {twin}, {dpi} dpi, режим gs {gs_mode}, пластина {}",
+                        "{name} ≠ {twin}, {dpi} dpi, gs mode {gs_mode}, plate {}",
                         String::from_utf8_lossy(plate)
                     );
                 }
@@ -85,11 +85,11 @@ fn shading_covers_like_solid() {
     }
 }
 
-/// Т1, Т3, Т4: обводка текста узором-плиткой Ps (ячейка сплошь голубая) побайтно равна
-/// обводке голубым: `Tr` 1 (a2 = a1), 2 по глифу с заливкой K (b2 = b1), 5 с обтравкой и
-/// пурпурной заливкой после (c1 = c1s), под компоновщиком `CA` 0,5 (d2 = d1) и `TK` true с
-/// перекрытием (f2 = f1). 8 бит, 72 и 300 dpi, в режиме gs и вне его; записи
-/// `pdf.by_standard` — те же.
+/// T1, T3, T4: a text stroke with the tiling pattern Ps (the cell is solid cyan) is byte for byte
+/// equal to a stroke with cyan: `Tr` 1 (a2 = a1), 2 with a K fill per glyph (b2 = b1), 5 with a
+/// clip and a magenta fill after it (c1 = c1s), under the compositor `CA` 0.5 (d2 = d1) and `TK`
+/// true with an overlap (f2 = f1). 8-bit, 72 and 300 dpi, in the gs mode and outside it; the
+/// `pdf.by_standard` records are the same.
 #[test]
 fn tiling_stroke_equals_solid() {
     let pairs = [
@@ -103,8 +103,8 @@ fn tiling_stroke_equals_solid() {
         for dpi in DPIS {
             for gs_mode in [false, true] {
                 let (a, b) = (drawn(name, dpi, gs_mode), drawn(twin, dpi, gs_mode));
-                let at = format!("{name} ≠ {twin}, {dpi} dpi, режим gs {gs_mode}");
-                assert!(inked(&a, b"Cyan").iter().any(|&p| p), "{at}: пусто");
+                let at = format!("{name} ≠ {twin}, {dpi} dpi, gs mode {gs_mode}");
+                assert!(inked(&a, b"Cyan").iter().any(|&p| p), "{at}: empty");
                 assert_eq!(
                     common::plates_hash(&common::to_gsref(&a.plates)),
                     common::plates_hash(&common::to_gsref(&b.plates)),
@@ -123,9 +123,10 @@ fn tiling_stroke_equals_solid() {
     }
 }
 
-/// Т1, Т3, правило «одна область»: показ пробела `( ) Tj` (пустой контур) при `Tr` 1
-/// узором-плиткой Ps, затем путь `S` тем же Ps — плитки только в области пути: пластины и
-/// число исполнений ячейки — как у одного пути; один показ — ни плиток, ни краски.
+/// T1, T3, the 'one area' rule: showing a space `( ) Tj` (an empty outline) with `Tr` 1 and the
+/// tiling pattern Ps, then a path `S` with the same Ps: tiles only in the area of the path: the
+/// plates and the number of cell executions are as for one path; one show alone gives neither tiles
+/// nor colourant.
 #[test]
 fn empty_show_takes_no_tiles_of_later_path() {
     let page = |content: &str| {
@@ -151,7 +152,7 @@ fn empty_show_takes_no_tiles_of_later_path() {
             let both = render(format!("/Pattern CS /P SCN 3 w {show} {path}"));
             let alone = render(format!("/Pattern CS /P SCN 3 w {path}"));
             let empty = render(format!("/Pattern CS /P SCN 3 w {show}"));
-            let at = format!("{dpi} dpi, режим gs {gs_mode}");
+            let at = format!("{dpi} dpi, gs mode {gs_mode}");
             assert!(alone.spent.tiles > 0, "{at}");
             assert_eq!(both.spent.tiles, alone.spent.tiles, "{at}");
             assert_eq!(
@@ -165,12 +166,12 @@ fn empty_show_takes_no_tiles_of_later_path() {
     }
 }
 
-/// Т6, ограничение: одна область на показ. f5 (`TK` false, перекрытие глифов, `CA` 0,5,
-/// обводка Ps) вне режима gs: по §9.3.8 глифы — отдельные объекты и перекрытие
-/// накапливается (так у сплошного двойника f4), а движок, как gs (таблица брифа S1-73 П2:
-/// C 1 744 у f1–f6, перекрытие не накоплено), даёт одну область на показ: f5 побайтно
-/// равна себе в режиме gs и f2 (`TK` true), голубое — одним значением. 72 и 300 dpi.
-/// Строка «Для QUEUE» — модель записи.
+/// T6, a limitation: one area per show. f5 (`TK` false, glyph overlap, `CA` 0.5, stroke Ps) outside
+/// the gs mode: by §9.3.8 the glyphs are separate objects and the overlap accumulates (so in the
+/// solid twin f4), but the engine, like gs (the table of the S1-73 P2 brief: C 1 744 at f1–f6,
+/// overlap not accumulated), gives one area per show: f5 is byte for byte equal to itself in the gs
+/// mode and to f2 (`TK` true), cyan as a single value. 72 and 300 dpi. The 'For QUEUE' line is the
+/// model of the record.
 #[test]
 fn tiling_stroke_no_knockout_one_region_per_show() {
     let values = |r: &Rendered| {
@@ -179,14 +180,14 @@ fn tiling_stroke_no_knockout_one_region_per_show() {
             .planes
             .iter()
             .find(|p| p.name.as_bytes() == b"Cyan")
-            .expect("голубая пластина");
+            .expect("the cyan plate");
         match &plane.samples {
             Samples::U8(v) => v
                 .iter()
                 .copied()
                 .filter(|&x| x != 0)
                 .collect::<std::collections::BTreeSet<u8>>(),
-            Samples::U16(_) => panic!("8 бит"),
+            Samples::U16(_) => panic!("8 bits"),
         }
     };
     let hash = |r: &Rendered| common::plates_hash(&common::to_gsref(&r.plates));
@@ -195,7 +196,7 @@ fn tiling_stroke_no_knockout_one_region_per_show() {
         assert_eq!(
             values(&f5).len(),
             1,
-            "f5, {dpi} dpi: перекрытие не накоплено"
+            "f5, {dpi} dpi: the overlap is not accumulated"
         );
         assert_eq!(
             hash(&f5),
@@ -210,13 +211,13 @@ fn tiling_stroke_no_knockout_one_region_per_show() {
         let f4 = drawn("f4_plain_nk", dpi, false);
         assert!(
             values(&f4).len() > 1,
-            "f4, {dpi} dpi: перекрытие накоплено (§9.3.8)"
+            "f4, {dpi} dpi: the overlap is accumulated (§9.3.8)"
         );
     }
 }
 
-/// Т1, Т2: `Tr` 2 с заливкой Ph и обводкой голубым (b5) — заливка рисуется (до П2 пусто
-/// без отказа): голубое b5 = (голубое ∪ чёрное) двойника b1 с заливкой K, чёрного нет.
+/// T1, T2: `Tr` 2 with fill Ph and a cyan stroke (b5): the fill is drawn (before P2 it was empty
+/// without a failure): the cyan of b5 = (cyan ∪ black) of the twin b1 with a K fill, no black.
 #[test]
 fn shading_fill_of_fill_stroke_text_draws() {
     for dpi in DPIS {
@@ -232,15 +233,15 @@ fn shading_fill_of_fill_stroke_text_draws() {
                 .collect();
             assert!(
                 inked(&a, b"Cyan") == union,
-                "b5, {dpi} dpi, режим gs {gs_mode}"
+                "b5, {dpi} dpi, gs mode {gs_mode}"
             );
-            assert!(!inked(&a, b"Black").iter().any(|&k| k), "b5: чёрного нет");
+            assert!(!inked(&a, b"Black").iter().any(|&k| k), "b5: no black");
         }
     }
 }
 
-/// Т1, защита: трафарет `ImageMask`, закрашенный узором-шейдингом, — отказ «R9
-/// узор-шейдинг» с видом «узор мимо области», а не тихий пропуск.
+/// T1, protection: an `ImageMask` stencil painted with a shading pattern is a failure 'R9 shading
+/// pattern' of the kind 'pattern off the area', not a silent skip.
 #[test]
 fn stencil_by_shading_is_refused() {
     let mut pdf = common::Pdf::new(
@@ -267,17 +268,17 @@ fn stencil_by_shading_is_refused() {
                     .any(|k| k.contains("pattern outside the drawing area"))),
             "{missing:?}"
         ),
-        other => panic!("ждали NotReady: {:?}", other.map(|r| r.warnings)),
+        other => panic!("expected NotReady: {:?}", other.map(|r| r.warnings)),
     }
 }
 
-/// Т2, сцены с gs: b3 (`Tr` 2, обводка Ph), b5 (`Tr` 2, заливка Ph), b2, b4 (`Tr` 2,
-/// обводка Ps, заливка K или Py; шаг 4) и p5 (b3 под
-/// компоновщиком) вне режима gs — по стандарту, заливка и обводка по глифу; f6 (`TK` false,
-/// перекрытие, `CA` 0,5) — глифы составляются друг с другом (§9.3.8, Т6). Строки
-/// `shading.tsv` — с размером `std`; в режиме gs (показ — заливкой, затем обводкой, одним
-/// объектом) побайтно = gs при 72 и 300 dpi, `tiffsep` и `psdcmyk16` (рецепт набора
-/// `shading.tsv`); вне режима gs ≠ gs и пишет `pdf.by_standard`.
+/// T2, scenes with gs: b3 (`Tr` 2, stroke Ph), b5 (`Tr` 2, fill Ph), b2, b4 (`Tr` 2, stroke Ps,
+/// fill K or Py; step 4) and p5 (b3 under the compositor) outside the gs mode: by the standard,
+/// fill and stroke per glyph; f6 (`TK` false, overlap, `CA` 0.5): the glyphs are composed with each
+/// other (§9.3.8, T6). The rows of `shading.tsv` are with the size `std`; in the gs mode (a show as
+/// a fill, then a stroke, as one object) byte for byte = gs at 72 and 300 dpi, `tiffsep` and
+/// `psdcmyk16` (the recipe of the `shading.tsv` set); outside the gs mode ≠ gs and writes
+/// `pdf.by_standard`.
 #[test]
 fn fill_stroke_gs_mode_is_gs() {
     if !common::gs_ready("fill_stroke_gs_mode_is_gs") {
@@ -320,11 +321,11 @@ fn fill_stroke_gs_mode_is_gs() {
                 let mut recipe = gsref::Recipe::new(device, dpi);
                 recipe.profiles = Some(common::Set::Gsref.recipe());
                 let (reference, _) =
-                    gsref::reference(&cache, &input, 1, &recipe).expect("эталон gs");
+                    gsref::reference(&cache, &input, 1, &recipe).expect("gs reference");
                 let gs = common::plates_hash(&reference);
                 let own = |gs_mode: bool| {
                     let doc = common::open(&pdf);
-                    let page = doc.page(1).expect("страница").expect("страница читается");
+                    let page = doc.page(1).expect("page").expect("the page can be read");
                     let mut options = common::gs_options(dpi);
                     options.bits = bits;
                     options.gs_mode = gs_mode;
@@ -336,20 +337,20 @@ fn fill_stroke_gs_mode_is_gs() {
                 assert_eq!(
                     common::plates_hash(&common::to_gsref(&gs_mode.plates)),
                     gs,
-                    "{at}: режим gs ≠ gs"
+                    "{at}: gs mode ≠ gs"
                 );
                 let standard = own(false);
                 assert_ne!(
                     common::plates_hash(&common::to_gsref(&standard.plates)),
                     gs,
-                    "{at}: по стандарту = gs"
+                    "{at}: by the standard = gs"
                 );
                 assert!(
                     standard
                         .warnings
                         .iter()
                         .any(|w| w.code == ifpdf_content::BY_STANDARD),
-                    "{at}: нет pdf.by_standard: {:?}",
+                    "{at}: no pdf.by_standard: {:?}",
                     standard.warnings
                 );
             }

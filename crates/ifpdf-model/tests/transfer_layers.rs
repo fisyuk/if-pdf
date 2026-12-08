@@ -1,7 +1,7 @@
-//! Слои переноса (бриф S1-33, A5): отбор OCG и списков `/D`, состояния копий,
-//! одноимённые OCG, OC-структуры, ставшие действующими, `/Configs`, прямая OCG,
-//! `objects`, детерминизм слияния слоёв двух входов (A10). Сведение output intents
-//! входов — шаг продукта (S1-63).
+//! Transfer layers (brief S1-33, A5): the selection of OCGs and `/D` lists, the states of copies,
+//! OCGs with the same name, OC structures that became effective, `/Configs`, a direct OCG,
+//! `objects`, the determinism of merging the layers of two inputs (A10). Merging the inputs' output
+//! intents is a product step (S1-63).
 use ifpdf_cos::testing::flat;
 use ifpdf_model::{
     Body, Bytes, Dict, Document, FormGroup, FormOptions, Layout, Limits, ObjId, Object,
@@ -23,7 +23,7 @@ fn stream(entries: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Каталог 1 (`catalog`), дерево 2, страница 3 (`page`), тела `extra`.
+/// Catalog 1 (`catalog`), tree 2, page 3 (`page`), bodies `extra`.
 fn doc(version: &str, catalog: &str, page: &str, extra: &[(u32, Vec<u8>)]) -> Document {
     let cat = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
     let pg = format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 50 50] {page} >>");
@@ -40,7 +40,7 @@ fn ocg(name: &str) -> Vec<u8> {
     format!("<< /Type /OCG /Name ({name}) >>").into_bytes()
 }
 
-/// Страница, чьё содержимое зовёт OCG `used` через `/Properties`.
+/// A page whose content calls the OCG `used` through `/Properties`.
 fn layered(catalog: &str, used: &[u32], extra: &[(u32, Vec<u8>)]) -> Document {
     let properties: String = used.iter().map(|n| format!("/p{n} {n} 0 R ")).collect();
     let content: String = used
@@ -103,9 +103,9 @@ fn codes(warnings: &[Warning]) -> Vec<&'static str> {
     warnings.iter().map(|w| w.code).collect()
 }
 
-/// Цель без `/OCProperties` ← источник с ними: словарь создан последним индексом;
-/// перенесены только достигнутые OCG; списки отобраны; состояния копий — как у
-/// оригиналов.
+/// A target without `/OCProperties` ← a source with them: the dictionary is created at the last
+/// index; only the reached OCGs are transferred; the lists are selected; the states of the copies
+/// are as the originals'.
 #[test]
 fn new_oc_properties_from_source() {
     let src = layered(
@@ -123,7 +123,7 @@ fn new_oc_properties_from_source() {
             (13, ocg("D")),
         ],
     );
-    // 12: по `/D` включена, при печати (`/AS`) выключена — копия идёт по `/D`.
+    // 12: on by `/D`, off in print (`/AS`) — the copy goes by `/D`.
     let source_layers = src.layers().unwrap();
     assert!(source_layers.is_on_default(id(12)) && !source_layers.is_on(id(12)));
     let mut target = fresh();
@@ -132,7 +132,7 @@ fn new_oc_properties_from_source() {
         .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
         .unwrap();
     assert_eq!(moved.report.layers, 3);
-    // Форма, ресурсы (прямые), OCG 10, 11, 12, `/OCProperties` последним.
+    // A form XObject, resources (direct), OCG 10, 11, 12, `/OCProperties` last.
     let at = target
         .catalog()
         .get(b"OCProperties")
@@ -141,7 +141,7 @@ fn new_oc_properties_from_source() {
     assert_eq!(
         at.num,
         3 + moved.report.copied as u32 - 1,
-        "последний индекс вызова"
+        "last index of the call"
     );
     let copies = transfer
         .objects(&mut target, &[id(10), id(11), id(12)])
@@ -152,7 +152,7 @@ fn new_oc_properties_from_source() {
     assert_eq!(d.get(b"Name"), Some(&Object::Str(b"Cfg".to_vec())));
     assert_eq!(refs(d.get(b"OFF")), vec![copies[1]]);
     let r = |k: usize| Object::Ref(copies[k]);
-    // `[(Label) 10 [11] 13 [12]]`: 13 ушла, её подслои `[12]` раскрыты на уровень выше.
+    // `[(Label) 10 [11] 13 [12]]`: 13 left, its sublayers `[12]` are expanded one level up.
     assert_eq!(
         d.get(b"Order"),
         Some(&Object::Array(vec![
@@ -187,8 +187,8 @@ fn new_oc_properties_from_source() {
     }
 }
 
-/// `/Order` источника — список верхнего уровня; метка без содержимого уходит, подслои
-/// ушедшей OCG раскрываются на уровень выше.
+/// The source `/Order` is a top-level list; a label without content leaves, the sublayers of an OCG
+/// that left are expanded one level up.
 #[test]
 fn sublayers_of_a_missing_parent_are_flattened() {
     let src = layered(
@@ -216,9 +216,9 @@ fn sublayers_of_a_missing_parent_are_flattened() {
     );
 }
 
-/// OCG сразу в `/ON` и `/OFF` при `/BaseState /OFF` источника: копия — по `base`;
-/// `is_on` копии = оригиналу. Цель с `/OCProperties` (`/BaseState` ON и OFF):
-/// состояния сохранены, `/Order` цели дописан.
+/// An OCG at once in `/ON` and `/OFF` with the source's `/BaseState /OFF`: the copy is by `base`;
+/// the copy's `is_on` = the original's. A target with `/OCProperties` (`/BaseState` ON and OFF):
+/// the states are kept, the target's `/Order` is appended to.
 #[test]
 fn states_survive_both_base_states() {
     let src = layered(
@@ -256,7 +256,7 @@ fn states_survive_both_base_states() {
         for (original, copy) in [10, 11, 12].into_iter().zip(&copies) {
             assert_eq!(sl.is_on(id(original)), tl.is_on(*copy), "{base} {original}");
         }
-        assert!(tl.is_on(id(5)), "своя OCG цели прежняя");
+        assert!(tl.is_on(id(5)), "the own OCG of the target is as before");
         let order = refs(d(&target).get(b"Order"));
         assert_eq!(order[0], id(5));
         assert_eq!(&order[1..], &copies[..]);
@@ -271,9 +271,9 @@ fn states_survive_both_base_states() {
     }
 }
 
-/// Одноимённые OCG: два объекта; одинаковые состояния — без предупреждения, разные —
-/// `transfer.layer_name`; OCG цели выключена только через `/AS` с `Print` (по `base`
-/// включена), копия включена — без предупреждения.
+/// OCGs with the same name: two objects; the same states — no warning, different ones —
+/// `transfer.layer_name`; a target OCG is turned off only through `/AS` with `Print` (by `base` it
+/// is on), the copy is on — no warning.
 #[test]
 fn same_named_layers() {
     let src = layered(
@@ -308,11 +308,11 @@ fn same_named_layers() {
             warned,
             "{state}"
         );
-        assert_eq!(refs(props(&target).get(b"OCGs")).len(), 2, "два объекта");
+        assert_eq!(refs(props(&target).get(b"OCGs")).len(), 2, "two objects");
     }
 }
 
-/// Списки слоёв цели именами OCG: `OCGs` и списки `/D`.
+/// The target layer lists by OCG names: `OCGs` and the `/D` lists.
 fn named_lists(doc: &Document) -> Vec<(String, String)> {
     fn show(doc: &Document, object: &Object) -> String {
         match object {
@@ -349,10 +349,10 @@ fn named_lists(doc: &Document) -> Vec<(String, String)> {
     out
 }
 
-/// Ж4 ревью диффа: списки слоёв не зависят от разбиения страниц по вызовам. Страницы
-/// 1–3 зовут P, C1, C2 (`/Order [P [C1 C2]]`, `/RBGroups [[C1 C2]]`; C1 и C2 одноимённые,
-/// C1 включён, C2 нет); одним вызовом и тремя — те же списки, без предупреждений, и
-/// вклад другого источника между вызовами остаётся на месте.
+/// Zh4 of the diff review: the layer lists do not depend on how the pages are split into calls.
+/// Pages 1–3 call P, C1, C2 (`/Order [P [C1 C2]]`, `/RBGroups [[C1 C2]]`; C1 and C2 have the same
+/// name, C1 is on, C2 is not); one call and three — the same lists, without warnings, and another
+/// source's contribution between the calls stays in place.
 #[test]
 fn layer_lists_do_not_depend_on_calls() {
     let page = |n: u32| {
@@ -424,10 +424,10 @@ fn layer_lists_do_not_depend_on_calls() {
     assert_eq!(run(&[&[1], &[3], &[2], &[3]]), one);
 }
 
-/// Ж4, принятое отклонение: вклад источника в список, куда он прежде ничего не вносил,
-/// дописывается в конец. Страница 1 зовёт A (включён), страница 2 — B (выключен); между
-/// вызовами другой источник вносит Q (выключен). Одним вызовом `/OFF [B Q]`, двумя —
-/// `/OFF [Q B]`; списки, где вклад источника был с первого вызова, — на месте.
+/// Zh4, an accepted deviation: a source's contribution to a list it had not entered anything into
+/// before is appended to the end. Page 1 calls A (on), page 2 — B (off); between the calls another
+/// source enters Q (off). One call gives `/OFF [B Q]`, two — `/OFF [Q B]`; the lists where the
+/// source's contribution was there from the first call — in place.
 #[test]
 fn first_contribution_to_a_list_goes_last() {
     let page = |n: u32| {
@@ -488,9 +488,9 @@ fn first_contribution_to_a_list_goes_last() {
     assert_eq!(run(&[&[1], &[2]]), expected("[Q B]"));
 }
 
-/// Ставшие действующими: OCG вне `/OCGs` — по `base`, `transfer.ocg_unlisted`; источник
-/// без `/OCProperties` → цель с ними и без них — включены, `transfer.oc_revived`
-/// (скрывающий OCMD назван); порядок входов не меняет видимость.
+/// Ones that became effective: an OCG outside `/OCGs` — by `base`, `transfer.ocg_unlisted`; a
+/// source without `/OCProperties` → a target with them and without them — on, `transfer.oc_revived`
+/// (the hiding OCMD is named); the order of the inputs does not change visibility.
 #[test]
 fn revived_layers() {
     let unlisted = layered(
@@ -503,7 +503,7 @@ fn revived_layers() {
     let warnings = form(&mut transfer, &mut target);
     assert!(codes(&warnings).contains(&"transfer.ocg_unlisted"));
     let copy = transfer.objects(&mut target, &[id(10)]).unwrap().value[0];
-    assert!(!target.layers().unwrap().is_on(copy), "по base: выключена");
+    assert!(!target.layers().unwrap().is_on(copy), "by base: off");
 
     let bare = layered(
         "",
@@ -553,12 +553,12 @@ fn revived_layers() {
     assert_eq!(
         (layers.is_on(a), layers.is_on(b)),
         forward,
-        "порядок входов"
+        "order of the inputs"
     );
 }
 
-/// `/Configs` — `transfer.layer_configs`; прямая OCG — прямая; `objects` с OC-объектом
-/// вносит OCG так же.
+/// `/Configs` — `transfer.layer_configs`; a direct OCG — direct; `objects` with an OC object enters
+/// the OCG the same way.
 #[test]
 fn configs_direct_ocg_and_objects() {
     let src = layered(
@@ -591,13 +591,13 @@ fn configs_direct_ocg_and_objects() {
     };
     assert!(
         matches!(xobject.get(b"OC"), Some(Object::Dict(_))),
-        "прямая OCG — прямая"
+        "a direct OCG is direct"
     );
 }
 
-/// A10 (S1-33; ревью диффа S1-63, С1): слои двух входов дважды на свежих целях — одни
-/// байты `Classic`; `save(open(save(x))) == save(x)`. С output intents —
-/// `pdfe-assembly`, `same_layers_same_bytes`.
+/// A10 (S1-33; diff review of S1-63, S1): the layers of two inputs twice on fresh targets — the
+/// same `Classic` bytes; `save(open(save(x))) == save(x)`. With output intents — `pdfe-assembly`,
+/// `same_layers_same_bytes`.
 #[test]
 fn same_layers_same_bytes() {
     let one = layered(
@@ -615,7 +615,7 @@ fn same_layers_same_bytes() {
         ..SaveOptions::default()
     };
     let run = || {
-        // Цель со страницей: документ без страниц не записывается.
+        // A target with a page: a document without pages is not written.
         let mut target = doc("1.7", "", "", &[]);
         let mut first = Transfer::new(&one);
         let mut second = Transfer::new(&two);
@@ -628,6 +628,7 @@ fn same_layers_same_bytes() {
     let (first, reread) = run();
     assert_eq!(run().0, first);
     assert_eq!(reread, first);
-    // Слиты слои обоих входов: одноимённые `B` — два объекта (как `same_named_layers`).
+    // The layers of both inputs are merged: `B` with the same name — two objects (as
+    // `same_named_layers`).
     assert_eq!(refs(props(&open(&first)).get(b"OCGs")).len(), 2 + 2);
 }

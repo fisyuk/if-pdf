@@ -1,15 +1,15 @@
 /*
- * Прослойка ifpdf-jpeg над libjpeg-turbo 3.2.1 (бриф S1-23, пп. 8 и 10) —
- * единственное, что зовёт Rust. Глобального изменяемого состояния нет.
+ * The ifpdf-jpeg shim over libjpeg-turbo 3.2.1 (brief S1-23, items 8 and 10) —
+ * the only thing Rust calls. There is no global mutable state.
  *
- * Ошибки libjpeg: своя error_exit форматирует сообщение и делает longjmp к
- * setjmp в той же функции прослойки, которая вызвала libjpeg. Между setjmp и
- * longjmp нет кадров Rust, обратных вызовов в Rust нет. После ошибки объект
- * libjpeg уничтожается (jpeg_destroy_*).
+ * libjpeg errors: our own error_exit formats the message and does a longjmp to
+ * the setjmp in the same shim function that called libjpeg. Between setjmp and
+ * longjmp there are no Rust frames and no callbacks into Rust. After an error the
+ * libjpeg object is destroyed (jpeg_destroy_*).
  *
- * Разжатие идёт по шагам (бриф, п. 10): заголовок и размеры выхода, затем
- * Rust проверяет точность и размер, затем jpeg_start_decompress, затем Rust
- * выделяет буфер, затем строки. Каждый шаг — своя функция со своим setjmp.
+ * Decompression goes in steps (brief, item 10): the header and the output dimensions, then
+ * Rust checks the precision and the size, then jpeg_start_decompress, then Rust
+ * allocates the buffer, then the rows. Each step is a function of its own with its own setjmp.
  */
 
 #include <limits.h>
@@ -23,30 +23,30 @@
 #define JPEG_INTERNALS /* jpegint.h: cinfo->master->lossless */
 #include "jpeglib.h"
 
-/* Раскладка Report в src/ffi.rs зашита числом 200 (ревью диффа, п. 5).
-   Проверка препроцессором, а не _Static_assert: MSVC в режиме C без /std:c11
-   его не знает. */
+/* The layout of Report in src/ffi.rs is fixed by the number 200 (diff review, item 5).
+   Checked by the preprocessor, not by _Static_assert: MSVC in C mode without /std:c11
+   does not know it. */
 #if JMSG_LENGTH_MAX != 200
 #error "JMSG_LENGTH_MAX != 200: update MSG in src/ffi.rs"
 #endif
 
-/* Предел выхода сжатия: размер отдаётся в unsigned long (jpeg_mem_dest,
-   term_mem_destination, jdatadst.c:196), на Windows это 32 бита, и выход
-   больше ULONG_MAX обрезался бы молча (ревью диффа, п. 5). */
+/* Limit of the compression output: the size is passed in an unsigned long (jpeg_mem_dest,
+   term_mem_destination, jdatadst.c:196), on Windows that is 32 bits, and an output
+   larger than ULONG_MAX would be truncated silently (diff review, item 5). */
 #if ULONG_MAX < SIZE_MAX
 #define PDFE_JPEG_OUT_CAP ((size_t)ULONG_MAX)
 #else
 #define PDFE_JPEG_OUT_CAP SIZE_MAX
 #endif
 
-/* Виды итога; те же числа в src/ffi.rs. */
+/* Result kinds; the same numbers in src/ffi.rs. */
 #define PDFE_JPEG_OK 0
 #define PDFE_JPEG_MALFORMED 1
 #define PDFE_JPEG_UNSUPPORTED 2
 #define PDFE_JPEG_LIMIT 3
 #define PDFE_JPEG_USAGE 4
 
-/* Цвета; те же числа в src/ffi.rs. */
+/* Colours; the same numbers in src/ffi.rs. */
 #define PDFE_COLOR_UNKNOWN 0
 #define PDFE_COLOR_GRAY 1
 #define PDFE_COLOR_YCBCR 2
@@ -63,8 +63,8 @@ typedef struct {
   uint64_t warning_count;
   int32_t warnings_stored;
   char warnings[PDFE_WARNINGS][JMSG_LENGTH_MAX];
-  /* Коды всех предупреждений (msg_code, бит на код 0…255): обрыв gs различает кодом
-     JWRN_JPEG_EOF, а не текстом (бриф S1-17, Р10). */
+  /* The codes of all warnings (msg_code, one bit per code 0…255): gs tells a truncation by the code
+     JWRN_JPEG_EOF, not by the text (brief S1-17, R10). */
   uint64_t warning_codes[4];
 } pdfe_jpeg_report;
 
@@ -87,19 +87,19 @@ typedef struct {
 } pdfe_jpeg_header;
 
 typedef struct {
-  struct jpeg_error_mgr pub; /* первым: cinfo->err указывает сюда */
+  struct jpeg_error_mgr pub; /* first: cinfo->err points here */
   jmp_buf jump;
-  int limit_hit; /* свой предел прослойки: сканы или размер выхода */
+  int limit_hit; /* the shim's own limit: scans or the output size */
   pdfe_jpeg_report *report;
 } pdfe_jpeg_error;
 
 typedef struct {
-  struct jpeg_progress_mgr pub; /* первым: cinfo->progress указывает сюда */
+  struct jpeg_progress_mgr pub; /* first: cinfo->progress points here */
   pdfe_jpeg_error *err;
   unsigned int max_scans;
 } pdfe_jpeg_progress;
 
-/* ---- ошибки и предупреждения -------------------------------------------- */
+/* ---- errors and warnings -------------------------------------------- */
 
 static void on_error_exit(j_common_ptr cinfo) {
   pdfe_jpeg_error *err = (pdfe_jpeg_error *)cinfo->err;
@@ -111,7 +111,7 @@ static void on_error_exit(j_common_ptr cinfo) {
 static void on_emit_message(j_common_ptr cinfo, int level) {
   pdfe_jpeg_error *err = (pdfe_jpeg_error *)cinfo->err;
   pdfe_jpeg_report *report = err->report;
-  if (level != -1) return; /* трассировка не нужна */
+  if (level != -1) return; /* no trace needed */
   err->pub.num_warnings++;
   report->warning_count++;
   if (err->pub.msg_code >= 0 && err->pub.msg_code < 256)
@@ -124,7 +124,7 @@ static void on_emit_message(j_common_ptr cinfo, int level) {
 
 static void on_output_message(j_common_ptr cinfo) { (void)cinfo; }
 
-/* Предел сканов — как -maxscans у djpeg (cdjpeg.c, progress_monitor). */
+/* Scan limit — as -maxscans of djpeg (cdjpeg.c, progress_monitor). */
 static void on_progress(j_common_ptr cinfo) {
   pdfe_jpeg_progress *progress = (pdfe_jpeg_progress *)cinfo->progress;
   pdfe_jpeg_error *err = progress->err;
@@ -151,7 +151,7 @@ static void error_init(j_common_ptr cinfo_unused, pdfe_jpeg_error *err,
   err->report = report;
 }
 
-/* Вид итога по коду ошибки libjpeg (бриф, п. 10). */
+/* Result kind by the libjpeg error code (brief, item 10). */
 static int32_t classify(const pdfe_jpeg_error *err) {
   if (err->limit_hit) return PDFE_JPEG_LIMIT;
   switch (err->pub.msg_code) {
@@ -160,11 +160,11 @@ static int32_t classify(const pdfe_jpeg_error *err) {
     return PDFE_JPEG_LIMIT;
   case JERR_IMAGE_TOO_BIG:
   case JERR_BAD_PRECISION:
-  case JERR_NOT_COMPILED: /* JERR_ARITH_NOTIMPL есть только при JPEG_LIB_VERSION < 70 */
-  /* Перевод цвета, которого libjpeg не умеет; в lossless — любой, кроме
-     RGB → RGB (jdcolor.c:716). Ревью диффа, п. 3. */
+  case JERR_NOT_COMPILED: /* JERR_ARITH_NOTIMPL exists only when JPEG_LIB_VERSION < 70 */
+  /* A colour conversion that libjpeg cannot do; in lossless — any except
+     RGB → RGB (jdcolor.c:716). Diff review, item 3. */
   case JERR_CONVERSION_NOTIMPL:
-  case JERR_SOF_UNSUPPORTED: /* SOF неизвестного процесса (jdmarker.c:1033) */
+  case JERR_SOF_UNSUPPORTED: /* SOF of an unknown process (jdmarker.c:1033) */
     return PDFE_JPEG_UNSUPPORTED;
   default:
     return PDFE_JPEG_MALFORMED;
@@ -190,9 +190,9 @@ static int32_t color_code(J_COLOR_SPACE space) {
   }
 }
 
-/* Выходной цвет по цвету файла — как default_decompress_parms (jdapimin.c):
-   серый → серый, YCbCr и RGB → RGB, CMYK и YCCK → CMYK, прочее — без
-   преобразования. */
+/* Output colour by the file colour — as default_decompress_parms (jdapimin.c):
+   grey → grey, YCbCr and RGB → RGB, CMYK and YCCK → CMYK, anything else — without
+   conversion. */
 static J_COLOR_SPACE out_space(J_COLOR_SPACE space) {
   switch (space) {
   case JCS_GRAYSCALE: return JCS_GRAYSCALE;
@@ -204,7 +204,7 @@ static J_COLOR_SPACE out_space(J_COLOR_SPACE space) {
   }
 }
 
-/* ---- разжатие ----------------------------------------------------------- */
+/* ---- decompression ----------------------------------------------------------- */
 
 typedef struct {
   struct jpeg_decompress_struct cinfo;
@@ -232,8 +232,8 @@ static int32_t decoder_failed(pdfe_jpeg_decoder *d, pdfe_jpeg_report *report) {
   return report->kind;
 }
 
-/* Заголовок, цвет и размеры выхода. color — PDFE_COLOR_*, −1 — догадка
-   libjpeg. Явный цвет ставится после jpeg_read_header и до
+/* Header, colour and output dimensions. color — PDFE_COLOR_*, −1 — the guess of
+   libjpeg. An explicit colour is set after jpeg_read_header and before
    jpeg_calc_output_dimensions. */
 int32_t pdfe_jpeg_decoder_header(pdfe_jpeg_decoder *d, const uint8_t *data,
                                  unsigned long len, long max_memory,
@@ -306,8 +306,8 @@ int32_t pdfe_jpeg_decoder_header(pdfe_jpeg_decoder *d, const uint8_t *data,
   return PDFE_JPEG_OK;
 }
 
-/* jpeg_start_decompress: многосканный файл читается целиком в буфер
-   коэффициентов под max_memory_to_use. */
+/* jpeg_start_decompress: a multi-scan file is read whole into the buffer
+   of coefficients under max_memory_to_use. */
 int32_t pdfe_jpeg_decoder_start(pdfe_jpeg_decoder *d, pdfe_jpeg_report *report) {
   if (!d->alive || d->started) {
     usage(report, "decoder is not ready to start");
@@ -321,7 +321,7 @@ int32_t pdfe_jpeg_decoder_start(pdfe_jpeg_decoder *d, pdfe_jpeg_report *report) 
   return PDFE_JPEG_OK;
 }
 
-/* Строки сверху вниз без выравнивания в out (ровно len байт), затем
+/* Rows from top to bottom without padding into out (exactly len bytes), then
    jpeg_finish_decompress. */
 int32_t pdfe_jpeg_decoder_read(pdfe_jpeg_decoder *d, uint8_t *out, size_t len,
                                pdfe_jpeg_report *report) {
@@ -348,21 +348,21 @@ int32_t pdfe_jpeg_decoder_read(pdfe_jpeg_decoder *d, uint8_t *out, size_t len,
   return PDFE_JPEG_OK;
 }
 
-/* ---- сжатие ------------------------------------------------------------- */
+/* ---- compression ------------------------------------------------------------- */
 
 typedef struct {
-  struct jpeg_compress_struct cinfo; /* первым: grow_output находит по нему всё */
+  struct jpeg_compress_struct cinfo; /* first: grow_output finds everything through it */
   pdfe_jpeg_error err;
   unsigned char *buffer;
   unsigned long size;
-  int dest_ready;   /* jpeg_mem_dest отработал: term_destination можно звать */
-  size_t out_size;  /* размер буфера jpeg_mem_dest */
-  size_t out_cap;   /* предел размера буфера */
-  boolean (*grow)(j_compress_ptr); /* empty_output_buffer из jpeg_mem_dest */
+  int dest_ready;   /* jpeg_mem_dest has run: term_destination may be called */
+  size_t out_size;  /* size of the jpeg_mem_dest buffer */
+  size_t out_cap;   /* limit of the buffer size */
+  boolean (*grow)(j_compress_ptr); /* empty_output_buffer of jpeg_mem_dest */
 } pdfe_jpeg_encoder;
 
-/* Рост буфера выхода. jpeg_mem_dest удваивает буфер (jdatadst.c:142); если
-   удвоенный превысит out_cap — отказ «предел» до выделения. */
+/* Growth of the output buffer. jpeg_mem_dest doubles the buffer (jdatadst.c:142); if
+   the doubled one exceeds out_cap — a 'limit' refusal before allocation. */
 static boolean grow_output(j_compress_ptr cinfo) {
   pdfe_jpeg_encoder *e = (pdfe_jpeg_encoder *)cinfo;
   if (e->out_size > e->out_cap / 2) {
@@ -373,13 +373,13 @@ static boolean grow_output(j_compress_ptr cinfo) {
     longjmp(e->err.jump, 1);
   }
   if (!(*e->grow)(cinfo)) return FALSE;
-  /* Буфер был полон: новое свободное место — прирост размера. */
+  /* The buffer was full: the new free space is the size increase. */
   e->out_size += cinfo->dest->free_in_buffer;
   return TRUE;
 }
 
-/* Параметры сжатия — общие у pdfe_jpeg_encode и потокового кодера (бриф S1-36, Р5):
-   одни настройки — одни байты. */
+/* Compression parameters — shared by pdfe_jpeg_encode and the streaming encoder (brief S1-36, R5):
+   same settings — same bytes. */
 static void encoder_params(j_compress_ptr cinfo, uint32_t width, uint32_t height,
                            J_COLOR_SPACE in_space, int components, int32_t quality, int h,
                            int v, int32_t ycc, uint32_t dpi) {
@@ -408,21 +408,21 @@ static void encoder_params(j_compress_ptr cinfo, uint32_t width, uint32_t height
   }
 }
 
-/* Профиль ICC маркерами APP2 ICC_PROFILE (ICC.1:2022, прил. B.4; бриф S1-78, П1):
-   после jpeg_start_compress, до первой строки — сразу за маркерами JFIF/Adobe. icc_len 0 —
-   маркеров нет, байты прежние. Длину (не больше 255 кусков) проверяет Rust. */
+/* An ICC profile in APP2 ICC_PROFILE markers (ICC.1:2022, Annex B.4; brief S1-78, P1):
+   after jpeg_start_compress, before the first row — right after the JFIF/Adobe markers. icc_len 0 —
+   no markers, the bytes are as before. Rust checks the length (at most 255 chunks). */
 static void write_icc(j_compress_ptr cinfo, const uint8_t *icc, size_t icc_len) {
   if (icc != NULL && icc_len > 0)
     jpeg_write_icc_profile(cinfo, (const JOCTET *)icc, (unsigned int)icc_len);
 }
 
-/* pixels: 0 — серый, 1 — RGB, 2 — CMYK. subsampling: 0 — 4:4:4, 1 — 4:2:2,
-   2 — 4:2:0. ycc: −1 — по умолчанию, 0 — без YCC, 1 — YCbCr/YCCK. dpi: 0 —
-   плотность по умолчанию (1:1 без единиц). Только для тестов (API фасада их
-   не ставит): progressive — jpeg_simple_progression, как cjpeg -progressive;
-   lossless — jpeg_enable_lossless(1, 0), как cjpeg -lossless 1; out_cap —
-   предел размера выхода меньше PDFE_JPEG_OUT_CAP (0 — PDFE_JPEG_OUT_CAP).
-   Буфер *out освобождает pdfe_jpeg_buffer_free. Проверки аргументов — в Rust. */
+/* pixels: 0 — grey, 1 — RGB, 2 — CMYK. subsampling: 0 — 4:4:4, 1 — 4:2:2,
+   2 — 4:2:0. ycc: −1 — default, 0 — no YCC, 1 — YCbCr/YCCK. dpi: 0 —
+   the default density (1:1 without units). For tests only (the facade API does not
+   set them): progressive — jpeg_simple_progression, as cjpeg -progressive;
+   lossless — jpeg_enable_lossless(1, 0), as cjpeg -lossless 1; out_cap —
+   an output size limit below PDFE_JPEG_OUT_CAP (0 — PDFE_JPEG_OUT_CAP).
+   The buffer *out is freed by pdfe_jpeg_buffer_free. Argument checks are in Rust. */
 int32_t pdfe_jpeg_encode(const uint8_t *data, uint32_t width, uint32_t height,
                          int32_t pixels, int32_t quality, int32_t subsampling,
                          int32_t ycc, uint32_t dpi, int32_t progressive,
@@ -464,12 +464,12 @@ int32_t pdfe_jpeg_encode(const uint8_t *data, uint32_t width, uint32_t height,
   e->cinfo.err = &e->err.pub;
   if (setjmp(e->err.jump)) {
     kind = classify(&e->err);
-    /* Рост буфера освобождает прежний (empty_mem_output_buffer,
-       jdatadst.c:150), а адрес нового попадает в e->buffer только через
-       term_destination (term_mem_destination, jdatadst.c:195), которую путь
-       ошибки сам не зовёт. Без этого вызова free ниже освобождал бы уже
-       освобождённый блок (ревью диффа, п. 1: отказ malloc при росте до
-       16 384 байт, шум 256×256 RGB q100 — процесс падал с кодом 133). */
+    /* Growing the buffer frees the old one (empty_mem_output_buffer,
+       jdatadst.c:150), and the address of the new one reaches e->buffer only through
+       term_destination (term_mem_destination, jdatadst.c:195), which the error
+       path does not call itself. Without this call the free below would free an already
+       freed block (diff review, item 1: a malloc failure when growing to
+       16,384 bytes, 256×256 RGB q100 noise — the process crashed with code 133). */
     if (e->dest_ready) (*e->cinfo.dest->term_destination)(&e->cinfo);
     jpeg_destroy_compress(&e->cinfo);
     free(e->buffer);
@@ -480,7 +480,7 @@ int32_t pdfe_jpeg_encode(const uint8_t *data, uint32_t width, uint32_t height,
   jpeg_create_compress(&e->cinfo);
   jpeg_mem_dest(&e->cinfo, &e->buffer, &e->size);
   e->dest_ready = 1;
-  e->out_size = e->cinfo.dest->free_in_buffer; /* пустой буфер: весь свободен */
+  e->out_size = e->cinfo.dest->free_in_buffer; /* empty buffer: all of it is free */
   e->grow = e->cinfo.dest->empty_output_buffer;
   e->cinfo.dest->empty_output_buffer = grow_output;
   encoder_params(&e->cinfo, width, height, in_space, components, quality, h, v, ycc, dpi);
@@ -502,27 +502,27 @@ int32_t pdfe_jpeg_encode(const uint8_t *data, uint32_t width, uint32_t height,
   return PDFE_JPEG_OK;
 }
 
-/* ---- сжатие строками (бриф S1-36, Р5) ------------------------------------ */
+/* ---- row-wise compression (brief S1-36, R5) ------------------------------------ */
 
-/* Приёмник байтов: кусок на 64 КиБ, полный кусок и хвост при завершении — в
-   накопитель pending, который Rust забирает после каждого вызова
-   (pdfe_jpeg_stream_take, pdfe_jpeg_stream_clear). Байты потока от размера куска не
-   зависят: libjpeg только пишет в приёмник. */
+/* Byte sink: a 64 KiB chunk, a full chunk and the tail at finish — into the
+   pending accumulator, which Rust takes after each call
+   (pdfe_jpeg_stream_take, pdfe_jpeg_stream_clear). The stream bytes do not
+   depend on the chunk size: libjpeg only writes into the sink. */
 #define PDFE_JPEG_CHUNK 65536
 
 typedef struct {
-  struct jpeg_compress_struct cinfo; /* первым: обратные вызовы находят по нему всё */
+  struct jpeg_compress_struct cinfo; /* first: the callbacks find everything through it */
   pdfe_jpeg_error err;
   struct jpeg_destination_mgr dest;
   JOCTET chunk[PDFE_JPEG_CHUNK];
   unsigned char *pending;
   size_t len;
   size_t cap;
-  int created; /* jpeg_create_compress отработал */
-  int dead;    /* была ошибка: состояние libjpeg не годно */
+  int created; /* jpeg_create_compress has run */
+  int dead;    /* there was an error: the libjpeg state is unusable */
 } pdfe_jpeg_stream;
 
-/* Дописать n байт куска в накопитель; не хватило памяти — ошибка libjpeg. */
+/* Append n bytes of the chunk to the accumulator; out of memory — a libjpeg error. */
 static void stream_append(pdfe_jpeg_stream *s, size_t n) {
   if (n > s->cap - s->len) {
     size_t want = s->cap ? s->cap : PDFE_JPEG_CHUNK;
@@ -546,7 +546,7 @@ static void stream_init_destination(j_compress_ptr cinfo) {
   s->dest.free_in_buffer = PDFE_JPEG_CHUNK;
 }
 
-/* Кусок полон целиком (free_in_buffer не смотрится — так велит libjpeg.txt). */
+/* The chunk is full entirely (free_in_buffer is not looked at — libjpeg.txt says so). */
 static boolean stream_empty_output_buffer(j_compress_ptr cinfo) {
   pdfe_jpeg_stream *s = (pdfe_jpeg_stream *)cinfo;
   stream_append(s, PDFE_JPEG_CHUNK);
@@ -573,15 +573,15 @@ void pdfe_jpeg_stream_free(pdfe_jpeg_stream *s) {
   free(s);
 }
 
-/* Ошибка libjpeg внутри вызова: вид — в report, кодер больше не годен. */
+/* A libjpeg error inside a call: the kind goes into report, the encoder is unusable from now on. */
 static int32_t stream_failed(pdfe_jpeg_stream *s, pdfe_jpeg_report *report) {
   s->dead = 1;
   report->kind = classify(&s->err);
   return report->kind;
 }
 
-/* Начало сжатия: те же параметры, что pdfe_jpeg_encode (без progressive и lossless),
-   маркеры начала — в накопитель. */
+/* Start of compression: the same parameters as pdfe_jpeg_encode (without progressive and lossless),
+   the start markers go into the accumulator. */
 int32_t pdfe_jpeg_stream_start(pdfe_jpeg_stream *s, uint32_t width, uint32_t height,
                                int32_t pixels, int32_t quality, int32_t subsampling,
                                int32_t ycc, uint32_t dpi, const uint8_t *icc,
@@ -622,11 +622,11 @@ int32_t pdfe_jpeg_stream_start(pdfe_jpeg_stream *s, uint32_t width, uint32_t hei
   return PDFE_JPEG_OK;
 }
 
-/* Начало сжатия с масштабом таблиц (бриф S1-56, Т7; как DCT gs pdfwrite, research/24
-   §10.10.2): таблицы Annex K × scale/100 с force_baseline (jpeg_set_linear_quality,
-   libjpeg.txt), выборка h×v у компонент 0 и 3 и 1×1 у прочих при любом пространстве,
-   маркер Adobe без JFIF. Пространство по ycc — как у pdfe_jpeg_stream_start; плотности
-   нет (её пишет только JFIF). */
+/* Start of compression with table scaling (brief S1-56, T7; as DCT of gs pdfwrite, research/24
+   §10.10.2): Annex K tables × scale/100 with force_baseline (jpeg_set_linear_quality,
+   libjpeg.txt), h×v sampling for components 0 and 3 and 1×1 for the others in any colour space,
+   an Adobe marker without JFIF. The colour space by ycc — as in pdfe_jpeg_stream_start; no
+   density (only JFIF writes it). */
 int32_t pdfe_jpeg_stream_start_scaled(pdfe_jpeg_stream *s, uint32_t width, uint32_t height,
                                       int32_t pixels, int32_t scale, int32_t subsampling,
                                       int32_t ycc, pdfe_jpeg_report *report) {
@@ -673,7 +673,7 @@ int32_t pdfe_jpeg_stream_start_scaled(pdfe_jpeg_stream *s, uint32_t width, uint3
   return PDFE_JPEG_OK;
 }
 
-/* rows строк по width × компоненты байт подряд; строк не больше оставшихся (проверено в
+/* rows rows of width × components bytes each, one after another; no more rows than remain (checked in
    Rust). */
 int32_t pdfe_jpeg_stream_write(pdfe_jpeg_stream *s, const uint8_t *data, uint32_t rows,
                                pdfe_jpeg_report *report) {
@@ -710,7 +710,7 @@ int32_t pdfe_jpeg_stream_finish(pdfe_jpeg_stream *s, pdfe_jpeg_report *report) {
   return PDFE_JPEG_OK;
 }
 
-/* Накопленные байты: указатель живёт до следующего вызова кодера. */
+/* The accumulated bytes: the pointer lives until the next encoder call. */
 void pdfe_jpeg_stream_take(const pdfe_jpeg_stream *s, const uint8_t **out, size_t *len) {
   *out = s->pending;
   *len = s->len;
@@ -720,5 +720,5 @@ void pdfe_jpeg_stream_clear(pdfe_jpeg_stream *s) { s->len = 0; }
 
 void pdfe_jpeg_buffer_free(uint8_t *buffer) { free(buffer); }
 
-/* Код предупреждения «Premature end of JPEG file» этой сборки libjpeg-turbo. */
+/* The code of the warning 'Premature end of JPEG file' of this libjpeg-turbo build. */
 int32_t pdfe_jpeg_warning_eof(void) { return JWRN_JPEG_EOF; }

@@ -102,38 +102,38 @@ const fn part(name: &'static str, standard: &'static str, supported: bool) -> Pa
 /// PDF/X-1:2001 (ISO 15930-1:2001, the level without OPI; the OPI level is in the queue).
 pub static X1_2001: Part = part("PDF/X-1:2001", "ISO 15930-1:2001", true);
 /// PDF/X-1a:2001 (ISO 15930-1:2001).
-#[allow(non_upper_case_globals)] // имя — по брифу (Р3)
+#[allow(non_upper_case_globals)] // name — by the brief (R3)
 pub static X1a2001: Part = part("PDF/X-1a:2001", "ISO 15930-1:2001", true);
 /// PDF/X-3:2002 (ISO 15930-3:2002).
 pub static X3_2002: Part = part("PDF/X-3:2002", "ISO 15930-3:2002", true);
 /// PDF/X-1a:2003 (ISO 15930-4:2003).
-#[allow(non_upper_case_globals)] // имя — по брифу (Р3)
+#[allow(non_upper_case_globals)] // name — by the brief (R3)
 pub static X1a2003: Part = part("PDF/X-1a:2003", "ISO 15930-4:2003", true);
 /// PDF/X-3:2003 (ISO 15930-6:2003).
 pub static X3_2003: Part = part("PDF/X-3:2003", "ISO 15930-6:2003", true);
 /// PDF/X-4 (ISO 15930-7:2010).
 pub static X4: Part = part("PDF/X-4", "ISO 15930-7:2010", true);
 /// PDF/X-4p (ISO 15930-7:2010, Annex A).
-#[allow(non_upper_case_globals)] // имя — по брифу (Р3)
+#[allow(non_upper_case_globals)] // name — by the brief (R3)
 pub static X4p: Part = part("PDF/X-4p", "ISO 15930-7:2010", true);
-/// PDF/X-2:2003 (ISO 15930-5:2003): recognised, there are no rules (in the queue).
+/// PDF/X-2:2003 (ISO 15930-5:2003): recognized, there are no rules (in the queue).
 pub static X2_2003: Part = part("PDF/X-2:2003", "ISO 15930-5:2003", false);
-/// PDF/X-5g (ISO 15930-8:2010): recognised, there are no rules (in the queue).
-#[allow(non_upper_case_globals)] // имя — по брифу (Р3)
+/// PDF/X-5g (ISO 15930-8:2010): recognized, there are no rules (in the queue).
+#[allow(non_upper_case_globals)] // name — by the brief (R3)
 pub static X5g: Part = part("PDF/X-5g", "ISO 15930-8:2010", false);
-/// PDF/X-5pg (ISO 15930-8:2010): recognised, there are no rules (in the queue).
-#[allow(non_upper_case_globals)] // имя — по брифу (Р3)
+/// PDF/X-5pg (ISO 15930-8:2010): recognized, there are no rules (in the queue).
+#[allow(non_upper_case_globals)] // name — by the brief (R3)
 pub static X5pg: Part = part("PDF/X-5pg", "ISO 15930-8:2010", false);
-/// PDF/X-5n (ISO 15930-8:2010): recognised, there are no rules (in the queue).
-#[allow(non_upper_case_globals)] // имя — по брифу (Р3)
+/// PDF/X-5n (ISO 15930-8:2010): recognized, there are no rules (in the queue).
+#[allow(non_upper_case_globals)] // name — by the brief (R3)
 pub static X5n: Part = part("PDF/X-5n", "ISO 15930-8:2010", false);
 
 static PARTS: [&Part; 11] = [
     &X4, &X4p, &X5g, &X5pg, &X5n, &X1_2001, &X1a2001, &X3_2002, &X1a2003, &X3_2003, &X2_2003,
 ];
 
-/// Части с основой PDF Reference 1.3 и 1.4 (15930-1, -3, -4, -6): их варианты правил —
-/// посадка П6.
+/// Parts based on PDF Reference 1.3 and 1.4 (15930-1, -3, -4, -6): their rule variants — landing
+/// P6.
 pub(crate) fn old(part: &Part) -> bool {
     [&X1_2001, &X1a2001, &X3_2002, &X1a2003, &X3_2003]
         .iter()
@@ -148,11 +148,10 @@ pub(crate) fn base13(part: &Part) -> bool {
         .any(|old| **old == *part)
 }
 
-/// Rules whose old-part variant is written (brief П3в–П6, D1: the gate was lifted rule by
-/// rule). Since stage D the list holds every rule with an old-part clause; the gate in `run`
-/// stays as a guard: a future rule with an old-part clause and no entry here gives
-/// `unchecked` "посадка П6" under that part, which `no_rule_not_implemented` (all five old
-/// parts) catches.
+/// Rules whose old-part variant is written (brief P3v–P6, D1: the gate was lifted rule by rule).
+/// Since stage D the list holds every rule with an old-part clause; the gate in `run` stays as a
+/// guard: a future rule with an old-part clause and no entry here gives `unchecked` "landing P6"
+/// under that part, which `no_rule_not_implemented` (all five old parts) catches.
 const OLD_READY: [&str; 55] = [
     color::DEVICE_SPACE,
     color::COLORIMETRIC_FORBIDDEN,
@@ -278,8 +277,7 @@ impl RuleSet for PdfX {
         let facts = facts::Facts::read(doc, part, limits);
         for (rule, check) in RULES {
             if old && !old_variant(rule.id) {
-                // The old-part variant is not written yet (Р3): `unchecked`, not a check
-                // by X-4.
+                // The old-part variant is not written yet (R3): `unchecked`, not a check by X-4.
                 if rule.status == Status::Checked
                     && rule.clause(part).is_some()
                     && scopes.contains(&rule.scope)
@@ -336,7 +334,7 @@ pub fn check_bytes(bytes: Bytes, options: &Options) -> Result<Report, Error> {
 
 const ENCRYPT: &str = "pdfx.encrypt";
 
-/// Отчёт по шифрованному файлу (Т13): прочие правила не идут.
+/// The report on an encrypted file (T13): the other rules do not run.
 fn encrypted(part: &'static Part) -> Report {
     let mut report = Report {
         schema: ifpdf_conform::SCHEMA,

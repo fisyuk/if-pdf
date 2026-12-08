@@ -1,36 +1,36 @@
-//! Перепись корпуса (бриф S1-14, Р13): список стенда `gsref` на каждую страницу.
+//! Corpus census (brief S1-14, R13): the `gsref` stand list for each page.
 //!
-//! `cargo run --release -p ifpdf-render --example census -- <список> > pages.tsv`
+//! `cargo run --release -p ifpdf-render --example census -- <list> > pages.tsv`
 //!
-//! Вход — список `путь[\tметка…]`; выход — TSV `путь\tметка\tстраница\tтеги\tsha256`,
-//! строка на страницу. Теги — признаки переписи (`Interpreter::inks`, с печатными
-//! аннотациями, как рецепт по умолчанию) и `ready`, если у страницы нет неготового
-//! (`ifpdf_render::missing`, та же функция, что у рендера); отказ — тег `error.<код>`.
-//! Строки с тегом `ready` — список стенда для `render_stand`. Тег `gs_compositor` —
-//! компоновщик включён (`ifpdf_render::compositor_enabled`, бриф S1-20, Р2), и тогда же
-//! `gs_compositor_idle`, если прозрачного не нарисовано (признаков R10 и R10+ нет, кроме
-//! `page_group` и признаков группы страницы — `/I`, `/K`, `/S`, `/CS` — при отсутствии
-//! групп форм). В stderr — сводка: неготовые страницы и файлы по задачам, страницы,
-//! которые ждут только одну задачу, и счёт `gs_compositor_idle`.
+//! The input is a list `path[\tlabel…]`; the output is TSV `path\tlabel\tpage\ttags\tsha256`, a
+//! line per page. The tags are census flags (`Interpreter::inks`, with printable annotations, as
+//! the default recipe) and `ready` if the page has nothing not-ready (`ifpdf_render::missing`, the
+//! same function as the render's); a refusal — the tag `error.<code>`.
+//! The lines with the tag `ready` are the stand list for `render_stand`. The tag `gs_compositor` —
+//! the compositor is on (`ifpdf_render::compositor_enabled`, brief S1-20, R2), and with it
+//! `gs_compositor_idle` if nothing transparent is drawn (no flags R10 and R10+, except `page_group`
+//! and the page group flags — `/I`, `/K`, `/S`, `/CS` — when there are no form groups). On stderr —
+//! a summary: the not-ready pages and files by task, the pages that wait for only one task, and the
+//! count of `gs_compositor_idle`.
 //!
-//! `PDFE_CENSUS_OC=1` (бриф S1-21, З1) — ещё теги слоёв по предупреждениям прохода
-//! страницы и открытия документа: `oc.by_standard` и его вид (Р1), `oc.no_properties`
-//! (`/OC` без `/OCProperties`), `oc.as_reading` (`/AS` при печати — как gs),
-//! `oc.ocmd_array_as`, `oc.ve`, `oc.ocgs_none_base_off`, `oc.direct`, `oc.p`,
-//! `oc.other` (прочие `pdf.oc`), `oc.bdc_not_named` (`BDC /OC` не именем ресурса или не
-//! словарём), `oc.gs_limit` (вложенность за пределом gs), `oc.repair` (починки gs);
-//! `annot.by_standard` — отбор аннотаций по стандарту (Р2: 3D без `Print`, `/OC`
-//! аннотации, `Link` с `/BS`).
+//! `PDFE_CENSUS_OC=1` (brief S1-21, Z1) — more tags of layers by the warnings of the page walk and
+//! of opening the document: `oc.by_standard` and its kind (R1), `oc.no_properties` (`/OC` without
+//! `/OCProperties`), `oc.as_reading` (`/AS` when printing — as gs), `oc.ocmd_array_as`, `oc.ve`,
+//! `oc.ocgs_none_base_off`, `oc.direct`, `oc.p`, `oc.other` (other `pdf.oc`), `oc.bdc_not_named`
+//! (`BDC /OC` not by a resource name or not a dictionary), `oc.gs_limit` (nesting beyond the gs
+//! limit), `oc.repair` (gs repairs); `annot.by_standard` — the selection of annotations by the
+//! standard (R2: 3D without `Print`, an annotation's `/OC`, `Link` with `/BS`).
 //!
-//! `PDFE_CENSUS_ANNOTS=<файл>` (бриф S1-21, З2, З3) — строка на каждую печатную
-//! аннотацию: путь, страница, номер в `/Annots`, подтип, `/F`, вид (`stream`, `own`,
-//! `empty`), ключи словаря со строением значения (числа и имена — значениями, строки —
-//! только «str», словари — ключами; у `/AP` — и словарь потока вида).
+//! `PDFE_CENSUS_ANNOTS=<file>` (brief S1-21, Z2, Z3) — a line for each printable annotation: path,
+//! page, number in `/Annots`, subtype, `/F`, appearance (`stream`, `own`, `empty`), the keys of the
+//! dictionary with the structure of the value (numbers and names — as values, strings — only 'str',
+//! dictionaries — by keys; for `/AP` also the dictionary of the appearance stream).
 //!
-//! Ещё в stderr (бриф S1-24, Р8) — страницы с обводкой и прозрачностью в ресурсах по
-//! таблице `research/27` §1 (компоновщик gs включён — заливка, изображение и текст
-//! стирают память распознавателя, а рендер до S1-20 их на неё не замыкает): строка
-//! `прозрачность\t<путь>\t<страница>\t<ready или ->` и их число.
+//! Also on stderr (brief S1-24, R8) — the pages with stroke and transparency in the resources by
+//! the table of `research/27` §1 (the gs compositor is on — a fill, an image and text erase the
+//! memory of the recognizer, and the render before S1-20 does not tie them to it): the line
+//! `prozrachnost\t<path>\t<page>\t<ready or ->` and their number. The marker word is Cyrillic: the
+//! `gradient` mode of `stroke_digest` matches it, so the source writes it as `\u{...}` escapes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -42,7 +42,7 @@ use ifpdf_model::{Bytes, Category, Document, Limits, ObjId, Object, Page, Read, 
 
 fn main() -> ExitCode {
     let Some(list) = std::env::args().nth(1) else {
-        eprintln!("census <список>");
+        eprintln!("census <list>");
         return ExitCode::from(2);
     };
     let text = match std::fs::read_to_string(&list) {
@@ -60,9 +60,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    // Бриф S1-21, З1: `PDFE_CENSUS_OC=1` — теги слоёв по предупреждениям прохода.
+    // Brief S1-21, Z1: `PDFE_CENSUS_OC=1` — layer tags by the warnings of the walk.
     let oc_tags = std::env::var_os("PDFE_CENSUS_OC").is_some_and(|v| v == "1");
-    // Бриф S1-21, З2, З3: печатные аннотации в отдельный файл.
+    // Brief S1-21, Z2, Z3: printable annotations into a separate file.
     let mut annots_out = match std::env::var_os("PDFE_CENSUS_ANNOTS") {
         Some(file) => match std::fs::File::create(&file) {
             Ok(file) => Some(std::io::BufWriter::new(file)),
@@ -75,14 +75,14 @@ fn main() -> ExitCode {
     };
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
-    // Сводка в stderr: неготовые по задачам — страниц и файлов; страницы, которые ждут
-    // только одну задачу.
+    // The summary on stderr: the not-ready by task — pages and files; the pages that wait for only
+    // one task.
     let mut by_task: BTreeMap<&'static str, (usize, BTreeSet<String>)> = BTreeMap::new();
     let mut only: BTreeMap<&'static str, usize> = BTreeMap::new();
     let (mut pages, mut ready, mut errors) = (0usize, 0usize, 0usize);
     let mut idle = 0usize;
     let annotations = Options::default().annotations;
-    // Р8 S1-24: страницы с обводкой и прозрачностью в ресурсах, из них готовые.
+    // R8 S1-24: the pages with stroke and transparency in the resources, of them the ready ones.
     let (mut transparent, mut transparent_ready) = (0usize, 0usize);
     for row in rows {
         let label = row.label.clone().unwrap_or_default();
@@ -165,8 +165,8 @@ fn main() -> ExitCode {
                             oc.dedup();
                             tags.extend(oc);
                         }
-                        // Признаки группы страницы (`/I`, `/K`, `/S`, `/CS`) без групп форм —
-                        // не нарисованное.
+                        // The page group flags (`/I`, `/K`, `/S`, `/CS`) without form groups — not
+                        // drawn.
                         let forms = features.contains(&Feature::FormGroup);
                         let drawn = features.iter().any(|f| {
                             f.task().starts_with("R10")
@@ -194,7 +194,9 @@ fn main() -> ExitCode {
                             transparent += 1;
                             transparent_ready += usize::from(missing.is_empty());
                             let mark = if missing.is_empty() { "ready" } else { "-" };
-                            eprintln!("прозрачность\t{path}\t{number}\t{mark}");
+                            eprintln!(
+                                "\u{43f}\u{440}\u{43e}\u{437}\u{440}\u{430}\u{447}\u{43d}\u{43e}\u{441}\u{442}\u{44c}\t{path}\t{number}\t{mark}"
+                            );
                         }
                         for m in &missing {
                             let entry = by_task.entry(m.task).or_default();
@@ -224,12 +226,12 @@ fn main() -> ExitCode {
             let _ = writeln!(out, "{path}\t{label}\t{number}\t{tags}\t{sha}");
         }
     }
-    eprintln!("страниц {pages}, готовых {ready}, ошибок {errors}");
-    eprintln!("компоновщик включён, прозрачного не нарисовано: {idle}");
+    eprintln!("pages {pages}, ready {ready}, errors {errors}");
+    eprintln!("compositor enabled, nothing transparent drawn: {idle}");
     eprintln!(
-        "с обводкой и прозрачностью в ресурсах {transparent}, из них готовых {transparent_ready}"
+        "with a stroke and transparency in the resources {transparent}, of them ready {transparent_ready}"
     );
-    eprintln!("задача\tстраниц\tфайлов\tждут только её");
+    eprintln!("task\tpages\tfiles\tblocked only by it");
     for (task, (count, files)) in &by_task {
         let alone = only.get(task).copied().unwrap_or(0);
         eprintln!("{task}\t{count}\t{}\t{alone}", files.len());
@@ -237,7 +239,7 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Печатная аннотация одной строкой (бриф S1-21, З2, З3): подтип, `/F`, вид, ключи.
+/// A printable annotation in one line (brief S1-21, Z2, Z3): subtype, `/F`, appearance, keys.
 fn describe(doc: &Document, annotation: &ifpdf_model::Annotation) -> String {
     let view = match annotation.appearance() {
         ifpdf_model::Appearance::Stream(_) => "stream",
@@ -248,7 +250,7 @@ fn describe(doc: &Document, annotation: &ifpdf_model::Annotation) -> String {
         .dict()
         .iter()
         .map(|(key, value)| {
-            // `/AP` глубже: числа `/BBox` и `/Matrix` потока вида (З2, Р4).
+            // `/AP` deeper: the numbers of `/BBox` and `/Matrix` of the appearance stream (Z2, R4).
             let depth = if key.as_bytes() == b"AP" { 4 } else { 2 };
             format!(
                 "{}={}",
@@ -266,8 +268,8 @@ fn describe(doc: &Document, annotation: &ifpdf_model::Annotation) -> String {
     )
 }
 
-/// Строение значения: числа и имена — как есть, строки — «str», массивы — элементами
-/// (не больше 8), словари — ключами; ссылка раскрывается на `depth` уровней.
+/// The structure of a value: numbers and names — as is, strings — 'str', arrays — by elements (at
+/// most 8), dictionaries — by keys; a reference is expanded to `depth` levels.
 fn shape(doc: &Document, value: &ifpdf_model::Object, depth: u32) -> String {
     use ifpdf_model::Object;
     match value {
@@ -294,7 +296,7 @@ fn shape(doc: &Document, value: &ifpdf_model::Object, depth: u32) -> String {
                 .iter()
                 .map(|(key, value)| {
                     let key = String::from_utf8_lossy(key.as_bytes()).into_owned();
-                    // Значения — только у ключей без ссылок вверх (`/Parent`, `/P`, `/Kids`).
+                    // Values — only for keys without references upward (`/Parent`, `/P`, `/Kids`).
                     if depth > 0 && !matches!(key.as_str(), "Parent" | "P" | "Kids") {
                         format!("{key}={}", shape(doc, value, depth - 1))
                     } else {
@@ -308,7 +310,8 @@ fn shape(doc: &Document, value: &ifpdf_model::Object, depth: u32) -> String {
         Object::Ref(id) if depth > 0 => match doc.get(*id) {
             Ok(Some(parsed)) => match &parsed.body {
                 ifpdf_model::Body::Object(object) => format!("@{}", shape(doc, object, depth - 1)),
-                // Словарь потока — ключами со значениями (`/BBox`, `/Matrix` вида).
+                // The stream dictionary — by keys with values (`/BBox`, `/Matrix` of the
+                // appearance).
                 ifpdf_model::Body::Stream(stream) => format!(
                     "@stream{}",
                     shape(doc, &Object::Dict(stream.dict.clone()), depth - 1)
@@ -321,8 +324,8 @@ fn shape(doc: &Document, value: &ifpdf_model::Object, depth: u32) -> String {
     }
 }
 
-/// Теги слоёв по предупреждениям прохода страницы или открытия документа (бриф S1-21,
-/// З1); теги документа идут на каждую его страницу.
+/// Layer tags by the warnings of the page walk or of opening the document (brief S1-21, Z1); the
+/// tags of a document go to each of its pages.
 fn oc_signals<'w>(warnings: impl Iterator<Item = &'w ifpdf_model::Warning>) -> Vec<&'static str> {
     let mut tags = std::collections::BTreeSet::new();
     for w in warnings {
@@ -365,10 +368,10 @@ fn oc_signals<'w>(warnings: impl Iterator<Item = &'w ifpdf_model::Warning>) -> V
     tags.into_iter().collect()
 }
 
-/// Прозрачность в ресурсах страницы по таблице `research/27` §1: обход всех записей
-/// ресурсов страницы и рекурсивно форм, узоров, шрифтов Type 3, затем аннотаций; каждый
-/// объект — один раз. Ошибка чтения — «нет» (оценка для счётчика риска, не правило
-/// рендера).
+/// Transparency in the resources of a page by the table of `research/27` §1: a walk over all
+/// entries of the page's resources and recursively of forms, patterns, Type 3 fonts, then
+/// annotations; each object once. A read error — 'no' (an estimate for the risk counter, not a
+/// render rule).
 fn transparency(doc: &Document, page: &Page<'_>) -> bool {
     let mut seen = BTreeSet::new();
     if resources(doc, page.resources(), &mut seen) {
@@ -398,8 +401,9 @@ fn number(doc: &Document, value: Option<Value>) -> Option<f64> {
     }
 }
 
-/// Ключи прозрачности словаря `ExtGState` или аннотации: `/CA`, `/ca` ≠ 1; `/BM` — имя,
-/// не `Normal` и не `Compatible` (массив — нет); `/SMask` — словарь или имя, кроме `None`.
+/// The transparency keys of an `ExtGState` dictionary or of an annotation: `/CA`, `/ca` ≠ 1; `/BM`
+/// — a name, not `Normal` and not `Compatible` (an array — no); `/SMask` — a dictionary or a name
+/// other than `None`.
 fn gstate(doc: &Document, dict: &Value) -> bool {
     for key in [&b"CA"[..], b"ca"] {
         if number(doc, dict.key(key)).is_some_and(|v| v != 1.0) {

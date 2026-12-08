@@ -1,6 +1,6 @@
-//! Плитки узора по ходу приёмника (бриф S1-49, посадка 3, правило 1): ячейка исполняется на
-//! каждую плитку из [`Sink::tiles`], [`Sink::tile`] со своей начальной CTM, номером и сдвигом; без ответа
-//! приёмника — один раз, как раньше; число плиток — в пределе `Limits::tiles`.
+//! Pattern tiles by the sink's course (brief S1-49, part 3, rule 1): the cell is executed for every
+//! tile from [`Sink::tiles`], [`Sink::tile`] with its own initial CTM, number and shift; without
+//! the sink's answer once, as before; the number of tiles is within `Limits::tiles`.
 mod common;
 
 use common::*;
@@ -9,16 +9,16 @@ use ifpdf_content::{
 };
 use ifpdf_model::ErrorKind;
 
-/// Приёмник: отвечает `answer` плитками и записывает, что видел.
+/// The sink: answers `answer` with tiles and records what it saw.
 #[derive(Default)]
 struct Tiles {
     answer: Option<Vec<Tile>>,
     asked: Vec<(f64, f64, u8, bool)>,
     entered: Vec<Option<TileAt>>,
     painted: Vec<[f32; 6]>,
-    /// `ca`, `CA` рисований в ячейке.
+    /// `ca`, `CA` of the drawings in the cell.
     alphas: Vec<(f64, f64)>,
-    /// [`Tiling::then_stroke`] каждого вопроса.
+    /// [`Tiling::then_stroke`] of each question.
     then: Vec<bool>,
 }
 
@@ -89,7 +89,7 @@ fn run_on(
         ..Options::default()
     };
     let interpreter = Interpreter::new(&doc, options)?.value;
-    let page = doc.page(1).expect("страница 1")?;
+    let page = doc.page(1).expect("page 1")?;
     interpreter.run(&page, sink)
 }
 
@@ -112,7 +112,7 @@ fn cell_runs_once_per_tile_with_its_ctm() {
         ]),
         ..Tiles::default()
     };
-    run_tiles(&mut sink, Limits::default()).expect("страница идёт");
+    run_tiles(&mut sink, Limits::default()).expect("the page runs");
     assert_eq!(sink.asked, vec![(10.0, 12.0, 2, false)]);
     let offsets: Vec<_> = sink
         .entered
@@ -134,14 +134,14 @@ fn cell_runs_once_per_tile_with_its_ctm() {
 #[test]
 fn without_answer_cell_runs_once() {
     let mut sink = Tiles::default();
-    run_tiles(&mut sink, Limits::default()).expect("страница идёт");
+    run_tiles(&mut sink, Limits::default()).expect("the page runs");
     assert_eq!(sink.entered, vec![None]);
-    // Пустой ответ — ни одного исполнения.
+    // An empty answer: no execution at all.
     let mut sink = Tiles {
         answer: Some(Vec::new()),
         ..Tiles::default()
     };
-    run_tiles(&mut sink, Limits::default()).expect("страница идёт");
+    run_tiles(&mut sink, Limits::default()).expect("the page runs");
     assert!(sink.entered.is_empty());
 }
 
@@ -156,19 +156,19 @@ fn tile_count_is_limited_before_running() {
         answer: Some(answer.clone()),
         ..Tiles::default()
     };
-    run_tiles(&mut sink, limits(3)).expect("предел ровно — страница идёт");
+    run_tiles(&mut sink, limits(3)).expect("exactly the limit — the page runs");
     let mut sink = Tiles {
         answer: Some(answer),
         ..Tiles::default()
     };
-    let error = run_tiles(&mut sink, limits(2)).expect_err("сверх предела — ошибка");
+    let error = run_tiles(&mut sink, limits(2)).expect_err("beyond the limit — an error");
     assert_eq!(error.kind, ErrorKind::Limit);
-    assert!(sink.entered.is_empty(), "плитки не исполнялись");
+    assert!(sink.entered.is_empty(), "the tiles were not executed");
 }
 
-/// Начальные `ca`, `CA` ячейки — из плитки приёмника (правило режима gs, запись
-/// `tiling_inherit_alpha`); без них — 1 (ISO 32000-2 §11.6.7), и при `ca`, `CA` < 1 у
-/// заливки узором.
+/// The initial `ca`, `CA` of the cell are from the sink's tile (the rule of gs mode, the entry
+/// `tiling_inherit_alpha`); without them 1 (ISO 32000-2 §11.6.7), also at `ca`, `CA` < 1 of a
+/// pattern fill.
 #[test]
 fn cell_alpha_comes_from_tile() {
     let mut inherit = tile(1.0, (0, 0));
@@ -181,12 +181,12 @@ fn cell_alpha_comes_from_tile() {
         b"/G gs /Pattern cs /P scn 0 0 30 30 re f",
         b"<</Pattern <</P 5 0 R>> /ExtGState <</G <</ca 0.5 /CA 0.5>>>>>>",
     );
-    run_on(&mut sink, Limits::default(), &page).expect("страница идёт");
+    run_on(&mut sink, Limits::default(), &page).expect("the page runs");
     assert_eq!(sink.alphas, vec![(1.0, 1.0), (0.5, 0.25)]);
 }
 
-/// Обводка того же оператора после плиток заливки: у `B`, `b` — да, у `f` и у обводки
-/// узором — нет.
+/// The stroke of the same operator after the fill tiles: for `B`, `b` yes, for `f` and for a
+/// pattern stroke no.
 #[test]
 fn then_stroke_marks_fill_and_stroke() {
     for (content, want) in [
@@ -204,9 +204,9 @@ fn then_stroke_marks_fill_and_stroke() {
             ..Tiles::default()
         };
         let outcome =
-            run_on(&mut sink, Limits::default(), &page_of(content)).expect("страница идёт");
+            run_on(&mut sink, Limits::default(), &page_of(content)).expect("the page runs");
         assert_eq!(sink.then, want, "{}", String::from_utf8_lossy(content));
-        // Обводка узором-плиткой — без признака `stroke_pattern` (ревью Ж4).
+        // A tiling pattern stroke is without the feature `stroke_pattern` (review Zh4).
         assert!(
             !outcome
                 .features

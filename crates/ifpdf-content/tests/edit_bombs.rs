@@ -1,11 +1,11 @@
-//! Бомбы A7 части 3б (бриф S1-26): `taken_names` на 1 000 вложенных и 10⁴ общих формах;
-//! по ревью диффа посадки 2 — план изоляции и `Rewrite` на 270 страницах по 1 МиБ
-//! (бюджет распаковки на страницу и на поток); по ревью безопасности посадки 2 — цепочка
-//! 10⁵ вложенных форм, 1 000 потоков по 1 МиБ в одном `Rewrite`, повторы с разными
-//! ответами у страниц. Бомбы надпечатки (`place`) — в продукте, `pdfe-overlay/tests/
-//! bombs.rs` (бриф S1-62, П-Д2). Только release, по одной:
-//! `cargo test --release -p ifpdf-content --test edit_bombs -- --ignored --exact <имя>`;
-//! пик памяти — `/usr/bin/time -l` на бинарнике теста с тем же фильтром.
+//! Bombs A7 of part 3b (brief S1-26): `taken_names` on 1,000 nested and 10⁴ shared forms; from the
+//! diff review of part 2: the isolation plan and `Rewrite` on 270 pages of 1 MiB (the unpacking
+//! budget per page and per stream); from the security review of part 2: a chain of 10⁵ nested
+//! forms, 1,000 streams of 1 MiB in one `Rewrite`, repeats with different answers on pages. The
+//! overlay bombs (`place`) are in the product, `pdfe-overlay/tests/bombs.rs` (brief S1-62, P-D2).
+//! Release only, one at a time:
+//! `cargo test --release -p ifpdf-content --test edit_bombs -- --ignored --exact <name>`;
+//! the peak memory is `/usr/bin/time -l` on the test binary with the same filter.
 use std::time::Instant;
 
 use ifpdf_content::edit::{Rewrite, Scope, plan_pages, taken_names};
@@ -14,8 +14,8 @@ use ifpdf_cos::testing::zlib;
 use ifpdf_model::{Bytes, Document, EditOptions, Limits};
 use ifpdf_model::{ErrorKind, ObjId};
 
-/// PDF 1.7 из тел объектов 1…n по порядку (номер = место + 1); тело пишется прямо в
-/// выход, без промежуточных копий.
+/// A PDF 1.7 from the bodies of objects 1…n in order (the number = the place + 1); a body is
+/// written straight into the output, without intermediate copies.
 fn file(count: u32, body: impl Fn(u32, &mut Vec<u8>)) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::with_capacity(count as usize);
@@ -51,11 +51,11 @@ fn open(bytes: Vec<u8>) -> Document {
         entries: 200_000,
         ..Limits::default()
     };
-    Document::open(Bytes::from(bytes), &limits).expect("файл открывается")
+    Document::open(Bytes::from(bytes), &limits).expect("the file opens")
 }
 
-/// Документ из `pages` страниц под одним узлом: 1 каталог, 2 узел, 3… страницы
-/// (словарь — `page(k)`), дальше `rest` объектов (`body(номер, k)`, k с 0).
+/// A document of `pages` pages under one node: 1 the catalog, 2 the node, 3… the pages (the
+/// dictionary is `page(k)`), then `rest` objects (`body(number, k)`, k from 0).
 fn many(
     pages: u32,
     rest: u32,
@@ -76,14 +76,14 @@ fn many(
     })
 }
 
-/// 270 страниц по 1 МиБ своего содержимого (вместе больше 256 МиБ бюджета распаковки):
-/// план изоляции с занятыми именами (как у надпечатки сверху) и одни занятые имена (как
-/// снизу) на все страницы одним вызовом и `Rewrite` с правкой в каждой части одним
-/// `apply` — `Ok`: бюджет — на страницу и на поток, как у интерпретатора (ревью диффа
-/// посадки 2, п. 1). Файл — без сжатия (283 МБ), пределы разбора документа —
-/// `file_bytes` 1 ГиБ. Тот же случай с `place` — в продукте (бриф S1-62, П-Д2).
+/// 270 pages of 1 MiB of their own content (together more than the 256 MiB unpacking budget): the
+/// isolation plan with the taken names (as for an overlay on top) and the taken names alone (as for
+/// one below) for all pages in one call and `Rewrite` with an edit in each part in one `apply`:
+/// `Ok`: the budget is per page and per stream, as in the interpreter (diff review of part 2, item
+/// 1). The file is without compression (283 MB), the document parse limits are `file_bytes` 1 GiB.
+/// The same case with `place` is in the product (brief S1-62, P-D2).
 #[test]
-#[ignore = "бомба A7: release, по одной"]
+#[ignore = "bomb A7: release, one by one"]
 fn plan_and_rewrite_on_270_pages_of_1_mib() {
     const PAGES: u32 = 270;
     const UNIT: &[u8] = b"0 0 10 10 re f\n";
@@ -111,7 +111,7 @@ fn plan_and_rewrite_on_270_pages_of_1_mib() {
         let start = Instant::now();
         let plans = plan_pages(&doc, &pages, isolate, true).unwrap();
         println!(
-            "plan-270x1mib-{isolate}\t{:.3} с",
+            "plan-270x1mib-{isolate}\t{:.3} s",
             start.elapsed().as_secs_f64()
         );
         assert_eq!(plans.len(), PAGES as usize);
@@ -123,18 +123,18 @@ fn plan_and_rewrite_on_270_pages_of_1_mib() {
     }
     let start = Instant::now();
     let done = rewrite.apply(&mut doc, &EditOptions::default()).unwrap();
-    println!("rewrite-270x1mib\t{:.3} с", start.elapsed().as_secs_f64());
+    println!("rewrite-270x1mib\t{:.3} s", start.elapsed().as_secs_f64());
     assert_eq!(done.streams.len(), PAGES as usize);
 }
 
-/// `taken_names` страницы с цепочкой из 1 000 вложенных форм и 10⁴ общих форм ≤ 1 с.
+/// The `taken_names` of a page with a chain of 1,000 nested forms and 10⁴ shared forms ≤ 1 s.
 #[test]
-#[ignore = "бомба A7: release, по одной"]
+#[ignore = "bomb A7: release, one by one"]
 fn taken_names_nested_and_shared() {
     const CHAIN: u32 = 1_000;
     const SHARED: u32 = 10_000;
-    // 1 каталог, 2 узел, 3 и 4 страницы, 5 содержимое, 6 ресурсы общих форм,
-    // 7…1006 цепочка, 1007…11006 общие формы.
+    // 1 the catalog, 2 the node, 3 and 4 pages, 5 the content, 6 the resources of the shared forms,
+    // 7…1006 the chain, 1007…11006 the shared forms.
     let chain = |k: u32| 7 + k;
     let shared = |k: u32| 7 + CHAIN + k;
     let bytes = file(6 + CHAIN + SHARED, |number, out| match number {
@@ -171,7 +171,8 @@ fn taken_names_nested_and_shared() {
                     b"/N Do",
                 );
             } else {
-                // Последняя форма цепочки — без своих ресурсов: имя берёт у страницы.
+                // The last form of the chain has no resources of its own: it takes the name from
+                // the page.
                 stream_into(out, form, b"/Deep 12 Tf");
             }
         }
@@ -188,9 +189,9 @@ fn taken_names_nested_and_shared() {
     let start = Instant::now();
     let taken = taken_names(&doc, &[1, 2]).unwrap();
     let spent = start.elapsed().as_secs_f64();
-    println!("taken-names-nested\t{spent:.3} с\tимён {}", taken.len());
+    println!("taken-names-nested\t{spent:.3} s\tnames {}", taken.len());
     assert!(taken.iter().any(|(_, name)| name.as_bytes() == b"Deep"));
-    assert!(spent <= 1.0, "{spent} с");
+    assert!(spent <= 1.0, "{spent} s");
 }
 
 fn part(id: u32, offset: usize) -> Pos {
@@ -203,7 +204,7 @@ fn part(id: u32, offset: usize) -> Pos {
     }
 }
 
-/// Одна страница с содержимым `data` (объект 4).
+/// One page with the content `data` (object 4).
 fn one_page(data: &[u8]) -> Vec<u8> {
     file(4, |number, out| match number {
         1 => out.extend_from_slice(b"<< /Type /Catalog /Pages 2 0 R >>"),
@@ -216,9 +217,9 @@ fn one_page(data: &[u8]) -> Vec<u8> {
     })
 }
 
-/// `Rewrite` с 10⁶ правок в одном потоке ≤ 2 с.
+/// `Rewrite` with 10⁶ edits in one stream ≤ 2 s.
 #[test]
-#[ignore = "бомба A7: release, по одной"]
+#[ignore = "bomb A7: release, one by one"]
 fn rewrite_million_edits() {
     const UNIT: &[u8] = b"0 g\n";
     let data = UNIT.repeat(1_000_000);
@@ -230,14 +231,14 @@ fn rewrite_million_edits() {
     let start = Instant::now();
     let done = rewrite.apply(&mut doc, &EditOptions::default()).unwrap();
     let spent = start.elapsed().as_secs_f64();
-    println!("rewrite-1e6\t{spent:.3} с");
+    println!("rewrite-1e6\t{spent:.3} s");
     assert_eq!(done.streams.len(), 1);
-    assert!(spent <= 2.0, "{spent} с");
+    assert!(spent <= 2.0, "{spent} s");
 }
 
-/// `Scope::Page` на каждой из 10 000 страниц одним `apply` ≤ 2 с (индекс — раз).
+/// `Scope::Page` on each of 10,000 pages in one `apply` ≤ 2 s (the index is once).
 #[test]
-#[ignore = "бомба A7: release, по одной"]
+#[ignore = "bomb A7: release, one by one"]
 fn rewrite_page_scope_on_10000_pages() {
     const PAGES: u32 = 10_000;
     let bytes = file(2 + 2 * PAGES, |number, out| match number {
@@ -275,14 +276,14 @@ fn rewrite_page_scope_on_10000_pages() {
     let start = Instant::now();
     let done = rewrite.apply(&mut doc, &EditOptions::default()).unwrap();
     let spent = start.elapsed().as_secs_f64();
-    println!("rewrite-page-10000\t{spent:.3} с");
+    println!("rewrite-page-10000\t{spent:.3} s");
     assert_eq!(done.streams.len(), PAGES as usize);
-    assert!(spent <= 2.0, "{spent} с");
+    assert!(spent <= 2.0, "{spent} s");
 }
 
-/// Правка, раздувающая поток сверх `file_bytes`, — `Limit`, документ прежний.
+/// An edit that inflates the stream beyond `file_bytes` is `Limit`, the document unchanged.
 #[test]
-#[ignore = "бомба A7: release, по одной"]
+#[ignore = "bomb A7: release, one by one"]
 fn rewrite_over_file_bytes() {
     let mut doc = open(one_page(b"0 g"));
     let limit = Limits::default().file_bytes;
@@ -292,19 +293,19 @@ fn rewrite_over_file_bytes() {
     let error = rewrite
         .apply(&mut doc, &EditOptions::default())
         .unwrap_err();
-    println!("rewrite-over-limit\t{:.3} с", start.elapsed().as_secs_f64());
+    println!("rewrite-over-limit\t{:.3} s", start.elapsed().as_secs_f64());
     assert_eq!(error.kind, ErrorKind::Limit);
     assert_eq!(doc.store().changed().count(), 0);
 }
 
-/// Цепочка из 10⁵ вложенных форм: `taken_names` и план изоляции с занятыми именами —
-/// `Limit` (глубже `Limits::depth`), без паники и переполнения стека (ревью безопасности
-/// посадки 2, п. 3). Тот же случай с `place` — в продукте (бриф S1-62, П-Д2).
+/// A chain of 10⁵ nested forms: `taken_names` and the isolation plan with taken names: `Limit`
+/// (deeper than `Limits::depth`), no panic and no stack overflow (security review of part 2, item
+/// 3). The same case with `place` is in the product (brief S1-62, P-D2).
 #[test]
-#[ignore = "бомба A7: release, по одной"]
+#[ignore = "bomb A7: release, one by one"]
 fn chain_of_100000_forms() {
     const CHAIN: u32 = 100_000;
-    // 1 каталог, 2 узел, 3 страница, 4 содержимое, 5… цепочка.
+    // 1 the catalog, 2 the node, 3 the page, 4 the content, 5… the chain.
     let bytes = file(4 + CHAIN, |number, out| match number {
         1 => out.extend_from_slice(b"<< /Type /Catalog /Pages 2 0 R >>"),
         2 => out.extend_from_slice(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
@@ -340,19 +341,19 @@ fn chain_of_100000_forms() {
         .map(|_| ())
         .map_err(|e| e.kind);
     println!(
-        "chain-100000\t{:.3} с\t{taken:?} {planned:?}",
+        "chain-100000\t{:.3} s\t{taken:?} {planned:?}",
         start.elapsed().as_secs_f64()
     );
     assert_eq!(taken, Err(ErrorKind::Limit));
     assert_eq!(planned, Err(ErrorKind::Limit));
 }
 
-/// 1 000 потоков по 1 МиБ распакованных (Flate) с правкой в каждом одним `apply`:
-/// распакованное освобождается поток за потоком, новые данные вызова — не больше
-/// `file_bytes` (256 МиБ): `Limit`, документ прежний; пик памяти — снаружи (ревью
-/// безопасности посадки 2, п. 1).
+/// 1,000 streams of 1 MiB unpacked (Flate) with an edit in each in one `apply`: the unpacked data
+/// is freed stream by stream, the new data of the call is not more than `file_bytes` (256 MiB):
+/// `Limit`, the document unchanged; the peak memory is measured outside (security review of part 2,
+/// item 1).
 #[test]
-#[ignore = "бомба A7: release, по одной"]
+#[ignore = "bomb A7: release, one by one"]
 fn rewrite_1000_streams_of_1_mib() {
     const PAGES: u32 = 1_000;
     const UNIT: &[u8] = b"0 0 10 10 re f\n";
@@ -379,7 +380,7 @@ fn rewrite_1000_streams_of_1_mib() {
         .apply(&mut doc, &EditOptions::default())
         .unwrap_err();
     println!(
-        "rewrite-1000x1mib\t{:.3} с\t{}",
+        "rewrite-1000x1mib\t{:.3} s\t{}",
         start.elapsed().as_secs_f64(),
         error.message
     );
@@ -392,12 +393,12 @@ fn rewrite_1000_streams_of_1_mib() {
     assert_eq!(doc.store().changed().count(), 0);
 }
 
-/// Общая форма без своих ресурсов в 1 МиБ с десятью встроенными изображениями
-/// `/CS /CSk`, у каждой из 1 024 страниц свой набор `/CSk` (1 или 3 компоненты): ответы
-/// у страниц разные, форма читается заново — повторы из общего бюджета вызова, сверх
-/// 256 МиБ — `Limit` (ревью безопасности посадки 2, п. 2).
+/// A shared form without resources of its own of 1 MiB with ten inline images `/CS /CSk`, each of
+/// 1,024 pages has its own set of `/CSk` (1 or 3 components): the answers differ on pages, the form
+/// is read again: the repeats are from the shared budget of the call, beyond 256 MiB `Limit`
+/// (security review of part 2, item 2).
 #[test]
-#[ignore = "бомба A7: release, по одной"]
+#[ignore = "bomb A7: release, one by one"]
 fn repeated_reads_with_other_answers_are_bounded() {
     const PAGES: u32 = 1_024;
     const UNIT: &[u8] = b"0 0 1 1 re f\n";
@@ -410,7 +411,7 @@ fn repeated_reads_with_other_answers_are_bounded() {
     }
     let gray = "[/CalGray << /WhitePoint [0.9505 1 1.089] >>]";
     let rgb = "[/CalRGB << /WhitePoint [0.9505 1 1.089] >>]";
-    // 3…1026 страницы, 1027 форма, 1028… содержимое.
+    // 3…1026 the pages, 1027 the form, 1028… the content.
     let shared = 3 + PAGES;
     let bytes = many(
         PAGES,
@@ -443,7 +444,7 @@ fn repeated_reads_with_other_answers_are_bounded() {
     let start = Instant::now();
     let error = taken_names(&doc, &pages).unwrap_err();
     println!(
-        "repeated-reads\t{:.3} с\t{}",
+        "repeated-reads\t{:.3} s\t{}",
         start.elapsed().as_secs_f64(),
         error.message
     );
@@ -453,16 +454,16 @@ fn repeated_reads_with_other_answers_are_bounded() {
         "{}",
         error.message
     );
-    // Те же страницы по одной — без отказа: повторов в одном вызове нет.
+    // The same pages one at a time: no refusal: there are no repeats in one call.
     assert!(taken_names(&doc, &[1]).is_ok() && taken_names(&doc, &[PAGES as usize]).is_ok());
 }
 
-/// Поиск имени пространства у вызывающих через цепочку из 1 000 форм (ревью безопасности
-/// посадки 2, п. 4): одно имя `/CS0` у 100 000 встроенных изображений самой глубокой
-/// формы — итог запоминается на кадрах, ≤ 1 с; 20 000 разных имён, которых нет нигде, —
-/// каждое проходит всю цепочку, шагов больше 2^22 — `Limit`.
+/// The lookup of a space name among the callers through a chain of 1,000 forms (security review of
+/// part 2, item 4): one name `/CS0` of 100,000 inline images of the deepest form: the outcome is
+/// remembered on the frames, ≤ 1 s; 20,000 different names that exist nowhere: each walks the whole
+/// chain, more than 2^22 steps is `Limit`.
 #[test]
-#[ignore = "бомба A7: release, по одной"]
+#[ignore = "bomb A7: release, one by one"]
 fn lookups_through_a_deep_chain() {
     const CHAIN: u32 = 1_000;
     let build = |inner: &[u8]| {
@@ -498,10 +499,10 @@ fn lookups_through_a_deep_chain() {
     let taken = taken_names(&doc, &[1]);
     let spent = start.elapsed().as_secs_f64();
     println!(
-        "lookups-same-name\t{spent:.3} с\t{:?}",
+        "lookups-same-name\t{spent:.3} s\t{:?}",
         taken.as_ref().map(|t| t.len()).map_err(|e| e.kind)
     );
-    assert!(taken.is_ok() && spent <= 1.0, "{spent} с");
+    assert!(taken.is_ok() && spent <= 1.0, "{spent} s");
     let mut distinct = Vec::new();
     for k in 0..20_000 {
         distinct.extend_from_slice(format!("BI /W 1 /H 1 /CS /N{k} /BPC 8 ID x EI\n").as_bytes());
@@ -510,7 +511,7 @@ fn lookups_through_a_deep_chain() {
     let start = Instant::now();
     let error = taken_names(&doc, &[1]).unwrap_err();
     println!(
-        "lookups-distinct-names\t{:.3} с\t{}",
+        "lookups-distinct-names\t{:.3} s\t{}",
         start.elapsed().as_secs_f64(),
         error.message
     );

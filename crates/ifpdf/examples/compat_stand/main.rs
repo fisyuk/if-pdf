@@ -1,13 +1,13 @@
-//! Стенд совместимости CLI с командной строкой gs (бриф S1-47 П6а, пп. 2, 3, 5; П6б,
-//! пп. 2, 4, 5): пары «строка × файл выборки» — процесс gs и наш, каждый в своей пустой
-//! папке; итог — строкой JSON в `compat.jsonl`; `--report` — К6, К11, К4 и классы
-//! расхождений, только по записям (без повтора сторон).
+//! Compatibility stand of the CLI with the gs command line (brief S1-47 P6a, items 2, 3, 5; P6b,
+//! items 2, 4, 5): pairs 'row × sample file': a gs process and ours, each in its own empty folder;
+//! the result is a JSON line in `compat.jsonl`; `--report` gives K6, K11, K4 and the classes of
+//! divergences, from the records only (no rerun of the sides).
 //!
 //! ```text
 //! cargo run --release -p ifpdf --example compat_stand -- --work <scratch> \
-//!     --out <jsonl> [--engine <бинарник>] [--set web|prod] [--corpus <папка>] \
+//!     --out <jsonl> [--engine <binary>] [--set web|prod] [--corpus <folder>] \
 //!     [--step 10] [--limit N] [--rows own|callers|k4|all] [--jobs 4]
-//! cargo run … --example compat_stand -- --report --out <jsonl> [--engine <бинарник>] \
+//! cargo run … --example compat_stand -- --report --out <jsonl> [--engine <binary>] \
 //!     [--k4-engine <sha>]
 //! ```
 //!
@@ -31,7 +31,7 @@ use check::{K11, Kind, SPOTS, Set, Sheet};
 use ifpdf::gs::devices::{DEVICES, Family};
 use serde_json::{Value, json};
 
-/// Версия записи: растёт с правкой того, что пишется и как разбирается.
+/// Record version: grows with a change of what is written and how it is parsed.
 const REC: u32 = 2;
 const LIMIT: Duration = Duration::from_secs(300);
 const LOAD: f64 = 60.0;
@@ -59,11 +59,12 @@ struct Opts {
     rows: String,
     jobs: usize,
     report: bool,
-    /// SHA нашей стороны К4 в отчёте; без ключа — SHA `--engine` (бриф П6б, п. 2).
+    /// SHA of our K4 side in the report; without the key, the SHA of `--engine` (brief P6b, item
+    /// 2).
     k4_engine: Option<String>,
 }
 
-/// Основная копия: корень worktree без `.worktrees/<ID>`.
+/// Main copy: the worktree root without `.worktrees/<ID>`.
 fn main_copy() -> PathBuf {
     let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let here = here.canonicalize().unwrap_or(here);
@@ -90,7 +91,7 @@ fn opts() -> Result<Opts, String> {
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        let mut val = || args.next().ok_or_else(|| format!("{a}: нужно значение"));
+        let mut val = || args.next().ok_or_else(|| format!("{a}: a value is needed"));
         match a.as_str() {
             "--work" => o.work = Some(PathBuf::from(val()?)),
             "--out" => o.out = PathBuf::from(val()?),
@@ -99,7 +100,7 @@ fn opts() -> Result<Opts, String> {
                 o.set = match val()?.as_str() {
                     "web" => Set::Web,
                     "prod" => Set::Prod,
-                    v => return Err(format!("--set {v}: web или prod")),
+                    v => return Err(format!("--set {v}: web or prod")),
                 }
             }
             "--corpus" => o.corpus = Some(PathBuf::from(val()?)),
@@ -108,13 +109,13 @@ fn opts() -> Result<Opts, String> {
             "--rows" => {
                 o.rows = val()?;
                 if !["own", "callers", "k4", "all"].contains(&o.rows.as_str()) {
-                    return Err(format!("--rows {}: own, callers, k4 или all", o.rows));
+                    return Err(format!("--rows {}: own, callers, k4 or all", o.rows));
                 }
             }
             "--k4-engine" => o.k4_engine = Some(val()?),
             "--jobs" => o.jobs = val()?.parse().map_err(|e| format!("--jobs: {e}"))?,
             "--report" => o.report = true,
-            _ => return Err(format!("{a}: неизвестный ключ")),
+            _ => return Err(format!("{a}: unknown key")),
         }
     }
     if o.out.as_os_str().is_empty() {
@@ -132,7 +133,7 @@ fn sha_file(p: &Path) -> Result<String, String> {
     Ok(hex(gsref::sha256(&bytes)))
 }
 
-/// Строка стенда: id, устройство, аргументы с местами файлов.
+/// Stand row: id, device, arguments with file places.
 #[derive(Clone, Debug)]
 struct Line {
     id: String,
@@ -150,9 +151,9 @@ fn line(id: String, device: &'static str, args: Vec<String>) -> Line {
     }
 }
 
-/// Базовая строка устройства (п. 3).
+/// Base device row (item 3).
 fn base(device: &'static str, proof: bool) -> Vec<String> {
-    let (ext, kind) = check::device_kind(device).expect("устройство в таблице");
+    let (ext, kind) = check::device_kind(device).expect("the device is in the table");
     let mut a = vec!["-q".to_owned(), format!("-sDEVICE={device}")];
     if proof {
         a.push(format!("{OWN}Proof"));
@@ -171,7 +172,7 @@ fn base(device: &'static str, proof: bool) -> Vec<String> {
     a
 }
 
-/// Свой набор (п. 3): базовые строки, варианты, ключ после входа.
+/// Own set (item 3): base rows, variants, the key after the input.
 fn own_lines() -> Vec<Line> {
     let mut out = Vec::new();
     for d in DEVICES.iter() {
@@ -253,11 +254,11 @@ fn caller_lines() -> Vec<Line> {
         .collect()
 }
 
-/// Строка пары К4 (бриф П6б, п. 4): композит `tiff32nc`.
+/// K4 pair row (brief P6b, item 4): the `tiff32nc` composite.
 const K4_PAIR: &str = "k4:pair";
 
-/// Строки К4 (бриф П6б, п. 4): `inkcov`, `ink_cov` — все страницы, разрешение по
-/// умолчанию; композит `tiff32nc -r75` — только запись пары.
+/// K4 rows (brief P6b, item 4): `inkcov`, `ink_cov` — all pages, default resolution;
+/// the composite `tiff32nc -r75` is only the pair record.
 fn k4_lines() -> Vec<Line> {
     let args = |d: &str, tail: &[&str]| -> Vec<String> {
         let mut v = vec!["-q".to_owned(), format!("-sDEVICE={d}")];
@@ -283,7 +284,7 @@ fn k4_lines() -> Vec<Line> {
     out
 }
 
-/// Кадры композита стороны: `k<N>.tif` папки по N.
+/// Composite frames of a side: `k<N>.tif` of the folder by N.
 fn k4_files(work: &Path) -> Vec<PathBuf> {
     let mut v: Vec<(u64, PathBuf)> = std::fs::read_dir(work)
         .into_iter()
@@ -299,8 +300,8 @@ fn k4_files(work: &Path) -> Vec<PathBuf> {
     v.into_iter().map(|(_, p)| p).collect()
 }
 
-/// Страница стороны: W × H из заголовка; пиксели — если страница не больше `k4::BIG` и
-/// композит читается (`gsref::read::tiff_composite`).
+/// Side page: W × H from the header; pixels if the page is not larger than `k4::BIG` and the
+/// composite reads (`gsref::read::tiff_composite`).
 type K4Page = Option<(u32, u32, Option<Vec<u8>>)>;
 
 fn k4_read(p: Option<&PathBuf>) -> K4Page {
@@ -313,17 +314,17 @@ fn k4_read(p: Option<&PathBuf>) -> K4Page {
     Some((w, h, px))
 }
 
-/// Пара К4 (бриф П6б, п. 4): обе стороны `tiff32nc`, на страницу — W × H, по каналу число
-/// ненулевых и сумма, классы и `z`; пишется только запись пары (ключ — SHA-256 ключей
-/// сторон), нет её — обе стороны идут заново.
+/// K4 pair (brief P6b, item 4): both sides `tiff32nc`, per page W × H, per channel the number of
+/// non-zero pixels and the sum, classes and `z`; only the pair record is written (the key is
+/// SHA-256 of the keys of the sides); without it both sides run again.
 fn pair_k4(ctx: &Ctx, job: &Job) -> Result<(), String> {
     let (gs_line, gs_key, our_key) = keys(ctx, job);
     let k = key(&[&gs_key, &our_key]);
-    if !ctx.done.lock().expect("ключи").insert(k.clone()) {
+    if !ctx.done.lock().expect("keys").insert(k.clone()) {
         return Ok(());
     }
     let n = {
-        let mut s = ctx.serial.lock().expect("счётчик");
+        let mut s = ctx.serial.lock().expect("counter");
         *s += 1;
         *s
     };
@@ -367,12 +368,12 @@ fn pair_k4(ctx: &Ctx, job: &Job) -> Result<(), String> {
         "gs": runs[0], "ours": runs[1], "pages": pages});
     ctx.tx
         .lock()
-        .expect("канал")
+        .expect("channel")
         .send(v.to_string())
         .map_err(|e| e.to_string())
 }
 
-/// Строка gs: без своих ключей (Р10).
+/// gs row: without own keys (R10).
 fn gs_args(args: &[String]) -> Vec<String> {
     args.iter()
         .filter(|a| !a.starts_with(OWN))
@@ -384,7 +385,7 @@ fn key(parts: &[&str]) -> String {
     hex(gsref::sha256(parts.join("\u{0}").as_bytes()))
 }
 
-/// Файлы выборки по имени, рекурсивно (п. 3).
+/// Sample files by name, recursively (item 3).
 fn walk(root: &Path, rel: &str, out: &mut Vec<String>) {
     let Ok(rd) = std::fs::read_dir(root.join(rel)) else {
         return;
@@ -404,7 +405,7 @@ fn walk(root: &Path, rel: &str, out: &mut Vec<String>) {
     }
 }
 
-/// Нагрузка за минуту (`sysctl -n vm.loadavg`).
+/// Load over a minute (`sysctl -n vm.loadavg`).
 fn load() -> f64 {
     Command::new("sysctl")
         .args(["-n", "vm.loadavg"])
@@ -426,7 +427,7 @@ fn alive(pid: &str) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// Записанные ключи; нечитаемый хвост файла отрезается.
+/// Recorded keys; an unreadable tail of the file is cut off.
 fn recorded_keys(out: &Path) -> Result<HashSet<String>, String> {
     let Ok(bytes) = std::fs::read(out) else {
         return Ok(HashSet::new());
@@ -438,7 +439,7 @@ fn recorded_keys(out: &Path) -> Result<HashSet<String>, String> {
             .open(out)
             .map_err(|e| e.to_string())?;
         f.set_len(end as u64).map_err(|e| e.to_string())?;
-        eprintln!("хвост {} байт отрезан", bytes.len() - end);
+        eprintln!("tail of {} bytes cut off", bytes.len() - end);
     }
     Ok(bytes[..end]
         .split(|&b| b == b'\n')
@@ -458,7 +459,7 @@ struct Ctx {
     done: Mutex<HashSet<String>>,
     serial: Mutex<u64>,
     tx: Mutex<mpsc::Sender<String>>,
-    /// Ошибка запуска в одном потоке останавливает все (п. 2): новую пару никто не берёт.
+    /// A launch error in one thread stops all (item 2): nobody takes a new pair.
     stop: AtomicBool,
 }
 
@@ -469,7 +470,7 @@ struct Job {
     sha: String,
 }
 
-/// Исход стороны: поля записи (п. 2).
+/// Outcome of a side: the fields of the record (item 2).
 fn side(
     ctx: &Ctx,
     program: &Path,
@@ -494,7 +495,8 @@ fn side(
         .map_err(|e| format!("запуск {}: {e}", program.display()))?;
     let status = gsref::gs::wait(&mut child, start, LIMIT).map_err(|e| e.to_string())?;
     let ms = start.elapsed().as_millis() as u64;
-    let (_, kind) = check::device_kind(device).ok_or_else(|| format!("{device}: вне таблицы"))?;
+    let (_, kind) =
+        check::device_kind(device).ok_or_else(|| format!("{device}: not in the table"))?;
     let mut names: Vec<String> = std::fs::read_dir(&work)
         .map_err(|e| e.to_string())?
         .flatten()
@@ -570,7 +572,7 @@ fn subst(args: &[String], abs: &Path, root: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Ключи сторон пары: строка gs, ключ gs, наш ключ.
+/// Keys of the sides of a pair: the gs row, the gs key, our key.
 fn keys(ctx: &Ctx, job: &Job) -> (Vec<String>, String, String) {
     let gs_line = gs_args(&job.line.args);
     let gs_key = key(&[
@@ -591,7 +593,7 @@ fn keys(ctx: &Ctx, job: &Job) -> (Vec<String>, String, String) {
 fn pair(ctx: &Ctx, job: &Job) -> Result<(), String> {
     let (gs_line, gs_key, our_key) = keys(ctx, job);
     let n = {
-        let mut s = ctx.serial.lock().expect("счётчик");
+        let mut s = ctx.serial.lock().expect("counter");
         *s += 1;
         *s
     };
@@ -599,7 +601,7 @@ fn pair(ctx: &Ctx, job: &Job) -> Result<(), String> {
     let common = json!({"rec": REC, "row": job.line.id, "set": format!("{:?}", ctx.set).to_lowercase(),
         "file": job.file, "device": job.line.device, "caller": job.line.caller, "jobs": ctx.jobs});
     for (is_gs, k) in [(true, &gs_key), (false, &our_key)] {
-        if !ctx.done.lock().expect("ключи").insert(k.clone()) {
+        if !ctx.done.lock().expect("keys").insert(k.clone()) {
             continue;
         }
         let (program, args) = if is_gs {
@@ -609,7 +611,7 @@ fn pair(ctx: &Ctx, job: &Job) -> Result<(), String> {
         };
         let sub = dir.join(if is_gs { "gs" } else { "ours" });
         let mut v = side(ctx, program, &args, job.line.device, &sub, &job.abs)?;
-        for (k2, x) in common.as_object().expect("объект") {
+        for (k2, x) in common.as_object().expect("object") {
             v[k2] = x.clone();
         }
         v["side"] = json!(if is_gs { "gs" } else { "ours" });
@@ -620,7 +622,7 @@ fn pair(ctx: &Ctx, job: &Job) -> Result<(), String> {
         }
         ctx.tx
             .lock()
-            .expect("канал")
+            .expect("channel")
             .send(v.to_string())
             .map_err(|e| e.to_string())?;
     }
@@ -628,7 +630,7 @@ fn pair(ctx: &Ctx, job: &Job) -> Result<(), String> {
     Ok(())
 }
 
-/// Корень выборки: `--corpus` для `--set`, иначе `corpus-private/<выборка>` основной копии.
+/// Root of the sample: `--corpus` for `--set`, else `corpus-private/<sample>` of the main copy.
 fn corpus_root(o: &Opts, set: Set) -> PathBuf {
     o.corpus
         .clone()
@@ -646,18 +648,21 @@ fn run() -> Result<(), String> {
     if o.report {
         return report(&o);
     }
-    let work = o.work.clone().ok_or("--work <папка> обязателен")?;
+    let work = o.work.clone().ok_or("--work <folder> is required")?;
     let gs = PathBuf::from(gsref::manifest::DEFAULT_GS);
-    let (manifest, _) = gsref::manifest::verify(&gs).map_err(|e| format!("манифест gs: {e:?}"))?;
+    let (manifest, _) = gsref::manifest::verify(&gs).map_err(|e| format!("gs manifest: {e:?}"))?;
     let root = work.join(format!("run-{}", std::process::id()));
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    // Замок: PID жив — отказ; мёртв — его корень удаляется.
+    // Lock: the PID is alive — refusal; dead — its root is deleted.
     let lock = PathBuf::from(format!("{}.lock", o.out.display()));
     if let Ok(text) = std::fs::read_to_string(&lock) {
         let (pid, old) = text.split_once(' ').unwrap_or((text.as_str(), ""));
         if alive(pid.trim()) {
-            return Err(format!("{}: стенд {pid} ещё идёт", lock.display()));
+            return Err(format!(
+                "{}: the stand {pid} is still running",
+                lock.display()
+            ));
         }
         if !old.trim().is_empty() {
             let _ = std::fs::remove_dir_all(old.trim());
@@ -681,7 +686,7 @@ fn run() -> Result<(), String> {
     let mut all = Vec::new();
     walk(&corpus, "", &mut all);
     let mut files = check::select(o.set, &all, o.step);
-    eprintln!("выборка: {} из {}", files.len(), all.len());
+    eprintln!("sample: {} of {}", files.len(), all.len());
     if let Some(n) = o.limit {
         files.truncate(n);
     }
@@ -693,7 +698,7 @@ fn run() -> Result<(), String> {
     if want("callers") {
         lines.extend(caller_lines());
     }
-    // К4 — только на публичном корпусе (бриф П6б, п. 3).
+    // K4 only on the public corpus (brief P6b, item 3).
     if want("k4") && o.set == Set::Web {
         lines.extend(k4_lines());
     }
@@ -732,7 +737,7 @@ fn run() -> Result<(), String> {
         }
     }
     eprintln!(
-        "пар: {}; строк вызывающих не гоняется (> 5 страниц или не читается): {long}",
+        "pairs: {}; caller rows are not run (> 5 pages or unreadable): {long}",
         jobs.len()
     );
     let (tx, rx) = mpsc::channel::<String>();
@@ -777,7 +782,7 @@ fn run() -> Result<(), String> {
                     if ctx.stop.load(Ordering::SeqCst) {
                         return Ok(());
                     }
-                    let Some(job) = queue.lock().expect("очередь").next() else {
+                    let Some(job) = queue.lock().expect("queue").next() else {
                         return Ok(());
                     };
                     let done = if job.line.id == K4_PAIR {
@@ -797,16 +802,16 @@ fn run() -> Result<(), String> {
     for w in workers {
         if let Err(e) = w
             .join()
-            .map_err(|_| "поток упал".to_owned())
+            .map_err(|_| "thread failed".to_owned())
             .and_then(|r| r)
         {
             failed.get_or_insert(e);
         }
     }
     drop(ctx);
-    let written = writer.join().map_err(|_| "писатель упал")??;
+    let written = writer.join().map_err(|_| "the writer failed")??;
     eprintln!(
-        "записей: {written}; стена {:.0} с",
+        "records: {written}; wall {:.0} s",
         started.elapsed().as_secs_f64()
     );
     let _ = std::fs::remove_dir_all(&root);
@@ -814,7 +819,7 @@ fn run() -> Result<(), String> {
     failed.map_or(Ok(()), Err)
 }
 
-/// Записи текущего [`REC`] по ключу (последняя).
+/// Records of the current [`REC`] by key (the last).
 fn load_records(out: &Path) -> Result<HashMap<String, Value>, String> {
     let f = std::fs::File::open(out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut m = HashMap::new();
@@ -842,11 +847,11 @@ fn gave_output(v: &Value) -> bool {
         }
 }
 
-/// Графа К11 «не готово рендера / предел» (`check::render_gap`; решение координатора,
-/// `stop.md` П6а, второе): не «а», не «б» и не «красное».
+/// The K11 column 'render not ready / limit' (`check::render_gap`; coordinator decision,
+/// `stop.md` P6a, the second): not 'a', not 'b' and not 'red'.
 const GAP: &str = "не готово рендера / предел";
 
-/// Файлы выхода записи стороны для `check::spots_over_ten`.
+/// Output files of a side's record for `check::spots_over_ten`.
 fn outs(v: &Value) -> Vec<check::Out> {
     v["files"]
         .as_array()
@@ -861,7 +866,7 @@ fn outs(v: &Value) -> Vec<check::Out> {
         .collect()
 }
 
-/// Класс расхождения при обоих код 0 (п. 5) или `None`; `a` — наша запись, `b` — gs.
+/// Divergence class when both are code 0 (item 5) or `None`; `a` is our record, `b` is gs's.
 fn diverge(a: &Value, b: &Value) -> Option<&'static str> {
     let names = |v: &Value| -> Vec<Value> {
         v["files"]
@@ -888,7 +893,7 @@ fn diverge(a: &Value, b: &Value) -> Option<&'static str> {
         .zip(b["files"].as_array().into_iter().flatten())
     {
         let (fx, fy) = (&x[1], &y[1]);
-        // `pdfwrite`: второе поле — число страниц файла.
+        // `pdfwrite`: the second field is the number of pages of the file.
         if fx.is_number() || fy.is_number() {
             if fx != fy {
                 return Some("страницы");
@@ -927,8 +932,8 @@ fn diverge(a: &Value, b: &Value) -> Option<&'static str> {
     (a["lines"] != b["lines"]).then_some("строки")
 }
 
-/// В строке `row` есть `-dAutoRotatePages` (решение координатора 4: класс
-/// `check::ROT_AUTO` — только без ключа).
+/// The `row` line has `-dAutoRotatePages` (coordinator decision 4: the class
+/// `check::ROT_AUTO` only without the key).
 fn explicit_rotate(row: &str) -> bool {
     static LINES: std::sync::OnceLock<Vec<Line>> = std::sync::OnceLock::new();
     LINES
@@ -942,7 +947,7 @@ fn explicit_rotate(row: &str) -> bool {
         .is_some_and(|l| l.args.iter().any(|a| a.contains("AutoRotatePages")))
 }
 
-/// Причина нашего кода 1 (К6).
+/// Cause of our code 1 (K6).
 fn reason(code: &str) -> &'static str {
     match code {
         c if c.contains("encrypt") => "шифрование",
@@ -958,7 +963,7 @@ fn reason(code: &str) -> &'static str {
     }
 }
 
-/// Коды колонки «Ожидание» строки вызывающего (`rows::Row::codes`); пусто — только (а).
+/// Codes of the 'Expectation' column of a caller row (`rows::Row::codes`); empty: only (a).
 fn column(row: &str) -> &'static [&'static str] {
     row.strip_prefix("callers:")
         .and_then(|n| rows::ROWS.iter().find(|r| r.n == n))
@@ -970,7 +975,7 @@ fn median(v: &mut [u64]) -> u64 {
     v.get(v.len() / 2).copied().unwrap_or(0)
 }
 
-/// Код записи `error` (`Error: <код>: …`); пусто — строки нет.
+/// Code of the `error` record (`Error: <code>: …`); empty: no line.
 fn err_code(v: &Value) -> &str {
     v["error"]
         .as_str()
@@ -979,8 +984,9 @@ fn err_code(v: &Value) -> &str {
         .map_or("", |(c, _)| c)
 }
 
-/// Причины пары графы [`GAP`] из записи (бриф П6б, пп. 2, 8): у `render.not_ready` — пары
-/// [задача, признак] (`check::not_ready_causes`), у прочих кодов — `check::detail`.
+/// Causes of the pair of the [`GAP`] column from the record (brief P6b, items 2, 8): for
+/// `render.not_ready` the pairs [task, feature] (`check::not_ready_causes`), for other codes
+/// `check::detail`.
 fn gap_causes(code: &str, v: &Value) -> Vec<String> {
     let error = v["error"].as_str().unwrap_or("");
     if code == "render.not_ready" {
@@ -992,7 +998,7 @@ fn gap_causes(code: &str, v: &Value) -> Vec<String> {
     vec![check::detail(error)]
 }
 
-/// Строка К4 (бриф П6б, п. 4): не входит в К6 и К11.
+/// K4 row (brief P6b, item 4): not part of K6 and K11.
 fn is_k4(v: &Value) -> bool {
     v["row"].as_str().is_some_and(|r| r.starts_with("k4:"))
 }
@@ -1001,14 +1007,14 @@ fn report(o: &Opts) -> Result<(), String> {
     let sha = sha_file(&o.engine)?;
     let k4_sha = o.k4_engine.clone().unwrap_or_else(|| sha.clone());
     let recs = load_records(&o.out)?;
-    // Порядок — по ключу записи: примеры и списки отчёта не зависят от хеш-таблицы.
+    // Order is by record key: the examples and lists of the report do not depend on the hash table.
     let mut ours: Vec<(&String, &Value)> = recs
         .iter()
         .filter(|(_, v)| v["side"] == "ours" && v["engine"] == json!(sha) && !is_k4(v))
         .collect();
     ours.sort_by_key(|(k, _)| *k);
     println!(
-        "Отчёт стенда П6б (REC {REC}): наш SHA {sha}, записей {} (наших этого SHA вне К4 {})",
+        "Report of the P6b stand (REC {REC}): our SHA {sha}, records {} (ours of this SHA outside K4 {})",
         recs.len(),
         ours.len()
     );
@@ -1067,7 +1073,7 @@ fn report(o: &Opts) -> Result<(), String> {
                 t.1.push(g["ms"].as_u64().unwrap_or(0));
             }
             if v["caller"] == true {
-                // Колонка «Ожидание» (бриф п. 6, А-6): код 1 — только с кодом строки.
+                // The 'Expectation' column (brief item 6, A-6): code 1 only with a row code.
                 let row = v["row"].as_str().unwrap_or("");
                 let outcome = match check::outcome(gave, code, timed_out, err, column(row), div) {
                     K11::Same => "а",
@@ -1129,30 +1135,30 @@ fn report(o: &Opts) -> Result<(), String> {
             continue;
         }
         let one: usize = ones.values().map(|x| x.0).sum();
-        println!("\n## {set}: пар {pairs}; gs дал выход {den}, не дал {gs_none}");
+        println!("\n## {set}: pairs {pairs}; gs gave an output {den}, did not give {gs_none}");
         println!(
-            "К6: наш код 1 — {one} из {den} ({:.1} %); код 0 — {zero}; падения — {crash}; время — {time}",
+            "K6: our code 1 — {one} of {den} ({:.1} %); code 0 — {zero}; crashes — {crash}; time — {time}",
             100.0 * one as f64 / den.max(1) as f64
         );
-        println!("Все пары: падения — {all_crash}; время — {all_time}");
+        println!("All pairs: crashes — {all_crash}; time — {all_time}");
         for c in &crashes {
-            println!("  падение: {c}");
+            println!("  crash: {c}");
         }
         for (r, (n, codes)) in &ones {
             let c: Vec<String> = codes.iter().map(|(k, v)| format!("{k} {v}")).collect();
             println!("  {r}: {n} ({})", c.join(", "));
         }
-        println!("Оба код 0, расхождения по классам:");
+        println!("Both code 0, divergences by class:");
         for (c, (n, ex)) in &classes {
-            println!("  {c}: {n}, пример {ex}");
+            println!("  {c}: {n}, example {ex}");
         }
-        println!("К11 (вызывающие): {k11:?}");
-        println!("К11 (в), наш исход: {k11_none:?}");
+        println!("K11 (callers): {k11:?}");
+        println!("K11 (v), our outcome: {k11_none:?}");
         for r in &red {
-            println!("  красное: {r}");
+            println!("  red: {r}");
         }
         for (graph, list) in [(GAP, &gaps), (check::READER, &reader)] {
-            println!("К11, графа «{graph}»: {} пар", list.len());
+            println!("K11, column '{graph}': {} pairs", list.len());
             let mut by: BTreeMap<(&str, String), BTreeMap<&str, Vec<&str>>> = BTreeMap::new();
             for (c, row, file, v) in list {
                 for cause in gap_causes(c, v) {
@@ -1165,15 +1171,15 @@ fn report(o: &Opts) -> Result<(), String> {
             }
             for ((c, cause), files) in &by {
                 let n: usize = files.values().map(Vec::len).sum();
-                println!("  {c}, {cause}: {n} пар, {} файлов", files.len());
+                println!("  {c}, {cause}: {n} pairs, {} files", files.len());
                 for (f, rows) in files {
                     let mut rows = rows.clone();
                     rows.sort_by_key(|r| (r.parse::<u32>().unwrap_or(u32::MAX), *r));
-                    println!("    {f} (строки {})", rows.join(", "));
+                    println!("    {f} (lines {})", rows.join(", "));
                 }
             }
         }
-        println!("Время, медиана мс (мы / gs, --jobs {jobs:?}):");
+        println!("Time, median ms (ours / gs, --jobs {jobs:?}):");
         for (d, (a, b)) in &mut times {
             println!("  {d}: {} / {}", median(a), median(b));
         }
@@ -1182,14 +1188,14 @@ fn report(o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
-/// Число в 10⁻⁵ — десятичной строкой.
+/// A number in 10⁻⁵ as a decimal string.
 fn fx(v: i64) -> String {
     let sign = if v < 0 { "-" } else { "" };
     let a = v.unsigned_abs();
     format!("{sign}{}.{:05}", a / 100_000, a % 100_000)
 }
 
-/// Сторона страницы записи пары.
+/// Page side of the pair record.
 fn k4_side(v: &Value) -> Option<k4::Side> {
     let arr = |x: &Value| -> Option<[u64; 4]> { serde_json::from_value(x.clone()).ok() };
     Some(k4::Side {
@@ -1199,12 +1205,12 @@ fn k4_side(v: &Value) -> Option<k4::Side> {
     })
 }
 
-/// Сторона дала код 0 без «времени».
+/// The side gave code 0 without 'time'.
 fn ran(v: &Value) -> bool {
     v["code"] == json!(0) && v["time"] != true
 }
 
-/// Итоги К4 набора и устройства.
+/// K4 totals of the set and the device.
 #[derive(Default)]
 struct K4Acc {
     pages: BTreeMap<&'static str, usize>,
@@ -1217,8 +1223,8 @@ struct K4Acc {
     over: usize,
 }
 
-/// К4 (бриф П6б, пп. 4–6): записи пары с SHA `sha` и записи `inkcov`, `ink_cov` того же
-/// (`set`, `file`, `engine`).
+/// K4 (brief P6b, items 4–6): the pair records with SHA `sha` and the `inkcov`, `ink_cov` records
+/// of the same (`set`, `file`, `engine`).
 fn k4_report(recs: &HashMap<String, Value>, sha: &str) {
     let mut devs: HashMap<(&str, &str, &str), &Value> = HashMap::new();
     for v in recs
@@ -1236,7 +1242,7 @@ fn k4_report(recs: &HashMap<String, Value>, sha: &str) {
         .filter(|(_, v)| v["side"] == "pair" && v["engine"] == json!(sha))
         .collect();
     pairs.sort_by_key(|(k, _)| *k);
-    println!("\n## К4: SHA {sha}, записей пары {}", pairs.len());
+    println!("\n## K4: SHA {sha}, pair records {}", pairs.len());
     let mut acc: BTreeMap<(String, k4::Dev), K4Acc> = BTreeMap::new();
     for (_, p) in &pairs {
         let set = p["set"].as_str().unwrap_or("");
@@ -1315,7 +1321,7 @@ fn k4_report(recs: &HashMap<String, Value>, sha: &str) {
             k4::Dev::Tone => ("1/255", 100_000),
         };
         println!(
-            "К4 {set} {}: страниц {:?}; из «в допуске» только с {slack} — {}; файлов «страницы» — {}; |Δ| медиана {}, наибольшая {}; файлов с |Δ| > {} — {}",
+            "K4 {set} {}: pages {:?}; of 'within tolerance' only with {slack} — {}; 'pages' files — {}; |Δ| median {}, largest {}; files with |Δ| > {} — {}",
             dev.name(),
             a.pages,
             a.slack,
@@ -1326,14 +1332,14 @@ fn k4_report(recs: &HashMap<String, Value>, sha: &str) {
             a.over
         );
         println!(
-            "  сверка формулы, у нас несовпадений (ворота): {}",
+            "  formula check, mismatches on our side (gate): {}",
             a.ours_off.len()
         );
         for x in &a.ours_off {
             println!("    {x}");
         }
         for x in &a.outside {
-            println!("  вне допуска: {x}");
+            println!("  outside tolerance: {x}");
         }
         a.top
             .sort_by(|x, y| y.0.cmp(&x.0).then_with(|| x.1.cmp(&y.1)));

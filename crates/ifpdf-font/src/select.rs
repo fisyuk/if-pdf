@@ -1,4 +1,4 @@
-//! Выбор глифа (бриф S1-18, Р6; research/25 §12.2–§12.4).
+//! Glyph choice (brief S1-18, R6; research/25 §12.2–§12.4).
 
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use crate::encodings::{MAC_EXPERT, MAC_ROMAN, STANDARD, WIN_ANSI};
 use crate::info::{EncodingSpec, Info};
 use crate::{Refusal, agl};
 
-/// FreeType `FT_ENCODING_*` встроенных кодировок Type 1 и CFF
+/// FreeType `FT_ENCODING_*` of the built-in encodings of Type 1 and CFF
 /// (`include/freetype/freetype.h`): ADOB, ADBE, ADBC, lat1.
 const BUILTIN: [u32; 4] = [
     u32::from_be_bytes(*b"ADOB"),
@@ -19,7 +19,7 @@ const BUILTIN: [u32; 4] = [
     u32::from_be_bytes(*b"lat1"),
 ];
 
-/// Символьные по имени `/BaseFont` (без префикса подмножества, §12.2 п. 3).
+/// Symbolic fonts by `/BaseFont` name (without the subset prefix, §12.2 item 3).
 pub(crate) const SYMBOLIC_NAMES: [&[u8]; 4] =
     [b"Symbol", b"Wingdings2", b"Wingdings", b"ZapfDingbats"];
 
@@ -31,7 +31,7 @@ pub struct Pick {
     pub draw: bool,
 }
 
-/// Таблица кодировки по имени.
+/// The encoding table by name.
 fn table(name: &[u8]) -> Option<&'static [&'static str; 256]> {
     match name {
         b"WinAnsiEncoding" => Some(&WIN_ANSI),
@@ -48,69 +48,70 @@ fn names_of(t: &[&str; 256]) -> Vec<Option<Vec<u8>>> {
         .collect()
 }
 
-/// Символьный по имени `/BaseFont` — имя целиком: с префиксом подмножества
-/// (`ABCDEF+Symbol`) gs шрифт символьным не делает ни у TrueType, ни у Type 1 (замер,
-/// `measurements.md`, «Семейства A5: правила кодировок»; `research/25` §12.2 п. 3
-/// говорит обратное).
+/// Symbolic by `/BaseFont` name — the whole name: with a subset prefix (`ABCDEF+Symbol`) gs does
+/// not make a font symbolic, for TrueType or Type 1 (measurement, `measurements.md`, 'Families A5:
+/// encoding rules'; `research/25` §12.2 item 3 says the opposite).
 pub(crate) fn symbolic_name(info: &Info) -> bool {
     SYMBOLIC_NAMES.contains(&info.base_font.as_slice())
 }
 
-/// Код таблицы: имя или встроенная кодировка программы.
+/// The table's code: a name or the program's built-in encoding.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Slot {
     Name(Vec<u8>),
     Builtin,
 }
 
-/// Правила выбора шрифта, построенные по словарю и граням один раз.
+/// The font choice rules, built once from the dictionary and the faces.
 #[derive(Clone, Debug)]
 pub(crate) enum Selector {
     TrueType {
         symbolic: bool,
-        /// Выбранный cmap (платформа, кодировка); `None` — выбор FreeType.
+        /// The chosen cmap (platform, encoding); `None` — FreeType's choice.
         cmap: Option<(u16, u16)>,
         names: Vec<Option<Vec<u8>>>,
-        /// Правила ISO 32000-1 §9.6.6.4 предписывают выбор однозначно (флаги по табл.
-        /// 123, абзацы §9.6.6.4 не спорят): Mac OS Roman табл. 115 в пути «имя → код →
-        /// (1,0)», `.notdef` из `post` рисуется, (3,0) — все четыре диапазона. Иначе —
-        /// чтение gs (решение Ильи 2026-11-29 «стандарт сильнее gs»).
+        /// The ISO 32000-1 §9.6.6.4 rules prescribe the choice unambiguously (flags by Table 123,
+        /// the paragraphs of §9.6.6.4 do not conflict): Mac OS Roman of Table 115 on the path 'name
+        /// → code → (1,0)', a `.notdef` from `post` is drawn, (3,0) — all four ranges. Otherwise —
+        /// gs's reading (Ilya's decision 2026-11-29 'the standard beats gs').
         standard: bool,
     },
     Simple {
         slots: Vec<Slot>,
         builtin: Option<u32>,
-        /// Имени нет в программе — имя того же юникода по AGL (чтение gs, `research/25`
-        /// §12.3 п. 2); по стандарту — `.notdef` (§9.6.6.2).
+        /// The name is not in the program — a name of the same Unicode by AGL (gs's reading,
+        /// `research/25` §12.3 item 2); by the standard — `.notdef` (§9.6.6.2).
         agl: bool,
     },
     CidTrueType {
         map: Option<Arc<[u8]>>,
     },
     CidCff,
-    /// Невстроенный CID-шрифт — PDFE CJK Sans (бриф S1-41, Р7; правило gs по замеру,
-    /// `measurements.md`, «Шаг 3.2»): `/ToUnicode` кода → списки юникодов CID по ROS
-    /// потомка ([`crate::cidtable`]) → GID = CID.
+    /// A non-embedded CID font — PDFE CJK Sans (brief S1-41, R7; gs's rule by measurement,
+    /// `measurements.md`, 'Step 3.2'): the code's `/ToUnicode` → the CID Unicode lists by the
+    /// descendant's ROS ([`crate::cidtable`]) → GID = CID.
     CidSubst {
         lists: Option<Arc<Lists>>,
         tounicode: Option<Arc<ToUnicode>>,
     },
 }
 
-/// Код строки к выбору глифа CID-шрифта (бриф S1-41, Р2, Р7): значение и длина кода до CMap
-/// и notdef-запись CMap для него. Без кода (`None`) — выбор по CID.
+/// The string code for a CID font's glyph choice (brief S1-41, R2, R7): the value and length of the
+/// code before the CMap and the CMap's notdef entry for it. No code (`None`) — choice by CID.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Hint {
     pub raw: Option<(u64, u8)>,
     pub notdef: Option<u32>,
 }
 
-/// Пункт стандарта у CID без глифа в CIDFont (Р2): стандарт — глиф notdef-записи кода,
-/// иначе CID 0; gs рисует глиф 0, и даже при notdef-CID 0 — не так, как свой глиф CID 0
-/// (край на пиксель иначе при 72–300 dpi; замер S1-41, шаг 3.5, `Ш-gid-past-end`).
+/// The standard's clause for a CID without a glyph in the CIDFont (R2): the standard — the glyph of
+/// the code's notdef entry, otherwise CID 0; gs draws glyph 0, and even with notdef-CID 0 not the
+/// way it draws its own glyph of CID 0 (the edge differs by a pixel at 72–300 dpi; measurement
+/// S1-41, step 3.5, `Sh-gid-past-end`).
 pub(crate) const CID_NOTDEF_CLAUSE: &str = "CID without a glyph in the CIDFont is the notdef entry of the code, otherwise CID 0 (ISO 32000-1 §9.7.6.3)";
 
-/// GID CID по `CIDToGIDMap` (нет карты или CID за картой — сам CID, табл. 117).
+/// The GID of a CID by `CIDToGIDMap` (no map or the CID beyond the map — the CID itself, Table
+/// 117).
 fn mapped_gid(map: Option<&[u8]>, cid: u32) -> u32 {
     match map {
         Some(m) => {
@@ -124,12 +125,12 @@ fn mapped_gid(map: Option<&[u8]>, cid: u32) -> u32 {
     }
 }
 
-/// Глиф юникода `u` в cmap грани (выбран Unicode); нет — 0.
+/// The glyph of Unicode `u` in the face's cmap (Unicode chosen); none — 0.
 fn unicode_gid(face: &mut Face<'_>, u: u32) -> Result<u32, Refusal> {
     found(face.char_index(u))
 }
 
-/// Имена кодировки TrueType после правил §12.2 (кроме дроп-случая symbolic).
+/// TrueType encoding names after the rules of §12.2 (except the drop case of symbolic).
 fn tt_names(spec: &EncodingSpec) -> Vec<Option<Vec<u8>>> {
     let mut names = names_of(&WIN_ANSI);
     match spec {
@@ -155,14 +156,14 @@ fn tt_names(spec: &EncodingSpec) -> Vec<Option<Vec<u8>>> {
 }
 
 impl Selector {
-    /// Правила по словарю и грани; выбирает cmap грани. `cmaps` — подтаблицы файла
-    /// ([`crate::sfnt::cmap_records`]): у TrueType в правилах §12.2 только они, без
-    /// Unicode-таблицы, которую FreeType синтезирует по `post` (gs её не видит, замер
-    /// семейства К: `К-mac-currency`, `К-sym-10-winansi`).
+    /// Rules by dictionary and face; chooses the face's cmap. `cmaps` — the file's subtables
+    /// ([`crate::sfnt::cmap_records`]): for TrueType the §12.2 rules take only them, without the
+    /// Unicode table FreeType synthesizes from `post` (gs does not see it, measurement of family K:
+    /// `K-mac-currency`, `K-sym-10-winansi`).
     ///
-    /// `gs` — правила чтения gs там, где правило стандарта иное (решение Ильи 2026-11-29
-    /// «стандарт сильнее gs»): выбор gs нужен, только чтобы узнать, где глиф по стандарту
-    /// не тот, что у gs (`pdf.by_standard`, бриф S1-18, шаг 5).
+    /// `gs` — gs's reading rules where the standard's rule differs (Ilya's decision 2026-11-29 'the
+    /// standard beats gs'): the gs choice is needed only to learn where the glyph by the standard
+    /// is not the gs one (`pdf.by_standard`, brief S1-18, step 5).
     pub(crate) fn new(
         info: &Info,
         face: &mut Face<'_>,
@@ -194,20 +195,20 @@ impl Selector {
         if truetype {
             let flag_sym = info.flags & 4 != 0;
             let flag_non = info.flags & 32 != 0;
-            // Ровно один из флагов 4 и 32 (ISO 32000-1, табл. 123): иначе вход нарушает
-            // стандарт, и флаги читаются как у gs (`research/25` §12.2 пп. 1–3).
+            // Exactly one of flags 4 and 32 (ISO 32000-1, Table 123): otherwise the input violates
+            // the standard, and the flags are read as gs does (`research/25` §12.2 items 1–3).
             let well_formed = flag_sym != flag_non;
             let named = matches!(&info.encoding, EncodingSpec::Name(n)
                 if n == b"WinAnsiEncoding" || n == b"MacRomanEncoding");
-            // Невстроенный под `/Type1`: коды → имена по правилам Type 1 (встроенная
-            // кодировка шрифтов карты — StandardEncoding, ISO 32000-1 табл. 111 и
-            // приложение D), имя → глиф подстановки — как у nonsymbolic TrueType.
+            // A non-embedded font under `/Type1`: codes → names by the Type 1 rules (the built-in
+            // encoding of the map's fonts is StandardEncoding, ISO 32000-1 Table 111 and Annex D),
+            // name → substitution glyph — as for a nonsymbolic TrueType.
             let substitute1 = info.type1 && info.program.is_none();
             let mut symbolic = flag_sym;
             if substitute1 {
                 symbolic = false;
             } else if !well_formed || gs {
-                // gs читает флаги так при любых флагах (`research/25` §12.2 пп. 1–3).
+                // gs reads the flags this way with any flags (`research/25` §12.2 items 1–3).
                 if info.encoding.present() && flag_non {
                     symbolic = false;
                 }
@@ -215,27 +216,27 @@ impl Selector {
                     symbolic = true;
                 }
             }
-            // §9.6.6.4: первый абзац (таблица имён) — при `/MacRomanEncoding`,
-            // `/WinAnsiEncoding` или флаге Nonsymbolic; второй (сам код через (3,0) или
-            // (1,0)) — без `/Encoding` или при флаге Symbolic. Предписан ровно один —
-            // правило стандарта; оба (nonsymbolic без `/Encoding`, symbolic с именем
-            // кодировки) — стандарт спорит сам с собой, правило gs.
+            // §9.6.6.4: the first paragraph (the name table) — with `/MacRomanEncoding`,
+            // `/WinAnsiEncoding` or the Nonsymbolic flag; the second (the code itself through (3,0)
+            // or (1,0)) — without `/Encoding` or with the Symbolic flag. Exactly one is prescribed
+            // — the standard's rule; both (nonsymbolic without `/Encoding`, symbolic with an
+            // encoding name) — the standard contradicts itself, the gs rule.
             let first = named || !symbolic;
             let second = !info.encoding.present() || symbolic;
             let standard = !gs && !substitute1 && well_formed && first != second;
-            // Невстроенный под `/Type1` без `/Encoding`: по стандарту встроенная — у gs
-            // WinAnsi (`tt_names`).
+            // A non-embedded font under `/Type1` without `/Encoding`: by the standard the built-in
+            // one — in gs, WinAnsi (`tt_names`).
             let mut names = if substitute1 && !info.encoding.present() && !gs {
                 names_of(&STANDARD)
             } else {
                 tt_names(&info.encoding)
             };
-            // §9.6.6.4: у словаря `/Encoding` пустые места после `/BaseEncoding` и
-            // `/Differences` — из StandardEncoding («Finally, any undefined entries in the
-            // table shall be filled using StandardEncoding»): 12 кодов MacRoman, 34
-            // MacExpert. gs не дополняет (замер `К-fill-*`; ревью диффа шага 4, Н4).
-            // Битый `/Differences` (`None`) — вход вне стандарта: как gs, без дополнения
-            // (короткое повторное ревью, Н4).
+            // §9.6.6.4: for an `/Encoding` dictionary the empty places after `/BaseEncoding` and
+            // `/Differences` come from StandardEncoding ('Finally, any undefined entries in the
+            // table shall be filled using StandardEncoding'): 12 MacRoman codes, 34 MacExpert. gs
+            // does not fill them (measurement `K-fill-*`; diff review of step 4, N4). A broken
+            // `/Differences` (`None`) is input outside the standard: as gs, without filling (short
+            // re-review, N4).
             let filled = matches!(
                 info.encoding,
                 EncodingSpec::Dict {
@@ -250,9 +251,10 @@ impl Selector {
                     }
                 }
             }
-            // Symbolic без (3,0) с `/Encoding`: по стандарту `/Encoding` не действует и
-            // код идёт через (1,0); без (1,0) стандарт выбор оставляет читателю — как
-            // gs: nonsymbolic, WinAnsi или MacRoman, `/Differences` отброшены (§12.2 п. 4).
+            // Symbolic without (3,0) with `/Encoding`: by the standard `/Encoding` has no effect
+            // and the code goes through (1,0); without (1,0) the standard leaves the choice to the
+            // reader — as gs: nonsymbolic, WinAnsi or MacRoman, `/Differences` dropped (§12.2 item
+            // 4).
             let raw10 = standard && maps.contains(&(1, 0));
             if symbolic && !maps.contains(&(3, 0)) && info.encoding.present() && !raw10 {
                 symbolic = false;
@@ -282,14 +284,14 @@ impl Selector {
             .iter()
             .find(|c| BUILTIN.contains(&c.encoding))
             .map(|c| c.encoding);
-        // Программа встроена (невстроенный идёт через карту — TrueType). ISO 32000-1:
-        // имя кодировки заменяет встроенную у любого шрифта (табл. 111, §9.6.6.1; gs у
-        // Symbol, ZapfDingbats и Wingdings берёт встроенную — `research/25` §12.3);
-        // словарь без `/BaseEncoding` у встроенного — разница от встроенной (табл. 114;
-        // gs у nonsymbolic берёт StandardEncoding).
-        // gs (`research/25` §12.3): имя кодировки у символьного по `/BaseFont` —
-        // встроенная; словарь без `/BaseEncoding` у nonsymbolic — StandardEncoding (флаги
-        // 4 и 32 вместе — как symbolic: замерить).
+        // The program is embedded (a non-embedded one goes through the map — TrueType). ISO
+        // 32000-1: an encoding name replaces the built-in one for any font (Table 111, §9.6.6.1;
+        // for Symbol, ZapfDingbats and Wingdings gs takes the built-in one — `research/25` §12.3);
+        // a dictionary without `/BaseEncoding` for an embedded font — differences from the built-in
+        // one (Table 114; for nonsymbolic gs takes StandardEncoding).
+        // gs (`research/25` §12.3): an encoding name for a symbolic font by `/BaseFont` — the
+        // built-in one; a dictionary without `/BaseEncoding` for nonsymbolic — StandardEncoding
+        // (flags 4 and 32 together — as symbolic: to measure).
         let symbolic = info.flags & 4 != 0 || symbolic_name(info);
         let slots: Vec<Slot> = match &info.encoding {
             EncodingSpec::None => vec![Slot::Builtin; 256],
@@ -336,7 +338,8 @@ impl Selector {
         sel
     }
 
-    /// Байт правил: записи таблиц кодов и имена (у CID — карта в счёте сведений).
+    /// The rules' bytes: the code table entries and the names (for CID the map is in the data
+    /// count).
     pub(crate) fn weight(&self) -> usize {
         let names = |n: &Option<Vec<u8>>| n.as_ref().map_or(0, Vec::len);
         match self {
@@ -358,14 +361,14 @@ impl Selector {
         }
     }
 
-    /// Откат А6 S1-41 «таблица CID → Unicode снята»: у подстановки CID — GID = CID.
+    /// Rollback A6 of S1-41 'the CID → Unicode table removed': for a CID substitution, GID = CID.
     pub(crate) fn drop_cid_table(&mut self) {
         if let Selector::CidSubst { lists, .. } = self {
             *lists = None;
         }
     }
 
-    /// Выбрать cmap на грани (после открытия грани заново).
+    /// Choose the cmap on the face (after the face is reopened).
     pub(crate) fn apply(&self, face: &mut Face<'_>) {
         let maps = face.charmaps();
         let index = match self {
@@ -384,8 +387,9 @@ impl Selector {
         }
     }
 
-    /// Глиф кода. `GsOnly` — GID простого TrueType ≥ `num_glyphs` (Р6). Второе — глиф по
-    /// стандарту не тот, что у gs (CID без глифа, [`CID_NOTDEF_CLAUSE`]).
+    /// The glyph of a code. `GsOnly` — the GID of a simple TrueType ≥ `num_glyphs` (R6). The second
+    /// — the glyph by the standard is not the gs one (a CID without a glyph,
+    /// [`CID_NOTDEF_CLAUSE`]).
     pub(crate) fn pick(
         &self,
         face: &mut Face<'_>,
@@ -400,8 +404,8 @@ impl Selector {
                 standard,
             } => {
                 let (gid, by_post) = tt_gid(face, *symbolic, *cmap, names, code, *standard)?;
-                // Глиф 0 nonsymbolic gs рисует пустым; `.notdef`, найденный в `post`, по
-                // ISO 32000-1 §9.6.6.4 — «associated glyph description shall be used».
+                // gs draws glyph 0 of a nonsymbolic font empty; a `.notdef` found in `post` falls
+                // under ISO 32000-1 §9.6.6.4 — 'associated glyph description shall be used'.
                 Pick {
                     gid,
                     draw: *symbolic || gid != 0 || (*standard && by_post),
@@ -423,9 +427,9 @@ impl Selector {
                 let n = face.num_glyphs();
                 let gid = mapped_gid(map.as_deref(), code);
                 if gid >= n {
-                    // CID без глифа (§9.7.6.3, абз. 1): notdef-запись кода, иначе CID 0;
-                    // gs рисует глиф 0 (замер S1-41, шаг 2.1) иначе, чем свой CID 0 (шаг
-                    // 3.5): запись «по стандарту» — всегда.
+                    // A CID without a glyph (§9.7.6.3, para 1): the code's notdef entry, otherwise
+                    // CID 0; gs draws glyph 0 (measurement S1-41, step 2.1) differently from its
+                    // own CID 0 (step 3.5): the 'by the standard' entry — always.
                     let gid = [hint.notdef, Some(0)]
                         .into_iter()
                         .flatten()
@@ -447,7 +451,8 @@ impl Selector {
                     _ => None,
                 };
                 let gid = match told {
-                    // Назначение длиннее двух байт — gs глифа не находит (замер, «Шаг 3.2»).
+                    // A destination longer than two bytes — gs finds no glyph (measurement, 'Step
+                    // 3.2').
                     Some(Some(u)) => unicode_gid(face, u)?,
                     Some(None) => 0,
                     None => match lists.as_ref().and_then(|l| l.get(code)) {
@@ -465,7 +470,7 @@ impl Selector {
                         None => 0,
                     },
                 };
-                // `.notdef` подстановки gs не рисует (Р7, замер 4).
+                // gs does not draw the substitution's `.notdef` (R7, measurement 4).
                 Pick {
                     gid,
                     draw: gid != 0,
@@ -479,12 +484,12 @@ impl Selector {
     }
 }
 
-/// Поиск FreeType: отказ бюджета памяти — `Limit` (ревью диффа S1-18, п. 8).
+/// FreeType lookup: a refusal of the memory budget — `Limit` (diff review S1-18, item 8).
 fn found<T>(result: Result<T, ifpdf_freetype::Error>) -> Result<T, Refusal> {
     result.map_err(|e| crate::face_error(&e))
 }
 
-/// Имя в программе: `FT_Get_Name_Index` с проверкой (0 — не найдено, кроме `.notdef`).
+/// A name in the program: `FT_Get_Name_Index` with a check (0 — not found, except `.notdef`).
 fn by_name(face: &mut Face<'_>, name: &[u8]) -> Result<Option<u32>, Refusal> {
     let Ok(text) = std::str::from_utf8(name) else {
         return Ok(None);
@@ -493,10 +498,10 @@ fn by_name(face: &mut Face<'_>, name: &[u8]) -> Result<Option<u32>, Refusal> {
     Ok((gid != 0 || text == ".notdef").then_some(gid))
 }
 
-/// Имя в `post` TrueType: как [`by_name`], но `.notdef` найден, только если у грани
-/// есть имена глифов (ревью диффа шага 4, Н7). Без имён (`post` 3.0, флаг грани
-/// `GLYPH_NAMES` снят) `FT_Get_Name_Index` даёт 0 для любого имени; gs тогда идёт дальше,
-/// к самому коду (замер `К-notdef-post3`: глиф кода 0x41).
+/// A name in the `post` of a TrueType: as [`by_name`], but `.notdef` counts as found only if the
+/// face has glyph names (diff review of step 4, N7). Without names (`post` 3.0, the face flag
+/// `GLYPH_NAMES` cleared) `FT_Get_Name_Index` gives 0 for any name; gs then goes on, to the code
+/// itself (measurement `K-notdef-post3`: the glyph of code 0x41).
 fn post_name(face: &mut Face<'_>, name: &[u8]) -> Result<Option<u32>, Refusal> {
     if name == b".notdef" && !face.has_glyph_names() {
         return Ok(None);
@@ -504,8 +509,8 @@ fn post_name(face: &mut Face<'_>, name: &[u8]) -> Result<Option<u32>, Refusal> {
     by_name(face, name)
 }
 
-/// Код в Mac OS Roman (ISO 32000-1 §9.6.6.4, табл. 115): MacRomanEncoding приложения D,
-/// `currency` заменён на `Euro` (219), плюс 15 кодов табл. 115.
+/// A code in Mac OS Roman (ISO 32000-1 §9.6.6.4, Table 115): the MacRomanEncoding of Annex D,
+/// `currency` replaced by `Euro` (219), plus 15 codes of Table 115.
 fn mac_os_roman(name: &[u8]) -> Option<u32> {
     const EXTRA: [(&str, u32); 16] = [
         ("notequal", 173),
@@ -537,7 +542,7 @@ fn mac_os_roman(name: &[u8]) -> Option<u32> {
         .and_then(|c| u32::try_from(c).ok())
 }
 
-/// GID кода и найден ли он по имени в `post`.
+/// The code's GID and whether it was found by name in `post`.
 fn tt_gid(
     face: &mut Face<'_>,
     symbolic: bool,
@@ -550,7 +555,7 @@ fn tt_gid(
     if symbolic {
         let gid = found(face.char_index(code))?;
         if gid == 0 && cmap == Some((3, 0)) {
-            // gs: только 0x00 и 0xF0; ISO 32000-1 §9.6.6.4 — ещё 0xF1 и 0xF2.
+            // gs: only 0x00 and 0xF0; ISO 32000-1 §9.6.6.4 — also 0xF1 and 0xF2.
             let highs: &[u32] = if standard {
                 &[0xF000, 0xF100, 0xF200]
             } else {
@@ -580,9 +585,9 @@ fn tt_gid(
                 }
             }
             if agl::uni(&name).is_some() {
-                // `uniXXXX` не в cmap: gs — глиф 0, без `post` и без самого кода
-                // (`research/25` §23 п. 3; замер `К-agl-uniE000`). ISO 32000-1 §9.6.6.4
-                // велит искать имя в `post`; дальше выбор читателя — как gs.
+                // `uniXXXX` not in cmap: gs — glyph 0, without `post` and without the code itself
+                // (`research/25` §23 item 3; measurement `K-agl-uniE000`). ISO 32000-1 §9.6.6.4
+                // tells to look for the name in `post`; further the reader's choice — as gs.
                 if standard && let Some(gid) = post_name(face, &name)? {
                     return Ok((gid, true));
                 }
@@ -594,8 +599,8 @@ fn tt_gid(
             raw(face)
         }
         (Some((1, 0)), Some(name)) => {
-            // Имя → код: по стандарту Mac OS Roman (табл. 115), у gs — MacRomanEncoding
-            // приложения D (`К-mac-currency`: gs — Euro кода 0xDB, стандарт — `post`).
+            // Name → code: by the standard Mac OS Roman (Table 115), in gs — the MacRomanEncoding
+            // of Annex D (`K-mac-currency`: gs — Euro of code 0xDB, the standard — `post`).
             let mac = if standard {
                 mac_os_roman(&name)
             } else {
@@ -613,9 +618,10 @@ fn tt_gid(
             if let Some(gid) = post_name(face, &name)? {
                 return Ok((gid, true));
             }
-            // Нет и в `post` — сам код через cmap, как у (3,1): замер семейства К
-            // (`К-mac-dagger`: имени нет ни в MacRoman-коде грани, ни в `post` — gs
-            // рисует глиф кода 0x41); ISO 32000-1 §9.6.6.4 здесь оставляет выбор читателю.
+            // Not in `post` either — the code itself through the cmap, as for (3,1): measurement of
+            // family K (`K-mac-dagger`: the name is neither in the face's MacRoman code nor in
+            // `post` — gs draws the glyph of code 0x41); ISO 32000-1 §9.6.6.4 leaves the choice to
+            // the reader here.
             raw(face)
         }
         _ => raw(face),
@@ -653,9 +659,9 @@ fn ps_pick(
     if let Some(gid) = by_name(face, &name)? {
         return Ok(Pick { gid, draw: true });
     }
-    // Имени нет в программе — `.notdef` (ISO 32000-1 §9.6.6.2: «the .notdef glyph shall
-    // be substituted»; gs ищет ещё имена того же юникода по AGL — `research/25` §12.3 п. 2,
-    // e14: `/uni00C0` и `/Agrave` при глифе `uni00c0`).
+    // The name is not in the program — `.notdef` (ISO 32000-1 §9.6.6.2: 'the .notdef glyph shall be
+    // substituted'; gs also looks for names of the same Unicode by AGL — `research/25` §12.3 item
+    // 2, e14: `/uni00C0` and `/Agrave` with the glyph `uni00c0`).
     if agl && let Some(u) = agl::unicode(&name) {
         let upper = format!("uni{u:04X}");
         let lower = format!("uni{u:04x}");

@@ -1,16 +1,17 @@
-//! PSD CMYK 8 и 16 бит — устройства `psdcmyk`, `psdcmyk16` (бриф S1-78, П1, п. 2).
+//! PSD CMYK 8 and 16 bit — devices `psdcmyk`, `psdcmyk16` (brief S1-78, P1, item 2).
 //!
-//! Формат — Adobe Photoshop File Format Specification: заголовок `8BPS`, версия 1, режим 4
-//! (CMYK), секции цветового режима и слоёв длиной 0, сжатие 0, плоскости каналов подряд,
-//! big-endian. Где описание оставляет выбор — как замер gs (`docs/tasks/S1-78/measurements.md`,
-//! «П1»): ресурсы 1006, 1007, 1005, 1039 в этом порядке, каналы плашек — по возрастанию байтов
-//! имени. Размер ресурса — по описанию формата: байт выравнивания до чётного идёт после
-//! данных и в размер не входит (у gs входит — не повторяем).
+//! The format is the Adobe Photoshop File Format Specification: the header `8BPS`, version 1, mode
+//! 4 (CMYK), the colour mode and layer sections of length 0, compression 0, channel planes in a
+//! row, big-endian. Where the description leaves a choice — as the gs measurement
+//! (`docs/tasks/S1-78/measurements.md`, 'P1'): resources 1006, 1007, 1005, 1039 in this order, spot
+//! ink channels in ascending bytes of the name. The resource size is by the format description: the
+//! padding byte to even comes after the data and is not in the size (in gs it is — we do not repeat
+//! that).
 //!
-//! Значение канала — 255 − краска (65535 − краска): обращённая пластина. Плоскость канала k,
-//! строка y — по смещению `начало данных + (k·H + y)·W·b`: строки копятся по каналам и
-//! пишутся блоком на канал (`Write + Seek`) в конце вызова и всякий раз, как накоплено
-//! [`PSD_FLUSH_BYTES`]: целых плоскостей в памяти нет и при вызове на всю страницу.
+//! The channel value is 255 − ink (65535 − ink): an inverted plate. The plane of channel k, row y —
+//! at the offset `data start + (k·H + y)·W·b`: rows accumulate by channels and are written as a
+//! block per channel (`Write + Seek`) at the end of a call and every time [`PSD_FLUSH_BYTES`] has
+//! accumulated: there are no whole planes in memory even with a call for the whole page.
 
 use std::io::{Seek, Write};
 
@@ -24,7 +25,8 @@ pub const PSD_MAX_SIDE: u32 = 30_000;
 pub const PSD_MAX_CHANNELS: usize = 56;
 /// The largest channel name length: a Pascal string, the length is a byte.
 pub const PSD_NAME_MAX: usize = 255;
-/// Порог байтов накопленных строк (все каналы): дальше — запись блоками (ревью диффа П1, Д1).
+/// The threshold of accumulated bytes (all channels): beyond it — writes in blocks (diff review of
+/// P1, D1).
 pub const PSD_FLUSH_BYTES: usize = 8 << 20;
 
 /// A spot ink channel: the plate, the ink name from the PDF as is, and the CMYK equivalent (frac
@@ -106,14 +108,14 @@ pub fn psd_size(w: u32, h: u32, bits: Bits, names: &[&[u8]], icc: Option<usize>)
     (26 + 4 + 4 + resources + 4 + 2).saturating_add(data)
 }
 
-/// Значение 1007 по эквиваленту: 65535 − ⌊e·65535/32760 + ½⌋ (замер gs, бриф п. 2).
+/// The value of 1007 by the equivalent: 65535 − ⌊e·65535/32760 + ½⌋ (gs measurement, brief item 2).
 fn display_value(e: u16) -> u16 {
     let scaled = (2 * u64::from(e) * 65_535 + u64::from(FULL)) / (2 * u64::from(FULL));
     65_535 - u16::try_from(scaled.min(65_535)).unwrap_or(u16::MAX)
 }
 
-/// Блок ресурса: `8BIM`, номер, пустое имя (два нуля), размер без выравнивания, данные,
-/// байт выравнивания при нечётном размере.
+/// A resource block: `8BIM`, the number, an empty name (two zeros), the size without padding, the
+/// data, a padding byte at an odd size.
 fn resource(out: &mut Vec<u8>, id: u16, data: &[u8]) {
     out.extend_from_slice(b"8BIM");
     out.extend_from_slice(&id.to_be_bytes());
@@ -125,7 +127,7 @@ fn resource(out: &mut Vec<u8>, id: u16, data: &[u8]) {
     }
 }
 
-/// Заголовок и всё до плоскостей: заголовок, секции, ресурсы, сжатие 0.
+/// The header and everything before the planes: header, sections, resources, compression 0.
 fn head(
     w: u32,
     h: u32,
@@ -136,7 +138,7 @@ fn head(
 ) -> Result<Vec<u8>, Error> {
     let channels = u16::try_from(4 + spots.len())
         .map_err(|_| Error::Usage(format!("channels {}", 4 + spots.len())))?;
-    // Resource 1005: round(r·65 536) in 16.16 per axis, as gs (brief S1-78 П2б, decision 3;
+    // Resource 1005: round(r·65,536) in 16.16 per axis, as gs (brief S1-78 P2b, decision 3;
     // measured with and without a downscale: trunc misses 5 of 12 axis values).
     let fixed = |r: f64| {
         let v = (r * 65_536.0).round();
@@ -194,21 +196,22 @@ fn head(
     Ok(out)
 }
 
-/// Файл PSD в записи: заголовок записан; строки копятся по каналам до порога или конца вызова.
+/// A PSD file being written: the header is written; rows accumulate by channels until the threshold
+/// or the end of a call.
 pub(crate) struct PsdFile<W> {
     out: Out<W>,
-    /// Начало плоскостей.
+    /// The start of the planes.
     data: u64,
     h: u64,
-    /// Байт строки одного канала.
+    /// Bytes of a row of one channel.
     plane_row: usize,
-    /// Строки вызова по каналам.
+    /// The call's rows by channels.
     planes: Vec<Vec<u8>>,
-    /// Первая строка в `planes`.
+    /// The first row in `planes`.
     first: u64,
-    /// Строк в `planes`.
+    /// Rows in `planes`.
     held: u64,
-    /// Порог байтов `planes` — [`PSD_FLUSH_BYTES`].
+    /// The byte threshold of `planes` — [`PSD_FLUSH_BYTES`].
     flush_at: usize,
 }
 
@@ -239,7 +242,7 @@ impl<W: Write + Seek> PsdFile<W> {
         })
     }
 
-    /// Строка всех каналов подряд в значениях файла.
+    /// A row of all channels one after another in file values.
     pub(crate) fn row(&mut self, data: &[u8]) -> Result<(), Error> {
         let parts = data.chunks(self.plane_row.max(1));
         if data.len() != self.plane_row * self.planes.len() {
@@ -262,7 +265,7 @@ impl<W: Write + Seek> PsdFile<W> {
         Ok(())
     }
 
-    /// Накопленные строки — блоком на канал по их месту в файле.
+    /// Accumulated rows — a block per channel at their place in the file.
     pub(crate) fn flush(&mut self) -> Result<(), Error> {
         if self.held == 0 {
             return Ok(());
@@ -296,13 +299,13 @@ mod tests {
 
     #[test]
     fn display_value_matches_gs_measure() {
-        // `Gold` [0 0.2 0.8 0.1] во frac 32760 → `ffff cccc 3333 e665` (measurements.md, П1).
+        // `Gold` [0 0.2 0.8 0.1] in frac 32760 → `ffff cccc 3333 e665` (measurements.md, P1).
         let e = [0u16, 6552, 26208, 3276];
         let got: Vec<u16> = e.iter().map(|&v| display_value(v)).collect();
         assert_eq!(got, [0xffff, 0xcccc, 0x3333, 0xe665]);
     }
 
-    /// Приёмник, считающий вызовы записи.
+    /// A sink that counts write calls.
     struct Counted {
         inner: std::io::Cursor<Vec<u8>>,
         writes: usize,
@@ -324,8 +327,9 @@ mod tests {
         }
     }
 
-    /// Все строки страницы одним вызовом: при пороге меньше страницы плоскости уходят
-    /// несколькими записями на канал (в памяти не вся страница), байты файла — те же.
+    /// All rows of a page in one call: with a threshold less than the page the planes go out in
+    /// several writes per channel (not the whole page in memory), the bytes of the file are the
+    /// same.
     fn one_call(flush_at: Option<usize>) -> (Vec<u8>, usize) {
         let (w, h) = (3u32, 8u32);
         let channels = PsdChannels {
@@ -360,7 +364,7 @@ mod tests {
     #[test]
     fn rows_flush_by_threshold() {
         let (whole, whole_writes) = one_call(None);
-        // Порог — две строки всех каналов: 4 блока на канал вместо одного.
+        // The threshold is two rows of all channels: 4 blocks per channel instead of one.
         let (parts, parts_writes) = one_call(Some(2 * 5 * 3));
         assert_eq!(parts, whole);
         assert!(

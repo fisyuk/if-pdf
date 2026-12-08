@@ -135,8 +135,8 @@ impl Error {
         Error::new(codes::LIMIT, format!("limit {what}: {limit}"))
     }
 
-    /// Ошибка модели или интерпретатора: предел — `transform.limit`, прочее —
-    /// `transform.text_not_ready` с текстом модели.
+    /// Model or interpreter error: a limit is `transform.limit`, anything else is
+    /// `transform.text_not_ready` with the text of the model.
     pub(crate) fn model(e: &ifpdf_model::Error) -> Error {
         let code = if e.kind == ifpdf_model::ErrorKind::Limit {
             codes::LIMIT
@@ -147,7 +147,7 @@ impl Error {
     }
 }
 
-/// Мест в тексте ошибки — не больше.
+/// At most this many places in the error text.
 const SHOWN_PLACES: usize = 8;
 
 impl fmt::Display for Error {
@@ -235,8 +235,8 @@ impl Default for Limits {
 mod collect;
 mod write;
 
-/// В потоке `id` есть показ или `Tf` (держатель с текстом, Р7). Поток, который не
-/// читается, — как с текстом: его шрифты остаются (отказ, а не половина).
+/// The stream `id` has a show or `Tf` (a holder with text, R7). A stream that cannot be read counts
+/// as with text: its fonts stay (a refusal, not half).
 pub(crate) fn shows_text(doc: &Document, id: ObjId) -> bool {
     match ifpdf_content::edit::operators(doc, ifpdf_content::edit::OpTarget::Stream(id)) {
         Ok(ops) => ops
@@ -246,8 +246,8 @@ pub(crate) fn shows_text(doc: &Document, id: ObjId) -> bool {
     }
 }
 
-/// В форме `id` или в формах её `/Resources /XObject` (вглубь) есть показ или `Tf` —
-/// скрытая форма с текстом (Т16). Обход без рекурсии, потоков — не больше `limit`.
+/// The form `id` or the forms of its `/Resources /XObject` (in depth) have a show or `Tf`: a hidden
+/// form with text (T16). The walk is without recursion, at most `limit` streams.
 pub(crate) fn shows_text_deep(doc: &Document, id: ObjId, limit: usize) -> Result<bool, Error> {
     let mut seen = BTreeSet::new();
     let mut stack = vec![id];
@@ -347,8 +347,8 @@ pub fn run(doc: &mut Document, plan: &TextPaths, limits: &Limits) -> Result<Repo
                 return Err(e);
             }
             let outcome = outcome.map_err(|e| Error::model(&e))?;
-            // Починка интерпретатора внутри текстового объекта (принцип 7): место
-            // известно — внутри BT…ET; неизвестно, а текст на странице есть — тоже отказ.
+            // Interpreter repair inside a text object (principle 7): the place is known, inside
+            // BT…ET; unknown, with text on the page, is also a refusal.
             for w in &outcome.repairs {
                 let inside = match (w.object, w.offset) {
                     (Some(id), Some(at)) => pass
@@ -372,7 +372,7 @@ pub fn run(doc: &mut Document, plan: &TextPaths, limits: &Limits) -> Result<Repo
             }
         }
     }
-    // Перевод без изменений документ не трогает (Т7).
+    // A translation without changes does not touch the document (T7).
     if collected.sites.is_empty() {
         return Ok(report);
     }

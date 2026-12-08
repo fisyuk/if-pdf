@@ -1,18 +1,24 @@
-//! Бомбы работы сведения (ревью диффа П1а, С1): работа на враждебном входе растёт
-//! ~линейно по его размеру. Порог — отношение, а не секунды (как `bomb_walk_warnings_
-//! rename_convert` S1-51): время входа размера 8n меньше 24 × время входа размера n тем же
-//! заходом. Линейная работа — ~8× (с логарифмом деревьев, промахами кеша и вытеснением
-//! долгого прогона под нагрузкой — до ~12×), квадратичная — ~64× (замеры —
-//! `measurements.md`, «Правки ревью диффа П1а»); порог — вдвое выше линейной и больше чем
-//! вдвое ниже квадратичной. После разогрева большим входом прогоны малого и большого
-//! чередуются, время каждого — наименьшее из трёх; бомбы файла идут по одной (замок),
-//! чтобы соседние тесты не мешали замеру.
+//! Work bombs of flattening (diff review of P1a, S1): the work on hostile input grows ~linearly
+//! with its size. The threshold is a ratio, not seconds (as `bomb_walk_warnings_rename_convert` of
+//! S1-51): the time of an input of size 8n is less than 24 × the time of an input of size n in the
+//! same run. Linear work is ~8× (with the logarithm of trees, cache misses and the long run being
+//! displaced under load — up to ~12×), quadratic — ~64× (measurements — `measurements.md`, 'Edits
+//! of the diff review of P1a'); the threshold is twice above the linear and more than twice below
+//! the quadratic. After warming up with a large input the runs of the small and the large
+//! alternate, the time of each is the smallest of three; the bombs of the file go one at a time (a
+//! lock), so that neighbouring tests do not disturb the measurement. The time is the CPU time of
+//! the test thread (`cpu_time`, S1-81-P7): the load of other processes does not enter the ratio.
+//!
+//! Catches: flattening work that grows faster than the input (a rescan or an edit per element);
+//! axes: the bomb kind (annotations, appearance states, `/Font` and `/Group` references, direct
+//! shading patterns, direct `/ExtGState` entries, rewritten `/Annots`) — the flatten path it
+//! loads; n and 8n — the work of that path.
 mod common;
 #[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
 mod cpu_time;
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use common::{obj, params, single};
 use ifpdf_model::{Bytes, Document, Object};
@@ -26,19 +32,11 @@ fn open(objects: &[Vec<u8>]) -> Document {
         Bytes::from(ifpdf_cos::testing::document(objects)),
         &ifpdf_model::Limits::default(),
     )
-    .expect("синтетика")
+    .expect("synthetic")
 }
 
-/// How long one run of `run` on a fresh document of `objects` takes: [`wall`] or [`cpu`].
+/// How long one run of `run` on a fresh document of `objects` takes.
 type Clock = fn(&[Vec<u8>], &dyn Fn(&mut Document)) -> Duration;
-
-/// Wall-clock time of `run`.
-fn wall(objects: &[Vec<u8>], run: &dyn Fn(&mut Document)) -> Duration {
-    let mut doc = open(objects);
-    let started = Instant::now();
-    run(&mut doc);
-    started.elapsed()
-}
 
 /// CPU time of the test thread in `run` (`cpu_time`): other processes loading the machine
 /// do not count (brief S1-81-P3). The run repeats on fresh documents until the sample
@@ -52,14 +50,15 @@ fn cpu(objects: &[Vec<u8>], run: &dyn Fn(&mut Document)) -> Duration {
     cpu_time::per_run(|| open(objects), run).0
 }
 
-/// Время `run` на свежем документе из `objects`, по `clock`.
+/// The time of `run` on a fresh document from `objects`, by `clock`.
 fn timed(objects: &[Vec<u8>], run: &impl Fn(&mut Document), clock: Clock) -> f64 {
     clock(objects, run).as_secs_f64()
 }
 
-/// Работа `run` на входе `build(n)` растёт ~линейно: размер 8n — меньше 24 × размер n.
+/// The work of `run` on input `build(n)` grows ~linearly: size 8n — less than 24 × size n, by the
+/// CPU time of the test thread ([`cpu`]).
 fn linear(name: &str, n: u32, build: impl Fn(u32) -> Vec<Vec<u8>>, run: impl Fn(&mut Document)) {
-    linear_by(wall, name, n, build, run);
+    linear_by(cpu, name, n, build, run);
 }
 
 /// [`linear`] with the time of each run measured by `clock`.
@@ -75,7 +74,7 @@ fn linear_by(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let small_input = build(n);
     let large_input = build(8 * n);
-    // Разогрев: память под большой вход уже взята у системы.
+    // Warm-up: the memory for the large input has already been taken from the system.
     timed(&large_input, &run, clock);
     let (mut small, mut large) = (f64::INFINITY, f64::INFINITY);
     for _ in 0..3 {
@@ -84,18 +83,18 @@ fn linear_by(
     }
     let ratio = large / small;
     eprintln!(
-        "{name}: n = {n} — {small:.3} с, 8n = {} — {large:.3} с, отношение {ratio:.2}",
+        "{name}: n = {n} — {small:.3} s, 8n = {} — {large:.3} s, ratio {ratio:.2}",
         8 * n
     );
     assert!(
         ratio < 24.0,
-        "{name}: работа не линейна: n = {n} — {small:.3} с, 8n — {large:.3} с"
+        "{name}: the work is not linear: n = {n} — {small:.3} s, 8n — {large:.3} s"
     );
 }
 
-/// С1 (а): `n` непечатных аннотаций с общим прозрачным видом и `n` всплывающих при них —
-/// все снимаются; запись снятия — одна перезапись `/Annots` страницы, а не правка массива
-/// на каждую.
+/// S1 (a): `n` not-printed annotations with a common transparent appearance and `n` popups at them
+/// — all are removed; the removal record is one rewrite of the page's `/Annots`, not an array edit
+/// per annotation.
 #[test]
 fn bomb_dropped_annotations() {
     let build = |n: u32| {
@@ -125,16 +124,16 @@ fn bomb_dropped_annotations() {
         objects.push(obj("<< /Type /ExtGState /ca 0.5 >>"));
         objects
     };
-    linear("снятие аннотаций", 1_000, build, |doc| {
-        let report = ifpdf_flatten::flatten(doc, &params(), &common::limits()).expect("сведение");
+    linear("removal of annotations", 1_000, build, |doc| {
+        let report = ifpdf_flatten::flatten(doc, &params(), &common::limits()).expect("flattening");
         assert!(!report.dropped_annotations.is_empty());
-        let page = doc.page(1).expect("страница").expect("страница читается");
-        assert!(page.dict().get(b"Annots").is_none(), "сняты все");
+        let page = doc.page(1).expect("page").expect("the page is readable");
+        assert!(page.dict().get(b"Annots").is_none(), "all removed");
     });
 }
 
-/// С1 (б): 20 непечатных аннотаций с общим словарём состояний `/AP /N` из `n` потоков —
-/// перечень потоков вида без повторов множеством, а не поиском по списку.
+/// S1 (b): 20 not-printed annotations with a common state dictionary `/AP /N` of `n` streams — the
+/// list of appearance streams without repeats by a set, not by a search in a list.
 #[test]
 fn bomb_appearance_states() {
     const ANNOTATIONS: u32 = 20;
@@ -161,15 +160,15 @@ fn bomb_appearance_states() {
         }
         objects
     };
-    linear("состояния вида", 1_000, build, |doc| {
-        let report = ifpdf_flatten::flatten(doc, &params(), &common::limits()).expect("сведение");
+    linear("appearance states", 1_000, build, |doc| {
+        let report = ifpdf_flatten::flatten(doc, &params(), &common::limits()).expect("flattening");
         assert!(report.neutralized.is_empty() && report.dropped_annotations.is_empty());
     });
 }
 
-/// С1 (в): `n` состояний с `/Font` — ссылкой на один массив из 5n элементов — и `n` форм
-/// с `/Group` — ссылкой на один словарь из 5n пар: из массива берётся первый элемент, из
-/// словаря — `/S`, без копии всего объекта на каждое место.
+/// S1 (v): `n` states with `/Font` — a reference to one array of 5n elements — and `n` forms with
+/// `/Group` — a reference to one dictionary of 5n pairs: the first element is taken from the array,
+/// `/S` from the dictionary, without a copy of the whole object per place.
 #[test]
 fn bomb_resolved_font_and_group() {
     let build = |n: u32| {
@@ -203,14 +202,14 @@ fn bomb_resolved_font_and_group() {
         objects
     };
     linear("ссылки /Font и /Group", 1_000, build, |doc| {
-        let report = ifpdf_flatten::flatten(doc, &params(), &common::limits()).expect("сведение");
+        let report = ifpdf_flatten::flatten(doc, &params(), &common::limits()).expect("flattening");
         assert!(!report.neutralized.is_empty());
     });
 }
 
-/// Сверх ревью (тот же изъян, что С1 (в)): `n` заливок прямым узором-шейдингом (номера у
-/// узора нет — память по номеру не помогает), его `/ExtGState` — ссылка на словарь из n
-/// пар: суждение о прозрачности читает ключи, словарь не копируется.
+/// Beyond the review (the same flaw as S1 (v)): `n` fills with a direct shading pattern (the
+/// pattern has no number — memory by number does not help), its `/ExtGState` is a reference to a
+/// dictionary of n pairs: the transparency judgement reads the keys, the dictionary is not copied.
 #[test]
 fn bomb_direct_shading_pattern_state() {
     let build = |n: u32| {
@@ -228,16 +227,16 @@ fn bomb_direct_shading_pattern_state() {
         objects.push(obj(&format!("<< /ca 1 {} >>", pairs.join(" "))));
         objects
     };
-    linear("прямой узор-шейдинг", 3_000, build, |doc| {
-        let detection = ifpdf_flatten::detect(doc, 0, &common::limits()).expect("обнаружение");
+    linear("direct shading pattern", 3_000, build, |doc| {
+        let detection = ifpdf_flatten::detect(doc, 0, &common::limits()).expect("detection");
         assert!(!detection.transparent());
     });
 }
 
-/// Повторное ревью П1а, Н1: прямые `/Resources` страницы с прямым `/ExtGState` из `n`
-/// записей `<< /ca 0.5 >>` — `n` правок одного держателя с путём `/Resources /ExtGState
-/// /Gi`: промежуточные словари правятся на месте, без копии на каждую правку.
-/// The time is the CPU time of the test thread ([`cpu`], brief S1-81-P3).
+/// Repeated review of P1a, N1: a page's direct `/Resources` with a direct `/ExtGState` of `n`
+/// entries `<< /ca 0.5 >>` — `n` edits of one holder with the path `/Resources /ExtGState /Gi`:
+/// intermediate dictionaries are edited in place, without a copy per edit. The time is the CPU time
+/// of the test thread ([`cpu`], brief S1-81-P3).
 #[test]
 fn bomb_direct_ext_g_state_entries() {
     let build = |n: u32| {
@@ -250,28 +249,28 @@ fn bomb_direct_ext_g_state_entries() {
         )
     };
     linear_by(cpu, "прямой /ExtGState", 1_000, build, |doc| {
-        let report = ifpdf_flatten::flatten(doc, &params(), &common::limits()).expect("сведение");
+        let report = ifpdf_flatten::flatten(doc, &params(), &common::limits()).expect("flattening");
         assert!(report.pages.is_empty() && !report.neutralized.is_empty());
-        let page = doc.page(1).expect("страница").expect("страница читается");
+        let page = doc.page(1).expect("page").expect("the page is readable");
         let Some(Object::Dict(resources)) = page.dict().get(b"Resources") else {
-            panic!("прямые /Resources");
+            panic!("direct /Resources");
         };
         let Some(Object::Dict(states)) = resources.get(b"ExtGState") else {
-            panic!("прямой /ExtGState");
+            panic!("direct /ExtGState");
         };
         assert!(
             states
                 .iter()
                 .all(|(_, state)| state.as_dict().and_then(|s| s.get(b"ca"))
                     == Some(&Object::Int(1))),
-            "все /ca нейтрализованы"
+            "all /ca neutralized"
         );
     });
 }
 
-/// Повторное ревью П1а, Н1 (вариант Ср2): косвенный `/Annots` из `n` прямых аннотаций
-/// `/CA 0.5` и одной снимаемой — правки массива переходят в страницу с путём `/Annots i`:
-/// массив не копируется на каждую правку.
+/// Repeated review of P1a, N1 (variant Sr2): an indirect `/Annots` of `n` direct annotations `/CA
+/// 0.5` and one to remove — the array edits move into the page with the path `/Annots i`: the array
+/// is not copied per edit.
 #[test]
 fn bomb_direct_annotations_in_rewritten_annots() {
     let build = |n: u32| {
@@ -302,17 +301,17 @@ fn bomb_direct_annotations_in_rewritten_annots() {
         build,
         |doc| {
             let report =
-                ifpdf_flatten::flatten(doc, &params(), &common::limits()).expect("сведение");
+                ifpdf_flatten::flatten(doc, &params(), &common::limits()).expect("flattening");
             assert_eq!(report.dropped_annotations.len(), 1);
-            let page = doc.page(1).expect("страница").expect("страница читается");
+            let page = doc.page(1).expect("page").expect("the page is readable");
             let Some(Object::Array(items)) = page.dict().get(b"Annots") else {
-                panic!("прямой /Annots");
+                panic!("direct /Annots");
             };
             assert!(
                 items
                     .iter()
                     .all(|item| item.as_dict().and_then(|a| a.get(b"CA")) == Some(&Object::Int(1))),
-                "все /CA нейтрализованы, снимаемая снята"
+                "all /CA neutralized, the removable one removed"
             );
         },
     );

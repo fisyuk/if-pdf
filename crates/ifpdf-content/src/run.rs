@@ -1,5 +1,5 @@
-//! Прогон страницы: свой стек областей вместо рекурсии Rust, лексемы, стек операндов,
-//! встроенные изображения, вход и выход из областей.
+//! A page run: its own stack of regions instead of Rust recursion, tokens, the operand stack,
+//! inline images, entering and leaving regions.
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -18,20 +18,20 @@ use crate::memo::{Memo, limit};
 use crate::state::{Clip, FillRule, GState, Group, Path, Segment, SoftMask};
 use crate::{Inks, Interpreter, Outcome, Spent};
 
-/// Наибольшее число операндов на стеке: хватает `scn` с 64 красками и именем.
+/// The largest number of operands on the stack: enough for `scn` with 64 colourants and a name.
 pub(crate) const OPERANDS: usize = 128;
 
-/// Вложенность форм, с которой gs отказывает (П1): 511 рисует, 512 — нет.
+/// The nesting of forms at which gs refuses (P1): 511 draws, 512 does not.
 const GS_FORMS: usize = 512;
 
-/// Отрезок байтов потока кадра.
+/// A byte segment of the frame's stream.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct At {
     pub(crate) from: usize,
     pub(crate) to: usize,
 }
 
-/// Уровень области.
+/// The region level.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Level {
     Page,
@@ -42,20 +42,20 @@ pub(crate) enum Level {
     Annotation,
 }
 
-/// Режим исполнения, наследуется вложенными областями.
+/// The execution mode, inherited by nested regions.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct Mode {
-    /// Внутри группы мягкой маски: плашки не регистрируются (§11.6.5.2).
+    /// Inside a soft mask group: spot colourants are not registered (§11.6.5.2).
     pub(crate) mask: bool,
-    /// Глиф `d1`: цвет не действует (§9.6.5).
+    /// A `d1` glyph: the colour does not apply (§9.6.5).
     pub(crate) d1: bool,
-    /// Ячейка неокрашенного паттерна: цвет не действует (§8.6.8).
+    /// A cell of an uncoloured pattern: the colour does not apply (§8.6.8).
     pub(crate) uncolored: bool,
-    /// Рисования нет (Г: SG9).
+    /// There is no drawing (G: SG9).
     pub(crate) paint_off: bool,
 }
 
-/// Данные области для `enter` и `leave`.
+/// The region data for `enter` and `leave`.
 pub(crate) enum ScopeData<'d> {
     Page {
         group: Option<Group>,
@@ -147,7 +147,7 @@ impl ScopeData<'_> {
     }
 }
 
-/// Текущий путь: числа операндов, span своих операторов (решение 5).
+/// The current path: the operand numbers, the spans of its own operators (decision 5).
 #[derive(Default)]
 pub(crate) struct PathBuild {
     pub(crate) path: Path,
@@ -155,30 +155,30 @@ pub(crate) struct PathBuild {
     pub(crate) start: Option<(f64, f64)>,
     pub(crate) clip: Option<FillRule>,
     pub(crate) spans: Vec<Span>,
-    /// Повторы `W`/`W*` в этом пути: каждый — сегмент, иначе span растут без предела
-    /// (ревью диффа S1-12, п. 6).
+    /// The repeats of `W`/`W*` in this path: each is a segment, otherwise the spans grow without a
+    /// limit (diff review of S1-12, item 6).
     pub(crate) repeats: usize,
 }
 
 impl PathBuild {
-    /// Идёт ли построение: есть сегменты или ждёт обтравка.
+    /// Whether a construction is going on: there are segments or a clip is waiting.
     pub(crate) fn open(&self) -> bool {
         !self.path.segments.is_empty() || self.clip.is_some()
     }
 }
 
-/// Глифы текстовой обтравки до `ET`: кусками не больше `CHUNK`, без удвоения всего
-/// списка; узел `Clip::Text` собирается из кусков без второй полной копии (бомбы A6:
-/// 2^22 глифов — 470 МБ, пик не вдвое больше). Кусок растёт обычным `push`: заранее
-/// выделенная ёмкость стоила около 7 МБ на каждый текстовый объект с глифом обтравки
-/// (финальная перепроверка ревью диффа, Б2).
+/// The glyphs of a text clip up to `ET`: in pieces of at most `CHUNK`, without doubling the whole
+/// list; the `Clip::Text` node is assembled from the pieces without a second full copy (bombs A6:
+/// 2^22 glyphs is 470 MB, the peak is not twice that). A piece grows by an ordinary `push`: a
+/// preallocated capacity cost about 7 MB per text object with a clip glyph (final re-check of the
+/// diff review, B2).
 #[derive(Default)]
 pub(crate) struct ClipGlyphs {
     chunks: Vec<Vec<(Arc<Font>, Glyph)>>,
     len: usize,
 }
 
-/// Глифов в куске.
+/// Glyphs in a piece.
 const CHUNK: usize = 65_536;
 
 impl ClipGlyphs {
@@ -194,8 +194,8 @@ impl ClipGlyphs {
         self.len += 1;
     }
 
-    /// Узел обтравки: `Arc` нужной длины заполняется по одному элементу, а прочитанные
-    /// куски освобождаются по ходу (итератор точной длины).
+    /// The clip node: an `Arc` of the needed length is filled one element at a time, and the pieces
+    /// already read are released on the way (an exact-length iterator).
     pub(crate) fn into_arc(self) -> Arc<[(Arc<Font>, Glyph)]> {
         let len = self.len;
         let mut source = self.chunks.into_iter().flatten();
@@ -216,31 +216,31 @@ impl ClipGlyphs {
     }
 }
 
-/// Текстовый объект `BT … ET`.
+/// A text object `BT … ET`.
 #[derive(Default)]
 pub(crate) struct TextObject {
-    /// Глифы текстовой обтравки до `ET`.
+    /// The glyphs of a text clip up to `ET`.
     pub(crate) clip: ClipGlyphs,
-    /// Ставился ли обтравочный режим `Tr` 4–7 в этом объекте.
+    /// Whether a clip mode `Tr` 4–7 was set in this object.
     pub(crate) clipping: bool,
-    /// Показан видимый глиф шрифта не Type 3: смена `Tr` 4–7 → 0–3 после него — жалоба
-    /// gs (З2 брифа S1-18).
+    /// A visible glyph of a font that is not Type 3 was shown: a change `Tr` 4–7 → 0–3 after it is
+    /// a gs complaint (Z2 of brief S1-18).
     pub(crate) shown: bool,
-    /// Пункты стандарта, по которым положение текста ушло от положения gs со времени
-    /// последней установки Tm от Tlm: следующий видимый глиф стоит не там, где у gs
-    /// (бриф S1-18, шаг 5; все пункты, а не последний — ревью диффа шага 5, п. 3).
+    /// The items of the standard by which the text position departed from the gs position since the
+    /// last setting of Tm from Tlm: the next visible glyph stands not where it does in gs (brief
+    /// S1-18, step 5; all items, not the last: diff review of step 5, item 3).
     pub(crate) moved: crate::text::Clauses,
 }
 
-/// Продолжение после вложенной области.
+/// The continuation after a nested region.
 pub(crate) enum Cont<'d> {
-    /// Показ текста: элементы, позиция, оператор для события в конце.
+    /// A text show: the elements, the position, the operator for the event at the end.
     Show(Box<crate::text::Show>),
-    /// Ячейки паттернов после рисования.
+    /// The pattern cells after drawing.
     Cells(Vec<crate::ops::Cell<'d>>),
-    /// Обводка `B`, `b` после плиток заливки узором-плиткой.
+    /// The stroke `B`, `b` after the tiles of a fill with a tiling pattern.
     Late(Box<crate::ops::LateStroke>),
-    /// Печатные аннотации после содержимого страницы.
+    /// The printable annotations after the page content.
     Annotations(usize),
 }
 
@@ -280,10 +280,10 @@ pub struct ScopeKey {
     pub(crate) starts: Option<Box<[StartKey]>>,
 }
 
-/// Поля ключа повтора, которые [`ScopeKey::of`] читает из состояния, — для начала узора
-/// цвета (бриф S1-73 П1, Т5): номер и контекст узоров, семейства пространств, адрес
-/// шрифта, `size`, `scale`, `Tr`, вырожденность CTM. Значений цвета нет, как в
-/// [`ScopeKey`].
+/// The repeat key fields that [`ScopeKey::of`] reads from the state, for the start of a colour
+/// pattern (brief S1-73 P1, T5): the number and context of the patterns, the space families, the
+/// font address, `size`, `scale`, `Tr`, the degeneracy of the CTM. There are no colour values, as
+/// in [`ScopeKey`].
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct StartKey {
     fill: Option<(Option<ObjId>, usize)>,
@@ -296,7 +296,7 @@ pub(crate) struct StartKey {
     singular: bool,
 }
 
-/// Номер и контекст узора цвета: поле ключа повтора.
+/// The number and context of a colour pattern: a repeat key field.
 fn pattern_field(color: &crate::color::Color<'_>) -> Option<(Option<ObjId>, usize)> {
     color
         .pattern
@@ -323,12 +323,13 @@ impl StartKey {
     }
 }
 
-/// Начала узоров цвета заливки и обводки `state` и, рекурсивно, узоров цвета в этих
-/// началах — без повторов по адресу, в порядке обхода (бриф S1-73 П1, Т5). Начало узора —
-/// начало кадра, который ещё на стеке прогона: их не больше глубины прогона.
+/// The starts of the fill and stroke colour patterns of `state` and, recursively, of the colour
+/// patterns in those starts, without repeats by address, in walk order (brief S1-73 P1, T5). A
+/// pattern start is the start of a frame that is still on the run stack: there are at most as many
+/// as the run depth.
 pub(crate) fn starts<'a, 'd>(state: &'a GState<'d>) -> Vec<&'a GState<'d>> {
     let mut out: Vec<&'a GState<'d>> = Vec::new();
-    // Частый случай — цвет без узора: без выделения (ревью диффа П1, находка 6).
+    // The common case is a colour without a pattern: no allocation (diff review of P1, finding 6).
     if state.fill.pattern.is_none() && state.stroke.pattern.is_none() {
         return out;
     }
@@ -418,46 +419,46 @@ impl ScopeKey {
     }
 }
 
-/// Режим пропуска повторов прогона (бриф S1-9, Р2).
+/// The repeat skip mode of a run (brief S1-9, R2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Repeats {
-    /// Полный прогон: повторы исполняются.
+    /// A full run: the repeats are executed.
     Run,
-    /// Краски: пропуск по ключу решения 9.
+    /// Colourants: a skip by the key of decision 9.
     Inks,
-    /// Перепись: пропуск по ключу решения 9 и [`CensusKey`].
+    /// Census: a skip by the key of decision 9 and [`CensusKey`].
     Census,
 }
 
-/// Поля ключа переписи (бриф S1-9, Р2): подпись пространства заливки и обводки, корень
-/// области, «внутри глифа Type 3, показанного в `Tr 3`/`Tr 7`».
+/// The census key fields (brief S1-9, R2): the signature of the fill and stroke space, the root of
+/// the region, 'inside a Type 3 glyph shown in `Tr 3`/`Tr 7`'.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct CensusKey {
     pub(crate) fill: Signature,
     pub(crate) stroke: Signature,
-    /// Корень области — аннотация, а не страница.
+    /// The region root is an annotation, not a page.
     pub(crate) annotation: bool,
-    /// Вызывающий кадр — внутри глифа Type 3, показанного в `Tr 3`/`Tr 7`.
+    /// The calling frame is inside a Type 3 glyph shown in `Tr 3`/`Tr 7`.
     pub(crate) glyph_hidden: bool,
-    /// Подписи пространств заливки и обводки начал узоров цвета, в порядке [`starts`]
-    /// (бриф S1-73 П1, Т5).
+    /// The space signatures of the fill and stroke of the colour pattern starts, in the order of
+    /// [`starts`] (brief S1-73 P1, T5).
     pub(crate) starts: Vec<(Signature, Signature)>,
 }
 
-/// Подпись пространства цвета для ключа переписи: сравнение — O(1), без обхода имён
-/// (повторное ревью брифа S1-9, п. 2).
+/// The colour space signature for the census key: the comparison is O(1), without a walk over names
+/// (repeated review of brief S1-9, item 2).
 #[derive(Clone, Debug)]
 pub(crate) enum Signature {
-    /// Пространство без имён красок: семейство и число компонент (`/N` у ICCBased), у
-    /// Indexed и Pattern — ещё семейство и число компонент конечной базы.
+    /// A space without colourant names: the family and the number of components (`/N` of ICCBased),
+    /// for Indexed and Pattern also the family and the number of components of the final base.
     Fields {
         family: &'static str,
         components: usize,
         base: Option<(&'static str, usize)>,
     },
-    /// Separation, DeviceN и Indexed или Pattern с такой базой — адрес `Arc`
-    /// пространства: память по месту даёт один `Arc` на объект за прогон, а ключ держит
-    /// `Arc`, так что адрес не переиспользуется.
+    /// Separation, DeviceN and Indexed or Pattern with such a base: the address of the space's
+    /// `Arc`: the memory by place gives one `Arc` per object per run, and the key holds the `Arc`,
+    /// so the address is not reused.
     Named(Arc<ColorSpace>),
 }
 
@@ -495,7 +496,7 @@ impl Signature {
     }
 }
 
-/// Порядок подписи: вид, поля, адрес `Arc`.
+/// The signature order: the kind, the fields, the `Arc` address.
 type Rank = (
     u8,
     &'static str,
@@ -524,18 +525,18 @@ impl Ord for Signature {
     }
 }
 
-/// Кадр исполнения одного потока.
+/// The execution frame of one stream.
 pub(crate) struct Frame<'d> {
     pub(crate) scope: ScopeData<'d>,
     pub(crate) level: Level,
     pub(crate) content: Arc<Content>,
     pub(crate) pos: usize,
     pub(crate) context: usize,
-    /// Контекст по правилу gs (посадка Ц6 S1-50): свой словарь; у формы без своих
-    /// `/Resources` — контекст gs вызывающего кадра; у привязанного кадра без своих —
-    /// страница. Его читают модель gs (цепочка `/Default*`) и счёт Ц6.
+    /// The context by the gs rule (part Ts6 of S1-50): its own dictionary; for a form without its
+    /// own `/Resources`, the gs context of the calling frame; for a bound frame without its own,
+    /// the page. It is read by the gs model (the `/Default*` chain) and the Ts6 count.
     pub(crate) gs_context: usize,
-    /// Ресурсы унаследованы: `Some(true)` — от страницы.
+    /// The resources are inherited: `Some(true)` means from the page.
     pub(crate) inherited: Option<bool>,
     pub(crate) state: GState<'d>,
     pub(crate) saved: Vec<GState<'d>>,
@@ -551,50 +552,51 @@ pub(crate) struct Frame<'d> {
     pub(crate) object: Option<ObjId>,
     pub(crate) key: Option<ScopeKey>,
     pub(crate) marks_at: (usize, u64),
-    /// Операторов в кадре: `d0`/`d1` — первым в глифе.
+    /// The operators in the frame: `d0`/`d1` first in a glyph.
     pub(crate) executed: u64,
-    /// Номер кадра в прогоне: по нему шаг узнаёт свой кадр после исполнения.
+    /// The frame number in the run: the step recognizes its frame after execution by it.
     pub(crate) id: u64,
-    /// Сегменты и узлы цепочки обтравки, с которыми кадр начался: своё — сверх них
-    /// (учёт сегментов прогона, ревью диффа S1-12, п. 8).
+    /// The segments and nodes of the clip chain with which the frame began: its own are beyond them
+    /// (the run's segment accounting, diff review of S1-12, item 8).
     pub(crate) clip_base: (usize, usize),
-    /// Вес операндов на стеке (`items` значений `ifpdf-cos`): сверх
-    /// `operands.value_items` и 128 старшие отбрасываются (ревью диффа S1-12, п. 5;
-    /// перепроверка, Н8).
+    /// The weight of the operands on the stack (`items` of `ifpdf-cos` values): beyond
+    /// `operands.value_items` and 128 the senior ones are discarded (diff review of S1-12, item 5;
+    /// re-check, N8).
     pub(crate) weight: usize,
-    /// Оценка байтов операндов на стеке (`Spent::memory`).
+    /// An estimate of the bytes of the operands on the stack (`Spent::memory`).
     pub(crate) bytes: usize,
-    /// Отброшены операнды сверх веса.
+    /// Operands beyond the weight were discarded.
     pub(crate) heavy: bool,
-    /// Состояние начала кадра: с ним сравнивается первая копия `q`; его же берёт узор,
-    /// поставленный цветом в этом кадре ([`crate::PatternRef::start`]; бриф S1-73 П1, Т1).
+    /// The frame start state: the first `q` copy is compared with it; a pattern set as a colour in
+    /// this frame takes it too ([`crate::PatternRef::start`]; brief S1-73 P1, T1).
     pub(crate) origin: Arc<GState<'d>>,
-    /// Свои части состояния вызывающего кадра на входе в этот (`GState::own`: числа
-    /// пунктира и байты): пока этот кадр исполняется, они в `Run::saved_dash` и
+    /// The own parts of the calling frame's state at the entry into this one (`GState::own`: the
+    /// dash numbers and bytes): while this frame is executing, they are in `Run::saved_dash` and
     /// `Run::below_state`.
     pub(crate) caller_state: (usize, usize),
-    /// Начало исполняемого оператора (первый операнд): место его предупреждений.
+    /// The start of the operator being executed (the first operand): the place of its warnings.
     pub(crate) current: usize,
-    /// Пространства `cs`/`CS` в ячейке неокрашенного паттерна: цвет не действует, но
-    /// `scn` паттерна-шейдинга регистрирует его пространство, как gs (Р: В1).
+    /// The spaces `cs`/`CS` in a cell of an uncoloured pattern: the colour does not apply, but
+    /// `scn` of a shading pattern registers its space, as gs does (R: V1).
     pub(crate) shadow: [Option<Arc<crate::color::ColorSpace>>; 2],
-    /// «Брал у вызывающих» (S1-22, правка 4): поиск имени этого кадра или кадра над ним
-    /// ушёл к вызывающим потокам — итог кадра зависит от вызывающих, а `ScopeKey` их не
-    /// знает. При выходе ключ кадра — в `Run::never`, признак — вызывающему кадру, если
-    /// тот не страница: по одному шагу на выход, без обхода кадров на каждом поиске.
+    /// 'Took from the callers' (S1-22, fix 4): the name lookup of this frame or of a frame above it
+    /// went to the calling streams: the result of the frame depends on the callers, and `ScopeKey`
+    /// does not know them. On leaving, the frame key goes to `Run::never`, the feature to the
+    /// calling frame, if it is not a page: one step per leave, without a walk over the frames at
+    /// every lookup.
     pub(crate) borrowed: bool,
-    /// Кадр — глиф Type 3, показанный в `Tr 3`/`Tr 7`, или внутри такого (бриф S1-9,
-    /// Р2): ставится в [`Run::enter`], наследуется вниз; поле ключа переписи.
+    /// The frame is a Type 3 glyph shown in `Tr 3`/`Tr 7`, or inside one (brief S1-9, R2): set in
+    /// [`Run::enter`], inherited downwards; a census key field.
     pub(crate) glyph_hidden: bool,
-    /// `/Default*` по цепочке gs для этого кадра, по ключу (`DefaultKey::index`; бриф
-    /// S1-34, Р10; ревью диффа С2): `None` — ещё не считан; считается при первом выборе
-    /// Device-пространства в кадре или над ним и держится до выхода (`Run::gs_default`).
+    /// `/Default*` by the gs chain for this frame, by key (`DefaultKey::index`; brief S1-34, R10;
+    /// diff review S2): `None` means not read yet; it is computed at the first choice of a Device
+    /// space in the frame or above it and held until leaving (`Run::gs_default`).
     pub(crate) gs_default: [Option<crate::space::GsDefault>; 3],
 }
 
 impl Frame<'_> {
-    /// Сегменты, которые держит кадр сверх начала: открытый путь, повторы `W`, глифы
-    /// текстовой обтравки и своя часть цепочки обтравки.
+    /// The segments that the frame holds beyond the start: the open path, the `W` repeats, the
+    /// glyphs of a text clip and its own part of the clip chain.
     fn segments(&self) -> usize {
         let text = self.text.as_ref().map_or(0, |text| text.clip.len());
         self.path.path.segments.len()
@@ -603,12 +605,12 @@ impl Frame<'_> {
             + self.state.clip_segments.saturating_sub(self.clip_base.0)
     }
 
-    /// Узлы своей части цепочки обтравки.
+    /// The nodes of its own part of the clip chain.
     fn nodes(&self) -> usize {
         self.state.clip_nodes.saturating_sub(self.clip_base.1)
     }
 
-    /// Очистить стек операндов.
+    /// Clear the operand stack.
     pub(crate) fn clear_operands(&mut self) {
         self.operands.clear();
         self.weight = 0;
@@ -616,20 +618,21 @@ impl Frame<'_> {
         self.first = None;
     }
 
-    /// Пунктир и компоненты цвета начала кадра: с ними сравнивается первая копия `q`.
+    /// The dash and the colour components of the frame start: the first `q` copy is compared with
+    /// them.
     pub(crate) fn origin(&self) -> &GState<'_> {
         self.saved.last().unwrap_or(&*self.origin)
     }
 }
 
-/// Запись стека marked content.
+/// An entry of the marked content stack.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Mark {
     pub(crate) hides: bool,
     pub(crate) serial: u64,
 }
 
-/// Новый кадр.
+/// A new frame.
 pub(crate) struct NewFrame<'d> {
     pub(crate) scope: ScopeData<'d>,
     pub(crate) level: Level,
@@ -646,22 +649,22 @@ pub(crate) struct Run<'i, 'd> {
     pub(crate) it: &'i Interpreter<'d>,
     pub(crate) page: &'i Page<'d>,
     pub(crate) sink: &'i mut dyn Sink,
-    /// Исполнений ячеек по плиткам приёмника на странице (предел `tiles`).
+    /// The executions of cells by the sink's tiles on a page (the limit `tiles`).
     pub(crate) tiles: u64,
     pub(crate) skip_repeats: bool,
     /// The forced painting rules of this run ([`crate::Force`]); the counting passes
     /// drop nothing.
     pub(crate) force: crate::Force,
-    /// Перепись: ключ повтора с [`CensusKey`] (бриф S1-9, Р2).
+    /// Census: the repeat key with [`CensusKey`] (brief S1-9, R2).
     pub(crate) census: bool,
     pub(crate) memo: Memo<'d>,
     pub(crate) inks: Registrar,
     pub(crate) frames: Vec<Frame<'d>>,
     pub(crate) marks: Vec<Mark>,
-    /// Ёмкость пометок уровней у gs (`research/29` §2.4; замер З1 `nest_*`, `bmc*`): 100,
-    /// растёт на 100, когда скрытый `BDC` уходит глубже; `EMC` глубже неё — жалоба gs,
-    /// скрытый `BDC` глубже и после роста — gs падает. Предел реализации gs: рисуем по
-    /// стандарту с `pdf.gs_limit` (решение 2026-11-27 о пределах gs).
+    /// The capacity of the level marks in gs (`research/29` §2.4; measurement Z1 `nest_*`, `bmc*`):
+    /// 100, grows by 100 when a hidden `BDC` goes deeper; an `EMC` deeper than it is a gs
+    /// complaint, a hidden `BDC` deeper, even after growth, makes gs crash. A gs implementation
+    /// limit: we draw by the standard with `pdf.gs_limit` (decision 2026-11-27 on the gs limits).
     pub(crate) gs_marks: usize,
     pub(crate) serial: u64,
     pub(crate) hidden: usize,
@@ -672,49 +675,53 @@ pub(crate) struct Run<'i, 'd> {
     pub(crate) never: BTreeSet<ScopeKey>,
     pub(crate) page_context: usize,
     pub(crate) cache: crate::ops::Caches<'d>,
-    /// Сколько кадров создано за прогон.
+    /// How many frames were created in the run.
     pub(crate) made: u64,
-    /// Сегменты кадров ниже верхнего: предел сегментов — на прогон, а не на кадр (ревью
-    /// диффа S1-12, п. 8). Кадр ниже верхнего не меняется, пока не станет верхним.
+    /// The segments of the frames below the top one: the segment limit is per run, not per frame
+    /// (diff review of S1-12, item 8). A frame below the top one does not change until it becomes
+    /// the top one.
     pub(crate) below: usize,
-    /// Узлы обтравки кадров ниже верхнего (`Spent::memory`).
+    /// The clip nodes of the frames below the top one (`Spent::memory`).
     pub(crate) below_nodes: usize,
-    /// Вес и оценка байтов операндов отложенных показов (`Cont::Show`) кадров ниже
-    /// верхнего: в пределе одного стека операндов (перепроверка ревью диффа, Н3).
+    /// The weight and the byte estimate of the operands of the deferred shows (`Cont::Show`) of the
+    /// frames below the top one: within the limit of one operand stack (re-check of the diff
+    /// review, N3).
     pub(crate) deferred: (usize, usize),
-    /// Числа пунктира и оценка байтов копий в стеках `q` всех кадров: пунктиров — в
-    /// пределе одного стека операндов (перепроверка ревью диффа, Н7).
+    /// The dash numbers and the byte estimate of the copies in the `q` stacks of all frames: the
+    /// dashes are within the limit of one operand stack (re-check of the diff review, N7).
     pub(crate) saved_dash: usize,
     pub(crate) saved_bytes: usize,
-    /// Байты склейки частей `/Contents` (`Spent::memory`).
+    /// The bytes of joining the `/Contents` parts (`Spent::memory`).
     pub(crate) joined: usize,
-    /// Временная память последнего отказавшего разбора операнда (оценка
-    /// [`crate::read::bound`]); входит в одну сверку памяти и обнуляется.
+    /// The temporary memory of the last refused operand parse (an estimate [`crate::read::bound`]);
+    /// it enters one memory check and is zeroed.
     pub(crate) transient: usize,
-    /// Свои части текущих состояний кадров ниже верхнего (оценка памяти).
+    /// The own parts of the current states of the frames below the top one (a memory estimate).
     pub(crate) below_state: usize,
-    /// Пункты `pdf.by_standard` чтения текста, уже сказанные на странице.
+    /// The `pdf.by_standard` items of text reading that have already been said on the page.
     pub(crate) said: crate::text::Clauses,
-    /// Пустой буфер операндов с ёмкостью от прошлого оператора: стек операндов кадра
-    /// не выделяется заново на каждый оператор (бриф S1-37, Р8). В оценку памяти не
-    /// входит, как и прежде: она считает операнды, а не ёмкость.
+    /// An empty operand buffer with the capacity from the previous operator: the frame's operand
+    /// stack is not allocated anew for every operator (brief S1-37, R8). It is not in the memory
+    /// estimate, as before: that counts the operands, not the capacity.
     pub(crate) spare: Vec<Object>,
-    /// Покраски, где пространство по `/Default*` у gs другое (бриф S1-34, Р10; бриф S1-49,
-    /// посадка 2).
+    /// The paintings where the space by `/Default*` in gs is different (brief S1-34, R10; brief
+    /// S1-49, part 2).
     pub(crate) default_gs_differs: u64,
-    /// Ячейки узора внутри ячейки того же объекта с другим началом ([`Outcome::pattern_nested`]).
+    /// The pattern cells inside a cell of the same object with a different start
+    /// ([`Outcome::pattern_nested`]).
     pub(crate) pattern_nested: u64,
     /// `gs` inside a text object whose `TK` differs from the current value and is ignored
     /// ([`crate::Outcome::tk_in_text`]).
     pub(crate) tk_in_text: u64,
-    /// Счёт Ц6 (посадка Ц6 S1-50): поиски в форме без своих `/Resources` или в потоке над
-    /// ней, где цепочка gs даёт не то, что по стандарту ([`crate::Outcome::form_resources_differs`]).
+    /// The Ts6 count (part Ts6 of S1-50): the lookups in a form without its own `/Resources` or in
+    /// a stream above it where the gs chain gives not what the standard gives
+    /// ([`crate::Outcome::form_resources_differs`]).
     pub(crate) form_resources_differs: u64,
-    /// Кадров в стеке, чей контекст gs — не их контекст: проба Ц6 идёт, только если их
-    /// больше нуля (ревью диффа Ц6, п. 1).
+    /// The frames in the stack whose gs context is not their own context: the Ts6 probe runs only
+    /// if there are more than zero of them (diff review of Ts6, item 1).
     pub(crate) gs_split: usize,
-    /// Заменённые `/DefaultGray` и `/DefaultCMYK` с профилем (ICCBased, CalGray), раз на
-    /// пространство: заметка `render.default_applied` (бриф S1-49, посадка 2).
+    /// The replaced `/DefaultGray` and `/DefaultCMYK` with a profile (ICCBased, CalGray), once per
+    /// space: the note `render.default_applied` (brief S1-49, part 2).
     pub(crate) default_applied: Vec<(crate::space::DefaultKey, Arc<ColorSpace>)>,
     /// The ICCBased check of the census ([`crate::Interpreter::inks_measured_icc`]): `true` —
     /// the profile is not processed, its `/Alternate` registers plates (S1-50 C7).
@@ -727,7 +734,7 @@ pub(crate) struct Run<'i, 'd> {
 /// R10; brief S1-49, part 2). The name is as before: the S1-34 tests rely on it.
 pub const DEFAULT_RGB_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.5.6: /DefaultGray, /DefaultRGB, /DefaultCMYK are taken from the resources of the current stream; in a soft mask group /DefaultGray and /DefaultCMYK do not replace), gs differs: it looks for them along the chain of streams up to the page, skipping a Device space, an unfit one and the resources of a Type 3 glyph";
 
-/// Байты имени для текстов: до 64 байт.
+/// The bytes of a name for texts: up to 64 bytes.
 pub(crate) fn quoted(bytes: &[u8]) -> String {
     ifpdf_cos::quote(bytes)
 }
@@ -744,8 +751,8 @@ impl<'i, 'd> Run<'i, 'd> {
             page,
             sink,
             tiles: 0,
-            // Режим gs: `/Default*` формы зависит от вызывающих (цепочка gs, бриф S1-34,
-            // Р10; бриф S1-49, посадка 2) — повтор не пропускается.
+            // The gs mode: the `/Default*` of a form depends on the callers (the gs chain, brief
+            // S1-34, R10; brief S1-49, part 2): a repeat is not skipped.
             skip_repeats: repeats != Repeats::Run && !it.gs_mode,
             force: if repeats == Repeats::Run {
                 it.force
@@ -795,9 +802,9 @@ impl<'i, 'd> Run<'i, 'd> {
         self
     }
 
-    /// Числа пунктира, которые держит сохранённое состояние (копия `q` или состояние
-    /// вызывающего потока), — в пределе `operands.value_items` и 128 на прогон: иначе
-    /// `[N чисел] 0 d q` × K держит K пунктиров (перепроверка ревью диффа, Н7).
+    /// The dash numbers that a saved state holds (a `q` copy or the state of the calling stream)
+    /// are within the limit `operands.value_items` and 128 per run: otherwise `[N numbers] 0 d q` ×
+    /// K holds K dashes (re-check of the diff review, N7).
     pub(crate) fn hold_dash(&mut self, dash: usize, place: Option<ObjId>) -> Result<(), Error> {
         self.saved_dash += dash;
         let cap = self.it.options.limits.operands.value_items + OPERANDS;
@@ -812,7 +819,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Прогон и работа — в том числе при отказе.
+    /// The run and the work, also on a refusal.
     pub(crate) fn execute(mut self) -> (Result<Outcome, Error>, Spent) {
         let result = self.drive();
         self.measure();
@@ -831,8 +838,8 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Оценка памяти прогона сейчас: удержанное, прочитанные объекты, склейка и живые
-    /// структуры; наибольшая — в `Spent::memory`.
+    /// The run memory estimate now: what is held, the objects read, the join and the live
+    /// structures; the largest is in `Spent::memory`.
     pub(crate) fn measure(&mut self) {
         let segment = 2 * (std::mem::size_of::<Segment>() + std::mem::size_of::<Span>());
         let node =
@@ -867,8 +874,9 @@ impl<'i, 'd> Run<'i, 'd> {
     fn outcome(self) -> Outcome {
         let mut memo = self.memo;
         if self.default_gs_differs > 0 {
-            // Раз на страницу (бриф S1-34, Р10): по стандарту `/Default*` — из ресурсов
-            // текущего потока; gs ищет его по цепочке потоков к странице (замер Ш0.6).
+            // Once per page (brief S1-34, R10): by the standard `/Default*` comes from the
+            // resources of the current stream; gs looks it up along the chain of streams to the
+            // page (measurement Sh0.6).
             memo.notes.push(Warning {
                 code: crate::BY_STANDARD,
                 text: DEFAULT_RGB_BY_STANDARD.into(),
@@ -898,7 +906,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
-    /// Кадр страницы: части `/Contents` одним потоком.
+    /// The page frame: the `/Contents` parts as one stream.
     fn start(&mut self) -> Result<(), Error> {
         let page = self.page;
         self.memo.page(page)?;
@@ -910,9 +918,9 @@ impl<'i, 'd> Run<'i, 'd> {
         let parts = self.memo.absorb(read);
         let page_id = page.id().unwrap_or(ObjId::new(0, 0));
         let mut decoded = Vec::with_capacity(parts.len());
-        // Склейка частей — копия: повторы одной части в `/Contents` памяти распаковки
-        // не тратят, а склейку растят (ревью безопасности S1-12, п. 1). Её длина с
-        // повторами — в пределах `decoded`.
+        // The join of the parts is a copy: repeats of one part in `/Contents` do not spend the
+        // unpacking memory, but the join grows (security review of S1-12, item 1). Its length with
+        // the repeats is within `decoded`.
         let mut joined = 0usize;
         for (index, part) in parts.iter().enumerate() {
             let bytes = self.memo.decode(part)?;
@@ -981,9 +989,9 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Словарь `/Group` (Р3 п. 1 брифа S1-20): группа для любого словаря, признак
-    /// `/S /Transparency` и пространства из `/CS` и `/ColorSpace` — отдельно. Признаки
-    /// переписи ставит вызывающий ([`Run::group_features`]).
+    /// The `/Group` dictionary (R3 item 1 of brief S1-20): a group for any dictionary, the `/S
+    /// /Transparency` feature and the spaces from `/CS` and `/ColorSpace` separately. The census
+    /// features are set by the caller ([`Run::group_features`]).
     pub(crate) fn group(&mut self, value: &Value) -> Result<Option<Group>, Error> {
         if value.dict().is_none() {
             return Ok(None);
@@ -1026,10 +1034,10 @@ impl<'i, 'd> Run<'i, 'd> {
         }))
     }
 
-    /// Признаки группы прозрачности страницы или формы: `/I`, `/K`, а у изолированной
-    /// (группа страницы изолирована всегда, §11.4.7) — пространство без модели
-    /// (`group_space`, решение координатора S1-20: CalRGB, CalGray, Lab, DeviceN и
-    /// прочие, кроме DeviceGray, DeviceRGB, DeviceCMYK и ICCBased).
+    /// The features of the transparency group of a page or form: `/I`, `/K`, and for an isolated
+    /// one (a page group is always isolated, §11.4.7) a space without a model (`group_space`, the
+    /// coordinator's decision of S1-20: CalRGB, CalGray, Lab, DeviceN and others except DeviceGray,
+    /// DeviceRGB, DeviceCMYK and ICCBased).
     pub(crate) fn group_features(&mut self, group: &Group, page: bool) {
         if group.isolated {
             self.memo.feature(Feature::GroupIsolated);
@@ -1063,19 +1071,19 @@ impl<'i, 'd> Run<'i, 'd> {
         self.frames.last_mut()
     }
 
-    /// Видно ли сейчас: стек marked content без скрывающих записей.
+    /// Whether it is visible now: the marked content stack without hiding entries.
     pub(crate) fn visible(&self) -> bool {
         self.hidden == 0
     }
 
-    /// Войти в область. Пропуск повтора в `inks` и ответ приёмника `Skip` — область не
-    /// исполняется, `leave` приходит сразу. `Ok(true)` — кадр положен.
+    /// Enter a region. A repeat skip in `inks` and the sink reply `Skip`: the region is not
+    /// executed, `leave` comes at once. `Ok(true)`: the frame is pushed.
     pub(crate) fn enter(&mut self, new: NewFrame<'d>) -> Result<bool, Error> {
         if new.level != Level::Page && self.frames.len() > self.it.options.limits.depth {
             return Err(limit("page region nesting limit exceeded", new.object));
         }
-        // Группы масок `inks` исполняет, как формы, с пропуском повторов: их признаки —
-        // в переписи (Р3 п. 7 брифа S1-20), плашек они не дают (`Mode::mask`).
+        // `inks` executes mask groups as forms, with repeat skipping: their features are in the
+        // census (R3 item 7 of brief S1-20); they give no spot colourants (`Mode::mask`).
         let internal_skip = self.skip_repeats
             && new
                 .key
@@ -1096,9 +1104,9 @@ impl<'i, 'd> Run<'i, 'd> {
                 return Ok(false);
             }
         }
-        // Ни область аннотации, ни её вид уровнем вложенности форм у gs не считаются:
-        // вид с цепочкой из 511 форм рисуется, из 512 — нет, как цепочка в содержимом
-        // страницы (Н4 ревью диффа S1-21, части 2; `z2_forms.py`).
+        // Neither the annotation region nor its appearance counts as a form nesting level in gs: an
+        // appearance with a chain of 511 forms is drawn, with 512 it is not, like a chain in the
+        // page content (N4 of the diff review of S1-21, part 2; `z2_forms.py`).
         if new.level == Level::Form {
             self.forms += 1;
             if self.forms >= GS_FORMS {
@@ -1114,8 +1122,9 @@ impl<'i, 'd> Run<'i, 'd> {
             }
         }
         let top = self.marks.last().map_or(0, |mark| mark.serial);
-        // Своя часть цепочки обтравки — сверх общей с вызывающим кадром; у кадра с новым
-        // состоянием (группа мягкой маски, ячейка) общей части нет, кроме начальной.
+        // Its own part of the clip chain is on top of the part shared with the calling frame; a
+        // frame with a new state (a soft mask group, a cell) has no shared part except the initial
+        // one.
         let (clip_base, caller_state) = match self.frames.last() {
             Some(parent) => {
                 self.below += parent.segments();
@@ -1130,19 +1139,20 @@ impl<'i, 'd> Run<'i, 'd> {
             }
             None => ((0, 0), (0, 0)),
         };
-        // Состояние вызывающего кадра ждёт возврата, как копия `q`: его пунктир — в том
-        // же пределе (перепроверка ревью диффа, Н7).
+        // The state of the calling frame waits for the return, as a copy of `q` does: its dash is
+        // within the same limit (re-check of the diff review, N7).
         self.below_state += caller_state.1;
         let place = self.place_of(new.object).0;
         self.hold_dash(caller_state.0, place)?;
         let glyph_hidden = self.frames.last().is_some_and(|parent| parent.glyph_hidden)
             || matches!(new.scope, ScopeData::Glyph { render: 3 | 7, .. });
         let origin = Arc::new(new.state.clone());
-        // `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` потока разбираются при входе, как у
-        // gs (бриф S1-34, Р10; замер Ш0.9; S1-49 §5): у глифа Type 3 и ячейки узора — нет.
+        // `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` of the stream are parsed on entry, as gs
+        // does (brief S1-34, R10; measurement Sh0.9; S1-49 §5): not for a Type 3 glyph and a
+        // pattern cell.
         let entered = (!matches!(new.level, Level::Glyph | Level::Pattern)).then_some(new.context);
-        // Контекст gs (посадка Ц6 S1-50): форма без своих `/Resources` — контекст gs
-        // вызывающего, прочие — свой контекст кадра.
+        // The gs context (part Ts6 of S1-50): a form without its own `/Resources` has the gs
+        // context of the caller, the others have the context of their own frame.
         let gs_context = if new.level == Level::Form && new.inherited.is_some() {
             self.caller_gs_context()
         } else {
@@ -1195,9 +1205,9 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(true)
     }
 
-    /// Поля ключа переписи по состоянию `state` новой области; вызывающий — верхний кадр.
-    /// Корень — аннотация, если над кадром страницы лежит кадр аннотации: он всегда
-    /// второй снизу (`Cont::Annotations`).
+    /// The fields of the census key by the `state` of the new region; the caller is the top frame.
+    /// The root is the annotation if an annotation frame lies above the page frame: it is always
+    /// second from the bottom (`Cont::Annotations`).
     pub(crate) fn census_key(&self, state: &GState<'d>) -> Option<Box<CensusKey>> {
         self.census.then(|| {
             Box::new(CensusKey {
@@ -1231,7 +1241,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
-    /// Предупреждение в месте `at` текущего кадра.
+    /// A warning at the place `at` of the current frame.
     pub(crate) fn note(&mut self, code: &'static str, text: impl Into<String>, at: usize) {
         let (object, offset) = match self.frame() {
             Some(frame) => {
@@ -1251,32 +1261,33 @@ impl<'i, 'd> Run<'i, 'd> {
         });
     }
 
-    /// Класс 2 и А: `pdf.content`.
+    /// Class 2 and A: `pdf.content`.
     pub(crate) fn content(&mut self, text: impl Into<String>, at: usize) {
         self.note("pdf.content", text, at);
     }
 
-    /// Класс Г: `pdf.gs_repair`, оператор пропускается.
+    /// Class G: `pdf.gs_repair`, the operator is skipped.
     pub(crate) fn repair(&mut self, text: impl Into<String>, at: usize) {
         self.note("pdf.gs_repair", text, at);
     }
 
-    /// Класс Гп: `pdf.gs_accepted` — починка gs, принятая решением Ильи по виду
-    /// (решение 2026-11-28): читаем как gs, запись — в `warnings`, страница не отказывает.
+    /// Class Gp: `pdf.gs_accepted`, a gs repair accepted by Ilya's decision on the appearance
+    /// (decision 2026-11-28): we read as gs does, the record is in `warnings`, the page does not
+    /// fail.
     pub(crate) fn accepted(&mut self, text: impl Into<String>, at: usize) {
         self.note("pdf.gs_accepted", text, at);
     }
 
-    /// Класс 1≠: `pdf.gs_reading`.
+    /// Class 1≠: `pdf.gs_reading`.
     pub(crate) fn reading(&mut self, text: impl Into<String>, at: usize) {
         self.note("pdf.gs_reading", text, at);
     }
 
-    /// Один шаг: продолжение или лексема верхнего кадра.
+    /// One step: a continuation or a token of the top frame.
     ///
-    /// Байты, которые шаг провёл через лексер (пробелы, комментарии, лексема, значение
-    /// операнда, данные встроенного изображения), идут в `spent.bytes`: повтор формы
-    /// стоит пропорционально её размеру (ревью безопасности S1-12, п. 3).
+    /// The bytes that the step passed through the lexer (spaces, comments, the token, the operand
+    /// value, the data of an inline image) go to `spent.bytes`: a repeat of a form costs in
+    /// proportion to its size (security review of S1-12, item 3).
     fn step(&mut self) -> Result<(), Error> {
         let Some(frame) = self.frames.last_mut() else {
             return Ok(());
@@ -1287,7 +1298,7 @@ impl<'i, 'd> Run<'i, 'd> {
         let (id, from, len) = (frame.id, frame.pos, frame.content.len());
         let index = self.frames.len() - 1;
         self.token()?;
-        // Кадр шага снимается только в конце своего потока; новые кладутся сверху.
+        // The step frame is taken off only at the end of its stream; new ones go on top.
         let to = match self.frames.get(index) {
             Some(frame) if frame.id == id => frame.pos,
             _ => len,
@@ -1295,7 +1306,7 @@ impl<'i, 'd> Run<'i, 'd> {
         self.lexed(to.saturating_sub(from))
     }
 
-    /// Учёт байтов лексера.
+    /// The lexer byte count.
     pub(crate) fn lexed(&mut self, bytes: usize) -> Result<(), Error> {
         let spent = &mut self.memo.spent;
         spent.bytes = spent.bytes.saturating_add(bytes as u64);
@@ -1308,7 +1319,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Учёт показанного глифа.
+    /// The count of a shown glyph.
     pub(crate) fn glyph(&mut self) -> Result<(), Error> {
         let spent = &mut self.memo.spent;
         spent.glyphs += 1;
@@ -1321,7 +1332,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Лексема верхнего кадра.
+    /// A token of the top frame.
     fn token(&mut self) -> Result<(), Error> {
         let Some(frame) = self.frames.last_mut() else {
             return Ok(());
@@ -1336,7 +1347,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 return self.finish();
             }
             Err(error) => {
-                // Незакрытая строка: до конца потока.
+                // An unclosed string: up to the end of the stream.
                 let at = error.offset.unwrap_or(frame.pos);
                 frame.pos = bytes.len();
                 frame.clear_operands();
@@ -1389,7 +1400,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
-    /// Операнд на стек: правила значений `ifpdf-cos`, последние 128.
+    /// An operand onto the stack: the value rules of `ifpdf-cos`, the last 128.
     fn operand(
         &mut self,
         content: &Arc<Content>,
@@ -1403,8 +1414,8 @@ impl<'i, 'd> Run<'i, 'd> {
         let result = ifpdf_cos::operand(&mut lexer, token, &limits);
         let end = lexer.position();
         if result.is_err() {
-            // Отказавший разбор успел построить часть значения: элементов не больше
-            // предела и не больше прочитанных байтов.
+            // A failed parse managed to build part of the value: the elements are not more than the
+            // limit and not more than the bytes read.
             let items = limits.value_items.min(end.saturating_sub(start) + 1);
             self.transient = self.transient.max(crate::read::bound(items));
         }
@@ -1427,9 +1438,9 @@ impl<'i, 'd> Run<'i, 'd> {
                 if frame.first.is_none() {
                     frame.first = Some(start);
                 }
-                // Новый операнд разобран, пока старые ещё на стеке: наибольшее до
-                // отбрасывания идёт в сверку памяти, даже если отброшенного оператор не
-                // увидит.
+                // The new operand is parsed while the old ones are still on the stack: the largest
+                // one before discarding goes to the memory check, even if the operator will not see
+                // what was discarded.
                 let (items, bytes) = crate::read::measure(&object);
                 let peak = frame.bytes + bytes;
                 if frame.operands.len() >= OPERANDS {
@@ -1439,10 +1450,9 @@ impl<'i, 'd> Run<'i, 'd> {
                     frame.bytes = frame.bytes.saturating_sub(bytes);
                     frame.dropped = true;
                 }
-                // Вес стека — в пределах одного операнда и 128 скаляров: K операндов по
-                // `value_items` иначе держали бы K × предел (ревью диффа S1-12, п. 5), а
-                // операнд после самого большого допустимого массива не сбрасывает его
-                // (перепроверка, Н8).
+                // The stack weight is within one operand and 128 scalars: K operands by
+                // `value_items` would otherwise hold K × the limit (diff review of S1-12, item 5),
+                // and an operand after the largest allowed array does not reset it (re-check, N8).
                 frame.weight += items;
                 frame.bytes += bytes;
                 frame.operands.push(object);
@@ -1489,7 +1499,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
-    /// Оператор: счёт, операнды, исполнение.
+    /// An operator: the count, the operands, the execution.
     fn operator(&mut self, name: &[u8], from: usize, to: usize) -> Result<(), Error> {
         let limits = self.it.options.limits;
         self.memo.spent.operators += 1;
@@ -1539,7 +1549,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 from,
             );
         }
-        // Операнды живут, пока оператор исполняется: сверка после него их видит.
+        // The operands live while the operator executes: the check after it sees them.
         self.transient = self.transient.max(operand_bytes);
         let result = self.dispatch(name, &mut operands, at);
         operands.clear();
@@ -1548,7 +1558,7 @@ impl<'i, 'd> Run<'i, 'd> {
         result
     }
 
-    /// Событие оператора с состоянием верхнего кадра.
+    /// An operator event with the state of the top frame.
     pub(crate) fn emit(&mut self, name: &[u8], operands: &[Object], at: At) {
         let visible = self.visible();
         let Some(frame) = self.frames.last() else {
@@ -1597,7 +1607,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
-    /// Событие рисования. `false` — the operator is dropped by [`crate::Force`]: it
+    /// A drawing event. `false`: the operator is dropped by [`crate::Force`]: it
     /// paints nothing and no tiling cell runs for it; a dropped path with a clip still
     /// reaches the sink, as a path that paints nothing.
     pub(crate) fn paint(&mut self, kind: PaintKind<'_>, spans: &[Span]) -> bool {
@@ -1650,12 +1660,12 @@ impl<'i, 'd> Run<'i, 'd> {
         painted
     }
 
-    /// Span отрезка верхнего кадра.
+    /// The span of a segment of the top frame.
     pub(crate) fn span(&self, at: At) -> Option<Span> {
         self.frame().map(|frame| frame.content.span(at.from, at.to))
     }
 
-    /// Конец потока верхнего кадра.
+    /// The end of the stream of the top frame.
     fn finish(&mut self) -> Result<(), Error> {
         let Some(frame) = self.frames.last_mut() else {
             return Ok(());
@@ -1726,7 +1736,7 @@ impl<'i, 'd> Run<'i, 'd> {
             }
         }
         if page && self.it.options.annotations {
-            // Печатные аннотации — после содержимого страницы, в том же кадре.
+            // The printed annotations come after the page content, in the same frame.
             if let Some(frame) = self.frames.last_mut()
                 && frame.level == Level::Page
                 && !matches!(frame.cont, Some(Cont::Annotations(_)))
@@ -1740,7 +1750,7 @@ impl<'i, 'd> Run<'i, 'd> {
         self.leave()
     }
 
-    /// Выйти из верхней области.
+    /// Leave the top region.
     pub(crate) fn leave(&mut self) -> Result<(), Error> {
         let Some(frame) = self.frames.pop() else {
             return Ok(());
@@ -1764,15 +1774,16 @@ impl<'i, 'd> Run<'i, 'd> {
         }
         let top = self.marks.last().map_or(0, |mark| mark.serial);
         self.sink.leave(&frame.scope.view());
-        // Итог кадра зависит от вызывающих — и итог вызывающего кадра (S1-22, правка 4).
+        // The frame outcome depends on the callers, and so does the outcome of the calling frame
+        // (S1-22, change 4).
         if frame.borrowed
             && let Some(caller) = self.frames.last_mut()
             && caller.level != Level::Page
         {
             caller.borrowed = true;
         }
-        // Ключи пропуска повтора — в счёт удержанного: их столько, сколько разных
-        // входов в области, а это ограничено лишь операторами.
+        // The repeat skip keys count into what is held: there are as many as there are different
+        // entries into regions, and that is limited only by the operators.
         if let Some(key) = frame.key {
             let marks = (self.marks.len(), top) != frame.marks_at;
             let held = key.held();
@@ -1786,7 +1797,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Продолжение верхнего кадра.
+    /// The continuation of the top frame.
     fn resume(&mut self, cont: Cont<'d>) -> Result<(), Error> {
         match cont {
             Cont::Show(show) => {
@@ -1801,7 +1812,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
-    /// Аннотация `next` и продолжение со следующей.
+    /// The annotation `next` and the continuation with the next one.
     fn annotation(&mut self, next: usize) -> Result<(), Error> {
         let list = self.memo.annotations(self.page)?;
         let Some(annotation) = list.get(next) else {
@@ -1813,17 +1824,17 @@ impl<'i, 'd> Run<'i, 'd> {
         crate::ops::annotation(self, annotation.clone(), next)
     }
 
-    /// Встроенное изображение `BI … ID … EI` (§8.9.7).
+    /// An inline image `BI … ID … EI` (§8.9.7).
     fn inline_image(&mut self, content: &Arc<Content>, bi: usize) -> Result<(), Error> {
         crate::ops::inline_image(self, content, bi)
     }
 
-    /// Учёт сегментов: путь, цепочка обтравки и глифы текстовой обтравки.
+    /// The segment count: the path, the clip chain and the glyphs of a text clip.
     pub(crate) fn segments(&mut self) -> Result<(), Error> {
         self.segments_with(0)
     }
 
-    /// Учёт сегментов с `extra` ещё не добавленными: все кадры прогона вместе.
+    /// The segment count with `extra` not yet added: all frames of the run together.
     pub(crate) fn segments_with(&mut self, extra: usize) -> Result<(), Error> {
         let Some(frame) = self.frames.last() else {
             return Ok(());
@@ -1842,7 +1853,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Добавить узел обтравки к состоянию верхнего кадра.
+    /// Add a clip node to the state of the top frame.
     pub(crate) fn push_clip(&mut self, clip: Clip, segments: usize) -> Result<(), Error> {
         let mut nodes = 0;
         let mut place = None;
@@ -1854,16 +1865,16 @@ impl<'i, 'd> Run<'i, 'd> {
             place = Some(frame.content.pos(frame.pos).stream.id());
         }
         self.memo.feature(Feature::ClipPath);
-        // Узел без сегментов (текстовая обтравка без глифов) предел сегментов не
-        // держит: `BT 7 Tr ET` × N — N узлов. Узлы всех кадров — в том же пределе
-        // отдельным счётом (перепроверка ревью диффа, к Н5).
+        // A node without segments (a text clip without glyphs) does not hold the segment limit: `BT
+        // 7 Tr ET` × N makes N nodes. The nodes of all frames are within the same limit, as a
+        // separate count (re-check of the diff review, to N5).
         if self.below_nodes.saturating_add(nodes) > self.it.options.limits.segments {
             return Err(limit("page clip node limit exceeded", place));
         }
         self.segments()
     }
 
-    /// Прямоугольник BBox как путь.
+    /// The BBox rectangle as a path.
     pub(crate) fn rect_path(rect: &Rect) -> Path {
         Path {
             segments: vec![Segment::Rect(
@@ -1876,15 +1887,15 @@ impl<'i, 'd> Run<'i, 'd> {
     }
 }
 
-/// Кадр, чьё содержимое gs исполняет не на месте: ячейка узора и глиф `d1` берутся из
-/// кеша при повторе (`research/29` §2.6; замер З1 п. 14 — `pattern_leak`,
-/// `type3_leak_d1`), группа мягкой маски — при `gs` (ревью диффа части 1, п. 2: у gs
-/// первое рисование после `gs` видно). Протечка marked content из него — починка gs.
+/// A frame whose content gs does not execute in place: a pattern cell and a `d1` glyph are taken
+/// from the cache on a repeat (`research/29` §2.6; measurement Z1 item 14, `pattern_leak`,
+/// `type3_leak_d1`), a soft mask group is executed at `gs` (diff review of part 1, item 2: in gs
+/// the first drawing after `gs` is visible). A marked content leak from it is a gs repair.
 pub(crate) fn cached(level: Level, d1: bool) -> bool {
     matches!(level, Level::Pattern | Level::Mask) || (level == Level::Glyph && d1)
 }
 
-/// Глиф `d1` в верхнем кадре.
+/// A `d1` glyph in the top frame.
 pub(crate) fn frame_d1(frames: &[Frame<'_>]) -> bool {
     frames.last().is_some_and(|frame| frame.mode.d1)
 }

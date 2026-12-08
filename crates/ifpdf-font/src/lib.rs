@@ -45,6 +45,7 @@ pub mod scale;
 mod select;
 mod sfnt;
 mod type1;
+mod unicode;
 
 pub use cff::CidMatrices;
 pub use ifpdf_freetype::Library;
@@ -52,6 +53,7 @@ pub use outline::{Outline, OutlineKey, OutlineSegment, OutlineSource, control_bb
 pub use program::{Format, Key};
 pub use scale::{Resolution, would_cache};
 pub use select::Pick;
+pub use unicode::{FontBox, Source};
 
 use info::Info;
 use lru::Lru;
@@ -149,7 +151,7 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// Имя PDF для текста: печатные ASCII как есть, прочие байты — `#xx`.
+/// A PDF name for text: printable ASCII as is, other bytes as `#xx`.
 fn escape(name: &Name) -> String {
     name.as_bytes()
         .iter()
@@ -256,8 +258,8 @@ pub struct Spent {
     pub decode: usize,
 }
 
-/// Счёт страницы, который ведут и разбор сведений, и выбор глифа: байты сведений
-/// (`Limits::held`) и программ с работой распаковки (`Limits::programs`).
+/// A page count kept by both the data parsing and the glyph choice: the bytes of data
+/// (`Limits::held`) and of programs with decompression work (`Limits::programs`).
 pub(crate) struct Meter {
     held: usize,
     held_limit: usize,
@@ -266,14 +268,14 @@ pub(crate) struct Meter {
 }
 
 impl Meter {
-    /// `bytes` сведений в счёт `held`; сверх предела — `Limit`.
+    /// `bytes` of data into the `held` count; over the limit — `Limit`.
     pub(crate) fn hold(&mut self, bytes: usize) -> Result<(), Refusal> {
         self.room(bytes)?;
         self.held += bytes;
         Ok(())
     }
 
-    /// Хватит ли остатка `held` на `bytes` (без счёта).
+    /// Whether the rest of `held` is enough for `bytes` (without counting).
     pub(crate) fn room(&self, bytes: usize) -> Result<(), Refusal> {
         if self.held.saturating_add(bytes) > self.held_limit {
             return Err(Refusal::Limit {
@@ -284,7 +286,7 @@ impl Meter {
         Ok(())
     }
 
-    /// `bytes` программ или работы распаковки в счёт `programs`.
+    /// `bytes` of programs or of decompression work into the `programs` count.
     pub(crate) fn work(&mut self, bytes: u64) -> Result<(), Refusal> {
         self.programs = self.programs.saturating_add(bytes);
         if self.programs > self.programs_limit {
@@ -297,28 +299,28 @@ impl Meter {
     }
 }
 
-/// Байт записи памяти выбора глифа (`State::picks`): пара и байт управления
-/// таблицы.
+/// Bytes of an entry of the glyph-choice memory (`State::picks`): the pair and the table's control
+/// byte.
 const PICK_WEIGHT: usize = std::mem::size_of::<(u32, (Pick, Option<&'static str>))>() + 1;
 
-/// Состояние шрифта на странице (не вытесняется: малое).
+/// The font's state on a page (not evicted: small).
 struct State {
-    /// Держит `Arc`, чтобы адрес-ключ не достался другому шрифту.
+    /// Holds the `Arc` so that the address key does not go to another font.
     _font: Arc<Font>,
     info: Option<Info>,
     outcome: Result<Program, Refusal>,
     selector: Option<Selector>,
-    /// Правила чтения gs и пункт стандарта, где выбор по стандарту иной (бриф S1-18,
-    /// шаг 5): `None` — у CID-шрифтов (правила те же).
+    /// gs's reading rules and the standard's clause where the choice by the standard differs (brief
+    /// S1-18, step 5): `None` for CID fonts (the rules are the same).
     gs: Option<(Selector, &'static str)>,
     untricked: bool,
-    /// Выбор кода и пункт стандарта, если глиф gs другой.
+    /// The code choice and the standard's clause, if gs's glyph is different.
     picks: HashMap<u32, (Pick, Option<&'static str>)>,
 }
 
 struct Slot<'l> {
     face: Face<'l>,
-    /// Матрица символа и биты осей разрешения, при которых грань задана.
+    /// The glyph matrix and the bits of the resolution axes under which the face is set.
     size: Option<([i32; 4], [u64; 2])>,
 }
 
@@ -327,12 +329,12 @@ struct GlyphKey {
     font: usize,
     gid: u32,
     char_tm: [i32; 4],
-    /// Биты осей разрешения.
+    /// The bits of the resolution axes.
     res: [u64; 2],
 }
 
-/// Пункты `pdf.by_standard` выбора глифа (бриф S1-18, шаг 5; решение Ильи 2026-11-29
-/// «стандарт сильнее gs»): глиф по стандарту не тот, что у gs.
+/// The `pdf.by_standard` clauses of glyph choice (brief S1-18, step 5; Ilya's decision 2026-11-29
+/// 'the standard beats gs'): the glyph by the standard is not the one gs has.
 const TRUETYPE_CLAUSE: &str = "TrueType glyph selection (ISO 32000-1 §9.6.6.4, Table 115)";
 const TYPE1_CLAUSE: &str = "Type 1 encoding (ISO 32000-1 §9.6.6.1, §9.6.6.2, Table 111, Table 114)";
 const SUBSTITUTE_CLAUSE: &str =
@@ -356,18 +358,23 @@ pub struct Fonts<'d, 'l> {
     transient: usize,
     /// The standard clauses of the page's selected glyphs where the gs glyph is different.
     standard: BTreeSet<&'static str>,
+    /// The Unicode chain of text extraction (brief S1-77): per font, the `/ToUnicode` streams
+    /// whose warnings were given, the warnings not yet taken.
+    text: HashMap<usize, unicode::TextFont>,
+    text_streams: BTreeSet<ifpdf_model::ObjId>,
+    text_notes: Vec<ifpdf_model::Warning>,
 }
 
-/// Грань, открытая при чтении программы: в кеш без второй распаковки.
+/// The face opened while reading the program: into the cache without a second decompression.
 struct Opened<'l> {
     face: Face<'l>,
     len: usize,
     before: usize,
-    /// Подтаблицы `cmap` файла у TrueType ([`sfnt::cmap_records`]).
+    /// The `cmap` subtables of a TrueType file ([`sfnt::cmap_records`]).
     cmaps: Option<Vec<(u16, u16)>>,
 }
 
-/// Подтаблицы `cmap` файла — только у TrueType (правила §12.2).
+/// The file's `cmap` subtables — only for TrueType (rules of §12.2).
 fn cmaps_of(program: &Program, bytes: &[u8]) -> Option<Vec<(u16, u16)>> {
     (program.format == Format::TrueType)
         .then(|| sfnt::cmap_records(bytes))
@@ -409,6 +416,9 @@ impl<'d, 'l> Fonts<'d, 'l> {
             memo: info::Memo::default(),
             last: None,
             standard: BTreeSet::new(),
+            text: HashMap::new(),
+            text_streams: BTreeSet::new(),
+            text_notes: Vec::new(),
         })
     }
 
@@ -446,16 +456,16 @@ impl<'d, 'l> Fonts<'d, 'l> {
         let (Some(state), Some(slot)) = (self.states.get_mut(&key), self.faces.get(&key)) else {
             return Err(Refusal::Broken("no font face"));
         };
-        // Ширина — `linearHoriAdvance` без хинтинга, от размера не зависит; размер
-        // нужен грани только до первого глифа.
+        // The width is `linearHoriAdvance` without hinting, independent of the size; the face needs
+        // a size only until the first glyph.
         if slot.size.is_none() {
             size_face(slot, METRICS_TM, Resolution::from(72))?;
         }
         let cid = state.info.as_ref().is_some_and(|i| i.cid.is_some());
         let flags = glyph::flags(program.format, cid) | ifpdf_freetype::LoadFlags::NO_HINTING;
-        // LLP64: координаты глифа ширине не нужны — `linearHoriAdvance` с
-        // `LINEAR_DESIGN` в единицах программы, без масштаба (`FT_Load_Glyph`,
-        // `src/base/ftobjs.c` 2.15.0); размер проверен в `size_face`.
+        // LLP64: glyph coordinates are not needed for the width — `linearHoriAdvance` with
+        // `LINEAR_DESIGN` in program units, unscaled (`FT_Load_Glyph`, `src/base/ftobjs.c` 2.15.0);
+        // the size is checked in `size_face`.
         let loaded = glyph::load(&mut slot.face, pick.gid, flags, &mut state.untricked, None)?;
         let _ = library;
         let (units, vertical) =
@@ -588,7 +598,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
             return Ok(Vec::new());
         }
         let segments = slot.face.outline().map_err(|e| face_error(&e))?;
-        // Насыщенное сложение: начало приходит насыщенным (ревью диффа S1-18, п. 4).
+        // Saturating addition: the start arrives saturated (diff review S1-18, item 4).
         let shift = |p: [i64; 2]| {
             [
                 p[0].saturating_add(origin[0]),
@@ -697,7 +707,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
         if let Some(opened) = opened
             && let Some(Ok(program)) = self.states.get(&key).map(|s| s.outcome.clone())
         {
-            // Отказ здесь (нет сведений) повторится при первом обращении к грани.
+            // A refusal here (no data) will repeat at the first access to the face.
             let _ = self.install(key, &program, opened);
             if matches!(program.how, Some(Substitute::Flags(_))) {
                 self.fit(font, key);
@@ -773,9 +783,9 @@ impl<'d, 'l> Fonts<'d, 'l> {
     ) -> Result<(Info, Program, Opened<'l>), (Option<Info>, Refusal)> {
         match font.kind {
             FontKind::Type3 => return Err((None, Refusal::Later("Type 3 is not a program"))),
-            // Невстроенный MMType1 — «R8+», как прежде; встроенный — как Type 1 (бриф
-            // S1-34, Р4; ISO 32000-1 §9.6.2.3: программа — обычный Type 1; у gs так же,
-            // замер Ш0.3).
+            // A non-embedded MMType1 — 'R8+', as before; an embedded one — like Type 1 (brief
+            // S1-34, R4; ISO 32000-1 §9.6.2.3: the program is an ordinary Type 1; gs does the same,
+            // measurement Sh0.3).
             FontKind::MMType1 if !font.embedded => return Err((None, Refusal::Later("MMType1"))),
             _ => {}
         }
@@ -795,21 +805,22 @@ impl<'d, 'l> Fonts<'d, 'l> {
             Ok(v) => v,
             Err(r) => return Err((Some(info), r)),
         };
-        // Мастера во встроенной программе MMType1 нарушают §9.6.2.3: gs рисует молча, а
-        // повторить его мы не умеем — отказ «R8+» (Р4, правило четырёх случаев).
+        // Masters in an embedded MMType1 program violate §9.6.2.3: gs draws silently, and we cannot
+        // repeat it — refusal 'R8+' (R4, the four-case rule).
         if matches!(font.kind, FontKind::MMType1) && program.masters {
             return Err((
                 Some(info),
                 Refusal::Later("MMType1 (masters in the program)"),
             ));
         }
-        // Матрицы ширины `/W` (до 64 Ки CID) — в счёт `held`, раз на шрифт.
+        // The `/W` width matrices (up to 64 Ki CIDs) count into `held`, once per font.
         let widths = program.cid_widths.as_ref().map_or(0, |w| w.weight());
         if let Err(r) = self.meter.hold(widths) {
             return Err((Some(info), r));
         }
-        // Открытие: программа прошла границы, а FreeType её не открывает — «gs рисует,
-        // мы нет» (Р5). Открытая грань идёт в кеш (`install`) без второй распаковки.
+        // Opening: the program passed the bounds, but FreeType does not open it — 'gs draws, we do
+        // not' (R5). The opened face goes into the cache (`install`) without a second
+        // decompression.
         let before = self.library.memory();
         let len = bytes.len();
         let cmaps = cmaps_of(&program, &bytes);
@@ -869,7 +880,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
                     },
                 ))
             }
-            // Невстроенный CID-шрифт — PDFE CJK Sans (бриф S1-41, Р7, решение 2026-12-01).
+            // A non-embedded CID font — PDFE CJK Sans (brief S1-41, R7, decision 2026-12-01).
             None if info.cid.is_some() => {
                 let bytes = cjk::bytes().map_err(|_| Refusal::Broken("PDFE CJK Sans blob"))?;
                 self.count_program(bytes.len())?;
@@ -888,7 +899,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
                     },
                 ))
             }
-            // Подстановка — та же функция, что у сведений (бриф S1-41, Р12).
+            // Substitution — the same function as for data (brief S1-41, R12).
             None => match substitute
                 .or_else(|| {
                     Some(ifpdf_content::substitute::choose(
@@ -900,10 +911,10 @@ impl<'d, 'l> Fonts<'d, 'l> {
             {
                 Some(((file, bytes), chosen)) => {
                     self.count_program(bytes.len())?;
-                    // Symbol, ZapfDingbats — программа Type 1 со встроенной кодировкой
-                    // D.5, D.6, у ZapfDingbats ещё коды 128–141 AFM (S1-74 П3; бриф S1-74,
-                    // Р3): глиф — ветка программ PS; байты и FontMatrix — как у встроенного
-                    // Type 1 (`program::prepare`, §4.1, §13).
+                    // Symbol, ZapfDingbats — a Type 1 program with the built-in encoding D.5, D.6,
+                    // and for ZapfDingbats also AFM codes 128–141 (S1-74 P3; brief S1-74, R3): the
+                    // glyph is the PS programs branch; bytes and FontMatrix as for an embedded Type
+                    // 1 (`program::prepare`, §4.1, §13).
                     let (bytes, format, matrix) = match chosen {
                         Substitute::Symbolic(_) => {
                             let p = program::prepare(bytes, Key::FontFile)
@@ -991,10 +1002,10 @@ impl<'d, 'l> Fonts<'d, 'l> {
             Some(sel) => sel.apply(&mut face),
             None => {
                 let truetype = program.format == Format::TrueType;
-                // Правила gs — первыми: cmap грани выбирают правила стандарта, последними.
+                // gs's rules first: the standard's rules choose the face's cmap last.
                 let gs = info.cid.is_none().then(|| {
-                    // Подстановка Type 1 (Symbol, ZapfDingbats) — тот же пункт при любом
-                    // `/Subtype` (бриф S1-74, Р3).
+                    // Type 1 substitution (Symbol, ZapfDingbats) — the same clause for any
+                    // `/Subtype` (brief S1-74, R3).
                     let symbolic = matches!(program.how, Some(Substitute::Symbolic(_)));
                     let clause = if info.program.is_none() && (info.type1 || symbolic) {
                         SUBSTITUTE_CLAUSE
@@ -1011,7 +1022,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
                 if self.limits.no_cid_table {
                     selector.drop_cid_table();
                 }
-                // Правила выбора — раз на шрифт, в счёт `held` (ревью диффа, п. 1).
+                // Choice rules — once per font, counted into `held` (diff review, item 1).
                 let weight = selector.weight() + gs.as_ref().map_or(0, |(gs, _)| gs.weight());
                 self.meter.hold(weight)?;
                 state.selector = Some(selector);
@@ -1075,8 +1086,8 @@ impl<'d, 'l> Fonts<'d, 'l> {
             notdef: raw.and_then(|(raw, len)| font.notdef_cid(raw, len)),
         };
         let (pick, differs) = selector.pick(&mut slot.face, code, hint)?;
-        // Глиф gs — по правилам gs на той же грани, затем cmap стандарта обратно. Предел
-        // FreeType — ошибка; прочий отказ gs — глиф другой.
+        // The gs glyph — by gs's rules on the same face, then the standard's cmap back. The
+        // FreeType limit is an error; any other gs refusal means a different glyph.
         let clause = match &state.gs {
             _ if differs => Some(CID_NOTDEF_CLAUSE),
             Some((gs, clause)) => {
@@ -1094,7 +1105,7 @@ impl<'d, 'l> Fonts<'d, 'l> {
         if let Some(clause) = clause {
             self.standard.insert(clause);
         }
-        // Память выбора — в счёт `held` по росту таблицы (ревью диффа, п. 9).
+        // The choice memory counts into `held` by table growth (diff review, item 9).
         let before = state.picks.capacity();
         state.picks.insert(code, (pick, clause));
         let grown = state.picks.capacity().saturating_sub(before);
@@ -1149,16 +1160,15 @@ impl<'d, 'l> Fonts<'d, 'l> {
     }
 }
 
-/// Матрица символа для ширин (`metrics`): 100 pt при 72 dpi; ширина от неё не
-/// зависит (`linearHoriAdvance`, `LINEAR_DESIGN`, без хинтинга). Не 1000 pt: у Type 1
-/// и CFF грань с единичной FontMatrix (upem 1) при разложении §4.3 упирается в
-/// 512 px, и масштаб FreeType 32 768·65 536 = 2³¹ на LLP64 не влезает в `FT_Long` —
-/// ширины из программы отказывали бы на Windows (CI 46187696178).
+/// The glyph matrix for widths (`metrics`): 100 pt at 72 dpi; the width does not depend on it
+/// (`linearHoriAdvance`, `LINEAR_DESIGN`, no hinting). Not 1000 pt: for Type 1 and CFF a face with
+/// an identity FontMatrix (upem 1) runs up to 512 px in the §4.3 decomposition, and the FreeType scale
+/// 32 768·65 536 = 2³¹ does not fit `FT_Long` on LLP64 — widths from the program would be refused
+/// on Windows (CI 46187696178).
 pub(crate) const METRICS_TM: [i32; 4] = [100 << 16, 0, 0, 100 << 16];
 
-/// Размер и матрица грани по матрице символа (§4.3) — единственное место
-/// `FT_Set_Char_Size` и `FT_Set_Transform`; FreeType зовётся только при настоящей
-/// смене (`slot.size`).
+/// The face's size and matrix from the glyph matrix (§4.3) — the only place of `FT_Set_Char_Size`
+/// and `FT_Set_Transform`; FreeType is called only on a real change (`slot.size`).
 fn size_face(
     slot: &mut Slot<'_>,
     char_tm: [i32; 4],
@@ -1180,10 +1190,10 @@ fn size_face(
     Ok(scaled)
 }
 
-/// Отказ на LLP64 (`FT_Long` `bits` бит), где FreeType разошёлся бы с 64-битным уже на
-/// размере ([`scale::llp64_size_overflow`]; ревью диффа S1-18): страница не рисуется
-/// молча иначе, чем на Linux и macOS (принцип 5). Координаты глифа проверяет
-/// [`glyph::Llp64`] перед загрузкой.
+/// A refusal on LLP64 (`FT_Long` of `bits` bits), where FreeType would diverge from the 64-bit one
+/// already at the size ([`scale::llp64_size_overflow`]; diff review S1-18): a page is never
+/// silently drawn differently from Linux and macOS (principle 5). The glyph's coordinates are
+/// checked by [`glyph::Llp64`] before loading.
 pub(crate) fn llp64_size(bits: u32, scaled: &scale::Scaled, upem: u16) -> Result<(), Refusal> {
     if bits == 32 && scale::llp64_size_overflow(scaled, upem) {
         return Err(glyph::llp64_refusal());
@@ -1191,7 +1201,7 @@ pub(crate) fn llp64_size(bits: u32, scaled: &scale::Scaled, upem: u16) -> Result
     Ok(())
 }
 
-/// Проверка глифа на LLP64 при размере `scaled` грани `face` ([`glyph::Llp64`]).
+/// A glyph check on LLP64 at the `scaled` size of the face `face` ([`glyph::Llp64`]).
 fn llp64_glyph(face: &Face<'_>, scaled: scale::Scaled) -> glyph::Llp64 {
     glyph::Llp64 {
         bits: ifpdf_freetype::long_bits(),
@@ -1210,10 +1220,10 @@ pub fn char_tm(
 ) -> Option<[i32; 4]> {
     use ifpdf_content::Matrix;
     let show = Matrix::read(show.map(f64::from), show.map(f64::from));
-    // Деление на разрешение — обращением во float32 матрицы R = diag(f32(rx/72),
-    // f32(ry/72)): множители f32(1/f32(r/72)), а не 72/r в double (`research/25` §4.1,
-    // §21.3, §23 п. 5; на шаге кегля перед скачком ширины рамки через 64·j —
-    // Р-M-150-bitmap). Ось меньше 1 (и не число) — как 1.
+    // Division by resolution — by inversion in the float32 of the matrix R = diag(f32(rx/72),
+    // f32(ry/72)): multipliers f32(1/f32(r/72)), not 72/r in double (`research/25` §4.1, §21.3, §23
+    // item 5; at the point size before the jump of the box width across 64·j — R-M-150-bitmap). An
+    // axis below 1 (or not a number) is taken as 1.
     let [inv_x, inv_y] = res.into().0.map(|r| {
         let axis = (r.max(1.0) / 72.0) as f32;
         f64::from((1.0 / f64::from(axis)) as f32)
@@ -1241,9 +1251,9 @@ pub fn char_tm(
     Some([m0, m2, m1, m3])
 }
 
-/// Рамка глифа в пикселях для решения кэша (§9): рамка самого глифа из метрик FreeType в
-/// единицах программы (§5.1: v·upem·72/(размер·разрешение)), объединённая с
-/// FontBBox (у CID — без объединения), через матрицу символа.
+/// The glyph box in pixels for the cache decision (§9): the box of the glyph itself from the
+/// FreeType metrics in program units (§5.1: v·upem·72/(size·resolution)), united with FontBBox (for
+/// CID, without the union), through the glyph matrix.
 fn cdim(
     face: &Face<'_>,
     loaded: &ifpdf_freetype::Loaded,
@@ -1271,7 +1281,7 @@ fn cdim(
             b[3].max(f[3]),
         ];
     }
-    // m = char_tm × R⁻¹ (§4.1): строка x' — по rx, строка y' — по ry.
+    // m = char_tm × R⁻¹ (§4.1): row x' — by rx, row y' — by ry.
     let [kx, ky] = res.0.map(|r| r / 72.0 / 65536.0 / upem);
     let [xx, xy, yx, yy] = [
         m[0] as f64 * kx,
@@ -1289,14 +1299,14 @@ fn cdim(
     [ext(|p| p[0]), ext(|p| p[1])]
 }
 
-/// Пути корпуса для сверки A5 (шаг 2): признаки программы без рендера.
+/// Corpus paths for the A5 check (step 2): program features without rendering.
 #[doc(hidden)]
 pub mod probe {
     use crate::program::Key;
     use crate::{cff, sfnt};
 
-    /// `tt-nocmap` — TrueType без `cmap`; `cid-cff` — CID-keyed CFF без
-    /// FontMatrix в Top DICT; `type1c-2048` — CFF с FontMatrix 1/2048.
+    /// `tt-nocmap` — TrueType without `cmap`; `cid-cff` — CID-keyed CFF without a FontMatrix in the
+    /// Top DICT; `type1c-2048` — CFF with FontMatrix 1/2048.
     pub fn path(data: &[u8], key: Key) -> Option<&'static str> {
         match key {
             Key::FontFile2 => {
@@ -1326,14 +1336,14 @@ pub mod probe {
         }
     }
 
-    /// CID CID-keyed CFF по charset (без CID 0).
+    /// CIDs of a CID-keyed CFF by charset (without CID 0).
     pub fn cids(data: &[u8]) -> Vec<u32> {
         cff::cids(data).unwrap_or_default()
     }
 
-    /// FontMatrix CFF (голого или в обёртке OpenType) для сухого прогона корпуса (ревью
-    /// диффа S1-18 шага 6, п. 1): есть ли ROS, FontMatrix верхнего словаря и по FD —
-    /// `None` — записи нет, `Some(None)` — битая. Не CFF или битый — `None`.
+    /// The FontMatrix of a CFF (bare or in an OpenType wrapper) for a dry run of the corpus (diff
+    /// review S1-18, step 6, item 1): whether there is a ROS, the FontMatrix of the top dictionary
+    /// and of each FD: `None` — no entry, `Some(None)` — broken. Not CFF or broken — `None`.
     #[allow(clippy::type_complexity)]
     pub fn font_matrices(
         data: &[u8],

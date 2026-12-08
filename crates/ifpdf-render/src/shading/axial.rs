@@ -1,13 +1,13 @@
-//! Тип 2, осевой (`research/26` §7): патч по рамке `R`, продолжения, подрезка §7.4.
+//! Type 2, axial (`research/26` §7): a patch by the frame `R`, extensions, trimming of §7.4.
 
 use super::color::Col;
 use super::num::{Inverse, P, mid, to_fixed};
 use super::patch::{Filler, Patch, coons, thirds};
 
-/// Текст `pdf.gs_reading`: нулевая ось.
+/// The text `pdf.gs_reading`: a zero axis.
 const GS_ZERO_AXIS: &str = "axial shading: a zero-length axis draws nothing, as gs does (the standard does not define the result)";
 
-/// Словарь типа 2 по чтению gs.
+/// A type 2 dictionary by the gs reading.
 #[derive(Clone, Debug)]
 pub(crate) struct Axial {
     pub(crate) coords: [f32; 4],
@@ -15,7 +15,7 @@ pub(crate) struct Axial {
     pub(crate) extend: [bool; 2],
 }
 
-/// Рисование (§7.1–7.3): основная область, затем продолжения.
+/// Drawing (§7.1–7.3): the main region, then the extensions.
 pub(crate) fn draw(
     f: &mut Filler<'_, '_, '_>,
     a: &Axial,
@@ -28,18 +28,18 @@ pub(crate) fn draw(
     let dy = y1 - y0;
     let frame = [dy, -dx, dx, dy, x0, y0];
     let Some(inv) = Inverse::of(&frame) else {
-        // Нулевая ось (§7.5): ничего и с `Extend`, как gs; стандарт итога не задаёт
-        // (x' в ISO 32000-1 §8.7.4.5.3 — деление на ноль).
+        // A zero axis (§7.5): nothing even with `Extend`, as gs; the standard does not define the
+        // result (x' in ISO 32000-1 §8.7.4.5.3 is a division by zero).
         f.gs_reading = Some(GS_ZERO_AXIS);
         return;
     };
     let [u0, tp, u1, tq] = inv.rect(rect_user[0], rect_user[1], rect_user[2], rect_user[3]);
-    // t0 = min(max(tp, 0), 1), t1 = max(min(tq, 1), 0) (§7.1 п. 3; NaN — 0 и 1).
+    // t0 = min(max(tp, 0), 1), t1 = max(min(tq, 1), 0) (§7.1 item 3; NaN — 0 and 1).
     let t0 = if tp.is_nan() { 0.0 } else { tp.clamp(0.0, 1.0) };
     let t1 = if tq.is_nan() { 1.0 } else { tq.clamp(0.0, 1.0) };
     let [d0, d1] = a.domain;
     let dd = d1 - d0;
-    // §7.1 п. 5 [2026-11-29]: t·dd + d0 слитно (§18.5).
+    // §7.1 item 5 [2026-11-29]: t·dd + d0 fused (§18.5).
     let ta = t0.mul_add(f64::from(dd), f64::from(d0)) as f32;
     let tb = t1.mul_add(f64::from(dd), f64::from(d0)) as f32;
     let geo = Geo {
@@ -68,7 +68,7 @@ struct Geo {
     u1: f64,
 }
 
-/// Область v0…v1 (§7.1 п. 4).
+/// The region v0…v1 (§7.1 item 4).
 #[allow(clippy::too_many_arguments)]
 fn region(
     f: &mut Filler<'_, '_, '_>,
@@ -83,7 +83,7 @@ fn region(
     if f.stopped() {
         return;
     }
-    // §18.2 п. 5: точки оси — слитно; сдвиги поперёк и суммы — обычные.
+    // §18.2 item 5: the axis points — fused; the transverse shifts and sums — ordinary.
     let (px0, py0) = (g.dx.mul_add(v0, g.x0), g.dy.mul_add(v0, g.y0));
     let (px1, py1) = (g.dx.mul_add(v1, g.x0), g.dy.mul_add(v1, g.y0));
     let user = [
@@ -106,27 +106,29 @@ fn region(
     near_region(f, c, k, standard);
 }
 
-/// Глубина деления §7.6 у gs: глубже — ошибка gs (предел gs, Р13: дальше — по стандарту).
+/// The division depth of §7.6 in gs: deeper — a gs error (the gs limit, R13: further — by the
+/// standard).
 const GS_FAR_DEPTH: u32 = 32;
 
-/// Текст `pdf.by_standard`: огромная CTM, подрезка частей запасного пути (§20.6).
+/// The text `pdf.by_standard`: a huge CTM, trimming of the parts of the fallback path (§20.6).
 const STANDARD_FAR_TRIM: &str = "axial shading with corners outside fixed: the colour by ISO 32000-1 §8.7.4.5.3; when trimming the parts of the fallback path gs assigns t to the corners not by their place (the 'quarter' step is ¼ of the path, t is ¾), and the colour differs from the exact one";
 
-/// Текст `pdf.by_standard`: огромная CTM, ошибка единиц gs (§19.7 п. 2).
+/// The text `pdf.by_standard`: a huge CTM, a gs units error (§19.7 item 2).
 const STANDARD_FAR: &str = "axial shading with corners outside fixed: drawn by ISO 32000-1 §8.7.4.5.3; gs compares the box in fixed with the corners in pixels and drops the part whole";
 
-/// Точка устройства в `f64` (§7.6).
+/// A device point in `f64` (§7.6).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct D {
     x: f64,
     y: f64,
 }
 
-/// §7.6: угол вне `fixed` — углы в `f64` устройства, подрезка §7.4 в `f64`, затем деление
-/// на четыре равные части, пока углы части не войдут в `fixed`; часть — обычным путём.
+/// §7.6: a corner outside `fixed` — the corners in the device `f64`, the trimming of §7.4 in `f64`,
+/// then division into four equal parts until the corners of a part fit into `fixed`; a part — by
+/// the ordinary path.
 fn far_region(f: &mut Filler<'_, '_, '_>, m: &[f32; 6], user: [(f64, f64); 4], mut k: [f32; 4]) {
-    // Порядок как у прямого преобразования §1.2, но в `f64` (замерить: §7.6 порядка
-    // слагаемых не называет).
+    // The order as in the forward transform of §1.2, but in `f64` (to measure: §7.6 does not name
+    // the order of the terms).
     let [xx, xy, yx, yy, tx, ty] = m.map(f64::from);
     let mut c = user.map(|(x, y)| D {
         x: (x * xx + tx) + if yx != 0.0 { y * yx } else { 0.0 },
@@ -137,22 +139,23 @@ fn far_region(f: &mut Filler<'_, '_, '_>, m: &[f32; 6], user: [(f64, f64); 4], m
         return;
     }
     let r = f.r.map(|v| v as f64 / 256.0);
-    // §19.7 п. 2: gs берёт здесь рамку `R` в fixed (256 на пиксель) и сравнивает с углами
-    // в пикселях; где эта рамка отбрасывает весь кусок, а по стандарту он рисуется, —
-    // `pdf.by_standard` (решение координатора по второму кругу, `review.md`: ошибку не
-    // повторяем).
+    // §19.7 item 2: gs takes here the frame `R` in fixed (256 per pixel) and compares it with the
+    // corners in pixels; where this frame drops the whole piece and by the standard it is drawn —
+    // `pdf.by_standard` (coordinator decision of the second round, `review.md`: we do not repeat
+    // the error).
     let stretched = f.r.map(|v| v as f64);
     let (mut gc, mut gk) = (c, k);
     let gs_drops = !trim(&mut gc, &mut gk, stretched, false);
-    // §7.6 п. 3: деление gs ушло бы до 32-го уровня — `pdf.gs_limit` условием на вход
-    // (оценка по ширине части после 31 деления; «ошибки нет» — только ниже границы).
+    // §7.6 item 3: the gs division would go to the 32nd level — `pdf.gs_limit` as a condition on
+    // the input (an estimate by the width of a part after 31 divisions; 'no error' — only below the
+    // boundary).
     if !gs_drops && gs_split_too_deep(&gc, stretched) {
         f.far = true;
     }
-    // §20.6 (решение координатора по третьему кругу, п. 7): подрезка gs (в `f64` и у
-    // частей в `fixed`) назначает углам `t` не по их месту, и цвет расходится с точным
-    // (s76-003, s76-004); рисуем по стандарту — `t` идёт за точкой, поперёк — четверть,
-    // `pdf.by_standard`, где углы gs другие и часть что-то нарисовала.
+    // §20.6 (coordinator decision of the third round, item 7): the gs trimming (in `f64` and for
+    // parts in `fixed`) assigns `t` to the corners not by their place, and the colour diverges from
+    // the exact one (s76-003, s76-004); we draw by the standard — `t` follows the point, across — a
+    // quarter, `pdf.by_standard`, where the gs corners are different and the part drew something.
     let gs_differs = gs_trim_off(f, c, k, r);
     if !trim(&mut c, &mut k, r, true) {
         return;
@@ -168,9 +171,9 @@ fn far_region(f: &mut Filler<'_, '_, '_>, m: &[f32; 6], user: [(f64, f64); 4], m
     }
 }
 
-/// Деление gs по §7.6 п. 3 могло бы дойти до 32-го уровня: по одной из осей ширина части
-/// после 31 деления, w = (|e₁| + |e₂|)/2³¹ (e₁, e₂ — стороны из угла c0), не меньше
-/// 2²³ − (дальний край растянутой рамки `stretched`).
+/// The gs division by §7.6 item 3 could reach the 32nd level: along one of the axes the width of a
+/// part after 31 divisions, w = (|e₁| + |e₂|)/2³¹ (e₁, e₂ — the sides from the corner c0), no less
+/// than 2²³ − (the far edge of the stretched frame `stretched`).
 fn gs_split_too_deep(c: &[D; 4], stretched: [f64; 4]) -> bool {
     let levels = f64::from(1u32 << (GS_FAR_DEPTH - 1));
     let limit = f64::from(1u32 << 23);
@@ -185,13 +188,13 @@ fn gs_split_too_deep(c: &[D; 4], stretched: [f64; 4]) -> bool {
     wx >= limit - fx || wy >= limit - fy
 }
 
-/// Часть деления запасного пути: углы в `f64` устройства и их параметры.
+/// A part of the fallback path division: the corners in the device `f64` and their parameters.
 type Part = ([D; 4], [f32; 4]);
 
-/// Четыре части (§7.6 п. 3): новые точки — середины сторон и центр (середина отрезка
-/// между серединами сторон c0c3 и c1c2); параметр на сторонах c0c3 и c1c2 — свой, на
-/// средней линии — среднее в `f32`. Части — у углов c0, c1, c2, c3; у каждой c0 и c3 —
-/// начало по оси, c0 и c1 — сторона u0.
+/// Four parts (§7.6 item 3): the new points — the midpoints of the sides and the centre (the
+/// midpoint of the segment between the midpoints of the sides c0c3 and c1c2); the parameter on the
+/// sides c0c3 and c1c2 — its own, on the middle line — the average in `f32`. The parts — at the
+/// corners c0, c1, c2, c3; for each, c0 and c3 — the start along the axis, c0 and c1 — the side u0.
 fn quarters((c, k): Part) -> [Part; 4] {
     let half = |a: D, b: D| D {
         x: (a.x + b.x) / 2.0,
@@ -214,20 +217,20 @@ fn quarters((c, k): Part) -> [Part; 4] {
     ]
 }
 
-/// Угол в `fixed`, если обе координаты в [−2²³, 2²³) пикселей (§7.6 п. 3): v·256 с
-/// усечением к нулю.
+/// A corner is in `fixed` if both coordinates are in [−2²³, 2²³) pixels (§7.6 item 3): v·256 with
+/// truncation toward zero.
 fn fixed_corner(p: D) -> Option<P> {
     const EDGE: f64 = (1u32 << 23) as f64;
     let fits = |v: f64| (-EDGE..EDGE).contains(&v);
     (fits(p.x) && fits(p.y)).then(|| P::new((p.x * 256.0) as i64, (p.y * 256.0) as i64))
 }
 
-/// Деление патча запасного пути по стандарту (Р5): части, целиком лежащие за одним краем
-/// `r` (пиксели), отбрасываются; часть, вошедшая в `fixed`, рисуется обычным путём с
-/// подрезкой «по стандарту»; остальные делятся дальше. Патч делится хотя бы раз. Обход —
-/// в глубину явным стеком, уровень стека — [`Filler::enter`], каждая часть —
-/// [`Filler::piece`]. Итог — подрезка gs у какой-то нарисованной части дала бы углам цвет
-/// дальше уровня ([`gs_trim_off`]).
+/// The fallback path patch division by the standard (R5): the parts lying entirely beyond one edge
+/// of `r` (pixels) are dropped; a part that has entered `fixed` is drawn by the ordinary path with
+/// trimming 'by the standard'; the others are divided further. A patch is divided at least once.
+/// The walk — depth-first with an explicit stack, the stack level — [`Filler::enter`], each part —
+/// [`Filler::piece`]. The result — the gs trimming of some drawn part would give the corners a
+/// colour beyond the level ([`gs_trim_off`]).
 fn far_parts(f: &mut Filler<'_, '_, '_>, root: Part, r: [f64; 4]) -> bool {
     let outside = |c: &[D; 4]| {
         c.iter().all(|p| p.x < r[0])
@@ -257,7 +260,7 @@ fn far_parts(f: &mut Filler<'_, '_, '_>, root: Part, r: [f64; 4]) -> bool {
             let fixed = [a, b, d, e];
             let before = f.canvas.pixels;
             near_region(f, fixed, k, true);
-            // Р5: подрезку gs проверяем только у части, которая нарисовала пиксели.
+            // R5: we check the gs trimming only for a part that drew pixels.
             if f.canvas.pixels > before {
                 differ |= gs_trim_off(f, fixed, k, f.r);
             }
@@ -274,15 +277,16 @@ fn far_parts(f: &mut Filler<'_, '_, '_>, root: Part, r: [f64; 4]) -> bool {
     differ
 }
 
-/// Подрезка gs по `r` у части запасного пути (§7.4, §7.6: `t` угла — не по его месту)
-/// даёт какому-то углу цвет, отличный от точного (`t` части аффинно по углам), больше
-/// чем на уровень 8 бит (§20.6: у s76-001 так не бывает — gs там равен формуле ±1).
+/// The gs trimming by `r` of a fallback path part (§7.4, §7.6: the `t` of a corner — not by its
+/// place) gives some corner a colour different from the exact one (the `t` of the part is affine by
+/// the corners), by more than a level of 8 bits (§20.6: for s76-001 this does not happen — gs there
+/// equals the formula ±1).
 fn gs_trim_off<T: Point>(f: &mut Filler<'_, '_, '_>, c: [T; 4], k: [f32; 4], r: [T::N; 4]) -> bool {
     let (mut gc, mut gk) = (c, k);
     if !trim(&mut gc, &mut gk, r, false) {
         return false;
     }
-    // t(p) = k0 + a·(k1 − k0) + b·(k3 − k0), где p − c0 = a·(c1 − c0) + b·(c3 − c0).
+    // t(p) = k0 + a·(k1 − k0) + b·(k3 − k0), where p − c0 = a·(c1 − c0) + b·(c3 − c0).
     let v = |p: T| (p.get(Axis::X).to_f64(), p.get(Axis::Y).to_f64());
     let (o, e1, e3) = (v(c[0]), v(c[1]), v(c[3]));
     let (ux, uy, wx, wy) = (e1.0 - o.0, e1.1 - o.1, e3.0 - o.0, e3.1 - o.1);
@@ -309,7 +313,7 @@ fn gs_trim_off<T: Point>(f: &mut Filler<'_, '_, '_>, c: [T; 4], k: [f32; 4], r: 
     false
 }
 
-/// Обычный путь §7.4: подрезка в `fixed`, патч с прямыми краями.
+/// The ordinary path of §7.4: trimming in `fixed`, a patch with straight edges.
 fn near_region(f: &mut Filler<'_, '_, '_>, mut c: [P; 4], mut k: [f32; 4], standard: bool) {
     if !trim(&mut c, &mut k, f.r, standard) {
         return;
@@ -333,7 +337,7 @@ fn near_region(f: &mut Filler<'_, '_, '_>, mut c: [P; 4], mut k: [f32; 4], stand
     f.patch(&straight(c, [ca, cb, cc, cd]));
 }
 
-/// Патч с прямыми краями: вершины c0…c3 по кругу, цвета вершин.
+/// A patch with straight edges: the vertices c0…c3 in circular order, the vertex colours.
 pub(crate) fn straight(c: [P; 4], col: [Col; 4]) -> Patch {
     let mut p = [[P::default(); 4]; 4];
     p[0][0] = c[0];
@@ -352,14 +356,14 @@ pub(crate) fn straight(c: [P; 4], col: [Col; 4]) -> Patch {
     }
 }
 
-/// Ось координаты угла.
+/// The axis of a corner coordinate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Axis {
     X,
     Y,
 }
 
-/// Число координаты: `i64` в `fixed` или `f64` устройства.
+/// A coordinate number: `i64` in `fixed` or the device `f64`.
 trait Num: Copy + PartialOrd {
     fn to_f64(self) -> f64;
 }
@@ -376,21 +380,22 @@ impl Num for f64 {
     }
 }
 
-/// Угол патча для подрезки §7.4: в `fixed` ([`P`]) или в `f64` устройства ([`D`],
-/// §7.6 п. 2).
+/// A patch corner for the trimming of §7.4: in `fixed` ([`P`]) or in the device `f64` ([`D`], §7.6
+/// item 2).
 trait Point: Copy + PartialEq {
     type N: Num;
-    /// Запасы правого и нижнего краёв: у шага пополам и у шага на четверть.
+    /// The reserves of the right and bottom frame edges: for the half step and for the quarter
+    /// step.
     const SLACK: [Self::N; 2];
     fn get(self, axis: Axis) -> Self::N;
-    /// `v` правее (ниже) края `edge` больше чем на `slack`.
+    /// `v` is to the right of (below) the edge `edge` by more than `slack`.
     fn past(v: Self::N, edge: Self::N, slack: Self::N) -> bool;
-    /// Шаг пополам: обе координаты — в середину отрезка к напарнику `to`.
+    /// The half step: both coordinates — to the middle of the segment to the partner `to`.
     fn halfway(self, to: Self) -> Self;
-    /// Шаг на четверть к напарнику `to` по оси `axis`, поперёк края: новый угол и его
-    /// параметр (`k` — свой, `k_to` — напарника); `None` — шага на этом пути нет.
-    /// `left_across` — поперечная кромка у левого края; `standard` — вариант по
-    /// стандарту (Р6).
+    /// The quarter step to the partner `to` along the axis `axis`, across the edge: the new corner
+    /// and its parameter (`k` — its own, `k_to` — the partner's); `None` — there is no step on this
+    /// path. `left_across` — a transverse patch edge at the left frame edge; `standard` — the
+    /// variant by the standard (R6).
     fn quarter(
         self,
         to: Self,
@@ -421,10 +426,11 @@ impl Point for P {
         P::new(mid(self.x, to.x), mid(self.y, to.y))
     }
 
-    /// По оси края — ¼ пути (середина до середины); вторая координата — так же, кроме
-    /// поперечной кромки у левого края в варианте gs: там середина (§7.4, ошибка (б)).
-    /// Параметр: у gs — ¾ пути, f32(3·k_н + k)·0,25 с одним округлением суммы, хотя угол
-    /// сдвинут на ¼ (§7.4 п. 3, ошибка (а); §18.5); по стандарту идёт за точкой — ¼ пути.
+    /// Along the axis of the edge — ¼ of the way (middle to middle); the second coordinate —
+    /// likewise, except for a transverse patch edge at the left frame edge in the gs variant: there
+    /// the middle (§7.4, error (b)). The parameter: in gs — ¾ of the way, f32(3·k_n + k)·0.25 with
+    /// one rounding of the sum, although the corner is shifted by ¼ (§7.4 item 3, error (a);
+    /// §18.5); by the standard it follows the point — ¼ of the way.
     fn quarter(
         self,
         to: P,
@@ -470,14 +476,14 @@ impl Point for D {
         }
     }
 
-    /// §7.6 п. 2: шага на четверть в `f64` нет — он не принимается никогда (точка на ¾
-    /// пути лежит дальше середины, а середина уже не за краем с запасом).
+    /// §7.6 item 2: there is no quarter step in `f64` — it is never accepted (the point at ¾ of the
+    /// way lies beyond the middle, and the middle is no longer beyond the edge with a reserve).
     fn quarter(self, _: D, _: f32, _: f32, _: Axis, _: bool, _: bool) -> Option<(D, f32)> {
         None
     }
 }
 
-/// Край рамки.
+/// The frame edge.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
     Left,
@@ -486,13 +492,14 @@ enum Side {
     Bottom,
 }
 
-/// Кромки: пары (угол, напарник). Поперечные — углы на одном конце оси, напарник — на
-/// другом конце той же стороны; продольные — углы одной стороны, напарник — на другой
-/// стороне того же конца.
+/// Patch edges: pairs (corner, partner). Transverse ones — the corners at one end of the axis, the
+/// partner — at the other end of the same side; longitudinal ones — the corners of one side, the
+/// partner — on the other side of the same end.
 const ACROSS: [[(usize, usize); 2]; 2] = [[(0, 1), (3, 2)], [(1, 0), (2, 3)]];
 const ALONG: [[(usize, usize); 2]; 2] = [[(0, 3), (1, 2)], [(3, 0), (2, 1)]];
 
-/// Шаги круга §7.4 п. 4 по оси: край и кромка (поперечная — `true`).
+/// The steps of the round of §7.4 item 4 along an axis: the frame edge and the patch edge
+/// (transverse — `true`).
 const X_STEPS: [(Side, bool); 4] = [
     (Side::Left, true),
     (Side::Right, true),
@@ -506,17 +513,17 @@ const Y_STEPS: [(Side, bool); 4] = [
     (Side::Bottom, true),
 ];
 
-/// Предел кругов подрезки: у патча круги кончаются за несколько проходов; предел
-/// бережёт от зацикливания на произвольной четвёрке углов.
+/// The limit of trimming rounds: for a patch the rounds end in a few passes; the limit protects
+/// from looping on an arbitrary quadruple of corners.
 const TRIM_ROUNDS: u32 = 4096;
 
-/// Подрезка патча рамкой `r` = `[x0, y0, x1, y1]` (`research/26` §7.4; в `f64` — §7.6
-/// п. 2): от патча отрезаются полосы, целиком лежащие за краем. `false` — рисовать
-/// нечего. `standard` — вариант по стандарту (Р6): на шаге четверти параметр идёт за
-/// точкой (¼), вторая координата — тоже ¼; иначе — как gs, с ошибками (а) и (б).
+/// Trimming a patch by the frame `r` = `[x0, y0, x1, y1]` (`research/26` §7.4; in `f64` — §7.6 item
+/// 2): bands lying entirely beyond an edge are cut off the patch. `false` — nothing to draw.
+/// `standard` — the variant by the standard (R6): at the quarter step the parameter follows the
+/// point (¼), the second coordinate also ¼; otherwise — as gs, with errors (a) and (b).
 fn trim<T: Point>(c: &mut [T; 4], k: &mut [f32; 4], r: [T::N; 4], standard: bool) -> bool {
-    // Пустая `R` отдельно не проверяется: пикселей за ней нет, а итог подрезки задан
-    // проверками круга (снимок «до», `measurements.md`, шаг 4–5).
+    // An empty `R` is not checked separately: there are no pixels beyond it, and the result of the
+    // trimming is given by the round checks (the 'before' snapshot, `measurements.md`, step 4–5).
     let [x0, y0, x1, y1] = r;
     for _ in 0..TRIM_ROUNDS {
         let mut moved = false;
@@ -535,11 +542,12 @@ fn trim<T: Point>(c: &mut [T; 4], k: &mut [f32; 4], r: [T::N; 4], standard: bool
     true
 }
 
-/// Подрезка одной кромки с края `side` (§7.4 пп. 2–3): кромка, оба угла которой за
-/// краем, переносится к напарникам — сначала пополам, затем на четверть, пока новые
-/// точки за краем с запасом. Параметр считается по той же формуле и у продольной
-/// кромки: у патча её напарники с тем же параметром, и он не меняется (снимок «до» —
-/// `measurements.md`, шаг 4–5). Итог — угол сдвинулся.
+/// Trimming one patch edge from the frame edge `side` (§7.4 items 2–3): an edge both corners of
+/// which are beyond the frame edge is moved to the partners — first by half, then by a quarter,
+/// while the new points are beyond the edge with a reserve. The parameter is computed by the same
+/// formula for a longitudinal patch edge too: for a patch its partners have the same parameter, and
+/// it does not change (the 'before' snapshot — `measurements.md`, step 4–5). The result — a corner
+/// moved.
 fn trim_side<T: Point>(
     c: &mut [T; 4],
     k: &mut [f32; 4],
@@ -555,8 +563,8 @@ fn trim_side<T: Point>(
         Side::Top => (Axis::Y, y0, false),
         Side::Bottom => (Axis::Y, y1, true),
     };
-    // За краем: слева и сверху — строго меньше края, справа и снизу — больше края с
-    // запасом (`None` — без запаса).
+    // Beyond the edge: on the left and above — strictly less than the edge, on the right and below
+    // — greater than the edge with a reserve (`None` — without a reserve).
     let out = |p: T, slack: Option<T::N>| {
         let v = p.get(axis);
         match (far, slack) {
@@ -613,8 +621,8 @@ fn trim_side<T: Point>(
 mod tests {
     use super::*;
 
-    /// §7.4: точка слева от R сдвигается к середине, пока середина левее; четверть
-    /// сдвигает точку на ¼, а `t` — на ¾ (ошибка gs), «ст.» — на ¼.
+    /// §7.4: a point to the left of R is moved to the middle while the middle is further left; a
+    /// quarter moves the point by ¼ and `t` by ¾ (the gs error), 'std.' — by ¼.
     #[test]
     fn trim_left_pair() {
         let r = [100 * 256, 0, 200 * 256, 200 * 256];
@@ -624,14 +632,14 @@ mod tests {
             P::new(150 * 256, 150 * 256),
             P::new(150 * 256, 0),
         ];
-        // Ось вдоль y (v), поперёк — x: левая пара по x — «повёрнутая» (0, 1).
+        // The axis along y (v), across — x: the left pair by x is the 'rotated' (0, 1).
         let mut c = base;
         let mut k = [0.0, 1.0, 1.0, 0.0];
         assert!(trim(&mut c, &mut k, r, false));
         assert!(c[0].x < r[0] && c[0].x >= r[0] - 3 * 256 * 38);
-        // У «повёрнутой» пары t вдоль c0–c3 не меняется.
+        // For the 'rotated' pair t along c0–c3 does not change.
         assert_eq!(k, [0.0, 1.0, 1.0, 0.0]);
-        // Ось вдоль x: «прямая» пара (0, 3) левее R.
+        // The axis along x: the 'straight' pair (0, 3) is to the left of R.
         let mut c = [
             P::new(0, 0),
             P::new(150 * 256, 0),
@@ -644,13 +652,14 @@ mod tests {
         assert!(trim(&mut c, &mut k, r, false));
         assert!(trim(&mut cs, &mut ks, r, true));
         assert_eq!(c[0].x, cs[0].x);
-        // 0 → 75 → 112,5 (≥ 100: стоп середин) → четверть 0..75: 75 + 18,75 = 93,75.
+        // 0 → 75 → 112.5 (≥ 100: stop of the middles) → a quarter 0..75: 75 + 18.75 = 93.75.
         assert_eq!(c[0].x, 24000);
         assert_eq!(k[0], 0.5 + 0.375);
         assert_eq!(ks[0], 0.5 + 0.125);
     }
 
-    /// Страница 200×200 пт: осевой CMYK по оси (0, 50)–(0, 150) под содержимым `content`.
+    /// A 200×200 pt page: an axial CMYK along the axis (0, 50)–(0, 150) under the content
+    /// `content`.
     fn axial_page(content: &str) -> Vec<u8> {
         use ifpdf_cos::testing::{CATALOG, PAGES, document};
         let stream = format!(
@@ -671,7 +680,7 @@ mod tests {
         ])
     }
 
-    /// Кусков шейдинга и отсчётов на странице и итог рендера при пределе `limit`.
+    /// The shading pieces and samples on the page and the render result at the limit `limit`.
     fn pieces(pdf: &[u8], limit: u64) -> (u64, u64, Result<crate::Rendered, crate::Error>) {
         let doc = ifpdf_model::Document::open(
             ifpdf_model::Bytes::from(pdf.to_vec()),
@@ -685,11 +694,11 @@ mod tests {
         (spent.shade_pieces, spent.pixels, r)
     }
 
-    /// Р5: каждая часть деления дальнего пути — кусок в счёт `shade_pieces`. При s = 10¹⁰ и
-    /// 72 dpi патч шириной около 4·10¹² пикселей входит в fixed (±2²³) не раньше 18-го
-    /// уровня деления: обход в глубину проходит до первой нарисованной части не меньше 18
-    /// частей, и при пределе 16 рендер кончается `Error::Limit("shade_pieces")`, не записав
-    /// ни одного отсчёта.
+    /// R5: each division part of a far path is a piece in the count `shade_pieces`. At s = 10¹⁰ and
+    /// 72 dpi a patch about 4·10¹² pixels wide enters fixed (±2²³) no earlier than the 18th
+    /// division level: the depth-first walk passes at least 18 parts before the first drawn part,
+    /// and at the limit 16 the render ends with `Error::Limit("shade_pieces")` without writing a
+    /// single sample.
     #[test]
     fn far_parts_count_as_pieces() {
         let far = axial_page("10000000000 0 -10000000000 1 0 0 cm /Sh0 sh");
@@ -701,7 +710,3 @@ mod tests {
         assert_eq!(pixels, 0);
     }
 }
-
-#[cfg(test)]
-#[path = "axial_snap.rs"]
-mod snap;

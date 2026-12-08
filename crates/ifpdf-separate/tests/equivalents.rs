@@ -1,18 +1,23 @@
-//! Эквиваленты плашек и композит с плашками (бриф S1-16, Р10, A5; шаг 4).
+//! Spot ink equivalents and the composite with spot inks (brief S1-16, R10, A5; step 4).
 //!
-//! - `refused_equivalent_refuses_the_page`, `unready_equivalent_refuses_the_page` — без
-//!   gs: эквивалент, который не вычисляется (ошибка функции запасного; неготовый вид
-//!   запасного), — отказ страницы без «черновика» (Р10, Р11); в «черновике» — пластины, у
-//!   краски нет `Plane::equivalent`, композит — без неё, с предупреждением.
-//! - `equivalents_and_composite_follow_gs` — на macOS с gs: `Plane::equivalent` плашек =
-//!   числам `%%SeparationColor` `tiffsep` (рецепт с профилями `gsref.txt`), композит
-//!   операции = `p1.tif` gs побайтно; пластины всех страниц равны эталону.
-//!   Страницы: синтетика цвета S1-15 (`color.tsv`, «совпал», набор `gsref`) и случаи
-//!   замеров шага 0 (`measurements.md` М1–М5: З1, З2, первая регистрация, запасные
-//!   ICCBased, Lab, CalRGB, намерение, `All` до регистрации плашки). Случаи «по
-//!   стандарту» (`Expect::StandardAs`, С1–С10 S1-15, решение 2026-11-29 «стандарт
-//!   сильнее gs») — так же, но эталон gs снят с двойника: файла, который gs рисует по
-//!   стандарту. Вне macOS — пропуск; `PDFE_GSREF_SKIP=1` — явный пропуск.
+//! - `refused_equivalent_refuses_the_page`, `unready_equivalent_refuses_the_page` — without gs: an
+//!   equivalent that cannot be computed (a function error of the alternate; a not-ready kind of the
+//!   alternate) — the page is refused without 'draft' (R10, R11); in 'draft' — plates, the ink has
+//!   no `Plane::equivalent`, the composite is without it, with a warning.
+//! - `equivalents_and_composite_follow_gs` — on macOS with gs: `Plane::equivalent` of the spot inks
+//!   = the numbers of `%%SeparationColor` of `tiffsep` (the recipe with the profiles `gsref.txt`),
+//!   the operation composite = gs `p1.tif` byte for byte; the plates of all pages equal the
+//!   reference. Pages: the colour synthetics of S1-15 (`color.tsv`, 'matched', the `gsref` set) and
+//!   the cases of the step 0 measurements (`measurements.md` M1–M5: Z1, Z2, the first registration,
+//!   ICCBased alternates, Lab, CalRGB, intent, `All` before the spot ink registration). The cases
+//!   'by the standard' (`Expect::StandardAs`, S1–S10 of S1-15, decision 2026-11-29 'the standard is
+//!   stronger than gs') — likewise, but the gs reference is taken from the twin: a file that gs
+//!   draws by the standard. Outside macOS — skipped; `PDFE_GSREF_SKIP=1` — an explicit skip.
+//!
+//! Catches: spot ink equivalents ≠ `%%SeparationColor` of gs, plates or the operation composite ≠
+//! gs, an unready equivalent not refusing the page; axes: the page (colour synthetics,
+//! measurements, twins) — the alternate space and its conversion path; spot plates present or
+//! not — the composite with spot inks (S1-81-P7: process-only pages, the first of each family).
 
 #[allow(dead_code)]
 #[path = "../../ifpdf-render/tests/color/cases.rs"]
@@ -23,6 +28,7 @@ mod colorkit;
 mod common;
 mod util;
 
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use common::{Pdf, Set, Temp, cache, gs_ready, input, plates_hash, stream, to_gsref};
@@ -32,8 +38,8 @@ use util::*;
 
 const DPI: u32 = 72;
 
-/// Тип 4 с делением на ноль: функция запасного не вычисляется (как случай `EqT`
-/// `ifpdf-color`; gs молчит и пишет `0 0 0 0`, по брифу S1-15 — отказ).
+/// A type 4 with division by zero: the alternate function is not computed (as the case `EqT` of
+/// `ifpdf-color`; gs is silent and writes `0 0 0 0`, by brief S1-15 — a refusal).
 fn broken() -> Vec<u8> {
     stream(
         "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1]",
@@ -45,13 +51,14 @@ fn render_page(pdf: &[u8], draft: bool) -> Result<Rendered, Error> {
     render_page_with(pdf, draft, &[])
 }
 
-/// [`render_page`]; `kinds` — виды S1-50 в наборе (правила gs: Ц1 серого, Ц2 Lab, Ц3 Cal).
+/// [`render_page`]; `kinds` — the S1-50 kinds in the set (gs rules: Ts1 grey, Ts2 Lab, Ts3 Cal).
 fn render_page_with(pdf: &[u8], draft: bool, kinds: &[ColorKind]) -> Result<Rendered, Error> {
     let doc = common::open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page reads");
     let mut options = common::gs_options(DPI);
     options.draft = draft;
-    // S1-50 Ц5а: имена (а) в наборе — средство пути запасного (`common::NAMES_MEANS`).
+    // S1-50 Ts5a: the names (a) in the set are a means of the alternate path
+    // (`common::NAMES_MEANS`).
     options.unavailable = common::names_means();
     for &kind in kinds {
         options.color_gs = options.color_gs.with(kind);
@@ -59,13 +66,13 @@ fn render_page_with(pdf: &[u8], draft: bool, kinds: &[ColorKind]) -> Result<Rend
     render(&doc, &page, &options)
 }
 
-/// Страницы синтетики цвета, ушедшие из «совпал» по виду Ц1 (бриф S1-50, посадка 1,
-/// «Наборы с эталонами gs»; те же строки, что `KIND_ROWS` набора
-/// `ifpdf-render/tests/color.rs` на `tiffsep`, причины — там): по стандарту DeviceGray →
-/// K = 1 − g без кривой и без намерения, ICCBased sGrey — своим профилем; gs — кривая K
-/// по намерению и связь «первого события». Свои пластины ≠ gs, счёт Ц1 > 0; с видом Ц1 в
-/// наборе пластины и эквиваленты = gs. Композит операции `separate` с gs не сверяется:
-/// у API операции переключателя видов нет (бриф S1-50: в API — только `bpc`).
+/// Colour synthetics pages that left 'matched' by kind Ts1 (brief S1-50, part 1, 'Sets with gs
+/// references'; the same lines as `KIND_ROWS` of the set `ifpdf-render/tests/color.rs` on
+/// `tiffsep`, the reasons are there): by the standard DeviceGray → K = 1 − g without a curve and
+/// without an intent, ICCBased sGrey — by its own profile; gs — the K curve by the intent and the
+/// link of the 'first event'. Our plates ≠ gs, the Ts1 count > 0; with kind Ts1 in the set the
+/// plates and equivalents = gs. The composite of the `separate` operation is not compared with gs:
+/// the operation API has no kind switch (brief S1-50: in the API — only `bpc`).
 const GRAY_ROWS: &[&str] = &[
     "§10-G",
     "§10-G18",
@@ -87,13 +94,14 @@ const GRAY_ROWS: &[&str] = &[
     "О-cache-intent",
 ];
 
-/// Страницы, ушедшие из «совпал» по видам Ц2 и Ц3 (бриф S1-50, посадка 2; те же строки
-/// `tiffsep`, что `KIND_ROWS` набора `ifpdf-render/tests/color.rs`, и страница замера М3):
-/// страница, вид и причина. По стандарту пластины или эквиваленты ≠ gs, счёт каждого вида
-/// строки > 0; с видами строки в наборе (и Ц1, если страница в [`GRAY_ROWS`]) пластины и
-/// эквиваленты = gs; композит операции с gs не сверяется (как у [`GRAY_ROWS`]).
+/// Pages that left 'matched' by kinds Ts2 and Ts3 (brief S1-50, part 2; the same `tiffsep` lines as
+/// `KIND_ROWS` of the set `ifpdf-render/tests/color.rs`, and the page of measurement M3): page,
+/// kind and reason. By the standard the plates or equivalents ≠ gs, the count of each kind of the
+/// line > 0; with the kinds of the line in the set (and Ts1, if the page is in [`GRAY_ROWS`]) the
+/// plates and equivalents = gs; the operation composite is not compared with gs (as for
+/// [`GRAY_ROWS`]).
 const LAB_CAL_ROWS: &[(&str, ColorKind, &str)] = &[
-    // §10, семейство G: и CalGray (Ц1 — по `GRAY_ROWS`).
+    // §10, family G: and CalGray (Ts1 — by `GRAY_ROWS`).
     ("§10-G", ColorKind::Cal, common::CAL_WHY),
     ("§10-R", ColorKind::LabWhite, common::LAB_WHITE_WHY),
     ("И-calrgb-0", ColorKind::Cal, common::CAL_WHY),
@@ -102,7 +110,7 @@ const LAB_CAL_ROWS: &[(&str, ColorKind, &str)] = &[
     ("И-calgray-1", ColorKind::Cal, common::CAL_WHY),
     ("О-lab-OP0", ColorKind::LabWhite, common::LAB_WHITE_WHY),
     ("О-lab-OP1", ColorKind::LabWhite, common::LAB_WHITE_WHY),
-    // Запасное CalRGB D65 γ 2,2 плашки `C0`: пластины = gs, эквивалент ≠.
+    // The CalRGB D65 γ 2.2 alternate of spot ink `C0`: plates = gs, equivalent ≠.
     ("М3 icc lab calrgb", ColorKind::Cal, common::CAL_WHY),
     // S1-50 landing 8 (D:312): C12 in the set of this row — ISO 18619 at Saturation from PSO
     // leaves gs (the lcms black point compensation); the `tiffsep` row of `color.rs`.
@@ -113,7 +121,7 @@ const LAB_CAL_ROWS: &[(&str, ColorKind, &str)] = &[
     ),
 ];
 
-/// Виды S1-50 строки `name`: Ц1 по [`GRAY_ROWS`], Ц2 и Ц3 по [`LAB_CAL_ROWS`].
+/// The S1-50 kinds of the line `name`: Ts1 by [`GRAY_ROWS`], Ts2 and Ts3 by [`LAB_CAL_ROWS`].
 fn kinds_of(name: &str) -> Vec<ColorKind> {
     let gray = GRAY_ROWS.contains(&name).then_some(ColorKind::Gray);
     gray.into_iter()
@@ -126,8 +134,8 @@ fn kinds_of(name: &str) -> Vec<ColorKind> {
         .collect()
 }
 
-/// Две плашки: `Good` с запасным DeviceCMYK рисуется напрямую, `Bad` с запасным `bad` —
-/// `bad_ops` (рисование или одна регистрация `cs`).
+/// Two spot inks: `Good` with the alternate DeviceCMYK is painted directly, `Bad` with the
+/// alternate `bad` — `bad_ops` (painting or one registration `cs`).
 fn two_spots(bad: &str, bad_ops: &str, objects: Vec<Vec<u8>>) -> Vec<u8> {
     let mut pdf = Pdf::new(
         "0 0 8 8",
@@ -141,10 +149,10 @@ fn two_spots(bad: &str, bad_ops: &str, objects: Vec<Vec<u8>>) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Без «черновика» — отказ страницы с видом `kind` задачи `task`, у операции — полный
-/// текст `text`: причина и краска (ревью диффа шага 4, п. 1); в «черновике» —
-/// `Plane::equivalent` только у `Bad` нет, композит операции = композиту пластин с
-/// эквивалентом и предупреждение о `Bad`; `painted` — краска `Bad` на пластине есть.
+/// Without 'draft' — a page refusal with the kind `kind` of the task `task`, the operation has the
+/// full text `text`: the reason and the ink (diff review of step 4, item 1); in 'draft' — only
+/// `Bad` has no `Plane::equivalent`, the operation composite = the composite of the plates with an
+/// equivalent and a warning about `Bad`; `painted` — the ink of `Bad` is on the plate.
 fn check_refusal(pdf: &[u8], task: &str, kind: &str, painted: bool, text: &str) {
     match render_page(pdf, false) {
         Err(Error::NotReady(missing)) => assert!(
@@ -153,7 +161,7 @@ fn check_refusal(pdf: &[u8], task: &str, kind: &str, painted: bool, text: &str) 
                 .any(|m| m.task == task && m.kinds.iter().any(|k| k.contains(kind))),
             "{missing:?}"
         ),
-        other => panic!("ждали NotReady «{task}», вышло {:?}", other.map(|_| "Ok")),
+        other => panic!("expected NotReady '{task}', got {:?}", other.map(|_| "Ok")),
     }
     let engine = engine();
     let refused = run(
@@ -166,9 +174,9 @@ fn check_refusal(pdf: &[u8], task: &str, kind: &str, painted: bool, text: &str) 
         pdf,
     );
     assert_eq!(error_code(&refused).as_deref(), Some("render.not_ready"));
-    assert_eq!(error_text(&refused), text, "текст отказа");
+    assert_eq!(error_text(&refused), text, "refusal text");
 
-    let rendered = render_page(pdf, true).expect("черновик");
+    let rendered = render_page(pdf, true).expect("draft");
     let planes = &rendered.plates.planes;
     let named: Vec<(&[u8], bool)> = planes
         .iter()
@@ -218,14 +226,14 @@ fn check_refusal(pdf: &[u8], task: &str, kind: &str, painted: bool, text: &str) 
     let (w, h) = (rendered.plates.width, rendered.plates.height);
     let want = tiff_composite(w, h, &inks, DPI, TiffCompression::Lzw, u64::MAX).unwrap();
     assert_eq!(output(&draft, "p1.tif").bytes, want);
-    // Краска `Bad` на пластине есть (если рисовалась), в композит не вошла.
+    // The ink of `Bad` is on the plate (if it was painted), it did not enter the composite.
     let Samples::U8(bad) = &planes[5].samples else {
         unreachable!()
     };
     assert_eq!(bad.iter().any(|&v| v > 0), painted);
 }
 
-/// Ошибка функции запасного: жалоба «Илья: gs_repair» с видом «эквивалент: …».
+/// An alternate function error: the complaint 'Ilya: gs_repair' with the kind 'equivalent: …'.
 #[test]
 fn refused_equivalent_refuses_the_page() {
     let pdf = two_spots(
@@ -243,9 +251,10 @@ fn refused_equivalent_refuses_the_page() {
     );
 }
 
-/// Неготовый вид запасного (CalRGB без девяти чисел `/Matrix`) у плашки, которую только
-/// зарегистрировали (`cs` без рисования: пластина есть, З4): `R5+` с признаком Separation
-/// — пространства первой регистрации. Рисование такой плашки — неготовое уже в проходе.
+/// A not-ready kind of the alternate (CalRGB without nine numbers of `/Matrix`) at a spot ink that
+/// was only registered (`cs` without painting: the plate exists, Z4): `R5+` with the Separation
+/// attribute — of the space of the first registration. Painting such a spot ink is already not
+/// ready in the pass.
 #[test]
 fn unready_equivalent_refuses_the_page() {
     let pdf = two_spots(
@@ -271,9 +280,9 @@ fn unready_equivalent_refuses_the_page() {
     }
 }
 
-// ---------- сверка с gs ----------
+// ---------- comparison with gs ----------
 
-/// Страницы замеров шага 0: имя и PDF. Клетки 4 × 4 pt, профили — набор `gsref`.
+/// Pages of the step 0 measurements: name and PDF. Cells 4 × 4 pt, profiles — the set `gsref`.
 fn measured_pages() -> Vec<(String, Vec<u8>)> {
     let cmyk =
         |c1: &str| format!("<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [{c1}] /N 1 >>");
@@ -286,7 +295,7 @@ fn measured_pages() -> Vec<(String, Vec<u8>)> {
         pdf.objects = objects;
         pages.push((name.to_string(), pdf.bytes()));
     };
-    // З1, З2: Separation с запасным DeviceCMYK и DeviceRGB.
+    // Z1, Z2: Separation with the alternate DeviceCMYK and DeviceRGB.
     page(
         "З1-З2 separation",
         format!(
@@ -304,7 +313,8 @@ fn measured_pages() -> Vec<(String, Vec<u8>)> {
         ),
         Vec::new(),
     );
-    // DeviceN (x, y) → (0,3x, 0,6y, 0, 0); с `/Colorants` у DX — запись главнее функции.
+    // DeviceN (x, y) → (0.3x, 0.6y, 0, 0); with `/Colorants` at DX — the entry outweighs the
+    // function.
     let devn = stream(
         "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
         b"{ 0.6 mul exch 0.3 mul exch 0 0 }",
@@ -325,7 +335,7 @@ fn measured_pages() -> Vec<(String, Vec<u8>)> {
         format!("/ColorSpace << /N [/DeviceN [/DX /DY] /DeviceCMYK 5 0 R {colorants}] >>"),
         vec![devn.clone()],
     );
-    // Одно имя с двумя запасными — по первой регистрации, оба порядка (М1, М2).
+    // One name with two alternates — by the first registration, both orders (M1, M2).
     for (name, first, second) in [("З2 first A-B", "A", "B"), ("З2 first B-A", "B", "A")] {
         page(
             name,
@@ -358,7 +368,7 @@ fn measured_pages() -> Vec<(String, Vec<u8>)> {
             vec![devn.clone()],
         );
     }
-    // Запасные ICCBased (sRGB), Lab, CalRGB (М3).
+    // The alternates ICCBased (sRGB), Lab, CalRGB (M3).
     let srgb = stream("/N 3", common::SRGB);
     page(
         "М3 icc lab calrgb",
@@ -379,7 +389,7 @@ fn measured_pages() -> Vec<(String, Vec<u8>)> {
         ),
         vec![srgb],
     );
-    // Намерение (М5): без `ri`; `ri` и `/RI` до `cs`; `ri` после `cs`; `q … cs Q`.
+    // The intent (M5): without `ri`; `ri` and `/RI` before `cs`; `ri` after `cs`; `q … cs Q`.
     let intent = "/ColorSpace << /R [/Separation /SpotR /DeviceRGB << /FunctionType 2 /Domain \
                   [0 1] /C0 [0 0 0] /C1 [1 0 0] /N 1 >>] >> /ExtGState << /P << /RI \
                   /Perceptual >> >>";
@@ -398,7 +408,8 @@ fn measured_pages() -> Vec<(String, Vec<u8>)> {
             Vec::new(),
         );
     }
-    // `All` до регистрации плашки (М4): её пластина несёт тон `All` и входит в композит.
+    // `All` before the spot ink registration (M4): its plate carries the tone `All` and enters the
+    // composite.
     page(
         "М4 all",
         format!(
@@ -421,10 +432,10 @@ fn measured_pages() -> Vec<(String, Vec<u8>)> {
     pages
 }
 
-/// Страницы «по стандарту» для эквивалента (С1–С5 S1-15, решение 2026-11-29 «стандарт
-/// сильнее gs»): у плашки функция оттенка, которую gs на тоне 1 (Separation) или в
-/// единичном векторе (DeviceN) вычисляет не по стандарту. Имя, страница, двойник — та же
-/// плашка с функцией, которую gs вычисляет по стандарту.
+/// Pages 'by the standard' for the equivalent (S1–S5 of S1-15, decision 2026-11-29 'the standard is
+/// stronger than gs'): a spot ink has a tint function that gs computes not by the standard at tone
+/// 1 (Separation) or at the unit vector (DeviceN). Name, page, twin — the same spot ink with a
+/// function that gs computes by the standard.
 fn standard_pages() -> Vec<(String, Vec<u8>, Vec<u8>)> {
     let cell = |k: usize| format!("{} 0 4 4 re f", 4 * k);
     let page = |space: &str, content: &str, objects: Vec<Vec<u8>>| {
@@ -441,8 +452,8 @@ fn standard_pages() -> Vec<(String, Vec<u8>, Vec<u8>)> {
         )
     };
     let mut pages = Vec::new();
-    // С5: `gt not` — на тоне 1 по стандарту ложь (C = 1), у gs `true not` — истина
-    // (C = 0,5). Двойник — `le`.
+    // S5: `gt not` — at tone 1 by the standard false (C = 1), in gs `true not` — true (C = 0.5).
+    // The twin — `le`.
     pages.push((
         "С5 not".to_string(),
         page(
@@ -456,8 +467,8 @@ fn standard_pages() -> Vec<(String, Vec<u8>, Vec<u8>)> {
             vec![calc("0 1", "{ dup 0.7 le { 0.5 mul } if 0.2 0 0 }")],
         ),
     ));
-    // С5 только регистрацией (`cs` без рисования, пластина пуста): `pdf.by_standard` даёт
-    // один путь эквивалента (ревью диффа шага 4, п. 6).
+    // S5 by registration only (`cs` without painting, the plate is empty): `pdf.by_standard` gives
+    // one equivalent path (diff review of step 4, item 6).
     let only_cs = "0.2 0 0 0 k 0 0 8 8 re f /S cs";
     pages.push((
         "С5 not, только cs".to_string(),
@@ -472,9 +483,9 @@ fn standard_pages() -> Vec<(String, Vec<u8>, Vec<u8>)> {
             vec![calc("0 1", "{ dup 0.7 le { 0.5 mul } if 0.2 0 0 }")],
         ),
     ));
-    // С2: тип 3 с `/Domain [0 2] /Bounds [1]` — тон 1 ровно на границе: по стандарту
-    // правая подфункция (`0 0,6 0 0`), у gs левая (`0,4 0 0 0`; ревью диффа шага 4, п. 2).
-    // Двойник — тип 4 с тем же значением на [0, 1].
+    // S2: type 3 with `/Domain [0 2] /Bounds [1]` — tone 1 exactly on the boundary: by the standard
+    // the right subfunction (`0 0.6 0 0`), in gs the left (`0.4 0 0 0`; diff review of step 4, item
+    // 2). The twin — type 4 with the same value on [0, 1].
     let bounds = "[/Separation /SpotBounds /DeviceCMYK << /FunctionType 3 /Domain [0 2] \
                   /Functions [5 0 R 6 0 R] /Bounds [1] /Encode [0 1 0 1] >>]";
     let sub = |c0: &str, c1: &str| {
@@ -496,8 +507,8 @@ fn standard_pages() -> Vec<(String, Vec<u8>, Vec<u8>)> {
             )],
         ),
     ));
-    // С4: вход за `/Domain` [0,2 0,7] — по стандарту зажат (тон 1 → 0,7). Двойник — зажим
-    // в программе при `/Domain [0 1]`.
+    // S4: an input beyond `/Domain` [0.2 0.7] — clamped by the standard (tone 1 → 0.7). The twin —
+    // a clamp in the program at `/Domain [0 1]`.
     pages.push((
         "С4 domain".to_string(),
         page(
@@ -515,7 +526,7 @@ fn standard_pages() -> Vec<(String, Vec<u8>, Vec<u8>)> {
             )],
         ),
     ));
-    // С4 у DeviceN: ноль единичного вектора тоже зажат (в 0,2).
+    // S4 at DeviceN: the zero of the unit vector is clamped too (to 0.2).
     let devn = "[/DeviceN [/DomA /DomB] /DeviceCMYK 5 0 R]";
     let devn_ops = format!("/S cs 1 0 scn {} 0 1 scn {}", cell(0), cell(1));
     let clamp = "dup 0.2 lt { pop 0.2 } if dup 0.7 gt { pop 0.7 } if";
@@ -538,8 +549,8 @@ fn standard_pages() -> Vec<(String, Vec<u8>, Vec<u8>)> {
             )],
         ),
     ));
-    // С3 у типа 4: первый выход 1,5 при `/Range [0 0,6 …]` — по стандарту 0,6, у gs 1,5
-    // (зажим DeviceCMYK — 1). Двойник — зажим в программе.
+    // S3 at type 4: the first output 1.5 at `/Range [0 0.6 …]` — by the standard 0.6, in gs 1.5
+    // (the DeviceCMYK clamp — 1). The twin — a clamp in the program.
     pages.push((
         "С3 type 4 range".to_string(),
         page(
@@ -559,8 +570,8 @@ fn standard_pages() -> Vec<(String, Vec<u8>, Vec<u8>)> {
             )],
         ),
     ));
-    // С3 у типа 3: свой `/Range` по стандарту зажимает выход подфункции. Двойник — тот же
-    // `/Range` у подфункций типа 2 (gs его применяет), у типа 3 — без него.
+    // S3 at type 3: its own `/Range` by the standard clamps the subfunction output. The twin — the
+    // same `/Range` at type 2 subfunctions (gs applies it), at type 3 — without it.
     let t2 = |c0: &str, c1: &str, range: &str| {
         format!("<< /FunctionType 2 /Domain [0 1]{range} /C0 [{c0}] /C1 [{c1}] /N 1 >>")
             .into_bytes()
@@ -591,8 +602,9 @@ fn standard_pages() -> Vec<(String, Vec<u8>, Vec<u8>)> {
             ],
         ),
     ));
-    // С1: тип 0 `/Order 3` с `/Encode [3 0]` — по стандарту тон 1 → отсчёт 0, gs `/Encode`
-    // не учитывает (отсчёт 3). Двойник — `/Order 1` (на узле сетки тот же отсчёт).
+    // S1: type 0 `/Order 3` with `/Encode [3 0]` — by the standard tone 1 → sample 0, gs does not
+    // take `/Encode` into account (sample 3). The twin — `/Order 1` (at a grid node the same
+    // sample).
     let samples: Vec<u8> = [
         [0x33, 0x10, 0, 0],
         [0x80, 0x20, 0, 0],
@@ -625,8 +637,8 @@ fn standard_pages() -> Vec<(String, Vec<u8>, Vec<u8>)> {
     pages
 }
 
-/// Известное расхождение страницы «по стандарту»: свой эквивалент ≠ `%%SeparationColor`
-/// gs на самой странице (иначе строка устарела), у рендера и операции — `pdf.by_standard`.
+/// A known divergence of a page 'by the standard': our equivalent ≠ gs `%%SeparationColor` on the
+/// page itself (otherwise the line is stale), the render and the operation have `pdf.by_standard`.
 fn differs_from_gs(
     cache: &gsref::Cache,
     dir: &std::path::Path,
@@ -644,7 +656,7 @@ fn differs_from_gs(
         .any(|w| w.code == ifpdf_color::BY_STANDARD)
     {
         errors.push(format!(
-            "{name}: у рендера нет {}",
+            "{name}: the render has no {}",
             ifpdf_color::BY_STANDARD
         ));
     }
@@ -665,7 +677,7 @@ fn differs_from_gs(
         .any(|m| m.code == ifpdf_color::BY_STANDARD)
     {
         errors.push(format!(
-            "{name}: у операции нет {}",
+            "{name}: the operation has no {}",
             ifpdf_color::BY_STANDARD
         ));
     }
@@ -689,8 +701,7 @@ fn differs_from_gs(
                 .collect();
             if ours == theirs {
                 errors.push(format!(
-                    "{name}: по стандарту, а эквиваленты совпали с gs ({ours:?}): страница \
-                     устарела"
+                    "{name}: by the standard, yet the equivalents matched gs ({ours:?}): the page is stale"
                 ));
             }
         }
@@ -699,19 +710,22 @@ fn differs_from_gs(
     errors
 }
 
-/// Эталон gs строится одним процессом разом.
+/// The gs reference is built by one process at once.
 static GS: Mutex<()> = Mutex::new(());
 
-/// Страница `pdf` против эталона `tiffsep` с композитом, снятого с `reference_pdf`
-/// (у «совпал» — та же страница, у «по стандарту» — двойник): ошибки строками и число
-/// плашек. Пластины должны быть равны эталону: тогда сверяется и композит.
+/// The page `pdf` against the `tiffsep` reference with the composite, taken from `reference_pdf`
+/// (for 'matched' — the same page, for 'by the standard' — the twin): errors as lines and the count
+/// of spot inks. The plates must equal the reference: then the composite is compared too. `None`
+/// — the page is skipped by the rule of [`kept`] and not rendered; `families` — the families
+/// whose page without spot plates already ran.
 fn against_gs(
     cache: &gsref::Cache,
     dir: &std::path::Path,
     name: &str,
     pdf: &[u8],
     reference_pdf: &[u8],
-) -> (Vec<String>, usize) {
+    families: &mut BTreeSet<String>,
+) -> Option<(Vec<String>, usize)> {
     let mut errors = Vec::new();
     let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, DPI);
     recipe.profiles = Some(Set::Gsref.recipe());
@@ -722,10 +736,13 @@ fn against_gs(
     };
     let reference = match reference {
         Ok((reference, _)) => reference,
-        Err(e) => return (vec![format!("{name}: нет эталона gs: {e:?}")], 0),
+        Err(e) => return Some((vec![format!("{name}: нет эталона gs: {e:?}")], 0)),
     };
+    if !kept(name, &reference, families) {
+        return None;
+    }
     let Some(composite) = &reference.composite else {
-        return (vec![format!("{name}: у эталона нет композита")], 0);
+        return Some((vec![format!("{name}: у эталона нет композита")], 0));
     };
     let theirs: Vec<(Vec<u8>, Option<[u16; 4]>)> = reference
         .plates
@@ -744,18 +761,21 @@ fn against_gs(
     if !kinds.is_empty() {
         match render_page(pdf, false) {
             Ok(own) => {
-                // Ц1 (`GRAY_ROWS`) — по пластинам; Ц2, Ц3 — по пластинам или эквивалентам.
+                // Ts1 (`GRAY_ROWS`) — by plates; Ts2, Ts3 — by plates or equivalents.
                 let lab_cal = kinds.iter().any(|&k| k != ColorKind::Gray);
                 if plates_hash(&to_gsref(&own.plates)) == plates_hash(&reference)
                     && (!lab_cal || equivalents(&own) == theirs)
                 {
                     errors.push(format!(
-                        "{name}: по стандарту = gs, а строка в GRAY_ROWS или LAB_CAL_ROWS"
+                        "{name}: by the standard = gs, but the row is in GRAY_ROWS or LAB_CAL_ROWS"
                     ));
                 }
                 for &kind in &kinds {
                     if own.spent.color_gs_differs[kind.index()] == 0 {
-                        errors.push(format!("{name}: ≠ gs без счёта вида {}", kind.name()));
+                        errors.push(format!(
+                            "{name}: ≠ gs without a count of kind {}",
+                            kind.name()
+                        ));
                     }
                 }
             }
@@ -764,17 +784,17 @@ fn against_gs(
     }
     let rendered = match render_page_with(pdf, false, &kinds) {
         Ok(rendered) => rendered,
-        Err(e) => return (vec![format!("{name}: рендер {e}")], 0),
+        Err(e) => return Some((vec![format!("{name}: рендер {e}")], 0)),
     };
     let ours = equivalents(&rendered);
     if ours != theirs || reference.plates.len() - 4 != composite.colors.len() {
         errors.push(format!(
-            "{name}: эквиваленты {ours:?}, %%SeparationColor {theirs:?}"
+            "{name}: equivalents {ours:?}, %%SeparationColor {theirs:?}"
         ));
     }
     let spots = ours.len();
     if plates_hash(&to_gsref(&rendered.plates)) != plates_hash(&reference) {
-        errors.push(format!("{name}: пластины ≠ gs"));
+        errors.push(format!("{name}: plates ≠ gs"));
     } else if kinds.is_empty() {
         let op = run(
             &engine(),
@@ -787,7 +807,7 @@ fn against_gs(
             pdf,
         );
         if op.outcome.status == Status::Error {
-            errors.push(format!("{name}: операция {}", error_text(&op)));
+            errors.push(format!("{name}: operation {}", error_text(&op)));
         } else {
             let (w, h, cmyk) =
                 gsref::read::tiff_composite(&output(&op, "p1.tif").bytes, 1 << 32).unwrap();
@@ -797,13 +817,32 @@ fn against_gs(
                     .zip(&composite.cmyk)
                     .filter(|(a, b)| a != b)
                     .count();
-                errors.push(format!("{name}: композит ≠ p1.tif gs, байтов {diff}"));
+                errors.push(format!("{name}: the composite ≠ gs p1.tif, bytes {diff}"));
             }
         }
     }
-    (errors, spots)
+    Some((errors, spots))
 }
 
+/// Whether a page runs (S1-81-P7, decision 6), decided from its gs reference, taken before our
+/// render: a page whose reference has spot plates (more than 4) always runs; of the others, the
+/// first of each family — the page name up to its first `-` or space, so a twin (the original's
+/// name with a suffix) falls into the original's family. The spot plates, the equivalents and the
+/// composite with spot inks are the paths this test exists for; a process-only page differs from
+/// the first of its family only in the colour path, which `ifpdf-render` tests against gs.
+fn kept(name: &str, reference: &gsref::Rendered, families: &mut BTreeSet<String>) -> bool {
+    if reference.plates.len() > 4 {
+        return true;
+    }
+    let family = name.split(['-', ' ']).next().unwrap_or(name);
+    families.insert(family.to_string())
+}
+
+/// The pages run by a rule decided at run time from the gs reference, taken before our render
+/// (S1-81-P7, decision 6; [`kept`]): every page whose reference has spot plates (more than 4);
+/// of the others, the first of each family, the family being the page name up to its first `-`
+/// or space. A skipped page is not rendered; the printed counts give pages, rendered and with
+/// spot inks.
 #[test]
 fn equivalents_and_composite_follow_gs() {
     if !gs_ready("equivalents_and_composite_follow_gs") {
@@ -811,7 +850,7 @@ fn equivalents_and_composite_follow_gs() {
     }
     let cache = cache();
     let inputs = Temp::new("separate-equivalents");
-    // Страница и файл эталона: у «по стандарту» — двойник.
+    // The page and the reference file: for 'by the standard' — the twin.
     let mut pages: Vec<(String, Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     let mut standard = 0;
     for c in color_cases::all() {
@@ -821,7 +860,7 @@ fn equivalents_and_composite_follow_gs() {
         match c.expect {
             color_cases::Expect::Match => pages.push((c.name, c.pdf, None)),
             color_cases::Expect::StandardAs(_) => {
-                let twin = c.twin.expect("у «по стандарту» есть двойник");
+                let twin = c.twin.expect("a 'by the standard' one has a twin");
                 pages.push((format!("{}-двойник", c.name), c.pdf, Some(twin)));
                 standard += 1;
             }
@@ -832,7 +871,7 @@ fn equivalents_and_composite_follow_gs() {
     pages.extend(measured_pages().into_iter().map(|(n, p)| (n, p, None)));
     let measured = pages.len() - synthetic;
     let mut errors = Vec::new();
-    // Эквиваленты «по стандарту»: против двойника, и gs на самой странице — иначе.
+    // Equivalents 'by the standard': against the twin, and gs on the page itself — otherwise.
     let equivalents = standard_pages();
     for (name, pdf, _) in &equivalents {
         errors.extend(differs_from_gs(&cache, &inputs.0, name, pdf));
@@ -842,27 +881,31 @@ fn equivalents_and_composite_follow_gs() {
             .into_iter()
             .map(|(n, p, twin)| (format!("{n}-двойник"), p, Some(twin))),
     );
-    let mut with_spots = 0;
+    let (mut with_spots, mut rendered) = (0, 0);
+    let mut families = BTreeSet::new();
     for (name, pdf, twin) in &pages {
-        let (e, spots) = against_gs(&cache, &inputs.0, name, pdf, twin.as_ref().unwrap_or(pdf));
+        let reference = twin.as_ref().unwrap_or(pdf);
+        let Some((e, spots)) = against_gs(&cache, &inputs.0, name, pdf, reference, &mut families)
+        else {
+            continue;
+        };
         errors.extend(e);
         with_spots += usize::from(spots > 0);
+        rendered += 1;
     }
     let kept = if errors.is_empty() {
         String::new()
     } else {
-        format!(" (входы — {})", inputs.keep().display())
+        format!(" (inputs — {})", inputs.keep().display())
     };
     assert!(
         errors.is_empty(),
-        "эквиваленты и композит против gs{kept}: {} ошибок:\n{}",
+        "equivalents and composite against gs{kept}: {} errors:\n{}",
         errors.len(),
         errors.join("\n")
     );
     eprintln!(
-        "эквиваленты и композит = gs: страниц {} (синтетика цвета {synthetic}, из них по \
-         стандарту — против двойника — {standard}; замеры {measured}; эквиваленты по \
-         стандарту — против двойника — {}), с плашками {with_spots}",
+        "equivalents and composite = gs: pages {} (colour synthetics {synthetic}, of them by the standard — against the twin — {standard}; measurements {measured}; equivalents by the standard — against the twin — {}), rendered {rendered}, with spot inks {with_spots}",
         pages.len(),
         pages.len() - synthetic - measured
     );

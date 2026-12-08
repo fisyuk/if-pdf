@@ -1,27 +1,29 @@
 /*
- * Прослойка ifpdf-icc над LittleCMS 2.19.1 (бриф S1-23, п. 8) — единственное,
- * что зовёт Rust. Глобального изменяемого состояния нет.
+ * Shim of ifpdf-icc over LittleCMS 2.19.1 (brief S1-23, item 8) — the only
+ * thing that Rust calls. There is no global mutable state.
  *
- * Схема контекстов (Р1): у каждого преобразования свой контекст lcms2 с
- * плагином памяти и обработчиком ошибок. В нём открываются оба профиля,
- * строится преобразование, профили закрываются. Стадии конвейера хранят
- * контекст профиля, из которого скопированы (cmsStageDup), поэтому профили и
- * преобразование живут в одном контексте. Заголовок профиля читается во
- * временном контексте, который сразу удаляется.
+ * Context scheme (R1): every transform has its own lcms2 context with a memory
+ * plug-in and an error handler. Both profiles are opened in it, the transform
+ * is built, the profiles are closed. The stages of the pipeline keep the
+ * context of the profile they were copied from (cmsStageDup), so the profiles
+ * and the transform live in one context. The profile header is read in a
+ * temporary context that is deleted at once.
  *
- * Плагин памяти держит бюджет: перед блоком — заголовок 16 байт с размером и
- * владельцем, сумма живых байт и одно выделение не больше бюджета, счётчики
- * атомарны. Плагин заменяет и встроенный предел lcms2 512 МБ на выделение
- * (cmserr.c). Запрос нулевого размера — NULL без флага, как у lcms2.
+ * The memory plug-in holds a budget: before a block comes a 16-byte header
+ * with the size and the owner, the sum of live bytes and one allocation are
+ * not above the budget, the counters are atomic. The plug-in also replaces the
+ * built-in lcms2 limit of 512 MB per allocation (cmserr.c). A request of zero
+ * size is NULL without a flag, as in lcms2.
  *
- * Резерв (ревью диффа, п. 2): запрос сверх бюджета поднимает флаг предела, и
- * итог вызова — отказ «предел». Но мелкий запрос (до PDFE_ICC_SMALL байт) ещё
- * получает память из резерва — не больше PDFE_ICC_RESERVE байт сверх бюджета
- * на контекст. lcms2 2.19.1 не проверяет на NULL часть мелких выделений:
- * мьютекс профиля (defMtxCreate, cmserr.c:592; defMtxDestroy, cmserr.c:600) и
- * копию матрицы стадии (MatrixElemDup, cmslut.c:352); NULL там — падение
- * процесса (SIGSEGV при бюджетах 3 979 и 38 362 байт). Крупный запрос сверх
- * бюджета и запрос сверх резерва — NULL.
+ * Reserve (diff review, item 2): a request over the budget raises the limit
+ * flag, and the result of the call is the refusal 'limit'. But a small request
+ * (up to PDFE_ICC_SMALL bytes) still gets memory from the reserve — not more
+ * than PDFE_ICC_RESERVE bytes over the budget per context. lcms2 2.19.1 does
+ * not check some small allocations for NULL: the profile mutex (defMtxCreate,
+ * cmserr.c:592; defMtxDestroy, cmserr.c:600) and the copy of a stage matrix
+ * (MatrixElemDup, cmslut.c:352); NULL there is a process crash (SIGSEGV at
+ * budgets of 3 979 and 38 362 bytes). A large request over the budget and a
+ * request over the reserve are NULL.
  */
 
 #include <limits.h>
@@ -33,7 +35,7 @@
 
 #include "lcms2_plugin.h"
 
-/* Итоги вызовов; те же числа в src/ffi.rs. */
+/* Results of the calls; the same numbers are in src/ffi.rs. */
 #define PDFE_ICC_OK 0
 #define PDFE_ICC_LIMIT 1
 #define PDFE_ICC_LCMS 2
@@ -43,7 +45,7 @@
 #define PDFE_ICC_BUILTIN_NONE 0
 #define PDFE_ICC_BUILTIN_LAB_D50 1
 
-/* ---- атомарные операции: встроенные функции компилятора ---------------- */
+/* ---- atomic operations: built-in compiler functions -------------------- */
 
 #if defined(__GNUC__) || defined(__clang__)
 
@@ -109,7 +111,7 @@ static int atomic_claim_flag(volatile long *p) {
 #error "ifpdf-icc: GCC, Clang or MSVC atomic builtins are required"
 #endif
 
-/* ---- состояние контекста ------------------------------------------------ */
+/* ---- context state ------------------------------------------------------ */
 
 typedef struct {
   size_t budget;
@@ -161,7 +163,7 @@ static void error_copy(const pdfe_icc_state *st, pdfe_icc_error *err) {
   }
 }
 
-/* ---- плагин памяти ------------------------------------------------------ */
+/* ---- memory plug-in ----------------------------------------------------- */
 
 #define HEADER 16
 
@@ -172,11 +174,11 @@ typedef struct {
 
 typedef char header_fits_in_16_bytes[(sizeof(block_header) <= HEADER) ? 1 : -1];
 
-#define PDFE_ICC_SMALL 4096u            /* мелкий запрос — из резерва */
-#define PDFE_ICC_RESERVE ((size_t)1 << 20) /* резерв сверх бюджета */
+#define PDFE_ICC_SMALL 4096u            /* a small request — from the reserve */
+#define PDFE_ICC_RESERVE ((size_t)1 << 20) /* reserve over the budget */
 
-/* Счёт блока в st. Сверх бюджета — флаг предела; мелкий запрос ещё
-   получает место в резерве (см. начало файла). */
+/* Accounting of a block in st. Over the budget — the limit flag; a small request still
+   gets room in the reserve (see the start of the file). */
 static int reserve(pdfe_icc_state *st, size_t size) {
   size_t ceiling = st->budget > SIZE_MAX - PDFE_ICC_RESERVE
                        ? SIZE_MAX
@@ -185,14 +187,14 @@ static int reserve(pdfe_icc_state *st, size_t size) {
     size_t live = atomic_load_size(&st->live);
     if (size > st->budget || live > st->budget - size) {
       atomic_set_flag(&st->limit);
-      /* size <= PDFE_ICC_SMALL < ceiling: вычитание без переполнения. */
+      /* size <= PDFE_ICC_SMALL < ceiling: subtraction without overflow. */
       if (size > PDFE_ICC_SMALL || live > ceiling - size) return 0;
     }
     if (atomic_cas_size(&st->live, live, live + size)) return 1;
   }
 }
 
-/* Выделение со счётом в st; st == NULL — без счёта (контекст не найден). */
+/* Allocation with accounting in st; st == NULL — without accounting (context not found). */
 static void *state_alloc(pdfe_icc_state *st, size_t size) {
   unsigned char *raw;
   block_header header;
@@ -283,7 +285,7 @@ static cmsPluginMemHandler mem_plugin = {
   mem_malloc, mem_free, mem_realloc, mem_malloc_zero, mem_calloc, mem_dup
 };
 
-/* ---- ошибки ------------------------------------------------------------- */
+/* ---- errors ------------------------------------------------------------- */
 
 static void log_error(cmsContext ctx, cmsUInt32Number code, const char *text) {
   pdfe_icc_state *st = (pdfe_icc_state *)cmsGetContextUserData(ctx);
@@ -304,7 +306,7 @@ static cmsContext context_new(pdfe_icc_state *st) {
   return ctx;
 }
 
-/* Итог по состоянию: флаг предела важнее объекта и кода ошибки. */
+/* Result by state: the limit flag outweighs the object and the error code. */
 static int failure(pdfe_icc_state *st, pdfe_icc_error *err) {
   error_copy(st, err);
   return atomic_load_flag(&st->limit) ? PDFE_ICC_LIMIT : PDFE_ICC_LCMS;
@@ -318,7 +320,7 @@ static cmsHPROFILE open_profile(cmsContext ctx, const uint8_t *bytes, size_t len
   return cmsOpenProfileFromMemTHR(ctx, bytes, (cmsUInt32Number)len);
 }
 
-/* Модели фасада → форматы lcms2, всегда 16 бит (бриф, п. 9). */
+/* Models of the facade → lcms2 formats, always 16 bit (brief, item 9). */
 static cmsUInt32Number model_format(int model) {
   switch (model) {
   case 0: return TYPE_GRAY_16;
@@ -495,7 +497,7 @@ static double det3(double m[3][3]) {
 }
 
 /* Draft ISO/CD 18619 §4.2.5.5: least squares quadric over the shadow points
-   0.03 <= y < 0.25 of the normalised ramp and its root. */
+   0.03 <= y < 0.25 of the normalized ramp and its root. */
 static double fit_root(const double *in, const double *out, int n) {
   double s[5] = {0}, t[3] = {0}, m[3][3], q[3][3], sol[3], dt, a, b, c, dd;
   double mn = out[0], mx = out[n - 1];
@@ -749,7 +751,7 @@ static cmsHTRANSFORM link_of_mode(pdfe_icc_transform *t, cmsHPROFILE in,
                                flags | cmsFLAGS_BLACKPOINTCOMPENSATION);
 }
 
-/* ---- вызовы из Rust ----------------------------------------------------- */
+/* ---- calls from Rust ---------------------------------------------------- */
 
 int pdfe_icc_lcms_version(void) { return LCMS_VERSION; }
 
@@ -815,8 +817,8 @@ static int transform_build(const pdfe_icc_side *sides, int count, int multi,
 
   *out = NULL;
   memset(err, 0, sizeof *err);
-  /* Намерения 0–3 и 10–15 (с сохранением чёрного: K only 10–12, K plane
-     13–15; include/lcms2.h вложенной lcms2). Прочие — неверный вызов. */
+  /* Intents 0–3 and 10–15 (with black preservation: K only 10–12, K plane
+     13–15; include/lcms2.h of the embedded lcms2). The rest — an invalid call. */
   if (in_format == 0 || out_format == 0 || budget == 0 || sides == NULL ||
       count < 1 || count > PDFE_ICC_CHAIN_MAX || (!multi && count != 2) ||
       !((intent >= 0 && intent <= 3) || (intent >= 10 && intent <= 15)) ||
@@ -865,8 +867,8 @@ static int transform_build(const pdfe_icc_side *sides, int count, int multi,
   }
   for (i = 0; i < opened; i++) cmsCloseProfile(profiles[i]);
 
-  /* Флаг предела поднят хоть раз — отказ, даже если lcms2 собрал
-     преобразование: при отказе в памяти он молча меняет конвейер (З9). */
+  /* The limit flag was raised at least once — a refusal, even if lcms2 built
+     the transform: on a memory refusal it silently changes the pipeline (Z9). */
   if (atomic_load_flag(&t->state.limit) || xf == NULL) {
     if (xf != NULL) cmsDeleteTransform(xf);
     status = failure(&t->state, err);
@@ -908,7 +910,7 @@ int pdfe_icc_transform_chain(const pdfe_icc_side *sides, int count, int in_model
 }
 
 /* The transform as a device-link profile of version 3.4 with the flags the
-   transform was built with (cmsTransform2DeviceLink), serialised to bytes
+   transform was built with (cmsTransform2DeviceLink), serialized to bytes
    (cmsSaveProfileToMem). The link is built in the context of the transform, so
    its memory goes to the same budget; the bytes are a plain malloc block the
    caller frees with pdfe_icc_bytes_free. */

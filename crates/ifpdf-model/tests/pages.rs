@@ -1,9 +1,8 @@
-//! Правка дерева страниц и атрибутов листа (бриф S1-26, часть 2, A3): синтетика на
-//! `ifpdf_cos::testing::Builder`. В каждом случае документ в памяти и он же после записи
-//! (полная `Classic`; дописывание — `pdfe-incremental/tests/pages.rs`, бриф S1-51, Т1) и
-//! нового открытия дают те же страницы и
-//! атрибуты; множество изменённых номеров (`Store::changed()`) — ожидаемое; нетронутые
-//! объекты выхода `Classic` — те же байты.
+//! Editing the page tree and the attributes of a leaf (brief S1-26, part 2, A3): synthetics on
+//! `ifpdf_cos::testing::Builder`. In each case the in-memory document and the same one after a
+//! write (a full `Classic`; appending — `pdfe-incremental/tests/pages.rs`, brief S1-51, T1) and a
+//! new open give the same pages and attributes; the set of changed numbers (`Store::changed()`) is
+//! the expected one; the untouched objects of the `Classic` output are the same bytes.
 mod common;
 
 use std::collections::BTreeSet;
@@ -28,9 +27,9 @@ fn rect(left: f64, bottom: f64, right: f64, top: f64) -> Rect {
     }
 }
 
-/// Плоское дерево: корень 2 с MediaBox `[0 0 200 100]` и пустыми ресурсами, страницы
-/// 10, 11, … с содержимым 100, 101, …; `page` — добавка в словари страниц, `catalog` —
-/// в каталог, `extra` — прочие тела.
+/// A flat tree: root 2 with MediaBox `[0 0 200 100]` and empty resources, pages 10, 11, … with
+/// content 100, 101, …; `page` — an addition to the page dictionaries, `catalog` — to the catalog,
+/// `extra` — the other bodies.
 fn flat_with(n: u32, page: &str, catalog: &str, extra: &[(u32, &str)]) -> Vec<u8> {
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 10 + i)).collect();
     let mut list = vec![
@@ -61,11 +60,10 @@ fn flat(n: u32) -> Vec<u8> {
     flat_with(n, "", "", &[])
 }
 
-/// Три уровня с неравными узлами и наследованием на разных уровнях:
-/// корень 2 `[A=3, 20, B=4]` (MediaBox `[0 0 200 100]`, `/Resources 50 0 R`,
-/// `/Rotate 90`); A `[21 22]` (CropBox `[10 10 190 90]`, прямые `/Resources`, MediaBox
-/// по ссылке 51); B `[C=5, 25]` (`/Rotate 180`, `/CropBox null`); C `[23 24]`
-/// (`/Rotate null`). Порядок страниц: 21, 22, 20, 23, 24, 25.
+/// Three levels with unequal nodes and inheritance at different levels: root 2 `[A=3, 20, B=4]`
+/// (MediaBox `[0 0 200 100]`, `/Resources 50 0 R`, `/Rotate 90`); A `[21 22]` (CropBox `[10 10 190
+/// 90]`, direct `/Resources`, MediaBox by reference 51); B `[C=5, 25]` (`/Rotate 180`, `/CropBox
+/// null`); C `[23 24]` (`/Rotate null`). Page order: 21, 22, 20, 23, 24, 25.
 fn deep_with(catalog: &str, extra: &[(u32, &str)]) -> Vec<u8> {
     let mut list = objects(&[
         (
@@ -105,7 +103,7 @@ fn deep() -> Vec<u8> {
     deep_with("", &[])
 }
 
-/// Номера объектов страниц по порядку.
+/// The object numbers of the pages in order.
 fn pages(doc: &Document) -> Vec<u32> {
     (1..=doc.page_count())
         .map(|n| doc.page(n).unwrap().unwrap().id().unwrap().num)
@@ -120,8 +118,8 @@ fn set(numbers: &[u32]) -> BTreeSet<u32> {
     numbers.iter().copied().collect()
 }
 
-/// Что модель читает у страницы: номер, действующие боксы, поворот, `/UserUnit`,
-/// ресурсы (словарь).
+/// What the model reads of a page: the number, the effective boxes, rotation, `/UserUnit`,
+/// resources (a dictionary).
 #[derive(Debug, PartialEq)]
 struct Seen {
     id: u32,
@@ -166,7 +164,7 @@ fn classic() -> SaveOptions {
     }
 }
 
-/// Тело объекта в файле по таблице xref.
+/// An object body in the file by the xref table.
 fn raw(doc: &Document, number: u32) -> Option<Vec<u8>> {
     let file = doc.store().file()?;
     match file.index().entries.get(&number)? {
@@ -175,8 +173,8 @@ fn raw(doc: &Document, number: u32) -> Option<Vec<u8>> {
     }
 }
 
-/// Запись и новое открытие: те же страницы и атрибуты; нетронутые объекты `Classic` —
-/// те же байты.
+/// Write and a new open: the same pages and attributes; the untouched `Classic` objects — the same
+/// bytes.
 fn check_saved(doc: &Document) {
     let expected = seen(doc);
     let changed = changed(doc);
@@ -197,7 +195,7 @@ fn check_saved(doc: &Document) {
             continue;
         }
         if let Some(before) = raw(doc, number) {
-            assert_eq!(raw(&reopened, number), Some(before), "объект {number}");
+            assert_eq!(raw(&reopened, number), Some(before), "object {number}");
         }
     }
 }
@@ -244,7 +242,7 @@ fn insert_into_a_single_page_document_and_several_at_once() {
         PageSpec::new(rect(0.0, 0.0, 30.0, 40.0)),
     ];
     let ids = doc.insert_pages(2, &specs).unwrap();
-    // Номера новых объектов — по порядку `specs`.
+    // The numbers of new objects — in the order of `specs`.
     assert!(ids[0].num < ids[1].num);
     assert_eq!(pages(&doc), vec![10, ids[0].num, ids[1].num]);
     assert_eq!(
@@ -254,7 +252,7 @@ fn insert_into_a_single_page_document_and_several_at_once() {
     check_saved(&doc);
 }
 
-/// Узел, чья цепочка даёт CropBox и `/Rotate`: новая страница их не наследует.
+/// A node whose chain gives CropBox and `/Rotate`: a new page does not inherit them.
 #[test]
 fn inserted_page_inherits_nothing() {
     let mut doc = open(&deep());
@@ -263,7 +261,7 @@ fn inserted_page_inherits_nothing() {
         .unwrap();
     let new = ids[0].num;
     assert_eq!(pages(&doc), vec![new, 21, 22, 20, 23, 24, 25]);
-    // Узел A, корень и новая страница.
+    // Node A, the root and a new page.
     assert_eq!(changed(&doc), set(&[2, 3, new]));
     let page = doc.page(1).unwrap().unwrap();
     assert_eq!(page.media_box(), rect(0.0, 0.0, 50.0, 60.0));
@@ -274,7 +272,7 @@ fn inserted_page_inherits_nothing() {
     assert!(dict.contains_key(b"CropBox"));
     assert_eq!(dict.get(b"Rotate"), Some(&Object::Int(0)));
     check_saved(&doc);
-    // Узел без CropBox и `/Rotate` в цепочке (корень плоского дерева) — без ключей.
+    // A node without CropBox and `/Rotate` in the chain (the root of a flat tree) — without keys.
     let mut doc = open(&flat(2));
     doc.insert_pages(1, &[PageSpec::new(rect(0.0, 0.0, 50.0, 60.0))])
         .unwrap();
@@ -307,7 +305,7 @@ fn page_spec_with_all_boxes() {
         rotate: -90,
     };
     doc.insert_pages(2, &[spec]).unwrap();
-    // BleedBox, TrimBox, ArtBox — PDF 1.3 (табл. 30); `/UserUnit` движок не задаёт (S1-63).
+    // BleedBox, TrimBox, ArtBox — PDF 1.3 (Table 30); the engine does not set `/UserUnit` (S1-63).
     assert_eq!(doc.version(), Version { major: 1, minor: 3 });
     let page = doc.page(2).unwrap().unwrap();
     assert_eq!(page.rotate(), 270);
@@ -317,7 +315,7 @@ fn page_spec_with_all_boxes() {
     );
     assert_eq!(page.dict().get(b"Rotate"), Some(&Object::Int(270)));
     check_saved(&doc);
-    // Без боксов версия не растёт.
+    // Without boxes the version does not grow.
     let mut doc = open(&flat(1));
     doc.insert_pages(1, &[PageSpec::new(rect(0.0, 0.0, 1.0, 1.0))])
         .unwrap();
@@ -354,9 +352,9 @@ fn insert_arguments() {
     assert_eq!(doc.page_count(), 2);
 }
 
-/// Вставка в документ без страниц (`Document::new`, S1-27, в `main` с посадки 1 S1-27):
-/// новые страницы встают в корень (Р5: «в пустом документе — корень»), `/Count` корня
-/// растёт, запись открывается с теми же страницами.
+/// Insertion into a document without pages (`Document::new`, S1-27, in `main` since part 1 of
+/// S1-27): new pages go into the root (R5: 'in an empty document — the root'), the root's `/Count`
+/// grows, the write opens with the same pages.
 #[test]
 fn insert_into_an_empty_document() {
     let mut doc = Document::new(Version { major: 1, minor: 7 }, &Limits::default()).unwrap();
@@ -400,7 +398,7 @@ fn remove_one_and_several() {
     assert!(removed.warnings.is_empty(), "{:?}", removed.warnings);
     assert_eq!(pages(&doc), vec![10, 12, 13]);
     assert_eq!(changed(&doc), set(&[2]));
-    // Объект страницы жив.
+    // The page object is in use.
     assert!(doc.get(ObjId::new(11, 0)).unwrap().is_some());
     check_saved(&doc);
     let mut doc = open(&flat(4));
@@ -409,7 +407,8 @@ fn remove_one_and_several() {
     check_saved(&doc);
 }
 
-/// Последние страницы узла: узел уходит из `/Kids` своего узла, `/Count` предков.
+/// The last pages of a node: the node leaves the `/Kids` of its node, the `/Count` of the
+/// ancestors.
 #[test]
 fn removing_the_last_pages_of_a_node_removes_the_node() {
     let mut doc = open(&deep());
@@ -426,7 +425,7 @@ fn removing_the_last_pages_of_a_node_removes_the_node() {
     );
     assert_eq!(b.get(b"Count"), Some(&Object::Int(1)));
     check_saved(&doc);
-    // Страница из середины узла: только узел и предки.
+    // A page from the middle of a node: only the node and the ancestors.
     let mut doc = open(&deep());
     doc.remove_pages(&[4]).unwrap();
     assert_eq!(pages(&doc), vec![21, 22, 20, 24, 25]);
@@ -456,8 +455,8 @@ fn remove_arguments_and_all_pages() {
     assert!(changed(&doc).is_empty());
 }
 
-/// Без внешних ссылок `strip_unreachable` убирает удалённую страницу, с закладкой — нет,
-/// и текст `edit.page_referenced` это говорит.
+/// Without external references `strip_unreachable` removes the removed page, with a bookmark it
+/// does not, and the `edit.page_referenced` text says so.
 #[test]
 fn removed_page_and_strip_unreachable() {
     let strip = SaveOptions {
@@ -496,9 +495,9 @@ fn removed_page_and_strip_unreachable() {
     assert!(out.get(ObjId::new(11, 0)).unwrap().is_some());
 }
 
-/// Р6: ссылки из закладки, `/Dests`, `/Names /Dests`, `/OpenAction`, ссылки другой
-/// страницы и `/StructTreeRoot /Pg` — по числу; нечитаемый объект — пропуск и счёт;
-/// виджет и `/PageLabels`; ссылки на оставшиеся страницы — без предупреждений.
+/// R6: references from a bookmark, `/Dests`, `/Names /Dests`, `/OpenAction`, references of another
+/// page and `/StructTreeRoot /Pg` — by count; an unreadable object — a skip and a count; a widget
+/// and `/PageLabels`; references to the remaining pages — without warnings.
 #[test]
 fn references_to_removed_pages() {
     let catalog = "/Outlines 30 0 R /Dests 32 0 R /Names << /Dests 33 0 R >> \
@@ -514,7 +513,7 @@ fn references_to_removed_pages() {
         (34, "<< /Type /StructTreeRoot /K 35 0 R >>"),
         (35, "<< /Type /StructElem /S /P /P 34 0 R /Pg 11 0 R >>"),
         (36, "<< /Nums [0 << /S /D >>] >>"),
-        // Ссылка страницы 10 на страницу 11, виджет страницы 11.
+        // A reference of page 10 to page 11, a widget of page 11.
         (
             40,
             "<< /Type /Annot /Subtype /Link /Rect [0 0 1 1] /Dest [11 0 R /Fit] /P 10 0 R >>",
@@ -523,7 +522,7 @@ fn references_to_removed_pages() {
             41,
             "<< /Type /Annot /Subtype /Widget /Rect [0 0 1 1] /P 11 0 R /FT /Tx >>",
         ),
-        // Не читается: нечётное число элементов словаря.
+        // Not readable: an odd number of dictionary items.
         (42, "<< /Type >>"),
     ];
     let source = {
@@ -561,19 +560,19 @@ fn references_to_removed_pages() {
         ]
     );
     let text = &removed.warnings[0].text;
-    // Каталог (/OpenAction), закладка 31, /Dests 32, дерево имён 33, элемент 35, ссылка 40.
+    // The catalog (/OpenAction), bookmark 31, /Dests 32, name tree 33, item 35, reference 40.
     assert!(text.contains("1, 31, 32, 33, 35, 40"), "{text}");
     assert!(text.contains("(total 6)"), "{text}");
     assert!(text.contains("objects not read: 1"), "{text}");
     assert_eq!(pages(&doc), vec![10, 12]);
-    // Удаление страницы, на которую ссылаются только её собственные аннотации и
-    // ссылки на оставшиеся страницы, — без `edit.page_referenced`.
+    // Removing a page referred to only by its own annotations and references to the remaining pages
+    // — without `edit.page_referenced`.
     let mut doc = open(&source);
     let removed = doc.remove_pages(&[3]).unwrap();
     let codes: Vec<&str> = removed.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, ["edit.page_referenced", "edit.page_labels"]);
     assert!(removed.warnings[0].text.contains("are not checked"));
-    // Перестановка с /PageLabels.
+    // A reorder with /PageLabels.
     let mut doc = open(&source);
     let edited = doc.reorder_pages(&[3, 2, 1]).unwrap();
     let codes: Vec<&str> = edited.warnings.iter().map(|w| w.code).collect();
@@ -621,9 +620,9 @@ fn reorder_arguments() {
     assert!(changed(&doc).is_empty());
 }
 
-/// Страница, сменившая узел, сохраняет действующие MediaBox, CropBox, `/Rotate`,
-/// `/Resources` по чтению модели — в том числе при `null` в источнике и когда у нового
-/// узла другой `/Rotate`.
+/// A page that changed node keeps the effective MediaBox, CropBox, `/Rotate`, `/Resources` by the
+/// model's reading — including with `null` in the source and when the new node has another
+/// `/Rotate`.
 #[test]
 fn reorder_keeps_effective_attributes() {
     let source = deep();
@@ -634,12 +633,12 @@ fn reorder_keeps_effective_attributes() {
     let after = seen(&doc);
     for item in &before {
         let moved = after.iter().find(|other| other.id == item.id).unwrap();
-        assert_eq!(moved, item, "страница {}", item.id);
+        assert_eq!(moved, item, "page {}", item.id);
     }
-    // Все страницы сменили узел; узлы корень, A, B, C.
+    // All pages changed node; nodes root, A, B, C.
     assert_eq!(changed(&doc), set(&[2, 3, 4, 5, 20, 21, 22, 23, 24, 25]));
-    // Страница 21 из A в B: ресурсы — копией прямого словаря, MediaBox — ссылкой,
-    // CropBox — массивом, `/Rotate` — целым.
+    // Page 21 from A to B: resources — a copy of the direct dictionary, MediaBox — by reference,
+    // CropBox — an array, `/Rotate` — an integer.
     let page = doc.get(ObjId::new(21, 0)).unwrap().unwrap();
     let ifpdf_model::Body::Object(Object::Dict(dict)) = &page.body else {
         panic!()
@@ -649,21 +648,20 @@ fn reorder_keeps_effective_attributes() {
     assert_eq!(dict.get(b"Rotate"), Some(&Object::Int(90)));
     assert!(matches!(dict.get(b"Resources"), Some(Object::Dict(_))));
     assert!(matches!(dict.get(b"CropBox"), Some(Object::Array(_))));
-    // Страница 23 (C, `/Rotate null`: 0 по правилу gs) в корень с `/Rotate 90`:
-    // пишется 0.
+    // Page 23 (C, `/Rotate null`: 0 by the gs rule) to the root with `/Rotate 90`: 0 is written.
     let page = doc.page(3).unwrap().unwrap();
     assert_eq!(page.id().unwrap().num, 23);
     assert_eq!(page.dict().get(b"Rotate"), Some(&Object::Int(0)));
-    // `null` не пишется (§7.3.7; ревью диффа посадки 1, п. 2): 24 и 25 из B (`/CropBox
-    // null` — CropBox = MediaBox) в A с CropBox `[10 10 190 90]` получают MediaBox
-    // массивом; у 23 (в корень, CropBox не дающий) ключа нет.
+    // `null` is not written (§7.3.7; diff review of part 1, item 2): 24 and 25 from B (`/CropBox
+    // null` — CropBox = MediaBox) to A with CropBox `[10 10 190 90]` get the MediaBox as an array;
+    // 23 (to the root, which gives no CropBox) has no key.
     let full = Object::Array([0, 0, 200, 100].map(Object::Int).to_vec());
     for (number, crop) in [(23, None), (24, Some(&full)), (25, Some(&full))] {
         let page = doc.get(ObjId::new(number, 0)).unwrap().unwrap();
         let ifpdf_model::Body::Object(Object::Dict(dict)) = &page.body else {
             panic!()
         };
-        assert_eq!(dict.get(b"CropBox"), crop, "страница {number}");
+        assert_eq!(dict.get(b"CropBox"), crop, "page {number}");
     }
     for number in 20..=25 {
         let page = doc.get(ObjId::new(number, 0)).unwrap().unwrap();
@@ -672,14 +670,14 @@ fn reorder_keeps_effective_attributes() {
         };
         assert!(
             dict.iter().all(|(_, value)| *value != Object::Null),
-            "страница {number}: null в словаре"
+            "page {number}: null in the dictionary"
         );
     }
     check_saved(&doc);
 }
 
-/// Прежний косвенный `/Kids` переписанного или ушедшего узла — не ссылка на удалённую
-/// страницу (ревью диффа посадки 1, п. 1).
+/// The former indirect `/Kids` of a rewritten or departed node is not a reference to a removed page
+/// (diff review of part 1, item 1).
 #[test]
 fn old_indirect_kids_are_not_references() {
     let codes = |bytes: &[u8], numbers: &[usize]| -> Vec<&'static str> {
@@ -688,7 +686,7 @@ fn old_indirect_kids_are_not_references() {
         check_saved(&doc);
         removed.warnings.iter().map(|w| w.code).collect()
     };
-    // Корень с `/Kids 3 0 R`.
+    // A root with `/Kids 3 0 R`.
     let list = objects(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
         (
@@ -701,7 +699,7 @@ fn old_indirect_kids_are_not_references() {
         (12, "<< /Type /Page /Parent 2 0 R >>"),
     ]);
     assert!(codes(&build("1.7", &list, "", &[]), &[2]).is_empty());
-    // Узел целиком уходит, его `/Kids` — по ссылке.
+    // A node leaves whole, its `/Kids` is by reference.
     let list = objects(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
         (
@@ -718,7 +716,7 @@ fn old_indirect_kids_are_not_references() {
     assert!(codes(&build("1.7", &list, "", &[]), &[1, 2]).is_empty());
 }
 
-// --- Повтор страницы и прямой словарь ----------------------------------------------------
+// --- A page repeat and a direct dictionary ----------------------------------------------------
 
 type Attempt = dyn Fn(&mut Document) -> Result<(), ifpdf_model::Error>;
 
@@ -804,7 +802,7 @@ fn each_box_on_a_list_of_pages() {
             page.effective(kind).unwrap().value,
             rect(0.5, 0.25, 199.5, 99.75)
         );
-        // Целые — `Int`, прочие — `Real`.
+        // Integers — `Int`, the others — `Real`.
         let value = page.dict().get(kind.key_name().as_bytes()).unwrap().clone();
         assert!(matches!(&value, Object::Array(items) if matches!(items[0], Object::Real(_))));
         let value = doc
@@ -851,14 +849,14 @@ fn removing_boxes() {
     assert!(!page.dict().contains_key(b"CropBox"));
     assert_eq!(page.crop_box(), page.media_box());
     check_saved(&doc);
-    // CropBox предка: `None` пишет действующий MediaBox.
+    // An ancestor's CropBox: `None` writes the effective MediaBox.
     let mut doc = open(&deep());
     doc.set_box(&[1], BoxKind::Crop, None).unwrap();
     let page = doc.page(1).unwrap().unwrap();
     assert_eq!(page.crop_box(), rect(0.0, 0.0, 300.0, 300.0));
     assert_eq!(changed(&doc), set(&[21]));
-    // Свой CropBox страницы при CropBox предка — замена на месте (Р17; ревью диффа
-    // посадки 1, п. 5).
+    // A page's own CropBox with an ancestor's CropBox — replaced in place (R17; diff review of part
+    // 1, item 5).
     let mut doc = open(&deep());
     doc.set_box(&[1], BoxKind::Crop, Some(rect(1.0, 1.0, 9.0, 9.0)))
         .unwrap();
@@ -868,7 +866,7 @@ fn removing_boxes() {
     let page = doc.page(1).unwrap().unwrap();
     let keys: Vec<&[u8]> = page.dict().iter().map(|(key, _)| key.as_bytes()).collect();
     assert_eq!(keys, [&b"Type"[..], b"Parent", b"CropBox", b"BleedBox"]);
-    // MediaBox убрать нельзя.
+    // MediaBox cannot be removed.
     let error = doc.set_box(&[2], BoxKind::Media, None).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Argument);
 }
@@ -881,7 +879,7 @@ fn box_arguments_warnings_and_versions() {
         .set_boxes(&[(1, BoxKind::Trim, r), (1, BoxKind::Trim, r)])
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Argument);
-    // Ошибка посреди списка: третья страница — NaN; документ прежний.
+    // An error in the middle of the list: the third page is NaN; the document as before.
     let mut doc = open(&flat(3));
     let error = doc
         .set_boxes(&[
@@ -896,7 +894,7 @@ fn box_arguments_warnings_and_versions() {
         .set_box(&[1], BoxKind::Media, Some(rect(0.0, 0.0, 0.0, 5.0)))
         .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Argument);
-    // За MediaBox и нулевой площади — предупреждение, значение пишется как задано.
+    // Beyond the MediaBox and of zero area — a warning, the value is written as given.
     let edited = doc
         .set_boxes(&[
             (1, BoxKind::Trim, Some(rect(-5.0, 0.0, 10.0, 10.0))),
@@ -914,11 +912,11 @@ fn box_arguments_warnings_and_versions() {
             .value,
         rect(0.0, 0.0, 10.0, 10.0)
     );
-    // То же значение — без правки.
+    // The same value — without an edit.
     let mut doc = open(&flat_with(1, "/TrimBox [0 0 10 10]", "", &[]));
     doc.set_box(&[1], BoxKind::Trim, r).unwrap();
     assert!(changed(&doc).is_empty());
-    // Версия 1.3 у Bleed/Trim/Art на входе 1.2.
+    // Version 1.3 for Bleed/Trim/Art on an input of 1.2.
     let mut doc = open(&build(
         "1.2",
         &objects(&[
@@ -932,8 +930,8 @@ fn box_arguments_warnings_and_versions() {
     doc.set_box(&[1], BoxKind::Bleed, r).unwrap();
     assert_eq!(doc.version(), Version { major: 1, minor: 3 });
     check_saved(&doc);
-    // Тот же бокс на входе 1.2 — ни правки, ни новой версии (ревью диффа посадки 1, п. 6;
-    // тот же `/UserUnit` — тест продукта `pdfe-assembly`, S1-63).
+    // The same box on an input of 1.2 — neither an edit nor a new version (diff review of part 1,
+    // item 6; the same `/UserUnit` — a test of the product `pdfe-assembly`, S1-63).
     let mut doc = open(&build(
         "1.2",
         &objects(&[
@@ -953,7 +951,7 @@ fn box_arguments_warnings_and_versions() {
     assert_eq!(doc.version(), Version { major: 1, minor: 2 });
 }
 
-// --- Поворот -----------------------------------------------------------------------------
+// --- Rotation -----------------------------------------------------------------------------
 
 #[test]
 fn set_rotations_and_rotate() {
@@ -993,32 +991,32 @@ fn set_rotations_and_rotate() {
         kind(doc.rotate(&[2, 2], 1).unwrap_err()),
         ErrorKind::Argument
     );
-    // От входа `-90`, `45`, `91` и унаследованного `/Rotate` — по правилу gs.
+    // From the input `-90`, `45`, `91` and an inherited `/Rotate` — by the gs rule.
     for (own, expected) in [("/Rotate -90", 0), ("/Rotate 45", 90), ("/Rotate 91", 180)] {
         let mut doc = open(&flat_with(1, own, "", &[]));
         doc.rotate(&[1], 1).unwrap();
         assert_eq!(doc.page(1).unwrap().unwrap().rotate(), expected, "{own}");
     }
     let mut doc = open(&deep());
-    // Страница 21 (номер 1) наследует 90 от корня; 23 (номер 4) — 0 (`null` у C).
+    // Page 21 (number 1) inherits 90 from the root; 23 (number 4) — 0 (`null` at C).
     doc.rotate(&[1, 4], 1).unwrap();
     assert_eq!(doc.page(1).unwrap().unwrap().rotate(), 180);
     assert_eq!(doc.page(4).unwrap().unwrap().rotate(), 90);
-    // 0 при `/Rotate` предка — пишется 0.
+    // 0 with an ancestor's `/Rotate` — 0 is written.
     let mut doc = open(&deep());
     doc.set_rotate(&[3], 0).unwrap();
     let page = doc.page(3).unwrap().unwrap();
     assert_eq!(page.rotate(), 0);
     assert_eq!(page.dict().get(b"Rotate"), Some(&Object::Int(0)));
     check_saved(&doc);
-    // Повтор тем же углом — без правки.
+    // A repeat with the same angle — without an edit.
     let mut doc = open(&flat_with(1, "/Rotate 90", "", &[]));
     doc.set_rotate(&[1], 90).unwrap();
     assert!(changed(&doc).is_empty());
 }
 
-/// Снятие `/UserUnit` (Р7; `-dNoUserUnit` у gs). Задание — продукт (`pdfe-assembly`,
-/// S1-63).
+/// Removing `/UserUnit` (R7; `-dNoUserUnit` in gs). Setting it belongs to the product
+/// (`pdfe-assembly`, S1-63).
 #[test]
 fn user_units() {
     let mut doc = open(&flat_with(2, "/UserUnit 3", "", &[]));
@@ -1030,11 +1028,11 @@ fn user_units() {
     assert_eq!(changed(&doc), set(&[11]));
     assert_eq!(doc.version(), Version { major: 1, minor: 7 });
     check_saved(&doc);
-    // Страница без ключа — без правки.
+    // A page without the key — without an edit.
     let mut doc = open(&flat(1));
     doc.remove_user_units(&[1]).unwrap();
     assert!(changed(&doc).is_empty());
-    // Повтор и номер вне диапазона — `edit.argument`, документ прежний.
+    // A repeat and a number out of range — `edit.argument`, the document as before.
     let mut doc = open(&flat_with(2, "/UserUnit 3", "", &[]));
     for pages in [&[1, 1][..], &[0], &[3]] {
         assert_eq!(
@@ -1046,8 +1044,8 @@ fn user_units() {
     assert!(changed(&doc).is_empty());
 }
 
-/// Детерминизм (A5): каждый вид правки дважды на свежем документе — одни байты
-/// `Classic`; `save(open(save(x))) == save(x)`.
+/// Determinism (A5): each kind of edit twice on a fresh document — the same `Classic` bytes;
+/// `save(open(save(x))) == save(x)`.
 #[test]
 fn edits_are_deterministic() {
     type Edit = fn(&mut Document);
@@ -1088,8 +1086,8 @@ fn edits_are_deterministic() {
     }
 }
 
-/// `/Count` предков после вставки и удаления: выход открывается своим разбором (он
-/// сверяет `/Count` с числом листьев).
+/// The ancestors' `/Count` after insertion and removal: the output opens with its own parse (it
+/// checks `/Count` against the number of leaves).
 #[test]
 fn counts_of_ancestors_are_updated() {
     let mut doc = open(&deep());

@@ -1,7 +1,7 @@
-//! Полоса строк вывода (бриф S1-36, Р1): буферы плоскостей пластин и маски «плавного
-//! цвета» на строках [y0, y1) страницы. Буферы приватны: запись — только методами
-//! полосы, строка вне [y0, y1) не пишется (фильтр строк). Новое место записи пикселей
-//! мимо полосы — ошибка сборки, а не тихое расхождение (Р7).
+//! A band of the output rows (brief S1-36, R1): the buffers of the plate planes and of the 'smooth
+//! colour' mask on the rows [y0, y1) of the page. The buffers are private: written only by the
+//! methods of the band, a row outside [y0, y1) is not written (the row filter). A new place that
+//! writes pixels bypassing the band is a build error, not a silent divergence (R7).
 
 use std::ops::Range;
 
@@ -11,40 +11,39 @@ use ifpdf_raster::Runs;
 
 use crate::{Bits, Error, Plane, Samples, Smooth};
 
-/// Буфер плоскости полосы: выделяется при первой покраске не 0 (`research/21` §7, Р16).
+/// The buffer of a band plane: allocated at the first painting with non-0 (`research/21` §7, R16).
 enum Buffer {
     None,
     U8(Vec<u8>),
     U16(Vec<u16>),
 }
 
-/// Строка плоскости полосы для записи: `width` отсчётов.
+/// A band plane row for writing: `width` samples.
 pub(crate) enum Row<'a> {
     U8(&'a mut [u8]),
     U16(&'a mut [u16]),
 }
 
-/// Плоскости пластин по именам, в порядке хеша: процессные, затем плашки (Р16), затем
-/// общий буфер свободных мест (имя пустое), — на строках полосы. Значения — cv (16
-/// бит); 8 бит — по правилу места записи (`research/23` §5.5).
+/// The plate planes by names, in hash order: the process colourants, then the spot colourants
+/// (R16), then the shared buffer of the free slots (the name is empty) — on the band rows. The
+/// values are cv (16 bit); 8 bit — by the rule of the writing place (`research/23` §5.5).
 pub(crate) struct Band {
     width: usize,
-    /// Высота страницы: текст отказа выделения — в числах страницы, как без полос.
+    /// The page height: the text of an allocation refusal — in the numbers of the page, as without
+    /// bands.
     height: usize,
     y0: usize,
     y1: usize,
     bits: Bits,
-    /// Предел `memory` страницы — в отказ ОС при выделении плоскости (Р11 S1-15).
+    /// The page's `memory` limit — into the OS refusal at the allocation of a plane (R11 S1-15).
     limit: u64,
     list: Vec<(Name, Buffer)>,
-    /// Маска «плавного цвета» строк полосы (бриф S1-19, Р12; S1-17, Р14); `None` — не
-    /// ведётся.
+    /// The 'smooth colour' mask of the band rows (brief S1-19, R12; S1-17, R14); `None` — not kept.
     smooth: Option<Vec<Option<Smooth>>>,
 }
 
 impl Band {
-    /// Полоса [y0, y1) страницы `width × height`; `smooth` — вести маску «плавного
-    /// цвета».
+    /// The band [y0, y1) of a page `width × height`; `smooth` — keep the 'smooth colour' mask.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         width: u32,
@@ -70,29 +69,29 @@ impl Band {
         }
     }
 
-    /// Разрядность плоскостей.
+    /// The bit depth of the planes.
     pub(crate) fn bits(&self) -> Bits {
         self.bits
     }
 
-    /// Число плоскостей.
+    /// The number of planes.
     pub(crate) fn planes(&self) -> usize {
         self.list.len()
     }
 
-    /// Строки полосы [y0, y1) страницы.
+    /// The rows of the band [y0, y1) of the page.
     pub(crate) fn rows(&self) -> Range<usize> {
         self.y0..self.y1
     }
 
-    /// Номер строки в полосе; `None` — строка вне полосы.
+    /// The row number in the band; `None` — the row is outside the band.
     fn local(&self, y: i32) -> Option<usize> {
         let y = usize::try_from(y).ok()?;
         (y >= self.y0 && y < self.y1).then(|| y - self.y0)
     }
 
-    /// Отказ ОС при выделении плоскости: предел `memory` страницы и байты плоскости
-    /// страницы (ревью диффа шагов 4–5 S1-15, п. 7).
+    /// An OS refusal at the allocation of a plane: the page's `memory` limit and the bytes of the
+    /// page's plane (diff review of steps 4–5 S1-15, item 7).
     fn fail(&self) -> Error {
         Error::Limit {
             what: "memory",
@@ -101,15 +100,15 @@ impl Band {
         }
     }
 
-    /// Выделить буфер полосы.
+    /// Allocate the band buffer.
     fn allocate(&self) -> Result<Buffer, Error> {
         allocate(self.bits, self.width * (self.y1 - self.y0), &self.fail())
     }
 
-    /// Покраска множества (`research/21` §7, Р16) в строках полосы: значения и маска —
-    /// по плоскостям в порядке хеша. Плоскость с маской получает своё значение в каждом
-    /// пикселе `runs` полосы, в том числе 0; плоскость без маски не меняется и не
-    /// выделяется; 8 бит — [`quant::eight`].
+    /// The painting of a set (`research/21` §7, R16) in the band rows: the values and the mask — by
+    /// planes in hash order. A plane with a mask gets its value in every pixel of the band's
+    /// `runs`, 0 included; a plane without a mask does not change and is not allocated; 8 bit —
+    /// [`quant::eight`].
     pub(crate) fn put_runs(
         &mut self,
         runs: &Runs,
@@ -140,9 +139,9 @@ impl Band {
         Ok(())
     }
 
-    /// Пролёт изображения [x0, x1) строки `y` (`image::write`): значения и маска — по
-    /// плоскостям; плоскость выделяется при первом значении не 0 (Р16); маска «плавного
-    /// цвета» пролёта — `source`.
+    /// A span of an image [x0, x1) of the row `y` (`image::write`): the values and the mask — by
+    /// planes; a plane is allocated at the first non-0 value (R16); the 'smooth colour' mask of the
+    /// span — `source`.
     pub(crate) fn span(
         &mut self,
         y: i32,
@@ -177,9 +176,9 @@ impl Band {
         Ok(())
     }
 
-    /// Смешение покрытия `ImageMask` в пикселе (x, y) (`image::coverage`, §4.4 п. 7): по
-    /// каждой рисуемой плоскости новое = `blend`(старое, C, a) в 16-битных значениях;
-    /// 8-битное старое — v·257 (замер М7).
+    /// The blending of the `ImageMask` coverage in the pixel (x, y) (`image::coverage`, §4.4 item
+    /// 7): for each drawn plane new = `blend`(old, C, a) in 16-bit values; the 8-bit old — v·257
+    /// (measurement M7).
     pub(crate) fn cover(
         &mut self,
         y: i32,
@@ -218,9 +217,9 @@ impl Band {
         Ok(())
     }
 
-    /// Отрезок [x0, x1) строки `y` сплошным цветом шейдинга `cv` (16 бит; 8 бит — `≫ 8`)
-    /// в рисуемых плоскостях `drawn`; `smooth` — запись маски «плавного цвета» (источник
-    /// или снятие), `None` — маска не трогается.
+    /// A segment [x0, x1) of the row `y` in the solid shading colour `cv` (16 bit; 8 bit — `≫ 8`)
+    /// in the drawn planes `drawn`; `smooth` — the write of the 'smooth colour' mask (source or
+    /// removal), `None` — the mask is not touched.
     pub(crate) fn solid(
         &mut self,
         y: i32,
@@ -253,8 +252,8 @@ impl Band {
         Ok(())
     }
 
-    /// Отрезок [x0, x1) строки `y` линейным цветом шейдинга (`research/26` §5 п. 6):
-    /// c = c0 + ⌊(i − il)·(c1 − c0)/den⌋, отсчёт — c ≫ 15 (16 бит), c ≫ 23 (8 бит).
+    /// A segment [x0, x1) of the row `y` in the linear shading colour (`research/26` §5 item 6): c
+    /// = c0 + ⌊(i − il)·(c1 − c0)/den⌋, the sample — c ≫ 15 (16 bit), c ≫ 23 (8 bit).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn linear(
         &mut self,
@@ -300,7 +299,7 @@ impl Band {
         Ok(())
     }
 
-    /// Маска «плавного цвета» отрезка [a, b) строки `y`: `Some(source)` — запись.
+    /// The 'smooth colour' mask of the segment [a, b) of the row `y`: `Some(source)` — a write.
     fn smooth_span(&mut self, y: i32, a: i32, b: i32, smooth: Option<Option<Smooth>>) {
         let Some(source) = smooth else {
             return;
@@ -312,20 +311,20 @@ impl Band {
         }
     }
 
-    /// Покраска множества заливки, обводки или текста ([`crate::device::Painter`]):
-    /// значения и маска, снятие «плавного цвета».
+    /// The painting of a fill, stroke or text set ([`crate::device::Painter`]): the values and the
+    /// mask, the removal of 'smooth colour'.
     pub(crate) fn put(&mut self, runs: &Runs, values: &[u16], mask: &[bool]) -> Result<(), Error> {
         self.put_runs(runs, values, mask)?;
         self.smooth_runs(runs, None);
         Ok(())
     }
 
-    /// Периодическая заливка (бриф S1-49, посадка 3, правило 7): растр образца — множества
-    /// подсписка в рамке плитки по порядку (значение и «записано» по плоскостям, покрытие);
-    /// пиксель области в строках полосы берёт образец плитки, нарисованной последней из
-    /// тех, чья обтравка его задевает и чей образец пишет эту плоскость (порядок правила 4:
-    /// позже — правее и ниже), со сдвигом на целое число пикселей. Так же, как плитки по
-    /// одной: каждая плитка — тот же растр со своим целым сдвигом (правило 3).
+    /// A periodic fill (brief S1-49, part 3, rule 7): the raster of the sample — the sets of the
+    /// sublist in the tile frame in order (the value and 'written' by planes, the coverage); a
+    /// pixel of the region in the band rows takes the sample of the tile drawn last among those
+    /// whose clip touches it and whose sample writes this plane (the order of rule 4: later — more
+    /// to the right and lower), with an offset by a whole number of pixels. The same as tiles one
+    /// at a time: each tile is the same raster with its own whole offset (rule 3).
     pub(crate) fn periodic(&mut self, p: &crate::list::Periodic) -> Result<(), Error> {
         let outer = p.region.outer();
         let (Ok(top), Ok(bottom)) = (i32::try_from(self.y0), i32::try_from(self.y1)) else {
@@ -372,9 +371,9 @@ impl Band {
                 }
             }
         }
-        // Смещения образца по осям (решение координатора по проверке безопасности, п. 2):
-        // окна различных начал плиток — у строки полосы и у пикселей строки, по убыванию
-        // начала (позже нарисованная — первой).
+        // The offsets of the sample along the axes (the coordinator's decision from the safety
+        // review, item 2): the windows of the distinct tile origins — for the band row and for the
+        // pixels of the row, by descending origin (the later drawn — first).
         let (xs, ys) = (&p.starts.0, &p.starts.1);
         let mut vs: Vec<usize> = Vec::new();
         let mut cols: Vec<(i64, &[i64])> = Vec::new();
@@ -456,7 +455,7 @@ impl Band {
                     None => {}
                 }
             }
-            // Снятие «плавного цвета» с покрытых пикселей (как [`Band::put`]).
+            // The removal of 'smooth colour' from the covered pixels (as [`Band::put`]).
             if self.smooth.is_some() {
                 let cover: Vec<usize> = cols
                     .iter()
@@ -477,7 +476,7 @@ impl Band {
         Ok(())
     }
 
-    /// Маска «плавного цвета» пикселей `runs` полосы — `source` (снятие — `None`).
+    /// The 'smooth colour' mask of the band's pixels `runs` — `source` (removal — `None`).
     pub(crate) fn smooth_runs(&mut self, runs: &Runs, source: Option<Smooth>) {
         let Some(rows) = self.rows_of(runs) else {
             return;
@@ -488,7 +487,7 @@ impl Band {
         }
     }
 
-    /// Строки `runs` в полосе; `None` — пусто.
+    /// The `runs` rows in the band; `None` — empty.
     fn rows_of(&self, runs: &Runs) -> Option<Range<i32>> {
         let b = runs.bounds()?;
         let y0 = b.y0.max(i32::try_from(self.y0).ok()?);
@@ -496,9 +495,8 @@ impl Band {
         (y0 < y1).then_some(y0..y1)
     }
 
-    /// Строка `y` плоскости `k` для записи. Невыделенная плоскость выделяется, если
-    /// `nonzero`; иначе — `None` (непокрашенная плоскость — нули). `None` и для строки
-    /// вне полосы.
+    /// A row `y` of the plane `k` for writing. A plane not yet allocated is allocated if `nonzero`;
+    /// otherwise — `None` (an unpainted plane is zeros). `None` also for a row outside the band.
     pub(crate) fn row(
         &mut self,
         k: usize,
@@ -516,7 +514,8 @@ impl Band {
         })
     }
 
-    /// Буфер плоскости `k`; невыделенная выделяется, если пишется не 0, иначе — `None`.
+    /// The buffer of the plane `k`; an unallocated one is allocated if non-0 is written, otherwise
+    /// — `None`.
     fn buffer(&mut self, k: usize, nonzero: bool) -> Result<Option<&mut Buffer>, Error> {
         let fresh = match self.list.get(k) {
             None => return Ok(None),
@@ -533,8 +532,8 @@ impl Band {
         Ok(Some(buffer))
     }
 
-    /// Строка `y` маски «плавного цвета»; `None` — маска не ведётся или строка вне
-    /// полосы.
+    /// The row `y` of the 'smooth colour' mask; `None` — the mask is not kept or the row is outside
+    /// the band.
     pub(crate) fn smooth_row(&mut self, y: i32) -> Option<&mut [Option<Smooth>]> {
         let local = self.local(y)?;
         let width = self.width;
@@ -543,8 +542,8 @@ impl Band {
             .get_mut(local * width..(local + 1) * width)
     }
 
-    /// Плоскости буфера компоновщика (вывод на месте, бриф S1-20, Р4) — буферы полосы
-    /// по порядку; лишние остаются у вызывающего.
+    /// The planes of the compositor buffer (output in place, brief S1-20, R4) — the band buffers in
+    /// order; the extra ones stay with the caller.
     pub(crate) fn adopt_u8(&mut self, planes: &mut std::vec::IntoIter<Vec<u8>>) {
         for (_, buffer) in &mut self.list {
             match planes.next() {
@@ -554,7 +553,7 @@ impl Band {
         }
     }
 
-    /// Как [`Band::adopt_u8`], 16 бит.
+    /// As [`Band::adopt_u8`], 16 bit.
     pub(crate) fn adopt_u16(&mut self, planes: &mut std::vec::IntoIter<Vec<u16>>) {
         for (_, buffer) in &mut self.list {
             match planes.next() {
@@ -564,14 +563,13 @@ impl Band {
         }
     }
 
-    /// Маска «плавного цвета» полосы к выдаче.
+    /// The 'smooth colour' mask of the band to hand out.
     pub(crate) fn take_smooth(&mut self) -> Option<Vec<Option<Smooth>>> {
         self.smooth.take()
     }
 
-    /// Плоскости к выдаче: непокрашенная — нули; при `shared` последняя — общий буфер
-    /// свободных мест. `equivalents` — CMYK-эквиваленты именованных плоскостей по
-    /// порядку.
+    /// The planes to hand out: an unpainted one — zeros; with `shared` the last is the shared
+    /// buffer of the free slots. `equivalents` — the CMYK equivalents of the named planes in order.
     pub(crate) fn finish(
         self,
         shared: bool,
@@ -603,9 +601,9 @@ impl Band {
         Ok((planes, free))
     }
 
-    /// Плоскости полосы к сборке страницы ([`join`]), как [`Band::finish`], но
-    /// непокрашенная плоскость — `None`: нули пишет сборка, буфер полосы не выделяется и
-    /// не копируется (решение координатора, посадка 3: пустые полосы).
+    /// The band planes for assembling the page ([`join`]), like [`Band::finish`], but an unpainted
+    /// plane is `None`: the assembly writes the zeros, the band buffer is not allocated and not
+    /// copied (the coordinator's decision, part 3: empty bands).
     pub(crate) fn part(self, shared: bool, equivalents: &[Option<[u16; 4]>]) -> Part {
         let area = self.width * (self.y1 - self.y0);
         let (bits, fail) = (self.bits, self.fail());
@@ -633,23 +631,23 @@ impl Band {
     }
 }
 
-/// Плоскость полосы к сборке: имя, отсчёты (`None` — не покрашена, нули), эквивалент.
+/// A band plane for assembly: the name, the samples (`None` — not painted, zeros), the equivalent.
 type Piece = (Name, Option<Samples>, Option<[u16; 4]>);
 
-/// Плоскости полосы к сборке страницы ([`Band::part`]).
+/// The band planes for assembling the page ([`Band::part`]).
 pub(crate) struct Part {
-    /// Отсчётов в плоскости полосы.
+    /// The samples in a band plane.
     area: usize,
     bits: Bits,
-    /// Отказ выделения — в числах страницы ([`Band::fail`]).
+    /// An allocation refusal — in the numbers of the page ([`Band::fail`]).
     fail: Error,
     planes: Vec<Piece>,
-    /// Общий буфер свободных мест: `None` — его нет, `Some(None)` — не покрашен.
+    /// The shared buffer of the free slots: `None` — there is none, `Some(None)` — not painted.
     free: Option<Option<Samples>>,
 }
 
 impl Part {
-    /// Общий буфер свободных мест полосы, если у неё его нет (буфер компоновщика).
+    /// The shared buffer of the free slots of a band, if it has none (the compositor buffer).
     pub(crate) fn or_free(&mut self, free: Option<Samples>) {
         if self.free.is_none() {
             self.free = free.map(Some);
@@ -657,10 +655,10 @@ impl Part {
     }
 }
 
-/// Плоскости полос по порядку строк — плоскости страницы, каждая выделяется один раз;
-/// плоскость, не покрашенная ни в одной полосе, — нули, как у одной полосы
-/// ([`Band::finish`]). Общий буфер свободных мест — так же (у всех полос он есть или у
-/// всех нет). Копия покрашенных плоскостей полос — на `threads` потоках.
+/// The planes of the bands by row order — the planes of the page, each allocated once; a plane not
+/// painted in any band is zeros, as with one band ([`Band::finish`]). The shared buffer of the free
+/// slots — the same (all bands have it or none does). The copy of the painted band planes — on
+/// `threads` threads.
 pub(crate) fn join(
     mut parts: Vec<Part>,
     threads: usize,
@@ -707,9 +705,8 @@ pub(crate) fn join(
     Ok((planes, free))
 }
 
-/// Плоскость страницы из плоскостей полос по порядку строк: `None` — нули полосы; все
-/// `None` — нули страницы одним выделением. Покрашенные плоскости полос копируются на
-/// `threads` потоках.
+/// A page plane from the band planes in row order: `None` — the band's zeros; all `None` — the
+/// page's zeros by one allocation. The painted band planes are copied on `threads` threads.
 fn assemble(
     pieces: Vec<(usize, Option<Samples>)>,
     bits: Bits,
@@ -724,7 +721,7 @@ fn assemble(
             Buffer::None => Samples::U8(Vec::new()),
         });
     }
-    // Одна полоса на всю плоскость (проход одной полосой) — её плоскость без копии.
+    // One band for the whole plane (a pass by one band) — its plane without a copy.
     if let [(area, Some(piece))] = pieces.as_slice()
         && *area == total
         && piece.len() == total
@@ -752,8 +749,8 @@ fn assemble(
     })
 }
 
-/// Плоскость страницы: нули, затем отсчёты полос — каждая в свои строки, полосы
-/// делятся между `threads` потоками поровну по отсчётам.
+/// A page plane: zeros, then the band samples — each into its rows, the bands are divided among
+/// `threads` threads equally by samples.
 fn gather<T: Copy + Default + Send + Sync>(
     pieces: impl Iterator<Item = (usize, Option<Vec<T>>)>,
     total: usize,
@@ -817,7 +814,7 @@ fn sample_bytes(bits: Bits) -> u64 {
     }
 }
 
-/// Буфер `area` отсчётов нулями; отказ ОС — `fail`.
+/// A buffer of `area` samples of zeros; an OS refusal — `fail`.
 fn allocate(bits: Bits, area: usize, fail: &Error) -> Result<Buffer, Error> {
     Ok(match bits {
         Bits::Eight => {
@@ -835,8 +832,8 @@ fn allocate(bits: Bits, area: usize, fail: &Error) -> Result<Buffer, Error> {
     })
 }
 
-/// Пиксели образца, задевающие пиксель `at` по x (начала `col` по возрастанию) и строку
-/// полосы (смещения `vs`), — в порядке «позже нарисованная — первой» (правило 4).
+/// The sample pixels that touch the pixel `at` by x (the starts `col` ascending) and the band row
+/// (the offsets `vs`) — in the order 'drawn later — first' (rule 4).
 fn candidates<'a>(
     at: i64,
     col: &'a [i64],
@@ -849,7 +846,8 @@ fn candidates<'a>(
         .flat_map(move |u| vs.iter().map(move |&v| v * w + u))
 }
 
-/// Запись `value` в пиксели `runs` строк `rows` буфера полосы с первой строкой `y0`.
+/// A write of `value` into the pixels `runs` of the rows `rows` of the band buffer with the first
+/// row `y0`.
 fn write_rows<T: Copy>(
     samples: &mut [T],
     width: usize,
@@ -901,8 +899,8 @@ mod tests {
         Band::new(width, height, rows, bits, 1 << 30, names, true)
     }
 
-    /// Плоскость без маски не меняется: ни покрашенная раньше, ни ещё не выделенная
-    /// (Р16; ревью диффа шагов 4–5 S1-15, п. 1).
+    /// A plane without a mask does not change: neither one painted earlier nor one not yet
+    /// allocated (R16; diff review of steps 4–5 S1-15, item 1).
     #[test]
     fn mask_leaves_plane_untouched() {
         let mut planes = band(4, 3, 0..3, Bits::Sixteen);
@@ -932,7 +930,7 @@ mod tests {
             ]
         );
 
-        // Невыделенная плоскость без маски остаётся нулями и при значении не 0.
+        // An unallocated plane without a mask stays zeros also at a non-0 value.
         let mut planes = band(2, 1, 0..1, Bits::Eight);
         planes
             .put_runs(&rect(0, 0, 2, 1), &[65535; 4], &[false, true, false, true])
@@ -948,11 +946,11 @@ mod tests {
         );
     }
 
-    /// Отказ ОС при выделении плоскости называет предел `memory` страницы, а не 0
-    /// (ревью диффа шагов 4–5 S1-15, п. 7).
+    /// An OS refusal at the allocation of a plane names the page's `memory` limit, not 0 (diff
+    /// review of steps 4–5 S1-15, item 7).
     #[test]
     fn refused_allocation_names_memory_limit() {
-        // Байтов больше isize::MAX — `try_reserve_exact` отказывает без обращения к ОС.
+        // Bytes above isize::MAX — `try_reserve_exact` refuses without calling the OS.
         let names = PROCESS.iter().map(|name| Name::new(*name));
         let mut huge = Band::new(
             u32::MAX,
@@ -977,9 +975,9 @@ mod tests {
         );
     }
 
-    /// Полосы любой высоты, склеенные по порядку, — та же страница, что одна полоса:
-    /// заливки через границы полос, строки вне страницы, пустые множества, маска
-    /// «плавного цвета» (A2 на уровне записи полосы).
+    /// Bands of any height, glued in order, are the same page as one band: fills across the band
+    /// borders, rows outside the page, empty sets, the 'smooth colour' mask (A2 at the level of a
+    /// band write).
     #[test]
     fn bands_join_to_page() {
         let (width, height) = (9u32, 11u32);
@@ -1032,9 +1030,7 @@ mod tests {
                         .collect();
                 }
                 for ((_, all), (_, s)) in planes.iter_mut().zip(got) {
-                    let Samples::U8(s) = s else {
-                        panic!("8 бит")
-                    };
+                    let Samples::U8(s) = s else { panic!("8 bits") };
                     all.extend(s);
                 }
                 y0 = y1;
@@ -1043,8 +1039,8 @@ mod tests {
                 .into_iter()
                 .map(|(name, s)| (name, Samples::U8(s)))
                 .collect();
-            assert_eq!(joined, whole.0, "высота полосы {step}");
-            assert_eq!(Some(smooth), whole.1, "высота полосы {step}");
+            assert_eq!(joined, whole.0, "band height {step}");
+            assert_eq!(Some(smooth), whole.1, "band height {step}");
         }
     }
 }

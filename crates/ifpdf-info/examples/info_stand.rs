@@ -1,13 +1,13 @@
-//! Стенд S1-9 (A5, A6, A10).
+//! Stand S1-9 (A5, A6, A10).
 //!
-//! - `info_stand --json <PDF>` — `data` в JSON для `docs/tasks/S1-9/check.py`; отказ —
+//! - `info_stand --json <PDF>` — `data` in JSON for `docs/tasks/S1-9/check.py`; a refusal —
 //!   `{"error": {"code", "text"}}`.
-//! - `info_stand --list <список> --out <CSV>` — корпус: строка на файл сразу после файла,
-//!   возобновляемо (метки, уже записанные в CSV, пропускаются). Строка списка — «путь» или
-//!   «путь<TAB>метка»; без метки — номер строки. В CSV только числа и коды: отказы,
-//!   страницы с ошибкой по кодам, режим A2 (наборы событий `census` и `run` по каждой
-//!   странице, краски `census` и `inks`), `painted` ⊆ `plates` ∪ `dropped`, два прогона,
-//!   время `info` и `inks`.
+//! - `info_stand --list <list> --out <CSV>` — corpus: a line per file right after the file,
+//!   resumable (labels already written to the CSV are skipped). A list line is 'path' or
+//!   'path<TAB>label'; without a label — the line number. The CSV holds only numbers and codes:
+//!   refusals, pages with an error by code, mode A2 (event sets of `census` and `run` per page,
+//!   inks of `census` and `inks`), `painted` ⊆ `plates` ∪ `dropped`, two runs, time of `info` and
+//!   `inks`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::time::Instant;
@@ -29,7 +29,7 @@ fn main() {
         ["--json", path] => json(path),
         ["--list", list, "--out", out] => stand(list, out),
         _ => {
-            eprintln!("info_stand --json <PDF> | --list <список> --out <CSV>");
+            eprintln!("info_stand --json <PDF> | --list <list> --out <CSV>");
             std::process::exit(2);
         }
     }
@@ -53,7 +53,7 @@ fn json(path: &str) {
     println!("{value}");
 }
 
-// ---- режим A2: набор событий страницы ----
+// ---- mode A2: event set of a page ----
 
 type Tuple = (
     &'static str,
@@ -190,7 +190,7 @@ impl Sink for Set {
     }
 }
 
-/// Режим A2 по страницам: (сравнено, наборы расходятся, краски расходятся, `run` отказал).
+/// Mode A2 per page: (compared, sets differ, inks differ, `run` refused).
 fn a2(doc: &Document, label: &str) -> (u64, u64, u64, u64, f64) {
     let mut out = (0, 0, 0, 0, 0.0);
     let Ok(read) = Interpreter::new(doc, Options::default()) else {
@@ -212,23 +212,23 @@ fn a2(doc: &Document, label: &str) -> (u64, u64, u64, u64, f64) {
         let mut census = Set::default();
         let Ok(counted) = it.census(&page, &mut census) else {
             out.1 += 1;
-            eprintln!("{label}: стр. {number}: census отказал, run — нет");
+            eprintln!("{label}: page {number}: census refused, run did not");
             continue;
         };
         out.0 += 1;
         if full.seen != census.seen {
             out.1 += 1;
-            eprintln!("{label}: стр. {number}: наборы census и run расходятся");
+            eprintln!("{label}: page {number}: the census and run sets differ");
         }
         if inks.map(|inks| inks.inks).ok() != Some(counted.inks) {
             out.2 += 1;
-            eprintln!("{label}: стр. {number}: краски census ≠ inks");
+            eprintln!("{label}: page {number}: census inks ≠ inks");
         }
     }
     out
 }
 
-/// `painted` ⊆ `plates` ∪ `dropped` у `spot` и `all`, по страницам: число нарушений.
+/// `painted` ⊆ `plates` ∪ `dropped` of `spot` and `all`, per page: the number of violations.
 fn painted_violations(data: &Data) -> u64 {
     let contains = |groups: &Option<Vec<[u32; 2]>>, page: u32| {
         groups
@@ -265,7 +265,7 @@ fn stand(list: &str, out: &str) {
         .append(true)
         .open(out)
     else {
-        eprintln!("CSV не открывается: {out}");
+        eprintln!("the CSV does not open: {out}");
         std::process::exit(2);
     };
     if fresh {

@@ -1,4 +1,4 @@
-//! Страницы нового документа, боксы, версия по средствам (бриф S1-27, Р5; A3).
+//! Pages of a new document, boxes, the version by features (brief S1-27, R5; A3).
 mod common;
 
 use common::{V14, dict, draw, new_doc, page, reopen};
@@ -62,7 +62,7 @@ fn boxes_rotate_group_read_back() {
             Some(&b"DeviceCMYK"[..])
         );
         assert_eq!(group.get(b"I"), Some(&Object::Bool(true)));
-        // Порядок ключей страницы — табл. 30.
+        // The order of the page keys — Table 30.
         let keys: Vec<Vec<u8>> = p
             .dict()
             .iter()
@@ -123,7 +123,7 @@ fn refusals() {
     let mut spec = page();
     spec.rotate = 45;
     bad(spec, "draw.rotate");
-    // Документ с исходником — страницы через insert_pages S1-26.
+    // A document with an original — pages through insert_pages of S1-26.
     let drawing = draw.canvas().finish();
     draw.page(&mut doc, &page(), drawing).unwrap();
     let (bytes, _) = reopen(&doc);
@@ -137,8 +137,8 @@ fn refusals() {
 
 #[test]
 fn inherited_root_attributes_refused() {
-    // Корень `/Pages` нового документа с наследуемым атрибутом (табл. 30): новая страница
-    // унаследовала бы чужое — `draw.page_existing`, документ прежний.
+    // The `/Pages` root of a new document with an inheritable attribute (Table 30): a new page
+    // would inherit someone else's — `draw.page_existing`, the document as before.
     for key in ["Resources", "MediaBox", "CropBox", "Rotate"] {
         let mut doc = new_doc();
         let root = doc
@@ -158,7 +158,7 @@ fn inherited_root_attributes_refused() {
         };
         doc.edit(root, |put| {
             let ifpdf_cos::Put::Object(ifpdf_cos::Object::Dict(node)) = put else {
-                panic!("корень не словарь");
+                panic!("root is not a dictionary");
             };
             node.insert(ifpdf_cos::Name::new(key), value);
             Ok(())
@@ -191,7 +191,7 @@ fn warnings_outside_and_size() {
     let committed = draw.page(&mut doc, &big, drawing).unwrap();
     let codes: Vec<&str> = committed.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, ["draw.page_size"]);
-    // Ровно 14 400 и ровно 3 — без предупреждения.
+    // Exactly 14,400 and exactly 3 — no warning.
     let edge = NewPage::new(Rect::new(0.0, 0.0, 14_400.0, 3.0));
     let drawing = draw.canvas().finish();
     assert!(
@@ -200,7 +200,7 @@ fn warnings_outside_and_size() {
             .warnings
             .is_empty()
     );
-    // Меньше 3 единиц — предупреждение (прил. C: «3 by 3 units»).
+    // Under 3 units — a warning (Annex C: '3 by 3 units').
     let small = NewPage::new(Rect::new(0.0, 0.0, 2.5, 100.0));
     let drawing = draw.canvas().finish();
     let codes: Vec<&str> = draw
@@ -247,8 +247,8 @@ fn pages_in_order_one_transaction() {
 
 #[test]
 fn ten_thousand_pages_one_rebuild() {
-    // Одна транзакция — одна пересборка вида (A3, A12): время с запасом против
-    // O(страниц²) у вставки по одной (37 с на 10 000, итог S1-25 A8).
+    // One transaction — one rebuild of the view (A3, A12): a time with a margin against O(pages²)
+    // of insertion one at a time (37 s per 10,000, the result of S1-25 A8).
     let mut doc = new_doc();
     let mut draw = draw();
     let list: Vec<_> = (0..10_000)
@@ -261,7 +261,7 @@ fn ten_thousand_pages_one_rebuild() {
     eprintln!("pages() 10 000: {spent:?}");
 }
 
-/// Версия документа 1.0 после одной фиксации `f` — та же у записанного и открытого.
+/// The document version 1.0 after one commit `f` — the same for the written and the opened.
 fn version_after(f: impl FnOnce(&mut ifpdf_draw::Draw, &mut Document)) -> Version {
     let mut doc = Document::new(v(0), &Limits::default()).unwrap();
     let mut draw = common::draw();
@@ -291,9 +291,9 @@ fn fill(draw: &mut ifpdf_draw::Draw, doc: &mut Document, paint: Paint) {
 
 #[test]
 fn version_by_feature() {
-    // Пустая страница — версия не поднимается.
+    // An empty page — the version is not raised.
     assert_eq!(version_after(|_, _| {}), v(0));
-    // Separation: функция типа 2 — PDF 1.3 (§7.10.3).
+    // Separation: a type 2 function — PDF 1.3 (§7.10.3).
     assert_eq!(
         version_after(|draw, doc| {
             let ink = draw.ink(Ink::Process(Process::Cyan)).unwrap();
@@ -301,7 +301,7 @@ fn version_by_feature() {
         }),
         v(3)
     );
-    // DeviceN и тип 4 — PDF 1.3.
+    // DeviceN and type 4 — PDF 1.3.
     assert_eq!(
         version_after(|draw, doc| {
             let a = draw
@@ -336,7 +336,7 @@ fn version_by_feature() {
         }),
         v(6)
     );
-    // BleedBox, TrimBox, ArtBox — PDF 1.3 (каждый отдельно).
+    // BleedBox, TrimBox, ArtBox — PDF 1.3 (each separately).
     for index in 0..3 {
         assert_eq!(
             version_after(|draw, doc| {
@@ -352,7 +352,7 @@ fn version_by_feature() {
             v(3)
         );
     }
-    // CropBox — с PDF 1.0: версия не поднимается.
+    // CropBox — since PDF 1.0: the version is not raised.
     assert_eq!(
         version_after(|draw, doc| {
             let mut spec = page();
@@ -362,7 +362,7 @@ fn version_by_feature() {
         }),
         v(0)
     );
-    // Группа страницы — PDF 1.4.
+    // A page group — PDF 1.4.
     assert_eq!(
         version_after(|draw, doc| {
             let mut spec = page();
@@ -377,17 +377,17 @@ fn version_by_feature() {
         }),
         v(4)
     );
-    // Device-цвет — без поднятия.
+    // Device colour — no raise.
     assert_eq!(
         version_after(|draw, doc| fill(draw, doc, Paint::Cmyk([0.0, 0.5, 0.0, 0.0]))),
         v(0)
     );
-    // Lab — PDF 1.1 (§8.6.5.1), цвет через `scn` — PDF 1.2 (табл. 74).
+    // Lab — PDF 1.1 (§8.6.5.1), colour by `scn` — PDF 1.2 (Table 74).
     assert_eq!(
         version_after(|draw, doc| fill(draw, doc, Paint::Lab([50.0, 10.0, -10.0]))),
         v(2)
     );
-    // ExtGState без ключей сверх PDF 1.2 — оператор `gs` (§8.4.5): PDF 1.2.
+    // ExtGState without keys beyond PDF 1.2 — the operator `gs` (§8.4.5): PDF 1.2.
     assert_eq!(
         version_after(|draw, doc| {
             let mut canvas = draw.canvas();
@@ -405,7 +405,7 @@ fn version_by_feature() {
         }),
         v(2)
     );
-    // `/ModDate` — PDF 1.1 (табл. 317); `/CreationDate` и `/Producer` — с PDF 1.0.
+    // `/ModDate` — PDF 1.1 (Table 317); `/CreationDate` and `/Producer` — since PDF 1.0.
     for (info, minor) in [
         (
             ifpdf_draw::Info {
@@ -438,7 +438,7 @@ fn version_by_feature() {
             "{info:?}"
         );
     }
-    // ExtGState (табл. 58): `/op` и `/OPM` — PDF 1.3; `/CA`, `/ca`, `/BM` — PDF 1.4.
+    // ExtGState (Table 58): `/op` and `/OPM` — PDF 1.3; `/CA`, `/ca`, `/BM` — PDF 1.4.
     for (gs, minor) in [
         (
             GState {
@@ -495,7 +495,7 @@ fn version_by_feature() {
             "{gs:?}"
         );
     }
-    // Слои — PDF 1.5; `/Locked` — PDF 1.6.
+    // Layers — PDF 1.5; `/Locked` — PDF 1.6.
     assert_eq!(
         version_after(|draw, doc| {
             draw.layer(doc, &Layer::new("L")).unwrap();
@@ -512,8 +512,8 @@ fn version_by_feature() {
         }),
         v(6)
     );
-    // `/Info` (табл. 317): `/Author` — без поднятия, `/Title` — 1.1, `/Trapped` — 1.3;
-    // XMP (`/Metadata`, табл. 28) — 1.4.
+    // `/Info` (Table 317): `/Author` — no raise, `/Title` — 1.1, `/Trapped` — 1.3; XMP
+    // (`/Metadata`, Table 28) — 1.4.
     for (info, minor) in [
         (
             Info {
@@ -567,7 +567,7 @@ fn failed_commit_keeps_version_and_document() {
         )
         .unwrap();
     let drawing = canvas.finish();
-    // Вывернутый бокс — отказ до транзакции; заполненный предел байтов — в транзакции.
+    // An inverted box — a refusal before the transaction; a filled byte limit — in the transaction.
     let mut small = ifpdf_draw::Draw::new(ifpdf_draw::DrawLimits {
         drawing_bytes: 4,
         ..Default::default()
@@ -584,8 +584,9 @@ fn failed_commit_keeps_version_and_document() {
     assert_eq!(error.code, "draw.drawing_bytes");
     assert_eq!(doc.version(), V14);
     assert_eq!(doc.page_count(), 0);
-    // Другой реестр после отказа пишет в документ; номера — как без отказа (откат
-    // привязок того же реестра — `failed_commit_forgets_bindings`).
+    // Another registry after a refusal writes into the document; the numbers are as without a
+    // refusal (the rollback of the bindings of the same registry is
+    // `failed_commit_forgets_bindings`).
     draw.page(&mut doc, &page(), drawing).unwrap();
     let mut clean = new_doc();
     let mut fresh = common::draw();
@@ -603,8 +604,8 @@ fn failed_commit_keeps_version_and_document() {
     assert_eq!(reopen(&doc).0, reopen(&clean).0);
 }
 
-/// Реестр с плашкой, Lab и ExtGState; `pages([d1, d2])` с `d2` сверх `drawing_bytes` —
-/// при `fail`; затем `page(d3)`. Итог — байты документа.
+/// A registry with a spot colourant, Lab and ExtGState; `pages([d1, d2])` with `d2` beyond
+/// `drawing_bytes` — at `fail`; then `page(d3)`. The result is the document bytes.
 fn after_failed_pages(fail: bool) -> Vec<u8> {
     let mut doc = new_doc();
     let mut draw = ifpdf_draw::Draw::new(ifpdf_draw::DrawLimits {
@@ -621,8 +622,8 @@ fn after_failed_pages(fail: bool) -> Vec<u8> {
         fill_alpha: Some(0.5),
         ..GState::default()
     };
-    // Профиль и изображение реестра: их привязки тоже забываются при отказе (ревью диффа
-    // посадки 2, п. 4).
+    // A profile and an image of the registry: their bindings are forgotten at a refusal too (diff
+    // review of part 2, item 4).
     let icc = draw
         .icc(std::sync::Arc::from(
             std::fs::read(concat!(
@@ -647,9 +648,9 @@ fn after_failed_pages(fail: bool) -> Vec<u8> {
         .unwrap()
         .id;
     let unit = || Path::from_rect(0.0, 0.0, 1.0, 1.0);
-    // Чертёж: плашка, Lab, ExtGState, ICC, изображение; `repeat` > 1 переполняет `drawing_bytes` — холст
-    // отказывает на вызове, но байты чертежа остаются сверх предела, и отказывает уже
-    // фиксация (`materialize`).
+    // A drawing: a spot colourant, Lab, ExtGState, ICC, an image; `repeat` > 1 overflows
+    // `drawing_bytes` — the canvas refuses at the call, but the drawing bytes stay beyond the
+    // limit, and it is the commit that refuses (`materialize`).
     let line = |draw: &mut ifpdf_draw::Draw, repeat: usize| {
         let mut canvas = draw.canvas();
         for _ in 0..repeat {
@@ -675,7 +676,7 @@ fn after_failed_pages(fail: bool) -> Vec<u8> {
     let third = line(&mut draw, 1);
     draw.page(&mut doc, &page(), third).unwrap();
     let (bytes, back) = reopen(&doc);
-    // Ресурсы страницы — живые объекты своих видов.
+    // The page resources are objects in use of their own kinds.
     let resources = dict(&back, back.page(1).unwrap().unwrap().id().unwrap());
     let resources = resources
         .get(b"Resources")
@@ -702,8 +703,8 @@ fn after_failed_pages(fail: bool) -> Vec<u8> {
 
 #[test]
 fn failed_commit_forgets_bindings() {
-    // Р23: отказ посреди фиксации (после записи объектов первого чертежа) откатывает
-    // документ, а реестр забывает привязки этой фиксации — следующая фиксация пишет
-    // объекты заново, файл побайтно равен прогону без отказа.
+    // R23: a refusal in the middle of a commit (after the objects of the first drawing are written)
+    // rolls back the document, and the registry forgets the bindings of this commit — the next
+    // commit writes the objects again, the file is byte-equal to a run without a refusal.
     assert_eq!(after_failed_pages(true), after_failed_pages(false));
 }

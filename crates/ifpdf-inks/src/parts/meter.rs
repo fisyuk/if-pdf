@@ -1,34 +1,34 @@
-//! Счёт памяти `decide` и `write` (бриф S1-76 П2, `design.md` §2, «Правило»): оценка
-//! продолжается с `held` конца прохода; сверх `Limits::edit_memory` — `pdf.limit` с
-//! названием исчерпанного и стадией.
+//! Memory count of `decide` and `write` (brief S1-76 P2, `design.md` §2, 'Rule'): the estimate
+//! continues from the `held` of the end of the pass; beyond `Limits::edit_memory` — `pdf.limit`
+//! with the name of what is exhausted and the stage.
 use crate::Error;
 
-/// Оценка записи — одна на план частей (бриф S1-76 П3, п. 3).
+/// The estimate of a write is one per plan of parts (brief S1-76 P3, item 3).
 pub(crate) use super::pass::NODE;
 
-/// Элемент `Vec` правок `ifpdf_content::edit::Rewrite` по распределителю (замер аудита,
-/// `docs/tasks/S1-76/measurements.md` §5): 88 Б на 2¹⁴ и 2¹⁵ вставок. Повтор замера —
-/// `docs/tasks/S1-76/method/audit.patch`.
+/// A `Vec` element of `ifpdf_content::edit::Rewrite` edits by the allocator (audit measurement,
+/// `docs/tasks/S1-76/measurements.md` §5): 88 B for 2¹⁴ and 2¹⁵ insertions. Repeat the measurement
+/// with `docs/tasks/S1-76/method/audit.patch`.
 pub(crate) const REWRITE_EDIT: usize = 88;
 
-/// Оценка памяти плана после прохода.
+/// Estimate of the plan memory after the pass.
 #[derive(Debug)]
 pub(crate) struct Meter {
-    /// Начислено и не снято.
+    /// Charged and not released.
     pub held: usize,
-    /// Пик `held` с начала стадии.
+    /// Peak of `held` since the start of the stage.
     pub peak: usize,
-    /// Предел `Limits::edit_memory`.
+    /// The limit `Limits::edit_memory`.
     pub cap: usize,
-    /// Стадия — в текст отказа.
+    /// The stage — into the refusal text.
     pub stage: &'static str,
-    /// Снято при выходе из `decide`: итог прохода без начисленного через канон
-    /// определений (бриф П2, п. 3). Прочие `release` его не меняют.
+    /// Released on exit from `decide`: the total of the pass without what was charged through the
+    /// canon of definitions (brief P2, item 3). Other `release` calls do not change it.
     pub released: usize,
 }
 
 impl Meter {
-    /// Счёт с `held` конца прохода и пределом `cap`.
+    /// A count with `held` of the end of the pass and the limit `cap`.
     pub(crate) fn new(held: usize, cap: usize) -> Meter {
         Meter {
             held,
@@ -39,7 +39,7 @@ impl Meter {
         }
     }
 
-    /// Начислить `bytes`: сверх предела — `pdf.limit` с названием исчерпанного `what`.
+    /// Charge `bytes`: beyond the limit — `pdf.limit` with the name of what is exhausted, `what`.
     pub(crate) fn charge(&mut self, bytes: usize, what: &str) -> Result<(), Error> {
         self.held = self.held.saturating_add(bytes);
         self.peak = self.peak.max(self.held);
@@ -55,36 +55,37 @@ impl Meter {
         Ok(())
     }
 
-    /// Снять освобождённое (не больше начисленного; `saturating_sub` — охрана).
+    /// Release the freed amount (no more than was charged; `saturating_sub` is a guard).
     pub(crate) fn release(&mut self, bytes: usize) {
         self.held = self.held.saturating_sub(bytes);
     }
 
-    /// Новая стадия: пик считается от её начала.
+    /// A new stage: the peak is counted from its start.
     pub(crate) fn stage(&mut self, name: &'static str) {
         self.stage = name;
         self.peak = self.held;
     }
 
-    /// Снятие итога прохода при выходе из `decide`: число пишется в `released`.
+    /// Release of the total of the pass on exit from `decide`: the number is written to `released`.
     pub(crate) fn release_pass(&mut self, bytes: usize) {
         self.release(bytes);
         self.released = bytes;
     }
 }
 
-/// Рост ёмкости `Vec` с `before` до `after` элементов размера `size` (`Vec` считается по
-/// `capacity()`).
+/// Growth of the capacity of a `Vec` from `before` to `after` elements of size `size` (a `Vec` is
+/// counted by `capacity()`).
 pub(crate) fn grown(before: usize, after: usize, size: usize) -> usize {
     after.saturating_sub(before) * size
 }
 
-/// Буфер сортировки `len` элементов размера `size`: `len · size` (замер аудита, §5).
+/// Sort buffer of `len` elements of size `size`: `len · size` (audit measurement, §5).
 pub(crate) fn sort_scratch(len: usize, size: usize) -> usize {
     len * size
 }
 
-/// Ёмкость `Vec`, собранного по одному `push` из пустого: вдвое, с 4 (замер аудита, §5).
+/// Capacity of a `Vec` built by one `push` at a time from empty: doubling, from 4 (audit
+/// measurement, §5).
 pub(crate) fn pushed(len: usize) -> usize {
     match len {
         0 => 0,

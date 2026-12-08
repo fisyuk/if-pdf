@@ -1,4 +1,4 @@
-//! Сведения документа (бриф S1-9, Р9): файл, `/Info`, XMP, output intents, слои.
+//! Document info (brief S1-9, R9): file, `/Info`, XMP, output intents, layers.
 use std::collections::BTreeMap;
 
 use ifpdf_model::filter::Work;
@@ -9,16 +9,17 @@ use crate::data::{FileData, IntentData, LayerData, MetadataData, ProfileData, St
 use crate::read::{Found, Reader, VALUE};
 use crate::{icc, text, xmp};
 
-/// Строка из XMP или профиля длиннее — первые `TEXT` знаков и `info.value` (Р3, Р4).
+/// A string from XMP or a profile that is longer — the first `TEXT` characters and `info.value`
+/// (R3, R4).
 pub const TEXT: usize = 1024;
 
-/// Распакованных байтов одного профиля output intent — не больше (Р4, Р10).
+/// Decompressed bytes of one output intent profile — at most this (R4, R10).
 const PROFILE_BUDGET: usize = 64 << 20;
 
-/// Различных профилей output intent за вызов — не больше (Р4).
+/// Distinct output intent profiles per call — at most this (R4).
 const PROFILES: usize = 16;
 
-/// Первые [`TEXT`] знаков и признак обрезки.
+/// The first [`TEXT`] characters and the truncation flag.
 pub fn cut(text: String) -> (String, bool) {
     match text.char_indices().nth(TEXT) {
         Some((at, _)) => (text[..at].to_string(), true),
@@ -26,8 +27,8 @@ pub fn cut(text: String) -> (String, bool) {
     }
 }
 
-/// Р9: документ с правками или без исходного файла — отказ `pdf.unsupported`, до чтения
-/// сведений: иначе `sha256` и `/ID` исходника смешались бы с правленым.
+/// R9: a document with edits or without a source file — refusal `pdf.unsupported`, before reading
+/// the info: otherwise the `sha256` and `/ID` of the source would mix with the edited one.
 pub fn unedited(doc: &Document) -> Result<&ifpdf_model::Bytes, Error> {
     let store = doc.store();
     let Some(file) = store.file() else {
@@ -52,7 +53,7 @@ fn version(version: Version) -> String {
     format!("{}.{}", version.major, version.minor)
 }
 
-/// Имя «цифры.цифры».
+/// The name 'digits.digits'.
 fn version_name(bytes: &[u8]) -> bool {
     let mut parts = bytes.split(|&byte| byte == b'.');
     let digits = |part: Option<&[u8]>| {
@@ -84,7 +85,7 @@ pub fn file(reader: &mut Reader<'_>, doc: &Document, bytes: &[u8]) -> FileData {
     }
 }
 
-/// `/ID` трейлера: массив из двух строк, hex строчными.
+/// `/ID` of the trailer: an array of two strings, hex in lower case.
 fn id(reader: &mut Reader<'_>, doc: &Document) -> Option<[String; 2]> {
     let what = "trailer /ID";
     let object = doc.store().trailer().get(b"ID")?;
@@ -104,12 +105,12 @@ fn id(reader: &mut Reader<'_>, doc: &Document) -> Option<[String; 2]> {
     pair
 }
 
-/// Значения и виды трейлерного `/Info`.
+/// Values and kinds of the trailer `/Info`.
 pub type Info = (BTreeMap<String, String>, BTreeMap<String, ValueKind>);
 
-/// Трейлерный `/Info`: ключ — по правилу имён; строка — текстом, имя — по правилу имён;
-/// иное — пропуск с `info.value`. В том же цикле — вид каждого прочитанного значения
-/// (S1-42 Р2): `null` и непрочитанное — без вида; заметки — прежние.
+/// Trailer `/Info`: key — by the name rule; string — as text, name — by the name rule; anything
+/// else — skipped with `info.value`. In the same loop — the kind of each value read (S1-42 R2):
+/// `null` and unread — without a kind; notes — as before.
 pub fn document_info(reader: &mut Reader<'_>, doc: &Document) -> Info {
     let mut out = BTreeMap::new();
     let mut kinds = BTreeMap::new();
@@ -145,9 +146,9 @@ pub fn document_info(reader: &mut Reader<'_>, doc: &Document) -> Info {
     (out, kinds)
 }
 
-/// `/Metadata` каталога — поток (`Data.xmp`) и свойства пакета (S1-42 Р3); `/Metadata`
-/// читается один раз. Распаковка — с бюджетом [`xmp::XMP_BUDGET`]: ошибка — код ядра,
-/// кодек изображения — `info.value`, предупреждения — в заметки; иначе — [`xmp::read`].
+/// `/Metadata` of the catalog — the stream (`Data.xmp`) and the properties of the packet (S1-42
+/// R3); `/Metadata` is read once. Decompression — with the budget [`xmp::XMP_BUDGET`]: an error — a
+/// core code, an image filter — `info.value`, warnings — into notes; otherwise — [`xmp::read`].
 pub fn xmp(reader: &mut Reader<'_>, doc: &Document) -> (bool, MetadataData) {
     let what = "catalog /Metadata";
     let Some(found) = doc
@@ -195,10 +196,10 @@ pub fn xmp(reader: &mut Reader<'_>, doc: &Document) -> (bool, MetadataData) {
     (true, metadata)
 }
 
-/// Output intents по порядку массива (Р4): прежние поля, `/RegistryName`, `/Info`,
-/// `/DestOutputProfileRef`, профиль. Профиль одного объекта разбирается один раз за вызов
-/// (итог — в `profiles`, байты — только на время разбора); различных — не больше
-/// [`PROFILES`], сверх — `null` и одна заметка `info.limit` после цикла.
+/// Output intents in array order (R4): the former fields, `/RegistryName`, `/Info`,
+/// `/DestOutputProfileRef`, the profile. The profile of one object is parsed once per call (the
+/// result — in `profiles`, the bytes — only while parsing); distinct ones — at most [`PROFILES`],
+/// beyond that — `null` and one note `info.limit` after the loop.
 pub fn intents(reader: &mut Reader<'_>, intents: &[OutputIntent]) -> Vec<IntentData> {
     let mut profiles: BTreeMap<ObjId, Option<ProfileData>> = BTreeMap::new();
     let mut over = 0usize;
@@ -256,7 +257,7 @@ pub fn intents(reader: &mut Reader<'_>, intents: &[OutputIntent]) -> Vec<IntentD
             profile_components,
             registry_name,
             info,
-            // `null` — то же, что нет ключа (ISO 32000-1 §7.3.7; ревью диффа, М3).
+            // `null` — the same as no key (ISO 32000-1 §7.3.7; diff review, M3).
             profile_ref: intent
                 .value
                 .key(b"DestOutputProfileRef")
@@ -275,15 +276,15 @@ pub fn intents(reader: &mut Reader<'_>, intents: &[OutputIntent]) -> Vec<IntentD
     out
 }
 
-/// Профиль: распаковка с бюджетом [`PROFILE_BUDGET`], SHA-256 потоком, заголовок ICC.
-/// Ошибка распаковки — `None` и код ядра; кодек изображения — `None` и `info.value`;
-/// предупреждения распаковки — в заметки, разбор идёт по распакованному.
+/// Profile: decompression with the budget [`PROFILE_BUDGET`], SHA-256 as a stream, the ICC header.
+/// A decompression error — `None` and a core code; an image filter — `None` and `info.value`;
+/// decompression warnings — into notes, parsing goes over the decompressed data.
 fn profile(reader: &mut Reader<'_>, value: &Value, place: &str) -> Option<ProfileData> {
     let stream = value.stream()?;
     let mut hasher = Sha256::new();
-    // Ёмкость — весь бюджет сразу: нетронутые страницы резерва не резидентны, а рост
-    // удвоением оставлял на macOS освобождённые области в RSS (В: 16 профилей по 64 МиБ —
-    // пик 1,18 ГБ, с резервом — один профиль).
+    // Capacity — the whole budget at once: untouched pages of the reserve are not resident, while
+    // growth by doubling left freed regions in the RSS on macOS (V: 16 profiles of 64 MiB — peak
+    // 1.18 GB, with the reserve — one profile).
     let mut bytes = Vec::with_capacity(PROFILE_BUDGET);
     let mut work = Work::new(PROFILE_BUDGET);
     let decoded = match reader

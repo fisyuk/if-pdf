@@ -1,5 +1,5 @@
-//! Цвет шейдинга (бриф S1-19, Р5; `research/26` §4.1, §6.2–6.3, §6.8–6.9): функция по
-//! параметру, ограничение пространством, перевод `ifpdf-color` и проверки деления.
+//! The shading colour (brief S1-19, R5; `research/26` §4.1, §6.2–6.3, §6.8–6.9): the function by
+//! the parameter, the clamp to the space, the `ifpdf-color` conversion and the division checks.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -11,22 +11,22 @@ use ifpdf_content::ColorSpace;
 use super::Limits;
 use crate::Error;
 
-/// Функция шейдинга: одна на все компоненты или по одной на компоненту; у сеток 4–7 её
-/// может не быть — цвет вершин в данных (§4.1 п. 1).
+/// The shading function: one for all components or one per component; meshes 4–7 may have none —
+/// the vertex colour is in the data (§4.1 item 1).
 #[derive(Clone, Debug)]
 pub(crate) enum Funcs {
     One(Arc<Function>),
     Many(Vec<Arc<Function>>),
-    /// Без `/Function`: компоненты из данных, интерполяция по компонентам (§6.3).
+    /// Without `/Function`: the components from the data, interpolation by components (§6.3).
     None,
 }
 
 impl Funcs {
-    /// Вид решётки, который не готов (бриф S1-28, Р2): любая кубическая табличная
-    /// (после правила `/Size` < 4) — ей нужен кеш полюсов gs (`research/26` §22.1 п. 8),
-    /// его нет. Вид — по порядку: `/Encode` не по умолчанию, паттерн, больше 8 выходов,
-    /// тип шейдинга `kind`. Ц9 (`Order 1`, больше 8 выходов) и Ф1 (два входа `Order 1`)
-    /// готовы.
+    /// The lattice kind that is not ready (brief S1-28, R2): any cubic tabular one (after the
+    /// `/Size` < 4 rule) — it needs the gs pole cache (`research/26` §22.1 item 8), which does not
+    /// exist. The kind — in order: a non-default `/Encode`, a pattern, more than 8 outputs, the
+    /// shading type `kind`. Ts9 (`Order 1`, more than 8 outputs) and F1 (two inputs `Order 1`) are
+    /// ready.
     pub(crate) fn not_ready(&self, kind: u8, pattern: bool) -> Option<&'static str> {
         let list: &[Arc<Function>] = match self {
             Funcs::One(f) => std::slice::from_ref(f),
@@ -54,12 +54,13 @@ impl Funcs {
         })
     }
 
-    /// Есть функция: исходно «монотонно» снято (§18.3: в начале М — «функции нет»).
+    /// There is a function: initially 'monotonic' is cleared (§18.3: at the start of M — 'no
+    /// function').
     pub(crate) fn some(&self) -> bool {
         !matches!(self, Funcs::None)
     }
 
-    /// Область первой функции по входу 0 (§11.2: у сеток `t` зажимается в неё).
+    /// The domain of the first function by input 0 (§11.2: for meshes `t` is clamped into it).
     pub(crate) fn domain(&self) -> Option<(f32, f32)> {
         let f = match self {
             Funcs::One(f) => f,
@@ -73,18 +74,18 @@ impl Funcs {
     }
 }
 
-/// Цвет точки патча: параметр `t` (у типа 1 — пара `t`, `s`, §9) и компоненты после
-/// ограничения пространством. Без функции `t` и `s` не действуют.
+/// The colour of a patch point: the parameter `t` (for type 1 — the pair `t`, `s`, §9) and the
+/// components after the clamp to the space. Without a function `t` and `s` do not apply.
 #[derive(Clone, Debug)]
 pub(crate) struct Col {
     pub(crate) t: f32,
-    /// Второй аргумент функции типа 1; у прочих — 0.
+    /// The second argument of a type 1 function; for others — 0.
     pub(crate) s: f32,
     pub(crate) c: Vec<f32>,
 }
 
 impl Col {
-    /// Цвет без параметра: компоненты как есть (без функции, `Background`).
+    /// A colour without a parameter: the components as is (without a function, `Background`).
     pub(crate) fn direct(c: Vec<f32>) -> Col {
         Col {
             t: f32::NAN,
@@ -94,55 +95,55 @@ impl Col {
     }
 }
 
-/// Сколько аргументов у функции шейдинга.
+/// How many arguments a shading function has.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Args {
-    /// Один `t` (типы 2–7 с функцией).
+    /// One `t` (types 2–7 with a function).
     One,
-    /// Пара `(t, s)` — тип 1 (§9).
+    /// The pair `(t, s)` — type 1 (§9).
     Two,
-    /// Функции нет (сетки 4–7): компоненты.
+    /// No function (meshes 4–7): the components.
     None,
 }
 
-/// Предел записей кеша цвета устройства по `t` (запись — несколько чисел на пластину).
+/// The limit of the device colour cache records by `t` (a record — several numbers per plate).
 const CACHE: usize = 1 << 14;
 
-/// Цвет шейдинга: перевод, проверки, кеш цвета устройства.
+/// The shading colour: the conversion, the checks, the device colour cache.
 pub(crate) struct Colors<'a, 'd> {
     pub(crate) conv: &'a mut Converter<'d>,
     pub(crate) space: Arc<ColorSpace>,
     pub(crate) shade: ShadeSpace,
     pub(crate) funcs: Funcs,
     pub(crate) n: usize,
-    /// Область компоненты после ограничения (§4.1 п. 1, §22.2 п. 1).
+    /// The component domain after the clamp (§4.1 item 1, §22.2 item 1).
     pub(crate) ranges: Vec<(f32, f32)>,
-    /// Область по стандарту (`Range` пространства): таблица Indexed; ограничение уже
-    /// неё — `pdf.gs_limit` (бриф S1-28 Р4).
+    /// The domain by the standard (`Range` of the space): the Indexed table; a clamp narrower than
+    /// it — `pdf.gs_limit` (brief S1-28 R4).
     pub(crate) standard: Vec<(f32, f32)>,
-    /// Ограничение разошлось со стандартом: текст `pdf.gs_limit`.
+    /// The clamp diverged from the standard: the `pdf.gs_limit` text.
     pub(crate) limited: Option<&'static str>,
-    /// Последнее ограничение изменило значение (цвет вершины сетки, `mesh::vertex_col`).
+    /// The last clamp changed the value (the colour of a mesh vertex, `mesh::vertex_col`).
     pub(crate) changed: bool,
-    /// gs не ограничивает значение функции в вершине сетки: тип 5 и массив функций
-    /// (`research/26` §22.2 п. 1; замер S1-28, `measurements.md` §9).
+    /// gs does not clamp the function value at a mesh vertex: type 5 and a function array
+    /// (`research/26` §22.2 item 1; measurement S1-28, `measurements.md` §9).
     pub(crate) free_vertices: bool,
     limit_text: &'static str,
-    /// Ширина области цвета для нормировки, не меньше 1 (§6.2, §22.2 п. 1).
+    /// The width of the colour domain for normalization, no less than 1 (§6.2, §22.2 item 1).
     pub(crate) domain: Vec<f64>,
     /// S = max(smoothness, 1/255) (§6.2).
     pub(crate) s: f64,
     pub(crate) intent: Intent,
-    /// Сдвиг маски монотонности: бит 0 — u, бит 1 — v (§6.6 п. 2).
+    /// The shift of the monotonicity mask: bit 0 — u, bit 1 — v (§6.6 item 2).
     pub(crate) mono_shift: u32,
-    /// Наибольший уровень пластины устройства: 255 или 65535 (§6.9, §18.4).
+    /// The largest level of a device plate: 255 or 65535 (§6.9, §18.4).
     pub(crate) full_level: f64,
-    /// Ошибка вычисления функции (вид для отказа Р8).
+    /// A function evaluation error (a kind for the refusal R8).
     pub(crate) fault: Option<&'static str>,
-    /// Перевод цвета отказал (жалоба gs, неготовый вид, «ничего»).
+    /// The colour conversion refused (a gs complaint, a not-ready kind, 'nothing').
     pub(crate) painted: Option<Painted>,
     pub(crate) error: Option<Error>,
-    /// Аргументы функции.
+    /// The function arguments.
     pub(crate) args: Args,
     cache: BTreeMap<Vec<u32>, Vec<i64>>,
     out: Vec<u16>,
@@ -202,17 +203,17 @@ impl<'a, 'd> Colors<'a, 'd> {
         }
     }
 
-    /// Остановиться: ошибка, отказ функции или перевода.
+    /// Stop: an error, a function or conversion refusal.
     pub(crate) fn stopped(&self) -> bool {
         self.error.is_some() || self.fault.is_some() || self.painted.is_some()
     }
 
-    /// Цвет по параметру `t` (§4.1 п. 1): функция в `f32`, затем ограничение.
+    /// The colour by the parameter `t` (§4.1 item 1): the function in `f32`, then the clamp.
     pub(crate) fn at(&mut self, t: f32) -> Col {
         self.at2(t, 0.0)
     }
 
-    /// Цвет по паре `(t, s)` (тип 1, §9) или по `t` (`s` не действует).
+    /// The colour by the pair `(t, s)` (type 1, §9) or by `t` (`s` does not apply).
     pub(crate) fn at2(&mut self, t: f32, s: f32) -> Col {
         let mut c = vec![0f32; self.n];
         if self.stopped() {
@@ -261,8 +262,9 @@ impl<'a, 'd> Colors<'a, 'd> {
         Col { t, s, c }
     }
 
-    /// Ограничение пространством (§4.1 п. 1, §22.2 п. 1): в область компоненты. Где она
-    /// уже `Range` по стандарту и значение это заметило — `pdf.gs_limit` (бриф S1-28 Р4).
+    /// The clamp to the space (§4.1 item 1, §22.2 item 1): into the component domain. Where it is
+    /// already the `Range` by the standard and the value noticed it — `pdf.gs_limit` (brief S1-28
+    /// R4).
     pub(crate) fn restrict(&mut self, c: &mut [f32]) {
         let clamp = |x: f32, (lo, hi): (f32, f32)| {
             if x.is_nan() || x < lo {
@@ -285,7 +287,7 @@ impl<'a, 'd> Colors<'a, 'd> {
         }
     }
 
-    /// Те же параметр и цвет (без функции — те же компоненты).
+    /// The same parameter and colour (without a function — the same components).
     fn same(&self, a: &Col, b: &Col) -> bool {
         match self.args {
             Args::One => a.t.to_bits() == b.t.to_bits(),
@@ -300,8 +302,8 @@ impl<'a, 'd> Colors<'a, 'd> {
         }
     }
 
-    /// Цвет в середине отрезка (§6.3): t = f32(t_a·0,5 + 0,5·t_b) в `f64` (у типа 1 —
-    /// так же второй аргумент); без функции — компоненты так же в `f32`.
+    /// The colour at the middle of a segment (§6.3): t = f32(t_a·0.5 + 0.5·t_b) in `f64` (for type
+    /// 1 — the second argument likewise); without a function — the components likewise in `f32`.
     pub(crate) fn mid(&mut self, a: &Col, b: &Col) -> Col {
         let half = |x: f32, y: f32| (f64::from(x) * 0.5 + 0.5 * f64::from(y)) as f32;
         match self.args {
@@ -336,7 +338,7 @@ impl<'a, 'd> Colors<'a, 'd> {
         }
     }
 
-    /// Разброс цвета (§6.2): max |a_k − b_k| / n_k.
+    /// The colour spread (§6.2): max |a_k − b_k| / n_k.
     pub(crate) fn span(&self, a: &Col, b: &Col) -> f64 {
         a.c.iter()
             .zip(&b.c)
@@ -345,18 +347,18 @@ impl<'a, 'd> Colors<'a, 'd> {
             .fold(0.0, f64::max)
     }
 
-    /// Линейность функции на отрезке (§6.3): `Some(s)` — наибольшее отклонение, если
-    /// оно не больше S; `None` — нелинейно.
+    /// The linearity of a function on a segment (§6.3): `Some(s)` — the largest deviation, if it is
+    /// no greater than S; `None` — non-linear.
     pub(crate) fn func_linear(&mut self, a: &Col, b: &Col) -> Option<f64> {
-        // Только при `Function` (§6.3).
+        // Only with `Function` (§6.3).
         if self.args == Args::None || self.same(a, b) {
             return Some(0.0);
         }
         let mut worst = 0f64;
         for q in [0.3f32, 0.7f32] {
             let p = 1.0 - q;
-            // §6.3 [2026-11-29]: произведение с (1 − q) слито со сложением (§18.5); у типа
-            // 1 так же второй аргумент.
+            // §6.3 [2026-11-29]: the product with (1 − q) is fused with the addition (§18.5); for
+            // type 1 the second argument likewise.
             let t = a.t.mul_add(p, b.t * q);
             let s = if self.args == Args::Two {
                 a.s.mul_add(p, b.s * q)
@@ -376,7 +378,7 @@ impl<'a, 'd> Colors<'a, 'd> {
         Some(worst)
     }
 
-    /// Линейность отрезка (§6.9): функция, затем пространство с допуском S − s.
+    /// The linearity of a segment (§6.9): the function, then the space with the tolerance S − s.
     pub(crate) fn linear(&mut self, a: &Col, b: &Col) -> bool {
         let Some(s) = self.func_linear(a, b) else {
             return false;
@@ -384,7 +386,7 @@ impl<'a, 'd> Colors<'a, 'd> {
         self.space_linear(&[a, b], s)
     }
 
-    /// Линейность треугольника (§6.6 п. 7, §6.9).
+    /// The linearity of a triangle (§6.6 item 7, §6.9).
     pub(crate) fn linear3(&mut self, a: &Col, b: &Col, c: &Col) -> bool {
         let mut worst = 0f64;
         for (x, y) in [(a, b), (b, c), (c, a)] {
@@ -417,15 +419,16 @@ impl<'a, 'd> Colors<'a, 'd> {
         }
     }
 
-    /// Маска немонотонности на отрезке (§6.8): бит 0 — u, бит 1 — v.
+    /// The non-monotonicity mask on a segment (§6.8): bit 0 — u, bit 1 — v.
     pub(crate) fn monotonic(&mut self, a: &Col, b: &Col) -> u32 {
-        // Без функции цвет монотонен всегда (§6.8). Вырожденный отрезок решает функция:
-        // тип 4 немонотонен и на нём (§21.12 п. 5), прочие — монотонны.
+        // Without a function the colour is always monotonic (§6.8). A degenerate segment is decided
+        // by the function: type 4 is non-monotonic on it too (§21.12 item 5), the others are
+        // monotonic.
         if self.args == Args::None {
             return 0;
         }
-        // Тип 1 (§6.8): концы — `(t, s)` углов, по входам не упорядочиваются (функция
-        // упорядочивает их сама); вход x — бит 0 (по u), y — бит 1 (по v), сдвига нет.
+        // Type 1 (§6.8): the ends are the `(t, s)` of the corners, not ordered by inputs (the
+        // function orders them itself); input x — bit 0 (by u), y — bit 1 (by v), no shift.
         let (lo, hi) = if self.args == Args::Two {
             ([a.t, a.s], [b.t, b.s])
         } else if a.t <= b.t {
@@ -438,10 +441,11 @@ impl<'a, 'd> Colors<'a, 'd> {
             lo.get(..width).unwrap_or_default(),
             hi.get(..width).unwrap_or_default(),
         );
-        // Разметка табличных функций — под общим на страницу пределом перевода цвета;
-        // работа решётки с двумя входами — в `function_ops` до перебора (S1-28, Р7).
-        // Массив функций (§6.8): по порядку, ответ — у первой немонотонной или ошибочной
-        // (у функций с одним входом это то же, что ИЛИ масок; у типа 1 — нет).
+        // The marking of tabular functions — under the page-wide limit of the colour conversion;
+        // the work of a lattice with two inputs — in `function_ops` before the enumeration (S1-28,
+        // R7). A function array (§6.8): in order, the answer — at the first non-monotonic or
+        // erroneous one (for functions with one input this is the same as the OR of the masks; for
+        // type 1 — not).
         let conv = &mut *self.conv;
         let list: &[Arc<Function>] = match &self.funcs {
             Funcs::None => &[],
@@ -468,9 +472,10 @@ impl<'a, 'd> Colors<'a, 'd> {
         }
     }
 
-    /// Цвет устройства: c31 = c16 << 15 по пластинам (§4.1 п. 4).
+    /// The device colour: c31 = c16 << 15 by plates (§4.1 item 4).
     pub(crate) fn device(&mut self, col: &Col) -> Vec<i64> {
-        // Ключ кеша — то, что задаёт цвет: параметр (пара у типа 1) или компоненты.
+        // The cache key is what defines the colour: the parameter (a pair for type 1) or the
+        // components.
         let key: Vec<u32> = match self.args {
             Args::One if !col.t.is_nan() => vec![col.t.to_bits()],
             Args::Two if !col.t.is_nan() => vec![col.t.to_bits(), col.s.to_bits()],
@@ -502,7 +507,7 @@ impl<'a, 'd> Colors<'a, 'd> {
         device
     }
 
-    /// Сплошной цвет устройства (16 бит): c16 по пластинам.
+    /// A solid device colour (16 bit): c16 by plates.
     pub(crate) fn solid(&mut self, col: &Col) -> Vec<u16> {
         self.device(col)
             .iter()

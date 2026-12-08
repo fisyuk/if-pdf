@@ -1,24 +1,24 @@
-//! Корпус S1-72 П2 (бриф, «Корпус»): `annotation_colors` `false` и `true` при трёх моделях.
+//! Corpus of S1-72 P2 (brief, 'Corpus'): `annotation_colors` `false` and `true` under three models.
 //!
-//! `cargo run --release -p ifpdf-transform --example annot_colors -- <список>` — список строк
-//! `метка\tпуть`; строка на файл в stdout. Прогон с таймаутом, параллельно и с продолжением
-//! (готовые метки журнала пропускаются; журнал вне git — путь аргументом) —
-//! `docs/tasks/S1-52/method/s152_census_run.py` с этим бинарником.
+//! `cargo run --release -p ifpdf-transform --example annot_colors -- <list>` — a list of lines
+//! `label\tpath`; one line per file on stdout. Run with a timeout, in parallel and with resume
+//! (finished log labels are skipped; the log is outside git — its path is an argument) —
+//! `docs/tasks/S1-52/method/s152_census_run.py` with this binary.
 //!
-//! План — как стенд П1 (`transform_stand`): P — встроенный CMYK, `sGrey-v4.icc`, `sRGB.icc`;
-//! `sources` — `sGrey-v4`, `sRGB`, встроенный CMYK; `output_intent: Some(Keep)`,
-//! `blend: Some(Keep)`, `image_encode: Some(Flate)`. Каждый `run` — на свежем документе.
+//! The plan is as in stand P1 (`transform_stand`): P is the built-in CMYK, `sGrey-v4.icc`,
+//! `sRGB.icc`; `sources` are `sGrey-v4`, `sRGB`, the built-in CMYK; `output_intent: Some(Keep)`,
+//! `blend: Some(Keep)`, `image_encode: Some(Flate)`. Each `run` is on a fresh document.
 //!
-//! Столбцы: метка, затем по модели `модель|итог false|итог true|числа false|числа true|
-//! расхождения`:
-//! - итог — `ok`, код отказа (`transform.not_ready[p4]` — среди видов отказа есть п. 4:
-//!   `/DA`, `/Default*` из `/DR`) или `panic`; ошибка открытия — столбец `open=<код>`;
-//! - числа — `AnnotationEntries` через запятую: `da,mk,c,ic,written_da,written_mk,
+//! Columns: label, then per model `model|result false|result true|numbers false|numbers true|
+//! differences`:
+//! - result — `ok`, the refusal code (`transform.not_ready[p4]` — the kinds of refusal include item
+//!   4: `/DA`, `/Default*` from `/DR`) or `panic`; an open error — column `open=<code>`;
+//! - numbers — `AnnotationEntries` separated by commas: `da,mk,c,ic,written_da,written_mk,
 //!   written_c,written_ic,redact_ic,rich,malformed`;
-//! - расхождения — объекты, чьи значения различны между `false` и `true` (оба `ok`), по
-//!   виду `вид:N` через запятую: `annot` (словарь с `/Subtype`), `field` (`/FT`, `/Kids`
-//!   или `/Parent`), `mk` (словарь с `/BC`, `/BG`, `/CA`), `catalog`, `acroform`
-//!   (`/Fields`), `page`, `array` (массив, `/Annots`), иначе `other` — нарушение ворот.
+//! - differences — objects whose values differ between `false` and `true` (both `ok`), as
+//!   `kind:N` separated by commas: `annot` (a dictionary with `/Subtype`), `field` (`/FT`, `/Kids`
+//!   or `/Parent`), `mk` (a dictionary with `/BC`, `/BG`, `/CA`), `catalog`, `acroform`
+//!   (`/Fields`), `page`, `array` (an array, `/Annots`), otherwise `other` — a breach of the gate.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::process::ExitCode;
@@ -56,7 +56,7 @@ fn plan(model: Model, annotation_colors: bool) -> Plan {
     plan
 }
 
-/// Виды отказа п. 4 (текст отказа `transform.not_ready`).
+/// Kinds of refusal of item 4 (the refusal text `transform.not_ready`).
 const P4: [&str; 3] = ["/DA broken token", "/DA operator", "under /Default* of /DR"];
 
 fn outcome(result: &std::thread::Result<Result<Report, Error>>) -> String {
@@ -96,7 +96,7 @@ fn body(doc: &Document, id: ObjId) -> Option<Body> {
     doc.get(id).ok().flatten().map(|parsed| parsed.body.clone())
 }
 
-/// Вид объекта, чьи значения различны (ворота: только держатели).
+/// The kind of object whose values differ (gate: holders only).
 fn kind(body: &Option<Body>) -> &'static str {
     match body {
         Some(Body::Object(Object::Array(_))) => "array",
@@ -181,7 +181,7 @@ fn file(label: &str, path: &str) -> String {
 
 fn main() -> ExitCode {
     let Some(list) = std::env::args().nth(1) else {
-        eprintln!("annot_colors <список метка\\tпуть>");
+        eprintln!("annot_colors <list label\\tpath>");
         return ExitCode::from(2);
     };
     let text = match std::fs::read_to_string(&list) {

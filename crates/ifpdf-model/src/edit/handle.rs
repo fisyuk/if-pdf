@@ -1,8 +1,7 @@
-//! Ручка правки страниц (бриф S1-26, Р2, Р9, Р12, Р13, Р15): одна транзакция `Store` и
-//! вид открытия до неё на чтение. Контейнеры страницы (`/Contents`, `/Annots`,
-//! `/Resources` и подсловари категорий) правка пишет в словарь самой страницы прямым
-//! объектом: косвенный или унаследованный контейнер копируется, прежний объект не
-//! трогается (Р9).
+//! The page edit handle (brief S1-26, R2, R9, R12, R13, R15): one `Store` transaction and the open
+//! view from before it for reading. The page containers (`/Contents`, `/Annots`, `/Resources` and
+//! the category subdictionaries) are written by the edit into the page's own dictionary as a direct
+//! object: an indirect or inherited container is copied, the former object is not touched (R9).
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,7 +24,7 @@ pub struct PageEdit<'a> {
     shape: Shape<'a>,
 }
 
-/// Откат транзакции, если ручка не дошла до конца: ошибка или паника в замыкании.
+/// A transaction rollback if the handle did not reach the end: an error or a panic in the closure.
 struct Rollback<'a> {
     store: &'a mut Store,
     txn: Option<Txn>,
@@ -101,7 +100,7 @@ fn malformed(object: Option<ObjId>, message: impl Into<String>) -> Error {
     }
 }
 
-/// Значение по ссылке (не поток); прямое — как есть; `null` и отсутствующий — `None`.
+/// A value by reference (not a stream); a direct one — as is; `null` and a missing one — `None`.
 fn resolve(store: &Store, object: &Object) -> Result<Option<Object>, Error> {
     match object {
         Object::Ref(id) => match store.get(*id)?.as_deref().map(|parsed| &parsed.body) {
@@ -114,7 +113,7 @@ fn resolve(store: &Store, object: &Object) -> Result<Option<Object>, Error> {
     }
 }
 
-/// Словарь по ссылке или прямой; нет — пустой; не словарь — отказ.
+/// A dictionary by reference or direct; none — an empty one; not a dictionary — a refusal.
 fn dict_value(
     store: &Store,
     object: Option<&Object>,
@@ -135,8 +134,8 @@ fn dict_value(
     }
 }
 
-/// `/Resources` страницы или узла: `null`, не словарь, ссылка на отсутствующий — отказ,
-/// как при чтении страницы (`Page::resources`).
+/// The `/Resources` of a page or node: `null`, a non-dictionary, a reference to a missing one — a
+/// refusal, as when reading the page (`Page::resources`).
 fn resources_value(store: &Store, object: &Object, place: ObjId) -> Result<Dict, Error> {
     match resolve(store, object)? {
         Some(Object::Dict(dict)) => Ok(dict),
@@ -148,7 +147,7 @@ fn resources_value(store: &Store, object: &Object, place: ObjId) -> Result<Dict,
     }
 }
 
-/// Элементы массива по ссылке или прямого; нет — пусто; не массив — отказ.
+/// The items of an array by reference or direct; none — empty; not an array — a refusal.
 fn array_value(
     store: &Store,
     object: Option<&Object>,
@@ -176,7 +175,7 @@ fn dict_in(store: &Store, id: ObjId) -> Result<Dict, Error> {
     }
 }
 
-/// Наибольший `N` имён вида `pdfeN`.
+/// The greatest `N` of the names of the form `pdfeN`.
 pub(crate) fn largest_pdfe<'n>(names: impl Iterator<Item = &'n Name>) -> u64 {
     names
         .filter_map(|name| {
@@ -190,14 +189,14 @@ pub(crate) fn largest_pdfe<'n>(names: impl Iterator<Item = &'n Name>) -> u64 {
         .unwrap_or(0)
 }
 
-/// Имя свободно: его нет ни в категории, ни в `avoid`.
+/// A name is free: it is neither in the category nor in `avoid`.
 fn free(entries: &Dict, avoid: &BTreeSet<Name>, name: &Name) -> bool {
     !entries.contains_key(name.as_bytes()) && !avoid.contains(name)
 }
 
-/// Свободное `pdfeN` (Р12): наибольший занятый `N` + 1. Переполнение счётчика (имя
-/// `/pdfe18446744073709551615`) или занятое имя — наименьшее свободное перебором от 1:
-/// среди первых «занятых + 1» номеров свободный есть всегда.
+/// A free `pdfeN` (R12): the greatest used `N` + 1. On a counter overflow (the name
+/// `/pdfe18446744073709551615`) or a used name — the smallest free one by trying from 1: among the
+/// first 'used + 1' numbers there is always a free one.
 pub(crate) fn free_pdfe(entries: &Dict, avoid: &BTreeSet<Name>) -> Option<Name> {
     let largest = largest_pdfe(entries.iter().map(|(name, _)| name).chain(avoid.iter()));
     if let Some(next) = largest.checked_add(1) {
@@ -214,7 +213,7 @@ pub(crate) fn free_pdfe(entries: &Dict, avoid: &BTreeSet<Name>) -> Option<Name> 
         .find(|name| free(entries, avoid, name))
 }
 
-/// `hint` ресурса: пустое имя или с байтом 0 — `edit.argument`.
+/// The resource `hint`: an empty name or one with a byte 0 — `edit.argument`.
 fn check_hint(hint: Option<&Name>) -> Result<(), Error> {
     match hint {
         Some(hint) if hint.as_bytes().contains(&0) || hint.as_bytes().is_empty() => Err(argument(
@@ -224,24 +223,24 @@ fn check_hint(hint: Option<&Name>) -> Result<(), Error> {
     }
 }
 
-/// Новые ресурсы одной страницы до записи ([`PageEdit::add_resources`]): `/Resources`
-/// прочитан один раз, категории — при первом обращении.
+/// The new resources of one page before writing ([`PageEdit::add_resources`]): `/Resources` is read
+/// once, categories at first access.
 struct NewResources<'v> {
     page: ObjId,
     resources: Dict,
     avoid: &'v BTreeSet<Name>,
-    /// Индекс ссылок категорий — у пакета больше одного элемента; одной правке хватает
-    /// перебора, как прежде.
+    /// The index of category references — for a batch of more than one item; one edit makes do with
+    /// a scan, as before.
     index: bool,
     categories: BTreeMap<Category, Entries>,
-    /// Категории с новыми именами — в порядке первого нового имени: так ключи
-    /// дописываются в `/Resources`, как при правке по одной.
+    /// The categories with new names — in the order of the first new name: this way the keys are
+    /// appended to `/Resources` as with editing one at a time.
     order: Vec<Category>,
 }
 
-/// Категория в пакете: пары; при первой надобности — имя каждого значения-ссылки (первое
-/// в порядке словаря не из `avoid` — как поиск равного значения) и наибольший `N` имён
-/// `pdfeN` категории и `avoid`; новые пары их обновляют.
+/// A category in a batch: the pairs; at the first need — the name of each reference value (the
+/// first in dictionary order not from `avoid` — as a search for an equal value) and the greatest
+/// `N` of the names `pdfeN` of the category and `avoid`; the new pairs update them.
 struct Entries {
     dict: Dict,
     refs: Option<BTreeMap<ObjId, Name>>,
@@ -249,8 +248,8 @@ struct Entries {
 }
 
 impl Entries {
-    /// Имя равного значения не из `avoid`, первое в порядке словаря; ссылка при `index` —
-    /// по номеру объекта.
+    /// The name of an equal value not from `avoid`, the first in dictionary order; a reference with
+    /// `index` — by object number.
     fn equal(&mut self, value: &Object, avoid: &BTreeSet<Name>, index: bool) -> Option<Name> {
         if let (Object::Ref(id), true) = (value, index) {
             let dict = &self.dict;
@@ -273,8 +272,7 @@ impl Entries {
             .map(|(name, _)| name.clone())
     }
 
-    /// Свободное `pdfeN`, как [`free_pdfe`]: наибольший занятый `N` известен после
-    /// первого раза.
+    /// A free `pdfeN`, as [`free_pdfe`]: the greatest used `N` is known after the first time.
     fn next_pdfe(&mut self, avoid: &BTreeSet<Name>) -> Option<Name> {
         let dict = &self.dict;
         let largest = *self.largest.get_or_insert_with(|| {
@@ -317,7 +315,7 @@ impl<'v> NewResources<'v> {
         })
     }
 
-    /// Шаг [`PageEdit::add_resource`] без записи страницы.
+    /// The step of [`PageEdit::add_resource`] without writing the page.
     fn add(
         &mut self,
         store: &Store,
@@ -354,8 +352,8 @@ impl<'v> NewResources<'v> {
                 )
             })?,
         };
-        // Последний рубеж: занятое имя не пишется — чужой ресурс не перезаписывается
-        // (принцип 1).
+        // The last line of defence: a used name is not written — a foreign resource is not
+        // overwritten (principle 1).
         if !free(&entries.dict, avoid, &name) {
             return Err(Error::new(
                 ErrorKind::Unsupported,
@@ -372,8 +370,8 @@ impl<'v> NewResources<'v> {
         Ok(name)
     }
 
-    /// Категории с новыми именами — в ресурсы страницы (Р9), словарь страницы — одной
-    /// записью; новых имён нет — страница не пишется.
+    /// The categories with new names — into the page's resources (R9), the page dictionary — in one
+    /// write; no new names — the page is not written.
     fn write(mut self, edit: &mut PageEdit<'_>) -> Result<(), Error> {
         if self.order.is_empty() {
             return Ok(());
@@ -391,7 +389,7 @@ impl<'v> NewResources<'v> {
     }
 }
 
-/// Наибольшая длина имени, которую ждут читатели (ISO 32000-1, прил. C, табл. C.1).
+/// The greatest name length readers expect (ISO 32000-1, Annex C, Table C.1).
 const NAME_MAX: usize = 127;
 
 impl<'a> PageEdit<'a> {
@@ -771,7 +769,7 @@ impl<'a> PageEdit<'a> {
             return Ok(());
         };
         let piece = dict_value(store, Some(piece), root, "/PieceInfo of the catalog")?;
-        // Трейлерный `/Info` — косвенный: прямой словарь модель не открывает.
+        // The trailer `/Info` is indirect: the model does not open a direct dictionary.
         let info = match store.trailer().get(b"Info") {
             Some(Object::Ref(id)) => Some(*id),
             None => None,

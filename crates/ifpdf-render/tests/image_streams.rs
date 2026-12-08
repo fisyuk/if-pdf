@@ -1,16 +1,16 @@
-//! A3, «потоки корпуса» (бриф S1-17): каждый поток DCT и JPX изображений страниц корпуса
-//! (`corpus-private/s112/stand_list.txt`; каждый объект-поток изображения, без встроенных) —
-//! изображением на синтетической странице, без `/SMask`, `/Mask` и `SMaskInData`, при 1:1
-//! (72 dpi, отсчёт = пиксель) и при случайной матрице (зерно — от хеша страницы 1:1).
-//! Свой рендер против gs: рецепт с профилями `gsref.txt`, `tiffsep` и `psdcmyk16`.
+//! A3, 'corpus streams' (brief S1-17): each DCT and JPX stream of the corpus page images
+//! (`corpus-private/s112/stand_list.txt`; each image stream object, without inline ones) — as an
+//! image on a synthetic page, without `/SMask`, `/Mask` and `SMaskInData`, at 1:1 (72 dpi, sample =
+//! pixel) and at a random matrix (the seed — from the hash of the 1:1 page). The own render against
+//! gs: the recipe with the profiles `gsref.txt`, `tiffsep` and `psdcmyk16`.
 //!
-//! Ожидание (бриф; ревью диффа шага 8, п. 4): DCT и JPX — только «совпал», 1 324 работы при
-//! нынешнем корпусе (331 поток × 2 страницы × 2 устройства); «не умеем», «совпал с допуском»,
-//! расхождение — ошибка теста.
-//! Вывод — только счёт и первые 16 знаков sha256 синтетической страницы: имён файлов
-//! корпуса, `/Info` и имён красок нет. `#[ignore]`: нужны корпус и gs; эталоны — по
-//! одному процессу gs, затем сверка в 2 потока. Кеш — `PDFE_GSREF_CACHE` или
-//! `target/tmp/gsref-streams`.
+//! Expectation (brief; diff review of step 8, item 4): DCT and JPX — only 'matched', 1,324 works at
+//! the current corpus (331 streams × 2 pages × 2 devices); 'we cannot', 'matched within tolerance',
+//! a discrepancy — a test error.
+//! The output — only the count and the first 16 characters of the sha256 of the synthetic page: no
+//! corpus file names, `/Info` or colourant names. `#[ignore]`: the corpus and gs are needed; the
+//! references — one gs process each, then the comparison in 2 threads. The cache —
+//! `PDFE_GSREF_CACHE` or `target/tmp/gsref-streams`.
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test image_streams -- --ignored --nocapture --test-threads=1
@@ -36,7 +36,7 @@ fn stand_list() -> std::path::PathBuf {
         .join("corpus-private/s112/stand_list.txt")
 }
 
-/// Ключи словаря изображения, которые переносятся на синтетическую страницу.
+/// The image dictionary keys that are carried to the synthetic page.
 const KEPT: [&[u8]; 7] = [
     b"Width",
     b"Height",
@@ -47,13 +47,14 @@ const KEPT: [&[u8]; 7] = [
     b"Interpolate",
 ];
 
-/// Поток корпуса на синтетической странице.
+/// A corpus stream on a synthetic page.
 struct Found {
     codec: &'static str,
-    /// Вид `/ColorSpace`: имя, у массива — первое имя (`Indexed` — с базой).
+    /// The kind of `/ColorSpace`: the name, for an array — the first name (`Indexed` — with the
+    /// base).
     space: String,
     interpolate: bool,
-    /// Страницы: 1:1 и случайная матрица.
+    /// Pages: 1:1 and a random matrix.
     pdfs: [Vec<u8>; 2],
     width: u64,
     height: u64,
@@ -65,10 +66,11 @@ impl Found {
     }
 }
 
-/// Перенос объектов файла корпуса в синтетический: ссылки — копии с новыми номерами.
+/// Carrying the objects of a corpus file into a synthetic one: references — copies with new
+/// numbers.
 struct Copier<'a> {
     doc: &'a Document,
-    /// Номер первого перенесённого объекта; до него — изображение.
+    /// The number of the first carried object; the image is before it.
     first: usize,
     objects: Vec<Vec<u8>>,
     map: BTreeMap<ObjId, usize>,
@@ -106,7 +108,7 @@ impl Copier<'_> {
         Some(())
     }
 
-    /// Словарь без ключей `skip`.
+    /// A dictionary without the `skip` keys.
     fn dict(&mut self, dict: &Dict, skip: &[&[u8]], out: &mut Vec<u8>) -> Option<()> {
         out.extend_from_slice(b"<<");
         for (key, value) in dict.iter() {
@@ -126,7 +128,7 @@ impl Copier<'_> {
         if let Some(&n) = self.map.get(&id) {
             return Some(n);
         }
-        // Предел копии: цепочки ссылок цветовых пространств короткие.
+        // The copy limit: chains of colour space references are short.
         if self.objects.len() > 1000 {
             return None;
         }
@@ -152,7 +154,7 @@ impl Copier<'_> {
     }
 }
 
-/// Имя PDF с `#xx` вне печатных и у ограничителей.
+/// A PDF name with `#xx` outside the printable characters and at the delimiters.
 fn name(bytes: &[u8], out: &mut Vec<u8>) {
     out.push(b'/');
     for &b in bytes {
@@ -164,7 +166,7 @@ fn name(bytes: &[u8], out: &mut Vec<u8>) {
     }
 }
 
-/// Значение по ссылке — как объект; нет — `Null`.
+/// A value by reference — as the object; none — `Null`.
 fn resolve(doc: &Document, object: &Object) -> Object {
     match object {
         Object::Ref(id) => match doc.get(*id) {
@@ -207,8 +209,8 @@ fn int(doc: &Document, dict: &Dict, key: &[u8]) -> Option<u64> {
     }
 }
 
-/// Случайная матрица: поворот, масштаб 0,3…1,2 по осям, отражение, наклон до 0,3;
-/// страница — рамка параллелограмма с полем 2 pt.
+/// A random matrix: rotation, scale 0.3…1.2 per axis, reflection, shear up to 0.3; the page — the
+/// frame of the parallelogram with a 2 pt margin.
 fn random_page(width: u64, height: u64, seed: u64) -> (String, String) {
     let mut rng = Lcg(seed | 1);
     let theta = rng.unit() * std::f64::consts::TAU;
@@ -216,7 +218,7 @@ fn random_page(width: u64, height: u64, seed: u64) -> (String, String) {
     let sy = height as f64 * (0.3 + 0.9 * rng.unit());
     let shear = 0.3 * (rng.unit() * 2.0 - 1.0);
     let (c, s) = (theta.cos(), theta.sin());
-    // [sx 0 0 sy] · [1 0 shear 1] · поворот.
+    // [sx 0 0 sy] · [1 0 shear 1] · rotation.
     let a = sx * c;
     let b = sx * s;
     let cc = sy * (shear * c - s);
@@ -243,12 +245,12 @@ fn random_page(width: u64, height: u64, seed: u64) -> (String, String) {
     )
 }
 
-/// Четыре знака после точки: числа страницы читаются одинаково у gs и у нас.
+/// Four decimal places: the page numbers are read the same by gs and by us.
 fn round(v: f64) -> f64 {
     (v * 1e4).round() / 1e4
 }
 
-/// Страницы потока; `None` — поток не переносится (ссылки не читаются).
+/// The stream's pages; `None` — the stream is not carried (references are not read).
 fn pages_of(doc: &Document, stream: &ifpdf_model::Stream, codec: &'static str) -> Option<Found> {
     let dict = &stream.dict;
     let (width, height) = (int(doc, dict, b"Width")?, int(doc, dict, b"Height")?);
@@ -324,12 +326,12 @@ fn last_filter(doc: &Document, dict: &Dict) -> Option<Vec<u8>> {
     }
 }
 
-/// Все потоки DCT и JPX файлов корпуса (каждый объект-поток `/Subtype /Image`, кроме
-/// `ImageMask`) без повторов по странице 1:1 и число непереносимых.
+/// All DCT and JPX streams of the corpus files (each stream object `/Subtype /Image`, except
+/// `ImageMask`) without repeats by the 1:1 page and the number of the non-carriable ones.
 fn collect() -> (Vec<Found>, usize) {
     let list = stand_list();
-    let text = std::fs::read_to_string(&list).expect("список стенда");
-    let rows = gsref::inputs::parse_list(&text, list.parent().unwrap()).expect("разбор списка");
+    let text = std::fs::read_to_string(&list).expect("stand list");
+    let rows = gsref::inputs::parse_list(&text, list.parent().unwrap()).expect("list parsing");
     let files: BTreeSet<_> = rows.into_iter().map(|row| row.path).collect();
     let (mut all, mut skipped) = (Vec::new(), 0usize);
     let mut keys = BTreeSet::new();
@@ -394,14 +396,14 @@ fn corpus_streams_count() {
         e.2 += f.width * f.height;
     }
     eprintln!(
-        "потоков {} (без повторов), не перенесено {skipped}",
+        "streams {} (without repeats), not carried over {skipped}",
         all.len()
     );
     for ((codec, space), (n, max, sum)) in by {
-        eprintln!("{codec}\t{space}\t{n}\tнаибольшее {max} отсчётов\tвсего {sum}");
+        eprintln!("{codec}\t{space}\t{n}\tmaximum {max} samples\ttotal {sum}");
     }
     let interpolate = all.iter().filter(|f| f.interpolate).count();
-    eprintln!("с /Interpolate: {interpolate}");
+    eprintln!("with /Interpolate: {interpolate}");
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -453,7 +455,7 @@ fn ours(job: &Job<'_>) -> Result<(gsref::Rendered, Rendered), Error> {
         &Limits::default(),
     )
     .map_err(Error::Pdf)?;
-    let page = doc.page(1).expect("страница 1").map_err(Error::Pdf)?;
+    let page = doc.page(1).expect("page 1").map_err(Error::Pdf)?;
     let mut options = common::gs_options(72);
     options.bits = match job.device {
         Device::Tiffsep => Bits::Eight,
@@ -469,7 +471,8 @@ fn ours(job: &Job<'_>) -> Result<(gsref::Rendered, Rendered), Error> {
     })
 }
 
-/// Каналы `psdcmyk16` у gs — по плашкам ресурсов; эталон — в порядке своих пластин.
+/// The `psdcmyk16` channels of gs — by the spot colourants of the resources; the reference — in the
+/// order of the own plates.
 fn in_order_of(reference: &gsref::Rendered, own: &gsref::Rendered) -> gsref::Rendered {
     let names: Vec<&[u8]> = own
         .plates
@@ -503,8 +506,8 @@ fn smooth_of(rendered: &Rendered) -> Option<gsref::Smooth> {
     Some(out)
 }
 
-/// Наибольшее по работам: поле `Spent` → значение и работа (бриф S1-17, «пределы,
-/// наибольшее и запас» в `result.md`).
+/// The largest by works: the `Spent` field → value and work (brief S1-17, 'limits, the largest and
+/// the reserve' in `result.md`).
 type Maxima = Mutex<BTreeMap<&'static str, (u64, String)>>;
 
 fn note(maxima: &Maxima, job: &Job<'_>, spent: &ifpdf_render::Spent) {
@@ -523,7 +526,7 @@ fn note(maxima: &Maxima, job: &Job<'_>, spent: &ifpdf_render::Spent) {
     }
 }
 
-/// Итог работы: класс счёта и подробность для расхождения.
+/// The outcome of a work: the count class and the detail for a discrepancy.
 fn outcome(
     job: &Job<'_>,
     reference: &gsref::Rendered,
@@ -567,7 +570,7 @@ fn outcome(
         gsref::Verdict::Tolerance => ("совпал с допуском".into(), None),
         verdict => {
             let mut detail = format!(
-                "{verdict:?}: {}x{} / {}x{}; плоскостей {} / {};",
+                "{verdict:?}: {}x{} / {}x{}; planes {} / {};",
                 side.width,
                 side.height,
                 reference.width,
@@ -615,15 +618,15 @@ fn corpus_streams_against_gs() {
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| Path::new(env!("CARGO_TARGET_TMPDIR")).join("gsref-streams"));
-    std::fs::create_dir_all(&root).expect("папка кеша");
-    let cache = gsref::Cache::open(&root, Path::new(GS), gsref::Options::default()).expect("кеш");
+    std::fs::create_dir_all(&root).expect("cache folder");
+    let cache = gsref::Cache::open(&root, Path::new(GS), gsref::Options::default()).expect("cache");
     let inputs = Temp::new("streams-inputs");
     let input_of = |job: &Job<'_>| input(&inputs.0, &job.found.key(), &job.found.pdfs[job.page]);
-    // Эталоны — по одному gs разом, в кеш; сверка — затем, в 2 потока.
+    // References — one gs at a time, into the cache; the comparison — then, in 2 threads.
     let mut no_reference = BTreeSet::new();
     for (k, job) in jobs.iter().enumerate() {
         if let Err(e) = gsref::reference(&cache, &input_of(job), 1, &job.recipe()) {
-            eprintln!("{}: нет эталона: {e:?}", job.label());
+            eprintln!("{}: no reference: {e:?}", job.label());
             no_reference.insert(k);
         }
     }
@@ -631,8 +634,9 @@ fn corpus_streams_against_gs() {
     let tally: Mutex<BTreeMap<(String, String, String), usize>> = Mutex::new(BTreeMap::new());
     let details: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let maxima: Maxima = Mutex::new(BTreeMap::new());
-    // Два потока: страница 1:1 наибольшего потока — 38 млн пикселей, у `psdcmyk16` свой
-    // растр, эталон и их копии — около 2 ГБ на поток (RSS теста: в 4 потока 7,9 ГБ, в 2 — 6,7 ГБ).
+    // Two threads: the 1:1 page of the largest stream is 38 million pixels, `psdcmyk16` has its own
+    // raster, the reference and their copies — about 2 GB per thread (the test's RSS: 7.9 GB in 4
+    // threads, 6.7 GB in 2).
     std::thread::scope(|scope| {
         for _ in 0..2 {
             scope.spawn(|| {
@@ -668,7 +672,7 @@ fn corpus_streams_against_gs() {
     let mut details = details.into_inner().unwrap();
     details.sort();
     eprintln!(
-        "потоков {} (без повторов), не перенесено {skipped}, работ {}",
+        "streams {} (without repeats), not carried over {skipped}, works {}",
         all.len(),
         jobs.len()
     );
@@ -688,11 +692,12 @@ fn corpus_streams_against_gs() {
             _ => limits.pixels,
         };
         eprintln!(
-            "наибольшее {name}: {value} ({label}); предел {limit}, запас {:.0}×",
+            "maximum {name}: {value} ({label}); limit {limit}, margin {:.0}×",
             limit as f64 / value.max(1) as f64
         );
     }
-    // Только «совпал»: откат потока в «не умеем» или «совпал с допуском» — ошибка.
+    // Only 'matched': a stream's fall back to 'we cannot' or 'matched within tolerance' is an
+    // error.
     let matched: usize = tally
         .iter()
         .filter(|((_, _, class), _)| class == "совпал")
@@ -701,16 +706,16 @@ fn corpus_streams_against_gs() {
     assert_eq!(
         matched,
         jobs.len(),
-        "потоки корпуса: «совпал» {matched} из {}",
+        "corpus streams: 'matched' {matched} of {}",
         jobs.len()
     );
     assert_eq!(
         matched, 1_324,
-        "потоки корпуса: «совпал» {matched}, ждали 1 324 — корпус изменился, пересчитать"
+        "corpus streams: 'matched' {matched}, expected 1 324 — the corpus changed, recount"
     );
 }
 
-/// Вид без чисел: числа — `N` (виды одного рода сходятся в строку счёта).
+/// A kind without numbers: the numbers are `N` (kinds of one sort merge into one count line).
 fn kind_of(text: &str) -> String {
     let mut out = String::new();
     let mut digits = false;
@@ -728,17 +733,18 @@ fn kind_of(text: &str) -> String {
     out
 }
 
-/// Перепись изображений корпуса (бриф S1-17, «Перепись» в `result.md`): страницы списка
-/// стенда с признаком `image` — готовые и неготовые по задачам (R10 только из-за `/SMask`
-/// — отдельно) и «черновик» при 72 dpi: виды R7+ и Г изображений со счётом страниц
-/// (Г — жалобы с приставкой «изображение: »). Вывод — только счёт и виды без чисел.
+/// A census of the corpus images (brief S1-17, 'Census' in `result.md`): the pages of the stand
+/// list with the `image` flag — ready and not ready by tasks (R10 only because of `/SMask` —
+/// separately) and the 'draft' at 72 dpi: the kinds R7+ and G of images with the page count (G —
+/// complaints with the prefix 'image: '). The output — only the count and the kinds without
+/// numbers.
 #[test]
 #[ignore]
 fn corpus_image_pages_draft() {
     use ifpdf_content::Interpreter;
     let list = stand_list();
-    let text = std::fs::read_to_string(&list).expect("список стенда");
-    let rows = gsref::inputs::parse_list(&text, list.parent().unwrap()).expect("разбор списка");
+    let text = std::fs::read_to_string(&list).expect("stand list");
+    let rows = gsref::inputs::parse_list(&text, list.parent().unwrap()).expect("list parsing");
     let files: BTreeSet<_> = rows.into_iter().map(|row| row.path).collect();
     let (mut pages, mut ready, mut smask_only, mut draft_err) = (0usize, 0usize, 0usize, 0usize);
     let mut by_task: BTreeMap<&'static str, usize> = BTreeMap::new();
@@ -819,20 +825,19 @@ fn corpus_image_pages_draft() {
         }
     }
     eprintln!(
-        "страниц с изображениями {pages}, готовых {ready}; R10 только из-за /SMask {smask_only}; \
-         «черновик» с ошибкой {draft_err}"
+        "pages with images {pages}, ready {ready}; R10 only because of /SMask {smask_only}; 'draft' with an error {draft_err}"
     );
     for (task, n) in &by_task {
-        eprintln!("неготово\t{task}\t{n}");
+        eprintln!("not ready\t{task}\t{n}");
     }
     for (k, n) in &r7 {
         eprintln!("R7+\t{n}\t{k}");
     }
     for (k, n) in &repairs {
-        eprintln!("Г\t{n}\t{k}");
+        eprintln!("G\t{n}\t{k}");
     }
     for (k, n) in &errors {
-        eprintln!("«черновик»: {k}\t{n}");
+        eprintln!("'draft': {k}\t{n}");
     }
-    assert!(pages > 0, "страниц с изображениями нет");
+    assert!(pages > 0, "no pages with images");
 }

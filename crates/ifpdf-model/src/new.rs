@@ -1,4 +1,4 @@
-//! Новый документ без исходника (бриф S1-27, Р5).
+//! A new document without an original (brief S1-27, R5).
 use ifpdf_cos::{Dict, Error, Limits, Name, Object, Put, Store, Version};
 
 use crate::document::Document;

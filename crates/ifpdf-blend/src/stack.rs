@@ -1,10 +1,10 @@
-//! Стек буферов: страница, группы (§6), мягкие маски (§8), вывод (§11).
+//! Stack of buffers: page, groups (§6), soft masks (§8), output (§11).
 //!
-//! **Память.** Буфер страницы — полные плоскости (C, M, Y, K, плашки, альфа): это и
-//! есть пластины, вывод — на месте (Р4 брифа). Буфер группы и маски заводит строку
-//! при первом касании (ленивый фон, Р12): неизолированная группа копирует в неё
-//! строку родителя, снимок выбивания не хранится, а читается из родителя — родитель
-//! не меняется, пока группа открыта. Память и работа — по тронутым строкам.
+//! **Memory.** The page buffer is full planes (C, M, Y, K, spot colourants, alpha): these are the
+//! plates, output is in place (R4 of the brief). A group or mask buffer creates a row on first
+//! touch (lazy backdrop, R12): a non-isolated group copies the parent's row into it, the knockout
+//! snapshot is not stored but read from the parent — the parent does not change while the group is
+//! open. Memory and work — by touched rows.
 
 use crate::depth::{D8, Depth, Sample};
 use crate::mode::{Layout, Mode};
@@ -33,15 +33,15 @@ pub struct Drawn<'a> {
     pub flat: bool,
 }
 
-/// Составление группы gs в режиме `CompatibleOverprint` (`research/27` §21.2).
+/// Composing a gs group in `CompatibleOverprint` mode (`research/27` §21.2).
 #[derive(Clone, Copy, Debug)]
 enum Co<'a> {
-    /// Группа `TK` текста с `op` (ошибка О8): набор рисуемых последнего нанесения.
+    /// Text group `TK` with `op` (error O8): the set of drawn channels of the last application.
     Text(Drawn<'a>),
-    /// Вложенная группа рисующей операции глифа Type 3 без кэша (ошибка О9).
+    /// Nested group of a Type 3 glyph drawing operation without a cache (error O9).
     Glyph(Drawn<'a>),
-    /// Группа изображения с `op` под маской (бриф S1-40, Р1): набор рисуемых объекта;
-    /// `gs_co` — для группы действует ошибка gs О12 ([`Rules::gs_image_co`]).
+    /// Image group with `op` under a mask (brief S1-40, R1): the object's set of drawn channels;
+    /// `gs_co` — gs error O12 applies to the group ([`Rules::gs_image_co`]).
     Image { drawn: Drawn<'a>, gs_co: bool },
 }
 
@@ -150,33 +150,33 @@ impl<D: Depth> Mask<D> {
     }
 }
 
-/// Добавить счёт ошибок gs 16 бит в [`Work`].
+/// Add the count of 16-bit gs errors to [`Work`].
 fn add_differs(work: &mut Work, differs: &[u64; GS_ERRORS]) {
     for (w, d) in work.gs_differs.iter_mut().zip(differs) {
         *w = w.saturating_add(*d);
     }
 }
 
-/// Добавить в [`Work`] точки ошибки gs О13 быстрого пути (SoftLight 16 бит, `span::mark`).
+/// Add to [`Work`] the gs error O13 points of the fast path (SoftLight 16 bits, `span::mark`).
 fn add_differs13(work: &mut Work, n: u64) {
     if let Some(w) = work.gs_differs.get_mut(12) {
         *w = w.saturating_add(n);
     }
 }
 
-/// Добавить в [`Work`] точки Ц8 (неразделимые режимы по ISO, [`Work::luminosity_differs`]).
+/// Add to [`Work`] the Ts8 points (non-separable modes per ISO, [`Work::luminosity_differs`]).
 fn add_luminosity_differs(work: &mut Work, n: u64) {
     work.luminosity_differs = work.luminosity_differs.saturating_add(n);
 }
 
-/// Форма родителя после составления пикселя группы (§6.3, §6.5, §19.7); `None` — не
-/// меняется. На 8 битах (как gs) — только у составленного пикселя: у выбивающего родителя
-/// — форма группы f′ (§6.5), у прочих — Union(f_P, f′). На 16 битах по стандарту — у
-/// составленного пикселя Union(f_P, f′) = U₁₆ у любого родителя (ISO 32000-1 §11.3.7.3,
-/// §11.4.8: f_g_i = Union(f_g_{i−1}, f_s_i)). gs 16 бит (ошибка О5) — «или»: 65535, если хоть
-/// одна из форм f_P, f′ не 0, иначе 0; у любого родителя при π ≠ 0, в том числе у
-/// пропущенного пикселя (если f′ ≠ 0). `research/27` §19.7 выводит это по коду для форм 0
-/// и 65535; дробные формы, выбивающий родитель и пропуск — замер S1-30 (`measurements.md`).
+/// The parent's shape after composing a group pixel (§6.3, §6.5, §19.7); `None` — does not change.
+/// At 8 bits (as gs) — only for a composed pixel: for a knockout parent — the group shape f′
+/// (§6.5), for the others — Union(f_P, f′). At 16 bits per the standard — for a composed pixel
+/// Union(f_P, f′) = U₁₆ for any parent (ISO 32000-1 §11.3.7.3, §11.4.8: f_g_i = Union(f_g_{i−1},
+/// f_s_i)). gs at 16 bits (error O5) — 'or': 65535 if at least one of the shapes f_P, f′ is not 0,
+/// otherwise 0; for any parent at π ≠ 0, also for a skipped pixel (if f′ ≠ 0). `research/27` §19.7
+/// derives this from the code for shapes 0 and 65535; fractional shapes, a knockout parent and the
+/// skip — measurement S1-30 (`measurements.md`).
 fn parent_shape<D: Depth>(
     (f_p, f, pi): (i32, i32, i32),
     composed: bool,
@@ -213,20 +213,20 @@ enum Kind<D: Depth> {
     Mask { outside: D::S },
 }
 
-/// Начальное содержимое строки буфера.
+/// Initial content of a buffer row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Init<S> {
-    /// Нули: краска 0, альфа 0.
+    /// Zeros: colourant 0, alpha 0.
     Zero,
-    /// Маска с `/BC`: серый `g`, альфа `MAX`.
+    /// Mask with `/BC`: grey `g`, alpha `MAX`.
     Gray(S),
-    /// Копия родителя.
+    /// Copy of the parent.
     Parent,
-    /// Начальный фон выбивающего родителя.
+    /// Initial backdrop of the knockout parent.
     ParentInitial,
 }
 
-/// Строки готовой маски (`None` — строка не тронута).
+/// Rows of the finished mask (`None` — the row is not touched).
 type MaskRows<S> = Vec<Option<Box<[S]>>>;
 
 struct Row<S> {
@@ -236,9 +236,9 @@ struct Row<S> {
 }
 
 enum Store<S> {
-    /// Полные плоскости (страница).
+    /// Full planes (page).
     Planes(Vec<Vec<S>>),
-    /// Строки по касанию (группы, маски).
+    /// Rows by touch (groups, masks).
     Rows(Vec<Option<Row<S>>>),
 }
 
@@ -253,18 +253,19 @@ struct Level<D: Depth> {
     init: Init<D::S>,
     store: Store<D::S>,
     bytes: u64,
-    /// «После маски»: объект на этом уровне наносится в состоянии графики с мягкой маской
-    /// (`/SMask` — словарь), а буфера маски у него нет — gs 16 бит кладёт его в неявную
-    /// группу из одного объекта (`research/27` §21.6): в выбивающей группе — общим правилом
-    /// (§19.5 относительно BD), а не формулами §19.8, плоскость a_g — `U₁₆` (замеры S1-30
-    /// Н3 и М6, `measurements.md`; накопление a_g выбивающей группы — О6). Ставят
-    /// [`Stack::pop_group`] с маской и [`Stack::mask_state`].
+    /// 'After mask': an object at this level is applied in a graphics state with a soft mask
+    /// (`/SMask` is a dictionary), and it has no mask buffer — gs at 16 bits puts it in an implicit
+    /// group of one object (`research/27` §21.6): in a knockout group — by the common rule (§19.5
+    /// relative to BD), not by the §19.8 formulas, the a_g plane is `U₁₆` (measurements S1-30 N3
+    /// and M6, `measurements.md`; accumulation of a_g of a knockout group — O6). Set by
+    /// [`Stack::pop_group`] with a mask and [`Stack::mask_state`].
     after_mask: bool,
-    /// Вложенная группа глифа Type 3 (ошибка gs О9, [`Stack::push_glyph_group`]): оверпринт
-    /// внутри — без шага 4 §9.2 (нерисуемые каналы — копия фона, замер S1-30 `21-О9-*`).
+    /// Nested glyph group of Type 3 (gs error O9, [`Stack::push_glyph_group`]): overprint inside —
+    /// without step 4 of §9.2 (undrawn channels — a copy of the backdrop, measurement S1-30
+    /// `21-O9-*`).
     glyph: bool,
-    /// Охват нанесений группы на всей странице ([`Stack::set_cover`]; бриф S1-36, Р4):
-    /// стек полосы берёт его у фазы А; `None` — охват по своим строкам.
+    /// Coverage of the group's applications over the whole page ([`Stack::set_cover`]; brief S1-36,
+    /// R4): the band stack takes it from phase A; `None` — coverage by its own rows.
     cover: Option<Rect>,
 }
 
@@ -293,7 +294,7 @@ impl<D: Depth> Level<D> {
         }
     }
 
-    /// Плоскости строки `y` для записи (строка должна быть заведена).
+    /// Planes of row `y` for writing (the row must be created).
     fn row_mut(&mut self, y: u32) -> Option<Vec<&mut [D::S]>> {
         let w = self.frame.width() as usize;
         let yy = (y.checked_sub(self.frame.y0)?) as usize;
@@ -309,7 +310,7 @@ impl<D: Depth> Level<D> {
         }
     }
 
-    /// Плоскость строки `y` для чтения.
+    /// Plane of row `y` for reading.
     fn row_plane(&self, y: u32, p: usize) -> Option<&[D::S]> {
         let w = self.frame.width() as usize;
         let yy = (y.checked_sub(self.frame.y0)?) as usize;
@@ -356,14 +357,14 @@ pub struct Stack<D: Depth = D8> {
     row_paths: bool,
 }
 
-/// Плоскости цвета и альфы отрезка `[x0, x1)` строки: по `len` значений на плоскость.
+/// Colour and alpha planes of span `[x0, x1)` of the row: `len` values per plane.
 struct Strip<S> {
     data: Vec<S>,
     len: usize,
 }
 
 impl<S: Sample> Strip<S> {
-    /// Отказ ОС в памяти — `Limit` `memory` (Р12).
+    /// OS refusal of memory — `Limit` `memory` (R12).
     fn new(planes: usize, len: usize) -> Result<Strip<S>, Error> {
         Ok(Strip {
             data: zeros(planes.saturating_mul(len))?,
@@ -387,7 +388,7 @@ impl<S: Sample> Strip<S> {
     }
 }
 
-/// Прочитать начальное содержимое уровня `idx` в отрезке строки (цвет и альфа).
+/// Read the initial content of level `idx` in a row span (colour and alpha).
 fn read_initial<D: Depth>(levels: &[Level<D>], idx: usize, y: u32, x0: u32, out: &mut Strip<D::S>) {
     let Some(level) = levels.get(idx) else {
         return;
@@ -422,7 +423,7 @@ fn read_initial<D: Depth>(levels: &[Level<D>], idx: usize, y: u32, x0: u32, out:
     }
 }
 
-/// Прочитать текущее содержимое уровня `idx` (с заведёнными строками или начальным).
+/// Read the current content of level `idx` (with created rows or the initial one).
 fn read_effective<D: Depth>(
     levels: &[Level<D>],
     idx: usize,
@@ -453,7 +454,7 @@ fn read_effective<D: Depth>(
     }
 }
 
-/// Часть отрезка `[x0, x0 + len)` строки `y` внутри рамки — индексы отрезка.
+/// The part of span `[x0, x0 + len)` of row `y` inside the frame — span indices.
 fn clip(frame: Rect, y: u32, x0: u32, len: usize) -> (usize, usize) {
     if y < frame.y0 || y >= frame.y1 {
         return (0, 0);
@@ -471,7 +472,7 @@ fn row_index_bytes<S>(height: u32) -> u64 {
     u64::from(height) * std::mem::size_of::<Option<Row<S>>>() as u64
 }
 
-/// Байт на `samples` отсчётов разрядности `D`.
+/// Bytes for `samples` samples of depth `D`.
 fn sample_bytes<D: Depth>(samples: u64) -> u64 {
     samples.saturating_mul(std::mem::size_of::<D::S>() as u64)
 }
@@ -654,7 +655,7 @@ impl<D: Depth> Stack<D> {
         let n = top.channels();
         let ax0 = x0 + lo as u32;
         let len = hi - lo;
-        // Начальный фон выбивающей неизолированной группы — из родителя.
+        // Initial backdrop of a knockout non-isolated group — from the parent.
         let bd = if top.knockout && !top.isolated {
             let mut s = Strip::new(n + 1, len)?;
             match top.init {
@@ -679,11 +680,11 @@ impl<D: Depth> Stack<D> {
         let Some(mut row) = top.row_mut(y) else {
             return Err(Error::Order("buffer row is not allocated"));
         };
-        // Быстрый путь выбивающей неизолированной группы (A8 шага 5в: `B` под
-        // прозрачностью — такая группа на каждый объект): фон каждого объекта — начальный
-        // фон группы `bd`, дальше — расчёт `Ctx::knockout` отрезком. Побайтно равен
-        // пиксельному пути ниже (тест `knockout_span_equals_pixel`). Нулевая альфа —
-        // пиксельным путём (там пиксель без альфы и фона остаётся прежним).
+        // Fast path of a knockout non-isolated group (A8 of step 5v: `B` under transparency — such
+        // a group for every object): the backdrop of every object is the group's initial backdrop
+        // `bd`, then — computing `Ctx::knockout` by span. Byte for byte equal to the pixel path
+        // below (test `knockout_span_equals_pixel`). Zero alpha — by the pixel path (there a pixel
+        // without alpha and backdrop stays as before).
         if knockout
             && knockout_span
             && src.overprint.is_none()
@@ -702,7 +703,7 @@ impl<D: Depth> Stack<D> {
                 .unwrap_or_default()
             };
             if src.mode == Mode::Normal && rules.knockout_normal && a_s != D::S::MAX {
-                // Своя формула Normal (§6.5), как `Ctx::knockout`.
+                // Own Normal formula (§6.5), like `Ctx::knockout`.
                 let as_ = a_s.get();
                 let a_r: Vec<i32> = bd
                     .plane(n)
@@ -774,15 +775,15 @@ impl<D: Depth> Stack<D> {
             top.touch(y, ax0 - top.frame.x0, ax0 - top.frame.x0 + len as u32);
             return Ok(());
         }
-        // Серый буфер без плашек на 16 битах (ошибка gs О1, §19.5) — пиксельным путём, где
-        // ветка О1 возможна: режим не Normal или плоскости альфы группы и формы.
+        // A grey buffer without spot colourants at 16 bits (gs error O1, §19.5) — by the pixel
+        // path, where the O1 branch is possible: mode not Normal or group alpha and shape planes.
         let gray16 = D::SIXTEEN
             && layout.process == 1
             && layout.spots == 0
             && (src.mode != Mode::Normal || shape_p.is_some() || ag_p.is_some());
-        // После маски (`after_mask`) иначе только выбивание и плоскость a_g.
+        // After mask (`after_mask`) otherwise only knockout and the a_g plane.
         let after_mask_px = after_mask && (knockout || ag_p.is_some());
-        // Быстрый путь (В5): побайтно тот же, что пиксельный ниже.
+        // Fast path (V5): byte for byte the same as the pixel one below.
         if span::fits(knockout, src.overprint.is_some()) && !gray16 && !after_mask_px {
             let span = Span {
                 n,
@@ -880,7 +881,7 @@ impl<D: Depth> Stack<D> {
                 .and_then(|pl| pl.get_mut(x))
             {
                 *px = if knockout && after_mask {
-                    // О6: gs копит a_g и в выбивающей группе; по стандарту — aₛ.
+                    // O6: gs accumulates a_g in a knockout group too; per the standard — aₛ.
                     let gs = D::S::of(D::union(px.get(), a_s.get(), &rules));
                     if rules.gs_after_mask_ko {
                         gs
@@ -1164,7 +1165,7 @@ impl<D: Depth> Stack<D> {
             && !g.shape
             && g.layout.spots == 0
             && !(D::SIXTEEN && matte.is_some());
-        // Быстрый путь под маской на 16 битах — объединение `U′` (§19.7).
+        // Fast path under a mask at 16 bits — union `U′` (§19.7).
         let prime = fast && mask.is_some();
         let Some((parent, below)) = self.levels.split_last_mut() else {
             return Err(Error::Order("no parent"));
@@ -1181,12 +1182,12 @@ impl<D: Depth> Stack<D> {
         let g_ag = g.ag_plane();
         let (p_shape, p_ag) = (parent.shape_plane(), parent.ag_plane());
         let parent_knockout = parent.knockout;
-        // О7 (`research/27` §21.4 пп. 1–2): π пишется только у изолированного выбивающего
-        // родителя (у неизолированного есть снимок — признак маски сброшен), и обходится
-        // весь охват нанесений группы, в том числе незадетые пиксели.
+        // O7 (`research/27` §21.4 items 1–2): π is written only for an isolated knockout parent (a
+        // non-isolated one has a snapshot — the mask flag is reset), and the whole coverage of the
+        // group's applications is traversed, untouched pixels included.
         let mask_skip = D::SIXTEEN && mask.is_some() && parent_knockout && parent.isolated;
-        // `CompatibleOverprint` gs (`research/27` §21.2): группа `TK` — у невыбивающего
-        // родителя (О8), вложенная группа глифа — у выбивающего (О9).
+        // gs `CompatibleOverprint` (`research/27` §21.2): group `TK` — for a non-knockout parent
+        // (O8), the nested glyph group — for a knockout one (O9).
         let text_co = match co {
             Some(Co::Text(d)) if !parent_knockout && !g.isolated => Some(d),
             _ => None,
@@ -1195,7 +1196,7 @@ impl<D: Depth> Stack<D> {
             Some(Co::Glyph(d)) if parent_knockout && !g.isolated => Some(d),
             _ => None,
         };
-        // Группа изображения с `op` под маской (бриф S1-40, Р1): у любого родителя.
+        // Image group with `op` under a mask (brief S1-40, R1): for any parent.
         let image_co = match co {
             Some(Co::Image { drawn, gs_co }) if g.isolated => Some((drawn, gs_co)),
             _ => None,
@@ -1235,9 +1236,9 @@ impl<D: Depth> Stack<D> {
                     .copied()
                     .unwrap_or_default()
             };
-            // Перевод процессных каналов группы в пространство родителя (§6.7): всегда,
-            // если он дан (профили разные, в том числе при равном числе каналов, —
-            // решает вызывающий); без него — только при одинаковом числе каналов.
+            // Conversion of the group's process channels to the parent's space (§6.7): always if it
+            // is given (whether the profiles differ, also at an equal number of channels, is
+            // decided by the caller); without it — only at an equal number of channels.
             let gproc = usize::from(g.layout.process);
             let pproc = usize::from(pl.process);
             let converted = if let Some(cv) = convert.as_deref_mut() {
@@ -1248,8 +1249,8 @@ impl<D: Depth> Stack<D> {
                     for p in 0..gproc {
                         conv_src.push(gp(p, i));
                     }
-                    // `/Matte` — в пространстве группы, до перевода: профили группы и
-                    // родителя разные (`research/27` §21.3, ветка 1 — по стандарту).
+                    // `/Matte` — in the group's space, before conversion: the profiles of the group
+                    // and the parent differ (`research/27` §21.3, branch 1 — per the standard).
                     if let (Some(matte), Some(m), Some(px)) = (matte, mask, conv_src.get_mut(at..))
                     {
                         unmatte_d::<D>(
@@ -1283,10 +1284,10 @@ impl<D: Depth> Stack<D> {
             let Some(mut prow) = parent.row_mut(y) else {
                 return Err(Error::Order("parent row is not allocated"));
             };
-            // Быстрый путь (A8 шага 5в: неявная группа `B` §11.7.4.4 на каждый объект):
-            // §6.3, п. 2 — где альфа группы `x` ≠ 0, пиксель группы копируется (цвет и
-            // альфа — если альфа пикселя ≠ 0), `x` и форма объединяются с родительскими.
-            // Побайтно равен пиксельному пути ниже (тест `knockout_span_equals_pixel`).
+            // Fast path (A8 of step 5v: implicit group `B` §11.7.4.4 for every object): §6.3, item
+            // 2 — where the group alpha `x` ≠ 0, the group pixel is copied (colour and alpha — if
+            // the pixel alpha ≠ 0), `x` and the shape are united with the parent's. Byte for byte
+            // equal to the pixel path below (test `knockout_span_equals_pixel`).
             if group_span {
                 let lo = row.lo as usize;
                 let plane = |p: usize| row.data.get(p * w + lo..p * w + lo + len);
@@ -1333,10 +1334,10 @@ impl<D: Depth> Stack<D> {
                 parent.touch(y, ax0 - parent.frame.x0, ax0 - parent.frame.x0 + len as u32);
                 continue;
             }
-            // Частые случаи — без текста `TK`, глифа О9, `/Matte` и перевода — отдельными
-            // функциями строки (A8 S1-30): тот же расчёт, что в цикле ниже, но их код не
-            // зависит от размера `compose`. Побайтно равны циклу (тест
-            // `knockout_span_equals_pixel` с `row_paths = false`).
+            // Frequent cases — without text `TK`, glyph O9, `/Matte` and conversion — by separate
+            // row functions (A8 S1-30): the same computation as in the loop below, but their code
+            // does not depend on the size of `compose`. Byte for byte equal to the loop (test
+            // `knockout_span_equals_pixel` with `row_paths = false`).
             let args = RowArgs {
                 data: &row.data,
                 w,
@@ -1370,7 +1371,7 @@ impl<D: Depth> Stack<D> {
                 parent.touch(y, ax0 - parent.frame.x0, ax0 - parent.frame.x0 + len as u32);
                 continue;
             }
-            // Выбивающий родитель (показы под маской в группе `TK`).
+            // Knockout parent (show operations under a mask in group `TK`).
             if row_paths
                 && let Some(bd) = &bd
                 && glyph_co.is_none()
@@ -1408,16 +1409,16 @@ impl<D: Depth> Stack<D> {
                 if let (Some(matte), Some(m)) = (matte, mask) {
                     let mu = m.value(ax0 + i as u32, y);
                     if converted {
-                        // Процессные — уже до перевода; плашки (m₈ 0) — у 8 бит. У 16 бит
-                        // `/Matte` при переводе снимается только с процессных (`research/27`
-                        // §21.3, ветка 1).
+                        // Process channels — already before conversion; spot colourants (m₈ 0) — at
+                        // 8 bits. At 16 bits `/Matte` at conversion is removed only from process
+                        // channels (`research/27` §21.3, branch 1).
                         if let Some(spots) = gc.get_mut(pproc..)
                             && !D::SIXTEEN
                         {
                             unmatte_d::<D>(spots, &[], mu, true, rules, &mut ctx.differs);
                         }
                     } else {
-                        // Профили равны — `/Matte` в составлении (§21.3, ветка 2; О3).
+                        // Profiles are equal — `/Matte` in composing (§21.3, branch 2; O3).
                         unmatte_d::<D>(&mut gc, matte, mu, true, rules, &mut ctx.differs);
                     }
                 }
@@ -1482,9 +1483,9 @@ impl<D: Depth> Stack<D> {
                     (out, false)
                 };
                 let composed = out.is_some();
-                // О7 (§6.5 п. 4, `research/27` §21.4): gs 16 бит у пропуска «вне формы» под
-                // маской при изолированном выбивающем родителе пишет π в альфу родителя; по
-                // стандарту пиксель не меняется.
+                // O7 (§6.5 item 4, `research/27` §21.4): gs at 16 bits at a skip 'outside shape'
+                // under a mask with an isolated knockout parent writes π into the parent's alpha;
+                // per the standard the pixel does not change.
                 if outside
                     && mask_skip
                     && let Some(px) = prow.get_mut(n).and_then(|pl| pl.get_mut(x))
@@ -1616,8 +1617,8 @@ impl<D: Depth> Stack<D> {
         };
         let untouched = t(value(g0, a0));
         let w = level.frame.width() as usize;
-        // Память готовой маски — до выделения каждой части; буфер построения живёт до конца
-        // (Р12: площадь × 2 при построении; ревью диффа шага 4, п. 9).
+        // Memory of the finished mask — before allocating each part; the build buffer lives to the
+        // end (R12: area × 2 at build; diff review of step 4, item 9).
         let mut bytes = 0u64;
         let built = (|| -> Result<MaskRows<D::S>, Error> {
             let index = row_index_bytes::<D::S>(level.frame.height());
@@ -1699,7 +1700,7 @@ impl<D: Depth> Stack<D> {
             }
         }
         drop(alpha);
-        // Альфа отдана; плоскости цвета — пластины, их память остаётся в счёте.
+        // The alpha is handed over; the colour planes are plates, their memory stays in the count.
         let area = self.page.area();
         work.free(sample_bytes::<D>(area));
         let Some(cv) = convert else {
@@ -1710,8 +1711,8 @@ impl<D: Depth> Stack<D> {
         };
         let w = self.page.width() as usize;
         if !additive {
-            // Группа страницы CMYK со своим профилем (ICCBased): перевод на месте по
-            // строкам, плашки не трогаются.
+            // A CMYK page group with its own profile (ICCBased): conversion in place by rows, spot
+            // colourants are not touched.
             work.spend(area.saturating_mul(4))?;
             let mut src = zeros(w.saturating_mul(4))?;
             let mut dst = zeros(w.saturating_mul(4))?;
@@ -1864,7 +1865,7 @@ impl<D: Depth> Stack<D> {
             }
         };
         if alpha {
-            // Пустой пиксель — белое устройства (аддитивного), и после перевода (М17).
+            // An empty pixel is device white (of the additive one), also after conversion (M17).
             for plane in planes.iter_mut() {
                 for (v, &a) in plane.iter_mut().zip(&a) {
                     if a.get() == 0 {
@@ -1881,7 +1882,7 @@ impl<D: Depth> Stack<D> {
     }
 }
 
-/// Начальное содержимое родителя (снимок выбивания) в отрезке строки.
+/// Initial content of the parent (knockout snapshot) in a row span.
 fn read_initial_of<D: Depth>(
     below: &[Level<D>],
     parent: &Level<D>,
@@ -1911,7 +1912,7 @@ fn read_initial_of<D: Depth>(
     }
 }
 
-/// Завести строку `y` верхнего уровня: начальное содержимое из родителя (ленивый фон).
+/// Create row `y` of the top level: the initial content from the parent (lazy backdrop).
 fn ensure_row<D: Depth>(
     below: &[Level<D>],
     top: &mut Level<D>,
@@ -1966,9 +1967,9 @@ fn ensure_row<D: Depth>(
     Ok(())
 }
 
-/// О7 у пропущенного пикселя «вне формы»: gs 16 бит пишет π в альфу родителя
-/// (`gs_mask_skip`); по стандарту пиксель не меняется, а счёт `differs[6]` — где альфа
-/// родителя ≠ π.
+/// O7 at a skipped 'outside shape' pixel: gs at 16 bits writes π into the parent's alpha
+/// (`gs_mask_skip`); per the standard the pixel does not change, and the count `differs[6]` — where
+/// the parent's alpha ≠ π.
 fn mask_skip_px<S: Sample>(alpha: &mut S, pi: S, rules: &Rules, differs: &mut [u64; GS_ERRORS]) {
     if *alpha == pi {
         return;
@@ -1980,9 +1981,9 @@ fn mask_skip_px<S: Sample>(alpha: &mut S, pi: S, rules: &Rules, differs: &mut [u
     }
 }
 
-/// О7 на незадетых пикселях охвата группы (`research/27` §21.4 п. 2): охват — рамка всех
-/// нанесений группы (отрезки строк), обрезанная рамкой родителя; пиксель охвата вне
-/// задетого отрезка своей строки — форма 0 и a_g 0, «вне формы» (п. 3).
+/// O7 at untouched pixels of the group's coverage (`research/27` §21.4 item 2): coverage — the
+/// frame of all the group's applications (row spans), clipped by the parent's frame; a coverage
+/// pixel outside the touched span of its row — shape 0 and a_g 0, 'outside shape' (item 3).
 #[allow(clippy::too_many_arguments)]
 fn outside_cover<D: Depth>(
     page: Option<Rect>,
@@ -2036,7 +2037,7 @@ fn outside_cover<D: Depth>(
             return Err(Error::Order("parent row is not allocated"));
         };
         for x in (cover.x0..cover.x1).filter(|&x| x < lo || x >= hi) {
-            // Счёт О2 здесь не нужен: π идёт только в О7.
+            // The O2 count is not needed here: π goes only to O7.
             let pi = mask.pi(alpha, x, y, rules, &mut [0; GS_ERRORS]);
             if let Some(px) = prow
                 .get_mut(n)
@@ -2051,7 +2052,7 @@ fn outside_cover<D: Depth>(
     Ok(())
 }
 
-/// Пиксель составления: группа и родитель.
+/// Composing pixel: group and parent.
 struct Px<'a, S> {
     gc: &'a mut [S],
     alpha_g: S,
@@ -2061,8 +2062,8 @@ struct Px<'a, S> {
     alpha_p: S,
 }
 
-/// Итог составления пикселя: новая альфа родителя (`None` — цвет и альфа не
-/// меняются) и вклад в a_g родителя.
+/// Result of composing a pixel: the parent's new alpha (`None` — colour and alpha do not change)
+/// and the contribution to the parent's a_g.
 struct Out<S> {
     alpha: Option<S>,
     ag: Option<S>,
@@ -2076,13 +2077,13 @@ pub fn unmatte(c: &mut [u8], matte: &[u8], mu: u8) {
     unmatte_d::<D8>(c, matte, mu, true, &Rules::GS, &mut [0; GS_ERRORS])
 }
 
-/// `/Matte` разрядности `D` (§8.6; у 16 бит — §19.13, §21.3) на хранимых значениях буфера
-/// группы (краска у CMYK и плашек, как есть у Gray и RGB). `compose` — `/Matte` в шаге
-/// составления: профиль группы изображения равен профилю родителя, переводить нечего
-/// (`research/27` §21.3, ветка 2). Тогда у 16 бит при v < 0 gs делит без знака (ошибка О3,
-/// `gs_matte`); по стандарту (§11.6.5.3) — со знаком, отбрасывание к нулю, обрезка в
-/// 0…65535. Иначе (`compose` = `false`: профили разные, `/Matte` снимается до перевода,
-/// ветка 1) — у 16 бит только по стандарту, без счёта.
+/// `/Matte` of depth `D` (§8.6; at 16 bits — §19.13, §21.3) on the stored values of the group
+/// buffer (colourant for CMYK and spot colourants, as is for Gray and RGB). `compose` — `/Matte` in
+/// the composing step: the profile of the image group equals the parent's profile, nothing to
+/// convert (`research/27` §21.3, branch 2). Then at 16 bits for v < 0 gs divides unsigned (error
+/// O3, `gs_matte`); per the standard (§11.6.5.3) — signed, truncation toward zero, clamping to
+/// 0…65535. Otherwise (`compose` = `false`: the profiles differ, `/Matte` is removed before
+/// conversion, branch 1) — at 16 bits only per the standard, without a count.
 fn unmatte_d<D: Depth>(
     c: &mut [D::S],
     matte: &[D::S],
@@ -2141,8 +2142,8 @@ fn decompose<D: Depth>(
     }
 }
 
-/// Строка частых случаев [`Stack::compose`] ([`compose_row_normal`],
-/// [`compose_row_knockout`]): без текста `TK`, глифа О9, `/Matte` и перевода.
+/// Row of frequent cases [`Stack::compose`] ([`compose_row_normal`], [`compose_row_knockout`]):
+/// without text `TK`, glyph O9, `/Matte` and conversion.
 struct RowArgs<'a, D: Depth> {
     data: &'a [D::S],
     w: usize,
@@ -2165,8 +2166,8 @@ struct RowArgs<'a, D: Depth> {
     fast: (bool, bool),
 }
 
-/// Пиксели строки частого случая — тот же расчёт, что в общем цикле [`Stack::compose`]
-/// (без выбивающего родителя `outside` не бывает, поэтому О7 здесь нет).
+/// Pixels of a row of the frequent case — the same computation as in the general loop of
+/// [`Stack::compose`] (without a knockout parent `outside` does not occur, so there is no O7 here).
 #[inline(never)]
 fn compose_row_normal<D: Depth>(
     ctx: &mut Ctx<D>,
@@ -2254,16 +2255,16 @@ fn compose_row_normal<D: Depth>(
     }
 }
 
-/// Начальный фон выбивающего родителя для [`compose_row_knockout`]: отрезок `bd`, пиксель
-/// `bdc`, О7 — `mask_skip`.
+/// Initial backdrop of the knockout parent for [`compose_row_knockout`]: span `bd`, pixel `bdc`, O7
+/// — `mask_skip`.
 struct Backdrop<'a, S> {
     bd: &'a Strip<S>,
     bdc: &'a mut [S],
     mask_skip: bool,
 }
 
-/// Пиксели строки с выбивающим родителем — тот же расчёт, что в общем цикле
-/// [`Stack::compose`]: начальный фон `bd`, [`compose_knockout`], О7 при `mask_skip`.
+/// Pixels of a row with a knockout parent — the same computation as in the general loop of
+/// [`Stack::compose`]: initial backdrop `bd`, [`compose_knockout`], O7 at `mask_skip`.
 #[inline(never)]
 fn compose_row_knockout<D: Depth>(
     ctx: &mut Ctx<D>,
@@ -2373,8 +2374,9 @@ fn compose_row_knockout<D: Depth>(
     }
 }
 
-/// Составление с невыбивающим родителем (§6.3). `#[inline(always)]`: встраивается в
-/// [`compose_row_normal`] и общий цикл `compose`; вызов на пиксель дороже (A8 S1-30).
+/// Composing with a non-knockout parent (§6.3). `#[inline(always)]`: inlined into
+/// [`compose_row_normal`] and the general loop of `compose`; a call per pixel costs more (A8
+/// S1-30).
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
 fn compose_normal<D: Depth>(
@@ -2431,11 +2433,12 @@ fn compose_normal<D: Depth>(
     })
 }
 
-/// Группа `TK` у невыбивающего родителя (О8, `research/27` §21.2): по стандарту —
-/// [`compose_normal`] (Normal, альфа 1: копия); gs — режим `CompatibleOverprint` без копии:
-/// x = a_g группы, раскомпозиция §19.7, α_G = M(x, π), a_g родителя ← U(a_g, α_G), при
-/// α_P = 0 — (ĝ, α_G), иначе рисуемые каналы `drawn` — L(p̂, ĝ, R(α_G, aᵣ)), прочие не
-/// меняются. В работе — по стандарту, счёт `differs[7]` там, где ветки дают разное.
+/// Group `TK` with a non-knockout parent (O8, `research/27` §21.2): per the standard —
+/// [`compose_normal`] (Normal, alpha 1: a copy); gs — `CompatibleOverprint` mode without a copy: x
+/// = a_g of the group, decomposition §19.7, α_G = M(x, π), the parent's a_g ← U(a_g, α_G), at α_P =
+/// 0 — (ĝ, α_G), otherwise the drawn channels `drawn` — L(p̂, ĝ, R(α_G, aᵣ)), the others do not
+/// change. In normal operation — per the standard, with the count `differs[7]` where the branches
+/// give different results.
 fn compose_text<D: Depth>(
     ctx: &mut Ctx<D>,
     px: Px<'_, D::S>,
@@ -2495,7 +2498,8 @@ fn compose_text<D: Depth>(
         (false, false),
         rules,
     );
-    // Итог пикселя родителя у каждой ветки: цвет и альфа (если изменились), вклад в a_g.
+    // Result of the parent's pixel for each branch: colour and alpha (if changed), contribution to
+    // a_g.
     let result = |out: &Option<Out<D::S>>, c: &[D::S]| match out {
         Some(o) => (o.alpha.map(|a| (a, c.to_vec())), o.ag),
         None => (None, None),
@@ -2506,9 +2510,9 @@ fn compose_text<D: Depth>(
     standard
 }
 
-/// Вложенная группа глифа Type 3 у выбивающего родителя (О9, `research/27` §21.2): x = a_g
-/// группы, aₛ = M(x, π), относительно начального фона BD — [`Ctx::composite_drawn`]; a_g
-/// родителя ← U(a_g, aₛ) (вызывающий; замер S1-30, §21.2 пишет ← aₛ).
+/// Nested Type 3 glyph group with a knockout parent (O9, `research/27` §21.2): x = a_g of the
+/// group, aₛ = M(x, π), relative to the initial backdrop BD — [`Ctx::composite_drawn`]; the
+/// parent's a_g ← U(a_g, aₛ) (the caller; measurement S1-30, §21.2 writes ← aₛ).
 fn compose_glyph<D: Depth>(
     ctx: &mut Ctx<D>,
     px: Px<'_, D::S>,
@@ -2545,14 +2549,15 @@ fn compose_glyph<D: Depth>(
     })
 }
 
-/// Группа изображения с `op` под маской у невыбивающего родителя (бриф S1-40, Р1): α_G =
-/// M(α_g, π) (`/Matte` снят раньше). По стандарту — нанесение объекта с оверпринтом
-/// [`Ctx::overprint`] (§9.2 пп. 1–4: нерисуемые — «краска × альфа»; ISO 32000-1 §11.3.6,
-/// §11.7.4.2). `gs_co` — gs составляет группу в `CompatibleOverprint` (ошибка О12,
-/// [`Ctx::overprint_co`]: нерисуемые не меняются): при [`Rules::gs_image_co`] — так, иначе
-/// по стандарту со счётом `differs[11]` там, где ветки дают разное. Стандарт здесь — при
-/// любых правилах: ошибки О4 нанесения у этой группы нет и её счёт не ведётся (правило gs
-/// для группы — О12; без `gs_co` разницу несут записи вызывающего).
+/// Image group with `op` under a mask with a non-knockout parent (brief S1-40, R1): α_G = M(α_g, π)
+/// (`/Matte` was removed earlier). Per the standard — application of an object with overprint
+/// [`Ctx::overprint`] (§9.2 items 1–4: undrawn — 'colourant × alpha'; ISO 32000-1 §11.3.6,
+/// §11.7.4.2). `gs_co` — gs composes the group in `CompatibleOverprint` (error O12,
+/// [`Ctx::overprint_co`]: undrawn do not change): with [`Rules::gs_image_co`] — so, otherwise per
+/// the standard with the count `differs[11]` where the branches give different results. The
+/// standard here — under any rules: there is no O4 application error for this group and its count
+/// is not kept (the gs rule for the group is O12; without `gs_co` the difference is carried by the
+/// caller's entries).
 fn compose_image<D: Depth>(
     ctx: &mut Ctx<D>,
     px: Px<'_, D::S>,
@@ -2599,20 +2604,20 @@ fn compose_image<D: Depth>(
     })
 }
 
-/// Группа изображения с `op` под маской у выбивающего родителя (бриф S1-40, Р1, Ж3):
-/// элементарный объект с оверпринтом относительно начального фона BD — α_G = M(α_g, π),
-/// ISO 32000-1 §11.3.6 с B = c_s у рисуемых каналов и c_b у прочих (§11.7.4.3) —
-/// [`Ctx::composite_drawn`], как у вложенной группы глифа О9. Это та же формула, что
-/// нанесение объекта с оверпринтом в выбивающей группе ([`Stack::mark`], §9.2 с шагом 4),
-/// с округлением gs: замер S1-40 `tr-own-A-op-ko` — побайтно на 8 и 16 битах; через шаг 4
-/// §9.2 — на 1 иначе (8 бит: маска ½, 16 бит: маска 1; `measurements.md`). Вне формы
-/// группы — пропуск «вне формы» ([`Skip`], как у [`compose_knockout`]).
+/// Image group with `op` under a mask with a knockout parent (brief S1-40, R1, Zh3): an elementary
+/// object with overprint relative to the initial backdrop BD — α_G = M(α_g, π), ISO 32000-1 §11.3.6
+/// with B = c_s for drawn channels and c_b for the others (§11.7.4.3) — [`Ctx::composite_drawn`],
+/// as for the nested glyph group O9. This is the same formula as the application of an object with
+/// overprint in a knockout group ([`Stack::mark`], §9.2 with step 4), with the gs rounding:
+/// measurement S1-40 `tr-own-A-op-ko` — byte for byte at 8 and 16 bits; through step 4 of §9.2 —
+/// different by 1 (8 bits: mask ½, 16 bits: mask 1; `measurements.md`). Outside the group's shape —
+/// the skip 'outside shape' ([`Skip`], as for [`compose_knockout`]).
 ///
-/// Ветки [`compose_knockout`] у изолированной группы «π ≠ `MAX` и (f ≠ `MAX` или α_g = 0) —
-/// пропуск без записи» (`research/27` §21.4 п. 4) здесь нет: она недостижима. В группе одно
-/// изображение с формой 0 или `MAX` и альфой содержимого `MAX` (альфа объекта — у группы,
-/// её ставит вызывающий в `ifpdf-render`), поэтому f ≠ `MAX` и α_g = 0 бывают только при
-/// f = 0 — это пропуск «вне формы» выше (ревью диффа посадки 1 S1-40, М4).
+/// The [`compose_knockout`] branch of an isolated group 'π ≠ `MAX` and (f ≠ `MAX` or α_g = 0) —
+/// skip without writing' (`research/27` §21.4 item 4) is absent here: it is unreachable. The group
+/// holds one image with shape 0 or `MAX` and content alpha `MAX` (the object alpha is the group's,
+/// set by the caller in `ifpdf-render`), so f ≠ `MAX` and α_g = 0 occur only at f = 0 — this is the
+/// skip 'outside shape' above (diff review of landing 1 of S1-40, M4).
 fn compose_image_knockout<D: Depth>(
     ctx: &mut Ctx<D>,
     px: Px<'_, D::S>,
@@ -2651,15 +2656,15 @@ fn compose_image_knockout<D: Depth>(
     })
 }
 
-/// Пропуск пикселя группы при выбивающем родителе: `true` — «вне формы» (форма
-/// изолированной группы 0, a_g неизолированной 0), где gs 16 бит под маской пишет π в альфу
-/// изолированного родителя (О7, `research/27` §21.4 п. 3); `false` — пропуск без записи
-/// (§21.4 п. 4: изолированная группа с дробной формой или α_G = 0 при π ≠ `MAX`).
+/// Skip of a group pixel with a knockout parent: `true` — 'outside shape' (shape of an isolated
+/// group 0, a_g of a non-isolated one 0), where gs at 16 bits under a mask writes π into the alpha
+/// of the isolated parent (O7, `research/27` §21.4 item 3); `false` — a skip without writing (§21.4
+/// item 4: an isolated group with a fractional shape or α_G = 0 at π ≠ `MAX`).
 type Skip = bool;
 
-/// Составление с выбивающим родителем (§6.5): результат относительно его начального
-/// фона `bd`; `Err` — пиксель пропущен ([`Skip`]). `#[inline(always)]`: встраивается в
-/// [`compose_row_knockout`] и общий цикл `compose`; вызов на пиксель дороже (A8 S1-30).
+/// Composing with a knockout parent (§6.5): the result relative to its initial backdrop `bd`; `Err`
+/// — the pixel is skipped ([`Skip`]). `#[inline(always)]`: inlined into [`compose_row_knockout`]
+/// and the general loop of `compose`; a call per pixel costs more (A8 S1-30).
 #[inline(always)]
 fn compose_knockout<D: Depth>(
     ctx: &mut Ctx<D>,
@@ -2689,7 +2694,7 @@ fn compose_knockout<D: Depth>(
         if f.get() == 0 || x.get() == 0 {
             return Err(true);
         }
-        // Как §6.3, п. 2: Normal и π = 255 — копия пикселя группы [замер S148].
+        // As §6.3, item 2: Normal and π = 255 — a copy of the group pixel [measurement S148].
         if params.mode == Mode::Normal && pi == D::S::MAX {
             px.pc.copy_from_slice(px.gc);
             return Ok(Out {
@@ -2748,7 +2753,8 @@ mod tests {
             self.next() % n
         }
 
-        /// Отсчёт разрядности `S`: 0 и `MAX` чаще прочих; на 8 битах — прежний байт.
+        /// Sample of depth `S`: 0 and `MAX` more often than the others; at 8 bits — the former
+        /// byte.
         fn sample<S: Sample>(&mut self) -> S {
             match self.below(8) {
                 0 => S::default(),
@@ -2758,7 +2764,7 @@ mod tests {
         }
     }
 
-    /// Режимы сцены [`scene`]; последний, `CompatibleOverprint`, — только у нанесения.
+    /// Modes of the scene [`scene`]; the last one, `CompatibleOverprint`, only for application.
     const MODES: [Mode; 17] = [
         Mode::Normal,
         Mode::Multiply,
@@ -2779,16 +2785,16 @@ mod tests {
         Mode::CompatibleOverprint,
     ];
 
-    /// Где идёт сцена [`scene`]: страница с группой из 4, 3 или 1 процессного канала
-    /// или содержимое мягкой маски (ревью диффа шага 5в, п. 11).
+    /// Where the scene [`scene`] runs: a page with a group of 4, 3 or 1 process channels or the
+    /// content of a soft mask (diff review of step 5v, item 11).
     #[derive(Clone, Copy, Debug)]
     enum Where {
         Page(u8),
         Mask,
     }
 
-    /// Перевод группы страницы RGB и Gray в CMYK на выходе: любой детерминированный —
-    /// оба пути сцены переводят одно и то же.
+    /// Conversion of an RGB and Gray page group to CMYK at output: any deterministic one — both
+    /// scene paths convert the same.
     struct Naive;
 
     impl<S: Sample> Convert<S> for Naive {
@@ -2803,21 +2809,21 @@ mod tests {
         }
     }
 
-    /// Страница: фон, затем (иногда в изолированной или выбивающей группе) неизолированная
-    /// выбивающая группа с объектами — итог пиксельным путём и быстрым. В содержимом маски
-    /// — то же в буфере маски (серый, без плашек); итог — значения маски. `fast = false` —
-    /// без быстрых путей нанесения и составления и без функций строки (общий цикл).
-    /// Второе — счёт ошибки gs О13 (`gs_differs[12]`): правила работы ([`Rules::ENGINE`])
-    /// или режима gs без правила §16.4 — SoftLight 16 бит по стандарту со счётом (ревью
-    /// диффа посадки 1 S1-49, М4).
+    /// Page: backdrop, then (sometimes in an isolated or knockout group) a non-isolated knockout
+    /// group with objects — the result by the pixel path and the fast one. In the mask content —
+    /// the same in the mask buffer (grey, without spot colourants); the result is the mask values.
+    /// `fast = false` — without the fast paths of application and composing and without row
+    /// functions (the general loop). The second — the count of gs error O13 (`gs_differs[12]`): the
+    /// rules of normal operation ([`Rules::ENGINE`]) or gs mode without the §16.4 rule — SoftLight
+    /// 16 bits per the standard with a count (diff review of landing 1 of S1-49, M4).
     fn scene<D: Depth>(seed: u64, place: Where, fast: bool) -> (Vec<Vec<D::S>>, u64) {
         let (planes, _, w) = scene_on::<D>(seed, place, fast, Rect::new(0, 0, 9, 5), None);
         (planes, w.gs_differs[12])
     }
 
-    /// Сцена [`scene`] на буфере страницы `page` (вся страница 9 × 5 или полоса её строк);
-    /// `base` — решение страницы о первом событии базового буфера (полосе — до отметок).
-    /// Итог — плоскости, решение о первом событии, работа.
+    /// Scene [`scene`] on the page buffer `page` (the whole 9 × 5 page or a band of its rows);
+    /// `base` — the page's decision about the first event of the base buffer (a band — before the
+    /// marks). The result is the planes, the decision about the first event, the work.
     fn scene_on<D: Depth>(
         seed: u64,
         place: Where,
@@ -2851,7 +2857,8 @@ mod tests {
             Where::Mask => (None, 1, 0),
         };
         let layout = Layout { process: 4, spots };
-        let mut st = Stack::<D>::with_depth(page, layout, page_group, rules, &mut w).expect("стек");
+        let mut st =
+            Stack::<D>::with_depth(page, layout, page_group, rules, &mut w).expect("stack");
         if let Some(by_mark) = base {
             st.set_base_by_mark(by_mark);
         }
@@ -2861,7 +2868,7 @@ mod tests {
         if let Where::Mask = place {
             let backdrop = (rng.below(2) == 0).then(|| rng.below(256) as f32 / 255.0);
             st.push_mask(Rect::new(0, 1, 8, 5), backdrop, &mut w)
-                .expect("маска");
+                .expect("mask");
         }
         let n = usize::from(process) + spots_in;
         let mut inks: Vec<Vec<D::S>> = Vec::new();
@@ -2883,13 +2890,13 @@ mod tests {
                 mode: MODES[rng.below(17) as usize],
                 overprint: None,
             };
-            st.mark(y, x0, x1, &src, w).expect("отметка");
+            st.mark(y, x0, x1, &src, w).expect("mark");
         };
         for _ in 0..rng.below(6) {
             mark(&mut st, &mut rng, &mut inks, &mut w);
         }
-        // Внешние группы (изолированная, выбивающая, неизолированная, неизолированная в
-        // выбивающей): альфа группы и форма родителя видны при его составлении.
+        // Outer groups (isolated, knockout, non-isolated, non-isolated in a knockout one): the
+        // group alpha and the parent's shape are visible when it is composed.
         let outer: &[(bool, bool)] = match rng.below(5) {
             0 => &[],
             1 => &[(true, false)],
@@ -2905,12 +2912,12 @@ mod tests {
                 mode: MODES[rng.below(16) as usize],
             };
             st.push_group(Rect::new(0, 0, 8, 5), p, None, &mut w)
-                .expect("группа");
+                .expect("group");
             for _ in 0..rng.below(3) {
                 mark(&mut st, &mut rng, &mut inks, &mut w);
             }
         }
-        // Неявная группа `B` (альфа 1, Normal) — каждая вторая.
+        // Implicit group `B` (alpha 1, Normal) — every second one.
         let plain = rng.below(2) == 0;
         let p = Params::<D> {
             isolated: false,
@@ -2923,17 +2930,18 @@ mod tests {
             },
         };
         let frame = Rect::new(rng.below(3) as u32, 0, 6 + rng.below(4) as u32, 5);
-        st.push_group(frame, p, None, &mut w).expect("выбивающая");
+        st.push_group(frame, p, None, &mut w).expect("knockout");
         for _ in 0..1 + rng.below(6) {
             mark(&mut st, &mut rng, &mut inks, &mut w);
         }
-        st.pop_group(None, None, &mut w).expect("закрыть");
+        st.pop_group(None, None, &mut w).expect("close");
         for _ in outer {
-            st.pop_group(None, None, &mut w).expect("закрыть внешнюю");
+            st.pop_group(None, None, &mut w)
+                .expect("close the outer one");
         }
         if let Where::Mask = place {
             let alpha = rng.below(2) == 0;
-            let mask = st.pop_mask(alpha, &D::identity(), &mut w).expect("маска");
+            let mask = st.pop_mask(alpha, &D::identity(), &mut w).expect("mask");
             let values = vec![
                 (0..5)
                     .flat_map(|y| (0..9).map(move |x| (x, y)))
@@ -2949,14 +2957,14 @@ mod tests {
                 additive.then_some(&mut Naive as &mut dyn Convert<D::S>),
                 &mut w,
             )
-            .expect("страница");
+            .expect("page");
         (planes, by_mark, w)
     }
 
-    /// Полосы = страница (бриф S1-36, Р2, Р4): та же сцена на буферах полос строк
-    /// [y0, y1) с решением страницы о первом событии базового буфера, склеенная по
-    /// порядку, — те же плоскости; построчные счётчики работы (`pixels`, `touched`,
-    /// `gs_differs`) в сумме по полосам — те же, что у страницы.
+    /// Bands = page (brief S1-36, R2, R4): the same scene on band buffers of rows [y0, y1) with the
+    /// page's decision about the first event of the base buffer, glued in order — the same planes;
+    /// the per-row work counters (`pixels`, `touched`, `gs_differs`) summed over bands — the same
+    /// as for the page.
     #[test]
     fn bands_join_to_page() {
         fn check<D: Depth>(seed: u64, place: Where, fast: bool) {
@@ -2970,7 +2978,7 @@ mod tests {
                     let y1 = (y0 + height).min(5);
                     let band = Rect::new(0, y0, 9, y1);
                     let (got, _, w) = scene_on::<D>(seed, place, fast, band, by_mark);
-                    assert_eq!(got.len(), whole.len(), "зерно {seed}, плоскости");
+                    assert_eq!(got.len(), whole.len(), "seed {seed}, planes");
                     for (all, part) in planes.iter_mut().zip(got) {
                         all.extend(part);
                     }
@@ -2981,15 +2989,15 @@ mod tests {
                     }
                     y0 = y1;
                 }
-                let at = format!("зерно {seed}, {place:?}, быстрый {fast}, полоса {height}");
-                assert!(planes == whole, "{at}: плоскости");
+                let at = format!("seed {seed}, {place:?}, fast {fast}, band {height}");
+                assert!(planes == whole, "{at}: planes");
                 assert_eq!(pixels, work.pixels, "{at}: pixels");
                 assert_eq!(touched, work.touched, "{at}: touched");
                 assert_eq!(differs, work.gs_differs, "{at}: gs_differs");
             }
         }
-        // Первое событие страницы — отметка строки 0, затем изолированная группа Normal
-        // (быстрый путь составления, §6.3): полосам без строки 0 решение — от страницы.
+        // The page's first event — a mark of row 0, then an isolated Normal group (fast composing
+        // path, §6.3): for bands without row 0 the decision comes from the page.
         fn first_mark<D: Depth>(seed: u64, page: Rect, base: Option<bool>) -> Vec<Vec<D::S>> {
             let mut rng = Lcg(seed);
             let mut w = Work::new(u64::MAX, u64::MAX);
@@ -2998,7 +3006,7 @@ mod tests {
                 spots: 0,
             };
             let mut st =
-                Stack::<D>::with_depth(page, layout, None, Rules::ENGINE, &mut w).expect("стек");
+                Stack::<D>::with_depth(page, layout, None, Rules::ENGINE, &mut w).expect("stack");
             if let Some(by_mark) = base {
                 st.set_base_by_mark(by_mark);
             }
@@ -3012,12 +3020,12 @@ mod tests {
                     overprint: None,
                 };
                 st.mark(y, rng.below(4) as u32, 5 + rng.below(5) as u32, &src, w)
-                    .expect("отметка");
+                    .expect("mark");
             };
             mark(&mut st, &mut rng, 0, &mut w);
-            // Мягкая маска группы (на 16 битах — `U′` быстрого пути, §19.7).
+            // Soft mask of the group (at 16 bits — `U′` of the fast path, §19.7).
             st.push_mask(Rect::new(0, 0, 9, 5), None, &mut w)
-                .expect("маска");
+                .expect("mask");
             for y in 0..5 {
                 let gray: Vec<D::S> = vec![rng.sample()];
                 let src = Source {
@@ -3034,9 +3042,9 @@ mod tests {
                     &src,
                     &mut w,
                 )
-                .expect("отметка маски");
+                .expect("mask mark");
             }
-            let soft = st.pop_mask(false, &D::identity(), &mut w).expect("маска");
+            let soft = st.pop_mask(false, &D::identity(), &mut w).expect("mask");
             let p = Params::<D> {
                 isolated: true,
                 knockout: false,
@@ -3044,12 +3052,12 @@ mod tests {
                 mode: Mode::Normal,
             };
             st.push_group(Rect::new(0, 0, 9, 5), p, None, &mut w)
-                .expect("группа");
+                .expect("group");
             for y in 1..5 {
                 mark(&mut st, &mut rng, y, &mut w);
             }
-            st.pop_group(Some(&soft), None, &mut w).expect("закрыть");
-            st.finish(None, &mut w).expect("страница")
+            st.pop_group(Some(&soft), None, &mut w).expect("close");
+            st.finish(None, &mut w).expect("page")
         }
         fn first_event<D: Depth>(seed: u64) {
             let whole = first_mark::<D>(seed, Rect::new(0, 0, 9, 5), None);
@@ -3060,7 +3068,7 @@ mod tests {
                     all.extend(part);
                 }
             }
-            assert!(planes == whole, "зерно {seed}: первое событие страницы");
+            assert!(planes == whole, "seed {seed}: the first page event");
         }
         for seed in 0..64 {
             first_event::<D8>(seed);
@@ -3076,9 +3084,9 @@ mod tests {
         }
     }
 
-    /// О5 (бриф S1-30, Р4): форма родителя по стандарту — Union (ISO 32000-1 §11.3.7.3,
-    /// b + s − b·s в `f64`), в режиме gs — «или»; при формах 0 и 65535 ветки совпадают, при
-    /// дробной форме расходятся.
+    /// O5 (brief S1-30, R4): the parent's shape per the standard — Union (ISO 32000-1 §11.3.7.3,
+    /// b + s − b·s in `f64`), in gs mode — 'or'; at shapes 0 and 65535 the branches coincide, at a
+    /// fractional shape they diverge.
     #[test]
     fn parent_shape_kernel() {
         use crate::depth::D16;
@@ -3094,25 +3102,25 @@ mod tests {
         assert_eq!(d, [0; GS_ERRORS]);
         for (fp, f) in [(0, 32768), (16384, 16384), (40000, 20000)] {
             let gs = shape(fp, f, true, &Rules::GS, &mut d).expect("gs");
-            let std = shape(fp, f, true, &Rules::ENGINE, &mut d).expect("стандарт");
+            let std = shape(fp, f, true, &Rules::ENGINE, &mut d).expect("standard");
             let (b, s) = (f64::from(fp) / 65535.0, f64::from(f) / 65535.0);
             let iso = (b + s - b * s) * 65535.0;
             assert!(
                 (f64::from(std) - iso).abs() <= 1.0,
-                "{fp} {f}: {std} против {iso}"
+                "{fp} {f}: {std} against {iso}"
             );
             assert_eq!(gs, 65535);
         }
         assert_eq!(d[4], 3);
-        // Пропущенный пиксель: по стандарту форма родителя не меняется, gs — «или».
+        // Skipped pixel: per the standard the parent's shape does not change, gs — 'or'.
         assert_eq!(shape(0, 19661, false, &Rules::ENGINE, &mut d), None);
         assert_eq!(shape(0, 19661, false, &Rules::GS, &mut d), Some(65535));
         assert_eq!(d[4], 4);
     }
 
-    /// О2 (Р4): объект вне рамки маски. По стандарту (§11.6.5.2) π = A·μ(bg) — в `f64` с
-    /// μ(bg) как данным (интерполяция `/TR` в сверку не входит, Р11); ветка gs — 8-битная
-    /// формула на 16-битных числах.
+    /// O2 (R4): an object outside the mask frame. Per the standard (§11.6.5.2) π = A·μ(bg) — in
+    /// `f64` with μ(bg) as given (interpolation of `/TR` is not part of the comparison, R11); the
+    /// gs branch — an 8-bit formula on 16-bit numbers.
     #[test]
     fn mask_outside_kernel() {
         use crate::depth::D16;
@@ -3124,11 +3132,11 @@ mod tests {
                 spots: 0,
             };
             let mut st =
-                Stack::<D16>::with_depth(page, layout, None, Rules::ENGINE, &mut w).expect("стек");
+                Stack::<D16>::with_depth(page, layout, None, Rules::ENGINE, &mut w).expect("stack");
             st.push_mask(Rect::new(0, 0, 1, 1), Some(gb), &mut w)
-                .expect("маска");
+                .expect("mask");
             let id = D16::identity();
-            let mask = st.pop_mask(false, &id, &mut w).expect("маска");
+            let mask = st.pop_mask(false, &id, &mut w).expect("mask");
             let mu = mask.value(1, 0);
             let mut d = [0u64; GS_ERRORS];
             // A — `ca 0,7` (§19.4).
@@ -3137,22 +3145,22 @@ mod tests {
             let iso = 45875.0 * f64::from(mu) / 65535.0;
             assert!(
                 (f64::from(std) - iso).abs() <= 1.0,
-                "{gb}: {std} против {iso}"
+                "{gb}: {std} against {iso}"
             );
             assert_ne!(gs, std, "{gb}");
             assert_eq!(d[1], 1);
         }
     }
 
-    /// Быстрые пути выбивающей неизолированной группы — нанесение и составление (A8 шага
-    /// 5в) — и функции строки `compose_row_normal`, `compose_row_knockout` (A8 S1-30)
-    /// побайтно равны общему пиксельному циклу на 8 и 16 битах: по 20 000 случайных
-    /// страниц CMYK — режимы, альфа и форма (в том числе 0 и `MAX`), цвет отрезком и
-    /// постоянный, плашки, правила с откатами, группа внутри изолированной, выбивающей и
-    /// неизолированных; по 5 000 страниц с группой страницы RGB и Gray и сцен в содержимом
-    /// мягкой маски (ревью диффа шага 5в, п. 11; ревью диффа шага 8 S1-30, Ж3). Режимы — и
-    /// SoftLight, счёт О13 у путей тот же (ревью диффа посадки 1 S1-49, М4): на 16 битах он
-    /// есть хотя бы у части сцен, на 8 битах его нет (О13 — ошибка 16 бит).
+    /// The fast paths of a knockout non-isolated group — application and composing (A8 of step 5v)
+    /// — and the row functions `compose_row_normal`, `compose_row_knockout` (A8 S1-30) are byte for
+    /// byte equal to the general pixel loop at 8 and 16 bits: 20,000 random CMYK pages each —
+    /// modes, alpha and shape (0 and `MAX` included), colour by span and constant, spot colourants,
+    /// rules with rollbacks, a group inside isolated, knockout and non-isolated ones; 5,000 pages
+    /// each with an RGB and Gray page group and scenes in soft mask content (diff review of step
+    /// 5v, item 11; diff review of step 8 S1-30, Zh3). Modes — and SoftLight, the O13 count of the
+    /// paths is the same (diff review of landing 1 of S1-49, M4): at 16 bits it is present in at
+    /// least some of the scenes, at 8 bits it is absent (O13 is a 16-bit error).
     #[test]
     fn knockout_span_equals_pixel() {
         fn check<D: Depth>() -> usize {
@@ -3168,7 +3176,7 @@ mod tests {
                     assert_eq!(
                         fast,
                         scene::<D>(seed, place, false),
-                        "{} бит, зерно {seed:#x}, {place:?}",
+                        "{} bits, seed {seed:#x}, {place:?}",
                         D::BITS
                     );
                     counted += usize::from(fast.1 > 0);
@@ -3176,13 +3184,16 @@ mod tests {
             }
             counted
         }
-        assert_eq!(check::<D8>(), 0, "8 бит: счёт О13");
-        assert!(check::<crate::depth::D16>() > 0, "16 бит: счёт О13 ни разу");
+        assert_eq!(check::<D8>(), 0, "8 bits: O13 count");
+        assert!(
+            check::<crate::depth::D16>() > 0,
+            "16 bits: O13 count never happened"
+        );
     }
 
-    /// Бриф S1-40, Р1: страница 1×16, CMYK и две плашки (C, M, Y, K, A, B). Пиксель x = 4i + j:
-    /// альфа фона `A_B[i]`, значение маски `MU[j]`; фон — C ½, A 0,7, B 0,4; объект — краска A
-    /// (рисуется только A), альфа группы `ca`.
+    /// Brief S1-40, R1: a 1×16 page, CMYK and two spot colourants (C, M, Y, K, A, B). Pixel
+    /// x = 4i + j: backdrop alpha `A_B[i]`, mask value `MU[j]`; the backdrop — C ½, A 0.7, B 0.4;
+    /// the object — colourant A (only A is drawn), group alpha `ca`.
     const S140_W: u32 = 16;
     const S140_DRAWN: [bool; 6] = [false, false, false, false, true, false];
 
@@ -3213,12 +3224,12 @@ mod tests {
         }
     }
 
-    /// Фон по пикселям и мягкая маска `MU` (Luminosity, `/TR` тождество).
+    /// Backdrop by pixels and the soft mask `MU` (Luminosity, `/TR` identity).
     fn s140_page<D: Depth>(rules: Rules) -> (Stack<D>, Mask<D>, Work) {
         let mut w = Work::new(u64::MAX, u64::MAX);
         let page = Rect::new(0, 0, S140_W, 1);
         let mut st =
-            Stack::<D>::with_depth(page, s140_layout(), None, rules, &mut w).expect("стек");
+            Stack::<D>::with_depth(page, s140_layout(), None, rules, &mut w).expect("stack");
         let back = [
             s140_scale::<D>(0.5),
             D::S::default(),
@@ -3235,9 +3246,9 @@ mod tests {
                 mode: Mode::Normal,
                 overprint: None,
             };
-            st.mark(0, x, x + 1, &src, &mut w).expect("фон");
+            st.mark(0, x, x + 1, &src, &mut w).expect("backdrop");
         }
-        st.push_mask(page, None, &mut w).expect("маска");
+        st.push_mask(page, None, &mut w).expect("mask");
         let mu: Vec<D::S> = (0..S140_W as usize).map(|x| s140_mu::<D>(x % 4)).collect();
         let src = Source::<D> {
             ink: Ink::Row(&mu),
@@ -3246,8 +3257,8 @@ mod tests {
             mode: Mode::Normal,
             overprint: None,
         };
-        st.mark(0, 0, S140_W, &src, &mut w).expect("маска");
-        let mask = st.pop_mask(false, &D::identity(), &mut w).expect("маска");
+        st.mark(0, 0, S140_W, &src, &mut w).expect("mask");
+        let mask = st.pop_mask(false, &D::identity(), &mut w).expect("mask");
         (st, mask, w)
     }
 
@@ -3257,8 +3268,8 @@ mod tests {
         s
     }
 
-    /// Альфа объекта под маской в пикселе x, как у группы: α_G = M(α_g = 1, π), π = M(ca, μ),
-    /// μ — значение готовой маски (после `/TR`).
+    /// The object's alpha under a mask at pixel x, as for the group: α_G = M(α_g = 1, π), π = M(ca,
+    /// μ), μ — the value of the finished mask (after `/TR`).
     fn s140_alpha<D: Depth>(rules: &Rules, ca: D::S, mask: &Mask<D>, x: u32) -> D::S {
         let pi = D::S::of(D::mul(ca.get(), mask.value(x, 0).get(), rules));
         if pi == D::S::MAX {
@@ -3268,15 +3279,15 @@ mod tests {
         }
     }
 
-    /// Плоскости страницы (цвет и альфа) как есть.
+    /// Page planes (colour and alpha) as is.
     fn s140_raw<D: Depth>(st: &Stack<D>) -> Vec<Vec<D::S>> {
         let n = s140_layout().channels() + 1;
         (0..n)
-            .map(|p| st.levels[0].row_plane(0, p).expect("плоскость").to_vec())
+            .map(|p| st.levels[0].row_plane(0, p).expect("plane").to_vec())
             .collect()
     }
 
-    /// Группа изображения: изолированная, альфа `ca`, внутри — объект с оверпринтом.
+    /// Image group: isolated, alpha `ca`, inside — an object with overprint.
     fn s140_group<D: Depth>(st: &mut Stack<D>, ca: D::S, w: &mut Work) {
         let page = Rect::new(0, 0, S140_W, 1);
         let p = Params::<D> {
@@ -3285,7 +3296,7 @@ mod tests {
             alpha: ca,
             mode: Mode::Normal,
         };
-        st.push_group(page, p, None, w).expect("группа");
+        st.push_group(page, p, None, w).expect("group");
         let ink = s140_ink::<D>();
         let src = Source::<D> {
             ink: Ink::Const(&ink),
@@ -3294,12 +3305,12 @@ mod tests {
             mode: Mode::CompatibleOverprint,
             overprint: Some(s140_drawn()),
         };
-        st.mark(0, 0, S140_W, &src, w).expect("изображение");
+        st.mark(0, 0, S140_W, &src, w).expect("image");
     }
 
-    /// Р1 по стандарту: группа изображения с `op` под своей маской = элементарный объект с
-    /// оверпринтом (ISO 32000-1 §11.7.4.3, нанесение [`Stack::mark`]) с альфой маска × `ca`;
-    /// у непрозрачного фона и у прозрачного — побайтно.
+    /// R1 per the standard: an image group with `op` under its own mask = an elementary object with
+    /// overprint (ISO 32000-1 §11.7.4.3, application [`Stack::mark`]) with alpha mask × `ca`; for
+    /// an opaque backdrop and a transparent one — byte for byte.
     #[test]
     fn s140_image_group_is_overprinted_object() {
         fn check<D: Depth>() {
@@ -3308,7 +3319,7 @@ mod tests {
                 let (mut st, mask, mut w) = s140_page::<D>(rules);
                 s140_group(&mut st, ca, &mut w);
                 st.pop_image_group(Some(&mask), None, false, None, s140_drawn(), true, &mut w)
-                    .expect("закрытие");
+                    .expect("closing");
                 let (mut obj, _, mut w2) = s140_page::<D>(rules);
                 let ink = s140_ink::<D>();
                 for x in 0..S140_W {
@@ -3319,22 +3330,23 @@ mod tests {
                         mode: Mode::CompatibleOverprint,
                         overprint: Some(s140_drawn()),
                     };
-                    obj.mark(0, x, x + 1, &src, &mut w2).expect("объект");
+                    obj.mark(0, x, x + 1, &src, &mut w2).expect("object");
                 }
-                assert_eq!(s140_raw(&st), s140_raw(&obj), "{} бит, ca {ca:?}", D::BITS);
-                // Разница с gs (О12) — только у полупрозрачного фона, и она есть.
-                assert!(w.gs_differs[11] > 0, "{} бит", D::BITS);
+                assert_eq!(s140_raw(&st), s140_raw(&obj), "{} bits, ca {ca:?}", D::BITS);
+                // The difference from gs (O12) is only for a semi-transparent backdrop, and it
+                // exists.
+                assert!(w.gs_differs[11] > 0, "{} bits", D::BITS);
                 let others: u64 = w.gs_differs.iter().take(11).sum();
-                assert_eq!(others, 0, "{} бит: {:?}", D::BITS, w.gs_differs);
+                assert_eq!(others, 0, "{} bits: {:?}", D::BITS, w.gs_differs);
             }
         }
         check::<D8>();
         check::<crate::depth::D16>();
     }
 
-    /// Р1, режим gs (О12): группа составляется [`Ctx::overprint_co`] — нерисуемые каналы не
-    /// меняются; при непрозрачном и пустом фоне это то же, что по стандарту (счёт 0 там).
-    /// Без `gs_co` — по стандарту при любых правилах, без счёта.
+    /// R1, gs mode (O12): the group is composed by [`Ctx::overprint_co`] — undrawn channels do not
+    /// change; for an opaque and an empty backdrop this is the same as per the standard (count 0
+    /// there). Without `gs_co` — per the standard under any rules, without a count.
     #[test]
     fn s140_image_group_gs_co() {
         fn check<D: Depth>() {
@@ -3345,7 +3357,7 @@ mod tests {
                 let before = s140_raw(&st);
                 s140_group(&mut st, ca, &mut w);
                 st.pop_image_group(Some(&mask), None, false, None, s140_drawn(), gs_co, &mut w)
-                    .expect("закрытие");
+                    .expect("closing");
                 (before, s140_raw(&st), w.gs_differs)
             };
             let (before, got, counts) = gs(true, Rules::GS);
@@ -3362,32 +3374,33 @@ mod tests {
                 let r = ctx.overprint_co(&mut c, a_b, &ink, a, (&S140_DRAWN, false));
                 let want: Vec<D::S> = c.iter().copied().chain([r]).collect();
                 let have: Vec<D::S> = (0..=n).map(|p| got[p][x]).collect();
-                assert_eq!(have, want, "{} бит, x {x}", D::BITS);
+                assert_eq!(have, want, "{} bits, x {x}", D::BITS);
                 let std_px: Vec<D::S> = (0..=n).map(|p| standard[p][x]).collect();
                 let opaque_or_empty = a_b == D::S::MAX || a_b.get() == 0;
                 if opaque_or_empty {
-                    assert_eq!(have, std_px, "{} бит, x {x}: фон 0 или 1", D::BITS);
+                    assert_eq!(have, std_px, "{} bits, x {x}: backdrop 0 or 1", D::BITS);
                 }
                 differ += u64::from(have != std_px);
             }
-            assert!(differ > 0, "{} бит", D::BITS);
-            assert_eq!(engine_counts[11], differ, "{} бит", D::BITS);
-            // Без `gs_co` (Р1а, Р3) — по стандарту и в режиме gs, без счёта.
+            assert!(differ > 0, "{} bits", D::BITS);
+            assert_eq!(engine_counts[11], differ, "{} bits", D::BITS);
+            // Without `gs_co` (R1a, R3) — per the standard also in gs mode, without a count.
             let (_, off, off_counts) = gs(false, Rules::GS);
-            assert_eq!(off, standard, "{} бит", D::BITS);
+            assert_eq!(off, standard, "{} bits", D::BITS);
             assert_eq!(off_counts[11], 0);
             let (_, off_engine, off_engine_counts) = gs(false, Rules::ENGINE);
-            assert_eq!(off_engine, standard, "{} бит", D::BITS);
+            assert_eq!(off_engine, standard, "{} bits", D::BITS);
             assert_eq!(off_engine_counts[11], 0);
         }
         check::<D8>();
         check::<crate::depth::D16>();
     }
 
-    /// Р1, выбивающий родитель (Ж3): группа изображения составляется формулой ISO 32000-1
-    /// §11.3.6 относительно начального фона BD ([`Ctx::composite_drawn`]) при любых правилах,
-    /// без счёта О12; с нанесением объекта с оверпринтом в выбивающей группе по стандарту
-    /// (§9.2 с шагом 4) — та же формула, отличие только округлением (не больше 1).
+    /// R1, knockout parent (Zh3): the image group is composed by the formula of ISO 32000-1 §11.3.6
+    /// relative to the initial backdrop BD ([`Ctx::composite_drawn`]) under any rules, without the
+    /// O12 count; with the application of an object with overprint in a knockout group per the
+    /// standard (§9.2 with step 4) — the same formula, the difference only in rounding (not more
+    /// than 1).
     #[test]
     fn s140_image_group_knockout_parent() {
         fn check<D: Depth>() {
@@ -3404,12 +3417,12 @@ mod tests {
                     };
                     let (mut st, mask, mut w) = s140_page::<D>(rules);
                     let before = s140_raw(&st);
-                    st.push_group(page, ko, None, &mut w).expect("выбивающая");
+                    st.push_group(page, ko, None, &mut w).expect("knockout");
                     s140_group(&mut st, ca, &mut w);
                     st.pop_image_group(Some(&mask), None, false, None, s140_drawn(), true, &mut w)
-                        .expect("закрытие");
+                        .expect("closing");
                     assert_eq!(w.gs_differs[11], 0);
-                    let top = st.levels.last().expect("выбивающая");
+                    let top = st.levels.last().expect("knockout");
                     let ink = s140_ink::<D>();
                     let mut ctx = Ctx::<D>::new(rules, 4, 2);
                     for x in 0..S140_W as usize {
@@ -3429,23 +3442,18 @@ mod tests {
                         };
                         let want: Vec<D::S> = c.iter().copied().chain([r]).collect();
                         let have: Vec<D::S> = (0..=n)
-                            .map(|p| top.row_plane(0, p).expect("плоскость")[x])
+                            .map(|p| top.row_plane(0, p).expect("plane")[x])
                             .collect();
-                        assert_eq!(
-                            have,
-                            want,
-                            "{} бит, изолированная {isolated}, x {x}",
-                            D::BITS
-                        );
+                        assert_eq!(have, want, "{} bits, isolated {isolated}, x {x}", D::BITS);
                     }
-                    st.pop_group(None, None, &mut w).expect("выбивающая");
-                    // Нанесение объекта в режиме gs несёт ещё О4 (16 бит) — сверка по
-                    // стандарту.
+                    st.pop_group(None, None, &mut w).expect("knockout");
+                    // Applying an object in gs mode carries O4 too (16 bits) — comparison per the
+                    // standard.
                     if rules != Rules::ENGINE {
                         continue;
                     }
                     let (mut obj, _, mut w2) = s140_page::<D>(rules);
-                    obj.push_group(page, ko, None, &mut w2).expect("выбивающая");
+                    obj.push_group(page, ko, None, &mut w2).expect("knockout");
                     for x in 0..S140_W {
                         let src = Source::<D> {
                             ink: Ink::Const(&ink),
@@ -3454,14 +3462,14 @@ mod tests {
                             mode: Mode::CompatibleOverprint,
                             overprint: Some(s140_drawn()),
                         };
-                        obj.mark(0, x, x + 1, &src, &mut w2).expect("объект");
+                        obj.mark(0, x, x + 1, &src, &mut w2).expect("object");
                     }
-                    obj.pop_group(None, None, &mut w2).expect("выбивающая");
+                    obj.pop_group(None, None, &mut w2).expect("knockout");
                     for (a, b) in s140_raw(&st).iter().zip(s140_raw(&obj)) {
                         for (u, v) in a.iter().zip(b) {
                             assert!(
                                 (u.get() - v.get()).abs() <= 1,
-                                "{} бит, изолированная {isolated}: {u:?} и {v:?}",
+                                "{} bits, isolated {isolated}: {u:?} and {v:?}",
                                 D::BITS
                             );
                         }
@@ -3473,9 +3481,9 @@ mod tests {
         check::<crate::depth::D16>();
     }
 
-    /// Р1, маска состояния (Ж7): после закрытия группы изображения с маской состояния
-    /// родитель — «после маски», как после [`Stack::pop_group`] с маской; 16 бит, объект
-    /// после закрытия в неизолированной группе (плоскость a_g).
+    /// R1, state mask (Zh7): after closing an image group with a state mask the parent is 'after
+    /// mask', as after [`Stack::pop_group`] with a mask; 16 bits, an object after the closing in a
+    /// non-isolated group (the a_g plane).
     #[test]
     fn s140_image_group_after_mask() {
         type D = crate::depth::D16;
@@ -3489,10 +3497,10 @@ mod tests {
                 alpha: s140_scale::<D>(0.7),
                 mode: Mode::Normal,
             };
-            st.push_group(page, outer, None, &mut w).expect("группа");
+            st.push_group(page, outer, None, &mut w).expect("group");
             s140_group(&mut st, ca, &mut w);
             st.pop_image_group(Some(&mask), None, state, None, s140_drawn(), true, &mut w)
-                .expect("закрытие");
+                .expect("closing");
             if mask_state {
                 st.mask_state(true);
             }
@@ -3504,15 +3512,15 @@ mod tests {
                 mode: Mode::Normal,
                 overprint: None,
             };
-            st.mark(0, 0, S140_W, &src, &mut w).expect("объект");
-            st.pop_group(None, None, &mut w).expect("группа");
+            st.mark(0, 0, S140_W, &src, &mut w).expect("object");
+            st.pop_group(None, None, &mut w).expect("group");
             s140_raw(&st)
         };
         let mut changed = 0;
         for a in [1000u16, 20000, 32768, 45000, 60000] {
-            assert_eq!(run(true, false, a), run(false, true, a), "альфа {a}");
+            assert_eq!(run(true, false, a), run(false, true, a), "alpha {a}");
             changed += usize::from(run(true, false, a) != run(false, false, a));
         }
-        assert!(changed > 0, "«после маски» не действует ни в одном случае");
+        assert!(changed > 0, "'after mask' has no effect in any case");
     }
 }

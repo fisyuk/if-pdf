@@ -1,9 +1,9 @@
-//! The `pdfa` set under the S1-53 `Guard` (S1-60 design, П5 step 1; S1-60-P3b K10 step 1).
-//! Inputs are outputs of `convert` and `write` (a claim the set itself judged `Conforms`),
-//! and one synthetic file with a PDF/X and a PDF/A claim. Relations: an engine edit that
-//! breaks the claim is refused (`OnBreak::Refuse`, nothing written) or the claim is dropped
-//! (`OnBreak::Drop`, the output has no claim, for our check and for veraPDF); an edit that
-//! breaks nothing keeps the claim and veraPDF accepts the output.
+//! The `pdfa` set under the S1-53 `Guard` (S1-60 design, P5 step 1; S1-60-P3b K10 step 1). Inputs
+//! are outputs of `convert` and `write` (a claim the set itself judged `Conforms`), and one
+//! synthetic file with a PDF/X and a PDF/A claim. Relations: an engine edit that breaks the claim
+//! is refused (`OnBreak::Refuse`, nothing written) or the claim is dropped (`OnBreak::Drop`, the
+//! output has no claim, for our check and for veraPDF); an edit that breaks nothing keeps the claim
+//! and veraPDF accepts the output.
 mod common;
 
 use ifpdf_conform::testing::verapdf::{Flavour, Outcome, VeraPdf};

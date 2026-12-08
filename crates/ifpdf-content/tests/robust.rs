@@ -1,8 +1,8 @@
-//! A4: устойчивость (решение 14). На любом входе — `Ok` или `Err`, без паники; у `Ok`
-//! каждый `enter` закрыт `leave`.
+//! A4: robustness (decision 14). On any input `Ok` or `Err`, without a panic; for `Ok` every
+//! `enter` is closed by `leave`.
 //!
-//! Catches: a panic or an unbalanced `enter`/`leave` of the interpreter on hostile content;
-//! axes: token kind — the lexer and operator paths, fixed seeds — the same inputs each run.
+//! Catches: a panic or an unbalanced `enter`/`leave` of the interpreter on hostile content; axes:
+//! token kind — the lexer and operator paths, fixed seeds — the same inputs each run.
 mod common;
 
 use common::cases;
@@ -11,10 +11,10 @@ use ifpdf_content::{Interpreter, NoSink, Options};
 use ifpdf_model::filter::Work;
 use ifpdf_model::{Bytes, Document, Limits};
 
-/// Зерно генераторов: тест повторяем.
+/// The seed of the generators: the test is repeatable.
 const SEED: u64 = 0x5112_c0de_2026_1128;
 
-/// xorshift64*: псевдослучайные числа без зависимостей.
+/// xorshift64*: pseudo-random numbers without dependencies.
 struct Rng(u64);
 
 impl Rng {
@@ -30,11 +30,11 @@ impl Rng {
     }
 }
 
-/// Байты замены.
+/// The replacement bytes.
 const REPLACEMENTS: [u8; 6] = [0x00, b'(', b'[', b'<', b'9', b'/'];
 
-/// Прогон страниц файла (всех или первой): открытие и прогон могут отказать, но не
-/// упасть.
+/// A run of the pages of a file (all or the first): the open and the run may refuse, but must not
+/// crash.
 fn exercise(bytes: &[u8], first_only: bool) {
     let Ok(doc) = Document::open(Bytes::from(bytes.to_vec()), &Limits::default()) else {
         return;
@@ -53,13 +53,13 @@ fn exercise(bytes: &[u8], first_only: bool) {
             ..Recorder::default()
         };
         if interpreter.run(&page, &mut sink).is_ok() {
-            assert_eq!(sink.depth, 0, "enter без leave");
+            assert_eq!(sink.depth, 0, "enter without leave");
         }
         let _ = interpreter.inks(&page);
     }
 }
 
-/// Данные потока объекта `object` в файле нашего построителя.
+/// The stream data of the object `object` in a file of our builder.
 fn stream_range(bytes: &[u8], object: u32) -> Option<std::ops::Range<usize>> {
     let head = format!("{object} 0 obj\n");
     let start = find(bytes, head.as_bytes())?;
@@ -79,8 +79,8 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// Позиции замены по всем диапазонам файла: все, если их не больше 10 000, иначе
-/// 10 000 по зерну.
+/// The replacement positions over all ranges of the file: all, if there are not more than 10,000,
+/// otherwise 10,000 by the seed.
 fn positions(ranges: &[std::ops::Range<usize>], rng: &mut Rng) -> Vec<usize> {
     let all: usize = ranges.iter().map(|range| range.len()).sum();
     let pick = |mut index: usize| {
@@ -98,7 +98,7 @@ fn positions(ranges: &[std::ops::Range<usize>], rng: &mut Rng) -> Vec<usize> {
     (0..10_000).map(|_| pick(rng.below(all))).collect()
 }
 
-/// Замены байта в данных `ranges`: каждая позиция — каждым из шести байтов.
+/// Byte replacements in the data `ranges`: each position by each of six bytes.
 fn mutate(
     bytes: &[u8],
     ranges: &[std::ops::Range<usize>],
@@ -119,8 +119,8 @@ fn mutate(
     runs
 }
 
-/// Пять файлов синтетики из таблиц: текст Type 3, формы и паттерны, встроенное
-/// изображение, DeviceN с `/Colorants`, marked content с аннотацией.
+/// Five synthetic files from the tables: Type 3 text, forms and patterns, an inline image, DeviceN
+/// with `/Colorants`, marked content with an annotation.
 #[test]
 fn byte_replacements_in_synthetic_content() {
     let names = [
@@ -137,14 +137,14 @@ fn byte_replacements_in_synthetic_content() {
         let case = all
             .iter()
             .find(|case| case.name == name)
-            .unwrap_or_else(|| panic!("строка {name}"));
-        let range = stream_range(&case.bytes, 4).expect("поток содержимого");
+            .unwrap_or_else(|| panic!("row {name}"));
+        let range = stream_range(&case.bytes, 4).expect("content stream");
         runs += mutate(&case.bytes, &[range], &mut rng, false);
     }
     assert!(runs > 0);
 }
 
-/// Число после ключа `key` в последнем трейлере.
+/// The number after the key `key` in the last trailer.
 fn trailer_number(bytes: &[u8], key: &[u8]) -> Option<(u64, Option<u64>)> {
     let trailer = bytes.windows(7).rposition(|window| window == b"trailer")?;
     let at = trailer + find(&bytes[trailer..], key)? + key.len();
@@ -155,19 +155,19 @@ fn trailer_number(bytes: &[u8], key: &[u8]) -> Option<(u64, Option<u64>)> {
     Some((first, second))
 }
 
-/// `prod-3`: части содержимого сжаты LZW. Инкрементное обновление кладёт их без фильтра
-/// (те же номера объектов), замены — в этих данных.
+/// `prod-3`: the content parts are LZW-compressed. An incremental update puts them without a filter
+/// (the same object numbers), the replacements are in this data.
 #[test]
 #[ignore]
 fn byte_replacements_in_prod3() {
     let path = main_checkout().join("corpus-private/prod/prod-3.pdf");
     let Ok(original) = std::fs::read(&path) else {
-        eprintln!("byte_replacements_in_prod3: пропуск — нет файла");
+        eprintln!("byte_replacements_in_prod3: skipped — no file");
         return;
     };
-    let doc = Document::open(Bytes::from(original.clone()), &Limits::default()).expect("открытие");
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
-    let parts = page.contents().expect("содержимое").value;
+    let doc = Document::open(Bytes::from(original.clone()), &Limits::default()).expect("opening");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
+    let parts = page.contents().expect("content").value;
     let mut bytes = original.clone();
     if !bytes.ends_with(b"\n") {
         bytes.push(b'\n');
@@ -175,14 +175,14 @@ fn byte_replacements_in_prod3() {
     let mut entries = Vec::new();
     let mut ranges = Vec::new();
     for part in &parts {
-        let id = part.id().expect("часть — косвенный объект");
-        let stream = part.stream().expect("поток");
+        let id = part.id().expect("the part is an indirect object");
+        let stream = part.stream().expect("stream");
         let mut data = Vec::new();
         let mut work = Work::new(usize::MAX);
         doc.decode(stream, usize::MAX, &mut work, |block| {
             data.extend_from_slice(block)
         })
-        .expect("распаковка");
+        .expect("decompression");
         entries.push((id, bytes.len()));
         bytes.extend_from_slice(
             format!(
@@ -207,7 +207,7 @@ fn byte_replacements_in_prod3() {
         .split_whitespace()
         .next()
         .and_then(|word| word.parse().ok())
-        .expect("смещение xref");
+        .expect("xref offset");
     let xref = bytes.len();
     bytes.extend_from_slice(b"xref\n");
     for (id, offset) in &entries {
@@ -223,19 +223,19 @@ fn byte_replacements_in_prod3() {
         )
         .as_bytes(),
     );
-    // Обновлённый файл без замен читается так же, как исходный.
-    let base = Document::open(Bytes::from(bytes.clone()), &Limits::default()).expect("обновление");
+    // The updated file without replacements reads the same as the original.
+    let base = Document::open(Bytes::from(bytes.clone()), &Limits::default()).expect("update");
     assert_eq!(base.page_count(), doc.page_count());
     let mut rng = Rng(SEED);
     let runs = mutate(&bytes, &ranges, &mut rng, true);
     eprintln!(
-        "byte_replacements_in_prod3: частей {}, прогонов {runs}",
+        "byte_replacements_in_prod3: parts {}, runs {runs}",
         parts.len()
     );
     assert!(runs > 0);
 }
 
-/// Операторы табл. A.1.
+/// The operators of Table A.1.
 const OPERATORS: [&str; 73] = [
     "b", "B", "b*", "B*", "BDC", "BI", "BMC", "BT", "BX", "c", "cm", "CS", "cs", "d", "d0", "d1",
     "Do", "DP", "EI", "EMC", "ET", "EX", "f", "F", "f*", "G", "g", "gs", "h", "i", "ID", "j", "J",
@@ -244,7 +244,7 @@ const OPERATORS: [&str; 73] = [
     "Tz", "v", "w", "W", "W*", "y", "'", "\"",
 ];
 
-/// Ресурсы, чьи имена встречаются в случайных потоках.
+/// The resources whose names occur in the random streams.
 fn rich_page(content: &[u8]) -> Vec<u8> {
     let a = sep("SpotA", "0 1 0 0");
     let resources = [
@@ -284,7 +284,7 @@ fn rich_page(content: &[u8]) -> Vec<u8> {
         .bytes()
 }
 
-/// Случайная лексема: число, имя, строка, массив, словарь, оператор или мусор.
+/// A random token: a number, a name, a string, an array, a dictionary, an operator or garbage.
 fn token(rng: &mut Rng, out: &mut Vec<u8>) {
     const NAMES: [&str; 14] = [
         "/CSA", "/PCS", "/F", "/H", "/Fm1", "/Im1", "/P1", "/G1", "/Sh1", "/oc1", "/OC",
@@ -312,11 +312,11 @@ fn token(rng: &mut Rng, out: &mut Vec<u8>) {
     out.push(b' ');
 }
 
-/// 100 000 случайных потоков из лексем и операторов.
+/// 100,000 random streams of tokens and operators.
 ///
-/// Count (S1-81-P5, step 4): the seed is fixed, so every run feeds the same streams and a
-/// repeat after the first green run catches nothing new; a debug run takes the first 10 000
-/// of the sequence, a release run all 100 000.
+/// Count (S1-81-P5, step 4): the seed is fixed, so every run feeds the same streams and a repeat
+/// after the first green run catches nothing new; a debug run takes the first 10 000 of the
+/// sequence, a release run all 100 000.
 #[test]
 fn random_token_streams() {
     let mut rng = Rng(SEED ^ 0xa4);
@@ -334,9 +334,9 @@ fn random_token_streams() {
         let bytes = rich_page(&content);
         let doc = open(&bytes);
         let interpreter = Interpreter::new(&doc, Options::default())
-            .expect("интерпретатор")
+            .expect("interpreter")
             .value;
-        let page = doc.page(1).expect("страница 1").expect("страница");
+        let page = doc.page(1).expect("page 1").expect("page");
         let mut sink = Recorder {
             quiet: true,
             ..Recorder::default()
@@ -345,7 +345,7 @@ fn random_token_streams() {
             assert_eq!(
                 sink.depth,
                 0,
-                "enter без leave: {}",
+                "enter without leave: {}",
                 String::from_utf8_lossy(&content)
             );
         }
@@ -354,7 +354,7 @@ fn random_token_streams() {
     }
 }
 
-/// Все операторы табл. A.1 с неверными операндами и без них, внутри и вне `BT`.
+/// All operators of Table A.1 with wrong operands and without them, inside and outside `BT`.
 #[test]
 fn all_operators_with_wrong_operands() {
     let mut content = Vec::new();
@@ -376,12 +376,12 @@ fn all_operators_with_wrong_operands() {
     let bytes = rich_page(&content);
     exercise(&bytes, false);
     let (outcome, _) = run(&bytes);
-    assert!(!outcome.repairs.is_empty(), "неверные операнды — починки");
+    assert!(!outcome.repairs.is_empty(), "wrong operands — repairs");
 }
 
-/// Огромные позиции текста (ревью диффа S1-18, п. 4): начало глифа в 24.8 насыщено,
-/// и сборка CTM глифа Type 3 из него не переполняется — ни при `Tm` 10³⁵, ни при
-/// −10³⁵, ни при огромном масштабе. Число — вещественное: целое вне i64 не операнд.
+/// Huge text positions (diff review of S1-18, item 4): the glyph origin in 24.8 is saturated, and
+/// the assembly of the Type 3 glyph CTM from it does not overflow, neither at `Tm` 10³⁵, nor at
+/// −10³⁵, nor at a huge scale. The number is a real: an integer outside i64 is not an operand.
 #[test]
 fn huge_text_positions() {
     let huge = "1".to_string() + &"0".repeat(35) + ".0";

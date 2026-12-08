@@ -1,31 +1,31 @@
-//! Стенд переноса (бриф S1-33, A7, A9–A11): виды «форма», «повтор», «лист» на корпусе и
-//! бомбы. Из корпуса выносятся только числа; файлы — ключами: `gsref-inputs` — хеш-имя,
-//! `prod` — `prod-N`, `b2` и `web` — номером.
+//! The transfer stand (brief S1-33, A7, A9–A11): the kinds 'form', 'repeat', 'sheet' on the corpus
+//! and bombs. Only numbers leave the corpus; files go by keys: `gsref-inputs` — the hash name,
+//! `prod` — `prod-N`, `b2` and `web` — the number.
 //!
-//! `transfer_stand <form|repeat|sheet> <gsref|web|prod>` (`prod` — верхний уровень и
-//! `b2`) — строки в `<папка>/s133/<вид>.csv`, первое поле — SHA кода. Готовые
-//! файлы того же SHA пропускаются, оборванная строка отбрасывается, строки другого SHA
-//! уводят прежний CSV в `<вид>.<sha>.csv`. Замок `stand.lock` — pid и время старта.
-//! `transfer_stand <вид> <набор> sample` — только файлы выборки gs (A10, второй прогон);
-//! строки пишутся в `<вид>-sample.csv`. `transfer_stand bombs <1…14>` — бомба A9.
+//! `transfer_stand <form|repeat|sheet> <gsref|web|prod>` (`prod` — the top level and `b2`) — lines
+//! in `<folder>/s133/<kind>.csv`, the first field is the SHA of the code. The finished files of the
+//! same SHA are skipped, a torn line is dropped, the lines of another SHA move the former CSV to
+//! `<kind>.<sha>.csv`. The lock `stand.lock` — the pid and the start time.
+//! `transfer_stand <kind> <set> sample` — only the files of the gs sample (A10, the second run);
+//! the lines are written to `<kind>-sample.csv`. `transfer_stand bombs <1…14>` — the bomb A9.
 //!
-//! `--out <папка>` is required (S1-82) except for `bombs`, `dump` and `why`; it may
-//! stand anywhere in the line. Without it or without its value — the usage line and exit
-//! code 2, nothing written. S1-33 views write into `<папка>/s133`, S1-35 views into
-//! `<папка>/s135`; `stand.lock` and the gs work folders lie inside them, as before. The
-//! corpus is `corpus-private` of the main checkout: run from inside a checkout of the
-//! repository. The former layout — `--out <main checkout>/corpus-private`.
+//! `--out <folder>` is required (S1-82) except for `bombs`, `dump` and `why`; it may stand anywhere
+//! in the line. Without it or without its value — the usage line and exit code 2, nothing written.
+//! S1-33 kinds write into `<folder>/s133`, S1-35 kinds into `<folder>/s135`; `stand.lock` and the
+//! gs work folders lie inside them, as before. The corpus is `corpus-private` of the main checkout:
+//! run from inside a checkout of the repository. The former layout — `--out <main
+//! checkout>/corpus-private`.
 //!
-//! Посадка 2: `transfer_stand composes <набор>` — время признака `Composes` у страницы 1
-//! (A11).
+//! Part 2: `transfer_stand composes <set>` — the time of the `Composes` flag for page 1 (A11).
 //!
-//! S1-35 (A6): `transfer_stand <page|twice|merge> <gsref|web|pdf|prod>` — перенос страниц
-//! страницами; строки в `<папка>/s135/<вид>.csv` (`prod` — верхний уровень, `b2`,
-//! `b3`, `b4`; `pdf` — `pdf/qpdf` и `pdf/hayro`). `transfer_stand bombs <15|20>` — бомбы A7.
+//! S1-35 (A6): `transfer_stand <page|twice|merge> <gsref|web|pdf|prod>` — a transfer page by page;
+//! the lines in `<folder>/s135/<kind>.csv` (`prod` — the top level, `b2`, `b3`, `b4`; `pdf` —
+//! `pdf/qpdf` and `pdf/hayro`). `transfer_stand bombs <15|20>` — the bombs A7.
 //!
-//! S1-63 (П-ТМ): сведение output intents входов и поля форм при переносе страниц — шаги
-//! продукта; их бомбы (7, 10, 13, 16–19, 21, 22) — в стенде сборки продукта, вид «лист»
-//! без сведения, у видов `page`, `twice`, `merge` столбцы полей пусты.
+//! S1-63 (P-TM): merging the output intents of the inputs and the form fields when pages are
+//! transferred are product steps; their bombs (7, 10, 13, 16–19, 21, 22) are in the product's build
+//! stand, the kind 'sheet' without merging, for the kinds `page`, `twice`, `merge` the field
+//! columns are empty.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hasher};
@@ -89,7 +89,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     if view == "bombs" {
-        // Третье слово `build` — только построить источник: база пика памяти.
+        // The third word `build` — only build the source: the base of the memory peak.
         BUILD_ONLY.with(|b| b.set(args.get(2).is_some_and(|a| a == "build")));
         return bomb(set);
     }
@@ -97,8 +97,9 @@ fn main() -> ExitCode {
         return dump(&args);
     }
     if view == "why" {
-        // Разбор отказов вида «страница» (A6): `transfer_stand why <набор> <ключ>…` —
-        // код и текст ошибки `pages` (номера объектов, без имён и данных файла).
+        // A breakdown of the refusals of the kind 'page' (A6): `transfer_stand why <set> <key>…` —
+        // the code and the text of the error of `pages` (object numbers, without the names and data
+        // of the file).
         let files = list135(set);
         for pair in files.windows(2) {
             let key = format!("{}+{}", pair[0].0, pair[1].0);
@@ -111,7 +112,7 @@ fn main() -> ExitCode {
             );
             let text = match (open(&a), open(&b)) {
                 (Ok(sa), Ok(sb)) => {
-                    let mut target = Document::new(V17, &Limits::default()).expect("документ");
+                    let mut target = Document::new(V17, &Limits::default()).expect("document");
                     let all_a: Vec<usize> = (1..=sa.page_count()).collect();
                     let all_b: Vec<usize> = (1..=sb.page_count()).collect();
                     match Transfer::new(&sa)
@@ -162,7 +163,8 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    // Виды S1-35 — свой список наборов и своя папка (A6); прежние — как в S1-33 (A9).
+    // The S1-35 kinds — their own list of sets and their own folder (A6); the former ones — as in
+    // S1-33 (A9).
     let pages_view = matches!(view.as_str(), "page" | "twice" | "merge");
     let files = if pages_view { list135(set) } else { list(set) };
     let name = if sample_only {
@@ -171,7 +173,7 @@ fn main() -> ExitCode {
         format!("{view}.csv")
     };
     let dir = if pages_view { out135() } else { out133() };
-    std::fs::create_dir_all(&dir).expect("папка стенда");
+    std::fs::create_dir_all(&dir).expect("stand folder");
     let path = dir.join(name);
     let done = resume(&path, &sha);
     let mut out = std::fs::OpenOptions::new()
@@ -249,18 +251,18 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("вид {view}?");
+            eprintln!("kind {view}?");
             return ExitCode::from(2);
         }
     }
-    eprintln!("{view} {set}: {:.1} с", started.elapsed().as_secs_f64());
+    eprintln!("{view} {set}: {:.1} s", started.elapsed().as_secs_f64());
     ExitCode::SUCCESS
 }
 
-/// Разбор (F5_gs): `transfer_stand dump <in.pdf> <страница> <вариант> <out.pdf>` — лист
-/// вида «форма» без рендера. Вариант — группа формы `isolate`, `drop`, `asis`; ручные
-/// варианты `pagegroup` (форма `isolate`, у листа — группа страницы источника: группа
-/// формы без `/I`) и `pagegroup_drop` (то же, у формы группы нет).
+/// A breakdown (F5_gs): `transfer_stand dump <in.pdf> <page> <variant> <out.pdf>` — a sheet of the
+/// kind 'form' without render. The variant — the form group `isolate`, `drop`, `asis`; the manual
+/// variants `pagegroup` (the form `isolate`, the sheet has the page group of the source: a form
+/// group without `/I`) and `pagegroup_drop` (the same, the form has no group).
 fn dump(args: &[String]) -> ExitCode {
     let (Some(input), Some(number), Some(choice), Some(output)) = (
         args.get(1),
@@ -268,7 +270,7 @@ fn dump(args: &[String]) -> ExitCode {
         args.get(3),
         args.get(4),
     ) else {
-        eprintln!("transfer_stand dump <in.pdf> <страница> <вариант> <out.pdf>");
+        eprintln!("transfer_stand dump <in.pdf> <page> <variant> <out.pdf>");
         return ExitCode::from(2);
     };
     let (group, page_group, form_group) = match choice.as_str() {
@@ -308,7 +310,7 @@ fn dump(args: &[String]) -> ExitCode {
             .page(1)
             .and_then(Result::ok)
             .and_then(|page| page.id())
-            .ok_or_else(|| ifpdf_model::Error::new(ErrorKind::Malformed, "лист без страницы"))?;
+            .ok_or_else(|| ifpdf_model::Error::new(ErrorKind::Malformed, "sheet without a page"))?;
         target.edit(page, |put| {
             if let Put::Object(Object::Dict(dict)) = put {
                 dict.insert(ifpdf_model::Name::new("Group"), Object::Dict(group));
@@ -327,19 +329,19 @@ fn dump(args: &[String]) -> ExitCode {
     }
 }
 
-/// gs — `prod` и `b2` целиком, каждый 10-й файл `gsref-inputs` и `web`.
+/// gs — `prod` and `b2` entirely, every 10th file of `gsref-inputs` and `web`.
 fn gs_sample(set: &str, index: usize) -> bool {
     set == "prod" || index.is_multiple_of(10)
 }
 
-/// SHA кода; рабочее дерево с правками — отказ.
+/// The SHA of the code; a working tree with edits — a refusal.
 fn sha() -> Result<String, String> {
     let dirty = Command::new("git")
         .args(["status", "--porcelain", "--untracked-files=no"])
         .output()
         .map_err(|e| e.to_string())?;
     if !dirty.stdout.is_empty() {
-        return Err("рабочее дерево с правками: стенд не запускается".into());
+        return Err("working tree with edits: the stand does not start".into());
     }
     let head = Command::new("git")
         .args(["rev-parse", "HEAD"])
@@ -348,7 +350,7 @@ fn sha() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&head.stdout).trim().to_string())
 }
 
-/// Замок: pid и время старта процесса.
+/// The lock: the pid and the start time of the process.
 struct Lock(PathBuf);
 
 fn lstart(pid: &str) -> Option<String> {
@@ -369,7 +371,7 @@ impl Lock {
             && let Some((pid, start)) = text.trim().split_once(' ')
             && lstart(pid).as_deref() == Some(start)
         {
-            return Err(format!("стенд уже идёт: {pid}"));
+            return Err(format!("the stand is already running: {pid}"));
         }
         let pid = std::process::id().to_string();
         let start = lstart(&pid).unwrap_or_default();
@@ -384,7 +386,7 @@ impl Drop for Lock {
     }
 }
 
-/// Готовые ключи этого SHA; строки другого SHA — прежний CSV под своим SHA.
+/// The finished keys of this SHA; the lines of another SHA — the former CSV under its own SHA.
 fn resume(path: &Path, sha: &str) -> BTreeSet<String> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return BTreeSet::new();
@@ -431,7 +433,7 @@ fn pdfs(dir: &Path, deep: bool) -> Vec<PathBuf> {
     files
 }
 
-/// Список набора с ключами.
+/// The list of the set with keys.
 fn list(set: &str) -> Vec<(String, PathBuf)> {
     let root = corpus();
     match set {
@@ -478,7 +480,7 @@ fn digest(bytes: &[u8]) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// Пластины: размер и отсчёты по имени краски.
+/// The plates: the size and the samples by colourant name.
 struct Raster {
     width: u32,
     height: u32,
@@ -504,27 +506,27 @@ fn own_raster(plates: &Plates) -> Raster {
     }
 }
 
-/// Свой рендер страницы `page` при 36 dpi; ошибка — код.
+/// Own render of the page `page` at 36 dpi; an error — the code.
 fn own(doc: &Document, page: usize, kind: BoxKind) -> Result<(Raster, Vec<Warning>), String> {
     let page = doc
         .page(page)
         .ok_or("нет страницы")?
         .map_err(|e| e.code().to_string())?;
     let mut options = Options::new(DPI);
-    // Сравнение с gs — в настройке gs (бриф S1-50, посадка 1, «Инфраструктура» (б)).
+    // The comparison with gs is in the gs set-up (brief S1-50, part 1, 'Infrastructure' (b)).
     options.bpc = true;
     options.page_box = kind;
     let rendered = ifpdf_render::render(doc, &page, &options).map_err(|e| e.code().to_string())?;
     Ok((own_raster(&rendered.plates), rendered.warnings))
 }
 
-/// gs `tiffsep -r36 -dPrinted` страницы `page` (`crop` — `-dUseCropBox`), по одному
-/// процессу; папка — `s133/gs`.
+/// gs `tiffsep -r36 -dPrinted` of the page `page` (`crop` — `-dUseCropBox`), one process each; the
+/// folder — `s133/gs`.
 fn gs(bytes: &[u8], page: usize, crop: bool) -> Option<Raster> {
     gs_with(&out133().join("gs"), bytes, page, crop, true)
 }
 
-/// gs `tiffsep -r36` в папке `dir`: `printed` — `-dPrinted`, иначе `-dPrinted=false`.
+/// gs `tiffsep -r36` in the folder `dir`: `printed` — `-dPrinted`, else `-dPrinted=false`.
 fn gs_with(dir: &Path, bytes: &[u8], page: usize, crop: bool, printed: bool) -> Option<Raster> {
     let dir = dir.to_path_buf();
     let _ = std::fs::remove_dir_all(&dir);
@@ -542,8 +544,8 @@ fn gs_with(dir: &Path, bytes: &[u8], page: usize, crop: bool, printed: bool) -> 
         } else {
             "-dPrinted=false"
         },
-        // Лист собирает плашки десятка файлов: по умолчанию tiffsep держит 10 плашек,
-        // остальные уводит в CMYK (FACTS, замер S1-13); 60 — наибольшее.
+        // A sheet collects the spot colourants of ten files: by default tiffsep keeps 10 spot
+        // colourants, the rest it moves to CMYK (FACTS, measurement S1-13); 60 is the largest.
         "-dMaxSpots=60",
         "-sDEVICE=tiffsep",
         "-sCompression=none",
@@ -589,15 +591,16 @@ fn gs_with(dir: &Path, bytes: &[u8], page: usize, crop: bool, printed: bool) -> 
     })
 }
 
-/// Отличие окна `b` (сдвиг `dx`, `dy`) от `a`: отсчётов, наибольшее, все ли у края `a`.
-/// Краска, которой нет с одной стороны, — нули.
+/// The difference of the window `b` (offset `dx`, `dy`) from `a`: the samples, the largest, whether
+/// all are at the edge of `a`. A colourant that is missing on one side — zeros.
 fn differ(a: &Raster, b: &Raster, dx: u32, dy: u32) -> (usize, u32, bool) {
     let names: BTreeSet<&Vec<u8>> = a.planes.keys().chain(b.planes.keys()).collect();
     differ_in(a, b, dx, dy, &names)
 }
 
-/// Клетка листа: отличие в красках страницы (её пластины) и отдельно — отсчётов в
-/// красках только листа (плашки соседей; их красит `/All` клетки).
+/// A sheet cell: the difference in the colourants of the page (its plates) and separately — the
+/// samples in the colourants of the sheet only (the spot colourants of the neighbours; they are
+/// painted by the cell's `/All`).
 fn differ_cell(a: &Raster, b: &Raster, dx: u32, dy: u32) -> ((usize, u32, bool), usize) {
     let own: BTreeSet<&Vec<u8>> = a.planes.keys().collect();
     let others: BTreeSet<&Vec<u8>> = b
@@ -646,7 +649,7 @@ fn differ_in(
     (count, most, edge)
 }
 
-/// Лист из форм: клетки — (форма, x, y) в pt; размер листа.
+/// A sheet of forms: the cells are (form, x, y) in pt; the sheet size.
 fn sheet_doc(
     cells: &[(ObjId, f64, f64)],
     size: (f64, f64),
@@ -700,7 +703,7 @@ fn report_fields(r: &Report) -> String {
     )
 }
 
-/// Ф6 и Ф9 по предупреждениям интерпретатора у страницы самой по себе.
+/// F6 and F9 by the interpreter's warnings of a page on its own.
 fn tail_class(warnings: &[Warning]) -> &'static str {
     let has = |text: &str| {
         warnings
@@ -718,7 +721,7 @@ fn tail_class(warnings: &[Warning]) -> &'static str {
     }
 }
 
-/// Отказ источника, как у старого переноса (Ф8), или отказ переноса.
+/// A refusal of the source, as in the old transfer (F8), or a refusal of the transfer.
 fn refusal(error: &ifpdf_model::Error) -> &'static str {
     let text = &error.message;
     if error.kind == ErrorKind::Limit
@@ -732,7 +735,7 @@ fn refusal(error: &ifpdf_model::Error) -> &'static str {
     }
 }
 
-/// Вид «форма»: страница i → лист T3[i] размера формы. Строка на страницу:
+/// The kind 'form': page i → a sheet T3[i] of the form's size. A line per page:
 /// `page,class,tail,report×8,codes,own_count,own_max,gs_count,gs_max,out_hash,ms,save_ms`.
 fn form_view(bytes: &[u8], sampled: bool) -> Vec<String> {
     let t = Instant::now();
@@ -750,14 +753,14 @@ fn form_view(bytes: &[u8], sampled: bool) -> Vec<String> {
             let started = Instant::now();
             let (row, ms) = form_page(&source, number, composes.as_ref().ok(), sampled, bytes);
             let ms = ms.unwrap_or_else(|| started.elapsed().as_millis());
-            // Последнее поле строки `form_page` — группа формы; время — перед ним.
+            // The last field of a `form_page` line — the form group; the time — before it.
             let (head, group) = row.rsplit_once(',').unwrap_or((row.as_str(), ""));
             format!("{number},{head},{ms},{save_ms},{group}")
         })
         .collect()
 }
 
-/// Строка страницы и время переноса с записью (без рендера).
+/// A page line and the transfer time with the save (without render).
 fn form_page(
     source: &Document,
     number: usize,
@@ -781,7 +784,7 @@ fn form_page(
             return fail(class.into());
         }
     };
-    let mut target = Document::new(V17, &Limits::default()).expect("документ");
+    let mut target = Document::new(V17, &Limits::default()).expect("document");
     let moved = match Transfer::new(source).forms(&mut target, &[number], &FormOptions::new(group))
     {
         Ok(moved) => moved,
@@ -843,8 +846,8 @@ fn form_page(
         (Ok(_), Err(code)) => format!("other_out_{code}"),
         (Err(code), Ok(_)) => format!("other_in_{code}"),
     };
-    // Ф3: страница с непереносимыми печатными аннотациями не сравнивается (её вход
-    // может и не рисоваться из-за них).
+    // F3: a page with untransferable printable annotations is not compared (its input may not draw
+    // because of them).
     let class = if dropped { "F3".to_string() } else { class };
     let (mut gc, mut gm) = (String::new(), String::new());
     if sampled && let (Some(a), Some(b)) = (gs(src_bytes, number, true), gs(&sheet, 1, false)) {
@@ -857,8 +860,8 @@ fn form_page(
         gc = count;
         gm = most;
     }
-    // Своё «равно» (или оба не рисуют), а gs отличается — отдельный класс на разбор
-    // (С3 ревью диффа).
+    // Its own 'equal' (or both do not draw), while gs differs — a separate class for analysis (S3
+    // of the diff review).
     let class = if (class == "F0" || class == "F5") && !gc.is_empty() && gc != "0" {
         format!("{class}_gs")
     } else {
@@ -877,15 +880,15 @@ fn form_page(
     )
 }
 
-/// Вид «повтор»: `forms` всех страниц дважды — второй вызов 0 новых; размер листа из 10
-/// размещений первой страницы и из одного: `pages,second_copied,size1,size10,ms`.
+/// The kind 'repeat': `forms` of all pages twice — the second call 0 new; the sheet size from 10
+/// placements of the first page and from one: `pages,second_copied,size1,size10,ms`.
 fn repeat_view(bytes: &[u8]) -> String {
     let started = Instant::now();
     let Ok(source) = open(bytes) else {
         return "open_error,,,,".into();
     };
     let pages: Vec<usize> = (1..=source.page_count()).collect();
-    let mut target = Document::new(V17, &Limits::default()).expect("документ");
+    let mut target = Document::new(V17, &Limits::default()).expect("document");
     let mut transfer = Transfer::new(&source);
     let options = FormOptions::new(FormGroup::Drop);
     if let Err(error) = transfer.forms(&mut target, &pages, &options) {
@@ -917,11 +920,11 @@ fn repeat_view(bytes: &[u8]) -> String {
     )
 }
 
-/// Вид «лист»: десятки соседних файлов, чья первая страница в виде «форма» рисуется
-/// своим рендером (`form.csv` этого SHA: класс не F5, F6, F9 и не отказ). Строка на
-/// клетку: `cell,key,class,own_count,own_max,gs_count,gs_max,intents,out_hash,
-/// own_others,gs_others` — отличия в красках страницы и отдельно в красках только листа;
-/// `intents` пуст: сведение output intents входов — шаг продукта (S1-63).
+/// The kind 'sheet': tens of neighbouring files whose first page in the kind 'form' is drawn by the
+/// own render (`form.csv` of this SHA: the class is not F5, F6, F9 and not a refusal). A line per
+/// cell: `cell,key,class,own_count,own_max,gs_count,gs_max,intents,out_hash,own_others,gs_others` —
+/// the differences in the colourants of the page and separately in the colourants of the sheet
+/// only; `intents` is empty: merging the output intents of the inputs is a product step (S1-63).
 fn sheet_view(
     set: &str,
     files: &[(String, PathBuf)],
@@ -945,7 +948,8 @@ fn sheet_view(
                     .contains(c)
                 })
                 && f.get(6).is_some_and(|t| t.is_empty())
-                // Выход нарисован своим рендером (у Ф3 вход и выход могут не рисоваться).
+                // The output is drawn by the own render (for F3 the input and the output may not
+                // draw).
                 && f.get(16).is_some_and(|count| !count.is_empty());
             ok.then(|| f.get(3).map(|s| s.to_string())).flatten()
         })
@@ -982,7 +986,7 @@ fn one_sheet(ten: &[&(String, PathBuf)], sampled: bool) -> Vec<String> {
             Err(error) => return vec![format!("0,{key},open_{},,,,,,", error.code())],
         }
     }
-    let mut target = Document::new(V17, &Limits::default()).expect("документ");
+    let mut target = Document::new(V17, &Limits::default()).expect("document");
     let mut transfers: Vec<Transfer<'_>> = docs.iter().map(Transfer::new).collect();
     let mut cells: Vec<(Form, bool)> = Vec::new();
     for ((doc, transfer), (key, _)) in docs.iter().zip(transfers.iter_mut()).zip(&sources) {
@@ -1003,9 +1007,11 @@ fn one_sheet(ten: &[&(String, PathBuf)], sampled: bool) -> Vec<String> {
             Err(error) => return vec![format!("0,{key},refused_{},,,,,,", error.code())],
         }
     }
-    // Сведение output intents входов — шаг продукта (S1-63): столбец `intents` пуст.
+    // Merging the output intents of the inputs is a product step (S1-63): the `intents` column is
+    // empty.
     let intents = "";
-    // Ряд слева направо, зазор 10 pt, начала кратны 2 pt; шире 14 400 pt — новый ряд.
+    // A row from left to right, a gap of 10 pt, the starts are multiples of 2 pt; wider than 14 400
+    // pt — a new row.
     let even = |v: f64| (v / 2.0).ceil() * 2.0;
     let (mut x, mut row_top, mut row_height) = (0.0f64, 0.0f64, 0.0f64);
     let mut placed = Vec::new();
@@ -1044,9 +1050,9 @@ fn one_sheet(ten: &[&(String, PathBuf)], sampled: bool) -> Vec<String> {
     let any_isolated = cells.iter().any(|(_, isolated)| *isolated);
     let mut rows = Vec::new();
     for (k, (((key, bytes), (x, _)), doc)) in sources.iter().zip(&placed).zip(&docs).enumerate() {
-        // Растр привязан к низу страницы: матрица устройства [s 0 0 −s 0 H], H — целое
-        // число пикселей. Низ клетки — на чётной точке листа, так что строка r
-        // страницы самой по себе — строка r + H листа − низ/2 − H страницы.
+        // The raster is tied to the bottom of the page: the device matrix [s 0 0 −s 0 H], H is an
+        // integer number of pixels. The bottom of a cell is at an even point of the sheet, so the
+        // row r of the page on its own is the row r + H of the sheet − bottom/2 − H of the page.
         let bottom = at.get(k).map_or(0.0, |(_, _, y)| *y);
         let dx = (*x / 2.0) as u32;
         let dy = |a: &Raster, b: &Raster| {
@@ -1078,10 +1084,10 @@ fn one_sheet(ten: &[&(String, PathBuf)], sampled: bool) -> Vec<String> {
             go = others.to_string();
         }
         let isolated = cells.get(k).is_some_and(|(_, i)| *i);
-        // С3 ревью диффа: лист своим рендером не нарисован — `not_drawn`; своё «равно», а
-        // gs отличается — `F0_gs` (`L1?` — частный случай). Граница F1 — не больше вида
-        // «форма» первой страницы того же файла — ставится сводкой
-        // (`method/stand_agg.py`): здесь вида «форма» нет.
+        // S3 of the diff review: the sheet is not drawn by the own render — `not_drawn`; the own
+        // 'equal' while gs differs — `F0_gs` (`L1?` — a special case). The bound F1 — not more than
+        // the kind 'form' of the first page of the same file — is set by the summary
+        // (`method/stand_agg.py`): here there is no kind 'form'.
         let class = if oc == "error" {
             "not_drawn"
         } else if oc == "0" {
@@ -1115,8 +1121,9 @@ fn build_only() -> bool {
     BUILD_ONLY.with(std::cell::Cell::get)
 }
 
-/// Бомбы A9 (и две бомбы бюджета распаковки), бомбы S1-35 A7 — 15…20: время и числа; пик памяти —
-/// `/usr/bin/time -l` снаружи, база — тот же запуск с `build`.
+/// The bombs A9 (and two bombs of the decompression budget), the bombs S1-35 A7 — 15…20: the time
+/// and numbers; the memory peak — `/usr/bin/time -l` from outside, the base — the same run with
+/// `build`.
 fn bomb(which: &str) -> ExitCode {
     let started = Instant::now();
     let text = match which {
@@ -1126,27 +1133,28 @@ fn bomb(which: &str) -> ExitCode {
         "4" => layers(),
         "5" => composes(),
         "6" => many_pages(),
-        // Бомбы 7, 10, 13 (сведение output intents входов) — стенд сборки продукта (S1-63).
-        "7" | "10" | "13" => "стенд сборки продукта (S1-63)".into(),
+        // The bombs 7, 10, 13 (merging the output intents of the inputs) — the product's build
+        // stand (S1-63).
+        "7" | "10" | "13" => "product build stand (S1-63)".into(),
         "8" => contents_budget(),
         "9" => same_named_layers(),
         "11" => layers_by_calls(),
         "12" => slow_group_profiles(),
         "14" => interleaved_repeats(),
         "15" => page_annotations(),
-        // Бомбы полей 16–19, 21, 22 — стенд сборки продукта (S1-63).
-        "16" | "17" | "18" | "19" | "21" | "22" => "стенд сборки продукта (S1-63)".into(),
+        // The field bombs 16–19, 21, 22 — the product's build stand (S1-63).
+        "16" | "17" | "18" | "19" | "21" | "22" => "product build stand (S1-63)".into(),
         "20" => big_arrays(),
-        _ => "бомба 1…22".into(),
+        _ => "bomb 1…22".into(),
     };
     println!(
-        "бомба {which}: {text}; всего {:.2} с",
+        "bomb {which}: {text}; total {:.2} s",
         started.elapsed().as_secs_f64()
     );
     ExitCode::SUCCESS
 }
 
-/// Документ: каталог 1 (или свой в `extra`), дерево 2, страницы с 1 100 000.
+/// A document: the catalog 1 (or its own in `extra`), the tree 2, the pages from 1 100 000.
 fn page_doc(
     pages: usize,
     page_body: &str,
@@ -1175,7 +1183,7 @@ fn page_doc(
     bodies.extend(extra);
     let objects: Vec<(u32, u16, &[u8])> =
         bodies.iter().map(|(n, b)| (*n, 0, b.as_slice())).collect();
-    Document::open(Bytes::from(flat("1.7", &objects)), limits).expect("бомба открывается")
+    Document::open(Bytes::from(flat("1.7", &objects)), limits).expect("bomb opens")
 }
 
 fn shared_million() -> String {
@@ -1197,21 +1205,21 @@ fn shared_million() -> String {
     let pages: Vec<usize> = (1..=1000).collect();
     let options = FormOptions::new(FormGroup::Drop);
     let t = Instant::now();
-    let mut target = Document::new(V17, &big).expect("цель");
+    let mut target = Document::new(V17, &big).expect("target");
     let moved = Transfer::new(&source)
         .forms(&mut target, &pages, &options)
-        .expect("перенос");
+        .expect("transfer");
     let ok = t.elapsed().as_secs_f64();
     let t = Instant::now();
-    let mut small = Document::new(V17, &Limits::default()).expect("цель");
+    let mut small = Document::new(V17, &Limits::default()).expect("target");
     let before = small.store().changed().count();
     let refused = Transfer::new(&source)
         .forms(&mut small, &pages, &options)
         .map(|_| ())
         .unwrap_err();
     format!(
-        "10⁶ общих: {ok:.2} с, копий {}; цель с пределами по умолчанию — {} за {:.2} с, \
-         изменений до {before}, после {}",
+        "10⁶ shared: {ok:.2} s, copies {}; target with default limits — {} in {:.2} s, \
+         changes before {before}, after {}",
         moved.report.copied,
         refused.code(),
         t.elapsed().as_secs_f64(),
@@ -1244,13 +1252,13 @@ fn chains() -> String {
     let mut out = String::new();
     for (label, root) in [("цикл", 10u32), ("цепочка", 200_000)] {
         let t = Instant::now();
-        let mut target = Document::new(V17, &limits).expect("цель");
+        let mut target = Document::new(V17, &limits).expect("target");
         let moved = Transfer::new(&source)
             .objects(&mut target, &[ObjId::new(root, 0)])
-            .expect("перенос");
+            .expect("transfer");
         let _ = write!(
             out,
-            "{label} 10⁵: {} копий за {:.2} с; ",
+            "{label} 10⁵: {} copies in {:.2} s; ",
             moved.report.copied,
             t.elapsed().as_secs_f64()
         );
@@ -1282,18 +1290,18 @@ fn annotations() -> String {
     ));
     let source = page_doc(1, &format!("/Annots [{annots}]"), extra, &Limits::default());
     let t = Instant::now();
-    let mut target = Document::new(V17, &Limits::default()).expect("цель");
+    let mut target = Document::new(V17, &Limits::default()).expect("target");
     let moved = Transfer::new(&source)
         .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
-        .expect("перенос");
+        .expect("transfer");
     format!(
-        "10⁴ аннотаций: впечатано {} за {:.2} с",
+        "10⁴ annotations: stamped {} in {:.2} s",
         moved.report.stamped.values().sum::<usize>(),
         t.elapsed().as_secs_f64()
     )
 }
 
-/// Каталог с `n` OCG (номера с 100) и `/Order` вложенностью `depth`.
+/// A catalog with `n` OCGs (numbers from 100) and an `/Order` nested to the depth `depth`.
 fn layer_extra(n: u32, depth: usize) -> Vec<(u32, Vec<u8>)> {
     let ocgs: String = (0..n).map(|k| format!("{} 0 R ", 100 + k)).collect();
     let order = format!("{}{}", "[100 0 R ".repeat(depth), "]".repeat(depth));
@@ -1319,7 +1327,7 @@ fn layers() -> String {
         5,
         b"<< /Length 31 >>\nstream\n/OC /a BDC 0 g 0 0 1 1 re f EMC\nendstream".to_vec(),
     ));
-    // `/Order` вложенностью 10⁴ — глубже предела `depth` по умолчанию (64).
+    // An `/Order` nested to 10⁴ — deeper than the default `depth` limit (64).
     let limits = Limits {
         entries: 200_000,
         depth: 20_000,
@@ -1338,10 +1346,10 @@ fn layers() -> String {
     let read = source.layers().map(|l| l.declared());
     let layers_s = t.elapsed().as_secs_f64();
     let t = Instant::now();
-    let mut target = Document::new(V17, &limits).expect("цель");
+    let mut target = Document::new(V17, &limits).expect("target");
     let moved = Transfer::new(&source)
         .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
-        .expect("перенос");
+        .expect("transfer");
     format!(
         "10⁵ OCG, /Order вложенностью 10⁴: слоёв {} за {:.2} с (отдельно Document::layers \
          источника {layers_s:.2} с, {read:?})",
@@ -1357,22 +1365,22 @@ fn composes() -> String {
     };
     let source = page_doc(1000, "", layer_extra(100_000, 1), &limits);
     let t = Instant::now();
-    let shared = Composes::new(&source, true).expect("признак");
+    let shared = Composes::new(&source, true).expect("flag");
     for number in 1..=1000 {
-        let page = source.page(number).expect("страница").expect("страница");
-        shared.page(&page).expect("признак");
+        let page = source.page(number).expect("page").expect("page");
+        shared.page(&page).expect("flag");
     }
     let one = t.elapsed().as_secs_f64();
     let t = Instant::now();
     for number in 1..=1000 {
-        let page = source.page(number).expect("страница").expect("страница");
+        let page = source.page(number).expect("page").expect("page");
         Composes::new(&source, true)
-            .expect("признак")
+            .expect("flag")
             .page(&page)
-            .expect("признак");
+            .expect("flag");
     }
     format!(
-        "Composes: один на документ {one:.2} с, новый на каждую страницу {:.2} с",
+        "Composes: one per document {one:.2} s, a new one for each page {:.2} s",
         t.elapsed().as_secs_f64()
     )
 }
@@ -1395,32 +1403,32 @@ fn many_pages() -> String {
     let pages: Vec<usize> = (1..=10_000).collect();
     let options = FormOptions::new(FormGroup::Drop);
     let t = Instant::now();
-    let mut target = Document::new(V17, &limits).expect("цель");
+    let mut target = Document::new(V17, &limits).expect("target");
     let copied = Transfer::new(&source)
         .forms(&mut target, &pages, &options)
-        .expect("перенос")
+        .expect("transfer")
         .report
         .copied;
     let list = t.elapsed().as_secs_f64();
     let t = Instant::now();
-    let mut target = Document::new(V17, &limits).expect("цель");
+    let mut target = Document::new(V17, &limits).expect("target");
     let mut transfer = Transfer::new(&source);
     let mut single = 0;
     for page in 1..=1000 {
         single += transfer
             .forms(&mut target, &[page], &options)
-            .expect("перенос")
+            .expect("transfer")
             .report
             .copied;
     }
     format!(
-        "10 000 страниц одним вызовом {list:.3} с, копий {copied}; 1 000 вызовов по одной \
-         {:.3} с, копий {single}",
+        "10 000 pages in one call {list:.3} s, copies {copied}; 1 000 calls of one page each \
+         {:.3} s, copies {single}",
         t.elapsed().as_secs_f64()
     )
 }
 
-/// `/Contents` из 10⁵ ссылок на одну несжатую часть 1 МБ и из 300 разных частей 1 МБ.
+/// `/Contents` of 10⁵ references to one uncompressed 1 MB part and of 300 different 1 MB parts.
 fn contents_budget() -> String {
     const PART: usize = 1024 * 1024;
     let part = || {
@@ -1436,8 +1444,8 @@ fn contents_budget() -> String {
     };
     let mut text = String::new();
     for (label, refs, distinct) in [
-        ("10⁵ ссылок на одну часть", 100_000u32, 1u32),
-        ("300 разных частей", 300, 300),
+        ("10⁵ references to one part", 100_000u32, 1u32),
+        ("300 different parts", 300, 300),
     ] {
         let contents: String = (0..refs)
             .map(|k| format!("{} 0 R ", 10 + k % distinct))
@@ -1448,12 +1456,12 @@ fn contents_budget() -> String {
             continue;
         }
         let t = Instant::now();
-        let mut target = Document::new(V17, &Limits::default()).expect("цель");
+        let mut target = Document::new(V17, &Limits::default()).expect("target");
         let result =
             Transfer::new(&source).forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop));
         let _ = write!(
             text,
-            "{label}: {} за {:.2} с; ",
+            "{label}: {} in {:.2} s; ",
             match result {
                 Ok(_) => "успех".to_string(),
                 Err(error) => error.code().to_string(),
@@ -1464,8 +1472,8 @@ fn contents_budget() -> String {
     text
 }
 
-/// Одноимённые слои (С2 ревью диффа): у цели 10⁴ OCG «X», все в `/OFF`; страница
-/// источника зовёт 10⁴ своих OCG «X», тоже выключенных.
+/// Same-named layers (S2 of the diff review): the target has 10⁴ OCGs 'X', all in `/OFF`; the
+/// source page calls 10⁴ of its own OCGs 'X', also switched off.
 fn same_named_layers() -> String {
     const N: u32 = 10_000;
     let named = |first: u32| -> (String, Vec<(u32, Vec<u8>)>) {
@@ -1515,7 +1523,7 @@ fn same_named_layers() -> String {
     let t = Instant::now();
     let moved = Transfer::new(&source)
         .forms(&mut target, &[1], &FormOptions::new(FormGroup::Drop))
-        .expect("перенос");
+        .expect("transfer");
     format!(
         "10⁴ одноимённых OCG цели в /OFF, 10⁴ копий: слоёв {}, предупреждений {} за {:.2} с",
         moved.report.layers,
@@ -1524,8 +1532,9 @@ fn same_named_layers() -> String {
     )
 }
 
-/// Слои по вызовам (Ж4 ревью диффа): 10⁴ страниц, у каждой своя OCG, все в `/Order` и
-/// через одну в `/OFF`; по вызову на страницу — вклад источника заменяется каждый раз.
+/// Layers by calls (Zh4 of the diff review): 10⁴ pages, each with its own OCG, all in `/Order` and
+/// every other in `/OFF`; one call per page — the contribution of the source is replaced every
+/// time.
 fn layers_by_calls() -> String {
     const N: u32 = 10_000;
     let first = 1_100_000u32;
@@ -1574,37 +1583,36 @@ fn layers_by_calls() -> String {
         entries: 200_000,
         ..Limits::default()
     };
-    let source =
-        Document::open(Bytes::from(flat("1.7", &objects)), &limits).expect("бомба открывается");
+    let source = Document::open(Bytes::from(flat("1.7", &objects)), &limits).expect("bomb opens");
     if build_only() {
         return String::new();
     }
     let options = FormOptions::new(FormGroup::Drop);
     let t = Instant::now();
-    let mut target = Document::new(V17, &limits).expect("цель");
+    let mut target = Document::new(V17, &limits).expect("target");
     let pages: Vec<usize> = (1..=N as usize).collect();
     Transfer::new(&source)
         .forms(&mut target, &pages, &options)
-        .expect("перенос");
+        .expect("transfer");
     let one = t.elapsed().as_secs_f64();
     let t = Instant::now();
-    let mut target = Document::new(V17, &limits).expect("цель");
+    let mut target = Document::new(V17, &limits).expect("target");
     let mut transfer = Transfer::new(&source);
     for page in 1..=N as usize {
         transfer
             .forms(&mut target, &[page], &options)
-            .expect("перенос");
+            .expect("transfer");
     }
     format!(
-        "10⁴ страниц со своей OCG: одним вызовом {one:.2} с, по вызову на страницу {:.2} с",
+        "10⁴ pages with an OCG of their own: one call {one:.2} s, one call per page {:.2} s",
         t.elapsed().as_secs_f64()
     )
 }
 
-/// Профили групп, долго не дающие выхода (ревью безопасности Ж1): 1 000 страниц, у
-/// каждой свой профиль — 45 000 пустых хранимых блоков Flate (225 КБ без выхода), затем
-/// 300 КБ; `file_bytes` по умолчанию (256 МиБ). Быстрые чтения заголовков списывают вход
-/// и выход с бюджета вызова — отказ `pdf.limit`, время — один проход по файлу.
+/// Group profiles that give no output for a long time (security review Zh1): 1 000 pages, each with
+/// its own profile — 45 000 empty stored Flate blocks (225 KB without output), then 300 KB;
+/// `file_bytes` by default (256 MiB). Fast header reads charge the input and the output against the
+/// call budget — the refusal `pdf.limit`, the time — one pass over the file.
 fn slow_group_profiles() -> String {
     const PAGES: u32 = 1000;
     let first = 1_100_000u32;
@@ -1648,17 +1656,17 @@ fn slow_group_profiles() -> String {
         bodies.iter().map(|(n, b)| (*n, 0, b.as_slice())).collect();
     let file = flat("1.7", &objects);
     let size = file.len();
-    let source = Document::open(Bytes::from(file), &Limits::default()).expect("бомба открывается");
+    let source = Document::open(Bytes::from(file), &Limits::default()).expect("bomb opens");
     if build_only() {
         return String::new();
     }
     let pages: Vec<usize> = (1..=PAGES as usize).collect();
     let t = Instant::now();
-    let mut target = Document::new(V17, &Limits::default()).expect("цель");
+    let mut target = Document::new(V17, &Limits::default()).expect("target");
     let result =
         Transfer::new(&source).forms(&mut target, &pages, &FormOptions::new(FormGroup::Isolate));
     format!(
-        "1 000 профилей групп по 225 КБ пустых блоков, файл {size} Б: {} за {:.2} с",
+        "1 000 group profiles of 225 KB of empty blocks, file {size} B: {} in {:.2} s",
         match result {
             Ok(_) => "успех".to_string(),
             Err(error) => format!("{} ({})", error.code(), error.message),
@@ -1667,10 +1675,10 @@ fn slow_group_profiles() -> String {
     )
 }
 
-/// Повторы во вкладе слоёв, два источника вперемежку (С-1 повторного ревью правок
-/// посадки 1): у каждого 10 страниц со своей OCG, в `/D` — `/Locked` из 10⁵ повторов
-/// OCG первой страницы и `/Order` из тех же 10⁵ повторов и всех OCG. Вызовы по странице:
-/// A1 B1 A2 B2 …, так что блок A в списках цели не последний.
+/// Repeats in the contribution of the layers, two sources interleaved (S-1 of the repeated review
+/// of the edits of part 1): each has 10 pages with its own OCG, in `/D` — `/Locked` of 10⁵ repeats
+/// of the first page's OCG and an `/Order` of the same 10⁵ repeats and all the OCGs. The calls by
+/// page: A1 B1 A2 B2 …, so that block A is not the last in the target's lists.
 fn interleaved_repeats() -> String {
     const PAGES: u32 = 10;
     const REPEATS: usize = 100_000;
@@ -1715,7 +1723,7 @@ fn interleaved_repeats() -> String {
         }
         let objects: Vec<(u32, u16, &[u8])> =
             bodies.iter().map(|(n, b)| (*n, 0, b.as_slice())).collect();
-        Document::open(Bytes::from(flat("1.7", &objects)), &limits).expect("бомба открывается")
+        Document::open(Bytes::from(flat("1.7", &objects)), &limits).expect("bomb opens")
     };
     let (a, b) = (make('A'), make('B'));
     if build_only() {
@@ -1723,13 +1731,13 @@ fn interleaved_repeats() -> String {
     }
     let options = FormOptions::new(FormGroup::Drop);
     let t = Instant::now();
-    let mut target = Document::new(V17, &limits).expect("цель");
+    let mut target = Document::new(V17, &limits).expect("target");
     let (mut first_input, mut second_input) = (Transfer::new(&a), Transfer::new(&b));
     for page in 1..=PAGES as usize {
         for transfer in [&mut first_input, &mut second_input] {
             transfer
                 .forms(&mut target, &[page], &options)
-                .expect("перенос");
+                .expect("transfer");
         }
     }
     let elapsed = t.elapsed().as_secs_f64();
@@ -1762,9 +1770,9 @@ fn interleaved_repeats() -> String {
     )
 }
 
-// ---------- S1-35, A6: виды «страница», «дважды», «слияние» ----------
+// ---------- S1-35, A6: kinds 'page', 'twice', 'merge' ----------
 
-/// Наборы видов S1-35: `prod` — с `b3` и `b4`, `pdf` — `pdf/qpdf` и `pdf/hayro`.
+/// The sets of the S1-35 kinds: `prod` — with `b3` and `b4`, `pdf` — `pdf/qpdf` and `pdf/hayro`.
 fn list135(set: &str) -> Vec<(String, PathBuf)> {
     let root = corpus();
     match set {
@@ -1789,8 +1797,8 @@ fn list135(set: &str) -> Vec<(String, PathBuf)> {
     }
 }
 
-/// Свой рендер страницы при 36 dpi, MediaBox, печатные аннотации; отказ — код, у
-/// `render.not_ready` — со списком неготового (класс «отказ тот же»).
+/// Own render of a page at 36 dpi, MediaBox, printable annotations; a refusal — the code, for
+/// `render.not_ready` — with the list of the not-ready (the class 'the same refusal').
 fn own_detail(doc: &Document, number: usize) -> Result<Raster, String> {
     let page = doc
         .page(number)
@@ -1803,7 +1811,7 @@ fn own_detail(doc: &Document, number: usize) -> Result<Raster, String> {
     }
 }
 
-/// Сверка страниц: равно, отказ тот же, иное.
+/// The comparison of pages: equal, the same refusal, other.
 #[derive(Clone, Copy, PartialEq)]
 enum Same {
     Equal,
@@ -1823,7 +1831,7 @@ fn same(a: &Result<Raster, String>, b: &Result<Raster, String>) -> Same {
     }
 }
 
-/// Счёт сверок: равно, отказ тот же, иное.
+/// The count of comparisons: equal, the same refusal, other.
 #[derive(Default)]
 struct Tally(usize, usize, usize);
 
@@ -1837,7 +1845,7 @@ impl Tally {
     }
 }
 
-/// Словарь значения (по ссылке — разыменованный).
+/// The dictionary of a value (by reference — dereferenced).
 fn dict_value(doc: &Document, object: &Object) -> Option<Dict> {
     match object {
         Object::Dict(dict) => Some(dict.clone()),
@@ -1849,7 +1857,7 @@ fn dict_value(doc: &Document, object: &Object) -> Option<Dict> {
     }
 }
 
-/// Значение по ссылке (одна ступень).
+/// The value by reference (one step).
 fn value_of(doc: &Document, object: Option<&Object>) -> Option<Object> {
     match object? {
         Object::Ref(id) => object_of(doc, *id),
@@ -1857,8 +1865,8 @@ fn value_of(doc: &Document, object: Option<&Object>) -> Option<Object> {
     }
 }
 
-/// Аннотации страницы как мультимножество: подтип, `/Rect`, хеш полного имени поля
-/// виджета (имён в выход стенда не пишется).
+/// The annotations of a page as a multiset: subtype, `/Rect`, the hash of the full name of the
+/// widget's field (the names are not written to the output of the stand).
 fn page_annots(doc: &Document, number: usize) -> Vec<String> {
     let mut out: Vec<String> = annots_of(doc, number)
         .iter()
@@ -1884,7 +1892,7 @@ fn page_annots(doc: &Document, number: usize) -> Vec<String> {
     out
 }
 
-/// Полное имя поля виджета: `/T` по цепочке `/Parent` (до 64), через точку.
+/// The full name of a widget's field: `/T` along the `/Parent` chain (up to 64), joined by dots.
 fn full_name(doc: &Document, widget: &Dict) -> Vec<u8> {
     let mut parts: Vec<Vec<u8>> = Vec::new();
     let mut current = widget.clone();
@@ -1904,8 +1912,8 @@ fn full_name(doc: &Document, widget: &Dict) -> Vec<u8> {
     parts.join(&b'.')
 }
 
-/// Верхние именованные узлы полей виджетов всех страниц (Р7): номер узла (у прямого
-/// виджета — `None`, такие не считаются) и `/T`.
+/// The top named nodes of the widgets' fields of all pages (R7): the node number (for a direct
+/// widget — `None`, those are not counted) and `/T`.
 fn top_names(doc: &Document) -> BTreeMap<ObjId, Vec<u8>> {
     let mut out = BTreeMap::new();
     for number in 1..=doc.page_count() {
@@ -1941,16 +1949,16 @@ fn top_names(doc: &Document) -> BTreeMap<ObjId, Vec<u8>> {
     out
 }
 
-/// Коды предупреждений вызова через `+`.
+/// The warning codes of a call, joined by `+`.
 fn warning_codes(warnings: &[Warning]) -> String {
     let codes: BTreeSet<&str> = warnings.iter().map(|w| w.code).collect();
     codes.into_iter().collect::<Vec<_>>().join("+")
 }
 
-/// Отчёт `pages` для строки: поля Р11 по порядку. Поля форм перенос страниц движка не
-/// переносит (S1-63, как у gs): на месте `fields` — `widgets_dropped`, прочие столбцы
-/// полей (`fields_renamed`, `fields_orphan`, `widgets_without_field`,
-/// `fields_without_widgets`, `widgets_repeated`, `field_resources`, `signatures`) пусты.
+/// The `pages` report for a line: the fields R11 in order. The engine's page transfer does not
+/// transfer the form fields (S1-63, as with gs): in the place of `fields` — `widgets_dropped`, the
+/// other field columns (`fields_renamed`, `fields_orphan`, `widgets_without_field`,
+/// `fields_without_widgets`, `widgets_repeated`, `field_resources`, `signatures`) are empty.
 fn pages_report(r: &Report) -> String {
     format!(
         "{},{},,,,,,{},{},{},,,{},{}",
@@ -1966,7 +1974,8 @@ fn pages_report(r: &Report) -> String {
 
 const PAGES_EMPTY: &str = ",,,,,,,,,,,,,,,,,,,,,,,,,,,";
 
-/// Перенос всех страниц `source` одним вызовом в новый документ: цель и итог вызова.
+/// A transfer of all the pages of `source` in one call into a new document: the target and the
+/// result of the call.
 fn pages_all(
     source: &Document,
 ) -> Result<(Document, ifpdf_model::Moved<Vec<ObjId>>, u128), ifpdf_model::Error> {
@@ -1977,8 +1986,8 @@ fn pages_all(
     Ok((target, moved, t.elapsed().as_millis()))
 }
 
-/// Вид «страница» (A6): `class,pages,annots_s,annots_t,annot_pages_differ,report×14,codes,
-/// own_equal,own_refused,own_differ,gs_pages,gs_print_differ,gs_view_differ,ms,save_ms`.
+/// The kind 'page' (A6):
+/// `class,pages,annots_s,annots_t,annot_pages_differ,report×14,codes,own_equal,own_refused,own_differ,gs_pages,gs_print_differ,gs_view_differ,ms,save_ms`.
 fn page_row(bytes: &[u8], sampled: bool) -> String {
     let source = match open(bytes) {
         Ok(doc) => doc,
@@ -2050,10 +2059,10 @@ fn page_row(bytes: &[u8], sampled: bool) -> String {
     )
 }
 
-/// Вид «дважды» (A6): все страницы двумя вызовами одного реестра. Строка:
-/// `class,pages,fields_1,fields_2,renamed_2,top_names,widgets_repeated,codes_2,own_equal,
-/// own_refused,own_differ,ms`. Поля форм — шаг продукта (S1-63): `fields_1`, `fields_2` —
-/// `widgets_dropped` вызовов, `renamed_2` и `widgets_repeated` пусты.
+/// The kind 'twice' (A6): all the pages by two calls of one registry. A line:
+/// `class,pages,fields_1,fields_2,renamed_2,top_names,widgets_repeated,codes_2,own_equal,own_refused,own_differ,ms`.
+/// The form fields are a product step (S1-63): `fields_1`, `fields_2` — `widgets_dropped` of the
+/// calls, `renamed_2` and `widgets_repeated` are empty.
 fn twice_row(bytes: &[u8]) -> String {
     const EMPTY_TWICE: &str = ",,,,,,,,,,,";
     let source = match open(bytes) {
@@ -2062,7 +2071,7 @@ fn twice_row(bytes: &[u8]) -> String {
     };
     let n = source.page_count();
     let all: Vec<usize> = (1..=n).collect();
-    let mut target = Document::new(V17, &Limits::default()).expect("документ");
+    let mut target = Document::new(V17, &Limits::default()).expect("document");
     let mut transfer = Transfer::new(&source);
     let t = Instant::now();
     let (first, second) = match transfer
@@ -2107,10 +2116,10 @@ fn twice_row(bytes: &[u8]) -> String {
     )
 }
 
-/// Вид «слияние» (A6): файлы `a` и `b` подряд в новый документ, реестр на источник.
-/// Строка: `class,pages_a,pages_b,renamed_b,common_tops,field_resources_b,codes_b,
-/// own_equal,own_refused,own_differ,ms`. Поля форм — шаг продукта (S1-63): `renamed_b`
-/// и `field_resources_b` пусты.
+/// The kind 'merge' (A6): the files `a` and `b` one after another into a new document, a registry
+/// per source. A line:
+/// `class,pages_a,pages_b,renamed_b,common_tops,field_resources_b,codes_b,own_equal,own_refused,own_differ,ms`.
+/// The form fields are a product step (S1-63): `renamed_b` and `field_resources_b` are empty.
 fn merge_row(a: &[u8], b: &[u8]) -> String {
     const EMPTY_MERGE: &str = ",,,,,,,,,,";
     let (sa, sb) = match (open(a), open(b)) {
@@ -2120,7 +2129,7 @@ fn merge_row(a: &[u8], b: &[u8]) -> String {
         }
     };
     let (na, nb) = (sa.page_count(), sb.page_count());
-    let mut target = Document::new(V17, &Limits::default()).expect("документ");
+    let mut target = Document::new(V17, &Limits::default()).expect("document");
     let t = Instant::now();
     let all_a: Vec<usize> = (1..=na).collect();
     let all_b: Vec<usize> = (1..=nb).collect();
@@ -2140,8 +2149,8 @@ fn merge_row(a: &[u8], b: &[u8]) -> String {
         Ok(doc) => doc,
         Err(error) => return format!("reopen_{}{EMPTY_MERGE}", error.code()),
     };
-    // Ожидаемые переименования (Р7): верхние имена `b`, занятые верхними именами `a`
-    // или более ранними узлами `b` (байты; кодировки имён не раскрываются).
+    // The expected renames (R7): the top names of `b` that are taken by the top names of `a` or by
+    // earlier nodes of `b` (bytes; the encodings of the names are not expanded).
     let mut used: BTreeSet<Vec<u8>> = top_names(&sa).into_values().collect();
     let common = top_names(&sb)
         .into_values()
@@ -2170,9 +2179,9 @@ fn merge_row(a: &[u8], b: &[u8]) -> String {
     )
 }
 
-// ---------- S1-35, A7: бомбы `pages` (15–20) ----------
+// ---------- S1-35, A7: bombs `pages` (15–20) ----------
 
-/// Пределы бомб S1-35 (решение 12): как в S1-33 A9.
+/// The limits of the S1-35 bombs (decision 12): as in S1-33 A9.
 fn big() -> Limits {
     Limits {
         entries: 2_000_000,
@@ -2181,7 +2190,7 @@ fn big() -> Limits {
     }
 }
 
-/// Значение объекта документа (словарь потока — словарём).
+/// The value of a document object (a stream dictionary — as a dictionary).
 fn object_of(doc: &Document, id: ObjId) -> Option<Object> {
     match &doc.get(id).ok()??.body {
         Body::Object(object) => Some(object.clone()),
@@ -2189,7 +2198,7 @@ fn object_of(doc: &Document, id: ObjId) -> Option<Object> {
     }
 }
 
-/// Записи `/Annots` страницы `number` документа.
+/// The `/Annots` entries of the page `number` of the document.
 fn annots_of(doc: &Document, number: usize) -> Vec<Object> {
     let Some(Ok(page)) = doc.page(number) else {
         return Vec::new();
@@ -2204,7 +2213,7 @@ fn annots_of(doc: &Document, number: usize) -> Vec<Object> {
     }
 }
 
-/// A7.1: страница с 10⁴ косвенных аннотаций, `pages` дважды.
+/// A7.1: a page with 10⁴ indirect annotations, `pages` twice.
 fn page_annotations() -> String {
     let n = 10_000u32;
     let annots: String = (0..n).map(|k| format!("{} 0 R ", 100 + k)).collect();
@@ -2231,15 +2240,15 @@ fn page_annotations() -> String {
     if build_only() {
         return String::new();
     }
-    let mut target = Document::new(V17, &big()).expect("цель");
+    let mut target = Document::new(V17, &big()).expect("target");
     let mut transfer = Transfer::new(&source);
     let mut out = String::new();
     for call in 1..=2 {
         let t = Instant::now();
-        let moved = transfer.pages(&mut target, &[1], call).expect("перенос");
+        let moved = transfer.pages(&mut target, &[1], call).expect("transfer");
         let _ = write!(
             out,
-            "вызов {call}: аннотаций {}, объектов {} за {:.2} с; ",
+            "call {call}: annotations {}, objects {} in {:.2} s; ",
             moved.report.carried.values().sum::<usize>(),
             moved.report.copied,
             t.elapsed().as_secs_f64()
@@ -2254,8 +2263,8 @@ fn page_annotations() -> String {
     out
 }
 
-/// A7.6: `/QuadPoints` из 10⁶ − 10 чисел косвенным массивом и `InkList` из 10⁴
-/// массивов, `pages` дважды: массив копируется один раз.
+/// A7.6: `/QuadPoints` of 10⁶ − 10 numbers as an indirect array and `InkList` of 10⁴ arrays,
+/// `pages` twice: the array is copied once.
 fn big_arrays() -> String {
     let quad: String = (0..999_990u32).map(|k| format!("{} ", k % 50)).collect();
     let ink: String = (0..10_000u32)
@@ -2278,15 +2287,15 @@ fn big_arrays() -> String {
     if build_only() {
         return String::new();
     }
-    let mut target = Document::new(V17, &big()).expect("цель");
+    let mut target = Document::new(V17, &big()).expect("target");
     let mut transfer = Transfer::new(&source);
     let mut out = String::new();
     for call in 1..=2 {
         let t = Instant::now();
-        let moved = transfer.pages(&mut target, &[1], call).expect("перенос");
+        let moved = transfer.pages(&mut target, &[1], call).expect("transfer");
         let _ = write!(
             out,
-            "вызов {call}: объектов {} за {:.2} с; ",
+            "call {call}: objects {} in {:.2} s; ",
             moved.report.copied,
             t.elapsed().as_secs_f64()
         );
@@ -2306,7 +2315,7 @@ fn big_arrays() -> String {
         out,
         "/QuadPoints копий — {}",
         if a.is_some() && a == b && a.as_ref().and_then(Object::as_ref_id).is_some() {
-            "один объект"
+            "one object"
         } else {
             "РАЗНЫЕ"
         }
@@ -2314,8 +2323,8 @@ fn big_arrays() -> String {
     out
 }
 
-/// A11: время признака `Composes` у страницы 1 — открытие, `Composes::new` (слои один
-/// раз), `page` (прогон интерпретатора), мкс. Строка: `open_us,new_us,page_us,result`.
+/// A11: the time of the `Composes` flag for page 1 — open, `Composes::new` (layers once), `page`
+/// (an interpreter run), µs. A line: `open_us,new_us,page_us,result`.
 fn composes_row(bytes: &[u8]) -> String {
     let started = Instant::now();
     let Ok(doc) = open(bytes) else {

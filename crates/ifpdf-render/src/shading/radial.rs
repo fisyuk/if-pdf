@@ -1,13 +1,13 @@
-//! Тип 3, радиальный (`research/26` §8): трубка из четырёх патчей (§8.2), продолжения
-//! (§8.3), оптимизация по рамке (§8.4), трубка касания (§8.6). Трансцендентные функции —
-//! `libm` (бриф Р14).
+//! Type 3, radial (`research/26` §8): a tube of four patches (§8.2), extensions (§8.3),
+//! optimization by the frame (§8.4), the tangent tube (§8.6). Transcendental functions — `libm`
+//! (brief R14).
 
 use super::color::Col;
 use super::fill;
 use super::num::{P, to_fixed_saturated};
 use super::patch::{Filler, Patch, coons};
 
-/// Словарь типа 3 по чтению gs (§8.1).
+/// A type 3 dictionary by the gs reading (§8.1).
 #[derive(Clone, Debug)]
 pub(crate) struct Radial {
     pub(crate) c0: [f32; 2],
@@ -18,27 +18,27 @@ pub(crate) struct Radial {
     pub(crate) extend: [bool; 2],
 }
 
-/// Текст `pdf.by_standard`: рамка до окружности 0 или за окружностью 1 без `Extend`.
+/// The `pdf.by_standard` text: the frame before circle 0 or beyond circle 1 without `Extend`.
 const STANDARD_LARGE: &str = "radial shading: a box wholly before circle 0 or beyond circle 1 without /Extend is empty per ISO 32000-1 §8.7.4.5.4; gs fills it with the end colour";
 
-/// Текст `pdf.by_standard`: трубка касания без пустой полосы gs (§8.6 п. 2).
+/// The `pdf.by_standard` text: a tangent tube without the empty gs band (§8.6 item 2).
 const STANDARD_TANGENT: &str = "radial shading, internal tangency: the continuation beyond the larger circle is filled wholly per ISO 32000-1 §8.7.4.5.4; gs leaves an empty strip at the edge of the box";
 
-/// Текст `pdf.gs_reading`: одинаковые окружности с `/Extend`.
+/// The `pdf.gs_reading` text: identical circles with `/Extend`.
 const GS_SAME_CIRCLES: &str = "radial shading: identical circles with /Extend: a disc with the start colour, as gs does (the standard does not define the result)";
 
-/// Доля четверти дуги Безье (§8.2).
+/// The fraction of a Bézier quarter arc (§8.2).
 const KAPPA: f64 = 0.552_284_749_830_793_4;
 
 type V = (f64, f64);
 
-/// `hypot` эталонной сборки gs (§8.2 [2026-11-29], §18.5): sqrt(x·x + y·y), где x·x
-/// слито со сложением, а y·y округлено.
+/// `hypot` of the gs reference build (§8.2 [2026-11-29], §18.5): sqrt(x·x + y·y), where x·x is
+/// fused with the addition and y·y is rounded.
 fn hyp(x: f64, y: f64) -> f64 {
     x.mul_add(x, y * y).sqrt()
 }
 
-/// Окружность и её параметр цвета.
+/// A circle and its colour parameter.
 #[derive(Clone, Copy, Debug)]
 struct Circle {
     c: V,
@@ -52,7 +52,7 @@ struct Ctx<'m> {
 }
 
 impl Ctx<'_> {
-    /// Наибольшее расстояние от `c` до углов `rect_user` (§8.3).
+    /// The largest distance from `c` to the corners of `rect_user` (§8.3).
     fn cover_radius(&self, c: V) -> f64 {
         let [x0, y0, x1, y1] = self.rect;
         [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
@@ -66,7 +66,7 @@ impl Ctx<'_> {
     }
 }
 
-/// Рисование (§8.3, §8.4).
+/// Drawing (§8.3, §8.4).
 pub(crate) fn draw(
     f: &mut Filler<'_, '_, '_>,
     r: &Radial,
@@ -74,7 +74,7 @@ pub(crate) fn draw(
     rect_user: [f64; 4],
     standard: bool,
 ) {
-    // Оба радиуса 0 — ничего (ISO 32000-1, таблица 81, `Coords`; gs так же, §8.5).
+    // Both radii 0 — nothing (ISO 32000-1, Table 81, `Coords`; gs does the same, §8.5).
     if r.r0 == 0.0 && r.r1 == 0.0 {
         return;
     }
@@ -97,7 +97,7 @@ pub(crate) fn draw(
     extend_ends(f, &ctx, c0, c1, [false, r.extend[1]]);
 }
 
-/// «Велик» (§8.4 п. 1).
+/// 'Large' (§8.4 item 1).
 fn cone_exceeds_frame(r: &Radial, rect: &[f64; 4]) -> bool {
     let pi = std::f64::consts::PI;
     let d = hyp(
@@ -110,7 +110,7 @@ fn cone_exceeds_frame(r: &Radial, rect: &[f64; 4]) -> bool {
     8.0 * w * w < a || 8.0 * h * h < a
 }
 
-/// Находки по корню §8.4 п. 2.
+/// The findings by the root of §8.4 item 2.
 #[derive(Clone, Copy, Debug)]
 struct Span {
     found: bool,
@@ -130,7 +130,7 @@ impl Default for Span {
     }
 }
 
-/// Тип диапазона и диапазоны корней (§8.4 п. 2); `None` — отказ от оптимизации.
+/// The range type and the root ranges (§8.4 item 2); `None` — optimization declined.
 fn range_kind(rect: &[f64; 4], r: &Radial) -> Option<(u8, [Span; 2])> {
     let [xmin, ymin, xmax, ymax] = *rect;
     let p = [(xmin, ymax), (xmax, ymax), (xmax, ymin), (xmin, ymin)];
@@ -139,7 +139,8 @@ fn range_kind(rect: &[f64; 4], r: &Radial) -> Option<(u8, [Span; 2])> {
     let (r0, r1) = (r.r0, r.r1);
     let has_apex = (r1 - r0).abs() > 1e-7 * (r1 + r0).abs();
     let apex = if has_apex { -r0 / (r1 - r0) } else { 0.0 };
-    // Корни 0 и 1 (§8.4 п. 2): найден ли годный, внешнее касание, диапазон.
+    // The roots 0 and 1 (§8.4 item 2): whether a usable one was found, external tangency, the
+    // range.
     let mut acc = [Span::default(); 2];
     let mut kind_first = None;
     for (run, (rho0, rho1)) in [
@@ -155,7 +156,7 @@ fn range_kind(rect: &[f64; 4], r: &Radial) -> Option<(u8, [Span; 2])> {
         for (k, &q) in p.iter().enumerate() {
             let (px, py) = (x1 - x0, y1 - y0);
             let (qx, qy) = (q.0 - x0, q.1 - y0);
-            // Слитные операции эталонной сборки — §18.5.
+            // The fused operations of the reference build — §18.5.
             let a = (-(rho0 - rho1)).mul_add(rho0 - rho1, px.mul_add(px, py * py));
             let b = py.mul_add(qy, rho0.mul_add(rho1 - rho0, px * qx));
             let c = (-rho0).mul_add(rho0, qx.mul_add(qx, qy * qy));
@@ -249,7 +250,7 @@ fn range_kind(rect: &[f64; 4], r: &Radial) -> Option<(u8, [Span; 2])> {
     Some((kind, acc))
 }
 
-/// Оптимизация по рамке (§8.4 пп. 2–3); `false` — отказ, обычный путь.
+/// Optimization by the frame (§8.4 items 2–3); `false` — declined, the ordinary path.
 fn optimized(
     f: &mut Filler<'_, '_, '_>,
     ctx: &Ctx<'_>,
@@ -265,9 +266,10 @@ fn optimized(
     match kind {
         0 => return true,
         1 | 8 => {
-            // Вся рамка до окружности 0 (1) или за окружностью 1 (8). gs заливает `R`
-            // цветом конца и без `Extend` (§8.4 п. 3, §14 п. 12); по стандарту
-            // (ISO 32000-1 §8.7.4.5.4, `Extend`) без продолжения там пусто — так и делаем.
+            // The whole frame is before circle 0 (1) or beyond circle 1 (8). gs fills `R` with the
+            // end colour and without `Extend` (§8.4 item 3, §14 item 12); by the standard (ISO
+            // 32000-1 §8.7.4.5.4, `Extend`) without an extension it is empty there — that is what
+            // we do.
             let extended = if kind == 1 { r.extend[0] } else { r.extend[1] };
             if !extended {
                 f.by_standard = Some(STANDARD_LARGE);
@@ -309,7 +311,7 @@ fn optimized(
     true
 }
 
-/// Сужение трубки на `[s0, s1]` (§8.4 п. 3); `true` — трубка сужена.
+/// Narrowing the tube to `[s0, s1]` (§8.4 item 3); `true` — the tube is narrowed.
 fn narrow_tube(
     f: &mut Filler<'_, '_, '_>,
     ctx: &Ctx<'_>,
@@ -329,7 +331,7 @@ fn narrow_tube(
     let [x0, y0] = r.c0.map(f64::from);
     let [x1, y1] = r.c1.map(f64::from);
     let [d0, d1] = r.domain.map(f64::from);
-    // §18.5: base + Δ·s слитно, затем x, y, r — в `f32`.
+    // §18.5: base + Δ·s fused, then x, y, r — in `f32`.
     let at = |s: f64| Circle {
         c: (
             f64::from((x1 - x0).mul_add(s, x0) as f32),
@@ -342,15 +344,16 @@ fn narrow_tube(
     true
 }
 
-/// Продолжения (§8.3) с `Extend` одной стороны. Пороги — §19.3 п. 5: `d` по разностям
-/// центров в `f32`, все сравнения строгие, порядок — касание, вложенные, тупой конус,
-/// острый конус или цилиндр; порог тупого `d/3` и в режиме «по стандарту» (стандарт
-/// такого разделения не знает, закрашиваемая область та же).
+/// Extensions (§8.3) with `Extend` on one side. The thresholds — §19.3 item 5: `d` by the
+/// differences of the centres in `f32`, all comparisons strict, the order — tangency, nested,
+/// obtuse cone, acute cone or cylinder; the obtuse threshold `d/3` also in the 'by the standard'
+/// mode (the standard does not know such a split, the painted region is the same).
 fn extend_ends(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, c0: Circle, c1: Circle, ext: [bool; 2]) {
     if !ext[0] && !ext[1] {
         return;
     }
-    // Центры — `f32` словаря, переведённые в `f64`: разность в `f32` точно повторяет gs.
+    // The centres — the `f32` of the dictionary, converted to `f64`: the difference in `f32`
+    // repeats gs exactly.
     let f32_diff = |a: f64, b: f64| f64::from(a as f32 - b as f32);
     let d = hyp(f32_diff(c1.c.0, c0.c.0), f32_diff(c1.c.1, c0.c.1));
     let dr = (c1.r - c0.r).abs();
@@ -363,7 +366,8 @@ fn extend_ends(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, c0: Circle, c1: Circle
             ring(f, ctx, solid(c1, 0.0, c1.t), solid(c1, r1, c1.t));
         } else if r0 <= r1 && ext[0] && r0 > 0.0 {
             if d == 0.0 && dr == 0.0 {
-                // Одинаковые окружности (§8.5): стандарт итога не задаёт — диск `t0`, как gs.
+                // Identical circles (§8.5): the standard does not define the result — the disk
+                // `t0`, as gs.
                 f.gs_reading = Some(GS_SAME_CIRCLES);
             }
             ring(f, ctx, solid(c0, 0.0, c0.t), solid(c0, r0, c0.t));
@@ -395,7 +399,7 @@ fn extend_ends(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, c0: Circle, c1: Circle
         return;
     }
     let (dx, dy) = (c1.c.0 - c0.c.0, c1.c.1 - c0.c.1);
-    // Точки вдоль оси до окружности вокруг рамки (§8.3) и до вершины конуса — слитно
+    // The points along the axis to the circle around the frame (§8.3) and to the cone apex — fused
     // (§18.5).
     let along = |s: f64, t: f32| Circle {
         c: (dx.mul_add(s, c0.c.0), dy.mul_add(s, c0.c.1)),
@@ -403,7 +407,7 @@ fn extend_ends(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, c0: Circle, c1: Circle
         t,
     };
     if dr > d / 3.0 {
-        // Тупой конус (§19.3 п. 5): B — бо́льшая окружность, S — меньшая.
+        // An obtuse cone (§19.3 item 5): B — the larger circle, S — the smaller.
         let (big, big_ext, small, small_ext) = if r1 > r0 {
             (c1, ext[1], c0, ext[0])
         } else {
@@ -429,7 +433,7 @@ fn extend_ends(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, c0: Circle, c1: Circle
         }
         return;
     }
-    // Острый конус или цилиндр: окружность 3 до выхода из рамки.
+    // An acute cone or cylinder: circle 3 until it leaves the frame.
     for (side, &on) in ext.iter().enumerate() {
         if !on {
             continue;
@@ -444,10 +448,10 @@ fn extend_ends(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, c0: Circle, c1: Circle
     }
 }
 
-/// Продолжение тупого конуса за бо́льшей окружностью `big` (§19.3 п. 5): `r` — 1,4143 ×
-/// радиус рамки у её центра (§8.3) — длина касательной от вершины `apex` до предельной
-/// окружности того же семейства, не её радиус; трубка от `big` до предельной окружности
-/// цветом `big`, затем её диск.
+/// The extension of an obtuse cone beyond the larger circle `big` (§19.3 item 5): `r` — 1.4143 ×
+/// the frame radius at its centre (§8.3) — the length of the tangent from the apex `apex` to the
+/// limiting circle of the same family, not its radius; the tube from `big` to the limiting circle
+/// with the colour of `big`, then its disk.
 fn wide_cone(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, big: Circle, small: Circle, apex: V) {
     let r = ctx.cover_radius(big.c) * 1.4143;
     let (ddx, ddy) = (small.c.0 - big.c.0, small.c.1 - big.c.1);
@@ -455,8 +459,8 @@ fn wide_cone(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, big: Circle, small: Circ
     let a = big.r / (big.r - small.r);
     let g0 = a * (-dr).mul_add(dr, ddx.mul_add(ddx, ddy * ddy)).sqrt();
     if g0 < 1e-7 * big.r {
-        // Полуплоскость: недостижима после проверки «вложенные» (там g0 ≥ 0,01·RB);
-        // два сплошных треугольника цветом `big`.
+        // A half-plane: unreachable after the 'nested' check (there g0 ≥ 0.01·RB); two solid
+        // triangles with the colour of `big`.
         let dd = hyp(ddx, ddy);
         let p0 = (apex.0 - ddy * r / dd, apex.1 + ddx * r / dd);
         let p1 = (apex.0 - ddx * r / dd, apex.1 - ddy * r / dd);
@@ -486,8 +490,8 @@ fn wide_cone(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, big: Circle, small: Circ
     ring(f, ctx, limit, Circle { r: 0.0, ..limit });
 }
 
-/// Параметр окружности за концом `side`, вышедшей из рамки по оси с большей |Δ|
-/// (§8.3 п. 4); радиус не ниже 0.
+/// The circle parameter beyond the end `side` that left the frame along the axis with the larger
+/// |Δ| (§8.3 item 4); the radius no less than 0.
 fn exit_param(ctx: &Ctx<'_>, c0: Circle, c1: Circle, side: usize) -> f64 {
     let [xmin, ymin, xmax, ymax] = ctx.rect;
     let (dx, dy) = (c1.c.0 - c0.c.0, c1.c.1 - c0.c.1);
@@ -497,9 +501,9 @@ fn exit_param(ctx: &Ctx<'_>, c0: Circle, c1: Circle, side: usize) -> f64 {
     } else {
         (c0.c.1, dy, ymin, ymax)
     };
-    // Движение по s: к меньшим s у конца 0, к большим у конца 1.
+    // Movement by s: toward smaller s at end 0, toward larger at end 1.
     let toward_low = (dp > 0.0) == (side == 0);
-    // Окружность целиком за краем рамки: ближний к рамке край — на её границе.
+    // A circle entirely beyond the frame edge: the edge nearest the frame — on its boundary.
     let s = if toward_low {
         (lo - p - c0.r) / (dp + dr)
     } else {
@@ -522,7 +526,7 @@ fn exit_param(ctx: &Ctx<'_>, c0: Circle, c1: Circle, side: usize) -> f64 {
     s
 }
 
-/// Трубка между окружностями (§8.2): четыре тензорных патча.
+/// The tube between circles (§8.2): four tensor patches.
 fn ring(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, a: Circle, b: Circle) {
     if f.stopped() {
         return;
@@ -551,8 +555,8 @@ fn ring(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, a: Circle, b: Circle) {
     f.colors.mono_shift = u32::from(inside);
     for step in 0..4 {
         let p1: V = (-p0.1, p0.0);
-        // Направление обхода: у первой четверти — по октанту, у остальных — 0, 1, 0
-        // (§8.2, «порядок четвертей»).
+        // The traversal direction: for the first quarter — by the octant, for the others — 0, 1, 0
+        // (§8.2, 'quarter order').
         let dirn = match step {
             0 => dirn,
             2 => 1,
@@ -569,10 +573,10 @@ fn ring(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, a: Circle, b: Circle) {
     f.colors.mono_shift = saved;
 }
 
-/// Четверть Безье от направления `a` к `b` вокруг окружности (§8.2).
+/// A Bézier quarter from the direction `a` to `b` around the circle (§8.2).
 fn arc(c: &Circle, a: V, b: V) -> [V; 4] {
-    // §18.5, построение четверти: начало fma(a, r, c); первая контрольная
-    // fma(r·b, κ, fma(a, r, c)); вторая fma(b, r, fma(r·a, κ, c)); конец fma(b, r, c).
+    // §18.5, building a quarter: the start fma(a, r, c); the first control fma(r·b, κ, fma(a, r,
+    // c)); the second fma(b, r, fma(r·a, κ, c)); the end fma(b, r, c).
     let (x, y, r) = (c.c.0, c.c.1, c.r);
     [
         (a.0.mul_add(r, x), a.1.mul_add(r, y)),
@@ -588,8 +592,8 @@ fn arc(c: &Circle, a: V, b: V) -> [V; 4] {
     ]
 }
 
-/// Прямая как кривая (§19.3 п. 1, кольцо трубки): контрольные точки на третях —
-/// `(2a + b)/3` и `(a + 2b)/3` в `f64`, по x и y отдельно.
+/// A straight line as a curve (§19.3 item 1, the tube ring): the control points at the thirds —
+/// `(2a + b)/3` and `(a + 2b)/3` in `f64`, by x and y separately.
 fn line(a: V, b: V) -> [V; 4] {
     [
         a,
@@ -599,9 +603,9 @@ fn line(a: V, b: V) -> [V; 4] {
     ]
 }
 
-/// Края патча четверти: дуга окружности `a` от `from` к `to`, прямая, дуга `b` обратно,
-/// прямая. §19.3 п. 2: дуга окружности 1 строится от своего начала (`to` → `from`), а не
-/// разворотом дуги `from` → `to`: слитые операции дают другие последние биты.
+/// The edges of the quarter patch: the arc of circle `a` from `from` to `to`, a straight line, the
+/// arc `b` back, a straight line. §19.3 item 2: the arc of circle 1 is built from its own start
+/// (`to` → `from`), not by reversing the arc `from` → `to`: fused operations give other last bits.
 fn quarter_curves(a: &Circle, b: &Circle, from: V, to: V) -> [[V; 4]; 4] {
     let arc0 = arc(a, from, to);
     let arc1 = arc(b, to, from);
@@ -610,7 +614,7 @@ fn quarter_curves(a: &Circle, b: &Circle, from: V, to: V) -> [[V; 4]; 4] {
     [arc0, l1, arc1, l3]
 }
 
-/// Патч четверти: дуга окружности `a` от `from` к `to`, прямая, дуга `b` обратно.
+/// A quarter patch: the arc of circle `a` from `from` to `to`, a straight line, the arc `b` back.
 #[allow(clippy::too_many_arguments)]
 fn quarter(
     f: &mut Filler<'_, '_, '_>,
@@ -623,8 +627,9 @@ fn quarter(
     ca: &Col,
     cb: &Col,
 ) {
-    // Кривые по кругу: 0 — дуга a, 1 — прямая, 2 — дуга b, 3 — прямая; цвета вершин
-    // 0, 1 — `a`, 2, 3 — `b`. «Внутри» — индексы кривых сдвинуты на 1.
+    // The curves in circular order: 0 — the arc a, 1 — a straight line, 2 — the arc b, 3 — a
+    // straight line; the vertex colours 0, 1 — `a`, 2, 3 — `b`. 'Inside' — the curve indices are
+    // shifted by 1.
     let mut curves = quarter_curves(&a, &b, from, to);
     let mut cols = [ca.clone(), ca.clone(), cb.clone(), cb.clone()];
     if inside {
@@ -634,7 +639,7 @@ fn quarter(
     boundary(f, ctx, &curves, cols);
 }
 
-/// Патч по четырём кривым по кругу (§6.1) — в `fixed`, внутренние полюса по Кунсу.
+/// A patch by four curves in circular order (§6.1) — in `fixed`, the interior poles by Coons.
 fn boundary(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, curves: &[[V; 4]; 4], cols: [Col; 4]) {
     let fx = |v: V| ctx.fixed(v);
     let mut p = [[P::default(); 4]; 4];
@@ -659,7 +664,7 @@ fn boundary(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, curves: &[[V; 4]; 4], col
     });
 }
 
-/// Трубка касания (§8.6): за большей окружностью её цветом.
+/// The tangent tube (§8.6): beyond the larger circle with its colour.
 fn tangent(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, c0: Circle, c1: Circle) {
     let (big, small) = if c0.r > c1.r { (c0, c1) } else { (c1, c0) };
     let r2 = ctx.cover_radius(c0.c);
@@ -753,9 +758,9 @@ fn tangent(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, c0: Circle, c1: Circle) {
         q(f, (ix, yb - sy * r2));
         if quadrant <= 1 {
             let x2 = xb + sx * r2;
-            // gs ставит низ по `ym − r2` и оставляет пустую полосу [yb − r2, ym − r2)
-            // (§8.6 п. 2); по стандарту продолжение за большей окружностью покрывает
-            // всю её сторону касательной (ISO 32000-1 §8.7.4.5.4, NOTE 1) — низ по `yb`.
+            // gs puts the bottom by `ym − r2` and leaves an empty band [yb − r2, ym − r2) (§8.6
+            // item 2); by the standard the extension beyond the larger circle covers the whole side
+            // of the tangent (ISO 32000-1 §8.7.4.5.4, NOTE 1) — the bottom by `yb`.
             let low = yb - sy * r2;
             if ym - r2 > ctx.rect[1] {
                 f.by_standard = Some(STANDARD_TANGENT);
@@ -821,8 +826,8 @@ fn tangent(f: &mut Filler<'_, '_, '_>, ctx: &Ctx<'_>, c0: Circle, c1: Circle) {
     }
 }
 
-/// Кусок трубки касания: четыре вершины по кругу, края прямые, у `arc_last` край
-/// V3→V0 — дуга большей окружности.
+/// A tangent tube piece: four vertices in circular order, straight edges, for `arc_last` the edge
+/// V3→V0 is an arc of the larger circle.
 fn tangent_piece(
     f: &mut Filler<'_, '_, '_>,
     ctx: &Ctx<'_>,
@@ -848,8 +853,8 @@ fn tangent_piece(
     );
 }
 
-/// Номер случая дуги трубки (§19.3 п. 3) по взаимному положению начала `a`, конца `e`
-/// и центра `c`: 0–3 — четверти 0…3 по часовой, 4–7 — те же четверти против часовой.
+/// The tube arc case number (§19.3 item 3) by the relative position of the start `a`, the end `e`
+/// and the centre `c`: 0–3 — quarters 0…3 clockwise, 4–7 — the same quarters counterclockwise.
 fn arc_case(c: V, a: V, e: V) -> u8 {
     match (a.0 > e.0, a.1 > e.1) {
         (true, true) => {
@@ -883,14 +888,13 @@ fn arc_case(c: V, a: V, e: V) -> u8 {
     }
 }
 
-/// Дуга окружности с центром `c` от `a` к `e` (§8.6; шаги §20.8 буквально): ρ —
-/// `sqrt(fma(dx, dx, dy·dy))`; случай 0–7 ([`arc_case`]); углы αA, αE, половина
-/// вписанного угла h (разность × 0,5), опорный угол β и знаки I — по таблице §20.8, с
-/// её странностями (у случая 4 защита по `E.y = c.y`, у случая 6 разные знаки
-/// числителей); деление без защиты, кроме указанной (`atan(±∞) = ±π/2`);
-/// D = ρ / cos h; I = fma(±cos(β + h), D, c) (у случая 5 — sin в x, cos в y);
-/// q = (tg h·ρ)/ρ, F = (4/3)/(1 + √fma(q, q, 1)); контрольные fma(−(A − I), F, A) и
-/// fma(−(E − I), F, E).
+/// An arc of a circle with the centre `c` from `a` to `e` (§8.6; the steps of §20.8 literally): ρ —
+/// `sqrt(fma(dx, dx, dy·dy))`; case 0–7 ([`arc_case`]); the angles αA, αE, half of the inscribed
+/// angle h (the difference × 0.5), the reference angle β and the signs I — by the table of §20.8,
+/// with its oddities (for case 4 the guard is by `E.y = c.y`, for case 6 the numerators have
+/// different signs); division without a guard, except the one indicated (`atan(±∞) = ±π/2`); D = ρ
+/// / cos h; I = fma(±cos(β + h), D, c) (for case 5 — sin in x, cos in y); q = (tg h·ρ)/ρ, F =
+/// (4/3)/(1 + √fma(q, q, 1)); the controls fma(−(A − I), F, A) and fma(−(E − I), F, E).
 fn arc_between(c: V, a: V, e: V) -> [V; 4] {
     let rho = hyp(a.0 - c.0, a.1 - c.1);
     let half_pi = std::f64::consts::FRAC_PI_2;
@@ -898,7 +902,7 @@ fn arc_between(c: V, a: V, e: V) -> [V; 4] {
         if zero { half_pi } else { libm::atan(num / den) }
     };
     let at = |num: f64, den: f64| libm::atan(num / den);
-    // (αA, αE, β — αA или αE, sx, sy, sin/cos переставлены)
+    // (αA, αE, β — αA or αE, sx, sy, sin/cos swapped)
     let case = arc_case(c, a, e);
     let (alpha_a, alpha_e, swap_h, sx, sy, swapped) = match case {
         0 => (
@@ -997,9 +1001,10 @@ mod tests {
         }
     }
 
-    /// §19.3 п. 3: случай дуги по таблице описания — четверть окружности в каждой
-    /// четверти по часовой (0–3) и против (4–7); у четверти контрольные на расстоянии
-    /// κ·ρ от концов вдоль касательных (π/2 при нулевом знаменателе — у конца на оси).
+    /// §19.3 item 3: the arc case by the table of the description — a quarter circle in each
+    /// quarter clockwise (0–3) and counterclockwise (4–7); for a quarter the controls are at the
+    /// distance κ·ρ from the ends along the tangents (π/2 at a zero denominator — at the end on the
+    /// axis).
     #[test]
     fn arc_cases_by_table() {
         let c = (100.0, 100.0);
@@ -1017,21 +1022,21 @@ mod tests {
         ] {
             assert_eq!(arc_case(c, a, e), case, "{a:?} → {e:?}");
             let q = arc_between(c, a, e);
-            // Касательная в A — вдоль (E − c), в E — вдоль (A − c).
+            // The tangent at A — along (E − c), at E — along (A − c).
             let want1 = (a.0 + (e.0 - c.0) * KAPPA, a.1 + (e.1 - c.1) * KAPPA);
             let want2 = (e.0 + (a.0 - c.0) * KAPPA, e.1 + (a.1 - c.1) * KAPPA);
             for (got, want) in [(q[1], want1), (q[2], want2)] {
                 assert!(
                     (got.0 - want.0).abs() < 1e-9 && (got.1 - want.1).abs() < 1e-9,
-                    "случай {case}: {got:?} против {want:?}"
+                    "case {case}: {got:?} vs {want:?}"
                 );
             }
         }
     }
 
-    /// §20.8: числа описателя (эталонный порядок слияний, системная математика macOS) —
-    /// после перевода в `fixed` (§1.1, единичная матрица): `atan`, `cos`, `sin`, `tan`
-    /// крейта `libm` могут отличаться в последнем бите (решение координатора по §20).
+    /// §20.8: the describer's numbers (the reference order of fusions, macOS system math) — after
+    /// the conversion to `fixed` (§1.1, the identity matrix): `atan`, `cos`, `sin`, `tan` of the
+    /// `libm` crate may differ in the last bit (coordinator decision on §20).
     #[test]
     fn arc_by_numbers() {
         let unit = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -1039,7 +1044,7 @@ mod tests {
             assert_eq!(
                 to_fixed_saturated(&unit, got, 0.0).x,
                 to_fixed_saturated(&unit, want, 0.0).x,
-                "{got} против {want}"
+                "{got} vs {want}"
             );
         };
         for (c, a, e, want1, want2) in [
@@ -1068,8 +1073,8 @@ mod tests {
         }
     }
 
-    /// §20.8, странность случая 4: защита — по `E.y = c.y`, знаменатель — `E.x − c.x`;
-    /// при `E.y = c.y` и `E.x ≠ c.x` угол αE — π/2, а не 0.
+    /// §20.8, the oddity of case 4: the guard is by `E.y = c.y`, the denominator — `E.x − c.x`; at
+    /// `E.y = c.y` and `E.x ≠ c.x` the angle αE is π/2, not 0.
     #[test]
     fn arc_case_4_guard_by_y() {
         let (c, a, e) = ((0.0, 0.0), (10.0, -5.0), (5.0, 0.0));
@@ -1086,8 +1091,8 @@ mod tests {
         assert_eq!(q[1].0, (-(10.0 - ix)).mul_add(f, 10.0));
     }
 
-    /// §19.3 п. 1, числа §20.7 п. 3: трети прямой — `(2a + b)/3` и `(a + 2b)/3`, а не
-    /// `a + (b − a)/3`: при a = 45, b = 100 они расходятся в последнем бите.
+    /// §19.3 item 1, the numbers of §20.7 item 3: the thirds of a straight line — `(2a + b)/3` and
+    /// `(a + 2b)/3`, not `a + (b − a)/3`: at a = 45, b = 100 they diverge in the last bit.
     #[test]
     fn line_thirds_by_numbers() {
         let l = line((45.0, 0.0), (100.0, 0.0));
@@ -1097,9 +1102,9 @@ mod tests {
         assert_ne!(l[2].0, 45.0 + 2.0 * ((100.0 - 45.0) / 3.0));
     }
 
-    /// §19.3 п. 2, §20.7 п. 4: дуга окружности 1 в краях четверти — от своего начала
-    /// (`to` → `from`), а не развёрнутая дуга `from` → `to`; при c = (45, 100), r = 55 и
-    /// направлениях (0,6; 0,8), (−0,8; 0,6) они расходятся в последнем бите.
+    /// §19.3 item 2, §20.7 item 4: the arc of circle 1 in the edges of a quarter — from its own
+    /// start (`to` → `from`), not a reversed arc `from` → `to`; at c = (45, 100), r = 55 and the
+    /// directions (0.6; 0.8), (−0.8; 0.6) they diverge in the last bit.
     #[test]
     fn circle_one_arc_from_its_start() {
         let c = |r: f64| Circle {
@@ -1116,8 +1121,8 @@ mod tests {
         assert_ne!(curves[2], reversed);
     }
 
-    /// §8.2: четверть дуги — начало c + a·r, контрольные c + a·r + b·r·κ и
-    /// c + a·r·κ + b·r, конец c + b·r; в `fixed` при 72 dpi — §1.1.
+    /// §8.2: a quarter arc — the start c + a·r, the controls c + a·r + b·r·κ and c + a·r·κ + b·r,
+    /// the end c + b·r; in `fixed` at 72 dpi — §1.1.
     #[test]
     fn quarter_arc_poles() {
         let c = Circle {
@@ -1127,7 +1132,7 @@ mod tests {
         };
         let a = arc(&c, (1.0, 0.0), (0.0, 1.0));
         assert_eq!(a[0], (110.0, 100.0));
-        // Слитно (§18.5): одно округление на сумму.
+        // Fused (§18.5): one rounding per sum.
         assert_eq!(a[1], (110.0, 10.0f64.mul_add(KAPPA, 100.0)));
         assert_eq!(a[2], (10.0f64.mul_add(KAPPA, 100.0), 110.0));
         assert_eq!(a[3], (100.0, 110.0));
@@ -1136,7 +1141,7 @@ mod tests {
             .iter()
             .map(|&(x, y)| to_fixed_saturated(&m, x, y))
             .collect();
-        // Y = trunc(y·(−1)·256) + trunc(200·256): каждое слагаемое усекается отдельно.
+        // Y = trunc(y·(−1)·256) + trunc(200·256): each term is truncated separately.
         let y = 10.0f64.mul_add(KAPPA, 100.0);
         assert_eq!(
             fixed[1],
@@ -1145,12 +1150,12 @@ mod tests {
         assert_eq!(fixed[3], P::new(100 * 256, 90 * 256));
     }
 
-    /// §8.4 п. 2: тип диапазона в случаях 152, 154, 156, 158 `research/26` (рамки —
-    /// обтравка `re W n` в пространстве пользователя), как их разбирает §8.4 п. 3.
+    /// §8.4 item 2: the range type in the cases 152, 154, 156, 158 of `research/26` (the frames —
+    /// the clip `re W n` in user space), as §8.4 item 3 parses them.
     #[test]
     fn range_kinds() {
         let kind = |c: [f32; 6], rect: [f64; 4]| range_kind(&rect, &radial(c)).map(|k| k.0);
-        // 152: рамка внутри окружности 0 — тип 1.
+        // 152: the frame inside circle 0 — type 1.
         assert_eq!(
             kind(
                 [100.0, 100.0, 50.0, 100.0, 100.0, 1000.0],
@@ -1158,7 +1163,7 @@ mod tests {
             ),
             Some(1)
         );
-        // 154: рамка за окружностью 1 по диагонали — тип 8.
+        // 154: the frame beyond circle 1 diagonally — type 8.
         assert_eq!(
             kind(
                 [100.0, 100.0, 10.0, 100.0, 100.0, 50.0],
@@ -1166,7 +1171,7 @@ mod tests {
             ),
             Some(8)
         );
-        // 156: рамка сбоку за окружностью 1 — касание не в углу, тип 1|4|8.
+        // 156: the frame at the side beyond circle 1 — tangency not at a corner, type 1|4|8.
         assert_eq!(
             kind(
                 [100.0, 100.0, 10.0, 100.0, 100.0, 50.0],
@@ -1174,8 +1179,8 @@ mod tests {
             ),
             Some(1 | 4 | 8)
         );
-        // 158: рамка на трубке, корни внутри [0, 1] — суженная трубка: бит 2 или 4,
-        // без 1 и 8 (продолжений нет).
+        // 158: the frame on the tube, the roots inside [0, 1] — a narrowed tube: bit 2 or 4,
+        // without 1 and 8 (no extensions).
         let k = kind(
             [100.0, 100.0, 0.0, 100.0, 100.0, 400.0],
             [150.0, 95.0, 160.0, 105.0],

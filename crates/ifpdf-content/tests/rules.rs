@@ -1,6 +1,7 @@
-//! A2: правила исполнения сверх строк таблиц — матрицы F1, объект пути, `/OP`, лишние
-//! операнды, ширины и `Trm`, скрытый текст, span, пачки глифов, пропуск повторов в
-//! `inks`. Ожидания выведены из входа (стандарт, расчёт), а не сняты с вывода.
+//! A2: the execution rules beyond the table rows: the F1 matrices, the path object, `/OP`, extra
+//! operands, widths and `Trm`, hidden text, span, glyph batches, repeat skipping in `inks`. The
+//! expectations are derived from the input (the standard, a calculation), not taken from the
+//! output.
 mod common;
 
 use common::*;
@@ -10,7 +11,7 @@ use ifpdf_content::{
 };
 use ifpdf_model::ObjId;
 
-/// Снимок события рисования.
+/// A snapshot of a drawing event.
 #[derive(Clone, Debug)]
 struct Shot {
     kind: &'static str,
@@ -80,12 +81,10 @@ impl Sink for Grab {
 
 fn grab_with(bytes: &[u8], options: Options) -> (Outcome, Grab) {
     let doc = open(bytes);
-    let interpreter = Interpreter::new(&doc, options)
-        .expect("интерпретатор")
-        .value;
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let interpreter = Interpreter::new(&doc, options).expect("interpreter").value;
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let mut sink = Grab::default();
-    let outcome = interpreter.run(&page, &mut sink).expect("прогон");
+    let outcome = interpreter.run(&page, &mut sink).expect("run");
     assert_eq!(sink.depth, 0);
     (outcome, sink)
 }
@@ -101,10 +100,10 @@ fn paths(grab: &Grab) -> Vec<&Shot> {
         .collect()
 }
 
-// ---- F1: пара матриц ----
+// ---- F1: a pair of matrices ----
 
-/// 3 000 раз `cm` со сдвигом 1/3: цепочка f32 gs отстаёт от точной суммы, прямой сдвиг
-/// 1 000 у обеих равен 1 000 (бриф S1-12, F1).
+/// `cm` 3,000 times with a shift of 1/3: the gs f32 chain lags behind the exact sum, a direct shift
+/// of 1,000 equals 1,000 in both (brief S1-12, F1).
 #[test]
 fn f1_gs_chain_drifts_exact_does_not() {
     let mut content = "1 0 0 1 0.3333333333333333 0 cm\n".repeat(3000);
@@ -114,7 +113,7 @@ fn f1_gs_chain_drifts_exact_does_not() {
     assert!(shot.gs[4] < 1000.0, "gs e = {}", shot.gs[4]);
     assert!(
         shot.exact[4] >= 1000.0 - 1e-9,
-        "точная e = {}",
+        "exact e = {}",
         shot.exact[4]
     );
     let (_, direct) = grab(&Page::new(b"1 0 0 1 1000 0 cm 0 0 1 1 re f", b"<<>>").bytes());
@@ -123,7 +122,7 @@ fn f1_gs_chain_drifts_exact_does_not() {
     assert_eq!(shot.exact[4], 1000.0);
 }
 
-/// `Options::device` 600 dpi и 10 000 раз сдвиг 0.1: у gs `e` в [8333, 8334).
+/// `Options::device` 600 dpi and a shift of 0.1 10,000 times: gs has `e` in [8333, 8334).
 #[test]
 fn f1_device_600_dpi_column_8333() {
     let scale = 600.0 / 72.0;
@@ -138,9 +137,9 @@ fn f1_device_600_dpi_column_8333() {
     assert!((8333.0..8334.0).contains(&e), "gs e = {e}");
 }
 
-// ---- объект пути ----
+// ---- the path object ----
 
-/// `v`, `y` — кривые с повтором точки (§8.5.2.1, табл. 59); `re` — один сегмент.
+/// `v`, `y` are curves with a repeated point (§8.5.2.1, Table 59); `re` is one segment.
 #[test]
 fn v_y_re_segments() {
     let (_, sink) =
@@ -156,7 +155,7 @@ fn v_y_re_segments() {
     );
 }
 
-/// `q`/`Q` путь не сохраняют: путь цел после `Q` (M4).
+/// `q`/`Q` do not save the path: the path is whole after `Q` (M4).
 #[test]
 fn path_survives_q_and_restore() {
     let (outcome, sink) = grab(&Page::new(b"10 10 m 50 10 l q Q 50 50 l f", b"<<>>").bytes());
@@ -171,7 +170,7 @@ fn path_survives_q_and_restore() {
     assert!(has(&outcome, "pdf.content", "q inside path construction"));
 }
 
-/// Путь — в пользовательских координатах, CTM и цвет — на момент рисования (M2).
+/// The path is in user coordinates, the CTM and the colour are at the moment of drawing (M2).
 #[test]
 fn path_takes_ctm_and_color_at_paint() {
     let (_, sink) = grab(
@@ -187,18 +186,18 @@ fn path_takes_ctm_and_color_at_paint() {
     assert_eq!(shot.segments.first(), Some(&Segment::Move(10.0, 10.0)));
 }
 
-/// Обтравка `W` действует после рисования (§8.5.4): само рисование — со старой.
+/// The `W` clip acts after drawing (§8.5.4): the drawing itself is with the old one.
 #[test]
 fn clip_applies_after_paint() {
     let (_, sink) = grab(&Page::new(b"0 0 50 50 re W f 0 0 1 1 re f", b"<<>>").bytes());
     let shots = paths(&sink);
-    assert!(shots[0].page_clip, "рисование с W — ещё без обтравки");
-    assert!(!shots[1].page_clip, "следующее — с обтравкой");
+    assert!(shots[0].page_clip, "a draw with W — still without a clip");
+    assert!(!shots[1].page_clip, "the next one — with a clip");
 }
 
-/// Текстовая обтравка без глифов не обтравливает (ISO 32000-1 §9.3.6: «no clipping
-/// shall occur»; gs обтравливает всё — замер C1, решение Ильи 2026-11-29 «стандарт
-/// сильнее gs»): следующее рисование — с обтравкой страницы, без чтения по gs.
+/// A text clip without glyphs does not clip (ISO 32000-1 §9.3.6: 'no clipping shall occur'; gs
+/// clips everything: measurement C1, Ilya's decision 2026-11-29 'the standard is stronger than
+/// gs'): the next drawing is with the page clip, without reading by gs.
 #[test]
 fn empty_text_clip_does_not_clip() {
     let (outcome, sink) = grab(&Page::new(b"BT 7 Tr ET 0 0 100 100 re f", b"<<>>").bytes());
@@ -210,8 +209,7 @@ fn empty_text_clip_does_not_clip() {
     ));
 }
 
-/// Текстовая обтравка больше одного куска (65 536 глифов): узел несёт все глифы по
-/// порядку.
+/// A text clip of more than one piece (65,536 glyphs): the node carries all the glyphs in order.
 #[test]
 fn text_clip_keeps_all_glyphs_in_order() {
     let mut content = b"BT /F 1 Tf 7 Tr (".to_vec();
@@ -221,8 +219,10 @@ fn text_clip_keeps_all_glyphs_in_order() {
     content.extend_from_slice(b") Tj ET 0 0 1 1 re f");
     let page = Page::new(&content, HIDDEN_RES).obj(30, DESCRIPTOR);
     let doc = open(&page.bytes());
-    let interpreter = Interpreter::new(&doc, Options::default()).expect("и").value;
-    let page = doc.page(1).expect("страница").expect("страница");
+    let interpreter = Interpreter::new(&doc, Options::default())
+        .expect("and")
+        .value;
+    let page = doc.page(1).expect("page").expect("page");
     struct ClipSink(Vec<u32>);
     impl Sink for ClipSink {
         fn paint(&mut self, paint: &Paint<'_>) -> Flow {
@@ -235,7 +235,7 @@ fn text_clip_keeps_all_glyphs_in_order() {
         }
     }
     let mut sink = ClipSink(Vec::new());
-    interpreter.run(&page, &mut sink).expect("прогон");
+    interpreter.run(&page, &mut sink).expect("run");
     assert_eq!(sink.0.len(), 70_000);
     assert!(
         sink.0
@@ -245,11 +245,11 @@ fn text_clip_keeps_all_glyphs_in_order() {
     );
 }
 
-// ---- ExtGState, операнды ----
+// ---- ExtGState, operands ----
 
-/// `/OP true` без `/op` задаёт и `op` (замер Г1: голубой под заливкой сохранён); ключ
-/// `/op` с неверным значением это отменяет: `/OP true /op 5` = `/OP true /op false`
-/// (`research/22` §16.1, замер на странице без прежнего оверпринта).
+/// `/OP true` without `/op` sets `op` as well (measurement G1: cyan under the fill is kept); a key
+/// `/op` with a wrong value cancels this: `/OP true /op 5` = `/OP true /op false` (`research/22`
+/// §16.1, measured on a page without the previous overprint).
 #[test]
 fn op_without_lowercase_sets_both() {
     let resources =
@@ -264,25 +264,25 @@ fn op_without_lowercase_sets_both() {
     };
     let (bad, outcome) = alone(b"/C gs 0 0 1 1 re f");
     assert_eq!(bad, alone(b"/B gs 0 0 1 1 re f").0);
-    // Неверный `op` останавливает разбор (Г).
+    // A wrong `op` stops the parse (G).
     assert!(has(&outcome, "pdf.gs_repair", "/op ExtGState"));
 }
 
-/// Лишние операнды: берутся последние N (замер: `0.5 0.2 0.4 0.6 0.8 k` = `0.2 0.4 0.6
-/// 0.8 k`).
+/// Extra operands: the last N are taken (measurement: `0.5 0.2 0.4 0.6 0.8 k` = `0.2 0.4 0.6 0.8
+/// k`).
 #[test]
 fn excess_operands_take_the_last() {
     let (outcome, sink) =
         grab(&Page::new(b"0.5 0.2 0.4 0.6 0.8 k 99 10 10 20 20 re f", b"<<>>").bytes());
     let shot = paths(&sink)[0];
-    // Компоненты — по чтению gs (бриф S1-14, Р15): у коротких дробей это `f32`.
+    // The components are by the gs reading (brief S1-14, R15): for short fractions it is `f32`.
     assert_eq!(shot.fill, [0.2f32, 0.4, 0.6, 0.8].map(f64::from).to_vec());
     assert_eq!(shot.segments, vec![Segment::Rect(10.0, 10.0, 20.0, 20.0)]);
     assert!(has(&outcome, "pdf.content", "extra operands for k"));
     assert!(has(&outcome, "pdf.content", "extra operands for re"));
 }
 
-// ---- текст ----
+// ---- text ----
 
 fn text_shots(grab: &Grab) -> Vec<(u32, Option<f64>, Option<[f64; 6]>)> {
     grab.shots
@@ -296,8 +296,8 @@ const SIMPLE: &[u8] = b"<</Font <</F <</Type /Font /Subtype /TrueType /BaseFont 
 const DESCRIPTOR: &[u8] =
     b"<</Type /FontDescriptor /FontName /X /Flags 32 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 /MissingWidth 250>>";
 
-/// Простой шрифт: ширина — `/Widths`/1000, вне диапазона — `/MissingWidth`; `Trm` =
-/// [Tfs·Th 0 0 Tfs 0 Trise] × Tm × CTM, сдвиг — (w0·Tfs + Tc + Tw)·Th (§9.4.4).
+/// A simple font: the width is `/Widths`/1000, outside the range `/MissingWidth`; `Trm` = [Tfs·Th 0
+/// 0 Tfs 0 Trise] × Tm × CTM, the shift is (w0·Tfs + Tc + Tw)·Th (§9.4.4).
 #[test]
 fn simple_font_widths_and_trm() {
     let page = Page::new(
@@ -311,15 +311,15 @@ fn simple_font_widths_and_trm() {
     assert_eq!(widths, vec![Some(0.5), Some(0.6), Some(0.25), Some(0.25)]);
     // Th = 0.5: Trm = [5 0 0 10 0 0] × [2 0 0 2 100 200] = [10 0 0 20 100 200].
     assert_eq!(glyphs[0].2, Some([10.0, 0.0, 0.0, 20.0, 100.0, 200.0]));
-    // Сдвиг в пространстве текста: (0.5·10 + 1)·0.5 = 3; × Tm (масштаб 2) — 6.
-    let e1 = glyphs[1].2.expect("позиция")[4];
+    // The shift in text space: (0.5·10 + 1)·0.5 = 3; × Tm (scale 2) is 6.
+    let e1 = glyphs[1].2.expect("position")[4];
     assert!((e1 - 106.0).abs() < 1e-9, "{e1}");
-    // Пробел однобайтового кода 32 получает Tw (0 здесь); C — (0.6·10 + 1)·0.5·2 = 7.
-    let e2 = glyphs[2].2.expect("позиция")[4];
+    // The space of a one-byte code 32 gets Tw (0 here); C is (0.6·10 + 1)·0.5·2 = 7.
+    let e2 = glyphs[2].2.expect("position")[4];
     assert!((e2 - 113.0).abs() < 1e-9, "{e2}");
 }
 
-/// Type 3: ширина — `/Widths` × `FontMatrix[0]` (§9.6.5).
+/// Type 3: the width is `/Widths` × `FontMatrix[0]` (§9.6.5).
 #[test]
 fn type3_width_uses_font_matrix() {
     let font = b"<</Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.002 0 0 0.002 0 0] /CharProcs <</g 15 0 R>> /Encoding <</Type /Encoding /Differences [65 /g]>> /FirstChar 65 /LastChar 65 /Widths [700] /Resources <<>>>>";
@@ -328,13 +328,13 @@ fn type3_width_uses_font_matrix() {
         .obj(15, &stream(b"", b"700 0 d0 0 0 500 500 re f"));
     let (_, sink) = grab(&page.bytes());
     let glyphs = text_shots(&sink);
-    let width = glyphs[0].1.expect("ширина");
+    let width = glyphs[0].1.expect("width");
     assert!((width - 1.4).abs() < 1e-12, "{width}");
-    let e = glyphs[1].2.expect("позиция")[4];
+    let e = glyphs[1].2.expect("position")[4];
     assert!((e - 14.0).abs() < 1e-9, "{e}");
 }
 
-/// `Identity-H`: двухбайтовые коды, ширины по `/W` и `/DW` (§9.7.4.3).
+/// `Identity-H`: two-byte codes, the widths by `/W` and `/DW` (§9.7.4.3).
 #[test]
 fn identity_h_widths_from_w() {
     let font = b"<</Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H /DescendantFonts [<</Type /Font /Subtype /CIDFontType2 /BaseFont /X /CIDSystemInfo <</Registry (Adobe) /Ordering (Identity) /Supplement 0>> /FontDescriptor 30 0 R /DW 1000 /W [1 [700] 5 7 300]>>]>>";
@@ -350,19 +350,22 @@ fn identity_h_widths_from_w() {
     assert_eq!(codes, vec![(1, Some(0.7)), (2, Some(1.0)), (6, Some(0.3))]);
 }
 
-/// Нет `/Widths` у Type1 и неизвестная CMap (бриф S1-41, Р5): ширина `None`, позиция
-/// после первого глифа неизвестна, признак R8; у CMap — и отказ «gs рисует, мы нет».
-/// Известная CMap — `/W` по CID (Р3).
+/// No `/Widths` in Type1 and an unknown CMap (brief S1-41, R5): the width is `None`, the position
+/// after the first glyph is unknown, the feature R8; for a CMap also the refusal 'gs draws, we do
+/// not'. A known CMap: `/W` by CID (R3).
 #[test]
 fn unknown_widths_are_none_with_r8_feature() {
     let type1 = b"<</Font <</F <</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>>>>>";
     let (outcome, sink) = grab(&Page::new(b"BT /F 10 Tf (AB) Tj ET", type1).bytes());
     let glyphs = text_shots(&sink);
     assert_eq!(glyphs[0].1, None);
-    assert!(glyphs[0].2.is_some(), "первый глиф — на известной позиции");
+    assert!(
+        glyphs[0].2.is_some(),
+        "the first glyph is at a known position"
+    );
     assert_eq!(
         glyphs[1].2, None,
-        "после глифа без ширины позиция неизвестна"
+        "after a glyph without a width the position is unknown"
     );
     assert!(outcome.features.contains(&Feature::FontProgramMetrics));
 
@@ -379,8 +382,8 @@ fn unknown_widths_are_none_with_r8_feature() {
     let glyphs = text_shots(&sink);
     assert!(glyphs.iter().all(|glyph| glyph.1.is_none()), "{glyphs:?}");
     assert!(outcome.features.contains(&Feature::FontProgramMetrics));
-    // Отказ по CMap виден переписи (ревью диффа посадки 2, М3): «gs рисует, мы нет», как
-    // отказ шрифта рендера (Р5; там же, п. 6), не «готово».
+    // The CMap refusal is visible to the census (diff review of part 2, M3): 'gs draws, we do not',
+    // like the render font refusal (R5; the same place, item 6), not 'ready'.
     assert!(outcome.features.contains(&Feature::TextType0CMapRefused));
     assert_eq!(Feature::TextType0CMapRefused.task(), "gs draws, we do not");
 
@@ -406,29 +409,25 @@ fn hidden_page(content: &[u8]) -> Vec<u8> {
         .bytes()
 }
 
-/// Скрытый показ сдвигает позицию (ISO 32000-1 §8.11.3.1; gs — нет, замер О1 S1-12;
-/// стандарт сильнее gs — ревью диффа S1-18 шага 4, Н2): ширина 500 при 10 pt — 5.
-/// Скрытый `Td` действует.
+/// A hidden show shifts the position (ISO 32000-1 §8.11.3.1; gs does not, measurement O1 of S1-12;
+/// the standard is stronger than gs: diff review of S1-18 step 4, N2): the width 500 at 10 pt is 5.
+/// A hidden `Td` acts.
 #[test]
 fn hidden_text_moves_position_td_applies() {
     let (_, sink) = grab(&hidden_page(
         b"BT /F 10 Tf 10 10 Td /OC /oc1 BDC (A) Tj EMC (A) Tj ET",
     ));
     let glyphs = text_shots(&sink);
-    let visible = glyphs.last().expect("видимый глиф").2.expect("позиция");
-    assert_eq!(visible[4], 15.0, "скрытый Tj сдвинул");
+    let visible = glyphs.last().expect("a visible glyph").2.expect("position");
+    assert_eq!(visible[4], 15.0, "a hidden Tj shifted");
     let (_, sink) = grab(&hidden_page(
         b"BT /F 10 Tf 10 10 Td /OC /oc1 BDC 30 30 Td EMC (A) Tj ET",
     ));
-    let visible = text_shots(&sink)[0].2.expect("позиция");
-    assert_eq!(
-        (visible[4], visible[5]),
-        (40.0, 40.0),
-        "скрытый Td действует"
-    );
+    let visible = text_shots(&sink)[0].2.expect("position");
+    assert_eq!((visible[4], visible[5]), (40.0, 40.0), "a hidden Td works");
 }
 
-/// Пачка глифов — не больше 65 536 (бриф S1-12, п. 2).
+/// A glyph batch is not more than 65,536 (brief S1-12, item 2).
 #[test]
 fn text_batches_are_bounded() {
     let mut content = b"BT /F 1 Tf (".to_vec();
@@ -457,7 +456,8 @@ fn part(index: u32, offset: u64) -> Pos {
     }
 }
 
-/// Операнды начались в предыдущей части `/Contents`: span оператора — от первого операнда.
+/// The operands began in the previous `/Contents` part: the operator span is from the first
+/// operand.
 #[test]
 fn span_starts_in_previous_part() {
     let page = Page::parts(&[b"1 0 0 0 k 10 10", b"20 20 re f"], b"<<>>");
@@ -471,7 +471,7 @@ fn span_starts_in_previous_part() {
     assert_eq!(span.to, part(1, 8));
 }
 
-/// `BI…EI` — один span от `BI` до конца `EI`.
+/// `BI…EI` is one span from `BI` to the end of `EI`.
 #[test]
 fn inline_image_span_covers_bi_to_ei() {
     let content: &[u8] = b"q 1 0 0 1 0 0 cm BI /W 2 /H 2 /BPC 8 /CS /G ID \x00\x80\xc0\xff EI Q";
@@ -486,7 +486,8 @@ fn inline_image_span_covers_bi_to_ei() {
     assert_eq!((span.from.offset, span.to.offset), (bi, ei));
 }
 
-/// Span пути — операторы построения и рисования, без операторов состояния между ними.
+/// The span of a path: the construction and painting operators, without state operators between
+/// them.
 #[test]
 fn path_spans_skip_state_operators() {
     let content: &[u8] = b"10 10 m 1 0 0 0 k 50 50 l f";
@@ -499,7 +500,7 @@ fn path_spans_skip_state_operators() {
     assert_eq!(spans, vec![(0, 7), (18, 25), (26, 27)]);
 }
 
-/// `set_by` цвета — span установщика `scn`.
+/// The `set_by` of a colour is the span of the `scn` setter.
 #[test]
 fn color_set_by_points_to_setter() {
     let resources = [
@@ -516,8 +517,8 @@ fn color_set_by_points_to_setter() {
 
 // ---- inks ----
 
-/// `inks` пропускает повтор области с тем же входом: форма, вызванная дважды, исполняется
-/// один раз; `run` — дважды.
+/// `inks` skips the repeat of a region with the same input: a form called twice is executed once;
+/// `run` twice.
 #[test]
 fn inks_skips_repeated_scope() {
     let form_body = b"0 g 0 0 1 1 re f 0 0 1 1 re f";
@@ -532,22 +533,22 @@ fn inks_skips_repeated_scope() {
     assert_eq!(skipped.inks, run.inks);
 }
 
-// ---- Прозрачность: Р3 брифа S1-20 ----
+// ---- Transparency: R3 of brief S1-20 ----
 
-/// Снимок для Р3: состояние прозрачности в рисовании и поля областей.
+/// A snapshot for R3: the transparency state in the drawing and the region fields.
 #[derive(Default)]
 struct Glass {
-    /// (ca, CA, режим, маска есть, толщина линии) каждого рисования.
+    /// (ca, CA, mode, mask present, line width) of each drawing.
     paints: Vec<(f64, f64, Vec<u8>, bool, f64)>,
-    /// Вызывающий формы: (ca, CA, режим, маска есть, op).
+    /// The caller of a form: (ca, CA, mode, mask present, op).
     callers: Vec<(f64, f64, Vec<u8>, bool, bool)>,
-    /// Группы форм и страницы: (`/S /Transparency`, `/CS` есть, `/ColorSpace` есть).
+    /// The form and page groups: (`/S /Transparency`, `/CS` present, `/ColorSpace` present).
     groups: Vec<(bool, bool, bool)>,
-    /// Маски: (обтравка вызывающего — вся страница, группа: `/S /Transparency`).
+    /// The masks: (the caller's clip is the whole page, the group: `/S /Transparency`).
     masks: Vec<(bool, Option<bool>)>,
-    /// Глубина групп масок: их рисование не снимается.
+    /// The depth of mask groups: their drawing is not captured.
     in_mask: usize,
-    /// (`AIS`, `TK`) каждого рисования.
+    /// (`AIS`, `TK`) of each drawing.
     shapes: Vec<(bool, bool)>,
 }
 
@@ -616,11 +617,11 @@ impl Sink for Glass {
 fn glass(bytes: &[u8]) -> (Outcome, Glass) {
     let doc = open(bytes);
     let interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let mut sink = Glass::default();
-    let outcome = interpreter.run(&page, &mut sink).expect("прогон");
+    let outcome = interpreter.run(&page, &mut sink).expect("run");
     (outcome, sink)
 }
 
@@ -633,9 +634,9 @@ fn mask_group() -> Vec<u8> {
     )
 }
 
-/// Форма с группой прозрачности: внутри `ca`, `CA` — 1, Normal, маски нет (§11.6.6);
-/// вызывающий — в `Scope::Form`. Форма с `/Group /S /Foo` и без группы наследует
-/// состояние по стандарту; у первой — признак `group_subtype` (Р3 п. 2).
+/// A form with a transparency group: inside `ca`, `CA` are 1, Normal, no mask (§11.6.6); the caller
+/// is in `Scope::Form`. A form with `/Group /S /Foo` and without a group inherits the state by the
+/// standard; the first has the feature `group_subtype` (R3 item 2).
 #[test]
 fn form_group_resets_transparency_state() {
     let page = |group: &[u8]| {
@@ -672,8 +673,8 @@ fn form_group_resets_transparency_state() {
     }
 }
 
-/// `Scope::SoftMask`: обтравка вызывающего на момент `gs` и `/Group` формы маски (Р3
-/// п. 3); группы страницы и маски — любой словарь, `/ColorSpace` — отдельно (п. 1).
+/// `Scope::SoftMask`: the caller's clip at the moment of `gs` and the `/Group` of the mask form (R3
+/// item 3); the page and mask groups are any dictionary, `/ColorSpace` separately (item 1).
 #[test]
 fn mask_scope_and_group_dictionaries() {
     let bytes = |content: &[u8], group: &[u8], page_group: &[u8]| {
@@ -715,9 +716,9 @@ fn mask_scope_and_group_dictionaries() {
     assert_eq!(sink.masks, vec![(true, None)]);
 }
 
-/// ExtGState в порядке разбора gs: на неверном ключе разбор останавливается, ключи
-/// раньше него по порядку gs действуют, он и позже — нет, порядок записи не важен;
-/// неизвестный `/BM` — так же (Р3 п. 5).
+/// ExtGState in the gs parse order: at a wrong key the parse stops, the keys before it in the gs
+/// order act, it and later ones do not, the writing order is irrelevant; an unknown `/BM` is the
+/// same (R3 item 5).
 #[test]
 fn extgstate_stops_at_bad_key_in_gs_order() {
     let paint = |keys: &str| {
@@ -733,12 +734,12 @@ fn extgstate_stops_at_bad_key_in_gs_order() {
         (
             ca,
             stroke,
-            String::from_utf8(blend).expect("имя"),
+            String::from_utf8(blend).expect("name"),
             width,
             !outcome.repairs.is_empty(),
         )
     };
-    // Неизвестный `/BM` гасит и `AIS`, `TK` (`research/22` §16).
+    // An unknown `/BM` silences `AIS`, `TK` too (`research/22` §16).
     let (_, sink) = glass(
         &Page::new(
             b"/E gs 0 0 0 1 k 0 0 50 50 re f",
@@ -747,14 +748,14 @@ fn extgstate_stops_at_bad_key_in_gs_order() {
         .bytes(),
     );
     assert_eq!(sink.shapes, vec![(false, true)]);
-    // Порядок записи не важен.
+    // The writing order is irrelevant.
     for keys in [
         "/LW 7 /BM /Foo /ca 0.5 /CA 0.5",
         "/CA 0.5 /ca 0.5 /BM /Foo /LW 7",
     ] {
         assert_eq!(paint(keys), (0.3, 1.0, "Screen".into(), 7.0, true));
     }
-    // /SA неверный гасит /BM, /CA, /ca, но не /LW; /CA неверный — /ca, но не /BM.
+    // A wrong /SA silences /BM, /CA, /ca, but not /LW; a wrong /CA silences /ca, but not /BM.
     assert_eq!(
         paint("/SA 1 /LW 7 /BM /Multiply /ca 0.5"),
         (0.3, 1.0, "Screen".into(), 7.0, true)
@@ -763,20 +764,20 @@ fn extgstate_stops_at_bad_key_in_gs_order() {
         paint("/CA /x /BM /Multiply /ca 0.5"),
         (0.3, 1.0, "Multiply".into(), 1.0, true)
     );
-    // Вне [0, 1] — зажим с замечанием, разбор идёт дальше.
+    // Outside [0, 1] is a clamp with a remark, the parse goes on.
     assert_eq!(
         paint("/ca 1.5 /CA -1"),
         (1.0, 0.0, "Screen".into(), 1.0, true)
     );
-    // Без ошибок — всё действует.
+    // Without errors everything acts.
     assert_eq!(
         paint("/LW 7 /BM /Multiply /ca 0.5 /CA 0.5"),
         (0.5, 0.5, "Multiply".into(), 7.0, false)
     );
 }
 
-/// `/SMask` именем найденного ресурса и не именем, не словарём — ключ пропущен, маска
-/// прежняя (класс 2); имя без ресурса — остановка разбора (Г).
+/// `/SMask` as the name of a found resource and neither a name nor a dictionary: the key is
+/// skipped, the mask is the previous one (class 2); a name without a resource is a parse stop (G).
 #[test]
 fn soft_mask_by_name_keeps_mask() {
     let run = |second: &str| {
@@ -799,8 +800,8 @@ fn soft_mask_by_name_keeps_mask() {
     assert_eq!(run("/SMask 5"), (0.5, true, vec!["pdf.content"]));
     assert_eq!(run("/SMask /Nope"), (1.0, true, vec!["pdf.gs_repair"]));
     assert_eq!(run("/SMask /None"), (0.5, false, Vec::<&str>::new()));
-    // Словарь при разборе не проверяется, разбор идёт дальше: `/S` неизвестный — маска
-    // (Luminosity), без `/G` — маски нет, прежняя снята; оба — Г.
+    // The dictionary is not checked at parse, the parse goes on: an unknown `/S` is a mask
+    // (Luminosity), without `/G` there is no mask, the previous one is removed; both: G.
     assert_eq!(
         run("/SMask <</S /Foo /G 18 0 R>>"),
         (0.5, true, vec!["pdf.gs_repair"])
@@ -811,7 +812,7 @@ fn soft_mask_by_name_keeps_mask() {
     );
 }
 
-/// Признаки Р3 п. 8 и `group_space`: из входа.
+/// The features of R3 item 8 and `group_space`: from the input.
 #[test]
 fn transparency_features() {
     let features = |bytes: Vec<u8>| glass(&bytes).0.features;
@@ -825,7 +826,7 @@ fn transparency_features() {
         features(Page::new(fill, ext("/BM [/Foo /SoftLight]").as_bytes()).bytes())
             .contains(&Feature::SoftLight)
     );
-    // Массив — первое известное имя (Р3 п. 5).
+    // An array: the first known name (R3 item 5).
     assert!(
         features(Page::new(fill, ext("/BM [/Foo /Multiply]").as_bytes()).bytes())
             .contains(&Feature::BlendMode)
@@ -834,7 +835,7 @@ fn transparency_features() {
         !features(Page::new(fill, ext("/BM [/Foo]").as_bytes()).bytes())
             .contains(&Feature::BlendMode)
     );
-    // Изображение с /SMask: при маске состояния — признак, без маски — нет.
+    // An image with /SMask: under a state mask a feature, without a mask none.
     let image = |content: &[u8]| {
         Page::new(
             content,
@@ -859,7 +860,7 @@ fn transparency_features() {
     };
     assert!(features(image(b"/E gs /Im Do")).contains(&Feature::ImageSmaskInMask));
     assert!(!features(image(b"/Im Do")).contains(&Feature::ImageSmaskInMask));
-    // Пространство группы без модели: изолированная группа формы и группа страницы.
+    // A group space without a model: an isolated form group and a page group.
     let group = |form_group: &[u8], page_group: &[u8]| {
         features(
             Page::new(b"/F Do", b"<</XObject <</F 10 0 R>>>>")
@@ -894,9 +895,9 @@ fn transparency_features() {
     assert!(!group(b"", b" /Group <</S /Transparency /CS /DeviceRGB>>"));
 }
 
-/// `inks` исполняет группы масок: их признаки — в переписи, как у `run` (Р3 п. 7).
-/// Группа маски рисуется в состоянии, снятом при `gs` (шаг 6, `research/27` §18.3 п. 6):
-/// повтор с тем же состоянием `inks` пропускает, с другим цветом вызывающего — нет.
+/// `inks` executes mask groups: their features are in the census, as in `run` (R3 item 7). A mask
+/// group is drawn in the state taken at `gs` (step 6, `research/27` §18.3 item 6): a repeat with
+/// the same state `inks` skips, with another colour of the caller it does not.
 #[test]
 fn inks_reads_mask_groups() {
     let page = |content: &[u8]| {
@@ -922,9 +923,9 @@ fn inks_reads_mask_groups() {
     let fast = inks(&same).expect("inks");
     assert!(run.features.contains(&Feature::ShadingAxial));
     assert_eq!(fast.features, run.features);
-    // Повтор группы маски с тем же входом `inks` пропускает.
+    // A repeat of a mask group with the same input `inks` skips.
     assert!(fast.spent.operators < run.spent.operators);
-    // Цвет вызывающего сменился (DeviceGray → DeviceCMYK): вход группы другой.
+    // The caller's colour changed (DeviceGray → DeviceCMYK): the group input is different.
     let other = page(b"/E gs 0 0 0 1 k 0 0 50 50 re f /E gs");
     let (run, _) = glass(&other);
     let fast = inks(&other).expect("inks");
@@ -932,10 +933,10 @@ fn inks_reads_mask_groups() {
     assert_eq!(fast.spent.operators, run.spent.operators);
 }
 
-/// Виды без модели S1-20 — задача «R10+», признаки компоновщика — «R10» (бриф Р13,
-/// шаг 4: `missing()` знает «R10+ (S1-20)»). В части 1 те же виды временно стояли у
-/// задачи R10 (промежуточное ревью диффа S1-20, п. 1). `image_smask_in_mask` — «R10» с
-/// шага 5а (рисуется по стандарту); `soft_light` — «R10» с посадки 1 S1-49.
+/// The kinds without a model of S1-20 are the task 'R10+', the compositor features are 'R10' (brief
+/// R13, step 4: `missing()` knows 'R10+ (S1-20)'). In part 1 the same kinds temporarily stood under
+/// the task R10 (intermediate diff review of S1-20, item 1). `image_smask_in_mask` is 'R10' since
+/// step 5a (drawn by the standard); `soft_light` is 'R10' since part 1 of S1-49.
 #[test]
 fn transparency_features_tasks() {
     for feature in [Feature::GroupSubtype, Feature::GroupSpace] {
@@ -952,10 +953,10 @@ fn transparency_features_tasks() {
     }
 }
 
-/// Ключи после места остановки разбора gs не читает: их замечаний и загрузки `/Font`
-/// нет — итог тот же, что у словаря без них, при любом порядке записи; шрифт, не
-/// загруженный до остановки, сам останавливает разбор на `/Font`, со своим текстом
-/// (`research/22` §16.1–§16.2; промежуточное ревью диффа S1-20, п. 5).
+/// The keys after the place where gs stops the parse are not read: their remarks and the loading of
+/// `/Font` do not exist, the outcome is the same as for a dictionary without them, in any writing
+/// order; a font not loaded before the stop itself stops the parse at `/Font`, with its own text
+/// (`research/22` §16.1–§16.2; intermediate diff review of S1-20, item 5).
 #[test]
 fn extgstate_keys_after_stop_are_silent() {
     let run = |keys: &str| {
@@ -996,8 +997,8 @@ fn extgstate_keys_after_stop_are_silent() {
             "{after} {stop}"
         );
     }
-    // Загрузка шрифта видна в удержанном (`Spent::held`): без остановки загружаемый
-    // шрифт стоит больше незагружаемого, после остановки — столько же.
+    // The font loading is visible in what is held (`Spent::held`): without a stop a loadable font
+    // costs more than an unloadable one, after a stop the same.
     let held = |keys: &str| run(keys).0.spent.held;
     let widths = "500 ".repeat(1000);
     let loadable = format!(
@@ -1010,7 +1011,7 @@ fn extgstate_keys_after_stop_are_silent() {
         held(&format!("/LW /Foo {loadable}")),
         held(&format!("/LW /Foo {unloadable}"))
     );
-    // Шрифт не загружен, остановки до него нет: остановка на `/Font`, `ca` не действует.
+    // The font is not loaded, no stop before it: a stop at `/Font`, `ca` does not act.
     let (notes, ca) = said(&format!("{font} /ca 0.5"));
     assert_eq!(ca, 1.0);
     assert!(
@@ -1021,10 +1022,9 @@ fn extgstate_keys_after_stop_are_silent() {
     );
 }
 
-// ---- Бриф S1-15, Р10 ----
+// ---- Brief S1-15, R10 ----
 
-/// Состояние на рисовании: ширина линии, подгонка обводки, оверпринт (заливка,
-/// обводка, OPM).
+/// The state at drawing: the line width, the stroke adjustment, the overprint (fill, stroke, OPM).
 type Snapshot = (f64, Option<bool>, (bool, bool, u8));
 
 #[derive(Default)]
@@ -1051,18 +1051,18 @@ fn states(dict: &str) -> (Outcome, Vec<Snapshot>) {
     let bytes = Page::new(b"/E gs 0 0 1 1 re f", resources.as_bytes()).bytes();
     let doc = open(&bytes);
     let interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let mut sink = States::default();
-    let outcome = interpreter.run(&page, &mut sink).expect("прогон");
+    let outcome = interpreter.run(&page, &mut sink).expect("run");
     (outcome, sink.0)
 }
 
-/// `/OPM` по порядку разбора gs (`research/22` §16.1, замер 225 из 225; бриф S1-15,
-/// Р10 п. 9 в замене координатора): неверный `/OPM` останавливает разбор — ключи до
-/// него по порядку gs (`LW`, `OP`, `op`) действуют, `/OPM` и после него (`SA`) — нет,
-/// в каком бы порядке они ни были записаны; жалоба — починка.
+/// `/OPM` in the gs parse order (`research/22` §16.1, measurement 225 of 225; brief S1-15, R10 item
+/// 9 in the coordinator's replacement): a wrong `/OPM` stops the parse: the keys before it in the
+/// gs order (`LW`, `OP`, `op`) act, `/OPM` and later ones (`SA`) do not, in whatever order they are
+/// written; the complaint is a repair.
 #[test]
 fn opm_stops_extgstate_in_gs_order() {
     for dict in [
@@ -1082,13 +1082,13 @@ fn opm_stops_extgstate_in_gs_order() {
             outcome.repairs
         );
     }
-    // `/op` раньше `/OPM`: действует, `OP` ставит только обводку.
+    // `/op` before `/OPM`: acts, `OP` sets only the stroke.
     let (_, shots) = states("<</OPM 2 /op false /OP true>>");
     assert_eq!(shots, [(1.0, None, (false, true, 0))]);
 }
 
-/// `/OPM` — целое по младшим 32 битам, `1.0` — с записью `pdf.content` (`research/22`
-/// §16.2, замер).
+/// `/OPM` is an integer by the low 32 bits, `1.0` comes with a `pdf.content` record (`research/22`
+/// §16.2, measurement).
 #[test]
 fn opm_integer_rules() {
     for (dict, content) in [
@@ -1107,9 +1107,9 @@ fn opm_integer_rules() {
     }
 }
 
-/// Ёмкость S (`research/23` §1.1; бриф S1-15, Р10 п. 2): пустое имя, `N`, `No`, `Non`
-/// входят; точные процессные, `None`, `All` — нет; считается и при первой `All`. Пустое
-/// имя, `N`, `No`, `Non` — плашки (S1-50 Ц5а, ISO 32000-2 §8.6.6.4).
+/// The capacity S (`research/23` §1.1; brief S1-15, R10 item 2): the empty name, `N`, `No`, `Non`
+/// are included; the exact process names, `None`, `All` are not; it is counted at a first `All`
+/// too. The empty name, `N`, `No`, `Non` are spot colourants (S1-50 Ts5a, ISO 32000-2 §8.6.6.4).
 #[test]
 fn capacity_counts_like_gs() {
     let names = ["", "N", "No", "Non", "SpotA", "None", "All", "Cyan", "cyan"];
@@ -1121,28 +1121,29 @@ fn capacity_counts_like_gs() {
         ));
     }
     let resources = format!("<</ColorSpace <<{spaces}>>>>");
-    // Регистрация SpotA: ёмкость — пустое, N, No, Non, SpotA, cyan.
+    // The registration of SpotA: the capacity is empty, N, No, Non, SpotA, cyan.
     let outcome = inks(&Page::new(b"/S4 cs 1 scn 0 0 1 1 re f", resources.as_bytes()).bytes())
-        .expect("краски");
+        .expect("colourants");
     assert_eq!(outcome.inks.capacity, Some(6));
     assert_eq!(spots(&outcome), ["SpotA"]);
-    // Только `All`: ёмкость считается, плашек нет.
+    // Only `All`: the capacity is counted, no spot colourants.
     let outcome = inks(&Page::new(b"/S6 cs 0.5 scn 0 0 1 1 re f", resources.as_bytes()).bytes())
-        .expect("краски");
+        .expect("colourants");
     assert_eq!(outcome.inks.capacity, Some(6));
     assert!(outcome.inks.all);
     assert!(outcome.inks.spots.is_empty());
-    // Пустое имя, `N`, `No`, `Non` регистрируются плашками; `None` — нет.
+    // The empty name, `N`, `No`, `Non` are registered as spot colourants; `None` is not.
     let content = b"/S0 cs 1 scn /S1 cs 1 scn /S2 cs 1 scn /S3 cs 1 scn /S5 cs 1 scn 0 0 1 1 re f";
-    let outcome = inks(&Page::new(content, resources.as_bytes()).bytes()).expect("краски");
+    let outcome = inks(&Page::new(content, resources.as_bytes()).bytes()).expect("colourants");
     assert_eq!(spots(&outcome), ["", "N", "No", "Non"]);
     assert_eq!(outcome.inks.capacity, Some(6));
 }
 
-/// S1-50 Ц5а (ISO 32000-2 §8.6.6.4: особые имена — только `All` и `None`): Separation с
-/// пустым именем, `N`, `No`, `Non` и компоненты DeviceN с такими именами — плашки, заметки
-/// `pdf.gs_reading` о них нет (расхождение с gs несёт счёт вида Ц5 рендера). Бывшие строки
-/// набора `table` `sep_empty_name`, `sep_n`, `sep_no`, `sep_non`, `devn_none_prefixes`.
+/// S1-50 Ts5a (ISO 32000-2 §8.6.6.4: the special names are only `All` and `None`): a Separation
+/// with an empty name, `N`, `No`, `Non` and DeviceN components with such names are spot colourants,
+/// there is no `pdf.gs_reading` note about them (the difference from gs is carried by the Ts5 kind
+/// count of the render). The former rows of the set `table` are `sep_empty_name`, `sep_n`,
+/// `sep_no`, `sep_non`, `devn_none_prefixes`.
 #[test]
 fn none_prefix_names_are_inks() {
     let f1 = "<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1>>";
@@ -1195,7 +1196,7 @@ fn none_prefix_names_are_inks() {
             ),
         );
         let bytes = page.bytes();
-        let outcome = inks(&bytes).expect("краски");
+        let outcome = inks(&bytes).expect("colourants");
         assert_eq!(spots(&outcome), want, "{spaces}");
         let (outcome, _) = run(&bytes);
         assert!(
@@ -1209,11 +1210,10 @@ fn none_prefix_names_are_inks() {
     }
 }
 
-/// Перенос (бриф S1-15, Р10 п. 10, замер П1; ответ координатора 1): действующий
-/// `/TR2`, а без него `/TR`, с функцией — признак `transfer` (`R5+`);
-/// `/Identity`, `/TR2 /Default` — нет; `/TR2` перекрывает `/TR` (`research/22`
-/// §16.1); после неверного `/OPM` перенос не читается (§16.1); `/TR /Default` —
-/// жалоба gs, не признак.
+/// Transfer (brief S1-15, R10 item 10, measurement P1; the coordinator's answer 1): the effective
+/// `/TR2`, and without it `/TR`, with a function is the feature `transfer` (`R5+`); `/Identity`,
+/// `/TR2 /Default` are not; `/TR2` overrides `/TR` (`research/22` §16.1); after a wrong `/OPM` the
+/// transfer is not read (§16.1); `/TR /Default` is a gs complaint, not a feature.
 #[test]
 fn transfer_feature() {
     let f = "<</FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 2>>";
@@ -1228,8 +1228,8 @@ fn transfer_feature() {
         ("<</TR2 /Default>>".to_string(), false, false),
         ("<</TR /Default>>".to_string(), false, true),
         (format!("<</OPM 2 /TR {f}>>"), false, true),
-        // Промежуточное ревью диффа S1-15, п. 4: массив без функции — не перенос;
-        // остановка на `/LC` раньше `/TR`.
+        // Intermediate diff review of S1-15, item 4: an array without a function is not a transfer;
+        // a stop at `/LC` before `/TR`.
         (
             "<</TR [/Identity /Identity /Identity /Identity]>>".to_string(),
             false,
@@ -1255,11 +1255,11 @@ fn transfer_feature() {
     assert_eq!(Feature::Transfer.task(), "R5+");
 }
 
-/// Остановки разбора на параметрах устройства (`research/22` §16.2; промежуточное
-/// ревью диффа S1-15, п. 4, замер ревьюера): неверный тип `BG`, `BG2`, `UCR`, `UCR2`,
-/// функция не с одним выходом, `/HT` с именем, кроме `/Default`, — ключи после них по
-/// порядку gs (`SA`) не действуют, до них (`LW`) — действуют; жалоба — починка.
-/// Недопустимое имя — жалоба без остановки.
+/// Parse stops on device parameters (`research/22` §16.2; intermediate diff review of S1-15, item
+/// 4, the reviewer's measurement): a wrong type of `BG`, `BG2`, `UCR`, `UCR2`, a function not with
+/// one output, `/HT` with a name other than `/Default`: the keys after them in the gs order (`SA`)
+/// do not act, those before them (`LW`) do; the complaint is a repair. An invalid name is a
+/// complaint without a stop.
 #[test]
 fn device_params_stop_like_gs() {
     let two = "<</FunctionType 2 /Domain [0 1] /C0 [0 0] /C1 [1 1] /N 1>>";
@@ -1277,7 +1277,7 @@ fn device_params_stop_like_gs() {
         ("/UCR2 /Foo".to_string(), false, true),
         ("/HT /Default".to_string(), false, false),
         ("/HT 5".to_string(), false, true),
-        // `BG` при `BG2` не читается вовсе.
+        // `BG` with `BG2` is not read at all.
         ("/BG 5 /BG2 /Default".to_string(), false, false),
     ] {
         let (outcome, shots) = states(&format!("<</LW 3 {value} /SA false>>"));
@@ -1292,9 +1292,9 @@ fn device_params_stop_like_gs() {
     }
 }
 
-/// Первая регистрация плашек базы Indexed (Р10 п. 11): копия базы — одна на
-/// регистрацию, у всех её плашек — один `Arc` (промежуточное ревью диффа S1-15, п. 6);
-/// компоненты — по порядку имён.
+/// The first registration of the spot colourants of an Indexed base (R10 item 11): the copy of the
+/// base is one per registration, all its spot colourants share one `Arc` (intermediate diff review
+/// of S1-15, item 6); the components are in name order.
 #[test]
 fn indexed_base_copied_once_per_registration() {
     let resources = b"<</ColorSpace <</I [/Indexed [/DeviceN [/SpotA /SpotB /SpotC] /DeviceCMYK \
@@ -1307,7 +1307,7 @@ fn indexed_base_copied_once_per_registration() {
         .inks
         .first
         .iter()
-        .map(|first| first.as_ref().expect("первая регистрация"))
+        .map(|first| first.as_ref().expect("the first registration"))
         .collect();
     assert!(matches!(
         &*first[0].space,

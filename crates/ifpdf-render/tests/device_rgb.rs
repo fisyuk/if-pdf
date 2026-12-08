@@ -1,16 +1,16 @@
-//! S1-71 П1, шаг 3 п. 6: рендер на устройство RGB или серого (`Options::process`).
+//! S1-71 P1, step 3 item 6: the render to an RGB or gray device (`Options::process`).
 //!
-//! Синтетика М1–М17, М19–М25 (`docs/tasks/S1-71/design.md`, «Замер gs»): страница
-//! 10 × 10 pt (М25 — 72 × 72), прямоугольник на всю страницу, значение — центральный
-//! пиксель. Колонки: `png16m` — `Rgb`, `pngalpha` — `Rgb` + `alpha`, `pnggray` — `Gray`.
-//! Ожидания — числа gs, кроме классов брифа: М22 с тонами 1 0 равна М4 (К4), М24 на
-//! `Gray` — как без `/OP` (К5), М25 — 146 ± 1.
+//! The synthetics M1–M17, M19–M25 (`docs/tasks/S1-71/design.md`, 'The gs measurement'): a 10 × 10
+//! pt page (M25 — 72 × 72), a rectangle over the whole page, the value is the central pixel.
+//! Columns: `png16m` — `Rgb`, `pngalpha` — `Rgb` + `alpha`, `pnggray` — `Gray`. The expectations
+//! are the gs numbers, except the brief's classes: M22 with tints 1 0 equals M4 (K4), M24 on `Gray`
+//! — as without `/OP` (K5), M25 — 146 ± 1.
 //!
-//! The dumps `synth_dump` and `corpus_dump` are deleted (S1-81-P5, audit B10): their output
-//! is recorded in the closed task S1-71.
+//! The dumps `synth_dump` and `corpus_dump` are deleted (S1-81-P5, audit B10): their output is
+//! recorded in the closed task S1-71.
 //!
-//! Catches: a wrong value or a panic of the device (`Rgb`, `Gray`) render paths; axes:
-//! device — the conversion to the device space, hostile inputs — the error paths on it.
+//! Catches: a wrong value or a panic of the device (`Rgb`, `Gray`) render paths; axes: device — the
+//! conversion to the device space, hostile inputs — the error paths on it.
 
 mod common;
 
@@ -23,7 +23,7 @@ const GREY: &[u8] = include_bytes!("../../ifpdf-color/profiles/sGrey-v4.icc");
 const SRGB: &[u8] = include_bytes!("../../ifpdf-color/profiles/sRGB.icc");
 const COATED: &[u8] = include_bytes!("../../ifpdf-color/profiles/ISOcoated_v2_bas.ICC");
 
-/// Колонка замера gs.
+/// A gs measurement column.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Col {
     /// `png16m`.
@@ -34,7 +34,8 @@ enum Col {
     Gray,
 }
 
-/// Профили замера: sGrey, sRGB, ISOcoated; вывод — `output` или sRGB (`Gray` — sGrey).
+/// The measurement profiles: sGrey, sRGB, ISOcoated; the output — `output` or sRGB (`Gray` —
+/// sGrey).
 fn options(col: Col, output: Option<&[u8]>) -> Options {
     let mut o = Options::new(72);
     let out: &[u8] = output.unwrap_or(if col == Col::Gray { GREY } else { SRGB });
@@ -53,7 +54,7 @@ fn options(col: Col, output: Option<&[u8]>) -> Options {
     o
 }
 
-/// Центральный пиксель: значения плоскостей по порядку.
+/// The central pixel: the plane values in order.
 fn center(plates: &Plates) -> Vec<u8> {
     let (w, h) = (plates.width as usize, plates.height as usize);
     let at = (h / 2) * w + w / 2;
@@ -69,7 +70,7 @@ fn center(plates: &Plates) -> Vec<u8> {
 
 fn render(pdf: &[u8], options: &Options) -> Result<Plates, ifpdf_render::Error> {
     let doc = open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page is readable");
     ifpdf_render::render(&doc, &page, options).map(|r| r.plates)
 }
 
@@ -78,7 +79,7 @@ fn pixel(pdf: &[u8], col: Col) -> Vec<u8> {
     center(&plates)
 }
 
-/// Страница `size` × `size` pt.
+/// A `size` × `size` pt page.
 fn page(size: u32, resources: &str, content: &str) -> Pdf {
     let mut pdf = Pdf::new(&format!("0 0 {size} {size}"), content);
     pdf.resources = resources.into();
@@ -89,7 +90,7 @@ const RECT: &str = "0 0 10 10 re f";
 const GS_HALF: &str = "/ExtGState << /G0 << /ca 0.5 >> >>";
 const OP_ON: &str = "/ExtGState << /OP << /OP true /op true /OPM 1 >> >>";
 
-/// Форма 5 0 R с изолированной группой `/CS space` и содержимым `content`.
+/// Form 5 0 R with an isolated group `/CS space` and the content `content`.
 fn in_group(space: &str, resources: &str, content: &str) -> Pdf {
     let mut pdf = page(10, "/XObject << /Fm0 5 0 R >>", "/Fm0 Do");
     pdf.objects = vec![stream(
@@ -102,7 +103,7 @@ fn in_group(space: &str, resources: &str, content: &str) -> Pdf {
     pdf
 }
 
-/// Ожидания: `png16m`, `pnggray`, `pngalpha` (`None` — не замерено).
+/// Expectations: `png16m`, `pnggray`, `pngalpha` (`None` — not measured).
 struct Case {
     name: String,
     pdf: Pdf,
@@ -138,8 +139,8 @@ fn sep(name: &str, alt: &str, c0: &str, c1: &str) -> String {
     )
 }
 
-/// NChannel М22: `[/Cyan /Spot]`, Process DeviceCMYK, запасное — CMYK 0 0 1 0, у `Spot` —
-/// 0 1 0 0.
+/// NChannel M22: `[/Cyan /Spot]`, Process DeviceCMYK, the alternate is CMYK 0 0 1 0, `Spot` has 0 1
+/// 0 0.
 fn m22(tones: &str) -> Pdf {
     let mut pdf = page(
         10,
@@ -156,8 +157,8 @@ fn m22(tones: &str) -> Pdf {
     pdf
 }
 
-/// NChannel М23: `[/Red /Green /Blue /Spot]`, Process DeviceRGB, записи `/Colorants` у
-/// `Spot` нет; запасное — RGB 0 0 1.
+/// NChannel M23: `[/Red /Green /Blue /Spot]`, Process DeviceRGB, `Spot` has no `/Colorants` entry;
+/// the alternate is RGB 0 0 1.
 fn m23(tones: &str) -> Pdf {
     let mut pdf = page(
         10,
@@ -177,7 +178,7 @@ const CAL_RGB: &str = "/DefaultRGB [/CalRGB << /WhitePoint [0.9505 1 1.089] /Gam
                        /Matrix [0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722 0.9505] >>]";
 const CAL_GRAY: &str = "/DefaultGray [/CalGray << /WhitePoint [0.9505 1 1.089] /Gamma 1.8 >>]";
 
-/// Синтетика М1–М17, М19–М25 с ожиданиями gs (`design.md`, «Замер gs»).
+/// The synthetics M1–M17, M19–M25 with gs expectations (`design.md`, 'The gs measurement').
 fn synthetic() -> Vec<Case> {
     let op16 = format!("1 0 0 0 k {RECT} /OP gs 0 1 0 0 k {RECT}");
     let mut m12 = page(10, GS_HALF, &format!("/G0 gs 1 0 0 rg {RECT}"));
@@ -335,7 +336,7 @@ fn synthetic() -> Vec<Case> {
             None,
         ));
     }
-    // К4: движок рисует NChannel с `/Process` по компонентам — тона 1 0 равны М4.
+    // K4: the engine draws an NChannel with `/Process` by components — the tints 1 0 equal M4.
     cases.push(case(
         "m22a",
         m22("1 0"),
@@ -343,9 +344,9 @@ fn synthetic() -> Vec<Case> {
         Some(137),
         None,
     ));
-    // К4: тона 0 1 — краска `Spot` по записи `/Colorants` (запасное 0 1 0 0), 1 1 — обе
-    // компоненты смешаны; числа движка — `measurements.md`, «Синтетика — движок и gs»
-    // (gs — запасное целиком, 255 237 0 и 237).
+    // K4: the tints 0 1 — the colourant `Spot` by the `/Colorants` entry (the alternate 0 1 0 0), 1
+    // 1 — both components are mixed; the engine numbers — `measurements.md`, 'Synthetics — the
+    // engine and gs' (gs — the whole alternate, 255 237 0 and 237).
     cases.push(case(
         "m22b",
         m22("0 1"),
@@ -360,8 +361,9 @@ fn synthetic() -> Vec<Case> {
         Some(51),
         None,
     ));
-    // Группа страницы шире или уже устройства (шаг 2 п. 2: 1 → 3, 3 → 1, 4 → 1), `ca`
-    // 0,5; числа gs 10.08.0 — замер ревьюера, `review.md`, «Ревью диффа П1», п. 3.
+    // A page group wider or narrower than the device (step 2 item 2: 1 → 3, 3 → 1, 4 → 1), `ca`
+    // 0.5; the gs 10.08.0 numbers are the reviewer's measurement, `review.md`, 'Diff review P1',
+    // item 3.
     let cmyk = format!("/G0 gs 0.07 0.93 0.51 0.33 k {RECT}");
     for (name, space, content, rgb, gray) in [
         (
@@ -392,7 +394,7 @@ fn synthetic() -> Vec<Case> {
     ] {
         cases.push(case(name, m23(tones), Some([0, 0, 255]), Some(70), None));
     }
-    // К5: оверпринт в CMYK-группе на `Gray` не исполняется — 118, как без `/OP`.
+    // K5: overprint in a CMYK group on `Gray` is not executed — 118, as without `/OP`.
     cases.push(case(
         "m24op",
         in_group("/DeviceCMYK", OP_ON, &op16),
@@ -414,8 +416,8 @@ fn synthetic() -> Vec<Case> {
     cases
 }
 
-/// М25 (`/DefaultRGB` и `/DefaultGray` через CIE): 146 ± 1 на всех каналах; без
-/// `/Default*` — 127.
+/// M25 (`/DefaultRGB` and `/DefaultGray` through CIE): 146 ± 1 on all channels; without `/Default*`
+/// — 127.
 fn m25() -> Vec<(&'static str, Pdf, u8, u8)> {
     let rect = "0 0 72 72 re f";
     vec![
@@ -448,8 +450,8 @@ fn m25() -> Vec<(&'static str, Pdf, u8, u8)> {
     ]
 }
 
-/// К1: синтетика — значения движка равны ожиданиям побайтно на `Rgb`, `Gray`, `Rgb` +
-/// `alpha`.
+/// K1: the synthetics — the engine values equal the expectations byte for byte on `Rgb`, `Gray`,
+/// `Rgb` + `alpha`.
 #[test]
 fn synthetic_matches_gs() {
     let mut bad = Vec::new();
@@ -495,11 +497,11 @@ fn default_spaces_by_cie() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Матричный RGB: первичные цвета и белая точка `sRGB.icc`, кривые — гамма 1,8 (`curv` с
-/// одним значением u8Fixed8 461/256); Profile ID обнулён.
+/// A matrix RGB: the primaries and the white point of `sRGB.icc`, the curves — gamma 1.8 (a `curv`
+/// with one u8Fixed8 value 461/256); the Profile ID is zeroed.
 fn gamma18_rgb() -> Vec<u8> {
     let mut p = SRGB.to_vec();
-    // Тег — с границы 4 байт (ICC.1 §7.3.1).
+    // A tag — from a 4-byte boundary (ICC.1 §7.3.1).
     p.resize(p.len().next_multiple_of(4), 0);
     let at = p.len();
     p.extend(b"curv\0\0\0\0");
@@ -520,9 +522,9 @@ fn gamma18_rgb() -> Vec<u8> {
     p
 }
 
-/// Свой тест М10: группа страницы ICCBased RGB с гаммой 1,8 — смешение в пространстве
-/// группы, затем перевод 3 → 3 в sRGB: (1, 0,5, 0,5) группы — R ≥ 254, G и B в [140, 152]
-/// (расчёт ≈ 146). Без перевода — М10 (255, 127, 127).
+/// The own test M10: a page group ICCBased RGB with gamma 1.8 — blending in the group space, then
+/// the conversion 3 → 3 into sRGB: the group's (1, 0.5, 0.5) — R ≥ 254, G and B in [140, 152] (the
+/// calculation ≈ 146). Without the conversion — M10 (255, 127, 127).
 #[test]
 fn icc_page_group_converts_three_to_three() {
     let profile = gamma18_rgb();
@@ -537,17 +539,17 @@ fn icc_page_group_converts_three_to_three() {
     );
 }
 
-/// Откат «DeviceRGB на `Rgb` идёт связью»: профиль устройства — матричный RGB с гаммой
-/// 1,8; DeviceRGB без перевода — `0.5 0.5 0.5 rg` даёт 127.
+/// The rollback 'DeviceRGB on `Rgb` goes by a link': the device profile is a matrix RGB with gamma
+/// 1.8; DeviceRGB without conversion — `0.5 0.5 0.5 rg` gives 127.
 #[test]
 fn device_rgb_without_link() {
     let profile = gamma18_rgb();
     let pdf = fill("0.5 0.5 0.5 rg").bytes();
-    let plates = render(&pdf, &options(Col::Rgb, Some(&profile))).expect("рендер");
+    let plates = render(&pdf, &options(Col::Rgb, Some(&profile))).expect("render");
     assert_eq!(center(&plates), [127, 127, 127]);
 }
 
-/// DeviceN из одних `None` ничего не рисует (§8.6.6.5), запасное не берётся.
+/// A DeviceN of only `None` draws nothing (§8.6.6.5), the alternate is not taken.
 #[test]
 fn devicen_of_none_paints_nothing() {
     let mut pdf = page(
@@ -564,8 +566,8 @@ fn devicen_of_none_paints_nothing() {
     assert_eq!(pixel(&bytes, Col::Gray), [220]);
 }
 
-/// Множество закрашенного: пиксели, где хоть одна плоскость не белая (`Rgb`, `Gray`) или
-/// не пустая (`Cmyk`).
+/// The painted set: pixels where at least one plane is not white (`Rgb`, `Gray`) or not empty
+/// (`Cmyk`).
 fn painted(plates: &Plates, additive: bool) -> Vec<bool> {
     let n = (plates.width * plates.height) as usize;
     let blank = if additive { 255 } else { 0 };
@@ -579,9 +581,9 @@ fn painted(plates: &Plates, additive: bool) -> Vec<bool> {
         .collect()
 }
 
-/// Шесть строк текста TrueType (`pdfetest-sans.ttf`) 5,5…13,7 pt с дробными началами на
-/// странице 240 × 112 pt; `pre` — содержимое до текста, `resources` — ресурсы сверх шрифта.
-/// Справа внизу (x 120…240, y 0…20) текста нет.
+/// Six lines of TrueType text (`pdfetest-sans.ttf`) 5.5…13.7 pt with fractional starts on a 240 ×
+/// 112 pt page; `pre` — the content before the text, `resources` — the resources beyond the font.
+/// At the bottom right (x 120…240, y 0…20) there is no text.
 fn text_page(pre: &str, resources: &str) -> Vec<u8> {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../ifpdf-font/tests/fixtures/pdfetest-sans.ttf");
@@ -610,33 +612,33 @@ fn text_page(pre: &str, resources: &str) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Н1 шага 4 (`measurements.md`): на странице без прозрачности gs компоновщик не включает,
-/// и глиф TrueType ставится битмапом, как на CMYK; правило Т1 (контур с заливкой «центр»)
-/// — только где компоновщик включил бы gs. Отношение: покрытие текста на `Rgb` и `Gray`
-/// равно покрытию на `Cmyk`.
+/// N1 of step 4 (`measurements.md`): on a page without transparency gs does not turn the compositor
+/// on, and a TrueType glyph is placed as a bitmap, as on CMYK; the T1 rule (an outline with the
+/// 'centre' fill) — only where gs would turn the compositor on. The relation: the text coverage on
+/// `Rgb` and `Gray` equals the coverage on `Cmyk`.
 #[test]
 fn text_without_transparency_as_on_cmyk() {
     let bytes = text_page("", "");
-    let cmyk = render(&bytes, &Options::new(72)).expect("рендер Cmyk");
+    let cmyk = render(&bytes, &Options::new(72)).expect("Cmyk render");
     let want = painted(&cmyk, false);
     assert!(
         want.iter().filter(|&&p| p).count() > 1000,
-        "текст нарисован"
+        "the text is drawn"
     );
     for col in [Col::Rgb, Col::Gray] {
-        let plates = render(&bytes, &options(col, None)).expect("рендер");
+        let plates = render(&bytes, &options(col, None)).expect("render");
         let got = painted(&plates, true);
         let differ = got.iter().zip(&want).filter(|(a, b)| a != b).count();
-        assert_eq!(differ, 0, "{col:?}: покрытие текста не как на Cmyk");
+        assert_eq!(differ, 0, "{col:?}: the text coverage is not as on Cmyk");
     }
 }
 
-/// S1-71 П2а, решение координатора (вариант (А), R10 `docs/FACTS.md`): на `Rgb` и `Gray`
-/// глиф всегда битмапом, как без компоновщика, — как gs на `png16m` и `pnggray`; на `Cmyk`
-/// под компоновщиком — правило Т1 (контур с заливкой «центр»), как `tiffsep`. Отношение
-/// (синтетика `method/glyph_synth.py`, варианты 1 и 2): страница с квадратом `/ca 0.5` вне
-/// текста против той же страницы с непрозрачным квадратом — покрытие на `Rgb` и `Gray`
-/// равно, на `Cmyk` нет (страница включает компоновщик).
+/// S1-71 P2a, the coordinator's decision (variant (A), R10 of `docs/FACTS.md`): on `Rgb` and `Gray`
+/// the glyph is always a bitmap, as without the compositor — like gs on `png16m` and `pnggray`; on
+/// `Cmyk` under the compositor — the T1 rule (an outline with the 'centre' fill), like `tiffsep`.
+/// The relation (the synthetics `method/glyph_synth.py`, variants 1 and 2): a page with a `/ca 0.5`
+/// square outside the text against the same page with an opaque square — the coverage on `Rgb` and
+/// `Gray` is equal, on `Cmyk` it is not (the page turns the compositor on).
 #[test]
 fn text_with_transparency_as_without_on_device() {
     let square = "1 0 0 0 k 150 1 80 18 re f Q ";
@@ -647,7 +649,7 @@ fn text_with_transparency_as_without_on_device() {
     );
     let cmyk = |bytes: &[u8]| {
         painted(
-            &render(bytes, &Options::new(72)).expect("рендер Cmyk"),
+            &render(bytes, &Options::new(72)).expect("Cmyk render"),
             false,
         )
     };
@@ -658,15 +660,15 @@ fn text_with_transparency_as_without_on_device() {
         .count();
     assert!(
         cmyk_differ > 0,
-        "Cmyk: правило Т1 под компоновщиком не сработало"
+        "Cmyk: the T1 rule under the compositor did not fire"
     );
     for col in [Col::Rgb, Col::Gray] {
         let got =
-            |bytes: &[u8]| painted(&render(bytes, &options(col, None)).expect("рендер"), true);
+            |bytes: &[u8]| painted(&render(bytes, &options(col, None)).expect("render"), true);
         let want = got(&opaque);
         assert!(
             want.iter().filter(|&&p| p).count() > 1000,
-            "текст нарисован"
+            "the text is drawn"
         );
         let differ = got(&transparent)
             .iter()
@@ -675,15 +677,15 @@ fn text_with_transparency_as_without_on_device() {
             .count();
         assert_eq!(
             differ, 0,
-            "{col:?}: покрытие текста зависит от прозрачности на странице"
+            "{col:?}: the text coverage depends on the transparency on the page"
         );
     }
 }
 
-/// Н1-остаток шага 4 (`measurements.md`): на странице без прозрачности обводка с `/OP true`
-/// в DeviceCMYK — без признака «прозрачная покраска» компоновщика gs: gs компоновщик не
-/// включает, и тонкая линия растрируется, как на CMYK. Отношение: покрытие тонких линий с
-/// началом внутри пикселя на `Rgb` и `Gray` равно покрытию на `Cmyk`.
+/// N1-remainder of step 4 (`measurements.md`): on a page without transparency a stroke with `/OP
+/// true` in DeviceCMYK has no 'transparent painting' sign for the gs compositor: gs does not turn
+/// the compositor on, and a thin line is rasterized as on CMYK. The relation: the coverage of thin
+/// lines starting inside a pixel on `Rgb` and `Gray` equals the coverage on `Cmyk`.
 #[test]
 fn overprint_stroke_without_transparency_as_on_cmyk() {
     let mut lines = String::new();
@@ -694,25 +696,29 @@ fn overprint_stroke_without_transparency_as_on_cmyk() {
     let mut pdf = Pdf::new("0 0 48 64", &format!("0.2 w /G gs 0 0 0 1 K {lines}"));
     pdf.resources = "/ExtGState << /G << /Type /ExtGState /OP true /SA true >> >>".into();
     let bytes = pdf.bytes();
-    let cmyk = render(&bytes, &Options::new(72)).expect("рендер Cmyk");
+    let cmyk = render(&bytes, &Options::new(72)).expect("Cmyk render");
     let want = painted(&cmyk, false);
     assert!(
         want.iter().filter(|&&p| p).count() > 400,
-        "линии нарисованы"
+        "the lines are drawn"
     );
     for col in [Col::Rgb, Col::Gray] {
-        let plates = render(&bytes, &options(col, None)).expect("рендер");
+        let plates = render(&bytes, &options(col, None)).expect("render");
         let got = painted(&plates, true);
         let differ = got.iter().zip(&want).filter(|(a, b)| a != b).count();
-        assert_eq!(differ, 0, "{col:?}: покрытие линий с OP не как на Cmyk");
+        assert_eq!(
+            differ, 0,
+            "{col:?}: the line coverage with OP is not as on Cmyk"
+        );
     }
 }
 
-/// S1-71 П2а (замер `measurements.md`, «Шаг 3 — исполнение решения»): на странице, где gs
-/// включает компоновщик (квадрат `/ca 0.5` вне линий), `png16m` и `pnggray` растрируют
-/// обводку с `/OP true` как без него, а с `/CA 0.5` — с признаком «прозрачная покраска»,
-/// как `tiffsep`. Отношения: покрытие тонких линий на `Rgb` и `Gray` с `/OP` равно покрытию
-/// без него, с `/CA` — покрытию на `Cmyk`; на `Cmyk` `/OP` покрытие меняет.
+/// S1-71 P2a (the measurement of `measurements.md`, 'Step 3 — executing the decision'): on a page
+/// where gs turns the compositor on (a `/ca 0.5` square outside the lines), `png16m` and `pnggray`
+/// rasterize a stroke with `/OP true` as without it, and with `/CA 0.5` — with the 'transparent
+/// painting' sign, like `tiffsep`. The relations: the thin line coverage on `Rgb` and `Gray` with
+/// `/OP` equals the coverage without it, with `/CA` — the coverage on `Cmyk`; on `Cmyk` `/OP`
+/// changes the coverage.
 #[test]
 fn overprint_stroke_with_transparency_on_device() {
     let lines_page = |gs: &str| {
@@ -734,41 +740,41 @@ fn overprint_stroke_with_transparency_on_device() {
     let differ = |a: &[bool], b: &[bool]| a.iter().zip(b).filter(|(x, y)| x != y).count();
     let cmyk = |bytes: &[u8]| {
         painted(
-            &render(bytes, &Options::new(72)).expect("рендер Cmyk"),
+            &render(bytes, &Options::new(72)).expect("Cmyk render"),
             false,
         )
     };
     assert!(
         differ(&cmyk(&op), &cmyk(&plain)) > 0,
-        "Cmyk: /OP не дал признака"
+        "Cmyk: /OP gave no flag"
     );
     for col in [Col::Rgb, Col::Gray] {
         let device =
-            |bytes: &[u8]| painted(&render(bytes, &options(col, None)).expect("рендер"), true);
+            |bytes: &[u8]| painted(&render(bytes, &options(col, None)).expect("render"), true);
         let want = device(&plain);
         assert!(
             want.iter().filter(|&&p| p).count() > 400,
-            "линии нарисованы"
+            "the lines are drawn"
         );
         assert_eq!(
             differ(&device(&op), &want),
             0,
-            "{col:?}: /OP меняет покрытие линий"
+            "{col:?}: /OP changes the line coverage"
         );
         assert_eq!(
             differ(&device(&ca), &cmyk(&ca)),
             0,
-            "{col:?}: покрытие линий с /CA не как на Cmyk"
+            "{col:?}: the line coverage with /CA is not as on Cmyk"
         );
     }
 }
 
-/// S1-71 П2а, ревью диффа (замер ревьюера, `review.md`, «Ревью диффа П2а», п. 1): заливка
-/// с `/op true /OP true /OPM 1` у gs `png16m` и `pnggray` растрируется как без оверпринта —
-/// на странице с прозрачностью (квадрат `/ca 0.5` вне треугольников) и без неё; `tiffsep` —
-/// по-другому. Отношения: покрытие треугольников с дробными вершинами на `Rgb` и `Gray` с `/op`
-/// равно покрытию без него на обеих страницах; на `Cmyk` со страницей с прозрачностью `/op`
-/// покрытие меняет.
+/// S1-71 P2a, the diff review (the reviewer's measurement, `review.md`, 'Diff review P2a', item 1):
+/// a fill with `/op true /OP true /OPM 1` is rasterized by gs `png16m` and `pnggray` as without
+/// overprint — on a page with transparency (a `/ca 0.5` square outside the triangles) and without
+/// it; `tiffsep` — differently. The relations: the coverage of triangles with fractional vertices
+/// on `Rgb` and `Gray` with `/op` equals the coverage without it on both pages; on `Cmyk` with the
+/// page with transparency `/op` changes the coverage.
 #[test]
 fn overprint_fill_on_device() {
     let triangles_page = |transparent: bool, gs: &str| {
@@ -803,7 +809,7 @@ fn overprint_fill_on_device() {
     let differ = |a: &[bool], b: &[bool]| a.iter().zip(b).filter(|(x, y)| x != y).count();
     let cmyk = |bytes: &[u8]| {
         painted(
-            &render(bytes, &Options::new(72)).expect("рендер Cmyk"),
+            &render(bytes, &Options::new(72)).expect("Cmyk render"),
             false,
         )
     };
@@ -812,7 +818,7 @@ fn overprint_fill_on_device() {
             &cmyk(&triangles_page(true, "O")),
             &cmyk(&triangles_page(true, "N"))
         ) > 0,
-        "Cmyk: /op не дал признака"
+        "Cmyk: /op gave no flag"
     );
     for transparent in [true, false] {
         let (plain, op) = (
@@ -821,29 +827,29 @@ fn overprint_fill_on_device() {
         );
         for col in [Col::Rgb, Col::Gray] {
             let device =
-                |bytes: &[u8]| painted(&render(bytes, &options(col, None)).expect("рендер"), true);
+                |bytes: &[u8]| painted(&render(bytes, &options(col, None)).expect("render"), true);
             let want = device(&plain);
             assert!(
                 want.iter().filter(|&&p| p).count() > 400,
-                "треугольники нарисованы"
+                "the triangles are drawn"
             );
             assert_eq!(
                 differ(&device(&op), &want),
                 0,
-                "{col:?}, прозрачность {transparent}: /op меняет покрытие заливки"
+                "{col:?}, transparency {transparent}: /op changes the fill coverage"
             );
         }
     }
 }
 
-/// S1-71 П2б, шаг 1 (замер `measurements.md`, «П2б — шаг 1», `docs/FACTS.md` R12): глиф с
-/// `/BM /Darken` и `/OP true /op true /OPM 1` поверх плашки gs `png16m` и `pnggray`
-/// растрирует так же, как без флагов оверпринта (`Tr` 0, 2, 6), `tiffsep` — по-другому.
-/// Отношение: на `Rgb` и `Gray` страница текста `Tr` 2 с флагами побайтно равна странице без
-/// них.
+/// S1-71 P2b, step 1 (the measurement of `measurements.md`, 'P2b — step 1', `docs/FACTS.md` R12): a
+/// glyph with `/BM /Darken` and `/OP true /op true /OPM 1` over a spot colourant is rasterized by
+/// gs `png16m` and `pnggray` the same as without overprint flags (`Tr` 0, 2, 6), `tiffsep` —
+/// differently. The relation: on `Rgb` and `Gray` a `Tr` 2 text page with the flags is
+/// byte-for-byte equal to the page without them.
 #[test]
 fn overprint_glyph_with_blend_on_device() {
-    // Строки 5…12,5 pt с дробными началами поверх строк `text_page`: больше краёв глифа.
+    // Lines of 5…12.5 pt with fractional starts over the `text_page` lines: more glyph edges.
     let mut rows = String::new();
     for k in 0..16 {
         let size = 5.0 + 0.5 * f64::from(k);
@@ -887,21 +893,20 @@ fn overprint_glyph_with_blend_on_device() {
         let samples = |bytes: &[u8]| planes(bytes, &options(col, None));
         let want = samples(&plain);
         let painted = want[0].iter().filter(|&&s| s < 100).count();
-        assert!(painted > 1000, "{col:?}: текст нарисован ({painted})");
+        assert!(painted > 1000, "{col:?}: the text is drawn ({painted})");
         let got = samples(&op);
         let differ = (0..want[0].len())
             .filter(|&i| want.iter().zip(&got).any(|(a, b)| a[i] != b[i]))
             .count();
-        assert_eq!(differ, 0, "{col:?}: /op, /OP меняют глиф с Darken");
+        assert_eq!(differ, 0, "{col:?}: /op, /OP change the glyph with Darken");
     }
 }
 
-/// S1-73 П2, step 2 (T4): on `Rgb` and `Gray` the compositor is on for every page, and a
-/// stroke by a shading pattern is drawn there as an object, like a solid colour (until П2 it
-/// was refused before the pass, brief S1-71 step 3 item 2). Relation (T1, a pattern covers
-/// what a solid colour would): on each device the painted set of the shaded stroke equals
-/// the painted set of its solid twin, and both equal the set on `Cmyk`, which draws the
-/// stroke without the compositor.
+/// S1-73 P2, step 2 (T4): on `Rgb` and `Gray` the compositor is on for every page, and a stroke by
+/// a shading pattern is drawn there as an object, like a solid colour (until P2 it was refused
+/// before the pass, brief S1-71 step 3 item 2). Relation (T1, a pattern covers what a solid colour
+/// would): on each device the painted set of the shaded stroke equals the painted set of its solid
+/// twin, and both equal the set on `Cmyk`, which draws the stroke without the compositor.
 #[test]
 fn stroke_shading_pattern_draws_on_device() {
     let pattern = "/Pattern << /P0 << /PatternType 2 /Shading << /ShadingType 2 \
@@ -927,9 +932,9 @@ fn stroke_shading_pattern_draws_on_device() {
     }
 }
 
-/// Н2 шага 4 (`measurements.md`): буфер группы страницы `/CS /DeviceRGB` на `Gray` —
-/// три канала, шейдинг и изображение пишут их все (gs `pnggray`: 209 с группой и без
-/// неё). Отношение: с группой — как без неё.
+/// N2 of step 4 (`measurements.md`): the buffer of the page group `/CS /DeviceRGB` on `Gray` is
+/// three channels, a shading and an image write all of them (gs `pnggray`: 209 with the group and
+/// without it). The relation: with the group — as without it.
 #[test]
 fn page_group_wider_than_device() {
     let shading = "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 10 0] \
@@ -951,16 +956,16 @@ fn page_group_wider_than_device() {
             .push_str(" /Group << /S /Transparency /CS /DeviceRGB >>");
         let a = pixel(&plain.bytes(), Col::Gray);
         let b = pixel(&grouped.bytes(), Col::Gray);
-        assert!(a[0] < 250, "{name}: нарисовано ({a:?})");
+        assert!(a[0] < 250, "{name}: drawn ({a:?})");
         assert!(
             a[0].abs_diff(b[0]) <= 1,
-            "{name}: с группой {b:?}, без неё {a:?}"
+            "{name}: with the group {b:?}, without it {a:?}"
         );
     }
 }
 
-/// Плоскости выхода: `Red`, `Green`, `Blue` (+ `Alpha`) или `Gray`; без эквивалентов,
-/// ёмкости и свободных мест.
+/// The output planes: `Red`, `Green`, `Blue` (+ `Alpha`) or `Gray`; without equivalents, capacity
+/// and free slots.
 #[test]
 fn device_planes() {
     let bytes = fill("0 1 0 rg").bytes();
@@ -969,7 +974,7 @@ fn device_planes() {
         (Col::Alpha, &["Red", "Green", "Blue", "Alpha"][..]),
         (Col::Gray, &["Gray"][..]),
     ] {
-        let plates = render(&bytes, &options(col, None)).expect("рендер");
+        let plates = render(&bytes, &options(col, None)).expect("render");
         let got: Vec<&[u8]> = plates.planes.iter().map(|p| p.name.as_bytes()).collect();
         let want: Vec<&[u8]> = names.iter().map(|n| n.as_bytes()).collect();
         assert_eq!(got, want, "{col:?}");
@@ -979,43 +984,43 @@ fn device_planes() {
     }
 }
 
-/// К4: несовместимые опции — `Err` с кодом `render.options`, не паника.
+/// K4: incompatible options — `Err` with the code `render.options`, not a panic.
 #[test]
 fn options_errors() {
     let bytes = fill("0 1 0 rg").bytes();
     let mut cases = Vec::new();
     let mut o = options(Col::Gray, None);
     o.alpha = true;
-    cases.push(("alpha при Gray", o));
+    cases.push(("alpha with Gray", o));
     let mut o = Options::new(72);
     o.alpha = true;
-    cases.push(("alpha при Cmyk", o));
+    cases.push(("alpha with Cmyk", o));
     let mut o = options(Col::Rgb, None);
     o.bits = Bits::Sixteen;
-    cases.push(("16 бит при Rgb", o));
+    cases.push(("16 bits with Rgb", o));
     let mut o = options(Col::Gray, None);
     o.bits = Bits::Sixteen;
-    cases.push(("16 бит при Gray", o));
+    cases.push(("16 bits with Gray", o));
     let mut o = Options::new(72);
     o.process = Process::Rgb;
-    cases.push(("Rgb с выводом CMYK", o));
-    cases.push(("Gray с выводом sRGB", options(Col::Gray, Some(SRGB))));
-    cases.push(("Rgb с выводом sGrey", options(Col::Rgb, Some(GREY))));
+    cases.push(("Rgb with CMYK output", o));
+    cases.push(("Gray with sRGB output", options(Col::Gray, Some(SRGB))));
+    cases.push(("Rgb with sGrey output", options(Col::Rgb, Some(GREY))));
     for (what, o) in cases {
         match render(&bytes, &o) {
             Err(e) => assert_eq!(e.code(), "render.options", "{what}: {e}"),
-            Ok(_) => panic!("{what}: рендер без ошибки"),
+            Ok(_) => panic!("{what}: render without an error"),
         }
     }
-    // `Cmyk` с выводом не CMYK — прежний отказ (S1-15, Р13).
+    // `Cmyk` with a non-CMYK output — the old refusal (S1-15, R13).
     let mut o = options(Col::Rgb, None);
     o.process = Process::Cmyk;
     let code = render(&bytes, &o).err().map(|e| e.code());
     assert_eq!(code, Some("pdf.unsupported"));
 }
 
-/// К5: 70 Separation на `Rgb` — без отказа `spots`; цвет — через запасные (каждая
-/// краска — своё запасное DeviceRGB, последняя закрывает страницу).
+/// K5: 70 Separations on `Rgb` — no `spots` refusal; the colour goes through the alternates (each
+/// colourant has its own alternate DeviceRGB, the last one covers the page).
 #[test]
 fn many_separations_go_by_alternates() {
     let mut spaces = String::new();
@@ -1035,7 +1040,7 @@ fn many_separations_go_by_alternates() {
     }
 }
 
-/// Отсчёты плоскостей одной строкой: проходы `render_rows` — подряд.
+/// Plane samples as one line: the `render_rows` passes — in a row.
 fn joined(parts: &[Plates]) -> Vec<Vec<u8>> {
     let n = parts.first().map_or(0, |p| p.planes.len());
     (0..n)
@@ -1051,14 +1056,14 @@ fn joined(parts: &[Plates]) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// К6: входы `robust.rs` (`tests/common/robust.rs`, те же зёрна, начало их
-/// последовательностей) на `Rgb` и `Gray` — `Ok` или `Err`, не паника. Входы
-/// `transparency_bombs.rs` — там же при `PDFE_BOMBS_DEVICES=1` (release, `--ignored`).
+/// K6: the `robust.rs` inputs (`tests/common/robust.rs`, the same seeds, the start of their
+/// sequences) on `Rgb` and `Gray` — `Ok` or `Err`, not a panic. The `transparency_bombs.rs` inputs
+/// — there too at `PDFE_BOMBS_DEVICES=1` (release, `--ignored`).
 ///
-/// Count (S1-81-P5, step 4): the seeds are fixed, so every run feeds the same inputs and a
-/// repeat after the first green run catches nothing new; a debug run takes the first 100 of
-/// each of the 3 sequences (per byte file for the second), a release run all 1 000. The
-/// share of `Ok` renders asserted stays the one of the full run: more than 1 in 7.
+/// Count (S1-81-P5, step 4): the seeds are fixed, so every run feeds the same inputs and a repeat
+/// after the first green run catches nothing new; a debug run takes the first 100 of each of the 3
+/// sequences (per byte file for the second), a release run all 1 000. The share of `Ok` renders
+/// asserted stays the one of the full run: more than 1 in 7.
 #[test]
 fn robust_inputs_on_device() {
     use common::robust::*;
@@ -1142,13 +1147,13 @@ fn robust_inputs_on_device() {
             base.draft = k % 4 == 3;
             exercise(&pdf.bytes(), &on_device(&base, process), &mut ok);
         }
-        eprintln!("К6 {process:?}: Ok {ok} из {total}");
-        assert!(ok > total / 7, "{process:?}: Ok {ok} из {total}");
+        eprintln!("K6 {process:?}: Ok {ok} of {total}");
+        assert!(ok > total / 7, "{process:?}: Ok {ok} of {total}");
     }
 }
 
-/// К3: одни байты при `Rgb` и `Gray` — М10 и М12 на странице 600 × 600 pt: два прогона,
-/// 1 и 4 потока, `render` и `render_rows` с `pass_rows` 2.
+/// K3: the same bytes at `Rgb` and `Gray` — M10 and M12 on a 600 × 600 pt page: two runs, 1 and 4
+/// threads, `render` and `render_rows` with `pass_rows` 2.
 #[test]
 fn same_bytes_across_threads_and_passes() {
     let big = |group: bool| {

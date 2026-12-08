@@ -1,7 +1,7 @@
-//! Маска `/Mask` потоком (`research/24` §5.2): [`ifpdf_image::open_mask`] открывает поток
-//! маски как однобитное изображение со своими `/Width`, `/Height`, `/Decode` и
-//! фильтрами. Отношение: строки маски равны строкам той же маски, нарисованной как
-//! `ImageMask`-XObject (тот же путь данных), а «открывает» — число 0 по `/Decode`.
+//! A `/Mask` stream mask (`research/24` §5.2): [`ifpdf_image::open_mask`] opens the mask stream as
+//! a one-bit image with its own `/Width`, `/Height`, `/Decode` and filters. The relation: the mask
+//! rows equal the rows of the same mask drawn as an `ImageMask` XObject (the same data path), and
+//! 'opens' is the number 0 by `/Decode`.
 mod common;
 
 use common::{images, open, pdf, stream, zlib};
@@ -9,10 +9,11 @@ use ifpdf_content::{Flow, Src};
 use ifpdf_image::{Error, Limits};
 use ifpdf_model::filter::Work;
 
-/// Строки изображения.
+/// The image rows.
 type Rows = Vec<Vec<u8>>;
 
-/// Строки маски `/Mask` объекта 12 и строки той же маски `ImageMask`-XObject объекта 13.
+/// The rows of the `/Mask` of object 12 and the rows of the same mask as the `ImageMask` XObject of
+/// object 13.
 fn mask_and_stencil(dict: &[u8], data: &[u8]) -> (Result<Rows, Error>, Rows) {
     let image = stream(
         b"/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
@@ -85,7 +86,7 @@ fn mask_rows_equal_stencil_rows() {
             b"/Width 4 /Height 4 /Filter /FlateDecode".as_slice(),
             zlib(&data),
         ),
-        // `/Filter null` — без фильтра, как у изображения (ревью диффа части 3, п. 11).
+        // `/Filter null` means no filter, as for an image (diff review of part 3, item 11).
         (b"/Width 4 /Height 4 /Filter null".as_slice(), data.to_vec()),
         (
             b"/Width 4 /Height 4 /Filter [/FlateDecode] /Decode [1 0]".as_slice(),
@@ -97,7 +98,7 @@ fn mask_rows_equal_stencil_rows() {
     }
 }
 
-/// «Открывает» — число 0 по `/Decode`: при [1 0] открывают единицы.
+/// 'Opens' is the number 0 by `/Decode`: with [1 0] the ones open.
 #[test]
 fn decode_inverts_open_samples() {
     let image = |decode: &[u8]| {
@@ -128,7 +129,7 @@ fn decode_inverts_open_samples() {
     assert_eq!(image(b"/Decode [1 0]"), [false, true]);
 }
 
-/// Маска не 1 бит — R7+ (не замерено); без размера — Г.
+/// A mask that is not 1 bit is R7+ (not measured); without a size it is G.
 #[test]
 fn mask_kinds() {
     let kind = |dict: &[u8]| {
@@ -149,9 +150,9 @@ fn mask_kinds() {
     assert!(matches!(kind(b"/Width 4"), Some(Error::Repair(_))));
 }
 
-/// Цветовой ключ 16 бит по умолчанию сравнивается с отсчётом (ISO 32000-1 §8.9.6.4; повторное
-/// ревью части 3): /Mask [16384 32768] прячет ровно отсчёты 16 384…32 768 — 4000 и 8000, но не
-/// 3FFF и 8001 (у gs через `frac` — M22, иначе).
+/// A 16-bit colour key by default is compared with the sample (ISO 32000-1 §8.9.6.4; re-review of
+/// part 3): /Mask [16384 32768] hides exactly the samples 16,384…32,768 — 4000 and 8000, but not
+/// 3FFF and 8001 (gs goes through `frac` — M22, differently).
 #[test]
 fn sixteen_bit_key_compares_samples_by_default() {
     let samples = [0x3FFFu16, 0x4000, 0x8000, 0x8001];
@@ -172,7 +173,7 @@ fn sixteen_bit_key_compares_samples_by_default() {
     let image = images(&doc).remove(0);
     let mut work = Work::new(usize::MAX);
     let opened = ifpdf_image::open(&doc, &image, None, &Limits::default(), &mut work).unwrap();
-    let key = opened.color_key().expect("ключ");
+    let key = opened.color_key().expect("key");
     for (x, v) in samples.iter().enumerate() {
         assert_eq!(
             key.hides(&data, x as u32),
@@ -182,10 +183,10 @@ fn sixteen_bit_key_compares_samples_by_default() {
     }
 }
 
-/// Цветовой ключ JPX точности 5 (короткое ревью правок точности JPX, п. 1): числа `/Mask` —
-/// в единицах отсчёта p бит (§8.9.6.4), отсчёт — в 16 битах полной шкалы. У
-/// `prec5_cmyk.jp2` (C = 0, 1, 2, 4, 8, 16, 30, 31; `method/jpx_prec_fixtures.py`)
-/// `/Mask [8 16 0 31 0 31 0 31]` прячет ровно столбцы с C = 8 и 16.
+/// A JPX colour key of precision 5 (short review of the JPX precision fixes, item 1): the `/Mask`
+/// numbers are in units of a p-bit sample (§8.9.6.4), the sample is in 16 bits of the full scale.
+/// For `prec5_cmyk.jp2` (C = 0, 1, 2, 4, 8, 16, 30, 31; `method/jpx_prec_fixtures.py`) `/Mask [8 16
+/// 0 31 0 31 0 31]` hides exactly the columns with C = 8 and 16.
 #[test]
 fn jpx_key_in_units_of_precision() {
     let path =
@@ -214,7 +215,7 @@ fn jpx_key_in_units_of_precision() {
             Flow::Continue
         })
         .unwrap();
-    let key = opened.color_key().expect("ключ");
+    let key = opened.color_key().expect("key");
     let hidden: Vec<bool> = (0..8).map(|x| key.hides(&rows[0], x)).collect();
     let cyan = [0u32, 1, 2, 4, 8, 16, 30, 31];
     let want: Vec<bool> = cyan.iter().map(|c| (8..=16).contains(c)).collect();

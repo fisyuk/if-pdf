@@ -26,7 +26,7 @@ pub mod update {
     pub use crate::store::{Change, Value};
 }
 
-/// Наибольшая длина строки вне данных потоков (§7.5.1, прим.).
+/// The longest line length outside stream data (§7.5.1, note).
 pub(crate) const LINE: usize = 255;
 
 /// Write a value to the end of `out`. No separator is put before the first token: the boundary with
@@ -74,7 +74,7 @@ pub fn string(out: &mut Vec<u8>, bytes: &[u8]) {
     out.push(b'>');
 }
 
-/// Шестнадцатеричная цифра заглавной буквой.
+/// A hexadecimal digit as a capital letter.
 fn hex(digit: u8) -> u8 {
     if digit < 10 {
         b'0' + digit
@@ -83,7 +83,7 @@ fn hex(digit: u8) -> u8 {
     }
 }
 
-/// Регулярный символ §7.2.2: печатный, не пробельный и не разделитель.
+/// A regular character of §7.2.2: printable, not white space and not a delimiter.
 fn regular(byte: u8) -> bool {
     (b'!'..=b'~').contains(&byte) && !crate::lexer::delimiter(byte)
 }
@@ -93,13 +93,13 @@ pub fn dict(out: &mut Vec<u8>, value: &Dict) -> Result<(), Error> {
     Line::after(out).write(out, Start::Dict(value))
 }
 
-/// Начало записи.
+/// The start of an entry.
 enum Start<'a> {
     Object(&'a Object),
     Dict(&'a Dict),
 }
 
-/// Открытый массив или словарь.
+/// An open array or dictionary.
 enum Frame<'a> {
     Array {
         items: std::slice::Iter<'a, Object>,
@@ -110,7 +110,7 @@ enum Frame<'a> {
     },
 }
 
-/// Позиция в строке вывода.
+/// The position in the output line.
 struct Line {
     column: usize,
 }
@@ -125,8 +125,8 @@ impl Line {
         Self { column }
     }
 
-    /// Лексема `token`; `space` — нужен разделитель. Если строка дошла бы до 256 знаков,
-    /// вместо разделителя — LF.
+    /// The token `token`; `space` — a separator is needed. If the line would reach 256 characters,
+    /// an LF goes instead of the separator.
     fn emit(&mut self, out: &mut Vec<u8>, token: &[u8], space: bool) {
         let width = token.len() + usize::from(space);
         if self.column > 0 && self.column + width > LINE {
@@ -140,7 +140,7 @@ impl Line {
         self.column += token.len();
     }
 
-    /// Значение без рекурсии: глубина значения не ограничивает стек.
+    /// A value without recursion: the depth of the value does not limit the stack.
     fn write(&mut self, out: &mut Vec<u8>, start: Start<'_>) -> Result<(), Error> {
         let mut stack: Vec<Frame<'_>> = Vec::new();
         let mut token = Vec::new();
@@ -208,7 +208,7 @@ impl Line {
     }
 }
 
-/// Лексема значения без вложенности.
+/// The token of a value without nesting.
 fn scalar_token(out: &mut Vec<u8>, value: &Object) -> Result<(), Error> {
     match value {
         Object::Null => out.extend_from_slice(b"null"),

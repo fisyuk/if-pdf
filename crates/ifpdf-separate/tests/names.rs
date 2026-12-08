@@ -1,5 +1,5 @@
-//! A2 (бриф S1-16): имена файлов (Р5) и проверка опций API (бриф S1-46, Р3) — отношения
-//! без gs.
+//! A2 (brief S1-16): file names (R5) and the API option check (brief S1-46, R3) — relations without
+//! gs.
 
 mod util;
 
@@ -7,24 +7,24 @@ use ifpdf_host::{NAME_MAX_BYTES, check_output_name};
 use ifpdf_separate::names::{composite, decode_ink, ink, process, spot};
 use util::*;
 
-/// Без учёта регистра ASCII и Unicode — как на томе без учёта регистра.
+/// Without regard to the case of ASCII and Unicode — as on a case-insensitive volume.
 fn folded(name: &str) -> String {
     name.to_lowercase()
 }
 
-/// Имена без учёта регистра различны и каждое проходит `output.name`.
+/// Names without regard to case are distinct and each passes `output.name`.
 fn distinct(names: &[String]) {
     let mut seen = std::collections::BTreeSet::new();
     for name in names {
         check_output_name(name).unwrap_or_else(|e| panic!("{name:?}: {e}"));
         assert!(
             seen.insert(folded(name)),
-            "повтор без учёта регистра: {name:?}"
+            "a repeat without regard to case: {name:?}"
         );
     }
 }
 
-/// `Die`/`DIE` и `cyan` при `Cyan` — разные имена и без учёта регистра.
+/// `Die`/`DIE` and `cyan` with `Cyan` — different names, also without regard to case.
 #[test]
 fn case_variants_are_distinct() {
     let names = vec![
@@ -40,7 +40,7 @@ fn case_variants_are_distinct() {
     assert_eq!(names[4], "p1.tif");
 }
 
-/// Запись Р5 и обратная: знаки, которые пишутся `%XX`, кириллица, байты не UTF-8.
+/// The R5 write and its inverse: the characters written as `%XX`, Cyrillic, non-UTF-8 bytes.
 #[test]
 fn ink_record_round_trips() {
     let cases: [(&[u8], &str); 12] = [
@@ -53,9 +53,9 @@ fn ink_record_round_trips() {
         (b"bell\x07", "bell%07"),
         ("Лак".as_bytes(), "Лак"),
         (b"*?<>|", "%2A%3F%3C%3E%7C"),
-        // U+0085 (C1) — `%XX` своих байтов UTF-8.
+        // U+0085 (C1) — `%XX` of its UTF-8 bytes.
         ("a\u{85}b".as_bytes(), "a%C2%85b"),
-        // Не UTF-8: каждый байт ≥ 0x80 — `%XX`.
+        // Not UTF-8: every byte ≥ 0x80 — `%XX`.
         (b"Pantone \xA9 1", "Pantone %A9 1"),
         (b"\xD0\xE0\x7F", "%D0%E0%7F"),
     ];
@@ -66,12 +66,12 @@ fn ink_record_round_trips() {
         let file = spot("p", 1, 1, &record, "tif");
         check_output_name(&file).unwrap_or_else(|e| panic!("{file:?}: {e}"));
     }
-    // `~` в записи — только знак обрезки.
+    // `~` in a write — only the truncation mark.
     assert_eq!(decode_ink("a~"), None);
 }
 
-/// Краска на 1 000 байт — имя ≤ 255 байт с `~`, в том числе при `prefix` в 64 байта;
-/// обрезка — по границе символа или `%XX`.
+/// An ink of 1,000 bytes — a name ≤ 255 bytes with `~`, also with a `prefix` of 64 bytes; the
+/// truncation — at a character boundary or `%XX`.
 #[test]
 fn long_ink_is_cut_with_tilde() {
     let long_ascii = "A".repeat(1_000);
@@ -92,17 +92,17 @@ fn long_ink_is_cut_with_tilde() {
                 let head = format!("{prefix}{page}s{}(", 60 + k);
                 let cut = &file[head.len()..file.len() - "~).png".len()];
                 assert!(record.starts_with(cut));
-                // Граница: обрезанная запись — целые токены, разбор не ломается.
-                let decoded = decode_ink(cut).expect("целые токены");
+                // The boundary: a truncated write — whole tokens, parsing does not break.
+                let decoded = decode_ink(cut).expect("whole tokens");
                 assert!(name.as_bytes().starts_with(&decoded));
-                // Ещё один токен не влезает.
+                // One more token does not fit.
                 let next = record[cut.len()..].chars().next().unwrap();
                 let token = if next == '%' { 3 } else { next.len_utf8() };
                 assert!(file.len() + token > NAME_MAX_BYTES, "{file}");
             }
         }
     }
-    // Имя ровно в 255 байт — без обрезки.
+    // A name of exactly 255 bytes — without truncation.
     let head = "p1s1(".len() + ").tif".len();
     let exact = "B".repeat(NAME_MAX_BYTES - head);
     let file = spot("p", 1, 1, &exact, "tif");
@@ -110,7 +110,7 @@ fn long_ink_is_cut_with_tilde() {
     assert!(!file.contains('~'));
 }
 
-/// 60 плашек с общим началом имени — 64 разных имени пластин (с процессными).
+/// 60 spot inks with a common name start — 64 different plate names (with the process ones).
 #[test]
 fn sixty_spots_with_common_head_are_distinct() {
     let head = "Pantone Reflex Blue C extended ".repeat(10);
@@ -124,12 +124,12 @@ fn sixty_spots_with_common_head_are_distinct() {
     }
     assert_eq!(names.len(), 64);
     distinct(&names);
-    // Обрезка у всех одинакова, различает номер `s<k>`.
+    // The truncation is the same for all, what differs is the number `s<k>`.
     assert!(names[4..].iter().all(|n| n.contains('~')));
 }
 
-/// API сам проверяет опции (бриф S1-46, Р3; принцип 7): каждая ошибка — свой код, до
-/// приёмника — в приёмнике нет файлов; опции без ошибок проходят.
+/// The API checks the options itself (brief S1-46, R3; principle 7): each error has its own code,
+/// before the sink — there are no files in the sink; options without errors pass.
 #[test]
 fn api_checks_options() {
     let one = pdf(&[page("0 0 10 10", "0 0 0 1 k 0 0 5 5 re f")]);
@@ -224,7 +224,7 @@ fn api_checks_options() {
     ] {
         assert_eq!(code(good.clone()), None, "{good:?}");
     }
-    // Растр 0 × 0 (10 pt при 1 dpi) — `separate.size` до рендера, с подсказкой.
+    // A 0 × 0 raster (10 pt at 1 dpi) — `separate.size` before the render, with a hint.
     assert_eq!(
         check(at(1), &pdf(&[page("0 0 10 10", "")])),
         (
@@ -234,9 +234,9 @@ fn api_checks_options() {
     );
 }
 
-/// S1-50 Ц5а: Separation с пустым именем — своя пластина (сцена 9), файл плашки
-/// `<P><N>s<k>().tif` (`measurements.md`, «Посадка Ц5а», шаг 0 п. 4): пластина 255, M пуста
-/// (у gs — запасное M 255).
+/// S1-50 Ts5a: a Separation with an empty name — its own plate (scene 9), the spot ink file
+/// `<P><N>s<k>().tif` (`measurements.md`, 'Part Ts5a', step 0 item 4): the plate 255, M is empty
+/// (in gs — the alternate M 255).
 #[test]
 fn empty_ink_name_plate_file() {
     let content = "/X cs 1 scn 0 0 72 72 re f";
@@ -252,7 +252,7 @@ fn empty_ink_name_plate_file() {
     };
     let prefix = options.prefix.clone();
     let run = run(&engine(), options, &pdf);
-    // Предупреждение — запись Ц5 (стандарт и gs расходятся), не отказ.
+    // The warning is the Ts5 entry (the standard and gs diverge), not a refusal.
     assert_eq!(run.outcome.status, Status::Warning, "{}", error_text(&run));
     assert!(
         run.outcome
@@ -276,7 +276,7 @@ fn empty_ink_name_plate_file() {
         1,
         "{files:?}"
     );
-    // Тон 1 — своя пластина целиком; запасное (M) не рисуется.
+    // Tone 1 is its own plate entirely; the alternate (M) is not painted.
     let area = 72 * 72;
     assert_eq!(
         tiff_ink(&output(&run, &file).bytes),

@@ -1,7 +1,7 @@
-//! Old parts (brief П3в–П6, stage D): X-1:2001, X-1a:2001, X-3:2002, X-1a:2003, X-3:2003.
-//! Bases B_X1a2001, B_X3_2002, B_X1a2003, B_X3_2003 and pairs of the rule variants by part
-//! (`requirements.md` sections 2–4 and 7). E_r = rules with an `error` in the mutation minus
-//! those of the base (Principle (a)).
+//! Old parts (brief P3v–P6, stage D): X-1:2001, X-1a:2001, X-3:2002, X-1a:2003, X-3:2003. Bases
+//! B_X1a2001, B_X3_2002, B_X1a2003, B_X3_2003 and pairs of the rule variants by part
+//! (`requirements.md` sections 2–4 and 7). E_r = rules with an `error` in the mutation minus those
+//! of the base (Principle (a)).
 mod common;
 
 use std::collections::BTreeSet;
@@ -358,8 +358,8 @@ fn all_appearances() {
     }
 }
 
-/// QUEUE 2026-12-05 (П1б, М4): the `PS` operator half of 15930-3 §6.9 is carried by
-/// `pdfx.content.unknown_operator` (brief П3в–П6, D3).
+/// QUEUE 2026-12-05 (P1b, M4): the `PS` operator half of 15930-3 §6.9 is carried by
+/// `pdfx.content.unknown_operator` (brief P3v–P6, D3).
 #[test]
 fn ps_operator_clause() {
     let rule = RULES
@@ -591,7 +591,7 @@ fn compact_layout_breaks_old_base() {
         "{}",
         error.message
     );
-    // Design П6 rollback 6: both halves of the rule on the Compact output itself.
+    // Design P6 rollback 6: both halves of the rule on the Compact output itself.
     let compact = doc
         .save(&SaveOptions {
             layout: Layout::Compact,
@@ -624,10 +624,10 @@ fn compact_layout_breaks_old_base() {
     );
 }
 
-/// Brief П3в–П6, "Every stage" (determinism), stage D: X-1a:2001 with `/DefaultRGB`
-/// ICCBased and `rg`, `/CA 0.5` and a form transparency group; the same file written with
-/// `Layout::Compact` (object and cross-reference streams); X-3:2003 with a printing TrapNet
-/// appearance painted in DeviceRGB. Each report gives the same JSON in nine runs.
+/// Brief P3v–P6, "Every stage" (determinism), stage D: X-1a:2001 with `/DefaultRGB` ICCBased and
+/// `rg`, `/CA 0.5` and a form transparency group; the same file written with `Layout::Compact`
+/// (object and cross-reference streams); X-3:2003 with a printing TrapNet appearance painted in
+/// DeviceRGB. Each report gives the same JSON in nine runs.
 #[test]
 fn deterministic_report_p6() {
     use ifpdf_conform::Options;
@@ -703,9 +703,9 @@ fn deterministic_report_p6() {
     }
 }
 
-/// Design П6, X-1:2001 checks: the level comes from the claim (T1). `/OPI` on a page image
-/// is an error under `GTS_PDFXConformance (PDF/X-1a:2001)` and the queued `unchecked` of
-/// the X-1 level without it; no part is given, so the claim decides (rollback p6 3).
+/// Design P6, X-1:2001 checks: the level comes from the claim (T1). `/OPI` on a page image is an
+/// error under `GTS_PDFXConformance (PDF/X-1a:2001)` and the queued `unchecked` of the X-1 level
+/// without it; no part is given, so the claim decides (rollback p6 3).
 #[test]
 fn opi_level_by_claim() {
     const OPI: &str = "pdfx.external.opi";
@@ -1083,9 +1083,9 @@ fn added(
     (new(errors), new(warnings))
 }
 
-/// T39 (`pdfx.transparency.*`): on base PDF 1.3 (X-1a:2001, X-3:2002) a `warning`, a page
-/// group included; X-1a:2003 and X-3:2003 (15930-4, -6 §6.16) an `error`, a page group
-/// allowed; X-4 has no such rule. Design П6 rollback 4 turns this red.
+/// T39 (`pdfx.transparency.*`): on base PDF 1.3 (X-1a:2001, X-3:2002) a `warning`, a page group
+/// included; X-1a:2003 and X-3:2003 (15930-4, -6 §6.16) an `error`, a page group allowed; X-4 has
+/// no such rule. Design P6 rollback 4 turns this red.
 #[test]
 fn transparency_by_part() {
     const SMASK: &str = "pdfx.transparency.smask";
@@ -1205,11 +1205,11 @@ fn transparency_by_part() {
     );
 }
 
-/// Colour of the old parts (T24, `requirements.md` sections 2–4): X-1a by the letter
-/// (DeviceRGB, colorimetric spaces, alternates other than DeviceGray and DeviceCMYK, any
-/// `/Default*` in printing resources; `rg`/`RG` a warning, DECISIONS 2026-12-06); X-3 as X-4
-/// over the spaces after `/Default*`, which must be CIE-based of their components. Design П6
-/// rollback 5 (the `/DefaultRGB` of X-1a not caught) turns this red.
+/// Colour of the old parts (T24, `requirements.md` sections 2–4): X-1a by the letter (DeviceRGB,
+/// colorimetric spaces, alternates other than DeviceGray and DeviceCMYK, any `/Default*` in
+/// printing resources; `rg`/`RG` a warning, DECISIONS 2026-12-06); X-3 as X-4 over the spaces after
+/// `/Default*`, which must be CIE-based of their components. Design P6 rollback 5 (the
+/// `/DefaultRGB` of X-1a not caught) turns this red.
 #[test]
 fn color_by_part() {
     const DEVICE: &str = "pdfx.color.device_space";
@@ -1425,10 +1425,10 @@ fn color_by_part() {
     }
 }
 
-/// Design П6, "Проверки": the matrix "mutation × part" against the expectations written
-/// from `requirements.md` section 7 (colorimetry, `Default*`, transparency, `TR2 /Default`,
-/// the `Tr 3` exemption, intent profile versions) and sections 2–4 (`/RI`). Each cell is
-/// the pair (errors, warnings) the mutation adds to the part's base (Principle (a)).
+/// Design P6, "Checks": the matrix "mutation × part" against the expectations written from
+/// `requirements.md` section 7 (colorimetry, `Default*`, transparency, `TR2 /Default`, the `Tr 3`
+/// exemption, intent profile versions) and sections 2–4 (`/RI`). Each cell is the pair (errors,
+/// warnings) the mutation adds to the part's base (Principle (a)).
 #[test]
 fn matrix() {
     type Cell = (&'static [&'static str], &'static [&'static str]);

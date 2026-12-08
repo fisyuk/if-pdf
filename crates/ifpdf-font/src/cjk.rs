@@ -12,13 +12,13 @@ pub const FILE: &str = ifpdf_content::substitute::CJK_FILE;
 /// The empty glyphs 1…`PAD` (the largest CID of the four ROS; R9): GID = CID draws nothing.
 pub const PAD: u32 = 30_571;
 
-/// Сжатый шрифт (`fonts/cjk/make.sh`, суммы — `SHA256SUMS`).
+/// The compressed font (`fonts/cjk/make.sh`, sums — `SHA256SUMS`).
 static BLOB: &[u8] = include_bytes!("../fonts/cjk/PDFECJKSans-Regular.ttf.br");
 
-/// Длина распакованного TTF: распаковка — ровно столько (Р13).
+/// The length of the decompressed TTF: decompression yields exactly this (R13).
 const LEN: usize = 4_162_824;
 
-/// Распаковать `compressed` ровно в `expected` байт; иначе — ошибка, не паника.
+/// Decompress `compressed` into exactly `expected` bytes; otherwise — an error, not a panic.
 #[doc(hidden)]
 pub fn unpack(compressed: &[u8], expected: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(expected);
@@ -35,7 +35,7 @@ pub fn unpack(compressed: &[u8], expected: usize) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Сжатый шрифт (тесты сверяют порог размера и портят копию).
+/// The compressed font (the tests check the size threshold and corrupt a copy).
 #[doc(hidden)]
 pub fn compressed() -> &'static [u8] {
     BLOB

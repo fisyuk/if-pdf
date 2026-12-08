@@ -1,33 +1,33 @@
-//! Худшие оценки размера файла (бриф S1-16, Р12). Оценка — верхняя граница: файл любого
-//! содержимого не больше её.
+//! Worst-case estimates of the file size (brief S1-16, R12). An estimate is an upper bound: a file
+//! of any content is not larger than it.
 //!
-//! - TIFF LZW: 1,5 · сырые + 4 байта на полосу + заголовок. Код LZW не шире 12 бит, а
-//!   несёт не меньше байта (1,5 ×); на полосу сверх того — Clear, EOI, добивка до байта и
-//!   байт-заполнитель, их покрывают 9-битные коды начала таблицы и 4 байта.
-//! - TIFF без сжатия: сырые + байт-заполнитель на полосу + заголовок.
-//! - PNG (`fdeflate`, постоянная таблица Хаффмана, литерал не длиннее 12 бит): 1,5 · сырые с
-//!   байтом фильтра на строку + 64 байта zlib и хвоста + 12 байт на каждые 4 КиБ IDAT +
-//!   заголовок.
-//! - JPEG (серый, базовый, стандартные таблицы): 2 × наибольший замер на блок 8 × 8 при
-//!   q 100 + файл 1 × 1 (`measurements.md`, М6; `examples/jpeg_worst.rs`). Не зависит от
-//!   качества: при q < 100 файл меньше.
+//! - TIFF LZW: 1.5 · raw + 4 bytes per strip + the header. An LZW code is not wider than 12 bits
+//!   and carries at least a byte (1.5 ×); per strip on top of that — Clear, EOI, padding to a byte
+//!   and a filler byte, they are covered by the 9-bit codes of the table start and 4 bytes.
+//! - TIFF uncompressed: raw + a filler byte per strip + the header.
+//! - PNG (`fdeflate`, constant Huffman table, a literal not longer than 12 bits): 1.5 · raw with a
+//!   filter byte per row + 64 bytes of zlib and tail + 12 bytes per each 4 KiB of IDAT + the
+//!   header.
+//! - JPEG (grey, baseline, standard tables): 2 × the largest measurement per 8 × 8 block at q 100 +
+//!   a 1 × 1 file (`measurements.md`, M6; `examples/jpeg_worst.rs`). Does not depend on quality: at
+//!   q < 100 the file is smaller.
 
 use crate::{Bits, Format, TiffCompression};
 
 /// The largest TIFF without BigTIFF: the offsets are 32 bits.
 pub const TIFF_MAX: u64 = u32::MAX as u64;
 
-/// Сигнатура, IHDR, pHYs, IEND.
+/// The signature, IHDR, pHYs, IEND.
 const PNG_HEADER: u128 = 8 + 25 + 21 + 12;
-/// Наибольший IDAT потокового писателя `png` (4 КиБ).
+/// The largest IDAT of the streaming `png` writer (4 KiB).
 const PNG_CHUNK: u128 = 4096;
-/// JPEG: 2 × 121 байт на блок 8 × 8 — наибольший замер (120,72, шум 0/255 при q 100) с
-/// запасом 2× (М6).
+/// JPEG: 2 × 121 bytes per 8 × 8 block — the largest measurement (120.72, noise 0/255 at q 100)
+/// with a 2× margin (M6).
 const JPEG_BLOCK: u128 = 2 * 121;
-/// JPEG: белый файл 1 × 1 при q 100 (М6).
+/// JPEG: a white 1 × 1 file at q 100 (M6).
 const JPEG_HEADER: u128 = 333;
 
-/// Строк в полосе TIFF: max(1, ⌊65 536 / байт строки⌋), не больше высоты.
+/// Rows per TIFF strip: max(1, ⌊65,536 / row bytes⌋), not more than the height.
 pub(crate) fn rows_per_strip(row_bytes: u64, h: u32) -> u32 {
     let rows = (65_536 / row_bytes.max(1)).max(1);
     u32::try_from(rows).unwrap_or(u32::MAX).min(h.max(1))
@@ -71,8 +71,8 @@ pub fn jpeg_cmyk_worst(w: u32, h: u32, icc: Option<usize>) -> u64 {
         .saturating_add(icc.map_or(0, ifpdf_jpeg::icc_markers_size))
 }
 
-/// Заголовок, IFD из 14 записей, `BitsPerSample` четырёх каналов, два RATIONAL, массивы
-/// смещений и длин полос.
+/// The header, an IFD of 14 entries, `BitsPerSample` of four channels, two RATIONALs, the arrays of
+/// strip offsets and lengths.
 fn tiff_header(strips: u128, channels: u8) -> u128 {
     let bits = if channels > 2 {
         2 * u128::from(channels)

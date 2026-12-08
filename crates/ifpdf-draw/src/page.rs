@@ -1,4 +1,4 @@
-//! Страницы нового документа и формы (бриф S1-27, Р5, Р12).
+//! The pages of a new document and of a form XObject (brief S1-27, R5, R12).
 use ifpdf_cos::{Body, Bytes, Dict, Name, ObjId, Object, Put, StreamData, Warning};
 use ifpdf_model::Document;
 
@@ -9,7 +9,8 @@ use crate::geom::{Affine, Rect};
 use crate::pdf::{dict, name, nums};
 use crate::version::Feature;
 
-/// Наследуемые атрибуты узла (табл. 30): при них новая страница унаследовала бы чужое.
+/// The inheritable attributes of a node (Table 30): with them a new page would inherit someone
+/// else's.
 const INHERITED: [&[u8]; 4] = [b"Resources", b"MediaBox", b"CropBox", b"Rotate"];
 
 /// A page of the new document (R5).
@@ -76,8 +77,8 @@ impl NewPage {
         if let Some(group) = &self.group {
             group.bbox.check(&format!("page {number}, group BBox"))?;
         }
-        // Прил. C: 3…14 400 единиц пространства пользователя по умолчанию; `/UserUnit`
-        // (задаёт продукт, S1-63) меняет размер единицы, а не их число.
+        // Annex C: 3…14,400 user space units by default; `/UserUnit` (set by the product, S1-63)
+        // changes the size of a unit, not their number.
         let width = self.media.urx - self.media.llx;
         let height = self.media.ury - self.media.lly;
         if [width, height]

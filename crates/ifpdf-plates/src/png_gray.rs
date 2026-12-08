@@ -1,9 +1,9 @@
-//! PNG серой пластины (бриф S1-16, Р8): `png` 0.18, серый 8 или 16 бит, без альфы, `gAMA`,
-//! `iCCP`, `tIME` и текста. `pHYs` — ⌊(r·10 000 + 127) / 254⌋ точек на метр по каждой оси.
-//! `Compression::Fast` — `fdeflate` (байты не зависят от бэкенда `flate2`), фильтр —
-//! умолчание крейта для `Fast` (`Adaptive`). Запись — `StreamWriter` по строке на вызов
-//! `write_all`, в приёмник файла (бриф S1-36, Р5) — те же байты при любой нарезке строк.
-//! An ICC profile in `iCCP` only from [`png_gray_with_icc`] (brief S1-71 P2b, item 5); plate
+//! PNG of a grey plate (brief S1-16, R8): `png` 0.18, grey 8 or 16 bit, without alpha, `gAMA`,
+//! `iCCP`, `tIME` and text. `pHYs` is ⌊(r·10,000 + 127) / 254⌋ dots per metre per axis.
+//! `Compression::Fast` — `fdeflate` (the bytes do not depend on the `flate2` backend), the filter
+//! is the crate default for `Fast` (`Adaptive`). The write is a `StreamWriter` with a row per
+//! `write_all` call, into the file sink (brief S1-36, R5) — the same bytes with any cutting of
+//! rows. An ICC profile in `iCCP` only from [`png_gray_with_icc`] (brief S1-71 P2b, item 5); plate
 //! files have none.
 
 use std::io::{Seek, Write};
@@ -103,8 +103,8 @@ pub fn png_iccp(name: &[u8], profile: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(data)
 }
 
-/// Точек на метр из точек на дюйм: ⌊(r·10 000 + 127) / 254⌋ (у целого r — то же, что
-/// в целых числах: частное с дробью отстоит от целого не меньше чем на 1/254).
+/// Dots per metre from dots per inch: ⌊(r·10,000 + 127) / 254⌋ (for an integer r the same as in
+/// integers: a quotient with a fraction is at least 1/254 away from an integer).
 pub(crate) fn pixels_per_meter(r: f64) -> u32 {
     let ppm = ((r * 10_000.0 + 127.0) / 254.0).floor();
     if ppm >= 0.0 {
@@ -114,8 +114,8 @@ pub(crate) fn pixels_per_meter(r: f64) -> u32 {
     }
 }
 
-/// Приёмник файла и первая ошибка записи. Писатель `png` владеет своей копией [`Tap`] и
-/// роняет ошибки записи `IEND` при уничтожении — их видно здесь.
+/// The file sink and the first write error. The `png` writer owns its own copy of [`Tap`] and loses
+/// the `IEND` write errors when it is dropped — they are seen here.
 struct TapState<W> {
     out: Option<Out<W>>,
     error: Option<Error>,
@@ -148,7 +148,7 @@ impl<W: Write + Seek + 'static> Write for Tap<W> {
     }
 }
 
-/// Файл PNG в записи.
+/// A PNG file being written.
 pub(crate) struct PngFile<W: Write + Seek + 'static> {
     stream: png::StreamWriter<'static, Tap<W>>,
     state: Arc<Mutex<TapState<W>>>,
@@ -192,7 +192,7 @@ impl<W: Write + Seek + 'static> PngFile<W> {
         }
     }
 
-    /// Ошибка записи, если была, иначе — кодека.
+    /// The write error if there was one, otherwise the codec's.
     fn failed(state: &Mutex<TapState<W>>, text: &str) -> Error {
         let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
         state
@@ -201,7 +201,7 @@ impl<W: Write + Seek + 'static> PngFile<W> {
             .unwrap_or_else(|| Error::Codec(text.to_string()))
     }
 
-    /// Строка в значениях файла.
+    /// A row in file values.
     pub(crate) fn row(&mut self, data: &[u8]) -> Result<(), Error> {
         self.stream
             .write_all(data)
@@ -210,7 +210,7 @@ impl<W: Write + Seek + 'static> PngFile<W> {
 
     pub(crate) fn finish(self) -> Result<(W, u64), Error> {
         let PngFile { stream, state } = self;
-        // Конец потока; писатель `png` пишет `IEND`, когда его роняют.
+        // end of stream; the `png` writer writes `IEND` when it is dropped.
         let finished = stream.finish();
         if let Err(err) = finished {
             return Err(Self::failed(&state, &err.to_string()));

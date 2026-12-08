@@ -1,8 +1,8 @@
-//! Эквивалент определения краски для `ifpdf_info` (бриф S1-43, Р2): CMYK при тоне 1 —
-//! только у запасных DeviceCMYK (значения функции оттенка, обрезанные по [0, 1]) и
-//! DeviceGray (C = M = Y = 0, K = 1 − g, ISO 32000-1 §10.3.3); у прочих запасных ответ
-//! зависит от профиля — `None`. Функция — вычислителем `ifpdf_color::function` с чтением
-//! gs (как эквивалент `separate`, S1-16).
+//! Equivalent of an ink definition for `ifpdf_info` (brief S1-43, R2): CMYK at tint 1 — only for
+//! the alternates DeviceCMYK (values of the tint transform clamped to [0, 1]) and DeviceGray (C = M
+//! = Y = 0, K = 1 − g, ISO 32000-1 §10.3.3); for other alternates the answer depends on the profile
+//! — `None`. The function — by the evaluator `ifpdf_color::function` with the gs reading (as the
+//! equivalent of `separate`, S1-16).
 use ifpdf_color::function::{Function, Node, Reader};
 use ifpdf_color::{Limits, Reading};
 use ifpdf_content::{ColorSpace, Src};

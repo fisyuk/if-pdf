@@ -1,4 +1,4 @@
-//! Ошибки и предупреждения (бриф S1-27, Р23).
+//! Errors and warnings (brief S1-27, R23).
 use std::fmt;
 
 pub use ifpdf_cos::Warning;
@@ -75,7 +75,7 @@ pub(crate) fn limit(code: &'static str, message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Limit, code, message)
 }
 
-/// Предупреждение `draw.*`.
+/// A `draw.*` warning.
 pub(crate) fn warning(code: &'static str, text: impl Into<String>) -> Warning {
     Warning {
         code,
@@ -85,7 +85,7 @@ pub(crate) fn warning(code: &'static str, text: impl Into<String>) -> Warning {
     }
 }
 
-/// Число вызова конечно (Р3), иначе `draw.number`.
+/// The call number is finite (R3), otherwise `draw.number`.
 pub(crate) fn finite(value: f64, what: &str) -> Result<f64, Error> {
     if value.is_finite() {
         Ok(value)
@@ -97,7 +97,7 @@ pub(crate) fn finite(value: f64, what: &str) -> Result<f64, Error> {
     }
 }
 
-/// Значение вызова в `[low, high]`, иначе `code`.
+/// The call value is in `[low, high]`, otherwise `code`.
 pub(crate) fn within(
     value: f64,
     low: f64,

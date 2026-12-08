@@ -1,7 +1,7 @@
-//! Заливка по `research/21` §4. Случаи с номерами — строки таблицы §9.3 (`research/21`,
-//! замеры gs 10.08.0): вход, растр и итог оттуда; здесь они проверяют, что правила §1–§4
-//! в коде дают тот же итог, что и в описании. Остальное — отношения: два пути к одному
-//! ответу.
+//! Fill by `research/21` §4. Numbered cases are rows of the §9.3 table (`research/21`, gs 10.08.0
+//! measurements): the input, the raster and the result come from there; here they check that the
+//! rules of §1–§4 in the code give the same result as in the description. The rest are relations:
+//! two paths to one answer.
 
 use super::*;
 use crate::guard::Frame;
@@ -31,7 +31,7 @@ fn triangles(n: usize) -> String {
         .collect()
 }
 
-/// §9.3 B, C, D: края, точки и отрезки при 72 dpi.
+/// §9.3 B, C, D: edges, points and spans at 72 dpi.
 #[test]
 fn edges_points_and_lines() {
     let p = page(72, 100.0);
@@ -221,7 +221,7 @@ fn edges_points_and_lines() {
     }
 }
 
-/// §9.3: число пикселей и рамка — кривые (§3), трапеции (§4.6), многоугольники.
+/// §9.3: pixel count and bounding box — curves (§3), trapezoids (§4.6), polygons.
 #[test]
 fn counts_and_boxes() {
     let circle = |extra: &str| format!("{CIRCLE} {extra} f");
@@ -402,8 +402,8 @@ fn counts_and_boxes() {
     }
 }
 
-/// F06–F08: трапеция внутренних строк не то же, что построчные отрезки; пиксели из
-/// таблицы — (столбец, строка).
+/// F06–F08: the trapezoid of inner rows is not the same as the row spans; the pixels from the table
+/// are (column, row).
 #[test]
 fn trapezoid_differs_from_rows() {
     let p = page(72, 100.0);
@@ -445,20 +445,20 @@ fn trapezoid_differs_from_rows() {
         let has = |runs: &Runs| runs.row(r).iter().any(|s| s[0] <= c && c < s[1]);
         let chains = pixels(&o, &f, Paint::Chains).unwrap().0;
         let rows = pixels(&o, &f, Paint::Rows).unwrap().0;
-        assert_eq!(has(&chains), painted, "{name}: трапеции");
-        assert_eq!(has(&rows), !painted, "{name}: построчно");
+        assert_eq!(has(&chains), painted, "{name}: trapezoids");
+        assert_eq!(has(&rows), !painted, "{name}: row by row");
     }
 }
 
-/// Случай с ответом gs: имя, страница, содержимое, число пикселей и рамка, пиксель
-/// (строка, столбец) и закрашен ли он.
+/// A case with a gs answer: the name, the page, the content, the pixel count and bounding box, a
+/// pixel (row, column) and whether it is painted.
 type Known<'a> = (&'a str, &'a Page, &'a str, Summary, (i32, i32), bool);
 
-/// §4.3, обрезка диапазоном обоих концов: второй край — от уже обрезанного первого.
-/// G19–G22 — строки §9.3 (`cm` 1/256 при 72 dpi — матрица [1/256 0 0 −1/256 0 60] по
-/// §1.4); ra1…ra6 — случайные страницы 60 × 60 pt промежуточного ревью: ra1, ra2 — его
-/// два случая, ra3…ra6 — из своего набора того же вида (`measurements.md`). По прежнему
-/// тексту каждый расходится с gs на названный пиксель (строка, столбец).
+/// §4.3, clipping both ends by the range: the second edge — from the already clipped first. G19–G22
+/// are rows of §9.3 (`cm` 1/256 at 72 dpi — the matrix [1/256 0 0 −1/256 0 60] by §1.4); ra1…ra6
+/// are random 60 × 60 pt pages of the interim review: ra1, ra2 are its two cases, ra3…ra6 are from
+/// its own set of the same kind (`measurements.md`). By the earlier text each differs from gs at
+/// the named pixel (row, column).
 #[test]
 fn both_ends_cut_by_range() {
     let g = Page {
@@ -559,14 +559,13 @@ fn both_ends_cut_by_range() {
         let runs = render(p, content);
         assert_eq!(count_and_box(&runs), *summary, "{name}");
         let has = runs.row(*r).iter().any(|s| s[0] <= *c && *c < s[1]);
-        assert_eq!(has, *painted, "{name}: пиксель ({r}, {c})");
+        assert_eq!(has, *painted, "{name}: pixel ({r}, {c})");
     }
 }
 
-/// §4.3, новый x на краю диапазона: t = trunc₀(((ex − sx)·d + trunc₀(h/2)) / h), а не
-/// ближайшее к (ex − sx)·d/h. Ребро через край обтравки (cut1) и через верх и низ
-/// страницы (cut2, cut3), 20 × 20 pt, 72 dpi; ответ gs — все пиксели
-/// (`measurements.md`, раздел 2).
+/// §4.3, the new x at the range edge: t = trunc₀(((ex − sx)·d + trunc₀(h/2)) / h), not the nearest
+/// to (ex − sx)·d/h. An edge across the clip edge (cut1) and across the top and bottom of the page
+/// (cut2, cut3), 20 × 20 pt, 72 dpi; the gs answer — all pixels (`measurements.md`, section 2).
 #[test]
 fn range_cut_formula() {
     let p = page(72, 20.0);
@@ -595,10 +594,10 @@ fn range_cut_formula() {
     }
 }
 
-/// §4.3, удержание первой записи: первая запись подпутя откладывается и в конце
-/// сливается с последней, если та в той же строке и того же направления. Подпути
-/// внутри страницы (hold1…hold3), через край обтравки (hold4) и страницы (hold5),
-/// 20 × 20 pt, 72 dpi; ответ gs — все пиксели (`measurements.md`, раздел 2).
+/// §4.3, holding the first record: the first record of a subpath is deferred and at the end merges
+/// with the last if that is in the same row and of the same direction. Subpaths inside the page
+/// (hold1…hold3), across the clip edge (hold4) and the page edge (hold5), 20 × 20 pt, 72 dpi; the
+/// gs answer — all pixels (`measurements.md`, section 2).
 #[test]
 fn first_record_held() {
     let p = page(72, 20.0);
@@ -638,9 +637,9 @@ fn first_record_held() {
     }
 }
 
-/// §4.2 п. 2 до спрямления: кривая ниже страницы при flatness 0,2 не спрямляется и не
-/// пишет точек — работа нулевая, пикселей нет. Та же кривая, записанная и спрямлённая,
-/// пуста и в закраске; на странице она даёт рёбра.
+/// §4.2 item 2 before flattening: a curve below the page at flatness 0.2 is not flattened and
+/// writes no points — zero work, no pixels. The same curve, recorded and flattened, is empty in
+/// painting too; on the page it gives edges.
 #[test]
 fn invisible_path_is_not_flattened() {
     let p = page(72, 100.0);
@@ -671,10 +670,10 @@ fn invisible_path_is_not_flattened() {
     assert!(!runs.is_empty() && work.edges > 200);
 }
 
-/// Предел `edges` — после §4.2 (ревью диффа правок части 1, п. 3): путь сверх предела
-/// ниже страницы обтравку не задевает и отказа не даёт; тот же путь на странице —
-/// `edges`. Рамка исходного пути досчитывается и за пределом: последняя кривая уходит
-/// далеко за охранную рамку, а путь всё равно невидим.
+/// The `edges` limit — after §4.2 (diff review of the part 1 fixes, item 3): a path over the limit
+/// below the page does not touch the clip and gives no refusal; the same path on the page —
+/// `edges`. The box of the source path is still counted beyond the limit: the last curve goes far
+/// beyond the guard box, and the path is invisible all the same.
 #[test]
 fn invisible_path_over_edge_limit_is_empty() {
     let p = page(72, 100.0);
@@ -705,13 +704,13 @@ fn invisible_path_over_edge_limit_is_empty() {
     assert!(runs.is_empty());
     assert_eq!(work, Work::default());
     let Err(Error::Limit { what, .. }) = fill(&curves(10.0), &f) else {
-        panic!("на странице — предел")
+        panic!("on a page — the limit")
     };
     assert_eq!(what, "edges");
 }
 
-/// Предел работы `work` (рёбра плюс записи) — до построения: на единицу меньше работы
-/// заливки — отказ `work`, ровно работа — тот же итог, что без предела.
+/// The `work` limit (edges plus records) — before building: one less than the fill work — the
+/// refusal `work`, exactly the work — the same result as without the limit.
 #[test]
 fn work_limit_before_building() {
     let p = page(72, 100.0);
@@ -739,10 +738,11 @@ fn work_limit_before_building() {
     assert_eq!(total, work.edges as u64 + work.records);
     assert_eq!(run(total).unwrap(), (runs, work));
     let Err(Error::Limit { what, need, limit }) = run(total - 1) else {
-        panic!("предел работы")
+        panic!("work limit")
     };
     assert_eq!((what, need, limit), ("work", total, total - 1));
-    // Предел памяти рабочих структур — тоже до выделения; оценка его не превышает.
+    // The memory limit of the working structures — also before allocation; the estimate does not
+    // exceed it.
     let limits = Limits {
         memory: 1000,
         ..Limits::default()
@@ -757,12 +757,12 @@ fn work_limit_before_building() {
         limits: &limits,
     };
     let Err(Error::Limit { what, .. }) = fill(&path, &f) else {
-        panic!("предел памяти")
+        panic!("memory limit")
     };
     assert_eq!(what, "memory");
 }
 
-/// Детерминированный генератор для отношений.
+/// A deterministic generator for the relations.
 struct Lcg(u64);
 
 impl Lcg {
@@ -774,14 +774,14 @@ impl Lcg {
         self.0 >> 33
     }
 
-    /// Число в [0, span) с шагом 1/256.
+    /// A number in [0, span) with step 1/256.
     fn coord(&mut self, span: u64) -> f64 {
         (self.next() % (span * 256)) as f64 / 256.0
     }
 }
 
-/// Отношение: `re` заливкой по §4 — тот же прямоугольник пикселей, что и правило
-/// «любая часть» §5.2 по его вершинам в `fixed` (`research/21` §5.3, последняя строка).
+/// Relation: `re` filled by §4 — the same pixel rectangle as the 'any part' rule of §5.2 by its
+/// vertices in `fixed` (`research/21` §5.3, last row).
 #[test]
 fn rect_fill_equals_any_part_rect() {
     let p = page(72, 100.0);
@@ -818,8 +818,8 @@ fn rect_fill_equals_any_part_rect() {
     }
 }
 
-/// Отношение: у пути из отрезков построчный вариант и цепочки с трапециями совпадают на
-/// прямоугольниках (трапеция с вертикальными сторонами — те же столбцы, §4.6).
+/// Relation: for a path of segments the row-by-row variant and the chains with trapezoids agree on
+/// rectangles (a trapezoid with vertical sides — the same columns, §4.6).
 #[test]
 fn rows_and_chains_agree_on_rects() {
     let p = page(72, 100.0);
@@ -851,9 +851,9 @@ fn rows_and_chains_agree_on_rects() {
     }
 }
 
-/// Отношение (охранная рамка, бриф Р4, A2): путь из отрезков с точками за ±2²³ — те же
-/// пиксели, что тот же путь, заранее обрезанный внутри диапазона. Числа подобраны так,
-/// что точки пересечения с рамкой и с прямоугольником обрезки — точные двоичные дроби.
+/// Relation (guard box, brief R4, A2): a path of segments with points beyond ±2²³ — the same pixels
+/// as the same path clipped beforehand inside the range. The numbers are chosen so that the
+/// intersection points with the box and with the clipping rectangle are exact binary fractions.
 #[test]
 fn far_points_equal_clipped_path() {
     let page = Page {
@@ -882,8 +882,8 @@ fn far_points_equal_clipped_path() {
         };
         fill(&path, &f).unwrap().0
     };
-    // Наклон 1/1024 и −1/512: рёбра пересекают x = −2¹⁶ и x = 2¹⁶ + 100 рамки и x = ±2²⁰
-    // обрезки в точках с двоичными дробями — без округления.
+    // Slopes 1/1024 and −1/512: the edges cross x = −2¹⁶ and x = 2¹⁶ + 100 of the box and x = ±2²⁰
+    // of the clip at points with binary fractions — without rounding.
     let far = [
         (-33_554_432.0, -32_704.0),
         (60.0, 64.058_593_75),
@@ -892,8 +892,8 @@ fn far_points_equal_clipped_path() {
     ];
     let runs = run(&far);
     assert!(!runs.is_empty());
-    // Тот же путь, обрезанный тестом по x = ±2²⁰ (своя обрезка, не рамка): замыкание
-    // дальних концов лежит ниже страницы.
+    // The same path, clipped by the test at x = ±2²⁰ (its own clip, not the box): the closing of
+    // the far ends lies below the page.
     let clipped = [
         (-1_048_576.0, -960.0),
         far[1],
@@ -904,10 +904,10 @@ fn far_points_equal_clipped_path() {
     assert_eq!(runs, reference);
 }
 
-/// Отношение (охранная рамка, A2) для очень далёких точек: ребро к точке 10³⁰ или 10³⁶
-/// пикселей идёт по той же прямой, что ребро к её образу на 2²⁰ — точка пересечения с
-/// рамкой считается от ближнего конца, конечные координаты не зажимаются. Наклоны −1 и
-/// ½ дают точные точки пересечения у обоих путей.
+/// Relation (guard box, A2) for very distant points: an edge to a point 10³⁰ or 10³⁶ pixels away
+/// runs along the same line as the edge to its image at 2²⁰ — the intersection with the box is
+/// computed from the near end, the end coordinates are not clamped. Slopes −1 and ½ give exact
+/// intersection points on both paths.
 #[test]
 fn huge_points_keep_the_line() {
     let page = Page {
@@ -938,25 +938,25 @@ fn huge_points_keep_the_line() {
     };
     let near = 1_048_576.0;
     for far in [1e30, 1e36] {
-        // Наклон −1: в f64 у 60 − 10³⁰ шестьдесят теряется, ребро — ровно диагональ.
+        // Slope −1: in f64 the sixty in 60 − 10³⁰ is lost, the edge is exactly the diagonal.
         let diagonal = run(&[(0.0, 60.0), (far, 60.0), (far, -far)]);
         let reference = run(&[(0.0, 60.0), (near, 60.0), (near, 60.0 - near)]);
         assert!(!reference.is_empty());
-        assert_eq!(diagonal, reference, "{far}: наклон −1");
-        // Наклон ½ у точки дальше 2¹⁰⁰ по обеим осям.
+        assert_eq!(diagonal, reference, "{far}: slope −1");
+        // Slope ½ at a point farther than 2¹⁰⁰ on both axes.
         let half = run(&[(0.0, 10.0), (far, 10.0 + far / 2.0), (0.0, 90.0)]);
         let reference = run(&[(0.0, 10.0), (near, 10.0 + near / 2.0), (0.0, 90.0)]);
-        assert_eq!(half, reference, "{far}: наклон ½");
+        assert_eq!(half, reference, "{far}: slope ½");
     }
 }
 
-/// Оба конца ребра далеко и по разные стороны рамки (ревью диффа правок части 1, п. 1):
-/// страница 60 pt при 72 dpi, CTM — C×4 и C×5, C = `1000000000 0 0 1000000000 0 0 cm`
-/// (`research/21` §1.4: [10³⁶ 0 0 −10³⁶ 0 60] во `f32` и [+∞ 0 0 −∞ 0 60]). gs 10.08.0:
-/// `-1 -1 m 1 1 l 1 -1 l h f` — вся страница, `-1 -1 m 1 1 l -1 1 l h f` — пусто
-/// (`measurements.md`, раздел 4, строки big36d, big36e, inf3, inf4). Диагональ
-/// проходит через угол страницы: точка её пересечения с рамкой, посчитанная долей от
-/// конца, уходила с прямой на сотни пикселей и больше, и заливка менялась на обратную.
+/// Both ends of an edge far away and on different sides of the box (diff review of the part 1
+/// fixes, item 1): a 60 pt page at 72 dpi, CTM — C×4 and C×5, C = `1000000000 0 0 1000000000 0 0
+/// cm` (`research/21` §1.4: [10³⁶ 0 0 −10³⁶ 0 60] in `f32` and [+∞ 0 0 −∞ 0 60]). gs 10.08.0: `-1
+/// -1 m 1 1 l 1 -1 l h f` — the whole page, `-1 -1 m 1 1 l -1 1 l h f` — empty (`measurements.md`,
+/// section 4, rows big36d, big36e, inf3, inf4). The diagonal passes through the page corner: its
+/// intersection point with the box, computed as a fraction from the end, strayed from the line by
+/// hundreds of pixels or more, and the fill turned inside out.
 #[test]
 fn far_ends_on_both_sides_keep_the_line() {
     let full = Runs::from_rect(&PixelRect {
@@ -973,13 +973,13 @@ fn far_ends_on_both_sides_keep_the_line() {
         };
         let below = paint(&p, "-1 -1 m 1 1 l 1 -1 l h f", 1.0);
         let above = paint(&p, "-1 -1 m 1 1 l -1 1 l h f", 1.0);
-        assert_eq!(below, full, "{scale}: вся страница");
-        assert!(above.is_empty(), "{scale}: пусто");
+        assert_eq!(below, full, "{scale}: the whole page");
+        assert!(above.is_empty(), "{scale}: empty");
     }
 }
 
-/// Отношение: путь внутри диапазона рамка не трогает — точки контура те же при любой
-/// рамке, в том числе опоры кривых между рамкой и 2²³.
+/// Relation: a path inside the range is not touched by the box — the outline points are the same
+/// for any box, including the curve control points between the box and 2²³.
 #[test]
 fn frame_leaves_in_range_paths() {
     let small = Frame::new(100, 100).unwrap();
@@ -997,8 +997,8 @@ fn frame_leaves_in_range_paths() {
 
 const MAX_SIDE_TEST: u32 = crate::guard::MAX_SIDE;
 
-/// Отношения правил: тот же контур дважды по чёт-нечет — пусто (F15); обход в обратную
-/// сторону вырезает дыру при ненулевом (F03), в одну сторону — нет (G05).
+/// Relations of the rules: the same outline twice by even-odd — empty (F15); a walk in the reverse
+/// direction cuts a hole by non-zero (F03), in the same direction — it does not (G05).
 #[test]
 fn rule_relations() {
     let p = page(72, 100.0);
@@ -1011,7 +1011,8 @@ fn rule_relations() {
     assert!(even_odd.intersect(&hole).is_empty());
 }
 
-/// Счёт записей до построения не меньше построенных; предел `records` — до выделения.
+/// The record count before building is not less than the built count; the `records` limit — before
+/// allocation.
 #[test]
 fn records_counted_before_building() {
     let p = page(150, 100.0);
@@ -1047,9 +1048,9 @@ fn records_counted_before_building() {
     ));
 }
 
-/// «Центр» (`research/25` §20.6, §20.7): край ровно в центре столбца. Трапеции (путь
-/// без кривых) красят при X_L ≤ x_c < X_R, построчный вариант (путь с вырожденной
-/// кривой, flatness 0,5) — при L < x_c ≤ R: те же края, столбцы сдвинуты на один.
+/// 'Centre' (`research/25` §20.6, §20.7): an edge exactly at the column centre. Trapezoids (a path
+/// without curves) paint at X_L ≤ x_c < X_R, the row-by-row variant (a path with a degenerate
+/// curve, flatness 0.5) — at L < x_c ≤ R: the same edges, the columns shifted by one.
 #[test]
 fn center_boundary_by_variant() {
     let p = page(72, 100.0);
@@ -1079,8 +1080,8 @@ fn center_boundary_by_variant() {
     assert_eq!(columns(&run(curve, 0.5)), vec![[11, 21]]);
 }
 
-/// «Центр»: у прямоугольника с целыми краями — то же, что «любая часть»; у выпуклой
-/// фигуры — подмножество «любой части».
+/// 'Centre': for a rectangle with integer edges — the same as 'any part'; for a convex figure — a
+/// subset of 'any part'.
 #[test]
 fn center_coverage_relations() {
     let p = page(72, 100.0);
@@ -1114,9 +1115,9 @@ fn center_coverage_relations() {
     }
 }
 
-/// Прямоугольник под прозрачностью (`research/27` §17.2 п. 1) строит строки только внутри
-/// рамки обтравки: `re` 10⁹ × 10⁹ pt — то же множество, что прямоугольник страницы, а
-/// память работы — по странице, не по пути; предел памяти — до выделения.
+/// A rectangle under transparency (`research/27` §17.2 item 1) builds rows only inside the clip
+/// box: `re` 10⁹ × 10⁹ pt — the same set as the page rectangle, and the work memory — by the page,
+/// not by the path; the memory limit — before allocation.
 #[test]
 fn transparent_rect_is_built_inside_clip() {
     let p = page(72, 100.0);
@@ -1146,17 +1147,17 @@ fn transparent_rect_is_built_inside_clip() {
     .unwrap();
     let (page_rect, _) = run("0 0 100 100 re f", u64::MAX).unwrap();
     assert_eq!(huge, page_rect);
-    assert!(work.memory < 1 << 16, "память {}", work.memory);
+    assert!(work.memory < 1 << 16, "memory {}", work.memory);
     let Err(Error::Limit { what, .. }) =
         run("-1000000000 -1000000000 2000000000 2000000000 re f", 100)
     else {
-        panic!("предел памяти")
+        panic!("memory limit")
     };
     assert_eq!(what, "memory");
 }
 
-/// Заливка `content` под прозрачностью (построчно) при 72 dpi на странице 100 pt
-/// обтравкой `clip`: [`fill_twice`] и [`fill`] на одном входе.
+/// Fill `content` under transparency (row by row) at 72 dpi on a 100 pt page with the clip `clip`:
+/// [`fill_twice`] and [`fill`] on one input.
 fn twice_and_fill(content: &str, clip: Option<PixelRect>) -> ((Runs, Work, Twice), (Runs, Work)) {
     let p = page(72, 100.0);
     let clip = clip.map_or_else(|| p.clip(), Area::Rect);
@@ -1175,22 +1176,22 @@ fn twice_and_fill(content: &str, clip: Option<PixelRect>) -> ((Runs, Work, Twice
     (fill_twice(&path, &f).unwrap(), fill(&path, &f).unwrap())
 }
 
-/// Две части со щелью 75,3…75,6 внутри столбца 75, по y 20…40 (`method/divg_syn_b429.py`).
+/// Two parts with a gap 75.3…75.6 inside column 75, at y 20…40 (`method/divg_syn_b429.py`).
 const TWO_PARTS: &str =
     "70 20 m 75.3 20 l 75.3 40 l 70 40 l h 75.6 20 m 80 20 l 80 40 l 75.6 40 l h f";
-/// Три части, щели 75,2…75,4 и 75,6…75,8 внутри столбца 75 (`method/brief_triple.py`).
+/// Three parts, gaps 75.2…75.4 and 75.6…75.8 inside column 75 (`method/brief_triple.py`).
 const THREE_PARTS: &str = "70 20 m 75.2 20 l 75.2 40 l 70 40 l h 75.4 20 m 75.6 20 l 75.6 40 l \
      75.4 40 l h 75.8 20 m 80 20 l 80 40 l 75.8 40 l h f";
 
-/// Пиксели двойного нанесения (бриф S1-39, Р4, А7): у двух частей со щелью уже пикселя —
-/// одна запись на строку (столбец щели), у трёх — две записи того же пикселя; пиксели и
-/// работа — как у [`fill`]; число разных пикселей списка — [`Work::double`].
+/// Pixels of the double painting (brief S1-39, R4, A7): for two parts with a gap narrower than a
+/// pixel — one record per row (the gap column), for three — two records of the same pixel; pixels
+/// and work — as for [`fill`]; the number of distinct pixels of the list — [`Work::double`].
 #[test]
 fn twice_lists_extra_row_hits() {
     for (content, per_row) in [(TWO_PARTS, 1), (THREE_PARTS, 2)] {
         let ((runs, work, twice), (plain_runs, plain_work)) = twice_and_fill(content, None);
         assert_eq!((&runs, work), (&plain_runs, plain_work));
-        // y 20…40 pt — строки устройства 60…80 (страница 100 pt, ось y вниз).
+        // y 20…40 pt — device rows 60…80 (a 100 pt page, y axis down).
         let want: Vec<(i32, i32)> = (60..80)
             .flat_map(|r| std::iter::repeat_n((r, 75), per_row))
             .collect();
@@ -1201,8 +1202,8 @@ fn twice_lists_extra_row_hits() {
     }
 }
 
-/// Касание и перекрытие отрезков строки — слияние до покраски (§4.5): записей нет; вне
-/// построчного варианта (непрозрачно, прямые) — тоже.
+/// Touching and overlapping row spans — merged before painting (§4.5): no records; outside the
+/// row-by-row variant (opaque, straight lines) — likewise.
 #[test]
 fn twice_empty_without_split_pixel() {
     for content in [
@@ -1231,8 +1232,8 @@ fn twice_empty_without_split_pixel() {
     assert!(twice.is_empty());
 }
 
-/// Обтравка режет записи: остаются только строки внутри неё — те же, что у списка без
-/// обтравки в этих строках.
+/// A clip cuts the records: only the rows inside it remain — the same as in the list without a clip
+/// in those rows.
 #[test]
 fn twice_cut_by_clip() {
     let clip = PixelRect {

@@ -1,4 +1,4 @@
-//! Цветовой ключ — `/Mask` массивом (`research/24` §5.3).
+//! A colour key — `/Mask` as an array (`research/24` §5.3).
 
 use crate::numbers::sample;
 use crate::{Error, not_ready, repair};
@@ -13,12 +13,13 @@ pub struct ColorKey {
     frac16: bool,
 }
 
-/// Пара (min, max) ключа в единицах `bits` бит (подготовка pdfi, §5.3): дробное →
-/// (int64)(v + 0,5) (M16); у 1 бита Indexed — первое число вне диапазона отменяет ключ,
-/// второе — 1 (M24); у 1 бита — пара с числом вне диапазона: различные отменяют ключ,
-/// равные берутся & 1 (M19, M20); иначе — v & (2^bits − 1) (M15). `None` — ключ отменён.
-/// Общая для родного пути и JPX точности p (`jpx::key_numbers`; короткое ревью правок
-/// точности JPX, п. 2). Числа — не отрицательные и не NaN (проверяет [`ColorKey::new`]).
+/// The key pair (min, max) in units of `bits` bits (the pdfi preparation, §5.3): fractional →
+/// (int64)(v + 0.5) (M16); for 1-bit Indexed — the first number out of range cancels the key, the
+/// second — 1 (M24); for 1 bit — a pair with a number out of range: different ones cancel the key,
+/// equal ones are taken & 1 (M19, M20); otherwise — v & (2^bits − 1) (M15). `None` — the key is
+/// cancelled. Shared by the native path and JPX precision p (`jpx::key_numbers`; short review of
+/// the JPX precision fixes, item 2). The numbers are non-negative and not NaN (checked by
+/// [`ColorKey::new`]).
 pub(crate) fn pair_of(lo: f64, hi: f64, bits: u8, indexed: bool) -> Option<(u64, u64)> {
     let max = (1u64 << bits.clamp(1, 16)) - 1;
     let whole = |v: f64| -> u64 {
@@ -81,12 +82,12 @@ impl ColorKey {
             };
             ranges.push(range);
         }
-        // M14: min > max у какой-то компоненты — ключа нет.
+        // M14: min > max for some component — no key.
         if ranges.iter().any(|(lo, hi)| lo > hi) {
             return Ok(None);
         }
         if bits == 16 && frac16 {
-            // §5.3: число k → (int16)(8·k), расширенное до беззнакового 32-битного.
+            // §5.3: the number k → (int16)(8·k), extended to an unsigned 32-bit.
             let wide = |k: u64| u64::from((k as u32).wrapping_mul(8) as u16 as i16 as i32 as u32);
             for range in &mut ranges {
                 *range = (wide(range.0), wide(range.1));

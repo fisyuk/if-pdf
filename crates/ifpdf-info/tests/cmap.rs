@@ -1,8 +1,8 @@
-//! А7 брифа S1-41 (Р12): поле `cmap` у шрифтов — имя предопределённой CMap (и
-//! неизвестной), `Identity-H`/`-V`, `stream` у CMap-потока; у простых — `null`.
-//! `corpus` (`#[ignore]`) — файлы списка `PDFE_INFO_CMAP` (строка — путь): у Type0 поле
-//! есть, у простых — `null`; печать «файл, шрифт, cmap» для сверки с `pdffonts`
-//! (`measurements.md`, «Шаг 2.5»); два прогона побайтно равны (А8).
+//! A7 of brief S1-41 (R12): the field `cmap` of fonts — the name of a predefined CMap (and an
+//! unknown one), `Identity-H`/`-V`, `stream` for a CMap stream; for simple fonts — `null`. `corpus`
+//! (`#[ignore]`) — files of the list `PDFE_INFO_CMAP` (a line is a path): Type0 has the field,
+//! simple ones — `null`; printing 'file, font, cmap' for comparison with `pdffonts`
+//! (`measurements.md`, 'Step 2.5'); two runs are byte-equal (A8).
 
 mod common;
 
@@ -60,14 +60,14 @@ fn field() {
 #[ignore]
 fn corpus() {
     let Ok(list) = std::env::var("PDFE_INFO_CMAP") else {
-        eprintln!("PDFE_INFO_CMAP не задан — пропуск");
+        eprintln!("PDFE_INFO_CMAP is not set — skipped");
         return;
     };
     for (line, path) in std::fs::read_to_string(list).unwrap().lines().enumerate() {
         let bytes = std::fs::read(path).unwrap();
         let data = data(&bytes);
         let json = |d: &ifpdf_info::Data| serde_json::to_string(d).unwrap();
-        assert_eq!(json(&data), json(&common::data(&bytes)), "два прогона");
+        assert_eq!(json(&data), json(&common::data(&bytes)), "two runs");
         for f in &data.fonts {
             let type0 = f.subtype.as_deref() == Some("Type0");
             assert_eq!(f.cmap.is_some(), type0, "{path}");

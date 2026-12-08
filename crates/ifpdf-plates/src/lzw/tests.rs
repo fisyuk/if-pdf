@@ -1,10 +1,10 @@
-//! Оракул LZW (бриф S1-37, B3): кодер до пути серий — эталон; новый кодер даёт тот же поток
-//! байтов на случайных полосах при любой нарезке входа `feed`, тот же отказ по потолку и тот
-//! же поток через переполнение поколения таблицы.
+//! LZW oracle (brief S1-37, B3): the encoder before the run path is the reference; the new encoder
+//! gives the same stream of bytes on random strips with any cutting of the `feed` input, the same
+//! refusal at the ceiling and the same stream across the overflow of the table generation.
 
 use super::*;
 
-/// Кодер до S1-37 без изменений: хеш на каждый байт, без пути серий.
+/// The encoder before S1-37 without changes: a hash per byte, no run path.
 mod oracle {
     use super::{CLEAR, Capped, EOI, Error, FIRST, LIMIT, MASK, SLOTS};
 
@@ -149,12 +149,12 @@ impl Rng {
         x
     }
 
-    /// Равномерно в 0..n (n > 0).
+    /// Uniform in 0..n (n > 0).
     fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
 
-    /// Логарифмически равномерно в 1..=most.
+    /// Log-uniform in 1..=most.
     fn log(&mut self, most: usize) -> usize {
         let bits = usize::BITS - most.leading_zeros();
         let top = 1usize << self.below(bits as usize + 1);
@@ -162,8 +162,8 @@ impl Rng {
     }
 }
 
-/// Полоса: строки ширины `width`, вперемежку серии одного байта (длиной до 10⁵), шум из
-/// алфавита `alphabet` байтов и 16-битные слова (период 2); серии идут через границы строк.
+/// A strip: rows of width `width`, interleaved with runs of one byte (up to 10⁵ long), noise from
+/// an alphabet of `alphabet` bytes and 16-bit words (period 2); runs go across row boundaries.
 fn strip(rng: &mut Rng, total: usize) -> Vec<u8> {
     let size = rng.log(256);
     let mut alphabet: Vec<u8> = (0..=255u8).collect();
@@ -196,8 +196,8 @@ fn strip(rng: &mut Rng, total: usize) -> Vec<u8> {
     data
 }
 
-/// Поток нового кодера: полосы `strips`, вход каждой — случайными кусками (в том числе
-/// пустыми и по одному байту).
+/// The stream of the new encoder: strips `strips`, the input of each in random pieces (including
+/// empty ones and one byte at a time).
 fn encode_new(lzw: &mut Lzw, rng: &mut Rng, strips: &[Vec<u8>], cap: u64) -> (Vec<u8>, bool) {
     let mut out = Capped::new(cap);
     let result = (|| {
@@ -226,7 +226,7 @@ fn encode_new(lzw: &mut Lzw, rng: &mut Rng, strips: &[Vec<u8>], cap: u64) -> (Ve
     (out.into_vec(), failed)
 }
 
-/// Поток эталона: полосы `strips`, вход — строками ширины `width`.
+/// The reference stream: strips `strips`, the input in rows of width `width`.
 fn encode_old(strips: &[Vec<u8>], width: usize, cap: u64) -> (Vec<u8>, bool) {
     let mut lzw = oracle::Lzw::new();
     let mut out = Capped::new(cap);
@@ -251,7 +251,7 @@ fn runs_give_the_oracle_stream_on_random_strips() {
     let mut cases = 0;
     let mut bytes = 0usize;
     while cases < 10_000 {
-        // несколько полос одним кодером, как полосы одного файла
+        // several strips by one encoder, as strips of one file
         let count = 1 + rng.below(3);
         let width = 1 + rng.below(5000);
         let strips: Vec<Vec<u8>> = (0..count)
@@ -267,27 +267,27 @@ fn runs_give_the_oracle_stream_on_random_strips() {
         bytes += strips.iter().map(Vec::len).sum::<usize>();
         let (old, _) = encode_old(&strips, width, u64::MAX);
         let (new, _) = encode_new(&mut Lzw::new(), &mut rng, &strips, u64::MAX);
-        assert!(old == new, "случай {cases}: ширина {width}, полос {count}");
+        assert!(old == new, "case {cases}: width {width}, strips {count}");
         cases += count;
     }
-    assert!(bytes > 10_000_000, "мало входа: {bytes}");
+    assert!(bytes > 10_000_000, "too little input: {bytes}");
 }
 
 #[test]
 fn clear_inside_a_run_gives_the_oracle_stream() {
-    // таблица почти полна, затем длинная серия: Clear приходится на путь серий
+    // the table is almost full, then a long run: Clear falls on the run path
     let mut rng = Rng(0x5137_0002);
     for case in 0..200 {
         let mut lzw = Lzw::new();
         let mut out = Capped::new(u64::MAX);
         lzw.begin(&mut out).unwrap();
         let mut data = Vec::new();
-        // серия, чтобы путь серий уже знал длинные `b^k`
+        // a run, so that the run path already knows long `b^k`
         let byte = rng.below(256) as u8;
         let long = 200 + rng.below(3000);
         data.extend(std::iter::repeat_n(byte, long));
         lzw.feed(&mut out, &data).unwrap();
-        // шум, пока до Clear не останется несколько записей
+        // noise until a few entries are left before Clear
         let stop = LIMIT - 1 - rng.below(40) as u16;
         while lzw.next < stop || lzw.next > LIMIT - 1 {
             let noise = [rng.next() as u8];
@@ -299,7 +299,7 @@ fn clear_inside_a_run_gives_the_oracle_stream() {
         lzw.feed(&mut out, &run).unwrap();
         lzw.finish(&mut out).unwrap();
         let (old, _) = encode_old(&[data], usize::MAX, u64::MAX);
-        assert!(old == out.into_vec(), "случай {case}");
+        assert!(old == out.into_vec(), "case {case}");
     }
 }
 
@@ -315,16 +315,17 @@ fn cap_fails_at_the_same_byte_as_the_oracle() {
         let cap = rng.below(full.len() + 2) as u64;
         let (old, old_failed) = encode_old(&strips, width, cap);
         let (new, new_failed) = encode_new(&mut Lzw::new(), &mut rng, &strips, cap);
-        assert_eq!(old_failed, new_failed, "случай {case}: потолок {cap}");
-        assert_eq!(old.len(), new.len(), "случай {case}: потолок {cap}");
-        assert!(old == new, "случай {case}: потолок {cap}");
+        assert_eq!(old_failed, new_failed, "case {case}: ceiling {cap}");
+        assert_eq!(old.len(), new.len(), "case {case}: ceiling {cap}");
+        assert!(old == new, "case {case}: ceiling {cap}");
     }
 }
 
 #[test]
 fn generation_overflow_gives_the_oracle_stream() {
-    // Таблица хранит записи малых поколений, затем поколение прыгает к u32::MAX и переходит
-    // через 0: без чистки на переполнении старые записи поколений 1, 2, … ожили бы.
+    // The table keeps entries of small generations, then the generation jumps to u32::MAX and
+    // passes through 0: without cleaning at the overflow the old entries of generations 1, 2, …
+    // would come back to life.
     let mut rng = Rng(0x5137_0004);
     for start in [u32::MAX - 3, u32::MAX - 1, u32::MAX] {
         let make = |rng: &mut Rng, n: usize| -> Vec<Vec<u8>> {
@@ -340,16 +341,16 @@ fn generation_overflow_gives_the_oracle_stream() {
         let mut lzw = Lzw::new();
         let (mut new, _) = encode_new(&mut lzw, &mut rng, &before, u64::MAX);
         let small = lzw.generation;
-        assert!((12..1000).contains(&small), "поколение {small}");
+        assert!((12..1000).contains(&small), "generation {small}");
         lzw.generation = start;
         new.extend(encode_new(&mut lzw, &mut rng, &after, u64::MAX).0);
         assert!(
             (1..=small).contains(&lzw.generation),
-            "поколение не перешло через 0: {}",
+            "the generation did not pass through 0: {}",
             lzw.generation
         );
         let (mut old, _) = encode_old(&before, 97, u64::MAX);
         old.extend(encode_old(&after, 97, u64::MAX).0);
-        assert!(old == new, "начало поколения {start}");
+        assert!(old == new, "generation start {start}");
     }
 }

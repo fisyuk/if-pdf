@@ -1,42 +1,47 @@
-//! Пластины своего рендера для сверок корпуса S1-43 (Б1, Б2; бриф Р6): все страницы
-//! файла как `separate` (72 dpi, 8 бит, печатные аннотации) в «черновике»; на пластину —
-//! SHA-256 отсчётов. Имена — шестнадцатеричной записью байтов (имён красок в выводе нет).
+//! Plates of the own renderer for the corpus comparisons of S1-43 (B1, B2; brief R6): all pages of
+//! a file as `separate` (72 dpi, 8 bit, print annotations) in 'draft'; per plate — the SHA-256 of
+//! the samples. Names are given as the hexadecimal notation of bytes (there are no ink names in the
+//! output).
 //!
-//! `cargo run --release -p ifpdf-inks --example plates -- <pdf>` (ключи эталонов рендера
-//! `--removed` и `--alias` сняты с самими эталонами — бриф S1-51, «У», «Д1»).
+//! `cargo run --release -p ifpdf-inks --example plates -- <pdf>` (the render reference keys
+//! `--removed` and `--alias` were taken off together with the references themselves — brief S1-51,
+//! 'U', 'D1').
 //!
-//! Выход — JSON-строки: `{"page": n, "plate": "<hex>", "sha256": "…"}` на пластину,
-//! `{"page": n, "skipped": k}` — неготовое, пропущенное «черновиком», `{"page": n,
-//! "error": "<код>"}` — отказ страницы.
+//! The output is JSON lines: `{"page": n, "plate": "<hex>", "sha256": "…"}` per plate, `{"page": n,
+//! "skipped": k}` — what is not ready, skipped by 'draft', `{"page": n, "error": "<code>"}` — a
+//! page refusal.
 //!
-//! `plates --compare <вход> <выход>` (Г1, Г2; бриф S1-43, «Проверки» Г): выход против
-//! входа, где плашки, которых нет на пластинах выхода, рисуются как на устройстве без них
-//! (`Options::unavailable`). На страницу — `{"page": n, "worst": d, "over1": k, "over13": m,
-//! "keep": b, "missing": p}`: наибольшая разница отсчётов, точек больше 1 и больше 13 (порог
-//! «плавный цвет»), из них точек, где эталон 0, а выход нет (фон, сохранённый наложением,
-//! ответ (Б)), пластин только у одной стороны; `rest` — наибольшая разница там, где эталон не 0.
-//! Класс «фон (Б)» доказывается (ревью диффа посадки 2, Б-Ж4; ч. 4, решение 1): точка `keep`
-//! объяснена, если выход ±1 равен (а) обычному рендеру входа на той же пластине
-//! (`keep_plain`) или (б) значению перевода переведённой краски с ненулевой пластиной в
-//! этой точке — функция оттенка через запасное от отсчётов пластин её пространства
-//! (`keep_spot`); необъяснённые — `keep_bad` (`keep_worst` — наибольшая разница с обычным
-//! рендером), на странице со смешивающей прозрачностью — `keep_mixed` («не проверено»);
-//! `sources` — пространств входа с переведёнными красками, `transparency` — признак;
-//! `rest_flat` и `rest_smooth` — `rest` вне и внутри «плавного» (маска рендера: шейдинги типов
-//! 1, 4–7 и `/Interpolate`; шейдинг типа 2–3 на странице — `axial`, вся страница плавная);
-//! `skipped` — пропуски «черновика» выхода, входа и эталона (не нули — страница не проверена).
-//! С `PLATES_DETAIL=<папка>` — ещё строка на пластину с расхождением (процессные — по имени,
-//! прочие — `plateN`; `frame` — рамка точек `rest` > 1) и PGM `got`/`want`/`plain` в папку.
+//! `plates --compare <input> <output>` (G1, G2; brief S1-43, 'Checks' G): the output against the
+//! input, where the spot inks that are not on the output plates are painted as on a device without
+//! them (`Options::unavailable`). Per page — `{"page": n, "worst": d, "over1": k, "over13": m,
+//! "keep": b, "missing": p}`: the greatest sample difference, the points over 1 and over 13 (the
+//! threshold of 'smooth colour'), of them the points where the reference is 0 and the output is not
+//! (a background kept by overprint, answer (B)), plates on one side only; `rest` — the greatest
+//! difference where the reference is not 0.
+//! The class 'background (B)' is proved (diff review of part 2, B-Zh4; item 4, decision 1): a
+//! `keep` point is explained if the output ±1 equals (a) the plain render of the input on the same
+//! plate (`keep_plain`) or (b) the conversion value of a converted ink with a non-zero plate at
+//! that point — the tint transform through the alternate from the samples of the plates of its
+//! space (`keep_spot`); the unexplained ones — `keep_bad` (`keep_worst` — the greatest difference
+//! from the plain render), on a page with blending transparency — `keep_mixed` ('not checked');
+//! `sources` — spaces of the input with converted inks, `transparency` — the flag; `rest_flat` and
+//! `rest_smooth` — `rest` outside and inside the 'smooth' (the render mask: shadings of types 1,
+//! 4–7 and `/Interpolate`; a shading of type 2–3 on a page — `axial`, the whole page is smooth);
+//! `skipped` — skips of 'draft' of the output, the input and the reference (non-zero — the page is
+//! not checked).
+//! With `PLATES_DETAIL=<directory>` — one more line per plate with a discrepancy (process ones — by
+//! name, the others — `plateN`; `frame` — the frame of the `rest` > 1 points) and the PGM
+//! `got`/`want`/`plain` into the directory.
 //!
-//! `plates --explain <вход> <папка>` (gs-сверка Г1, ч. 4, решение 1): (б) для точек `keep`
-//! пластин gs, не объяснённых обычным рендером входа. В папке на страницу n — `pn.json`
-//! (`{"translated": [<hex>…], "plates": [<hex>…], "points": [[<hex>, at, ink]…]}`) и пластины
-//! обычного рендера `pn_<hex>.raw` (краска, 0 — нет); выход — `{"page": n, "spot": k,
-//! "mixed": m, "bad": b}`.
+//! `plates --explain <input> <directory>` (gs comparison G1, item 4, decision 1): (b) for the
+//! `keep` points of the gs plates not explained by the plain render of the input. In the directory
+//! per page n — `pn.json` (`{"translated": [<hex>…], "plates": [<hex>…], "points": [[<hex>, at,
+//! ink]…]}`) and the plates of the plain render `pn_<hex>.raw` (ink, 0 — none); the output —
+//! `{"page": n, "spot": k, "mixed": m, "bad": b}`.
 //!
-//! `plates --raw <вход> <выход>` (Б3): `{"objects": n, "raw_same": k}` — объектов выхода
-//! и тех, чьи сырые байты значения (и данные потока) равны байтам того же номера во входе;
-//! `changed` — номера правленых, `added` — число новых (S1-44, Б2).
+//! `plates --raw <input> <output>` (B3): `{"objects": n, "raw_same": k}` — the output objects and
+//! those whose raw value bytes (and stream data) equal the bytes of the same number in the input;
+//! `changed` — the numbers of the edited ones, `added` — the count of new ones (S1-44, B2).
 use std::collections::HashMap;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -62,7 +67,7 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Сырые байты значений по номеру: `File::raw_value`, у потоков — и данные.
+/// Raw bytes of values by number: `File::raw_value`, for streams — the data too.
 fn raws(path: &str) -> Option<std::collections::BTreeMap<u32, Vec<u8>>> {
     let bytes = std::fs::read(path).ok()?;
     let doc = Document::open(Bytes::from(bytes), &Limits::default()).ok()?;
@@ -101,7 +106,8 @@ fn main() -> ExitCode {
             .iter()
             .filter(|(number, raw)| before.get(number) == Some(raw))
             .count();
-        // S1-44 Б2: номера правленых (есть во входе, байты другие) и число новых.
+        // S1-44 B2: numbers of edited objects (present in the input, bytes different) and the count
+        // of new ones.
         let changed: Vec<String> = after
             .iter()
             .filter(|(number, raw)| before.get(number).is_some_and(|old| old != *raw))
@@ -141,7 +147,7 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     if args.len() > 1 {
-        eprintln!("plates <pdf>: лишние аргументы");
+        eprintln!("plates <pdf>: extra arguments");
         return ExitCode::from(2);
     }
     let mut options = Options::new(72);
@@ -200,8 +206,8 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `plates --dump <pdf> <папка>` (ревью диффа посадки 2, ч. 6: цены (А) и (Б)): пластины
-/// обычного рендера всех страниц — PGM `p<n>_<hex>.pgm` (краска, 0 — нет).
+/// `plates --dump <pdf> <directory>` (diff review of part 2, item 6: costs (A) and (B)): plates of
+/// the plain render of all pages — PGM `p<n>_<hex>.pgm` (ink, 0 — none).
 fn dump(path: &str, dir: &str) {
     let Some(doc) = open_doc(path) else {
         println!("{{\"error\": \"open\"}}");
@@ -248,10 +254,10 @@ fn bytes_of(samples: &Samples) -> Vec<u8> {
     }
 }
 
-/// Шейдинг типа 2 или 3 достижим со страницы (ресурсы и виды аннотаций, через формы,
-/// узоры, `ExtGState`): у таких точек маски «плавного цвета» нет (рендер ведёт её только
-/// для типов 1, 4–7 и `/Interpolate`), поэтому их порог — на страницу (ревью диффа посадки
-/// 2, Б-Ж4). Обход — без `/Parent` и `/P`; общий узел — один раз.
+/// A shading of type 2 or 3 is reachable from the page (resources and annotation appearances,
+/// through forms, patterns, `ExtGState`): such points have no 'smooth colour' mask (the render
+/// keeps it only for types 1, 4–7 and `/Interpolate`), so their threshold is per page (diff review
+/// of part 2, B-Zh4). The walk — without `/Parent` and `/P`; a shared node — once.
 fn reaches_axial(doc: &Document, page: &ifpdf_model::Page<'_>) -> bool {
     use ifpdf_model::Object;
     let mut seen = std::collections::BTreeSet::new();
@@ -295,7 +301,7 @@ fn reaches_axial(doc: &Document, page: &ifpdf_model::Page<'_>) -> bool {
     false
 }
 
-/// Пластины одной стороны сверки: имя и отсчёты (8 бит, 0 — нет краски), ширина строки.
+/// Plates of one side of the comparison: name and samples (8 bit, 0 — no ink), the row width.
 struct Side {
     width: usize,
     planes: Vec<(Vec<u8>, Vec<u8>)>,
@@ -322,15 +328,15 @@ impl Side {
     }
 }
 
-/// Процессная пластина: плоскость перевода цвета 0–3.
+/// Process plate: the colour conversion plane 0–3.
 fn process_index(name: &[u8]) -> Option<usize> {
     [b"Cyan".as_slice(), b"Magenta", b"Yellow", b"Black"]
         .iter()
         .position(|p| *p == name)
 }
 
-/// Пространство страницы входа с переведёнными красками: краски по порядку компонент,
-/// какие из них переведены, намерение рисования.
+/// A space of an input page with converted inks: the inks in component order, which of them are
+/// converted, the rendering intent.
 struct Source {
     space: Arc<ColorSpace>,
     intent: Intent,
@@ -338,13 +344,13 @@ struct Source {
     translated: Vec<bool>,
 }
 
-/// Сборщик [`Source`] прогона страницы входа: заливки и обводки путей и текста,
-/// изображения (маска — цветом заливки), шейдинги, узоры-шейдинги; у Indexed и узора —
-/// база. Повтор — один раз.
+/// Collector [`Source`] of the run of an input page: fills and strokes of paths and text, images (a
+/// mask — by the fill colour), shadings, shading patterns; for Indexed and a pattern — the base. A
+/// repeat — once.
 struct Spaces<'u> {
     translated: &'u [Vec<u8>],
     sources: Vec<Source>,
-    /// Виденные `Arc` по намерению; держатся, чтобы адрес не занял другой объект.
+    /// `Arc`s seen by intent; they are kept so that another object does not take the address.
     seen: HashMap<(usize, Intent), Arc<ColorSpace>>,
 }
 
@@ -421,20 +427,20 @@ impl Sink for Spaces<'_> {
     }
 }
 
-/// Второй эталон точек `keep` (ревью диффа посадки 2, ч. 4, решение 1): значения
-/// переводов переведённых красок страницы входа — функция оттенка через запасное, как у
-/// эталона `unavailable` (тот же перевод цвета, `ifpdf_color::Converter`), от отсчётов
-/// пластин их красок в обычном рендере входа.
+/// The second reference for the `keep` points (diff review of part 2, item 4, decision 1): the
+/// conversion values of the converted inks of the input page — the tint transform through the
+/// alternate, as in the `unavailable` reference (the same colour conversion,
+/// `ifpdf_color::Converter`), from the samples of the plates of their inks in the plain render of
+/// the input.
 struct Explain<'d> {
     converter: Option<Converter<'d>>,
     sources: Vec<Source>,
-    /// Пластина обычного рендера каждой краски источника (индекс в [`Side`]); нет — 0.
+    /// Plate of the plain render of each source ink (index in [`Side`]); none — 0.
     inputs: Vec<Vec<Option<usize>>>,
     memo: HashMap<(usize, Vec<u8>), Option<Vec<u16>>>,
-    /// На странице входа есть смешивающая прозрачность (`ca`/`CA` < 1, режим смешения,
-    /// мягкие маски).
+    /// The input page has blending transparency (`ca`/`CA` < 1, a blend mode, soft masks).
     transparency: bool,
-    /// Сколько необъяснённых точек ещё разобрать в stderr (`PLATES_EXPLAIN`).
+    /// How many unexplained points are yet to be dumped to stderr (`PLATES_EXPLAIN`).
     debug: usize,
 }
 
@@ -503,7 +509,7 @@ impl<'d> Explain<'d> {
         })
     }
 
-    /// Пластины обычного рендера входа по красками источников.
+    /// Plates of the plain render of the input by the inks of the sources.
     fn bind(&mut self, plain: &Side) {
         self.inputs = self
             .sources
@@ -517,12 +523,12 @@ impl<'d> Explain<'d> {
             .collect();
     }
 
-    /// (б): значения переводов на пластине `plate` в точке `at` — у каждого источника, где
-    /// пластина хоть одной переведённой краски не 0: компоненты — отсчёты пластин всех его
-    /// красок (DeviceN — вектор).
-    /// Разбор необъяснённой точки (`PLATES_EXPLAIN=<n>` — первые n точек страницы):
-    /// пластина выхода по индексу, выход, обычный рендер; у каждого источника — род
-    /// пространства, переведённые компоненты и отсчёты пластин его красок (имён нет).
+    /// (b): the conversion values on the plate `plate` at the point `at` — for each source where
+    /// the plate of at least one converted ink is not 0: the components are the samples of the
+    /// plates of all its inks (DeviceN — a vector).
+    /// Analysis of an unexplained point (`PLATES_EXPLAIN=<n>` — the first n points of a page): the
+    /// output plate by index, the output, the plain render; for each source — the kind of space,
+    /// the converted components and the samples of the plates of its inks (no names).
     fn describe(
         &self,
         plain: &Side,
@@ -562,7 +568,7 @@ impl<'d> Explain<'d> {
             })
             .collect();
         eprintln!(
-            "необъяснённая: пластина {plate}, точка ({}, {}), выход {got}, обычный {base:?}, (б) {values:?}; {}",
+            "unexplained: plate {plate}, point ({}, {}), output {got}, ordinary {base:?}, (b) {values:?}; {}",
             at % width,
             at / width,
             sources.join("; ")
@@ -614,17 +620,18 @@ impl<'d> Explain<'d> {
     }
 }
 
-/// Счёт сверки страницы.
+/// Tally of the comparison of a page.
 #[derive(Clone, Copy, Debug, Default)]
 struct Counts {
     worst: u8,
     over1: u64,
     over13: u64,
     keep: u64,
-    /// Точки `keep`, объяснённые (а) обычным рендером входа и (б) переводом краски.
+    /// `keep` points explained by (a) the plain render of the input and (b) the conversion of an
+    /// ink.
     keep_plain: u64,
     keep_spot: u64,
-    /// Необъяснённые точки `keep` страницы с прозрачностью: смесь, «не проверено».
+    /// Unexplained `keep` points of a page with transparency: a mixture, 'not checked'.
     keep_mixed: u64,
     keep_bad: u64,
     keep_worst: u8,
@@ -634,8 +641,8 @@ struct Counts {
     rest_smooth: u8,
 }
 
-/// Пластина с расхождением (`PLATES_DETAIL`): индекс у выхода, точек > 1, из них `keep`,
-/// наибольшая разница вне `keep`, рамка таких точек.
+/// A plate with a discrepancy (`PLATES_DETAIL`): the index in the output, points > 1, of them
+/// `keep`, the greatest difference outside `keep`, the frame of such points.
 struct Detail {
     index: usize,
     over1: u64,
@@ -644,14 +651,15 @@ struct Detail {
     frame: Option<(usize, usize, usize, usize)>,
 }
 
-/// Пластины выхода `got` против эталона `want` (вход с `unavailable` = пластины входа,
-/// которых нет у выхода). Точка `keep` (эталон 0, выход нет, разница > 1; ответ (Б) —
-/// наложение сохранило фон) объяснена, если выход ±1 равен (а) обычному рендеру входа
-/// `plain` на той же пластине или (б) значению перевода переведённой краски с ненулевой
-/// пластиной в этой точке ([`Explain::values`]; ревью диффа посадки 2, ч. 4, решение 1);
-/// иначе, если точка «плавная» и разница ≤ 13, — разброс плавного цвета; иначе на странице
-/// с прозрачностью — `keep_mixed` («не проверено»); иначе `keep_bad`. Порог прочих точек —
-/// по роду объекта: «плавные» — `rest_smooth`, прочие — `rest_flat` (ожидание ±1).
+/// Output plates `got` against the reference `want` (an input with `unavailable` = the plates of
+/// the input that the output does not have). A `keep` point (reference 0, output not, difference >
+/// 1; answer (B) — overprint kept the background) is explained if the output ±1 equals (a) the
+/// plain render of the input `plain` on the same plate or (b) the conversion value of a converted
+/// ink with a non-zero plate at that point ([`Explain::values`]; diff review of part 2, item 4,
+/// decision 1); otherwise, if the point is 'smooth' and the difference ≤ 13 — smooth colour
+/// scatter; otherwise on a page with transparency — `keep_mixed` ('not checked'); otherwise
+/// `keep_bad`. The threshold of the other points — by the object kind: 'smooth' ones —
+/// `rest_smooth`, the others — `rest_flat` (expected ±1).
 fn tally(
     got: &Side,
     want: &Side,
@@ -747,7 +755,7 @@ fn tally(
     c
 }
 
-/// Итог страницы `--compare`.
+/// Result of a page of `--compare`.
 struct Row {
     counts: Counts,
     axial: bool,
@@ -756,8 +764,8 @@ struct Row {
     transparency: bool,
 }
 
-/// Страница `number`: выход против эталона ([`tally`]); `detail` — папка PGM
-/// `got`/`want`/`plain` пластин с расхождением (и строка на пластину).
+/// Page `number`: the output against the reference ([`tally`]); `detail` — the directory of PGM
+/// `got`/`want`/`plain` of plates with a discrepancy (and a line per plate).
 fn compare_page(
     before: &Document,
     after: &Document,
@@ -881,8 +889,8 @@ fn compare(input: &str, output: &str) {
     }
 }
 
-/// `--explain`: точки `keep` gs-сверки против (б) ([`Explain::values`]) — объяснена (`spot`),
-/// на странице с прозрачностью — `mixed`, иначе `bad`.
+/// `--explain`: the `keep` points of the gs comparison against (b) ([`Explain::values`]) —
+/// explained (`spot`), on a page with transparency — `mixed`, otherwise `bad`.
 fn explain_points(input: &str, dir: &str) {
     let Some(before) = open_doc(input) else {
         println!("{{\"error\": \"open\"}}");
@@ -959,10 +967,11 @@ fn explain_points(input: &str, dir: &str) {
     }
 }
 
-/// Синтетика критерия «фон (Б)» (ревью диффа посадки 2, ч. 4, решение 1): верные выходы
-/// перевода (фон — процесс; фон — переведённая плашка; оба под одним объектом; фон —
-/// DeviceN из двух переведённых) — ни одной необъяснённой точки; испорченные (фон выбит
-/// наполовину; фон заменён чужим значением) — все точки `keep` необъяснённые.
+/// Synthetic data of the 'background (B)' criterion (diff review of part 2, item 4, decision 1):
+/// correct conversion outputs (the background — process; the background — a converted spot ink;
+/// both under one object; the background — DeviceN of two converted ones) — not a single
+/// unexplained point; the spoiled ones (the background knocked out by half; the background replaced
+/// with a foreign value) — all `keep` points unexplained.
 #[cfg(test)]
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
@@ -972,8 +981,9 @@ mod tests {
     use super::common::{Doc, Page, stream};
     use super::*;
 
-    /// Плашки A, B (тип 2, N 1), Q (N 2), DeviceN `[/A2 /A3]` (тип 4: M = (a + b)/2, Y = a)
-    /// и DeviceN `[/Cyan /Yellow]` выхода; `/OP` — наложение без `/OPM`, `/T` — `ca` 0,5.
+    /// Spot inks A, B (type 2, N 1), Q (N 2), DeviceN `[/A2 /A3]` (type 4: M = (a + b)/2, Y = a)
+    /// and DeviceN `[/Cyan /Yellow]` of the output; `/OP` — overprint without `/OPM`, `/T` — `ca`
+    /// 0.5.
     fn doc(content: &str) -> Document {
         let resources = "<</ColorSpace <<\
             /A [/Separation /A /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0.6 0 0] /N 1>>] \
@@ -991,7 +1001,7 @@ mod tests {
                 &stream(four, b"{2 copy add 0.5 mul exch pop exch 0 3 1 roll 0}"),
             )
             .bytes();
-        Document::open(Bytes::from(bytes), &Limits::default()).expect("документ")
+        Document::open(Bytes::from(bytes), &Limits::default()).expect("document")
     }
 
     const TOP_IN: &str = "/OP gs /B cs 1 scn 20 20 60 60 re f\n";
@@ -1000,7 +1010,7 @@ mod tests {
     fn counts(input: &str, output: &str) -> Counts {
         let (before, after) = (doc(input), doc(output));
         compare_page(&before, &after, 1, None)
-            .expect("сверка")
+            .expect("comparison")
             .counts
     }
 
@@ -1013,13 +1023,13 @@ mod tests {
         let both_out = "0 1 0 0 k 0 0 50 100 re f\n0 0.3 0 0 k 50 0 50 100 re f\n";
         let pair_in = "/N cs 0.4 0.8 scn 0 0 100 100 re f\n";
         let pair_out = "0 0.6 0.4 0 k 0 0 100 100 re f\n";
-        // (фон, вход, выход, ждём (а), ждём (б))
+        // (background, input, output, expect (a), expect (b))
         for (what, back_in, back_out, plain, spot) in [
             ("процесс", process, process, true, false),
-            ("переведённая плашка", spot_in, spot_out, false, true),
-            ("оба под одним объектом", both_in, both_out, true, true),
+            ("converted spot ink", spot_in, spot_out, false, true),
+            ("both under one object", both_in, both_out, true, true),
             (
-                "DeviceN из двух переведённых",
+                "DeviceN of two converted ones",
                 pair_in,
                 pair_out,
                 false,
@@ -1049,25 +1059,25 @@ mod tests {
         let spot_out = "0 0.3 0 0 k 0 0 100 100 re f\n";
         let pair_in = "/N cs 0.4 0.8 scn 0 0 100 100 re f\n";
         let pair_out = "0 0.6 0.4 0 k 0 0 100 100 re f\n";
-        // Квадрат без наложения: M выхода — не фон и не его перевод.
+        // A square without overprint: the output M is neither the background nor its conversion.
         for (what, input, output) in [
             (
-                "процесс выбит наполовину",
+                "process knocked out by half",
                 format!("{process}{TOP_IN}"),
                 format!("{process}0.8 0.5 0.4 0 k 20 20 60 60 re f\n"),
             ),
             (
-                "плашка выбита наполовину",
+                "spot ink knocked out by half",
                 format!("{spot_in}{TOP_IN}"),
                 format!("{spot_out}0.8 0.15 0.4 0 k 20 20 60 60 re f\n"),
             ),
             (
-                "плашка заменена чужим значением",
+                "spot ink replaced by a foreign value",
                 format!("{spot_in}{TOP_IN}"),
                 format!("{spot_out}0.8 0.9 0.4 0 k 20 20 60 60 re f\n"),
             ),
             (
-                "DeviceN: перевод от одной компоненты",
+                "DeviceN: conversion from one component",
                 format!("{pair_in}{TOP_IN}"),
                 format!("{pair_out}0.8 0.2 0.4 0 k 20 20 60 60 re f\n"),
             ),
@@ -1078,8 +1088,8 @@ mod tests {
         }
     }
 
-    /// Прозрачность: перевод нелинейной функции под `ca` 0,5 — смесь, не равная ни (а), ни
-    /// (б): «не проверено», не «расхождение» и не «совпал».
+    /// Transparency: the conversion of a non-linear function under `ca` 0.5 is a mixture equal to
+    /// neither (a) nor (b): 'not checked', not 'discrepancy' and not 'matched'.
     #[test]
     fn criterion_transparency_unchecked() {
         let c = counts(

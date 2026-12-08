@@ -1,15 +1,15 @@
-//! Бомба профиля намерения (находка безопасности П1б): один большой сжатый профиль, на
-//! который ссылаются несколько намерений и много TrapNet, распаковывается за проход один
-//! раз и в счёт общего потолка `Limits::ceiling.decoded`.
+//! The intent profile bomb (security finding of P1b): one large compressed profile referenced by
+//! several intents and many TrapNets is decompressed once per pass and counted in the common
+//! ceiling `Limits::ceiling.decoded`.
 use ifpdf_conform::{Cause, Limits, Options, Report};
 use ifpdf_cos::testing::{document, zlib};
 use ifpdf_model::Bytes;
 use ifpdf_pdfx::{X4, check_bytes};
 
-/// Распакованный профиль: заголовок `prtr` CMYK 2.1 и нули — 4 МиБ (≫ 1 МиБ).
+/// The decompressed profile: a `prtr` CMYK 2.1 header and zeros — 4 MiB (≫ 1 MiB).
 const SIZE: usize = 4 << 20;
 
-/// Правила, которые читают заголовок профиля намерения.
+/// The rules that read the intent profile header.
 const PROFILE_RULES: [&str; 4] = [
     "pdfx.oi.profile_class",
     "pdfx.oi.profile_version",
@@ -17,8 +17,8 @@ const PROFILE_RULES: [&str; 4] = [
     "pdfx.trapped.trapnet_keys",
 ];
 
-/// Файл: `gts` намерений `GTS_PDFX` и `other` прочих — все с одним профилем (объект 4,
-/// Flate), `trapnets` аннотаций TrapNet на странице.
+/// A file: `gts` `GTS_PDFX` intents and `other` other ones — all with one profile (object 4,
+/// Flate), `trapnets` TrapNet annotations on the page.
 fn bomb(gts: usize, other: usize, trapnets: usize) -> Vec<u8> {
     let mut profile = vec![0u8; SIZE];
     profile[..4].copy_from_slice(&u32::try_from(SIZE).unwrap().to_be_bytes());
@@ -28,8 +28,8 @@ fn bomb(gts: usize, other: usize, trapnets: usize) -> Vec<u8> {
     profile[20..24].copy_from_slice(b"Lab ");
     profile[36..40].copy_from_slice(b"acsp");
     let packed = zlib(&profile);
-    // 1 каталог, 2 дерево страниц, 3 страница, 4 профиль, 5 вид TrapNet, далее намерения
-    // и TrapNet.
+    // 1 catalog, 2 page tree, 3 page, 4 profile, 5 TrapNet appearance, then the intents and
+    // TrapNets.
     let intents = gts + other;
     let refs = |from: usize, count: usize| {
         (from..from + count)
@@ -105,33 +105,37 @@ fn profile_unchecked(report: &Report) -> Vec<&'static str> {
 
 #[test]
 fn profile_bomb_decodes_once_per_pass() {
-    // 3 намерения GTS_PDFX × 3 правила заголовка; 1 GTS_PDFX + 2 прочих и 64 TrapNet (у
-    // каждой — пространство условия по профилю).
+    // 3 GTS_PDFX intents × 3 header rules; 1 GTS_PDFX + 2 other ones and 64 TrapNets (each has a
+    // condition space from the profile).
     for (gts, other, trapnets) in [(3, 0, 0), (1, 2, 64)] {
         let bytes = bomb(gts, other, trapnets);
-        assert!(bytes.len() < SIZE / 64, "профиль не сжат: {}", bytes.len());
-        // Потолок меньше одной распаковки: правила профиля — `unchecked`, а не паника.
-        // Значит, они читают профиль и потолок из `Limits` действует.
+        assert!(
+            bytes.len() < SIZE / 64,
+            "the profile is not compressed: {}",
+            bytes.len()
+        );
+        // A ceiling below one decompression: the profile rules are `unchecked`, not a panic. So
+        // they read the profile and the ceiling from `Limits` works.
         let starved = report(&bytes, SIZE / 2);
         assert!(
             !profile_unchecked(&starved).is_empty(),
-            "{gts} {other} {trapnets}: правила не читали профиль"
+            "{gts} {other} {trapnets}: the rules did not read the profile"
         );
-        // Потолок — полторы распаковки: вторая распаковка исчерпала бы его, и правило,
-        // спросившее профиль после неё, дало бы `unchecked`.
+        // A ceiling of one and a half decompressions: a second decompression would exhaust it, and
+        // a rule that asked for the profile after it would give `unchecked`.
         let once = report(&bytes, SIZE + SIZE / 2);
         assert_eq!(
             profile_unchecked(&once),
             Vec::<&str>::new(),
-            "{gts} {other} {trapnets}: профиль распакован больше одного раза"
+            "{gts} {other} {trapnets}: the profile is decompressed more than once"
         );
     }
 }
 
-/// Файл: `count` намерений `GTS_PDFX`, у каждого свой профиль (объекты 4…, Flate) с
-/// одинаковыми сжатыми данными `packed`.
+/// A file: `count` `GTS_PDFX` intents, each with its own profile (objects 4…, Flate) with the same
+/// compressed data `packed`.
 fn distinct(count: usize, packed: &[u8]) -> Vec<u8> {
-    // 1 каталог, 2 дерево страниц, 3 страница, далее профили и намерения.
+    // 1 catalog, 2 page tree, 3 page, then the profiles and intents.
     let first_intent = 4 + count;
     let refs = (first_intent..first_intent + count)
         .map(|number| format!("{number} 0 R"))
@@ -167,10 +171,10 @@ fn distinct(count: usize, packed: &[u8]) -> Vec<u8> {
 
 #[test]
 fn failed_profile_decodes_count_against_the_pass_ceiling() {
-    // Ревью диффа П1б, С1: профиль больше потолка одного профиля (64 МиБ в `ifpdf-pdfx`)
-    // обрывается пределом, и оборванная распаковка тоже списывается с общего счётчика.
-    // 8 разных профилей при потолке прохода 70 МиБ: свой предел — у первого, после него
-    // остаток (6 МиБ) меньше потолка профиля — у остальных предел общий.
+    // Diff review of P1b, S1: a profile larger than the single-profile ceiling (64 MiB in
+    // `ifpdf-pdfx`) is cut by the limit, and the cut decompression is also charged to the common
+    // counter. 8 different profiles at a pass ceiling of 70 MiB: the first has its own limit, after
+    // it the remainder (6 MiB) is below the profile ceiling — for the others the limit is common.
     const PROFILE: usize = 64 << 20;
     let bytes = distinct(8, &zlib(&vec![0u8; PROFILE + (4 << 10)]));
     let reasons = class_reasons(&report(&bytes, 70 << 20));
@@ -184,8 +188,8 @@ fn failed_profile_decodes_count_against_the_pass_ceiling() {
     );
 }
 
-/// Поток zlib: `size` нулей сохранёнными блоками без сжатия, затем блок запрещённого
-/// типа (RFC 1951 §3.2.3: `BTYPE` 11 — ошибка) — распаковка обрывается после выхода.
+/// A zlib stream: `size` zeros in stored blocks without compression, then a block of the forbidden
+/// type (RFC 1951 §3.2.3: `BTYPE` 11 is an error) — decompression breaks off after the output.
 fn broken_tail(size: usize) -> Vec<u8> {
     let mut out = vec![0x78, 0x01];
     let mut left = size;
@@ -204,9 +208,10 @@ fn broken_tail(size: usize) -> Vec<u8> {
 
 #[test]
 fn broken_profile_decodes_count_against_the_pass_ceiling() {
-    // Профиль обрывается не пределом, а битым блоком после 6 МиБ выхода: отданное до
-    // обрыва тоже списывается. Потолок прохода 10 МиБ: у второго профиля остаток 4 МиБ
-    // меньше его выхода — предел общий; без списания оба оборвались бы битым блоком.
+    // The profile breaks off not by the limit but by a broken block after 6 MiB of output: what was
+    // given before the break is also charged. The pass ceiling is 10 MiB: for the second profile
+    // the remainder 4 MiB is below its output — the limit is common; without charging both would
+    // break off by the broken block.
     let bytes = distinct(2, &broken_tail(6 << 20));
     let reasons = class_reasons(&report(&bytes, 10 << 20));
     assert_eq!(
@@ -216,7 +221,7 @@ fn broken_profile_decodes_count_against_the_pass_ceiling() {
     );
 }
 
-/// Причины `unchecked` правила класса профиля — по одной на намерение `GTS_PDFX`.
+/// The `unchecked` causes of the profile class rule — one per `GTS_PDFX` intent.
 fn class_reasons(report: &Report) -> Vec<String> {
     report
         .unchecked
@@ -282,8 +287,8 @@ fn shared_page_profile(pages: usize) -> Vec<u8> {
 
 #[test]
 fn page_profile_decodes_once_per_object() {
-    // Diff review П3в–П6, DD3: `pdfx.color.icc_same_as_oi` decides one profile object
-    // once, whatever the number of pages using it, and reports each page from that.
+    // Diff review P3v–P6, DD3: `pdfx.color.icc_same_as_oi` decides one profile object once,
+    // whatever the number of pages using it, and reports each page from that.
     const RULE: &str = "pdfx.color.icc_same_as_oi";
     let pages = 3;
     let bytes = shared_page_profile(pages);
@@ -333,8 +338,8 @@ fn jpx_images(count: usize, packed: &[u8]) -> Vec<u8> {
 
 #[test]
 fn jpx_over_the_decode_limit_is_unchecked_engine() {
-    // Diff review П5+П6, D7: JPX data over the 64 MiB of one decode is a limit of the
-    // engine, not a broken file: the four `pdfx.jpx.*` rules give `unchecked` `Engine`.
+    // Diff review P5+P6, D7: JPX data over the 64 MiB of one decode is a limit of the engine, not a
+    // broken file: the four `pdfx.jpx.*` rules give `unchecked` `Engine`.
     const ONE: usize = 64 << 20;
     let bytes = jpx_images(1, &zlib(&vec![0u8; ONE + (4 << 10)]));
     let report = report(&bytes, 1 << 30);
@@ -349,12 +354,11 @@ fn jpx_over_the_decode_limit_is_unchecked_engine() {
 
 #[test]
 fn failed_jpx_decodes_count_against_the_pass_ceiling() {
-    // Security review 2026-12-06 (S1-53 П5+П6, 3): the data of a JPXDecode image is decoded
-    // in the pass budget like a profile, and a decode cut by its own limit is charged that
-    // limit, also when the cut link is not the last one and gave nothing out. The first of
-    // two Flate links of 8 images goes over the 64 MiB limit of one decode, pass ceiling
-    // 70 MiB: the first image reaches its own limit, the 6 MiB left are below it for the
-    // other seven.
+    // Security review 2026-12-06 (S1-53 P5+P6, 3): the data of a JPXDecode image is decoded in the
+    // pass budget like a profile, and a decode cut by its own limit is charged that limit, also
+    // when the cut link is not the last one and gave nothing out. The first of two Flate links of 8
+    // images goes over the 64 MiB limit of one decode, pass ceiling 70 MiB: the first image reaches
+    // its own limit, the 6 MiB left are below it for the other seven.
     const ONE: usize = 64 << 20;
     let bytes = jpx_images(8, &zlib(&vec![0u8; ONE + (4 << 10)]));
     let reasons: Vec<String> = report(&bytes, 70 << 20)

@@ -1,13 +1,13 @@
-//! Перевод пространства группы (`research/27` §6.7, §11; шаг 3 брифа S1-20): связь,
-//! которую дал вызывающий, применяется и при равном числе процессных каналов — у группы
-//! `/CS [/ICCBased …]` CMYK в CMYK-родителе и у такой же группы страницы (замер З3,
-//! `iccP`, `pageP` в `crates/ifpdf-color/src/group/z3.tsv`).
+//! Conversion of the group's space (`research/27` §6.7, §11; step 3 of brief S1-20): the link given
+//! by the caller is applied also at an equal number of process channels — for a group `/CS
+//! [/ICCBased …]` CMYK in a CMYK parent and for the same page group (measurement Z3, `iccP`,
+//! `pageP` in `crates/ifpdf-color/src/group/z3.tsv`).
 
 use ifpdf_blend::{
     Convert, Error, Ink, Layout, Mode, PageGroup, Params, Rect, Source, Stack, Work,
 };
 
-/// Перевод-метка: каждый процессный канал v → 255 − v (числа каналов — как просят).
+/// Marker conversion: every process channel v → 255 − v (the channel counts — as asked).
 struct Invert {
     calls: usize,
 }
@@ -55,8 +55,8 @@ fn group() -> Params {
     }
 }
 
-/// Изолированная CMYK-группа в CMYK-странице: с переводом — переведённый цвет, без
-/// него — как есть.
+/// An isolated CMYK group in a CMYK page: with conversion — the converted colour, without it — as
+/// is.
 #[test]
 fn group_with_same_channels_is_converted_when_asked() {
     let page = Rect::new(0, 0, 2, 2);
@@ -78,7 +78,7 @@ fn group_with_same_channels_is_converted_when_asked() {
     assert!(out[1].1 > 0);
 }
 
-/// Группа страницы CMYK со своим профилем: перевод на выходе, если дан.
+/// A CMYK page group with its own profile: conversion at output, if given.
 #[test]
 fn cmyk_page_group_is_converted_when_asked() {
     let page = Rect::new(0, 0, 2, 2);
@@ -100,7 +100,7 @@ fn cmyk_page_group_is_converted_when_asked() {
     assert_eq!(out[1], vec![245, 235, 225, 215]);
 }
 
-/// Разное число каналов без перевода — ошибка порядка, как прежде.
+/// A different number of channels without conversion — an order error, as before.
 #[test]
 fn different_channels_need_conversion() {
     let page = Rect::new(0, 0, 2, 2);

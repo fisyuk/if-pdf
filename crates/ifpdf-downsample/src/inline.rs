@@ -1,6 +1,6 @@
-//! Встроенные изображения (бриф S1-56, Т10): весь `BI … EI` — одной заменой span на месте
-//! потока (`Rewrite` с `Scope::Object`), ключи — сокращения табл. 91–92, проверка
-//! ложного `EI` до записи, перечитывание потока `operators` после транзакции.
+//! Inline images (brief S1-56, T10): the whole `BI … EI` as one span replacement in place of the
+//! stream (`Rewrite` with `Scope::Object`), keys — the abbreviations of Tables 91–92, a check of a
+//! false `EI` before writing, re-reading the `operators` of the stream after the transaction.
 use std::collections::BTreeMap;
 
 use ifpdf_content::edit::{OpTarget, Prepared, Rewrite, Scope, operators};
@@ -11,27 +11,30 @@ use ifpdf_model::{Dict, Document, Name, ObjId, Object};
 
 use crate::{Error, Place, Reason, Target, codes};
 
-/// Словарь и длина данных встроенного во входе; версия документа 2.0 (`/L`, §8.9.7).
+/// The dictionary and the data length of an inline image in the input; document version 2.0 (`/L`,
+/// §8.9.7).
 pub(crate) struct InlineSrc {
     pub dict: Dict,
     pub before: u64,
     pub v20: bool,
 }
 
-/// Замена одного встроенного: span `BI … EI`, новые байты и ожидаемый хвост (`ID … EI`).
+/// Replacement of one inline image: the span `BI … EI`, the new bytes and the expected tail (`ID …
+/// EI`).
 pub(crate) struct InlineChange {
     pub target: Target,
     pub span: Span,
-    /// Страница (с 1), если поток — часть `/Contents`: перечитывание — по странице.
+    /// The page (from 1) if the stream is part of `/Contents`: re-reading is by page.
     pub page: Option<usize>,
     pub bytes: Vec<u8>,
     pub tail: Vec<u8>,
 }
 
-/// Правило конца встроенного `ifpdf-content` (Т10, решение координатора 6): в данных с
-/// фильтром конец — первое `EI`, перед которым пробельный (или начало данных), а после —
-/// пробельный, разделитель или конец данных (за данными запись ставит LF). Без фильтра
-/// конец — по длине `H · ⌈W · компоненты · BPC / 8⌉`, и `EI` в данных его не сдвигает.
+/// The inline image end rule of `ifpdf-content` (T10, coordinator decision 6): in data with a
+/// filter the end is the first `EI` preceded by white space (or the start of the data) and followed
+/// by white space, a delimiter or the end of the data (the writer puts an LF after the data).
+/// Without a filter the end is by length `H · ⌈W · components · BPC / 8⌉`, and an `EI` in the data
+/// does not move it.
 pub(crate) fn false_ei(data: &[u8], filtered: bool) -> bool {
     filtered
         && data.windows(2).enumerate().any(|(at, pair)| {
@@ -41,7 +44,7 @@ pub(crate) fn false_ei(data: &[u8], filtered: bool) -> bool {
         })
 }
 
-/// Сокращение имени фильтра (табл. 92).
+/// Abbreviation of a filter name (Table 92).
 fn short_filter(name: &Name) -> Name {
     match name.as_bytes() {
         b"FlateDecode" => Name::new("Fl"),
@@ -51,7 +54,7 @@ fn short_filter(name: &Name) -> Name {
     }
 }
 
-/// Поставить ключ сокращением `short`, сняв полное имя `long`; `None` — снять оба.
+/// Set the key as the abbreviation `short`, removing the full name `long`; `None` — remove both.
 fn set(d: &mut Dict, short: &str, long: &[u8], value: Option<Object>) {
     d.remove(long);
     match value {
@@ -64,8 +67,9 @@ fn set(d: &mut Dict, short: &str, long: &[u8], value: Option<Object>) {
     }
 }
 
-/// Новый словарь встроенного (Т10): `/W`, `/H`, `/BPC` — выхода, `/F`, `/DP` — по Т7,
-/// `/L` — если во входе был `/L` или `/Length` или версия 2.0; прочие ключи — как были.
+/// The new dictionary of an inline image (T10): `/W`, `/H`, `/BPC` — of the output, `/F`, `/DP` —
+/// by T7, `/L` — if the input had `/L` or `/Length` or the version is 2.0; other keys — as they
+/// were.
 pub(crate) fn inline_dict(dict: &Dict, shape: &Shape, enc: &Encoded, v20: bool) -> Dict {
     let mut d = dict.clone();
     set(
@@ -120,8 +124,7 @@ fn name(out: &mut Vec<u8>, n: &[u8]) {
     }
 }
 
-/// Значение словаря встроенного (строки — шестнадцатеричными, вещественные — лексемой
-/// входа).
+/// A value of the inline image dictionary (strings — hexadecimal, reals — the lexeme of the input).
 fn value(out: &mut Vec<u8>, o: &Object) {
     match o {
         Object::Null => out.extend_from_slice(b"null"),
@@ -159,7 +162,7 @@ fn value(out: &mut Vec<u8>, o: &Object) {
     }
 }
 
-/// Байты `BI <словарь> ID <данные> LF EI` и хвост от `ID` до конца `EI`.
+/// The bytes `BI <dictionary> ID <data> LF EI` and the tail from `ID` to the end of `EI`.
 pub(crate) fn inline_bytes(dict: &Dict, data: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let mut out = b"BI".to_vec();
     for (k, v) in dict.iter() {
@@ -176,19 +179,19 @@ pub(crate) fn inline_bytes(dict: &Dict, data: &[u8]) -> (Vec<u8>, Vec<u8>) {
     (out, tail)
 }
 
-/// Оператор потока до записи: имя, место, хвост встроенного.
+/// A stream operator before writing: name, place, the tail of the inline image.
 type Record = (Vec<u8>, Pos, Option<Vec<u8>>);
 
-/// Ожидание перечитывания одного потока после транзакции.
+/// What is expected on re-reading one stream after the transaction.
 pub(crate) struct Check {
     stream: ObjId,
     page: Option<usize>,
     before: Vec<Record>,
-    /// Замены в потоке: начало span, длины до и после, новый хвост.
+    /// Replacements in a stream: the start of the span, the lengths before and after, the new tail.
     edits: Vec<(u64, u64, u64, Vec<u8>, Target)>,
 }
 
-/// Подготовленная запись встроенных: правки и проверки потоков.
+/// The prepared write of inline images: edits and stream checks.
 pub(crate) struct Batch {
     pub prepared: Prepared,
     pub checks: Vec<Check>,
@@ -221,8 +224,8 @@ fn rewrite(changes: &[&InlineChange]) -> Rewrite {
     rw
 }
 
-/// До записи: операторы потоков и подготовленные правки. Поток, который правка не
-/// принимает или который не читается, — его встроенные в «оставлено» (повреждено).
+/// Before writing: the operators of the streams and the prepared edits. A stream that an edit does
+/// not accept or that is not readable — its inline images go to 'kept' (damaged).
 pub(crate) fn prepare(
     doc: &Document,
     changes: Vec<InlineChange>,
@@ -286,8 +289,8 @@ fn mismatch(target: Target, text: String) -> Error {
     Error::at(codes::IMAGE_INLINE, text, Place::Image(target))
 }
 
-/// После транзакции: операторы и места `BI` — как ожидалось, данные — новые байты;
-/// расхождение — ошибка кода `transform.image_inline` (Т10).
+/// After the transaction: the operators and the places of `BI` — as expected, the data — the new
+/// bytes; a divergence — an error with code `transform.image_inline` (T10).
 pub(crate) fn verify(doc: &Document, checks: &[Check]) -> Result<(), Error> {
     for c in checks {
         let first = c

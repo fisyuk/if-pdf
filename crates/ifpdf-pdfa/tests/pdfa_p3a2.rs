@@ -1,11 +1,11 @@
-//! Правила П3а-2 (цвет; бриф S1-60 П3а-2, проверка 1) на синтетике частей 1–3, случаи —
-//! `docs/tasks/S1-60/cases-P3a2.md`.
+//! The P3a-2 rules (colour; brief S1-60 P3a-2, check 1) on synthetics of parts 1–3, the cases are
+//! in `docs/tasks/S1-60/cases-P3a2.md`.
 //!
-//! Отношение 1: нарушенные правила П3а-1а, П3а-1б и П3а-2 = цели случая (сравниваются
-//! правила со статусом `Checked`; правила вне `DONE` пропускаются). Отношение 2: то же,
-//! что у veraPDF 1.30.4 (`PDFE_VERAPDF`), кроме пар Т-строк; «не проверено» не
-//! сравнивается. Итог veraPDF по пунктам цвета и расхождения целей П3а-2 с ним печатаются
-//! для `measurements.md`.
+//! Relation 1: the violated P3a-1a, P3a-1b and P3a-2 rules = the targets of the case (the rules
+//! with status `Checked` are compared; the rules outside `DONE` are skipped). Relation 2: the same
+//! as for veraPDF 1.30.4 (`PDFE_VERAPDF`), except the pairs of T rows; 'unchecked' is not compared.
+//! The veraPDF total by the colour items and the divergences of the P3a-2 targets from it are
+//! printed for `measurements.md`.
 mod common;
 
 use std::collections::BTreeSet;
@@ -21,13 +21,13 @@ const PARTS: [&Part; 3] = [&A1B, &A2B, &A3B];
 struct Case {
     name: &'static str,
     file: Vec<u8>,
-    /// Хвосты нарушенных правил по частям 1, 2, 3.
+    /// Tails of the violated rules by parts 1, 2, 3.
     targets: [Vec<&'static str>; 3],
-    /// Хвосты правил «не проверено» по частям 1, 2, 3.
+    /// Tails of the 'unchecked' rules by parts 1, 2, 3.
     skipped: [Vec<&'static str>; 3],
 }
 
-/// Цели: ч.1 и ч.2/3.
+/// Targets: part 1 and parts 2/3.
 fn t(one: &[&'static str], two: &[&'static str]) -> [Vec<&'static str>; 3] {
     [one.to_vec(), two.to_vec(), two.to_vec()]
 }
@@ -41,13 +41,13 @@ fn case(name: &'static str, file: Vec<u8>, targets: [Vec<&'static str>; 3]) -> C
     }
 }
 
-/// Случай с правилами «не проверено» `skipped` по частям.
+/// A case with 'unchecked' rules `skipped` by parts.
 fn skip(case: Case, skipped: [Vec<&'static str>; 3]) -> Case {
     Case { skipped, ..case }
 }
 
-/// Профиль ICC: заголовок 128 байт (версия `major.minor`, класс, пространство) и пустая
-/// таблица тегов; `/N` — по пространству.
+/// An ICC profile: a 128-byte header (version `major.minor`, class, space) and an empty tag table;
+/// `/N` is by space.
 fn icc_v(class: &[u8; 4], space: &[u8; 4], major: u8, minor: u8) -> Vec<u8> {
     let mut header = vec![0u8; 132];
     header[0..4].copy_from_slice(&132u32.to_be_bytes());
@@ -65,13 +65,13 @@ fn icc_v(class: &[u8; 4], space: &[u8; 4], major: u8, minor: u8) -> Vec<u8> {
     stream(&format!("/N {components}"), &header)
 }
 
-/// Профиль версии 2.1 класса по пространству (`mntr` у RGB и Gray, `prtr` у CMYK).
+/// A version 2.1 profile with the class by space (`mntr` for RGB and Gray, `prtr` for CMYK).
 fn icc(space: &[u8; 4]) -> Vec<u8> {
     let class = if space == b"CMYK" { b"prtr" } else { b"mntr" };
     icc_v(class, space, 2, 0x10)
 }
 
-/// Намерение PDF/A: нет, RGB или CMYK.
+/// A PDF/A intent: none, RGB or CMYK.
 #[derive(Clone, Copy)]
 enum Oi {
     None,
@@ -79,9 +79,8 @@ enum Oi {
     Cmyk,
 }
 
-/// Файл: каталог (1) с намерением `oi` (профиль — объект 5, без намерения — `null`),
-/// `/Pages` (2), страница (3, добавка `page`), `/Contents` (4, `content`), `extras` — с
-/// объекта 6.
+/// A file: catalog (1) with intent `oi` (the profile is object 5, without an intent — `null`),
+/// `/Pages` (2), page (3, addition `page`), `/Contents` (4, `content`), `extras` from object 6.
 fn doc(oi: Oi, page: &str, content: &[u8], extras: Vec<Vec<u8>>) -> Vec<u8> {
     let (catalog, profile) = match oi {
         Oi::None => (String::new(), b"null".to_vec()),
@@ -101,7 +100,7 @@ fn doc(oi: Oi, page: &str, content: &[u8], extras: Vec<Vec<u8>>) -> Vec<u8> {
     catalogued(&catalog, "", page, content, objects)
 }
 
-/// [`doc`] со своим `/Resources` страницы.
+/// [`doc`] with the page's own `/Resources`.
 fn res(oi: Oi, resources: &str, content: &[u8], extras: Vec<Vec<u8>>) -> Vec<u8> {
     doc(
         oi,
@@ -111,7 +110,7 @@ fn res(oi: Oi, resources: &str, content: &[u8], extras: Vec<Vec<u8>>) -> Vec<u8>
     )
 }
 
-/// Функция типа 2 из 1 входа в `n` выходов.
+/// A type 2 function of 1 input into `n` outputs.
 fn tint(n: usize) -> String {
     format!(
         "<< /FunctionType 2 /Domain [0 1] /C0 [{}] /C1 [{}] /N 1 >>",
@@ -120,7 +119,7 @@ fn tint(n: usize) -> String {
     )
 }
 
-/// Функция типа 4 из `inputs` входов в `outputs` выходов (поток).
+/// A type 4 function of `inputs` inputs into `outputs` outputs (a stream).
 fn calculator(inputs: usize, outputs: usize) -> Vec<u8> {
     stream(
         &format!(
@@ -132,7 +131,7 @@ fn calculator(inputs: usize, outputs: usize) -> Vec<u8> {
     )
 }
 
-/// Изображение 1×1 пространства `space` с добавкой `extra`.
+/// A 1×1 image of space `space` with addition `extra`.
 fn image(space: &str, extra: &str) -> Vec<u8> {
     stream(
         &format!(
@@ -146,7 +145,7 @@ fn image(space: &str, extra: &str) -> Vec<u8> {
 const FILL: &[u8] = b"0 0 10 10 re f";
 const EXT: &str = "/Type /ExtGState";
 
-/// Цели Device-цвета: RGB, CMYK, Gray (ч.1 и ч.2/3).
+/// Targets of Device colour: RGB, CMYK, Gray (part 1 and parts 2/3).
 const DEV_RGB: (&str, &str) = ("6.2.3.3-1", "6.2.4.3-2");
 const DEV_CMYK: (&str, &str) = ("6.2.3.3-2", "6.2.4.3-3");
 const DEV_GRAY: (&str, &str) = ("6.2.3.3-3", "6.2.4.3-4");
@@ -157,7 +156,7 @@ fn dev(families: &[(&'static str, &'static str)]) -> [Vec<&'static str>; 3] {
     [one, two.clone(), two]
 }
 
-/// Device-цвет (Т60–Т63).
+/// Device colour (T60–T63).
 fn device_cases() -> Vec<Case> {
     let none = || t(&[], &[]);
     let icc_rgb = || icc(b"RGB ");
@@ -194,7 +193,7 @@ fn device_cases() -> Vec<Case> {
             res(Oi::None, "", FILL, vec![]),
             dev(&[DEV_GRAY]),
         ),
-        // Review of the П3а-2 diff, remark 3: `sc` sets the initial DeviceGray, no `cs`.
+        // Review of the P3a-2 diff, remark 3: `sc` sets the initial DeviceGray, no `cs`.
         case(
             "initial_gray_set_by_sc",
             res(Oi::None, "", b"0.5 sc 0 0 10 10 re f", vec![]),
@@ -440,8 +439,8 @@ fn device_cases() -> Vec<Case> {
             ),
             dev(&[DEV_CMYK]),
         ),
-        // Т89: Device colour of a form that the census does not restore; softer than the
-        // standard (Т60, Т75 give DeviceCMYK of the form), targets are the engine's verdict.
+        // T89: Device colour of a form that the census does not restore; softer than the standard
+        // (T60, T75 give DeviceCMYK of the form), targets are the engine's verdict.
         // (a) The form sets the page's DeviceCMYK again by `sc`.
         case(
             "form_sc_after_page_k",
@@ -586,10 +585,10 @@ fn device_cases() -> Vec<Case> {
     ]
 }
 
-/// 6.2.10-2 (Т66): прозрачность страницы без PDF/A OutputIntent и без `/CS` группы.
+/// 6.2.10-2 (T66): page transparency without a PDF/A OutputIntent and without the group's `/CS`.
 fn transparency_cases() -> Vec<Case> {
     let icc_rgb = || icc(b"RGB ");
-    // Заливка ICC RGB (6) после `/G0 gs` — без Device-цвета.
+    // An ICC RGB fill (6) after `/G0 gs` — without Device colour.
     let state = |oi: Oi, entry: &str, page: &str| {
         doc(
             oi,
@@ -714,12 +713,12 @@ fn transparency_cases() -> Vec<Case> {
     ]
 }
 
-/// Профиль ICC (Т9): 6.2.4.2-1; ч.1 — 6.2.3.2-1 (заголовок), 6.2.3.2-2 (`/N`).
+/// An ICC profile (T9): 6.2.4.2-1; part 1 — 6.2.3.2-1 (header), 6.2.3.2-2 (`/N`).
 const ICC_ONE: &str = "6.2.3.2-1";
 const ICC_N: &str = "6.2.3.2-2";
 const ICC_TWO: &str = "6.2.4.2-1";
 
-/// Профиль ICC со словарём потока `dict` и заголовком [`icc_v`].
+/// An ICC profile with stream dictionary `dict` and header [`icc_v`].
 fn icc_dict(dict: &str, space: &[u8; 4]) -> Vec<u8> {
     let mut header = vec![0u8; 132];
     header[0..4].copy_from_slice(&132u32.to_be_bytes());
@@ -732,7 +731,7 @@ fn icc_dict(dict: &str, space: &[u8; 4]) -> Vec<u8> {
     stream(dict, &header)
 }
 
-/// Заливка пространством `space` (ресурс `/C`), объекты — с 6.
+/// A fill in space `space` (resource `/C`), objects from 6.
 fn filled(space: &str, extras: Vec<Vec<u8>>) -> Vec<u8> {
     res(
         Oi::None,
@@ -746,7 +745,7 @@ fn icc_cases() -> Vec<Case> {
     let icc_fill = |profile: Vec<u8>| filled("[/ICCBased 6 0 R]", vec![profile]);
     let bad = || icc_v(b"mntr", b"RGB ", 5, 0);
     let both = || t(&[ICC_ONE], &[ICC_TWO]);
-    // Намерение — объект 5 с битым потоком Flate.
+    // The intent is object 5 with a broken Flate stream.
     let broken_intent = catalogued(
         "/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFA1 \
          /OutputConditionIdentifier (x) /DestOutputProfile 5 0 R >>]",
@@ -842,7 +841,7 @@ fn icc_cases() -> Vec<Case> {
     ]
 }
 
-/// OPM 1 при наложении и рисовании ICCBased CMYK (6.2.4.2-2; ч.1 правила нет).
+/// OPM 1 when overprinting and painting ICCBased CMYK (6.2.4.2-2; part 1 has no rule).
 const OPM: &str = "6.2.4.2-2";
 
 fn opm_cases() -> Vec<Case> {
@@ -915,23 +914,24 @@ fn opm_cases() -> Vec<Case> {
     ]
 }
 
-/// Число красок DeviceN (ч.1 и ч.2/3), `/Colorants`, Separation одного имени (Т64).
+/// The number of DeviceN colourants (part 1 and parts 2/3), `/Colorants`, Separation of one name
+/// (T64).
 const INKS: (&str, &str) = ("6.1.12-9", "6.1.13-9");
 const COLORANTS: &str = "6.2.4.4-1";
 const SAME_SEP: &str = "6.2.4.4-2";
 
-/// Separation `name` с запасным ICC CMYK (6) и функцией `tint`.
+/// A Separation `name` with an ICC CMYK alternate (6) and function `tint`.
 fn sep(name: &str, tint: &str) -> String {
     format!("[/Separation /{name} [/ICCBased 6 0 R] {tint}]")
 }
 
-/// DeviceN имён `names` с запасным ICC CMYK (6), функцией 7 и атрибутами `attrs`.
+/// A DeviceN of names `names` with an ICC CMYK alternate (6), function 7 and attributes `attrs`.
 fn devn(names: &[&str], attrs: &str) -> String {
     let names: String = names.iter().map(|name| format!("/{name} ")).collect();
     format!("[/DeviceN [{names}] [/ICCBased 6 0 R] 7 0 R {attrs}]")
 }
 
-/// Пространства `spaces` (ресурсы `/C0`…) выбраны и залиты; ICC CMYK — 6, `extras` — с 7.
+/// Spaces `spaces` (resources `/C0`…) are selected and filled; ICC CMYK is 6, `extras` are from 7.
 fn inked(spaces: &[String], extras: Vec<Vec<u8>>) -> Vec<u8> {
     let dict: String = spaces
         .iter()
@@ -951,7 +951,7 @@ fn inked(spaces: &[String], extras: Vec<Vec<u8>>) -> Vec<u8> {
     )
 }
 
-/// DeviceN на `n` плашек, все в `/Colorants`.
+/// A DeviceN of `n` spot colourants, all in `/Colorants`.
 fn many_inks(n: usize) -> Vec<u8> {
     let names: Vec<String> = (1..=n).map(|index| format!("Spot{index}")).collect();
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -1103,23 +1103,23 @@ fn ink_cases() -> Vec<Case> {
     ]
 }
 
-/// JPX (Т65): коробки JP2 и кодовый поток с маркером `SIZ`.
+/// JPX (T65): JP2 boxes and a codestream with an `SIZ` marker.
 const JPX_CHANNELS: &str = "6.2.8.3-1";
 const JPX_APPROX: &str = "6.2.8.3-2";
 const JPX_METH: &str = "6.2.8.3-3";
 const JPX_JAB: &str = "6.2.8.3-4";
 const JPX_DEPTH: &str = "6.2.8.3-5";
 
-/// Коробка JP2: длина, тип, тело.
+/// A JP2 box: length, type, body.
 fn jbox(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
-    let length = u32::try_from(body.len() + 8).expect("длина коробки");
+    let length = u32::try_from(body.len() + 8).expect("box length");
     let mut bytes = length.to_be_bytes().to_vec();
     bytes.extend_from_slice(kind);
     bytes.extend_from_slice(body);
     bytes
 }
 
-/// `ihdr`: 1×1, `channels` каналов, поле BPC — `bpc` (глубина минус 1; 255 — разные).
+/// `ihdr`: 1×1, `channels` channels, the BPC field is `bpc` (depth minus 1; 255 — varying).
 fn ihdr(channels: u16, bpc: u8) -> Vec<u8> {
     let mut body = 1u32.to_be_bytes().to_vec();
     body.extend_from_slice(&1u32.to_be_bytes());
@@ -1128,14 +1128,14 @@ fn ihdr(channels: u16, bpc: u8) -> Vec<u8> {
     jbox(b"ihdr", &body)
 }
 
-/// `colr` METH 1 с перечислимым пространством `enum_cs`.
+/// `colr` METH 1 with enumerated space `enum_cs`.
 fn colr(approx: u8, enum_cs: u32) -> Vec<u8> {
     let mut body = vec![1, 0, approx];
     body.extend_from_slice(&enum_cs.to_be_bytes());
     jbox(b"colr", &body)
 }
 
-/// Кодовый поток: `SOC`, `SIZ` на `channels` каналов глубины `depth`, `EOC`.
+/// A codestream: `SOC`, `SIZ` for `channels` channels of depth `depth`, `EOC`.
 fn codestream(channels: u16, depth: u8) -> Vec<u8> {
     let mut bytes = vec![0xFF, 0x4F, 0xFF, 0x51];
     bytes.extend_from_slice(&(38 + 3 * channels).to_be_bytes());
@@ -1151,7 +1151,7 @@ fn codestream(channels: u16, depth: u8) -> Vec<u8> {
     bytes
 }
 
-/// Файл JP2: подпись, `ftyp`, `jp2h` из коробок `header`, `jp2c`.
+/// A JP2 file: signature, `ftyp`, `jp2h` of boxes `header`, `jp2c`.
 fn jp2(header: &[Vec<u8>], channels: u16, depth: u8) -> Vec<u8> {
     let mut bytes = jbox(b"jP  ", &[0x0D, 0x0A, 0x87, 0x0A]);
     bytes.extend(jbox(b"ftyp", b"jp2 \0\0\0\0jp2 "));
@@ -1160,7 +1160,7 @@ fn jp2(header: &[Vec<u8>], channels: u16, depth: u8) -> Vec<u8> {
     bytes
 }
 
-/// Страница с изображением JPX `data` (6), добавка словаря `extra`; объекты — с 7.
+/// A page with a JPX image `data` (6), dictionary addition `extra`; objects from 7.
 fn jpx_page(data: &[u8], extra: &str, extras: Vec<Vec<u8>>) -> Vec<u8> {
     let mut objects = vec![stream(
         &format!("/Type /XObject /Subtype /Image /Width 1 /Height 1 /Filter /JPXDecode {extra}"),
@@ -1176,7 +1176,7 @@ fn jpx_page(data: &[u8], extra: &str, extras: Vec<Vec<u8>>) -> Vec<u8> {
 }
 
 fn jpx_cases() -> Vec<Case> {
-    // Ч.1: JPXDecode запрещён (Т52, 5.1-1).
+    // Part 1: JPXDecode is forbidden (T52, 5.1-1).
     let ours = |two: &[&'static str]| t(&["5.1-1"], two);
     let rgb = |boxes: &[Vec<u8>]| jpx_page(&jp2(boxes, 3, 8), "", vec![]);
     let enum_cs = |code: u32, channels: u16, extra: &str| {
@@ -1293,7 +1293,7 @@ fn cases() -> Vec<Case> {
     all
 }
 
-/// Сравниваемые правила части: П3а-1а, П3а-1б, П3а-2 со статусом `Checked`.
+/// The compared rules of the part: P3a-1a, P3a-1b, P3a-2 with status `Checked`.
 fn compared(part: &'static Part) -> Vec<&'static str> {
     RULES
         .iter()
@@ -1304,7 +1304,7 @@ fn compared(part: &'static Part) -> Vec<&'static str> {
         .collect()
 }
 
-/// Правила П3а-2 части (все, и вне `DONE`).
+/// The P3a-2 rules of the part (all, also those outside `DONE`).
 fn color(part: &'static Part) -> Vec<&'static str> {
     RULES
         .iter()
@@ -1314,14 +1314,14 @@ fn color(part: &'static Part) -> Vec<&'static str> {
         .collect()
 }
 
-/// Своё правило (`own`): у veraPDF пары нет (Т6, Т52).
+/// Our own rule (`own`): veraPDF has no pair (T6, T52).
 fn own(part: &'static Part, tail: &str) -> bool {
     RULES.iter().any(|entry| {
         entry.own && entry.rule.clause(part).is_some() && tail_of(entry.rule.id) == tail
     })
 }
 
-/// Наши нарушенные сравниваемые правила (хвосты), без «не проверено».
+/// Our violated compared rules (tails), without 'unchecked'.
 fn ours(report: &Report, part: &'static Part) -> BTreeSet<String> {
     let rules = compared(part);
     report
@@ -1362,7 +1362,7 @@ fn each_case_violates_exactly_its_rules() {
                 .collect();
             if mine != want || unchecked != skipped {
                 wrong.push(format!(
-                    "{} {}: наши {mine:?}, цель {want:?}, не проверено {unchecked:?}",
+                    "{} {}: ours {mine:?}, target {want:?}, unchecked {unchecked:?}",
                     case.name, part.name
                 ));
             }
@@ -1371,8 +1371,8 @@ fn each_case_violates_exactly_its_rules() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Проверка 2 брифа П3а-2: находки правил П3а-2 на `full.pdf` (вход §1 `measurements.md`,
-/// замер veraPDF: 2b — 6.2.4.3-2, -4, 6.2.10-2); «не проверено» — 0.
+/// Check 2 of the P3a-2 brief: findings of the P3a-2 rules on `full.pdf` (the input of §1 of
+/// `measurements.md`, the veraPDF measurement: 2b — 6.2.4.3-2, -4, 6.2.10-2); 'unchecked' — 0.
 #[test]
 fn full_pdf_color_findings() {
     for (index, part) in PARTS.into_iter().enumerate() {
@@ -1401,9 +1401,9 @@ fn full_pdf_color_findings() {
     }
 }
 
-/// Пары «случай, часть, правило», где veraPDF расходится по Т-строке.
+/// Pairs 'case, part, rule' where veraPDF diverges by a T row.
 fn exceptions() -> Vec<(&'static str, u8, &'static str, &'static str)> {
-    // Device-цвет (Т71–Т78): правило ч.1 и ч.2/3 по каждой части.
+    // Device colour (T71–T78): the rule of part 1 and of parts 2/3 for each part.
     let mut list = Vec::new();
     for (name, family, row) in [
         ("pattern_base_rgb", DEV_RGB, "Т71"),
@@ -1424,7 +1424,7 @@ fn exceptions() -> Vec<(&'static str, u8, &'static str, &'static str)> {
         list.push((name, 2, DEV_CMYK.1, "Т74"));
         list.push((name, 3, DEV_CMYK.1, "Т74"));
     }
-    // Плашки, JPX, прозрачность (Т65, Т79–Т83): ч.2/3.
+    // Spot colourants, JPX, transparency (T65, T79–T83): parts 2/3.
     for (name, rule, row) in [
         ("default_rgb_devicen", "6.2.4.4-1", "Т79"),
         ("separation_same_direct_indirect", "6.2.4.4-2", "Т80"),
@@ -1441,7 +1441,7 @@ fn exceptions() -> Vec<(&'static str, u8, &'static str, &'static str)> {
         list.push((name, 2, rule, row));
         list.push((name, 3, rule, row));
     }
-    // Т54: форму `/G` мягкой маски veraPDF 1.30.4 не судит.
+    // T54: veraPDF 1.30.4 does not judge the soft mask form `/G`.
     list.extend(vec![
         ("smask_g_gray", 1, "6.4-3", "Т54"),
         ("smask_g_default_gray", 1, "6.4-3", "Т54"),
@@ -1453,7 +1453,7 @@ fn exceptions() -> Vec<(&'static str, u8, &'static str, &'static str)> {
     list
 }
 
-/// Пункты, итог veraPDF по которым печатается для `measurements.md`.
+/// Items whose veraPDF total is printed for `measurements.md`.
 const MEASURED: [&str; 10] = [
     "5.1", "6.1.12", "6.1.13", "6.2.3.2", "6.2.3.3", "6.2.4.2", "6.2.4.3", "6.2.4.4", "6.2.8.3",
     "6.2.10",
@@ -1476,13 +1476,16 @@ fn verapdf_agrees_on_p3a2_rules() {
     ] {
         let n = part_number(part);
         let dir = root.join(format!("part{n}"));
-        std::fs::create_dir_all(&dir).expect("папка");
+        std::fs::create_dir_all(&dir).expect("folder");
         for (number, case) in cases.iter().enumerate() {
-            std::fs::write(dir.join(format!("{number}.pdf")), &case.file).expect("файл");
+            std::fs::write(dir.join(format!("{number}.pdf")), &case.file).expect("file");
         }
         let run = vera.validate(&dir, flavour);
         for (number, case) in cases.iter().enumerate() {
-            let outcome = run.files.get(&format!("{number}.pdf")).expect("итог файла");
+            let outcome = run
+                .files
+                .get(&format!("{number}.pdf"))
+                .expect("outcome of the file");
             let measured: Vec<String> = match outcome {
                 Outcome::Validated { rules, .. } => rules
                     .iter()
@@ -1497,15 +1500,15 @@ fn verapdf_agrees_on_p3a2_rules() {
                 case.name,
                 measured.join(" ")
             );
-            // Цели П3а-2 против veraPDF — до кода правил (бриф П3а-2, шаг 2).
+            // The P3a-2 targets against veraPDF — before the rule code (P3a-2 brief, step 2).
             let index = usize::from(n - 1);
             for rule in color(part) {
-                let (clause, test) = rule.rsplit_once('-').expect("пункт и номер");
+                let (clause, test) = rule.rsplit_once('-').expect("clause and number");
                 let theirs = outcome.failed(clause, test);
                 let target = case.targets[index].contains(&rule);
                 if target != theirs {
                     println!(
-                        "цель П3а-2 {} {} {rule}: цель {target}, veraPDF {theirs}",
+                        "target of P3a-2 {} {} {rule}: target {target}, veraPDF {theirs}",
                         part.name, case.name
                     );
                 }
@@ -1521,7 +1524,7 @@ fn verapdf_agrees_on_p3a2_rules() {
                 {
                     continue;
                 }
-                let (clause, test) = rule.rsplit_once('-').expect("пункт и номер");
+                let (clause, test) = rule.rsplit_once('-').expect("clause and number");
                 let theirs = outcome.failed(clause, test);
                 let mine = mine_all.contains(rule);
                 pairs += 1;
@@ -1530,13 +1533,13 @@ fn verapdf_agrees_on_p3a2_rules() {
                     .any(|(name, part, r, _)| *name == case.name && *part == n && *r == rule);
                 if mine != theirs && !excused {
                     mismatches.push(format!(
-                        "{} {} {rule}: мы {mine}, veraPDF {theirs}",
+                        "{} {} {rule}: ours {mine}, veraPDF {theirs}",
                         case.name, part.name
                     ));
                 }
                 if mine == theirs && excused {
                     mismatches.push(format!(
-                        "{} {} {rule}: исключение не нужно",
+                        "{} {} {rule}: the exception is not needed",
                         case.name, part.name
                     ));
                 }
@@ -1545,18 +1548,18 @@ fn verapdf_agrees_on_p3a2_rules() {
     }
     std::fs::remove_dir_all(&root).ok();
     println!(
-        "П3а-2: пар «файл, правило» {pairs}, расхождений {}",
+        "P3a-2: 'file, rule' pairs {pairs}, divergences {}",
         mismatches.len()
     );
     assert!(
         mismatches.is_empty(),
-        "расхождения с veraPDF:\n{}",
+        "divergences from veraPDF:\n{}",
         mismatches.join("\n")
     );
 }
 
-/// Проверка 7 брифа П3а-2 (по образцу П3а-1б): проверка не меняет документ; отчёты одинаковы в процессе и в двух
-/// дочерних процессах.
+/// Check 7 of the P3a-2 brief (after the model of P3a-1b): the check does not change the document;
+/// the reports are the same in the process and in two child processes.
 #[test]
 fn check_does_not_change_the_document() {
     use ifpdf_conform::Options;
@@ -1570,15 +1573,15 @@ fn check_does_not_change_the_document() {
         )
     };
     for case in cases() {
-        let doc = Document::open(Bytes::from(case.file.clone()), &Limits::default())
-            .expect("открывается");
+        let doc =
+            Document::open(Bytes::from(case.file.clone()), &Limits::default()).expect("opens");
         let before = fingerprint(&doc);
         for part in PARTS {
             let options = Options {
                 part: Some(part),
                 ..Options::default()
             };
-            ifpdf_pdfa::check(&doc, &options).expect("проверка");
+            ifpdf_pdfa::check(&doc, &options).expect("check");
             assert_eq!(fingerprint(&doc), before, "{} {}", case.name, part.name);
         }
     }
@@ -1610,13 +1613,13 @@ fn reports_are_deterministic() {
     }
     let here = reports();
     assert_eq!(here, reports());
-    let exe = std::env::current_exe().expect("тест");
+    let exe = std::env::current_exe().expect("test");
     let run = || {
         let output = std::process::Command::new(&exe)
             .args(["--exact", "reports_are_deterministic", "--nocapture"])
             .env(CHILD, "1")
             .output()
-            .expect("дочерний процесс");
+            .expect("child process");
         assert!(output.status.success());
         let stdout = String::from_utf8(output.stdout).expect("UTF-8");
         stdout

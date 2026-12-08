@@ -1,10 +1,10 @@
-//! Font and colorant names (brief П3в–П6, stage C; design "П5", step 4; 15930-7 §6.6):
+//! Font and colorant names (brief P3v–P6, stage C; design "P5", step 4; 15930-7 §6.6):
 //! `pdfx.name.utf8`, `pdfx.name.escaped`.
 //!
 //! The names are those the object walk holds ([`crate::walk::Objects::names`]): `/BaseFont`,
-//! `/FontName`, Separation colorants, DeviceN components and `/Colorants` keys of printing
-//! objects, with a byte outside 33–126. The model keeps a name after `#xx`, so its spelling
-//! is read again from the body of its object in the source file (T9).
+//! `/FontName`, Separation colorants, DeviceN components and `/Colorants` keys of printing objects,
+//! with a byte outside 33–126. The model keeps a name after `#xx`, so its spelling is read again
+//! from the body of its object in the source file (T9).
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_conform::{Cause, Collector, Level, Place};
@@ -140,12 +140,12 @@ enum Frame {
     },
 }
 
-/// The name tokens of an object body at a §6.6 holder position, as the walk holds them: the
-/// value of `/BaseFont` or `/FontName`, the colorant of `[/Separation name …]`, the
-/// components of `[/DeviceN [names] …]`, the keys of `/Colorants`; in an object that is a
-/// holder as a whole (`whole`: an indirect name, array of names or `/Colorants`
-/// dictionary), its own name, array elements or keys. A name elsewhere is not a §6.6 name,
-/// even with the value of a held one (diff review П5+П6, D2).
+/// The name tokens of an object body at a §6.6 holder position, as the walk holds them: the value
+/// of `/BaseFont` or `/FontName`, the colorant of `[/Separation name …]`, the components of
+/// `[/DeviceN [names] …]`, the keys of `/Colorants`; in an object that is a holder as a whole
+/// (`whole`: an indirect name, array of names or `/Colorants` dictionary), its own name, array
+/// elements or keys. A name elsewhere is not a §6.6 name, even with the value of a held one (diff
+/// review P5+P6, D2).
 fn raw_names(body: &[u8], whole: bool) -> Result<Vec<Spelled>, String> {
     let mut lexer = Lexer::new(body, 0);
     let mut names = Vec::new();

@@ -1,5 +1,5 @@
-//! `run` (Т14): подготовка всех шагов на `&Document` — проход контекста, проверки и
-//! отказы, новые байты; затем запись одним `commit` без отказов, кроме памяти.
+//! `run` (T14): preparation of all steps on `&Document` — the context pass, checks and
+//! refusals, new bytes; then the write by one `commit` with no refusals except memory.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -22,22 +22,21 @@ use crate::plan::{ColorTarget, Model, OutputIntentRule, Plan};
 use crate::report::{Report, Warning};
 use ifpdf_content::{Pos, Span};
 
-/// Whether the render composes the page (S1-54 Ч3а): only then it builds group spaces, the
-/// page group included, so only then a group kept by `Blend::Keep` takes the keep-black
-/// correction away (`Pass::kept_non_cmyk`). The render's condition, by its implementations:
-/// a transparency sign in the page resources ([`ifpdf_content::compositor::signs`],
-/// annotations looked through as the render does by default); with no sign found there, a
-/// blend mode other than Normal set by the content (the census of [`Interpreter::inks`], the
-/// one the render asks); and since S1-50 C9 (ISO 32000-2 §11.4.7, Table 145; DECISIONS
-/// 2026-12-03, which replaces the sign-only rule of the S1-54 ruling on Д2-А) a page group
-/// colour space not equal to the output ([`ifpdf_color::page_group_composes`], the render's
-/// decision, here with `color`, the colour options of the transform's target). The walk
-/// does not find every blend mode: `/BM` as an array is no sign to it (ISO 32000-1
-/// §11.3.5), and it does not enter an appearance given as a dictionary of states, which the
-/// content run does draw. So the census is not guessed from the resources: whenever the walk
-/// finds no sign the content is run once more, within the interpreter limits. Asked only
-/// where the answer is used: a keep-black mode, a CMYK target, `Blend::Keep`; elsewhere
-/// `true`.
+/// Whether the render composes the page (S1-54 Ch3a): only then it builds group spaces, the page
+/// group included, so only then a group kept by `Blend::Keep` takes the keep-black correction away
+/// (`Pass::kept_non_cmyk`). The render's condition, by its implementations: a transparency sign in
+/// the page resources ([`ifpdf_content::compositor::signs`], annotations looked through as the
+/// render does by default); with no sign found there, a blend mode other than Normal set by the
+/// content (the census of [`Interpreter::inks`], the one the render asks); and since S1-50 C9 (ISO
+/// 32000-2 §11.4.7, Table 145; DECISIONS 2026-12-03, which replaces the sign-only rule of the S1-54
+/// ruling on D2-A) a page group colour space not equal to the output
+/// ([`ifpdf_color::page_group_composes`], the render's decision, here with `color`, the colour
+/// options of the transform's target). The walk does not find every blend mode: `/BM` as an array
+/// is no sign to it (ISO 32000-1 §11.3.5), and it does not enter an appearance given as a
+/// dictionary of states, which the content run does draw. So the census is not guessed from the
+/// resources: whenever the walk finds no sign the content is run once more, within the interpreter
+/// limits. Asked only where the answer is used: a keep-black mode, a CMYK target, `Blend::Keep`;
+/// elsewhere `true`.
 fn composed<'d>(
     doc: &'d Document,
     page: &Page<'d>,
@@ -104,13 +103,13 @@ impl Default for Limits {
     }
 }
 
-/// Подготовленная запись: правки потоков, записи ресурсов, output intent и итог.
+/// The prepared write: stream edits, resource entries, output intent and the result.
 #[derive(Default)]
 struct Prepared {
     streams: edit::Prepared,
-    /// Записи `/ColorSpace`: `Some` — новое значение, `None` — снять.
+    /// `/ColorSpace` entries: `Some` — the new value, `None` — remove.
     resources: BTreeMap<ResEntry, Option<Object>>,
-    /// Direct `/Pattern` and `/Shading` entries of converted shadings (П3, step 2.1): new
+    /// Direct `/Pattern` and `/Shading` entries of converted shadings (P3, step 2.1): new
     /// value.
     patterns: BTreeMap<ResEntry, Option<Object>>,
     shading_entries: BTreeMap<ResEntry, Option<Object>>,
@@ -120,51 +119,54 @@ struct Prepared {
     /// New bytes counted against `Limits::memory` so far (`decide`, the output intent
     /// `Replace`); the copies of streams take what is left (security review 2026-12-06).
     bytes: usize,
-    /// Косвенные объекты пространств П1б — новое значение на месте тем же номером.
+    /// Indirect objects of P1b spaces — a new value in place under the same number.
     objects: BTreeMap<ObjId, Object>,
-    /// Новые функции запасных: номер (предсказан `next_id`), словарь и сжатые отсчёты.
+    /// New alternate functions: the number (predicted by `next_id`), the dictionary and the
+    /// compressed samples.
     functions: Vec<(ObjId, Dict, Bytes)>,
-    /// Image streams: new dictionary, new data (П2, decision 1).
+    /// Image streams: new dictionary, new data (P2, decision 1).
     images: Vec<crate::images::ImageEdit>,
-    /// Снять `/OutputIntents` каталога и страниц (номера с 1).
+    /// Remove `/OutputIntents` of the catalog and pages (numbers from 1).
     drop_intents: Option<Vec<usize>>,
-    /// Подготовленное сведение (S1-59 П3, Р3).
+    /// Prepared flatten (S1-59 P3, R3).
     flatten: Option<ifpdf_flatten::Prepared>,
-    /// Цвет записей аннотаций (S1-72 П2): `Some` при `annotation_colors: true`.
+    /// Colour of annotation entries (S1-72 P2): `Some` with `annotation_colors: true`.
     entries: Option<crate::entries::Prepared>,
-    /// Группы, у которых `Replace` пишет `/CS` имени Device модели (бриф П1в, п. 2).
+    /// Groups for which `Replace` writes `/CS` with the Device name of the model (brief P1v, item
+    /// 2).
     groups: BTreeSet<GroupAt>,
     group_cs: Option<Name>,
     /// `gray: KOnly` (brief S1-54-Ch3b, decision 4): kept groups whose `/CS` is written
     /// `/DeviceGray`.
     gray_groups: BTreeSet<GroupAt>,
-    /// DeviceN под `OPM 1` (бриф П1в, п. 4).
+    /// DeviceN under `OPM 1` (brief P1v, item 4).
     devicen: Option<DeviceN>,
-    /// Плашки в процесс (S1-52 П1г): объекты и записи — после записей цвета.
+    /// Spot colourants to process (S1-52 P1g): objects and entries — after the colour entries.
     inks: Option<ifpdf_inks::Plan>,
-    /// Copies on write (П1д, decision 3): numbered after DeviceN, written before the rest.
+    /// Copies on write (P1d, decision 3): numbered after DeviceN, written before the rest.
     copies: crate::copies::Copies,
-    /// Output intent `Replace` (П1д, decision 4): the new profile stream (numbered after
+    /// Output intent `Replace` (P1d, decision 4): the new profile stream (numbered after
     /// the copies) and the new intent dictionaries by place.
     intent_profile: Option<(ObjId, Dict, Bytes)>,
     intents: Vec<(ObjId, IntentAt, Dict)>,
     report: Report,
 }
 
-/// Пространство DeviceN процессных красок (бриф П1в, п. 4): функция типа 4 `{}` и массив
-/// новыми номерами (после функций П1б), имя в словарях, правки установок и вставки.
+/// The DeviceN space of the process colourants (brief P1v, item 4): a type 4 function `{}` and the
+/// array with new numbers (after the P1b functions), the name in the dictionaries, setting edits
+/// and insertions.
 struct DeviceN {
     function: ObjId,
     array: ObjId,
     name: Name,
     dicts: BTreeSet<ResDict>,
     settings: BTreeMap<Span, Vec<u8>>,
-    /// Вставки по месту: возвраты, затем установки.
+    /// Insertions in place: returns, then settings.
     inserts: BTreeMap<Pos, (Vec<u8>, Vec<u8>)>,
 }
 
 impl DeviceN {
-    /// Словарь потока функции: `/Domain`, `/Range` — `[0 1]` × 4 (§7.10.5).
+    /// The function stream dictionary: `/Domain`, `/Range` — `[0 1]` × 4 (§7.10.5).
     fn function_dict() -> Dict {
         let unit = Object::Array(
             (0..4)
@@ -196,14 +198,14 @@ impl DeviceN {
 }
 
 impl Prepared {
-    /// Запись одним `edit_pages`, если непуст хоть один шаг (S1-59 П3, Р3): записи ресурсов
-    /// и output intent, потоки цвета, затем сведение — `put_raster` пишет после цвета на
-    /// уровне страницы, затем аннотации (последними, S1-57 П3 Р1), затем записи цвета
-    /// аннотаций по нынешнему состоянию транзакции (S1-72 П2, п. 5). `/LastModified` — один
-    /// `touch_contents` на транзакцию ([`crate::annots::touch`]): страницы, переписанные
-    /// цветом, сводимые и страницы аннотаций. Новые объекты с номерами, предсказанными на
-    /// подготовке (функции плашек S1-52 П1б), пишутся первыми; `commit` сведения и
-    /// аннотаций создают объекты и идут после них (ревью диффа П3, F5).
+    /// Written by one `edit_pages` if at least one step is non-empty (S1-59 P3, R3): resource
+    /// entries and output intent, colour streams, then flatten — `put_raster` writes after the
+    /// colour at the page level, then annotations (last, S1-57 P3 R1), then the colour entries of
+    /// annotations by the current state of the transaction (S1-72 P2, item 5). `/LastModified` —
+    /// one `touch_contents` per transaction ([`crate::annots::touch`]): pages rewritten by colour,
+    /// flattenable pages and annotation pages. New objects with numbers predicted at preparation
+    /// (the spot colourant functions of S1-52 P1b) are written first; the `commit` of flatten and
+    /// annotations creates objects and goes after them (diff review P3, F5).
     fn commit(
         self,
         doc: &mut Document,
@@ -259,7 +261,7 @@ impl Prepared {
         {
             return Ok(report);
         }
-        // Номера `edit_pages` — с 1.
+        // `edit_pages` numbers start from 1.
         let flat_pages: Vec<usize> = flatten
             .as_ref()
             .map(|flatten| flatten.pages().iter().map(|page| page + 1).collect())
@@ -352,7 +354,7 @@ impl Prepared {
                 if let Some(pages) = &drop_intents {
                     drop_output_intents(page_edit, pages)?;
                 }
-                // Плашки (S1-52 П1г, п. 4): по нынешнему состоянию транзакции.
+                // Spot colourants (S1-52 P1g, item 4): by the current state of the transaction.
                 if let Some(plan) = &inks {
                     ifpdf_inks::write(page_edit, plan)?;
                 }
@@ -368,7 +370,7 @@ impl Prepared {
                     Some(step) => Some(step.commit(page_edit)?),
                     None => None,
                 };
-                // Сводимым страницам дату ставит общий `touch` (S1-59 П3, «Стык», п. 2).
+                // The common `touch` sets the date on flattenable pages (S1-59 P3, 'Seam', item 2).
                 rewritten.pages.extend(flat_pages);
                 let annotated = crate::annots::touch(
                     page_edit,
@@ -471,7 +473,7 @@ pub fn run(doc: &mut Document, plan: &Plan, limits: &Limits) -> Result<Report, E
         )?),
         None => None,
     };
-    // Т1: flatten before colors; the pages its raster replaces are skipped by the colors
+    // T1: flatten before colors; the pages its raster replaces are skipped by the colors
     // pass (decision 5, QUEUE 2026-12-06).
     let flattening = match &plan.flatten {
         Some(flatten) => {
@@ -499,19 +501,20 @@ pub fn run(doc: &mut Document, plan: &Plan, limits: &Limits) -> Result<Report, E
     prepared.commit(doc, annotations)
 }
 
-/// Сочетания сведения с другими шагами по плану (S1-59 П3, Р4 (2), (3)) — до рендера.
+/// Combinations of flatten with other steps by the plan (S1-59 P3, R4 (2), (3)) — before the
+/// render.
 fn planned_combinations(plan: &Plan, flatten: &ifpdf_flatten::Flatten) -> Result<(), Error> {
     let Some(target) = &plan.colors else {
         return Ok(());
     };
-    // (2): растр сведения — CMYK (Т4); цели серого и RGB у сведения нет.
+    // (2): the flatten raster is CMYK (T4); flatten has no gray or RGB target.
     if target.model != Model::Cmyk {
         return Err(Error::new(
             code::NOT_READY,
             "flatten with gray or RGB target",
         ));
     }
-    // (3): профили растра и перевода — одни (Т17).
+    // (3): the profiles of the raster and of the conversion are the same (T17).
     let color = &flatten.color;
     let mut differ = Vec::new();
     if color.output[..] != target.destination[..] {
@@ -532,8 +535,8 @@ fn planned_combinations(plan: &Plan, flatten: &ifpdf_flatten::Flatten) -> Result
     Ok(())
 }
 
-/// Сочетания по подготовленному сведению (S1-59 П3, Р4 (1), (4)–(6)): только при растрах
-/// сведения. Без растров сведение лишь нейтрализует ключи — сочетать можно.
+/// Combinations by the prepared flatten (S1-59 P3, R4 (1), (4)–(6)): only with flatten
+/// rasters. Without rasters, flatten only neutralizes keys — combining is allowed.
 fn prepared_combinations(
     plan: &Plan,
     annotations: Option<&crate::annots::Step>,
@@ -545,9 +548,9 @@ fn prepared_combinations(
     }
     let places = || pages.iter().map(|page| format!("page {}", page + 1));
     let refuse = |message: &str| Err(Error::new(code::NOT_READY, message).with_places(places()));
-    // (1): gs чернит текст и пути внутри растра до составления прозрачности
-    // (`docs/tasks/S1-59/measurements.md`, «Посадка 3»); растр с исходного документа
-    // этого не даёт.
+    // (1): gs blackens text and paths inside the raster before the transparency is composed
+    // (`docs/tasks/S1-59/measurements.md`, 'Part 3'); a raster from the source document does not
+    // give that.
     if plan.black.is_some() {
         return refuse("black paint with flattened pages");
     }
@@ -556,7 +559,7 @@ fn prepared_combinations(
     if plan.inks.is_some() {
         return refuse("inks with flattened pages");
     }
-    // (4): рендер переводит ICCBased по встроенному профилю, цвет — по `sources`.
+    // (4): the render converts ICCBased by the embedded profile, the colour — by `sources`.
     if plan
         .colors
         .as_ref()
@@ -564,13 +567,13 @@ fn prepared_combinations(
     {
         return refuse("override_embedded with flattened pages");
     }
-    // (5): индексы `/Annots` шага аннотаций — по исходнику, а сведение перезаписывает
-    // массив сводимых страниц; любой непустой шаг, не только впечатывание (бриф S1-59 П3,
-    // «Стык», п. 3).
+    // (5): the `/Annots` indices of the annotation step are by the source, while flatten rewrites
+    // the array of flattenable pages; any non-empty step, not only stamping (brief S1-59 P3,
+    // 'Seam', item 3).
     if annotations.is_some_and(|step| !step.is_empty()) {
         return refuse("annotations with flattened pages");
     }
-    // (6): растр строится с намерением объекта и с BPC (умолчание рендера).
+    // (6): the raster is built with the object's intent and with BPC (the render's default).
     if plan
         .colors
         .as_ref()
@@ -578,7 +581,7 @@ fn prepared_combinations(
     {
         return refuse("rendering intent or BPC of colors differ from flattened pages");
     }
-    // (6), keep-black (S1-54 Ч3а): the raster is built at `KeepBlack::OFF`.
+    // (6), keep-black (S1-54 Ch3a): the raster is built at `KeepBlack::OFF`.
     if plan
         .colors
         .as_ref()
@@ -607,7 +610,8 @@ fn prepare(
         return match &plan.black {
             Some(black) => black_alone(doc, black, limits, inks.as_deref()),
             None => {
-                // Плашки без цвета (п. 2): правки потоков `ifpdf-inks` — одна `Rewrite`.
+                // Spot colourants without colour (item 2): the `ifpdf-inks` stream edits — one
+                // `Rewrite`.
                 let mut rewrite = Rewrite::new();
                 if let Some(step) = inks {
                     for (scope, span, bytes) in step.plan.stream_edits() {
@@ -623,23 +627,24 @@ fn prepare(
     };
     check_destination(target)?;
     if plan.black.is_some() && target.model != Model::Cmyk {
-        // Шаг `BlackPaint` пишет DeviceCMYK (S1-54): с целью серого и RGB не сочетается.
+        // The `BlackPaint` step writes DeviceCMYK (S1-54): it does not combine with a gray or RGB
+        // target.
         return Err(Error::new(
             code::NOT_READY,
             "black paint with gray or RGB target",
         ));
     }
     let sources = &target.sources;
-    // S1-72 п. 6: у серого и RGB слот модели — P, выход O — копия `sources.cmyk` с нулевым
-    // байтом в конце: тот же профиль, но не равный `cmyk` по байтам, и DeviceCMYK идёт в
-    // группу цели связью ICC, а не формулой §10.4.2.3.
+    // S1-72 item 6: for gray and RGB the model slot is P, the output O is a copy of `sources.cmyk`
+    // with a zero byte at the end: the same profile but not equal to `cmyk` by bytes, and
+    // DeviceCMYK goes into the target group by an ICC link, not by the formula of §10.4.2.3.
     let output = || -> Arc<[u8]> { [&sources.cmyk[..], &[0u8][..]].concat().into() };
     let profiles = Arc::new(match target.model {
         Model::Cmyk => Profiles::new(
             sources.gray.clone(),
             sources.rgb.clone(),
-            // DeviceCMYK без `/DefaultCMYK` не переводится (Т2); `sources.cmyk` нужен
-            // только ICCBased N = 4 при `override_embedded`.
+            // DeviceCMYK without `/DefaultCMYK` is not converted (T2); `sources.cmyk` is needed
+            // only for ICCBased N = 4 under `override_embedded`.
             if target.override_embedded {
                 sources.cmyk.clone()
             } else {
@@ -670,7 +675,7 @@ fn prepare(
     let planes =
         ifpdf_color::planes(&ifpdf_content::Inks::default(), &limits.color).map_err(color_error)?;
     let mut converter = Converter::new(doc, &planes, &options).map_err(color_error)?;
-    // Серый и RGB (S1-72 Р5): значение — в изолированной группе `/CS` модели цели.
+    // Gray and RGB (S1-72 R5): the value is in an isolated group `/CS` of the target model.
     let group = match target.model {
         Model::Cmyk => None,
         Model::Gray => Some(ifpdf_content::ColorSpace::DeviceGray),
@@ -697,7 +702,8 @@ fn prepare(
     )?
     .value;
     let mut report = Report::default();
-    // Шаг `BlackPaint` — первым (Т12 S1-54): покраски класса перевод не видит.
+    // The `BlackPaint` step goes first (T12 of S1-54): the conversion does not see the paintings of
+    // its class.
     let mut black = plan
         .black
         .as_ref()
@@ -755,17 +761,19 @@ fn prepare(
     uncalled(doc, &mut colors, &mut out, &mut report, limits, skip)?;
     out.colorant_defaults();
     if out.work > limits.work {
-        // Обход потоков без вызовов кончился отказом `pdf.limit` с местом.
+        // A walk of streams without calls ended in the refusal `pdf.limit` with a place.
         refusal(&out)?;
         return Err(Error::new(code::LIMIT, "work limit exceeded"));
     }
-    // S1-72 П2, п. 6: отказ, только если пересобранный читателем вид виджета дал бы цвет
-    // вне модели; `/AcroForm` снимает шаг аннотаций при `Widget` ∉ keep (S1-57 Т3).
+    // S1-72 P2, item 6: a refusal only if the widget appearance rebuilt by the reader would give a
+    // colour outside the model; `/AcroForm` removes the annotation step at `Widget` ∉ keep (S1-57
+    // T3).
     let acroform_dropped = plan
         .annotations
         .as_ref()
         .is_some_and(|a| !a.keep.contains(&Name::new(&b"Widget"[..])));
-    // Обход держателей и запись записей — в счёт `limits.work` вслед за потоками.
+    // The walk of holders and the writing of entries — counted against `limits.work` after the
+    // streams.
     let mut work = crate::entries::Work {
         used: out.work,
         limit: limits.work,
@@ -854,7 +862,7 @@ fn prepare(
     report
         .warnings
         .sort_by(|a, b| (&a.code, &a.message).cmp(&(&b.code, &b.message)));
-    // Вставки и правки установок DeviceN — в счёт `Limits::work` (бриф П1в, п. 4).
+    // Insertions and setting edits of DeviceN — counted against `Limits::work` (brief P1v, item 4).
     if let Some(dn) = &prepared.devicen {
         out.work = out
             .work
@@ -864,13 +872,13 @@ fn prepare(
         }
     }
     let mut rewrite = Rewrite::new();
-    // Content edits of copied streams go to the copies (П1д, decision 3).
+    // Content edits of copied streams go to the copies (P1d, decision 3).
     let mut copies = std::mem::take(&mut prepared.copies);
-    // Записи цвета для сверки с плашками (S1-52 П1г, п. 4). Не входят записи объектов
-    // `write_groups` (`/Group /CS`, только где его нет), `write_devicen` (новое имя DeviceN
-    // в `/ColorSpace`) и `drop_output_intents` (`/OutputIntents` каталога): `ifpdf-inks` этих
-    // ключей не пишет, а обе стороны пишут объекты по нынешнему состоянию транзакции
-    // (ревью диффа П1г, Д7).
+    // Colour entries for the comparison with spot colourants (S1-52 P1g, item 4). The entries of
+    // the objects `write_groups` (`/Group /CS`, only where it is absent), `write_devicen` (the new
+    // DeviceN name in `/ColorSpace`) and `drop_output_intents` (`/OutputIntents` of the catalog)
+    // are not included: `ifpdf-inks` does not write these keys, and both sides write the objects by
+    // the current state of the transaction (diff review P1g, D7).
     let mut writes: Vec<crate::inks::Write> = Vec::new();
     for (span, place) in &out.places {
         let Some(Some(edit)) = place.results().iter().next() else {
@@ -924,8 +932,8 @@ fn prepare(
     for (at, bytes) in black_inserts {
         push_edit(&mut rewrite, &mut copies, Span { from: at, to: at }, bytes);
     }
-    // Плашки (п. 4): сверка записей до транзакции, затем правки потоков `ifpdf-inks` —
-    // в ту же `Rewrite` после правок цвета.
+    // Spot colourants (item 4): the comparison of entries before the transaction, then the
+    // `ifpdf-inks` stream edits — into the same `Rewrite` after the colour edits.
     if let Some(step) = inks {
         writes.extend(
             prepared
@@ -940,7 +948,7 @@ fn prepare(
                 .keys()
                 .map(|id| crate::inks::Write::Path(*id, Vec::new())),
         );
-        // Записи цвета аннотаций S1-72 (п. 5): держатель и путь каждой записи.
+        // Colour entries of S1-72 annotations (item 5): the holder and the path of each entry.
         if let Some(entries) = &prepared.entries {
             writes.extend(
                 entries
@@ -998,7 +1006,7 @@ fn push_edit(
     }
 }
 
-/// Writes of copied objects go to the copies (П1д, decision 3).
+/// Writes of copied objects go to the copies (P1d, decision 3).
 fn route_writes(prepared: &mut Prepared, copies: &crate::copies::Copies) {
     if copies.route.is_empty() {
         return;
@@ -1036,7 +1044,7 @@ fn route_writes(prepared: &mut Prepared, copies: &crate::copies::Copies) {
     }
 }
 
-/// `BlackPaint` без перевода (S1-54, Ч2): P — выходной профиль `sources` (Т9).
+/// `BlackPaint` without conversion (S1-54, Ch2): P is the output profile of `sources` (T9).
 fn black_alone(
     doc: &Document,
     options: &crate::black::BlackPaint,
@@ -1047,7 +1055,7 @@ fn black_alone(
     let inserts = crate::black::inserts(doc, &mut out, None);
     crate::black::refusal(&out)?;
     let mut rewrite = Rewrite::new();
-    // Inks without colors (decision 5, Т1): checked against the black paint insertions,
+    // Inks without colors (decision 5, T1): checked against the black paint insertions,
     // its stream edits in the same `Rewrite`.
     if let Some(step) = inks {
         let black: Vec<crate::inks::Write> = inserts
@@ -1077,7 +1085,7 @@ fn black_alone(
     })
 }
 
-/// Записи ресурсов, `/Default*` (Т2), маски (Т6), контекст (Т9), BPC (Т7).
+/// Resource entries, `/Default*` (T2), masks (T6), context (T9), BPC (T7).
 fn decide(
     doc: &Document,
     colors: &mut Colors<'_>,
@@ -1100,7 +1108,7 @@ fn decide(
     for place in conflicts {
         out.refuse(code::CONTEXT, "different results across calls", place);
     }
-    // Objects a mask or a `KeepContent` region shares with the region are copied (П1д,
+    // Objects a mask or a `KeepContent` region shares with the region are copied (P1d,
     // decision 3): streams, group holders, space objects, images, shadings, dictionaries.
     let mut seeds = crate::copies::Seeds {
         objects: BTreeSet::new(),
@@ -1140,7 +1148,7 @@ fn decide(
             report.removed_refs += 1;
         }
     }
-    // Объекты пространств П1б (бриф П1б, пп. 1–3, 6): таблица Indexed — одна на объект.
+    // Objects of P1b spaces (brief P1b, items 1–3, 6): an Indexed table — one per object.
     let mut tables_differ: Vec<String> = Vec::new();
     for used in &out.tables {
         if used.results().len() > 1 {
@@ -1172,8 +1180,8 @@ fn decide(
     let functions = std::mem::take(&mut out.functions);
     let mut rewrite =
         crate::spaces::Rewrite::new(doc, &tables, &functions, doc.store().next_id().num);
-    // Новые функции — по номеру ближайшего косвенного объекта источника, затем по пути ключей
-    // (бриф П1б, п. 4).
+    // New functions — by the number of the nearest indirect object of the source, then by the key
+    // path (brief P1b, item 4).
     let mut order: Vec<_> = spaces.iter().collect();
     order.sort_by_key(|(entry, (id, _, _))| (id.unwrap_or(entry.0.holder), (*entry).clone()));
     for (entry, (id, value, space)) in order {
@@ -1196,9 +1204,9 @@ fn decide(
             ),
         }
     }
-    // Images (П2, decision 1): space objects of Indexed, Separation, DeviceN images go
+    // Images (P2, decision 1): space objects of Indexed, Separation, DeviceN images go
     // through the same rewrite, so the shared-object checks below cover them.
-    // Shadings (П3, decision 2): space objects through the rewrite before the image
+    // Shadings (P3, decision 2): space objects through the rewrite before the image
     // masks are numbered; new pieces numbered after them.
     let mut shadings = crate::shadings::decide(
         doc,
@@ -1248,15 +1256,15 @@ fn decide(
             places: out.coarse.iter().cloned().collect(),
         });
     }
-    // Новые байты таблиц и функций — в счёт `Limits::memory` (бриф П1б, п. 8).
+    // New bytes of tables and functions — counted against `Limits::memory` (brief P1b, item 8).
     let table_bytes: usize = tables
         .iter()
         .flat_map(|used| used.results().iter().flatten())
         .map(Vec::len)
         .sum();
     let function_bytes: usize = rewrite.added.iter().map(|(_, s)| s.data.len()).sum();
-    // DeviceN под `OPM 1` (бриф П1в, п. 4): номера — после новых функций П1б; байты
-    // вставок, правок установок и двух объектов — в счёт `Limits::memory`.
+    // DeviceN under `OPM 1` (brief P1v, item 4): numbers — after the new P1b functions; the bytes
+    // of insertions, setting edits and two objects — counted against `Limits::memory`.
     prepared.devicen = devicen(doc, out, report, rewrite.next);
     let copies_next = rewrite.next + if prepared.devicen.is_some() { 2 } else { 0 };
     if let Some(dn) = &prepared.devicen {
@@ -1294,7 +1302,7 @@ fn decide(
         })?;
         prepared.functions.push((id, dict, Bytes::from(data)));
     }
-    // 1-bit masks of colour keys (Т16): numbered after the new functions, added after them.
+    // 1-bit masks of colour keys (T16): numbered after the new functions, added after them.
     prepared.functions.append(&mut images.masks);
     // New shading pieces: numbered after the masks, added after them.
     prepared.functions.append(&mut shadings.functions);
@@ -1353,7 +1361,7 @@ fn decide(
             edits.insert(entry, None);
             continue;
         }
-        // Запись модели цели (S1-72 Р4): `/DefaultCMYK`, `/DefaultGray`, `/DefaultRGB`.
+        // The entry of the target model (S1-72 R4): `/DefaultCMYK`, `/DefaultGray`, `/DefaultRGB`.
         let own = entry.1.as_bytes() == model.default_name();
         if own && default_is_p(doc, colors, value) {
             continue;
@@ -1382,8 +1390,8 @@ fn decide(
     seeds
         .dicts
         .extend(edits.keys().map(|(dict, _)| (*dict, &b"ColorSpace"[..])));
-    // Device-пространство действующей группы под переводимым `/Default*` (бриф П1в, п. 1;
-    // табл. 145: «shall be subject to remapping»).
+    // The Device space of the effective group under a convertible `/Default*` (brief P1v, item 1;
+    // Table 145: 'shall be subject to remapping').
     let mut under: Vec<String> = Vec::new();
     for (entry, places) in &out.group_defaults {
         // A Device group under a `/DefaultGray` removed by `gray: KOnly` reads DeviceGray,
@@ -1422,9 +1430,9 @@ fn decide(
     Ok(())
 }
 
-/// Inline images (П2, step 1.2): one written result per span across calls, else
-/// `transform.context`; a new text becomes a place edit of the whole span (a stream a mask
-/// shares is copied, П1д decision 3).
+/// Inline images (P2, step 1.2): one written result per span across calls, else
+/// `transform.context`; a new text becomes a place edit of the whole span (a stream a mask shares
+/// is copied, P1d decision 3).
 fn inline_places(out: &mut Collected, inline: Vec<(Span, Option<Vec<u8>>, String)>) {
     type Calls = (BTreeSet<Option<Vec<u8>>>, BTreeSet<String>);
     let mut spans: BTreeMap<Span, Calls> = BTreeMap::new();
@@ -1467,20 +1475,20 @@ pub(crate) fn default_is_p(doc: &Document, colors: &mut Colors<'_>, value: &Obje
             .is_some_and(|id| colors.icc_is_p(id))
 }
 
-/// Отказ по старшинству кодов; места — по возрастанию.
+/// A refusal by the seniority of codes; places — in ascending order.
 fn refusal(out: &Collected) -> Result<(), Error> {
-    // Сначала то, чего не снимет подтверждение вызывающего (S1-72 П3, п. 4).
+    // First what the caller's confirmation does not lift (S1-72 P3, item 4).
     for code in [
         code::LIMIT,
         code::NOT_READY,
-        // Images (П2): not lifted by the caller's confirmation either.
+        // Images (P2): not lifted by the caller's confirmation either.
         code::IMAGE_ENCODE,
         code::MATTE,
         code::COLOR_KEY,
         code::CLAIM,
         code::CONTEXT,
         code::INTENT_MISMATCH,
-        // Группы при `blend: None` и Т6 (а) при `Keep` (бриф П1в, п. 2).
+        // Groups at `blend: None` and T6 (a) at `Keep` (brief P1v, item 2).
         code::GROUP_SPACE,
     ] {
         let Some(kinds) = out.refusals.get(code) else {
@@ -1497,7 +1505,7 @@ fn refusal(out: &Collected) -> Result<(), Error> {
     Ok(())
 }
 
-/// Потоки без вызовов (Т9) и записи аннотаций (п. 9).
+/// Streams without calls (T9) and annotation entries (item 9).
 fn uncalled(
     doc: &Document,
     colors: &mut Colors<'_>,
@@ -1508,11 +1516,11 @@ fn uncalled(
 ) -> Result<(), Error> {
     let relative = Name::new(&b"RelativeColorimetric"[..]);
     let mut done: BTreeSet<ObjId> = BTreeSet::new();
-    // Одно множество обходов на все корни: общая форма многих корней обходится раз.
+    // One set of walks for all roots: a form shared by many roots is walked once.
     let mut seen = lexical::Seen::new();
     let mut hidden_done: BTreeSet<(ObjId, Vec<u8>, lexical::Caller)> = BTreeSet::new();
-    // Потоки без вызовов по страницам с подписью `/Default*` страницы: поток, достижимый с
-    // двух страниц с разными `/Default*`, — `transform.context` (Т9).
+    // Streams without calls by pages with a signature of the page's `/Default*`: a stream reachable
+    // from two pages with different `/Default*` — `transform.context` (T9).
     let mut by_page: Vec<PageStreams> = Vec::new();
     for number in 1..=doc.page_count() {
         let Some(page) = doc.page(number) else {
@@ -1552,10 +1560,10 @@ fn uncalled(
                 }
             }
         }
-        // Формы ресурсов страницы и (по цепочке) вошедших в проход форм, которые сами в
-        // проход не вошли и не скрыты, — неиспользуемые.
-        // A page the flatten raster replaces (decision 5): the forms of its content are
-        // not written; the appearance streams of its annotations are.
+        // Forms of the page resources and (along the chain) of forms that entered the pass, which
+        // themselves did not enter the pass and are not hidden, are unused. A page the flatten
+        // raster replaces (decision 5): the forms of its content are not written; the appearance
+        // streams of its annotations are.
         let mut forms: Vec<ObjId> = Vec::new();
         if !skip.contains(&(number - 1))
             && let Ok(read) = page.resources().entries(Category::XObject)
@@ -1620,7 +1628,7 @@ fn uncalled(
                 id,
                 relative.clone(),
                 lexical::Caller::default(),
-                // Цепочка Т6 (а) — групп обхода (бриф П1в, п. 3).
+                // The T6 (a) chain — of the walk groups (brief P1v, item 3).
                 None,
                 !defaults.is_empty(),
                 0,
@@ -1657,10 +1665,10 @@ fn uncalled(
     Ok(())
 }
 
-/// Номер страницы, подпись её `/Default*` и потоки без вызовов с видом.
+/// The page number, the signature of its `/Default*` and streams without calls with their kind.
 type PageStreams = (usize, Vec<String>, Vec<(&'static str, ObjId)>);
 
-/// Подпись `/Default*` ресурсов страницы (имя и значение); пусто — их нет.
+/// The signature of the page resources' `/Default*` (name and value); empty — there are none.
 fn page_defaults(page: &Page<'_>) -> Vec<String> {
     page.resources()
         .entries(Category::ColorSpace)
@@ -1674,7 +1682,7 @@ fn page_defaults(page: &Page<'_>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Потоки записи `/AP` `key`: поток или словарь состояний.
+/// Streams of the `/AP` entry `key`: a stream or a dictionary of states.
 fn appearance_streams(doc: &Document, ap: &Dict, key: &[u8]) -> Vec<ObjId> {
     let Some(entry) = ap.get(key) else {
         return Vec::new();
@@ -1705,7 +1713,7 @@ fn need_appearances(doc: &Document) -> bool {
         .is_some_and(|value| value == Object::Bool(true))
 }
 
-/// Output intent (Т10).
+/// Output intent (T10).
 fn output_intent(
     doc: &Document,
     colors: &mut Colors<'_>,
@@ -1724,7 +1732,7 @@ fn output_intent(
             differing.push(format!("OutputIntents profile obj {} {}", id.num, id.r#gen));
         }
     }
-    // Намерения страниц (PDF 2.0, §14.11.5): профиль ≠ P — так же, как у каталога.
+    // Page intents (PDF 2.0, §14.11.5): a profile ≠ P — the same as for the catalog.
     for number in 1..=doc.page_count() {
         let Some(Ok(page)) = doc.page(number) else {
             continue;
@@ -1797,8 +1805,8 @@ fn output_intent(
                 }
             }
             if doc.catalog().get(b"OutputIntents").is_some() || !pages.is_empty() {
-                // Пустые массивы: `Drop` не снимает ни одного намерения, заявка ложна уже
-                // на входе (п. 2 брифа П3, ревью диффа П3, п. 2).
+                // Empty arrays: `Drop` removes no intent, the claim is false already
+                // on input (item 2 of brief P3, diff review P3, item 2).
                 if removed > 0 {
                     drop_claims(doc, target, &intents, out, report);
                 }
@@ -1810,12 +1818,12 @@ fn output_intent(
     Ok(())
 }
 
-/// Части, чью поломку снятием намерений видит сторож (S1-72 П3, design Р10): у X-4 и X-4p
-/// — `pdfx.oi.count`; у PDF/A-1, -2, -3 всех уровней — Device-цвет без намерения (ISO
-/// 19005-2, 6.2.4.3; ч.1 — 6.2.3.3) и намерение ч.1, 6.5.3; PDF/A-4 правил в движке нет;
-/// старые части PDF/X — с S1-53 П6. Держат Т2, Т3, Т5 `tests/claims.rs` (`GUARDED_PARTS`).
-/// The old PDF/X parts have `pdfx.oi.count` from S1-53 П6 (ISO 15930-1 §6.3.2, 15930-3 and
-/// 15930-4 §6.2.2, 15930-6 §6.2.2).
+/// Parts whose breakage by removing the intents the guard sees (S1-72 P3, design R10): for X-4 and
+/// X-4p — `pdfx.oi.count`; for PDF/A-1, -2, -3 of all levels — Device colour without an intent (ISO
+/// 19005-2, 6.2.4.3; part 1 — 6.2.3.3) and the intent of part 1, 6.5.3; PDF/A-4 has no rules in the
+/// engine; the old PDF/X parts — since S1-53 P6. Held by T2, T3, T5 of `tests/claims.rs`
+/// (`GUARDED_PARTS`). The old PDF/X parts have `pdfx.oi.count` from S1-53 P6 (ISO 15930-1 §6.3.2,
+/// 15930-3 and 15930-4 §6.2.2, 15930-6 §6.2.2).
 const GUARDED: [&Part; 15] = [
     &ifpdf_pdfx::X4,
     &ifpdf_pdfx::X4p,
@@ -1834,10 +1842,10 @@ const GUARDED: [&Part; 15] = [
     &ifpdf_pdfx::X3_2003,
 ];
 
-/// Части, которые сторож снимает, только если в `/OutputIntents` каталога ровно одно
-/// намерение `/S /GTS_PDFX` (ISO 15930-7 §6.4.2.1): иначе `pdfx.oi.count` нарушено уже на
-/// входе, и правка нового нарушения не даёт. The old PDF/X parts ask the same (ISO 15930-1
-/// §6.3.2, 15930-3 and 15930-4 §6.2.2, 15930-6 §6.2.2; S1-53 П6).
+/// Parts that the guard removes only if the catalog's `/OutputIntents` holds exactly one
+/// intent `/S /GTS_PDFX` (ISO 15930-7 §6.4.2.1): otherwise `pdfx.oi.count` is violated already on
+/// input, and the edit gives no new violation. The old PDF/X parts ask the same (ISO 15930-1
+/// §6.3.2, 15930-3 and 15930-4 §6.2.2, 15930-6 §6.2.2; S1-53 P6).
 const ONE_GTS_PDFX: [&Part; 7] = [
     &ifpdf_pdfx::X4,
     &ifpdf_pdfx::X4p,
@@ -1848,16 +1856,16 @@ const ONE_GTS_PDFX: [&Part; 7] = [
     &ifpdf_pdfx::X3_2003,
 ];
 
-/// Заявка файла: место в отказе или предупреждении и часть; `None` — неопознанная (сторож
-/// её не видит и не снимет).
+/// A file's claim: the place in a refusal or warning and the part; `None` — unrecognized (the guard
+/// does not see it and will not remove it).
 struct Found {
     place: String,
     part: Option<&'static Part>,
 }
 
-/// Заявки PDF/X и PDF/A при `Drop`, который снимает намерения (S1-72 П3, п. 4): без
-/// подтверждения — отказ `transform.claim`; с ним — предупреждение, если сторож снимет
-/// каждую заявку, иначе `transform.not_ready` с местами только таких заявок.
+/// PDF/X and PDF/A claims at `Drop` that removes intents (S1-72 P3, item 4): without
+/// confirmation — the refusal `transform.claim`; with it — a warning if the guard will remove
+/// each claim, otherwise `transform.not_ready` with the places of such claims only.
 fn drop_claims(
     doc: &Document,
     target: &ColorTarget,
@@ -1886,8 +1894,8 @@ fn drop_claims(
         }
         return;
     }
-    // Счёт — как у `pdfx.oi.count`: по элементам массива, ссылки разрешены, повторы не
-    // схлопываются (`Document::output_intents`).
+    // The count is as for `pdfx.oi.count`: by array elements, references resolved, repeats are not
+    // collapsed (`Document::output_intents`).
     let gts = intents
         .iter()
         .filter(|intent| {
@@ -1930,10 +1938,10 @@ fn drop_claims(
     }
 }
 
-/// Заявки файла (S1-72 П3, п. 3): опознанные — `identify` наборов PDF/X и PDF/A с
-/// `Limits::default()`, место `<часть> /Info` или `<часть> XMP`; неопознанные PDF/X —
-/// заметки `pdfx.id.unknown` (место — текст заметки); неопознанная PDF/A — свойство
-/// `pdfaid:part` в XMP каталога без опознанной заявки PDF/A, место `XMP pdfaid:part`.
+/// File claims (S1-72 P3, item 3): recognized — `identify` of the PDF/X and PDF/A sets with
+/// `Limits::default()`, the place `<part> /Info` or `<part> XMP`; unrecognized PDF/X — notes
+/// `pdfx.id.unknown` (the place is the note's text); unrecognized PDF/A — the property
+/// `pdfaid:part` in the catalog XMP without a recognized PDF/A claim, the place `XMP pdfaid:part`.
 fn claims(doc: &Document) -> Result<Vec<Found>, ifpdf_conform::Error> {
     use ifpdf_conform::RuleSet;
     let limits = ifpdf_conform::Limits::default();
@@ -1973,8 +1981,8 @@ fn claims(doc: &Document) -> Result<Vec<Found>, ifpdf_conform::Error> {
     Ok(found)
 }
 
-/// Есть ли свойство `part` пространства `pdfaid` в XMP каталога (объявление пространства
-/// без свойства — не заявка).
+/// Whether the catalog XMP has the property `part` of the namespace `pdfaid` (a namespace
+/// declaration without the property is not a claim).
 fn pdfaid_part(doc: &Document) -> bool {
     doc.catalog()
         .get(b"Metadata")
@@ -1984,7 +1992,7 @@ fn pdfaid_part(doc: &Document) -> bool {
         .is_some_and(|packet| packet.get(ifpdf_pdfa::PDFAID, "part").is_some())
 }
 
-/// Словарь значения записи для правки.
+/// The dictionary of an entry's value, for editing.
 fn dict_mut(put: &mut Put) -> Option<&mut Dict> {
     match put {
         Put::Object(Object::Dict(dict)) => Some(dict),
@@ -1993,7 +2001,7 @@ fn dict_mut(put: &mut Put) -> Option<&mut Dict> {
     }
 }
 
-/// Правка вложенного прямого словаря по пути ключей.
+/// Editing a nested direct dictionary by a key path.
 fn modify(dict: &mut Dict, path: &[&[u8]], f: &dyn Fn(&mut Dict)) {
     let Some((first, rest)) = path.split_first() else {
         f(dict);
@@ -2099,9 +2107,9 @@ fn write_sub_entries(
     Ok(())
 }
 
-/// `/CS` групп при `Replace` (бриф П1в, п. 2): при одном `/ColorSpace` пишется `/CS`, а
-/// `/ColorSpace` снимается; прямой `/Group` — правка словаря страницы или формы, косвенный —
-/// на месте.
+/// `/CS` of groups at `Replace` (brief P1v, item 2): with a single `/ColorSpace`, `/CS` is written
+/// and `/ColorSpace` is removed; a direct `/Group` — an edit of the page or form dictionary, an
+/// indirect one — in place.
 fn write_groups(
     edit: &mut PageEdit<'_>,
     groups: &BTreeSet<GroupAt>,
@@ -2128,8 +2136,9 @@ fn write_groups(
     Ok(())
 }
 
-/// Имя DeviceN в словарях `dn.dicts` (бриф П1в, п. 4): `/ColorSpace` косвенный — правка на
-/// месте, прямой — правка держателя; нет `/ColorSpace` (или `/Resources`) — новый словарь.
+/// The DeviceN name in the dictionaries `dn.dicts` (brief P1v, item 4): an indirect `/ColorSpace` —
+/// edited in place, a direct one — an edit of the holder; with no `/ColorSpace` (or `/Resources`) —
+/// a new dictionary.
 fn write_devicen(edit: &mut PageEdit<'_>, dn: &DeviceN) -> Result<(), ifpdf_model::Error> {
     let entry = [(dn.name.clone(), Some(Object::Ref(dn.array)))];
     for dict in &dn.dicts {
@@ -2187,7 +2196,7 @@ fn write_devicen(edit: &mut PageEdit<'_>, dn: &DeviceN) -> Result<(), ifpdf_mode
     Ok(())
 }
 
-/// Имена `/ColorSpace` словаря ресурсов `dict` (для имени DeviceN).
+/// The `/ColorSpace` names of the resource dictionary `dict` (for the DeviceN name).
 fn colorspace_names(doc: &Document, dict: ResDict) -> BTreeSet<Vec<u8>> {
     let holder = resolve_dict(doc, &Object::Ref(dict.holder)).ok().flatten();
     let res = if dict.indirect {
@@ -2203,7 +2212,7 @@ fn colorspace_names(doc: &Document, dict: ResDict) -> BTreeSet<Vec<u8>> {
         .unwrap_or_default()
 }
 
-/// Четыре числа записанного DeviceCMYK места (Т15): числа правки по порядку.
+/// The four numbers of a written DeviceCMYK of the place (T15): the numbers of the edit in order.
 fn edit_numbers(edit: &Edit) -> Option<String> {
     let (Edit::Replace(bytes) | Edit::Insert(bytes)) = edit;
     let text = String::from_utf8_lossy(bytes);
@@ -2214,10 +2223,11 @@ fn edit_numbers(edit: &Edit) -> Option<String> {
     (numbers.len() == 4).then(|| numbers.join(" "))
 }
 
-/// DeviceN под `OPM 1` при `Visible` (бриф П1в, п. 4): имя — наименьшее `/DN<n>`, не
-/// искомое интерпретатором и свободное во всех словарях покрасок; установка правится на
-/// месте, если все её покраски — под правилом, а за ней до следующей установки пространства
-/// канала нет `sc`/`scn` канала, `Do` формы и текста Type 3; иначе — обёртки.
+/// DeviceN under `OPM 1` at `Visible` (brief P1v, item 4): the name is the smallest `/DN<n>` that
+/// is not looked up by the interpreter and is free in all the dictionaries of the paintings; a
+/// setting is edited in place if all its paintings are under the rule and after it, until the next
+/// setting of the channel's space, there is no channel `sc`/`scn`, no `Do` of a form and no Type 3
+/// text; otherwise — wrappers.
 fn devicen(doc: &Document, out: &mut Collected, report: &mut Report, next: u32) -> Option<DeviceN> {
     let uses = std::mem::take(&mut out.dn);
     if uses.is_empty() {
@@ -2306,8 +2316,9 @@ fn devicen(doc: &Document, out: &mut Collected, report: &mut Report, next: u32) 
             continue;
         }
         for (before, after, _) in &use_.wraps {
-            // В позицию обёртки дошли и другим путём (другая установка вызывающего, покраска
-            // без обёртки): обёртка в общем потоке дала бы ему эти числа (ревью диффа П1в, Д1).
+            // The wrapper's position was reached by another path too (another setting of the
+            // caller, a painting without a wrapper): the wrapper in a shared stream would give it
+            // these numbers (diff review P1v, D1).
             if out.dn_paths.get(&(*before, fill)) == Some(&DnPath::Many) {
                 out.refuse(
                     code::NOT_READY,
@@ -2356,12 +2367,12 @@ enum IntentAt {
     Item { key: bool, index: usize },
 }
 
-/// Output intent `Replace` (П1д, decision 4; Т10): each catalog and page intent dictionary
-/// becomes one with the key set of S1-45: `/Type` and `/S` kept, `/DestOutputProfile` = P
-/// (an existing intent profile equal to P by reference, else one new stream),
-/// `/OutputConditionIdentifier` from the rule, `/Info` = P's description. Other keys go.
-/// Warnings `transform.output_intent`: DeviceCMYK paints left at the CMYK target, and P's
-/// class off S1-45's rule for `/S` (`GTS_PDFX`: `prtr`; `GTS_PDFA1`: `prtr` or `mntr`).
+/// Output intent `Replace` (P1d, decision 4; T10): each catalog and page intent dictionary becomes
+/// one with the key set of S1-45: `/Type` and `/S` kept, `/DestOutputProfile` = P (an existing
+/// intent profile equal to P by reference, else one new stream), `/OutputConditionIdentifier` from
+/// the rule, `/Info` = P's description. Other keys go. Warnings `transform.output_intent`:
+/// DeviceCMYK paints left at the CMYK target, and P's class off S1-45's rule for `/S` (`GTS_PDFX`:
+/// `prtr`; `GTS_PDFA1`: `prtr` or `mntr`).
 fn replace_intents(
     doc: &Document,
     colors: &mut Colors<'_>,
@@ -2607,10 +2618,10 @@ fn drop_output_intents(edit: &mut PageEdit<'_>, pages: &[usize]) -> Result<(), i
     Ok(())
 }
 
-/// Профиль назначения: заголовок ICC (ICC.1:2022 §7.2) — класс `prtr` (§7.2.5),
-/// пространство данных `CMYK` (§7.2.6). У серого и RGB (S1-72 Р1) — класс не `link`,
-/// `abst`, `nmcl`, пространство данных модели и связь `sources` модели → P строится (теги
-/// не разбираются: путь из PCS проверяет CMM).
+/// The destination profile: the ICC header (ICC.1:2022 §7.2) — class `prtr` (§7.2.5), data colour
+/// space `CMYK` (§7.2.6). For gray and RGB (S1-72 R1) — a class that is not `link`, `abst`, `nmcl`,
+/// the data space of the model, and the link `sources` of the model → P is built (the tags are not
+/// parsed: the path from the PCS is checked by the CMM).
 fn check_destination(target: &ColorTarget) -> Result<(), Error> {
     let header = &target.destination;
     let class = header.get(12..16);
@@ -2658,7 +2669,8 @@ fn check_destination(target: &ColorTarget) -> Result<(), Error> {
             return Err(bad());
         }
         let limits = ifpdf_icc::Limits::default();
-        // Ошибка разбора профиля источника — его текстом, а не текстом P (ревью диффа П1, 7).
+        // A parse error of the source profile — with its own text, not the text of P (diff review
+        // P1, 7).
         let from = ifpdf_icc::Profile::from_bytes(source, &limits).map_err(|e| {
             Error::new(
                 code::DESTINATION,

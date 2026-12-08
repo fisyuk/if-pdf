@@ -1,6 +1,6 @@
-//! Набор синтетики A3: строка таблицы брифа — файл и ожидание столбца «Модель».
-//! Поле `gs` — столбец «gs 10.08.0» брифа: «чисто» или подстрока жалобы; `ink` —
-//! пурпурный при печати (`inkcov -dPrinted`).
+//! The A3 synthetic set: a row of the brief table — a file and the expectation of the 'Model'
+//! column. The field `gs` is the 'gs 10.08.0' column of the brief: 'chisto' or a substring of the
+//! complaint; `ink` — magenta in print (`inkcov -dPrinted`).
 use ifpdf_model::{Document, ObjId, Version};
 
 use super::Step::*;
@@ -16,7 +16,7 @@ pub struct Case {
     pub check: Option<Check>,
     pub gs: &'static str,
     pub ink: Option<bool>,
-    /// Страниц для постраничного прогона Ghostscript; 1 — без него.
+    /// Pages for a Ghostscript page-by-page run; 1 — without it.
     pub pages: usize,
 }
 
@@ -57,8 +57,8 @@ impl Case {
 }
 
 pub const CLEAN: &str = "чисто";
-/// Строки сверх таблиц брифа: правило контракта, Ghostscript не замерялся.
-pub const UNMEASURED: &str = "не замерено";
+/// Rows beyond the brief tables: a contract rule, Ghostscript was not measured.
+pub const UNMEASURED: &str = "not measured";
 pub const NONE: &[(super::Step, &str)] = &[];
 
 pub fn cases() -> Vec<Case> {
@@ -79,7 +79,7 @@ pub fn same<T: PartialEq + std::fmt::Debug>(what: &str, got: T, want: T) -> Resu
     if got == want {
         Ok(())
     } else {
-        Err(format!("{what}: {got:?}, ожидалось {want:?}"))
+        Err(format!("{what}: {got:?}, expected {want:?}"))
     }
 }
 
@@ -87,7 +87,7 @@ fn version(major: u8, minor: u8) -> Version {
     Version { major, minor }
 }
 
-// ---------------------------------------------------------------- Каталог
+// ---------------------------------------------------------------- Catalog
 
 fn catalog() -> Vec<Case> {
     const T: &str = "Каталог";
@@ -345,16 +345,16 @@ fn catalog() -> Vec<Case> {
     ]
 }
 
-// ---------------------------------------------------------------- Дерево
+// ---------------------------------------------------------------- Tree
 
-/// Страница `n` дерева с MediaBox `[0 0 200 100]` и родителем `parent`.
+/// Page `n` of the tree with MediaBox `[0 0 200 100]` and parent `parent`.
 fn leaf(parent: u32) -> String {
     format!(
         "<< /Type /Page /Parent {parent} 0 R /MediaBox [0 0 200 100] /Resources << >> /Contents 99 0 R >>"
     )
 }
 
-/// Файл с деревом из тел `list`; каталог 1, корень 2, общее содержимое 99.
+/// A file with a tree of bodies `list`; catalog 1, root 2, shared content 99.
 fn tree_pdf(list: &[(u32, &str)]) -> Vec<u8> {
     let mut all = vec![(1, "<< /Type /Catalog /Pages 2 0 R >>".to_string())];
     all.extend(objects(list));
@@ -415,15 +415,15 @@ fn tree() -> Vec<Case> {
             let one = nth(doc, 1)?;
             same("1: MediaBox", one.media_box(), rect(0.0, 0.0, 200.0, 100.0))?;
             same("1: CropBox", one.crop_box(), rect(10.0, 10.0, 190.0, 90.0))?;
-            same("1: поворот", one.rotate(), 90)?;
-            same("1: ресурсы", one.resources().holder().map(|id| id.num), Some(2))?;
+            same("1: rotation", one.rotate(), 90)?;
+            same("1: resources", one.resources().holder().map(|id| id.num), Some(2))?;
             let two = nth(doc, 2)?;
             same("2: MediaBox", two.media_box(), rect(0.0, 0.0, 300.0, 300.0))?;
             same("2: CropBox", two.crop_box(), rect(10.0, 10.0, 190.0, 90.0))?;
-            same("2: поворот", two.rotate(), 180)?;
+            same("2: rotation", two.rotate(), 180)?;
             let three = nth(doc, 3)?;
             same("3: CropBox", three.crop_box(), rect(0.0, 0.0, 200.0, 100.0))?;
-            same("3: поворот", three.rotate(), 0)
+            same("3: rotation", three.rotate(), 0)
         }),
         Case::new(
             "root_no_type",
@@ -1063,7 +1063,7 @@ fn tree() -> Vec<Case> {
     cases
 }
 
-/// Цепочка из `depth` узлов с одной страницей внизу.
+/// A chain of `depth` nodes with one page at the bottom.
 fn deep(name: &'static str, depth: u32) -> Case {
     let mut list = vec![(1, "<< /Type /Catalog /Pages 2 0 R >>".to_string())];
     for level in 0..depth {

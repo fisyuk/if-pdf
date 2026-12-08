@@ -1,34 +1,35 @@
-//! Строки таблиц К1, Е1, О1, П1 замеров брифа S1-12 — файлы синтетики по описаниям
-//! `measurements.md`, построены как в `method/*.py`; строки ревью диффа — по замерам
-//! ревьюера в `review.md`. У строки — класс, краски по замеру
-//! и ожидаемые предупреждения (код, подстрока текста, поток, место в потоке).
+//! The rows of the tables K1, E1, O1, P1 of the measurements of brief S1-12: synthetic files by the
+//! descriptions of `measurements.md`, built as in `method/*.py`; the diff review rows by the
+//! reviewer's measurements in `review.md`. A row has a class, the colourants by measurement and the
+//! expected warnings (code, text substring, stream, place in the stream).
 use super::{Page, Sections, form, sep, stream};
 
-/// Класс правила четырёх случаев и толкования «вне структуры».
+/// The class of the four-case rule and of the interpretation 'outside the structure'.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Class {
-    /// 1 — стандарт допускает, gs молчит.
+    /// 1: the standard allows, gs is silent.
     One,
-    /// 1≠ — gs рисует иначе стандарта.
+    /// 1≠: gs draws differently from the standard.
     OneNe,
-    /// 2 — стандарт нарушен, gs молчит.
+    /// 2: the standard is violated, gs is silent.
     Two,
-    /// А — gs жалуется, рисует по стандарту.
+    /// A: gs complains, draws by the standard.
     A,
-    /// Г — gs жалуется и чинит.
+    /// G: gs complains and repairs.
     G,
-    /// Гп — починка gs, принятая решением Ильи по виду (решение 2026-11-28):
-    /// `pdf.gs_accepted`, страница не отказывает.
+    /// Gp: a gs repair accepted by Ilya's decision on the appearance (decision 2026-11-28):
+    /// `pdf.gs_accepted`, the page does not fail.
     Accepted,
-    /// П — предел gs.
+    /// P: a gs limit.
     P,
-    /// «По стандарту» (решение 2026-11-29 «стандарт сильнее gs»; бриф S1-21, Р1–Р2):
-    /// gs молчит и рисует иначе стандарта; свои краски — `own_spots`, `pdf.by_standard`.
+    /// 'By the standard' (decision 2026-11-29 'the standard is stronger than gs'; brief S1-21,
+    /// R1–R2): gs is silent and draws differently from the standard; its own colourants are
+    /// `own_spots`, `pdf.by_standard`.
     Std,
 }
 
-/// Ожидаемое предупреждение: код, подстрока текста, объект потока и место — первая
-/// позиция `needle` в его распакованных байтах (или `None` — смещения нет).
+/// The expected warning: the code, the text substring, the stream object and the place: the first
+/// position of `needle` in its unpacked bytes (or `None`: no offset).
 pub struct Note {
     pub code: &'static str,
     pub text: &'static str,
@@ -41,22 +42,23 @@ pub struct Case {
     pub table: &'static str,
     pub bytes: Vec<u8>,
     pub class: Class,
-    /// Краски по замеру gs, по порядку.
+    /// The colourants by the gs measurement, in order.
     pub spots: Vec<&'static [u8]>,
-    /// Свои краски строки «по стандарту» (класс `Std`), по порядку; у прочих — `None`.
+    /// The own colourants of a 'by the standard' row (class `Std`), in order; `None` for the
+    /// others.
     pub own_spots: Option<Vec<&'static [u8]>>,
-    /// Сброс по замеру (`skipping one or more colour separations`).
+    /// A drop by measurement (`skipping one or more colour separations`).
     pub drop: bool,
     pub notes: Vec<Note>,
-    /// Потоки содержимого для мест: объект → байты.
+    /// The content streams for the places: object → bytes.
     pub streams: Vec<(u32, Vec<u8>)>,
-    /// Где gs печатает `stream inherited a resource` (бриф S1-22, столбец W/E);
-    /// `None` — строка S1-12 без ожидания.
+    /// Where gs prints `stream inherited a resource` (brief S1-22, column W/E); `None`: an S1-12
+    /// row without an expectation.
     pub inherited: Option<Sections>,
-    /// Ширины видимых глифов по порядку (бриф S1-18, Р7): решения чтения общие для
-    /// обеих цепочек — сдвиг цепочки gs сверяется с точным.
+    /// The widths of the visible glyphs in order (brief S1-18, R7): the reading decisions are
+    /// shared by both chains: the shift of the gs chain is checked against the exact one.
     pub widths: Option<Vec<Option<f64>>>,
-    /// Объекты процедур Type 3, исполненных по порядку (бриф S1-18, Р10).
+    /// The Type 3 procedure objects executed, in order (brief S1-18, R10).
     pub procs: Option<Vec<u32>>,
 }
 
@@ -86,13 +88,13 @@ impl Case {
         }
     }
 
-    /// Ширины видимых глифов (обе цепочки).
+    /// The widths of the visible glyphs (both chains).
     fn widths(mut self, widths: &[Option<f64>]) -> Case {
         self.widths = Some(widths.to_vec());
         self
     }
 
-    /// Процедуры Type 3 по порядку.
+    /// The Type 3 procedures in order.
     fn procs(mut self, procs: &[u32]) -> Case {
         self.procs = Some(procs.to_vec());
         self
@@ -103,7 +105,7 @@ impl Case {
         self
     }
 
-    /// Строка «по стандарту»: свои краски `own` вместо замера gs `spots`.
+    /// A 'by the standard' row: the own colourants `own` instead of the gs measurement `spots`.
     fn standard(mut self, own: &[&'static [u8]]) -> Case {
         self.class = Class::Std;
         self.own_spots = Some(own.to_vec());
@@ -115,13 +117,13 @@ impl Case {
         self
     }
 
-    /// Ожидание W/E: разделы сводки gs со `stream inherited a resource`.
+    /// The W/E expectation: the sections of the gs summary with `stream inherited a resource`.
     fn sections(mut self, sections: Sections) -> Case {
         self.inherited = Some(sections);
         self
     }
 
-    /// Ожидаемое предупреждение в потоке `object` у первой позиции `needle`.
+    /// The expected warning in the stream `object` at the first position of `needle`.
     fn note(
         mut self,
         code: &'static str,
@@ -138,7 +140,7 @@ impl Case {
         self
     }
 
-    /// Поток объекта для мест предупреждений (форма, ячейка, глиф, `/AP`).
+    /// The stream of the object for the warning places (a form, a cell, a glyph, `/AP`).
     fn stream(mut self, object: u32, data: &[u8]) -> Case {
         self.streams.push((object, data.to_vec()));
         self
@@ -218,7 +220,7 @@ fn tiling(paint: u8, resources: &[u8], body: &[u8], extra: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Шрифт Type 3 (объект 14) с глифом `g` (объект 15) на коде 65.
+/// A Type 3 font (object 14) with the glyph `g` (object 15) on code 65.
 fn t3(glyph: &[u8], resources: &[u8], matrix: &str) -> Vec<(u32, Vec<u8>)> {
     vec![
         (
@@ -240,7 +242,7 @@ const MATRIX: &str = "0.001 0 0 0.001 0 0";
 const D0: &[u8] = b"1000 0 d0 /CSA cs 1 scn 0 0 800 800 re f";
 const D1: &[u8] = b"1000 0 0 0 800 800 d1 /CSA cs 1 scn 0 0 800 800 re f";
 
-/// DeviceN с функцией типа 4 (объект 13).
+/// A DeviceN with a type 4 function (object 13).
 fn devn(names: &[&str], attributes: &[u8]) -> (Vec<u8>, (u32, Vec<u8>)) {
     let n = names.len();
     let domain = "0 1 ".repeat(n);
@@ -283,7 +285,7 @@ fn ap_form(resources: &[u8], body: &[u8]) -> Vec<u8> {
     )
 }
 
-/// К1: какие плашки gs ставит на пластины `tiffsep`.
+/// K1: which spot colourants gs puts on the `tiffsep` plates.
 pub fn k1() -> Vec<Case> {
     use Class::*;
     let t = "К1";
@@ -323,7 +325,7 @@ pub fn k1() -> Vec<Case> {
             One,
         )
         .spots(&[SPOT_A]),
-        // Как в `inks.py`, с лишним `1 1 m`: цвет внутри построения пути — класс 2.
+        // As in `inks.py`, with an extra `1 1 m`: a colour inside path construction is class 2.
         Case::new(
             "clipped_out",
             t,
@@ -465,8 +467,9 @@ pub fn k1() -> Vec<Case> {
             One,
         )
         .spots(&["\u{41f}\u{430}\u{43d}\u{442}\u{43e}\u{43d}".as_bytes()]),
-        // Separation с пустым именем — краска по стандарту (S1-50 Ц5а), gs её краской не
-        // считает: строка `sep_empty_name` ушла в `rules.rs` (`none_prefix_names_are_inks`).
+        // A Separation with an empty name is a colourant by the standard (S1-50 Ts5a), gs does not
+        // count it as a colourant: the row `sep_empty_name` went to `rules.rs`
+        // (`none_prefix_names_are_inks`).
     ];
     for (name, colorant, spots) in [
         ("sep_All", "All", &[][..]),
@@ -522,7 +525,7 @@ pub fn k1() -> Vec<Case> {
         }
         all.push(case);
     }
-    // Формы.
+    // Forms.
     let form_a = form(FILL, Some(&base()), b"");
     all.extend([
         Case::new(
@@ -605,9 +608,9 @@ pub fn k1() -> Vec<Case> {
         .spots(&[SPOT_A])
         .stream(10, FILL)
         .note("pdf.content", "takes the page resources", 10, Some(b"/CSA cs")),
-        // Замер `measurements.md` («нет, не нарисовано») снят с файла, где у страницы два
-        // ключа /XObject и gs не нашёл саму форму; на чистом файле gs берёт /CSA
-        // страницы (`method/res.py`).
+        // The measurement of `measurements.md` ('no, not drawn') was taken from a file where the
+        // page has two /XObject keys and gs did not find the form itself; on a clean file gs takes
+        // the /CSA of the page (`method/res.py`).
         Case::new(
             "form_res_missing_name",
             t,
@@ -640,7 +643,7 @@ pub fn k1() -> Vec<Case> {
         .note("pdf.gs_accepted", "resources of the calling stream", 25, Some(b"/CSA cs")),
     ]);
     all.extend(missing_names());
-    // Изображения и шейдинги.
+    // Images and shadings.
     let xo = |inner: &[u8]| res(&cat(&[&cs(), b" /XObject <<", inner, b">>"]));
     all.extend([
         Case::new(
@@ -730,7 +733,7 @@ pub fn k1() -> Vec<Case> {
             ),
             One,
         ),
-        // Р: В1 — паттерн-шейдинг ставит пространство при scn.
+        // R: V1: a shading pattern sets the space at scn.
         Case::new(
             "shpat_set_nofill",
             t,
@@ -790,7 +793,7 @@ pub fn k1() -> Vec<Case> {
         .note("pdf.content", "uncoloured pattern", 22, Some(b"/Pattern cs"))
         .note("pdf.content", "uncoloured pattern", 22, Some(b"/P1 scn")),
     ]);
-    // Плиточные паттерны.
+    // Tiling patterns.
     let colored = tiling(1, &base(), b"/CSA cs 1 scn 0 0 5 5 re f", b"");
     let pat = || b"<</Pattern <</P1 12 0 R>>>>".to_vec();
     all.extend([
@@ -866,7 +869,7 @@ pub fn k1() -> Vec<Case> {
         .spots(&[SPOT_A, SPOT_B])
         .stream(22, b"/CSB cs 1 scn 0 0 5 5 re f")
         .note("pdf.content", "uncoloured pattern", 22, Some(b"/CSB cs")),
-        // PT1: паттерн разрешается в ресурсах потока, где стоит scn.
+        // PT1: a pattern is resolved in the resources of the stream where scn stands.
         Case::new(
             "pt1_pattern_at_scn",
             t,
@@ -948,9 +951,9 @@ pub fn k1() -> Vec<Case> {
             "t3_tr7",
             t,
             text(b"0 0 0 1 k BT 7 Tr /T3 20 Tf 10 10 Td (A) Tj ET", D0, MATRIX),
-            // Бриф S1-18, Р10: глиф Type 3 в обтравку не идёт; обтравки без глифов нет
-            // (ISO 32000-1 §9.3.6; gs — пустая, `research/25` §11.3; решение Ильи
-            // 2026-11-29 «стандарт сильнее gs»).
+            // Brief S1-18, R10: a Type 3 glyph does not go into the clip; there is no clip without
+            // glyphs (ISO 32000-1 §9.3.6; gs: an empty one, `research/25` §11.3; Ilya's decision
+            // 2026-11-29 'the standard is stronger than gs').
             One,
         )
         .spots(&[SPOT_A]),
@@ -1013,7 +1016,7 @@ pub fn k1() -> Vec<Case> {
         .spots(&[SPOT_A])
         .note("pdf.gs_repair", "/Width 0", 4, Some(b"/Im1 Do")),
     ]);
-    // Аннотации.
+    // Annotations.
     let ap = ap_form(&base(), b"/CSA cs 1 scn 0 0 30 30 re f");
     let page_with = |annotation: Vec<u8>| {
         Page::new(b"0 0 0 1 k 50 50 10 10 re f", b"<<>>")
@@ -1025,8 +1028,9 @@ pub fn k1() -> Vec<Case> {
         Case::new("annot_print", t, page_with(annot(4, 17, b"")), One).spots(&[SPOT_A]),
         Case::new("annot_noprint", t, page_with(annot(0, 17, b"")), One),
         Case::new("annot_hidden", t, page_with(annot(6, 17, b"")), One),
-        // Бриф S1-21, Р2: `/OC` аннотации — по §8.11.3.3, аннотация выключенного слоя не
-        // печатается; gs `/OC` аннотаций не читает и красит `SpotA` (замер К1).
+        // Brief S1-21, R2: the `/OC` of an annotation is by §8.11.3.3, an annotation of a disabled
+        // layer is not printed; gs does not read the `/OC` of annotations and paints `SpotA`
+        // (measurement K1).
         Case::new(
             "annot_oc_off",
             t,
@@ -1052,7 +1056,7 @@ pub fn k1() -> Vec<Case> {
         )
         .spots(&[SPOT_A]),
     ]);
-    // Мягкие маски и группы.
+    // Soft masks and groups.
     let smask = |group: Vec<u8>, content: &[u8], subtype: &str| {
         Page::new(
             content,
@@ -1104,7 +1108,7 @@ pub fn k1() -> Vec<Case> {
             .obj(11, &image(&a(), b"")),
             One,
         ),
-        // KEY1: форма со SpotA сначала в группе маски, затем на странице.
+        // KEY1: a form with SpotA first in a mask group, then on the page.
         Case::new(
             "key1_mask_then_page",
             t,
@@ -1154,7 +1158,7 @@ pub fn k1() -> Vec<Case> {
         )
         .spots(&[SPOT_A]),
     ]);
-    // KEY2: форма с (A) Tj унаследованным Type 3 — при Tf 0, затем Tf 20.
+    // KEY2: a form with (A) Tj of an inherited Type 3: at Tf 0, then Tf 20.
     let key2 = |content: &[u8]| {
         Page::new(
             content,
@@ -1185,12 +1189,12 @@ pub fn k1() -> Vec<Case> {
     all
 }
 
-/// Имя, которого нет в ресурсах потока (`method/res.py`, `res2.py`): gs ищет его у
-/// вызывающих потоков; форма — `stream inherited a resource` (с S1-22 — Гп, решение
-/// 2026-11-28), ячейка, глиф Type 3 и `/AP` — молча (2).
+/// A name that is not in the resources of the stream (`method/res.py`, `res2.py`): gs looks for it
+/// in the calling streams; for a form, `stream inherited a resource` (class Gp since S1-22,
+/// decision 2026-11-28), for a cell, a Type 3 glyph and `/AP`, silently (2).
 fn missing_names() -> Vec<Case> {
     use Class::*;
-    let t = "К1 ресурсы";
+    let t = "K1 resources";
     let form_called = |content: &[u8], resources: &[u8], objects: Vec<(u32, Vec<u8>)>| {
         Page::new(content, resources).objs(&objects)
     };
@@ -1400,7 +1404,7 @@ fn missing_names() -> Vec<Case> {
     all
 }
 
-/// К1, «Скрытое содержимое» и «Стек marked content».
+/// K1, 'Hidden content' and 'The marked content stack'.
 fn hidden() -> Vec<Case> {
     use Class::*;
     let t = "К1";
@@ -1503,7 +1507,7 @@ fn hidden() -> Vec<Case> {
         )
         .spots(&[SPOT_A]),
     ];
-    // Скрытое внутри формы, вызванной из скрытого: изображение и sh пластин не дают.
+    // Hidden inside a form called from a hidden one: an image and sh give no plates.
     all.push(Case::new(
         "hid_form_image_sh",
         t,
@@ -1530,7 +1534,7 @@ fn hidden() -> Vec<Case> {
         .catalog_extra(OCPROPS),
         One,
     ));
-    // T7: незакрытый скрытый BDC страницы скрывает печатную аннотацию.
+    // T7: an unclosed hidden BDC of the page hides a printed annotation.
     let t7 = |content: &[u8]| {
         Page::new(content, b"<</Properties <</oc1 20 0 R>>>>")
             .obj(20, OCG)
@@ -1546,9 +1550,9 @@ fn hidden() -> Vec<Case> {
             .catalog_extra(OCPROPS)
     };
     all.extend([
-        // В скрытом BDC `cs` и тогда даёт пластину: аннотация со своим `cs` — даёт.
-        // Т7 у ревьюера — аннотация рисует sh; здесь — изображение, которое скрытым не
-        // регистрируется.
+        // In a hidden BDC `cs` still gives a plate: an annotation with its own `cs` does. The
+        // reviewer's T7 is an annotation drawing sh; here it is an image, which is not registered
+        // when hidden.
         Case::new(
             "t7_unclosed_bdc_hides_annotation",
             t,
@@ -1600,7 +1604,7 @@ fn hidden() -> Vec<Case> {
         .spots(&[SPOT_B])
         .note("pdf.content", "BMC/BDC without EMC", 4, None),
     ]);
-    // T8: EMC в форме закрывает BDC страницы.
+    // T8: EMC in a form closes the BDC of the page.
     let t8_form = form(b"EMC", Some(b"<<>>"), b"");
     all.extend([
         Case::new(
@@ -1670,14 +1674,14 @@ trait ReplaceOc {
 }
 
 impl ReplaceOc for Vec<u8> {
-    /// `/oc1` → `/oc2` для строки OCMD.
+    /// `/oc1` → `/oc2` for an OCMD row.
     fn replace_oc(self) -> Vec<u8> {
         let text = String::from_utf8_lossy(&self).replace("/oc1", "/oc2");
         text.into_bytes()
     }
 }
 
-/// Е1: `/Colorants` и ёмкость.
+/// E1: `/Colorants` and the capacity.
 pub fn e1() -> Vec<Case> {
     use Class::*;
     let t = "Е1";
@@ -1845,7 +1849,7 @@ pub fn e1() -> Vec<Case> {
         // ISO 32000-2 §8.6.6.5 they are process components by place; render counts the
         // difference (kind C5, `ifpdf-render/tests/color_standard.rs`).
     ];
-    // V6: V5 в скрытом BDC.
+    // V6: V5 in a hidden BDC.
     let (space, function) = devn(
         &["SpotB", "SpotA"],
         format!(" {}", nchannel(&["SpotC"], "")).as_bytes(),
@@ -1869,7 +1873,7 @@ pub fn e1() -> Vec<Case> {
         .spots(&[SPOT_C, SPOT_B])
         .drop(),
     );
-    // CAP1–CAP3: V1 и SpotD в аннотации или невызванной форме.
+    // CAP1–CAP3: V1 and SpotD in an annotation or an uncalled form.
     let (v1, function) = devn(
         &["SpotB", "SpotA"],
         format!(" {}", colorants(&["SpotC"])).as_bytes(),
@@ -1917,7 +1921,7 @@ pub fn e1() -> Vec<Case> {
     all
 }
 
-/// Е1, «Ёмкость N»: база — V4, установка регистрирует SpotC, SpotD, SpotB.
+/// E1, 'Capacity N': the base is V4, the setting registers SpotC, SpotD, SpotB.
 fn capacity() -> Vec<Case> {
     use Class::*;
     let t = "Е1";
@@ -2122,7 +2126,7 @@ fn capacity() -> Vec<Case> {
         }
         all.push(case);
     }
-    // cap4: печатный виджет, у которого SpotX только в /AP /N /On при /AS /On.
+    // cap4: a printed widget whose SpotX is only in /AP /N /On at /AS /On.
     let fx_x = stream(
         &cat(&[
             b"/Type /XObject /Subtype /Form /BBox [0 0 30 30] /Resources ",
@@ -2148,7 +2152,7 @@ fn capacity() -> Vec<Case> {
     all
 }
 
-/// О1: ошибки содержимого. Цвета-метки: C до дефекта, M после.
+/// O1: content errors. Marker colours: C before the defect, M after.
 pub fn o1() -> Vec<Case> {
     use Class::*;
     let t = "О1";
@@ -2456,8 +2460,8 @@ pub fn o1() -> Vec<Case> {
             .note("pdf.content", "i outside", 4, Some(b"200 i")),
         Case::new("miter_half", t, p(&cat(&[b"0.5 M ", C])), Two)
             .note("pdf.content", "M less than 1", 4, Some(b"0.5 M")),
-        // Бриф S1-14, Р14 (решение 2026-11-28, п. 3): gs жалуется и рисует как
-        // RelativeColorimetric — по §8.6.5.8, класс А (было Г).
+        // Brief S1-14, R14 (decision 2026-11-28, item 3): gs complains and draws as
+        // RelativeColorimetric: by §8.6.5.8, class A (was G).
         Case::new("ri_unknown", t, p(&cat(&[b"/Foo ri ", C])), A).note(
             "pdf.content",
             "unknown rendering intent ri",
@@ -2491,7 +2495,7 @@ pub fn o1() -> Vec<Case> {
             G,
         )
         .note("pdf.gs_repair", "is not W·H", 4, Some(b"BI")),
-        // Без `q`: у `errs.py` незакрытый `q` даёт свою жалобу gs.
+        // Without `q`: in `errs.py` an unclosed `q` gives its own gs complaint.
         Case::new(
             "inline_no_ei",
             t,
@@ -2512,7 +2516,7 @@ pub fn o1() -> Vec<Case> {
         Case::new("d0_on_page", t, p(&cat(&[C, b"1000 0 d0 ", M])), G)
             .note("pdf.gs_repair", "d0 outside a glyph procedure", 4, Some(b"1000 0 d0")),
     ];
-    // Формы.
+    // Forms.
     let fself = form(
         &cat(&[C, b"/Fm1 Do\n", M]),
         Some(b"<</XObject <</Fm1 30 0 R>>>>"),
@@ -2673,7 +2677,7 @@ pub fn o1() -> Vec<Case> {
         )
         .note("pdf.content", "BMC/BDC without EMC", 4, None),
     ]);
-    // Скрытый текст, текстовая обтравка.
+    // Hidden text, text clip.
     let hidden_props = || {
         let mut resources = resources();
         resources.truncate(resources.len() - 2);
@@ -2682,8 +2686,9 @@ pub fn o1() -> Vec<Case> {
     };
     let _ = hidden_props;
     all.extend([
-        // Скрытый показ сдвигает позицию — по стандарту (ISO 32000-1 §8.11.3.1; gs — нет,
-        // стандарт сильнее gs: ревью диффа S1-18 шага 4, Н2), класс 1 без заметки.
+        // A hidden show shifts the position by the standard (ISO 32000-1 §8.11.3.1; gs does not:
+        // the standard is stronger than gs: diff review of S1-18 step 4, N2), class 1 without a
+        // note.
         Case::new(
             "hidden_text_advance",
             t,
@@ -2708,8 +2713,8 @@ pub fn o1() -> Vec<Case> {
             p(b"/OC /oc1 BDC 1 0 0 1 30 30 cm 0 0 10 10 re W n EMC 0 0 0 1 k 0 0 100 100 re f"),
             One,
         ),
-        // Текстовая обтравка без глифов не обтравливает (ISO 32000-1 §9.3.6; gs —
-        // обтравлено всё, замер C1; решение Ильи 2026-11-29 «стандарт сильнее gs»).
+        // A text clip without glyphs does not clip (ISO 32000-1 §9.3.6; gs clips everything,
+        // measurement C1; Ilya's decision 2026-11-29 'the standard is stronger than gs').
         Case::new(
             "c1_empty_text_clip",
             t,
@@ -2720,7 +2725,7 @@ pub fn o1() -> Vec<Case> {
             "c2_space_glyph_clip",
             t,
             p(b"BT /T3 20 Tf 7 Tr 10 10 Td ( ) Tj ET 0 0 0 1 k 0 0 100 100 re f"),
-            // Бриф S1-18, Р10: глиф Type 3 в обтравку не идёт (`research/25` §11.3).
+            // Brief S1-18, R10: a Type 3 glyph does not go into the clip (`research/25` §11.3).
             One,
         ),
         Case::new(
@@ -2729,7 +2734,8 @@ pub fn o1() -> Vec<Case> {
             p(b"BT /T3 20 Tf 7 Tr 10 10 Td /OC /oc1 BDC (A) Tj EMC ET 0 0 0 1 k 0 0 100 100 re f"),
             One,
         ),
-        // Шрифт не Type 3: с Type 3 и до первого глифа gs молчит (`method/tr.py`).
+        // A font that is not Type 3: with Type 3, gs is silent up to the first glyph
+        // (`method/tr.py`).
         Case::new(
             "tr7_then_tr0",
             t,
@@ -2744,10 +2750,10 @@ pub fn o1() -> Vec<Case> {
     all
 }
 
-/// О1, «Объект пути»: где gs молчит, класс 2.
+/// O1, 'Path object': where gs is silent, class 2.
 pub fn path_rows() -> Vec<Case> {
     use Class::*;
-    let t = "О1 путь";
+    let t = "O1 path";
     let resources = || {
         res(&cat(&[
             b"/ExtGState <</G <</LW 6>>>> /ColorSpace <</CA ",
@@ -2936,7 +2942,7 @@ pub fn path_rows() -> Vec<Case> {
     ]
 }
 
-/// П1: пределы gs.
+/// P1: gs limits.
 pub fn p1() -> Vec<Case> {
     let chain = |n: u32| {
         let mut page = Page::new(
@@ -2969,9 +2975,10 @@ pub fn p1() -> Vec<Case> {
     ]
 }
 
-/// Ревью диффа S1-12, п. 10: два шрифта Type 3 с одной процедурой глифа и своими
-/// `/Resources`, где `/CS0` — разные плашки; прямые словари в одном держателе и
-/// косвенные. Замер ревьюера (gs 10.08.0, `tiffsep`): SpotA и SpotB, без жалоб.
+/// Diff review of S1-12, item 10: two Type 3 fonts with one glyph procedure and their own
+/// `/Resources`, where `/CS0` are different spot colourants; direct dictionaries in one holder and
+/// indirect ones. The reviewer's measurement (gs 10.08.0, `tiffsep`): SpotA and SpotB, no
+/// complaints.
 fn review() -> Vec<Case> {
     use Class::*;
     let t = "ревью диффа";
@@ -3012,9 +3019,10 @@ fn review() -> Vec<Case> {
     ]
 }
 
-// ---- S1-22: имя, которого нет в /Resources потока ----
+// ---- S1-22: a name that is not in the /Resources of the stream ----
 
-/// Ожидания W/E (бриф S1-22): разделы сводки gs со `stream inherited a resource`.
+/// The W/E expectations (brief S1-22): the sections of the gs summary with `stream inherited a
+/// resource`.
 const IN_W: Sections = Sections {
     warnings: true,
     errors: false,
@@ -3032,14 +3040,14 @@ const IN_NONE: Sections = Sections {
     errors: false,
 };
 
-/// Подстроки текстов S1-22 по месту находки (бриф, правка 3).
+/// The substrings of the S1-22 texts by the place of the finding (the brief, change 3).
 const ACCEPTED: &str = "taken from the calling stream, as gs does (it warns that the stream inherited a resource; Gp, decision 2026-11-28)";
 const BELOW: &str = "taken from the calling stream, as gs does (it warns that the stream inherited a resource): the search went below the frame of a cell, glyph or mask";
 const PAGE_FIRST: &str = "taken from the page resources, as gs does; gs is silent (class 2)";
 const CALLER_RES: &str = "resources of the calling stream, as gs does (it warns that the stream inherited a resource; Gp, decision 2026-11-28)";
 const PAGE_RES: &str = "the page resources (§7.8.3, class A)";
 
-/// `measure.py`: `FILL` ячейки и глифа, рисование под маской, ExtGState с маской.
+/// `measure.py`: `FILL` of a cell and a glyph, drawing under a mask, an ExtGState with a mask.
 const CELL_FILL: &[u8] = b"/CSA cs 1 scn 0 0 5 5 re f";
 const GLYPH: &[u8] = b"1000 0 d0 /CSA cs 1 scn 0 0 800 800 re f";
 const PAINT: &[u8] = b"/GS1 gs 0 0 0 1 k 0 0 100 100 re f";
@@ -3060,7 +3068,7 @@ fn patterns(inner: &str) -> Vec<u8> {
     cat(&[b" /Pattern <<", inner.as_bytes(), b">>"])
 }
 
-/// Форма с `/BBox [0 0 1000 1000]` (глиф, `/X` глифа `d1`), как `measure.form`.
+/// A form with `/BBox [0 0 1000 1000]` (a glyph, the `/X` of a `d1` glyph), as `measure.form`.
 fn glyph_form(resources: &[u8], body: &[u8]) -> Vec<u8> {
     stream(
         &cat(&[
@@ -3071,8 +3079,8 @@ fn glyph_form(resources: &[u8], body: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Ячейка окрашенного паттерна `size × size`, как `measure.tiling`: `None` — без
-/// ключа `/Resources`.
+/// The cell of a coloured pattern `size × size`, as `measure.tiling`: `None` is without the key
+/// `/Resources`.
 fn cell(resources: Option<&[u8]>, body: &[u8], size: u32) -> Vec<u8> {
     let mut dict = format!(
         "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 {size} {size}] /XStep {size} /YStep {size}"
@@ -3085,8 +3093,8 @@ fn cell(resources: Option<&[u8]>, body: &[u8], size: u32) -> Vec<u8> {
     stream(&dict, body)
 }
 
-/// Шрифт Type 3 с глифом `g` (объект `proc`) на коде 65, как `measure.t3`: `None` —
-/// без ключа `/Resources`.
+/// A Type 3 font with the glyph `g` (the object `proc`) on code 65, as `measure.t3`: `None` is
+/// without the key `/Resources`.
 fn font3(resources: Option<&[u8]>, proc: u32) -> Vec<u8> {
     let mut dict = format!(
         "<</Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs <</g {proc} 0 R>> /Encoding <</Type /Encoding /Differences [65 /g]>> /FirstChar 65 /LastChar 65 /Widths [1000]"
@@ -3100,7 +3108,7 @@ fn font3(resources: Option<&[u8]>, proc: u32) -> Vec<u8> {
     dict
 }
 
-/// Группа мягкой маски (объект 20), как `measure.grp`: `None` — без ключа `/Resources`.
+/// A soft mask group (object 20), as `measure.grp`: `None` is without the key `/Resources`.
 pub fn mask_group(resources: Option<&[u8]>, body: &[u8]) -> Vec<u8> {
     form(
         body,
@@ -3109,7 +3117,7 @@ pub fn mask_group(resources: Option<&[u8]>, body: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Какую `/Fw` маски находит gs: объект 31 (`left`) или 32 (`right`).
+/// Which `/Fw` of the mask gs finds: object 31 (`left`) or 32 (`right`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Fw {
     Left,
@@ -3117,7 +3125,7 @@ pub enum Fw {
 }
 
 impl Fw {
-    /// Объект этой `/Fw`.
+    /// The object of this `/Fw`.
     pub fn object(self) -> u32 {
         match self {
             Fw::Left => 31,
@@ -3125,7 +3133,7 @@ impl Fw {
         }
     }
 
-    /// Другая `/Fw`.
+    /// The other `/Fw`.
     pub fn other(self) -> Fw {
         match self {
             Fw::Left => Fw::Right,
@@ -3134,18 +3142,18 @@ impl Fw {
     }
 }
 
-/// Строки масок S1-22 (М1, М2, М4–М6, В8, В9) с телами `/Fw`: объект 31 — `left`,
-/// 32 — `right` (оба есть в каждом файле). Под маской страница рисует `0 0 0 1 k`.
-/// Итог: строка таблицы, её страница (для контролей П2) и `/Fw`, которую находит gs.
+/// The S1-22 mask rows (M1, M2, M4–M6, V8, V9) with the `/Fw` bodies: object 31 is `left`, 32 is
+/// `right` (both are in each file). Under the mask the page draws `0 0 0 1 k`. The outcome: the
+/// table row, its page (for the P2 controls) and the `/Fw` that gs finds.
 pub fn mask_rows(left: &[u8], right: &[u8]) -> Vec<(Case, Page, Fw)> {
     use Class::*;
-    let t = "S1-22 ресурсы";
+    let t = "S1-22 resources";
     let fw = |page: Page| {
         page.obj(31, &form(left, Some(b"<<>>"), b""))
             .obj(32, &form(right, Some(b"<<>>"), b""))
     };
     let page_fw = || res(&cat(&[GS1, &xobjects("/Fw 31 0 R")]));
-    // `gs` в Fm с `/Fw` = 32; у страницы `/Fw` = 31 или нет.
+    // `gs` in Fm with `/Fw` = 32; the page has `/Fw` = 31 or none.
     let in_fm = |page_res: &[u8], group: Vec<u8>| {
         fw(Page::new(b"/Fm Do", page_res).obj(20, &group).obj(
             23,
@@ -3158,7 +3166,7 @@ pub fn mask_rows(left: &[u8], right: &[u8]) -> Vec<(Case, Page, Fw)> {
     };
     let with_fm_l = || res(&xobjects("/Fw 31 0 R /Fm 23 0 R"));
     let only_fm = || res(&xobjects("/Fm 23 0 R"));
-    // М5 с рисованием в Fp (`/Fw` = 31): `gs` в Fm.
+    // M5 with drawing in Fp (`/Fw` = 31): `gs` in Fm.
     let fm_fp = |group: Vec<u8>| {
         fw(Page::new(b"/Fm Do", &only_fm())
             .obj(20, &group)
@@ -3179,7 +3187,7 @@ pub fn mask_rows(left: &[u8], right: &[u8]) -> Vec<(Case, Page, Fw)> {
                 ),
             ))
     };
-    // В8: форма Fx (33) в группе зовёт `/Fw`.
+    // V8: the form Fx (33) in the group calls `/Fw`.
     let in_group = |group_res: &str, fx: Option<&[u8]>| {
         fw(Page::new(PAINT, &page_fw())
             .obj(20, &mask_group(Some(&res(&xobjects(group_res))), b"/Fx Do"))
@@ -3335,15 +3343,15 @@ pub fn mask_rows(left: &[u8], right: &[u8]) -> Vec<(Case, Page, Fw)> {
         .collect()
 }
 
-/// S1-22: строки таблицы замера `docs/tasks/S1-22/method/measure.py` (gs 10.08.0) —
-/// имя, которого нет в `/Resources` потока; файлы — как в скрипте. Я8, Z2, E1 и М8 —
-/// вне таблицы (кеш gs); Г4, М3, А2 не меняются.
+/// S1-22: the rows of the measurement table `docs/tasks/S1-22/method/measure.py` (gs 10.08.0): a
+/// name that is not in the `/Resources` of the stream; the files are as in the script. Ya8, Z2, E1
+/// and M8 are outside the table (the gs cache); G4, M3, A2 do not change.
 pub fn inherited() -> Vec<Case> {
     use Class::*;
-    let t = "S1-22 ресурсы";
+    let t = "S1-22 resources";
     let pa = || space("CSA", &a());
     let page_res = |parts: &[&[u8]]| res(&cat(parts));
-    // Ф5, Ф6: Fi в Fo без имени (`/CSB`), у страницы A.
+    // F5, F6: Fi in Fo without the name (`/CSB`), the page has A.
     let fo_lacks = |fi: Option<&[u8]>| {
         Page::new(b"/Fo Do", &page_res(&[&pa(), &xobjects("/Fo 24 0 R")]))
             .obj(
@@ -3356,7 +3364,7 @@ pub fn inherited() -> Vec<Case> {
             )
             .obj(25, &form(FILL, fi, b""))
     };
-    // Ф9: форма `<<>>` берёт ресурс каждой категории у страницы.
+    // F9: a form `<<>>` takes the resource of each category from the page.
     let categories = |body: &[u8]| {
         let shading = cat(&[
             b"<</ShadingType 2 /ColorSpace ",
@@ -3393,7 +3401,7 @@ pub fn inherited() -> Vec<Case> {
             .obj(30, &inner)
             .page_extra(b" /Annots [16 0 R]")
     };
-    // Я2–Я4, Я6: `scn` в Fs (B), рисование в Fs или в Fp (C).
+    // Ya2–Ya4, Ya6: `scn` in Fs (B), drawing in Fs or in Fp (C).
     let scn_fs = |cell: Vec<u8>, paint_fp: bool, page_cs: Vec<u8>| {
         let body: &[u8] = if paint_fp {
             b"/Pattern cs /P1 scn /Fp Do"
@@ -3421,7 +3429,7 @@ pub fn inherited() -> Vec<Case> {
     };
     let empty_cell = || cell(Some(b"<<>>"), CELL_FILL, 10);
     let bare_cell = || cell(None, CELL_FILL, 10);
-    // Г2, Г3, Г5, Г6: шрифт в Fs (B), показ в Fs или в Fp (C).
+    // G2, G3, G5, G6: a font in Fs (B), the show in Fs or in Fp (C).
     let show_fs = |font: Vec<u8>, show_fp: bool, page_cs: Vec<u8>| {
         let body: &[u8] = if show_fp {
             b"0 g BT /T3 20 Tf ET /Fp Do"
@@ -3452,7 +3460,7 @@ pub fn inherited() -> Vec<Case> {
             .obj(14, &font)
             .obj(15, &stream(b"", GLYPH))
     };
-    // D1: глиф `d1` с `/X` у вызывающих: у G1 — левая половина, у G2 — правая.
+    // D1: a `d1` glyph with `/X` in the callers: for G1 the left half, for G2 the right half.
     let d1 = |via_form: bool| {
         let (proc, resources): (&[u8], Vec<u8>) = if via_form {
             (
@@ -3585,7 +3593,7 @@ pub fn inherited() -> Vec<Case> {
         .sections(IN_NONE)
         .stream(23, FILL)
         .note("pdf.gs_repair", "not found", 23, Some(b"/CSA cs")),
-        // ---- форма в ячейке, глифе, виде
+        // ---- a form in a cell, a glyph, an appearance
         Case::new(
             "inh_B2",
             t,
@@ -3721,7 +3729,7 @@ pub fn inherited() -> Vec<Case> {
         .sections(IN_W)
         .stream(30, CELL_FILL)
         .note("pdf.gs_accepted", ACCEPTED, 30, Some(b"/CSA cs")),
-        // ---- ячейка паттерна
+        // ---- a pattern cell
         Case::new("inh_P2a", t, scn_fs(empty_cell(), false, pa()), Two)
             .spots(&[SPOT_A])
             .sections(IN_NONE)
@@ -3788,7 +3796,7 @@ pub fn inherited() -> Vec<Case> {
         .sections(IN_NONE)
         .stream(13, CELL_FILL)
         .note("pdf.content", PAGE_FIRST, 13, Some(b"/CSA cs")),
-        // ---- глиф Type 3
+        // ---- a Type 3 glyph
         Case::new(
             "inh_T2a",
             t,
@@ -3906,7 +3914,7 @@ pub fn inherited() -> Vec<Case> {
             .sections(IN_WE)
             .stream(30, b"/X Do")
             .note("pdf.gs_repair", BELOW, 30, Some(b"/X Do")),
-        // ---- вид аннотации
+        // ---- an annotation appearance
         Case::new(
             "inh_A3",
             t,
@@ -3920,13 +3928,13 @@ pub fn inherited() -> Vec<Case> {
         .stream(17, b"/CSA cs 1 scn 0 0 30 30 re f")
         .note("pdf.gs_repair", "not found", 17, Some(b"/CSA cs")),
     ];
-    // Маски: тела `/Fw`, как в `measure.py` (белое слева и справа).
+    // Masks: the `/Fw` bodies as in `measure.py` (white left and right).
     all.extend(
         mask_rows(b"1 g 0 0 50 100 re f", b"1 g 50 0 50 100 re f")
             .into_iter()
             .map(|(case, _, _)| case),
     );
-    // Повтор и промах (правка 4): итог кадра зависит от вызывающих, `inks` = `run`.
+    // A repeat and a miss (change 4): the frame outcome depends on the callers, `inks` = `run`.
     let two_callers = |content: &[u8], page_cs: Vec<u8>| {
         Page::new(
             content,
@@ -4040,7 +4048,7 @@ pub fn inherited() -> Vec<Case> {
         .note("pdf.gs_repair", "not found", 15, Some(b"/CSA cs"))
         .note("pdf.gs_repair", BELOW, 15, Some(b"/CSA cs")),
     ]);
-    // М7: нет нигде — маска пуста.
+    // M7: nowhere: the mask is empty.
     all.push(
         Case::new(
             "inh_M7",
@@ -4055,12 +4063,12 @@ pub fn inherited() -> Vec<Case> {
     all
 }
 
-/// Бриф S1-14, Р14: `i` больше 1 и неизвестное намерение в `ri` и `/RI` — по замерам
-/// ревьюера брифа (`review.md`, повторное ревью, п. 1): gs жалуется и рисует как
-/// RelativeColorimetric, остальные ключи ExtGState действуют.
+/// Brief S1-14, R14: `i` greater than 1 and an unknown rendering intent in `ri` and `/RI`: by the
+/// measurements of the brief reviewer (`review.md`, repeated review, item 1): gs complains and
+/// draws as RelativeColorimetric, the other ExtGState keys act.
 pub fn r4() -> Vec<Case> {
     use Class::*;
-    let t = "S1-14 Р14";
+    let t = "S1-14 R14";
     const C: &[u8] = b"1 0 0 0 k 10 10 20 20 re f\n";
     let p = |content: &[u8]| {
         Page::new(
@@ -4093,12 +4101,12 @@ pub fn r4() -> Vec<Case> {
     ]
 }
 
-/// Бриф S1-24, Р10: коды концов и стыков gs, целое вещественным, отрицательная фаза,
-/// ExtGState — порядок gs и остановка на первом неверном ключе. Ответ gs — замер З3
+/// Brief S1-24, R10: gs line cap and join codes, an integer as a real, a negative phase, ExtGState:
+/// the gs order and a stop at the first wrong key. The gs answer is measurement Z3
 /// (`docs/tasks/S1-24/measurements.md` §2.5, `step0.py z3ops`).
 pub fn s124() -> Vec<Case> {
     use Class::*;
-    let t = "S1-24 Р10";
+    let t = "S1-24 R10";
     const S: &[u8] = b"0 0 0 1 K 6 w 10 10 m 30 10 l 30 30 l S\n";
     let p = |content: &[u8]| {
         Page::new(
@@ -4209,11 +4217,11 @@ pub fn s124() -> Vec<Case> {
     ]
 }
 
-/// Строки Р3 брифа S1-20: ExtGState прозрачности и словари `/Group` по замерам
-/// `docs/tasks/S1-20/measurements.md` (`method/m_review.py`, `m_extg.py`).
+/// The rows of R3 of brief S1-20: transparency ExtGState and `/Group` dictionaries by the
+/// measurements `docs/tasks/S1-20/measurements.md` (`method/m_review.py`, `m_extg.py`).
 fn transparency() -> Vec<Case> {
     use Class::*;
-    let t = "S1-20 Р3";
+    let t = "S1-20 R3";
     let fill: &[u8] = b"/E gs 0 0 0 1 k 10 10 30 30 re f";
     let ext = |keys: &str| format!("<</ExtGState <</E <<{keys}>> /M <</ca 0.5>>>>>>").into_bytes();
     let mask_group = |group: &[u8]| {
@@ -4231,7 +4239,7 @@ fn transparency() -> Vec<Case> {
         b"\x00\x80\xc0\xff",
     );
     vec![
-        // Р3 п. 5: неизвестное имя — gs с ошибкой останавливает разбор ExtGState.
+        // R3 item 5: an unknown name: gs stops the ExtGState parse with an error.
         Case::new("bm_unknown", t, Page::new(fill, &ext("/BM /Foo /ca 0.5")), G).note(
             "pdf.gs_repair",
             "/BM /Foo",
@@ -4246,7 +4254,7 @@ fn transparency() -> Vec<Case> {
             Page::new(fill, &ext("/BM /CompatibleOverprint")),
             One,
         ),
-        // Р3 п. 6: имя найденного ресурса — пропуск молча; не найден — Г.
+        // R3 item 6: the name of a found resource is skipped silently; not found: G.
         Case::new("smask_name_found", t, Page::new(fill, &ext("/SMask /M")), Two).note(
             "pdf.content",
             "/SMask /M",
@@ -4255,7 +4263,8 @@ fn transparency() -> Vec<Case> {
         ),
         Case::new("smask_name_missing", t, Page::new(fill, &ext("/SMask /Nope")), G),
         Case::new("smask_number", t, Page::new(fill, &ext("/SMask 5")), Two),
-        // `research/22` §16: словарь маски при разборе не проверяется, жалоба — при маске.
+        // `research/22` §16: the mask dictionary is not checked at parse, the complaint comes at
+        // the mask.
         Case::new(
             "smask_subtype_unknown",
             t,
@@ -4269,10 +4278,11 @@ fn transparency() -> Vec<Case> {
             Page::new(fill, &ext("/SMask <</S /Luminosity>> /ca 0.5")),
             G,
         ),
-        // Р3 п. 4: вне [0, 1] gs зажимает с предупреждением.
+        // R3 item 4: outside [0, 1] gs clamps with a warning.
         Case::new("ca_above", t, Page::new(fill, &ext("/ca 1.5")), G),
         Case::new("stroke_alpha_below", t, Page::new(fill, &ext("/CA -1")), G),
-        // Р3 п. 1, 2: словари `/Group` не `/S /Transparency` gs молча считает группой.
+        // R3 items 1, 2: `/Group` dictionaries that are not `/S /Transparency` gs silently counts
+        // as a group.
         Case::new(
             "form_group_subtype",
             t,
@@ -4304,7 +4314,7 @@ fn transparency() -> Vec<Case> {
                 .obj(18, &mask_group(b" /Group <</S /Foo /CS /DeviceGray>>")),
             One,
         ),
-        // Р3 п. 8: изображение с `/SMask` при маске состояния.
+        // R3 item 8: an image with `/SMask` under a state mask.
         Case::new(
             "image_smask_in_mask",
             t,
@@ -4326,12 +4336,12 @@ fn transparency() -> Vec<Case> {
     ]
 }
 
-/// Строки брифа S1-15, Р10: имена-префиксы `None`, `All` в DeviceN, `/OPM` по порядку
-/// gs, параметры устройства. Ответ gs — `research/23` §1.3, §1.4 (замеры), замер П1
-/// (`docs/tasks/S1-15/measurements.md`), `research/22` §16 (замеры порядка ExtGState).
+/// The rows of brief S1-15, R10: the prefix names `None`, `All` in DeviceN, `/OPM` in the gs order,
+/// device parameters. The gs answer is `research/23` §1.3, §1.4 (measurements), measurement P1
+/// (`docs/tasks/S1-15/measurements.md`), `research/22` §16 (measurements of the ExtGState order).
 pub fn r10() -> Vec<Case> {
     use Class::*;
-    let t = "S1-15 Р10";
+    let t = "S1-15 R10";
     let space = |key: &str, value: &str| format!("<</ColorSpace <</{key} {value}>>>>");
     let f1 = "<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1>>";
     let separation = |name: &str| space("X", &format!("[/Separation /{name} /DeviceCMYK {f1}]"));
@@ -4349,9 +4359,10 @@ pub fn r10() -> Vec<Case> {
     };
     let fill = |components: &str| format!("/X cs {components} scn 10 10 20 20 re f\n");
     let mut rows = Vec::new();
-    // Separation с именами `N`, `No`, `Non` (и DeviceN `[/No /Non]` ниже) — краски по
-    // стандарту (S1-50 Ц5а, ISO 32000-2 §8.6.6.4), gs их красками не считает: строки ушли из
-    // набора с эталонами gs в `rules.rs` (`none_prefix_names_are_inks`).
+    // A Separation with the names `N`, `No`, `Non` (and a DeviceN `[/No /Non]` below) are
+    // colourants by the standard (S1-50 Ts5a, ISO 32000-2 §8.6.6.4), gs does not count them as
+    // colourants: the rows left the set with gs references in `rules.rs`
+    // (`none_prefix_names_are_inks`).
     rows.push(
         Case::new(
             "sep_nonex",
@@ -4361,14 +4372,15 @@ pub fn r10() -> Vec<Case> {
         )
         .spots(&[b"Nonex"]),
     );
-    // DeviceN: `None` — не краска, найденные имена — плашки (§1.3, замер).
+    // DeviceN: `None` is not a colourant, the names found are spot colourants (§1.3, measurement).
     let (resources, function) = device_n("/None /SpotB");
     let mut page = Page::new(fill("0.5 0.25").as_bytes(), resources.as_bytes());
     page.objects.insert(10, function);
     rows.push(Case::new("devn_none_spot", t, page, One).spots(&[SPOT_B]));
-    // Р10 п. 3: `All` среди нескольких имён — плашка `All` и жалоба gs (§1.4, замер).
-    // `All` в ёмкость не входит: при одной SpotZ в ресурсах `All` занимает её место,
-    // SpotZ сброшена (как О7); с ещё одним именем в ресурсах — обе плашки.
+    // R10 item 3: `All` among several names is the spot colourant `All` and a gs complaint (§1.4,
+    // measurement). `All` does not enter the capacity: with one SpotZ in the resources `All` takes
+    // its place, SpotZ is dropped (as O7); with one more name in the resources, both spot
+    // colourants.
     let (resources, function) = device_n("/All /SpotZ");
     let mut page = Page::new(fill("0.5 0.25").as_bytes(), resources.as_bytes());
     page.objects.insert(10, function);
@@ -4400,8 +4412,8 @@ pub fn r10() -> Vec<Case> {
                 Some(b"/X cs"),
             ),
     );
-    // DeviceN с одним `All` — Separation `All`, плашек нет (§1.4, замер); gs при этом
-    // жалуется (`A DeviceN space used the /All ink name.`, замер этой таблицы).
+    // A DeviceN with a lone `All` is Separation `All`, no spot colourants (§1.4, measurement); gs
+    // complains about it (`A DeviceN space used the /All ink name.`, measurement of this table).
     let (resources, function) = device_n("/All");
     let mut page = Page::new(fill("0.25").as_bytes(), resources.as_bytes());
     page.objects.insert(10, function);
@@ -4411,7 +4423,7 @@ pub fn r10() -> Vec<Case> {
         4,
         Some(b"/X cs"),
     ));
-    // Р10 п. 9 (замена координатора): `/OPM` по порядку gs (`research/22` §16).
+    // R10 item 9 (the coordinator's replacement): `/OPM` in the gs order (`research/22` §16).
     let ext = |dict: &str| format!("<</ExtGState <</E {dict}>>>>");
     let paint = b"/E gs 1 0 0 0 k 10 10 20 20 re f\n";
     for (name, dict, class) in [
@@ -4434,7 +4446,7 @@ pub fn r10() -> Vec<Case> {
         };
         rows.push(row);
     }
-    // Р10 п. 10, замер П1: параметры устройства.
+    // R10 item 10, measurement P1: device parameters.
     for (name, dict, class, text) in [
         ("tr_identity", "<</TR /Identity>>", One, ""),
         ("tr2_default", "<</TR2 /Default>>", One, ""),
@@ -4467,7 +4479,7 @@ pub fn r10() -> Vec<Case> {
             G,
             "/TransferFunction of the halftone",
         ),
-        // Остановки `research/22` §16.2 (промежуточное ревью диффа S1-15, п. 4).
+        // The stops of `research/22` §16.2 (the intermediate diff review of S1-15, item 4).
         (
             "bg2_number",
             "<</BG2 5>>",
@@ -4514,13 +4526,14 @@ pub fn r10() -> Vec<Case> {
     rows
 }
 
-/// Посадка Ц6 S1-50 (решение 2026-12-05; ISO 32000-2 §7.8.3): строки, ушедшие по стандарту
-/// из ожидания замера gs. Замер (краски, класс, заметки) ждётся с правилом gs
-/// (`Interpreter::set_form_resources_gs`); по стандарту форма без своих `/Resources` берёт
-/// словарь страницы, а у страницы то же имя: значение страницы, заметка класса А
-/// (`PAGE_RES`). Строка: имя, краски по стандарту (`None` — как по замеру: значение
-/// страницы даёт ту же краску), объект и место заметки, счёт Ц6 > 0 (нет — цепочка gs тоже
-/// дошла до страницы: находка та же, разные только заметки), причина.
+/// Part Ts6 of S1-50 (decision 2026-12-05; ISO 32000-2 §7.8.3): the rows that left the gs
+/// measurement expectation by the standard. The measurement (colourants, class, notes) waits for
+/// the gs rule (`Interpreter::set_form_resources_gs`); by the standard a form without its own
+/// `/Resources` takes the page dictionary, and the page has the same name: the page value, a class
+/// A note (`PAGE_RES`). A row: the name, the colourants by the standard (`None`: as by the
+/// measurement: the page value gives the same colourant), the object and place of the note, the Ts6
+/// count > 0 (no: the gs chain also reached the page: the finding is the same, only the notes
+/// differ), the reason.
 pub const FORM_RESOURCES_ROWS: &[FormResourcesRow] = &[
     (
         "form_nested_inherit",
@@ -4536,7 +4549,7 @@ pub const FORM_RESOURCES_ROWS: &[FormResourcesRow] = &[
         25,
         b"/CSA cs",
         false,
-        "имени нет у вызывающего, есть у страницы: находка — страница, класс А вместо Гп",
+        "the name is absent at the caller, present at the page: the finding is the page, class A instead of Gp",
     ),
     (
         "inh_B4",
@@ -4565,7 +4578,7 @@ pub const FORM_RESOURCES_ROWS: &[FormResourcesRow] = &[
     ),
 ];
 
-/// Строка [`FORM_RESOURCES_ROWS`].
+/// A row of [`FORM_RESOURCES_ROWS`].
 pub type FormResourcesRow = (
     &'static str,
     Option<&'static [&'static [u8]]>,
@@ -4575,8 +4588,9 @@ pub type FormResourcesRow = (
     &'static str,
 );
 
-/// Строка таблиц по стандарту (посадка Ц6 S1-50): ушедшая ([`FORM_RESOURCES_ROWS`]) —
-/// краски, класс А и заметка страницы; прочие — как по замеру.
+/// A row of the tables by the standard (part Ts6 of S1-50): one that left
+/// ([`FORM_RESOURCES_ROWS`]): the colourants, class A and the page note; the others as by the
+/// measurement.
 pub fn form_resources_standard(mut case: Case) -> Case {
     if let Some((_, spots, object, needle, _, _)) =
         FORM_RESOURCES_ROWS.iter().find(|row| row.0 == case.name)
@@ -4595,7 +4609,7 @@ pub fn form_resources_standard(mut case: Case) -> Case {
     case
 }
 
-/// Все строки по стандарту (посадка Ц6 S1-50).
+/// All rows by the standard (part Ts6 of S1-50).
 pub fn all_standard() -> Vec<Case> {
     all().into_iter().map(form_resources_standard).collect()
 }
@@ -4619,8 +4633,8 @@ pub fn all() -> Vec<Case> {
     all
 }
 
-/// Строки S1-19 (Р6, Р7): `/SM` по чтению gs, как есть; вне [0, 1] — `pdf.content`
-/// (ISO 32000-1 §10.6.3, gs молчит).
+/// The rows of S1-19 (R6, R7): `/SM` by the gs reading, as is; outside [0, 1] `pdf.content` (ISO
+/// 32000-1 §10.6.3, gs is silent).
 pub fn r9() -> Vec<Case> {
     use Class::*;
     let t = "S1-19";
@@ -4642,16 +4656,16 @@ pub fn r9() -> Vec<Case> {
     rows
 }
 
-/// Строки S1-17 (Р2): виды словаря изображения по таблице Р3 брифа и замерам М8
-/// (`docs/tasks/S1-17/measurements.md`). Изображение — в `SpotA`, его краска видна,
-/// только если gs его рисует.
+/// The rows of S1-17 (R2): the kinds of the image dictionary by table R3 of the brief and the
+/// measurements M8 (`docs/tasks/S1-17/measurements.md`). The image is in `SpotA`, its colourant is
+/// visible only if gs draws it.
 pub fn image_dict() -> Vec<Case> {
     use Class::*;
-    let t = "S1-17 словарь";
+    let t = "S1-17 dictionary";
     let xo = |inner: &[u8]| res(&cat(&[&cs(), b" /XObject <<", inner, b">>"]));
     let draw: &[u8] = b"q 40 0 0 40 10 10 cm /Im1 Do Q";
     let at: Option<&'static [u8]> = Some(b"/Im1 Do");
-    // Отдельный словарь и данные.
+    // A separate dictionary and data.
     let img = |dict: &[u8], data: &[u8]| {
         Page::new(draw, &xo(b"/Im1 11 0 R")).obj(
             11,
@@ -4765,12 +4779,12 @@ pub fn image_dict() -> Vec<Case> {
     ]
 }
 
-/// TrueType `PdfeTestSans` из фикстур `ifpdf-font` (производная Liberation Sans 2.1.5,
-/// OFL; бриф S1-18, Р15).
+/// The TrueType `PdfeTestSans` from the fixtures of `ifpdf-font` (a derivative of Liberation Sans
+/// 2.1.5, OFL; brief S1-18, R15).
 const SANS: &[u8] = include_bytes!("../../../ifpdf-font/tests/fixtures/pdfetest-sans.ttf");
 
-/// Type0 (объект 14) с CIDFontType2 из [`SANS`] и CMap `cmap`; `extra` — ключи
-/// потомка.
+/// A Type0 (object 14) with a CIDFontType2 from [`SANS`] and the CMap `cmap`; `extra` are the keys
+/// of the descendant.
 fn cid_font(cmap: &str, extra: &str) -> Vec<(u32, Vec<u8>)> {
     vec![
         (
@@ -4795,8 +4809,8 @@ fn cid_font(cmap: &str, extra: &str) -> Vec<(u32, Vec<u8>)> {
     ]
 }
 
-/// Type 3 (объект 14): `/quoteright` (15), `/quotesingle` (16), `/.notdef` (17) — по
-/// квадрату в своей четверти; `encoding` — ключ `/Encoding` целиком или пусто.
+/// A Type 3 (object 14): `/quoteright` (15), `/quotesingle` (16), `/.notdef` (17): a square each in
+/// its own quarter; `encoding` is the whole `/Encoding` key or empty.
 fn t3_encoding(encoding: &str) -> Vec<(u32, Vec<u8>)> {
     t3_font(
         "/FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0]",
@@ -4804,7 +4818,7 @@ fn t3_encoding(encoding: &str) -> Vec<(u32, Vec<u8>)> {
     )
 }
 
-/// Type 3 [`t3_encoding`] с ключами `/FontBBox` и `/FontMatrix` из `head`.
+/// A Type 3 [`t3_encoding`] with the keys `/FontBBox` and `/FontMatrix` from `head`.
 fn t3_font(head: &str, encoding: &str) -> Vec<(u32, Vec<u8>)> {
     let glyph = |x: u32| {
         stream(
@@ -4827,13 +4841,13 @@ fn t3_font(head: &str, encoding: &str) -> Vec<(u32, Vec<u8>)> {
     ]
 }
 
-/// Бриф S1-18, Р7, Р9, Р10: виды чтения текста gs — ширины простых шрифтов (§13) и
-/// CID (§12.4, §10.4), неполный код, смена `Tr` 4–7 → 0–3 (§11.2, З2), кодировка Type 3
-/// (§14; замер S1-18, `measurements.md`). Классы — по жалобам gs
-/// (`rows_match_ghostscript`); ширины — общие для обеих цепочек.
+/// Brief S1-18, R7, R9, R10: the kinds of gs text reading: the widths of simple fonts (§13) and CID
+/// (§12.4, §10.4), an incomplete code, a `Tr` change 4–7 → 0–3 (§11.2, Z2), the Type 3 encoding
+/// (§14; measurement of S1-18, `measurements.md`). The classes are by the gs complaints
+/// (`rows_match_ghostscript`); the widths are shared by both chains.
 pub fn r8() -> Vec<Case> {
     use Class::*;
-    let t = "S1-18 Р7–Р10";
+    let t = "S1-18 R7–R10";
     let helv = |extra: &str| {
         format!("<</Font <</F <</Type /Font /Subtype /Type1 /BaseFont /Helvetica{extra}>>>>>>")
             .into_bytes()
@@ -4915,8 +4929,8 @@ pub fn r8() -> Vec<Case> {
         )
         .note("pdf.content", "incomplete code", 4, Some(b"<000100>"))
         .widths(&[Some(0.5), Some(0.5)]),
-        // Короткая `CIDToGIDMap` (GID = CID, `research/25` §12.4): gs молчит; выбор
-        // глифа — `ifpdf-font`.
+        // A short `CIDToGIDMap` (GID = CID, `research/25` §12.4): gs is silent; the glyph choice is
+        // `ifpdf-font`'s.
         Case::new(
             "cid_to_gid_short",
             t,
@@ -4987,8 +5001,8 @@ pub fn r8() -> Vec<Case> {
             One,
         )
         .procs(&[16]),
-        // Неверное имя базы: стандарт поведения не задаёт, gs чинит с жалобой — Г до
-        // решения Ильи (ревью диффа S1-18, п. 10).
+        // A wrong base name: the standard sets no behaviour, gs repairs with a complaint: G until
+        // Ilya's decision (diff review of S1-18, item 10).
         Case::new(
             "t3_base_invalid",
             t,
@@ -5028,8 +5042,8 @@ pub fn r8() -> Vec<Case> {
                 Some(b"/F 40 Tf"),
             )
             .procs(&[]),
-        // Ширина Type 3 при a < 0 или b ≠ 0 (ревью диффа S1-18, п. 3; замер
-        // `measurements.md`): gs сдвигает по x на sign(W)·|(W·a, W·b)| и молчит.
+        // A Type 3 width at a < 0 or b ≠ 0 (diff review of S1-18, item 3; the measurement of
+        // `measurements.md`): gs shifts in x by sign(W)·|(W·a, W·b)| and is silent.
         Case::new(
             "t3_mirrored_matrix",
             t,
@@ -5054,8 +5068,8 @@ pub fn r8() -> Vec<Case> {
         .note("pdf.gs_reading", "Type 3 font FontMatrix", 4, Some(b"/F 40 Tf"))
         .widths(&[Some(1.0), Some(1.0)])
         .procs(&[15, 15]),
-        // Без `/FontBBox` из четырёх чисел gs шрифт не грузит и молча подставляет свой
-        // (ревью диффа S1-18, п. 5).
+        // Without a `/FontBBox` of four numbers gs does not load the font and silently substitutes
+        // its own (diff review of S1-18, item 5).
         Case::new(
             "t3_no_fontbbox",
             t,
@@ -5080,8 +5094,8 @@ pub fn r8() -> Vec<Case> {
         )
         .note("pdf.content", "Type 3 font /FontBBox", 4, Some(b"/F 40 Tf"))
         .procs(&[]),
-        // Шрифт из `/Font` ExtGState — те же заметки и признаки, что у `Tf` (ревью
-        // диффа S1-18, п. 6).
+        // A font from the `/Font` of ExtGState has the same notes and features as `Tf` (diff review
+        // of S1-18, item 6).
         Case::new(
             "extgstate_font_notes",
             t,
@@ -5100,7 +5114,7 @@ pub fn r8() -> Vec<Case> {
     ]
 }
 
-/// Страница с Type 3 [`t3_font`] (кодировка — `/Differences [1 /quotesingle]`).
+/// A page with a Type 3 [`t3_font`] (the encoding is `/Differences [1 /quotesingle]`).
 fn t3_page(head: &str, content: &[u8]) -> Page {
     Page::new(content, b"<</Font <</F 14 0 R>>>>").objs(&t3_font(
         head,

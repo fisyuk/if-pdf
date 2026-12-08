@@ -1,14 +1,14 @@
-//! З1 на потоках корпуса (бриф S1-17, шаг 1; ревью диффа части 1, п. 1): каждый поток
-//! `/JPXDecode` файлов списка стенда — `ifpdf_jpx::decode` (строгий режим, с палитрой и
-//! без) против Homebrew libopenjp2 через обвязку `docs/tasks/S1-17/method/jpx_ref.c`.
-//! Streams are written under the first 16 hex digits of their SHA-256 into
-//! `PDFE_JPX_OUT`, else `<copy>/target/tmp/corpus_jpx` (`CARGO_TARGET_TMPDIR`, S1-82); the
-//! output path goes to stderr, run with `-- --no-capture` to see it. `cargo clean` and
-//! removing the worktree erase `target/`: for long runs set `PDFE_JPX_OUT` outside it. The
-//! former layout (the streams `ifpdf-jpx/tests/hayro.rs` reads) —
-//! `PDFE_JPX_OUT=<main checkout>/corpus-private/s117/jpx`. Corpus file names go to stderr
-//! only. `#[ignore]`: нужны корпус и Homebrew.
-//! `cargo test --release -p ifpdf-image --test corpus_jpx -- --ignored --no-capture`.
+//! Z1 on the corpus streams (brief S1-17, step 1; diff review of part 1, item 1): every
+//! `/JPXDecode` stream of the files of the stand list, `ifpdf_jpx::decode` (strict mode, with a
+//! palette and without) against Homebrew libopenjp2 through the harness
+//! `docs/tasks/S1-17/method/jpx_ref.c`. Streams are written under the first 16 hex digits of their
+//! SHA-256 into `PDFE_JPX_OUT`, else `<copy>/target/tmp/corpus_jpx` (`CARGO_TARGET_TMPDIR`, S1-82);
+//! the output path goes to stderr, run with `-- --no-capture` to see it. `cargo clean` and removing
+//! the worktree erase `target/`: for long runs set `PDFE_JPX_OUT` outside it. The former layout
+//! (the streams `ifpdf-jpx/tests/hayro.rs` reads) — `PDFE_JPX_OUT=<main
+//! checkout>/corpus-private/s117/jpx`. Corpus file names go to stderr only. `#[ignore]`: needs the
+//! corpus and Homebrew. `cargo test --release -p ifpdf-image --test corpus_jpx -- --ignored
+//! --no-capture`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ fn out_dir() -> PathBuf {
     )
 }
 
-/// `/ColorSpace` потока изображения: нет; есть, не `Indexed`; `Indexed`.
+/// The `/ColorSpace` of the image stream: absent; present, not `Indexed`; `Indexed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Space {
     None,
@@ -62,7 +62,7 @@ fn space(file: &File, dict: &ifpdf_cos::Dict) -> Space {
     }
 }
 
-/// Данные до кодека и `/ColorSpace` у каждого потока `/JPXDecode` файла.
+/// The data before the codec and the `/ColorSpace` of every `/JPXDecode` stream of a file.
 fn jpx_streams(bytes: Vec<u8>) -> Vec<(Vec<u8>, Space)> {
     let Ok(file) = File::open(Bytes::from(bytes), &Limits::default()) else {
         return Vec::new();
@@ -96,7 +96,7 @@ fn jpx_streams(bytes: Vec<u8>) -> Vec<(Vec<u8>, Space)> {
     out
 }
 
-/// FNV-1a 64 — как `method/jpx_ref.c`.
+/// FNV-1a 64, as in `method/jpx_ref.c`.
 fn fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
     let mut h: u64 = 1469598103934665603;
     for b in bytes {
@@ -106,7 +106,8 @@ fn fnv(bytes: impl IntoIterator<Item = u8>) -> u64 {
     h
 }
 
-/// Поля строки обвязки после цвета: число компонент и «prec:sgnd:alpha:w:h:fnv».
+/// The fields of a harness row after the colour: the number of components and
+/// 'prec:sgnd:alpha:w:h:fnv'.
 fn ours(data: &[u8], raw_palette: bool) -> String {
     let options = ifpdf_jpx::Options {
         raw_palette,
@@ -143,7 +144,7 @@ fn harness(dir: &Path) -> PathBuf {
         .arg(&out)
         .status()
         .unwrap();
-    assert!(status.success(), "сборка {}", source.display());
+    assert!(status.success(), "build {}", source.display());
     out
 }
 
@@ -155,16 +156,16 @@ fn corpus_jpx_streams_match_homebrew() {
     }
     let list_path = stand_list();
     let Ok(list) = std::fs::read_to_string(&list_path) else {
-        eprintln!("corpus_jpx: нет {} — пропуск", list_path.display());
+        eprintln!("corpus_jpx: no {} — skipped", list_path.display());
         return;
     };
     let out = out_dir();
     eprintln!("corpus_jpx: output {}", out.display());
     std::fs::create_dir_all(&out).unwrap();
-    // Потоки по сумме и число их вхождений: повтор одного потока сверяется один раз.
+    // Streams by sum and the number of their occurrences: a repeat of one stream is checked once.
     let mut streams: BTreeMap<String, (Vec<u8>, usize)> = BTreeMap::new();
     let (mut files, mut total) = (0usize, 0usize);
-    // Для шагов 7–8: `colr` 16, 17 и таблица Р11 действуют только без `/ColorSpace`.
+    // For steps 7–8: `colr` 16, 17 and the table R11 apply only without `/ColorSpace`.
     let mut spaces: BTreeMap<Space, usize> = BTreeMap::new();
     for line in list.lines().filter(|l| !l.trim().is_empty()) {
         let path = line.split_once('\t').map_or(line, |(path, _)| path);
@@ -191,10 +192,10 @@ fn corpus_jpx_streams_match_homebrew() {
         }
     }
     eprintln!(
-        "corpus_jpx: файлов с JPX {files}, потоков {total}, разных {}; /ColorSpace {spaces:?}",
+        "corpus_jpx: files with JPX {files}, streams {total}, distinct {}; /ColorSpace {spaces:?}",
         streams.len()
     );
-    assert!(!streams.is_empty(), "в корпусе нет потоков JPX");
+    assert!(!streams.is_empty(), "no JPX streams in the corpus");
 
     let dir = std::env::temp_dir().join(format!("pdfe-image-jpx-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -211,7 +212,7 @@ fn corpus_jpx_streams_match_homebrew() {
                 .unwrap();
             let text = String::from_utf8(output.stdout).unwrap();
             let lines: Vec<&str> = text.lines().collect();
-            assert_eq!(lines.len(), chunk.len(), "обвязка: строк меньше файлов");
+            assert_eq!(lines.len(), chunk.len(), "harness: fewer rows than files");
             for (name, line) in chunk.iter().zip(lines) {
                 let fields: Vec<&str> = line.split('\t').collect();
                 let want = if fields.get(1) == Some(&"error") {
@@ -230,7 +231,7 @@ fn corpus_jpx_streams_match_homebrew() {
     }
     let failed: usize = bad.values().sum();
     eprintln!(
-        "corpus_jpx: совпали {} потоков из {total} (с палитрой и без)",
+        "corpus_jpx: {} streams of {total} matched (with a palette and without)",
         total - failed
     );
     assert!(mismatched.is_empty(), "{}", mismatched.join("\n"));

@@ -1,15 +1,15 @@
-//! Правила П2б-2 (свойства XMP: «свойство описано», тип значения; бриф S1-60 П2б-2,
-//! проверка 2) на файлах со всеми предопределёнными свойствами редакции текста XMP.
+//! The P2b-2 rules (XMP properties: 'property described', value type; brief S1-60 P2b-2, check 2)
+//! on files with all the predefined properties of an XMP text edition.
 //!
-//! Файлы строятся по `docs/tasks/S1-60/data/xmp-*.tsv` своим генератором значений по записи
-//! типа — вторым путём, независимым от разбора записи в `ifpdf-pdfa` (`value_type`). На часть:
-//! файл, где все свойства редакции записаны верно, и по файлу на свойство с одним неверным
-//! значением (простое ↔ массив или структура; `Boolean` `Yes`, `Integer` `1.5`, `Real` `1e3`,
-//! `Date` `2004-13-01`; Lang Alt — `rdf:Bag`; структура — простое значение). Файлы без
-//! `/Info`.
+//! The files are built from `docs/tasks/S1-60/data/xmp-*.tsv` by their own generator of values from
+//! the type record — a second path, independent of the parsing of the record in `ifpdf-pdfa`
+//! (`value_type`). Per part: a file where all properties of the edition are written correctly, and
+//! a file per property with one wrong value (simple ↔ array or structure; `Boolean` `Yes`,
+//! `Integer` `1.5`, `Real` `1e3`, `Date` `2004-13-01`; Lang Alt — `rdf:Bag`; structure — a simple
+//! value). Files without `/Info`.
 //!
-//! Отношение с veraPDF 1.30.4 (`PDFE_VERAPDF`): у верного файла нет -1 и -2 (ч.1 — 6.7.9-2,
-//! -3), у неверного — -2 и нет -1; расхождения — только по Т-строкам (`verapdf_exception`).
+//! The relation to veraPDF 1.30.4 (`PDFE_VERAPDF`): a correct file has no -1 and -2 (part 1 —
+//! 6.7.9-2, -3), a wrong one has -2 and no -1; divergences only by T rows (`verapdf_exception`).
 mod common;
 
 use std::collections::BTreeMap;
@@ -22,14 +22,14 @@ use ifpdf_conform::{Level, Options, Part};
 use ifpdf_model::Bytes;
 use ifpdf_pdfa::{A1B, A2B, A3B, RULES, check_bytes};
 
-/// Строки TSV `name` (без заголовка), столбцы по имени заголовка.
+/// TSV rows `name` (without the header), columns by the header name.
 fn tsv(name: &str) -> Vec<BTreeMap<String, String>> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../docs/tasks/S1-60/data")
         .join(name);
-    let text = std::fs::read_to_string(&path).expect("TSV перечня");
+    let text = std::fs::read_to_string(&path).expect("TSV of the list");
     let mut lines = text.lines();
-    let head: Vec<&str> = lines.next().expect("заголовок").split('\t').collect();
+    let head: Vec<&str> = lines.next().expect("header").split('\t').collect();
     lines
         .map(|line| {
             head.iter()
@@ -40,7 +40,7 @@ fn tsv(name: &str) -> Vec<BTreeMap<String, String>> {
         .collect()
 }
 
-/// Свойство редакции: пространство, префикс, имя, тип дословно.
+/// A property of the edition: namespace, prefix, name, type verbatim.
 #[derive(Clone, Debug)]
 struct Prop {
     uri: String,
@@ -49,7 +49,7 @@ struct Prop {
     written: String,
 }
 
-/// Структура текста: пространство полей, префикс, поля (имя, тип дословно).
+/// A text structure: field namespace, prefix, fields (name, type verbatim).
 #[derive(Clone, Debug, Default)]
 struct Shape {
     uri: String,
@@ -57,13 +57,14 @@ struct Shape {
     fields: Vec<(String, String)>,
 }
 
-/// Перечни редакции `year`.
+/// The lists of edition `year`.
 struct Edition {
     props: Vec<Prop>,
     structs: BTreeMap<String, Shape>,
 }
 
-/// Пространство полей структур EXIF 2004: текст 2004 его не называет (Т17); пишем как в 2005.
+/// The field namespace of the EXIF 2004 structures: the 2004 text does not name it (T17); we write
+/// it as in 2005.
 const EXIF: (&str, &str) = ("http://ns.adobe.com/exif/1.0/", "exif");
 
 fn edition(year: u16) -> Edition {
@@ -102,7 +103,7 @@ fn edition(year: u16) -> Edition {
     Edition { props, structs }
 }
 
-/// Вид записи типа для генератора: без учёта регистра, `Choice of` снимается.
+/// The kind of a type record for the generator: case-insensitive, `Choice of` is stripped.
 enum Gen {
     Simple(&'static str),
     LangAlt,
@@ -153,7 +154,8 @@ fn kind_of(written: &str, ed: &Edition) -> Gen {
     Gen::Simple("x")
 }
 
-/// Значение типа `kind` содержимым элемента свойства или поля (с атрибутами элемента).
+/// A value of type `kind` as the content of a property or field element (with the element's
+/// attributes).
 fn value(kind: &Gen, ed: &Edition) -> (String, String) {
     match kind {
         Gen::Simple(text) => (String::new(), (*text).to_owned()),
@@ -187,7 +189,7 @@ fn value(kind: &Gen, ed: &Edition) -> (String, String) {
     }
 }
 
-/// Неверное значение для типа `kind` (бриф, проверка 2).
+/// A wrong value for type `kind` (brief, check 2).
 fn wrong(kind: &Gen) -> (String, String) {
     match kind {
         Gen::Simple("True") => (String::new(), "Yes".to_owned()),
@@ -206,18 +208,18 @@ fn wrong(kind: &Gen) -> (String, String) {
     }
 }
 
-/// Элемент свойства `prop` со значением (атрибуты, содержимое).
+/// A property element `prop` with a value (attributes, content).
 fn element(prop: &Prop, (attrs, body): (String, String)) -> String {
     let tag = format!("{}:{}", prop.prefix, prop.name);
     format!("<{tag}{attrs}>{body}</{tag}>")
 }
 
-/// Файл части `part` с пакетом `packet_of`.
+/// A file of part `part` with packet `packet_of`.
 fn file(part: u8, ed: &Edition, bad: Option<usize>) -> Vec<u8> {
     minimal(Some(&packet_of(part, ed, bad)))
 }
 
-/// Пакет части `part`: заявка и свойства `props`, у свойства `bad` — неверное значение.
+/// A packet of part `part`: the claim and properties `props`, property `bad` has a wrong value.
 fn packet_of(part: u8, ed: &Edition, bad: Option<usize>) -> Vec<u8> {
     let mut by_uri: BTreeMap<(&str, &str), String> = BTreeMap::new();
     for (index, prop) in ed.props.iter().enumerate() {
@@ -232,7 +234,8 @@ fn packet_of(part: u8, ed: &Edition, bad: Option<usize>) -> Vec<u8> {
             .or_default()
             .push_str(&element(prop, shown));
     }
-    // Заявка без `dc:format`: свойство `dc` пишет перечень, повтор свойства veraPDF отвергает.
+    // A claim without `dc:format`: property `dc` writes the list, veraPDF rejects a repeated
+    // property.
     let mut description = format!(
         "<rdf:Description rdf:about=\"\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\
          <pdfaid:part>{part}</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance>\
@@ -246,7 +249,7 @@ fn packet_of(part: u8, ed: &Edition, bad: Option<usize>) -> Vec<u8> {
     packet(&description)
 }
 
-/// Правила П2б-2 о свойствах: (описано, тип) по части.
+/// P2b-2 rules on properties: (described, type) by part.
 fn clauses(part: u8) -> (&'static str, [&'static str; 2]) {
     if part == 1 {
         ("6.7.9", ["2", "3"])
@@ -255,7 +258,7 @@ fn clauses(part: u8) -> (&'static str, [&'static str; 2]) {
     }
 }
 
-/// Свойства типа `Date` текста 2004 (ч.1) — неверный файл с `2004-13-01`.
+/// Properties of type `Date` of the 2004 text (part 1) — a wrong file with `2004-13-01`.
 const DATE_2004: &[&str] = &[
     "exif:DateTimeDigitized",
     "exif:DateTimeOriginal",
@@ -267,7 +270,7 @@ const DATE_2004: &[&str] = &[
     "xmp:ModifyDate",
 ];
 
-/// Свойства типа `Date` текста 2005 сверх `DATE_2004` (ч.2/3).
+/// Properties of type `Date` of the 2005 text beyond `DATE_2004` (parts 2/3).
 const DATE_2005: &[&str] = &[
     "xmpDM:audioModDate",
     "xmpDM:metadataModDate",
@@ -276,20 +279,21 @@ const DATE_2005: &[&str] = &[
     "xmpDM:videoModDate",
 ];
 
-/// Т-строки (`design.md`, Т41): veraPDF 1.30.4 не видит -2, мы видим, — «строже, по
-/// стандарту». (часть, свойство `prefix:name` или `*` для верного файла, правило-хвост).
+/// T rows (`design.md`, T41): veraPDF 1.30.4 does not see -2, we do — 'stricter, by the standard'.
+/// (part, property `prefix:name` or `*` for a correct file, rule tail).
 fn verapdf_exception(part: u8, label: &str, tail: &str) -> bool {
-    // Т41, «Date: месяц и день veraPDF 1.30.4 не проверяет» (XMP 2004, с. 62; 2005, с. 75).
+    // T41, 'Date: veraPDF 1.30.4 does not check month and day' (XMP 2004, p. 62; 2005, p. 75).
     let date = DATE_2004.contains(&label) || (part != 1 && DATE_2005.contains(&label));
-    // Т41, «xmp:Rating: veraPDF 1.30.4 принимает Real» (XMP 2005, с. 41; в 2004 свойства нет).
+    // T41, 'xmp:Rating: veraPDF 1.30.4 accepts Real' (XMP 2005, p. 41; the 2004 text has no such
+    // property).
     let rating = part != 1 && label == "xmp:Rating";
     let (clause, [_, typed]) = clauses(part);
     (date || rating) && tail == format!("{clause}-{typed}")
 }
 
-/// Наш вердикт (бриф, проверка 2, шаг 4): у верного файла нет -1 и -2 (ч.1 — 6.7.9-2, -3); у
-/// неверного — ровно одна находка по правилам П2б: -2 с местом `whole` неверного свойства
-/// (элемент от `<` до конца закрывающего тега в пакете).
+/// Our verdict (brief, check 2, step 4): a correct file has no -1 and -2 (part 1 — 6.7.9-2, -3); a
+/// wrong one has exactly one finding by the P2b rules: -2 with the place `whole` of the wrong
+/// property (the element from `<` to the end of the closing tag in the packet).
 #[test]
 fn our_verdict_on_all_predefined_properties() {
     if closed_absent("docs/tasks/S1-60/data") {
@@ -313,13 +317,13 @@ fn our_verdict_on_all_predefined_properties() {
             part: Some(part_rules),
             ..Options::default()
         };
-        let check = |bytes: Vec<u8>| check_bytes(Bytes::from(bytes), &options).expect("проверка");
+        let check = |bytes: Vec<u8>| check_bytes(Bytes::from(bytes), &options).expect("check");
         let report = check(file(part, &ed, None));
         files += 1;
         for finding in &report.findings {
             let rule = tail(finding.rule);
             if finding.level == Level::Error && (rule == described || rule == typed) {
-                wrong_lines.push(format!("ч.{part} верный файл: {rule} {}", finding.text));
+                wrong_lines.push(format!("part {part} correct file: {rule} {}", finding.text));
             }
         }
         for (index, prop) in ed.props.iter().enumerate() {
@@ -328,7 +332,7 @@ fn our_verdict_on_all_predefined_properties() {
             let shown = element(prop, wrong(&kind_of(&prop.written, &ed)));
             let text = String::from_utf8(packet.clone()).expect("UTF-8");
             assert_eq!(text.matches(&shown).count(), 1, "{label}");
-            let start = text.find(&shown).expect("элемент");
+            let start = text.find(&shown).expect("element");
             let whole = start..start + shown.len();
             let report = check(minimal(Some(&packet)));
             files += 1;
@@ -347,14 +351,14 @@ fn our_verdict_on_all_predefined_properties() {
                     .map(|finding| format!("{} {:?}", tail(finding.rule), finding.place.span))
                     .collect();
                 wrong_lines.push(format!(
-                    "ч.{part} {label} ({}): {shown:?}, ждём {typed} {whole:?}",
+                    "part {part} {label} ({}): {shown:?}, expected {typed} {whole:?}",
                     prop.written
                 ));
             }
         }
     }
     println!(
-        "файлов: {files}, расхождений с ожиданием: {}",
+        "files: {files}, divergences from the expectation: {}",
         wrong_lines.len()
     );
     assert!(wrong_lines.is_empty(), "{}", wrong_lines.join("\n"));
@@ -373,21 +377,21 @@ fn verapdf_on_all_predefined_properties() {
     for (part, flavour) in [(1u8, Flavour::A1b), (2, Flavour::A2b), (3, Flavour::A3b)] {
         let ed = edition(if part == 1 { 2004 } else { 2005 });
         let dir = root.join(format!("part{part}"));
-        std::fs::create_dir_all(&dir).expect("папка");
-        std::fs::write(dir.join("all.pdf"), file(part, &ed, None)).expect("файл");
+        std::fs::create_dir_all(&dir).expect("folder");
+        std::fs::write(dir.join("all.pdf"), file(part, &ed, None)).expect("file");
         for index in 0..ed.props.len() {
             std::fs::write(
                 dir.join(format!("{index}.pdf")),
                 file(part, &ed, Some(index)),
             )
-            .expect("файл");
+            .expect("file");
         }
         let run = vera.validate(&dir, flavour);
         let (clause, [described, typed]) = clauses(part);
         let mut check = |name: &str, label: &str, note: &str, want: [bool; 2]| {
-            let outcome = run.files.get(name).expect("итог файла");
+            let outcome = run.files.get(name).expect("outcome of the file");
             if !matches!(outcome, Outcome::Validated { .. }) {
-                mismatches.push(format!("ч.{part} {label}: {outcome:?}"));
+                mismatches.push(format!("part {part} {label}: {outcome:?}"));
                 return;
             }
             for (test, want) in [described, typed].into_iter().zip(want) {
@@ -398,7 +402,7 @@ fn verapdf_on_all_predefined_properties() {
                     mismatches.push(format!(
                         "ч.{part} {label}{note} {tail}: ждём {want}, veraPDF {theirs}{}",
                         if excused {
-                            " (исключение лишнее)"
+                            " (the exception is superfluous)"
                         } else {
                             ""
                         }
@@ -414,11 +418,11 @@ fn verapdf_on_all_predefined_properties() {
         }
     }
     std::fs::remove_dir_all(&root).ok();
-    println!("расхождений с veraPDF: {}", mismatches.len());
+    println!("divergences from veraPDF: {}", mismatches.len());
     for line in &mismatches {
         println!("{line}");
     }
-    assert!(mismatches.is_empty(), "расхождения с veraPDF");
+    assert!(mismatches.is_empty(), "divergences from veraPDF");
 }
 
 /// Whether the closed directory `path` starts with (`docs/tasks/` or `docs/research/`) is

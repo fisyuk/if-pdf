@@ -1,6 +1,6 @@
-//! Изоляция исходного содержимого страницы (бриф S1-26, Р11; бриф S1-51, Д2): план без
-//! правки (`plan_pages`) и правка `isolate` по сканеру. Надпечатка над и под страницей —
-//! продукт (`pdfe-overlay/tests/place.rs`, бриф S1-62, П-Д2).
+//! The isolation of the original page content (brief S1-26, R11; brief S1-51, D2): a plan without
+//! an edit (`plan_pages`) and the edit `isolate` by the scanner. Overlay above and below the page
+//! is the product (`pdfe-overlay/tests/place.rs`, brief S1-62, P-D2).
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,8 +9,8 @@ use common::{build, open, stream};
 use ifpdf_content::edit::{isolate, plan_pages};
 use ifpdf_model::{Document, EditOptions, ErrorKind};
 
-/// Страницы 10, 11, … под корнем 2 с содержимым 100, 101, … (`contents[i]`), MediaBox
-/// `media[i]`, добавкой словаря `extra[i]`; `objects` — прочее.
+/// Pages 10, 11, … under the root 2 with the content 100, 101, … (`contents[i]`), the MediaBox
+/// `media[i]`, an added dictionary `extra[i]`; `objects` are the rest.
 fn pages(list: &[(&[u8], &str, &str)], objects: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut all = BTreeMap::new();
     all.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
@@ -50,7 +50,7 @@ fn changed(doc: &Document) -> BTreeSet<u32> {
     doc.store().changed().map(|id| id.num).collect()
 }
 
-/// Части `/Contents` страницы и их распакованные байты.
+/// The parts of the page `/Contents` and their unpacked bytes.
 fn parts(doc: &Document, page: usize) -> Vec<(u32, Vec<u8>)> {
     let page = doc.page(page).unwrap().unwrap();
     page.contents()
@@ -78,10 +78,10 @@ fn texts(parts: &[(u32, Vec<u8>)]) -> Vec<String> {
         .collect()
 }
 
-/// Изоляция по сканеру (Р11): приставка, хвост и предупреждения по классам конца
-/// содержимого; отказ — лишний Q, BMC без EMC, оборванная строка; BX без EX и операнды в
-/// конце — без отказа. Случаи — теста надпечатки `isolation_by_scan` (продукт,
-/// `pdfe-overlay/tests/place.rs`), переписанного на `isolate` (бриф S1-62, П-Д2).
+/// Isolation by the scanner (R11): the prefix, the tail and the warnings by the classes of the
+/// content end; a refusal is an extra Q, BMC without EMC, a cut-off string; BX without EX and
+/// operands at the end are no refusal. The cases are those of the overlay test `isolation_by_scan`
+/// (the product, `pdfe-overlay/tests/place.rs`), rewritten onto `isolate` (brief S1-62, P-D2).
 #[test]
 fn isolation_by_scan() {
     let cases: [(&[u8], Option<&str>, &str, usize); 8] = [
@@ -104,7 +104,7 @@ fn isolation_by_scan() {
         assert_eq!(page.tail, tail.as_bytes(), "{label}");
         let codes: Vec<&str> = page.warnings.iter().map(|w| w.code).collect();
         assert_eq!(codes, vec!["edit.isolate"; warnings], "{label}");
-        // План без правки — то же, что правка; занятых имён не просили.
+        // A plan without an edit is the same as the edit; taken names were not asked for.
         assert_eq!(
             (plans[0].prefix, &plans[0].tail, &plans[0].warnings),
             (page.prefix, &page.tail, &page.warnings),
@@ -121,7 +121,7 @@ fn isolation_by_scan() {
             assert!(changed(&doc).is_empty(), "{label}");
         }
     }
-    // Отказы: лишний Q, BMC без EMC, оборванная строка.
+    // Refusals: an extra Q, BMC without EMC, a cut-off string.
     for content in [&b"q Q Q"[..], b"/A BMC 0 g", b"BT (abc"] {
         let mut doc = open(&one(content, ""));
         let error = isolate(&mut doc, &[1], &EditOptions::default()).unwrap_err();
@@ -133,7 +133,7 @@ fn isolation_by_scan() {
         );
         assert!(changed(&doc).is_empty());
     }
-    // BX без EX и операнды в конце — без отказа.
+    // BX without EX and operands at the end: no refusal.
     for content in [&b"BX 0 g"[..], b"0 g 1 2"] {
         let mut doc = open(&one(content, ""));
         isolate(&mut doc, &[1], &EditOptions::default()).unwrap();

@@ -1,5 +1,6 @@
-//! Модель пакета из дерева `roxmltree`: обёртка (§7.3.2), объявления пространств имён,
-//! свойства верхних `rdf:Description` (§7.4) и их значения (§7.5–7.9), места в байтах входа.
+//! The model of a packet from a `roxmltree` tree: the wrapper (§7.3.2), namespace declarations,
+//! properties of the top `rdf:Description` elements (§7.4) and their values (§7.5–7.9), places in
+//! the bytes of the input.
 use std::ops::Range;
 
 use roxmltree::{Attribute, Document, Node};
@@ -30,12 +31,12 @@ fn is_rdf(node: &Node<'_, '_>, local: &str) -> bool {
     node.is_element() && node.tag_name().namespace() == Some(RDF) && node.tag_name().name() == local
 }
 
-/// Атрибуты RDF, которые читаются и без пространства имён: неквалифицированные `ID`,
-/// `about`, `resource`, `parseType`, `type` — атрибуты `rdf:` (W3C
-/// REC-rdf-syntax-grammar-20040210, 6.1.4); прочие неквалифицированные — как в файле.
+/// RDF attributes that are read even without a namespace: unqualified `ID`, `about`, `resource`,
+/// `parseType`, `type` are `rdf:` attributes (W3C REC-rdf-syntax-grammar-20040210, 6.1.4); other
+/// unqualified ones stay as in the file.
 const BARE_RDF: [&str; 5] = ["ID", "about", "resource", "parseType", "type"];
 
-/// Локальное имя атрибута RDF: `rdf:имя` или неквалифицированный двойник из [`BARE_RDF`].
+/// The local name of an RDF attribute: `rdf:name` or the unqualified twin from [`BARE_RDF`].
 fn rdf_name<'a>(attribute: &Attribute<'a, '_>) -> Option<&'a str> {
     match attribute.namespace() {
         Some(RDF) => Some(attribute.name()),
@@ -44,7 +45,7 @@ fn rdf_name<'a>(attribute: &Attribute<'a, '_>) -> Option<&'a str> {
     }
 }
 
-/// Атрибут RDF `local` узла: `rdf:local`, иначе неквалифицированный двойник.
+/// The RDF attribute `local` of a node: `rdf:local`, otherwise the unqualified twin.
 pub(crate) fn rdf_attribute<'a, 'input>(
     node: &Node<'a, 'input>,
     local: &str,
@@ -57,14 +58,14 @@ pub(crate) fn rdf_attribute<'a, 'input>(
     })
 }
 
-/// Атрибут `rdf:Description`, который свойством не является (§7.4; прил. C, C.2.4).
+/// An attribute of `rdf:Description` that is not a property (§7.4; Annex C, C.2.4).
 fn service(attribute: &Attribute<'_, '_>) -> bool {
     attribute.namespace() == Some(XML)
         || matches!(rdf_name(attribute), Some("about" | "ID" | "nodeID"))
 }
 
-/// Поля `rdf:Description` (верхнего или вложенного): атрибуты, затем дочерние элементы.
-/// `cut` — признак среза вложенности ([`XMP_DEPTH`]).
+/// The fields of `rdf:Description` (top or nested): attributes, then child elements. `cut` is the
+/// flag of a nesting cut ([`XMP_DEPTH`]).
 fn fields(
     description: Node<'_, '_>,
     text: &str,
@@ -80,14 +81,14 @@ fn fields(
     }
 }
 
-/// Префикс имени `qname` (`p:name` → `p`; без двоеточия — пустой).
+/// The prefix of the name `qname` (`p:name` → `p`; without a colon it is empty).
 fn prefix(qname: &str) -> String {
     qname
         .split_once(':')
         .map_or(String::new(), |(prefix, _)| prefix.to_string())
 }
 
-/// Начало пробельных знаков перед `at`.
+/// The start of the whitespace characters before `at`.
 fn space_before(text: &str, at: usize) -> usize {
     let head = text.as_bytes().get(..at).unwrap_or_default();
     let kept = head
@@ -113,8 +114,8 @@ fn attribute_property(attribute: &Attribute<'_, '_>, text: &str) -> Property {
     }
 }
 
-/// Конец начального тега элемента с `<` в `start`: индекс `>` вне кавычек и признак
-/// пустого тега `<p/>`.
+/// The end of the start tag of an element with `<` at `start`: the index of `>` outside quotes and
+/// the flag of an empty tag `<p/>`.
 fn start_tag(text: &str, start: usize) -> (usize, bool) {
     let bytes = text.as_bytes();
     let mut quote = None;
@@ -135,8 +136,8 @@ fn start_tag(text: &str, start: usize) -> (usize, bool) {
     (bytes.len(), false)
 }
 
-/// Содержимое элемента: от конца начального тега до начала конечного; у пустого тега —
-/// пустой диапазон перед `/>`.
+/// The content of an element: from the end of the start tag to the start of the end tag; for an
+/// empty tag, an empty range before `/>`.
 fn content(node: &Node<'_, '_>, text: &str) -> Range<usize> {
     let range = node.range();
     let (gt, empty) = start_tag(text, range.start);
@@ -176,11 +177,11 @@ fn element_property(node: Node<'_, '_>, text: &str, depth: usize, cut: &mut bool
     }
 }
 
-/// Значение элемента-свойства или `rdf:li` и его span (§7.5–7.9). Пустой элемент — по
-/// правилам ISO 16684-1 прил. C, C.2.12, в их порядке: `rdf:value` — простое значение
-/// (правило 1), `rdf:resource` — URI (правило 2, §7.5), иначе пустой текст (правило 3)
-/// или поля-атрибуты (правило 4, §7.9.2.4). `rdf:resource` у непустого элемента — URI, как
-/// читал S1-42. `rdf:parseType` и `rdf:resource` — и без префикса ([`BARE_RDF`]).
+/// The value of a property element or `rdf:li` and its span (§7.5–7.9). An empty element follows
+/// the rules of ISO 16684-1 Annex C, C.2.12, in their order: `rdf:value` is a simple value (rule
+/// 1), `rdf:resource` is a URI (rule 2, §7.5), otherwise empty text (rule 3) or attribute fields
+/// (rule 4, §7.9.2.4). `rdf:resource` on a non-empty element is a URI, as S1-42 read it.
+/// `rdf:parseType` and `rdf:resource` also without a prefix ([`BARE_RDF`]).
 fn value_of(node: Node<'_, '_>, text: &str, depth: usize, cut: &mut bool) -> (Value, Range<usize>) {
     let span = content(&node, text);
     if depth >= XMP_DEPTH {
@@ -244,7 +245,7 @@ fn value_of(node: Node<'_, '_>, text: &str, depth: usize, cut: &mut bool) -> (Va
     (Value::Text(value), span)
 }
 
-/// Массив (§7.7): элементы `rdf:li` по порядку; у `Alt` — `xml:lang` элемента.
+/// An array (§7.7): the `rdf:li` elements in order; for `Alt`, the `xml:lang` of the element.
 fn array(list: Node<'_, '_>, text: &str, depth: usize, cut: &mut bool) -> Value {
     let items = list.children().filter(|node| is_rdf(node, "li"));
     if is_rdf(&list, "Alt") {
@@ -267,7 +268,7 @@ fn array(list: Node<'_, '_>, text: &str, depth: usize, cut: &mut bool) -> Value 
     }
 }
 
-/// Псевдоатрибуты инструкции обработки: `имя="значение"` или `имя='значение'`.
+/// The pseudo-attributes of a processing instruction: `name="value"` or `name='value'`.
 fn pseudo(value: &str) -> Vec<(&str, &str)> {
     let mut out = Vec::new();
     let mut rest = value;
@@ -291,8 +292,8 @@ fn pseudo(value: &str) -> Vec<(&str, &str)> {
     }
 }
 
-/// Обёртка `xpacket` (§7.3.2): первый заголовок с `begin` и первый хвост с `end` после
-/// него.
+/// The `xpacket` wrapper (§7.3.2): the first header with `begin` and the first trailer with `end`
+/// after it.
 fn xpacket(tree: &Document<'_>) -> Option<XPacket> {
     let mut header: Option<XPacket> = None;
     for node in tree.descendants() {
@@ -330,9 +331,8 @@ fn xpacket(tree: &Document<'_>) -> Option<XPacket> {
     header
 }
 
-/// Объявления пространств имён по первому появлению: у элементов, в начальном теге
-/// которых есть `xmlns` (их не больше [`crate::XMP_XMLNS`] после предпроверки), — новые
-/// пары области видимости.
+/// Namespace declarations by first appearance: for elements whose start tag has `xmlns` (no more
+/// than [`crate::XMP_XMLNS`] after the pre-check), new pairs of the scope.
 fn namespaces(tree: &Document<'_>, text: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for node in tree.descendants().filter(Node::is_element) {
@@ -361,7 +361,7 @@ fn namespaces(tree: &Document<'_>, text: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Смещения модели (в тексте после декодирования) — в байты входа.
+/// Offsets of the model (in the text after decoding) into the bytes of the input.
 fn translate(properties: &mut [Property], decoded: &Decoded<'_>) {
     if decoded.encoding == Encoding::Utf8 {
         let bom = decoded.bom;

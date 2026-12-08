@@ -1,7 +1,6 @@
-//! Холст (бриф S1-27, Р7): пути, отрисовка, отсечение, состояние; цвет — `Paint` перед
-//! каждой отрисовкой, без отслеживания текущего состояния. Баланс `q`/`Q`, `BDC`/`EMC`
-//! держат замыкания API. Имена ресурсов — в порядке первого употребления, счёт в
-//! каждой категории с 1 (Р4).
+//! The canvas (brief S1-27, R7): paths, painting, clipping, state; colour is `Paint` before each
+//! painting, without tracking the current state. The balance of `q`/`Q`, `BDC`/`EMC` is held by the
+//! API closures. Resource names are in order of first use, the count in each category from 1 (R4).
 use std::collections::BTreeMap;
 
 use ifpdf_cos::write::content::{Operand, Ops};
@@ -15,10 +14,10 @@ use crate::pdf::{dict, name};
 use crate::state::{GState, Mask, mask_dict};
 use crate::version::Feature;
 
-/// Вложенность `q` по прил. C, табл. C.1.
+/// The nesting of `q` per Annex C, Table C.1.
 const NESTING: usize = 28;
 
-/// Категория ресурсов в порядке табл. 33.
+/// The resource category in the order of Table 33.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Kind {
     ExtGState,
@@ -40,24 +39,24 @@ impl Kind {
     }
 }
 
-/// Запись реестра, на которую ссылается чертёж.
+/// The registry entry the drawing refers to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Res {
     Ink(u32),
     Set(u32),
     Lab,
     Form(u32),
-    /// Группа прозрачности этого чертежа (номер в `groups`).
+    /// The transparency group of this drawing (the number in `groups`).
     Group(u32),
-    /// ExtGState реестра.
+    /// The registry's ExtGState.
     State(u32),
-    /// Слой реестра.
+    /// The registry's layer.
     Layer(u32),
-    /// Шрифт реестра.
+    /// The registry's font.
     Font(u32),
-    /// Профиль ICC реестра (`[/ICCBased s]`).
+    /// The registry's ICC profile (`[/ICCBased s]`).
     Icc(u32),
-    /// Изображение реестра.
+    /// The registry's image.
     Image(u32),
 }
 
@@ -95,7 +94,7 @@ pub enum GroupSpace {
 }
 
 impl GroupSpace {
-    /// Имя пространства устройства; `None` у ICC.
+    /// The name of a device space; `None` for ICC.
     pub(crate) fn device(self) -> Option<&'static str> {
         match self {
             GroupSpace::Gray => Some("DeviceGray"),
@@ -105,7 +104,7 @@ impl GroupSpace {
         }
     }
 
-    /// Пространство словами (тексты ошибок).
+    /// The space in words (error texts).
     pub(crate) fn label(self) -> &'static str {
         self.device().unwrap_or("ICCBased")
     }
@@ -122,9 +121,9 @@ pub struct GroupSpec {
 }
 
 impl GroupSpec {
-    /// Словарь `/Group << /Type /Group /S /Transparency /CS … /I true /K true >>`;
-    /// `/I`, `/K` — только при `true` (умолчание `false`). `cs` — значение `/CS`, которое
-    /// дал реестр (`Draw::group_dict`).
+    /// The dictionary `/Group << /Type /Group /S /Transparency /CS … /I true /K true >>`; `/I`,
+    /// `/K` only with `true` (the default is `false`). `cs` is the value of `/CS` that the registry
+    /// gave (`Draw::group_dict`).
     pub(crate) fn dict(&self, cs: Option<ifpdf_cos::Object>) -> Result<Dict, Error> {
         let mut pairs = vec![("Type", name("Group")), ("S", name("Transparency"))];
         if let Some(cs) = cs {
@@ -140,8 +139,8 @@ impl GroupSpec {
     }
 }
 
-/// Группа чертежа: её чертёж и описание `/Group` (словарь — при фиксации: `/CS` ICC
-/// ссылается на объект профиля).
+/// The group of a drawing: its drawing and the `/Group` description (the dictionary is made at the
+/// commit: the ICC `/CS` refers to the profile object).
 #[derive(Debug)]
 pub(crate) struct Group {
     pub(crate) spec: GroupSpec,
@@ -198,7 +197,7 @@ impl std::fmt::Debug for Canvas<'_> {
     }
 }
 
-/// Операнды-числа.
+/// Number operands.
 fn numbers(values: &[f64]) -> Vec<Operand<'static>> {
     values.iter().map(|value| Operand::Num(*value)).collect()
 }

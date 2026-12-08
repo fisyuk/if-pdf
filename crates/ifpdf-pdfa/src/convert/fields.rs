@@ -1,20 +1,20 @@
-//! Fields `output_intent` and `device_defaults` (S1-60 design, "API", П4а/П4б step 4;
-//! Т9–Т11, Т62; rows 15 and 18).
+//! Fields `output_intent` and `device_defaults` (S1-60 design, "API", P4a/P4b step 4; T9–T11, T62;
+//! rows 15 and 18).
 //!
 //! - `output_intent` replaces the `GTS_PDFA1` intents of the catalog by one new intent
-//!   (`ifpdf-draw`, `IntentEdit::Replace`) when the file has no PDF/A intent or its PDF/A
-//!   intent is in violation (6.2.3-1, part 1 6.2.2-1) or cannot be read. A readable PDF/A
-//!   intent without a violation is never replaced: device colour it allows would lose it.
-//!   An intent of another `/S` is not touched: its profile must decode to the field's
-//!   bytes, else 6.2.3-2 (part 1 6.2.2-2) is class `Cannot`.
-//! - `device_defaults` puts `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` as `[/ICCBased s]`
-//!   in the `/ColorSpace` of the resource dictionary of every stream R0 finds painting with
-//!   device colour of that model (a shared dictionary once); part 1 too (Т11). The colour
-//!   of such a stream is then not device colour (ISO 32000-1, 8.6.5.6; Т10).
+//!   (`ifpdf-draw`, `IntentEdit::Replace`) when the file has no PDF/A intent or its PDF/A intent is
+//!   in violation (6.2.3-1, part 1 6.2.2-1) or cannot be read. A readable PDF/A intent without a
+//!   violation is never replaced: device colour it allows would lose it. An intent of another `/S`
+//!   is not touched: its profile must decode to the field's bytes, else 6.2.3-2 (part 1 6.2.2-2) is
+//!   class `Cannot`.
+//! - `device_defaults` puts `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` as `[/ICCBased s]` in the
+//!   `/ColorSpace` of the resource dictionary of every stream R0 finds painting with device colour
+//!   of that model (a shared dictionary once); part 1 too (T11). The colour of such a stream is
+//!   then not device colour (ISO 32000-1, 8.6.5.6; T10).
 //!
-//! The profiles are checked before any edit: an ICC header (ICC.1:2010, 7.2) of version
-//! below 3 for part 1 and below 5 for parts 2 and 3 (Т9), the intent of class `prtr` or
-//! `mntr`, the data colour space of the model asked; else `pdfa.field`.
+//! The profiles are checked before any edit: an ICC header (ICC.1:2010, 7.2) of version below 3 for
+//! part 1 and below 5 for parts 2 and 3 (T9), the intent of class `prtr` or `mntr`, the data colour
+//! space of the model asked; else `pdfa.field`.
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -100,7 +100,7 @@ impl Model {
         Model::ALL.into_iter().find(|model| model.space() == space)
     }
 
-    /// An output intent of model `self` allows device colour of `family` (Т62).
+    /// An output intent of model `self` allows device colour of `family` (T62).
     pub(crate) fn allows(self, family: Model) -> bool {
         family == Model::Gray || family == self
     }
@@ -184,7 +184,7 @@ fn header(profile: &[u8], number: u8, what: &str) -> Result<(Model, [u8; 4]), Er
 /// Check the fields of `target` for part `number` before any edit.
 pub(crate) fn check(target: &super::PdfaTarget, number: u8) -> Result<Fields, Error> {
     let mut fields = Fields::default();
-    // S1-86, D10: flattening rasterises a page and drops the marked content the structure
+    // S1-86, D10: flattening rasterizes a page and drops the marked content the structure
     // tree refers to (ISO 19005-2, 6.7.3.3).
     if target.flatten.is_some()
         && crate::parts::conformance(target.part) == crate::parts::Conformance::A

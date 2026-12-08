@@ -1,26 +1,27 @@
-//! A3 обводки (бриф S1-24, Р16): хеши пластин эталона — в `tests/stroke.tsv`, строка на
-//! случай × устройство × разрешение: имя, устройство, dpi, sha256 входа, размер, хеш
-//! набора пластин (как `synthetic.rs` S1-14). Случаи — `tests/stroke/cases.rs`.
+//! A3 of the stroke (brief S1-24, R16): the reference plate hashes are in `tests/stroke.tsv`, a row
+//! per case × device × resolution: name, device, dpi, sha256 of the input, size, hash of the plate
+//! set (as `synthetic.rs` of S1-14). The cases are in `tests/stroke/cases.rs`.
 //!
-//! - `hashes` — везде, без gs: свой рендер против файла.
-//! - `with_gs` — на macOS: эталон gs (кеш основной копии или `PDFE_GSREF_CACHE`) против
-//!   файла и против своего рендера; расхождение — классы `gsref::compare` и растры во
-//!   временной папке. Вне macOS — пропуск; `PDFE_GSREF_SKIP=1` — явный пропуск. gs — один
-//!   процесс разом, свой рендер — в четырёх потоках (решение Ильи 2026-11-29).
-//! - Пересчёт файла — только из эталонов gs: `PDFE_RENDER_REGEN=1 cargo test --release
+//! - `hashes`: everywhere, without gs: the own render against the file.
+//! - `with_gs`: on macOS: the gs reference (the cache of the main copy or `PDFE_GSREF_CACHE`)
+//!   against the file and against the own render; a difference gives the classes of
+//!   `gsref::compare` and the rasters in a temporary folder. Outside macOS it is skipped;
+//!   `PDFE_GSREF_SKIP=1` is an explicit skip. gs is one process at a time, the own render is in
+//!   four threads (Ilya's decision of 2026-11-29).
+//! - The file is recomputed only from the gs references: `PDFE_RENDER_REGEN=1 cargo test --release
 //!   -p ifpdf-render --test stroke`.
-//! - Вход gs (sha256 в файле) ниже 150 dpi — случай с явным `/SA false` в начале
-//!   ([`sa_false`]: начальное `/SA` по ISO 32000-1 — `false`, gs там включает подгонку
-//!   сам); у известного расхождения — равносильный вход `cases::Standard` (у тонкой
-//!   ненулевой обводки — контур кусков заливкой при 72 dpi, [`contour`]).
-//! - Зерно ревьюера для семейства Л: `PDFE_RENDER_SEED=<n>` — его случаи сверяются с gs
-//!   без файла.
+//! - A gs input (the sha256 in the file) below 150 dpi is the case with an explicit `/SA false` at
+//!   the start ([`sa_false`]: the initial `/SA` by ISO 32000-1 is `false`, gs turns the adjustment
+//!   on by itself there); for a known difference, the equivalent input `cases::Standard` (for a
+//!   thin non-zero stroke, the contour of the pieces by a fill at 72 dpi, [`contour`]).
+//! - The reviewer's seed for the family L: `PDFE_RENDER_SEED=<n>`: its cases are compared with gs
+//!   without a file.
 //!
-//! Отношения без gs (A2) и детерминизм (A7) — тесты ниже.
+//! Relations without gs (A2) and determinism (A7) are the tests below.
 //!
-//! Catches: a stroke raster of the own render ≠ gs (widths, dashes, joins, stroke adjust);
-//! axes: every case's resolutions on `tiffsep` — stroke adjust reads the scale; `psdcmyk16`
-//! for the first case of every family — 16-bit samples (S1-81-P6).
+//! Catches: a stroke raster of the own render ≠ gs (widths, dashes, joins, stroke adjust); axes:
+//! every case's resolutions on `tiffsep` — stroke adjust reads the scale; `psdcmyk16` for the first
+//! case of every family — 16-bit samples (S1-81-P6).
 
 #[path = "stroke/cases.rs"]
 mod cases;
@@ -39,11 +40,11 @@ use common::*;
 use ifpdf_render::{Bits, Error, Options, Rendered, Samples};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stroke.tsv");
-/// Замок эталона: не больше одного процесса gs разом.
+/// The reference lock: at most one gs process at a time.
 static GS_ONE: Mutex<()> = Mutex::new(());
 
 const HINT: &str =
-    "пересчёт: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test stroke";
+    "recompute: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test stroke";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Device {
@@ -101,8 +102,7 @@ impl Job<'_> {
     }
 }
 
-/// Family of a case: its name up to the first `-` (`S-А1` — S, `Т-З1-1` — Т, `Л-порог-72` —
-/// Л).
+/// Family of a case: its name up to the first `-` (`S-A1` — S, `T-Z1-1` — T, `L-porog-72` — L).
 fn family(name: &str) -> &str {
     name.split('-').next().unwrap_or(name)
 }
@@ -143,7 +143,7 @@ fn read_file() -> BTreeMap<(String, String, u32), Row> {
     {
         let cols: Vec<&str> = line.split('\t').collect();
         let [name, device, dpi, sha256, size, hash] = cols[..] else {
-            panic!("строка stroke.tsv: {line}")
+            panic!("row of stroke.tsv: {line}")
         };
         rows.insert(
             (name.to_string(), device.to_string(), dpi.parse().unwrap()),
@@ -199,10 +199,10 @@ fn parallel<T: Send>(jobs: &[Job<'_>], f: impl Fn(&Job<'_>) -> T + Sync) -> Vec<
         .collect()
 }
 
-/// Свой рендер случая (хеш пластин, размер) и отношения: ниже 150 dpi итог равен итогу
-/// на входе с явным `/SA false` (ISO 32000-1, табл. 52), счёт `stroke_gs_differs` на
-/// нём — по списку `cases::STANDARD` ([`differs`]); у контура — свой рендер контура
-/// при 72 dpi равен своему рендеру случая.
+/// The own render of a case (the plate hash, the size) and the relations: below 150 dpi the result
+/// equals the result on the input with an explicit `/SA false` (ISO 32000-1, Table 52), the count
+/// `stroke_gs_differs` on it is by the list `cases::STANDARD` ([`differs`]); for a contour, the own
+/// render of the contour at 72 dpi equals the own render of the case.
 fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     let r = own(&job.case.pdf, &job.options()).map_err(|e| format!("рендер: {e}"))?;
     let hash = r.hash.clone();
@@ -229,15 +229,15 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     ) {
         let mut o = common::gs_options(72);
         o.bits = job.device.bits();
-        let theirs = own(&contour(job), &o).map_err(|e| format!("рендер контура: {e}"))?;
+        let theirs = own(&contour(job), &o).map_err(|e| format!("contour render: {e}"))?;
         if theirs.hash != hash {
-            return Err("свой рендер контура ≠ своему рендеру случая".into());
+            return Err("own render of the contour ≠ own render of the case".into());
         }
     }
     Ok((hash, r.size()))
 }
 
-/// Известное расхождение случая при разрешении работы.
+/// The known difference of a case at the resolution of the job.
 fn standard<'c>(job: &Job<'c>) -> Option<&'c cases::Standard> {
     job.case
         .standard
@@ -245,7 +245,7 @@ fn standard<'c>(job: &Job<'c>) -> Option<&'c cases::Standard> {
         .filter(|s| s.dpis.is_none_or(|d| d.contains(&job.dpi)))
 }
 
-/// Ниже 150 dpi — с явным `/SA false` ([`sa_false`]), иначе как есть.
+/// Below 150 dpi with an explicit `/SA false` ([`sa_false`]), otherwise as is.
 fn below150(pdf: &[u8], dpi: u32) -> Vec<u8> {
     if dpi < 150 {
         sa_false(pdf)
@@ -254,15 +254,15 @@ fn below150(pdf: &[u8], dpi: u32) -> Vec<u8> {
     }
 }
 
-/// Контур кусков своей обводки при разрешении работы ([`contour::contour`]).
+/// The contour of the pieces of the own stroke at the resolution of the job ([`contour::contour`]).
 fn contour(job: &Job<'_>) -> Vec<u8> {
     contour::contour(&job.case.pdf, 1, &job.options())
         .1
-        .expect("рендер случая")
+        .expect("render of the case")
 }
 
-/// Вход для gs и его разрешение: равносильный у известного расхождения
-/// (`cases::Standard`), иначе сам случай; ниже 150 dpi — с явным `/SA false`.
+/// The input for gs and its resolution: the equivalent one for a known difference
+/// (`cases::Standard`), otherwise the case itself; below 150 dpi with an explicit `/SA false`.
 fn gs_input(job: &Job<'_>) -> (Vec<u8>, u32) {
     match standard(job).map(|s| &s.gs_input) {
         Some(Equivalent::Contour) => (contour(job), 72),
@@ -271,7 +271,7 @@ fn gs_input(job: &Job<'_>) -> (Vec<u8>, u32) {
     }
 }
 
-/// Известное расхождение — у gs нет равносильного входа: сверка только счётом.
+/// A known difference has no equivalent input in gs: the comparison is by the count only.
 fn unmatched(job: &Job<'_>) -> bool {
     matches!(
         standard(job),
@@ -282,17 +282,17 @@ fn unmatched(job: &Job<'_>) -> bool {
     )
 }
 
-/// Счёт `stroke_gs_differs` (ниже 150 dpi — на входе с явным `/SA false`): у случаев из
-/// `cases::STANDARD` при их разрешениях — не 0, у прочих — 0 (так список расхождений
-/// полон).
+/// The count `stroke_gs_differs` (below 150 dpi, on the input with an explicit `/SA false`): for
+/// the cases from `cases::STANDARD` at their resolutions it is not 0, for the others it is 0 (this
+/// keeps the list of differences complete).
 fn differs(job: &Job<'_>, count: u64) -> Result<(), String> {
     match (standard(job), count) {
         (Some(standard), 0) => Err(format!(
-            "известное расхождение не сосчитано ({})",
+            "known difference not counted ({})",
             standard.reason
         )),
         (None, n) if n > 0 => Err(format!(
-            "stroke_gs_differs {n}: расхождение с gs не в списке cases::STANDARD"
+            "stroke_gs_differs {n}: difference from gs is not in the list cases::STANDARD"
         )),
         _ => Ok(()),
     }
@@ -301,21 +301,21 @@ fn differs(job: &Job<'_>, count: u64) -> Result<(), String> {
 #[test]
 fn hashes() {
     if std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1") {
-        eprintln!("hashes: пропуск — идёт пересчёт файла");
+        eprintln!("hashes: skipped, the file is being regenerated");
         return;
     }
     let cases = cases::all();
-    let jobs = jobs(&cases);
+    let (jobs, sampled) = common::shared::sample("stroke hashes", jobs(&cases), false);
     let file = read_file();
     let names: std::collections::BTreeSet<&str> = cases.iter().map(|c| c.name.as_str()).collect();
     for name in cases::standard_names() {
-        assert!(names.contains(name), "cases::STANDARD: нет случая {name}");
+        assert!(names.contains(name), "cases::STANDARD: no case {name}");
     }
     let errors: Vec<String> = parallel(&jobs, |job| {
         let sha = gsref::hex(&gsref::sha256(&gs_input(job).0));
         let (name, device, dpi) = job.key();
         let Some(row) = file.get(&(name.clone(), device.to_string(), dpi)) else {
-            return Err(format!("{name} {device} {dpi}: нет строки в файле; {HINT}"));
+            return Err(format!("{name} {device} {dpi}: no row in the file; {HINT}"));
         };
         if row.sha256 != sha {
             return Err(format!("{name} {device} {dpi}: вход изменился; {HINT}"));
@@ -336,15 +336,19 @@ fn hashes() {
     let total = jobs.len();
     assert!(
         errors.is_empty(),
-        "синтетика обводки: {} из {total} не так:\n{}",
+        "stroke synthetics: {} of {total} are wrong:\n{}",
         errors.len(),
         errors.join("\n")
     );
-    assert!(file.len() == total, "лишние строки в файле; {HINT}");
-    eprintln!("синтетика обводки: {total} из {total} по файлу");
+    // A sample leaves rows of the file without a job: the count of the file is the whole run's.
+    assert!(
+        sampled || file.len() == total,
+        "extra rows in the file; {HINT}"
+    );
+    eprintln!("stroke synthetics: {total} of {total} by the file");
 }
 
-/// Растры плоскостей в PGM: свой и эталон.
+/// Plane rasters as PGM: the own and the reference.
 fn dump(dir: &Path, name: &str, ours: &gsref::Rendered, reference: &gsref::Rendered) {
     for (tag, r) in [("ours", ours), ("gs", reference)] {
         for plane in &r.plates {
@@ -364,7 +368,7 @@ fn dump(dir: &Path, name: &str, ours: &gsref::Rendered, reference: &gsref::Rende
 fn with_gs() {
     let regen = std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1");
     if !gs_ready("with_gs") {
-        assert!(!regen, "пересчёт файла — только с gs на macOS");
+        assert!(!regen, "regenerating the file: only with gs on macOS");
         return;
     }
     let mut cases = cases::all();
@@ -377,7 +381,7 @@ fn with_gs() {
     }
     let base_names: std::collections::BTreeSet<String> =
         cases[..base].iter().map(|c| c.name.clone()).collect();
-    let jobs = jobs(&cases);
+    let (jobs, _) = common::shared::sample("stroke with_gs", jobs(&cases), false);
     let cache = cache();
     let inputs = Temp::new("stroke-inputs");
     let out = Temp::new("stroke-diff");
@@ -389,7 +393,8 @@ fn with_gs() {
         let sha = gsref::hex(&gsref::sha256(&gs_pdf));
         let in_file = base_names.contains(&name);
         let input = input(&inputs.0, &format!("{name}-{dpi}"), &gs_pdf);
-        // gs — один процесс разом (решение Ильи 2026-11-29); из кеша — так же по одному.
+        // gs is one process at a time (Ilya's decision of 2026-11-29); from the cache also one at a
+        // time.
         let reference = common::shared::reference(&cache, &input, &job.recipe(gs_dpi), &GS_ONE);
         let reference = match reference {
             Ok((r, _)) => r,
@@ -408,8 +413,8 @@ fn with_gs() {
             match file.get(&(name.clone(), device.to_string(), dpi)) {
                 Some(row) if row.sha256 == sha && row.hash == gs_hash => {}
                 Some(row) if row.sha256 != sha => errors.push(format!("вход изменился; {HINT}")),
-                Some(_) => errors.push(format!("эталон изменился; {HINT}")),
-                None => errors.push(format!("нет строки в файле; {HINT}")),
+                Some(_) => errors.push(format!("reference changed; {HINT}")),
+                None => errors.push(format!("no row in the file; {HINT}")),
             }
         }
         if let Err(e) = own_result(job) {
@@ -441,7 +446,7 @@ fn with_gs() {
                     .collect();
                 dump(&out.0, &format!("{name}-{device}-{dpi}"), &side, &reference);
                 errors.push(format!(
-                    "свой ≠ gs: {:?}, размер {}x{} / {size}; {}",
+                    "own ≠ gs: {:?}, size {}x{} / {size}; {}",
                     results.verdict(),
                     side.width,
                     side.height,
@@ -466,23 +471,23 @@ fn with_gs() {
             text.push('\n');
         }
         fs::write(FILE, text).unwrap();
-        eprintln!("stroke.tsv пересчитан");
+        eprintln!("stroke.tsv regenerated");
     }
     let total = jobs.len();
     if errors.is_empty() {
-        eprintln!("синтетика обводки с gs: {total} из {total}");
+        eprintln!("stroke synthetics with gs: {total} of {total}");
         return;
     }
     let kept: PathBuf = out.keep();
     panic!(
-        "синтетика обводки с gs: {} из {total} не так (растры — {}):\n{}",
+        "stroke synthetics with gs: {} of {total} are wrong (rasters: {}):\n{}",
         errors.len(),
         kept.display(),
         errors.join("\n")
     );
 }
 
-// ---------- A2: отношения без gs ----------
+// ---------- A2: relations without gs ----------
 
 fn page(content: &str) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 60 60", content);
@@ -500,7 +505,7 @@ const PATHS: [&str; 3] = [
     "5 30 m 30 5 55 55 30 55 c 20 50 l",
 ];
 
-/// `B` = `f`, затем `S`; `b` = `h`, `f`, `S` (и `*`) — попиксельно (бриф A2).
+/// `B` = `f`, then `S`; `b` = `h`, `f`, `S` (and `*`): pixel by pixel (brief A2).
 #[test]
 fn fill_stroke_equals_fill_then_stroke() {
     for path in PATHS {
@@ -522,17 +527,18 @@ fn fill_stroke_equals_fill_then_stroke() {
     }
 }
 
-/// Stroke adjust по умолчанию — `/SA false` при любом разрешении (ISO 32000-1, табл. 52:
-/// «Initial value: false», параметр не зависит от устройства; ответ координатора
-/// 2026-11-29). gs ниже 150 dpi включает подгонку сам: обводка, где подгонка применима
-/// (осевой поперечный вектор), считается в `stroke_gs_differs`; с явным `/SA` — нет.
+/// Stroke adjust by default is `/SA false` at any resolution (ISO 32000-1, Table 52: 'Initial
+/// value: false', the parameter does not depend on the device; the coordinator's answer of
+/// 2026-11-29). Below 150 dpi gs turns the adjustment on by itself: a stroke where the adjustment
+/// applies (an axial transverse vector) is counted in `stroke_gs_differs`; with an explicit `/SA`,
+/// it is not.
 #[test]
 fn default_stroke_adjust_is_false() {
     for dpi in [72, 100, 149, 150, 151, 300] {
         let o = common::gs_options(dpi);
-        // Осевые линии с центром в центре пикселя: с подгонкой — round½↑(W) + 1 пикселей
-        // поперёк (§5.2), без неё — сколько пересекает интервал: W = 1,2 px — 2 и 3,
-        // W = 2,6 px — 4 и 3.
+        // Axial lines with the centre at the pixel centre: with the adjustment, round½↑(W) + 1
+        // pixels across (§5.2), without it, as many as the interval crosses: W = 1.2 px gives 2 and
+        // 3, W = 2.6 px gives 4 and 3.
         let s = f64::from(dpi) / 72.0;
         let mut body = String::from("0 G 0 J ");
         for (k, w) in [(10.0, 1.2), (20.0, 2.6)] {
@@ -544,7 +550,7 @@ fn default_stroke_adjust_is_false() {
         let off = hash_of(&page(&format!("/S0 gs {body}")), &o);
         let on = hash_of(&page(&format!("/S1 gs {body}")), &o);
         assert_eq!(plain, off, "{dpi}");
-        assert_ne!(plain, on, "{dpi}: страница должна различать подгонку");
+        assert_ne!(plain, on, "{dpi}: the page must distinguish the fitting");
         let expected = if dpi < 150 { 2 } else { 0 };
         assert_eq!(count(&page(&body)), expected, "{dpi}");
         assert_eq!(count(&page(&format!("/S0 gs {body}"))), 0, "{dpi}");
@@ -552,10 +558,10 @@ fn default_stroke_adjust_is_false() {
     }
 }
 
-/// Маска «плавного цвета» (S1-17, `Options::smooth_mask`): запись другим рисованием снимает
-/// источник пикселя. Обводка поверх серого изображения с `/Interpolate` снимает его ровно
-/// у своих пикселей (пиксели обводки — по странице с одной обводкой), у прочих маска та
-/// же, что у страницы без обводки.
+/// The 'smooth colour' mask (S1-17, `Options::smooth_mask`): a record by another drawing removes
+/// the pixel's source. A stroke over a gray image with `/Interpolate` removes it exactly at its own
+/// pixels (the stroke pixels are by the page with one stroke), at the others the mask is the same
+/// as for the page without the stroke.
 #[test]
 fn stroke_clears_smooth_mask() {
     let image = |content: &str| {
@@ -578,7 +584,7 @@ fn stroke_clears_smooth_mask() {
             rendered(pdf, &o)
                 .unwrap()
                 .smooth
-                .expect("маска запрошена")
+                .expect("the mask is requested")
                 .sources
         };
         let under = mask(&image(picture));
@@ -593,24 +599,24 @@ fn stroke_clears_smooth_mask() {
         let (mut cleared, mut kept) = (0, 0);
         for (i, &hit) in stroked.iter().enumerate() {
             if hit {
-                assert_eq!(over[i], None, "{dpi}: пиксель {i} под обводкой");
+                assert_eq!(over[i], None, "{dpi}: pixel {i} under the stroke");
                 cleared += usize::from(under[i].is_some());
             } else {
-                assert_eq!(over[i], under[i], "{dpi}: пиксель {i} вне обводки");
+                assert_eq!(over[i], under[i], "{dpi}: pixel {i} outside the stroke");
                 kept += usize::from(under[i].is_some());
             }
         }
         assert!(
             cleared > 0 && kept > 0,
-            "{dpi}: снято {cleared}, осталось {kept}"
+            "{dpi}: removed {cleared}, left {kept}"
         );
     }
 }
 
-/// `pdf.by_standard` обводки (ответ координатора 2026-11-29): раз на страницу, число в
-/// тексте — `Spent::stroke_gs_differs`; без обводок по стандарту — нет. Осевые обводки
-/// при 72 dpi без `/SA`: у gs подгонка, у движка нет (табл. 52) — каждая в счёте; с явным
-/// `/SA false` — ни одной.
+/// The stroke's `pdf.by_standard` (the coordinator's answer of 2026-11-29): once per page, the
+/// number in the text is `Spent::stroke_gs_differs`; without strokes by the standard, none. Axial
+/// strokes at 72 dpi without `/SA`: gs adjusts, the engine does not (Table 52): each is in the
+/// count; with an explicit `/SA false`, none.
 #[test]
 fn by_standard_warning_once_per_page() {
     let o = common::gs_options(72);
@@ -655,10 +661,10 @@ fn by_standard_warning_once_per_page() {
     }
 }
 
-/// Пунктир `[]` = без пунктира (бриф A2). `[x]` ниже порога gs §10.2 у gs — сплошная, у
-/// движка — штрихи по ISO 32000-1 §8.4.3.6 (стандарт сильнее gs, решение Ильи
-/// 2026-11-29): обводка считается в `stroke_gs_differs`; рисунок штрихов сверяет с gs
-/// семейство «Ст» синтетики (`cases::standard_cases`).
+/// Dash `[]` = no dash (brief A2). `[x]` below the gs threshold §10.2 is solid in gs, in the engine
+/// dashes by ISO 32000-1 §8.4.3.6 (the standard is stronger than gs, Ilya's decision of
+/// 2026-11-29): the stroke is counted in `stroke_gs_differs`; the drawing of the dashes is compared
+/// with gs by the family 'St' of the synthetics (`cases::standard_cases`).
 #[test]
 fn empty_dash_equals_solid_small_dash_counted() {
     let body = "0 G 1 w 2 J 1 j 5 5 m 40 12 l 30 50 l S";
@@ -679,9 +685,9 @@ fn empty_dash_equals_solid_small_dash_counted() {
     }
 }
 
-/// Примеры таблицы 56 ISO 32000-1:2008 (§8.4.3.6): массив и фаза дают те участки «вкл.»,
-/// что в таблице. Линия по x от 2 до 26 pt при 72 dpi, `1 w 0 J`, без подгонки: участок
-/// [a, b) закрашивает столбцы 2 + a … 2 + b − 1.
+/// The examples of Table 56 of ISO 32000-1:2008 (§8.4.3.6): the array and the phase give the same
+/// 'on' spans as the table. A line along x from 2 to 26 pt at 72 dpi, `1 w 0 J`, without
+/// adjustment: a span [a, b) paints the columns 2 + a … 2 + b − 1.
 #[test]
 fn dash_examples_of_table_56() {
     let examples: [(&str, &[(u32, u32)]); 6] = [
@@ -723,7 +729,7 @@ fn dash_examples_of_table_56() {
         .unwrap();
         let black = r.plates.iter().find(|p| p.name == b"Black").unwrap();
         let gsref::Samples::U8(ink) = &black.ink else {
-            panic!("8 бит")
+            panic!("8 bits")
         };
         let width = r.width as usize;
         let columns: Vec<u32> = (0..width)
@@ -735,9 +741,9 @@ fn dash_examples_of_table_56() {
     }
 }
 
-/// Вырожденный подпуть (ISO 32000-1 §8.5.3.2): при плоском и квадратном конце `S` ничего
-/// не рисует, при круглом — круг; одиночное `m` — ничего даже с круглым концом; `m h` —
-/// круг. Нулевой штрих пунктира рисуется при любом конце.
+/// A degenerate subpath (ISO 32000-1 §8.5.3.2): with a butt and a square cap `S` draws nothing,
+/// with a round one a circle; a lone `m` draws nothing even with a round cap; `m h` is a circle. A
+/// zero dash is drawn with any cap.
 #[test]
 fn degenerate_subpaths_by_standard() {
     let ink = |content: &str| {
@@ -757,7 +763,7 @@ fn degenerate_subpaths_by_standard() {
         assert_eq!(ink(&format!("{cap} J 20 20 m h S")), 0, "{cap} J h");
         assert!(
             ink(&format!("{cap} J [0 10] 0 d 10 20 m 40 20 l S")) > 0,
-            "{cap} J штрих"
+            "{cap} J dash"
         );
     }
     assert!(ink("1 J 20 20 m 20 20 l S") > 0);
@@ -765,7 +771,7 @@ fn degenerate_subpaths_by_standard() {
     assert_eq!(ink("1 J 20 20 m S"), 0);
 }
 
-/// Множество закрашенных пикселей обводки одного цвета одинаково при 8 и 16 битах.
+/// The set of painted pixels of a stroke of one colour is the same at 8 and 16 bits.
 #[test]
 fn eight_and_sixteen_stroke_same_pixels() {
     let pdf = page(
@@ -785,7 +791,7 @@ fn eight_and_sixteen_stroke_same_pixels() {
     assert_eq!(eight, painted(Bits::Sixteen));
 }
 
-/// «Черновик» страницы, где всё готово, = обычный рендер; пропущенного нет.
+/// The 'draft' of a page where everything is ready = the normal render; nothing is skipped.
 #[test]
 fn draft_of_ready_page_equals_render() {
     for path in PATHS {
@@ -802,10 +808,10 @@ fn draft_of_ready_page_equals_render() {
     }
 }
 
-/// Обводка под компоновщиком S1-20 (шаг 5в): страница с неиспользуемым `/CA 0.5` в
-/// ресурсах идёт через компоновщик, а непрозрачная обводка в нём — та же, что без него:
-/// `S`, `B`, `b` с пунктиром и стыками, без пропусков и в «черновике», и без него. Откат
-/// (обводка под компоновщиком не рисуется, как до шага 5в) тест валит.
+/// A stroke under the compositor of S1-20 (step 5v): a page with an unused `/CA 0.5` in the
+/// resources goes through the compositor, and an opaque stroke in it is the same as without it:
+/// `S`, `B`, `b` with dashes and joins, without gaps both in the 'draft' and without it. The
+/// rollback (a stroke under the compositor is not drawn, as before step 5v) fails the test.
 #[test]
 fn opaque_stroke_under_compositor_equals_plain() {
     let with = |content: &str, compositor: bool| {
@@ -833,11 +839,11 @@ fn opaque_stroke_under_compositor_equals_plain() {
     }
 }
 
-/// Счёт подгонки gs у тонкой линии (S1-20, ревью диффа шага 5в, п. 1; `research/27`
-/// §17.4 п. 2, §17.6): при 72 dpi без `/SA` gs подгоняет сам, но тонкую линию без признака
-/// «прозрачная покраска» — никогда, а с признаком двигает только осевой многоугольник. Без
-/// компоновщика и с признаком у наклонной — ни счёта, ни `pdf.by_standard`; у осевой с
-/// признаком — счёт.
+/// The count of gs adjustment for a thin line (S1-20, diff review of step 5v, item 1; `research/27`
+/// §17.4 item 2, §17.6): at 72 dpi without `/SA` gs adjusts by itself, but a thin line without the
+/// 'transparent painting' feature never, and with the feature it moves only the axial polygon.
+/// Without the compositor, and with the feature for a slanted one: neither a count nor
+/// `pdf.by_standard`; for an axial with the feature: a count.
 #[test]
 fn thin_adjust_counted_only_axial_with_flag() {
     let with = |content: &str, compositor: bool| {
@@ -862,11 +868,11 @@ fn thin_adjust_counted_only_axial_with_flag() {
     assert_eq!(count(&with(&format!("/T gs {axial}"), true)), (1, true));
 }
 
-/// Под мягкой маской рамка временной группы gs — рамка всего контура обводки
-/// (`research/27` §17.5; S1-20, ревью диффа шага 5в, п. 2): тонкая линия вне неё
-/// пропадает, а толстые куски той же обводки рамка не режет. Обводка при неравномерной
-/// матрице и `/SA true`: вертикаль — кусок 2 px, горизонталь — тонкий отрезок (§3 п. 6).
-/// Под белой маской все пиксели куска (та же вертикаль одна) остаются.
+/// Under a soft mask the box of the gs temporary group is the box of the whole stroke contour
+/// (`research/27` §17.5; S1-20, diff review of step 5v, item 2): a thin line outside it disappears,
+/// while the thick pieces of the same stroke are not cut by the box. A stroke with a non-uniform
+/// matrix and `/SA true`: a vertical is a piece of 2 px, a horizontal is a thin segment (§3 item
+/// 6). Under a white mask all the pixels of the piece (the same vertical alone) stay.
 #[test]
 fn masked_thin_frame_keeps_thick_pieces() {
     let page = |path: &str| {
@@ -900,15 +906,18 @@ fn masked_thin_frame_keeps_thick_pieces() {
             .filter(|(p, m)| **p && !**m)
             .count();
         assert!(piece.iter().any(|&p| p), "{dpi}");
-        assert_eq!(lost, 0, "{dpi} dpi: рамка срезала {lost} пикселей куска");
+        assert_eq!(
+            lost, 0,
+            "{dpi} dpi: the frame clipped {lost} pixels of the piece"
+        );
     }
 }
 
-/// Двойное нанесение (`research/27` §17.2 п. 3, §17.3): U-обводка `2 w` с щелью 0,03 pt
-/// между ногами — столбец щели gs наносит дважды; по стандарту (ISO 32000-1 §11.6.2) —
-/// один раз, запись `pdf.by_standard`, где повтор менял бы итог. Во временной группе
-/// маски (S1-20, ревью диффа шага 5в, п. 8) — так же: с Multiply запись есть, как и без
-/// маски; под маской при Normal признака нет — двойного нанесения нет.
+/// Double application (`research/27` §17.2 item 3, §17.3): a U-stroke `2 w` with a slit of 0.03 pt
+/// between the legs: gs applies the slit column twice; by the standard (ISO 32000-1 §11.6.2) once,
+/// with the record `pdf.by_standard` where a repeat would change the result. In the temporary group
+/// of a mask (S1-20, diff review of step 5v, item 8) it is the same: with Multiply the record is
+/// there, as without the mask; under a mask with Normal there is no feature: no double application.
 #[test]
 fn double_paint_noted_in_temporary_group() {
     let page = |gs: &str| {
@@ -938,9 +947,9 @@ fn double_paint_noted_in_temporary_group() {
     assert!(!noted(mask));
 }
 
-/// `B` с заливкой паттерн-шейдингом под компоновщиком (шаг 5г S1-20): без неявной группы
-/// ISO 32000-1 §11.7.4.4 (`ca` = `CA` = 1, Normal) — шейдинг, затем обводка: те же
-/// пластины, что у `f` узором и `S` отдельно; in the group (`CA 0.5`) it draws (brief
+/// `B` with a shading pattern fill under the compositor (step 5g of S1-20): without the implicit
+/// group of ISO 32000-1 §11.7.4.4 (`ca` = `CA` = 1, Normal): the shading, then the stroke: the same
+/// plates as `f` with the pattern and `S` separately; in the group (`CA 0.5`) it draws (brief
 /// S1-85).
 #[test]
 fn shaded_fill_stroke_under_compositor() {
@@ -989,13 +998,13 @@ fn shaded_fill_stroke_under_compositor() {
     assert!(drafted.skipped.is_empty(), "{:?}", drafted.skipped);
 }
 
-/// Р13: линия от страницы до 10⁹ px = та же линия, заранее обрезанная тестом рамкой
-/// страницы с запасом (2¹⁶ + 2R px); предупреждение `pdf.gs_limit` — только у первой.
+/// R13: a line from the page to 10⁹ px = the same line cut beforehand by the test with the page box
+/// plus a margin (2¹⁶ + 2R px); the warning `pdf.gs_limit` only on the first.
 #[test]
 fn far_line_equals_cut_line() {
     let o = common::gs_options(72);
-    // 72 dpi: 1 pt = 1 px. Конец в 10⁹ по x; рамка разреза — охранная рамка страницы
-    // (запас 2¹⁶ px) плюс 2R, R = hw·√2 = 2√2 (Р13 пп. 1–2).
+    // 72 dpi: 1 pt = 1 px. The end at 10⁹ along x; the cut box is the page guard box (margin 2¹⁶
+    // px) plus 2R, R = hw·√2 = 2√2 (R13 items 1–2).
     let far = page("0 G 4 w 0 J 10 20 m 1000000000 30 l S");
     let edge = 60.0 + 65_536.0 + 2.0 * (2.0 * std::f64::consts::SQRT_2);
     let y = 20.0 + 10.0 * (edge - 10.0) / (1e9 - 10.0);
@@ -1010,9 +1019,9 @@ fn far_line_equals_cut_line() {
     assert!(!b.warnings.iter().any(|w| w.code == "pdf.gs_limit"));
 }
 
-// ---------- A7: детерминизм ----------
+// ---------- A7: determinism ----------
 
-/// Два рендера — равные хеши; рендер одной страницы в четырёх потоках — те же.
+/// Two renders give equal hashes; a render of one page in four threads gives the same.
 #[test]
 fn deterministic_across_threads() {
     let pdf = page(
@@ -1046,10 +1055,11 @@ fn deterministic_across_threads() {
     assert_eq!(hashes, std::collections::BTreeSet::from([one]));
 }
 
-// ---------- счёт и пределы (Р14) ----------
+// ---------- count and limits (R14) ----------
 
-/// Счёт обводки страницы в `Spent`, работа заливок кусков — в работе страницы; предел
-/// `stroke_segments` на единицу меньше счёта — отказ, ровно счёт — `Ok` с тем же счётом.
+/// The stroke count of a page in `Spent`, the work of the piece fills is in the work of the page;
+/// the limit `stroke_segments` one below the count is a refusal, exactly the count is `Ok` with the
+/// same count.
 #[test]
 fn stroke_spent_and_limits() {
     let pdf = page("0 G 3 w 1 j [2 1] 0 d 5 30 m 30 5 55 55 30 55 c S 0 w 5 5 m 55 7 l S");
@@ -1062,7 +1072,7 @@ fn stroke_spent_and_limits() {
         .spent;
     assert!(
         s.work > fills_only.work,
-        "работа кусков — в работе страницы"
+        "the work of the pieces is in the work of the page"
     );
     for (what, value) in [
         ("stroke_segments", s.stroke_segments),
@@ -1085,20 +1095,20 @@ fn stroke_spent_and_limits() {
             what: got, limit, ..
         }) = rendered(&pdf, &o)
         else {
-            panic!("предел {what}")
+            panic!("limit {what}")
         };
         assert_eq!((got, limit), (what, value - 1));
     }
     let mut o = common::gs_options(300);
     o.limits.work = s.work - 1;
     let Err(Error::Limit { what, .. }) = rendered(&pdf, &o) else {
-        panic!("предел work")
+        panic!("limit work")
     };
     assert_eq!(what, "work");
 }
 
-/// Пометка «черновик» у случая нужна и достаточна: без «черновика» помеченный —
-/// `NotReady`, прочие рендерятся.
+/// The 'draft' mark of a case is necessary and sufficient: without the 'draft' a marked one is
+/// `NotReady`, the others render.
 #[test]
 fn draft_marks_match_readiness() {
     let mut errors = Vec::new();
@@ -1110,7 +1120,7 @@ fn draft_marks_match_readiness() {
         match (case.draft, &result) {
             (true, Err(Error::NotReady(_))) | (false, Ok(_)) => {}
             (_, other) => errors.push(format!(
-                "{} (черновик: {}): {:?}",
+                "{} (draft: {}): {:?}",
                 case.name,
                 case.draft,
                 other.as_ref().map(|_| "Ok").map_err(|e| e.to_string())
@@ -1120,17 +1130,17 @@ fn draft_marks_match_readiness() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-/// Число случаев семейств не меньше брифа (A3: Л — 30, П — 15).
+/// The number of cases of the families is not less than the brief's (A3: L is 30, P is 15).
 #[test]
 fn family_sizes() {
     let all = cases::all();
     let count = |prefix: &str| all.iter().filter(|c| c.name.starts_with(prefix)).count();
     eprintln!(
-        "§15: {}, замеры: {}, Л: {}, П: {}",
+        "§15: {}, measurements: {}, L: {}, P: {}",
         count("S-"),
-        count("Т-"),
-        count("Л-"),
-        count("П-")
+        count("\u{422}-"),
+        count("\u{41b}-"),
+        count("\u{41f}-")
     );
     assert!(count("Л-") >= 30 && count("П-") >= 15);
 }

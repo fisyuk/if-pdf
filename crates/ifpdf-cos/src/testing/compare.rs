@@ -1,15 +1,16 @@
-//! Сверка выхода записи со входом (бриф S1-25, A3 (б)–(г), A4): общая для тестов
-//! `tests/save_*.rs` и стенда `save_stand`.
+//! Comparing the write output with the input (brief S1-25, A3 (b)–(d), A4): shared by the tests
+//! `tests/save_*.rs` and the stand `save_stand`.
 //!
-//! - (б) каждый живой объект входа, кроме разрешённых к отбрасыванию, есть в выходе с
-//!   тем же номером и поколением и тем же значением; у потоков словари равны без
-//!   `/Length`, данные нетронутых — побайтно; у изменённых — распакованные данные
-//!   равны данным правки; ошибка `get` входа — та же ошибка (вид и объект) в выходе;
-//! - (в) нетронутые тела — `raw` побайтно (прямые во входе и выходе) или `raw_value`
-//!   (член `/ObjStm` с одной из сторон), кроме потоков с изменённым косвенным
+//! - (b) every live object of the input, except those allowed to be dropped, is in the output with
+//!   the same number and generation and the same value; for streams the dictionaries are equal
+//!   without `/Length`, the data of the untouched ones byte for byte; for the changed ones the
+//!   decoded data equal the data of the edit; a `get` error of the input — the same error (kind and
+//!   object) in the output;
+//! - (c) untouched bodies — `raw` byte for byte (direct in the input and the output) or `raw_value`
+//!   (a compressed object of an `/ObjStm` on either side), except streams with a changed indirect
 //!   `/Length`;
-//! - (г) предупреждения выхода — подмножество предупреждений входа: структурные — по
-//!   коду, прочие — по паре «код, объект».
+//! - (d) the output warnings are a subset of the input warnings: structural ones by code, the
+//!   others by the pair 'code, object'.
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{Error, Warning};
@@ -18,7 +19,7 @@ use crate::filter::Work;
 use crate::object::{Body, Dict, ObjId, Object, Stream};
 use crate::store::{Change, Store, StreamData};
 
-/// Структурные коды: сравниваются только по коду (A3 (г)).
+/// Structural codes: compared by code only (A3 (d)).
 pub const STRUCTURAL: [&str; 11] = [
     "pdf.eof",
     "pdf.startxref",
@@ -33,21 +34,21 @@ pub const STRUCTURAL: [&str; 11] = [
     "pdf.endobj",
 ];
 
-/// Итог сверки.
+/// The result of the comparison.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Report {
-    /// Живые объекты входа, найденные в выходе.
+    /// Live objects of the input found in the output.
     pub objects: usize,
-    /// Из них нетронутые с равными байтами.
+    /// Of them the untouched ones with equal bytes.
     pub raw: usize,
-    /// Отброшенные (номера из `missing`, контейнеры `/ObjStm`).
+    /// Dropped (numbers from `missing`, `/ObjStm` containers).
     pub dropped: usize,
-    /// Исчезнувшие предупреждения по кодам.
+    /// Warnings that disappeared, by code.
     pub vanished: BTreeMap<&'static str, usize>,
 }
 
-/// Код предупреждения открытия сравнивается только по коду: структура, трейлер,
-/// секции-потоки и исходные `/ObjStm`.
+/// An open warning code is compared by code only: the structure, the trailer, stream sections and
+/// source `/ObjStm`.
 fn structural(code: &str) -> bool {
     STRUCTURAL.contains(&code)
         || code == "pdf.duplicate_key"
@@ -55,8 +56,8 @@ fn structural(code: &str) -> bool {
         || code.starts_with("pdf.flate_")
 }
 
-/// Сверить выход `output` с правленым входом `store`. `missing` — номера, которые
-/// выход может не нести (отброшенное по Р4, посчитанное вызывающим по входу).
+/// Compare the output `output` with the edited input `store`. `missing` — the numbers that the
+/// output may not carry (what was dropped by R4, counted by the caller from the input).
 pub fn compare(store: &Store, output: &File, missing: &BTreeSet<u32>) -> Result<Report, String> {
     let mut report = Report::default();
     let input = store.file();
@@ -79,7 +80,7 @@ pub fn compare(store: &Store, output: &File, missing: &BTreeSet<u32>) -> Result<
         match store.changes.get(&number) {
             Some(Change::Freed { r#gen }) => {
                 if output_live(number) == Some(*r#gen) {
-                    return Err(format!("освобождённый {number} {gen} живой в выходе"));
+                    return Err(format!("freed {number} {gen} is in use in the output"));
                 }
             }
             Some(Change::Value(value)) => {
@@ -90,8 +91,8 @@ pub fn compare(store: &Store, output: &File, missing: &BTreeSet<u32>) -> Result<
                 }
                 let parsed = output
                     .get(id)
-                    .map_err(|error| format!("изменённый {number}: {error}"))?
-                    .ok_or_else(|| format!("изменённого {number} нет в выходе"))?;
+                    .map_err(|error| format!("edited {number}: {error}"))?
+                    .ok_or_else(|| format!("edited {number} is not in the output"))?;
                 let same = match (&value.parsed.body, &parsed.body, &value.data) {
                     (Body::Object(left), Body::Object(right), _) => {
                         left == right || raised(store, number, left, right)
@@ -110,7 +111,7 @@ pub fn compare(store: &Store, output: &File, missing: &BTreeSet<u32>) -> Result<
                     _ => false,
                 };
                 if !same {
-                    return Err(format!("изменённый {number} читается иначе, чем записан"));
+                    return Err(format!("edited {number} reads differently than written"));
                 }
                 output_warnings.retain(|warning| warning.object.map(|id| id.num) != Some(number));
                 report.objects += 1;
@@ -128,7 +129,7 @@ pub fn compare(store: &Store, output: &File, missing: &BTreeSet<u32>) -> Result<
                 if store.is_service(number) || missing.contains(&number) {
                     if output_live(number).is_none() {
                         report.dropped += 1;
-                        // Предупреждения отброшенного уходят вместе с ним.
+                        // The warnings of what is dropped go with it.
                         input_warnings
                             .retain(|warning| warning.object.map(|id| id.num) != Some(number));
                         continue;
@@ -138,7 +139,7 @@ pub fn compare(store: &Store, output: &File, missing: &BTreeSet<u32>) -> Result<
                     }
                 }
                 if output_live(number) != Some(r#gen) {
-                    return Err(format!("объекта {number} {gen} нет в выходе"));
+                    return Err(format!("object {number} {gen} is not in the output"));
                 }
                 let rewritten = file.length_ref(id).is_some_and(|target| {
                     store.changes.contains_key(&target.num) || output_live(target.num).is_none()
@@ -159,18 +160,18 @@ pub fn compare(store: &Store, output: &File, missing: &BTreeSet<u32>) -> Result<
             }
         }
     }
-    // Новые живые номера выхода — только правки и новые контейнеры с потоком xref.
+    // The new live numbers of the output are only edits and new containers with an xref stream.
     for (&number, entry) in &output.index().entries {
         let live = matches!(entry, Entry::Direct { .. } | Entry::Packed { .. });
         if live && !numbers.contains(&number) && number < store.next {
-            return Err(format!("в выходе лишний живой объект {number}"));
+            return Err(format!("an extra object {number} in use in the output"));
         }
     }
     subset(&input_warnings, &output_warnings, &mut report)?;
     Ok(report)
 }
 
-/// Нетронутый объект: то же значение или та же ошибка; байты равны.
+/// An untouched object: the same value or the same error; the bytes are equal.
 fn compare_untouched(
     store: &Store,
     input: &File,
@@ -186,7 +187,7 @@ fn compare_untouched(
         (Ok(Some(left)), Ok(Some(right))) => {
             let same = match (&left.body, &right.body) {
                 (Body::Object(left), Body::Object(right)) => {
-                    // Каталог с поднятой /Version (Р12) — переписан.
+                    // A catalog with a raised /Version (R12) — rewritten.
                     rewritten_catalog = left != right && raised(store, number, left, right);
                     left == right || rewritten_catalog
                 }
@@ -196,7 +197,9 @@ fn compare_untouched(
                 _ => false,
             };
             if !same {
-                return Err(format!("объект {number} в выходе — другое значение"));
+                return Err(format!(
+                    "object {number} in the output is a different value"
+                ));
             }
             input_warnings.extend(left.warnings.iter().cloned());
             output_warnings.extend(right.warnings.iter().cloned());
@@ -204,7 +207,7 @@ fn compare_untouched(
         (Err(left), Err(right)) if same_error(&left, &right) => {}
         (left, right) => {
             return Err(format!(
-                "объект {number}: во входе {:?}, в выходе {:?}",
+                "object {number}: in the input {:?}, in the output {:?}",
                 left.map(|_| ()),
                 right.map(|_| ())
             ));
@@ -227,14 +230,14 @@ fn compare_untouched(
     match (left, right) {
         (Ok(Some(left)), Ok(Some(right))) if left == right => Ok(()),
         _ => Err(format!(
-            "байты нетронутого объекта {number} в выходе другие"
+            "the bytes of the untouched object {number} in the output are different"
         )),
     }
 }
 
-/// Каталог, чью `/Version` подняла инкрементальная запись по `require_version` (Р12):
-/// у выхода `/Version` — требуемая, у входа её нет или она ниже; без `/Version` оба
-/// каталога равны. Правка только в выходе.
+/// A catalog whose `/Version` was raised by an incremental write by `require_version` (R12): the
+/// output `/Version` is the required one, the input has none or a lower one; without `/Version`
+/// both catalogs are equal. An edit only in the output.
 fn raised(store: &Store, number: u32, input: &Object, output: &Object) -> bool {
     let Some(required) = store.required() else {
         return false;
@@ -264,7 +267,7 @@ fn raised(store: &Store, number: u32, input: &Object, output: &Object) -> bool {
     without(input) == without(output)
 }
 
-/// `/Version` каталога как версия.
+/// The `/Version` of a catalog as a version.
 fn version(object: &Object) -> Option<crate::Version> {
     let Object::Name(name) = object else {
         return None;
@@ -280,7 +283,7 @@ fn same_error(left: &Error, right: &Error) -> bool {
     left.kind == right.kind && left.object == right.object
 }
 
-/// Предупреждения выхода — подмножество предупреждений входа; исчезнувшие — по кодам.
+/// The output warnings are a subset of the input warnings; those that disappeared — by code.
 fn subset(input: &[Warning], output: &[Warning], report: &mut Report) -> Result<(), String> {
     let key = |warning: &Warning| {
         if structural(warning.code) {
@@ -293,7 +296,7 @@ fn subset(input: &[Warning], output: &[Warning], report: &mut Report) -> Result<
     let have: BTreeSet<_> = input.iter().map(key).collect();
     for warning in output {
         if !have.contains(&key(warning)) {
-            return Err(format!("у выхода новое предупреждение: {warning}"));
+            return Err(format!("the output has a new warning: {warning}"));
         }
     }
     for warning in input {
@@ -310,7 +313,7 @@ fn subset(input: &[Warning], output: &[Warning], report: &mut Report) -> Result<
     Ok(())
 }
 
-/// Словари равны без ключей `skip`.
+/// The dictionaries are equal without the keys `skip`.
 fn same_except(left: &Dict, right: &Dict, skip: &[&[u8]]) -> bool {
     let keep = |dict: &Dict| {
         dict.iter()
@@ -321,20 +324,20 @@ fn same_except(left: &Dict, right: &Dict, skip: &[&[u8]]) -> bool {
     keep(left) == keep(right)
 }
 
-/// Распакованные данные потока выхода.
+/// The decoded data of the output stream.
 fn decoded(file: &File, stream: &Stream, work: &mut Work) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     file.decode(stream, usize::MAX, work, |block| {
         out.extend_from_slice(block)
     })
-    .map_err(|error| format!("поток выхода не распаковывается: {error}"))?;
+    .map_err(|error| format!("the output stream does not decompress: {error}"))?;
     Ok(out)
 }
 
-/// Кандидаты линеаризации входа по правилам Р4, без проверки ссылок: словарь —
-/// живое прямое тело с наименьшим смещением в первых 1 024 байтах со словарём
-/// `/Linearized`; hint-потоки — живые прямые потоки на смещениях `/H`; их косвенный
-/// `/Length` внутри диапазона `/H`.
+/// Linearization candidates of the input by the rules of R4, without checking references: the
+/// dictionary is the live direct body with the smallest offset in the first 1 024 bytes with a
+/// `/Linearized` dictionary; the hint streams are live direct streams at the offsets of `/H`; their
+/// indirect `/Length` is inside the range of `/H`.
 pub fn linearization(file: &File) -> BTreeSet<u32> {
     let mut found = BTreeSet::new();
     let entries = &file.index().entries;
@@ -386,7 +389,8 @@ pub fn linearization(file: &File) -> BTreeSet<u32> {
     found
 }
 
-/// Запись и сверка: вход, правка, запись, открытие выхода с теми же пределами, сверка.
+/// Write and compare: the input, an edit, a write, opening the output with the same limits, the
+/// comparison.
 pub struct Roundtrip {
     pub store: Store,
     pub saved: crate::write::Saved,
@@ -394,17 +398,17 @@ pub struct Roundtrip {
     pub report: Report,
 }
 
-/// Отказ [`roundtrip`].
+/// A refusal of [`roundtrip`].
 #[derive(Debug)]
 pub enum Failure {
-    /// Открытие входа, правка или запись.
+    /// Opening the input, an edit or the write.
     Save(Error),
-    /// Выход не открывается или не сходится со входом.
+    /// The output does not open or does not match the input.
     Check(String),
 }
 
 impl Failure {
-    /// Ошибка записи; иначе `None`.
+    /// A write error; otherwise `None`.
     pub fn save(self) -> Option<Error> {
         match self {
             Self::Save(error) => Some(error),
@@ -413,8 +417,8 @@ impl Failure {
     }
 }
 
-/// Открыть `bytes` с `limits`, править `edit`, записать с `options`, открыть выход
-/// теми же пределами и сверить (`missing` — разрешённое к отбрасыванию).
+/// Open `bytes` with `limits`, edit with `edit`, write with `options`, open the output with the
+/// same limits and compare (`missing` — what is allowed to be dropped).
 pub fn roundtrip_with(
     bytes: &[u8],
     limits: &crate::Limits,
@@ -438,7 +442,7 @@ pub fn roundtrip_with(
     })
 }
 
-/// [`roundtrip_with`] с пределами по умолчанию.
+/// [`roundtrip_with`] with the default limits.
 pub fn roundtrip(
     bytes: &[u8],
     options: &crate::write::SaveOptions,
@@ -448,8 +452,8 @@ pub fn roundtrip(
     roundtrip_with(bytes, &crate::Limits::default(), options, missing, edit)
 }
 
-/// Пробная правка A4: новый поток `Plain` и ключ `/PDFEProbe` в каталоге со ссылкой на
-/// него. Ошибка `get` каталога — та же ошибка.
+/// The trial edit A4: a new `Plain` stream and the key `/PDFEProbe` in the catalog with a reference
+/// to it. A `get` error of the catalog is the same error.
 pub fn probe(store: &mut Store) -> Result<ObjId, Error> {
     let root = store
         .root()

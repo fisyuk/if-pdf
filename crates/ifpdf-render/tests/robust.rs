@@ -1,4 +1,4 @@
-//! A6: устойчивость (бриф S1-14). Без паники, итог — `Ok` или `Err`.
+//! A6: robustness (brief S1-14). No panic, the outcome is `Ok` or `Err`.
 
 mod common;
 
@@ -7,7 +7,7 @@ use common::*;
 use ifpdf_model::{Bytes, Document, Limits};
 use ifpdf_render::{Error, Options, render};
 
-/// Рендер первой страницы: открытие и рендер могут отказать, но не упасть.
+/// Render of the first page: opening and rendering may refuse, but not crash.
 fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).ok()?;
     let page = doc.page(1)?.ok()?;
@@ -18,9 +18,8 @@ fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
     )
 }
 
-/// 100 000 случайных путей: по 10 на страницу 20 × 20 pt, разрешения 72 и 150.
-/// Страницы с обводкой рисуются (бриф S1-24, Р12: до неё — `NotReady`): `Ok`, предел
-/// рендера или ошибка интерпретатора.
+/// 100 000 random paths: 10 per page of 20 × 20 pt, resolutions 72 and 150. Pages with a stroke are
+/// drawn (brief S1-24, R12: before it — `NotReady`): `Ok`, a render limit or an interpreter error.
 #[test]
 fn random_paths() {
     let mut rng = Lcg(0x5114_a6a6);
@@ -38,10 +37,10 @@ fn random_paths() {
             content.push_str("Q ");
         }
         let mut options = common::gs_options(if k % 2 == 0 { 72 } else { 150 });
-        // Каждая четвёртая — «черновиком».
+        // Every fourth one — as a 'draft'.
         options.draft = k % 4 == 3;
         let bytes = Pdf::new("0 0 20 20", &content).bytes();
-        let result = exercise(&bytes, &options).expect("файл открывается");
+        let result = exercise(&bytes, &options).expect("the file opens");
         match result {
             Ok(_) => {
                 ok += 1;
@@ -58,15 +57,15 @@ fn random_paths() {
             Err(_) => {}
         }
     }
-    eprintln!("отрисовано {ok}, из них с обводкой {stroked}");
+    eprintln!("drawn {ok}, of them with a stroke {stroked}");
     assert!(
         ok > 1000 && stroked > 500,
-        "отрисовано {ok}, с обводкой {stroked}"
+        "drawn {ok}, with a stroke {stroked}"
     );
 }
 
-/// Замены байта распакованного содержимого: 10 000 позиций на файл у пяти файлов
-/// синтетики.
+/// Replacements of a byte of the decoded content: 10 000 positions per file for five files of the
+/// synthetics.
 #[test]
 fn byte_replacements() {
     let files = BYTE_FILES;
@@ -83,13 +82,13 @@ fn byte_replacements() {
     }
 }
 
-/// «Черновик» `prod-1…3` при 72 и 300 dpi — `Ok`, два прогона одинаковы, пластины по
-/// составу как у gs (бриф S1-15, A4). Нужен `corpus-private/prod/`.
+/// The 'draft' of `prod-1…3` at 72 and 300 dpi — `Ok`, two runs are equal, the plates by
+/// composition as in gs (brief S1-15, A4). Needs `corpus-private/prod/`.
 #[test]
 #[ignore]
 fn draft_of_prod_files() {
     let root = gsref::cli::main_checkout()
-        .expect("основная копия")
+        .expect("main copy")
         .join("corpus-private/prod");
     let mut files: Vec<_> = std::fs::read_dir(&root)
         .expect("corpus-private/prod")
@@ -112,21 +111,22 @@ fn draft_of_prod_files() {
                 let (a, b) = match (a, b) {
                     (Ok(a), Ok(b)) => (a, b),
                     (Err(Error::Limit { what, .. }), _) => {
-                        panic!("prod-{}: стр. {number}, {dpi} dpi: предел {what}", k + 1)
+                        panic!("prod-{}: p. {number}, {dpi} dpi: limit {what}", k + 1)
                     }
                     (Err(e), _) | (_, Err(e)) => {
-                        panic!("prod-{}: стр. {number}, {dpi} dpi: {}", k + 1, e.code())
+                        panic!("prod-{}: p. {number}, {dpi} dpi: {}", k + 1, e.code())
                     }
                 };
                 assert_eq!(
                     plates_hash(&to_gsref(&a.plates)),
                     plates_hash(&to_gsref(&b.plates)),
-                    "prod-{}: стр. {number}, {dpi} dpi",
+                    "prod-{}: p. {number}, {dpi} dpi",
                     k + 1
                 );
-                // Бриф S1-15, A4: пластины плашек по составу как у gs (`tiffsep`, рецепт
-                // эталона; эталон — по одному процессу gs, из кеша `gsref`). Имена — только
-                // в сравнении, в выводе — счёт.
+                // Brief S1-15, A4: the plates of spot colourants by composition as in gs
+                // (`tiffsep`, the recipe of the reference; the reference — one gs process at a
+                // time, from the `gsref` cache). The names — only in the comparison, the output has
+                // the count.
                 let ours: Vec<Vec<u8>> = to_gsref(&a.plates)
                     .plates
                     .iter()
@@ -142,22 +142,18 @@ fn draft_of_prod_files() {
                 recipe.profiles = Some(Set::Gsref.recipe());
                 let (reference, complaint) =
                     gsref::reference(&cache, &input, number as u32, &recipe).unwrap_or_else(|e| {
-                        panic!(
-                            "prod-{}: стр. {number}, {dpi} dpi: нет эталона {e:?}",
-                            k + 1
-                        )
+                        panic!("prod-{}: p. {number}, {dpi} dpi: no reference {e:?}", k + 1)
                     });
                 let theirs: Vec<Vec<u8>> =
                     reference.plates.iter().map(|p| p.name.clone()).collect();
                 assert_eq!(
                     ours,
                     theirs,
-                    "prod-{}: стр. {number}, {dpi} dpi: пластины не как у gs",
+                    "prod-{}: p. {number}, {dpi} dpi: the plates are not as in gs",
                     k + 1
                 );
                 eprintln!(
-                    "prod-{}: стр. {number}, {dpi} dpi — Ok, пропущено задач {}, пластин {} как \
-                     у gs (жалоба gs: {complaint})",
+                    "prod-{}: p. {number}, {dpi} dpi — Ok, tasks skipped {}, plates {} as in gs (gs complaint: {complaint})",
                     k + 1,
                     a.skipped.len(),
                     ours.len()
@@ -167,11 +163,11 @@ fn draft_of_prod_files() {
     }
 }
 
-// ---------- A6 (бриф S1-15): случайные пространства ----------
+// ---------- A6 (brief S1-15): random spaces ----------
 
-/// 3 000 страниц по четыре случайных пространства (имена DeviceN, базы Indexed,
-/// вложенные запасные), заливки случайным числом компонент, оверпринт и намерения;
-/// каждая четвёртая — «черновиком». Без паники: итог `Ok` или `Err`.
+/// 3 000 pages of four random spaces each (DeviceN names, Indexed bases, nested alternates), fills
+/// with a random number of components, overprint and intents; every fourth one — as a 'draft'. No
+/// panic: the outcome is `Ok` or `Err`.
 #[test]
 fn random_spaces() {
     let mut rng = Lcg(0x5115_a6c5);
@@ -215,6 +211,6 @@ fn random_spaces() {
             None => {}
         }
     }
-    eprintln!("случайные пространства: Ok {ok}, отказов {refused}");
-    assert!(ok > 300 && refused > 300, "Ok {ok}, отказов {refused}");
+    eprintln!("random spaces: Ok {ok}, refusals {refused}");
+    assert!(ok > 300 && refused > 300, "Ok {ok}, refusals {refused}");
 }

@@ -1,8 +1,8 @@
-//! Boxes, annotations against boxes and `ViewerPreferences` (brief S1-53 П3в–П6, A1–A4):
-//! 15930-7 §6.12, 6.17, 6.21. Pages are the leaves of the walk's page tree
-//! ([`Facts::objects`]); their dictionaries, ancestors and annotations are read through
-//! `Document::get`. `TrimBox`, `ArtBox` and `BleedBox` count only when explicit on the leaf;
-//! `MediaBox` and `CropBox` are inherited (T11; PDF Reference 1.6, table 3.27).
+//! Boxes, annotations against boxes and `ViewerPreferences` (brief S1-53 P3v–P6, A1–A4): 15930-7
+//! §6.12, 6.17, 6.21. Pages are the leaves of the walk's page tree ([`Facts::objects`]); their
+//! dictionaries, ancestors and annotations are read through `Document::get`. `TrimBox`, `ArtBox`
+//! and `BleedBox` count only when explicit on the leaf; `MediaBox` and `CropBox` are inherited
+//! (T11; PDF Reference 1.6, table 3.27).
 use std::collections::BTreeMap;
 
 use ifpdf_conform::{Cause, Collector, Level, Place};
@@ -23,7 +23,7 @@ const TOLERANCE: f64 = 0.001;
 /// `ViewerPreferences` keys of 15930-7 §6.21.
 const VIEW_KEYS: [&str; 4] = ["ViewArea", "ViewClip", "PrintArea", "PrintClip"];
 
-/// Normalised rectangle `[llx lly urx ury]` (T11).
+/// Normalized rectangle `[llx lly urx ury]` (T11).
 #[derive(Clone, Copy, Debug)]
 struct Rect([f64; 4]);
 

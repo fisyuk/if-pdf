@@ -1,4 +1,4 @@
-//! Таблицы «`/Contents`», «`/Annots`» и «Показ аннотации при печати» брифа.
+//! The tables '`/Contents`', '`/Annots`' and 'Annotation display in print' of the brief.
 use ifpdf_model::Document;
 
 use super::Step as S;
@@ -6,11 +6,11 @@ use super::cases::{CLEAN, Case, NONE, UNMEASURED, same};
 use super::page_cases::first;
 use super::{Expect, MARK, build, objects, stream};
 
-/// Пурпурный квадрат внешнего вида аннотации.
+/// The magenta square of an annotation appearance.
 pub const MAGENTA: &str = "0 1 0 0 k 0 0 20 20 re f";
 
-/// Каталог с ключами `catalog`, корень 2, страница 3 с телом `page`, содержимое 4 и
-/// тела `extra`.
+/// A catalog with the keys `catalog`, root 2, page 3 with the body `page`, content 4 and the bodies
+/// `extra`.
 pub fn with_page(catalog: &str, page: &str, extra: &[(u32, &str)], free: &[u32]) -> Vec<u8> {
     let mut list = vec![
         (1, format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>")),
@@ -199,12 +199,12 @@ pub fn contents() -> Vec<Case> {
     ]
 }
 
-/// Внешний вид: пурпурный квадрат.
+/// An appearance: a magenta square.
 fn ap() -> String {
     stream("/Type /XObject /Subtype /Form /BBox [0 0 20 20]", MAGENTA)
 }
 
-/// Страница с `/Annots {annots}` и телами `extra`; внешний вид — объект 6.
+/// A page with `/Annots {annots}` and the bodies `extra`; the appearance is object 6.
 fn annotated(catalog: &str, annots: &str, extra: &[(u32, &str)], free: &[u32]) -> Vec<u8> {
     let appearance = ap();
     let mut all = vec![(6, appearance.as_str())];
@@ -217,7 +217,7 @@ fn annotated(catalog: &str, annots: &str, extra: &[(u32, &str)], free: &[u32]) -
     )
 }
 
-/// Аннотация 5 с ключами `keys` и внешним видом 6.
+/// Annotation 5 with the keys `keys` and the appearance 6.
 fn note(keys: &str) -> String {
     format!("<< /Type /Annot {keys} /Rect [50 40 70 60] /AP << /N 6 0 R >> >>")
 }
@@ -390,8 +390,8 @@ pub fn annots() -> Vec<Case> {
     ]
 }
 
-/// Строка «Показ»: аннотация 5 с ключами `keys`; `printed` — ожидание модели, `ink` —
-/// Ghostscript по брифу.
+/// A 'Pokaz' row: annotation 5 with the keys `keys`; `printed` is the model's expectation, `ink`
+/// — Ghostscript by the brief.
 fn shown(
     name: &'static str,
     keys: &str,
@@ -441,7 +441,7 @@ const ANNOTS: &[(S, &str)] = &[(S::Annots, "pdf.annots")];
 const READING: &[(S, &str)] = &[(S::Annots, "pdf.gs_reading")];
 const BY_STANDARD: &[(S, &str)] = &[(S::Annots, "pdf.by_standard")];
 const ANNOTS_LIMIT: &[(S, &str)] = &[(S::Annots, "pdf.annots"), (S::Annots, "pdf.gs_limit")];
-// Бриф S1-21, Р2: у печатной аннотации с битом NoZoom — ещё `pdf.gs_reading`.
+// Brief S1-21, R2: a printable annotation with the NoZoom bit — also `pdf.gs_reading`.
 const ANNOTS_ZOOM: &[(S, &str)] = &[(S::Annots, "pdf.annots"), (S::Annots, "pdf.gs_reading")];
 const ANNOTS_LIMIT_ZOOM: &[(S, &str)] = &[
     (S::Annots, "pdf.annots"),
@@ -449,7 +449,7 @@ const ANNOTS_LIMIT_ZOOM: &[(S, &str)] = &[
     (S::Annots, "pdf.gs_reading"),
 ];
 
-/// Подтипы табл. 169, кроме Square, Popup, Widget и 3D, — со своими строками.
+/// The subtypes of Table 169, except Square, Popup, Widget and 3D, — with their own rows.
 const SUBTYPES: [&str; 22] = [
     "Text",
     "Link",
@@ -518,7 +518,7 @@ pub fn printing() -> Vec<Case> {
         ),
         shown("popup_0", "/Subtype /Popup /F 0", false, false, NONE),
         shown("popup_print", "/Subtype /Popup /F 4", false, false, NONE),
-        // Бриф S1-21, Р2: 3D без Print не печатается (табл. 165); gs печатает.
+        // Brief S1-21, R2: 3D without Print is not printed (Table 165); gs prints.
         shown("3D_0", "/Subtype /3D /F 0", false, true, BY_STANDARD),
         shown("3D_4", "/Subtype /3D /F 4", true, true, NONE),
         shown("3d_32", "/Subtype /3D /F 32", false, true, BY_STANDARD),
@@ -674,8 +674,8 @@ pub fn printing() -> Vec<Case> {
             false,
             ANNOTS,
         ),
-        // Вне рабочего диапазона Ghostscript: gs не печатает (integer overflowed),
-        // модель читает младшие 32 бита — `Print`.
+        // Outside the Ghostscript working range: gs does not print (integer overflowed), the model
+        // reads the low 32 bits — `Print`.
         shown_with(
             "f_2p32_4",
             "",
@@ -767,7 +767,7 @@ pub fn printing() -> Vec<Case> {
     cases
 }
 
-/// Ожидаемый вид строки «Отбор».
+/// The expected appearance of a 'Otbor' row.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Shown {
     Stream,
@@ -775,8 +775,8 @@ enum Shown {
     Empty,
 }
 
-/// Строка «Отбор» (бриф S1-21, Р2): аннотация 5 с телом `body` на странице `page`;
-/// кроме печати — вид, починка gs и неготовое «R11+».
+/// A 'Otbor' row (brief S1-21, R2): annotation 5 with the body `body` on the page `page`;
+/// besides print — the appearance, the gs repair and the not-ready 'R11+'.
 #[allow(clippy::too_many_arguments)]
 fn selected(
     name: &'static str,
@@ -806,12 +806,12 @@ fn selected(
                 ifpdf_model::Appearance::Empty => Shown::Empty,
             };
             same("вид", shown, view)?;
-            same("починка gs", annotation.repair().is_some(), repair)?;
+            same("gs repair", annotation.repair().is_some(), repair)?;
             same("R11+", annotation.pending(), pending)
         })
 }
 
-/// Строки «Отбор» брифа S1-21 (Р2; замер З2, `docs/tasks/S1-21/measurements.md`).
+/// The 'Otbor' rows of brief S1-21 (R2; measurement Z2, `docs/tasks/S1-21/measurements.md`).
 fn selection() -> Vec<Case> {
     use ifpdf_model::Pending;
     let none = Pending::default();

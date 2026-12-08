@@ -1,13 +1,13 @@
-//! Ячейка обводки узором-плиткой у текста (бриф S1-73 П2, Т3): видимый текст, не Type 3,
-//! `Tr` 1, 2, 5, 6, цвет обводки — плитка. Ячейка обводки идёт после рисования обводки
-//! пачки; у `Tr` 2, 6 по стандарту пачка — глиф, в режиме gs — показ.
+//! A tiling pattern stroke cell for text (brief S1-73 P2, T3): visible text, not Type 3, `Tr` 1, 2,
+//! 5, 6, the stroke colour is a tile. The stroke cell comes after the drawing of the batch stroke;
+//! for `Tr` 2, 6 by the standard a batch is a glyph, in gs mode a show.
 mod common;
 
 use common::*;
 use ifpdf_content::{Flow, Interpreter, Options, Paint, PaintKind, Scope, Sink, Tiling};
 
-/// Что видит приёмник вне ячеек: рисование текста (`Tr` на момент рисования, число
-/// глифов) и вопрос о плитках ячейки (обводки или заливки).
+/// What the sink sees outside cells: the text drawing (`Tr` at the moment of drawing, the number of
+/// glyphs) and the question about the tiles of a cell (stroke or fill).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ev {
     Text(u8, usize),
@@ -56,8 +56,7 @@ const DESCRIPTOR: &[u8] =
 const FONT: &str = "<</Type /Font /Subtype /TrueType /BaseFont /X /FirstChar 65 /LastChar 67 \
     /Widths [500 500 500] /FontDescriptor 30 0 R>>";
 
-/// Ячейка узора-плитки: квадрат в пространстве `space` (имя `/CSA` — своё или
-/// унаследованное).
+/// A tiling pattern cell: a square in the space `space` (the name `/CSA` is its own or inherited).
 fn cell(body: &[u8], resources: &str) -> Vec<u8> {
     stream(
         format!(
@@ -69,7 +68,7 @@ fn cell(body: &[u8], resources: &str) -> Vec<u8> {
     )
 }
 
-/// Страница: `content` со шрифтом `/F`, узорами `/P` (обводка) и `/Q` (заливка).
+/// A page: `content` with the font `/F`, the patterns `/P` (stroke) and `/Q` (fill).
 fn page(content: &str) -> Vec<u8> {
     Page::new(
         content.as_bytes(),
@@ -89,12 +88,12 @@ fn page(content: &str) -> Vec<u8> {
 fn order(bytes: &[u8], gs_mode: bool) -> Vec<Ev> {
     let doc = open(bytes);
     let mut interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
     interpreter.set_gs_mode(gs_mode);
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let page = doc.page(1).expect("page 1").expect("page");
     let mut sink = Order::default();
-    interpreter.run(&page, &mut sink).expect("страница идёт");
+    interpreter.run(&page, &mut sink).expect("the page runs");
     assert_eq!(sink.depth, 0);
     sink.events
 }
@@ -106,8 +105,8 @@ fn shown(colors: &str, mode: u8) -> String {
     format!("{colors} BT /F 10 Tf {mode} Tr 10 10 Td (ABC) Tj ET")
 }
 
-/// `Tr` 1, 5: ячейка обводки после пачки — показ целиком, в обоих режимах; заливка
-/// узором при `Tr` 1, 5 ячейки не даёт.
+/// `Tr` 1, 5: the stroke cell after the batch is the whole show, in both modes; a pattern fill at
+/// `Tr` 1, 5 gives no cell.
 #[test]
 fn stroke_cell_after_batch_for_tr_1_5() {
     for mode in [1, 5] {
@@ -123,7 +122,7 @@ fn stroke_cell_after_batch_for_tr_1_5() {
     }
 }
 
-/// Обводка сплошным цветом и режимы без обводки — без ячейки обводки.
+/// A stroke with a solid colour and modes without a stroke have no stroke cell.
 #[test]
 fn no_stroke_cell_without_tiling_stroke() {
     for (colors, mode) in [
@@ -141,8 +140,8 @@ fn no_stroke_cell_without_tiling_stroke() {
     }
 }
 
-/// `Tr` 2, 6 по стандарту — по глифу: заливка, [ячейка заливки], обводка, ячейка
-/// обводки, следующий глиф. В режиме gs — показом.
+/// `Tr` 2, 6 by the standard go by glyph: the fill, [the fill cell], the stroke, the stroke cell,
+/// the next glyph. In gs mode by the show.
 #[test]
 fn tr_2_6_order_by_glyph_and_by_show_in_gs_mode() {
     let stroke = |r| [Ev::Text(r, 1), Ev::Cell { stroke: true }];
@@ -160,7 +159,7 @@ fn tr_2_6_order_by_glyph_and_by_show_in_gs_mode() {
         assert_eq!(
             order(&page(&shown(STROKE, mode)), true),
             [Ev::Text(mode, 3), Ev::Cell { stroke: true }],
-            "Tr {mode}, режим gs"
+            "Tr {mode}, gs mode"
         );
         assert_eq!(
             order(&page(&shown(&format!("{FILL} {STROKE}"), mode)), true),
@@ -170,23 +169,23 @@ fn tr_2_6_order_by_glyph_and_by_show_in_gs_mode() {
                 Ev::Text(1, 3),
                 Ev::Cell { stroke: true },
             ],
-            "Tr {mode}, режим gs"
+            "Tr {mode}, gs mode"
         );
     }
 }
 
-/// Невидимый текст (`/OC` выключен) и глиф Type 3 — без ячейки обводки.
+/// Invisible text (`/OC` off) and a Type 3 glyph have no stroke cell.
 ///
-/// The Type 3 page shows `(AB)`: code 66 has no `CharProcs` entry, so the batch reaches the
-/// final `flush` of the show, where the Type 3 condition alone decides (a code with a glyph
-/// procedure is flushed in the Type 3 branch of `resume`, which drops the result).
+/// The Type 3 page shows `(AB)`: code 66 has no `CharProcs` entry, so the batch reaches the final
+/// `flush` of the show, where the Type 3 condition alone decides (a code with a glyph procedure is
+/// flushed in the Type 3 branch of `resume`, which drops the result).
 #[test]
 fn hidden_and_type3_text_give_no_stroke_cell() {
     for mode in [1, 2] {
         let hidden = format!("/OC /oc1 BDC {} EMC", shown(STROKE, mode));
         assert!(
             !order(&page(&hidden), false).contains(&Ev::Cell { stroke: true }),
-            "скрытый, Tr {mode}"
+            "hidden, Tr {mode}"
         );
         let type3 = Page::new(
             format!("{STROKE} BT /T 10 Tf {mode} Tr 10 10 Td (AB) Tj ET").as_bytes(),
@@ -209,8 +208,9 @@ fn hidden_and_type3_text_give_no_stroke_cell() {
     }
 }
 
-/// Ячейка обводки берёт `/CSA` из ресурсов формы, где показан текст: краски у
-/// `Repeats::Inks` и `Repeats::Census` (пропуск повторов) — те же, что у `Repeats::Run`.
+/// The stroke cell takes `/CSA` from the resources of the form where the text is shown: the
+/// colourants of `Repeats::Inks` and `Repeats::Census` (repeat skipping) are the same as those of
+/// `Repeats::Run`.
 #[test]
 fn repeats_through_stroke_cell_keep_inks_equal_to_run() {
     let form_with = |mode: u8, name: &str, c1: &str| {
@@ -237,9 +237,9 @@ fn repeats_through_stroke_cell_keep_inks_equal_to_run() {
     .bytes();
     let doc = open(&bytes);
     let interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let page = doc.page(1).expect("page 1").expect("page");
     let run = interpreter
         .run_measured(&page, &mut Order::default())
         .0
@@ -252,7 +252,7 @@ fn repeats_through_stroke_cell_keep_inks_equal_to_run() {
     assert_eq!(
         spots(&run),
         ["SpotB", "SpotC"],
-        "краски ячейки обводки по кадру формы: {:?}",
+        "the colourants of the stroke cell by the form frame: {:?}",
         run.warnings
     );
     assert_eq!(inks.inks, run.inks);

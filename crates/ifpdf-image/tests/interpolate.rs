@@ -1,8 +1,8 @@
-//! `/Interpolate` точно по `research/24` §4.4 (вариант (А) брифа S1-17, решение Ильи
-//! 2026-11-28) — случаи §9 I1–I27 без gs: вход фильтра и число на выходе — `ifpdf-image`
-//! (п. 1, п. 6), прямоугольник и фильтр — `ifpdf-raster` (§4.2, п. 2–5, 8), цвет —
-//! `ifpdf-color::quant` (DeviceGray — K-кривая, DeviceCMYK — путь K, §3.6). Столбец
-//! «Ожидается» §9 — замер gs 10.08.0.
+//! `/Interpolate` exactly by `research/24` §4.4 (variant (A) of the brief S1-17, Ilya's decision of
+//! 2026-11-28): the cases of §9 I1–I27 without gs: the filter input and the number at the output
+//! are `ifpdf-image` (item 1, item 6), the rectangle and the filter are `ifpdf-raster` (§4.2, items
+//! 2–5, 8), the colour is `ifpdf-color::quant` (DeviceGray is the K curve, DeviceCMYK is the K
+//! path, §3.6). The 'Expected' column of §9 is a gs 10.08.0 measurement.
 
 use ifpdf_color::quant::{Intent, cmyk, eight, gray_k};
 use ifpdf_image::{Decode, Rules};
@@ -12,7 +12,7 @@ use ifpdf_raster::image::{
     Rules as GeomRules, Target,
 };
 
-/// CTM одного `cm` на базовой матрице страницы 72 dpi (§2.1).
+/// The CTM of one `cm` on the page base matrix at 72 dpi (§2.1).
 fn page_ctm(cm: [f64; 6], height: f64) -> [f32; 6] {
     let hpx = (f64::from(height as f32) + 0.5).floor();
     let [a, b, c, d, e, f] = cm.map(|v| f64::from(v as f32));
@@ -26,7 +26,7 @@ fn page_ctm(cm: [f64; 6], height: f64) -> [f32; 6] {
     ]
 }
 
-/// Пространство случая.
+/// The space of the case.
 #[derive(Clone, Copy, PartialEq)]
 enum Space {
     Gray,
@@ -39,19 +39,19 @@ struct Case {
     h: u32,
     bits: u8,
     space: Space,
-    /// Данные по строкам.
+    /// The data by rows.
     data: Vec<Vec<u8>>,
-    /// Пары `/Decode` по компонентам; одна пара — у всех.
+    /// The `/Decode` pairs by component; one pair applies to all.
     decode: Vec<(f32, f32)>,
     /// `/Interpolate`.
     interp: bool,
     cm: [f64; 6],
     page: (u32, u32),
-    /// Ожидаемая пластина K `tiffsep` («x… y…: строки» или пусто).
+    /// The expected `tiffsep` K plate ('x… y…: rows' or empty).
     k: &'static str,
-    /// Значение пластин C, M, Y `tiffsep` у закрашенных пикселей (CMYK).
+    /// The value of the `tiffsep` C, M, Y plates at the painted pixels (CMYK).
     cmy: Option<u8>,
-    /// Пластина K `psdcmyk16` по строке прямоугольника, если в §9 дана.
+    /// The `psdcmyk16` K plate by a row of the rectangle, if §9 gives it.
     k16: Option<Vec<u16>>,
 }
 
@@ -81,7 +81,7 @@ fn gray(
     }
 }
 
-/// CMYK 2×1 с C = M = Y = 0 и K строки `k_samples` (отсчёты по `bits`).
+/// CMYK 2×1 with C = M = Y = 0 and K of the row `k_samples` (samples by `bits`).
 fn cmyk_case(
     id: &'static str,
     bits: u8,
@@ -130,7 +130,7 @@ fn cmyk_case(
     }
 }
 
-/// Пластина `tiffsep` по строке «x0–1 y0–1: DF 9F / 5F 1F».
+/// The `tiffsep` plate by the row 'x0–1 y0–1: DF 9F / 5F 1F'.
 fn expected(text: &str, width: u32, height: u32) -> Vec<u8> {
     let mut plate = vec![0u8; (width * height) as usize];
     let range = |t: &str| -> u32 { t.split_once('–').map_or(t, |(a, _)| a).parse().unwrap() };
@@ -150,12 +150,12 @@ fn expected(text: &str, width: u32, height: u32) -> Vec<u8> {
     plate
 }
 
-/// Пластины K (16 бит) и C (16 бит, у CMYK — та же для M и Y) страницы.
+/// The K plates (16 bits) and C (16 bits, for CMYK the same for M and Y) of the page.
 fn render(c: &Case, rules: &Rules, filter_rules: &FilterRules) -> (Vec<u16>, Vec<u16>) {
     render_with(c, rules, filter_rules, &GeomRules::default())
 }
 
-/// Цвет пикселя: DeviceGray — K-кривая, DeviceCMYK — путь K (§3.6); C, M, Y — по C.
+/// The pixel colour: DeviceGray is the K curve, DeviceCMYK is the K path (§3.6); C, M, Y by C.
 fn paint(c: &Case, k: &mut [u16], cyan: &mut [u16], at: usize, numbers: impl Fn(usize) -> f32) {
     if c.space == Space::Gray {
         k[at] = gray_k(numbers(0), Intent::RelativeColorimetric);
@@ -165,7 +165,7 @@ fn paint(c: &Case, k: &mut [u16], cyan: &mut [u16], at: usize, numbers: impl Fn(
     }
 }
 
-/// Как [`render`], с правилами геометрии `geom`. Без интерполяции (§4.1) — выборка §2.
+/// As [`render`], with the geometry rules `geom`. Without interpolation (§4.1) the sampling of §2.
 fn render_with(
     c: &Case,
     rules: &Rules,
@@ -475,7 +475,7 @@ fn cases() -> Vec<Case> {
     all
 }
 
-/// Случаи, расходящиеся с §9 при правилах `rules` и `filter_rules`.
+/// The cases that differ from §9 under the rules `rules` and `filter_rules`.
 fn failures(rules: &Rules, filter_rules: &FilterRules) -> Vec<String> {
     let mut out = Vec::new();
     for c in cases() {
@@ -499,15 +499,15 @@ fn failures(rules: &Rules, filter_rules: &FilterRules) -> Vec<String> {
     out
 }
 
-/// §9 I1–I27 (кроме масок I7, I8, I28 и случаев без интерполяции): пластины `tiffsep`,
-/// а где §9 их даёт — и `psdcmyk16`.
+/// §9 I1–I27 (except the masks I7, I8, I28 and the cases without interpolation): the `tiffsep`
+/// plates, and where §9 gives them, `psdcmyk16` too.
 #[test]
 fn section_9_interpolation_cases_match_ghostscript() {
     let report = failures(&Rules::gs(), &FilterRules::default());
     assert!(report.is_empty(), "{}", report.join("\n"));
 }
 
-/// A2 (вариант (А)): откат правила валит случаи, которые его ловят.
+/// A2 (variant (A)): a rollback of the rule fails the cases that catch it.
 #[test]
 fn interpolation_rollbacks_fail_their_cases() {
     let ids = |rules: &Rules, filter: &FilterRules| -> Vec<String> {
@@ -524,40 +524,40 @@ fn interpolation_rollbacks_fail_their_cases() {
     };
     let has = |got: &[String], id: &str| got.iter().any(|g| g == id);
     let step = off(|r| r.step_downscale = false);
-    // I15 (рампа ×⅓) растянутый Митчелл не отличает от ступеньки: рампа линейна.
-    assert!(has(&step, "I9") && has(&step, "I14"), "ступенька: {step:?}");
+    // I15 (ramp ×⅓): a stretched Mitchell filter cannot tell it from a step: a ramp is linear.
+    assert!(has(&step, "I9") && has(&step, "I14"), "step: {step:?}");
     let byte = off(|r| r.byte_between = false);
-    assert!(has(&byte, "I23"), "байт: {byte:?}");
+    assert!(has(&byte, "I23"), "byte: {byte:?}");
     let fma = off(|r| r.fma = false);
     assert!(has(&fma, "I21"), "FMA: {fma:?}");
     let unit = off(|r| r.unit_axis = false);
-    assert!(has(&unit, "I18"), "ось 1:1: {unit:?}");
+    assert!(has(&unit, "I18"), "1:1 axis: {unit:?}");
     let carry = off(|r| r.error_carry = false);
     assert!(
         has(&carry, "I16") && has(&carry, "I20"),
-        "перенос ошибки: {carry:?}"
+        "error carry: {carry:?}"
     );
-    // Ошибки gs «ст.» (Р5): 16 бит — I24, I25; таблица 16 чисел — I26, I27. По умолчанию
-    // теперь — «ст.» (решение 2026-11-29 «стандарт сильнее gs»): эти случаи — известное
-    // расхождение с gs.
+    // The gs errors, 'standard' (R5): 16 bits are I24, I25; a table of 16 numbers is I26, I27. The
+    // default is now 'standard' (decision 2026-11-29 'the standard beats gs'): these cases are a
+    // known divergence from gs.
     let standard = |f: fn(&mut Rules)| {
         let mut rules = Rules::gs();
         f(&mut rules);
         ids(&rules, &gs)
     };
     let d16 = standard(|r| r.interp_decode16 = false);
-    assert!(has(&d16, "I24") && has(&d16, "I25"), "16 бит: {d16:?}");
+    assert!(has(&d16, "I24") && has(&d16, "I25"), "16 bits: {d16:?}");
     let table = standard(|r| r.interp_table16 = false);
     assert!(
         has(&table, "I26") && has(&table, "I27"),
-        "таблица 16 чисел: {table:?}"
+        "table of 16 numbers: {table:?}"
     );
 }
 
-/// `ImageMask` с `/Interpolate` (§4.3, §4.4 п. 7): I7 — s = 4 > 2: сглаживающее
-/// увеличение маски и маска 4w × 4h с выходом ровно 4w × 4h — ближайший сосед;
-/// I8 и I28 — s ≤ 2: покрытие фильтра (вход: красящий отсчёт 255) и смешение с цветом
-/// заливки на пустой пластине (K 1 → 65 535, K 0,5 → 32 767).
+/// `ImageMask` with `/Interpolate` (§4.3, §4.4 item 7): I7 is s = 4 > 2: smoothing mask upscaling
+/// and a 4w × 4h mask with an output of exactly 4w × 4h is nearest neighbour; I8 and I28 are s ≤ 2:
+/// the filter coverage (input: a painting sample 255) and the blend with the fill colour on an
+/// empty plate (K 1 → 65,535, K 0.5 → 32,767).
 #[test]
 fn image_mask_cases_i7_i8_i28() {
     use ifpdf_raster::image::{blend, mask_upscale_on};
@@ -569,7 +569,7 @@ fn image_mask_cases_i7_i8_i28() {
     };
     let bit = |row: &[u8], x: u32| row[(x / 8) as usize] >> (7 - x % 8) & 1;
 
-    // I7: 2×2 [01/10] на 8×8 pt.
+    // I7: 2×2 [01/10] on 8×8 pt.
     let ctm = page_ctm([8.0, 0.0, 0.0, 8.0, 0.0, 0.0], 8.0);
     assert!(mask_upscale_on(&ctm, 2, 2));
     let big = ifpdf_image::upscale_mask(&[0x40, 0x80], 2, 2, 1);
@@ -586,7 +586,7 @@ fn image_mask_cases_i7_i8_i28() {
     assert_eq!(
         (rect.wout, rect.hout),
         (8, 8),
-        "выход ровно 4w × 4h — без фильтра"
+        "output exactly 4w × 4h — without a filter"
     );
     let mut plate = vec![0u8; 64];
     for j in 0..8 {
@@ -608,7 +608,7 @@ fn image_mask_cases_i7_i8_i28() {
         )
     );
 
-    // I8 и I28: покрытие.
+    // I8 and I28: coverage.
     let coverage = |bits: &[u8], w: u32, scale: f64, color: u16| -> Vec<u16> {
         let ctm = page_ctm([scale, 0.0, 0.0, 1.0, 0.0, 0.0], 1.0);
         assert!(!mask_upscale_on(&ctm, w, 1));
@@ -641,7 +641,7 @@ fn image_mask_cases_i7_i8_i28() {
             &ifpdf_raster::Limits::default(),
         )
         .unwrap();
-        // Отсчёт 0 красит (`/Decode [0 1]`).
+        // A sample 0 paints (`/Decode [0 1]`).
         let input: Vec<u16> = (0..w)
             .map(|x| if bit(bits, x) == 0 { 255 } else { 0 })
             .collect();
@@ -665,7 +665,7 @@ fn image_mask_cases_i7_i8_i28() {
     assert_eq!(
         blend(1234, cmyk(0.5), 0),
         1234,
-        "покрытие 0 — пластина как была"
+        "coverage 0 — the plate as it was"
     );
     assert_eq!(
         i28.iter().map(|&v| eight(v)).collect::<Vec<_>>(),
@@ -673,7 +673,7 @@ fn image_mask_cases_i7_i8_i28() {
     );
 }
 
-/// Случай М11: изображение, устройство и пластина K gs (16 бит у `psdcmyk16`, 8 у
+/// The M11 case: the image, the device and the gs K plate (16 bits for `psdcmyk16`, 8 for
 /// `tiffsep`).
 struct Measured {
     case: Case,
@@ -681,11 +681,11 @@ struct Measured {
     plate: Vec<u16>,
 }
 
-/// М11 (вариант (А) Р9) — замер gs 10.08.0 (`tests/fixtures/m11.tsv`, порождает
-/// `method/m11_interp.py`): 180 случайных изображений с `/Interpolate` — DeviceCMYK 8 и
-/// 16 бит, DeviceGray 1–8 бит, `/Decode` [0 1], [1 0], [0.2 0.7]; уменьшение,
-/// увеличение, 1:1 и смешанные по осям, портрет и ландшафт, отражения, сдвиги, за краем
-/// страницы; `tiffsep` и `psdcmyk16` — и 60 «тонких» M11.t*: протяжённость оси 1/8…6/8 pt.
+/// M11 (variant (A) of R9) is a gs 10.08.0 measurement (`tests/fixtures/m11.tsv`, produced by
+/// `method/m11_interp.py`): 180 random images with `/Interpolate`: DeviceCMYK 8 and 16 bits,
+/// DeviceGray 1–8 bits, `/Decode` [0 1], [1 0], [0.2 0.7]; downscaling, upscaling, 1:1 and mixed
+/// per axis, portrait and landscape, reflections, shifts, beyond the page edge; `tiffsep` and
+/// `psdcmyk16`, and 60 'thin' M11.t*: an axis extent of 1/8…6/8 pt.
 fn m11() -> Vec<Measured> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/m11.tsv");
     let text = std::fs::read_to_string(path).unwrap();
@@ -716,7 +716,7 @@ fn m11() -> Vec<Measured> {
             plate,
         ] = f[..]
         else {
-            panic!("строка m11.tsv: {line}");
+            panic!("row of m11.tsv: {line}");
         };
         let (bits, w): (u8, u32) = (bits.parse().unwrap(), w.parse().unwrap());
         let space = if space == "cmyk" {
@@ -752,7 +752,7 @@ fn m11() -> Vec<Measured> {
     out
 }
 
-/// Случаи М11, расходящиеся с gs при правилах геометрии `geom`.
+/// The M11 cases that differ from gs under the geometry rules `geom`.
 fn m11_failures(cases: &[Measured], geom: &GeomRules) -> Vec<String> {
     let mut report = Vec::new();
     for m in cases {
@@ -772,7 +772,7 @@ fn m11_failures(cases: &[Measured], geom: &GeomRules) -> Vec<String> {
         if !bad.is_empty() {
             let max = bad.iter().map(|d| d.abs()).max().unwrap_or(0);
             report.push(format!(
-                "{}: {} пикселей, |Δ| до {max}\n  движок {got:X?}\n  gs     {:X?}",
+                "{}: {} pixels, |Δ| up to {max}\n  engine {got:X?}\n  gs     {:X?}",
                 m.case.id,
                 bad.len(),
                 m.plate
@@ -782,7 +782,7 @@ fn m11_failures(cases: &[Measured], geom: &GeomRules) -> Vec<String> {
     report
 }
 
-/// М11: пластина K страницы целиком — вместе с пикселями вне прямоугольника — равна gs.
+/// M11: the whole K plate of the page, together with the pixels outside the rectangle, equals gs.
 #[test]
 fn m11_random_cases_match_ghostscript() {
     let cases = m11();
@@ -794,16 +794,16 @@ fn m11_random_cases_match_ghostscript() {
     assert_eq!((cases.len(), thin), (240, 60));
     let report = m11_failures(&cases, &GeomRules::default());
     eprintln!(
-        "М11: {} случаев, {pixels} пикселей, расхождений: {}",
+        "M11: {} cases, {pixels} pixels, divergences: {}",
         cases.len(),
         report.len()
     );
     assert!(report.is_empty(), "{}", report.join("\n"));
 }
 
-/// Нулевой выход по оси (протяжённость ≤ ½ пикселя) — gs рисует без интерполяции; откат
-/// «по букве §4.2» (пустой прямоугольник) валит ровно те случаи М11 с нулевым выходом, где
-/// gs что-то закрасил (у остальных тонкое изображение не накрывает ни одного центра).
+/// A zero output along an axis (extent ≤ ½ pixel): gs draws without interpolation; a rollback 'by
+/// the letter of §4.2' (an empty rectangle) fails exactly those M11 cases with a zero output where
+/// gs painted something (for the others a thin image covers no centre).
 #[test]
 fn m11_zero_output_draws_samples() {
     let cases = m11();
@@ -838,11 +838,11 @@ fn m11_zero_output_draws_samples() {
     assert_eq!(failed, zero);
 }
 
-/// Случаи ревьюера диффа шагов 4–5 — замер gs 10.08.0 (`tests/fixtures/rev.tsv`,
-/// `method/rev_fixture.py`): B1–B3 — серое с `/Interpolate`, n до 40 000 по оси, выход
-/// до 60 000 пикселей (пластина — SHA-256 байтов); N1–N4 — CMYK 1 и 2 бит с `/Decode` по
-/// компонентам: §3.4 (таблица по номеру полубайта) во входе фильтра (N1, N2, N4) и в
-/// выборке (N3). Итог — случаи, расходящиеся с gs при `rules`.
+/// The cases of the diff reviewer of steps 4–5, a gs 10.08.0 measurement (`tests/fixtures/rev.tsv`,
+/// `method/rev_fixture.py`): B1–B3 are gray with `/Interpolate`, n up to 40,000 per axis, output up
+/// to 60,000 pixels (the plate is a SHA-256 of the bytes); N1–N4 are CMYK 1 and 2 bits with
+/// `/Decode` per component: §3.4 (a table by nibble number) in the filter input (N1, N2, N4) and in
+/// the sampling (N3). The result is the cases that differ from gs under `rules`.
 fn reviewer_failures(rules: &Rules) -> Vec<String> {
     use sha2::{Digest, Sha256};
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rev.tsv");
@@ -871,7 +871,7 @@ fn reviewer_failures(rules: &Rules) -> Vec<String> {
             painted,
         ] = f[..]
         else {
-            panic!("строка rev.tsv: {line}");
+            panic!("row of rev.tsv: {line}");
         };
         assert_eq!(device, "tiffsep", "{id}");
         let (bits, w): (u8, u32) = (bits.parse().unwrap(), w.parse().unwrap());
@@ -922,7 +922,7 @@ fn reviewer_failures(rules: &Rules) -> Vec<String> {
         };
         let ours = got.iter().filter(|&&v| v != 0).count();
         if !same {
-            report.push(format!("{id}: закрашено {ours}, у gs {painted}"));
+            report.push(format!("{id}: painted {ours}, gs {painted}"));
         }
         count += 1;
     }
@@ -930,9 +930,9 @@ fn reviewer_failures(rules: &Rules) -> Vec<String> {
     report
 }
 
-/// Случаи ревьюера равны gs; откат правила полубайтов §3.4 валит N1, N2 (вход фильтра)
-/// и N3 (выборка). N4 его не различает: у «произвольного» `/Decode` таблица входа
-/// фильтра тождественная (§4.4 п. 1), число — по таблице своей компоненты (п. 6).
+/// The reviewer's cases equal gs; a rollback of the §3.4 nibble rule fails N1, N2 (filter input)
+/// and N3 (sampling). N4 does not tell it apart: for an 'arbitrary' `/Decode` the filter input
+/// table is identity (§4.4 item 1), the number goes by the table of its own component (item 6).
 #[test]
 fn reviewer_cases_match_ghostscript() {
     let report = reviewer_failures(&Rules::gs());

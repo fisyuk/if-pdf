@@ -66,6 +66,7 @@
 mod downscale;
 mod link;
 pub mod names;
+mod onebit;
 mod options;
 
 use std::borrow::Cow;
@@ -84,7 +85,9 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 pub use downscale::DOWNSCALE_MAX;
+pub use ifpdf_plates::OneBitCompression;
 pub use ifpdf_render::{KeepBlack, KeepCmyk, KeepGray, KeepRgb};
+pub use onebit::{OneBit, Screens};
 pub use options::{
     Bits, CompositeFormat, Compression, Format, Media, Options, PREFIX_MAX_BYTES, check_pages,
     check_prefix,
@@ -212,7 +215,7 @@ pub struct Work {
     pub decoded: u64,
 }
 
-/// Во сколько пределов страницы — предел вызова по умолчанию.
+/// How many page limits the default call limit is.
 const WORK_PAGES: u64 = 4;
 
 impl Default for Work {
@@ -257,7 +260,7 @@ impl Work {
         }
     }
 
-    /// Первая величина сверх предела: имя, сумма, предел.
+    /// The first quantity over the limit: name, sum, limit.
     fn over(&self, limit: &Work) -> Option<(&'static str, u64, u64)> {
         [
             ("operators", self.operators, limit.operators),
@@ -330,7 +333,7 @@ pub struct Skipped {
     pub features: Vec<String>,
 }
 
-/// Процессные краски в порядке пластин (Р4).
+/// The process inks in plate order (R4).
 const PROCESS: [&str; 4] = ["Cyan", "Magenta", "Yellow", "Black"];
 
 /// No more warnings than this are kept in the result, then one `separate.messages` (R15).
@@ -392,7 +395,7 @@ impl Separate {
         for warning in doc.warnings() {
             notes.add(None, warning);
         }
-        // Предел байтов выходов: на диске — min(предел, свободно − 10 %), в памяти — свой.
+        // The output byte limit: on disk — min(limit, free − 10 %), in memory — its own.
         let output_limit = match sink.kind() {
             SinkKind::Disk => match sink.free_space() {
                 Some(free) => self.limits.disk_bytes.min(free - free / 10),
@@ -419,27 +422,28 @@ impl Separate {
     }
 }
 
-/// Перепись страницы.
+/// The census of a page.
 struct Census {
     missing: Vec<Missing>,
-    /// Именованные плашки по переписи.
+    /// Named spot inks by the census.
     spots: u64,
-    /// Имена плашек по переписи, кроме `unavailable`: пластины страницы (PSD, композит 16 бит).
+    /// Spot ink names by the census, except `unavailable`: the plates of the page (PSD, 16-bit
+    /// composite).
     plates: Vec<Vec<u8>>,
-    /// Работа интерпретатора переписи страницы.
+    /// The work of the census interpreter of the page.
     work: Work,
-    /// Проходов рендера по плану памяти (бриф S1-36, Р3): фаза А — на каждом.
+    /// Render passes by the memory plan (brief S1-36, R3): phase A — on each.
     passes: u32,
 }
 
 struct Job<'a> {
     limits: Limits,
-    /// Действующий предел байтов выходов (в памяти или на диске).
+    /// The effective output byte limit (in memory or on disk).
     output_limit: u64,
-    /// Ресурсы хоста: потоки записи и предел памяти рендера (бриф S1-36, Р3).
+    /// Host resources: write threads and the render memory limit (brief S1-36, R3).
     threads: usize,
     memory: u64,
-    /// Строк в проходе рендера; 0 — по плану ([`Separate::pass_rows`]).
+    /// Rows per render pass; 0 — by the plan ([`Separate::pass_rows`]).
     pass_rows: u32,
     settings: &'a Options,
     names: &'a dyn FileNames,
@@ -450,7 +454,7 @@ struct Job<'a> {
 impl Job<'_> {
     fn options(&self) -> RenderOptions {
         let s = self.settings;
-        // Пределы — от ⌈max(rx, ry)⌉ (бриф S1-78 П2а, п. 1); при `dpi` — те же, что прежде.
+        // Limits — from ⌈max(rx, ry)⌉ (brief S1-78 P2a, item 1); at `dpi` — the same as before.
         let [rx, ry] = s.axes();
         let mut options = RenderOptions::new(rx.max(ry).ceil() as u32);
         options.resolution = s.resolution;
@@ -480,15 +484,14 @@ impl Job<'_> {
         }
     }
 
-    /// Output size of a render raster (brief S1-78 П2б, decision 2): ⌊W/N⌋ × ⌊H/N⌋ at the
-    /// downscale factor N; W × H at N = 1. Output checks and files use it, render checks
-    /// use W × H.
+    /// Output size of a render raster (brief S1-78 P2b, decision 2): ⌊W/N⌋ × ⌊H/N⌋ at the downscale
+    /// factor N; W × H at N = 1. Output checks and files use it, render checks use W × H.
     fn out_size(&self, g: &Geometry) -> (u32, u32) {
         let n = self.settings.downscale;
         (downscale::side(g.width, n), downscale::side(g.height, n))
     }
 
-    /// Отсчётов страницы: W·H·(4 + n + 4, если пишется композит)·(1 или 2) (Р12).
+    /// Samples of a page: W·H·(4 + n + 4, if the composite is written)·(1 or 2) (R12).
     fn samples(&self, geometry: &Geometry, spots: u64) -> u128 {
         let composite = if self.settings.composite { 4 } else { 0 };
         u128::from(geometry.width)
@@ -507,7 +510,7 @@ impl Job<'_> {
         )
     }
 
-    /// Сумма работы интерпретатора сверх [`Limits::work`] — `separate.limit`.
+    /// The sum of the interpreter work beyond [`Limits::work`] — `separate.limit`.
     fn check_work(&self, work: &Work, at: &str) -> Result<(), Error> {
         match work.over(&self.limits.work) {
             None => Ok(()),
@@ -548,7 +551,7 @@ impl Job<'_> {
         };
         let options = self.options();
 
-        // 1. Геометрия и предварительная проверка `samples` (n = 0) — до интерпретатора.
+        // 1. Geometry and the preliminary check of `samples` (n = 0) — before the interpreter.
         let mut geometries = Vec::with_capacity(pages.len());
         let mut need: u128 = 0;
         for &number in &pages {
@@ -563,7 +566,7 @@ impl Job<'_> {
             return Err(self.samples_limit(need, "before the census"));
         }
 
-        // 2. Перепись всех страниц без растра; работа интерпретатора — суммой.
+        // 2. The census of all pages without a raster; the interpreter work — as a sum.
         let mut work = Work::ZERO;
         let mut census = Vec::with_capacity(pages.len());
         for (&number, geometry) in pages.iter().zip(&geometries) {
@@ -582,15 +585,15 @@ impl Job<'_> {
             )
             .map_err(|error| pdf_error(Some(number), &error))?
             .value;
-            // The census of the render (brief S1-78-P3, п. 9): `opaque` and
-            // `overprint_off` act, nothing is dropped.
+            // The census of the render (brief S1-78-P3, item 9): `opaque` and `overprint_off` act,
+            // nothing is dropped.
             interpreter.set_force(options.keys.force);
             let outcome = interpreter
                 .inks(&page)
                 .map_err(|error| pdf_error(Some(number), &error))?;
             work = work.plus(Work::of(&outcome.spent));
             self.check_work(&work, &format!("page {number}, census"))?;
-            // Отказ плана — у рендера, в его порядке; для оценки — один проход.
+            // A plan refusal is the render's, in its order; for the estimate — one pass.
             let passes = ifpdf_render::passes(self.doc, &page, &options, &outcome).unwrap_or(1);
             census.push(Census {
                 missing: ifpdf_render::missing(&outcome.features),
@@ -607,7 +610,7 @@ impl Job<'_> {
             });
         }
 
-        // 3. Неготовое без «черновика» — отказ до растра.
+        // 3. What is not ready without 'draft' — a refusal before the raster.
         if !s.draft {
             let mut not_ready: Vec<(u32, &[Missing])> = pages
                 .iter()
@@ -621,8 +624,8 @@ impl Job<'_> {
             }
         }
 
-        // 4. Геометрия с отказом (после переписи, как у `render`), точная проверка
-        //    `samples`, худшие размеры — до первого растра.
+        // 4. Geometry with a refusal (after the census, as in `render`), the exact check of
+        //    `samples`, the worst sizes — before the first raster.
         let mut sizes = Vec::with_capacity(pages.len());
         let mut need: u128 = 0;
         for ((&number, geometry), c) in pages.iter().zip(&geometries).zip(&census) {
@@ -637,8 +640,8 @@ impl Job<'_> {
         if need > u128::from(self.limits.samples) {
             return Err(self.samples_limit(need, "after the census"));
         }
-        // Рендер страницы — два прохода интерпретатора, каждый — как перепись, на каждый
-        // проход по плану памяти (бриф S1-36, Р3; решение координатора 2026-12-02).
+        // The page render is two interpreter passes, each — like the census, per pass by the memory
+        // plan (brief S1-36, R3; coordinator's decision 2026-12-02).
         let predicted = census.iter().fold(work, |sum, c| {
             sum.plus(c.work.times(2u64.saturating_mul(u64::from(c.passes))))
         });
@@ -649,7 +652,7 @@ impl Job<'_> {
         };
         self.check_work(&predicted, how)?;
 
-        // 5. Страница за страницей.
+        // 5. Page by page.
         let device_link = s.device_link.as_deref().map(link::open).transpose()?;
         let mut used: u64 = 0;
         let mut data = Data { pages: Vec::new() };
@@ -678,21 +681,25 @@ impl Job<'_> {
             for warning in page.warnings() {
                 notes.add(Some(number), warning);
             }
-            // Строки проходов (бриф S1-36, Р2, Р5): страница в пределе памяти — один проход,
-            // пишется после рендера, как раньше; иначе строки пишутся по ходу (первый
-            // проход ждёт второго: тогда видно, что проходов больше одного).
+            // Pass rows (brief S1-36, R2, R5): a page within the memory limit — one pass, written
+            // after the render, as before; otherwise rows are written as they go (the first pass
+            // waits for the second: then it is visible that there is more than one pass).
             let mut held: Option<Plates> = None;
             let mut open: Option<OpenPage> = None;
             let mut drafts: Vec<Warning> = Vec::new();
             let mut failed: Option<Error> = None;
             let size = (geometry.width, geometry.height);
-            // Downscale (brief S1-78 П2б, decision 2): render rows pass through the reducer;
+            // Downscale (brief S1-78 P2b, decision 2): render rows pass through the reducer;
             // everything after the sink sees only output rows.
-            let mut reducer = (s.downscale > 1).then(|| downscale::Reducer::new(s.downscale, size));
+            // 1-bit output (brief S1-78 P5b): the halftone takes the render rows; the
+            // diffusion sums its blocks itself, so the mean never runs before it.
+            let mut reducer = (s.downscale > 1 && s.onebit.is_none())
+                .then(|| downscale::Reducer::new(s.downscale, size));
+            let mut one: Option<onebit::OnePage> = None;
             let rendered = {
                 let mut state = (&mut held, &mut open, &mut drafts);
                 let mut sink = |y0: u32, mut rows: Plates| {
-                    // Device link (brief S1-78-P3, п. 7): on render rows, before the reducer.
+                    // Device link (brief S1-78-P3, item 7): on render rows, before the reducer.
                     let linked = match &device_link {
                         None => Ok(()),
                         Some(link) => link::apply(link, &mut rows),
@@ -702,6 +709,13 @@ impl Job<'_> {
                         Some(reducer) => reducer.push(y0, &rows),
                     });
                     next.and_then(|next| match next {
+                        Some((y0, rows)) if s.onebit.is_some() => {
+                            let page = match one.as_mut() {
+                                Some(page) => page,
+                                None => one.insert(self.one_open(number, out, size, &rows)?),
+                            };
+                            self.one_rows(page, number, y0, &rows)
+                        }
                         Some((y0, rows)) => {
                             self.stream_rows(number, (out, size), used, &mut state, y0, rows)
                         }
@@ -717,7 +731,7 @@ impl Job<'_> {
                 };
                 ifpdf_render::render_rows_measured(self.doc, &page, &options, &mut sink)
             };
-            // Работа интерпретатора — сумма по проходам (решение координатора 2026-12-02).
+            // The interpreter work is the sum over passes (coordinator's decision 2026-12-02).
             let (rendered, content) = (rendered.0, rendered.2);
             if let Some(error) = failed {
                 return Err(error);
@@ -737,14 +751,21 @@ impl Job<'_> {
                     features: m.features.iter().map(|f| f.name().to_string()).collect(),
                 })
                 .collect();
-            let mut page_data = match open {
-                None => {
+            let mut page_data = match (one, open) {
+                (Some(page), _) => self.one_close(page, number, &mut used, notes)?,
+                (None, None) if s.onebit.is_some() => {
+                    return Err(Error::new(
+                        "internal.encode",
+                        format!("page {number}: no rows"),
+                    ));
+                }
+                (None, None) => {
                     let plates = held.ok_or_else(|| {
                         Error::new("internal.encode", format!("page {number}: no rows"))
                     })?;
                     self.write_page(notes, number, plates, size, &mut used)?
                 }
-                Some(page) => {
+                (None, Some(page)) => {
                     for warning in &drafts {
                         notes.add(Some(number), warning);
                     }
@@ -758,8 +779,9 @@ impl Job<'_> {
         Ok(data)
     }
 
-    /// Размеры PSD и композита JPEG до рендера страницы (бриф S1-78, П1, п. 2, 4): точный
-    /// размер PSD и худший композита CMYK JPEG с профилем — против предела выходов операции.
+    /// Sizes of PSD and the JPEG composite before the page render (brief S1-78, P1, items 2, 4):
+    /// the exact size of the PSD and the worst of the CMYK JPEG composite with a profile — against
+    /// the operation's output limit.
     fn check_exact(&self, number: u32, g: &Geometry, c: &Census, used: u64) -> Result<(), Error> {
         let s = self.settings;
         let icc = s.icc.then(|| s.profiles.bytes().output.len());
@@ -788,9 +810,10 @@ impl Job<'_> {
         Ok(())
     }
 
-    /// Худшие размеры до рендера: сторона JPEG больше 65 500, пустой растр (Р7, Р9). TIFF
-    /// больше 2³² − 1 байт — BigTIFF, не отказ (бриф S1-36, Р5). PSD — пределы описания
-    /// формата; композит 16 бит — без пластин плашек (бриф S1-78, П1).
+    /// The worst sizes before the render: a JPEG side larger than 65,500, an empty raster (R7, R9).
+    /// A TIFF larger than 2³² − 1 bytes is BigTIFF, not a refusal (brief S1-36, R5). PSD — the
+    /// limits of the format description; the 16-bit composite — without spot ink plates (brief
+    /// S1-78, P1).
     fn check_sizes(&self, number: u32, g: &Geometry, plates: &[Vec<u8>]) -> Result<(), Error> {
         let s = self.settings;
         let size = |text: String| Error::new("separate.size", format!("page {number}: {text}"));
@@ -800,7 +823,7 @@ impl Job<'_> {
                 g.width, g.height
             )));
         }
-        // Output checks on the output size (brief S1-78 П2б, decision 2).
+        // Output checks on the output size (brief S1-78 P2b, decision 2).
         let (w, h) = self.out_size(g);
         if w == 0 || h == 0 {
             return Err(size(format!(
@@ -873,10 +896,10 @@ impl Job<'_> {
         }
     }
 
-    /// Пластины и композит страницы (бриф S1-36, Р5): файлы открываются в порту по
-    /// порядку — пластины, затем композит, — и пишутся одним приёмником строк
-    /// (`PageWriter`): полосы TIFF всех файлов — на `threads` потоках, байты те же.
-    /// Пустая пластина — `Ink::Empty` (белая, Р6). Композит — из пластин с эквивалентом.
+    /// The plates and composite of a page (brief S1-36, R5): the files are opened in the port in
+    /// order — plates, then the composite — and are written by one row sink (`PageWriter`): the
+    /// TIFF strips of all files — on `threads` threads, the same bytes. An empty plate is
+    /// `Ink::Empty` (white, R6). The composite — from plates with an equivalent.
     fn write_page(
         &self,
         notes: &mut Notes,
@@ -897,9 +920,9 @@ impl Job<'_> {
         self.close_page(page, number, used)
     }
 
-    /// Файлы страницы и приёмник строк (бриф S1-36, Р5): по именам, разрядности и
-    /// эквивалентам пластин `planes`; предупреждения «черновика» — в `draft`. Sizes: the
-    /// output (files) and the render raster (they differ at a downscale).
+    /// The page files and the row sink (brief S1-36, R5): by the names, bit depth and equivalents
+    /// of the plates `planes`; the 'draft' warnings — in `draft`. Sizes: the output (files) and the
+    /// render raster (they differ at a downscale).
     fn open_page(
         &self,
         number: u32,
@@ -909,7 +932,7 @@ impl Job<'_> {
         draft: &mut dyn FnMut(Warning),
     ) -> Result<OpenPage, Error> {
         let s = self.settings;
-        // Вид и номер каждой пластины: процессная по имени, плашки — s1, s2, … по порядку.
+        // The kind and number of each plate: process by name, spot inks — s1, s2, … in order.
         let mut kinds = Vec::with_capacity(planes.len());
         let mut k = 0usize;
         for plane in planes {
@@ -923,8 +946,8 @@ impl Job<'_> {
             }
         }
 
-        // Пластины и их место в композите. Эквивалент каждой пластины — у рендера (Р10):
-        // процессная — 32760 на своём канале, плашка — по первой регистрации.
+        // Plates and their place in the composite. The equivalent of each plate is the render's
+        // (R10): process — 32760 on its own channel, a spot ink — by the first registration.
         let mut specs = Vec::with_capacity(planes.len());
         for plane in planes {
             let bits = match &plane.samples {
@@ -932,13 +955,13 @@ impl Job<'_> {
                 Samples::U16(_) => ifpdf_plates::Bits::Sixteen,
             };
             let equivalent = if s.composite {
-                // Без эквивалента рендер отдаёт пластину только в «черновике» (отказ
-                // функции или неготовый вид запасного): краска в композит не входит, с
-                // предупреждением. Неверный композит не выдаём.
+                // Without an equivalent the render gives a plate only in 'draft' (a function
+                // refusal or a not-ready kind of the alternate): the ink does not enter the
+                // composite, with a warning. We do not give out a wrong composite.
                 match plane.equivalent {
                     Some(equivalent) => {
-                        // Композит 16 бит (`tiff64nc`) — из процессных пластин 16 бит: проверка
-                        // по переписи и в `ifpdf_plates` (бриф S1-78, П1).
+                        // The 16-bit composite (`tiff64nc`) — from 16-bit process plates: the check
+                        // is by the census and in `ifpdf_plates` (brief S1-78, P1).
                         if bits != ifpdf_plates::Bits::Eight && s.bits == Bits::Eight {
                             return Err(Error::new(
                                 "internal.encode",
@@ -949,9 +972,9 @@ impl Job<'_> {
                     }
                     None => {
                         let ink = names::ink(plane.name.as_bytes());
-                        // Без «черновика» недостижимо: рендер отказывает страницу раньше, с
-                        // краской и причиной (Р10, Р11). Ветка — защита от неверного
-                        // композита.
+                        // Unreachable without 'draft': the render refuses the page earlier, with
+                        // the ink and the reason (R10, R11). The branch is a guard against a wrong
+                        // composite.
                         if !s.draft {
                             return Err(Error::new(
                                 "render.not_ready",
@@ -999,8 +1022,8 @@ impl Job<'_> {
                 }
                 let equivalent = match plane.equivalent {
                     Some(e) => e,
-                    // «Черновик»: канал пишется, его вид в 1007 — белый; предупреждение — как у
-                    // композита (ревью диффа П1, Д6).
+                    // 'Draft': the channel is written, its appearance in 1007 is white; the warning
+                    // is as for the composite (diff review of P1, D6).
                     None if s.draft => {
                         draft(Warning {
                             code: "render.draft",
@@ -1037,8 +1060,8 @@ impl Job<'_> {
             let mut spec = FileSpec::new(FileContent::Composite, FileFormat::Psd, named)
                 .with_psd(std::sync::Arc::new(channels));
             if s.downscale > 1 {
-                // PSD 1005 keeps the physical size of the render raster: (rx·W′/W, ry·H′/H),
-                // as gs (measured; brief S1-78 П2б, decision 3).
+                // PSD 1005 keeps the physical size of the render raster: (rx·W′/W, ry·H′/H), as gs
+                // (measured; brief S1-78 P2b, decision 3).
                 let [rx, ry] = s.axes();
                 spec = spec.with_resolution([
                     rx * f64::from(width) / f64::from(render.0),
@@ -1055,7 +1078,7 @@ impl Job<'_> {
         let mut out = Vec::with_capacity(planes.len());
         for (index, (plane, (kind, place))) in planes.iter().zip(kinds).enumerate() {
             if let Some((file, _)) = &psd {
-                // PSD: пластины — каналы одного файла.
+                // PSD: the plates are channels of one file.
                 out.push(PlateData {
                     ink: names::ink(plane.name.as_bytes()),
                     kind,
@@ -1103,8 +1126,7 @@ impl Job<'_> {
             None
         };
         let cap = self.output_limit.saturating_sub(used);
-        // Tags of the output: (rx/N, ry/N) (brief S1-78 П2б, decision 3); at N = 1 the pair
-        // as is.
+        // Tags of the output: (rx/N, ry/N) (brief S1-78 P2b, decision 3); at N = 1 the pair as is.
         let n = f64::from(s.downscale);
         let [rx, ry] = s.axes();
         let writer = PageWriter::with_resolution(
@@ -1127,8 +1149,8 @@ impl Job<'_> {
         })
     }
 
-    /// Строки `rows` (с `y0`, высота — `rows.height`) — в файлы страницы. Пустая пластина
-    /// в этих строках — `Ink::Empty` (белая, Р6).
+    /// Rows `rows` (from `y0`, height — `rows.height`) — into the page files. An empty plate in
+    /// these rows is `Ink::Empty` (white, R6).
     fn page_rows(
         &self,
         page: &mut OpenPage,
@@ -1154,8 +1176,8 @@ impl Job<'_> {
             .map_err(|error| self.plates_error(number, used, error))
     }
 
-    /// Строки прохода потокового рендера: первый проход ждёт второго; со второго — файлы
-    /// страницы открыты и строки пишутся по ходу.
+    /// Rows of a pass of the streaming render: the first pass waits for the second; from the second
+    /// the page files are open and the rows are written as they go.
     #[allow(clippy::too_many_arguments)]
     fn stream_rows(
         &self,
@@ -1186,19 +1208,20 @@ impl Job<'_> {
         }
     }
 
-    /// Новый файл приёмника: имя проверяется до приёмника (`output.name`).
+    /// A new sink file: the name is checked before the sink (`output.name`).
     fn create(&self, name: &str) -> Result<Box<dyn HostFile>, Error> {
         self.names.check(name)?;
         Ok(self.sink.create(name)?)
     }
 
-    /// Конец записи страницы: файлы фиксируются пачкой по порядку.
+    /// The end of a page write: the files are committed in a batch in order.
     fn close_page(&self, page: OpenPage, number: u32, used: &mut u64) -> Result<PageData, Error> {
         let written = page
             .writer
             .finish()
             .map_err(|error| self.plates_error(number, *used, error))?;
-        // Файл без имени или имя без файла — неверный набор пластин: отказ, не обрезка `zip`.
+        // A file without a name or a name without a file — a wrong set of plates: a refusal, not a
+        // `zip` truncation.
         if written.len() != page.names.len() {
             return Err(Error::new(
                 "internal.encode",
@@ -1235,10 +1258,10 @@ impl Job<'_> {
     }
 }
 
-/// Страница в записи: приёмник строк, пластины и композит (бриф S1-36, Р5).
+/// A page being written: the row sink, the plates and the composite (brief S1-36, R5).
 struct OpenPage {
     writer: PageWriter<Box<dyn HostFile>>,
-    /// Имена файлов в порядке `writer`.
+    /// File names in the order of `writer`.
     names: Vec<String>,
     out: Vec<PlateData>,
     composite: Option<String>,
@@ -1246,7 +1269,7 @@ struct OpenPage {
     height: u32,
 }
 
-/// Пластина без краски.
+/// A plate without ink.
 fn blank(samples: &Samples) -> bool {
     match samples {
         Samples::U8(values) => values.iter().all(|&v| v == 0),
@@ -1254,8 +1277,8 @@ fn blank(samples: &Samples) -> bool {
     }
 }
 
-/// Неготовое задачами, с видами после прохода, как у рендера: `R8 (S1-18):
-/// text_truetype; Илья: gs_repair (вид; краска X: CMYK-эквивалент не вычислен)`.
+/// What is not ready by the tasks, with kinds after the pass, as in the render: `R8 (S1-18):
+/// text_truetype; Ilya: gs_repair (kind; ink X: the CMYK equivalent is not computed)`.
 fn missing_list(missing: &[Missing]) -> String {
     missing
         .iter()
@@ -1271,7 +1294,7 @@ fn missing_list(missing: &[Missing]) -> String {
         .join("; ")
 }
 
-/// Неготовое по страницам по возрастанию, не больше 100 страниц, затем «и ещё N» (Р11).
+/// What is not ready by pages in ascending order, at most 100 pages, then 'and N more' (R11).
 fn not_ready_list(pages: &[(u32, &[Missing])]) -> String {
     let mut parts: Vec<String> = pages
         .iter()
@@ -1284,7 +1307,7 @@ fn not_ready_list(pages: &[(u32, &[Missing])]) -> String {
     parts.join("; ")
 }
 
-/// Ошибка модели или интерпретатора — код как есть, текст со страницей.
+/// A model or interpreter error — the code as is, the text with the page.
 fn pdf_error(number: Option<u32>, error: &ifpdf_model::Error) -> Error {
     let text = match number {
         Some(number) => format!("page {number}: {}", error.message),
@@ -1293,7 +1316,7 @@ fn pdf_error(number: Option<u32>, error: &ifpdf_model::Error) -> Error {
     Error::new(error.kind.code(), text)
 }
 
-/// Отказ рендера страницы — код как есть (`render.not_ready`, `render.limit`, `pdf.*`).
+/// A page render refusal — the code as is (`render.not_ready`, `render.limit`, `pdf.*`).
 fn render_error(number: u32, error: &ifpdf_render::Error) -> Error {
     match error {
         ifpdf_render::Error::NotReady(missing) => Error::new(
@@ -1309,9 +1332,9 @@ fn render_error(number: u32, error: &ifpdf_render::Error) -> Error {
     }
 }
 
-/// Предупреждения отчёта: «стр. N: …», без повторов (код и текст), не больше
-/// [`MESSAGES_MAX`], затем одно `separate.messages` (Р15). Текст несёт номер страницы,
-/// поэтому повтор возможен только внутри страницы: множество — на страницу.
+/// The report warnings: 'page N: …', without repeats (code and text), at most [`MESSAGES_MAX`],
+/// then one `separate.messages` (R15). The text carries the page number, so a repeat is possible
+/// only within a page: the set is per page.
 #[derive(Default)]
 struct Notes {
     kept: Vec<(&'static str, String)>,

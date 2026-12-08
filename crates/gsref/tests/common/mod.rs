@@ -1,4 +1,4 @@
-//! Общее для тестов с gs: пропуск вне macOS, временные папки, синтетические PDF.
+//! Common to the tests with gs: a skip outside macOS, temporary folders, synthetic PDFs.
 #![allow(dead_code)]
 
 use std::fs;
@@ -8,15 +8,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gsref::inputs::{Resolved, Row, Store};
 use gsref::{Cache, Input, Options};
 
-/// Идёт ли тест с gs. Вне macOS — пропуск со строкой в stderr; на macOS — только
-/// `PDFE_GSREF_SKIP=1`. На macOS без gs или при чужом манифесте тест падает.
+/// Whether a test with gs runs. Outside macOS — a skip with a line in stderr; on macOS — only
+/// `PDFE_GSREF_SKIP=1`. On macOS without gs or with a foreign manifest the test fails.
 pub fn gs_ready(test: &str) -> bool {
     if !cfg!(target_os = "macos") {
-        eprintln!("{test}: пропуск — эталон gs считается только на macOS");
+        eprintln!("{test}: skipped — the gs reference is computed only on macOS");
         return false;
     }
     if std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1") {
-        eprintln!("{test}: пропуск — PDFE_GSREF_SKIP=1");
+        eprintln!("{test}: skipped — PDFE_GSREF_SKIP=1");
         return false;
     }
     true
@@ -24,7 +24,7 @@ pub fn gs_ready(test: &str) -> bool {
 
 pub const GS: &str = "/opt/homebrew/bin/gs";
 
-/// Временная папка, удаляется в конце теста.
+/// A temporary folder, removed at the end of the test.
 pub struct Temp(pub PathBuf);
 
 impl Temp {
@@ -52,7 +52,7 @@ pub fn cache(temp: &Temp, options: Options) -> Cache {
     Cache::open(&temp.path("cache"), Path::new(GS), options).unwrap()
 }
 
-/// Положить PDF в хранилище входов временной папки.
+/// Put a PDF into the input store of the temporary folder.
 pub fn input(temp: &Temp, name: &str, pdf: &[u8]) -> Input {
     let source = temp.path(&format!("src/{name}.pdf"));
     fs::create_dir_all(source.parent().unwrap()).unwrap();
@@ -72,7 +72,7 @@ pub fn input(temp: &Temp, name: &str, pdf: &[u8]) -> Input {
     }
 }
 
-/// Имя PDF: байты вне печатных и разделители — `#XX`.
+/// A PDF name: bytes outside the printable ones and delimiters — `#XX`.
 fn pdf_name(name: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for &c in name {
@@ -85,8 +85,8 @@ fn pdf_name(name: &[u8]) -> Vec<u8> {
     out
 }
 
-/// PDF из готовых объектов (номера с 1) и словаря трейлера без `/Size`.
-/// `xref_shift` сдвигает `startxref`: gs чинит таблицу и жалуется.
+/// A PDF from ready objects (numbers from 1) and a trailer dictionary without `/Size`. `xref_shift`
+/// shifts `startxref`: gs repairs the table and complains.
 pub fn assemble(objects: &[Vec<u8>], trailer: &str, xref_shift: usize) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
@@ -121,8 +121,8 @@ fn stream(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// PDF со страницами `pages` (содержимое), размером `w` × `h` pt и плашками `spots`
-/// (`/CS<k>`: Separation с запасным CMYK) в `/Resources` каждой страницы.
+/// A PDF with pages `pages` (content), of size `w` × `h` pt and spot colourants `spots` (`/CS<k>`:
+/// Separation with an alternate CMYK) in `/Resources` of each page.
 pub fn pdf(pages: &[&str], w: u32, h: u32, spots: &[&[u8]]) -> Vec<u8> {
     let mut objects: Vec<Vec<u8>> = Vec::new();
     let mut spaces = Vec::new();
@@ -166,12 +166,12 @@ pub fn pdf(pages: &[&str], w: u32, h: u32, spots: &[&[u8]]) -> Vec<u8> {
     assemble(&objects, &format!("/Root {} 0 R", objects.len()), 0)
 }
 
-/// Содержимое: прямоугольник плашки `/CS<k>` с тоном `tint`.
+/// Content: the rectangle of the spot colourant `/CS<k>` with tint `tint`.
 pub fn spot_rect(k: usize, tint: f32, x: u32, y: u32, w: u32, h: u32) -> String {
     format!("/CS{k} cs {tint} scn {x} {y} {w} {h} re f\n")
 }
 
-/// Страница 220 × 40 с текстом невстроенным шрифтом `base`.
+/// A 220 × 40 page with text in a non-embedded font `base`.
 pub fn font_pdf(base: &str) -> Vec<u8> {
     let content = b"BT /F1 24 Tf 5 10 Td (Hamburgefonts) Tj ET";
     let objects = vec![
@@ -184,8 +184,8 @@ pub fn font_pdf(base: &str) -> Vec<u8> {
     assemble(&objects, "/Root 1 0 R", 0)
 }
 
-/// Две страницы, `/Info` с `/Producer` и сдвинутый `startxref`: gs чинит и печатает
-/// сводку с `Producer` (З4).
+/// Two pages, `/Info` with `/Producer` and a shifted `startxref`: gs repairs and prints a summary
+/// with `Producer` (Z4).
 pub fn broken_info_pdf() -> Vec<u8> {
     let objects = vec![
         stream(b"0 0 0 1 k 10 10 20 20 re f"),
@@ -202,7 +202,7 @@ pub fn broken_info_pdf() -> Vec<u8> {
     )
 }
 
-/// Все файлы под папкой (рекурсивно).
+/// All files under the folder (recursively).
 pub fn files_under(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Ok(entries) = fs::read_dir(dir) {
@@ -219,7 +219,7 @@ pub fn files_under(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Есть ли в каком-либо файле под папкой подстрока без учёта регистра ASCII.
+/// Whether any file under the folder contains the substring, ignoring ASCII case.
 pub fn any_file_contains(dir: &Path, needle: &str) -> Option<PathBuf> {
     let needle = needle.to_ascii_lowercase().into_bytes();
     files_under(dir).into_iter().find(|path| {

@@ -1,16 +1,16 @@
-//! A5: пределы, бомбы, сверка памяти (бриф S1-14). `#[ignore]`, release, по одному:
+//! A5: limits, bombs, memory check (brief S1-14). `#[ignore]`, release, one at a time:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test bombs -- --ignored --test-threads=1
 //! ```
 //!
-//! Счётный распределитель — только в этом бинарнике: `realloc` считается как
-//! `alloc(new)`, затем `dealloc(old)` (строка О1 финальной перепроверки S1-12). Каждый
-//! рендер проверяет пик: у `Ok` — не больше K × (`Spent::memory` + `content.memory` +
-//! `content.decoded`) + C; у отказа до выделения плоскостей — не больше K ×
-//! (`content.memory` + `content.decoded`) + C, плоскостей не было (`pixels` = 0).
+//! The counting allocator is only in this binary: `realloc` is counted as `alloc(new)`, then
+//! `dealloc(old)` (row O1 of the final recheck of S1-12). Each render checks the peak: for `Ok` —
+//! no more than K × (`Spent::memory` + `content.memory` + `content.decoded`) + C; for a refusal
+//! before the planes are allocated — no more than K × (`content.memory` + `content.decoded`) + C,
+//! there were no planes (`pixels` = 0).
 //!
-//! Пик RSS — снаружи: `/usr/bin/time -l <бинарник> --ignored --exact <тест>`.
+//! The RSS peak is measured from outside: `/usr/bin/time -l <binary> --ignored --exact <test>`.
 #![allow(unsafe_code)]
 
 #[path = "text/bombfonts.rs"]
@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use common::*;
 use ifpdf_render::{Bits, Error, Options, Rendered, Spent, render_measured};
 
-/// Множитель и запас формулы пика (бриф A5; начальные, как у S1-12).
+/// The multiplier and the reserve of the peak formula (brief A5; initial, as in S1-12).
 const K: u64 = 3;
 const C: u64 = 16 << 20;
 
@@ -38,10 +38,10 @@ fn grow(size: usize) {
     PEAK.fetch_max(now, Ordering::Relaxed);
 }
 
-// SAFETY: каждый вызов передаётся системному распределителю как есть; счётчики — атомарные.
+// SAFETY: each call is passed to the system allocator as is; the counters are atomic.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -50,7 +50,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc_zeroed(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -59,13 +59,13 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` выделен этим же распределителем с этим `layout`.
+        // SAFETY: `ptr` was allocated by this same allocator with this `layout`.
         unsafe { System.dealloc(ptr, layout) };
         CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        // SAFETY: `ptr` и `layout` — от этого распределителя; новый размер не 0.
+        // SAFETY: `ptr` and `layout` are from this allocator; the new size is not 0.
         let p = unsafe { System.realloc(ptr, layout, new_size) };
         if !p.is_null() {
             grow(new_size);
@@ -78,14 +78,14 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// Бомбы — по одной: счётчик пика общий.
+/// Bombs — one at a time: the peak counter is shared.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 struct Run {
     result: Result<Rendered, Error>,
     spent: Spent,
     content: ifpdf_content::Spent,
-    /// Пик сверх памяти до рендера, байт.
+    /// The peak beyond the memory before the render, bytes.
     peak: u64,
 }
 
@@ -107,7 +107,8 @@ fn run_doc(doc: &ifpdf_model::Document, options: &Options) -> Run {
     }
 }
 
-/// Пик в формуле: с плоскостями — у `Ok`, без них — у отказа до выделения.
+/// The peak in the formula: with planes — for `Ok`, without them — for a refusal before the planes
+/// are allocated.
 fn check_peak(name: &str, run: &Run, planes: bool) {
     let content = run.content.memory as u64 + run.content.decoded as u64;
     let bound = if planes {
@@ -116,24 +117,24 @@ fn check_peak(name: &str, run: &Run, planes: bool) {
         K * content + C
     };
     eprintln!(
-        "{name}: пик {} МиБ, оценка рендера {} МиБ, интерпретатор {} МиБ, граница {} МиБ",
+        "{name}: peak {} MiB, render estimate {} MiB, interpreter {} MiB, bound {} MiB",
         run.peak >> 20,
         run.spent.memory >> 20,
         content >> 20,
         bound >> 20
     );
-    assert!(run.peak <= bound, "{name}: пик {} > {bound}", run.peak);
+    assert!(run.peak <= bound, "{name}: peak {} > {bound}", run.peak);
 }
 
 fn limit(run: &Run) -> (&'static str, u64, u64) {
     match &run.result {
         Err(Error::Limit { what, need, limit }) => (what, *need, *limit),
-        Err(e) => panic!("ждали render.limit, вышло {e}"),
-        Ok(_) => panic!("ждали render.limit, вышло Ok"),
+        Err(e) => panic!("expected render.limit, got {e}"),
+        Ok(_) => panic!("expected render.limit, got Ok"),
     }
 }
 
-/// Отказ до выделения: плоскостей не было.
+/// A refusal before allocation: there were no planes.
 fn before_planes(name: &str, run: &Run) {
     assert_eq!(run.spent.pixels, 0, "{name}");
     check_peak(name, run, false);
@@ -218,7 +219,7 @@ fn a0_at_300_eight_bits_in_768_mib() {
         (rendered.plates.width, rendered.plates.height),
         (9933, 14043)
     );
-    check_peak("A0, 300 dpi, 8 бит", &r, true);
+    check_peak("A0, 300 dpi, 8 bits", &r, true);
 }
 
 #[test]
@@ -230,7 +231,7 @@ fn a0_at_300_sixteen_bits_is_memory_limit() {
     o.bits = Bits::Sixteen;
     let r = run(&page(A0, &a0_content()), &o);
     assert_eq!(limit(&r).0, "memory");
-    before_planes("A0, 300 dpi, 16 бит", &r);
+    before_planes("A0, 300 dpi, 16 bits", &r);
 }
 
 const NARROW: &str = "0 0 10 3370.39";
@@ -251,7 +252,7 @@ fn curves_through_height_are_edge_limit() {
     let (what, need, limit) = limit(&r);
     assert_eq!(what, "edges");
     assert!(need > limit);
-    check_peak("2^16 кривых", &r, true);
+    check_peak("2^16 curves", &r, true);
 }
 
 #[test]
@@ -268,7 +269,7 @@ fn polyline_through_height_is_record_limit() {
     let (what, need, limit) = limit(&r);
     assert_eq!(what, "records");
     assert!(need > 100_000_000 && need > limit);
-    check_peak("2^12 отрезков", &r, true);
+    check_peak("2^12 segments", &r, true);
 }
 
 #[test]
@@ -287,9 +288,9 @@ fn many_clip_nodes_hit_pixel_limit() {
     o.limits.pixels = 100_000_000;
     let r = run(&page("0 0 100 100", &s), &o);
     assert_eq!(limit(&r).0, "pixels");
-    // Кеш обтравки в пределе: оценка — плоскости и не больше бюджета кеша.
+    // The clip cache within the limit: the estimate — the planes and no more than the cache budget.
     assert!(r.spent.memory < (100 << 20), "{}", r.spent.memory);
-    check_peak("2^16 узлов обтравки", &r, true);
+    check_peak("2^16 clip nodes", &r, true);
 }
 
 #[test]
@@ -306,10 +307,10 @@ fn form_bbox_repeated_keeps_cache_small() {
     match &r.result {
         Ok(_) => {}
         Err(Error::Pdf(e)) if e.kind == ifpdf_model::ErrorKind::Limit => {}
-        Err(e) => panic!("ждали Ok или предел операторов, вышло {e}"),
+        Err(e) => panic!("expected Ok or the operator limit, got {e}"),
     }
     assert!(r.spent.memory < (100 << 20), "{}", r.spent.memory);
-    check_peak("форма × 10^6", &r, r.result.is_ok());
+    check_peak("form × 10^6", &r, r.result.is_ok());
 }
 
 #[test]
@@ -324,11 +325,11 @@ fn million_fills_hit_pixel_limit_deterministically() {
     assert_eq!(limit(&a).0, "pixels");
     assert_eq!(a.spent.pixels, b.spent.pixels);
     assert_eq!(limit(&a), limit(&b));
-    check_peak("10^6 заливок", &a, true);
+    check_peak("10^6 fills", &a, true);
 }
 
-/// Огромная CTM — вся страница и `pdf.gs_limit` (Р4); вырожденная — по замеру
-/// (`measurements.md`, раздел 4: zero1, zero3).
+/// A huge CTM — the whole page and `pdf.gs_limit` (R4); a degenerate one — by the measurement
+/// (`measurements.md`, section 4: zero1, zero3).
 #[test]
 #[ignore]
 fn huge_and_zero_ctm() {
@@ -352,13 +353,13 @@ fn huge_and_zero_ctm() {
     let point = point.result.unwrap();
     assert_eq!(point.spent.pixels, 1);
     let ifpdf_render::Samples::U8(k) = &point.plates.planes[3].samples else {
-        panic!("8 бит")
+        panic!("8 bits")
     };
     assert_eq!(k[29 * 60 + 30], 255);
 }
 
-/// Отказ `NotReady` на странице, чьи плоскости заняли бы ≈ 10 ГБ: отказ до выделения,
-/// пик — в формуле без плоскостей (бриф A2, «Отказ `NotReady`»).
+/// A `NotReady` refusal on a page whose planes would take ≈ 10 GB: a refusal before allocation, the
+/// peak is in the formula without planes (brief A2, 'The `NotReady` refusal').
 #[test]
 #[ignore]
 fn not_ready_before_planes() {
@@ -368,34 +369,33 @@ fn not_ready_before_planes() {
         &Options::new(600),
     );
     let Err(Error::NotReady(missing)) = &r.result else {
-        panic!("ждали NotReady")
+        panic!("expected NotReady")
     };
     assert!(!missing.is_empty());
     before_planes("NotReady, 6000 pt, 600 dpi", &r);
 }
 
-// ---------- S1-15: пределы перевода цвета (бриф A5, Р14) ----------
+// ---------- S1-15: colour conversion limits (brief A5, R14) ----------
 
-/// Пик в формуле с распакованным переводом цвета: у `Ok` — K × (`Spent::memory` (в нём
-/// кеши цвета) + интерпретатор + распаковано цветом) + C; у отказа до плоскостей — без
-/// `Spent::memory`.
+/// The peak in the formula with the unpacked colour conversion: for `Ok` — K × (`Spent::memory`
+/// (the colour caches are in it) + the interpreter + unpacked by colour) + C; for a refusal before
+/// the planes — without `Spent::memory`.
 fn check_color_peak(name: &str, run: &Run) {
     let content = run.content.memory as u64 + run.content.decoded as u64;
     let bound = K * (run.spent.memory + content + run.spent.color.decoded) + C;
     eprintln!(
-        "{name}: пик {} МиБ, оценка рендера {} МиБ (кеши цвета {} КиБ), распаковано цветом {} \
-         КиБ, граница {} МиБ",
+        "{name}: peak {} MiB, render estimate {} MiB (colour caches {} KiB), decoded by colour {} KiB, bound {} MiB",
         run.peak >> 20,
         run.spent.memory >> 20,
         run.spent.color.memory >> 10,
         run.spent.color.decoded >> 10,
         bound >> 20
     );
-    assert!(run.peak <= bound, "{name}: пик {} > {bound}", run.peak);
+    assert!(run.peak <= bound, "{name}: peak {} > {bound}", run.peak);
 }
 
-/// Поток zlib из `1 + 258 · matches` нулей: литерал 0 и повторы длины 258 на
-/// расстоянии 1 фиксированными кодами Хаффмана (RFC 1951, §3.2.6), adler32 (RFC 1950).
+/// A zlib stream of `1 + 258 · matches` zeros: the literal 0 and repeats of length 258 at distance
+/// 1 by fixed Huffman codes (RFC 1951, §3.2.6), adler32 (RFC 1950).
 fn zlib_zeros(matches: usize) -> (Vec<u8>, u64) {
     struct Bits {
         out: Vec<u8>,
@@ -412,7 +412,7 @@ fn zlib_zeros(matches: usize) -> (Vec<u8>, u64) {
                 self.count -= 8;
             }
         }
-        /// Код Хаффмана — старшим битом вперёд.
+        /// A Huffman code — most significant bit first.
         fn code(&mut self, code: u64, width: u32) {
             let mut reversed = 0;
             for bit in 0..width {
@@ -427,13 +427,13 @@ fn zlib_zeros(matches: usize) -> (Vec<u8>, u64) {
         count: 0,
     };
     bits.put(1, 1); // BFINAL
-    bits.put(1, 2); // BTYPE = 01, фиксированные коды
-    bits.code(0x30, 8); // литерал 0
+    bits.put(1, 2); // BTYPE = 01, fixed codes
+    bits.code(0x30, 8); // literal 0
     for _ in 0..matches {
-        bits.code(0xC5, 8); // длина 258 — символ 285
-        bits.code(0, 5); // расстояние 1 — код 0
+        bits.code(0xC5, 8); // length 258 — symbol 285
+        bits.code(0, 5); // distance 1 — code 0
     }
-    bits.code(0, 7); // конец блока — символ 256
+    bits.code(0, 7); // end of block — symbol 256
     if bits.count > 0 {
         bits.put(0, 8 - bits.count);
     }
@@ -443,7 +443,7 @@ fn zlib_zeros(matches: usize) -> (Vec<u8>, u64) {
     (bits.out, total)
 }
 
-/// Страница 10 × 10 pt с ресурсом `/X` = `space` и объектами с номера 5.
+/// A 10 × 10 pt page with the resource `/X` = `space` and objects from number 5.
 fn color_page(content: &str, space: &str, objects: Vec<Vec<u8>>) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 10 10", content);
     pdf.resources = format!("/ColorSpace << /X {space} >>");
@@ -451,7 +451,7 @@ fn color_page(content: &str, space: &str, objects: Vec<Vec<u8>>) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Заливки `/X` тонами (k + 1)/(n + 1), k = 0…n − 1: все тона разные.
+/// Fills of `/X` with tints (k + 1)/(n + 1), k = 0…n − 1: all tints are different.
 fn tone_fills(n: usize) -> String {
     (0..n)
         .map(|k| format!("{:.7} scn 0 0 1 1 re f ", (k + 1) as f64 / (n + 1) as f64))
@@ -461,9 +461,9 @@ fn tone_fills(n: usize) -> String {
         })
 }
 
-/// 10⁵ разных ICCBased (свой байт в строке `desc` у sGrey-v4), рисования по кругу:
-/// 129-я сборка связи — `Limit links` (Р14: связь файла — одна на байты профиля и
-/// намерение); кеш цвета — в пределе `cache`.
+/// 10⁵ different ICCBased (its own byte in the `desc` string of sGrey-v4), drawn in a circle: the
+/// 129th link build — `Limit links` (R14: a file link is one per profile bytes and intent); the
+/// colour cache is within the `cache` limit.
 #[test]
 #[ignore]
 fn distinct_profiles_hit_links() {
@@ -474,8 +474,8 @@ fn distinct_profiles_hit_links() {
     let mut spaces = String::new();
     let mut content = String::new();
     for i in 1..=n {
-        // Строка «sGry» тега `desc` (mluc, UTF-16BE) — с 220-го байта: старшие байты
-        // трёх знаков — номер профиля.
+        // The string 'sGry' of the `desc` tag (mluc, UTF-16BE) — from the 220th byte: the high
+        // bytes of three characters are the profile number.
         let mut profile = GREY.to_vec();
         profile[220] = (i >> 16) as u8;
         profile[222] = (i >> 8) as u8;
@@ -486,13 +486,13 @@ fn distinct_profiles_hit_links() {
     }
     pdf.resources = format!("/ColorSpace << {spaces}>>");
     pdf.content = content.into_bytes();
-    // 10⁵ потоков больше предела записей xref по умолчанию (10⁵ с объектами 0…4).
+    // 10⁵ streams exceed the default limit of xref entries (10⁵ with objects 0…4).
     let limits = ifpdf_model::Limits {
         entries: 2 * n,
         ..Default::default()
     };
     let doc = ifpdf_model::Document::open(ifpdf_model::Bytes::from(pdf.bytes()), &limits)
-        .expect("файл открывается");
+        .expect("the file opens");
     let r = run_doc(&doc, &Options::new(72));
     assert_eq!(limit(&r), ("links", 129, 128));
     assert_eq!(r.spent.color.links, 128);
@@ -502,8 +502,9 @@ fn distinct_profiles_hit_links() {
     eprintln!("10⁵ ICCBased: {:?}", start.elapsed());
 }
 
-/// Профиль ICCBased ровно на `profile_bytes` (64 МиБ) — не предел (нули — битый
-/// профиль: жалоба gs, отказ); на 64 МиБ + 1 байт — `Limit profile_bytes` до lcms.
+/// An ICCBased profile of exactly `profile_bytes` (64 MiB) is not over the limit (zeros are a
+/// broken profile: a gs complaint, a refusal); at 64 MiB + 1 byte — `Limit profile_bytes` before
+/// lcms.
 #[test]
 #[ignore]
 fn profile_beyond_profile_bytes() {
@@ -525,7 +526,7 @@ fn profile_beyond_profile_bytes() {
         } else {
             let Err(Error::NotReady(missing)) = &r.result else {
                 panic!(
-                    "ждали отказ по жалобе gs, вышло {:?}",
+                    "expected a refusal on a gs complaint, got {:?}",
                     r.result.as_ref().err()
                 )
             };
@@ -537,8 +538,7 @@ fn profile_beyond_profile_bytes() {
     }
 }
 
-/// ICCBased — Flate-бомба на 1 ГиБ нулей: `Limit`, распаковано не больше
-/// `profile_bytes` + 1.
+/// ICCBased — a Flate bomb of 1 GiB of zeros: `Limit`, no more than `profile_bytes` + 1 unpacked.
 #[test]
 #[ignore]
 fn profile_flate_bomb() {
@@ -555,13 +555,13 @@ fn profile_flate_bomb() {
     let profile_bytes = Options::default().color.profile_bytes as u64;
     assert_eq!(limit(&r).0, "profile_bytes");
     assert!(r.spent.color.decoded <= profile_bytes + 1);
-    check_color_peak("ICCBased, Flate 1 ГиБ", &r);
-    eprintln!("ICCBased, Flate 1 ГиБ: {:?}", start.elapsed());
+    check_color_peak("ICCBased, Flate 1 GiB", &r);
+    eprintln!("ICCBased, Flate 1 GiB: {:?}", start.elapsed());
 }
 
-/// Тип 4 из 10⁶ операторов, 10⁵ рисований разными тонами (Separation `/Non` — через
-/// запасное): `Limit function_ops` до вычисления — на первом рисовании, чья оценка не
-/// входит в остаток.
+/// A type 4 of 10⁶ operators, 10⁵ drawings with different tints (Separation `/Non` — through the
+/// alternate): `Limit function_ops` before the evaluation — at the first drawing whose estimate
+/// does not fit the remainder.
 #[test]
 #[ignore]
 fn calculator_million_operators() {
@@ -582,22 +582,22 @@ fn calculator_million_operators() {
     let r = run(&bytes, &means(72));
     let (what, need, limit) = limit(&r);
     assert_eq!(what, "function_ops");
-    // Оценка функции — число операторов: 2 · 499 998 + 3.
+    // The function estimate — the operator count: 2 · 499,998 + 3.
     let cost = 2 * 499_998 + 3;
     assert_eq!(need, (limit / cost + 1) * cost);
     assert_eq!(r.spent.color.function_ops, limit / cost * cost);
-    check_color_peak("тип 4, 10⁶ операторов", &r);
+    check_color_peak("type 4, 10⁶ operators", &r);
     eprintln!(
-        "тип 4, 10⁶ операторов: {:?}, рисований до предела {}",
+        "type 4, 10⁶ operators: {:?}, drawings up to the limit {}",
         start.elapsed(),
         limit / cost
     );
 }
 
-/// Indexed с таблицей-потоком на 256 МиБ нулей (Flate): `Ok`, взято (hival + 1)·m =
-/// 1 024 байт (Р8, замер В5: лишнее не действует), распаковано не больше их и запаса
-/// бюджета (`DECODE_SLACK` у `ifpdf-color`, 64 КиБ: распаковка `ifpdf-cos` идёт порциями
-/// до 8 КиБ и прерывается только ошибкой бюджета).
+/// Indexed with a table stream of 256 MiB of zeros (Flate): `Ok`, taken (hival + 1)·m = 1,024 bytes
+/// (R8, measurement V5: the excess does not act), unpacked no more than them and the budget reserve
+/// (`DECODE_SLACK` of `ifpdf-color`, 64 KiB: the `ifpdf-cos` unpacking goes in portions of up to 8
+/// KiB and is interrupted only by a budget error).
 #[test]
 #[ignore]
 fn indexed_lookup_bomb() {
@@ -621,12 +621,12 @@ fn indexed_lookup_bomb() {
         ifpdf_render::Samples::U8(v) => v.iter().all(|&x| x == 0),
         ifpdf_render::Samples::U16(v) => v.iter().all(|&x| x == 0),
     }));
-    check_color_peak("Indexed, таблица 256 МиБ", &r);
-    eprintln!("Indexed, таблица 256 МиБ: {:?}", start.elapsed());
+    check_color_peak("Indexed, 256 MiB table", &r);
+    eprintln!("Indexed, 256 MiB table: {:?}", start.elapsed());
 }
 
-/// Функция, разобранная больше предела `cache` (1 МиБ): тип 0 на 1 МиБ отсчётов —
-/// `Limit cache`, а не разбор на каждом рисовании.
+/// A function parsed larger than the `cache` limit (1 MiB): a type 0 of 1 MiB of samples — `Limit
+/// cache`, not a parse at every drawing.
 #[test]
 #[ignore]
 fn function_beyond_cache() {
@@ -649,11 +649,11 @@ fn function_beyond_cache() {
     let (what, need, limit) = limit(&r);
     assert_eq!((what, limit), ("cache", 1 << 20));
     assert!(need > 1 << 20);
-    check_color_peak("функция больше cache", &r);
+    check_color_peak("function larger than the cache", &r);
 }
 
-/// Страница A4 с `n` плашками Separation в ресурсах, `used` из них зарегистрированы
-/// (`cs` и заливка); `all` — ещё и `All`.
+/// An A4 page with `n` Separation spot colourants in the resources, `used` of them registered (`cs`
+/// and a fill); `all` — also `All`.
 fn spots_page(n: usize, used: usize, all: bool) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 595.28 841.89", "");
     let mut spaces = String::new();
@@ -675,8 +675,8 @@ fn spots_page(n: usize, used: usize, all: bool) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// A4 при 600 dpi, 16 бит, 64 плашки: плоскости 4 + 64 по W·H·2 байт (≈ 4,7 ГБ) —
-/// `Limit memory` до выделения.
+/// A4 at 600 dpi, 16 bits, 64 spot colourants: the planes 4 + 64 of W·H·2 bytes (≈ 4.7 GB) — `Limit
+/// memory` before allocation.
 #[test]
 #[ignore]
 fn a4_600_sixteen_bits_64_spots_is_memory_limit() {
@@ -687,23 +687,23 @@ fn a4_600_sixteen_bits_64_spots_is_memory_limit() {
     let (what, need, limit) = limit(&r);
     assert_eq!(what, "memory");
     assert!(need > limit && need % (2 * 68) == 0, "{need}");
-    eprintln!("A4, 600 dpi, 16 бит, 64 плашки: нужно {need} байт");
-    before_planes("A4, 600 dpi, 16 бит, 64 плашки", &r);
+    eprintln!("A4, 600 dpi, 16 bits, 64 spot colourants: need {need} bytes");
+    before_planes("A4, 600 dpi, 16 bits, 64 spot colourants", &r);
 }
 
-/// 65 плашек: `Limit spots` (64) до выделения плоскостей.
+/// 65 spot colourants: `Limit spots` (64) before the planes are allocated.
 #[test]
 #[ignore]
 fn sixty_five_spots_is_spots_limit() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let r = run(&spots_page(65, 65, false), &Options::new(72));
     assert_eq!(limit(&r), ("spots", 65, 64));
-    before_planes("65 плашек", &r);
+    before_planes("65 spot colourants", &r);
 }
 
-/// `All` и 60 имён в ресурсах при 5 зарегистрированных плашках, A4 при 600 dpi, 16 бит:
-/// свободные места (55) — один общий буфер; `Ok` в пределе `memory`: плоскости 4 + 5 +
-/// общий буфер.
+/// `All` and 60 names in the resources with 5 registered spot colourants, A4 at 600 dpi, 16 bits:
+/// the free places (55) — one common buffer; `Ok` within the `memory` limit: the planes 4 + 5 + the
+/// common buffer.
 #[test]
 #[ignore]
 fn all_with_sixty_names_shares_one_buffer() {
@@ -720,12 +720,15 @@ fn all_with_sixty_names_shares_one_buffer() {
     let pixels = u64::from(plates.width) * u64::from(plates.height);
     assert!(rendered.spent.memory >= pixels * 2 * 10);
     assert!(rendered.spent.memory <= o.limits.memory);
-    check_color_peak("All и 60 имён, A4, 600 dpi, 16 бит", &r);
-    eprintln!("All и 60 имён, A4, 600 dpi, 16 бит: {:?}", start.elapsed());
+    check_color_peak("All and 60 names, A4, 600 dpi, 16 bits", &r);
+    eprintln!(
+        "All and 60 names, A4, 600 dpi, 16 bits: {:?}",
+        start.elapsed()
+    );
 }
 
-/// 10⁶ рисований разными DeviceRGB: кеш результата — последний цвет на пространство,
-/// память кешей та же, что у 10³ рисований.
+/// 10⁶ drawings with different DeviceRGB: the result cache — the last colour per space, the cache
+/// memory is the same as for 10³ drawings.
 #[test]
 #[ignore]
 fn million_rgb_fills_keep_cache_small() {
@@ -746,38 +749,38 @@ fn million_rgb_fills_keep_cache_small() {
     let rendered = big.result.as_ref().expect("Ok");
     let small_memory = small.result.as_ref().expect("Ok").spent.color.memory;
     assert_eq!(rendered.spent.color.memory, small_memory);
-    check_color_peak("10⁶ заливок RGB", &big);
-    eprintln!("10⁶ заливок RGB: {elapsed:?}, кеши цвета {small_memory} байт");
+    check_color_peak("10⁶ RGB fills", &big);
+    eprintln!("10⁶ RGB fills: {elapsed:?}, colour caches {small_memory} bytes");
 }
 
-/// Текстовая обтравка из 2^20 «H» (бриф A8, «`Tr 7` с 2^20 глифами»; ревью диффа шага 4,
-/// Н1): путь обтравки копится до пределов `edges` и памяти рендера — `Limit` до растра
-/// обтравки; пик распределителя — не больше 600 МиБ (короткое повторное ревью, Н1; пик
-/// RSS — снаружи, `result.draft.md`).
+/// A text clip of 2^20 'H' (brief A8, '`Tr 7` with 2^20 glyphs'; diff review of step 4, N1): the
+/// clip path accumulates up to the `edges` limits and the render memory — `Limit` before the clip
+/// raster; the allocator peak — no more than 600 MiB (short repeated review, N1; the RSS peak is
+/// from outside, `result.draft.md`).
 #[test]
 #[ignore]
 fn text_clip_of_million_glyphs_is_limit() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    // 2^20 − 8 глифов: с прямоугольником заливки — в пределе сегментов интерпретатора.
+    // 2^20 − 8 glyphs: with a fill rectangle — within the interpreter segment limit.
     let glyphs = "H".repeat((1 << 20) - 8);
     let content = format!("BT /F1 1 Tf 7 Tr ({glyphs}) Tj ET 0 0 595 842 re f");
     let mut pdf = Pdf::new("0 0 595 842", &content);
     pdf.resources = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>".into();
     let r = run(&pdf.bytes(), &Options::new(72));
     eprintln!(
-        "обтравка 2^20 «H»: {:?}, пик {} МиБ",
+        "clip of 2^20 'H': {:?}, peak {} MiB",
         r.result.as_ref().err(),
         r.peak >> 20
     );
     let (what, need, limit) = limit(&r);
     assert_eq!(what, "edges");
     assert!(need > limit, "{need} ≤ {limit}");
-    assert!(r.peak <= 600 << 20, "пик {} МиБ", r.peak >> 20);
+    assert!(r.peak <= 600 << 20, "peak {} MiB", r.peak >> 20);
 }
 
-/// Текстовая обтравка глифами из [`DOTS`] одноточечных контуров (короткое повторное
-/// ревью, Н1): подпуть на каждый сегмент; больше 2^22 сегментов — `Limit` `edges` по ходу,
-/// до растра, пик распределителя не больше 600 МиБ.
+/// A text clip by glyphs of [`DOTS`] one-point contours (short repeated review, N1): a subpath per
+/// segment; more than 2^22 segments — `Limit` `edges` on the way, before the raster, the allocator
+/// peak no more than 600 MiB.
 #[test]
 #[ignore]
 fn text_clip_of_dot_glyphs_is_limit() {
@@ -790,27 +793,27 @@ fn text_clip_of_dot_glyphs_is_limit() {
         &Options::new(72),
     );
     eprintln!(
-        "обтравка точками: {:?}, пик {} МиБ",
+        "clip by points: {:?}, peak {} MiB",
         r.result.as_ref().err(),
         r.peak >> 20
     );
     let (what, need, limit) = limit(&r);
-    // Предел — по сегментам пути до растра: все n глифов по `DOTS` сегментов.
+    // The limit — by the path segments before the raster: all n glyphs of `DOTS` segments each.
     assert_eq!((what, need, limit), ("edges", n * DOTS, 1 << 22));
-    assert!(r.peak <= 600 << 20, "пик {} МиБ", r.peak >> 20);
+    assert!(r.peak <= 600 << 20, "peak {} MiB", r.peak >> 20);
 }
 
-/// Пустые текстовые обтравки (ревью безопасности шага 5 S1-18): 2 × 10⁶ объектов
-/// `q BT 7 Tr ET … f Q` (без глифов — запись чтения) и `q BT … 7 Tr( )Tj ET … f Q` (глиф
-/// без контура — запись рендера; область обтравки считается у заливки под ней). Обтравки нет (ISO 32000-1 §9.3.6), `pdf.by_standard` — одна
-/// на страницу: пик в формуле, время — секунды. Откат «запись на каждую обтравку» —
-/// пик выше формулы.
+/// Empty text clips (security review of step 5 of S1-18): 2 × 10⁶ objects `q BT 7 Tr ET … f Q`
+/// (without glyphs — a read record) and `q BT … 7 Tr( )Tj ET … f Q` (a glyph without an outline — a
+/// render record; the clip area is counted at the fill under it). There is no clip (ISO 32000-1
+/// §9.3.6), `pdf.by_standard` — one per page: the peak is in the formula, the time — seconds. The
+/// rollback 'a record per clip' — the peak above the formula.
 #[test]
 #[ignore]
 fn empty_text_clips_say_once() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let n = 1_000_000;
-    // Область обтравки считается у рисования под ней: в каждом `q … Q` — заливка.
+    // The clip area is counted at the drawing under it: in each `q … Q` — a fill.
     let content = "q BT 7 Tr ET 0 0 1 1 re f Q q BT/F1 9 Tf 7 Tr( )Tj ET 0 0 1 1 re f Q ".repeat(n)
         + "0 0 0 1 k 0 0 595 842 re f";
     let mut pdf = Pdf::new("0 0 595 842", &content);
@@ -818,7 +821,7 @@ fn empty_text_clips_say_once() {
     let start = std::time::Instant::now();
     let r = run(&pdf.bytes(), &Options::new(72));
     let took = start.elapsed();
-    eprintln!("пустые обтравки: {took:?}");
+    eprintln!("empty clips: {took:?}");
     let Ok(rendered) = &r.result else {
         panic!("{:?}", r.result.err())
     };
@@ -830,21 +833,20 @@ fn empty_text_clips_say_once() {
         .collect();
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("§9.3.6"), "{said:?}");
-    check_peak("пустые обтравки", &r, true);
+    check_peak("empty clips", &r, true);
     assert!(took.as_secs() < 60, "{took:?}");
 }
 
-// ---- Текст: бомбы A8 S1-18 ----
+// ---- Text: bombs A8 of S1-18 ----
 
-/// Пик в формуле брифа S1-18 A8: K × (`Spent::memory` + память шрифтов + память и
-/// распакованное интерпретатора) + C.
+/// The peak in the formula of brief S1-18 A8: K × (`Spent::memory` + the font memory + the
+/// interpreter's memory and unpacked) + C.
 fn check_text_peak(name: &str, run: &Run) {
     let content = run.content.memory as u64 + run.content.decoded as u64;
     let fonts = run.spent.fonts.memory;
     let bound = K * (run.spent.memory + fonts + content) + C;
     eprintln!(
-        "{name}: пик {} МиБ, рендер {} МиБ, шрифты {} МиБ (кеши {} МиБ), интерпретатор {} \
-         МиБ, граница {} МиБ",
+        "{name}: peak {} MiB, render {} MiB, fonts {} MiB (caches {} MiB), interpreter {} MiB, bound {} MiB",
         run.peak >> 20,
         run.spent.memory >> 20,
         fonts >> 20,
@@ -852,7 +854,7 @@ fn check_text_peak(name: &str, run: &Run) {
         content >> 20,
         bound >> 20
     );
-    assert!(run.peak <= bound, "{name}: пик {} > {bound}", run.peak);
+    assert!(run.peak <= bound, "{name}: peak {} > {bound}", run.peak);
 }
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -862,8 +864,8 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// Страница A4 со встроенным TrueType `/F1` (`/FontFile2` — `program`, объекты 5 и 6),
-/// коды 32…126 шириной 500.
+/// An A4 page with an embedded TrueType `/F1` (`/FontFile2` — `program`, objects 5 and 6), codes
+/// 32…126 of width 500.
 fn truetype_page(program: &[u8], content: &str) -> Pdf {
     let mut pdf = Pdf::new("0 0 595 842", content);
     pdf.resources = format!(
@@ -881,18 +883,17 @@ fn truetype_page(program: &[u8], content: &str) -> Pdf {
     pdf
 }
 
-/// Предел шрифтов рендера: вид и счёт.
+/// The render font limit: the kind and the count.
 fn font_limit(run: &Run) -> &'static str {
     let (what, need, limit) = limit(run);
     assert!(need > limit, "{what}: {need} ≤ {limit}");
     what
 }
 
-/// Бриф A8: TrueType, у которого `prep` и программа каждого глифа — по ≈ 9,3·10⁵
-/// опкодов (дерево `CALL`, [`bombfonts::call_tree`]), и строка из 10⁵ разных кеглей:
-/// каждая смена размера — `prep` и глиф, ≈ 1,86·10⁶ опкодов на вызов; на 538-м
-/// размере — предел опкодов страницы 10⁹ (`Limit` `font_freetype`). Время одного
-/// вызова — в stderr.
+/// Brief A8: a TrueType whose `prep` and the program of each glyph are ≈ 9.3·10⁵ opcodes each (a
+/// `CALL` tree, [`bombfonts::call_tree`]), and a string of 10⁵ different sizes: each size change —
+/// `prep` and a glyph, ≈ 1.86·10⁶ opcodes per call; at the 538th size — the page opcode limit 10⁹
+/// (`Limit` `font_freetype`). The time of one call is in stderr.
 #[test]
 #[ignore]
 fn bytecode_sizes_hit_page_opcodes() {
@@ -913,8 +914,7 @@ fn bytecode_sizes_hit_page_opcodes() {
     let f = r.spent.fonts;
     let call = bombfonts::call_tree_opcodes(9);
     eprintln!(
-        "кегли с байткодом: {:?}, {took:?}, опкодов {}, прогонов {}, размеров {}, глифов {}; \
-         на вызов (prep + глиф, {} опкодов) — {:.1} мс",
+        "type sizes with bytecode: {:?}, {took:?}, opcodes {}, runs {}, sizes {}, glyphs {}; per call (prep + glyph, {} opcodes) — {:.1} ms",
         r.result.as_ref().err(),
         f.opcodes,
         f.runs,
@@ -924,15 +924,15 @@ fn bytecode_sizes_hit_page_opcodes() {
         took.as_secs_f64() * 1e3 / f.sizes.max(1) as f64
     );
     assert_eq!(font_limit(&r), "font_freetype");
-    assert_eq!(f.opcodes, 1_000_000_000, "предел опкодов страницы");
+    assert_eq!(f.opcodes, 1_000_000_000, "page opcode limit");
     assert!(f.sizes < 1000, "{}", f.sizes);
-    check_text_peak("кегли с байткодом", &r);
+    check_text_peak("type sizes with bytecode", &r);
 }
 
-/// Бриф A8: составной глиф из 8 000 ссылок на глиф, чья программа — ≈ 9,3·10⁵ опкодов
-/// (`FT_LOAD_PEDANTIC` здесь не ставится: часть до 10⁶ проходит, а FreeType хинтует
-/// каждую часть, `ttgload.c`): на 11-й части — предел опкодов одного вызова 10⁷
-/// (`Limit` `font_freetype`). Время худшего вызова — в stderr.
+/// Brief A8: a composite glyph of 8,000 glyph references whose program is ≈ 9.3·10⁵ opcodes
+/// (`FT_LOAD_PEDANTIC` is not set here: a part up to 10⁶ passes, and FreeType hints each part,
+/// `ttgload.c`): at the 11th part — the single-call opcode limit 10⁷ (`Limit` `font_freetype`). The
+/// time of the worst call is in stderr.
 #[test]
 #[ignore]
 fn composite_parts_hit_call_opcodes() {
@@ -947,19 +947,19 @@ fn composite_parts_hit_call_opcodes() {
     let took = start.elapsed();
     let f = r.spent.fonts;
     eprintln!(
-        "составной из 8 000: {:?}, {took:?}, опкодов {}, прогонов {}",
+        "composite of 8 000: {:?}, {took:?}, opcodes {}, runs {}",
         r.result.as_ref().err(),
         f.opcodes,
         f.runs
     );
     assert_eq!(font_limit(&r), "font_freetype");
-    assert_eq!(f.opcodes, 10_000_000, "предел опкодов вызова");
-    assert!(f.runs <= 13, "prep и не больше 11 частей: {}", f.runs);
-    check_text_peak("составной из 8 000", &r);
+    assert_eq!(f.opcodes, 10_000_000, "call opcode limit");
+    assert!(f.runs <= 13, "prep and no more than 11 parts: {}", f.runs);
+    check_text_peak("composite of 8 000", &r);
 }
 
-/// Бриф A8: `maxp` с 65 535 во всех полях — `Ok` или ошибка, память FreeType — в
-/// бюджете, пик в формуле.
+/// Brief A8: `maxp` with 65,535 in all fields — `Ok` or an error, the FreeType memory is within the
+/// budget, the peak is in the formula.
 #[test]
 #[ignore]
 fn maxp_all_max() {
@@ -971,7 +971,7 @@ fn maxp_all_max() {
     );
     let r = run(&pdf.bytes(), &Options::new(300));
     eprintln!(
-        "maxp 65 535: {:?}, шрифты {} байт",
+        "maxp 65 535: {:?}, fonts {} bytes",
         r.result.as_ref().err(),
         r.spent.fonts.memory
     );
@@ -984,8 +984,8 @@ fn maxp_all_max() {
     check_text_peak("maxp 65 535", &r);
 }
 
-/// Бриф A8: программа 100 МБ (бомба Flate в `/FontFile2`) — предел до FreeType:
-/// бюджет FlateDecode модели или `font_program_bytes`.
+/// Brief A8: a 100 MB program (a Flate bomb in `/FontFile2`) — the limit before FreeType: the
+/// model's FlateDecode budget or `font_program_bytes`.
 #[test]
 #[ignore]
 fn program_flate_bomb_is_limit() {
@@ -996,23 +996,23 @@ fn program_flate_bomb_is_limit() {
     pdf.objects[0] = stream(&format!("/Filter /FlateDecode /Length1 {total}"), &zlib);
     let r = run(&pdf.bytes(), &Options::new(72));
     eprintln!(
-        "программа 100 МБ: {:?}, пик {} МиБ",
+        "program 100 MB: {:?}, peak {} MiB",
         r.result.as_ref().err(),
         r.peak >> 20
     );
-    // Распаковку останавливает бюджет FlateDecode модели (предел потока) или предел
-    // программы шрифта — оба до FreeType.
+    // The unpacking is stopped by the model's FlateDecode budget (the stream limit) or the font
+    // program limit — both before FreeType.
     match &r.result {
         Err(Error::Pdf(e)) => assert_eq!(e.kind, ifpdf_model::ErrorKind::Limit, "{e}"),
         _ => assert_eq!(font_limit(&r), "font_program_bytes"),
     }
     assert_eq!(r.spent.fonts.opcodes, 0);
-    check_text_peak("программа 100 МБ", &r);
+    check_text_peak("program 100 MB", &r);
 }
 
-/// Страница с `n` шрифтами TrueType `/F<i>` (`/BaseFont /PdfeTest<i>`), у каждого своя
-/// программа [`bombfonts::tiny_truetype`] под `/FontFile3 /Type1C` (тип не по ключу —
-/// предупреждение класса 2 с именем шрифта) и показ «A».
+/// A page with `n` TrueType fonts `/F<i>` (`/BaseFont /PdfeTest<i>`), each with its own program
+/// [`bombfonts::tiny_truetype`] under `/FontFile3 /Type1C` (the type does not match the key — a
+/// class 2 warning with the font name) and showing 'A'.
 fn many_fonts_page(n: usize) -> Vec<u8> {
     let program = bombfonts::tiny_truetype();
     let mut pdf = Pdf::new("0 0 595 842", "");
@@ -1048,16 +1048,16 @@ fn many_fonts_page(n: usize) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Бриф A8: 10⁵ шрифтов со своими программами на странице — `Limit` `font_held` (или
-/// `font_sizes`), кеш граней в ёмкости, пик в формуле. На 5 000 шрифтах — `Ok` и
-/// предупреждений о шрифтах 100 разных и строка счёта (ревью диффа шага 5, п. 6).
+/// Brief A8: 10⁵ fonts with their own programs on a page — `Limit` `font_held` (or `font_sizes`),
+/// the face cache in capacity, the peak in the formula. At 5,000 fonts — `Ok` and the font warnings
+/// are 100 different and a count line (diff review of step 5, item 6).
 #[test]
 #[ignore]
 fn hundred_thousand_programs() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let n = 100_000;
     let bytes = many_fonts_page(n);
-    // 3·10⁵ объектов: предел записей xref модели (10⁵ на раздел) поднят для бомбы.
+    // 3·10⁵ objects: the model's xref entry limit (10⁵ per section) is raised for the bomb.
     let doc = ifpdf_model::Document::open(
         ifpdf_model::Bytes::from(bytes),
         &ifpdf_model::Limits {
@@ -1066,36 +1066,35 @@ fn hundred_thousand_programs() {
             ..ifpdf_model::Limits::default()
         },
     )
-    .expect("файл открывается");
+    .expect("the file opens");
     eprintln!(
-        "10⁵ шрифтов: до рендера (файл и модель) {} МиБ",
+        "10⁵ fonts: before the render (file and model) {} MiB",
         CURRENT.load(Ordering::Relaxed) >> 20
     );
     let r = run_doc(&doc, &Options::new(72));
     eprintln!(
-        "10⁵ шрифтов, предел по умолчанию: {:?}, шрифтов до предела {}, пик {} МиБ, шрифты {} МиБ, \
-         интерпретатор {} МиБ",
+        "10⁵ fonts, default limit: {:?}, fonts up to the limit {}, peak {} MiB, fonts {} MiB, interpreter {} MiB",
         r.result.as_ref().err(),
         r.spent.fonts.loads,
         r.peak >> 20,
         r.spent.fonts.memory >> 20,
         (r.content.memory + r.content.decoded) >> 20
     );
-    // Первым срабатывает предел сведений шрифтов (`held`, 128 МиБ) или смен размера.
+    // The font information limit (`held`, 128 MiB) or the size changes triggers first.
     let what = font_limit(&r);
     assert!(what == "font_held" || what == "font_sizes", "{what}");
     assert!(r.spent.fonts.cache <= Options::new(72).fonts.cache as u64);
-    check_text_peak("10⁵ шрифтов, предел", &r);
+    check_text_peak("10⁵ fonts, limit", &r);
     drop(doc);
-    // Счёт предупреждений — на 5 000 шрифтах: сведения шрифта ≈ 15 КиБ, предел `held`
-    // (128 МиБ) — на ≈ 9 000-м (замер шага 6, строка очереди).
+    // The warning count — at 5,000 fonts: the font information ≈ 15 KiB, the `held` limit (128 MiB)
+    // — at ≈ 9,000th (the step 6 measurement, the queue line).
     let n = 5_000;
     let options = Options::new(72);
     let start = std::time::Instant::now();
     let r = run(&many_fonts_page(n), &options);
     let took = start.elapsed();
     let Ok(rendered) = &r.result else {
-        panic!("{:?}, шрифтов {}", r.result.err(), r.spent.fonts.loads)
+        panic!("{:?}, fonts {}", r.result.err(), r.spent.fonts.loads)
     };
     let notes: Vec<&str> = rendered
         .warnings
@@ -1112,8 +1111,7 @@ fn hundred_thousand_programs() {
         .filter(|t| t.contains(" more font warnings"))
         .collect();
     eprintln!(
-        "5 000 шрифтов: {took:?}, предупреждений о типе {typed}, строка счёта {more:?}, \
-         граней в кеше {} байт",
+        "5 000 fonts: {took:?}, type warnings {typed}, count line {more:?}, faces in the cache {} bytes",
         rendered.spent.fonts.cache
     );
     assert_eq!(typed, 100);
@@ -1121,11 +1119,12 @@ fn hundred_thousand_programs() {
     assert!(more[0].contains(&format!("{}", n - 100)), "{more:?}");
     assert!(rendered.spent.fonts.cache <= options.fonts.cache as u64);
     assert_eq!(rendered.spent.fonts.loads, n as u64);
-    check_text_peak("5 000 шрифтов", &r);
+    check_text_peak("5 000 fonts", &r);
 }
 
-/// Бриф A8: 10⁶ глифов, у каждой строки из 1 000 глифов свой Tm (1 000 кеглей от 4 до
-/// 54 pt) — `Ok`: `loads` 10⁶ в пределе 2^22, кеш глифов в ёмкости, пик в формуле.
+/// Brief A8: 10⁶ glyphs, every line of 1,000 glyphs has its own Tm (1,000 font sizes from 4 to 54
+/// pt) — `Ok`: `loads` 10⁶ within the 2^22 limit, the glyph cache within capacity, the peak within
+/// the formula.
 #[test]
 #[ignore]
 fn million_glyphs_keep_glyph_cache() {
@@ -1153,19 +1152,19 @@ fn million_glyphs_keep_glyph_cache() {
     };
     let f = rendered.spent.fonts;
     eprintln!(
-        "10⁶ глифов: {took:?}, глифов {}, размеров {}, кеш {} МиБ",
+        "10⁶ glyphs: {took:?}, glyphs {}, sizes {}, cache {} MiB",
         f.loads,
         f.sizes,
         f.cache >> 20
     );
-    // Без `/Widths` (невстроенный Helvetica): на глиф — запрос ширины (`metrics`) и
-    // запрос глифа, оба в счёт `loads`.
+    // Without `/Widths` (a non-embedded Helvetica): per glyph — a width request (`metrics`) and a
+    // glyph request, both counted in `loads`.
     assert_eq!(f.loads, 2_000_000);
     assert!(f.cache <= Options::new(300).fonts.cache as u64);
-    check_text_peak("10⁶ глифов", &r);
+    check_text_peak("10⁶ glyphs", &r);
 }
 
-/// Страница A4 с Type0 `/F1` (CIDFontType0, `/FontFile3 /CIDFontType0C` — `program`,
+/// An A4 page with a Type0 `/F1` (CIDFontType0, `/FontFile3 /CIDFontType0C` — `program`,
 /// `Identity-H`).
 fn cid_page(program: &[u8], content: &str) -> Pdf {
     let mut pdf = Pdf::new("0 0 595 842", content);
@@ -1186,9 +1185,9 @@ fn cid_page(program: &[u8], content: &str) -> Pdf {
     pdf
 }
 
-/// Бриф A8: бюджет FreeType 1 МиБ на крупной CID-программе (CID-keyed CFF из 65 535
-/// глифов и по 65 535 локальных и глобальных подпрограмм) — `Limit` `font_freetype`,
-/// без частичного итога; с бюджетом по умолчанию та же страница — `Ok`.
+/// Brief A8: the FreeType budget of 1 MiB on a large CID program (a CID-keyed CFF of 65 535 glyphs
+/// and 65 535 local and global subroutines each) — `Limit` `font_freetype`, without a partial
+/// result; with the default budget the same page — `Ok`.
 #[test]
 #[ignore]
 fn freetype_budget_on_big_cid() {
@@ -1200,20 +1199,19 @@ fn freetype_budget_on_big_cid() {
         panic!("{:?}", whole.result.err())
     };
     eprintln!(
-        "CID 65 535, бюджет по умолчанию: шрифты {} МиБ",
+        "CID 65 535, default budget: fonts {} MiB",
         rendered.spent.fonts.memory >> 20
     );
     check_text_peak("CID 65 535", &whole);
     let mut options = Options::new(300);
     options.fonts.memory = 1 << 20;
     let r = run(&bytes, &options);
-    eprintln!("CID 65 535, бюджет 1 МиБ: {:?}", r.result.as_ref().err());
+    eprintln!("CID 65 535, budget 1 MiB: {:?}", r.result.as_ref().err());
     assert_eq!(font_limit(&r), "font_freetype");
-    check_text_peak("CID 65 535, 1 МиБ", &r);
+    check_text_peak("CID 65 535, 1 MiB", &r);
 }
 
-/// Бриф A8: текст 10⁵ pt (переполнение 16.16, контур) — `Ok` или `Limit` `edges`, без
-/// паники.
+/// Brief A8: text of 10⁵ pt (16.16 overflow, outline) — `Ok` or `Limit` `edges`, no panic.
 #[test]
 #[ignore]
 fn huge_text_size() {
@@ -1225,9 +1223,10 @@ fn huge_text_size() {
     pdf.resources = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>".into();
     for dpi in [72, 300] {
         let r = run(&pdf.bytes(), &Options::new(dpi));
-        eprintln!("10⁵ pt при {dpi} dpi: {:?}", r.result.as_ref().err());
-        // Переполнение 16.16 матрицы символа — отказ R8+ шага 3 (контур с diag(256) не
-        // замерен): «не умеем», а не паника (отклонение от ожидания A8 — `result.md`).
+        eprintln!("10⁵ pt at {dpi} dpi: {:?}", r.result.as_ref().err());
+        // The 16.16 overflow of the glyph matrix — a refusal of R8+ of step 3 (the outline with
+        // diag(256) is not measured): 'we cannot', not a panic (a deviation from the expectation of
+        // A8 — `result.md`).
         match &r.result {
             Ok(_) => {}
             Err(Error::Limit { what, .. }) => assert_eq!(*what, "edges"),
@@ -1243,8 +1242,8 @@ fn huge_text_size() {
     }
 }
 
-/// Бриф A8: цепочка из 100 шрифтов Type 3 (Б2 S1-12: глиф каждого показывает глиф
-/// следующего) и у последнего `d1` с рамкой 10⁹ — `Ok`, пик в формуле.
+/// Brief A8: a chain of 100 Type 3 fonts (B2 S1-12: the glyph of each shows the glyph of the next)
+/// and the last one has a `d1` with a box of 10⁹ — `Ok`, the peak in the formula.
 #[test]
 #[ignore]
 fn type3_chain_and_huge_d1() {
@@ -1283,13 +1282,13 @@ fn type3_chain_and_huge_d1() {
     let Ok(rendered) = &r.result else {
         panic!("{:?}", r.result.err())
     };
-    eprintln!("цепочка Type 3: пикселей {}", rendered.spent.pixels);
-    check_text_peak("цепочка Type 3", &r);
+    eprintln!("Type 3 chain: pixels {}", rendered.spent.pixels);
+    check_text_peak("Type 3 chain", &r);
 }
 
-/// Бриф A8: CFF с INDEX `CharStrings` на 65 535 элементов и последним смещением за
-/// концом — `Broken` до FreeType: страница «не умеем» «Илья: битая программа шрифта»,
-/// FreeType не вызывалась (пик RSS — снаружи, < 64 МБ).
+/// Brief A8: a CFF with a `CharStrings` INDEX of 65 535 elements and the last offset beyond the end
+/// — `Broken` before FreeType: the page 'we cannot' 'Ilya: broken font program', FreeType was not
+/// called (the RSS peak — outside, < 64 MB).
 #[test]
 #[ignore]
 fn cff_index_beyond_end_is_broken() {
@@ -1306,16 +1305,16 @@ fn cff_index_beyond_end_is_broken() {
                 "{missing:?}"
             );
         }
-        other => panic!("ждали NotReady «битая программа», вышло {other:?}"),
+        other => panic!("expected NotReady 'broken program', got {other:?}"),
     }
     assert_eq!((r.spent.fonts.opcodes, r.spent.fonts.runs), (0, 0));
-    eprintln!("CFF за концом: пик {} МиБ", r.peak >> 20);
-    check_text_peak("CFF за концом", &r);
+    eprintln!("CFF beyond the end: peak {} MiB", r.peak >> 20);
+    check_text_peak("CFF beyond the end", &r);
 }
 
-/// A9 (бриф S1-36, Р4): страница 200 × 200 in при 4000 dpi — пустая и с одной заливкой — отказ
-/// `plate_samples` до прохода: 800 000² пикселей × 4 плоскости больше 2⁴⁰, без плоскостей,
-/// быстрее секунды.
+/// A9 (brief S1-36, R4): a 200 × 200 in page at 4000 dpi — empty and with one fill — the refusal
+/// `plate_samples` before the pass: 800 000² pixels × 4 planes more than 2⁴⁰, without planes,
+/// faster than a second.
 #[test]
 fn plate_samples_refuses_huge_page_before_pass() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -1332,8 +1331,8 @@ fn plate_samples_refuses_huge_page_before_pass() {
     }
 }
 
-/// Р4: пределы работы по разрешению — до 600 dpi прежние, выше площадные как (dpi / 600)²,
-/// строчные как dpi / 600, прочие прежние; `Options::new` берёт их.
+/// R4: the work limits by resolution — up to 600 dpi the old ones, above that the area ones as (dpi
+/// / 600)², the row ones as dpi / 600, the others the old ones; `Options::new` takes them.
 #[test]
 fn limits_grow_with_dpi() {
     let base = ifpdf_render::Limits::default();
@@ -1354,7 +1353,7 @@ fn limits_grow_with_dpi() {
         stroke_thin_pixels: base.stroke_thin_pixels,
         ..hi
     };
-    assert_eq!(same, base, "прочие пределы — прежние");
+    assert_eq!(same, base, "the other limits — the old ones");
     let odd = ifpdf_render::Limits::for_dpi(2540);
     assert_eq!(
         u128::from(odd.pixels),
@@ -1365,10 +1364,10 @@ fn limits_grow_with_dpi() {
     assert_eq!(Options::new(300).limits, base);
 }
 
-// ---------- бриф S1-36: A7 и A9 при полосах и проходах ----------
+// ---------- brief S1-36: A7 and A9 with bands and passes ----------
 
-/// Потоковый рендер страницы 1 ([`ifpdf_render::render_rows_measured`]) с приёмником,
-/// который строки отбрасывает: пик сверх памяти до рендера, проходов, время.
+/// A streaming render of page 1 ([`ifpdf_render::render_rows_measured`]) with a sink that discards
+/// the rows: the peak over the memory before the render, the passes, the time.
 fn run_rows(doc: &ifpdf_model::Document, options: &Options) -> (Run, u32, f64) {
     let page = doc.page(1).unwrap().unwrap();
     let base = CURRENT.load(Ordering::Relaxed);
@@ -1405,8 +1404,8 @@ fn outcome(run: &Run) -> String {
     }
 }
 
-/// Пределы с малой памятью фазы А (потолки кешей и буферов по 1 КиБ): план проходов
-/// виден на странице в сотни МБ (как `tests/bands.rs`).
+/// Limits with a small memory of phase A (the ceilings of the caches and buffers 1 KiB each): the
+/// plan of passes is visible on a page of hundreds of MB (as `tests/bands.rs`).
 fn small_a(options: &mut Options) {
     options.limits.image_cache = 1 << 10;
     options.limits.image_bytes = 1 << 10;
@@ -1417,9 +1416,9 @@ fn small_a(options: &mut Options) {
     options.limits.clip_cache = 1 << 10;
 }
 
-/// A9 (бриф S1-36): 10⁵ заливок во всю высоту страницы 1000 × 1000 pt при 2540 dpi
-/// (35 278² px, 4 плоскости — больше `memory` 4 ГиБ: проходы), все потоки — отказ или
-/// итог, пик живых байт не больше `memory`.
+/// A9 (brief S1-36): 10⁵ fills over the full height of a 1000 × 1000 pt page at 2540 dpi (35 278²
+/// px, 4 planes — more than the `memory` of 4 GiB: passes), all threads — a refusal or a result,
+/// the peak of live bytes not above `memory`.
 #[test]
 #[ignore]
 fn hundred_thousand_fills_through_height_at_2540() {
@@ -1433,17 +1432,17 @@ fn hundred_thousand_fills_through_height_at_2540() {
     o.threads = all_threads();
     let (r, passes, seconds) = run_rows(&doc, &o);
     eprintln!(
-        "10⁵ заливок, 2540 dpi: {}, проходов {passes}, {seconds:.1} с, пик {} МиБ, memory {} МиБ",
+        "10⁵ fills, 2540 dpi: {}, passes {passes}, {seconds:.1} s, peak {} MiB, memory {} MiB",
         outcome(&r),
         r.peak >> 20,
         o.limits.memory >> 20
     );
     assert!(r.result.is_ok() || matches!(r.result, Err(Error::Limit { .. })));
-    assert!(r.peak <= o.limits.memory, "пик {} > memory", r.peak);
+    assert!(r.peak <= o.limits.memory, "peak {} > memory", r.peak);
 }
 
-/// Вложенные формы с группой прозрачности: `depth` уровней, у каждого — заливка во всю
-/// высоту страницы 100 × 100 pt.
+/// Nested forms with a transparency group: `depth` levels, each with a fill over the full height of
+/// a 100 × 100 pt page.
 fn nested_groups(depth: usize) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 100 100", "/F0 Do");
     pdf.resources = "/XObject << /F0 5 0 R >>".into();
@@ -1471,8 +1470,8 @@ fn nested_groups(depth: usize) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// A9 (бриф S1-36): 1 000 вложенных групп, пересекающих все полосы, — A2 (полосы 1, 2, 3,
-/// 7, 64 и случайная, 1 и 4 потока, 2–3 прохода — `common::render`) и пик по формуле.
+/// A9 (brief S1-36): 1 000 nested groups crossing all bands, — A2 (bands 1, 2, 3, 7, 64 and a
+/// random one, 1 and 4 threads, 2–3 passes — `common::render`) and the peak by the formula.
 #[test]
 #[ignore]
 fn thousand_nested_groups_cross_all_bands() {
@@ -1485,7 +1484,7 @@ fn thousand_nested_groups_cross_all_bands() {
     let a2_seconds = started.elapsed().as_secs_f64();
     let r = run_doc(&doc, &o);
     eprintln!(
-        "1 000 вложенных групп, 600 dpi: {}, A2 {a2_seconds:.1} с, пик {} МиБ",
+        "1 000 nested groups, 600 dpi: {}, A2 {a2_seconds:.1} s, peak {} MiB",
         outcome(&r),
         r.peak >> 20
     );
@@ -1493,15 +1492,15 @@ fn thousand_nested_groups_cross_all_bands() {
     check_peak("1 000 групп", &r, r.result.is_ok());
 }
 
-/// A9 (бриф S1-36): изображение 16 384 × 16 383 CMYK 8 бит (1 ГиБ разжатого) на странице 100 ×
-/// 100 pt при 300 dpi — разжато и обойдено один раз на страницу: `image_work` и прочая
-/// работа при полосах по 7 строк и 4 потоках — те же, что одной полосой.
+/// A9 (brief S1-36): a 16 384 × 16 383 CMYK 8-bit image (1 GiB decompressed) on a 100 × 100 pt page
+/// at 300 dpi — decompressed and walked once per page: `image_work` and the other work with bands
+/// of 7 rows and 4 threads — the same as with one band.
 #[test]
 #[ignore]
 fn one_gib_image_is_decoded_once_per_page() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    // 16 384 × 16 383 × 4 = 1 ГиБ − 64 КиБ: при 16 384² — отказ `image_bytes`
-    // 1 073 741 825 > 2³⁰ (замер).
+    // 16 384 × 16 383 × 4 = 1 GiB − 64 KiB: at 16 384² — an `image_bytes` refusal 1 073 741 825 >
+    // 2³⁰ (measurement).
     let (side, height) = (16_384u64, 16_383u64);
     let need = side * height * 4;
     let (data, total) = zlib_zeros(need.div_ceil(258) as usize);
@@ -1528,8 +1527,7 @@ fn one_gib_image_is_decoded_once_per_page() {
     let b = run_doc(&doc, &banded);
     let banded_seconds = started.elapsed().as_secs_f64();
     eprintln!(
-        "изображение 1 ГиБ: одна полоса {} ({one_seconds:.1} с, image_work {}), полосы по 7 \
-         строк, 4 потока {} ({banded_seconds:.1} с, image_work {}); пик {} МиБ",
+        "1 GiB image: one band {} ({one_seconds:.1} s, image_work {}), bands of 7 rows, 4 threads {} ({banded_seconds:.1} s, image_work {}); peak {} MiB",
         outcome(&a),
         a.spent.image_work,
         outcome(&b),
@@ -1543,12 +1541,12 @@ fn one_gib_image_is_decoded_once_per_page() {
         s.memory = 0;
         format!("{s:?} {:?}", r.content)
     };
-    assert_eq!(view(&a), view(&b), "работа полосами ≠ одной полосой");
-    check_peak("изображение 1 ГиБ", &b, true);
+    assert_eq!(view(&a), view(&b), "the work with bands ≠ with one band");
+    check_peak("1 GiB image", &b, true);
 }
 
-/// A9 (бриф S1-36): время до отказа пределом работы при 4000 dpi — 10⁶ заливок во всю
-/// страницу 100 × 100 pt, все потоки.
+/// A9 (brief S1-36): the time to the refusal by the work limit at 4000 dpi — 10⁶ fills over a whole
+/// 100 × 100 pt page, all threads.
 #[test]
 #[ignore]
 fn work_limit_time_at_4000() {
@@ -1558,7 +1556,7 @@ fn work_limit_time_at_4000() {
     o.threads = all_threads();
     let (r, passes, seconds) = run_rows(&doc, &o);
     eprintln!(
-        "10⁶ заливок, 4000 dpi: {} за {seconds:.2} с, проходов {passes}, пик {} МиБ",
+        "10⁶ fills, 4000 dpi: {} in {seconds:.2} s, passes {passes}, peak {} MiB",
         outcome(&r),
         r.peak >> 20
     );
@@ -1567,19 +1565,20 @@ fn work_limit_time_at_4000() {
         "{}",
         outcome(&r)
     );
-    check_peak("10⁶ заливок, 4000 dpi", &r, true);
+    check_peak("10⁶ fills, 4000 dpi", &r, true);
 }
 
-/// A7 (бриф S1-36, ревью-2 Ж1, Ж2): густой путь во всю высоту страницы 10 × 1000 pt при
-/// 4000 dpi. Граница — память, которую называет отказ `memory` (запрос растеризатора до
-/// выделения, а не фактический пик рендера в памяти; решение координатора, конец шага 13,
-/// п. 1). Отказ называет память первой непрошедшей проверки, повтор с ней доходит до
-/// следующей; последняя названная — граница. Ниже границы (от наименьшей памяти: память А и
-/// две строки с запасом вдвое) — отказ `memory` до прохода, `need` — ближайшее звено цепочки
-/// выше предела, при любом числе потоков; при пределе ≥ границы — рисуется, строки проходов —
-/// как рендер в памяти; пик не больше предела. Пределы работы страницы, которую тратит
-/// каждый проход (интерпретатор и `work`), здесь сняты: у границы проходов сотни, и при
-/// умолчаниях страница упирается в них — это отказ работы, а не памяти (проверка в конце).
+/// A7 (brief S1-36, review-2 Zh1, Zh2): a dense path over the full height of a 10 × 1000 pt page at
+/// 4000 dpi. The border — the memory named by the `memory` refusal (the rasterizer's request before
+/// the allocation, not the actual peak of the render in memory; coordinator decision, end of step
+/// 13, item 1). The refusal names the memory of the first failed check, a repeat with it reaches
+/// the next one; the last one named — the border. Below the border (from the least memory: memory A
+/// and two rows with a twofold reserve) — a `memory` refusal before the pass, `need` — the nearest
+/// link of the chain above the limit, at any number of threads; at a limit ≥ the border — it is
+/// drawn, the rows of the passes — as the render in memory; the peak is not above the limit. The
+/// work limits of a page, which each pass spends (the interpreter and `work`), are removed here: at
+/// the border there are hundreds of passes, and with the defaults the page runs into them — this is
+/// a work refusal, not a memory one (checked at the end).
 #[test]
 #[ignore]
 fn dense_path_through_height_at_4000() {
@@ -1595,7 +1594,7 @@ fn dense_path_through_height_at_4000() {
     let mut options = Options::new(4000);
     small_a(&mut options);
     options.limits.memory = 64 << 30;
-    let whole = ifpdf_render::render(&doc, &pg, &options).expect("в памяти");
+    let whole = ifpdf_render::render(&doc, &pg, &options).expect("in memory");
     let (w, h) = (
         u64::from(whole.plates.width),
         u64::from(whole.plates.height),
@@ -1621,7 +1620,7 @@ fn dense_path_through_height_at_4000() {
     options.content.bytes = u64::MAX;
     options.content.decoded = usize::MAX;
     options.limits.work = u64::MAX;
-    // Цепочка отказов от наименьшей памяти: каждый называет память своей проверки.
+    // The chain of refusals from the least memory: each names the memory of its check.
     let mut chain = Vec::new();
     let mut at = least;
     let border = loop {
@@ -1635,15 +1634,13 @@ fn dense_path_through_height_at_4000() {
         assert_eq!((what, passes), ("memory", 0), "{at}");
         assert!(
             need > at && chain.len() < 8,
-            "{at}: {need}, цепочка {chain:?}"
+            "{at}: {need}, chain {chain:?}"
         );
         chain.push(need);
         at = need;
     };
     eprintln!(
-        "густой путь, 4000 dpi: {w} × {h} px, записей {}, фактический пик заливки {live} Б, \
-         наименьшая память {least} Б, отказы называют {chain:?}; граница − наименьшая − факт \
-         = {} Б",
+        "dense path, 4000 dpi: {w} × {h} px, entries {}, the actual peak of the fill {live} B, the least memory {least} B, the refusals name {chain:?}; border − least − actual = {} B",
         whole.spent.records,
         i128::from(border) - i128::from(least) - i128::from(live)
     );
@@ -1664,8 +1661,7 @@ fn dense_path_through_height_at_4000() {
             o.threads = threads;
             let (r, passes, seconds) = run_rows(&doc, &o);
             eprintln!(
-                "  memory {memory}, потоков {threads}: {}, проходов {passes}, {seconds:.1} с, \
-                 пик {} Б",
+                "  memory {memory}, threads {threads}: {}, passes {passes}, {seconds:.1} s, peak {} B",
                 outcome(&r),
                 r.peak
             );
@@ -1681,26 +1677,26 @@ fn dense_path_through_height_at_4000() {
                 assert_eq!(
                     hash(&got.unwrap().plates),
                     want,
-                    "{memory}: строки ≠ в памяти"
+                    "{memory}: rows ≠ in memory"
                 );
             }
             if let Err(Error::Limit { what, .. }) = &r.result {
                 assert_eq!(*what, "memory", "{memory}");
             }
-            // Сверх предела рендера — только интерпретатор (его память и распакованное, как
-            // в формуле пика этого бинарника) и запас C.
+            // Above the render limit — only the interpreter (its memory and the decoded, as in the
+            // peak formula of this binary) and the reserve C.
             let content = r.content.memory as u64 + r.content.decoded as u64;
             let bound = memory + K * content + C;
-            assert!(r.peak <= bound, "пик {} > {bound}", r.peak);
+            assert!(r.peak <= bound, "peak {} > {bound}", r.peak);
         }
     }
-    // При умолчаниях работы на границе — не отказ памяти.
+    // With the default work limits at the border — not a memory refusal.
     let mut o = defaults;
     o.limits.memory = border;
     o.threads = all_threads();
     let (r, passes, seconds) = run_rows(&doc, &o);
     eprintln!(
-        "  граница {border}, пределы работы по умолчанию: {}, проходов {passes}, {seconds:.1} с",
+        "  border {border}, default work limits: {}, passes {passes}, {seconds:.1} s",
         outcome(&r)
     );
     assert!(
@@ -1710,9 +1706,9 @@ fn dense_path_through_height_at_4000() {
     );
 }
 
-/// A7 (бриф S1-36): предел меньше строки — широкая страница 14 400 × 10 pt при 4000 dpi
-/// (800 000 px), `memory` 1 МиБ — отказ `memory` до прохода быстрее секунды, пик меньше
-/// 100 МБ (RSS — снаружи, `/usr/bin/time -l … --exact`).
+/// A7 (brief S1-36): a limit smaller than a row — a wide 14 400 × 10 pt page at 4000 dpi (800 000
+/// px), `memory` of 1 MiB — a `memory` refusal before the pass faster than a second, the peak less
+/// than 100 MB (RSS — outside, `/usr/bin/time -l … --exact`).
 #[test]
 #[ignore]
 fn memory_below_one_row_refuses_fast() {
@@ -1723,7 +1719,7 @@ fn memory_below_one_row_refuses_fast() {
     o.threads = all_threads();
     let (r, passes, seconds) = run_rows(&doc, &o);
     eprintln!(
-        "memory 1 МиБ, строка 800 000 px: {}, {seconds:.3} с, пик {} Б",
+        "memory 1 MiB, row 800 000 px: {}, {seconds:.3} s, peak {} B",
         outcome(&r),
         r.peak
     );
@@ -1731,8 +1727,8 @@ fn memory_below_one_row_refuses_fast() {
     assert!(seconds < 1.0 && r.peak < 100_000_000);
 }
 
-/// Параметры рендера, где имена (а) S1-50 Ц5а (`/Non`) — средство пути запасного: краски
-/// нет на устройстве (`unavailable`), функция запасного вычисляется, как прежде.
+/// Render parameters where the names (a) S1-50 Ts5a (`/Non`) — a means of the alternate path: the
+/// colourant is not on the device (`unavailable`), the alternate function is computed as before.
 fn means(dpi: u32) -> Options {
     let mut options = Options::new(dpi);
     options.unavailable = common::names_means();

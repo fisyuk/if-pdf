@@ -1,24 +1,25 @@
-//! S1-44, решения координатора о поиске ресурсов, п. 2 (в): событие [`Sink::lookup`]
-//! шлётся из каждого пути, где интерпретатор ищет имя в ресурсах, и удачного, и
-//! отказного (`cs`/`CS`, `scn`/`SCN`, `sh`, `Do`, `gs`, `Tf`, `BDC /OC`, `BI`), и не
-//! шлётся там, где имя в ресурсах не ищется (имена семейств, база `[/I …]` у `BI`, `BDC`
-//! без `/OC`, `DP`). Во всех файлах «не ищется» ресурс с тем же именем в ресурсах есть.
-//! `/DefaultRGB`, `/DefaultGray`, `/DefaultCMYK` — свой тест (четвёртое ревью правок
-//! посадки 1a, С2): событие при каждой подмене, кадр словаря и при промахе.
+//! S1-44, the coordinator's decisions on the resource lookup, item 2 (v): the event
+//! [`Sink::lookup`] is sent from every path where the interpreter looks up a name in the resources,
+//! both successful and refusing (`cs`/`CS`, `scn`/`SCN`, `sh`, `Do`, `gs`, `Tf`, `BDC /OC`, `BI`),
+//! and is not sent where a name is not looked up in the resources (family names, the base `[/I …]`
+//! of `BI`, `BDC` without `/OC`, `DP`). In all the 'not looked up' files a resource with the same
+//! name is in the resources. `/DefaultRGB`, `/DefaultGray`, `/DefaultCMYK` have their own test (the
+//! fourth review of the changes of part 1a, S2): an event at every substitution, the dictionary
+//! frame, and at a miss.
 mod common;
 
 use common::*;
 use ifpdf_content::{Flow, Interpreter, Lookup, Operator, Options, Sink};
 use ifpdf_model::Category;
 
-/// Событие поиска: категория, имя, у находки — держатель значения и держатель словаря
-/// ресурсов, номер кадра находки.
+/// A lookup event: the category, the name, for a finding the holder of the value and the holder of
+/// the resources dictionary, the number of the finding frame.
 type Seen = (Category, String, Option<(u32, Option<u32>)>, usize);
 
 #[derive(Default)]
 struct Lookups {
     seen: Vec<Seen>,
-    /// События `/Default*` пространств.
+    /// The events of the `/Default*` spaces.
     defaults: Vec<Seen>,
     operators: usize,
 }
@@ -48,23 +49,23 @@ impl Sink for Lookups {
 fn lookups(bytes: &[u8]) -> Lookups {
     let doc = open(bytes);
     let interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let mut sink = Lookups::default();
     interpreter
         .run(&page, &mut sink)
-        .expect("прогон без отказа");
-    assert!(sink.operators > 0, "операторы исполнены");
+        .expect("a run without a refusal");
+    assert!(sink.operators > 0, "the operators are executed");
     sink
 }
 
 const SHADING: &str = "<</ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 10 0] \
                        /Function <</FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1>>>>";
 
-/// Ресурсы страницы со всеми именами тестов: `/CX` (объект 20), `/P0` (21), `/S0` (22),
-/// `/Im` (23), `/F1` (24), `/G0` (прямой словарь у страницы), `/oc` (25). В конце
-/// содержимого — `0 g`: прогон дошёл до конца потока.
+/// The page resources with all the test names: `/CX` (object 20), `/P0` (21), `/S0` (22), `/Im`
+/// (23), `/F1` (24), `/G0` (a direct dictionary at the page), `/oc` (25). At the end of the content
+/// `0 g`: the run reached the end of the stream.
 fn page(content: &str) -> Vec<u8> {
     Page::new(
         format!("{content}\n0 g").as_bytes(),
@@ -108,10 +109,10 @@ fn missing(category: Category, name: &str) -> Seen {
     (category, name.into(), None, 0)
 }
 
-/// Событие есть: на каждом операторе поиска — одно событие с находкой (держатель значения
-/// и словаря ресурсов страницы, кадр 0), а с именем, которого нет нигде, — одно событие
-/// «не найдено» (отказной путь оператора). У формы со своими ресурсами: своё имя —
-/// кадр 1, имя страницы — кадр 0.
+/// The event is there: for every lookup operator one event with a finding (the holder of the value
+/// and of the page resources dictionary, frame 0), and for a name that exists nowhere one event
+/// 'not found' (the refusing path of the operator). For a form with its own resources: its own name
+/// is frame 1, the page name is frame 0.
 #[test]
 fn lookup_event_on_every_search_and_miss() {
     use Category::*;
@@ -164,12 +165,12 @@ fn lookup_event_on_every_search_and_miss() {
             (ColorSpace, "CX".into(), Some((20, Some(3))), 0),
             (ColorSpace, "CY".into(), Some((20, Some(26))), 1),
         ],
-        "форма: имя страницы и своё"
+        "form: the page name and its own"
     );
 }
 
-/// События нет: имена семейств у `cs`/`CS` и у `BI` (табл. 93) — при ресурсах
-/// `/ColorSpace` с теми же именами.
+/// No event: the family names at `cs`/`CS` and at `BI` (Table 93), with `/ColorSpace` resources of
+/// the same names.
 #[test]
 fn no_lookup_event_for_family_names() {
     for content in [
@@ -189,7 +190,7 @@ fn no_lookup_event_for_family_names() {
     }
 }
 
-/// События нет: база массива `[/I база …]` у `BI` в ресурсах не ищется.
+/// No event: the base of the array `[/I base …]` at `BI` is not looked up in the resources.
 #[test]
 fn no_lookup_event_for_inline_indexed_base() {
     for content in [
@@ -200,7 +201,8 @@ fn no_lookup_event_for_inline_indexed_base() {
     }
 }
 
-/// События нет: `BDC` с тегом не `/OC` — имя свойств в ресурсах не ищется.
+/// No event: a `BDC` with a tag other than `/OC`: the properties name is not looked up in the
+/// resources.
 #[test]
 fn no_lookup_event_for_bdc_without_oc() {
     for content in ["/Span /oc BDC EMC", "/Artifact /oc BDC EMC"] {
@@ -208,7 +210,7 @@ fn no_lookup_event_for_bdc_without_oc() {
     }
 }
 
-/// События нет: `DP` — ни с каким тегом, `/OC` тоже.
+/// No event: `DP`, with no tag, `/OC` too.
 #[test]
 fn no_lookup_event_for_dp() {
     for content in ["/Span /oc DP", "/OC /oc DP"] {
@@ -216,11 +218,11 @@ fn no_lookup_event_for_dp() {
     }
 }
 
-/// `/DefaultRGB` (объект 27 у страницы и у формы 28), `/DefaultGray` нет нигде
-/// (четвёртое ревью правок посадки 1a, С2): событие — при каждой подмене, и из кеша
-/// разбора: ещё один `rg` — ещё одно событие `/DefaultRGB` с находкой; кадр — кадр словаря:
-/// у формы — 1, и при промахе `/DefaultGray` у закраски серым (итог от вызывающих не
-/// зависит).
+/// `/DefaultRGB` (object 27 at the page and at the form 28), `/DefaultGray` is nowhere (the fourth
+/// review of the changes of part 1a, S2): an event at every substitution, and from the parse cache:
+/// one more `rg` is one more `/DefaultRGB` event with a finding; the frame is the dictionary frame:
+/// for the form 1, and at a miss `/DefaultGray` at a gray fill (the outcome does not depend on the
+/// callers).
 #[test]
 fn lookup_event_on_every_default_space_use() {
     let file = |content: &str| {
@@ -264,40 +266,41 @@ fn lookup_event_on_every_default_space_use() {
         before = Some(count);
     }
     let seen = lookups(&file("/E Do")).defaults;
-    assert!(rgb(&seen, 1, 28) >= 2, "вход в форму и rg: {seen:?}");
+    assert!(rgb(&seen, 1, 28) >= 2, "entering the form and rg: {seen:?}");
     let gray = |frame: usize| {
         seen.iter()
             .any(|seen| *seen == (Category::ColorSpace, "DefaultGray".into(), None, frame))
     };
     assert!(
         gray(1) && gray(0),
-        "промах /DefaultGray — кадр словаря: {seen:?}"
+        "a /DefaultGray miss — the dictionary frame: {seen:?}"
     );
 }
 
-/// События прогона страницы 1 файла `bytes`; `gs` — режим gs.
+/// The events of the run of page 1 of the file `bytes`; `gs` is the gs mode.
 fn lookups_mode(bytes: &[u8], gs: bool) -> Lookups {
     let doc = open(bytes);
     let mut interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
     interpreter.set_gs_mode(gs);
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let mut sink = Lookups::default();
     interpreter
         .run(&page, &mut sink)
-        .expect("прогон без отказа");
+        .expect("a run without a refusal");
     sink
 }
 
-/// `/DefaultGray` и `/DefaultCMYK` (S1-49, посадка 2; решения координатора по ревью диффа
-/// посадки 2, п. 6) — тем же путём, что `/DefaultRGB` (четвёртое ревью правок посадки 1a
-/// S1-44, С2): событие при входе в поток — у всех трёх ключей, и при промахе, кадр
-/// словаря; при каждой подмене — и из кеша разбора (ещё один `g` или `k` — ещё одно
-/// событие с находкой). Цепочка gs берёт разобранное из кеша без события (решения
-/// координатора S1-44 о проверке правок четвёртого ревью, п. 3): у формы со своими
-/// `/Resources` без `/Default*` вне режима gs значение страницы сообщается только при
-/// входе в страницу; в режиме gs подмена значением страницы шлёт событие по её словарю.
+/// `/DefaultGray` and `/DefaultCMYK` (S1-49, part 2; the coordinator's decisions on the diff review
+/// of part 2, item 6): by the same path as `/DefaultRGB` (the fourth review of the changes of part
+/// 1a of S1-44, S2): an event at entry into a stream for all three keys, and at a miss, the
+/// dictionary frame; at every substitution, from the parse cache too (one more `g` or `k` is one
+/// more event with a finding). The gs chain takes the parsed value from the cache without an event
+/// (the coordinator's decisions of S1-44 on the check of the changes of the fourth review, item 3):
+/// for a form with its own `/Resources` without `/Default*` outside gs mode the page value is
+/// reported only at entry into the page; in gs mode a substitution with the page value sends an
+/// event by its dictionary.
 #[test]
 fn lookup_event_on_every_default_gray_cmyk_use() {
     let keys = ["DefaultGray", "DefaultRGB", "DefaultCMYK"];
@@ -337,7 +340,8 @@ fn lookup_event_on_every_default_gray_cmyk_use() {
             )
             .bytes()
         };
-        // События ключа `name` в кадре `frame`: с находкой у держателя `holder` или промах.
+        // The events of the key `name` in the frame `frame`: with a finding at the holder `holder`
+        // or a miss.
         let count = |seen: &[Seen], name: &str, frame: usize, holder: Option<u32>| {
             seen.iter()
                 .filter(|(category, n, found, at)| {
@@ -354,10 +358,10 @@ fn lookup_event_on_every_default_gray_cmyk_use() {
             assert_eq!(
                 count(&seen, key, 0, Some(3)),
                 n + 1,
-                "{key}: вход и {n} подмен: {seen:?}"
+                "{key}: entry and {n} substitutions: {seen:?}"
             );
             for other in keys.iter().filter(|&&other| other != key) {
-                assert_eq!(count(&seen, other, 0, None), 1, "{key}: вход, {other}");
+                assert_eq!(count(&seen, other, 0, None), 1, "{key}: entry, {other}");
             }
         }
         let own = format!("<</ColorSpace <</{key} 27 0 R>>>>");
@@ -365,13 +369,13 @@ fn lookup_event_on_every_default_gray_cmyk_use() {
         assert_eq!(
             count(&seen, key, 1, Some(28)),
             2,
-            "{key}: вход в форму и подмена: {seen:?}"
+            "{key}: entering the form and a substitution: {seen:?}"
         );
         for other in keys.iter().filter(|&&other| other != key) {
             assert_eq!(
                 count(&seen, other, 1, None),
                 1,
-                "{key}: вход в форму, промах {other}: {seen:?}"
+                "{key}: entering the form, a miss {other}: {seen:?}"
             );
         }
         for (gs, page) in [(false, 1), (true, 2)] {
@@ -379,12 +383,12 @@ fn lookup_event_on_every_default_gray_cmyk_use() {
             assert_eq!(
                 count(&seen, key, 1, None),
                 2,
-                "{key}, gs {gs}: вход в форму и выбор — промах в её словаре: {seen:?}"
+                "{key}, gs {gs}: entering the form and the choice — a miss in its dictionary: {seen:?}"
             );
             assert_eq!(
                 count(&seen, key, 0, Some(3)),
                 page,
-                "{key}, gs {gs}: значение страницы: {seen:?}"
+                "{key}, gs {gs}: the value of the page: {seen:?}"
             );
         }
     }

@@ -1,9 +1,9 @@
-//! Контур глифа для записи в файл (бриф S1-55, Р3): глиф — тем же выбором, что у рендера
-//! (`pick`), контур — FreeType при ppem = upem (единица программы = 1.0 в 26.6) без
-//! хинтинга, без растров; квадратичные сегменты — в кубические точно. Tricky-шрифт —
-//! при том же ppem с родным хинтингом: справка FreeType, `FT_FACE_FLAG_TRICKY` («You have
-//! to set both FT_LOAD_NO_HINTING and FT_LOAD_NO_AUTOHINT to really disable hinting») и
-//! `FT_LOAD_NO_SCALE` (у tricky — грузить при размере = upem),
+//! The glyph outline for writing to a file (brief S1-55, R3): the glyph by the same choice as the
+//! render's (`pick`), the outline from FreeType at ppem = upem (a program unit = 1.0 in 26.6)
+//! without hinting, without bitmaps; quadratic segments to cubic ones exactly. A tricky font — at
+//! the same ppem with native hinting: the FreeType reference, `FT_FACE_FLAG_TRICKY` ('You have to
+//! set both FT_LOAD_NO_HINTING and FT_LOAD_NO_AUTOHINT to really disable hinting') and
+//! `FT_LOAD_NO_SCALE` (for a tricky font — load at size = upem),
 //! https://freetype.org/freetype2/docs/reference/ft2-face_creation.html,
 //! https://freetype.org/freetype2/docs/reference/ft2-glyph_retrieval.html.
 use std::sync::Arc;
@@ -60,8 +60,8 @@ pub struct Outline {
     pub matrix: [f64; 6],
 }
 
-/// Флаги загрузки контура: без растров; без хинтинга — кроме tricky-шрифта, у которого
-/// хинтинг собирает глифы (снимают его только оба флага вместе).
+/// Outline load flags: no bitmaps; no hinting — except for a tricky font, whose hinting assembles
+/// the glyphs (it is turned off only by both flags together).
 pub(crate) fn load_flags(tricky: bool) -> LoadFlags {
     if tricky {
         LoadFlags::NO_BITMAP
@@ -94,19 +94,19 @@ pub fn control_bbox(segments: &[OutlineSegment]) -> Option<[f64; 4]> {
     b
 }
 
-/// Сегменты FreeType (26.6) → единицы программы; квадратичные — в кубические точно:
-/// c₁ = p₀ + ⅔(q − p₀), c₂ = p₂ + ⅔(q − p₂). Контур закрывается перед следующим и в конце.
-/// Контур-точка (все его точки совпадают) опускается: площади у него нет, и растр глифа
-/// его не рисует, а заливка пути закрасила бы пиксель — ISO 32000-2 §10.7.4: пиксель
-/// закрашивается, если его область пересекает фигуру, примечание 1 — и при пустой
-/// внутренности; глиф стандарт разрешает растрировать иначе (стенд шага 7,
-/// `docs/tasks/S1-55/measurements.md`). Его точка — во втором списке (`Outline::points`).
+/// FreeType segments (26.6) → program units; quadratic ones to cubic exactly: c₁ = p₀ + ⅔(q − p₀),
+/// c₂ = p₂ + ⅔(q − p₂). A contour is closed before the next one and at the end. A point contour
+/// (all its points coincide) is dropped: it has no area, and the glyph bitmap does not draw it,
+/// while a path fill would paint a pixel — ISO 32000-2 §10.7.4: a pixel is painted if its area
+/// intersects the shape, note 1 — also with an empty interior; the standard lets a glyph be
+/// rasterized differently (the step 7 stand, `docs/tasks/S1-55/measurements.md`). Its point goes to
+/// the second list (`Outline::points`).
 fn convert(segments: &[FtSegment]) -> (Vec<OutlineSegment>, Vec<[f64; 2]>) {
     let at = |p: [i64; 2]| [p[0] as f64 / 64.0, p[1] as f64 / 64.0];
     let mut out = Vec::with_capacity(segments.len() + 8);
     let mut points = Vec::new();
     let mut cur = [0.0f64; 2];
-    // Открытый контур: начало в `out`, первая точка, все ли точки равны первой.
+    // An open contour: the start in `out`, the first point, whether all points equal the first.
     let mut open: Option<(usize, [i64; 2], bool)> = None;
     let finish = |out: &mut Vec<OutlineSegment>,
                   points: &mut Vec<[f64; 2]>,
@@ -161,7 +161,7 @@ fn convert(segments: &[FtSegment]) -> (Vec<OutlineSegment>, Vec<[f64; 2]>) {
     (out, points)
 }
 
-/// Рамка точек; пусто — `None`.
+/// The box of points; empty — `None`.
 fn points_bbox(points: &[[f64; 2]]) -> Option<[f64; 4]> {
     let (first, rest) = points.split_first()?;
     let mut b = [first[0], first[1], first[0], first[1]];
@@ -176,11 +176,11 @@ fn points_bbox(points: &[[f64; 2]]) -> Option<[f64; 4]> {
     Some(b)
 }
 
-/// Переход «единицы программы при ppem = upem → пространство текста» (Р3), тем же путём,
-/// что у рендера (`char_tm` от `Program::matrix`). TrueType — 1/upem × `Program::matrix`
-/// (у подстановки — подгонка `fit`). Type 1 и CFF — `Program::matrix`: при ppem = upem
-/// FreeType отдаёт единицы charstring без FontMatrix (замер `t1-matrix.pfb`: косая часть
-/// в контуре не видна), так что она применяется здесь один раз (`t1-skew`).
+/// The transition 'program units at ppem = upem → text space' (R3), by the same path as the
+/// render's (`char_tm` from `Program::matrix`). TrueType — 1/upem × `Program::matrix` (for a
+/// substitution, the `fit` adjustment). Type 1 and CFF — `Program::matrix`: at ppem = upem FreeType
+/// returns charstring units without the FontMatrix (measurement of `t1-matrix.pfb`: the skew part
+/// is not visible in the outline), so it is applied here once (`t1-skew`).
 fn text_matrix(program: &Program, upem: u16) -> [f64; 6] {
     let m = program.matrix;
     match program.format {
@@ -228,7 +228,7 @@ impl Fonts<'_, '_> {
             return Err(Refusal::Broken("units_per_EM = 0"));
         }
         let size = i64::from(upem) * 64;
-        // Размер грани сбрасывается: следующий растр или метрика поставят свой.
+        // The face's size is reset: the next bitmap or metric will set its own.
         slot.size = None;
         slot.face
             .set_size(size, size, 72, 72)
@@ -262,7 +262,7 @@ impl Fonts<'_, '_> {
         }))
     }
 
-    /// The font face is recognised as tricky by FreeType (`FT_FACE_FLAG_TRICKY`).
+    /// The font face is recognized as tricky by FreeType (`FT_FACE_FLAG_TRICKY`).
     pub fn is_tricky(&mut self, font: &Arc<Font>) -> Result<bool, Refusal> {
         self.program(font)?;
         let key = key_of(font);
@@ -287,8 +287,8 @@ mod tests {
         (tricky, load_flags(tricky))
     }
 
-    /// Откат 20: tricky-грань грузится с родным хинтингом — без `NO_HINTING` и без
-    /// `NO_AUTOHINT`; обычная — с обоими.
+    /// Rollback 20: a tricky face is loaded with native hinting — without `NO_HINTING` and without
+    /// `NO_AUTOHINT`; an ordinary one — with both.
     #[test]
     fn tricky_face_keeps_native_hinting() {
         let (tricky, flags) = face_flags("tricky.ttf");
@@ -300,8 +300,8 @@ mod tests {
         assert!(flags.contains(LoadFlags::NO_HINTING | LoadFlags::NO_AUTOHINT));
     }
 
-    /// Откат 8: рамка — по опорным точкам; кубическая кривая, чьи опорные точки выходят
-    /// за точки на кривой, расширяет рамку до них.
+    /// Rollback 8: the box is by control points; a cubic curve whose control points lie beyond its
+    /// on-curve points widens the box to them.
     #[test]
     fn bbox_holds_control_points() {
         let segments = [
@@ -309,13 +309,13 @@ mod tests {
             OutlineSegment::Cubic([0.0, 100.0], [100.0, 100.0], [100.0, 0.0]),
             OutlineSegment::Close,
         ];
-        // Точки на кривой не выше 75 (t = ½); опорные — 100.
+        // On-curve points no higher than 75 (t = ½); control points — 100.
         assert_eq!(control_bbox(&segments), Some([0.0, 0.0, 100.0, 100.0]));
     }
 
-    /// Контур-точка опускается из сегментов (стенд шага 7): глиф из одних точек без
-    /// сегментов, а рядом с настоящим контуром точки сегментов не меняют. Точка каждого
-    /// такого контура — в `points`, по порядку (П2, п. 7).
+    /// A point contour is dropped from the segments (step 7 stand): a glyph of points only has no
+    /// segments, and beside a real contour the points change no segments. The point of each such
+    /// contour goes to `points`, in order (P2, item 7).
     #[test]
     fn point_contour_is_dropped() {
         let p = [64, 128];

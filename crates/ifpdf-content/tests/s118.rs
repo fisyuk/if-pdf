@@ -1,7 +1,8 @@
-//! Правила интерпретатора по брифу S1-18 (A3): цепочка положения gs (Р7;
-//! `docs/research/25_gs_text_rules.md` §3, §10), неявные `ET`/`BT` (Р9, §11.2), глиф
-//! Type 3 в целом начале (Р10, §14), ширины из программы через приёмник (Р7). Ожидания —
-//! числа таблицы §19 (замер gs) или правило описания, пересчитанное от входа.
+//! The interpreter rules by brief S1-18 (A3): the gs position chain (R7;
+//! `docs/research/25_gs_text_rules.md` §3, §10), implicit `ET`/`BT` (R9, §11.2), a Type 3 glyph at
+//! an integer origin (R10, §14), widths from the program through the sink (R7). The expectations
+//! are the numbers of table §19 (the gs measurement) or the rule of the description, recalculated
+//! from the input.
 mod common;
 
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use ifpdf_content::{
     Sink,
 };
 
-/// Снимок видимого глифа.
+/// A snapshot of a visible glyph.
 #[derive(Clone, Copy, Debug)]
 struct G {
     code: u32,
@@ -24,17 +25,17 @@ struct G {
 #[derive(Default)]
 struct Probe {
     glyphs: Vec<G>,
-    /// CTM путей внутри глифа Type 3: точная и gs.
+    /// The CTM of paths inside a Type 3 glyph: exact and gs.
     glyph_paths: Vec<([f64; 6], [f32; 6])>,
-    /// Режим `Tr` областей глифов.
+    /// The `Tr` mode of the glyph regions.
     renders: Vec<u8>,
-    /// Узлы обтравки у путей вне глифов: текстовая обтравка и её глифы.
+    /// The clip nodes of paths outside glyphs: the text clip and its glyphs.
     clips: Vec<Option<usize>>,
     depth: usize,
-    /// Ответ ширин из программы и число вопросов.
+    /// The answer of widths from the program and the number of questions.
     program: Option<f64>,
     asked: usize,
-    /// Ответ `Sink::cid_matrix` (M глифа CIDFontType0) и `Sink::font_matrix`.
+    /// The answer of `Sink::cid_matrix` (the M of a CIDFontType0 glyph) and `Sink::font_matrix`.
     cid: Option<[f32; 4]>,
     font_matrix: Option<[f32; 2]>,
 }
@@ -91,8 +92,8 @@ impl Sink for Probe {
     }
 }
 
-/// Приёмник с ответами матриц программы: `cid` — M глифа CIDFontType0, `font_matrix` —
-/// FontMatrix·(1, 0) Type 1 или CFF.
+/// A sink with the answers of the program matrices: `cid` is the M of a CIDFontType0 glyph,
+/// `font_matrix` is FontMatrix·(1, 0) of Type 1 or CFF.
 fn probe_matrices(bytes: &[u8], cid: Option<[f32; 4]>, font_matrix: Option<[f32; 2]>) -> Probe {
     let doc = open(bytes);
     let interpreter = Interpreter::new(&doc, Options::default()).unwrap().value;
@@ -106,7 +107,7 @@ fn probe_matrices(bytes: &[u8], cid: Option<[f32; 4]>, font_matrix: Option<[f32;
     sink
 }
 
-/// Шаги начала по x в 24.8 между соседними глифами.
+/// The origin steps in x in 24.8 between neighbouring glyphs.
 fn steps(probe: &Probe) -> Vec<i64> {
     probe
         .glyphs
@@ -115,12 +116,12 @@ fn steps(probe: &Probe) -> Vec<i64> {
         .collect()
 }
 
-/// `research/25` §25.1 (бриф S1-18, шаг 6): ширина `/W` CIDFontType0 — назад через
-/// N = M⁻¹ во `f32` и вперёд матрицей символа M × S. Пример описания: W 275 при S.xx = 25
-/// (`Tf` 1, Tm 25) и M = [0,001 …] — 1759/256 px (N.xx = 999,99994 < 1000), путь
-/// CIDFontType2 (W/1000 через S) — 1760. M с наклоном (xy ≠ 0) возвращает ту же ширину
-/// по x (M⁻¹·M) с точностью до единицы 24.8, вертикальной составляющей нет. `Tc` — отдельным
-/// вектором: + trunc(Tc/fs·25·256).
+/// `research/25` §25.1 (brief S1-18, step 6): the `/W` width of CIDFontType0 goes back through N =
+/// M⁻¹ in `f32` and forward by the symbol matrix M × S. A description example: W 275 at S.xx = 25
+/// (`Tf` 1, Tm 25) and M = [0.001 …] is 1759/256 px (N.xx = 999.99994 < 1000), the CIDFontType2
+/// path (W/1000 through S) is 1760. An M with a slant (xy ≠ 0) returns the same width in x (M⁻¹·M)
+/// to within one 24.8 unit, there is no vertical component. `Tc` is a separate vector: +
+/// trunc(Tc/fs·25·256).
 #[test]
 fn cid_width_through_font_matrix() {
     let font = b"<</Font <</F <</Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H /DescendantFonts [<</Type /Font /Subtype /CIDFontType0 /BaseFont /X /CIDSystemInfo <</Registry (Adobe) /Ordering (Identity) /Supplement 0>> /W [79 [275]]>>]>>>>>>";
@@ -152,7 +153,7 @@ fn probe_with(bytes: &[u8], options: Options, program: Option<f64>) -> (Outcome,
     (outcome, sink)
 }
 
-/// Простой TrueType без программы с `/Widths` (A 556, B 667, пробел 278).
+/// A simple TrueType without a program with `/Widths` (A 556, B 667, space 278).
 const SIMPLE: &[u8] = b"<</Font <</F <</Type /Font /Subtype /TrueType /BaseFont /X /FirstChar 32 /LastChar 66 /Widths [278 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 556 667] /FontDescriptor 30 0 R>>>>>>";
 const DESCRIPTOR: &[u8] = b"<</Type /FontDescriptor /FontName /X /Flags 32 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80>>";
 
@@ -163,20 +164,20 @@ fn simple(content: &[u8], height: u32) -> Vec<u8> {
         .bytes()
 }
 
-/// Целый пиксель начала (§3): (c + 128) >> 8.
+/// The integer origin pixel (§3): (c + 128) >> 8.
 fn pixel(origin: [i64; 2]) -> [i64; 2] {
     origin.map(|c| (c + 128) >> 8)
 }
 
-/// §3, строки 18–34 таблицы §19 (замер gs, 72 dpi, страница 120 pt): целое начало
-/// первого глифа строки.
+/// §3, rows 18–34 of table §19 (a gs measurement, 72 dpi, a 120 pt page): the integer origin of the
+/// first glyph of the string.
 #[test]
 fn origin_rounding_rows_18_34() {
     let device = Options {
         device: [1.0, 0.0, 0.0, -1.0, 0.0, 120.0],
         ..Options::default()
     };
-    // (строка §19, Td x, Td y, ожидаемые x, строка устройства)
+    // (a row of §19, Td x, Td y, the expected x, the device row)
     let rows: [(u32, &str, &str, i64, i64); 17] = [
         (18, "10", "50", 10, 70),
         (19, "10.4375", "50", 10, 70),
@@ -199,14 +200,14 @@ fn origin_rounding_rows_18_34() {
     for (row, x, y, px, py) in rows {
         let content = format!("BT /F 12 Tf {x} {y} Td (A) Tj ET");
         let (_, probe) = probe_with(&simple(content.as_bytes(), 120), device, None);
-        let gs = probe.glyphs[0].gs.expect("позиция известна");
-        assert_eq!(pixel(gs.origin), [px, py], "строка {row}");
+        let gs = probe.glyphs[0].gs.expect("the position is known");
+        assert_eq!(pixel(gs.origin), [px, py], "row {row}");
     }
 }
 
-/// Сдвиг цепочки gs по §10.2 от матрицы показа M строки: ширина `/Widths` во `f32`,
-/// `Tc`/fs и `Tw`/fs (только у кода 32) во `f32`, перевод в 24.8 по слагаемым с
-/// усечением; числа `TJ` — в `f64` без усечения. Пример e18: 300 dpi, `Tz` 87,5.
+/// The shift of the gs chain by §10.2 from the show matrix M of the string: the `/Widths` width in
+/// `f32`, `Tc`/fs and `Tw`/fs (only for code 32) in `f32`, conversion to 24.8 by terms with
+/// truncation; the `TJ` numbers in `f64` without truncation. Example e18: 300 dpi, `Tz` 87.5.
 #[test]
 fn advance_in_fixed_point() {
     let device = Options {
@@ -240,16 +241,16 @@ fn advance_in_fixed_point() {
             point[1] += shift * f64::from(m[1]);
         }
         let origin = point.map(|v| (v * 256.0 + 0.5).floor() as i64);
-        assert_eq!(glyph.gs.unwrap().origin, origin, "глиф {index}");
+        assert_eq!(glyph.gs.unwrap().origin, origin, "glyph {index}");
         let wd = f64::from(w(glyph.code));
         point[0] += t(wd * f64::from(m[0])) as f64 / 256.0;
         point[1] += t(wd * f64::from(m[1])) as f64 / 256.0;
     }
 }
 
-/// §10.2 п. 6: после строки текущая точка возвращается в Tm с округлением Tm.tx до
-/// `f32`. При Tm.tx = 2¹⁷ шаг `f32` — 1/64: начало второй строки берётся от
-/// округлённой Tm, а не от точки конца первой.
+/// §10.2 item 6: after the string the current point returns to Tm with Tm.tx rounded to `f32`. At
+/// Tm.tx = 2¹⁷ the `f32` step is 1/64: the origin of the second string is taken from the rounded
+/// Tm, not from the end point of the first.
 #[test]
 fn return_through_tm_in_f32() {
     let content = b"BT /F 12 Tf 1 0 0 1 131072 50 Tm (B) Tj (B) Tj ET";
@@ -258,7 +259,7 @@ fn return_through_tm_in_f32() {
     let m = first.matrix.map(f64::from);
     let w = f64::from((667.0f64 * 0.001) as f32);
     let end = m[4] + ((w * m[0]) * 256.0).trunc() / 256.0;
-    // В Trm: (end − M.tx)/M.xx; вектором через [fs 0 0 fs] × Tm (Tm.a = 1): × 12.
+    // In Trm: (end − M.tx)/M.xx; as a vector through [fs 0 0 fs] × Tm (Tm.a = 1): × 12.
     let u = (end - m[4]) / m[0];
     let tx = (131_072.0f64 + u * 12.0) as f32;
     let second = probe.glyphs[1].gs.unwrap();
@@ -270,12 +271,12 @@ fn return_through_tm_in_f32() {
     assert_ne!(
         second.origin[0],
         (end * 256.0 + 0.5).floor() as i64,
-        "пример различает возврат через f32"
+        "the example distinguishes a return through f32"
     );
 }
 
-/// §11.2, З2: смена `Tr` 7 → 0 внутри `BT` — неявный `ET` (обтравка из «A» вступает в
-/// силу) и неявный `BT` (Tm и Tlm единичные: «B» — в начале координат) в обеих цепочках.
+/// §11.2, Z2: a `Tr` 7 → 0 change inside `BT` is an implicit `ET` (the clip from 'A' takes effect)
+/// and an implicit `BT` (Tm and Tlm are identity: 'B' is at the coordinate origin) in both chains.
 #[test]
 fn clip_to_fill_mode_closes_text_object() {
     let content = b"BT /F 12 Tf 30 40 Td 7 Tr (A) Tj 0 Tr (B) Tj ET 0 0 10 10 re f";
@@ -284,7 +285,11 @@ fn clip_to_fill_mode_closes_text_object() {
     let exact = b.exact.unwrap();
     assert_eq!([exact[4], exact[5]], [0.0, 0.0]);
     assert_eq!(b.gs.unwrap().origin, [0, 0]);
-    assert_eq!(probe.clips, vec![Some(1)], "обтравка из одного глифа «A»");
+    assert_eq!(
+        probe.clips,
+        vec![Some(1)],
+        "a clip from the single glyph 'A'"
+    );
     assert!(
         outcome
             .repairs
@@ -295,8 +300,9 @@ fn clip_to_fill_mode_closes_text_object() {
 
 const T3: &[u8] = b"<</Font <</F <</Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs <</g 31 0 R>> /Encoding <</Differences [65 /g]>> /FirstChar 65 /LastChar 65 /Widths [1000]>>>>>>";
 
-/// §3, §14: глиф Type 3 — в начале, округлённом до целого пикселя, в цепочке gs; точная
-/// цепочка — без округления. Режим `Tr` — в области глифа; в обтравку глиф не идёт.
+/// §3, §14: a Type 3 glyph is at an origin rounded to a whole pixel in the gs chain; the exact
+/// chain is without rounding. The `Tr` mode is in the glyph region; the glyph does not go into the
+/// clip.
 #[test]
 fn type3_glyph_at_integral_origin() {
     let page = |content: &[u8]| {
@@ -315,18 +321,23 @@ fn type3_glyph_at_integral_origin() {
     let (exact, gs) = probe.glyph_paths[0];
     assert_eq!([exact[4], exact[5]], [10.3, 10.6]);
     assert_eq!([gs[4], gs[5]], [10.0, 11.0]);
-    // FontMatrix × матрица показа по сцеплению `research/21` §1.4: элемент — `f32`
-    // произведения в `f64`.
+    // FontMatrix × the show matrix by the coupling of `research/21` §1.4: the element is the `f32`
+    // of the product in `f64`.
     let scale = (f64::from(0.001f32) * 20.0) as f32;
     assert_eq!([gs[0], gs[3]], [scale, scale]);
     assert_eq!(probe.renders, vec![0, 7]);
-    // Глиф Type 3 в обтравку не идёт; обтравки без глифов нет (ISO 32000-1 §9.3.6).
-    assert_eq!(probe.clips, vec![None], "глиф Type 3 в обтравку не идёт");
+    // A Type 3 glyph does not go into the clip; there is no clip without glyphs (ISO 32000-1
+    // §9.3.6).
+    assert_eq!(
+        probe.clips,
+        vec![None],
+        "a Type 3 glyph does not go into the clip"
+    );
 }
 
-/// Р7: ширины из программы — ответ приёмника; решение общее для обеих цепочек; скрытый
-/// показ приёмник тоже спрашивает: он сдвигает позицию (ISO 32000-1 §8.11.3.1; ревью
-/// диффа шага 4, Н2). Без ответа позиции неизвестны в обеих цепочках.
+/// R7: the widths from the program are the sink's answer; the decision is shared by both chains; a
+/// hidden show is asked by the sink too: it shifts the position (ISO 32000-1 §8.11.3.1; diff review
+/// of step 4, N2). Without an answer the positions are unknown in both chains.
 #[test]
 fn program_widths_from_sink() {
     let font = b"<</Font <</F <</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>>> /Properties <</oc 20 0 R>>>>";
@@ -339,7 +350,7 @@ fn program_widths_from_sink() {
     .bytes();
     let (outcome, probe) = probe_with(&bytes, Options::default(), Some(500.0));
     assert!(outcome.features.contains(&Feature::FontProgramMetrics));
-    assert_eq!(probe.asked, 3, "и скрытый глиф");
+    assert_eq!(probe.asked, 3, "and a hidden glyph");
     let [a, b] = [probe.glyphs[0], probe.glyphs[1]];
     assert_eq!(a.width, Some(0.5));
     assert_eq!(b.exact.unwrap()[4] - a.exact.unwrap()[4], 5.0);
@@ -348,9 +359,10 @@ fn program_widths_from_sink() {
     assert!(none.glyphs[1].exact.is_none() && none.glyphs[1].gs.is_none());
 }
 
-/// Н2 (короткое повторное ревью): ширины скрытого глифа нет — позиция не сдвигается,
-/// как gs, с `pdf.gs_reading`; позиции не теряются. Видимый «B» после скрытого «A» стоит
-/// там же, где на странице без скрытого показа; с ответом приёмника — сдвинут на ширину.
+/// N2 (short repeated review): a hidden glyph has no width: the position does not shift, as gs
+/// does, with `pdf.gs_reading`; the positions are not lost. A visible 'B' after a hidden 'A' stands
+/// where it does on a page without the hidden show; with the sink's answer it is shifted by the
+/// width.
 #[test]
 fn hidden_glyph_without_width_keeps_position() {
     let font = b"<</Font <</F <</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>>> /Properties <</oc 20 0 R>>>>";
@@ -366,7 +378,7 @@ fn hidden_glyph_without_width_keeps_position() {
     let (_, alone) = probe_with(&plain, Options::default(), None);
     let [b, alone] = [probe.glyphs[0], alone.glyphs[0]];
     assert_eq!((b.code, alone.code), (66, 66));
-    assert!(b.exact.is_some() && b.gs.is_some(), "позиция известна");
+    assert!(b.exact.is_some() && b.gs.is_some(), "the position is known");
     assert_eq!((b.exact, b.gs), (alone.exact, alone.gs));
     let reading = |o: &Outcome| {
         o.warnings
@@ -380,8 +392,8 @@ fn hidden_glyph_without_width_keeps_position() {
     assert_eq!(moved, 5.0);
 }
 
-/// §10.4: начало глифа WMode 1 — к округлённой до 24.8 точке прибавлены усечённые
-/// слагаемые (−vx/1000, −vy/1000) × Trm×CTM; v = (w0/2, `/DW2`[0]).
+/// §10.4: the origin of a WMode 1 glyph: the truncated terms (−vx/1000, −vy/1000) × Trm×CTM are
+/// added to the point rounded to 24.8; v = (w0/2, `/DW2`[0]).
 #[test]
 fn vertical_origin_shift() {
     let font = b"<</Font <</F <</Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-V /DescendantFonts [<</Type /Font /Subtype /CIDFontType2 /BaseFont /X /CIDSystemInfo <</Registry (Adobe) /Ordering (Identity) /Supplement 0>> /W [1 [600]] /DW2 [700 -1100]>>]>>>>>>";
@@ -401,7 +413,7 @@ fn vertical_origin_shift() {
         start[1] + t(-vx * m[1]) + t(-vy * m[3]),
     ];
     assert_eq!(g.origin, expected);
-    // Сдвиг: (0, w1y/1000) по слагаемым.
+    // The shift: (0, w1y/1000) by terms.
     let next = probe.glyphs[1].gs.unwrap();
     let w = f64::from((-1100.0f64 / 1000.0) as f32);
     assert_eq!(
@@ -410,10 +422,10 @@ fn vertical_origin_shift() {
     );
 }
 
-/// §13: сдвиг глифа Type 3 — по x на sign(W)·|FontMatrix·(W, 0)| (ревью диффа S1-18,
-/// п. 3). Замер gs (`measurements.md`, 72 dpi, 40 pt, «AA»): у всех четырёх матриц
-/// второй глиф на (+40, 0) пикселей при W = 1000 и на (−40, 0) при W = −1000. Обе
-/// цепочки дают тот же сдвиг: gs — целое начало в 24.8, точная — Tm.
+/// §13: the shift of a Type 3 glyph is in x by sign(W)·|FontMatrix·(W, 0)| (diff review of S1-18,
+/// item 3). The gs measurement (`measurements.md`, 72 dpi, 40 pt, 'AA'): for all four matrices the
+/// second glyph is at (+40, 0) pixels at W = 1000 and at (−40, 0) at W = −1000. Both chains give
+/// the same shift: gs an integer origin in 24.8, the exact one Tm.
 #[test]
 fn type3_advance_along_x() {
     let device = Options {
@@ -455,9 +467,9 @@ fn type3_advance_along_x() {
     }
 }
 
-/// Положение ушло от gs по двум пунктам стандарта — скрытый показ (§8.11.3.1) и показ в
-/// режиме 3 (§9.4.4): видимый глиф после них даёт обе записи `pdf.by_standard`, а не
-/// последнюю (ревью диффа шага 5, п. 3); каждая — раз на страницу.
+/// The position departed from gs on two points of the standard: a hidden show (§8.11.3.1) and a
+/// show in mode 3 (§9.4.4): a visible glyph after them gives both `pdf.by_standard` records, not
+/// the last one (diff review of step 5, item 3); each once per page.
 #[test]
 fn moved_reports_every_clause() {
     let resources = b"<</Font <</F <</Type /Font /Subtype /TrueType /BaseFont /X /FirstChar 32 /LastChar 66 /Widths [278 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 556 667] /FontDescriptor 30 0 R>>>> /Properties <</oc 20 0 R>>>>";
@@ -486,11 +498,11 @@ fn moved_reports_every_clause() {
     );
 }
 
-/// `research/25` §26.1 (бриф S1-18, шаг 6): ширина `/Widths` у Type 1 и CFF — длина
-/// вектора w₀·FontMatrix·(1, 0), w₀ = f32(W·k), k = 0,001/|FontMatrix·(1, 0)|: в длину
-/// входят обе составляющие. Наклонная FontMatrix (xy ≠ 0) даёт тот же шаг, что прямая, —
-/// W/1000·fs (ISO 32000-1 табл. 111: 1000 единиц — 1 единица текста); с одной xx шаг был бы
-/// в √2 короче. W 500, `Tf` 10: 5 pt = 1280/256 ± 1.
+/// `research/25` §26.1 (brief S1-18, step 6): the `/Widths` width of Type 1 and CFF is the vector
+/// length w₀·FontMatrix·(1, 0), w₀ = f32(W·k), k = 0.001/|FontMatrix·(1, 0)|: both components enter
+/// the length. A slanted FontMatrix (xy ≠ 0) gives the same step as an upright one, W/1000·fs (ISO
+/// 32000-1 Table 111: 1000 units are 1 text unit); with xx alone the step would be shorter by √2. W
+/// 500, `Tf` 10: 5 pt = 1280/256 ± 1.
 #[test]
 fn slanted_font_matrix_width() {
     let font = b"<</Font <</F <</Type /Font /Subtype /Type1 /BaseFont /X /FirstChar 65 /LastChar 65 /Widths [500] /FontDescriptor 30 0 R>>>>>>";
@@ -503,33 +515,34 @@ fn slanted_font_matrix_width() {
     for step in slanted {
         assert!((step - 1280).abs() <= 1, "{step}");
     }
-    // Второй случай (ревью диффа шага 6, п. 6): откат «xx и в k, и в длине» (k =
-    // 0,001/xx, длина |w₀·xx|) xx сокращает — шаг меняет только округление. W 400, `Tf`
-    // 10: W/1000·fs = 4 pt = 1024/256 ровно; по §26.1 — 1024, с одной xx — 1023 (поиск по
-    // формулам, scratchpad).
+    // The second case (diff review of step 6, item 6): the rollback 'xx in both k and the length'
+    // (k = 0.001/xx, length |w₀·xx|) cancels xx: the step is changed only by rounding. W 400, `Tf`
+    // 10: W/1000·fs = 4 pt = 1024/256 exactly; by §26.1 it is 1024, with xx alone 1023 (a search by
+    // the formulas, scratchpad).
     let font = b"<</Font <</F <</Type /Font /Subtype /Type1 /BaseFont /X /FirstChar 65 /LastChar 65 /Widths [400] /FontDescriptor 30 0 R>>>>>>";
     let bytes = Page::new(b"BT /F 10 Tf 10 10 Td (AAA) Tj ET", font)
         .obj(30, DESCRIPTOR)
         .bytes();
     let (a, b) = (f64::from(0.001f32), f64::from(0.001f32));
-    // Шаг по длине ширины: trunc(f32(длина)·S·256), S = 10.
+    // The step by the width length: trunc(f32(length)·S·256), S = 10.
     let step = |length: f64| (f64::from(length as f32) * 10.0 * 256.0).trunc() as i64;
     let w0 = f64::from((400.0 * (0.001 / a.hypot(b))) as f32);
     let rule = step(((w0 * a).powi(2) + (w0 * b).powi(2)).sqrt());
     let w0_xx = f64::from((400.0 * (0.001 / a)) as f32);
     let only_xx = step(w0_xx * a);
     assert_eq!(rule, 400 * 10 * 256 / 1000);
-    assert_ne!(rule, only_xx, "вход различает");
+    assert_ne!(rule, only_xx, "the input distinguishes");
     assert_eq!(
         steps(&probe_matrices(&bytes, None, Some([0.001, 0.001]))),
         [rule, rule]
     );
 }
 
-/// `research/25` §26.1 п. 4 и §26.2: `Tc`/fs — деление в `f64` хранимых `f32`, сумма с
-/// шириной → `f32` (не `f32`-деление). Вход, где они расходятся на единицу 24.8 (поиск по
-/// формуле): W 556, `Tf` 1,5, `Tc` 0,376, Tm 100 — шаг trunc(f32(f32(0,556) + Tc/fs)·S·256)
-/// с S = f32(1,5·100); с `f32`-делением — на единицу меньше.
+/// `research/25` §26.1 item 4 and §26.2: `Tc`/fs is a division in `f64` of the stored `f32`, the
+/// sum with the width goes to `f32` (not an `f32` division). An input where they differ by one 24.8
+/// unit (a search by the formula): W 556, `Tf` 1.5, `Tc` 0.376, Tm 100: the step
+/// trunc(f32(f32(0.556) + Tc/fs)·S·256) with S = f32(1.5·100); with an `f32` division it is one
+/// unit less.
 #[test]
 fn char_spacing_divides_in_f64() {
     let bytes = simple(
@@ -542,6 +555,10 @@ fn char_spacing_divides_in_f64() {
     let s = f64::from((fs * 100.0) as f32);
     let want = (w * s * 256.0).trunc() as i64;
     let f32_div = f64::from((f64::from(0.556f32) + f64::from((tc / fs) as f32)) as f32);
-    assert_ne!(want, (f32_div * s * 256.0).trunc() as i64, "вход различает");
+    assert_ne!(
+        want,
+        (f32_div * s * 256.0).trunc() as i64,
+        "the input distinguishes"
+    );
     assert_eq!(steps(&probe), [want]);
 }

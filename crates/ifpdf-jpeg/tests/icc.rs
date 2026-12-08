@@ -1,17 +1,18 @@
-//! Профиль ICC маркерами APP2 (бриф S1-78, П1, шаг 1): куски собираются в исходный профиль,
-//! без маркеров APP2 файл равен прежнему, потоковый кодер даёт те же байты.
+//! The ICC profile by APP2 markers (brief S1-78, P1, step 1): the chunks assemble into the source
+//! profile, without APP2 markers the file equals the former one, the streaming encoder gives the
+//! same bytes.
 
 use ifpdf_jpeg::{
     EncodeOptions, Encoder, ErrorKind, ICC_CHUNK, ICC_CHUNKS_MAX, Image, Pixels, encode,
     encode_with_icc, icc_markers_size,
 };
 
-/// Изображение CMYK `w × h` с переливом.
+/// A CMYK image `w × h` with a gradient.
 fn cmyk(w: u32, h: u32) -> Vec<u8> {
     (0..w * h * 4).map(|i| (i * 7 % 251) as u8).collect()
 }
 
-/// Маркеры до SOS: (код, данные маркера без длины, смещение начала маркера).
+/// The markers before SOS: (code, marker data without the length, the offset of the marker start).
 fn markers(jpeg: &[u8]) -> Vec<(u8, Vec<u8>, usize)> {
     assert_eq!(&jpeg[..2], [0xFF, 0xD8]);
     let mut at = 2;
@@ -28,7 +29,7 @@ fn markers(jpeg: &[u8]) -> Vec<(u8, Vec<u8>, usize)> {
     }
 }
 
-/// Профиль из кусков APP2 `ICC_PROFILE`: номера 1…n по порядку, число кусков n в каждом.
+/// The profile from `ICC_PROFILE` APP2 chunks: numbers 1…n in order, the chunk count n in each.
 fn reassemble(jpeg: &[u8]) -> Vec<u8> {
     let chunks: Vec<Vec<u8>> = markers(jpeg)
         .into_iter()
@@ -38,14 +39,14 @@ fn reassemble(jpeg: &[u8]) -> Vec<u8> {
     let n = chunks.len();
     let mut profile = Vec::new();
     for (i, chunk) in chunks.iter().enumerate() {
-        assert_eq!(usize::from(chunk[12]), i + 1, "номер куска");
-        assert_eq!(usize::from(chunk[13]), n, "число кусков");
+        assert_eq!(usize::from(chunk[12]), i + 1, "chunk number");
+        assert_eq!(usize::from(chunk[13]), n, "chunk count");
         profile.extend_from_slice(&chunk[14..]);
     }
     profile
 }
 
-/// Файл без маркеров APP2 `ICC_PROFILE`.
+/// A file without `ICC_PROFILE` APP2 markers.
 fn strip_icc(jpeg: &[u8]) -> Vec<u8> {
     let list = markers(jpeg);
     let mut out = jpeg[..2].to_vec();
@@ -75,7 +76,7 @@ fn chunks_reassemble_and_rest_is_unchanged() {
     };
     let plain = encode(&image, &options).unwrap();
     assert_eq!(encode_with_icc(&image, &options, None).unwrap(), plain);
-    // Три куска: два полных и хвост.
+    // Three chunks: two full and a tail.
     let profile: Vec<u8> = (0..2 * ICC_CHUNK + 1000).map(|i| (i % 253) as u8).collect();
     let with = encode_with_icc(&image, &options, Some(&profile)).unwrap();
     assert_eq!(reassemble(&with), profile);
@@ -84,11 +85,11 @@ fn chunks_reassemble_and_rest_is_unchanged() {
         (with.len() - plain.len()) as u64,
         icc_markers_size(profile.len())
     );
-    // APP2 — сразу за маркером Adobe (APP14), до таблиц.
+    // APP2 comes right after the Adobe marker (APP14), before the tables.
     let codes: Vec<u8> = markers(&with).iter().map(|m| m.0).collect();
     assert_eq!(&codes[..4], [0xEE, 0xE2, 0xE2, 0xE2]);
 
-    // Потоковый кодер — те же байты; без профиля — прежние.
+    // The streaming encoder gives the same bytes; without a profile, the former ones.
     let stream = |icc: Option<&[u8]>| {
         let mut encoder = Encoder::with_icc(w, h, Pixels::Cmyk, &options, icc).unwrap();
         let mut out = encoder.output().to_vec();

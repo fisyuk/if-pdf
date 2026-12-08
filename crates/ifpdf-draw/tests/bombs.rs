@@ -1,6 +1,6 @@
-//! Бомбы output intents ядра (бриф S1-45, Г1–Г3). `#[ignore]`, release, по одному под
-//! `/usr/bin/time -l`: `cargo test --release -p ifpdf-draw --test bombs -- --ignored
-//! --exact <имя> --nocapture`. Время и пик RSS — в `measurements.md`.
+//! Bombs of the core's output intents (brief S1-45, G1–G3). `#[ignore]`, release, one at a time
+//! under `/usr/bin/time -l`: `cargo test --release -p ifpdf-draw --test bombs -- --ignored --exact
+//! <name> --nocapture`. Time and peak RSS are in `measurements.md`.
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -15,7 +15,7 @@ const ICC: &str = concat!(
 );
 const PROFILES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../ifpdf-color/profiles/");
 
-/// PDF: каталог 1 с ключами `extra`, страницы 2, страница 3, затем `objects` с номера 4.
+/// A PDF: catalog 1 with the keys `extra`, pages 2, page 3, then `objects` from number 4.
 fn pdf(extra: &str, objects: &[Vec<u8>]) -> Vec<u8> {
     let mut builder = Builder::new("1.7");
     let mut bodies = vec![
@@ -68,8 +68,8 @@ fn spec(subtype: &str, profile: ifpdf_draw::IccId) -> OutputIntentSpec {
     }
 }
 
-/// Г1: профиль ровно 16 МиБ (PSO Uncoated с CLUT, дополненный нулями, поле размера —
-/// новая длина) годен для lcms и записывается; на байт больше — `Limit` (А7).
+/// G1: a profile of exactly 16 MiB (PSO Uncoated with CLUT, padded with zeros, the size field — the
+/// new length) is fit for lcms and is written; one byte more — `Limit` (A7).
 #[test]
 #[ignore]
 fn profile_of_sixteen_mebibytes() {
@@ -87,19 +87,19 @@ fn profile_of_sixteen_mebibytes() {
     assert_eq!(done.value.action, IntentAction::Added);
     let saved = doc.save(&SaveOptions::default()).unwrap();
     println!(
-        "Г1: 16 МиБ — {:?}, выход {} байт",
+        "G1: 16 MiB — {:?}, output {} bytes",
         start.elapsed(),
         saved.bytes.len()
     );
 }
 
-/// Г2: прежний массив из 99 990 косвенных словарей с одним профилем (предел xref — 100 000
-/// записей): `/S` иной — новый добавляется, тот же — все заменяются одним; линейно.
+/// G2: a previous array of 99,990 indirect dictionaries with one profile (the xref limit is 100,000
+/// entries): another `/S` — a new one is added, the same — all are replaced by one; linear.
 #[test]
 #[ignore]
 fn hundred_thousand_intents() {
-    // Предел записей xref по умолчанию — 100 000 (`ifpdf_cos::Limits::entries`):
-    // 99 990 намерений и 5 своих записей — наибольший вход, который модель открывает.
+    // The default xref entries limit is 100,000 (`ifpdf_cos::Limits::entries`): 99,990 intents and
+    // 5 own entries — the largest input the model opens.
     const COUNT: usize = 99_990;
     let profile = 4 + COUNT as u32;
     for (subtype, action, removed) in [
@@ -138,15 +138,16 @@ fn hundred_thousand_intents() {
         );
         let saved = doc.save(&SaveOptions::default()).unwrap();
         println!(
-            "Г2: {COUNT} × /{subtype} — правка {edited:?}, с записью {:?}, выход {} байт",
+            "G2: {COUNT} × /{subtype} — edit {edited:?}, with the write {:?}, output {} bytes",
             start.elapsed(),
             saved.bytes.len()
         );
     }
 }
 
-/// Г3: 16 Flate-бомб (распакованы — 64 МиБ нулей), затем профиль, равный новому:
-/// распаковка обрывается на длине нового + 1 байт, 17-й не сравнивается — `New`.
+/// G3: 16 Flate bombs (decompressed — 64 MiB of zeros), then a profile equal to the new one:
+/// decompression is cut off at the length of the new one + 1 byte, the 17th is not compared —
+/// `New`.
 #[test]
 #[ignore]
 fn sixteen_flate_bombs() {
@@ -164,7 +165,7 @@ fn sixteen_flate_bombs() {
     }
     for index in 0..count {
         if index < 16 {
-            // Различные бомбы: свой первый байт.
+            // Distinct bombs: own first byte.
             let mut data = vec![index as u8];
             data.extend_from_slice(&vec![0u8; 64 << 20]);
             objects.push(stream("/N 3 /Filter /FlateDecode", &deflate(&data)));
@@ -176,7 +177,7 @@ fn sixteen_flate_bombs() {
         .map(|index| format!("{} 0 R", 4 + index))
         .collect();
     let input = pdf(&format!("/OutputIntents [{}] ", refs.join(" ")), &objects);
-    println!("Г3: вход {} байт", input.len());
+    println!("G3: input {} bytes", input.len());
     let mut doc = open(input);
     let start = Instant::now();
     let mut draw = Draw::new(DrawLimits::default());
@@ -185,5 +186,5 @@ fn sixteen_flate_bombs() {
         .apply_intent_edit(&mut doc, &IntentEdit::Replace(spec("GTS_PDFX", id)))
         .unwrap();
     assert!(matches!(done.value.profile, ProfileUse::New(_)));
-    println!("Г3: правка {:?}", start.elapsed());
+    println!("G3: edit {:?}", start.elapsed());
 }

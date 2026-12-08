@@ -1,24 +1,25 @@
-//! Обнаружение прозрачности по приложению Q ISO 32000-2 (бриф S1-59, П1а, шаг 2; Т1, Т10,
-//! Т15): свой приёмник событий поверх `Interpreter::census` с печатными аннотациями.
+//! Transparency detection per Annex Q of ISO 32000-2 (brief S1-59, P1a, step 2; T1, T10, T15): an
+//! own event sink on top of `Interpreter::census` with printed annotations.
 //!
-//! Элемент, который рисуется (`visible`: содержимое скрытого слоя — не признак, Q.2 «to be
-//! rendered»), прозрачен, если в его состоянии мягкая маска, `ca` < 1 или `CA` < 1 (любой
-//! из двух, Q.2 буквально), режим `/BM` не Normal и не Compatible (массив — первый режим,
-//! который знает рендер); то же — `/ExtGState` узора-шейдинга, которым он рисуется (табл.
-//! 75, §11.6.7; Т1). Элемент — путь с заливкой или обводкой, показ текста в рисующем режиме
-//! (у Type 3 — во всех, кроме 3), изображение, `sh`, вызов формы `Do`. Прозрачное
-//! состояние на `Do` — причина «в ожидании»: вошли сразу за `Do` в область формы — форму
-//! судят её события (пустая форма не прозрачна); не вошли (повтор формы, который перепись
-//! пропускает, форма с нулевым `BBox`) — форма прозрачна (Q.2), так повтор не теряет
-//! унаследованную прозрачность. Форма с `/Group /S /Transparency`, которая
-//! исполняется, — прозрачность (Q.3); изображение с `/SMask`-потоком или `SMaskInData` > 0
-//! (Q.4); ячейка узора и глиф Type 3 — как формы: их рисование судится по своим событиям
-//! (Q.2, Q.5). Содержимое группы мягкой маски — не элемент страницы: оно не рисуется, а
-//! рисование под маской уже прозрачно. Группа страницы — не признак (Q её не называет).
+//! An element that is drawn (`visible`: the content of a hidden layer is not a flag, Q.2 'to be
+//! rendered') is transparent if its state has a soft mask, `ca` < 1 or `CA` < 1 (either of the two,
+//! Q.2 literally), a `/BM` mode other than Normal and Compatible (an array — the first mode the
+//! renderer knows); the same — the `/ExtGState` of the shading pattern it is drawn with (Table 75,
+//! §11.6.7; T1). An element is a path with fill or stroke, a text show in a drawing mode (for Type
+//! 3 — in all modes except 3), an image, `sh`, a form call `Do`. A transparent state at `Do` is a
+//! 'pending' reason: if the scope of the form was entered right after `Do`, the form is judged by
+//! its events (an empty form is not transparent); if not entered (a repeat of a form, which the
+//! census skips, a form with a zero `BBox`), the form is transparent (Q.2), so a repeat does not
+//! lose the inherited transparency. A form with `/Group /S /Transparency` that is executed is
+//! transparency (Q.3); an image with an `/SMask` stream or `SMaskInData` > 0 (Q.4); a pattern cell
+//! and a Type 3 glyph — like forms: their drawing is judged by their own events (Q.2, Q.5). The
+//! content of a soft mask group is not a page element: it is not drawn, and drawing under a mask is
+//! already transparent. The page group is not a flag (Q does not name it).
 //!
-//! Аннотации (Т10): нарисованный поток — при рисовании (область `Scope::Annotation`);
-//! прочие потоки `/AP` — по наличию ключей ISO 15930-4 §6.16 в ресурсах вглубь (обход
-//! [`crate::walk`]). Ключи `/CA`, `/ca`, `/BM` словаря аннотации — не признак (§12.5.2).
+//! Annotations (T10): a drawn stream — on drawing (scope `Scope::Annotation`); other `/AP` streams
+//! — by the presence of the keys of ISO 15930-4 §6.16 in the resources, in depth (traversal
+//! [`crate::walk`]). The keys `/CA`, `/ca`, `/BM` of the annotation dictionary are not a flag
+//! (§12.5.2).
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_blend::Mode;
@@ -69,11 +70,11 @@ pub struct Detection {
     /// Transparent drawn elements of the page content (without annotations).
     pub content: Vec<Reason>,
     /// Transparency only in hidden content (layers, T15): not a sign; its keys
-    /// are neutralised with `flatten.layers`.
+    /// are neutralized with `flatten.layers`.
     pub hidden: Vec<Reason>,
     /// Those of `hidden` that were found in the drawn appearances of annotations (diff review of
     /// P2, item 1): on a
-    /// flattened page with `Keep` their neutralisation stays.
+    /// flattened page with `Keep` their neutralization stays.
     pub hidden_views: Vec<Reason>,
     /// A transparent state was set by `gs`, but there is no transparent drawing on the page (for
     /// the census: '`gs` without drawing').
@@ -137,20 +138,19 @@ pub fn detect(doc: &Document, page: u32, limits: &Limits) -> Result<Detection, E
     Detector::new(doc, limits)?.page(page)
 }
 
-/// Обнаружение по страницам одного документа: интерпретатор и слои — один раз.
+/// Detection over the pages of one document: the interpreter and the layers — once.
 pub(crate) struct Detector<'d> {
     doc: &'d Document,
     interpreter: Interpreter<'d>,
     layers: Layers<'d>,
-    /// Остаток предела `Limits::walk` суждений «по наличию» на документ: обходы потоков вида
-    /// делят один предел.
+    /// Remainder of the limit `Limits::walk` of 'by presence' judgements per document: traversals
+    /// of appearance streams share one limit.
     left: usize,
-    /// `Limits::walk` — для текста отказа.
+    /// `Limits::walk` — for the refusal text.
     walk: usize,
-    /// Суждение «по наличию» по номеру потока вида.
+    /// The 'by presence' judgement by the number of an appearance stream.
     presence: BTreeMap<ObjId, bool>,
-    /// Места, пройденные чистыми обходами: общее чистое поддерево ресурсов обходится один
-    /// раз.
+    /// Places passed by clean traversals: a common clean subtree of resources is traversed once.
     clean: BTreeSet<Place>,
 }
 
@@ -275,8 +275,9 @@ impl<'d> Detector<'d> {
         Ok(detection)
     }
 
-    /// Скрыта ли печатная аннотация слоем: `/OC` словаря или потока вида выключен (§8.11.3.3;
-    /// как интерпретатор). `/OC` не словарь — не скрыта (починка gs: рисует).
+    /// Whether a printed annotation is hidden by a layer: `/OC` of the dictionary or of the
+    /// appearance stream is off (§8.11.3.3; as the interpreter). `/OC` not a dictionary — not
+    /// hidden (gs repair: it draws).
     fn hidden_by_layer(&self, annotation: &Annotation) -> bool {
         let off = |oc: &Object| matches!(self.layers.visible(oc), Ok(read) if !read.value);
         annotation.oc().is_some_and(off)
@@ -288,7 +289,8 @@ impl<'d> Detector<'d> {
                 .is_some_and(off)
     }
 
-    /// Поток вида прозрачен по наличию ключей §6.16 в нём и в ресурсах вглубь (Т10).
+    /// An appearance stream is transparent by the presence of the §6.16 keys in it and in the
+    /// resources, in depth (T10).
     pub(crate) fn present(&mut self, stream: ObjId) -> Result<bool, Error> {
         if let Some(&known) = self.presence.get(&stream) {
             return Ok(known);
@@ -304,9 +306,9 @@ impl<'d> Detector<'d> {
         walked?;
         let found = walker.found();
         if !found {
-            // Обход дошёл до конца без правки: каждое его место чисто вместе с поддеревом.
-            // По одному: `append` сливает оба множества целиком — O(чистых мест) на поток
-            // (ревью диффа П1а, С1 (б)).
+            // The traversal reached the end without an edit: each of its places is clean together
+            // with its subtree. One at a time: `append` merges both sets whole — O(clean places)
+            // per stream (diff review of P1a, S1 (b)).
             self.clean.extend(std::mem::take(&mut walker.seen));
         }
         self.presence.insert(stream, found);
@@ -314,9 +316,9 @@ impl<'d> Detector<'d> {
     }
 }
 
-/// Режим `/BM` состояния прозрачен: имя — режим (Compatible — Normal); массив — первое имя,
-/// которое знает рендер (кроме CompatibleOverprint), иначе Normal (§11.3.5; как рендер,
-/// `ifpdf-render` `mode_of`).
+/// The `/BM` mode of a state is transparent: a name — the mode (Compatible — Normal); an array —
+/// the first name the renderer knows (except CompatibleOverprint), otherwise Normal (§11.3.5; as
+/// the renderer, `ifpdf-render` `mode_of`).
 pub(crate) fn blend_transparent(blend: &Object) -> bool {
     let mode = match blend {
         Object::Name(name) => Mode::from_name(name.as_bytes()),
@@ -328,7 +330,7 @@ pub(crate) fn blend_transparent(blend: &Object) -> bool {
     mode.is_some_and(|mode| mode != Mode::Normal)
 }
 
-/// Причины прозрачности состояния (Q.2).
+/// Reasons for the transparency of a state (Q.2).
 fn state_reasons(state: &GState<'_>, stream: Option<ObjId>) -> Vec<Reason> {
     let mut out = Vec::new();
     if state.alpha.fill < 1.0 || state.alpha.stroke < 1.0 {
@@ -351,38 +353,39 @@ fn number(value: &Object) -> Option<f64> {
     }
 }
 
-/// Приёмник событий прогона страницы.
+/// Event sink of a page run.
 struct Probe<'a, 'd> {
     doc: &'d Document,
     annots: &'a [Annotation],
-    /// Следующая аннотация `/Annots` для сопоставления области (рисуются по порядку).
+    /// The next `/Annots` annotation for matching the scope (they are drawn in order).
     cursor: usize,
-    /// Номер аннотации, которая рисуется.
+    /// Number of the annotation being drawn.
     current: Option<usize>,
-    /// Глубина групп мягких масок.
+    /// Depth of soft mask groups.
     mask: usize,
-    /// Видимость последнего оператора `Do`: область формы входит сразу за ним.
+    /// Visibility of the last `Do` operator: the form's scope is entered right after it.
     last_do: Option<bool>,
-    /// Причины прозрачного состояния на `Do` «в ожидании» (ревью диффа П1а, М1): вошли сразу
-    /// за `Do` в область формы — сброс, форму судят её события; иначе (повтор области,
-    /// который перепись пропускает, форма с нулевым `BBox`) — запись следующим событием.
+    /// Reasons for a transparent state at `Do` 'pending' (diff review of P1a, M1): entered the
+    /// form's scope right after `Do` — reset, the form is judged by its events; otherwise (a repeat
+    /// of the scope that the census skips, a form with a zero `BBox`) — recorded by the next event.
     pending: Vec<(bool, Reason)>,
     content: BTreeSet<Reason>,
     hidden: BTreeSet<Reason>,
     hidden_views: BTreeSet<Reason>,
     idle: bool,
-    /// Нарисованные аннотации: номер → первая причина прозрачности.
+    /// Drawn annotations: number → the first reason for transparency.
     drawn: BTreeMap<usize, Option<Reason>>,
-    /// Прозрачен ли `/ExtGState` узора-шейдинга, по номеру узора.
+    /// Whether the `/ExtGState` of a shading pattern is transparent, by pattern number.
     patterns: BTreeMap<ObjId, bool>,
-    /// Слои и структура исполненного (П2, Р6, Р7).
+    /// Layers and structure of what was executed (P2, R6, R7).
     layers: Touched,
     structure: Touched,
     error: Option<Error>,
 }
 
 impl Probe<'_, '_> {
-    /// Отметить признак: в виде аннотации, если она рисуется, иначе в содержимом.
+    /// Record the flag: in the appearance of an annotation if it is drawn, otherwise in the
+    /// content.
     fn touch(current: Option<usize>, touched: &mut Touched) {
         match current {
             Some(_) => touched.annotations = true,
@@ -390,8 +393,8 @@ impl Probe<'_, '_> {
         }
     }
 
-    /// Слой и структура рисования (Р6, Р7): скрытое рисование — слой; изображение с
-    /// `/OC` — слой, нарисованное с `/StructParent` — структура.
+    /// Layer and structure of drawing (R6, R7): hidden drawing — a layer; an image with `/OC` — a
+    /// layer, drawn with a `/StructParent` — structure.
     fn marks(&mut self, paint: &Paint<'_>) {
         if !paint.visible {
             Self::touch(self.current, &mut self.layers);
@@ -409,7 +412,7 @@ impl Probe<'_, '_> {
         }
     }
 
-    /// Записать причины `Do` «в ожидании».
+    /// Record the reasons of the 'pending' `Do`.
     fn flush(&mut self) {
         for (visible, reason) in std::mem::take(&mut self.pending) {
             self.record(visible, reason);
@@ -437,7 +440,8 @@ impl Probe<'_, '_> {
         }
     }
 
-    /// Номер аннотации области: следующая по порядку с тем же номером объекта и словарём.
+    /// Number of the scope's annotation: the next in order with the same object number and
+    /// dictionary.
     fn locate(&mut self, annotation: &Annotation) -> Option<usize> {
         let same =
             |other: &Annotation| other.id == annotation.id && other.dict() == annotation.dict();
@@ -455,7 +459,7 @@ impl Probe<'_, '_> {
         found
     }
 
-    /// Прозрачен ли `/ExtGState` узора-шейдинга цвета `color` (Т1).
+    /// Whether the `/ExtGState` of the shading pattern of colour `color` is transparent (T1).
     fn pattern(&mut self, color: &ifpdf_content::Color<'_>) -> Result<Option<Reason>, Error> {
         let Some(pattern) = color.pattern.as_ref() else {
             return Ok(None);
@@ -469,8 +473,8 @@ impl Probe<'_, '_> {
         {
             return Ok(known.then_some(Reason::PatternState { pattern: Some(id) }));
         }
-        // Словарь состояния читается на месте, без копии: у прямого узора номера нет, и
-        // память по номеру его не держит (ревью диффа П1а, сверх С1 (в)).
+        // The state dictionary is read in place, without a copy: a direct pattern has no number,
+        // and memory by number does not hold it (diff review of P1a, beyond S1 (v)).
         let transparent = match pattern
             .pattern
             .dict()
@@ -491,8 +495,8 @@ impl Probe<'_, '_> {
         Ok(transparent.then_some(Reason::PatternState { pattern: id }))
     }
 
-    /// Ключи прозрачности словаря `/ExtGState` узора-шейдинга: `ca`/`CA` < 1, режим не
-    /// Normal, мягкая маска — словарь.
+    /// Transparency keys of the `/ExtGState` dictionary of a shading pattern: `ca`/`CA` < 1, a mode
+    /// other than Normal, a soft mask that is a dictionary.
     fn state_transparent(&self, dict: &ifpdf_model::Dict) -> Result<bool, Error> {
         let alpha = [&b"CA"[..], b"ca"].iter().any(|key| {
             dict.get(key)
@@ -511,7 +515,7 @@ impl Probe<'_, '_> {
         Ok(alpha || blend || mask)
     }
 
-    /// Изображение с `/SMask`-потоком или `SMaskInData` > 0 (Q.4).
+    /// An image with an `/SMask` stream or `SMaskInData` > 0 (Q.4).
     fn image_mask(&self, image: &ifpdf_content::Image) -> Result<Option<ObjId>, Error> {
         let Src::Value(value) = &image.dict else {
             return Ok(None);
@@ -575,7 +579,7 @@ impl Probe<'_, '_> {
 
 impl Sink for Probe<'_, '_> {
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
-        // Р6: разметка слоя и скрытое исполнение — и в группе мягкой маски (она в растре).
+        // R6: layer markup and hidden execution — also in a soft mask group (it is in the raster).
         let layer_mark = op.name == b"BDC"
             && op
                 .operands
@@ -622,7 +626,7 @@ impl Sink for Probe<'_, '_> {
 
     fn enter(&mut self, scope: &Scope<'_>) -> Flow {
         if matches!(scope, Scope::Form { .. }) {
-            // Форма исполняется: её рисование судится своими событиями.
+            // The form is executed: its drawing is judged by its own events.
             self.pending.clear();
         } else {
             self.flush();
@@ -655,7 +659,7 @@ impl Sink for Probe<'_, '_> {
                 if let Some(index) = self.current {
                     self.drawn.entry(index).or_insert(None);
                 }
-                // Р6: нарисованная аннотация с `/OC` словаря или потока вида.
+                // R6: a drawn annotation with `/OC` of the dictionary or of the appearance stream.
                 let view_oc = annotation
                     .appearance
                     .as_ref()

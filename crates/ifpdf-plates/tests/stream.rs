@@ -1,9 +1,10 @@
-//! A8 (бриф S1-36, Р5): файлы пластин побайтно как до задачи. Суммы `EXPECTED` сняты с
-//! писателей до S1-36 (буфер целиком, один поток) на синтетике нескольких полос TIFF, 8 и
-//! 16 бит, композите, PNG и JPEG. Новые писатели строками дают те же байты при любой
-//! нарезке строк и любом числе потоков.
+//! A8 (brief S1-36, R5): plate files byte for byte as before the task. The `EXPECTED` sums were
+//! taken from the writers before S1-36 (whole buffer, one thread) on synthetic data of several TIFF
+//! strips, 8 and 16 bit, composite, PNG and JPEG. The new writers by rows give the same bytes with
+//! any cutting of rows and any number of threads.
 //!
-//! Печать сумм — `PDFE_PLATES_PRINT=1 cargo test -p ifpdf-plates --test stream -- --nocapture`.
+//! Printing the sums — `PDFE_PLATES_PRINT=1 cargo test -p ifpdf-plates --test stream --
+//! --nocapture`.
 
 use std::io::{Cursor, Seek, SeekFrom, Write};
 use std::time::Duration;
@@ -26,7 +27,7 @@ impl Rng {
     }
 }
 
-/// Пластина 8 бит: строки серий (краска, ширина серии от строки), шума и пустые.
+/// An 8-bit plate: rows of runs (ink, run width from the row), noise and empty ones.
 fn plate8(w: usize, h: usize, seed: u64) -> Vec<u8> {
     let mut rng = Rng(seed);
     let mut out = vec![0u8; w * h];
@@ -59,12 +60,12 @@ fn plate16(w: usize, h: usize, seed: u64) -> Vec<u16> {
         .collect()
 }
 
-/// Файлы случаев: имя и байты писателей.
+/// Case files: name and writer bytes.
 fn cases() -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     let lzw = TiffCompression::Lzw;
     let raw = TiffCompression::None;
-    // 517 байт строки — 126 строк в полосе TIFF, 3 полосы; 4000 — 16 строк, 44 полосы.
+    // 517 row bytes — 126 rows per TIFF strip, 3 strips; 4000 — 16 rows, 44 strips.
     for (w, h) in [(517u32, 300u32), (4000, 700), (1, 1), (70_000, 3)] {
         let ink = plate8(w as usize, h as usize, u64::from(w) * 31 + u64::from(h));
         for (name, c) in [("lzw", lzw), ("raw", raw)] {
@@ -109,7 +110,7 @@ fn cases() -> Vec<(String, Vec<u8>)> {
             png_gray(w, h, Ink::Empty(Bits::Sixteen), 600, u64::MAX).unwrap(),
         ));
     }
-    // Композит: четыре процессные, плашка с эквивалентом и пустая пластина.
+    // Composite: four process plates, a spot ink with an equivalent and an empty plate.
     let (w, h) = (611u32, 333u32);
     let plates: Vec<Vec<u8>> = (0..5)
         .map(|i| plate8(w as usize, h as usize, 100 + i))
@@ -280,7 +281,7 @@ fn files_are_the_bytes_before_s1_36() {
     assert_eq!(got, expected);
 }
 
-/// Нарезки строк: целиком, по 1, 2, 7, 64 и случайная (зерно — в тексте ошибки).
+/// Row cuttings: whole, by 1, 2, 7, 64 and a random one (the seed is in the error text).
 fn cuts(h: u32, seed: u64) -> Vec<(String, Vec<u32>)> {
     let mut out = vec![("целиком".to_string(), vec![h])];
     for step in [1u32, 2, 7, 64] {
@@ -291,7 +292,7 @@ fn cuts(h: u32, seed: u64) -> Vec<(String, Vec<u32>)> {
             parts.push(n);
             left -= n;
         }
-        out.push((format!("по {step}"), parts));
+        out.push((format!("by {step}"), parts));
     }
     let mut rng = Rng(seed);
     let mut parts = Vec::new();
@@ -302,12 +303,12 @@ fn cuts(h: u32, seed: u64) -> Vec<(String, Vec<u32>)> {
         parts.push(n);
         left -= n;
     }
-    out.push((format!("случайно, зерно {seed}"), parts));
+    out.push((format!("random, seed {seed}"), parts));
     out
 }
 
-/// Страница через [`PageWriter`]: файлы `files` (содержимое, формат), нарезка `parts`,
-/// `threads` потоков; байты файлов по порядку.
+/// A page through [`PageWriter`]: files `files` (content, format), the cutting `parts`, `threads`
+/// threads; the bytes of the files in order.
 #[allow(clippy::too_many_arguments)]
 fn page(
     w: u32,
@@ -345,15 +346,15 @@ fn page(
         .into_iter()
         .map(|(cursor, len)| {
             let bytes = cursor.into_inner();
-            assert_eq!(bytes.len() as u64, len, "длина файла");
+            assert_eq!(bytes.len() as u64, len, "file length");
             bytes
         })
         .collect())
 }
 
-/// Р5, A8: страница из шести пластин 8 бит в TIFF LZW, TIFF без сжатия, PNG, JPEG и
-/// композит — при любой нарезке строк и 1 или 4 потоках каждый файл побайтно равен функции
-/// одного файла (опора — суммы `EXPECTED` выше).
+/// R5, A8: a page of six 8-bit plates in TIFF LZW, uncompressed TIFF, PNG, JPEG and the composite —
+/// with any cutting of rows and 1 or 4 threads each file is byte for byte equal to the single-file
+/// function (the support is the `EXPECTED` sums above).
 #[test]
 fn page_writer_is_the_single_file_writers_8() {
     let (w, h) = (523u32, 389u32);
@@ -395,8 +396,8 @@ fn page_writer_is_the_single_file_writers_8() {
             FileFormat::Tiff(c) => tiff_gray(w, h, plates[i], 300, c, u64::MAX).unwrap(),
             FileFormat::Png => png_gray(w, h, plates[i], 300, u64::MAX).unwrap(),
             FileFormat::Jpeg { quality } => jpeg_gray(w, h, plates[i], 300, quality).unwrap(),
-            FileFormat::Pam => unreachable!("PAM — только композит"),
-            FileFormat::Psd => unreachable!("PSD — только файл каналов"),
+            FileFormat::Pam => unreachable!("PAM — only the composite"),
+            FileFormat::Psd => unreachable!("PSD — only the channel file"),
         }
     };
     let composite: Vec<(Ink<'_>, Equivalent)> = plates
@@ -419,7 +420,7 @@ fn page_writer_is_the_single_file_writers_8() {
             for (k, (g, e)) in got.iter().zip(&expected).enumerate() {
                 assert!(
                     g == e,
-                    "файл {k} ({:?}), {name}, потоков {threads}",
+                    "file {k} ({:?}), {name}, threads {threads}",
                     files[k]
                 );
             }
@@ -427,7 +428,7 @@ fn page_writer_is_the_single_file_writers_8() {
     }
 }
 
-/// То же на 16 битах: TIFF LZW и PNG (big-endian), пустая пластина.
+/// The same at 16 bits: TIFF LZW and PNG (big-endian), an empty plate.
 #[test]
 fn page_writer_is_the_single_file_writers_16() {
     let (w, h) = (301u32, 257u32);
@@ -454,13 +455,13 @@ fn page_writer_is_the_single_file_writers_16() {
     for (name, parts) in cuts(h, 0x16) {
         for threads in [1, 4] {
             let got = page(w, h, 600, &specs, &plates, &files, &parts, threads).unwrap();
-            assert!(got == expected, "{name}, потоков {threads}");
+            assert!(got == expected, "{name}, threads {threads}");
         }
     }
 }
 
-/// BigTIFF (Р5): серая пластина 8 и 16 бит и композит читаются читателем `gsref` с теми же
-/// отсчётами; `tiffinfo -D` (libtiff), если есть, читает и разжимает без ошибки.
+/// BigTIFF (R5): a grey plate 8 and 16 bit and the composite are read by the `gsref` reader with
+/// the same samples; `tiffinfo -D` (libtiff), if present, reads and decompresses without an error.
 #[test]
 fn bigtiff_reads_back() {
     let (w, h) = (700u32, 300u32);
@@ -501,11 +502,7 @@ fn bigtiff_reads_back() {
         .map(|(c, _)| c.into_inner())
         .collect();
     for (k, file) in files.iter().enumerate() {
-        assert_eq!(
-            &file[..8],
-            b"II\x2b\x00\x08\x00\x00\x00",
-            "заголовок BigTIFF"
-        );
+        assert_eq!(&file[..8], b"II\x2b\x00\x08\x00\x00\x00", "BigTIFF header");
         let mut at = |from: u64, n: usize| file[from as usize..from as usize + n].to_vec();
         assert_bigtiff_aligned(&mut at, &format!("файл {k}"));
     }
@@ -543,7 +540,7 @@ fn bigtiff_reads_back() {
     }
 }
 
-/// Неверные вызовы и общий потолок страницы.
+/// Wrong calls and the page's shared ceiling.
 #[test]
 fn page_writer_usage_and_shared_cap() {
     let (w, h) = (64u32, 40u32);
@@ -578,7 +575,7 @@ fn page_writer_usage_and_shared_cap() {
         .rows(0, 1, &[Ink::U8(&a[..64]), Ink::U8(&a[..64])])
         .unwrap();
     assert!(matches!(writer.finish(), Err(Error::Usage(_))));
-    // Один файл — 2 560 байт отсчётов и заголовок: оба в потолок 4 КиБ не входят.
+    // One file — 2,560 bytes of samples and a header: both do not fit the 4 KiB ceiling.
     let mut writer = new(4096).unwrap();
     let full = [Ink::U8(&a), Ink::U8(&a)];
     let result = writer
@@ -591,7 +588,7 @@ fn page_writer_usage_and_shared_cap() {
     assert_eq!(files.len(), 2);
 }
 
-/// Слово `u16`/`u64` little-endian с начала `bytes`.
+/// The `u16`/`u64` word little-endian from the start of `bytes`.
 fn le(bytes: &[u8]) -> u64 {
     bytes
         .iter()
@@ -599,12 +596,12 @@ fn le(bytes: &[u8]) -> u64 {
         .fold(0u64, |acc, &b| (acc << 8) | u64::from(b))
 }
 
-/// BigTIFF (ревью диффа посадки 2, М1; BigTIFF Design: «All values must begin at an
-/// 8-byte-aligned address»): IFD и значения вне записи — с 8-байтной границы. `at(from, n)`
-/// — байты файла. Итог — смещение IFD.
+/// BigTIFF (diff review of part 2, M1; BigTIFF Design: 'All values must begin at an 8-byte-aligned
+/// address'): the IFD and values outside an entry — from an 8-byte boundary. `at(from, n)` — the
+/// file bytes. The result is the IFD offset.
 fn assert_bigtiff_aligned(at: &mut dyn FnMut(u64, usize) -> Vec<u8>, name: &str) -> u64 {
     let ifd = le(&at(8, 8));
-    assert_eq!(ifd % 8, 0, "{name}: IFD с {ifd}");
+    assert_eq!(ifd % 8, 0, "{name}: IFD at {ifd}");
     let count = le(&at(ifd, 8));
     for k in 0..count {
         let entry = at(ifd + 8 + 20 * k, 20);
@@ -613,18 +610,18 @@ fn assert_bigtiff_aligned(at: &mut dyn FnMut(u64, usize) -> Vec<u8>, name: &str)
             3 => 2,
             4 => 4,
             5 | 16 => 8,
-            other => panic!("{name}: тег {tag}, тип {other}"),
+            other => panic!("{name}: tag {tag}, type {other}"),
         } * n;
         if size > 8 {
             let value = le(&entry[12..20]);
-            assert_eq!(value % 8, 0, "{name}: значение тега {tag} с {value}");
+            assert_eq!(value % 8, 0, "{name}: the value of tag {tag} at {value}");
         }
     }
     ifd
 }
 
-/// `f` в своём потоке с пределом времени: зависание пула — красный тест, а не вечный
-/// прогон (ревью диффа посадки 2, С1 и Ж1).
+/// `f` in its own thread with a time limit: a pool hang is a red test, not an endless run (diff
+/// review of part 2, S1 and Zh1).
 fn within<T: Send + 'static>(seconds: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -633,14 +630,16 @@ fn within<T: Send + 'static>(seconds: u64, f: impl FnOnce() -> T + Send + 'stati
     match rx.recv_timeout(Duration::from_secs(seconds)) {
         Ok(value) => value,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            panic!("завис: нет итога за {seconds} с")
+            panic!("hung: no result in {seconds} s")
         }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("паника вместо итога"),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            panic!("a panic instead of a result")
+        }
     }
 }
 
-/// С1 (ревью диффа посадки 2): `threads` библиотеки сверху не ограничен — окно ожидания
-/// считается с насыщением; байты — как при одном потоке, без зависания и переполнения.
+/// S1 (diff review of part 2): the library's `threads` has no upper limit — the wait window is
+/// counted with saturation; the bytes are as with one thread, without a hang and overflow.
 #[test]
 fn threads_without_upper_bound_write_the_same_bytes() {
     let run = |threads: usize| {
@@ -670,12 +669,12 @@ fn threads_without_upper_bound_write_the_same_bytes() {
     };
     let one = run(1).unwrap();
     for threads in [usize::MAX, (1usize << 61) - 1, usize::MAX / 8 + 1] {
-        assert!(run(threads).unwrap() == one, "потоков {threads}");
+        assert!(run(threads).unwrap() == one, "threads {threads}");
     }
 }
 
-/// Приёмник в памяти: паника (`panic`) или отказ записи с текстом `text`, когда файл
-/// перерастает `after` байт.
+/// A sink in memory: a panic (`panic`) or a write refusal with the text `text` when the file grows
+/// past `after` bytes.
 struct Brittle {
     inner: Cursor<Vec<u8>>,
     after: u64,
@@ -698,7 +697,7 @@ impl Write for Brittle {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
         if self.inner.position() + data.len() as u64 > self.after {
             if self.panic {
-                panic!("проба теста: приёмник {} паникует", self.text);
+                panic!("test probe: sink {} panics", self.text);
             }
             return Err(std::io::Error::other(self.text));
         }
@@ -716,7 +715,7 @@ impl Seek for Brittle {
     }
 }
 
-/// Страница `w × h` одной пластиной `ink` в файлы `files` с приёмниками `Brittle`.
+/// A page `w × h` with one plate `ink` into files `files` with `Brittle` sinks.
 fn brittle_page(
     w: u32,
     h: u32,
@@ -737,9 +736,9 @@ fn brittle_page(
     writer.finish().map(drop)
 }
 
-/// Ж1 (ревью диффа посадки 2): паника приёмника при записи полосы — `Error::Codec` при 1 и
-/// 4 потоках, без вечного ожидания пула. 63 полосы по 64 000 байт, окно при 4 потоках — 40
-/// полос: рабочие упираются в окно, пока главный поток паникует на четвёртой.
+/// Zh1 (diff review of part 2): a sink panic at a strip write — `Error::Codec` with 1 and 4
+/// threads, without an endless wait of the pool. 63 strips of 64,000 bytes, the window at 4 threads
+/// is 40 strips: the workers hit the window while the main thread panics on the fourth.
 #[test]
 fn sink_panic_is_an_error_at_any_threads() {
     let run = |threads: usize| {
@@ -756,12 +755,12 @@ fn sink_panic_is_an_error_at_any_threads() {
     assert_eq!(run(4), one);
 }
 
-/// М3 (ревью диффа посадки 2): две ошибки на странице — запись полосы TIFF и запись PNG —
-/// дают один отказ при любом числе потоков: сначала полосы, затем последовательные файлы.
+/// M3 (diff review of part 2): two errors on a page — a TIFF strip write and a PNG write — give one
+/// refusal with any number of threads: first the strips, then the sequential files.
 #[test]
 fn error_order_does_not_depend_on_threads() {
-    // Предел времени (М3 повторного ревью посадки 2): зависание пула на пути отказа —
-    // красный тест, а не вечный прогон.
+    // Time limit (M3 of the re-review of part 2): a pool hang on the refusal path is a red test,
+    // not an endless run.
     let run = |threads: usize| {
         within(120, move || {
             let (w, h) = (1000u32, 1000u32);
@@ -781,12 +780,13 @@ fn error_order_does_not_depend_on_threads() {
     assert_eq!(run(4), one);
 }
 
-/// Ж2 (ревью диффа посадки 2): настоящий файл больше 4 ГиБ — BigTIFF выбран сам (без
-/// `force_big`), смещение IFD больше 2³² − 1, значения выровнены, `tiffinfo -D` (libtiff),
-/// если есть, читает и разжимает без ошибки. Белая пластина 66 000 × 66 000 без сжатия,
-/// 4,36 ГБ во временной папке (`TMPDIR`), файл стирается. В release — секунды.
+/// Zh2 (diff review of part 2): a real file larger than 4 GiB — BigTIFF is chosen by itself
+/// (without `force_big`), the IFD offset is larger than 2³² − 1, the values are aligned, `tiffinfo
+/// -D` (libtiff), if present, reads and decompresses without an error. A white plate 66,000 ×
+/// 66,000 uncompressed, 4.36 GB in a temporary directory (`TMPDIR`), the file is erased. In release
+/// — seconds.
 #[test]
-#[ignore = "файл 4,36 ГБ на диске: cargo test --release -p ifpdf-plates --test stream -- --ignored"]
+#[ignore = "a 4.36 GB file on disk: cargo test --release -p ifpdf-plates --test stream -- --ignored"]
 fn bigtiff_over_4_gib_on_disk() {
     struct Remove(std::path::PathBuf);
     impl Drop for Remove {
@@ -818,7 +818,7 @@ fn bigtiff_over_4_gib_on_disk() {
     }
     let (out, len) = writer.finish().unwrap().pop().unwrap();
     drop(out.into_inner().unwrap());
-    assert!(len > u64::from(u32::MAX), "длина {len}");
+    assert!(len > u64::from(u32::MAX), "length {len}");
     assert_eq!(std::fs::metadata(&path).unwrap().len(), len);
     let mut file = std::fs::File::open(&path).unwrap();
     let mut at = |from: u64, n: usize| {
@@ -827,9 +827,9 @@ fn bigtiff_over_4_gib_on_disk() {
         std::io::Read::read_exact(&mut file, &mut buf).unwrap();
         buf
     };
-    assert_eq!(&at(0, 4), b"II\x2b\x00", "заголовок BigTIFF");
-    let ifd = assert_bigtiff_aligned(&mut at, "4 ГиБ");
-    assert!(ifd > u64::from(u32::MAX), "IFD с {ifd}");
+    assert_eq!(&at(0, 4), b"II\x2b\x00", "BigTIFF header");
+    let ifd = assert_bigtiff_aligned(&mut at, "4 GiB");
+    assert!(ifd > u64::from(u32::MAX), "IFD at {ifd}");
     let tiffinfo = std::path::Path::new("/opt/homebrew/bin/tiffinfo");
     if tiffinfo.exists() {
         let out = std::process::Command::new(tiffinfo)

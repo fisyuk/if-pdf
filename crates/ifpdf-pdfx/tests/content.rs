@@ -1,6 +1,6 @@
-//! Content of П4 (brief П3в–П6, stage B; design "П4", "Проверки"): operators (15930-7
-//! §6.19), `ri` and inline images (§6.23, 6.8), limits (§6.25, tab. C.1) and the receiver
-//! (printing class, unreadable annotations). Pairs — Principle (a).
+//! Content of P4 (brief P3v–P6, stage B; design "P4", "Checks"): operators (15930-7 §6.19), `ri`
+//! and inline images (§6.23, 6.8), limits (§6.25, tab. C.1) and the receiver (printing class,
+//! unreadable annotations). Pairs — Principle (a).
 use std::collections::BTreeSet;
 
 use ifpdf_conform::{Cause, Level, Report};
@@ -250,11 +250,11 @@ fn unreadable_annotations() {
     );
 }
 
-/// Pairs of П4 with veraPDF `--flavour 2b` (Principle (д), `requirements.md` section 8): the
-/// violation is in the page content of [`painted`]. `limits.objects` (6.1.13-7) has no
-/// synthetic file (8 388 608 objects). `q_depth` is on the page only: veraPDF 1.30.4 counts
-/// the nesting per content stream (page 14 and form 15 deep: no 6.1.13-8 failure, measured),
-/// T16 — the page with its forms (`requirements.md` section 8, "частично").
+/// Pairs of P4 with veraPDF `--flavour 2b` (Principle (d), `requirements.md` section 8): the
+/// violation is in the page content of [`painted`]. `limits.objects` (6.1.13-7) has no synthetic
+/// file (8 388 608 objects). `q_depth` is on the page only: veraPDF 1.30.4 counts the nesting per
+/// content stream (page 14 and form 15 deep: no 6.1.13-8 failure, measured), T16 — the page with
+/// its forms (`requirements.md` section 8, "partial").
 const VERA_CASES: [VeraCase; 10] = [
     VeraCase {
         name: "unknown_operator",
@@ -291,7 +291,7 @@ const VERA_CASES: [VeraCase; 10] = [
         tests: &[("6.1.13", "2")],
         mutate: |b| paint(b, &format!("{PAINTED} [3404{}.0] 0 d", "0".repeat(35))),
     },
-    // Row "частично": the test takes any string of the file; the synthetic one is in content.
+    // Row "partial": the test takes any string of the file; the synthetic one is in content.
     VeraCase {
         name: "string",
         rule: STRING,
@@ -303,7 +303,7 @@ const VERA_CASES: [VeraCase; 10] = [
             )
         },
     },
-    // Row "частично": ASCII names only.
+    // Row "partial": ASCII names only.
     VeraCase {
         name: "name",
         rule: NAME,

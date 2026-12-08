@@ -1,13 +1,13 @@
-//! Сцены прозрачности → PDF (бриф S1-20, Р15): та же нотация §15, что у модели
-//! `ifpdf-blend` (`ifpdf_blend::scene::parse`), и свои расширения семейств A3 (RGB,
-//! ICCBased, Indexed, `/TR` типов 0, 3, 4, изображения — шаг 5). PDF — как
-//! `docs/tasks/S1-20/method/scene.py`: плитка 10 × 10 pt, операция — 8 × 8 pt, первая
-//! операция страницы — белая заливка 1 × 1 pt вне плитки, `ExtGState /ca 0.999` в
-//! ресурсах (компоновщик включён, §1), если не сказано иное.
+//! Transparency scenes → PDF (brief S1-20, R15): the same §15 notation as the `ifpdf-blend` model
+//! (`ifpdf_blend::scene::parse`), and its own extensions of the A3 families (RGB, ICCBased,
+//! Indexed, `/TR` of types 0, 3, 4, images: step 5). The PDF is as
+//! `docs/tasks/S1-20/method/scene.py`: a 10 × 10 pt tile, the operation is 8 × 8 pt, the first page
+//! operation is a white 1 × 1 pt fill outside the tile, `ExtGState /ca 0.999` in the resources (the
+//! compositor is switched on, §1), unless said otherwise.
 
 use ifpdf_blend::scene::{self, ColorKind, Item as BItem, Transfer};
 
-/// Цвет: байты устройства (b → b/255 с 6 знаками, как `lib.byte_value`).
+/// Colour: device bytes (b → b/255 with 6 digits, as `lib.byte_value`).
 #[derive(Clone, Debug)]
 pub enum Col {
     Cmyk([u8; 4]),
@@ -19,11 +19,11 @@ pub enum Col {
     Rgb([u8; 3]),
     /// ICCBased sRGB (`/CSI`).
     Icc([u8; 3]),
-    /// Indexed DeviceCMYK, 4 записи (`/CSX`): индекс и таблица.
+    /// Indexed DeviceCMYK, 4 entries (`/CSX`): the index and the table.
     Indexed(u8),
-    /// CalRGB (`/CSC`, белая точка D65).
+    /// CalRGB (`/CSC`, white point D65).
     CalRgb([u8; 3]),
-    /// Lab (`/CSL`, D50, `/Range [-100 100 -100 100]`): L, a, b числами.
+    /// Lab (`/CSL`, D50, `/Range [-100 100 -100 100]`): L, a, b as numbers.
     Lab([i16; 3]),
 }
 
@@ -34,10 +34,11 @@ pub struct Fill {
     pub op: bool,
     pub opm: Option<u8>,
     pub mode: Option<String>,
-    /// Массив `/BM` как есть (`[/Foo /Multiply]`).
+    /// The `/BM` array as is (`[/Foo /Multiply]`).
     pub mode_array: Option<String>,
     pub out: bool,
-    /// Записи `ExtGState` сверх прочих (`/SA false` у текста с обводкой в глифе, шаг 5в).
+    /// `ExtGState` entries beyond the others (`/SA false` for text with a stroke in a glyph, step
+    /// 5v).
     pub extra: Option<String>,
 }
 
@@ -49,29 +50,29 @@ pub struct Group {
     pub ais: bool,
     pub mode: Option<String>,
     pub cs: Option<String>,
-    /// Ключ `/S` словаря группы; `None` — `/Transparency`.
+    /// The `/S` key of the group dictionary; `None` is `/Transparency`.
     pub subtype: Option<String>,
-    /// `/Matrix` формы (A6: вырожденные матрицы).
+    /// The `/Matrix` of the form (A6: degenerate matrices).
     pub matrix: Option<String>,
-    /// `/BBox` вместо рамки плитки (A6: пустые рамки).
+    /// `/BBox` instead of the tile frame (A6: empty frames).
     pub bbox: Option<String>,
 }
 
-/// `/TR` маски.
+/// The mask `/TR`.
 #[derive(Clone, Copy, Debug, Default)]
 pub enum Tr {
     #[default]
     None,
     Identity,
-    /// Тип 2, N 2.
+    /// Type 2, N 2.
     Square,
-    /// Тип 2, C0 1 C1 0.
+    /// Type 2, C0 1 C1 0.
     Invert,
-    /// Тип 0: 5 отсчётов 8 бит.
+    /// Type 0: 5 samples of 8 bits.
     Sampled,
-    /// Тип 3: две степенные половины.
+    /// Type 3: two power halves.
     Stitched,
-    /// Тип 4: `{ dup mul }`.
+    /// Type 4: `{ dup mul }`.
     Calculator,
 }
 
@@ -82,31 +83,31 @@ pub struct Mask {
     pub tr: Tr,
     pub out: bool,
     pub cs: Option<String>,
-    /// Форма маски без `/Group` (битый вход: gs маску игнорирует).
+    /// A mask form without `/Group` (a broken input: gs ignores the mask).
     pub no_group: bool,
-    /// `/S` группы маски: `None` — `/Transparency`, `Some("-")` — без `/S`.
+    /// The `/S` of the mask group: `None` is `/Transparency`, `Some("-")` is without `/S`.
     pub group_subtype: Option<String>,
-    /// `/ColorSpace` вместо `/CS` в группе маски.
+    /// `/ColorSpace` instead of `/CS` in the mask group.
     pub color_space_key: bool,
-    /// Записи того же `ExtGState`, что `/SMask` (`/SM 0.2`, `/RI /Perceptual`; шаг 6,
-    /// `research/27` §18.6, М6 (в)).
+    /// Entries of the same `ExtGState` as `/SMask` (`/SM 0.2`, `/RI /Perceptual`; step 6,
+    /// `research/27` §18.6, M6 (v)).
     pub extra: Option<String>,
 }
 
-/// Пространство изображения.
+/// The image space.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ImgSpace {
     Gray,
     Rgb,
     Cmyk,
-    /// `[/Separation /SpotA /DeviceCMYK …]`, как `/CSA`.
+    /// `[/Separation /SpotA /DeviceCMYK …]`, as `/CSA`.
     SepA,
     /// ICCBased sRGB.
     Icc,
-    /// Indexed DeviceCMYK, 4 записи, как `/CSX`.
+    /// Indexed DeviceCMYK, 4 entries, as `/CSX`.
     Indexed,
-    /// `[/DeviceN [/SpotA /SpotB] /DeviceCMYK …]` (бриф S1-30, решение 2 по `stop.md`:
-    /// изображения в маске).
+    /// `[/DeviceN [/SpotA /SpotB] /DeviceCMYK …]` (brief S1-30, decision 2 by `stop.md`: images in
+    /// a mask).
     SpotsAb,
 }
 
@@ -121,24 +122,24 @@ impl ImgSpace {
     }
 }
 
-/// Своя маска изображения `/SMask` (DeviceGray).
+/// The image's own mask `/SMask` (DeviceGray).
 #[derive(Clone, Debug, Default)]
 pub struct Smask {
     pub width: u32,
     pub height: u32,
     pub bits: u8,
     pub data: Vec<u8>,
-    /// `/Matte` как есть (`[0 0 0 0]`).
+    /// `/Matte` as is (`[0 0 0 0]`).
     pub matte: Option<String>,
     pub decode: Option<String>,
-    /// Ключи словаря сверх прочих (`/ImageMask false`).
+    /// Dictionary keys beyond the others (`/ImageMask false`).
     pub extra: Option<String>,
 }
 
-/// Изображение (шаг 5): единичный квадрат — операция 8 × 8 pt плитки, если `cm` не дан.
+/// An image (step 5): the unit square is the 8 × 8 pt operation of the tile, if `cm` is not given.
 #[derive(Clone, Debug, Default)]
 pub struct Img {
-    /// `None` — `/ImageMask true` цветом `stencil`.
+    /// `None` is `/ImageMask true` with the colour `stencil`.
     pub space: Option<ImgSpace>,
     pub stencil: Option<Col>,
     pub width: u32,
@@ -146,15 +147,15 @@ pub struct Img {
     pub bits: u8,
     pub data: Vec<u8>,
     pub smask: Option<Smask>,
-    /// `/Mask` потоком: 1 бит — ширина, высота, данные.
+    /// `/Mask` as a stream: 1 bit: width, height, data.
     pub mask: Option<(u32, u32, Vec<u8>)>,
-    /// `/Mask` массивом как есть.
+    /// `/Mask` as an array, as is.
     pub color_key: Option<String>,
     pub decode: Option<String>,
     pub interpolate: bool,
-    /// Матрица после сдвига в угол операции (`8 0 0 8 0 0` по умолчанию).
+    /// The matrix after the shift to the operation corner (`8 0 0 8 0 0` by default).
     pub cm: Option<String>,
-    /// Обтравка до `Do` (координаты от угла операции): `0 0 4 8 re`.
+    /// A clip before `Do` (coordinates from the operation corner): `0 0 4 8 re`.
     pub clip: Option<String>,
 }
 
@@ -165,68 +166,69 @@ pub enum Item {
     Mask(Vec<Item>, Mask),
     NoMask,
     Image(Box<Img>, Fill),
-    /// Текст цветом `Col` (шаг 5б).
+    /// Text with the colour `Col` (step 5b).
     Text(Box<Text>, Col, Fill),
-    /// Путь с обводкой (шаг 5в).
+    /// A path with a stroke (step 5v).
     Stroke(Box<Stroke>),
-    /// Шейдинг (шаг 5г): `sh` под обтравкой путём или заливка пути узором-шейдингом.
+    /// A shading (step 5g): `sh` under a clip by a path, or a path fill with a shading pattern.
     Shade(Box<Shading>, Fill),
-    /// `gs` без `q` с телом `ExtGState` как есть: действует на следующие операции (шаг 6,
-    /// М6 (а), (б)).
+    /// `gs` without `q` with an `ExtGState` body as is: it acts on the following operations (step
+    /// 6, M6 (a), (b)).
     State(String),
-    /// Операторы как есть, без `q` (шаг 6: цвет до `gs` с маской, заливка без цвета в
-    /// маске, обводка узором).
+    /// Operators as is, without `q` (step 6: a colour before `gs` with a mask, a fill without a
+    /// colour in the mask, a stroke with a pattern).
     Raw(String),
 }
 
-/// Шейдинг сцены (шаг 5г): координаты — от угла операции, у узора — `/Matrix` угла.
+/// The scene shading (step 5g): the coordinates are from the operation corner, for a pattern the
+/// `/Matrix` of the corner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shade {
-    /// Осевой K 100 % → K 100 % (сплошной, H1–H5 `research/27`).
+    /// Axial K 100 % → K 100 % (solid, H1–H5 of `research/27`).
     FlatK,
-    /// Осевой K 0 → 100 % слева направо по операции.
+    /// Axial K 0 → 100 % from left to right over the operation.
     RampK,
-    /// Осевой C 0 → 100 %.
+    /// Axial C 0 → 100 %.
     RampC,
-    /// Радиальный M 100 % в центре → 0 на радиусе 4.
+    /// Radial M 100 % at the centre → 0 at radius 4.
     RadialM,
-    /// Осевой Separation SpotB 0 → 100 %.
+    /// Axial Separation SpotB 0 → 100 %.
     RampB,
-    /// Осевой Separation SpotB 100 % → 100 %.
+    /// Axial Separation SpotB 100 % → 100 %.
     FlatB,
-    /// Осевой ICCBased sRGB (профиль набора) красный → синий; в ресурсах — только у сцен,
-    /// где он есть (прежние входы A3 не меняются).
+    /// Axial ICCBased sRGB (the set profile) red → blue; in the resources only for the scenes that
+    /// have it (the former A3 inputs do not change).
     RampIcc,
-    /// Осевой DeviceCMYK `[0 0 0 0]` → `[1 0.5 0 0.3]` (`research/27` §18.6, Г1); как
-    /// `RampIcc` — только у сцен, где он есть (и прочие ниже).
+    /// Axial DeviceCMYK `[0 0 0 0]` → `[1 0.5 0 0.3]` (`research/27` §18.6, G1); like `RampIcc`
+    /// only for the scenes that have it (and the others below).
     RampCmyk,
-    /// Осевой DeviceGray 0 → 1 (Г2).
+    /// Axial DeviceGray 0 → 1 (G2).
     RampGray,
-    /// Осевой DeviceRGB красный → синий (Г3).
+    /// Axial DeviceRGB red → blue (G3).
     RampRgb,
-    /// Осевой Separation SpotB 0 → 1, запасное DeviceCMYK с тинтом `[0 0 t² 0]` (Г7).
+    /// Axial Separation SpotB 0 → 1, alternate DeviceCMYK with the tint `[0 0 t² 0]` (G7).
     RampB2,
-    /// `RampC` без продления (`/Extend [false false]`) с `/Background [0 0 1 0]` (ревью
-    /// диффа шага 5г, п. 5: фон — только у узора, ISO 32000-1 §8.7.4.3).
+    /// `RampC` without extension (`/Extend [false false]`) with `/Background [0 0 1 0]` (diff
+    /// review of step 5g, item 5: the background is only for a pattern, ISO 32000-1 §8.7.4.3).
     RampCBackground,
-    /// `RampC` с `/BBox [3 2 7 6]` (меньше обтравки операции; п. 5).
+    /// `RampC` with `/BBox [3 2 7 6]` (smaller than the operation clip; item 5).
     RampCBBox,
-    /// Осевой DeviceCMYK `[0 0 0 0]` → `[0.6 0 0 0.6]`: излом `C + K = 1` таблицы CMYK
-    /// маски около t ≈ 0,83 (`research/27` §18.6, М1).
+    /// Axial DeviceCMYK `[0 0 0 0]` → `[0.6 0 0 0.6]`: the kink `C + K = 1` of the mask CMYK table
+    /// near t ≈ 0.83 (`research/27` §18.6, M1).
     KneeCmyk,
-    /// Осевой ICCBased RGB с чужим профилем (`WideGamutCompat-v4.icc`, фикстура
-    /// `ifpdf-color`) красный → синий (М3).
+    /// Axial ICCBased RGB with a foreign profile (`WideGamutCompat-v4.icc`, the `ifpdf-color`
+    /// fixture) red → blue (M3).
     RampIccWide,
-    /// Осевой ICCBased CMYK (`ISOcoated_v2_bas.ICC` набора) как `KneeCmyk` (М3).
+    /// Axial ICCBased CMYK (`ISOcoated_v2_bas.ICC` of the set) as `KneeCmyk` (M3).
     RampIccCmyk,
-    /// Осевой DeviceGray, сшитая функция: 0 → 0,7 на [0; 0,4], 0,7 → 1 на [0,4; 1] (М4).
+    /// Axial DeviceGray, a stitching function: 0 → 0.7 on [0; 0.4], 0.7 → 1 on [0.4; 1] (M4).
     StitchedGray,
-    /// Осевой Separation SpotB 0 → 1, запасное DeviceCMYK с тинтом `[0 0 0 t²]` (М8).
+    /// Axial Separation SpotB 0 → 1, alternate DeviceCMYK with the tint `[0 0 0 t²]` (M8).
     RampB3,
 }
 
 impl Shade {
-    /// Виды «только у своих сцен» (ресурсы прежних сцен A3 не меняются).
+    /// The kinds 'only for their scenes' (the resources of the former A3 scenes do not change).
     pub const OWN: [Shade; 12] = [
         Shade::RampIcc,
         Shade::RampCmyk,
@@ -350,8 +352,8 @@ impl Shade {
     }
 }
 
-/// Шейдинг как операция: путь (от угла операции; по умолчанию `1 1 8 8 re`) — обтравка
-/// `sh` или заливка узором; `stroke` — операторы обводки для `B` заливкой узором.
+/// A shading as an operation: a path (from the operation corner; `1 1 8 8 re` by default): the clip
+/// of `sh` or a pattern fill; `stroke` is the stroke operators for `B` with a pattern fill.
 #[derive(Clone, Debug)]
 pub struct Shading {
     pub shade: Shade,
@@ -360,9 +362,9 @@ pub struct Shading {
     pub stroke: Option<String>,
 }
 
-/// Обводка (шаг 5в): путь от угла плитки, оператор (`S`, `B`, `b*` …), цвет обводки,
-/// цвет заливки (`B`, `b`), параметры линии (`2 w 0 J …`) и тело `ExtGState` (`/CA 0.5
-/// /OP true`; пусто — без `gs`).
+/// A stroke (step 5v): a path from the tile corner, the operator (`S`, `B`, `b*` …), the stroke
+/// colour, the fill colour (`B`, `b`), the line parameters (`2 w 0 J …`) and the `ExtGState` body
+/// (`/CA 0.5 /OP true`; empty means no `gs`).
 #[derive(Clone, Debug)]
 pub struct Stroke {
     pub path: String,
@@ -373,57 +375,56 @@ pub struct Stroke {
     pub gs: String,
 }
 
-/// Шрифт текста сцены.
+/// The font of the scene text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Face {
-    /// Type 3 `/T3`, FontMatrix 0,001: `a` — квадрат 700 с `d1`, ширина 400 (два `a`
-    /// перекрываются); `b` — две полосы 500 × 700 с перекрытием в одном глифе, `d1`;
-    /// `c` — квадрат 700 с `d0`, ширина 400.
+    /// Type 3 `/T3`, FontMatrix 0.001: `a` is a square 700 with `d1`, width 400 (two `a` overlap);
+    /// `b` is two strips 500 × 700 with an overlap in one glyph, `d1`; `c` is a square 700 with
+    /// `d0`, width 400.
     #[default]
     Square,
-    /// Liberation Sans 2.1.5 (TrueType, `/FontFile2`), WinAnsi, ширины из программы.
+    /// Liberation Sans 2.1.5 (TrueType, `/FontFile2`), WinAnsi, widths from the program.
     Sans,
-    /// Type 1 фикстура `ifpdf-font` `t1-dagger.pfb` (`/FontFile`): `A` — 0x41.
+    /// The Type 1 fixture of `ifpdf-font` `t1-dagger.pfb` (`/FontFile`): `A` is 0x41.
     Type1,
-    /// Type 3 `/TN`, FontMatrix 0,001: `d` (`d0`, ширина 400) вызывает форму с `/Group`,
-    /// внутри — `BT /TS 700 Tf (H) Tj ET` (вложенный `BT…ET`, ревью диффа шагов 5а и
-    /// 5б, п. 2); `e` (`d0`) — две полосы 500 × 700 с перекрытием; `i` (`d0`) — серое
-    /// изображение 2 × 2 на квадрат 700 (п. 5); `g` (`d1`, ширина 1000) — форма с
-    /// `/Group`, внутри две перекрытые полосы с `ca` 0,5; `m` (`d1`) — `gs` с мягкой
-    /// маской (левая половина закрыта), затем те же полосы (п. 9); `n` (`d1`) и `o`
-    /// (`d0`) — та же маска и одна полоса 900 × 700.
+    /// Type 3 `/TN`, FontMatrix 0.001: `d` (`d0`, width 400) calls a form with `/Group`, inside it
+    /// `BT /TS 700 Tf (H) Tj ET` (a nested `BT…ET`, diff review of steps 5a and 5b, item 2); `e`
+    /// (`d0`) is two strips 500 × 700 with an overlap; `i` (`d0`) is a gray 2 × 2 image on a square
+    /// 700 (item 5); `g` (`d1`, width 1000) is a form with `/Group`, inside two overlapping strips
+    /// with `ca` 0.5; `m` (`d1`) is `gs` with a soft mask (the left half closed), then the same
+    /// strips (item 9); `n` (`d1`) and `o` (`d0`) are the same mask and one strip 900 × 700.
     Nested,
-    /// Type 3 `/TO`, FontMatrix 0,001, ширина 1000 (шаг 5в): `a` (`d1`) — полоса `f`
-    /// 400 × 1000 и вертикаль `S` толщиной 150 на x = 600 (обводка в глифе — часть
-    /// глифа, замер З1–З3); `b` — то же с `d0`.
+    /// Type 3 `/TO`, FontMatrix 0.001, width 1000 (step 5v): `a` (`d1`) is a strip `f` 400 × 1000
+    /// and a vertical `S` of thickness 150 at x = 600 (a stroke in a glyph is part of the glyph,
+    /// measurement Z1–Z3); `b` is the same with `d0`.
     Stroked,
-    /// Type 3 `/TL`, FontMatrix 0,001, ширина 1000 (шаг 5г, `research/27` §17.11 пп. 2–3):
-    /// косой треугольник `f` и косая обводка `S` толщиной 60 цветом обводки; `a` — `d1`,
-    /// `b` — `d0`.
+    /// Type 3 `/TL`, FontMatrix 0.001, width 1000 (step 5g, `research/27` §17.11 items 2–3): a
+    /// slanted triangle `f` and a slanted stroke `S` of thickness 60 in the stroke colour; `a` is
+    /// `d1`, `b` is `d0`.
     Slanted,
-    /// Type 3 `/TU`, FontMatrix 0,001, ширина 1000 (ревью диффа шага 5г, п. 3): внутри
-    /// глифа — свой текст Liberation Sans «H» 700 с обводкой `40 w`: `a` — `d1`, `1 Tr`;
-    /// `b` — `d1`, `2 Tr` (цвета в `d1` gs пропускает с жалобой — их нет); `c` — `d0`,
-    /// `1 Tr`, обводка K.
+    /// Type 3 `/TU`, FontMatrix 0.001, width 1000 (diff review of step 5g, item 3): inside the
+    /// glyph is its own Liberation Sans text 'H' 700 with a stroke `40 w`: `a` is `d1`, `1 Tr`; `b`
+    /// is `d1`, `2 Tr` (gs skips the colours in `d1` with a complaint: there are none); `c` is
+    /// `d0`, `1 Tr`, a K stroke.
     Outlined,
 }
 
-/// `BT…ET` в углу операции: показы — по `Tj` каждый (строка PDF без скобок).
+/// `BT…ET` at the operation corner: the shows are one `Tj` each (a PDF string without parentheses).
 #[derive(Clone, Debug)]
 pub struct Text {
     pub face: Face,
     pub shows: Vec<String>,
-    /// Кегль, pt.
+    /// Font size, pt.
     pub size: u32,
     /// `Tr`.
     pub render: u8,
-    /// `/TK` в `ExtGState` показа; `None` — не задан (true).
+    /// `/TK` in the `ExtGState` of the show; `None` is not set (true).
     pub tk: Option<bool>,
-    /// `Tm` вместо `Td` в угол операции (`a b c d e f Tm`, координаты страницы).
+    /// `Tm` instead of `Td` to the operation corner (`a b c d e f Tm`, page coordinates).
     pub tm: Option<String>,
-    /// После `ET`, под текстовой обтравкой (`Tr` 4–7): заливка операции этим цветом.
+    /// After `ET`, under a text clip (`Tr` 4–7): a fill of the operation with this colour.
     pub clip_fill: Option<Col>,
-    /// Операторы перед `BT` (толщина, пунктир, цвет обводки: `0.6 w 0 0 0 1 K`).
+    /// Operators before `BT` (width, dash, stroke colour: `0.6 w 0 0 0 1 K`).
     pub stroke: Option<String>,
 }
 
@@ -447,9 +448,9 @@ pub struct Page {
     pub knockout: bool,
     pub cs: Option<String>,
     pub gfirst: bool,
-    /// Ключ `/S` группы страницы; `None` — `/Transparency`.
+    /// The `/S` key of the page group; `None` is `/Transparency`.
     pub subtype: Option<String>,
-    /// `/ColorSpace` вместо `/CS`.
+    /// `/ColorSpace` instead of `/CS`.
     pub color_space_key: bool,
 }
 
@@ -457,30 +458,32 @@ pub struct Page {
 pub struct Scene {
     pub page: Option<Page>,
     pub items: Vec<Item>,
-    /// Признак `/ca 0.999` в ресурсах (§1); без него — только то, что в сцене.
+    /// The feature `/ca 0.999` in the resources (§1); without it only what is in the scene.
     pub enabler: bool,
-    /// Записи `ExtGState` страницы сверх сцены (семейство ВК).
+    /// Page `ExtGState` entries beyond the scene (the family VK).
     pub extra_gstates: String,
-    /// Записи `/XObject` страницы сверх сцены: (имя, тело объекта).
+    /// Page `/XObject` entries beyond the scene: (name, object body).
     pub extra_xobjects: Vec<(String, Vec<u8>)>,
-    /// Объекты сверх сцены; в `extra_resources` и `extra_page` `{k}` — номер k-го.
+    /// Objects beyond the scene; in `extra_resources` and `extra_page` `{k}` is the number of the
+    /// k-th.
     pub extra_objects: Vec<Vec<u8>>,
-    /// Категории ресурсов страницы сверх сцены (`/Pattern << … >>`, `/Font << … >>`).
+    /// Page resource categories beyond the scene (`/Pattern << … >>`, `/Font << … >>`).
     pub extra_resources: String,
-    /// Ключи словаря страницы сверх сцены (`/Annots [...]`).
+    /// Page dictionary keys beyond the scene (`/Annots [...]`).
     pub extra_page: String,
-    /// Ключи каталога сверх сцены (`/OCProperties << … >>`).
+    /// Catalog keys beyond the scene (`/OCProperties << … >>`).
     pub extra_catalog: String,
-    /// Размер страницы, pt; `None` — плитка на две (`TILE` × 2·`TILE`).
+    /// The page size, pt; `None` is a tile by two (`TILE` × 2·`TILE`).
     pub size: Option<(u32, u32)>,
-    /// Записи `/ColorSpace` страницы сверх сцены (`{k}` — номер k-го из `extra_objects`;
-    /// бриф S1-30: неиспользованная плашка двойника О1, DeviceN двойника О4).
+    /// Page `/ColorSpace` entries beyond the scene (`{k}` is the number of the k-th of
+    /// `extra_objects`; brief S1-30: an unused spot colourant of the O1 twin, a DeviceN of the O4
+    /// twin).
     pub extra_spaces: String,
 }
 
 pub const TILE: u32 = 10;
 
-/// Сцена из нотации §15.
+/// A scene from the notation of §15.
 pub fn parse(text: &str) -> Scene {
     let parsed = scene::parse(text).unwrap_or_else(|e| panic!("{text}: {e:?}"));
     Scene {
@@ -572,12 +575,12 @@ fn bytes(v: &[u8]) -> String {
 }
 
 const SRGB: &[u8] = include_bytes!("../../../ifpdf-color/profiles/sRGB.icc");
-/// Чужой RGB-профиль (CC0, фикстура `ifpdf-color`, происхождение — `src/testing.rs`).
+/// A foreign RGB profile (CC0, a fixture of `ifpdf-color`, origin in `src/testing.rs`).
 const WIDE: &[u8] = include_bytes!("../../../ifpdf-color/src/group/WideGamutCompat-v4.icc");
-/// CMYK-профиль набора (только у сцен с `RampIccCmyk`).
+/// The CMYK profile of the set (only for scenes with `RampIccCmyk`).
 const ISOCOATED: &[u8] = include_bytes!("../../../ifpdf-color/profiles/ISOcoated_v2_bas.ICC");
 
-/// Объекты файла: 1 — каталог, 2 — дерево, 3 — страница, далее по порядку.
+/// The objects of the file: 1 is the catalog, 2 the tree, 3 the page, then in order.
 struct Doc {
     objects: Vec<Option<Vec<u8>>>,
 }
@@ -646,12 +649,13 @@ struct Builder {
     forms: usize,
     transfer: [Option<usize>; 7],
     images: usize,
-    /// Функция `/CSA` и профиль sRGB — по первому изображению, которому нужны.
+    /// The `/CSA` function and the sRGB profile: by the first image that needs them.
     ta: Option<usize>,
     icc: Option<usize>,
-    /// Словарь `/Font` — только у сцен с текстом (входы прежних сцен не меняются).
+    /// The `/Font` dictionary: only for scenes with text (the inputs of earlier scenes do not
+    /// change).
     fonts: Option<usize>,
-    /// Шрифты: Type 3 и Liberation Sans — по первому тексту, которому нужны.
+    /// Fonts: Type 3 and Liberation Sans, by the first text that needs them.
     square: Option<usize>,
     sans: Option<usize>,
     type1: Option<usize>,
@@ -659,7 +663,7 @@ struct Builder {
     stroked: Option<usize>,
     slanted: Option<usize>,
     outlined: Option<usize>,
-    /// Словари `/Shading` и `/Pattern` — только у сцен с шейдингом.
+    /// The `/Shading` and `/Pattern` dictionaries: only for scenes with shading.
     shadings: Option<(usize, usize)>,
 }
 
@@ -693,7 +697,7 @@ impl Builder {
         )
     }
 
-    /// Имя шрифта в `/Font`; объект — по первому тексту.
+    /// The font name in `/Font`; the object comes with the first text.
     fn font(&mut self, face: Face) -> &'static str {
         match face {
             Face::Square => {
@@ -748,7 +752,8 @@ impl Builder {
                     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                         .join("../ifpdf-font/tests/fixtures/t1-dagger.pfb");
                     let pfb = std::fs::read(&path).expect("t1-dagger.pfb");
-                    // PFB: сегменты 0x80, тип, длина (LE); тело — подряд, длины — Length1–3.
+                    // PFB: segments 0x80, type, length (LE); the body follows one after another,
+                    // the lengths are Length1–3.
                     let (mut body, mut lengths, mut at) = (Vec::new(), Vec::new(), 0);
                     while at + 6 <= pfb.len() && pfb[at] == 0x80 && pfb[at + 1] != 3 {
                         let n = u32::from_le_bytes([
@@ -941,7 +946,7 @@ impl Builder {
         }
     }
 
-    /// Цвет обводки: операторы обводки того же пространства.
+    /// The stroke colour: stroke operators of the same space.
     fn stroke_color_op(c: &Col) -> String {
         match c {
             Col::Cmyk(v) => format!("{} K", bytes(v)),
@@ -1387,7 +1392,7 @@ impl Builder {
     }
 }
 
-/// PDF сцены: страница 10 × 20 pt, плитка внизу.
+/// The PDF of the scene: a 10 × 20 pt page, the tile at the bottom.
 pub fn pdf(sc: &Scene) -> Vec<u8> {
     let mut doc = Doc {
         objects: vec![None, None, None],
@@ -1463,7 +1468,7 @@ pub fn pdf(sc: &Scene) -> Vec<u8> {
         };
         b.doc.set(*n, body);
     }
-    // Ресурсы.
+    // Resources.
     let mut gs: Vec<String> = b
         .gstates
         .iter()
@@ -1498,7 +1503,7 @@ pub fn pdf(sc: &Scene) -> Vec<u8> {
         b.doc
             .set(fonts, format!("<< {} >>", dict.join(" ")).into_bytes());
     }
-    // Шейдинги — все виды, узоры — с `/Matrix` угла операции (0, 0).
+    // Shadings of all kinds, patterns with the `/Matrix` of the corner of the operation (0, 0).
     if let Some((sh, pat)) = b.shadings {
         let mut shadings = Vec::new();
         let mut patterns = Vec::new();
@@ -1554,7 +1559,7 @@ pub fn pdf(sc: &Scene) -> Vec<u8> {
     cs.push_str(&format!(
         "/CSI [/ICCBased {icc} 0 R] /CSX [/Indexed /DeviceCMYK 3 <00000000 00ff0000 ff800000 0000ff40>]"
     ));
-    // CIE-пространства — только у сцен, где они есть: входы прежних сцен не меняются.
+    // CIE spaces only for scenes that have them: the inputs of earlier scenes do not change.
     if uses(&sc.items, &|c| matches!(c, Col::CalRgb(_))) {
         cs.push_str(" /CSC [/CalRGB << /WhitePoint [0.9505 1 1.089] >>]");
     }
@@ -1652,5 +1657,5 @@ fn uses(items: &[Item], f: &dyn Fn(&Col) -> bool) -> bool {
     })
 }
 
-/// Пиксель отсчёта при 72 dpi: (4, 14) — центр плитки.
+/// The sample pixel at 72 dpi: (4, 14), the centre of the tile.
 pub const SAMPLE: (usize, usize) = (4, 14);

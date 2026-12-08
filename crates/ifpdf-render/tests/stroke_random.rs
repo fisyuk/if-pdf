@@ -1,30 +1,30 @@
-//! A3 обводки, случайные страницы (бриф S1-24): страницы генератора модели
-//! (`docs/tasks/S1-24/method/pages.py` → `pages.tsv` и PDF по зёрнам), свой рендер против
-//! gs на `tiffsep` при разрешении страницы, пластины K и C — побайтно.
+//! A3 of the stroke, random pages (brief S1-24): the pages of the model generator
+//! (`docs/tasks/S1-24/method/pages.py` → `pages.tsv` and PDFs by seeds), the own render against gs
+//! on `tiffsep` at the page resolution, plates K and C byte for byte.
 //!
 //! ```sh
-//! python3 -I -B docs/tasks/S1-24/method/pages.py <папка>
-//! PDFE_STROKE_PAGES=<папка> cargo test --release -p ifpdf-render --test stroke_random -- --ignored
+//! python3 -I -B docs/tasks/S1-24/method/pages.py <folder>
+//! PDFE_STROKE_PAGES=<folder> cargo test --release -p ifpdf-render --test stroke_random -- --ignored
 //! ```
 //!
-//! Папка по умолчанию — `corpus-private/s124/random` основной копии; `PDFE_S124_SETS` —
-//! наборы через запятую. The per-page report `report.tsv` goes into
-//! `PDFE_STROKE_RANDOM_OUT`, else `<copy>/target/tmp/stroke_random` (`CARGO_TARGET_TMPDIR`,
-//! S1-82); the output path goes to stderr, run with `-- --no-capture` to see it.
-//! `cargo clean` and removing the worktree erase `target/`: for long runs set
-//! `PDFE_STROKE_RANDOM_OUT` outside it. The former layout (the report beside the pages) —
-//! `PDFE_STROKE_RANDOM_OUT=<папка>`. gs — один процесс
-//! разом (решение Ильи 2026-11-29), свой рендер — в четырёх потоках. Вне macOS — пропуск.
+//! The default folder is `corpus-private/s124/random` of the main copy; `PDFE_S124_SETS` is the
+//! sets, comma separated. The per-page report `report.tsv` goes into `PDFE_STROKE_RANDOM_OUT`, else
+//! `<copy>/target/tmp/stroke_random` (`CARGO_TARGET_TMPDIR`, S1-82); the output path goes to
+//! stderr, run with `-- --no-capture` to see it. `cargo clean` and removing the worktree erase
+//! `target/`: for long runs set `PDFE_STROKE_RANDOM_OUT` outside it. The former layout (the report
+//! beside the pages) — `PDFE_STROKE_RANDOM_OUT=<folder>`. gs is one process at a time (Ilya's
+//! decision of 2026-11-29), the own render in four threads. Outside macOS: a skip.
 //!
-//! Ниже 150 dpi вход gs — та же страница после явного `/SA false` (`pages.py`: начальное
-//! `/SA` по ISO 32000-1, табл. 52, — `false`, gs там включает подгонку сам); свой рендер
-//! исходной должен быть равен своему рендеру этого входа.
+//! Below 150 dpi the gs input is the same page after an explicit `/SA false` (`pages.py`: the
+//! initial `/SA` by ISO 32000-1, table 52, is `false`, and gs turns the adjustment on itself
+//! there); the own render of the original must equal the own render of this input.
 //!
-//! Страница, где движок нарисовал обводку по стандарту, а gs делает иначе
-//! (`Spent::stroke_gs_differs` > 0 на входе gs; решение Ильи 2026-11-29 «стандарт сильнее
-//! gs»), и не равная gs, рендерится ещё раз в режиме gs (`Options::gs_mode`) на входе gs:
-//! равен эталону побайтно — «по стандарту», иначе — «расходится» с итогом режима gs (ревью
-//! диффа шагов 4–5, п. 2; как у стенда `render_stand`). У прочих страниц — побайтно.
+//! A page where the engine drew the stroke by the standard and gs does otherwise
+//! (`Spent::stroke_gs_differs` > 0 on the gs input; Ilya's decision of 2026-11-29 'the standard
+//! wins over gs'), and which is not equal to gs, is rendered once more in the gs mode
+//! (`Options::gs_mode`) on the gs input: equal to the reference byte for byte is 'by the standard',
+//! otherwise 'differs' with the result of the gs mode (diff review of steps 4–5, item 2; as in the
+//! stand `render_stand`). Other pages are compared byte for byte.
 
 mod common;
 
@@ -42,18 +42,19 @@ struct Page {
     seed: u64,
     dpi: u32,
     path: PathBuf,
-    /// Вход gs: ниже 150 dpi — с явным `/SA false`.
+    /// The gs input: below 150 dpi, with an explicit `/SA false`.
     gs_path: PathBuf,
 }
 
-/// Итог страницы: «совпал», «расходится» с числом отсчётов, «отказ» стороны или gs.
+/// The result of a page: 'matched', 'differs' with the number of samples, a 'refusal' of the own
+/// side or of gs.
 enum Verdict {
     Same,
     Differs(String),
     Failed(String),
 }
 
-/// Итог и признак «по стандарту».
+/// The result and the 'by the standard' flag.
 struct Checked {
     verdict: Verdict,
     standard: bool,
@@ -64,13 +65,13 @@ fn pages(dir: &std::path::Path) -> Vec<Page> {
         .ok()
         .map(|s| s.split(',').map(str::to_string).collect());
     let text = fs::read_to_string(dir.join("pages.tsv"))
-        .unwrap_or_else(|e| panic!("{}: {e} — сначала method/pages.py", dir.display()));
+        .unwrap_or_else(|e| panic!("{}: {e}; run method/pages.py first", dir.display()));
     text.lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
         .map(|line| {
             let cols: Vec<&str> = line.split('\t').collect();
             let [set, seed, dpi, file, gs_file] = cols[..] else {
-                panic!("строка pages.tsv: {line} — method/pages.py заново")
+                panic!("row of pages.tsv: {line}; run method/pages.py again")
             };
             Page {
                 set: set.into(),
@@ -160,7 +161,8 @@ fn compare(page: &Page, cache: &gsref::Cache, gs: &Mutex<()>, standard: &mut boo
     if !*standard {
         return Verdict::Differs(diff);
     }
-    // «По стандарту» — только если рендер в режиме gs на входе gs побайтно равен эталону.
+    // 'By the standard' only if the render in the gs mode on the gs input equals the reference byte
+    // for byte.
     options.gs_mode = true;
     let doc = open(&gs_pdf);
     let Some(Ok(first)) = doc.page(1) else {
@@ -179,7 +181,7 @@ fn compare(page: &Page, cache: &gsref::Cache, gs: &Mutex<()>, standard: &mut boo
     }
 }
 
-/// Отличия пластин K и C от эталона; пусто — побайтно равны.
+/// The differences of the plates K and C from the reference; empty means equal byte for byte.
 fn plates_diff(ours: &gsref::Rendered, reference: &gsref::Rendered) -> String {
     if (ours.width, ours.height) != (reference.width, reference.height) {
         return format!(
@@ -207,7 +209,7 @@ fn plates_diff(ours: &gsref::Rendered, reference: &gsref::Rendered) -> String {
 }
 
 #[test]
-#[ignore = "16 200 страниц с gs: release, macOS, `-- --ignored`"]
+#[ignore = "16 200 pages with gs: release, macOS, `-- --ignored`"]
 fn random_pages_against_gs() {
     if !gs_ready("random_pages_against_gs") {
         return;
@@ -240,7 +242,7 @@ fn random_pages_against_gs() {
                     out.lock().unwrap()[k] = Some(verdict);
                     let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                     if n.is_multiple_of(1000) {
-                        eprintln!("случайные страницы: {n} из {}", pages.len());
+                        eprintln!("random pages: {n} of {}", pages.len());
                     }
                 }
             });
@@ -253,8 +255,8 @@ fn random_pages_against_gs() {
         .map(Option::unwrap)
         .collect();
     let mut report = String::from("# набор\tзерно\tdpi\tитог\tподробно\n");
-    // совпал, расходится, отказ; со счётом «по стандарту»: совпал с gs, не совпал, а режим
-    // gs равен эталону («по стандарту»).
+    // matched, differs, refusal; with the count 'by the standard': matched gs, did not match, and
+    // the gs mode equals the reference ('by the standard').
     let mut totals: BTreeMap<&str, [usize; 5]> = BTreeMap::new();
     let mut bad = Vec::new();
     for (page, checked) in pages.iter().zip(&verdicts) {
@@ -301,16 +303,15 @@ fn random_pages_against_gs() {
         .iter()
         .map(|(set, [same, differs, failed, std_same, std_differs])| {
             format!(
-                "{set}: совпал {same} из {}, расходится {differs}, отказ {failed}; со \
-                 счётом — совпал {std_same}, по стандарту (режим gs равен gs) {std_differs}",
+                "{set}: matched {same} of {}, differs {differs}, refusals {failed}; with the count: matched {std_same}, by the standard (the gs mode equals gs) {std_differs}",
                 same + differs + failed + std_same + std_differs
             )
         })
         .collect();
-    eprintln!("случайные страницы:\n{}", summary.join("\n"));
+    eprintln!("random pages:\n{}", summary.join("\n"));
     assert!(
         bad.is_empty(),
-        "случайные страницы: {} не так:\n{}",
+        "random pages: {} are wrong:\n{}",
         bad.len(),
         bad.join("\n")
     );

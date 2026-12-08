@@ -1,6 +1,6 @@
-//! Colour rules of П4 (brief П3в–П6, stage B; design "П4", "Проверки"): 15930-7 §6.4.3.2–
-//! 6.4.3.4 and §6.20 on the colour uses of printing content. Pairs — Principle (a): rules with
-//! an `error` in the mutation minus those of the base = E_r.
+//! Colour rules of P4 (brief P3v–P6, stage B; design "P4", "Checks"): 15930-7 §6.4.3.2– 6.4.3.4 and
+//! §6.20 on the colour uses of printing content. Pairs — Principle (a): rules with an `error` in
+//! the mutation minus those of the base = E_r.
 use std::collections::BTreeSet;
 
 use ifpdf_conform::{Level, Report};
@@ -363,16 +363,16 @@ fn cmyk_profile(b: &mut Base, version: [u8; 2], gs: &str) {
     paint(b, &format!("{PAINTED} {gs}/C4 cs 0 0 0 1 sc 0 0 1 1 re f"));
 }
 
-/// Colour pairs of П4 with veraPDF `--flavour 2b` (Principle (д), `requirements.md` section 8).
+/// Colour pairs of P4 with veraPDF `--flavour 2b` (Principle (d), `requirements.md` section 8).
 const VERA_CASES: [VeraCase; 4] = [
-    // Row "частично": the test also limits class and space; synthetic 5.0, class `prtr`.
+    // Row "partial": the test also limits class and space; synthetic 5.0, class `prtr`.
     VeraCase {
         name: "icc_version",
         rule: ICC_VERSION,
         tests: &[("6.2.4.2", "1")],
         mutate: |b| cmyk_profile(b, [5, 0], ""),
     },
-    // Row "частично": B_X4 only (CMYK condition).
+    // Row "partial": B_X4 only (CMYK condition).
     VeraCase {
         name: "icc_cmyk_opm",
         rule: ICC_CMYK_OPM,

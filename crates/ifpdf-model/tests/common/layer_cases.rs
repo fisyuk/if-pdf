@@ -1,5 +1,5 @@
-//! Таблица «Слои» брифа: левая половина страницы — OCG L1 (голубой), правая —
-//! испытуемое `/OC` (пурпурный), запись `/Properties /X`.
+//! The 'Sloi' table of the brief: the left half of the page is OCG L1 (cyan), the right is the
+//! `/OC` under test (magenta), the entry `/Properties /X`.
 use ifpdf_model::{Category, Document, ObjId};
 
 use super::Step as S;
@@ -11,8 +11,8 @@ const L1: &str = "10 0 R";
 const L2: &str = "11 0 R";
 const L3: &str = "12 0 R";
 
-/// Файл слоёв: `/OCProperties {properties}` (нет — без ключа), `/Properties /X {x}`,
-/// ключи OCG L2 `l2`, тела `extra`, свободные номера `free`.
+/// A layers file: `/OCProperties {properties}` (none — without the key), `/Properties /X {x}`, the
+/// keys of OCG L2 `l2`, the bodies `extra`, free numbers `free`.
 pub fn layered(
     properties: Option<&str>,
     x: &str,
@@ -47,12 +47,12 @@ pub fn layered(
     build("1.7", &list, "", free)
 }
 
-/// `/OCProperties` с `/OCGs [L1 L2]` и `/D << {d} >>`.
+/// `/OCProperties` with `/OCGs [L1 L2]` and `/D << {d} >>`.
 fn props(d: &str) -> String {
     format!("<< /OCGs [{L1} {L2}] /D << {d} >> >>")
 }
 
-/// Видимость записи `/X` при печати.
+/// The visibility of the `/X` entry in print.
 fn x_visible(doc: &Document) -> Result<bool, String> {
     let page = first(doc)?;
     let fail = |error: ifpdf_model::Error| error.to_string();
@@ -73,8 +73,8 @@ fn l2_default(doc: &Document) -> Result<bool, String> {
         .is_on_default(ObjId::new(11, 0)))
 }
 
-/// Строка «Слои»: `visible` — ожидание модели и Ghostscript (печать), `default` —
-/// `is_on_default(L2)`, если строка его проверяет.
+/// A 'Sloi' row: `visible` is the expectation of the model and Ghostscript (print), `default` —
+/// `is_on_default(L2)`, if the row checks it.
 #[allow(clippy::too_many_arguments)]
 fn row(
     name: &'static str,
@@ -87,7 +87,7 @@ fn row(
     Case::new(name, "Слои", bytes, Expect::Accept(codes), gs)
         .ink(visible)
         .check(move |doc| {
-            same("виден X", x_visible(doc)?, visible)?;
+            same("X is visible", x_visible(doc)?, visible)?;
             if let Some(default) = default {
                 same("is_on_default(L2)", l2_default(doc)?, default)?;
             }
@@ -95,8 +95,8 @@ fn row(
         })
 }
 
-/// Строка «по стандарту» (бриф S1-21, Р1): модель видит `visible`, gs при печати —
-/// обратное (`ink`); двойник и сверка пикселей — `ifpdf-render/tests/layers.rs`.
+/// A 'by the standard' row (brief S1-21, R1): the model sees `visible`, gs in print — the opposite
+/// (`ink`); the twin and the pixel comparison — `ifpdf-render/tests/layers.rs`.
 fn standard(
     name: &'static str,
     bytes: Vec<u8>,
@@ -105,7 +105,7 @@ fn standard(
 ) -> Case {
     Case::new(name, "Слои", bytes, Expect::Accept(codes), CLEAN)
         .ink(!visible)
-        .check(move |doc| same("виден X", x_visible(doc)?, visible))
+        .check(move |doc| same("X is visible", x_visible(doc)?, visible))
 }
 
 fn refused(
@@ -431,7 +431,7 @@ pub fn layers() -> Vec<Case> {
             VISIBLE_OC,
             CLEAN,
         ),
-        // Бриф S1-21, Р1: намерение без View — по стандарту (§8.11.2.3), gs скрывает.
+        // Brief S1-21, R1: an intent without View — by the standard (§8.11.2.3), gs hides.
         standard(
             "oc_intent_design",
             layered(
@@ -458,8 +458,8 @@ pub fn layers() -> Vec<Case> {
             OC,
             CLEAN,
         ),
-        // Ревью диффа части 1, п. 6: `/D /Intent` не `/View` — нарушение (табл. 101),
-        // намерения OCG не учитываются, как у gs.
+        // Diff review of part 1, item 6: `/D /Intent` not `/View` — a violation (Table 101), the
+        // OCG intents are not taken into account, as in gs.
         row(
             "oc_d_intent_design_ocg_design",
             layered(
@@ -488,7 +488,7 @@ pub fn layers() -> Vec<Case> {
             OC,
             CLEAN,
         ),
-        // `/D /Intent /View` — то же, что без ключа: §8.11.2.3 действует.
+        // `/D /Intent /View` — the same as no key: §8.11.2.3 applies.
         standard(
             "oc_d_intent_view_ocg_design",
             layered(
@@ -730,8 +730,8 @@ pub fn layers() -> Vec<Case> {
             CLEAN,
         ));
     }
-    // `/P` и `/Type` OCG внутри OCMD — ссылкой: разыменовываются, как везде (ревью
-    // диффа S1-11, п. 7).
+    // `/P` and `/Type` of an OCG inside an OCMD — by reference: dereferenced, as everywhere (diff
+    // review of S1-11, item 7).
     cases.extend([
         row(
             "ocmd_p_ref",
@@ -919,7 +919,7 @@ pub fn layers() -> Vec<Case> {
             VISIBLE_OC,
             CLEAN,
         ),
-        // Бриф S1-21, Р1: без /OCProperties — по стандарту (§8.11.4.2), gs скрывает.
+        // Brief S1-21, R1: without /OCProperties — by the standard (§8.11.4.2), gs hides.
         standard(
             "oc_no_ocproperties_ocg_off",
             layered(
@@ -932,7 +932,8 @@ pub fn layers() -> Vec<Case> {
             true,
             &[(S::Visible, "pdf.oc"), (S::Visible, "pdf.by_standard")],
         ),
-        // Бриф S1-21, Р1, З1: OCMD словарём с /Usage /Print без /AS (С1) — по стандарту.
+        // Brief S1-21, R1, Z1: an OCMD as a dictionary with /Usage /Print without /AS (S1) — by the
+        // standard.
         standard(
             "ocmd_dict_usage_no_as",
             layered(
@@ -945,8 +946,8 @@ pub fn layers() -> Vec<Case> {
             true,
             VISIBLE_STANDARD,
         ),
-        // Ревью диффа части 1, п. 3: OCG из /AS без /PrintState — состояние не меняется
-        // (§8.11.4.4), OCMD словарём скрыта, как у gs.
+        // Diff review of part 1, item 3: an OCG from /AS without /PrintState — the state does not
+        // change (§8.11.4.4), an OCMD as a dictionary is hidden, as in gs.
         row(
             "ocmd_dict_as_no_print_state",
             layered(
@@ -961,8 +962,8 @@ pub fn layers() -> Vec<Case> {
             LAYERS_READING,
             CLEAN,
         ),
-        // Ревью диффа части 1, п. 5: OCG из /AS у OCMD словарём — как gs, /Usage поверх
-        // /P (по стандарту /P /AllOff от OFF — видно).
+        // Diff review of part 1, item 5: an OCG from /AS of an OCMD as a dictionary — as gs, /Usage
+        // over /P (by the standard /P /AllOff from OFF — visible).
         row(
             "ocmd_dict_as_alloff",
             layered(
@@ -980,7 +981,7 @@ pub fn layers() -> Vec<Case> {
             ],
             CLEAN,
         ),
-        // С5: OCMD массивом — base(·) без /AS, как gs (§8.11.4.5 допускает).
+        // S5: an OCMD as an array — base(·) without /AS, as gs (§8.11.4.5 allows it).
         row(
             "ocmd_array_as_print",
             layered(
@@ -998,7 +999,7 @@ pub fn layers() -> Vec<Case> {
             ],
             CLEAN,
         ),
-        // С7: /OCGs null при /BaseState /OFF — скрыто, как gs.
+        // S7: /OCGs null with /BaseState /OFF — hidden, as gs.
         row(
             "ocmd_null_base_off",
             layered(
@@ -1013,7 +1014,7 @@ pub fn layers() -> Vec<Case> {
             &[(S::Layers, "pdf.oc"), (S::Visible, "pdf.oc")],
             CLEAN,
         ),
-        // З1 `p_not_name_int_l2`: /P не имя — OCMD видна, как у gs.
+        // Z1 `p_not_name_int_l2`: /P not a name — the OCMD is visible, as in gs.
         row(
             "ocmd_p_not_name",
             with_x(&format!("<< /Type /OCMD /OCGs [{L2}] /P 5 >>")),
@@ -1022,7 +1023,7 @@ pub fn layers() -> Vec<Case> {
             VISIBLE_OC,
             CLEAN,
         ),
-        // З1 `off_direct_matches_direct`: прямая OCG — объект 0, как у gs.
+        // Z1 `off_direct_matches_direct`: a direct OCG is object 0, as in gs.
         row(
             "ocmd_direct_ocg_off_direct",
             layered(
@@ -1060,7 +1061,7 @@ pub fn layers() -> Vec<Case> {
             same("declared", layers.declared(), false)?;
             same("групп", layers.groups().len(), 0)?;
             same("L2", layers.is_on(ObjId::new(11, 0)), true)?;
-            same("виден X", x_visible(doc)?, true)
+            same("X is visible", x_visible(doc)?, true)
         }),
     ]);
     cases

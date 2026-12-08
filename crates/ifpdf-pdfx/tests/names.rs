@@ -1,7 +1,6 @@
-//! Name rules of П5 (brief П3в–П6, stage C; design "П5", "Проверки"; 15930-7 §6.6, T9):
-//! font and colorant names are UTF-8 after `#xx`, and their bytes outside 33–126 are written
-//! `#xx`. Pairs — Principle (a): rules with an `error` in the mutation minus those of the
-//! base = E_r.
+//! Name rules of P5 (brief P3v–P6, stage C; design "P5", "Checks"; 15930-7 §6.6, T9): font and
+//! colorant names are UTF-8 after `#xx`, and their bytes outside 33–126 are written `#xx`. Pairs —
+//! Principle (a): rules with an `error` in the mutation minus those of the base = E_r.
 use std::collections::BTreeSet;
 
 use ifpdf_conform::{Level, Report};
@@ -96,8 +95,8 @@ fn holders() {
 
 #[test]
 fn names_outside_holders() {
-    // Diff review П5+П6, D2: a raw `/Café` that is not a §6.6 name, beside an escaped
-    // colorant of the same value in the same object, is not read as its spelling.
+    // Diff review P5+P6, D2: a raw `/Café` that is not a §6.6 name, beside an escaped colorant of
+    // the same value in the same object, is not read as its spelling.
     let mut base = painted();
     spot(&mut base, "/Caf#C3#A9");
     pair(&base, &[], |m| {
@@ -115,9 +114,9 @@ fn with_entry(entry: &str) -> Base {
 
 #[test]
 fn held_key_segments_are_cut() {
-    // Security review 2026-12-06 (S1-53 П5+П6, 1): a key path of a held name is cut per
-    // segment to 127 bytes plus `…`, as a name in a finding text (PDF Reference 1.6,
-    // table C.1). The colorant of a Separation under a 300-byte resource name.
+    // Security review 2026-12-06 (S1-53 P5+P6, 1): a key path of a held name is cut per segment to
+    // 127 bytes plus `…`, as a name in a finding text (PDF Reference 1.6, table C.1). The colorant
+    // of a Separation under a 300-byte resource name.
     let long = "A".repeat(300);
     let mut base = painted();
     swap(
@@ -138,10 +137,10 @@ fn held_key_segments_are_cut() {
 
 #[test]
 fn held_names_are_capped() {
-    // Security review 2026-12-06 (S1-53 П5+П6, 1): many names under a long key path. 50
-    // levels of 300-byte keys (cut to 127 bytes plus `…`, about 6.5 KB of path per name)
-    // and 4000 colorants with byte 0x80 (not UTF-8) are about 26 MB of held names, past the
-    // 16 MiB cap: every name is either found or counted in the `unchecked` text.
+    // Security review 2026-12-06 (S1-53 P5+P6, 1): many names under a long key path. 50 levels of
+    // 300-byte keys (cut to 127 bytes plus `…`, about 6.5 KB of path per name) and 4000 colorants
+    // with byte 0x80 (not UTF-8) are about 26 MB of held names, past the 16 MiB cap: every name is
+    // either found or counted in the `unchecked` text.
     const COUNT: usize = 4000;
     let colorants: String = (0..COUNT).map(|i| format!("/#80{i} 0 ")).collect();
     let mut entry = format!("<< /Colorants << {colorants}>> >>");
@@ -175,9 +174,9 @@ fn held_names_are_capped() {
 
 #[test]
 fn escaped_names_in_one_object_are_linear() {
-    // Security review 2026-12-06 (S1-53 П5+П6, 2): 40 000 colorants of one object written
-    // with raw bytes C3 A9: each is found once, and a lookup per raw name is not a scan of
-    // the held names (precedent: П3б `/BM`, threshold 1 s).
+    // Security review 2026-12-06 (S1-53 P5+P6, 2): 40 000 colorants of one object written with raw
+    // bytes C3 A9: each is found once, and a lookup per raw name is not a scan of the held names
+    // (precedent: P3b `/BM`, threshold 1 s).
     const COUNT: usize = 40_000;
     let colorants: String = (0..COUNT).map(|i| format!("/Caf\u{e9}{i} 0 ")).collect();
     let base = with_entry(&format!("/PieceInfo << /Colorants << {colorants}>> >>"));

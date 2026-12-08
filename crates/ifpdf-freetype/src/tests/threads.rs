@@ -1,5 +1,5 @@
-//! Потоки (бриф S1-18, Р3): по библиотеке на поток — тот же выход, что в
-//! одном потоке; глобального состояния нет.
+//! Threads (brief S1-18, R3): a library per thread — the same output as in one thread; there is no
+//! global state.
 
 use super::golden::{cases, fonts, run_facade};
 use crate::{Library, Limits};
@@ -40,7 +40,7 @@ fn libraries_in_threads_agree() {
             for (i, out) in handle.join().unwrap() {
                 assert!(
                     out == single[i],
-                    "{}: поток дал другой выход",
+                    "{}: the thread gave a different output",
                     cases[i].name
                 );
             }
@@ -48,7 +48,7 @@ fn libraries_in_threads_agree() {
     });
 }
 
-/// Библиотеку можно передать в другой поток.
+/// A library can be passed to another thread.
 #[test]
 fn library_is_send() {
     let lib = Library::new(&Limits::default()).unwrap();

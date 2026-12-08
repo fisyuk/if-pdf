@@ -1,6 +1,6 @@
-//! К1 — разбор командной строки gs (бриф S1-47, П1): классы, синтаксис, `-f`, `-c`,
-//! окружение, порядок, страницы, вывод, порядок проверок. Без файлов: документы — в
-//! памяти. Ожидания — из брифа (Р2, Р3, Р5, Р6, Р10) и `measurements.md`.
+//! K1 — gs command line parsing (brief S1-47, P1): classes, syntax, `-f`, `-c`,
+//! the environment, order, pages, output, order of checks. Without files: documents are in
+//! memory. Expectations are from the brief (R2, R3, R5, R6, R10) and `measurements.md`.
 
 mod common;
 
@@ -20,7 +20,7 @@ fn words(line: &str) -> Vec<String> {
 }
 
 fn items(line: &str) -> Result<Vec<Item>, CliError> {
-    parse::parse(&words(line), &mut |p| Err(format!("{p}: нет @-файлов")))
+    parse::parse(&words(line), &mut |p| Err(format!("{p}: no @-files")))
 }
 
 fn plan_of(line: &str) -> Result<Plan, CliError> {
@@ -32,7 +32,7 @@ fn code(line: &str) -> &'static str {
 }
 
 fn switch(arg: &str) -> Switch {
-    match items(arg).expect("ключ").as_slice() {
+    match items(arg).expect("key").as_slice() {
         [Item::Switch(s)] => s.clone(),
         other => panic!("{arg}: {other:?}"),
     }
@@ -46,7 +46,7 @@ fn doc(bytes: Vec<u8>) -> Document {
     Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("PDF")
 }
 
-/// Каждая строка Р5 (и ключи не на `-d`/`-s`, Р2) даёт свой класс.
+/// Each R5 row (and the non-`-d`/`-s` keys, R2) gives its own class.
 #[test]
 fn classes_by_row() {
     use Class::*;
@@ -56,7 +56,8 @@ fn classes_by_row() {
         ("-r300", Cmyk, Supported),
         ("-r300.000000x300.000000", Cmyk, Supported),
         ("-r1e2", Rgb, Supported),
-        // Бриф S1-78 П2а, п. 5: дробное и X ≠ Y — на CMYK, цветопроба RGB и серых — отказ.
+        // Brief S1-78 P2a, item 5: fractional and X ≠ Y — on CMYK, the colour proof of RGB and gray
+        // — a refusal.
         ("-r72.5", Cmyk, Supported),
         ("-r72x144", Cmyk, Supported),
         ("-r72.5", Rgb, Refused),
@@ -75,27 +76,27 @@ fn classes_by_row() {
         ("-dShowAnnots=false", Cmyk, Supported),
         ("-dShowAnnots=true", Cmyk, NoAction),
         ("-dPrinted=true", Cmyk, NoAction),
-        // П3: `/UserUnit` снимается правкой документа в памяти (ревью диффа П1, п. 4).
+        // P3: `/UserUnit` is removed by an in-memory edit of the document (diff review P1, item 4).
         ("-dNoUserUnit", Cmyk, Supported),
-        // П5а: цветопроба снимает `/UserUnit` так же (бриф П5а, Р5).
+        // P5a: the colour proof removes `/UserUnit` the same way (brief P5a, R5).
         ("-dNoUserUnit", Rgb, Supported),
         ("-dNoUserUnit", Null, NoAction),
-        // П3: gs 10.08.0 выхода не меняет ни одним, ни с `-dUsePDFX3Profile` (P3-A).
+        // P3: gs 10.08.0 changes the output with none of them, nor with `-dUsePDFX3Profile` (P3-A).
         ("-sUseOutputIntent=x", Cmyk, NoAction),
         ("-sDefaultCMYKProfile=a.icc", Cmyk, Supported),
-        // П5а, Р5: на RGB — источники Device-пространств; профиль печати и DeviceRGB —
-        // отказ (цель цветопробы — свой sRGB).
+        // P5a, R5: on RGB — the sources of Device spaces; the print profile and DeviceRGB —
+        // a refusal (the proof target is its own sRGB).
         ("-sOutputICCProfile=a.icc", Cmyk, Supported),
         ("-sOutputICCProfile=a.icc", Rgb, Refused),
         ("-sDefaultRGBProfile=a.icc", Cmyk, Supported),
         ("-sDefaultRGBProfile=a.icc", Rgb, Refused),
         ("-sDefaultGrayProfile=a.icc", Rgb, Supported),
         ("-sDefaultCMYKProfile=a.icc", Rgb, Supported),
-        // П5б, п. 6: по файлу, как на CMYK (класс без условия — без действия).
+        // P5b, item 6: by file, as on CMYK (a class without a condition — no action).
         ("-dUsePDFX3Profile", Rgb, NoAction),
         ("-dUsePDFX3Profile", Gray, NoAction),
         ("-dMaxSpots=1", Rgb, NoAction),
-        // П5б, п. 6: серые — как RGB, кроме слотов `gray` и `rgb` профилей.
+        // P5b, item 6: gray as RGB, except the `gray` and `rgb` slots of the profiles.
         ("-dMaxSpots=1", Gray, NoAction),
         ("-sDefaultGrayProfile=a.icc", Gray, Refused),
         ("-sDefaultRGBProfile=a.icc", Gray, Supported),
@@ -103,7 +104,7 @@ fn classes_by_row() {
         ("-sOutputICCProfile=a.icc", Gray, Refused),
         ("-dBlackPtComp=0", Gray, Refused),
         ("-dTextAlphaBits=4", Gray, Supported),
-        // П3: поле `bpc` в `main` (S1-50, посадка 1) — ключ передаётся явно (Р5).
+        // P3: the `bpc` field in `main` (S1-50, part 1) — the key is passed explicitly (R5).
         ("-dBlackPtComp=1", Cmyk, Supported),
         ("-dBlackPtComp=0", Cmyk, Supported),
         ("-dBlackPtComp=1", Rgb, NoAction),
@@ -111,17 +112,17 @@ fn classes_by_row() {
         ("-dTextAlphaBits=4", Cmyk, Ignored),
         ("-dTextAlphaBits=4", Rgb, Supported),
         ("-dGraphicsAlphaBits=2", Rgb, Supported),
-        // Ревью диффа П5а, п. 3: `=1` на RGB меняет выход `pngalpha` (умолчание 4).
+        // Diff review P5a, item 3: `=1` on RGB changes the `pngalpha` output (default 4).
         ("-dTextAlphaBits=1", Rgb, Supported),
         ("-dGraphicsAlphaBits=1", Cmyk, NoAction),
         ("-dOverprint=/simulate", Cmyk, NoAction),
         ("-sOverprint=enable", Cmyk, NoAction),
-        // S1-78-P3, п. 10: the keys of п. 2–4 on the CMYK family; RGB and gray unchanged.
+        // S1-78-P3, item 10: the keys of items 2–4 on the CMYK family; RGB and gray unchanged.
         ("-dOverprint=/disable", Cmyk, Supported),
         ("-sOverprint=disable", Cmyk, Supported),
         ("-dOverprint=/disable", Rgb, Refused),
         ("-dOverprint=/disable", Gray, Refused),
-        // К8: `pdfwrite` as before.
+        // K8: `pdfwrite` as before.
         ("-dOverprint=/disable", Pdfwrite, NoAction),
         ("-dFILTERIMAGE", Pdfwrite, Refused),
         ("-dFILTERTEXT", Pdfwrite, Refused),
@@ -173,7 +174,7 @@ fn classes_by_row() {
         ("-dDeviceGrayToK=true", Cmyk, NoAction),
         ("-dTIFFDateTime=false", Cmyk, NoAction),
         ("-dMaxBitmap=500000000", Cmyk, NoAction),
-        // Бриф S1-78 П2а, п. 5: холст — на CMYK; у RGB и серых класс прежний.
+        // Brief S1-78 P2a, item 5: the canvas — on CMYK; for RGB and gray the class is as before.
         ("-sPAPERSIZE=a4", Cmyk, Supported),
         ("-sPAPERSIZE=a4", Rgb, NoAction),
         ("-sPAPERSIZE=foo", Cmyk, Ignored),
@@ -195,7 +196,7 @@ fn classes_by_row() {
         ("-dPDFFitPage=false", Cmyk, Supported),
         ("-dFitPage", Cmyk, Supported),
         ("-dFitPage", Gray, Refused),
-        // Brief S1-78 П2б, item 4: on CMYK the device decides the `-dDownScaleFactor` value
+        // Brief S1-78 P2b, item 4: on CMYK the device decides the `-dDownScaleFactor` value
         // (`raster.rs`); `-sNupControl` `""` and `1x1` have no effect; RGB and gray refuse.
         ("-sNupControl=2x1", Cmyk, Refused),
         ("-sNupControl=", Cmyk, NoAction),
@@ -209,8 +210,8 @@ fn classes_by_row() {
         ("-dDownScaleFactor=2", Gray, Refused),
         ("-dDownScaleFactor=2", Null, NoAction),
         ("-dAutoRotatePages=/None", Cmyk, NoAction),
-        // `-sX=/V` у ключа-имени `pdfwrite`: на растре и `nullpage` gs его не применяет,
-        // код 0 (ревью диффа П1, п. 8; `measurements.md`, посадка П1, табл. G).
+        // `-sX=/V` of a name key of `pdfwrite`: on a raster and `nullpage` gs does not apply it,
+        // code 0 (diff review P1, item 8; `measurements.md`, part P1, Table G).
         ("-sAutoRotatePages=/None", Rgb, NoAction),
         ("-sAutoRotatePages=/None", Cmyk, NoAction),
         ("-sAutoRotatePages=/None", Null, NoAction),
@@ -222,7 +223,7 @@ fn classes_by_row() {
         ("-dAlignToPixels=0", Rgb, Ignored),
         ("-sPDFPassword=x", Cmyk, Ignored),
         ("-dPDFFitPage", Rgb, Refused),
-        // Brief S1-78-P3, п. 8, п. 10: the black step on the CMYK devices; RGB, gray and
+        // Brief S1-78-P3, items 8, 10: the black step on the CMYK devices; RGB, gray and
         // `pdfwrite` as before.
         ("-dBlackText", Cmyk, Supported),
         ("-dBlackVector", Cmyk, Supported),
@@ -240,7 +241,7 @@ fn classes_by_row() {
         ("-dBlackThresholdL=80", Null, NoAction),
         ("-dBlackText", Pdfwrite, Supported),
         ("-dBlackThresholdL=80", Pdfwrite, Supported),
-        // Brief S1-78-P3, п. 10: colour keys of the render — CMYK only; a value outside
+        // Brief S1-78-P3, item 10: colour keys of the render — CMYK only; a value outside
         // the list is `switch.value` at the run (`tests/render_keys.rs`), not a class.
         ("-sProofProfile=a.icc", Cmyk, Supported),
         ("-sProofProfile=a.icc", Rgb, Refused),
@@ -275,7 +276,7 @@ fn classes_by_row() {
         ("-dShowAcroForm=false", Cmyk, Refused),
         ("-dDeviceGrayToK=false", Cmyk, Refused),
         ("-dKPreserve=1", Rgb, Refused),
-        // `-dKPreserve` растра (S1-54 Ч1а): 1, 2 — на CMYK, 0 — умолчание gs везде.
+        // Raster `-dKPreserve` (S1-54 Ch1a): 1, 2 — on CMYK, 0 — the gs default everywhere.
         ("-dKPreserve=1", Cmyk, Supported),
         ("-dKPreserve=2", Cmyk, Supported),
         ("-dKPreserve=2", Gray, Refused),
@@ -287,7 +288,7 @@ fn classes_by_row() {
         ("-difPDFDraft", Cmyk, Supported),
         ("-difPDFStrict", Cmyk, Supported),
         ("-difPDFProof", Rgb, Supported),
-        // Ключи не на `-d`/`-s` (Р2; §2 E; замер П1, шаг 0).
+        // Keys not of the form `-d`/`-s` (R2; §2 E; measurement P1, step 0).
         ("-P-", Cmyk, NoAction),
         ("-Ifoo", Cmyk, NoAction),
         ("--permit-file-read=/tmp/", Cmyk, NoAction),
@@ -302,11 +303,11 @@ fn classes_by_row() {
         ("-Q", Cmyk, Ignored),
         ("-DFirstPage=2", Cmyk, Supported),
         ("-SPageList=2", Cmyk, Supported),
-        // Ключа нет в справке — «не применяется».
+        // The key is not in the help — 'not applied'.
         ("-dFooBar", Cmyk, Ignored),
     ];
     for &(arg, kind, expected) in rows {
-        assert_eq!(class(arg, kind), expected, "{arg} на {kind:?}");
+        assert_eq!(class(arg, kind), expected, "{arg} on {kind:?}");
     }
     let conds: &[(&str, Cond)] = &[
         ("-dPrinted=false", Cond::Printed),
@@ -324,26 +325,26 @@ fn classes_by_row() {
         assert_eq!(
             classify(&switch(arg), Kind::Null, "").cond,
             None,
-            "{arg} на nullpage"
+            "{arg} on nullpage"
         );
-        // П5а, Р5: на RGB и серых условия `-dMaxSpots` нет; П5б, п. 6: `-dUsePDFX3Profile`
-        // — по файлу, как на CMYK.
+        // P5a, R5: on RGB and gray there is no `-dMaxSpots` condition; P5b, item 6:
+        // `-dUsePDFX3Profile` — by file, as on CMYK.
         let rgb = (c != Cond::MaxSpots).then_some(c);
         assert_eq!(
             classify(&switch(arg), Kind::Rgb, "").cond,
             rgb,
-            "{arg} на RGB"
+            "{arg} on RGB"
         );
         assert_eq!(
             classify(&switch(arg), Kind::Gray, "").cond,
             rgb,
-            "{arg} на сером"
+            "{arg} on gray"
         );
     }
 }
 
-/// Код и текст класса: отказ — `switch.unsupported` с подсказкой; «не применяется» —
-/// предупреждение один раз на ключ; с `-difPDFStrict` — ошибка.
+/// Code and text of the class: a refusal — `switch.unsupported` with a hint; 'not applied' —
+/// a warning once per key; with `-difPDFStrict` — an error.
 #[test]
 fn class_codes_and_texts() {
     let e = plan_of("-sDEVICE=nullpage -dPDFINFO").unwrap_err();
@@ -356,7 +357,7 @@ fn class_codes_and_texts() {
         e.to_string(),
         "Error: switch.unsupported: -dCOLORSCREEN: not classified yet"
     );
-    let p = plan_of("-sDEVICE=nullpage -Q -Q -dFooBar").expect("план");
+    let p = plan_of("-sDEVICE=nullpage -Q -Q -dFooBar").expect("plan");
     assert_eq!(
         p.warnings,
         [
@@ -370,9 +371,9 @@ fn class_codes_and_texts() {
     assert_eq!(code("-sDEVICE=nullpage --foo"), "switch.unknown");
 }
 
-/// Свои ключи не совпадают с ключами gs (решение 2026-12-04: совместимость в одну
-/// сторону; бриф П7, п. 3 (а)): ни `d<PREFIX><имя>`, ни `s<PREFIX><имя>` из `OWN_ROWS` нет в
-/// `DOC_KEYS` — полные формы, как их видит `classify`. Страж смены `PREFIX`.
+/// Own keys do not coincide with the gs keys (decision 2026-12-04: compatibility in one direction;
+/// brief P7, item 3 (a)): neither `d<PREFIX><name>` nor `s<PREFIX><name>` of `OWN_ROWS` is in
+/// `DOC_KEYS` — full forms, as `classify` sees them. A guard against a `PREFIX` change.
 #[test]
 fn own_keys_not_gs_keys() {
     for row in switches::OWN_ROWS {
@@ -385,8 +386,8 @@ fn own_keys_not_gs_keys() {
     }
 }
 
-/// Каждое имя `DOC_KEYS` имеет класс или даёт `not classified yet`; такого имени нет в
-/// таблице.
+/// Every `DOC_KEYS` name has a class or gives `not classified yet`; there is no such name in
+/// the table.
 #[test]
 fn doc_keys_have_class() {
     let mut unclassified = 0;
@@ -398,7 +399,11 @@ fn doc_keys_have_class() {
         };
         let decision = classify(&switch(&arg), Kind::Cmyk, "");
         let name = &key[1..];
-        let in_rows = switches::ROWS.iter().any(|r| r.names.contains(&name));
+        // Rows of all devices: a name with rows of some devices only (`-dTextFormat` on
+        // `txtwrite`, S1-77) is not classified on the others.
+        let in_rows = switches::ROWS
+            .iter()
+            .any(|r| r.names.contains(&name) && r.devices.is_empty());
         if decision.hint == "not classified yet" {
             unclassified += 1;
             assert_eq!(decision.class, Class::Refused, "{arg}");
@@ -408,8 +413,8 @@ fn doc_keys_have_class() {
         }
     }
     assert!(unclassified > 0 && unclassified < switches::DOC_KEYS.len());
-    // Таблица «Distiller Parameters» `VectorDevices.html` — ключи справки и ключи
-    // `pdfwrite`: на растре без действия (ревью диффа П1, п. 3; `measurements.md`, табл. F).
+    // The 'Distiller Parameters' table of `VectorDevices.html` — the help keys and the keys of
+    // `pdfwrite`: on a raster no action (diff review P1, item 3; `measurements.md`, Table F).
     for (key, arg) in [
         ("dEmbedAllFonts", "-dEmbedAllFonts=false"),
         ("dSubsetFonts", "-dSubsetFonts=false"),
@@ -422,10 +427,10 @@ fn doc_keys_have_class() {
         assert!(switches::DOC_KEYS.contains(&key), "{key}");
         assert!(switches::PDFWRITE_KEYS.contains(&&key[1..]), "{key}");
         for kind in [Kind::Cmyk, Kind::Rgb] {
-            assert_eq!(class(arg, kind), Class::NoAction, "{arg} на {kind:?}");
+            assert_eq!(class(arg, kind), Class::NoAction, "{arg} on {kind:?}");
         }
     }
-    // Следы разметки справки — не ключи gs: вне снимка, «не применяется».
+    // Traces of the help markup are not gs keys: outside the snapshot, 'not applied'.
     for arg in [
         "-dXYZ=35",
         "-sXYZ=35",
@@ -437,7 +442,7 @@ fn doc_keys_have_class() {
     }
 }
 
-/// Значение, равное умолчанию gs, — класс отсутствия ключа (С-4).
+/// A value equal to the gs default is the class of a missing key (S-4).
 #[test]
 fn default_value_is_absence() {
     let mut n = 0;
@@ -452,25 +457,24 @@ fn default_value_is_absence() {
                 assert_eq!(
                     (d.class, d.cond),
                     (Class::NoAction, None),
-                    "{arg} на {kind:?}"
+                    "{arg} on {kind:?}"
                 );
                 n += 1;
             }
         }
     }
     assert!(n >= 12, "{n}");
-    // Строки брифа с умолчанием: сглаживание 1, MaxSpots 10.
+    // Rows of the brief with a default: smoothing 1, MaxSpots 10.
     assert_eq!(class("-dTextAlphaBits=1", Kind::Cmyk), Class::NoAction);
     assert_eq!(class("-dMaxSpots=10", Kind::Cmyk), Class::NoAction);
 }
 
-/// `-dPrinted=false` (синтетика §3 A): без аннотаций, `/F 4`, `/F 32` — без действия;
-/// `/F 0`, без `/F`, `/F 36`, `/Link` без `/AP`, `/AS` в `/D` — отказ; `/F 0` с
-/// `-dShowAnnots=false` — без действия; `/AS` с ним — отказ.
+/// `-dPrinted=false` (synthetics §3 A): without annotations, `/F 4`, `/F 32` — no action;
+/// `/F 0`, without `/F`, `/F 36`, `/Link` without `/AP`, `/AS` in `/D` — a refusal; `/F 0` with
+/// `-dShowAnnots=false` — no action; `/AS` with it — a refusal.
 #[test]
 fn printed_false() {
-    let check =
-        |bytes: Vec<u8>, show: bool| cond::printed(&doc(bytes), &[1], show).expect("модель");
+    let check = |bytes: Vec<u8>, show: bool| cond::printed(&doc(bytes), &[1], show).expect("model");
     let none = page_pdf("0 0 0 1 k 10 10 20 20 re f", "", "", "", &[]);
     assert_eq!(check(none, true), None);
     for f in [4, 32, 2, 6] {
@@ -498,18 +502,18 @@ fn printed_false() {
     );
     assert!(check(with_as.clone(), true).is_some());
     assert!(check(with_as, false).is_some());
-    // `-dShowAnnots=false` до и после `-dPrinted=false`: у входа оба ключа.
+    // `-dShowAnnots=false` before and after `-dPrinted=false`: the input has both keys.
     for line in [
         "-sDEVICE=nullpage -dShowAnnots=false -dPrinted=false a.pdf",
         "-sDEVICE=nullpage -dPrinted=false -dShowAnnots=false a.pdf",
     ] {
-        let k = &plan_of(line).expect("план").inputs[0].keys;
+        let k = &plan_of(line).expect("plan").inputs[0].keys;
         assert!(k.hide_annots && k.screen, "{line}");
     }
 }
 
-/// Шрифтовые ключи: шрифты встроены (Type 3, нет шрифтов) — без действия; невстроенный —
-/// отказ с именем шрифта.
+/// Font keys: fonts are embedded (Type 3, no fonts) — no action; a non-embedded one —
+/// a refusal with the font name.
 #[test]
 fn font_switches() {
     let text = "BT /F1 12 Tf 10 10 Td (a) Tj ET";
@@ -523,9 +527,15 @@ fn font_switches() {
             stream("", "1000 0 0 0 750 750 d1 0 0 750 750 re f"),
         ],
     );
-    assert_eq!(cond::fonts(&doc(type3), &[1]).expect("info"), None);
+    assert_eq!(
+        cond::fonts(&cond::facts(&doc(type3)).expect("info"), &[1]),
+        None
+    );
     let none = page_pdf("0 0 0 1 k 10 10 20 20 re f", "", "", "", &[]);
-    assert_eq!(cond::fonts(&doc(none), &[1]).expect("info"), None);
+    assert_eq!(
+        cond::fonts(&cond::facts(&doc(none)).expect("info"), &[1]),
+        None
+    );
     let helvetica = page_pdf(
         text,
         "/Font << /F1 5 0 R >>",
@@ -533,16 +543,13 @@ fn font_switches() {
         "",
         &["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned()],
     );
-    let reason = cond::fonts(&doc(helvetica), &[1])
-        .expect("info")
-        .expect("отказ");
+    let reason = cond::fonts(&cond::facts(&doc(helvetica)).expect("info"), &[1]).expect("refusal");
     assert!(reason.contains("Helvetica"), "{reason}");
 }
 
-/// Синтаксис: `#` вместо `=`; голое слово у `-d`; `-sX=/V` у ключа-имени (у
-/// `PDFSETTINGS` и `Overprint` — ошибка разбора, у ключей `pdfwrite` — строка `/V`,
-/// класс по устройству); `@файл` с кавычками в начале и внутри токена (§2 G, H;
-/// посадка П1, табл. G).
+/// Syntax: `#` instead of `=`; a bare word at `-d`; `-sX=/V` of a name key (for `PDFSETTINGS` and
+/// `Overprint` — a parse error, for the keys of `pdfwrite` — the string `/V`, class by device); an
+/// `@file` with quotes at the start and inside a token (§2 G, H; part P1, Table G).
 #[test]
 fn syntax() {
     let (a, b) = (switch("-sDEVICE#nullpage"), switch("-sDEVICE=nullpage"));
@@ -552,8 +559,8 @@ fn syntax() {
         e.to_string(),
         "Error: switch.value: invalid value for option -dFoo=bar, use -sNAME= to define string constants"
     );
-    // gs — 255 на `png16m`, `nullpage`, `pdfwrite` (табл. G); `-r` меньше 1 — 255 и на
-    // `pdfwrite` (замер шага 0 S1-78 П2а).
+    // gs — 255 on `png16m`, `nullpage`, `pdfwrite` (Table G); `-r` below 1 — 255 on
+    // `pdfwrite` too (measurement of step 0 S1-78 P2a).
     for arg in [
         "-sPDFSETTINGS=/prepress",
         "-sOverprint=/simulate",
@@ -564,7 +571,7 @@ fn syntax() {
     ] {
         assert_eq!(items(arg).unwrap_err().code, "switch.value", "{arg}");
     }
-    // gs — 0 на `png16m` и `nullpage`, 255 на `pdfwrite` (табл. G, §2 H): строка `/V`.
+    // gs — 0 on `png16m` and `nullpage`, 255 on `pdfwrite` (Table G, §2 H): the string `/V`.
     for (arg, v) in [
         ("-sColorConversionStrategy=/CMYK", "/CMYK"),
         ("-sAutoRotatePages=/None", "/None"),
@@ -583,7 +590,7 @@ fn syntax() {
         assert_eq!(p, "args.txt");
         Ok(file.to_owned())
     })
-    .expect("разбор");
+    .expect("parse");
     let outs: Vec<_> = got
         .iter()
         .filter_map(|i| match i {
@@ -599,7 +606,7 @@ fn syntax() {
     assert_eq!(e.code, "args.file");
 }
 
-/// `-f`: слитно — вход, даже с `-`; голый `-f` — только конец `-c` (§2 C).
+/// `-f`: attached — an input, even with `-`; a bare `-f` is only the end of `-c` (§2 C).
 #[test]
 fn dash_f() {
     let file = |s: &str| Item::Input(Input::File(s.into()));
@@ -612,7 +619,7 @@ fn dash_f() {
     assert!(matches!(&got[..], [Item::Switch(s)] if s.form == Form::Unknown && s.raw == "-x.pdf"));
 }
 
-/// `-c`: до `-` с не цифрой или `@`; белый список и коды отказов (Р6; §2 C).
+/// `-c`: before `-` with a non-digit or `@`; the white list and the refusal codes (R6; §2 C).
 #[test]
 fn dash_c() {
     let ps_of = |line: &str| -> Vec<String> {
@@ -657,8 +664,8 @@ fn dash_c() {
     assert_eq!(c("0 -90 add pop"), "postscript.unsupported");
     assert_eq!(c("quit 1"), "postscript.unsupported");
     assert_eq!(c("(abc"), "postscript.syntax");
-    // ASCII85: строка — один токен, код — по оператору; незакрытая — синтаксис, без паники
-    // на многобайтном символе (ревью диффа П1, п. 1).
+    // ASCII85: a string is one token, the code is by operator; an unclosed one — syntax, without a
+    // panic on a multibyte character (diff review P1, item 1).
     assert_eq!(c("<~abc~>"), "postscript.unsupported");
     assert_eq!(c("<~abc~> pop quit"), "postscript.unsupported");
     assert_eq!(c("<~é"), "postscript.syntax");
@@ -667,7 +674,8 @@ fn dash_c() {
     assert_eq!(code("-sDEVICE=nullpage one.pdf -c quit"), "ok");
 }
 
-/// Вход [`run`] в процессе: аргументы — слова строки, окружение gs — `env`.
+/// An in-process [`run`] call: the arguments are the words of the line, the gs environment is
+/// `env`.
 fn call(args: &str, env: GsEnv) -> (i32, String, String) {
     let args: Vec<OsString> = words(args).into_iter().map(OsString::from).collect();
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -676,8 +684,8 @@ fn call(args: &str, env: GsEnv) -> (i32, String, String) {
     (code, s(out), s(err))
 }
 
-/// `GS_OPTIONS` и `GS_DEVICE` читаются при любом входе (бриф П4, Т1); двойная кавычка —
-/// ошибка.
+/// `GS_OPTIONS` and `GS_DEVICE` are read at any input (brief P4, T1); a double quote —
+/// an error.
 #[test]
 fn environment() {
     let device = GsEnv {
@@ -700,20 +708,20 @@ fn environment() {
     };
     let (code, _, err) = call("-q", quote.clone());
     assert_eq!((code, err.split(':').nth(1)), (1, Some(" env.quote")));
-    // Разбор раньше окружения (Р10).
+    // Parsing before the environment (R10).
     let (_, _, err) = call("-q --foo", quote);
     assert!(err.starts_with("Error: switch.unknown: "), "{err}");
 }
 
-/// Порядок ключей (Р2): ключ входа действует на входы после него; ключ устройства после
-/// входа не применяется (бриф П6б, п. 1 (а)); `-dSAFER` после входа — код 0; ключ после `-`;
-/// из двух `-sDEVICE` — последний.
+/// Key order (R2): an input key applies to the inputs after it; a device key after an input is not
+/// applied (brief P6b, item 1 (a)); `-dSAFER` after an input — code 0; a key after `-`; of two
+/// `-sDEVICE` the last.
 #[test]
 fn order() {
-    let p = plan_of("-sDEVICE=nullpage a.pdf -dFirstPage=2 b.pdf").expect("план");
+    let p = plan_of("-sDEVICE=nullpage a.pdf -dFirstPage=2 b.pdf").expect("plan");
     assert_eq!(p.inputs[0].keys.first, None);
     assert_eq!(p.inputs[1].keys.first, Some(2));
-    let p = plan_of("-sDEVICE=nullpage a.pdf -dPrinted=false b.pdf").expect("план");
+    let p = plan_of("-sDEVICE=nullpage a.pdf -dPrinted=false b.pdf").expect("plan");
     assert!(!p.inputs[0].keys.screen && p.inputs[1].keys.screen);
     assert_eq!(code("-sDEVICE=nullpage a.pdf -sDEVICE=nullpage"), "ok");
     assert_eq!(code("-sDEVICE=nullpage a.pdf -dNODISPLAY"), "ok");
@@ -728,19 +736,19 @@ fn order() {
         code("-sDEVICE=nullpage -sDEVICE=png16m a.pdf"),
         "output.none"
     );
-    // `-dNODISPLAY` сильнее `-sDEVICE` (замер П1, табл. E).
+    // `-dNODISPLAY` is stronger than `-sDEVICE` (measurement P1, Table E).
     assert_eq!(code("-dNODISPLAY -sDEVICE=png16m a.pdf"), "ok");
     assert_eq!(code("-sDEVICE=png16m -dNODISPLAY a.pdf"), "ok");
     let e = plan_of("a.pdf -sDEVICE=nullpage").unwrap_err();
     assert!(e.text.contains("after the first input"), "{e}");
 }
 
-/// Страницы: `PageList` сильнее `FirstPage`/`LastPage` в любом порядке; `1,1` —
-/// `pages.list`; номер за концом — `pages.not_found`; `LastPage` за концом — обрезка.
+/// Pages: `PageList` is stronger than `FirstPage`/`LastPage` in any order; `1,1` —
+/// `pages.list`; a number past the end — `pages.not_found`; `LastPage` past the end — clipping.
 #[test]
 fn page_selection() {
     for line in ["-sPageList=1 -dFirstPage=3", "-dFirstPage=3 -sPageList=1"] {
-        let p = plan_of(&format!("-sDEVICE=nullpage {line} a.pdf")).expect("план");
+        let p = plan_of(&format!("-sDEVICE=nullpage {line} a.pdf")).expect("plan");
         let k = &p.inputs[0].keys;
         assert_eq!(
             pages::select(k.first, k.last, k.list.as_deref(), 3).unwrap(),
@@ -751,7 +759,7 @@ fn page_selection() {
     assert_eq!(sel("1,1"), Err("pages.list"));
     assert_eq!(sel("3,1"), Err("pages.list"));
     assert_eq!(sel("5"), Err("pages.not_found"));
-    // Таблица E посадки П1 (`measurements.md`).
+    // Table E of part P1 (`measurements.md`).
     assert_eq!(sel("2-"), Ok(vec![2, 3]));
     assert_eq!(sel("even"), Ok(vec![2]));
     assert_eq!(sel("odd"), Ok(vec![1, 3]));
@@ -762,9 +770,9 @@ fn page_selection() {
     assert_eq!(sel("x"), Err("pages.list"));
     assert_eq!(sel("1-9"), Err("pages.not_found"));
     assert_eq!(pages::select(Some(2), Some(9), None, 3).unwrap(), [2, 3]);
-    // Номер меньше 1 (посадка П1, табл. G): `FirstPage` — с первой страницы, с
-    // предупреждением; `LastPage` — страниц нет; `LastPage` и `PageList` действуют.
-    let p = plan_of("-sDEVICE=nullpage -dFirstPage=0 -dLastPage=2 a.pdf").expect("план");
+    // A number below 1 (part P1, Table G): `FirstPage` — from the first page, with a
+    // warning; `LastPage` — no pages; `LastPage` and `PageList` apply.
+    let p = plan_of("-sDEVICE=nullpage -dFirstPage=0 -dLastPage=2 a.pdf").expect("plan");
     assert!(
         p.warnings
             .iter()
@@ -779,7 +787,7 @@ fn page_selection() {
     );
     assert_eq!(pages::select(Some(-1), None, None, 3).unwrap(), [1, 2, 3]);
     assert_eq!(pages::select(Some(0), None, Some("2"), 3).unwrap(), [2]);
-    let p = plan_of("-sDEVICE=nullpage -dLastPage=0 a.pdf").expect("план");
+    let p = plan_of("-sDEVICE=nullpage -dLastPage=0 a.pdf").expect("plan");
     assert!(p.warnings.iter().all(|w| !w.contains("pages.first")));
     let k = &p.inputs[0].keys;
     assert!(
@@ -791,10 +799,10 @@ fn page_selection() {
     assert!(pages::select(Some(5), None, None, 3).unwrap().is_empty());
 }
 
-/// Вывод: шаблоны (§1; замер П1, шаг 0), `-o` = три ключа, `-oФАЙЛ`, `-o-`.
+/// Output: templates (§1; measurement P1, step 0), `-o` = three keys, `-oFILE`, `-o-`.
 #[test]
 fn output_template() {
-    let name = |raw: &str| match output::parse(raw).expect("шаблон") {
+    let name = |raw: &str| match output::parse(raw).expect("template") {
         Output::File(t) => t.name(1),
         Output::Stdout => "stdout".into(),
     };
@@ -821,14 +829,14 @@ fn output_template() {
     assert_eq!(o, out("-sOutputFile=x.tif"));
     assert_eq!(out("-o-").1, Value::Str("-".into()));
     assert_eq!(items("-o").unwrap_err().code, "switch.value");
-    // `-o` — это и `-dBATCH -dNOPAUSE`: оба без действия, план тот же.
-    let a = plan_of("-sDEVICE=nullpage -o x a.pdf").expect("план");
-    let b = plan_of("-sDEVICE=nullpage -sOutputFile=x -dBATCH -dNOPAUSE a.pdf").expect("план");
+    // `-o` is also `-dBATCH -dNOPAUSE`: both have no action, the plan is the same.
+    let a = plan_of("-sDEVICE=nullpage -o x a.pdf").expect("plan");
+    let b = plan_of("-sDEVICE=nullpage -sOutputFile=x -dBATCH -dNOPAUSE a.pdf").expect("plan");
     assert_eq!((a.inputs, a.warnings), (b.inputs, b.warnings));
 }
 
-/// Порядок проверок (Р10): устройство «не готово» раньше ключа «отказ»; из двух отказов —
-/// первый по строке; ключи раньше `-c`, если стоят раньше.
+/// Order of checks (R10): a 'not ready' device before a 'refusal' key; of two refusals —
+/// the first in the line; keys before `-c` if they stand before.
 #[test]
 fn check_order() {
     // S1-71 P2b: RGB devices run without the proof, `/disable` there has no action.
@@ -841,13 +849,14 @@ fn check_order() {
         "output.none"
     );
     assert_eq!(code("-sDEVICE=tiff48nc a.pdf"), "device.unsupported");
-    // Синтаксис токенов `-c` — этап разбора, раньше устройства (Р10; ревью диффа П1,
-    // п. 6); класс `-c` — по порядку строки, после устройства.
+    // The `-c` token syntax is the parse stage, before the device (R10; diff review P1,
+    // item 6); the `-c` class is by line order, after the device.
     assert_eq!(code("-sDEVICE=nosuch -c (abc"), "postscript.syntax");
     assert_eq!(code("-sDEVICE=png16m -c <~é"), "postscript.syntax");
     assert_eq!(code("-sDEVICE=nosuch -c pdfmark"), "device.unsupported");
     assert_eq!(code("a.pdf"), "device.none");
-    // Ошибки шаблона вывода и stdout у `tiffsep` — на месте `-o` (Р10; ревью диффа П1, п. 6).
+    // Output template and stdout errors of `tiffsep` are at the place of `-o` (R10; diff review P1,
+    // item 6).
     assert_eq!(
         code("-sDEVICE=tiffsep -o o%s.tif -dUseFastColor a.pdf"),
         "output.template"
@@ -874,7 +883,7 @@ fn check_order() {
     );
 }
 
-/// `-dDownScaleFactor` on `jpegcmyk` (К1j ruling, S1-78 П2б, outcome (b)): 2…8 is refused
+/// `-dDownScaleFactor` on `jpegcmyk` (K1j ruling, S1-78 P2b, outcome (b)): 2…8 is refused
 /// by the device row; 1 and other values take the common CMYK row (`raster.rs` checks the
 /// value); on the other CMYK devices 2 is supported.
 #[test]
@@ -892,19 +901,27 @@ fn downscale_on_jpegcmyk() {
     }
 }
 
-/// Every Р3 device has its own class: ready (`nullpage`, since П2 `pdfwrite`, since П3 the
-/// CMYK devices, since S1-78 П1 `tiff64nc`, `psdcmyk`, `psdcmyk16`, `jpegcmyk`, since П2б
-/// `tiffscaled32`), not ready, absent; no device is an error. The expectation follows the
-/// row's landing, not `ready`: `code` reads the same `ready`, and a row made not ready
-/// again would equal itself (coordinator's ruling of 2026-12-06 on S1-78).
+/// Every R3 device has its own class: ready (`nullpage`, since P2 `pdfwrite`, since P3 the CMYK
+/// devices, since S1-78 P1 `tiff64nc`, `psdcmyk`, `psdcmyk16`, `jpegcmyk`, since P2b
+/// `tiffscaled32`, since S1-77 `txtwrite`, since S1-78 P5a `tiffscaled8`, `tiffscaled24`), not ready, absent; no device is an error. The expectation follows the row's
+/// landing, not `ready`: `code` reads the same `ready`, and a row made not ready again would equal
+/// itself (coordinator's ruling of 2026-12-06 on S1-78).
 #[test]
 fn devices_by_row() {
     use ifpdf::gs::devices;
     for d in devices::DEVICES {
-        // П5а, П5б: RGB and gray, without the proof since S1-71 P2b.
+        // P5a, P5b: RGB and gray, without the proof since S1-71 P2b.
         let expected = if matches!(
             d.landing,
-            "P1" | "P2" | "P3" | "S1-78 P1" | "S1-78 P2b" | "P5a" | "P5b"
+            "P1" | "P2"
+                | "P3"
+                | "S1-78 P1"
+                | "S1-78 P2b"
+                | "S1-78 P5a"
+                | "S1-78 P5b"
+                | "P5a"
+                | "P5b"
+                | "S1-77"
         ) {
             "ok"
         } else {
@@ -917,13 +934,8 @@ fn devices_by_row() {
             d.name
         );
     }
-    // Brief S1-78 П2б, item 4: of `tiffscaled*` only `tiffscaled32`.
-    for d in
-        devices::NOT_SUPPORTED
-            .iter()
-            .copied()
-            .chain(["tiffscaled4", "tiffscaled8", "tiffscaled24"])
-    {
+    // Brief S1-78 P2b, item 4; P5a, P5b: the whole `tiffscaled*` family is supported.
+    for d in devices::NOT_SUPPORTED {
         assert_eq!(
             code(&format!("-sDEVICE={d} a.pdf")),
             "device.unsupported",
@@ -938,10 +950,61 @@ fn devices_by_row() {
     );
     let ink = devices::find("inkcov").unwrap();
     assert_eq!((ink.dpi, devices::find("tiffsep").unwrap().dpi), (75, 72));
+    // K3 (brief S1-78 P5a, decision 3): the `tiffscaled*` family renders at 600 dpi without
+    // `-r`, as gs (measure p5_dev2).
+    for name in ["tiffscaled8", "tiffscaled24", "tiffscaled32"] {
+        assert_eq!(devices::find(name).unwrap().dpi, 600, "{name}");
+    }
+    // K6 (brief S1-78 P5b, decision 7): 600 on `tiffscaled`, `tiffscaled4`, 72 on the others.
+    for (name, dpi) in [
+        ("tiffscaled", 600),
+        ("tiffscaled4", 600),
+        ("tiffsep1", 72),
+        ("pbmraw", 72),
+        ("pngmono", 72),
+        ("pngmonod", 72),
+    ] {
+        assert_eq!(devices::find(name).unwrap().dpi, dpi, "{name}");
+    }
 }
 
-/// `-r` (бриф S1-78 П2а, п. 5): целое и X = Y — `dpi`, иначе пара; последний `-r` в строке
-/// решает.
+/// K6 (brief S1-78 P5b, decisions 5–8): the switch rows of the halftoned 1-bit devices.
+/// Refused by the class table: `-dMinFeatureSize` where it is not measured, `crle`, CCITT on
+/// `tiffscaled4`; `tiffsep -dBitsPerComponent=1` keeps its class. Code 1 and nothing written:
+/// `-dMinFeatureSize=5` on `tiffscaled` (`switch.value`), a fractional `-r` on `pbmraw` (the
+/// gray path takes one whole dpi).
+#[test]
+fn p5b_onebit_classes() {
+    for line in [
+        "-sDEVICE=pbmraw -dMinFeatureSize=2 -o x.pbm a.pdf",
+        "-sDEVICE=tiffscaled -sCompression=crle -o x.tif a.pdf",
+        "-sDEVICE=tiffscaled4 -sCompression=g4 -o x.tif a.pdf",
+        "-sDEVICE=tiffsep -dBitsPerComponent=1 -o x.tif a.pdf",
+    ] {
+        assert_eq!(code(line), "switch.unsupported", "{line}");
+    }
+    let d = dir("p5b_k6");
+    std::fs::write(
+        d.join("in.pdf"),
+        page_pdf("0.5 g 0 0 36 36 re f", "", "", "", &[]),
+    )
+    .expect("input");
+    for (device, arg, out, want) in [
+        ("tiffscaled", "-dMinFeatureSize=5", "o.tif", "switch.value"),
+        ("pbmraw", "-r289.4", "o.pbm", "switch.unsupported"),
+    ] {
+        let device_arg = format!("-sDEVICE={device}");
+        let args = ["-q", device_arg.as_str(), arg, "-o", out, "in.pdf"];
+        let o = common::call(&common::bin(), &args, &d);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(1), "{device} {arg}: {err}");
+        assert!(err.contains(want), "{device} {arg}: {err}");
+        assert!(!d.join(out).exists(), "{device} {arg}: a file");
+    }
+}
+
+/// `-r` (brief S1-78 P2a, item 5): an integer and X = Y — `dpi`, otherwise a pair; the last `-r` in
+/// the line decides.
 #[test]
 fn resolution_in_plan() {
     for (line, dpi, pair) in [
@@ -968,7 +1031,7 @@ fn resolution_in_plan() {
     }
 }
 
-/// `-difPDFStrict` делает предупреждение ошибкой; вход из одних пробелов — без действия.
+/// `-difPDFStrict` makes a warning an error; an input of only spaces — no action.
 #[test]
 fn strict_and_blank_input() {
     assert_eq!(code("-sDEVICE=nullpage -dFooBar a.pdf"), "ok");
@@ -976,21 +1039,21 @@ fn strict_and_blank_input() {
         code("-sDEVICE=nullpage -dFooBar -difPDFStrict a.pdf"),
         "switch.ignored"
     );
-    let p = plan_of("-sDEVICE=nullpage -").expect("план");
+    let p = plan_of("-sDEVICE=nullpage -").expect("plan");
     for blank in [&b" \n\t"[..], b""] {
-        let o = exec::open(&p.inputs[0], &mut &blank[..]).expect("пустышка");
+        let o = exec::open(&p.inputs[0], &mut &blank[..]).expect("dummy");
         assert!(o.doc.is_none() && o.pages.is_empty());
     }
     let mut report = exec::Report::default();
-    exec::run(&p, &mut &b"  "[..], &mut report).expect("без действия");
+    exec::run(&p, &mut &b"  "[..], &mut report).expect("no action");
     assert!(report.progress.is_empty() && report.warnings.is_empty());
     let e = exec::open(&p.inputs[0], &mut &b"%!PS-Adobe-3.0\nshowpage\n"[..])
         .err()
-        .expect("не PDF");
+        .expect("not a PDF");
     assert_eq!(e.code, "input.not_pdf");
 }
 
-/// Справка `-h`: каждое устройство и каждый ключ таблиц в ней есть (Р12).
+/// The `-h` help: every device and every key of the tables is in it (R12).
 #[test]
 fn help_lists_tables() {
     let help = ifpdf::gs::help();
@@ -1008,7 +1071,8 @@ fn help_lists_tables() {
     assert!(help.contains(ifpdf::gs::TRADEMARK));
 }
 
-/// Верх справки — свой (бриф П4, Т5): строки входа с именем бинарника, без `Usage: gs`.
+/// The top of the help is its own (brief P4, T5): input lines with the binary name, without `Usage:
+/// gs`.
 #[test]
 fn help_top_is_own() {
     let help = ifpdf::gs::help();
@@ -1018,20 +1082,20 @@ fn help_top_is_own() {
     assert!(!help.contains("Usage: gs"));
 }
 
-/// Длина серии в словах.
+/// The length of a run in words.
 const SERIES: usize = 6;
 
-/// Слово текста: без регистра и знаков; номер строки с 1; имя или число.
+/// A text word: without case and punctuation; line number from 1; a name or a number.
 struct Word {
     text: String,
     line: usize,
     name: bool,
 }
 
-/// Слова по правилам проверки слов (бриф П4, «Проверки»; те же, что у
-/// `method/s147_p4_words.py`): адрес (`http://`, `https://` до конца токена) выкинут;
-/// имя — токен с `-` в начале или из `DOC_KEYS`, `devices::DEVICES`,
-/// `devices::NOT_SUPPORTED`; число — слово из цифр.
+/// Words by the word check rules (brief P4, 'Checks'; the same as in `method/s147_p4_words.py`): an
+/// address (`http://`, `https://` up to the end of the token) is thrown out; a name is a token with
+/// `-` at the start or from `DOC_KEYS`, `devices::DEVICES`, `devices::NOT_SUPPORTED`; a number is a
+/// word of digits.
 fn series_words(text: &str) -> Vec<Word> {
     use ifpdf::gs::devices::{DEVICES, NOT_SUPPORTED};
     let known = |t: &str| {
@@ -1071,8 +1135,8 @@ fn series_words(text: &str) -> Vec<Word> {
     words
 }
 
-/// Серии `ours`, которые есть подряд и в `theirs`: пары (строка `ours`, первая строка
-/// `theirs`). Серия, где половина слов и больше — имена или числа, не в счёт.
+/// Runs of `ours` that are also in `theirs` in a row: pairs (line of `ours`, first line of
+/// `theirs`). A run where half of the words or more are names or numbers does not count.
 fn series(ours: &str, theirs: &str) -> Vec<(usize, usize)> {
     let theirs = series_words(theirs);
     let mut first = std::collections::HashMap::new();
@@ -1090,8 +1154,8 @@ fn series(ours: &str, theirs: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// Функция серий на синтетике: серия, вставленная в чужой текст, находится без учёта
-/// регистра и знаков; посторонний текст, серия через адрес и серии из имён и чисел — нет.
+/// The run function on synthetics: a run inserted into foreign text is found without case
+/// and punctuation; foreign text, a run through an address and runs of names and numbers are not.
 #[test]
 fn series_rules() {
     let foreign = "Alpha beta gamma delta epsilon zeta eta.\nTheta iota kappa lambda mu nu xi.\n";
@@ -1109,18 +1173,18 @@ fn series_rules() {
     assert_eq!(series(two, two), vec![(1, 1)]);
 }
 
-/// Справка против вывода `gs -h` — 0 серий (бриф П4, Т5). gs — путём и манифестом
-/// `gsref`, только на macOS; в сообщении — номера строк вывода gs, без их текста.
+/// The help against the `gs -h` output — 0 runs (brief P4, T5). gs — by the `gsref` path and
+/// manifest, only on macOS; the message has line numbers of the gs output, without their text.
 #[test]
 fn help_against_gs_help() {
     let skip =
         !cfg!(target_os = "macos") || std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1");
     if skip {
-        eprintln!("help_against_gs_help: пропуск — gs только на macOS");
+        eprintln!("help_against_gs_help: skipped — gs only on macOS");
         return;
     }
     let gs = std::path::Path::new(gsref::manifest::DEFAULT_GS);
-    gsref::manifest::verify(gs).expect("манифест gs");
+    gsref::manifest::verify(gs).expect("gs manifest");
     let o = std::process::Command::new(gs)
         .arg("-h")
         .current_dir(dir("help-gs"))
@@ -1128,18 +1192,18 @@ fn help_against_gs_help() {
         .env_remove("GS_OPTIONS")
         .env_remove("GS_DEVICE")
         .output()
-        .expect("запуск gs");
-    assert!(o.status.success(), "gs -h: код {:?}", o.status.code());
+        .expect("gs run");
+    assert!(o.status.success(), "gs -h: code {:?}", o.status.code());
     let found = series(&ifpdf::gs::help(), &String::from_utf8_lossy(&o.stdout));
     let lines: std::collections::BTreeSet<usize> = found.iter().map(|&(_, l)| l).collect();
     assert!(
         found.is_empty(),
-        "{} серий; строки вывода gs -h: {lines:?}",
+        "{} runs; lines of the gs -h output: {lines:?}",
         found.len()
     );
 }
 
-/// Ширина и высота (теги 256, 257) первого IFD классического TIFF `II`.
+/// Width and height (tags 256, 257) of the first IFD of a classic `II` TIFF.
 fn tiff_size(b: &[u8]) -> (u32, u32) {
     let u16_at = |i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
     let u32_at = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
@@ -1162,13 +1226,13 @@ fn tiff_size(b: &[u8]) -> (u32, u32) {
     (w, h)
 }
 
-/// Ключ не входа после первого входа не действует, как у gs (бриф П6а, п. 4; замер А,
-/// «П6, автор брифа»): в `plan.switches` не попадает; ключи входа — прежние.
+/// A non-input key after the first input has no effect, as in gs (brief P6a, item 4; measurement A,
+/// 'P6, brief author'): it does not get into `plan.switches`; the input keys are as before.
 #[test]
 fn p6a_switch_after_input() {
     let names = |line: &str| -> Vec<String> {
         plan_of(line)
-            .expect("план")
+            .expect("plan")
             .switches
             .into_iter()
             .map(|s| s.name)
@@ -1180,30 +1244,30 @@ fn p6a_switch_after_input() {
     for name in ["TIFFDateTime", "MaxSpots", "NoUserUnit"] {
         assert!(
             before.iter().any(|n| n == name),
-            "{name} до входа: {before:?}"
+            "{name} before the input: {before:?}"
         );
     }
     assert!(
         !after.iter().any(|n| n == "TIFFDateTime" || n == "MaxSpots"),
-        "нет действия после входа: {after:?}"
+        "no action after the input: {after:?}"
     );
     assert!(
         after.iter().any(|n| n == "NoUserUnit"),
-        "ключ входа: {after:?}"
+        "input key: {after:?}"
     );
-    // После входа ключ не применяется (бриф П6б, п. 1 (а); замер А).
+    // After an input the key is not applied (brief P6b, item 1 (a); measurement A).
     assert_eq!(
         code("-sDEVICE=jpeg -difPDFProof -dJPEGQ=10 -o o.jpg in.pdf -dJPEGQ=90"),
         "ok"
     );
-    // Ключи входа действуют на входы после них (замер А): 72 × 36, затем 144 × 72.
+    // Input keys apply to the inputs after them (measurement A): 72 × 36, then 144 × 72.
     let d = dir("p6a_after_input");
     let content = "0 0 0 1 k 0 0 36 36 re f";
     std::fs::write(
         d.join("u.pdf"),
         page_pdf(content, "", "/UserUnit 2", "", &[]),
     )
-    .expect("вход");
+    .expect("input");
     let args = [
         "-q",
         "-sDEVICE=tiff32nc",
@@ -1217,19 +1281,19 @@ fn p6a_switch_after_input() {
     ];
     let o = common::call(&common::bin(), &args, &d);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let size = |n: u32| tiff_size(&std::fs::read(d.join(format!("t{n}.tif"))).expect("кадр"));
+    let size = |n: u32| tiff_size(&std::fs::read(d.join(format!("t{n}.tif"))).expect("frame"));
     assert_eq!((size(1), size(2)), ((72, 36), (144, 72)));
 }
 
-/// Ключ устройства после первого входа не применяется, как у gs (бриф П6б, п. 1 (а); замер
-/// А): код 0, `Warning: switch.ignored` раз на имя, выход побайтно как без ключа; с
-/// `-difPDFStrict` — `switch.ignored`, код 1; ключ «не готово» и `-o` после входа — так же,
-/// `-o` только после входа — `output.none`.
+/// A device key after the first input is not applied, as in gs (brief P6b, item 1 (a); measurement
+/// A): code 0, `Warning: switch.ignored` once per name, the output byte for byte as without the
+/// key; with `-difPDFStrict` — `switch.ignored`, code 1; a 'not ready' key and `-o` after an input
+/// — the same, `-o` only after an input — `output.none`.
 #[test]
 fn p6b_switch_after_input() {
     let d = dir("p6b_after_input");
     let content = "0.2 0.4 0.6 0 k 0 0 36 36 re f";
-    std::fs::write(d.join("in.pdf"), page_pdf(content, "", "", "", &[])).expect("вход");
+    std::fs::write(d.join("in.pdf"), page_pdf(content, "", "", "", &[])).expect("input");
     let head = ["-sDEVICE=jpeg", "-difPDFProof", "-dJPEGQ=10", "-r36"];
     let run = |tail: &[&str]| {
         let _ = std::fs::remove_file(d.join("o.jpg"));
@@ -1248,9 +1312,9 @@ fn p6b_switch_after_input() {
     let (code1, err1, got) = run(&["-q", "-o", "o.jpg", "in.pdf", "-dJPEGQ=90", "-dJPEGQ=95"]);
     assert_eq!(code1, Some(0), "{err1}");
     assert_eq!(err1, "Warning: switch.ignored: -dJPEGQ=90\n");
-    assert!(got == want, "выход не как без ключа");
-    // Поддержанный ключ и `-o` после входа — так же; выход — по `-o` до входа. Ключи
-    // «не готово» после входа — `p6b_not_ready_after_input`.
+    assert!(got == want, "the output is not as without the key");
+    // A supported key and `-o` after an input — the same; the output is by `-o` before the input.
+    // 'Not ready' keys after an input — `p6b_not_ready_after_input`.
     let (code2, err2, got) = run(&["-q", "-o", "o.jpg", "in.pdf", "-dJPEGQ=90", "-o", "p.jpg"]);
     assert_eq!(code2, Some(0), "{err2}");
     assert_eq!(err2.matches("switch.ignored").count(), 2, "{err2}");
@@ -1261,21 +1325,21 @@ fn p6b_switch_after_input() {
         err3.starts_with("Error: switch.ignored: -dJPEGQ=90: "),
         "{err3}"
     );
-    assert!(got.is_none(), "файл записан");
+    assert!(got.is_none(), "file written");
     let (code4, err4, _) = run(&["-q", "in.pdf", "-o", "o.jpg"]);
     assert_eq!(code4, Some(1), "{err4}");
     assert!(err4.contains("Error: output.none: "), "{err4}");
-    let p = plan_of("-sDEVICE=nullpage a.pdf -sDEVICE=nullpage").expect("план");
+    let p = plan_of("-sDEVICE=nullpage a.pdf -sDEVICE=nullpage").expect("plan");
     assert_eq!(p.warnings, ["Warning: switch.ignored: -sDEVICE=nullpage"]);
 }
 
-/// Ключ «не готово» после входа (бриф П6б, п. 1 (а); ревью диффа П6б, п. 3) не
-/// применяется, как ключ устройства: до входа — `switch.not_ready`, после — план без ошибки,
-/// одно `switch.ignored`, ключи плана как без ключа; запуск — код 0, выход побайтно как без
-/// ключа. Откат: ключ после входа без `switch.ignored` только у классов, что действуют, —
-/// ключ «не готово» пропущен молча.
+/// A 'not ready' key after an input (brief P6b, item 1 (a); diff review P6b, item 3) is not
+/// applied, like a device key: before the input — `switch.not_ready`, after — the plan without an
+/// error, one `switch.ignored`, the plan keys as without the key; the run — code 0, the output byte
+/// for byte as without the key. Rollback: a key after an input without `switch.ignored` only for
+/// the classes that act — a 'not ready' key is skipped silently.
 ///
-/// S1-52 П1д–П3 (coordinator ruling, question 1): decision 7 makes the last
+/// S1-52 P1d–P3 (coordinator ruling, question 1): decision 7 makes the last
 /// `State::NotReady` rows ready. The table loop stays; the process part runs only when the
 /// class is not empty, since both the plan and the process read `KEYS` and take no row
 /// outside it.
@@ -1283,7 +1347,7 @@ fn p6b_switch_after_input() {
 fn p6b_not_ready_after_input() {
     use ifpdf::pdfwrite::keys::{KEYS, State};
     let base = "-sDEVICE=pdfwrite -o o.pdf a.pdf";
-    let want = format!("{:?}", plan_of(base).expect("план").switches);
+    let want = format!("{:?}", plan_of(base).expect("plan").switches);
     let mut tried = Vec::new();
     for key in KEYS.iter().filter(|k| k.state == State::NotReady) {
         for name in key.names {
@@ -1305,7 +1369,7 @@ fn p6b_not_ready_after_input() {
     };
     let d = dir("p6b_not_ready_after_input");
     let doc = page_pdf("0 0 0 1 k 0 0 9 9 re f", "", "", "", &[]);
-    std::fs::write(d.join("in.pdf"), doc).expect("вход");
+    std::fs::write(d.join("in.pdf"), doc).expect("input");
     let run = |tail: &[&str]| {
         let _ = std::fs::remove_file(d.join("o.pdf"));
         let mut args = vec!["-q", "-sDEVICE=pdfwrite", "-o", "o.pdf", "in.pdf"];
@@ -1322,15 +1386,16 @@ fn p6b_not_ready_after_input() {
     let (code1, err1, got) = run(&[&raw]);
     assert_eq!(code1, Some(0), "{err1}");
     assert_eq!(err1, format!("Warning: switch.ignored: {raw}\n"));
-    assert!(got == want, "{raw}: выход не как без ключа");
+    assert!(got == want, "{raw}: the output is not as without the key");
 }
 
-/// Знак `*` в имени выхода (бриф П6б, п. 1 (в); замер Д2): отказ `output.name` до записи
-/// только при двух `*` подряд после замены номера на `*`, у `pdfwrite` — только с номером;
-/// `-dNOSAFER` до входа снимает отказ (замер Д3). Прочие `*` пишутся.
+/// The `*` character in the output name (brief P6b, item 1 (v); measurement D2): the `output.name`
+/// refusal before writing only for two `*` in a row after the number is replaced by `*`, for
+/// `pdfwrite` — only with the number; `-dNOSAFER` before the input lifts the refusal (measurement
+/// D3). Other `*` are written.
 #[test]
 fn p6b_output_stars() {
-    let parsed = |raw: &str| match output::parse(raw).expect("шаблон") {
+    let parsed = |raw: &str| match output::parse(raw).expect("template") {
         Output::File(t) => t,
         Output::Stdout => panic!("{raw}"),
     };
@@ -1374,9 +1439,10 @@ fn p6b_output_stars() {
         d.join("in.pdf"),
         page_pdf("0 0 0 1 k 0 0 9 9 re f", "", "", "", &[]),
     )
-    .expect("вход");
-    // В Windows знак `*` в имени файла и папки запрещён: папка `d*x` и выходы с `*` в имени
-    // на диске — только в Unix. Отказ `output.name` — до записи, его проверяем на всех ОС.
+    .expect("input");
+    // On Windows the `*` character in a file and folder name is forbidden: the folder `d*x` and
+    // outputs with `*` in the name on disk — only on Unix. The `output.name` refusal is before
+    // writing, we check it on all OSes.
     let star_names = cfg!(unix);
     let devices = [
         ("png16m", "png", "-difPDFProof"),
@@ -1393,7 +1459,7 @@ fn p6b_output_stars() {
                 dirs.push(out.join("d*x"));
             }
             for dir in &dirs {
-                std::fs::create_dir_all(dir).expect("папки");
+                std::fs::create_dir_all(dir).expect("folders");
             }
             let dev = format!("-sDEVICE={device}");
             let input = d.join("in.pdf");
@@ -1405,13 +1471,13 @@ fn p6b_output_stars() {
                 "-r9",
                 "-o",
                 &raw,
-                input.to_str().expect("путь"),
+                input.to_str().expect("path"),
             ];
             let o = common::call(&common::bin(), &args, &out);
             let mut files: Vec<String> = Vec::new();
             for dir in dirs {
-                for e in std::fs::read_dir(dir).expect("папка") {
-                    let name = e.expect("файл").file_name().into_string().expect("UTF-8");
+                for e in std::fs::read_dir(dir).expect("folder") {
+                    let name = e.expect("file").file_name().into_string().expect("UTF-8");
                     if name != "d*x" {
                         files.push(name);
                     }
@@ -1437,7 +1503,7 @@ fn p6b_output_stars() {
                 assert!(!files.is_empty(), "{device} {pattern} -dNOSAFER");
             }
         }
-        // `pdfwrite` без отказа пишет `a**.pdf` — имя с `*`.
+        // `pdfwrite` without the refusal writes `a**.pdf` — a name with `*`.
         if device != "pdfwrite" || star_names {
             let (code, err, _) = run("a**.x", "-dSAFER");
             let want = if device == "pdfwrite" { 0 } else { 1 };
@@ -1454,8 +1520,8 @@ fn p6b_output_stars() {
     }
 }
 
-/// Преобразование типа в операнде не задаёт код `-c`: код — по оператору после него (бриф
-/// П6а, п. 5; К11, строка 11 — пример `VectorDevices.html`).
+/// A type conversion in the operand does not set the `-c` code: the code is by the operator after
+/// it (brief P6a, item 5; K11, row 11 — the `VectorDevices.html` example).
 #[test]
 fn p6a_dash_c_operand() {
     let c = |text: &str| ps::classify(&[text.to_owned()]).unwrap_err().code;

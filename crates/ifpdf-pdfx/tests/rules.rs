@@ -1,6 +1,6 @@
-//! Полнота таблицы правил (бриф, П1б «Тест полноты»): множество id `RULES` = множество id
-//! `requirements.md` разделов 1–4 без строк «оч.»; статус — по строкам; пункты по частям —
-//! по разделам.
+//! Completeness of the rule table (brief, P1b 'Completeness test'): the set of `RULES` ids = the
+//! set of ids of `requirements.md` sections 1–4 without the 'queued' rows; the status is by rows;
+//! the clauses by parts are by sections.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_conform::Status;
@@ -70,7 +70,7 @@ fn ids_match_requirements() {
     let table: BTreeSet<&str> = RULES.iter().map(|(rule, _)| rule.id).collect();
     let wanted: BTreeSet<&str> = rows.keys().map(String::as_str).collect();
     assert_eq!(table, wanted);
-    assert_eq!(table.len(), RULES.len(), "повтор id в RULES");
+    assert_eq!(table.len(), RULES.len(), "repeated id in RULES");
     assert_eq!(table.len(), 109);
 }
 
@@ -132,7 +132,7 @@ fn clauses_cover_sections() {
             for part in parts {
                 assert!(
                     rule.clause(part).is_some(),
-                    "{} без пункта {}",
+                    "{} without a clause {}",
                     rule.id,
                     part.name
                 );

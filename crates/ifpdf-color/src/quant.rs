@@ -20,13 +20,13 @@ pub enum Intent {
     AbsoluteColorimetric,
 }
 
-/// Узлы кривой серого y₀…y₄₈, Relative и Absolute (§4.4, таблица «Узлы»).
+/// The nodes of the gray curve y₀…y₄₈, Relative and Absolute (§4.4, the table 'Nodes').
 ///
-/// Происхождение: замер выхода эталона — Ghostscript 10.08.0 с внутренними профилями,
-/// все 65 536 входов u на путях K и C (`research/23` §4.4); повторять измеренную кривую
-/// решил координатор 2026-11-28 (бриф S1-14, Р9). Это не данные профилей. Узлы 8 и 40
-/// замером не различимы (54612 или 54613, 10920 или 10921) и дают тот же выход на всех
-/// входах; здесь — меньшие, как в §4.4.
+/// Origin: a measurement of the reference output — Ghostscript 10.08.0 with internal profiles, all
+/// 65 536 inputs u on the paths K and C (`research/23` §4.4); to repeat the measured curve was
+/// decided by the coordinator 2026-11-28 (brief S1-14, R9). This is not profile data. Nodes 8 and
+/// 40 are not distinguishable by the measurement (54612 or 54613, 10920 or 10921) and give the same
+/// output on all inputs; here — the smaller ones, as in §4.4.
 const RELATIVE: [u16; 49] = [
     65535, 64170, 62804, 61439, 60074, 58708, 57343, 55978, 54612, 53247, 51882, 50517, 49151,
     47785, 46420, 45054, 43689, 42324, 40958, 39593, 38228, 36862, 35497, 34132, 32767, 31402,
@@ -34,7 +34,7 @@ const RELATIVE: [u16; 49] = [
     12286, 10920, 9555, 8190, 6825, 5459, 4094, 2729, 1363, 0,
 ];
 
-/// Узлы кривой серого y₀…y₄₈, Perceptual и Saturation (§4.4; происхождение — как у
+/// The nodes of the gray curve y₀…y₄₈, Perceptual and Saturation (§4.4; the origin — as for
 /// [`RELATIVE`]).
 const PERCEPTUAL: [u16; 49] = [
     65307, 63947, 62586, 61225, 59865, 58504, 57144, 55783, 54422, 53062, 51701, 50341, 48980,

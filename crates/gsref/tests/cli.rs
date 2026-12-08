@@ -1,5 +1,5 @@
-//! A4: интеграционные тесты бинарника `gsref` (`CARGO_BIN_EXE_gsref`, окружение —
-//! через `Command::env`).
+//! A4: integration tests of the `gsref` binary (`CARGO_BIN_EXE_gsref`, the environment through
+//! `Command::env`).
 mod common;
 
 use std::fs;
@@ -27,7 +27,7 @@ fn text(output: &Output) -> String {
     )
 }
 
-/// Список из одного входа.
+/// A list of one input.
 fn list(temp: &Temp, name: &str, pdf: &[u8]) -> PathBuf {
     let path = temp.path(&format!("src/{name}.pdf"));
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -56,7 +56,7 @@ fn bad_arguments_exit_two() {
         vec![
             "run", "--list", "x.tsv", "--side", "preview", "--dpi", "72,72",
         ],
-        // П5а: `--pdfe` снят, `--engine` без файла — ошибка с подсказкой сборки.
+        // P5a: `--pdfe` removed, `--engine` without a file is an error with a build hint.
         vec!["run", "--list", "x.tsv", "--side", "preview", "--pdfe", "x"],
         vec!["ref", "--list", "x.tsv", "--aa", "4"],
     ] {
@@ -68,8 +68,9 @@ fn bad_arguments_exit_two() {
     assert!(text(&help).contains("gsref run"));
 }
 
-/// `GS_OPTIONS=-dGraphicsAlphaBits=4` в окружении `gsref` эталон не меняет: на странице
-/// с линией gs с этой переменной даёт другой растр (ревьюер М4), стенд — тот же.
+/// `GS_OPTIONS=-dGraphicsAlphaBits=4` in the environment of `gsref` does not change the reference:
+/// on a page with a line gs with this variable gives a different raster (reviewer M4), the stand
+/// gives the same one.
 #[test]
 fn gs_options_in_environment_do_not_leak() {
     if !gs_ready("gs_options_in_environment_do_not_leak") {
@@ -78,7 +79,7 @@ fn gs_options_in_environment_do_not_leak() {
     let temp = Temp::new("gsopt");
     let pdf = pdf(&["0 0 0 1 K 2 w 10 10 m 60 60 l S\n"], 80, 80, &[]);
     let list = list(&temp, "line", &pdf);
-    // Без стенда переменная меняет выход gs.
+    // Without the stand the variable changes the output of gs.
     let direct = |with: bool, out: &str| {
         let mut command = Command::new(GS);
         command.args([
@@ -128,8 +129,8 @@ fn gs_options_in_environment_do_not_leak() {
     assert_eq!(hashes("with", true), hashes("without", false));
 }
 
-/// `--gs` — обёртка `exec /opt/homebrew/bin/gs "$@"`: путь и sha256 другие — код 2 и
-/// шаги восстановления в выводе.
+/// `--gs` is a wrapper `exec /opt/homebrew/bin/gs "$@"`: the path and sha256 are different — code 2
+/// and recovery steps in the output.
 #[test]
 fn wrapper_gs_is_refused() {
     if !gs_ready("wrapper_gs_is_refused") {
@@ -168,8 +169,8 @@ fn wrapper_gs_is_refused() {
     assert!(!temp.path("cache").exists());
 }
 
-/// Пластины `tiffsep` 72 dpi входа `pdf` из кеша `ref` → файлы стороны `dir` под
-/// sha256 входа `under` (Р6: `p(Cyan).tif` …).
+/// `tiffsep` plates 72 dpi of the input `pdf` from the cache `ref` → side files `dir` under the
+/// sha256 of the input `under` (R6: `p(Cyan).tif` …).
 fn side_from(temp: &Temp, name: &str, pdf: &[u8], under: &[u8], root: &Path) {
     let list = list(temp, name, pdf);
     let cache = temp.path("cache");
@@ -208,8 +209,8 @@ fn side_from(temp: &Temp, name: &str, pdf: &[u8], under: &[u8], root: &Path) {
     }
 }
 
-/// Сторона `dir` на парах З7 при `--dpi 72`: равные — 0; линия 2 px против 1 px — 1;
-/// сдвиг на 1 px — 0. Два `report.json` одних данных побайтно равны.
+/// Side `dir` on the pairs Z7 at `--dpi 72`: equal — 0; a line of 2 px against 1 px — 1; a shift by
+/// 1 px — 0. Two `report.json` of the same data are byte-for-byte equal.
 #[test]
 fn dir_side_exit_codes() {
     if !gs_ready("dir_side_exit_codes") {
@@ -260,14 +261,14 @@ fn dir_side_exit_codes() {
         assert_eq!(page["verdict"], verdict, "{name}");
         assert_eq!(page["only_72dpi"], verdict == "tolerance");
     }
-    // Тот же прогон ещё раз — `report.json` побайтно равен.
+    // The same run once more — `report.json` is byte-for-byte equal.
     let (again, _) = run("out-moved-2");
     assert_eq!(again, 0);
     assert_eq!(
         fs::read(temp.path("out-moved/report.json")).unwrap(),
         fs::read(temp.path("out-moved-2/report.json")).unwrap()
     );
-    // Сторона без каталога страницы — отказ стороны, код 1.
+    // A side without a page directory is a side refusal, code 1.
     fs::remove_dir_all(&root).unwrap();
     let (missing, said) = run("out-missing");
     assert_eq!(missing, 1, "{said}");
@@ -277,7 +278,7 @@ fn dir_side_exit_codes() {
     );
 }
 
-/// Файл `NOT_READY` в каталоге страницы стороны `dir` при `--dpi 72` — «не умеем», код 4.
+/// A file `NOT_READY` in the page directory of side `dir` at `--dpi 72` — 'not ready', code 4.
 #[test]
 fn not_ready_exit_four() {
     if !gs_ready("not_ready_exit_four") {
@@ -315,8 +316,8 @@ fn not_ready_exit_four() {
     assert_eq!(dpi["code"], "текст — R8");
 }
 
-/// `broken_info.pdf`: эталон есть, `gs_complaint` — да; `Producer` нет ни в кеше, ни в
-/// отчёте.
+/// `broken_info.pdf`: the reference exists, `gs_complaint` — yes; `Producer` is neither in the
+/// cache nor in the report.
 #[test]
 fn complaint_reaches_report_without_text() {
     if !gs_ready("complaint_reaches_report_without_text") {
@@ -349,9 +350,9 @@ fn complaint_reaches_report_without_text() {
     assert!(!text(&output).to_ascii_lowercase().contains("producer"));
 }
 
-/// Пример ревьюера `e6` (ревью диффа, решение координатора 3): плашка `BLACK` рядом с
-/// процессной `Black` — у стороны `dir` файлы `p(Black).tif` и `s1(BLACK).tif`, имена
-/// законны, итог «совпал».
+/// The reviewer's example `e6` (diff review, coordinator's decision 3): the spot colourant `BLACK`
+/// next to the process one `Black` — side `dir` has files `p(Black).tif` and `s1(BLACK).tif`, the
+/// names are legal, the result is 'match'.
 #[test]
 fn dir_side_accepts_case_twins() {
     if !gs_ready("dir_side_accepts_case_twins") {
@@ -413,8 +414,8 @@ fn dir_side_accepts_case_twins() {
     assert_eq!(report(&run_out)["pages"][0]["verdict"], "match");
 }
 
-/// Вход без метки с длинным кириллическим путём: имя вырезки — 12 знаков sha256, а не
-/// путь в `%XX` (иначе `File name too long`).
+/// An input without a label with a long Cyrillic path: the name of the excerpt is 12 characters of
+/// the sha256, not the path in `%XX` (otherwise `File name too long`).
 #[test]
 fn crop_name_without_label() {
     if !gs_ready("crop_name_without_label") {
@@ -456,8 +457,8 @@ fn crop_name_without_label() {
     assert_eq!(crops, [format!("{short}-p1-r72-3-0.png")]);
 }
 
-/// П5а: `--side preview` без бинарника движка — код 2 и подсказка сборки.
-/// `gsref run` считает эталон только на macOS: на других системах отказ `platform` раньше.
+/// P5a: `--side preview` without the engine binary — code 2 and a build hint. `gsref run` computes
+/// the reference only on macOS: on other systems a `platform` refusal comes earlier.
 #[cfg(target_os = "macos")]
 #[test]
 fn preview_side_needs_engine_binary() {
@@ -484,7 +485,7 @@ fn preview_side_needs_engine_binary() {
     );
 }
 
-/// П5а, Р8: аргументы стороны `preview` по рецепту — бокс, аннотации, сглаживание.
+/// P5a, R8: the arguments of side `preview` by the recipe — box, annotations, anti-aliasing.
 #[test]
 fn preview_side_arguments() {
     use gsref::recipe::{Annots, PageBox};
@@ -527,8 +528,9 @@ fn preview_side_arguments() {
     }
 }
 
-/// П5а, Р8: команда стороны — без `GS_OPTIONS`, `GS_DEVICE`; относительные вход и движок —
-/// абсолютные; рабочая папка — папка вызова; отказ — по последней строке stderr.
+/// P5a, R8: the command of the side — without `GS_OPTIONS`, `GS_DEVICE`; a relative input and
+/// engine become absolute; the working directory is the directory of the call; a refusal — by the
+/// last line of stderr.
 #[test]
 fn preview_side_command_and_refusal() {
     use gsref::side::{Preview, RefusalKind};
@@ -559,7 +561,7 @@ fn preview_side_command_and_refusal() {
     let last = command.get_args().last().unwrap();
     assert_eq!(Path::new(last), cwd.join("corpus/a.pdf"));
     assert_eq!(command.get_current_dir(), Some(dir.as_path()));
-    // «Не умеем» — без префикса `<вход>: page N: ` вызова (ревью диффа П5а, п. 2).
+    // 'Not ready' — without the prefix `<input>: page N: ` of the call (diff review P5a, item 2).
     let a = Path::new("/c/a.pdf");
     let not_ready = Preview::refusal(
         "Processing pages 1 through 1.\nError: render.not_ready: /c/a.pdf: page 1: R11+ (1)\n",

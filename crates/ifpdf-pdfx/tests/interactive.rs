@@ -1,5 +1,6 @@
-//! Действия, презентации и XFA П3б (бриф S1-53 П3б, проверки 2, 3е): 15930-7 §6.18, 6.22,
-//! 6.26. Пары — Принцип (а): правила `error` мутации минус правила базы = E_r.
+//! Actions, presentations and XFA of P3b (brief S1-53 P3b, checks 2, 3e): 15930-7 §6.18, 6.22,
+//! 6.26. Pairs — Principle (a): rules with an `error` in the mutation minus those of the base =
+//! E_r.
 use std::collections::BTreeSet;
 
 use ifpdf_conform::{Level, Report};
@@ -21,7 +22,7 @@ fn errors(report: &Report) -> BTreeSet<&'static str> {
         .collect()
 }
 
-/// Пара: E_r = правила `error` мутации минус правила базы.
+/// Pair: E_r = rules with an `error` in the mutation minus the rules of the base.
 #[track_caller]
 fn pair(base: &Base, expected: &[&str], mutate: impl Fn(&mut Base)) -> Report {
     let before = base.report(Some(&X4));
@@ -46,7 +47,7 @@ fn count(report: &Report, rule: &str) -> usize {
     report.findings.iter().filter(|f| f.rule == rule).count()
 }
 
-/// База: ссылка 10 на странице, каталог без действий.
+/// Base: link 10 on the page, a catalog without actions.
 fn link() -> Base {
     let mut b = Base::x4();
     b.page.push_str(" /Annots [10 0 R]");
@@ -70,7 +71,7 @@ fn catalog(m: &mut Base, add: &str) {
     );
 }
 
-/// Закладки: корень 11, элементы `items` с номера 12.
+/// Bookmarks: root 11, the `items` elements from number 12.
 fn outlines(m: &mut Base, items: &[&str]) {
     catalog(m, "/Outlines 11 0 R");
     let last = 11 + items.len();
@@ -87,7 +88,7 @@ fn outlines(m: &mut Base, items: &[&str]) {
 #[test]
 fn actions() {
     let b = link();
-    // 2. Действия (Т15).
+    // 2. Actions (T15).
     pair(&b, &[ACTIONS], |m| {
         annot(m, "/A << /S /URI /URI (http://x) >>")
     });
@@ -121,8 +122,8 @@ fn actions() {
         "{:#?}",
         report.findings
     );
-    // Не действия. Откат 2 (`/Dest`, `/OpenAction` массивом), откат 14 (`/Next` закладки),
-    // откат 17 (ссылка на `null`).
+    // Not actions. Rollback 2 (`/Dest`, `/OpenAction` as an array), rollback 14 (`/Next` of a
+    // bookmark), rollback 17 (a reference to `null`).
     pair(&b, &[], |m| annot(m, "/Dest [3 0 R /Fit]"));
     pair(&b, &[], |m| catalog(m, "/OpenAction [3 0 R /Fit]"));
     let mut movie = Base::x4();
@@ -158,8 +159,8 @@ fn actions() {
 
 #[test]
 fn exemption() {
-    // 3е. `/S /JavaScript` только из потока вида виджета: 6.2, абз. 1 действия не освобождает.
-    // Откат 5.
+    // 3e. `/S /JavaScript` only from the stream of a widget appearance: 6.2, paragraph 1 does not
+    // exempt an action. Rollback 5.
     let w = widget_gs();
     pair(&w, &[ACTIONS], |m| {
         swap(
@@ -203,7 +204,7 @@ fn xfa() {
     });
 }
 
-/// Пары презентаций и XFA с veraPDF `--flavour 2b` (проверка 8), база [`link`].
+/// Pairs of presentations and XFA with veraPDF `--flavour 2b` (check 8), base [`link`].
 const VERA_CASES: [VeraCase; 3] = [
     VeraCase {
         name: "alternate_presentations",
@@ -225,7 +226,7 @@ const VERA_CASES: [VeraCase; 3] = [
     },
 ];
 
-/// 8. Принцип (д): синтетика П3б.
+/// 8. Principle (d): synthetics of P3b.
 #[test]
 fn verapdf_agrees_on_p3b_pairs() {
     verapdf_agrees("p3b-interactive", &link(), &VERA_CASES);

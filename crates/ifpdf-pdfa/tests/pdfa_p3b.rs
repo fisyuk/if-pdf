@@ -1,11 +1,11 @@
-//! Font rules of П3б (S1-60-P3b, K1) on synthetic files of parts 1–3; cases —
+//! Font rules of P3b (S1-60-P3b, K1) on synthetic files of parts 1–3; cases —
 //! `docs/tasks/S1-60-P3b/cases.md`.
 //!
-//! Relation 1: the violated rules of all landings П3а-1а…П3б equal the case targets (rules
-//! with status `Checked` are compared; ids outside `DONE` are skipped). Relation 2: the
-//! same as veraPDF 1.30.4 (`PDFE_VERAPDF`), except T-lines; "not checked" is not compared.
-//! The veraPDF outcome on the font clauses and the disagreements of the П3б targets with it
-//! are printed for `measurements.md`.
+//! Relation 1: the violated rules of all landings P3a-1a…P3b equal the case targets (rules with
+//! status `Checked` are compared; ids outside `DONE` are skipped). Relation 2: the same as veraPDF
+//! 1.30.4 (`PDFE_VERAPDF`), except T-lines; "not checked" is not compared. The veraPDF outcome on
+//! the font clauses and the disagreements of the P3b targets with it are printed for
+//! `measurements.md`.
 mod common;
 
 use std::collections::BTreeSet;
@@ -767,7 +767,7 @@ fn cases() -> Vec<Case> {
     all
 }
 
-/// Compared rules of a part: landings П3а-1а…П3б with status `Checked`.
+/// Compared rules of a part: landings P3a-1a…P3b with status `Checked`.
 fn compared(part: &'static Part) -> Vec<&'static str> {
     RULES
         .iter()
@@ -778,7 +778,7 @@ fn compared(part: &'static Part) -> Vec<&'static str> {
         .collect()
 }
 
-/// Rules of П3б of a part (all, also outside `DONE`).
+/// Rules of P3b of a part (all, also outside `DONE`).
 fn fonts(part: &'static Part) -> Vec<&'static str> {
     RULES
         .iter()
@@ -961,7 +961,7 @@ fn verapdf_agrees_on_p3b_rules() {
                 let target = case.targets[index].contains(&rule);
                 if target != theirs {
                     println!(
-                        "П3б target {} {} {rule}: target {target}, veraPDF {theirs}",
+                        "P3b target {} {} {rule}: target {target}, veraPDF {theirs}",
                         part.name, case.name
                     );
                 }
@@ -1005,9 +1005,9 @@ fn verapdf_agrees_on_p3b_rules() {
     );
 }
 
-/// K2: the П3б findings on `full.pdf` are those of veraPDF 1.30.4 (`measurements.md`,
-/// step 4: its non-embedded font, as the S1-60 design expects), and no checked П3б rule
-/// is "not checked" (ids out of `DONE` are "not checked" by design).
+/// K2: the P3b findings on `full.pdf` are those of veraPDF 1.30.4 (`measurements.md`, step 4: its
+/// non-embedded font, as the S1-60 design expects), and no checked P3b rule is "not checked" (ids
+/// out of `DONE` are "not checked" by design).
 #[test]
 fn full_pdf_has_the_p3b_findings_of_verapdf() {
     for (part, want) in PARTS
@@ -1043,7 +1043,7 @@ fn full_pdf_has_the_p3b_findings_of_verapdf() {
     }
 }
 
-/// K7: the check leaves the document as it was (as in П3а-1б).
+/// K7: the check leaves the document as it was (as in P3a-1b).
 #[test]
 fn check_does_not_change_the_document() {
     use ifpdf_conform::Options;

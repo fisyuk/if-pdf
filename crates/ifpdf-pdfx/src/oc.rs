@@ -1,6 +1,6 @@
-//! Optional content configurations (brief S1-53 П3в–П6, A5): 15930-7 §6.24. The
-//! configurations are `/D` and each element of `/Configs` of the catalog's `/OCProperties`,
-//! read through `Document::get`; no `/OCProperties` — no findings.
+//! Optional content configurations (brief S1-53 P3v–P6, A5): 15930-7 §6.24. The configurations are
+//! `/D` and each element of `/Configs` of the catalog's `/OCProperties`, read through
+//! `Document::get`; no `/OCProperties` — no findings.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_conform::{Cause, Collector, Level, Place};

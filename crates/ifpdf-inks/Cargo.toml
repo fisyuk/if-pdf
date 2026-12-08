@@ -7,7 +7,7 @@ publish.workspace = true
 license.workspace = true
 description = "Native PDF ink manager: list of inks, replacing a spot ink with process, walk and edit of ink name places in all objects"
 
-# Синтетика критерия сверки `plates --compare` (ревью диффа посадки 2, ч. 4) — тестом.
+# Synthetic data of the comparison criterion of `plates --compare` (diff review of part 2, item 4) — by a test.
 [[example]]
 name = "plates"
 test = true

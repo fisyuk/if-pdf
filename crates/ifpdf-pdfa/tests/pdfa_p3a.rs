@@ -1,10 +1,10 @@
-//! Правила П3а-1а (проход содержимого и лексика потоков; бриф S1-60 П3а-1а, проверка 1):
-//! операторы вне табл. A.1 ISO 32000-1, вложенность `q` (Т43), явный `/Resources` (Т47),
-//! фильтры встроенных изображений (Т45) и Т27 в операндах потоков — на синтетике частей 1–3.
+//! The P3a-1a rules (content pass and stream lexis; brief S1-60 P3a-1a, check 1): operators outside
+//! Table A.1 of ISO 32000-1, `q` nesting (T43), an explicit `/Resources` (T47), inline image
+//! filters (T45) and T27 in stream operands — on synthetics of parts 1–3.
 //!
-//! Отношение 1: нарушенные правила П3а-1а и Т27 = цели случая. Отношение 2: то же, что
-//! у veraPDF 1.30.4 (`PDFE_VERAPDF`), кроме пар Т-строк (`exceptions`); «не проверено»
-//! не сравнивается. Итог veraPDF по пунктам случая печатается для `measurements.md`.
+//! Relation 1: the violated P3a-1a rules and T27 = the targets of the case. Relation 2: the same as
+//! for veraPDF 1.30.4 (`PDFE_VERAPDF`), except the pairs of T rows (`exceptions`); 'unchecked' is
+//! not compared. The veraPDF total by the items of the case is printed for `measurements.md`.
 mod common;
 
 use std::collections::BTreeSet;
@@ -18,34 +18,34 @@ use ifpdf_pdfa::{A1B, A2B, A3B, RULES, check, check_bytes};
 
 const PARTS: [&Part; 3] = [&A1B, &A2B, &A3B];
 
-/// Группа правил случая; хвост id — по части.
+/// A group of rules of the case; the id tail is by part.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum G {
-    /// Оператор вне табл. A.1.
+    /// An operator outside Table A.1.
     Op,
-    /// `q` глубже 28.
+    /// `q` deeper than 28.
     Q,
-    /// Нет своего `/Resources` при ссылках (ч.2/3).
+    /// No own `/Resources` with references (parts 2/3).
     Res,
-    /// Фильтр встроенного изображения.
+    /// An inline image filter.
     Inl,
-    /// Нечётная шестнадцатеричная строка.
+    /// An odd hexadecimal string.
     HexOdd,
-    /// Символ вне шестнадцатеричных.
+    /// A character outside the hexadecimal ones.
     HexBad,
-    /// Целое вне пределов.
+    /// An integer out of range.
     Int,
-    /// Вещественное вне пределов (ч.1 > 32 767, ч.2/3 > 3,403·10³⁸).
+    /// A real out of range (part 1 > 32,767, parts 2/3 > 3.403·10³⁸).
     Real,
-    /// Строка длиннее предела (ч.1 65 535, ч.2/3 32 767).
+    /// A string longer than the limit (part 1 65,535, parts 2/3 32,767).
     Str,
-    /// Имя длиннее 127 байт.
+    /// A name longer than 127 bytes.
     Name,
-    /// Массив больше 8 191 элемента (только ч.1).
+    /// An array of more than 8,191 elements (part 1 only).
     Arr,
-    /// Словарь больше 4 095 пар (только ч.1).
+    /// A dictionary of more than 4,095 pairs (part 1 only).
     Dict,
-    /// Вещественное ближе к 0, чем 1,175·10⁻³⁸ (только ч.2/3).
+    /// A real closer to 0 than 1.175·10⁻³⁸ (parts 2/3 only).
     Small,
 }
 
@@ -78,7 +78,7 @@ fn tail(group: G, number: u8) -> Option<&'static str> {
     })
 }
 
-/// Правила Т27 части (хвосты): шестнадцатеричные строки и пределы лексем строки 10.
+/// The T27 rules of the part (tails): hexadecimal strings and the token limits of row 10.
 fn t27(number: u8) -> &'static [&'static str] {
     if number == 1 {
         &[
@@ -95,7 +95,7 @@ fn t27(number: u8) -> &'static [&'static str] {
 struct Case {
     name: &'static str,
     file: Vec<u8>,
-    /// Группы по частям 1, 2, 3.
+    /// Groups by parts 1, 2, 3.
     groups: [Vec<G>; 3],
 }
 
@@ -103,8 +103,8 @@ fn all(groups: &[G]) -> [Vec<G>; 3] {
     [groups.to_vec(), groups.to_vec(), groups.to_vec()]
 }
 
-/// Шрифт Type 3 (5) с глифами `a` (6) и `b` (7); `dict` — добавка словаря шрифта; на
-/// странице показан только `a`.
+/// A Type 3 font (5) with glyphs `a` (6) and `b` (7); `dict` is an addition to the font dictionary;
+/// only `a` is shown on the page.
 fn type3(dict: &str, a: &[u8], b: &[u8]) -> Vec<u8> {
     page(
         "/Font << /T3 5 0 R >>",
@@ -123,7 +123,7 @@ fn type3(dict: &str, a: &[u8], b: &[u8]) -> Vec<u8> {
     )
 }
 
-/// LZW (EarlyChange 1) одного байта 0: коды 256, 0, 257 по 9 бит.
+/// LZW (EarlyChange 1) of one byte 0: codes 256, 0, 257 of 9 bits each.
 const LZW_ZERO: &[u8] = b"\x80\x00\x20\x20";
 
 fn inline(filter: &str, data: &[u8]) -> Vec<u8> {
@@ -136,7 +136,7 @@ fn inline(filter: &str, data: &[u8]) -> Vec<u8> {
 fn cases() -> Vec<Case> {
     let q = |n: usize| format!("{}{}", rep("q", n), rep("Q", n)).into_bytes();
     let mut list = vec![
-        // Т43.
+        // T43.
         Case {
             name: "q28",
             file: page("", &q(28), vec![]),
@@ -183,7 +183,7 @@ fn cases() -> Vec<Case> {
             file: page("", format!("Q Q {}", rep("q", 29)).as_bytes(), vec![]),
             groups: all(&[G::Q]),
         },
-        // Т47.
+        // T47.
         Case {
             name: "pages_resources_gs",
             file: file(
@@ -276,7 +276,7 @@ fn cases() -> Vec<Case> {
             ),
             groups: all(&[]),
         },
-        // Операторы.
+        // Operators.
         Case {
             name: "ps",
             file: page("", b"(x) PS", vec![]),
@@ -302,7 +302,7 @@ fn cases() -> Vec<Case> {
             file: page("", b"0 g stream endobj", vec![]),
             groups: all(&[G::Op]),
         },
-        // Т45.
+        // T45.
         Case {
             name: "inline_lzw",
             file: page("", &inline("/F /LZW", LZW_ZERO), vec![]),
@@ -318,7 +318,7 @@ fn cases() -> Vec<Case> {
             file: page("", &inline("/F /Foo", b"\x00"), vec![]),
             groups: [vec![], vec![G::Inl], vec![G::Inl]],
         },
-        // Т27.
+        // T27.
         Case {
             name: "hex_odd_operand",
             file: page("", b"/Span << /ActualText <ABC> >> BDC EMC", vec![]),
@@ -404,7 +404,7 @@ fn cases() -> Vec<Case> {
             ),
             groups: [vec![], vec![G::Small], vec![G::Small]],
         },
-        // Хвост `ID…EI` не лексемы (ревью диффа П3а-1а, п. 3): `<A(` — данные изображения.
+        // The tail `ID…EI` is not tokens (diff review of P3a-1a, item 3): `<A(` is image data.
         Case {
             name: "inline_tail_not_lexed",
             file: page("", b"BI /W 3 /H 1 /CS /G /BPC 8 ID <A(\nEI 0 g", vec![]),
@@ -415,7 +415,7 @@ fn cases() -> Vec<Case> {
             file: page("", format!("/{} MP", "a".repeat(128)).as_bytes(), vec![]),
             groups: all(&[G::Name]),
         },
-        // Т46.
+        // T46.
         Case {
             name: "type3_unshown_ps",
             file: type3("/Resources << >>", b"1000 0 d0", b"1000 0 d0 (x) PS"),
@@ -445,7 +445,7 @@ fn cases() -> Vec<Case> {
             ),
             groups: all(&[G::Q]),
         },
-        // Т25: непечатная аннотация.
+        // T25: a non-printed annotation.
         Case {
             name: "hidden_annotation_ps",
             file: annotated(
@@ -455,7 +455,7 @@ fn cases() -> Vec<Case> {
             ),
             groups: all(&[]),
         },
-        // Т3: форма без `Do`.
+        // T3: a form without `Do`.
         Case {
             name: "unused_form_ps",
             file: page(
@@ -466,14 +466,14 @@ fn cases() -> Vec<Case> {
             groups: all(&[]),
         },
     ];
-    // Ч.1 без 6.2.2-2: группа `Res` у неё пуста.
+    // Part 1 without 6.2.2-2: its `Res` group is empty.
     for case in &mut list {
         case.groups[0].retain(|group| *group != G::Res);
     }
     list
 }
 
-/// Сравниваемые правила части: П3а-1а (проверяемые) и Т27 (хвосты).
+/// The compared rules of the part: P3a-1a (checked) and T27 (tails).
 fn compared(part: &'static Part) -> Vec<&'static str> {
     let number = part_number(part);
     let mut out: Vec<&'static str> = RULES
@@ -486,7 +486,7 @@ fn compared(part: &'static Part) -> Vec<&'static str> {
     out
 }
 
-/// Наши нарушенные сравниваемые правила (хвосты), без «не проверено».
+/// Our violated compared rules (tails), without 'unchecked'.
 fn ours(report: &Report, part: &'static Part) -> BTreeSet<String> {
     let rules = compared(part);
     report
@@ -508,7 +508,7 @@ fn expected(case: &Case, index: usize) -> BTreeSet<String> {
         .collect()
 }
 
-/// Случаи, где `each_operator` отказывает на операнде (`Unsupported`).
+/// Cases where `each_operator` refuses on an operand (`Unsupported`).
 const BROKEN: [&str; 1] = ["hex_bad_operand"];
 
 #[test]
@@ -525,8 +525,8 @@ fn each_case_violates_exactly_its_rules() {
                 .map(|item| tail_of(item.rule))
                 .filter(|rule| compared(part).contains(rule))
                 .collect();
-            // Ошибка разбора операнда (`Unsupported`): правила П3а-1а потока — «не проверено»
-            // (`File`), Т27 судит поток.
+            // An operand parse error (`Unsupported`): the P3a-1a rules of the stream are
+            // 'unchecked' (`File`), T27 judges the stream.
             let broken: Vec<&str> = if BROKEN.contains(&case.name) {
                 compared(part)
                     .into_iter()
@@ -537,7 +537,7 @@ fn each_case_violates_exactly_its_rules() {
             };
             if mine != want || unchecked != broken {
                 wrong.push(format!(
-                    "{} {}: наши {mine:?}, цель {want:?}, не проверено {unchecked:?}",
+                    "{} {}: ours {mine:?}, target {want:?}, unchecked {unchecked:?}",
                     case.name, part.name
                 ));
             }
@@ -546,10 +546,10 @@ fn each_case_violates_exactly_its_rules() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Пары «случай, часть, правило», где veraPDF расходится по Т-строке.
+/// Pairs 'case, part, rule' where veraPDF diverges by a T row.
 fn exceptions() -> Vec<(&'static str, u8, &'static str, &'static str)> {
     let mut out = Vec::new();
-    // Т48: veraPDF 1.30.4 судит 6.2.2-2 только у страницы без своего `/Resources`.
+    // T48: veraPDF 1.30.4 judges 6.2.2-2 only for a page without its own `/Resources`.
     for name in [
         "form_no_resources_do",
         "form_no_resources_scn",
@@ -564,12 +564,12 @@ fn exceptions() -> Vec<(&'static str, u8, &'static str, &'static str)> {
             out.push((name, part, "6.2.2-2", "Т48"));
         }
     }
-    // Т49: содержимое формы `/G` мягкой маски veraPDF не судит.
+    // T49: veraPDF does not judge the content of the soft mask form `/G`.
     out.push(("smask_form_q29", 1, "6.1.12-8", "Т49"));
     for part in [2, 3] {
         out.push(("smask_form_q29", part, "6.1.13-8", "Т49"));
     }
-    // Т25: виды непечатных аннотаций.
+    // T25: kinds of non-printed annotations.
     out.push(("hidden_annotation_ps", 1, "6.2.10-1", "Т25"));
     for part in [2, 3] {
         out.push(("hidden_annotation_ps", part, "6.2.2-1", "Т25"));
@@ -577,7 +577,7 @@ fn exceptions() -> Vec<(&'static str, u8, &'static str, &'static str)> {
     out
 }
 
-/// Пункты, итог veraPDF по которым печатается для `measurements.md`.
+/// Items whose veraPDF total is printed for `measurements.md`.
 const MEASURED: [&str; 6] = ["6.1.6", "6.1.10", "6.1.12", "6.1.13", "6.2.2", "6.2.10"];
 
 #[test]
@@ -599,14 +599,17 @@ fn verapdf_agrees_on_p3a_rules() {
     .enumerate()
     {
         let dir = root.join(format!("part{}", index + 1));
-        std::fs::create_dir_all(&dir).expect("папка");
+        std::fs::create_dir_all(&dir).expect("folder");
         for (number, case) in cases.iter().enumerate() {
-            std::fs::write(dir.join(format!("{number}.pdf")), &case.file).expect("файл");
+            std::fs::write(dir.join(format!("{number}.pdf")), &case.file).expect("file");
         }
         let run = vera.validate(&dir, flavour);
         let n = u8::try_from(index + 1).unwrap();
         for (number, case) in cases.iter().enumerate() {
-            let outcome = run.files.get(&format!("{number}.pdf")).expect("итог файла");
+            let outcome = run
+                .files
+                .get(&format!("{number}.pdf"))
+                .expect("outcome of the file");
             let measured: Vec<String> = match outcome {
                 Outcome::Validated { rules, .. } => rules
                     .iter()
@@ -631,7 +634,7 @@ fn verapdf_agrees_on_p3a_rules() {
                 {
                     continue;
                 }
-                let (clause, test) = rule.rsplit_once('-').expect("пункт и номер");
+                let (clause, test) = rule.rsplit_once('-').expect("clause and number");
                 let theirs = outcome.failed(clause, test);
                 let mine = mine_all.contains(rule);
                 pairs += 1;
@@ -640,13 +643,13 @@ fn verapdf_agrees_on_p3a_rules() {
                     .any(|(name, part, r, _)| *name == case.name && *part == n && *r == rule);
                 if mine != theirs && !excused {
                     mismatches.push(format!(
-                        "{} {} {rule}: мы {mine}, veraPDF {theirs}",
+                        "{} {} {rule}: ours {mine}, veraPDF {theirs}",
                         case.name, part.name
                     ));
                 }
                 if mine == theirs && excused {
                     mismatches.push(format!(
-                        "{} {} {rule}: исключение не нужно",
+                        "{} {} {rule}: the exception is not needed",
                         case.name, part.name
                     ));
                 }
@@ -655,24 +658,24 @@ fn verapdf_agrees_on_p3a_rules() {
     }
     std::fs::remove_dir_all(&root).ok();
     println!(
-        "П3а-1а: пар «файл, правило» {pairs}, расхождений {}",
+        "P3a-1a: 'file, rule' pairs {pairs}, divergences {}",
         mismatches.len()
     );
     assert!(
         mismatches.is_empty(),
-        "расхождения с veraPDF:\n{}",
+        "divergences from veraPDF:\n{}",
         mismatches.join("\n")
     );
 }
 
-/// Проверка части 2 с пределами `limits` (по умолчанию — `None`) и её время, с.
+/// A check of part 2 with limits `limits` (by default `None`) and its time in seconds.
 fn timed_check(bytes: Vec<u8>, limits: Option<ifpdf_conform::Limits>) -> (Report, f64) {
     let options = Options {
         part: Some(&A2B),
         limits: limits.unwrap_or_default(),
     };
     let start = std::time::Instant::now();
-    let report = check_bytes(Bytes::from(bytes), &options).expect("проверка");
+    let report = check_bytes(Bytes::from(bytes), &options).expect("check");
     (report, start.elapsed().as_secs_f64())
 }
 
@@ -684,7 +687,7 @@ fn unchecked_cause(report: &Report, rule: &str) -> Option<ifpdf_conform::Cause> 
         .map(|item| item.cause)
 }
 
-/// Проверка 6: поток из 10⁶ неизвестных операторов — одна находка на правило.
+/// Check 6: a stream of 10⁶ unknown operators — one finding per rule.
 #[test]
 fn unknown_operator_bomb_gives_one_finding() {
     let (report, seconds) = timed_check(page("", "x ".repeat(1_000_000).as_bytes(), vec![]), None);
@@ -693,12 +696,12 @@ fn unknown_operator_bomb_gives_one_finding() {
         .iter()
         .filter(|finding| finding.rule == "pdfa2:6.2.2-1")
         .count();
-    println!("10⁶ неизвестных операторов: {seconds:.3} с, находок 6.2.2-1 {found}");
+    println!("10⁶ unknown operators: {seconds:.3} s, findings 6.2.2-1 {found}");
     assert_eq!(found, 1);
 }
 
-/// Проверка 6: Type 3 с 10⁴ глифами-бомбами Flate поверх Flate, показан один — распаковка
-/// в счёт общего бюджета, правила лексики «не проверено» (`Engine`), без зависания.
+/// Check 6: Type 3 with 10⁴ Flate-over-Flate bomb glyphs, one is shown — decompression counts in
+/// the common budget, the lexis rules are 'unchecked' (`Engine`), no hang.
 #[test]
 fn type3_charproc_bombs_are_bounded() {
     let inner = ifpdf_cos::testing::zlib(&vec![b' '; 8 << 20]);
@@ -723,12 +726,12 @@ fn type3_charproc_bombs_are_bounded() {
     let mut limits = ifpdf_conform::Limits::default();
     limits.ceiling.decoded = 64 << 20;
     let (report, seconds) = timed_check(bytes, Some(limits));
-    println!("10⁴ глифов-бомб: {seconds:.3} с");
+    println!("10⁴ glyph bombs: {seconds:.3} s");
     assert_eq!(
         unchecked_cause(&report, "pdfa2:6.2.2-1"),
         Some(ifpdf_conform::Cause::Engine)
     );
-    // Одна запись на пару «правило, причина», а не на поток (ревью диффа П3а-1а, п. 7).
+    // One entry per pair 'rule, cause', not per stream (diff review of P3a-1a, item 7).
     let records = report
         .unchecked
         .iter()
@@ -738,9 +741,9 @@ fn type3_charproc_bombs_are_bounded() {
     assert!(seconds < 60.0, "{seconds}");
 }
 
-/// Проверка 6: `/Contents` из 16 МиБ `[` под Flate (ревью диффа П3а-1а, п. 1) — лексер Т27
-/// кончает на пределе вложенности, правила Т27 «не проверено», без паник; память — замер
-/// `measurements.md`.
+/// Check 6: `/Contents` of 16 MiB of `[` under Flate (diff review of P3a-1a, item 1) — the T27
+/// lexer ends at the nesting limit, the T27 rules are 'unchecked', no panics; the memory is a
+/// measurement in `measurements.md`.
 #[test]
 fn content_bracket_bomb_is_bounded() {
     let data = ifpdf_cos::testing::zlib(&vec![b'['; 16 << 20]);
@@ -751,7 +754,7 @@ fn content_bracket_bomb_is_bounded() {
         vec![stream("/Filter /FlateDecode", &data)],
     );
     let (report, seconds) = timed_check(bytes, None);
-    println!("16 МиБ [: {seconds:.3} с");
+    println!("16 MiB [: {seconds:.3} s");
     for rule in t27(2) {
         assert!(
             unchecked_cause(&report, &format!("pdfa2:{rule}")).is_some(),
@@ -761,9 +764,9 @@ fn content_bracket_bomb_is_bounded() {
     assert!(seconds < 60.0, "{seconds}");
 }
 
-/// Проверка 6: цикл узоров — без паник и зависания. Перепись повтор области пропускает и не
-/// отказывает: ячейка узора в перечне и прошла лексику раз, правила решены (отклонение от
-/// брифа, где ждали «не проверено», — `result.md`), ложных находок нет.
+/// Check 6: a pattern cycle — no panics and no hang. The census skips a repeat of an area and does
+/// not refuse: the pattern cell is in the list and passed the lexis once, the rules are decided (a
+/// deviation from the brief, which expected 'unchecked', is in `result.md`), no false findings.
 #[test]
 fn pattern_cycle_is_bounded() {
     let paint = b"/Pattern cs /P0 scn 0 0 10 10 re f";
@@ -778,7 +781,7 @@ fn pattern_cycle_is_bounded() {
     );
     let (report, seconds) = timed_check(bytes, None);
     println!(
-        "цикл узоров: {seconds:.3} с, 6.2.2-1 не проверено: {:?}",
+        "pattern cycle: {seconds:.3} s, 6.2.2-1 unchecked: {:?}",
         unchecked_cause(&report, "pdfa2:6.2.2-1")
     );
     assert_eq!(unchecked_cause(&report, "pdfa2:6.2.2-1"), None);
@@ -791,8 +794,8 @@ fn pattern_cycle_is_bounded() {
     assert!(seconds < 10.0, "{seconds}");
 }
 
-/// Проверка 6: цепочка форм глубже `Limits::depth` — без паник, правила страницы «не
-/// проверено» (`Engine`).
+/// Check 6: a chain of forms deeper than `Limits::depth` — no panics, the page rules are
+/// 'unchecked' (`Engine`).
 #[test]
 fn form_depth_beyond_limit_is_unchecked() {
     let depth = ifpdf_conform::Limits::default().content.depth + 10;
@@ -805,15 +808,15 @@ fn form_depth_beyond_limit_is_unchecked() {
     }
     let bytes = page("/XObject << /F 5 0 R >>", b"/F Do", extras);
     let (report, seconds) = timed_check(bytes, None);
-    println!("глубина форм {depth}: {seconds:.3} с");
+    println!("form depth {depth}: {seconds:.3} s");
     assert_eq!(
         unchecked_cause(&report, "pdfa2:6.2.2-1"),
         Some(ifpdf_conform::Cause::Engine)
     );
 }
 
-/// Невмешательство (проверка 7): проверка не меняет документ — ни правок в хранилище,
-/// ни новых номеров, каталог прежний; на каждом случае П3а-1а, все части.
+/// Non-interference (check 7): the check does not change the document — no edits in the storage, no
+/// new numbers, the catalog is the same; on every P3a-1a case, all parts.
 #[test]
 fn check_does_not_change_the_document() {
     let fingerprint = |doc: &Document| {
@@ -825,23 +828,23 @@ fn check_does_not_change_the_document() {
         )
     };
     for case in cases() {
-        let doc = Document::open(Bytes::from(case.file.clone()), &Limits::default())
-            .expect("открывается");
+        let doc =
+            Document::open(Bytes::from(case.file.clone()), &Limits::default()).expect("opens");
         let before = fingerprint(&doc);
         for part in PARTS {
             let options = Options {
                 part: Some(part),
                 ..Options::default()
             };
-            check(&doc, &options).expect("проверка");
+            check(&doc, &options).expect("check");
             assert_eq!(fingerprint(&doc), before, "{} {}", case.name, part.name);
         }
     }
 }
 
-/// Детерминизм (проверка 7): две проверки в одном процессе и два процесса дают один отчёт
-/// на каждом случае П3а-1а, все части. Сравниваются только строки отчёта (метка
-/// `REPORT`), без служебного вывода libtest дочернего процесса.
+/// Determinism (check 7): two checks in one process and two processes give one report on every
+/// P3a-1a case, all parts. Only the report lines (label `REPORT`) are compared, without the libtest
+/// service output of the child process.
 #[test]
 fn reports_are_deterministic() {
     const CHILD: &str = "PDFE_PDFA_P3A_CHILD";
@@ -868,13 +871,13 @@ fn reports_are_deterministic() {
     }
     let here = reports();
     assert_eq!(here, reports());
-    let exe = std::env::current_exe().expect("тест");
+    let exe = std::env::current_exe().expect("test");
     let run = || {
         let output = std::process::Command::new(&exe)
             .args(["--exact", "reports_are_deterministic", "--nocapture"])
             .env(CHILD, "1")
             .output()
-            .expect("дочерний процесс");
+            .expect("child process");
         assert!(output.status.success());
         let stdout = String::from_utf8(output.stdout).expect("UTF-8");
         stdout
@@ -889,8 +892,8 @@ fn reports_are_deterministic() {
     assert_eq!(first, here);
 }
 
-/// Проверка 2: `full.pdf` (`common::full`) — находок и «не проверено» по правилам П3а-1а
-/// и Т27 нет ни в одной части (в перечне `full` из `pdfa_p2a` правил П3а-1а нет).
+/// Check 2: `full.pdf` (`common::full`) — there are no findings and no 'unchecked' by the P3a-1a
+/// and T27 rules in any part (the `full` list of `pdfa_p2a` has no P3a-1a rules).
 #[test]
 fn full_pdf_has_no_p3a_findings() {
     for part in PARTS {

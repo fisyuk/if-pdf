@@ -1,29 +1,29 @@
 /*
- * Прослойка ifpdf-freetype над FreeType 2.15.0 (бриф S1-18, Р3, Р4) —
- * единственное, что зовёт Rust. Глобального изменяемого состояния нет: всё
- * состояние — в структуре библиотеки, к которой FreeType ведёт через
+ * The ifpdf-freetype shim over FreeType 2.15.0 (brief S1-18, R3, R4) —
+ * the only thing Rust calls. There is no global mutable state: all
+ * state is in the library structure, which FreeType reaches through
  * FT_Memory->user.
  *
- * Библиотека: FT_New_Library со своим FT_Memory, модули из своего
- * ftmodule.h (FT_Add_Default_Modules), хук отладки TrueType до первой грани,
- * затем interpreter-version 35. FT_Set_Default_Properties не вызывается
+ * Library: FT_New_Library with its own FT_Memory, modules from its own
+ * ftmodule.h (FT_Add_Default_Modules), the TrueType debug hook before the first face,
+ * then interpreter-version 35. FT_Set_Default_Properties is not called
  * (research/25 §2).
  *
- * Память: перед блоком — заголовок 16 байт с размером; сумма живых байт и
- * одно выделение не больше бюджета, иначе NULL и флаг предела вызова.
- * Счётчики живых байт и пика атомарны.
+ * Memory: a 16-byte header with the size precedes a block; the sum of live bytes and
+ * a single allocation are within the budget, otherwise NULL and the call limit flag.
+ * The counters of live bytes and of the peak are atomic.
  *
- * Байткод: хук отладки заменяет интерпретатор (TT_New_Context берёт
- * debug_hooks[FT_DEBUG_HOOK_TRUETYPE], ttinterp.c). Хук исполняет программу
- * через TT_RunIns по одной инструкции (instruction_trap), как ttdebug. Вся
- * подготовка прогона в 2.15.0 — в TT_Run_Context до вызова интерпретатора, в
- * TT_RunIns локален только счётчик инструкций; его предел
- * TT_CONFIG_OPTION_MAX_RUNNABLE_OPCODES хук повторяет сам, проверкой до
- * инструкции, как TT_RunIns. Хук считает прогоны и инструкции за вызов и за
- * библиотеку; бюджет исчерпан — флаг предела и ошибка Execution_Too_Long.
+ * Bytecode: the debug hook replaces the interpreter (TT_New_Context takes
+ * debug_hooks[FT_DEBUG_HOOK_TRUETYPE], ttinterp.c). The hook runs the program
+ * through TT_RunIns one instruction at a time (instruction_trap), as ttdebug does. All
+ * the preparation of a run in 2.15.0 is in TT_Run_Context before the interpreter call; in
+ * TT_RunIns only the instruction counter is local; its limit
+ * TT_CONFIG_OPTION_MAX_RUNNABLE_OPCODES the hook repeats itself, by a check before
+ * the instruction, as TT_RunIns does. The hook counts runs and instructions per call and per
+ * library; budget exhausted — the limit flag and the error Execution_Too_Long.
  *
- * Итог вызова: флаг предела (память или опкоды) поднят хоть раз — LIMIT, что
- * бы ни вернула FreeType.
+ * Call result: if the limit flag (memory or opcodes) was raised even once — LIMIT, whatever
+ * FreeType returned.
  */
 
 #include <limits.h>
@@ -42,20 +42,20 @@
 
 #include "ttinterp.h"
 
-/* Итоги вызовов; те же числа в src/ffi.rs. */
+/* Call results; the same numbers in src/ffi.rs. */
 #define PDFE_FT_OK 0
 #define PDFE_FT_MALFORMED 1
 #define PDFE_FT_LOAD 2
 #define PDFE_FT_LIMIT 3
 #define PDFE_FT_USAGE 4
 
-/* Виды сегментов контура; те же числа в src/ffi.rs. */
+/* Outline segment kinds; the same numbers in src/ffi.rs. */
 #define PDFE_FT_MOVE 0
 #define PDFE_FT_LINE 1
 #define PDFE_FT_CONIC 2
 #define PDFE_FT_CUBIC 3
 
-/* ---- атомарные операции: встроенные функции компилятора ---------------- */
+/* ---- atomic operations: compiler built-ins ---------------- */
 
 #if defined(__GNUC__) || defined(__clang__)
 
@@ -103,17 +103,17 @@ static void atomic_sub_size(volatile size_t *p, size_t v) {
 #error "ifpdf-freetype: GCC, Clang or MSVC atomic builtins are required"
 #endif
 
-/* ---- состояние библиотеки ---------------------------------------------- */
+/* ---- library state ---------------------------------------------- */
 
 typedef struct {
   size_t budget;
   volatile size_t live;
   volatile size_t peak;
-  int limit;                    /* бюджет памяти отказал в текущем вызове */
-  int opcode_limit;             /* бюджет опкодов исчерпан в текущем вызове */
-  int stepping;                 /* 1 — хук исполняет по инструкции */
-  uint64_t call_opcode_budget;  /* опкодов на вызов */
-  uint64_t opcode_budget;       /* опкодов на библиотеку */
+  int limit;                    /* memory budget refused in the current call */
+  int opcode_limit;             /* opcode budget exhausted in the current call */
+  int stepping;                 /* 1 — the hook runs instruction by instruction */
+  uint64_t call_opcode_budget;  /* opcodes per call */
+  uint64_t opcode_budget;       /* opcodes per library */
   uint64_t call_opcodes;
   uint64_t call_runs;
   uint64_t opcodes;
@@ -178,7 +178,7 @@ typedef struct {
   int32_t pitch;
 } pdfe_ft_bitmap;
 
-/* ---- память -------------------------------------------------------------- */
+/* ---- memory -------------------------------------------------------------- */
 
 #define HEADER 16
 
@@ -258,7 +258,7 @@ static void *mem_realloc(FT_Memory memory, long cur_size, long new_size,
   return fresh;
 }
 
-/* ---- хук байткода --------------------------------------------------------- */
+/* ---- bytecode hook --------------------------------------------------------- */
 
 static FT_Error pdfe_ft_hook(void *arg) {
   TT_ExecContext exc = (TT_ExecContext)arg;
@@ -272,7 +272,7 @@ static FT_Error pdfe_ft_hook(void *arg) {
 
   exc->instruction_trap = TRUE;
   for (;;) {
-    /* Предел TT_RunIns на прогон: проверка до инструкции. */
+    /* The TT_RunIns limit per run: the check comes before the instruction. */
     if (++count > TT_CONFIG_OPTION_MAX_RUNNABLE_OPCODES) {
       exc->error = FT_ERR(Execution_Too_Long);
       return exc->error;
@@ -287,12 +287,12 @@ static FT_Error pdfe_ft_hook(void *arg) {
     st->opcodes++;
     error = TT_RunIns(exc);
     if (error) return error;
-    /* После последней инструкции программы TT_RunIns вернул бы успех. */
+    /* After the last instruction of the program TT_RunIns would return success. */
     if (exc->IP >= exc->codeSize) return FT_Err_Ok;
   }
 }
 
-/* ---- ошибки --------------------------------------------------------------- */
+/* ---- errors --------------------------------------------------------------- */
 
 static const char *error_text(FT_Error code) {
   switch (code) {
@@ -326,7 +326,7 @@ static void begin(pdfe_ft_state *st) {
   st->call_runs = 0;
 }
 
-/* Итог вызова: флаг предела поднят — LIMIT, иначе kind при ошибке. */
+/* Call result: the limit flag is raised — LIMIT, otherwise kind on an error. */
 static int finish(pdfe_ft_state *st, FT_Error error, int kind,
                   pdfe_ft_error *err) {
   if (st->limit || st->opcode_limit) {
@@ -340,7 +340,7 @@ static int finish(pdfe_ft_state *st, FT_Error error, int kind,
   return PDFE_FT_OK;
 }
 
-/* ---- библиотека ------------------------------------------------------------ */
+/* ---- library ------------------------------------------------------------ */
 
 int pdfe_ft_library_new(size_t budget, uint64_t call_opcodes, uint64_t opcodes,
                         int stepping, pdfe_ft_library **out,
@@ -407,7 +407,7 @@ void pdfe_ft_library_version(const pdfe_ft_library *lib, int32_t out[3]) {
   out[2] = patch;
 }
 
-/* ---- грань ----------------------------------------------------------------- */
+/* ---- face ----------------------------------------------------------------- */
 
 int pdfe_ft_face_new(pdfe_ft_library *lib, const uint8_t *bytes, size_t len,
                      pdfe_ft_face **out, pdfe_ft_error *err) {
@@ -501,9 +501,9 @@ int pdfe_ft_select_charmap(pdfe_ft_face *face, int32_t index,
   return finish(&face->lib->st, error, PDFE_FT_USAGE, err);
 }
 
-/* Поиски по грани тоже под begin/finish: FreeType грузит таблицы лениво (имена
- * `post` у TrueType — при первом FT_Get_Name_Index или FT_Get_Glyph_Name), и
- * отказ бюджета памяти даёт LIMIT, а не «нет глифа» (ревью диффа S1-18, п. 8). */
+/* Lookups on a face are also under begin/finish: FreeType loads tables lazily (the names
+ * `post` of TrueType — at the first FT_Get_Name_Index or FT_Get_Glyph_Name), and
+ * a memory budget refusal gives LIMIT, not 'no glyph' (diff review S1-18, item 8). */
 int pdfe_ft_char_index(pdfe_ft_face *face, uint32_t code, uint32_t *out,
                        pdfe_ft_error *err) {
   memset(err, 0, sizeof *err);
@@ -520,7 +520,7 @@ int pdfe_ft_name_index(pdfe_ft_face *face, const char *name, uint32_t *out,
   return finish(&face->lib->st, 0, PDFE_FT_USAGE, err);
 }
 
-/* Имя глифа в buf (с нулём); *found = 0 — нет имени. */
+/* Glyph name in buf (with a terminating zero); *found = 0 — no name. */
 int pdfe_ft_glyph_name(pdfe_ft_face *face, uint32_t gid, char *buf,
                        uint32_t len, int *found, pdfe_ft_error *err) {
   FT_Error error;
@@ -537,7 +537,7 @@ int pdfe_ft_glyph_name(pdfe_ft_face *face, uint32_t gid, char *buf,
   return PDFE_FT_OK;
 }
 
-/* Длина таблицы sfnt по тегу; *out = -1 — нет таблицы. */
+/* Length of the sfnt table by tag; *out = -1 — no such table. */
 int pdfe_ft_sfnt_table(pdfe_ft_face *face, uint32_t tag, int64_t *out,
                        pdfe_ft_error *err) {
   FT_ULong length = 0;
@@ -609,7 +609,7 @@ int pdfe_ft_load(pdfe_ft_face *face, uint32_t gid, int32_t flags,
   return PDFE_FT_OK;
 }
 
-/* ---- контур ------------------------------------------------------------------ */
+/* ---- outline ------------------------------------------------------------------ */
 
 typedef struct {
   pdfe_ft_segment *buf;
@@ -653,7 +653,7 @@ static int on_cubic(const FT_Vector *c1, const FT_Vector *c2,
   return push((segment_sink *)user, PDFE_FT_CUBIC, c1, c2, to);
 }
 
-/* Сегменты контура слота в buf; *len — число. Переполнение buf — USAGE. */
+/* The outline segments of the slot in buf; *len is the count. A buf overflow — USAGE. */
 int pdfe_ft_outline(pdfe_ft_face *face, pdfe_ft_segment *buf, size_t cap,
                     size_t *len, pdfe_ft_error *err) {
   FT_Outline_Funcs funcs;
@@ -686,9 +686,9 @@ int pdfe_ft_outline(pdfe_ft_face *face, pdfe_ft_segment *buf, size_t cap,
   return finish(&face->lib->st, error, PDFE_FT_LOAD, err);
 }
 
-/* ---- растр -------------------------------------------------------------------- */
+/* ---- bitmap -------------------------------------------------------------------- */
 
-/* FT_Render_Glyph(MONO) с подменой x_ppem = y_ppem = ppem на время вызова
+/* FT_Render_Glyph(MONO) with x_ppem = y_ppem = ppem substituted for the duration of the call
    (research/25 §6.3). */
 int pdfe_ft_render_mono(pdfe_ft_face *face, uint16_t ppem, pdfe_ft_bitmap *out,
                         pdfe_ft_error *err) {
@@ -722,7 +722,7 @@ int pdfe_ft_render_mono(pdfe_ft_face *face, uint16_t ppem, pdfe_ft_bitmap *out,
   return PDFE_FT_OK;
 }
 
-/* Копия растра слота по строкам сверху вниз, |pitch| байт на строку. */
+/* Copy of the slot bitmap by rows from top to bottom, |pitch| bytes per row. */
 int pdfe_ft_bitmap_copy(const pdfe_ft_face *face, uint8_t *buf, size_t len) {
   FT_GlyphSlot slot = face->face->glyph;
   const FT_Bitmap *bm = &slot->bitmap;
@@ -741,7 +741,7 @@ int pdfe_ft_bitmap_copy(const pdfe_ft_face *face, uint8_t *buf, size_t len) {
   return PDFE_FT_OK;
 }
 
-/* ---- арифметика FreeType ---------------------------------------------------- */
+/* ---- FreeType arithmetic ---------------------------------------------------- */
 
 void pdfe_ft_matrix_multiply(const int64_t a[4], int64_t b[4]) {
   FT_Matrix ma, mb;
@@ -766,7 +766,7 @@ int64_t pdfe_ft_mul_fix(int64_t a, int64_t b) {
 
 int32_t pdfe_ft_long_bits(void) { return (int32_t)(sizeof(FT_Long) * CHAR_BIT); }
 
-/* ---- раскладка структур для стороны Homebrew в тестах ---------------------- */
+/* ---- structure layouts for the Homebrew side in tests ---------------------- */
 
 #define PDFE_FT_LAYOUT 24
 

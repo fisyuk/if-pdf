@@ -1,9 +1,10 @@
-//! Синтетика П1 (бриф S1-55, «Проверки»): (а) пластины исходника и перевода, (б) выход
-//! gs, (в) строение, контекст, отказы, пределы, детерминизм. Пороги — по первому прогону
-//! шага 6 (`review.md`, решения координатора по двум остановкам П1 на шаге 6): (а) — E(2)
-//! на 72 dpi и E(4) на 300 dpi (gs сам с собой — 4: растр глифа против заливки контура),
-//! а у случаев (б) — отношение E(исходник, наш) ≤ max(порог, E(исходник, выход gs)): пол
-//! задаёт растр глифа исходника, gs против своих же кривых даёт то же; (б) — E(1).
+//! Synthetics of P1 (brief S1-55, 'Checks'): (a) plates of the source and the translation, (b) the
+//! gs output, (v) structure, context, refusals, limits, determinism. Thresholds are from the first
+//! run of step 6 (`review.md`, the coordinator's decisions at the two stops of P1 at step 6): (a)
+//! is E(2) at 72 dpi and E(4) at 300 dpi (gs against itself gives 4: a glyph raster against an
+//! outline fill), and for the cases (b) the relation E(source, ours) ≤ max(threshold, E(source, gs
+//! output)): the floor is set by the glyph raster of the source, gs against its own curves gives
+//! the same; (b) is E(1).
 mod support;
 
 use ifpdf_model::{Document, Name, ObjId, Object, Put, SaveOptions, StreamData};
@@ -13,11 +14,11 @@ use support::{
     ops, reachable,
 };
 
-/// Порог (а) на 72 dpi (S1-27 A7).
+/// Threshold (a) at 72 dpi (S1-27 A7).
 const E72: u32 = 2;
-/// Порог (а) на 300 dpi (решение 1 координатора по первой остановке).
+/// Threshold (a) at 300 dpi (decision 1 of the coordinator at the first stop).
 const E300: u32 = 4;
-/// Порог (б) — наш выход против выхода gs, 300 dpi (Р10).
+/// Threshold (b) is our output against the gs output, 300 dpi (R10).
 const EGS: u32 = 1;
 
 fn plan() -> TextPaths {
@@ -32,19 +33,19 @@ fn saved(doc: &Document) -> Vec<u8> {
     doc.save(&SaveOptions::default()).unwrap().bytes.to_vec()
 }
 
-/// Перевод документа: выход (сохранён и прочитан) и отчёт.
+/// Translation of a document: the output (saved and read back) and the report.
 fn translated(mut doc: Document) -> (Document, Report) {
     let report = run(&mut doc, &plan(), &Limits::default()).unwrap();
     (open(&saved(&doc)), report)
 }
 
-/// Перевод страниц случая: исходник, выход (сохранён и прочитан), отчёт.
+/// Translation of the pages of a case: the source, the output (saved and read back) and the report.
 fn translate(name: &str) -> (Document, Document, Report) {
     let (out, report) = translated(only("cases.pdf", name));
     (only("cases.pdf", name), out, report)
 }
 
-/// Наибольшие E (72, 300 dpi) двух документов по всем страницам.
+/// The largest E (72, 300 dpi) of two documents over all pages.
 fn worst(a: &Document, b: &Document) -> (u32, u32) {
     let mut w = (0, 0);
     for p in 1..=a.page_count() {
@@ -54,7 +55,7 @@ fn worst(a: &Document, b: &Document) -> (u32, u32) {
     w
 }
 
-/// Случаи (а) П1 с рисующим рендером (узоры — только строением, решение 3).
+/// Cases (a) of P1 with a drawing render (patterns only by structure, decision 3).
 const PLATES: [&str; 23] = [
     "fill",
     "fill-twice",
@@ -81,13 +82,13 @@ const PLATES: [&str; 23] = [
     "annot-shared",
 ];
 
-/// Пол (а) случая: наибольшие E (72, 300 dpi) исходника против выхода gs — только у
-/// случаев (б), где gs и стандарт сходятся; у прочих — (0, 0), действует порог.
+/// Floor (a) of a case: the largest E (72, 300 dpi) of the source against the gs output, only for
+/// the cases (b) where gs and the standard agree; for the rest (0, 0), and the threshold applies.
 fn floor(name: &str, src: &Document, gs: &Document) -> (u32, u32) {
     floor_in(&GS_PAIRS, name, src, gs)
 }
 
-/// Пол (а) по списку случаев (б) `pairs`.
+/// Floor (a) by the list of cases (b) `pairs`.
 fn floor_in(pairs: &[&str], name: &str, src: &Document, gs: &Document) -> (u32, u32) {
     if !pairs.contains(&name) {
         return (0, 0);
@@ -102,8 +103,8 @@ fn floor_in(pairs: &[&str], name: &str, src: &Document, gs: &Document) -> (u32, 
     w
 }
 
-/// (а): пластины исходника и перевода отличаются только сдвигом края: не дальше порога
-/// или, у случаев (б), не дальше выхода gs от того же исходника.
+/// (a): the plates of the source and the translation differ only by an edge shift: no farther than
+/// the threshold or, for the cases (b), no farther than the gs output from the same source.
 #[test]
 fn plates_source_against_translation() {
     let gs = open(&std::fs::read(support::fixture("cases-gs.pdf")).unwrap());
@@ -123,11 +124,11 @@ fn plates_source_against_translation() {
         }
         far = (far.0.max(w.0), far.1.max(w.1));
     }
-    println!("наибольшее: E72={} E300={}", far.0, far.1);
-    assert!(bad.is_empty(), "шире порога: {bad:?}");
+    println!("largest: E72={} E300={}", far.0, far.1);
+    assert!(bad.is_empty(), "wider than the threshold: {bad:?}");
 }
 
-/// (а) `unembedded`: контуры подстановки рендера (`Substitute`), предупреждение.
+/// (a) `unembedded`: the outlines of the render substitution (`Substitute`), a warning.
 #[test]
 fn unembedded_is_substituted_like_render() {
     let bytes = std::fs::read(support::fixture("unembedded.pdf")).unwrap();
@@ -140,13 +141,14 @@ fn unembedded_is_substituted_like_render() {
         .iter()
         .filter(|w| w.code == codes::SUBSTITUTED)
         .collect();
-    assert_eq!(subs.len(), 1, "раз на шрифт");
+    assert_eq!(subs.len(), 1, "once per font");
     assert!(subs[0].text.contains("Helvetica"), "{}", subs[0].text);
     assert_eq!(font_objects(&out), 0);
 }
 
-/// (а) `hidden-bdc`: перевод при выключенном слое (путь `visible` = false), затем слой
-/// включается одной правкой в исходнике и в выходе; (в) внутри `BDC /OC … EMC` — `Do`.
+/// (a) `hidden-bdc`: translation with the layer switched off (the path `visible` = false), then the
+/// layer is switched on by one edit in the source and in the output; (v) a `Do` inside `BDC /OC …
+/// EMC`.
 #[test]
 fn hidden_marked_text_is_translated_in_place() {
     let (mut src, mut out, report) = translate("hidden-bdc");
@@ -165,12 +167,12 @@ fn hidden_marked_text_is_translated_in_place() {
     let w = worst(&src, &out);
     println!("hidden-bdc\tE72={}\tE300={}", w.0, w.1);
     assert!(w.0 <= E72 && w.1 <= E300, "{w:?}");
-    // Слой включён — текст виден: проверка не пустая.
+    // The layer is on and the text is visible: the check is not empty.
     assert!(support::ink(&out, 1, 72) > 0);
 }
 
-/// Случаи (б): наш выход против выхода gs; без `tm-rot` (gs против стандарта, решение 2),
-/// узоров (решение 3), Type 3 и обтравки (П2, П3).
+/// Cases (b): our output against the gs output; without `tm-rot` (gs against the standard, decision
+/// 2), patterns (decision 3), Type 3 and clip (P2, P3).
 const GS_PAIRS: [&str; 16] = [
     "fill",
     "fill-twice",
@@ -190,7 +192,7 @@ const GS_PAIRS: [&str; 16] = [
     "cid-fdarray",
 ];
 
-/// (б): контуры и положения из независимого источника — выход gs `-dNoOutputFonts`.
+/// (b): outlines and positions from an independent source, the gs output `-dNoOutputFonts`.
 #[test]
 fn plates_against_gs() {
     let gs = open(&std::fs::read(support::fixture("cases-gs.pdf")).unwrap());
@@ -201,18 +203,18 @@ fn plates_against_gs() {
         let c = case(name);
         for p in 1..=c.pages {
             let (e, count) = edge(&out, p, &gs, c.first + p - 1, 300);
-            println!("{name}\tE={e}\tотлично={count}");
+            println!("{name}\tE={e}\tdiffering={count}");
             far = far.max(e);
             if e > EGS {
                 bad.push((name, e));
             }
         }
     }
-    println!("наибольшее: E={far}");
-    assert!(bad.is_empty(), "шире порога: {bad:?}");
+    println!("largest: E={far}");
+    assert!(bad.is_empty(), "wider than the threshold: {bad:?}");
 }
 
-/// (в): в переведённых потоках нет операторов текста; шрифтов нет; недостижимого нет.
+/// (v): the translated streams have no text operators; no fonts; nothing unreachable.
 #[test]
 fn structure_has_no_text_fonts_or_unreachable() {
     let text: [&[u8]; 9] = [b"BT", b"ET", b"Tj", b"TJ", b"'", b"\"", b"Tf", b"TD", b"T*"];
@@ -225,23 +227,23 @@ fn structure_has_no_text_fonts_or_unreachable() {
             .into_iter()
             .filter(|id| ops(&out, *id).iter().any(|o| text.contains(&o.as_slice())))
             .count();
-        // `annot-shared`: вид `/D` вне печати остаётся текстом (Р1).
+        // `annot-shared`: the `/D` appearance, outside print, stays text (R1).
         let kept = usize::from(*name == "annot-shared");
-        assert_eq!(with_text, kept, "{name}: потоков с текстом");
+        assert_eq!(with_text, kept, "{name}: streams with text");
         if *name == "annot-shared" {
             assert!(font_objects(&out) > 0);
         } else {
-            assert_eq!(font_objects(&out), 0, "{name}: шрифты");
+            assert_eq!(font_objects(&out), 0, "{name}: fonts");
             assert!(report.fonts_remain.is_empty(), "{name}");
         }
-        // Недостижимого во входе (страницы прочих случаев) в выходе нет.
-        assert!(live(&src).len() > reachable(&src).len(), "{name}: вход");
-        assert_eq!(live(&out).len(), reachable(&out).len(), "{name}: выход");
+        // The output has nothing unreachable from the input (the pages of the other cases).
+        assert!(live(&src).len() > reachable(&src).len(), "{name}: input");
+        assert_eq!(live(&out).len(), reachable(&out).len(), "{name}: output");
         assert_eq!(report.reachable as usize, reachable(&out).len(), "{name}");
     }
 }
 
-/// Содержимое первой страницы выхода.
+/// Content of the first page of the output.
 fn page_data(doc: &Document, n: usize) -> Vec<u8> {
     let page = dict(doc, doc.page(n).unwrap().unwrap().id().unwrap());
     data(doc, page.get(b"Contents").unwrap().as_ref_id().unwrap())
@@ -251,11 +253,11 @@ fn count(hay: &[u8], needle: &[u8]) -> usize {
     hay.windows(needle.len()).filter(|w| *w == needle).count()
 }
 
-/// (в): форма на глиф — по числу ключей; повтор глифа — `Do` той же формы.
+/// (v): a form per glyph, by the number of keys; a repeated glyph is a `Do` of the same form.
 #[test]
 fn one_form_per_glyph() {
     let (_, out, report) = translate("fill");
-    // «AAB AAB»: A, B; пробел — ничего.
+    // 'AAB AAB': A, B; a space gives nothing.
     assert_eq!(report.forms, 2);
     let content = page_data(&out, 1);
     assert_eq!(count(&content, b"/TP1 Do"), 4);
@@ -264,8 +266,8 @@ fn one_form_per_glyph() {
     assert_eq!(report.forms, 1);
 }
 
-/// (в) `shared-res`: общий косвенный словарь остался одним объектом, своего `/Resources` у
-/// страниц нет, `/Font` в нём нет, имя формы одно.
+/// (v) `shared-res`: the shared indirect dictionary stayed one object, the pages have no
+/// `/Resources` of their own, it has no `/Font`, one form name.
 #[test]
 fn shared_resources_stay_shared() {
     let (src, out, _) = translate("shared-res");
@@ -278,13 +280,13 @@ fn shared_resources_stay_shared() {
     let shared = dict(&out, res(&out, 1));
     assert!(!shared.contains_key(b"Font"));
     let Some(Object::Dict(x)) = shared.get(b"XObject") else {
-        panic!("нет /XObject");
+        panic!("no /XObject");
     };
-    assert_eq!(x.len(), 2, "A и B");
+    assert_eq!(x.len(), 2, "A and B");
     assert_eq!(page_data(&out, 1), page_data(&out, 2));
 }
 
-/// (в) `inherited-res`: правка — в узле `/Pages`, у страницы `/Resources` нет.
+/// (v) `inherited-res`: the edit is in the `/Pages` node, the page has no `/Resources`.
 #[test]
 fn inherited_resources_edited_in_node() {
     let (_, out, _) = translate("inherited-res");
@@ -292,14 +294,14 @@ fn inherited_resources_edited_in_node() {
     assert!(!page.contains_key(b"Resources"));
     let node = dict(&out, page.get(b"Parent").unwrap().as_ref_id().unwrap());
     let Some(Object::Dict(res)) = node.get(b"Resources") else {
-        panic!("нет /Resources в узле");
+        panic!("no /Resources in the node");
     };
     assert!(!res.contains_key(b"Font"));
     assert!(res.contains_key(b"XObject"));
 }
 
-/// (в) `annot-shared`: вид `/D` вне печати остался текстом, его шрифт назван в `Report`
-/// с причиной, словарь общих ресурсов виджета `/Font` сохранил.
+/// (v) `annot-shared`: the `/D` appearance, outside print, stayed text, its font is named in
+/// `Report` with a reason, the dictionary of the shared resources of the widget kept `/Font`.
 #[test]
 fn appearance_outside_print_keeps_its_font() {
     let (_, out, report) = translate("annot-shared");
@@ -331,12 +333,12 @@ fn appearance_outside_print_keeps_its_font() {
         })
         .unwrap();
     let Some(Object::Dict(ap)) = dict(&out, widget).get(b"AP").cloned() else {
-        panic!("нет /AP");
+        panic!("no /AP");
     };
     let n = ap.get(b"N").unwrap().as_ref_id().unwrap();
     let d = ap.get(b"D").unwrap().as_ref_id().unwrap();
-    assert!(!ops(&out, n).iter().any(|o| o == b"BT"), "/N переведён");
-    assert!(ops(&out, d).iter().any(|o| o == b"BT"), "/D не тронут");
+    assert!(!ops(&out, n).iter().any(|o| o == b"BT"), "/N is translated");
+    assert!(ops(&out, d).iter().any(|o| o == b"BT"), "/D is untouched");
     let shared = dict(
         &out,
         dict(&out, d)
@@ -347,11 +349,11 @@ fn appearance_outside_print_keeps_its_font() {
     );
     assert!(
         shared.contains_key(b"Font"),
-        "/Font у неисполненного держателя"
+        "/Font of an unexecuted holder"
     );
 }
 
-/// (в) заливка узором и поток без своих `/Resources`: путь на месте, форм нет.
+/// (v) pattern fill and a stream without `/Resources` of its own: a path in place, no forms.
 #[test]
 fn pattern_fill_is_path_in_place() {
     let (_, out, report) = translate("pattern");
@@ -362,14 +364,14 @@ fn pattern_fill_is_path_in_place() {
     assert_eq!(
         count(&content, b"h\nf\n"),
         2,
-        "путь на месте на глиф (A, B)"
+        "a path in place per glyph (A, B)"
     );
-    // Текст в ячейке узора с своими ресурсами — формы глифов.
+    // Text in a pattern cell with its own resources gives glyph forms.
     let (_, _, report) = translate("pattern-cell");
     assert!(report.forms > 0);
 }
 
-/// Состояние текста (Tw, Tc, TL) на последнем операторе каждого потока страницы.
+/// Text state (Tw, Tc, TL) at the last operator of each stream of the page.
 fn last_text_state(doc: &Document) -> Vec<(f64, f64, f64)> {
     struct Last(Vec<(f64, f64, f64)>);
     impl ifpdf_content::Sink for Last {
@@ -395,19 +397,19 @@ fn last_text_state(doc: &Document) -> Vec<(f64, f64, f64)> {
     out
 }
 
-/// (в): после `"` и `TD` состояние `Tw`, `Tc`, `TL` на выходе — как на входе.
+/// (v): after `"` and `TD` the state of `Tw`, `Tc`, `TL` in the output is as in the input.
 #[test]
 fn text_state_after_objects_is_kept() {
     for name in ["quote", "td-tl"] {
         let (src, out, _) = translate(name);
         let (a, b) = (last_text_state(&src), last_text_state(&out));
         assert_eq!(a, b, "{name}");
-        assert_ne!(a, vec![(0.0, 0.0, 0.0)], "{name}: проверка не пустая");
+        assert_ne!(a, vec![(0.0, 0.0, 0.0)], "{name}: the check is not empty");
     }
 }
 
-/// (в): объекты, которых правка не касалась, — те же значения; изменённые — только
-/// переписанные потоки, держатели ресурсов, новые и освобождённые.
+/// (v): objects that the edit did not touch are the same values; the changed ones are only the
+/// rewritten streams, the resource holders, the new and the freed ones.
 #[test]
 fn untouched_objects_are_the_same() {
     for name in [
@@ -429,7 +431,8 @@ fn untouched_objects_are_the_same() {
         let out = open(&saved(&doc));
         let before = live(&src);
         let streams: Vec<ObjId> = content_streams(&src);
-        // Новый косвенный `/Resources` формы Type 3 (прямой словарь шрифта, бриф П3, п. 5).
+        // New indirect `/Resources` of a Type 3 form (the direct dictionary of the font, brief P3,
+        // item 5).
         let form_res: Vec<ObjId> = live(&out)
             .into_iter()
             .filter(|id| !before.contains(id))
@@ -440,7 +443,7 @@ fn untouched_objects_are_the_same() {
                 if form_res.contains(&id) {
                     continue;
                 }
-                // Новое — форма глифа.
+                // New is a glyph form.
                 let d = dict(&out, id);
                 assert_eq!(
                     d.get(b"Subtype").and_then(Object::as_name),
@@ -453,7 +456,7 @@ fn untouched_objects_are_the_same() {
                 continue;
             }
             let d = dict(&src, id);
-            // Держатель словаря ресурсов или сам словарь ресурсов.
+            // A holder of a resource dictionary or the resource dictionary itself.
             let holder = [
                 &b"Resources"[..],
                 b"XObject",
@@ -465,15 +468,15 @@ fn untouched_objects_are_the_same() {
             .any(|k| d.contains_key(k));
             assert!(
                 streams.contains(&id) || holder,
-                "{name}: изменён {id:?}: {:?}",
+                "{name}: changed {id:?}: {:?}",
                 dict(&src, id)
             );
         }
     }
 }
 
-/// Контекст: форма при разных `Tz` — отказ, документ прежний; при равном состоянии — одна
-/// правка; `pattern-ctx` (CTM 1× и 2×) — одна правка, не отказ.
+/// Context: a form at different `Tz` is a refusal, the document stays as it was; at an equal state,
+/// one edit; `pattern-ctx` (CTM 1× and 2×) is one edit, not a refusal.
 #[test]
 fn context_mismatch_is_refused() {
     let mut doc = only("cases.pdf", "tz-ctx");
@@ -485,10 +488,10 @@ fn context_mismatch_is_refused() {
         let (_, out, _) = translate(name);
         let page = dict(&out, out.page(1).unwrap().unwrap().id().unwrap());
         let Some(Object::Dict(res)) = page.get(b"Resources") else {
-            panic!("{name}: нет /Resources");
+            panic!("{name}: no /Resources");
         };
         let Some(Object::Dict(x)) = res.get(b"XObject") else {
-            panic!("{name}: нет /XObject");
+            panic!("{name}: no /XObject");
         };
         let form = x.iter().next().unwrap().1.as_ref_id().unwrap();
         let names = ops(&out, form);
@@ -500,12 +503,12 @@ fn refused(name: &str, plan: &TextPaths) -> ifpdf_text_paths::Error {
     let mut doc = only("cases.pdf", name);
     let before = saved(&doc);
     let e = run(&mut doc, plan, &Limits::default()).unwrap_err();
-    assert_eq!(saved(&doc), before, "{name}: документ прежний");
+    assert_eq!(saved(&doc), before, "{name}: the document is as it was");
     e
 }
 
-/// Отказы П1: обводка, скрытая форма с текстом, невидимый и невстроенный без выбора,
-/// выбивание текста (Р12).
+/// Refusals of P1: stroke, a hidden form with text, invisible and unembedded without a choice, text
+/// knockout (R12).
 #[test]
 fn refusals_keep_document() {
     let e = refused("hidden-form", &plan());
@@ -555,7 +558,7 @@ fn tk_inside_text_object_is_ignored() {
     run(&mut doc, &plan(), &Limits::default()).expect("(c) translated");
 }
 
-/// Правка объекта `id` одной транзакцией.
+/// Edit of the object `id` in one transaction.
 fn edit(doc: &mut Document, id: ObjId, f: impl FnOnce(&mut ifpdf_model::Dict)) {
     doc.batch(|b| {
         b.edit(id, |put| {
@@ -570,7 +573,7 @@ fn edit(doc: &mut Document, id: ObjId, f: impl FnOnce(&mut ifpdf_model::Dict)) {
     .unwrap();
 }
 
-/// Новое содержимое первой страницы (поток на месте прежнего).
+/// New content of the first page (a stream in place of the previous one).
 pub fn set_content(doc: &mut Document, content: &[u8]) {
     let page = dict(doc, doc.page(1).unwrap().unwrap().id().unwrap());
     let id = page.get(b"Contents").unwrap().as_ref_id().unwrap();
@@ -587,7 +590,7 @@ pub fn set_content(doc: &mut Document, content: &[u8]) {
     .unwrap();
 }
 
-/// Отказ: `/Font` в ExtGState переводимого потока (§8.4.5).
+/// Refusal: `/Font` in the ExtGState of the stream being translated (§8.4.5).
 #[test]
 fn extgstate_font_is_refused() {
     let mut doc = only("cases.pdf", "fill");
@@ -631,10 +634,10 @@ fn name(s: &str) -> Object {
     Object::Name(Name::new(s))
 }
 
-/// Починка во внешнем текстовом объекте после маски с текстом: `gs` с `/SMask` внутри
-/// `BT` исполняет группу маски со своим `BT … ET` (вложенная область), `0 0 m` после
-/// неё — внутри внешнего объекта: отказ `transform.text_repair` (`enter`/`leave`
-/// сохраняют открытый объект вызывающего).
+/// Repair in an outer text object after a mask with text: `gs` with `/SMask` inside `BT` executes
+/// the mask group with its own `BT … ET` (a nested region), `0 0 m` after it is inside the outer
+/// object: the refusal `transform.text_repair` (`enter`/`leave` keep the open object of the
+/// caller).
 #[test]
 fn repair_after_mask_with_text_is_refused() {
     let mut doc = only("cases.pdf", "fill");
@@ -692,8 +695,8 @@ fn repair_after_mask_with_text_is_refused() {
     assert_eq!(saved(&doc), before);
 }
 
-/// Невидимый текст невстроенного шрифта удаляется и без выбора `unembedded`, и без
-/// предупреждения о подстановке: режим 3 решается раньше проверки встроенности.
+/// Invisible text of an unembedded font is removed both without the `unembedded` choice and without
+/// a substitution warning: mode 3 is decided before the embedding check.
 #[test]
 fn invisible_unembedded_is_dropped_without_choice() {
     let bytes = std::fs::read(support::fixture("unembedded.pdf")).unwrap();
@@ -706,7 +709,7 @@ fn invisible_unembedded_is_dropped_without_choice() {
             modified: None,
         };
         let report = run(&mut doc, &plan, &Limits::default()).unwrap();
-        assert_eq!(report.dropped, 2, "{unembedded:?}: глифы AB");
+        assert_eq!(report.dropped, 2, "{unembedded:?}: glyphs AB");
         assert!(
             report.warnings.iter().all(|w| w.code != codes::SUBSTITUTED),
             "{unembedded:?}: {:?}",
@@ -715,10 +718,10 @@ fn invisible_unembedded_is_dropped_without_choice() {
     }
 }
 
-/// Вырожденная матрица глифа при обратимой CTM (вырожденная `Tm`: нулевая и ранга 1) —
-/// как вырожденная CTM: глифы в `degenerate`, на их место ничего не пишется (ни формы,
-/// ни `cm`). Показ при `0 Tf` и `0 Tz` до прохода не доходит: интерпретатор пропускает
-/// его с починкой.
+/// A degenerate glyph matrix with an invertible CTM (a degenerate `Tm`: zero and rank 1) is as a
+/// degenerate CTM: the glyphs are in `degenerate`, nothing is written in their place (neither forms
+/// nor `cm`). A show at `0 Tf` and `0 Tz` does not reach the pass: the interpreter skips it with a
+/// repair.
 #[test]
 fn degenerate_glyph_matrix_writes_nothing() {
     for content in [
@@ -729,14 +732,14 @@ fn degenerate_glyph_matrix_writes_nothing() {
         set_content(&mut doc, content);
         let (out, report) = translated(doc);
         let what = String::from_utf8_lossy(content);
-        assert_eq!(report.degenerate, 2, "{what}: глифы AB");
+        assert_eq!(report.degenerate, 2, "{what}: glyphs AB");
         assert_eq!((report.forms, report.in_place), (0, 0), "{what}");
         assert_eq!(count(&page_data(&out, 1), b" cm"), 0, "{what}");
     }
 }
 
-/// Невстроенный `Symbol` подставлен (бриф S1-74, Р5: PDFE Symbol, Type 1) — текст в кривых:
-/// перевод проходит, показов текста на странице не остаётся.
+/// An unembedded `Symbol` is substituted (brief S1-74, R5: PDFE Symbol, Type 1): text in outlines;
+/// the translation passes, no text shows are left on the page.
 #[test]
 fn symbol_without_program_is_substituted() {
     let bytes = std::fs::read(support::fixture("unembedded.pdf")).unwrap();
@@ -746,13 +749,13 @@ fn symbol_without_program_is_substituted() {
         d.remove(b"Encoding");
     });
     let (out, report) = translated(doc);
-    assert!(report.shows > 0, "показы текста");
+    assert!(report.shows > 0, "text shows");
     assert_eq!(count(&page_data(&out, 1), b"Tj"), 0);
 }
 
-/// Предел обхода «после»: без предела — N = `Report::reachable`; на свежем документе
-/// `reachable` = N − 1 — `transform.limit`, документ прежний (одна транзакция). Предел
-/// держателей 1 — `transform.limit`, документ прежний.
+/// Limit of the 'after' walk: without a limit N = `Report::reachable`; on a fresh document
+/// `reachable` = N − 1 gives `transform.limit`, the document stays as it was (one transaction). A
+/// limit of 1 holder gives `transform.limit`, the document stays as it was.
 #[test]
 fn reachable_and_holders_limits() {
     let (_, _, report) = translate("fill");
@@ -776,8 +779,8 @@ fn reachable_and_holders_limits() {
     assert_eq!(saved(&doc), before);
 }
 
-/// Невмешательство: документ без текста, с недостижимым объектом, — `Report` с нулями,
-/// запись побайтно равна записи без `run`.
+/// No interference: a document without text, with an unreachable object, gives a `Report` of zeros,
+/// the writing is byte for byte equal to the writing without `run`.
 #[test]
 fn no_text_leaves_document_untouched() {
     let bytes = std::fs::read(support::fixture("unembedded.pdf")).unwrap();
@@ -791,7 +794,7 @@ fn no_text_leaves_document_untouched() {
     assert!(live(&open(&before)).len() > reachable(&open(&before)).len());
 }
 
-/// Случаи П1, которые переводятся: (а) и строение (узоры, `TD`).
+/// Cases of P1 that are translated: (a) and structure (patterns, `TD`).
 fn translatable() -> Vec<&'static str> {
     PLATES
         .iter()
@@ -809,11 +812,11 @@ fn translatable() -> Vec<&'static str> {
         .collect()
 }
 
-/// Переменная дочернего процесса: путь, куда записать выход.
+/// Variable of the child process: the path where to write the output.
 const CHILD: &str = "PDFE_TEXT_PATHS_DETERMINISM_OUT";
 
-/// Детерминизм (принцип 5): все переводимые случаи П1 одним документом в двух процессах —
-/// байты записи равны. Дочерний процесс — этот же тест с [`CHILD`].
+/// Determinism (principle 5): all translated cases of P1 as one document in two processes give
+/// equal bytes of the writing. The child process is this same test with [`CHILD`].
 #[test]
 fn two_processes_write_same_bytes() {
     if let Some(path) = std::env::var_os(CHILD) {
@@ -839,7 +842,7 @@ fn two_processes_write_same_bytes() {
             .stdout(std::process::Stdio::null())
             .status()
             .unwrap();
-        assert!(status.success(), "дочерний процесс: {status}");
+        assert!(status.success(), "child process: {status}");
     }
     let (a, b) = (
         std::fs::read(&outs[0]).unwrap(),
@@ -848,15 +851,15 @@ fn two_processes_write_same_bytes() {
     for path in &outs {
         let _ = std::fs::remove_file(path);
     }
-    // Проверка не пустая: перевод что-то изменил.
+    // The check is not empty: the translation changed something.
     assert!(a != saved(&only_many("cases.pdf", &translatable())));
-    assert!(a == b, "байты двух процессов различаются");
+    assert!(a == b, "the bytes of the two processes differ");
 }
 
-/// Бомба: 10⁶ глифов в одном показе при пределе памяти сбора 16 МиБ (куски замены —
-/// 64 МБ) — `transform.limit`, документ прежний. Память сбора считается по ходу показа:
-/// предел сбора (≈ 2,6 · 10⁵ кусков) срабатывает раньше предела глифов интерпретатора
-/// (5 · 10⁵), а не после всего показа.
+/// Bomb: 10⁶ glyphs in one show at a collection memory limit of 16 MiB (replacement pieces: 64 MB)
+/// gives `transform.limit`, the document stays as it was. The collection memory is counted along
+/// the show: the collection limit (≈ 2.6 · 10⁵ pieces) fires before the interpreter glyph limit (5
+/// · 10⁵), and not after the whole show.
 #[test]
 fn million_glyphs_in_one_show_hit_memory_limit() {
     let mut doc = only("cases.pdf", "fill");
@@ -879,9 +882,9 @@ fn million_glyphs_in_one_show_hit_memory_limit() {
     assert_eq!(saved(&doc), before);
 }
 
-/// Бомба: 10⁵ вызовов формы с текстом. Без предела — одна правка формы, формы глифов —
-/// по ключам (замена от вызова не зависит, Р8); предел глифов интерпретатора ниже
-/// показанных (3 · 10⁵) — `transform.limit`, документ прежний.
+/// Bomb: 10⁵ calls of a form with text. Without a limit, one edit of the form, the glyph forms by
+/// keys (the replacement does not depend on the call, R8); an interpreter glyph limit below the
+/// shown ones (3 · 10⁵) gives `transform.limit`, the document stays as it was.
 #[test]
 fn form_called_100k_times() {
     let bomb = || {
@@ -892,7 +895,7 @@ fn form_called_100k_times() {
     let mut doc = bomb();
     let report = run(&mut doc, &plan(), &Limits::default()).unwrap();
     assert_eq!(report.shows, 100_000);
-    assert_eq!(report.forms, 2, "A и B");
+    assert_eq!(report.forms, 2, "A and B");
     let mut doc = bomb();
     let before = saved(&doc);
     let limits = Limits {
@@ -907,9 +910,9 @@ fn form_called_100k_times() {
     assert_eq!(saved(&doc), before);
 }
 
-/// Контур на пределе сегментов: сегментов `fill` S — по операторам пути форм глифов (`m`,
-/// `l`, `c`, `h` — по одному на сегмент); предел S — перевод, S − 1 — `transform.limit`,
-/// документ прежний.
+/// An outline at the segment limit: the segments of the `fill` S are by the path operators of the
+/// glyph forms (`m`, `l`, `c`, `h`, one per segment); a limit of S is a translation, S − 1 gives
+/// `transform.limit`, the document stays as it was.
 #[test]
 fn segments_limit_is_exact() {
     let (_, out, _) = translate("fill");
@@ -944,11 +947,11 @@ fn segments_limit_is_exact() {
     let e = r.unwrap_err();
     assert_eq!(e.code, codes::LIMIT, "{e}");
     assert!(e.text.contains("segments"), "{e}");
-    assert!(same, "документ прежний");
+    assert!(same, "the document is as it was");
 }
 
-/// Программа `/F1` первой страницы — `dots.ttf` (`ifpdf-font/tests/fixtures`): глиф «A» —
-/// 4 000 контуров-точек, сегментов нет.
+/// Program `/F1` of the first page is `dots.ttf` (`ifpdf-font/tests/fixtures`): the glyph 'A' is 4
+/// 000 point outlines, no segments.
 fn dots_font(doc: &mut Document) {
     let page = doc.page(1).unwrap().unwrap().id().unwrap();
     let p = dict(doc, page);
@@ -984,9 +987,10 @@ fn dots_font(doc: &mut Document) {
     .unwrap();
 }
 
-/// Точки контура — в пределе сегментов (ревью безопасности П2): у «A» `dots.ttf` 4 000
-/// контуров-точек и ни одного сегмента; предел 4 000 — перевод, 3 999 — `transform.limit`,
-/// документ прежний (заливка точек не пишет, но контур в кэше их держит).
+/// Outline points are within the segment limit (security review P2): the 'A' of `dots.ttf` has 4
+/// 000 point outlines and not a single segment; a limit of 4 000 is a translation, 3 999 gives
+/// `transform.limit`, the document stays as it was (a fill of points writes nothing, but the
+/// outline in the cache holds them).
 #[test]
 fn segments_limit_counts_points() {
     let at = |limit: usize| {
@@ -1006,12 +1010,12 @@ fn segments_limit_counts_points() {
     let e = r.unwrap_err();
     assert_eq!(e.code, codes::LIMIT, "{e}");
     assert!(e.text.contains("segments"), "{e}");
-    assert!(same, "документ прежний");
+    assert!(same, "the document is as it was");
 }
 
-// ------------------------------------------------------------------------- Посадка 2
+// ------------------------------------------------------------------------- Part 2
 
-/// Случаи (а) П2 (Р10); `hidden-clip7` — слой выключен.
+/// Cases (a) of P2 (R10); `hidden-clip7`: the layer is switched off.
 const PLATES_P2: [&str; 16] = [
     "stroke-tz",
     "fillstroke",
@@ -1031,10 +1035,10 @@ const PLATES_P2: [&str; 16] = [
     "hidden-clip7",
 ];
 
-/// (б) П2: случаи, где gs и стандарт сходятся (`measurements.md`, «Шаг 0. Синтетика П2»):
-/// у `stroke-tz`, `dash` gs масштабирует линию кеглем, у `fillstroke`, `pattern-tr6` —
-/// один `B` на показ, у `clip-spaces` обтравливает всё, `hidden-clip7` — вне (б) (Р10);
-/// `clip4` — вне (б): в П1 и прокси, и gs с самим собой — 99 (`measurements.md`).
+/// (b) P2: cases where gs and the standard agree (`measurements.md`, 'Step 0. P2 synthetics'): for
+/// `stroke-tz`, `dash` gs scales the line by the font size, for `fillstroke`, `pattern-tr6` one `B`
+/// per show, for `clip-spaces` it clips everything, `hidden-clip7` is outside (b) (R10); `clip4` is
+/// outside (b): in P1 both the proxy and gs against itself give 99 (`measurements.md`).
 const GS_PAIRS_P2: [&str; 6] = [
     "clip7",
     "clip5",
@@ -1044,29 +1048,30 @@ const GS_PAIRS_P2: [&str; 6] = [
     "clip-ctx",
 ];
 
-/// (а) П2, пол рендера: растр текста и растр пути того же контура у `ifpdf-render`
-/// расходятся, перевод тут ни при чём (решение 1 второй остановки П2, `measurements.md`,
-/// «Шаги 1–5»). Без порога; правильность — строением (в) и `p2_by_standard`.
+/// (a) P2, the render floor: the text raster and the path raster of the same outline differ in
+/// `ifpdf-render`, the translation has nothing to do with it (decision 1 of the second stop of P2,
+/// `measurements.md`, 'Steps 1–5'). No threshold; correctness is by structure (v) and
+/// `p2_by_standard`.
 const RENDER_FLOOR_P2: [(&str, &str); 3] = [
     (
         "clip4",
-        "край заливки глифа при 4 Tr выходит за обтравку текста",
+        "the edge of a glyph fill at 4 Tr goes beyond the text clip",
     ),
     (
         "pattern",
-        "маска глифа под узором-плиткой уже заливки контура",
+        "the glyph mask under a tiling pattern is narrower than the outline fill",
     ),
     (
         "pattern-ctx",
-        "маска глифа под узором-плиткой уже заливки контура",
+        "the glyph mask under a tiling pattern is narrower than the outline fill",
     ),
 ];
 
-/// (а) П2, обводка на 72 dpi: пол — прокси «исходник — выход gs» + 1, как (г)
-/// (решение 2 второй остановки П2); на 300 dpi — порог E300.
+/// (a) P2, stroke at 72 dpi: the floor is the 'source — gs output' proxy + 1, as (g) (decision 2 of
+/// the second stop of P2); at 300 dpi the threshold E300.
 const STROKE_72_P2: [&str; 3] = ["stroke-tz", "dash", "pattern-tr6"];
 
-/// Прокси «исходник — выход gs» случая `name` на `dpi` — наибольший по страницам.
+/// The 'source — gs output' proxy of the case `name` at `dpi`: the largest over the pages.
 fn proxy(name: &str, src: &Document, gs: &Document, dpi: u32) -> u32 {
     let c = case(name);
     (1..=c.pages)
@@ -1075,7 +1080,8 @@ fn proxy(name: &str, src: &Document, gs: &Document, dpi: u32) -> u32 {
         .unwrap_or(0)
 }
 
-/// (а) П2: пластины исходника и перевода — сдвиг края в пределах порога или выхода gs.
+/// (a) P2: the plates of the source and the translation: an edge shift within the threshold or the
+/// gs output.
 #[test]
 fn p2_plates_source_against_translation() {
     let gs = open(&std::fs::read(support::fixture("cases-gs.pdf")).unwrap());
@@ -1085,14 +1091,14 @@ fn p2_plates_source_against_translation() {
         let (src, out, _) = translate(name);
         let w = worst(&src, &out);
         if let Some((_, why)) = RENDER_FLOOR_P2.iter().find(|(n, _)| *n == name) {
-            println!("{name}\tE72={}\tE300={}\tпол рендера: {why}", w.0, w.1);
+            println!("{name}\tE72={}\tE300={}\trender floor: {why}", w.0, w.1);
             continue;
         }
         let f = floor_in(&GS_PAIRS_P2, name, &src, &gs);
         let mut allowed = (E72.max(f.0), E300.max(f.1));
         if STROKE_72_P2.contains(&name) {
             let p72 = proxy(name, &src, &gs, 72);
-            println!("{name}\tпрокси E72={p72}");
+            println!("{name}\tproxy E72={p72}");
             allowed.0 = allowed.0.max(p72 + 1);
         }
         println!(
@@ -1104,11 +1110,11 @@ fn p2_plates_source_against_translation() {
         }
         far = (far.0.max(w.0), far.1.max(w.1));
     }
-    println!("наибольшее: E72={} E300={}", far.0, far.1);
-    assert!(bad.is_empty(), "шире порога: {bad:?}");
+    println!("largest: E72={} E300={}", far.0, far.1);
+    assert!(bad.is_empty(), "wider than the threshold: {bad:?}");
 }
 
-/// (б) П2: наш выход против выхода gs, 300 dpi.
+/// (b) P2: our output against the gs output, 300 dpi.
 #[test]
 fn p2_plates_against_gs() {
     let gs = open(&std::fs::read(support::fixture("cases-gs.pdf")).unwrap());
@@ -1118,16 +1124,16 @@ fn p2_plates_against_gs() {
         let c = case(name);
         for p in 1..=c.pages {
             let (e, n) = edge(&out, p, &gs, c.first + p - 1, 300);
-            println!("{name}\tE={e}\tотлично={n}");
+            println!("{name}\tE={e}\tdiffering={n}");
             if e > EGS {
                 bad.push((name, e));
             }
         }
     }
-    assert!(bad.is_empty(), "шире порога: {bad:?}");
+    assert!(bad.is_empty(), "wider than the threshold: {bad:?}");
 }
 
-/// Формы страницы 1 выхода: имя → поток.
+/// Forms of page 1 of the output: name → stream.
 fn page_forms(doc: &Document) -> Vec<(Vec<u8>, ObjId)> {
     let page = dict(doc, doc.page(1).unwrap().unwrap().id().unwrap());
     let Some(Object::Dict(res)) = page.get(b"Resources") else {
@@ -1141,14 +1147,14 @@ fn page_forms(doc: &Document) -> Vec<(Vec<u8>, ObjId)> {
         .collect()
 }
 
-/// Перевод содержимого `content` на странице случая `name`.
+/// Translation of the content `content` on a page of the case `name`.
 fn translated_content(name: &str, content: &[u8]) -> (Document, Report) {
     let mut doc = only("cases.pdf", name);
     set_content(&mut doc, content);
     translated(doc)
 }
 
-/// Байты пути обтравки: от конца последнего `Q`, `f`, `S`, `B` или начала до `W n`.
+/// Bytes of the clip path: from the end of the last `Q`, `f`, `S`, `B` or the start to `W n`.
 fn clip_path(data: &[u8]) -> Vec<u8> {
     let w = data.windows(3).position(|x| x == b"W n").expect("W n");
     let head = &data[..w];
@@ -1159,17 +1165,17 @@ fn clip_path(data: &[u8]) -> Vec<u8> {
     head[from..].to_vec()
 }
 
-/// (в) П2: строение выхода по случаям.
+/// (v) P2: the structure of the output by cases.
 #[test]
 fn p2_structure() {
-    // Обводка: форма обводки с `S`, вызов — только сдвиг; своих `w`, `d` нет.
+    // Stroke: a stroke form with `S`, the call only shifts; it has no `w`, `d` of its own.
     for name in ["stroke-tz", "dash"] {
         let (_, out, report) = translate(name);
         let page = page_data(&out, 1);
         assert_eq!(count(&page, b"q 1 0 0 1 "), 2, "{name}");
         assert_eq!(count(&page, b" Do Q"), 2, "{name}");
         let forms = page_forms(&out);
-        assert_eq!(forms.len(), 2, "{name}: форм по числу ключей");
+        assert_eq!(forms.len(), 2, "{name}: forms by the number of keys");
         assert_eq!(report.forms, 2, "{name}");
         for (_, id) in &forms {
             let o = ops(&out, *id);
@@ -1193,22 +1199,22 @@ fn p2_structure() {
             assert_eq!(
                 m,
                 [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-                "{name}: /Matrix единичная"
+                "{name}: /Matrix is the identity"
             );
         }
     }
-    // Повтор глифа — `Do` той же формы обводки.
+    // A repeated glyph is a `Do` of the same stroke form.
     let (out, report) =
         translated_content("stroke-tz", b"BT /F1 48 Tf 2 w 1 Tr 10 100 Td (AA) Tj ET");
     assert_eq!(report.forms, 1);
     assert_eq!(count(&page_data(&out, 1), b" Do Q"), 2);
-    // Заливка и обводка — `Do` формы обводки с `B` на глиф.
+    // Fill and stroke: a `Do` of a stroke form with `B` per glyph.
     let (_, out, _) = translate("fillstroke");
     assert_eq!(count(&page_data(&out, 1), b" Do Q"), 2);
     for (_, id) in page_forms(&out) {
         assert!(ops(&out, id).iter().any(|x| x == b"B"), "fillstroke");
     }
-    // Обтравка: на месте показа ничего, на месте ET — путь обоих глифов и `W n`.
+    // Clip: nothing in the place of the show, in the place of ET the path of both glyphs and `W n`.
     let (_, out, report) = translate("clip7");
     let page7 = page_data(&out, 1);
     assert_eq!(count(&page7, b"W n"), 1);
@@ -1227,15 +1233,16 @@ fn p2_structure() {
     }
     let (_, out, _) = translate("clip-spaces");
     assert_eq!(count(&page_data(&out, 1), b"W"), 0);
-    // В обтравку — только глиф режима 7: контуров — у обоих без контуров «A».
+    // Only the glyph of mode 7 goes into the clip: the outlines are those of both glyphs less the
+    // outlines of 'A'.
     let (_, out, _) = translate("clip-mixed");
     let page = page_data(&out, 1);
     let forms = page_forms(&out);
     assert_eq!(forms.len(), 1);
     let a = count(&data(&out, forms[0].1), b"h\n");
     assert_eq!(count(&clip_path(&page), b"h\n"), both - a);
-    // Узор-плитка в режиме 6: путь на месте с `B` на глиф, контуры глифов в обтравке по
-    // разу, в отчёте только режим 6.
+    // Tiling pattern in mode 6: a path in place with `B` per glyph, the glyph outlines in the clip
+    // once each, in the report only mode 6.
     let (_, out, report) = translate("pattern-tr6");
     let page = page_data(&out, 1);
     assert_eq!(count(&page, b"B\n"), 2);
@@ -1245,7 +1252,7 @@ fn p2_structure() {
         report.glyphs.keys().all(|(_, mode)| *mode == 6),
         "{report:?}"
     );
-    // Скрытое: `W n` внутри `BDC … EMC`, обтравок — по числу `W n`.
+    // Hidden: `W n` inside `BDC … EMC`, the clips are by the number of `W n`.
     let (_, out, report) = translate("hidden-clip7");
     let page = page_data(&out, 1);
     let at = |n: &[u8]| page.windows(n.len()).position(|x| x == n).unwrap();
@@ -1253,27 +1260,27 @@ fn p2_structure() {
     assert_eq!(report.clips as usize, count(&page, b"W n"));
 }
 
-/// По стандарту, у gs иначе: толщина обводки — в пространстве пользователя (`stroke-tz`:
-/// вертикальная толщина на горизонтальном участке «A» — 2 pt ± 1 пиксель 300 dpi), и
-/// заливка, обводка — по глифу (`fillstroke`: в перекрытии — заливка второго глифа, как
-/// у показа по одному глифу, а не обводка первого, как у «всё залить, затем обвести»).
+/// By the standard, differently in gs: the stroke width is in user space (`stroke-tz`: the vertical
+/// width on a horizontal part of 'A' is 2 pt ± 1 pixel at 300 dpi), and fill and stroke go per
+/// glyph (`fillstroke`: in the overlap the fill of the second glyph, as in a show by single glyphs,
+/// not the stroke of the first, as in 'fill everything, then stroke').
 #[test]
 fn p2_by_standard() {
-    // Толщина — по 600 dpi в пикселях 300 dpi: по правилу «любая часть пикселя»
-    // (§10.7.4) отрезок краски длиннее линии до двух пикселей растра, на 600 dpi — до
-    // одного пикселя 300 dpi.
+    // Thickness is by 600 dpi in pixels of 300 dpi: by the 'any part of a pixel' rule (§10.7.4) a
+    // run of colourant is longer than the line by up to two raster pixels, at 600 dpi by up to one
+    // pixel of 300 dpi.
     let thickness = |doc: &Document| {
         let dpi = 600;
         let plates = support::plates(doc, 1, dpi);
         let (w, h) = (plates[0].2, plates[0].3);
         let inked = |x: usize, y: usize| plates.iter().any(|p| p.1[y * w + x] != 0);
-        // «A» — до 26 pt (начало «B» при 50 Tz); середина «A» по краске.
+        // 'A' is up to 26 pt (the start of 'B' at 50 Tz); the middle of 'A' by colourant.
         let split = 26 * dpi as usize / 72;
         let cols: Vec<usize> = (0..split)
             .filter(|&x| (0..h).any(|y| inked(x, y)))
             .collect();
         let x = (cols[0] + cols[cols.len() - 1]) / 2;
-        // Нижний отрезок краски на столбце — нижний край перекладины.
+        // The lower run of colourant in a column is the lower edge of the crossbar.
         let mut y = h - 1;
         while !inked(x, y) {
             y -= 1;
@@ -1287,11 +1294,13 @@ fn p2_by_standard() {
     };
     let (src, out, _) = translate("stroke-tz");
     let (ours, theirs) = (thickness(&out), thickness(&src));
-    println!("stroke-tz: толщина выхода {ours:.2}, исходника {theirs:.2} (пиксели 300 dpi)");
+    println!(
+        "stroke-tz: the thickness of the output {ours:.2}, of the source {theirs:.2} (pixels of 300 dpi)"
+    );
     let want = 2.0 * 300.0 / 72.0;
     assert!(
         (ours - want).abs() <= 1.0,
-        "толщина {ours:.2} px, ждём {want:.2}"
+        "thickness {ours:.2} px, expected {want:.2}"
     );
 
     let (_, out, _) = translate("fillstroke");
@@ -1302,8 +1311,8 @@ fn p2_by_standard() {
     set_content(&mut a, &one_by_one);
     let mut b = only("cases.pdf", "fillstroke");
     set_content(&mut b, &all_fill_first);
-    // Где порядок меняет отсчёт (рендеры «по глифу» и «всё сразу» расходятся), выход
-    // совпадает с «по глифу».
+    // Where the order changes a sample (the 'per glyph' and 'all at once' renders differ), the
+    // output agrees with 'per glyph'.
     let (p, q, r) = (
         support::plates(&out, 1, 300),
         support::plates(&a, 1, 300),
@@ -1323,12 +1332,12 @@ fn p2_by_standard() {
     }
     assert!(
         like_one > 100 && like_all * 10 < like_one,
-        "по глифу {like_one}, всё сразу {like_all}"
+        "per glyph {like_one}, all at once {like_all}"
     );
 }
 
-/// Контекст П2: одна правка формы при разных CTM вызовов (допуск Р8); `tr-ctx` — режим
-/// зависит от вызова — `transform.text_context`.
+/// Context of P2: one edit of a form at different CTMs of the calls (tolerance R8); `tr-ctx`: the
+/// mode depends on the call, `transform.text_context`.
 #[test]
 fn p2_context() {
     for name in ["clip-ctx", "pattern-ctx"] {
@@ -1341,8 +1350,9 @@ fn p2_context() {
     }
     let e = refused("tr-ctx", &plan());
     assert_eq!(e.code, codes::CONTEXT, "{e}");
-    // Сдвиг в `/XC` на ничьей округления (x.xxx5): у вызовов с разной CTM числа контуров
-    // обтравки округляются в разные стороны — варианты равны только с допуском (Р8).
+    // A shift in `/XC` on a rounding tie (x.xxx5): for calls with a different CTM the numbers of
+    // the clip outlines round in different directions: the variants are equal only with a tolerance
+    // (R8).
     let mut doc = only("cases.pdf", "clip-ctx");
     let (_, xc) = page_forms(&doc)
         .into_iter()
@@ -1350,7 +1360,7 @@ fn p2_context() {
         .unwrap();
     let dict = match doc.get(xc).unwrap().unwrap().body.clone() {
         ifpdf_model::Body::Stream(s) => s.dict.clone(),
-        _ => panic!("XC — не поток"),
+        _ => panic!("XC is not a stream"),
     };
     let data = b"BT /F1 48 Tf 7 Tr 10.0005 10.0005 Td (AB) Tj ET 0 1 0 rg 0 0 200 60 re f";
     doc.batch(|b| {
@@ -1365,14 +1375,11 @@ fn p2_context() {
     .unwrap();
     let (out, _) = translated(doc);
     for (_, id) in page_forms(&out) {
-        assert!(
-            !ops(&out, id).iter().any(|o| o == b"BT"),
-            "ничья округления"
-        );
+        assert!(!ops(&out, id).iter().any(|o| o == b"BT"), "a rounding tie");
     }
 }
 
-/// Ресурсы страницы: `/ExtGState /CA5 << /CA 0.5 >>`.
+/// Page resources: `/ExtGState /CA5 << /CA 0.5 >>`.
 fn add_ca(doc: &mut Document) {
     let page = doc.page(1).unwrap().unwrap().id().unwrap();
     edit(doc, page, |d| {
@@ -1392,7 +1399,7 @@ fn add_ca(doc: &mut Document) {
     });
 }
 
-/// Отказ содержимого `content` на странице случая `name`: документ прежний.
+/// Refusal of the content `content` on a page of the case `name`: the document stays as it was.
 fn refused_content(
     name: &str,
     content: &[u8],
@@ -1403,22 +1410,23 @@ fn refused_content(
     set_content(&mut doc, content);
     let before = saved(&doc);
     let e = run(&mut doc, &plan(), &Limits::default()).unwrap_err();
-    assert_eq!(saved(&doc), before, "{}: документ прежний", e);
+    assert_eq!(saved(&doc), before, "{}: the document is as it was", e);
     e
 }
 
-/// Отказы П2 (бриф, «Отказы»): код, причина и место; документ прежний.
+/// Refusals of P2 (brief, 'Refusals'): the code, the reason and the place; the document stays as it
+/// was.
 #[test]
 fn p2_refusals() {
     let not_ready = |name: &str, content: &[u8], prepare: &dyn Fn(&mut Document), why: &str| {
         let e = refused_content(name, content, prepare);
         let text = String::from_utf8_lossy(content);
         assert_eq!(e.code, codes::NOT_READY, "{text}: {e}");
-        assert!(e.text.contains(why), "{text}: ждали «{why}»: {e}");
-        assert!(!e.places.is_empty(), "{text}: нет места: {e}");
+        assert!(e.text.contains(why), "{text}: expected '{why}': {e}");
+        assert!(!e.places.is_empty(), "{text}: no place: {e}");
     };
     let none = |_: &mut Document| {};
-    // Т17: смена 7 → 0 без показанного глифа; со скрытым глифом.
+    // T17: a change 7 → 0 without a shown glyph; with a hidden glyph.
     let t17 = "(T17)";
     not_ready(
         "fill",
@@ -1432,21 +1440,21 @@ fn p2_refusals() {
         &none,
         t17,
     );
-    // Т18: все глифы обтравки вырождены.
+    // T18: all clip glyphs are degenerate.
     not_ready(
         "fill",
         b"BT /F1 24 Tf 7 Tr 0 0 0 0 10 100 Tm (AB) Tj ET",
         &none,
         "(T18)",
     );
-    // Обводка узором-плиткой.
+    // Stroke with a tiling pattern.
     not_ready(
         "pattern",
         b"BT /F1 60 Tf 1 Tr /Pattern CS /P SCN 10 100 Td (AB) Tj ET",
         &none,
         "tiling pattern",
     );
-    // Точки в режиме 2 при прозрачности.
+    // Points in mode 2 with transparency.
     not_ready(
         "fill",
         b"/CA5 gs BT /F1 24 Tf 2 Tr 10 100 Td (A) Tj ET",
@@ -1456,14 +1464,15 @@ fn p2_refusals() {
         },
         "glyph points under transparency",
     );
-    // `Q` внутри `BT`: CTM(ET) ≠ CTM глифа обтравки.
+    // `Q` inside `BT`: CTM(ET) ≠ the CTM of the clip glyph.
     not_ready(
         "fill",
         b"q 2 0 0 2 0 0 cm BT /F1 24 Tf 7 Tr 5 50 Td (A) Tj Q ET",
         &none,
         "Q inside BT",
     );
-    // Р12: TK, `ca` 1, `CA` 0.5, режим 1; рамки контуров не пересекаются, обводки — да.
+    // R12: TK, `ca` 1, `CA` 0.5, mode 1; the boxes of the outlines do not intersect, those of the
+    // strokes do.
     let knockout = "text knockout";
     not_ready(
         "fill",
@@ -1471,21 +1480,21 @@ fn p2_refusals() {
         &add_ca,
         knockout,
     );
-    // Р12 и вырожденная обводка (det(M) = 0, путь на месте): её обводка перекрывает
-    // обводку первого глифа — тот же отказ.
+    // R12 and a degenerate stroke (det(M) = 0, a path in place): its stroke overlaps the stroke of
+    // the first glyph: the same refusal.
     not_ready(
         "fill",
         b"/CA5 gs BT /F1 24 Tf 1 Tr 20 w 10 100 Td (A) Tj 1 0 0 0 10 100 Tm (A) Tj ET",
         &add_ca,
         knockout,
     );
-    // Т17 после показанного глифа — починка интерпретатора.
+    // T17 after a shown glyph is an interpreter repair.
     let e = refused_content("fill", b"BT /F1 24 Tf 10 100 Td 7 Tr (A) Tj 0 Tr ET", none);
     assert_eq!(e.code, codes::REPAIR, "{e}");
 }
 
-/// Р12 только при перекрытии обводок: при `CA` 0.5 и `1 j` (r = w/2) строка, раздвинутая
-/// на 40 pt, переводится, а та же при `8 Tc` — отказ «выбивание текста».
+/// R12 only when the strokes overlap: at `CA` 0.5 and `1 j` (r = w/2) a string spread by 40 pt is
+/// translated, and the same at `8 Tc` is a refusal 'text knockout'.
 #[test]
 fn p2_knockout_needs_overlap() {
     let row = |tc: &str| {
@@ -1501,16 +1510,17 @@ fn p2_knockout_needs_overlap() {
     assert!(e.text.contains("text knockout"), "{e}");
 }
 
-/// Точки глифа (Т19): краска только у объекта `1 Tr 1 J` — выход `dots` рисует то же, что
-/// выход одного этого объекта; у `0 Tr` ничего не пишется.
+/// Glyph points (T19): colourant only on the object `1 Tr 1 J`: the output `dots` draws the same as
+/// the output of this one object alone; at `0 Tr` nothing is written.
 #[test]
 fn p2_dots() {
     let (_, out, _) = translate("dots");
     let (one, _) = translated_content("dots", b"2 w 1 J BT /D 24 Tf 1 Tr 10 160 Td (A) Tj ET");
     assert!(support::ink(&out, 1, 300) > 0);
     let (e, n) = edge(&out, 1, &one, 1, 300);
-    assert_eq!((e, n), (0, 0), "краска только у 1 Tr 1 J");
-    // Глиф из одних точек в режиме 2 — только обводка `S`: заливать нечего (п. 2, Т19).
+    assert_eq!((e, n), (0, 0), "colourant only at 1 Tr 1 J");
+    // A glyph of points alone in mode 2 is only the stroke `S`: there is nothing to fill (item 2,
+    // T19).
     let (two, _) = translated_content("dots", b"2 w 1 J BT /D 24 Tf 2 Tr 10 80 Td (A) Tj ET");
     let forms = page_forms(&two);
     assert!(!forms.is_empty());
@@ -1526,7 +1536,7 @@ fn p2_dots() {
     assert_eq!(count(&page, b" m"), 0, "{}", String::from_utf8_lossy(&page));
 }
 
-/// det(M) = 0 в обводке: путь на месте и `S`, краска есть, вырожденных нет.
+/// det(M) = 0 in a stroke: a path in place and `S`, there is colourant, no degenerate ones.
 #[test]
 fn p2_degenerate_stroke_is_written() {
     let (out, report) =
@@ -1538,8 +1548,8 @@ fn p2_degenerate_stroke_is_written() {
     assert_eq!(report.degenerate, 0);
 }
 
-/// det(M) = 0 у глифов без контуров (пробелы): обтравки нет, отказа Т18 нет — одинаково в
-/// режимах 5 и 7 (§9.3.6, «if any»; бриф П2, п. 3).
+/// det(M) = 0 for glyphs without outlines (spaces): no clip, no refusal T18, the same in modes 5
+/// and 7 (§9.3.6, 'if any'; brief P2, item 3).
 #[test]
 fn p2_degenerate_spaces_clip_nothing() {
     for mode in ["5", "7"] {
@@ -1550,13 +1560,13 @@ fn p2_degenerate_spaces_clip_nothing() {
     }
 }
 
-/// Бомба: 10⁴ коротких показов режима 7 в одном `BT` (глифов меньше пределов
-/// интерпретатора), малый `Limits::memory`: контуры обтравки — в пределе памяти сбора.
+/// Bomb: 10⁴ short shows of mode 7 in one `BT` (glyphs fewer than the interpreter limits), a small
+/// `Limits::memory`: the clip outlines are within the collection memory limit.
 #[test]
 fn p2_clip_glyphs_hit_memory_limit() {
     let mut content = b"BT /F1 1 Tf 7 Tr 0 0 Td ".to_vec();
-    // Без `ET`: контуры обтравки должны упереться в предел по ходу (`hold`), а не на месте
-    // `ET` (там их вес считает `site`).
+    // Without `ET`: the clip outlines must hit the limit on the way (`hold`), and not in the place
+    // of `ET` (there `site` counts their weight).
     for _ in 0..10_000 {
         content.extend_from_slice(b"(AAAA) Tj ");
     }
@@ -1573,8 +1583,9 @@ fn p2_clip_glyphs_hit_memory_limit() {
     assert_eq!(saved(&doc), before);
 }
 
-/// Много текстовых объектов обтравки: контуры каждого `ET` уходят из `hold` в место — их
-/// вес в пределе памяти по числу контуров, а не один кусок (решение 3 второй остановки П2).
+/// Many clip text objects: the outlines of each `ET` leave `hold` for the place: their weight in
+/// the memory limit is by the number of outlines, not one piece (decision 3 of the second stop of
+/// P2).
 #[test]
 fn p2_clip_objects_hit_memory_limit() {
     let mut content = Vec::new();
@@ -1596,9 +1607,9 @@ fn p2_clip_objects_hit_memory_limit() {
     assert_eq!(saved(&doc), before);
 }
 
-// ---- П3: Type 3 (бриф П3, «Проверки») ----
+// ---- P3: Type 3 (brief P3, 'Checks') ----
 
-/// Случаи (а) П3 против исходника (`t3-clip-mixed`, `t3-d1image` — против ожидания).
+/// Cases (a) of P3 against the source (`t3-clip-mixed`, `t3-d1image`: against the expectation).
 const PLATES_P3: [&str; 9] = [
     "t3",
     "t3-stroke",
@@ -1611,7 +1622,7 @@ const PLATES_P3: [&str; 9] = [
     "t3-space",
 ];
 
-/// Случаи (б) П3: gs и стандарт сходятся (прокси шага 0.5, `tests/proxy.rs`).
+/// Cases (b) of P3: gs and the standard agree (the proxy of step 0.5, `tests/proxy.rs`).
 const GS_PAIRS_P3: [&str; 6] = [
     "t3",
     "t3-stroke",
@@ -1621,7 +1632,7 @@ const GS_PAIRS_P3: [&str; 6] = [
     "t3-space",
 ];
 
-/// Поток `CharProcs` глифа `glyph` шрифта `font` страницы 1.
+/// The `CharProcs` stream of the glyph `glyph` of the font `font` of page 1.
 fn char_proc(doc: &Document, font: &str, glyph: &str) -> ObjId {
     let page = dict(doc, doc.page(1).unwrap().unwrap().id().unwrap());
     let Some(Object::Dict(res)) = page.get(b"Resources") else {
@@ -1657,9 +1668,9 @@ fn put_stream(doc: &mut Document, id: ObjId, bytes: &[u8]) {
     .unwrap();
 }
 
-/// (а) П3: пластины исходника и перевода — сдвиг края в пределах порога или выхода gs;
-/// `t3-d1image` — против исходника, где у глифа нет изображения (§8.6.8, табл. 111: рендер
-/// исходника его рисует — замер шага 0.5).
+/// (a) P3: the plates of the source and the translation: an edge shift within the threshold or the
+/// gs output; `t3-d1image` is against the source where the glyph has no image (§8.6.8, Table 111:
+/// the render of the source draws it, the measurement of step 0.5).
 #[test]
 fn p3_plates_source_against_translation() {
     let gs = open(&std::fs::read(support::fixture("cases-gs.pdf")).unwrap());
@@ -1679,9 +1690,9 @@ fn p3_plates_source_against_translation() {
         }
         far = (far.0.max(w.0), far.1.max(w.1));
     }
-    // Ожидания по стандарту, где рендер исходника иначе: `t3-d1image` — глиф без
-    // изображения (§8.6.8, табл. 111; замер шага 0.5); `t3-clip-mixed` — обтравка только
-    // контуром «A», страница без показа Type 3 (§9.3.6).
+    // Expectations by the standard where the render of the source differs: `t3-d1image` is a glyph
+    // without an image (§8.6.8, Table 111; the measurement of step 0.5); `t3-clip-mixed` is a clip
+    // only by the outline of 'A', a page without a Type 3 show (§9.3.6).
     let mut expect = only("cases.pdf", "t3-d1image");
     let img = char_proc(&expect, "T6", "img");
     put_stream(
@@ -1699,7 +1710,7 @@ fn p3_plates_source_against_translation() {
         let w = worst(&expect, &out);
         let r = worst(&src, &expect);
         println!(
-            "{name} (ожидание)\tE72={}\tE300={}\tрендер исходника против ожидания: E72={}\tE300={}",
+            "{name} (expectation)\tE72={}\tE300={}\tthe render of the source against the expectation: E72={}\tE300={}",
             w.0, w.1, r.0, r.1
         );
         if w.0 > E72 || w.1 > E300 {
@@ -1707,11 +1718,11 @@ fn p3_plates_source_against_translation() {
         }
         far = (far.0.max(w.0), far.1.max(w.1));
     }
-    println!("наибольшее: E72={} E300={}", far.0, far.1);
-    assert!(bad.is_empty(), "шире порога: {bad:?}");
+    println!("largest: E72={} E300={}", far.0, far.1);
+    assert!(bad.is_empty(), "wider than the threshold: {bad:?}");
 }
 
-/// (б) П3: наш выход против выхода gs, 300 dpi.
+/// (b) P3: our output against the gs output, 300 dpi.
 #[test]
 fn p3_plates_against_gs() {
     let gs = open(&std::fs::read(support::fixture("cases-gs.pdf")).unwrap());
@@ -1721,17 +1732,17 @@ fn p3_plates_against_gs() {
         let c = case(name);
         for p in 1..=c.pages {
             let (e, n) = edge(&out, p, &gs, c.first + p - 1, 300);
-            println!("{name}\tE={e}\tотлично={n}");
+            println!("{name}\tE={e}\tdiffering={n}");
             if e > EGS {
                 bad.push((name, e));
             }
         }
     }
-    assert!(bad.is_empty(), "шире порога: {bad:?}");
+    assert!(bad.is_empty(), "wider than the threshold: {bad:?}");
 }
 
-/// Шрифт Type 3 `/T9` страницы 1: глифы `procs` (имя, поток) в `/CharProcs`, коды с 97 —
-/// по именам `codes`; `/FontMatrix` `matrix`; `/Resources` `res` (`None` — нет).
+/// Type 3 font `/T9` of page 1: the glyphs `procs` (name, stream) in `/CharProcs`, the codes from
+/// 97 by the names `codes`; `/FontMatrix` `matrix`; `/Resources` `res` (`None` means none).
 fn t3_font(
     doc: &mut Document,
     procs: &[(&str, &[u8])],
@@ -1804,7 +1815,7 @@ fn t3_font(
 
 const FM: [f64; 6] = [0.001, 0.0, 0.0, 0.001, 0.0, 0.0];
 
-/// Словарь ресурсов с одной записью `cat` → `key` → `value`.
+/// Resource dictionary with one entry `cat` → `key` → `value`.
 fn res_with(cat: &str, key: &str, value: Object) -> ifpdf_model::Dict {
     let mut inner = ifpdf_model::Dict::default();
     inner.insert(Name::new(key), value);
@@ -1813,7 +1824,7 @@ fn res_with(cat: &str, key: &str, value: Object) -> ifpdf_model::Dict {
     r
 }
 
-/// Поток страницы 1 выхода.
+/// Stream of page 1 of the output.
 fn page_stream(doc: &Document) -> ObjId {
     dict(doc, doc.page(1).unwrap().unwrap().id().unwrap())
         .get(b"Contents")
@@ -1821,7 +1832,7 @@ fn page_stream(doc: &Document) -> ObjId {
         .unwrap()
 }
 
-/// (в) П3: строение выхода по случаям.
+/// (v) P3: the structure of the output by cases.
 #[test]
 fn p3_structure() {
     let text_ops: [&[u8]; 7] = [b"BT", b"ET", b"Tj", b"TJ", b"'", b"\"", b"Tf"];
@@ -1833,7 +1844,7 @@ fn p3_structure() {
             let o = ops(out, id);
             assert!(
                 !o.iter().any(|x| text_ops.contains(&x.as_slice())),
-                "{name}: текст в потоке {id:?}: {o:?}"
+                "{name}: text in the stream {id:?}: {o:?}"
             );
         }
     };
@@ -1843,11 +1854,11 @@ fn p3_structure() {
             .filter(|o| o.as_slice() == b"Do")
             .count()
     };
-    // t3: форм 2, Do 4, в формах нет d0/d1; словарей Type 3 и потоков CharProcs нет.
+    // t3: 2 forms, 4 Do, no d0/d1 in the forms; no Type 3 dictionaries and no CharProcs streams.
     let (src, out, _) = translate("t3");
     check("t3", &out);
     let forms = page_forms(&out);
-    assert_eq!(forms.len(), 2, "t3: формы {forms:?}");
+    assert_eq!(forms.len(), 2, "t3: forms {forms:?}");
     assert_eq!(do_count(&out), 4);
     for (_, id) in &forms {
         let o = ops(&out, *id);
@@ -1859,7 +1870,7 @@ fn p3_structure() {
         assert_ne!(
             d.get(b"Subtype").and_then(Object::as_name),
             Some(&b"Type3"[..]),
-            "t3: словарь Type 3 достижим"
+            "t3: the Type 3 dictionary is reachable"
         );
     }
     for glyph in ["sq", "tri"] {
@@ -1874,17 +1885,17 @@ fn p3_structure() {
                 && ops(&out, *id)
                     .first()
                     .is_some_and(|o| o == b"d0" || o == b"d1")),
-            "t3: поток CharProcs {glyph} достижим"
+            "t3: the CharProcs stream {glyph} is reachable"
         );
     }
-    // t3-stencil: /Matrix — байты FontMatrix /T5; оба BI маски в формах.
+    // t3-stencil: /Matrix is the bytes of FontMatrix /T5; both BI masks are in the forms.
     let (_, out, _) = translate("t3-stencil");
     check("t3-stencil", &out);
     let bytes = saved(&out);
     let matrix = b"/Matrix [0.00048828125 0 0 0.00048828125 0 0]";
     assert!(
         bytes.windows(matrix.len()).any(|w| w == matrix),
-        "t3-stencil: /Matrix не байт в байт"
+        "t3-stencil: /Matrix is not byte for byte"
     );
     let forms = page_forms(&out);
     let bi: usize = forms
@@ -1896,8 +1907,8 @@ fn p3_structure() {
                 .count()
         })
         .sum();
-    assert_eq!(bi, 2, "t3-stencil: BI маски в формах");
-    // t3-d1color: в форме нет rg; t3-d1image: BI нет, re f есть; t3-d1out: /BBox.
+    assert_eq!(bi, 2, "t3-stencil: the mask BI are in the forms");
+    // t3-d1color: no rg in the form; t3-d1image: no BI, there is re f; t3-d1out: /BBox.
     let (_, out, _) = translate("t3-d1color");
     check("t3-d1color", &out);
     for (_, id) in page_forms(&out) {
@@ -1927,7 +1938,7 @@ fn p3_structure() {
             Object::Int(500)
         ]))
     );
-    // Два кода /Differences на одно имя: форма одна, Do 2.
+    // Two /Differences codes for one name: one form, 2 Do.
     let glyph: &[u8] = b"1000 0 d0 100 100 800 800 re f";
     let mut doc = only("cases.pdf", "t3");
     t3_font(
@@ -1939,9 +1950,9 @@ fn p3_structure() {
     );
     set_content(&mut doc, b"BT /T9 40 Tf 10 100 Td (ab) Tj ET");
     let (out, _) = translated(doc);
-    assert_eq!(page_forms(&out).len(), 1, "два кода: одна форма");
+    assert_eq!(page_forms(&out).len(), 1, "two codes: one form");
     assert_eq!(do_count(&out), 2);
-    // Шрифт без /Resources, глиф без имён: /Resources << >>.
+    // A font without /Resources, a glyph without names: /Resources << >>.
     let mut doc = only("cases.pdf", "t3");
     t3_font(&mut doc, &[("g", glyph)], &["g"], FM, None);
     set_content(&mut doc, b"BT /T9 40 Tf 10 100 Td (a) Tj ET");
@@ -1952,7 +1963,7 @@ fn p3_structure() {
         dict(&out, forms[0].1).get(b"Resources"),
         Some(&Object::Dict(Default::default()))
     );
-    // t3-clip7: на месте показа и ET ничего, W нет, Do нет.
+    // t3-clip7: nothing in the place of the show and ET, no W, no Do.
     let (_, out, _) = translate("t3-clip7");
     check("t3-clip7", &out);
     let o = ops(&out, page_stream(&out));
@@ -1960,20 +1971,16 @@ fn p3_structure() {
         !o.iter().any(|x| x == b"W" || x == b"Do"),
         "t3-clip7: {o:?}"
     );
-    // Тот же глиф, показанный и в режиме 0, в режиме 7 тоже ничего не пишет.
+    // The same glyph, shown also in mode 0, writes nothing in mode 7 either.
     let (out, _) = translated_content(
         "t3-clip7",
         b"BT /T3 40 Tf 10 150 Td (a) Tj ET BT /T3 40 Tf 7 Tr 10 100 Td (ab) Tj ET",
     );
     let o = ops(&out, page_stream(&out));
-    assert!(!o.iter().any(|x| x == b"W"), "t3-clip7 и режим 0: {o:?}");
-    assert_eq!(
-        do_count(&out),
-        1,
-        "t3-clip7 и режим 0: Do только у режима 0"
-    );
-    // t3-d0w: рамка d0 — по всем вызовам: в ней обводка второго вызова (40 w, линия
-    // 100…900 на y = 500 в пространстве глифа — полуширина 20).
+    assert!(!o.iter().any(|x| x == b"W"), "t3-clip7 and mode 0: {o:?}");
+    assert_eq!(do_count(&out), 1, "t3-clip7 and mode 0: Do only for mode 0");
+    // t3-d0w: the d0 box is over all calls: it holds the stroke of the second call (40 w, a line
+    // 100…900 at y = 500 in glyph space: half-width 20).
     let (_, out, _) = translate("t3-d0w");
     check("t3-d0w", &out);
     let forms = page_forms(&out);
@@ -1993,7 +2000,8 @@ fn p3_structure() {
         b[0] <= 100.0 && b[1] <= 480.0 && b[2] >= 900.0 && b[3] >= 520.0,
         "t3-d0w: /BBox {b:?}"
     );
-    // t3-clip-mixed: путь W n — только из контура «A»: как у той же страницы без Type 3.
+    // t3-clip-mixed: the path W n is only from the outline of 'A': as for the same page without
+    // Type 3.
     let (_, out, _) = translate("t3-clip-mixed");
     check("t3-clip-mixed", &out);
     let (alone, _) = translated_content(
@@ -2010,21 +2018,21 @@ fn p3_structure() {
         let m = t.iter().position(|x| x == b"m").expect("m");
         t[m - 2..].to_vec()
     };
-    assert_eq!(path(&out), path(&alone), "t3-clip-mixed: путь W n");
-    // t3-space: форм и Do — по рисующим глифам (`sq` дважды, `sp` — ничего).
+    assert_eq!(path(&out), path(&alone), "t3-clip-mixed: the path W n");
+    // t3-space: forms and Do are by the drawing glyphs (`sq` twice, `sp` nothing).
     let (_, out, _) = translate("t3-space");
     check("t3-space", &out);
-    assert_eq!(page_forms(&out).len(), 1, "t3-space: формы");
+    assert_eq!(page_forms(&out).len(), 1, "t3-space: forms");
     assert_eq!(do_count(&out), 2, "t3-space: Do");
 }
 
-/// Отказ перевода страницы случая `t3` с шрифтом `/T9` (`font`) и содержимым `content`:
-/// документ прежний.
+/// Refusal of the translation of a page of the case `t3` with the font `/T9` (`font`) and the
+/// content `content`: the document stays as it was.
 fn t3_refused(font: impl FnOnce(&mut Document), content: &[u8]) -> ifpdf_text_paths::Error {
     t3_refused_in("t3", font, content)
 }
 
-/// То же на странице случая `base`.
+/// The same on a page of the case `base`.
 fn t3_refused_in(
     base: &str,
     font: impl FnOnce(&mut Document),
@@ -2036,31 +2044,32 @@ fn t3_refused_in(
     let before = saved(&doc);
     match run(&mut doc, &plan(), &Limits::default()) {
         Err(e) => {
-            assert_eq!(saved(&doc), before, "{e}: документ прежний");
+            assert_eq!(saved(&doc), before, "{e}: the document is as it was");
             e
         }
         Ok(r) => panic!(
-            "{}: перевод без отказа: {r:?}",
+            "{}: the translation without a refusal: {r:?}",
             String::from_utf8_lossy(content)
         ),
     }
 }
 
-/// Отказы П3 (бриф, «Отказы»): код, подстрока причины, непустое место; документ прежний.
+/// Refusals of P3 (brief, 'Refusals'): the code, a substring of the reason, a non-empty place; the
+/// document stays as it was.
 #[test]
 fn p3_refusals() {
     let show: &[u8] = b"BT /T9 40 Tf 10 100 Td (a) Tj ET";
     let check = |e: ifpdf_text_paths::Error, code: &str, why: &str, what: &str| {
         assert_eq!(e.code, code, "{what}: {e}");
-        assert!(e.text.contains(why), "{what}: ждали «{why}»: {e}");
-        assert!(!e.places.is_empty(), "{what}: нет места: {e}");
+        assert!(e.text.contains(why), "{what}: expected '{why}': {e}");
+        assert!(!e.places.is_empty(), "{what}: no place: {e}");
     };
     let glyph = |proc: &'static [u8], res: Option<ifpdf_model::Dict>| {
         move |d: &mut Document| t3_font(d, &[("g", proc)], &["g"], FM, res)
     };
     let empty = || Some(ifpdf_model::Dict::default());
     let nr = codes::NOT_READY;
-    // d1 с обводкой, с /G0 gs, с Do формы.
+    // d1 with a stroke, with /G0 gs, with a Do of a form.
     let d1 = "d1: gs or stroke";
     let e = t3_refused(
         glyph(b"1000 0 0 0 1000 1000 d1 0 0 m 500 500 l S", empty()),
@@ -2111,17 +2120,17 @@ fn p3_refusals() {
         },
         show,
     );
-    check(e, nr, "d1: Do of a form", "d1 Do формы");
-    // Скрытый показ (t3-hidden).
+    check(e, nr, "d1: Do of a form", "d1 Do of a form");
+    // Hidden show (t3-hidden).
     let mut doc = only("cases.pdf", "t3-hidden");
     let before = saved(&doc);
     let e = run(&mut doc, &plan(), &Limits::default()).unwrap_err();
-    assert_eq!(saved(&doc), before, "t3-hidden: документ прежний");
+    assert_eq!(saved(&doc), before, "t3-hidden: the document is as it was");
     check(e, nr, "visible = false", "t3-hidden");
-    // Первый оператор не d0/d1.
+    // The first operator is not d0/d1.
     let e = t3_refused(glyph(b"1 0 0 rg 500 0 d0", empty()), show);
     check(e, nr, "first operator", "1 0 0 rg 500 0 d0");
-    // sh без /BBox в d0.
+    // sh without /BBox in d0.
     let mut sh = ifpdf_model::Dict::default();
     sh.insert(Name::new("ShadingType"), Object::Int(2));
     sh.insert(Name::new("ColorSpace"), name("DeviceGray"));
@@ -2150,7 +2159,7 @@ fn p3_refusals() {
         show,
     );
     check(e, nr, "sh without the shading /BBox", "sh d0");
-    // Текст внутри глифа; Type 3 в глифе Type 3.
+    // Text inside a glyph; Type 3 in a Type 3 glyph.
     let text = "text inside a glyph";
     let e = t3_refused_in(
         "mixed",
@@ -2195,11 +2204,11 @@ fn p3_refusals() {
         },
         show,
     );
-    check(e, nr, text, "Type 3 в глифе Type 3");
-    // `Tf` в глифе без `BT` — тот же отказ п. 8 (ревью диффа П3, 4).
+    check(e, nr, text, "Type 3 in a Type 3 glyph");
+    // `Tf` in a glyph without `BT` is the same refusal of item 8 (diff review P3, 4).
     let e = t3_refused(glyph(b"1000 0 d0 /T9 1 Tf 0 0 500 500 re f", empty()), show);
     check(e, nr, text, "Tf в d0");
-    // `d1` не первым — отказ с местом (ревью диффа П3, 6).
+    // `d1` not first is a refusal with a place (diff review P3, 6).
     let e = t3_refused(
         glyph(
             b"0 0 0 0 1000 1000 d1 0 0 500 500 re f 0 0 0 0 1000 1000 d1",
@@ -2207,9 +2216,9 @@ fn p3_refusals() {
         ),
         show,
     );
-    check(e, nr, "not the first", "повторный d1");
-    // TK true (по умолчанию) и /ca 0.5; с глифом `BT` — тоже Р12: отказ места показа
-    // раньше отказа глифа (п. 9, ревью диффа П3, 2).
+    check(e, nr, "not the first", "repeated d1");
+    // TK true (the default) and /ca 0.5; with a glyph `BT` it is also R12: the refusal of the place
+    // of the show comes before the refusal of the glyph (item 9, diff review P3, 2).
     for proc in [&b"1000 0 d0 0 0 500 500 re f"[..], b"1000 0 d0 BT ET"] {
         let e = t3_refused(
             |d: &mut Document| {
@@ -2238,7 +2247,7 @@ fn p3_refusals() {
         );
         check(e, nr, "text knockout (TK)", &String::from_utf8_lossy(proc));
     }
-    // Узор заливки: режим 0 и режим 1.
+    // Fill pattern: mode 0 and mode 1.
     for content in [
         &b"/Pattern cs /P scn BT /T9 40 Tf 10 100 Td (a) Tj ET"[..],
         b"BT /T9 40 Tf 1 Tr /Pattern cs /P scn 0 G 10 100 Td (a) Tj ET",
@@ -2250,7 +2259,7 @@ fn p3_refusals() {
         );
         check(e, nr, "pattern", &String::from_utf8_lossy(content));
     }
-    // Type 3 в форме без /Resources.
+    // Type 3 in a form without /Resources.
     let e = t3_refused(
         |d: &mut Document| {
             glyph(b"1000 0 d0 0 0 500 500 re f", empty())(d);
@@ -2292,10 +2301,10 @@ fn p3_refusals() {
         b"/XN Do",
     );
     check(e, nr, "no /Resources of its own", "форма без /Resources");
-    // Шрифт без /Resources, глиф зовёт /Im0 Do.
+    // A font without /Resources, a glyph calls /Im0 Do.
     let e = t3_refused(glyph(b"1000 0 d0 /Im0 Do", None), show);
     check(e, nr, "font has no /Resources", "/Im0 Do без /Resources");
-    // BI с /CS /CS0 и с /ColorSpace /CS0.
+    // BI with /CS /CS0 and with /ColorSpace /CS0.
     for proc in [
         &b"1000 0 d0 q 500 0 0 500 0 0 cm BI /W 1 /H 1 /CS /CS0 /BPC 8 ID \x80 EI Q"[..],
         b"1000 0 d0 q 500 0 0 500 0 0 cm BI /W 1 /H 1 /ColorSpace /CS0 /BPC 8 ID \x80 EI Q",
@@ -2319,7 +2328,7 @@ fn p3_refusals() {
             &String::from_utf8_lossy(proc),
         );
     }
-    // Вырожденная FontMatrix — transform.text_repair.
+    // A degenerate FontMatrix is transform.text_repair.
     let e = t3_refused(
         |d: &mut Document| {
             t3_font(
@@ -2332,16 +2341,12 @@ fn p3_refusals() {
         },
         show,
     );
-    assert_eq!(e.code, codes::REPAIR, "вырожденная FontMatrix: {e}");
-    assert!(
-        !e.places.is_empty(),
-        "вырожденная FontMatrix: нет места: {e}"
-    );
+    assert_eq!(e.code, codes::REPAIR, "degenerate FontMatrix: {e}");
+    assert!(!e.places.is_empty(), "degenerate FontMatrix: no place: {e}");
 }
 
-/// Бомба: глиф `d1` со 100 000 вырезаемых `0 g`, `Limits::memory` = 1 МиБ —
-/// `transform.limit` с `memory` по ходу лексического прохода (ревью диффа П3, 1); документ
-/// прежний.
+/// Bomb: a `d1` glyph with 100 000 cut-out `0 g`, `Limits::memory` = 1 MiB gives `transform.limit`
+/// with `memory` along the lexical pass (diff review P3, 1); the document stays as it was.
 #[test]
 fn p3_lex_memory() {
     let mut doc = only("cases.pdf", "t3");
@@ -2368,8 +2373,8 @@ fn p3_lex_memory() {
     assert_eq!(saved(&doc), before);
 }
 
-/// Режим 7: глиф не пишется, его поток не проверяется (ревью диффа П3, 2) — глиф без
-/// `d0`/`d1` не даёт отказа.
+/// Mode 7: the glyph is not written, its stream is not checked (diff review P3, 2): a glyph without
+/// `d0`/`d1` gives no refusal.
 #[test]
 fn p3_clip_mode_skips_glyph() {
     let mut doc = only("cases.pdf", "t3");
@@ -2384,8 +2389,8 @@ fn p3_clip_mode_skips_glyph() {
     run(&mut doc, &plan(), &Limits::default()).unwrap();
 }
 
-/// Два прямых Type 3 в `/Font` страницы (ревью диффа П3, 3): после `q /F1 Tf Q` формы
-/// `/F0` берут копию своего `/Resources` (`/Z0`), а не `/F1` (`/Z1`).
+/// Two direct Type 3 fonts in the `/Font` of the page (diff review P3, 3): after `q /F1 Tf Q` the
+/// forms of `/F0` take a copy of their own `/Resources` (`/Z0`), not of `/F1` (`/Z1`).
 #[test]
 fn p3_direct_fonts() {
     let mut doc = only("cases.pdf", "t3");
@@ -2448,17 +2453,17 @@ fn p3_direct_fonts() {
         };
         let r = dict(&doc, r.as_ref_id().unwrap());
         let Some(Object::Dict(cs)) = r.get(b"ColorSpace") else {
-            panic!("нет /ColorSpace: {r:?}")
+            panic!("no /ColorSpace: {r:?}")
         };
         let own = if wide { "Z0" } else { "Z1" };
-        assert!(cs.contains_key(own.as_bytes()), "форма {wide}: {cs:?}");
+        assert!(cs.contains_key(own.as_bytes()), "form {wide}: {cs:?}");
         seen += 1;
     }
     assert_eq!(seen, 2, "{xs:?}");
 }
 
-/// Бомба: Type 3 на 200 рисующих кодов (свой поток у каждого), `Limits::forms` = 100 —
-/// `transform.limit` с `forms`, документ прежний.
+/// Bomb: a Type 3 with 200 drawing codes (each with its own stream), `Limits::forms` = 100 gives
+/// `transform.limit` with `forms`, the document stays as it was.
 #[test]
 fn p3_forms_limit() {
     let mut doc = only("cases.pdf", "t3");
@@ -2469,7 +2474,7 @@ fn p3_forms_limit() {
         .collect();
     let codes: Vec<&str> = names.iter().map(String::as_str).collect();
     t3_font(&mut doc, &procs, &codes, FM, Some(Default::default()));
-    // Коды 50…249: `/Differences` и `/FirstChar` с 50.
+    // Codes 50…249: `/Differences` and `/FirstChar` from 50.
     let page = dict(&doc, doc.page(1).unwrap().unwrap().id().unwrap());
     let Some(Object::Dict(res)) = page.get(b"Resources") else {
         panic!()

@@ -1,4 +1,4 @@
-//! `convert` and `write` (S1-60 design, П4а/П4б "Checks П4а"; S1-60-P3b K8).
+//! `convert` and `write` (S1-60 design, P4a/P4b "Checks P4a"; S1-60-P3b K8).
 mod common;
 
 use std::collections::BTreeSet;
@@ -32,9 +32,8 @@ fn convert(
     ifpdf_pdfa::convert(doc, &target(part, policy), &Limits::default())
 }
 
-/// `Shall` rules of `part` not implemented yet (out of `DONE` by a rollback): they are
-/// `unchecked` on every file, so they alone keep R1 from the claim (S1-60 design, Principle
-/// (е)).
+/// `Shall` rules of `part` not implemented yet (out of `DONE` by a rollback): they are `unchecked`
+/// on every file, so they alone keep R1 from the claim (S1-60 design, Principle (e)).
 fn pending(part: &'static Part) -> BTreeSet<&'static str> {
     RULES
         .iter()
@@ -95,9 +94,9 @@ fn packet_from_info_and_no_claim_without_write() {
     }
 }
 
-/// Refusals at any policy, before any edit: a part 4 target (S1-86, D8), PDF 2.0, a signed
-/// file (`/SigFlags` of the form dictionary, ISO 32000-1, 12.7.2; S1-60 Т16) and a file that
-/// claims PDF/X (`/Info` `GTS_PDFXVersion`).
+/// Refusals at any policy, before any edit: a part 4 target (S1-86, D8), PDF 2.0, a signed file
+/// (`/SigFlags` of the form dictionary, ISO 32000-1, 12.7.2; S1-60 T16) and a file that claims
+/// PDF/X (`/Info` `GTS_PDFXVersion`).
 #[test]
 fn refusals_before_any_edit() {
     let input = common::minimal(None);
@@ -140,10 +139,10 @@ fn refusals_before_any_edit() {
     }
 }
 
-/// The earlier claim of another part or of another level is dropped with its warning
-/// (S1-60 design, Principle (з) step 3): `pdfa.part_changed` for a file that claimed part 1,
-/// `pdfa.level_changed` for one that claimed level A of the target part, never both; the
-/// document holds no claim until `write`.
+/// The earlier claim of another part or of another level is dropped with its warning (S1-60 design,
+/// Principle (z) step 3): `pdfa.part_changed` for a file that claimed part 1, `pdfa.level_changed`
+/// for one that claimed level A of the target part, never both; the document holds no claim until
+/// `write`.
 #[test]
 fn earlier_claims_are_dropped_with_a_warning() {
     for (digit, level, code, other) in [
@@ -235,10 +234,10 @@ fn write_claims_only_a_conforming_output() {
     }
 }
 
-/// `write` re-checks a claimed output whatever `convert` said: a `Converted` marked
-/// claimable by hand for a file that keeps violations gives `conform.writer`, and the claim
-/// `write` put into the packet is dropped again (S1-60 design, "API", `write`; Principle
-/// (е)). Does not depend on pending rules.
+/// `write` re-checks a claimed output whatever `convert` said: a `Converted` marked claimable by
+/// hand for a file that keeps violations gives `conform.writer`, and the claim `write` put into the
+/// packet is dropped again (S1-60 design, "API", `write`; Principle (e)). Does not depend on
+/// pending rules.
 #[test]
 fn write_refuses_a_claim_the_output_does_not_hold() {
     let mut doc = open(&common::full());
@@ -266,10 +265,9 @@ fn xref_section(bytes: &[u8]) -> &[u8] {
     &bytes[digits.parse::<usize>().expect("offset")..]
 }
 
-/// Save options of `write` by part (S1-60 Т22; design, "API"). An input with a
-/// cross-reference stream: part 1 gets a classic table (keyword `xref`, ISO 32000-1,
-/// 7.5.4), parts 2 and 3 keep the layout of the source. An object nothing refers to is in
-/// the input and in no output.
+/// Save options of `write` by part (S1-60 T22; design, "API"). An input with a cross-reference
+/// stream: part 1 gets a classic table (keyword `xref`, ISO 32000-1, 7.5.4), parts 2 and 3 keep the
+/// layout of the source. An object nothing refers to is in the input and in no output.
 #[test]
 fn write_layout_by_part_and_no_unreachable_objects() {
     let compact = open(&common::minimal(None))
@@ -320,7 +318,7 @@ fn write_without_claim_is_deterministic() {
     assert!(report.claims.is_empty());
 }
 
-// K8 (S1-60-P3b): checks of П4а.
+// K8 (S1-60-P3b): checks of P4a.
 
 const PAGE: &[u8] = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>";
 
@@ -465,7 +463,7 @@ fn converted_outputs_pass_verapdf() {
             let converted = convert(&mut doc, part, Policy::Keep).expect("converts");
             let kept: BTreeSet<_> = converted.kept.iter().map(|item| item.rule).collect();
             assert_eq!(kept, pending(part), "{} {name}", part.name);
-            // Parts 2 and 3 only note an `/Info` mismatch (6.6.3, "should"; S1-60 Т18).
+            // Parts 2 and 3 only note an `/Info` mismatch (6.6.3, "should"; S1-60 T18).
             let fix = *name != "info_mismatch" || part.name == A1B.name;
             assert_eq!(!converted.fixed.is_empty(), fix, "{} {name}", part.name);
             let written =
@@ -734,12 +732,11 @@ fn own_output_converts_unchanged() {
     }
 }
 
-/// A signed input that already conforms and claims the part is refused like any signed
-/// input (S1-60 Т16; ruling of 2026-12-07 on diff review finding 5). The output of `write`
-/// converts unchanged (`own_output_converts_unchanged`); the same file with `/SigFlags 3`
-/// in its form dictionary (ISO 32000-1, 12.7.2) still conforms and claims the part, and
-/// `convert` gives `pdfa.signed` at every policy with the document untouched: a full write
-/// of it would break the signature.
+/// A signed input that already conforms and claims the part is refused like any signed input (S1-60
+/// T16; ruling of 2026-12-07 on diff review finding 5). The output of `write` converts unchanged
+/// (`own_output_converts_unchanged`); the same file with `/SigFlags 3` in its form dictionary (ISO
+/// 32000-1, 12.7.2) still conforms and claims the part, and `convert` gives `pdfa.signed` at every
+/// policy with the document untouched: a full write of it would break the signature.
 #[test]
 fn signed_conforming_input_is_refused() {
     use ifpdf_cos::{Dict, Name, Object, Put};
@@ -1358,10 +1355,10 @@ fn cid_subset(
     )
 }
 
-/// Part 1 `CIDSet` is built from the program (Т14): R0 has 6.3.5-3 and R1 not, the
-/// output descriptor differs from the input by `/CIDSet` only, the new stream sets every
-/// CID of the program (TrueType: CIDs below `maxp` `numGlyphs` by `/Identity`), veraPDF
-/// agrees on the TrueType files.
+/// Part 1 `CIDSet` is built from the program (T14): R0 has 6.3.5-3 and R1 not, the output
+/// descriptor differs from the input by `/CIDSet` only, the new stream sets every CID of the
+/// program (TrueType: CIDs below `maxp` `numGlyphs` by `/Identity`), veraPDF agrees on the TrueType
+/// files.
 #[test]
 fn part_one_cid_set_is_built() {
     use common::fonts::{CIDCFF, SANS, gid, width};
@@ -1452,10 +1449,10 @@ fn part_one_cid_set_is_built() {
     }
 }
 
-/// Actions of a type ISO 32000-1 does not define are removed (Т23), with their `/Next`
-/// handed on: a holder key gets the tail or loses the key, a `/Next` array splices it; the
-/// other keys of the holders stay, veraPDF (whose profile lists the allowed types)
-/// accepts the output, and the step needs no `Remove` (it runs under `Fail`).
+/// Actions of a type ISO 32000-1 does not define are removed (T23), with their `/Next` handed on: a
+/// holder key gets the tail or loses the key, a `/Next` array splices it; the other keys of the
+/// holders stay, veraPDF (whose profile lists the allowed types) accepts the output, and the step
+/// needs no `Remove` (it runs under `Fail`).
 #[test]
 fn unknown_actions_are_removed() {
     use common::verapdf::verapdf_utc;
@@ -1697,7 +1694,7 @@ fn output_intent_field() {
     .expect_err("refuses");
     assert_eq!(error.code, ifpdf_pdfa::CANNOT_CONFORM);
     assert!(error.message.contains("pdfa2:6.2.3-2"), "{}", error.message);
-    // Unfit profiles: ICC v4 for part 1 (Т9), sRGB as `/DefaultCMYK`.
+    // Unfit profiles: ICC v4 for part 1 (T9), sRGB as `/DefaultCMYK`.
     for (part, intent, defaults) in [
         (&A1B, Some(SGREY), None),
         (
@@ -1721,10 +1718,9 @@ fn output_intent_field() {
     }
 }
 
-/// The field `device_defaults`: `/Default*` of the models a stream paints with go into
-/// its resource dictionary — the page, a form, the `/Pages` node a page inherits from —
-/// as `[/ICCBased s]` with the field's profile; the device rules are gone and veraPDF
-/// agrees (part 2; part 1 by Т11).
+/// The field `device_defaults`: `/Default*` of the models a stream paints with go into its resource
+/// dictionary — the page, a form, the `/Pages` node a page inherits from — as `[/ICCBased s]` with
+/// the field's profile; the device rules are gone and veraPDF agrees (part 2; part 1 by T11).
 #[test]
 fn device_defaults_field() {
     use common::verapdf::verapdf_utc;
@@ -1829,12 +1825,11 @@ fn device_defaults_field() {
     }
 }
 
-/// Removals of class `Remove` that take a key out of one dictionary, and banned actions
-/// (rows 40, 42, 43, 50, 51; a `/Perms` file is refused as signed, Т16): under `Remove`
-/// the keys are gone from the objects the findings name (a dictionary held directly by
-/// the catalog included), each changed object has a `pdfa.removed` warning, the rules are
-/// gone from R1 and veraPDF agrees; `Fail` refuses, `Keep` keeps the keys and writes no
-/// claim.
+/// Removals of class `Remove` that take a key out of one dictionary, and banned actions (rows 40,
+/// 42, 43, 50, 51; a `/Perms` file is refused as signed, T16): under `Remove` the keys are gone
+/// from the objects the findings name (a dictionary held directly by the catalog included), each
+/// changed object has a `pdfa.removed` warning, the rules are gone from R1 and veraPDF agrees;
+/// `Fail` refuses, `Keep` keeps the keys and writes no claim.
 #[test]
 fn class_remove_keys_and_actions() {
     use common::verapdf::verapdf_utc;
@@ -2797,10 +2792,10 @@ fn part_one_embedded_files_are_removed() {
 /// A CMYK output profile (`ifpdf-color` profiles, README beside it).
 const ISO_COATED: &[u8] = include_bytes!("../../ifpdf-color/profiles/ISOcoated_v2_bas.ICC");
 
-/// The `flatten` field (K10 step 2, T109): a part 1 page with a transparency group, with
-/// and without a soft `/CA` (rows of class `П:flatten`), under a CMYK `GTS_PDFA1` intent is
-/// refused under `Remove` without the field; with it the page is flattened (the group alone
-/// by `force`, S1-60 Т12), R1 has no 6.4 finding, the claim holds and veraPDF accepts.
+/// The `flatten` field (K10 step 2, T109): a part 1 page with a transparency group, with and
+/// without a soft `/CA` (rows of class `P:flatten`), under a CMYK `GTS_PDFA1` intent is refused
+/// under `Remove` without the field; with it the page is flattened (the group alone by `force`,
+/// S1-60 T12), R1 has no 6.4 finding, the claim holds and veraPDF accepts.
 #[test]
 fn flatten_field_converts_part_one_transparency() {
     use common::verapdf::verapdf_utc;
@@ -2928,11 +2923,10 @@ fn flatten_field_caps_part_one_channels() {
     assert!(error.message.contains("flatten.spots"), "{}", error.message);
 }
 
-/// The `fonts` field (K10 step 2): text in a non-embedded Helvetica, an indirect font
-/// (`ifpdf-font` does not embed a direct one: `transform.embed_unavailable`; rows of class
-/// `П:fonts`, 6.2.11.4.1-1; part 1 6.3.4-1) is refused under `Remove` without the field;
-/// with it the font is embedded, R1 has no font finding, the claim holds and veraPDF
-/// accepts.
+/// The `fonts` field (K10 step 2): text in a non-embedded Helvetica, an indirect font (`ifpdf-font`
+/// does not embed a direct one: `transform.embed_unavailable`; rows of class `P:fonts`,
+/// 6.2.11.4.1-1; part 1 6.3.4-1) is refused under `Remove` without the field; with it the font is
+/// embedded, R1 has no font finding, the claim holds and veraPDF accepts.
 #[test]
 fn fonts_field_embeds_a_missing_font() {
     use common::verapdf::verapdf_utc;

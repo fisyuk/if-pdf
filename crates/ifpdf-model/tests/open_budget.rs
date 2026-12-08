@@ -1,12 +1,12 @@
-//! A1 брифа S1-32: работа сборки вида открытия. Счёт разборов `File::get` при
-//! `cache_items: 0` (сборка разбирает каждый объект, кроме объектов листьев, не больше
-//! одного раза), бюджет `Limits::open_items` — логические чтения без объектов листьев,
-//! переполнение не глотается, ленивые шаги бюджета не несут, пересборка вида после
-//! правки — несёт. Ожидаемые числа — расчётом в комментариях.
+//! A1 of brief S1-32: the work of the open view build. The count of `File::get` parses at
+//! `cache_items: 0` (the build parses each object, except leaf objects, at most once), the budget
+//! `Limits::open_items` — logical reads without leaf objects, an overflow is not swallowed, lazy
+//! steps carry no budget, the view rebuild after an edit does. The expected numbers are by
+//! calculation in the comments.
 use ifpdf_cos::testing::{Builder, Row};
 use ifpdf_model::{Bytes, Document, Error, ErrorKind, Limits, Name, ObjId, Object, Put, Warning};
 
-/// Файл из тел (номер, тело); каталог — объект 1.
+/// A file from bodies (number, body); the catalog is object 1.
 fn file(bodies: &[(u32, String)]) -> Vec<u8> {
     let mut builder = Builder::new("1.7");
     let mut rows = vec![(0, Row::Free(65535))];
@@ -32,7 +32,7 @@ fn id(number: u32) -> ObjId {
     ObjId::new(number, 0)
 }
 
-/// Кеш по умолчанию и без кеша: итог открытия от кеша не зависит.
+/// The default cache and no cache: the open result does not depend on the cache.
 const CACHES: [usize; 2] = [4_000_000, 0];
 
 fn limits(cache_items: usize, open_items: usize) -> Limits {
@@ -47,8 +47,8 @@ fn open(pdf: &[u8], limits: &Limits) -> Result<Document, Error> {
     Document::open(Bytes::from(pdf.to_vec()), limits)
 }
 
-/// Разборов `File::get` с открытия файла. `File::open` сам `get` не зовёт: после
-/// `Document::open` это разборы сборки вида.
+/// The `File::get` parses since the file was opened. `File::open` does not call `get` itself: after
+/// `Document::open` these are the parses of the view build.
 fn parses(doc: &Document) -> usize {
     doc.store().file().map_or(0, |file| file.parse_count())
 }
@@ -57,10 +57,10 @@ fn uncached() -> Limits {
     limits(0, Limits::default().open_items)
 }
 
-/// Круговой обход узлов: корень `/Kids` — K = 5 узлов по кругу R = 80 раз (400 ссылок),
-/// у узла `/Resources << >>`, `/Junk [J]` и одна косвенная страница. Повтор узла
-/// узнаётся по номеру до чтения: разборов 1 (каталог) + 1 (корень) + 5 узлов +
-/// 5 страниц = 12, а не 2 + 400 + 5 = 407.
+/// A circular walk of nodes: the root `/Kids` — K = 5 nodes in a circle R = 80 times (400
+/// references), a node has `/Resources << >>`, `/Junk [J]` and one indirect page. A node repeat is
+/// recognized by number before reading: parses 1 (catalog) + 1 (root) + 5 nodes + 5 pages = 12, not
+/// 2 + 400 + 5 = 407.
 #[test]
 fn round_robin_nodes_are_parsed_once() {
     const K: u32 = 5;
@@ -96,9 +96,9 @@ fn round_robin_nodes_are_parsed_once() {
     assert_eq!(doc.page_count(), (K * R) as usize);
 }
 
-/// Круговой обход листьев: корень `/Kids` — 5 косвенных страниц по кругу R = 80 раз.
-/// Объект листа сборка не держит, поэтому повтор ловит только проверка номера до
-/// чтения: разборов 1 + 1 + 5 = 7, а не 2 + 400 = 402.
+/// A circular walk of leaves: the root `/Kids` — 5 indirect pages in a circle R = 80 times. The
+/// build does not hold a leaf object, so a repeat is caught only by the number check before
+/// reading: parses 1 + 1 + 5 = 7, not 2 + 400 = 402.
 #[test]
 fn round_robin_leaves_are_parsed_once() {
     const K: u32 = 5;
@@ -129,21 +129,21 @@ fn round_robin_leaves_are_parsed_once() {
     assert_eq!(doc.page_count(), (K * R) as usize);
 }
 
-/// Фикстура бюджета (таблица A1 брифа). Вес — `Parsed::items`: пара словаря и элемент
-/// массива — 1.
+/// The budget fixture (table A1 of the brief). The weight is `Parsed::items`: a dictionary pair and
+/// an array item — 1.
 ///
-/// | № | Тело | Вес |
+/// | No. | Body | Weight |
 /// |---|---|---|
-/// | 1 | каталог `/Type /Pages /OCProperties` | 3 |
-/// | 2 | корень `/Type /Kids [3 4] /Count` | 3 + 2 = 5 |
-/// | 3, 4 | узлы `/Type /Parent /Kids 6 0 R /Count` | 4 и 4 |
-/// | 5 | страница — лист | не считается |
-/// | 6 | `[5 0 R]` — общий `/Kids` узлов 3 и 4 | 1, читается дважды |
-/// | 7 | `[0 0 1 1]` — `/MediaBox 7 0 R` страницы, читается в `derefs` | 4 |
-/// | 8–11 | поток содержимого, `/OCProperties`, аннотация, OCG | открытие не читает |
+/// | 1 | catalog `/Type /Pages /OCProperties` | 3 |
+/// | 2 | root `/Type /Kids [3 4] /Count` | 3 + 2 = 5 |
+/// | 3, 4 | nodes `/Type /Parent /Kids 6 0 R /Count` | 4 and 4 |
+/// | 5 | a page — a leaf | not counted |
+/// | 6 | `[5 0 R]` — the shared `/Kids` of nodes 3 and 4 | 1, read twice |
+/// | 7 | `[0 0 1 1]` — the page's `/MediaBox 7 0 R`, read in `derefs` | 4 |
+/// | 8–11 | the content stream, `/OCProperties`, an annotation, an OCG | open does not read them |
 ///
-/// Логические чтения: 1, 2, 3, 6, (5 — лист), 4, 6 (память сборки), 7.
-/// P = 3 + 5 + 4 + 1 + 4 + 1 + 4 = 22. Разборов без кеша — 7: 1, 2, 3, 6, 5, 4, 7.
+/// Logical reads: 1, 2, 3, 6, (5 is a leaf), 4, 6 (build memory), 7. P = 3 + 5 + 4 + 1 + 4 + 1 + 4
+/// = 22. Parses without a cache — 7: 1, 2, 3, 6, 5, 4, 7.
 fn budget_bodies() -> Vec<(u32, String)> {
     vec![
         (
@@ -179,13 +179,12 @@ fn budget_bodies() -> Vec<(u32, String)> {
     ]
 }
 
-/// Сумма логических чтений фикстуры бюджета.
+/// The sum of the logical reads of the budget fixture.
 const P: usize = 22;
 
-/// Бюджет равен логическому счёту: с `open_items = P` файл открывается, с `P − 1` —
-/// `Limit` на объекте 7, где сумма переходит предел. Это чтение — в `derefs`, которое
-/// ошибку чтения глотает; сборка всё равно возвращает переполнение. Итог от кеша не
-/// зависит.
+/// The budget equals the logical count: with `open_items = P` the file opens, with `P − 1` —
+/// `Limit` at object 7, where the sum crosses the limit. This read is in `derefs`, which swallows
+/// the read error; the build returns the overflow anyway. The result does not depend on the cache.
 #[test]
 fn budget_is_the_logical_read_count() {
     let pdf = file(&budget_bodies());
@@ -207,8 +206,8 @@ fn budget_is_the_logical_read_count() {
     assert_eq!(refusals[0], refusals[1]);
 }
 
-/// Ленивые шаги бюджета не несут: после открытия с `open_items = P` страницы,
-/// аннотации, `/Contents` и слои читаются в обоих режимах кеша.
+/// Lazy steps carry no budget: after open with `open_items = P` the pages, annotations, `/Contents`
+/// and layers are read in both cache modes.
 #[test]
 fn lazy_steps_do_not_spend_the_budget() {
     let pdf = file(&budget_bodies());
@@ -224,8 +223,9 @@ fn lazy_steps_do_not_spend_the_budget() {
     }
 }
 
-/// Пересборка вида после правки несёт бюджет: пара `/Foo 1` в каталоге — вес 4, сумма
-/// пересборки P + 1 = 23, отказ на объекте 7. Правка откатывается, документ прежний.
+/// The view rebuild after an edit carries the budget: the pair `/Foo 1` in the catalog has weight
+/// 4, the rebuild sum P + 1 = 23, a refusal at object 7. The edit is rolled back, the document as
+/// before.
 #[test]
 fn rebuild_after_edit_spends_the_budget() {
     let pdf = file(&budget_bodies());
@@ -251,18 +251,18 @@ fn rebuild_after_edit_spends_the_budget() {
     }
 }
 
-/// После переполнения сборка больше ничего не читает (ревью диффа S1-32, С1): `derefs`
-/// глотает ошибку чтения, но следующие записи не разбирают свои значения и не держат
-/// их в памяти сборки. K = 5 косвенных страниц, у i-й `/MediaBox Bi 0 R`,
-/// Bi = `[0 0 1 1]` (номера 3 + K … 2 + 2K).
+/// After an overflow the build reads nothing more (diff review of S1-32, S1): `derefs` swallows the
+/// read error, but the next entries do not parse their values and do not hold them in the build
+/// memory. K = 5 indirect pages, the i-th has `/MediaBox Bi 0 R`, Bi = `[0 0 1 1]` (numbers 3 + K …
+/// 2 + 2K).
 ///
-/// Вес: каталог 2, корень 3 + K, страницы — листья, Bi по 4. Открытие с
-/// `open_items` = P = 2 + (3 + K) + 4K = 5 + 5K = 30 проходит. Правка каталога —
-/// `/Foo` с массивом из 4K − 1 нулей, вес 4K: до B1 сумма пересборки
-/// 2 + 4K + (3 + K) = P, на B1 — P + 4, отказ на B1.
+/// Weight: the catalog 2, the root 3 + K, the pages are leaves, Bi 4 each. Open with `open_items` =
+/// P = 2 + (3 + K) + 4K = 5 + 5K = 30 passes. An edit of the catalog — `/Foo` with an array of 4K −
+/// 1 zeros, weight 4K: before B1 the rebuild sum is 2 + 4K + (3 + K) = P, at B1 — P + 4, a refusal
+/// at B1.
 ///
-/// Разборов `File::get` без кеша за неудачную правку: каталог правкой, корень, K
-/// страниц, B1 — K + 3 = 8. Чтение после переполнения добавило бы B2 … BK: 2K + 2 = 12.
+/// `File::get` parses without a cache for the failed edit: the catalog by the edit, the root, K
+/// pages, B1 — K + 3 = 8. A read after the overflow would add B2 … BK: 2K + 2 = 12.
 #[test]
 fn rebuild_stops_reading_after_the_overflow() {
     const K: u32 = 5;
@@ -312,9 +312,9 @@ fn rebuild_stops_reading_after_the_overflow() {
     }
 }
 
-/// Проверка номера до чтения сохраняет прежние итоги: цикл через повтор (`[A]`,
-/// A → `[A]`) — отказ «цикл в /Kids»; повтор узла — одно предупреждение
-/// `pdf.page_tree` «стоит в дереве не один раз», страницы — ещё раз.
+/// The number check before reading keeps the former results: a cycle through a repeat (`[A]`, A →
+/// `[A]`) — the refusal 'cycle in /Kids'; a node repeat — one warning `pdf.page_tree` 'stands in
+/// the tree more than once', the pages — once more.
 #[test]
 fn cycle_and_repeat_after_the_early_check() {
     let cycle = file(&[

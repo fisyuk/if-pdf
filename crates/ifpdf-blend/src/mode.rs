@@ -1,5 +1,5 @@
-//! Режимы смешения (`research/27` §5) на дополненных значениях: 255 — нет краски
-//! (белое), 0 — полная краска; у аддитивных пространств — значения как есть.
+//! Blend modes (`research/27` §5) on complemented values: 255 — no colourant (white), 0 — full
+//! colourant; for additive spaces — values as is.
 
 use crate::depth::{D8, Depth, Sample};
 use crate::num::{clamp8, d128, mul};
@@ -155,8 +155,8 @@ pub(crate) fn blend_with<D: Depth>(
     }
 }
 
-/// Неразделимый режим 8 бит на трёх каналах: правило gs (§5.3) — результат до зажима;
-/// без [`Rules::luminosity_int`] — ISO 32000-2 §11.3.5.3 ([`non_separable_iso`]).
+/// Non-separable mode, 8 bits, on three channels: the gs rule (§5.3) — the result before clamping;
+/// without [`Rules::luminosity_int`] — ISO 32000-2 §11.3.5.3 ([`non_separable_iso`]).
 pub(crate) fn non_separable8(mode: Mode, bt: [i32; 3], st: [i32; 3], rules: &Rules) -> [i32; 3] {
     if !rules.luminosity_int {
         return non_separable_iso(mode, bt, st, 255);
@@ -169,11 +169,11 @@ pub(crate) fn non_separable8(mode: Mode, bt: [i32; 3], st: [i32; 3], rules: &Rul
     }
 }
 
-/// Неразделимый режим по ISO 32000-2 §11.3.5.3 и табл. 135 (Ц8 S1-50) на обеих
-/// разрядностях: `b` — фон Cb, `s` — источник Cs, дополненные значения 0…`max` (у CMYK
-/// C, M, Y дополнены как R, G, B; K и плашки — у [`blend_with`]). Lum, SetLum, ClipColor,
-/// Sat, SetSat — в `f64` на `v / max`; округление одно, в конце: `round(B·max)`
-/// (половина — от нуля), затем зажим к 0…`max`.
+/// Non-separable mode per ISO 32000-2 §11.3.5.3 and Table 135 (Ts8 S1-50) at both depths: `b` is
+/// the backdrop Cb, `s` the source Cs, complemented values 0…`max` (for CMYK C, M, Y are
+/// complemented like R, G, B; K and spot colourants are in [`blend_with`]). Lum, SetLum, ClipColor,
+/// Sat, SetSat — in `f64` on `v / max`; one rounding, at the end: `round(B·max)` (half away from
+/// zero), then clamping to 0…`max`.
 pub(crate) fn non_separable_iso(mode: Mode, b: [i32; 3], s: [i32; 3], max: i32) -> [i32; 3] {
     let m = f64::from(max);
     let cb = b.map(|v| f64::from(v) / m);
@@ -190,7 +190,7 @@ pub(crate) fn non_separable_iso(mode: Mode, b: [i32; 3], s: [i32; 3], max: i32) 
     })
 }
 
-/// Вспомогательные функции ISO 32000-2 §11.3.5.3 на значениях 0…1 (компоненты — R, G, B).
+/// Helper functions of ISO 32000-2 §11.3.5.3 on values 0…1 (components — R, G, B).
 mod iso {
     /// Lum(C) = 0,3 × R + 0,59 × G + 0,11 × B.
     pub(super) fn lum(c: [f64; 3]) -> f64 {
@@ -202,16 +202,16 @@ mod iso {
         c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
     }
 
-    /// SetLum(C, l): сдвиг на d = l − Lum(C), затем ClipColor.
+    /// SetLum(C, l): shift by d = l − Lum(C), then ClipColor.
     pub(super) fn set_lum(c: [f64; 3], l: f64) -> [f64; 3] {
         let d = l - lum(c);
         clip_color(c.map(|v| v + d))
     }
 
-    /// ClipColor(C): l = Lum(C), n и x — min и max на входе; сначала n < 0, затем x > 1.
-    /// Условия `l > n` и `x > l` только защищают от деления на 0 при шуме `f64`: при n < 0
-    /// или x > 1 и неравных компонентах они верны всегда, а равные компоненты (серое)
-    /// формула не меняет.
+    /// ClipColor(C): l = Lum(C), n and x are the min and max of the input; first n < 0, then x > 1.
+    /// The conditions `l > n` and `x > l` only guard against division by 0 under `f64` noise: with
+    /// n < 0 or x > 1 and unequal components they always hold, and equal components (grey) are not
+    /// changed by the formula.
     fn clip_color(c: [f64; 3]) -> [f64; 3] {
         let l = lum(c);
         let n = c[0].min(c[1]).min(c[2]);
@@ -226,9 +226,9 @@ mod iso {
         c
     }
 
-    /// SetSat(C, s): при Cmax > Cmin — Cmid = (Cmid − Cmin) × s / (Cmax − Cmin), Cmax = s,
-    /// иначе Cmid = Cmax = 0; Cmin = 0. Min, mid, max — по значениям на входе; при равных
-    /// компонентах выход от выбора не зависит (у равных min — 0, у равных max — s).
+    /// SetSat(C, s): if Cmax > Cmin — Cmid = (Cmid − Cmin) × s / (Cmax − Cmin), Cmax = s, otherwise
+    /// Cmid = Cmax = 0; Cmin = 0. Min, mid, max — by the input values; with equal components the
+    /// output does not depend on the choice (for equal min — 0, for equal max — s).
     pub(super) fn set_sat(c: [f64; 3], s: f64) -> [f64; 3] {
         let lo = c[0].min(c[1]).min(c[2]);
         let hi = c[0].max(c[1]).max(c[2]);
@@ -247,11 +247,12 @@ mod iso {
     }
 }
 
-/// Счёт Ц8 (S1-50): у смешанного пикселя β неразделимого режима по ISO ([`non_separable_iso`],
-/// `rules.luminosity_int == false`) и по правилу gs (§5.3, §16.4) различаются хотя бы в одном
-/// из первых трёх каналов на разрядности буфера. `b`, `s` — дополненные значения, `beta` —
-/// выход [`blend_with`]. Альфу фона > 0 и непустой набор смешения проверяет вызывающий.
-/// Оценка сверху пикселей с другим итогом, как счёт О13.
+/// Count Ts8 (S1-50): for a blended pixel, β of the non-separable mode per ISO
+/// ([`non_separable_iso`], `rules.luminosity_int == false`) and per the gs rule (§5.3, §16.4)
+/// differ in at least one of the first three channels at the buffer depth. `b`, `s` are
+/// complemented values, `beta` is the output of [`blend_with`]. The caller checks the backdrop
+/// alpha > 0 and a non-empty blend set. An upper bound of pixels with a different result, like the
+/// O13 count.
 pub(crate) fn nonsep_differs<D: Depth>(
     mode: Mode,
     [b, s, beta]: [&[D::S]; 3],
@@ -281,7 +282,7 @@ fn triple<S: Sample>(v: &[S]) -> Option<[i32; 3]> {
     }
 }
 
-/// Разделимый режим (§5.1).
+/// Separable mode (§5.1).
 #[inline(always)]
 pub(crate) fn separable(mode: Mode, b: u8, s: u8, rules: &Rules) -> u8 {
     let (b, s) = (i32::from(b), i32::from(s));
@@ -316,15 +317,15 @@ pub(crate) fn separable(mode: Mode, b: u8, s: u8, rules: &Rules) -> u8 {
         Mode::Lighten => b.max(s),
         Mode::Difference => (b - s).abs(),
         Mode::Exclusion => d128((255 - b) * s + b * (255 - s), rules),
-        // Неразделимые сюда не попадают; на всякий случай — Normal.
+        // Non-separable modes do not get here; just in case — Normal.
         Mode::Hue | Mode::Saturation | Mode::Color | Mode::Luminosity => s,
     };
     clamp8(v)
 }
 
-/// HardLight по фону `b` и источнику `s` (ветка по `s`); Overlay — то же с
-/// переставленными аргументами. `#[inline]`: обобщённый путь `D8` инстанцируется в
-/// крейте-потребителе, и без него вызов из цикла отрезка не встраивается (A8 S1-30).
+/// HardLight by backdrop `b` and source `s` (branch on `s`); Overlay — the same with swapped
+/// arguments. `#[inline]`: the generic `D8` path is instantiated in the consumer crate, and without
+/// it the call from the span loop is not inlined (A8 S1-30).
 #[inline]
 fn hard(b: i32, s: i32, rules: &Rules) -> i32 {
     if s < 128 {
@@ -334,7 +335,7 @@ fn hard(b: i32, s: i32, rules: &Rules) -> i32 {
     }
 }
 
-/// Яркость `⌊(77r + 151g + 28b + 128) / 256⌋` (§5.3).
+/// Luminosity `⌊(77r + 151g + 28b + 128) / 256⌋` (§5.3).
 fn lum(c: [i32; 3]) -> i32 {
     (77 * c[0] + 151 * c[1] + 28 * c[2] + 128).div_euclid(256)
 }
@@ -360,7 +361,7 @@ fn set_lum(c: [i32; 3], from: [i32; 3]) -> [i32; 3] {
     r
 }
 
-/// SetSat(Cb, Cs) (§5.3): фон Cb с насыщенностью Cs и яркостью Cb.
+/// SetSat(Cb, Cs) (§5.3): backdrop Cb with the saturation of Cs and the luminosity of Cb.
 fn set_sat(cb: [i32; 3], cs: [i32; 3]) -> [i32; 3] {
     if cb[0] == cb[1] && cb[1] == cb[2] {
         return cb;
@@ -400,7 +401,7 @@ mod tests {
 
     #[test]
     fn hue_s73() {
-        // S73: f(C); f(M, Hue) → C0 M131 Y0 K0 (непрозрачные — β и есть результат).
+        // S73: f(C); f(M, Hue) → C0 M131 Y0 K0 (for opaque ones β is the result).
         let b = cmyk([255, 0, 0, 0]);
         let s = cmyk([0, 255, 0, 0]);
         let mut out = [0u8; 4];
@@ -417,7 +418,7 @@ mod tests {
         assert_eq!(cmyk(out), [0, 131, 0, 0]);
     }
 
-    /// Стандарт: работа без правила gs целой яркости (Ц8 S1-50).
+    /// Standard: operation without the gs integer-luminosity rule (Ts8 S1-50).
     const ISO: Rules = Rules {
         luminosity_int: false,
         ..Rules::ENGINE
@@ -425,9 +426,9 @@ mod tests {
 
     const NONSEP: [Mode; 4] = [Mode::Hue, Mode::Saturation, Mode::Color, Mode::Luminosity];
 
-    /// T3 (Ц8а): серое — один процессный канал. Hue, Saturation, Color дают фон, Luminosity —
-    /// источник, при ISO и при gs; на всех 256 × 256 парах это совпадает с путём RGB по ISO на
-    /// (g, g, g) (§11.3.5.3: серое через RGB и обратно).
+    /// T3 (Ts8a): grey — one process colourant. Hue, Saturation, Color give the backdrop,
+    /// Luminosity — the source, under ISO and under gs; on all 256 × 256 pairs this matches the RGB
+    /// path under ISO on (g, g, g) (§11.3.5.3: grey through RGB and back).
     #[test]
     fn gray_is_rgb_iso() {
         for mode in NONSEP {
@@ -447,9 +448,9 @@ mod tests {
         }
     }
 
-    /// T4 (Ц8а): CMYK по ISO — строки T2 (`tests/nonsep_iso.rs`) в дополнении: C, M, Y =
-    /// 255 − R, G, B, K фона 40, K источника 200. C, M, Y результата — 255 − ISO из T2; K —
-    /// источника у Luminosity, фона у Hue, Saturation, Color.
+    /// T4 (Ts8a): CMYK under ISO — the rows of T2 (`tests/nonsep_iso.rs`) in the complement: C, M,
+    /// Y = 255 − R, G, B, backdrop K 40, source K 200. C, M, Y of the result — 255 − ISO from T2; K
+    /// — the source's for Luminosity, the backdrop's for Hue, Saturation, Color.
     #[test]
     fn cmyk_iso() {
         let rows = [
@@ -483,7 +484,7 @@ mod tests {
 
     #[test]
     fn dodge_s47() {
-        // S47: X, затем Z ColorDodge → C0 M0 Y127 K0.
+        // S47: X, then Z ColorDodge → C0 M0 Y127 K0.
         let b = cmyk([51, 102, 153, 25]);
         let s = cmyk([179, 76, 204, 63]);
         let mut out = [0u8; 4];

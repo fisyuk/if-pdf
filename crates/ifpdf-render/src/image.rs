@@ -1,18 +1,18 @@
-//! Рисование изображений (бриф S1-17, Р6–Р9, Р13, Р14, Р16; `docs/research/24_gs_image_rules.md`,
-//! ссылки `§` — на его разделы): изображение-XObject и встроенное, `ImageMask` цветом
-//! заливки, маска `/Mask` потоком и цветовой ключ, `/Interpolate` (вариант (А) Р9) и
-//! сглаживающее увеличение маски.
+//! Drawing images (brief S1-17, R6–R9, R13, R14, R16; `docs/research/24_gs_image_rules.md`, the `§`
+//! references — to its sections): an image XObject and an inline one, an `ImageMask` with the fill
+//! colour, a `/Mask` mask by a stream and a colour key, `/Interpolate` (variant (A) R9) and
+//! smoothing enlargement of a mask.
 //!
-//! Данные и числа — `ifpdf-image`, выбор пикселей и фильтр — `ifpdf-raster::image`, цвет —
-//! `ifpdf-color` ([`ifpdf_color::Converter::image`]: вход без зажима, у изображения OPM 0;
-//! у `ImageMask` — цвет заливки путём заливки, OPM из состояния). Обтравка — к выбранным
-//! пикселям (§2.9) областью устройства. Строки идут по мере распаковки; у кодека —
-//! изображение целиком в пределах Р13.
+//! The data and numbers — `ifpdf-image`, the pixel choice and the filter — `ifpdf-raster::image`,
+//! the colour — `ifpdf-color` ([`ifpdf_color::Converter::image`]: input without clamping, OPM 0 for
+//! an image; for an `ImageMask` — the fill colour by the fill path, OPM from the state). The clip —
+//! to the chosen pixels (§2.9) by a device region. The rows go as they are decompressed; for a
+//! codec — the whole image within R13.
 //!
-//! Виды по ходу (Р3, Р16): Г — в жалобы gs страницы («Илья»), R7+ — в неготовое
-//! «R7+ (S1-17)», класс 2 — предупреждения `pdf.image`, по стандарту там, где gs иначе, —
-//! `pdf.by_standard` (решение 2026-11-29). Проход идёт до конца; отказ — после прохода
-//! (`lib.rs`), как у неготовых видов перевода цвета S1-15.
+//! The kinds as the pass goes (R3, R16): G — into the gs complaints of the page ('Ilya'), R7+ —
+//! into not-ready 'R7+ (S1-17)', class 2 — the warnings `pdf.image`, by the standard where gs
+//! differs — `pdf.by_standard` (decision of 2026-11-29). The pass goes to the end; the refusal —
+//! after the pass (`lib.rs`), as for the not-ready kinds of the colour conversion of S1-15.
 
 use std::sync::Arc;
 
@@ -27,28 +27,31 @@ use ifpdf_raster::image::{
 };
 use ifpdf_raster::{Area, PixelRect};
 
+use crate::band::Band;
 use crate::device::{Device, space_feature};
+use crate::list::{Cmd, RowDraw, SourceRow};
 use crate::{Error, Features, Smooth};
 
 pub(crate) mod sgray;
 
-/// Наибольшее число разных записей видов изображений страницы (как у перевода цвета).
+/// The largest number of different records of image kinds per page (as for the colour conversion).
 const NOTES: usize = 1024;
 
-/// Виды изображений страницы по ходу прохода (Р3).
+/// The image kinds of the page as the pass goes (R3).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Notes {
-    /// Класс 2: `pdf.image`.
+    /// Class 2: `pdf.image`.
     pub(crate) warnings: Vec<String>,
-    /// Г: жалоба gs.
+    /// G: a gs complaint.
     pub(crate) repairs: Vec<String>,
-    /// R7+: не повторено.
+    /// R7+: not repeated.
     pub(crate) not_ready: Vec<String>,
-    /// По стандарту, gs иначе: `pdf.by_standard`.
+    /// By the standard, gs differently: `pdf.by_standard`.
     pub(crate) standard: Vec<String>,
 }
 
-/// Запись о расхождении индекса `Indexed` изображения с gs (С7 S1-15 у изображения).
+/// A record of the divergence of the `Indexed` index of an image from gs (S7 of S1-15 for an
+/// image).
 const INDEX_NOTE: &str = "image: by the standard (ISO 32000-1 §8.6.6.3), gs differs: the Indexed index after /Decode goes to the nearest integer; gs drops the fractional part (int)(f + 0.001)";
 
 fn push(list: &mut Vec<String>, text: String) {
@@ -57,12 +60,13 @@ fn push(list: &mut Vec<String>, text: String) {
     }
 }
 
-/// Ключ кеша распаковки (S1-75 П3, Р2): объект потока изображения после выбора
-/// `/Alternates` (у маски — объект маски) и нарезка строк — байт строки и строк.
+/// The key of the decompression cache (S1-75 P3, R2): the object of the image stream after the
+/// choice of `/Alternates` (for a mask — the mask object) and the row slicing — the bytes of a row
+/// and the rows.
 type Key = (ifpdf_model::ObjId, usize, u32);
 
-/// Строки потока без кодека, отданные одной распаковкой (S1-75 П3, Р2): отсчёты строк по
-/// порядку, их число, заметки распаковки и списанный ею счёт `image_work`.
+/// The rows of a stream without a codec, given by one decompression (S1-75 P3, R2): the row samples
+/// in order, their number, the decompression notes and the `image_work` count charged by it.
 struct Kept {
     rows: Vec<u8>,
     count: u32,
@@ -70,22 +74,23 @@ struct Kept {
     work: u64,
 }
 
-/// Кеш распаковки изображений страницы между проходами `render_rows_measured` (S1-75 П3,
-/// Р2). Живёт в [`crate::Pass`] до конца страницы; устройство прохода видит его память в
-/// `memory_now`. Выход от кеша не зависит: запись отдаёт те же строки и заметки, что
-/// распаковка, и списывает тот же счёт `image_work`.
+/// The image decompression cache of the page between the passes of `render_rows_measured` (S1-75
+/// P3, R2). It lives in [`crate::Pass`] to the end of the page; the pass device sees its memory in
+/// `memory_now`. The output does not depend on the cache: a record gives the same rows and notes as
+/// decompression, and charges the same `image_work` count.
 #[derive(Clone, Default)]
 pub(crate) struct Cache {
     entries: std::collections::HashMap<Key, Arc<Kept>>,
-    /// Память записей, байт.
+    /// The memory of the records, bytes.
     memory: u64,
-    /// Проход кладёт в кеш: по плану проходов больше одного и этот — не последний.
+    /// The pass puts into the cache: by the pass plan there is more than one and this is not the
+    /// last.
     filling: bool,
-    /// После отказа `memory` при занятом кеше: до конца страницы не наполняется.
+    /// After a `memory` refusal with the cache occupied: not filled until the end of the page.
     closed: bool,
-    /// Кеш держал память в этом проходе: запись или распаковка в запись.
+    /// The cache held memory in this pass: a record or decompression into a record.
     used: bool,
-    /// Счёт `image_work`, прочитанный из кеша за проход (не распакован заново).
+    /// The `image_work` count read from the cache during the pass (not decompressed anew).
     pub(crate) replayed: u64,
 }
 
@@ -102,18 +107,19 @@ impl std::fmt::Debug for Cache {
 }
 
 impl Cache {
-    /// Начало прохода: кладёт ли он в кеш.
+    /// The start of a pass: whether it puts into the cache.
     pub(crate) fn begin(&mut self, filling: bool) {
         self.filling = filling;
         self.used = false;
     }
 
-    /// Кеш держал память в проходе: отказ `memory` — сброс и повтор с тем же R.
+    /// The cache held memory in the pass: a `memory` refusal — reset and repeat with the same R.
     pub(crate) fn used(&self) -> bool {
         self.used || !self.entries.is_empty()
     }
 
-    /// Сброс после отказа `memory`: записи — целиком, до конца страницы не наполняется.
+    /// The reset after a `memory` refusal: the records entirely, not filled until the end of the
+    /// page.
     pub(crate) fn close(&mut self) {
         self.entries.clear();
         self.memory = 0;
@@ -122,18 +128,18 @@ impl Cache {
     }
 }
 
-/// Открытое изображение и его строки через кеш страницы (S1-75 П3, Р2): поток в кеше —
-/// строки из записи; иначе распаковка, при наполнении кеша — с записью.
+/// An opened image and its rows through the page cache (S1-75 P3, R2): a stream in the cache — the
+/// rows from the record; otherwise decompression, with a record when the cache is being filled.
 pub(crate) struct Reader<'a> {
     opened: Opened<'a>,
     key: Option<Key>,
     ready: Option<Arc<Kept>>,
-    /// Запись, которую наполняет распаковка в [`Reader::rows`].
+    /// The record being filled by decompression in [`Reader::rows`].
     record: Option<Kept>,
-    /// Запись, прочитанная целиком: только она идёт в кеш. Изображение, чьи строки не
-    /// читались (ранний выход до [`Reader::rows`]) или читались не до конца, кеш не берёт.
+    /// A record read in full: only it goes into the cache. An image whose rows were not read (an
+    /// early exit before [`Reader::rows`]) or were read not to the end is not taken by the cache.
     done: Option<Kept>,
-    /// Память записи в `held` до её переноса в кеш.
+    /// The memory of the record in `held` before its transfer to the cache.
     held: u64,
     replayed: u64,
 }
@@ -146,9 +152,9 @@ impl<'a> std::ops::Deref for Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// Поток XObject без кодека (`src` — его объект, не встроенное) — через кеш страницы;
-    /// прочие — как есть. Запись — если кеш наполняется, «кеш + изображение» не больше
-    /// `image_bytes` и запись помещается в `memory`.
+    /// An XObject stream without a codec (`src` — its object, not inline) — through the page cache;
+    /// others — as is. A record — if the cache is being filled, 'cache + image' is no more than
+    /// `image_bytes` and the record fits into `memory`.
     fn new(dev: &mut Device<'_>, src: &Src, inline: bool, opened: Opened<'a>) -> Reader<'a> {
         let mut reader = Reader {
             opened,
@@ -204,8 +210,8 @@ impl<'a> Reader<'a> {
         reader
     }
 
-    /// Строки изображения, как [`Opened::rows`]: из записи кеша — те же строки, заметки
-    /// и списание `image_work`, что у распаковки.
+    /// The rows of an image, as [`Opened::rows`]: from a cache record — the same rows, notes and
+    /// `image_work` charge as decompression.
     pub(crate) fn rows(
         &mut self,
         work: &mut Data,
@@ -256,9 +262,9 @@ impl<'a> Reader<'a> {
         result
     }
 
-    /// Итог чтения — в кеш страницы: запись, прочитанная целиком, — в записи кеша, память
-    /// записи — из `held` в память кеша (прочая запись отброшена); прочитанный из кеша
-    /// счёт — в `Cache::replayed`.
+    /// The result of reading — into the page cache: a record read in full — into the cache record,
+    /// the memory of the record — from `held` into the cache memory (the other record is
+    /// discarded); the count read from the cache — into `Cache::replayed`.
     fn keep(self, dev: &mut Device<'_>) {
         dev.images.held = dev.images.held.saturating_sub(self.held);
         let Some(cache) = dev.images.cache.as_deref_mut() else {
@@ -274,19 +280,19 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Изображения страницы: счётчик распаковки `image_work` (общий у всех изображений
-/// страницы, Р13) и виды.
+/// The images of the page: the decompression counter `image_work` (shared by all images of the
+/// page, R13) and the kinds.
 pub(crate) struct Page<'d> {
-    /// Кеш распаковки между проходами (S1-75 П3, Р2); `None` — без кеша.
+    /// The decompression cache between passes (S1-75 P3, R2); `None` — without a cache.
     pub(crate) cache: Option<&'d mut Cache>,
     pub(crate) work: Data,
     limit: u64,
     notes: Notes,
-    /// Память изображения, которое рисуется сейчас, сверх `Device::memory_now`: выход
-    /// кодека, растр `/Mask`, строки входа фильтра (ревью диффа части 3, пп. 1, 2).
+    /// The memory of the image being drawn now, beyond `Device::memory_now`: the codec output, the
+    /// `/Mask` raster, the rows of the filter input (diff review of part 3, items 1, 2).
     held: u64,
-    /// `/DefaultCMYK`, применённые к JPX `colr` 12 без `/ColorSpace`, раз на пространство:
-    /// заметка `render.default_applied` (бриф S1-49, посадка 2).
+    /// `/DefaultCMYK` applied to JPX `colr` 12 without `/ColorSpace`, once per space: the note
+    /// `render.default_applied` (brief S1-49, part 2).
     pub(crate) default_cmyk: Vec<Arc<ColorSpace>>,
 }
 
@@ -329,18 +335,19 @@ impl<'d> Page<'d> {
         self.limit.saturating_sub(work.left() as u64)
     }
 
-    /// Память кеша распаковки (S1-75 П3, Р2) — в `Device::memory_now`.
+    /// The memory of the decompression cache (S1-75 P3, R2) — in `Device::memory_now`.
     pub(crate) fn cache_memory(&self) -> u64 {
         self.cache.as_ref().map_or(0, |cache| cache.memory)
     }
 }
 
-/// Отказ `ifpdf-image`: предел — отказ страницы; Г и R7+ — вид, изображение не рисуется.
+/// A refusal of `ifpdf-image`: a limit — a page refusal; G and R7+ — a kind, the image is not
+/// drawn.
 fn refused(dev: &mut Device<'_>, error: ifpdf_image::Error) -> Result<(), Error> {
     match error {
         ifpdf_image::Error::Limit { what, need, limit } => Err(match what {
-            // Счётчик страницы: остаток при отказе — уже не страница; итог — в числах
-            // страницы.
+            // The page counter: the remainder on refusal is no longer the page's; the result — in
+            // the page numbers.
             "image_work" => Error::Limit {
                 what,
                 need: dev.images.limit.saturating_add(1),
@@ -360,10 +367,10 @@ fn refused(dev: &mut Device<'_>, error: ifpdf_image::Error) -> Result<(), Error>
     }
 }
 
-/// Рисование изображения события.
+/// Drawing an image of the event.
 pub(crate) fn draw(dev: &mut Device<'_>, paint: &Paint<'_>, image: &Image) -> Result<(), Error> {
-    // Событие регистрации плашек (S1-15 В1): пространство изображения устанавливается
-    // при рисовании, как `cs` (строка очереди S1-15, шаг 4) — и у невидимого обтравкой.
+    // The spot colourant registration event (S1-15 V1): the image space is established at drawing,
+    // as `cs` (queue line S1-15, step 4) — also for one invisible by clipping.
     if !image.masks.stencil
         && let Some(space) = &image.space
         && let Some(converter) = dev.converter.as_mut()
@@ -371,7 +378,8 @@ pub(crate) fn draw(dev: &mut Device<'_>, paint: &Paint<'_>, image: &Image) -> Re
         let intent = image_intent(dev.doc, image, paint.state);
         converter.register(space, intent)?;
     }
-    // Внутри глифа Type 3 — и рамка его кэша, как у заливки (сведение с S1-18, Н3).
+    // Inside a Type 3 glyph — also the frame of its cache, as for a fill (consolidation with S1-18,
+    // N3).
     let area = dev.area(&paint.state.clip)?;
     let area = dev.glyph_cut(area);
     let page = PixelRect {
@@ -383,9 +391,9 @@ pub(crate) fn draw(dev: &mut Device<'_>, paint: &Paint<'_>, image: &Image) -> Re
     let visible = page.intersect(&area.outer());
     let mut work = std::mem::replace(&mut dev.images.work, Data::new(0));
     dev.images.held = 0;
-    // Трафарет узором-плиткой (бриф S1-49, посадка 3, правило 1): область — то, что
-    // закрасил бы трафарет (и под компоновщиком — путём без него: отсчёты не красятся);
-    // плитки — ячейками интерпретатора после него.
+    // A stencil mask with a tiling pattern (brief S1-49, part 3, rule 1): the region is what the
+    // stencil mask would paint (and under the compositor — by the path without it: the samples are
+    // not painted); the tiles — by interpreter cells after it.
     let tiled = image.masks.stencil && crate::device::tiling_color(&paint.state.fill);
     if tiled {
         dev.tiling_collect_begin();
@@ -410,10 +418,10 @@ pub(crate) fn draw(dev: &mut Device<'_>, paint: &Paint<'_>, image: &Image) -> Re
     result
 }
 
-/// Изображение для разбора `ifpdf_image`: у `/ColorSpace` DeviceGray, DeviceRGB или
-/// DeviceCMYK, заменённого `/Default*` потока (ISO 32000-2 §8.6.5.6), `/Decode` по умолчанию
-/// — у Device-пространства, [0 1] (табл. 90), а не `/Range` ICCBased замены (бриф S1-34,
-/// Р10; бриф S1-49, посадка 2); рисуется — в замене (`image.space`).
+/// An image for the `ifpdf_image` parse: for a `/ColorSpace` DeviceGray, DeviceRGB or DeviceCMYK
+/// replaced by a `/Default*` of the stream (ISO 32000-2 §8.6.5.6), the default `/Decode` is that of
+/// a Device space, [0 1] (Table 90), not the `/Range` of the replacing ICCBased (brief S1-34, R10;
+/// brief S1-49, part 2); it is drawn — in the replacement (`image.space`).
 fn as_declared(image: &Image) -> std::borrow::Cow<'_, Image> {
     if let Some(device) = &image.declared_device
         && !image.decode
@@ -426,10 +434,10 @@ fn as_declared(image: &Image) -> std::borrow::Cow<'_, Image> {
     }
 }
 
-/// Невидимое изображение (обтравка без пикселей): данные разжимаются без рисования —
-/// виды те же, что у видимого (замер gs к ревью диффа части 3, п. 10,
-/// `method/m_short.py`: короткие и битые данные под обтравкой нулевой площади — «recoverable
-/// image error», как у видимого). Маска `/Mask` потоком не читается (не замерено).
+/// An invisible image (a clip without pixels): the data is decompressed without drawing — the kinds
+/// are the same as for a visible one (gs measurement for the diff review of part 3, item 10,
+/// `method/m_short.py`: short and broken data under a clip of zero area — 'recoverable image
+/// error', as for a visible one). A `/Mask` stream mask is not read (not measured).
 fn consume(dev: &mut Device<'_>, image: &Image, work: &mut Data) -> Result<(), Error> {
     let limits = image_limits(dev);
     let declared = as_declared(image);
@@ -450,29 +458,28 @@ fn consume(dev: &mut Device<'_>, image: &Image, work: &mut Data) -> Result<(), E
     finish(dev, notes, None, 0)
 }
 
-/// Изображение в компоновщике (бриф S1-20, шаг 5; `research/27` §7.2, §7.3, §8.6, §9.4):
-/// отрезки выборки S1-17 наносятся на верхний буфер с альфой, режимом и оверпринтом
-/// состояния; под маской состояния — изолированная группа; своя `/SMask` — маска
-/// Luminosity из изображения маски (выборка S1-17, подгонка мягкой маски) и
-/// изолированная группа с ней и `/Matte`.
+/// An image in the compositor (brief S1-20, step 5; `research/27` §7.2, §7.3, §8.6, §9.4): the
+/// S1-17 sampling segments are painted onto the top buffer with the alpha, mode and overprint of
+/// the state; under a state mask — an isolated group; its own `/SMask` — a Luminosity mask from the
+/// mask image (S1-17 sampling, soft mask fit) and an isolated group with it and `/Matte`.
 fn composed(
     dev: &mut Device<'_>,
     state: &GState<'_>,
     image: &Image,
-    area: &Area,
+    area: &Arc<Area>,
     visible: PixelRect,
     work: &mut Data,
 ) -> Result<(), Error> {
     let frame = dev.image_frame(&state.ctm.gs.map(f64::from), visible);
-    // Изображение в глифе Type 3 с кэшем: глиф — один объект (объединение его рисунка,
-    // шаг 5б, Т2). Без прозрачности порядок не важен; иначе объединение с заливками
-    // глифа не описано — `R10+`.
+    // An image in a Type 3 glyph with a cache: the glyph is one object (the union of its drawing,
+    // step 5b, T2). Without transparency the order does not matter; otherwise the union with the
+    // glyph fills is not described — `R10+`.
     let opaque = state.alpha.fill == 1.0
         && crate::device::compose::mode_of(&state.blend) == ifpdf_blend::Mode::Normal
         && state.soft_mask.is_none();
-    // Изображение в глифе Type 3 во время показа под маской состояния: gs кладёт показ в
-    // группу, у нас изображение — свой объект под маской; замер шага 5б расходится
-    // (`Т-изобр-в-глифе-под-маской*`), модели нет.
+    // An image in a Type 3 glyph during a showing under a state mask: gs puts the showing into a
+    // group, with us the image is its own object under a mask; the measurement of step 5b diverges
+    // (`T-izobr-v-glife-pod-maskoy*`), there is no model.
     if dev.in_glyph() && dev.compose.as_ref().is_some_and(|c| c.masked_show()) {
         dev.compose_unmodeled(
             "image in a Type 3 glyph shown under a soft mask: gs puts the show into a group, the model is not measured",
@@ -486,7 +493,7 @@ fn composed(
         return consume(dev, image, work);
     }
     if image.masks.stencil {
-        // Трафарет — цветом заливки, OPM — как у заливки.
+        // A stencil mask — with the fill colour, OPM as for a fill.
         if !dev.color(state)? {
             return consume(dev, image, work);
         }
@@ -522,7 +529,7 @@ fn composed(
                 drawn?;
                 let after = dev.images.notes.repairs.len() + dev.images.notes.not_ready.len();
                 match mask {
-                    // Маска с видом Г или R7+ — изображение не рисуется (как `/Mask`).
+                    // A mask with kind G or R7+ — the image is not drawn (as `/Mask`).
                     Some(mask) if after > before => {
                         if let Some(compose) = dev.compose.as_mut() {
                             mask.release(&mut compose.work);
@@ -537,16 +544,16 @@ fn composed(
     } else {
         None
     };
-    // Своя `/SMask` отменяет `/Mask` изображения и маску состояния, `ca` и `/BM` остаются
-    // (ISO 32000-1, табл. 89, `SMask`). gs применяет и `/Mask` — по стандарту (решение
-    // 2026-11-29), запись `pdf.by_standard`. О маске состояния запись ставит компоновщик:
-    // gs маскирует маской изображения следующие объекты того же состояния (`research/27`
-    // §8.6) — разница есть, только если такой объект будет.
+    // Its own `/SMask` cancels the `/Mask` of the image and the state mask, `ca` and `/BM` remain
+    // (ISO 32000-1, Table 89, `SMask`). gs applies `/Mask` too — by the standard (decision of
+    // 2026-11-29), a `pdf.by_standard` record. For the state mask the record is set by the
+    // compositor: gs masks the following objects of the same state with the mask of the image
+    // (`research/27` §8.6) — there is a difference only if such an object comes.
     let masks = own.is_none();
     if own.is_some() && (image.masks.explicit || image.masks.color_key) {
         push(&mut dev.images.notes.standard, SMASK_OVER_MASK.into());
     }
-    // У изображения OPM на время рисования 0 (S1-15, §8 `research/24`).
+    // An image has OPM 0 for the time of drawing (S1-15, §8 of `research/24`).
     let image_mask = image.masks.explicit || image.masks.color_key;
     let intent = image_intent(dev.doc, image, state);
     if !dev.compose_image_begin(state, &space, false, frame, own, image_mask, intent)? {
@@ -557,23 +564,23 @@ fn composed(
     result.and(end)
 }
 
-/// Записи «по стандарту» своей `/SMask`.
+/// The 'by the standard' records of its own `/SMask`.
 const SMASK_OVER_MASK: &str = "image: by the standard (ISO 32000-1, Table 89, SMask), gs differs: its own /SMask cancels the /Mask of the image; gs applies the /Mask too";
 
-/// Своя маска изображения.
+/// The own mask of an image.
 enum Soft {
-    /// Нет или не поток — gs игнорирует (§8.6).
+    /// Absent or not a stream — gs ignores it (§8.6).
     Ignored,
-    /// Вид без модели (`R10+`).
+    /// A kind without a model (`R10+`).
     Unmodeled(&'static str),
-    /// Изображение маски (DeviceGray) и `/Matte` числами.
+    /// The mask image (DeviceGray) and `/Matte` as numbers.
     Image(Box<Image>, Option<Vec<f64>>),
 }
 
-/// `/SMask` изображения (§8.6): поток — изображение маски в DeviceGray со своими
-/// `/Width`, `/Height`, `/BitsPerComponent`, `/Filter`, `/Decode`; имя — `R10+` (gs ищет
-/// его в ресурсах `ExtGState`); иное — gs игнорирует. `SMaskInData` — `R10+` (альфа-канал
-/// JPX декодер S1-17 не выводит).
+/// The `/SMask` of an image (§8.6): a stream — the mask image in DeviceGray with its own `/Width`,
+/// `/Height`, `/BitsPerComponent`, `/Filter`, `/Decode`; a name — `R10+` (gs looks it up in the
+/// `ExtGState` resources); anything else — gs ignores it. `SMaskInData` — `R10+` (the S1-17 decoder
+/// does not output the JPX alpha channel).
 fn soft_mask(doc: &Document, image: &Image) -> Result<Soft, Error> {
     let Src::Value(value) = &image.dict else {
         return Ok(Soft::Unmodeled("/SMask on an inline image"));
@@ -643,7 +650,7 @@ fn soft_mask(doc: &Document, image: &Image) -> Result<Soft, Error> {
             return Ok(Soft::Unmodeled(DICT));
         }
     }
-    // `/ImageMask` — false или нет (ISO 32000-1, табл. 145); `/SMask` у маски не бывает.
+    // `/ImageMask` is false or absent (ISO 32000-1, Table 145); a mask has no `/SMask`.
     let image_mask = match sdict.get(b"ImageMask") {
         None => false,
         Some(item) => !matches!(resolve(item)?, Some(Object::Bool(false))),
@@ -702,9 +709,9 @@ fn soft_mask(doc: &Document, image: &Image) -> Result<Soft, Error> {
     Ok(Soft::Image(Box::new(smask), matte))
 }
 
-/// m₁₆ `/Matte` по каналам буфера (§8.6, §19.13): ⌊65535·v + ½⌋ по компонентам
-/// пространства изображения, лишние каналы — 0; 8-битный стек берёт m₈ = m₁₆ ≫ 8. Число
-/// компонент не как у пространства — `R10+` (`None`: изображение не рисуется).
+/// m₁₆ of `/Matte` per buffer channel (§8.6, §19.13): ⌊65535·v + ½⌋ per component of the image
+/// space, extra channels — 0; an 8-bit stack takes m₈ = m₁₆ ≫ 8. A number of components different
+/// from that of the space — `R10+` (`None`: the image is not drawn).
 fn matte_of(
     dev: &mut Device<'_>,
     matte: &Option<Vec<f64>>,
@@ -728,10 +735,10 @@ fn matte_of(
     ))
 }
 
-/// Место выборки (`research/24` §2.7): в мягкой маске подгоняются все ортогональные; так
-/// же — изображение под мягкой маской (своей, состояния, группы; замер шага 5). В ячейке
-/// узора-плитки — накопитель паттерна (бриф S1-49, посадка 3; замер В3 —
-/// `docs/tasks/S1-49/measurements.md`, «Посадка 3», «Изображение в ячейке»).
+/// The sampling place (`research/24` §2.7): in a soft mask all orthogonal ones are fitted; likewise
+/// — an image under a soft mask (its own, the state's, a group's; measurement of step 5). In a
+/// tiling pattern cell — the pattern accumulator (brief S1-49, part 3; measurement V3 —
+/// `docs/tasks/S1-49/measurements.md`, 'Part 3', 'Image in a cell').
 fn context(dev: &Device<'_>) -> Context {
     if dev.compose_in_mask() || dev.compose_masked() {
         Context::SoftMask
@@ -742,7 +749,7 @@ fn context(dev: &Device<'_>) -> Context {
     }
 }
 
-/// Пределы `ifpdf-image` из пределов рендера.
+/// The `ifpdf-image` limits from the render limits.
 fn image_limits(dev: &Device<'_>) -> ifpdf_image::Limits {
     ifpdf_image::Limits {
         image_bytes: dev.limits.image_bytes,
@@ -750,13 +757,13 @@ fn image_limits(dev: &Device<'_>) -> ifpdf_image::Limits {
     }
 }
 
-/// `masks` — действуют ли `/Mask` потоком и цветовой ключ (своя `/SMask` их отменяет:
-/// ISO 32000-1, табл. 89, `SMask`).
+/// `masks` — whether the `/Mask` stream and the colour key are in effect (its own `/SMask` cancels
+/// them: ISO 32000-1, Table 89, `SMask`).
 fn draw_in(
     dev: &mut Device<'_>,
     state: &GState<'_>,
     image: &Image,
-    area: &Area,
+    area: &Arc<Area>,
     visible: PixelRect,
     work: &mut Data,
     masks: bool,
@@ -774,13 +781,13 @@ fn draw_in(
     result
 }
 
-/// [`draw_in`] открытого изображения.
+/// [`draw_in`] of an opened image.
 #[allow(clippy::too_many_arguments)]
 fn draw_opened(
     dev: &mut Device<'_>,
     state: &GState<'_>,
     image: &Image,
-    area: &Area,
+    area: &Arc<Area>,
     visible: PixelRect,
     work: &mut Data,
     masks: bool,
@@ -806,7 +813,7 @@ fn draw_opened(
             .not_ready("JPX colr 17 with /Decode that is neither [0 1] nor [1 0] (the table input is not measured, M4)");
         return Ok(());
     }
-    // Маска `/Mask` потоком (§5.2).
+    // The `/Mask` stream mask (§5.2).
     let mask_src = if masks && image.masks.explicit {
         match mask_source(doc, image)? {
             Some(src) => Some(src),
@@ -862,10 +869,11 @@ fn draw_opened(
                     .not_ready("/Interpolate of a 16-bit Indexed (§4.4 'Not checked')");
                 return Ok(());
             }
-            // Байт записи масштабируется к области компоненты базы (ISO 32000-1 §8.6.6.3):
-            // у Lab и ICCBased область не [0, 1], а выход фильтра — f32(v / 32 760) в [0, 1];
-            // путь `Indexed` перевода цвета у Lab — как gs, b/255 (S1-15). Не сделано.
-            // `gray: KOnly` (S1-54 Ч1б): a replaced base is DeviceGray.
+            // A record byte is scaled to the range of the base component (ISO 32000-1 §8.6.6.3):
+            // for Lab and ICCBased the range is not [0, 1], and the filter output is f32(v / 32
+            // 760) in [0, 1]; the `Indexed` path of the colour conversion for Lab — as gs, b/255
+            // (S1-15). Not done.
+            // `gray: KOnly` (S1-54 Ch1b): a replaced base is DeviceGray.
             if matches!(**base, ColorSpace::Lab(_) | ColorSpace::IccBased { .. })
                 && !dev.gray_replaced(base)?
             {
@@ -874,8 +882,8 @@ fn draw_opened(
                 );
                 return Ok(());
             }
-            // Номер записи — сам отсчёт (§4.4 п. 1, замер при /Decode по умолчанию);
-            // иной /Decode не замерен.
+            // The record number is the sample itself (§4.4 item 1, measured at the default
+            // /Decode); another /Decode is not measured.
             let full = ((1u32 << layout.bits) - 1) as f32;
             if opened.decode().pair(0) != Some((0.0, full)) {
                 dev.images
@@ -885,7 +893,7 @@ fn draw_opened(
             let Some(palette) = palette(dev, base, *hival, lookup)? else {
                 return Ok(());
             };
-            // Палитра до фильтра: числа — компоненты базы.
+            // The palette before the filter: the numbers are the base components.
             let mut colors = Colors::new(
                 dev,
                 Arc::new((**base).clone()),
@@ -940,63 +948,89 @@ fn draw_opened(
     let decode = opened.decode().clone();
     let color_key = opened.color_key().cloned().filter(|_| masks);
     let comps = usize::from(layout.components);
-    let mut numbers = vec![0f32; comps];
-    // С7 S1-15 у изображения: индекс `Indexed` — к ближайшему целому от числа по `/Decode`
-    // в double (ISO 32000-1 §8.6.6.3); где gs (§3.7) решил бы иначе — запись раз на
-    // страницу (решение 2026-11-29 «стандарт сильнее gs»; X3, X4).
+    // S7 of S1-15 for an image: the `Indexed` index — to the nearest whole of the number by
+    // `/Decode` in double (ISO 32000-1 §8.6.6.3); where gs (§3.7) would decide differently — a
+    // record once per page (decision of 2026-11-29 'the standard is stronger than gs'; X3, X4).
     let hival = match &*colors.space {
         ColorSpace::Indexed { hival, .. } => Some(*hival),
         _ => None,
     };
-    let mut differs = false;
-    // 16-битные отсчёты в мягкой маске 8-битного стека — к 8 битам ⌊255·v + ½⌋ до перевода
-    // (замер шага 5, `method/m_img16.py`: μ = ⌊s/257 + ½⌋ у 256 из 256). У 16-битного стека
-    // — как есть (бриф S1-30, Р3; M2).
+    // 16-bit samples in a soft mask of an 8-bit stack — to 8 bits ⌊255·v + ½⌋ before the conversion
+    // (measurement of step 5, `method/m_img16.py`: μ = ⌊s/257 + ½⌋ for 256 of 256). For a 16-bit
+    // stack — as is (brief S1-30, R3; M2).
     let eight = layout.bits == 16 && dev.compose_in_mask() && !compose_sixteen(dev);
-    // 16-битный стек, серый маски, Gray, RGB, CMYK (бриф S1-30, Р3; M2, M2г, замер M2д
-    // шага 6): значение маски — от самого 16-битного отсчёта s (число по `/Decode` в
-    // double), а не от `frac` §3.5 пути цвета (он теряет младший бит s).
+    // A 16-bit stack, the mask's gray, Gray, RGB, CMYK (brief S1-30, R3; M2, M2g, measurement M2d
+    // of step 6): the mask value comes from the 16-bit sample s itself (the number by `/Decode` in
+    // double), not from `frac` of §3.5 of the colour path (it loses the low bit of s).
     let exact16 = colors.mask16 == Some(16) && mask16_model(&colors.space).is_some();
     let vis = visible.intersect(&placement.bounds());
+    let mut sampler = Sampler {
+        decode: &decode,
+        key: color_key.as_ref(),
+        hival,
+        exact16,
+        eight,
+        sample: match layout.bits {
+            8 | 16 => comps * usize::from(layout.bits) / 8,
+            _ => 0,
+        },
+        numbers: vec![0f32; comps],
+        memo: None,
+        differs: false,
+    };
+    // The image rows painted in phase B (S1-87 P3): a `Landscape` placement written to the fill
+    // list, outside the compositor and the tiling region collection, without a `/Mask` stream.
+    let taken = matches!(dev.target, crate::list::Target::List(_))
+        && !dev.composing()
+        && !dev.tiling_collecting()
+        && open.is_none();
+    let mut rows = if taken {
+        Rows::new(&placement, vis, area, colors.planes)
+    } else {
+        None
+    };
     let mut failure: Option<Error> = None;
     let notes = opened.rows(work, |j, row| {
         if failure.is_some() || vis.is_empty() {
             return Flow::Continue;
         }
         let left = dev.limits.work.saturating_sub(dev.spent.work);
+        if let Some(rows) = rows.as_mut()
+            && let Some(extent) = placement.row_extent(j, &vis)
+            && let Some(result) = rows.row(
+                dev,
+                &mut colors,
+                &mut sampler,
+                &placement,
+                j,
+                row,
+                extent,
+                left,
+            )
+        {
+            if let Err(error) = result {
+                failure = Some(error);
+                return Flow::Stop;
+            }
+            return Flow::Continue;
+        }
         let mut inner: Option<Error> = None;
         let spans = placement.row_spans(j, &vis, left, |y, x0, x1, i| {
             if inner.is_some() {
                 return;
             }
-            if color_key.as_ref().is_some_and(|k| k.hides(row, i)) {
-                return;
-            }
-            decode.numbers(row, i, &mut numbers);
-            if exact16 {
-                for (c, n) in numbers.iter_mut().enumerate() {
-                    *n = decode.exact(row, i, c) as f32;
+            let outcome = match sampler.outcome(dev, &mut colors, row, i) {
+                Ok((outcome, _)) => outcome,
+                Err(error) => {
+                    inner = Some(error);
+                    return;
                 }
-            }
-            if eight {
-                for n in numbers.iter_mut() {
-                    *n = (*n * 255.0).round() / 255.0;
+            };
+            if let Outcome::Slot(k) = outcome {
+                let (values, mask) = colors.slot(k);
+                if let Err(error) = span(dev, area, y, x0, x1, values, mask, None, open.as_ref()) {
+                    inner = Some(error);
                 }
-            }
-            if let (Some(hival), Some(first)) = (hival, numbers.first_mut()) {
-                let standard = indexed_index(decode.exact(row, i, 0), hival);
-                differs |= standard != ifpdf_image::index(*first, hival);
-                *first = f32::from(standard);
-            }
-            let result = colors.get(dev, &numbers).and_then(|slot| match slot {
-                Some(k) => {
-                    let (values, mask) = colors.slot(k);
-                    span(dev, area, y, x0, x1, values, mask, None, open.as_ref())
-                }
-                None => Ok(()),
-            });
-            if let Err(error) = result {
-                inner = Some(error);
             }
         });
         let result = match (spans, inner) {
@@ -1010,13 +1044,382 @@ fn draw_opened(
         }
         Flow::Continue
     });
-    if differs {
+    if sampler.differs {
         push(&mut dev.images.notes.standard, INDEX_NOTE.into());
     }
     finish(dev, notes, failure, colors.memory())
 }
 
-/// Итог строк изображения: ошибка прохода — отказ страницы; виды — в счёт страницы.
+/// The colour outcome of one sample in the sample loop of [`draw_opened`].
+#[derive(Clone, Copy)]
+enum Outcome {
+    /// Hidden by the colour key.
+    Hidden,
+    /// `Colors::get` gave no paint.
+    Nothing,
+    /// `Colors::get` gave slot k.
+    Slot(usize),
+}
+
+/// The colour path of one sample in the sample loop of [`draw_opened`], one helper for the paints
+/// by span and for the image rows of phase B (S1-87 P3): the colour key, the numbers with the
+/// `exact16`, `eight` and Indexed steps, [`Colors::get`] and the memo by bytes.
+struct Sampler<'a> {
+    decode: &'a Decode,
+    key: Option<&'a ifpdf_image::ColorKey>,
+    hival: Option<u8>,
+    exact16: bool,
+    eight: bool,
+    /// The bytes of a sample (8 or 16 bits); 0 — no memo.
+    sample: usize,
+    numbers: Vec<f32>,
+    /// The colour outcome of the last sample that went the colour path, by its bytes: a sample
+    /// with the same bytes reuses it. The colour key, the numbers and `differs` depend only on these
+    /// bytes, and no other `Colors::get` runs before the reuse, so the slot is the same one.
+    memo: Option<(Vec<u8>, Outcome)>,
+    /// An `Indexed` index by the standard differs from gs's.
+    differs: bool,
+}
+
+impl Sampler<'_> {
+    /// The outcome of sample `i` of `row` and whether the memo gave it. An error of `Colors::get`
+    /// leaves the memo as it was.
+    fn outcome(
+        &mut self,
+        dev: &mut Device<'_>,
+        colors: &mut Colors,
+        row: &[u8],
+        i: u32,
+    ) -> Result<(Outcome, bool), Error> {
+        let at = (i as usize).saturating_mul(self.sample);
+        let bytes = (self.sample > 0)
+            .then(|| row.get(at..at.saturating_add(self.sample)))
+            .flatten();
+        if let (Some((kept, outcome)), Some(bytes)) = (&self.memo, bytes)
+            && kept.as_slice() == bytes
+        {
+            return Ok((*outcome, true));
+        }
+        let outcome = if self.key.is_some_and(|k| k.hides(row, i)) {
+            Outcome::Hidden
+        } else {
+            let decode = self.decode;
+            decode.numbers(row, i, &mut self.numbers);
+            if self.exact16 {
+                for (c, n) in self.numbers.iter_mut().enumerate() {
+                    *n = decode.exact(row, i, c) as f32;
+                }
+            }
+            if self.eight {
+                for n in self.numbers.iter_mut() {
+                    *n = (*n * 255.0).round() / 255.0;
+                }
+            }
+            if let (Some(hival), Some(first)) = (self.hival, self.numbers.first_mut()) {
+                let standard = indexed_index(decode.exact(row, i, 0), hival);
+                self.differs |= standard != ifpdf_image::index(*first, hival);
+                *first = f32::from(standard);
+            }
+            match colors.get(dev, &self.numbers)? {
+                Some(k) => Outcome::Slot(k),
+                None => Outcome::Nothing,
+            }
+        };
+        self.memo = bytes.map(|bytes| match self.memo.take() {
+            Some((mut kept, _)) => {
+                kept.clear();
+                kept.extend_from_slice(bytes);
+                (kept, outcome)
+            }
+            None => (bytes.to_vec(), outcome),
+        });
+        Ok((outcome, false))
+    }
+}
+
+/// The outcome table of an image row in phase B: the sample has no palette entry (hidden by the
+/// colour key, no paint from `Colors::get`, or not painted).
+const NO_ENTRY: u32 = u32::MAX;
+
+/// The image rows of a draw painted in phase B (S1-87 P3; design §5.4): phase A evaluates the
+/// samples of an image row once and charges the row's work and exact pixels; the spans, their clip
+/// pieces and the writes go to the bands as one [`SourceRow`] command. A row that would cross the
+/// `work` or `pixels` limit takes the per-span path, which refuses at the same paint.
+struct Rows {
+    draw: Arc<RowDraw>,
+    /// The device rows of the plan.
+    y: (i32, i32),
+    /// The paints of an image row: the `Some` entries of the plan.
+    work: u64,
+    /// The samples in paint order (the `Some` entries of the plan in y order, an entry equal to the
+    /// one before skipped), each with its number of full clip rows.
+    order: Vec<(u32, u64)>,
+    /// The partial clip rows (not full, with at least one piece): the sample and the range of its
+    /// pieces in `pieces`.
+    partial: Vec<(u32, usize, usize)>,
+    pieces: Vec<(i32, i32)>,
+    /// The length of the outcome table: the largest sample of the plan + 1.
+    len: usize,
+    /// A command of the draw is in the list (the clip runs are counted with the first one).
+    sent: bool,
+}
+
+impl Rows {
+    /// The plan of a draw: `None` unless the placement is `Landscape` and `vis` is not empty. A
+    /// device row of the plan is full when its clip pieces within the columns of `vis` are one piece
+    /// equal to them (the columns of every image row lie within them).
+    fn new(placement: &Placement, vis: PixelRect, area: &Arc<Area>, planes: usize) -> Option<Rows> {
+        let plan = placement.row_plan(&vis)?;
+        let end = i32::try_from(plan.samples.len())
+            .ok()
+            .and_then(|n| plan.y0.checked_add(n))?;
+        let mut rows = Rows {
+            draw: Arc::new(RowDraw {
+                placement: placement.clone(),
+                vis,
+                area: Arc::clone(area),
+                planes,
+            }),
+            y: (plan.y0, end),
+            work: 0,
+            order: Vec::new(),
+            partial: Vec::new(),
+            pieces: Vec::new(),
+            len: 0,
+            sent: false,
+        };
+        let mut previous: Option<u32> = None;
+        for (y, sample) in (plan.y0..end).zip(&plan.samples) {
+            let Some(i) = *sample else {
+                continue;
+            };
+            rows.work += 1;
+            rows.len = rows.len.max(i as usize + 1);
+            if previous != Some(i) {
+                rows.order.push((i, 0));
+                previous = Some(i);
+            }
+            let from = rows.pieces.len();
+            let pieces = &mut rows.pieces;
+            let _ = clip_pieces(area, y, vis.x0, vis.x1, |a, b| {
+                pieces.push((a, b));
+                Ok(())
+            });
+            let to = rows.pieces.len();
+            if to == from + 1 && rows.pieces.last() == Some(&(vis.x0, vis.x1)) {
+                rows.pieces.truncate(from);
+                if let Some((_, full)) = rows.order.last_mut() {
+                    *full += 1;
+                }
+            } else if to > from {
+                rows.partial.push((i, from, to));
+            }
+        }
+        Some(rows)
+    }
+
+    /// Image row `j` with the columns `extent`: `None` — the row takes the per-span path (its work
+    /// is above `left`, or its paints times its columns would cross the `pixels` limit).
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &mut self,
+        dev: &mut Device<'_>,
+        colors: &mut Colors,
+        sampler: &mut Sampler<'_>,
+        placement: &Placement,
+        j: u32,
+        row: &[u8],
+        (e0, e1): (i32, i32),
+        left: u64,
+    ) -> Option<Result<(), Error>> {
+        let width = u64::from(e1.abs_diff(e0));
+        let coarse = self.work.saturating_mul(width);
+        if self.work > left || dev.spent.pixels.saturating_add(coarse) > dev.limits.pixels {
+            return None;
+        }
+        Some(self.paint(dev, colors, sampler, placement, j, row, (e0, e1), left))
+    }
+
+    /// The samples of the row in paint order, then its work, pixels and command.
+    #[allow(clippy::too_many_arguments)]
+    fn paint(
+        &mut self,
+        dev: &mut Device<'_>,
+        colors: &mut Colors,
+        sampler: &mut Sampler<'_>,
+        placement: &Placement,
+        j: u32,
+        row: &[u8],
+        (e0, e1): (i32, i32),
+        left: u64,
+    ) -> Result<(), Error> {
+        let mut index = vec![NO_ENTRY; self.len];
+        let (mut values, mut mask) = (Vec::new(), Vec::new());
+        let mut entries = 0u32;
+        // The palette entry of the memo's outcome in this row (a memo hit reuses it).
+        let mut memo_entry: Option<u32> = None;
+        let mut failed: Option<(u32, Error)> = None;
+        for &(i, _) in &self.order {
+            match sampler.outcome(dev, colors, row, i) {
+                Ok((Outcome::Slot(k), hit)) => {
+                    let entry = match memo_entry {
+                        Some(entry) if hit => entry,
+                        _ => {
+                            let (v, m) = colors.slot(k);
+                            values.extend_from_slice(v);
+                            mask.extend_from_slice(m);
+                            entries += 1;
+                            entries - 1
+                        }
+                    };
+                    memo_entry = Some(entry);
+                    if let Some(slot) = index.get_mut(i as usize) {
+                        *slot = entry;
+                    }
+                }
+                Ok((_, hit)) => {
+                    if !hit {
+                        memo_entry = None;
+                    }
+                }
+                Err(error) => {
+                    failed = Some((i, error));
+                    break;
+                }
+            }
+        }
+        let planes = self.draw.planes;
+        let entry = |k: u32| {
+            let at = (k as usize).saturating_mul(planes);
+            let end = at.saturating_add(planes);
+            (values.get(at..end), mask.get(at..end))
+        };
+        if let Some((s, error)) = failed {
+            // `Colors::get` failed at sample s and is not called again: the paints of the samples
+            // before s are made as the per-span path makes them, then the row stops with the error,
+            // its work not charged.
+            let draw = Arc::clone(&self.draw);
+            let mut inner: Option<Error> = None;
+            let mut stopped = false;
+            let _ = placement.row_spans(j, &draw.vis, left, |y, x0, x1, i| {
+                if stopped || inner.is_some() {
+                    return;
+                }
+                if i == s {
+                    stopped = true;
+                    return;
+                }
+                let Some(&k) = index.get(i as usize) else {
+                    return;
+                };
+                if k == NO_ENTRY {
+                    return;
+                }
+                if let (Some(v), Some(m)) = entry(k)
+                    && let Err(error) = span(dev, &draw.area, y, x0, x1, v, m, None, None)
+                {
+                    inner = Some(error);
+                }
+            });
+            return Err(inner.unwrap_or(error));
+        }
+        let width = u64::from(e1.abs_diff(e0));
+        let painted = |i: u32| index.get(i as usize).is_some_and(|&k| k != NO_ENTRY);
+        let mut exact = 0u64;
+        for &(i, full) in &self.order {
+            if painted(i) {
+                exact = exact.saturating_add(width.saturating_mul(full));
+            }
+        }
+        for &(i, from, to) in &self.partial {
+            if !painted(i) {
+                continue;
+            }
+            for &(a, b) in self.pieces.get(from..to).unwrap_or_default() {
+                let (a, b) = (a.max(e0), b.min(e1));
+                if a < b {
+                    exact = exact.saturating_add(u64::from(b.abs_diff(a)));
+                }
+            }
+        }
+        if exact > 0 {
+            pixels(dev, exact)?;
+        }
+        charge(dev, self.work)?;
+        if exact == 0 {
+            return Ok(());
+        }
+        let runs = match (self.sent, &*self.draw.area) {
+            (false, Area::Runs(runs)) => runs.memory() as usize,
+            _ => 0,
+        };
+        let bytes = (index.len() * 4 + values.len() * 2 + mask.len()).saturating_add(runs);
+        let cmd = Cmd::SourceRow(Box::new(SourceRow {
+            draw: Arc::clone(&self.draw),
+            j,
+            y: self.y,
+            index: index.into_boxed_slice(),
+            values: values.into_boxed_slice(),
+            mask: mask.into_boxed_slice(),
+        }));
+        if let crate::list::Target::List(sink) = &mut dev.target {
+            sink.push(cmd, bytes);
+        }
+        self.sent = true;
+        Ok(())
+    }
+}
+
+/// Phase B of an image row (S1-87 P3): the paints of [`Placement::row_spans`] on the rows of `band`,
+/// each with its palette entry, through the clip pieces and the columns of [`write`] — the
+/// [`Band::span`] calls of the per-span commands it replaces, in their order. The first error stops.
+pub(crate) fn paint_rows(band: &mut Band, row: &SourceRow) -> Result<(), Error> {
+    let draw = &row.draw;
+    let rows = band.rows();
+    let band_vis = PixelRect {
+        y0: draw
+            .vis
+            .y0
+            .max(i32::try_from(rows.start).unwrap_or(i32::MAX)),
+        y1: draw.vis.y1.min(i32::try_from(rows.end).unwrap_or(i32::MAX)),
+        ..draw.vis
+    };
+    if band_vis.is_empty() {
+        return Ok(());
+    }
+    let planes = draw.planes;
+    let mut failed: Option<Error> = None;
+    // A `Landscape` placement with no work limit: `row_spans` gives no error.
+    let _ = draw
+        .placement
+        .row_spans(row.j, &band_vis, u64::MAX, |y, x0, x1, i| {
+            if failed.is_some() {
+                return;
+            }
+            let Some(&k) = row.index.get(i as usize) else {
+                return;
+            };
+            if k == NO_ENTRY {
+                return;
+            }
+            let at = (k as usize).saturating_mul(planes);
+            let end = at.saturating_add(planes);
+            let (Some(values), Some(mask)) = (row.values.get(at..end), row.mask.get(at..end))
+            else {
+                return;
+            };
+            let written = clip_pieces(&draw.area, y, x0, x1, |a, b| match columns(y, a, b) {
+                Some((a, b)) => band.span(y, a, b, values, mask, None),
+                None => Ok(()),
+            });
+            if let Err(error) = written {
+                failed = Some(error);
+            }
+        });
+    failed.map_or(Ok(()), Err)
+}
+
+/// The result of the image rows: a pass error — a page refusal; the kinds — into the page count.
 fn finish(
     dev: &mut Device<'_>,
     notes: Result<ifpdf_image::Notes, ifpdf_image::Error>,
@@ -1040,7 +1443,7 @@ fn finish(
     }
 }
 
-/// Работа выборки или фильтра — в счёт страницы.
+/// The sampling or filter work — into the page count.
 fn charge(dev: &mut Device<'_>, work: u64) -> Result<(), Error> {
     dev.spent.work = dev.spent.work.saturating_add(work);
     if dev.spent.work > dev.limits.work {
@@ -1053,8 +1456,8 @@ fn charge(dev: &mut Device<'_>, work: u64) -> Result<(), Error> {
     Ok(())
 }
 
-/// Память `need` изображения сверх занятого (`memory_now`, `held` и ещё не взятого
-/// `extra`) — до выделения против `limits.memory`, в `Spent::memory`; дальше — в `held`.
+/// The image memory `need` beyond the occupied (`memory_now`, `held` and the not yet taken `extra`)
+/// — before the allocation against `limits.memory`, into `Spent::memory`; then — into `held`.
 fn hold(dev: &mut Device<'_>, extra: u64, need: u64) -> Result<(), Error> {
     let total = dev
         .memory_now()
@@ -1062,7 +1465,7 @@ fn hold(dev: &mut Device<'_>, extra: u64, need: u64) -> Result<(), Error> {
         .saturating_add(extra)
         .saturating_add(need);
     if total > dev.limits.memory {
-        // В оценку — занятое до отказа (без `need`).
+        // Into the estimate — the occupied until the refusal (without `need`).
         dev.spent.memory = dev.spent.memory.max(total.saturating_sub(need));
         return Err(Error::Limit {
             what: "memory",
@@ -1075,13 +1478,13 @@ fn hold(dev: &mut Device<'_>, extra: u64, need: u64) -> Result<(), Error> {
     Ok(())
 }
 
-/// Отдать `n` байт из `held`.
+/// Give back `n` bytes from `held`.
 fn release(dev: &mut Device<'_>, n: u64) {
     dev.images.held = dev.images.held.saturating_sub(n);
 }
 
-/// Выход кодека (DCT, JPX, JBIG2, CCITT) — изображение целиком до строк (ревью диффа
-/// части 3, п. 2): row_bytes · H и память кодека по заголовкам (`Layout::codec_memory`).
+/// The codec output (DCT, JPX, JBIG2, CCITT) — the whole image before the rows (diff review of part
+/// 3, item 2): row_bytes · H and the codec memory by the headers (`Layout::codec_memory`).
 fn codec_output(layout: &Layout) -> u64 {
     match layout.codec {
         ifpdf_image::Codec::None => 0,
@@ -1091,8 +1494,8 @@ fn codec_output(layout: &Layout) -> u64 {
     }
 }
 
-/// Строка входа фильтра — только отсчёты [`Filter::columns`] (ревью диффа части 3, п. 1):
-/// память до выделения, сверх `extra` (кеш цветов, фильтр).
+/// A filter input row — only the samples of [`Filter::columns`] (diff review of part 3, item 1):
+/// memory before the allocation, beyond `extra` (the colour cache, the filter).
 fn filter_row(
     dev: &mut Device<'_>,
     filter: &Filter,
@@ -1113,10 +1516,10 @@ fn branch(layout: &Layout) -> Branch {
     }
 }
 
-/// Пространство изображения: словарь главнее; JPX без `/ColorSpace` — по `colr` (Р11, М4):
-/// 12 — DeviceCMYK, 18 — DeviceRGB (или `/DefaultRGB` потока, S1-34), 16 — ICCBased с `sRGB.icc` рецепта (у gs равно
-/// DeviceRGB при нём, М4), 17 — таблица [`sgray`] (8 бит, профиль вывода рецепта).
-/// Неготовое — вид R7+ и `None`.
+/// The image space: the dictionary overrides; JPX without `/ColorSpace` — by `colr` (R11, M4): 12 —
+/// DeviceCMYK, 18 — DeviceRGB (or `/DefaultRGB` of the stream, S1-34), 16 — ICCBased with the
+/// recipe `sRGB.icc` (in gs equal to DeviceRGB with it, M4), 17 — the table [`sgray`] (8 bit, the
+/// recipe output profile). Not ready — kind R7+ and `None`.
 fn image_space(
     dev: &mut Device<'_>,
     image: &Image,
@@ -1126,8 +1529,8 @@ fn image_space(
     use ifpdf_image::JpxColor;
     let space = match (&image.space, &layout.jpx) {
         (Some(space), _) => return Some((space.clone(), None)),
-        // `colr` 12 — DeviceCMYK: `/DefaultCMYK` потока заменяет (бриф S1-49, посадка 2,
-        // шаг 0: `jpx_k_*`).
+        // `colr` 12 — DeviceCMYK: `/DefaultCMYK` of the stream replaces it (brief S1-49, part 2,
+        // step 0: `jpx_k_*`).
         (None, Some(JpxColor::Cmyk)) => match &image.default_cmyk {
             Some(space) => {
                 let images = &mut dev.images;
@@ -1138,8 +1541,8 @@ fn image_space(
             }
             None => ColorSpace::DeviceCMYK,
         },
-        // `colr` 18 — DeviceRGB: `/DefaultRGB` потока заменяет, `colr` 16 — нет (замер gs
-        // Ш0.6, бриф S1-34, Р10).
+        // `colr` 18 — DeviceRGB: `/DefaultRGB` of the stream replaces it, `colr` 16 — does not (gs
+        // measurement Sh0.6, brief S1-34, R10).
         (None, Some(JpxColor::Rgb)) => match &image.default_rgb {
             Some(space) => return Some((space.clone(), None)),
             None => ColorSpace::DeviceRGB,
@@ -1179,10 +1582,10 @@ fn image_space(
     Some((Arc::new(space), None))
 }
 
-/// Таблица Indexed для `/Interpolate` (§4.4 п. 1) — чтением `ifpdf-color`
-/// ([`Converter::indexed_table`], ревью диффа части 3, п. 5): длинная — первые
-/// (hival + 1)·m байт, короткая — жалоба gs того же вида, что у перевода цвета, и `None`;
-/// в «черновике» — нули.
+/// The Indexed table for `/Interpolate` (§4.4 item 1) — by reading of `ifpdf-color`
+/// ([`Converter::indexed_table`], diff review of part 3, item 5): a long one — the first (hival +
+/// 1)·m bytes, a short one — a gs complaint of the same kind as in the colour conversion, and
+/// `None`; in a 'draft' — zeros.
 fn palette(
     dev: &mut Device<'_>,
     base: &ColorSpace,
@@ -1195,9 +1598,9 @@ fn palette(
     }
 }
 
-/// `/Intent` изображения на время рисования (§8): имя из четырёх — его намерение,
-/// другое имя — RelativeColorimetric (§8.6.5.8; интерпретатор отметил `pdf.content`),
-/// без `/Intent` — намерение состояния.
+/// The `/Intent` of an image for the time of drawing (§8): a name of the four — its intent, another
+/// name — RelativeColorimetric (§8.6.5.8; the interpreter noted `pdf.content`), without `/Intent` —
+/// the intent of the state.
 fn image_intent(doc: &Document, image: &Image, state: &GState<'_>) -> Intent {
     let dict = match &image.dict {
         Src::Value(value) => value.dict(),
@@ -1226,14 +1629,14 @@ fn image_intent(doc: &Document, image: &Image, state: &GState<'_>) -> Intent {
         {
             intent_of(&name)
         }
-        // Неизвестное имя — RelativeColorimetric, не намерение состояния
-        // (ISO 32000-2 §8.6.5.8; gs 10.08 рисует так же — `measurements.md` S1-50, сцена 6 (в)).
+        // An unknown name — RelativeColorimetric, not the intent of the state (ISO 32000-2
+        // §8.6.5.8; gs 10.08 draws the same — `measurements.md` S1-50, scene 6 (v)).
         Some(_) => Intent::RelativeColorimetric,
         None => intent_of(&state.intent),
     }
 }
 
-/// Поток `/Mask` изображения-XObject.
+/// The `/Mask` stream of an image XObject.
 fn mask_source(doc: &Document, image: &Image) -> Result<Option<Src>, Error> {
     let Src::Value(value) = &image.dict else {
         return Ok(None);
@@ -1250,44 +1653,46 @@ fn mask_source(doc: &Document, image: &Image) -> Result<Option<Src>, Error> {
         .map(Src::Value))
 }
 
-// ---------- цвет ----------
+// ---------- colour ----------
 
-/// Кеш значений цвета изображения (Р6): ключ — числа отсчёта (биты float32), значение —
-/// значения всех плоскостей и маска рисуемых. Прямое отображение по хешу ключа:
-/// вытеснение — перезапись, итог от порядка не зависит (перевод — чистая функция чисел).
+/// The image colour value cache (R6): the key — the numbers of a sample (float32 bits), the value —
+/// the values of all planes and the drawn mask. A direct map by the hash of the key: eviction —
+/// overwriting, the result does not depend on the order (the conversion is a pure function of the
+/// numbers).
 struct Colors {
     space: Arc<ColorSpace>,
-    /// JPX `colr` 17: таблица вместо перевода (Р11).
+    /// JPX `colr` 17: a table instead of a conversion (R11).
     sgray: Option<&'static sgray::Table>,
     intent: Intent,
     flag: bool,
     comps: usize,
     planes: usize,
     ink: Ink,
-    /// Ключи (по `comps`), значения (по `planes`), маски (по `planes`) и исход слотов.
+    /// The keys (by `comps`), values (by `planes`), masks (by `planes`) and the outcome of the
+    /// slots.
     keys: Vec<u32>,
     values: Vec<u16>,
     masks: Vec<bool>,
     state: Vec<u8>,
     scratch: Vec<f32>,
-    /// 16-битный стек, цель — мягкая маска: бит на отсчёт (значение маски — [`mask16`]).
+    /// A 16-bit stack, the target is a soft mask: a bit per sample (the mask value — [`mask16`]).
     mask16: Option<u8>,
 }
 
-/// Стек компоновщика 16 бит (бриф S1-30).
+/// A 16-bit compositor stack (brief S1-30).
 fn compose_sixteen(dev: &Device<'_>) -> bool {
     dev.compose.as_ref().is_some_and(|c| c.sixteen())
 }
 
-/// Значение маски 16-битного стека от отсчёта изображения (бриф S1-30, Р3; замеры M2 и
-/// M2г, `docs/tasks/S1-30/measurements.md`); `None` — как у перевода цвета (8-битное серое
-/// — cv(frac₈(v)), то есть путь K от v/255; прочие пространства и разрядности не замерены).
-/// - серое 16 бит — сам отсчёт s;
-/// - RGB и CMYK 16 бит — связь служебным профилем маски от s как есть
+/// The mask value of a 16-bit stack from an image sample (brief S1-30, R3; measurements M2 and M2g,
+/// `docs/tasks/S1-30/measurements.md`); `None` — as in the colour conversion (8-bit gray —
+/// cv(frac₈(v)), that is the K path from v/255; other spaces and bit depths are not measured).
+/// - gray 16 bit — the sample s itself;
+/// - RGB and CMYK 16 bit — the link by the auxiliary mask profile from s as is
 ///   (`mask::image_value16`);
-/// - RGB и CMYK 8 бит — 257 · `mask::image_value` (8-битное значение маски × 257).
+/// - RGB and CMYK 8 bit — 257 · `mask::image_value` (the 8-bit mask value × 257).
 ///
-/// Отсчёт — из числа после `/Decode`: s = ⌊65535·n + ½⌋, b = ⌊255·n + ½⌋.
+/// The sample — from the number after `/Decode`: s = ⌊65535·n + ½⌋, b = ⌊255·n + ½⌋.
 fn mask16(
     space: &ColorSpace,
     numbers: &[f32],
@@ -1338,7 +1743,7 @@ fn mask16(
     }
 }
 
-/// Модель служебного профиля маски для [`mask16`]: Gray, RGB, CMYK (Device и ICCBased).
+/// The model of the auxiliary mask profile for [`mask16`]: Gray, RGB, CMYK (Device and ICCBased).
 fn mask16_model(space: &ColorSpace) -> Option<ifpdf_color::Model> {
     use ifpdf_color::Model;
     match space {
@@ -1349,7 +1754,7 @@ fn mask16_model(space: &ColorSpace) -> Option<ifpdf_color::Model> {
     }
 }
 
-/// Слот пуст / рисует / не рисует.
+/// The slot is empty / paints / does not paint.
 const EMPTY: u8 = 0;
 const INK: u8 = 1;
 const NONE: u8 = 2;
@@ -1366,14 +1771,14 @@ impl Colors {
     ) -> Result<Colors, Error> {
         let comps = comps.max(1);
         let planes = dev.ink_planes();
-        // Входов не больше 2^(bpc·n) — у одной компоненты до 8 бит кеш — таблица.
+        // No more than 2^(bpc·n) inputs — for one component up to 8 bits the cache is a table.
         let inputs = 1u64
             .checked_shl(u32::from(layout.bits) * comps as u32)
             .unwrap_or(u64::MAX);
         let per = (comps * 4 + planes * 3 + 1) as u64;
         let budget = dev.limits.image_cache / per.max(1);
-        // Разных чисел у выборки не больше отсчётов изображения: малому — малый кеш (у
-        // фильтра чисел больше — не меньше 4 096 мест).
+        // The sampling has no more different numbers than the image has samples: a small cache for
+        // a small one (the filter has more numbers — no fewer than 4 096 places).
         let samples = (u64::from(layout.width) * u64::from(layout.height)).max(4096);
         let slots = inputs.min(1 << 16).min(budget).min(samples).max(1) as usize;
         let ink = dev.ink.clone();
@@ -1390,8 +1795,8 @@ impl Colors {
             masks: vec![false; slots * planes],
             state: vec![EMPTY; slots],
             scratch: vec![0.0; comps],
-            // Только серый маски (в группе маски с `/CS` — каналы её пространства, правило
-            // перевода цвета).
+            // Only the mask's gray (in a mask group with `/CS` — the channels of its space, the
+            // rule of the colour conversion).
             mask16: (compose_sixteen(dev)
                 && sgray.is_none()
                 && dev
@@ -1414,8 +1819,9 @@ impl Colors {
         )
     }
 
-    /// Слот цвета чисел `numbers`; `None` — не рисуется (ничего, отмена «черновика»,
-    /// жалоба gs или неготовый вид перевода цвета — их виды у переводчика).
+    /// The colour slot of the numbers `numbers`; `None` — not drawn (nothing, a cancelled 'draft',
+    /// a gs complaint or a not-ready kind of the colour conversion — their kinds are held by the
+    /// converter).
     fn get(&mut self, dev: &mut Device<'_>, numbers: &[f32]) -> Result<Option<usize>, Error> {
         let slots = self.state.len();
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -1450,8 +1856,8 @@ impl Colors {
             *slot = n.to_bits();
         }
         let painted = match (dev.converter.as_mut(), self.sgray) {
-            // `colr` 17: маска рисуемых — как у DeviceCMYK-изображения (OPM 0), значения
-            // процессных — из таблицы (16 бит устройства; 8 бит — `>> 8`, М4).
+            // `colr` 17: the drawn mask — as for a DeviceCMYK image (OPM 0), the process values —
+            // from the table (16 bit of the device; 8 bit — `>> 8`, M4).
             (Some(converter), Some(table)) => {
                 let painted = image_color(
                     converter,
@@ -1506,7 +1912,7 @@ impl Colors {
     }
 }
 
-/// Перевод цвета отсчёта: у изображения OPM на время рисования 0 (§8, M6, M7).
+/// The colour conversion of a sample: for an image OPM is 0 for the time of drawing (§8, M6, M7).
 fn image_color(
     converter: &mut Converter<'_>,
     space: &Arc<ColorSpace>,
@@ -1518,10 +1924,10 @@ fn image_color(
     Ok(converter.image(space, numbers, intent, flag, 0, ink)?)
 }
 
-// ---------- покраска ----------
+// ---------- painting ----------
 
-/// Пролёт [x0, x1) строки y значениями `values` по маске `mask`: обтравка (§2.9) — к
-/// выбранным пикселям, маска `/Mask` — к пролёту; источник «плавного цвета» — `source`.
+/// The run [x0, x1) of row y with the values `values` by the mask `mask`: the clip (§2.9) — to the
+/// chosen pixels, the `/Mask` mask — to the run; the source of the 'smooth colour' — `source`.
 #[allow(clippy::too_many_arguments)]
 fn span(
     dev: &mut Device<'_>,
@@ -1534,7 +1940,7 @@ fn span(
     source: Option<Smooth>,
     open: Option<&MaskRaster>,
 ) -> Result<(), Error> {
-    // Трафарет узором-плиткой: отрезок — в область (бриф S1-49, посадка 3).
+    // A stencil mask with a tiling pattern: the segment — into the region (brief S1-49, part 3).
     if dev.tiling_collecting() {
         return match area {
             Area::Rect(r) => {
@@ -1556,19 +1962,33 @@ fn span(
             }
         };
     }
+    clip_pieces(area, y, x0, x1, |a, b| {
+        masked(dev, y, a, b, values, mask, source, open)
+    })
+}
+
+/// The clip pieces of the run [x0, x1) of row y (§2.9): `piece(a, b)` for each non-empty one, in
+/// x order; the first error stops (S1-87 P3: shared by [`span`], [`Rows`] and [`paint_rows`]).
+fn clip_pieces(
+    area: &Area,
+    y: i32,
+    x0: i32,
+    x1: i32,
+    mut piece: impl FnMut(i32, i32) -> Result<(), Error>,
+) -> Result<(), Error> {
     match area {
         Area::Rect(r) => {
             if y >= r.y0 && y < r.y1 {
                 let (a, b) = (x0.max(r.x0), x1.min(r.x1));
                 if a < b {
-                    masked(dev, y, a, b, values, mask, source, open)?;
+                    piece(a, b)?;
                 }
             }
         }
         Area::Runs(runs) => {
-            // Отрезки строки — по возрастанию, без пересечений: первый, что кончается
-            // правее x0, — поиском, до первого, что начинается не левее x1 (ревью диффа
-            // части 3, п. 4).
+            // The row segments — in ascending order, without intersections: the first that ends to
+            // the right of x0 — by search, up to the first that starts not to the left of x1 (diff
+            // review of part 3, item 4).
             let row = runs.row(y);
             let first = row.partition_point(|&[_, b]| b <= x0);
             for &[a, b] in row.get(first..).unwrap_or_default() {
@@ -1577,7 +1997,7 @@ fn span(
                 }
                 let (a, b) = (a.max(x0), b.min(x1));
                 if a < b {
-                    masked(dev, y, a, b, values, mask, source, open)?;
+                    piece(a, b)?;
                 }
             }
         }
@@ -1615,7 +2035,7 @@ fn masked(
     Ok(())
 }
 
-/// Запись пролёта в плоскости: плоскость выделяется при первом значении не 0 (Р16).
+/// Writing a run into the planes: a plane is allocated at the first non-0 value (R16).
 fn write(
     dev: &mut Device<'_>,
     y: i32,
@@ -1628,16 +2048,25 @@ fn write(
     if dev.composing() {
         return dev.compose_image_span(y, x0, x1, values, mask);
     }
-    let (Ok(y), Ok(x0), Ok(x1)) = (usize::try_from(y), usize::try_from(x0), usize::try_from(x1))
-    else {
+    let Some((x0, x1)) = columns(y, x0, x1) else {
         return Ok(());
     };
     let count = (x1 - x0) as u64;
     pixels(dev, count)?;
-    dev.target.span(y as i32, (x0, x1), values, mask, source)
+    dev.target.span(y, (x0, x1), values, mask, source)
 }
 
-/// Отсчётов за страницу ([`crate::Limits::pixels`]).
+/// The band columns of the run [x0, x1) of row y as [`write`] takes them: `None` — a coordinate is
+/// negative, nothing is written (S1-87 P3: shared with [`paint_rows`]).
+fn columns(y: i32, x0: i32, x1: i32) -> Option<(usize, usize)> {
+    let (Ok(_), Ok(x0), Ok(x1)) = (usize::try_from(y), usize::try_from(x0), usize::try_from(x1))
+    else {
+        return None;
+    };
+    Some((x0, x1))
+}
+
+/// The samples per page ([`crate::Limits::pixels`]).
 fn pixels(dev: &mut Device<'_>, count: u64) -> Result<(), Error> {
     let pixels = dev.spent.pixels.saturating_add(count);
     if pixels > dev.limits.pixels {
@@ -1651,7 +2080,7 @@ fn pixels(dev: &mut Device<'_>, count: u64) -> Result<(), Error> {
     Ok(())
 }
 
-/// Пиксель в области обтравки.
+/// The pixel is in the clip region.
 fn inside(area: &Area, y: i32, x: i32) -> bool {
     match area {
         Area::Rect(r) => y >= r.y0 && y < r.y1 && x >= r.x0 && x < r.x1,
@@ -1663,8 +2092,8 @@ fn inside(area: &Area, y: i32, x: i32) -> bool {
     }
 }
 
-/// Смешение покрытия `ImageMask` в пикселе (x, y) (§4.4 п. 7): по каждой рисуемой
-/// плоскости новое = [`blend`](старое, C, a) в 16-битных значениях.
+/// Blending the `ImageMask` coverage at the pixel (x, y) (§4.4 item 7): for each drawn plane new =
+/// [`blend`](old, C, a) in 16-bit values.
 fn coverage(
     dev: &mut Device<'_>,
     area: &Area,
@@ -1684,11 +2113,11 @@ fn coverage(
     dev.target.cover(y, xu, a, values, mask)
 }
 
-// ---------- маска /Mask ----------
+// ---------- /Mask mask ----------
 
-/// Растр маски `/Mask` разрешения устройства в прямоугольнике `rect` (§5.2): пиксель
-/// открыт, если его центр покрыт открывающим отсчётом маски (ветка 1 бит, [a, b), сдвиг
-/// в 1 отсчёт, без подгонки).
+/// The raster of the `/Mask` mask of the device resolution in the rectangle `rect` (§5.2): a pixel
+/// is open if its centre is covered by an opening sample of the mask (branch 1 bit, [a, b), a shift
+/// of 1 sample, without fit).
 struct MaskRaster {
     rect: PixelRect,
     width: usize,
@@ -1723,8 +2152,8 @@ impl MaskRaster {
     }
 }
 
-/// Растр маски `/Mask` потока `src` у изображения `layout` с матрицей `ctm`; `None` —
-/// маска не рисуется (вид записан).
+/// The raster of the `/Mask` stream mask `src` of the image `layout` with the matrix `ctm`; `None`
+/// — the mask is not drawn (the kind is recorded).
 fn mask_raster(
     dev: &mut Device<'_>,
     src: &Src,
@@ -1745,7 +2174,7 @@ fn mask_raster(
     result
 }
 
-/// [`mask_raster`] открытой маски.
+/// [`mask_raster`] of an opened mask.
 fn mask_rows(
     dev: &mut Device<'_>,
     ctm: &[f32; 6],
@@ -1757,7 +2186,8 @@ fn mask_rows(
     let mask = opened.layout();
     let width = rect.x1.saturating_sub(rect.x0).max(0) as usize;
     let height = rect.y1.saturating_sub(rect.y0).max(0) as usize;
-    // Растр маски живёт до конца изображения; выход кодека маски — до конца её строк.
+    // The mask raster lives to the end of the image; the mask codec output — to the end of its
+    // rows.
     let need = (width as u64 * height as u64).div_ceil(64) * 8;
     hold(dev, 0, need)?;
     let output = codec_output(&mask);
@@ -1805,8 +2235,8 @@ fn mask_rows(
         }
         Flow::Continue
     });
-    // Маска с видом Г или R7+ (короткие или битые данные) — изображение не рисуется, а не
-    // рисуется частично (ревью диффа части 3, п. 10).
+    // A mask with kind G or R7+ (short or broken data) — the image is not drawn, rather than drawn
+    // partially (diff review of part 3, item 10).
     let skip = notes
         .as_ref()
         .map_or(true, |n| !n.repairs.is_empty() || !n.not_ready.is_empty());
@@ -1817,8 +2247,9 @@ fn mask_rows(
 
 // ---------- /Interpolate ----------
 
-/// Изображение с `/Interpolate` (§4.4, вариант (А) Р9): фильтр видимой части выхода по
-/// компонентам исходного пространства, затем число по `/Decode` (п. 6) и цвет.
+/// An image with `/Interpolate` (§4.4, variant (A) R9): the filter of the visible part of the
+/// output by the components of the source space, then the number by `/Decode` (item 6) and the
+/// colour.
 #[allow(clippy::too_many_arguments)]
 fn interpolated(
     dev: &mut Device<'_>,
@@ -1831,15 +2262,16 @@ fn interpolated(
     visible: PixelRect,
     work: &mut Data,
 ) -> Result<(), Error> {
-    // `Indexed` (1–8 бит, §4.4 п. 1): вход — байты записи палитры, номер — сам отсчёт;
-    // фильтр — по компонентам базы, выход — число f32(v / 32 760) базы (п. 6).
+    // `Indexed` (1–8 bit, §4.4 item 1): the input — the bytes of a palette record, the number is
+    // the sample itself; the filter — by the components of the base, the output — the number f32(v
+    // / 32 760) of the base (item 6).
     let comps = match palette {
         Some(_) => colors.comps,
         None => usize::from(layout.components),
     };
     let entries = palette.map_or(0, |p| p.len() / comps.max(1));
-    // Маска «плавного цвета» — только у DeviceGray (Р9, Р14: порог 16 бит — путь K-кривой
-    // DeviceGray на `psdcmyk16`; ревью диффа части 3, п. 9).
+    // The 'smooth colour' mask — only for DeviceGray (R9, R14: the 16-bit threshold — the K-curve
+    // path of DeviceGray on `psdcmyk16`; diff review of part 3, item 9).
     let source = (palette.is_none() && matches!(*colors.space, ColorSpace::DeviceGray))
         .then_some(Smooth::Interpolate);
     let spec = FilterSpec {
@@ -1934,7 +2366,7 @@ fn interpolated(
     finish(dev, notes, failure, memory)
 }
 
-/// Отсчёт `x` строки `row` при 1–8 битах (одна компонента).
+/// The sample `x` of the row `row` at 1–8 bits (one component).
 fn sample(row: &[u8], x: u32, bits: u8) -> u32 {
     let bits = u32::from(bits.clamp(1, 8));
     let bit = x as usize * bits as usize;
@@ -1943,7 +2375,8 @@ fn sample(row: &[u8], x: u32, bits: u8) -> u32 {
     (byte >> shift) & ((1 << bits) - 1)
 }
 
-/// Фильтр в остатке работы и памяти страницы (сверх `held` байт изображения).
+/// The filter within the remainder of the page work and memory (beyond the `held` bytes of the
+/// image).
 fn new_filter(
     dev: &Device<'_>,
     spec: &FilterSpec,
@@ -1961,8 +2394,8 @@ fn new_filter(
 
 // ---------- ImageMask ----------
 
-/// `ImageMask` (§5.1, §4.3): цвет заливки состояния тем же переводом, что у пути, OPM
-/// из состояния (M5); красит отсчёт с числом 0 по `/Decode`.
+/// `ImageMask` (§5.1, §4.3): the fill colour of the state by the same conversion as for a path, OPM
+/// from the state (M5); it paints a sample with the number 0 by `/Decode`.
 #[allow(clippy::too_many_arguments)]
 fn stencil(
     dev: &mut Device<'_>,
@@ -1975,7 +2408,7 @@ fn stencil(
     visible: PixelRect,
     work: &mut Data,
 ) -> Result<(), Error> {
-    // Узор-плитка: отсчёты не красятся, а копят область (`span`).
+    // A tiling pattern: the samples are not painted but accumulate a region (`span`).
     let collecting = dev.tiling_collecting();
     if !collecting && !dev.color(state)? {
         return Ok(());
@@ -1988,7 +2421,7 @@ fn stencil(
         decode.numbers(row, i, &mut number);
         number[0] == 0.0
     };
-    // Покрытие трафарета фильтром (§4.4 п. 7) под прозрачностью описания нет.
+    // The stencil coverage by the filter (§4.4 item 7) under transparency has no description.
     if dev.composing()
         && image.interpolate
         && (ifpdf_raster::image::mask_upscale_on(ctm, layout.width, layout.height)
@@ -2010,7 +2443,8 @@ fn stencil(
         );
         return Ok(());
     }
-    // Покрытие фильтром даёт доли пикселя — у области узора-плитки их нет (gs не замерен).
+    // The filter coverage gives pixel fractions — a tiling pattern region has none (gs not
+    // measured).
     if collecting
         && image.interpolate
         && (ifpdf_raster::image::mask_upscale_on(ctm, layout.width, layout.height)
@@ -2082,7 +2516,7 @@ fn stencil(
     finish(dev, notes, failure, 0)
 }
 
-/// Строка трафарета ближайшим соседом.
+/// A stencil row by the nearest neighbour.
 #[allow(clippy::too_many_arguments)]
 fn stencil_row(
     dev: &mut Device<'_>,
@@ -2108,9 +2542,9 @@ fn stencil_row(
     }
 }
 
-/// Покрытие `ImageMask` фильтром (§4.4 п. 7): вход — 255 у красящего отсчёта, выход —
-/// покрытие a, смешение с цветом заливки. `fill(input, row, start)` — вход строки с
-/// отсчёта `start`.
+/// The `ImageMask` coverage by the filter (§4.4 item 7): the input — 255 at a painting sample, the
+/// output — the coverage a, blended with the fill colour. `fill(input, row, start)` — the row input
+/// from the sample `start`.
 #[allow(clippy::too_many_arguments)]
 fn mask_coverage(
     dev: &mut Device<'_>,
@@ -2186,9 +2620,9 @@ fn mask_coverage(
     finish(dev, notes, failure, memory)
 }
 
-/// `ImageMask` с `/Interpolate` при s > 2 (§4.3): маска целиком, сглаживающее увеличение в
-/// 4w × 4h, затем по §2 — ближайшим соседом (наклон, выход ровно 4w × 4h, нулевой выход)
-/// или покрытием фильтра; уменьшение маски 4w × 4h (2 < s < 4) — R7+.
+/// An `ImageMask` with `/Interpolate` at s > 2 (§4.3): the whole mask, a smoothing enlargement into
+/// 4w × 4h, then by §2 — by the nearest neighbour (skew, the output exactly 4w × 4h, a zero output)
+/// or by the filter coverage; a reduction of the mask 4w × 4h (2 < s < 4) — R7+.
 #[allow(clippy::too_many_arguments)]
 fn draw_upscaled_mask(
     dev: &mut Device<'_>,
@@ -2206,7 +2640,7 @@ fn draw_upscaled_mask(
     let (big_w, big_h) = (u64::from(w) * 4, u64::from(h) * 4);
     let input = (layout.row_bytes as u64).saturating_mul(u64::from(h));
     let output = big_w.div_ceil(8).saturating_mul(big_h);
-    // Увеличение ×16 — до выделения (A5).
+    // The ×16 enlargement — before the allocation (A5).
     if output > dev.limits.image_bytes || big_w > u64::from(u32::MAX) || big_h > u64::from(u32::MAX)
     {
         return Err(Error::Limit {
@@ -2216,8 +2650,8 @@ fn draw_upscaled_mask(
         });
     }
     hold(dev, 0, input.saturating_add(output))?;
-    // Работа сглаживающего увеличения — 16·w·h отсчётов выхода, до разжатия (ревью диффа
-    // части 3, п. 3).
+    // The work of the smoothing enlargement — 16·w·h output samples, before decompression (diff
+    // review of part 3, item 3).
     charge(dev, big_w.saturating_mul(big_h))?;
     let big = Placement::new(
         ctm,
@@ -2245,9 +2679,9 @@ fn draw_upscaled_mask(
         Ok(notes) => notes,
         Err(error) => return refused(dev, error),
     };
-    // Короткие данные (замер gs к ревью диффа части 3, п. 10, `method/m_short.py`): gs
-    // молчит, берёт байт за /Length (М1) и дополняет строки единицами — не повторено: R7+
-    // вместо Г «данных меньше», изображение не рисуется.
+    // Short data (gs measurement for the diff review of part 3, item 10, `method/m_short.py`): gs
+    // is silent, takes a byte per /Length (M1) and pads the rows with ones — not repeated: R7+
+    // instead of G 'less data', the image is not drawn.
     if (bits.len() as u64) < input {
         notes
             .repairs
@@ -2334,6 +2768,6 @@ fn draw_upscaled_mask(
     }
 }
 
-/// Признаки, которые устройство встретило без переписи, — тип в `lib.rs`.
+/// The flags that the device met without a census — the type in `lib.rs`.
 #[allow(dead_code)]
 type Unexpected = Features;

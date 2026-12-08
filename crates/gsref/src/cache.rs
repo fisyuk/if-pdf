@@ -1,9 +1,14 @@
-//! Кеш эталонов (бриф, Р4) и построение эталона с итогом «нет эталона» (Р5).
+//! Cache of the references (brief, R4) and building a reference with the result 'no reference'
+//! (R5).
 //!
-//! Раскладка: `<корень>/<хеш манифеста, 12>/<sha256 входа>/<ключ рецепта, 16>/p<N>/`.
-//! В `p<N>/` — файлы gs как есть (PSD — `p1.psd.gz`) и `index.txt`. Запись атомарна:
-//! папка сборки `<корень>/tmp/<pid>-<счётчик>/` с `out/` и `log/`; готовый `out/`
-//! переносится в `p<N>` через `rename`. Кешируются только устойчивые отказы.
+//! Layout: `<root>/<manifest hash, 12>/<sha256 of the input>/<recipe key, 16>/p<N>/`. In `p<N>/` —
+//! the gs files as they are (PSD — `p1.psd.gz`) and `index.txt`. A write is atomic: a build
+//! directory `<root>/tmp/<pid>-<counter>/` with `out/` and `log/`; the ready `out/` is moved to
+//! `p<N>` through `rename`. Only stable refusals are cached. gs runs read by their text: [`text`].
+mod text;
+
+pub use text::TextRun;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -27,58 +32,59 @@ use crate::{
 };
 use crate::{fonts, gs};
 
-/// Формат `index.txt`.
+/// Format of `index.txt`.
 const INDEX_FORMAT: &str = "gsref-index-1";
 const INDEX: &str = "index.txt";
 
-/// Настройки построения эталона.
+/// Settings of building the reference.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Options {
-    /// Таймаут одного запуска gs.
+    /// Timeout of one gs run.
     pub timeout: Duration,
-    /// Строить заново, не читая кеш.
+    /// Build anew without reading the cache.
     pub rebuild: bool,
-    /// Предел суммы пикселей всех плоскостей страницы (`stand.limit`).
+    /// Limit of the sum of pixels of all planes of the page (`stand.limit`).
     pub max_pixels: u64,
-    /// Бюджет RSS gs, байт (бриф S1-36, Р8 (в)): сторож снимает gs выше него.
+    /// RSS budget of gs, bytes (brief S1-36, R8 (v)): the watchdog kills gs above it.
     pub gs_memory: u64,
-    /// Корень кеша эталонов высокого разрешения (кадр `single`/`bands`, бриф S1-36,
-    /// Р8 (з)); `None` — те же записи в общем корне.
+    /// Root of the cache of high-resolution references (frame `single`/`bands`, brief S1-36, R8
+    /// (z)); `None` — the same entries in the common root.
     pub hi_root: Option<PathBuf>,
-    /// Предел корня высокого разрешения, байт: сверх — вытеснение по своей отметке доступа.
+    /// Limit of the high-resolution root, bytes: beyond it — eviction by its own access mark.
     pub cache_max: u64,
-    /// Эталон — во временной папке, без записи в кеш и без чтения из него (`--no-cache`).
+    /// The reference is in a temporary directory, without writing to the cache or reading from it
+    /// (`--no-cache`).
     pub no_cache: bool,
-    /// Бюджет памяти процесса стенда на задачу кадра `single`, байт (ревью диффа посадки 1
-    /// S1-36, С2): оценка «сторона + эталон + полосы арбитра + запас сравнения» больше —
-    /// `stand.limit` до gs.
+    /// Memory budget of the stand process for a `single` frame task, bytes (diff review of part 1
+    /// of S1-36, S2): if the estimate 'side + reference + arbiter bands + comparison reserve' is
+    /// greater — `stand.limit` before gs.
     pub stand_memory: u64,
 }
 
-/// Предел корня кеша высокого разрешения по умолчанию (бриф S1-36, Р8 (з)): 200 ГБ.
+/// Default limit of the high-resolution cache root (brief S1-36, R8 (z)): 200 GB.
 pub const CACHE_MAX: u64 = 200_000_000_000;
 
-/// Журнал доступа корня высокого разрешения: строки `<секунды UNIX>\t<папка записи>`.
+/// Access log of the high-resolution root: lines `<UNIX seconds>\t<entry directory>`.
 const ACCESS: &str = "access.tsv";
 
-/// Бюджет RSS gs по умолчанию (бриф S1-36, Р8 (в)): 32 ГБ — сторож RSS машины; больше —
-/// только явно (`--gs-memory`), в прогонах К4.
+/// Default RSS budget of gs (brief S1-36, R8 (v)): 32 GB — the machine RSS watchdog; more — only
+/// explicitly (`--gs-memory`), in the runs of K4.
 pub const GS_MEMORY: u64 = 32_000_000_000;
 
-/// Бюджет памяти процесса стенда по умолчанию (ревью диффа посадки 1 S1-36, С2): 28 ГБ —
-/// ниже сторожа машины 32 ГБ (первый прогон A4 с прежними умолчаниями снят сторожем на
-/// 38,8 ГБ RSS стенда).
+/// Default memory budget of the stand process (diff review of part 1 of S1-36, S2): 28 GB — below
+/// the machine watchdog of 32 GB (the first A4 run with the former defaults was killed by the
+/// watchdog at 38.8 GB RSS of the stand).
 pub const STAND_MEMORY: u64 = 28_000_000_000;
 
-/// Эталон страницы с тем, что о нём известно стенду.
+/// Reference of a page with what the stand knows about it.
 #[derive(Clone, Debug)]
 pub struct Fetched {
     pub rendered: Rendered,
-    /// Флаг жалобы gs.
+    /// The gs complaint flag.
     pub complaint: bool,
-    /// Пик RSS gs, байт (0 — из кеша или не замерен).
+    /// Peak RSS of gs, bytes (0 — from the cache or not measured).
     pub peak: u64,
-    /// Однопроходный эталон помечен «неполон» арбитром (бриф S1-36, Р8 (б)).
+    /// The single-pass reference is marked 'incomplete' by the arbiter (brief S1-36, R8 (b)).
     pub incomplete: bool,
 }
 
@@ -109,22 +115,22 @@ impl Default for Options {
     }
 }
 
-/// Счётчики прогона.
+/// Counters of the run.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Stats {
-    /// Запусков gs.
+    /// gs runs.
     pub gs_runs: u64,
-    /// Записей, прочитанных из кеша.
+    /// Entries read from the cache.
     pub hits: u64,
-    /// Время gs.
+    /// gs time.
     pub gs_time: Duration,
 }
 
-/// Кеш эталонов одной сборки gs.
+/// Cache of the references of one gs build.
 #[derive(Debug)]
 pub struct Cache {
     root: PathBuf,
-    /// Корень высокого разрешения (канонический), если задан.
+    /// The high-resolution root (canonical), if given.
     hi: Option<PathBuf>,
     access: std::sync::Mutex<()>,
     gs: PathBuf,
@@ -146,8 +152,8 @@ fn io_error(path: &Path, error: std::io::Error) -> Error {
 }
 
 impl Cache {
-    /// Сверить манифест gs и открыть кеш в `root`. Расхождение манифеста — ошибка с
-    /// шагами восстановления.
+    /// Check the gs manifest and open the cache in `root`. A manifest mismatch is an error with
+    /// recovery steps.
     pub fn open(root: &Path, gs: &Path, options: Options) -> Result<Self, Error> {
         let (manifest, mut warnings) = manifest::verify(gs)?;
         fs::create_dir_all(root).map_err(|e| io_error(root, e))?;
@@ -155,7 +161,7 @@ impl Cache {
         if root.to_string_lossy().contains('%') {
             return Err(Error::new(
                 "args",
-                format!("в пути кеша `%`: {}", root.display()),
+                format!("`%` in the cache path: {}", root.display()),
             ));
         }
         let base = root.join(manifest.short());
@@ -187,7 +193,7 @@ impl Cache {
                 let old = Manifest::parse(&text)?;
                 if old.os != cache.manifest.os {
                     warnings.push(format!(
-                        "сборка macOS не та, что у кеша: кеш «{}», сейчас «{}»",
+                        "the macOS build is not the cache's: cache '{}', now '{}'",
                         old.os.as_deref().unwrap_or("—"),
                         cache.manifest.os.as_deref().unwrap_or("—")
                     ));
@@ -196,40 +202,41 @@ impl Cache {
             Err(_) => cache.write_atomic(&stored, cache.manifest.text().as_bytes())?,
         }
         cache.clean_tmp();
-        // Процессы gs прошлого прогона, пережившие смерть сессии (бриф S1-36, Р8 (в)).
+        // gs processes of the previous run that outlived the death of the session (brief S1-36, R8
+        // (v)).
         let reaped = gs::reap(&cache.pid_dir());
         if reaped > 0 {
-            warnings.push(format!("сняты процессы gs прошлого прогона: {reaped}"));
+            warnings.push(format!("gs processes of the previous run killed: {reaped}"));
         }
         Ok(Self { warnings, ..cache })
     }
 
-    /// Папка файлов PID gs: `<корень>/gs-pids`.
+    /// Directory of the gs PID files: `<root>/gs-pids`.
     pub fn pid_dir(&self) -> PathBuf {
         self.root.join("gs-pids")
     }
 
-    /// Бюджет RSS gs.
+    /// RSS budget of gs.
     pub fn gs_memory(&self) -> u64 {
         self.options.gs_memory
     }
 
-    /// Бюджет памяти процесса стенда на задачу кадра `single` (С2).
+    /// Memory budget of the stand process for a `single` frame task (S2).
     pub fn stand_memory(&self) -> u64 {
         self.options.stand_memory
     }
 
-    /// Эталоны без кеша (`--no-cache`): перечитать запись нельзя.
+    /// References without a cache (`--no-cache`): an entry cannot be re-read.
     pub fn no_cache(&self) -> bool {
         self.options.no_cache
     }
 
-    /// Пометить отказ однопроходного gs (`gs.error`, `gs.memory`) записью «неполон»
-    /// (ревью диффа посадки 1 S1-36, вопрос 1): `index.txt` с кодом отказа и строкой
-    /// `incomplete=1`, без файлов; следующий прогон берёт полосы, не запуская однопроходный
-    /// снова. У `gs.memory` запись хранит бюджет сторожа (`budget=`): прогон с большим
-    /// бюджетом строит однопроходный заново. `--no-cache` или запись уже есть (не
-    /// `--rebuild`) — ничего.
+    /// Mark a refusal of the single-pass gs (`gs.error`, `gs.memory`) with an 'incomplete' entry
+    /// (diff review of part 1 of S1-36, question 1): `index.txt` with the refusal code and the line
+    /// `incomplete=1`, without files; the next run takes the bands without running the single-pass
+    /// one again. For `gs.memory` the entry keeps the watchdog budget (`budget=`): a run with a
+    /// larger budget builds the single-pass one anew. `--no-cache` or the entry already exists (not
+    /// `--rebuild`) — nothing.
     pub fn mark_failed(
         &self,
         input: &Input,
@@ -262,8 +269,8 @@ impl Cache {
         result
     }
 
-    /// Пометка `gs.memory` с бюджетом меньше нынешнего (ревью диффа посадки 1, вопрос 1):
-    /// однопроходный строится заново.
+    /// A `gs.memory` mark with a budget smaller than the current one (diff review of part 1,
+    /// question 1): the single-pass one is built anew.
     fn outgrown(&self, dir: &Path) -> bool {
         fs::read_to_string(dir.join(INDEX))
             .ok()
@@ -274,16 +281,16 @@ impl Cache {
             })
     }
 
-    /// Пометить запись однопроходного эталона «неполон» (бриф S1-36, Р8 (б)): `index.txt`
-    /// получает строку `incomplete=1`; запись остаётся, следующий прогон берёт полосы, не
-    /// запуская однопроходный gs снова. Записи нет — ничего.
+    /// Mark the entry of the single-pass reference 'incomplete' (brief S1-36, R8 (b)): `index.txt`
+    /// gets the line `incomplete=1`; the entry stays, the next run takes the bands without running
+    /// the single-pass gs again. No entry — nothing.
     pub fn mark_incomplete(&self, input: &Input, page: u32, recipe: &Recipe) -> Result<(), Error> {
         let path = self.entry_dir(input, page, recipe).join(INDEX);
         let Ok(text) = fs::read_to_string(&path) else {
             return Ok(());
         };
         let mut index = Index::parse(&text)
-            .ok_or_else(|| cache_error(format!("{}: не разобран", path.display())))?;
+            .ok_or_else(|| cache_error(format!("{}: not parsed", path.display())))?;
         index.incomplete = true;
         self.write_atomic(&path, index.text().as_bytes())
     }
@@ -296,7 +303,7 @@ impl Cache {
         &self.manifest
     }
 
-    /// Предупреждения манифеста (`ignored`, `os`).
+    /// Warnings of the manifest (`ignored`, `os`).
     pub fn warnings(&self) -> &[String] {
         &self.warnings
     }
@@ -309,7 +316,7 @@ impl Cache {
         }
     }
 
-    /// Корень записей рецепта: у кадра `single`/`bands` — корень высокого разрешения.
+    /// Root of the recipe entries: for the frame `single`/`bands` — the high-resolution root.
     pub fn root_for(&self, recipe: &Recipe) -> &Path {
         match (&self.hi, recipe.frame) {
             (Some(hi), crate::Frame::Single | crate::Frame::Bands) => hi,
@@ -321,7 +328,8 @@ impl Cache {
         self.root_for(recipe) != self.root
     }
 
-    /// Отметка доступа записи корня высокого разрешения (своя, не atime тома; ревью М7).
+    /// Access mark of an entry of the high-resolution root (its own, not the volume atime; review
+    /// M7).
     fn touch(&self, dir: &Path) {
         let Some(hi) = &self.hi else { return };
         let Ok(rel) = dir.strip_prefix(hi) else {
@@ -340,8 +348,8 @@ impl Cache {
         }
     }
 
-    /// Вытеснить из корня высокого разрешения старейшие по отметке доступа записи, пока
-    /// сумма больше [`Options::cache_max`]; `keep` — только что записанная — остаётся.
+    /// Evict from the high-resolution root the entries oldest by access mark while the sum is
+    /// greater than [`Options::cache_max`]; `keep` — the one just written — stays.
     fn evict(&self, keep: &Path) -> Result<(), Error> {
         let Some(hi) = &self.hi else { return Ok(()) };
         let _guard = self.access.lock();
@@ -386,7 +394,7 @@ impl Cache {
         self.write_atomic(&hi.join(ACCESS), text.as_bytes())
     }
 
-    /// Папка записи страницы.
+    /// Directory of the page entry.
     pub fn entry_dir(&self, input: &Input, page: u32, recipe: &Recipe) -> PathBuf {
         self.root_for(recipe)
             .join(self.manifest.short())
@@ -395,15 +403,15 @@ impl Cache {
             .join(format!("p{page}"))
     }
 
-    /// Новая временная папка `<корень>/tmp/<pid>-<счётчик>/`.
+    /// A new temporary directory `<root>/tmp/<pid>-<counter>/`.
     ///
-    /// Папка всегда новая и пустая: остаток убитого прогона с тем же pid (`out/*.tif`)
-    /// подменил бы эталон, поэтому найденная папка удаляется и создаётся заново.
+    /// The directory is always new and empty: a leftover of a killed run with the same pid
+    /// (`out/*.tif`) would replace the reference, so a found directory is deleted and created anew.
     pub fn scratch(&self) -> Result<PathBuf, Error> {
         self.scratch_in(&self.root)
     }
 
-    /// Новая временная папка в `<root>/tmp` (тот же том, что записи — для `rename`).
+    /// A new temporary directory in `<root>/tmp` (the same volume as the entries — for `rename`).
     fn scratch_in(&self, root: &Path) -> Result<PathBuf, Error> {
         let n = self.counter.fetch_add(1, Ordering::Relaxed);
         let tmp = root.join("tmp");
@@ -413,7 +421,7 @@ impl Cache {
         Ok(dir)
     }
 
-    /// Файл через временный и `rename`.
+    /// A file through a temporary one and `rename`.
     fn write_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), Error> {
         let n = self.counter.fetch_add(1, Ordering::Relaxed);
         let name = path
@@ -429,8 +437,9 @@ impl Cache {
             })
     }
 
-    /// Удалить из `tmp/` общего корня и корня высокого разрешения (ревью диффа посадки 1,
-    /// Ж5: выход gs снятого прогона — до 25 ГБ на страницу) чужие записи старше суток.
+    /// Delete from `tmp/` of the common root and of the high-resolution root (diff review of part
+    /// 1, Zh5: the gs output of a killed run — up to 25 GB per page) foreign entries older than a
+    /// day.
     fn clean_tmp(&self) {
         for root in std::iter::once(&self.root).chain(&self.hi) {
             clean_tmp_in(&root.join("tmp"), Duration::from_secs(24 * 3600));
@@ -438,7 +447,7 @@ impl Cache {
     }
 }
 
-/// Удалить из `tmp` чужие (не этого процесса) записи старше `age`.
+/// Delete from `tmp` the foreign (not of this process) entries older than `age`.
 fn clean_tmp_in(tmp: &Path, age: Duration) {
     let Ok(entries) = fs::read_dir(tmp) else {
         return;
@@ -460,7 +469,7 @@ fn clean_tmp_in(tmp: &Path, age: Duration) {
     }
 }
 
-/// Создать пустую папку `dir`; если она есть — удалить и создать заново.
+/// Create an empty directory `dir`; if it exists — delete it and create it anew.
 pub fn fresh_dir(dir: &Path) -> std::io::Result<()> {
     match fs::create_dir(dir) {
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -471,7 +480,7 @@ pub fn fresh_dir(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Эталон страницы: из кеша или построенный gs. Второй элемент — флаг жалобы gs.
+/// Reference of a page: from the cache or built by gs. The second element is the gs complaint flag.
 pub fn reference(
     cache: &Cache,
     input: &Input,
@@ -481,7 +490,7 @@ pub fn reference(
     reference_with(cache, input, page, recipe, false).map(|f| (f.rendered, f.complaint))
 }
 
-/// Эталон с пиком RSS gs и пометкой «неполон» (бриф S1-36); `composite` — как у
+/// Reference with the gs peak RSS and the mark 'incomplete' (brief S1-36); `composite` — as in
 /// [`reference_full`].
 pub fn fetch(
     cache: &Cache,
@@ -493,9 +502,9 @@ pub fn fetch(
     reference_with(cache, input, page, recipe, composite)
 }
 
-/// То же, что [`reference`], и у рецепта `tiffsep` — композит `p1.tif` с числами
-/// `%%SeparationColor` в [`Rendered::composite`] (бриф S1-16, Р14); у прочих устройств
-/// композита нет.
+/// The same as [`reference`], and for the recipe `tiffsep` also the composite `p1.tif` with the
+/// numbers `%%SeparationColor` in [`Rendered::composite`] (brief S1-16, R14); other devices have no
+/// composite.
 pub fn reference_full(
     cache: &Cache,
     input: &Input,
@@ -680,13 +689,14 @@ fn build<P: Page>(
     for d in [&out, &log] {
         fs::create_dir_all(d).map_err(|e| io_error(d, e))?;
     }
-    // Карта шрифтов (бриф S1-18, Р13): копии TTF с суммой — перед каждым запуском; с
-    // символьными шрифтами (бриф S1-74, Р6) — своя карта и копии `.pfa`.
+    // Font map (brief S1-18, R13): copies of the TTF with a sum — before each run; with symbol
+    // fonts (brief S1-74, R6) — its own map and copies of the `.pfa`.
     let fonts = match recipe.fonts {
         true => Some(fonts::prepare_with(&cache.root, &recipe.symbol_fonts)?),
         false => None,
     };
-    // TTF подстановки CID у двойника (бриф S1-41, Р8): копия с суммой — перед запуском.
+    // The TTF of the CID substitution of the twin (brief S1-41, R8): a copy with a sum — before the
+    // run.
     let cid = match &recipe.cid_font {
         Some(font) => Some(fonts::prepare_cid(&cache.root, font)?),
         None => None,
@@ -725,13 +735,14 @@ fn build<P: Page>(
     if let Some((code, stable)) = gs::refusal(run.exit, &run.said, names.is_empty()) {
         return refuse(code, stable);
     }
-    // Шрифт карты gs взял не из копии кеша — эталон не принят и не кешируется.
+    // The gs font map took a font not from the cache copy — the reference is not accepted and not
+    // cached.
     if let Some((_, named)) = &fonts
         && fonts::check(&run.said.loaded, named).is_err()
     {
         return refuse("gs.fontmap", false);
     }
-    // CID-шрифт gs подставил не из копии — двойник не принят и не кешируется.
+    // gs substituted the CID font not from a copy — the twin is not accepted and not cached.
     if let Some(cid) = &cid
         && fonts::check_cid(&run.said.cid_loaded, cid).is_err()
     {
@@ -745,7 +756,7 @@ fn build<P: Page>(
         }
         Err(Load::Read(_)) => return refuse("gs.unreadable", false),
     };
-    // `--no-cache`: эталон из временной папки, запись не делается (Р8 (з)).
+    // `--no-cache`: the reference from a temporary directory, no entry is written (R8 (z)).
     if !cache.options.no_cache {
         store_ok(
             cache,
@@ -814,12 +825,12 @@ fn load_rows(
     })
 }
 
-/// Имя файла (байты) → путь.
+/// File name (bytes) → path.
 fn name_path(name: &[u8]) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(name).into_owned())
 }
 
-/// Имена файлов папки по порядку байтов.
+/// File names of a directory in byte order.
 fn list_files(dir: &Path) -> Result<Vec<Vec<u8>>, Error> {
     let mut names = Vec::new();
     for entry in fs::read_dir(dir).map_err(|e| io_error(dir, e))? {
@@ -831,7 +842,7 @@ fn list_files(dir: &Path) -> Result<Vec<Vec<u8>>, Error> {
 }
 
 enum Load {
-    /// Состав файлов не тот (`gs.inks`).
+    /// The set of files is not the expected one (`gs.inks`).
     Inks,
     Read(ReadError),
 }
@@ -849,11 +860,11 @@ fn unreadable(message: impl Into<String>) -> Load {
     })
 }
 
-/// Чтение файла страницы по логическому имени.
+/// Reading a page file by logical name.
 type FileSource<'a> = dyn FnMut(&[u8]) -> Result<Vec<u8>, ReadError> + 'a;
 
-/// Собрать растр эталона из файлов gs. `names` — логические имена файлов страницы;
-/// `composite` — читать ли ещё композит `tiffsep` (`p1.tif`).
+/// Assemble the raster of the reference from the gs files. `names` — the logical names of the page
+/// files; `composite` — whether to also read the `tiffsep` composite (`p1.tif`).
 fn load(
     device: Device,
     names: &[Vec<u8>],
@@ -869,12 +880,14 @@ fn load(
     }
     if colors.len() != spots.len() {
         return Err(unreadable(
-            "чисел %%SeparationColor не столько, сколько плашек",
+            "the number of %%SeparationColor values is not the number of spot colourants",
         ));
     }
     let (width, height, cmyk) = read::tiff_composite(&read(b"p1.tif")?, max_pixels)?;
     if (width, height) != (rendered.width, rendered.height) {
-        return Err(unreadable("композит другого размера, чем пластины"));
+        return Err(unreadable(
+            "the composite is of a different size than the plates",
+        ));
     }
     rendered.composite = Some(Composite {
         width,
@@ -902,10 +915,10 @@ fn load_planes(
                 let gray = read::tiff(&read(&plate.file)?, budget)?;
                 budget = budget.saturating_sub(u64::from(gray.width) * u64::from(gray.height));
                 if *size.get_or_insert((gray.width, gray.height)) != (gray.width, gray.height) {
-                    return Err(unreadable("пластины разного размера"));
+                    return Err(unreadable("the plates are of different sizes"));
                 }
                 if gray.ink.bits() != Bits::Eight {
-                    return Err(unreadable("пластина tiffsep не 8 бит"));
+                    return Err(unreadable("the tiffsep plate is not 8 bit"));
                 }
                 out.push(Plane {
                     name: plate.name,
@@ -928,7 +941,7 @@ fn load_planes(
             }
             let image = read::psd(&read(b"p1.psd")?, max_pixels)?;
             if image.bits != Bits::Sixteen {
-                return Err(unreadable("PSD не 16 бит"));
+                return Err(unreadable("PSD is not 16 bit"));
             }
             Ok(read::psd_rendered(image)?)
         }
@@ -951,15 +964,17 @@ struct Index {
     complaint: bool,
     size: Option<(u32, u32)>,
     spots: Vec<Vec<u8>>,
-    /// Числа `%%SeparationColor` в порядке `spots` (рецепт `tiffsep`, бриф S1-16, Р14).
+    /// The `%%SeparationColor` numbers in the order of `spots` (recipe `tiffsep`, brief S1-16,
+    /// R14).
     colors: Vec<[u16; 4]>,
-    /// Хранимое имя файла и sha256 содержимого (у `.gz` — до сжатия).
+    /// Stored file name and sha256 of the content (for `.gz` — before compression).
     files: Vec<(Vec<u8>, [u8; 32])>,
     planes: Vec<(Vec<u8>, [u8; 32])>,
-    /// Однопроходный эталон «неполон» (бриф S1-36, Р8 (б)); строка — только при `true`.
+    /// The single-pass reference is 'incomplete' (brief S1-36, R8 (b)); the line is written only
+    /// for `true`.
     incomplete: bool,
-    /// Бюджет сторожа пометки `gs.memory` (ревью диффа посадки 1, вопрос 1); строка — только
-    /// при `Some`.
+    /// Budget of the watchdog of the `gs.memory` mark (diff review of part 1, question 1); the line
+    /// is written only for `Some`.
     budget: Option<u64>,
 }
 
@@ -1049,11 +1064,11 @@ impl Index {
     }
 }
 
-/// Записать `recipe.txt` рядом с записями рецепта, если его нет.
+/// Write `recipe.txt` next to the recipe entries, if it is not there.
 fn ensure_recipe(cache: &Cache, dir: &Path, recipe: &Recipe) -> Result<(), Error> {
     let parent = dir
         .parent()
-        .ok_or_else(|| cache_error("папка записи без родителя"))?;
+        .ok_or_else(|| cache_error("the record folder has no parent"))?;
     fs::create_dir_all(parent).map_err(|e| io_error(parent, e))?;
     let path = parent.join("recipe.txt");
     if !path.is_file() {
@@ -1062,8 +1077,8 @@ fn ensure_recipe(cache: &Cache, dir: &Path, recipe: &Recipe) -> Result<(), Error
     Ok(())
 }
 
-/// Перенести готовый `out/` в `p<N>`. Каталог уже есть — его построил параллельный
-/// прогон, свой результат выбрасывается; при `--rebuild` старый сначала уходит в `tmp/`.
+/// Move the ready `out/` to `p<N>`. If the directory exists, a parallel run built it, and our own
+/// result is discarded; with `--rebuild` the old one first goes to `tmp/`.
 fn commit(cache: &Cache, out: &Path, dir: &Path, recipe: &Recipe) -> Result<(), Error> {
     ensure_recipe(cache, dir, recipe)?;
     if cache.options.rebuild && dir.exists() {
@@ -1084,7 +1099,7 @@ fn commit(cache: &Cache, out: &Path, dir: &Path, recipe: &Recipe) -> Result<(), 
     Ok(())
 }
 
-/// Папки записей `<база>/<sha256>/<ключ>/p<N>`.
+/// Directories of the entries `<base>/<sha256>/<key>/p<N>`.
 fn entry_dirs(base: &Path) -> Vec<PathBuf> {
     let subdirs = |dir: &Path| -> Vec<PathBuf> {
         fs::read_dir(dir)
@@ -1105,7 +1120,7 @@ fn entry_dirs(base: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Байт в файлах папки (без вложенных).
+/// Bytes in the files of a directory (without nested ones).
 fn dir_size(dir: &Path) -> u64 {
     fs::read_dir(dir)
         .map(|r| {
@@ -1155,8 +1170,8 @@ fn store_ok(
     for name in names {
         let path = out.join(name_path(name));
         let mut file = fs::File::open(&path).map_err(|e| io_error(&path, e))?;
-        // PSD корня высокого разрешения — сырым (Р8 (з)): строку по всем каналам из
-        // планарного gzip не прочесть без C проходов.
+        // The PSD of the high-resolution root is raw (R8 (z)): a row over all channels cannot be
+        // read from a planar gzip without C passes.
         if recipe.device == Device::Psdcmyk16 && !cache.is_hi(recipe) {
             let mut gz_name = name.clone();
             gz_name.extend_from_slice(b".gz");
@@ -1250,12 +1265,12 @@ fn verify_entry(
     let bad = |what: String| bad_entry(dir, what);
     let index_path = dir.join(INDEX);
     let text = fs::read_to_string(&index_path).map_err(|e| bad(e.to_string()))?;
-    let index = Index::parse(&text).ok_or_else(|| bad("index.txt не разобран".into()))?;
+    let index = Index::parse(&text).ok_or_else(|| bad("index.txt not parsed".into()))?;
     let mut listed: Vec<Vec<u8>> = index.files.iter().map(|(n, _)| n.clone()).collect();
     listed.push(INDEX.as_bytes().to_vec());
     listed.sort();
     if list_files(dir)? != listed {
-        return Err(bad("состав папки не равен index.txt".into()));
+        return Err(bad("the folder contents are not equal to index.txt".into()));
     }
     let mut contents = BTreeMap::new();
     for (name, sha) in &index.files {
@@ -1292,7 +1307,7 @@ fn verify_entry(
         };
         if got != *sha {
             return Err(bad(format!(
-                "sha256 {} не равен index.txt",
+                "sha256 {} is not equal to index.txt",
                 String::from_utf8_lossy(name)
             )));
         }
@@ -1301,7 +1316,7 @@ fn verify_entry(
     if index.result != "ok" {
         let code = stable_code(&index.result)
             .or_else(|| index.incomplete.then(|| marked_code(&index.result))?)
-            .ok_or_else(|| bad(format!("итог «{}»", index.result)))?;
+            .ok_or_else(|| bad(format!("result '{}'", index.result)))?;
         return Err(RefError::NoReference {
             code,
             complaint: index.complaint,
@@ -1323,12 +1338,12 @@ fn entry_result<P>(dir: &Path, index: &Index, loaded: Result<P, Load>) -> Result
             code: "stand.limit",
             complaint: index.complaint,
         }),
-        Err(Load::Inks) => Err(bad_entry(dir, "состав файлов не тот")),
+        Err(Load::Inks) => Err(bad_entry(dir, "the set of files is wrong")),
         Err(Load::Read(e)) => Err(bad_entry(dir, e.message)),
     }
 }
 
-/// Прочитать запись кеша: sha256 файлов сверяются с `index.txt`.
+/// Read a cache entry: the sha256 of the files are checked against `index.txt`.
 fn read_entry(
     cache: &Cache,
     dir: &Path,
@@ -1341,7 +1356,7 @@ fn read_entry(
         Some(Body::Memory(bytes)) => Ok(bytes),
         _ => Err(ReadError {
             kind: ReadErrorKind::Unreadable,
-            message: "нет файла".into(),
+            message: "no file".into(),
         }),
     };
     let loaded = load(
@@ -1390,14 +1405,14 @@ fn read_entry_rows(
     entry_result(dir, &index, loaded)
 }
 
-/// Коды устойчивых отказов, которые лежат в кеше.
+/// Codes of stable refusals that are kept in the cache.
 fn stable_code(text: &str) -> Option<&'static str> {
     ["gs.exit", "gs.nopage", "gs.inks", "gs.spots"]
         .into_iter()
         .find(|code| *code == text)
 }
 
-/// Коды отказа однопроходного gs, которые кеш хранит только пометкой «неполон»
+/// Refusal codes of the single-pass gs that the cache keeps only as the mark 'incomplete'
 /// ([`Cache::mark_failed`]).
 fn marked_code(text: &str) -> Option<&'static str> {
     ["gs.error", "gs.memory"]
@@ -1429,7 +1444,7 @@ mod tests {
             ..index.clone()
         };
         assert_eq!(Index::parse(&marked.text()), Some(marked));
-        // Пометка отказа однопроходного gs с бюджетом сторожа (вопрос 1).
+        // Mark of a single-pass gs refusal with a watchdog budget (question 1).
         let failed = Index {
             result: "gs.memory".into(),
             incomplete: true,
@@ -1441,7 +1456,8 @@ mod tests {
         assert!(text.lines().all(|l| l.is_ascii()));
         assert_eq!(Index::parse(&text), Some(index));
         assert_eq!(Index::parse("format=other\nresult=ok\n"), None);
-        // Число цвета больше 32 760 — запись не разобрана (ревью диффа S1-16, п. 7).
+        // A colour number greater than 32 760 — the entry is not parsed (diff review of S1-16, item
+        // 7).
         let over = text.replacen("color 0 16380 32760 0", "color 0 16380 32761 0", 1);
         assert_ne!(over, text);
         assert_eq!(Index::parse(&over), None);

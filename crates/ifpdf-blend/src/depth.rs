@@ -1,12 +1,12 @@
-//! Разрядность буфера (бриф S1-30, Р1): отсчёт и ядра чисел компоновщика.
+//! Buffer depth (brief S1-30, R1): the sample and the number kernels of the compositor.
 //!
-//! Компоновщик обобщён по [`Depth`]: [`D8`] — 8-битный путь `tiffsep` (`research/27`
-//! §1–§15), [`D16`] — 16-битный путь `psdcmyk16` (§19). Ветвления по разрядности на пиксель
-//! нет: каждое ядро — `#[inline(always)]`, код мономорфизируется. Ядра `D8` — прежние
-//! формулы S1-20, перенесённые без изменений.
+//! The compositor is generic over [`Depth`]: [`D8`] is the 8-bit path of `tiffsep` (`research/27`
+//! §1–§15), [`D16`] is the 16-bit path of `psdcmyk16` (§19). There is no per-pixel branching on
+//! depth: every kernel is `#[inline(always)]`, the code is monomorphised. The `D8` kernels are the
+//! former S1-20 formulas, carried over unchanged.
 //!
-//! Значения в ядрах — `i32` (отсчёт 0…`MAX` и дополненные значения); у `D16` произведения
-//! считаются в `i64` (в `i32` не помещаются x·e(a), константа Overlay и 65536·aₛ).
+//! Values in the kernels are `i32` (sample 0…`MAX` and complemented values); for `D16` the products
+//! are computed in `i64` (x·e(a), the Overlay constant and 65536·aₛ do not fit in `i32`).
 
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -91,8 +91,8 @@ pub trait Depth:
     /// The 16-bit path: the rules and errors of §19, which 8 bits do not have, apply.
     const SIXTEEN: bool;
 
-    // Ядра ниже (`#[doc(hidden)]`) — внутренние для крейта: им пользуются `pixel`, `stack`
-    // и `span`, снаружи вызывать не нужно.
+    // The kernels below (`#[doc(hidden)]`) are internal to the crate: `pixel`, `stack` and `span`
+    // use them, they need not be called from outside.
 
     #[doc(hidden)]
     /// `U(a_b, aₛ)` — the union of alphas on marking and composing (§3.1, §19.3).
@@ -240,7 +240,7 @@ impl Depth for D8 {
 
     #[inline(always)]
     fn decompose(g: i32, p: i32, k: i64, rules: &Rules) -> i32 {
-        // На 8 битах k ≤ 510·255/2: в i32 без потерь, арифметика прежняя.
+        // At 8 bits k ≤ 510·255/2: fits in i32 without loss, the arithmetic is as before.
         let k = k as i32;
         (g + d128((g - p) * k, rules)).clamp(0, 255)
     }

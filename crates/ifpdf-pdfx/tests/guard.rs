@@ -1,7 +1,7 @@
-//! Сторож PDF/X (бриф S1-53 П2б): ведение дат (`maintain`, Т31) и снятие заявки
-//! (`drop_claim`, Т35) через `Guard::save`; отношения (1)–(5) — `common/relations.rs`.
-//! База — B_X4 мутационных пар П1б (`common`). Записи — `doc.save_options()`; запись без
-//! сторожа — с теми же параметрами, до `Guard::save`.
+//! PDF/X guard (brief S1-53 P2b): maintenance of dates (`maintain`, T31) and removal of the claim
+//! (`drop_claim`, T35) through `Guard::save`; relations (1)–(5) are in `common/relations.rs`. The
+//! base is B_X4 of the mutation pairs of P1b (`common`). Records: `doc.save_options()`; the record
+//! without the guard has the same parameters, before `Guard::save`.
 mod common;
 #[path = "common/relations.rs"]
 mod relations;
@@ -23,7 +23,7 @@ use relations::{Run, packet, relations};
 
 const OLD: &str = "2026-01-02T10:00:00+00:00";
 
-/// Дата ведения d — с поясом +03:00.
+/// The maintenance date d has the zone +03:00.
 fn d() -> Date {
     Date::new(2027, 3, 4, 15, 30, 0, Some(180)).unwrap()
 }
@@ -48,11 +48,11 @@ fn pdfx() -> Vec<&'static dyn RuleSet> {
     vec![&SET]
 }
 
-// --- Правки вызывающего ---
+// --- Edits of the caller ---
 
 type Mutation = fn(&mut Document);
 
-/// Правка содержимого: новый поток содержимого стр. 1 (`PageEdit::set_contents`).
+/// A content edit: a new content stream of page 1 (`PageEdit::set_contents`).
 fn edit_content(doc: &mut Document) {
     doc.edit_pages(|edit| {
         let id = edit.batch().add(Put::Stream {
@@ -64,7 +64,7 @@ fn edit_content(doc: &mut Document) {
     .unwrap();
 }
 
-/// Тот же `/Info` заново — правка метаданных.
+/// The same `/Info` again: a metadata edit.
 fn same_info(doc: &mut Document) {
     let id = doc
         .store()
@@ -76,7 +76,7 @@ fn same_info(doc: &mut Document) {
     doc.put(id, Put::Object(Object::Dict(info))).unwrap();
 }
 
-/// Новый `/Title` (`Draw::set_info`) — ломает `pdfx.meta.info_xmp` у X-4.
+/// A new `/Title` (`Draw::set_info`) breaks `pdfx.meta.info_xmp` in X-4.
 fn new_title(doc: &mut Document) {
     let info = Info {
         title: Some("Other".to_string()),
@@ -87,14 +87,14 @@ fn new_title(doc: &mut Document) {
         .unwrap();
 }
 
-/// Намерения `GTS_PDFX` сняты (`Draw::apply_intent_edit`) — ломает `pdfx.oi.count`.
+/// The `GTS_PDFX` intents removed (`Draw::apply_intent_edit`) break `pdfx.oi.count`.
 fn remove_intents(doc: &mut Document) {
     Draw::new(DrawLimits::default())
         .apply_intent_edit(doc, &IntentEdit::Remove(Some(b"GTS_PDFX".to_vec())))
         .unwrap();
 }
 
-/// Ключ каталога через `doc.batch`.
+/// A catalog key through `doc.batch`.
 fn catalog_key(doc: &mut Document, key: &str, value: Object) {
     let root = doc.store().root().unwrap();
     doc.batch(|batch| {
@@ -108,7 +108,7 @@ fn catalog_key(doc: &mut Document, key: &str, value: Object) {
     .unwrap();
 }
 
-// --- Прогон ---
+// --- Run ---
 
 struct Outcome {
     input: Vec<u8>,
@@ -152,7 +152,7 @@ fn preserve(on_break: OnBreak) -> Preserve {
     }
 }
 
-/// Отношения (1)/(1′)–(5) записи `saved`.
+/// Relations (1)/(1′)–(5) of the record `saved`.
 fn assert_relations(outcome: &Outcome, preserved: &Preserved, edit: Option<Edit>) {
     assert_saved(outcome, &preserved.saved, preserved, edit);
 }
@@ -170,7 +170,7 @@ fn assert_saved(outcome: &Outcome, saved: &Saved, preserved: &Preserved, edit: O
     assert!(violated.is_empty(), "{violated:#?}");
 }
 
-/// `Ok` и отношения; выход открыт.
+/// `Ok` and the relations; the output opens.
 fn kept(
     base: &Base,
     edit: Option<Edit>,
@@ -185,10 +185,10 @@ fn kept(
 }
 
 fn refused(outcome: &Outcome) -> &Error {
-    outcome.result.as_ref().expect_err("ждали Err")
+    outcome.result.as_ref().expect_err("expected Err")
 }
 
-// --- Чтение дат ---
+// --- Reading the dates ---
 
 fn mod_date(doc: &Document) -> Option<Object> {
     doc.info().unwrap().get(b"ModDate").cloned()
@@ -204,7 +204,7 @@ fn xmp_dates(doc: &Document, name: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Даты выхода: `ModDate`, `ModifyDate` — d или как во входе; `MetadataDate` — d.
+/// Output dates: `ModDate`, `ModifyDate` are d or as in the input; `MetadataDate` is d.
 fn assert_dates(input: &Document, out: &Document, content: bool) {
     let expect = |was: Vec<Value>| if content { vec![d_xmp()] } else { was };
     assert_eq!(
@@ -233,7 +233,7 @@ fn mirrored() -> Base {
     base
 }
 
-/// Заявка `/Info` старой части (`version`, `conformance`); пакет — без `pdfxid`.
+/// The `/Info` claim of the old part (`version`, `conformance`); the packet has no `pdfxid`.
 fn old_part(version: &str, conformance: Option<&str>, xmp: bool) -> Base {
     let mut base = Base::x4();
     base.set("<pdfxid:", None);
@@ -260,9 +260,9 @@ fn has(report: &ifpdf_conform::Report, rule: &str) -> bool {
     report.findings.iter().any(|f| f.rule == rule)
 }
 
-// --- Случаи ---
+// --- Cases ---
 
-/// Случай 1: правка содержимого — все три даты = d.
+/// Case 1: a content edit: all three dates = d.
 #[test]
 fn content_edit_keeps_three_dates() {
     let base = Base::x4();
@@ -270,7 +270,7 @@ fn content_edit_keeps_three_dates() {
     assert_dates(&open(&outcome.input), &out, true);
 }
 
-/// Случай 2: тот же `/Info` заново — только `MetadataDate`.
+/// Case 2: the same `/Info` again: only `MetadataDate`.
 #[test]
 fn info_rewrite_keeps_metadata_date() {
     let base = Base::x4();
@@ -283,7 +283,7 @@ fn info_rewrite_keeps_metadata_date() {
     assert_eq!(xmp_dates(&out, "ModifyDate"), vec![old()]);
 }
 
-/// Случай 3: правок нет — без ведения.
+/// Case 3: no edits: no maintenance.
 #[test]
 fn no_edit_no_maintenance() {
     let base = Base::x4();
@@ -296,7 +296,8 @@ fn no_edit_no_maintenance() {
     );
 }
 
-/// Случай 4: `/PieceInfo` и `touch_contents` (пишет свой `ModDate`) — ведение до проверки.
+/// Case 4: `/PieceInfo` and `touch_contents` (writes its own `ModDate`): maintenance before the
+/// check.
 #[test]
 fn maintenance_before_check() {
     let mut base = Base::x4();
@@ -316,7 +317,7 @@ fn maintenance_before_check() {
     assert_dates(&open(&outcome.input), &out, true);
 }
 
-/// Случай 5: пустые `xmp:ModifyDate` не пишутся; `pdfx.meta.required` — и до, и после.
+/// Case 5: empty `xmp:ModifyDate` are not written; `pdfx.meta.required` both before and after.
 #[test]
 fn empty_modify_date_is_skipped() {
     for empty in ["<xmp:ModifyDate/>", "<xmp:ModifyDate></xmp:ModifyDate>"] {
@@ -334,8 +335,8 @@ fn empty_modify_date_is_skipped() {
     }
 }
 
-/// Случай 6: `/ModDate ()`, `p=""`, `/ModDate 5` — не пишутся; `/ModDate 10 0 R` — прямая
-/// строка d, объект 10 — как во входе.
+/// Case 6: `/ModDate ()`, `p=""`, `/ModDate 5` are not written; `/ModDate 10 0 R` gets a direct
+/// string d, object 10 as in the input.
 #[test]
 fn empty_and_odd_dates() {
     let mut base = Base::x4();
@@ -367,7 +368,7 @@ fn empty_and_odd_dates() {
     );
 }
 
-/// Случай 7: даты атрибутами `rdf:Description` — как элементами (случаи 1 и 2).
+/// Case 7: dates as attributes of `rdf:Description`, as with elements (cases 1 and 2).
 #[test]
 fn attribute_dates() {
     let mut base = Base::x4();
@@ -380,7 +381,7 @@ fn attribute_dates() {
     assert_dates(&open(&outcome.input), &out, false);
 }
 
-/// Случай 8: префикс `xap:` — даты ведутся (поиск по URI).
+/// Case 8: the prefix `xap:`: dates are maintained (lookup by URI).
 #[test]
 fn xap_prefix() {
     let mut base = Base::x4();
@@ -397,8 +398,8 @@ fn xap_prefix() {
     assert_dates(&open(&outcome.input), &out, true);
 }
 
-/// Случай 9: `xmp:ModifyDate` с `rdf:parseType="Resource"`: правка содержимого —
-/// `Err(pdfx.maintain)` без следов; правка метаданных — `Ok`, `ModifyDate` не тронута.
+/// Case 9: `xmp:ModifyDate` with `rdf:parseType="Resource"`: a content edit gives
+/// `Err(pdfx.maintain)` without traces; a metadata edit gives `Ok`, `ModifyDate` untouched.
 #[test]
 fn non_text_modify_date() {
     let mut base = Base::x4();
@@ -428,7 +429,7 @@ fn non_text_modify_date() {
     assert_eq!(xmp_dates(&out, "MetadataDate"), vec![d_xmp()]);
 }
 
-/// Случай 10: пакет нечитаем (`/Filter /DCTDecode`) при заявке `/Info` X-1a:2003.
+/// Case 10: the packet is unreadable (`/Filter /DCTDecode`) with an `/Info` claim of X-1a:2003.
 #[test]
 fn unreadable_packet() {
     let mut base = old_part("PDF/X-1a:2003", None, true);
@@ -437,8 +438,8 @@ fn unreadable_packet() {
     assert_eq!(refused(&outcome).code, "pdfx.maintain");
 }
 
-/// Случай 11: заявки `/Info` X-1a:2003 и X-1a:2001, с пакетом и без: все три даты = d при
-/// любой правке.
+/// Case 11: `/Info` claims of X-1a:2003 and X-1a:2001, with and without a packet: all three dates =
+/// d under any edit.
 #[test]
 fn old_parts_keep_all_dates() {
     type Old = (
@@ -474,7 +475,7 @@ fn old_parts_keep_all_dates() {
     }
 }
 
-/// Случай 12: две заявки (XMP X-4, `/Info` X-1a:2003), тот же `/Info` — объединение столбцов.
+/// Case 12: two claims (XMP X-4, `/Info` X-1a:2003), the same `/Info`: the union of the columns.
 #[test]
 fn two_claims_union_of_columns() {
     let mut base = Base::x4();
@@ -490,8 +491,8 @@ fn two_claims_union_of_columns() {
     assert_dates(&open(&outcome.input), &out, true);
 }
 
-/// Случай 13 (и 13б без `/Type` у `/Metadata`): поломка `pdfx.meta.info_xmp`; `Refuse`,
-/// затем тем же сторожем `Drop` — заявка X-4 снята со всеми носителями.
+/// Case 13 (and 13b without `/Type` in `/Metadata`): breakage of `pdfx.meta.info_xmp`; `Refuse`,
+/// then `Drop` by the same guard: the X-4 claim is removed from all carriers.
 #[test]
 fn broken_info_xmp_refuse_then_drop() {
     for typed in [true, false] {
@@ -547,11 +548,11 @@ fn broken_info_xmp_refuse_then_drop() {
             refused_dates
         );
         let input = open(&outcome.input);
-        assert_eq!(mod_date(&out), mod_date(&input), "13б: ModDate");
+        assert_eq!(mod_date(&out), mod_date(&input), "13b: ModDate");
         assert_eq!(
             xmp_dates(&out, "ModifyDate"),
             vec![old()],
-            "13б: ModifyDate"
+            "13b: ModifyDate"
         );
         assert!(out.info().unwrap().get(b"GTS_PDFXVersion").is_none());
         assert!(out.info().unwrap().get(b"GTS_PDFXConformance").is_none());
@@ -565,7 +566,8 @@ fn broken_info_xmp_refuse_then_drop() {
     }
 }
 
-/// Случай 14: поломка `pdfx.oi.count`, `Drop` — заявка снята, намерения не возвращаются.
+/// Case 14: breakage of `pdfx.oi.count`, `Drop`: the claim is removed, the intents do not come
+/// back.
 #[test]
 fn broken_intents_drop() {
     let base = Base::x4();
@@ -581,8 +583,8 @@ fn broken_intents_drop() {
     );
 }
 
-/// Случай 15: две заявки (XMP X-4; `/Info` X-1a:2003 с зеркалом), `info_xmp` у X-4
-/// нарушено уже на входе; поломка `pdfx.perms` снимает только X-4.
+/// Case 15: two claims (XMP X-4; `/Info` X-1a:2003 with a mirror), `info_xmp` of X-4 is already
+/// violated in the input; the breakage of `pdfx.perms` removes only X-4.
 #[test]
 fn drop_by_value_keeps_other_claim() {
     let mut base = Base::x4();
@@ -631,8 +633,8 @@ fn drop_by_value_keeps_other_claim() {
     );
 }
 
-/// Случай 16: две заявки — XMP X-5g (первая), `/Info` X-4 (вторая); поломка второй; тот же
-/// `/Info` — столбцы по части (`MetadataOnly`).
+/// Case 16: two claims: XMP X-5g (first), `/Info` X-4 (second); the second is broken; the same
+/// `/Info`: columns by part (`MetadataOnly`).
 #[test]
 fn second_claim_broken() {
     let mut base = Base::x4();
@@ -652,12 +654,13 @@ fn second_claim_broken() {
     let error = refused(&outcome);
     assert_eq!(error.code, "conform.broken");
     assert_eq!(error.broken, [("PDF/X-4", "pdfx.oi.count")]);
-    // Столбцы — по части, не по носителю: обе части класса X-4, `/Info ModDate` не ведётся.
+    // Columns are by part, not by carrier: both parts of class X-4, `/Info ModDate` is not
+    // maintained.
     let (_, out) = kept(&base, Some(Edit::MetadataOnly), OnBreak::Refuse, same_info);
     assert_eq!(mod_date(&out), mod_date(&open(&base.bytes())));
 }
 
-/// Случай 17: X-4 и `toy`: ведут оба набора; поломка `toy` снимает только её.
+/// Case 17: X-4 and `toy`: both sets maintain; the breakage of `toy` removes only its claim.
 #[test]
 fn pdfx_and_toy() {
     let mut base = Base::x4();
@@ -696,8 +699,8 @@ fn pdfx_and_toy() {
     assert!(preserved.reports.iter().any(|r| r.part == Some(&X4)));
 }
 
-/// Случай 18: `Drop` и правка содержимого — `/Metadata` выхода без `/Filter`, и у потока
-/// без `/Type /Metadata` тоже.
+/// Case 18: `Drop` and a content edit: `/Metadata` of the output without `/Filter`, for a stream
+/// without `/Type /Metadata` too.
 #[test]
 fn dropped_metadata_unfiltered() {
     for typed in [true, false] {
@@ -717,15 +720,15 @@ fn dropped_metadata_unfiltered() {
             .unwrap();
         let parsed = out.get(id).unwrap().unwrap();
         let Body::Stream(stream) = &parsed.body else {
-            panic!("/Metadata — не поток");
+            panic!("/Metadata is not a stream");
         };
         assert!(stream.dict.get(b"Filter").is_none(), "typed={typed}");
     }
 }
 
-/// П2в, шаг 1: снятие заявки `/Info` X-1a:2003 при нечитаемом `/Metadata` — поток не XML
-/// (вход 8б) и ссылка на словарь (вход 8в): `Ok`, ключей `/Info GTS_*` нет, заявок нет,
-/// объект `/Metadata` — как во входе.
+/// P2v, step 1: removal of an `/Info` claim of X-1a:2003 with an unreadable `/Metadata`: the stream
+/// is not XML (input 8b) and a reference to a dictionary (input 8v): `Ok`, no `/Info GTS_*` keys,
+/// no claims, the `/Metadata` object as in the input.
 #[test]
 fn drop_claim_skips_unreadable_packet() {
     let bodies = [
@@ -769,7 +772,7 @@ fn drop_claim_skips_unreadable_packet() {
     }
 }
 
-/// Тело объекта `id` в файле без объектных потоков: от `N G obj` до `endobj`.
+/// The body of object `id` in a file without object streams: from `N G obj` to `endobj`.
 fn raw(pdf: &[u8], id: ObjId) -> Vec<u8> {
     let head = format!("\n{} {} obj", id.num, id.r#gen).into_bytes();
     let start = pdf

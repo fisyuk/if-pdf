@@ -259,8 +259,8 @@ pub fn check(rules: &[Rule]) -> Result<(), Error> {
                     "colour on the Shading side: shadings are not edited",
                 ));
             }
-            // У изображения цвет — у каждого отсчёта: плоская цель залила бы его одним
-            // цветом (Т20).
+            // An image has its colour at every sample: a flat target would fill it with one colour
+            // (T20).
             let per_sample = matches!(
                 color,
                 NewColor::CmykFromGray
@@ -280,7 +280,7 @@ pub fn check(rules: &[Rule]) -> Result<(), Error> {
             check_test(index, test)?;
         }
     }
-    // Два `New` одного имени с разным запасным (Т17).
+    // Two `New` of one name with different alternates (T17).
     let mut news: std::collections::BTreeMap<&str, [u32; 4]> = std::collections::BTreeMap::new();
     for (index, rule) in rules.iter().enumerate() {
         if let Some(NewColor::Separation {
@@ -358,7 +358,7 @@ fn check_color(index: usize, color: &NewColor) -> Result<(), Error> {
     }
 }
 
-/// Правила с −0 → +0 в числах нового цвета (`design.md` §4).
+/// Rules with −0 → +0 in the numbers of the new colour (`design.md` §4).
 fn normalized(rules: &[Rule]) -> Vec<Rule> {
     let mut rules = rules.to_vec();
     for rule in &mut rules {
@@ -457,7 +457,7 @@ pub fn plan(doc: &Document, rules: &[Rule], limits: &Limits) -> Result<PartsPlan
     check(rules)?;
     let rules = normalized(rules);
     let collected = pass::Pass::new(doc, &rules, limits.edit_memory).run()?;
-    // Счёт `decide` и `write` — с `held` конца прохода (бриф S1-76 П2).
+    // The count of `decide` and `write` — with `held` of the end of the pass (brief S1-76 P2).
     let mut meter = meter::Meter::new(collected.held, limits.edit_memory);
     meter.stage("decision");
     let decided = decide::decide(doc, &rules, collected, &mut meter)?;
@@ -480,27 +480,27 @@ pub fn plan(doc: &Document, rules: &[Rule], limits: &Limits) -> Result<PartsPlan
     })
 }
 
-/// Итог замера Т17 и Т19 ([`definitions_probe`]): только числа.
+/// Result of the measurement of T17 and T19 ([`definitions_probe`]): only numbers.
 #[doc(hidden)]
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct DefsProbe {
-    /// Имён Separation, которые видит `walk`.
+    /// Separation names that `walk` sees.
     pub names: usize,
-    /// Имён, у которых в проходе разобрано определение (`Existing` его возьмёт).
+    /// Names whose definition is parsed in the pass (`Existing` will take it).
     pub parsed_names: usize,
-    /// Т19: первое по `walk` определение имени — не первое разобранное (другое значение
-    /// или не разобрано), хотя разобранное есть.
+    /// T19: the first definition of a name by `walk` is not the first parsed one (another value or
+    /// not parsed), although a parsed one exists.
     pub t19: usize,
-    /// Т17: имя у `walk` есть, ни одного его определения в проходе не разобрано.
+    /// T17: the name is in `walk`, none of its definitions is parsed in the pass.
     pub t17_unparsed: usize,
-    /// Т17: имя разобрано, но у `walk` есть его определение с другим значением, которого
-    /// среди разобранных нет (`New` его не заметит).
+    /// T17: the name is parsed, but `walk` has its definition with another value, which is not
+    /// among the parsed ones (`New` will not notice it).
     pub t17_other: usize,
 }
 
-/// Замер Т17 и Т19 (бриф П2, Проверка 5), не API: определения Separation, которые видит
-/// [`crate::walk::walk`], против разобранных в проходе плана правил `rules` (равенство —
-/// по значению, `design.md` §6а). Документ не меняется.
+/// Measurement of T17 and T19 (brief P2, Check 5), not API: the Separation definitions that
+/// [`crate::walk::walk`] sees, against those parsed in the pass of the plan of the rules `rules`
+/// (equality — by value, `design.md` §6a). The document does not change.
 #[doc(hidden)]
 pub fn definitions_probe(
     doc: &Document,
@@ -511,7 +511,7 @@ pub fn definitions_probe(
     let rules = normalized(rules);
     let mut collected = pass::Pass::new(doc, &rules, limits.edit_memory).run()?;
     let walked = crate::walk::walk(doc, &mut crate::plan::Budget::default())?;
-    // Имя → определения по `walk`: порядок обхода и номер равного разобранного.
+    // Name → definitions by `walk`: the order of the walk and the number of the equal parsed one.
     type Seen = Vec<((u32, usize), Option<u32>)>;
     let mut by_name: std::collections::BTreeMap<Vec<u8>, Seen> = std::collections::BTreeMap::new();
     for container in &walked.containers {
@@ -552,29 +552,30 @@ pub fn definitions_probe(
     Ok(probe)
 }
 
-/// Итог замера памяти плана ([`memory_probe`], S1-76): оценки прохода, байты.
+/// Result of the measurement of the plan memory ([`memory_probe`], S1-76): the estimates of the
+/// pass, bytes.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct MemProbe {
-    /// Пик оценки памяти прохода.
+    /// Peak of the memory estimate of the pass.
     pub pass_peak: usize,
-    /// Оценка памяти прохода в его конце.
+    /// Memory estimate of the pass at its end.
     pub pass_end: usize,
-    /// Начислено под «потоки мест».
+    /// Charged under 'streams of places'.
     pub own_held: usize,
-    /// Пик оценки в `decide` (от `held` конца прохода).
+    /// Peak of the estimate in `decide` (from the `held` of the end of the pass).
     pub decide_peak: usize,
-    /// Пик оценки в `write`.
+    /// Peak of the estimate in `write`.
     pub write_peak: usize,
-    /// Начислено через канон определений в проходе (`Collected::defs_held`).
+    /// Charged through the canon of definitions in the pass (`Collected::defs_held`).
     pub defs_held: usize,
-    /// Снято из оценки при выходе из `decide`: итог прохода без `defs_held`.
+    /// Released from the estimate on exit from `decide`: the total of the pass without `defs_held`.
     pub released: usize,
 }
 
-/// Замер памяти плана (бриф S1-76 П1, П2, Т1), не API: проход, `decide`, `write` — как
-/// [`plan`]; `between` — после прохода, после `decide` и в `write` до и после вызова
-/// `taken_names`. Документ не меняется.
+/// Measurement of the plan memory (brief S1-76 P1, P2, T1), not API: the pass, `decide`, `write` —
+/// as [`plan`]; `between` — after the pass, after `decide` and in `write` before and after the call
+/// of `taken_names`. The document does not change.
 #[doc(hidden)]
 pub fn memory_probe(
     doc: &Document,

@@ -14,7 +14,8 @@ use ifpdf_content::edit::annots::Annotations;
 use ifpdf_font::embed::{self, Embed, Reason, Report, Unavailable};
 use ifpdf_model::{Body, Document, ErrorKind, ObjId, Object, Version, Warning};
 use ifpdf_text_paths::{Invisible, TextPaths, Unembedded};
-// `Intent` поля `ColorTarget::intent` — тип `ifpdf_color` (в корне `ifpdf_transform` его нет).
+// The `Intent` of the field `ColorTarget::intent` is the `ifpdf_color` type (it is not at the root
+// of `ifpdf_transform`).
 use ifpdf_color::Intent;
 use ifpdf_transform::{
     BlackPaint, Blend, ColorTarget, ImageEncode, KeepCmyk, Limits, Model, OutputIntentRule,
@@ -73,7 +74,7 @@ pub fn apply(
     label: &str,
 ) -> Result<Steps, CliError> {
     let mut steps = Steps::default();
-    // `Plan` — `#[non_exhaustive]`: поля по одному.
+    // `Plan` is `#[non_exhaustive]`: fields one at a time.
     let mut plan = ifpdf_transform::Plan::default();
     plan.black = black(switches, colors.is_some())?;
     plan.annotations = annotations.cloned();
@@ -86,7 +87,7 @@ pub fn apply(
         plan.inks_scope = scope;
     }
     if plan.black.is_some() || plan.annotations.is_some() || plan.colors.is_some() {
-        // `Report::black` не печатается, как у gs.
+        // `Report::black` is not printed, as in gs.
         let report = ifpdf_transform::run(doc, &plan, &Limits::default())
             .map_err(|e| transform_error(&e, label))?;
         steps.strip = report.strip_unreachable();
@@ -117,8 +118,8 @@ pub fn apply(
 }
 
 impl Steps {
-    /// Строка `Warning: <код>: <метка>: <текст>`; коды починки — только строкой конца
-    /// (`exec`, S1-61 П4).
+    /// A `Warning: <code>: <label>: <text>` line; repair codes only by the end line
+    /// (`exec`, S1-61 P4).
     pub(crate) fn line(&mut self, code: &str, label: &str, text: &str) {
         if !exec::repair_code(code) {
             self.warnings
@@ -127,7 +128,7 @@ impl Steps {
     }
 }
 
-/// Места строкой: ` [obj N G, …]`; без мест — пусто.
+/// Places as a line: ` [obj N G, …]`; without places — empty.
 pub(crate) fn places(places: &[String]) -> String {
     if places.is_empty() {
         String::new()
@@ -136,8 +137,8 @@ pub(crate) fn places(places: &[String]) -> String {
     }
 }
 
-/// Ошибка `run` (S1-57 П3, Р2, Р9) — код 1, файла нет, код как есть ([`static_code`]);
-/// текст — `<метка>: <текст без кода> [места]`, как у [`text_paths`].
+/// A `run` error (S1-57 P3, R2, R9) — code 1, no file, the code as is ([`static_code`]);
+/// the text is `<label>: <text without the code> [places]`, as for [`text_paths`].
 pub(crate) fn transform_error(e: &ifpdf_transform::Error, label: &str) -> CliError {
     CliError::new(
         static_code(&e.code),
@@ -145,8 +146,8 @@ pub(crate) fn transform_error(e: &ifpdf_transform::Error, label: &str) -> CliErr
     )
 }
 
-/// `-dNoOutputFonts` (бриф S1-55 П5): действует последнее значение ключа, как у прочих
-/// ключей CLI; строка таблицы — через [`keys::find`].
+/// `-dNoOutputFonts` (brief S1-55 P5): the last value of the key applies, as for other
+/// CLI keys; the table row — via [`keys::find`].
 fn outlines(switches: &[Switch]) -> bool {
     switches
         .iter()
@@ -155,9 +156,9 @@ fn outlines(switches: &[Switch]) -> bool {
         .is_some_and(|s| matches!(keys::find(s), keys::Found::Row(k) if k.state == State::Base))
 }
 
-/// Текст в кривые в режиме gs (`design.md` S1-55, §6): невидимый текст удаляется,
-/// невстроенный шрифт — контуры подстановки рендера. Ошибка — код `ifpdf-text-paths`,
-/// текст — `<метка>: <текст и места>`.
+/// Text to outlines in gs mode (`design.md` S1-55, §6): invisible text is removed, a non-embedded
+/// font — the outlines of the render's substitution. The error is the code `ifpdf-text-paths`, the
+/// text is `<label>: <text and places>`.
 fn text_paths(doc: &mut Document, label: &str) -> Result<Vec<Warning>, CliError> {
     let plan = TextPaths {
         invisible: Some(Invisible::Drop),
@@ -167,7 +168,8 @@ fn text_paths(doc: &mut Document, label: &str) -> Result<Vec<Warning>, CliError>
     match ifpdf_text_paths::run(doc, &plan, &ifpdf_text_paths::Limits::default()) {
         Ok(report) => Ok(report.warnings),
         Err(e) => {
-            // `Display` ошибки — `<код>: <текст и места>`: код в строке CLI — один.
+            // `Display` of the error is `<code>: <text and places>`: there is one code in the CLI
+            // line.
             let full = e.to_string();
             let prefix = format!("{}: ", e.code);
             let rest = full.strip_prefix(&prefix).unwrap_or(&full);
@@ -176,25 +178,25 @@ fn text_paths(doc: &mut Document, label: &str) -> Result<Vec<Warning>, CliError>
     }
 }
 
-/// Последний ключ с именем `name`: действует последнее значение в строке.
+/// The last key named `name`: the last value in the line applies.
 fn last<'s>(switches: &'s [Switch], name: &str) -> Option<&'s Switch> {
     switches.iter().rev().find(|s| s.name == name)
 }
 
-/// `-dBlackText`, `-dBlackVector` → [`BlackPaint`] (бриф S1-54, Т14): шаг есть, если
-/// действующее значение хотя бы одного — `true`. Пороги — последние `-dBlackThresholdL`,
-/// `-dBlackThresholdC`, без них 90 и 3 (`U`, замер §2); источники — [`profiles`], их
-/// выходной профиль — P Т9. До шага — отказ ключей управления цветом и, без перевода
-/// (`converting`), проверка пространства профилей: при переводе `-sDefault*Profile` проверил
-/// [`colors`], P — `run` (`transform.destination`), а шаг с целью серого и RGB отказывает
-/// `run` (`transform.not_ready`, бриф S1-72 П4, п. 3).
+/// `-dBlackText`, `-dBlackVector` → [`BlackPaint`] (brief S1-54, T14): the step exists if the
+/// effective value of at least one is `true`. Thresholds are the last `-dBlackThresholdL`,
+/// `-dBlackThresholdC`, without them 90 and 3 (`U`, measurement §2); sources are [`profiles`],
+/// their output profile is P T9. Before the step — the refusal of colour management keys and,
+/// without conversion (`converting`), the check of the profile space: under conversion
+/// `-sDefault*Profile` was checked by [`colors`], P — `run` (`transform.destination`), while the
+/// step with a gray and RGB target refuses `run` (`transform.not_ready`, brief S1-72 P4, item 3).
 pub(crate) fn black(switches: &[Switch], converting: bool) -> Result<Option<BlackPaint>, CliError> {
     let on = |name: &str| last(switches, name).is_some_and(|s| s.value == Value::Bool(true));
     let (text, vector) = (on("BlackText"), on("BlackVector"));
     if !text && !vector {
         return Ok(None);
     }
-    // `KPreserve` — только действующее (последнее) значение, как у плана.
+    // `KPreserve` — only the effective (last) value, as in the plan.
     let kpreserve = last(switches, "KPreserve");
     for switch in switches
         .iter()
@@ -211,8 +213,8 @@ pub(crate) fn black(switches: &[Switch], converting: bool) -> Result<Option<Blac
             ));
         }
     }
-    // Файл и `acsp` проверяет `gs::exec::run` на любом устройстве, пространство на
-    // `pdfwrite` — нет: чужое сделало бы объекты «вне класса» молча.
+    // The file and `acsp` are checked by `gs::exec::run` on any device, the space on
+    // `pdfwrite` is not: a foreign one would silently make objects 'out of class'.
     for switch in switches
         .iter()
         .filter(|s| !converting && PROFILES.contains(&s.name.as_str()))
@@ -235,9 +237,10 @@ pub(crate) fn black(switches: &[Switch], converting: bool) -> Result<Option<Blac
     }))
 }
 
-/// Ключ, который при `-dBlackText`/`-dBlackVector` — отказ: общая строка «colour
-/// management» без профилей, `-sICCProfilesDir` (gs ищет в ней имена профилей, мы — от
-/// текущей папки), `-dKPreserve=1` и `=2`. Тихое отличие хуже отказа (S1-47 Р8).
+/// A key that is a refusal with `-dBlackText`/`-dBlackVector`: the common line 'colour
+/// management' without profiles, `-sICCProfilesDir` (gs looks for profile names in it, we from
+/// the current folder), `-dKPreserve=1` and `=2`. A silent difference is worse than a refusal
+/// (S1-47 R8).
 fn refused_with_black(switch: &Switch) -> bool {
     let name = switch.name.as_str();
     COLOUR_MANAGEMENT.contains(&name)
@@ -245,7 +248,7 @@ fn refused_with_black(switch: &Switch) -> bool {
         || (name == "KPreserve" && matches!(switch.value.int(), Some(1 | 2)))
 }
 
-/// Число порога: целое или дробное (иные значения таблица ключей не пропускает).
+/// A threshold number: integer or fractional (other values the key table does not let through).
 fn number(value: &Value) -> Option<f64> {
     match value {
         Value::Int(n) => Some(*n as f64),
@@ -254,8 +257,8 @@ fn number(value: &Value) -> Option<f64> {
     }
 }
 
-/// Байты файла последнего ключа профиля `name`; ключа нет — `None`. Путь — как в строке,
-/// от текущей папки; ошибка чтения — `profile.read`.
+/// The bytes of the file of the last profile key `name`; no key — `None`. The path is as in the
+/// line, from the current folder; a read error is `profile.read`.
 fn read(switches: &[Switch], name: &str) -> Result<Option<Arc<[u8]>>, CliError> {
     let Some(switch) = last(switches, name) else {
         return Ok(None);
@@ -289,8 +292,8 @@ pub fn profiles(switches: &[Switch]) -> Result<Arc<ifpdf_color::Profiles>, CliEr
     )))
 }
 
-/// `-dPreserveSeparation=false`, `-dPreserveDeviceN=false` (S1-52 «П1д–П3», decision 7;
-/// ruling 5b; `measurements.md`, «Step 0.4»): with a conversion strategy the inks step
+/// `-dPreserveSeparation=false`, `-dPreserveDeviceN=false` (S1-52 'P1d–P3', decision 7;
+/// ruling 5b; `measurements.md`, 'Step 0.4'): with a conversion strategy the inks step
 /// converts spots of the named kinds whose alternate is the Device space of the strategy,
 /// as gs does; other spots stay. Without a strategy gs writes spots as DeviceRGB, which the
 /// engine does not do: `switch.unsupported`. Values: the last of each key.
@@ -346,8 +349,8 @@ pub fn colors(switches: &[Switch]) -> Result<Option<ColorTarget>, CliError> {
             ));
         }
     }
-    // Файл и `acsp` проверяет `gs::exec::run`, пространство на `pdfwrite` — нет: чужое
-    // сделало бы источник другого N молча (как у [`black`]).
+    // The file and `acsp` are checked by `gs::exec::run`, the space on `pdfwrite` is not: a foreign
+    // one would silently make a source of another N (as for [`black`]).
     for switch in switches
         .iter()
         .filter(|s| PROFILES[..3].contains(&s.name.as_str()))
@@ -366,7 +369,7 @@ pub fn colors(switches: &[Switch]) -> Result<Option<ColorTarget>, CliError> {
         match model {
             Model::Gray => b.gray,
             Model::Rgb => b.rgb,
-            // `=CMYK` (S1-52 «П1д–П3», decision 7): the output profile, S1-47 Р5.
+            // `=CMYK` (S1-52 'P1d–P3', decision 7): the output profile, S1-47 R5.
             Model::Cmyk => b.output,
         },
     )?;
@@ -407,21 +410,21 @@ pub fn colors(switches: &[Switch]) -> Result<Option<ColorTarget>, CliError> {
             Blend::Replace
         },
     );
-    // Р7: при сером и RGB поле без действия.
+    // R7: with gray and RGB the field has no action.
     target.overprint = Overprint::Gs;
     target.output_intent = Some(OutputIntentRule::Drop);
     target.image_encode = Some(ImageEncode::Flate);
-    // В2: записи аннотаций не трогаются, как gs 10.08.0.
+    // V2: annotation records are not touched, as in gs 10.08.0.
     target.annotation_colors = false;
-    // Р10: опознанные заявки CLI снимает до правок (`guard::converted`), неопознанные —
-    // отказ `run`.
+    // R10: recognized CLI claims are dropped before edits (`guard::converted`), unrecognized ones
+    // are a `run` refusal.
     target.claims_guarded = true;
     Ok(Some(target))
 }
 
-/// Причина отказа ключа `switch` при переводе (бриф S1-72 П4, п. 3; S1-52 «П1д–П3»,
-/// decision 7: all three models, the caller names the strategy before the text); `None` —
-/// ключ не отказ. `-dUseFastColor` — по последнему значению. `-dKPreserve` is not refused
+/// The cause of refusal of the key `switch` under conversion (brief S1-72 P4, item 3; S1-52
+/// 'P1d–P3', decision 7: all three models, the caller names the strategy before the text); `None` —
+/// the key is not a refusal. `-dUseFastColor` — by the last value. `-dKPreserve` is not refused
 /// here: at `=CMYK` [`colors`] maps it to the lcms modes (brief S1-54-Ch3b, decision 8).
 fn refused_with_conversion(switches: &[Switch], switch: &Switch) -> Option<&'static str> {
     let name = switch.name.as_str();
@@ -440,8 +443,8 @@ fn refused_with_conversion(switches: &[Switch], switch: &Switch) -> Option<&'sta
     }
 }
 
-/// Код `ifpdf-transform` как `&'static str`: константа [`code`] при совпадении, иначе
-/// утечка строки (процесс завершается после записи или ошибки).
+/// The `ifpdf-transform` code as `&'static str`: the constant [`code`] on a match, otherwise
+/// a string leak (the process ends after the write or an error).
 fn static_code(c: &str) -> &'static str {
     const CODES: [&str; 10] = [
         code::NOT_READY,
@@ -496,7 +499,7 @@ pub fn embed(doc: &mut Document, plan: &Plan, label: &str) -> Result<Vec<String>
     if all.is_some_and(|s| s.value == Value::Bool(false)) {
         lines.push(EMBED_ALL_FALSE.to_owned());
     }
-    // `-dSubsetFonts=false` при встраивании — «не применяется» (Р4): пишется подмножество.
+    // `-dSubsetFonts=false` at embedding — 'not applied' (R4): a subset is written.
     if let Some(subset) = last("SubsetFonts").filter(|s| s.value == Value::Bool(false)) {
         let hint = match keys::find(subset) {
             keys::Found::Row(key) => key.hint,
@@ -518,18 +521,18 @@ pub fn embed(doc: &mut Document, plan: &Plan, label: &str) -> Result<Vec<String>
         };
         CliError::new(code, format!("{label}: {e}"))
     })?;
-    // `FontFile2` — PDF 1.1, `ToUnicode` — PDF 1.2 (ISO 32000-2, табл. 120, 109; Р5).
+    // `FontFile2` — PDF 1.1, `ToUnicode` — PDF 1.2 (ISO 32000-2, Table 120, 109; R5).
     doc.require_version(Version { major: 1, minor: 2 });
     Ok(lines)
 }
 
-/// Строка Р6 при последнем `-dEmbedAllFonts=false`.
+/// The R6 line at the last `-dEmbedAllFonts=false`.
 const EMBED_ALL_FALSE: &str = "Warning: pdfwrite.embed_all_fonts: -dEmbedAllFonts=false: on PDF \
      input substitutes are embedded as with true, as gs does; -dEmbedSubstituteFonts=false \
      keeps them unembedded";
 
-/// Строки отчёта встраивания (Р6) в порядке строк таблицы; имена встроенных — `/BaseFont`
-/// до записи (после неё — с тегом подмножества).
+/// Embedding report lines (R6) in table row order; the names of embedded ones are `/BaseFont`
+/// before the write (after it — with the subset tag).
 fn report_lines(doc: &Document, report: &Report, label: &str) -> Vec<String> {
     let font = |id: ObjId| base_font(doc, id);
     let mut lines = Vec::new();
@@ -573,8 +576,8 @@ fn report_lines(doc: &Document, report: &Report, label: &str) -> Vec<String> {
     lines
 }
 
-/// `/BaseFont` словаря шрифта для текста: печатные ASCII, кроме `#`, — как есть, прочие
-/// байты — `#xx` (как `Kept::name`); нет имени — `?`.
+/// `/BaseFont` of a font dictionary for the text: printable ASCII except `#` as is, other
+/// bytes `#xx` (as `Kept::name`); no name — `?`.
 fn base_font(doc: &Document, id: ObjId) -> String {
     let parsed = doc.get(id).ok().flatten();
     let dict = parsed.as_deref().and_then(|p| match &p.body {
@@ -610,7 +613,7 @@ pub struct PdfaKeys {
     pub layout: ifpdf_model::Layout,
 }
 
-/// Code of the warning on an unrecognised `-dPDFACompatibilityPolicy`.
+/// Code of the warning on an unrecognized `-dPDFACompatibilityPolicy`.
 pub const PDFA_POLICY: &str = "pdfa.policy";
 
 /// `-dPDFA` and `-dPDFACompatibilityPolicy` (the last value of each before the first

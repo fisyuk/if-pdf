@@ -1,9 +1,8 @@
-//! Эталон замены плашки процессом (бриф S1-43, Р10, шаг 2.2): опция рендера
-//! `unavailable` — краски нет на устройстве. Отношения: пустой список — пластины прежние
-//! побайтно; Separation и DeviceN — как двойник, где тот же цвет нарисован в запасном
-//! пространстве; NChannel — по компонентам со смешением Р9. Сверка с gs
-//! `-dMaxSpots=0` — `method/gs_maxspots.py`; the dump test that fed it is deleted
-//! (S1-81-P5, audit B10).
+//! Reference for replacing a spot ink with process (brief S1-43, R10, step 2.2): the render option
+//! `unavailable` — the ink is not on the device. Relations: an empty list — the plates as before
+//! byte for byte; Separation and DeviceN — as a twin where the same colour is painted in the
+//! alternate space; NChannel — by components with the R9 mixing. Comparison with gs `-dMaxSpots=0`
+//! — `method/gs_maxspots.py`; the dump test that fed it is deleted (S1-81-P5, audit B10).
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
 mod support;
@@ -11,9 +10,10 @@ mod support;
 use common::{Doc, Page, stream};
 use support::*;
 
-/// Фон: Magenta 100 % без наложения.
+/// Background: Magenta 100 % without overprint.
 const BACK: &str = "0 1 0 0 k 0 0 100 100 re f\n";
-/// Тон 1 в запасном: (0,8 0 0,4 0,2) — нулевая Magenta над фоном M 100 % (В1, ревьюер М9).
+/// Tint 1 in the alternate: (0.8 0 0.4 0.2) — a zero Magenta over a background M 100 % (V1,
+/// reviewer M9).
 const X: &str = "[/Separation /X /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0.8 0 0.4 0.2] /N 1>>]";
 const Y: &str = "[/Separation /Y /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0.3 0.9 0] /N 1>>]";
 const GS: &str = "/ExtGState <</OP <</OP true /op true /OPM 1>>>>";
@@ -22,7 +22,7 @@ fn page(body: &str, resources: &str) -> Page {
     Page::new(format!("{BACK}{body}").as_bytes(), resources).extra(" /MediaBox [0 0 100 100]")
 }
 
-/// Страница В1: заливка тоном 0,5, обводка тоном 1, начальный цвет после `cs` (тон 1).
+/// Page V1: a fill at tint 0.5, a stroke at tint 1, the initial colour after `cs` (tint 1).
 fn b1(op: bool) -> Page {
     let gs = if op { "/OP gs " } else { "" };
     page(
@@ -33,7 +33,7 @@ fn b1(op: bool) -> Page {
     )
 }
 
-/// Двойник В1: тот же цвет в DeviceCMYK.
+/// Twin V1: the same colour in DeviceCMYK.
 fn b1_twin(op: bool) -> Page {
     let gs = if op { "/OP gs " } else { "" };
     page(
@@ -44,9 +44,9 @@ fn b1_twin(op: bool) -> Page {
     )
 }
 
-/// В2: запасные Lab, DeviceRGB, DeviceGray (тон 1). Имена ресурсов не `/L`, `/R`, `/G`:
-/// `/G` — сокращение DeviceGray встроенного изображения, gs 10.08.0 на `/G cs` пишет «used
-/// inline colour space inappropriately» и квадрат не рисует (шаг 2.3).
+/// V2: alternates Lab, DeviceRGB, DeviceGray (tint 1). The resource names are not `/L`, `/R`, `/G`:
+/// `/G` is the abbreviation of DeviceGray of an inline image, gs 10.08.0 on `/G cs` writes 'used
+/// inline colour space inappropriately' and does not paint the square (step 2.3).
 fn b2() -> Page {
     page(
         "/La cs 1 scn 5 5 25 25 re f /Rg cs 1 scn 35 5 25 25 re f /Gy cs 1 scn 65 5 25 25 re f",
@@ -64,7 +64,7 @@ fn b2_twin() -> Page {
     )
 }
 
-/// В3: DeviceN `[/X /Y]` и `[/X /Cyan]` — целиком через запасное.
+/// V3: DeviceN `[/X /Y]` and `[/X /Cyan]` — as a whole through the alternate.
 fn b3() -> Page {
     page(
         "/D cs 0.5 0.7 scn 10 10 30 30 re f /C cs 0.6 0.3 scn 60 60 30 30 re f",
@@ -73,7 +73,7 @@ fn b3() -> Page {
     )
 }
 
-/// В4: NChannel `[/X /Cyan]` с записью X, без неё и NChannel `[/X /Y]`.
+/// V4: NChannel `[/X /Cyan]` with a record of X, without it, and NChannel `[/X /Y]`.
 fn b4() -> Page {
     page(
         &format!(
@@ -130,19 +130,19 @@ fn separation_equals_alternate_twin() {
     let reference = plates_device(&input, &["X"]);
     assert_eq!(names(&reference)[0], ["Cyan", "Magenta", "Yellow", "Black"]);
     let twin = plates(&twin);
-    assert_eq!(reference[0], twin[0], "В1 без наложения");
-    // Под OP через запасное рисуются все четыре процессные (табл. 148): нулевая Magenta
-    // выбивает фон — как двойник без наложения.
-    assert_eq!(reference[1], twin[1], "В1 под OP OPM 1");
-    assert_eq!(reference[2], twin[2], "В2");
+    assert_eq!(reference[0], twin[0], "V1 without overprint");
+    // Under OP through the alternate all four process inks are painted (Table 148): a zero Magenta
+    // knocks out the background — as a twin without overprint.
+    assert_eq!(reference[1], twin[1], "V1 under OP OPM 1");
+    assert_eq!(reference[2], twin[2], "V2");
 }
 
 #[test]
 fn device_n_whole_alternate() {
     let input = doc(vec![b3()]);
     let reference = plates_device(&input, &["X"]);
-    // Y есть на устройстве, но DeviceN [/X /Y] целиком в запасном (§8.6.6.5): пластина Y
-    // остаётся (регистрация), на ней пусто.
+    // Y is on the device, but DeviceN [/X /Y] as a whole in the alternate (§8.6.6.5): the Y plate
+    // stays (registration), empty on it.
     let full = plates_device(&input, &["X", "Y"]);
     assert_eq!(reference[0].get(..4), full[0].get(..4));
     assert_eq!(
@@ -151,7 +151,7 @@ fn device_n_whole_alternate() {
     );
     assert!(
         reference[0][4].1.iter().all(|&v| v == 0),
-        "на пластине Y пусто"
+        "the Y plate is empty"
     );
 }
 
@@ -163,7 +163,7 @@ fn nchannel_by_components() {
         let plane = reference[0]
             .iter()
             .find(|(n, _)| n == name)
-            .unwrap_or_else(|| panic!("пластина {name}"));
+            .unwrap_or_else(|| panic!("plate {name}"));
         plane.1[(99 - y) * 100 + x]
     };
     // N: X 0,5 → (0,4 0 0,2 0,1), Cyan 0,3; C = 1 − 0,7·0,6 = 0,58.
@@ -171,25 +171,30 @@ fn nchannel_by_components() {
     assert!(at("Cyan", 15, 15).abs_diff(expect(0.58)) <= 1);
     assert!(at("Yellow", 15, 15).abs_diff(expect(0.2)) <= 1);
     assert!(at("Black", 15, 15).abs_diff(expect(0.1)) <= 1);
-    assert_eq!(at("Magenta", 15, 15), 0, "без наложения M выбита");
-    // M: записи X нет — целиком через запасное: функция 101 (x, c) → (min(1, 0,8x + c) 0 0,4x 0,2x).
+    assert_eq!(
+        at("Magenta", 15, 15),
+        0,
+        "without overprint M is knocked out"
+    );
+    // M: there is no record of X — as a whole through the alternate: function 101 (x, c) → (min(1,
+    // 0.8x + c) 0 0.4x 0.2x).
     assert!(at("Cyan", 45, 15).abs_diff(expect(0.7)) <= 1);
-    // P: [/X /Y], Y на устройстве — пластина Y тоном 0,7, X — через запись `/Colorants`.
+    // P: [/X /Y], Y on the device — the Y plate at tint 0.7, X — through the `/Colorants` record.
     assert!(at("Y", 75, 15).abs_diff(expect(0.7)) <= 1);
     assert!(at("Cyan", 75, 15).abs_diff(expect(0.4)) <= 1);
     assert_eq!(at("Magenta", 75, 15), 0);
-    // Под OP: процессные рисуются, плашки сохранены (табл. 148); X 1 → (0,8 0 0,4 0,2),
-    // Cyan 0,2: C = 1 − 0,2·0,8 = 0,84; M выбита (рисуются все четыре процессные).
+    // Under OP: process inks are painted, spot inks kept (Table 148); X 1 → (0.8 0 0.4 0.2), Cyan
+    // 0.2: C = 1 − 0.2·0.8 = 0.84; M is knocked out (all four process inks are painted).
     assert!(at("Cyan", 15, 70).abs_diff(expect(0.84)) <= 1);
     assert_eq!(at("Magenta", 15, 70), 0);
 }
 
-/// Порог пластин у шейдингов — наш рендер против нашего (ревью диффа посадки 2, Б-М5: замер
-/// ревьюера — до 3–4 уровней); порог класса «плавный цвет» 13 (S1-19, решение 2026-11-28) — для
-/// сверки с gs, здесь он пропустил бы ошибку выборки.
+/// The plate threshold for shadings — our renderer against ours (diff review of part 2, B-M5: the
+/// reviewer's measurement — up to 3–4 levels); the threshold 13 of the 'smooth colour' class
+/// (S1-19, decision 2026-11-28) is for comparison with gs, here it would miss a sampling error.
 const SMOOTH: u8 = 4;
 
-/// Осевой шейдинг во всю страницу (причина А Г1, `method/g1_causes.py syn` `a_nchannel`).
+/// An axial shading over the whole page (cause A G1, `method/g1_causes.py syn` `a_nchannel`).
 fn axial_page(space: &str, function: &str) -> Page {
     page(
         "q 0 0 100 100 re W n /Sh sh Q",
@@ -200,10 +205,11 @@ fn axial_page(space: &str, function: &str) -> Page {
     )
 }
 
-/// Шейдинг в NChannel с недоступной краской (причина А Г1): смешение Р9 нелинейно по t,
-/// эталон проверяет линейность в уровнях пластин, как у запасного. X тоном x — (0,5x 0 x 0),
-/// Cyan тоном c; t ↦ (x, c) = (1 − t, t): C = 1 − (1 − 0,5x)(1 − c) = 0,5 + 0,5t², Y = 1 − t.
-/// Двойник — тот же шейдинг в DeviceCMYK с функцией типа 4, считающей смешение (объект 103).
+/// A shading in an NChannel with an unavailable ink (cause A G1): the R9 mixing is nonlinear in t,
+/// the reference checks linearity in plate levels, as for the alternate. X at tint x — (0.5x 0 x
+/// 0), Cyan at tint c; t ↦ (x, c) = (1 − t, t): C = 1 − (1 − 0.5x)(1 − c) = 0.5 + 0.5t², Y = 1 − t.
+/// The twin — the same shading in DeviceCMYK with a type 4 function that computes the mixing
+/// (object 103).
 #[test]
 fn nchannel_shading_mix_not_linear() {
     let nchannel = "[/DeviceN [/X /Cyan] /DeviceCMYK 102 0 R <</Subtype /NChannel /Colorants \
@@ -242,9 +248,12 @@ fn nchannel_shading_mix_not_linear() {
             most = most.max(a.abs_diff(*b));
         }
     }
-    assert!(most <= SMOOTH, "эталон против двойника: разница до {most}");
-    // Ожидание по формуле в середине строки (t ≈ 0,5): C = 0,5 + 0,5t²; по прямой между
-    // концами (0,5 и 1) было бы 0,75.
+    assert!(
+        most <= SMOOTH,
+        "reference against twin: difference up to {most}"
+    );
+    // The expectation by the formula in the middle of the row (t ≈ 0.5): C = 0.5 + 0.5t²; by the
+    // straight line between the ends (0.5 and 1) it would be 0.75.
     let cyan = &reference[0][0].1;
     let t = 50.5 / 100.0;
     let want = ((0.5 + 0.5 * t * t) * 255.0f32).round() as u8;

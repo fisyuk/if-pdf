@@ -1,7 +1,7 @@
-//! `pdfwrite -dNoOutputFonts` (бриф S1-55, П5): текст в кривые в режиме gs, последнее
-//! значение ключа, ключ после входа, отказ перевода, предупреждения `Report`, `%d`.
-//! Входы — синтетика `ifpdf-text-paths` (`cases.pdf`, страница случая — по `cases.txt`;
-//! `unembedded.pdf`). Нетронутые объекты проверяет `ifpdf-text-paths` (`synthetic`).
+//! `pdfwrite -dNoOutputFonts` (brief S1-55, P5): text to outlines in gs mode, the last
+//! value of the key, a key after an input, a conversion refusal, `Report` warnings, `%d`.
+//! Inputs are the `ifpdf-text-paths` synthetics (`cases.pdf`, the case page by `cases.txt`;
+//! `unembedded.pdf`). Untouched objects are checked by `ifpdf-text-paths` (`synthetic`).
 
 mod common;
 
@@ -14,15 +14,15 @@ use ifpdf_cos::Entry as XrefEntry;
 use ifpdf_model::{Body, Document, ObjId, Object, Put, SaveOptions};
 use ifpdf_text_paths::{Invisible, TextPaths, Unembedded};
 
-/// Итог запуска в процессе.
+/// The outcome of an in-process run.
 struct Ran {
     code: i32,
     err: String,
 }
 
-/// `gs -q -sDEVICE=pdfwrite …` в процессе; `{d}` в аргументах — папка теста.
+/// `gs -q -sDEVICE=pdfwrite …` in process; `{d}` in the arguments is the test folder.
 fn pdfwrite(d: &Path, args: &[&str]) -> Ran {
-    let dir = d.to_str().expect("путь UTF-8");
+    let dir = d.to_str().expect("UTF-8 path");
     let mut all: Vec<OsString> = vec!["-q".into(), "-sDEVICE=pdfwrite".into()];
     all.extend(args.iter().map(|a| OsString::from(a.replace("{d}", dir))));
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -49,8 +49,8 @@ fn read(d: &Path, name: &str) -> Vec<u8> {
     std::fs::read(d.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-/// Первая и последняя страницы случая `name` по порядку строк `cases.txt` (страницы —
-/// подряд, как пишет скрипт фикстуры).
+/// The first and last pages of the case `name` by the line order of `cases.txt` (pages in a row,
+/// as the fixture script writes).
 fn pages(name: &str) -> (usize, usize) {
     let text = std::fs::read_to_string(fixture("cases.txt")).expect("cases.txt");
     let mut first = 1;
@@ -59,25 +59,25 @@ fn pages(name: &str) -> (usize, usize) {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
     {
         let mut parts = line.splitn(3, '|');
-        let case = parts.next().expect("имя");
-        let count: usize = parts.next().expect("страниц").parse().expect("число");
+        let case = parts.next().expect("name");
+        let count: usize = parts.next().expect("pages").parse().expect("number");
         if case == name {
             return (first, first + count - 1);
         }
         first += count;
     }
-    panic!("нет случая {name}");
+    panic!("no case {name}");
 }
 
-/// Ключи выбора страниц случая.
+/// Page selection keys of the case.
 fn select(name: &str) -> [String; 2] {
     let (first, last) = pages(name);
     [format!("-dFirstPage={first}"), format!("-dLastPage={last}")]
 }
 
-/// `cases.pdf` без `/AcroForm` каталога — в `{d}/cases.pdf`. `/AcroForm` держит виджет
-/// случая `annot-shared` (вид `/D` с текстом — неисполненный держатель, Р7): с ним шрифт
-/// виджета остаётся достижимым в выходе любой страницы (как `only` тестов
+/// `cases.pdf` without the catalog `/AcroForm` — in `{d}/cases.pdf`. `/AcroForm` holds the widget
+/// of the case `annot-shared` (an appearance `/D` with text — an unexecuted holder, R7): with it
+/// the font of the widget stays reachable in the output of any page (as `only` of the tests of
 /// `ifpdf-text-paths`).
 fn cases(d: &Path) {
     let bytes = std::fs::read(fixture("cases.pdf")).expect("cases.pdf");
@@ -96,12 +96,12 @@ fn cases(d: &Path) {
             Ok(())
         })
     })
-    .expect("правка каталога");
-    let saved = doc.save(&SaveOptions::default()).expect("запись");
-    std::fs::write(d.join("cases.pdf"), saved.bytes.as_ref()).expect("вход");
+    .expect("catalog edit");
+    let saved = doc.save(&SaveOptions::default()).expect("record");
+    std::fs::write(d.join("cases.pdf"), saved.bytes.as_ref()).expect("input");
 }
 
-/// Словари шрифтов в значении (вглубь): `/Type /Font`, `/FontDescriptor`, `/FontFile*`.
+/// Font dictionaries in the value (deep): `/Type /Font`, `/FontDescriptor`, `/FontFile*`.
 fn walk(o: &Object, fonts: &mut usize) {
     match o {
         Object::Array(a) => a.iter().for_each(|v| walk(v, fonts)),
@@ -119,11 +119,12 @@ fn walk(o: &Object, fonts: &mut usize) {
     }
 }
 
-/// Шрифты выхода по объектам `ifpdf_model`: словари `/Type /Font`, `/FontDescriptor`,
-/// словари со ссылкой `/FontFile*` и потоки программ шрифтов (прямые словари — тоже).
+/// Output fonts by `ifpdf_model` objects: the dictionaries `/Type /Font`, `/FontDescriptor`,
+/// dictionaries with a `/FontFile*` reference and the font program streams (direct dictionaries
+/// too).
 fn fonts(bytes: &[u8]) -> usize {
     let doc = open(bytes);
-    let file = doc.store().file().expect("файл");
+    let file = doc.store().file().expect("file");
     let mut count = 0;
     for (&number, entry) in &file.index().entries {
         let id = match entry {
@@ -131,7 +132,7 @@ fn fonts(bytes: &[u8]) -> usize {
             XrefEntry::Packed { .. } => ObjId::new(number, 0),
             _ => continue,
         };
-        let Some(parsed) = doc.get(id).expect("объект") else {
+        let Some(parsed) = doc.get(id).expect("object") else {
             continue;
         };
         match &parsed.body {
@@ -152,7 +153,7 @@ fn fonts(bytes: &[u8]) -> usize {
     count
 }
 
-/// Выход `pdfwrite` страниц случая `case` с ключами `keys`: код 0, байты файла.
+/// The `pdfwrite` output of the pages of case `case` with the keys `keys`: code 0, the file bytes.
 fn out(d: &Path, case: &str, keys: &[&str]) -> Vec<u8> {
     let [first, last] = select(case);
     let mut args: Vec<&str> = keys.to_vec();
@@ -169,26 +170,26 @@ fn out(d: &Path, case: &str, keys: &[&str]) -> Vec<u8> {
     read(d, "o.pdf")
 }
 
-/// Пластины `ifpdf-render` страницы 1 документа, 72 dpi.
+/// The `ifpdf-render` plates of page 1 of the document, 72 dpi.
 fn plates_72(doc: &Document) -> ifpdf_render::Plates {
     let mut options = ifpdf_render::Options::default();
     options.dpi = 72;
-    let page = doc.page(1).expect("страница").expect("читается");
+    let page = doc.page(1).expect("page").expect("readable");
     ifpdf_render::render(doc, &page, &options)
-        .expect("рендер")
+        .expect("render")
         .plates
 }
 
-/// `fill`: код 0, шрифтов нет; пластины выхода равны пластинам `ifpdf_text_paths::run` в
-/// режиме gs на выходе без ключа той же страницы (два пути к одному ответу).
+/// `fill`: code 0, no fonts; the output plates equal the plates of `ifpdf_text_paths::run` in
+/// gs mode on the output without the key of the same page (two paths to one answer).
 #[test]
 fn fill() {
     let d = dir("s155-fill");
     cases(&d);
     let plain = out(&d, "fill", &[]);
-    assert!(fonts(&plain) > 0, "без ключа шрифт остаётся");
+    assert!(fonts(&plain) > 0, "without the key the font stays");
     let outlined = out(&d, "fill", &["-dNoOutputFonts"]);
-    assert_eq!(fonts(&outlined), 0, "шрифты в выходе");
+    assert_eq!(fonts(&outlined), 0, "fonts in the output");
     let mut doc = open(&plain);
     let plan = TextPaths {
         invisible: Some(Invisible::Drop),
@@ -196,23 +197,23 @@ fn fill() {
         modified: None,
     };
     ifpdf_text_paths::run(&mut doc, &plan, &ifpdf_text_paths::Limits::default())
-        .expect("перевод библиотекой");
+        .expect("conversion by the library");
     assert!(
         plates_72(&open(&outlined)) == plates_72(&doc),
-        "пластины выхода CLI и run библиотеки расходятся"
+        "the plates of the CLI output and of the library run diverge"
     );
 }
 
-/// `invisible`: режим 3 удаляется (`Invisible::Drop`), код 0.
+/// `invisible`: mode 3 is removed (`Invisible::Drop`), code 0.
 #[test]
 fn invisible() {
     let d = dir("s155-invisible");
     cases(&d);
     let outlined = out(&d, "invisible", &["-dNoOutputFonts"]);
-    assert_eq!(fonts(&outlined), 0, "шрифты в выходе");
+    assert_eq!(fonts(&outlined), 0, "fonts in the output");
 }
 
-/// `t3-hidden` (Т16): отказ перевода — код 1, один код в строке, файла нет.
+/// `t3-hidden` (T16): a conversion refusal — code 1, one code in the line, no file.
 #[test]
 fn refused_t3_hidden() {
     let d = dir("s155-t3-hidden");
@@ -230,23 +231,23 @@ fn refused_t3_hidden() {
         ],
     );
     assert_eq!(r.code, 1, "{}", r.err);
-    // Раньше ошибки — только строки `Warning:` выбора страниц (`edit.page_widgets`).
+    // Earlier the errors were only `Warning:` lines of the page selection (`edit.page_widgets`).
     let line = r
         .err
         .lines()
         .find(|l| !l.starts_with("Warning: "))
-        .expect("строка ошибки");
+        .expect("error line");
     assert!(
         line.starts_with("Error: transform.text_not_ready: "),
         "{}",
         r.err
     );
     assert_eq!(line.matches("transform.").count(), 1, "{line}");
-    assert!(line.contains("/cases.pdf: "), "метка входа: {line}");
-    assert!(!d.join("o.pdf").exists(), "файл записан");
+    assert!(line.contains("/cases.pdf: "), "input label: {line}");
+    assert!(!d.join("o.pdf").exists(), "file written");
 }
 
-/// Повтор ключа на `fill`: действует последнее значение (`measurements.md`, «Посадка 5»).
+/// A key repeat on `fill`: the last value applies (`measurements.md`, 'Part 5').
 #[test]
 fn last_value() {
     let d = dir("s155-last");
@@ -259,7 +260,10 @@ fn last_value() {
         &["-dNoOutputFonts", "-dNoOutputFonts=false"],
         &["-dNoOutputFonts=true", "-dNoOutputFonts=false"],
     ] {
-        assert!(out(&d, "fill", keys) == plain, "{keys:?}: не как без ключа");
+        assert!(
+            out(&d, "fill", keys) == plain,
+            "{keys:?}: not as without the key"
+        );
     }
     for keys in [
         &["-dNoOutputFonts", "-dNoOutputFonts"][..],
@@ -268,13 +272,13 @@ fn last_value() {
     ] {
         assert!(
             out(&d, "fill", keys) == outlined,
-            "{keys:?}: не как с ключом"
+            "{keys:?}: not as with the key"
         );
     }
 }
 
-/// `-dNoOutputFonts` после первого входа не применяется (бриф П6б, п. 1 (а)): код 0,
-/// `switch.ignored`, выход побайтно как без ключа.
+/// `-dNoOutputFonts` after the first input is not applied (brief P6b, item 1 (a)): code 0,
+/// `switch.ignored`, the output byte for byte as without the key.
 #[test]
 fn after_input() {
     let d = dir("s155-after");
@@ -296,14 +300,17 @@ fn after_input() {
         r.err
     );
     assert_eq!(r.err.matches("switch.ignored").count(), 1, "{}", r.err);
-    assert!(read(&d, "o.pdf") == want, "выход не как без ключа");
+    assert!(
+        read(&d, "o.pdf") == want,
+        "the output is not as without the key"
+    );
 }
 
-/// `unembedded.pdf`: код 0, предупреждение подстановки; два вызова `run` — одни байты.
+/// `unembedded.pdf`: code 0, a substitution warning; two calls of `run` — the same bytes.
 #[test]
 fn unembedded() {
     let d = dir("s155-unembedded");
-    std::fs::copy(fixture("unembedded.pdf"), d.join("u.pdf")).expect("вход");
+    std::fs::copy(fixture("unembedded.pdf"), d.join("u.pdf")).expect("input");
     let mut runs = Vec::new();
     for name in ["a.pdf", "b.pdf"] {
         let target = format!("{{d}}/{name}");
@@ -319,12 +326,12 @@ fn unembedded() {
         );
         runs.push(read(&d, name));
     }
-    assert!(runs[0] == runs[1], "два вызова — разные байты");
-    assert_eq!(fonts(&runs[0]), 0, "шрифты в выходе");
+    assert!(runs[0] == runs[1], "two calls — different bytes");
+    assert_eq!(fonts(&runs[0]), 0, "fonts in the output");
 }
 
-/// `shared-res` (две страницы, общий `/Resources`) с `%d`: `run` на документе каждого
-/// файла — в обоих шрифтов нет.
+/// `shared-res` (two pages, a common `/Resources`) with `%d`: `run` on the document of each
+/// file — there are no fonts in both.
 #[test]
 fn per_page() {
     let d = dir("s155-per-page");
@@ -343,7 +350,7 @@ fn per_page() {
     );
     assert_eq!(r.code, 0, "{}", r.err);
     for name in ["p1.pdf", "p2.pdf"] {
-        assert_eq!(fonts(&read(&d, name)), 0, "{name}: шрифты в выходе");
+        assert_eq!(fonts(&read(&d, name)), 0, "{name}: fonts in the output");
     }
     assert!(!d.join("p3.pdf").exists());
 }

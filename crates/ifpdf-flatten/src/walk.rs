@@ -1,23 +1,24 @@
-//! Обход объектов, достижимых со страницы или аннотации, и ключи прозрачности ISO 15930-4
-//! §6.16 в них (бриф S1-59, П1а, шаг 3; Т2): у `ExtGState` — `/CA`, `/ca` не 1, `/BM` не
-//! `Normal` и не `Compatible`, `/SMask` не `/None`; у изображения — `/SMask` не `/None`,
-//! `SMaskInData` не 0; у формы — `/Group` с `/S /Transparency`; у словаря аннотации —
-//! `/CA`, `/ca`, `/BM` (ISO 32000-2 табл. 166).
+//! Traversal of the objects reachable from a page or an annotation, and the ISO 15930-4 §6.16
+//! transparency keys in them (brief S1-59, P1a, step 3; T2): for `ExtGState` — `/CA`, `/ca` not 1,
+//! `/BM` neither `Normal` nor `Compatible`, `/SMask` not `/None`; for an image — `/SMask` not
+//! `/None`, `SMaskInData` not 0; for a form — `/Group` with `/S /Transparency`; for an annotation
+//! dictionary — `/CA`, `/ca`, `/BM` (ISO 32000-2 Table 166).
 //!
-//! Обход — ресурсы (`/ExtGState`, `/XObject`, `/Pattern`, `/Font`) вглубь: формы и их
-//! ресурсы, узоры (плиточный — `/Resources`, узор-шейдинг — `/ExtGState`, табл. 75),
-//! шрифты Type 3 (`/Resources`), шрифт `/Font` ExtGState, потоки `/AP` (`/N`, `/R`, `/D`,
-//! все состояния). Мягкая маска (`/SMask` ExtGState, изображения) не обходится: её ключ
-//! снимается. Тот же обход судит «по наличию» потоки вида, которые рендер не рисует (Т10):
-//! поток прозрачен, если обход находит в нём хоть одну правку.
+//! The traversal covers the resources (`/ExtGState`, `/XObject`, `/Pattern`, `/Font`) in depth:
+//! forms and their resources, patterns (tiling — `/Resources`, shading pattern — `/ExtGState`,
+//! Table 75), Type 3 fonts (`/Resources`), the `/Font` font of an ExtGState, `/AP` streams (`/N`,
+//! `/R`, `/D`, all states). A soft mask (`/SMask` of an ExtGState, of an image) is not traversed:
+//! its key is removed. The same traversal judges 'by presence' the appearance streams that the
+//! renderer does not draw (T10): a stream is transparent if the traversal finds at least one edit
+//! in it.
 //!
-//! Правка — место (держатель — косвенный объект, путь до прямого значения в нём), ключ и
-//! новое значение; объект правится на месте, номер тот же. Без рекурсии: очередь работ,
-//! каждое место с ролью — один раз; предел — элементов словарей (и пар словарей состояний
-//! `/AP`) на документ. Суждения «по наличию» одного документа делят один предел и
-//! пропускают места, уже пройденные чистым обходом ([`Walker::known`]): общее чистое
-//! поддерево обходится один раз. Объект по ссылке не копируется: из него берётся только
-//! нужное. Граница работы — 3 × `Limits::walk` (документация поля).
+//! An edit is a place (the holder — an indirect object, the path to a direct value in it), a key
+//! and a new value; the object is edited in place, the number stays. No recursion: a work queue,
+//! each place with a role — once; the limit — elements of dictionaries (and pairs of `/AP` state
+//! dictionaries) per document. The 'by presence' judgements of one document share one limit and
+//! skip the places already passed by a clean traversal ([`Walker::known`]): a common clean subtree
+//! is traversed once. An object by reference is not copied: only what is needed is taken from it.
+//! The work bound is 3 × `Limits::walk` (the field documentation).
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -25,30 +26,30 @@ use ifpdf_model::{Body, Dict, Document, Name, ObjId, Object, Parsed};
 
 use crate::error::{Error, LIMIT, NOT_READY};
 
-/// Шаг пути внутри косвенного объекта: ключ словаря (у потока — его словаря) или номер
-/// элемента массива.
+/// A path step inside an indirect object: a dictionary key (for a stream — of its dictionary) or an
+/// array element number.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Step {
     Key(Vec<u8>),
     Index(usize),
 }
 
-/// Что лежит в месте обхода.
+/// What lies in a traversal place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Role {
     Resources,
     ExtGState,
-    /// Элемент `/XObject`: изображение или форма по `/Subtype`.
+    /// An `/XObject` entry: an image or a form by `/Subtype`.
     XObject,
     Form,
     Pattern,
     Font,
-    /// Словарь аннотации: `/CA`, `/ca`, `/BM` и потоки `/AP`.
+    /// An annotation dictionary: `/CA`, `/ca`, `/BM` and the `/AP` streams.
     Annotation,
 }
 
-/// Правка ключа словаря в месте `path` держателя: `Some` — новое значение, `None` — ключ
-/// снимается.
+/// An edit of a dictionary key at place `path` of the holder: `Some` — the new value, `None` — the
+/// key is removed.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Change {
     pub(crate) path: Vec<Step>,
@@ -63,29 +64,30 @@ struct Item {
     path: Vec<Step>,
 }
 
-/// Место обхода: держатель, путь в нём, роль.
+/// A traversal place: the holder, the path in it, the role.
 pub(crate) type Place = (ObjId, Vec<Step>, Role);
 
-/// Обход с правками.
+/// Traversal with edits.
 pub(crate) struct Walker<'d> {
     doc: &'d Document,
-    /// Места этого обхода.
+    /// The places of this traversal.
     pub(crate) seen: BTreeSet<Place>,
-    /// Места, чьё поддерево уже пройдено без правок (прежние чистые обходы): пропускаются.
+    /// Places whose subtree has already been passed without edits (earlier clean traversals):
+    /// skipped.
     pub(crate) known: BTreeSet<Place>,
     queue: Vec<Item>,
     budget: usize,
     spent: usize,
-    /// Предел `Limits::walk` — для текста отказа (у суждений «по наличию» `budget` — его
-    /// остаток).
+    /// The limit `Limits::walk` — for the refusal text (for 'by presence' judgements `budget` is
+    /// its remainder).
     pub(crate) limit: usize,
-    /// Для суждения «по наличию»: обход кончается на первой правке.
+    /// For a 'by presence' judgement: the traversal ends at the first edit.
     first_only: bool,
-    /// Правки по держателям; внутри — в порядке находки.
+    /// Edits by holders; inside — in order of finding.
     pub(crate) changes: BTreeMap<ObjId, Vec<Change>>,
 }
 
-/// Число равно 1 (целое или вещественное).
+/// The number equals 1 (integer or real).
 fn is_one(value: &Object) -> bool {
     match value {
         Object::Int(1) => true,
@@ -98,7 +100,8 @@ fn is_name(value: &Object, name: &[u8]) -> bool {
     value.as_name() == Some(name)
 }
 
-/// Путь от тела объекта; `None` — пути нет. Поток: пустой путь — его словарь.
+/// The path from the object body; `None` — there is no path. A stream: an empty path is its
+/// dictionary.
 pub(crate) enum Target<'p> {
     Object(&'p Object),
     Stream(&'p Dict),
@@ -148,7 +151,7 @@ impl<'d> Walker<'d> {
         }
     }
 
-    /// Начало обхода: значение `role` в месте `path` объекта `holder`.
+    /// Start of the traversal: the value of `role` at place `path` of object `holder`.
     pub(crate) fn root(&mut self, role: Role, holder: ObjId, path: Vec<Step>) -> Result<(), Error> {
         let Some(parsed) = self.doc.get(holder)? else {
             return Ok(());
@@ -166,17 +169,17 @@ impl<'d> Walker<'d> {
         Ok(())
     }
 
-    /// Просмотрено элементов словарей.
+    /// Dictionary elements viewed.
     pub(crate) fn spent(&self) -> usize {
         self.spent
     }
 
-    /// Нашлась ли правка.
+    /// Whether an edit was found.
     pub(crate) fn found(&self) -> bool {
         !self.changes.is_empty()
     }
 
-    /// Обойти всё, что в очереди.
+    /// Traverse everything in the queue.
     pub(crate) fn run(&mut self) -> Result<(), Error> {
         while let Some(item) = self.queue.pop() {
             if self.first_only && self.found() {
@@ -196,7 +199,7 @@ impl<'d> Walker<'d> {
         Ok(())
     }
 
-    /// Текст отказа по пределу: какой счёт исчерпан (ревью диффа П1а, М5).
+    /// The refusal text on the limit: which count is exhausted (diff review of P1a, M5).
     fn exhausted(&self) -> String {
         let what = if self.first_only {
             "'by presence' judgement of appearance streams"
@@ -209,8 +212,8 @@ impl<'d> Walker<'d> {
         )
     }
 
-    /// Положить в очередь значение `value`, лежащее в `item` по шагу `step`: ссылка —
-    /// объект целиком, прямое — путь в том же держателе. Отсутствующий объект — нет.
+    /// Put into the queue the value `value` lying in `item` at step `step`: a reference — the whole
+    /// object, a direct one — a path in the same holder. A missing object — none.
     fn push(&mut self, role: Role, value: &Object, item: &Item, step: Step) -> Result<(), Error> {
         match value {
             Object::Ref(id) => self.root(role, *id, Vec::new()),
@@ -241,8 +244,8 @@ impl<'d> Walker<'d> {
         });
     }
 
-    /// Шрифт `/Font [шрифт размер]` состояния (табл. 57; массив прямой или по ссылке):
-    /// первый элемент без копии массива (ревью диффа П1а, С1 (в)).
+    /// The `/Font [font size]` font of a state (Table 57; an array direct or by reference): the
+    /// first element without copying the array (diff review of P1a, S1 (v)).
     fn font_of(&self, value: &Object) -> Result<Option<ObjId>, Error> {
         let first = |items: &[Object]| items.first().and_then(Object::as_ref_id);
         Ok(match value {
@@ -255,8 +258,8 @@ impl<'d> Walker<'d> {
         })
     }
 
-    /// `/Group` формы с `/S /Transparency` (словарь прямой или по ссылке): только `/S`, без
-    /// копии словаря (ревью диффа П1а, С1 (в)).
+    /// The `/Group` of a form with `/S /Transparency` (a dictionary direct or by reference): only
+    /// `/S`, without copying the dictionary (diff review of P1a, S1 (v)).
     fn transparency_group(&self, value: &Object) -> Result<bool, Error> {
         let of = |dict: &Dict| dict.get(b"S").and_then(Object::as_name) == Some(b"Transparency");
         Ok(match value {
@@ -300,7 +303,7 @@ impl<'d> Walker<'d> {
                 {
                     self.change(item, b"SMask", Some(Object::Name(Name::new("None"))));
                 }
-                // `/Font [шрифт размер]` (табл. 57): шрифт Type 3 несёт ресурсы.
+                // `/Font [font size]` (Table 57): a Type 3 font carries resources.
                 if let Some(font) = dict.get(b"Font")
                     && let Some(id) = self.font_of(font)?
                 {
@@ -359,7 +362,7 @@ impl<'d> Walker<'d> {
         Ok(())
     }
 
-    /// `/CA`, `/ca`, `/BM` словаря (ExtGState, аннотация).
+    /// `/CA`, `/ca`, `/BM` of a dictionary (ExtGState, annotation).
     fn alpha_blend(&mut self, dict: &Dict, item: &Item) {
         const ALPHA: [&[u8]; 2] = [b"CA", b"ca"];
         for name in ALPHA {
@@ -377,7 +380,7 @@ impl<'d> Walker<'d> {
         }
     }
 
-    /// Форма: `/Group /S /Transparency` снимается, `/Resources` — в обход.
+    /// A form: `/Group /S /Transparency` is removed, `/Resources` goes into the traversal.
     fn form(&mut self, dict: &Dict, item: &Item) -> Result<(), Error> {
         if let Some(group) = dict.get(b"Group")
             && self.transparency_group(group)?
@@ -390,7 +393,7 @@ impl<'d> Walker<'d> {
         Ok(())
     }
 
-    /// Подсловарь категории ресурсов: каждое значение — в обход с ролью `role`.
+    /// A resource category subdictionary: each value goes into the traversal with role `role`.
     fn category(
         &mut self,
         value: &Object,
@@ -431,9 +434,10 @@ fn key(name: &[u8]) -> Step {
     Step::Key(name.to_vec())
 }
 
-/// Потоки `/AP` (`/N`, `/R`, `/D`; поток или словарь состояний) по порядку, без повторов,
-/// и число просмотренных элементов (словарь `/AP` — 1, словарь состояний — его пары): оно
-/// идёт в счёт предела вызывающего (ревью диффа П1а, С1 (б)). Словари не копируются.
+/// The `/AP` streams (`/N`, `/R`, `/D`; a stream or a state dictionary) in order, without repeats,
+/// and the number of elements viewed (the `/AP` dictionary — 1, a state dictionary — its pairs): it
+/// goes into the count of the caller's limit (diff review of P1a, S1 (b)). Dictionaries are not
+/// copied.
 pub(crate) fn appearance_streams(
     doc: &Document,
     ap: &Object,
@@ -473,8 +477,8 @@ pub(crate) fn appearance_streams(
     Ok((out, viewed))
 }
 
-/// Словарь — прямой или по ссылке (не поток) — без копии: `f` получает его на время
-/// вызова; не словарь — `None`.
+/// A dictionary — direct or by reference (not a stream) — without a copy: `f` gets it for the
+/// duration of the call; not a dictionary — `None`.
 fn with_dict<T>(
     doc: &Document,
     value: &Object,
@@ -496,9 +500,9 @@ fn is_stream(doc: &Document, id: ObjId) -> Result<bool, Error> {
         .is_some_and(|parsed| matches!(parsed.body, Body::Stream(_))))
 }
 
-/// Путь до прямого словаря `target` внутри объекта `holder` (поиск по равенству, первый
-/// по порядку): место прямого словаря страницы или ресурсов, когда модель его не называет.
-/// `left` — остаток элементов просмотра на документ (общий для всех поисков).
+/// The path to direct dictionary `target` inside object `holder` (a search by equality, the first
+/// in order): the place of a direct dictionary of a page or of resources when the model does not
+/// name it. `left` — the remainder of the viewing elements per document (common to all searches).
 pub(crate) fn locate(
     doc: &Document,
     holder: ObjId,
@@ -557,8 +561,8 @@ pub(crate) fn locate(
     Err(not_found())
 }
 
-/// Применить правки к значению держателя: прямые значения по пути правятся на месте, без
-/// копии (порядок ключей сохраняется, `Dict::insert`).
+/// Apply the edits to the holder's value: direct values along the path are edited in place, without
+/// a copy (key order is kept, `Dict::insert`).
 pub(crate) fn apply(put: &mut ifpdf_model::Put, change: &Change) -> bool {
     match put {
         ifpdf_model::Put::Object(object) => apply_object(object, &change.path, change),
@@ -580,9 +584,9 @@ fn apply_dict(dict: &mut Dict, path: &[Step], change: &Change) -> bool {
             true
         }
         Some((Step::Key(name), rest)) => {
-            // Значение берётся без копии (на время правки на его месте — `null`) и
-            // возвращается на то же место: копия промежуточного значения на каждую правку
-            // стоила бы k × n (повторное ревью П1а, Н1).
+            // The value is taken without a copy (for the time of the edit in its place — `null`)
+            // and returned to the same place: a copy of an intermediate value per edit would cost k
+            // × n (repeated review of P1a, N1).
             if !dict.contains_key(name) {
                 return false;
             }

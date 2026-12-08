@@ -1,9 +1,9 @@
-//! Косвенный объект (§7.3.10) и рамка потока (§7.3.8): границы при открытии,
-//! значение при чтении.
+//! An indirect object (§7.3.10) and a stream frame (§7.3.8): the boundaries on open, the value on
+//! read.
 //!
-//! При открытии проверяются только границы: `N G obj`, баланс скобок и закрытые строки,
-//! рамка потока по `/Length`, `endobj`. Из словаря потока нужен только `/Length`: его
-//! достаёт терпимый разбор — первое вхождение, как у Ghostscript.
+//! On open only the boundaries are checked: `N G obj`, the balance of parentheses and closed
+//! strings, the stream frame by `/Length`, `endobj`. From the stream dictionary only `/Length` is
+//! needed: a tolerant parse takes it out — the first occurrence, as Ghostscript does.
 use std::ops::Range;
 
 use crate::bytes::Bytes;
@@ -12,17 +12,17 @@ use crate::lexer::{self, Lexer, Token, TokenKind, boundary, whitespace};
 use crate::object::{Body, Dict, ObjId, Object, Parsed, Stream, Values};
 use crate::repair::{Repair, RepairKind};
 
-/// `/Length` потока: прямое целое или ссылка, которую разрешает вызывающий.
+/// `/Length` of a stream: a direct integer or a reference that the caller resolves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Length {
     Direct(usize),
     Ref(ObjId),
-    /// `/Length` нет или он не целое и не ссылка: ошибка рамки, с видом `length` — граница
-    /// по `endstream` (Р4).
+    /// `/Length` is missing or is neither an integer nor a reference: a frame error, with the kind
+    /// `length` the boundary is by `endstream` (R4).
     Missing,
 }
 
-/// Починки границы тела и рамки потока, включённые набором (S1-61, Р4, Т2).
+/// Repairs of the body boundary and the stream frame enabled by the set (S1-61, R4, T2).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Fix {
     pub(crate) length: bool,
@@ -52,13 +52,13 @@ fn repaired(kind: RepairKind, what: &str, id: Option<ObjId>, at: usize) -> Warni
     Warning::new(kind.code(), what).at(id, at)
 }
 
-/// Заголовок и граница значения косвенного объекта.
+/// The header and the value boundary of an indirect object.
 #[derive(Clone, Debug)]
 pub(crate) struct Head {
     pub(crate) id: ObjId,
-    /// Первая цифра N.
+    /// The first digit of N.
     pub(crate) start: usize,
-    /// Лексемы значения: от `obj` до `endobj` или `stream`.
+    /// The tokens of the value: from `obj` to `endobj` or `stream`.
     pub(crate) value: Range<usize>,
     pub(crate) kind: HeadKind,
     pub(crate) warnings: Vec<Warning>,
@@ -66,9 +66,9 @@ pub(crate) struct Head {
 
 #[derive(Clone, Debug)]
 pub(crate) enum HeadKind {
-    /// Конец `endobj`.
+    /// The end `endobj`.
     Plain { end: usize },
-    /// Словарь потока и конец слова `stream`.
+    /// The stream dictionary and the end of the word `stream`.
     Stream {
         dict: Range<usize>,
         keyword: usize,
@@ -76,7 +76,7 @@ pub(crate) enum HeadKind {
     },
 }
 
-/// Рамка потока: данные ровно `/Length` байт и конец объекта.
+/// The stream frame: exactly `/Length` bytes of data and the end of the object.
 #[derive(Clone, Debug)]
 pub(crate) struct Frame {
     pub(crate) data: Range<usize>,
@@ -84,19 +84,19 @@ pub(crate) struct Frame {
     pub(crate) warnings: Vec<Warning>,
 }
 
-/// Слово конца тела, позиции которого собраны одним поиском (Р8).
+/// The end-of-body word whose positions are collected by one search (R8).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Word {
     Endstream,
     Endobj,
 }
 
-/// Как кончается поток.
+/// How the stream ends.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Closing {
-    /// `endobj` обязателен.
+    /// `endobj` is required.
     Endobj,
-    /// Секция-поток xref: без `endobj` — `pdf.endobj`.
+    /// An xref stream section: without `endobj` — `pdf.endobj`.
     Section,
 }
 
@@ -104,8 +104,8 @@ fn bad_header() -> Error {
     malformed("unreadable object header N G obj")
 }
 
-/// Заголовок и граница значения объекта на `offset`; байты дальше `limit` не читаются.
-/// `lenient` разрешает пробельные и комментарии перед `N` (`pdf.xref_offset`).
+/// The header and the value boundary of the object at `offset`; bytes beyond `limit` are not read.
+/// `lenient` allows white space and comments before `N` (`pdf.xref_offset`).
 pub(crate) fn scan(
     bytes: &[u8],
     offset: usize,
@@ -116,9 +116,10 @@ pub(crate) fn scan(
     scan_with(bytes, offset, limit, expected, lenient, Fix::default())
 }
 
-/// [`scan`] с починками набора: вид `generation` — поколение заголовка может отличаться
-/// от ожидаемого (номер — нет); вид `endobj` — значение без `endobj` кончается перед
-/// заголовком следующего тела, `endstream` или границей `limit` (`pdf.repair_endobj`).
+/// [`scan`] with the repairs of the set: the kind `generation` — the generation of the header may
+/// differ from the expected one (the number may not); the kind `endobj` — a value without `endobj`
+/// ends before the header of the next body, `endstream` or the boundary `limit`
+/// (`pdf.repair_endobj`).
 pub(crate) fn scan_with(
     bytes: &[u8],
     offset: usize,
@@ -177,9 +178,9 @@ pub(crate) fn scan_with(
     let value_start = lexer.position();
     let fail = |error: Error, at: usize| error.at(Some(id), at);
 
-    // Баланс скобок; ключевое слово на нулевой глубине заканчивает значение.
+    // The balance of parentheses; a keyword at depth zero ends the value.
     let mut stack: Vec<TokenKind> = Vec::new();
-    // Первая лексема верхнего уровня и число значений на нём.
+    // The first top-level token and the number of values at that level.
     let mut top: (Option<Token>, usize) = (None, 0);
     let note = |top: &mut (Option<Token>, usize), token: Token| {
         top.1 += 1;
@@ -195,7 +196,8 @@ pub(crate) fn scan_with(
             start,
         ));
     }
-    // Начала двух последних лексем верхнего уровня: `N G` перед чужим `obj` (вид `endobj`).
+    // The starts of the last two top-level tokens: `N G` before a foreign `obj` (the kind
+    // `endobj`).
     let mut last_two: [Option<usize>; 2] = [None, None];
     let unclosed = |value_end: usize, mut warnings: Vec<Warning>| {
         warnings.push(repaired(
@@ -261,7 +263,7 @@ pub(crate) fn scan_with(
             continue;
         }
         if fix.endobj && stack.is_empty() && matches!(word, b"obj" | b"endstream") {
-            // `obj` — чужой заголовок: значение кончается перед его `N G`.
+            // `obj` is a foreign header: the value ends before its `N G`.
             let end = match (word, last_two) {
                 (b"obj", [Some(number), Some(_)]) => number,
                 _ => at,
@@ -283,13 +285,13 @@ pub(crate) fn scan_with(
                 warnings,
             });
         }
-        // `stream`: значение — ровно один словарь.
+        // `stream`: the value is exactly one dictionary.
         let dict = match &top {
             (Some(open), 1) if open.kind == TokenKind::DictOpen => open.span.start..at,
             _ => return Err(fail(malformed("stream dictionary is missing"), at)),
         };
-        // Ошибка `/Length` — при рамке (`Length::Missing`): с видом `length` граница — по
-        // `endstream` (Р4).
+        // A `/Length` error is at the frame (`Length::Missing`): with the kind `length` the
+        // boundary is by `endstream` (R4).
         let length = stream_length(source, dict.clone()).unwrap_or(Length::Missing);
         return Ok(Head {
             id,
@@ -305,8 +307,9 @@ pub(crate) fn scan_with(
     }
 }
 
-/// Терпимый разбор `/Length` словаря потока: первое вхождение ключа на верхнем уровне,
-/// прямое целое ≥ 0 или ссылка. Остальные значения словаря проверяет `get`.
+/// A tolerant parse of `/Length` of the stream dictionary: the first occurrence of the key at the
+/// top level, a direct integer ≥ 0 or a reference. The other values of the dictionary are checked
+/// by `get`.
 fn stream_length(source: &[u8], dict: Range<usize>) -> Result<Length, Error> {
     let missing = || malformed("missing or invalid /Length of the stream");
     let mut lexer = Lexer::new(source.get(..dict.end).unwrap_or_default(), dict.start);
@@ -347,7 +350,7 @@ fn stream_length(source: &[u8], dict: Range<usize>) -> Result<Length, Error> {
     Err(missing())
 }
 
-/// Если за целым `first` идут `G R`, сдвинуть лексер за них и вернуть ссылку.
+/// If `G R` follows the integer `first`, move the lexer past them and return the reference.
 fn reference_after(lexer: &mut Lexer<'_>, first: &Token) -> Result<Option<(u32, u16)>, Error> {
     let source = lexer.source();
     let mut ahead = lexer.clone();
@@ -375,7 +378,7 @@ fn reference_after(lexer: &mut Lexer<'_>, first: &Token) -> Result<Option<(u32, 
     }
 }
 
-/// Пропустить значение, которое начинается лексемой `token`.
+/// Skip a value that starts with the token `token`.
 fn skip_item(lexer: &mut Lexer<'_>, token: &Token) -> Result<(), Error> {
     match token.kind {
         TokenKind::DictOpen | TokenKind::ArrayOpen => {
@@ -399,11 +402,11 @@ fn skip_item(lexer: &mut Lexer<'_>, token: &Token) -> Result<(), Error> {
     Ok(())
 }
 
-/// Рамка потока после слова `stream` (§7.3.8.1, табл. 5):
-/// - `stream`, затем CRLF или LF; пробелы перед EOL — `pdf.stream_keyword`;
-/// - данные — ровно `length` байт;
-/// - необязательный EOL и `endstream`; больше пробельных — `pdf.stream_end`;
-/// - пробельные и комментарии (§7.2.4), затем `endobj`.
+/// The stream frame after the word `stream` (§7.3.8.1, Table 5):
+/// - `stream`, then CRLF or LF; spaces before the EOL — `pdf.stream_keyword`;
+/// - the data is exactly `length` bytes;
+/// - an optional EOL and `endstream`; more white space — `pdf.stream_end`;
+/// - white space and comments (§7.2.4), then `endobj`.
 pub(crate) fn frame(
     bytes: &[u8],
     head: &Head,
@@ -464,7 +467,7 @@ pub(crate) fn frame(
         );
     }
     let closed = after + b"endstream".len();
-    // Комментарий — пробельный символ (§7.2.4).
+    // A comment is a white-space character (§7.2.4).
     let mut gap = 0;
     loop {
         let rest = source.get(closed + gap..).unwrap_or_default();
@@ -495,7 +498,7 @@ pub(crate) fn frame(
     })
 }
 
-/// Ошибка рамки при `Length::Missing`: как прежде при открытии.
+/// A frame error at `Length::Missing`: as before on open.
 pub(crate) fn missing_length(head: &Head) -> Error {
     let at = match &head.kind {
         HeadKind::Stream { dict, .. } => dict.start,
@@ -504,23 +507,27 @@ pub(crate) fn missing_length(head: &Head) -> Error {
     malformed("missing or invalid /Length of the stream").at(Some(head.id), at)
 }
 
-/// Рамка потока с починками набора (Р4). Сначала — по стандарту ([`frame`]); не вышло —
-/// по видам:
-/// - `stream_keyword`: один CR после `stream` — данные с байта после него;
-/// - верный `/Length` (за данными — EOL и `endstream`) берётся; нет `endobj` — вид `endobj`;
-/// - `length`: верный `/Length`, нет `endstream`, есть `endobj` — данные по `/Length`;
-///   иначе — до первого `endstream` после `stream`, без одного EOL перед ним;
-/// - `truncated`: `endstream` нет до конца файла — данные пусты, тело — до конца файла.
+/// The stream frame with the repairs of the set (R4). First by the standard ([`frame`]); if that
+/// fails — by the kinds:
+/// - `stream_keyword`: one CR after `stream` — the data starts at the byte after it;
+/// - a correct `/Length` (EOL and `endstream` after the data) is taken; no `endobj` — the kind
+///   `endobj`;
+/// - `length`: a correct `/Length`, no `endstream`, there is `endobj` — the data by `/Length`;
+///   otherwise up to the first `endstream` after `stream`, without one EOL before it;
+/// - `truncated`: no `endstream` up to the end of the file — the data is empty, the body runs to
+///   the end of the file.
 ///
-/// `table` — тело прочитано по записи читаемой таблицы, и `limit` — следующее смещение
-/// таблицы или начало секции (решение координатора 2026-12-04, Т9): тело за `limit` не
-/// выходит, `endstream` за ним — чужой. Тогда с видом `truncated` у потока без `endstream`:
-/// - есть `endobj` до `limit` — данные до него, без одного EOL (так и gs);
-/// - нет `endobj` — данные до `limit`, без одного EOL; но целый `/Length` и ни `endstream`,
-///   ни `endobj` до конца файла — данные пусты (так читает gs: `tt_last_noendobj_*`).
+/// `table` — the body was read by an entry of a readable table, and `limit` is the next table
+/// offset or the start of a section (the coordinator's decision of 2026-12-04, T9): the body does
+/// not go past `limit`, an `endstream` beyond it is foreign. Then with the kind `truncated` for a
+/// stream without `endstream`:
+/// - there is `endobj` before `limit` — the data up to it, without one EOL (so does gs);
+/// - no `endobj` — the data up to `limit`, without one EOL; but a whole `/Length` and neither
+///   `endstream` nor `endobj` to the end of the file — the data is empty (so gs reads:
+///   `tt_last_noendobj_*`).
 ///
-/// `find(word, at)` — первое слово не раньше `at` (позиции собраны одним поиском, Р8);
-/// его ошибка (предел) — ошибка рамки.
+/// `find(word, at)` is the first word not earlier than `at` (the positions are collected by one
+/// search, R8); its error (a limit) is a frame error.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn frame_fixed(
     bytes: &[u8],
@@ -591,7 +598,7 @@ pub(crate) fn frame_fixed(
         .ok()
         .and_then(|length| start.checked_add(length))
         .filter(|end| *end <= bytes.len());
-    // Один EOL перед границей данных в данные не входит (В-0.3).
+    // One EOL before the data boundary is not part of the data (V-0.3).
     let before = |end: usize| {
         let eol = match bytes.get(start..end) {
             Some([.., b'\r', b'\n']) => 2,
@@ -600,7 +607,7 @@ pub(crate) fn frame_fixed(
         };
         end - eol
     };
-    // Слово целиком внутри тела: при таблице слово за `limit` — чужое.
+    // The word is entirely inside the body: with a table, a word beyond `limit` is foreign.
     let inside = |found: Option<usize>, word: &[u8]| {
         found.filter(|at| {
             at.checked_add(word.len())
@@ -625,7 +632,7 @@ pub(crate) fn frame_fixed(
         {
             (end, end, true)
         }
-        // Верный `/Length` без `endstream`, но с `endobj` — только вид `length`.
+        // A correct `/Length` without `endstream` but with `endobj` — only the kind `length`.
         None if by_endobj.is_some() => return Err(error),
         None => match inside(find(Word::Endstream, start)?, b"endstream") {
             Some(found) if fix.length => (before(found), found + b"endstream".len(), true),
@@ -704,7 +711,7 @@ pub(crate) fn frame_fixed(
     })
 }
 
-/// Пробельные и комментарии (§7.2.4) с `at`.
+/// White space and comments (§7.2.4) from `at`.
 fn skip_gap(source: &[u8], at: usize) -> usize {
     let mut at = at;
     loop {
@@ -723,7 +730,7 @@ fn skip_gap(source: &[u8], at: usize) -> usize {
     }
 }
 
-/// Ключевое слово `word` на `at`, за ним — граница лексемы или конец.
+/// The keyword `word` at `at`, followed by a token boundary or the end.
 fn keyword_at(source: &[u8], at: usize, word: &[u8]) -> bool {
     source.get(at..).is_some_and(|rest| rest.starts_with(word))
         && source
@@ -731,7 +738,7 @@ fn keyword_at(source: &[u8], at: usize, word: &[u8]) -> bool {
             .is_none_or(|byte| boundary(*byte))
 }
 
-/// Значение прямого объекта по проверенной при открытии границе; свой предел
+/// The value of a direct object by the boundary checked on open; its own limit
 /// `Limits::value_items`.
 #[cfg(test)]
 pub(crate) fn parse(
@@ -743,7 +750,8 @@ pub(crate) fn parse(
     parse_counted(bytes, head, data, limits, &mut limits.value_items.clone())
 }
 
-/// То же в счёт `items_left` — остатка элементов значения или общего счётчика открытия.
+/// The same counted in `items_left` — the remainder of the items of a value or of the shared open
+/// counter.
 pub(crate) fn parse_counted(
     bytes: &Bytes,
     head: &Head,
@@ -789,8 +797,8 @@ pub(crate) fn parse_counted(
     }
 }
 
-/// Словарь целиком на `range`: структурные словари разбираются при открытии, в счёт
-/// общего счётчика элементов `items_left`.
+/// A dictionary entirely on `range`: structural dictionaries are parsed on open, counted in the
+/// shared counter of items `items_left`.
 pub(crate) fn dictionary(
     bytes: &[u8],
     range: Range<usize>,

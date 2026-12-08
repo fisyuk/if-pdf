@@ -23,9 +23,9 @@
     )
 )]
 
-// Паника `subsetter` ловится `catch_unwind` и становится `draw.font_subset` (Р17,
-// принцип 7); при `panic = "abort"` защиты нет — сборка отказывает (ревью диффа посадки 2,
-// п. 16).
+// A `subsetter` panic is caught by `catch_unwind` and becomes `draw.font_subset` (R17, principle
+// 7); with `panic = "abort"` there is no protection — the build refuses (diff review of part 2,
+// item 16).
 #[cfg(panic = "abort")]
 compile_error!(
     "ifpdf-draw requires panic = \"unwind\": the subsetter panic is caught by catch_unwind"
@@ -74,7 +74,7 @@ pub use page::{FormSpec, NewPage};
 pub use state::{Blend, GState, Mask, MaskKind};
 pub use text::{Render, Text};
 
-/// `Draw` переходит в другой поток: проверка при компиляции.
+/// `Draw` moves to another thread: a compile-time check.
 const _: fn() = || {
     fn movable<T: Send>() {}
     movable::<Draw>();

@@ -18,16 +18,16 @@ use crate::read::number;
 
 const CODE: &str = "pdf.signature";
 
-/// Полная запись подписанного документа.
+/// The full write of a signed document.
 pub(crate) const FULL: &str = "full save makes digital signatures invalid";
-/// Добавка к [`FULL`] при `/Perms /DocMDP` с P = 1.
+/// An addition to [`FULL`] with `/Perms /DocMDP` with P = 1.
 pub(crate) const FINAL: &str =
     "certifying signature forbids any edit (DocMDP P = 1, ISO 32000-1 Table 254)";
-/// P по умолчанию (табл. 254).
+/// P by default (Table 254).
 const DEFAULT_P: i64 = 2;
 
-/// Предупреждения полной записи: подписанный документ — [`FULL`], при `/Perms /DocMDP`
-/// с P = 1 — с добавкой [`FINAL`]; поля подписи не прочитаны — предупреждение с причиной.
+/// Full write warnings: a signed document — [`FULL`], with `/Perms /DocMDP` with P = 1 — with the
+/// addition [`FINAL`]; signature fields not read — a warning with the reason.
 pub(crate) fn warnings(doc: &Document) -> Vec<Warning> {
     let src = Source::of(doc);
     let mut out = Vec::new();
@@ -95,10 +95,10 @@ fn warning(text: String) -> Warning {
     }
 }
 
-/// Значение после разыменования: `null` (§7.3.7: то же, что нет ключа) и ссылка на
-/// отсутствующий или свободный объект (§7.3.10) — `None`; ошибка чтения — текст для
-/// предупреждения. Поток — `Some(Object::Null)`: «не тот тип» в каждом месте вызова
-/// (ждут словарь, массив, имя или число).
+/// A value after dereferencing: `null` (§7.3.7: the same as no key) and a reference to a missing or
+/// free object (§7.3.10) — `None`; a read error — the text for the warning. A stream —
+/// `Some(Object::Null)`: 'not that type' at every call site (a dictionary, array, name or number is
+/// expected).
 fn resolve(src: Source<'_>, object: &Object) -> Result<Option<Object>, String> {
     let Object::Ref(id) = object else {
         return Ok(Some(object.clone()).filter(|object| *object != Object::Null));
@@ -150,7 +150,7 @@ pub fn docmdp(src: Source<'_>, perms: &Dict) -> Result<Option<i64>, String> {
     let references = match entry(src, &signature, b"Reference")? {
         None => return Ok(Some(DEFAULT_P)),
         Some(Object::Array(references)) => references,
-        // Табл. 258 называет `/Reference` словарём ссылки, табл. 252 — массивом таких.
+        // Table 258 calls `/Reference` a reference dictionary, Table 252 — an array of such.
         Some(reference @ Object::Dict(_)) => vec![reference],
         Some(_) => return Err("DocMDP signature /Reference is not an array".into()),
     };
@@ -181,7 +181,7 @@ pub fn docmdp(src: Source<'_>, perms: &Dict) -> Result<Option<i64>, String> {
     Ok(Some(DEFAULT_P))
 }
 
-/// Значение ключа `key` после разыменования; нет ключа — `None`.
+/// The value of the key `key` after dereferencing; no key — `None`.
 fn entry(src: Source<'_>, dict: &Dict, key: &[u8]) -> Result<Option<Object>, String> {
     match dict.get(key) {
         None => Ok(None),
@@ -194,7 +194,7 @@ pub fn signed(src: Source<'_>) -> Result<bool, String> {
     signed_with(src, &mut Walk::default())
 }
 
-/// [`signed`] со счётом обхода полей.
+/// [`signed`] with a field walk count.
 pub(crate) fn signed_with(src: Source<'_>, walk: &mut Walk) -> Result<bool, String> {
     let catalog = src.catalog()?;
     if present(src, &catalog, b"Perms") {
@@ -225,8 +225,8 @@ pub(crate) fn signed_with(src: Source<'_>, walk: &mut Walk) -> Result<bool, Stri
     fields(src, roots, walk)
 }
 
-/// Поле на обходе: элемент `/Fields` или `/Kids`, унаследованные `/FT` и `/V` (общие
-/// у всех детей, без копии), глубина.
+/// A field in the walk: an `/Fields` or `/Kids` item, the inherited `/FT` and `/V` (shared by all
+/// children, without a copy), the depth.
 struct Item {
     object: Object,
     kind: Option<Rc<Object>>,
@@ -234,26 +234,25 @@ struct Item {
     depth: usize,
 }
 
-/// Счёт обхода полей: элементов, положенных в стек за обход, и наибольший размер
-/// стека.
+/// The field walk count: the items put on the stack during the walk, and the greatest stack size.
 #[derive(Debug, Default)]
 pub(crate) struct Walk {
     pub(crate) pushed: usize,
     pub(crate) peak: usize,
 }
 
-/// Обход дерева полей без рекурсии: вложенность `/Kids` ≤ `Limits::depth`; поле и массив
-/// `/Kids` по ссылке — один раз (повтор — пропуск); элементов, положенных в стек за
-/// обход, — не больше `Limits::items`, сверх — «предел». Так обход линеен по размеру
-/// файла: каждый объект по ссылке читается и копируется не больше раза.
+/// A walk of the field tree without recursion: `/Kids` nesting ≤ `Limits::depth`; a field and a
+/// `/Kids` array by reference — once (a repeat is skipped); the items put on the stack during the
+/// walk — at most `Limits::items`, beyond — 'limit'. This makes the walk linear in the file size:
+/// each object by reference is read and copied at most once.
 fn fields(src: Source<'_>, roots: Vec<Object>, walk: &mut Walk) -> Result<bool, String> {
     let mut stack: Vec<Item> = Vec::new();
     push(src, &mut stack, walk, roots, (None, None, 0))?;
     let mut visited = BTreeSet::new();
     let mut arrays = BTreeSet::new();
     while let Some(item) = stack.pop() {
-        // `/FT`, `/V` и `/Kids` поля: у поля по ссылке — копии из значения файла, у
-        // прямого — `/Kids` вынимается без копии.
+        // `/FT`, `/V` and `/Kids` of a field: for a field by reference — copies from the file
+        // value, for a direct one — `/Kids` is taken out without a copy.
         let (kind, value, kids) = match item.object {
             Object::Ref(id) => {
                 if !visited.insert(id) {
@@ -266,7 +265,7 @@ fn fields(src: Source<'_>, roots: Vec<Object>, walk: &mut Walk) -> Result<bool, 
                     Body::Object(Object::Dict(field)) => {
                         (own(field, b"FT"), own(field, b"V"), own(field, b"Kids"))
                     }
-                    // Поток вместо поля пропускается, как `null`.
+                    // A stream instead of a field is skipped, as `null`.
                     Body::Object(Object::Null) | Body::Stream(_) => continue,
                     Body::Object(_) => return Err(NOT_FIELD.into()),
                 }
@@ -279,8 +278,8 @@ fn fields(src: Source<'_>, roots: Vec<Object>, walk: &mut Walk) -> Result<bool, 
             Object::Null => continue,
             _ => return Err(NOT_FIELD.into()),
         };
-        // Пара (`/FT`, `/V`) поля без своих ключей — та же, что у родителя, и уже
-        // проверена.
+        // The pair (`/FT`, `/V`) of a field without its own keys is the same as the parent's, and
+        // already checked.
         let own = kind.is_some() || value.is_some();
         let kind = kind.map(Rc::new).or(item.kind);
         let value = value.map(Rc::new).or(item.value);
@@ -299,7 +298,7 @@ fn fields(src: Source<'_>, roots: Vec<Object>, walk: &mut Walk) -> Result<bool, 
             None => continue,
             Some(Object::Array(kids)) => kids,
             Some(Object::Ref(id)) => {
-                // Массив по ссылке — один раз: повтор не кладёт его элементы снова.
+                // An array by reference — once: a repeat does not put its items again.
                 if !arrays.insert(id) {
                     continue;
                 }
@@ -325,8 +324,8 @@ fn fields(src: Source<'_>, roots: Vec<Object>, walk: &mut Walk) -> Result<bool, 
 
 const NOT_FIELD: &str = "/Fields or /Kids item is not a dictionary";
 
-/// Свой ключ поля: прямой `null` — то же, что нет ключа (§7.3.7), и `/FT`, `/V`
-/// наследуются от родителя.
+/// A field's own key: a direct `null` is the same as no key (§7.3.7), and `/FT`, `/V` are inherited
+/// from the parent.
 fn own(field: &Dict, key: &[u8]) -> Option<Object> {
     field
         .get(key)
@@ -336,7 +335,7 @@ fn own(field: &Dict, key: &[u8]) -> Option<Object> {
 
 const NOT_KIDS: &str = "field /Kids is not an array";
 
-/// Положить элементы в стек обхода: счёт за обход — не больше `Limits::items`.
+/// Put items on the walk stack: the count per walk — at most `Limits::items`.
 fn push(
     src: Source<'_>,
     stack: &mut Vec<Item>,
@@ -361,7 +360,7 @@ fn push(
     Ok(())
 }
 
-/// Значение (прямое или по ссылке) удовлетворяет `test` — без копии значения.
+/// A value (direct or by reference) satisfies `test` — without a copy of the value.
 fn is(
     src: Source<'_>,
     object: &Object,

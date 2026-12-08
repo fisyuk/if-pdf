@@ -1,10 +1,10 @@
-//! Таблица трудных троек `mul_add` (бриф S1-24, A7; «адвокат дьявола», 6): точные
-//! произведения, суммы на половине ulp, переполнение, потеря значимости, знак нуля, числа
-//! §0.1 и ловушки двойного округления (промежуточное ревью диффа, п. 3: `fmaf` через
-//! `double` и `fma` с 64-битной мантиссой проходят все прочие строки). Ожидаемые биты — точный рациональный счёт с одним округлением
-//! (`docs/tasks/S1-24/method/fma_table.py`); на arm64 (аппаратная FMA) совпали все.
-//! На Windows перед таблицей FMA3 выключается (`_set_FMA3_enable(0)`, UCRT): проверяется
-//! программная ветка `fma`/`fmaf`. Файл отдельный: флаг действует на весь процесс.
+//! A table of hard `mul_add` triples (brief S1-24, A7; 'devil's advocate', 6): exact products, sums
+//! at half an ulp, overflow, underflow, the sign of zero, the §0.1 numbers and double-rounding
+//! traps (interim diff review, item 3: `fmaf` through `double` and `fma` with a 64-bit mantissa
+//! pass all other rows). The expected bits are an exact rational count with one rounding
+//! (`docs/tasks/S1-24/method/fma_table.py`); on arm64 (hardware FMA) all matched. On Windows FMA3
+//! is switched off before the table (`_set_FMA3_enable(0)`, UCRT): the software branch of
+//! `fma`/`fmaf` is checked. The file is separate: the flag acts on the whole process.
 
 use std::hint::black_box;
 
@@ -15,7 +15,8 @@ unsafe extern "C" {
 
 fn software_branch() {
     #[cfg(all(windows, target_env = "msvc", target_arch = "x86_64"))]
-    // SAFETY: функция UCRT без указателей; меняет только выбор ветки `fma` процесса.
+    // SAFETY: a UCRT function without pointers; it changes only the choice of the `fma` branch of
+    // the process.
     unsafe {
         _set_FMA3_enable(0);
     }
@@ -183,9 +184,9 @@ fn fma_hard_triples() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Слитое и раздельное расходятся на каждой строке «половины ulp»: таблица проверяет
-/// именно слияние, а не умножение. Ловушка f32: `fmaf` через `double` расходится со
-/// слитым — таблица ловит и двойное округление.
+/// Fused and separate diverge on every 'half ulp' row: the table checks exactly the fusing, not the
+/// multiplication. The f32 trap: `fmaf` through `double` diverges from the fused one — the table
+/// catches double rounding too.
 #[test]
 fn fused_differs_from_separate() {
     let a = black_box(1.0f32 + 2.0f32.powi(-12));

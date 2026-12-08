@@ -20,9 +20,9 @@ pub enum Step {
     Index(usize),
 }
 
-/// Ключи полутона типа 5, которые не краски (ISO 32000-1 табл. 134).
+/// Keys of a type 5 halftone that are not inks (ISO 32000-1 Table 134).
 pub(crate) const HALFTONE_KEYS: &[&[u8]] = &[b"Type", b"HalftoneType", b"HalftoneName", b"Default"];
-/// Ключ `Default` `/Solidities` и `/DotGain` (табл. 73).
+/// The key `Default` of `/Solidities` and `/DotGain` (Table 73).
 pub(crate) const DEFAULT_KEY: &[&[u8]] = &[b"Default"];
 
 /// What lies in a container.
@@ -94,8 +94,8 @@ pub struct Walk {
     pub private: BTreeSet<ObjId>,
 }
 
-/// Живые объекты документа по номерам: записи исходника (прямые и члены `/ObjStm`) и
-/// правки слоя изменений (новые, изменённые; освобождённые — долой).
+/// Live objects of the document by number: records of the source (direct and members of `/ObjStm`)
+/// and edits of the change layer (new, changed; freed — dropped).
 pub(crate) fn live(doc: &Document) -> Result<Vec<ObjId>, Error> {
     let mut ids: BTreeMap<u32, ObjId> = BTreeMap::new();
     if let Some(file) = doc.store().file() {
@@ -124,7 +124,7 @@ pub(crate) fn live(doc: &Document) -> Result<Vec<ObjId>, Error> {
     Ok(ids.into_values().collect())
 }
 
-/// Ссылки значения: вне значений `/PieceInfo` и внутри них.
+/// References of a value: outside the values of `/PieceInfo` and inside them.
 fn references(object: &Object, inside: bool, out: &mut Vec<ObjId>, piece: &mut Vec<ObjId>) {
     match object {
         Object::Ref(id) => match inside {
@@ -148,10 +148,10 @@ fn dict_references(dict: &Dict, inside: bool, out: &mut Vec<ObjId>, piece: &mut 
     }
 }
 
-/// Частные данные (как `piece_private` `census.py`): C — замыкание по всем ссылкам от
-/// значений `/PieceInfo`; L — замыкание по ссылкам вне `/PieceInfo` от объектов не из
-/// C и от `/Root` и `/Info` трейлера; частные — C − L. Нечитаемый объект — без ссылок
-/// (предупреждение даёт обход).
+/// Private data (like `piece_private` of `census.py`): C — the closure over all references from the
+/// values of `/PieceInfo`; L — the closure over references outside `/PieceInfo` from objects not in
+/// C and from `/Root` and `/Info` of the trailer; private — C − L. An unreadable object — without
+/// references (the walk gives the warning).
 fn private(doc: &Document, ids: &[ObjId]) -> Result<BTreeSet<ObjId>, Error> {
     let known: BTreeMap<u32, ObjId> = ids.iter().map(|id| (id.num, *id)).collect();
     let mut outside: BTreeMap<ObjId, Vec<ObjId>> = BTreeMap::new();
@@ -195,8 +195,8 @@ fn private(doc: &Document, ids: &[ObjId]) -> Result<BTreeSet<ObjId>, Error> {
         .copied()
         .filter(|id| !reached.contains(id))
         .collect();
-    // `/Root` и `/Info` трейлера — публичные всегда: ссылка из `/PieceInfo` на каталог
-    // не делает документ частным (ревью диффа посадки 1, М3).
+    // `/Root` and `/Info` of the trailer are always public: a reference from `/PieceInfo` to the
+    // catalog does not make the document private (diff review of part 1, M3).
     let trailer = doc.store().trailer();
     roots.extend(
         [&b"Root"[..], b"Info"]
@@ -234,8 +234,8 @@ pub fn walk(doc: &Document, budget: &mut Budget) -> Result<Walk, Error> {
         if private.contains(&id) {
             continue;
         }
-        // Нечитаемый объект — предупреждение, обход идёт дальше (Р3, правило четырёх
-        // случаев; ревью диффа посадки 1, Ж5).
+        // An unreadable object is a warning, the walk goes on (R3, the four-case rule; diff review
+        // of part 1, Zh5).
         let Some(parsed) = walker.fetch_live(id) else {
             continue;
         };
@@ -258,7 +258,7 @@ pub fn walk(doc: &Document, budget: &mut Budget) -> Result<Walk, Error> {
             }
         }
     }
-    // Роли объектов по ссылке: массив имён, словарь `/Colorants` и пр.
+    // Roles of objects by reference: an array of names, a `/Colorants` dictionary, etc.
     let pending = std::mem::take(&mut walker.pending);
     let mut done = BTreeSet::new();
     for (id, role) in pending {
@@ -303,8 +303,8 @@ pub fn walk(doc: &Document, budget: &mut Budget) -> Result<Walk, Error> {
             !(container.role == Role::Separation && entry)
         });
     }
-    // Одно место — один контейнер (место может найтись и обходом, и по ссылке, и в двух
-    // ролях): правка по итоговой карте имён идёт один раз (ревью диффа посадки 1, Ж2).
+    // One place — one container (a place can be found by the walk, by a reference and in two
+    // roles): an edit by the final name map goes once (diff review of part 1, Zh2).
     walk.containers
         .sort_by(|a, b| (a.id.num, &a.path, a.order).cmp(&(b.id.num, &b.path, b.order)));
     walk.containers = collapse(std::mem::take(&mut walk.containers));
@@ -313,9 +313,9 @@ pub fn walk(doc: &Document, budget: &mut Budget) -> Result<Walk, Error> {
     Ok(walk)
 }
 
-/// Контейнеры одного места (объект и путь; на входе — подряд, по порядку обхода) — в
-/// один: роль `Names` остаётся (у массива имён DeviceN правятся все имена; признак
-/// NChannel — у любого из них), иначе — первый по порядку обхода.
+/// Containers of one place (object and path; on input — in a row, in walk order) — into one: the
+/// role `Names` stays (for a DeviceN names array all names are edited; the NChannel flag — from any
+/// of them), otherwise — the first in walk order.
 fn collapse(containers: Vec<Container>) -> Vec<Container> {
     let mut out: Vec<Container> = Vec::with_capacity(containers.len());
     for container in containers {
@@ -340,7 +340,8 @@ fn collapse(containers: Vec<Container>) -> Vec<Container> {
     out
 }
 
-/// Массив `/Process /Components` NChannel: держатель, путь в нём, имена массива.
+/// The `/Process /Components` array of an NChannel: the holder, the path in it, the names of the
+/// array.
 #[derive(Debug)]
 struct Located {
     holder: ObjId,
@@ -348,7 +349,7 @@ struct Located {
     set: BTreeSet<Vec<u8>>,
 }
 
-/// Ключи пути от атрибутов NChannel до массива процессных компонент.
+/// Path keys from the NChannel attributes to the array of process components.
 const COMPONENTS: &[&[u8]] = &[b"Process", b"Components"];
 
 /// Place of a container: holder object and path in it.
@@ -423,23 +424,23 @@ fn hold<'a>(fetch: &mut Fetch<'_>, object: &'a Object) -> Result<Option<Held<'a>
 struct Walker<'d, 'b> {
     doc: &'d Document,
     walk: Walk,
-    /// Объекты по ссылке и их роль: разбираются после обхода.
+    /// Objects by reference and their role: parsed after the walk.
     pending: Vec<(ObjId, Role)>,
-    /// Порядок внутри объекта.
+    /// Order inside an object.
     sequence: usize,
     malformed: BTreeSet<ObjId>,
-    /// Общий бюджет работы плана: элементы разрешённых объектов и попадания в кеш.
+    /// The common work budget of the plan: elements of the resolved objects and cache hits.
     budget: &'b mut Budget,
-    /// Признак NChannel словаря атрибутов по `ObjId`.
+    /// NChannel flag of an attributes dictionary by `ObjId`.
     nchannel: BTreeMap<ObjId, bool>,
-    /// Имена массива DeviceN по `ObjId` (читаются только у NChannel).
+    /// Names of a DeviceN array by `ObjId` (read for NChannel only).
     names: BTreeMap<ObjId, Arc<BTreeSet<Vec<u8>>>>,
-    /// Массив `/Process /Components` по (`ObjId`, число оставшихся ключей пути).
+    /// `/Process /Components` array by (`ObjId`, number of remaining path keys).
     located: BTreeMap<(ObjId, usize), Option<Arc<Located>>>,
-    /// Контейнер `/Process /Components` по месту — номер в `walk.containers`: место,
-    /// общее у нескольких NChannel, — один контейнер с объединением их плашек.
+    /// `/Process /Components` container by place — a number in `walk.containers`: a place shared by
+    /// several NChannel is one container with the union of their spot inks.
     components: BTreeMap<(ObjId, Vec<Step>), usize>,
-    /// Учтённые пары (место `/Components`, массив имён по ссылке).
+    /// Accounted pairs (the `/Components` place, the names array by reference).
     spots: BTreeSet<(ObjId, Vec<Step>, ObjId)>,
     /// Places (names array, `/Colorants`) of NChannels with a CMYK `/Process` and the
     /// `/Components` names to drop from their containers (S1-50 C5b), by holder and path;
@@ -448,7 +449,7 @@ struct Walker<'d, 'b> {
     /// [`cmyk_components`] by reference: (`ObjId`, level), level 2 — the attributes, 1 —
     /// the `/Process` of inline attributes.
     cmyk: BTreeMap<(ObjId, u8), Arc<Vec<Vec<u8>>>>,
-    /// `/MixingHints` по ссылке — уже разобраны.
+    /// `/MixingHints` by reference — already parsed.
     hints: BTreeSet<ObjId>,
 }
 
@@ -456,7 +457,7 @@ fn name_of(object: &Object) -> Option<&[u8]> {
     object.as_name()
 }
 
-/// Словарь атрибутов DeviceN — NChannel.
+/// A DeviceN attributes dictionary is an NChannel.
 fn is_nchannel(object: &Object) -> bool {
     object
         .as_dict()
@@ -465,11 +466,10 @@ fn is_nchannel(object: &Object) -> bool {
         == Some(b"NChannel")
 }
 
-/// Имена-элементы массива.
-/// First four `/Process /Components` names of DeviceN attributes whose `/Process
-/// /ColorSpace` is CMYK ([`ifpdf_content::cmyk_process_space`]), in order; else empty. These
-/// names are process components by place, never plan inks (S1-50 C5b; ISO 32000-2
-/// §8.6.6.5).
+/// Names of the array elements.
+/// First four `/Process /Components` names of DeviceN attributes whose `/Process /ColorSpace` is
+/// CMYK ([`ifpdf_content::cmyk_process_space`]), in order; else empty. These names are process
+/// components by place, never plan inks (S1-50 C5b; ISO 32000-2 §8.6.6.5).
 pub(crate) fn cmyk_components(doc: &Document, attributes: &Object) -> Result<Vec<Vec<u8>>, Error> {
     let mut fetch = |id: ObjId| doc.get(id).map_err(Error::from);
     attributes_components(&mut fetch, attributes)
@@ -604,8 +604,8 @@ impl Walker<'_, '_> {
         self.sequence
     }
 
-    /// Объект по ссылке (без копии); элементы — в бюджет работы. Нечитаемый —
-    /// предупреждение `inks.malformed` и `None` (ревью диффа посадки 1, Ж5).
+    /// An object by reference (without a copy); the elements go to the work budget. An unreadable
+    /// one — the warning `inks.malformed` and `None` (diff review of part 1, Zh5).
     fn fetch(&mut self, id: ObjId) -> Result<Option<Arc<Parsed>>, Error> {
         let parsed = match self.doc.get(id) {
             Ok(parsed) => parsed,
@@ -620,7 +620,7 @@ impl Walker<'_, '_> {
         Ok(parsed)
     }
 
-    /// Живой объект обхода (без бюджета: обход идёт по каждому один раз).
+    /// A live object of the walk (without a budget: the walk goes once over each).
     fn fetch_live(&mut self, id: ObjId) -> Option<Arc<Parsed>> {
         match self.doc.get(id) {
             Ok(parsed) => parsed,
@@ -635,7 +635,7 @@ impl Walker<'_, '_> {
         self.malformed(id, &format!("object is unreadable ({})", error.code()));
     }
 
-    /// Массив: Separation или DeviceN.
+    /// An array: Separation or DeviceN.
     fn array(&mut self, id: ObjId, path: &[Step], items: &[Object]) -> Result<(), Error> {
         match items.first().and_then(name_of) {
             Some(b"Separation") => match (items.len(), items.get(1).and_then(name_of)) {
@@ -680,7 +680,7 @@ impl Walker<'_, '_> {
                 let mut names_path = path.to_vec();
                 names_path.push(Step::Index(1));
                 self.assign(id, names_path.clone(), object, Role::Names { nchannel })?;
-                // Имена и `/Process /Components` нужны только NChannel.
+                // Names and `/Process /Components` are needed only for an NChannel.
                 if nchannel && let Some(attributes) = items.get(4) {
                     let mut at = path.to_vec();
                     at.push(Step::Index(4));
@@ -779,7 +779,7 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
-    /// Признак NChannel атрибутов; по ссылке — один раз на `ObjId`.
+    /// NChannel flag of the attributes; by reference — once per `ObjId`.
     fn nchannel(&mut self, attributes: &Object) -> Result<bool, Error> {
         let Object::Ref(target) = attributes else {
             return Ok(is_nchannel(attributes));
@@ -796,7 +796,7 @@ impl Walker<'_, '_> {
         Ok(found)
     }
 
-    /// Имена массива DeviceN; по ссылке — один раз на `ObjId`.
+    /// Names of a DeviceN array; by reference — once per `ObjId`.
     fn names(&mut self, object: &Object) -> Result<Arc<BTreeSet<Vec<u8>>>, Error> {
         let Object::Ref(target) = object else {
             let list = match object {
@@ -824,8 +824,8 @@ impl Walker<'_, '_> {
         Ok(found)
     }
 
-    /// Массив по пути ключей `keys` от значения `value` (держатель `holder`, путь `at`):
-    /// ссылка меняет держателя; ответ по ссылке — один раз на (`ObjId`, остаток пути).
+    /// The array by the key path `keys` from the value `value` (holder `holder`, path `at`): a
+    /// reference changes the holder; the answer by reference — once per (`ObjId`, remaining path).
     fn locate(
         &mut self,
         holder: ObjId,
@@ -882,8 +882,8 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// `/Process /Components` NChannel: меняются только плашки массива имён `names` этого
-    /// NChannel. Место, общее у нескольких NChannel, — один контейнер с объединением.
+    /// `/Process /Components` of an NChannel: only the spot inks of the names array `names` of this
+    /// NChannel are changed. A place shared by several NChannel is one container with the union.
     fn components(
         &mut self,
         found: &Located,
@@ -898,7 +898,7 @@ impl Walker<'_, '_> {
             return Ok(());
         }
         let names = self.names(names)?;
-        // Пересечение — проходом по меньшему множеству.
+        // Intersection — by walking the smaller set.
         let (small, large) = match names.len() <= found.set.len() {
             true => (&*names, &found.set),
             false => (&found.set, &*names),
@@ -912,7 +912,7 @@ impl Walker<'_, '_> {
             .cloned()
             .collect();
         if let Some(&index) = self.components.get(&place) {
-            // Членство — по множеству роли, не проходом по списку (п. 16 ревью диффа).
+            // Membership — by the role set, not by walking the list (item 16 of the diff review).
             if let Some(Container {
                 role: Role::Components { names: set },
                 names: list,
@@ -943,8 +943,8 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
-    /// Словарь: ключи `/Colorants`, `/MixingHints`, `/SeparationInfo`, полутон типа 5;
-    /// затем значения, кроме `/PieceInfo`.
+    /// A dictionary: the keys `/Colorants`, `/MixingHints`, `/SeparationInfo`, a type 5 halftone;
+    /// then the values, except `/PieceInfo`.
     fn dict(&mut self, id: ObjId, path: &mut Vec<Step>, dict: &Dict) -> Result<(), Error> {
         if dict.get(b"HalftoneType").and_then(Object::as_int) == Some(5) {
             let names = keys_of(dict, HALFTONE_KEYS);
@@ -971,8 +971,8 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
-    /// `/MixingHints`: `/Solidities` и `/DotGain` — ключи, `/PrintingOrder` — элементы.
-    /// По ссылке — один раз на `ObjId` (места — от него).
+    /// `/MixingHints`: `/Solidities` and `/DotGain` — keys, `/PrintingOrder` — elements. By
+    /// reference — once per `ObjId` (the places are from it).
     fn hints(&mut self, id: ObjId, path: Vec<Step>, value: &Object) -> Result<(), Error> {
         match value {
             Object::Ref(target) => {
@@ -1008,7 +1008,7 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
-    /// Роль значения: по ссылке — объекту (после обхода), прямое — сразу.
+    /// Role of a value: by reference — of the object (after the walk), direct — at once.
     fn assign(
         &mut self,
         id: ObjId,
@@ -1023,7 +1023,7 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
-    /// Контейнер по роли, если значение подходящего вида.
+    /// A container by role, if the value is of a suitable kind.
     fn place(&mut self, id: ObjId, path: Vec<Step>, value: &Object, role: Role) {
         if let (Role::DeviceColorant, Object::Dict(dict)) = (&role, value)
             && let Some(Object::Ref(space)) = dict.get(b"ColorSpace")
@@ -1072,7 +1072,7 @@ impl Walker<'_, '_> {
     }
 }
 
-/// Ключи словаря, кроме `protect`.
+/// Dictionary keys, except `protect`.
 fn keys_of(dict: &Dict, protect: &[&[u8]]) -> Vec<Vec<u8>> {
     dict.iter()
         .map(|(key, _)| key.as_bytes())

@@ -1,7 +1,6 @@
-//! Свой разбор коробок JP2 (ISO/IEC 15444-1 = T.800, приложение I): `ihdr`, `colr`,
-//! `pclr`, `cmap`, `cdef` внутри `jp2h`. Открытый API OpenJPEG сводит их в
-//! `OPJ_CLRSPC_*` (бриф S1-17, Р1). Без `unsafe`, без выделений по числам файла
-//! сверх длины самих данных.
+//! Own parsing of JP2 boxes (ISO/IEC 15444-1 = T.800, Annex I): `ihdr`, `colr`, `pclr`, `cmap`,
+//! `cdef` inside `jp2h`. The public OpenJPEG API reduces them to `OPJ_CLRSPC_*` (brief S1-17, R1).
+//! No `unsafe`, no allocations by file numbers beyond the length of the data itself.
 
 use crate::{ChannelDef, Colr, Error, ErrorKind, Palette};
 
@@ -17,7 +16,7 @@ pub struct Ihdr {
     pub compression: u8,
 }
 
-/// Коробки `jp2h` в порядке файла; `jp2c` — смещение кодового потока.
+/// The `jp2h` boxes in file order; `jp2c` is the codestream offset.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Parsed {
     pub ihdr: Option<Ihdr>,
@@ -29,19 +28,19 @@ pub(crate) struct Parsed {
     pub has_jp2c: bool,
 }
 
-/// Сигнатура JP2 (I.5.1).
+/// The JP2 signature (I.5.1).
 pub(crate) const SIGNATURE: [u8; 12] = [0, 0, 0, 12, b'j', b'P', b' ', b' ', 13, 10, 0x87, 10];
-/// Начало кодового потока J2K: SOC и SIZ (T.800, A.4.1, A.5.1).
+/// The start of a J2K codestream: SOC and SIZ (T.800, A.4.1, A.5.1).
 pub(crate) const SOC_SIZ: [u8; 4] = [0xFF, 0x4F, 0xFF, 0x51];
 
 fn malformed(text: impl Into<String>) -> Error {
     Error::new(ErrorKind::Malformed, text)
 }
 
-/// Тип и тело коробки.
+/// The box type and body.
 type Box4<'a> = ([u8; 4], &'a [u8]);
 
-/// Коробки подряд в `data`: (тип, тело). Длина 0 — до конца данных; 1 — XLBox.
+/// Consecutive boxes in `data`: (type, body). Length 0 means to the end of the data; 1 means XLBox.
 fn boxes(data: &[u8]) -> Result<Vec<Box4<'_>>, Error> {
     let mut out = Vec::new();
     let mut pos = 0usize;
@@ -105,7 +104,7 @@ fn byte(b: &[u8], at: usize) -> Result<u8, Error> {
         .ok_or_else(|| malformed("JP2: box is truncated"))
 }
 
-/// Разбор файла JP2 после сигнатуры. Кодовый поток не трогается.
+/// Parsing a JP2 file after the signature. The codestream is not touched.
 pub(crate) fn parse(data: &[u8]) -> Result<Parsed, Error> {
     let mut parsed = Parsed::default();
     let top = boxes(data)?;
@@ -177,7 +176,7 @@ fn header(data: &[u8], parsed: &mut Parsed) -> Result<(), Error> {
 
 fn colr(body: &[u8]) -> Result<Colr, Error> {
     let method = byte(body, 0)?;
-    // PREC (байт 1) и APPROX (байт 2) на разбор не влияют.
+    // PREC (byte 1) and APPROX (byte 2) do not affect parsing.
     match method {
         1 => Ok(Colr::Enumerated(be32(body, 3)?)),
         2 => Ok(Colr::Icc(

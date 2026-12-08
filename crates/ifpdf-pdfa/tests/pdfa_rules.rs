@@ -1,6 +1,6 @@
-//! Покрытие таблицы правил (бриф S1-60, П1, шаг 1): перечень профилей veraPDF 1.30.4
-//! (`tests/data/verapdf-1.30.4-rules.tsv`, только идентификаторы) и [`ifpdf_pdfa::RULES`]
-//! совпадают; у каждой строки — класс, посадка и строка требований.
+//! Coverage of the rules table (brief S1-60, P1, step 1): the list of veraPDF 1.30.4 profiles
+//! (`tests/data/verapdf-1.30.4-rules.tsv`, identifiers only) and [`ifpdf_pdfa::RULES`] match; each
+//! row has a class, a landing and a requirements row.
 use std::collections::BTreeSet;
 
 use ifpdf_conform::{RuleSet, Status};
@@ -10,14 +10,18 @@ const TSV: &str = include_str!("data/verapdf-1.30.4-rules.tsv");
 const ATTRIBUTION: &str = "# veraPDF validation profiles v1.30.4 \
      (github.com/veraPDF/veraPDF-validation-profiles), CC BY 4.0";
 
-/// id правил профилей: `pdfa<часть>:<пункт>-<номер>`.
+/// Profile rule ids: `pdfa<part>:<clause>-<number>`.
 fn profile_ids() -> Vec<String> {
     let mut lines = TSV.lines();
-    assert_eq!(lines.next(), Some(ATTRIBUTION), "первая строка — атрибуция");
+    assert_eq!(
+        lines.next(),
+        Some(ATTRIBUTION),
+        "the first line is the attribution"
+    );
     lines
         .map(|line| {
             let cells: Vec<&str> = line.split('\t').collect();
-            assert_eq!(cells.len(), 3, "строка перечня: {line}");
+            assert_eq!(cells.len(), 3, "list line: {line}");
             format!("pdfa{}:{}-{}", cells[0], cells[1], cells[2])
         })
         .collect()
@@ -33,18 +37,18 @@ fn every_profile_rule_has_a_row_and_every_row_a_source() {
          3a, 3u (6 + 9 + 9, S1-86 D1)"
     );
     let unique: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
-    assert_eq!(unique.len(), ids.len(), "повтор id в перечне");
+    assert_eq!(unique.len(), ids.len(), "repeated id in the list");
     for id in &ids {
-        let row = entry(id).unwrap_or_else(|| panic!("правило профиля {id} без строки RULES"));
-        assert!(!row.own, "{id}: правило профиля помечено своим");
+        let row = entry(id).unwrap_or_else(|| panic!("profile rule {id} without a RULES row"));
+        assert!(!row.own, "{id}: the profile rule is marked as own");
     }
     let mut seen = BTreeSet::new();
     for row in &RULES {
         let id = row.rule.id;
-        assert!(seen.insert(id), "повтор id {id} в RULES");
+        assert!(seen.insert(id), "repeated id {id} in RULES");
         assert!(
             row.own || unique.contains(id),
-            "{id}: строка RULES без правила профиля и не своя"
+            "{id}: a RULES row without a profile rule and not own"
         );
     }
     assert_eq!(SET.rules().len(), RULES.len());
@@ -54,34 +58,37 @@ fn every_profile_rule_has_a_row_and_every_row_a_source() {
 fn every_row_has_class_landing_requirement_and_part_of_its_prefix() {
     for row in &RULES {
         let id = row.rule.id;
-        assert!(!row.landing.is_empty(), "{id}: нет посадки");
+        assert!(!row.landing.is_empty(), "{id}: no landing");
         assert!(
             // The last row of `requirements.md` after the level rows of S1-86 (D1).
             row.own || (1..=59).contains(&row.row),
-            "{id}: нет строки requirements.md"
+            "{id}: no row of requirements.md"
         );
         let prefix = id.split(':').next().unwrap_or_default();
         let standard = match prefix {
             "pdfa1" => "ISO 19005-1:2005",
             "pdfa2" => "ISO 19005-2:2011",
             "pdfa3" => "ISO 19005-3:2012",
-            other => panic!("{id}: префикс {other}"),
+            other => panic!("{id}: prefix {other}"),
         };
-        assert!(!row.rule.clauses.is_empty(), "{id}: нет пунктов");
+        assert!(!row.rule.clauses.is_empty(), "{id}: no clauses");
         for (part, _) in row.rule.clauses {
             assert_eq!(
                 part.standard, standard,
-                "{id}: часть {} не своей части",
+                "{id}: part {} is not its own part",
                 part.name
             );
         }
         match row.rule.status {
             Status::NotChecked { reason } => assert!(
                 reason.contains("queue") || names_t_line(reason),
-                "{id}: «не проверяем» без строки очереди или Т"
+                "{id}: 'not checked' without a queue or T row"
             ),
             Status::NotImplemented { landing } => {
-                assert_eq!(landing, row.landing, "{id}: посадка статуса и строки")
+                assert_eq!(
+                    landing, row.landing,
+                    "{id}: landing of the status and the row"
+                )
             }
             Status::Checked => {}
         }
@@ -129,7 +136,7 @@ fn profile_rule_lists_every_level_of_its_part() {
         assert_eq!(
             clauses.len(),
             1,
-            "{}: один пункт на все уровни",
+            "{}: one clause for all levels",
             row.rule.id
         );
     }

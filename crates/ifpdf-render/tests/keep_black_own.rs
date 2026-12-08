@@ -1,8 +1,8 @@
-//! Own keep-black modes in the render (brief S1-54 Ч1б; `design.md`, «Ч1», «Проверки»):
-//! `cmyk: Pure | KOnly`, `gray: Pure | KOnly`, `rgb: Pure`. Every check is a relation: a page
-//! in the mode against its Device twin or against the same page at `OFF`, 8 and 16 bits, ±0.
-//! Profiles: `gray` sGrey, `rgb` sRGB, `cmyk` = output = ISO Coated v2 (P); `<CGATS>` and
-//! `<PSO>` are CMYK ≠ P; `<G>` is the grey γ 1.0 profile of CalGray (D50 white, black 0).
+//! Own keep-black modes in the render (brief S1-54 Ch1b; `design.md`, 'Ch1', 'Checks'): `cmyk: Pure
+//! | KOnly`, `gray: Pure | KOnly`, `rgb: Pure`. Every check is a relation: a page in the mode
+//! against its Device twin or against the same page at `OFF`, 8 and 16 bits, ±0. Profiles: `gray`
+//! sGrey, `rgb` sRGB, `cmyk` = output = ISO Coated v2 (P); `<CGATS>` and `<PSO>` are CMYK ≠ P;
+//! `<G>` is the grey γ 1.0 profile of CalGray (D50 white, black 0).
 
 mod common;
 
@@ -501,7 +501,7 @@ fn images_and_shadings_are_off() {
     }
 }
 
-/// Fill and image of one space on one page (Ч1/Откат 13), both orders: the fill goes by the
+/// Fill and image of one space on one page (Ch1/Rollback 13), both orders: the fill goes by the
 /// rule (= its Device twin), the image as `OFF`. `cmyk: KOnly` — ICCBased `<CGATS>` `0 0 0 1`;
 /// `rgb: Pure` — DeviceRGB `0 0 0`.
 #[test]
@@ -549,10 +549,9 @@ fn fill_and_image_of_one_space() {
     }
 }
 
-/// Indexed and alternate go as `OFF` (repeated review, М2): Indexed over `<CGATS>` with the
-/// entry (0, 0, 0, 1) and a spot with the alternate `<CGATS>` `0 0 0 1` (no plate of its
-/// own) at `cmyk: Pure | KOnly`; Indexed over DeviceRGB with the entry (0, 0, 0) at
-/// `rgb: Pure`.
+/// Indexed and alternate go as `OFF` (repeated review, M2): Indexed over `<CGATS>` with the entry
+/// (0, 0, 0, 1) and a spot with the alternate `<CGATS>` `0 0 0 1` (no plate of its own) at `cmyk:
+/// Pure | KOnly`; Indexed over DeviceRGB with the entry (0, 0, 0) at `rgb: Pure`.
 #[test]
 fn indexed_and_alternate_are_off() {
     let mut pdf = Pdf::new(
@@ -625,9 +624,9 @@ fn group_page(group_cs: &str, body: &str, res: &str, objects: Vec<Vec<u8>>, form
     pdf
 }
 
-/// Groups (Т4): CMYK group ≠ P (`<PSO>`) at `KOnly` = `OFF` of the page where the object is
-/// written in the group's space as `0 0 0 k` (K only of the object survives the link into
-/// the group, not the buffer → P); at `Pure` the `0 0 0 1` square as well, `0 0 0 0.5` = `OFF`.
+/// Groups (T4): CMYK group ≠ P (`<PSO>`) at `KOnly` = `OFF` of the page where the object is written
+/// in the group's space as `0 0 0 k` (K only of the object survives the link into the group, not
+/// the buffer → P); at `Pure` the `0 0 0 1` square as well, `0 0 0 0.5` = `OFF`.
 #[test]
 fn cmyk_group_not_output() {
     let objects = || vec![stream("/N 4", CGATS), stream("/N 4", PSO)];
@@ -661,10 +660,10 @@ fn cmyk_group_not_output() {
     }
 }
 
-/// Groups at `gray: KOnly` (repeated review, С2): an ICC grey group (`<G>`) with DeviceCMYK
-/// `0.2 0.4 0.6 0.1`, ICC sGrey `0.5` and ICC `<G>` `0.3` = the twin where the group `/CS`
-/// and the ICC grey spaces are DeviceGray, at `OFF`; a `/DeviceRGB` group with ICC `<G>`
-/// `0.5` = the twin with DeviceGray `0.5 g`.
+/// Groups at `gray: KOnly` (repeated review, S2): an ICC grey group (`<G>`) with DeviceCMYK `0.2
+/// 0.4 0.6 0.1`, ICC sGrey `0.5` and ICC `<G>` `0.3` = the twin where the group `/CS` and the ICC
+/// grey spaces are DeviceGray, at `OFF`; a `/DeviceRGB` group with ICC `<G>` `0.5` = the twin with
+/// DeviceGray `0.5 g`.
 #[test]
 fn gray_groups() {
     let objects = || vec![stream("/N 1", GREY), stream("/N 1", &g_profile())];
@@ -797,18 +796,17 @@ fn gray_group_in_and_out_of_mask() {
     }
 }
 
-/// `gray: KOnly` keeps the refusals of `OFF` (coordinator's ruling of 2026-12-06 on the Ч1б
-/// stop) and reads a not processed profile as its fallback space (S1-50 C7; coordinator's
-/// ruling of 2026-12-07 on the S1-50 catch-up stop, item 1). ICCBased N = 1 whose profile
-/// stream does not decode — the S1-50 `sp.icc.bad` page of the stand (`icc.bad.decode`: `/N 1
-/// /Alternate /DeviceGray /Filter /FlateDecode`, the data not zlib) — and N = 1 with an RGB
-/// profile (sRGB), as a fill and as the `/CS` of an isolated group. The fill with the bad
-/// profile is its `/Alternate` (ISO 32000-2 §8.6.5.5, Table 65): it renders, at `OFF` as the
-/// DeviceGray twin at `OFF`, at `gray: KOnly` as the twin at `gray: KOnly`. The other forms:
-/// the outcome at `gray: KOnly` (error code or plates) = the outcome at `OFF`; at `OFF` the
-/// bad profile errs as a group `/CS`, the RGB profile errs as a fill (/N ≠ the profile's
-/// channels) and renders as a group (the check is not empty). With sGrey both forms render
-/// in both modes (the refusal is the profile's).
+/// `gray: KOnly` keeps the refusals of `OFF` (coordinator's ruling of 2026-12-06 on the Ch1b stop)
+/// and reads a not processed profile as its fallback space (S1-50 C7; coordinator's ruling of
+/// 2026-12-07 on the S1-50 catch-up stop, item 1). ICCBased N = 1 whose profile stream does not
+/// decode — the S1-50 `sp.icc.bad` page of the stand (`icc.bad.decode`: `/N 1 /Alternate
+/// /DeviceGray /Filter /FlateDecode`, the data not zlib) — and N = 1 with an RGB profile (sRGB), as
+/// a fill and as the `/CS` of an isolated group. The fill with the bad profile is its `/Alternate`
+/// (ISO 32000-2 §8.6.5.5, Table 65): it renders, at `OFF` as the DeviceGray twin at `OFF`, at
+/// `gray: KOnly` as the twin at `gray: KOnly`. The other forms: the outcome at `gray: KOnly` (error
+/// code or plates) = the outcome at `OFF`; at `OFF` the bad profile errs as a group `/CS`, the RGB
+/// profile errs as a fill (/N ≠ the profile's channels) and renders as a group (the check is not
+/// empty). With sGrey both forms render in both modes (the refusal is the profile's).
 #[test]
 fn gray_konly_bad_profile_as_fallback_or_refused() {
     let bad = stream(
@@ -901,12 +899,12 @@ fn renamed(profile: &[u8], tag: &[u8; 4]) -> Vec<u8> {
     out
 }
 
-/// Own modes read an ICCBased whose link is not built as its fallback space (S1-50 C7, ISO
-/// 32000-2 §8.6.5.5, Table 65; coordinator's ruling of 2026-12-07 on the S1-50 catch-up stop,
-/// item 3 (a); before C7 this was the link refusal of `OFF`, diff review Ч1б, Д1). An ICCBased
-/// without `/Alternate` whose colour tag is renamed (CGATS `A2B0`, sRGB `rTRC`, sGrey `kTRC`)
-/// painted with the black of the mode is the Device space of its `/N`: at `OFF` it renders as
-/// the Device twin at `OFF`, at the mode as the twin at the same mode.
+/// Own modes read an ICCBased whose link is not built as its fallback space (S1-50 C7, ISO 32000-2
+/// §8.6.5.5, Table 65; coordinator's ruling of 2026-12-07 on the S1-50 catch-up stop, item 3 (a);
+/// before C7 this was the link refusal of `OFF`, diff review Ch1b, D1). An ICCBased without
+/// `/Alternate` whose colour tag is renamed (CGATS `A2B0`, sRGB `rTRC`, sGrey `kTRC`) painted with
+/// the black of the mode is the Device space of its `/N`: at `OFF` it renders as the Device twin at
+/// `OFF`, at the mode as the twin at the same mode.
 #[test]
 fn own_modes_unlinked_profile_as_fallback() {
     let cases = [
@@ -957,14 +955,14 @@ fn own_modes_unlinked_profile_as_fallback() {
     }
 }
 
-/// `gray: KOnly` keeps the CalGray refusals of `OFF` (diff review Ч1б, Д2–Д4). A fill in a
-/// CalGray without `/WhitePoint`, with `/WhitePoint` or `/BlackPoint` not of three numbers errs
-/// at `OFF`, and at `KOnly` with the same code (a valid CalGray at `KOnly` = DeviceGray:
-/// `gray_konly_equals_device_gray`). CalGray as the `/CS` of an isolated group, valid or not,
-/// is refused by `ifpdf-content` before the converter (`group_space`) in both modes, also nested
-/// in the group of a luminosity mask. A nested non-isolated CalGray group of the mask and the
-/// `/CS` of the mask's own group render at `OFF` whatever the CalGray (measured, Ч1б diff
-/// review). Every page: outcome at `KOnly` = outcome at `OFF`; the DeviceGray twins render.
+/// `gray: KOnly` keeps the CalGray refusals of `OFF` (diff review Ch1b, D2–D4). A fill in a CalGray
+/// without `/WhitePoint`, with `/WhitePoint` or `/BlackPoint` not of three numbers errs at `OFF`,
+/// and at `KOnly` with the same code (a valid CalGray at `KOnly` = DeviceGray:
+/// `gray_konly_equals_device_gray`). CalGray as the `/CS` of an isolated group, valid or not, is
+/// refused by `ifpdf-content` before the converter (`group_space`) in both modes, also nested in
+/// the group of a luminosity mask. A nested non-isolated CalGray group of the mask and the `/CS` of
+/// the mask's own group render at `OFF` whatever the CalGray (measured, Ch1b diff review). Every
+/// page: outcome at `KOnly` = outcome at `OFF`; the DeviceGray twins render.
 #[test]
 fn gray_konly_keeps_cal_gray_refused() {
     let valid = "[/CalGray << /WhitePoint [0.9642 1 0.8249] >>]";
@@ -1129,9 +1127,9 @@ fn absolute() {
     }
 }
 
-/// Ц1 (gs rule of ICC grey, `ColorKind::Gray`): ICCBased sGrey (= `gray` of the set) `0` at
-/// Perceptual goes by the page grey link, `gray: Pure` there = DeviceCMYK `0 0 0 1`; at
-/// Relative (grey curve) — as `OFF`.
+/// Ts1 (gs rule of ICC grey, `ColorKind::Gray`): ICCBased sGrey (= `gray` of the set) `0` at
+/// Perceptual goes by the page grey link, `gray: Pure` there = DeviceCMYK `0 0 0 1`; at Relative
+/// (grey curve) — as `OFF`.
 #[test]
 fn c1_icc_grey() {
     let profiles = gray_profiles();
@@ -1222,15 +1220,15 @@ fn determinism() {
     );
 }
 
-/// `gray: KOnly` replaces a grey profile that loads without building its link: an ICCBased
-/// N = 1 with sGrey whose `kTRC` is renamed. As a fill it is its fallback space, DeviceGray by
-/// `/N` (S1-50 C7, ISO 32000-2 §8.6.5.5, Table 65; coordinator's ruling of 2026-12-07 on the
-/// S1-50 catch-up stop, item 2): at `OFF` it renders as the DeviceGray twin at `OFF`, at
-/// `gray: KOnly` as the twin at `gray: KOnly`. As the `/CS` of an isolated group it still errs
-/// at `OFF` and at `gray: KOnly` renders as its DeviceGray twin at `OFF`: the accepted
-/// difference (coordinator's ruling of 2026-12-06 on the diff review of Ч1б, question 2,
-/// option (d)) stays for the group only; exact parity there needs the check at paint time
-/// (`result.md`, `Для QUEUE`), and such a fix turns this test red.
+/// `gray: KOnly` replaces a grey profile that loads without building its link: an ICCBased N = 1
+/// with sGrey whose `kTRC` is renamed. As a fill it is its fallback space, DeviceGray by `/N`
+/// (S1-50 C7, ISO 32000-2 §8.6.5.5, Table 65; coordinator's ruling of 2026-12-07 on the S1-50
+/// catch-up stop, item 2): at `OFF` it renders as the DeviceGray twin at `OFF`, at `gray: KOnly` as
+/// the twin at `gray: KOnly`. As the `/CS` of an isolated group it still errs at `OFF` and at
+/// `gray: KOnly` renders as its DeviceGray twin at `OFF`: the accepted difference (coordinator's
+/// ruling of 2026-12-06 on the diff review of Ch1b, question 2, option (d)) stays for the group
+/// only; exact parity there needs the check at paint time (`result.md`, `For QUEUE`), and such a
+/// fix turns this test red.
 #[test]
 fn gray_konly_replaces_unlinkable_grey_profile() {
     let profile = || vec![stream("/N 1", &renamed(GREY, b"kTRC"))];

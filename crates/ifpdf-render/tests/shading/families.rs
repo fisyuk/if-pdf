@@ -1,8 +1,8 @@
-//! Свои семейства A3 S1-19 (бриф, «Свои семейства») на типах 2 и 3: Ос, Р, П, О, Ц.
-//! Зёрна, диапазоны и число случаев зафиксированы этим файлом до первой сверки с gs;
-//! страницы 100 × 100 pt, разрешения 72, 150, 300, 600 dpi.
-// Диапазоны углов — литералы 3,14 и 6,28, зафиксированные до первой сверки с gs (бриф,
-// «Свои семейства»): замена на `PI` изменила бы случаи.
+//! The own families of A3 S1-19 (the brief, 'Own families') on types 2 and 3: Os, R, P, O, Ts. The
+//! seeds, ranges and the number of cases are fixed by this file before the first comparison with
+//! gs; pages of 100 × 100 pt, resolutions 72, 150, 300, 600 dpi.
+// The angle ranges are the literals 3.14 and 6.28, fixed before the first comparison with gs (the
+// brief, 'Own families'): replacing them with `PI` would change the cases.
 #![allow(clippy::approx_constant)]
 
 use crate::cases::{Case, Expect, F01, FL, WHOLE, pattern_page, sh_page, t2, t3};
@@ -12,13 +12,14 @@ const MB: &str = "0 0 100 100";
 const DPIS: [u32; 4] = [72, 150, 300, 600];
 const CMYK: &str = "/DeviceCMYK";
 
-/// Зёрна семейств (бриф: «зёрна, диапазоны и число случаев — коммитом до первой сверки»).
+/// The seeds of the families (the brief: 'the seeds, ranges and the number of cases by a commit
+/// before the first comparison').
 const SEED_OS: u64 = 0x5119_0001;
 const SEED_R: u64 = 0x5119_0002;
 const SEED_P: u64 = 0x5119_0003;
 const SEED_C: u64 = 0x5119_0005;
 
-/// xorshift64*: одинаковая последовательность на всех машинах.
+/// xorshift64*: the same sequence on all machines.
 pub struct Rng(pub u64);
 
 impl Rng {
@@ -31,7 +32,7 @@ impl Rng {
         x.wrapping_mul(0x2545_f491_4f6c_dd1d)
     }
 
-    /// Равномерно в [a, b), до сотых (лексер не читает экспоненту).
+    /// Uniform in [a, b), to hundredths (the lexer does not read an exponent).
     pub fn range(&mut self, a: f64, b: f64) -> f64 {
         let u = (self.next() >> 11) as f64 / (1u64 << 53) as f64;
         ((a + (b - a) * u) * 100.0).round() / 100.0
@@ -52,7 +53,7 @@ pub fn n(v: f64) -> String {
     if s == "-0" { "0".into() } else { s }
 }
 
-/// Случай семейства; у жалобы gs (Р8, «Илья») «черновик» сверяется с gs.
+/// A case of a family; for a gs complaint (R8, 'Ilya') the 'draft' is compared with gs.
 fn case(name: String, pdf: Vec<u8>, expect: Expect) -> Case {
     let draft = matches!(expect, Expect::NotReady(label) if label == "Ilya");
     Case {
@@ -69,7 +70,7 @@ fn case(name: String, pdf: Vec<u8>, expect: Expect) -> Case {
 
 const EXTENDS: [&str; 4] = ["false false", "true false", "false true", "true true"];
 
-/// Поворот CTM вокруг центра страницы и обтравка `re W n` (случайно).
+/// A CTM rotation about the centre of the page and a clip `re W n` (random).
 fn env(rng: &mut Rng) -> String {
     let mut out = String::new();
     if rng.chance(0.4) {
@@ -92,7 +93,7 @@ fn env(rng: &mut Rng) -> String {
     out.trim_end().to_string()
 }
 
-/// Функция осевого: (словарь или ссылка, объекты, ожидание).
+/// The function of an axial: (a dictionary or a reference, objects, the expectation).
 fn axial_function(rng: &mut Rng, d0: f64, d1: f64) -> (String, Vec<Vec<u8>>, Expect) {
     let (lo, hi) = (d0.min(d1), d0.max(d1));
     let dom = format!("/Domain [{} {}]", n(lo), n(hi));
@@ -149,8 +150,8 @@ fn axial_function(rng: &mut Rng, d0: f64, d1: f64) -> (String, Vec<Vec<u8>>, Exp
                     ),
                     &data,
                 )],
-                // При `/Size` < 4 `/Order 3` не действует (ISO 32000-1 §7.10.2): не
-                // «решётка»; `/Size [3]` — двойник в `os`.
+                // With `/Size` < 4, `/Order 3` does not apply (ISO 32000-1 §7.10.2): not a 'grid';
+                // `/Size [3]` has a twin in `os`.
                 if cubic && size >= 4 {
                     Expect::NotReady("R9 approximate")
                 } else {
@@ -177,7 +178,7 @@ fn axial_function(rng: &mut Rng, d0: f64, d1: f64) -> (String, Vec<Vec<u8>>, Exp
     }
 }
 
-/// Ос: случайные осевые (100).
+/// Os: random axials (100).
 fn os() -> Vec<Case> {
     let mut rng = Rng(SEED_OS);
     let mut out = Vec::new();
@@ -185,7 +186,7 @@ fn os() -> Vec<Case> {
         let env = env(&mut rng);
         let (x0, y0) = (rng.range(-20.0, 120.0), rng.range(-20.0, 120.0));
         let (x1, y1) = if rng.chance(0.15) {
-            // короткая ось
+            // short axis
             (x0 + rng.range(-3.0, 3.0), y0 + rng.range(-3.0, 3.0))
         } else {
             (rng.range(-20.0, 120.0), rng.range(-20.0, 120.0))
@@ -211,18 +212,19 @@ fn os() -> Vec<Case> {
             sh_page(MB, &env, &shading, objects.clone(), ""),
             expect,
         );
-        // Табличная с `Order 3` — ветка Р11 (б): «черновик» — побайтно с gs (бриф A3).
+        // A table function with `Order 3` is the R11 branch (b): the 'draft' is byte for byte with
+        // gs (brief A3).
         c.draft = matches!(c.expect, Expect::NotReady(_));
-        // `/Order 3` при `/Size [3]`: по стандарту (ISO 32000-1 §7.10.2) не действует —
-        // линейно; gs считает кубику (повторное ревью диффа части 2, п. 4). Двойник — та
-        // же функция с `/Order 1`.
+        // `/Order 3` with `/Size [3]`: by the standard (ISO 32000-1 §7.10.2) it does not apply, the
+        // function is linear; gs computes a cubic (repeated diff review of part 2, item 4). The
+        // twin is the same function with `/Order 1`.
         let at = |o: &[u8], pat: &[u8]| o.windows(pat.len()).position(|w| w == pat);
         let order3 = b" /Order 3";
         if objects
             .first()
             .is_some_and(|o| at(o, order3).is_some() && at(o, b"/Size [3]").is_some())
         {
-            // Побайтно: в потоке — двоичные отсчёты.
+            // Byte for byte: the stream holds binary samples.
             let twin: Vec<Vec<u8>> = objects
                 .iter()
                 .map(|o| match at(o, order3) {
@@ -236,10 +238,10 @@ fn os() -> Vec<Case> {
             };
             c.warning = Some("pdf.by_standard");
         }
-        // os-010: угол куска ровно на `/Bounds [0.75]` (`research/26` §19.4 п. 1). По
-        // стандарту (С2, ISO 32000-1 §7.10.4) — правая подфункция, gs берёт левую; решение
-        // координатора — по стандарту. Двойник — граница на f32 ниже 0,75: gs на нём
-        // берёт в углу 0,75 правую подфункцию.
+        // os-010: the corner of a piece exactly at `/Bounds [0.75]` (`research/26` §19.4 item 1).
+        // By the standard (S2, ISO 32000-1 §7.10.4) it is the right subfunction, gs takes the left
+        // one; the coordinator's decision is by the standard. The twin has the boundary one f32
+        // step below 0.75: gs on it takes the right subfunction at the corner 0.75.
         if i == 10 && function.contains("/Bounds [0.75]") {
             let twin = function.replace("/Bounds [0.75]", "/Bounds [0.7499999]");
             c.expect = Expect::Standard {
@@ -259,7 +261,7 @@ fn os() -> Vec<Case> {
     out
 }
 
-/// Р: радиальные (60) — по десять видов геометрии.
+/// R: radials (60), ten kinds of geometry each.
 fn r() -> Vec<Case> {
     let mut rng = Rng(SEED_R);
     let mut out = Vec::new();
@@ -269,12 +271,12 @@ fn r() -> Vec<Case> {
         let mut extend = EXTENDS[rng.pick(4)];
         let (cx, cy) = (rng.range(20.0, 80.0), rng.range(20.0, 80.0));
         let coords = match kind {
-            // концентрические
+            // concentric
             0 => {
                 let (a, b) = (rng.range(0.0, 40.0), rng.range(5.0, 60.0));
                 [cx, cy, a, cx, cy, b]
             }
-            // одна внутри другой со сдвигом
+            // one inside another with a shift
             1 => {
                 let big = rng.range(30.0, 60.0);
                 let (dx, dy) = (rng.range(-10.0, 10.0), rng.range(-10.0, 10.0));
@@ -285,7 +287,7 @@ fn r() -> Vec<Case> {
                     [cx + dx, cy + dy, small, cx, cy, big]
                 }
             }
-            // острый конус: dr < d/3
+            // acute cone: dr < d/3
             2 => {
                 let d = rng.range(30.0, 70.0);
                 let a = rng.range(0.0, 3.14);
@@ -293,7 +295,7 @@ fn r() -> Vec<Case> {
                 let r1 = r0 + rng.range(0.0, d / 3.0 - 0.5);
                 [cx, cy, r0, cx + d * a.cos(), cy + d * a.sin(), r1]
             }
-            // тупой конус: d/3 < dr ≤ d/√2 (здесь откат «ст.» меняет итог) и больше
+            // obtuse cone: d/3 < dr ≤ d/√2 (here the 'st.' rollback changes the result) and larger
             3 => {
                 let d = rng.range(20.0, 50.0);
                 let a = rng.range(0.0, 6.28);
@@ -301,14 +303,14 @@ fn r() -> Vec<Case> {
                 let r1 = r0 + d * rng.range(0.36, 0.69);
                 [cx, cy, r0, cx + d * a.cos(), cy + d * a.sin(), r1]
             }
-            // цилиндр
+            // cylinder
             4 => {
                 let d = rng.range(10.0, 60.0);
                 let a = rng.range(0.0, 6.28);
                 let r = rng.range(5.0, 30.0);
                 [cx, cy, r, cx + d * a.cos(), cy + d * a.sin(), r]
             }
-            // касание изнутри
+            // internal tangency
             5 => {
                 let big = rng.range(20.0, 45.0);
                 let small = rng.range(3.0, big - 5.0);
@@ -320,7 +322,7 @@ fn r() -> Vec<Case> {
                     [cx + d * a.cos(), cy + d * a.sin(), small, cx, cy, big]
                 }
             }
-            // «велик», рамка у окружности 0 (внутри неё)
+            // 'big', the box at circle 0 (inside it)
             6 => {
                 extend = "true true";
                 env = format!("{} {} 6 6 re W n", n(cx - 3.0), n(cy - 3.0));
@@ -333,20 +335,20 @@ fn r() -> Vec<Case> {
                     rng.range(300.0, 900.0),
                 ]
             }
-            // «велик», рамка за окружностью 1
+            // 'big', the box behind circle 1
             7 => {
                 extend = "true true";
                 let r1 = rng.range(10.0, 25.0);
                 env = format!("{} {} 6 6 re W n", n(cx + r1 + 3.0), n(cy + r1 + 3.0));
                 [cx, cy, rng.range(1.0, 8.0), cx, cy, r1]
             }
-            // «велик», рамка сбоку за окружностью 1
+            // 'big', the box to the side behind circle 1
             8 => {
                 let r1 = rng.range(10.0, 25.0);
                 env = format!("{} {} 6 6 re W n", n(cx + r1 + 4.0), n(cy - 3.0));
                 [cx, cy, rng.range(1.0, 8.0), cx, cy, r1]
             }
-            // центр вне страницы
+            // the centre is outside the page
             _ => {
                 let (ox, oy) = (rng.range(-80.0, 180.0), rng.range(110.0, 180.0));
                 [
@@ -363,14 +365,14 @@ fn r() -> Vec<Case> {
         let f = if rng.chance(0.5) { FL } else { F01 };
         let shading = t3(CMYK, &coords.join(" "), extend, f, "");
         let pdf = sh_page(MB, &env, &shading, Vec::new(), "");
-        // r-029 — «велик» без `Extend` под обтравкой `re W n` (§8.4): gs не рисует, по
-        // стандарту — рисуется (ревью диффа части 2, п. 6; как r26-152 и 154). Двойник —
-        // тот же шейдинг без обтравки, окно — пиксели, которых касается прямоугольник
-        // обтравки, при каждом разрешении своё.
+        // r-029 is 'big' without `Extend` under a clip `re W n` (§8.4): gs does not draw, by the
+        // standard it is drawn (diff review of part 2, item 6; like r26-152 and 154). The twin is
+        // the same shading without the clip, the window is the pixels touched by the clip
+        // rectangle, its own at each resolution.
         if i == 29 {
             let rect: Vec<f64> = env
                 .strip_suffix(" re W n")
-                .expect("r-029: обтравка re W n")
+                .expect("r-029: clip re W n")
                 .split(' ')
                 .map(|v| v.parse().unwrap())
                 .collect();
@@ -394,9 +396,9 @@ fn r() -> Vec<Case> {
     out
 }
 
-/// Пиксели страницы `MB` при `dpi`, которых касается прямоугольник `[x y w h]` (pt):
-/// `[x0, y0, x1, y1)` в строках сверху, в пределах страницы. Сторона растра — `100·s`
-/// с округлением; строка — от верха растра: `side − y·s`.
+/// The pixels of the page `MB` at `dpi` touched by the rectangle `[x y w h]` (pt): `[x0, y0, x1,
+/// y1)` in rows from the top, within the page. The side of the raster is `100·s` with rounding; the
+/// row counts from the top of the raster: `side − y·s`.
 fn touched(rect: &[f64], dpi: u32) -> [u32; 4] {
     let s = f64::from(dpi) / 72.0;
     let side = (100.0 * s).round();
@@ -410,7 +412,7 @@ fn touched(rect: &[f64], dpi: u32) -> [u32; 4] {
     ]
 }
 
-/// П: паттерны (20).
+/// P: patterns (20).
 fn p() -> Vec<Case> {
     let mut rng = Rng(SEED_P);
     let mut out = Vec::new();
@@ -454,7 +456,7 @@ fn p() -> Vec<Case> {
         };
         let content = format!("/Pattern cs /P0 scn {path}");
         let pdf = if i >= 16 {
-            // Вложенная форма: заливка паттерном внутри Form XObject со своей матрицей.
+            // A nested form: a pattern fill inside a Form XObject with its own matrix.
             let mut pdf = Pdf::new(MB, "q 0.8 0 0 0.8 10 10 cm /Fm0 Do Q");
             pdf.resources = "/XObject << /Fm0 5 0 R >>".into();
             pdf.objects.push(stream(
@@ -474,18 +476,19 @@ fn p() -> Vec<Case> {
     out
 }
 
-/// Indexed на CMYK: индекс 0 — белый, 1–3 — C, M, Y.
+/// Indexed on CMYK: index 0 is white, 1–3 are C, M, Y.
 const INDEXED: &str = "[/Indexed /DeviceCMYK 3 <00000000 FF000000 00FF0000 0000FF00>]";
-/// Индекс 0 → 3.
+/// Index 0 → 3.
 const F_INDEX: &str = "<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [3] /N 1 >>";
 
-/// О: ошибки разбора §2 и виды Р8 (20) — ожидания по шагу 0 (`measurements.md` §1).
+/// O: parse errors of §2 and the R8 kinds (20): the expectations are by step 0 (`measurements.md`
+/// §1).
 fn o() -> Vec<Case> {
     let refuse = Expect::NotReady("Ilya");
     let ff = "false false";
     let list: Vec<(&str, String, Expect)> = vec![
         (
-            "функция с 1 выходом на CMYK",
+            "function with 1 output on CMYK",
             t2(
                 CMYK,
                 "10 0 90 0",
@@ -496,37 +499,37 @@ fn o() -> Vec<Case> {
             refuse.clone(),
         ),
         (
-            "Domain типа 2 из 3 чисел",
+            "Domain of type 2 with 3 numbers",
             t2(CMYK, "10 0 90 0", ff, FL, " /Domain [0 1 2]"),
             refuse.clone(),
         ),
         (
-            "отрицательный r0",
+            "negative r0",
             t3(CMYK, "50 50 -5 50 50 40", ff, FL, ""),
             refuse.clone(),
         ),
         (
-            "Coords типа 2 из 5 чисел",
+            "Coords of type 2 with 5 numbers",
             t2(CMYK, "10 0 90 0 5", ff, FL, ""),
             refuse.clone(),
         ),
         (
-            "нет Function",
+            "no Function",
             "<< /ShadingType 2 /ColorSpace /DeviceCMYK /Coords [10 0 90 0] >>".into(),
             refuse.clone(),
         ),
         (
-            "равные концы Domain типа 3",
+            "equal ends of the Domain of type 3",
             t3(CMYK, "50 50 0 50 50 40", ff, FL, " /Domain [0.3 0.3]"),
             refuse.clone(),
         ),
         (
-            "Domain функции не накрывает Domain шейдинга",
+            "the Domain of the function does not cover the Domain of the shading",
             t2(CMYK, "10 0 90 0", ff, FL, " /Domain [0 2]"),
             refuse.clone(),
         ),
         (
-            "подфункция не накрывает Encode",
+            "a sub-function does not cover the Encode",
             t2(
                 CMYK,
                 "10 0 90 0",
@@ -539,27 +542,27 @@ fn o() -> Vec<Case> {
             refuse.clone(),
         ),
         (
-            "Extend из 3 значений",
+            "Extend with 3 values",
             t2(CMYK, "10 0 90 0", "true true true", FL, ""),
             refuse.clone(),
         ),
         (
-            "Extend числами",
+            "Extend with numbers",
             t2(CMYK, "10 0 90 0", "1 0", FL, ""),
             refuse.clone(),
         ),
         (
-            "BBox из 3 чисел",
+            "BBox with 3 numbers",
             t2(CMYK, "10 0 90 0", ff, FL, " /BBox [10 10 50]"),
             refuse.clone(),
         ),
         (
-            "Domain типа 3 из 5 чисел",
+            "Domain of type 3 with 5 numbers",
             t3(CMYK, "50 50 0 50 50 40", ff, FL, " /Domain [0 1 5 7 9]"),
             refuse.clone(),
         ),
         (
-            "функция с 2 входами",
+            "function with 2 inputs",
             t2(
                 CMYK,
                 "10 0 90 0",
@@ -570,22 +573,22 @@ fn o() -> Vec<Case> {
             refuse,
         ),
         (
-            "Coords типа 2 из 3 чисел",
+            "Coords of type 2 with 3 numbers",
             t2(CMYK, "10 30 90", ff, FL, ""),
             Expect::Match,
         ),
         (
-            "Extend из 1 значения",
+            "Extend with 1 value",
             t2(CMYK, "10 0 90 0", "true", FL, ""),
             Expect::Match,
         ),
         (
-            "Extend пустой",
+            "Extend empty",
             t2(CMYK, "10 0 90 0", "", FL, ""),
             Expect::Match,
         ),
         (
-            "BBox из 5 чисел",
+            "BBox with 5 numbers",
             t2(CMYK, "10 0 90 0", ff, FL, " /BBox [20 15 70 80 7]"),
             Expect::Match,
         ),
@@ -601,24 +604,24 @@ fn o() -> Vec<Case> {
             Expect::Match,
         ),
         (
-            "Domain типа 3 из 4 чисел",
+            "Domain of type 3 with 4 numbers",
             t3(CMYK, "50 50 0 50 50 40", ff, FL, " /Domain [0 1 0 1]"),
             Expect::Match,
         ),
         (
-            "перевёрнутый BBox",
+            "inverted BBox",
             t2(CMYK, "10 0 90 0", ff, FL, " /BBox [70.6 80 20.3 15]"),
             Expect::Match,
         ),
-        // Indexed у типов 2 и 3 — «shall not» (ISO 32000-1 §8.7.4.5): жалоба, как Р8
-        // (ревью диффа части 2, п. 2). gs рисует молча, «черновик» с ним не сверяется.
+        // Indexed on types 2 and 3 is 'shall not' (ISO 32000-1 §8.7.4.5): a complaint, like R8
+        // (diff review of part 2, item 2). gs draws silently, the 'draft' is not compared with it.
         (
-            "Indexed у типа 2",
+            "Indexed on type 2",
             t2(INDEXED, "10 0 90 0", ff, F_INDEX, ""),
             Expect::NotReady("Ilya"),
         ),
         (
-            "Indexed у типа 3",
+            "Indexed on type 3",
             t3(INDEXED, "50 50 5 50 50 40", ff, F_INDEX, ""),
             Expect::NotReady("Ilya"),
         ),
@@ -626,7 +629,8 @@ fn o() -> Vec<Case> {
     list.into_iter()
         .enumerate()
         .map(|(i, (_what, shading, expect))| {
-            // Функция типа 4 без потока — объект-словарь: gs его не принимает (как Ж29–Ж32).
+            // A type 4 function without a stream is a dictionary object: gs does not accept it
+            // (like Zh29–Zh32).
             let shading = shading.replace(
                 "<< /FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1] >>",
                 "6 0 R",
@@ -652,7 +656,7 @@ fn o() -> Vec<Case> {
         .collect()
 }
 
-/// Ц: пространства цвета на типах 2 и 3 (30).
+/// Ts: colour spaces on types 2 and 3 (30).
 fn c() -> Vec<Case> {
     let mut rng = Rng(SEED_C);
     let mut out = Vec::new();
@@ -711,7 +715,7 @@ fn c() -> Vec<Case> {
                 )
             }
             _ => {
-                // Lab с Range по умолчанию (−100…100) — ветка Р11 (а), снята (S1-28 Р4).
+                // Lab with the default Range (−100…100) is the R11 branch (a), lifted (S1-28 R4).
                 (
                     "[/Lab << /WhitePoint [0.9505 1 1.089] >>]".into(),
                     "<< /FunctionType 2 /Domain [0 1] /C0 [30 -20 40] /C1 [80 50 -30] /N 1 >>"
@@ -720,7 +724,7 @@ fn c() -> Vec<Case> {
             }
         };
         if (1..=4).contains(&kind) {
-            // Запасная функция DeviceN: k входов → 4 выхода (PostScript).
+            // The alternate function of DeviceN: k inputs → 4 outputs (PostScript).
             let k = kind + 1;
             let mut prog = String::from("{ ");
             for _ in 1..k {
@@ -739,7 +743,7 @@ fn c() -> Vec<Case> {
         } else {
             t3(&space, "40 50 5 55 50 45", ext, &function, "")
         };
-        // Оверпринт: OP и OPM 1 у части страниц (у шейдинга OPM — 0, §3.1).
+        // Overprint: OP and OPM 1 on some pages (the shading's OPM is 0, §3.1).
         let (env, res) = if i % 3 == 0 {
             (
                 "/GS0 gs 0 0 0 0.3 k 0 0 100 100 re f".to_string(),
@@ -759,9 +763,9 @@ fn c() -> Vec<Case> {
             expect,
         ));
     }
-    // DeviceN на 9 красок одной табличной функцией (9 выходов) — ветка Р11 (б), замена
-    // последнего. Генератор сменён после первой сверки: была функция типа 2, у неё
-    // правила «решётки» нет (`result.md`, «Отклонения»).
+    // DeviceN with 9 colourants by one table function (9 outputs) is the R11 branch (b), replacing
+    // the last one. The generator was changed after the first comparison: it was a type 2 function,
+    // which has no 'grid' rule (`result.md`, 'Deviations').
     if let Some(last) = out.last_mut() {
         let names: Vec<String> = (0..9).map(|j| format!("/Nine{j}")).collect();
         let mut prog = String::from("{ ");
@@ -798,13 +802,13 @@ fn c() -> Vec<Case> {
             ],
             "",
         );
-        // DeviceN на 9 красок одной функцией — вид Ц9, готов (S1-28, Р2).
+        // DeviceN with 9 colourants by one function is kind Ts9, ready (S1-28, R2).
         last.expect = Expect::Match;
     }
     out
 }
 
-/// Все семейства A3 (часть 2).
+/// All A3 families (part 2).
 pub fn all() -> Vec<Case> {
     let mut out = os();
     out.extend(r());

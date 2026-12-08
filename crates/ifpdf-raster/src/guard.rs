@@ -1,14 +1,14 @@
-//! Охранная рамка (бриф S1-14, Р4): своё правило для рёбер с точкой за ±2²³ пикселей
-//! или не конечной. У gs там внутренний предел: точка молча зажимается в 8 387 608,996
-//! и ребро меняет наклон (`research/21` §1.5 п. 3, C02).
+//! Guard box (brief S1-14, R4): our own rule for edges with a point beyond ±2²³ pixels or not
+//! finite. gs has an internal limit there: the point is silently clamped to 8,387,608.996 and the
+//! edge changes its slope (`research/21` §1.5 item 3, C02).
 //!
-//! Рамка — прямоугольник страницы, расширенный на 2^k пикселей ([`FRAME_MARGIN`]) и
-//! лежащий внутри ±2²³. Ребро внутри диапазона идёт в `fixed` без рамки, как у gs.
-//! Ребро с концом за ±2²³ рассекается в `f64` на границах рамки; каждый кусок лежит в
-//! одной из девяти областей и прижимается к рамке: внутри — как есть, левее и правее —
-//! к вертикальному краю (число обхода строк внутри рамки сохраняется), выше и ниже — к
-//! горизонтальному краю (вне строк страницы — то же, что отбросить, но подпуть остаётся
-//! связным). Точки пересечения лежат на той же прямой.
+//! The box is the page rectangle extended by 2^k pixels ([`FRAME_MARGIN`]) and lying inside ±2²³.
+//! An edge inside the range goes into `fixed` without the box, as in gs. An edge with an end beyond
+//! ±2²³ is split in `f64` at the box boundaries; each piece lies in one of nine regions and is
+//! pressed to the box: inside — as is, left and right — to the vertical edge (the winding number of
+//! the rows inside the box is preserved), above and below — to the horizontal edge (outside the
+//! page rows — the same as dropping it, but the subpath stays connected). The intersection points
+//! lie on the same line.
 
 use crate::fixed::in_range;
 use crate::path::DPoint;
@@ -19,7 +19,7 @@ pub const FRAME_MARGIN: f64 = 65_536.0;
 /// The largest page side in pixels: the box fits within ±2²³ (R4, R11 — the `size` limit).
 pub const MAX_SIDE: u32 = (1 << 23) - (1 << 16);
 
-/// Бесконечная координата — сюда: ±2¹⁰⁰; NaN — 0 (своё правило; замер gs —
+/// An infinite coordinate goes here: ±2¹⁰⁰; NaN — 0 (our own rule; the gs measurement —
 /// `measurements.md`).
 const HUGE: f64 = 1_267_650_600_228_229_401_496_703_205_376.0;
 
@@ -70,7 +70,7 @@ impl Frame {
                 c.1 * dy.signum()
             }
         };
-        // Пересечения с четырьмя прямыми рамки: место вдоль ребра и точка.
+        // Intersections with the four lines of the box: the place along the edge and the point.
         let mut cuts: [(f64, DPoint); 4] = [(0.0, (0.0, 0.0)); 4];
         let mut count = 0;
         let lines = [
@@ -101,12 +101,12 @@ impl Frame {
     }
 }
 
-/// Вторая координата точки прямой через (a₁, o₁) и (a₂, o₂) при первой, равной v:
-/// (o₁·(a₂ − v) + o₂·(v − a₁)) / (a₂ − a₁), a₁ ≠ a₂. Числитель — без потерь: разности
-/// — суммой двух `f64` ([`two_sum`]), произведения — точной парой через `mul_add`
-/// ([`two_product`]), восемь слагаемых — точным разложением ([`exact_sum`]); одно
-/// округление числителя, одно знаменателя и одно частного. Ошибка — несколько ε от
-/// самого значения, а не от координат концов (ревью диффа правок части 1, п. 1).
+/// The second coordinate of the point of a line through (a₁, o₁) and (a₂, o₂) when the first equals
+/// v: (o₁·(a₂ − v) + o₂·(v − a₁)) / (a₂ − a₁), a₁ ≠ a₂. The numerator is lossless: differences — as
+/// a sum of two `f64` ([`two_sum`]), products — as an exact pair through `mul_add`
+/// ([`two_product`]), eight terms — by an exact expansion ([`exact_sum`]); one rounding of the
+/// numerator, one of the denominator and one of the quotient. The error is a few ε of the value
+/// itself, not of the end coordinates (diff review of the part 1 fixes, item 1).
 fn on_line(a1: f64, o1: f64, a2: f64, o2: f64, v: f64) -> f64 {
     let (d2, e2) = two_sum(a2, -v);
     let (d1, e1) = two_sum(v, -a1);
@@ -115,7 +115,7 @@ fn on_line(a1: f64, o1: f64, a2: f64, o2: f64, v: f64) -> f64 {
     exact_sum(&mut terms) / (a2 - a1)
 }
 
-/// s + e = a + b точно (Кнут, TwoSum).
+/// s + e = a + b exactly (Knuth, TwoSum).
 fn two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b;
     let bv = s - a;
@@ -123,16 +123,16 @@ fn two_sum(a: f64, b: f64) -> (f64, f64) {
     (s, (a - av) + (b - bv))
 }
 
-/// p + e = a·b точно, пока нет переполнения и исчезновения: e = fma(a, b, −p).
+/// p + e = a·b exactly, while there is no overflow or underflow: e = fma(a, b, −p).
 fn two_product(a: f64, b: f64) -> (f64, f64) {
     let p = a * b;
     (p, a.mul_add(b, -p))
 }
 
-/// Сумма слагаемых с одним округлением в конце: проходы TwoSum слева направо, пока
-/// разложение не перестанет меняться (дистилляция), затем сложение от младших к
-/// старшему. Проходов не больше числа слагаемых плюс запас: каждый проход оставляет
-/// старшую часть суммы в последнем слагаемом.
+/// A sum of terms with one rounding at the end: TwoSum passes from left to right until the
+/// expansion stops changing (distillation), then addition from the least significant to the most.
+/// The passes number no more than the terms plus a reserve: each pass leaves the most significant
+/// part of the sum in the last term.
 fn exact_sum(terms: &mut [f64]) -> f64 {
     for _ in 0..64 {
         let mut changed = false;
@@ -157,8 +157,8 @@ fn exact_sum(terms: &mut [f64]) -> f64 {
     terms.iter().fold(0.0, |sum, &t| sum + t)
 }
 
-/// Координаты, с которыми считает рамка: ±∞ — ±2¹⁰⁰, NaN — 0; конечные — как есть,
-/// чтобы ребро не сменило прямую.
+/// The coordinates the box computes with: ±∞ — ±2¹⁰⁰, NaN — 0; finite ones as is, so that the edge
+/// does not change its line.
 fn sanitize(p: DPoint) -> DPoint {
     let fix = |v: f64| {
         if v.is_nan() {
@@ -172,7 +172,7 @@ fn sanitize(p: DPoint) -> DPoint {
     (fix(p.0), fix(p.1))
 }
 
-/// Точка в рабочем диапазоне `fixed` и конечна.
+/// The point is in the `fixed` working range and finite.
 pub(crate) fn inside(p: DPoint) -> bool {
     in_range(p.0) && in_range(p.1)
 }
@@ -192,15 +192,15 @@ mod tests {
     fn frame_fits_fixed_range() {
         let frame = Frame::new(MAX_SIDE, MAX_SIDE).unwrap();
         assert!(inside((frame.x1 - 1e-9, frame.y1 - 1e-9)));
-        // Край рамки самой большой страницы — ровно 2²³: в `fixed` это 2³¹ − 1, на
-        // 1/256 пикселя ближе, в 2¹⁶ пикселях от страницы.
+        // The box edge of the largest page is exactly 2²³: in `fixed` it is 2³¹ − 1, closer by
+        // 1/256 pixel, 2¹⁶ pixels from the page.
         assert_eq!(frame.x1, FIXED_LIMIT);
         assert_eq!(crate::fixed::to_fixed(frame.x1), i32::MAX);
         assert_eq!(Frame::new(MAX_SIDE + 1, 1), None);
     }
 
-    /// Ребро вправо за ±2²³: часть внутри — на той же прямой, часть правее — на
-    /// вертикальном краю, с той же высотой.
+    /// An edge to the right beyond ±2²³: the part inside is on the same line, the part further
+    /// right — on the vertical edge, at the same height.
     #[test]
     fn right_part_goes_to_vertical_edge() {
         let frame = Frame::new(100, 100).unwrap();
@@ -210,7 +210,8 @@ mod tests {
         let edge = frame.x1;
         let t = (edge - p.0) / (q.0 - p.0);
         assert_eq!(out, vec![p, (edge, p.1 + (q.1 - p.1) * t), (edge, q.1)]);
-        // Ребро уходит за угол: сначала правый край, затем нижний — уже прижатый к углу.
+        // The edge goes past a corner: first the right edge, then the bottom one — already pressed
+        // to the corner.
         let out = clip(&frame, p, (1.6e7, 8e6));
         assert_eq!(out[1].0, frame.x1);
         assert!(out[1].1 < frame.y1);
@@ -218,7 +219,7 @@ mod tests {
         assert_eq!(*out.last().unwrap(), (frame.x1, frame.y1));
     }
 
-    /// Неконечные концы — без паники, ±∞ ведёт себя как очень далёкая точка.
+    /// Non-finite ends — no panic, ±∞ behaves as a very distant point.
     #[test]
     fn non_finite_points() {
         let frame = Frame::new(100, 100).unwrap();

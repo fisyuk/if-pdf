@@ -1,4 +1,4 @@
-//! Meshes without `/Function` (types 4–7; П3 decision 2, `design.md` Т8): vertex colours
+//! Meshes without `/Function` (types 4–7; P3 decision 2, `design.md` T8): vertex colours
 //! converted in the stream, cells split until ΔE00 ≤ 1.0 at the control points; type kept.
 //!
 //! - Layout (ISO 32000-2 §8.7.4.5.5–8): a type 4 vertex is flag, x, y and n components,
@@ -7,7 +7,7 @@
 //!   or 8 (12) after a flag 1–3, then 4 colours (2 after a flag 1–3), Tables 84 and 85.
 //!   Coordinates keep `/BitsPerCoordinate` and their `/Decode` pairs; colours are written
 //!   at 16 bits with `/Decode [0 1 …]` of the model; Flate.
-//! - Control points (Т8): edge midpoints and centre of a triangle; (½, 0), (1, ½), (½, 1),
+//! - Control points (T8): edge midpoints and centre of a triangle; (½, 0), (1, ½), (½, 1),
 //!   (0, ½), (½, ½) of a patch. At each, the source colour interpolated as the type
 //!   defines (linear in a triangle, bilinear in a patch), then converted, against the
 //!   converted corners interpolated; ΔE00 in Lab of P.
@@ -20,7 +20,7 @@
 //!   §8.7.4.5.7); a type 6 patch's inner points by §8.7.4.5.8, which a sub-patch of a
 //!   Coons patch satisfies again, so they are not written. Without a split the stream keeps
 //!   its cells, flags and order.
-//! - Rounds beyond `Limits::mesh_rounds`: `transform.not_ready` «mesh subdivision limit».
+//! - Rounds beyond `Limits::mesh_rounds`: `transform.not_ready` 'mesh subdivision limit'.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -34,7 +34,7 @@ use crate::numbers;
 use crate::pass::Colors;
 use crate::plan::Model;
 
-/// ΔE00 allowed at a control point (Т8).
+/// ΔE00 allowed at a control point (T8).
 const THRESHOLD: f64 = 1.0;
 
 /// Refusal: code and kind.

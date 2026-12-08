@@ -1,8 +1,8 @@
-//! Починка входа (S1-61, Р1): набор видов, которые открытие чинит так, как их читает gs.
+//! Input repair (S1-61, R1): a set of kinds that open repairs the way gs reads them.
 //!
-//! [`Repair::off`] — пустой набор: стандарт и правило четырёх случаев (битое — отказ).
-//! [`Repair::gs`] — все виды. Вид без замера или без выведенного правила — отказ при любом
-//! наборе. Каждая починка оставляет предупреждение своего кода [`RepairKind::code`].
+//! [`Repair::off`] is the empty set: the standard and the four-case rule (broken — a refusal).
+//! [`Repair::gs`] is all kinds. A kind without a measurement or without a derived rule is a refusal
+//! with any set. Each repair leaves a warning with its own code [`RepairKind::code`].
 
 /// A repair kind — a row of the 'Kinds' table of brief S1-61. The order of variants is the order of
 /// the table.
@@ -159,7 +159,7 @@ impl Repair {
     }
 }
 
-/// Код предупреждения починки.
+/// The warning code of a repair.
 pub(crate) fn is_repair_code(code: &str) -> bool {
     code.starts_with("pdf.repair_")
 }

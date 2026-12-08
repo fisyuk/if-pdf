@@ -1,7 +1,8 @@
-//! Правила действий, презентаций и XFA П3б (бриф S1-53 П3б, п. 2, 5): 15930-7 §6.18, 6.22,
-//! 6.26. Действия и презентации — из обхода ([`Facts::objects`]) без отсева по классу: 6.2,
-//! абз. 1 не освобождает действия и JavaScript; каталог и страницы — не виды.
-//! `/AlternatePresentations` и `/XFA` читаются через `Document::get` (как П1б).
+//! The rules for actions, presentations and XFA of P3b (brief S1-53 P3b, items 2, 5): 15930-7
+//! §6.18, 6.22, 6.26. Actions and presentations are from the walk ([`Facts::objects`]) without
+//! filtering by class: 6.2, paragraph 1 does not exempt actions and JavaScript; the catalog and
+//! pages are not appearances. `/AlternatePresentations` and `/XFA` are read through `Document::get`
+//! (as in P1b).
 use ifpdf_conform::{Cause, Collector, Level, Place};
 use ifpdf_model::{Dict, ObjId};
 
@@ -10,8 +11,8 @@ use crate::{streams, walk};
 
 const XFA: &str = "pdfx.xfa";
 
-/// Словарь каталога по ключу и где он: (объект, путь от него). `null` и нет номера — `None`;
-/// не читается — причина.
+/// A catalog dictionary by key and where it is: (object, path from it). `null` and no number —
+/// `None`; not readable — a cause.
 fn catalog_dict(facts: &Facts<'_>, key: &str) -> Result<Option<(Dict, Place)>, String> {
     let root = facts.doc.store().root();
     let found = got(facts.doc, facts.doc.catalog().get(key.as_bytes()));
@@ -34,7 +35,8 @@ fn catalog_dict(facts: &Facts<'_>, key: &str) -> Result<Option<(Dict, Place)>, S
     }
 }
 
-/// Ключ словаря: есть и не `null` (ссылка на отсутствующий — нет); не читается — причина.
+/// A dictionary key: present and not `null` (a reference to a missing one — absent); not readable —
+/// a cause.
 fn has(facts: &Facts<'_>, dict: &Dict, key: &[u8]) -> Result<bool, String> {
     match got(facts.doc, dict.get(key)) {
         Got::Missing => Ok(false),
@@ -43,13 +45,12 @@ fn has(facts: &Facts<'_>, dict: &Dict, key: &[u8]) -> Result<bool, String> {
     }
 }
 
-/// `pdfx.actions`: нет действий и JavaScript (6.18, Т15).
+/// `pdfx.actions`: no actions and no JavaScript (6.18, T15).
 pub(crate) fn actions(facts: &Facts<'_>, out: &mut Collector) {
     streams::report(facts, out, walk::ACTION);
 }
 
-/// `pdfx.presentations`: нет `/AlternatePresentations` в `/Names`, нет `/PresSteps` у
-/// страниц (6.22).
+/// `pdfx.presentations`: no `/AlternatePresentations` in `/Names`, no `/PresSteps` on pages (6.22).
 pub(crate) fn presentations(facts: &Facts<'_>, out: &mut Collector) {
     streams::report(facts, out, walk::PRESENTATIONS);
     let rule = walk::PRESENTATIONS;
@@ -69,7 +70,7 @@ pub(crate) fn presentations(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// `pdfx.xfa`: в `/AcroForm` каталога нет `/XFA` (6.26).
+/// `pdfx.xfa`: the `/AcroForm` of the catalog has no `/XFA` (6.26).
 pub(crate) fn xfa(facts: &Facts<'_>, out: &mut Collector) {
     let found = catalog_dict(facts, "AcroForm").and_then(|form| match form {
         Some((dict, place)) => Ok(has(facts, &dict, b"XFA")?.then_some(place)),

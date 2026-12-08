@@ -1,17 +1,18 @@
-//! A8 прозрачности (бриф S1-20): свой рендер против gs с рецептом эталона (`tiffsep`, весь
-//! процесс) на страницах A4: заливки и группы — при 300 и 600 dpi, текст `TK` — при
-//! 600 dpi (шаг 5б), обводка и `B` — при 300 и 600 dpi (шаг 5в), шейдинги — при 300 и
-//! 600 dpi, обводка текста — при 600 dpi (шаг 5г). `#[ignore]`, release, по
-//! одному; gs — по одному процессу:
+//! A8 of transparency (brief S1-20): the own render against gs with the reference recipe
+//! (`tiffsep`, the whole process) on A4 pages: fills and groups at 300 and 600 dpi, `TK` text at
+//! 600 dpi (step 5b), stroke and `B` at 300 and 600 dpi (step 5v), shadings at 300 and 600 dpi,
+//! text stroke at 600 dpi (step 5g). `#[ignore]`, release, one at a time; gs runs one process at a
+//! time:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test transparency_speed -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! Время — лучшее из трёх прогонов. Цель — не медленнее gs; вдвое и больше — отказ теста.
+//! The time is the best of three runs. The goal is not slower than gs; twice or more is a test
+//! failure.
 //!
-//! Разрядность (бриф S1-30, A8): `PDFE_A8_BITS=16` — свой рендер 16 бит, эталон gs —
-//! `psdcmyk16` (по умолчанию 8 бит и `tiffsep`).
+//! Bit depth (brief S1-30, A8): `PDFE_A8_BITS=16`: the own render at 16 bits, the gs reference is
+//! `psdcmyk16` (the default is 8 bits and `tiffsep`).
 
 mod common;
 
@@ -21,7 +22,7 @@ use std::time::{Duration, Instant};
 use common::*;
 use ifpdf_render::{Bits, Options, render};
 
-/// Разрядность прогона: `PDFE_A8_BITS=16` — 16 бит.
+/// The bit depth of the run: `PDFE_A8_BITS=16` means 16 bits.
 fn bits() -> Bits {
     match std::env::var("PDFE_A8_BITS").as_deref() {
         Ok("16") => Bits::Sixteen,
@@ -29,7 +30,7 @@ fn bits() -> Bits {
     }
 }
 
-/// Параметры рендера с разрядностью прогона.
+/// The render parameters with the bit depth of the run.
 fn opts(dpi: u32) -> Options {
     let mut o = Options::new(dpi);
     o.bits = bits();
@@ -86,10 +87,10 @@ fn cmyk(rng: &mut Lcg) -> String {
     )
 }
 
-/// Страницы A8 (зерно в тесте) и их разрешения: 10 000 заливок с `ca 0.5` и режимами
-/// (SoftLight — с S1-49; до неё вместо него Normal); 1 000 групп форм под маской на всю страницу;
-/// 2 000 `BT…ET` с глифом Type 3, `ca 0.5`, `TK` true (шаг 5б); 10 000 обводок и 10 000
-/// `re B` с `ca`, `CA` 0,5 и режимами (шаг 5в).
+/// The A8 pages (the seed is in the test) and their resolutions: 10 000 fills with `ca 0.5` and
+/// modes (SoftLight since S1-49; before it Normal instead); 1 000 form groups under a mask over the
+/// whole page; 2 000 `BT…ET` with a Type 3 glyph, `ca 0.5`, `TK` true (step 5b); 10 000 strokes and
+/// 10 000 `re B` with `ca`, `CA` 0.5 and modes (step 5v).
 fn pages() -> [(&'static str, Vec<u8>, &'static [u32]); 9] {
     let mut rng = Lcg(0x5120_a8a8);
     let mut gstates = String::new();
@@ -108,7 +109,7 @@ fn pages() -> [(&'static str, Vec<u8>, &'static [u32]); 9] {
     let mut first = Pdf::new(A4, &fills);
     first.resources = format!("/ExtGState << {gstates}>>");
 
-    // Маска: группа Luminosity на всю страницу, 20 серых полос.
+    // The mask: a Luminosity group over the whole page, 20 gray stripes.
     let mut mask = String::new();
     for i in 0..20 {
         mask.push_str(&format!(
@@ -157,7 +158,8 @@ fn pages() -> [(&'static str, Vec<u8>, &'static [u32]); 9] {
     );
     second.objects = objects;
 
-    // Текст: глиф Type 3 `a` — квадрат 700 с `d1`; кегль 10–60 pt, цвет и место — из зерна.
+    // Text: a Type 3 glyph `a` is a square of 700 with `d1`; font size 10–60 pt, colour and place
+    // from the seed.
     let mut text = String::from("/H gs\n");
     for _ in 0..2_000 {
         let (x, y, _, _) = rect(&mut rng);
@@ -178,8 +180,8 @@ fn pages() -> [(&'static str, Vec<u8>, &'static [u32]); 9] {
             .to_vec(),
     ];
 
-    // TrueType под компоновщиком (Т1: глиф — контур, без кэша; ревью диффа шагов 5а и
-    // 5б, п. 13): 2 000 `BT…ET` Liberation Sans, кегль 10–60 pt, `ca 0.5`.
+    // TrueType under a compositor (T1: the glyph is an outline, no cache; diff review of steps 5a
+    // and 5b, item 13): 2 000 `BT…ET` Liberation Sans, font size 10–60 pt, `ca 0.5`.
     let program = std::fs::read(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../ifpdf-font/fonts/liberation-2.1.5/LiberationSans-Regular.ttf"),
@@ -207,8 +209,8 @@ fn pages() -> [(&'static str, Vec<u8>, &'static [u32]); 9] {
         stream(&format!("/Length1 {}", program.len()), &program),
     ];
 
-    // 10 000 показов под маской состояния (`TK` true — группа `TK` на рамке родителя;
-    // ревью, п. 14): глиф Type 3, кегль 10–60 pt.
+    // 10 000 shows under a state mask (`TK` true: the `TK` group on the frame of the parent;
+    // review, item 14): a Type 3 glyph, font size 10–60 pt.
     let mut masked = String::from("/M gs\n");
     for _ in 0..10_000 {
         let (x, y, _, _) = rect(&mut rng);
@@ -236,9 +238,9 @@ fn pages() -> [(&'static str, Vec<u8>, &'static [u32]); 9] {
             .to_vec(),
     ];
 
-    // Обводка под компоновщиком (шаг 5в): 10 000 обводок прямоугольников и ломаных с
-    // `CA 0.5` и режимами, толщина 0,5–4 pt, каждая пятая — пунктиром; 10 000 `re B` с
-    // `ca` и `CA` 0,5 и режимами — неявная группа §11.7.4.4 на каждый.
+    // Stroke under a compositor (step 5v): 10 000 strokes of rectangles and polylines with `CA 0.5`
+    // and modes, width 0.5–4 pt, every fifth dashed; 10 000 `re B` with `ca` and `CA` 0.5 and
+    // modes: an implicit group §11.7.4.4 for each.
     let mut sgs = String::new();
     for (i, mode) in MODES.iter().enumerate() {
         sgs.push_str(&format!("/S{i} << /ca 0.5 /CA 0.5 /BM /{mode} >> "));
@@ -276,9 +278,8 @@ fn pages() -> [(&'static str, Vec<u8>, &'static [u32]); 9] {
     let mut seventh = Pdf::new(A4, &both);
     seventh.resources = format!("/ExtGState << {sgs}>>");
 
-    // Шейдинги под компоновщиком (шаг 5г): 2 000 — `sh` осевого и радиального под
-    // обтравкой прямоугольником и заливки узором-шейдингом, `ca 0.5` и 15 режимов (группа
-    // шейдинга §7.4 у каждого).
+    // Shadings under a compositor (step 5g): 2 000: an axial and a radial `sh` under a rectangle
+    // clip and fills by a shading pattern, `ca 0.5` and 15 modes (a shading group §7.4 for each).
     let mut shades = String::new();
     for i in 0..2_000 {
         let (x, y, w, h) = rect(&mut rng);
@@ -311,8 +312,8 @@ fn pages() -> [(&'static str, Vec<u8>, &'static [u32]); 9] {
         b"<< /PatternType 2 /Shading 6 0 R >>".to_vec(),
     ];
 
-    // Обводка текста под компоновщиком (шаг 5г): 2 000 показов режима 2 Liberation Sans,
-    // кегль 10–60 pt, `ca` и `CA` 0,5, `TK` false — глиф за глифом со сверкой перекрытий.
+    // Text stroke under a compositor (step 5g): 2 000 shows of mode 2 in Liberation Sans, font size
+    // 10–60 pt, `ca` and `CA` 0.5, `TK` false: glyph by glyph with a comparison of overlaps.
     let mut outlined = String::from("/O gs 0.6 w 2 Tr\n");
     for _ in 0..2_000 {
         let (x, y, _, _) = rect(&mut rng);
@@ -409,7 +410,7 @@ fn transparency_against_gs() {
             });
             let ratio = ours.as_secs_f64() / gs.as_secs_f64();
             eprintln!(
-                "{name}, {dpi} dpi, {:?}: свой {:.3} с, gs {:.3} с, отношение {ratio:.2}, работа {work}",
+                "{name}, {dpi} dpi, {:?}: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, work {work}",
                 bits(),
                 ours.as_secs_f64(),
                 gs.as_secs_f64()
@@ -419,13 +420,16 @@ fn transparency_against_gs() {
             }
         }
     }
-    assert!(slow.is_empty(), "медленнее gs вдвое и больше: {slow:?}");
+    assert!(
+        slow.is_empty(),
+        "slower than gs by a factor of two or more: {slow:?}"
+    );
 }
 
-/// Своя сторона A8 без gs (В5: число до и после ускорения смешения): время — лучшее из
-/// трёх, хеш пластин — побайтное равенство до и после правки. `PDFE_A8_DPI` — разрешения
-/// через запятую (по умолчанию 300,600); `PDFE_A8_ONLY` — часть имени страницы;
-/// `PDFE_A8_BITS` — разрядность (бриф S1-30).
+/// The own side of A8 without gs (V5: the number before and after the speed-up of blending): the
+/// time is the best of three, the hash of the plates is byte equality before and after the edit.
+/// `PDFE_A8_DPI` is the resolutions separated by commas (default 300,600); `PDFE_A8_ONLY` is a part
+/// of the page name; `PDFE_A8_BITS` is the bit depth (brief S1-30).
 ///
 /// ```sh
 /// cargo test --release -p ifpdf-render --test transparency_speed ours -- --ignored --nocapture
@@ -452,7 +456,7 @@ fn ours() {
                 hash = plates_hash(&to_gsref(&r.plates));
             });
             eprintln!(
-                "{name}, {dpi} dpi, {:?}: свой {:.3} с, пластины {hash}",
+                "{name}, {dpi} dpi, {:?}: own {:.3} s, plates {hash}",
                 bits(),
                 time.as_secs_f64()
             );
@@ -460,19 +464,20 @@ fn ours() {
     }
 }
 
-/// Скорость SoftLight (бриф S1-49, посадка 1, A1; решение 2 ревью S1-34): страница A4 при
-/// 300 dpi, две заливки во всю страницу — вторая в режиме SoftLight, Overlay или Multiply;
-/// 8 и 16 бит, работа (16 бит — со счётом О13), лучшее из 5. Пороги — решение координатора
-/// 2026-12-03 (`docs/tasks/S1-49/review.md`, «остановка посадки 1 — скорость SoftLight», п. 1):
-/// SoftLight не дольше 1,8 × (8 бит) и 3 × (16 бит) Overlay и Multiply той же сцены; мерить при
-/// загрузке машины < 24. Загрузка (load за минуту) печатается до и после замера каждой
-/// разрядности рядом с временами ([`load_1m`]).
+/// The speed of SoftLight (brief S1-49, landing 1, A1; decision 2 of the S1-34 review): an A4 page
+/// at 300 dpi, two fills of the whole page, the second in the mode SoftLight, Overlay or Multiply;
+/// 8 and 16 bits, work (16 bits with the count O13), the best of 5. The thresholds are the
+/// coordinator's decision of 2026-12-03 (`docs/tasks/S1-49/review.md`, 'stop of landing 1:
+/// SoftLight speed', item 1): SoftLight no longer than 1.8 × (at 8 bits) and 3 × (at 16 bits) of
+/// Overlay and Multiply of the same scene; measure at a machine load < 24. The load (load per
+/// minute) is printed before and after the measurement of every bit depth next to the times
+/// ([`load_1m`]).
 ///
 /// ```sh
 /// cargo test --release -p ifpdf-render --test transparency_speed softlight_speed -- --ignored --nocapture
 /// ```
-/// Загрузка машины — load за минуту: `sysctl -n vm.loadavg` (macOS), иначе `/proc/loadavg`
-/// (Linux); `None`, если её не прочесть.
+/// The machine load is the load per minute: `sysctl -n vm.loadavg` (macOS), otherwise
+/// `/proc/loadavg` (Linux); `None` if it cannot be read.
 fn load_1m() -> Option<f64> {
     let text = Command::new("sysctl")
         .args(["-n", "vm.loadavg"])
@@ -487,7 +492,7 @@ fn load_1m() -> Option<f64> {
         .ok()
 }
 
-/// Загрузка для печати: число или «?».
+/// The load for printing: a number or '?'.
 fn load_text(load: Option<f64>) -> String {
     load.map_or_else(|| "?".into(), |l| format!("{l:.1}"))
 }
@@ -495,8 +500,8 @@ fn load_text(load: Option<f64>) -> String {
 #[test]
 #[ignore]
 fn softlight_speed() {
-    // Три режима — вперемежку, по одному прогону каждого за круг: всплеск чужой нагрузки
-    // задевает все три, а не один (лучшее из 5 у каждого режима).
+    // The three modes are interleaved, one run of each per round: a burst of foreign load hits all
+    // three, not one (the best of 5 for each mode).
     let page = |mode: &str| {
         let content =
             "0.3 0.5 0.7 0.2 k 0 0 596 842 re f /E gs 0.2 0.6 0.45 0.8 k 0 0 596 842 re f";
@@ -522,13 +527,12 @@ fn softlight_speed() {
         }
         let [soft, overlay, multiply] = best;
         let load = format!(
-            "загрузка (load за минуту) {} → {}",
+            "load (load per minute) {} → {}",
             load_text(load_before),
             load_text(load_1m())
         );
         eprintln!(
-            "{bits:?}: SoftLight {soft:.3} с, Overlay {overlay:.3} с, Multiply {multiply:.3} с; \
-             SoftLight / Overlay {:.2}, SoftLight / Multiply {:.2}; {load}",
+            "{bits:?}: SoftLight {soft:.3} s, Overlay {overlay:.3} s, Multiply {multiply:.3} s; SoftLight / Overlay {:.2}, SoftLight / Multiply {:.2}; {load}",
             soft / overlay,
             soft / multiply
         );
@@ -537,11 +541,11 @@ fn softlight_speed() {
             Bits::Sixteen => 3.0,
         };
         if soft > limit * overlay.min(multiply) {
-            slow.push(format!("{bits:?} (порог {limit} ×; {load})"));
+            slow.push(format!("{bits:?} (threshold {limit} ×; {load})"));
         }
     }
     assert!(
         slow.is_empty(),
-        "SoftLight дольше порога к Overlay или Multiply: {slow:?}"
+        "SoftLight is longer than the threshold to Overlay or Multiply: {slow:?}"
     );
 }

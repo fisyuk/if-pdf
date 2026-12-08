@@ -1,10 +1,10 @@
-//! A8 S1-21: пределы и бомбы слоёв и аннотаций. `#[ignore]`, release, по одному:
+//! A8 S1-21: limits and bombs of layers and annotations. `#[ignore]`, release, one at a time:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test r11_bombs -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! Время — лучшее из трёх прогонов.
+//! The time is the best of three runs.
 
 mod common;
 
@@ -26,8 +26,8 @@ fn best(mut f: impl FnMut()) -> Duration {
         .unwrap()
 }
 
-/// Страница с `count` разными OCMD (`/OCGs [5 0 R]` — массив, у каждой своя память
-/// видимости) и `BDC` с каждой; у OCG 5 `/Intent` из `names` имён (`Design`…, `View`).
+/// A page with `count` different OCMDs (`/OCGs [5 0 R]` — an array, each has its own visibility
+/// memory) and a `BDC` with each; OCG 5 has an `/Intent` of `names` names (`Design`…, `View`).
 fn ocmds(count: usize, names: usize) -> Vec<u8> {
     let mut intent = "/Design ".repeat(names.saturating_sub(1));
     intent.push_str("/View");
@@ -51,15 +51,15 @@ fn ocmds(count: usize, names: usize) -> Vec<u8> {
 fn inks(bytes: &[u8]) {
     let doc = open(bytes);
     let interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
-    let page = doc.page(1).expect("страница").expect("страница");
-    interpreter.inks(&page).expect("проход");
+    let page = doc.page(1).expect("page").expect("page");
+    interpreter.inks(&page).expect("pass");
 }
 
-/// Ревью диффа части 1, п. 4: намерение OCG считается один раз — длина `/Intent` не
-/// умножается на число OCMD. Отношение: 20 000 OCMD с `/Intent` на 10⁵ имён — не дольше
-/// трёх сумм «20 000 OCMD с одним именем» и «одна OCMD с 10⁵ имён».
+/// Diff review of part 1, item 4: the intent of an OCG is counted once — the length of `/Intent` is
+/// not multiplied by the number of OCMDs. Relation: 20 000 OCMDs with an `/Intent` of 10⁵ names —
+/// not longer than three sums of '20 000 OCMDs with one name' and 'one OCMD with 10⁵ names'.
 #[test]
 #[ignore]
 fn intent_is_read_once_per_group() {
@@ -81,10 +81,10 @@ fn intent_is_read_once_per_group() {
     );
 }
 
-/// Страница 200 × 100 с `count` печатными аннотациями `Square` одного вида (объект 5):
-/// `/Annots` — массив-объект 7 из `count` ссылок на аннотацию 6. Прямыми словарями 10⁶
-/// аннотаций не пройдут предел `value_items` модели (10⁶ элементов значения), разными
-/// объектами — предел `entries` (10⁵ записей xref).
+/// A 200 × 100 page with `count` printable `Square` annotations of one appearance (object 5):
+/// `/Annots` — an array object 7 of `count` references to annotation 6. As direct dictionaries 10⁶
+/// annotations would not pass the `value_items` limit of the model (10⁶ value elements), as
+/// different objects — the `entries` limit (10⁵ xref entries).
 fn annotations(count: usize) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 200 100", "");
     pdf.objects.push(stream(
@@ -103,25 +103,25 @@ fn annotations(count: usize) -> Vec<u8> {
 
 fn render_page(bytes: &[u8]) -> Result<(), Error> {
     let doc = open(bytes);
-    let page = doc.page(1).expect("страница").expect("страница");
+    let page = doc.page(1).expect("page").expect("page");
     render(&doc, &page, &ifpdf_render::Options::new(72)).map(|_| ())
 }
 
-/// A8: 10⁶ печатных аннотаций с одним видом — `Ok` или предел; время линейное: 3 · 10⁵
-/// не дольше 4,5 × 10⁵. «10⁶» — 999 000: массив с самим собой не больше 10⁶ элементов.
+/// A8: 10⁶ printable annotations with one appearance — `Ok` or a limit; the time is linear: 3 · 10⁵
+/// not longer than 4.5 × 10⁵. '10⁶' — 999 000: an array with itself not more than 10⁶ elements.
 #[test]
 #[ignore]
 fn million_annotations_are_linear() {
     let small = annotations(100_000);
     let mid = annotations(300_000);
-    let t_small = best(|| render_page(&small).expect("10⁵ аннотаций"));
-    let t_mid = best(|| render_page(&mid).expect("3 · 10⁵ аннотаций"));
+    let t_small = best(|| render_page(&small).expect("10⁵ annotations"));
+    let t_mid = best(|| render_page(&mid).expect("3 · 10⁵ annotations"));
     let big = annotations(999_000);
     let t = Instant::now();
     let outcome = render_page(&big);
     let t_big = t.elapsed();
     eprintln!(
-        "аннотации: 10⁵ — {t_small:?}, 3 · 10⁵ — {t_mid:?}, 999 000 — {t_big:?}, {outcome:?}"
+        "annotations: 10⁵ — {t_small:?}, 3 · 10⁵ — {t_mid:?}, 999 000 — {t_big:?}, {outcome:?}"
     );
     assert!(
         matches!(outcome, Ok(()) | Err(Error::Limit { .. })),
@@ -133,15 +133,15 @@ fn million_annotations_are_linear() {
     );
 }
 
-/// A8: вид — форма, вложенная 1 025 раз: предел глубины, не переполнение стека. Отношение
-/// (Н5 ревью диффа части 2): отказ — `Limit` при пределе `depth` по умолчанию, а с пределом
-/// вдвое выше тот же вход рисуется.
+/// A8: the appearance is a form nested 1 025 times: a depth limit, not a stack overflow. Relation
+/// (N5 of diff review of part 2): the refusal — `Limit` at the default `depth` limit, while with a
+/// limit twice as high the same input is drawn.
 #[test]
 #[ignore]
 fn deep_view_is_depth_limit() {
     const DEPTH: usize = 1_025;
     let mut pdf = Pdf::new("0 0 200 100", "");
-    // Объект 5 — вид, 6…5 + DEPTH — вложенные формы; последняя пуста.
+    // Object 5 — the appearance, 6…5 + DEPTH — nested forms; the last one is empty.
     for level in 0..=DEPTH {
         let id = 5 + level;
         let (resources, content) = if level < DEPTH {
@@ -161,25 +161,25 @@ fn deep_view_is_depth_limit() {
         .push_str(" /Annots [<</Subtype/Square/F 4/Rect[100 0 200 100]/AP<</N 5 0 R>>>>]");
     let bytes = pdf.bytes();
     let outcome = render_page(&bytes);
-    eprintln!("вид вложенностью {DEPTH}: {outcome:?}");
+    eprintln!("appearance with nesting {DEPTH}: {outcome:?}");
     match outcome {
         Err(Error::Pdf(e)) => assert_eq!(e.kind, ErrorKind::Limit, "{e}"),
-        other => panic!("ждали предел глубины, вышло {other:?}"),
+        other => panic!("expected the depth limit, got {other:?}"),
     }
     let mut options = ifpdf_render::Options::new(72);
-    assert!(options.content.depth < DEPTH, "предел по умолчанию");
+    assert!(options.content.depth < DEPTH, "default limit");
     options.content.depth = 2 * DEPTH;
     let doc = open(&bytes);
-    let page = doc.page(1).expect("страница").expect("страница");
+    let page = doc.page(1).expect("page").expect("page");
     let deeper = render(&doc, &page, &options).map(|_| ());
-    assert!(deeper.is_ok(), "с пределом {}: {deeper:?}", 2 * DEPTH);
+    assert!(deeper.is_ok(), "with the limit {}: {deeper:?}", 2 * DEPTH);
 }
 
-/// A8: `/Rect` 10⁹ pt и вырожденная `/Matrix` вида — без паники. Переполнение float32
-/// (Н5 ревью диффа части 2): `/Matrix` 10⁻⁴⁰ gs читает как 0 (B′ вырожден только по
-/// числам gs); `/Matrix` 10⁻³⁸ при `/Rect` 10⁹ даёт масштаб 10⁴⁵ — бесконечность во
-/// float32; `/Rect` 10³⁹ (вещественное: такое целое модель не читает) — за пределом
-/// чтения gs и float32.
+/// A8: `/Rect` 10⁹ pt and a degenerate `/Matrix` of the appearance — no panic. float32 overflow (N5
+/// of diff review of part 2): gs reads a `/Matrix` of 10⁻⁴⁰ as 0 (B′ is degenerate only by the gs
+/// numbers); a `/Matrix` of 10⁻³⁸ with a `/Rect` of 10⁹ gives a scale of 10⁴⁵ — infinity in
+/// float32; a `/Rect` of 10³⁹ (a real: the model does not read such an integer) — beyond the
+/// reading of gs and float32.
 #[test]
 #[ignore]
 fn huge_rect_and_flat_matrix_do_not_panic() {
@@ -222,12 +222,12 @@ fn huge_rect_and_flat_matrix_do_not_panic() {
     }
 }
 
-/// Страница с `count` OCMD и `BDC` с каждой; у всех `/OCGs` — один массив-объект из
-/// `groups` ссылок на OCG. `direct` — OCMD прямыми словарями в `/Properties`, иначе —
-/// объектами.
+/// A page with `count` OCMDs and a `BDC` with each; all have one array object of `groups`
+/// references to OCGs as `/OCGs`. `direct` — OCMDs as direct dictionaries in `/Properties`,
+/// otherwise — as objects.
 fn shared_ocmds(count: usize, groups: usize, direct: bool) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 100 100", "");
-    // Объект 5 — массив OCG, объекты 6 … 5 + groups — OCG.
+    // Object 5 — an array of OCGs, objects 6 … 5 + groups — OCGs.
     let refs: String = (0..groups).map(|g| format!("{} 0 R ", 6 + g)).collect();
     pdf.catalog = " /OCProperties << /OCGs 5 0 R /D << >> >>".into();
     pdf.objects.push(format!("[{refs}]").into_bytes());
@@ -253,12 +253,12 @@ fn shared_ocmds(count: usize, groups: usize, direct: bool) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// A8: 10⁵ OCMD по 10⁴ OCG. Объектами — предел модели до работы: записей xref больше
-/// `Limits::entries` (10⁵), документ не открывается; эта половина проверяет только предел
-/// записей xref, а не OCMD. Прямыми словарями в `/Properties` с общим `/OCGs` — проходят:
-/// `Ok`, время линейное — 10⁵ OCMD не дольше 15 × 10⁴. Линейность и у объектов, и у прямых
-/// словарей даёт память видимости по ссылке `/OCGs` (`ifpdf-content/src/memo.rs`, ключ
-/// `Membership`); держит её вторая половина.
+/// A8: 10⁵ OCMDs of 10⁴ OCGs each. As objects — a model limit before any work: there are more xref
+/// entries than `Limits::entries` (10⁵), the document does not open; this half checks only the xref
+/// entry limit, not the OCMDs. As direct dictionaries in `/Properties` with a shared `/OCGs` — they
+/// pass: `Ok`, the time is linear — 10⁵ OCMDs not longer than 15 × 10⁴. The linearity both for
+/// objects and for direct dictionaries is given by the visibility memory by the `/OCGs` reference
+/// (`ifpdf-content/src/memo.rs`, key `Membership`); the second half holds it.
 #[test]
 #[ignore]
 fn ocmd_bomb_is_refused_before_work_or_linear() {
@@ -271,15 +271,14 @@ fn ocmd_bomb_is_refused_before_work_or_linear() {
     let t_open = t.elapsed();
     match opened {
         Err(error) => assert_eq!(error.kind, ErrorKind::Limit, "{error:?}"),
-        Ok(_) => panic!("10⁵ OCMD объектами открылись"),
+        Ok(_) => panic!("10⁵ OCMDs as objects opened"),
     }
     let small = shared_ocmds(10_000, 10_000, true);
     let big = shared_ocmds(100_000, 10_000, true);
     let t_small = best(|| render_page(&small).expect("10⁴ OCMD"));
     let t_big = best(|| render_page(&big).expect("10⁵ OCMD"));
     eprintln!(
-        "OCMD × OCG: 10⁵ × 10⁴ объектами — Limit за {t_open:?}; прямыми: 10⁴ — {t_small:?}, \
-         10⁵ — {t_big:?}"
+        "OCMD × OCG: 10⁵ × 10⁴ as objects — Limit in {t_open:?}; direct: 10⁴ — {t_small:?}, 10⁵ — {t_big:?}"
     );
     assert!(
         t_big.as_secs_f64() <= 15.0 * t_small.as_secs_f64(),

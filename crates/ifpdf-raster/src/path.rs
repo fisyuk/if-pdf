@@ -1,14 +1,14 @@
-//! Путь в устройстве (§2): операторы пути в пространстве пользователя переводятся
-//! матрицей момента рисования; точки хранятся в пикселях устройства `f64` (§1.5 п. 1),
-//! в `fixed` — при спрямлении ([`crate::outline`]).
+//! A path on the device (§2): path operators in user space are converted by the matrix of the
+//! drawing moment; points are stored in device pixels `f64` (§1.5 item 1), in `fixed` — at
+//! flattening ([`crate::outline`]).
 
 use crate::fixed::device_point;
 use crate::guard::inside;
 
-/// Точка устройства в пикселях.
+/// A device point in pixels.
 pub(crate) type DPoint = (f64, f64);
 
-/// Элемент подпутя после начальной точки.
+/// A subpath element after the start point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Item {
     Line(DPoint),
@@ -19,19 +19,19 @@ pub(crate) enum Item {
 pub(crate) struct Subpath {
     pub(crate) start: DPoint,
     pub(crate) items: Vec<Item>,
-    /// Закрыт `h` или `re`: к элементам добавлен отрезок-замыкание к началу.
+    /// Closed by `h` or `re`: a closing segment to the start is added to the elements.
     pub(crate) closed: bool,
 }
 
-/// Состояние текущей точки (§2).
+/// The state of the current point (§2).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Current {
     None,
-    /// После `m`: подпуть создаст первый рисующий оператор.
+    /// After `m`: the subpath will be created by the first drawing operator.
     Moved(DPoint, (f64, f64)),
-    /// Внутри открытого подпутя.
+    /// Inside an open subpath.
     Open,
-    /// После `h` или `re`: следующий `l` или `c` открывает новый подпуть из начала.
+    /// After `h` or `re`: the next `l` or `c` opens a new subpath from the start.
     Closed(DPoint),
 }
 
@@ -246,9 +246,9 @@ impl Path {
             current: Current::None,
             curves,
             items,
-            // Признак — для отчёта устройства (`beyond_fixed`); кусок обводки устройство
-            // не видит, выход за диапазон gs обводчик сообщает сам
-            // (`StrokeWork::beyond_gs`, бриф S1-24, Р13).
+            // The flag is for the device report (`beyond_fixed`); the device does not see a stroke
+            // piece, the stroker itself reports gs's going out of range (`StrokeWork::beyond_gs`,
+            // brief S1-24, R13).
             far: false,
             pen: false,
             offset: (0, 0),
@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn subpaths_follow_section_2() {
-        // D18: `m m` — первый пропадает; D14: `l` после `h` — новый подпуть из начала.
+        // D18: `m m` — the first one is lost; D14: `l` after `h` — a new subpath from the start.
         let mut p = Path::new(ID);
         p.move_to(90.0, 90.0);
         p.move_to(10.0, 10.0);
@@ -278,7 +278,7 @@ mod tests {
         assert!(p.subpaths[0].closed);
         assert_eq!(p.subpaths[1].start, (10.0, 10.0));
         assert_eq!(p.subpaths[1].items, vec![Item::Line((10.0, 30.0))]);
-        // D02: `m h` — подпуть из одной точки; `m` без рисования — не подпуть.
+        // D02: `m h` — a subpath of one point; `m` without drawing — not a subpath.
         let mut p = Path::new(ID);
         p.move_to(10.5, 50.5);
         p.close();
@@ -294,8 +294,8 @@ mod tests {
         assert!(p.beyond_fixed());
     }
 
-    /// `re` — накопление от неокруглённого начала; отрицательные стороны — обход в
-    /// другую сторону (D01).
+    /// `re` — accumulation from the unrounded start; negative sides — a walk in the other direction
+    /// (D01).
     #[test]
     fn rect_accumulates_in_f64() {
         let m = [0.866f32, 0.5, -0.5, 0.866, 50.0, 10.0];
@@ -310,12 +310,12 @@ mod tests {
             p.subpaths[0].items,
             vec![Item::Line(p1), Item::Line(p2), Item::Line(p3)]
         );
-        // Без перевода в `fixed` между шагами: не то же, что четыре точки по §1.5.
+        // Without conversion to `fixed` between steps: not the same as four points by §1.5.
         assert_ne!(p2, device_point(&m, 30.0, 10.0));
     }
-    /// Сдвиг на целое число пикселей (бриф S1-49, посадка 3, правило 3, Ж2): заливка пути
-    /// со сдвигом — та же заливка без сдвига, смещённая на (dx, dy), и далеко от начала
-    /// (|X| ≥ 2¹⁶, где шаг `f32` крупнее `fixed`).
+    /// Shift by an integer number of pixels (brief S1-49, part 3, rule 3, Zh2): a path fill with a
+    /// shift is the same fill without the shift, offset by (dx, dy), also far from the origin (|X|
+    /// ≥ 2¹⁶, where the `f32` step is coarser than `fixed`).
     #[test]
     fn offset_shifts_fill_exactly() {
         use crate::fill::{Coverage, Fill, Rule, Variant, fill};
@@ -339,8 +339,8 @@ mod tests {
             path.curve_to(4.1, 1.3, 2.7, 3.9, 0.6, 2.2);
             path.close();
             path.rect(1.01, 1.7, 2.39, 0.83);
-            // Левый край x = 1,8307: в рамке плитки X = 7,996 (`fixed` 2047, пиксель 7
-            // задет), новой матрицей с tx + 40 000 — ровно 40 008 (пиксель 40 007 не задет).
+            // Left edge x = 1.8307: in the tile box X = 7.996 (`fixed` 2047, pixel 7 touched), with
+            // the new matrix with tx + 40,000 — exactly 40,008 (pixel 40,007 not touched).
             path.move_to(1.8307, 2.5);
             path.line_to(3.3, 2.5);
             path.line_to(3.3, 3.5);
@@ -366,12 +366,12 @@ mod tests {
         let base = rows(0, 0);
         assert!(!base.is_empty());
         for (dx, dy) in [(1, 2), (1_000, 77), (40_000, 33_000), (83_333, 170_001)] {
-            assert_eq!(rows(dx, dy), base, "сдвиг ({dx}, {dy})");
+            assert_eq!(rows(dx, dy), base, "shift ({dx}, {dy})");
         }
     }
 
-    /// Смена пера меняет только матрицу: точки те же, дополнить путь после неё — ошибка
-    /// (в отладочной сборке).
+    /// A pen change changes only the matrix: the points are the same, extending the path after it
+    /// is an error (in a debug build).
     #[test]
     #[cfg(debug_assertions)]
     #[should_panic(expected = "path is not extended after a pen change")]

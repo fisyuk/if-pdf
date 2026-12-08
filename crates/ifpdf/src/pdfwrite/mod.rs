@@ -50,9 +50,9 @@ use crate::gs::plan::{InputKeys, Plan};
 use guard::{Starts, Watch};
 use keys::State;
 
-/// Часть выхода: вход, его ключи и выбранные страницы.
+/// A part of the output: an input, its keys and the selected pages.
 struct Piece<'a> {
-    /// Номер входа в плане: строки починки (S1-61 П4).
+    /// The input number in the plan: repair lines (S1-61 P4).
     index: usize,
     label: &'a str,
     bytes: &'a Bytes,
@@ -64,7 +64,7 @@ fn model(label: &str, e: ifpdf_model::Error) -> CliError {
     CliError::new(e.kind.code(), format!("{label}: {}", e.message))
 }
 
-/// Предупреждения в отчёт; коды починки — только строкой конца (`exec`, S1-61 П4).
+/// Warnings to the report; repair codes only by the end line (`exec`, S1-61 P4).
 fn warn<'w>(report: &mut Report, label: &str, warnings: impl IntoIterator<Item = &'w Warning>) {
     for w in warnings.into_iter().filter(|w| !repair_code(w.code)) {
         report
@@ -92,7 +92,7 @@ pub fn run(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), Cl
     if pieces.is_empty() {
         return Err(CliError::new("pages.none", "no pages selected"));
     }
-    // Строки хода — как gs (Р8): на вход.
+    // Progress lines as gs (R8): per input.
     for piece in &pieces {
         let (first, last) = (piece.pages[0], piece.pages[piece.pages.len() - 1]);
         report
@@ -114,7 +114,7 @@ pub fn run(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), Cl
             "-dPDFA and -dPDFX together: give one of -dPDFA, -dPDFX",
         ));
     }
-    // C3: an unrecognised policy is named once per run.
+    // C3: an unrecognized policy is named once per run.
     let warning = plan::pdfa_keys(&plan.switches)
         .and_then(|k| k.warning)
         .or_else(|| plan::pdfx_keys(&plan.switches).and_then(|k| k.warning));
@@ -130,7 +130,7 @@ pub fn run(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), Cl
     let mut written = Vec::new();
     let result = emit(plan, output, &pieces, &definitions, report, &mut written);
     if result.is_err() {
-        // Р10: файлы, записанные этим запуском, удаляются.
+        // R10: files written by this run are deleted.
         for path in &written {
             let _ = std::fs::remove_file(path);
         }
@@ -138,7 +138,7 @@ pub fn run(plan: &Plan, opened: &[Opened], report: &mut Report) -> Result<(), Cl
     result
 }
 
-/// Собрать и записать выход: один файл, файл на страницу или stdout.
+/// Assemble and write the output: one file, a file per page or stdout.
 fn emit(
     plan: &Plan,
     output: &Output,
@@ -156,8 +156,8 @@ fn emit(
             put(&template.name(1), &bytes, written)?;
         }
         Output::File(template) => {
-            // `%d`: файл на страницу, номера сквозные по входам (замер П2, шаг 0). The guard
-            // checks each input once (S1-53 diff review DD7).
+            // `%d`: a file per page, numbers run through the inputs (measurement P2, step 0). The
+            // guard checks each input once (S1-53 diff review DD7).
             let mut starts = Starts::default();
             let mut n = 0u32;
             for piece in pieces {
@@ -177,7 +177,7 @@ fn emit(
     Ok(())
 }
 
-/// Записать файл; созданный — в список записанных этим запуском.
+/// Write a file; the created one goes to the list of files written by this run.
 fn put(path: &str, bytes: &[u8], written: &mut Vec<PathBuf>) -> Result<(), CliError> {
     let fail = |e: std::io::Error| CliError::new("output.write", format!("{path}: {e}"));
     let mut file = std::fs::File::create(path).map_err(fail)?;
@@ -186,8 +186,8 @@ fn put(path: &str, bytes: &[u8], written: &mut Vec<PathBuf>) -> Result<(), CliEr
     Ok(())
 }
 
-/// Документ выхода из частей: сборка, версия, `plan::apply`, встраивание шрифтов, запись
-/// (шаги 3–5).
+/// The output document from the parts: assembly, version, `plan::apply`, font embedding, write
+/// (steps 3–5).
 fn document(
     plan: &Plan,
     pieces: &[Piece<'_>],
@@ -196,10 +196,11 @@ fn document(
     starts: &mut Starts,
 ) -> Result<Vec<u8>, CliError> {
     let annotations = annotations(plan, pieces)?;
-    // Перевод цвета (S1-72 П4): отказы ключей и пространство профилей — до сборки, на
-    // отказе документ не правится.
+    // Colour conversion (S1-72 P4): key refusals and the profile space — before assembly, on a
+    // refusal the document is not edited.
     let colors = plan::colors(&plan.switches)?;
-    // Р8: виджеты частей со второй перенос теряет, а gs их виды впечатывает.
+    // R8: transfer loses the widgets of parts from the second on, while gs stamps their
+    // appearances.
     let stamping = annotations
         .as_ref()
         .filter(|(a, _)| a.stamp != Types::None)
@@ -219,23 +220,24 @@ fn document(
         },
         label,
     );
-    // Документ выхода — документ первой части: его починка — после записи (S1-61 П4).
+    // The output document is the document of the first part: its repair is after the write (S1-61
+    // P4).
     report
         .repairs
         .push((pieces[0].index, doc.repair_warnings()));
     let (steps, saved, lines, dropped) = saved?;
-    // Порядок строк: предупреждения шагов `plan::apply`, строки встраивания, предупреждения
-    // записи, строки `conform.dropped`.
+    // Order of lines: warnings of the `plan::apply` steps, embedding lines, write warnings,
+    // `conform.dropped` lines.
     report.warnings.extend(steps);
-    // Строки встраивания (S1-58 П3, Р3): одна и та же — раз за запуск (`%d`).
+    // Embedding lines (S1-58 P3, R3): the same one — once per run (`%d`).
     once(report, lines);
     warn(report, label, &saved.warnings);
-    // Строки `conform.dropped` — последними, тоже раз за запуск (П2в, п. 6).
+    // `conform.dropped` lines last, also once per run (P2v, item 6).
     once(report, dropped);
     Ok(saved.bytes.to_vec())
 }
 
-/// Строки в отчёт; одна и та же — раз за запуск.
+/// Lines to the report; the same one once per run.
 fn once(report: &mut Report, lines: Vec<String>) {
     for line in lines {
         if !report.warnings.contains(&line) {
@@ -244,7 +246,7 @@ fn once(report: &mut Report, lines: Vec<String>) {
     }
 }
 
-/// Итог `save`: предупреждения шагов `plan::apply`, запись, строки встраивания, строки
+/// Result of `save`: warnings of the `plan::apply` steps, the write, embedding lines, lines
 /// `conform.dropped`.
 type Written = (Vec<String>, ifpdf_model::Saved, Vec<String>, Vec<String>);
 
@@ -301,11 +303,11 @@ fn save(
     }
     let options = SaveOptions {
         layout: layout(&plan.switches),
-        // Снятые и впечатанные аннотации, `/AcroForm` — недостижимое (S1-57 Т11, Р9).
+        // Removed and stamped annotations, `/AcroForm` — unreachable (S1-57 T11, R9).
         strip_unreachable: strip || steps.strip,
         ..SaveOptions::default()
     };
-    // Сторож заявок (S1-53 П2в) видит документ после шага аннотаций (S1-57 Д7).
+    // The claims guard (S1-53 P2v) sees the document after the annotations step (S1-57 D7).
     let (saved, dropped) = guard::save(watch, doc, &options, label)?;
     Ok((steps.warnings, saved, lines, dropped))
 }
@@ -465,11 +467,11 @@ fn level(switches: &[Switch]) -> Result<Option<Version>, CliError> {
     Ok(Some(Version { major, minor }))
 }
 
-/// Ключи аннотаций (S1-57 П3, Р5–Р7). Без них в строке — `None`: копия (С-3). Иначе —
-/// режим gs по ключам входов частей и `raw` первого ключа аннотаций в строке. Ключ после
-/// последнего входа значений не меняет, как у gs (S1-57 `measurements.md` §4 п. 1); у
-/// `%d` часть одна — ключи её входа (§4 п. 4). Разные у частей значения — отказ: операция
-/// — на весь документ.
+/// Annotation keys (S1-57 P3, R5–R7). Without them in the line — `None`: a copy (S-3). Otherwise —
+/// the gs mode by the input keys of the parts and the `raw` of the first annotation key in the
+/// line. A key after the last input does not change values, as in gs (S1-57 `measurements.md` §4
+/// item 1); with `%d` a part is one — the keys of its input (§4 item 4). Different values in parts
+/// — a refusal: the operation is for the whole document.
 fn annotations<'p>(
     plan: &'p Plan,
     pieces: &[Piece<'_>],
@@ -489,7 +491,7 @@ fn annotations<'p>(
         show_types: None,
     };
     let keys = gs(pieces[0].keys);
-    // Первый различный по порядку `PreserveAnnots`, `ShowAnnots`, `Printed` (Р7).
+    // The first different in order `PreserveAnnots`, `ShowAnnots`, `Printed` (R7).
     let differ =
         |value: fn(&GsKeys) -> bool| pieces.iter().any(|p| value(&gs(p.keys)) != value(&keys));
     let name = if differ(|k| k.preserve) {
@@ -510,15 +512,16 @@ fn annotations<'p>(
     Ok(Some((Annotations::gs(&keys), first.raw.as_str())))
 }
 
-/// Ключи аннотаций `pdfwrite` (Р5): любой включает операцию.
+/// Annotation keys of `pdfwrite` (R5): any turns the operation on.
 const ANNOT_KEYS: [&str; 4] = ["PreserveAnnots", "ShowAnnots", "Printed", "ShowAcroForm"];
 
-/// Сборка (шаг 3): первая часть — её документ без прочих страниц, следующие — перенос
-/// страниц в его конец. Итог — документ, нужна ли чистка недостижимого (путь (А)) и
-/// сторож заявок первой части; следующие части не сторожатся: их каталог и XMP в выход
-/// не идут. `stamping` — `raw` ключа аннотаций, если операция впечатывает (Р8);
-/// `converting` — перевод цвета: заявки первой части снимаются до правок вместо сторожа
-/// (`guard::converted`, S1-72 П4). `starts`: guard starts by input ([`Starts`]).
+/// Assembly (step 3): the first part — its document without the other pages, the following —
+/// transfer of pages to its end. The result is the document, whether cleaning of the unreachable is
+/// needed (path (A)) and the claims guard of the first part; the following parts are not guarded:
+/// their catalog and XMP do not go to the output. `stamping` is the `raw` of the annotation key if
+/// the operation stamps (R8); `converting` is colour conversion: the claims of the first part are
+/// dropped before edits instead of the guard (`guard::converted`, S1-72 P4). `starts`: guard starts
+/// by input ([`Starts`]).
 fn build(
     pieces: &[Piece<'_>],
     stamping: Option<&str>,
@@ -535,7 +538,7 @@ fn build(
         let mut doc =
             Document::open_with(piece.bytes.clone(), &Limits::default(), repair).map_err(at)?;
         if target.is_none() {
-            // До правок (`base`, `remove_pages`): иначе `conform.guard`.
+            // Before edits (`base`, `remove_pages`): otherwise `conform.guard`.
             watch = Some(if converting {
                 guard::converted(&mut doc, piece.label)?
             } else {
@@ -554,8 +557,8 @@ fn build(
                     strip = true;
                     let ids = page_ids(&doc, &gone).map_err(at)?;
                     let removed = doc.remove_pages(&gone).map_err(at)?;
-                    // Ссылки на удалённые страницы снимаются ниже: их предупреждение
-                    // заменяет своё.
+                    // References to removed pages are removed below: their warning
+                    // replaces its own.
                     warn(
                         report,
                         piece.label,
@@ -576,8 +579,8 @@ fn build(
                 target = Some(doc);
             }
             Some(target) => {
-                // Деревья имён выхода — от первого входа: именованные назначения этого
-                // входа — явными до переноса (ревью диффа П2, решение 2).
+                // Name trees of the output come from the first input: the named destinations of
+                // this input are made explicit before the transfer (diff review P2, decision 2).
                 let named = dests::expand(&mut doc, &piece.pages).map_err(at)?;
                 if named.missing > 0 {
                     report.warnings.push(format!(
@@ -586,7 +589,7 @@ fn build(
                         piece.label, named.missing
                     ));
                 }
-                // `Transfer::pages` оглавление не переносит (ревью диффа П2, решение 3).
+                // `Transfer::pages` does not transfer the outline (diff review P2, decision 3).
                 if dests::has_outline(&doc).map_err(at)? {
                     report.warnings.push(format!(
                         "Warning: pdfwrite.outline_dropped: {}: the outline of this input is \
@@ -598,9 +601,9 @@ fn build(
                 let moved = Transfer::new(&doc).pages(target, &numbers, place);
                 report.repairs.push((piece.index, doc.repair_warnings()));
                 let moved = moved.map_err(at)?;
-                // Р8: виды виджетов этого входа gs впечатывает, перенос их теряет — без
-                // отказа вид пропал бы молча. Невидимые счётчик не отличает: отказ на них
-                // лишний, принят.
+                // R8: gs stamps the widget appearances of this input, the transfer loses them —
+                // without a refusal an appearance would vanish silently. The counter does not tell
+                // invisible ones apart: a refusal on them is superfluous, accepted.
                 if let Some(raw) = stamping
                     && moved.report.widgets_dropped > 0
                 {
@@ -613,9 +616,9 @@ fn build(
                         ),
                     ));
                 }
-                // `transfer.named_dest` считает имена, оставшиеся после развёртывания выше
-                // (вне `/Dest`, `/A`, `/AA` аннотаций и `/AA` страницы): в выходе они ведут
-                // по деревьям имён первого входа (повторное ревью П2, решение 1).
+                // `transfer.named_dest` counts the names left after the expansion above (outside
+                // `/Dest`, `/A`, `/AA` of annotations and `/AA` of a page): in the output they lead
+                // along the name trees of the first input (re-review P2, decision 1).
                 warn(
                     report,
                     piece.label,
@@ -640,7 +643,7 @@ fn build(
     }
 }
 
-/// Номера объектов страниц `numbers` (прямой словарь страницы ссылок не имеет).
+/// Object numbers of the pages `numbers` (a direct page dictionary has no reference).
 fn page_ids(doc: &Document, numbers: &[usize]) -> Result<BTreeSet<ObjId>, ifpdf_model::Error> {
     let mut ids = BTreeSet::new();
     for &n in numbers {
@@ -651,7 +654,7 @@ fn page_ids(doc: &Document, numbers: &[usize]) -> Result<BTreeSet<ObjId>, ifpdf_
     Ok(ids)
 }
 
-/// Ключи основы на страницах части (Р8): `-dUse<Box>Box` (несколько — выбор на странице,
+/// Base keys on the pages of a part (R8): `-dUse<Box>Box` (several — a choice per page,
 /// `crate::gs::boxes`), `-dNoUserUnit`.
 fn base(doc: &mut Document, piece: &Piece<'_>) -> Result<(), CliError> {
     let at = |e| model(piece.label, e);
@@ -670,8 +673,8 @@ fn base(doc: &mut Document, piece: &Piece<'_>) -> Result<(), CliError> {
                 .map_err(at)?
                 .value
                 .map_or_else(|| page.media_box(), |c| c.normalized());
-            // Бокс — на каждой странице, как на растре (бриф П7, п. 1): ошибку чтения
-            // выбранного даёт чтение ниже, как при одном ключе.
+            // The box on every page, as on the raster (brief P7, item 1): the read error of the
+            // selected one is given by the read below, as with one key.
             let chosen = match boxes::select(&piece.keys.boxes, |k| boxes::declared(&page, k)) {
                 Some((name, kind)) => page
                     .declared(kind)
@@ -682,9 +685,9 @@ fn base(doc: &mut Document, piece: &Piece<'_>) -> Result<(), CliError> {
                 None => None,
             };
             match chosen {
-                // Бокс есть: MediaBox — бокс, прижатый к MediaBox, как рендер и gs
-                // (`ifpdf-render/src/geometry.rs`; замер П2, шаг 0, P2-D); прочие боксы
-                // сняты.
+                // A box exists: MediaBox is the box clamped to MediaBox, as the render and gs
+                // (`ifpdf-render/src/geometry.rs`; measurement P2, step 0, P2-D); other boxes are
+                // removed.
                 Some((name, corners)) => {
                     let rect = clip(corners, media);
                     if rect.left == rect.right || rect.bottom == rect.top {
@@ -701,10 +704,11 @@ fn base(doc: &mut Document, piece: &Piece<'_>) -> Result<(), CliError> {
                         edits.push((n, k, None));
                     }
                 }
-                // Не выбран ни один (бокса нет или он нулевой площади): страница по
-                // MediaBox; Bleed, Trim, Art сняты, как у gs. CropBox остаётся: gs переносит его в обрезку
-                // содержимого, мы содержимое не меняем (принцип 1) — рендер выхода равен
-                // рендеру входа, но видимый размер — CropBox, а у gs — MediaBox.
+                // None selected (no box or one of zero area): the page by MediaBox; Bleed, Trim,
+                // Art removed, as in gs. CropBox stays: gs moves it into the clipping of the
+                // content, we do not change the content (principle 1) — the render of the output
+                // equals the render of the input, but the visible size is CropBox, while in gs it
+                // is MediaBox.
                 None => {
                     for k in [BoxKind::Bleed, BoxKind::Trim, BoxKind::Art] {
                         edits.push((n, k, None));
@@ -721,9 +725,9 @@ fn base(doc: &mut Document, piece: &Piece<'_>) -> Result<(), CliError> {
     Ok(())
 }
 
-/// Бокс, прижатый к MediaBox по каждой оси, — правило рендера и gs: углы в порядке
-/// файла, lo = max(первый, низ MediaBox), hi = min(второй, верх MediaBox), бокс — от
-/// меньшего к большему.
+/// A box clamped to MediaBox on each axis is the rule of the render and gs: corners in file order,
+/// lo = max(first, MediaBox bottom), hi = min(second, MediaBox top), the box is from smaller to
+/// larger.
 fn clip(corners: Corners, media: Rect) -> Rect {
     let [x1, y1, x2, y2] = corners.0;
     let (lx, hx) = (x1.max(media.left), x2.min(media.right));
@@ -787,8 +791,8 @@ fn change(switches: &[Switch], document: Version) -> Result<Change, CliError> {
     })
 }
 
-/// Раскладка записи: `-dWriteXRefStm=false` или `-dWriteObjStms=false` (последнее
-/// значение ключа) — таблица xref без объектных потоков; иначе — как у входа.
+/// Write layout: `-dWriteXRefStm=false` or `-dWriteObjStms=false` (the last
+/// value of the key) — an xref table without object streams; otherwise as the input.
 fn layout(switches: &[Switch]) -> Layout {
     let classic = ["WriteXRefStm", "WriteObjStms"].iter().any(|name| {
         switches

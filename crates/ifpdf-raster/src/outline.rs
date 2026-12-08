@@ -1,5 +1,6 @@
-//! Путь устройства в `fixed`: спрямление (§3) и охранная рамка (Р4). Итог — подпути
-//! ломаными; ребро — отрезок между соседними точками подпутя и неявное замыкание.
+//! A device path in `fixed`: flattening (§3) and the guard box (R4). The result is subpaths as
+//! polylines; an edge is a segment between neighbouring points of a subpath and the implicit
+//! closing.
 
 use crate::fixed::to_fixed;
 use crate::flatten::{self, FPoint};
@@ -7,16 +8,16 @@ use crate::guard::{Frame, inside};
 use crate::limits::{Error, Limits, check, reserve};
 use crate::path::{DPoint, Item, Path};
 
-/// Способ спрямления (§3.3).
+/// The flattening method (§3.3).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Method {
-    /// Точная выборка с поправкой концов (заливка до 50 подпутей, любая обтравка).
+    /// Exact sampling with an end correction (fill of up to 50 subpaths, any clip).
     Exact,
-    /// Деление пополам с полом (заливка больше 50 подпутей).
+    /// Halving with a floor (fill of more than 50 subpaths).
     Bisect,
 }
 
-/// Рамка в `fixed`: [x0, x1] × [y0, y1].
+/// A box in `fixed`: [x0, x1] × [y0, y1].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct FBox {
     pub(crate) x0: i64,
@@ -43,33 +44,34 @@ impl FBox {
     }
 }
 
-/// Точка ломаной в памяти: координаты `fixed` по 32 бита — их и даёт `to_fixed`, а
-/// спрямление не выходит за рамку опорных точек. Счёт — в [`FPoint`] ([`wide`]).
+/// A polyline point in memory: `fixed` coordinates of 32 bits each — which is what `to_fixed`
+/// gives, and flattening does not leave the box of the control points. The count is in [`FPoint`]
+/// ([`wide`]).
 pub(crate) type Stored = (i32, i32);
 
-/// Точка для счёта.
+/// A point for counting.
 pub(crate) fn wide(p: Stored) -> FPoint {
     (i64::from(p.0), i64::from(p.1))
 }
 
-/// Точка в память; значения вне 32 бит сюда не приходят, зажим — без паники.
+/// A point to memory; values beyond 32 bits do not come here, the clamp does not panic.
 fn store(p: FPoint) -> Stored {
     let narrow = |v: i64| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
     (narrow(p.0), narrow(p.1))
 }
 
-/// Подпути ломаными в `fixed`.
+/// Subpaths as polylines in `fixed`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Outline {
     pub(crate) points: Vec<Stored>,
-    /// Конец подпутя в `points` (не включительно), по порядку.
+    /// The end of a subpath in `points` (exclusive), in order.
     pub(crate) ends: Vec<usize>,
-    /// Рамка исходного пути с опорными точками кривых (§4.2 п. 1).
+    /// The box of the source path with the control points of curves (§4.2 item 1).
     pub(crate) source: Option<FBox>,
 }
 
 impl Outline {
-    /// Подпути: срезы точек.
+    /// Subpaths: slices of points.
     pub(crate) fn subpaths(&self) -> impl Iterator<Item = &[Stored]> {
         let mut start = 0;
         self.ends.iter().map(move |&end| {
@@ -79,18 +81,18 @@ impl Outline {
         })
     }
 
-    /// Рёбер: у подпутя из m точек — m (m − 1 отрезков и замыкание).
+    /// Edges: a subpath of m points has m (m − 1 segments and the closing).
     pub(crate) fn edges(&self) -> usize {
         self.points.len()
     }
 
-    /// Оценка байтов: точки и концы подпутей.
+    /// A byte estimate: points and subpath ends.
     pub(crate) fn memory(&self) -> u64 {
         (self.points.capacity() * size_of::<Stored>() + self.ends.capacity() * size_of::<usize>())
             as u64
     }
 
-    /// Рамка спрямлённого пути.
+    /// The box of the flattened path.
     pub(crate) fn bounds(&self) -> Option<FBox> {
         let mut points = self.points.iter();
         let mut b = FBox::point(wide(*points.next()?));
@@ -105,20 +107,20 @@ fn fix(p: DPoint) -> FPoint {
     (i64::from(to_fixed(p.0)), i64::from(to_fixed(p.1)))
 }
 
-/// Приёмник точек: счёт или запись.
+/// A point sink: count or write.
 trait Points {
     fn push(&mut self, p: FPoint);
-    /// Точки спрямления кривой в `fixed` после P₀.
+    /// The flattening points of a curve in `fixed` after P₀.
     fn curve(&mut self, p: &[FPoint; 4], k: u32, method: Method);
-    /// Счёт перешёл предел: обход можно прекратить.
+    /// The count passed the limit: the walk can stop.
     fn over(&self) -> bool {
         false
     }
 }
 
-/// Счёт точек с пределом: кривая в `fixed` — числом точек в замкнутой форме, без
-/// обхода. За пределом счёт замирает (Р11): обход дальше только досчитывает рамку
-/// исходного пути (§4.2) — невидимый путь сверх предела не даёт отказа.
+/// Counting points with a limit: a curve in `fixed` — by the number of points in closed form,
+/// without a walk. Beyond the limit the count freezes (R11): the walk further only finishes
+/// counting the box of the source path (§4.2) — an invisible path over the limit gives no refusal.
 struct Count {
     points: u64,
     limit: u64,
@@ -160,13 +162,13 @@ impl Points for Vec<Stored> {
     }
 }
 
-/// Обход пути с выбранным приёмником: одни и те же решения при счёте и при записи.
+/// A path walk with the chosen sink: the same decisions at counting and at writing.
 struct Walk<'a, P: Points> {
     frame: &'a Frame,
     method: Method,
     f: i64,
     out: P,
-    /// Последняя точка в устройстве: начало следующего ребра.
+    /// The last point in the device: the start of the next edge.
     at: DPoint,
     source: Option<FBox>,
 }
@@ -179,7 +181,7 @@ impl<P: Points> Walk<'_, P> {
         }
     }
 
-    /// Точка подпутя в `fixed`: в диапазоне — как есть, иначе прижатая к рамке.
+    /// A subpath point in `fixed`: in the range — as is, otherwise pressed to the box.
     fn place(&self, p: DPoint) -> FPoint {
         if inside(p) {
             fix(p)
@@ -204,7 +206,7 @@ impl<P: Points> Walk<'_, P> {
             self.out.push(q);
             return;
         }
-        // Своё правило Р4: ребро с концом за ±2²³ — через рамку.
+        // Our own rule R4: an edge with an end beyond ±2²³ — through the box.
         if inside(p) && self.frame.clamp(p) != p {
             let start = fix(self.frame.clamp(p));
             self.note(start);
@@ -213,8 +215,8 @@ impl<P: Points> Walk<'_, P> {
         let frame = *self.frame;
         let mut points = Vec::new();
         frame.clip(p, q, &mut |point| points.push(fix(point)));
-        // Конец в диапазоне, но за рамкой: от рамки обратно к нему, чтобы следующее
-        // ребро внутри диапазона пошло без рамки. Этот кусок лежит вне рамки.
+        // The end is in the range but beyond the box: from the box back to it, so that the next
+        // edge inside the range goes without the box. This piece lies outside the box.
         if inside(q) && frame.clamp(q) != q {
             points.push(fix(q));
         }
@@ -236,8 +238,9 @@ impl<P: Points> Walk<'_, P> {
             self.at = c3;
             return;
         }
-        // Счёт уже за пределом: рамке исходного пути хватает опорных точек, прижатых к
-        // охранной рамке (она не меньше рамки ломаной), — без спрямления в `f64`.
+        // The count is already beyond the limit: for the box of the source path the control points
+        // pressed to the guard box suffice (it is no smaller than the polyline box) — without
+        // flattening in `f64`.
         if self.out.over() {
             for q in [c1, c2, c3] {
                 let q = fix(self.frame.clamp(q));
@@ -246,7 +249,8 @@ impl<P: Points> Walk<'_, P> {
             self.at = c3;
             return;
         }
-        // Своё правило Р4: опорная точка за ±2²³ — спрямление в `f64`, рёбра через рамку.
+        // Our own rule R4: a control point beyond ±2²³ — flattening in `f64`, edges through the
+        // box.
         let far = [p0, c1, c2, c3];
         let k = flatten::far_samples(&far, self.f);
         let n = 1u32 << k;
@@ -261,8 +265,8 @@ impl<P: Points> Walk<'_, P> {
     }
 }
 
-/// Счёт до записи (Р11): точек подпутей и рамка исходного пути с опорными точками
-/// кривых (§4.2 п. 1).
+/// Counting before writing (R11): the points of the subpaths and the box of the source path with
+/// the control points of the curves (§4.2 item 1).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Plan {
     pub(crate) points: u64,
@@ -271,13 +275,13 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    /// Предел `edges`: за пределом `need` — счёт в момент, когда он замер, не весь путь.
-    /// Проверяется после §4.2: путь, который обтравку не задевает, отказа не даёт.
+    /// The `edges` limit: beyond the limit `need` is the count at the moment it froze, not the
+    /// whole path. It is checked after §4.2: a path that does not touch the clip gives no refusal.
     pub(crate) fn check(&self) -> Result<(), Error> {
         check("edges", self.points, self.limit)
     }
 
-    /// Байтов записи точек и концов `subpaths` подпутей.
+    /// The bytes of writing the points and the ends of the `subpaths` subpaths.
     pub(crate) fn memory(&self, subpaths: usize) -> u64 {
         self.points
             .saturating_mul(size_of::<Stored>() as u64)
@@ -285,8 +289,9 @@ impl Plan {
     }
 }
 
-/// Счёт рёбер — без записи точек; кривые считаются в замкнутой форме. Рамка исходного
-/// пути досчитывается и за пределом `edges` (ревью диффа правок части 1, п. 3).
+/// Counting edges — without writing points; curves are counted in closed form. The box of the
+/// source path is finished counting even beyond the `edges` limit (diff review of the part 1 fixes,
+/// item 3).
 pub(crate) fn plan(
     path: &Path,
     method: Method,
@@ -313,7 +318,7 @@ pub(crate) fn plan(
     }
 }
 
-/// Запись точек по счёту `plan` (Р11: до выделения).
+/// Writing points by the count `plan` (R11: before allocation).
 pub(crate) fn write(
     path: &Path,
     plan: &Plan,
@@ -344,7 +349,7 @@ pub(crate) fn write(
     })
 }
 
-/// Путь в `fixed`: сначала счёт рёбер и предел, затем запись (для тестов).
+/// A path in `fixed`: first the edge count and the limit, then the writing (for tests).
 #[cfg(test)]
 pub(crate) fn outline(
     path: &Path,
@@ -358,7 +363,7 @@ pub(crate) fn outline(
     write(path, &plan, method, flatness, frame)
 }
 
-/// Обход подпутя.
+/// A subpath walk.
 fn walk<P: Points>(w: &mut Walk<'_, P>, start: DPoint, items: &[Item], closed: bool) {
     w.start(start);
     for item in items {
@@ -367,8 +372,8 @@ fn walk<P: Points>(w: &mut Walk<'_, P>, start: DPoint, items: &[Item], closed: b
             Item::Curve(c1, c2, c3) => w.curve(c1, c2, c3),
         }
     }
-    // Неявное замыкание при заливке — отрезок от последней точки к первой (§2). Если
-    // один из его концов за диапазоном, оно идёт через рамку явно, как любое ребро.
+    // The implicit closing in a fill — a segment from the last point to the first (§2). If one of
+    // its ends is beyond the range, it goes through the box explicitly, like any edge.
     if closed || !inside(start) || !inside(w.at) {
         w.line(start);
     }
@@ -384,7 +389,7 @@ mod tests {
         Frame::new(100, 100).unwrap()
     }
 
-    /// Счёт рёбер до записи равен записанному; предел `edges` — до выделения.
+    /// The edge count before writing equals the written one; the `edges` limit — before allocation.
     #[test]
     fn count_matches_points_and_limit_applies() {
         let mut p = Path::new(ID);
@@ -414,9 +419,9 @@ mod tests {
         assert!(outline(&p, Method::Exact, 1.0, &frame(), &limits).is_ok());
     }
 
-    /// Счёт рёбер кривой — в замкнутой форме, и за пределом обход останавливается:
-    /// путь из тысячи кривых с большим k отказывает тем же счётом, что путь из одной
-    /// (дальше первой кривой счёт не идёт). Замкнутая форма равна записанному.
+    /// The edge count of a curve — in closed form, and beyond the limit the walk stops: a path of a
+    /// thousand curves with a large k fails with the same count as a path of one (the count does
+    /// not go beyond the first curve). The closed form equals the written one.
     #[test]
     fn count_stops_at_limit() {
         let curves = |n: usize| {
@@ -442,8 +447,8 @@ mod tests {
         }
     }
 
-    /// Закрытый подпуть получает отрезок-замыкание; рамка исходного пути — с опорными
-    /// точками кривых.
+    /// A closed subpath gets a closing segment; the box of the source path — with the control
+    /// points of the curves.
     #[test]
     fn closed_subpath_and_source_box() {
         let mut p = Path::new(ID);

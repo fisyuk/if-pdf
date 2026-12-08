@@ -1,4 +1,4 @@
-//! ExtGState, оверпринт, прозрачность, мягкие маски (бриф S1-27, Р10).
+//! ExtGState, overprint, transparency, soft masks (brief S1-27, R10).
 mod common;
 
 use common::{count, dict, draw, has_name, new_doc, page, reference, reopen};
@@ -19,7 +19,7 @@ fn keys(dict: &ifpdf_cos::Dict) -> Vec<String> {
         .collect()
 }
 
-/// ExtGState первой страницы по имени ресурса.
+/// The ExtGState of the first page by resource name.
 fn ext_gstate(doc: &Document, key: &[u8]) -> ifpdf_cos::Dict {
     let page = doc.page(1).unwrap().unwrap();
     let resources = dict(doc, page.id().unwrap())
@@ -66,10 +66,10 @@ fn keys_in_table_58_order_and_only_given() {
     assert_eq!(state.get(b"OP"), Some(&Object::Bool(false)));
     assert_eq!(state.get(b"op"), Some(&Object::Bool(true)));
     assert_eq!(state.get(b"OPM"), Some(&Object::Int(1)));
-    // Прозрачность — PDF 1.4 (табл. 58).
+    // Transparency is PDF 1.4 (Table 58).
     assert_eq!(back.version(), Version { major: 1, minor: 4 });
 
-    // Только оверпринт: `/OP` и `/op` оба явно, версия 1.3.
+    // Only overprint: `/OP` and `/op` both explicit, version 1.3.
     let mut doc = Document::new(Version { major: 1, minor: 2 }, &Limits::default()).unwrap();
     let mut draw = common::draw();
     let mut canvas = draw.canvas();
@@ -115,7 +115,7 @@ fn equal_states_are_one_object() {
     assert_eq!(text.matches("/Gs1 gs").count(), 2);
     assert_eq!(text.matches("/Gs2 gs").count(), 1);
     draw.page(&mut doc, &page(), drawing).unwrap();
-    // Второй чертёж тем же состоянием — тот же объект.
+    // A second drawing with the same state — the same object.
     let mut canvas = draw.canvas();
     canvas
         .with_state(&gs, |c| {
@@ -149,7 +149,7 @@ fn state_refusals() {
         let error = canvas.with_state(&gs, |_| Ok(())).unwrap_err();
         assert_eq!(error.kind, ErrorKind::Usage, "{gs:?}");
     }
-    // Отказ до `q`: чертёж пуст.
+    // A refusal before `q`: the drawing is empty.
     assert!(canvas.content().is_empty());
 }
 
@@ -247,7 +247,7 @@ fn mask_group_refusals() {
         let error = canvas.soft_mask(&mask, |_| Ok(())).unwrap_err();
         assert_eq!(error.code, "draw.mask_group", "{mask:?}");
     }
-    // Alpha без /CS — можно.
+    // Alpha without /CS — allowed.
     let mask = Mask {
         kind: MaskKind::Alpha,
         group: without_cs,
@@ -258,9 +258,9 @@ fn mask_group_refusals() {
 
 #[test]
 fn icc_group_space() {
-    // Ревью диффа посадки 2, п. 3 (Р10, Р15): `/CS` группы — ссылка на `[/ICCBased s]`
-    // профиля реестра (тот же объект, что у `Paint::Icc`); `/BC` маски Luminosity — по
-    // числу каналов профиля.
+    // Diff review of part 2, item 3 (R10, R15): the group's `/CS` is a reference to the `[/ICCBased
+    // s]` of the registry's profile (the same object as in `Paint::Icc`); the `/BC` of a Luminosity
+    // mask — by the number of the profile's channels.
     let profile: std::sync::Arc<[u8]> = std::sync::Arc::from(
         std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -311,7 +311,7 @@ fn icc_group_space() {
     let drawing = canvas.finish();
     draw.page(&mut doc, &page(), drawing).unwrap();
     let (_, back) = reopen(&doc);
-    // Все `/Group` с `/CS` ссылаются на один объект ICCBased.
+    // All `/Group` with `/CS` refer to one ICCBased object.
     let groups: Vec<Object> = common::live(&back)
         .iter()
         .filter_map(|(_, object)| {
@@ -328,7 +328,7 @@ fn icc_group_space() {
     assert!(groups.iter().all(|cs| cs.as_ref_id() == Some(id)));
     let space = common::object(&back, id);
     assert!(common::array_head(&space, b"ICCBased"));
-    // Профиль чужого реестра — `draw.wrong_draw` у группы.
+    // A profile of another registry — `draw.wrong_draw` at the group.
     let mut other = common::draw();
     let mut canvas = other.canvas();
     let error = canvas

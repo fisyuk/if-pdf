@@ -1,9 +1,9 @@
-//! Превью страницы из пластин (бриф S1-21, Р5, Р6, Р11): пластины 8 бит рисует
-//! `ifpdf_render::render` при k × dpi, композит и альфа — [`crate::composite`], sRGB —
+//! The page preview from plates (brief S1-21, R5, R6, R11): 8-bit plates are drawn by
+//! `ifpdf_render::render` at k × dpi, the composite and alpha — [`crate::composite`], sRGB —
 //! [`crate::srgb`].
 //!
-//! Превью — цветопроба печати по профилю рецепта, не экранный вид: плашки по
-//! эквиваленту, оверпринт всегда, `DeviceGray` 0 — тёмно-серый (Р5 п. 8).
+//! The preview is a print proof by the recipe profile, not a screen view: spot inks by the
+//! equivalent, overprint always, `DeviceGray` 0 — dark grey (R5 item 8).
 
 use ifpdf_model::{Document, Page, Warning};
 use ifpdf_render::{
@@ -68,11 +68,11 @@ pub fn own_memory(w: u32, h: u32, transparent: bool) -> u64 {
     area.saturating_mul(4 + 3 + 5 * u64::from(transparent))
 }
 
-/// Пределы рендера, которые растут с разрешением: при меньшем k они могут пройти (Р6;
-/// ревью диффа части 3, Н2) — размер, отсчёты, рёбра, записи и работа заливок, куски
-/// обводки, шаги функций цвета (в счёт идут и функции на пиксель). Прочие — шрифты,
-/// плашки, профили, изображения и их кодеки — от k не зависят: отказ сразу. Память — не
-/// здесь (бриф S1-36, Р3): от неё k не зависит, иначе выход зависел бы от машины.
+/// The render limits that grow with the resolution: at a smaller k they may pass (R6; diff review
+/// of part 3, N2) — size, samples, edges, records and work of fills, pieces of strokes, steps of
+/// colour functions (the functions per pixel count too). The others — fonts, spot inks, profiles,
+/// images and their codecs — do not depend on k: refusal at once. Memory is not here (brief S1-36,
+/// R3): k does not depend on it, otherwise the output would depend on the machine.
 const BY_RESOLUTION: [&str; 10] = [
     "size",
     "pixels",
@@ -86,10 +86,10 @@ const BY_RESOLUTION: [&str; 10] = [
     "function_ops",
 ];
 
-/// Пределы рендера при `to` dpi из пределов `base` при `from` dpi (бриф S1-36, Р4): каждый
-/// предел, растущий с разрешением, — в отношении [`Limits::for_dpi`]`(to)` к
-/// [`Limits::for_dpi`]`(from)`; пределы по умолчанию дают ровно `for_dpi(to)`, заданные
-/// вызывающим — тот же множитель. Прочие (память — тоже) — как в `base`.
+/// The render limits at `to` dpi from the limits `base` at `from` dpi (brief S1-36, R4): every
+/// limit that grows with the resolution — in the ratio [`Limits::for_dpi`]`(to)` to
+/// [`Limits::for_dpi`]`(from)`; the default limits give exactly `for_dpi(to)`, the caller's — the
+/// same factor. The others (memory too) — as in `base`.
 fn limits_at(base: &Limits, from: u32, to: u32) -> Limits {
     let (a, b) = (Limits::for_dpi(from), Limits::for_dpi(to));
     let scale = |v: u64, f: u64, t: u64| {
@@ -113,12 +113,12 @@ fn limits_at(base: &Limits, from: u32, to: u32) -> Limits {
     }
 }
 
-/// Повторять ли рендер с меньшим k после этой ошибки.
+/// Whether to repeat the render with a smaller k after this error.
 fn by_resolution(error: &Error) -> bool {
     matches!(error, Error::Limit { what, .. } if BY_RESOLUTION.contains(what))
 }
 
-/// Предел, на котором остановилась попытка с этим k, — для текста [`NO_AA`].
+/// The limit at which the attempt with this k stopped — for the text [`NO_AA`].
 fn stop(k: u8, what: &str, need: u64, limit: u64) -> String {
     format!("k = {k}: {what}: need {need}, limit {limit}")
 }
@@ -285,13 +285,13 @@ pub fn device_max_k(
     })
 }
 
-/// Цикл k (Р6, бриф S1-36, Р3, Р4) — один для превью и страницы устройства: k из {4, 2, 1},
-/// не больше `max_k` (0 — как 1); геометрия при dpi (её отказ — как у рендера: после
-/// переписи); память `own(w, h)` сверх рендера больше `limits.memory` — отказ `memory` до
-/// рендера при любом k; `draw(опции при k × dpi, k, высота растра k × dpi, w, h)` — рендер
-/// потоком со своим приёмником строк. Повтор с меньшим k — только после отказа по пределу,
-/// растущему с разрешением ([`BY_RESOLUTION`]); итог — и пределы, на которых
-/// остановились k > 1 (текст [`NO_AA`]).
+/// The loop over k (R6, brief S1-36, R3, R4) — one for the preview and the device page: k from {4,
+/// 2, 1}, not more than `max_k` (0 — as 1); the geometry at dpi (its refusal — as with the render:
+/// after the census); memory `own(w, h)` beyond the render larger than `limits.memory` — the
+/// refusal `memory` before the render at any k; `draw(options at k × dpi, k, height of the k × dpi
+/// raster, w, h)` — a streaming render with its own row sink. A repeat with a smaller k — only
+/// after a refusal by a limit that grows with the resolution ([`BY_RESOLUTION`]); the result also
+/// holds the limits at which k > 1 stopped (the text [`NO_AA`]).
 #[allow(clippy::type_complexity)]
 fn by_k<T>(
     doc: &Document,
@@ -301,7 +301,8 @@ fn by_k<T>(
     own: impl Fn(u32, u32) -> u64,
     mut draw: impl FnMut(&Options, u8, u32, u32, u32) -> Result<(Rendered, T), Error>,
 ) -> Result<(Rendered, T, u8, Vec<String>), Error> {
-    // Геометрия при dpi. Её отказ — как у рендера: после переписи (неготовое — списком).
+    // The geometry at dpi. Its refusal — as with the render: after the census (what is not ready —
+    // as a list).
     let size = match geometry(page, base) {
         Ok(read) => read.value,
         Err(error) => {
@@ -315,7 +316,7 @@ fn by_k<T>(
     let extra = own(w, h);
     let memory = base.limits.memory;
     let ks = [4u8, 2, 1].into_iter().filter(|&k| k <= max_k.max(1));
-    // Где остановились попытки с k > 1 (ревью диффа части 4, М2).
+    // Where the attempts with k > 1 stopped (diff review of part 4, M2).
     let mut stops = Vec::new();
     for k in ks {
         let last = k == 1;
@@ -343,8 +344,9 @@ fn by_k<T>(
                 }
             }
         };
-        // Растр k × dpi — проходами рендера по плану памяти (бриф S1-36, шаг 12): в памяти
-        // целиком — только итог; его памяти нет — отказ до рендера при любом k.
+        // The k × dpi raster — by render passes by the memory plan (brief S1-36, step 12): only the
+        // result is in memory whole; if its memory is not there — a refusal before the render at
+        // any k.
         if extra > memory {
             return Err(Error::Limit {
                 what: "memory",
@@ -375,7 +377,7 @@ fn by_k<T>(
             Err(error) => return Err(error),
         }
     }
-    // k = 1 всегда пробуется последним и возвращает.
+    // k = 1 is always tried last and returns.
     Err(Error::Limit {
         what: "memory",
         need: extra,
@@ -383,7 +385,7 @@ fn by_k<T>(
     })
 }
 
-/// Предупреждение [`NO_AA`], если k = 1 пришлось взять при `max_k` > 1.
+/// The warning [`NO_AA`], if k = 1 had to be taken at `max_k` > 1.
 fn no_aa(k: u8, max_k: u8, stops: &[String]) -> Option<Warning> {
     (max_k > 1 && k == 1).then(|| Warning {
         code: NO_AA,
@@ -396,8 +398,8 @@ fn no_aa(k: u8, max_k: u8, stops: &[String]) -> Option<Warning> {
     })
 }
 
-/// Рендер при k × dpi потоком (бриф S1-36, шаг 12): строки проходов сводятся в превью по
-/// ходу ([`Composer`]); `kh` — высота растра k × dpi.
+/// The render at k × dpi as a stream (brief S1-36, step 12): the rows of the passes are combined
+/// into the preview as they go ([`Composer`]); `kh` — the height of the k × dpi raster.
 #[allow(clippy::too_many_arguments)]
 fn streamed(
     doc: &Document,
@@ -445,7 +447,7 @@ fn finish(
         warnings.push(warning);
     }
     let mut rgb = vec![0u8; 3 * composed.cmyk.len() / 4];
-    // По строкам (Р5 п. 3); прозрачный фон — цвет краски без бумаги (С2).
+    // By rows (R5 item 3); a transparent background — the ink colour without paper (S2).
     let source = composed.ink.as_deref().unwrap_or(&composed.cmyk);
     Link::new(&o.render.profiles)?.apply(source, &mut rgb, (w as usize).max(1))?;
     Ok(Preview {
@@ -472,10 +474,9 @@ mod tests {
         }
     }
 
-    /// Н2: повтор — только по пределам, растущим с разрешением; память — нет (бриф S1-36,
-    /// Р3).
-    /// Р4: пределы по умолчанию при k × dpi — ровно `for_dpi(k × dpi)` (память — своя);
-    /// заданные — тем же множителем; до 600 dpi — как есть.
+    /// N2: a repeat — only by limits that grow with the resolution; memory — no (brief S1-36, R3).
+    /// R4: the default limits at k × dpi — exactly `for_dpi(k × dpi)` (memory — its own); the given
+    /// ones — by the same factor; up to 600 dpi — as is.
     #[test]
     fn limits_follow_for_dpi() {
         let memory = 123 << 20;

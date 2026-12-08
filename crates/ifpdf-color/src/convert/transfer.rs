@@ -1,5 +1,5 @@
-//! Таблица `/TR` мягкой маски: общий разбор ключа и таблицы на 256 узлов (8 бит, бриф
-//! S1-20, Р8; `research/27` §8.4) и на 257 узлов (16 бит, бриф S1-30, Р2; §19.9).
+//! The `/TR` table of a soft mask: the common parsing of the key and of a table of 256 nodes (8
+//! bits, brief S1-20, R8; `research/27` §8.4) and of 257 nodes (16 bits, brief S1-30, R2; §19.9).
 
 use std::sync::Arc;
 
@@ -10,11 +10,11 @@ use super::Converter;
 use crate::Error;
 use crate::function::Function;
 
-/// Что задаёт `/TR` после разбора.
+/// What `/TR` sets after parsing.
 enum Transfer {
-    /// Нет ключа, `/Identity` или ключ, который gs игнорирует.
+    /// No key, `/Identity` or a key that gs ignores.
     Identity,
-    /// Функция 1 → 1.
+    /// A function 1 → 1.
     Function(Arc<Function>),
 }
 

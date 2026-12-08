@@ -1,5 +1,5 @@
-//! Части ISO 19005 (бриф S1-60, Т1): уровень B частей 1–3 проверяется; уровни A и U тех же
-//! частей — правила B и заглушка уровня; части 4 узнаются, правил у них нет.
+//! The ISO 19005 parts (brief S1-60, T1): level B of parts 1–3 is checked; levels A and U of the
+//! same parts are the B rules and a level stub; parts 4 are recognized, they have no rules.
 use ifpdf_conform::Part;
 
 const fn part(name: &'static str, standard: &'static str, supported: bool) -> Part {
@@ -28,13 +28,13 @@ pub static A4: Part = part("PDF/A-4", ISO4, false);
 pub static A4E: Part = part("PDF/A-4e", ISO4, false);
 pub static A4F: Part = part("PDF/A-4f", ISO4, false);
 
-/// Все части набора; порядок — номер части, затем уровень.
+/// All the parts of the set; the order is the part number, then the level.
 pub(crate) static PARTS: [&Part; 11] = [
     &A1B, &A1A, &A2B, &A2A, &A2U, &A3B, &A3A, &A3U, &A4, &A4E, &A4F,
 ];
 
-/// Часть по значениям `pdfaid:part` и `pdfaid:conformance` (регистр уровня не важен:
-/// неверный регистр — нарушение правил идентификации, а не отсутствие заявки).
+/// The part by the values of `pdfaid:part` and `pdfaid:conformance` (the case of the level does not
+/// matter: a wrong case is a violation of the identification rules, not an absence of a claim).
 pub(crate) fn by_claim(number: &str, conformance: Option<&str>) -> Option<&'static Part> {
     let level = conformance.map(str::to_ascii_uppercase);
     let part = match (number.trim(), level.as_deref()) {
@@ -54,7 +54,7 @@ pub(crate) fn by_claim(number: &str, conformance: Option<&str>) -> Option<&'stat
     Some(part)
 }
 
-/// Номер части 1–3 (префикс id правил `pdfa<n>:`); части 4 — `None`.
+/// The part number 1–3 (the prefix of the rule ids `pdfa<n>:`); parts 4 — `None`.
 pub(crate) fn number(part: &Part) -> Option<u8> {
     match part.standard {
         ISO1 => Some(1),

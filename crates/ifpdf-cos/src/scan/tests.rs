@@ -16,8 +16,8 @@ fn ids(bytes: &[u8]) -> Vec<(u32, u16)> {
         .collect()
 }
 
-/// Заголовки и `trailer` внутри строк, комментариев и данных потока не видны (п. 2, 3);
-/// снаружи — видны где угодно, без начала строки (п. 1).
+/// Headers and `trailer` inside strings, comments and stream data are not visible (items 2, 3);
+/// outside — visible anywhere, without a line start (item 1).
 #[test]
 fn hidden_where_the_lexer_hides() {
     let bytes = b"%PDF-1.7\n1 0 obj (2 0 obj (3 0 obj) trailer << /Root 2 0 R >>) endobj\n\
@@ -30,13 +30,13 @@ fn hidden_where_the_lexer_hides() {
     assert!(found.headers.iter().all(|header| header.end.is_some()));
 }
 
-/// `5 0obj` — одна лексема `0obj`, не заголовок (п. 1).
+/// `5 0obj` is one token `0obj`, not a header (item 1).
 #[test]
 fn glued_obj_is_not_a_header() {
     assert_eq!(ids(b"%PDF-1.7\n5 0obj 1 endobj 6 0 obj 2 endobj"), [(6, 0)]);
 }
 
-/// Незакрытая строка поглощает остаток файла (п. 2).
+/// An unclosed string swallows the rest of the file (item 2).
 #[test]
 fn unterminated_string_hides_the_rest() {
     assert_eq!(
@@ -45,8 +45,9 @@ fn unterminated_string_hides_the_rest() {
     );
 }
 
-/// Данные потока — до первого `endstream` по байтам, не по `/Length` (п. 3); за ним не
-/// `endobj` — к следующему `endobj`; нет `endstream` — остаток файла — данные (п. 4).
+/// The stream data is up to the first `endstream` by bytes, not by `/Length` (item 3); if it is not
+/// followed by `endobj` — to the next `endobj`; no `endstream` — the rest of the file is the data
+/// (item 4).
 #[test]
 fn stream_data_ends_at_the_first_endstream() {
     let bytes =
@@ -66,7 +67,7 @@ fn stream_data_ends_at_the_first_endstream() {
     assert_eq!(found.headers[4].end, None);
 }
 
-/// `startxref` с числом; словарь после `trailer` — только закрытый.
+/// `startxref` with a number; a dictionary after `trailer` — only a closed one.
 #[test]
 fn trailers_and_startxrefs() {
     let bytes = b"%PDF-1.7\ntrailer << /Size 3 /Root 1 0 R >> startxref 17\n\
@@ -82,7 +83,7 @@ fn trailers_and_startxrefs() {
     assert_eq!(found.headers.len(), 1);
 }
 
-/// Заголовков и позиций ключевых слов — не больше `chain_entries` (Р8).
+/// At most `chain_entries` headers and keyword positions (R8).
 #[test]
 fn counts_are_limited() {
     let limits = Limits {
@@ -98,8 +99,8 @@ fn counts_are_limited() {
     assert!(scan(b"%PDF-1.7\n1 0 obj 2 0 obj 3 0 obj", 0, &limits).is_ok());
 }
 
-/// Одиночные `<` без `>` до конца файла — ошибки лексемы: байт пропускается, заголовки
-/// за ними видны (п. 5); после первой такой `<` остальные не разбираются (Р8).
+/// Lone `<` without `>` to the end of the file are token errors: the byte is skipped, the headers
+/// after them are visible (item 5); after the first such `<` the others are not parsed (R8).
 #[test]
 fn lone_angles_are_skipped() {
     let mut bytes = b"%PDF-1.7\n1 0 obj 1 endobj\n".to_vec();
@@ -108,8 +109,8 @@ fn lone_angles_are_skipped() {
     assert_eq!(ids(&bytes), [(1, 0), (2, 0)]);
 }
 
-/// Каталог 1, поток 2 и за его `endstream` — `tail`, перевод строки и `endobj`; каталог 3
-/// и трейлер с `/Root 3 0 R` (ревью диффа посадки 1, повторное, п. 1).
+/// Catalog 1, stream 2 and after its `endstream` — `tail`, a line break and `endobj`; catalog 3 and
+/// a trailer with `/Root 3 0 R` (diff review of part 1, repeated, item 1).
 fn after_endstream(tail: &str) -> Vec<u8> {
     format!(
         "%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n\
@@ -119,9 +120,9 @@ fn after_endstream(tail: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Комментарий за `endstream` — пробельное (§7.2.3): следующая лексема — `endobj` после
-/// него, тело 2 кончается ею (п. 3). `endobj`, `(` и заголовок внутри комментария не
-/// видны: тела 3 и трейлер не теряются, тела 7 нет.
+/// A comment after `endstream` is white space (§7.2.3): the next token is the `endobj` after it,
+/// body 2 ends with it (item 3). `endobj`, `(` and a header inside a comment are not visible:
+/// bodies 3 and the trailer are not lost, body 7 is not there.
 #[test]
 fn comment_after_endstream_is_whitespace() {
     for tail in [

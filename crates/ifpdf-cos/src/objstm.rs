@@ -1,5 +1,5 @@
-//! Потоки объектов (§7.5.7). Заголовок — `/N`, `/First`, оглавление из N пар —
-//! проверяется при открытии; значения членов — при чтении.
+//! Object streams (§7.5.7). The header — `/N`, `/First`, the table of contents of N pairs — is
+//! checked on open; the values of the compressed objects — on read.
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -7,19 +7,19 @@ use crate::error::{Error, Limits, limit, malformed};
 use crate::lexer::{self, Lexer, delimiter, whitespace};
 use crate::object::{ObjId, Object, Parsed, Values};
 
-/// Распакованный `/ObjStm` и диапазоны его членов в распакованных данных.
+/// A decoded `/ObjStm` and the ranges of its compressed objects in the decoded data.
 #[derive(Debug)]
 pub(crate) struct Container {
-    /// Сам поток: номер и смещение в файле.
+    /// The stream itself: the number and the offset in the file.
     pub(crate) id: ObjId,
     pub(crate) offset: usize,
     pub(crate) data: Vec<u8>,
-    /// Номер члена и его байты без внешних пробельных.
+    /// The number of a compressed object and its bytes without outer white space.
     pub(crate) members: Vec<(u32, Range<usize>)>,
 }
 
-/// Оглавление `/ObjStm`: N пар «номер, смещение»; смещения возрастают, первое 0,
-/// номера не 0, меньше `/Size` и не повторяются.
+/// The `/ObjStm` table of contents: N pairs 'number, offset'; the offsets increase, the first is 0,
+/// the numbers are not 0, less than `/Size` and not repeated.
 pub(crate) fn read(
     id: ObjId,
     offset: usize,
@@ -106,7 +106,7 @@ fn unsigned(lexer: &mut Lexer<'_>) -> Option<u64> {
 }
 
 impl Container {
-    /// Байты члена `index`, если его номер — `number`.
+    /// The bytes of the compressed object `index`, if its number is `number`.
     pub(crate) fn member(&self, number: u32, index: u32) -> Result<&[u8], Error> {
         let (owner, span) = self
             .members
@@ -122,8 +122,8 @@ impl Container {
             .ok_or_else(|| malformed("compressed object of /ObjStm goes beyond the stream"))
     }
 
-    /// Значение члена: ровно одно значение, не одна ссылка и не поток. Элементы — в
-    /// счёт `items_left`.
+    /// The value of a compressed object: exactly one value, not a single reference and not a
+    /// stream. The items count toward `items_left`.
     pub(crate) fn parse(
         &self,
         id: ObjId,
@@ -141,8 +141,8 @@ impl Container {
         let bytes = self
             .member(id.num, index)
             .map_err(|error| error.at(Some(id), offset))?;
-        // Смещение ошибки у члена — смещение самого потока в файле; место внутри
-        // распакованных данных — в тексте.
+        // The error offset of a compressed object is the offset of the stream itself in the file;
+        // the place inside the decoded data is in the text.
         let mut values =
             Values::new(Lexer::new(bytes, 0), Some(id), limits, |at| at).sharing(*items_left);
         let parsed = values.single();
@@ -181,7 +181,7 @@ impl Container {
     }
 }
 
-/// Предел членов всех `/ObjStm` файла.
+/// The limit of compressed objects of all `/ObjStm` of the file.
 pub(crate) fn count_members(total: &mut usize, count: usize, limits: &Limits) -> Result<(), Error> {
     *total = total
         .checked_add(count)

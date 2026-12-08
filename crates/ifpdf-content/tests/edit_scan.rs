@@ -1,6 +1,6 @@
-//! Сканер операторов (бриф S1-26, Р10, A4): классы конца потока — те же, что у
-//! интерпретатора; встроенные изображения; «трогает ли поток состояние на верхнем
-//! уровне»; имена-операнды ресурсов.
+//! The operator scanner (brief S1-26, R10, A4): the stream end classes are the same as the
+//! interpreter's; inline images; 'whether the stream touches the state at the top level'; the
+//! resource operand names.
 mod common;
 
 use common::{Page, has, open, run};
@@ -25,25 +25,25 @@ fn names(scan: &Scan) -> Vec<(Category, String)> {
         .collect()
 }
 
-/// Класс конца потока у сканера и у интерпретатора (`run.rs`, `finish`): флаг сканера
-/// поднят тогда и только тогда, когда интерпретатор пишет предупреждение класса.
+/// The stream end class in the scanner and in the interpreter (`run.rs`, `finish`): the scanner
+/// flag is raised if and only if the interpreter writes a warning of the class.
 #[test]
 fn end_classes_match_the_interpreter() {
     type Flag = fn(&Scan) -> bool;
     let classes: [(&str, Flag, &str); 8] = [
         (
-            "операнды без оператора",
+            "operands without an operator",
             |s| s.operands,
             "operands without an operator at the end of the stream",
         ),
         (
-            "незакрытый путь",
+            "unclosed path",
             |s| s.path,
             "unclosed path at the end of the stream",
         ),
-        ("BX без EX", |s| s.compat > 0, "BX without EX"),
+        ("BX without EX", |s| s.compat > 0, "BX without EX"),
         (
-            "BMC без EMC",
+            "BMC without EMC",
             |s| s.marks > 0,
             "BMC/BDC without EMC at the end of the page content",
         ),
@@ -53,16 +53,16 @@ fn end_classes_match_the_interpreter() {
             "BT without ET at the end of the page content",
         ),
         (
-            "q без Q",
+            "q without Q",
             |s| s.depth > 0,
             "q without Q at the end of the page content",
         ),
         (
-            "оборванная строка",
+            "truncated string",
             |s| s.broken,
             "unclosed string at the end of the stream",
         ),
-        ("лишний Q", |s| s.lowest < 0, "Q without q: skipped"),
+        ("extra Q", |s| s.lowest < 0, "Q without q: skipped"),
     ];
     let inputs: [(&str, &[u8]); 9] = [
         ("чисто", b"q 0 g 0 0 10 10 re f Q"),
@@ -73,7 +73,7 @@ fn end_classes_match_the_interpreter() {
         ("BT", b"BT /F1 12 Tf"),
         ("q", b"q q 0 g Q"),
         ("строка", b"BT (abc"),
-        ("лишний Q", b"q Q Q 0 g"),
+        ("extra Q", b"q Q Q 0 g"),
     ];
     let resources = b"<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>";
     for (label, content) in inputs {
@@ -86,7 +86,7 @@ fn end_classes_match_the_interpreter() {
             assert_eq!(
                 flag(&scan),
                 code_hit,
-                "вход «{label}», класс «{class}»: сканер {:?}, интерпретатор {:?}",
+                "input '{label}', class '{class}': scanner {:?}, interpreter {:?}",
                 scan,
                 outcome
                     .warnings
@@ -98,13 +98,13 @@ fn end_classes_match_the_interpreter() {
     }
 }
 
-/// Встроенное изображение без фильтра с именованным `/CS` из ресурсов (3 компоненты):
-/// конец данных — по длине, `EI` внутри данных не обрывает их, как у интерпретатора.
+/// An inline image without a filter with a named `/CS` from the resources (3 components): the end
+/// of the data is by length, `EI` inside the data does not cut it off, as in the interpreter.
 #[test]
 fn inline_image_by_components() {
     let resources = b"<< /ColorSpace << /CS0 [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
         /ExtGState << /GS1 << /LW 2 >> >> >>";
-    // 2 × 1 пикселя RGB по 8 бит — 6 байт, среди них « EI ».
+    // 2 × 1 pixels of RGB with 8 bits: 6 bytes, among them ' EI '.
     let content = b"q 2 0 0 1 0 0 cm BI /W 2 /H 1 /CS /CS0 /BPC 8 ID a EI z EI Q /GS1 gs";
     let page = Page::new(content, resources);
     let scan = scanned(&page);
@@ -117,29 +117,29 @@ fn inline_image_by_components() {
             (Category::ExtGState, "GS1".to_string())
         ]
     );
-    assert!(scan.touches, "gs на верхнем уровне");
+    assert!(scan.touches, "gs at the top level");
     let (outcome, _) = run(&page.bytes());
     assert!(
         !has(&outcome, "pdf.gs_repair", "") && !has(&outcome, "pdf.content", ""),
         "{:?}",
         outcome.warnings
     );
-    // Пространство неизвестно (нет в ресурсах): конец ищется по `EI` — данные рвутся на
-    // первом « EI », хвост `z` — неизвестный оператор.
+    // The space is unknown (not in the resources): the end is searched by `EI`: the data is cut at
+    // the first ' EI ', the tail `z` is an unknown operator.
     let page = Page::new(content, b"<< /ExtGState << /GS1 << /LW 2 >> >> >>");
     let scan = scanned(&page);
     assert_eq!(scan.unknown.len(), 1, "{scan:?}");
-    // С фильтром — по `inline_end` без длины.
+    // With a filter, by `inline_end` without a length.
     let content = b"BI /W 1 /H 1 /CS /G /BPC 8 /F /AHx ID 61> EI 0 g";
     let scan = scanned(&Page::new(content, b"<< >>"));
     assert!(scan.unknown.is_empty() && !scan.broken, "{scan:?}");
     assert!(scan.touches);
-    // Без `EI` до конца — оборвано.
+    // Without `EI` up to the end: cut off.
     let scan = scanned(&Page::new(b"BI /W 1 /H 1 /CS /G /BPC 8 ID abc", b"<< >>"));
     assert!(scan.broken);
 }
 
-/// Верхний уровень (Р10): операторы состояния вне `q` — «трогает», внутри `q … Q` — нет.
+/// The top level (R10): state operators outside `q` 'touch', inside `q … Q` do not.
 #[test]
 fn top_level_state() {
     let touching: [&[u8]; 6] = [
@@ -167,8 +167,8 @@ fn top_level_state() {
     }
 }
 
-/// Имена-операнды по категориям; `#xx` раскрыт; имена устройств и `Pattern` у `cs` — не
-/// ресурсы; второй операнд `BDC` — имя `Properties`.
+/// The operand names by category; `#xx` is expanded; the device names and `Pattern` at `cs` are not
+/// resources; the second operand of `BDC` is a `Properties` name.
 #[test]
 fn resource_names_by_category() {
     let content = b"/F#31 12 Tf /F1 10 Tf /X1 Do /GS1 gs /CS1 cs /DeviceRGB CS /Pattern cs \
@@ -193,14 +193,14 @@ fn resource_names_by_category() {
     .collect();
     assert_eq!(names(&scan), expected);
     assert!(scan.unknown.is_empty());
-    // Место — от первого операнда до конца оператора.
+    // The place is from the first operand to the end of the operator.
     let first = &scan.names[0];
     assert_eq!(first.span.from.offset, 0);
     assert_eq!(first.span.to.offset, b"/F#31 12 Tf".len() as u64);
 }
 
-/// Неизвестный оператор вне `BX … EX` — в `unknown`, внутри — нет; места частей
-/// `/Contents` — по частям.
+/// An unknown operator outside `BX … EX` goes to `unknown`, inside it does not; the places of the
+/// `/Contents` parts are by parts.
 #[test]
 fn unknown_operators_and_parts() {
     let page = Page::parts(&[b"0 g foo", b"BX bar EX 1 g baz"], b"<< >>");
@@ -211,10 +211,9 @@ fn unknown_operators_and_parts() {
     assert_eq!(second.from.offset, b"BX bar EX 1 g ".len() as u64);
 }
 
-/// Длина данных встроенного изображения — счёт интерпретатора (ревью безопасности):
-/// необычная разрядность, нулевая, огромные размеры — граница данных та же, что у
-/// интерпретатора (он пишет «неизвестный оператор z», если рвёт данные на первом
-/// « EI »), без паники.
+/// The data length of an inline image is the interpreter's count (security review): an unusual bit
+/// depth, zero, huge sizes: the data boundary is the same as the interpreter's (it writes 'unknown
+/// operator z' if it cuts the data at the first ' EI '), without a panic.
 #[test]
 fn inline_length_matches_the_interpreter() {
     let dicts: [&str; 9] = [
@@ -239,7 +238,7 @@ fn inline_length_matches_the_interpreter() {
         assert_eq!(
             !scan.unknown.is_empty(),
             split,
-            "{dict}: сканер {:?}, интерпретатор {:?}",
+            "{dict}: scanner {:?}, interpreter {:?}",
             scan.unknown,
             outcome
                 .warnings
@@ -250,9 +249,9 @@ fn inline_length_matches_the_interpreter() {
     }
 }
 
-/// Конец потока в комментарии без конца строки (§7.2.3) — `Scan::comment`; комментарий,
-/// закрытый концом строки, и `%` в строке — нет. У страницы — по последней части
-/// (части склеены через LF).
+/// The end of a stream in a comment without a line end (§7.2.3): `Scan::comment`; a comment closed
+/// by a line end and a `%` in a string do not. For a page, by the last part (the parts are joined
+/// by LF).
 #[test]
 fn trailing_comment() {
     let cases: [(&[&[u8]], bool); 6] = [

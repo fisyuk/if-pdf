@@ -1,7 +1,6 @@
-//! Холст (бриф S1-78 П2а, п. 2–3): поле `Options::media`. Холст, равный боксу страницы,
-//! даёт те же пластины, что `Page`; `Paper` меняет только запись 0 предупреждения §24;
-//! негодный холст — `render.options`. Сверка размещения с gs — К1 в
-//! `ifpdf/tests/geometry.rs`.
+//! Canvas (brief S1-78 P2a, items 2–3): the `Options::media` field. A canvas equal to the page box
+//! gives the same plates as `Page`; `Paper` changes only entry 0 of the §24 warning; an invalid
+//! canvas — `render.options`. The placement check against gs — K1 in `ifpdf/tests/geometry.rs`.
 
 use ifpdf_cos::testing::{document, stream_object};
 use ifpdf_model::{Bytes, Document};
@@ -18,12 +17,12 @@ fn open(page: &str, content: &str) -> Document {
         Bytes::from(document(&objects)),
         &ifpdf_model::Limits::default(),
     )
-    .expect("синтетика открывается")
+    .expect("the synthetics open")
 }
 
 fn plates(doc: &Document, options: &Options) -> Plates {
-    let page = doc.page(1).expect("страница").expect("страница читается");
-    render(doc, &page, options).expect("рендер").plates
+    let page = doc.page(1).expect("page").expect("the page is readable");
+    render(doc, &page, options).expect("render").plates
 }
 
 fn with_media(dpi: u32, media: Media) -> Options {
@@ -35,8 +34,8 @@ fn with_media(dpi: u32, media: Media) -> Options {
 const CONTENT: &str = "0 0 0 1 k 0 0 72 36 re f 1 0 0 0 k 0 30 6 6 re f \
                        0 1 0 0 K 1.7 w 5.13 2 m 5.13 34 l 2 3.21 m 70 3.21 l S";
 
-/// Холст, равный боксу страницы после `/Rotate`, — без сдвига и масштаба: пластины `Fixed`
-/// и `Fit` равны пластинам `Page`.
+/// A canvas equal to the page box after `/Rotate` — no shift and no scale: the `Fixed` and `Fit`
+/// plates equal the `Page` plates.
 #[test]
 fn canvas_equal_to_box_is_page() {
     for (page, size) in [
@@ -60,13 +59,13 @@ fn canvas_equal_to_box_is_page() {
     }
 }
 
-/// `Paper` — запись 0 кандидатов §24 (`research/25` §24.1, §24.3): страница в допуске от
-/// неё даёт предупреждение, без `Paper` — нет; размер растра — от бокса страницы.
+/// `Paper` — entry 0 of the §24 candidates (`research/25` §24.1, §24.3): a page within the
+/// tolerance of it gives the warning, without `Paper` — none; the raster size — from the page box.
 #[test]
 fn paper_is_record_zero() {
     let doc = open("/MediaBox [0 0 100.03 50] /Resources << >>", CONTENT);
     let page = doc.page(1).unwrap().unwrap();
-    let plain = geometry(&page, &Options::new(72)).expect("геометрия");
+    let plain = geometry(&page, &Options::new(72)).expect("geometry");
     assert_eq!(plain.value.gs_media, None);
     let paper = with_media(
         72,
@@ -75,8 +74,8 @@ fn paper_is_record_zero() {
             height: 50.0,
         },
     );
-    let near = geometry(&page, &paper).expect("геометрия");
-    let found = near.value.gs_media.expect("запись 0");
+    let near = geometry(&page, &paper).expect("geometry");
+    let found = near.value.gs_media.expect("entry 0");
     assert_eq!(found.format, [100.0, 50.0]);
     assert_eq!(
         (near.value.width, near.value.height),
@@ -84,7 +83,7 @@ fn paper_is_record_zero() {
     );
     let warned = |w: &[ifpdf_model::Warning]| w.iter().any(|w| w.text.contains("fitted"));
     assert!(warned(&near.warnings) && !warned(&plain.warnings));
-    // На холсте (`Fixed`, `Fit`) подгонки нет и у gs (§24.1): записи нет.
+    // On a canvas (`Fixed`, `Fit`) there is no fitting in gs either (§24.1): no entry.
     for media in [
         Media::Fixed {
             width: 100.0,
@@ -95,14 +94,14 @@ fn paper_is_record_zero() {
             height: 50.0,
         },
     ] {
-        let read = geometry(&page, &with_media(72, media)).expect("геометрия");
+        let read = geometry(&page, &with_media(72, media)).expect("geometry");
         assert_eq!(read.value.gs_media, None, "{media:?}");
         assert!(!warned(&read.warnings), "{media:?}");
     }
 }
 
-/// К7 брифа S1-78 П2а: негодный холст и `page_space` с холстом — `render.options`, сторона
-/// холста в пикселях за пределом растра — тоже, не паника.
+/// K7 of brief S1-78 P2a: an invalid canvas and `page_space` with a canvas — `render.options`, a
+/// canvas side in pixels beyond the raster limit — too, not a panic.
 #[test]
 fn bad_media_is_options_error() {
     let doc = open("/MediaBox [0 0 72 36] /Resources << >>", CONTENT);
@@ -123,9 +122,9 @@ fn bad_media_is_options_error() {
     }
     for media in cases {
         let options = with_media(72, media);
-        let error = render(&doc, &page, &options).expect_err("негодный холст");
+        let error = render(&doc, &page, &options).expect_err("invalid canvas");
         assert_eq!(error.code(), "render.options", "{media:?}");
-        let error = geometry(&page, &options).expect_err("негодный холст");
+        let error = geometry(&page, &options).expect_err("invalid canvas");
         assert_eq!(error.code(), "render.options", "{media:?}");
     }
     let mut options = with_media(
@@ -136,6 +135,6 @@ fn bad_media_is_options_error() {
         },
     );
     options.page_space = true;
-    let error = render(&doc, &page, &options).expect_err("page_space с холстом");
+    let error = render(&doc, &page, &options).expect_err("page_space with a canvas");
     assert_eq!(error.code(), "render.options");
 }

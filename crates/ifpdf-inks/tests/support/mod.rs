@@ -1,5 +1,5 @@
-//! Общее для тестов `ifpdf-inks` (бриф S1-43): правка по тикету, пластины своего рендера,
-//! поиск имён в объектах выхода (как `census.py --find`).
+//! Common to the tests of `ifpdf-inks` (brief S1-43): an edit by ticket, the plates of our own
+//! renderer, a search of names in the output objects (as `census.py --find`).
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,10 +11,10 @@ use ifpdf_render::{Options, Samples, render};
 
 pub fn open(bytes: &[u8]) -> Document {
     Document::open(Bytes::from(bytes.to_vec()), &ifpdf_model::Limits::default())
-        .expect("файл открывается")
+        .expect("the file opens")
 }
 
-/// Итог правки: байты выхода (без правок — сам вход), отчёт, запись.
+/// Result of the edit: the output bytes (without edits — the input itself), the report, the write.
 pub struct Edited {
     pub bytes: Vec<u8>,
     pub applied: Applied,
@@ -23,7 +23,7 @@ pub struct Edited {
     pub holders: BTreeSet<ObjId>,
 }
 
-/// План, правка одной транзакцией и запись; пустой план — вход байт в байт.
+/// The plan, the edit in one transaction and the write; an empty plan — the input byte for byte.
 pub fn edit(bytes: &[u8], ticket: &Ticket) -> Result<Edited, Error> {
     let mut doc = open(bytes);
     let plan = plan(&doc, ticket)?;
@@ -39,7 +39,7 @@ pub fn edit(bytes: &[u8], ticket: &Ticket) -> Result<Edited, Error> {
             holders,
         });
     }
-    let saved = doc.save(&SaveOptions::default()).expect("запись");
+    let saved = doc.save(&SaveOptions::default()).expect("entry");
     Ok(Edited {
         bytes: saved.bytes.to_vec(),
         applied,
@@ -49,18 +49,21 @@ pub fn edit(bytes: &[u8], ticket: &Ticket) -> Result<Edited, Error> {
     })
 }
 
-/// Код ошибки правки и то, что документ в памяти прежний: запись после отказа равна
-/// записи нетронутого.
+/// The error code of an edit and that the document in memory is as before: the write after a
+/// refusal equals the write of the untouched.
 pub fn refused(bytes: &[u8], ticket: &Ticket) -> String {
     let mut doc = open(bytes);
-    let before = doc.save(&SaveOptions::default()).expect("запись").bytes;
+    let before = doc.save(&SaveOptions::default()).expect("entry").bytes;
     let error = match plan(&doc, ticket) {
         Err(error) => error,
-        Ok(plan) => apply(&mut doc, &plan, &EditOptions::default()).expect_err("отказ"),
+        Ok(plan) => apply(&mut doc, &plan, &EditOptions::default()).expect_err("refusal"),
     };
-    assert!(doc.store().changed().next().is_none(), "документ прежний");
-    let after = doc.save(&SaveOptions::default()).expect("запись").bytes;
-    assert_eq!(before, after, "запись после отказа = запись входа");
+    assert!(
+        doc.store().changed().next().is_none(),
+        "the document is as before"
+    );
+    let after = doc.save(&SaveOptions::default()).expect("entry").bytes;
+    assert_eq!(before, after, "the entry after a refusal = the input entry");
     error.code.to_string()
 }
 
@@ -72,13 +75,14 @@ pub fn codes(applied: &Applied) -> Vec<&'static str> {
         .collect()
 }
 
-/// Пластины всех страниц: (имя, отсчёты 8 бит) по порядку, «черновик» (неготовое — мимо,
-/// одинаково на входе и выходе).
+/// The plates of all pages: (name, 8 bit samples) in order, 'draft' (the not ready — bypassed, the
+/// same on input and output).
 pub fn plates(bytes: &[u8]) -> Vec<Vec<(String, Vec<u8>)>> {
     plates_device(bytes, &[])
 }
 
-/// Пластины с красками, которых нет на устройстве (эталон замены, бриф S1-43, Р10).
+/// Plates with inks that are not on the device (the reference of the replacement, brief S1-43,
+/// R10).
 pub fn plates_device(bytes: &[u8], unavailable: &[&str]) -> Vec<Vec<(String, Vec<u8>)>> {
     let doc = open(bytes);
     let mut options = Options::new(72);
@@ -89,8 +93,8 @@ pub fn plates_device(bytes: &[u8], unavailable: &[&str]) -> Vec<Vec<(String, Vec
         .collect();
     (1..=doc.page_count())
         .map(|number| {
-            let page = doc.page(number).expect("страница").expect("страница");
-            let rendered = render(&doc, &page, &options).expect("рендер");
+            let page = doc.page(number).expect("page").expect("page");
+            let rendered = render(&doc, &page, &options).expect("render");
             rendered
                 .plates
                 .planes
@@ -107,9 +111,9 @@ pub fn plates_device(bytes: &[u8], unavailable: &[&str]) -> Vec<Vec<(String, Vec
         .collect()
 }
 
-/// Попадания имени (как `census.py --find`): `hits` — имя-значение или ключ словаря
-/// вне `/PieceInfo` и частных объектов; `piece` — внутри них; `strings` — строка
-/// `/DeviceColorant`, равная имени как тексту.
+/// Hits of a name (as `census.py --find`): `hits` — a name-value or a dictionary key outside
+/// `/PieceInfo` and the private objects; `piece` — inside them; `strings` — a `/DeviceColorant`
+/// string equal to the name as text.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Hits {
     pub hits: usize,
@@ -121,14 +125,14 @@ pub struct Hits {
 pub fn find(bytes: &[u8], name: &[u8], private: &[u32]) -> Hits {
     let doc = open(bytes);
     let mut hits = Hits::default();
-    let file = doc.store().file().expect("файл");
+    let file = doc.store().file().expect("file");
     for (&number, entry) in &file.index().entries {
         let id = match entry {
             Entry::Direct { r#gen, .. } => ObjId::new(number, *r#gen),
             Entry::Packed { .. } => ObjId::new(number, 0),
             _ => continue,
         };
-        let Some(parsed) = doc.get(id).expect("объект") else {
+        let Some(parsed) = doc.get(id).expect("object") else {
             continue;
         };
         let piece = private.contains(&number);
@@ -181,23 +185,23 @@ fn count_dict(dict: &Dict, name: &[u8], piece: bool, number: u32, hits: &mut Hit
     }
 }
 
-/// Значение ключа словаря объекта `number` выхода (для проверок мест).
+/// The value of a dictionary key of object `number` of the output (for checks of places).
 pub fn object(bytes: &[u8], number: u32) -> Object {
     let doc = open(bytes);
     let parsed = doc
         .get(ObjId::new(number, 0))
-        .expect("объект")
-        .expect("есть");
+        .expect("object")
+        .expect("present");
     match &parsed.body {
         Body::Object(object) => object.clone(),
         Body::Stream(stream) => Object::Dict(stream.dict.clone()),
     }
 }
 
-/// Сырые байты значений: номер → байты (`File::raw_value`), у потоков — и данные.
+/// Raw bytes of values: number → bytes (`File::raw_value`), for streams — the data too.
 pub fn raws(bytes: &[u8]) -> BTreeMap<u32, Vec<u8>> {
     let doc = open(bytes);
-    let file = doc.store().file().expect("файл");
+    let file = doc.store().file().expect("file");
     let mut out = BTreeMap::new();
     for (&number, entry) in &file.index().entries {
         let id = match entry {
@@ -207,10 +211,10 @@ pub fn raws(bytes: &[u8]) -> BTreeMap<u32, Vec<u8>> {
         };
         let mut raw = file
             .raw_value(id)
-            .expect("сырые")
+            .expect("raw")
             .map(|raw| raw.to_vec())
             .unwrap_or_default();
-        if let Some(parsed) = doc.get(id).expect("объект")
+        if let Some(parsed) = doc.get(id).expect("object")
             && let Body::Stream(stream) = &parsed.body
         {
             raw.extend_from_slice(stream.data.as_ref());
@@ -220,7 +224,7 @@ pub fn raws(bytes: &[u8]) -> BTreeMap<u32, Vec<u8>> {
     out
 }
 
-/// `f` в своём потоке с пределом времени: зависание — красный тест, а не вечный прогон.
+/// `f` in its own thread with a time limit: a hang — a red test, not an endless run.
 pub fn within<T: Send + 'static>(seconds: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -229,8 +233,10 @@ pub fn within<T: Send + 'static>(seconds: u64, f: impl FnOnce() -> T + Send + 's
     match rx.recv_timeout(std::time::Duration::from_secs(seconds)) {
         Ok(value) => value,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            panic!("завис: нет итога за {seconds} с")
+            panic!("hung: no result in {seconds} s")
         }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("паника вместо итога"),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            panic!("a panic instead of a result")
+        }
     }
 }

@@ -68,7 +68,8 @@ pub use ifpdf_color::{KeepBlack, KeepCmyk, KeepGray, KeepRgb};
 /// The inks step's options ([`Plan::inks`]), for callers without `ifpdf-inks` of their own.
 pub use ifpdf_inks::Convert as InksConvert;
 pub use inks::Inks;
-/// Правило «профиль = P» (Т3) — для переписи и стенда (бриф П1г, шаг 2а); вне «API».
+/// The 'profile = P' rule (T3) — for the census and the stand (brief P1g, step 2a); outside the
+/// 'API'.
 #[doc(hidden)]
 pub use pass::same_profile;
 pub use plan::{

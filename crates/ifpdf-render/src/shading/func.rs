@@ -1,21 +1,21 @@
-//! Тип 1 — функциональный шейдинг (`research/26` §9): один патч в пространстве
-//! параметров, цвет — функция двух аргументов, деление §6.5 с `k_len` по `smoothness`.
+//! Type 1 — a function-based shading (`research/26` §9): one patch in the parameter space, the
+//! colour — a function of two arguments, the division of §6.5 with `k_len` by `smoothness`.
 
 use super::axial::straight;
 use super::num::{self, Inverse, P};
 use super::patch::Filler;
 
-/// Разобранный словарь типа 1 (§2).
+/// A parsed type 1 dictionary (§2).
 pub(crate) struct Functional {
-    /// `/Domain` — `[x0 x1 y0 y1]`, по умолчанию `[0 1 0 1]`.
+    /// `/Domain` — `[x0 x1 y0 y1]`, default `[0 1 0 1]`.
     pub(crate) domain: [f32; 4],
-    /// `/Matrix` — параметры → пространство шейдинга, по умолчанию единичная.
+    /// `/Matrix` — parameters → the shading space, default identity.
     pub(crate) matrix: ifpdf_content::Matrix,
 }
 
-/// Рисование (§9): рамка параметров — обратный образ `rect_user` через `/Matrix` (§1.2),
-/// пересечённая с `/Domain`; патч с прямыми краями, углы — в `fixed` матрицей
-/// `/Matrix` × CTM (§1.1); цвет угла — пара (x, y).
+/// Drawing (§9): the parameter frame — the inverse image of `rect_user` through `/Matrix` (§1.2),
+/// intersected with `/Domain`; a patch with straight edges, the corners — in `fixed` by the matrix
+/// `/Matrix` × CTM (§1.1); the corner colour — the pair (x, y).
 pub(crate) fn draw(
     f: &mut Filler<'_, '_, '_>,
     s: &Functional,
@@ -33,10 +33,10 @@ pub(crate) fn draw(
     if !(x0 <= x1 && y0 <= y1) {
         return;
     }
-    // Вершины 0…3 — углы §9 п. 3 в их порядке: кривая 0 (v) идёт по x. Маска
-    // монотонности при этом не переставляется — вход x даёт «по u» (§6.8); с вершинами
-    // (x0, y0), (x0, y1), (x1, y1), (x1, y0) случаи 74–79 расходятся с gs до 5 уровней,
-    // с этими — побайтно (`measurements.md`, «Часть 3», тип 1).
+    // Vertices 0…3 — the corners of §9 item 3 in their order: curve 0 (v) goes along x. The
+    // monotonicity mask is not permuted here — input x gives 'by u' (§6.8); with the vertices (x0,
+    // y0), (x0, y1), (x1, y1), (x1, y0) cases 74–79 diverge from gs by up to 5 levels, with these —
+    // byte for byte (`measurements.md`, 'Part 3', type 1).
     let params = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
     let corners = params.map(|(x, y)| point(f, &full.gs, x, y));
     let cols = params.map(|(x, y)| f.colors.at2(x as f32, y as f32));
@@ -46,7 +46,8 @@ pub(crate) fn draw(
     f.patch(&straight(corners, cols));
 }
 
-/// Точка в `fixed` (§1.1); вне `fixed` — с насыщением и пометкой «вне эталона» (Р13).
+/// A point in `fixed` (§1.1); outside `fixed` — saturated and marked 'outside the gs reference'
+/// (R13).
 fn point(f: &mut Filler<'_, '_, '_>, m: &[f32; 6], x: f64, y: f64) -> P {
     match num::to_fixed(m, x, y) {
         Some(p) => p,

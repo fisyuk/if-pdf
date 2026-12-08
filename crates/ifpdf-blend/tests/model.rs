@@ -1,10 +1,10 @@
-//! Модель без рендера (A2 брифа S1-20): случаи §15 `research/27` и `sweeps.tsv` —
-//! выход эталона gs 10.08.0 — как ожидание; отношения.
+//! Model without render (A2 of brief S1-20): the §15 cases of `research/27` and `sweeps.tsv` — the
+//! output of the gs 10.08.0 reference — as the expectation; relations.
 
 use ifpdf_blend::scene::{model, model_work, parse};
 use ifpdf_blend::{GS_ERRORS, Rules};
 
-/// Строки TSV без комментариев: поля через табуляцию.
+/// TSV rows without comments: fields separated by a tab.
 fn rows(text: &str) -> Vec<Vec<&str>> {
     text.lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
@@ -14,12 +14,13 @@ fn rows(text: &str) -> Vec<Vec<&str>> {
 
 fn values(text: &str) -> Vec<u8> {
     text.split_whitespace()
-        .map(|v| v.parse().expect("число"))
+        .map(|v| v.parse().expect("number"))
         .collect()
 }
 
-/// Случаи §15 (S1–S155 кроме O, MK, F1, Q, сцен выбивания с плашкой; SoftLight — с S1-49):
-/// модель = ожидание §15. Строки с «-» — без ожидания (серый вне маски, профиль).
+/// The §15 cases (S1–S155 except O, MK, F1, Q, knockout scenes with a spot colourant; SoftLight —
+/// since S1-49): model = the §15 expectation. Rows with '-' — without an expectation (grey outside
+/// the mask, profile).
 #[test]
 fn scenes_15() {
     let text = include_str!("scenes.tsv");
@@ -34,20 +35,20 @@ fn scenes_15() {
         let sc = parse(scene).unwrap_or_else(|e| panic!("{id}: {e}"));
         match model(&sc, &Rules::GS) {
             Ok(got) if got == values(exp) => {}
-            Ok(got) => bad.push(format!("{id} {scene}: модель {got:?}, ожидание {exp}")),
+            Ok(got) => bad.push(format!("{id} {scene}: model {got:?}, expected {exp}")),
             Err(e) => bad.push(format!("{id} {scene}: {e}")),
         }
     }
-    assert!(n >= 200, "случаев {n}");
+    assert!(n >= 200, "cases {n}");
     assert!(
         bad.is_empty(),
-        "{} из {n} не сошлись:\n{}",
+        "{} of {n} did not agree:\n{}",
         bad.len(),
         bad.join("\n")
     );
 }
 
-/// `sweeps.tsv` (Р15): модель = gs на всех сценах.
+/// `sweeps.tsv` (R15): model = gs on all scenes.
 #[test]
 fn sweeps() {
     let text = include_str!("sweeps.tsv");
@@ -59,7 +60,7 @@ fn sweeps() {
         let sc = parse(scene).unwrap_or_else(|e| panic!("{scene}: {e}"));
         match model(&sc, &Rules::GS) {
             Ok(got) if got == values(exp) => {}
-            Ok(got) => bad.push(format!("{fam} {scene}: модель {got:?}, gs {exp}")),
+            Ok(got) => bad.push(format!("{fam} {scene}: model {got:?}, gs {exp}")),
             Err(e) => bad.push(format!("{fam} {scene}: {e}")),
         }
     }
@@ -67,21 +68,21 @@ fn sweeps() {
     let shown: Vec<_> = bad.iter().take(30).cloned().collect();
     assert!(
         bad.is_empty(),
-        "{} из {n} не сошлись:\n{}",
+        "{} of {n} did not agree:\n{}",
         bad.len(),
         shown.join("\n")
     );
 }
 
-/// 8 бит (бриф S1-30, Р4): ошибки gs О1–О7 только 16-битные, а О8–О11 (текст, глифы
-/// Type 3, обводка) в сценах модели не встречаются, поэтому `Rules::ENGINE` = `Rules::GS` —
-/// на всех сценах `scenes.tsv` и `sweeps.tsv` и на сценах восьми наборов 16 бит
-/// (в них условия О1–О7: оверпринт над полупрозрачным фоном, маски, `/Matte`, выбивание)
-/// один выход и счёт ошибок 0.
+/// 8 bits (brief S1-30, R4): gs errors O1–O7 are 16-bit only, and O8–O11 (text, Type 3 glyphs,
+/// stroke) do not occur in the model scenes, so `Rules::ENGINE` = `Rules::GS` — on all scenes of
+/// `scenes.tsv` and `sweeps.tsv` and on the scenes of the eight 16-bit sets (they hold the
+/// conditions O1–O7: overprint over a semi-transparent backdrop, masks, `/Matte`, knockout) one
+/// output and an error count of 0.
 ///
-/// S1-50 C8b: the engine takes the non-separable modes by ISO 32000-2 §11.3.5.3; a scene
-/// with a C8 count of 0 still gives the gs output, a scene with a C8 count > 0 gives it with
-/// the gs rule `luminosity_int` switched back on.
+/// S1-50 C8b: the engine takes the non-separable modes by ISO 32000-2 §11.3.5.3; a scene with a C8
+/// count of 0 still gives the gs output, a scene with a C8 count > 0 gives it with the gs rule
+/// `luminosity_int` switched back on.
 #[test]
 fn d8_engine_is_gs() {
     let mut n = 0;
@@ -126,23 +127,23 @@ fn d8_engine_is_gs() {
             (a, b) => bad.push(format!("{scene}: GS {a:?}, ENGINE {b:?}")),
         }
     }
-    assert!(n > 19_456 + 25_000, "сцен {n}");
+    assert!(n > 19_456 + 25_000, "scenes {n}");
     assert!(counted > 0, "no scene with a C8 count");
     let shown: Vec<_> = bad.iter().take(12).cloned().collect();
     assert!(
         bad.is_empty(),
-        "{} из {n}:\n{}",
+        "{} of {n}:\n{}",
         bad.len(),
         shown.join("\n")
     );
 }
 
 fn m(text: &str) -> Vec<u8> {
-    model(&parse(text).expect("сцена"), &Rules::GS).expect("модель")
+    model(&parse(text).expect("scene"), &Rules::GS).expect("model")
 }
 
-/// Отношения A2: изолированная группа из одного непрозрачного Normal-объекта =
-/// объект; группа с `ca 0` = ничего; белая маска при `ca` 1 = без маски.
+/// A2 relations: an isolated group of one opaque Normal object = the object; a group with `ca 0` =
+/// nothing; a white mask at `ca` 1 = no mask.
 #[test]
 fn relations() {
     for bg in ["X", "C", "cmyk[10 200 30 0]", "W"] {
@@ -178,7 +179,7 @@ fn relations() {
     }
 }
 
-/// Пределы — до выделения и до работы (Р12): память не растёт, ошибка `Limit`.
+/// Limits — before allocation and before work (R12): memory does not grow, error `Limit`.
 #[test]
 fn limits_before_allocation() {
     use ifpdf_blend::{Error, Ink, Layout, Mode, Params, Rect, Source, Stack, Work};
@@ -200,10 +201,10 @@ fn limits_before_allocation() {
     let mut w = Work::new(u64::MAX, 10_000);
     let r = Stack::new(Rect::new(0, 0, 100, 100), layout, None, &mut w);
     assert!(matches!(r, Err(Error::Limit { what: "pixels", .. })));
-    // Группа на всю страницу стоит только указателей строк, пока её не тронули.
+    // A group over the whole page costs only row pointers until it is touched.
     let mut w = Work::new(u64::MAX, u64::MAX);
     let page = Rect::new(0, 0, 1000, 1000);
-    let mut st = Stack::new(page, layout, None, &mut w).expect("стек");
+    let mut st = Stack::new(page, layout, None, &mut w).expect("stack");
     let base = w.memory;
     let p = Params {
         isolated: false,
@@ -211,7 +212,7 @@ fn limits_before_allocation() {
         alpha: 255,
         mode: Mode::Normal,
     };
-    st.push_group(page, p, None, &mut w).expect("группа");
+    st.push_group(page, p, None, &mut w).expect("group");
     assert!(w.memory - base < 100_000, "{}", w.memory - base);
     let ink = [255u8, 0, 0, 0];
     let src = Source {
@@ -229,10 +230,10 @@ fn limits_before_allocation() {
     );
 }
 
-/// Готовая маска строится рядом с буфером построения (Р12: площадь рамки × 2 при
-/// построении): память каждой строки — до выделения, пик держит оба буфера (ревью диффа
-/// шага 4, п. 9). Без предела пик растёт на память готовой маски поверх буфера построения;
-/// предел на байт меньше этого пика — `Limit` `memory`, и память не выходит за предел.
+/// The finished mask is built next to the build buffer (R12: frame area × 2 at build): the memory
+/// of each row — before allocation, the peak holds both buffers (diff review of step 4, item 9).
+/// Without a limit the peak grows by the memory of the finished mask on top of the build buffer; a
+/// limit one byte below this peak — `Limit` `memory`, and memory does not go beyond the limit.
 #[test]
 fn mask_build_counts_both_buffers() {
     use ifpdf_blend::{Error, Ink, Layout, Mode, Rect, Source, Stack, Work};
@@ -252,10 +253,10 @@ fn mask_build_counts_both_buffers() {
     let table: [u8; 256] = core::array::from_fn(|i| i as u8);
     let build = |limit: Option<u64>| {
         let mut w = Work::new(u64::MAX, u64::MAX);
-        let mut st = Stack::new(page, layout, None, &mut w).expect("стек");
-        st.push_mask(page, None, &mut w).expect("маска");
+        let mut st = Stack::new(page, layout, None, &mut w).expect("stack");
+        st.push_mask(page, None, &mut w).expect("mask");
         for y in 0..100 {
-            st.mark(y, 0, 100, &src, &mut w).expect("строка");
+            st.mark(y, 0, 100, &src, &mut w).expect("row");
         }
         let before = w.memory;
         if let Some(limit) = limit {
@@ -266,8 +267,8 @@ fn mask_build_counts_both_buffers() {
     };
     let (r, w, before) = build(None);
     assert!(r.is_ok(), "{:?}", r.err());
-    // Готовая маска — не меньше байта на отсчёт рамки.
-    assert!(w.peak >= before + 100 * 100, "пик {} при {before}", w.peak);
+    // The finished mask is at least a byte per frame sample.
+    assert!(w.peak >= before + 100 * 100, "peak {} at {before}", w.peak);
     let (r, w, _) = build(Some(w.peak - 1));
     assert!(
         matches!(r, Err(Error::Limit { what: "memory", .. })),
@@ -282,8 +283,8 @@ fn mask_build_counts_both_buffers() {
     );
 }
 
-/// Отказ ОС в памяти — `Limit` `memory`, а не обрыв процесса (Р12): буфер страницы
-/// больше адресуемого при пределах `Work` без ограничений.
+/// OS refusal of memory — `Limit` `memory`, not a process abort (R12): a page buffer larger than
+/// the addressable one with unrestricted `Work` limits.
 #[test]
 fn os_refusal_is_memory_limit() {
     use ifpdf_blend::{Error, Layout, Rect, Stack, Work};
@@ -300,8 +301,8 @@ fn os_refusal_is_memory_limit() {
     );
 }
 
-/// Вложенность записи сцены: на пределе — разбор и модель, глубже (20 000 `g[`) —
-/// `SceneError`, а не переполнение стека (промежуточное ревью диффа S1-20, п. 7).
+/// Nesting of a scene record: at the limit — parse and model, deeper (20,000 `g[`) — `SceneError`,
+/// not a stack overflow (intermediate diff review of S1-20, item 7).
 #[test]
 fn scene_nesting_is_limited() {
     use ifpdf_blend::scene::MAX_NESTING;
@@ -312,9 +313,9 @@ fn scene_nesting_is_limited() {
     }
 }
 
-/// `/Matte` (§8.6, замер описателя): K 128 в изолированной группе с маской μ и
-/// `/Matte [0 0 0 0]` — μ 64 → K 64, 128 → 128, 200 → 128 (предумножение на белое
-/// снято); K 255 с `/Matte [0 0 0 1]` (m₈ 255) — как без `/Matte` при любом μ.
+/// `/Matte` (§8.6, describer's measurement): K 128 in an isolated group with mask μ and `/Matte [0
+/// 0 0 0]` — μ 64 → K 64, 128 → 128, 200 → 128 (premultiplication on white removed); K 255 with
+/// `/Matte [0 0 0 1]` (m₈ 255) — as without `/Matte` for any μ.
 #[test]
 fn matte_unpremultiplies_by_mask() {
     use ifpdf_blend::{Ink, Layout, Mask, Mode, Params, Rect, Source, Stack, Work};
@@ -324,11 +325,11 @@ fn matte_unpremultiplies_by_mask() {
     };
     let page = Rect::new(0, 0, 1, 1);
     let table: [u8; 256] = core::array::from_fn(|i| i as u8);
-    // Маска μ из серого g (Luminosity, чёрный фон) и K группы → K страницы.
+    // Mask μ from grey g (Luminosity, black backdrop) and K of the group → K of the page.
     let render = |g: u8, k: u8, matte: Option<&[u8]>| -> (u8, u8) {
         let mut w = Work::new(u64::MAX, u64::MAX);
-        let mut st = Stack::new(page, layout, None, &mut w).expect("стек");
-        st.push_mask(page, None, &mut w).expect("маска");
+        let mut st = Stack::new(page, layout, None, &mut w).expect("stack");
+        st.push_mask(page, None, &mut w).expect("mask");
         let gray = [g];
         let src = Source {
             ink: Ink::Const(&gray),
@@ -337,8 +338,8 @@ fn matte_unpremultiplies_by_mask() {
             mode: Mode::Normal,
             overprint: None,
         };
-        st.mark(0, 0, 1, &src, &mut w).expect("маска");
-        let mask: Mask = st.pop_mask(false, &table, &mut w).expect("маска");
+        st.mark(0, 0, 1, &src, &mut w).expect("mask");
+        let mask: Mask = st.pop_mask(false, &table, &mut w).expect("mask");
         let mu = mask.value(0, 0);
         let params = Params {
             isolated: true,
@@ -346,16 +347,16 @@ fn matte_unpremultiplies_by_mask() {
             alpha: 255,
             mode: Mode::Normal,
         };
-        st.push_group(page, params, None, &mut w).expect("группа");
+        st.push_group(page, params, None, &mut w).expect("group");
         let ink = [0, 0, 0, k];
         let src = Source {
             ink: Ink::Const(&ink),
             ..src
         };
-        st.mark(0, 0, 1, &src, &mut w).expect("изображение");
+        st.mark(0, 0, 1, &src, &mut w).expect("image");
         st.pop_group_matte(Some(&mask), matte, None, &mut w)
-            .expect("составление");
-        let planes = st.finish(None, &mut w).expect("вывод");
+            .expect("composing");
+        let planes = st.finish(None, &mut w).expect("output");
         (mu, planes[3][0])
     };
     let mut seen = Vec::new();
@@ -375,10 +376,10 @@ fn matte_unpremultiplies_by_mask() {
             "g {g}"
         );
     }
-    assert_eq!(seen.len(), 3, "μ 64, 128, 200 не построены: {seen:?}");
+    assert_eq!(seen.len(), 3, "μ 64, 128, 200 not built: {seen:?}");
 }
 
-/// Наборы сцен [`d8_engine_is_gs`]: имя и сцены.
+/// Sets of scenes [`d8_engine_is_gs`]: name and scenes.
 fn scene_sets() -> Vec<(&'static str, Vec<&'static str>)> {
     let mut sets = vec![
         (
@@ -411,10 +412,10 @@ fn scene_sets() -> Vec<(&'static str, Vec<&'static str>)> {
     sets
 }
 
-/// T5 (а) Ц8а брифа S1-50-C8: 8 бит, неразделимые режимы по ISO 32000-2 §11.3.5.3
-/// (`luminosity_int` выключено) на сценах [`d8_engine_is_gs`]. Выход, отличный от
-/// [`Rules::GS`], — только при счёте Ц8 > 0; при счёте 0 выход и `gs_differs` — как у
-/// `GS`. Сцены с другим выходом есть (иначе тест прошёл бы пусто).
+/// T5 (a) Ts8a of brief S1-50-C8: 8 bits, non-separable modes per ISO 32000-2 §11.3.5.3
+/// (`luminosity_int` switched off) on the scenes of [`d8_engine_is_gs`]. An output different from
+/// [`Rules::GS`] — only at a Ts8 count > 0; at count 0 the output and `gs_differs` — as for `GS`.
+/// Scenes with a different output exist (otherwise the test would pass empty).
 #[test]
 fn d8_iso_differs_only_by_c8() {
     let iso = Rules {
@@ -441,7 +442,7 @@ fn d8_iso_differs_only_by_c8() {
                         differ += 1;
                         if w.luminosity_differs == 0 {
                             bad.push(format!(
-                                "{scene}: отличие без счёта Ц8: GS {gv:?}, ISO {v:?}"
+                                "{scene}: a difference without a Ts8 count: GS {gv:?}, ISO {v:?}"
                             ));
                         }
                     } else if w.luminosity_differs == 0 && w.gs_differs != gw.gs_differs {
@@ -452,7 +453,7 @@ fn d8_iso_differs_only_by_c8() {
                     }
                     if gw.luminosity_differs != 0 {
                         bad.push(format!(
-                            "{scene}: счёт Ц8 в режиме gs {}",
+                            "{scene}: Ts8 count in the gs mode {}",
                             gw.luminosity_differs
                         ));
                     }
@@ -461,16 +462,16 @@ fn d8_iso_differs_only_by_c8() {
                 (a, b) => bad.push(format!("{scene}: GS {a:?}, ISO {b:?}")),
             }
         }
-        println!("{name}: сцен {n}, выход ≠ GS {differ}, счёт Ц8 > 0 {counted}");
+        println!("{name}: scenes {n}, output ≠ GS {differ}, Ts8 count > 0 {counted}");
         total += n;
         differ_all += differ;
     }
-    assert!(total > 19_456 + 25_000, "сцен {total}");
-    assert!(differ_all > 0, "ни одна сцена не различает ISO и GS");
+    assert!(total > 19_456 + 25_000, "scenes {total}");
+    assert!(differ_all > 0, "no scene distinguishes ISO from GS");
     let shown: Vec<_> = bad.iter().take(12).cloned().collect();
     assert!(
         bad.is_empty(),
-        "{} из {total}:\n{}",
+        "{} of {total}:\n{}",
         bad.len(),
         shown.join("\n")
     );

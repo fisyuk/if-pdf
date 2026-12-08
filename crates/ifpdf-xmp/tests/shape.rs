@@ -1,12 +1,12 @@
-//! Вид RDF (бриф S1-60 П2а, Т32; ISO 16684-1:2012, §7.4–7.9): свои пакеты форм примеров
-//! стандарта — без нарушений; каждое нарушение — ровно своё и на своём месте; UTF-32 и
-//! DTD — ограничение движка (`Unsupported`), а не `Malformed`; модель — та же, что у
-//! `parse`.
+//! The RDF shape (brief S1-60 P2a, T32; ISO 16684-1:2012, §7.4–7.9): own packets of the shapes of
+//! the examples of the standard have no violations; each violation is exactly its own and in its
+//! own place; UTF-32 and DTD are an engine limit (`Unsupported`), not `Malformed`; the model is the
+//! same as that of `parse`.
 use ifpdf_xmp::{ErrorKind, Fault, RDF, XMP_ATTRS, XMP_DEPTH, parse, shape};
 
 const NS: &str = "http://ns.example/a/";
 
-/// Пакет: обёртка `x:xmpmeta`, `rdf:RDF` с содержимым `inner`.
+/// A packet: the wrapper `x:xmpmeta`, `rdf:RDF` with the content `inner`.
 fn wrap(inner: &str) -> String {
     format!(
         "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\
@@ -15,14 +15,14 @@ fn wrap(inner: &str) -> String {
     )
 }
 
-/// Верхний `rdf:Description` с `rdf:about="…"` и телом.
+/// A top `rdf:Description` with `rdf:about="…"` and a body.
 fn description(about: &str, body: &str) -> String {
     format!("<rdf:Description rdf:about=\"{about}\">{body}</rdf:Description>")
 }
 
-/// Пакеты форм §7.4–7.9: простое значение элементом и атрибутом, URI, структура трёх
-/// видов, массивы трёх видов, квалификаторы, несколько верхних `rdf:Description`,
-/// комментарии и инструкции рядом, пустой `rdf:RDF`.
+/// Packets of the shapes of §7.4–7.9: a simple value as an element and as an attribute, a URI, a
+/// structure of three kinds, arrays of three kinds, qualifiers, several top `rdf:Description`
+/// elements, comments and instructions next to them, an empty `rdf:RDF`.
 fn forms() -> Vec<String> {
     let bodies = [
         "<a:p>v</a:p>",
@@ -72,7 +72,7 @@ fn packet_equals_parse() {
         .into_bytes(),
     );
     inputs.push(wrap(&format!("<a:x/>{}", description("uuid:1", "<a:p>1</a:p>"))).into_bytes());
-    // Метка UTF-8, UTF-16 BE и LE.
+    // The mark of UTF-8, UTF-16 BE and LE.
     let text = wrap(&description("", "<a:p>ж</a:p>"));
     let mut bom = vec![0xEF, 0xBB, 0xBF];
     bom.extend_from_slice(text.as_bytes());
@@ -96,7 +96,7 @@ fn packet_equals_parse() {
     for bytes in inputs {
         assert_eq!(shape(&bytes).unwrap().packet, parse(&bytes).unwrap());
     }
-    // Отказы — те же виды, что у `parse`.
+    // The refusals are the same kinds as those of `parse`.
     let wide: String = (0..=XMP_ATTRS).map(|i| format!(" a{i}=\"\"")).collect();
     let refused: [Vec<u8>; 3] = [
         format!("<r{wide}/>").into_bytes(),
@@ -153,14 +153,14 @@ fn each_violation_is_its_own() {
             &text[found[0].at.clone()]
         );
     }
-    // Нет `rdf:RDF` — тоже не ровно один.
+    // No `rdf:RDF` is also not exactly one.
     let none = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>";
     let found = shape(none.as_bytes()).unwrap().violations;
     assert_eq!(
         found.iter().map(|v| v.fault).collect::<Vec<_>>(),
         [Fault::RdfCount]
     );
-    // Пустой и отсутствующий `rdf:about` рядом с непустым терпимы (§7.4).
+    // An empty and a missing `rdf:about` next to a non-empty one are tolerated (§7.4).
     let mixed = wrap(&format!(
         "{}{}<rdf:Description><a:r>1</a:r></rdf:Description>",
         description("uuid:1", "<a:p>1</a:p>"),
@@ -198,8 +198,8 @@ fn utf32_and_dtd_are_engine_limits() {
     }
 }
 
-/// UTF-16 и UTF-32 без метки (ISO 16684-1, 7.1: метка — «should») — ограничение движка;
-/// тот же пакет с меткой UTF-16 читается.
+/// UTF-16 and UTF-32 without a mark (ISO 16684-1, 7.1: the mark is a 'should') are an engine limit;
+/// the same packet with a UTF-16 mark is read.
 #[test]
 fn unmarked_utf16_and_utf32_are_engine_limits() {
     let text = wrap(&description("", "<a:p>1</a:p>"));

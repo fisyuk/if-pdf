@@ -3,7 +3,7 @@
 //!
 //! The order of one stroke is §2: the decision 'the whole stroke is thin' (§4.1), flattening of
 //! curves (§9), dash (§10), then a pass over the segments of each subpath: width vectors (§3),
-//! stroke adjust and the recogniser (§5), the piece of a segment with start and end (§6–§8, §11). A
+//! stroke adjust and the recognizer (§5), the piece of a segment with start and end (§6–§8, §11). A
 //! thin segment is drawn by its own drawer (§4.2), a thick piece is painted at once by the S1-14
 //! fill (§12). Segments and pieces are generated as a stream: the path of the strokes is not
 //! accumulated (R2). Everything that grows with data is counted before generation (R14).
@@ -14,7 +14,8 @@ mod adjust;
 mod dash;
 mod geom;
 mod piece;
-/// Тестовая машинка равносильного входа gs (ревью диффа шагов 4–5, п. 7): не рабочий API.
+/// The test machinery of the gs-equivalent input (diff review of steps 4–5, item 7): not a working
+/// API.
 #[doc(hidden)]
 pub mod record;
 mod source;
@@ -127,7 +128,7 @@ pub struct Stroke<'a> {
     pub limits: &'a StrokeLimits,
 }
 
-/// The memory of the 'gradient from strokes' recogniser (§5.4): lives with the page device and
+/// The memory of the 'gradient from strokes' recognizer (§5.4): lives with the page device and
 /// outlives strokes (brief R8).
 #[derive(Clone, Debug, Default)]
 pub struct Gradient {
@@ -174,7 +175,7 @@ pub struct StrokeWork {
     pub fill: Work,
     /// The largest memory of the union of pieces ([`stroke_area`]) in bytes.
     pub memory: u64,
-    /// Recogniser triggers by the memory written before a fill, image or text (brief R8).
+    /// Recognizer triggers by the memory written before a fill, image or text (brief R8).
     pub gradient_after: u64,
     /// The stroke went beyond the gs working range: its own rule R13 (`pdf.gs_limit`).
     pub beyond_gs: bool,
@@ -220,18 +221,18 @@ pub fn stroke_area(
     Ok(area)
 }
 
-/// Байтов на отрезок накопителя объединения.
+/// Bytes per segment of the union accumulator.
 const SPAN: u64 = std::mem::size_of::<(i32, i32, i32)>() as u64;
 
-/// Накопитель объединения: отрезки строк копятся и время от времени сливаются, так что
-/// память не больше нескольких размеров итога.
+/// The union accumulator: row spans are collected and merged from time to time, so the memory is no
+/// more than a few sizes of the result.
 struct Union {
     spans: Vec<(i32, i32, i32)>,
-    /// Отрезков после последнего слияния.
+    /// Spans after the last merge.
     merged: usize,
     peak: u64,
-    /// Предел `memory` заливки — остаток памяти страницы (бриф Р14; промежуточное ревью
-    /// диффа, п. 5).
+    /// The `memory` limit of the fill — the remainder of the page memory (brief R14; interim diff
+    /// review, item 5).
     limit: u64,
 }
 
@@ -245,7 +246,7 @@ impl Union {
         }
     }
 
-    /// Память `bytes` — до выделения: предел, затем наибольшее.
+    /// The `bytes` memory — before allocation: the limit, then the largest.
     fn charge(&mut self, bytes: u64) -> Result<(), Error> {
         check("memory", bytes, self.limit)?;
         self.peak = self.peak.max(bytes);
@@ -269,8 +270,8 @@ impl Union {
         Ok(())
     }
 
-    /// Сортировка и слияние касающихся отрезков строки; слитый вектор строится рядом с
-    /// прежним — его память тоже до выделения.
+    /// Sorting and merging touching spans of a row; the merged vector is built beside the old one —
+    /// its memory too before allocation.
     fn merge(&mut self) -> Result<(), Error> {
         let len = self.spans.len();
         self.charge(((self.spans.capacity() + len) as u64).saturating_mul(SPAN))?;
@@ -294,7 +295,7 @@ impl Union {
         else {
             return Ok(Runs::default());
         };
-        // Итог рядом с накопителем: смещения строк (`u32`) и отрезки (`[i32; 2]`).
+        // The result beside the accumulator: row offsets (`u32`) and spans (`[i32; 2]`).
         let rows = (i64::from(bottom) - i64::from(top) + 2) as u64;
         let output = rows
             .saturating_mul(4)
@@ -315,7 +316,7 @@ impl Union {
     }
 }
 
-/// Предел `what` по накопленному: `spent + need`.
+/// The `what` limit by the accumulated: `spent + need`.
 fn charge(what: &'static str, spent: &mut u64, need: u64, limit: u64) -> Result<(), Error> {
     let total = spent.saturating_add(need);
     check(what, total, limit)?;
@@ -380,12 +381,12 @@ mod tests {
         p
     }
 
-    /// Тонкий отрезок под прозрачностью — многоугольник с подгонкой (`research/27` §17.4
-    /// п. 2, П2): горизонталь на целом y без подгонки — в строке выше, с подгонкой — в
-    /// своей; подгонка gs при незаданном `/SA` (`gs_adjust`) многоугольник двигает — счёт
-    /// расхождения, как у куска. Наклонный многоугольник подгонка не двигает, а тонкую
-    /// линию без признака gs не подгоняет никогда (§17.6) — там счёта нет, хотя
-    /// `adjust` ≠ `gs_adjust` (ревью диффа шага 5в, п. 1).
+    /// A thin segment under transparency — a polygon with adjustment (`research/27` §17.4 item 2,
+    /// P2): a horizontal at an integer y without adjustment — in the row above, with adjustment —
+    /// in its own; the gs adjustment with `/SA` unset (`gs_adjust`) moves the polygon — a
+    /// divergence count, as for a piece. A slanted polygon is not moved by the adjustment, and a
+    /// thin line without the flag is never adjusted by gs (§17.6) — there is no count there,
+    /// although `adjust` ≠ `gs_adjust` (diff review of step 5v, item 1).
     #[test]
     fn transparent_thin_adjust_counts_differs() {
         let path = device(&[(10.0, 40.0), (60.0, 40.0)]);
@@ -420,20 +421,20 @@ mod tests {
         assert_eq!(go(&path, t, false, true), (Some((39, 40)), 1));
         assert_eq!(go(&path, t, true, true), (Some((40, 41)), 0));
         assert_eq!(go(&path, t, false, false), (Some((39, 40)), 0));
-        // Наклонный: подгонка его не меняет — пиксели те же, счёта нет.
+        // Slanted: the adjustment does not change it — the same pixels, no count.
         assert_eq!(go(&slant, t, false, true), go(&slant, t, true, true));
         assert_eq!(go(&slant, t, false, true).1, 0);
-        // Без признака — тонкая линия §4.2: подгонки нет ни у gs, ни у движка.
+        // Without the flag — a thin line of §4.2: no adjustment either in gs or in the engine.
         let o = crate::Variant::Opaque;
         assert_eq!(go(&path, o, false, true), go(&path, o, true, true));
         assert_eq!(go(&path, o, false, true).1, 0);
         assert_eq!(go(&slant, o, false, true).1, 0);
     }
 
-    /// Нулевые отрезки пропускаются (§11.1): хвостовой нулевой отрезок не отменяет конец по
-    /// `J` у тонкого многоугольника под прозрачностью (`research/27` §17.4 п. 3; ревью
-    /// диффа шага 5в, п. 6) — пиксели и рамка контура те же, что без него; так же с
-    /// нулевым отрезком в начале и в середине ломаной.
+    /// Zero segments are skipped (§11.1): a trailing zero segment does not cancel the end by `J` of
+    /// a thin polygon under transparency (`research/27` §17.4 item 3; diff review of step 5v, item
+    /// 6) — the pixels and the contour box are the same as without it; likewise with a zero segment
+    /// at the start and in the middle of the polyline.
     #[test]
     fn transparent_thin_end_cap_survives_zero_segment() {
         let limits = StrokeLimits::default();
@@ -476,15 +477,15 @@ mod tests {
                 }
             }
         }
-        // Конец по `J` и правда виден: квадратный длиннее плоского.
+        // The end by `J` is really visible: a square one is longer than a flat one.
         let t = crate::Variant::Transparent;
         assert_ne!(go(&line, Cap::Square, t).0, go(&line, Cap::Butt, t).0);
     }
 
-    /// Общий путь обводки под прозрачностью (`research/27` §17.3) живёт, пока идёт его
-    /// заливка (ревью диффа шага 5в, п. 3): память в счёте — путь плюс заливка, заливке —
-    /// остаток предела. Предел, равный счёту, проходит с теми же пикселями; на байт меньше
-    /// — `Limit` `memory`.
+    /// The common stroke path under transparency (`research/27` §17.3) lives while its fill goes on
+    /// (diff review of step 5v, item 3): the memory in the count — the path plus the fill, the fill
+    /// gets the remainder of the limit. A limit equal to the count passes with the same pixels; one
+    /// byte less — `Limit` `memory`.
     #[test]
     fn transparent_combined_path_memory_counted() {
         let limits = StrokeLimits::default();
@@ -535,20 +536,20 @@ mod tests {
                 need,
                 limit,
             }) => (need, limit),
-            other => panic!("{memory}: ждали Limit memory, вышло {other:?}"),
+            other => panic!("{memory}: expected Limit memory, got {other:?}"),
         };
-        // Предел, равный счёту, заливке мал: её проверка — оценка сверху. Отказ заливки — с
-        // пределом за вычетом пути: память пути B.
+        // A limit equal to the count is small for the fill: its check is an upper estimate. The
+        // fill refusal — with the limit minus the path: the path memory B.
         let b = counted - limit_of(counted).1;
         assert!(b > 0 && b < counted, "{b} {counted}");
-        // Путь копится до B: на байт меньше — отказ на нём (нужно ровно B); при B и больше
-        // заливке — остаток.
+        // The path accumulates up to B: one byte less — a refusal on it (exactly B is needed); at B
+        // and more the fill gets the remainder.
         assert_eq!(limit_of(b - 1), (b, b - 1));
         assert_eq!(limit_of(b).1, 0);
         assert_eq!(limit_of(b + 1000).1, 1000);
     }
 
-    /// Ревью безопасности, п. 2: пиксели тонких отрезков — предел до перебора.
+    /// Security review, item 2: pixels of thin segments — the limit before enumeration.
     #[test]
     fn thin_pixels_limit_before_painting() {
         let limits = StrokeLimits {
@@ -569,12 +570,12 @@ mod tests {
             0.0,
             &StrokeLimits::default(),
         );
-        // Почти горизонтальный: по пикселю в столбцах с центром в [1, 90).
+        // Almost horizontal: a pixel per column with the centre in [1, 90).
         assert_eq!(got.unwrap().count(), 89);
     }
 
-    /// Ревью безопасности, п. 1: путь за ±2²³ px с дальними кривыми — счёт отрезков до
-    /// порождения, без копии точек (память объединения не тронута).
+    /// Security review, item 1: a path beyond ±2²³ px with distant curves — the segment count
+    /// before generation, without copying the points (the union memory is untouched).
     #[test]
     fn far_curves_are_counted_before_points() {
         let mut p = Path::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
@@ -599,8 +600,8 @@ mod tests {
         assert_eq!((spent.segments, spent.pieces, spent.memory), (0, 0, 0));
     }
 
-    /// Р13, A2: линия до 10⁹ px — те же пиксели, что та же линия, обрезанная рамкой
-    /// 2¹⁶ + 2R; 10³⁰ и бесконечность — без паники, два прогона равны.
+    /// R13, A2: a line up to 10⁹ px — the same pixels as the same line clipped by the box 2¹⁶ + 2R;
+    /// 10³⁰ and infinity — no panic, two runs are equal.
     #[test]
     fn far_line_equals_cut_line() {
         let limits = StrokeLimits::default();
@@ -620,10 +621,10 @@ mod tests {
         }
     }
 
-    /// A2: пунктир `[]` = без пунктира на ломаной, замкнутом подпути и кривой. Пунктир
-    /// мельче порога gs §10.2 (у gs — сплошная) идёт штрихами, как велит ISO 32000-1
-    /// §8.4.3.6 (стандарт сильнее gs, решение Ильи 2026-11-29), и считается в
-    /// `gs_differs`; крупный — не считается.
+    /// A2: the dash `[]` = no dash on a polyline, a closed subpath and a curve. A dash finer than
+    /// the gs threshold §10.2 (gs — solid) goes as dashes, as ISO 32000-1 §8.4.3.6 prescribes (the
+    /// standard overrides gs, Ilya's decision of 2026-11-29), and is counted in `gs_differs`; a
+    /// coarse one is not counted.
     #[test]
     fn empty_dash_equals_solid() {
         let mut curve = Path::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
@@ -652,22 +653,22 @@ mod tests {
                         .1
                         .gs_differs
                 };
-                // |det| = 1: порог gs — 0,5 px, при hw = 1,5 — 0,5/hw ≈ 0,33 px.
+                // |det| = 1: the gs threshold — 0.5 px, at hw = 1.5 — 0.5/hw ≈ 0.33 px.
                 assert_eq!(counted(&[0.3, 0.2]), 1);
                 assert_eq!(counted(&[5.0, 4.0]), 0);
             }
         }
     }
 
-    /// Пунктир мельче порога gs (§10.2) — те же пиксели, что его штрихи, записанные
-    /// подпутями (ISO 32000-1 §8.4.3.6): ломаная по осям, числа двоичные, границы штрихов
-    /// не на вершинах; одна вершина внутри штриха (стык), другая в промежутке (стыка
-    /// нет). Откат (сплошная при мелком пунктире) валит тест.
+    /// A dash finer than the gs threshold (§10.2) — the same pixels as its dashes written as
+    /// subpaths (ISO 32000-1 §8.4.3.6): a polyline along the axes, binary numbers, the dash
+    /// boundaries not at vertices; one vertex inside a dash (a join), the other in a gap (no join).
+    /// The rollback (solid at a fine dash) fails the test.
     #[test]
     fn small_dash_equals_its_dashes() {
         let points: [(f64, f64); 4] = [(10.0, 20.0), (60.0, 20.0), (60.0, 70.0), (20.0, 70.0)];
         let (array, phase) = ([0.25f32, 0.125], 0.0625f64);
-        // Точка на расстоянии `t` вдоль ломаной.
+        // The point at distance `t` along the polyline.
         let at = |t: f64| {
             let mut left = t;
             for w in points.windows(2) {
@@ -722,10 +723,10 @@ mod tests {
         }
     }
 
-    /// Промежуточное ревью диффа, п. 2: массив пунктира обходится на каждой обводке, и
-    /// его длина списывается в `stroke_segments` до разбора. Пунктир из 10⁶ элементов и
-    /// до 10⁵ обводок `0 0 m 0 0 l S`: `Limit` не позже обводки ⌊2²⁶ / 10⁶⌋ + 1, а не
-    /// через 10⁵ полных обходов массива (откат — без списания — тест валит на ней же).
+    /// Interim diff review, item 2: the dash array is walked on every stroke, and its length is
+    /// written off in `stroke_segments` before parsing. A dash of 10⁶ elements and up to 10⁵
+    /// strokes `0 0 m 0 0 l S`: `Limit` no later than the stroke ⌊2²⁶ / 10⁶⌋ + 1, not after 10⁵
+    /// full walks of the array (the rollback — without writing off — makes the test fail on it).
     #[test]
     fn long_dash_array_is_charged_per_stroke() {
         let array = vec![1.0f32; 1_000_000];
@@ -759,7 +760,10 @@ mod tests {
         let mut gradient = Gradient::default();
         for n in 1..=100_000u64 {
             match stroke(&path, &s, &mut gradient, &mut spent, &mut |_| Ok(())) {
-                Ok(()) => assert!(n < bound, "обводка {n} без Limit: массив не списан"),
+                Ok(()) => assert!(
+                    n < bound,
+                    "stroke {n} without Limit: the array is not written off"
+                ),
                 Err(error) => {
                     assert!(
                         matches!(
@@ -776,15 +780,15 @@ mod tests {
                 }
             }
         }
-        panic!("10⁵ обводок без Limit");
+        panic!("10⁵ strokes without Limit");
     }
 
-    /// Ревью безопасности части 1: точный счёт кривой (`flatten::exact_count`) делит её
-    /// пополам — 2^(k−10) вызовов, и счёт подпутя не тратит работу, которую ограничивает.
-    /// (а) 10⁴ кривых через весь рабочий диапазон в ветке `f == 0` (k = 25): без выхода
-    /// из цикла по сумме — 10⁴ полных счетов; (б) дальний путь (Р13) с кривыми в рамке
-    /// разреза, k = 39: без проверки 2^k до счёта — 2^30 вызовов уже на первой кривой. Оба
-    /// — `Limit` `stroke_segments` быстрее порога (откат любой части тест валит).
+    /// Security review of part 1: the exact count of a curve (`flatten::exact_count`) halves it —
+    /// 2^(k−10) calls, and the subpath count does not spend the work that it limits. (a) 10⁴ curves
+    /// across the whole working range in the branch `f == 0` (k = 25): without leaving the loop by
+    /// the sum — 10⁴ full counts; (b) a distant path (R13) with curves in the cut box, k = 39:
+    /// without checking 2^k before counting — 2^30 calls already on the first curve. Both — `Limit`
+    /// `stroke_segments` faster than the threshold (the rollback of any part fails the test).
     #[test]
     fn curve_count_stops_at_budget() {
         const LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
@@ -817,8 +821,8 @@ mod tests {
             });
             (got, start.elapsed(), spent)
         };
-        // Кривые туда и обратно вдоль y = 50; размах по y — 1 `fixed`: при `hw` ≥ 1 px
-        // часть допуска по y — 0, то есть `f = 0`, а k — по размаху концов.
+        // Curves back and forth along y = 50; the y spread is 1 `fixed`: at `hw` ≥ 1 px part of the
+        // y tolerance is 0, that is `f = 0`, and k — by the spread of the ends.
         let zigzag = |x: f64, n: usize| {
             let mut p = Path::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
             p.move_to(-x, 50.0);
@@ -842,21 +846,21 @@ mod tests {
                 })
             )
         };
-        // (а) Концы в ±(2²³ − 1) px, внутри диапазона gs.
+        // (a) Ends at ±(2²³ − 1) px, inside the gs range.
         let (got, time, spent) = go(&zigzag(8_388_607.0, 10_000), 2.0);
         assert!(limited(&got) && !spent.beyond_gs, "{got:?}");
-        assert!(time < LIMIT, "(а): {time:?}");
-        // (б) hw = 2³⁸ px: рамка разреза — ±2R ≈ ±7,8·10¹¹ px, кривые до ±10¹¹ px в ней.
+        assert!(time < LIMIT, "(a): {time:?}");
+        // (b) hw = 2³⁸ px: the cut box is ±2R ≈ ±7.8·10¹¹ px, the curves up to ±10¹¹ px in it.
         let (got, time, spent) = go(&zigzag(1e11, 100), 549_755_813_888.0);
         assert!(limited(&got) && spent.beyond_gs, "{got:?}");
-        assert!(time < LIMIT, "(б): {time:?}");
+        assert!(time < LIMIT, "(b): {time:?}");
     }
 
-    /// Промежуточное ревью диффа, п. 5: память объединения `stroke_area` сверяется с
-    /// пределом `memory` заливки до резерва. Пунктир поперёк страницы — много малых
-    /// кусков: при пределе ниже памяти объединения, но не ниже памяти куска, `stroke_area`
-    /// даёт `Limit` `memory`, а прямая покраска `stroke` с тем же пределом — нет; при
-    /// пределе, равном счёту, — та же область (откат проверки тест валит).
+    /// Interim diff review, item 5: the union memory `stroke_area` is checked against the `memory`
+    /// limit of the fill before the reserve. A dash across the page — many small pieces: with a
+    /// limit below the union memory but not below the piece memory, `stroke_area` gives `Limit`
+    /// `memory`, while the direct painting `stroke` with the same limit does not; with a limit
+    /// equal to the count — the same area (the rollback of the check fails the test).
     #[test]
     fn union_memory_is_limited() {
         let path = device(&[(1.0, 2.0), (99.0, 98.0), (2.0, 97.0), (98.0, 3.0)]);
@@ -915,11 +919,11 @@ mod tests {
         assert_eq!(go(union, true).0.unwrap(), whole);
     }
 
-    /// Режим gs (ревью диффа шагов 4–5, п. 2): пунктир мельче порога gs — сплошная,
-    /// ненулевая толщина тоньше пикселя — тонким путём, как `0 w`; счёта нет. Без режима —
-    /// штрихи и куски, счёт 1. Откат этих двух переключателей тест валит; ошибку `a[0]` в
-    /// режиме gs ловит `gs_mode_equals_gs_canon` (`tests/stroke_table.rs`, Ж41), подгонку
-    /// устройства в режиме gs — стенд и случайные страницы A3.
+    /// gs mode (diff review of steps 4–5, item 2): a dash finer than the gs threshold — solid, a
+    /// non-zero width thinner than a pixel — as a thin path, like `0 w`; no count. Without the mode
+    /// — dashes and pieces, count 1. The rollback of these two switches fails the test; the `a[0]`
+    /// error in gs mode is caught by `gs_mode_equals_gs_canon` (`tests/stroke_table.rs`, Zh41), the
+    /// device adjustment in gs mode — by the stand and the random pages A3.
     #[test]
     fn gs_mode_takes_gs_rules() {
         let path = device(&[(5.0, 5.0), (90.0, 40.0), (20.0, 80.0)]);
@@ -964,9 +968,10 @@ mod tests {
         assert!(pieces != zero && counted == 1);
     }
 
-    /// Ревью диффа шагов 4–5, п. 5 (принцип 7): у `0 w` при `M` за f32 вынос рамки
-    /// обводки — 0·∞ = NaN; обводка идёт так же, как при `M` 10 (тонкий путь от `M` не
-    /// зависит). Откат (без проверки конечности) — обводка молча пропадает, тест валит.
+    /// Diff review of steps 4–5, item 5 (principle 7): for `0 w` with `M` beyond f32 the stroke box
+    /// extension is 0·∞ = NaN; the stroke goes the same as with `M` 10 (a thin path does not depend
+    /// on `M`). The rollback (without the finiteness check) — the stroke silently disappears, the
+    /// test fails.
     #[test]
     fn zero_width_with_infinite_miter_is_drawn() {
         let path = device(&[(10.0, 10.0), (80.0, 20.0), (30.0, 70.0)]);
@@ -1005,8 +1010,8 @@ mod tests {
         assert_eq!(go(f32::INFINITY), finite);
     }
 
-    /// Остаток предела работы `Limits::work` — на все куски обводки вместе: каждый кусок
-    /// укладывается в предел, а их сумма — нет.
+    /// The remainder of the work limit `Limits::work` — for all pieces of the stroke together: each
+    /// piece fits the limit, but their sum does not.
     #[test]
     fn piece_work_shares_caller_budget() {
         let path = device(&[
@@ -1053,8 +1058,8 @@ mod tests {
         let (total, spent) = go(u64::MAX);
         let total = total.unwrap();
         assert_eq!(spent.pieces, 5);
-        // Куски одинаковой длины: предел в половину суммы держит любой кусок по
-        // отдельности, но не все вместе (откат — каждому куску весь предел — тест валит).
+        // Pieces of equal length: a limit of half the sum holds any piece alone but not all
+        // together (the rollback — the whole limit for every piece — fails the test).
         let half = total / 2;
         let (got, _) = go(half);
         assert!(

@@ -1,7 +1,7 @@
-//! Копии случаев `pdfe-doc` (`xref_stream/tests.rs`, `xref_stream/chain/tests.rs`) на
-//! уровне `File`: те же входы, ожидание — живые записи и их тела. Где правило
-//! `ifpdf-cos` отличается от `pdfe-doc`, ожидание взято по таблицам брифа S1-10; такие
-//! места помечены «Расхождение с pdfe-doc».
+//! Copies of the `pdfe-doc` cases (`xref_stream/tests.rs`, `xref_stream/chain/tests.rs`) at the
+//! `File` level: the same inputs, the expectation is the live entries and their bodies. Where the
+//! rule of `ifpdf-cos` differs from `pdfe-doc`, the expectation is taken from the tables of brief
+//! S1-10; such places are marked 'Divergence from pdfe-doc'.
 use super::*;
 use Row::{At, Free, Packed};
 
@@ -63,8 +63,8 @@ fn classic_revisions_take_latest_contents_and_added_object() {
     assert!(opened.warnings().is_empty(), "{:?}", opened.warnings());
 }
 
-/// Ревизии в духе `incremental-1.pdf`: 4 удаляется записью `4 1 f`, затем, если
-/// `revived` задан, номер 4 занят поколением 1, а страница ссылается на `revived`.
+/// Revisions in the spirit of `incremental-1.pdf`: 4 is deleted by the entry `4 1 f`, then, if
+/// `revived` is given, number 4 is taken by generation 1, and the page refers to `revived`.
 fn deletion(revived: Option<&str>) -> (Vec<u8>, Vec<u8>) {
     let mut file = Builder::new("1.4");
     let rows = file.base(RED);
@@ -202,8 +202,8 @@ fn newer_section_earlier_in_file_wins() {
     );
 }
 
-/// Две секции: старая таблица и обновление `xref 0 0` с `/XRefStm`, где номер 4
-/// перенесён на новое смещение.
+/// Two sections: the old table and an update `xref 0 0` with `/XRefStm`, where number 4 is moved to
+/// a new offset.
 pub(super) fn hybrid_update(version: &str, stream_root: &str) -> Vec<u8> {
     let mut file = Builder::new(version);
     let rows = file.base(RED);
@@ -229,7 +229,7 @@ fn hybrid_stream_entry_beats_older_table_at_any_1x_header() {
     for version in ["1.4", "1.5"] {
         let expected = flat_of(version, &four(&page("4 0 R", ""), &paint(BLUE)));
         let opened = assert_latest(&hybrid_update(version, "/Root 1 0 R"), &expected);
-        // `/XRefStm` гибрида допустим при любом 1.x: без `pdf.version`.
+        // The `/XRefStm` of a hybrid is allowed at any 1.x: without `pdf.version`.
         assert!(opened.warnings().is_empty(), "{:?}", opened.warnings());
         assert!(matches!(
             opened.index().revisions[0].kind,
@@ -262,8 +262,8 @@ fn office_hybrid_hides_packed_objects_behind_free_entries_of_same_table() {
     assert_latest(&file.0, &flat_of("1.5", &four(&page3, &paint(RED))));
 }
 
-/// Расхождение с pdfe-doc: секция-поток старой ревизии без `endobj` — `pdf.endobj`
-/// (случай 2), а не молчаливое послабление S1-6.
+/// Divergence from pdfe-doc: the stream section of an old revision without `endobj` — `pdf.endobj`
+/// (case 2), not the silent relaxation of S1-6.
 #[test]
 fn old_stream_section_without_endobj() {
     let mut file = Builder::new("1.7");
@@ -285,9 +285,9 @@ fn old_stream_section_without_endobj() {
     assert_eq!(codes(opened.warnings()), ["pdf.endobj"]);
 }
 
-/// Линеаризованный по форме файл (ISO 32000-1, прил. F): секция первой страницы в
-/// начале, её `/Prev` вперёд, `startxref 0 %%EOF` после её трейлера, основная секция
-/// без `/Root`. Обе секции определяют номер 4 по-разному.
+/// A file linearized in form (ISO 32000-1, Annex F): the first-page section at the start, its
+/// `/Prev` forward, `startxref 0 %%EOF` after its trailer, the main section without `/Root`. The
+/// two sections define number 4 differently.
 fn linearized(known: [usize; 7]) -> (Vec<u8>, [usize; 7]) {
     let [lin, page_at, blue, catalog, pages, red, main] = known;
     let mut file = Builder::new("1.4");
@@ -326,8 +326,8 @@ fn linearized_shape_reads_first_page_section_first() {
     assert_latest(&pdf, &flat_of("1.4", &objects));
 }
 
-/// Гибрид, где старый трейлер повторяет `/XRefStm` новой секции (как у PDFBox
-/// в PDFBOX-2015), а `/Prev` словаря потока указывает на сам поток.
+/// A hybrid where the old trailer repeats the `/XRefStm` of the new section (as in PDFBox in
+/// PDFBOX-2015), and the `/Prev` of the stream dictionary points to the stream itself.
 #[test]
 fn repeated_xref_stream_is_skipped_and_its_prev_unused() {
     let mut file = Builder::new("1.5");
@@ -371,7 +371,7 @@ fn same_live_entry_in_table_and_stream_of_one_section() {
     let mut file = Builder::new("1.5");
     let rows = file.base(RED);
     let Some((_, At(red, _))) = rows.get(4).copied() else {
-        panic!("нет записи 4")
+        panic!("no entry 4")
     };
     let stream = file.stream(5, &[(4, At(red, 0))], "/Size 6", true);
     let table = file.table(&rows, &format!("/Size 6 /Root 1 0 R /XRefStm {stream}"));
@@ -403,7 +403,7 @@ fn qpdf_incremental_takes_latest_revision() {
         live(&file),
         ids(&[(1, 0), (2, 0), (3, 0), (4, 1), (5, 0), (6, 0), (7, 0)])
     );
-    // Живая страница 3 0 — тело на 1069: оно ссылается на 4 1, старое на 135 — на 4 0.
+    // The live page 3 0 is the body at 1069: it refers to 4 1, the old one at 135 — to 4 0.
     let page3 = get(&file, 3, 0);
     let Body::Object(Object::Dict(page3)) = &page3.body else {
         panic!()
@@ -422,7 +422,7 @@ fn qpdf_hybrid_takes_catalog_from_xref_stream() {
     assert!(!objects.contains(&ObjId::new(108, 0)));
     assert!(!objects.contains(&ObjId::new(109, 0)));
     assert_eq!(objects.len(), 107);
-    // Каталог на 25 несёт /PageLabels только в комментарии, каталог на 16113 — ключом.
+    // The catalog at 25 carries /PageLabels only in a comment, the catalog at 16113 — as a key.
     let catalog = get(&file, file.root().num, file.root().r#gen);
     let Body::Object(Object::Dict(catalog)) = &catalog.body else {
         panic!()
@@ -430,8 +430,8 @@ fn qpdf_hybrid_takes_catalog_from_xref_stream() {
     assert!(catalog.contains_key(b"PageLabels"));
 }
 
-/// База и обновление 4 → синяя краска; `trailer` и `between` задают второй трейлер
-/// и байты между ревизиями.
+/// The base and the update 4 → a blue colourant; `trailer` and `between` set the second trailer
+/// and the bytes between the revisions.
 fn update(
     version: &str,
     between: &[u8],
@@ -500,14 +500,14 @@ fn broken_chains_fail_on_open() {
     let error = refused(&file.0, Encrypted, "encrypted PDF");
     assert_eq!(error.code(), "pdf.encrypted");
 
-    // Расхождение с pdfe-doc: тело без записи и мусор между ревизиями — `pdf.gap`
-    // (случай 2), а не отказ; номер тела без записи — в `orphans`.
+    // Divergence from pdfe-doc: a body without an entry and garbage between the revisions —
+    // `pdf.gap` (case 2), not a refusal; the number of a body without an entry is in `orphans`.
     let orphan = update("1.4", b"9 0 obj\n(orphan)\nendobj\n", blue_row, prev);
     let opened = assert_latest(
         &orphan,
         &flat_of("1.4", &four(&page("4 0 R", ""), &paint(BLUE))),
     );
-    // Одно предупреждение на промежуток, тела в нём — числом в тексте.
+    // One warning per gap, the bodies in it as a number in the text.
     assert_eq!(codes(opened.warnings()), ["pdf.gap"]);
     assert!(
         opened.warnings()[0]
@@ -522,7 +522,7 @@ fn broken_chains_fail_on_open() {
     assert_eq!(codes(opened.warnings()), ["pdf.gap"]);
     assert!(opened.index().orphans.is_empty());
 
-    // Номер 5 указывает на тело `4 0 obj` старой ревизии.
+    // Number 5 points to the body `4 0 obj` of the old revision.
     let shared = update(
         "1.4",
         b"",
@@ -542,7 +542,7 @@ fn broken_chains_fail_on_open() {
 
 #[test]
 fn inconsistent_sections_fail_on_open() {
-    // Таблица и /XRefStm одной секции дают номеру 4 разные живые записи.
+    // The table and the /XRefStm of one section give number 4 different live entries.
     let mut file = Builder::new("1.5");
     let rows = file.base(RED);
     let blue = file.obj(4, 0, &paint(BLUE));
@@ -561,8 +561,8 @@ fn inconsistent_sections_fail_on_open() {
         "/Root of the /XRefStm stream does not match the /Root of the trailer",
     );
 
-    // Расхождение с pdfe-doc: секция-поток при заголовке 1.4 — `pdf.version` (случай 2),
-    // а не отказ «поток xref требует PDF 1.5–1.7».
+    // Divergence from pdfe-doc: a stream section with header 1.4 — `pdf.version` (case 2), not a
+    // refusal 'xref stream requires PDF 1.5–1.7'.
     let mut file = Builder::new("1.4");
     let rows = file.base(RED);
     let first = file.stream(5, &rows, "/Size 6 /Root 1 0 R", true);
@@ -575,7 +575,7 @@ fn inconsistent_sections_fail_on_open() {
     );
     assert_eq!(codes(opened.warnings()), ["pdf.version"]);
 
-    // У тела, которое не секция xref, после endstream обязателен endobj.
+    // A body that is not an xref section must have endobj after endstream.
     let mut file = Builder::new("1.4");
     let rows = file.base(RED);
     let first = file.table(&rows, "/Size 5 /Root 1 0 R");
@@ -604,7 +604,7 @@ fn references_to_deleted_old_and_service_objects_are_missing() {
     assert_eq!(file.get(ObjId::new(4, 0)).unwrap(), None);
     assert!(file.get(ObjId::new(4, 1)).unwrap().is_some());
 
-    // Страница последней ревизии ссылается на поток xref первой.
+    // The page of the last revision refers to the xref stream of the first.
     let mut file = Builder::new("1.7");
     let rows = file.base(RED);
     let first = file.stream(5, &rows, "/Size 6 /Root 1 0 R", true);
@@ -622,7 +622,7 @@ fn references_to_deleted_old_and_service_objects_are_missing() {
     assert_eq!(file.raw(ObjId::new(5, 0)).unwrap(), None);
 }
 
-/// База и `updates` пустых обновлений по `/Prev`.
+/// The base and `updates` empty updates along `/Prev`.
 fn empty_updates(updates: usize) -> Vec<u8> {
     let mut file = Builder::new("1.4");
     let rows = file.base(RED);
@@ -637,7 +637,7 @@ fn empty_updates(updates: usize) -> Vec<u8> {
 
 const MAX_ENTRIES: usize = 100_000;
 
-/// Поток xref номера `number`: `MAX_ENTRIES` свободных записей, `/Prev` на `previous`.
+/// The xref stream of the number `number`: `MAX_ENTRIES` free entries, `/Prev` to `previous`.
 fn free_section(file: &mut Builder, number: u32, previous: Option<usize>) -> usize {
     let data = zlib(&vec![0; 3 * MAX_ENTRIES]);
     let prev = previous.map(|at| format!("/Prev {at}")).unwrap_or_default();
@@ -645,7 +645,8 @@ fn free_section(file: &mut Builder, number: u32, previous: Option<usize>) -> usi
     file.obj(number, 0, &stream_object(&data, &entries))
 }
 
-/// Документ в самой новой секции-потоке и `fillers` старых секций по `MAX_ENTRIES` записей.
+/// A document in the newest stream section and `fillers` old sections of `MAX_ENTRIES` entries
+/// each.
 fn many_entries(fillers: u32) -> Vec<u8> {
     let mut file = Builder::new("1.7");
     let mut previous = None;
@@ -761,7 +762,7 @@ fn length_of_replaced_body_in_dead_object_stream_is_refused() {
     );
 }
 
-/// Обновление по `/Prev` с записью `n` со смещением 0 для объекта 5.
+/// An update along `/Prev` with an entry `n` at offset 0 for object 5.
 fn update_with_absent_entry(contents: &str) -> Vec<u8> {
     let mut file = Builder::new("1.4");
     let rows = file.base(RED);
@@ -776,8 +777,8 @@ fn update_with_absent_entry(contents: &str) -> Vec<u8> {
     file.0
 }
 
-/// Расхождение с pdfe-doc: запись `n` со смещением 0 — `pdf.xref_zero` при открытии, а
-/// `get` этого номера — `Malformed` (Ghostscript при чтении чинит xref), а не «объекта нет».
+/// Divergence from pdfe-doc: an entry `n` at offset 0 — `pdf.xref_zero` on open, and `get` of this
+/// number is `Malformed` (Ghostscript repairs the xref on reading), not 'no object'.
 #[test]
 fn n_entry_at_offset_zero_in_chain() {
     let mut base = Builder::new("1.4");
@@ -796,8 +797,8 @@ fn n_entry_at_offset_zero_in_chain() {
     assert!(error.message.contains("offset 0"), "{error}");
 }
 
-/// `xref_stream/tests.rs`: поток xref с предиктором PNG и `/Index`, каталог и страница
-/// в `/ObjStm` под Flate.
+/// `xref_stream/tests.rs`: an xref stream with a PNG predictor and `/Index`, the catalog and the
+/// page in an `/ObjStm` under Flate.
 pub(super) fn make_pdf(slot: u16, invalid_member: bool, range: &str) -> (Vec<u8>, Vec<u8>) {
     let root: &[u8] = b"<< /Type /Catalog /Pages 2 0 R >>";
     let pages: &[u8] = b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>";
@@ -868,8 +869,8 @@ fn xref_png_and_compressed_catalog_read_as_flat() {
     assert_latest(&packed, &classic);
 }
 
-/// Расхождение с pdfe-doc: член `/ObjStm` с лишней лексемой — ошибка значения, она
-/// приходит из `get`, а не из `open`.
+/// Divergence from pdfe-doc: a compressed object of an `/ObjStm` with an extra token — a value
+/// error, it comes from `get`, not from `open`.
 #[test]
 fn invalid_xref_indices_fail_on_open_and_member_values_on_get() {
     for (slot, index) in [(1, ""), (0, "/Index [0 4 3 4]")] {
@@ -885,8 +886,8 @@ fn invalid_xref_indices_fail_on_open_and_member_values_on_get() {
     get(&file, 3, 0);
 }
 
-/// Расхождение с pdfe-doc: бюджет структурной распаковки — свой у каждого `File`
-/// (`Limits::structural`), общего бюджета нескольких входов нет.
+/// Divergence from pdfe-doc: the budget of structural decompression is its own for each `File`
+/// (`Limits::structural`), there is no shared budget of several inputs.
 #[test]
 fn structural_budget_limits_one_file() {
     let (packed, _) = make_pdf(0, false, "");

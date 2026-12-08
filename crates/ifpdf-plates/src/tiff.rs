@@ -1,21 +1,21 @@
-//! TIFF 6.0 (Adobe, 1992; https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf):
-//! `II`, один IFD после полос. Теги по возрастанию: 256, 257, 258, 259, 262, 273, 277, 278,
-//! 279, 282, 283, 284, 296, у композита ещё 332 и, если задан профиль, 34675 — профиль ICC
-//! целиком, тип 7 UNDEFINED (ICC.1:2010, приложение B.3, табл. B.1). IFD и значения вне записи — с чётного
-//! смещения; после полосы нечётной длины — байт-заполнитель (с. 13, 15). `Software`,
-//! `DateTime`, `Predictor`, `SubfileType`, `PageNumber` не пишутся. `RowsPerStrip` =
-//! max(1, ⌊65 536 / байт строки⌋). 16 бит — little-endian.
+//! TIFF 6.0 (Adobe, 1992; https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf): `II`, one
+//! IFD after the strips. Tags in ascending order: 256, 257, 258, 259, 262, 273, 277, 278, 279, 282,
+//! 283, 284, 296, the composite also 332 and, if a profile is given, 34675 — the whole ICC profile,
+//! type 7 UNDEFINED (ICC.1:2010, Annex B.3, Table B.1). The IFD and values outside an entry — at an
+//! even offset; after a strip of odd length — a filler byte (p. 13, 15). `Software`, `DateTime`,
+//! `Predictor`, `SubfileType`, `PageNumber` are not written. `RowsPerStrip` = max(1, ⌊65,536 / row
+//! bytes⌋). 16 bit — little-endian.
 //!
-//! BigTIFF (бриф S1-36, Р5) — если худшая оценка размера ([`worst_size`]) больше
-//! 2³² − 1: заголовок `II`, 43, 8, 0 и 64-битное смещение IFD; IFD — 64-битное число
-//! записей, записи по 20 байт (тег, тип, 64-битное число, 8 байт значения или
-//! смещения), 64-битное смещение следующего IFD; смещения и длины полос — LONG8 (16).
-//! Источник — описание BigTIFF libtiff:
-//! <http://www.simplesystems.org/libtiff/bigtiffdesign.html>. Значение до 8 байт — в
-//! записи. Выбор по оценке, а не по факту, — детерминирован.
+//! BigTIFF (brief S1-36, R5) — if the worst-case size estimate ([`worst_size`]) is larger than 2³²
+//! − 1: the header `II`, 43, 8, 0 and a 64-bit IFD offset; the IFD — a 64-bit entry count, entries
+//! of 20 bytes (tag, type, a 64-bit count, 8 bytes of value or offset), a 64-bit offset of the next
+//! IFD; strip offsets and lengths are LONG8 (16). The source is the BigTIFF description of libtiff:
+//! <http://www.simplesystems.org/libtiff/bigtiffdesign.html>. A value up to 8 bytes is in the
+//! entry. The choice is by the estimate, not by the fact, — it is deterministic.
 //!
-//! Файл пишется потоком в `Write + Seek`: заголовок, полосы по порядку, IFD; смещение IFD
-//! правится в заголовке в конце. Полосы сжимает [`crate::page`], здесь — раскладка.
+//! The file is written as a stream into `Write + Seek`: the header, the strips in order, the IFD;
+//! the IFD offset is patched in the header at the end. The strips are compressed by
+//! [`crate::page`], here is the layout.
 
 use std::io::{Seek, Write};
 use std::sync::Arc;
@@ -32,7 +32,7 @@ const SHORT: u16 = 3;
 const LONG: u16 = 4;
 const RATIONAL: u16 = 5;
 const UNDEFINED: u16 = 7;
-/// Тег профиля ICC (ICC.1:2010, приложение B.3).
+/// The ICC profile tag (ICC.1:2010, Annex B.3).
 const ICC_TAG: u16 = 34675;
 const LONG8: u16 = 16;
 
@@ -115,7 +115,8 @@ pub enum TiffSamples {
 
 /// A flat 8-bit image (brief S1-47, P5b, item 3): the samples `data` as is, rows top to bottom, `w
 /// × h × (1 or 3)` bytes, without 332. The layout, bands, LZW and BigTIFF are as for plates and the
-/// composite; the profile `icc` goes in tag 34675. The file cap is `cap`.
+/// composite; the profile `icc` goes in tag 34675. The file cap is `cap`. The same as
+/// [`tiff_image_at`] with `dpi` on both axes.
 #[allow(clippy::too_many_arguments)]
 pub fn tiff_image(
     w: u32,
@@ -123,6 +124,24 @@ pub fn tiff_image(
     samples: TiffSamples,
     data: &[u8],
     dpi: u32,
+    compression: TiffCompression,
+    icc: Option<&[u8]>,
+    cap: u64,
+) -> Result<Vec<u8>, Error> {
+    let resolution = [f64::from(dpi); 2];
+    tiff_image_at(w, h, samples, data, resolution, compression, icc, cap)
+}
+
+/// [`tiff_image`] with a resolution per axis (rx, ry) in dpi, fractional (brief S1-78 P5a,
+/// decision 2): tags 282 and 283 as the CMYK files write them, r to 1/1000; for an integer r
+/// the bytes are those of [`tiff_image`]. Each axis is finite and at least 1.
+#[allow(clippy::too_many_arguments)]
+pub fn tiff_image_at(
+    w: u32,
+    h: u32,
+    samples: TiffSamples,
+    data: &[u8],
+    resolution: [f64; 2],
     compression: TiffCompression,
     icc: Option<&[u8]>,
     cap: u64,
@@ -138,8 +157,9 @@ pub fn tiff_image(
         bits: Bits::Eight,
         photometric,
         compression,
-        dpi: [f64::from(dpi); 2],
+        dpi: resolution,
         inkset: false,
+        one_bit: None,
     };
     let row_bytes = layout.row_bytes();
     let need = (row_bytes as u64).saturating_mul(u64::from(h));
@@ -168,7 +188,7 @@ pub fn tiff_image(
     Ok(buf.into_vec())
 }
 
-/// Один файл страницы `file` целиком в буфер с потолком `cap`, один поток.
+/// One page file `file` whole into a buffer with the ceiling `cap`, one thread.
 pub(crate) fn one_file(
     w: u32,
     h: u32,
@@ -187,7 +207,7 @@ pub(crate) fn one_file(
     }
 }
 
-/// Раскладка файла TIFF.
+/// The layout of a TIFF file.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Layout {
     pub w: u32,
@@ -196,19 +216,29 @@ pub(crate) struct Layout {
     pub bits: Bits,
     pub photometric: u16,
     pub compression: TiffCompression,
-    /// Разрешение по осям (rx, ry), dpi.
+    /// The resolution by axes (rx, ry), dpi.
     pub dpi: [f64; 2],
     pub inkset: bool,
+    /// 1-bit samples (brief S1-78 P5a, decision 4): the Compression tag value, which replaces
+    /// `bits` and `compression`; rows are `w × samples` bits padded to a byte. The caller
+    /// chooses BigTIFF (`force_big`).
+    pub one_bit: Option<u16>,
 }
 
 impl Layout {
     pub(crate) fn row_bytes(&self) -> usize {
+        if self.one_bit.is_some() {
+            return (self.w as usize * usize::from(self.samples)).div_ceil(8);
+        }
         self.w as usize * usize::from(self.samples) * usize::from(self.bits.bytes())
     }
 
-    /// Худшая оценка размера с `extra` байтами вне полос (профиль ICC) больше 2³² − 1 —
-    /// BigTIFF.
+    /// The worst-case size estimate with `extra` bytes outside the strips (ICC profile) is larger
+    /// than 2³² − 1 — BigTIFF.
     pub(crate) fn big(&self, extra: u64) -> bool {
+        if self.one_bit.is_some() {
+            return false;
+        }
         let samples = u8::try_from(self.samples).unwrap_or(u8::MAX);
         worst_size(
             Format::Tiff(self.compression),
@@ -222,14 +252,15 @@ impl Layout {
     }
 }
 
-/// Значение записи IFD: в самой записи (до 4 байт, у BigTIFF — до 8) или вне её.
+/// The value of an IFD entry: in the entry itself (up to 4 bytes, for BigTIFF up to 8) or outside
+/// it.
 enum Value {
     Inline(Vec<u8>),
     Data(Vec<u8>),
 }
 
 impl Value {
-    /// По байтам и вместимости записи.
+    /// By bytes and the capacity of an entry.
     fn of(bytes: Vec<u8>, room: usize) -> Value {
         if bytes.len() <= room {
             Value::Inline(bytes)
@@ -251,10 +282,10 @@ fn long8s(values: &[u64]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
-/// XResolution, YResolution (бриф S1-78 П2а, п. 4): по TIFF 6.0 (раздел 8) — число
-/// пикселей на ResolutionUnit, поэтому дробное r — несократимой дробью
-/// round(r·1000)/1000 (100,7 → 1007/10, 100,5 → 201/2), целое — r/1. gs пишет trunc(r)/1
-/// (сознательное отличие, FACTS «CLI gs»).
+/// XResolution, YResolution (brief S1-78 P2a, item 4): by TIFF 6.0 (section 8) — a number of pixels
+/// per ResolutionUnit, so a fractional r is an irreducible fraction round(r·1000)/1000 (100.7 →
+/// 1007/10, 100.5 → 201/2), an integer — r/1. gs writes trunc(r)/1 (a deliberate difference, FACTS
+/// 'CLI gs').
 fn rational(r: f64) -> Result<Vec<u8>, Error> {
     let (numerator, denominator) = ratio(r)?;
     let mut data = numerator.to_le_bytes().to_vec();
@@ -262,7 +293,8 @@ fn rational(r: f64) -> Result<Vec<u8>, Error> {
     Ok(data)
 }
 
-/// Дробь разрешения r: целое — (r, 1), иначе round(r·1000)/1000 без общего делителя.
+/// The fraction of the resolution r: an integer — (r, 1), otherwise round(r·1000)/1000 without a
+/// common divisor.
 pub(crate) fn ratio(r: f64) -> Result<(u32, u32), Error> {
     let too_big = || Error::Usage(format!("resolution {r} does not fit in RATIONAL"));
     if r.fract() == 0.0 {
@@ -281,12 +313,12 @@ pub(crate) fn ratio(r: f64) -> Result<(u32, u32), Error> {
     Ok(((n as u64 / a) as u32, (1000 / a) as u32))
 }
 
-/// Байт до следующей 8-байтной границы после `at`.
+/// Bytes to the next 8-byte boundary after `at`.
 fn gap8(at: u64) -> u64 {
     (8 - at % 8) % 8
 }
 
-/// `n` нулей, `n` < 8.
+/// `n` zeros, `n` < 8.
 fn zeros(n: u64) -> &'static [u8] {
     const ZEROS: [u8; 8] = [0; 8];
     ZEROS.get(..n as usize).unwrap_or(&[])
@@ -300,10 +332,10 @@ fn offset(at: u64) -> Result<u32, Error> {
     })
 }
 
-/// Файл TIFF в записи: раскладка, полосы по порядку, затем IFD.
+/// A TIFF file being written: the layout, the strips in order, then the IFD.
 pub(crate) struct TiffFile {
     layout: Layout,
-    /// Профиль ICC тегом 34675 (композит `tiff32nc`, бриф S1-47, П3).
+    /// The ICC profile by tag 34675 (composite `tiff32nc`, brief S1-47, P3).
     icc: Option<Arc<[u8]>>,
     big: bool,
     rps: usize,
@@ -313,7 +345,7 @@ pub(crate) struct TiffFile {
 }
 
 impl TiffFile {
-    /// Проверка размеров и заголовок в `out`.
+    /// The size check and the header in `out`.
     pub(crate) fn start<W: Write + Seek>(
         layout: Layout,
         icc: Option<Arc<[u8]>>,
@@ -345,17 +377,17 @@ impl TiffFile {
         })
     }
 
-    /// Строк в полосе.
+    /// Rows per strip.
     pub(crate) fn rps(&self) -> usize {
         self.rps
     }
 
-    /// Полос записано.
+    /// Strips written.
     pub(crate) fn done(&self) -> usize {
         self.offsets.len()
     }
 
-    /// Всего полос.
+    /// Strips in all.
     pub(crate) fn strips(&self) -> usize {
         self.strips
     }
@@ -364,7 +396,7 @@ impl TiffFile {
         self.layout.compression
     }
 
-    /// Следующая полоса: байты (сжатые или сырые) и байт-заполнитель после нечётной.
+    /// The next strip: bytes (compressed or raw) and a filler byte after an odd one.
     pub(crate) fn strip<W: Write + Seek>(
         &mut self,
         out: &mut Out<W>,
@@ -388,7 +420,7 @@ impl TiffFile {
         Ok(())
     }
 
-    /// IFD и его значения после полос; смещение IFD — в заголовок.
+    /// The IFD and its values after the strips; the IFD offset goes into the header.
     pub(crate) fn finish<W: Write + Seek>(&self, out: &mut Out<W>) -> Result<(), Error> {
         if self.done() != self.strips {
             return Err(Error::Usage(format!(
@@ -398,13 +430,15 @@ impl TiffFile {
             )));
         }
         let layout = &self.layout;
-        let bits = match layout.bits {
-            Bits::Eight => 8u16,
-            Bits::Sixteen => 16,
+        let bits = match (layout.one_bit, layout.bits) {
+            (Some(_), _) => 1u16,
+            (None, Bits::Eight) => 8,
+            (None, Bits::Sixteen) => 16,
         };
-        let compression = match layout.compression {
-            TiffCompression::Lzw => 5u16,
-            TiffCompression::None => 1,
+        let compression = match (layout.one_bit, layout.compression) {
+            (Some(code), _) => code,
+            (None, TiffCompression::Lzw) => 5u16,
+            (None, TiffCompression::None) => 1,
         };
         let room = if self.big { 8 } else { 4 };
         let strips = self.strips as u64;
@@ -464,9 +498,9 @@ impl TiffFile {
                 Value::of(icc.to_vec(), room),
             ));
         }
-        // BigTIFF: IFD и значения вне записи — с 8-байтной границы (BigTIFF Design: «All
-        // values must begin at an 8-byte-aligned address»; ревью диффа посадки 2 S1-36,
-        // М1). Классический TIFF — как был: значения с чётного смещения.
+        // BigTIFF: the IFD and values outside an entry — from an 8-byte boundary (BigTIFF Design:
+        // 'All values must begin at an 8-byte-aligned address'; diff review of part 2 of S1-36,
+        // M1). Classic TIFF — as it was: values from an even offset.
         if self.big {
             out.write(zeros(gap8(out.len())))?;
         }
@@ -534,8 +568,8 @@ impl TiffFile {
     }
 }
 
-/// Сжатие одной полосы из строк в значениях файла: LZW (кодер потока, переиспользуется
-/// между полосами — `begin` сбрасывает таблицу) или как есть.
+/// Compression of one strip from rows in file values: LZW (the stream encoder, reused between
+/// strips — `begin` resets the table) or as is.
 pub(crate) struct Strip<'l> {
     lzw: Option<&'l mut Lzw>,
     out: Capped,

@@ -1,41 +1,41 @@
-//! Стенд S1-56 (бриф, П2, шаг 5): наш `run` против gs `pdfwrite` с теми же ключами.
+//! Stand S1-56 (brief, P2, step 5): our `run` against gs `pdfwrite` with the same keys.
 //!
-//! Наборы: К1 (C и G — 150, Average, Flate), К2 (72, Subsample, Flate), К3 (300, Bicubic,
-//! Flate), К4 (150, типы gs по умолчанию: C — Bicubic, G — Subsample; `Auto`), К5 (К4 и
-//! `reencode_dct: All`), К6 (К4 и `AutoFilter=false`: `Dct(ImageDict)`, `recompress: Lossy`).
-//! M во всех наборах не понижается, фильтр — CCITT (умолчание gs).
+//! Sets: K1 (C and G — 150, Average, Flate), K2 (72, Subsample, Flate), K3 (300, Bicubic, Flate),
+//! K4 (150, gs default types: C — Bicubic, G — Subsample; `Auto`), K5 (K4 and `reencode_dct: All`),
+//! K6 (K4 and `AutoFilter=false`: `Dct(ImageDict)`, `recompress: Lossy`). M is not downsampled in
+//! any set, the filter is CCITT (the gs default).
 //!
-//! Изображения сопоставляются по порядку рисований прохода интерпретатора (печатные
-//! аннотации, `Options::default`) во входе, нашем выходе и выходе gs, страница к странице.
-//! Рисование: размеры, семейство фильтра (`Codec`), хеш распакованных отсчётов (δ = 0 и
-//! δ_dct = 0 — П1, «Итог»). Класс рисования (постановление координатора 2026-12-05 по
-//! `research/24` §10.13): «совпал» (размеры, отсчёты и фильтр = gs); «gs сливает» (у gs на
-//! странице меньше рисований — глиф Type 3 один раз, одинаковые узоры — и наше изображение
-//! есть среди изображений gs страницы); «gs пересжал без просьбы» (наш — как вход, у gs те
-//! же размеры, другое сжатие); «Т1» (объект нарисован во входе не раз, наш размер = копия
-//! gs на другом рисовании того же объекта); «по стандарту» (16 бит, цветовой ключ, `/SMask`
-//! с `/Matte`); «оставлено» (причина из `Report`); «узор/глиф: правило gs не повторяем»
-//! (`cell`: gs считает ppi от своей начальной матрицы ячейки или глифа, движок — по полной);
-//! «Indexed: gs усредняет индексы» (`indexed`: Indexed меньше 4 000 байт, gs пишет его
-//! встроенным и понижает индексы заданным типом); «перенос: gs меняет тип» (`transfer`);
-//! «gs убирает рисование» (`gs_removed`: вырожденная матрица, данные не открываются, —
-//! у нас изображение байт в байт). Постановление 3 (2026-12-05): пара с потерями (вход,
-//! наш или gs — DCT, JPX) сверяется точно по размерам, числу компонент, битам и фильтру, а
-//! отсчёты — по допуску: средняя абсолютная разница ≤ 2, наибольшая ≤ 32 (8 бит) — «совпал»
-//! (`img_match_tol`), и «Т1» по тому же допуску; на странице, где gs слил рисования, —
-//! «gs сливает» без сверки; «gs пишет встроенным» (`gs_inline`: у gs рисование встроенное,
-//! у нас — XObject, фильтры разные); «Auto: выбор gs по реализации» (`auto_choice`: набор
-//! с `Auto`, размеры равны, у нас и у gs DCT и Flate в разном порядке); «бикубика П1: край»
-//! (`bicubic_edge`: вход и выход без потерь, размеры и фильтр = gs, путь — бикубический:
-//! тип Bicubic или нецелый множитель). Иначе «расхождение» — ворота по нему. Класс страницы —
-//! худший из её рисований; страница «с понижением» — где наш или gs размер отличается от
-//! входа; `page_count` — страницы, где рисований у gs больше, чем во входе.
+//! Images are matched by the order of drawings of the interpreter pass (printed annotations,
+//! `Options::default`) in the input, our output and the gs output, page to page. A drawing:
+//! dimensions, filter family (`Codec`), hash of the decompressed samples (δ = 0 and δ_dct = 0 — P1,
+//! 'Result'). The drawing class (coordinator ruling 2026-12-05 on `research/24` §10.13): 'matched'
+//! (dimensions, samples and filter = gs); 'gs merges' (gs has fewer drawings on the page — a Type 3
+//! glyph once, equal patterns — and our image is among the gs images of the page); 'gs recompressed
+//! unasked' (ours is as the input, gs has the same dimensions, other compression); 'T1' (the object
+//! is drawn in the input more than once, our size = the gs copy at another drawing of the same
+//! object); 'by the standard' (16 bit, colour key, `/SMask` with `/Matte`); 'kept' (the reason from
+//! `Report`); 'pattern/glyph: the gs rule is not repeated' (`cell`: gs computes ppi from its
+//! initial matrix of the cell or glyph, the engine — from the full one); 'Indexed: gs averages
+//! indices' (`indexed`: Indexed under 4,000 bytes, gs writes it inline and downsamples the indices
+//! with the given type); 'transfer: gs changes the type' (`transfer`); 'gs removes the drawing'
+//! (`gs_removed`: a degenerate matrix, the data are not opened, — ours is an image byte for byte).
+//! Ruling 3 (2026-12-05): a lossy pair (input, ours or gs — DCT, JPX) is compared exactly by
+//! dimensions, number of components, bits and filter, and the samples — by a tolerance: mean
+//! absolute difference ≤ 2, largest ≤ 32 (8 bit) — 'matched' (`img_match_tol`), and 'T1' by the
+//! same tolerance; on a page where gs merged drawings — 'gs merges' without comparison; 'gs writes
+//! inline' (`gs_inline`: the gs drawing is inline, ours is an XObject, the filters differ); 'Auto:
+//! the gs choice by implementation' (`auto_choice`: a set with `Auto`, dimensions equal, ours and
+//! gs have DCT and Flate in a different order); 'bicubic of P1: edge' (`bicubic_edge`: input and
+//! output lossless, dimensions and filter = gs, the path is bicubic: type Bicubic or a non-integer
+//! factor). Otherwise 'divergence' — the gate is on it. The page class — the worst of its drawings;
+//! a page 'with downsampling' — where our or the gs size differs from the input; `page_count` —
+//! pages where gs has more drawings than the input.
 //!
-//! Запуск: `cargo run --release -p ifpdf-downsample --example images_stand -- <К1…К6>
-//! <список> <выход.tsv> <папка> [<доля>/<долей>]`; список — строки «группа<TAB>метка<TAB>путь»;
-//! `<папка>` — временная, для выходов gs. Строка выхода на файл: группа, метка, пары
-//! `ключ=число`, `sha` нашего выхода (детерминизм — два процесса). Расхождения — строками
-//! `#` в `<выход>.detail` (метка, страница, рисование, размеры, фильтры; без имён файлов).
+//! Run: `cargo run --release -p ifpdf-downsample --example images_stand -- <K1…K6> <list>
+//! <output.tsv> <folder> [<share>/<shares>]`; the list — lines 'group<TAB>label<TAB>path';
+//! `<folder>` — temporary, for the gs outputs. One output line per file: group, label, `key=number`
+//! pairs, `sha` of our output (determinism — two processes). Divergences — as `#` lines in
+//! `<output>.detail` (label, page, drawing, dimensions, filters; no file names).
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -59,14 +59,14 @@ fn bump(c: &mut Counts, key: impl AsRef<str>, n: u64) {
     *c.entry(key.as_ref().to_string()).or_default() += n;
 }
 
-/// ACS и ImageDict gs по умолчанию: s = 90, `[2 1 1 2]` (бриф, «Ключи», прим. 7).
+/// gs default ACS and ImageDict: s = 90, `[2 1 1 2]` (brief, 'Keys', note 7).
 const ACS: Dct = Dct {
     scale: 90,
     sampling: Subsampling::S420,
     transform: None,
 };
 
-/// План и ключи gs набора.
+/// The plan and the gs keys of a set.
 fn set(name: &str) -> Option<(ImagePlan, Vec<String>)> {
     let rule = |target: f64, kind: Kind, encode: ClassEncode, recompress: Recompress| ClassRule {
         downsample: Some(Downsample {
@@ -148,7 +148,7 @@ fn set(name: &str) -> Option<(ImagePlan, Vec<String>)> {
     })
 }
 
-/// Рисование изображения.
+/// An image drawing.
 #[derive(Clone, Debug)]
 struct Drawn {
     key: Option<ObjId>,
@@ -157,44 +157,44 @@ struct Drawn {
     bits: u8,
     codec: String,
     hash: Option<[u8; 32]>,
-    /// Страница (с нуля) и номер рисования на ней — для повторного чтения отсчётов.
+    /// The page (from zero) and the drawing number on it — for re-reading the samples.
     page: usize,
     index: usize,
-    /// Число компонент (пространство сверяется по нему).
+    /// Number of components (the colour space is checked by it).
     comps: u8,
-    /// Встроенное изображение (`BI … EI`).
+    /// An inline image (`BI … EI`).
     inline: bool,
-    /// Разрешение рисования — меньшее из осей, W·72/|CTM·e₁| и H·72/|CTM·e₂|
-    /// (`FACTS.md`, S1-56 §2).
+    /// Drawing resolution — the smaller of the axes, W·72/|CTM·e₁| and H·72/|CTM·e₂| (`FACTS.md`,
+    /// S1-56 §2).
     ppi: f64,
-    /// 16 бит, цветовой ключ, `/SMask` с `/Matte` — правила по стандарту (Т5, Т6).
+    /// 16 bit, colour key, `/SMask` with `/Matte` — rules by the standard (T5, T6).
     standard: bool,
-    /// В ячейке мозаичного узора или в глифе Type 3: gs считает ppi от своей начальной
-    /// матрицы (`research/24` §10.13.1), движок — по полной (постановление 2026-12-05, п. 2).
+    /// In a tiling pattern cell or a Type 3 glyph: gs computes ppi from its initial matrix
+    /// (`research/24` §10.13.1), the engine — from the full one (ruling 2026-12-05, item 2).
     cell: bool,
-    /// Indexed, отсчётов меньше 4 000 байт: gs пишет его встроенным и понижает индексы
-    /// заданным типом цветных (§10.13.2, п. 2; постановление, п. 3).
+    /// Indexed, samples under 4,000 bytes: gs writes it inline and downsamples the indices with the
+    /// given colour type (§10.13.2, item 2; ruling, item 3).
     indexed: bool,
-    /// Не тождественная функция переноса: gs меняет тип цветных на Subsample (§10.13.2,
-    /// п. 3; постановление, п. 4).
+    /// A non-identity transfer function: gs changes the colour type to Subsample (§10.13.2, item 3;
+    /// ruling, item 4).
     transfer: bool,
-    /// gs убирает рисование: вырожденная матрица, данные не открываются (§10.13.3;
-    /// постановление, п. 5).
+    /// gs removes the drawing: a degenerate matrix, the data are not opened (§10.13.3; ruling, item
+    /// 5).
     removable: bool,
 }
 
 struct Pass<'a> {
     doc: &'a Document,
     page: usize,
-    /// Номер рисования, отсчёты которого нужны (`samples`).
+    /// Number of the drawing whose samples are needed (`samples`).
     want: Option<usize>,
     data: Option<Vec<u8>>,
     out: Vec<Drawn>,
-    /// Глубина ячеек узора и глифов Type 3.
+    /// Depth of pattern cells and Type 3 glyphs.
     cells: u32,
 }
 
-/// Функция переноса не тождественна: есть и не `/Identity`, не `/Default`.
+/// The transfer function is not the identity: present and neither `/Identity` nor `/Default`.
 fn transfer(state: &ifpdf_content::GState<'_>) -> bool {
     let d = &state.device;
     [&d.transfer, &d.transfer2].into_iter().flatten().any(|v| {
@@ -306,7 +306,7 @@ impl Sink for Pass<'_> {
     }
 }
 
-/// Рисования изображений по страницам.
+/// Image drawings per page.
 fn drawn(doc: &Document) -> Option<Vec<Vec<Drawn>>> {
     let interp = Interpreter::new(doc, Options::default()).ok()?.value;
     let mut pages = Vec::new();
@@ -327,7 +327,7 @@ fn drawn(doc: &Document) -> Option<Vec<Vec<Drawn>>> {
     Some(pages)
 }
 
-/// Распакованные отсчёты рисования `index` страницы `page` (с нуля).
+/// Decompressed samples of drawing `index` of page `page` (from zero).
 fn samples(doc: &Document, page: usize, index: usize) -> Option<Vec<u8>> {
     let interp = Interpreter::new(doc, Options::default()).ok()?.value;
     let mut pass = Pass {
@@ -345,8 +345,8 @@ fn samples(doc: &Document, page: usize, index: usize) -> Option<Vec<u8>> {
     pass.data
 }
 
-/// Допуск пары с потерями (постановление 3, п. 2 (в)): средняя абсолютная разница отсчётов
-/// и наибольшая, 8 бит.
+/// Tolerance of a lossy pair (ruling 3, item 2 (v)): the mean absolute difference of samples and
+/// the largest, 8 bit.
 const TOL_MEAN: f64 = 2.0;
 const TOL_MAX: u8 = 32;
 
@@ -354,12 +354,12 @@ fn lossy(d: &Drawn) -> bool {
     d.codec == "Dct" || d.codec == "Jpx"
 }
 
-/// Размеры, число компонент, биты и фильтр равны — сверяются точно.
+/// Dimensions, number of components, bits and filter are equal — compared exactly.
 fn shape(a: &Drawn, g: &Drawn) -> bool {
     size(a) == size(g) && a.comps == g.comps && a.bits == g.bits && a.codec == g.codec
 }
 
-/// Средняя и наибольшая абсолютная разница отсчётов (8 бит, равная длина).
+/// The mean and the largest absolute difference of samples (8 bit, equal length).
 fn diff(x: &[u8], y: &[u8]) -> Option<(f64, u8)> {
     if x.len() != y.len() || x.is_empty() {
         return None;
@@ -373,7 +373,7 @@ fn diff(x: &[u8], y: &[u8]) -> Option<(f64, u8)> {
     Some((sum as f64 / x.len() as f64, max))
 }
 
-/// gs `pdfwrite` с ключами набора; `None` — отказ или 300 с.
+/// gs `pdfwrite` with the keys of the set; `None` — refusal or 300 s.
 fn gs(keys: &[String], input: &Path, out: &Path) -> Option<Vec<u8>> {
     let _ = std::fs::remove_file(out);
     let mut child = Command::new(gsref::manifest::DEFAULT_GS)
@@ -403,8 +403,8 @@ fn gs(keys: &[String], input: &Path, out: &Path) -> Option<Vec<u8>> {
     }
 }
 
-/// Классы рисования от лучшего к худшему; класс страницы — худший из её рисований.
-/// Ворота — по «mismatch» (постановление 2026-12-05, п. 6).
+/// Drawing classes from best to worst; the page class is the worst of its drawings.
+/// The gate is on 'mismatch' (ruling 2026-12-05, item 6).
 const ORDER: [&str; 15] = [
     "match",
     "gs_merged",
@@ -423,7 +423,8 @@ const ORDER: [&str; 15] = [
     "mismatch",
 ];
 
-/// Объект входа, размер и хеш рисования gs в паре с ним, страница и номер рисования gs.
+/// The input object, the size and hash of the gs drawing paired with it, the page and the gs
+/// drawing number.
 type Pair = (ObjId, (u32, u32), Option<[u8; 32]>, usize, usize);
 
 fn size(d: &Drawn) -> (u32, u32) {
@@ -434,8 +435,8 @@ fn same(a: &Drawn, g: &Drawn) -> bool {
     size(a) == size(g) && a.hash.is_some() && a.hash == g.hash && a.codec == g.codec
 }
 
-/// Файл целиком: наш выход и выход gs, пары «объект входа — рисование gs» (для «Т1»),
-/// оставленное движком, объекты с несколькими рисованиями, план набора.
+/// The whole file: our output and the gs output, 'input object — gs drawing' pairs (for 'T1'), what
+/// the engine kept, objects with several drawings, the plan of the set.
 struct Cx<'a> {
     ours: &'a Document,
     gs: &'a Document,
@@ -443,13 +444,13 @@ struct Cx<'a> {
     pairs: &'a [Pair],
     kept: &'a BTreeMap<ObjId, &'a Reason>,
     multi: &'a BTreeSet<ObjId>,
-    /// Наименьшее разрешение рисований объекта во входе.
+    /// The smallest drawing resolution of an object in the input.
     min_ppi: &'a BTreeMap<ObjId, f64>,
     plan: &'a ImagePlan,
 }
 
 impl Cx<'_> {
-    /// Разница отсчётов нашего рисования `a` и рисования gs `g` (8 бит).
+    /// Difference of samples of our drawing `a` and the gs drawing `g` (8 bit).
     fn near(&self, a: &Drawn, g: &Drawn) -> Option<(f64, u8)> {
         if a.bits != 8 || g.bits != 8 {
             return None;
@@ -459,7 +460,7 @@ impl Cx<'_> {
         diff(&x, &y)
     }
 
-    /// Путь понижения бикубический: тип Bicubic или нецелый множитель (по большей оси).
+    /// The downsampling path is bicubic: type Bicubic or a non-integer factor (by the larger axis).
     fn bicubic(&self, inp: &Drawn, a: &Drawn) -> bool {
         let rule = if inp.comps == 1 {
             &self.plan.gray
@@ -489,8 +490,8 @@ fn within((mean, max): (f64, u8)) -> bool {
     mean <= TOL_MEAN && max <= TOL_MAX
 }
 
-/// Класс рисования: вход `inp`, наш `a`, пара gs `g` (`None` — у gs на странице меньше
-/// рисований: «gs сливает», постановление 3, п. 2 (д)); `page_gs` — рисования gs страницы.
+/// Drawing class: input `inp`, ours `a`, gs pair `g` (`None` — gs has fewer drawings on the page:
+/// 'gs merges', ruling 3, item 2 (d)); `page_gs` — the gs drawings of the page.
 fn class(
     cx: &Cx<'_>,
     inp: &Drawn,
@@ -530,8 +531,8 @@ fn class(
         if copies().any(|(.., h, _, _)| *h == a.hash) {
             return ("t1", String::new());
         }
-        // Наш — как вход: одно из рисований объекта ниже порога (f < порога), Т1 не
-        // понижает объект (постановление 3, п. 2 (в)).
+        // Ours is as the input: one of the drawings of the object is below the threshold (f <
+        // threshold), T1 does not downsample the object (ruling 3, item 2 (v)).
         let rule = if inp.comps == 1 {
             &cx.plan.gray
         } else {
@@ -552,8 +553,8 @@ fn class(
             return ("t1", "tol".into());
         }
     }
-    // Наш — как вход, у gs те же размеры, другое сжатие (на странице, где gs слил
-    // рисования, — любое рисование gs страницы).
+    // Ours is as the input, gs has the same dimensions, other compression (on a page where gs
+    // merged drawings — any gs drawing of the page).
     let same_size = match g {
         Some(g) => size(g) == size(inp),
         None => page_gs.iter().any(|y| size(y) == size(inp)),
@@ -636,10 +637,10 @@ fn class(
     )
 }
 
-/// Пары рисований страницы: индекс входа и индекс gs (`None` — gs убрал или слил).
-/// Равное число — по порядку; у gs меньше на число убираемых (`removable`) — по порядку
-/// без них; ещё меньше — `None` у всех, кроме убираемых (сверка по уникальным); у gs
-/// больше — `Err`.
+/// Drawing pairs of a page: the input index and the gs index (`None` — gs removed or merged). Equal
+/// count — in order; gs has fewer by the number of removable ones (`removable`) — in order without
+/// them; fewer still — `None` for all except the removable ones (comparison by unique); gs has more
+/// — `Err`.
 fn align(input: &[Drawn], gs: usize) -> Result<Vec<Option<usize>>, ()> {
     if gs == input.len() {
         return Ok((0..gs).map(Some).collect());
@@ -846,8 +847,8 @@ fn main() {
         .and_then(|s| s.split_once('/'))
         .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)))
         .unwrap_or((0, 1));
-    let (plan, keys) = set(name).expect("набор К1…К6");
-    gsref::manifest::verify(Path::new(gsref::manifest::DEFAULT_GS)).expect("эталонный gs");
+    let (plan, keys) = set(name).expect("set K1…K6");
+    gsref::manifest::verify(Path::new(gsref::manifest::DEFAULT_GS)).expect("reference gs");
     let done: BTreeSet<String> = std::fs::read_to_string(out)
         .unwrap_or_default()
         .lines()

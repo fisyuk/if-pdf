@@ -1,13 +1,13 @@
-//! Хук байткода (бриф S1-18, Р4): пошаговое исполнение даёт те же байты, что
-//! `TT_RunIns` целиком; опкоды и прогоны считаются за вызов и за библиотеку;
-//! бюджет опкодов на вызов и на библиотеку — `Limit`.
+//! The bytecode hook (brief S1-18, R4): step-by-step execution gives the same bytes as a whole
+//! `TT_RunIns`; opcodes and runs are counted per call and per library; the opcode budget per call
+//! and per library — `Limit`.
 
 use super::golden::{Case, cases, fonts, run_facade};
 use super::{TT_FLAGS, liberation};
 use crate::{ErrorKind, Face, Library, Limits, LoadFlags};
 
-/// Пошаговый хук и `TT_RunIns` целиком дают одинаковый выход на всех
-/// TrueType-случаях A4 с хинтингом.
+/// The step hook and a whole `TT_RunIns` give the same output on all TrueType A4 cases with
+/// hinting.
 #[test]
 fn stepping_equals_whole_runs() {
     let fonts = fonts();
@@ -22,19 +22,19 @@ fn stepping_equals_whole_runs() {
         let font = &fonts[case.font];
         let a = run_facade(&stepping, font, case);
         let b = run_facade(&whole, font, case);
-        assert!(a == b, "{}: пошаговый хук ≠ TT_RunIns целиком", case.name);
+        assert!(a == b, "{}: step hook ≠ TT_RunIns as a whole", case.name);
     }
     let s = stepping.spent();
     let w = whole.spent();
-    assert_eq!(s.runs, w.runs, "прогоны");
+    assert_eq!(s.runs, w.runs, "runs");
     assert!(
         s.opcodes > 0 && w.opcodes == 0,
-        "опкоды считает только пошаговый хук"
+        "only the step hook counts opcodes"
     );
 }
 
-/// Счёт за вызов и за библиотеку: `fpgm` и `prep` при первой загрузке,
-/// программа глифа — на каждой.
+/// The count per call and per library: `fpgm` and `prep` at the first load, the glyph program at
+/// each.
 #[test]
 fn opcodes_and_runs_are_counted() {
     let lib = Library::new(&Limits::default()).unwrap();
@@ -43,7 +43,7 @@ fn opcodes_and_runs_are_counted() {
     let gid = face.char_index(u32::from('a')).unwrap();
     face.load(gid, TT_FLAGS).unwrap();
     let first = lib.spent();
-    assert!(first.call_runs >= 2, "fpgm/prep и глиф: {first:?}");
+    assert!(first.call_runs >= 2, "fpgm/prep and glyph: {first:?}");
     assert!(first.call_opcodes > 0);
     face.load(gid, TT_FLAGS).unwrap();
     let second = lib.spent();
@@ -54,11 +54,10 @@ fn opcodes_and_runs_are_counted() {
     assert_eq!(second.opcodes, first.opcodes + second.call_opcodes);
     assert_eq!(second.runs, first.runs + second.call_runs);
     face.load(gid, TT_FLAGS | LoadFlags::NO_HINTING).unwrap();
-    assert_eq!(lib.spent().call_runs, 0, "без хинтинга байткод не идёт");
+    assert_eq!(lib.spent().call_runs, 0, "without hinting no bytecode runs");
 }
 
-/// Бюджет опкодов на вызов и на библиотеку — `Limit`, что бы ни вернула
-/// FreeType.
+/// The opcode budget per call and per library — `Limit`, whatever FreeType returns.
 #[test]
 fn opcode_budgets() {
     let lib = Library::new(&Limits {

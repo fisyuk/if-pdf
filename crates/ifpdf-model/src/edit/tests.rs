@@ -1,11 +1,11 @@
-//! Решение о пересборке вида открытия (Р3): что задевает вид, а что нет.
+//! The open view rebuild decision (R3): what touches the view and what does not.
 use ifpdf_cos::testing::{Builder, Row};
 use ifpdf_cos::{Bytes, Dict, Limits, Name, ObjId, Object, Put, Store};
 
 use crate::Document;
 
-/// Каталог 1, корень 2, страницы 3 и 5 (у 5 — MediaBox по ссылке 9), содержимое 4,
-/// словарь шрифтов 7 (открытие его не читает), `/Info` 8.
+/// Catalog 1, root 2, pages 3 and 5 (5 has a MediaBox by reference 9), content 4, font dictionary 7
+/// (open does not read it), `/Info` 8.
 fn doc() -> Document {
     let mut builder = Builder::new("1.7");
     let mut rows = vec![(0, Row::Free(65535))];
@@ -39,7 +39,7 @@ fn id(number: u32) -> ObjId {
     ObjId::new(number, 0)
 }
 
-/// Задевает ли правка `f` вид открытия; правка откатывается.
+/// Whether the edit `f` touches the open view; the edit is rolled back.
 fn affects(f: impl FnOnce(&mut Store)) -> bool {
     let mut doc = doc();
     let txn = doc.store.begin().unwrap();
@@ -74,9 +74,9 @@ fn page_content_edits_keep_the_view() {
         "Annots",
         Object::Array(Vec::new())
     )));
-    // Правка без изменений ключей дерева.
+    // An edit without changes of tree keys.
     assert!(!affects(|store| store.edit(id(5), |_| Ok(())).unwrap()));
-    // Объект, который открытие не читало, и новый объект.
+    // An object that open did not read, and a new object.
     assert!(!affects(|store| set(store, 7, "F2", Object::Null)));
     assert!(!affects(|store| {
         store.add(Put::Object(Object::Int(1))).unwrap();
@@ -86,12 +86,12 @@ fn page_content_edits_keep_the_view() {
 
 #[test]
 fn view_edits_rebuild() {
-    // Ключ дерева у страницы и у узла.
+    // A tree key at a page and at a node.
     assert!(affects(|store| set(store, 3, "Rotate", Object::Int(90))));
     assert!(affects(|store| set(store, 2, "Rotate", Object::Int(90))));
-    // Страница освобождена.
+    // The page is freed.
     assert!(affects(|store| store.free(id(3)).unwrap()));
-    // Каталог, /Info, объект по ссылке из бокса — любая правка.
+    // The catalog, /Info, an object by reference from a box — any edit.
     assert!(affects(|store| set(store, 1, "Lang", Object::Null)));
     assert!(affects(|store| set(store, 8, "Title", Object::Null)));
     assert!(affects(|store| {
@@ -99,13 +99,13 @@ fn view_edits_rebuild() {
             .put(id(9), Put::Object(Object::Array(Vec::new())))
             .unwrap();
     }));
-    // Трейлер — любая правка.
+    // The trailer — any edit.
     assert!(affects(|store| {
         store
             .set_trailer(Name::new("Custom"), Some(Object::Int(1)))
             .unwrap();
     }));
-    // Новый словарь вместо страницы с тем же /Type, но без /Parent.
+    // A new dictionary in place of a page with the same /Type but without /Parent.
     assert!(affects(|store| {
         let page =
             Dict::from_pairs(vec![(Name::new("Type"), Object::Name(Name::new("Page")))]).unwrap();

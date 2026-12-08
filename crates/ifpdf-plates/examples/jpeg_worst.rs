@@ -1,10 +1,10 @@
-//! Замер худшего размера JPEG серой пластины (бриф S1-16, Р12): `ifpdf_jpeg::encode`
-//! (libjpeg-turbo 3.2.1, базовый, стандартные таблицы Хаффмана) на шуме и резких узорах.
+//! Measurement of the worst JPEG size of a grey plate (brief S1-16, R12): `ifpdf_jpeg::encode`
+//! (libjpeg-turbo 3.2.1, baseline, standard Huffman tables) on noise and sharp patterns.
 //!
-//! Запуск: `cargo run --release -p ifpdf-plates --example jpeg_worst`. Печатает по узору,
-//! размеру и качеству: байты файла, блоков 8 × 8 и (байты − H) / блоки, где H — файл 1 × 1
-//! белый при том же качестве. Наибольшее (байты − H) / блоки при q 100 — основа оценки
-//! `worst_size(Format::Jpeg, …)` с запасом 2×.
+//! Run: `cargo run --release -p ifpdf-plates --example jpeg_worst`. Prints per pattern, size and
+//! quality: the file bytes, the 8 × 8 blocks and (bytes − H) / blocks, where H is a white 1 × 1
+//! file at the same quality. The largest (bytes − H) / blocks at q 100 is the basis of the estimate
+//! `worst_size(Format::Jpeg, …)` with a 2× margin.
 
 use ifpdf_jpeg::{EncodeOptions, Image, Pixels, Subsampling, encode};
 
@@ -20,7 +20,7 @@ impl Lcg {
     }
 }
 
-/// 255 при `on`, иначе 0.
+/// 255 at `on`, otherwise 0.
 fn bw(on: bool) -> u8 {
     if on { 255 } else { 0 }
 }
@@ -72,10 +72,10 @@ fn main() {
         (4096, 1),
     ];
     let mut worst = 0.0f64;
-    println!("узор\tразмер\tq\tбайт\tблоков\t(байт − H) / блок");
+    println!("pattern\tsize\tq\tbytes\tblocks\t(bytes − H) / block");
     for quality in [100u8, 90, 75] {
         let header = jpeg(1, 1, &[255], quality, 300);
-        println!("белый\t1 × 1\t{quality}\t{header}\t1\tH = {header}");
+        println!("white\t1 × 1\t{quality}\t{header}\t1\tH = {header}");
         for kind in ["шум", "шум 0/255", "шахматы 1 px", "полосы 1 px"] {
             for (w, h) in sizes {
                 let data = pattern(kind, w, h);
@@ -89,5 +89,5 @@ fn main() {
             }
         }
     }
-    println!("наибольшее (байт − H) / блок при q 100: {worst:.2}");
+    println!("largest (bytes − H) / block at q 100: {worst:.2}");
 }

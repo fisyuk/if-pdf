@@ -1,6 +1,6 @@
-//! Клетка `research/23` §10 без растра: ресурсы случаев, прогон интерпретатора, каждое
-//! рисование переводится в цвет одного пикселя (рисуемые плоскости — новое значение,
-//! прочие — прежнее).
+//! A cell of `research/23` §10 without a raster: the case resources, the interpreter run, every
+//! painting is turned into the colour of one pixel (the painted planes — the new value, the others
+//! — the previous one).
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -22,7 +22,7 @@ pub const PSO: &[u8] = include_bytes!(concat!(
 ));
 pub const CGATS: &[u8] = include_bytes!("../fixtures/CGATS001Compat-v2-micro.icc");
 
-/// Набор `gsref-foreign.txt`: умолчания, но `cmyk` — CGATS.
+/// Set `gsref-foreign.txt`: the defaults, but `cmyk` is CGATS.
 pub fn foreign() -> Arc<Profiles> {
     Arc::new(Profiles::new(
         Arc::from(GREY),
@@ -32,17 +32,18 @@ pub fn foreign() -> Arc<Profiles> {
     ))
 }
 
-/// Функция типа 2 с одним входом: C0, C1, N (пустое — без `/N`).
+/// A type 2 function with one input: C0, C1, N (empty — without `/N`).
 fn exponential(c0: &str, c1: &str, n: &str) -> Vec<u8> {
     format!("<</FunctionType 2 /Domain [0 1] /C0 [{c0}] /C1 [{c1}] {n}>>").into_bytes()
 }
 
-/// Отсчёты типа 0 «C = v, M = Y = K = 0».
+/// Type 0 samples 'C = v, M = Y = K = 0'.
 fn cyan(values: &[u32]) -> Vec<u32> {
     values.iter().flat_map(|&v| [v, 0, 0, 0]).collect()
 }
 
-/// Ресурсы §10 (кроме `SNul`: байт 0 в имени — отказ `ifpdf-cos`, Вопрос 1) и объекты.
+/// The resources of §10 (except `SNul`: byte 0 in a name — a refusal of `ifpdf-cos`, Question 1)
+/// and objects.
 pub fn resources() -> (String, BTreeMap<u32, Vec<u8>>) {
     let mut objects = BTreeMap::new();
     let range4 = "0 1 0 1 0 1 0 1";
@@ -94,7 +95,7 @@ pub fn resources() -> (String, BTreeMap<u32, Vec<u8>>) {
     objects.insert(35, calc("{ 3 mul abcdefgh 3 div 0 0 0 }", wide));
     objects.insert(36, calc("{ 0 div 0 0 0 }", wide));
     objects.insert(37, calc("{ 0.5 0.9 0.8 4 -1 roll 0 0 0 }", wide));
-    // Сверх §10 (icc.rs): ICCBased с /N не по профилю, Lab с белой точкой D50.
+    // Beyond §10 (icc.rs): ICCBased with /N not matching the profile, Lab with the D50 white point.
     objects.insert(38, stream("/N 3", ISOCOATED));
     objects.insert(
         39,
@@ -104,7 +105,7 @@ pub fn resources() -> (String, BTreeMap<u32, Vec<u8>>) {
         40,
         b"<</FunctionType 2 /Domain [0 1] /C0 [100 0 0] /C1 [0 0 0] /N 1>>".to_vec(),
     );
-    // Эквиваленты (З1, З2 брифа S1-16).
+    // Equivalents (Z1, Z2 of brief S1-16).
     objects.insert(
         41,
         exponential("0 0 0 0", "0.123 0.456 0.789 0.333", "/N 1"),
@@ -118,7 +119,7 @@ pub fn resources() -> (String, BTreeMap<u32, Vec<u8>>) {
         ),
     );
     objects.insert(44, exponential("0 0 0 0", "0 0 0.9 0", "/N 1"));
-    // Запасное DeviceGray эквивалента (промежуточное ревью диффа S1-15, п. 3).
+    // The DeviceGray alternate of an equivalent (interim diff review of S1-15, item 3).
     objects.insert(45, exponential("1", "0.5", "/N 1"));
     objects.insert(46, exponential("1", "0", "/N 1"));
 
@@ -245,43 +246,43 @@ pub fn resources() -> (String, BTreeMap<u32, Vec<u8>>) {
     )
 }
 
-/// Основа O (§10): DeviceN [C M Y K SpotA] 1 0,4 0 0 1 — C 255, M 102, SpotA 255.
+/// Base O (§10): DeviceN [C M Y K SpotA] 1 0.4 0 0 1 — C 255, M 102, SpotA 255.
 pub const BASE: &str = "/BO cs 1 0.4 0 0 1 scn 0 0 1 1 re f ";
 
-/// Итог клетки.
+/// The outcome of the cell.
 #[derive(Debug)]
 pub struct Cell {
     pub pixel: Vec<u16>,
     pub planes: Planes,
-    /// Исход и значения каждого рисования по порядку.
+    /// The outcome and values of every painting in order.
     pub painted: Vec<Painted>,
     pub inks: Vec<Ink>,
-    /// `Converter::direct` пространства каждого рисования.
+    /// `Converter::direct` of the space of each painting.
     pub direct: Vec<bool>,
-    /// Пространство цвета каждого рисования.
+    /// The colour space of each painting.
     pub spaces: Vec<Arc<ColorSpace>>,
-    /// Расхождения `convert` с `paint` без флага оверпринта (должно быть пусто).
+    /// Differences of `convert` from `paint` without the overprint flag (must be empty).
     pub mismatches: Vec<String>,
     pub notes: Notes,
     pub outcome: Outcome,
-    /// Работа перевода цвета после прохода (счёт видов S1-50 — по событию: рисование и
-    /// эквивалент).
+    /// The colour conversion work after the pass (the count of the S1-50 kinds — per event:
+    /// painting and equivalent).
     pub spent: ifpdf_color::Spent,
 }
 
 impl Cell {
-    /// cv пластины по имени: C, M, Y, K, зарегистрированная плашка; иначе — свободное
-    /// место (общий буфер, если он есть, иначе 0).
+    /// cv of a plate by name: C, M, Y, K, a registered spot colourant; otherwise — a free place
+    /// (the shared buffer if there is one, else 0).
     pub fn plate(&self, name: &str) -> u16 {
         plate(&self.planes, &self.pixel, name)
     }
 
-    /// cv пластины `name` в значениях рисования `index` (без маски).
+    /// cv of the plate `name` in the values of painting `index` (without the mask).
     pub fn value(&self, index: usize, name: &str) -> u16 {
         plate(&self.planes, &self.inks[index].values, name)
     }
 
-    /// Коды записей перевода цвета: предупреждения, починки, неготовые.
+    /// Codes of the colour conversion entries: warnings, repairs, not-ready ones.
     pub fn codes(&self) -> Vec<&'static str> {
         let mut codes: Vec<_> = self
             .notes
@@ -377,7 +378,7 @@ impl Recorder<'_, '_> {
 }
 
 impl Sink for Recorder<'_, '_> {
-    /// `cs`, `CS` — регистрация для связи серого страницы, как у устройства рендера.
+    /// `cs`, `CS` — a registration for the link of the page gray, as with the render device.
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         let space = match op.name {
             b"cs" => &op.state.fill.space,
@@ -391,8 +392,8 @@ impl Sink for Recorder<'_, '_> {
     }
 
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
-        // Рисование — событие цвета, как у устройства рендера (бриф S1-50, «Счёт — по
-        // событию цвета»).
+        // A painting is a colour event, as with the render device (brief S1-50, 'The count — per
+        // colour event').
         self.converter.event();
         if let PaintKind::Path { fill, stroke, .. } = paint.kind {
             if fill.is_some() {
@@ -406,41 +407,43 @@ impl Sink for Recorder<'_, '_> {
     }
 }
 
-/// Файл с ресурсами §10 и содержимым `content`.
+/// A file with the §10 resources and the content `content`.
 pub fn bytes(content: &str) -> Vec<u8> {
     let (resources, objects) = resources();
     file(content.as_bytes(), &resources, &objects)
 }
 
-/// Имена (а) S1-50 Ц5а (пустое, `N`, `No`, `Non`): в ресурсах §10 и в тестах на них они —
-/// средство пути запасного (`/SE`, `/XN`, `/XG`, `/NNN`, `/FT*`, `/XL`). По стандарту это
-/// краски со своей пластиной, у gs — запасное; поэтому обвязка ведёт их краской, которой
-/// нет на устройстве (`unavailable` через [`ifpdf_color::planes_status`], S1-43 Р10, §8.6.6.4):
-/// числа строк прежние. Где имя — предмет строки (N05, P01), — [`cell_own`].
+/// The names (a) of S1-50 Ts5a (empty, `N`, `No`, `Non`): in the §10 resources and in the tests on
+/// them they are a means of the alternate path (`/SE`, `/XN`, `/XG`, `/NNN`, `/FT*`, `/XL`). By the
+/// standard they are colourants with their own plate, in gs — the alternate; so the harness treats
+/// them as a colourant that is not on the device (`unavailable` via [`ifpdf_color::planes_status`],
+/// S1-43 R10, §8.6.6.4): the numbers of the rows are as before. Where the name is the subject of
+/// the row (N05, P01) — [`cell_own`].
 pub const MEANS: [&[u8]; 4] = [b"", b"N", b"No", b"Non"];
 
-/// Клетка: содержимое `content` на ресурсах §10.
+/// A cell: the content `content` on the §10 resources.
 pub fn cell(content: &str, options: &Options) -> Result<Cell, Error> {
     cell_of(bytes(content), options)
 }
 
-/// Клетка, где имена (а) — краски со своей пластиной (без [`MEANS`] в `unavailable`).
+/// A cell where the names (a) are colourants with their own plate (without [`MEANS`] in
+/// `unavailable`).
 pub fn cell_own(content: &str, options: &Options) -> Result<Cell, Error> {
     Ok(cell_then(bytes(content), options, &[], |_| Ok(()))?.0)
 }
 
-/// Работа перевода цвета первой страницы файла `bytes` после прохода.
+/// The colour conversion work of the first page of the file `bytes` after the pass.
 pub fn spent_of(bytes: Vec<u8>, options: &Options) -> Result<ifpdf_color::Spent, Error> {
     Ok(cell_then(bytes, options, &MEANS, |converter| Ok(converter.spent()))?.1)
 }
 
-/// Клетка: первая страница файла `bytes`.
+/// A cell: the first page of the file `bytes`.
 pub fn cell_of(bytes: Vec<u8>, options: &Options) -> Result<Cell, Error> {
     Ok(cell_then(bytes, options, &MEANS, |_| Ok(()))?.0)
 }
 
-/// Эквиваленты CMYK плоскостей клетки (Р5) по именам: `C`, `M`, `Y`, `K`, плашка или
-/// `free` — первое свободное место. Плашки нет — паника.
+/// The CMYK equivalents of the cell's planes (R5) by names: `C`, `M`, `Y`, `K`, a spot colourant or
+/// `free` — the first free place. No spot colourant — panic.
 pub fn equivalents(
     content: &str,
     options: &Options,
@@ -459,7 +462,7 @@ pub fn equivalents(
                     "free" => planes.named(),
                     spot => planes
                         .spot(&Name::new(spot.as_bytes()))
-                        .unwrap_or_else(|| panic!("нет плашки {spot}")),
+                        .unwrap_or_else(|| panic!("no spot colourant {spot}")),
                 };
                 converter.equivalent_cmyk(plane)
             })
@@ -467,8 +470,8 @@ pub fn equivalents(
     })
 }
 
-/// Клетка и действие с переводом цвета до `finish`; краски `unavailable` — не на
-/// устройстве.
+/// A cell and an action with colour conversion before `finish`; the colourants of `unavailable` —
+/// not on the device.
 fn cell_then<T>(
     bytes: Vec<u8>,
     options: &Options,
@@ -477,10 +480,10 @@ fn cell_then<T>(
 ) -> Result<(Cell, T), Error> {
     let doc = open(bytes);
     let interpreter = Interpreter::new(&doc, ifpdf_content::Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
-    let page = doc.page(1).expect("страница 1").expect("страница");
-    let inks = interpreter.inks(&page).expect("краски");
+    let page = doc.page(1).expect("page 1").expect("page");
+    let inks = interpreter.inks(&page).expect("colourants");
     let unavailable: Vec<Vec<u8>> = unavailable.iter().map(|name| name.to_vec()).collect();
     let planes = planes_status(&inks.inks, &options.limits, &unavailable)?;
     let mut converter = Converter::new(&doc, &planes, options)?;
@@ -495,7 +498,7 @@ fn cell_then<T>(
         mismatches: Vec::new(),
         error: None,
     };
-    let outcome = interpreter.run(&page, &mut recorder).expect("прогон");
+    let outcome = interpreter.run(&page, &mut recorder).expect("run");
     if let Some(error) = recorder.error {
         return Err(error);
     }
@@ -527,11 +530,12 @@ fn cell_then<T>(
     ))
 }
 
-/// Параметры: профили, «черновик», чтение. Ячейки сверяются с gs, поэтому
-/// компенсация чёрной точки — явно включена, как у gs (S1-50, посадка 1, (б)):
-/// смена умолчания `bpc` ожиданий не трогает.
-/// Те же параметры с правилом gs вида Ц1 (`gray_curve`, бриф S1-50, посадка 1): кривая K
-/// по намерению, связь «первого события», ICCBased с байтами `gray` как DeviceGray.
+/// Parameters: profiles, 'draft', reading. The cells are compared with gs, so black point
+/// compensation is switched on explicitly, as in gs (S1-50, part 1, (b)): a change of the `bpc`
+/// default does not touch the expectations.
+///
+/// The same parameters with the gs rule of kind Ts1 (`gray_curve`, brief S1-50, part 1): the K
+/// curve by the intent, the link of the 'first event', ICCBased with `gray` bytes as DeviceGray.
 pub fn gray_curve(options: Options) -> Options {
     Options {
         color_gs: options.color_gs.with(ifpdf_color::ColorKind::Gray),

@@ -1,6 +1,6 @@
-//! Полная запись (бриф S1-25, Р4, Р6–Р8, Р10, Р13, Р14): живые записи слитого индекса
-//! с прежними номерами и поколениями, плюс добавленные, минус освобождённые; нетронутое —
-//! байтами исходника, изменённое — записью значения.
+//! The full write (brief S1-25, R4, R6–R8, R10, R13, R14): the live entries of the merged index
+//! with their former numbers and generations, plus the added ones, minus the freed ones; the
+//! untouched — by the source bytes, the changed — by writing the value.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -15,21 +15,21 @@ use super::{
     internal, output_version, pack, trailer, with_length, write_value,
 };
 
-/// Что пишется под номером.
+/// What is written under a number.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Item {
-    /// Нетронутое прямое тело — байтами исходника.
+    /// An untouched direct body — by the source bytes.
     Raw(u16),
-    /// Нетронутый член исходного `/ObjStm`.
+    /// An untouched compressed object of the source `/ObjStm`.
     Member,
-    /// Изменённый или новый объект — записью значения.
+    /// A changed or new object — by writing the value.
     Value(u16),
-    /// Нетронутый прямой поток, чей косвенный `/Length` изменён или не записан: словарь
-    /// заново с прямым `/Length`, данные сырые.
+    /// An untouched direct stream whose indirect `/Length` is changed or not written: the
+    /// dictionary anew with a direct `/Length`, the data raw.
     Relength(u16),
-    /// Тело с починкой тела (Р5, Т11): поколение выхода (Т10) и признак «словарь
-    /// потока заново с прямым `/Length`» (вид `length` или `truncated`, либо косвенный
-    /// `/Length` не пишется). Читается по поколению записи входа.
+    /// A body with body repair (R5, T11): the output generation (T10) and the flag 'the stream
+    /// dictionary anew with a direct `/Length`' (the kind `length` or `truncated`, or the indirect
+    /// `/Length` is not written). Read by the generation of the input entry.
     Repaired(u16, bool),
 }
 
@@ -44,7 +44,7 @@ impl Item {
         }
     }
 
-    /// Тело исходника, которое пишется: нетронутое или с починкой тела.
+    /// A source body that is written: untouched or with body repair.
     fn source(self) -> bool {
         matches!(
             self,
@@ -53,32 +53,35 @@ impl Item {
     }
 }
 
-/// Отказ записи из-за дефекта входа, который починка чтения не снимает (Р5): вид —
-/// ошибка чтения, текст — с `save.repaired`.
+/// A write refusal because of an input defect that the read repair does not remove (R5): the kind
+/// is a read error, the text is with `save.repaired`.
 fn repaired_refusal(what: impl std::fmt::Display) -> Error {
     malformed(format!("save.repaired: {what}"))
 }
 
-/// Ссылки на цели: номер цели → (ссылка, откуда: номер объекта или трейлер).
+/// References to targets: the target number → (the reference, from where: an object number or the
+/// trailer).
 type Referrers = BTreeMap<u32, Vec<(ObjId, Option<u32>)>>;
 
-/// Объекты выхода и отброшенное.
+/// The output objects and what is dropped.
 pub(super) struct Plan<'a> {
     store: &'a Store,
     file: Option<&'a File>,
     items: BTreeMap<u32, Item>,
     dropped: Dropped,
-    /// Номера, не живые во входе из-за дефекта: `ZeroOffset` и тела вне секций (Р8).
+    /// Numbers not live in the input because of a defect: `ZeroOffset` and bodies outside sections
+    /// (R8).
     defects: BTreeSet<u32>,
-    /// Цели обхода ссылок `referrers`: дефектные номера, кандидаты линеаризации,
-    /// номера с двумя поколениями (Т10).
+    /// Targets of the reference walk `referrers`: defective numbers, linearization candidates,
+    /// numbers with two generations (T10).
     targets: BTreeSet<u32>,
-    /// Т10: на номер ссылаются оба поколения, выбор — после чистки; обход чистки идёт
-    /// по обоим.
+    /// T10: both generations refer to the number, the choice is after the cleanup; the cleanup walk
+    /// goes through both.
     both: BTreeSet<u32>,
 }
 
-/// Новый `/ObjStm`: номер, члены по возрастанию (номер, байты значения, ожидаемое).
+/// A new `/ObjStm`: the number, the compressed objects in ascending order (number, value bytes,
+/// expected).
 struct Container {
     number: u32,
     members: Vec<(u32, Vec<u8>, Arc<Parsed>)>,
@@ -89,10 +92,10 @@ fn dotted(version: Version) -> String {
     format!("{}.{}", version.major, version.minor)
 }
 
-/// Членов в одном новом `/ObjStm` (Р7).
+/// Compressed objects in one new `/ObjStm` (R7).
 const MEMBERS: usize = 100;
-/// Запас структурного бюджета на запись потока xref: байт на номер (тип, поле 2 до 8
-/// байт, поле 3 до 2 байт, байт предиктора).
+/// A reserve of the structural budget for writing the xref stream: a byte per number (the type,
+/// field 2 up to 8 bytes, field 3 up to 2 bytes, the predictor byte).
 const XREF_ROW: usize = 12;
 
 pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error> {
@@ -131,7 +134,7 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
         },
     };
     let compact = layout == Layout::Compact;
-    // Заголовок выхода; действующая версия — ещё и с `/Version` каталога (§7.5.2).
+    // The output header; the effective version also takes the `/Version` of the catalog (§7.5.2).
     let version = output_version(store, compact.then_some(pack::STREAMS));
     let effective = effective_version(store, version);
     let compress = options.compress && effective >= pack::FLATE;
@@ -144,7 +147,7 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
         plan.strip()?;
     }
     plan.after_strip(&referrers)?;
-    // Р8 — после `strip_unreachable`: ссылка из недостижимого объекта не пишется.
+    // R8 — after `strip_unreachable`: a reference from an unreachable object is not written.
     plan.defective_references(&referrers)?;
     plan.relength();
     let root = store
@@ -162,8 +165,8 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
         .max()
         .unwrap_or(1)
         .max(1);
-    // Compact: новые `/ObjStm` и поток xref получают номера за добавленными (§7.5.7) и
-    // за `/Size` входа; `Size` — после них.
+    // Compact: the new `/ObjStm` and the xref stream get numbers after the added ones (§7.5.7) and
+    // after the `/Size` of the input; `Size` is after them.
     let containers = if compact {
         plan.pack(size)?
     } else {
@@ -220,7 +223,8 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
             Item::Member => {
                 raw += 1;
                 let file = plan.source()?;
-                // Разбор доказывает, что байты члена — ровно одно значение (Р8).
+                // The parse proves that the bytes of a compressed object are exactly one value
+                // (R8).
                 file.get(id)?;
                 let body = file
                     .raw(id)?
@@ -266,7 +270,7 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
                         .ok_or_else(|| internal(format!("no value of object {number}")))
                 };
                 match &parsed.body {
-                    // Т11: словарь заново с прямым `/Length`, данные исходные.
+                    // T11: the dictionary anew with a direct `/Length`, the data is the source one.
                     Body::Stream(stream) if fresh => {
                         let dict = with_length(&stream.dict, stream.data.len())?;
                         let (at, _) = out.stream(id, &dict, &stream.data)?;
@@ -279,7 +283,7 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
                         ));
                         at
                     }
-                    // Т11: новый заголовок, словарь байтами исходника, исходные данные.
+                    // T11: a new header, the dictionary by the source bytes, the source data.
                     Body::Stream(stream) => {
                         let at = out.raw_stream(id, &value()?, &stream.data);
                         composed.push((
@@ -291,7 +295,7 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
                         ));
                         at
                     }
-                    // Т11: новый заголовок, байты значения, `endobj`.
+                    // T11: a new header, the value bytes, `endobj`.
                     Body::Object(_) => {
                         let at = out.wrapped(id, &value()?);
                         composed.push((id, Expected::Object(parsed.clone())));
@@ -332,7 +336,7 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
     let xref = out.bytes.len();
     let mut dict = trailer(store, size)?;
     if compact {
-        // Поток xref последним телом (§7.5.8): запись о себе — тип 1.
+        // The xref stream as the last body (§7.5.8): the entry about itself is type 1.
         let mut rows = vec![pack::Row {
             kind: 0,
             field: u64::from(head),
@@ -404,7 +408,7 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
         let stream = with_length(&Dict::from_pairs(pairs)?, data.len())?;
         out.stream(ObjId::new(xref_number, 0), &stream, &data)?;
     } else {
-        // Таблица одной подсекцией `0 Size` (§7.5.4) и список свободных.
+        // A table of one subsection `0 Size` (§7.5.4) and the free list.
         out.bytes
             .extend_from_slice(format!("xref\n0 {size}\n").as_bytes());
         out.bytes
@@ -426,7 +430,7 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
             out.bytes.extend_from_slice(row.as_bytes());
         }
         out.check()?;
-        // Трейлер и `/ID` (Р6).
+        // The trailer and `/ID` (R6).
         let mut without_id = Vec::new();
         crate::write::dict(&mut without_id, &dict)?;
         let id = file_id(
@@ -474,7 +478,7 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
         object_streams: containers.len(),
     };
     let bytes = crate::bytes::Bytes::from(out.bytes);
-    // Проверка открывает выход: план и черновики до неё освобождаются (пик памяти, A8).
+    // The check opens the output: the plan and the drafts before it are freed (memory peak, A8).
     drop(plan.items);
     drop(containers);
     if options.verify {
@@ -507,8 +511,9 @@ pub(super) fn save(store: &Store, options: &SaveOptions) -> Result<Saved, Error>
     })
 }
 
-/// Словарь и данные нового `/ObjStm` (§7.5.7): пары «номер смещение» через пробел и
-/// LF (`/First` — их длина), члены через LF; при `compress` — Flate.
+/// The dictionary and data of a new `/ObjStm` (§7.5.7): the pairs 'number offset' separated by a
+/// space and an LF (`/First` is their length), the compressed objects separated by an LF; with
+/// `compress` — Flate.
 fn object_stream(container: &Container, compress: bool) -> Result<(Dict, Vec<u8>), Error> {
     let (header, body) = object_stream_data(container);
     let int = |value: usize| Object::Int(i64::try_from(value).unwrap_or(i64::MAX));
@@ -527,7 +532,7 @@ fn object_stream(container: &Container, compress: bool) -> Result<(Dict, Vec<u8>
     Ok((dict, data))
 }
 
-/// Оглавление и тело нового `/ObjStm`.
+/// The table of contents and the body of a new `/ObjStm`.
 fn object_stream_data(container: &Container) -> (Vec<u8>, Vec<u8>) {
     let mut header = Vec::new();
     let mut body = Vec::new();
@@ -543,7 +548,7 @@ fn object_stream_data(container: &Container) -> (Vec<u8>, Vec<u8>) {
     (header, body)
 }
 
-/// Распакованный размер новых `/ObjStm`.
+/// The decoded size of the new `/ObjStm`.
 fn structural(containers: &[Container], _compress: bool) -> Result<usize, Error> {
     Ok(containers
         .iter()
@@ -574,12 +579,12 @@ impl<'a> Plan<'a> {
                 }
                 match entry {
                     Entry::Direct { .. } if store.is_service(number) => {
-                        // Контейнер живых членов: устройство раскладки байтов (§7.5.7).
+                        // A container of live compressed objects: the layout of the bytes (§7.5.7).
                         plan.dropped.object_streams += 1;
                     }
                     Entry::Direct { r#gen, .. } => {
-                        // Тело с починкой тела — Т11; тело с двумя поколениями (Т2) —
-                        // тоже: заголовок выхода пишется заново (Т10).
+                        // A body with body repair is T11; a body with two generations (T2) too: the
+                        // output header is written anew (T10).
                         let fix = file.body_fix(ObjId::new(number, *r#gen)).ok().flatten();
                         let item = match fix {
                             Some(fix) => Item::Repaired(*r#gen, fix.frame),
@@ -629,8 +634,8 @@ impl<'a> Plan<'a> {
         self.file.ok_or_else(|| internal("no source"))
     }
 
-    /// Номер с поколением записи входа: так читается тело исходника, какое бы поколение
-    /// ни получило в выходе (Т10).
+    /// A number with the generation of the input entry: this is how the source body is read,
+    /// whatever generation it gets in the output (T10).
     fn source_id(&self, number: u32) -> Result<ObjId, Error> {
         match self.source()?.index().entries.get(&number) {
             Some(Entry::Direct { r#gen, .. } | Entry::ZeroOffset { r#gen }) => {
@@ -640,7 +645,7 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// Номера записываемых тел с двумя поколениями (Т2, вид `generation`).
+    /// Numbers of the written bodies with two generations (T2, the kind `generation`).
     fn two_generations(&self) -> BTreeMap<u32, (u16, u16)> {
         let Some(file) = self.file else {
             return BTreeMap::new();
@@ -652,16 +657,16 @@ impl<'a> Plan<'a> {
             .collect()
     }
 
-    /// Ссылка записывается: из трейлера или из объекта плана.
+    /// A reference is written: from the trailer or from an object of the plan.
     fn written(&self, from: Option<u32>) -> bool {
         from.is_none_or(|from| self.items.contains_key(&from))
     }
 
-    /// Р3а: номер со смещением 0, на который ссылается трейлер или объект плана, чьё
-    /// тело найдено сканом, — в план (`Raw` или Т11) и из дефектов; ссылки найденного
-    /// тела — к `referrers`, их цели-кандидаты — тем же правилом, номер — один раз. Не
-    /// найдено или нужен вид `duplicate` — номер остаётся дефектом; прочая ошибка —
-    /// наружу.
+    /// R3a: a number at offset 0 that the trailer or an object of the plan refers to, whose body
+    /// was found by the scan, goes into the plan (`Raw` or T11) and out of the defects; the
+    /// references of the found body go to `referrers`, their target candidates by the same rule, a
+    /// number once. Not found or the kind `duplicate` is needed — the number stays a defect; any
+    /// other error goes out.
     fn zeros(&mut self, referrers: &mut Referrers) -> Result<(), Error> {
         let Some(file) = self.file else {
             return Ok(());
@@ -728,9 +733,10 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
-    /// Т10: поколение выхода тела с двумя поколениями — поколение записываемых ссылок
-    /// на номер до чистки: одно из {E, H} — оно, ссылок нет — E. Ссылки на оба — при
-    /// чистке выбор после неё (обход идёт по обоим), без чистки — отказ.
+    /// T10: the output generation of a body with two generations is the generation of the written
+    /// references to the number before the cleanup: one of {E, H} — that one, no references — E.
+    /// References to both — with the cleanup the choice is after it (the walk goes through both),
+    /// without the cleanup — a refusal.
     fn choose_generations(&mut self, referrers: &Referrers, strip: bool) -> Result<(), Error> {
         for (number, (entry, header)) in self.two_generations() {
             let (by_entry, by_header) = self.referenced(referrers, number, entry, header);
@@ -750,7 +756,8 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
-    /// Есть ли записываемые ссылки на номер с поколением записи и с поколением заголовка.
+    /// Whether there are written references to the number with the generation of the entry and with
+    /// the generation of the header.
     fn referenced(
         &self,
         referrers: &Referrers,
@@ -766,9 +773,10 @@ impl<'a> Plan<'a> {
         (has(entry), has(header))
     }
 
-    /// После чистки (или вместо неё): Т10 «ссылки на оба поколения» — отказ, если
-    /// записываются обе, иначе поколение оставшихся; нечитаемое тело исходника в плане —
-    /// отказ (Р5). Правленый номер (`put`, `free`) телом исходника не пишется.
+    /// After the cleanup (or instead of it): T10 'references to both generations' — a refusal if
+    /// both are written, otherwise the generation of the remaining ones; an unreadable source body
+    /// in the plan — a refusal (R5). An edited number (`put`, `free`) is not written by the source
+    /// body.
     fn after_strip(&mut self, referrers: &Referrers) -> Result<(), Error> {
         let Some(file) = self.file else {
             return Ok(());
@@ -811,14 +819,14 @@ impl<'a> Plan<'a> {
             .map(|item| ObjId::new(number, item.r#gen()))
     }
 
-    /// Убрать номер из выхода: свободная запись с поколением +1.
+    /// Remove a number from the output: a free entry with generation +1.
     fn drop_item(&mut self, number: u32) {
         self.items.remove(&number);
     }
 
-    /// Словарь линеаризации и hint-потоки (Р4; F.3.3, F.3.6, табл. F.1, F.2). Проход по
-    /// ссылкам — один, общий с Р8, только если есть кандидаты или дефектные номера; его
-    /// итог — ссылки на кандидатов и дефектные номера.
+    /// The linearization dictionary and the hint streams (R4; F.3.3, F.3.6, Tables F.1, F.2). The
+    /// reference walk is one, shared with R8, only if there are candidates or defective numbers;
+    /// its result is the references to the candidates and the defective numbers.
     fn linearization(&mut self, warnings: &mut Vec<Warning>) -> Result<Referrers, Error> {
         let mut dict = None;
         let mut hints: Vec<(ObjId, bool)> = Vec::new();
@@ -838,7 +846,7 @@ impl<'a> Plan<'a> {
         interesting.extend(candidates.iter().copied());
         let referrers = self.references(&interesting)?;
         self.targets = interesting;
-        // Внешняя ссылка — из трейлера или из записываемого объекта вне кандидатов.
+        // An outer reference is from the trailer or from a written object outside the candidates.
         let external = |target: u32| -> Option<Option<u32>> {
             referrers.get(&target).and_then(|refs| {
                 refs.iter()
@@ -902,9 +910,9 @@ impl<'a> Plan<'a> {
         Ok(referrers)
     }
 
-    /// Р8: ссылка из трейлера или записываемого объекта на номер, не живой из-за
-    /// дефекта, — отказ: в выходе она стала бы ссылкой на свободный номер (молчаливая
-    /// починка).
+    /// R8: a reference from the trailer or a written object to a number that is not live because of
+    /// a defect is a refusal: in the output it would become a reference to a free number (a silent
+    /// repair).
     fn defective_references(&self, referrers: &Referrers) -> Result<(), Error> {
         for &number in &self.defects {
             let Some(refs) = referrers.get(&number) else {
@@ -927,10 +935,10 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
-    /// Кандидаты линеаризации: словарь — живое прямое тело с наименьшим смещением в
-    /// первых 1 024 байтах со словарём `/Linearized`; hint-потоки — живые прямые потоки
-    /// ровно на смещениях `/H`; их косвенный `/Length` внутри диапазона `/H`. Правленое
-    /// пользователем — не кандидат.
+    /// Linearization candidates: the dictionary is the live direct body with the smallest offset in
+    /// the first 1 024 bytes with a `/Linearized` dictionary; the hint streams are live direct
+    /// streams exactly at the offsets of `/H`; their indirect `/Length` is inside the range of
+    /// `/H`. One edited by the user is not a candidate.
     fn candidates(
         &self,
         file: &File,
@@ -954,8 +962,8 @@ impl<'a> Plan<'a> {
         else {
             return;
         };
-        // Тело с починкой тела — тоже нетронутое: до `choose_generations` его поколение —
-        // поколение записи входа.
+        // A body with body repair is also untouched: before `choose_generations` its generation is
+        // the generation of the input entry.
         let untouched = |id: ObjId| {
             matches!(self.items.get(&id.num),
                 Some(Item::Raw(r#gen) | Item::Repaired(r#gen, _)) if *r#gen == id.r#gen)
@@ -1022,8 +1030,9 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// Ссылки на номера `targets` из трейлера выхода (`None`) и записываемых объектов:
-    /// цель → (ссылка, откуда). Объекты с ошибкой `get` пропускаются: их ссылок не видно.
+    /// References to the numbers `targets` from the output trailer (`None`) and the written
+    /// objects: target → (reference, from where). Objects with a `get` error are skipped: their
+    /// references are not visible.
     fn references(&self, targets: &BTreeSet<u32>) -> Result<Referrers, Error> {
         let mut found = Referrers::new();
         let mut note = |from: Option<u32>, value: &Object| {
@@ -1057,7 +1066,7 @@ impl<'a> Plan<'a> {
         Ok(found)
     }
 
-    /// `strip_unreachable` (Р10): недостижимое не пишется.
+    /// `strip_unreachable` (R10): what is unreachable is not written.
     fn strip(&mut self) -> Result<(), Error> {
         let (reached, _) = self.reachable()?;
         let unreachable: Vec<u32> = self
@@ -1073,10 +1082,10 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
-    /// Достижимые номера (Р10): обход в ширину от ссылок трейлера выхода; достижимый
-    /// объект с ошибкой `get` — отказ. Номер встаёт в очередь один раз: очередь не
-    /// длиннее числа объектов, сколько бы ссылок ни было. Итог — достигнутые номера и
-    /// наибольшая длина очереди.
+    /// Reachable numbers (R10): a breadth-first walk from the references of the output trailer; a
+    /// reachable object with a `get` error is a refusal. A number enters the queue once: the queue
+    /// is no longer than the number of objects, however many references there are. The result is
+    /// the reached numbers and the greatest queue length.
     pub(super) fn reachable(&self) -> Result<(BTreeSet<u32>, usize), Error> {
         let mut queue = VecDeque::new();
         let mut queued = BTreeSet::new();
@@ -1096,7 +1105,7 @@ impl<'a> Plan<'a> {
                         .file
                         .is_some_and(|file| file.unreadable().any(|u| u == id)) =>
                 {
-                    // Нечитаемое тело перестройки (Р5): дефект входа, а не правки.
+                    // An unreadable rebuild body (R5): a defect of the input, not of the edits.
                     return Err(repaired_refusal(format!(
                         "reachable object body {} {} is unreadable: {}",
                         id.num, id.r#gen, error.message
@@ -1124,9 +1133,9 @@ impl<'a> Plan<'a> {
         Ok((reached, peak))
     }
 
-    /// В очередь обхода — ссылка на записываемый объект, если номера там ещё не было.
+    /// Into the walk queue — a reference to a written object, if the number was not there yet.
     fn enqueue(&self, id: ObjId, queued: &mut BTreeSet<u32>, queue: &mut VecDeque<ObjId>) {
-        // Т10: на номер ссылаются оба поколения — обход идёт по обоим.
+        // T10: both generations refer to the number — the walk goes through both.
         let both = self.both.contains(&id.num)
             && self
                 .file
@@ -1137,11 +1146,11 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// Члены новых `/ObjStm` (Р7): не потоки, поколение 0, не одна ссылка, `get` без
-    /// ошибки; по возрастанию номера, не больше 100 в контейнере. Сумма распакованных
-    /// `/ObjStm` с запасом на поток xref — не больше `structural`: объект, с которым она
-    /// превысила бы предел, и все следующие остаются прямыми. Член исходного `/ObjStm` с
-    /// ошибкой `get` — отказ (Р8).
+    /// Compressed objects of the new `/ObjStm` (R7): not streams, generation 0, not a single
+    /// reference, `get` without an error; by ascending number, at most 100 per container. The sum
+    /// of the decoded `/ObjStm` with a reserve for the xref stream is at most `structural`: the
+    /// object with which it would exceed the limit, and all the following ones, stay direct. A
+    /// compressed object of a source `/ObjStm` with a `get` error is a refusal (R8).
     fn pack(&self, size: u32) -> Result<Vec<Container>, Error> {
         let rows = (size as usize)
             .saturating_add(self.items.len() / MEMBERS + 2)
@@ -1160,7 +1169,8 @@ impl<'a> Plan<'a> {
             let member = match item {
                 Item::Raw(0) | Item::Repaired(0, _) => {
                     let file = self.source()?;
-                    // Т11: не поток с починкой тела — членом, как нетронутое.
+                    // T11: not a stream with body repair — as a compressed object, like the
+                    // untouched one.
                     let source = self.source_id(number)?;
                     match file.get(source) {
                         Ok(Some(parsed)) if packable(&parsed.body) => file
@@ -1196,7 +1206,7 @@ impl<'a> Plan<'a> {
             let Some((bytes, parsed)) = member else {
                 continue;
             };
-            // Пара «номер смещение» с разделителем, байты и LF.
+            // A pair 'number offset' with a separator, the bytes and an LF.
             let cost = bytes.len() + 1 + 24;
             if full || used + cost > budget {
                 full = true;
@@ -1223,8 +1233,8 @@ impl<'a> Plan<'a> {
         Ok(containers)
     }
 
-    /// Нетронутые потоки, чей косвенный `/Length` изменён, освобождён или не
-    /// записывается, — словарь заново с прямым `/Length` (Р4).
+    /// Untouched streams whose indirect `/Length` is changed, freed or not written — the dictionary
+    /// anew with a direct `/Length` (R4).
     fn relength(&mut self) {
         let Some(file) = self.file else {
             return;
@@ -1242,7 +1252,8 @@ impl<'a> Plan<'a> {
                     let target = file.length_ref(ObjId::new(number, *r#gen))?;
                     (!kept(target)).then_some(number)
                 }
-                // Т11: косвенный `/Length`, который в выход не идёт, — словарь заново.
+                // T11: an indirect `/Length` that does not go into the output — the dictionary
+                // anew.
                 Item::Repaired(_, false) => {
                     let target = file.length_ref(self.source_id(number).ok()?)?;
                     (!kept(target)).then_some(number)
@@ -1260,9 +1271,8 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// Свободные записи `[1, size)` и их поколения (Р4): свободный в исходнике — его
-    /// поколение; был живым или служебным и не записан, освобождён — +1 (не выше 65 535);
-    /// не встречался — 0.
+    /// Free entries `[1, size)` and their generations (R4): free in the source — its generation;
+    /// was live or service and is not written, freed — +1 (not above 65 535); not met — 0.
     fn free_entries(&self, size: u32, live: &impl Fn(u32) -> bool) -> BTreeMap<u32, u16> {
         let mut free = BTreeMap::new();
         for number in 1..size {
@@ -1289,20 +1299,20 @@ impl<'a> Plan<'a> {
     }
 }
 
-/// Т10: записываются ссылки на оба поколения тела — одна стала бы ссылкой на
-/// неопределённый объект.
+/// T10: references to both generations of a body are written — one would become a reference to an
+/// undefined object.
 fn both_generations(number: u32, entry: u16, header: u16) -> Error {
     repaired_refusal(format!(
         "object {number} is referenced with both body generations, {entry} and {header}, while only one is in use in the output"
     ))
 }
 
-/// Значение можно положить в `/ObjStm` (§7.5.7): не поток и не одна ссылка.
+/// A value can be put into an `/ObjStm` (§7.5.7): not a stream and not a single reference.
 fn packable(body: &Body) -> bool {
     matches!(body, Body::Object(object) if !matches!(object, Object::Ref(_)))
 }
 
-/// Все ссылки значения, без рекурсии.
+/// All references of a value, without recursion.
 pub(crate) fn visit_refs(value: &Object, visit: &mut impl FnMut(ObjId)) {
     let mut stack = vec![value];
     while let Some(value) = stack.pop() {

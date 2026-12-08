@@ -1,6 +1,6 @@
-//! З1 (бриф S1-17, шаг 1): своя сборка против Homebrew libopenjp2 на этой машине.
-//! Обвязка `docs/tasks/S1-17/method/jpx_ref.c` собирается системным `cc` во
-//! временной папке. Только macOS с Homebrew; `PDFE_GSREF_SKIP=1` — пропуск.
+//! Z1 (brief S1-17, step 1): our own build against Homebrew libopenjp2 on this machine. The harness
+//! `docs/tasks/S1-17/method/jpx_ref.c` is built by the system `cc` in a temporary folder. macOS
+//! with Homebrew only; `PDFE_GSREF_SKIP=1` skips.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,17 +9,17 @@ use super::{decode_fixture, describe, fixture_files, fixtures};
 
 pub(crate) fn homebrew_ready(test: &str) -> bool {
     if !cfg!(target_os = "macos") {
-        eprintln!("{test}: пропуск — Homebrew libopenjp2 есть только на macOS");
+        eprintln!("{test}: skipped — Homebrew libopenjp2 exists only on macOS");
         return false;
     }
     if std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1") {
-        eprintln!("{test}: пропуск — PDFE_GSREF_SKIP=1");
+        eprintln!("{test}: skipped — PDFE_GSREF_SKIP=1");
         return false;
     }
     true
 }
 
-/// Собрать обвязку; итог — путь к программе.
+/// Build the harness; the result is the path to the program.
 pub(crate) fn harness(tag: &str) -> PathBuf {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/tasks/S1-17/method/jpx_ref.c");
@@ -33,7 +33,7 @@ pub(crate) fn harness(tag: &str) -> PathBuf {
         .arg(&out)
         .status()
         .unwrap();
-    assert!(status.success(), "сборка {}", source.display());
+    assert!(status.success(), "build {}", source.display());
     out
 }
 
@@ -59,7 +59,7 @@ fn fixtures_match_installed_homebrew() {
             let fields: Vec<&str> = line.split('\t').collect();
             let cs: i32 = fields[1].parse().unwrap();
             let ours = describe(name, &decoded, cs, &[]);
-            // Профиль ICC сверяет boxes.rs; здесь — компоненты и отсчёты.
+            // The ICC profile is compared by boxes.rs; here the components and samples.
             let tail = |s: &str| s.split('\t').skip(4).collect::<Vec<_>>().join("\t");
             assert_eq!(tail(&ours), tail(line), "{name}, raw {raw}");
         }

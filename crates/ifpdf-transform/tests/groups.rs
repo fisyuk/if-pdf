@@ -1,7 +1,7 @@
-//! S1-52 П1в, шаг 1: группы (бриф П1в, пп. 1–2) — какая группа действует (страница при любом
-//! `/I`, форма — с `/I true`, вне масок; пространство — `/CS`, без него `/ColorSpace`),
-//! `blend: None` — `transform.group_space` с местом, `Keep` — словарь группы прежний, Т6 (а) —
-//! перевод под ближайшей CIE-группой модели ≠ P.
+//! S1-52 P1v, step 1: groups (brief P1v, items 1–2) — which group is in effect (the page at any
+//! `/I`, a form — with `/I true`, outside masks; the space — `/CS`, without it `/ColorSpace`),
+//! `blend: None` — `transform.group_space` with a place, `Keep` — the group dictionary is the old
+//! one, T6 (a) — conversion under the nearest CIE group of the model ≠ P.
 use std::sync::Arc;
 
 use ifpdf_model::{Bytes, Document, Limits as OpenLimits, SaveOptions};
@@ -44,8 +44,8 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     .concat()
 }
 
-/// Одна страница: 1 — каталог, 2 — страницы, 3 — страница (`page` — лишние ключи), 4 —
-/// содержимое, `rest` — с объекта 5.
+/// One page: 1 — catalog, 2 — pages, 3 — page (`page` — extra keys), 4 —
+/// content, `rest` — from object 5.
 fn one(page: &str, content: &[u8], rest: Vec<Vec<u8>>) -> Document {
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -66,7 +66,7 @@ fn saved(doc: &Document) -> Vec<u8> {
         .to_vec()
 }
 
-/// Форма 5 с группой `group` и содержимым `content`.
+/// Form 5 with the group `group` and the content `content`.
 fn form(group: &str, content: &[u8]) -> Vec<u8> {
     stream(
         &format!(
@@ -76,12 +76,13 @@ fn form(group: &str, content: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Профиль `rel` объектом с `/N n`.
+/// A profile `rel` as an object with `/N n`.
 fn icc(rel: &str, n: u8) -> Vec<u8> {
     stream(&format!("/N {n}"), &profile(rel))
 }
 
-/// `run` отказывает кодом `code` со словом `kind` и местом со словом `place`; документ прежний.
+/// `run` refuses with the code `code` with the word `kind` and a place with the word `place`; the
+/// document is the old one.
 fn refused(name: &str, mut doc: Document, plan: &Plan, code: &str, kind: &str, place: &str) {
     let before = saved(&doc);
     let error = run(&mut doc, plan, &Limits::default()).expect_err(name);
@@ -91,10 +92,10 @@ fn refused(name: &str, mut doc: Document, plan: &Plan, code: &str, kind: &str, p
         error.places.iter().any(|p| p.contains(place)),
         "{name}: {error}"
     );
-    assert_eq!(saved(&doc), before, "{name}: документ изменён");
+    assert_eq!(saved(&doc), before, "{name}: the document is changed");
 }
 
-/// `run` проходит; словарь `/Group` страницы и объект формы 5 (если есть) — прежние.
+/// `run` passes; the page's `/Group` dictionary and the object of form 5 (if any) are the old ones.
 fn passed(name: &str, mut doc: Document, plan: &Plan) -> Document {
     let group = |doc: &Document| {
         let page = doc.page(1).expect("page").expect("page");
@@ -108,9 +109,9 @@ fn passed(name: &str, mut doc: Document, plan: &Plan) -> Document {
     };
     let (g, f) = (group(&doc), form(&doc));
     run(&mut doc, plan, &Limits::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
-    assert_eq!(group(&doc), g, "{name}: /Group страницы");
+    assert_eq!(group(&doc), g, "{name}: /Group of the page");
     if !name.contains("translated form") {
-        assert_eq!(form(&doc), f, "{name}: объект 5");
+        assert_eq!(form(&doc), f, "{name}: object 5");
     }
     doc
 }
@@ -141,7 +142,7 @@ fn none_refuses_acting_groups_only() {
         "group /CS",
         "page 1",
     );
-    // Группа страницы действует и без `/I` (табл. 145).
+    // The page group acts without `/I` too (Table 145).
     refused(
         "page /I false",
         one(
@@ -167,7 +168,7 @@ fn none_refuses_acting_groups_only() {
         "group /CS",
         "obj 5 0",
     );
-    // Группа формы без `/I true` наследует пространство (§11.7.2).
+    // The group of a form without `/I true` inherits the space (§11.7.2).
     passed(
         "form without /I",
         one(
@@ -191,7 +192,7 @@ fn none_refuses_acting_groups_only() {
         ),
         &none,
     );
-    // Группа мягкой маски — вне правил П1в (Т6).
+    // A soft mask group is outside the P1v rules (T6).
     passed(
         "soft mask group",
         one(
@@ -201,13 +202,13 @@ fn none_refuses_acting_groups_only() {
         ),
         &none,
     );
-    // Изолированная группа формы, вызванной из формы маски, — тоже внутри маски (Т6).
+    // An isolated group of a form called from a mask form is inside the mask too (T6).
     let doc = passed("group inside soft mask", mask_calls_group_form(), &none);
     assert_eq!(body(&doc, 6), ("DeviceRGB".to_string(), false));
 }
 
-/// Мягкая маска с формой 5 (группа `/CS /DeviceRGB`), которая вызывает форму 6 с
-/// изолированной группой `/CS /DeviceRGB`.
+/// A soft mask with form 5 (group `/CS /DeviceRGB`) that calls form 6 with an
+/// isolated group `/CS /DeviceRGB`.
 fn mask_calls_group_form() -> Document {
     one(
         "/Resources << /ExtGState << /G0 << /SMask << /S /Luminosity /G 5 0 R >> >> >> >>",
@@ -282,7 +283,7 @@ fn keep_leaves_group_and_translates_content() {
     .expect("ops");
     assert!(
         ops.iter().any(|op| op.name == b"k") && !ops.iter().any(|op| op.name == b"rg"),
-        "содержимое не переведено"
+        "the content is not converted"
     );
     passed(
         "keep isolated translated form ICC sRGB",
@@ -310,7 +311,7 @@ fn keep_refuses_translation_under_cie_group_other_than_destination() {
         "Keep: CIE group",
         "obj 4 0",
     );
-    // Device-группа формы цепочку не прерывает (§11.7.2, «nearest such ancestor»).
+    // A Device group of a form does not interrupt the chain (§11.7.2, 'nearest such ancestor').
     refused(
         "DeviceCMYK form under ICC PSO page",
         one(
@@ -323,7 +324,7 @@ fn keep_refuses_translation_under_cie_group_other_than_destination() {
         "Keep: CIE group",
         "obj 5 0",
     );
-    // Неизолированная форма с `/CS` PSO — без пространства: отказа нет.
+    // A non-isolated form with a PSO `/CS` — without a space: no refusal.
     passed(
         "translated form without /I under PSO /CS",
         one(
@@ -333,7 +334,7 @@ fn keep_refuses_translation_under_cie_group_other_than_destination() {
         ),
         &keep,
     );
-    // Группа = P — перевод разрешён.
+    // Group = P — conversion is allowed.
     passed(
         "translated form page ICC = P",
         one(
@@ -343,7 +344,7 @@ fn keep_refuses_translation_under_cie_group_other_than_destination() {
         ),
         &keep,
     );
-    // Серый: CalGray и ICC-серое ≠ P.
+    // Gray: CalGray and ICC gray ≠ P.
     let gray = plan(Model::Gray, Some(Blend::Keep));
     refused(
         "gray CalGray page",
@@ -359,8 +360,8 @@ fn keep_refuses_translation_under_cie_group_other_than_destination() {
     );
 }
 
-/// Пространство словаря группы: имя `/CS` (`ref` — значение `/Group` ссылка) и наличие
-/// `/ColorSpace`.
+/// The space of a group dictionary: the `/CS` name (`ref` — the `/Group` value is a reference) and
+/// the presence of `/ColorSpace`.
 fn cs(group: Option<&ifpdf_model::Object>) -> (String, bool) {
     match group {
         Some(ifpdf_model::Object::Dict(d)) => (
@@ -375,13 +376,13 @@ fn cs(group: Option<&ifpdf_model::Object>) -> (String, bool) {
     }
 }
 
-/// `/Group` страницы.
+/// The page's `/Group`.
 fn page_group(doc: &Document) -> (String, bool) {
     let page = doc.page(1).expect("page").expect("page");
     cs(page.dict().get(b"Group"))
 }
 
-/// Словарь группы объекта `num`: сам объект или `/Group` потока.
+/// The group dictionary of the object `num`: the object itself or the stream's `/Group`.
 fn body(doc: &Document, num: u32) -> (String, bool) {
     let parsed = doc
         .get(ifpdf_model::ObjId { num, r#gen: 0 })
@@ -394,7 +395,7 @@ fn body(doc: &Document, num: u32) -> (String, bool) {
     }
 }
 
-/// Имена операторов потока `num`.
+/// The operator names of the stream `num`.
 fn names(doc: &Document, num: u32) -> Vec<Vec<u8>> {
     ifpdf_content::edit::operators(
         doc,
@@ -406,9 +407,10 @@ fn names(doc: &Document, num: u32) -> Vec<Vec<u8>> {
     .collect()
 }
 
-/// П1в, п. 2: `Replace` пишет `/CS` имени Device модели у групп ≠ этому имени (и у формы без
-/// `/I`, и у ICC = P), снимает `/ColorSpace` без `/CS`; прямой `/Group` — в словаре
-/// держателя, косвенный — на месте; группа с именем Device модели не трогается.
+/// P1v, item 2: `Replace` writes `/CS` with the model's Device name for groups ≠ that name (also
+/// for a form without `/I`, and for ICC = P), removes `/ColorSpace` without `/CS`; a direct
+/// `/Group` — in the holder's dictionary, an indirect one — in place; a group with the model's
+/// Device name is not touched.
 #[test]
 fn replace_writes_device_name() {
     let replace = plan(Model::Cmyk, Some(Blend::Replace));
@@ -431,9 +433,12 @@ fn replace_writes_device_name() {
             "{name}"
         );
         assert_eq!(report.groups.replaced, 1, "{name}");
-        assert!(names(&doc, 4).contains(&b"k".to_vec()), "{name}: перевод");
+        assert!(
+            names(&doc, 4).contains(&b"k".to_vec()),
+            "{name}: conversion"
+        );
     }
-    // Имя Device модели — словарь прежний.
+    // The model's Device name — the dictionary is the old one.
     let doc = passed(
         "replace DeviceCMYK page",
         one(
@@ -444,7 +449,7 @@ fn replace_writes_device_name() {
         &replace,
     );
     assert!(names(&doc, 4).contains(&b"k".to_vec()));
-    // Косвенный `/Group` — на месте; ссылка страницы прежняя.
+    // An indirect `/Group` — in place; the page's reference is the old one.
     let mut doc = one(
         "/Group 5 0 R",
         RGB_FILL,
@@ -453,7 +458,8 @@ fn replace_writes_device_name() {
     run(&mut doc, &replace, &Limits::default()).expect("indirect");
     assert_eq!(page_group(&doc).0, "ref");
     assert_eq!(body(&doc, 5), ("DeviceCMYK".to_string(), false));
-    // Форма без `/I` — `/CS` правится (видимое прежнее, бриф П1в, п. 1); серый — `/DeviceGray`.
+    // A form without `/I` — `/CS` is edited (the visible one is the old one, brief P1v, item 1);
+    // gray — `/DeviceGray`.
     for (model, device) in [(Model::Cmyk, "DeviceCMYK"), (Model::Gray, "DeviceGray")] {
         let mut doc = one(
             "/Resources << /XObject << /F 5 0 R >> >>",
@@ -468,7 +474,7 @@ fn replace_writes_device_name() {
         .expect("form");
         assert_eq!(body(&doc, 5), (device.to_string(), false));
     }
-    // Группы маски и формы, вызванной из маски, — байт в байт (Т6).
+    // Groups of a mask and of a form called from a mask — byte for byte (T6).
     let mut doc = mask_calls_group_form();
     let object = |doc: &Document, num: u32| {
         doc.get(ifpdf_model::ObjId { num, r#gen: 0 })
@@ -481,7 +487,7 @@ fn replace_writes_device_name() {
     assert_eq!((object(&doc, 5), object(&doc, 6)), (f5, f6));
 }
 
-/// Copy on write (П1д, decision 3): `run` passes, and the objects `kept` (masks,
+/// Copy on write (P1d, decision 3): `run` passes, and the objects `kept` (masks,
 /// `KeepContent` regions, the originals) stay untouched in the change layer, so they are
 /// written byte for byte.
 fn copied(name: &str, mut doc: Document, plan: &Plan, kept: &[u32]) -> (Document, Report) {
@@ -516,9 +522,9 @@ fn reference(num: u32) -> Option<ifpdf_model::Object> {
     }))
 }
 
-/// П1в, п. 2 and П1д, decision 3: a group dictionary or a form with a direct `/Group` that
-/// `Replace` edits and a soft mask reaches is copied for the page (three cases); the mask
-/// keeps the original.
+/// P1v, item 2 and P1d, decision 3: a group dictionary or a form with a direct `/Group` that
+/// `Replace` edits and a soft mask reaches is copied for the page (three cases); the mask keeps the
+/// original.
 #[test]
 fn replace_copies_group_shared_with_soft_mask() {
     let replace = plan(Model::Cmyk, Some(Blend::Replace));
@@ -592,7 +598,7 @@ fn replace_copies_group_shared_with_soft_mask() {
     assert_eq!(report.copies, 1);
 }
 
-/// П1д, decision 3: a `cs /CS0` resource dictionary shared by a mask and the page is copied
+/// P1d, decision 3: a `cs /CS0` resource dictionary shared by a mask and the page is copied
 /// for the page; a chain under a shared form is copied up to the unshared holder (the
 /// page); a `/Contents` part a mask also draws is a shared region root: `transform.context`.
 #[test]
@@ -685,12 +691,12 @@ fn copies_along_references() {
     );
 }
 
-/// П1в, п. 2: `KeepContent` — группа ≠ цели и всё внутри не переводятся, вне её — перевод;
-/// группа = цели — содержимое переводится.
+/// P1v, item 2: `KeepContent` — a group ≠ the target and everything inside it are not converted,
+/// outside it — conversion; a group = the target — the content is converted.
 #[test]
 fn keep_content_leaves_area() {
     let keep = plan(Model::Cmyk, Some(Blend::KeepContent));
-    // Группа страницы ≠ цели: страница прежняя байт в байт.
+    // A page group ≠ the target: the page is the old one byte for byte.
     let mut doc = one(
         "/Group << /S /Transparency /CS /DeviceRGB >>",
         RGB_FILL,
@@ -698,10 +704,10 @@ fn keep_content_leaves_area() {
     );
     let before = saved(&doc);
     let report = run(&mut doc, &keep, &Limits::default()).expect("page area");
-    assert_eq!(saved(&doc), before, "страница в области изменена");
+    assert_eq!(saved(&doc), before, "the page in the scope is changed");
     assert_eq!(report.groups.keep_content, 1);
     assert_eq!(report.groups.keep_content_paints, 1);
-    // Изолированная форма ≠ цели — прежняя, страница вне неё — переведена.
+    // An isolated form ≠ the target — the old one, the page outside it — converted.
     let page = "/Resources << /XObject << /F 5 0 R >> >>";
     let content = [RGB_FILL, b" /F Do"].concat();
     let doc = passed(
@@ -715,9 +721,9 @@ fn keep_content_leaves_area() {
     );
     assert!(
         names(&doc, 4).contains(&b"k".to_vec()),
-        "страница вне области"
+        "the page outside the scope"
     );
-    // Группа = цели (DeviceCMYK) — не область: форма переведена.
+    // A group = the target (DeviceCMYK) — not a region: the form is converted.
     let mut doc = one(
         page,
         b"/F Do",
@@ -726,13 +732,13 @@ fn keep_content_leaves_area() {
     run(&mut doc, &keep, &Limits::default()).expect("target group");
     assert!(
         names(&doc, 5).contains(&b"k".to_vec()),
-        "форма в группе цели"
+        "the form in the target group"
     );
 }
 
-/// П1в, п. 2 and П1д, decision 3: a stream converted outside a `KeepContent` region and
+/// P1v, item 2 and P1d, decision 3: a stream converted outside a `KeepContent` region and
 /// drawn in it is copied for the page; a paint in the region with the caller's colour
-/// (Т6 (г)) is refused.
+/// (T6 (g)) is refused.
 #[test]
 fn keep_content_copies_shared_and_refuses_inherited() {
     let keep = plan(Model::Cmyk, Some(Blend::KeepContent));
@@ -758,7 +764,7 @@ fn keep_content_copies_shared_and_refuses_inherited() {
     assert!(names(&doc, 7).contains(&b"k".to_vec()), "copy converted");
     assert!(names(&doc, 6).contains(&b"rg".to_vec()), "region keeps 6");
     assert_eq!(report.copies, 1);
-    // Цвет установлен вызывающим до `Do`, форма им рисует.
+    // The colour is set by the caller before `Do`, the form paints with it.
     refused(
         "inherited color",
         one(
@@ -771,7 +777,7 @@ fn keep_content_copies_shared_and_refuses_inherited() {
         "KeepContent group inherits caller's color",
         "obj 5 0",
     );
-    // Своя установка в области — не наследование.
+    // Its own setting in the region — not inheritance.
     passed(
         "own color in area",
         one(
@@ -783,10 +789,11 @@ fn keep_content_copies_shared_and_refuses_inherited() {
     );
 }
 
-/// П1в, п. 1 (табл. 145): Device-пространство группы под переводимым `/Default*` своего
-/// семейства и `/CS`, записанный `Replace` под `/Default*` модели ≠ P, — отказ; та же группа
-/// под записью модели = P (Т2: запись остаётся) — нет. `/CS` группы — сам использование
-/// записи: `ifpdf-content` читает его через `/Default*`, и Т2 запись переводит.
+/// P1v, item 1 (Table 145): the Device space of a group under a convertible `/Default*` of its
+/// family, and the `/CS` written by `Replace` under a `/Default*` of the model ≠ P, — a refusal;
+/// the same group under the model's entry = P (T2: the entry stays) — not. The group's `/CS` is
+/// itself a use of the entry: `ifpdf-content` reads it through `/Default*`, and T2 converts the
+/// entry.
 #[test]
 fn group_space_under_default() {
     let keep = plan(Model::Cmyk, Some(Blend::Keep));
@@ -835,7 +842,7 @@ fn group_space_under_default() {
     let mut doc = under(P);
     run(&mut doc, &replace, &Limits::default()).expect("DefaultCMYK = P");
     assert_eq!(page_group(&doc), ("DeviceCMYK".to_string(), false));
-    // Серый: `/DeviceGray`, записанный `Replace`, под `/DefaultGray` ≠ P — отказ; = P — нет.
+    // Gray: `/DeviceGray` written by `Replace` under `/DefaultGray` ≠ P — a refusal; = P — not.
     let gray = plan(Model::Gray, Some(Blend::Replace));
     let under = |profile_rel: &str| {
         one(
@@ -855,7 +862,7 @@ fn group_space_under_default() {
     let mut doc = under(SGREY);
     run(&mut doc, &gray, &Limits::default()).expect("DefaultGray = P");
     assert_eq!(page_group(&doc), ("DeviceGray".to_string(), false));
-    // Неизолированная форма: её `/CS` не действует (табл. 145) — правила `/Default*` нет.
+    // A non-isolated form: its `/CS` does not act (Table 145) — there is no `/Default*` rule.
     for blend in [Blend::Keep, Blend::Replace] {
         let mut doc = one(
             "/Resources << /XObject << /F 5 0 R >> /ColorSpace << /DefaultRGB [/ICCBased 6 0 R] >> >>",
@@ -871,9 +878,9 @@ fn group_space_under_default() {
     }
 }
 
-/// П1в, п. 2 (Т13): нетронутый DeviceCMYK под `OP true` и `OPM 1` в группе, которую
-/// `Replace` делает DeviceCMYK, — `grpopm`; под CIE-группой CMYK ≠ P — `grpdev`; группа
-/// DeviceCMYK — ни того, ни другого.
+/// P1v, item 2 (T13): an untouched DeviceCMYK under `OP true` and `OPM 1` in a group that
+/// `Replace` makes DeviceCMYK — `grpopm`; under a CIE group of CMYK ≠ P — `grpdev`; a DeviceCMYK
+/// group — neither.
 #[test]
 fn replace_reports_grpopm_and_grpdev() {
     let replace = plan(Model::Cmyk, Some(Blend::Replace));
@@ -896,9 +903,9 @@ fn replace_reports_grpopm_and_grpdev() {
     assert!(report.groups.opm_places.is_empty() && report.groups.dev_places.is_empty());
 }
 
-/// П1в, п. 3: форма без вызова (`lexical.rs`) с `/Group` — по значению `blend`, как у
-/// прохода: `None` — отказ, `Replace` — `/CS`, `KeepContent` — форма прежняя, `Keep` —
-/// Т6 (а) по цепочке групп обхода.
+/// P1v, item 3: a form without a call (`lexical.rs`) with `/Group` — by the value of `blend`, as in
+/// the pass: `None` — a refusal, `Replace` — `/CS`, `KeepContent` — the form is the old one, `Keep`
+/// — T6 (a) along the chain of walk groups.
 #[test]
 fn uncalled_form_group_by_blend() {
     let unused = |group: &str| {
@@ -925,7 +932,7 @@ fn uncalled_form_group_by_blend() {
     )
     .expect("uncalled Replace");
     assert_eq!(body(&doc, 5), ("DeviceCMYK".to_string(), false));
-    assert!(names(&doc, 5).contains(&b"k".to_vec()), "перевод формы");
+    assert!(names(&doc, 5).contains(&b"k".to_vec()), "form conversion");
     let mut doc = unused(rgb);
     let report = run(
         &mut doc,
@@ -933,7 +940,10 @@ fn uncalled_form_group_by_blend() {
         &Limits::default(),
     )
     .expect("uncalled KeepContent");
-    assert!(names(&doc, 5).contains(&b"rg".to_vec()), "форма в области");
+    assert!(
+        names(&doc, 5).contains(&b"rg".to_vec()),
+        "the form in the scope"
+    );
     assert_eq!(report.groups.keep_content, 1);
     refused(
         "uncalled Keep under PSO",
@@ -943,7 +953,7 @@ fn uncalled_form_group_by_blend() {
         "Keep: CIE group",
         "obj 5 0",
     );
-    // Без `/I` — без пространства (бриф П1в, п. 1): `Keep` переводит.
+    // Without `/I` — without a space (brief P1v, item 1): `Keep` converts.
     let mut doc = unused("/CS [/ICCBased 6 0 R]");
     run(
         &mut doc,
@@ -954,8 +964,9 @@ fn uncalled_form_group_by_blend() {
     assert!(names(&doc, 5).contains(&b"k".to_vec()));
 }
 
-/// П1в, п. 1 (табл. 145): вид аннотации рисуется в пространстве группы страницы — область
-/// `KeepContent` группы страницы его включает; при группе = цели вид переводится.
+/// P1v, item 1 (Table 145): an annotation appearance is painted in the space of the page group —
+/// the `KeepContent` region of the page group includes it; with a group = the target the appearance
+/// is converted.
 #[test]
 fn keep_content_page_area_includes_annotation_appearance() {
     let keep = plan(Model::Cmyk, Some(Blend::KeepContent));
@@ -972,15 +983,21 @@ fn keep_content_page_area_includes_annotation_appearance() {
     };
     let mut doc = annotated("/DeviceRGB");
     run(&mut doc, &keep, &Limits::default()).expect("page area");
-    assert!(names(&doc, 6).contains(&b"rg".to_vec()), "вид в области");
+    assert!(
+        names(&doc, 6).contains(&b"rg".to_vec()),
+        "the appearance in the scope"
+    );
     let mut doc = annotated("/DeviceCMYK");
     run(&mut doc, &keep, &Limits::default()).expect("target page group");
-    assert!(names(&doc, 6).contains(&b"k".to_vec()), "вид вне области");
+    assert!(
+        names(&doc, 6).contains(&b"k".to_vec()),
+        "the appearance outside the scope"
+    );
 }
 
-/// П1в, п. 1 (табл. 145): вид аннотации DeviceRGB под группой страницы ICC CMYK ≠ P —
-/// `Keep` отказывает (перевод под CIE-группой ≠ цели), `KeepContent` оставляет вид байт в
-/// байт (область группы страницы), `Replace` переводит.
+/// P1v, item 1 (Table 145): a DeviceRGB annotation appearance under an ICC CMYK page group ≠ P —
+/// `Keep` refuses (conversion under a CIE group ≠ the target), `KeepContent` leaves the appearance
+/// byte for byte (the page group's region), `Replace` converts.
 #[test]
 fn annotation_appearance_under_cie_page_group() {
     let annotated = || {
@@ -1017,7 +1034,11 @@ fn annotation_appearance_under_cie_page_group() {
         &Limits::default(),
     )
     .expect("KeepContent");
-    assert_eq!(appearance(&doc), before, "KeepContent: вид байт в байт");
+    assert_eq!(
+        appearance(&doc),
+        before,
+        "KeepContent: the appearance byte for byte"
+    );
     let mut doc = annotated();
     run(
         &mut doc,
@@ -1027,13 +1048,13 @@ fn annotation_appearance_under_cie_page_group() {
     .expect("Replace");
     assert!(
         names(&doc, 6).contains(&b"k".to_vec()),
-        "Replace: вид переведён"
+        "Replace: the appearance is converted"
     );
 }
 
-/// `n` форм с группой `/CS /DeviceRGB` одна в другой (5, 6, …), в последней — `RGB_FILL`;
-/// `called` — страница и формы вызывают следующую, иначе формы только в ресурсах (потоки без
-/// вызовов).
+/// `n` forms with the group `/CS /DeviceRGB`, one inside another (5, 6, …), the last holds
+/// `RGB_FILL`; `called` — the page and the forms call the next one, otherwise the forms are only in
+/// resources (streams without calls).
 fn nested(n: usize, called: bool) -> Document {
     let call: &[u8] = if called { b"/F Do" } else { b"" };
     let rest = (0..n)
@@ -1058,8 +1079,8 @@ fn nested(n: usize, called: bool) -> Document {
     one("/Resources << /XObject << /F 5 0 R >> >>", call, rest)
 }
 
-/// Бомба вложения (бриф П1в, «Бомбы»): при `depth` 8 семь форм с группой одна в другой — без
-/// отказа, десять — `pdf.limit`, байты прежние; так же у потоков без вызовов.
+/// A nesting bomb (brief P1v, 'Bombs'): at `depth` 8 seven forms with a group one inside another —
+/// no refusal, ten — `pdf.limit`, the bytes are the old ones; the same for streams without calls.
 #[test]
 fn nested_groups_bounded_by_depth() {
     let mut limits = Limits::default();
@@ -1068,12 +1089,16 @@ fn nested_groups_bounded_by_depth() {
     for called in [true, false] {
         let mut doc = nested(7, called);
         let report =
-            run(&mut doc, &plan, &limits).unwrap_or_else(|e| panic!("7 форм, вызов {called}: {e}"));
-        assert_eq!(report.groups.kept, 7, "вызов {called}");
+            run(&mut doc, &plan, &limits).unwrap_or_else(|e| panic!("7 forms, call {called}: {e}"));
+        assert_eq!(report.groups.kept, 7, "call {called}");
         let mut doc = nested(10, called);
         let before = saved(&doc);
-        let error = run(&mut doc, &plan, &limits).expect_err("10 форм");
-        assert_eq!(error.code, code::LIMIT, "вызов {called}: {error}");
-        assert_eq!(saved(&doc), before, "вызов {called}: документ изменён");
+        let error = run(&mut doc, &plan, &limits).expect_err("10 forms");
+        assert_eq!(error.code, code::LIMIT, "call {called}: {error}");
+        assert_eq!(
+            saved(&doc),
+            before,
+            "call {called}: the document is changed"
+        );
     }
 }

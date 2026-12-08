@@ -1,16 +1,16 @@
-//! Синтетика тестов `ifpdf-pdfa`: файл с классической таблицей, заголовком с двоичным
-//! комментарием и `/ID`; пакеты XMP с заявкой.
+//! The test synthetics of `ifpdf-pdfa`: a file with a classic table, a header with a binary comment
+//! and `/ID`; XMP packets with a claim.
 #![allow(dead_code)]
 
 pub mod content;
 pub mod fonts;
 pub mod verapdf;
 
-/// Заголовок по ISO 19005-2, 6.1.2: `%PDF-1.7`, EOL, `%` и четыре байта > 127.
+/// The header per ISO 19005-2, 6.1.2: `%PDF-1.7`, an EOL, `%` and four bytes > 127.
 pub const HEADER: &[u8] = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n";
 
-/// Одноревизионный PDF: объекты по порядку с номера 1 (каталог — 1), трейлер с `/Size`,
-/// `/Root 1 0 R` и `extra`.
+/// A single-revision PDF: the objects in order from number 1 (the catalog is 1), a trailer with
+/// `/Size`, `/Root 1 0 R` and `extra`.
 pub fn pdf(objects: &[Vec<u8>], extra: &str) -> Vec<u8> {
     let framed: Vec<Vec<u8>> = objects
         .iter()
@@ -25,8 +25,8 @@ pub fn pdf(objects: &[Vec<u8>], extra: &str) -> Vec<u8> {
     framed_pdf(&framed, extra)
 }
 
-/// Как [`pdf`], но объекты — целиком с рамкой `N G obj … endobj` (номер — по порядку
-/// с 1, смещение записи xref — начало куска).
+/// Like [`pdf`], but the objects are whole with the frame `N G obj … endobj` (the number — in order
+/// from 1, the xref entry offset — the start of the piece).
 pub fn framed_pdf(objects: &[Vec<u8>], extra: &str) -> Vec<u8> {
     let mut pdf = HEADER.to_vec();
     let mut offsets = Vec::new();
@@ -51,10 +51,10 @@ pub fn framed_pdf(objects: &[Vec<u8>], extra: &str) -> Vec<u8> {
     pdf
 }
 
-/// `/ID` из двух непустых строк.
+/// An `/ID` of two non-empty strings.
 pub const ID: &str = "/ID [<0123456789ABCDEF0123456789ABCDEF> <0123456789ABCDEF0123456789ABCDEF>]";
 
-/// Поток `/Metadata` без фильтра с пакетом `packet`.
+/// A `/Metadata` stream without a filter with packet `packet`.
 pub fn metadata(packet: &[u8]) -> Vec<u8> {
     let mut body = format!(
         "<< /Type /Metadata /Subtype /XML /Length {} >>\nstream\n",
@@ -66,7 +66,7 @@ pub fn metadata(packet: &[u8]) -> Vec<u8> {
     body
 }
 
-/// Пакет XMP: `description` — содержимое `rdf:RDF`.
+/// An XMP packet: `description` — the content of `rdf:RDF`.
 pub fn packet(description: &str) -> Vec<u8> {
     format!(
         "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
@@ -78,7 +78,7 @@ pub fn packet(description: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Заявка элементами: `pdfaid:part`, `pdfaid:conformance`.
+/// A claim by elements: `pdfaid:part`, `pdfaid:conformance`.
 pub fn claim_elements(part: &str, conformance: &str) -> String {
     format!(
         "<rdf:Description rdf:about=\"\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\
@@ -89,7 +89,7 @@ pub fn claim_elements(part: &str, conformance: &str) -> String {
     )
 }
 
-/// Заявка атрибутами `rdf:Description`.
+/// A claim by attributes of `rdf:Description`.
 pub fn claim_attributes(part: &str, conformance: &str) -> String {
     format!(
         "<rdf:Description rdf:about=\"\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\" \
@@ -99,8 +99,8 @@ pub fn claim_attributes(part: &str, conformance: &str) -> String {
     )
 }
 
-/// Минимальный документ: каталог, `/Pages`, одна пустая страница A4; `metadata` — пакет в
-/// `/Metadata` каталога (объект 4).
+/// A minimal document: a catalog, `/Pages`, one empty A4 page; `metadata` — a packet in the catalog
+/// `/Metadata` (object 4).
 pub fn minimal(metadata_packet: Option<&[u8]>) -> Vec<u8> {
     let mut objects = vec![
         if metadata_packet.is_some() {
@@ -117,7 +117,7 @@ pub fn minimal(metadata_packet: Option<&[u8]>) -> Vec<u8> {
     pdf(&objects, ID)
 }
 
-/// Поток со словарём `dict` и данными `data`, `/Length` по данным.
+/// A stream with dictionary `dict` and data `data`, `/Length` by the data.
 fn plain_stream(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut body = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
     body.extend_from_slice(data);
@@ -125,7 +125,7 @@ fn plain_stream(dict: &str, data: &[u8]) -> Vec<u8> {
     body
 }
 
-/// `full.pdf` метода (`method/s160_gs_probe.py`, `full_input`).
+/// The method's `full.pdf` (`method/s160_gs_probe.py`, `full_input`).
 pub fn full() -> Vec<u8> {
     let content = b"q 1 0 0 rg 10 10 100 100 re f Q\n\
         q /GS1 gs 0 0 1 rg 60 60 100 100 re f Q\n\

@@ -1,4 +1,4 @@
-//! Ресурсы (§7.8.3, табл. 33): словарь `/Resources` страницы или держателя без копии.
+//! Resources (§7.8.3, Table 33): the `/Resources` dictionary of a page or holder without a copy.
 use std::collections::BTreeMap;
 
 use ifpdf_cos::{Dict, Error, Name, ObjId, Object};
@@ -244,8 +244,8 @@ impl<'a> Resources<'a> {
         sub: &Value,
     ) -> Result<Vec<(Name, Value)>, Error> {
         let mut entries: Vec<(Name, Value)> = Vec::new();
-        // Ресурс по номеру — один раз за вызов (бриф S1-32, Р1, место 5): повтор — своё
-        // имя и клон значения.
+        // A resource by number — once per call (brief S1-32, R1, place 5): a repeat is its own name
+        // and a clone of the value.
         let mut known: BTreeMap<ObjId, usize> = BTreeMap::new();
         if let Some(dict) = sub.dict() {
             for (name, object) in dict.iter() {

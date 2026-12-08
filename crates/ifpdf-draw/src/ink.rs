@@ -1,9 +1,9 @@
-//! Краски — объект первого класса (бриф S1-27, Р8, Р9; принцип 4).
+//! Colourants are a first-class object (brief S1-27, R8, R9; principle 4).
 //!
-//! Краска — Separation (§8.6.6.4) с функцией оттенка типа 2 (§7.10.3): `C0` — «без
-//! краски» в пространстве альтернативы, `C1` — значения альтернативы при тоне 1. Набор —
-//! DeviceN (§8.6.6.5) с альтернативой DeviceCMYK и функцией типа 4 (§7.10.5):
-//! k = 1 − ∏ᵢ (1 − tᵢ·cᵢₖ); есть процессный член — NChannel (PDF 1.6).
+//! A colourant is a Separation (§8.6.6.4) with a type 2 tint transform (§7.10.3): `C0` is 'no
+//! colourant' in the alternate colour space, `C1` is the alternate's values at tint 1. A set is
+//! DeviceN (§8.6.6.5) with a DeviceCMYK alternate and a type 4 function (§7.10.5): k = 1 − ∏ᵢ (1 −
+//! tᵢ·cᵢₖ); with a process member — NChannel (PDF 1.6).
 use ifpdf_cos::Object;
 use ifpdf_cos::write::content::number;
 
@@ -67,14 +67,14 @@ pub enum Ink {
     None,
 }
 
-/// Белая точка D50 и диапазон a, b пространства Lab реестра (§8.6.5.4).
+/// The D50 white point and the a, b range of the registry's Lab space (§8.6.5.4).
 pub(crate) const LAB_WHITE: [f64; 3] = [0.9642, 1.0, 0.8249];
 pub(crate) const LAB_RANGE: [f64; 4] = [-128.0, 127.0, -128.0, 127.0];
 
-/// Имена, которые плашка носить не может: у них свои варианты [`Ink`].
+/// Names a spot colourant cannot carry: they have their own variants of [`Ink`].
 const RESERVED: [&str; 6] = ["All", "None", "Cyan", "Magenta", "Yellow", "Black"];
 
-/// Пространство альтернативы для сравнения определений (Р8).
+/// The alternate space for comparing definitions (R8).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Alt {
     Device(&'static str),
@@ -82,20 +82,21 @@ pub(crate) enum Alt {
         white: Vec<f64>,
         range: Vec<f64>,
     },
-    /// `[/ICCBased s]`: отпечаток байтов профиля (`image::icc_digest`).
+    /// `[/ICCBased s]`: the fingerprint of the profile bytes (`image::icc_digest`).
     Icc {
         digest: [u8; 32],
     },
 }
 
-/// Профиль альтернативы ICC для определения краски: число каналов и отпечаток.
+/// The ICC alternate profile for a colourant definition: the number of channels and the
+/// fingerprint.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct IccAlt {
     pub(crate) channels: u8,
     pub(crate) digest: [u8; 32],
 }
 
-/// Определение краски: альтернатива и функция типа 2 с `/N 1`.
+/// A colourant definition: an alternate colour space and a type 2 function with `/N 1`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Def {
     pub(crate) alt: Alt,
@@ -235,7 +236,7 @@ impl Ink {
     }
 }
 
-/// Lab: L 0…100, a и b в `Range` пространства реестра.
+/// Lab: L 0…100, a and b in the `Range` of the registry's space.
 pub(crate) fn check_lab(values: &[f64; 3]) -> Result<(), Error> {
     within(values[0], 0.0, 100.0, "draw.color", "Lab L*")?;
     within(
@@ -256,7 +257,7 @@ pub(crate) fn check_lab(values: &[f64; 3]) -> Result<(), Error> {
 }
 
 impl Def {
-    /// Функция оттенка типа 2 (табл. 38, 40).
+    /// A type 2 tint transform (Tables 38, 40).
     pub(crate) fn function(&self) -> Result<Object, Error> {
         Ok(Object::Dict(dict(vec![
             ("FunctionType", Object::Int(2)),
@@ -267,7 +268,7 @@ impl Def {
         ])?))
     }
 
-    /// Та же краска: та же альтернатива и `C0`, `C1` с точностью 10⁻⁶ (Р8).
+    /// The same colourant: the same alternate and `C0`, `C1` to within 10⁻⁶ (R8).
     pub(crate) fn same(&self, other: &Def) -> bool {
         let close = |a: &[f64], b: &[f64]| {
             a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-6)
@@ -287,7 +288,7 @@ impl Def {
         alt && close(&self.c0, &other.c0) && close(&self.c1, &other.c1)
     }
 
-    /// Альтернатива словами для предупреждения.
+    /// The alternate in words for a warning.
     pub(crate) fn describe(&self) -> String {
         let alt = match &self.alt {
             Alt::Device(name) => (*name).to_string(),
@@ -298,7 +299,7 @@ impl Def {
     }
 }
 
-/// Пространство Lab реестра: `[/Lab << /WhitePoint … /Range … >>]`.
+/// The registry's Lab space: `[/Lab << /WhitePoint … /Range … >>]`.
 pub(crate) fn lab_space() -> Result<Object, Error> {
     Ok(Object::Array(vec![
         name("Lab"),
@@ -309,9 +310,9 @@ pub(crate) fn lab_space() -> Result<Object, Error> {
     ]))
 }
 
-/// Программа функции типа 4 набора (Р9): входы t₁…tₙ, выходы C, M, Y, K;
-/// k = 1 − ∏ᵢ (1 − tᵢ·cᵢₖ) по членам с cᵢₖ ≠ 0. Текст детерминированный, числа — по
-/// правилу Р3 (без экспоненты).
+/// The type 4 function program of a set (R9): inputs t₁…tₙ, outputs C, M, Y, K; k = 1 − ∏ᵢ (1 −
+/// tᵢ·cᵢₖ) over the members with cᵢₖ ≠ 0. The text is deterministic, the numbers follow rule R3 (no
+/// exponent).
 pub(crate) fn program(members: &[[f64; 4]]) -> Result<Vec<u8>, Error> {
     let n = members.len();
     let mut tokens: Vec<Vec<u8>> = Vec::new();
@@ -336,7 +337,7 @@ pub(crate) fn program(members: &[[f64; 4]]) -> Result<Vec<u8>, Error> {
         }
         tokens.push(word("1"));
         for (i, coefficient) in used {
-            // Над tᵢ: n − 1 − i входов, k выходов и накопитель.
+            // Above tᵢ: n − 1 − i inputs, k outputs and an accumulator.
             let depth = n - 1 - i + k + 1;
             tokens.push(number_token(depth as f64)?);
             tokens.push(word("index"));
@@ -353,7 +354,7 @@ pub(crate) fn program(members: &[[f64; 4]]) -> Result<Vec<u8>, Error> {
         tokens.push(word("exch"));
         tokens.push(word("sub"));
     }
-    // Убрать входы из-под четырёх выходов.
+    // Remove the inputs from under the four outputs.
     tokens.push(number_token((n + 4) as f64)?);
     tokens.push(word("4"));
     tokens.push(word("roll"));
@@ -377,12 +378,12 @@ pub(crate) fn program(members: &[[f64; 4]]) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// Тон 0…1 (Р8).
+/// A tint 0…1 (R8).
 pub(crate) fn check_tint(value: f64) -> Result<f64, Error> {
     within(value, 0.0, 1.0, "draw.color", "colourant tint")
 }
 
-/// Значение для `/Domain` и `/Range` набора: `[0 1]` на каждый вход или выход.
+/// A value for `/Domain` and `/Range` of a set: `[0 1]` per input or output.
 pub(crate) fn unit_ranges(count: usize) -> Result<Object, Error> {
     let mut values = Vec::with_capacity(count * 2);
     for _ in 0..count {

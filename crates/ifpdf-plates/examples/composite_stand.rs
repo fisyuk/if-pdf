@@ -1,16 +1,16 @@
-//! A3 по корпусу (бриф S1-16): композит из пластин gs против `p1.tif` на каждой странице
-//! списка при 72 dpi, без своего рендера. Пластины, числа `%%SeparationColor` и композит —
-//! эталон `tiffsep` через `gsref`; правило — `composite_row8`.
+//! A3 by the corpus (brief S1-16): the composite of gs plates against `p1.tif` on every page of the
+//! list at 72 dpi, without our own renderer. The plates, the `%%SeparationColor` numbers and the
+//! composite — the reference `tiffsep` through `gsref`; the rule — `composite_row8`.
 //!
-//! Запуск (только macOS, gs 10.08.0 по манифесту `gsref`):
-//! `cargo run --release -p ifpdf-plates --example composite_stand -- <список.tsv> --cache <папка>
-//! [--inputs <папка>] [--jobs N]`. Список — формат `gsref` (путь, метка, страницы, теги,
-//! sha256; прочие столбцы не читаются), например `docs/tasks/S1-13/baseline.tsv`.
+//! Run (macOS only, gs 10.08.0 by the `gsref` manifest): `cargo run --release -p ifpdf-plates
+//! --example composite_stand -- <list.tsv> --cache <directory> [--inputs <directory>] [--jobs N]`.
+//! The list — the `gsref` format (path, label, pages, tags, sha256; other columns are not read),
+//! e.g. `docs/tasks/S1-13/baseline.tsv`.
 //!
-//! Печатает метку, страницу и итог: «совпал», «расхождение» (пикселей) или «нет эталона»
-//! с кодом `gsref`. Имена плашек и сведения `/Info` не печатаются. `gs.inks` — отдельным
-//! счётом: состав файлов gs не сходится с плашками, обычно имена равны без учёта регистра
-//! и пластина gs потеряна. Код выхода 1 — есть «расхождение».
+//! Prints the label, the page and the result: 'matched', 'mismatch' (pixels) or 'no reference' with
+//! the `gsref` code. The names of spots and the `/Info` info are not printed. `gs.inks` — a
+//! separate count: the set of gs files does not agree with the plates, usually the names are equal
+//! ignoring case and the gs plate is lost. Exit code 1 — there is a 'mismatch'.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -31,7 +31,8 @@ enum Outcome {
     NoComposite,
 }
 
-/// Композит по пластинам и числам эталона против `p1.tif`: пикселей с разницей.
+/// The composite by the plates and the numbers of the reference against `p1.tif`: pixels with a
+/// difference.
 fn compare(rendered: &Rendered) -> Option<usize> {
     let composite = rendered.composite.as_ref()?;
     let spots = rendered.plates.len().checked_sub(4)?;
@@ -85,7 +86,7 @@ fn args() -> Result<Args, String> {
     let mut jobs = std::thread::available_parallelism().map_or(4, |n| n.get());
     let mut it = std::env::args_os().skip(1);
     while let Some(arg) = it.next() {
-        let mut value = || it.next().ok_or_else(|| format!("{arg:?}: нет значения"));
+        let mut value = || it.next().ok_or_else(|| format!("{arg:?}: no value"));
         match arg.to_str() {
             Some("--cache") => cache = Some(PathBuf::from(value()?)),
             Some("--inputs") => inputs = Some(PathBuf::from(value()?)),
@@ -94,15 +95,15 @@ fn args() -> Result<Args, String> {
                     .to_str()
                     .and_then(|s| s.parse().ok())
                     .filter(|&n| n > 0)
-                    .ok_or("--jobs: нужно число больше 0")?;
+                    .ok_or("--jobs: a number above 0 is needed")?;
             }
             _ if list.is_none() => list = Some(PathBuf::from(arg)),
-            _ => return Err(format!("лишний аргумент {arg:?}")),
+            _ => return Err(format!("extra argument {arg:?}")),
         }
     }
     Ok(Args {
-        list: list.ok_or("нет списка")?,
-        cache: cache.ok_or("нет --cache")?,
+        list: list.ok_or("no list")?,
+        cache: cache.ok_or("no --cache")?,
         inputs,
         jobs,
     })
@@ -113,8 +114,7 @@ fn main() -> ExitCode {
         Ok(args) => args,
         Err(error) => {
             eprintln!(
-                "composite_stand: {error}\nзапуск: composite_stand <список.tsv> --cache <папка> \
-                 [--inputs <папка>] [--jobs N]"
+                "composite_stand: {error}\nusage: composite_stand <list.tsv> --cache <directory> [--inputs <directory>] [--jobs N]"
             );
             return ExitCode::from(2);
         }
@@ -130,7 +130,7 @@ fn main() -> ExitCode {
 }
 
 fn run(args: &Args) -> Result<bool, String> {
-    let text = std::fs::read_to_string(&args.list).map_err(|e| format!("список: {e}"))?;
+    let text = std::fs::read_to_string(&args.list).map_err(|e| format!("list: {e}"))?;
     let base = args.list.parent().unwrap_or(Path::new("."));
     let rows = parse_list(&text, base).map_err(|e| e.to_string())?;
     let cache =
@@ -190,10 +190,10 @@ fn run(args: &Args) -> Result<bool, String> {
             });
         }
     });
-    if let Some(error) = failure.into_inner().map_err(|_| "поток упал")? {
+    if let Some(error) = failure.into_inner().map_err(|_| "thread failed")? {
         return Err(error);
     }
-    let results = results.into_inner().map_err(|_| "поток упал")?;
+    let results = results.into_inner().map_err(|_| "thread failed")?;
     let (mut equal, mut different, mut lost, mut missing) = (0, 0, 0, 0);
     let mut codes: std::collections::BTreeMap<String, usize> = Default::default();
     for ((name, page, _), outcome) in tasks.iter().zip(results) {
@@ -222,8 +222,7 @@ fn run(args: &Args) -> Result<bool, String> {
         println!("{name}\t{page}\t{text}");
     }
     println!(
-        "итого страниц {}: совпал {equal}, расхождение {different}, gs.inks {lost}, \
-         нет композита {missing}, прочие без эталона {codes:?}",
+        "total pages {}: matched {equal}, differ {different}, gs.inks {lost}, no composite {missing}, others without a reference {codes:?}",
         tasks.len()
     );
     Ok(different == 0 && missing == 0)

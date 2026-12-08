@@ -1,6 +1,6 @@
-//! Маска `/SMask` (бриф S1-56, П1, шаг 4): отсчёты, размеры и числа `/Decode` маски,
-//! открытой `open_smask`, — те же, что у того же потока, нарисованного отдельным
-//! изображением DeviceGray; словарь не по ISO 32000-2 табл. 143 — отказ.
+//! The `/SMask` mask (brief S1-56, P1, step 4): the samples, sizes and `/Decode` numbers of a mask
+//! opened by `open_smask` are the same as for the same stream drawn as a separate DeviceGray image;
+//! a dictionary not per ISO 32000-2 Table 143 is a refusal.
 
 mod common;
 
@@ -12,22 +12,22 @@ use ifpdf_image::{Error, Limits};
 use ifpdf_model::filter::Work;
 use ifpdf_model::{Document, Object};
 
-/// Итог открытия: строки, числа `/Decode` (текстом `Debug`), `/Matte`.
+/// The result of opening: rows, the `/Decode` numbers (as `Debug` text), `/Matte`.
 struct Opened {
     got: Got,
     decode: String,
     matte: Option<Vec<f64>>,
 }
 
-/// Строки маски по `open_smask`.
+/// The mask rows by `open_smask`.
 fn mask_rows(doc: &Document, parent: &Image) -> Result<Opened, Error> {
     let Src::Value(value) = &parent.dict else {
-        panic!("родитель — XObject");
+        panic!("the parent is an XObject");
     };
     let Some(Object::Ref(id)) = value.dict().and_then(|d| d.get(b"SMask")) else {
-        panic!("/SMask ссылкой");
+        panic!("/SMask by reference");
     };
-    let mask = doc.value(*id).unwrap().expect("поток маски");
+    let mask = doc.value(*id).unwrap().expect("mask stream");
     let mask = soft_mask(doc, parent, &Src::Value(mask))?;
     let mut work = Work::new(usize::MAX);
     let mut opened = open_smask(doc, &mask, &Limits::default(), &mut work)?;
@@ -49,15 +49,15 @@ fn mask_rows(doc: &Document, parent: &Image) -> Result<Opened, Error> {
     })
 }
 
-/// Числа `/Decode` изображения события, открытого `ifpdf_image::open`.
+/// The `/Decode` numbers of the event image opened by `ifpdf_image::open`.
 fn decode_of(doc: &Document, image: &Image) -> String {
     let mut work = Work::new(usize::MAX);
     let opened = ifpdf_image::open(doc, image, None, &Limits::default(), &mut work).unwrap();
     format!("{:?}", opened.decode())
 }
 
-/// Файл: родитель RGB 4×3 (объект 11) с `/SMask 12 0 R`; на странице — родитель и сам
-/// поток маски отдельным изображением.
+/// The file: an RGB 4×3 parent (object 11) with `/SMask 12 0 R`; the page has the parent and the
+/// mask stream itself as a separate image.
 fn file(mask_dict: &str, mask_data: &[u8]) -> Vec<u8> {
     let parent: Vec<u8> = (0..36u8).map(|v| v * 7).collect();
     pdf(
@@ -82,7 +82,7 @@ fn file(mask_dict: &str, mask_data: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Отсчёты маски `width × height` `bits` бит, байты по номеру.
+/// The mask samples `width × height` of `bits` bits, bytes by number.
 fn samples(width: u32, height: u32, bits: u8) -> (Shape, Vec<u8>) {
     let shape = Shape {
         width,
@@ -97,8 +97,8 @@ fn samples(width: u32, height: u32, bits: u8) -> (Shape, Vec<u8>) {
     (shape, data)
 }
 
-/// Маска со своими размерами, битами, фильтром, `/Decode` и `/Matte` открывается, как тот
-/// же поток отдельным изображением DeviceGray.
+/// A mask with its own sizes, bits, filter, `/Decode` and `/Matte` opens as the same stream as a
+/// separate DeviceGray image.
 #[test]
 fn mask_is_the_same_stream_as_gray_image() {
     let limits = Limits::default();
@@ -164,8 +164,8 @@ fn mask_is_the_same_stream_as_gray_image() {
     }
 }
 
-/// Словарь маски не по табл. 143 (пространство не DeviceGray, `/Mask`, `/SMask`,
-/// `/ImageMask true`, нет `/BitsPerComponent`) — отказ `NotReady`.
+/// A mask dictionary not per Table 143 (the space is not DeviceGray, `/Mask`, `/SMask`, `/ImageMask
+/// true`, no `/BitsPerComponent`) is a `NotReady` refusal.
 #[test]
 fn mask_dict_outside_table_143_is_refused() {
     for dict in [
@@ -178,7 +178,7 @@ fn mask_dict_outside_table_143_is_refused() {
         let bytes = file(dict, &[0u8; 12]);
         let doc = open(&bytes);
         let found = images(&doc);
-        let parent = found.first().expect("родитель");
+        let parent = found.first().expect("parent");
         assert!(
             matches!(mask_rows(&doc, parent), Err(Error::NotReady(_))),
             "{dict}"

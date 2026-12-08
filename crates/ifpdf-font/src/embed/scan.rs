@@ -1,5 +1,5 @@
-//! Проход интерпретатора (цели, Т8) и обход документа от трейлера (обратные ссылки — Т7,
-//! `/AcroForm /DR` — строка очереди 11, недостижимое — Т14, теги — Т5).
+//! The interpreter pass (targets, T8) and the walk of the document from the trailer (back
+//! references — T7, `/AcroForm /DR` — queue line 11, the unreachable — T14, tags — T5).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -9,21 +9,22 @@ use ifpdf_model::{Body, Document, ObjId, Object};
 
 use super::Error;
 
-/// Код строки Type0 до CMap: значение и длина в байтах.
+/// A Type0 string code before the CMap: the value and the length in bytes.
 pub(crate) type Raw = (u64, u8);
 
-/// Шрифт, встреченный проходом: словарь и использованные коды (у Type0 — CID).
+/// A font met by the pass: its dictionary and the codes used (for Type0, the CID).
 pub(crate) struct Seen {
     pub font: Arc<Font>,
     pub codes: BTreeSet<u32>,
-    /// Type0: коды строки CID, первые на странице у своего `Arc<Font>` — по ним рендер
-    /// выбирает глиф CID до конца страницы (`Fonts::cid_code`; бриф S1-58, П2, шаг 1).
+    /// Type0: the CID codes of a string, the first on a page for their `Arc<Font>`; by them the
+    /// renderer picks the CID glyph to the end of the page (`Fonts::cid_code`; brief S1-58, P2,
+    /// step 1).
     pub firsts: BTreeMap<u32, BTreeSet<Raw>>,
-    /// Type0: все коды строки CID (`ToUnicode`, Т6).
+    /// Type0: all the CID codes of a string (`ToUnicode`, T6).
     pub raws: BTreeMap<u32, BTreeSet<Raw>>,
 }
 
-/// Итог прохода: косвенные словари шрифтов по номеру и прямые словари.
+/// Result of the pass: indirect font dictionaries by number, and direct dictionaries.
 #[derive(Default)]
 pub(crate) struct Pass {
     pub fonts: BTreeMap<ObjId, Seen>,
@@ -32,14 +33,14 @@ pub(crate) struct Pass {
 
 struct Collect<'a> {
     pass: &'a mut Pass,
-    /// CID, уже выбранные на текущей странице: (адрес `Arc<Font>`, CID) — память выбора
-    /// рендера (`Fonts` на страницу, состояние по адресу шрифта).
+    /// CIDs already picked on the current page: (address of `Arc<Font>`, CID) — the render's pick
+    /// memory (`Fonts` per page, state by font address).
     page: BTreeSet<(usize, u32)>,
 }
 
 impl Sink for Collect<'_> {
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
-        // События текста идут и при `visible = false` (Т8).
+        // Text events come also with `visible = false` (T8).
         if let PaintKind::Text { font, glyphs } = &paint.kind {
             match font.value.id() {
                 Some(id) => {
@@ -81,7 +82,7 @@ fn model_error(e: &ifpdf_model::Error) -> Error {
     Error::new(code, e.to_string(), Vec::new())
 }
 
-/// Проход по всем страницам с печатными аннотациями (Т8).
+/// A pass over all pages with printable annotations (T8).
 pub(crate) fn pass(doc: &Document, limits: &ifpdf_content::Limits) -> Result<Pass, Error> {
     let options = Options {
         limits: *limits,
@@ -108,12 +109,12 @@ pub(crate) fn pass(doc: &Document, limits: &ifpdf_content::Limits) -> Result<Pas
     Ok(pass)
 }
 
-/// Обход от трейлера: каждый косвенный объект — один раз.
+/// A walk from the trailer: each indirect object once.
 #[derive(Default)]
 pub(crate) struct Graph {
-    /// Объект → объекты, чьи значения на него ссылаются.
+    /// Object → the objects whose values refer to it.
     pub parents: BTreeMap<ObjId, BTreeSet<ObjId>>,
-    /// Теги подмножеств имён `/BaseFont` и `/FontName` документа (Т5).
+    /// Subset tags of the `/BaseFont` and `/FontName` names of the document (T5).
     pub tags: BTreeSet<[u8; 6]>,
 }
 
@@ -177,7 +178,7 @@ pub(crate) fn walk(doc: &Document) -> Result<Graph, Error> {
     Ok(graph)
 }
 
-/// Значение по ссылке (одна ступень).
+/// The value behind a reference (one step).
 pub(crate) fn resolve(doc: &Document, object: &Object) -> Option<Object> {
     match object {
         Object::Ref(id) => match &doc.get(*id).ok()??.body {
@@ -188,7 +189,7 @@ pub(crate) fn resolve(doc: &Document, object: &Object) -> Option<Object> {
     }
 }
 
-/// Словари шрифтов `/AcroForm /DR /Font` (строка очереди 11).
+/// Font dictionaries of `/AcroForm /DR /Font` (queue line 11).
 pub(crate) fn acroform(doc: &Document) -> BTreeSet<ObjId> {
     let font = || -> Option<BTreeSet<ObjId>> {
         let form = resolve(doc, doc.catalog().get(b"AcroForm")?)?;

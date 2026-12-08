@@ -1,77 +1,81 @@
-//! CMap Type0 (бриф S1-41, Р1, Р2, Р13): предопределённые CMap из блоба Adobe
-//! `cmap-resources` (выпуск 20171205 — с ним таблицы gs 10.08.0 совпали целиком,
-//! `measurements.md`, «Шаг 2.1») и CMap-потоки — один разборщик.
+//! Type0 CMap (brief S1-41, R1, R2, R13): the predefined CMaps from the Adobe `cmap-resources` blob
+//! (release 20171205, with which the gs 10.08.0 tables matched entirely, `measurements.md`, 'Step
+//! 2.1') and CMap streams share one parser.
 //!
-//! Деление строки на коды — по ISO 32000-1 §9.7.6.2 (совпадение с кодовым пространством —
-//! побайтно) и §9.7.6.3 (неверный код: а — длина самого короткого пространства, б — самое
-//! длинное частичное совпадение, при равенстве — самое короткое пространство; код без
-//! отображения — notdef-запись, иначе CID 0). Где стандарт молчит — как gs (замер 2.1):
-//! поздняя запись побеждает раннюю; диапазон `lo…hi` — прямоугольник (каждый байт в своих
-//! пределах, CID — номер в прямоугольнике, последний байт быстрее); `/WMode` — из тела
-//! CMap, от `usecmap` не наследуется. Коды длиннее 4 байт (нарушение §9.7.6.2) gs читает —
-//! до 8 байт читаем так же, с заметкой; длиннее — запись отбрасывается.
+//! The division of a string into codes follows ISO 32000-1 §9.7.6.2 (a match with a codespace range
+//! is byte by byte) and §9.7.6.3 (an invalid code: a is the length of the shortest range, b is the
+//! longest partial match, on a tie the shortest range; a code with no mapping is a notdef entry,
+//! otherwise CID 0). Where the standard is silent, as gs does (measurement 2.1): a later entry wins
+//! over an earlier one; a range `lo…hi` is a rectangle (each byte within its own limits, the CID is
+//! the number in the rectangle, the last byte fastest); `/WMode` comes from the body of the CMap
+//! and is not inherited from `usecmap`. gs reads codes longer than 4 bytes (a violation of
+//! §9.7.6.2); we read up to 8 bytes the same way, with a note; for longer ones the entry is
+//! dropped.
 //!
-//! Индекс записей — отсортированные куски без перекрытий, поиск двоичный (Р13); диапазон
-//! хранится диапазоном. Основа `usecmap` — общий `Arc`.
+//! The index of entries is sorted pieces without overlaps, searched by bisection (R13); a range is
+//! stored as a range. The base of `usecmap` is a shared `Arc`.
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// Наибольшая длина кода, байт (gs читает и длиннее; стандарт — до 4).
+use ifpdf_model::Warning;
+
+/// Longest code length, in bytes (gs reads longer ones too; the standard allows up to 4).
 pub(crate) const MAX_CODE: usize = 8;
-/// Предел числа кодовых пространств (у 141 CMap Adobe — не больше 5 с основой).
+/// Limit on the number of codespace ranges (the 141 Adobe CMaps have at most 5 with the base).
 pub(crate) const MAX_SPACES: usize = 64;
-/// Предел прямоугольников, у которых меняется не только последний байт и которых не
-/// разложить на строки (у Adobe — 0): у CID-записей и у notdef-записей — свой, на всю
-/// цепочку основ (ревью диффа посадки 2, М1: поиск кода идёт по цепочке).
+/// Limit on rectangles where more than the last byte changes and which cannot be split into rows
+/// (Adobe has 0): CID entries and notdef entries each have their own, over the whole chain of bases
+/// (diff review of part 2, M1: the code lookup goes along the chain).
 pub(crate) const MAX_WIDE: usize = 64;
-/// Глубина `usecmap` (у Adobe — не больше 2).
+/// Depth of `usecmap` (Adobe has at most 2).
 pub(crate) const MAX_DEPTH: usize = 8;
-/// Предел записей CID и notdef одного тела CMap (ревью диффа посадки 2, Ж2): у Adobe
-/// больше всех — `UniCNS-UTF8-H`, 18 569 строк записей; запас — 56×. Индекс строится
-/// целиком до счёта в `held`, предел держит память сборки (~220 МБ на 1 млн записей,
-/// замер ревью).
+/// Limit on the CID and notdef entries of one CMap body (diff review of part 2, Zh2): Adobe's
+/// largest is `UniCNS-UTF8-H` with 18 569 entry lines; the headroom is 56×. The index is built
+/// fully before the count in `held`; the limit holds the build memory (~220 MB per 1 million
+/// entries, review measurement).
 pub const MAX_RECORDS: usize = 1 << 20;
-/// Строк одного прямоугольника, раскладываемых в одномерные куски.
+/// Lines of one rectangle that are expanded into one-dimensional pieces.
 const SPLIT_ROWS: u64 = 256;
-/// Строк всех прямоугольников CMap, раскладываемых в куски (дальше — перебором).
+/// Lines of all rectangles of a CMap that are expanded into pieces (beyond that, a linear search).
 const SPLIT_BUDGET: u64 = 1 << 16;
 
-/// Блоб предопределённых CMap: brotli конкатенации файлов, порядок и суммы — `index.txt`.
+/// Blob of the predefined CMaps: brotli of the concatenation of the files; the order and the sums
+/// are in `index.txt`.
 static BLOB: &[u8] = include_bytes!("../cmaps/cmaps.br");
-/// «имя смещение длина SHA-256» на файл.
+/// 'name offset length SHA-256' per file.
 static INDEX: &str = include_str!("../cmaps/index.txt");
 
-/// Что дал код строки.
+/// What the code of a string gave.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Kind {
-    /// Верный код с CID-записью.
+    /// A valid code with a CID entry.
     Mapped,
-    /// Верный код с notdef-записью.
+    /// A valid code with a notdef entry.
     Notdef,
-    /// Верный код без записей: CID 0.
+    /// A valid code with no entries: CID 0.
     Unmapped,
-    /// Неверный код (§9.7.6.3): notdef-запись или CID 0.
+    /// An invalid code (§9.7.6.3): a notdef entry or CID 0.
     Invalid,
-    /// Неполный последний код: CID 0, как gs (`research/25` §12.4, замер e10).
+    /// An incomplete last code: CID 0, as gs does (`research/25` §12.4, measurement e10).
     Partial,
 }
 
-/// Код строки после CMap.
+/// The code of a string after the CMap.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Decoded {
-    /// Значение кода (big-endian).
+    /// The value of the code (big-endian).
     pub(crate) code: u64,
-    /// Длина кода в байтах строки.
+    /// The length of the code in bytes of the string.
     pub(crate) len: usize,
     pub(crate) cid: u32,
     pub(crate) kind: Kind,
-    /// gs, возможно, делит или отображает иначе (замер S1-41, шаг 2.1): код без записей
-    /// и неверный код, кроме случаев, где замер дал то же, что стандарт.
+    /// gs may divide or map differently (measurement S1-41, step 2.1): a code with no entries and
+    /// an invalid code, except where the measurement gave the same as the standard.
     pub(crate) gs_differs: bool,
 }
 
-/// Кодовое пространство: длина и границы каждого байта.
+/// Codespace range: the length and the limits of each byte.
 #[derive(Clone, Copy, Debug)]
 struct Space {
     len: usize,
@@ -80,7 +84,8 @@ struct Space {
 }
 
 impl Space {
-    /// Сколько первых байтов `bytes` лежат в границах (до длины пространства).
+    /// How many of the first bytes of `bytes` lie within the limits (up to the length of the
+    /// range).
     fn prefix(&self, bytes: &[u8]) -> usize {
         bytes
             .iter()
@@ -91,19 +96,19 @@ impl Space {
     }
 }
 
-/// Прямоугольник с меняющимися не только последним байтом: ищется перебором.
+/// A rectangle where more than the last byte changes: searched by linear search.
 #[derive(Clone, Debug)]
 struct Wide {
     seq: u32,
     len: usize,
-    /// Границы кода числом (big-endian, `len` байт): байт `k` — сдвиг `8·(len−1−k)`.
+    /// The code limits as a number (big-endian, `len` bytes): byte `k` has shift `8·(len−1−k)`.
     lo: u64,
     hi: u64,
     cid: u64,
 }
 
 impl Wide {
-    /// Номер кода в прямоугольнике.
+    /// The number of the code in the rectangle.
     fn get(&self, len: usize, code: u64) -> Option<u64> {
         if len != self.len {
             return None;
@@ -123,25 +128,25 @@ impl Wide {
     }
 }
 
-/// Записи CMap (CID или notdef) с правилом «поздняя побеждает».
+/// The CMap entries (CID or notdef) with the rule 'a later one wins'.
 #[derive(Clone, Debug, Default)]
 struct Table {
-    /// Начало одномерного диапазона (ключ — длина и код) и его CID.
+    /// The start of a one-dimensional range (the key is the length and the code) and its CID.
     starts: Vec<(u128, u64, u32)>,
-    /// Куски `[first, last]` → номер диапазона в `starts`, по возрастанию, без перекрытий.
+    /// Pieces `[first, last]` → the number of the range in `starts`, ascending, without overlaps.
     pieces: Vec<(u128, u128, u32)>,
     wide: Vec<Wide>,
-    /// notdef-записи: весь диапазон — один CID (§9.7.6.3), без сдвига по коду.
+    /// notdef entries: the whole range is one CID (§9.7.6.3), without a shift by the code.
     same: bool,
 }
 
-/// Ключ кода: длина в старших битах, значение — в младших 64.
+/// Code key: the length in the high bits, the value in the low 64.
 fn key(len: usize, code: u64) -> u128 {
     (len as u128) << 64 | u128::from(code)
 }
 
 impl Table {
-    /// Записи `(seq, len, lo, hi, cid)` в порядке файла.
+    /// Entries `(seq, len, lo, hi, cid)` in file order.
     fn new(records: Vec<Record>, same: bool) -> Result<Table, String> {
         let mut runs: Vec<(u32, u128, u128, u64)> = Vec::new();
         let mut wide = Vec::new();
@@ -167,14 +172,14 @@ impl Table {
                 if !fixed {
                     budget -= rows;
                 }
-                // Строки прямоугольника — одномерные куски: номер строки × ширина.
+                // The lines of a rectangle are one-dimensional pieces: line number × width.
                 let mut prefix = r.lo;
                 for row in 0..rows {
                     let head = value(prefix.get(..last).unwrap_or_default()) << 8;
                     let (a, b) = (head | u64::from(lo_last), head | u64::from(hi_last));
                     let cid = if same { r.cid } else { r.cid + row * width };
                     runs.push((r.seq, key(n, a), key(n, b), cid));
-                    // Следующий префикс: младший байт префикса быстрее.
+                    // The next prefix: the low byte of the prefix changes fastest.
                     for (p, (&l, &h)) in prefix
                         .iter_mut()
                         .zip(r.lo.iter().zip(&r.hi))
@@ -203,7 +208,7 @@ impl Table {
                 });
             }
         }
-        // «Поздняя побеждает»: с конца, кусок достаётся первому покрывшему.
+        // 'A later one wins': from the end, a piece goes to the first one that covers it.
         let mut covered: BTreeMap<u128, u128> = BTreeMap::new();
         let mut starts = Vec::with_capacity(runs.len());
         let mut pieces = Vec::new();
@@ -248,7 +253,7 @@ impl Table {
         })
     }
 
-    /// CID кода и номер записи.
+    /// The CID of a code and the number of the entry.
     fn get(&self, len: usize, code: u64) -> Option<(u64, u32)> {
         let k = key(len, code);
         let mut found = None;
@@ -266,7 +271,8 @@ impl Table {
             }
             if let Some(index) = w.get(len, code) {
                 let shift = if self.same { 0 } else { index };
-                // 8-байтовый код: номер до 2⁶⁴ − 1; CID за `u32` — CID 0 (`decoded`).
+                // An 8-byte code: the number up to 2⁶⁴ − 1; a CID beyond `u32` is CID 0
+                // (`decoded`).
                 found = Some((w.cid.saturating_add(shift), w.seq));
             }
         }
@@ -284,12 +290,12 @@ impl Table {
     }
 }
 
-/// Число из байтов кода (big-endian).
+/// A number from the bytes of a code (big-endian).
 fn value(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0u64, |acc, b| acc << 8 | u64::from(*b))
 }
 
-/// Запись диапазона в порядке файла.
+/// An entry of a range in file order.
 #[derive(Clone, Copy, Debug)]
 struct Record {
     seq: u32,
@@ -299,36 +305,36 @@ struct Record {
     cid: u64,
 }
 
-/// Разобранная CMap.
+/// A parsed CMap.
 #[derive(Debug)]
 pub struct CMap {
-    /// `/WMode` тела (0 — горизонталь).
+    /// `/WMode` of the body (0 is horizontal).
     pub(crate) wmode: u8,
-    /// Пространства основы и свои.
+    /// The codespace ranges of the base and its own.
     spaces: Vec<Space>,
-    /// Длины пространств по возрастанию, без повторов.
+    /// The lengths of the codespace ranges ascending, without repeats.
     lens: Vec<usize>,
     cids: Table,
     notdefs: Table,
     base: Option<Arc<CMap>>,
-    /// «Широких» прямоугольников CID и notdef — свои и всех основ.
+    /// The number of 'wide' CID and notdef rectangles: its own and of all bases.
     wide: [usize; 2],
-    /// Заметки разбора (отброшенные записи, нарушения), без повторов.
+    /// The notes of the parse (dropped entries, violations), without repeats.
     pub(crate) notes: Vec<String>,
 }
 
 impl CMap {
-    /// Следующий код строки `bytes` (непустой).
+    /// The next code of the string `bytes` (non-empty).
     pub(crate) fn decode(&self, bytes: &[u8]) -> Decoded {
         self.decode_with(bytes, true)
     }
 
-    /// То же; `partial = false` — откат А6 брифа: без частичного совпадения §9.7.6.3 б)
-    /// (неверный код — всегда длина самого короткого пространства).
+    /// The same; `partial = false` is the A6 rollback of the brief: without the partial match of
+    /// §9.7.6.3 b) (an invalid code is always the length of the shortest range).
     fn decode_with(&self, bytes: &[u8], partial: bool) -> Decoded {
         let avail = bytes.len();
-        // §9.7.6.2: первый байт — с 1-байтовыми пространствами, затем 2 байта — с
-        // 2-байтовыми и т. д.
+        // §9.7.6.2: the first byte goes with the 1-byte ranges, then 2 bytes with the 2-byte ones,
+        // and so on.
         for &n in &self.lens {
             let Some(head) = bytes.get(..n) else {
                 break;
@@ -343,10 +349,10 @@ impl CMap {
                     Some(cid) => self.decoded(code, n, cid, Kind::Mapped, false),
                     None => match self.notdef(n, code) {
                         Some(cid) => self.decoded(code, n, cid, Kind::Notdef, false),
-                        // gs делит код без записей иначе (по байту и т. п.) — только у
-                        // многобайтового кода при разных длинах кодов; 1-байтовый (`05 41
-                        // 80`, замер 2.1) и одна длина кодов — как стандарт (ревью диффа
-                        // посадки 2, М2).
+                        // gs divides a code with no entry differently (byte by byte and so on) only
+                        // for a multi-byte code with different code lengths; a 1-byte one (`05 41
+                        // 80`, measurement 2.1) and a single code length are as the standard (diff
+                        // review of part 2, M2).
                         None => {
                             let differs = n > 1 && self.lens.len() > 1;
                             self.decoded(code, n, 0, Kind::Unmapped, differs)
@@ -355,7 +361,7 @@ impl CMap {
                 };
             }
         }
-        // §9.7.6.3: неверный код — частичное совпадение.
+        // §9.7.6.3: an invalid code is a partial match.
         let Some(&first) = bytes.first() else {
             return Decoded {
                 code: 0,
@@ -394,11 +400,11 @@ impl CMap {
         };
         let code = value(head);
         let notdef = self.notdef(n, code);
-        // gs идёт от записей (замер 2.1): запись кода любой длины действует и вне
-        // пространств; без записей — при 1-байтовом пространстве по одному байту, иначе
-        // длина последнего по порядку пространства с тем же первым байтом. То же, что
-        // по стандарту, замер дал только здесь: записей нет и длина та же — или код
-        // под notdef-записью.
+        // gs goes from the entries (measurement 2.1): an entry of a code of any length applies
+        // outside the codespace ranges too; without entries, with a 1-byte range it goes one byte
+        // at a time, otherwise by the length of the last range in order with the same first byte.
+        // The measurement gave the same as the standard only here: there are no entries and the
+        // length is the same, or the code is under a notdef entry.
         let mapped = self.lens.iter().any(|&k| {
             bytes
                 .get(..k)
@@ -412,7 +418,7 @@ impl CMap {
         self.decoded(code, n, notdef.unwrap_or(0), Kind::Invalid, !gs_same)
     }
 
-    /// CID за пределами `u32` — CID 0.
+    /// A CID beyond `u32` is CID 0.
     fn decoded(&self, code: u64, len: usize, cid: u64, kind: Kind, gs_differs: bool) -> Decoded {
         Decoded {
             code,
@@ -437,7 +443,7 @@ impl CMap {
         }
     }
 
-    /// Байты своих индексов для `Spent::held` (основа — отдельно, один раз).
+    /// The bytes of its own indexes for `Spent::held` (the base separately, once).
     pub(crate) fn weight(&self) -> usize {
         64 + self.cids.weight()
             + self.notdefs.weight()
@@ -445,27 +451,29 @@ impl CMap {
             + self.notes.iter().map(|n| 32 + n.len()).sum::<usize>()
     }
 
-    /// Числа записей: CID-диапазонов (после слияния) и notdef — для тестов.
+    /// The numbers of entries: CID ranges (after merging) and notdef, for tests.
     #[doc(hidden)]
     pub fn counts(&self) -> (usize, usize) {
         (self.cids.len(), self.notdefs.len())
     }
 
-    /// CID кода `bytes` целиком (для тестов): `None` — код не один или не отображён.
+    /// The CID of the whole code `bytes` (for tests): `None` means it is not one code or not
+    /// mapped.
     #[doc(hidden)]
     pub fn lookup(&self, bytes: &[u8]) -> Option<(u32, usize)> {
         let d = self.decode(bytes);
         matches!(d.kind, Kind::Mapped | Kind::Notdef).then_some((d.cid, d.len))
     }
 
-    /// `/WMode` тела.
+    /// `/WMode` of the body.
     #[doc(hidden)]
     pub fn wmode(&self) -> u8 {
         self.wmode
     }
 
-    /// CID кода `bytes` по CID-записи (с основой `usecmap`), без кодовых пространств и
-    /// notdef-записей: обращение Uni-CMap у подстановки CID-шрифта (бриф S1-41, Р7).
+    /// The CID of the code `bytes` by a CID entry (with the `usecmap` base), without codespace
+    /// ranges and notdef entries: the Uni-CMap inversion for the CID font substitution (brief
+    /// S1-41, R7).
     #[doc(hidden)]
     pub fn mapped(&self, bytes: &[u8]) -> Option<u32> {
         if !(1..=MAX_CODE).contains(&bytes.len()) {
@@ -475,53 +483,208 @@ impl CMap {
             .and_then(|cid| u32::try_from(cid).ok())
     }
 
-    /// notdef-запись кода длины `len` (с основой): CID без глифа в CIDFont (§9.7.6.3,
-    /// абз. 1; бриф S1-41, Р2).
+    /// The notdef entry of a code of length `len` (with the base): a CID without a glyph in the
+    /// CIDFont (§9.7.6.3, paragraph 1; brief S1-41, R2).
     pub fn notdef_of(&self, len: usize, code: u64) -> Option<u32> {
         self.notdef(len, code)
             .and_then(|cid| u32::try_from(cid).ok())
     }
 }
 
-/// `/ToUnicode` для выбора глифа подстановки невстроенного CID-шрифта (бриф S1-41, Р7; замер
-/// gs, `measurements.md`, «Шаг 3.2»): код → назначение. Назначение в 1–2 байта — юникод
-/// (значение), длиннее (суррогатная пара, несколько знаков) — gs глифа не находит (GID 0).
-/// Читаются только `bfchar`/`bfrange`; повтор кода — поздняя запись.
+/// `/ToUnicode` of a font (ISO 32000-2 §9.10.3). Two readings of one stream:
+/// - [`ToUnicode::get`], for choosing the glyph that substitutes a non-embedded CID font (brief
+///   S1-41, R7; gs measurement, `measurements.md`, 'Step 3.2'): a destination of 1–2 bytes is
+///   Unicode (the value); for a longer one (a surrogate pair, several characters) gs finds no
+///   glyph (GID 0); a `bfrange` string grows as a number, with carry;
+/// - [`ToUnicode::text`], for text extraction (brief S1-77, decisions 2 and 5): a destination of
+///   2–512 bytes, even, is UTF-16BE; a `bfrange` string grows byte by byte without carry; broken
+///   destinations and ranges are read as gs 10.08 (research/34 §2.1), with a `pdf.gs_reading`
+///   warning per kind (`warnings`).
+///
+/// Only `bfchar`/`bfrange` are read; a repeated code is a later entry. Ranges are stored as
+/// ranges, so the stored entries are bounded by the stream.
 #[derive(Debug, Default)]
 pub struct ToUnicode {
-    /// (ключ кода, назначение) по возрастанию ключа, без повторов.
-    entries: Vec<(u128, Option<u32>)>,
+    /// The entries of `get`.
+    subst: Spans<Subst>,
+    /// The entries of `text`.
+    text: Spans<Dest>,
+    /// The `pdf.gs_reading` warnings of the load, at most one per kind, without an object.
+    warnings: Vec<Warning>,
+}
+
+/// An entry of `get`: the value of its first code, and whether it grows over the range.
+#[derive(Clone, Copy, Debug)]
+struct Subst {
+    base: Option<u32>,
+    grows: bool,
+}
+
+/// An entry of `text`.
+#[derive(Debug)]
+enum Dest {
+    /// The scalars of one code, and whether a lone surrogate gave U+FFFD.
+    Fixed(Box<[char]>, bool),
+    /// The stored bytes of a `bfrange` string (or one-element array) destination; the code at
+    /// offset d from the first one adds the bytes of d, aligned at the low end, each modulo 256.
+    /// An odd count (3, from gs's reading) gives the first byte as a unit of its own.
+    Grow(Box<[u8]>),
+}
+
+/// Entries of ranges of code keys with the rule 'a later one wins', as [`Table`].
+#[derive(Debug)]
+struct Spans<T> {
+    /// The first code key of an entry and its value.
+    starts: Vec<(u128, T)>,
+    /// Pieces `[first, last]` → the number of the entry in `starts`, ascending, without overlaps.
+    pieces: Vec<(u128, u128, u32)>,
+}
+
+impl<T> Default for Spans<T> {
+    fn default() -> Self {
+        Spans {
+            starts: Vec::new(),
+            pieces: Vec::new(),
+        }
+    }
+}
+
+impl<T> Spans<T> {
+    /// Entries `(first, last, value)` in file order.
+    fn new(runs: Vec<(u128, u128, T)>) -> Spans<T> {
+        let mut covered: BTreeMap<u128, u128> = BTreeMap::new();
+        let mut starts = Vec::new();
+        let mut pieces = Vec::new();
+        for (a, b, value) in runs.into_iter().rev() {
+            let mut overlap: Vec<(u128, u128)> = Vec::new();
+            if let Some((&s, &e)) = covered.range(..a).next_back()
+                && e >= a
+            {
+                overlap.push((s, e));
+            }
+            overlap.extend(covered.range(a..=b).map(|(&s, &e)| (s, e)));
+            let index = starts.len() as u32;
+            let mut cursor = a;
+            let mut used = false;
+            for &(s, e) in &overlap {
+                if s > cursor {
+                    pieces.push((cursor, s - 1, index));
+                    used = true;
+                }
+                cursor = cursor.max(e.saturating_add(1));
+            }
+            if cursor <= b {
+                pieces.push((cursor, b, index));
+                used = true;
+            }
+            let lo = overlap.first().map_or(a, |&(s, _)| s.min(a));
+            let hi = overlap.last().map_or(b, |&(_, e)| e.max(b));
+            for (s, _) in &overlap {
+                covered.remove(s);
+            }
+            covered.insert(lo, hi);
+            if used {
+                starts.push((a, value));
+            }
+        }
+        pieces.sort_unstable_by_key(|p| p.0);
+        Spans { starts, pieces }
+    }
+
+    /// The entry of a code key and the offset of the key from the entry's first code.
+    fn get(&self, k: u128) -> Option<(u64, &T)> {
+        let at = self.pieces.partition_point(|p| p.0 <= k);
+        let &(_, last, index) = at.checked_sub(1).and_then(|i| self.pieces.get(i))?;
+        if k > last {
+            return None;
+        }
+        let (start, value) = self.starts.get(index as usize)?;
+        Some(((k - start) as u64, value))
+    }
+
+    /// The codes covered.
+    fn codes(&self) -> usize {
+        self.pieces
+            .iter()
+            .map(|&(a, b, _)| usize::try_from(b - a + 1).unwrap_or(usize::MAX))
+            .fold(0usize, usize::saturating_add)
+    }
+
+    fn weight(&self, each: impl Fn(&T) -> usize) -> usize {
+        self.starts
+            .iter()
+            .map(|(_, v)| std::mem::size_of::<(u128, T)>() + each(v))
+            .sum::<usize>()
+            + self.pieces.len() * std::mem::size_of::<(u128, u128, u32)>()
+    }
 }
 
 impl ToUnicode {
-    /// Назначение кода `code` длины `len`: `None` — записи нет; `Some(None)` — запись
-    /// длиннее двух байт; `Some(Some(u))` — юникод.
+    /// The destination of the code `code` of length `len` for the CID substitution: `None` means
+    /// no entry; `Some(None)` an entry longer than two bytes; `Some(Some(u))` a Unicode value.
     pub fn get(&self, len: usize, code: u64) -> Option<Option<u32>> {
-        let k = key(len, code);
-        self.entries
-            .binary_search_by_key(&k, |&(at, _)| at)
-            .ok()
-            .and_then(|i| self.entries.get(i))
-            .map(|&(_, u)| u)
+        let (offset, entry) = self.subst.get(key(len, code))?;
+        Some(entry.base.map(|u| {
+            if entry.grows {
+                u.saturating_add(u32::try_from(offset).unwrap_or(u32::MAX))
+            } else {
+                u
+            }
+        }))
     }
 
-    /// Байты записей для `Spent::held`.
+    /// The Unicode scalars of the code `code` of length `len` for text extraction, appended to
+    /// `out`. `None` means no entry (the code goes on down the chain of §9.10.2); `Some(true)`
+    /// means a lone surrogate was written as U+FFFD (brief S1-77, D3).
+    pub fn text(&self, len: usize, code: u64, out: &mut Vec<char>) -> Option<bool> {
+        let (offset, entry) = self.text.get(key(len, code))?;
+        Some(match entry {
+            Dest::Fixed(chars, replaced) => {
+                out.extend_from_slice(chars);
+                *replaced
+            }
+            Dest::Grow(bytes) => {
+                let mut grown = bytes.to_vec();
+                for (b, d) in grown.iter_mut().rev().zip(offset.to_le_bytes()) {
+                    *b = b.wrapping_add(d);
+                }
+                scalars(&units(&grown), out)
+            }
+        })
+    }
+
+    /// The `pdf.gs_reading` warnings of the load: one per kind of broken destination or range,
+    /// without an object (the caller knows the stream).
+    pub fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+
+    /// The bytes of the entries for `Spent::held`.
     pub fn weight(&self) -> usize {
-        64 + self.entries.len() * std::mem::size_of::<(u128, Option<u32>)>()
+        64 + self.subst.weight(|_| 0)
+            + self.text.weight(|d| match d {
+                Dest::Fixed(chars, _) => chars.len() * std::mem::size_of::<char>(),
+                Dest::Grow(bytes) => bytes.len(),
+            })
+            + self
+                .warnings
+                .iter()
+                .map(|w| std::mem::size_of::<Warning>() + w.text.len())
+                .sum::<usize>()
     }
 
-    /// Записей.
+    /// Codes with an entry of `get`.
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.subst.codes()
     }
 
-    /// Записей нет.
+    /// No entries of `get`.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.subst.pieces.is_empty()
     }
 }
 
-/// Назначение `bfchar`/`bfrange`: 1–2 байта — юникод, иначе нет.
+/// The destination of `bfchar`/`bfrange`: 1–2 bytes are Unicode, otherwise none.
 fn unit(dest: &[u8]) -> Option<u32> {
     match dest {
         [a] => Some(u32::from(*a)),
@@ -530,19 +693,337 @@ fn unit(dest: &[u8]) -> Option<u32> {
     }
 }
 
-/// Разобрать `/ToUnicode` (`bfchar`, `bfrange` с назначением-строкой или массивом; у
-/// строки диапазона растёт значение, как у CID-диапазона). Записей больше
-/// [`MAX_RECORDS`] — ошибка.
+/// UTF-16 units of stored bytes: pairs, big-endian; an odd count gives the first byte as a unit
+/// of its own (one byte, today's meaning; three bytes, gs's 0x00hh, research/34 §2.1g).
+fn units(bytes: &[u8]) -> Vec<u16> {
+    let (head, pairs) = if bytes.len() % 2 == 1 {
+        bytes.split_at(1)
+    } else {
+        bytes.split_at(0)
+    };
+    head.iter()
+        .map(|&b| u16::from(b))
+        .chain(
+            pairs
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&p| u16::from_be_bytes(p)),
+        )
+        .collect()
+}
+
+/// Unicode scalars of UTF-16 units (§9.10.3): a surrogate pair is one scalar, a lone surrogate
+/// U+FFFD; `true` when one was replaced.
+fn scalars(units: &[u16], out: &mut Vec<char>) -> bool {
+    let mut replaced = false;
+    for c in char::decode_utf16(units.iter().copied()) {
+        out.push(c.unwrap_or_else(|_| {
+            replaced = true;
+            char::REPLACEMENT_CHARACTER
+        }));
+    }
+    replaced
+}
+
+/// A kind of broken destination or range, read as gs with a `pdf.gs_reading` warning (brief
+/// S1-77, decisions 2, 5 and 14).
+#[derive(Clone, Copy, Debug)]
+enum Broken {
+    /// D5: an empty destination.
+    Empty,
+    /// D6: a destination of an odd length of 3 bytes or more.
+    Odd,
+    /// A destination over 512 bytes.
+    Long,
+    /// A `bfrange` string range past the bound of §9.10.3.
+    Bound,
+    /// A `bfrange` whose first code is above its last, or whose array has other than
+    /// srcCode2 − srcCode1 + 1 elements.
+    Shape,
+}
+
+const KINDS: [Broken; 5] = [
+    Broken::Empty,
+    Broken::Odd,
+    Broken::Long,
+    Broken::Bound,
+    Broken::Shape,
+];
+
+/// The count and the first code of each kind.
+#[derive(Debug, Default)]
+struct Tally([(usize, Vec<u8>); 5]);
+
+impl Tally {
+    fn add(&mut self, kind: Broken, code: &[u8]) {
+        if let Some((count, first)) = self.0.get_mut(kind as usize) {
+            if *count == 0 {
+                *first = code.to_vec();
+            }
+            *count += 1;
+        }
+    }
+
+    fn warnings(&self) -> Vec<Warning> {
+        KINDS
+            .iter()
+            .zip(&self.0)
+            .filter(|(_, (count, _))| *count > 0)
+            .map(|(&kind, (count, first))| {
+                let code: String = first.iter().map(|b| format!("{b:02X}")).collect();
+                let (what, standard, taken) = match kind {
+                    Broken::Empty => (
+                        "empty destination",
+                        "an empty string maps to nothing",
+                        "the empty string is no object and its block is re-paired from its end",
+                    ),
+                    Broken::Odd => (
+                        "destination of an odd length of 3 bytes or more",
+                        "UTF-16BE, an even length",
+                        "the bytes folded into 32 bits by groups of four from the end",
+                    ),
+                    Broken::Long => (
+                        "destination over 512 bytes",
+                        "at most 512 bytes",
+                        "the bytes folded into 32 bits by groups of four from the end",
+                    ),
+                    Broken::Bound => (
+                        "bfrange string range past the bound",
+                        "the last byte at most 255 - (srcCode2 - srcCode1)",
+                        "each byte grows without carry, modulo 256",
+                    ),
+                    Broken::Shape => (
+                        "bfrange range of undefined shape",
+                        "srcCode1 at most srcCode2 and an array of srcCode2 - srcCode1 + 1 strings",
+                        "a one-element array grows like a string, other ranges apply in part or not at all",
+                    ),
+                };
+                Warning {
+                    code: "pdf.gs_reading",
+                    text: format!(
+                        "ToUnicode: {count} {what}, the first at code <{code}>; standard \
+                         (ISO 32000-2 §9.10.3): {standard}; read as Ghostscript 10.08: {taken}"
+                    ),
+                    object: None,
+                    offset: None,
+                }
+            })
+            .collect()
+    }
+}
+
+/// An object of a `bfchar`/`bfrange` block for `text`, after empty strings drop out.
+#[derive(Debug)]
+enum Obj {
+    Hex(Vec<u8>),
+    /// The non-empty strings of an array, and whether it held anything else.
+    Array(Vec<Vec<u8>>, bool),
+    Other,
+}
+
+/// One 32-bit number of a broken destination (research/34 §2.1b–c): bytes grouped by four from
+/// the end, the groups added modulo 2³² (`bfchar`) or OR-ed (`bfrange`); the stored bytes by the
+/// value: 2 up to 0xFFFF, 3 up to 0xFFFFFF, else 4.
+fn fold(bytes: &[u8], sum: bool) -> Vec<u8> {
+    let mut v = 0u32;
+    for group in bytes.rchunks(4) {
+        let g = group.iter().fold(0u32, |acc, &b| acc << 8 | u32::from(b));
+        v = if sum { v.wrapping_add(g) } else { v | g };
+    }
+    let size = if v <= 0xFFFF {
+        2
+    } else if v <= 0xFF_FFFF {
+        3
+    } else {
+        4
+    };
+    v.to_be_bytes().get(4 - size..).unwrap_or_default().to_vec()
+}
+
+/// The stored bytes of a destination: valid ones as they are (one byte as a 16-bit unit), broken
+/// ones by gs's folding, counted in `tally`.
+fn stored(dest: &[u8], sum: bool, code: &[u8], tally: &mut Tally) -> Vec<u8> {
+    if let [b] = dest {
+        return vec![0, *b];
+    }
+    match dest.len() {
+        n if n > 512 => {
+            tally.add(Broken::Long, code);
+            fold(dest, sum)
+        }
+        n if n % 2 == 1 => {
+            tally.add(Broken::Odd, code);
+            fold(dest, sum)
+        }
+        _ => dest.to_vec(),
+    }
+}
+
+fn fixed(bytes: &[u8]) -> Dest {
+    let mut chars = Vec::new();
+    let replaced = scalars(&units(bytes), &mut chars);
+    Dest::Fixed(chars.into_boxed_slice(), replaced)
+}
+
+/// The `text` entries of one block (research/34 §2.1e–f): the objects are taken in pairs or
+/// triples from the end of the block; leftover objects at its start are dropped; `bfchar` with
+/// an odd count applies nothing.
+fn block(
+    objs: &[Obj],
+    range: bool,
+    tally: &mut Tally,
+    runs: &mut Vec<(u128, u128, Dest)>,
+) -> Result<(), String> {
+    let codes = |o: &Obj| match o {
+        Obj::Hex(h) if (1..=MAX_CODE).contains(&h.len()) => Some(h.clone()),
+        _ => None,
+    };
+    if !range {
+        if objs.len() % 2 == 1 {
+            return Ok(());
+        }
+        for [c, d] in objs.as_chunks::<2>().0 {
+            if let Obj::Hex(dest) = d
+                && let Some(code) = codes(c)
+            {
+                let bytes = stored(dest, true, &code, tally);
+                let k = key(code.len(), value(&code));
+                runs.push((k, k, fixed(&bytes)));
+            }
+        }
+    } else {
+        let skip = objs.len() % 3;
+        for [o0, o1, o2] in objs.get(skip..).unwrap_or_default().as_chunks::<3>().0 {
+            let (Some(lo), Some(hi)) = (codes(o0), codes(o1)) else {
+                continue;
+            };
+            if lo.len() != hi.len() {
+                continue;
+            }
+            let (a, b) = (value(&lo), value(&hi));
+            let (ka, kb) = (key(lo.len(), a), key(lo.len(), b));
+            let string = match o2 {
+                Obj::Hex(dest) => Some(dest),
+                Obj::Array(list, false) if list.len() == 1 => {
+                    // A reversed range is counted once, below.
+                    if a < b {
+                        tally.add(Broken::Shape, &lo);
+                    }
+                    list.first()
+                }
+                Obj::Array(list, false) => {
+                    let m = u128::from(b.saturating_sub(a)) + 1;
+                    let n = list.len() as u128;
+                    if n != m || b < a {
+                        tally.add(Broken::Shape, &lo);
+                    }
+                    if b <= a || n + 1 < m {
+                        continue;
+                    }
+                    for (i, dest) in list.iter().enumerate().take(m.min(n) as usize) {
+                        let bytes = stored(dest, false, &lo, tally);
+                        let k = key(lo.len(), a + i as u64);
+                        runs.push((k, k, fixed(&bytes)));
+                    }
+                    None
+                }
+                // An array holding a non-string (`Obj::Array(_, true)`) cannot reach this
+                // reading today: `load_tounicode` refuses the whole map first. Skipping only
+                // that range is kept for when the load does the same (gs: `TO MEASURE`).
+                _ => None,
+            };
+            let Some(dest) = string else {
+                continue;
+            };
+            if a > b {
+                tally.add(Broken::Shape, &lo);
+                continue;
+            }
+            let bytes = stored(dest, false, &lo, tally);
+            let last = bytes.last().copied().map_or(0, u64::from);
+            if b - a > 255 - last.min(255) && matches!(o2, Obj::Hex(_)) {
+                tally.add(Broken::Bound, &lo);
+            }
+            runs.push((ka, kb, Dest::Grow(bytes.into_boxed_slice())));
+        }
+    }
+    if runs.len() > MAX_RECORDS {
+        return Err(format!("more than {MAX_RECORDS} ToUnicode entries"));
+    }
+    Ok(())
+}
+
+/// The `text` entries and warnings of a ToUnicode stream (research/34 §2.1).
+fn text_entries(data: &[u8]) -> Result<(Spans<Dest>, Vec<Warning>), String> {
+    let mut lex = Lexer { data, at: 0 };
+    let mut tally = Tally::default();
+    let mut runs: Vec<(u128, u128, Dest)> = Vec::new();
+    while let Some(tok) = lex.next()? {
+        let (end, range): (&[u8], bool) = match tok {
+            Tok::Word(b"beginbfchar") => (b"endbfchar", false),
+            Tok::Word(b"beginbfrange") => (b"endbfrange", true),
+            _ => continue,
+        };
+        let mut objs: Vec<Obj> = Vec::new();
+        // The array being read: its strings, whether it held anything else, its depth.
+        let mut array: Option<(Vec<Vec<u8>>, bool, usize)> = None;
+        // The last two strings of the block, for the code that a warning names.
+        let mut last: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
+        while let Some(t) = lex.next()? {
+            match (&mut array, t) {
+                (Some((list, bad, depth)), t) => match t {
+                    Tok::Hex(h) if *depth == 1 => {
+                        if h.is_empty() {
+                            tally.add(Broken::Empty, &last[0]);
+                        } else {
+                            list.push(h);
+                        }
+                    }
+                    Tok::Word(b"[") => {
+                        *depth += 1;
+                        *bad = true;
+                    }
+                    Tok::Word(b"]") if *depth > 1 => *depth -= 1,
+                    Tok::Word(b"]") => {
+                        let (list, bad, _) = array.take().unwrap_or_default();
+                        objs.push(Obj::Array(list, bad));
+                    }
+                    _ => *bad = true,
+                },
+                (None, Tok::Word(w)) if w == end => break,
+                (None, Tok::Hex(h)) if h.is_empty() => tally.add(Broken::Empty, &last[1]),
+                (None, Tok::Hex(h)) => {
+                    last = [std::mem::take(&mut last[1]), h.clone()];
+                    objs.push(Obj::Hex(h));
+                }
+                (None, Tok::Word(b"[")) => array = Some((Vec::new(), false, 1)),
+                (None, _) => objs.push(Obj::Other),
+            }
+            if objs.len() > 3 * MAX_RECORDS + 2 {
+                return Err(format!("more than {MAX_RECORDS} ToUnicode entries"));
+            }
+        }
+        block(&objs, range, &mut tally, &mut runs)?;
+    }
+    Ok((Spans::new(runs), tally.warnings()))
+}
+
+/// Parse `/ToUnicode` (`bfchar`, `bfrange` with a string or array destination): the entries of
+/// `get` (for a string, the value of the range grows, as in a CID range) and of `text`. More than
+/// [`MAX_RECORDS`] entries is an error.
 pub fn load_tounicode(data: &[u8]) -> Result<ToUnicode, String> {
     let mut lex = Lexer { data, at: 0 };
-    let mut map: BTreeMap<u128, Option<u32>> = BTreeMap::new();
+    let mut runs: Vec<(u128, u128, Subst)> = Vec::new();
     let mut count = 0usize;
-    let mut put = |map: &mut BTreeMap<u128, Option<u32>>, len: usize, code: u64, u| {
-        count += 1;
+    let mut put = |runs: &mut Vec<(u128, u128, Subst)>, len: usize, a: u64, b: u64, entry| {
+        count = count
+            .saturating_add(usize::try_from(b - a).unwrap_or(usize::MAX))
+            .saturating_add(1);
         if count > MAX_RECORDS {
             return Err(format!("more than {MAX_RECORDS} ToUnicode entries"));
         }
-        map.insert(key(len, code), u);
+        runs.push((key(len, a), key(len, b), entry));
         Ok(())
     };
     while let Some(tok) = lex.next()? {
@@ -578,7 +1059,11 @@ pub fn load_tounicode(data: &[u8]) -> Result<ToUnicode, String> {
                             if code > b {
                                 break;
                             }
-                            put(&mut map, lo.len(), code, unit(dest))?;
+                            let entry = Subst {
+                                base: unit(dest),
+                                grows: false,
+                            };
+                            put(&mut runs, lo.len(), code, code, entry)?;
                         }
                     }
                     items.clear();
@@ -595,21 +1080,28 @@ pub fn load_tounicode(data: &[u8]) -> Result<ToUnicode, String> {
                             [Tok::Hex(code), Tok::Hex(dest)]
                                 if (1..=MAX_CODE).contains(&code.len()) =>
                             {
-                                put(&mut map, code.len(), value(code), unit(dest))?;
+                                let c = value(code);
+                                let entry = Subst {
+                                    base: unit(dest),
+                                    grows: false,
+                                };
+                                put(&mut runs, code.len(), c, c, entry)?;
                             }
                             [Tok::Hex(lo), Tok::Hex(hi), Tok::Hex(dest)]
                                 if lo.len() == hi.len() && (1..=MAX_CODE).contains(&lo.len()) =>
                             {
                                 let (a, b) = (value(lo), value(hi));
-                                let base = unit(dest);
                                 if b >= a && b - a >= MAX_RECORDS as u64 {
                                     return Err(format!(
                                         "more than {MAX_RECORDS} ToUnicode entries"
                                     ));
                                 }
-                                for (k, code) in (a..=b).enumerate() {
-                                    let u = base.map(|u| u.saturating_add(k as u32));
-                                    put(&mut map, lo.len(), code, u)?;
+                                if b >= a {
+                                    let entry = Subst {
+                                        base: unit(dest),
+                                        grows: true,
+                                    };
+                                    put(&mut runs, lo.len(), a, b, entry)?;
                                 }
                             }
                             _ => {}
@@ -621,12 +1113,15 @@ pub fn load_tounicode(data: &[u8]) -> Result<ToUnicode, String> {
             }
         }
     }
+    let (text, warnings) = text_entries(data)?;
     Ok(ToUnicode {
-        entries: map.into_iter().collect(),
+        subst: Spans::new(runs),
+        text,
+        warnings,
     })
 }
 
-/// Токен разбора CMap.
+/// A token of the CMap parse.
 #[derive(Clone, Debug, PartialEq)]
 enum Tok<'a> {
     Name(&'a [u8]),
@@ -648,7 +1143,7 @@ fn is_delim(b: u8) -> bool {
     )
 }
 
-/// Токены PostScript-подмножества CMap; ошибка — незакрытая строка или неверный hex.
+/// The tokens of the PostScript subset of a CMap; an error is an unclosed string or invalid hex.
 struct Lexer<'a> {
     data: &'a [u8],
     at: usize,
@@ -759,7 +1254,7 @@ impl<'a> Lexer<'a> {
     }
 }
 
-/// Разобранное тело CMap до сборки индексов.
+/// The parsed body of a CMap before the indexes are built.
 #[derive(Debug, Default)]
 pub(crate) struct Parsed {
     wmode: u8,
@@ -772,13 +1267,14 @@ pub(crate) struct Parsed {
 }
 
 impl Parsed {
-    /// Имя основы `usecmap` тела.
+    /// The name of the `usecmap` base of the body.
     pub(crate) fn usecmap(&self) -> Option<&[u8]> {
         self.usecmap.as_deref()
     }
 }
 
-/// Раздел записей: конец, вид (0 — пространства, 1 — CID, 2 — notdef), число токенов.
+/// A section of entries: the end, the kind (0 is codespace ranges, 1 is CID, 2 is notdef), the
+/// number of tokens.
 fn section(word: &[u8]) -> Option<(&'static [u8], u8, usize)> {
     Some(match word {
         b"begincodespacerange" => (b"endcodespacerange", 0, 2),
@@ -863,7 +1359,7 @@ fn parse(data: &[u8]) -> Result<Parsed, String> {
     Ok(out)
 }
 
-/// Запись раздела: пространство или диапазон; неверная — отбрасывается со счётом.
+/// An entry of a section: a codespace range or a range; an invalid one is dropped with a count.
 fn record(out: &mut Parsed, kind: u8, items: Vec<Tok<'_>>, seq: u32) -> Result<(), String> {
     let hex = |t: &Tok<'_>| match t {
         Tok::Hex(h) => Some(h.clone()),
@@ -941,13 +1437,13 @@ fn record(out: &mut Parsed, kind: u8, items: Vec<Tok<'_>>, seq: u32) -> Result<(
     Ok(())
 }
 
-/// Разобрать тело CMap-потока; основу (`usecmap` тела или `/UseCMap` словаря) ищет
-/// вызывающий, затем [`assemble`].
+/// Parse the body of a CMap stream; the base (`usecmap` of the body or `/UseCMap` of the
+/// dictionary) is looked up by the caller, then [`assemble`].
 pub(crate) fn parse_body(data: &[u8]) -> Result<Parsed, String> {
     parse(data)
 }
 
-/// CMap из разобранного тела и основы.
+/// A CMap from the parsed body and the base.
 pub(crate) fn assemble(parsed: Parsed, base: Option<Arc<CMap>>) -> Result<CMap, String> {
     let mut spaces: Vec<Space> = base.as_ref().map(|b| b.spaces.clone()).unwrap_or_default();
     spaces.extend(parsed.spaces.iter().copied());
@@ -990,7 +1486,7 @@ pub(crate) fn assemble(parsed: Parsed, base: Option<Arc<CMap>>) -> Result<CMap, 
     })
 }
 
-/// Распаковать блоб `compressed` ровно в `expected` байт; иначе — ошибка, не паника.
+/// Unpack the blob `compressed` into exactly `expected` bytes; otherwise an error, not a panic.
 #[doc(hidden)]
 pub fn unpack(compressed: &[u8], expected: usize) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(expected);
@@ -1008,7 +1504,7 @@ pub fn unpack(compressed: &[u8], expected: usize) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Строки индекса: имя, смещение, длина, SHA-256.
+/// The lines of the index: name, offset, length, SHA-256.
 #[doc(hidden)]
 pub fn index() -> impl Iterator<Item = (&'static str, usize, usize, &'static str)> {
     INDEX.lines().filter_map(|line| {
@@ -1021,13 +1517,13 @@ pub fn index() -> impl Iterator<Item = (&'static str, usize, usize, &'static str
     })
 }
 
-/// Сжатый блоб (тесты сверяют порог размера и портят копию).
+/// The compressed blob (the tests check the size threshold and corrupt a copy).
 #[doc(hidden)]
 pub fn compressed() -> &'static [u8] {
     BLOB
 }
 
-/// Распакованный блоб: раз на процесс.
+/// The unpacked blob: once per process.
 #[doc(hidden)]
 pub fn blob() -> Result<&'static [u8], String> {
     static UNPACKED: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
@@ -1040,7 +1536,7 @@ pub fn blob() -> Result<&'static [u8], String> {
         .map_err(Clone::clone)
 }
 
-/// Байты файла CMap по имени.
+/// The bytes of a CMap file by name.
 fn file(name: &[u8]) -> Option<Result<&'static [u8], String>> {
     let (_, at, len, _) = index().find(|(n, ..)| n.as_bytes() == name)?;
     Some(blob().and_then(|b| {
@@ -1049,10 +1545,10 @@ fn file(name: &[u8]) -> Option<Result<&'static [u8], String>> {
     }))
 }
 
-/// `Identity-H`, `Identity-V` — встроенным текстом (ревью диффа посадки 2, Ж1): основа
-/// `usecmap` и `/UseCMap` (ISO 32000-1, табл. 118 — предопределённые; табл. 120 —
-/// «the name of a predefined CMap»), 2 байта, CID = код; `-V` — `/WMode 1`. Путь
-/// `/Encoding /Identity-H|V` шрифта их не берёт: там CID — два байта строки.
+/// `Identity-H`, `Identity-V` as built-in text (diff review of part 2, Zh1): the base of `usecmap`
+/// and `/UseCMap` (ISO 32000-1, Table 118: predefined; Table 120: 'the name of a predefined CMap'),
+/// 2 bytes, CID = code; `-V` is `/WMode 1`. The path of the font's `/Encoding /Identity-H|V` does
+/// not take them: there the CID is two bytes of the string.
 fn identity(name: &[u8]) -> Option<&'static [u8]> {
     match name {
         b"Identity-H" => Some(
@@ -1067,7 +1563,7 @@ fn identity(name: &[u8]) -> Option<&'static [u8]> {
     }
 }
 
-/// Предопределённая CMap по имени: раз на процесс. `None` — имени нет среди 141 и
+/// A predefined CMap by name: once per process. `None` means the name is not among the 141 and not
 /// `Identity-H`/`-V`.
 pub(crate) fn predefined(name: &[u8]) -> Option<Result<Arc<CMap>, String>> {
     predefined_at(name, 0)
@@ -1099,20 +1595,20 @@ fn predefined_at(name: &[u8], depth: usize) -> Option<Result<Arc<CMap>, String>>
         };
         assemble(parsed, base).map(Arc::new)
     })();
-    // Разбор шёл без замка: другой поток мог успеть первым — берётся его `Arc`.
+    // The parse ran without a lock: another thread may have been first, so its `Arc` is taken.
     match cache.lock() {
         Ok(mut cache) => Some(cache.entry(name.to_vec()).or_insert(built).clone()),
         Err(_) => Some(built),
     }
 }
 
-/// Разобранная предопределённая CMap (тесты).
+/// A parsed predefined CMap (tests).
 #[doc(hidden)]
 pub fn load_predefined(name: &str) -> Option<Result<Arc<CMap>, String>> {
     predefined(name.as_bytes())
 }
 
-/// Разобрать CMap-поток `data` с основой по имени (тесты, бомбы Р13).
+/// Parse the CMap stream `data` with a base by name (tests, R13 bombs).
 #[doc(hidden)]
 pub fn load_stream(data: &[u8]) -> Result<CMap, String> {
     let parsed = parse(data)?;
@@ -1126,7 +1622,7 @@ pub fn load_stream(data: &[u8]) -> Result<CMap, String> {
     assemble(parsed, base)
 }
 
-/// Деление строки на коды (тесты, бомбы Р13): CID и длины кодов.
+/// The division of a string into codes (tests, R13 bombs): CIDs and code lengths.
 #[doc(hidden)]
 pub fn split(cmap: &CMap, bytes: &[u8]) -> Vec<(u32, usize)> {
     let mut out = Vec::new();

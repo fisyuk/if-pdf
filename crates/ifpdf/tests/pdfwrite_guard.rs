@@ -1,6 +1,6 @@
-//! `pdfwrite` и сторож заявок PDF/X (бриф S1-53 П2в, «Проверки» 1–11): даты ведения,
-//! снятие заявок, которые нельзя проверить или вести, `%d`, склейка, справка, политика и
-//! вывод на игрушечном наборе. Синтетика — `common::raw_pdf` с `/Info` в трейлере.
+//! `pdfwrite` and the PDF/X claims guard (brief S1-53 P2v, 'Checks' 1–11): maintenance dates,
+//! dropping claims that cannot be checked or maintained, `%d`, merge, help, policy and output on a
+//! toy set. The synthetics — `common::raw_pdf` with `/Info` in the trailer.
 
 mod common;
 
@@ -18,15 +18,15 @@ use ifpdf_conform::{
 use ifpdf_model::filter::Work;
 use ifpdf_model::{Batch, Body, Document, ErrorKind, Name, ObjId, Object, Put, SaveOptions};
 
-/// Итог запуска в процессе.
+/// The outcome of an in-process run.
 struct Ran {
     code: i32,
     err: String,
 }
 
-/// `gs -q -sDEVICE=pdfwrite …` в процессе; `{d}` в аргументах — папка теста.
+/// `gs -q -sDEVICE=pdfwrite …` in process; `{d}` in the arguments is the test folder.
 fn pdfwrite(d: &Path, args: &[&str]) -> Ran {
-    let dir = d.to_str().expect("путь UTF-8");
+    let dir = d.to_str().expect("UTF-8 path");
     let mut all: Vec<OsString> = vec!["-q".into(), "-sDEVICE=pdfwrite".into()];
     all.extend(args.iter().map(|a| OsString::from(a.replace("{d}", dir))));
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -44,19 +44,19 @@ fn pdfwrite(d: &Path, args: &[&str]) -> Ran {
 }
 
 fn write(d: &Path, name: &str, bytes: &[u8]) {
-    std::fs::write(d.join(name), bytes).expect("синтетика");
+    std::fs::write(d.join(name), bytes).expect("synthetics");
 }
 
 fn read(d: &Path, name: &str) -> Vec<u8> {
     std::fs::read(d.join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
-/// Строки `conform.` в stderr.
+/// `conform.` lines in stderr.
 fn conform_lines(err: &str) -> Vec<&str> {
     err.lines().filter(|l| l.contains("conform.")).collect()
 }
 
-/// Ровно одна строка `conform.`: `Warning: conform.dropped: <вход>: …` с `code`.
+/// Exactly one `conform.` line: `Warning: conform.dropped: <input>: …` with `code`.
 fn one_dropped(ran: &Ran, input: &str, code: &str) {
     let lines = conform_lines(&ran.err);
     assert_eq!(lines.len(), 1, "{}", ran.err);
@@ -65,10 +65,10 @@ fn one_dropped(ran: &Ran, input: &str, code: &str) {
     assert!(lines[0].contains(code), "{}", lines[0]);
 }
 
-// --- Синтетика ---
+// --- Synthetics ---
 
-/// Пакет XMP: заявка `pdfxid` (если `claim`), даты `dates` (CreateDate, ModifyDate,
-/// MetadataDate) и `xmpMM:DocumentID`.
+/// The XMP packet: the claim `pdfxid` (if `claim`), the dates `dates` (CreateDate, ModifyDate,
+/// MetadataDate) and `xmpMM:DocumentID`.
 fn packet(claim: bool, dates: Option<[&str; 3]>) -> String {
     let mut props = String::new();
     if claim {
@@ -92,7 +92,7 @@ fn packet(claim: bool, dates: Option<[&str; 3]>) -> String {
     )
 }
 
-/// Даты базы X4: самая поздняя — 2020-01-02T10:00:00Z.
+/// Dates of the X4 base: the latest is 2020-01-02T10:00:00Z.
 const DATES: [&str; 3] = [
     "2020-01-01T10:00:00Z",
     "2020-01-02T10:00:00Z",
@@ -100,7 +100,7 @@ const DATES: [&str; 3] = [
 ];
 const INFO_DATES: &str = "/CreationDate (D:20200101100000Z) /ModDate (D:20200102100000Z)";
 
-/// Входы проверок: `/Info` (без `<< >>`), объект `/Metadata` (тело) или нет, намерение.
+/// Check inputs: `/Info` (without `<< >>`), the `/Metadata` object (body) or none, the intent.
 struct Input {
     info: String,
     metadata: Option<String>,
@@ -112,8 +112,8 @@ struct Input {
 }
 
 impl Input {
-    /// База X4: две страницы с `TrimBox`, XMP с заявкой и датами, `/Info` с `Title` и
-    /// датами, намерение `/S /GTS_PDFX`, один недостижимый объект.
+    /// The X4 base: two pages with `TrimBox`, XMP with a claim and dates, `/Info` with `Title` and
+    /// dates, the intent `/S /GTS_PDFX`, one unreachable object.
     fn x4() -> Input {
         Input {
             info: format!("/Title (X4) {INFO_DATES}"),
@@ -128,7 +128,7 @@ impl Input {
         }
     }
 
-    /// X-1a:2003 в `/Info` (ISO 15930-4 §6.7), без XMP, даты `/Info` — как у X4.
+    /// X-1a:2003 in `/Info` (ISO 15930-4 §6.7), without XMP, `/Info` dates as in X4.
     fn x1a() -> Input {
         Input {
             info: format!(
@@ -140,7 +140,7 @@ impl Input {
         }
     }
 
-    /// `plain.pdf`: одна страница с `TrimBox`, без XMP, без заявки и намерения.
+    /// `plain.pdf`: one page with `TrimBox`, without XMP, without a claim and an intent.
     fn plain() -> Input {
         Input {
             info: "/ModDate (D:20190101000000Z)".to_string(),
@@ -153,8 +153,8 @@ impl Input {
     }
 
     fn bytes(&self) -> Vec<u8> {
-        // 1 каталог, 2 дерево, 3 /Info, 4 намерение, 5 /Metadata, 6 недостижимый, далее —
-        // страницы и их содержимое.
+        // 1 catalog, 2 tree, 3 /Info, 4 intent, 5 /Metadata, 6 unreachable, then —
+        // the pages and their content.
         let mut objs = vec![
             String::new(),
             String::new(),
@@ -196,8 +196,9 @@ impl Input {
             kids.len()
         );
         let mut pdf = raw_pdf(&objs);
-        // `/Info` — в трейлер; заголовок — `header` той же длины: смещения не меняются.
-        let at = find(&pdf, b"/Root 1 0 R >>").expect("трейлер");
+        // `/Info` goes to the trailer; the header is a `header` of the same length: the offsets do
+        // not change.
+        let at = find(&pdf, b"/Root 1 0 R >>").expect("trailer");
         pdf.splice(at..at + 14, b"/Root 1 0 R /Info 3 0 R >>".iter().copied());
         assert_eq!(self.header.len(), 8);
         pdf.splice(0..8, self.header.bytes());
@@ -209,9 +210,9 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-// --- Чтение выхода ---
+// --- Reading the output ---
 
-/// Дата ведения d = `after_data` базы X4 и её байты.
+/// The maintenance date d = `after_data` of the X4 base and its bytes.
 fn stamp() -> Date {
     Date::new(2020, 1, 2, 10, 0, 1, Some(0)).unwrap()
 }
@@ -226,7 +227,7 @@ fn info(bytes: &[u8], key: &str) -> Option<Object> {
         .and_then(|i| i.get(key.as_bytes()).cloned())
 }
 
-/// Распакованный пакет XMP каталога; нет — `None`.
+/// The decompressed XMP packet of the catalog; none — `None`.
 fn xmp_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
     let doc = open(bytes);
     let id = doc.catalog().get(b"Metadata")?.as_ref_id()?;
@@ -243,7 +244,7 @@ fn xmp_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Значения свойства `prefix:name` пакета (только простой текст).
+/// Values of the property `prefix:name` of the packet (plain text only).
 fn xmp(bytes: &[u8], uri: &str, name: &str) -> Vec<String> {
     let Some(raw) = xmp_bytes(bytes) else {
         return Vec::new();
@@ -265,7 +266,7 @@ fn xmp(bytes: &[u8], uri: &str, name: &str) -> Vec<String> {
 const XMP: &str = "http://ns.adobe.com/xap/1.0/";
 const PDFXID: &str = "http://www.npes.org/pdfx/ns/id/";
 
-/// Заявки PDF/X файла: имена частей.
+/// PDF/X claims of the file: the part names.
 fn claims(bytes: &[u8]) -> Vec<&'static str> {
     ifpdf_pdfx::SET
         .identify(&open(bytes), &Limits::default())
@@ -276,8 +277,9 @@ fn claims(bytes: &[u8]) -> Vec<&'static str> {
         .collect()
 }
 
-/// «Заявок нет» (преамбула «Проверок»): `identify` пуст, ключей `/Info GTS_*` и свойства
-/// `pdfxid:GTS_PDFXVersion` нет; намерение `/S /GTS_PDFX` на месте, если было на входе.
+/// 'No claims' (the preamble of 'Checks'): `identify` is empty, there are no `/Info GTS_*` keys and
+/// no property `pdfxid:GTS_PDFXVersion`; the intent `/S /GTS_PDFX` is in place if it was in the
+/// input.
 fn no_claims(out: &[u8], intent: bool) {
     assert!(claims(out).is_empty(), "{:?}", claims(out));
     assert_eq!(info(out, "GTS_PDFXVersion"), None);
@@ -287,18 +289,18 @@ fn no_claims(out: &[u8], intent: bool) {
         let doc = open(out);
         let intents = doc.catalog().get(b"OutputIntents").cloned();
         let Some(Object::Array(items)) = intents else {
-            panic!("намерения нет");
+            panic!("no intent");
         };
         let id = items[0].as_ref_id().unwrap();
         let parsed = doc.get(id).unwrap().unwrap();
         let Body::Object(Object::Dict(dict)) = &parsed.body else {
-            panic!("намерение — не словарь");
+            panic!("the intent is not a dictionary");
         };
         assert_eq!(dict.get(b"S"), Some(&Object::Name(Name::new("GTS_PDFX"))));
     }
 }
 
-/// Папка теста с входами.
+/// The test folder with inputs.
 fn setup(name: &str, inputs: &[(&str, Vec<u8>)]) -> std::path::PathBuf {
     let d = common::dir(&format!("p2v_{name}"));
     for (file, bytes) in inputs {
@@ -307,9 +309,9 @@ fn setup(name: &str, inputs: &[(&str, Vec<u8>)]) -> std::path::PathBuf {
     d
 }
 
-// --- Проверки ---
+// --- Checks ---
 
-/// Проверка 1: Копия X4 без ключей — байты `Document::open` + `save(default)`.
+/// Check 1: A copy of X4 without keys — the bytes of `Document::open` + `save(default)`.
 #[test]
 fn copy_is_plain_save() {
     let input = Input::x4().bytes();
@@ -320,8 +322,8 @@ fn copy_is_plain_save() {
     assert!(read(&d, "out.pdf") == expected.as_ref());
 }
 
-/// Проверка 2: X4, выбор стр. 1: заявка на месте, `ModDate`, `xmp:ModifyDate`, `xmp:MetadataDate` =
-/// d; `CreationDate`, `xmp:CreateDate`, `Title` — входа.
+/// Check 2: X4, page 1 selected: the claim is in place, `ModDate`, `xmp:ModifyDate`,
+/// `xmp:MetadataDate` = d; `CreationDate`, `xmp:CreateDate`, `Title` — the input's.
 #[test]
 fn selection_keeps_claim_and_dates() {
     let input = Input::x4().bytes();
@@ -350,8 +352,8 @@ fn selection_keeps_claim_and_dates() {
     assert!(conform_lines(&ran.err).is_empty(), "{}", ran.err);
 }
 
-/// Проверка 3: X-1a:2003 в `/Info`, выбор стр. 2 — `ModDate` = d, заявка на месте (Т31, старые
-/// части).
+/// Check 3: X-1a:2003 in `/Info`, page 2 selected — `ModDate` = d, the claim is in place (T31, the
+/// old parts).
 #[test]
 fn old_part_in_info() {
     let d = setup("x1a", &[("x1a.pdf", Input::x1a().bytes())]);
@@ -371,7 +373,7 @@ fn old_part_in_info() {
     assert_eq!(claims(&out), ["PDF/X-1a:2003"]);
 }
 
-/// Проверка 4: Без заявки, выбор стр. 1: `ModDate` и пакет XMP — входа.
+/// Check 4: Without a claim, page 1 selected: `ModDate` and the XMP packet — the input's.
 #[test]
 fn no_claim_no_dates() {
     let input = Input {
@@ -399,7 +401,7 @@ fn no_claim_no_dates() {
     assert_eq!(xmp_bytes(&out), xmp_bytes(&input));
 }
 
-/// X4 без дат в `/Info` и XMP.
+/// X4 without dates in `/Info` and XMP.
 fn x4_undated() -> Input {
     Input {
         info: "/Title (X4)".to_string(),
@@ -408,7 +410,7 @@ fn x4_undated() -> Input {
     }
 }
 
-/// Проверка 5: `%d`: у каждого файла — дата своего входа; без дат — одна строка на запуск.
+/// Check 5: `%d`: each file has the date of its input; without dates — one line per run.
 #[test]
 fn per_page_files() {
     let later = Input {
@@ -470,11 +472,11 @@ fn per_page_files() {
     );
 }
 
-/// `%d` checks each input once (S1-53 diff review DD7, П4-DD7 DD7.1): a many-page X-4
+/// `%d` checks each input once (S1-53 diff review DD7, P4-DD7 DD7.1): a many-page X-4
 /// against its twin without the claim. The guard adds one full check of the input and a
 /// check of each one-page output, a cost per page like the write itself; a full check of
 /// the input per page would add `PAGES` full checks, quadratic in pages. Measured ratio
-/// (debug build, `measurements.md`, П4-DD7 diff review): 3.0 with one check per input, 80
+/// (debug build, `measurements.md`, P4-DD7 diff review): 3.0 with one check per input, 80
 /// with one per page; the bound 10 sits between. A time ratio, not seconds: it holds under
 /// any load that slows both runs alike.
 #[test]
@@ -515,7 +517,7 @@ fn per_page_guard_checks_each_input_once() {
     );
 }
 
-/// Проверка 6: Склейка: заявка и даты — от первой части.
+/// Check 6: Merge: the claim and dates — from the first part.
 #[test]
 fn merge_follows_first_input() {
     let plain = Input::plain().bytes();
@@ -540,8 +542,8 @@ fn merge_follows_first_input() {
     assert_eq!(info(&out, "ModDate"), info(&plain, "ModDate"));
 }
 
-/// Проверки 7, 8: Дат нет или дата не разбирается: файл пишется без заявок, одна строка
-/// `conform.dropped` с `conform.date`; без заявки — строк `conform.` нет.
+/// Checks 7, 8: No dates or a date that does not parse: the file is written without claims, one
+/// line `conform.dropped` with `conform.date`; without a claim — no `conform.` lines.
 #[test]
 fn undated_claim_is_dropped() {
     let garbage = Input {
@@ -586,9 +588,10 @@ fn undated_claim_is_dropped() {
     }
 }
 
-/// Проверки 8б, 8в: X-1a:2003 в `/Info`, `/Metadata` не читается: поток не XML (копия, `after_data`
-/// — `conform.date`) и ссылка на словарь (выбор стр. 1, ведение — `pdfx.maintain`, (с′)).
-/// Код 0, заявок нет, объект `/Metadata` — байты входа.
+/// Checks 8b, 8v: X-1a:2003 in `/Info`, `/Metadata` is not readable: a stream that is not XML
+/// (copy, `after_data` — `conform.date`) and a reference to a dictionary (page 1 selected,
+/// maintenance — `pdfx.maintain`, (s′)). Code 0, no claims, the `/Metadata` object — the bytes of
+/// the input.
 #[test]
 fn unreadable_metadata_claim_is_dropped() {
     let cases: [(&str, String, &[&str], &str); 2] = [
@@ -624,7 +627,7 @@ fn unreadable_metadata_claim_is_dropped() {
     }
 }
 
-/// Проверка 9: Справка — строка о датах и заявках PDF/X.
+/// Check 9: Help — the line on PDF/X dates and claims.
 #[test]
 fn help_names_dates() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -644,11 +647,11 @@ fn help_names_dates() {
     );
 }
 
-// --- 10. Политика и вывод: игрушечный набор ---
+// --- 10. Policy and output: a toy set ---
 
-/// Обёртка над `DONE`: `Err` у `identify` при `/FailId`, у `run` (код `pdf.*`) при
-/// `/FailRun`, у `maintain` при `/FailKeep`; `drop_claim` при `/FailDrop` снимает только
-/// флаг, заявку оставляет (повторный вызов снимет).
+/// A wrapper over `DONE`: `Err` of `identify` at `/FailId`, of `run` (code `pdf.*`) at
+/// `/FailRun`, of `maintain` at `/FailKeep`; `drop_claim` at `/FailDrop` removes only
+/// the flag, leaves the claim (a repeated call removes it).
 struct Faulty;
 
 static FAULTY: Faulty = Faulty;
@@ -657,7 +660,7 @@ fn flag(doc: &Document, key: &str) -> bool {
     doc.info().is_some_and(|i| i.get(key.as_bytes()).is_some())
 }
 
-/// `/Info` в транзакции, если в нём есть `key`.
+/// `/Info` in the transaction, if it holds `key`.
 fn batch_flag(batch: &Batch<'_>, key: &str) -> Option<ObjId> {
     let id = batch
         .store()
@@ -689,7 +692,7 @@ impl RuleSet for Faulty {
     }
     fn identify(&self, doc: &Document, limits: &Limits) -> Result<Identified, Error> {
         if flag(doc, "FailId") {
-            return Err(Error::new("toy.fail_id", "опознание не идёт"));
+            return Err(Error::new("toy.fail_id", "identification does not run"));
         }
         DONE.identify(doc, limits)
     }
@@ -714,7 +717,7 @@ impl RuleSet for Faulty {
         date: &Date,
     ) -> Result<(), Error> {
         if batch_flag(batch, "FailKeep").is_some() {
-            return Err(Error::new("toy.fail_keep", "ведение не идёт"));
+            return Err(Error::new("toy.fail_keep", "maintenance does not run"));
         }
         DONE.maintain(batch, claim, edit, date)
     }
@@ -731,7 +734,7 @@ impl RuleSet for Faulty {
     }
 }
 
-/// Документ с `/Info` `info` (косвенный словарь).
+/// A document with `/Info` `info` (an indirect dictionary).
 fn toy_doc(info: &str) -> Document {
     let objs = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -745,7 +748,7 @@ fn toy_doc(info: &str) -> Document {
     open(&pdf)
 }
 
-/// Правка `/Info` после `begin`: `key` со значением `[1]`.
+/// An `/Info` edit after `begin`: `key` with the value `[1]`.
 fn edit_info(doc: &mut Document, key: &str) {
     let id = doc
         .store()
@@ -764,8 +767,8 @@ fn edit_info(doc: &mut Document, key: &str) {
     .unwrap();
 }
 
-/// Запись и строки; выход без `/ToyPart`, ровно одна строка `conform.dropped: in.pdf` с
-/// `code`; итог — строка.
+/// The write and lines; the output without `/ToyPart`, exactly one line `conform.dropped: in.pdf`
+/// with `code`; the result is the line.
 fn saved_dropped(watch: Watch, doc: &mut Document, code: &str) -> String {
     let (saved, lines) = guard::save(watch, doc, &SaveOptions::default(), "in.pdf").unwrap();
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -778,50 +781,51 @@ fn saved_dropped(watch: Watch, doc: &mut Document, code: &str) -> String {
     lines[0].clone()
 }
 
-/// Проверка 10: Политика `Drop` и вывод; снятие при каждом классе поломки сторожа; `Err`
-/// `identify` и `conform.writer` у `Guard::save` — код 1.
+/// Check 10: The `Drop` policy and output; dropping at each class of guard breakage; `Err` of
+/// `identify` and `conform.writer` of `Guard::save` — code 1.
 #[test]
 fn policy_and_output() {
     const DATED: &str = "/ToyPart (Toy-1) /CreationDate (D:20200101100000Z)";
-    // Правка ломает заявку: снятие и одна строка с `toy.error`.
+    // The edit breaks the claim: dropping and one line with `toy.error`.
     let mut doc = toy_doc(DATED);
     let watch = guard::begin(&mut doc, &[&DONE], "in.pdf").unwrap();
     assert!(matches!(watch, Watch::Guarded(_)));
     edit_info(&mut doc, "ToyError");
-    // Снял сам сторож по политике `Drop`, а не снятие CLI после отказа `conform.broken`.
+    // The guard itself dropped by the `Drop` policy, not the CLI dropping after the
+    // `conform.broken` refusal.
     let line = saved_dropped(watch, &mut doc, "toy.error");
     assert!(!line.contains(ifpdf_conform::BROKEN), "{line}");
-    // Дат нет: снятие при `begin`.
+    // No dates: dropping at `begin`.
     let mut doc = toy_doc("/ToyPart (Toy-1)");
     let watch = guard::begin(&mut doc, &[&DONE], "in.pdf").unwrap();
     assert!(matches!(watch, Watch::Dropped(_)));
     let _ = saved_dropped(watch, &mut doc, "conform.date");
-    // Полная проверка «до» не идёт: снятие при `begin`.
+    // The full 'before' check does not run: dropping at `begin`.
     let mut doc = toy_doc(&format!("{DATED} /FailRun true"));
     let watch = guard::begin(&mut doc, &[&FAULTY], "in.pdf").unwrap();
     assert!(matches!(watch, Watch::Dropped(_)));
     let code = ifpdf_model::Error::new(ErrorKind::Malformed, "").code();
     let _ = saved_dropped(watch, &mut doc, &format!("{code}: "));
-    // Ведение не идёт: снятие при записи (с′).
+    // Maintenance does not run: dropping at the write (s′).
     let mut doc = toy_doc(&format!("{DATED} /FailKeep true"));
     let watch = guard::begin(&mut doc, &[&FAULTY], "in.pdf").unwrap();
     assert!(matches!(watch, Watch::Guarded(_)));
     edit_info(&mut doc, "ToyNote");
     let _ = saved_dropped(watch, &mut doc, "toy.fail_keep");
-    // Опознание не идёт: код 1 с исходным кодом.
+    // Identification does not run: code 1 with the original code.
     let mut doc = toy_doc(&format!("{DATED} /FailId true"));
     let Err(error) = guard::begin(&mut doc, &[&FAULTY], "in.pdf") else {
-        panic!("begin при /FailId — Ok");
+        panic!("begin at /FailId — Ok");
     };
     assert_eq!(error.code, "toy.fail_id");
-    // Сторож не снял заявку (`conform.writer`): код 1, а не снятие CLI (с′) — повтор
-    // `drop_claim` снял бы её.
+    // The guard did not drop the claim (`conform.writer`): code 1, not a CLI drop (s′) — a repeated
+    // `drop_claim` would have dropped it.
     let mut doc = toy_doc(&format!("{DATED} /FailDrop true"));
     let watch = guard::begin(&mut doc, &[&FAULTY], "in.pdf").unwrap();
     assert!(matches!(watch, Watch::Guarded(_)));
     edit_info(&mut doc, "ToyError");
     let Err(error) = guard::save(watch, &mut doc, &SaveOptions::default(), "in.pdf") else {
-        panic!("save при /FailDrop — Ok");
+        panic!("save at /FailDrop — Ok");
     };
     assert_eq!(error.code, ifpdf_conform::WRITER);
 }
@@ -865,7 +869,7 @@ fn keys_without_break() {
     assert_eq!(info(&out, "ModDate"), d_pdf());
 }
 
-// --- PDF/A (S1-60 П3а-2, step 3 e) ---
+// --- PDF/A (S1-60 P3a-2, step 3 e) ---
 
 /// A-2b on two pages: page content `0 0 0 1 k` / `1 0 0 0 k` (DeviceCMYK), a `GTS_PDFA1`
 /// output intent with a CMYK profile, the claim and the dates of the X4 base in XMP, the
@@ -942,7 +946,7 @@ fn pdfa_findings(bytes: &[u8]) -> std::collections::BTreeSet<&'static str> {
         .collect()
 }
 
-/// Brief S1-60 П3а-2, step 3 e): `pdfwrite` guards PDF/A as well. A-2b with DeviceCMYK
+/// Brief S1-60 P3a-2, step 3 e): `pdfwrite` guards PDF/A as well. A-2b with DeviceCMYK
 /// under a CMYK intent (ISO 19005-2 §6.2.4.3), page 1 of 2: the claim stays, `ifpdf_pdfa::check`
 /// finds no rule broken on the output that was kept on the input, no `conform.` lines.
 #[test]

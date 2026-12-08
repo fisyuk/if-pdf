@@ -1,5 +1,6 @@
-//! Снимок реестра ICC характеризованных условий печати (Т5): имена столбца Reference name
-//! https://registry.color.org/cmyk-registry/ на дату снимка; сравнение — точное.
+//! A snapshot of the ICC registry of characterized printing conditions (T5): the names of the
+//! column Reference name https://registry.color.org/cmyk-registry/ at the snapshot date; the
+//! comparison is exact.
 const SNAPSHOT: &str = include_str!("../data/icc-registry.txt");
 
 /// The names of the snapshot entries in the order of the file (by bytes).
@@ -19,7 +20,7 @@ pub fn registry_date() -> &'static str {
         .unwrap_or("")
 }
 
-/// Идентификатор — имя записи снимка (точно).
+/// The identifier is the name of a snapshot entry (exact).
 pub(crate) fn listed(identifier: &str) -> bool {
     registry_names().any(|name| name == identifier)
 }

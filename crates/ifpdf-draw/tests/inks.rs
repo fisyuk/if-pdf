@@ -1,5 +1,5 @@
-//! Краски, функции оттенка, наборы и краски существующего документа (бриф S1-27, Р8,
-//! Р9; A4).
+//! Colourants, tint transforms, sets and the colourants of an existing document (brief S1-27, R8,
+//! R9; A4).
 mod common;
 
 use common::{array_head, count, dict, draw, new_doc, object, page, reference, reopen};
@@ -22,7 +22,7 @@ fn spot(name: &str, alternate: Alternate) -> Ink {
     }
 }
 
-/// Страница с заливками `paints`; номер объекта страницы.
+/// A page with fills `paints`; the page object number.
 fn paint_page(draw: &mut Draw, doc: &mut Document, paints: &[Paint]) -> ObjId {
     let mut canvas = draw.canvas();
     for paint in paints {
@@ -32,19 +32,20 @@ fn paint_page(draw: &mut Draw, doc: &mut Document, paints: &[Paint]) -> ObjId {
     draw.page(doc, &page(), drawing).unwrap().value
 }
 
-/// Пространство `/Cs1` страницы.
+/// The page space `/Cs1`.
 fn first_space(doc: &Document, page: ObjId) -> ObjId {
     let page = dict(doc, page);
     let Some(Object::Dict(resources)) = page.get(b"Resources") else {
-        panic!("нет /Resources");
+        panic!("no /Resources");
     };
     let Some(Object::Dict(spaces)) = resources.get(b"ColorSpace") else {
-        panic!("нет /ColorSpace");
+        panic!("no /ColorSpace");
     };
     reference(spaces, b"Cs1")
 }
 
-/// Функция из документа: разбор и вычисление `ifpdf-color` по стандарту, без поправок gs.
+/// A function from the document: parse and evaluation by `ifpdf-color` per the standard, without gs
+/// adjustments.
 fn function(doc: &Document, id: ObjId) -> Function {
     let limits = ColorLimits::default();
     let mut work = Work::new(usize::MAX);
@@ -74,7 +75,7 @@ fn eval(function: &Function, input: &[f64], outputs: usize) -> Vec<f64> {
 
 #[test]
 fn tint_functions_by_alternate() {
-    /// Краска, альтернатива, `C0`, `C1`.
+    /// A colourant, alternate colour space, `C0`, `C1`.
     type Case = (Ink, &'static [u8], Vec<f64>, Vec<f64>);
     let cases: Vec<Case> = vec![
         (
@@ -125,7 +126,7 @@ fn tint_functions_by_alternate() {
         let (_, back) = reopen(&doc);
         let space = object(&back, first_space(&back, page));
         let Object::Array(items) = &space else {
-            panic!("{name}: не массив");
+            panic!("{name}: not an array");
         };
         assert_eq!(items.len(), 4);
         assert_eq!(items[0].as_name(), Some(&b"Separation"[..]));
@@ -133,7 +134,7 @@ fn tint_functions_by_alternate() {
         if alternate == b"Lab" {
             let lab = object(&back, items[2].as_ref_id().unwrap());
             let Object::Array(lab) = lab else {
-                panic!("Lab не массив");
+                panic!("Lab is not an array");
             };
             assert_eq!(lab[0].as_name(), Some(&b"Lab"[..]));
             let params = lab[1].as_dict().unwrap();
@@ -170,7 +171,7 @@ fn tint_functions_by_alternate() {
     }
 }
 
-/// k = 1 − ∏ᵢ (1 − tᵢ·cᵢₖ) (Р9).
+/// k = 1 − ∏ᵢ (1 − tᵢ·cᵢₖ) (R9).
 fn formula(members: &[[f64; 4]], tints: &[f64]) -> [f64; 4] {
     let mut out = [0.0; 4];
     for (k, slot) in out.iter_mut().enumerate() {
@@ -184,7 +185,7 @@ fn formula(members: &[[f64; 4]], tints: &[f64]) -> [f64; 4] {
     out
 }
 
-/// Набор из `members` в документе; функция набора и CMYK членов.
+/// A set of `members` in a document; the function of the set and the CMYK of the members.
 fn set_function(members: &[Ink]) -> (Document, ObjId, Vec<[f64; 4]>) {
     let mut doc = new_doc();
     let mut draw = draw();
@@ -201,7 +202,7 @@ fn set_function(members: &[Ink]) -> (Document, ObjId, Vec<[f64; 4]>) {
     let (_, back) = reopen(&doc);
     let space = object(&back, first_space(&back, page));
     let Object::Array(items) = space else {
-        panic!("не массив")
+        panic!("not an array")
     };
     assert_eq!(items[0].as_name(), Some(&b"DeviceN"[..]));
     assert_eq!(items[2].as_name(), Some(&b"DeviceCMYK"[..]));
@@ -229,14 +230,14 @@ fn check(function: &Function, members: &[[f64; 4]], tints: &[f64]) {
     for k in 0..4 {
         assert!(
             (got[k] - want[k]).abs() <= 1e-6,
-            "тоны {tints:?}, k {k}: {} против {}",
+            "tints {tints:?}, k {k}: {} against {}",
             got[k],
             want[k]
         );
     }
 }
 
-/// Все точки сетки 0, 0,25, …, 1 для n членов.
+/// All grid points 0, 0.25, …, 1 for n members.
 fn grid(n: usize, mut f: impl FnMut(&[f64])) {
     let steps = [0.0, 0.25, 0.5, 0.75, 1.0];
     let total = steps.len().pow(n as u32);
@@ -277,7 +278,7 @@ fn type4_by_formula_small_sets() {
             spot("D", Alternate::Cmyk([0.9, 0.0, 0.0, 0.5])),
             Ink::Process(Process::Black),
         ],
-        // Только процессные — тождество.
+        // Process only — the identity.
         vec![
             Ink::Process(Process::Cyan),
             Ink::Process(Process::Magenta),
@@ -301,7 +302,7 @@ fn type4_by_formula_small_sets() {
         let program = common::data(&doc, id);
         assert!(
             !program.iter().any(|b| *b == b'e' || *b == b'E') || {
-                // Слова exch есть; экспоненты в числах — нет.
+                // The words exch are present; exponents in numbers are not.
                 String::from_utf8_lossy(&program)
                     .split_whitespace()
                     .filter(|w| w.starts_with(|c: char| c.is_ascii_digit() || c == '-'))
@@ -336,7 +337,7 @@ fn type4_by_formula_32_members_sample() {
             }
         }
     }
-    // 1 000 точек: свой генератор с фиксированным зерном (LCG, Numerical Recipes).
+    // 1,000 points: an own generator with a fixed seed (LCG, Numerical Recipes).
     let mut state: u64 = 20_261_130;
     let mut next = || {
         state = state
@@ -464,11 +465,11 @@ fn set_refusals() {
     );
 }
 
-// --- Краски существующего документа (Р8) -------------------------------------------
+// --- The colourants of an existing document (R8) -------------------------------------------
 
 const CATALOG: &[u8] = b"<< /Type /Catalog /Pages 2 0 R >>";
 
-/// Документ из тел: каталог 1, корень 2 со страницами `pages` (номера с 3).
+/// A document from bodies: catalog 1, root 2 with the pages `pages` (numbers from 3).
 fn existing(pages: &[&str], extra: &[(u32, &str)]) -> Document {
     let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", 3 + i)).collect();
     let root = format!(
@@ -494,7 +495,7 @@ fn existing(pages: &[&str], extra: &[(u32, &str)]) -> Document {
 const CUT: &str = "[/Separation /CutContour /DeviceCMYK 21 0 R]";
 const MAGENTA_FN: &str = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1 >>";
 
-/// `realize` с заливкой краской `ink`: ресурс `/Cs1` и предупреждения.
+/// `realize` with a fill of the colourant `ink`: the resource `/Cs1` and warnings.
 fn realize(doc: &mut Document, ink: Ink) -> (Object, Vec<&'static str>) {
     let mut draw = draw();
     let id = draw.ink(ink).unwrap();
@@ -567,7 +568,7 @@ fn existing_colorants_member_reused() {
     let (space, warnings) = realize(&mut doc, cut([0.0, 1.0, 0.0, 0.0]));
     assert_eq!(space, Object::Ref(ObjId::new(20, 0)));
     assert!(warnings.is_empty());
-    // Прямой массив в /Colorants: ссылаться не на что — своё, без предупреждения.
+    // A direct array in /Colorants: there is nothing to refer to — its own, no warning.
     let (space, warnings) = realize(
         &mut doc,
         spot("Gold", Alternate::Cmyk([0.0, 0.2, 0.8, 0.1])),
@@ -579,7 +580,7 @@ fn existing_colorants_member_reused() {
 #[test]
 fn existing_different_functions_are_other() {
     for function in [
-        // Тип 0 (поток) — другая.
+        // Type 0 (a stream) — another.
         "<< /FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1 0 1] /Size [2] /BitsPerSample 8 /Length 8 >>\nstream\nabcdefgh\nendstream",
         "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 2 >>",
         "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0.1] /C1 [0 1 0 0] /N 1 >>",
@@ -592,14 +593,15 @@ fn existing_different_functions_are_other() {
         assert_ne!(space, Object::Ref(ObjId::new(20, 0)), "{function}");
         assert_eq!(warnings, ["draw.ink_existing"], "{function}");
     }
-    // Умолчания /C0 и /C1 (табл. 40) — у плашки с C1 [1] той же нет, но и разбор цел.
+    // The defaults /C0 and /C1 (Table 40) — a spot colourant with C1 [1] has no same one, but the
+    // parse is intact too.
     let mut doc = existing(
         &[
             "<< /ColorSpace << /CS0 [/Separation /CutContour /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0.0000001] /N 1 >>] >> >>",
         ],
         &[],
     );
-    // Прямой массив той же альтернативы с точностью 10⁻⁶ — своё, без предупреждения.
+    // A direct array of the same alternate colour space to within 10⁻⁶ — its own, no warning.
     let (space, warnings) = realize(&mut doc, cut([0.0, 1.0, 0.0, 0.0]));
     assert!(space.as_ref_id().is_some());
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -607,9 +609,10 @@ fn existing_different_functions_are_other() {
 
 #[test]
 fn existing_direct_pages_read_each() {
-    // Находка ревью брифа S1-31: у двух прямых страниц из `/Kids` держатель словаря
-    // `/Resources` один — узел `/Pages` 2 0; словари разные, краски второй страницы
-    // тоже в сверке: `CutContour` с тем же определением берёт её пространство 22 0.
+    // A finding of the review of brief S1-31: two direct pages from `/Kids` have one holder of the
+    // `/Resources` dictionary — the `/Pages` node 2 0; the dictionaries differ, the colourants of
+    // the second page are in the check too: `CutContour` with the same definition takes its space
+    // 22 0.
     let root = "<< /Type /Pages /Count 2 /MediaBox [0 0 200 100] /Kids [\
                 << /Type /Page /Resources << /ColorSpace << /CS0 20 0 R >> >> >> \
                 << /Type /Page /Resources << /ColorSpace << /CS0 22 0 R >> >> >>] >>";
@@ -627,8 +630,8 @@ fn existing_direct_pages_read_each() {
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
-/// `realize` краски `CutContour` (альтернатива — пурпурная CMYK) в документ `objects`
-/// с пределами `limits`: предупреждения — код и текст.
+/// `realize` of the colourant `CutContour` (the alternate is magenta CMYK) into the document
+/// `objects` with the limits `limits`: warnings — code and text.
 fn realize_cut(objects: &[(u32, u16, &[u8])], limits: &Limits) -> Vec<(&'static str, String)> {
     let mut doc = Document::open(Bytes::from(flat("1.7", objects)), limits).unwrap();
     let mut draw = draw();
@@ -648,10 +651,10 @@ fn realize_cut(objects: &[(u32, u16, &[u8])], limits: &Limits) -> Vec<(&'static 
 
 #[test]
 fn existing_inherited_direct_read_once_without_cache() {
-    // Повторное ревью правок посадки 2, п. 1: прямой `[/Separation /CutContour …]` с
-    // функцией типа 4 в унаследованном прямом `/Resources` узла — одно определение,
-    // при любом кеше файла (`cache_items: 0` — без кеша). Ровно одно
-    // `draw.ink_existing` («другая»), без ложного «несколько разных определений».
+    // Re-review of the edits of part 2, item 1: a direct `[/Separation /CutContour …]` with a type
+    // 4 function in the inherited direct `/Resources` of a node — one definition, with any file
+    // cache (`cache_items: 0` — no cache). Exactly one `draw.ink_existing` ('other'), without a
+    // false 'several different definitions'.
     let objects: Vec<(u32, u16, &[u8])> = vec![
         (1, 0, CATALOG),
         (
@@ -682,11 +685,10 @@ fn existing_inherited_direct_read_once_without_cache() {
 
 #[test]
 fn existing_direct_nodes_read_each() {
-    // Ревью безопасности к п. 1: два прямых промежуточных узла `/Pages` в `/Kids`
-    // косвенного корня, у каждого свой прямой `/Resources` (`SpotA` и `CutContour`),
-    // под каждым — прямая страница, она его наследует. Держатель у обоих словарей один
-    // (корень 2 0), но это не `/Resources` верхнего уровня корня — оба читаются; при
-    // любом кеше файла.
+    // Security review for item 1: two direct intermediate `/Pages` nodes in the `/Kids` of an
+    // indirect root, each with its own direct `/Resources` (`SpotA` and `CutContour`), under each a
+    // direct page that inherits it. The holder of both dictionaries is one (root 2 0), but it is
+    // not the root's top-level `/Resources` — both are read; with any file cache.
     let objects: Vec<(u32, u16, &[u8])> = vec![
         (1, 0, CATALOG),
         (
@@ -724,10 +726,10 @@ fn existing_direct_nodes_read_each() {
 
 #[test]
 fn existing_direct_pages_reads_capped() {
-    // Узел 3 с прямой страницей стоит в `/Kids` корня пять раз: её собственный прямой
-    // `/Resources` (два пространства) читается на каждом повторе — в счёт потолка
-    // `entries` документа (здесь 8; xref — 7 записей): пятое чтение (10 > 8) —
-    // `draw.ink_scan`, краски первого чтения в сверке (`CutContour` берёт 6 0).
+    // Node 3 with a direct page stands in the root's `/Kids` five times: its own direct
+    // `/Resources` (two spaces) is read at each repeat — counted against the `entries` ceiling of
+    // the document (here 8; xref — 7 entries): the fifth read (10 > 8) — `draw.ink_scan`, the
+    // colourants of the first read are in the check (`CutContour` takes 6 0).
     let objects: Vec<(u32, u16, &[u8])> = vec![
         (1, 0, CATALOG),
         (
@@ -872,9 +874,10 @@ fn profile(name: &str) -> std::sync::Arc<[u8]> {
 
 #[test]
 fn icc_alternate_by_profile_space() {
-    // Ревью диффа посадки 2, п. 3 (Р8, Р15): альтернатива ICC — `[/ICCBased s]` профиля
-    // реестра (тот же объект, что у `Paint::Icc`), `C0` — белая бумага пространства
-    // профиля, `C1` — значения; число значений — число каналов профиля.
+    // Diff review of part 2, item 3 (R8, R15): the ICC alternate colour space is `[/ICCBased s]` of
+    // the registry's profile (the same object as in `Paint::Icc`), `C0` is the paper white of the
+    // profile space, `C1` — the values; the number of values is the number of the profile's
+    // channels.
     for (file, values, c0) in [
         ("sGrey-v4.icc", vec![0.3], vec![1.0]),
         ("sRGB.icc", vec![0.1, 0.2, 0.3], vec![1.0; 3]),
@@ -909,14 +912,14 @@ fn icc_alternate_by_profile_space() {
             .unwrap();
         let separation = object(&back, reference(spaces, b"Cs1"));
         let Object::Array(items) = &separation else {
-            panic!("{file}: не массив");
+            panic!("{file}: not an array");
         };
         assert_eq!(items[0].as_name(), Some(&b"Separation"[..]), "{file}");
         let alt = items[2].as_ref_id().unwrap();
         assert_eq!(
             alt,
             reference(spaces, b"Cs2"),
-            "{file}: один объект ICCBased"
+            "{file}: one ICCBased object"
         );
         assert!(array_head(&object(&back, alt), b"ICCBased"), "{file}");
         let function = object(&back, items[3].as_ref_id().unwrap());
@@ -937,8 +940,8 @@ fn icc_alternate_by_profile_space() {
         assert_eq!(numbers(b"C0"), c0, "{file}");
         assert_eq!(numbers(b"C1"), values, "{file}");
     }
-    // Число значений не по каналам — `draw.icc_channels`; профиль чужого реестра —
-    // `draw.wrong_draw`.
+    // A number of values not matching the channels — `draw.icc_channels`; a profile of another
+    // registry — `draw.wrong_draw`.
     let mut draw = draw();
     let cmyk = draw.icc(profile("ISOcoated_v2_bas.ICC")).unwrap();
     let error = draw
@@ -955,7 +958,8 @@ fn icc_alternate_by_profile_space() {
     assert_eq!(error.code, "draw.wrong_draw");
 }
 
-/// Документ с краской «Серая» на альтернативе `[/ICCBased 22 0 R]` из байтов `profile`.
+/// A document with the colourant 'Seraya' (in Cyrillic) on the alternate colour space `[/ICCBased
+/// 22 0 R]` from the bytes `profile`.
 fn existing_icc_ink(profile: &[u8]) -> Document {
     let head = format!("<< /N 1 /Length {} >>\nstream\n", profile.len());
     let mut stream = head.into_bytes();
@@ -981,14 +985,17 @@ fn existing_icc_ink(profile: &[u8]) -> Document {
 
 #[test]
 fn existing_icc_alternate_compared_by_profile_bytes() {
-    // Краска существующего документа с альтернативой ICCBased — та же, если байты профиля
-    // и функция те же (Р8); другой профиль — своё пространство и `draw.ink_existing`.
+    // A colourant of an existing document with an ICCBased alternate colour space — the same if the
+    // profile bytes and the function are the same (R8); another profile — its own space and
+    // `draw.ink_existing`.
     let grey = profile("sGrey-v4.icc");
     let mut changed = grey.to_vec();
     let last = changed.len() - 1;
     changed[last] ^= 0xFF;
-    for (label, bytes, reused) in [("тот же", grey.to_vec(), true), ("другой", changed, false)]
-    {
+    for (label, bytes, reused) in [
+        ("the same", grey.to_vec(), true),
+        ("другой", changed, false),
+    ] {
         let mut doc = existing_icc_ink(&bytes);
         let mut draw = draw();
         let icc = draw.icc(grey.clone()).unwrap();
@@ -1019,8 +1026,9 @@ fn existing_icc_alternate_compared_by_profile_bytes() {
     }
 }
 
-/// Документ: страница с `count` красками `/S0000…` на альтернативе ICCBased; поток
-/// профиля краски i — `stream(i)` (номер объекта и байты тела, повторы — один объект).
+/// A document: a page with `count` colourants `/S0000…` on an ICCBased alternate colour space; the
+/// profile stream of colourant i is `stream(i)` (the object number and the body bytes, repeats —
+/// one object).
 fn many_icc_inks(
     count: usize,
     stream: impl Fn(usize) -> (u32, Vec<u8>),
@@ -1064,7 +1072,7 @@ fn many_icc_inks(
     Document::open(Bytes::from(flat("1.7", &objects)), limits).unwrap()
 }
 
-/// Тело потока ICC: `/N 1`, данные как есть или Flate.
+/// The body of an ICC stream: `/N 1`, data as is or Flate.
 fn icc_stream(data: &[u8], flate: bool) -> Vec<u8> {
     let data = if flate {
         use std::io::Write;
@@ -1082,7 +1090,7 @@ fn icc_stream(data: &[u8], flate: bool) -> Vec<u8> {
     out
 }
 
-/// Краска `S{last}` реестра на профиле sGrey и `realize`: её пространство и предупреждения.
+/// The registry colourant `S{last}` on the sGrey profile and `realize`: its space and warnings.
 fn realize_icc_ink(doc: &mut Document, last: usize) -> (ObjId, Vec<&'static str>) {
     let mut draw = draw();
     let icc = draw.icc(profile("sGrey-v4.icc")).unwrap();
@@ -1107,9 +1115,9 @@ fn realize_icc_ink(doc: &mut Document, last: usize) -> (ObjId, Vec<&'static str>
 
 #[test]
 fn existing_icc_profile_read_once_per_stream() {
-    // Ревью безопасности посадки 2: 10 000 красок на одном потоке ICC — поток
-    // распаковывается один раз за сверку; иначе 10 000 × профиль исчерпали бы общий
-    // счётчик (`file_bytes` документа, здесь 2 МиБ) и последняя краска стала бы «другой».
+    // Security review of part 2: 10,000 colourants on one ICC stream — the stream is decompressed
+    // once per check; otherwise 10,000 × the profile would exhaust the shared counter (the
+    // document's `file_bytes`, here 2 MiB) and the last colourant would become 'other'.
     let grey = profile("sGrey-v4.icc");
     let count = 10_000;
     assert!(count * grey.len() > 2 << 20);
@@ -1117,8 +1125,8 @@ fn existing_icc_profile_read_once_per_stream() {
         file_bytes: 2 << 20,
         ..Limits::default()
     };
-    // Поток Flate: распаковка идёт в счёт общего счётчика (поток без фильтра — копия
-    // байтов файла, их сумма по разным потокам не больше файла).
+    // A Flate stream: decompression counts against the shared counter (a stream without a filter is
+    // a copy of file bytes, their sum over different streams is not more than the file).
     let mut doc = many_icc_inks(count, |_| (6, icc_stream(&grey, true)), &limits);
     let started = std::time::Instant::now();
     let (space, codes) = realize_icc_ink(&mut doc, count - 1);
@@ -1129,9 +1137,9 @@ fn existing_icc_profile_read_once_per_stream() {
 
 #[test]
 fn existing_icc_profiles_share_one_budget() {
-    // 1 000 разных потоков по 64 КиБ нулей (Flate) — распаковка всех в счёт одного
-    // счётчика на сверку (`file_bytes` документа, 2 МиБ): исчерпан — одно
-    // `draw.ink_scan`, несверенная краска — «другая» (`draw.ink_existing`).
+    // 1,000 different streams of 64 KiB of zeros (Flate) — the decompression of all counts against
+    // one counter per check (the document's `file_bytes`, 2 MiB): exhausted — one `draw.ink_scan`,
+    // the unchecked colourant is 'other' (`draw.ink_existing`).
     let zeros = vec![0u8; 64 << 10];
     let count = 1_000;
     let limits = Limits {
@@ -1150,10 +1158,10 @@ fn existing_icc_profiles_share_one_budget() {
 
 #[test]
 fn existing_icc_failed_decode_charged() {
-    // Повторное ревью правок посадки 2, п. 2: 40 разных потоков по 16 МиБ + 1 нулей —
-    // каждый упирается в `icc_bytes` (16 МиБ). Неудачная распаковка списывает весь
-    // бюджет потока со счётчика (`file_bytes` 32 МиБ): после двух потоков счётчик пуст,
-    // остальным профилям его не хватает — `draw.ink_scan`, краска «другая».
+    // Re-review of the edits of part 2, item 2: 40 different streams of 16 MiB + 1 of zeros — each
+    // hits `icc_bytes` (16 MiB). A failed decompression takes the whole stream budget off the
+    // counter (`file_bytes` 32 MiB): after two streams the counter is empty, the remaining profiles
+    // do not get enough of it — `draw.ink_scan`, the colourant is 'other'.
     let body = icc_stream(&vec![0u8; (16 << 20) + 1], true);
     let count = 40;
     let limits = Limits {
@@ -1168,10 +1176,11 @@ fn existing_icc_failed_decode_charged() {
 
 #[test]
 fn existing_unreadable_icc_is_not_exhaustion() {
-    // Мелочь 7: нечитаемый поток (Flate с битыми данными) при остатке счётчика меньше
-    // `icc_bytes` — краска «другая», но счётчик не «исчерпан»: `draw.ink_scan` только
-    // от предела. Первый поток — 16 МиБ + 1 нулей: при `file_bytes` 24 МиБ его неудача
-    // списывает 16 МиБ, остаток 8 МиБ < `icc_bytes`; второй поток битый.
+    // Minor item 7: an unreadable stream (Flate with broken data) with the rest of the counter
+    // below `icc_bytes` — the colourant is 'other', but the counter is not 'exhausted':
+    // `draw.ink_scan` only from the limit. The first stream is 16 MiB + 1 of zeros: with
+    // `file_bytes` 24 MiB its failure takes off 16 MiB, the rest is 8 MiB < `icc_bytes`; the second
+    // stream is broken.
     let big = icc_stream(&vec![0u8; (16 << 20) + 1], true);
     let broken = b"<< /N 1 /Filter /FlateDecode /Length 4 >>\nstream\nxxxx\nendstream".to_vec();
     let limits = Limits {
@@ -1195,11 +1204,11 @@ fn existing_unreadable_icc_is_not_exhaustion() {
 
 #[test]
 fn existing_shared_alternate_and_function_read_once() {
-    // Повторное ревью правок посадки 2, п. 5: 2 000 пространств ссылаются на одну
-    // альтернативу — массив в 999 000 элементов — и одну функцию с `/C1` в 999 000
-    // чисел (10⁶ — уже предел `value_items` разбора).
-    // Альтернатива и функция по ссылке разбираются один раз (по номеру объекта), а не
-    // на каждое пространство: сверка укладывается в секунды и в debug.
+    // Re-review of the edits of part 2, item 5: 2,000 spaces refer to one alternate colour space —
+    // an array of 999,000 elements — and one function with `/C1` of 999,000 numbers (10⁶ is already
+    // the `value_items` limit of the parse). The alternate colour space and the function by
+    // reference are parsed once (by object number), not for each space: the check fits in seconds,
+    // in debug too.
     let count = 2_000;
     let big = format!("[{}]", "0 ".repeat(999_000));
     let function = format!(
@@ -1229,19 +1238,19 @@ fn existing_shared_alternate_and_function_read_once() {
     let started = std::time::Instant::now();
     let (space, warnings) = realize(&mut doc, cut([0.0, 1.0, 0.0, 0.0]));
     let elapsed = started.elapsed();
-    eprintln!("2 000 ссылок на объекты в 999 000: {elapsed:?}");
+    eprintln!("2 000 references to objects in 999 000: {elapsed:?}");
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(space, Object::Ref(ObjId::new(22, 0)));
     assert!(elapsed < std::time::Duration::from_secs(10), "{elapsed:?}");
 }
 
-/// Документ с общими объектами по ссылке (вопрос к п. 5 повторного ревью): `pages`
-/// косвенных страниц, у каждой свой `/Resources << /ColorSpace 7 0 R >>`. В общем
-/// подсловаре 7 0 — `CutContour` (22 0) и по `spaces` пространств пяти видов:
-/// DeviceN по ссылке (9 0), прямые DeviceN с атрибутами по ссылке (12 0), с
-/// `/Colorants` по ссылке (13 0), с членом `/Colorants` по ссылке (14 0) и прямые
-/// Separation со словарём Lab по ссылке (15 0). У 9 0, 12 0 и 13 0 по `members` членов
-/// `/Colorants`; 14 0 и 15 0 несут по 999 000 элементов (предел `value_items` — 10⁶).
+/// A document with shared objects by reference (the question to item 5 of the re-review): `pages`
+/// indirect pages, each with its own `/Resources << /ColorSpace 7 0 R >>`. The shared subdictionary
+/// 7 0 holds `CutContour` (22 0) and `spaces` spaces of five kinds each: DeviceN by reference (9
+/// 0), direct DeviceN with attributes by reference (12 0), with `/Colorants` by reference (13 0),
+/// with a member of `/Colorants` by reference (14 0) and direct Separation with a Lab dictionary by
+/// reference (15 0). 9 0, 12 0 and 13 0 have `members` members of `/Colorants` each; 14 0 and 15 0
+/// carry 999,000 elements each (the `value_items` limit is 10⁶).
 fn shared_objects(pages: u32, spaces: usize, members: usize) -> Vec<u8> {
     let mut colorants = String::from("<<");
     for j in 0..members {
@@ -1295,18 +1304,18 @@ fn shared_objects(pages: u32, spaces: usize, members: usize) -> Vec<u8> {
 
 #[test]
 fn existing_shared_objects_read_once() {
-    // Вопрос к п. 5 повторного ревью (решение координатора): объект по ссылке
-    // разбирается один раз за сверку — общий `/ColorSpace`, пространство, атрибуты
-    // DeviceN, `/Colorants`, член `/Colorants` и словарь Lab. Без запоминания — 10⁴
-    // страниц × 2,5 · 10⁴ пространств общего подсловаря, 5 000 × 5 000 членов или
-    // 5 000 × 999 000 элементов; с ним сверка укладывается в секунды и в debug.
+    // The question to item 5 of the re-review (the coordinator's decision): an object by reference
+    // is parsed once per check — the shared `/ColorSpace`, a space, the DeviceN attributes,
+    // `/Colorants`, a member of `/Colorants` and a Lab dictionary. Without remembering — 10⁴ pages
+    // × 2.5 · 10⁴ spaces of the shared subdictionary, 5,000 × 5,000 members or 5,000 × 999,000
+    // elements; with it the check fits in seconds, in debug too.
     let file = shared_objects(10_000, 5_000, 5_000);
     let size = file.len();
     let mut doc = Document::open(Bytes::from(file), &Limits::default()).unwrap();
     let started = std::time::Instant::now();
     let (space, warnings) = realize(&mut doc, cut([0.0, 1.0, 0.0, 0.0]));
     let elapsed = started.elapsed();
-    eprintln!("общие объекты по ссылке, файл {size} байт: {elapsed:?}");
+    eprintln!("shared objects by reference, file {size} bytes: {elapsed:?}");
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(space, Object::Ref(ObjId::new(22, 0)));
     assert!(elapsed < std::time::Duration::from_secs(10), "{elapsed:?}");
@@ -1314,10 +1323,10 @@ fn existing_shared_objects_read_once() {
 
 #[test]
 fn existing_broken_shared_space_read_once() {
-    // Ошибка разбора объекта по ссылке запоминается так же: 2 000 страниц, у каждой
-    // свой `/ColorSpace << /X 9 0 R >>`; 9 0 — DeviceN, в `/Colorants` 20 000 членов,
-    // последний не массив. 9 0 разбирается один раз, а не на каждой странице; страницы
-    // пропускаются с `draw.ink_scan`, `CutContour` последней страницы взят.
+    // A parse error of an object by reference is remembered the same way: 2,000 pages, each with
+    // its own `/ColorSpace << /X 9 0 R >>`; 9 0 is a DeviceN, `/Colorants` has 20,000 members, the
+    // last is not an array. 9 0 is parsed once, not on each page; the pages are skipped with
+    // `draw.ink_scan`, `CutContour` of the last page is taken.
     let (pages, members) = (2_000u32, 20_000usize);
     let mut colorants = String::from("<<");
     for j in 0..members {
@@ -1347,7 +1356,7 @@ fn existing_broken_shared_space_read_once() {
     let started = std::time::Instant::now();
     let (space, warnings) = realize(&mut doc, cut([0.0, 1.0, 0.0, 0.0]));
     let elapsed = started.elapsed();
-    eprintln!("битое общее пространство на {pages} стр.: {elapsed:?}");
+    eprintln!("broken shared space on {pages} pages: {elapsed:?}");
     assert_eq!(space, Object::Ref(ObjId::new(22, 0)));
     assert_eq!(warnings, vec!["draw.ink_scan"; pages as usize]);
     assert!(elapsed < std::time::Duration::from_secs(10), "{elapsed:?}");

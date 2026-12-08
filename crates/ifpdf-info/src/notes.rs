@@ -1,13 +1,13 @@
-//! Заметки отчёта (бриф S1-9, Р11): предупреждения модели и переписи как есть и свои
-//! (`info.value`, `info.limit`); у страницы — «стр. N: …»; без повторов (код и текст), не
-//! больше [`MAX`], затем одна `info.messages` — как `Notes` у `separate`. Заметка предела
-//! вызова (одна на вызов) остаётся и сверх [`MAX`].
+//! Report notes (brief S1-9, R11): warnings of the model and of the census as they are, and own
+//! ones (`info.value`, `info.limit`); for a page — 'page N: …'; without repeats (code and text), at
+//! most [`MAX`], then one `info.messages` — as `Notes` of `separate`. The note of the call limit
+//! (one per call) stays beyond [`MAX`] too.
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use crate::Note;
 
-/// Заметок в отчёте не больше этого.
+/// At most this many notes in a report.
 pub const MAX: usize = 100;
 
 #[derive(Default)]
@@ -15,7 +15,7 @@ pub struct Notes {
     kept: Vec<Note>,
     more: usize,
     seen: BTreeSet<(Option<u32>, &'static str, String)>,
-    /// Коды починки `pdf.repair_*` — до отбора повторов и предела (S1-61, Р6).
+    /// Repair codes `pdf.repair_*` — before the selection of repeats and the limit (S1-61, R6).
     repairs: BTreeSet<&'static str>,
 }
 
@@ -31,7 +31,7 @@ impl Notes {
         if !self.seen.insert((page, code, text.clone())) {
             return;
         }
-        // Предел вызова — одна заметка на вызов: её не вытесняют заметки страниц до него.
+        // The call limit — one note per call: notes of pages before it do not push it out.
         if self.kept.len() < MAX || code == crate::pages::LIMIT {
             self.kept.push(Note {
                 page,
@@ -43,7 +43,7 @@ impl Notes {
         }
     }
 
-    /// Разные коды починки по возрастанию (`FileData::repairs`).
+    /// Distinct repair codes in ascending order (`FileData::repairs`).
     pub fn repairs(&self) -> Vec<String> {
         self.repairs
             .iter()
@@ -51,7 +51,7 @@ impl Notes {
             .collect()
     }
 
-    /// Заметки страницы закончились: повтор возможен только внутри страницы.
+    /// The notes of the page are over: a repeat is possible only inside the page.
     pub fn next_page(&mut self) {
         self.seen.retain(|(page, ..)| page.is_none());
     }

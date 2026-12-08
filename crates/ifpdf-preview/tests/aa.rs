@@ -1,23 +1,24 @@
-//! A5 брифа S1-21: простое сглаживание (Р6) — растр k × dpi и усреднение блоков k × k.
+//! A5 of brief S1-21: simple antialiasing (R6) — the k × dpi raster and averaging of k × k blocks.
 //!
-//! - `block_average`: известные значения, края растра, сдвиг сеток d, k = 1, 2, 4.
-//! - Выбор k при пределах: оценка до выделения, перепись плашек, `Error::Limit` посреди
-//!   прогона, k = 1 с `render.aa`.
-//! - Прозрачный фон при k > 1: цвет — композит по закрашенным подпикселям (С2).
-//! - Семейство **СГ** (`sg_cases`) при 72 и 150 dpi: `sg_hashes` — везде, без gs: свой
-//!   сглаженный композит против `tests/aa.tsv`, цвет прозрачного фона при α = 255 — цвет на
-//!   бумаге; `sg_with_gs` — на macOS: точная проверка
-//!   (свой композит и альфа = тот же путь от пластин `tiffsep` при k × dpi, «совпал») и
-//!   класс «край сглаживания» против `tiffsep` и `png16m -dOverprint=/simulate` с
-//!   `-dGraphicsAlphaBits=4 -dTextAlphaBits=4`: у векторных случаев — без «настоящих»,
-//!   у прочих — счёт с причиной (Р6). У `png16m` свой настоящий пиксель принимается, если
-//!   на том же месте настоящий и у gs против себя (М2); знаковый тест — счётом (М1).
-//!   Эталоны — с картой невстроенных шрифтов движка. Пересчёт файла — только из эталонов
-//!   gs: `PDFE_RENDER_REGEN=1`.
+//! - `block_average`: known values, raster edges, the grid shift d, k = 1, 2, 4.
+//! - The choice of k under limits: the estimate before allocation, the census of spot inks,
+//!   `Error::Limit` in the middle of a run, k = 1 with `render.aa`.
+//! - A transparent background at k > 1: the colour is the composite over the painted subpixels
+//!   (S2).
+//! - The family **SG** (`sg_cases`) at 72 and 150 dpi: `sg_hashes` — everywhere, without gs: our
+//!   own antialiased composite against `tests/aa.tsv`, the colour of the transparent background at
+//!   α = 255 is the colour on paper; `sg_with_gs` — on macOS: the exact check (our composite and
+//!   alpha = the same path from the `tiffsep` plates at k × dpi, 'matched') and the class
+//!   'antialiasing edge' against `tiffsep` and `png16m -dOverprint=/simulate` with
+//!   `-dGraphicsAlphaBits=4 -dTextAlphaBits=4`: for vector cases — no 'real' ones, for the rest — a
+//!   count with a reason (R6). In `png16m` our real pixel is accepted if in the same place a real
+//!   one is also in gs against itself (M2); a sign test — by count (M1). References — with the map
+//!   of non-embedded fonts of the engine. Regenerating the file — only from the gs references:
+//!   `PDFE_RENDER_REGEN=1`.
 //!
-//! Catches: an anti-aliased composite ≠ the block average of the own `tiffsep` plates at
-//! k × dpi, or edge pixels gs does not have (СГ); axes: 72 and 150 dpi — the block grid at
-//! k × dpi (S1-81-P6).
+//! Catches: an anti-aliased composite ≠ the block average of the own `tiffsep` plates at k × dpi,
+//! or edge pixels gs does not have (SG); axes: 72 and 150 dpi — the block grid at k × dpi
+//! (S1-81-P6).
 
 #[path = "../../ifpdf-render/tests/common/mod.rs"]
 mod common;
@@ -36,14 +37,14 @@ use ifpdf_preview::{
 use ifpdf_render::{Bits, Error, Limits, Plane, Plates, Samples};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/aa.tsv");
-const HINT: &str = "пересчёт — PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-preview \
-                    --test aa sg_with_gs";
+const HINT: &str =
+    "regenerate — PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-preview --test aa sg_with_gs";
 const FULL: u16 = 32760;
 const DPIS: [u32; 2] = [72, 150];
 
 // ---------- block_average ----------
 
-/// v = ⌊(Σ + k²/2) / k²⌋ на известных блоках; k = 1 — тождество.
+/// v = ⌊(Σ + k²/2) / k²⌋ on known blocks; k = 1 — the identity.
 #[test]
 fn block_average_known() {
     // 4 × 2, k = 2 → 2 × 1: Σ = 2 → 1 (⌊4/4⌋), Σ = 1 → 0, Σ = 6 → 2, Σ = 1020 → 255.
@@ -61,62 +62,63 @@ fn block_average_known() {
     assert_eq!(block_average(&plane, 4, 4, 4, 1, 1), [2]);
     plane[0] = 23;
     assert_eq!(block_average(&plane, 4, 4, 4, 1, 1), [1]);
-    // k = 4, 12 подпикселей из 16 закрашены: ⌊(12·255 + 8) / 16⌋ = 191.
+    // k = 4, 12 subpixels of 16 are painted: ⌊(12·255 + 8) / 16⌋ = 191.
     let mut plane = [255u8; 16];
     plane[..4].fill(0);
     assert_eq!(block_average(&plane, 4, 4, 4, 1, 1), [191]);
-    // k = 1 — тождество.
+    // k = 1 — the identity.
     let plane: Vec<u8> = (0..12).map(|v| v * 20).collect();
     assert_eq!(block_average(&plane, 4, 3, 1, 4, 3), plane);
 }
 
-/// Сдвиг сеток d = h − k·out_h: строка i берёт строки k·i + d … k·i + d + k − 1, вне
-/// растра — бумага.
+/// The grid shift d = h − k·out_h: row i takes rows k·i + d … k·i + d + k − 1, outside the raster —
+/// paper.
 #[test]
 fn block_average_shift() {
-    // Растр 4 × h: строка — четыре равных отсчёта; k = 4, выход 1 × 2.
+    // A 4 × h raster: a row is four equal samples; k = 4, output 1 × 2.
     let rows = |values: &[u8]| -> Vec<u8> { values.iter().flat_map(|&v| [v; 4]).collect() };
     let h = |values: &[u8]| values.len() as u32;
-    // d = 1: строка 0 растра выпадает.
+    // d = 1: row 0 of the raster drops out.
     let v = [255, 0, 0, 0, 0, 16, 16, 16, 16];
     assert_eq!(block_average(&rows(&v), 4, h(&v), 4, 1, 2), [0, 16]);
-    // d = 2: строки 2…5 и 6…9.
+    // d = 2: rows 2…5 and 6…9.
     let v = [255, 255, 40, 40, 40, 40, 80, 80, 80, 80];
     assert_eq!(block_average(&rows(&v), 4, h(&v), 4, 1, 2), [40, 80]);
-    // d = −1: строка 0 выхода — бумага, 0, 1, 2: ⌊(12·255 + 8) / 16⌋ = 191; строка 1 — 3…6.
+    // d = −1: output row 0 is paper, 0, 1, 2: ⌊(12·255 + 8) / 16⌋ = 191; row 1 — 3…6.
     let v = [255, 255, 255, 20, 20, 20, 20];
     assert_eq!(block_average(&rows(&v), 4, h(&v), 4, 1, 2), [191, 20]);
-    // d = −2: бумага, бумага, 0, 1: ⌊(8·255 + 8) / 16⌋ = 128.
+    // d = −2: paper, paper, 0, 1: ⌊(8·255 + 8) / 16⌋ = 128.
     let v = [255, 255, 60, 60, 60, 60];
     assert_eq!(block_average(&rows(&v), 4, h(&v), 4, 1, 2), [128, 60]);
-    // k = 2, d = 1: строки 1, 2 и 3, 4.
+    // k = 2, d = 1: rows 1, 2 and 3, 4.
     let v = [255, 10, 10, 30, 30];
     let plane: Vec<u8> = v.iter().flat_map(|&x| [x; 2]).collect();
     assert_eq!(block_average(&plane, 2, 5, 2, 1, 2), [10, 30]);
 }
 
-/// Столбцы вне растра — бумага, лишние справа отбрасываются; по горизонтали сдвига нет.
+/// Columns outside the raster are paper, the excess on the right is dropped; there is no shift
+/// horizontally.
 #[test]
 fn block_average_edges() {
-    // w = 3 < k·out_w = 4: столбец 3 — бумага.
+    // w = 3 < k·out_w = 4: column 3 is paper.
     let plane = [255, 255, 255, 255, 255, 255];
     assert_eq!(block_average(&plane, 3, 2, 2, 2, 1), [255, 128]);
-    // w = 5 > 4: столбец 4 отброшен.
+    // w = 5 > 4: column 4 is dropped.
     let plane = [0, 0, 0, 0, 255, 0, 0, 0, 0, 255];
     assert_eq!(block_average(&plane, 5, 2, 2, 2, 1), [0, 0]);
-    // Отсчётов меньше w × h — недостающие 0.
+    // Fewer samples than w × h — the missing ones are 0.
     assert_eq!(block_average(&[255], 2, 2, 2, 1, 1), [64]);
 }
 
-// ---------- прозрачный фон при k > 1 (ревью диффа части 3, С2) ----------
+// ---------- transparent background at k > 1 (diff review of part 3, S2) ----------
 
-/// Композит по закрашенным подпикселям: плоскость — ⌊(Σ + n/2) / n⌋ по n подпикселям, где
-/// хоть одна плоскость (и общий буфер) > 0, при n = 0 — 0; композит на бумаге и альфа —
-/// как прежде.
+/// The composite over painted subpixels: a plane is ⌊(Σ + n/2) / n⌋ over the n subpixels where at
+/// least one plane (and the common buffer) is > 0, at n = 0 — 0; the composite on paper and the
+/// alpha — as before.
 #[test]
 fn transparent_ink_known() {
-    // 6 × 2, k = 2 → 3 × 1. Блок 0: голубой 255 и 100 в двух подпикселях из четырёх;
-    // блок 1 — то же и общий буфер 60 в третьем; блок 2 пуст.
+    // 6 × 2, k = 2 → 3 × 1. Block 0: cyan 255 and 100 in two subpixels of four; block 1 — the same
+    // and the common buffer 60 in the third; block 2 is empty.
     let cyan = vec![0, 255, 0, 255, 0, 0, 100, 0, 100, 0, 0, 0];
     let shared = vec![0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let mut planes = vec![Plane {
@@ -146,18 +148,18 @@ fn transparent_ink_known() {
     };
     let out = compose(&plates, 2, 3, 1, true);
     let cyan_of = |cmyk: &[u8]| -> Vec<u8> { cmyk.chunks(4).map(|p| p[0]).collect() };
-    // Σ = 355: на бумаге ⌊(355 + 2) / 4⌋ = 89; по краске ⌊(355 + 1) / 2⌋ = 178 (n = 2) и
-    // ⌊(355 + 1) / 3⌋ = 118 (n = 3 с общим буфером).
+    // Σ = 355: on paper ⌊(355 + 2) / 4⌋ = 89; by ink ⌊(355 + 1) / 2⌋ = 178 (n = 2) and ⌊(355 + 1) /
+    // 3⌋ = 118 (n = 3 with the common buffer).
     assert_eq!(cyan_of(&out.cmyk), [89, 89, 0]);
     assert_eq!(out.ink.as_deref().map(cyan_of), Some(vec![178, 118, 0]));
     assert_eq!(out.alpha.as_deref(), Some(&[128, 191, 0][..]));
-    // Без прозрачного фона композита по краске нет.
+    // Without a transparent background there is no composite by ink.
     assert_eq!(compose(&plates, 2, 3, 1, false).ink, None);
 }
 
-/// K 100 % с дробными краями при k = 4 и прозрачном фоне: у каждого пикселя с α > 0 цвет
-/// — sRGB K 100 %, без бумаги (PNG хранит альфу неассоциированной, W3C PNG §6.2); композит
-/// на бумаге на краях светлее.
+/// K 100 % with fractional edges at k = 4 and a transparent background: every pixel with α > 0 has
+/// the colour of sRGB K 100 %, without paper (PNG stores alpha unassociated, W3C PNG §6.2); the
+/// composite on paper is lighter at the edges.
 #[test]
 fn transparent_k100_edges() {
     let pdf = page(
@@ -176,16 +178,16 @@ fn transparent_k100_edges() {
         if a == 0 {
             continue;
         }
-        assert_eq!(&p.rgb[3 * i..3 * i + 3], &black[..], "пиксель {i}, α {a}");
+        assert_eq!(&p.rgb[3 * i..3 * i + 3], &black[..], "pixel {i}, α {a}");
         if a < 255 {
             partial += 1;
-            assert!(p.cmyk[4 * i + 3] < 255, "пиксель {i}: K на бумаге");
+            assert!(p.cmyk[4 * i + 3] < 255, "pixel {i}: K on paper");
         }
     }
-    assert!(partial > 50, "краёв {partial}");
+    assert!(partial > 50, "edges {partial}");
 }
 
-// ---------- выбор k ----------
+// ---------- choice of k ----------
 
 fn page(media: &str, content: &str, resources: &str) -> Vec<u8> {
     let mut pdf = Pdf::new(media, content);
@@ -213,19 +215,20 @@ fn codes(p: &Preview) -> Vec<&'static str> {
     p.warnings.iter().map(|w| w.code).collect()
 }
 
-/// Текст `render.aa`: пределы, на которых остановились k = 4 и 2 (ревью диффа части 4, М2).
+/// The text of `render.aa`: the limits at which k = 4 and 2 stopped (diff review of part 4, M2).
 fn no_aa_text(p: &Preview) -> &str {
     let warning = p.warnings.iter().find(|w| w.code == NO_AA);
     &warning.expect("render.aa").text
 }
 
-/// Р6, Р11; бриф S1-36, Р3: k — из параметров (4 при сглаживании), не по памяти: оценка
-/// «четыре плоскости при k × dpi + память превью» больше предела — отказ `memory` до
-/// рендера при этом же k, без повтора с меньшим (иначе выход зависел бы от машины).
+/// R6, R11; brief S1-36, R3: k comes from the parameters (4 with antialiasing), not by memory: the
+/// estimate 'four planes at k × dpi + preview memory' is larger than the limit — the refusal
+/// `memory` before the render at the same k, without a repeat with a smaller one (otherwise the
+/// output would depend on the machine).
 #[test]
 fn k_is_not_chosen_by_memory() {
     let pdf = page("0 0 100 100", "0 0 0 1 k 10.3 10.3 50 50 re f\n", "");
-    // 100 × 100 при 72 dpi: память превью 7·10⁴; k = 4 — 4·400² + 7·10⁴ = 710 000.
+    // 100 × 100 at 72 dpi: preview memory 7·10⁴; k = 4 — 4·400² + 7·10⁴ = 710,000.
     let with = |memory: u64| {
         let mut o = aa_options(72);
         o.render.limits.memory = memory;
@@ -241,13 +244,13 @@ fn k_is_not_chosen_by_memory() {
                 limit,
             }) if limit == memory => {}
             other => panic!(
-                "{memory}: ждали Limit memory, вышло {:?}",
+                "{memory}: expected Limit memory, got {:?}",
                 other.map(|p| p.k)
             ),
         }
     }
-    // Без сглаживания — k = 1 без предупреждения; оценка k = 1 — 110 000 (рендер сверх
-    // плоскостей просит ещё немного — предел с запасом).
+    // Without antialiasing — k = 1 without a warning; the estimate at k = 1 is 110,000 (the render
+    // asks for a little more beyond the planes — the limit has a reserve).
     let mut o = aa_options(72);
     o.antialias = false;
     o.render.limits.memory = 200_000;
@@ -262,12 +265,13 @@ fn k_is_not_chosen_by_memory() {
             ..
         })
     ));
-    // По умолчанию сглаживание включено (ответ координатора 3).
+    // By default antialiasing is on (coordinator's answer 3).
     assert!(PreviewOptions::default().antialias);
 }
 
-/// Р6, A8; бриф S1-36, Р3: плашки — оценка рендера по переписи (до выделения) при k = 4
-/// больше предела — отказ `memory` с полной оценкой, без повтора с k = 2.
+/// R6, A8; brief S1-36, R3: spot inks — the render's estimate by the census (before allocation) at
+/// k = 4 is larger than the limit — the refusal `memory` with the full estimate, without a repeat
+/// at k = 2.
 #[test]
 fn census_memory_refusal_is_final() {
     let mut resources = String::from("/ColorSpace <<");
@@ -282,7 +286,7 @@ fn census_memory_refusal_is_final() {
     resources.push_str(" >>");
     let pdf = page("0 0 100 100", &content, &resources);
     let mut o = aa_options(72);
-    // 24 плоскости при k = 4 — 3 840 000 > 2 000 000 − 70 000; при k = 2 было бы 960 000.
+    // 24 planes at k = 4 — 3,840,000 > 2,000,000 − 70,000; at k = 2 it would be 960,000.
     o.render.limits.memory = 2_000_000;
     match run(&pdf, &o) {
         Err(Error::Limit {
@@ -290,18 +294,17 @@ fn census_memory_refusal_is_final() {
             need: 3_910_000,
             limit: 2_000_000,
         }) => {}
-        other => panic!("ждали Limit memory, вышло {:?}", other.map(|p| p.k)),
+        other => panic!("expected Limit memory, got {:?}", other.map(|p| p.k)),
     }
     o.render.limits.memory = 4_000_000;
     assert_eq!(run(&pdf, &o).unwrap().k, 4);
 }
 
-/// Р6, A8: `Error::Limit` посреди прогона при k > 1 — повтор с меньшим k; при k = 1 —
-/// ошибка.
+/// R6, A8: `Error::Limit` in the middle of a run at k > 1 — a repeat with a smaller k; at k = 1 —
+/// an error.
 #[test]
 fn k_after_limit_in_run() {
-    // Заливка всей страницы пишет W_k·H_k отсчётов: 160 000 при k = 4, 40 000 при 2,
-    // 10 000 при 1.
+    // A fill of the whole page writes W_k·H_k samples: 160,000 at k = 4, 40,000 at 2, 10,000 at 1.
     let pdf = page("0 0 100 100", "0 0 0 1 k 0 0 100 100 re f\n", "");
     let with = |pixels: u64| {
         let mut o = aa_options(72);
@@ -322,13 +325,13 @@ fn k_after_limit_in_run() {
     assert_eq!(text.matches("limit 39999").count(), 2, "{text}");
     match with(9_999) {
         Err(Error::Limit { what: "pixels", .. }) => {}
-        other => panic!("ждали Limit pixels, вышло {:?}", other.map(|p| p.k)),
+        other => panic!("expected Limit pixels, got {:?}", other.map(|p| p.k)),
     }
 }
 
-/// Бриф S1-47, П5а, Р4: наибольшее k. 4 — то же, что [`preview`] со сглаживанием, 1 — без
-/// него (поле `antialias` не читается); 2 — k = 2, при отказе по пределу, растущему с
-/// разрешением, — 1 с `render.aa`; память — отказ при любом k.
+/// Brief S1-47, P5a, R4: the largest k. 4 — the same as [`preview`] with antialiasing, 1 — without
+/// it (the field `antialias` is not read); 2 — k = 2, on a refusal by a limit that grows with the
+/// resolution — 1 with `render.aa`; memory — a refusal at any k.
 #[test]
 fn max_k_bounds_k() {
     let pdf = page(
@@ -360,7 +363,7 @@ fn max_k_bounds_k() {
     assert_eq!((two.k, codes(&two).contains(&NO_AA)), (2, false));
     assert_ne!(two.rgb, four.rgb);
     assert_eq!(preview_max_k(&doc, &page, &o, 3).unwrap().rgb, two.rgb);
-    // Откат при k ≤ 2: заливка страницы — 40 000 отсчётов при k = 2, 10 000 при 1.
+    // A rollback at k ≤ 2: a page fill — 40,000 samples at k = 2, 10,000 at 1.
     let full = self::page("0 0 100 100", "0 0 0 1 k 0 0 100 100 re f\n", "");
     let doc = open(&full);
     let page = doc.page(1).unwrap().unwrap();
@@ -381,7 +384,7 @@ fn max_k_bounds_k() {
     ));
 }
 
-// ---------- семейство СГ ----------
+// ---------- the SG family ----------
 
 const CIRCLE: &str = "60 20 m 82.09 20 100 37.91 100 60 c 100 82.09 82.09 100 60 100 c \
                       37.91 100 20 82.09 20 60 c 20 37.91 37.91 20 60 20 c";
@@ -398,15 +401,15 @@ const SPOT: &str = "/ColorSpace << /S0 [/Separation /Orange /DeviceCMYK << /Func
 const OP: &str = "/ExtGState << /OPon << /OP true /op true >> /Half << /ca 0.5 /CA 0.5 >> >>";
 const FONT: &str = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>";
 
-/// Случай СГ: имя, вход, векторный ли (класс против gs — 100 %), причина иначе (Р6);
-/// `waits` — метка задачи, пока страница неготова (`NotReady` у превью).
+/// An SG case: name, input, whether it is vector (class against gs — 100 %), otherwise a reason
+/// (R6); `waits` — the task label while the page is not ready (`NotReady` of the preview).
 struct Sg {
     name: &'static str,
     pdf: Vec<u8>,
     reason: Option<&'static str>,
     waits: Option<&'static str>,
-    /// Толщина обводки страницы, pt, при единичной матрице и без `/SA` — для признака
-    /// тонкого пути ([`thin_path`]).
+    /// The stroke width of the page, pt, at the identity matrix and without `/SA` — for the thin
+    /// path mark ([`thin_path`]).
     stroke: Option<f64>,
 }
 
@@ -427,8 +430,8 @@ fn other(name: &'static str, pdf: Vec<u8>, reason: &'static str) -> Sg {
     }
 }
 
-/// Обводка толщиной `width` pt: векторная, кроме разрешений, где она при k × dpi идёт
-/// тонким путём ([`thin_path`]).
+/// A stroke of width `width` pt: vector, except at resolutions where at k × dpi it goes by the thin
+/// path ([`thin_path`]).
 fn stroke(name: &'static str, pdf: Vec<u8>, width: f64) -> Sg {
     Sg {
         stroke: Some(width),
@@ -436,29 +439,27 @@ fn stroke(name: &'static str, pdf: Vec<u8>, width: f64) -> Sg {
     }
 }
 
-/// Признак пути (решение координатора 1 по `stop.md` 13fd6a30): обводка без `/SA` при
-/// k × dpi идёт тонким путём — пиксель на шаг, — если её толщина нулевая (`0 w`, ISO
-/// 32000-1 §10.6.4 по решению координатора: «1 device pixel wide»; движок — как gs,
-/// FACTS «Тонкие линии»). Ненулевая
-/// толщина меньше пикселя без `/SA` движок рисует по стандарту — каждый задетый пиксель
-/// (FACTS там же), это не тонкий путь. gs AA4 ту же линию строит контуром на сетке
-/// подпикселей (`research/29` §3.4, пп. 2, 4): у наклонной линии он задевает больше
-/// подпикселей, чем пиксель на шаг при 4 × dpi.
+/// The path mark (coordinator's decision 1 by `stop.md` 13fd6a30): a stroke without `/SA` at k ×
+/// dpi goes by the thin path — a pixel per step — if its width is zero (`0 w`, ISO 32000-1 §10.6.4
+/// by the coordinator's decision: '1 device pixel wide'; the engine — as gs, FACTS 'Thin lines'). A
+/// non-zero width smaller than a pixel without `/SA` is drawn by the engine by the standard — every
+/// touched pixel (FACTS, same place), this is not the thin path. gs AA4 builds the same line as an
+/// outline on the subpixel grid (`research/29` §3.4, items 2, 4): for a slanted line it touches
+/// more subpixels than a pixel per step at 4 × dpi.
 fn thin_path(width: f64) -> bool {
     width == 0.0
 }
 
-/// Причина Р6 «тонкая линия» — только по признаку пути, не по числам расхождения.
-const THIN: &str = "тонкая линия: при k × dpi — тонкий путь, пиксель на шаг (research/22 \
-                    §4.1), у gs AA4 — контур на сетке подпикселей (research/29 §3.4)";
+/// The R6 reason 'thin line' — only by the path mark, not by the numbers of the difference.
+const THIN: &str = "thin line: at k × dpi — the thin path, a pixel per step (research/22 §4.1), in gs AA4 — an outline on the subpixel grid (research/29 §3.4)";
 
-/// Причина случая: своя или, у обводки тонким путём, «тонкая линия».
+/// The reason of a case: its own or, for a stroke by the thin path, 'thin line'.
 fn reason_of(case: &Sg) -> Option<&'static str> {
     case.reason
         .or_else(|| case.stroke.is_some_and(thin_path).then_some(THIN))
 }
 
-/// Круг из четырёх кривых.
+/// A circle of four curves.
 fn circle(cx: f64, cy: f64, r: f64) -> String {
     let k = 0.5523 * r;
     let p = |x: f64, y: f64| format!("{} {}", fmt(x), fmt(y));
@@ -480,8 +481,8 @@ fn circle(cx: f64, cy: f64, r: f64) -> String {
     )
 }
 
-/// Страница высотой `h` pt (d ≠ 0 при 72 dpi: 80,45 — +2, 80,55 — −2, 80,3 — +1,
-/// 80,7 — −1) с прямоугольником и кругом внутри страницы: край страницы не задет.
+/// A page of height `h` pt (d ≠ 0 at 72 dpi: 80.45 — +2, 80.55 — −2, 80.3 — +1, 80.7 — −1) with a
+/// rectangle and a circle inside the page: the page edge is not touched.
 fn tall(h: &str) -> Vec<u8> {
     sg(
         &format!("0 0 120 {h}"),
@@ -494,35 +495,32 @@ fn tall(h: &str) -> Vec<u8> {
     )
 }
 
-/// Текст — причина Р6 (решение координатора М3 по ревью диффа части 3). gs AA4 заливает
-/// контур глифа, построенный при dpi, простое сглаживание усредняет глифы, построенные
-/// при k × dpi; свой композит побайтно равен пути от пластин gs (точная проверка), так что
-/// разница — свойство метода. Три механизма: начало глифа — целый пиксель при dpi против
-/// целого пикселя при k × dpi (`research/25` §3, `research/29` §3.5; |Δ| до 255 — сдвиг
-/// строки); хинтинг TrueType при dpi против k × dpi (`research/25` §8 п. 1, §5.1);
-/// округление P0 квадратичных кривых до целого пикселя при своём разрешении
-/// (`research/25` §8 п. 4). Невстроенный `Helvetica` у движка и у эталона — TrueType
-/// Liberation Sans (`crates/ifpdf-font/fonts/fontmap.txt`). Замер `СГ-text_px` (встроенный
-/// Type 1, начала на целых пикселях, d = 0): при 72 dpi — «совпал с допуском», при 150 —
-/// 25 настоящих до 72; остаток — контур при dpi по центру подпикселя (`research/29` §3.5)
-/// против битмапа FreeType при k × dpi (`research/25` §6.2).
-const TEXT: &str = "текст: начало глифа — целый пиксель при dpi и при k × dpi (research/25 §3), \
-                    хинтинг TrueType и P0 квадратичных (research/25 §8 пп. 1, 4), контур при \
-                    dpi против битмапа при k × dpi (research/25 §6)";
+/// Text is an R6 reason (coordinator's decision M3 by the diff review of part 3). gs AA4 fills the
+/// glyph outline built at dpi, simple antialiasing averages glyphs built at k × dpi; our composite
+/// is byte for byte equal to the path from the gs plates (the exact check), so the difference is a
+/// property of the method. Three mechanisms: the glyph origin — a whole pixel at dpi against a
+/// whole pixel at k × dpi (`research/25` §3, `research/29` §3.5; |Δ| up to 255 — a row shift);
+/// TrueType hinting at dpi against k × dpi (`research/25` §8 item 1, §5.1); the rounding of P0 of
+/// quadratic curves to a whole pixel at their own resolution (`research/25` §8 item 4). The
+/// non-embedded `Helvetica` of the engine and of the reference is TrueType Liberation Sans
+/// (`crates/ifpdf-font/fonts/fontmap.txt`). Measurement `SG-text_px` (embedded Type 1, origins on
+/// whole pixels, d = 0): at 72 dpi — 'matched within tolerance', at 150 — 25 real ones up to 72;
+/// the remainder is the outline at dpi at the subpixel centre (`research/29` §3.5) against the
+/// FreeType bitmap at k × dpi (`research/25` §6.2).
+const TEXT: &str = "text: the glyph origin is a whole pixel at dpi and at k × dpi (research/25 §3), TrueType hinting and P0 of quadratics (research/25 §8 items 1, 4), the outline at dpi against the bitmap at k × dpi (research/25 §6)";
 
-/// Край в 1/1024 пикселя до целого при 72 dpi (решение координатора М4): у gs AA4 путь при
-/// dpi в фиксированной точке 1/256 пикселя, ⌊256·X + ½⌋ (`research/21` §1.5 п. 2), и
-/// край ложится на целую границу подпикселя, которая слева и сверху соседний подпиксель
-/// не задевает (`research/29` §3.3 п. 2); у растра 4 × dpi квант — 1/256 подпикселя, и
-/// край задевает подпиксель 4n − 1. Замер `СГ-subpixel_edge`: левый и верхний края — у
-/// своего на ряд подпикселей больше (|Δ| 64 на пиксель края, знак +59/−0), правый и
-/// нижний равны; против `tiffsep` AA4 — 2 настоящих по 64 в углах, как у
-/// `GenericBusinessIcon.pdf` корпуса.
-const SUBPIXEL: &str = "граница подпикселя: квант пути gs AA4 — 1/256 пикселя при dpi, у \
-                        растра k × dpi — 1/256 подпикселя (research/21 §1.5, research/29 §3.3)";
+/// An edge 1/1024 of a pixel short of a whole one at 72 dpi (coordinator's decision M4): in gs AA4
+/// the path at dpi is in fixed point 1/256 of a pixel, ⌊256·X + ½⌋ (`research/21` §1.5 item 2), and
+/// the edge lies on a whole subpixel boundary, which does not touch the neighbouring subpixel on
+/// the left and above (`research/29` §3.3 item 2); with the 4 × dpi raster the quantum is 1/256 of
+/// a subpixel, and the edge touches subpixel 4n − 1. Measurement `SG-subpixel_edge`: the left and
+/// top edges — ours has one more row of subpixels (|Δ| 64 per edge pixel, sign +59/−0), the right
+/// and bottom are equal; against `tiffsep` AA4 — 2 real ones of 64 in the corners, as in
+/// `GenericBusinessIcon.pdf` of the corpus.
+const SUBPIXEL: &str = "subpixel boundary: the path quantum of gs AA4 is 1/256 of a pixel at dpi, for the k × dpi raster — 1/256 of a subpixel (research/21 §1.5, research/29 §3.3)";
 
-/// Простой Type 1 со встроенной программой `crates/ifpdf-font/tests/fixtures/t1.pfb`
-/// (SIL OFL 1.1, `README.md` там же): объекты 5 (шрифт), 6 (дескриптор), 7 (программа).
+/// A simple Type 1 with the embedded program `crates/ifpdf-font/tests/fixtures/t1.pfb` (SIL OFL
+/// 1.1, `README.md` there): objects 5 (font), 6 (descriptor), 7 (program).
 fn type1_font() -> Vec<Vec<u8>> {
     let program = include_bytes!("../../ifpdf-font/tests/fixtures/t1.pfb");
     let widths = vec!["600"; 95].join(" ");
@@ -692,7 +690,7 @@ fn sg_cases() -> Vec<Sg> {
                 &format!("{OP} {SPOT}"),
                 Vec::new(),
             ),
-            "край оверпринта (Р6)",
+            "overprint edge (R6)",
         ),
         other(
             "СГ-image",
@@ -702,12 +700,12 @@ fn sg_cases() -> Vec<Sg> {
                 "/XObject << /Im0 5 0 R >>",
                 vec![image],
             ),
-            "изображение: gs не сглаживает (research/29 §3.2)",
+            "image: gs does not antialias (research/29 §3.2)",
         ),
-        // Осевой шейдинг (тип 2, готов с части 2 S1-19) в обтравке с дробными краями. gs
-        // AA4 не сглаживает ни `sh`, ни край обтравки (`research/29` §3.2, Г7, Г8b):
-        // настоящие — на крайних столбцах и строках обтравки и, у `png16m` при 150 dpi,
-        // один столбец внутри с |Δ| 3.
+        // Axial shading (type 2, ready since part 2 of S1-19) in a clip with fractional edges. gs
+        // AA4 antialiases neither `sh` nor the clip edge (`research/29` §3.2, G7, G8b): the real
+        // ones are on the extreme columns and rows of the clip and, with `png16m` at 150 dpi, one
+        // column inside with |Δ| 3.
         other(
             "СГ-sh",
             sg(
@@ -716,11 +714,10 @@ fn sg_cases() -> Vec<Sg> {
                 shading,
                 Vec::new(),
             ),
-            "sh и край обтравки: gs не сглаживает (research/29 §3.2)",
+            "sh and the clip edge: gs does not antialias (research/29 §3.2)",
         ),
-        // Содержимое за верхом страницы при d = −2: gs режет его обтравкой страницы в
-        // целых пикселях и закрашивает верхнюю строку целиком, а у растра k × dpi над
-        // строкой 0 — бумага.
+        // Content beyond the top of the page at d = −2: gs cuts it by the page clip in whole pixels
+        // and paints the top row whole, while in the k × dpi raster above row 0 there is paper.
         other(
             "СГ-page_edge",
             sg(
@@ -729,7 +726,7 @@ fn sg_cases() -> Vec<Sg> {
                 "",
                 Vec::new(),
             ),
-            "край обтравки страницы: gs режет в целых пикселях (research/29 §3.2)",
+            "page clip edge: gs cuts in whole pixels (research/29 §3.2)",
         ),
         other(
             "СГ-clip",
@@ -739,7 +736,7 @@ fn sg_cases() -> Vec<Sg> {
                 "",
                 Vec::new(),
             ),
-            "край обтравки: gs не сглаживает (research/29 §3.2)",
+            "clip edge: gs does not antialias (research/29 §3.2)",
         ),
         vector("СГ-h_plus2", tall("80.45")),
         vector("СГ-h_minus2", tall("80.55")),
@@ -774,11 +771,11 @@ fn sg_cases() -> Vec<Sg> {
             ),
             TEXT,
         ),
-        // Встроенный Type 1 (`t1.pfb` — контуры Liberation Sans, кубические, без
-        // байткода): высота 84 pt даёт d = 0 при 72 и 150 dpi (84 и 175 строк, 4 × dpi — 336
-        // и 700); начало каждого глифа и базовая линия — на целом пикселе при dpi и при
-        // 4 × dpi (x кратно 24 pt, y 60 pt: 24 и 50 пикселей от верха). Ни начала глифа, ни
-        // TrueType.
+        // An embedded Type 1 (`t1.pfb` — Liberation Sans outlines, cubic, without bytecode): a
+        // height of 84 pt gives d = 0 at 72 and 150 dpi (84 and 175 rows, at 4 × dpi — 336 and
+        // 700); the origin of every glyph and the baseline are on a whole pixel at dpi and at 4 ×
+        // dpi (x a multiple of 24 pt, y 60 pt: 24 and 50 pixels from the top). Neither glyph
+        // origins nor TrueType.
         other(
             "СГ-text_px",
             sg(
@@ -790,8 +787,8 @@ fn sg_cases() -> Vec<Sg> {
             ),
             TEXT,
         ),
-        // Все четыре края — в 1/1024 пикселя до целого при 72 dpi: x 19,999… и 49,999…, y
-        // устройства 60 − 50,000… = 39,999… и 60 − 20,000… = 69,999….
+        // All four edges are 1/1024 of a pixel short of a whole one at 72 dpi: x 19.999… and
+        // 49.999…, device y 60 − 50.000… = 39.999… and 60 − 20.000… = 69.999….
         other(
             "СГ-subpixel_edge",
             sg(
@@ -829,8 +826,9 @@ fn sg_options(dpi: u32) -> PreviewOptions {
 /// Own preview of an input at a resolution (and the label it waits for), the outcome of [`own_once`].
 type Own = Result<Option<Preview>, String>;
 
-/// Превью случая: у ждущего — `NotReady` с его меткой (`None`); у готового — k = 4. One
-/// preview per input and resolution for `sg_hashes` and `sg_with_gs` (S1-81-P6, pattern 1).
+/// The preview of a case: for a waiting one — `NotReady` with its label (`None`); for a ready one —
+/// k = 4. One preview per input and resolution for `sg_hashes` and `sg_with_gs` (S1-81-P6, pattern
+/// 1).
 fn own(case: &Sg, dpi: u32) -> Own {
     type Cell = Arc<OnceLock<Own>>;
     type Key = (Vec<u8>, u32, Option<&'static str>);
@@ -851,7 +849,7 @@ fn own_once(case: &Sg, dpi: u32) -> Own {
             Ok(None)
         }
         (Ok(p), None) if p.k == 4 => Ok(Some(p)),
-        (Ok(p), None) => Err(format!("k = {} вместо 4", p.k)),
+        (Ok(p), None) => Err(format!("k = {} instead of 4", p.k)),
         (other, waits) => Err(format!(
             "ждали {}, вышло {:?}",
             waits.map_or("превью".into(), |w| format!("NotReady «{w}»")),
@@ -860,8 +858,8 @@ fn own_once(case: &Sg, dpi: u32) -> Own {
     }
 }
 
-/// The memo of [`own`] gives what [`own_once`] gives: every fifth СГ case at every
-/// resolution; the second call takes the memo (S1-81-P6, pattern 1).
+/// The memo of [`own`] gives what [`own_once`] gives: every fifth SG case at every resolution; the
+/// second call takes the memo (S1-81-P6, pattern 1).
 #[test]
 fn own_memo_equals_preview() {
     type Seen = (
@@ -916,7 +914,7 @@ fn read_file() -> BTreeMap<String, Row> {
         .map(|line| {
             let cols: Vec<&str> = line.split('\t').collect();
             let [name, dpi, sha, size, composite, alpha] = cols[..] else {
-                panic!("строка {FILE}: {line}")
+                panic!("line of {FILE}: {line}")
             };
             (
                 format!("{name}\t{dpi}"),
@@ -935,67 +933,87 @@ fn read_file() -> BTreeMap<String, Row> {
 fn sg_family_is_complete() {
     let cases = sg_cases();
     let ready = cases.iter().filter(|c| c.waits.is_none()).count();
-    assert!(ready >= 20, "СГ — {ready} готовых случаев");
+    assert!(ready >= 20, "SG — {ready} ready cases");
     let mut names: Vec<&str> = cases.iter().map(|c| c.name).collect();
     names.sort_unstable();
     names.dedup();
-    assert_eq!(names.len(), cases.len(), "повтор имени");
+    assert_eq!(names.len(), cases.len(), "a repeated name");
 }
 
-/// Свой сглаженный композит и альфа СГ против файла (без gs).
+/// The SG rows that run, `(index in sg_cases, dpi)` in the order of the file: all, or the sample
+/// of `PDFE_SUITE_SAMPLE` by the row's index ([`gsref::sample::Sample`], S1-81-P7). Under a sample
+/// the count of rows run is printed, and a rewrite of the file (`PDFE_RENDER_REGEN=1`) stops: it
+/// needs every row.
+fn sg_rows(suite: &str, cases: &[Sg]) -> Vec<(usize, u32)> {
+    let sample = gsref::sample::Sample::from_env().unwrap_or_else(|e| panic!("{suite}: {e}"));
+    assert!(
+        !(sample != gsref::sample::Sample::ALL && regen()),
+        "{suite}: PDFE_RENDER_REGEN=1 rewrites the whole file — unset {}",
+        gsref::sample::VAR
+    );
+    let rows: Vec<(usize, u32)> = (0..cases.len())
+        .flat_map(|c| DPIS.map(|dpi| (c, dpi)))
+        .collect();
+    let total = rows.len();
+    let rows = sample.pick(rows);
+    sample.note(suite, rows.len(), total);
+    rows
+}
+
+/// Our own antialiased composite and alpha of SG against the file (without gs).
 #[test]
 fn sg_hashes() {
     if regen() {
-        eprintln!("sg_hashes: пропуск — идёт пересчёт файла");
+        eprintln!("sg_hashes: skipped — the file is being regenerated");
         return;
     }
     let file = read_file();
     let profiles = Set::Gsref.render();
     let mut errors = Vec::new();
-    for case in sg_cases() {
-        for dpi in DPIS {
-            let key = format!("{}\t{dpi}", case.name);
-            let p = match own(&case, dpi) {
-                Ok(Some(p)) => p,
-                Ok(None) => continue,
-                Err(e) => {
-                    errors.push(format!("{key}: {e}"));
-                    continue;
-                }
-            };
-            // Прозрачный фон (С2): где все подпиксели закрашены, цвет — тот же, что на
-            // бумаге.
-            let opaque = srgb_from_composite(&p.cmyk, &profiles).unwrap();
-            let alpha = p.alpha.as_deref().unwrap();
-            let full = (0..alpha.len())
-                .filter(|&i| alpha[i] == 255 && p.rgb[3 * i..3 * i + 3] != opaque[3 * i..3 * i + 3])
-                .count();
-            if full > 0 {
-                errors.push(format!(
-                    "{key}: при α = 255 цвет ≠ цвету на бумаге в {full}"
-                ));
+    let cases = sg_cases();
+    for (c, dpi) in sg_rows("aa sg_hashes", &cases) {
+        let case = &cases[c];
+        let key = format!("{}\t{dpi}", case.name);
+        let p = match own(case, dpi) {
+            Ok(Some(p)) => p,
+            Ok(None) => continue,
+            Err(e) => {
+                errors.push(format!("{key}: {e}"));
+                continue;
             }
-            let sha = gsref::hex(&gsref::sha256(&case.pdf));
-            let row = (
-                sha,
-                format!("{}x{}", p.width, p.height),
-                composite_hash(p.width, p.height, &p.cmyk),
-                gsref::hex(&gsref::sha256(alpha)),
-            );
-            match file.get(&key) {
-                None => errors.push(format!("{key}: нет строки; {HINT}")),
-                Some(r) if r.0 != row.0 => errors.push(format!("{key}: вход изменился; {HINT}")),
-                Some(r) if *r != row => errors.push(format!("{key}: свой ≠ файл")),
-                _ => {}
-            }
+        };
+        // A transparent background (S2): where all subpixels are painted, the colour is the
+        // same as on paper.
+        let opaque = srgb_from_composite(&p.cmyk, &profiles).unwrap();
+        let alpha = p.alpha.as_deref().unwrap();
+        let full = (0..alpha.len())
+            .filter(|&i| alpha[i] == 255 && p.rgb[3 * i..3 * i + 3] != opaque[3 * i..3 * i + 3])
+            .count();
+        if full > 0 {
+            errors.push(format!(
+                "{key}: at α = 255 the colour ≠ the colour on paper in {full}"
+            ));
+        }
+        let sha = gsref::hex(&gsref::sha256(&case.pdf));
+        let row = (
+            sha,
+            format!("{}x{}", p.width, p.height),
+            composite_hash(p.width, p.height, &p.cmyk),
+            gsref::hex(&gsref::sha256(alpha)),
+        );
+        match file.get(&key) {
+            None => errors.push(format!("{key}: no row; {HINT}")),
+            Some(r) if r.0 != row.0 => errors.push(format!("{key}: вход изменился; {HINT}")),
+            Some(r) if *r != row => errors.push(format!("{key}: свой ≠ файл")),
+            _ => {}
         }
     }
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-/// Рецепт эталона превью: профили набора и карта невстроенных шрифтов движка у всех
-/// устройств — у `png16m` по умолчанию её нет (база Hayro S1-13), а превью рисует
-/// невстроенные шрифты по ней (`crates/ifpdf-font/fonts/fontmap.txt`).
+/// The reference recipe of the preview: the set's profiles and the engine's map of non-embedded
+/// fonts for all devices — `png16m` has none by default (Hayro base, S1-13), and the preview draws
+/// non-embedded fonts by it (`crates/ifpdf-font/fonts/fontmap.txt`).
 fn recipe(device: gsref::Device, dpi: u32) -> gsref::Recipe {
     let mut r = gsref::Recipe::new(device, dpi);
     r.profiles = Some(Set::Gsref.recipe());
@@ -1006,18 +1024,18 @@ fn recipe(device: gsref::Device, dpi: u32) -> gsref::Recipe {
 fn u8_ink(plane: &gsref::Plane) -> &[u8] {
     match &plane.ink {
         gsref::Samples::U8(v) => v,
-        gsref::Samples::U16(_) => panic!("16 бит"),
+        gsref::Samples::U16(_) => panic!("16 bit"),
     }
 }
 
-/// Тот же путь от пластин `tiffsep` при k × dpi (Р6, проверка 1): усреднение каждой
-/// пластины на сетку `w × h`, композит по эквивалентам `%%SeparationColor`; альфа — доля
-/// подпикселей, где хоть одна пластина > 0.
+/// The same path from the `tiffsep` plates at k × dpi (R6, Check 1): averaging of every plate onto
+/// the `w × h` grid, the composite by the equivalents of `%%SeparationColor`; alpha — the share of
+/// subpixels where at least one plate is > 0.
 fn from_plates(k_raster: &gsref::Rendered, w: u32, h: u32) -> (Vec<u8>, Vec<u8>) {
     let colors = &k_raster
         .composite
         .as_ref()
-        .expect("композит tiffsep")
+        .expect("tiffsep composite")
         .colors;
     let process = [b"Cyan".as_slice(), b"Magenta", b"Yellow", b"Black"];
     let mut spots = colors.iter();
@@ -1032,7 +1050,7 @@ fn from_plates(k_raster: &gsref::Rendered, w: u32, h: u32) -> (Vec<u8>, Vec<u8>)
                 e[c] = FULL;
                 e
             }
-            None => *spots.next().expect("эквивалент плашки"),
+            None => *spots.next().expect("spot ink equivalent"),
         };
         for (m, &v) in mask.iter_mut().zip(ink) {
             if v > 0 {
@@ -1052,9 +1070,9 @@ fn from_plates(k_raster: &gsref::Rendered, w: u32, h: u32) -> (Vec<u8>, Vec<u8>)
     (cmyk, block_average(&mask, kw, kh, 4, w, h))
 }
 
-/// RGB эталона по пикселям (плоскость `gsref` — 255 − v, `gsref::read::png`).
+/// The RGB of the reference by pixels (the `gsref` plane is 255 − v, `gsref::read::png`).
 fn interleave(r: &gsref::Rendered) -> Vec<u8> {
-    let planes = r.rgb.as_ref().expect("RGB эталона");
+    let planes = r.rgb.as_ref().expect("reference RGB");
     let (a, b, c) = (u8_ink(&planes[0]), u8_ink(&planes[1]), u8_ink(&planes[2]));
     a.iter()
         .zip(b)
@@ -1063,7 +1081,7 @@ fn interleave(r: &gsref::Rendered) -> Vec<u8> {
         .collect()
 }
 
-/// Итог класса одной строкой.
+/// The class result in one line.
 fn class_line(r: &gsref::AaResult) -> String {
     format!(
         "{} (отличий {}, край {} до {}, внутри {}, настоящих {} до {}{}{})",
@@ -1075,49 +1093,45 @@ fn class_line(r: &gsref::AaResult) -> String {
         r.real,
         r.real_maxd,
         if r.excused > 0 {
-            format!(", принято по gs против себя (З4б) {}", r.excused)
+            format!(", accepted by gs against itself (Z4b) {}", r.excused)
         } else {
             String::new()
         },
         if r.real > 0 {
-            format!(", первые (x, y, |Δ|) {:?}", r.first_real(4))
+            format!(", the first (x, y, |Δ|) {:?}", r.first_real(4))
         } else {
             String::new()
         },
     )
 }
 
-/// Знаковый тест (`research/20` §7; решение координатора М1 — считается, не роняет).
+/// A sign test (`research/20` §7; coordinator's decision M1 — counted, does not fail).
 fn sign_line(s: &gsref::SignTest) -> String {
     let first = s
         .first_failed
         .first()
         .map(|g| {
             format!(
-                ", первая ({}, {})–({}, {}) +{}/−{}",
+                ", the first ({}, {})–({}, {}) +{}/−{}",
                 g.x0, g.y0, g.x1, g.y1, g.plus, g.minus
             )
         })
         .unwrap_or_default();
     format!(
-        "; знак: +{}/−{}{}, групп {}, провал {}{first}",
+        "; sign: +{}/−{}{}, groups {}, failed {}{first}",
         s.plus,
         s.minus,
-        if s.whole_fails {
-            " (перекос)"
-        } else {
-            ""
-        },
+        if s.whole_fails { " (skew)" } else { "" },
         s.groups,
         s.failed
     )
 }
 
-/// A5 с gs: точная проверка и класс «край сглаживания».
+/// A5 with gs: the exact check and the class 'antialiasing edge'.
 #[test]
 fn sg_with_gs() {
     if !gs_ready("sg_with_gs") {
-        assert!(!regen(), "пересчёт файла — только с gs на macOS");
+        assert!(!regen(), "regenerating the file — only with gs on macOS");
         return;
     }
     let cache = cache();
@@ -1129,127 +1143,127 @@ fn sg_with_gs() {
     let mut lines = Vec::new();
     let mut report = Vec::new();
     let mut shifts = Vec::new();
-    for case in sg_cases() {
+    let cases = sg_cases();
+    for (c, dpi) in sg_rows("aa sg_with_gs", &cases) {
+        let case = &cases[c];
         let input = input(&inputs.0, case.name, &case.pdf);
-        for dpi in DPIS {
-            let key = format!("{}\t{dpi}", case.name);
-            let mut fail = |e: String| errors.push(format!("{key}: {e}"));
-            let p = match own(&case, dpi) {
-                Ok(Some(p)) => p,
-                Ok(None) => continue,
-                Err(e) => {
-                    fail(e);
-                    continue;
-                }
-            };
-            let (w, h) = (p.width, p.height);
-            let reference = |r: &gsref::Recipe| {
-                let (rendered, complaint) =
-                    gsref::reference_full(&cache, &input, 1, r).expect("эталон gs");
-                (rendered, complaint)
-            };
-            // Точная проверка: тот же путь от пластин `tiffsep` при 4 × dpi.
-            let (k_raster, complaint) = reference(&recipe(gsref::Device::Tiffsep, 4 * dpi));
-            if complaint {
-                fail("жалоба gs у tiffsep".into());
+        let key = format!("{}\t{dpi}", case.name);
+        let mut fail = |e: String| errors.push(format!("{key}: {e}"));
+        let p = match own(case, dpi) {
+            Ok(Some(p)) => p,
+            Ok(None) => continue,
+            Err(e) => {
+                fail(e);
+                continue;
             }
-            shifts.push(format!(
-                "{key}: d = {}",
-                ifpdf_preview::shift(k_raster.height, 4, h)
-            ));
-            let (cmyk, alpha) = from_plates(&k_raster, w, h);
-            let diff = |a: &[u8], b: &[u8], n: usize| {
-                a.chunks(n).zip(b.chunks(n)).filter(|(x, y)| x != y).count()
-            };
-            let d = diff(&p.cmyk, &cmyk, 4);
-            if d > 0 {
-                fail(format!(
-                    "композит ≠ пути от tiffsep при k × dpi в {d} пикселях"
-                ));
-            }
-            let d = diff(p.alpha.as_deref().unwrap(), &alpha, 1);
-            if d > 0 {
-                fail(format!(
-                    "альфа ≠ пути от tiffsep при k × dpi в {d} пикселях"
-                ));
-            }
-            // Класс «край сглаживания» против gs AA 4.
-            let mut aa = recipe(gsref::Device::Tiffsep, dpi);
-            aa.aa = 4;
-            let (tiffsep_aa, _) = reference(&aa);
-            let theirs = tiffsep_aa.composite.as_ref().expect("композит tiffsep AA");
-            let on_plates = gsref::compare_aa(
-                (&p.cmyk, w, h),
-                (&theirs.cmyk, theirs.width, theirs.height),
-                4,
-                &thresholds,
-            );
-            let mut sim = recipe(gsref::Device::Png16m, dpi);
-            sim.aa = 4;
-            sim.simulate = true;
-            let (png, _) = reference(&sim);
-            let theirs_rgb = interleave(&png);
-            // `png16m` — на белой бумаге: свой RGB — из композита на бумаге (у СГ фон
-            // прозрачный, `p.rgb` — цвет краски, С2).
-            let on_rgb = gsref::compare_aa(
-                (&srgb_from_composite(&p.cmyk, &profiles).unwrap(), w, h),
-                (&theirs_rgb, png.width, png.height),
-                3,
-                &thresholds,
-            );
-            // `png16m /simulate` сам расходится со своим композитом `tiffsep` (З4б): тот же
-            // класс для gs — sRGB композита `tiffsep` AA 4 против `png16m` AA 4; свой
-            // настоящий пиксель принимается, только если на том же месте настоящий и у gs
-            // (решение координатора М2).
-            let gs_self = gsref::compare_aa(
-                (
-                    &srgb_from_composite(&theirs.cmyk, &profiles).unwrap(),
-                    theirs.width,
-                    theirs.height,
-                ),
-                (&theirs_rgb, png.width, png.height),
-                3,
-                &thresholds,
-            );
-            let on_rgb = on_rgb.excuse(&gs_self);
-            for (label, r) in [
-                ("tiffsep AA4", &on_plates),
-                ("png16m /simulate AA4", &on_rgb),
-            ] {
-                report.push(format!(
-                    "{key}: {label} — {}{}{}",
-                    class_line(r),
-                    sign_line(&r.sign),
-                    reason_of(&case)
-                        .map(|c| format!("; причина: {c}"))
-                        .unwrap_or_default()
-                ));
-                if reason_of(&case).is_none() && r.verdict() == gsref::Verdict::Divergence {
-                    fail(format!(
-                        "{label}: расхождение, настоящих {} до {}, первые {:?}",
-                        r.real,
-                        r.real_maxd,
-                        r.first_real(8)
-                    ));
-                }
-            }
-            let sha = gsref::hex(&gsref::sha256(&case.pdf));
-            let row = (
-                sha.clone(),
-                format!("{w}x{h}"),
-                composite_hash(w, h, &cmyk),
-                gsref::hex(&gsref::sha256(&alpha)),
-            );
-            if !regen() {
-                match file.get(&key) {
-                    None => fail(format!("нет строки; {HINT}")),
-                    Some(r) if r.0 != row.0 => fail(format!("вход изменился; {HINT}")),
-                    Some(r) if *r != row => fail(format!("эталон gs ≠ файл; {HINT}")),
-                    _ => {}
-                }
-            }
-            lines.push(format!("{key}\t{}\t{}\t{}\t{}", row.0, row.1, row.2, row.3));
+        };
+        let (w, h) = (p.width, p.height);
+        let reference = |r: &gsref::Recipe| {
+            let (rendered, complaint) =
+                gsref::reference_full(&cache, &input, 1, r).expect("gs reference");
+            (rendered, complaint)
+        };
+        // The exact check: the same path from the `tiffsep` plates at 4 × dpi.
+        let (k_raster, complaint) = reference(&recipe(gsref::Device::Tiffsep, 4 * dpi));
+        if complaint {
+            fail("gs complaint at tiffsep".into());
         }
+        shifts.push(format!(
+            "{key}: d = {}",
+            ifpdf_preview::shift(k_raster.height, 4, h)
+        ));
+        let (cmyk, alpha) = from_plates(&k_raster, w, h);
+        let diff = |a: &[u8], b: &[u8], n: usize| {
+            a.chunks(n).zip(b.chunks(n)).filter(|(x, y)| x != y).count()
+        };
+        let d = diff(&p.cmyk, &cmyk, 4);
+        if d > 0 {
+            fail(format!(
+                "the composite ≠ the path from tiffsep at k × dpi in {d} pixels"
+            ));
+        }
+        let d = diff(p.alpha.as_deref().unwrap(), &alpha, 1);
+        if d > 0 {
+            fail(format!(
+                "the alpha ≠ the path from tiffsep at k × dpi in {d} pixels"
+            ));
+        }
+        // The class 'antialiasing edge' against gs AA 4.
+        let mut aa = recipe(gsref::Device::Tiffsep, dpi);
+        aa.aa = 4;
+        let (tiffsep_aa, _) = reference(&aa);
+        let theirs = tiffsep_aa.composite.as_ref().expect("tiffsep AA composite");
+        let on_plates = gsref::compare_aa(
+            (&p.cmyk, w, h),
+            (&theirs.cmyk, theirs.width, theirs.height),
+            4,
+            &thresholds,
+        );
+        let mut sim = recipe(gsref::Device::Png16m, dpi);
+        sim.aa = 4;
+        sim.simulate = true;
+        let (png, _) = reference(&sim);
+        let theirs_rgb = interleave(&png);
+        // `png16m` is on white paper: our RGB is from the composite on paper (in SG the
+        // background is transparent, `p.rgb` is the ink colour, S2).
+        let on_rgb = gsref::compare_aa(
+            (&srgb_from_composite(&p.cmyk, &profiles).unwrap(), w, h),
+            (&theirs_rgb, png.width, png.height),
+            3,
+            &thresholds,
+        );
+        // `png16m /simulate` itself differs from its `tiffsep` composite (Z4b): the same class
+        // for gs — sRGB of the `tiffsep` composite AA 4 against `png16m` AA 4; our real pixel
+        // is accepted only if in the same place a real one is also in gs (coordinator's
+        // decision M2).
+        let gs_self = gsref::compare_aa(
+            (
+                &srgb_from_composite(&theirs.cmyk, &profiles).unwrap(),
+                theirs.width,
+                theirs.height,
+            ),
+            (&theirs_rgb, png.width, png.height),
+            3,
+            &thresholds,
+        );
+        let on_rgb = on_rgb.excuse(&gs_self);
+        for (label, r) in [
+            ("tiffsep AA4", &on_plates),
+            ("png16m /simulate AA4", &on_rgb),
+        ] {
+            report.push(format!(
+                "{key}: {label} — {}{}{}",
+                class_line(r),
+                sign_line(&r.sign),
+                reason_of(case)
+                    .map(|c| format!("; reason: {c}"))
+                    .unwrap_or_default()
+            ));
+            if reason_of(case).is_none() && r.verdict() == gsref::Verdict::Divergence {
+                fail(format!(
+                    "{label}: divergence, real ones {} up to {}, the first {:?}",
+                    r.real,
+                    r.real_maxd,
+                    r.first_real(8)
+                ));
+            }
+        }
+        let sha = gsref::hex(&gsref::sha256(&case.pdf));
+        let row = (
+            sha.clone(),
+            format!("{w}x{h}"),
+            composite_hash(w, h, &cmyk),
+            gsref::hex(&gsref::sha256(&alpha)),
+        );
+        if !regen() {
+            match file.get(&key) {
+                None => fail(format!("no row; {HINT}")),
+                Some(r) if r.0 != row.0 => fail(format!("вход изменился; {HINT}")),
+                Some(r) if *r != row => fail(format!("gs reference ≠ file; {HINT}")),
+                _ => {}
+            }
+        }
+        lines.push(format!("{key}\t{}\t{}\t{}\t{}", row.0, row.1, row.2, row.3));
     }
     if regen() {
         let mut text = String::from(
@@ -1261,7 +1275,7 @@ fn sg_with_gs() {
             text.push('\n');
         }
         fs::write(FILE, text).unwrap();
-        eprintln!("{FILE} пересчитан");
+        eprintln!("{FILE} regenerated");
     }
     for line in shifts.iter().chain(&report) {
         eprintln!("{line}");
@@ -1269,15 +1283,19 @@ fn sg_with_gs() {
     let kept = if errors.is_empty() {
         String::new()
     } else {
-        format!(" (входы — {})", inputs.keep().display())
+        format!(" (inputs — {})", inputs.keep().display())
     };
-    assert!(errors.is_empty(), "СГ с gs{kept}:\n{}", errors.join("\n"));
-    eprintln!("СГ с gs: {} из {}", lines.len(), lines.len());
+    assert!(
+        errors.is_empty(),
+        "SG with gs{kept}:\n{}",
+        errors.join("\n")
+    );
+    eprintln!("SG with gs: {} of {}", lines.len(), lines.len());
 }
 
-// ---------- A8: пределы превью (release, по одному, `--ignored`) ----------
+// ---------- A8: preview limits (release, one at a time, `--ignored`) ----------
 
-/// Страница `w × h` pt: заливка всей страницы K, затем `spots` плашек мелкими квадратами.
+/// A page `w × h` pt: a fill of the whole page with K, then `spots` spot inks as small squares.
 fn big(w: u32, h: u32, spots: usize) -> Vec<u8> {
     let mut resources = String::from("/ColorSpace <<");
     let mut content = format!("0 0 0 1 k 0 0 {w} {h} re f\n");
@@ -1296,9 +1314,9 @@ fn big(w: u32, h: u32, spots: usize) -> Vec<u8> {
     page(&format!("0 0 {w} {h}"), &content, &resources)
 }
 
-/// A8: A3 при 600 dpi, 60 плашек, сглаживание — `render.limit` до выделения: не проходит
-/// и при k = 1: 64 плоскости × 69,6 Мпкс = 4,46 ГБ и память превью 7 × 69,6 Мпкс = 0,49 ГБ
-/// при пределе 4 ГиБ.
+/// A8: A3 at 600 dpi, 60 spot inks, antialiasing — `render.limit` before allocation: it does not
+/// pass even at k = 1: 64 planes × 69.6 Mpx = 4.46 GB and the preview memory 7 × 69.6 Mpx = 0.49 GB
+/// at the limit of 4 GiB.
 #[test]
 #[ignore]
 fn a8_a3_600_spots60() {
@@ -1312,33 +1330,33 @@ fn a8_a3_600_spots60() {
         }) => {
             assert!(need > limit);
             eprintln!(
-                "A3 600 dpi, 60 плашек: Limit memory {need} > {limit}, {} мс",
+                "A3 600 dpi, 60 spot inks: Limit memory {need} > {limit}, {} ms",
                 started.elapsed().as_millis()
             );
         }
-        other => panic!("ждали Limit memory, вышло {:?}", other.map(|p| p.k)),
+        other => panic!("expected Limit memory, got {:?}", other.map(|p| p.k)),
     }
 }
 
-/// A8: A4 при 300 dpi, 20 плашек, сглаживание; `Error::Limit` посреди прогона при k = 4
-/// (предел отсчётов меньше заливки страницы при 1 200 dpi) — повтор с k = 2.
+/// A8: A4 at 300 dpi, 20 spot inks, antialiasing; `Error::Limit` in the middle of a run at k = 4
+/// (the sample limit is less than a page fill at 1,200 dpi) — a repeat with k = 2.
 #[test]
 #[ignore]
 fn a8_a4_300_spots20_limit_in_run() {
     let mut o = aa_options(300);
-    // Заливка страницы: 139 Мпкс при k = 4, 34,8 Мпкс при k = 2.
+    // A page fill: 139 Mpx at k = 4, 34.8 Mpx at k = 2.
     o.render.limits.pixels = 50_000_000;
     let started = std::time::Instant::now();
     let p = run(&big(595, 842, 20), &o).unwrap();
     assert_eq!(p.k, 2);
     eprintln!(
-        "A4 300 dpi, 20 плашек: k = {}, {} мс",
+        "A4 300 dpi, 20 spot inks: k = {}, {} ms",
         p.k,
         started.elapsed().as_millis()
     );
 }
 
-/// A8: A4 при 300 dpi, сглаживание, предел памяти 1 ГиБ — k = 4.
+/// A8: A4 at 300 dpi, antialiasing, memory limit 1 GiB — k = 4.
 #[test]
 #[ignore]
 fn a8_a4_300_k4_in_1gib() {
@@ -1347,5 +1365,5 @@ fn a8_a4_300_k4_in_1gib() {
     let started = std::time::Instant::now();
     let p = run(&big(595, 842, 0), &o).unwrap();
     assert_eq!(p.k, 4);
-    eprintln!("A4 300 dpi: k = 4, {} мс", started.elapsed().as_millis());
+    eprintln!("A4 300 dpi: k = 4, {} ms", started.elapsed().as_millis());
 }

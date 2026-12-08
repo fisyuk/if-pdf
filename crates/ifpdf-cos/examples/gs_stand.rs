@@ -1,12 +1,12 @@
-//! Стенд «Ghostscript против нас» (проверка A5 брифа S1-10).
+//! The 'Ghostscript against us' stand (check A5 of brief S1-10).
 //!
-//! Запуск: `cargo run --release -p ifpdf-cos --example gs_stand -- <список> > итог.csv`.
-//! Список — строки «путь» или «путь<TAB>метка»; метка пишется в CSV вместо пути.
-//! Ghostscript — внешний процесс (`GS`, по умолчанию `/opt/homebrew/bin/gs`), команда
-//! `gs -dSAFER -dBATCH -dNOPAUSE -sDEVICE=nullpage <файл>` без `-q`.
-//! Выход — CSV по RFC 4180 в порядке входа; сводка времени `open` — в stderr.
-//! Столбцы «открыт» … — чтение `Repair::off()`; столбец `Gs` — итог `Repair::gs()`
-//! (S1-61): «прочитан», «открыт» или «нет», код ошибки и коды `pdf.repair_*` открытия.
+//! Run: `cargo run --release -p ifpdf-cos --example gs_stand -- <list> > result.csv`. The list is
+//! lines 'path' or 'path<TAB>label'; the label is written to the CSV instead of the path.
+//! Ghostscript is an external process (`GS`, by default `/opt/homebrew/bin/gs`), the command `gs
+//! -dSAFER -dBATCH -dNOPAUSE -sDEVICE=nullpage <file>` without `-q`. The output is a CSV by RFC
+//! 4180 in input order; the summary of the `open` time goes to stderr. The columns 'otkryt' … are
+//! the reading by `Repair::off()`; the column `Gs` is the result of `Repair::gs()` (S1-61):
+//! 'prochitan', 'otkryt' or 'net', the error code and the `pdf.repair_*` codes of the open.
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -19,12 +19,12 @@ mod gs_classes;
 
 use gs_classes::ghostscript;
 
-/// Бюджет распаковки одного потока.
+/// Decompression budget of one stream.
 const BUDGET: usize = 64 * 1024 * 1024;
 
 fn main() {
     let Some(list) = std::env::args().nth(1) else {
-        eprintln!("использование: gs_stand <список>");
+        eprintln!("usage: gs_stand <list>");
         std::process::exit(2);
     };
     let gs = std::env::var("GS").unwrap_or_else(|_| "/opt/homebrew/bin/gs".into());
@@ -97,7 +97,7 @@ fn main() {
     }
     print!("{out}");
     eprintln!(
-        "open: сумма {:.3} с, самый медленный {} — {:.3} с",
+        "open: total {:.3} s, slowest {} — {:.3} s",
         total.as_secs_f64(),
         slowest.1,
         slowest.0.as_secs_f64()
@@ -112,8 +112,8 @@ fn join(codes: &BTreeSet<String>) -> String {
     codes.iter().cloned().collect::<Vec<_>>().join(";")
 }
 
-/// Строка CSV по RFC 4180: поля с запятой, `;`, кавычкой или переводом строки — в
-/// кавычках, кавычка удваивается; конец записи — CRLF.
+/// A CSV row by RFC 4180: fields with a comma, `;`, a quote or a line break are in quotes, a quote
+/// is doubled; the end of a record is CRLF.
 fn row(out: &mut String, fields: &[&str]) {
     let quoted = fields
         .iter()
@@ -142,7 +142,7 @@ struct Ours {
 }
 
 impl Ours {
-    /// Итог одним полем: «прочитан», «открыт» или «нет», код ошибки, коды починки.
+    /// The result in one field: 'prochitan', 'otkryt' or 'net', the error code, the repair codes.
     fn summary(&self) -> String {
         let state = match (self.opened, self.read) {
             (_, true) => "прочитан",
@@ -178,9 +178,9 @@ impl Ours {
     }
 }
 
-/// «Открыт» — `open` дал `Ok`; «прочитан» — ещё `get` каждой живой записи `Ok` и
-/// `decode` каждого потока без `Malformed`. `Limit` и `Unsupported` от `decode`
-/// считаются отдельно.
+/// 'Otkryt' — `open` gave `Ok`; 'prochitan' — also `get` of every live entry is `Ok` and
+/// `decode` of every stream is without `Malformed`. `Limit` and `Unsupported` from `decode` are
+/// counted separately.
 fn ours(bytes: Vec<u8>, repair: Repair) -> Ours {
     let started = Instant::now();
     let opened = File::open_with(Bytes::from(bytes), &Limits::default(), repair);

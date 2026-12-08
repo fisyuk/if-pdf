@@ -1,4 +1,4 @@
-//! Множество пикселей по строкам: итог заливки и область обтравки (§5).
+//! A set of pixels by rows: the fill result and the clip region (§5).
 
 /// A rectangle of pixels: columns [x0, x1), rows [y0, y1). Empty if x1 ≤ x0 or y1 ≤ y0; the corners
 /// of an empty one are stored as they are, its place is the point (x1, y1) (§5.2).
@@ -253,8 +253,7 @@ impl Runs {
     }
 }
 
-/// Построитель [`Runs`]: строки по возрастанию, отрезки в строке — любые; они
-/// сортируются и сливаются.
+/// The [`Runs`] builder: rows ascending, spans in a row in any order; they are sorted and merged.
 pub(crate) struct Builder {
     runs: Runs,
     next: i32,
@@ -275,7 +274,7 @@ impl Builder {
         }
     }
 
-    /// Отрезки строки `row` (не меньше прежних строк); `spans` опустошается.
+    /// The spans of the row `row` (not less than the earlier rows); `spans` is emptied.
     pub(crate) fn row(&mut self, row: i32, spans: &mut Vec<(i64, i64)>) {
         spans.retain(|(a, z)| a < z);
         if spans.is_empty() || row < self.next {
@@ -310,7 +309,7 @@ impl Builder {
         if let Some((s, e)) = open {
             self.runs.spans.push([s as i32, e as i32]);
         }
-        // рамка: первый отрезок строки — самый левый, последний — самый правый
+        // box: the first span of a row is the leftmost, the last is the rightmost
         let from = self.runs.offsets.last().copied().unwrap_or(0) as usize;
         if let (Some(first), Some(last)) = (
             self.runs.spans.get(from),
@@ -331,7 +330,7 @@ impl Builder {
         spans.clear();
     }
 
-    /// Итог в одном виде: верх — первая непустая строка, пустое множество — `default`.
+    /// The result in one form: the top is the first non-empty row, the empty set is `default`.
     pub(crate) fn finish(mut self) -> Runs {
         if !self.started {
             return Runs::default();
@@ -444,8 +443,8 @@ mod tests {
         assert_eq!(a.clip_rect(&rect), a.intersect(&Runs::from_rect(&rect)));
     }
 
-    /// Р9 S1-37: рамка, хранимая с построения, = рамка обходом строк — у множеств из
-    /// отрезков, битмапов, прямоугольников, пересечений и обрезки прямоугольником.
+    /// R9 S1-37: the box stored from construction = the box by walking the rows — for sets from
+    /// spans, bitmaps, rectangles, intersections and clipping by a rectangle.
     #[test]
     fn stored_frame_equals_walked_bounds() {
         let mut state = 0x5137_0009u64;
@@ -502,13 +501,13 @@ mod tests {
         }
     }
 
-    /// Битмап: старший бит слева, `pitch` больше ширины, бит за шириной не входит;
-    /// множество равно попиксельному перебору.
+    /// A bitmap: the most significant bit on the left, `pitch` greater than the width, a bit beyond
+    /// the width does not count; the set equals a per-pixel enumeration.
     #[test]
     fn bitmap_runs() {
-        // 10 × 3, pitch 3: строка 0 — 1100_0000 0110_0000 (столбец 9 — да, 10 за
-        // шириной — нет; третий байт строки — тоже за шириной), строка 1 — пусто,
-        // строка 2 — 1111_1111 1100_0000.
+        // 10 × 3, pitch 3: row 0 — 1100_0000 0110_0000 (column 9 — yes, 10 beyond the width — no;
+        // the third byte of the row — also beyond the width), row 1 — empty, row 2 — 1111_1111
+        // 1100_0000.
         let bits = [0xC0, 0x60, 0xFF, 0, 0, 0, 0xFF, 0xC0, 0x00];
         let r = Runs::from_bitmap(-3, 7, 10, 3, 3, &bits);
         let mut want = Vec::new();
@@ -529,7 +528,7 @@ mod tests {
         assert_eq!(got, want);
         assert_eq!(r.row(7), &[[-3, -1], [6, 7]]);
         assert!(r.row(8).is_empty());
-        // Короткий буфер — нули за концом.
+        // A short buffer — zeros past the end.
         assert_eq!(Runs::from_bitmap(0, 0, 16, 2, 2, &[0x80]).count(), 1);
     }
 }

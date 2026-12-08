@@ -19,7 +19,7 @@ pub use predictor::{MAX_COLORS_PNG, MAX_COLORS_TIFF, Predictor, PredictorKind};
 
 /// The longest accepted filter chain.
 pub const MAX_FILTERS: usize = 4;
-/// Сколько байтов копится перед передачей в `append`.
+/// How many bytes accumulate before being passed to `append`.
 const CHUNK: usize = 8192;
 
 /// A filter of the `/Filter` chain.
@@ -166,7 +166,7 @@ pub fn inflate(
     flate::inflate(data, budget, append, flate::Tail::Exact)
 }
 
-/// Распаковка структурного потока (xref, `/ObjStm`): FlateDecode по таблице Flate.
+/// Decoding a structural stream (xref, `/ObjStm`): FlateDecode by the Flate table.
 pub(crate) fn inflate_structural(
     data: &[u8],
     budget: usize,
@@ -175,8 +175,8 @@ pub(crate) fn inflate_structural(
     flate::inflate(data, budget, append, flate::Tail::Padded)
 }
 
-/// Звено с пределом `min(budget, work)`; его выход вычитается из `work`. Если звено
-/// упёрлось в остаток счётчика, а не в бюджет потока, отказ называет счётчик.
+/// A link with the limit `min(budget, work)`; its output is subtracted from `work`. If the link hit
+/// the remainder of the counter, not the stream budget, the refusal names the counter.
 fn charged(
     budget: usize,
     work: &mut Work,
@@ -224,7 +224,7 @@ fn over_budget() -> Error {
     limit("decompression budget of the stream exceeded")
 }
 
-/// Выход звена: копит байты и считает бюджет до того, как отдать их дальше.
+/// The output of a link: accumulates bytes and counts the budget before passing them on.
 struct Output<F: FnMut(&[u8])> {
     append: F,
     buffer: Vec<u8>,
@@ -273,7 +273,7 @@ fn skip_whitespace(bytes: &[u8]) -> &[u8] {
     bytes.get(start..).unwrap_or_default()
 }
 
-/// После EOD допустимы только пробельные символы §7.2.
+/// After EOD only the white-space characters of §7.2 are allowed.
 fn whitespace_tail(rest: &[u8], filter: &str) -> Result<(), Error> {
     if rest.iter().all(|byte| whitespace(*byte)) {
         Ok(())
@@ -282,7 +282,7 @@ fn whitespace_tail(rest: &[u8], filter: &str) -> Result<(), Error> {
     }
 }
 
-/// ASCIIHexDecode, §7.4.2: пробелы пропускаются, нечётная последняя цифра дополняется 0.
+/// ASCIIHexDecode, §7.4.2: white space is skipped, an odd last digit is padded with 0.
 fn ascii_hex<F: FnMut(&[u8])>(data: &[u8], out: &mut Output<F>) -> Result<(), Error> {
     let mut high = None;
     for (index, &byte) in data.iter().enumerate() {
@@ -307,8 +307,8 @@ fn ascii_hex<F: FnMut(&[u8])>(data: &[u8], out: &mut Output<F>) -> Result<(), Er
     Err(malformed("ASCIIHexDecode without EOD"))
 }
 
-/// ASCII85Decode, §7.4.3. Ошибки: символ вне `!`…`u`, `z`, `~>` и пробелов; `z` внутри
-/// группы; группа больше 2³²−1; последняя группа из одного символа.
+/// ASCII85Decode, §7.4.3. Errors: a character outside `!`…`u`, `z`, `~>` and white space; `z`
+/// inside a group; a group greater than 2³²−1; a last group of one character.
 fn ascii85<F: FnMut(&[u8])>(data: &[u8], out: &mut Output<F>) -> Result<(), Error> {
     let mut group = [0u8; 5];
     let mut count = 0;
@@ -364,7 +364,7 @@ fn group_value(group: &[u8; 5]) -> Result<u32, Error> {
     u32::try_from(value).map_err(|_| malformed("ASCII85Decode group exceeds 2^32-1"))
 }
 
-/// RunLengthDecode, §7.4.5: EOD (128) обязателен, после него ничего.
+/// RunLengthDecode, §7.4.5: EOD (128) is required, nothing after it.
 fn run_length<F: FnMut(&[u8])>(data: &[u8], out: &mut Output<F>) -> Result<(), Error> {
     let mut rest = data;
     loop {
@@ -403,7 +403,7 @@ const EOD: usize = 257;
 const FIRST_FREE: usize = 258;
 const FULL_TABLE: usize = 4096;
 
-/// Запись таблицы LZW: предыдущая запись, последний и первый байт, длина.
+/// An LZW table entry: the previous entry, the last and first byte, the length.
 #[derive(Clone, Copy)]
 struct Entry {
     prefix: u16,
@@ -412,10 +412,10 @@ struct Entry {
     length: u16,
 }
 
-/// LZWDecode, §7.4.4.2. Первый код не обязан быть Clear. Код больше размера таблицы и код,
-/// равный размеру, без предыдущего кода — ошибка. После 4096 записей коды до Clear
-/// читаются по 12 бит без новых записей. EOD обязателен; после него — только нулевые
-/// биты до конца байта.
+/// LZWDecode, §7.4.4.2. The first code need not be Clear. A code greater than the table size and a
+/// code equal to the size, without a previous code, is an error. After 4096 entries the codes up to
+/// Clear are read as 12 bits without new entries. EOD is required; after it only zero bits up to
+/// the end of the byte.
 fn lzw<F: FnMut(&[u8])>(data: &[u8], early_change: bool, out: &mut Output<F>) -> Result<(), Error> {
     let broken = || malformed("unreadable LZWDecode");
     let mut table: Vec<Entry> = (0..FIRST_FREE)
@@ -479,8 +479,8 @@ fn lzw<F: FnMut(&[u8])>(data: &[u8], early_change: bool, out: &mut Output<F>) ->
     }
 }
 
-/// Ширина кода по числу записей. При `/EarlyChange 1` ширина растёт на код раньше:
-/// первый 10-битный код идёт после записи 511 (§7.4.4.2, табл. 8).
+/// The code width by the number of entries. With `/EarlyChange 1` the width grows one code earlier:
+/// the first 10-bit code comes after entry 511 (§7.4.4.2, Table 8).
 fn code_width(entries: usize, early_change: bool) -> u32 {
     match entries + usize::from(early_change) {
         ..512 => 9,
@@ -490,7 +490,7 @@ fn code_width(entries: usize, early_change: bool) -> u32 {
     }
 }
 
-/// Байты записи `code` в `scratch` в прямом порядке.
+/// The bytes of the entry `code` into `scratch` in forward order.
 fn entry_bytes(table: &[Entry], code: usize, scratch: &mut Vec<u8>) -> Option<()> {
     scratch.clear();
     let mut current = *table.get(code)?;
@@ -505,7 +505,7 @@ fn entry_bytes(table: &[Entry], code: usize, scratch: &mut Vec<u8>) -> Option<()
     Some(())
 }
 
-/// Коды LZW от старшего бита к младшему.
+/// LZW codes from the most significant bit to the least.
 struct Bits<'a> {
     data: &'a [u8],
     next: usize,

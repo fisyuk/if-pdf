@@ -1,18 +1,18 @@
-//! `ImageMask` с `/Interpolate`: сглаживающее увеличение маски (`research/24` §4.3).
-//! Каждый отсчёт заменяется блоком 4×4 по окрестности 5×5 сырых битов; ядро — таблица
-//! приложения А (`data/image_mask_upscale.txt`, замер чёрного ящика gs 10.08.0).
+//! `ImageMask` with `/Interpolate`: smoothing enlargement of a mask (`research/24` §4.3). Each
+//! sample is replaced by a 4×4 block by the 5×5 neighbourhood of raw bits; the kernel is the Annex
+//! A table (`data/image_mask_upscale.txt`, a black-box measurement of gs 10.08.0).
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-/// Таблица приложения А с шапкой происхождения.
+/// The Annex A table with an origin header.
 pub(crate) const TABLE: &str = include_str!("../data/image_mask_upscale.txt");
 
-/// Разобранное ядро.
+/// The parsed kernel.
 struct Kernel {
-    /// Символ блока по внутреннему индексу p; `None` — зависит от кольца.
+    /// The block's symbol by inner index p; `None` — depends on the ring.
     core: [Option<u16>; 512],
-    /// p → номера битов кольца и блоки по их сочетаниям.
+    /// p → ring bit numbers and blocks by their combinations.
     outer: BTreeMap<u16, (Vec<u8>, Vec<u16>)>,
 }
 
@@ -86,12 +86,12 @@ fn table() -> &'static Kernel {
     KERNEL.get_or_init(parse)
 }
 
-/// Позиция бита (dx, dy) в окрестности: (dy + 2)·5 + (dx + 2).
+/// The position of bit (dx, dy) in the neighbourhood: (dy + 2)·5 + (dx + 2).
 const fn at(dx: i32, dy: i32) -> u32 {
     ((dy + 2) * 5 + (dx + 2)) as u32
 }
 
-/// Номер кольца k → (dx, dy) (приложение А).
+/// Ring number k → (dx, dy) (Annex A).
 const RING: [(i32, i32); 16] = [
     (-2, -2),
     (-1, -2),
@@ -162,7 +162,7 @@ pub fn upscale_mask(bits: &[u8], width: u32, height: u32, row_bytes: usize) -> V
                     n |= raw(x + i64::from(dx), y + i64::from(dy)) << at(dx, dy);
                 }
             }
-            // Верхняя строка окна из следующего байта ещё не прочитана.
+            // The window's top row from the next byte has not been read yet.
             if x % 8 == 6 {
                 n &= !(1 << at(2, -2));
             } else if x % 8 == 7 {

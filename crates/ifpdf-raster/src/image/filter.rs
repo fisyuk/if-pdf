@@ -1,13 +1,13 @@
-//! Фильтр `/Interpolate` gs (§4.4; вариант (А) брифа S1-17, решение Ильи 2026-11-28):
-//! раздельный, по компонентам исходного пространства, до перевода цвета. Ядро по оси —
-//! Митчелл B = C = 1/3 при увеличении и 1:1, ступенька 1 − 3t² + 2|t|³ шириной ±1/s
-//! при уменьшении (п. 2); центры, окно, нормировка, край-повтор (п. 3); целые веса в
-//! 1/4096 с переносом ошибки (п. 4); проход x с округлением в байт, затем y во `frac`
-//! (п. 5); FMA в многочлене Митчелла — `f64::mul_add` (п. 8). Смешение покрытия
-//! `ImageMask` — [`blend`] (п. 7). Вход (п. 1) и выход (п. 6) — числа `ifpdf-image`.
+//! The gs `/Interpolate` filter (§4.4; variant (A) of brief S1-17, Ilya's decision of 2026-11-28):
+//! separable, per component of the source space, before colour conversion. The axis kernel —
+//! Mitchell B = C = 1/3 for enlargement and 1:1, the step 1 − 3t² + 2|t|³ of width ±1/s for
+//! reduction (item 2); centres, window, normalization, edge repeat (item 3); integer weights in
+//! 1/4096 with error carry (item 4); the x pass rounded to a byte, then y in `frac` (item 5); FMA
+//! in the Mitchell polynomial — `f64::mul_add` (item 8). The `ImageMask` coverage blend — [`blend`]
+//! (item 7). The input (item 1) and the output (item 6) are numbers of `ifpdf-image`.
 //!
-//! Значение выхода зависит только от своего окна, поэтому фильтр считает только
-//! видимые столбцы и строки (п. 9: обрезка на значения не влияет).
+//! The value of an output depends only on its own window, so the filter computes only the visible
+//! columns and rows (item 9: clipping does not affect the values).
 
 use std::ops::Range;
 
@@ -66,7 +66,7 @@ pub struct Axis {
     pub m: u32,
 }
 
-/// Митчелл–Нетравали B = C = 1/3, радиус 2 (п. 2), с FMA по п. 8.
+/// Mitchell–Netravali B = C = 1/3, radius 2 (item 2), with FMA by item 8.
 fn mitchell(t: f64, fma: bool) -> f64 {
     let at = t.abs();
     let t2 = t * t;
@@ -89,7 +89,7 @@ fn mitchell(t: f64, fma: bool) -> f64 {
     p / 6.0
 }
 
-/// Ступенька 1 − 3t² + 2|t|³ при |t| < 1 (п. 2).
+/// The step 1 − 3t² + 2|t|³ at |t| < 1 (item 2).
 fn step(t: f64) -> f64 {
     let at = t.abs();
     if at < 1.0 {
@@ -100,19 +100,19 @@ fn step(t: f64) -> f64 {
     }
 }
 
-/// Ядро оси.
+/// The axis kernel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kernel {
-    /// Митчелл, растянутый в `f` раз (f = 1 — п. 2; f = 1/s — откат ступеньки).
+    /// Mitchell stretched `f` times (f = 1 — item 2; f = 1/s — rollback of the step).
     Mitchell { f: f64 },
-    /// Ступенька, растянутая в `f` = 1/s раз.
+    /// The step stretched `f` = 1/s times.
     Step { f: f64 },
-    /// Без фильтра (откат оси 1:1).
+    /// No filter (rollback of the 1:1 axis).
     Identity,
 }
 
-/// Окно выхода i (п. 3): центр c = N/D, N = 2·i·n + n − m, D = 2m; номера отсчётов j от
-/// ⌈(N − R·D)/D⌉ до ⌊(N + R·D)/D⌋, всё в double.
+/// The window of output i (item 3): the centre c = N/D, N = 2·i·n + n − m, D = 2m; the sample
+/// numbers j from ⌈(N − R·D)/D⌉ to ⌊(N + R·D)/D⌋, all in double.
 #[derive(Clone, Copy, Debug)]
 struct Window {
     c: f64,
@@ -148,7 +148,7 @@ fn window(axis: Axis, i: u32, rules: &FilterRules) -> Window {
 }
 
 impl Window {
-    /// Число номеров окна (верхняя граница памяти весов).
+    /// The number of window indices (an upper bound of the weight memory).
     fn count(&self) -> u64 {
         if let Kernel::Identity = self.kernel {
             return 1;
@@ -368,7 +368,7 @@ impl Filter {
             }
         }
         if a <= b {
-            // Номер веса — после переворота строки (п. 1): в потоке — n − 1 − k.
+            // The weight index — after the row flip (item 1): in the stream — n − 1 − k.
             let n = spec.x.n;
             filter.columns = if spec.reverse_row {
                 n - 1 - b..n - a

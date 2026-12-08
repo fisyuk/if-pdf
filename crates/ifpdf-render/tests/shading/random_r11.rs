@@ -1,8 +1,9 @@
-//! Случайные случаи видов S1-28 (бриф, шаг 0 и A3): Ф1, Lab в пределах кодирования, Lab и
-//! ICC шире, ICC на Lab, типы 4 и 5 с выходом функции вне пространства, Ц9 на сетках.
-//! Зёрна, диапазоны и число случаев зафиксированы этим файлом до первой сверки с gs;
-//! страницы 100 × 100 pt, разрешения 72, 150, 300, 600 dpi. Числа — десятичной записью.
-// Диапазон угла — литерал 6,28, как в `mesh_families.rs`.
+//! Random cases of the S1-28 kinds (the brief, step 0 and A3): F1, Lab within the encoding, Lab and
+//! ICC wider, ICC on Lab, types 4 and 5 with a function output outside the space, Ts9 on meshes.
+//! The seeds, ranges and the number of cases are fixed by this file before the first comparison
+//! with gs; pages of 100 × 100 pt, resolutions 72, 150, 300, 600 dpi. The numbers are in decimal
+//! notation.
+// The angle range is the literal 6.28, as in `mesh_families.rs`.
 #![allow(clippy::approx_constant)]
 
 use crate::cases::{Case, Expect, WHOLE, sh_page, t2, t3};
@@ -22,7 +23,7 @@ const SEED_C9_MESH: u64 = 0x5128_0017;
 const MB: &str = "0 0 100 100";
 const DPIS: [u32; 4] = [72, 150, 300, 600];
 const EXTENDS: [&str; 4] = ["false false", "true false", "false true", "true true"];
-/// Координаты сеток: страница целиком.
+/// The mesh coordinates: the whole page.
 const XY: (f64, f64) = (0.0, 100.0);
 
 fn case(name: String, pdf: Vec<u8>, expect: Expect, warning: Option<&'static str>) -> Case {
@@ -38,7 +39,7 @@ fn case(name: String, pdf: Vec<u8>, expect: Expect, warning: Option<&'static str
     }
 }
 
-/// Случай «плавного цвета» с именем `р11-…`.
+/// A 'smooth colour' case with the name `r11-…`.
 fn smooth_case(
     name: String,
     env: &str,
@@ -53,7 +54,7 @@ fn smooth_case(
     )
 }
 
-/// Окружение типов 2, 3: иногда `/SM` из `/ExtGState`, иногда обтравка.
+/// The environment of types 2, 3: sometimes `/SM` from `/ExtGState`, sometimes a clip.
 fn env23(rng: &mut Rng) -> (String, String) {
     let mut env = String::new();
     let mut res = String::new();
@@ -70,7 +71,7 @@ fn env23(rng: &mut Rng) -> (String, String) {
     (env.trim_end().to_string(), res)
 }
 
-/// Геометрия осевого или радиального: (тип, координаты).
+/// The geometry of an axial or radial: (type, coordinates).
 fn geometry(rng: &mut Rng, radial: bool) -> String {
     if radial {
         let (x0, y0) = (rng.range(20.0, 80.0), rng.range(20.0, 80.0));
@@ -100,7 +101,7 @@ fn shading23(radial: bool, space: &str, coords: &str, ext: &str, function: &str)
     }
 }
 
-/// Функция типа 2 `c0 → c1` (с `range` — со своим `/Range`).
+/// A type 2 function `c0 → c1` (with `range`, with its own `/Range`).
 fn f2(c0: &[f64], c1: &[f64], range: Option<&[(f64, f64)]>) -> String {
     let join = |v: &[f64]| v.iter().map(|x| n(*x)).collect::<Vec<_>>().join(" ");
     let range = range.map_or(String::new(), |r| {
@@ -114,7 +115,7 @@ fn f2(c0: &[f64], c1: &[f64], range: Option<&[(f64, f64)]>) -> String {
     )
 }
 
-/// Сшитая из двух функций типа 2 через середину `mid`; `range` — у каждой подфункции.
+/// Stitched from two type 2 functions through the middle `mid`; `range` is on each subfunction.
 fn f3(c0: &[f64], mid: &[f64], c1: &[f64], bound: f64, range: Option<&[(f64, f64)]>) -> String {
     format!(
         "<< /FunctionType 3 /Domain [0 1] /Functions [{} {}] /Bounds [{}] /Encode [0 1 0 1] >>",
@@ -124,7 +125,7 @@ fn f3(c0: &[f64], mid: &[f64], c1: &[f64], bound: f64, range: Option<&[(f64, f64
     )
 }
 
-/// Функция оригинала и двойника: тип 2 или сшитая (30 %) по значениям `pick`.
+/// The function of the original and of the twin: type 2 or stitched (30 %) by the values `pick`.
 fn function_pair(
     rng: &mut Rng,
     k: usize,
@@ -145,10 +146,10 @@ fn function_pair(
     }
 }
 
-// ---------- Ф1 ----------
+// ---------- F1 ----------
 
-/// Отсчёты одного выхода на решётке `w × h`: случайное блуждание по x (чаще монотонное) с
-/// редкими выбросами, по y — сдвиг.
+/// The samples of one output on a grid `w × h`: a random walk along x (mostly monotonic) with rare
+/// outliers, a shift along y.
 fn walk(rng: &mut Rng, w: usize, h: usize) -> Vec<u8> {
     let mut out = vec![0u8; w * h];
     let step = rng.range(-40.0, 40.0);
@@ -166,9 +167,9 @@ fn walk(rng: &mut Rng, w: usize, h: usize) -> Vec<u8> {
     out
 }
 
-/// Ф1: тип 1, табличная функция с двумя входами `Order 1` (одна на 4 выхода или массив
-/// из 4 с одним выходом), `Size` 2…8 по входу, `Matrix` с поворотом, `Domain`, `/SM`,
-/// обтравка. Класс «плавный цвет» (Р12 S1-19).
+/// F1: type 1, a table function with two inputs `Order 1` (one for 4 outputs or an array of 4 with
+/// one output each), `Size` 2…8 per input, `Matrix` with rotation, `Domain`, `/SM`, a clip. The
+/// 'smooth colour' class (R12 of S1-19).
 fn f1() -> Vec<Case> {
     let mut rng = Rng(SEED_F1);
     let mut out = Vec::new();
@@ -279,7 +280,7 @@ fn f1() -> Vec<Case> {
 
 // ---------- Lab ----------
 
-/// Пространство Lab: точка белого D65 или D50, `Range` a и b.
+/// The Lab space: a D65 or D50 white point, `Range` of a and b.
 fn lab_space(rng: &mut Rng, ab: Option<(f64, f64, f64, f64)>) -> String {
     let white = if rng.chance(0.5) {
         "0.9505 1 1.089"
@@ -298,8 +299,8 @@ fn lab_space(rng: &mut Rng, ab: Option<(f64, f64, f64, f64)>) -> String {
     }
 }
 
-/// Сетка 4 или 6 с прямыми цветами из трёх компонент по `Decode` `cdec` на целых кодах
-/// `bpcm` бит.
+/// A mesh 4 or 6 with direct colours of three components by `Decode` `cdec` on integer codes of
+/// `bpcm` bits.
 fn lab_mesh(
     rng: &mut Rng,
     kind: u8,
@@ -323,7 +324,8 @@ fn lab_mesh(
     (mesh, recs)
 }
 
-/// Цвета записей `records` из [0, 1] → значения по `Decode` сетки, на целых кодах.
+/// The colours of the records `records` from [0, 1] → the values by the mesh `Decode`, on integer
+/// codes.
 fn to_codes(records: &mut [Record], cdec: &[(f64, f64)], bits: u32) {
     let top = ((1u64 << bits) - 1) as f64;
     for r in records {
@@ -336,8 +338,8 @@ fn to_codes(records: &mut [Record], cdec: &[(f64, f64)], bits: u32) {
     }
 }
 
-/// Lab в пределах кодирования (Р4, строка 1): `Range` a, b по умолчанию или внутри
-/// [−128, 127]; типы 2, 3 — «совпал», сетки 4 и 6 — «плавный цвет».
+/// Lab within the encoding (R4, row 1): `Range` of a, b default or inside [−128, 127]; types 2, 3
+/// are 'matched', meshes 4 and 6 are 'smooth colour'.
 fn lab() -> Vec<Case> {
     let mut rng = Rng(SEED_LAB);
     let mut out = Vec::new();
@@ -396,8 +398,8 @@ fn lab() -> Vec<Case> {
     out
 }
 
-/// Значение за пределом с вероятностью ½: в `[lo, hi]` пространства, иначе внутри
-/// кодирования `[c0, c1]`.
+/// A value beyond the limit with probability ½: within `[lo, hi]` of the space, otherwise inside
+/// the encoding `[c0, c1]`.
 fn wide_value(rng: &mut Rng, (lo, hi): (f64, f64), (c0, c1): (f64, f64)) -> f64 {
     if rng.chance(0.5) {
         rng.range(lo, hi)
@@ -406,9 +408,9 @@ fn wide_value(rng: &mut Rng, (lo, hi): (f64, f64), (c0, c1): (f64, f64)) -> f64 
     }
 }
 
-/// Lab шире (Р4, строка 3): `Range` a или b за [−128, 127]; функции типа 2 и сшитые из
-/// них; двойник — `/Range` у функций (a, b в [−128, 127]). Типы 2, 3; плюс 2 сетки с
-/// `Decode` a, b [−383 382] (8 бит, шаг 3: −128 и 127 — коды 85 и 170).
+/// Lab wider (R4, row 3): `Range` of a or b beyond [−128, 127]; type 2 functions and ones stitched
+/// from them; the twin has `/Range` on the functions (a, b within [−128, 127]). Types 2, 3; plus 2
+/// meshes with `Decode` of a, b [−383 382] (8 bits, step 3: −128 and 127 are the codes 85 and 170).
 fn lab_wide() -> Vec<Case> {
     let mut rng = Rng(SEED_LAB_WIDE);
     let mut out = Vec::new();
@@ -422,7 +424,7 @@ fn lab_wide() -> Vec<Case> {
         };
         let space = lab_space(&mut rng, Some((a0, a1, b0, b1)));
         let ranges = [(0.0, 100.0), (a0, a1), (b0, b1)];
-        // У каждого цвета a — за кодированием.
+        // In every colour, a is beyond the encoding.
         let mut first = true;
         let (function, equivalent) = function_pair(
             &mut rng,
@@ -498,7 +500,8 @@ fn lab_wide() -> Vec<Case> {
     out
 }
 
-/// Сетка «по стандарту»: свой рендер — «плавным цветом» против gs двойника `equivalent`.
+/// A mesh 'by the standard': the own render by 'smooth colour' against the gs of the twin
+/// `equivalent`.
 fn mesh_standard(name: String, shading: &[u8], equivalent: &[u8], tw: &[u8]) -> Case {
     case(
         name,
@@ -512,9 +515,9 @@ fn mesh_standard(name: String, shading: &[u8], equivalent: &[u8], tw: &[u8]) -> 
     )
 }
 
-/// ICC шире (Р4, строка 4): ICCBased sRGB или CMYK с `Range` шире [0, 1]; двойник —
-/// `/Range [0 1 …]` у функций. Типы 2, 3; плюс 2 сетки sRGB с `Decode [0 1.9921875]`
-/// (8 бит, шаг 1/128: 1 — код 128).
+/// ICC wider (R4, row 4): ICCBased sRGB or CMYK with `Range` wider than [0, 1]; the twin has
+/// `/Range [0 1 …]` on the functions. Types 2, 3; plus 2 sRGB meshes with `Decode [0 1.9921875]` (8
+/// bits, step 1/128: 1 is the code 128).
 fn icc_wide() -> Vec<Case> {
     let mut rng = Rng(SEED_ICC_WIDE);
     let mut out = Vec::new();
@@ -534,7 +537,7 @@ fn icc_wide() -> Vec<Case> {
             if cmyk { ISOCOATED } else { SRGB },
         );
         let unit = vec![(0.0, 1.0); k];
-        // У каждого цвета первая компонента — за [0, 1].
+        // In every colour the first component is beyond [0, 1].
         let mut first = true;
         let (function, equivalent) = function_pair(
             &mut rng,
@@ -627,11 +630,11 @@ fn icc_wide() -> Vec<Case> {
     out
 }
 
-// ---------- ICC на Lab ----------
+// ---------- ICC on Lab ----------
 
-/// Свой профиль ICC v2 (по спецификации ICC.1:2001-04, не из поставки gs; как
-/// `lab_profile` в `docs/tasks/S1-28/method/r11.py`): класс `spac`, данные и PCS `Lab `,
-/// `A2B0` и `B2A0` — тождественные `lut16Type` (сетка 2 узла), `wtpt` D50.
+/// An own ICC v2 profile (by the ICC.1:2001-04 specification, not from the gs distribution; like
+/// `lab_profile` in `docs/tasks/S1-28/method/r11.py`): class `spac`, data space and PCS `Lab `,
+/// `A2B0` and `B2A0` are identity `lut16Type` (a grid of 2 nodes), `wtpt` D50.
 pub fn lab_profile() -> Vec<u8> {
     let s15 = |v: f64| ((v * 65536.0).round() as i32).to_be_bytes();
     let d50: Vec<u8> = [0.9642, 1.0, 0.8249].iter().flat_map(|&v| s15(v)).collect();
@@ -705,7 +708,7 @@ pub fn lab_profile() -> Vec<u8> {
     out
 }
 
-/// `Range` словаря ICC на Lab: нет, как профиль, уже, шире, [0 1 …].
+/// The `Range` of an ICC dictionary on Lab: none, as the profile, narrower, wider, [0 1 …].
 const ICC_LAB_RANGES: [&str; 5] = [
     "",
     " /Range [0 100 -128 127 -128 127]",
@@ -714,8 +717,8 @@ const ICC_LAB_RANGES: [&str; 5] = [
     " /Range [0 1 0 1 0 1]",
 ];
 
-/// ICC на Lab (Р4, строка 5): `Range` словаря не действует, зажим в [0, 100],
-/// [−128, 127]. Типы 2, 3 — «совпал»; тип 1 и сетки 4, 6 — «плавный цвет».
+/// ICC on Lab (R4, row 5): the dictionary's `Range` does not apply, clamping to [0, 100], [−128,
+/// 127]. Types 2, 3 are 'matched'; type 1 and meshes 4, 6 are 'smooth colour'.
 fn icc_lab() -> Vec<Case> {
     let mut rng = Rng(SEED_ICC_LAB);
     let mut out = Vec::new();
@@ -737,7 +740,7 @@ fn icc_lab() -> Vec<Case> {
                 out.push(smooth_case(name, "", (&shading, &[icc]), (&tw, &[])));
             }
             4 => {
-                // Тип 1: (x, y) → (L, a, b), a и b за ±128 по краям.
+                // Type 1: (x, y) → (L, a, b), a and b beyond ±128 at the edges.
                 let program = "{ 2 copy add 50 mul 3 1 roll 320 mul 160 sub exch 320 mul 160 sub }";
                 let function = stream(
                     "/FunctionType 4 /Domain [0 1 0 1] /Range [0 100 -160 160 -160 160]",
@@ -797,10 +800,10 @@ fn icc_lab() -> Vec<Case> {
     out
 }
 
-// ---------- типы 4, 5 ----------
+// ---------- types 4, 5 ----------
 
-/// Типы 4 и 5 с функцией, выход которой за пространством (Р4, строка 6; Л-р4): функция
-/// типа 2 (иногда массив из функций с одним выходом), значения в [−0,5; 1,5].
+/// Types 4 and 5 with a function whose output is beyond the space (R4, row 6; L-r4): a type 2
+/// function (sometimes an array of functions with one output each), values in [−0.5; 1.5].
 fn t45() -> Vec<Case> {
     let mut rng = Rng(SEED_T45);
     let mut out = Vec::new();
@@ -826,7 +829,7 @@ fn t45() -> Vec<Case> {
             rng.range(-0.5, -0.05)
         };
         let many = k > 1 && rng.chance(0.3);
-        // Функции; с `limit` — с `/Range [0 1 …]` (двойник «по стандарту»).
+        // Functions; with `limit`, with `/Range [0 1 …]` (the 'by the standard' twin).
         let functions = |limit: bool| -> Vec<Vec<u8>> {
             if many {
                 (0..k)
@@ -855,19 +858,20 @@ fn t45() -> Vec<Case> {
         }
         let shading = mesh.stream(&recs);
         let tw = twin(&mesh, &recs);
-        // gs ограничивает значение функции в вершине только у типа 4 с одной функцией
-        // (Л-р4; первая сверка т45: 011, 014, 015 ≠ gs) — у типа 5 и массива по стандарту:
-        // свой = gs двойника, где функции ограничены `/Range`, и `pdf.by_standard`, если
-        // вершина вне [0, 1] (ожидание сменено после первой сверки, `measurements.md` §9).
+        // gs limits the value of the function at a vertex only for type 4 with one function (L-r4;
+        // the first comparison t45: 011, 014, 015 ≠ gs); for type 5 and for an array, by the
+        // standard: own = the gs of the twin where the functions are limited by `/Range`, and
+        // `pdf.by_standard` if the vertex is outside [0, 1] (the expectation was changed after the
+        // first comparison, `measurements.md` §9).
         let outside = recs.iter().flat_map(|r| &r.colors).any(|c| {
             let t = c.first().copied().unwrap_or(0.0);
             c0.iter()
                 .zip(&c1)
                 .any(|(a, b)| !(0.0..=1.0).contains(&(a + (b - a) * t)))
         });
-        // У DeviceGray и DeviceRGB разницы с gs нет: перевод зажимает сам (`measurements.md`
-        // §9) — «плавный цвет» против gs самого случая, без `pdf.by_standard` (ревью диффа,
-        // п. 8).
+        // For DeviceGray and DeviceRGB there is no difference from gs: the conversion clamps itself
+        // (`measurements.md` §9); 'smooth colour' against the gs of the case itself, without
+        // `pdf.by_standard` (diff review, item 8).
         if (kind == 5 || many) && outside && k == 4 {
             out.push(case(
                 format!("т45-{i:03}"),
@@ -891,9 +895,9 @@ fn t45() -> Vec<Case> {
     out
 }
 
-// ---------- Ц9 на сетках ----------
+// ---------- Ts9 on meshes ----------
 
-/// Ц9 на сетках 4 и 6: DeviceN на 9 и 10 красок одной табличной функцией `Order 1`.
+/// Ts9 on meshes 4 and 6: DeviceN with 9 and 10 colourants by one table function `Order 1`.
 fn c9_mesh() -> Vec<Case> {
     let mut rng = Rng(SEED_C9_MESH);
     let mut out = Vec::new();
@@ -936,10 +940,10 @@ fn c9_mesh() -> Vec<Case> {
     out
 }
 
-/// Случаи, где расходится 1–2 пикселя — ошибка цвета gs в концах списков (§20.4 п. 4):
-/// пробный повтор ошибки даёт «совпал» (`measurements.md` §8, §9). Ожидание сменено после
-/// первой сверки на [`Expect::SmoothOrStandard`]; расхождение допускается только в
-/// заданиях (устройство, dpi), где оно замерено (ревью диффа, п. 4; `measurements.md` §14).
+/// Cases where 1–2 pixels differ are a gs colour error at the ends of the lists (§20.4 item 4): a
+/// trial repeat of the error gives 'matched' (`measurements.md` §8, §9). The expectation was
+/// changed after the first comparison to [`Expect::SmoothOrStandard`]; a difference is allowed only
+/// in the jobs (device, dpi) where it was measured (diff review, item 4; `measurements.md` §14).
 const LIST_COLORS: [(&str, &[(&str, u32)]); 3] = [
     ("р11-ф1-002", &[("tiffsep", 72), ("psdcmyk16", 72)]),
     ("р11-lab-015", &[("tiffsep", 72), ("psdcmyk16", 72)]),
@@ -954,7 +958,7 @@ const LIST_COLORS: [(&str, &[(&str, u32)]); 3] = [
     ),
 ];
 
-/// Все случайные случаи S1-28.
+/// All random cases of S1-28.
 pub fn all() -> Vec<Case> {
     let mut out = f1();
     out.extend(lab());

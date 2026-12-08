@@ -1,5 +1,5 @@
-//! Правка цвета изображений (бриф S1-68, П3): проверка правил (`parts.invalid`, Т20), затем
-//! синтетика Проверки 1.
+//! Edit of the colour of images (brief S1-68, P3): the check of the rules (`parts.invalid`, T20),
+//! then the synthetics of Check 1.
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
 mod support;
@@ -32,11 +32,11 @@ fn sep(name: &str, definition: Definition, tint: Tint) -> NewColor {
     }
 }
 
-// --- Проверка правил ------------------------------------------------------------------
+// --- Check of the rules ------------------------------------------------------------------
 
-/// Т20: при `Image` в `sides` — только цели по отсчётам (`CmykFromGray`, тон `Same`);
-/// плоские (`Gray`, `Cmyk`, тон `Value`) — `parts.invalid`, и рядом с векторной стороной
-/// тоже. У `Shading` — любой `color`.
+/// T20: with `Image` in `sides` — only sample-wise targets (`CmykFromGray`, tint `Same`); flat ones
+/// (`Gray`, `Cmyk`, tint `Value`) — `parts.invalid`, next to a vector side too. For `Shading` — any
+/// `color`.
 #[test]
 fn check_image_targets() {
     let new = Definition::New {
@@ -58,10 +58,10 @@ fn check_image_targets() {
             assert_eq!(
                 code(&[rule(sides, Some(color.clone()))]).as_deref(),
                 Some("parts.invalid"),
-                "{color:?} при {sides:?}"
+                "{color:?} at {sides:?}"
             );
         }
-        // Без `Image` — векторная цель, как в П2.
+        // Without `Image` — a vector target, as in P2.
         assert_eq!(code(&[rule(&[Side::PathFill], Some(color.clone()))]), None);
     }
     for color in &per_sample {
@@ -69,7 +69,7 @@ fn check_image_targets() {
             assert_eq!(
                 code(&[rule(sides, Some(color.clone()))]),
                 None,
-                "{color:?} при {sides:?}"
+                "{color:?} at {sides:?}"
             );
         }
     }
@@ -78,17 +78,17 @@ fn check_image_targets() {
             assert_eq!(
                 code(&[rule(sides, Some(color.clone()))]).as_deref(),
                 Some("parts.invalid"),
-                "{color:?} при {sides:?}"
+                "{color:?} at {sides:?}"
             );
         }
     }
-    // Наложение у изображений и шейдингов — без цвета — правится.
+    // Overprint of images and shadings — without colour — is edited.
     let mut overprint = rule(&[Side::Image, Side::Shading], None);
     overprint.change.overprint = Some(true);
     assert_eq!(code(&[overprint]), None);
 }
 
-// --- Синтетика ------------------------------------------------------------------------
+// --- Synthetics ------------------------------------------------------------------------
 
 fn page_with(content: &str, resources: &str, extra: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let page = Page::new(content.as_bytes(), resources).extra(" /MediaBox [0 0 100 100]");
@@ -103,16 +103,16 @@ fn planned(bytes: &[u8], rules: &[Rule]) -> Result<PartsPlan, String> {
     plan(&open(bytes), rules, &Limits::default()).map_err(|e| e.code.into_owned())
 }
 
-/// План, правка и запись; без правок — вход.
+/// Plan, edit and write; without edits — the input.
 fn edited(bytes: &[u8], rules: &[Rule]) -> (Vec<u8>, PartsPlan) {
     let mut doc = open(bytes);
-    let plan = plan(&doc, rules, &Limits::default()).expect("план");
-    let applied = apply(&mut doc, &plan, &EditOptions::default()).expect("правка");
+    let plan = plan(&doc, rules, &Limits::default()).expect("plan");
+    let applied = apply(&mut doc, &plan, &EditOptions::default()).expect("edit");
     if plan.is_empty() {
-        assert!(applied.objects.is_empty(), "пустой план ничего не пишет");
+        assert!(applied.objects.is_empty(), "an empty plan writes nothing");
         return (bytes.to_vec(), plan);
     }
-    let saved = doc.save(&SaveOptions::default()).expect("запись");
+    let saved = doc.save(&SaveOptions::default()).expect("entry");
     (saved.bytes.to_vec(), plan)
 }
 
@@ -127,7 +127,7 @@ fn counts(plan: &PartsPlan) -> (u64, u64, u64) {
     (c.selected, c.edited, c.already)
 }
 
-/// Изображение 4 × 1 (объект 10) с ключами `keys` и данными `data`, нарисованное `Do`.
+/// A 4 × 1 image (object 10) with the keys `keys` and the data `data`, painted by `Do`.
 fn image_doc(keys: &str, data: &[u8], extra: &[(u32, Vec<u8>)], res: &str) -> Vec<u8> {
     let mut objects = vec![(
         10,
@@ -144,19 +144,18 @@ fn image_doc(keys: &str, data: &[u8], extra: &[(u32, Vec<u8>)], res: &str) -> Ve
     )
 }
 
-/// Словарь и сырые данные потока объекта изображения 10.
+/// The dictionary and the raw stream data of image object 10.
 fn image_obj(bytes: &[u8]) -> (ifpdf_model::Dict, Vec<u8>) {
     let doc = open(bytes);
     let value = doc
         .value(ifpdf_model::ObjId::new(10, 0))
-        .expect("объект")
-        .expect("есть");
-    let stream = value.stream().expect("поток");
+        .expect("object")
+        .expect("present");
+    let stream = value.stream().expect("stream");
     (stream.dict.clone(), stream.data.as_ref().to_vec())
 }
 
-/// `/Length` объекта изображения, разрешённая через документ (во входе может быть
-/// косвенной).
+/// `/Length` of the image object, resolved through the document (in the input it can be indirect).
 fn length(bytes: &[u8]) -> i64 {
     let (dict, _) = image_obj(bytes);
     let value = match dict.get(b"Length") {
@@ -169,11 +168,11 @@ fn length(bytes: &[u8]) -> i64 {
     }
 }
 
-/// Данные, `/Filter`, `/DecodeParms`, `/Length`, `/BitsPerComponent`, маски — как у входа.
+/// The data, `/Filter`, `/DecodeParms`, `/Length`, `/BitsPerComponent`, masks — as in the input.
 fn same_data(input: &[u8], out: &[u8]) {
     let ((a, da), (b, db)) = (image_obj(input), image_obj(out));
-    assert_eq!(da, db, "данные");
-    let len = i64::try_from(da.len()).expect("длина");
+    assert_eq!(da, db, "data");
+    let len = i64::try_from(da.len()).expect("length");
     assert_eq!((length(input), length(out)), (len, len), "/Length");
     for key in [
         &b"Filter"[..],
@@ -189,9 +188,9 @@ fn same_data(input: &[u8], out: &[u8]) {
     }
 }
 
-/// `CmykFromGray` у DeviceGray 8 бит: выход равен двойнику (`/ColorSpace` и без `/Decode`
-/// записаны руками), данные те же, пластины своего рендера входа и выхода равны; повтор —
-/// `parts.no_match`.
+/// `CmykFromGray` at a DeviceGray 8 bit: the output equals the twin (`/ColorSpace` and without
+/// `/Decode` written by hand), the data is the same, the plates of our own renderer of the input
+/// and of the output are equal; a repeat — `parts.no_match`.
 #[test]
 fn cmyk_from_gray_gray8() {
     let data = [0u8, 0x40, 0xc0, 0xff];
@@ -235,13 +234,13 @@ fn cmyk_from_gray_gray8() {
         assert_eq!(plates(&out), plates(&input), "{decode}");
         assert!(image_obj(&out).0.get(b"Decode").is_none(), "{decode}");
         same_data(&input, &out);
-        let again = planned(&out, &rules).expect("повтор");
+        let again = planned(&out, &rules).expect("repeat");
         assert!(again.is_empty());
         assert_eq!(again.warnings()[0].code, "parts.no_match");
     }
 }
 
-/// Тон `Same`: Separation X → Y (`New`), повтор с `Colorant` Y — ноль правок, «уже».
+/// Tint `Same`: Separation X → Y (`New`), a repeat with `Colorant` Y — zero edits, 'already'.
 #[test]
 fn same_separation() {
     let input = image_doc(
@@ -270,7 +269,7 @@ fn same_separation() {
         }],
         to_y,
     )];
-    let repeat = planned(&out, &again).expect("повтор");
+    let repeat = planned(&out, &again).expect("repeat");
     assert!(repeat.is_empty());
     assert_eq!(counts(&repeat), (1, 0, 1));
 }
@@ -285,8 +284,8 @@ fn sep_new(name: &str) -> NewColor {
     )
 }
 
-/// Объект из двух `Do`: одно скрыто при `Layers::Visible` — `parts.context`; оба выбраны —
-/// одна правка словаря.
+/// An object of two `Do`: one is hidden at `Layers::Visible` — `parts.context`; both selected — one
+/// edit of the dictionary.
 #[test]
 fn one_space_per_object() {
     let keys = "/ColorSpace /DeviceGray /BitsPerComponent 8";
@@ -323,7 +322,7 @@ fn one_space_per_object() {
     assert_eq!(plan.report().images, 1);
 }
 
-// --- Синтетика Проверки 1: остальные случаи --------------------------------------------
+// --- Synthetics of Check 1: the remaining cases --------------------------------------------
 
 fn colorant(name: &str) -> ColorTest {
     ColorTest::Colorant {
@@ -337,7 +336,7 @@ const NEW_Y: &str = "[/Separation /Y /DeviceCMYK <</FunctionType 2 /Domain [0 1]
                      /C0 [0 0 0 0] /C1 [0 0 1 0] /N 1>>]";
 const DEVN_X: &str = "[/DeviceN [/X] /DeviceCMYK <</FunctionType 2 /Domain [0 1] \
                       /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1>>]";
-/// DeviceN [X Z] с функцией типа 4 (объект 14, `devn_fn`).
+/// DeviceN [X Z] with a type 4 function (object 14, `devn_fn`).
 const DEVN_XZ: &str = "[/DeviceN [/X /Z] /DeviceCMYK 14 0 R]";
 
 fn devn_fn() -> (u32, Vec<u8>) {
@@ -350,7 +349,7 @@ fn devn_fn() -> (u32, Vec<u8>) {
     )
 }
 
-/// Страница с изображением 4 × 1 (объект 10) и содержимым `content`.
+/// A page with a 4 × 1 image (object 10) and the content `content`.
 fn image_page(
     content: &str,
     keys: &str,
@@ -373,8 +372,8 @@ fn image_page(
     )
 }
 
-/// Таблица `CmykFromGray` у DeviceGray `bits` бит: запись s — (0, 0, 0, 255·(hival − s)/hival),
-/// при `/Decode [1 0]` — 255·s/hival (Т21), шестнадцатеричной строкой.
+/// The table `CmykFromGray` of a DeviceGray of `bits` bits: the record s — (0, 0, 0, 255·(hival −
+/// s)/hival), at `/Decode [1 0]` — 255·s/hival (T21), as a hexadecimal string.
 fn gray_table(bits: u32, inverted: bool) -> String {
     let hival = (1u32 << bits) - 1;
     (0..=hival)
@@ -393,11 +392,12 @@ fn indexed_cmyk(hival: u32, table: &str) -> Vec<u8> {
     format!("[/Indexed /DeviceCMYK {hival} <{table}>]").into_bytes()
 }
 
-/// Выход против двойника: пластины своего рендера равны, данные и прочие ключи — как у входа.
+/// Output against the twin: the plates of our own renderer are equal, the data and the other keys —
+/// as in the input.
 fn against_twin(label: &str, input: &[u8], rules: &[Rule], twin: &[u8]) -> (Vec<u8>, PartsPlan) {
     let (out, plan) = edited(input, rules);
-    assert!(!plan.is_empty(), "{label}: правка есть");
-    assert_eq!(plates(&out), plates(twin), "{label}: выход = двойник");
+    assert!(!plan.is_empty(), "{label}: there is an edit");
+    assert_eq!(plates(&out), plates(twin), "{label}: the output = the twin");
     same_data(input, &out);
     (out, plan)
 }
@@ -406,13 +406,13 @@ fn plate<'a>(plates: &'a [Vec<(String, Vec<u8>)>], ink: &str) -> &'a [u8] {
     &plates[0]
         .iter()
         .find(|(name, _)| name == ink)
-        .expect("пластина")
+        .expect("plate")
         .1
 }
 
-/// `CmykFromGray`: 1, 2, 4 бит без фильтра, 8 бит DCT, `/Mask [a b]` с `/Decode [1 0]`,
-/// `/Interpolate true` — выход = двойнику и входу по пластинам своего рендера, `/Decode`
-/// убран; повтор — `parts.no_match`.
+/// `CmykFromGray`: 1, 2, 4 bit without a filter, 8 bit DCT, `/Mask [a b]` with `/Decode [1 0]`,
+/// `/Interpolate true` — output = the twin and the input by the plates of our own renderer,
+/// `/Decode` is removed; a repeat — `parts.no_match`.
 #[test]
 fn cmyk_from_gray_cases() {
     let jpeg = ifpdf_jpeg::encode(
@@ -471,23 +471,24 @@ fn cmyk_from_gray_cases() {
         );
         let (out, plan) = against_twin(label, &input, &rules, &twin);
         assert_eq!(counts(&plan), (1, 1, 0), "{label}");
-        // `/Interpolate true`: DeviceGray и Indexed интерполируются по-разному (§8.9.5.3 —
-        // подсказка; у gs — класс I5), равенство входу — только без интерполяции.
+        // `/Interpolate true`: DeviceGray and Indexed are interpolated differently (§8.9.5.3 — a
+        // hint; in gs — class I5), equality to the input — only without interpolation.
         if label != "interpolate" {
             assert_eq!(
                 plates(&out),
                 plates(&input),
-                "{label}: пластины не меняются"
+                "{label}: the plates do not change"
             );
         }
         assert!(image_obj(&out).0.get(b"Decode").is_none(), "{label}");
-        let again = planned(&out, &rules).expect("повтор");
+        let again = planned(&out, &rules).expect("repeat");
         assert_eq!(again.warnings()[0].code, "parts.no_match", "{label}");
     }
 }
 
-/// Indexed над DeviceGray: таблица строкой, потоком и потоком длиннее hival + 1 — запись i
-/// — (0, 0, 0, 255 − bᵢ), `/Decode` остаётся; повтор с `Family(Indexed)` — `parts.color`.
+/// Indexed over DeviceGray: the table as a string, as a stream and as a stream longer than hival +
+/// 1 — the record i — (0, 0, 0, 255 − bᵢ), `/Decode` stays; a repeat with `Family(Indexed)` —
+/// `parts.color`.
 #[test]
 fn cmyk_from_gray_indexed() {
     let twin_table = "000000ff000000aa0000005500000000";
@@ -528,13 +529,14 @@ fn cmyk_from_gray_indexed() {
         assert_eq!(
             planned(&out, &rules).err().as_deref(),
             Some("parts.color"),
-            "{label}: повтор"
+            "{label}: repeat"
         );
     }
 }
 
-/// Под `/OP true /op true /OPM 1` над Cyan — пластины входа = выхода (`OPM` изображений не
-/// касается, §6б); своя `/SMask` с `op` над плашкой — плашка цела (свой рендер).
+/// Under `/OP true /op true /OPM 1` over Cyan — the plates of the input = of the output (`OPM` does
+/// not concern images, §6b); the own `/SMask` with `op` over a spot ink — the spot ink is intact
+/// (our own renderer).
 #[test]
 fn cmyk_from_gray_overprint() {
     let keys = "/ColorSpace /DeviceGray /BitsPerComponent 8";
@@ -549,7 +551,7 @@ fn cmyk_from_gray_overprint() {
     );
     let (out, plan) = edited(&input, &rules);
     assert_eq!(plan.report().images, 1);
-    assert_eq!(plates(&out), plates(&input), "наложение над Cyan");
+    assert_eq!(plates(&out), plates(&input), "overprint over Cyan");
     let smask = stream(
         "/Type /XObject /Subtype /Image /Width 4 /Height 1 /ColorSpace /DeviceGray \
          /BitsPerComponent 8",
@@ -570,14 +572,14 @@ fn cmyk_from_gray_overprint() {
     assert_eq!(
         plate(&plates(&out), "X"),
         plate(&plates(&input), "X"),
-        "плашка цела"
+        "the spot ink is intact"
     );
 }
 
-/// Тон `Same`: Separation X → `Existing` (косвенный и прямой массив) и `New`; DeviceN [X]
-/// → Separation; Indexed над X (таблица строкой и потоком) → над Y; `/Decode [1 0]` и
-/// `/Matte` — без изменений. Выход = двойнику; повтор с `Colorant` Y — «уже», у Indexed с
-/// `Family(Indexed)` — тоже.
+/// Tint `Same`: Separation X → `Existing` (an indirect and a direct array) and `New`; DeviceN [X] →
+/// Separation; Indexed over X (the table as a string and as a stream) → over Y; `/Decode [1 0]` and
+/// `/Matte` — unchanged. Output = the twin; a repeat with `Colorant` Y — 'already', with
+/// `Family(Indexed)` at Indexed — too.
 #[test]
 fn same_cases() {
     let x = sep_array("X");
@@ -685,7 +687,8 @@ fn same_cases() {
             &extra,
             &res,
         );
-        // Indexed выбирается по самому Indexed: `Colorant` краску базы не видит (Т24).
+        // Indexed is selected by the Indexed itself: `Colorant` does not see the ink of the base
+        // (T24).
         let select = if indexed {
             ColorTest::Family(Family::Indexed)
         } else {
@@ -716,13 +719,13 @@ fn same_cases() {
             image_rule(vec![colorant("Y")], color)
         };
         let (_, repeat) = edited(&out, &[again]);
-        assert!(repeat.is_empty(), "{label}: повтор");
-        assert_eq!(counts(&repeat), (1, 0, 1), "{label}: «уже»");
+        assert!(repeat.is_empty(), "{label}: repeat");
+        assert_eq!(counts(&repeat), (1, 0, 1), "{label}: 'already'");
     }
 }
 
-/// Одна краска у вектора и изображения плана — один объект Separation; два изображения с
-/// одной таблицей серого (и два серых 8 бит) — один массив Indexed.
+/// One ink at a vector and an image of the plan — one Separation object; two images with one grey
+/// table (and two 8 bit greys) — one Indexed array.
 #[test]
 fn shared_new_spaces() {
     let x = sep_array("X");
@@ -769,9 +772,9 @@ fn gray_image(data: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Объект из двух `Do` (две страницы; страница и форма) — одна правка словаря; то же
-/// изображение и в группе мягкой маски, и в ячейке плиточного узора — `parts.context`; в
-/// глифе `d0` при `Tr` 3 — не мешает; изображение — `/SMask` другого нарисованного —
+/// An object of two `Do` (two pages; a page and a form) — one edit of the dictionary; the same
+/// image both in a soft mask group and in a tiling pattern cell — `parts.context`; in a `d0` glyph
+/// at `Tr` 3 — does not interfere; an image that is the `/SMask` of another painted one —
 /// `parts.context`.
 #[test]
 fn object_drawings() {
@@ -786,7 +789,7 @@ fn object_drawings() {
     assert_eq!(
         (counts(&plan), plan.report().images),
         ((2, 2, 0), 1),
-        "две страницы"
+        "two pages"
     );
     let page_form = page_with(
         "/Im Do /F Do",
@@ -797,7 +800,7 @@ fn object_drawings() {
     assert_eq!(
         (counts(&plan), plan.report().images),
         ((2, 2, 0), 1),
-        "страница и форма"
+        "page and form"
     );
     let group = common::form(
         b"/Im Do",
@@ -812,7 +815,7 @@ fn object_drawings() {
     assert_eq!(
         planned(&masked, &all).err().as_deref(),
         Some("parts.context"),
-        "мягкая маска"
+        "soft mask"
     );
     let cell = stream(
         "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] /XStep 100 \
@@ -827,7 +830,7 @@ fn object_drawings() {
     assert_eq!(
         planned(&tiled, &all).err().as_deref(),
         Some("parts.context"),
-        "ячейка узора"
+        "pattern cell"
     );
     let font = format!(
         "<</Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
@@ -848,7 +851,7 @@ fn object_drawings() {
     assert_eq!(
         (counts(&plan), plan.report().images),
         ((1, 1, 0), 1),
-        "глиф при Tr 3"
+        "glyph at Tr 3"
     );
     let rgb = stream(
         "/Type /XObject /Subtype /Image /Width 4 /Height 1 /ColorSpace /DeviceRGB \
@@ -867,12 +870,12 @@ fn object_drawings() {
     assert_eq!(
         planned(&smask, &gray).err().as_deref(),
         Some("parts.context"),
-        "/SMask другого"
+        "/SMask of another"
     );
 }
 
-/// Цвет и наложение в одном `Change` у `Do`: обёртка места и правка словаря — одной
-/// транзакцией.
+/// Colour and overprint in one `Change` at a `Do`: the wrapper of the place and the edit of the
+/// dictionary — in one transaction.
 #[test]
 fn color_and_overprint_at_do() {
     let input = image_doc(
@@ -884,7 +887,7 @@ fn color_and_overprint_at_do() {
     let mut rule = image_rule(Vec::new(), NewColor::CmykFromGray);
     rule.change.overprint = Some(true);
     let mut doc = open(&input);
-    let plan = plan(&doc, &[rule], &Limits::default()).expect("план");
+    let plan = plan(&doc, &[rule], &Limits::default()).expect("plan");
     let report = plan.report();
     assert_eq!(
         (
@@ -895,11 +898,11 @@ fn color_and_overprint_at_do() {
         ),
         (1, 1, 1, 1)
     );
-    let applied = apply(&mut doc, &plan, &EditOptions::default()).expect("правка");
+    let applied = apply(&mut doc, &plan, &EditOptions::default()).expect("edit");
     assert!(applied.objects.contains(&ifpdf_model::ObjId::new(10, 0)));
     let out = doc
         .save(&SaveOptions::default())
-        .expect("запись")
+        .expect("entry")
         .bytes
         .to_vec();
     assert!(matches!(
@@ -913,7 +916,8 @@ fn color_and_overprint_at_do() {
     );
 }
 
-/// Отказы Проверки 1: `parts.color` и `parts.unsupported` по брифу (§6б: вид, цель, запись).
+/// Refusals of Check 1: `parts.color` and `parts.unsupported` by the brief (§6b: kind, target,
+/// write).
 #[test]
 fn refusals() {
     let cal = "[/CalGray <</WhitePoint [0.9505 1 1.089]>>]";
@@ -947,7 +951,7 @@ fn refusals() {
     let bad_gray = " /ColorSpace <</DefaultGray /DeviceRGB>>";
     let good_gray = format!(" /ColorSpace <</DefaultGray {cal}>>");
     let cases: Vec<(&str, Vec<u8>, Rule, &str)> = vec![
-        // Цель — `parts.color`.
+        // Target — `parts.color`.
         (
             "calgray",
             img(&format!("/ColorSpace {cal}"), &[], ""),
@@ -1066,7 +1070,7 @@ fn refusals() {
             same_y(),
             "parts.color",
         ),
-        // Вид и запись — `parts.unsupported`.
+        // Kind and write — `parts.unsupported`.
         (
             "inline",
             page_with(
@@ -1144,7 +1148,8 @@ fn refusals() {
             from_gray(),
             "parts.unsupported",
         ),
-        // Битый Flate таблицы — код ошибки чтения, не `parts.unsupported` (`design.md` §7).
+        // A broken Flate of the table — a read error code, not `parts.unsupported` (`design.md`
+        // §7).
         (
             "broken_table",
             img(
@@ -1163,18 +1168,19 @@ fn refusals() {
             "{label}"
         );
     }
-    // Годный `/DefaultGray` и `Family(DeviceGray)` — часть не выбрана (Т10).
+    // A valid `/DefaultGray` and `Family(DeviceGray)` — the part is not selected (T10).
     let good = img("/ColorSpace /DeviceGray", &[], &good_gray);
     let rule = image_rule(
         vec![ColorTest::Family(Family::DeviceGray)],
         NewColor::CmykFromGray,
     );
-    let plan = planned(&good, &[rule]).expect("план");
+    let plan = planned(&good, &[rule]).expect("plan");
     assert_eq!(plan.warnings()[0].code, "parts.no_match");
 }
 
-/// Порядок отказов (решение координатора 2 к остановке П3): объекты изображений решаются до
-/// мест — при отказе и у места, и у изображения код плана — от изображения.
+/// The order of refusals (decision 2 of the coordinator at the stop of P3): image objects are
+/// decided before places — at a refusal both at a place and at an image, the plan code is from the
+/// image.
 #[test]
 fn image_refusal_before_place() {
     let mut rule = image_rule(Vec::new(), NewColor::CmykFromGray);
@@ -1197,10 +1203,10 @@ fn image_refusal_before_place() {
     );
 }
 
-/// План только с правками изображений (решение координатора 2 второй остановки П3): поток
-/// не переписан, но вид страниц изменился — `/LastModified` у страниц, которые рисуют
-/// правленое изображение (сами или через форму), и `/ModDate`, как у плана с местами;
-/// страница без изображения дату не меняет.
+/// A plan with image edits only (decision 2 of the coordinator at the second stop of P3): the
+/// stream is not rewritten, but the appearance of the pages changed — `/LastModified` at the pages
+/// that paint the edited image (themselves or through a form), and `/ModDate`, as for a plan with
+/// places; a page without the image does not change its date.
 #[test]
 fn last_modified_images_only() {
     let date = "(D:20200101000000Z)";
@@ -1228,32 +1234,31 @@ fn last_modified_images_only() {
     .bytes();
     let last = |bytes: &[u8], index: usize| match support::object(bytes, Doc::page_object(index)) {
         ifpdf_model::Object::Dict(dict) => dict.get(b"LastModified").cloned(),
-        _ => panic!("страница"),
+        _ => panic!("page"),
     };
     let lasts = |bytes: &[u8]| [0, 1, 2].map(|index| last(bytes, index) != last(&input, index));
     let mod_date = |bytes: &[u8]| bytes.windows(8).any(|w| w == b"/ModDate");
     let color = image_rule(Vec::new(), NewColor::CmykFromGray);
-    // Без `/LastModified` (`apply_untouched`): страницы изображения — в `touched`.
+    // Without `/LastModified` (`apply_untouched`): the pages of the image — in `touched`.
     let mut doc = open(&input);
-    let planned = plan(&doc, std::slice::from_ref(&color), &Limits::default()).expect("план");
-    let applied = apply_untouched(&mut doc, &planned, &EditOptions::default()).expect("правка");
+    let planned = plan(&doc, std::slice::from_ref(&color), &Limits::default()).expect("plan");
+    let applied = apply_untouched(&mut doc, &planned, &EditOptions::default()).expect("edit");
     assert_eq!(applied.touched.pages, [1, 3]);
     let (out, plan) = edited(&input, std::slice::from_ref(&color));
     assert_eq!((plan.report().images, plan.report().streams), (1, 0));
-    assert_eq!(lasts(&out), [true, false, true], "только изображения");
-    assert!(mod_date(&out), "только изображения: /ModDate");
+    assert_eq!(lasts(&out), [true, false, true], "images only");
+    assert!(mod_date(&out), "images only: /ModDate");
     let mut both = color;
     both.change.overprint = Some(true);
     let (out, _) = edited(&input, &[both]);
-    assert_eq!(lasts(&out), [true, false, true], "с правкой места");
+    assert_eq!(lasts(&out), [true, false, true], "with a place edit");
     assert!(mod_date(&out));
 }
 
-/// Формы и план только с правками изображений (постановление координатора о формах, П3;
-/// ISO 32000-2 табл. 93): форма с `/PieceInfo`, рисующая правленое изображение сама (11) или
-/// через вложенную форму (13 через 12), получает `/LastModified` той же датой, что
-/// страница; форма без `/PieceInfo` (12) и форма с `/PieceInfo`, не рисующая изображение
-/// (14), — как у входа.
+/// Forms and a plan with image edits only (the coordinator's ruling on forms, P3; ISO 32000-2 Table
+/// 93): a form with `/PieceInfo` that paints the edited image itself (11) or through a nested form
+/// (13 through 12) gets `/LastModified` with the same date as the page; a form without `/PieceInfo`
+/// (12) and a form with `/PieceInfo` that does not paint the image (14) — as in the input.
 #[test]
 fn last_modified_image_forms() {
     let date = "(D:20200101000000Z)";
@@ -1277,32 +1282,32 @@ fn last_modified_image_forms() {
     .bytes();
     let last = |bytes: &[u8], number: u32| match support::object(bytes, number) {
         ifpdf_model::Object::Dict(dict) => dict.get(b"LastModified").cloned(),
-        _ => panic!("словарь {number}"),
+        _ => panic!("dictionary {number}"),
     };
     let color = image_rule(Vec::new(), NewColor::CmykFromGray);
     let (out, made) = edited(&input, std::slice::from_ref(&color));
     assert_eq!((made.report().images, made.report().streams), (1, 0));
     let page = last(&out, Doc::page_object(0));
-    assert_ne!(page, last(&input, Doc::page_object(0)), "страница");
+    assert_ne!(page, last(&input, Doc::page_object(0)), "page");
     assert_eq!(
         [11, 12, 13, 14].map(|n| last(&out, n)),
         [page.clone(), None, page, last(&input, 14)],
-        "формы 11, 12, 13, 14"
+        "forms 11, 12, 13, 14"
     );
     assert_eq!(
         support::object(&out, 12),
         support::object(&input, 12),
-        "форма без /PieceInfo"
+        "a form without /PieceInfo"
     );
     let mut doc = open(&input);
-    let planned = plan(&doc, std::slice::from_ref(&color), &Limits::default()).expect("план");
-    let applied = apply_untouched(&mut doc, &planned, &EditOptions::default()).expect("правка");
+    let planned = plan(&doc, std::slice::from_ref(&color), &Limits::default()).expect("plan");
+    let applied = apply_untouched(&mut doc, &planned, &EditOptions::default()).expect("edit");
     let forms: Vec<u32> = applied.touched.forms.iter().map(|id| id.num).collect();
     assert_eq!(forms, [11, 12, 13]);
 }
 
-/// Бомба: ≈ 10⁵ различных выбранных изображений (99 900 — под умолчанием открытия в 10⁵
-/// записей xref) при малом `edit_memory` — `pdf.limit` за время `within`.
+/// Bomb: ≈ 10⁵ different selected images (99,900 — under the opening default of 10⁵ xref records)
+/// at a small `edit_memory` — `pdf.limit` in time `within`.
 #[test]
 fn bomb_many_images() {
     const N: u32 = 99_900;
@@ -1338,8 +1343,8 @@ fn bomb_many_images() {
     assert_eq!(code.as_deref(), Some("pdf.limit"));
 }
 
-/// Поток zlib из 1 + 258·`matches` нулевых байт: блок с постоянными кодами (RFC 1951
-/// §3.2.6) — литерал 0, затем повторы длины 258 на расстоянии 1; Adler-32 нулей — (L, 1).
+/// A zlib stream of 1 + 258·`matches` zero bytes: a block with constant codes (RFC 1951 §3.2.6) —
+/// the literal 0, then repeats of length 258 at distance 1; the Adler-32 of zeros — (L, 1).
 fn zeros_zlib(matches: usize) -> Vec<u8> {
     struct Bits {
         out: Vec<u8>,
@@ -1356,7 +1361,7 @@ fn zeros_zlib(matches: usize) -> Vec<u8> {
                 self.n -= 8;
             }
         }
-        /// Код Хаффмана — старшим битом вперёд (RFC 1951 §3.1.1).
+        /// A Huffman code — most significant bit first (RFC 1951 §3.1.1).
         fn code(&mut self, code: u32, len: u32) {
             let reversed = code.reverse_bits() >> (32 - len);
             self.put(reversed, len);
@@ -1368,13 +1373,13 @@ fn zeros_zlib(matches: usize) -> Vec<u8> {
         n: 0,
     };
     bits.put(1, 1); // BFINAL
-    bits.put(1, 2); // постоянные коды
-    bits.code(0x30, 8); // литерал 0
+    bits.put(1, 2); // constant codes
+    bits.code(0x30, 8); // literal 0
     for _ in 0..matches {
-        bits.code(0xc5, 8); // длина 258 (код 285)
-        bits.code(0, 5); // расстояние 1
+        bits.code(0xc5, 8); // length 258 (code 285)
+        bits.code(0, 5); // distance 1
     }
-    bits.code(0, 7); // конец блока (256)
+    bits.code(0, 7); // end of block (256)
     if bits.n > 0 {
         bits.out.push(bits.acc as u8);
     }
@@ -1384,10 +1389,10 @@ fn zeros_zlib(matches: usize) -> Vec<u8> {
     bits.out
 }
 
-/// Бомба: таблица Indexed над DeviceGray — Flate 2 ГиБ распакованного — `parts.unsupported`
-/// без распаковки сверх бюджета 4 КиБ, за время `within` (3 с; план — доли секунды, откат
-/// «распаковка без бюджета» — дольше, `measurements.md` §9). Поток проверен на малом:
-/// 4 повтора — 1 033 нуля.
+/// Bomb: an Indexed table over DeviceGray — Flate of 2 GiB unpacked — `parts.unsupported` without
+/// unpacking beyond the 4 KiB budget, in time `within` (3 s; the plan — fractions of a second, the
+/// rollback 'unpacking without a budget' — longer, `measurements.md` §9). The stream is checked on
+/// a small one: 4 repeats — 1,033 zeros.
 #[test]
 fn bomb_table_flate() {
     let small = zeros_zlib(4);
@@ -1398,17 +1403,17 @@ fn bomb_table_flate() {
     ));
     let value = doc
         .value(ifpdf_model::ObjId::new(10, 0))
-        .expect("объект")
-        .expect("есть");
+        .expect("object")
+        .expect("present");
     let mut work = ifpdf_model::filter::Work::new(1 << 20);
     let mut decoded = Vec::new();
     doc.decode(
-        value.stream().expect("поток"),
+        value.stream().expect("stream"),
         1 << 20,
         &mut work,
         |chunk| decoded.extend_from_slice(chunk),
     )
-    .expect("распаковка");
+    .expect("unpacking");
     assert_eq!(decoded, vec![0u8; 1 + 258 * 4]);
     let matches = (2usize << 30) / 258 + 1;
     let input = image_doc(
@@ -1424,20 +1429,20 @@ fn bomb_table_flate() {
     assert_eq!(code.as_deref(), Some("parts.unsupported"));
 }
 
-/// Пары для сверки с gs (`method/s168_twins.py`): при `S168_TWINS=<папка>` пишутся вход,
-/// выход механизма и двойник, где `/ColorSpace` записан руками.
+/// Pairs for comparison with gs (`method/s168_twins.py`): with `S168_TWINS=<directory>` the input,
+/// the mechanism's output and the twin with `/ColorSpace` written by hand are written.
 fn dump(name: &str, input: &[u8], out: &[u8], twin: &[u8]) {
     let Some(dir) = std::env::var_os("S168_TWINS") else {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
     for (kind, bytes) in [("in", input), ("out", out), ("twin", twin)] {
-        std::fs::write(dir.join(format!("{name}.{kind}.pdf")), bytes).expect("запись пары");
+        std::fs::write(dir.join(format!("{name}.{kind}.pdf")), bytes).expect("writing the pair");
     }
 }
 
-/// Двойники изображений (Проверка 1, сверка с gs): серое 8 бит → K, Separation X → Y,
-/// Indexed над X → над Y; у своего рендера выход = двойнику.
+/// Image twins (Check 1, comparison with gs): grey 8 bit → K, Separation X → Y, Indexed over X →
+/// over Y; at our own renderer the output = the twin.
 #[test]
 fn twins_image() {
     let x = sep_array("X");
@@ -1486,9 +1491,9 @@ fn twins_image() {
     }
 }
 
-/// `/Alternates` (решение по ревью брифа П3, решение 4 к остановке): объект с правкой, чьё
-/// альтернативное рисуется хоть в одном рисовании (здесь — скрытом при `Layers::Visible`),
-/// — `parts.unsupported` (вид раньше T); объект без правки — не мешает.
+/// `/Alternates` (decision of the brief review of P3, decision 4 at the stop): an object with an
+/// edit whose alternate is painted in at least one painting (here — hidden at `Layers::Visible`) —
+/// `parts.unsupported` (kind before T); an object without an edit — does not interfere.
 #[test]
 fn alternates_any_drawing() {
     let base = stream(
@@ -1518,6 +1523,6 @@ fn alternates_any_drawing() {
         vec![ColorTest::Family(Family::DeviceRgb)],
         NewColor::CmykFromGray,
     );
-    let plan = planned(&input, &[rgb]).expect("план");
+    let plan = planned(&input, &[rgb]).expect("plan");
     assert_eq!(plan.warnings()[0].code, "parts.no_match");
 }

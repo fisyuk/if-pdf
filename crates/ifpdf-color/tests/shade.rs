@@ -1,5 +1,5 @@
-//! Добавления S1-19 (Р5): монотонность функции на отрезке (`research/26` §6.8) — по типам
-//! функций; отношения, а не числа с вывода.
+//! Additions of S1-19 (R5): the monotonicity of a function on a segment (`research/26` §6.8) — by
+//! function types; relations, not numbers from output.
 
 mod common;
 
@@ -21,7 +21,7 @@ fn t3() -> Vec<u8> {
         .to_vec()
 }
 
-/// Тип 2 — монотонна всегда; тип 4 — немонотонна всегда (биты 0, 3, …).
+/// Type 2 — always monotonic; type 4 — always non-monotonic (bits 0, 3, …).
 #[test]
 fn exponential_and_calculator() {
     let f = parse(
@@ -34,10 +34,10 @@ fn exponential_and_calculator() {
     assert_eq!(f.monotonic(&[0.2], &[0.3]), Ok(1));
 }
 
-/// Вырожденный отрезок (`a = b`, §6.8; §21.12 п. 5): тип 4 немонотонен и на нём, как на
-/// любом отрезке; прочие типы — монотонны, в том числе там, где на невырожденном отрезке
-/// ответ «немонотонна» или «неизвестно» (граница сшитой, излом табличной, «решётка» с
-/// двумя входами).
+/// A degenerate segment (`a = b`, §6.8; §21.12 item 5): type 4 is non-monotonic on it, as on any
+/// segment; the other types are monotonic, including where on a non-degenerate segment the answer
+/// is 'non-monotonic' or 'unknown' (a stitching boundary, a sampled kink, a 'lattice' with two
+/// inputs).
 #[test]
 fn degenerate_segment() {
     let ps = parse(calc("{ dup mul }", "0 1"), Reading::Gs).unwrap();
@@ -49,9 +49,9 @@ fn degenerate_segment() {
     let peak = parse(sampled(&[5], 8, &[0, 255, 0, 255, 0], 1, ""), Reading::Gs).unwrap();
     assert_eq!(peak.monotonic(&[0.0], &[0.5]), Ok(1));
     assert_eq!(peak.monotonic(&[0.25], &[0.25]), Ok(0));
-    // Два входа `Order 1` — §22.1 пп. 2–6 (S1-28, Р3): у седла 2 × 2 каждая направляющая
-    // монотонна — монотонна (до S1-28 — «неизвестно» по обоим входам, `Ok(3)`); яма по x
-    // немонотонна.
+    // Two inputs `Order 1` — §22.1 items 2–6 (S1-28, R3): for a 2 × 2 saddle each guide is
+    // monotonic — monotonic (before S1-28 — 'unknown' on both inputs, `Ok(3)`); a pit along x is
+    // non-monotonic.
     let saddle = parse(sampled(&[2, 2], 8, &[0, 255, 255, 0], 1, ""), Reading::Gs).unwrap();
     assert_eq!(saddle.monotonic(&[0.0, 0.0], &[1.0, 1.0]), Ok(0));
     let two = parse(
@@ -63,8 +63,8 @@ fn degenerate_segment() {
     assert_eq!(two.monotonic(&[0.5, 0.5], &[0.5, 0.5]), Ok(0));
 }
 
-/// Сшитая: граница подфункций внутри отрезка — излом; отрезок по одну сторону — по
-/// подфункции; граница на конце отрезка — не внутри.
+/// Stitching: a subfunction boundary inside the segment — a kink; a segment on one side — by the
+/// subfunction; a boundary at the end of the segment — not inside.
 #[test]
 fn stitching_boundary_is_a_kink() {
     let f = parse(t3(), Reading::Gs).unwrap();
@@ -75,15 +75,15 @@ fn stitching_boundary_is_a_kink() {
     assert_eq!(f.monotonic(&[0.4], &[0.4]), Ok(0));
 }
 
-/// Табличная, один вход, `Order 1`: по отсчётам целых ячеек внутри отрезка; «решётка»
-/// (`Order 3`) — по ячейкам (`research/26` §6.8, §21.7 п. 3; `lattice_by_cells`).
+/// Sampled, one input, `Order 1`: by the samples of the whole cells inside the segment; a 'lattice'
+/// (`Order 3`) — by cells (`research/26` §6.8, §21.7 item 3; `lattice_by_cells`).
 #[test]
 fn sampled_by_samples() {
-    // Отсчёты 0, 255, 0, 255, 0: пик в узле 1.
+    // Samples 0, 255, 0, 255, 0: a peak at node 1.
     let f = parse(sampled(&[5], 8, &[0, 255, 0, 255, 0], 1, ""), Reading::Gs).unwrap();
-    // Узлы 0…1 (вход 0…0,25) — одна ячейка: монотонна.
+    // Nodes 0…1 (input 0…0.25) — one cell: monotonic.
     assert_eq!(f.monotonic(&[0.0], &[0.25]), Ok(0));
-    // Узлы 0…2 — подъём и спуск.
+    // Nodes 0…2 — a rise and a fall.
     assert_eq!(f.monotonic(&[0.0], &[0.5]), Ok(1));
     let g = parse(sampled(&[5], 8, &[0, 10, 20, 30, 40], 1, ""), Reading::Gs).unwrap();
     assert_eq!(g.monotonic(&[0.0], &[1.0]), Ok(0));
@@ -95,14 +95,14 @@ fn sampled_by_samples() {
     .unwrap();
     assert!(h.lattice());
     assert_eq!(h.monotonic(&[0.0], &[1.0]), Ok(0));
-    // Вне `Domain` — зажим, как у `eval`: отрезок 2…3 — точка 1.
+    // Outside `Domain` — a clamp, as in `eval`: the segment 2…3 — the point 1.
     assert_eq!(f.monotonic(&[2.0], &[3.0]), Ok(0));
     assert_eq!(f.monotonic(&[-1.0], &[3.0]), Ok(1));
 }
 
-/// Табличная, один вход: изломы при разборе и двоичный поиск (ревью диффа части 2,
-/// п. 1) дают тот же ответ, что обход отсчётов узлов i0…i1 по каждому выходу, — на всех
-/// отрезках между узлами случайных отсчётов с повторами.
+/// Sampled, one input: the kinks at parsing and the binary search (diff review of part 2, item 1)
+/// give the same answer as a walk over the node samples i0…i1 for each output — on all segments
+/// between nodes of random samples with repeats.
 #[test]
 fn sampled_turns_match_scan() {
     let mut state = 0x5119_0001u64;
@@ -130,7 +130,7 @@ fn sampled_turns_match_scan() {
                 assert_eq!(
                     f.monotonic(&[at(i0)], &[at(i1)]),
                     Ok(u32::from(both)),
-                    "отсчёты {samples:?}, выходов {outputs}, узлы {i0}…{i1}"
+                    "samples {samples:?}, outputs {outputs}, nodes {i0}…{i1}"
                 );
                 assert_eq!(f.monotonic(&[at(i1)], &[at(i0)]), Ok(u32::from(both)));
             }
@@ -138,21 +138,22 @@ fn sampled_turns_match_scan() {
     }
 }
 
-/// «Решётка» с одним входом (`research/26` §6.8, ветка «иначе»; §21.7 п. 3): ячейки,
-/// задетые отрезком, сужаются на свою часть; ответ — по порядку полюсов Безье ячейки.
+/// A 'lattice' with one input (`research/26` §6.8, the 'otherwise' branch; §21.7 item 3): the cells
+/// touched by the segment narrow to their part; the answer — by the order of the cell's Bézier
+/// poles.
 #[test]
 fn lattice_by_cells() {
     let order3 = |samples: &[u32]| {
         let size = [samples.len() as u32];
         parse(sampled(&size, 8, samples, 1, "/Order 3"), Reading::Gs).unwrap()
     };
-    // Пик в узле 1: как у `Order 1` — ячейка 0 растёт, ячейка 1 убывает.
+    // A peak at node 1: as with `Order 1` — cell 0 rises, cell 1 falls.
     let peak = order3(&[0, 255, 0, 255, 0]);
     assert_eq!(peak.monotonic(&[0.0], &[0.25]), Ok(0));
     assert_eq!(peak.monotonic(&[0.0], &[0.5]), Ok(1));
-    // Плато 255, 255 между нулями: у `Order 1` средняя ячейка постоянна, у `Order 3`
-    // кубика над ней выгибается (полюса 255, 297,5, 297,5, 255) — неизвестно; первая
-    // половина ячейки (сужение) растёт.
+    // A plateau 255, 255 between zeros: with `Order 1` the middle cell is constant, with `Order 3`
+    // the cubic over it bulges (poles 255, 297.5, 297.5, 255) — unknown; the first half of the cell
+    // (the narrowing) rises.
     let plateau = [0, 255, 255, 0];
     let linear = parse(sampled(&[4], 8, &plateau, 1, ""), Reading::Gs).unwrap();
     let cubic = order3(&plateau);
@@ -164,8 +165,8 @@ fn lattice_by_cells() {
     assert_eq!(cubic.monotonic(&[0.4], &[0.6]), Ok(1));
 }
 
-/// «Решётка» `Order 1` с 9 выходами: по ячейкам на отрезках между узлами — тот же ответ,
-/// что обход отсчётов (у прямой ячейки порядок полюсов — знак шага).
+/// A 'lattice' `Order 1` with 9 outputs: by cells on the segments between nodes — the same answer
+/// as a walk over the samples (for a straight cell the order of the poles is the sign of the step).
 #[test]
 fn lattice_order1_matches_scan() {
     let mut state = 0x5119_0021u64;
@@ -193,17 +194,17 @@ fn lattice_order1_matches_scan() {
                 assert_eq!(
                     f.monotonic(&[at(i0)], &[at(i1)]),
                     Ok(u32::from(both)),
-                    "отсчёты {samples:?}, узлы {i0}…{i1}"
+                    "samples {samples:?}, nodes {i0}…{i1}"
                 );
             }
         }
     }
 }
 
-/// Разметка больше остатка предела — «неизвестно» (ревью дельты части 2, п. 2): «пила» с
-/// изломом в каждом узле; `used` — байты её разметки при неограниченном остатке. При
-/// остатке `used` разметка строится и остаток — 0; при `used − 1` — «неизвестно», остаток не
-/// тронут, и у этой функции так и остаётся.
+/// A markup larger than the limit remainder — 'unknown' (delta review of part 2, item 2): a 'saw'
+/// with a kink at each node; `used` — the bytes of its markup with an unlimited remainder. With a
+/// remainder of `used` the markup is built and the remainder is 0; with `used − 1` — 'unknown', the
+/// remainder is not touched, and stays so for this function.
 #[test]
 fn marks_over_budget_unknown() {
     let n = 4096u32;
@@ -217,12 +218,12 @@ fn marks_over_budget_unknown() {
         Ok(0)
     );
     let used = usize::MAX - budget;
-    assert!(used >= 8 * (n as usize - 2), "разметка {used} байт");
+    assert!(used >= 8 * (n as usize - 2), "markup {used} bytes");
     let mut budget = used;
     let fits = fresh();
     assert_eq!(fits.monotonic_within(&[0.0], &[cell], &mut budget), Ok(0));
     assert_eq!(budget, 0);
-    // Разметка уже есть — остаток больше не тратится.
+    // The markup already exists — the remainder is no longer spent.
     assert_eq!(
         fits.monotonic_within(&[0.0], &[2.0 * cell], &mut budget),
         Ok(1)
@@ -236,10 +237,10 @@ fn marks_over_budget_unknown() {
     assert_eq!(budget, usize::MAX);
 }
 
-/// Общий на страницу предел разметки (ревью дельты части 2, п. 2): у перевода с `cache` на
-/// полторы разметки «пилы» первая функция отвечает по отсчётам, вторая такая же —
-/// «неизвестно» (остатка нет), у свежего перевода — снова по отсчётам; память перевода
-/// (`Spent::memory`) растёт на разметку.
+/// The markup limit shared per page (delta review of part 2, item 2): in a conversion with `cache`
+/// for one and a half markups of the 'saw' the first function answers by the samples, the second,
+/// the same — 'unknown' (no remainder), a fresh conversion — by the samples again; the conversion
+/// memory (`Spent::memory`) grows by the markup.
 #[test]
 fn page_marks_budget_shared() {
     let n = 4096u32;
@@ -255,20 +256,20 @@ fn page_marks_budget_shared() {
     let doc = open(file(b"0 g 0 0 1 1 re f", "<<>>", &BTreeMap::new()));
     let mut options = Options::default();
     options.limits.cache = used + used / 2;
-    let planes = planes(&ifpdf_content::Inks::default(), &options.limits).expect("пластины");
-    let mut converter = Converter::new(&doc, &planes, &options).expect("перевод");
+    let planes = planes(&ifpdf_content::Inks::default(), &options.limits).expect("plates");
+    let mut converter = Converter::new(&doc, &planes, &options).expect("conversion");
     let before = converter.spent().memory;
     assert_eq!(converter.monotonic(&fresh(), &[0.0], &[cell]), Ok(0));
     assert_eq!(converter.spent().memory, before + used as u64);
     assert_eq!(converter.monotonic(&fresh(), &[0.0], &[cell]), Ok(1));
-    let mut again = Converter::new(&doc, &planes, &options).expect("перевод");
+    let mut again = Converter::new(&doc, &planes, &options).expect("conversion");
     assert_eq!(again.monotonic(&fresh(), &[0.0], &[cell]), Ok(0));
 }
 
-/// `/Order 3` при `/Size` меньше 4 не действует (ISO 32000-1 §7.10.2; повторное ревью
-/// диффа части 2, п. 4): значения побитно те же, что у функции с `/Order 1`, и это не
-/// «решётка»; странность `ORDER3_SMALL` (gs считает кубику) — где кубика отличалась бы
-/// от прямой (`/Size [3]`), не при `/Size [2]`. При `/Size [4]` кубика действует.
+/// `/Order 3` with `/Size` less than 4 does not apply (ISO 32000-1 §7.10.2; repeated diff review of
+/// part 2, item 4): the values are bit for bit those of the function with `/Order 1`, and it is not
+/// a 'lattice'; the oddity `ORDER3_SMALL` (gs computes a cubic) — where the cubic would differ from
+/// the straight line (`/Size [3]`), not at `/Size [2]`. At `/Size [4]` the cubic applies.
 #[test]
 fn order3_small_size_is_linear() {
     let nodes = [0u32, 200, 30, 120];
@@ -306,11 +307,11 @@ fn order3_small_size_is_linear() {
     }));
 }
 
-/// `/Order 3` при `/Size` меньше 4 у части входов (ревью дельты части 2, п. 3): стандарт
-/// читается двояко — как gs, кубика по всем входам (`pdf.gs_reading`). Функция
-/// `/Size [3 4]`, постоянная по первому входу, совпадает с кубикой `/Size [4]` по второму
-/// входу и отличается от своего двойника с `/Order 1`; `/Size [3 3]` (меньше 4 у обоих) —
-/// по стандарту, побитно как `/Order 1`.
+/// `/Order 3` with `/Size` less than 4 for part of the inputs (delta review of part 2, item 3): the
+/// standard is read two ways — as gs, a cubic over all inputs (`pdf.gs_reading`). A function `/Size
+/// [3 4]`, constant in the first input, coincides with the cubic of `/Size [4]` in the second input
+/// and differs from its twin with `/Order 1`; `/Size [3 3]` (less than 4 at both) — by the
+/// standard, bit for bit as `/Order 1`.
 #[test]
 fn order3_mixed_size_is_cubic() {
     let nodes = [0u32, 200, 30, 120];
@@ -356,9 +357,10 @@ fn order3_mixed_size_is_cubic() {
     }
 }
 
-/// `Order 3` (`research/26` §21.7 п. 1): `Decode` и зажим в `Range` — после интерполяции
-/// по сырым отсчётам. С `Decode [0 2]` и `Range [0 1]` функция — та же кривая, удвоенная
-/// и зажатая; при `Decode` до интерполяции отсчёт 170 зажался бы в 1 раньше.
+/// `Order 3` (`research/26` §21.7 item 1): `Decode` and the clamp into `Range` — after the
+/// interpolation over the raw samples. With `Decode [0 2]` and `Range [0 1]` the function is the
+/// same curve, doubled and clamped; with `Decode` before the interpolation the sample 170 would
+/// clamp to 1 earlier.
 #[test]
 fn order3_decode_after_interpolation() {
     let samples = [0, 85, 170, 255];
@@ -376,15 +378,15 @@ fn order3_decode_after_interpolation() {
         let want = (2.0 * f64::from(a[0])).min(1.0);
         assert!(
             (f64::from(b[0]) - want).abs() < 1e-6,
-            "x = {x}: {} против {want}",
+            "x = {x}: {} against {want}",
             b[0]
         );
     }
 }
 
-/// Ф1 (S1-28, Р3; `research/26` §22.1 п. 13): два входа `Order 1`, `Size [3 2]`, обе
-/// строки узлов — горб 0, 1, 0 или яма 1, 0, 1; работа вопроса (Р7) — ряды × ячейки ×
-/// направляющие × `cost` (4 узла ячейки × выходы × чтений отсчёта, [`f1_work_counts_reads`]).
+/// F1 (S1-28, R3; `research/26` §22.1 item 13): two inputs `Order 1`, `Size [3 2]`, both rows of
+/// nodes — a hump 0, 1, 0 or a pit 1, 0, 1; the work of the query (R7) — rows × cells × guides ×
+/// `cost` (4 cell nodes × outputs × sample reads, [`f1_work_counts_reads`]).
 #[test]
 fn f1_rows_guides_early_exit() {
     let two = |rows: [u32; 3], extra: &str| {
@@ -392,42 +394,42 @@ fn f1_rows_guides_early_exit() {
         parse(sampled(&[3, 2], 8, &samples, 1, extra), Reading::Gs).unwrap()
     };
     let hump = two([0, 255, 0], "");
-    // Диагональ: в ячейке x 0 обе направляющие растут — ранний выход, горб не виден; по y
-    // постоянна.
+    // A diagonal: in cell x 0 both guides rise — an early exit, the hump is not seen; in y it is
+    // constant.
     assert_eq!(hump.monotonic(&[0.0, 0.0], &[1.0, 1.0]), Ok(0));
-    // По x: 1 ряд × 2 ячейки × 2 направляющие; по y: 2 × 1 × 2.
+    // In x: 1 row × 2 cells × 2 guides; in y: 2 × 1 × 2.
     assert_eq!(
         hump.monotonic_work(&[0.0, 0.0], &[1.0, 1.0]),
         8 * hump.cost()
     );
-    // y = 0,5: нулевая длина на нецелом w — одна направляющая (узел y 0), раннего выхода
-    // нет: растёт, затем убывает.
+    // y = 0.5: a zero length at a non-integer w — one guide (node y 0), no early exit: rises, then
+    // falls.
     assert_eq!(hump.monotonic(&[0.0, 0.5], &[1.0, 0.5]), Ok(1));
     assert_eq!(
         hump.monotonic_work(&[0.0, 0.5], &[1.0, 0.5]),
         2 * hump.cost()
     );
-    // y = 0: нулевая длина на узле — рядов нет, монотонна.
+    // y = 0: a zero length at a node — no rows, monotonic.
     assert_eq!(hump.monotonic(&[0.0, 0.0], &[1.0, 0.0]), Ok(0));
     assert_eq!(hump.monotonic_work(&[0.0, 0.0], &[1.0, 0.0]), 0);
-    // Яма: для «убывает» раннего выхода нет — немонотонна по x.
+    // A pit: for 'falls' there is no early exit — non-monotonic in x.
     let pit = two([255, 0, 255], "");
     assert_eq!(pit.monotonic(&[0.0, 0.0], &[1.0, 1.0]), Ok(1));
-    // Допуск 10⁻¹³ кода ячейки: разность узлов 5·10⁻¹⁴ — постоянна.
+    // The tolerance 10⁻¹³ of the cell code: the node difference 5·10⁻¹⁴ — constant.
     let tiny = two([0, 255, 0], "/Decode [0 0.00000000000005]");
     assert_eq!(tiny.monotonic(&[0.0, 0.5], &[1.0, 0.5]), Ok(0));
 }
 
-/// Находка ревью безопасности S1-28 (Р7): работа вопроса монотонности Ф1 — ряды × ячейки ×
-/// направляющие × выходы × 4 узла ячейки × чтений отсчёта; чтения — тем же правилом, что
-/// `cost` вычисления (по байту при ширине, кратной 8, иначе по биту): 1 при 8 битах, 12 при
-/// 12, 4 при 32. На ряд, ячейку и направляющую — ровно `cost` одного вычисления (те же 4
-/// узла по каждому выходу), при любой ширине.
+/// A finding of the security review of S1-28 (R7): the work of the F1 monotonicity query — rows ×
+/// cells × guides × outputs × 4 cell nodes × sample reads; the reads — by the same rule as the
+/// `cost` of the evaluation (per byte at a width that is a multiple of 8, otherwise per bit): 1 at
+/// 8 bits, 12 at 12, 4 at 32. Per row, cell and guide — exactly the `cost` of one evaluation (the
+/// same 4 nodes for each output), at any width.
 #[test]
 fn f1_work_counts_reads() {
-    // `Size [5 4]`, 2 выхода; ряды × ячейки × направляющие по окнам: вся область (x — 4
-    // ячейки, y — 3); x 0,1…0,7 и y 0,2…0,9 (w 0,4…2,8 и 0,6…2,7 — по 3 ячейки); y = 0,5
-    // (w 1,5: нулевая длина на нецелом — один ряд и одна направляющая, по y не спрашивается).
+    // `Size [5 4]`, 2 outputs; rows × cells × guides by windows: the whole domain (x — 4 cells, y —
+    // 3); x 0.1…0.7 and y 0.2…0.9 (w 0.4…2.8 and 0.6…2.7 — 3 cells each); y = 0.5 (w 1.5: a zero
+    // length at a non-integer — one row and one guide, y is not queried).
     let windows: [([f32; 2], [f32; 2], u64); 3] = [
         ([0.0, 0.0], [1.0, 1.0], 3 * 4 * 2 + 4 * 3 * 2),
         ([0.1, 0.2], [0.7, 0.9], 3 * 3 * 2 + 3 * 3 * 2),
@@ -441,22 +443,23 @@ fn f1_work_counts_reads() {
         let f = parse(sampled(&[5, 4], bits, &samples, 2, ""), Reading::Gs).unwrap();
         for (a, b, cells) in windows {
             let work = f.monotonic_work(&a, &b);
-            assert_eq!(work, cells * 2 * 4 * reads, "{bits} бит, {a:?} → {b:?}");
-            assert_eq!(work, cells * f.cost(), "{bits} бит, {a:?} → {b:?}");
+            assert_eq!(work, cells * 2 * 4 * reads, "{bits} bit, {a:?} → {b:?}");
+            assert_eq!(work, cells * f.cost(), "{bits} bit, {a:?} → {b:?}");
         }
     }
 }
 
-/// Странности первого вычисления функции в точке 0,5 (с разбора — в `quirks`).
+/// The oddities of the first evaluation of the function at the point 0.5 (from parsing — in
+/// `quirks`).
 fn eval_quirks(function: &ifpdf_color::function::Function) -> Quirks {
     let mut out = vec![0f32; function.outputs()];
     let input = vec![0.5f32; function.inputs()];
     function.quirks() | function.eval(&input, &mut out, Reading::Gs).unwrap()
 }
 
-/// Р1 S1-28: странность `ORDER3_DECODE` — только когда у кубической функции есть узел,
-/// значение которого после `Decode` вне `Range` (по отсчётам, как `ORDER3_SMALL`).
-/// Проверка — при вычислении (ревью диффа, п. 5): разбор её не ставит.
+/// R1 S1-28: the oddity `ORDER3_DECODE` — only when the cubic function has a node whose value after
+/// `Decode` is outside `Range` (by the samples, like `ORDER3_SMALL`). The check — at evaluation
+/// (diff review, item 5): parsing does not set it.
 #[test]
 fn order3_decode_quirk_by_nodes() {
     let quirk = |samples: &[u32], extra: &str| {
@@ -469,26 +472,26 @@ fn order3_decode_quirk_by_nodes() {
         eval_quirks(&f).contains(Quirks::ORDER3_DECODE)
     };
     let bump = [0, 128, 255, 128, 0];
-    // Ос-р1: узлы −0,5 и 1,5 за [0, 1].
+    // Os-r1: nodes −0.5 and 1.5 beyond [0, 1].
     assert!(quirk(&bump, "/Order 3 /Decode [-0.5 1.5]"));
-    // `Decode` внутри `Range` и обратный — узлы внутри.
+    // `Decode` inside `Range` and its reverse — the nodes inside.
     assert!(!quirk(&bump, "/Order 3 /Decode [0.1 0.9]"));
     assert!(!quirk(&bump, "/Order 3 /Decode [1 0]"));
-    // `Decode` шире, но все узлы внутри: 64 → 0,0020, 191 → 0,9980.
+    // `Decode` wider, but all nodes inside: 64 → 0.0020, 191 → 0.9980.
     assert!(!quirk(&[64, 100, 150, 191], "/Order 3 /Decode [-0.5 1.5]"));
-    // `Order 1` и кубическая при `Size` < 4 (линейно, `ORDER3_SMALL`) — не кубические.
+    // `Order 1` and a cubic with `Size` < 4 (linear, `ORDER3_SMALL`) are not cubic.
     assert!(!quirk(&bump, "/Decode [-0.5 1.5]"));
     assert!(!quirk(&[0, 255, 0], "/Order 3 /Decode [-0.5 1.5]"));
 }
 
-/// Ревью диффа S1-28, п. 5: перебор отсчётов проверки `ORDER3_DECODE` — при первом
-/// вычислении, его работа — в `cost` до него (вызывающий вычитает `cost` из остатка
-/// `function_ops` до вычисления): чтения отсчётов у выходов, где `Decode` шире `Range`.
-/// После проверки `cost` — прежний; без такого выхода проверки нет. У сшитой — работа всех
-/// подфункций, проверка — всех сразу.
+/// Diff review of S1-28, item 5: the walk over the samples of the `ORDER3_DECODE` check — at the
+/// first evaluation, its work — in `cost` before it (the caller subtracts `cost` from the remainder
+/// of `function_ops` before the evaluation): the sample reads at the outputs where `Decode` is
+/// wider than `Range`. After the check `cost` is the old one; without such an output there is no
+/// check. For a stitching function — the work of all subfunctions, the check — of all at once.
 #[test]
 fn order3_decode_scan_in_cost() {
-    // `Size [5 4]`, 3 выхода, у одного (второго) `Decode` шире `Range`.
+    // `Size [5 4]`, 3 outputs, one (the second) has `Decode` wider than `Range`.
     let samples: Vec<u32> = (0..60).map(|k| (k * 37 % 256) as u32).collect();
     let body = |decode: &str, bits: u8| {
         let samples: Vec<u32> = samples.iter().map(|&s| s >> (8 - bits)).collect();
@@ -506,13 +509,13 @@ fn order3_decode_scan_in_cost() {
         let before = f.cost();
         eval_quirks(&f);
         let after = f.cost();
-        assert_eq!(before - after, 5 * 4 * reads, "{bits} бит");
+        assert_eq!(before - after, 5 * 4 * reads, "{bits} bit");
         let plain = parse(body("0 1 0 1 0 1", bits), Reading::Gs).unwrap();
-        assert_eq!(plain.cost(), after, "{bits} бит");
+        assert_eq!(plain.cost(), after, "{bits} bit");
         eval_quirks(&plain);
-        assert_eq!(plain.cost(), after, "{bits} бит");
+        assert_eq!(plain.cost(), after, "{bits} bit");
     }
-    // Сшитая из двух табличных и типа 2: до вычисления — работа обеих проверок.
+    // Stitching of two sampled and a type 2: before the evaluation — the work of both checks.
     let mut objects = BTreeMap::new();
     objects.insert(
         10,
@@ -521,7 +524,7 @@ fn order3_decode_scan_in_cost() {
           /Encode [0 1 0 1 0 1] >>"
             .to_vec(),
     );
-    // Подфункции типа 3 — с одним входом: `Size [20]`, те же 60 отсчётов.
+    // Type 3 subfunctions — with one input: `Size [20]`, the same 60 samples.
     let one = || sampled(&[20], 8, &samples, 3, &format!("/Order 3 /Decode [{wide}]"));
     objects.insert(11, one());
     objects.insert(12, one());
@@ -531,14 +534,14 @@ fn order3_decode_scan_in_cost() {
         .unwrap();
     let before = f.cost();
     assert!(eval_quirks(&f).contains(Quirks::ORDER3_DECODE));
-    // Отсчёты двух подфункций и 3 шага обхода `/Functions`.
+    // The samples of two subfunctions and 3 steps of the `/Functions` walk.
     assert_eq!(before - f.cost(), 2 * 20 + 3);
 }
 
-/// Находка ревью безопасности S1-28: сшитая глубины 30, на каждом уровне `/Functions
-/// [F F]` с одной и той же подфункцией (одним объектом): работа проверки узлов — отсчёты
-/// табличной один раз и по 2 шага обхода на уровень (без учёта общих узлов было бы
-/// 2³⁰ раз); `cost` и вычисление — без обхода по путям.
+/// A finding of the security review of S1-28: a stitching function of depth 30, at each level
+/// `/Functions [F F]` with one and the same subfunction (one object): the work of the node check —
+/// the samples of the sampled function once and 2 walk steps per level (without accounting for the
+/// shared nodes it would be 2³⁰ times); `cost` and the evaluation — without a walk over paths.
 #[test]
 fn order3_decode_scan_shared_dag() {
     let samples: Vec<u32> = (0..60).map(|k| (k * 37 % 256) as u32).collect();
@@ -567,9 +570,10 @@ fn order3_decode_scan_shared_dag() {
     assert_eq!(before - f.cost(), 20 + 2 * 30);
 }
 
-/// Р1 S1-28: `Order 3` с узким `Range` и `Decode` шире — по ISO 32000-1 §7.10.2 значение
-/// интерполяции по отсчётам после `Decode` зажимается в `Range` только в конце: та же
-/// функция с `Range [0 1]` (её `Decode` = `Range`), зажатая в [0,2; 0,8], побитно.
+/// R1 S1-28: `Order 3` with a narrow `Range` and a wider `Decode` — by ISO 32000-1 §7.10.2 the
+/// value of the interpolation over the samples after `Decode` is clamped into `Range` only at the
+/// end: the same function with `Range [0 1]` (its `Decode` = `Range`), clamped to [0.2, 0.8], bit
+/// for bit.
 #[test]
 fn order3_narrow_range_clips_result() {
     let samples = [0u8, 255, 255, 0, 64];
@@ -598,11 +602,11 @@ fn order3_narrow_range_clips_result() {
             inside += 1;
         }
     }
-    // Кривая проходит через [0,2; 0,8], а не только по краям.
-    assert!(inside > 20, "внутри {inside}");
+    // The curve passes through [0.2, 0.8], not only along the edges.
+    assert!(inside > 20, "inside {inside}");
 }
 
-/// Пространство заливки первого рисования и его намерение.
+/// The fill space of the first painting and its intent.
 struct First(Option<(Arc<ColorSpace>, Intent)>);
 
 impl Sink for First {
@@ -617,8 +621,8 @@ impl Sink for First {
     }
 }
 
-/// Проверки §6.9 на пространстве `space` (ресурс `/CS0`, объекты от 10): вид
-/// линейности и ответы на отрезках и треугольниках (`colors`, допуск 0,02, 8 бит).
+/// The §6.9 checks on the space `space` (the resource `/CS0`, objects from 10): the kind of
+/// linearity and the answers on segments and triangles (`colors`, tolerance 0.02, 8 bit).
 fn linearity(
     space: &str,
     objects: BTreeMap<u32, Vec<u8>>,
@@ -631,34 +635,32 @@ fn linearity(
     );
     let doc = open(bytes);
     let interpreter = Interpreter::new(&doc, ifpdf_content::Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
-    let page = doc.page(1).expect("страница 1").expect("страница");
-    let inks = interpreter.inks(&page).expect("краски");
+    let page = doc.page(1).expect("page 1").expect("page");
+    let inks = interpreter.inks(&page).expect("colourants");
     let options = Options::default();
-    // `/No` (S1-50 Ц5а) — средство пути запасного: краски нет на устройстве.
-    let planes = planes_status(&inks.inks, &options.limits, &[b"No".to_vec()]).expect("пластины");
+    // `/No` (S1-50 Ts5a) — a means of the alternate path: the colourant is not on the device.
+    let planes = planes_status(&inks.inks, &options.limits, &[b"No".to_vec()]).expect("plates");
     let mut first = First(None);
-    interpreter.run(&page, &mut first).expect("прогон");
-    let (space, intent) = first.0.expect("рисование");
-    let mut converter = Converter::new(&doc, &planes, &options).expect("перевод");
-    converter.register(&space, intent).expect("регистрация");
-    let mut shade = converter
-        .shade_space(&space)
-        .expect("пространство шейдинга");
+    interpreter.run(&page, &mut first).expect("run");
+    let (space, intent) = first.0.expect("painting");
+    let mut converter = Converter::new(&doc, &planes, &options).expect("conversion");
+    converter.register(&space, intent).expect("registration");
+    let mut shade = converter.shade_space(&space).expect("shading space");
     let answers = checks
         .iter()
         .map(|colors| {
             converter
                 .shade_linear(&mut shade, &space, colors, 0.02, intent, 255.0)
-                .expect("проверка")
+                .expect("check")
         })
         .collect();
     (shade.linearity(), answers)
 }
 
-/// Separation с запасным DeviceCMYK и функцией типа 2 с показателем `n`; краска `/No` — в
-/// `unavailable` ([`linearity`]), через запасное (S1-15 Р5; S1-50 Ц5а).
+/// Separation with a DeviceCMYK alternate and a type 2 function with exponent `n`; the colourant
+/// `/No` — in `unavailable` ([`linearity`]), via the alternate (S1-15 R5; S1-50 Ts5a).
 fn separation(n: &str) -> String {
     format!(
         "[/Separation /No /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
@@ -666,7 +668,7 @@ fn separation(n: &str) -> String {
     )
 }
 
-/// §6.9 (ревью диффа части 2, п. 7): краски устройства напрямую — «линейно всегда».
+/// §6.9 (diff review of part 2, item 7): the device colourants directly — 'linear always'.
 #[test]
 fn device_cmyk_is_always_linear() {
     let (kind, answers) = linearity(
@@ -678,8 +680,8 @@ fn device_cmyk_is_always_linear() {
     assert_eq!(answers, [true]);
 }
 
-/// §6.9: Separation через запасное — в уровнях пластин: линейная функция — отрезок и
-/// треугольник линейны, квадратичная — нет; короткий отрезок квадратичной — линеен.
+/// §6.9: Separation via the alternate — at the plate levels: a linear function — a segment and a
+/// triangle are linear, a quadratic one — not; a short segment of a quadratic is linear.
 #[test]
 fn separation_alternate_by_levels() {
     let checks: &[&[&[f32]]] = &[
@@ -695,8 +697,8 @@ fn separation_alternate_by_levels() {
     assert_eq!(square, [false, false, true]);
 }
 
-/// §6.9: ICCBased с `Range` в [0, 1] — через ту же связь в 16 битах: sRGB → CMYK на всём
-/// отрезке нелинейно, на отрезке в одну тысячную — линейно; треугольник — как отрезок.
+/// §6.9: ICCBased with `Range` in [0, 1] — via the same link in 16 bit: sRGB → CMYK is non-linear
+/// on the whole segment, linear on a segment of one thousandth; a triangle — like a segment.
 #[test]
 fn icc_based_by_link() {
     let mut objects = BTreeMap::new();
@@ -714,9 +716,9 @@ fn icc_based_by_link() {
     assert_eq!(answers, [false, true, false]);
 }
 
-/// §22.2 п. 2 (S1-28 Р4): Lab и ICCBased с `Range` вне [0, 1] проверяются через связь,
-/// как ICC (было «неопределённо», ветка Р11 (а)); у ICCBased с `Range` шире [0, 1] на
-/// значениях внутри [0, 1] ответы те же, что у того же профиля без `Range`.
+/// §22.2 item 2 (S1-28 R4): Lab and ICCBased with `Range` outside [0, 1] are checked via the link,
+/// like ICC (was 'undetermined', the R11 (a) branch); for ICCBased with `Range` wider than [0, 1]
+/// at values inside [0, 1] the answers are the same as for the same profile without `Range`.
 #[test]
 fn lab_and_wide_range_icc_by_link() {
     let (lab, _) = linearity(

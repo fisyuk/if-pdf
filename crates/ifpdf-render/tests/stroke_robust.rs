@@ -1,16 +1,16 @@
-//! A6 обводки: устойчивость (бриф S1-24). Без паники, итог — `Ok` или `Err`.
+//! A6 of the stroke: robustness (brief S1-24). No panic, the result is `Ok` or `Err`.
 //!
-//! - `random_strokes` — 100 000 случайных обводок в release, 1 000 в debug (`ci.yml`
-//!   гоняет debug: переполнение целых — паника, она и ловится, Р13); пределы обводки и
-//!   работы снижены (ниже), поведение при умолчаниях — `stroke_bombs.rs`;
-//! - `byte_replacements` — замены байта содержимого пяти страниц синтетики обводки,
-//!   10 000 позиций на файл (как A4 S1-12);
-//! - «черновик» `prod-1…3` при 72 и 300 dpi — `draft_of_prod_files` в `tests/robust.rs`
-//!   S1-14 (обводка там теперь рисуется).
+//! - `random_strokes`: 100 000 random strokes in release, 1 000 in debug (`ci.yml` runs debug: an
+//!   integer overflow is a panic, and it is caught, R13); the stroke and work limits are lowered
+//!   (below), the behaviour at defaults is in `stroke_bombs.rs`;
+//! - `byte_replacements`: byte replacements in the content of five pages of the stroke synthetics,
+//!   10 000 positions per file (as A4 S1-12);
+//! - the 'draft' `prod-1…3` at 72 and 300 dpi: `draft_of_prod_files` in `tests/robust.rs` of S1-14
+//!   (the stroke is drawn there now).
 //!
 //! Catches: a panic or an unexpected error code of the stroke code on hostile strokes; axes:
-//! resolution — the stroke-adjust branch below 150 dpi and the one without it, «huge» pages —
-//! the integer arithmetic of far numbers, draft — the draft path.
+//! resolution — the stroke-adjust branch below 150 dpi and the one without it, 'huge' pages — the
+//! integer arithmetic of far numbers, draft — the draft path.
 
 mod common;
 
@@ -18,7 +18,7 @@ use common::*;
 use ifpdf_model::{Bytes, Document, Limits};
 use ifpdf_render::{Options, render};
 
-/// Рендер первой страницы: открытие и рендер могут отказать, но не упасть.
+/// Render of the first page: opening and rendering may refuse, but must not crash.
 fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).ok()?;
     let page = doc.page(1)?.ok()?;
@@ -30,15 +30,15 @@ fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
 }
 
 thread_local! {
-    /// «Дикая» страница — каждая четвёртая: числа за 2³² по модулю (gs читает их с
-    /// сообщением, `research/21` §1.1), неверные и дробные коды `J`, `j`, пунктир с
-    /// отрицательным элементом или из нулей, операторы пути без текущей точки. На ней
-    /// gs пропускает оператор с сообщением, и страница отказывает «Илья» (Г); на прочих
-    /// этого нет, иначе до рисования не доходила бы почти ни одна.
+    /// A 'wild' page, every fourth: numbers beyond 2³² in modulus (gs reads them with a message,
+    /// `research/21` §1.1), wrong and fractional codes of `J`, `j`, a dash with a negative element
+    /// or of zeros, path operators without a current point. On it gs skips the operator with a
+    /// message, and the page is refused with 'Ilya' (G); the others have none of this, otherwise
+    /// almost none would reach drawing.
     static HUGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Число десятичной записью, |v| до 10³⁰ (на страницах `HUGE`; на прочих — до 10⁹).
+/// A number in decimal notation, |v| up to 10³⁰ (on `HUGE` pages; on the others up to 10⁹).
 fn number(rng: &mut Lcg) -> String {
     match rng.below(7) {
         0 => format!("{}", rng.below(200) as i64 - 50),
@@ -50,7 +50,7 @@ fn number(rng: &mut Lcg) -> String {
     }
 }
 
-/// Небольшое неотрицательное: толщина, элементы пунктира.
+/// A small non-negative number: thickness, dash elements.
 fn size(rng: &mut Lcg) -> String {
     match rng.below(6) {
         0 => "0".into(),
@@ -63,7 +63,7 @@ fn size(rng: &mut Lcg) -> String {
 
 const STROKE: [&str; 6] = ["S", "s", "B", "B*", "b", "b*"];
 
-/// CTM: обычные, вырожденные, почти вырожденные и дающие ∞ и NaN во `f32`.
+/// CTM: ordinary, degenerate, nearly degenerate and giving ∞ and NaN in `f32`.
 fn ctm(rng: &mut Lcg) -> String {
     let m: Vec<String> = match rng.below(5) {
         0 => vec!["0", "0", "0", "0", "5", "5"]
@@ -78,15 +78,15 @@ fn ctm(rng: &mut Lcg) -> String {
             number(rng),
             number(rng),
         ],
-        // 10⁹ пять раз — 10⁴⁵: во `f32` ∞, дальше и NaN (число за 2³² gs прочёл бы с
-        // сообщением, и страница отказала бы «Илья»).
+        // 10⁹ five times is 10⁴⁵: ∞ in `f32`, then NaN too (gs would read a number beyond 2³² with
+        // a message, and the page would be refused with 'Ilya').
         2 => return "1000000000 0 0 1000000000 0 0 cm ".repeat(5),
         _ => (0..6).map(|_| number(rng)).collect(),
     };
     format!("{} cm ", m.join(" "))
 }
 
-/// Пунктир: тысячи элементов, нули, огромные фазы, отрицательные (Г).
+/// Dash: thousands of elements, zeros, huge phases, negative ones (G).
 fn dash(rng: &mut Lcg) -> String {
     let n = match rng.below(4) {
         0 => 0,
@@ -102,7 +102,7 @@ fn dash(rng: &mut Lcg) -> String {
             _ => size(rng),
         });
     }
-    // Пунктир из нулей (Г) — только на «дикой» странице.
+    // A dash of zeros (G) only on a 'wild' page.
     if !HUGE.get() && !items.is_empty() && items.iter().all(|v| v.parse::<f64>() == Ok(0.0)) {
         items.push("1".into());
     }
@@ -115,7 +115,7 @@ fn dash(rng: &mut Lcg) -> String {
     format!("[{}] {phase} d ", items.join(" "))
 }
 
-/// Одна случайная обводка с параметрами линии, путём и, иногда, обтравкой.
+/// One random stroke with line parameters, a path and, sometimes, a clip.
 fn random_stroke(rng: &mut Lcg) -> String {
     let mut s = String::from("q ");
     if rng.below(3) == 0 {
@@ -128,8 +128,8 @@ fn random_stroke(rng: &mut Lcg) -> String {
         s.push_str(["/SA1 gs ", "/SA0 gs ", "/FL gs ", "/LN gs "][rng.below(4) as usize]);
     }
     s.push_str(&format!("{} w ", size(rng)));
-    // Все коды, в том числе неверные и дробные (Г).
-    // Все коды: верные (`J` 0…3, `j` 0…4), на «дикой» странице — и неверные, дробные.
+    // All codes, including wrong and fractional (G). All codes: the right ones (`J` 0…3, `j` 0…4),
+    // and on a 'wild' page the wrong and fractional ones too.
     let mut code = |valid: u64| {
         if HUGE.get() && rng.below(4) == 0 {
             ["5", "-1", "1.5", "1.0"][rng.below(4) as usize].to_string()
@@ -152,7 +152,7 @@ fn random_stroke(rng: &mut Lcg) -> String {
             size(rng)
         ));
     }
-    // Путь начинается с `m`; на «дикой» странице — не всегда.
+    // The path starts with `m`; on a 'wild' page not always.
     let start = !HUGE.get() || rng.below(4) != 0;
     for i in 0..1 + rng.below(8) {
         let (op, n) = match rng.below(9) {
@@ -197,10 +197,10 @@ fn random_strokes() {
             content.push_str(&random_stroke(&mut rng));
         }
         let mut options = Options::new([72, 150][k % 2]);
-        // Пределы обводки и работы снижены: при умолчаниях одна обводка с толщиной 10⁸ pt и
-        // дальними точками идёт минуты до `Limit` (`stroke_bombs.rs`,
-        // `wide_far_round_curve`), и 100 000 обводок не прошли бы. Арифметика крайних
-        // чисел — до проверки предела, её проверка не слабеет.
+        // The stroke and work limits are lowered: at defaults one stroke with a thickness of 10⁸ pt
+        // and far points runs for minutes up to `Limit` (`stroke_bombs.rs`,
+        // `wide_far_round_curve`), and 100 000 strokes would not pass. The arithmetic of extreme
+        // numbers comes before the limit check, and its check does not weaken.
         options.limits.stroke_segments = 1 << 18;
         options.limits.stroke_edges = 1 << 20;
         options.limits.stroke_thin_pixels = 1 << 22;
@@ -208,25 +208,25 @@ fn random_strokes() {
         options.draft = k % 5 == 4;
         let mut pdf = Pdf::new("0 0 20 20", &content);
         pdf.resources = RESOURCES.into();
-        match exercise(&pdf.bytes(), &options).expect("файл открывается") {
+        match exercise(&pdf.bytes(), &options).expect("the file opens") {
             Ok(_) => ok += 1,
             Err(code) => {
                 assert!(
                     code == "render.limit"
                         || code == "render.not_ready"
                         || code.starts_with("pdf."),
-                    "страница {k}: {code}"
+                    "page {k}: {code}"
                 );
                 failed += 1;
                 *codes.entry(code).or_default() += 1;
             }
         }
     }
-    eprintln!("случайные обводки: страниц {pages} по 10, Ok {ok}, отказ {failed}: {codes:?}");
-    assert!(ok > pages / 4, "Ok {ok} из {pages}");
+    eprintln!("random strokes: {pages} pages of 10, Ok {ok}, refusals {failed}: {codes:?}");
+    assert!(ok > pages / 4, "Ok {ok} of {pages}");
 }
 
-/// Замены байта распакованного содержимого (как A4 S1-12): 10 000 позиций на файл.
+/// Byte replacements in the decoded content (as A4 S1-12): 10 000 positions per file.
 #[test]
 fn byte_replacements() {
     const REPLACEMENTS: [u8; 6] = [0x00, b'(', b'[', b'<', b'9', b'/'];

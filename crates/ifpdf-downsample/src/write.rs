@@ -1,9 +1,9 @@
-//! Запись одной транзакцией `Document::edit_pages` (бриф S1-56, П2, шаг 4; Т18).
+//! Writing in one `Document::edit_pages` transaction (brief S1-56, P2, step 4; T18).
 //!
-//! Изображение-XObject — `Batch::put` на тот же номер; затем, в той же транзакции, —
-//! освобождение всего живого вне достижимого от трейлера по состоянию `Batch::store`
-//! (ставшее недостижимым и недостижимое во входе), как S1-55 Р7: обход по ссылкам
-//! значений, без рекурсии, с пределом.
+//! An image XObject — `Batch::put` to the same number; then, in the same transaction, — freeing
+//! everything live outside what is reachable from the trailer by the state of `Batch::store` (what
+//! became unreachable and what was unreachable in the input), as S1-55 R7: a walk over value
+//! references, without recursion, with a limit.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use ifpdf_cos::Entry;
@@ -13,7 +13,7 @@ use crate::decide::Change;
 use crate::inline::{self, Batch};
 use crate::{Error, Place, Report, codes};
 
-/// Ключи трейлера, которые пишет запись: их ссылки достижимости не дают.
+/// Trailer keys that the write produces: their references do not give reachability.
 const WRITER_KEYS: [&[u8]; 18] = [
     b"Size",
     b"Prev",
@@ -47,7 +47,7 @@ fn refs(o: &Object, push: &mut impl FnMut(ObjId)) {
     }
 }
 
-/// Достижимое от трейлера по состоянию `store`.
+/// Reachable from the trailer by the state of `store`.
 pub(crate) fn reachable(store: &Store, limit: usize) -> Result<BTreeSet<ObjId>, usize> {
     let mut seen = BTreeSet::new();
     let mut queue = VecDeque::new();
@@ -87,7 +87,7 @@ fn live_id(store: &Store, n: u32) -> Option<ObjId> {
     }
 }
 
-/// Записать изменения и освободить недостижимое; без изменений документ не трогается.
+/// Write the changes and free the unreachable; without changes the document is not touched.
 pub(crate) fn write(
     doc: &mut Document,
     changes: Vec<Change>,
@@ -102,7 +102,7 @@ pub(crate) fn write(
         Some(b) => (Some(b.prepared), b.checks),
         None => (None, Vec::new()),
     };
-    // Номера входа (без контейнеров потоков объектов) и номера, достижимые во входе.
+    // Input numbers (without object stream containers) and the numbers reachable in the input.
     let entries: Vec<(u32, Option<u32>)> = doc
         .store()
         .file()
@@ -133,7 +133,7 @@ pub(crate) fn write(
             )?;
         }
         if let Some(p) = prepared {
-            // Встроенные — на месте потоков; `/LastModified` — от `commit` (Т10).
+            // Inline images — in place of the streams; `/LastModified` — from `commit` (T10).
             p.commit(edit, &EditOptions::default(), &[], &[])?;
         }
         let store = edit.batch().store();

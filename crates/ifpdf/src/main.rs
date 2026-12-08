@@ -1,12 +1,12 @@
-//! Бинарник `ifpdf`: передаёт аргументы и окружение gs в [`ifpdf::run`].
+//! The `ifpdf` binary: passes the gs arguments and environment to [`ifpdf::run`].
 #![deny(unsafe_code)]
 
 use ifpdf::{GsEnv, run};
 
 fn main() {
-    // Имя файла бинарника (`argv[0]`) на поведение не влияет (бриф П4).
+    // The binary file name (`argv[0]`) does not affect behaviour (brief P4).
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    // Окружение gs читается всегда (бриф П4, Т1).
+    // The gs environment is always read (brief P4, T1).
     let env = GsEnv {
         options: std::env::var("GS_OPTIONS").ok(),
         device: std::env::var("GS_DEVICE").ok(),

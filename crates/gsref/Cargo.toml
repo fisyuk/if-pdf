@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
-description = "Стенд сверки растров с Ghostscript (только разработка)"
+description = "Stand for comparing rasters with Ghostscript (development only)"
 
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }

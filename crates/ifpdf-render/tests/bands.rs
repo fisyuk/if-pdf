@@ -1,23 +1,23 @@
-//! Бриф S1-36, посадка 3: закраска полосами (устройство II) — пределы на все полосы.
+//! Brief S1-36, part 3: painting by bands (device II) — the limits for all bands.
 
 mod common;
 
 use common::*;
 use ifpdf_render::{Error, Options};
 
-/// Ревью безопасности посадки 3: стеки компоновщика всех полос живут весь проход, и
-/// бюджет памяти компоновщика — на все полосы (сумма пиков), а не на каждую: страница,
-/// буфер которой не помещается в предел, отказывает `memory` и полосами, хотя буфер
-/// каждой полосы помещается.
+/// Security review of part 3: the compositor stacks of all bands live through the whole pass, and
+/// the compositor memory budget is for all bands (the sum of peaks), not for each: a page whose
+/// buffer does not fit the limit is refused with `memory` by bands as well, although the buffer of
+/// each band fits.
 #[test]
 fn compose_memory_is_for_all_bands() {
     let mut pdf = Pdf::new("0 0 200 200", "/G gs 0 0 1 0 k 10 10 180 180 re f");
     pdf.resources = "/ExtGState << /G << /ca 0.5 /BM /Multiply >> >>".into();
     let doc = open(&pdf.bytes());
-    let page = doc.page(1).expect("страница 1").expect("страница");
-    // Пластины 200 × 200 × 4 = 160 000 байт — в пределе 180 000; буфер страницы
-    // компоновщика 200 × 200 × (4 + 1) = 200 000 — нет; полосы по 8 строк — 8 000 на
-    // полосу (откат суммы пиков — полосы рисуют, тест падает).
+    let page = doc.page(1).expect("page 1").expect("page");
+    // Plates of 200 × 200 × 4 = 160,000 bytes are within the limit 180,000; the compositor page
+    // buffer 200 × 200 × (4 + 1) = 200,000 is not; bands of 8 rows — 8,000 per band (the rollback
+    // of the sum of peaks — the bands draw, the test fails).
     for (memory, fits) in [(180_000, false), (1 << 20, true)] {
         let mut options = Options::new(72);
         options.limits.memory = memory;
@@ -25,7 +25,7 @@ fn compose_memory_is_for_all_bands() {
         assert_eq!(
             one.is_ok(),
             fits,
-            "одна полоса, memory {memory}: {:?}",
+            "one band, memory {memory}: {:?}",
             one.err()
         );
         for threads in [1, 4] {
@@ -33,27 +33,27 @@ fn compose_memory_is_for_all_bands() {
             banded.band_rows = 8;
             banded.threads = threads;
             match ifpdf_render::render(&doc, &page, &banded) {
-                Ok(_) => assert!(fits, "полосы, потоков {threads}: рисует сверх memory"),
+                Ok(_) => assert!(fits, "bands, threads {threads}: draws beyond memory"),
                 Err(Error::Limit {
                     what: "memory",
                     limit,
                     ..
                 }) => {
-                    assert!(!fits, "полосы, потоков {threads}: отказ в пределе");
+                    assert!(!fits, "bands, threads {threads}: refusal at the limit");
                     assert_eq!(limit, memory);
                 }
-                Err(e) => panic!("полосы, потоков {threads}: {e:?}"),
+                Err(e) => panic!("bands, threads {threads}: {e:?}"),
             }
         }
     }
 }
 
-/// Р4 «флаги первого события»: метка базового буфера (первое событие — покраска) решает
-/// страница — фаза А, а не полоса. Метка — в верхних строках, изолированная группа
-/// (`Normal`, без плашек, с маской и без — быстрый путь компоновщика §19.7) — ниже,
-/// дважды, между ними — заливка под второй группой: полоса без строк метки сама решила
-/// бы «первое событие — группа» и вторую группу над заливкой сложила бы медленным путём
-/// (откат: `Recorder::first_event` не пишет команду — тест падает).
+/// R4 'first event flags': the mark of the base buffer (the first event is painting) is decided by
+/// the page — phase A, not by a band. The mark is in the top rows, an isolated group (`Normal`, no
+/// spot colourants, with a mask and without — the compositor fast path §19.7) below, twice, between
+/// them a fill under the second group: a band without the mark rows would itself decide 'the first
+/// event is a group' and composite the second group over the fill by the slow path (the rollback:
+/// `Recorder::first_event` does not write the command — the test fails).
 #[test]
 fn first_event_is_decided_by_page() {
     let group = "/A gs 0.2 0.7 0.1 0.05 k 0 0 100 60 re f /B gs 0.6 0.1 0.3 0.2 k 10 20 80 70 re f";
@@ -85,20 +85,19 @@ fn first_event_is_decided_by_page() {
                 ),
             ];
             let doc = open(&pdf.bytes());
-            let page = doc.page(1).expect("страница 1").expect("страница");
+            let page = doc.page(1).expect("page 1").expect("page");
             let mut options = Options::new(72);
             options.bits = bits;
-            let one = ifpdf_render::render(&doc, &page, &options).expect("одна полоса");
+            let one = ifpdf_render::render(&doc, &page, &options).expect("one band");
             for threads in [1, 4] {
                 for rows in [1, 3, 8] {
                     let mut banded = options.clone();
                     banded.band_rows = rows;
                     banded.threads = threads;
-                    let got = ifpdf_render::render(&doc, &page, &banded).expect("полосы");
+                    let got = ifpdf_render::render(&doc, &page, &banded).expect("bands");
                     assert!(
                         got.plates == one.plates && got.spent.pixels == one.spent.pixels,
-                        "{bits:?}, маска {masked}, полосы по {rows}, потоков {threads}: \
-                         пластины или pixels ≠ одной полосе"
+                        "{bits:?}, mask {masked}, bands of {rows}, threads {threads}: plates or pixels ≠ one band"
                     );
                 }
             }
@@ -106,16 +105,16 @@ fn first_event_is_decided_by_page() {
     }
 }
 
-/// Решение координатора (посадка 3, A2 на корпусе, п. 1): отказ пределом А
-/// (`function_ops`) посреди страницы с прозрачностью — видимая ошибка целиком (код, текст,
-/// предел, `need`) одна и та же у одной полосы и у полос при T = 1 и 18, полосе по плану
-/// (0) и явной, в памяти и проходами, в трёх повторах. `pixels` (аддитивный счётчик Б) на
-/// момент отказа зависит от того, сколько закраски успело пройти, и не сравнивается (Р4,
-/// расширено на любой отказ).
+/// The coordinator's decision (part 3, A2 on the corpus, item 1): a refusal by the limit A
+/// (`function_ops`) in the middle of a page with transparency — the visible error as a whole (code,
+/// text, limit, `need`) is the same for one band and for bands at T = 1 and 18, a band by the plan
+/// (0) and an explicit one, in memory and by passes, in three repeats. `pixels` (the additive
+/// counter B) at the moment of the refusal depends on how much painting managed to pass, and is not
+/// compared (R4, extended to any refusal).
 #[test]
 fn refusal_by_function_ops_is_same_in_bands() {
-    // Восемь масок яркости сверху вниз, у каждой — своя функция `/TR` (тип 4), между ними
-    // — заливки `Multiply`: составления до отказа и после него.
+    // Eight luminosity masks from top to bottom, each with its own `/TR` function (type 4), between
+    // them `Multiply` fills: compositing before the refusal and after it.
     let mut content = String::new();
     let mut gstates = String::from("/T << /ca 0.5 /BM /Multiply >> ");
     let mut objects = vec![stream(
@@ -142,21 +141,22 @@ fn refusal_by_function_ops_is_same_in_bands() {
     pdf.resources = format!("/ExtGState << {gstates}>>");
     pdf.objects = objects;
     let doc = open(&pdf.bytes());
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let page = doc.page(1).expect("page 1").expect("page");
     let mut options = Options::new(150);
-    let full = ifpdf_render::render(&doc, &page, &options).expect("без предела");
-    // Предел — половина работы функций страницы: отказ посреди страницы, после составлений.
+    let full = ifpdf_render::render(&doc, &page, &options).expect("without a limit");
+    // The limit is half the work of the page functions: a refusal in the middle of the page, after
+    // compositing.
     options.color.function_ops = full.spent.color.function_ops / 2;
     let mut one = options.clone();
     (one.band_rows, one.threads) = (u32::MAX, 1);
-    let want = ifpdf_render::render(&doc, &page, &one).expect_err("отказ одной полосой");
+    let want = ifpdf_render::render(&doc, &page, &one).expect_err("refusal with one band");
     match &want {
         Error::Limit {
             what: "function_ops",
             limit,
             ..
         } => assert_eq!(*limit, options.color.function_ops),
-        other => panic!("одна полоса: {other:?}"),
+        other => panic!("one band: {other:?}"),
     }
     for turn in 0..3 {
         for threads in [1, 18] {
@@ -170,11 +170,11 @@ fn refusal_by_function_ops_is_same_in_bands() {
                         o.pass_rows = 50;
                         ifpdf_render::render_rows(&doc, &page, &o, &mut |_, _| Ok(()))
                     }
-                    .expect_err("отказ полосами");
+                    .expect_err("refusal with bands");
                     assert_eq!(
                         got.to_string(),
                         want.to_string(),
-                        "повтор {turn}, потоков {threads}, полосы {rows}, в памяти {whole}"
+                        "repeat {turn}, threads {threads}, bands {rows}, in memory {whole}"
                     );
                 }
             }
@@ -182,10 +182,10 @@ fn refusal_by_function_ops_is_same_in_bands() {
     }
 }
 
-/// A10 брифа S1-36 (Р4): аддитивный предел Б — работа `pixels` компоновщика — общий на
-/// страницу, а не на полосу. Страница с прозрачностью и пределом в половину своей работы
-/// отказывает `pixels` одной полосой — и полосами по 7 строк при T = 1 и 4, в памяти и
-/// проходами, хотя работа каждой полосы в пределе.
+/// A10 of brief S1-36 (R4): the additive limit B — the `pixels` work of the compositor — is common
+/// to the page, not to a band. A page with transparency and a limit of half its work is refused by
+/// `pixels` with one band — and with bands of 7 rows at T = 1 and 4, in memory and by passes,
+/// although the work of each band is within the limit.
 #[test]
 fn compose_pixels_limit_is_for_page_not_band() {
     let mut content = String::new();
@@ -198,13 +198,13 @@ fn compose_pixels_limit_is_for_page_not_band() {
     let mut pdf = Pdf::new("0 0 200 200", &content);
     pdf.resources = "/ExtGState << /T << /ca 0.5 /BM /Multiply >> >>".into();
     let doc = open(&pdf.bytes());
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let page = doc.page(1).expect("page 1").expect("page");
     let mut options = Options::new(150);
-    let full = ifpdf_render::render(&doc, &page, &options).expect("без предела");
+    let full = ifpdf_render::render(&doc, &page, &options).expect("without a limit");
     options.limits.pixels = full.spent.pixels / 2;
     let mut one = options.clone();
     (one.band_rows, one.threads) = (u32::MAX, 1);
-    let want = ifpdf_render::render(&doc, &page, &one).expect_err("отказ одной полосой");
+    let want = ifpdf_render::render(&doc, &page, &one).expect_err("refusal with one band");
     for threads in [1, 4] {
         for whole in [true, false] {
             let mut o = options.clone();
@@ -215,7 +215,7 @@ fn compose_pixels_limit_is_for_page_not_band() {
                 o.pass_rows = 150;
                 ifpdf_render::render_rows(&doc, &page, &o, &mut |_, _| Ok(()))
             }
-            .expect_err("отказ полосами");
+            .expect_err("refusal with bands");
             for error in [&want, &got] {
                 match error {
                     Error::Limit {
@@ -223,15 +223,15 @@ fn compose_pixels_limit_is_for_page_not_band() {
                         limit,
                         ..
                     } => assert_eq!(*limit, options.limits.pixels),
-                    other => panic!("потоков {threads}, в памяти {whole}: {other:?}"),
+                    other => panic!("threads {threads}, in memory {whole}: {other:?}"),
                 }
             }
         }
     }
 }
 
-/// Пределы с малой памятью фазы А (Р3: оценка по потолкам кешей и буферов), чтобы план
-/// проходов был виден на малой странице.
+/// Limits with a small phase A memory (R3: an estimate by the caps of caches and buffers), so that
+/// the pass plan is visible on a small page.
 fn small_a(options: &mut Options) {
     options.limits.image_cache = 1 << 10;
     options.limits.image_bytes = 1 << 10;
@@ -242,15 +242,14 @@ fn small_a(options: &mut Options) {
     options.limits.clip_cache = 1 << 10;
 }
 
-/// A3 (Р3): потоковый рендер при памяти от наименьшей до всей страницы — те же строки,
-/// что у рендера в памяти, при любом числе потоков; отказ `memory` — только ниже
-/// наименьшей памяти (память А и две строки), до прохода; больше памяти — не больше
-/// проходов. Густой путь во всю высоту — рабочая память заливки живая: проход, которому
-/// её не хватает, повторяется с R / 2.
+/// A3 (R3): a streaming render with memory from the least to the whole page — the same rows as the
+/// in-memory render, at any number of threads; a `memory` refusal — only below the least memory
+/// (the A memory and two rows), before a pass; with more memory — no more passes. A dense path over
+/// the whole height — the fill working memory is live: a pass that lacks it is repeated with R / 2.
 #[test]
 fn passes_by_memory_give_same_rows() {
     let mut content = String::from("/G gs 0 0 1 0 k 0 0 200 300 re f 0.2 0.5 0 0.1 k ");
-    // Густой путь: зубцы во всю высоту.
+    // A dense path: teeth over the whole height.
     content.push_str("5 2 m ");
     for i in 0..300 {
         let x = if i % 2 == 0 { 195 } else { 5 };
@@ -265,17 +264,17 @@ fn passes_by_memory_give_same_rows() {
             "/ExtGState << /G << >> >>".into()
         };
         let doc = open(&pdf.bytes());
-        let page = doc.page(1).expect("страница 1").expect("страница");
+        let page = doc.page(1).expect("page 1").expect("page");
         let mut options = Options::new(72);
         small_a(&mut options);
-        let whole = ifpdf_render::render(&doc, &page, &options).expect("в памяти");
+        let whole = ifpdf_render::render(&doc, &page, &options).expect("in memory");
         let page_bytes = 200 * 300 * 4u64;
-        // Рабочая память фазы А сверх пластин (заливка густого пути, кеши) — живая.
+        // The phase A working memory beyond the plates (the dense path fill, caches) is live.
         let live = whole.spent.memory.saturating_sub(page_bytes);
-        // Наименьшая память (Р3): память А (здесь — 7 потолков по 1 КиБ) и две строки
-        // прохода. Строка прохода (S1-75 П3, Р3) — пластины с запасом вдвое (4 пластины по
-        // байту, 8) и буфер компоновщика без запаса (`device::compose::pixel_bytes`: 4
-        // процессных канала и альфа по байту, 5 байт на пиксель).
+        // The least memory (R3): the A memory (here — 7 caps of 1 KiB) and two rows of a pass. A
+        // pass row (S1-75 P3, R3) — plates with a double reserve (4 plates of a byte each, 8) and a
+        // compositor buffer without a reserve (`device::compose::pixel_bytes`: 4 process colourant
+        // channels and an alpha of a byte each, 5 bytes per pixel).
         let row = 200 * (2 * 4 + if composing { 5 } else { 0 });
         let least = 7 * 1024 + 2 * row;
         let mut refused_below = 0u64;
@@ -290,8 +289,8 @@ fn passes_by_memory_give_same_rows() {
             page_bytes,
         ]);
         levels.push(1 << 20);
-        // По возрастанию: строка компоновщика по `pixel_bytes` (S1-75 П3, Р3) длиннее
-        // прежней, и `least + live + 50 * row` с ним — выше 200 000.
+        // Ascending: the compositor row by `pixel_bytes` (S1-75 P3, R3) is longer than the former
+        // one, and `least + live + 50 * row` with it is above 200,000.
         levels.sort_unstable();
         for memory in levels {
             for threads in [1, 4] {
@@ -309,15 +308,14 @@ fn passes_by_memory_give_same_rows() {
                 match result {
                     Ok(_) => {
                         let (got, _, _) = rows_measured(&doc, &page, &o);
-                        let got = got.expect("строки");
+                        let got = got.expect("rows");
                         assert!(
                             got.plates == whole.plates,
-                            "компоновщик {composing}, memory {memory}, потоков {threads}: \
-                             строки ≠ рендеру в памяти"
+                            "compositor {composing}, memory {memory}, threads {threads}: rows ≠ the render in memory"
                         );
                         assert!(
                             passes <= last_passes || threads == 4,
-                            "memory {memory}: проходов {passes} > {last_passes}"
+                            "memory {memory}: passes {passes} > {last_passes}"
                         );
                         if threads == 1 {
                             last_passes = passes;
@@ -326,7 +324,7 @@ fn passes_by_memory_give_same_rows() {
                         most_passes = most_passes.max(passes);
                     }
                     Err(Error::Limit { what: "memory", .. }) => {
-                        assert_eq!(passes, 0, "отказ memory после строк");
+                        assert_eq!(passes, 0, "memory refusal after the rows");
                         refused_below = refused_below.max(memory);
                     }
                     Err(e) => panic!("memory {memory}: {e:?}"),
@@ -335,26 +333,31 @@ fn passes_by_memory_give_same_rows() {
         }
         assert!(
             refused_below < drawn_from && refused_below < least + live,
-            "компоновщик {composing}: отказ memory при {refused_below}, рисует от \
-             {drawn_from}; наименьшая память {least}, рабочая А {live}"
+            "compositor {composing}: memory refusal at {refused_below}, draws from {drawn_from}; the least memory {least}, working A {live}"
         );
-        assert!(refused_below >= least - 1, "ниже наименьшей памяти — отказ");
-        assert!(last_passes == 1, "вся страница в пределе — один проход");
-        assert!(most_passes >= 3, "проходов не больше {most_passes}");
+        assert!(
+            refused_below >= least - 1,
+            "below the least memory — a refusal"
+        );
+        assert!(
+            last_passes == 1,
+            "the whole page within the limit — one pass"
+        );
+        assert!(most_passes >= 3, "no more than {most_passes} passes");
     }
 }
 
-/// Ч2 S1-75 П3 (Р3): один проход — только если в `memory` входят пластины, буфер страницы
-/// компоновщика (при нём) и память А. Предел между «пластины + А» и «пластины +
-/// компоновщик + А» (с группой прозрачности) и между «пластины» и «пластины + А» (без
-/// неё): проходов больше одного, столько же, сколько в плане `passes` (повторов R / 2
-/// нет), строки — как у рендера в памяти; 4 потока. Откат О3 (в проверке одного прохода
-/// нет компоновщика и А) — проход один, тест падает.
+/// Ch2 of S1-75 P3 (R3): one pass — only if `memory` holds the plates, the compositor page buffer
+/// (when present) and the A memory. A limit between 'plates + A' and 'plates + compositor + A'
+/// (with a transparency group) and between 'plates' and 'plates + A' (without it): more than one
+/// pass, as many as in the `passes` plan (no R / 2 repeats), the rows as in the in-memory render; 4
+/// threads. The rollback O3 (the one-pass check lacks the compositor and A) — one pass, the test
+/// fails.
 #[test]
 fn plan_counts_compositor_and_a() {
     let body = "0 0 1 0 k 0 0 200 300 re f 0.2 0.5 0 0.1 k 20 20 100 250 re f";
-    // Пластины 200 × 300 × 4 = 240 000 байт; буфер страницы компоновщика — 4 процессных
-    // канала и альфа по байту: 200 × 300 × 5 = 300 000; память А — 7 потолков по 1 КиБ
+    // Plates of 200 × 300 × 4 = 240,000 bytes; the compositor page buffer — 4 process colourant
+    // channels and an alpha of a byte each: 200 × 300 × 5 = 300,000; the A memory — 7 caps of 1 KiB
     // (`small_a`).
     let (plates, compositor, a) = (240_000u64, 300_000u64, 7 * 1024u64);
     for (composing, memory) in [(true, 400_000u64), (false, plates + a / 2)] {
@@ -367,14 +370,14 @@ fn plan_counts_compositor_and_a() {
             "/ExtGState << /G << >> >>".into()
         };
         let doc = open(&pdf.bytes());
-        let page = doc.page(1).expect("страница 1").expect("страница");
+        let page = doc.page(1).expect("page 1").expect("page");
         let mut options = Options::new(72);
         small_a(&mut options);
-        let whole = ifpdf_render::render(&doc, &page, &options).expect("в памяти");
+        let whole = ifpdf_render::render(&doc, &page, &options).expect("in memory");
         options.limits.memory = memory;
         options.threads = 4;
         let outcome = census(&doc, &page, &options);
-        let plan = ifpdf_render::passes(&doc, &page, &options, &outcome).expect("план");
+        let plan = ifpdf_render::passes(&doc, &page, &options, &outcome).expect("plan");
         let mut passes = 0u32;
         let (result, _, _) = {
             let mut count = |_: u32, _: ifpdf_render::Plates| {
@@ -383,22 +386,22 @@ fn plan_counts_compositor_and_a() {
             };
             ifpdf_render::render_rows_measured(&doc, &page, &options, &mut count)
         };
-        result.expect("проходами");
-        assert!(passes > 1, "компоновщик {composing}: проход один");
+        result.expect("in passes");
+        assert!(passes > 1, "compositor {composing}: one pass");
         assert_eq!(
             passes, plan,
-            "компоновщик {composing}: проходов не по плану"
+            "compositor {composing}: passes not by the plan"
         );
         let (got, _, _) = rows_measured(&doc, &page, &options);
         assert!(
-            got.expect("строки").plates == whole.plates,
-            "компоновщик {composing}: строки ≠ рендеру в памяти"
+            got.expect("rows").plates == whole.plates,
+            "compositor {composing}: rows ≠ the render in memory"
         );
     }
 }
 
-/// Густой путь (зубцы во всю высоту) и `n` прямоугольников — работа интерпретатора и
-/// заливки на каждом проходе.
+/// A dense path (teeth over the whole height) and `n` rectangles — the work of the interpreter and
+/// the fill on every pass.
 fn heavy_content(n: usize) -> String {
     let mut content = String::from("0 0 1 0 k 5 2 m ");
     for i in 0..300 {
@@ -412,17 +415,17 @@ fn heavy_content(n: usize) -> String {
     content
 }
 
-/// Работа потокового рендера (решение координатора 2026-12-02): фаза А повторяется на
-/// каждом проходе, и работа интерпретатора и фазы А — сумма по проходам, а работа полос
-/// (`pixels`) — один раз за страницу; итог `Rendered` — как у рендера одним проходом.
+/// The work of the streaming render (the coordinator's decision of 2026-12-02): phase A is repeated
+/// on every pass, and the work of the interpreter and phase A is the sum over the passes, while the
+/// band work (`pixels`) is once per page; the `Rendered` result is as with a render in one pass.
 #[test]
 fn passes_spend_work_of_every_pass() {
     let pdf = Pdf::new("0 0 200 300", &heavy_content(50));
     let doc = open(&pdf.bytes());
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let page = doc.page(1).expect("page 1").expect("page");
     let options = Options::new(72);
     let (one, spent, content) = ifpdf_render::render_measured(&doc, &page, &options);
-    let one = one.expect("одним проходом");
+    let one = one.expect("in one pass");
     assert!(spent.work > 0 && content.operators > 0 && spent.pixels > 0);
     for parts in [2u32, 3, 7] {
         let mut o = options.clone();
@@ -435,37 +438,34 @@ fn passes_spend_work_of_every_pass() {
             };
             ifpdf_render::render_rows_measured(&doc, &page, &o, &mut count)
         };
-        let rows = rows.expect("проходами");
+        let rows = rows.expect("in passes");
         assert_eq!(passes, u64::from(parts));
         let mut page_spent = rows.spent;
         page_spent.memory = one.spent.memory;
-        assert_eq!(page_spent, one.spent, "{parts}: итог страницы");
-        assert_eq!(rows.content, one.content, "{parts}: итог страницы");
+        assert_eq!(page_spent, one.spent, "{parts}: the page total");
+        assert_eq!(rows.content, one.content, "{parts}: the page total");
         let p = u64::from(parts);
         assert_eq!(total_content.operators, p * content.operators, "{parts}");
         assert_eq!(total_content.bytes, p * content.bytes, "{parts}");
         assert_eq!(total.work, p * spent.work, "{parts}");
-        assert_eq!(
-            total.pixels, spent.pixels,
-            "{parts}: полосы — раз за страницу"
-        );
+        assert_eq!(total.pixels, spent.pixels, "{parts}: bands — once per page");
     }
 }
 
-/// Страница-бомба при малой памяти (решение координатора 2026-12-02): каждый проход
-/// тратит работу интерпретатора из бюджета страницы — работа одного прохода в пределе,
-/// а проходов много: отказ пределом работы до прохода, который бы его превысил, а не
-/// работа в N раз дольше; сумма работы — не больше предела.
+/// A bomb page at small memory (the coordinator's decision of 2026-12-02): each pass spends the
+/// interpreter work from the page budget — the work of one pass is within the limit, but there are
+/// many passes: a refusal by the work limit before the pass that would exceed it, not work N times
+/// longer; the sum of the work is no more than the limit.
 #[test]
 fn pass_bomb_refuses_by_work() {
     let pdf = Pdf::new("0 0 200 300", &heavy_content(2000));
     let doc = open(&pdf.bytes());
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let page = doc.page(1).expect("page 1").expect("page");
     let mut options = Options::new(72);
     let (_, _, content) = ifpdf_render::render_measured(&doc, &page, &options);
-    // Предел — два с половиной прохода.
+    // The limit is two and a half passes.
     options.content.operators = content.operators * 5 / 2;
-    ifpdf_render::render(&doc, &page, &options).expect("одним проходом — в пределе");
+    ifpdf_render::render(&doc, &page, &options).expect("in one pass — within the limit");
     for rows in [1u32, 10, 100] {
         let mut o = options.clone();
         o.pass_rows = rows;
@@ -484,48 +484,48 @@ fn pass_bomb_refuses_by_work() {
                 limit,
             }) => {
                 assert_eq!(limit, o.content.operators);
-                assert_eq!(need, 3 * content.operators, "проходы по {rows}");
+                assert_eq!(need, 3 * content.operators, "passes of {rows}");
             }
-            other => panic!("проходы по {rows}: {other:?}"),
+            other => panic!("passes of {rows}: {other:?}"),
         }
-        assert_eq!(passes, 2, "проходы по {rows}");
-        assert!(total.operators <= o.content.operators, "проходы по {rows}");
+        assert_eq!(passes, 2, "passes of {rows}");
+        assert!(total.operators <= o.content.operators, "passes of {rows}");
     }
 }
 
-/// План проходов без рендера (решение координатора 2026-12-02, п. 1): страница
-/// 14 400 × 14 400 pt при 300 dpi (60 000² px, пластины больше 4 ГиБ) при `memory`
-/// 4 ГиБ — проходы, а не отказ; при памяти на всю страницу — один проход.
+/// The pass plan without a render (the coordinator's decision of 2026-12-02, item 1): a 14,400 ×
+/// 14,400 pt page at 300 dpi (60,000² px, plates over 4 GiB) with `memory` of 4 GiB — passes, not a
+/// refusal; with memory for the whole page — one pass.
 #[test]
 fn plan_of_large_page_is_passes() {
     let pdf = Pdf::new("0 0 14400 14400", "");
     let doc = open(&pdf.bytes());
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let page = doc.page(1).expect("page 1").expect("page");
     let mut options = Options::new(300);
     let outcome = census(&doc, &page, &options);
     let geometry = ifpdf_render::geometry(&page, &options)
-        .expect("геометрия")
+        .expect("geometry")
         .value;
     assert_eq!((geometry.width, geometry.height), (60_000, 60_000));
     let plates = 4 * u64::from(geometry.width) * u64::from(geometry.height);
     assert!(plates > 4 << 30);
-    let passes = ifpdf_render::passes(&doc, &page, &options, &outcome).expect("план");
+    let passes = ifpdf_render::passes(&doc, &page, &options, &outcome).expect("plan");
     assert!(passes > 1, "{passes}");
     let rows = geometry.height.div_ceil(passes);
     assert!(
         2 * u64::from(rows) * 4 * u64::from(geometry.width) <= options.limits.memory,
-        "{passes} проходов по {rows} строк"
+        "{passes} passes of {rows} rows"
     );
-    // Один проход (S1-75 П3, Р3) — когда в `memory` входят пластины и память А: потолки
-    // кешей и буферов фазы А по пределам (как `a_memory`); одних пластин мало.
+    // One pass (S1-75 P3, R3) — when `memory` holds the plates and the A memory: the caps of the
+    // caches and buffers of phase A by the limits (as `a_memory`); the plates alone are not enough.
     options.limits.memory = plates + phase_a(&options);
     assert_eq!(
-        ifpdf_render::passes(&doc, &page, &options, &outcome).expect("план"),
+        ifpdf_render::passes(&doc, &page, &options, &outcome).expect("plan"),
         1
     );
     options.limits.memory = plates;
-    let passes = ifpdf_render::passes(&doc, &page, &options, &outcome).expect("план");
-    assert!(passes > 1, "одни пластины: {passes}");
+    let passes = ifpdf_render::passes(&doc, &page, &options, &outcome).expect("plan");
+    assert!(passes > 1, "the same plates: {passes}");
     options.limits.memory = 1 << 20;
     assert!(matches!(
         ifpdf_render::passes(&doc, &page, &options, &outcome),
@@ -648,15 +648,15 @@ fn phase_a(options: &Options) -> u64 {
     .sum()
 }
 
-/// Перепись страницы для плана проходов — как у вызывающего [`ifpdf_render::passes`]
-/// (`Interpreter::inks` с теми же пределами и матрицей устройства).
+/// The page census for the pass plan — as in the caller [`ifpdf_render::passes`]
+/// (`Interpreter::inks` with the same limits and the device matrix).
 fn census(
     doc: &ifpdf_model::Document,
     page: &ifpdf_model::Page<'_>,
     options: &Options,
 ) -> ifpdf_content::Outcome {
     let geometry = ifpdf_render::geometry(page, options)
-        .expect("геометрия")
+        .expect("geometry")
         .value;
     ifpdf_content::Interpreter::new(
         doc,
@@ -666,15 +666,15 @@ fn census(
             device: geometry.device,
         },
     )
-    .expect("интерпретатор")
+    .expect("interpreter")
     .value
     .inks(page)
-    .expect("перепись")
+    .expect("census")
 }
 
-// ---------- Ч1 S1-75 П3 (Р2): одна распаковка изображения на страницу ----------
+// ---------- Ch1 of S1-75 P3 (R2): one image decompression per page ----------
 
-/// zlib без сжатия (RFC 1950; блоки «stored» RFC 1951, §3.2.4).
+/// zlib without compression (RFC 1950; 'stored' blocks of RFC 1951, §3.2.4).
 fn zlib(data: &[u8]) -> Vec<u8> {
     let mut out = vec![0x78, 0x01];
     let chunks: Vec<&[u8]> = data.chunks(65_535).collect();
@@ -694,7 +694,7 @@ fn zlib(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Изображение DeviceCMYK 8 бит 50 × 60 во FlateDecode; данных — на `rows` строк.
+/// A DeviceCMYK 8-bit 50 × 60 image in FlateDecode; the data for `rows` rows.
 fn flate_image(rows: u32, seed: u64) -> Vec<u8> {
     let mut lcg = Lcg(seed);
     let data: Vec<u8> = (0..50 * rows * 4).map(|_| lcg.below(256) as u8).collect();
@@ -705,7 +705,19 @@ fn flate_image(rows: u32, seed: u64) -> Vec<u8> {
     )
 }
 
-/// Страница 200 × 300 с изображениями `/A` (объект 5) и `/B` (объект 6).
+/// [`flate_image`] of 60 rows with the colour key `/Mask [0 127 0 255 0 255 0 255]`: about half of
+/// the random samples are hidden (S1-87 P3).
+fn keyed_image(seed: u64) -> Vec<u8> {
+    let mut lcg = Lcg(seed);
+    let data: Vec<u8> = (0..50 * 60 * 4).map(|_| lcg.below(256) as u8).collect();
+    stream(
+        "/Type /XObject /Subtype /Image /Width 50 /Height 60 /ColorSpace /DeviceCMYK \
+         /BitsPerComponent 8 /Mask [0 127 0 255 0 255 0 255] /Filter /FlateDecode",
+        &zlib(&data),
+    )
+}
+
+/// A 200 × 300 page with the images `/A` (object 5) and `/B` (object 6).
 fn image_doc(content: &str, a: &[u8], b: &[u8]) -> ifpdf_model::Document {
     let mut pdf = Pdf::new("0 0 200 300", content);
     pdf.resources = "/XObject << /A 5 0 R /B 6 0 R >>".into();
@@ -717,20 +729,20 @@ const WHOLE_A: &str = "q 200 0 0 300 0 0 cm /A Do Q ";
 const SMALL_A: &str = "q 100 0 0 150 50 70 cm /A Do Q ";
 const WHOLE_B: &str = "q 0 -300 200 0 0 300 cm /B Do Q ";
 
-/// Работа `image_work` страницы одним проходом.
+/// The `image_work` of a page in one pass.
 fn image_work(doc: &ifpdf_model::Document, options: &Options) -> u64 {
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let page = doc.page(1).expect("page 1").expect("page");
     let (rendered, spent, _) = ifpdf_render::render_measured(doc, &page, options);
-    rendered.expect("одним проходом");
+    rendered.expect("in one pass");
     spent.image_work
 }
 
-/// Ч1 (Р2): изображение Flate на всю страницу и тот же поток вторым `Do`. Проходами по 7 и
-/// 64 строк — строки, `Rendered::spent` (кроме `memory`), предупреждения и починки как у
-/// одного прохода; `image_work` суммы проходов — одна распаковка потока (страница с одним
-/// `Do`). Изображение больше остатка `image_bytes` кеш не берёт: оно распаковывается на
-/// каждом проходе. Короткие данные Flate: заметки — как у одного прохода. Откат О1 (кеш
-/// выключен) — распаковок больше одной.
+/// Ch1 (R2): a Flate image over the whole page and the same stream by a second `Do`. By passes of 7
+/// and 64 rows — the rows, `Rendered::spent` (except `memory`), the warnings and the repairs as in
+/// one pass; the `image_work` of the sum of the passes — one decompression of the stream (a page
+/// with one `Do`). An image larger than the remainder of `image_bytes` is not taken by the cache:
+/// it is decompressed on every pass. Short Flate data: the notes — as in one pass. The rollback O1
+/// (the cache is off) — more than one decompression.
 #[test]
 fn image_cache_decodes_once() {
     let (a, b) = (flate_image(60, 7501), flate_image(60, 7502));
@@ -739,16 +751,18 @@ fn image_cache_decodes_once() {
     let one_a = image_work(&image_doc(WHOLE_A, &a, &b), &options);
     let one_b = image_work(&image_doc(WHOLE_B, &a, &b), &options);
     assert!(one_a > 0 && one_b > 0);
-    // Изображение 50 × 60 × 4 = 12 000 байт: `image_bytes` берёт одно в кеш, второе — нет.
+    // An image of 50 × 60 × 4 = 12,000 bytes: `image_bytes` takes one into the cache, not the
+    // second.
     let mut tight = options.clone();
     tight.limits.image_bytes = 18_000;
-    // Короткие данные — вид Г: страница рисуется черновиком, починки — в итоге.
+    // Short data — kind G: the page is drawn as a draft, the repairs are in the result.
     let mut draft = options.clone();
     draft.draft = true;
-    // Имя, содержимое, поток `/A`, пределы, `Do` потока `/A`, `Do` потока `/B`.
+    // The name, the content, the `/A` stream, the limits, the `Do` of the `/A` stream, the `Do` of
+    // the `/B` stream.
     let cases = [
         (
-            "два Do одного потока",
+            "two Do of one stream",
             format!("{WHOLE_A}{SMALL_A}"),
             &a,
             &options,
@@ -756,7 +770,7 @@ fn image_cache_decodes_once() {
             0,
         ),
         (
-            "второе больше остатка",
+            "the second is larger than the remainder",
             format!("{WHOLE_A}{WHOLE_B}"),
             &a,
             &tight,
@@ -774,15 +788,12 @@ fn image_cache_decodes_once() {
     ];
     for (name, content, a, options, a_dos, b_every) in cases {
         let doc = image_doc(&content, a, &b);
-        let page = doc.page(1).expect("страница 1").expect("страница");
+        let page = doc.page(1).expect("page 1").expect("page");
         let (one, spent, _) = ifpdf_render::render_measured(&doc, &page, options);
-        let one = one.expect("одним проходом");
+        let one = one.expect("in one pass");
         let first = image_work(&image_doc(WHOLE_A, a, &b), options);
         if name == "короткие данные" {
-            assert!(
-                !one.repairs.is_empty(),
-                "{name}: нет починки коротких данных"
-            );
+            assert!(!one.repairs.is_empty(), "{name}: no repair of short data");
         } else {
             assert_eq!(spent.image_work, a_dos * first + b_every * one_b, "{name}");
         }
@@ -790,29 +801,27 @@ fn image_cache_decodes_once() {
             let mut o = options.clone();
             o.pass_rows = rows;
             let (got, total, _) = rows_measured(&doc, &page, &o);
-            let got = got.expect("проходами");
-            assert!(
-                got.plates == one.plates,
-                "{name}, {rows}: строки ≠ одному проходу"
-            );
+            let got = got.expect("in passes");
+            assert!(got.plates == one.plates, "{name}, {rows}: rows ≠ one pass");
             let mut page_spent = got.spent;
             page_spent.memory = one.spent.memory;
-            assert_eq!(page_spent, one.spent, "{name}, {rows}: итог страницы");
+            assert_eq!(page_spent, one.spent, "{name}, {rows}: the page total");
             assert_eq!(got.warnings, one.warnings, "{name}, {rows}");
             assert_eq!(got.repairs, one.repairs, "{name}, {rows}");
             let passes = u64::from(300u32.div_ceil(rows));
             assert_eq!(
                 total.image_work,
                 first + b_every * passes * one_b,
-                "{name}, {rows}: распаковок не одна на поток в кеше"
+                "{name}, {rows}: not one decompression per stream in the cache"
             );
         }
     }
 }
 
-/// Ч1 (Р2): Flate в кеше, затем густая заливка, которой память хватает только без кеша:
-/// кеш сброшен, проход повторён с тем же R (R / 2 нет) — диапазоны строк по плану, выход
-/// тот же. Откат О4 (кеш не сбрасывается) — повтор с R / 2, диапазонов больше.
+/// Ch1 (R2): Flate in the cache, then a dense fill whose memory suffices only without the cache:
+/// the cache is dropped, the pass is repeated with the same R (no R / 2) — the row ranges by the
+/// plan, the output the same. The rollback O4 (the cache is not dropped) — a repeat with R / 2,
+/// more ranges.
 #[test]
 fn image_cache_yields_to_memory() {
     let a = flate_image(60, 7504);
@@ -823,16 +832,17 @@ fn image_cache_yields_to_memory() {
     }
     content.push_str("h f");
     let doc = image_doc(&content, &a, &a);
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let page = doc.page(1).expect("page 1").expect("page");
     let mut options = Options::new(72);
     small_a(&mut options);
     options.limits.image_bytes = 1 << 20;
     let (one, _, one_content) = ifpdf_render::render_measured(&doc, &page, &options);
-    let one = one.expect("одним проходом");
+    let one = one.expect("in one pass");
     options.pass_rows = 100;
     let (got, with_cache, _) = rows_measured(&doc, &page, &options);
-    assert!(got.expect("проходами").plates == one.plates);
-    // Пик с кешем (12 000 байт изображения) — на заливке; на байт ниже — только без кеша.
+    assert!(got.expect("in passes").plates == one.plates);
+    // The peak with the cache (12,000 bytes of the image) is at the fill; one byte lower — only
+    // without the cache.
     options.limits.memory = with_cache.memory - 1;
     let mut ranges = Vec::new();
     let (result, _, content) = {
@@ -842,25 +852,22 @@ fn image_cache_yields_to_memory() {
         };
         ifpdf_render::render_rows_measured(&doc, &page, &options, &mut sink)
     };
-    result.expect("проходами без кеша");
+    result.expect("in passes without the cache");
     assert_eq!(
         ranges,
         [(0, 100), (100, 100), (200, 100)],
-        "диапазоны не по плану"
+        "the ranges are not by the plan"
     );
     assert_eq!(
         content.operators,
         4 * one_content.operators,
-        "три прохода и один повтор"
+        "three passes and one repeat"
     );
     let (got, _, _) = rows_measured(&doc, &page, &options);
-    assert!(
-        got.expect("строки").plates == one.plates,
-        "строки ≠ одному проходу"
-    );
+    assert!(got.expect("rows").plates == one.plates, "rows ≠ one pass");
 }
 
-/// Трафарет `/ImageMask` 1 бит 50 × 60 во FlateDecode.
+/// An `/ImageMask` stencil 1 bit 50 × 60 in FlateDecode.
 fn flate_mask(seed: u64) -> Vec<u8> {
     let mut lcg = Lcg(seed);
     let data: Vec<u8> = (0..7 * 60).map(|_| lcg.below(256) as u8).collect();
@@ -871,18 +878,19 @@ fn flate_mask(seed: u64) -> Vec<u8> {
     )
 }
 
-/// Ч1 (Р2, решение координатора по шагу 5): изображение, открытое без чтения строк (ранний
-/// выход: трафарет цветом `Separation /None` рисовать нечем — ISO 32000-2 §8.6.6.4), кеш не
-/// берёт; тот же поток, видимый потом — во всю страницу в том же проходе или в нижней полосе,
-/// то есть в следующих проходах, — проходами по 7 и 100 строк рисуется, как одним проходом
-/// без кеша. Откат (в кеш идёт и запись без чтения строк) — второй `Do` пуст.
+/// Ch1 (R2, the coordinator's decision at step 5): an image opened without reading rows (an early
+/// exit: a stencil in the colour `Separation /None` has nothing to draw with — ISO 32000-2
+/// §8.6.6.4) is not taken by the cache; the same stream, visible later — over the whole page in the
+/// same pass or in the bottom band, that is in the following passes — by passes of 7 and 100 rows
+/// is drawn as by one pass without a cache. The rollback (an entry without reading rows also goes
+/// into the cache) — the second `Do` is empty.
 #[test]
 fn image_cache_skips_unread_image() {
     let a = flate_mask(7505);
     let none = "/NN cs 1 scn q 200 0 0 300 0 0 cm /A Do Q ";
     let cases = [
-        ("во всю страницу", "q 200 0 0 300 0 0 cm /A Do Q"),
-        ("в нижней полосе", "q 100 0 0 50 50 10 cm /A Do Q"),
+        ("over the whole page", "q 200 0 0 300 0 0 cm /A Do Q"),
+        ("in the bottom band", "q 100 0 0 50 50 10 cm /A Do Q"),
     ];
     let options = Options::new(72);
     let doc_of = |content: &str| {
@@ -894,34 +902,38 @@ fn image_cache_skips_unread_image() {
         open(&pdf.bytes())
     };
     let render = |doc: &ifpdf_model::Document| {
-        let page = doc.page(1).expect("страница 1").expect("страница");
+        let page = doc.page(1).expect("page 1").expect("page");
         let (one, _, _) = ifpdf_render::render_measured(doc, &page, &options);
-        one.expect("одним проходом")
+        one.expect("in one pass")
     };
     let blank = render(&doc_of(none));
     for (name, visible) in cases {
         let doc = doc_of(&format!("{none}0 g {visible}"));
         let one = render(&doc);
-        assert!(one.plates != blank.plates, "{name}: трафарет не виден");
-        let page = doc.page(1).expect("страница 1").expect("страница");
+        assert!(
+            one.plates != blank.plates,
+            "{name}: the stencil is not visible"
+        );
+        let page = doc.page(1).expect("page 1").expect("page");
         for rows in [7u32, 100] {
             let mut o = options.clone();
             o.pass_rows = rows;
             let (got, _, _) = rows_measured(&doc, &page, &o);
             assert!(
-                got.expect("проходами").plates == one.plates,
-                "{name}, {rows}: строки ≠ одному проходу"
+                got.expect("in passes").plates == one.plates,
+                "{name}, {rows}: rows ≠ one pass"
             );
         }
     }
 }
 
-/// Ч2 (Р3; ревью диффа П3, 1): устройства серого и RGB, страница с группой
-/// `/CS /DeviceCMYK` — буфер компоновщика по каналам группы (4 и альфа), а не вывода.
-/// Предел — пластины + буфер по плоскостям вывода (они и альфа) + А с запасом 20 000: буфер
-/// группы в него не помещается — план больше одного прохода, и рендер идёт столько же
-/// проходов, без отказа `memory` и повтора R / 2; строки — как у рендера в памяти. Откат
-/// (компоновщик в плане по плоскостям вывода) — план один проход, рендер — больше.
+/// Ch2 (R3; diff review of P3, 1): gray and RGB devices, a page with the group `/CS /DeviceCMYK` —
+/// the compositor buffer by the group channels (4 and alpha), not the output's. The limit —
+/// plates + a buffer by the output planes (they and alpha) + A with a reserve of 20,000: the group
+/// buffer does not fit into it — the plan is more than one pass, and the render goes the same
+/// number of passes, without a `memory` refusal and an R / 2 repeat; the rows as in the in-memory
+/// render. The rollback (the compositor in the plan by the output planes) — the plan is one pass,
+/// the render — more.
 #[test]
 fn plan_counts_page_group_channels() {
     let body = "0 0 1 0 k 0 0 200 300 re f 0.2 0.5 0 0.1 k 20 20 100 250 re f";
@@ -934,13 +946,13 @@ fn plan_counts_page_group_channels() {
             .push_str(" /Group << /S /Transparency /CS /DeviceCMYK >>");
         pdf.resources = "/ExtGState << /G << /ca 0.5 /BM /Multiply >> >>".into();
         let doc = open(&pdf.bytes());
-        let page = doc.page(1).expect("страница 1").expect("страница");
+        let page = doc.page(1).expect("page 1").expect("page");
         let mut options = common::robust::on_device(&Options::new(72), process);
         small_a(&mut options);
-        let whole = ifpdf_render::render(&doc, &page, &options).expect("в памяти");
-        // Пластины 200 × 300 × `planes`; буфер по плоскостям вывода — они и альфа по байту:
-        // 200 × 300 × (`planes` + 1), буфер группы — 200 × 300 × 5; память А — 7 потолков
-        // по 1 КиБ (`small_a`).
+        let whole = ifpdf_render::render(&doc, &page, &options).expect("in memory");
+        // Plates of 200 × 300 × `planes`; the buffer by the output planes — they and alpha of a
+        // byte each: 200 × 300 × (`planes` + 1), the group buffer — 200 × 300 × 5; the A memory — 7
+        // caps of 1 KiB (`small_a`).
         let (plates, output, group, a) = (
             60_000 * planes,
             60_000 * (planes + 1),
@@ -950,7 +962,7 @@ fn plan_counts_page_group_channels() {
         options.limits.memory = plates + output + a + 20_000;
         assert!(options.limits.memory < plates + group + a);
         let outcome = census(&doc, &page, &options);
-        let plan = ifpdf_render::passes(&doc, &page, &options, &outcome).expect("план");
+        let plan = ifpdf_render::passes(&doc, &page, &options, &outcome).expect("plan");
         let mut passes = 0u32;
         let (result, _, _) = {
             let mut count = |_: u32, _: ifpdf_render::Plates| {
@@ -959,21 +971,21 @@ fn plan_counts_page_group_channels() {
             };
             ifpdf_render::render_rows_measured(&doc, &page, &options, &mut count)
         };
-        result.expect("проходами");
-        assert!(plan > 1, "{process:?}: план — один проход");
-        assert_eq!(passes, plan, "{process:?}: проходов не по плану");
+        result.expect("in passes");
+        assert!(plan > 1, "{process:?}: the plan — one pass");
+        assert_eq!(passes, plan, "{process:?}: passes not by the plan");
         let (got, _, _) = rows_measured(&doc, &page, &options);
         assert!(
-            got.expect("строки").plates == whole.plates,
-            "{process:?}: строки ≠ рендеру в памяти"
+            got.expect("rows").plates == whole.plates,
+            "{process:?}: rows ≠ the render in memory"
         );
     }
 }
 
-/// Ч1 (Р2; ревью диффа П3, 4): серое изображение Flate 50 × 60 с `/SMask` того же
-/// размера и других данных — у маски свой ключ кеша (её поток): проходами по 7 и 64
-/// строк строки как у одного прохода, `image_work` суммы проходов — как у одного прохода.
-/// Откат «ключ маски = ключ изображения» — строки ≠ одному проходу.
+/// Ch1 (R2; diff review of P3, 4): a gray Flate image 50 × 60 with an `/SMask` of the same size and
+/// other data — the mask has its own cache key (its stream): by passes of 7 and 64 rows the rows
+/// are as in one pass, the `image_work` of the sum of the passes — as in one pass. The rollback
+/// 'the mask key = the image key' — the rows ≠ one pass.
 #[test]
 fn image_cache_keys_mask_apart() {
     let mut lcg = Lcg(7505);
@@ -990,19 +1002,19 @@ fn image_cache_keys_mask_apart() {
     let image = gray(" /SMask 6 0 R");
     let mask = gray("");
     let doc = image_doc(WHOLE_A, &image, &mask);
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let page = doc.page(1).expect("page 1").expect("page");
     let options = Options::new(72);
     let (one, spent, _) = ifpdf_render::render_measured(&doc, &page, &options);
-    let one = one.expect("одним проходом");
+    let one = one.expect("in one pass");
     for rows in [7u32, 64] {
         let mut o = options.clone();
         o.pass_rows = rows;
         let (got, total, _) = rows_measured(&doc, &page, &o);
-        let got = got.expect("проходами");
-        assert!(got.plates == one.plates, "{rows}: строки ≠ одному проходу");
+        let got = got.expect("in passes");
+        assert!(got.plates == one.plates, "{rows}: rows ≠ one pass");
         assert_eq!(
             total.image_work, spent.image_work,
-            "{rows}: распаковок не одна на поток"
+            "{rows}: not one decompression per stream"
         );
     }
 }
@@ -1158,7 +1170,7 @@ fn masked(
 fn mask_by_passes_is_mask_of_render() {
     for group in [false, true] {
         let doc = smooth_doc(group);
-        let page = doc.page(1).expect("страница 1").expect("страница");
+        let page = doc.page(1).expect("page 1").expect("page");
         let mut options = Options::new(72);
         options.smooth_mask = true;
         let whole = ifpdf_render::render(&doc, &page, &options).expect("in memory");
@@ -1212,7 +1224,7 @@ fn mask_by_passes_is_mask_of_render() {
 #[test]
 fn plan_counts_mask_bytes() {
     let doc = smooth_doc_plain();
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let page = doc.page(1).expect("page 1").expect("page");
     let mut options = Options::new(72);
     small_a(&mut options);
     let whole = ifpdf_render::render(&doc, &page, &options).expect("in memory");
@@ -1262,7 +1274,7 @@ fn smooth_doc_plain() -> ifpdf_model::Document {
 #[test]
 fn render_rows_drops_the_mask() {
     let doc = smooth_doc(false);
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let page = doc.page(1).expect("page 1").expect("page");
     let mut options = Options::new(72);
     options.smooth_mask = true;
     options.pass_rows = 5;
@@ -1278,4 +1290,103 @@ fn render_rows_drops_the_mask() {
         rendered.plates.height.div_ceil(5),
         "the planned passes"
     );
+}
+
+// ---------- S1-87 P3: image rows in phase B ----------
+
+/// A `/Separation /Non` 8-bit 50 × 60 image in FlateDecode with the alternate `/DeviceGray` and the
+/// tint transform of object 7; random samples.
+fn separation_image(seed: u64) -> Vec<u8> {
+    let mut lcg = Lcg(seed);
+    let data: Vec<u8> = (0..50 * 60).map(|_| lcg.below(256) as u8).collect();
+    stream(
+        "/Type /XObject /Subtype /Image /Width 50 /Height 60 /ColorSpace [/Separation /Non \
+         /DeviceGray 7 0 R] /BitsPerComponent 8 /Filter /FlateDecode",
+        &zlib(&data),
+    )
+}
+
+/// The page rendered with one band (one thread, `band_rows` 0: the image rows painted by span) and
+/// in bands (4 threads, `band_rows` 7: the image rows in phase B): the same plates or the same
+/// error with its `need`, and the same `Spent` except `memory`. The result: refused, and the `Spent`
+/// of one band.
+fn same_in_bands(
+    doc: &ifpdf_model::Document,
+    options: &Options,
+    name: &str,
+) -> (bool, ifpdf_render::Spent) {
+    let page = doc.page(1).expect("page 1").expect("page");
+    let mut one = options.clone();
+    (one.threads, one.band_rows) = (1, 0);
+    let mut bands = options.clone();
+    (bands.threads, bands.band_rows) = (4, 7);
+    let (want, want_spent, _) = ifpdf_render::render_measured(doc, &page, &one);
+    let (got, mut got_spent, _) = ifpdf_render::render_measured(doc, &page, &bands);
+    match (&want, &got) {
+        (Ok(w), Ok(g)) => assert!(w.plates == g.plates, "{name}: plates"),
+        (Err(w), Err(g)) => assert_eq!(format!("{g:?}"), format!("{w:?}"), "{name}: error"),
+        _ => panic!(
+            "{name}: one band {:?}, bands {:?}",
+            want.as_ref().err(),
+            got.as_ref().err()
+        ),
+    }
+    got_spent.memory = want_spent.memory;
+    assert_eq!(got_spent, want_spent, "{name}: spent");
+    (want.is_err(), want_spent)
+}
+
+/// S1-87 P3 (C7): the `Landscape` image rows that phase B paints refuse and count as one band does.
+/// The image `/B` under a clip rectangle (every clip row full) and under a pentagon (clip runs: full
+/// rows below 200 pt, partial ones above), each unlimited, under half the page `work` and under
+/// half its `pixels`; a `/Separation` image whose tint transform goes through the alternate, under
+/// half its `function_ops` (a colour error inside an image row); a colour-keyed `/B` unlimited under
+/// both clips. Catches a taken row that charges its total across a limit, pixels counted without
+/// the clip pieces or with the hidden samples, phase B painting without the clip, and a colour
+/// error returned without the paints before the failing sample.
+#[test]
+fn image_rows_refuse_as_one_band() {
+    let (a, b) = (flate_image(60, 8701), flate_image(60, 8702));
+    let keyed = keyed_image(8704);
+    let rect = format!("20 30 150 240 re W n {WHOLE_B}");
+    let pentagon = format!("20 30 m 170 30 l 170 200 l 120 270 l 20 270 l h W n {WHOLE_B}");
+    for (name, content) in [("rectangle", &rect), ("pentagon", &pentagon)] {
+        let doc = image_doc(content, &a, &b);
+        let options = Options::new(72);
+        let (refused, full) = same_in_bands(&doc, &options, name);
+        assert!(!refused && full.work > 1 && full.pixels > 1, "{name}");
+        let (refused, hidden) = same_in_bands(
+            &image_doc(content, &a, &keyed),
+            &options,
+            &format!("{name}, colour key"),
+        );
+        assert!(
+            !refused && hidden.pixels < full.pixels,
+            "{name}: the key hides"
+        );
+        let mut work = options.clone();
+        work.limits.work = full.work / 2;
+        let (refused, _) = same_in_bands(&doc, &work, &format!("{name}, work"));
+        assert!(refused, "{name}: half the work refuses");
+        let mut pixels = options.clone();
+        pixels.limits.pixels = full.pixels / 2;
+        let (refused, _) = same_in_bands(&doc, &pixels, &format!("{name}, pixels"));
+        assert!(refused, "{name}: half the pixels refuses");
+    }
+    let mut pdf = Pdf::new("0 0 200 300", &pentagon);
+    pdf.resources = "/XObject << /A 5 0 R /B 6 0 R >>".into();
+    pdf.objects = vec![
+        a.clone(),
+        separation_image(8703),
+        stream("/FunctionType 4 /Domain [0 1] /Range [0 1]", b"{ 0.5 mul }"),
+    ];
+    let doc = open(&pdf.bytes());
+    let mut options = Options::new(72);
+    options.unavailable = names_means();
+    let (refused, full) = same_in_bands(&doc, &options, "separation");
+    let ops = full.color.function_ops;
+    assert!(!refused && ops > 0, "the tint transform runs: the setup");
+    options.color.function_ops = ops / 2;
+    let (refused, _) = same_in_bands(&doc, &options, "separation, function_ops");
+    assert!(refused, "half the function_ops refuses");
 }

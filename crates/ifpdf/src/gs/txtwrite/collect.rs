@@ -1,0 +1,536 @@
+//! The `txtwrite` sink (brief S1-77, decisions 8–10, 13, 14): one piece per shown string, with
+//! the Unicode scalars of its glyphs, device positions and the vertical extent (research/34 §1).
+use std::sync::Arc;
+
+use ifpdf_content::{Flow, Font, FontKind, Glyph, Matrix, Operator, Paint, PaintKind, Scope, Sink};
+use ifpdf_content::{Span, TextState};
+use ifpdf_font::{Fonts, Format, Refusal};
+use ifpdf_model::{Document, Object, Value, Warning};
+
+use crate::CliError;
+
+/// The sink stops when the glyphs and Unicode scalars of a page pass 2²⁴ (decision 13); each
+/// layout step of formats 1–3 has the same bound on its work.
+pub const LIMIT: u64 = 1 << 24;
+
+/// One Unicode scalar of a piece.
+#[derive(Clone, Copy, Debug)]
+pub struct Unit {
+    pub c: char,
+    /// The x component of the device advance (pixels); 0 for the extra scalars of a glyph.
+    pub dx: f64,
+    /// Format 4 `x` step: the baseline advance of the glyph at its first scalar, else 0.
+    pub step: f64,
+    /// Format 4 `adv`: the glyph width divided by the size at its first scalar, else 0.
+    pub adv: f64,
+}
+
+/// A shown string (research/34 §1).
+#[derive(Clone, Debug)]
+pub struct Piece {
+    /// The device start in 24.8 (`Glyph::gs.origin`; WMode 1 without the −v shift).
+    pub start: [i64; 2],
+    /// The device end in pixels.
+    pub end: [f64; 2],
+    /// research/34 §1.7, in points.
+    pub size: f64,
+    /// research/34 §1.9, the bytes as written.
+    pub font: Vec<u8>,
+    /// The vertical extent relative to the start, device pixels (§1.8).
+    pub ymin: f64,
+    pub ymax: f64,
+    /// Format 4 `ctm`: the linear map text space → device divided by the size.
+    pub ctm: [f64; 4],
+    /// A Type 3 piece shown in a render mode other than 3: format 4 takes its end, rounded to
+    /// 1/256 px, as the `ctm` translation and counts `x` back from it (FACTS R37, R39:
+    /// `more0` `(AB)`, `ctm` … 84 132, `x` −12, −6; in render mode 3 the start, as other pieces).
+    pub type3: bool,
+    pub units: Vec<Unit>,
+}
+
+impl Piece {
+    pub fn x0(&self) -> f64 {
+        self.start[0] as f64 / 256.0
+    }
+
+    pub fn y0(&self) -> f64 {
+        self.start[1] as f64 / 256.0
+    }
+}
+
+/// The glyphs of one show, painted in batches; nested shows form a stack (decision 9).
+struct Shown {
+    span: Span,
+    font: Arc<Font>,
+    glyphs: Vec<Glyph>,
+    /// The render mode of the last batch and its length: the late stroke (`Tr` 2, 6 with a
+    /// tiling pattern) repaints the glyphs of a mode 0 batch in mode 1.
+    last: (u8, usize),
+}
+
+pub struct Collect<'d, 'l> {
+    doc: &'d Document,
+    fonts: Fonts<'d, 'l>,
+    /// Pixels per point, x and y.
+    scale: [f64; 2],
+    /// The device matrix of the page (`Geometry::device`): the exact chain (`Glyph::matrix`, the
+    /// state's CTM) is in default user space.
+    device: Matrix,
+    pub pieces: Vec<Piece>,
+    stack: Vec<Shown>,
+    count: u64,
+    pub error: Option<CliError>,
+    label: String,
+}
+
+impl<'d, 'l> Collect<'d, 'l> {
+    pub fn new(
+        doc: &'d Document,
+        fonts: Fonts<'d, 'l>,
+        resolution: [f64; 2],
+        device: [f64; 6],
+        label: &str,
+    ) -> Self {
+        Collect {
+            doc,
+            fonts,
+            scale: resolution.map(|r| r / 72.0),
+            device: Matrix::new(device),
+            pieces: Vec::new(),
+            stack: Vec::new(),
+            count: 0,
+            error: None,
+            label: label.to_owned(),
+        }
+    }
+
+    /// The warnings of the Unicode chain of the page (decision 14).
+    pub fn warnings(&mut self) -> Vec<Warning> {
+        self.fonts.text_warnings()
+    }
+
+    fn fail(&mut self, e: CliError) -> Flow {
+        self.error.get_or_insert(e);
+        Flow::Stop
+    }
+
+    fn tally(&mut self, n: usize) -> Result<(), CliError> {
+        self.count = self.count.saturating_add(n as u64);
+        if self.count > LIMIT {
+            return Err(CliError::new(
+                "pdf.limit",
+                format!(
+                    "{}: more than {LIMIT} glyphs and Unicode scalars on a page (txtwrite)",
+                    self.label
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn refusal(&self, e: Refusal) -> CliError {
+        match e {
+            Refusal::Limit { what, limit } => CliError::new(
+                "pdf.limit",
+                format!("{}: {what}: limit {limit}", self.label),
+            ),
+            Refusal::Pdf(e) => {
+                CliError::new(e.kind.code(), format!("{}: {}", self.label, e.message))
+            }
+            other => CliError::new("pdf.unsupported", format!("{}: {other}", self.label)),
+        }
+    }
+
+    /// The pieces of a show at its operator event.
+    fn pieces_of(&mut self, shown: Shown, op: &Operator<'_>) -> Result<(), CliError> {
+        let strings = strings(op);
+        let text = &op.state.text;
+        let tm = text.matrix.then(&op.state.ctm).then(&self.device).exact;
+        let mut l = [tm[0], tm[1], tm[2], tm[3]];
+        // gs gives an axis-aligned product +0 off the diagonal (format 4 `ctm` of `rotated`:
+        // `-1 0 0 1` at 180°, but `0 -1 -1 -0` at 90°; `measurements.md` "txt_check").
+        if l[1] == 0.0 && l[2] == 0.0 {
+            l[1] = 0.0;
+            l[2] = 0.0;
+        }
+        let (tfs, th) = (text.size, text.scale / 100.0);
+        // The linear map text space → device (Tfs, Th, Tm, CTM), research/34 §1.7.
+        let a = [tfs * th * l[0], tfs * th * l[1], tfs * l[2], tfs * l[3]];
+        let mut size = a[2].hypot(a[3]) / self.scale[1];
+        if size < 0.01 {
+            size = a[0].hypot(a[1]) / self.scale[0];
+        }
+        if size < 0.01 {
+            size = 1.0;
+        }
+        let ctm = a.map(|v| v / size);
+        let after = Matrix::new([1.0, 0.0, 0.0, 1.0, 0.0, text.rise])
+            .then(&text.matrix)
+            .then(&op.state.ctm)
+            .then(&self.device)
+            .exact;
+        let font = shown.font.clone();
+        let vertical = font.kind == FontKind::Type0 && is_vertical(&font, &shown.glyphs);
+        let (ymin, ymax) = self.extent(&font, &a);
+        let name = font_name(self.doc, &font);
+        // Split the glyphs by the strings' byte lengths.
+        let mut ranges: Vec<(usize, usize, f64)> = Vec::new();
+        let mut at = 0usize;
+        let mut adjust = 0.0;
+        for s in strings {
+            match s {
+                Elem::Str(len) if len > 0 => {
+                    if let Some(last) = ranges.last_mut() {
+                        last.2 = adjust;
+                    }
+                    adjust = 0.0;
+                    let from = at;
+                    let mut bytes = 0usize;
+                    while bytes < len && at < shown.glyphs.len() {
+                        bytes += usize::from(shown.glyphs[at].len.max(1));
+                        at += 1;
+                    }
+                    ranges.push((from, at, 0.0));
+                }
+                Elem::Str(_) => {}
+                Elem::Num(n) => adjust += n,
+            }
+        }
+        let count = ranges.len();
+        for (k, &(from, to, adj)) in ranges.iter().enumerate() {
+            let glyphs = &shown.glyphs[from..to];
+            let pens: Vec<Option<[f64; 2]>> = glyphs
+                .iter()
+                .map(|g| self.pen(&font, g, vertical))
+                .collect();
+            // The start in 24.8: gs rounds the exact pen point, not the render chain's origin with
+            // its truncated terms (format 4 `ctm` of `lines` and `gaps`, `measurements.md`
+            // "txt_check"); in WMode 1 the gs start (decision 8).
+            let start = match (vertical, pens.first().copied().flatten()) {
+                (false, Some(p)) => p.map(|v| (v * 256.0 + 0.5).floor() as i64),
+                _ => match glyphs.first().and_then(|g| self.pen_gs(&font, g)) {
+                    Some(s) => s,
+                    None => continue,
+                },
+            };
+            let end = if k + 1 == count {
+                [after[4], after[5]]
+            } else {
+                let next = ranges[k + 1];
+                match shown.glyphs[next.0..next.1]
+                    .first()
+                    .and_then(|g| self.pen(&font, g, vertical))
+                {
+                    Some(p) => {
+                        // A `TJ` number n moves by −n/1000·Tfs (·Th horizontally).
+                        let d = -adj / 1000.0 * tfs;
+                        let v = if vertical {
+                            [d * l[2], d * l[3]]
+                        } else {
+                            [d * th * l[0], d * th * l[1]]
+                        };
+                        [p[0] - v[0], p[1] - v[1]]
+                    }
+                    None => pens.last().copied().flatten().unwrap_or([0.0; 2]),
+                }
+            };
+            let mut units = Vec::new();
+            for (i, g) in glyphs.iter().enumerate() {
+                let next = if i + 1 < glyphs.len() {
+                    pens[i + 1]
+                } else {
+                    Some(end)
+                };
+                let dx = match (pens[i], next) {
+                    (Some(p), Some(q)) => q[0] - p[0],
+                    _ => 0.0,
+                };
+                let mut chars = Vec::new();
+                if let Err(e) = self.fonts.unicode(&font, g, &mut chars) {
+                    if matches!(e, Refusal::Limit { .. }) {
+                        return Err(self.refusal(e));
+                    }
+                    chars.clear();
+                    chars.push(char::from_u32((g.raw & 0xFFFF) as u32).unwrap_or('\u{FFFD}'));
+                }
+                self.tally(chars.len())?;
+                let (step, adv) = self.format4(&font, g, vertical, text, &l, size);
+                for (j, &c) in chars.iter().enumerate() {
+                    let first = j == 0;
+                    units.push(Unit {
+                        c,
+                        dx: if first { dx } else { 0.0 },
+                        step: if first { step } else { 0.0 },
+                        adv: if first { adv } else { 0.0 },
+                    });
+                }
+            }
+            self.pieces.push(Piece {
+                start,
+                end,
+                size,
+                font: name.clone(),
+                ymin,
+                ymax,
+                ctm,
+                type3: font.type3.is_some() && text.render != 3,
+                units,
+            });
+        }
+        Ok(())
+    }
+
+    /// The gs start of a glyph: its origin, without the −v shift in WMode 1 (decision 8).
+    fn pen_gs(&self, font: &Font, g: &Glyph) -> Option<[i64; 2]> {
+        let gs = g.gs?;
+        Some(match font.vertical_shift(g.code, gs.matrix) {
+            Some(s) => [
+                gs.origin[0].saturating_sub(s[0]),
+                gs.origin[1].saturating_sub(s[1]),
+            ],
+            None => gs.origin,
+        })
+    }
+
+    /// The pen point of a glyph in device pixels: the `Trm` origin, or in WMode 1 the gs start.
+    fn pen(&self, font: &Font, g: &Glyph, vertical: bool) -> Option<[f64; 2]> {
+        if vertical {
+            return self
+                .pen_gs(font, g)
+                .map(|p| [p[0] as f64 / 256.0, p[1] as f64 / 256.0]);
+        }
+        let m = g.matrix?.then(&self.device).exact;
+        Some([m[4], m[5]])
+    }
+
+    /// research/34 §1.8: the FontBBox through FontMatrix and `a`, three corners.
+    fn extent(&mut self, font: &Arc<Font>, a: &[f64; 4]) -> (f64, f64) {
+        let Some(fb) = self.fonts.font_box(font) else {
+            return (0.0, 0.0);
+        };
+        let [x0, y0, x1, y1] = fb.bbox;
+        if x0 == x1 && y0 == y1 {
+            return (0.0, 0.0);
+        }
+        let m = &fb.matrix;
+        let y = |x: f64, y: f64| {
+            let (u, v) = (x * m[0] + y * m[2], x * m[1] + y * m[3]);
+            u * a[1] + v * a[3]
+        };
+        let ys = [y(x0, y0), y(x0, y1), y(x1, y0)];
+        let lo = ys.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (lo, hi)
+    }
+
+    /// Format 4 baseline advance and `adv` of a glyph (research/34 §6).
+    fn format4(
+        &mut self,
+        font: &Arc<Font>,
+        g: &Glyph,
+        vertical: bool,
+        text: &TextState,
+        l: &[f64; 4],
+        size: f64,
+    ) -> (f64, f64) {
+        if vertical {
+            return (0.0, 0.0);
+        }
+        let th = text.scale / 100.0;
+        let w0 = g.width.unwrap_or(0.0);
+        let space = g.len == 1 && g.raw == 32;
+        let tw = if space {
+            text.word_spacing * th * l[0]
+        } else {
+            0.0
+        };
+        let tfs = text.size;
+        if font.kind == FontKind::Type0 {
+            let tc = text.char_spacing * th * l[0];
+            return (w0 * size + tw, w0 + tc / size);
+        }
+        let step = if tfs == 0.0 {
+            tw
+        } else {
+            (w0 * tfs + text.char_spacing) * size / tfs + tw
+        };
+        let adv = match (&font.type3, self.fonts.metrics(font, g.code)) {
+            (None, Ok(m)) => m.advance / 1000.0,
+            _ => w0,
+        };
+        (step, adv)
+    }
+}
+
+/// The shown strings of an operator: byte lengths and `TJ` numbers.
+enum Elem {
+    Str(usize),
+    Num(f64),
+}
+
+fn strings(op: &Operator<'_>) -> Vec<Elem> {
+    let one = |o: Option<&Object>| match o {
+        Some(Object::Str(s)) => vec![Elem::Str(s.len())],
+        _ => Vec::new(),
+    };
+    match op.name {
+        b"Tj" | b"'" => one(op.operands.first()),
+        b"\"" => one(op.operands.get(2)),
+        b"TJ" => match op.operands.first() {
+            Some(Object::Array(items)) => items
+                .iter()
+                .filter_map(|o| match o {
+                    Object::Str(s) => Some(Elem::Str(s.len())),
+                    Object::Int(n) => Some(Elem::Num(*n as f64)),
+                    Object::Real(r) => Some(Elem::Num(r.value())),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    }
+}
+
+/// WMode 1: the CMap of the font gives its glyphs the vertical shift.
+fn is_vertical(font: &Font, glyphs: &[Glyph]) -> bool {
+    glyphs
+        .iter()
+        .find_map(|g| {
+            g.gs.map(|gs| font.vertical_shift(g.code, gs.matrix).is_some())
+        })
+        .unwrap_or(false)
+}
+
+/// research/34 §1.9: BaseFont as written; Type0 BaseFont `-` CMap name; Type 3 empty.
+fn font_name(doc: &Document, font: &Font) -> Vec<u8> {
+    if font.type3.is_some() {
+        return Vec::new();
+    }
+    let name = |v: Option<Value>| -> Option<Vec<u8>> {
+        match resolve(doc, v?)?.object()? {
+            Object::Name(n) => Some(n.as_bytes().to_vec()),
+            _ => None,
+        }
+    };
+    let mut out = name(font.value.key(b"BaseFont")).unwrap_or_default();
+    if font.kind == FontKind::Type0 {
+        let encoding = font.value.key(b"Encoding").and_then(|v| resolve(doc, v));
+        let cmap = match &encoding {
+            Some(e) if e.stream().is_some() => name(e.key(b"CMapName")),
+            Some(e) => match e.object() {
+                Some(Object::Name(n)) => Some(n.as_bytes().to_vec()),
+                _ => None,
+            },
+            None => None,
+        };
+        out.push(b'-');
+        out.extend(cmap.unwrap_or_default());
+    }
+    out
+}
+
+fn resolve(doc: &Document, mut value: Value) -> Option<Value> {
+    for _ in 0..8 {
+        match value.object() {
+            Some(Object::Ref(id)) => value = doc.value(*id).ok()??,
+            _ => return Some(value),
+        }
+    }
+    None
+}
+
+impl Sink for Collect<'_, '_> {
+    fn operator(&mut self, op: &Operator<'_>) -> Flow {
+        if !matches!(op.name, b"Tj" | b"TJ" | b"'" | b"\"") {
+            return Flow::Continue;
+        }
+        if self.stack.last().is_none_or(|top| top.span != op.span) {
+            return Flow::Continue;
+        }
+        let Some(shown) = self.stack.pop() else {
+            return Flow::Continue;
+        };
+        match self.pieces_of(shown, op) {
+            Ok(()) => Flow::Continue,
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn paint(&mut self, paint: &Paint<'_>) -> Flow {
+        let PaintKind::Text { font, glyphs } = &paint.kind else {
+            return Flow::Continue;
+        };
+        // Hidden optional content is not written (`measurements.md`, txt_more `visible3`).
+        if !paint.visible {
+            return Flow::Continue;
+        }
+        let Some(&span) = paint.spans.first() else {
+            return Flow::Continue;
+        };
+        let render = paint.state.text.render;
+        match self.stack.last_mut() {
+            Some(top) if top.span == span && Arc::ptr_eq(&top.font, font) => {
+                let n = glyphs.len();
+                let len = top.glyphs.len();
+                if render == 1
+                    && top.last == (0, n)
+                    && len >= n
+                    && top.glyphs[len - n..] == **glyphs
+                {
+                    top.last = (1, n);
+                    return Flow::Continue;
+                }
+                top.glyphs.extend_from_slice(glyphs);
+                top.last = (render, n);
+            }
+            _ => self.stack.push(Shown {
+                span,
+                font: Arc::clone(font),
+                glyphs: glyphs.to_vec(),
+                last: (render, glyphs.len()),
+            }),
+        }
+        match self.tally(glyphs.len()) {
+            Ok(()) => Flow::Continue,
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn enter(&mut self, scope: &Scope<'_>) -> Flow {
+        // Text of a pattern cell is not written (`measurements.md`, txt_more `visible3`).
+        match scope {
+            Scope::Pattern { .. } => Flow::Skip,
+            _ => Flow::Continue,
+        }
+    }
+
+    fn width(&mut self, font: &Arc<Font>, code: u32, hidden: bool) -> Option<f64> {
+        match self.fonts.metrics(font, code) {
+            Ok(m) => Some(m.advance),
+            Err(e @ Refusal::Limit { .. }) => {
+                let e = self.refusal(e);
+                self.error.get_or_insert(e);
+                None
+            }
+            Err(e @ Refusal::Pdf(_)) if !hidden => {
+                let e = self.refusal(e);
+                self.error.get_or_insert(e);
+                None
+            }
+            Err(_) => None,
+        }
+    }
+
+    fn font_matrix(&mut self, font: &Arc<Font>) -> Option<[f32; 2]> {
+        let p = self.fonts.program(font).ok()?;
+        match p.format {
+            Format::Type1 | Format::Cff if !p.cid => Some([p.matrix[0] as f32, p.matrix[1] as f32]),
+            _ => None,
+        }
+    }
+
+    fn cid_matrix(&mut self, font: &Arc<Font>, code: u32) -> Option<[f32; 4]> {
+        self.fonts.cid_matrix(font, code).ok().flatten()
+    }
+}

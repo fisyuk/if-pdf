@@ -1,42 +1,43 @@
-//! Класс «край сглаживания» (бриф S1-21, Р13): сглаженный композит CMYK или RGB стороны
-//! против эталона gs с `-dGraphicsAlphaBits=4 -dTextAlphaBits=4`.
+//! Class 'anti-aliasing edge' (brief S1-21, R13): the anti-aliased CMYK or RGB composite of the
+//! side against the gs reference with `-dGraphicsAlphaBits=4 -dTextAlphaBits=4`.
 //!
-//! Пороги — DECISIONS 2026-11-27 («Пороги классов разницы с Ghostscript…»; описание —
-//! `docs/research/20_render_like_ghostscript.md` §7, «Сглаженный композит»):
-//! - пиксель края — у которого хоть в одном из растров размах окрестности 3 × 3 (max − min)
-//!   хоть по одному каналу ≥ 16;
-//! - на краю принимается |Δ| ≤ 64 по каждому каналу при разнице суммы окна 3 × 3 ≤ 192 на
-//!   канал;
-//! - внутри — ±1, как без сглаживания;
-//! - всё прочее — «настоящее»;
-//! - знаковый тест — тот же, что у пластин (`research/20` §7): у принятых на краю знак
-//!   суммы разниц каналов; связная (8 соседей) группа от 13 пикселей и весь растр
-//!   проваливают его при |n₊ − n₋| > 3√n + 2. Тест считается и пишется в итог, но на
-//!   вердикт не влияет (DECISIONS 2026-11-30, решение Ильи по М1 ревью диффа части 3
-//!   S1-21): простое сглаживание (Р6) нарочно не повторяет таблицу gs (`research/29`
-//!   §3.3) и даёт на прямом краю разницу одного знака.
+//! Thresholds — DECISIONS 2026-11-27 ('Thresholds of the difference classes with Ghostscript…';
+//! description — `docs/research/20_render_like_ghostscript.md` §7, 'Anti-aliased composite'):
+//! - an edge pixel is one where, in at least one of the rasters, the range of the 3 × 3
+//!   neighbourhood (max − min) is ≥ 16 in at least one channel;
+//! - on an edge, |Δ| ≤ 64 per channel is accepted when the difference of the 3 × 3 window sum is ≤
+//!   192 per channel;
+//! - inside — ±1, as without anti-aliasing;
+//! - everything else is 'real';
+//! - the sign test is the same as for plates (`research/20` §7): for the pixels accepted on an
+//!   edge, the sign of the sum of the channel differences; a connected (8 neighbours) group of 13
+//!   pixels or more and the whole raster fail it when |n₊ − n₋| > 3√n + 2. The test is computed and
+//!   written to the result, but does not affect the verdict (DECISIONS 2026-11-30, Ilya's decision
+//!   on M1 of the diff review of part 3 of S1-21): simple anti-aliasing (R6) deliberately does not
+//!   repeat the gs table (`research/29` §3.3) and gives a difference of one sign on a straight
+//!   edge.
 //!
-//! [`compare_aa_units`] — тот же класс для страницы `gsref run` при рецепте `aa 4`.
+//! [`compare_aa_units`] — the same class for a page of `gsref run` with the recipe `aa 4`.
 //!
-//! [`AaResult::excuse`] принимает настоящие пиксели, настоящие и в другом сравнении на
-//! том же месте (gs против самого себя, решение координатора М2).
+//! [`AaResult::excuse`] accepts the real pixels that are also real in another comparison at the
+//! same place (gs against itself, coordinator's decision M2).
 //!
-//! Растры — каналы по пикселям подряд (C, M, Y, K или R, G, B), строки сверху вниз;
-//! окна у границы растра обрезаются.
+//! Rasters — channels per pixel in a row (C, M, Y, K or R, G, B), rows from top to bottom; windows
+//! at the raster border are cropped.
 
 use crate::classes::{Marks, Presence, Region, UnitResult, UnitResults};
 use crate::{Bits, COMPOSITE, Rendered, Samples, Verdict, composite_hash, plane_hash};
 
-/// Пороги класса.
+/// Thresholds of the class.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AaThresholds {
-    /// Размах окна 3 × 3, с которого пиксель — край.
+    /// Range of the window 3 × 3 from which a pixel is an edge.
     pub range: u32,
-    /// Наибольшая |Δ| канала на краю.
+    /// The largest |Δ| of a channel on an edge.
     pub edge: u32,
-    /// Наибольшая разница суммы окна 3 × 3 канала на краю.
+    /// The largest difference of the 3 × 3 window sum of a channel on an edge.
     pub window: u32,
-    /// Наибольшая |Δ| канала внутри.
+    /// The largest |Δ| of a channel inside.
     pub inside: u32,
 }
 
@@ -51,89 +52,89 @@ impl Default for AaThresholds {
     }
 }
 
-/// Группа принятых на краю, проваливающая знаковый тест.
+/// A group of pixels accepted on an edge that fails the sign test.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SignGroup {
-    /// Рамка: левый верхний и правый нижний пиксели включительно.
+    /// Frame: the top-left and bottom-right pixels, inclusive.
     pub x0: u32,
     pub y0: u32,
     pub x1: u32,
     pub y1: u32,
-    /// Пикселей «+» (у стороны больше по сумме каналов) и «−».
+    /// Pixels '+' (the side is greater by the channel sum) and '−'.
     pub plus: u64,
     pub minus: u64,
 }
 
-/// Знаковый тест принятых на краю (`research/20` §7).
+/// Sign test of the pixels accepted on an edge (`research/20` §7).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SignTest {
-    /// По всему растру: «+», «−» и провал.
+    /// Over the whole raster: '+', '−' and the failure.
     pub plus: u64,
     pub minus: u64,
     pub whole_fails: bool,
-    /// Групп от 13 пикселей и провалившихся из них.
+    /// Groups of 13 pixels or more and those of them that failed.
     pub groups: u64,
     pub failed: u64,
-    /// Первые провалившиеся группы в порядке строк.
+    /// The first failed groups in row order.
     pub first_failed: Vec<SignGroup>,
 }
 
 impl SignTest {
-    /// Провал: весь растр или хоть одна группа.
+    /// Failure: the whole raster or at least one group.
     pub fn fails(&self) -> bool {
         self.whole_fails || self.failed > 0
     }
 }
 
-/// Перекос знаков больше 3√n + 2 (`research/20` §7).
+/// Sign skew greater than 3√n + 2 (`research/20` §7).
 fn skewed(plus: u64, minus: u64) -> bool {
     let n = (plus + minus) as f64;
     plus.abs_diff(minus) as f64 > 3.0 * n.sqrt() + 2.0
 }
 
-/// Наименьшая группа знакового теста.
+/// The smallest group of the sign test.
 const GROUP: u64 = 13;
 
-/// Итог сравнения растра.
+/// Result of the raster comparison.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct AaResult {
     pub width: u32,
     pub height: u32,
-    /// Размеры сторон равны.
+    /// The sizes of the sides are equal.
     pub size_equal: bool,
     pub n: u64,
-    /// Пикселей с отличием.
+    /// Pixels that differ.
     pub diff: u64,
-    /// Внутри: |Δ| не больше `inside`.
+    /// Inside: |Δ| not greater than `inside`.
     pub inside: u64,
-    /// На краю в пределах порогов.
+    /// On an edge within the thresholds.
     pub edge: u64,
-    /// Настоящих.
+    /// Real ones.
     pub real: u64,
-    /// Наибольшая |Δ| среди настоящих.
+    /// The largest |Δ| among the real ones.
     pub real_maxd: u32,
-    /// Наибольшая |Δ| среди принятых на краю.
+    /// The largest |Δ| among those accepted on an edge.
     pub edge_maxd: u32,
-    /// Все настоящие в порядке строк: x, y, |Δ|.
+    /// All real ones in row order: x, y, |Δ|.
     pub real_at: Vec<(u32, u32, u32)>,
-    /// Настоящих, принятых [`AaResult::excuse`].
+    /// Real ones accepted by [`AaResult::excuse`].
     pub excused: u64,
-    /// Знаковый тест принятых на краю (на вердикт не влияет, М1).
+    /// Sign test of the pixels accepted on an edge (does not affect the verdict, M1).
     pub sign: SignTest,
 }
 
 impl AaResult {
-    /// Первые `n` настоящих.
+    /// The first `n` real ones.
     pub fn first_real(&self, n: usize) -> &[(u32, u32, u32)] {
         self.real_at
             .get(..self.real_at.len().min(n))
             .unwrap_or_default()
     }
 
-    /// Настоящие пиксели, которые настоящие и в `by` на том же месте, принимаются
-    /// (`excused`); остальные остаются настоящими. Для правила «gs расходится сам с собой»
-    /// (решение координатора М2 по ревью диффа части 3 S1-21): `by` — сравнение двух
-    /// эталонов gs той же страницы.
+    /// Real pixels that are also real in `by` at the same place are accepted (`excused`); the
+    /// others stay real. For the rule 'gs diverges from itself' (coordinator's decision M2 on the
+    /// diff review of part 3 of S1-21): `by` is the comparison of the two gs references of the same
+    /// page.
     pub fn excuse(&self, by: &AaResult) -> AaResult {
         let (w, h) = (self.width as usize, self.height as usize);
         let at = |x: u32, y: u32| ((x as usize) < w).then(|| y as usize * w + x as usize);
@@ -156,8 +157,7 @@ impl AaResult {
         }
     }
 
-    /// «совпал» — только равные; «совпал с допуском» — без настоящих; иначе
-    /// «расхождение».
+    /// 'match' — only equal; 'match within tolerance' — without real ones; otherwise 'divergence'.
     pub fn verdict(&self) -> Verdict {
         if !self.size_equal || self.real > 0 {
             Verdict::Divergence
@@ -169,9 +169,9 @@ impl AaResult {
     }
 }
 
-/// Сравнить растр стороны `side` (`side_w × side_h`) с эталоном `reference`
-/// (`ref_w × ref_h`), `channels` каналов на пиксель. Разные размеры — «расхождение»,
-/// классы считаются по общей части.
+/// Compare the raster of the side `side` (`side_w × side_h`) with the reference `reference` (`ref_w
+/// × ref_h`), `channels` channels per pixel. Different sizes — 'divergence', the classes are
+/// counted over the common part.
 pub fn compare_aa(
     side: (&[u8], u32, u32),
     reference: (&[u8], u32, u32),
@@ -189,13 +189,13 @@ pub fn compare_aa(
         ..AaResult::default()
     };
     let ch = channels.max(1);
-    // Знак принятых на краю: 1 — «+», −1 — «−», 0 — нет.
+    // Sign of those accepted on an edge: 1 — '+', −1 — '−', 0 — none.
     let mut signs = vec![0i8; w as usize * h as usize];
     let at = |data: &[u8], stride: u32, x: u32, y: u32, c: usize| -> u32 {
         let i = (y as usize * stride as usize + x as usize) * ch + c;
         data.get(i).map_or(0, |&v| u32::from(v))
     };
-    // Размах и сумма окна 3 × 3 канала.
+    // Range and sum of the 3 × 3 window of a channel.
     let window = |data: &[u8], stride: u32, x: u32, y: u32, c: usize| -> (u32, u32) {
         let (mut lo, mut hi, mut sum) = (u32::MAX, 0, 0);
         for yy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
@@ -250,7 +250,7 @@ pub fn compare_aa(
     result
 }
 
-/// Знаковый тест по карте знаков `w × h`: весь растр и связные (8 соседей) группы.
+/// Sign test by the sign map `w × h`: the whole raster and connected (8 neighbours) groups.
 fn sign_test(signs: &[i8], w: u32, h: u32) -> SignTest {
     let (w, h) = (w as usize, h as usize);
     let mut test = SignTest {
@@ -313,14 +313,15 @@ fn sign_test(signs: &[i8], w: u32, h: u32) -> SignTest {
     test
 }
 
-/// Сравнить страницу классом «край сглаживания» (бриф S1-21, Р13; `gsref run` при рецепте
-/// `aa 4`, ревью диффа части 3, М1): единицы — RGB (у `png16m`) и композит CMYK (у
-/// `tiffsep`), если они есть у обеих сторон; пластины не сверяются — у gs AA4 они
-/// сглажены, у стороны — нет. Итог единицы — как [`AaResult::verdict`]: принятые на краю —
-/// «сдвиг» (`shift`, знаки — по знаку суммы разниц каналов), внутри — «округление»,
-/// настоящие — с областями (8 соседей). Знаковый тест — пометка [`Marks::aa_sign`]: на
-/// итог не влияет (DECISIONS 2026-11-30). Общей единицы нет — отказ `side.kind`; разная
-/// разрядность — `side.bits`; растр не согласован с заголовком — `side.format`.
+/// Compare a page with the class 'anti-aliasing edge' (brief S1-21, R13; `gsref run` with the
+/// recipe `aa 4`, diff review of part 3, M1): the units are RGB (of `png16m`) and the CMYK
+/// composite (of `tiffsep`), if both sides have them; plates are not compared — in gs AA4 they are
+/// anti-aliased, on the side they are not. The result of a unit is as [`AaResult::verdict`]: those
+/// accepted on an edge are 'shift' (`shift`, signs by the sign of the sum of the channel
+/// differences), inside — 'rounding', real ones — with regions (8 neighbours). The sign test is a
+/// mark [`Marks::aa_sign`]: it does not affect the result (DECISIONS 2026-11-30). No common unit —
+/// the refusal `side.kind`; different bit depth — `side.bits`; the raster does not agree with the
+/// header — `side.format`.
 pub fn compare_aa_units(side: &Rendered, reference: &Rendered, t: &AaThresholds) -> UnitResults {
     let mut results = UnitResults {
         refusal: None,
@@ -379,7 +380,7 @@ pub fn compare_aa_units(side: &Rendered, reference: &Rendered, t: &AaThresholds)
     results
 }
 
-/// RGB по пикселям из трёх каналов 8 бит.
+/// RGB by pixels of three 8-bit channels.
 fn rgb(r: &Rendered) -> Option<Vec<u8>> {
     let planes = r.rgb.as_ref()?;
     let channels: Vec<&[u8]> = planes
@@ -401,7 +402,7 @@ fn rgb(r: &Rendered) -> Option<Vec<u8>> {
     )
 }
 
-/// Единица отчёта из итога класса.
+/// Report unit from the result of the class.
 fn unit(
     name: &[u8],
     r: &AaResult,
@@ -442,7 +443,7 @@ fn unit(
     }
 }
 
-/// Области настоящих пикселей (8 соседей) по [`AaResult::real_at`], по порядку строк.
+/// Regions of real pixels (8 neighbours) by [`AaResult::real_at`], in row order.
 fn regions(r: &AaResult) -> Vec<Region> {
     let (w, h) = (r.width as usize, r.height as usize);
     let mut delta = vec![0u32; w * h];
@@ -507,11 +508,11 @@ mod tests {
         values.to_vec()
     }
 
-    /// Пороги DECISIONS: край — размах ≥ 16; на краю |Δ| ≤ 64 и окно ≤ 192; внутри ±1.
+    /// DECISIONS thresholds: edge — range ≥ 16; on an edge |Δ| ≤ 64 and window ≤ 192; inside ±1.
     #[test]
     fn classes() {
         let t = AaThresholds::default();
-        // Ступень 0 | 255 на строке 3 × 1: край. Сторона сдвигает полутон на 64.
+        // A step 0 | 255 in a 3 × 1 row: an edge. The side shifts the halftone by 64.
         let reference = gray(&[0, 128, 255]);
         let side = gray(&[0, 192, 255]);
         let r = compare_aa((&side, 3, 1), (&reference, 3, 1), 1, &t);
@@ -519,11 +520,11 @@ mod tests {
             (r.diff, r.edge, r.real, r.verdict()),
             (1, 1, 0, Verdict::Tolerance)
         );
-        // |Δ| 65 на краю — настоящее.
+        // |Δ| 65 on an edge — real.
         let side = gray(&[0, 193, 255]);
         let r = compare_aa((&side, 3, 1), (&reference, 3, 1), 1, &t);
         assert_eq!((r.real, r.real_maxd), (1, 65));
-        // Ровное поле: ±1 — внутри, ±2 — настоящее (размах окна 2 < 16).
+        // Flat field: ±1 — inside, ±2 — real (window range 2 < 16).
         let flat = gray(&[100; 9]);
         let mut one = flat.clone();
         one[4] = 101;
@@ -531,42 +532,42 @@ mod tests {
         assert_eq!((r.inside, r.real, r.verdict()), (1, 0, Verdict::Tolerance));
         one[4] = 102;
         assert_eq!(compare_aa((&one, 3, 3), (&flat, 3, 3), 1, &t).real, 1);
-        // Размах 16 у стороны делает пиксель краем.
+        // A range of 16 on the side makes the pixel an edge.
         one[4] = 116;
         let r = compare_aa((&one, 3, 3), (&flat, 3, 3), 1, &t);
         assert_eq!((r.edge, r.real), (1, 0));
-        // Окно: три пикселя по 64 в одной строке окна — 192, четвёртый — 256.
+        // Window: three pixels of 64 in one row of the window — 192, the fourth — 256.
         let reference = gray(&[0, 0, 0, 255, 255, 255, 0, 0, 0]);
         let side = gray(&[64, 64, 64, 255, 255, 255, 0, 0, 0]);
         let r = compare_aa((&side, 3, 3), (&reference, 3, 3), 1, &t);
         assert_eq!((r.edge, r.real), (3, 0));
-        // Шесть пикселей по 64 в окне — 384 > 192: настоящее, хоть |Δ| ≤ 64 и это край.
+        // Six pixels of 64 in the window — 384 > 192: real, although |Δ| ≤ 64 and it is an edge.
         let reference = gray(&[0, 0, 0, 0, 0, 0, 255, 255, 255]);
         let side = gray(&[64, 64, 64, 64, 64, 64, 255, 255, 255]);
         let r = compare_aa((&side, 3, 3), (&reference, 3, 3), 1, &t);
         assert!(r.real > 0 && r.real_maxd == 64, "{r:?}");
-        // Равные растры — «совпал»; разный размер — «расхождение».
+        // Equal rasters — 'match'; a different size — 'divergence'.
         let r = compare_aa((&flat, 3, 3), (&flat, 3, 3), 1, &t);
         assert_eq!(r.verdict(), Verdict::Match);
         let r = compare_aa((&flat, 3, 3), (&flat[..6], 3, 2), 1, &t);
         assert_eq!(r.verdict(), Verdict::Divergence);
     }
 
-    /// Вертикальный край 0 | x | 255 в `rows` строк: сторона даёт в середине `mid(y)`,
-    /// эталон — 128.
+    /// Vertical edge 0 | x | 255 in `rows` rows: the side gives `mid(y)` in the middle, the
+    /// reference — 128.
     fn edge_column(rows: u32, mid: impl Fn(u32) -> u8) -> (Vec<u8>, Vec<u8>) {
         let side = (0..rows).flat_map(|y| [0, mid(y), 255]).collect();
         let reference = (0..rows).flat_map(|_| [0, 128, 255]).collect();
         (side, reference)
     }
 
-    /// Знаковый тест (`research/20` §7): группа от 13 принятых на краю одного знака
-    /// проваливает его, поровну знаков — нет, группа из 12 — не группа; на вердикт он не
-    /// влияет (М1).
+    /// Sign test (`research/20` §7): a group of 13 or more accepted on an edge of one sign fails
+    /// it, an equal number of signs does not, a group of 12 is not a group; it does not affect the
+    /// verdict (M1).
     #[test]
     fn sign_test() {
         let t = AaThresholds::default();
-        // 20 строк, везде «+32»: группа 20, |20 − 0| > 3√20 + 2.
+        // 20 rows, '+32' everywhere: group 20, |20 − 0| > 3√20 + 2.
         let (side, reference) = edge_column(20, |_| 160);
         let r = compare_aa((&side, 3, 20), (&reference, 3, 20), 1, &t);
         assert_eq!((r.edge, r.real, r.verdict()), (20, 0, Verdict::Tolerance));
@@ -580,20 +581,20 @@ mod tests {
             (g.x0, g.y0, g.x1, g.y1, g.plus, g.minus),
             (1, 0, 1, 19, 20, 0)
         );
-        // Знаки чередуются: 10 и 10 — не перекос.
+        // Signs alternate: 10 and 10 — no skew.
         let (side, reference) = edge_column(20, |y| if y % 2 == 0 { 160 } else { 96 });
         let r = compare_aa((&side, 3, 20), (&reference, 3, 20), 1, &t);
         assert_eq!((r.sign.plus, r.sign.minus, r.sign.groups), (10, 10, 1));
         assert!(!r.sign.fails());
-        // 12 строк одного знака: группы нет, по растру 12 ≤ 3√12 + 2.
+        // 12 rows of one sign: no group, over the raster 12 ≤ 3√12 + 2.
         let (side, reference) = edge_column(12, |_| 160);
         let r = compare_aa((&side, 3, 12), (&reference, 3, 12), 1, &t);
         assert_eq!((r.sign.plus, r.sign.groups), (12, 0));
         assert!(!r.sign.fails());
     }
 
-    /// М2: настоящий пиксель принимается, только если он настоящий и в другом сравнении
-    /// на том же месте.
+    /// M2: a real pixel is accepted only if it is also real in another comparison at the same
+    /// place.
     #[test]
     fn excuse_by_pixel() {
         let t = AaThresholds::default();
@@ -603,7 +604,7 @@ mod tests {
         side[8] = 105; // (3, 1)
         let ours = compare_aa((&side, 5, 3), (&flat, 5, 3), 1, &t);
         assert_eq!(ours.real_at, [(1, 1, 5), (3, 1, 5)]);
-        // В другом сравнении настоящий только (1, 1).
+        // In the other comparison only (1, 1) is real.
         let mut other = flat.clone();
         other[6] = 90;
         let by = compare_aa((&other, 5, 3), (&flat, 5, 3), 1, &t);
@@ -613,13 +614,13 @@ mod tests {
             (1, 1, vec![(3, 1, 5)])
         );
         assert_eq!(r.verdict(), Verdict::Divergence);
-        // Настоящие на обоих местах — «совпал с допуском».
+        // Real at both places — 'match within tolerance'.
         other[8] = 90;
         let by = compare_aa((&other, 5, 3), (&flat, 5, 3), 1, &t);
         let r = ours.excuse(&by);
         assert_eq!((r.real, r.excused, r.diff), (0, 2, 2));
         assert_eq!(r.verdict(), Verdict::Tolerance);
-        // Настоящий в другом месте не принимает.
+        // Real at another place does not accept.
         let mut elsewhere = flat.clone();
         elsewhere[12] = 90;
         let by = compare_aa((&elsewhere, 5, 3), (&flat, 5, 3), 1, &t);
@@ -641,13 +642,13 @@ mod tests {
         }
     }
 
-    /// Страница классом (`gsref run`, `aa 4`): итог единицы RGB — как у
-    /// [`compare_aa`] на тех же отсчётах; знаковый тест — пометкой, итог не роняет;
-    /// настоящие — областями; общей единицы нет — `side.kind`.
+    /// A page by the class (`gsref run`, `aa 4`): the result of the RGB unit is as in
+    /// [`compare_aa`] on the same samples; the sign test is a mark, it does not fail the result;
+    /// real ones — by regions; no common unit — `side.kind`.
     #[test]
     fn units_follow_compare_aa() {
         let t = AaThresholds::default();
-        // Край 0 | 128 | 255 в 20 строк; сторона везде +32 — знак проваливается.
+        // Edge 0 | 128 | 255 in 20 rows; the side is +32 everywhere — the sign fails.
         let reference: Vec<[u8; 3]> = (0..20).flat_map(|_| [[0; 3], [128; 3], [255; 3]]).collect();
         let side: Vec<[u8; 3]> = (0..20).flat_map(|_| [[0; 3], [160; 3], [255; 3]]).collect();
         let r = compare_aa_units(&rgb_page(3, 20, &side), &rgb_page(3, 20, &reference), &t);
@@ -659,7 +660,7 @@ mod tests {
         let flat = |v: &[[u8; 3]]| v.iter().flatten().copied().collect::<Vec<u8>>();
         let direct = compare_aa((&flat(&side), 3, 20), (&flat(&reference), 3, 20), 3, &t);
         assert_eq!(direct.verdict(), r.verdict());
-        // Два настоящих пикселя рядом и один отдельно: две области.
+        // Two real pixels side by side and one apart: two regions.
         let mut real = reference.clone();
         real[0] = [100; 3];
         real[3] = [100; 3];
@@ -668,7 +669,7 @@ mod tests {
         let u = &r.units[0];
         assert_eq!((u.real, u.real_comps, u.real_big), (3, 2, 2));
         assert_eq!(r.verdict(), Verdict::Divergence);
-        // Равные — «совпал»; разный размер — «расхождение»; без общей единицы — отказ.
+        // Equal — 'match'; a different size — 'divergence'; without a common unit — a refusal.
         let same = compare_aa_units(
             &rgb_page(3, 20, &reference),
             &rgb_page(3, 20, &reference),
@@ -691,7 +692,7 @@ mod tests {
         assert_eq!(r.refusal, Some("side.kind"));
     }
 
-    /// Каналы: |Δ| — наибольшая по каналам; край — по любому каналу.
+    /// Channels: |Δ| is the largest over channels; an edge is by any channel.
     #[test]
     fn channels() {
         let t = AaThresholds::default();

@@ -1,7 +1,7 @@
-//! Перенос страницы формой (бриф S1-33, A3 «рендер», «признак», A5 «рендер»): лист с
-//! MediaBox `[0 0 size]` и содержимым `q /F Do Q` против источника с `page_box` = `clip`;
-//! группа — по `Composes`. Свой рендер — всегда; gs 10.08.0 `tiffsep` — на macOS через
-//! кеш `gsref` (`common::gs_ready`).
+//! Page transfer as a form (brief S1-33, A3 'render', 'feature', A5 'render'): a sheet with
+//! MediaBox `[0 0 size]` and the content `q /F Do Q` against a source with `page_box` = `clip`; the
+//! group is by `Composes`. The own render always; gs 10.08.0 `tiffsep` on macOS through the `gsref`
+//! cache (`common::gs_ready`).
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,7 +20,7 @@ fn stream(entries: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Файл: каталог 1 (`catalog`), дерево 2, страница 3 (`page`), тела `extra`.
+/// File: catalog 1 (`catalog`), tree 2, page 3 (`page`), bodies `extra`.
 fn pdf(catalog: &str, page: &str, extra: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let cat = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
     let pg = format!("<< /Type /Page /Parent 2 0 R {page} >>");
@@ -42,8 +42,8 @@ fn group_of(doc: &Document) -> FormGroup {
     }
 }
 
-/// Лист: форма страницы 1 источника на странице своего размера; `background` — до
-/// формы, `after` — после неё; `width` — ширина листа (`None` — размер формы).
+/// A sheet: the form of page 1 of the source on a page of its own size; `background` is before the
+/// form, `after` is after it; `width` is the sheet width (`None` is the form size).
 fn sheet_with(
     src: &[u8],
     clip: BoxKind,
@@ -116,9 +116,10 @@ fn values(samples: &gsref::Samples) -> Vec<u32> {
     }
 }
 
-/// Отличие пластин: число отсчётов и наибольшая разница; окно `width` × высота слева.
+/// A plate difference: the number of samples and the largest difference; the window `width` ×
+/// height on the left.
 fn differ(a: &gsref::Rendered, b: &gsref::Rendered) -> (usize, u32) {
-    assert_eq!(a.height, b.height, "высота растра");
+    assert_eq!(a.height, b.height, "raster height");
     let by_name = |r: &gsref::Rendered| -> BTreeMap<Vec<u8>, Vec<u32>> {
         r.plates
             .iter()
@@ -170,17 +171,17 @@ fn gs(dir: &std::path::Path, name: &str, bytes: &[u8], kind: BoxKind) -> gsref::
     recipe.profiles = Some(common::Set::Gsref.recipe());
     recipe.page_box = page_box(kind);
     gsref::reference(&cache, &input, 1, &recipe)
-        .expect("эталон gs")
+        .expect("gs reference")
         .0
 }
 
-/// Содержимое и ресурсы замера G1 (`method/group_mk.py`, страница 200 × 200 pt).
+/// The content and resources of the G1 measurement (`method/group_mk.py`, a 200 × 200 pt page).
 const G1_CONTENT: &str = "0.8 0 0 0 k 20 20 100 160 re f q /A gs 0 0.7 0 0 k 70 40 110 120 re f Q q /A gs /CS1 cs 0.5 scn 40 90 140 30 re f Q";
 const G1_RESOURCES: &str = "/ExtGState << /A << /BM /Multiply /ca 0.6 >> >> /ColorSpace << /CS1 [/Separation /PROBE /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 1 0] /N 1 >>] >>";
 
 const MARK: &[u8] = b"0 0 0 1 k 0 0 20 20 re f 1 0 0 rg 30 10 40 30 re f";
 
-/// Случай рендера: источник, бокс, допуск своего рендера и gs (уровней).
+/// A render case: the source, the box, the tolerance of the own render and of gs (levels).
 struct Case {
     label: &'static str,
     bytes: Vec<u8>,
@@ -212,7 +213,7 @@ fn cases() -> Vec<Case> {
     for rotate in [0, 90, 180, 270] {
         for unit in ["1", "2"] {
             let label: &'static str =
-                Box::leak(format!("геометрия r{rotate} u{unit}").into_boxed_str());
+                Box::leak(format!("geometry r{rotate} u{unit}").into_boxed_str());
             cases.push(case(
                 label,
                 &format!("/MediaBox [0 0 100 80] /CropBox [5 3 90 77] /Rotate {rotate} /UserUnit {unit} /Contents 4 0 R /Annots [7 0 R]"),
@@ -236,7 +237,7 @@ fn cases() -> Vec<Case> {
     trim.clip = BoxKind::Trim;
     cases.push(trim);
     cases.push(case(
-        "три части",
+        "three parts",
         "/MediaBox [0 0 100 80] /Contents [4 0 R 5 0 R 6 0 R]",
         vec![
             (4, stream("/Filter /FlateDecode", &zlib(b"1 0 0"))),
@@ -246,12 +247,12 @@ fn cases() -> Vec<Case> {
         0,
         Some(0),
     ));
-    // G1: группа × прозрачность × неиспользуемый `/ExtGState` с `/BM`.
+    // G1: group × transparency × an unused `/ExtGState` with `/BM`.
     let groups = [
         ("RGB", "/Group << /S /Transparency /CS /DeviceRGB >>"),
         ("CMYK", "/Group << /S /Transparency /CS /DeviceCMYK >>"),
-        ("без CS", "/Group << /S /Transparency >>"),
-        ("без группы", ""),
+        ("without CS", "/Group << /S /Transparency >>"),
+        ("without a group", ""),
     ];
     for (name, group) in groups {
         for (kind, resources, content) in [
@@ -262,15 +263,16 @@ fn cases() -> Vec<Case> {
                 "0 0 0 1 k 0 0 40 40 re f 1 0 0 0 k 30 30 40 40 re f",
             ),
             (
-                "неиспользуемый BM",
+                "unused BM",
                 "/ExtGState << /A << /BM /Multiply >> >>",
                 "0 0 0 1 k 0 0 40 40 re f 1 0 0 0 k 30 30 40 40 re f",
             ),
         ] {
             let label: &'static str = Box::leak(format!("G1 {name} {kind}").into_boxed_str());
-            // Группа RGB с прозрачностью: замер G1 с профилями `gsref` — 21 600 отсчётов
-            // до 10 уровней и у своего рендера, и у gs (`measurements.md`, «Исполнитель:
-            // Ф1»); у gs с профилями по умолчанию — до 1 (замер автора брифа).
+            // An RGB group with transparency: the G1 measurement with the `gsref` profiles gives 21
+            // 600 samples up to 10 levels for both the own render and gs (`measurements.md`,
+            // 'Executor: F1'); for gs with the default profiles up to 1 (the brief author's
+            // measurement).
             let rgb = if name == "RGB" && kind == "прозрачность" {
                 10
             } else {
@@ -291,9 +293,9 @@ fn cases() -> Vec<Case> {
             ));
         }
     }
-    // С1: группа RGB, признак и печатная аннотация в K.
+    // S1: an RGB group, the feature and a printable annotation in K.
     cases.push(case(
-        "С1 аннотация K в группе RGB",
+        "S1 annotation K in an RGB group",
         "/MediaBox [0 0 200 200] /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /ExtGState << /GS1 << /BM /Multiply /ca 0.6 >> >> >> /Contents 4 0 R /Annots [7 0 R]",
         vec![
             (4, stream("", b"0 0 0 1 k 10 10 80 80 re f q /GS1 gs 0 0.7 0 0 k 30 30 50 50 re f Q")),
@@ -303,7 +305,7 @@ fn cases() -> Vec<Case> {
         1,
         Some(1),
     ));
-    // Bi: вид с изолированной группой RGB на странице без признака.
+    // Bi: an appearance with an isolated RGB group on a page without the feature.
     cases.push(case(
         "Bi вид с /I true без признака",
         "/MediaBox [0 0 100 80] /Contents 4 0 R /Annots [7 0 R]",
@@ -315,7 +317,7 @@ fn cases() -> Vec<Case> {
         0,
         Some(0),
     ));
-    // E: вид без `/Type` и `/Subtype`; имя из ресурсов страницы.
+    // E: an appearance without `/Type` and `/Subtype`; the name from the page resources.
     cases.push(case(
         "E вид без /Subtype, имя страницы",
         "/MediaBox [0 0 100 80] /Resources << /ExtGState << /Half << /CA 1 >> >> >> /Contents 4 0 R /Annots [7 0 R]",
@@ -330,7 +332,7 @@ fn cases() -> Vec<Case> {
     cases
 }
 
-/// A3 «рендер»: свой рендер листа равен источнику в пределах допуска случая.
+/// A3 'render': the own render of the sheet equals the source within the tolerance of the case.
 #[test]
 fn form_plates_equal_page_plates_own() {
     let mut table = Vec::new();
@@ -345,17 +347,17 @@ fn form_plates_equal_page_plates_own() {
             case.label
         );
         let (count, most) = differ(&source, &placed);
-        table.push(format!("{}: {count} отсчётов, до {most}", case.label));
+        table.push(format!("{}: {count} samples, up to {most}", case.label));
         assert!(
             most <= case.own,
-            "{}: {count} отсчётов, до {most}",
+            "{}: {count} samples, up to {most}",
             case.label
         );
     }
-    eprintln!("свой рендер:\n{}", table.join("\n"));
+    eprintln!("own render:\n{}", table.join("\n"));
 }
 
-/// A3 «рендер», gs `tiffsep -r72` с `-dUse<Box>Box` у источника.
+/// A3 'render', gs `tiffsep -r72` with `-dUse<Box>Box` for the source.
 #[test]
 fn form_plates_equal_page_plates_gs() {
     if !common::gs_ready("transfer::form_plates_equal_page_plates_gs") {
@@ -375,14 +377,18 @@ fn form_plates_equal_page_plates_gs() {
             case.label
         );
         let (count, most) = differ(&source, &placed);
-        table.push(format!("{}: {count} отсчётов, до {most}", case.label));
-        assert!(most <= limit, "{}: {count} отсчётов, до {most}", case.label);
+        table.push(format!("{}: {count} samples, up to {most}", case.label));
+        assert!(
+            most <= limit,
+            "{}: {count} samples, up to {most}",
+            case.label
+        );
     }
     eprintln!("gs:\n{}", table.join("\n"));
 }
 
-/// `/BM [/Multiply]` массивом без признака gs (Ф1б): `Isolate`; свой рендер равен, gs —
-/// отличие записать. Группа RGB и страница без `/Group`.
+/// `/BM [/Multiply]` as an array without the gs feature (F1b): `Isolate`; the own render is equal,
+/// for gs record the difference. An RGB group and a page without `/Group`.
 #[test]
 fn blend_array_without_gs_sign() {
     let temp = common::Temp::new("transfer-bm");
@@ -415,21 +421,21 @@ fn blend_array_without_gs_sign() {
         );
         assert!(
             most <= u32::from(!group.is_empty()),
-            "{group}: {count}, до {most}"
+            "{group}: {count}, up to {most}"
         );
         if common::gs_ready("transfer::blend_array_without_gs_sign") {
             let (count, most) = differ(
                 &gs(&temp.0, "bm_s", &bytes, BoxKind::Crop),
                 &gs(&temp.0, "bm_t", &sheet, BoxKind::Media),
             );
-            eprintln!("Ф1б {group:?}: gs {count} отсчётов, до {most}");
+            eprintln!("F1b {group:?}: gs {count} samples, up to {most}");
         }
     }
 }
 
-/// Неготовые у своего рендера: CalRGB-группа, `/DefaultRGB` = DeviceN (Ф5) — оба
-/// `NotReady`; gs — в пределах допуска. `/DefaultCMYK` = ICCBased не проверен: в
-/// синтетике нет CMYK-профиля.
+/// Not ready in the own render: a CalRGB group, `/DefaultRGB` = DeviceN (F5): both `NotReady`; gs
+/// is within the tolerance. `/DefaultCMYK` = ICCBased is not checked: the synthetic set has no CMYK
+/// profile.
 #[test]
 fn not_ready_on_both_sides_and_gs() {
     let temp = common::Temp::new("transfer-nr");
@@ -439,7 +445,8 @@ fn not_ready_on_both_sides_and_gs() {
             "CalRGB",
             "/Group << /S /Transparency /CS [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> /Resources << /ExtGState << /A << /BM /Multiply /ca 0.6 >> >> >>",
             b"0.8 0 0 0 k 20 20 60 50 re f q /A gs 0 0.7 0 0 k 40 30 50 40 re f Q".to_vec(),
-            // gs с профилями `gsref`: 1 200 отсчётов до 19 (`measurements.md`, «Исполнитель: Ф1»).
+            // gs with the `gsref` profiles: 1 200 samples up to 19 (`measurements.md`, 'Executor:
+            // F1').
             19,
         ),
         (
@@ -461,8 +468,8 @@ fn not_ready_on_both_sides_and_gs() {
             ],
         );
         let sheet = sheet(&bytes, BoxKind::Crop);
-        // До S1-34 свой рендер `/Default*` и CalRGB-группы не рисует (Ф5): оба `NotReady`;
-        // рисует — пластины равны.
+        // Before S1-34 the own render does not draw `/Default*` and CalRGB groups (F5): both
+        // `NotReady`; when it draws, the plates are equal.
         match own(&bytes, BoxKind::Crop) {
             Err(Error::NotReady(_)) => assert!(
                 matches!(own(&sheet, BoxKind::Media), Err(Error::NotReady(_))),
@@ -470,7 +477,7 @@ fn not_ready_on_both_sides_and_gs() {
             ),
             Ok(source) => {
                 let (count, most) = differ(&source, &own(&sheet, BoxKind::Media).unwrap());
-                eprintln!("{label}: свой {count} отсчётов, до {most}");
+                eprintln!("{label}: own {count} samples, up to {most}");
                 assert!(most <= limit, "{label}");
             }
             Err(error) => panic!("{label}: {error}"),
@@ -480,13 +487,14 @@ fn not_ready_on_both_sides_and_gs() {
                 &gs(&temp.0, &format!("{label}_s"), &bytes, BoxKind::Crop),
                 &gs(&temp.0, &format!("{label}_t"), &sheet, BoxKind::Media),
             );
-            eprintln!("{label}: gs {count} отсчётов, до {most}");
-            assert!(most <= limit, "{label}: {count}, до {most}");
+            eprintln!("{label}: gs {count} samples, up to {most}");
+            assert!(most <= limit, "{label}: {count}, up to {most}");
         }
     }
 }
 
-/// Ф6: `q` без `Q` в конце — данные как есть; лист у своего рендера отказывает, gs — равно.
+/// F6: `q` without `Q` at the end: the data as they are; the sheet fails in the own render, gs is
+/// equal.
 #[test]
 fn unbalanced_q_is_copied_as_is() {
     let bytes = pdf(
@@ -498,7 +506,7 @@ fn unbalanced_q_is_copied_as_is() {
     assert!(own(&bytes, BoxKind::Crop).is_ok());
     assert!(
         own(&sheet, BoxKind::Media).is_err(),
-        "форма с q без Q — починка gs"
+        "a form with q without Q: repaired by gs"
     );
     if common::gs_ready("transfer::unbalanced_q_is_copied_as_is") {
         let temp = common::Temp::new("transfer-q");
@@ -510,8 +518,8 @@ fn unbalanced_q_is_copied_as_is() {
     }
 }
 
-/// Ф9: `BDC /OC` к выключенному слою без `EMC` — вид «форма» равен; на листе соседка
-/// справа после формы спрятана, у страницы самой по себе — нет (записать).
+/// F9: `BDC /OC` to a switched-off layer without `EMC`: the 'form' kind is equal; on the sheet the
+/// neighbour to the right is hidden after the form, on the page by itself it is not (record).
 #[test]
 fn unclosed_marked_content_spills_on_the_sheet() {
     let bytes = pdf(
@@ -533,7 +541,7 @@ fn unclosed_marked_content_spills_on_the_sheet() {
         &own(&bytes, BoxKind::Crop).unwrap(),
         &own(&form_view, BoxKind::Media).unwrap(),
     );
-    assert_eq!(count, 0, "вид «форма»");
+    assert_eq!(count, 0, "kind 'form'");
     let wide = sheet_with(
         &bytes,
         BoxKind::Crop,
@@ -549,11 +557,11 @@ fn unclosed_marked_content_spills_on_the_sheet() {
         .map(|p| values(&p.ink).iter().filter(|v| **v > 0).count())
         .unwrap_or(0);
     eprintln!(
-        "Ф9: пурпурных отсчётов соседки на листе — {magenta} (у страницы самой по себе соседки нет)"
+        "F9: magenta samples of the neighbour on the sheet: {magenta} (the page alone has no neighbour)"
     );
 }
 
-/// Лист с фоном под изолированной формой: пластины записать («наклейка»).
+/// A sheet with a background under an isolated form: record the plates ('sticker').
 #[test]
 fn background_under_an_isolated_form() {
     let bytes = pdf(
@@ -565,10 +573,12 @@ fn background_under_an_isolated_form() {
     let placed = own(&wide, BoxKind::Media).unwrap();
     let alone = own(&bytes, BoxKind::Crop).unwrap();
     let (count, most) = differ(&alone, &placed);
-    eprintln!("фон под формой: отличие от страницы без фона {count} отсчётов, до {most}");
+    eprintln!(
+        "background under a form: difference from the page without a background {count} samples, up to {most}"
+    );
 }
 
-/// Битый Flate в части массива — та же ошибка, что у интерпретатора на этой странице.
+/// A broken Flate in a part of the array: the same error as the interpreter gives on this page.
 #[test]
 fn broken_part_fails_like_the_interpreter() {
     let bytes = pdf(
@@ -595,7 +605,7 @@ fn broken_part_fails_like_the_interpreter() {
     assert_eq!(error.kind, expected.kind);
 }
 
-/// A5 «рендер»: страница со слоем `/OFF` — пластины формы равны источнику.
+/// A5 'render': a page with an `/OFF` layer: the form plates are equal to the source.
 #[test]
 fn layer_off_renders_as_the_page() {
     let bytes = pdf(
@@ -623,8 +633,9 @@ fn layer_off_renders_as_the_page() {
     }
 }
 
-/// Ж5 ревью диффа (A3): печатные аннотации с `/OC` — к выключенному слою (не видна) и
-/// к включённому; свой рендер формы равен странице, gs — число записать.
+/// Zh5 of the diff review (A3): printable annotations with `/OC`: to a switched-off layer (not
+/// visible) and to a switched-on one; the own render of the form equals the page, record the gs
+/// number.
 #[test]
 fn annotation_on_a_layer_off_renders_as_the_page() {
     let annot = |oc: u32, x: u32| {
@@ -658,12 +669,12 @@ fn annotation_on_a_layer_off_renders_as_the_page() {
             &gs(&temp.0, "aoc_s", &bytes, BoxKind::Crop),
             &gs(&temp.0, "aoc_t", &sheet, BoxKind::Media),
         );
-        eprintln!("gs, аннотация на выключенном слое: {count} отсчётов, до {most}");
+        eprintln!("gs, an annotation on a switched-off layer: {count} samples, up to {most}");
     }
 }
 
-/// Признак (`Composes`): ресурсы, `/BM` массивом, `/ca` аннотации; `annotations`
-/// выключает аннотации; один на документ — как свежий на страницу; ошибки.
+/// The feature (`Composes`): resources, `/BM` as an array, the annotation `/ca`; `annotations`
+/// switches the annotations off; one per document is the same as a fresh one per page; errors.
 #[test]
 fn composes_sign() {
     let page = |resources: &str, content: &[u8], annots: &str| {
@@ -690,7 +701,7 @@ fn composes_sign() {
     );
     assert!(sign(&array, true));
     let annot = page("", b"0 g 0 0 1 1 re f", "/Annots [7 0 R]");
-    assert!(sign(&annot, true), "/ca непечатной аннотации");
+    assert!(sign(&annot, true), "/ca of a non-printable annotation");
     assert!(!sign(&annot, false));
     let view_array = common::open(&pdf(
         "",
@@ -714,7 +725,7 @@ fn composes_sign() {
     ));
     assert!(
         !sign(&view_array, false),
-        "/BM массивом только в виде при annotations = false"
+        "/BM as an array only in the appearance with annotations = false"
     );
     let plain = page("", b"0 g 0 0 1 1 re f", "");
     assert!(!sign(&plain, true));
@@ -736,7 +747,7 @@ fn composes_sign() {
     ));
     assert!(!sign(&cmyk_group, true), "page group /CS /DeviceCMYK");
 
-    // Один `Composes` на документ — те же ответы, что свежий на каждую страницу.
+    // One `Composes` per document gives the same answers as a fresh one for each page.
     let many = flat(
         "1.7",
         &[
@@ -752,10 +763,10 @@ fn composes_sign() {
     for number in 1..=3 {
         let p = doc.page(number).unwrap().unwrap();
         let fresh = Composes::new(&doc, true).unwrap().page(&p).unwrap();
-        assert_eq!(shared.page(&p).unwrap(), fresh, "страница {number}");
+        assert_eq!(shared.page(&p).unwrap(), fresh, "page {number}");
     }
 
-    // Ошибки: предел `saves` у прогона — ошибка `page`; ошибка слоёв — ошибка `new`.
+    // Errors: the `saves` limit of the run is the `page` error; a layer error is the `new` error.
     let deep = page("", "q ".repeat(100_001).as_bytes(), "");
     let p = deep.page(1).unwrap().unwrap();
     match Composes::new(&deep, true).unwrap().page(&p) {
@@ -766,9 +777,9 @@ fn composes_sign() {
     assert!(Composes::new(&broken, true).is_err());
 }
 
-/// Насыщенный полупрозрачный цвет над бумагой в группе RGB: страница компонует с бумагой
-/// в RGB, а изолированная форма — в пространстве листа после перевода (нелинейность
-/// перевода RGB → CMYK). Записать: свой рендер и gs.
+/// A saturated semi-transparent colour over paper in an RGB group: the page composes with the paper
+/// in RGB, and an isolated form in the sheet space after the conversion (the non-linearity of the
+/// RGB → CMYK conversion). Record: the own render and gs.
 #[test]
 fn saturated_translucent_over_paper_is_recorded() {
     let bytes = pdf(
@@ -787,28 +798,28 @@ fn saturated_translucent_over_paper_is_recorded() {
         &own(&bytes, BoxKind::Crop).unwrap(),
         &own(&sheet, BoxKind::Media).unwrap(),
     );
-    eprintln!("RGB насыщенный над бумагой: свой {count} отсчётов, до {most}");
+    eprintln!("saturated RGB over paper: own {count} samples, up to {most}");
     if common::gs_ready("transfer::saturated_translucent_over_paper_is_recorded") {
         let temp = common::Temp::new("transfer-sat");
         let (count, most) = differ(
             &gs(&temp.0, "sat_s", &bytes, BoxKind::Crop),
             &gs(&temp.0, "sat_t", &sheet, BoxKind::Media),
         );
-        eprintln!("RGB насыщенный над бумагой: gs {count} отсчётов, до {most}");
+        eprintln!("saturated RGB over paper: gs {count} samples, up to {most}");
     }
 }
 
-/// Страница 1 источника копией `Transfer::pages` (бриф S1-35) в новом документе.
+/// Page 1 of the source copied by `Transfer::pages` (brief S1-35) into a new document.
 fn page_copy(src: &[u8]) -> Vec<u8> {
     let source = common::open(src);
     let mut target = Document::new(Version { major: 1, minor: 7 }, &Limits::default()).unwrap();
     Transfer::new(&source)
         .pages(&mut target, &[1], 1)
-        .expect("перенос страницы");
+        .expect("transfer of the page");
     target.save(&SaveOptions::default()).unwrap().bytes.to_vec()
 }
 
-/// Свой рендер страницы 1 при 36 dpi, печатные аннотации (как стенд S1-35, A6).
+/// The own render of page 1 at 36 dpi, printable annotations (as the S1-35 stand, A6).
 fn own36(bytes: &[u8]) -> Result<gsref::Rendered, Error> {
     let doc = common::open(bytes);
     let page = doc.page(1).unwrap().unwrap();
@@ -817,10 +828,11 @@ fn own36(bytes: &[u8]) -> Result<gsref::Rendered, Error> {
     ifpdf_render::render(&doc, &page, &options).map(|r| common::to_gsref(&r.plates))
 }
 
-/// Бриф S1-35, A2 «рендер» (решение 15): пластины своего рендера копии страницы `pages`
-/// равны пластинам источника — печатный `Link` без вида с `/Border [0 0 0]`, вид с
-/// состояниями и `NoView`. Виджет без `/AP` (свой `/FT /Tx`, без `/V` и `/Parent`, `/DA` в
-/// `/AcroForm`) движок не переносит (S1-63): его часть сверки пуста.
+/// Brief S1-35, A2 'render' (decision 15): the plates of the own render of the copied page `pages`
+/// are equal to the plates of the source: a printable `Link` without an appearance with `/Border [0
+/// 0 0]`, an appearance with states and `NoView`. A widget without `/AP` (its own `/FT /Tx`,
+/// without `/V` and `/Parent`, `/DA` in `/AcroForm`) is not transferred by the engine (S1-63): its
+/// part of the comparison is empty.
 #[test]
 fn page_copy_plates_equal_source() {
     let bytes = pdf(
@@ -863,8 +875,8 @@ fn page_copy_plates_equal_source() {
     let names = |r: &gsref::Rendered| r.plates.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&source), names(&out));
     assert_eq!(differ(&source, &out), (0, 0));
-    // Нарисован вид состояния `/On` (жёлтая), не `/Off` (голубая пуста); `NoView` с `Print`
-    // печатается (ISO 32000-1, табл. 165) — чёрная.
+    // The appearance of the state `/On` is drawn (yellow), not `/Off` (cyan is empty); `NoView`
+    // with `Print` is printed (ISO 32000-1, table 165): the black one.
     let ink = |r: &gsref::Rendered, name: &[u8]| {
         r.plates
             .iter()
@@ -876,8 +888,9 @@ fn page_copy_plates_equal_source() {
     assert!(ink(&source, b"Black") > 0);
 }
 
-/// Бриф S1-35, A2 «рендер» (решение 15, класс «отказ тот же»): печатный `Link` без вида с
-/// рамкой (`annotation_synth`) — у копии тот же `render.not_ready`, что у источника.
+/// Brief S1-35, A2 'render' (decision 15, class 'same failure'): a printable `Link` without an
+/// appearance with a border (`annotation_synth`): the copy has the same `render.not_ready` as the
+/// source.
 #[test]
 fn page_copy_not_ready_as_source() {
     let bytes = pdf(
@@ -896,7 +909,7 @@ fn page_copy_not_ready_as_source() {
     let missing = |result: Result<gsref::Rendered, Error>| match result {
         Err(Error::NotReady(missing)) => missing,
         Err(error) => panic!("{error}"),
-        Ok(_) => panic!("рисует"),
+        Ok(_) => panic!("draws"),
     };
     let source = missing(own36(&bytes));
     assert!(

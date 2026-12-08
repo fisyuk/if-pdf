@@ -1,11 +1,11 @@
-//! Colour keys of a run (brief S1-78-P3, п. 5, п. 9): `Options::overrides` and
+//! Colour keys of a run (brief S1-78-P3, item 5, item 9): `Options::overrides` and
 //! `Converter::set_kind`.
 //!
-//! Every test is the relation of the rule of a kind: an object of the kind gets the values
-//! of a run whose page-wide output profile, intent, `bpc` or black mode is the value of
-//! the kind, and an object of another kind (or of none) gets the values of the plain run.
-//! The three runs are three converters; the run with the keys paints the same colour space
-//! object under the kinds in turn, so a value kept from another kind would show.
+//! Every test is the relation of the rule of a kind: an object of the kind gets the values of a run
+//! whose page-wide output profile, intent, `bpc` or black mode is the value of the kind, and an
+//! object of another kind (or of none) gets the values of the plain run. The three runs are three
+//! converters; the run with the keys paints the same colour space object under the kinds in turn,
+//! so a value kept from another kind would show.
 
 mod common;
 
@@ -205,11 +205,10 @@ fn kind_bpc_and_keep_give_the_values_of_the_page_wide_run() {
     );
 }
 
-/// An own black mode (S1-54 Ч1б: `KeepCmyk::KOnly` keeps a colour of K alone on the K
-/// plate, by a correction of the paint colour and not by the link) follows the rule of a
-/// kind too: as the mode of a kind it gives the objects of the kind the values of the
-/// page-wide run with it, and a page-wide own mode does not reach the objects of a kind
-/// whose mode is `Off`.
+/// An own black mode (S1-54 Ch1b: `KeepCmyk::KOnly` keeps a colour of K alone on the K plate, by a
+/// correction of the paint colour and not by the link) follows the rule of a kind too: as the mode
+/// of a kind it gives the objects of the kind the values of the page-wide run with it, and a
+/// page-wide own mode does not reach the objects of a kind whose mode is `Off`.
 #[test]
 fn kind_own_black_mode_gives_the_values_of_the_page_wide_run() {
     let base = options(profiles(PSO, ISOCOATED));
@@ -321,9 +320,9 @@ fn proofed(profiles: Arc<Profiles>, proof: &'static [u8]) -> Options {
     })
 }
 
-/// A proof profile (п. 6) with no kind set: DeviceCMYK equal to the output profile is no
-/// longer the identity; a source byte-equal to the proof (DeviceRGB under an sRGB proof)
-/// and DeviceGray go as without the key.
+/// A proof profile (item 6) with no kind set: DeviceCMYK equal to the output profile is no longer
+/// the identity; a source byte-equal to the proof (DeviceRGB under an sRGB proof) and DeviceGray go
+/// as without the key.
 #[test]
 fn proof_changes_the_cmyk_identity_and_skips_its_own_source_and_gray() {
     let base = options(profiles(ISOCOATED, ISOCOATED));
@@ -344,9 +343,9 @@ fn proof_changes_the_cmyk_identity_and_skips_its_own_source_and_gray() {
     assert_eq!(run[4], plain_run[4], "DeviceGray");
 }
 
-/// The proof is one for every kind (п. 6): with a proof and the output profile of a kind,
-/// an object of the kind equals the proofed run whose output profile is that of the kind,
-/// and the others the proofed run with the page-wide output (`e_proof_vprof`).
+/// The proof is one for every kind (item 6): with a proof and the output profile of a kind, an
+/// object of the kind equals the proofed run whose output profile is that of the kind, and the
+/// others the proofed run with the page-wide output (`e_proof_vprof`).
 #[test]
 fn proof_with_a_kind_profile_is_the_proofed_run_with_that_output() {
     let base = proofed(profiles(ISOCOATED, ISOCOATED), SRGB);
@@ -369,7 +368,7 @@ fn proof_that_cannot_be_read_is_an_error() {
     assert!(matches!(with(&options, |_| ()), Err(Error::Profile(_))));
 }
 
-// ---- the device link (brief S1-78-P3, п. 7) ------------------------------------
+// ---- the device link (brief S1-78-P3, item 7) ------------------------------------
 
 fn link_bytes(name: &str) -> Vec<u8> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

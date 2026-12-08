@@ -1,20 +1,20 @@
-//! Запас пределов обводки (бриф S1-24, Р14: «сверяет умолчания с наибольшим на корпусе
-//! (выжимка Р16) и на синтетике при 600 dpi»), `pdf.gs_limit` на готовых страницах корпуса
-//! (A4) и время на страницу выжимки (A8, для справки). `#[ignore]`, release:
+//! The margin of the stroke limits (brief S1-24, R14: 'checks the defaults against the largest on
+//! the corpus (digest R16) and on synthetics at 600 dpi'), `pdf.gs_limit` on the ready pages of the
+//! corpus (A4) and the time per page of the digest (A8, for reference). `#[ignore]`, release:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test stroke_corpus -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! Списки — `corpus-private/s124/ready.tsv` и `corpus-private/s124/digest/list72.txt`
-//! основной копии (примеры `census` и `stroke_digest`).
+//! The lists are `corpus-private/s124/ready.tsv` and `corpus-private/s124/digest/list72.txt` of the
+//! main copy (the examples `census` and `stroke_digest`).
 //!
 //! Results (`differs-*.tsv`, `digest-contour.tsv`) go into `PDFE_STROKE_CORPUS_OUT`, else
-//! `<copy>/target/tmp/stroke_corpus` (`CARGO_TARGET_TMPDIR`, S1-82);
-//! `digest_contours_against_gs` reads `differs-digest.tsv` from the same folder. The
-//! output path goes to stderr, run with `-- --no-capture` to see it. `cargo clean` and
-//! removing the worktree erase `target/`: for long runs set `PDFE_STROKE_CORPUS_OUT`
-//! outside it. The former layout — `PDFE_STROKE_CORPUS_OUT=<main checkout>/corpus-private/s124`.
+//! `<copy>/target/tmp/stroke_corpus` (`CARGO_TARGET_TMPDIR`, S1-82); `digest_contours_against_gs`
+//! reads `differs-digest.tsv` from the same folder. The output path goes to stderr, run with `--
+//! --no-capture` to see it. `cargo clean` and removing the worktree erase `target/`: for long runs
+//! set `PDFE_STROKE_CORPUS_OUT` outside it. The former layout — `PDFE_STROKE_CORPUS_OUT=<main
+//! checkout>/corpus-private/s124`.
 
 #[path = "stroke/cases.rs"]
 #[allow(dead_code)]
@@ -31,7 +31,7 @@ use std::time::Instant;
 use common::*;
 use ifpdf_render::{Error, Limits, Spent, render};
 
-/// Наибольшее по каждому счёту и где оно.
+/// The largest of each count and where it is.
 #[derive(Default)]
 struct Max {
     rows: Vec<(&'static str, u64, String)>,
@@ -60,10 +60,10 @@ impl Max {
         }
     }
 
-    /// Таблица: наибольшее, предел, запас. Меньше 100× — объяснить в `result.md`.
+    /// The table: the largest, the limit, the margin. Under 100×: explain in `result.md`.
     fn report(&self, title: &str) {
         let l = Limits::default();
-        eprintln!("{title}: счёт\tнаибольшее\tпредел\tзапас\tгде");
+        eprintln!("{title}: count\tlargest\tlimit\tmargin\twhere");
         for (what, max, at) in &self.rows {
             let limit = match *what {
                 "stroke_segments" => Some(l.stroke_segments),
@@ -97,7 +97,7 @@ fn out_dir(test: &str) -> PathBuf {
 }
 
 fn main_copy() -> PathBuf {
-    gsref::cli::main_checkout().expect("основная копия")
+    gsref::cli::main_checkout().expect("the main copy")
 }
 
 #[test]
@@ -112,16 +112,16 @@ fn stroke_synthetic_spent_at_600() {
             Err(e) => eprintln!("{}: {}", case.name, e.code()),
         }
     }
-    max.report("синтетика обводки");
+    max.report("stroke synthetics");
 }
 
-/// Готовые страницы корпуса при 600 dpi: `Ok`, без `pdf.gs_limit`; наибольшие счёты.
-/// `NotReady` — только список: перепись не видит жалобы gs на поток профиля ICC (те же
-/// 5 страниц «не умеем» у стенда, `measurements.md` §7). Ещё список — отказ
-/// `Error::Limit { what: "memory" }` на странице без обводки (признака `stroke` в
-/// `ready.tsv` нет): плоскости страницы больше предела, отказ до выделения (принцип 7;
-/// решение координатора по повторному ревью, п. 1). Любой другой отказ и любой предел на
-/// странице с обводкой — падение.
+/// The ready pages of the corpus at 600 dpi: `Ok`, without `pdf.gs_limit`; the largest counts.
+/// `NotReady` is only a list: the census does not see the gs complaint about the ICC profile stream
+/// (the same 5 pages 'not supported' at the stand, `measurements.md` §7). One more list is the
+/// refusal `Error::Limit { what: "memory" }` on a page without a stroke (`ready.tsv` has no
+/// `stroke` flag): the planes of the page exceed the limit, a refusal before allocation (principle
+/// 7; the coordinator's decision on the repeated review, item 1). Any other refusal and any limit
+/// on a page with a stroke is a failure.
 #[test]
 #[ignore]
 fn stroke_ready_corpus_at_600() {
@@ -131,7 +131,8 @@ fn stroke_ready_corpus_at_600() {
         .lines()
         .map(|l| {
             let c: Vec<&str> = l.split('\t').collect();
-            // Метка — хеш файла и страница: имя файла корпуса в вывод не идёт.
+            // The label is a file hash and the page: the corpus file name does not go into the
+            // output.
             (
                 c[0].to_string(),
                 c[4].chars().take(12).collect(),
@@ -145,9 +146,9 @@ fn stroke_ready_corpus_at_600() {
     let unready = Mutex::new(Vec::new());
     let oversized = Mutex::new(Vec::new());
     let next = AtomicUsize::new(0);
-    // Два потока (решение Ильи 2026-11-29 о нагрузке): память страницы держит предел
-    // `memory` (4 ГиБ по умолчанию) — страница, чьим плоскостям при 600 dpi нужно больше,
-    // отказывает до выделения (в корпусе такая есть: 57,6 ГБ, без обводки).
+    // Two threads (Ilya's decision of 2026-11-29 about the load): the page memory is held by the
+    // `memory` limit (4 GiB by default); a page whose planes at 600 dpi need more is refused before
+    // allocation (the corpus has one: 57.6 GB, without a stroke).
     std::thread::scope(|scope| {
         for _ in 0..2 {
             scope.spawn(|| {
@@ -177,7 +178,7 @@ fn stroke_ready_corpus_at_600() {
                         }) if !stroked => oversized
                             .lock()
                             .unwrap()
-                            .push(format!("{name}: memory, нужно {need}, предел {limit}")),
+                            .push(format!("{name}: memory, needed {need}, limit {limit}")),
                         Err(e) => errors.lock().unwrap().push(format!("{name}: {}", e.code())),
                     }
                 }
@@ -186,7 +187,7 @@ fn stroke_ready_corpus_at_600() {
     });
     let unready = unready.into_inner().unwrap();
     eprintln!(
-        "корпус, 600 dpi: страниц {}, NotReady {}",
+        "corpus, 600 dpi: pages {}, NotReady {}",
         rows.len(),
         unready.len()
     );
@@ -194,7 +195,10 @@ fn stroke_ready_corpus_at_600() {
         eprintln!("  {line}");
     }
     let oversized = oversized.into_inner().unwrap();
-    eprintln!("без обводки за пределом memory: {}", oversized.len());
+    eprintln!(
+        "without a stroke beyond the memory limit: {}",
+        oversized.len()
+    );
     for line in &oversized {
         eprintln!("  {line}");
     }
@@ -203,8 +207,8 @@ fn stroke_ready_corpus_at_600() {
     max.into_inner().unwrap().report("корпус");
 }
 
-/// Выжимка обводок при 600 dpi в один поток: наибольшие счёты и время на страницу
-/// (медиана и наибольшее).
+/// The digest of strokes at 600 dpi in one thread: the largest counts and the time per page (the
+/// median and the largest).
 #[test]
 #[ignore]
 fn stroke_digest_at_600() {
@@ -234,7 +238,7 @@ fn stroke_digest_at_600() {
     times.sort_by(|a, b| a.0.total_cmp(&b.0));
     if let (Some(mid), Some(last)) = (times.get(times.len() / 2), times.last()) {
         eprintln!(
-            "выжимка, 600 dpi: страниц {}, медиана {:.3} с, наибольшее {:.3} с ({})",
+            "digest, 600 dpi: pages {}, median {:.3} s, largest {:.3} s ({})",
             times.len(),
             mid.0,
             last.0,
@@ -242,14 +246,14 @@ fn stroke_digest_at_600() {
         );
     }
     max.report("выжимка");
-    eprintln!("отказов {}: {}", errors.len(), errors.join("; "));
+    eprintln!("refusals {}: {}", errors.len(), errors.join("; "));
 }
 
-/// Счёт `Spent::stroke_gs_differs` (известные расхождения с gs: стандарт сильнее gs) у
-/// готовых страниц корпуса и у выжимки при 72 и 300 dpi — для разбора стенда A4:
-/// страница со счётом 0 должна совпасть с gs, со счётом больше 0 — «по стандарту».
-/// Results — `differs-ready.tsv` and `differs-digest.tsv` in the output folder (module
-/// doc; label `<sha256 файла, 12>-p<N>`, dpi, count), in four threads.
+/// The count `Spent::stroke_gs_differs` (known differences from gs: the standard wins over gs) for
+/// the ready pages of the corpus and for the digest at 72 and 300 dpi, for the analysis of the A4
+/// stand: a page with count 0 must match gs, one with count above 0 is 'by the standard'. Results —
+/// `differs-ready.tsv` and `differs-digest.tsv` in the output folder (module doc; label `<sha256 of
+/// file, 12>-p<N>`, dpi, count), in four threads.
 #[test]
 #[ignore]
 fn stroke_corpus_differs() {
@@ -316,16 +320,16 @@ fn stroke_corpus_differs() {
             }
         }
         std::fs::write(results.join(format!("differs-{kind}.tsv")), text).unwrap();
-        eprintln!("{kind}: страниц × dpi со счётом не 0 — {counted}");
+        eprintln!("{kind}: pages × dpi with a nonzero count: {counted}");
     }
 }
 
-/// Выжимка, страницы «по стандарту» (счёт `stroke_gs_differs` не 0, `differs-digest.tsv`
-/// of the output folder from [`stroke_corpus_differs`]): свой итог против gs на контуре
-/// кусков ([`contour::contour`], 72 dpi, `tiffsep`). Контур равносилен, только если
-/// свой итог контура равен своему итогу страницы (без обтравки, заливок `B`, `b`);
-/// иначе страница — «неравносилен». Result — `digest-contour.tsv` in the output folder;
-/// gs — один процесс разом, свой рендер — в четырёх потоках.
+/// The digest, pages 'by the standard' (count `stroke_gs_differs` not 0, `differs-digest.tsv` of
+/// the output folder from [`stroke_corpus_differs`]): the own result against gs on the contour of
+/// the pieces ([`contour::contour`], 72 dpi, `tiffsep`). The contour is equivalent only if the own
+/// result of the contour equals the own result of the page (without clip, fills `B`, `b`);
+/// otherwise the page is 'not equivalent'. Result — `digest-contour.tsv` in the output folder; gs
+/// is one process at a time, the own render in four threads.
 #[test]
 #[ignore]
 fn digest_contours_against_gs() {
@@ -335,7 +339,7 @@ fn digest_contours_against_gs() {
     let root = main_copy().join("corpus-private/s124");
     let results = out_dir("digest_contours_against_gs");
     let counts = std::fs::read_to_string(results.join("differs-digest.tsv"))
-        .expect("сначала stroke_corpus_differs");
+        .expect("stroke_corpus_differs first");
     let jobs: Vec<(String, u32)> = counts
         .lines()
         .filter(|l| !l.starts_with('#'))
@@ -380,7 +384,7 @@ fn digest_contours_against_gs() {
     }
     std::fs::write(results.join("digest-contour.tsv"), text).unwrap();
     eprintln!(
-        "выжимка «по стандарту» против gs на контуре, {} страниц × dpi: {tally:?}",
+        "digest 'by the standard' against gs on the contour, {} pages × dpi: {tally:?}",
         jobs.len()
     );
 }

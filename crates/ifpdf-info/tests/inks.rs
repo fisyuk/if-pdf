@@ -1,5 +1,5 @@
-//! A3 брифа S1-9, «Краски»: `kind`, `plates`, `painted`, `dropped`; на каждом случае
-//! `plates` и `dropped` равны `inks` интерпретатора, `painted` ⊆ `plates` ∪ `dropped`.
+//! A3 of brief S1-9, 'Inks': `kind`, `plates`, `painted`, `dropped`; in every case `plates` and
+//! `dropped` equal `inks` of the interpreter, `painted` ⊆ `plates` ∪ `dropped`.
 mod common;
 
 use common::*;
@@ -15,7 +15,7 @@ fn page1() -> Option<Pages> {
     Some(vec![[1, 1]])
 }
 
-/// Краска `Spot` вида `spot`: (plates, painted, dropped).
+/// Ink `Spot` of kind `spot`: (plates, painted, dropped).
 fn spot(bytes: &[u8]) -> Option<(Option<Pages>, Option<Pages>, Option<Pages>)> {
     check_plates(bytes);
     let data = data(bytes);
@@ -79,7 +79,7 @@ fn k5_two_separations_inherited_in_form() {
     check_plates(&bytes);
     let data = data(&bytes);
     for name in ["SpotA", "SpotB"] {
-        let found = ink(&data, InkKind::Spot, name).expect("краска");
+        let found = ink(&data, InkKind::Spot, name).expect("ink");
         assert_eq!(found.painted, page1(), "{name}");
     }
 }
@@ -100,9 +100,9 @@ fn spot_only_under_soft_mask_group() {
     assert_eq!(spot(&bytes), None);
 }
 
-/// Группа мягкой маски в виде печатной аннотации: маска важнее аннотации — контекст
-/// `smask`, плашка в группе не нарисована (Р3, Р5); вид ставит плашку `cs` и рисует в
-/// DeviceCMYK.
+/// A soft mask group in the appearance of a print annotation: the mask outweighs the annotation —
+/// context `smask`, the spot ink is not painted in the group (R3, R5); the appearance sets the spot
+/// ink with `cs` and paints in DeviceCMYK.
 #[test]
 fn soft_mask_in_annotation_appearance() {
     let mask = "/ExtGState <</G <</SMask <</S /Luminosity /G 102 0 R>>>>>>";
@@ -216,7 +216,7 @@ fn separation_all_comes_last() {
     .bytes();
     check_plates(&bytes);
     let data = data(&bytes);
-    let last = data.inks.last().expect("краски");
+    let last = data.inks.last().expect("inks");
     assert_eq!((last.kind, last.name.as_str()), (InkKind::All, "All"));
     assert_eq!(
         (last.plates.clone(), last.painted.clone()),
@@ -224,8 +224,8 @@ fn separation_all_comes_last() {
     );
 }
 
-/// Ц5а (а): `""`, `N`, `No`, `Non` — плашки своего имени по стандарту (§8.6.6.4); у gs —
-/// запасное (сцена 9). `None` — не краска.
+/// Ts5a (a): `""`, `N`, `No`, `Non` — spot inks of their own name by the standard (§8.6.6.4); in gs
+/// — the alternate (scene 9). `None` is not an ink.
 #[test]
 fn none_prefix_names_are_spots() {
     let resources = format!(
@@ -243,7 +243,7 @@ fn none_prefix_names_are_spots() {
     check_plates(&bytes);
     let report = report(&bytes);
     for name in ["", "N", "No", "Non"] {
-        let found = ink(&report.data, InkKind::Spot, name).expect("плашка (а)");
+        let found = ink(&report.data, InkKind::Spot, name).expect("spot ink (a)");
         assert_eq!(
             (found.plates.clone(), found.painted.clone()),
             (page1(), page1()),
@@ -269,11 +269,11 @@ fn nchannel_process_names_as_plates() {
     let report = report(&bytes);
     let (spots, ..) = interpreter_inks(&bytes, 1);
     for name in &spots {
-        let found = ink(&report.data, InkKind::Spot, name).expect("пластина");
+        let found = ink(&report.data, InkKind::Spot, name).expect("plate");
         assert_eq!(found.painted, page1());
     }
     // S1-50 C5b: a non-CMYK `/Process` keeps its names as spots; the `/Process` note of
-    // `pdf.gs_reading` is gone (brief Ц5б–Ц12, C5b).
+    // `pdf.gs_reading` is gone (brief Ts5b–Ts12, C5b).
     assert!(!codes(&report).iter().any(|code| code == "pdf.gs_reading"));
 }
 
@@ -326,7 +326,7 @@ fn spot_through_every_path() {
                 .bytes(),
         ),
         (
-            "встроенное изображение",
+            "inline image",
             Doc::one(
                 b"q 10 0 0 10 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /S ID \x80 EI Q",
                 "<</ColorSpace <</S 103 0 R>>>>",
@@ -335,7 +335,7 @@ fn spot_through_every_path() {
             .bytes(),
         ),
         (
-            "глиф Type 3 d0",
+            "Type 3 glyph d0",
             Doc::one(b"BT /T 10 Tf (a) Tj ET", "<</Font <</T 104 0 R>>>>")
                 .obj(103, sep("Spot").as_bytes())
                 .obj(104, b"<</Type /Font /Subtype /Type3 /FontBBox [0 0 10 10] /FontMatrix [0.1 0 0 0.1 0 0] /CharProcs <</a 105 0 R>> /Encoding <</Differences [97 /a]>> /FirstChar 97 /LastChar 97 /Widths [10] /Resources <</ColorSpace <</S 103 0 R>>>>>>")
@@ -343,7 +343,7 @@ fn spot_through_every_path() {
                 .bytes(),
         ),
         (
-            "три вложенные формы",
+            "three nested forms",
             Doc::one(b"/F1 Do", "<</XObject <</F1 104 0 R>>>>")
                 .obj(103, sep("Spot").as_bytes())
                 .obj(104, &form(b"/F2 Do", "<</XObject <</F2 105 0 R>>>>", ""))

@@ -1,6 +1,6 @@
-//! Текст и текст в кривые на пластинах своего рендера (бриф S1-27, Р19; A7): `text`
-//! против `text_outlined` при `Fill` — только «сдвиг края» (хинтинг TrueType в рендере);
-//! прочие режимы кривых — отношениями между пластинами.
+//! Text and text as curves on the plates of the own renderer (brief S1-27, R19; A7): `text` against
+//! `text_outlined` under `Fill` — only an 'edge shift' (TrueType hinting in the render); the other
+//! modes of curves — by relations between plates.
 mod common;
 
 use common::sfnt::fixture;
@@ -22,8 +22,8 @@ fn line() -> Line {
     }
 }
 
-/// Пластины страницы со строкой `pdfetest-sans.ttf` 40 pt в режиме `render_mode`
-/// текстом или кривыми; `after` — заливка всей страницы после строки (до `Q`).
+/// The plates of a page with a string of `pdfetest-sans.ttf` 40 pt in the mode `render_mode` as
+/// text or curves; `after` is a fill of the whole page after the string (before `Q`).
 fn page_with(render_mode: Render, outlined: bool, after: Option<Paint>) -> Vec<(String, Vec<u8>)> {
     let mut doc = new_doc();
     let mut draw = draw();
@@ -70,7 +70,7 @@ fn page_with(render_mode: Render, outlined: bool, after: Option<Paint>) -> Vec<(
         .iter()
         .map(|plane| {
             let Samples::U8(samples) = &plane.samples else {
-                panic!("не 8 бит");
+                panic!("not 8 bits");
             };
             (
                 String::from_utf8_lossy(plane.name.as_bytes()).into_owned(),
@@ -84,8 +84,8 @@ fn black(planes: &[(String, Vec<u8>)]) -> &[u8] {
     &planes.iter().find(|(name, _)| name == "Black").unwrap().1
 }
 
-/// Отличие `a` от `b`: число отличных отсчётов и наибольшее расстояние Чебышёва до
-/// отсчёта того же значения в другом растре (0 — равны).
+/// The difference of `a` from `b`: the number of differing samples and the greatest Chebyshev
+/// distance to a sample of the same value in the other raster (0 — equal).
 fn shift(a: &[u8], b: &[u8]) -> (usize, u32) {
     let (w, h) = (WIDTH as i64, HEIGHT as i64);
     let at = |x: i64, y: i64| (y * w + x) as usize;
@@ -124,14 +124,17 @@ fn outlined_fill_differs_from_text_by_edge_shift_only() {
     let ink = a.iter().filter(|v| **v != 0).count();
     let (differ, far) = shift(a, b);
     println!(
-        "text против text_outlined (Fill, 40 pt, 72 dpi): закрашено {ink}, отлично {differ} ({:.2} %), расстояние ≤ {far}",
+        "text against text_outlined (Fill, 40 pt, 72 dpi): painted {ink}, different {differ} ({:.2} %), distance ≤ {far}",
         100.0 * differ as f64 / ink as f64
     );
-    // Отличие — только у края: глифы текста растрирует FreeType (центр пикселя, хинтинг),
-    // кривые — заливка пути с правилом «любая часть пикселя», как у gs; на 72 dpi край
-    // кривых шире на 1–2 пикселя (замер — `result.md`).
+    // The difference is only at the edge: text glyphs are rasterized by FreeType (the pixel centre,
+    // hinting), curves are a path fill with the rule 'any part of the pixel', as in gs; at 72 dpi
+    // the edge of curves is wider by 1–2 pixels (measured — `result.md`).
     assert!(ink > 1000);
-    assert!(far <= 2, "отличие дальше 2 пикселей от края: {far}");
+    assert!(
+        far <= 2,
+        "difference farther than 2 pixels from the edge: {far}"
+    );
     let only_text = a
         .iter()
         .zip(b)
@@ -139,9 +142,9 @@ fn outlined_fill_differs_from_text_by_edge_shift_only() {
         .count();
     assert!(
         only_text * 20 < differ,
-        "кривые не покрывают текст: {only_text} из {differ}"
+        "curves do not cover the text: {only_text} of {differ}"
     );
-    // Прочие пластины пусты.
+    // The other plates are empty.
     for (name, plane) in shown.iter().chain(&outlined) {
         if name != "Black" {
             assert!(plane.iter().all(|v| *v == 0), "{name}");
@@ -154,7 +157,7 @@ fn outlined_modes_by_relations() {
     let fill = page_with(Render::Fill, true, None);
     let stroke = page_with(Render::Stroke, true, None);
     let both = page_with(Render::FillStroke, true, None);
-    // `FillStroke` одной краской = объединение заливки и обводки.
+    // `FillStroke` with one colourant = the union of the fill and the stroke.
     let union: Vec<u8> = black(&fill)
         .iter()
         .zip(black(&stroke))
@@ -162,16 +165,17 @@ fn outlined_modes_by_relations() {
         .collect();
     assert_eq!(black(&both), union.as_slice());
     assert_ne!(black(&stroke), black(&fill));
-    // `Clip`: кривые, затем заливка всей страницы той же краской = заливка кривых.
+    // `Clip`: curves, then a fill of the whole page with the same colourant = a fill of the curves.
     let clip = page_with(Render::Clip, true, Some(Paint::Cmyk([0.0, 0.0, 0.0, 1.0])));
     assert_eq!(black(&clip), black(&fill));
-    // `Invisible`: ничего.
+    // `Invisible`: nothing.
     let invisible = page_with(Render::Invisible, true, None);
     assert!(black(&invisible).iter().all(|v| *v == 0));
-    // Текстом: `Tr 7` и заливка = `Tr 0`; `Tr 3` — ничего.
+    // As text: `Tr 7` and a fill = `Tr 0`; `Tr 3` — nothing.
     let text_fill = page_with(Render::Fill, false, None);
     let text_clip = page_with(Render::Clip, false, Some(Paint::Cmyk([0.0, 0.0, 0.0, 1.0])));
-    // Отсечение глифами — по контурам, заливка — растром FreeType: отличие у края.
+    // Clipping by glyphs — by outlines, the fill — by the FreeType raster: a difference at the
+    // edge.
     assert!(shift(black(&text_clip), black(&text_fill)).1 <= 1);
     let text_invisible = page_with(Render::Invisible, false, None);
     assert!(black(&text_invisible).iter().all(|v| *v == 0));

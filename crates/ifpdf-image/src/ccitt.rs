@@ -1,15 +1,15 @@
-//! CCITT (`research/24` §6.4; бриф S1-17, Р12): `hayro-ccitt` с `strict: true` (как gs
-//! при `/DamagedRowsBeforeError 0`) и правила gs в обёртке.
+//! CCITT (`research/24` §6.4; brief S1-17, R12): `hayro-ccitt` with `strict: true` (as gs at
+//! `/DamagedRowsBeforeError 0`) and the gs rules in a wrapper.
 
 use hayro_ccitt::{DecodeSettings, Decoder, DecoderContext, EncodingMode};
 
 use crate::{Error, Notes, not_ready};
 
-/// `/DecodeParms` CCITT; умолчания gs (§6.4).
+/// CCITT `/DecodeParms`; gs defaults (§6.4).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Params {
     pub k: i64,
-    /// Только из `/DecodeParms`, 1728 по умолчанию (K19).
+    /// Only from `/DecodeParms`, 1728 by default (K19).
     pub columns: u32,
     pub rows: u32,
     pub end_of_line: bool,
@@ -35,18 +35,19 @@ impl Default for Params {
 }
 
 impl Params {
-    /// Байт на строку выхода.
+    /// Bytes per output row.
     pub fn row_bytes(&self) -> usize {
         (self.columns as usize).div_ceil(8)
     }
 
-    /// Оценка памяти декодера: строка выхода и два списка перемен по 4 байта на столбец.
+    /// The decoder's memory estimate: the output row and two lists of changes of 4 bytes per
+    /// column.
     pub fn memory(&self) -> u64 {
         self.row_bytes() as u64 + 8 * u64::from(self.columns) + 8
     }
 }
 
-/// Строки по ⌈Columns/8⌉ байт одним потоком.
+/// Rows of ⌈Columns/8⌉ bytes in one stream.
 struct Rows {
     out: Vec<u8>,
     row: Vec<u8>,
@@ -56,7 +57,7 @@ struct Rows {
 
 impl Decoder for Rows {
     fn push_row(&mut self, changes: &[u32]) {
-        // Строка начинается белой; цвет меняется на каждой позиции.
+        // A row starts white; the colour changes at each position.
         let white = if self.black_is_1 { 0x00 } else { 0xFF };
         self.row.fill(white);
         let mut black = false;
@@ -82,8 +83,8 @@ impl Decoder for Rows {
     }
 }
 
-/// Данные начинаются с EOL: не меньше 11 нулевых битов, затем 1 (T.4 §4.1.2; нули
-/// сверх 11 — заполнение).
+/// The data begin with an EOL: at least 11 zero bits, then a 1 (T.4 §4.1.2; zeros beyond 11 are
+/// fill).
 fn starts_with_eol(data: &[u8]) -> bool {
     let mut zeros = 0usize;
     for byte in data {
@@ -97,8 +98,8 @@ fn starts_with_eol(data: &[u8]) -> bool {
     false
 }
 
-/// Разжатие: не больше `rows` строк. Ошибка кода — Г, строки до неё отданы (K20);
-/// при `/DamagedRowsBeforeError` > 0, `/EndOfLine true` и K ≥ 0 gs чинит строку — R7+.
+/// Decompression: no more than `rows` rows. A code error — G, the rows before it are delivered
+/// (K20); with `/DamagedRowsBeforeError` > 0, `/EndOfLine true` and K ≥ 0 gs repairs the row — R7+.
 pub(crate) fn decode(
     data: &[u8],
     params: &Params,
@@ -110,18 +111,17 @@ pub(crate) fn decode(
     }
     let eol = starts_with_eol(data);
     if params.end_of_line && !eol {
-        // K16: при /EndOfLine true EOL обязателен перед каждой строкой, и gs не
-        // рисует ничего.
+        // K16: with /EndOfLine true an EOL is mandatory before each row, and gs draws nothing.
         notes.repair("CCITT: /EndOfLine true without EOL before row 0: nothing (K16)");
         return Ok(Vec::new());
     }
     if params.byte_align && !params.end_of_line && params.k >= 0 && eol {
-        // gs выравнивает вход после каждой строки, hayro-ccitt при EOL — нет (М6).
+        // gs aligns the input after each row, hayro-ccitt does not at an EOL (M6).
         return Err(not_ready(
             "CCITT: /EncodedByteAlign with EOL without /EndOfLine",
         ));
     }
-    // `/Rows` действует только при `/EndOfBlock false` (K21); конец блока gs ищет всегда.
+    // `/Rows` acts only with `/EndOfBlock false` (K21); gs always looks for the end of the block.
     let rows = if !params.end_of_block && params.rows > 0 {
         params.rows.min(rows)
     } else {

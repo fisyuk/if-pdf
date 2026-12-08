@@ -1,4 +1,4 @@
-//! A5, A6 (бриф S1-17): устойчивость и бомбы. Итог — `Ok` или `Err`, без паники.
+//! A5, A6 (brief S1-17): robustness and bombs. The result is `Ok` or `Err`, no panic.
 
 use super::{XorShift, fixture_files};
 use crate::{ErrorKind, Limits, Options, decode, jp2h, read_header};
@@ -57,8 +57,8 @@ fn every_prefix_is_ok_or_err() {
     for len in 0..data.len() {
         let strict = decode(&data[..len], &small(), &Options::default());
         if len + 2 < data.len() {
-            // Строгий режим: оборванный поток — ошибка, частичного выхода нет (М4).
-            assert!(strict.is_err(), "длина {len}");
+            // Strict mode: a truncated stream is an error, there is no partial output (M4).
+            assert!(strict.is_err(), "length {len}");
         }
         let _ = decode(
             &data[..len],
@@ -78,13 +78,13 @@ fn random_bytes_are_malformed() {
         let mut data: Vec<u8> = (0..len).map(|_| (rng.next() >> 56) as u8).collect();
         let error = decode(&data, &small(), &Options::default()).unwrap_err();
         assert_eq!(error.kind, ErrorKind::Malformed, "{error}");
-        // С сигнатурой JP2 — тоже не паника.
+        // With a JP2 signature, not a panic either.
         data.splice(0..0, jp2h::SIGNATURE);
         let _ = decode(&data, &small(), &Options::default());
     }
 }
 
-/// Кодовый поток `gray8_raw.j2k` с подменёнными полями SIZ (T.800, A.5.1).
+/// The `gray8_raw.j2k` codestream with substituted SIZ fields (T.800, A.5.1).
 fn with_siz(width: u32, height: u32, tile: (u32, u32), components: u16) -> Vec<u8> {
     let base = fixture("gray8_raw.j2k");
     assert_eq!(&base[..4], &[0xFF, 0x4F, 0xFF, 0x51]);
@@ -172,7 +172,7 @@ fn output_limit_counts_palette_columns() {
     let header = read_header(&data, &Limits::default()).unwrap();
     let plane = 20 * 10 * 4u64;
     assert_eq!(header.components.len(), 1);
-    // Сырые индексы: одна плоскость; с палитрой — ещё 4 столбца.
+    // Raw indices: one plane; with a palette, 4 more columns.
     let raw = Options {
         raw_palette: true,
         strict: true,

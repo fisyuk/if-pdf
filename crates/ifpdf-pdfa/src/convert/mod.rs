@@ -1,17 +1,17 @@
-//! Conversion to PDF/A level B (S1-60 design, Principle (д)–(з), "API", П4а; S1-60-P3b D3).
+//! Conversion to PDF/A level B (S1-60 design, Principle (d)–(z), "API", P4a; S1-60-P3b D3).
 //!
-//! [`convert`] edits the document in memory and never writes a claim: R0 checks the input
-//! by the target part, the plan refuses before any edit, then the steps run, each in its
-//! own `Document::batch`, and R1 checks the result. [`write`](crate::write) writes the
-//! file, with the claim when R1 allows it.
+//! [`convert`] edits the document in memory and never writes a claim: R0 checks the input by the
+//! target part, the plan refuses before any edit, then the steps run, each in its own
+//! `Document::batch`, and R1 checks the result. [`write`](crate::write) writes the file, with the
+//! claim when R1 allows it.
 //!
-//! Steps of this landing: the earlier `pdfaid` is dropped, the XMP packet is written anew
-//! from its model (T105; a packet from `/Info` when there is none; part 1 brings `/Info` and
-//! XMP together, S1-60 Т18), the `date` field, the other `Fix` steps (embedded files, key
-//! edits of one object, LZW streams, actions of unknown type, part 1 `CIDSet`, one profile
-//! stream, optional content), the fields `output_intent` and `device_defaults`, and last
-//! the rewrite by value of live objects with byte violations. Removals and the fields of
-//! neighbours are class `Cannot` until their landing.
+//! Steps of this landing: the earlier `pdfaid` is dropped, the XMP packet is written anew from its
+//! model (T105; a packet from `/Info` when there is none; part 1 brings `/Info` and XMP together,
+//! S1-60 T18), the `date` field, the other `Fix` steps (embedded files, key edits of one object,
+//! LZW streams, actions of unknown type, part 1 `CIDSet`, one profile stream, optional content),
+//! the fields `output_intent` and `device_defaults`, and last the rewrite by value of live objects
+//! with byte violations. Removals and the fields of neighbours are class `Cannot` until their
+//! landing.
 mod actions;
 mod annotations;
 mod cidset;
@@ -281,7 +281,7 @@ pub fn convert(
         .iter()
         .any(|claim| claims_target(part, claim.part));
     if before.verdict == Verdict::Conforms && claimed {
-        // A signed input is refused also when there is nothing to change (S1-60 Т16).
+        // A signed input is refused also when there is nothing to change (S1-60 T16).
         plan::signed(doc)?;
         return Ok(Converted {
             part,
@@ -318,8 +318,8 @@ pub fn convert(
             });
         }
     }
-    // 4. Fields of neighbour tasks: flattening first, embedding last (S1-60 design,
-    // Principle (з) step 4).
+    // 4. Fields of neighbour tasks: flattening first, embedding last (S1-60 design, Principle (z)
+    //    step 4).
     if plan.flatten
         && let Some(flatten) = &target.flatten
     {
@@ -513,7 +513,7 @@ pub fn convert(
             });
         }
     }
-    // Actions of a type ISO 32000-1 does not define (Т23): on every converted file.
+    // Actions of a type ISO 32000-1 does not define (T23): on every converted file.
     let pages: Vec<_> = (1..=doc.page_count())
         .filter_map(|number| doc.page(number)?.ok()?.id())
         .collect();

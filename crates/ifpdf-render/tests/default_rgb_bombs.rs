@@ -1,12 +1,12 @@
-//! A6 S1-34 (бриф): бомбы `/DefaultRGB`. `#[ignore]`, release, по одному:
+//! A6 S1-34 (brief): `/DefaultRGB` bombs. `#[ignore]`, release, one at a time:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test default_rgb_bombs -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! Счётный распределитель и формула пика — как `shading_bombs.rs` (S1-28 A5): у `Ok` пик
-//! не больше K × (`Spent::memory` + `content.memory` + `content.decoded`) + C, у отказа —
-//! K × (`content.memory` + `content.decoded`) + C; пик меньше 1 ГиБ — заменитель RSS.
+//! The counting allocator and the peak formula — as `shading_bombs.rs` (S1-28 A5): for `Ok` the
+//! peak is at most K × (`Spent::memory` + `content.memory` + `content.decoded`) + C, for a refusal
+//! — K × (`content.memory` + `content.decoded`) + C; a peak below 1 GiB is an RSS substitute.
 #![allow(unsafe_code)]
 
 mod common;
@@ -19,10 +19,10 @@ use common::*;
 use ifpdf_model::{Bytes, Document, ErrorKind, Limits};
 use ifpdf_render::{Error, Options, Rendered, Spent, render_measured};
 
-/// Множитель и запас формулы пика (A5 S1-20, S1-28).
+/// The multiplier and the margin of the peak formula (A5 S1-20, S1-28).
 const K: u64 = 3;
 const C: u64 = 16 << 20;
-/// Заменитель RSS: пик счётного распределителя меньше 1 ГиБ (бриф S1-28 A5).
+/// An RSS substitute: the counting allocator's peak below 1 GiB (brief S1-28 A5).
 const GIB: u64 = 1 << 30;
 
 struct Counting;
@@ -35,10 +35,10 @@ fn grow(size: usize) {
     PEAK.fetch_max(now, Ordering::Relaxed);
 }
 
-// SAFETY: каждый вызов передаётся системному распределителю как есть; счётчики — атомарные.
+// SAFETY: each call is passed to the system allocator as is; the counters are atomic.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -47,7 +47,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc_zeroed(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -56,13 +56,13 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` выделен этим же распределителем с этим `layout`.
+        // SAFETY: `ptr` was allocated by this same allocator with this `layout`.
         unsafe { System.dealloc(ptr, layout) };
         CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        // SAFETY: `ptr` и `layout` — от этого распределителя; новый размер не 0.
+        // SAFETY: `ptr` and `layout` are from this allocator; the new size is not 0.
         let p = unsafe { System.realloc(ptr, layout, new_size) };
         if !p.is_null() {
             grow(new_size);
@@ -75,14 +75,14 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// Бомбы — по одной: счётчик пика общий.
+/// Bombs — one at a time: the peak counter is shared.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 struct Run {
     result: Result<Rendered, Error>,
     spent: Spent,
     content: ifpdf_content::Spent,
-    /// Пик сверх памяти до рендера, байт.
+    /// The peak above the memory before the render, bytes.
     peak: u64,
 }
 
@@ -101,7 +101,7 @@ fn run(bytes: &[u8], options: &Options) -> Run {
     }
 }
 
-/// Код итога: `Ok` или код ошибки.
+/// The outcome code: `Ok` or an error code.
 fn outcome(run: &Run) -> String {
     match &run.result {
         Ok(_) => "Ok".into(),
@@ -109,7 +109,7 @@ fn outcome(run: &Run) -> String {
     }
 }
 
-/// Итог с текстом ошибки — для вывода.
+/// The outcome with the error text — for the output.
 fn told(run: &Run) -> String {
     match &run.result {
         Ok(_) => "Ok".into(),
@@ -117,7 +117,7 @@ fn told(run: &Run) -> String {
     }
 }
 
-/// Хеш пластин у `Ok`.
+/// The plate hash of an `Ok`.
 fn hash(run: &Run) -> Option<String> {
     run.result
         .as_ref()
@@ -125,7 +125,8 @@ fn hash(run: &Run) -> Option<String> {
         .map(|r| plates_hash(&to_gsref(&r.plates)))
 }
 
-/// Пик в формуле и меньше 1 ГиБ: с плоскостями — у `Ok`, без них — у отказа.
+/// The peak within the formula and below 1 GiB: with planes — for an `Ok`, without them — for a
+/// refusal.
 fn check_peak(name: &str, run: &Run) {
     let content = run.content.memory as u64 + run.content.decoded as u64;
     let bound = if run.result.is_ok() {
@@ -134,8 +135,7 @@ fn check_peak(name: &str, run: &Run) {
         K * content + C
     };
     eprintln!(
-        "{name}: {}; пик {} КиБ, оценка рендера {} КиБ, интерпретатор {} КиБ, граница {} КиБ, \
-         function_ops {}",
+        "{name}: {}; peak {} KiB, render estimate {} KiB, interpreter {} KiB, bound {} KiB, function_ops {}",
         told(run),
         run.peak >> 10,
         run.spent.memory >> 10,
@@ -143,21 +143,22 @@ fn check_peak(name: &str, run: &Run) {
         bound >> 10,
         run.spent.color.function_ops
     );
-    assert!(run.peak <= bound, "{name}: пик {} > {bound}", run.peak);
-    assert!(run.peak < GIB, "{name}: пик {} ≥ 1 ГиБ", run.peak);
+    assert!(run.peak <= bound, "{name}: peak {} > {bound}", run.peak);
+    assert!(run.peak < GIB, "{name}: peak {} ≥ 1 GiB", run.peak);
 }
 
-/// Итог — `Ok` или предел (`render.limit` рендера или `Limit` модели и интерпретатора).
+/// The outcome is `Ok` or a limit (the render's `render.limit` or the model's and the interpreter's
+/// `Limit`).
 fn ok_or_limit(name: &str, run: &Run) {
     match &run.result {
         Ok(_) | Err(Error::Limit { .. }) => {}
         Err(Error::Pdf(e)) if e.kind == ErrorKind::Limit => {}
-        Err(e) => panic!("{name}: ждали Ok или Limit, вышло {e}"),
+        Err(e) => panic!("{name}: expected Ok or Limit, got {e}"),
     }
 }
 
-/// `n` заливок 1 × 1 pt разными цветами: `rg` (`twin` — `/X cs … scn`) на странице
-/// 100 × 100 pt.
+/// `n` fills of 1 × 1 pt with different colours: `rg` (`twin` — `/X cs … scn`) on a 100 × 100 pt
+/// page.
 fn fills(n: usize, twin: bool) -> String {
     let mut out = String::new();
     for k in 0..n {
@@ -178,7 +179,7 @@ fn fills(n: usize, twin: bool) -> String {
     out
 }
 
-/// Страница: `/DefaultRGB` (или `/X` у двойника) — объект 5, прочие объекты с 6.
+/// The page: `/DefaultRGB` (or `/X` in the twin) is object 5, the other objects from 6.
 fn page(content: &str, twin: bool, objects: Vec<Vec<u8>>) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 100 100", content);
     let key = if twin { "X" } else { "DefaultRGB" };
@@ -187,11 +188,11 @@ fn page(content: &str, twin: bool, objects: Vec<Vec<u8>>) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// A6, строка 1: `/DefaultRGB` = DeviceN на 3 краски с функцией типа 4 на 1 000
-/// операций (`add add`, 497 × `dup pop`, `abs`, `dup dup dup`), 10 000 `rg` разными
-/// цветами. Итог — `Ok` или `Limit`; пик в формуле; работа функции считается в
-/// `function_ops` — столько же, сколько у двойника `/X cs … scn` с тем же DeviceN, и
-/// рендер тот же.
+/// A6, row 1: `/DefaultRGB` = a DeviceN of 3 colourants with a type 4 function of 1,000 operations
+/// (`add add`, 497 × `dup pop`, `abs`, `dup dup dup`), 10,000 `rg` with different colours. The
+/// outcome is `Ok` or `Limit`; the peak within the formula; the function's work is counted in
+/// `function_ops` — as much as for the twin `/X cs … scn` with the same DeviceN, and the render is
+/// the same.
 #[test]
 #[ignore]
 fn device_n_calculator_default() {
@@ -212,23 +213,23 @@ fn device_n_calculator_default() {
     let start = std::time::Instant::now();
     let bomb = run(&page(&fills(10_000, false), false, objects()), &options);
     let t_bomb = start.elapsed();
-    check_peak("DeviceN, тип 4 на 1 000 операций, 10 000 rg", &bomb);
-    ok_or_limit("DeviceN, тип 4", &bomb);
+    check_peak("DeviceN, type 4 of 1 000 operations, 10 000 rg", &bomb);
+    ok_or_limit("DeviceN, type 4", &bomb);
     let twin = run(&page(&fills(10_000, true), true, objects()), &options);
     check_peak("двойник /X cs … scn", &twin);
-    eprintln!("время: {t_bomb:?}");
+    eprintln!("time: {t_bomb:?}");
     assert_eq!(outcome(&bomb), outcome(&twin));
-    assert_eq!(hash(&bomb), hash(&twin), "рендер — как у двойника");
+    assert_eq!(hash(&bomb), hash(&twin), "the render — as the twin's");
     assert_eq!(
         bomb.spent.color.function_ops, twin.spent.color.function_ops,
-        "работа функции — как у двойника"
+        "the function work — as the twin's"
     );
 }
 
-/// A6, строка 2: `/DefaultRGB` = DeviceN на 3 краски с запасным DeviceRGB (функция —
-/// тождество): внутри пространства по умолчанию замены нет — без рекурсии, итог по Р10
-/// (как у двойника `/X cs … scn`). Ещё — запасное DeviceN ссылается на само
-/// пространство (`5 0 R`): без переполнения стека, итог — любой, кроме паники.
+/// A6, row 2: `/DefaultRGB` = a DeviceN of 3 colourants with the alternate DeviceRGB (the function
+/// is the identity): inside the default space there is no replacement — no recursion, the outcome
+/// by R10 (as for the twin `/X cs … scn`). Also — a DeviceN alternate referring to the space itself
+/// (`5 0 R`): no stack overflow, any outcome except a panic.
 #[test]
 #[ignore]
 fn device_n_with_rgb_alternate() {
@@ -247,19 +248,19 @@ fn device_n_with_rgb_alternate() {
         &page(&fills(10_000, false), false, objects("/DeviceRGB")),
         &options,
     );
-    check_peak("DeviceN с запасным DeviceRGB", &bomb);
+    check_peak("DeviceN with an alternate DeviceRGB", &bomb);
     let twin = run(
         &page(&fills(10_000, true), true, objects("/DeviceRGB")),
         &options,
     );
     check_peak("двойник /X cs … scn", &twin);
     assert_eq!(outcome(&bomb), "Ok");
-    assert_eq!(hash(&bomb), hash(&twin), "итог по Р10 — как у двойника");
+    assert_eq!(hash(&bomb), hash(&twin), "the R10 total — as the twin's");
     let cycle = run(&page(&fills(100, false), false, objects("5 0 R")), &options);
-    check_peak("DeviceN с запасным — самим собой", &cycle);
+    check_peak("DeviceN with an alternate — itself", &cycle);
 }
 
-/// Цепочка ссылок `/DefaultRGB 5 0 R` → `6 0 R` → … длиной `length`; в конце —
+/// A chain of references `/DefaultRGB 5 0 R` → `6 0 R` → … of length `length`; at the end —
 /// `/DeviceRGB`.
 fn chain(length: usize) -> Vec<u8> {
     let mut objects: Vec<Vec<u8>> = (0..length - 1)
@@ -269,10 +270,9 @@ fn chain(length: usize) -> Vec<u8> {
     page("1 0 0 rg 0 0 10 10 re f", false, objects)
 }
 
-/// A6, строка 3: `/DefaultRGB` по цепочке ссылок длиной 10⁵ — `Limit` или `Err`, без
-/// переполнения стека. 10⁵ ссылок — больше предела записей xref (`Limits::entries`,
-/// 10⁵): документ не открывается (`Limit`); цепочка из 99 990 ссылок открывается, итог
-/// рендера — `Limit` или `Err`.
+/// A6, row 3: `/DefaultRGB` through a chain of 10⁵ references — `Limit` or `Err`, no stack
+/// overflow. 10⁵ references exceed the xref entry limit (`Limits::entries`, 10⁵): the document does
+/// not open (`Limit`); a chain of 99,990 references opens, the render outcome is `Limit` or `Err`.
 #[test]
 #[ignore]
 fn default_by_long_reference_chain() {
@@ -280,7 +280,7 @@ fn default_by_long_reference_chain() {
     let long = Document::open(Bytes::from(chain(100_000)), &Limits::default());
     match long {
         Err(e) => {
-            eprintln!("цепочка 10⁵: открытие — {}", e.kind.code());
+            eprintln!("chain of 10⁵: opening — {}", e.kind.code());
             assert!(
                 e.kind == ErrorKind::Limit || e.kind == ErrorKind::Malformed,
                 "{e:?}"
@@ -289,16 +289,16 @@ fn default_by_long_reference_chain() {
         Ok(doc) => {
             let page = doc.page(1).unwrap().unwrap();
             let (result, _, _) = render_measured(&doc, &page, &Options::new(72));
-            eprintln!("цепочка 10⁵: {:?}", result.as_ref().map(|_| ()));
-            assert!(result.is_err(), "цепочка 10⁵ нарисовалась");
+            eprintln!("chain of 10⁵: {:?}", result.as_ref().map(|_| ()));
+            assert!(result.is_err(), "the chain of 10⁵ was drawn");
         }
     }
     let r = run(&chain(99_990), &Options::new(72));
-    check_peak("цепочка 99 990", &r);
-    assert!(r.result.is_err(), "цепочка 99 990 нарисовалась");
+    check_peak("chain of 99 990", &r);
+    assert!(r.result.is_err(), "the chain of 99 990 was drawn");
 }
 
-/// Форма 5 вызывает себя; у каждого уровня свой `/DefaultRGB` (`own`) или нет.
+/// Form 5 calls itself; each level has its own `/DefaultRGB` (`own`) or not.
 fn recursive_form(own: bool) -> Vec<u8> {
     let default = if own {
         "/ColorSpace << /DefaultRGB 6 0 R >>"
@@ -324,8 +324,8 @@ fn recursive_form(own: bool) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Цепочка из `depth` форм 5…; у формы k — свой `/DefaultRGB` (объект-массив
-/// `[/ICCBased P]`, общий профиль sRGB) или нет; последняя рисует.
+/// A chain of `depth` forms 5…; form k has its own `/DefaultRGB` (an array object `[/ICCBased P]`,
+/// the shared sRGB profile) or not; the last one draws.
 fn form_chain(depth: usize, own: bool) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 100 100", "/F Do");
     pdf.resources = "/XObject << /F 5 0 R >>".into();
@@ -359,13 +359,12 @@ fn form_chain(depth: usize, own: bool) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// A6, строка 4: форма, рекурсивно вызывающая себя, со своим `/DefaultRGB` на каждом
-/// уровне — прежнее правило, как у формы без `/DefaultRGB`: самовызов ловит не предел
-/// вложенности, а распознавание цикла — без «черновика» отказ переписью («Илья:
-/// gs_repair» — gs чинит рекурсию), в «черновике» цикл пропускается, `Ok`. Предел
-/// вложенности — цепочка из 1 025 разных форм со своим `/DefaultRGB` (ICCBased) у каждой:
-/// `Limit` при пределе `depth` по умолчанию, а с пределом вдвое выше — `Ok`, как у
-/// цепочки без `/DefaultRGB`.
+/// A6, row 4: a form that recursively calls itself, with its own `/DefaultRGB` at each level — the
+/// old rule, as for a form without `/DefaultRGB`: the self-call is caught not by the nesting limit
+/// but by cycle recognition — without 'draft' a census refusal ('Ilya: gs_repair' — gs repairs the
+/// recursion), in 'draft' the cycle is skipped, `Ok`. The nesting limit — a chain of 1,025
+/// different forms with its own `/DefaultRGB` (ICCBased) each: `Limit` at the default `depth`
+/// limit, and with a limit twice as high — `Ok`, as for a chain without `/DefaultRGB`.
 #[test]
 #[ignore]
 fn recursive_form_with_own_default() {
@@ -375,23 +374,27 @@ fn recursive_form_with_own_default() {
     check_peak("форма вызывает себя, свой /DefaultRGB", &own);
     let plain = run(&recursive_form(false), &options);
     check_peak("форма вызывает себя, без /DefaultRGB", &plain);
-    assert_eq!(told(&own), told(&plain), "отказ — как без /DefaultRGB");
+    assert_eq!(
+        told(&own),
+        told(&plain),
+        "a refusal — as without /DefaultRGB"
+    );
     let mut draft = options.clone();
     draft.draft = true;
     let own = run(&recursive_form(true), &draft);
     check_peak("черновик: форма вызывает себя, свой /DefaultRGB", &own);
     let plain = run(&recursive_form(false), &draft);
     check_peak("черновик: форма вызывает себя, без /DefaultRGB", &plain);
-    assert_eq!(told(&own), told(&plain), "черновик — как без /DefaultRGB");
+    assert_eq!(told(&own), told(&plain), "'draft' — as without /DefaultRGB");
 
     const DEPTH: usize = 1_025;
-    assert!(options.content.depth < DEPTH, "предел по умолчанию");
+    assert!(options.content.depth < DEPTH, "default limit");
     let deep = run(&form_chain(DEPTH, true), &options);
     check_peak("1 025 форм со своим /DefaultRGB", &deep);
     match &deep.result {
         Err(Error::Pdf(e)) => assert_eq!(e.kind, ErrorKind::Limit, "{e}"),
-        Err(e) => panic!("ждали Limit, вышло {e}"),
-        Ok(_) => panic!("ждали Limit, вышло Ok"),
+        Err(e) => panic!("expected Limit, got {e}"),
+        Ok(_) => panic!("expected Limit, got Ok"),
     }
     let mut wide = options.clone();
     wide.content.depth = 2 * DEPTH;
@@ -402,9 +405,9 @@ fn recursive_form_with_own_default() {
     assert_eq!(outcome(&deeper_plain), "Ok");
 }
 
-/// Цепочка из `depth` форм 7…: у каждой свои `/Resources` без `/DefaultRGB`; во
-/// внутренней — `n` раз `0.5 0.5 0.5 rg` без рисования. `/DefaultRGB` страницы — DeviceN
-/// (объект 5, функция 6) при `default`.
+/// A chain of `depth` forms 7…: each has its own `/Resources` without `/DefaultRGB`; the innermost
+/// has `0.5 0.5 0.5 rg` `n` times without drawing. The page's `/DefaultRGB` is a DeviceN (object 5,
+/// function 6) at `default`.
 fn nested_rg(depth: usize, n: usize, default: bool) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 100 100", "/F Do");
     let key = if default {
@@ -440,7 +443,7 @@ fn nested_rg(depth: usize, n: usize, default: bool) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Лучшее из трёх времён рендера.
+/// The best of three render times.
 fn best_time(bytes: &[u8], options: &Options) -> (std::time::Duration, Run) {
     let mut best = None;
     let mut last = None;
@@ -454,10 +457,10 @@ fn best_time(bytes: &[u8], options: &Options) -> (std::time::Duration, Run) {
     (best.unwrap(), last.unwrap())
 }
 
-/// Ревью диффа S1-34, С2: выбор DeviceRGB не обходит цепочку потоков gs на каждом `rg` —
-/// 1 000 вложенных форм и 10⁶ `rg` во внутренней рисуются не дольше двух времён той же
-/// страницы с одной формой; без `/DefaultRGB` и с DeviceN-`/DefaultRGB` страницы (у gs —
-/// на дне цепочки).
+/// Diff review S1-34, S2: choosing DeviceRGB does not walk gs's stream chain at each `rg` — 1,000
+/// nested forms and 10⁶ `rg` in the innermost are drawn in no more than two times of the same page
+/// with one form; without `/DefaultRGB` and with the page's DeviceN `/DefaultRGB` (for gs — at the
+/// bottom of the chain).
 #[test]
 #[ignore]
 fn nested_forms_select_in_constant_time() {
@@ -466,15 +469,15 @@ fn nested_forms_select_in_constant_time() {
     const N: usize = 1_000_000;
     for default in [false, true] {
         let (flat_t, flat) = best_time(&nested_rg(1, N, default), &options);
-        check_peak("1 форма, 10⁶ rg", &flat);
+        check_peak("1 form, 10⁶ rg", &flat);
         let (deep_t, deep) = best_time(&nested_rg(1_000, N, default), &options);
-        check_peak("1 000 форм, 10⁶ rg", &deep);
-        eprintln!("/DefaultRGB {default}: 1 форма {flat_t:?}, 1 000 форм {deep_t:?}");
+        check_peak("1 000 forms, 10⁶ rg", &deep);
+        eprintln!("/DefaultRGB {default}: 1 form {flat_t:?}, 1 000 forms {deep_t:?}");
         assert_eq!(outcome(&flat), "Ok", "{}", told(&flat));
         assert_eq!(outcome(&deep), "Ok", "{}", told(&deep));
         assert!(
             deep_t <= 2 * flat_t,
-            "/DefaultRGB {default}: 1 000 форм {deep_t:?} > 2 × {flat_t:?}"
+            "/DefaultRGB {default}: 1 000 forms {deep_t:?} > 2 × {flat_t:?}"
         );
     }
 }

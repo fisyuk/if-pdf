@@ -1,9 +1,10 @@
-//! Ведение (Т31) и снятие (Т35) заявки PDF/X в транзакции механизма (бриф S1-53, П2б).
+//! Maintenance (T31) and removal (T35) of a PDF/X claim in a transaction of the mechanism (brief
+//! S1-53, P2b).
 //!
-//! Чтение — только через `Batch`: при двух заявках второй вызов видит правки первого.
-//! Пишутся только свойства и ключи, которые уже есть; пакет XMP правится на месте
-//! (`ifpdf_xmp::set_text`, `ifpdf_xmp::remove`) и кладётся без фильтра. Код всех отказов —
-//! [`CODE`]; отказ откатывает `batch` (механизм, П2а).
+//! Reading is only through `Batch`: with two claims the second call sees the edits of the first.
+//! Only the properties and keys that already exist are written; the XMP packet is edited in place
+//! (`ifpdf_xmp::set_text`, `ifpdf_xmp::remove`) and put without a filter. The code of all refusals
+//! is [`CODE`]; a refusal rolls back the `batch` (the mechanism, P2a).
 use std::cmp::Reverse;
 
 use ifpdf_conform::{Claim, Date, Edit, Error, Part};
@@ -14,10 +15,10 @@ use ifpdf_xmp::{Packet, Property, Value};
 use crate::facts::{PDFXID, XMP, text_of};
 use crate::{X4, X4p, X5g, X5n, X5pg};
 
-/// Код отказа ведения и снятия.
+/// The code of a maintenance and removal refusal.
 pub(crate) const CODE: &str = "pdfx.maintain";
 
-/// Пространство зеркала Acrobat `pdfx:` (Т35).
+/// The Acrobat mirror namespace `pdfx:` (T35).
 const MIRROR: &str = "http://ns.adobe.com/pdfx/1.3/";
 
 const VERSION: &str = "GTS_PDFXVersion";
@@ -27,10 +28,10 @@ fn fail(text: impl Into<String>) -> Error {
     Error::new(CODE, text)
 }
 
-/// Что ведётся (Т31, по частям): X-4, X-4p, X-5* — `/Info ModDate`, `xmp:ModifyDate` и
-/// `xmp:MetadataDate` при правке содержимого, только `xmp:MetadataDate` при правке
-/// метаданных (ISO 15930-7 §6.10.5); старые части — все три всегда (ISO 15930-4 §6.7).
-/// Носитель заявки столбцов не меняет.
+/// What is maintained (T31, by part): X-4, X-4p, X-5* — `/Info ModDate`, `xmp:ModifyDate` and
+/// `xmp:MetadataDate` on a content edit, only `xmp:MetadataDate` on a metadata edit (ISO 15930-7
+/// §6.10.5); old parts — all three always (ISO 15930-4 §6.7). The claim carrier does not change the
+/// columns.
 struct Columns {
     mod_date: bool,
     modify_date: bool,
@@ -49,7 +50,7 @@ fn columns(part: &Part, edit: Edit) -> Columns {
     }
 }
 
-/// Поток `/Metadata` каталога: номер, словарь, распакованные байты и разбор.
+/// The catalog `/Metadata` stream: number, dictionary, decompressed bytes and parse.
 pub(crate) struct Metadata {
     pub(crate) id: ObjId,
     dict: Dict,
@@ -57,7 +58,7 @@ pub(crate) struct Metadata {
     pub(crate) packet: Packet,
 }
 
-/// Разбор пакета; нечитаемый или срезанный по глубине — отказ.
+/// Packet parse; unreadable or cut by depth — a refusal.
 fn parse(bytes: &[u8], id: ObjId) -> Result<Packet, Error> {
     let packet = ifpdf_xmp::parse(bytes)
         .map_err(|error| fail(format!("XMP packet is not read: {}", error.message)).at(id))?;
@@ -67,10 +68,9 @@ fn parse(bytes: &[u8], id: ObjId) -> Result<Packet, Error> {
     Ok(packet)
 }
 
-/// Пакет XMP каталога. Каталог не читается — отказ. Ключа нет, `null` или ссылка на
-/// отсутствующий объект — `None`; не поток, ошибка чтения или распаковки, фильтр
-/// изображения, неразборчивый пакет — `Some(Err(…))`: ведение отказывает, снятие пакет
-/// не трогает (П2в).
+/// The catalog XMP packet. The catalog is not read — a refusal. No key, `null` or a reference to a
+/// missing object — `None`; not a stream, a read or decompression error, an image filter, an
+/// unparseable packet — `Some(Err(…))`: maintenance refuses, removal leaves the packet alone (P2v).
 pub(crate) fn metadata(batch: &Batch<'_>) -> Result<Option<Result<Metadata, Error>>, Error> {
     let store = batch.store();
     let root = store
@@ -93,8 +93,8 @@ pub(crate) fn metadata(batch: &Batch<'_>) -> Result<Option<Result<Metadata, Erro
     })
 }
 
-/// Поток пакета XMP `id`. Объекта нет или `null` — `None`; не поток, ошибка чтения или
-/// распаковки, фильтр изображения, неразборчивый пакет — отказ.
+/// The XMP packet stream `id`. No object or `null` — `None`; not a stream, a read or decompression
+/// error, an image filter, an unparseable packet — a refusal.
 fn packet(batch: &Batch<'_>, id: ObjId) -> Result<Option<Metadata>, Error> {
     let store = batch.store();
     let parsed = batch
@@ -126,9 +126,9 @@ fn packet(batch: &Batch<'_>, id: ObjId) -> Result<Option<Metadata>, Error> {
     }))
 }
 
-/// Записать правленый пакет (п. 7 брифа): байты не изменились — ничего; иначе разбор
-/// заново и поток как `StreamData::Encoded` без `/Filter`, `/DecodeParms`, `/DL`,
-/// `/Length` — запись кладёт его как есть.
+/// Write the edited packet (item 7 of the brief): bytes unchanged — nothing; otherwise parse anew
+/// and the stream as `StreamData::Encoded` without `/Filter`, `/DecodeParms`, `/DL`, `/Length` —
+/// the write puts it as is.
 pub(crate) fn write(
     batch: &mut Batch<'_>,
     metadata: &Metadata,
@@ -154,14 +154,14 @@ pub(crate) fn write(
         .map_err(|error| fail(format!("XMP stream is not written: {error}")).at(metadata.id))
 }
 
-/// Где словарь `/Info`: косвенный объект или прямо в трейлере.
+/// Where the `/Info` dictionary is: an indirect object or directly in the trailer.
 pub(crate) enum InfoAt {
     Object(ObjId),
     Trailer,
 }
 
-/// `/Info` трейлера. Нет, `null`, ссылка на отсутствующий объект или не словарь — `None`;
-/// ошибка чтения — отказ.
+/// The trailer `/Info`. None, `null`, a reference to a missing object or not a dictionary — `None`;
+/// a read error — a refusal.
 pub(crate) fn info(batch: &Batch<'_>) -> Result<Option<(InfoAt, Dict)>, Error> {
     match batch.store().trailer().get(b"Info") {
         Some(Object::Ref(id)) => {
@@ -178,7 +178,7 @@ pub(crate) fn info(batch: &Batch<'_>) -> Result<Option<(InfoAt, Dict)>, Error> {
     }
 }
 
-/// Записать правленый словарь `/Info`, если он изменился.
+/// Write the edited `/Info` dictionary if it changed.
 pub(crate) fn put_info(
     batch: &mut Batch<'_>,
     at: InfoAt,
@@ -201,7 +201,7 @@ pub(crate) fn put_info(
     }
 }
 
-/// Значение ключа `/Info` с разыменованием: ссылка на отсутствующий объект — `None`.
+/// The value of an `/Info` key with dereferencing: a reference to a missing object — `None`.
 pub(crate) fn resolved(batch: &Batch<'_>, value: Option<&Object>) -> Result<Option<Object>, Error> {
     match value {
         Some(Object::Ref(id)) => {
@@ -217,7 +217,7 @@ pub(crate) fn resolved(batch: &Batch<'_>, value: Option<&Object>) -> Result<Opti
     }
 }
 
-/// Ведение дат заявки `claim` (Т31, п. 1–7 брифа П2б).
+/// Maintenance of the dates of claim `claim` (T31, items 1–7 of brief P2b).
 pub(crate) fn maintain(
     batch: &mut Batch<'_>,
     claim: &Claim,
@@ -250,7 +250,7 @@ pub(crate) fn maintain(
                 }
             }
         }
-        // С конца: замена не сдвигает места свойств, которые лежат раньше.
+        // From the end: a replacement does not shift the places of properties that lie earlier.
         targets.sort_by_key(|property| Reverse(property.span.start));
         let mut bytes = metadata.bytes.clone();
         for property in targets {
@@ -279,14 +279,13 @@ pub(crate) fn maintain(
     Ok(())
 }
 
-/// Снятие заявки `claim` (Т35, п. 8–9 брифа П2б): каждое вхождение носителя со значением
-/// `claim.value` — `pdfxid:GTS_PDFXVersion`, зеркало `pdfx:GTS_PDFXVersion` (а с ним
-/// `pdfx:GTS_PDFXConformance` того же пакета), `/Info GTS_PDFXVersion` (а с ним
-/// `/Info GTS_PDFXConformance`). Даты и output intents не трогаются; снимать нечего —
-/// правок нет. Пакет не читается (не поток, ошибка чтения или распаковки, фильтр
-/// изображения, не разбирается или срезан по вложенности) — пакет не трогается, `/Info`
-/// снимается: заявки в таком пакете нет и для `identify` (П2в). Нечитаемый каталог —
-/// отказ.
+/// Removal of claim `claim` (T35, items 8–9 of brief P2b): every occurrence of the carrier with
+/// value `claim.value` — `pdfxid:GTS_PDFXVersion`, the mirror `pdfx:GTS_PDFXVersion` (and with it
+/// `pdfx:GTS_PDFXConformance` of the same packet), `/Info GTS_PDFXVersion` (and with it `/Info
+/// GTS_PDFXConformance`). Dates and output intents are not touched; nothing to remove — no edits. A
+/// packet that is not read (not a stream, a read or decompression error, an image filter, does not
+/// parse or is cut by nesting) — the packet is not touched, `/Info` is removed: there is no claim
+/// in such a packet, also for `identify` (P2v). An unreadable catalog — a refusal.
 pub(crate) fn drop_claim(batch: &mut Batch<'_>, claim: &Claim) -> Result<(), Error> {
     if let Some(Ok(metadata)) = metadata(batch)? {
         let claimed = |property: &Property| {
@@ -304,7 +303,7 @@ pub(crate) fn drop_claim(batch: &mut Batch<'_>, claim: &Claim) -> Result<(), Err
                     || (mirror && property.uri == MIRROR && property.name == CONFORMANCE)
             })
             .collect();
-        // С конца: удаление не сдвигает места свойств, которые лежат раньше.
+        // From the end: a deletion does not shift the places of properties that lie earlier.
         doomed.sort_by_key(|property| Reverse(property.whole.start));
         let mut bytes = metadata.bytes.clone();
         for property in doomed {

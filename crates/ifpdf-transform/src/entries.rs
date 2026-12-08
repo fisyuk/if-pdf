@@ -1,10 +1,10 @@
-//! Цвет записей аннотаций, полей и формы (бриф S1-72 П2, пп. 2–7; design Р9): `/C`,
-//! `/IC`, `/MK /BC`, `/MK /BG` — массивы 1, 3, 4 чисел, `/DA` — строка операторов
-//! (§12.7.4.3). [`prepare`] — на исходном документе: обход держателей, отображение
-//! «значение записи → новое», отказы п. 4. [`Prepared::commit`] — в транзакции `run` после
-//! потоков и шага аннотаций: держатели обходятся заново по нынешнему её состоянию,
-//! недостижимое не пишется и не считается. [`appearances_refused`] — отказ
-//! `/NeedAppearances true` (п. 6).
+//! The colour of annotation, field and form entries (brief S1-72 P2, items 2–7; design R9): `/C`,
+//! `/IC`, `/MK /BC`, `/MK /BG` — arrays of 1, 3, 4 numbers, `/DA` — a string of operators
+//! (§12.7.4.3). [`prepare`] — on the source document: the traversal of holders, the mapping 'entry
+//! value → new', the refusals of item 4. [`Prepared::commit`] — in the `run` transaction after the
+//! streams and the annotations step: the holders are traversed anew by its current state, the
+//! unreachable is neither written nor counted. [`appearances_refused`] — the refusal of
+//! `/NeedAppearances true` (item 6).
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -19,14 +19,14 @@ use crate::pass::{Collected, Colors, Kind};
 use crate::plan::Model;
 use crate::report::{AnnotationEntries, Warning};
 
-/// Шаг пути от тела косвенного объекта к прямому словарю в нём.
+/// A path step from the body of an indirect object to a direct dictionary in it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
     Key(&'static [u8]),
     Index(usize),
 }
 
-/// Место словаря: ближайший косвенный объект над ним и путь в его теле.
+/// A dictionary's place: the nearest indirect object above it and the path in its body.
 type At = (ObjId, Vec<Step>);
 
 fn child(at: &At, step: Step) -> At {
@@ -35,7 +35,7 @@ fn child(at: &At, step: Step) -> At {
     (at.0, path)
 }
 
-/// Место для отказов и предупреждений: `obj N G`, путь, ключ.
+/// A place for refusals and warnings: `obj N G`, the path, the key.
 fn place(at: &At, key: &[u8]) -> String {
     let mut text = format!("obj {} {}", at.0.num, at.0.r#gen);
     for step in &at.1 {
@@ -54,18 +54,18 @@ fn place(at: &At, key: &[u8]) -> String {
     text
 }
 
-/// Роль словаря-держателя (п. 2).
+/// The role of a holder dictionary (item 2).
 #[derive(Clone, Copy, Debug, Default)]
 struct Role {
-    /// Аннотация: элемент `/Annots` или словарь дерева полей с `/Subtype`.
+    /// An annotation: an element of `/Annots` or a field tree dictionary with `/Subtype`.
     annotation: bool,
-    /// Узел дерева `/AcroForm /Fields`.
+    /// A node of the `/AcroForm /Fields` tree.
     field: bool,
-    /// Словарь `/AcroForm`.
+    /// The `/AcroForm` dictionary.
     form: bool,
-    /// Словарь `/MK`.
+    /// The `/MK` dictionary.
     mk: bool,
-    /// Виджет (`/Subtype /Widget` или узел дерева полей): `/MK` под `/Default*` из `/DR`.
+    /// A widget (`/Subtype /Widget` or a field tree node): `/MK` under the `/Default*` from `/DR`.
     widget: bool,
 }
 
@@ -74,12 +74,13 @@ struct Holder {
     role: Role,
 }
 
-/// Чтение объекта: тело-объект; поток, свободный или битый — `None` (п. 2: ссылка не
-/// разрешается — `malformed`).
+/// Reading an object: a body object; a stream, a free or a broken one — `None` (item 2: a reference
+/// that does not resolve is `malformed`).
 type Get<'g> = dyn Fn(ObjId) -> Option<Object> + 'g;
 
-/// Работа обхода держателей и записи — в счёт `limits.work` вслед за потоками (принцип 7):
-/// элемент массива, держатель, запись, лексема `/DA`, шаг пути, предок по `/Parent`.
+/// The work of the holder traversal and the write goes into the `limits.work` count after the
+/// streams (principle 7): an array element, a holder, an entry, a `/DA` token, a path step, a
+/// `/Parent` ancestor.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Work {
     pub(crate) used: u64,
@@ -87,7 +88,7 @@ pub(crate) struct Work {
 }
 
 impl Work {
-    /// Счесть `n` единиц; `false` — предел превышен.
+    /// Count `n` units; `false` — the limit is exceeded.
     fn tick(&mut self, n: u64) -> bool {
         self.used = self.used.saturating_add(n);
         self.used <= self.limit
@@ -123,19 +124,19 @@ fn subtype_is(dict: &Dict, name: &[u8]) -> bool {
     dict.get(b"Subtype").and_then(Object::as_name) == Some(name)
 }
 
-/// Обход держателей п. 2: `/Annots` страниц, `/AcroForm`, дерево `/Fields` → `/Kids`,
-/// словари `/MK`. Повтор места — один держатель с объединённой ролью.
+/// The holder traversal of item 2: the pages' `/Annots`, `/AcroForm`, the `/Fields` → `/Kids` tree,
+/// the `/MK` dictionaries. A repeated place is one holder with a merged role.
 struct Walk<'g> {
     get: &'g Get<'g>,
     depth: usize,
     holders: BTreeMap<At, Holder>,
     malformed: usize,
-    /// Пройденные узлы дерева полей (повтор не обходится).
+    /// Visited nodes of the field tree (a repeat is not traversed).
     fields: BTreeSet<ObjId>,
-    /// Глубина дерева полей сверх предела: место.
+    /// The field tree depth beyond the limit: a place.
     too_deep: Option<String>,
     work: Work,
-    /// Предел работы превышен: обход остановлен.
+    /// The work limit is exceeded: the traversal stopped.
     over: bool,
 }
 
@@ -153,7 +154,7 @@ impl<'g> Walk<'g> {
         }
     }
 
-    /// Единица работы; `false` — предел превышен, обход стоит.
+    /// A unit of work; `false` — the limit is exceeded, the traversal stops.
     fn tick(&mut self) -> bool {
         if !self.over && !self.work.tick(1) {
             self.over = true;
@@ -161,7 +162,8 @@ impl<'g> Walk<'g> {
         !self.over
     }
 
-    /// Словарь значения `value`, лежащего в `at`: прямой — там же, по ссылке — объект.
+    /// The dictionary of the value `value` lying at `at`: a direct one — there itself, by reference
+    /// — the object.
     fn dict_at(&self, value: &Object, at: &At) -> Option<(At, Dict)> {
         match value {
             Object::Dict(dict) => Some((at.clone(), dict.clone())),
@@ -201,7 +203,7 @@ impl<'g> Walk<'g> {
         if !(role.annotation || role.field) {
             return;
         }
-        // Словарь `/MK` — свой держатель; повтор места объединяет признак виджета.
+        // The `/MK` dictionary is its own holder; a repeated place merges the widget flag.
         if let Some(mk) = dict.get(b"MK") {
             match self.dict_at(mk, &child(&at, Step::Key(b"MK"))) {
                 Some((mk_at, mk)) => self.add(
@@ -218,7 +220,7 @@ impl<'g> Walk<'g> {
         }
     }
 
-    /// `/Annots` страницы `id` со словарём `dict`.
+    /// The `/Annots` of the page `id` with the dictionary `dict`.
     fn page(&mut self, id: ObjId, dict: &Dict) {
         let Some(annots) = dict.get(b"Annots") else {
             return;
@@ -249,7 +251,7 @@ impl<'g> Walk<'g> {
         }
     }
 
-    /// `/AcroForm` каталога `root` и дерево полей; словарь формы, если есть.
+    /// The `/AcroForm` of the catalog `root` and the field tree; the form dictionary, if any.
     fn form(&mut self, root: ObjId, catalog: &Dict) -> Option<Dict> {
         let value = catalog.get(b"AcroForm")?;
         let Some((at, form)) = self.dict_at(value, &(root, vec![Step::Key(b"AcroForm")])) else {
@@ -323,8 +325,8 @@ impl<'g> Walk<'g> {
     }
 }
 
-/// Обход документа от страниц `pages` и каталога: держатели и словарь формы; работа —
-/// вслед за `work`, превышение — `over`.
+/// The document traversal from the pages `pages` and the catalog: the holders and the form
+/// dictionary; the work goes into `work`, an excess — `over`.
 fn walk<'g>(
     get: &'g Get<'g>,
     pages: &[ObjId],
@@ -348,15 +350,15 @@ fn walk<'g>(
     (walk, form)
 }
 
-/// Вид записи.
+/// The kind of an entry.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shape {
     Array,
     Da,
 }
 
-/// Переводимые записи словаря с ролью `role` (п. 2): `/IC` у Redact не трогается, `/DA`
-/// аннотации — только у FreeText, Redact и Widget (табл. 177, 195).
+/// The convertible entries of a dictionary with the role `role` (item 2): `/IC` of a Redact is not
+/// touched, an annotation's `/DA` only for FreeText, Redact and Widget (Tables 177, 195).
 fn entries(role: Role, dict: &Dict) -> Vec<(&'static [u8], Shape)> {
     if role.mk {
         return vec![(b"BC", Shape::Array), (b"BG", Shape::Array)];
@@ -385,7 +387,7 @@ fn number(object: &Object) -> Option<f64> {
     }
 }
 
-/// Device-пространство массива или оператора из `n` чисел (табл. 166; §8.6.4).
+/// The Device space of an array or an operator of `n` numbers (Table 166; §8.6.4).
 fn device(n: usize) -> Option<ColorSpace> {
     match n {
         1 => Some(ColorSpace::DeviceGray),
@@ -395,7 +397,7 @@ fn device(n: usize) -> Option<ColorSpace> {
     }
 }
 
-/// Компоненты массива цвета: 0, 1, 3 или 4 числа; иное — `None` (`malformed`).
+/// The components of a colour array: 0, 1, 3 or 4 numbers; anything else — `None` (`malformed`).
 fn array_components(value: &Object) -> Option<Vec<f64>> {
     let Object::Array(items) = value else {
         return None;
@@ -404,12 +406,12 @@ fn array_components(value: &Object) -> Option<Vec<f64>> {
     matches!(components.len(), 0 | 1 | 3 | 4).then_some(components)
 }
 
-/// Device-пространство `n` компонент переводится (строки Р2 «без `/Default*`»).
+/// A Device space of `n` components is converted (the rows of R2 'without `/Default*`').
 fn translates(colors: &mut Colors<'_>, n: usize) -> bool {
     device(n).is_some_and(|space| matches!(colors.kind(&space), Kind::Translate))
 }
 
-/// Перевод `components` пространства из `n` чисел: запись Р5 через пробел.
+/// The conversion of the `components` of a space of `n` numbers: the R5 write, separated by blanks.
 fn convert(colors: &mut Colors<'_>, n: usize, components: &[f64]) -> Result<String, Error> {
     let space = device(n).ok_or_else(|| Error::new(code::NOT_READY, "color entry length"))?;
     let intent = colors.intent(&Name::new(&b"RelativeColorimetric"[..]));
@@ -419,7 +421,7 @@ fn convert(colors: &mut Colors<'_>, n: usize, components: &[f64]) -> Result<Stri
     Ok(numbers::values(colors.target.model, &plates))
 }
 
-/// Числа записи Р5 → объекты массива: `0` и `1` — целые, прочее — `Real` от числа.
+/// R5 write numbers → array objects: `0` and `1` are integers, the rest — a `Real` of the number.
 fn objects(text: &str) -> Result<Vec<Object>, Error> {
     text.split_ascii_whitespace()
         .map(|t| match t {
@@ -435,7 +437,8 @@ fn objects(text: &str) -> Result<Vec<Object>, Error> {
         .collect()
 }
 
-/// Итог перевода значения: новое (если меняется) и число `malformed` в нём.
+/// The result of converting a value: the new one (if it changes) and the number of `malformed` in
+/// it.
 #[derive(Clone, Debug)]
 struct Translated {
     new: Option<Object>,
@@ -458,28 +461,28 @@ fn translate_array(colors: &mut Colors<'_>, value: &Object) -> Result<Translated
     Ok(Translated { new, malformed: 0 })
 }
 
-/// Оператор цвета `/DA` из шести (`g`, `G`, `rg`, `RG`, `k`, `K`).
+/// A `/DA` colour operator of the six (`g`, `G`, `rg`, `RG`, `k`, `K`).
 struct DaOp {
-    /// Число компонент оператора: 1, 3, 4.
+    /// The number of the operator's components: 1, 3, 4.
     family: usize,
-    /// Операнды — числа нужного числа; иначе `None` (`malformed`).
+    /// The operands are numbers of the needed count; otherwise `None` (`malformed`).
     components: Option<Vec<f64>>,
-    /// От первого операнда до конца оператора.
+    /// From the first operand to the end of the operator.
     span: Range<usize>,
     fill: bool,
 }
 
-/// Разбор `/DA` на лексемы §7.2.
+/// Parsing `/DA` into the tokens of §7.2.
 #[derive(Default)]
 struct Da {
     ops: Vec<DaOp>,
     malformed: usize,
-    /// Первый оператор, под которым отказ п. 4: `cs`, `CS`, `sc`, `scn`, `SC`, `SCN`,
-    /// `ri`, `gs`.
+    /// The first operator under which the refusal of item 4 applies: `cs`, `CS`, `sc`, `scn`, `SC`,
+    /// `SCN`, `ri`, `gs`.
     refused: Option<String>,
-    /// Оборванная лексема.
+    /// A truncated token.
     broken: bool,
-    /// Лексем разобрано (работа).
+    /// Tokens parsed (work).
     tokens: u64,
 }
 
@@ -545,7 +548,8 @@ fn parse_da(bytes: &[u8]) -> Da {
     da
 }
 
-/// Перевод `/DA`: правка только мест переведённых операторов, прочие байты прежние.
+/// Converting `/DA`: only the places of the converted operators are edited, the other bytes stay as
+/// before.
 fn translate_da(colors: &mut Colors<'_>, bytes: &[u8], da: &Da) -> Result<Translated, Error> {
     let model = colors.target.model;
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
@@ -571,7 +575,7 @@ fn translate_da(colors: &mut Colors<'_>, bytes: &[u8], da: &Da) -> Result<Transl
     })
 }
 
-/// Семейства `/Default*` словаря ресурсов `resources` (1 — Gray, 3 — RGB, 4 — CMYK).
+/// The `/Default*` families of the resource dictionary `resources` (1 — Gray, 3 — RGB, 4 — CMYK).
 fn defaults_of(get: &Get<'_>, resources: Option<&Object>) -> BTreeSet<usize> {
     let mut families = BTreeSet::new();
     let Some(Object::Dict(resources)) = resources.and_then(|r| resolve(get, r)) else {
@@ -593,8 +597,8 @@ fn defaults_of(get: &Get<'_>, resources: Option<&Object>) -> BTreeSet<usize> {
     families
 }
 
-/// Семейства значения под `/Default*` (п. 4): операторы из шести в `/DA` и, если
-/// что-то переводится, — семейство модели цели.
+/// The families of a value under `/Default*` (item 4): the operators of the six in `/DA` and, if
+/// anything is converted, the family of the target's model.
 fn da_families(colors: &mut Colors<'_>, da: &Da) -> BTreeSet<usize> {
     let mut families: BTreeSet<usize> = da.ops.iter().map(|op| op.family).collect();
     let translated = da
@@ -620,7 +624,7 @@ fn array_families(colors: &mut Colors<'_>, value: &Object) -> BTreeSet<usize> {
     families
 }
 
-/// Ключ отображения: вид и значение после разрешения ссылки.
+/// The mapping key: the kind and the value after resolving the reference.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Key {
     Array(String),
@@ -635,16 +639,16 @@ fn key(shape: Shape, value: &Object) -> Option<Key> {
     }
 }
 
-/// Подготовленный перевод записей: отображение «значение → новое», страницы обхода.
+/// The prepared conversion of entries: the mapping 'value → new', the pages of the traversal.
 pub(crate) struct Prepared {
     map: BTreeMap<Key, Translated>,
-    /// Держатель и путь каждой записи с ключом отображения — для сверки с шагом плашек
-    /// (S1-52 П1г, п. 5).
+    /// The holder and path of each entry with the mapping key — for the cross-check with the spot
+    /// colourants step (S1-52 P1g, item 5).
     paths: Vec<(ObjId, Vec<ifpdf_inks::walk::Step>)>,
     pages: Vec<ObjId>,
     depth: usize,
     model: Model,
-    /// Работа после подготовки: запись продолжает счёт.
+    /// The work after the preparation: the write continues the count.
     work: Work,
 }
 
@@ -663,8 +667,9 @@ fn page_ids(doc: &Document) -> Result<Vec<ObjId>, Error> {
     Ok(pages)
 }
 
-/// Подготовка (п. 5): обход держателей исходного документа, перевод значений, отказы п. 4
-/// в `out`. Глубина дерева полей сверх `depth`, работа сверх `work.limit` — `pdf.limit`.
+/// Preparation (item 5): the traversal of the holders of the source document, the conversion of
+/// values, the refusals of item 4 into `out`. A field tree depth beyond `depth`, work beyond
+/// `work.limit` — `pdf.limit`.
 pub(crate) fn prepare(
     doc: &Document,
     colors: &mut Colors<'_>,
@@ -740,7 +745,7 @@ pub(crate) fn prepare(
     })
 }
 
-/// Путь записи `key` словаря по пути `path` — шагами `ifpdf-inks`.
+/// The path of the entry `key` of the dictionary at the path `path` — in steps of `ifpdf-inks`.
 fn inks_path(path: &[Step], key: &[u8]) -> Vec<ifpdf_inks::walk::Step> {
     let step = |step: &Step| match step {
         Step::Key(name) => ifpdf_inks::walk::Step::Key(Name::new(*name)),
@@ -751,8 +756,8 @@ fn inks_path(path: &[Step], key: &[u8]) -> Vec<ifpdf_inks::walk::Step> {
     steps
 }
 
-/// Правка прямого словаря по пути `path` в теле `object` на месте: значение ключа
-/// вынимается обменом (`Dict::insert` отдаёт прежнее) и возвращается, без копии.
+/// Editing a direct dictionary at the path `path` in the body of `object` in place: the key's value
+/// is taken out by a swap (`Dict::insert` returns the previous one) and put back, without a copy.
 fn update(object: &mut Object, path: &[Step], f: &mut dyn FnMut(&mut Dict)) {
     let Some((first, rest)) = path.split_first() else {
         if let Object::Dict(dict) = object {
@@ -781,14 +786,14 @@ fn update(object: &mut Object, path: &[Step], f: &mut dyn FnMut(&mut Dict)) {
 }
 
 impl Prepared {
-    /// Держатели и пути записей (S1-52 П1г, п. 5).
+    /// Holders and entry paths (S1-52 P1g, item 5).
     pub(crate) fn paths(&self) -> &[(ObjId, Vec<ifpdf_inks::walk::Step>)] {
         &self.paths
     }
 
-    /// Запись (п. 5) в транзакции `run` после потоков и шага аннотаций: держатели — обход
-    /// нынешнего состояния, запись — `put` ближайшего косвенного объекта; числа `Report`
-    /// (п. 7) — только достижимое.
+    /// The write (item 5) in the `run` transaction after the streams and the annotations step: the
+    /// holders are a traversal of the current state, the write is a `put` of the nearest indirect
+    /// object; the numbers of `Report` (item 7) — only what is reachable.
     pub(crate) fn commit(
         &self,
         edit: &mut PageEdit<'_>,
@@ -909,7 +914,7 @@ impl Prepared {
     }
 }
 
-/// Словарь потока `id`.
+/// The dictionary of the stream `id`.
 fn stream_dict(doc: &Document, value: &Object) -> Option<Dict> {
     let id = value.as_ref_id()?;
     match &doc.get(id).ok()??.body {
@@ -918,7 +923,7 @@ fn stream_dict(doc: &Document, value: &Object) -> Option<Dict> {
     }
 }
 
-/// `/Resources` нынешнего вида `/AP /N` виджета: поток или состояние `/AS`.
+/// The `/Resources` of the widget's current `/AP /N` appearance: a stream or the `/AS` state.
 fn appearance_resources(doc: &Document, get: &Get<'_>, widget: &Dict) -> Option<Object> {
     let Some(Object::Dict(ap)) = widget.get(b"AP").and_then(|ap| resolve(get, ap)) else {
         return None;
@@ -937,9 +942,9 @@ fn appearance_resources(doc: &Document, get: &Get<'_>, widget: &Dict) -> Option<
     stream.get(b"Resources").cloned()
 }
 
-/// Отказ `/NeedAppearances true` (п. 6): у какого-то виджета пересобранный читателем вид
-/// дал бы цвет вне модели. `translate` — `annotation_colors`. Подъём по `/Parent` глубже
-/// `depth` и работа сверх `work.limit` — `pdf.limit`.
+/// The refusal of `/NeedAppearances true` (item 6): for some widget an appearance rebuilt by the
+/// reader would give a colour outside the model. `translate` — `annotation_colors`. A climb by
+/// `/Parent` deeper than `depth` and work beyond `work.limit` — `pdf.limit`.
 pub(crate) fn appearances_refused(
     doc: &Document,
     colors: &mut Colors<'_>,
@@ -965,10 +970,10 @@ pub(crate) fn appearances_refused(
         if !subtype_is(widget, b"Widget") {
             continue;
         }
-        // Цепочка: виджет, затем предки по `/Parent` (повтор — конец подъёма).
+        // The chain: the widget, then its ancestors by `/Parent` (a repeat ends the climb).
         let mut chain: Vec<Dict> = vec![widget.clone()];
-        // Звено не держатель `/DA`: его `/DA` и при `true` не пишется (предок по
-        // `/Parent` вне дерева `/Fields`).
+        // The link is not a `/DA` holder: its `/DA` is not written even at `true` (an ancestor by
+        // `/Parent` outside the `/Fields` tree).
         let mut unwritten: Vec<bool> = vec![false];
         let mut seen: BTreeSet<ObjId> = BTreeSet::new();
         if at.1.is_empty() {
@@ -1014,11 +1019,11 @@ pub(crate) fn appearances_refused(
             .and_then(|v| resolve(&get, &v))
             .and_then(|v| v.as_int())
             .unwrap_or(0);
-        // Бит 26 (RichText) `/Ff` (табл. 231); `/DS`, `/RV` (табл. 228).
+        // Bit 26 (RichText) of `/Ff` (Table 231); `/DS`, `/RV` (Table 228).
         if ff & (1 << 25) != 0 || widget.contains_key(b"DS") || widget.contains_key(b"RV") {
             return Ok(true);
         }
-        // `/AA /F` у виджета или предка (табл. 199; §12.6.3).
+        // `/AA /F` of the widget or an ancestor (Table 199; §12.6.3).
         let format = chain.iter().any(|d| {
             matches!(
                 d.get(b"AA").and_then(|aa| resolve(&get, aa)),
@@ -1052,7 +1057,7 @@ pub(crate) fn appearances_refused(
             families.extend(da_families(colors, &parsed));
         }
         if let Some(Object::Dict(mk)) = widget.get(b"MK").and_then(|mk| resolve(&get, mk)) {
-            // `/I`, `/RI`, `/IX` — иконки (табл. 192).
+            // `/I`, `/RI`, `/IX` — icons (Table 192).
             if [&b"I"[..], b"RI", b"IX"].iter().any(|k| mk.contains_key(k)) {
                 return Ok(true);
             }

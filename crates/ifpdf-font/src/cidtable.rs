@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-/// ROS (`/Ordering` при `/Registry (Adobe)`) и Uni-CMap основы по порядку.
+/// The ROS (`/Ordering` with `/Registry (Adobe)`) and the base Uni-CMap by ordering.
 const ORDER: [(&[u8], &[&str]); 4] = [
     (
         b"Japan1",
@@ -30,7 +30,7 @@ const ORDER: [(&[u8], &[&str]); 4] = [
     (b"Korea1", &["UniKS-UCS2-H", "UniKS-UCS2-V"]),
 ];
 
-/// Исключения к основе: «ROS CID[-CID] u1[,u2…]|-».
+/// Exceptions to the base: 'ROS CID[-CID] u1[,u2…]|-'.
 static EXCEPTIONS: &str = include_str!("../fonts/cjk/gs-cid2unicode.txt");
 
 /// The Unicode lists of CIDs of one ROS.

@@ -1,5 +1,5 @@
-//! Холст: операторы, имена ресурсов, один объект на значение, чужой реестр и документ
-//! (бриф S1-27, Р4, Р7, Р23).
+//! The canvas: operators, resource names, one object per value, a foreign registry and document
+//! (brief S1-27, R4, R7, R23).
 mod common;
 
 use common::{array_head, count, dict, draw, new_doc, page, reference, reopen};
@@ -190,12 +190,12 @@ fn names_by_first_use_per_category() {
     let (_, back) = reopen(&doc);
     let resources = dict(&back, page_id);
     let Some(Object::Dict(resources)) = resources.get(b"Resources") else {
-        panic!("нет /Resources");
+        panic!("no /Resources");
     };
     let keys: Vec<&[u8]> = resources.iter().map(|(k, _)| k.as_bytes()).collect();
     assert_eq!(keys, [&b"ColorSpace"[..], b"XObject"]);
     let Some(Object::Dict(spaces)) = resources.get(b"ColorSpace") else {
-        panic!("нет /ColorSpace");
+        panic!("no /ColorSpace");
     };
     let names: Vec<&[u8]> = spaces.iter().map(|(k, _)| k.as_bytes()).collect();
     assert_eq!(names, [&b"Cs1"[..], b"Cs2", b"Cs3"]);
@@ -218,7 +218,7 @@ fn one_object_per_value() {
             alternate: Alternate::Cmyk([0.0, 1.0, 0.0, 0.0]),
         })
         .unwrap();
-    // Повторная регистрация того же значения — тот же номер.
+    // A repeated registration of the same value — the same number.
     let again = draw
         .ink(Ink::Spot {
             name: "CutContour".into(),
@@ -247,7 +247,7 @@ fn one_object_per_value() {
     assert_eq!(separations, 1);
     assert_eq!(count(&back, |object| array_head(object, b"Lab")), 1);
     assert_eq!(count(&back, |object| array_head(object, b"DeviceN")), 1);
-    // Функции: тип 2 у краски и тип 4 у набора — по одной.
+    // Functions: a type 2 for a colourant and a type 4 for a set — one each.
     let functions = count(&back, |object| {
         object
             .as_dict()
@@ -287,7 +287,7 @@ fn ink_conflict_and_names() {
         assert_eq!(draw.ink(spot(name)).unwrap_err().code, code);
     }
     assert!(draw.ink(spot("x".repeat(127))).is_ok());
-    // Имя — UTF-8 как есть, разделители и пробел допустимы (§7.3.5, `#xx`).
+    // A name — UTF-8 as is, delimiters and space are allowed (§7.3.5, `#xx`).
     assert!(draw.ink(spot("PANTONE 485 C/Ü".to_string())).is_ok());
     for alternate in [
         Alternate::Gray(1.2),
@@ -317,7 +317,7 @@ fn foreign_drawing_and_document() {
     let error = second.page(&mut doc, &page(), drawing).unwrap_err();
     assert_eq!(error.code, "draw.wrong_draw");
     assert_eq!(doc.page_count(), 0);
-    // Реестр помнит документ первой записи.
+    // The registry remembers the document of the first entry.
     let drawing = first.canvas().finish();
     first.page(&mut doc, &page(), drawing).unwrap();
     let mut other = new_doc();
@@ -325,7 +325,7 @@ fn foreign_drawing_and_document() {
     let error = first.page(&mut other, &page(), drawing).unwrap_err();
     assert_eq!(error.code, "draw.wrong_document");
     assert_eq!(other.page_count(), 0);
-    // Форма другого реестра на холсте — отказ.
+    // A form XObject of another registry on the canvas — a refusal.
     let form = {
         let drawing = second.canvas().finish();
         let mut third_doc = new_doc();
@@ -359,7 +359,7 @@ fn rotate_helper_exact_on_quarters() {
 
 #[test]
 fn path_starts_with_move_or_rect() {
-    // §8.5.2.1: первый оператор пути — `m` или `re`.
+    // §8.5.2.1: the first path operator is `m` or `re`.
     let mut draw = common::draw();
     let mut canvas = draw.canvas();
     let mut starts = Vec::new();

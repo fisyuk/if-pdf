@@ -1,36 +1,36 @@
-//! Именованные назначения второго и следующих входов склейки (бриф S1-47, Р8; ревью
-//! диффа П2, решение 2): `/Dest` аннотации и `/D` действия GoTo (`/A`, дополнительные
-//! действия `/AA` аннотации и страницы — §12.6.3, повторное ревью П2, решение 1 — и
-//! цепочка `/Next`) с именем или строкой разворачиваются в явное назначение по `/Dests` каталога и дереву
-//! `/Names /Dests` своего входа (ISO 32000-2 §12.3.2.4, §7.9.6) до `Transfer::pages`:
-//! деревья имён выхода — от первого входа, и имя второго указало бы на его страницы. gs
-//! разворачивает так же (замер П2, шаг 0, P2-A: `/Dest (n3)` → `/Dest [стр. 3 /Fit]`).
-//! Явное назначение дальше переносит `Transfer` (страница вне выбора — `null`). Имени нет
-//! — ключ снят (`null` равно отсутствию, §7.3.7), как ссылка на удалённую страницу
-//! (`links`).
+//! Named destinations of the second and following inputs of a concatenation (brief S1-47, R8; diff
+//! review P2, decision 2): the `/Dest` of an annotation and the `/D` of a GoTo action (`/A`, the
+//! additional actions `/AA` of an annotation and a page — §12.6.3, re-review P2, decision 1 — and
+//! the `/Next` chain) with a name or a string are expanded to an explicit destination by the
+//! catalog's `/Dests` and the tree `/Names /Dests` of their own input (ISO 32000-2 §12.3.2.4,
+//! §7.9.6) before `Transfer::pages`: the name trees of the output come from the first input, and a
+//! name of the second would point to its pages. gs expands the same way (measurement P2, step 0,
+//! P2-A: `/Dest (n3)` → `/Dest [page 3 /Fit]`). The explicit destination is then carried by
+//! `Transfer` (a page outside the selection — `null`). No such name — the key is removed (`null`
+//! equals absence, §7.3.7), like a reference to a removed page (`links`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_model::{Dict, Document, Error, Name, ObjId, Object, Put};
 
-/// Косвенный объект в очереди обхода.
+/// An indirect object in the walk queue.
 #[derive(Debug, Clone, Copy)]
 enum Queued {
-    /// Действие.
+    /// An action.
     Action(ObjId),
-    /// Словарь дополнительных действий `/AA`: значение каждого ключа — действие.
+    /// The additional actions dictionary `/AA`: the value of every key is an action.
     Triggers(ObjId),
 }
 
-/// Итог: развёрнуто и снято (имени нет во входе).
+/// Result: expanded and removed (the name is not in the input).
 #[derive(Debug, Default)]
 pub struct Expanded {
     pub found: usize,
     pub missing: usize,
 }
 
-/// Значение по ссылке (цепочка ссылок — до 32 шагов); `null`, поток, отсутствующий
-/// объект — `None`.
+/// A value by reference (a chain of references up to 32 steps); `null`, a stream, a missing
+/// object — `None`.
 fn deref(doc: &Document, object: Option<&Object>) -> Result<Option<Object>, Error> {
     let Some(mut current) = object.cloned() else {
         return Ok(None);
@@ -48,7 +48,7 @@ fn deref(doc: &Document, object: Option<&Object>) -> Result<Option<Object>, Erro
     Ok(None)
 }
 
-/// У входа есть оглавление: `/Outlines` каталога с `/First`.
+/// The input has an outline: the catalog `/Outlines` with `/First`.
 pub fn has_outline(doc: &Document) -> Result<bool, Error> {
     Ok(match deref(doc, doc.catalog().get(b"Outlines"))? {
         Some(Object::Dict(d)) => !matches!(d.get(b"First"), None | Some(Object::Null)),
@@ -56,11 +56,11 @@ pub fn has_outline(doc: &Document) -> Result<bool, Error> {
     })
 }
 
-/// Назначения входа по имени.
+/// Destinations of the input by name.
 struct Names {
-    /// `/Dests` каталога: имя → назначение.
+    /// The catalog `/Dests`: name → destination.
     dests: Dict,
-    /// `/Names /Dests`: строка → назначение; строится при первом запросе.
+    /// `/Names /Dests`: string → destination; built on the first request.
     tree: Option<BTreeMap<Vec<u8>, Object>>,
 }
 
@@ -73,8 +73,8 @@ impl Names {
         Ok(Names { dests, tree: None })
     }
 
-    /// Дерево `/Names /Dests` (§7.9.6): листья `/Names [ключ значение …]`, узлы `/Kids`;
-    /// обход явным стеком, узел — один раз; при повторе ключа — первый по порядку.
+    /// The `/Names /Dests` tree (§7.9.6): leaves `/Names [key value …]`, nodes `/Kids`;
+    /// walk with an explicit stack, each node once; with a repeated key — the first in order.
     fn tree(&mut self, doc: &Document) -> Result<&BTreeMap<Vec<u8>, Object>, Error> {
         if self.tree.is_none() {
             let mut map = BTreeMap::new();
@@ -109,9 +109,9 @@ impl Names {
         Ok(self.tree.get_or_insert_with(BTreeMap::new))
     }
 
-    /// Явное назначение по имени (`/Dests` каталога) или строке (`/Names /Dests`); как
-    /// у читалок, при промахе — во втором месте. Значение — массив или словарь с `/D`
-    /// (§12.3.2.4); иначе `None`.
+    /// An explicit destination by name (the catalog `/Dests`) or string (`/Names /Dests`); as
+    /// in readers, on a miss — in the second place. The value is an array or a dictionary with `/D`
+    /// (§12.3.2.4); otherwise `None`.
     fn target(&mut self, doc: &Document, key: &Object) -> Result<Option<Object>, Error> {
         let (bytes, name) = match key {
             Object::Name(n) => (n.as_bytes().to_vec(), true),
@@ -137,7 +137,7 @@ impl Names {
         })
     }
 
-    /// Назначение `key` словаря `dict` — явным, если оно именное.
+    /// The destination `key` of the dictionary `dict` — made explicit if it is a named one.
     fn resolve(
         &mut self,
         doc: &Document,
@@ -164,8 +164,8 @@ impl Names {
         Ok(())
     }
 
-    /// Аннотация: `/Dest`, действие `/A` и `/AA` (косвенные — в очередь); `None` — без
-    /// замен.
+    /// An annotation: `/Dest`, the action `/A` and `/AA` (indirect ones go to the queue); `None` —
+    /// without replacements.
     fn annot(
         &mut self,
         doc: &Document,
@@ -189,8 +189,8 @@ impl Names {
         Ok(out)
     }
 
-    /// `/AA` словаря `dict` (аннотации или страницы): прямой — в `out`, косвенный — в
-    /// очередь.
+    /// The `/AA` of the dictionary `dict` (annotation or page): a direct one goes to `out`, an
+    /// indirect one to the queue.
     fn additional(
         &mut self,
         doc: &Document,
@@ -212,8 +212,8 @@ impl Names {
         Ok(())
     }
 
-    /// Словарь `/AA`: каждое значение — действие (косвенное — в очередь); `None` — без
-    /// замен.
+    /// The `/AA` dictionary: each value is an action (an indirect one goes to the queue); `None` —
+    /// without replacements.
     fn triggers(
         &mut self,
         doc: &Document,
@@ -237,8 +237,8 @@ impl Names {
         Ok(out)
     }
 
-    /// Действие: `/D` у GoTo и цепочка `/Next` (косвенные — в очередь; прямые вложены не
-    /// глубже предела значений разбора); `None` — без замен.
+    /// An action: `/D` of GoTo and the `/Next` chain (indirect ones go to the queue; direct ones
+    /// nested no deeper than the parse value limit); `None` — without replacements.
     fn action(
         &mut self,
         doc: &Document,
@@ -283,7 +283,7 @@ impl Names {
     }
 }
 
-/// Объект по номеру, если это словарь.
+/// The object by number, if it is a dictionary.
 fn dict_at(doc: &Document, id: ObjId) -> Result<Option<Dict>, Error> {
     Ok(match doc.value(id)?.and_then(|v| v.object().cloned()) {
         Some(Object::Dict(d)) => Some(d),
@@ -291,9 +291,9 @@ fn dict_at(doc: &Document, id: ObjId) -> Result<Option<Dict>, Error> {
     })
 }
 
-/// Развернуть именованные назначения аннотаций и `/AA` страниц `pages`. Прямые
-/// аннотации и `/AA` прямого словаря страницы в `/Kids` (вне ISO 32000-2 §7.7.3.2) не
-/// правятся.
+/// Expand the named destinations of the annotations and the `/AA` of the pages `pages`. Direct
+/// annotations and the `/AA` of a direct page dictionary in `/Kids` (outside ISO 32000-2 §7.7.3.2)
+/// are not edited.
 pub fn expand(doc: &mut Document, pages: &[u32]) -> Result<Expanded, Error> {
     let mut names = Names::new(doc)?;
     let mut done = Expanded::default();
@@ -306,9 +306,9 @@ pub fn expand(doc: &mut Document, pages: &[u32]) -> Result<Expanded, Error> {
             continue;
         };
         let page = page?;
-        // Новый словарь страницы: `/Annots` в нём или `/AA`.
+        // A new page dictionary: `/Annots` in it or `/AA`.
         let mut page_out: Option<Dict> = None;
-        // `/Annots` — массив в словаре страницы или косвенный массив.
+        // `/Annots` is an array in the page dictionary or an indirect array.
         let annots = match page.dict().get(b"Annots") {
             Some(Object::Ref(id)) => match doc.value(*id)?.and_then(|v| v.object().cloned()) {
                 Some(Object::Array(items)) => Some((Some(*id), items)),

@@ -62,9 +62,9 @@ pub fn clip_with(
         return Ok(Some((Area::Rect(empty), Work::default())));
     }
     let plan = plan(path, Method::Exact, flatness, frame, limits);
-    // Множество §5.3 у пути, который старую обтравку не задевает (§4.2 п. 2), пусто —
-    // до предела рёбер, записи точек и спрямления. Прямоугольник §5.2 считается и
-    // тогда: место пустого прямоугольника — его углы.
+    // The §5.3 set of a path that does not touch the old clip (§4.2 item 2) is empty — before the
+    // edge limit, point recording and flattening. The §5.2 rectangle is computed even then: its
+    // corners stand in place of the empty rectangle.
     let any_part = coverage == Coverage::AnyPart;
     let rect_case = any_part && matches!(old, Area::Rect(_)) && !path.is_curved();
     if !rect_case && !plan.source.is_some_and(|source| reaches(&source, old)) {
@@ -91,7 +91,7 @@ pub fn clip_with(
     Ok(Some((normalize(runs), work)))
 }
 
-/// §5.3: пиксели заливки пути по §4 с правилом обтравки внутри старой обтравки.
+/// §5.3: the pixels of the path fill by §4, with the clip rule, inside the old clip.
 fn general(
     outline: &Outline,
     old: &Area,
@@ -113,9 +113,9 @@ fn general(
     pixels(outline, &fill, Paint::Chains)
 }
 
-/// Множество-прямоугольник хранится прямоугольником: у gs обтравка, получившая один
-/// прямоугольник, дальше прямоугольная (§5.3, исключение по коду; на пиксели влияет
-/// только в вырожденных случаях, не замерено).
+/// A rectangle set is stored as a rectangle: in gs a clip that got one rectangle stays rectangular
+/// afterwards (§5.3, an exception by the code; it affects pixels only in degenerate cases, not
+/// measured).
 fn normalize(runs: Runs) -> Area {
     match runs.as_rect() {
         Some(rect) => Area::Rect(rect),
@@ -123,9 +123,9 @@ fn normalize(runs: Runs) -> Area {
     }
 }
 
-/// Прямоугольник по §5.2: ровно один подпуть из четырёх различных вершин (повторы
-/// подряд не считаются, замыкание в начало — тоже), стороны параллельны осям в
-/// `fixed`. В пикселях — правило «любая часть»: ⌊x₀/256⌋, ⌊y₀/256⌋, ⌈x₁/256⌉, ⌈y₁/256⌉.
+/// A rectangle by §5.2: exactly one subpath of four distinct vertices (consecutive repeats do not
+/// count, nor does closing back to the start), sides parallel to the axes in `fixed`. In pixels —
+/// the 'any part' rule: ⌊x₀/256⌋, ⌊y₀/256⌋, ⌈x₁/256⌉, ⌈y₁/256⌉.
 fn rectangle(o: &Outline) -> Option<PixelRect> {
     let mut subpaths = o.subpaths();
     let points = subpaths.next()?;

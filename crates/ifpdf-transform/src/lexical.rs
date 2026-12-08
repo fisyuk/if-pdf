@@ -1,15 +1,14 @@
-//! Потоки без вызовов (Т9): виды непечатных аннотаций, `/D`, `/R`, невыбранные `/AS`,
-//! неиспользуемые формы, формы под выключенным `/OC`. Обход лексический
-//! (`edit::each_operator`) со своим учётом `q`/`Q`, `ri`, `gs`, `cs`/`CS` и вложенных
-//! форм; начальное состояние — §8.4.1 (RelativeColorimetric), у скрытой формы и
-//! вложенной формы — намерение, пространства и наложение вызывающего ([`Caller`]).
+//! Streams without calls (T9): kinds of non-printing annotations, `/D`, `/R`, unselected `/AS`,
+//! unused forms, forms under a disabled `/OC`. The traversal is lexical (`edit::each_operator`)
+//! with its own accounting of `q`/`Q`, `ri`, `gs`, `cs`/`CS` and nested forms; the initial state is
+//! §8.4.1 (RelativeColorimetric), for a hidden form and a nested form — the caller's intent, spaces
+//! and overprint ([`Caller`]).
 //!
-//! П1а переводит здесь DeviceRGB без `/DefaultRGB` в области (S1-72: Device-пространства,
-//! которые переводит модель цели — DeviceRGB у CMYK и серого, DeviceCMYK у серого и RGB);
-//! `/Default*` области,
-//! прочие переводимые пространства по имени ресурса, изображения и `sh` в переводимом
-//! пространстве, узоры, шрифты Type 3 и `sc` в переводимом пространстве вызывающего —
-//! `transform.not_ready` с местом (п. 10 брифа: отказ, а не половина).
+//! P1a converts here DeviceRGB without `/DefaultRGB` in the scope (S1-72: the Device spaces that
+//! the target's model converts — DeviceRGB at CMYK and gray, DeviceCMYK at gray and RGB); the
+//! scope's `/Default*`, other convertible spaces by resource name, images and `sh` in a convertible
+//! space, patterns, Type 3 fonts and `sc` in the caller's convertible space — `transform.not_ready`
+//! with a place (item 10 of the brief: a refusal, not a half).
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -22,23 +21,23 @@ use crate::code;
 use crate::pass::{Collected, Colors, Kind, Place, place_of, rule, zero_tone};
 use crate::plan::{Model, Overprint};
 
-/// Пространство лексического учёта.
+/// The space of the lexical account.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Space {
-    /// DeviceRGB: `sc`/`scn` переводятся.
+    /// DeviceRGB: `sc`/`scn` are converted.
     Rgb,
-    /// DeviceCMYK при цели серого и RGB: `sc`/`scn` переводятся.
+    /// DeviceCMYK at a gray and RGB target: `sc`/`scn` are converted.
     Cmyk,
-    /// Непереводимое (или отказанное у своего `cs`).
+    /// Not convertible (or refused at its own `cs`).
     #[default]
     Other,
-    /// Переводимое пространство вызывающего, кроме DeviceRGB: `sc`/`scn` до своего `cs` —
-    /// `transform.not_ready` (§8.6.8: число операндов — по текущему пространству).
+    /// The caller's convertible space, except DeviceRGB: `sc`/`scn` before its own `cs` —
+    /// `transform.not_ready` (§8.6.8: the operand count is by the current space).
     Translated,
 }
 
-/// Состояние вызывающего, которое наследует поток без вызовов (Т9): пространства заливки
-/// и обводки и наложение (`OP`/`op`, `OPM 1`; Т5, §8.6.7).
+/// The caller's state that a stream without calls inherits (T9): the fill and stroke spaces
+/// and overprint (`OP`/`op`, `OPM 1`; T5, §8.6.7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Caller {
     pub fill: Space,
@@ -54,15 +53,15 @@ struct State {
     g: Caller,
 }
 
-/// Обходы потоков без вызовов, общие на все корни: поток с тем же намерением, теми же
-/// `/Default*` и тем же состоянием вызывающего второй раз не обходится.
+/// Traversals of streams without calls, shared by all roots: a stream with the same intent, the
+/// same `/Default*` and the same caller state is not traversed a second time.
 pub(crate) type Seen = BTreeSet<(ObjId, Name, bool, Caller, Option<bool>)>;
 
-/// Обход потока `id` с намерением `intent` и состоянием вызывающего `caller`;
-/// `page_defaults` — `/Default*` страниц, с которых поток достижим. Работа считается в
-/// `out.work`: сверх `limits.work` обход кончается отказом `pdf.limit` с местом — потоком,
-/// где предел превышен. `chain` — ближайшая действующая CIE-группа модели обхода:
-/// `Some(профиль P)` (Т6 (а), бриф П1в, п. 3).
+/// The traversal of the stream `id` with the intent `intent` and the caller state `caller`;
+/// `page_defaults` — the `/Default*` of the pages from which the stream is reachable. The work is
+/// counted in `out.work`: beyond `limits.work` the traversal ends with the refusal `pdf.limit` with
+/// a place — the stream where the limit was exceeded. `chain` — the nearest effective CIE group of
+/// the traversal's model: `Some(profile P)` (T6 (a), brief P1v, item 3).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn walk(
     doc: &Document,
@@ -209,7 +208,7 @@ pub(crate) fn walk(
                         Some(Object::Bool(b)) => Some(b),
                         _ => None,
                     };
-                    // Табл. 57: `OP` — обводка и, без `op`, заливка.
+                    // Table 57: `OP` — stroke and, without `op`, fill.
                     if let Some(op) = flag(b"OP") {
                         state.g.op_stroke = op;
                         if d.get(b"op").is_none() {
@@ -268,8 +267,9 @@ pub(crate) fn walk(
                     }
                     Some(b"Pattern") | None => Space::Other,
                     Some(other) => {
-                        // Плашки (S1-52 П1г, п. 4): запись, которую заменяет шаг плашек, —
-                        // без правил цвета; любой `/Default*` области — отказ (осторожно).
+                        // Spot colourants (S1-52 P1g, item 4): an entry that the spot colourants
+                        // step replaces — without colour rules; any `/Default*` of the scope is a
+                        // refusal (to be safe).
                         let replaced = res_entry(doc, id, other).and_then(|entry| {
                             colors
                                 .inks
@@ -297,7 +297,7 @@ pub(crate) fn walk(
             b"sc" | b"scn" | b"SC" | b"SCN" => {
                 let current = if fill { state.g.fill } else { state.g.stroke };
                 if record.operands.last().and_then(Object::as_name).is_some() {
-                    // Узор: ячейки и шейдинги узоров — П1б/П3.
+                    // A pattern: the cells and shadings of patterns are P1b/P3.
                     refuse(out, "uncalled stream: pattern");
                 } else {
                     match current {
@@ -346,8 +346,8 @@ pub(crate) fn walk(
                             .and_then(Object::as_name)
                             .is_some_and(|s| s == b"Image")
                     {
-                        // Трафарет рисуется текущей заливкой: её установка переводится
-                        // или отказывает сама.
+                        // A stencil is painted with the current fill: its setting is converted
+                        // or refuses itself.
                         let mask = d
                             .get(b"ImageMask")
                             .and_then(|v| resolve(doc, v).ok().flatten())
@@ -401,8 +401,8 @@ pub(crate) fn walk(
             seen,
         );
     }
-    // Формы ресурсов потока, которые он не вызывает и проход не исполнял, — тоже без
-    // вызовов (неиспользуемые, §8.4.1).
+    // Forms of the stream's resources that it does not call and the pass did not execute — also
+    // without calls (unused, §8.4.1).
     let relative = Name::new(&b"RelativeColorimetric"[..]);
     for form in resource_forms(doc, id) {
         if !called.contains(&form) && !out.entered.contains(&form) {
@@ -423,13 +423,14 @@ pub(crate) fn walk(
     }
 }
 
-/// `/Group` потока `id` без вызовов (бриф П1в, п. 3) — по значению `blend` и изоляции, как у
-/// прохода: `None` — отказ у действующей группы ≠ цели; `Replace` — правка `/CS`; `Keep` —
-/// цепочка Т6 (а); `KeepContent` — поток и формы его ресурсов не переводятся (`None` — не
-/// обходить). `defaults` — `/Default*` в области (свои или страниц): Device-группа под ними и
-/// записанное `Replace` — отказ, как правило `/Default*` у прохода (здесь — по наличию: перевод
-/// в такой области и так отказ). Наследование цвета вызывающего областью — по пространствам
-/// вызывающего (без разбора покрасок). Возвращает цепочку Т6 (а) для потока.
+/// The `/Group` of the stream `id` without calls (brief P1v, item 3) — by the value of `blend` and
+/// isolation, as in the pass: `None` — a refusal at an effective group ≠ the target; `Replace` — an
+/// edit of `/CS`; `Keep` — the T6 (a) chain; `KeepContent` — the stream and the forms of its
+/// resources are not converted (`None` — do not traverse). `defaults` — the `/Default*` in the
+/// scope (its own or the pages'): a Device group under them and the `Replace` write are a refusal,
+/// as the `/Default*` rule of the pass (here — by presence: a conversion in such a scope is a
+/// refusal anyway). The caller's colour inheritance by the scope — by the caller's spaces (without
+/// parsing the paintings). Returns the T6 (a) chain for the stream.
 #[allow(clippy::too_many_arguments)]
 fn group(
     doc: &Document,
@@ -529,8 +530,8 @@ fn group(
     Some(cie.or(chain))
 }
 
-/// Область `KeepContent` без вызовов: поток, словарь его ресурсов и формы ресурсов
-/// (вложенные — до `depth`) — в наборы области (бриф П1в, п. 2).
+/// A `KeepContent` scope without calls: the stream, its resource dictionary and the resource forms
+/// (nested — up to `depth`) into the scope's sets (brief P1v, item 2).
 fn keep_area(doc: &Document, out: &mut Collected, id: ObjId, depth: usize) {
     let mut todo = vec![(id, 0usize)];
     while let Some((id, level)) = todo.pop() {
@@ -558,7 +559,7 @@ fn keep_area(doc: &Document, out: &mut Collected, id: ObjId, depth: usize) {
     }
 }
 
-/// Формы `/XObject` ресурсов потока `id`.
+/// The `/XObject` forms of the resources of the stream `id`.
 pub(crate) fn resource_forms(doc: &Document, id: ObjId) -> Vec<ObjId> {
     stream_resources(doc, id)
         .and_then(|r| {
@@ -574,7 +575,7 @@ pub(crate) fn resource_forms(doc: &Document, id: ObjId) -> Vec<ObjId> {
         .unwrap_or_default()
 }
 
-/// Словарь объекта `id`: словарь потока или сам словарь.
+/// The dictionary of the object `id`: a stream dictionary or the dictionary itself.
 fn stream_dict(doc: &Document, id: ObjId) -> Option<Dict> {
     let parsed = doc.get(id).ok()??;
     match &parsed.body {
@@ -583,8 +584,8 @@ fn stream_dict(doc: &Document, id: ObjId) -> Option<Dict> {
     }
 }
 
-/// Запись `/ColorSpace` `name` словаря ресурсов потока `id`, как у прохода: держатель —
-/// поток (прямой `/Resources`) или словарь ресурсов (ссылка).
+/// The `/ColorSpace` entry `name` of the resource dictionary of the stream `id`, as in the pass:
+/// the holder is the stream (direct `/Resources`) or the resource dictionary (a reference).
 fn res_entry(doc: &Document, id: ObjId, name: &[u8]) -> Option<crate::pass::ResEntry> {
     let dict = stream_dict(doc, id)?;
     let holder = match dict.get(b"Resources")? {
@@ -601,7 +602,7 @@ fn res_entry(doc: &Document, id: ObjId, name: &[u8]) -> Option<crate::pass::ResE
     Some((holder, Name::new(name)))
 }
 
-/// Словарь ресурса `name` категории `category` (поток — его словарь).
+/// The resource dictionary `name` of the category `category` (a stream — its dictionary).
 fn res_dict(doc: &Document, resources: &Dict, category: &[u8], name: &[u8]) -> Option<Dict> {
     let sub = resources
         .get(category)
@@ -621,7 +622,7 @@ fn number(object: &Object) -> Option<f64> {
     }
 }
 
-/// `/Resources` потока `id` (прямой или по ссылке).
+/// The `/Resources` of the stream `id` (direct or by reference).
 fn stream_resources(doc: &Document, id: ObjId) -> Option<Dict> {
     let parsed = doc.get(id).ok()??;
     let Body::Stream(stream) = &parsed.body else {
@@ -653,7 +654,7 @@ pub(crate) fn is_form(doc: &Document, id: ObjId) -> bool {
         .is_some_and(|n| n == b"Form")
 }
 
-/// Пространство по значению ресурса переводимо (или содержит переводимое).
+/// The space by a resource value is convertible (or contains a convertible one).
 fn translatable(doc: &Document, colors: &mut Colors<'_>, value: &Object, depth: usize) -> bool {
     if depth > 8 {
         return true;

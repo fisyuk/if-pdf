@@ -1,9 +1,10 @@
-//! Починка входа (бриф S1-61, П1, шаг 8): таблица ожиданий по всем случаям
-//! `measurements.md` §1, §5 и `tt_*` для наборов `off()`, `gs()` и `gs()` без видов «Выбор».
-//! Построители — `ifpdf_cos::testing::broken::cases`; столбец gs — замер gs 10.08.0
-//! (`measurements.md`), отличия от него перечислены в `DIFFERS` с причиной.
-//! Объёмные случаи §1 — `volume_cases_read_like_gs`; детерминизм в разных процессах
-//! (Р7, проверка (е)) — `cases_are_deterministic_across_processes`.
+//! Repair of the input (brief S1-61, P1, step 8): the table of expectations for all cases
+//! `measurements.md` §1, §5 and `tt_*` for the sets `off()`, `gs()` and `gs()` without the 'Choice'
+//! kinds.
+//! The builders are `ifpdf_cos::testing::broken::cases`; the gs column is the gs 10.08.0
+//! measurement (`measurements.md`), the differences from it are listed in `DIFFERS` with a reason.
+//! The volume cases of §1 are `volume_cases_read_like_gs`; determinism in different processes (R7,
+//! check (e)) is `cases_are_deterministic_across_processes`.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::testing::broken::{cases, inks};
@@ -22,12 +23,12 @@ const L: &str = "pdf.repair_length";
 const TR: &str = "pdf.repair_truncated";
 const EO: &str = "pdf.repair_endobj";
 
-/// Две страницы опорного файла.
+/// Two pages of the reference file.
 const P: &[&str] = &["C+Y", "M"];
 const PK: &[&str] = &["C+Y", "K"];
 const K1: &[&str] = &["K"];
 const NONE: &[&str] = &[];
-/// Неверная adler32: данные распакованы целиком, распаковка — ошибка (Г12, как сейчас).
+/// Invalid adler32: the data is decompressed in full, decompression is an error (G12, as now).
 const BADSUM: &[&str] = &["C+Y (ошибка распаковки)", "M"];
 
 fn open(bytes: &[u8], repair: Repair) -> Result<File, Error> {
@@ -42,9 +43,11 @@ fn repair_codes(file: &File) -> BTreeSet<&'static str> {
         .collect()
 }
 
-/// Ожидание `gs()`: корень, коды `pdf.repair_*` открытия, краски страниц; `None` — отказ.
+/// The `gs()` expectation: the root, the `pdf.repair_*` codes of opening, the page colourants;
+/// `None` — a refusal.
 type Gs = Option<(u32, &'static [&'static str], &'static [&'static str])>;
-/// Случай: имя; краски `off()` (`None` — отказ); ожидание `gs()`; страницы gs 10.08.0.
+/// A case: the name; the `off()` colourants (`None` — a refusal); the `gs()` expectation; the gs
+/// 10.08.0 pages.
 type Row = (
     &'static str,
     Option<&'static [&'static str]>,
@@ -332,7 +335,7 @@ fn table() -> Vec<Row> {
         ("head_win_1024", None, None, NONE),
         ("head_win_1025", None, None, NONE),
         ("head_tok_1025", None, None, NONE),
-        // Поток без `endstream` при читаемой таблице (Т9)
+        // A stream without `endstream` with a readable table (T9)
         ("tt_mid_endobj_nolen", None, read(1, &[TR], P), P),
         (
             "tt_mid_noendobj_nolen",
@@ -399,16 +402,16 @@ fn table() -> Vec<Row> {
     ]
 }
 
-/// Случаи, где ожидание `gs()` — не страницы gs, и причина (бриф, «Расхождения с gs»;
-/// `measurements.md`, «Посадка 1»).
+/// The cases where the `gs()` expectation is not the gs pages, and the reason (brief, 'Divergences
+/// from gs'; `measurements.md`, 'Part 1').
 const DIFFERS: &[(&str, &str)] = &[
     (
         "cut_mid_obj4",
-        "стр. 1 та же (пусто); тело 4 нечитаемо (Р3, «Индекс», п. 2), дерево — П2 (отказ)",
+        "page 1 is the same (empty); body 4 is unreadable (R3, 'Index', item 2), the tree is P2 (refusal)",
     ),
     (
         "cut_mid_obj3",
-        "(б): открывается на уровне файла, тело 3 нечитаемо; отказ — П2",
+        "(b): opens at file level, body 3 is unreadable; refusal — P2",
     ),
     ("size_small", "Т3: номер больше /Size отсутствует"),
     (
@@ -417,48 +420,60 @@ const DIFFERS: &[(&str, &str)] = &[
     ),
     (
         "no_endstream_endobj",
-        "своя категория «C+Y…M»: те же данные, у gs M закрашивает C и Y",
+        "own category 'C+Y…M': the same data, in gs M paints over C and Y",
     ),
-    ("ref_body_noentry", "Т5: тело без записи — ошибка чтения"),
+    (
+        "ref_body_noentry",
+        "T5: body without an entry — a read error",
+    ),
     (
         "flate_badsum",
-        "Г12, как сейчас: данные те же, неверная сумма — ошибка распаковки",
+        "G12, as now: the data is the same, the checksum is wrong — a decompression error",
     ),
     (
         "unterm_string",
-        "исключён в (а): незакрытая строка — отказ при открытии",
+        "excluded in (a): unclosed string — refusal on open",
     ),
-    ("kids_cycle", "(б): дерево проверяет модель (Р9, П2)"),
-    ("page_no_type", "Р9: дерево проверяет модель (П2)"),
-    ("kids_missing_ref", "Р9: дерево проверяет модель (П2)"),
-    ("catalog_no_pages", "(б): дерево проверяет модель (Р9, П2)"),
+    ("kids_cycle", "(b): the tree validates the model (R9, P2)"),
+    ("page_no_type", "R9: the tree validates the model (P2)"),
+    ("kids_missing_ref", "R9: the tree validates the model (P2)"),
+    (
+        "catalog_no_pages",
+        "(b): the tree validates the model (R9, P2)",
+    ),
     (
         "catalog_no_pages_shift",
-        "(б): дерево проверяет модель (Р9, П2)",
+        "(b): the tree validates the model (R9, P2)",
     ),
     (
         "gen_entry1_body1",
-        "ст.: ссылка с чужим поколением — null (§7.3.10)",
+        "standard: a reference with a foreign generation — null (§7.3.10)",
     ),
-    ("dupok_zero5", "Т8: смещение 0 — точечно, стр. 2 по таблице"),
-    ("dupok_zero3", "Т8: смещение 0 — точечно, стр. 2 по таблице"),
-    ("xref_zero_nobody", "Т8: тела нет — ошибка чтения"),
-    ("head_win_1019", "Т4: своё окно заголовка 1 024"),
+    (
+        "dupok_zero5",
+        "T8: offset 0 — pointwise, page 2 by the table",
+    ),
+    (
+        "dupok_zero3",
+        "T8: offset 0 — pointwise, page 2 by the table",
+    ),
+    ("xref_zero_nobody", "T8: no body — a read error"),
+    ("head_win_1019", "T4: own header window of 1 024"),
     (
         "tt_mid_noendobj_nolen",
-        "Т9: тело не выходит за следующее смещение таблицы",
+        "T9: the body does not extend past the next table offset",
     ),
     (
         "tt_mid_noendobj_badlen",
-        "Т9: тело не выходит за следующее смещение таблицы",
+        "T9: the body does not extend past the next table offset",
     ),
     (
         "tt_mid_noendobj_lenok",
-        "Т9: тело не выходит за следующее смещение таблицы",
+        "T9: the body does not extend past the next table offset",
     ),
 ];
 
-/// Страницы для сравнения с gs: `/Contents` на отсутствующий объект — пустая страница.
+/// Pages for comparison with gs: `/Contents` to a missing object — an empty page.
 fn like_gs(pages: &[&str]) -> Vec<String> {
     pages
         .iter()
@@ -476,25 +491,26 @@ fn strings(pages: &[&str]) -> Vec<String> {
     pages.iter().map(|page| String::from(*page)).collect()
 }
 
-/// Шаг 8, проверки (а), (а′), (б), (в): каждый случай при `off()`, `gs()` и `gs()` без
-/// видов «Выбор» даёт ожидание таблицы; ожидание `gs()` — страницы gs, кроме `DIFFERS`.
+/// Step 8, checks (a), (a′), (b), (v): each case under `off()`, `gs()` and `gs()` without the
+/// 'Choice' kinds gives the table's expectation; the `gs()` expectation is the gs pages, except
+/// `DIFFERS`.
 #[test]
 fn cases_read_like_gs() {
     let built = cases::all().into_iter().collect::<BTreeMap<_, _>>();
     let rows = table();
-    assert_eq!(built.len(), rows.len(), "случаев и строк таблицы");
+    assert_eq!(built.len(), rows.len(), "cases and table rows");
     assert_eq!(rows.len(), 80 - 3 + 58 + 18);
     let differs = DIFFERS.iter().copied().collect::<BTreeMap<_, _>>();
     let no_choice = Repair::only(Repair::gs().kinds().filter(|kind| !kind.choice()));
     let mut wrong = Vec::new();
     for (name, off, gs, measured) in rows {
         let Some(bytes) = built.get(name) else {
-            wrong.push(format!("{name}: нет построителя"));
+            wrong.push(format!("{name}: no builder"));
             continue;
         };
         // off()
         let got = open(bytes, Repair::off()).map(|file| {
-            assert!(!file.repaired(), "{name}: off() починен");
+            assert!(!file.repaired(), "{name}: off() fixed");
             inks(&file)
         });
         match (&got, off) {
@@ -523,7 +539,8 @@ fn cases_read_like_gs() {
         if let (Ok(file), Some((_, codes, _))) = (&opened, gs) {
             assert_eq!(file.repaired(), !codes.is_empty(), "{name}: repaired()");
         }
-        // gs() без видов «Выбор»: нужен вид выбора — отказ с его именем, иначе то же.
+        // gs() without the 'Choice' kinds: a choice kind is needed — a refusal with its name,
+        // otherwise the same.
         let needs = gs
             .into_iter()
             .flat_map(|(_, codes, _)| codes.iter())
@@ -538,42 +555,42 @@ fn cases_read_like_gs() {
             (None, Ok(file)) => {
                 let same = Some((file.root().num, repair_codes(file), inks(file))) == want;
                 if !same {
-                    wrong.push(format!("{name}: без «Выбор» — не то же, что gs()"));
+                    wrong.push(format!("{name}: without 'Choice' — not the same as gs()"));
                 }
             }
             (None, Err(_)) if want.is_none() => {}
             _ => wrong.push(format!(
-                "{name}: без «Выбор» — {:?}, нужен вид {needs:?}",
+                "{name}: without 'Choice' — {:?}, needs kind {needs:?}",
                 safe.as_ref().map(|_| ()).map_err(|error| &error.message)
             )),
         }
-        // Замер gs: то же, кроме перечисленных отличий.
+        // The gs measurement: the same, except the listed differences.
         let ours = gs.map_or_else(Vec::new, |(_, _, pages)| like_gs(pages));
         let same = ours == strings(measured);
         if same == differs.contains_key(name) {
             wrong.push(format!(
-                "{name}: ожидание {ours:?}, gs {measured:?}, в DIFFERS: {}",
+                "{name}: expected {ours:?}, gs {measured:?}, in DIFFERS: {}",
                 differs.contains_key(name)
             ));
         }
     }
     assert!(
         wrong.is_empty(),
-        "{} расхождений:\n{}",
+        "{} divergences:\n{}",
         wrong.len(),
         wrong.join("\n")
     );
 }
 
-/// Сторож зависания для объёмных случаев: не замер, а граница «не квадратично» — линейное
-/// открытие в debug занимает секунды, квадратичная работа на 100 000 тел — много минут.
-/// Отношение времени к размеру проверяет `rebuild_bombs_are_linear` (`tests/repair.rs`).
+/// A hang guard for the volume cases: not a measurement but a 'not quadratic' bound — a linear open
+/// in debug takes seconds, quadratic work on 100,000 bodies takes many minutes. The ratio of time
+/// to size is checked by `rebuild_bombs_are_linear` (`tests/repair.rs`).
 const VOLUME_GUARD: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Шаг 8, объёмные случаи §1: `big_noxref_50k` и `many_dup_100k` читаются перестройкой,
-/// как у gs (C+Y · M), одинаковые тела одного номера — без `pdf.repair_duplicate` (Р3);
-/// `big_noxref_200k` — `pdf.limit` по `Limits::entries` (Р8), а не зависание и не паника.
-/// `off()` — отказ «нет startxref» во всех трёх.
+/// Step 8, volume cases of §1: `big_noxref_50k` and `many_dup_100k` are read by rebuild, as gs does
+/// (C+Y · M), equal bodies of one number — without `pdf.repair_duplicate` (R3); `big_noxref_200k` —
+/// `pdf.limit` by `Limits::entries` (R8), not a hang and not a panic. `off()` — the refusal 'no
+/// startxref' in all three.
 #[test]
 fn volume_cases_read_like_gs() {
     type Volume = (&'static str, Vec<u8>, Result<Gs, ErrorKind>);
@@ -611,7 +628,7 @@ fn volume_cases_read_like_gs() {
                 )
             })
         });
-        for (set, repair) in [("gs()", Repair::gs()), ("без «Выбор»", no_choice)] {
+        for (set, repair) in [("gs()", Repair::gs()), ("without 'Choice'", no_choice)] {
             let start = std::time::Instant::now();
             let got = open(&bytes, repair)
                 .map(|file| Some((file.root().num, repair_codes(&file), inks(&file))))
@@ -623,12 +640,13 @@ fn volume_cases_read_like_gs() {
     }
 }
 
-/// Имя переменной окружения режима «ребёнок» и метка его строк в выводе.
+/// The name of the environment variable of the 'child' mode and the label of its lines in the
+/// output.
 const CHILD: &str = "S161_DETERMINISM_CHILD";
 const MARK: &str = "S161DET";
 
-/// Итог чтения случая одной строкой: индекс, краски страниц, нечитаемые тела,
-/// предупреждения (после чтения страниц) — или ошибка открытия.
+/// The result of reading a case in one line: the index, the page colourants, the unreadable bodies,
+/// the warnings (after reading the pages) — or an open error.
 fn digest(bytes: &[u8], repair: Repair) -> String {
     use sha2::{Digest, Sha256};
     let text = match open(bytes, repair) {
@@ -651,8 +669,8 @@ fn digest(bytes: &[u8], repair: Repair) -> String {
         .collect()
 }
 
-/// SHA-256 байтов полной записи файла, открытого с `gs()`, или вид и текст отказа (П2,
-/// проверка (г)).
+/// The SHA-256 of the bytes of the full write of a file opened with `gs()`, or the kind and text of
+/// the refusal (P2, check (g)).
 fn saved(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let file = match open(bytes, Repair::gs()) {
@@ -668,11 +686,12 @@ fn saved(bytes: &[u8]) -> String {
     }
 }
 
-/// Проверка (е), Р7: тест запускает сам себя дважды в режиме «ребёнок»; ребёнок печатает
-/// по строке на случай и набор (`off()`, `gs()`) — SHA-256 индекса, красок, нечитаемых тел
-/// и предупреждений; родитель сравнивает строки детей. У `HashMap` в разных процессах
-/// разное зерно: зависимость порядка от хеша даёт разные строки. Случаи — все из (а), (а′),
-/// `tt_*` и объёмные. SHA сохранённых байтов — П2 (запись починенного — там).
+/// Check (e), R7: the test runs itself twice in the 'child' mode; the child prints a line per case
+/// and set (`off()`, `gs()`) — the SHA-256 of the index, colourants, unreadable bodies and
+/// warnings; the parent compares the lines of the children. `HashMap` has a different seed in
+/// different processes: a dependence of the order on the hash gives different lines. The cases are
+/// all from (a), (a′), `tt_*` and the volume ones. The SHA of the saved bytes is P2 (the write of
+/// the repaired file is there).
 #[test]
 fn cases_are_deterministic_across_processes() {
     if std::env::var_os(CHILD).is_some() {
@@ -685,13 +704,13 @@ fn cases_are_deterministic_across_processes() {
                 println!("{MARK}\t{name}\t{set}\t{}", digest(&bytes, repair));
             }
         }
-        // П2: сохранённые байты починенного — случаи (а) при `gs()`.
+        // P2: the saved bytes of the repaired file — the cases (a) under `gs()`.
         for (name, bytes) in cases::all() {
             println!("{MARK}\t{name}\tsave\t{}", saved(&bytes));
         }
         return;
     }
-    let exe = std::env::current_exe().expect("путь теста");
+    let exe = std::env::current_exe().expect("test path");
     let child = || {
         let output = std::process::Command::new(&exe)
             .args([
@@ -702,11 +721,11 @@ fn cases_are_deterministic_across_processes() {
             ])
             .env(CHILD, "1")
             .output()
-            .expect("запуск ребёнка");
-        assert!(output.status.success(), "ребёнок: {:?}", output.status);
+            .expect("launching the child process");
+        assert!(output.status.success(), "child: {:?}", output.status);
         String::from_utf8_lossy(&output.stdout)
             .lines()
-            // первая строка идёт за «test имя ... » обвязки без перевода строки
+            // the first line follows the harness's 'test name ... ' without a line break
             .filter_map(|line| line.find(MARK).map(|at| String::from(&line[at..])))
             .collect::<Vec<_>>()
     };
@@ -714,7 +733,7 @@ fn cases_are_deterministic_across_processes() {
     assert_eq!(
         first.len(),
         (cases::all().len() + 3) * 2 + cases::all().len(),
-        "строк ребёнка"
+        "child lines"
     );
     let differ = first
         .iter()
@@ -725,7 +744,7 @@ fn cases_are_deterministic_across_processes() {
     assert_eq!(first.len(), second.len());
     assert!(
         differ.is_empty(),
-        "{} строк различаются:\n{}",
+        "{} lines differ:\n{}",
         differ.len(),
         differ.join("\n")
     );

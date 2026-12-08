@@ -1,4 +1,4 @@
-//! Проверка A2 брифа S1-10: трейлер, `get`, `raw`, повтор открытия, `decode`.
+//! Check A2 of brief S1-10: trailer, `get`, `raw`, a repeated open, `decode`.
 use super::*;
 
 const INCREMENTAL: &[u8] = include_bytes!("../../../tests/fixtures/qpdf/incremental-1.pdf");
@@ -6,7 +6,7 @@ const HYBRID: &[u8] = include_bytes!("../../../tests/fixtures/qpdf/hybrid-xref.p
 const BAD_XREF: &[u8] = include_bytes!("../../../tests/fixtures/qpdf/bad-xref.pdf");
 const DAMAGED: &[u8] = include_bytes!("../../../tests/fixtures/qpdf/damaged-stream.pdf");
 
-/// `File` можно делить между потоками: проверка при компиляции.
+/// `File` can be shared between threads: a compile-time check.
 const _: fn() = || {
     fn shared<T: Send + Sync>() {}
     shared::<File>();
@@ -29,7 +29,7 @@ fn info_and_id(file: &File) -> (Option<&Object>, Option<&Object>) {
 #[test]
 fn trailer_gives_info_and_id_of_the_newest_section() {
     let id = "/ID [<0102> <0304>]";
-    // Одна классическая секция.
+    // One classic section.
     let mut file = Builder::new("1.7");
     let mut rows = file.base(RED);
     let info = file.obj(5, 0, b"<< /Title (one) >>");
@@ -44,7 +44,7 @@ fn trailer_gives_info_and_id_of_the_newest_section() {
     );
     assert_eq!(classic.index().revisions[0].kind, SectionKind::Table);
 
-    // Один поток xref.
+    // One xref stream.
     let mut file = Builder::new("1.5");
     let mut rows = file.base(RED);
     let info = file.obj(5, 0, b"<< /Title (one) >>");
@@ -66,7 +66,7 @@ fn trailer_gives_info_and_id_of_the_newest_section() {
         SectionKind::Stream(ObjId::new(6, 0))
     );
 
-    // Цепочка: обновление меняет `/Info`.
+    // Chain: an update changes `/Info`.
     let first = file.0.len();
     let second_info = file.obj(7, 0, b"<< /Title (two) >>");
     let update = file.stream(
@@ -87,10 +87,10 @@ fn trailer_gives_info_and_id_of_the_newest_section() {
         Some(&Object::Ref(ObjId::new(5, 0)))
     );
 
-    // Фикстуры qpdf: у гибрида — трейлер таблицы.
+    // The qpdf fixtures: for the hybrid — the trailer of the table.
     for pdf in [HYBRID, INCREMENTAL] {
         let file = open(pdf).unwrap();
-        // У фикстур qpdf нет ни `/Info`, ни `/ID`: трейлер — самой новой секции.
+        // The qpdf fixtures have neither `/Info` nor `/ID`: the trailer of the newest section.
         assert_eq!(info_and_id(&file), (None, None));
         assert_eq!(file.trailer(), &file.index().revisions[0].trailer);
         assert!(file.trailer().contains_key(b"Root"));
@@ -105,7 +105,7 @@ fn trailer_gives_info_and_id_of_the_newest_section() {
 
 #[test]
 fn get_distinguishes_absent_and_broken_numbers() {
-    // Живой 4 1, свободный 6, служебный поток xref 7, отсутствующий 9.
+    // Live 4 1, free 6, service xref stream 7, missing 9.
     let mut file = Builder::new("1.5");
     let catalog = file.obj(1, 0, b"<< /Type /Catalog /Pages 2 0 R >>");
     let pages = file.obj(2, 0, PAGES);
@@ -135,7 +135,7 @@ fn get_distinguishes_absent_and_broken_numbers() {
     }
     assert!(opened.get(ObjId::new(4, 1)).unwrap().is_some());
 
-    // `ZeroOffset` и тело вне секций — `Malformed` с местом.
+    // `ZeroOffset` and a body outside the sections — `Malformed` with a place.
     let zero = synthetic()
         .into_iter()
         .find(|case| case.name == "nzero_get")
@@ -159,8 +159,8 @@ fn get_distinguishes_absent_and_broken_numbers() {
     assert!(error.offset.is_some());
 }
 
-/// Ошибка значения в нечитаемом объекте и в соседнем члене `/ObjStm` — ошибка `get`
-/// этого объекта, а не `open`.
+/// A value error in an unreadable object and in a neighbouring compressed object of the `/ObjStm`
+/// is an error of `get` of that object, not of `open`.
 #[test]
 fn value_errors_are_lazy() {
     let pdf = document(&[
@@ -231,7 +231,7 @@ fn raw_returns_original_bytes() {
         assert!(raw.starts_with(format!("{number} 0 obj").as_bytes()));
         assert!(raw.ends_with(b"endobj"));
     }
-    // Член `/ObjStm` — его байты.
+    // A compressed object of an `/ObjStm` — its bytes.
     let packed = synthetic()
         .into_iter()
         .find(|case| case.name == "objstm_ok")
@@ -243,8 +243,8 @@ fn raw_returns_original_bytes() {
     );
 }
 
-/// Принцип 5: два открытия одних байтов дают равные индекс и предупреждения, и они не
-/// зависят от того, что читали между ними.
+/// Principle 5: two opens of the same bytes give an equal index and warnings, and they do not
+/// depend on what was read between them.
 #[test]
 fn opening_is_deterministic() {
     for case in synthetic() {
@@ -304,7 +304,7 @@ fn decode_stops_at_an_image_codec() {
     }
 }
 
-/// `/Filter` и `/DecodeParms` разбираются со ссылками, как `stream_codec` в `pdfe-doc`.
+/// `/Filter` and `/DecodeParms` are parsed with references, as `stream_codec` in `pdfe-doc`.
 #[test]
 fn decode_resolves_filter_references_and_checks_parameters() {
     let data = b"0 0 1 1 re f";
@@ -316,8 +316,8 @@ fn decode_resolves_filter_references_and_checks_parameters() {
     .unwrap();
     assert_eq!(out, data);
     for (entries, kind) in [
-        // Предиктор PNG (S1-17, Р4): строка «0 0 1 1 re f» открывается тегом '0' (48) —
-        // тег 5 и больше, ошибка потока.
+        // PNG predictor (S1-17, R4): the row '0 0 1 1 re f' opens with the tag '0' (48) — a tag of
+        // 5 or more is a stream error.
         (
             "/Filter /FlateDecode /DecodeParms << /Predictor 12 >>",
             ErrorKind::Malformed,
@@ -367,7 +367,7 @@ fn qpdf_bad_xref_is_refused_and_damaged_stream_fails_on_decode() {
     assert_eq!(error.object, Some(ObjId::new(5, 0)));
 }
 
-/// Член `/ObjStm` — не одна ссылка.
+/// A compressed object of an `/ObjStm` is not a single reference.
 #[test]
 fn object_stream_member_is_not_a_bare_reference() {
     let case = synthetic()
@@ -382,7 +382,7 @@ fn object_stream_member_is_not_a_bare_reference() {
     assert!(error.message.contains("single reference"), "{error}");
 }
 
-/// Файл из `count` объектов-массивов по 4 элемента, номера 5…
+/// A file of `count` array objects of 4 items each, numbers 5…
 fn arrays(count: u32) -> Vec<u8> {
     let mut objects: Vec<(u32, u16, Vec<u8>)> = vec![
         (1, 0, CATALOG.to_vec()),
@@ -404,8 +404,8 @@ fn open_with(pdf: &[u8], limits: Limits) -> File {
     File::open(Bytes::from(pdf.to_vec()), &limits).unwrap()
 }
 
-/// Кеш `get` держит не больше `cache_items` элементов; вытесненный объект читается
-/// заново равным (S1-11, п. 12).
+/// The `get` cache holds at most `cache_items` items; an evicted object is read again equal (S1-11,
+/// item 12).
 #[test]
 fn cache_is_bounded_by_cache_items() {
     let pdf = arrays(20);
@@ -422,10 +422,10 @@ fn cache_is_bounded_by_cache_items() {
         assert!(file.cached_items() <= 10, "{}", file.cached_items());
     }
     assert_eq!(file.cached_items(), 8);
-    // Объект 5 вытеснен давно; повторный разбор даёт равное значение.
+    // Object 5 was evicted long ago; parsing it again gives an equal value.
     assert_eq!(*get(&file, 5, 0), *first);
     assert!(file.cached_items() <= 10);
-    // Значение тяжелее предела не кешируется.
+    // A value heavier than the limit is not cached.
     let small = open_with(
         &pdf,
         Limits {
@@ -454,7 +454,7 @@ fn zero_cache_items_means_no_cache() {
     assert_eq!(file.cached_items(), 0);
 }
 
-/// Одна запись из двух потоков сразу не удваивает счёт.
+/// One entry from two streams at once does not double the count.
 #[test]
 fn the_same_object_from_two_threads_is_counted_once() {
     let pdf = arrays(1);
@@ -475,7 +475,7 @@ fn the_same_object_from_two_threads_is_counted_once() {
         });
         assert_eq!(file.cached_items(), expected);
     }
-    // Повторная вставка того же номера, как у второго из двух потоков.
+    // A repeated insertion of the same number, as with the second of two streams.
     let file = open_with(&pdf, Limits::default());
     let parsed = get(&file, 5, 0);
     file.cache
@@ -485,8 +485,8 @@ fn the_same_object_from_two_threads_is_counted_once() {
     assert_eq!(file.cached_items(), expected);
 }
 
-/// `Parsed::items` — вес, который берёт кеш `get` (бриф S1-12, п. 11): прирост
-/// `cached_items` после первого чтения равен весу; у значения без элементов — 1.
+/// `Parsed::items` is the weight that the `get` cache takes (brief S1-12, item 11): the growth of
+/// `cached_items` after the first read equals the weight; for a value without items it is 1.
 #[test]
 fn parsed_items_is_the_cache_weight() {
     let pdf = arrays(3);
@@ -497,14 +497,14 @@ fn parsed_items_is_the_cache_weight() {
         assert_eq!(
             parsed.items,
             file.cached_items() - before,
-            "объект {number}"
+            "object {number}"
         );
         assert!(parsed.items >= 1);
     }
-    // Повторное чтение из кеша отдаёт тот же вес.
+    // A repeated read from the cache gives the same weight.
     let again = get(&file, 5, 0);
     assert_eq!(again.items, 4);
-    // Без кеша вес тот же: он не зависит от кеша.
+    // Without a cache the weight is the same: it does not depend on the cache.
     let uncached = open_with(
         &pdf,
         Limits {
@@ -516,15 +516,15 @@ fn parsed_items_is_the_cache_weight() {
         assert_eq!(
             get(&uncached, number, 0).items,
             get(&file, number, 0).items,
-            "объект {number}"
+            "object {number}"
         );
     }
 }
 
-/// Счёт разборов `get` (бриф S1-32, Р4): промах — разбор, попадание в кеш — нет; без
-/// кеша — разбор на каждое чтение живого объекта; отсутствующий объект — не разбор.
-/// Сумма растёт на `Parsed::items` разобранного. `open_items` по умолчанию —
-/// 16 000 000 = 4 × `cache_items` (бриф S1-32, Р2, В1).
+/// The count of `get` parses (brief S1-32, R4): a miss is a parse, a cache hit is not; without a
+/// cache — a parse for every read of a live object; a missing object is not a parse. The sum grows
+/// by `Parsed::items` of the parsed value. `open_items` by default is 16 000 000 = 4 ×
+/// `cache_items` (brief S1-32, R2, V1).
 #[test]
 fn parse_count_counts_parses_not_reads() {
     let limits = Limits::default();
@@ -539,9 +539,9 @@ fn parse_count_counts_parses_not_reads() {
     assert_eq!(cached.parse_count(), count + 1);
     assert_eq!(cached.parsed_items(), items + five.items);
     get(&cached, 5, 0);
-    assert_eq!(cached.parse_count(), count + 1, "попадание в кеш");
+    assert_eq!(cached.parse_count(), count + 1, "cache hit");
     assert_eq!(cached.get(absent).unwrap(), None);
-    assert_eq!(cached.parse_count(), count + 1, "отсутствующий");
+    assert_eq!(cached.parse_count(), count + 1, "missing");
 
     let uncached = open_with(
         &pdf,
@@ -558,10 +558,10 @@ fn parse_count_counts_parses_not_reads() {
     assert_eq!(uncached.parse_count(), count + 5);
     assert_eq!(uncached.parsed_items(), items + weight);
     assert_eq!(uncached.get(absent).unwrap(), None);
-    assert_eq!(uncached.parse_count(), count + 5, "отсутствующий");
+    assert_eq!(uncached.parse_count(), count + 5, "missing");
 }
 
-/// Имена значения делят байты с клонами: копия общего имени не множится.
+/// The names of a value share bytes with their clones: a copy of a shared name is not multiplied.
 #[test]
 fn name_clones_share_bytes() {
     let long = "N".repeat(10_000);
@@ -576,7 +576,7 @@ fn name_clones_share_bytes() {
     let file = open_with(&pdf, Limits::default());
     let parsed = get(&file, 3, 0);
     let Body::Object(Object::Dict(dict)) = &parsed.body else {
-        panic!("не словарь")
+        panic!("not a dictionary")
     };
     let (name, _) = dict.iter().next().unwrap();
     let copy = name.clone();
@@ -585,11 +585,11 @@ fn name_clones_share_bytes() {
     assert!(!Name::new(long.as_bytes()).shares(name));
 }
 
-/// Предиктор через `File::decode` (бриф S1-17, Р4): у последнего звена — строки;
-/// у звена не последним — `Unsupported`; дробная запись — предупреждение.
+/// A predictor through `File::decode` (brief S1-17, R4): for the last link — rows; for a link that
+/// is not last — `Unsupported`; a fractional spelling — a warning.
 #[test]
 fn decode_applies_predictor_of_last_link() {
-    // PNG, Columns 2: строки [1 2] и [3 4] тегами 0 и 2 (Up: 3−1, 4−2).
+    // PNG, Columns 2: rows [1 2] and [3 4] with the tags 0 and 2 (Up: 3−1, 4−2).
     let png = [0u8, 1, 2, 2, 2, 2];
     let (out, decoded) = decode_with(
         "/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 2 >>",
@@ -616,10 +616,10 @@ fn decode_applies_predictor_of_last_link() {
     assert_eq!(error.kind, ErrorKind::Unsupported);
 }
 
-/// Ключи предиктора без `/Predictor` (или при `/Predictor 1`) не читаются: Flate-серое
-/// 4×1 с `<</Columns 1.5>>` или `<</Colors /Foo>>` — пиксели 00 40 80 C0, как у gs 10.08.0
-/// без сообщений (ревью диффа части 1 S1-17, п. 5; `method/m_dict.py … m9b`). С
-/// `/Predictor 12` те же ключи — ошибка.
+/// The predictor keys without `/Predictor` (or with `/Predictor 1`) are not read: a Flate grey 4×1
+/// with `<</Columns 1.5>>` or `<</Colors /Foo>>` gives the pixels 00 40 80 C0, as in gs 10.08.0
+/// without messages (diff review of part 1 of S1-17, item 5; `method/m_dict.py … m9b`). With
+/// `/Predictor 12` the same keys are an error.
 #[test]
 fn predictor_keys_are_read_only_with_a_predictor() {
     let pixels = [0x00u8, 0x40, 0x80, 0xC0];

@@ -232,7 +232,7 @@ pub fn info_with(
         notes.add(None, code, &text);
     }
     let lists = pages::collect(doc, &interpreter, limits, &mut notes, equivalent);
-    // Р6: `doc::file` строится раньше чтения страниц — коды починки после них.
+    // R6: `doc::file` is built before the pages are read — the repair codes come after them.
     file.repairs = notes.repairs();
     Ok(Report {
         data: Data {

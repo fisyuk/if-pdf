@@ -1,5 +1,5 @@
-//! Нейтрализация остаточных ключей (бриф S1-59, П1а, шаг 3; Т2, Т12), отказы вызова,
-//! детерминизм, пределы обхода на документ.
+//! Neutralization of residual keys (brief S1-59, P1a, step 3; T2, T12), call refusals, determinism,
+//! traversal limits per document.
 mod common;
 
 use common::{form, limits, neutralized, obj, open, params, refused, saved, single};
@@ -76,7 +76,7 @@ fn inherited_resources_are_neutralized_in_their_node() {
 
 #[test]
 fn opaque_document_is_untouched() {
-    // Нечего править — ни одного изменённого объекта (принцип 1).
+    // Nothing to edit — not a single changed object (principle 1).
     let objects = single("", "", OPAQUE, Vec::new());
     let (report, _) = neutralized(&objects);
     assert_eq!(report, Report::default());
@@ -99,7 +99,7 @@ fn call_errors_are_refused_before_detection() {
     let mut flatten = params();
     flatten.color.output = flatten.color.rgb.clone();
     assert_eq!(refused(&objects, &flatten).code, error::TARGET);
-    // П2, Р5: процессные краски, `All` и `None` в `unavailable` — не плашки.
+    // P2, R5: process colourants, `All` and `None` in `unavailable` are not spot colourants.
     for name in ["Cyan", "Black", "All", "None"] {
         let mut flatten = params();
         flatten.annotations = Annotations::Render;
@@ -110,7 +110,7 @@ fn call_errors_are_refused_before_detection() {
 
 #[test]
 fn forced_page_is_flattened() {
-    // Т19: страница из `force` сводится без признака — растр (П1б).
+    // T19: a page from `force` is flattened without a flag — a raster (P1b).
     let objects = single("", "", OPAQUE, Vec::new());
     let mut flatten = params();
     flatten.force = vec![0];
@@ -119,7 +119,7 @@ fn forced_page_is_flattened() {
     assert!(report.pages[0].forced && report.pages[0].reasons.is_empty());
 }
 
-/// Документ с ключами во всех местах обхода.
+/// A document with keys in all traversal places.
 fn rich() -> Vec<Vec<u8>> {
     single(
         "/AcroForm << /Fields [] /DR << /ExtGState << /D << /ca 0.3 >> >> >> >>",
@@ -181,21 +181,21 @@ fn every_place_of_the_walk_is_neutralized() {
 
 #[test]
 fn output_is_deterministic() {
-    // Принцип 5: одинаковый вход и параметры — одинаковые байты.
+    // Principle 5: the same input and parameters — the same bytes.
     let write = || {
         let mut doc = open(&rich());
-        ifpdf_flatten::flatten(&mut doc, &params(), &limits()).expect("сведение");
+        ifpdf_flatten::flatten(&mut doc, &params(), &limits()).expect("flattening");
         let output = saved(&doc);
         output
             .save(&ifpdf_model::SaveOptions::default())
-            .expect("запись")
+            .expect("writing")
             .bytes
     };
     assert_eq!(write(), write());
 }
 
-/// Документ из `count` непечатных аннотаций: у каждой свой поток вида с ресурсами
-/// `resources(i)`; `extra` — объекты с номера `5 + 2 * count`.
+/// A document of `count` not-printed annotations: each has its own appearance stream with resources
+/// `resources(i)`; `extra` — objects from number `5 + 2 * count`.
 fn many(count: u32, resources: impl Fn(u32) -> String, extra: Vec<Vec<u8>>) -> Document {
     let annots: Vec<String> = (0..count).map(|i| format!("{} 0 R", 5 + 2 * i)).collect();
     let mut objects = single(
@@ -216,10 +216,10 @@ fn many(count: u32, resources: impl Fn(u32) -> String, extra: Vec<Vec<u8>>) -> D
         Bytes::from(ifpdf_cos::testing::document(&objects)),
         &ifpdf_model::Limits::default(),
     )
-    .expect("синтетика")
+    .expect("synthetic")
 }
 
-/// Словарь `/ExtGState` из `count` прямых нейтральных состояний.
+/// An `/ExtGState` dictionary of `count` direct neutral states.
 fn states(count: u32) -> String {
     let entries: Vec<String> = (0..count).map(|i| format!("/S{i} << /LW 1 >>")).collect();
     format!("<< /ExtGState << {} >> >>", entries.join(" "))
@@ -234,30 +234,30 @@ fn walk(budget: usize) -> Limits {
 
 #[test]
 fn shared_clean_resources_are_walked_once() {
-    // Бомба: 300 потоков вида, общий чистый словарь ресурсов из 300 состояний. Суждение «по
-    // наличию» обходит его один раз: 300 × 600 элементов больше предела 10 000, один
-    // обход и по 5 элементов на поток — меньше.
+    // Bomb: 300 appearance streams, a common clean resource dictionary of 300 states. The 'by
+    // presence' judgement traverses it once: 300 × 600 elements are more than the limit 10,000, one
+    // traversal and 5 elements per stream — less.
     let count = 300;
     let shared = 5 + 2 * count;
     let mut doc = many(count, |_| format!("{shared} 0 R"), vec![obj(&states(300))]);
-    let report = ifpdf_flatten::flatten(&mut doc, &params(), &walk(10_000)).expect("сведение");
+    let report = ifpdf_flatten::flatten(&mut doc, &params(), &walk(10_000)).expect("flattening");
     assert!(report.neutralized.is_empty() && report.dropped_annotations.is_empty());
 }
 
 #[test]
 fn walk_limit_is_per_document() {
-    // 100 потоков вида со своими ресурсами по ~100 элементов: каждый меньше предела 5 000,
-    // вместе — больше: предел — на документ, а не на поток.
+    // 100 appearance streams with their own resources of ~100 elements each: each is below the
+    // limit 5,000, together — above: the limit is per document, not per stream.
     let doc = many(100, |_| states(50), Vec::new());
-    let error = detect(&doc, 0, &walk(5_000)).expect_err("предел");
+    let error = detect(&doc, 0, &walk(5_000)).expect_err("limit");
     assert_eq!(error.code, error::LIMIT);
-    detect(&doc, 0, &walk(50_000)).expect("в пределе");
+    detect(&doc, 0, &walk(50_000)).expect("at the limit");
 }
 
 #[test]
 fn place_search_limit_is_per_document() {
-    // Прямой словарь страницы в `/Kids` и 100 прямых аннотаций с `/CA`: место каждой
-    // ищется в узле дерева страниц; поиски делят один предел на документ.
+    // A direct page dictionary in `/Kids` and 100 direct annotations with `/CA`: the place of each
+    // is searched in the page tree node; the searches share one limit per document.
     let annots: Vec<String> = (0..100)
         .map(|i| format!("<< /Type /Annot /Subtype /Square /Rect [{i} 0 50 50] /F 0 /CA 0.5 >>"))
         .collect();
@@ -271,17 +271,17 @@ fn place_search_limit_is_per_document() {
         stream_object(OPAQUE.as_bytes(), ""),
     ];
     let mut doc = open(&objects);
-    let error = ifpdf_flatten::flatten(&mut doc, &params(), &walk(20_000)).expect_err("предел");
+    let error = ifpdf_flatten::flatten(&mut doc, &params(), &walk(20_000)).expect_err("limit");
     assert_eq!(error.code, error::LIMIT);
-    let report = ifpdf_flatten::flatten(&mut doc, &params(), &walk(200_000)).expect("в пределе");
+    let report = ifpdf_flatten::flatten(&mut doc, &params(), &walk(200_000)).expect("at the limit");
     assert_eq!(report.neutralized, vec![(common::id(2), Name::new("CA"))]);
 }
 
 #[test]
 fn appearance_states_count_toward_walk_limit() {
-    // Ревью диффа П1а, С1 (б): пары словаря состояний `/AP /N` идут в счёт предела. 20
-    // аннотаций с общим словарём из 1 000 состояний — 20 020 элементов, больше предела
-    // 10 000; обход самих 1 000 потоков (без пар) — меньше.
+    // Diff review of P1a, S1 (b): the pairs of the `/AP /N` state dictionary count toward the
+    // limit. 20 annotations with a common dictionary of 1,000 states — 20,020 elements, above the
+    // limit 10,000; the traversal of the 1,000 streams themselves (without pairs) — below.
     let states = 25;
     let annots: Vec<String> = (0..20).map(|i| format!("{} 0 R", 5 + i)).collect();
     let mut objects = single(
@@ -303,16 +303,16 @@ fn appearance_states_count_toward_walk_limit() {
         objects.push(form("<< >>", OPAQUE));
     }
     let doc = open(&objects);
-    let error = detect(&doc, 0, &walk(10_000)).expect_err("предел");
+    let error = detect(&doc, 0, &walk(10_000)).expect_err("limit");
     assert_eq!(error.code, error::LIMIT);
-    detect(&doc, 0, &walk(100_000)).expect("в пределе");
+    detect(&doc, 0, &walk(100_000)).expect("at the limit");
 }
 
 #[test]
 fn one_place_for_two_direct_dictionaries_is_not_ready() {
-    // Ревью диффа П1а, М2: место прямого словаря ищется по равенству. Две прямые страницы в
-    // `/Kids` с одинаковыми прямыми аннотациями — одно место двум аннотациям: правка второй
-    // потерялась бы — `flatten.not_ready`, документ прежний.
+    // Diff review of P1a, M2: the place of a direct dictionary is searched by equality. Two direct
+    // pages in `/Kids` with identical direct annotations — one place for two annotations: the edit
+    // of the second would be lost — `flatten.not_ready`, the document as before.
     let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 3 0 R \
                 /Annots [<< /Type /Annot /Subtype /Square /Rect [10 10 50 50] /F 0 /CA 0.5 >>] >>";
     let objects = vec![
@@ -332,7 +332,7 @@ fn one_place_for_two_direct_dictionaries_is_not_ready() {
             .collect::<Vec<_>>(),
         vec![1]
     );
-    // Одни унаследованные ресурсы двух страниц — один владелец, отказа нет.
+    // The same inherited resources of two pages — one owner, no refusal.
     let objects = vec![
         obj("<< /Type /Catalog /Pages 2 0 R >>"),
         obj("<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] \
@@ -345,8 +345,8 @@ fn one_place_for_two_direct_dictionaries_is_not_ready() {
     assert_eq!(keys(&report), vec![(2, "ca".to_string())]);
 }
 
-/// Две страницы: первая пустая, у второй — `/Resources` `resources` и `/Annots` `annots`;
-/// `extra` — объекты с номера 6.
+/// Two pages: the first is empty, the second has `/Resources` `resources` and `/Annots` `annots`;
+/// `extra` — objects from number 6.
 fn second_page(resources: &str, annots: &str, extra: Vec<Vec<u8>>) -> Document {
     let mut objects = vec![
         obj("<< /Type /Catalog /Pages 2 0 R >>"),
@@ -364,7 +364,7 @@ fn second_page(resources: &str, annots: &str, extra: Vec<Vec<u8>>) -> Document {
 
 #[test]
 fn limit_error_names_its_count_and_page() {
-    // Ревью диффа П1а, М5: отказ по пределу называет исчерпанный счёт и страницу.
+    // Diff review of P1a, M5: a refusal on the limit names the exhausted count and the page.
     let mut annots = Vec::new();
     let mut extra = Vec::new();
     for i in 0..100 {
@@ -376,7 +376,7 @@ fn limit_error_names_its_count_and_page() {
         extra.push(form(&states(50), OPAQUE));
     }
     let doc = second_page("<< >>", &annots.join(" "), extra);
-    let error = detect(&doc, 1, &walk(5_000)).expect_err("предел");
+    let error = detect(&doc, 1, &walk(5_000)).expect_err("limit");
     assert_eq!(error.code, error::LIMIT);
     assert!(error.text.contains("by presence"), "{error}");
     assert_eq!(
@@ -386,7 +386,7 @@ fn limit_error_names_its_count_and_page() {
     );
 
     let mut doc = second_page(&states(2_000), "", Vec::new());
-    let error = ifpdf_flatten::flatten(&mut doc, &params(), &walk(1_000)).expect_err("предел");
+    let error = ifpdf_flatten::flatten(&mut doc, &params(), &walk(1_000)).expect_err("limit");
     assert_eq!(error.code, error::LIMIT);
     assert!(error.text.contains("neutralisation walk"), "{error}");
     assert_eq!(

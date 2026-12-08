@@ -1,5 +1,5 @@
-//! Общее тестов `ifpdf-pdfx`: база B_X4 мутационных пар П1б (`pairs.rs`) и сторожа П2б
-//! (`guard.rs`).
+//! Common parts of the `ifpdf-pdfx` tests: the base B_X4 of the P1b mutation pairs (`pairs.rs`) and
+//! of the P2b guard (`guard.rs`).
 #![allow(dead_code)]
 
 use ifpdf_conform::{Options, Report};
@@ -23,13 +23,13 @@ pub struct Base {
     pub trailer: String,
     pub trapnet: String,
     pub ap: String,
-    /// Доп. объявления пространств и атрибуты `rdf:Description` (с ведущим пробелом).
+    /// Extra namespace declarations and `rdf:Description` attributes (with a leading space).
     pub description: String,
-    /// Доп. объекты с номера 10 (тела).
+    /// Extra objects from number 10 (bodies).
     pub extra: Vec<String>,
-    /// Словарь узла `/Pages` (объект 2).
+    /// The dictionary of the `/Pages` node (object 2).
     pub pages: String,
-    /// Объект с явным номером в отдельной подсекции xref (номер, тело).
+    /// An object with an explicit number in a separate xref subsection (number, body).
     pub far: Option<(u32, String)>,
     /// `/N` of the output intent profile stream (object 6).
     pub profile_n: u8,
@@ -128,7 +128,7 @@ impl Base {
         )
     }
 
-    /// Тела объектов 1… по порядку номеров.
+    /// Object bodies 1… in order of numbers.
     pub fn bodies(&self) -> Vec<Vec<u8>> {
         fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
             let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
@@ -198,8 +198,8 @@ impl Base {
         pdf
     }
 
-    /// Файл с секцией-потоком xref: объекты `packed` (не потоки) — в `/ObjStm` без фильтра,
-    /// `dict` — доп. ключи словаря `/ObjStm` (с ведущим пробелом).
+    /// A file with an xref stream section: objects `packed` (not streams) in an `/ObjStm` without a
+    /// filter, `dict` — extra keys of the `/ObjStm` dictionary (with a leading space).
     pub fn objstm(&self, packed: &[u32], dict: &str) -> Vec<u8> {
         let objects = self.bodies();
         let count = objects.len() as u32;
@@ -299,9 +299,9 @@ pub fn with_a2b1(mut profile: Vec<u8>) -> Vec<u8> {
     profile
 }
 
-/// Bases of the old parts (brief П3в–П6, D4): the B_X4 objects with the claim in `/Info`
-/// (T1, T28) and no `pdfxid` property; the output intent is a registry entry with its
-/// profile (2.1, `prtr`, CMYK), `/Trapped /False`.
+/// Bases of the old parts (brief P3v–P6, D4): the B_X4 objects with the claim in `/Info` (T1, T28)
+/// and no `pdfxid` property; the output intent is a registry entry with its profile (2.1, `prtr`,
+/// CMYK), `/Trapped /False`.
 pub fn old_base(version: &str, conformance: Option<&str>) -> Base {
     let mut b = Base::x4();
     b.props.remove(0);
@@ -338,7 +338,7 @@ pub fn x3_2003() -> Base {
     old_base("PDF/X-3:2003", None)
 }
 
-/// Тело потока с данными `data`.
+/// A stream body with data `data`.
 pub fn stream(dict: &str, data: &str) -> String {
     format!(
         "<< {dict} /Length {} >>\nstream\n{data}\nendstream",
@@ -346,7 +346,7 @@ pub fn stream(dict: &str, data: &str) -> String {
     )
 }
 
-/// Отчёт по байтам с частью и пределами.
+/// A report by bytes with a part and limits.
 pub fn report_bytes(
     bytes: Vec<u8>,
     part: Option<&'static ifpdf_conform::Part>,
@@ -355,7 +355,7 @@ pub fn report_bytes(
     check_bytes(Bytes::from(bytes), &Options { part, limits }).unwrap()
 }
 
-/// База с треппингом (`pairs.rs`, `trapping()`): TrapNet 8 на странице, `Trapped True`.
+/// A base with trapping (`pairs.rs`, `trapping()`): TrapNet 8 on the page, `Trapped True`.
 pub fn trapped() -> Base {
     let mut b = Base::x4();
     b.page.push_str(" /Annots [8 0 R]");
@@ -365,14 +365,14 @@ pub fn trapped() -> Base {
 }
 
 pub fn swap(text: &mut String, from: &str, to: &str) {
-    assert!(text.contains(from), "нет {from:?}");
+    assert!(text.contains(from), "no {from:?}");
     *text = text.replace(from, to);
 }
 
-/// Пара правила с veraPDF `--flavour 2b` (Принцип (д), раздел 8 `requirements.md`): правило
-/// X-4, тесты профиля `PDFA-2B` 1.30.4 (пункт, номер), мутация базы — нарушающий файл.
-/// Выполняющий файл — сама база. Условие синтетики у пар «частично» — в комментарии случая со
-/// ссылкой на строку раздела 8.
+/// A rule pair with veraPDF `--flavour 2b` (Principle (d), section 8 of `requirements.md`): the
+/// rule X-4, tests of profile `PDFA-2B` 1.30.4 (clause, number), a mutation of the base is the
+/// violating file. The satisfying file is the base itself. The synthetic condition of the 'partial'
+/// pairs is in the case comment with a reference to the row of section 8.
 pub struct VeraCase {
     pub name: &'static str,
     pub rule: &'static str,
@@ -380,9 +380,10 @@ pub struct VeraCase {
     pub mutate: fn(&mut Base),
 }
 
-/// Принцип (д): на базе и каждой мутации наш вердикт по правилу-паре (находка `error` с частью
-/// X-4) равен вердикту veraPDF по тестам пары. Мутация даёт находку, база — нет (иначе сверка
-/// пуста). Нет veraPDF — пропуск (при `PDFE_VERAPDF_REQUIRED=1` — паника).
+/// Principle (d): on the base and on every mutation our verdict on the pair rule (an `error`
+/// finding with part X-4) equals the veraPDF verdict on the pair's tests. A mutation gives a
+/// finding, the base does not (otherwise the comparison is empty). No veraPDF — skipped (with
+/// `PDFE_VERAPDF_REQUIRED=1` — a panic).
 pub fn verapdf_agrees(tag: &str, base: &Base, cases: &[VeraCase]) {
     use ifpdf_conform::Level;
     use ifpdf_conform::testing::verapdf::{Flavour, VeraPdf};
@@ -428,13 +429,13 @@ pub fn verapdf_agrees(tag: &str, base: &Base, cases: &[VeraCase]) {
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
 
-/// Изображение 1×1 CMYK (П3а, П3б).
+/// A 1×1 CMYK image (P3a, P3b).
 pub const IMAGE: &str =
     "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceCMYK /BitsPerComponent 8";
-/// Полутон типа 1 (П3б).
+/// A type 1 halftone (P3b).
 pub const TONE: &str = "/HalftoneType 1 /Frequency 60 /Angle 0 /SpotFunction /Round";
 
-/// База П3б: в ресурсах страницы ExtGState 10 и изображение 12, содержимое 11.
+/// The P3b base: in the page resources ExtGState 10 and image 12, content 11.
 pub fn gs() -> Base {
     let mut b = Base::x4();
     b.page.push_str(
@@ -448,13 +449,13 @@ pub fn gs() -> Base {
     b
 }
 
-/// Ключи `add` в ExtGState 10 базы [`gs`].
+/// The `add` keys in ExtGState 10 of the base [`gs`].
 pub fn gstate(m: &mut Base, add: &str) {
     swap(&mut m.extra[0], "/CA 1", &format!("/CA 1 {add}"));
 }
 
-/// База П3б с виджетом 10 на странице: вид 11 (форма), в его ресурсах ExtGState 12 и
-/// изображение 14; содержимое страницы 13.
+/// The P3b base with widget 10 on the page: appearance 11 (a form), in its resources ExtGState 12
+/// and image 14; page content 13.
 pub fn widget_gs() -> Base {
     let mut b = Base::x4();
     b.page.push_str(" /Annots [10 0 R] /Contents 13 0 R");
@@ -472,8 +473,8 @@ pub fn widget_gs() -> Base {
     b
 }
 
-/// База П3б с узором `/PatternType 2` 13 в ресурсах страницы [`gs`]: шейдинг 14, ExtGState
-/// узора — прямой.
+/// The P3b base with a `/PatternType 2` pattern 13 in the page resources of [`gs`]: shading 14, the
+/// pattern's ExtGState is direct.
 pub fn pattern2() -> Base {
     let mut b = gs();
     swap(
@@ -491,8 +492,8 @@ pub fn pattern2() -> Base {
     b
 }
 
-/// Base B_X4rgb (brief П3в–П6, B4; design "П4", "Проверки"): B_X4 with an RGB output intent
-/// (a monitor-class RGB profile) for DeviceGray and soft masks.
+/// Base B_X4rgb (brief P3v–P6, B4; design "P4", "Checks"): B_X4 with an RGB output intent (a
+/// monitor-class RGB profile) for DeviceGray and soft masks.
 pub fn x4rgb() -> Base {
     let mut b = Base::x4();
     b.profile = profile([2, 0x10], b"mntr", b"RGB ");
@@ -516,10 +517,10 @@ pub fn tint(inputs: usize) -> String {
     )
 }
 
-/// Content base of П4 on B_X4 (design "П4", "Проверки"): the page paints DeviceCMYK,
-/// ICCBased RGB with a profile other than the intent's (10), Separation `/Spot` with the
-/// DeviceCMYK alternate (tint 11) and DeviceN `[/Cyan /Spot]` with `/Colorants` (tint 12).
-/// Page resources: `/ColorSpace` and `/ExtGState` `/G0` (13); content 14.
+/// Content base of P4 on B_X4 (design "P4", "Checks"): the page paints DeviceCMYK, ICCBased RGB
+/// with a profile other than the intent's (10), Separation `/Spot` with the DeviceCMYK alternate
+/// (tint 11) and DeviceN `[/Cyan /Spot]` with `/Colorants` (tint 12). Page resources: `/ColorSpace`
+/// and `/ExtGState` `/G0` (13); content 14.
 pub fn painted() -> Base {
     let mut b = Base::x4();
     b.page.push_str(

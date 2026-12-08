@@ -1,15 +1,15 @@
-"""Урезание Noto Sans CJK и замер размера поставки (бриф S1-41).
+"""Subsetting of Noto Sans CJK and measuring the delivery size (brief S1-41).
 
-Средство подготовки, не зависимость продукта: fontTools (MIT) из отдельного venv,
-сжатие — zlib (stdlib) и внешние zstd, brotli, xz.
+A preparation tool, not a dependency of the product: fontTools (MIT) from a separate venv,
+compression — zlib (stdlib) and the external zstd, brotli, xz.
 
-Запуск: <venv>/bin/python -I subset.py SRC.otf SETS_DIR OUT_DIR VARIANT...
-VARIANT — «имя_набора[:features][:hint]»: набор — файл SETS_DIR/<имя>.txt;
-features — «vert» (оставить GSUB vert/vrt2) или «none»; hint — «hint» или «nohint»;
-дальше — флаги: «desub» — CFF без подпрограмм, «notdef» — .notdef с контуром (по умолчанию
-пустой, бриф Р9 после ревью; замеры §3 measurements.md сделаны с контуром).
-Имя выхода — OUT_DIR/<исходник>.<набор>.<features>.<hint>[.desub][.notdef].otf.
-Печатает TSV: вариант, глифов, кодовых точек, байт OTF, zlib-9, zstd-19, brotli-11, xz-9e.
+Run: <venv>/bin/python -I subset.py SRC.otf SETS_DIR OUT_DIR VARIANT...
+VARIANT — 'set_name[:features][:hint]': the set is the file SETS_DIR/<name>.txt;
+features — 'vert' (keep GSUB vert/vrt2) or 'none'; hint — 'hint' or 'nohint';
+then flags: 'desub' — CFF without subroutines, 'notdef' — .notdef with an outline (by default
+empty, brief R9 after the review; the measurements of §3 of measurements.md were made with an outline).
+Output name — OUT_DIR/<source>.<set>.<features>.<hint>[.desub][.notdef].otf.
+Prints TSV: variant, glyphs, code points, OTF bytes, zlib-9, zstd-19, brotli-11, xz-9e.
 """
 import pathlib
 import subprocess

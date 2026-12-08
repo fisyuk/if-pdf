@@ -1,18 +1,18 @@
-//! Перепись корпуса по признакам S1-56 (бриф, П2, шаг 0): без записи, только счёт.
+//! Census of the corpus by the S1-56 features (brief, P2, step 0): no writing, only counting.
 //!
-//! Проход интерпретатора по всем страницам (печатные аннотации, `Options::default`):
-//! рисования изображений, ppi рисования — min(W / (|CTM·(1,0)|·u/72), H / (|CTM·(0,1)|·u/72))
-//! (Т2, Т15), наименьший по объекту (Т1: XObject — по номеру, встроенное — по месту `BI`);
-//! скрытый `Do` (XObject с выключенным `/OC` не исполняется: `Lookup`, затем `Do` без
-//! рисования и области) — изображение по CTM `Do`, форма — отдельным счётом. Затем каждое
-//! изображение открывается `ifpdf_image::open` и распаковывается целиком (`Notes`): класс
-//! (Т4), фильтры, битность, маски, JPX, повреждения (Т17). Нерисуемые — изображения,
-//! достижимые от трейлера, без рисований (Т13), кроме масок рисуемых.
+//! A pass of the interpreter over all pages (printed annotations, `Options::default`): image
+//! drawings, drawing ppi — min(W / (|CTM·(1,0)|·u/72), H / (|CTM·(0,1)|·u/72)) (T2, T15), the
+//! smallest per object (T1: an XObject by number, an inline image by the place of `BI`); a hidden
+//! `Do` (an XObject with `/OC` off is not executed: `Lookup`, then `Do` without drawing and area) —
+//! an image by the CTM of `Do`, a form — counted separately. Then each image is opened by
+//! `ifpdf_image::open` and decompressed whole (`Notes`): class (T4), filters, bit depth, masks,
+//! JPX, damage (T17). Undrawable — images reachable from the trailer without drawings (T13), except
+//! masks of drawable ones.
 //!
-//! Запуск: `cargo run --release -p ifpdf-downsample --example census -- <список> <выход.tsv>`;
-//! список — строки «группа<TAB>метка<TAB>путь». Строка выхода на файл: группа, метка, пары
-//! `ключ=число`. Готовые метки при перезапуске пропускаются. Имён файлов, `/Info`, красок
-//! и шрифтов в выходе нет (метки `prod` — `bN-NN`).
+//! Run: `cargo run --release -p ifpdf-downsample --example census -- <list> <output.tsv>`; the list
+//! — lines 'group<TAB>label<TAB>path'. One output line per file: group, label, `key=number` pairs.
+//! Finished labels are skipped on restart. The output has no file names, `/Info`, colourants or
+//! fonts (`prod` labels — `bN-NN`).
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -32,14 +32,14 @@ fn bump(c: &mut Counts, key: impl AsRef<str>, n: u64) {
     *c.entry(key.as_ref().to_string()).or_default() += n;
 }
 
-/// Изображение: XObject по номеру или встроенное по месту `BI`.
+/// Image: an XObject by number or an inline image by the place of `BI`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Key {
     Object(ObjId),
     Inline(String),
 }
 
-/// Изображение документа: событие первого рисования, ppi, страницы рисований.
+/// Document image: the event of the first drawing, ppi, pages of the drawings.
 struct Seen {
     image: Option<Image>,
     width: f64,
@@ -82,8 +82,8 @@ fn num(o: &Object) -> Option<f64> {
     }
 }
 
-/// ppi рисования единичного квадрата с CTM `m` при `UserUnit` `u` (Т2, Т15); `None` —
-/// вырожденная ось.
+/// ppi of drawing the unit square with CTM `m` at `UserUnit` `u` (T2, T15); `None` — a degenerate
+/// axis.
 fn ppi(m: &[f64; 6], w: f64, h: f64, u: f64) -> Option<f64> {
     let sx = m[0].hypot(m[1]) * u / 72.0;
     let sy = m[2].hypot(m[3]) * u / 72.0;
@@ -112,20 +112,20 @@ struct Pass<'d> {
     page: usize,
     unit: f64,
     images: BTreeMap<Key, Seen>,
-    /// Последний найденный XObject и было ли после него рисование или область.
+    /// The last XObject found and whether a drawing or an area followed it.
     pending: Option<ObjId>,
     executed: bool,
-    /// Форма, чей `Do` пришёл: исполнена, если следующее событие — вход в неё.
+    /// A form whose `Do` arrived: executed if the next event is entering it.
     form_check: Option<(ObjId, bool)>,
-    /// Держатель текущего потока (для места встроенного).
+    /// The holder of the current stream (for the place of an inline image).
     holders: Vec<String>,
     hidden_forms: BTreeSet<ObjId>,
     c: Counts,
 }
 
 impl Pass<'_> {
-    /// Форма, чей `Do` пришёл без следующего входа в неё: не исполнена (выключенный
-    /// `/OC` — `Do` с `visible: false`; нулевой `BBox` — с `visible: true`).
+    /// A form whose `Do` arrived without the next entry into it: not executed (`/OC` off — `Do`
+    /// with `visible: false`; a zero `BBox` — with `visible: true`).
     fn flush(&mut self) {
         if let Some((id, visible)) = self.form_check.take() {
             if !visible {
@@ -139,7 +139,8 @@ impl Pass<'_> {
 
 impl Sink for Pass<'_> {
     fn lookup(&mut self, l: &Lookup<'_>) {
-        // Поиски между `Do` формы и входом в неё (группа, ресурсы) решения не меняют.
+        // Lookups between the `Do` of a form and the entry into it (group, resources) do not change
+        // the decision.
         if l.category == Category::XObject {
             self.pending = l.found.and_then(|(v, _)| v.id());
             self.executed = false;
@@ -200,7 +201,7 @@ impl Sink for Pass<'_> {
                 }
             }
             Some(b"Form") => {
-                // Вход в форму идёт после события `Do`: решает следующее событие.
+                // Entry into a form comes after the `Do` event: the next event decides.
                 self.form_check = Some((id, op.visible));
             }
             _ => {}
@@ -257,7 +258,7 @@ fn refs(o: &Object, out: &mut dyn FnMut(ObjId)) {
     }
 }
 
-/// Изображения, достижимые от трейлера; номера из `/Alternates` и `/Thumb`; маски.
+/// Images reachable from the trailer; numbers from `/Alternates` and `/Thumb`; masks.
 struct Reach {
     images: BTreeSet<ObjId>,
     alternates: BTreeSet<ObjId>,
@@ -319,7 +320,7 @@ fn reach(doc: &Document) -> Reach {
     r
 }
 
-/// Изображения-XObject в ресурсах форм `forms` (с вложенными формами и узорами).
+/// Image XObjects in the resources of the forms `forms` (with nested forms and patterns).
 fn images_in_forms(doc: &Document, forms: &BTreeSet<ObjId>) -> BTreeSet<ObjId> {
     let mut out = BTreeSet::new();
     let mut seen = BTreeSet::new();
@@ -365,7 +366,7 @@ fn indexed(space: &ColorSpace) -> bool {
     matches!(space, ColorSpace::Indexed { .. })
 }
 
-/// Описание одного изображения: класс, фильтры, биты, маски, JPX, повреждения.
+/// Description of one image: class, filters, bits, masks, JPX, damage.
 fn describe(doc: &Document, key: &Key, seen: &Seen, c: &mut Counts) -> Option<&'static str> {
     let image = seen.image.as_ref()?;
     let inline = matches!(key, Key::Inline(_));
@@ -466,7 +467,7 @@ fn describe(doc: &Document, key: &Key, seen: &Seen, c: &mut Counts) -> Option<&'
     Some(class)
 }
 
-/// Корзина ppi относительно целей 72, 150, 300 и порога 1,5.
+/// ppi bucket relative to the targets 72, 150, 300 and the threshold 1.5.
 fn bucket(p: f64) -> &'static str {
     match p {
         p if p <= 72.0 => "le72",
@@ -575,7 +576,8 @@ fn census(doc: &Document) -> Counts {
         };
         bump(&mut c, format!("unpainted_{why}"), 1);
     }
-    // Страницы, где есть изображение выше порога у целей 72, 150, 300 (C и G; M — отдельно).
+    // Pages with an image above the threshold at the targets 72, 150, 300 (C and G; M —
+    // separately).
     let mut pages_k: BTreeMap<(&str, &str), BTreeSet<usize>> = BTreeMap::new();
     let mut pages_with_images = BTreeSet::new();
     for (key, seen) in &pass.images {

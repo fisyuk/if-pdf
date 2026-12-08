@@ -1,5 +1,5 @@
-//! `/Info` и XMP (бриф S1-27, Р6). Время не читается (принцип 5): даты задаёт
-//! вызывающий, иначе ключа нет; `/Producer` и прочее — только заданное.
+//! `/Info` and XMP (brief S1-27, R6). Time is not read (principle 5): the dates are set by the
+//! caller, otherwise there is no key; `/Producer` and the rest — only what is set.
 use std::fmt::Write as _;
 
 use ifpdf_cos::{Body, Bytes, Dict, Name, Object, Put, StreamData};
@@ -50,7 +50,7 @@ impl PdfDate {
         Ok(())
     }
 
-    /// `D:YYYYMMDDHHmmSSOHH'mm` (§7.9.4, без апострофа в конце); смещение 0 — `Z`.
+    /// `D:YYYYMMDDHHmmSSOHH'mm` (§7.9.4, without the trailing apostrophe); offset 0 — `Z`.
     fn pdf(&self) -> String {
         let mut out = format!(
             "D:{:04}{:02}{:02}{:02}{:02}{:02}",
@@ -104,7 +104,7 @@ pub struct Info {
     pub custom: Vec<(String, String)>,
 }
 
-/// Ключи табл. 317 по порядку.
+/// The keys of Table 317 in order.
 const STANDARD: [&str; 9] = [
     "Title",
     "Author",
@@ -118,8 +118,8 @@ const STANDARD: [&str; 9] = [
 ];
 
 impl Info {
-    /// Пары по порядку табл. 317, затем свои ключи: `Some(значение)` — записать,
-    /// `None` — снять ключ.
+    /// Pairs in the order of Table 317, then own keys: `Some(value)` — write, `None` — remove the
+    /// key.
     fn pairs(&self) -> Result<Vec<(Name, Option<Object>)>, Error> {
         let mut pairs = Vec::new();
         let texts = [
@@ -198,8 +198,8 @@ impl Draw {
                 "the catalog already has /Metadata: editing a foreign packet — with PDF/X",
             ));
         }
-        // Свой аргумент с символом вне XML 1.0 — ошибка вызывающего; такое же значение,
-        // уже лежащее в `/Info` документа, — пропуск с `draw.xmp_value` (`values_of`).
+        // An own argument with a character outside XML 1.0 is a caller error; the same value
+        // already lying in the document's `/Info` — a skip with `draw.xmp_value` (`values_of`).
         for value in [
             &info.title,
             &info.author,
@@ -301,9 +301,9 @@ fn write_info(c: &mut Commit<'_, '_>, pairs: Vec<(Name, Option<Object>)>) -> Res
         c.batch.put(id, Put::Object(Object::Dict(info)))?;
         return Ok(());
     }
-    // Нет `/Info` или ссылка не на словарь: новый объект, если есть что записать.
-    // Прямой `/Info` (нарушение табл. 15) модель не допускает ни при чтении, ни в правке
-    // трейлера.
+    // No `/Info` or a reference not to a dictionary: a new object, if there is something to write.
+    // A direct `/Info` (a violation of Table 15) is not allowed by the model either when reading or
+    // when editing the trailer.
     if pairs.iter().all(|(_, value)| value.is_none()) {
         return Ok(());
     }
@@ -315,12 +315,12 @@ fn write_info(c: &mut Commit<'_, '_>, pairs: Vec<(Name, Option<Object>)>) -> Res
     Ok(())
 }
 
-/// Символ допустим в XML 1.0 (`Char`: TAB, LF, CR, от U+0020, кроме U+FFFE, U+FFFF).
+/// A character is valid in XML 1.0 (`Char`: TAB, LF, CR, from U+0020, except U+FFFE, U+FFFF).
 fn xml_char(ch: char) -> bool {
     matches!(ch, '\t' | '\n' | '\r') || (ch >= ' ' && ch != '\u{fffe}' && ch != '\u{ffff}')
 }
 
-/// Экранирование XML (`& < > " '`); символы вне XML 1.0 — ошибка.
+/// XML escaping (`& < > " '`); characters outside XML 1.0 are an error.
 fn escape(value: &str) -> Result<String, Error> {
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {
@@ -346,7 +346,7 @@ fn escape(value: &str) -> Result<String, Error> {
     Ok(out)
 }
 
-/// Значения пакета XMP из итогового `/Info`.
+/// The XMP packet values from the resulting `/Info`.
 #[derive(Default)]
 struct Values {
     title: Option<String>,
@@ -360,9 +360,9 @@ struct Values {
     trapped: Option<Trapped>,
 }
 
-/// Дата §7.9.4 (`D:YYYYMMDDHHmmSSOHH'mm`, хвост необязателен) → дата XMP (`YYYY`,
-/// `YYYY-MM`, `YYYY-MM-DD` или `YYYY-MM-DDThh:mm:ss` со смещением `±hh:mm` или `Z`);
-/// время без смещения XMP не выражает — `None`.
+/// A §7.9.4 date (`D:YYYYMMDDHHmmSSOHH'mm`, the tail is optional) → an XMP date (`YYYY`, `YYYY-MM`,
+/// `YYYY-MM-DD` or `YYYY-MM-DDThh:mm:ss` with the offset `±hh:mm` or `Z`); a time without an offset
+/// is not expressible in XMP — `None`.
 fn xmp_date(raw: &str) -> Option<String> {
     let body = raw.strip_prefix("D:").unwrap_or(raw);
     let digits: String = body.chars().take_while(char::is_ascii_digit).collect();
@@ -420,8 +420,8 @@ fn xmp_date(raw: &str) -> Option<String> {
     ))
 }
 
-/// Значения XMP из `/Info`; непереносимые (не текстовая строка, символ вне XML 1.0,
-/// дата не по §7.9.4) — предупреждение `draw.xmp_value`.
+/// XMP values from `/Info`; the non-portable ones (not a text string, a character outside XML 1.0,
+/// a date not per §7.9.4) — the warning `draw.xmp_value`.
 fn values_of(info: &Dict, c: &mut Commit<'_, '_>) -> Values {
     let mut values = Values::default();
     let skip = |c: &mut Commit<'_, '_>, key: &str| {
@@ -441,8 +441,8 @@ fn values_of(info: &Dict, c: &mut Commit<'_, '_>) -> Values {
             continue;
         };
         let text = crate::pdf::decode_text(bytes);
-        // Символ вне XML 1.0 (управляющий из чужого или своего `/Info`) — значение не
-        // переносится (ревью диффа посадки 2, п. 8).
+        // A character outside XML 1.0 (a control one from a foreign or own `/Info`) — the value is
+        // not carried over (diff review of part 2, item 8).
         if !text.chars().all(xml_char) {
             skip(c, key);
             continue;
@@ -493,7 +493,7 @@ fn values_of(info: &Dict, c: &mut Commit<'_, '_>) -> Values {
     values
 }
 
-/// Пакет XMP (Р6): UTF-8, обёртка `xpacket`, `dc:`, `xmp:`, `pdf:`.
+/// An XMP packet (R6): UTF-8, the `xpacket` wrapper, `dc:`, `xmp:`, `pdf:`.
 fn xmp(info: &Values) -> Result<Vec<u8>, Error> {
     fn given(value: &Option<String>) -> Option<&str> {
         value.as_deref().filter(|value| !value.is_empty())

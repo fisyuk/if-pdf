@@ -1,5 +1,5 @@
-//! Страница как форма (бриф S1-33, A3, модель): геометрия, содержимое, группа, данные
-//! страницы, источник, версия, повтор, аннотации — строение формы. Пластины — в
+//! A page as a form XObject (brief S1-33, A3, model): geometry, content, group, page data, source,
+//! version, repeat, annotations — the form XObject structure. The plates are in
 //! `ifpdf-render/tests/transfer.rs`.
 use std::collections::BTreeSet;
 
@@ -27,8 +27,8 @@ fn stream(entries: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Источник версии `version`: каталог 1 (`catalog` — доп. записи), дерево 2, страница 3
-/// с записями `page`, прочие тела `extra`.
+/// The source of version `version`: catalog 1 (`catalog` — extra entries), tree 2, page 3 with the
+/// entries `page`, the other bodies `extra`.
 fn source(version: &str, catalog: &str, page: &str, extra: &[(u32, Vec<u8>)]) -> Document {
     let cat = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
     let pg = format!("<< /Type /Page /Parent 2 0 R {page} >>");
@@ -61,10 +61,10 @@ fn form(
     Transfer::new(src).forms(target, &[1], &FormOptions::new(group))
 }
 
-/// Словарь потока и распакованные данные.
+/// A stream dictionary and the decompressed data.
 fn stream_of(doc: &Document, at: ObjId) -> (Dict, Vec<u8>) {
     let Body::Stream(stream) = doc.get(at).unwrap().unwrap().body.clone() else {
-        panic!("не поток");
+        panic!("not a stream");
     };
     let mut data = Vec::new();
     doc.decode(&stream, usize::MAX, &mut Work::new(usize::MAX), |chunk| {
@@ -87,13 +87,16 @@ fn deref(doc: &Document, object: &Object) -> Object {
 fn sub(doc: &Document, dict: &Dict, key: &[u8]) -> Dict {
     match deref(doc, dict.get(key).unwrap_or(&Object::Null)) {
         Object::Dict(dict) => dict,
-        other => panic!("{} не словарь: {other:?}", String::from_utf8_lossy(key)),
+        other => panic!(
+            "{} is not a dictionary: {other:?}",
+            String::from_utf8_lossy(key)
+        ),
     }
 }
 
 fn numbers(object: &Object) -> Vec<f64> {
     let Object::Array(items) = object else {
-        panic!("не массив: {object:?}");
+        panic!("not an array: {object:?}");
     };
     items
         .iter()
@@ -117,10 +120,10 @@ fn keys(dict: &Dict) -> Vec<String> {
 
 const MARK: &[u8] = b"0 g 0 0 20 20 re f";
 
-/// Геометрия (Р6): повороты × CropBox со сдвигом × `/UserUnit` 1 и 2. `/BBox` — бокс в
-/// координатах страницы; `/Matrix` переводит бокс в `[0 0 size]`, а левый нижний угол
-/// бокса — в угол показа по повороту (по часовой: 0 — (0,0), 90 — (0,H), 180 — (W,H),
-/// 270 — (W,0)); боксы — в пространстве формы.
+/// Geometry (R6): rotations × a shifted CropBox × `/UserUnit` 1 and 2. `/BBox` is the box in page
+/// coordinates; `/Matrix` maps the box to `[0 0 size]`, and the lower left corner of the box to the
+/// display corner by the rotation (clockwise: 0 — (0,0), 90 — (0,H), 180 — (W,H), 270 — (W,0)); the
+/// boxes are in the form XObject space.
 #[test]
 fn geometry_follows_rotate_crop_and_user_unit() {
     for rotate in [0, 90, 180, 270] {
@@ -152,7 +155,7 @@ fn geometry_follows_rotate_crop_and_user_unit() {
             let far = apply(&m, 150.0, 95.0);
             assert!(
                 [far.0, far.1] == [size.0 - expected.0, size.1 - expected.1],
-                "противоположный угол"
+                "opposite corner"
             );
             assert_eq!(
                 (
@@ -172,7 +175,7 @@ fn geometry_follows_rotate_crop_and_user_unit() {
                     (80.0 * unit, 120.0 * unit)
                 }
             );
-            // Положение Trim — углы источника через `/Matrix` (М7 ревью диффа).
+            // The Trim position — the source corners through `/Matrix` (M7 of the diff review).
             let (a, b) = (apply(&m, 20.0, 10.0), apply(&m, 140.0, 90.0));
             assert_eq!(
                 (trim.left, trim.bottom, trim.right, trim.top),
@@ -183,7 +186,7 @@ fn geometry_follows_rotate_crop_and_user_unit() {
     }
 }
 
-/// `clip` Media, Crop, Trim — `/BBox` по боксу; тождество — без `/Matrix`.
+/// `clip` Media, Crop, Trim — `/BBox` by the box; the identity — without `/Matrix`.
 #[test]
 fn clip_and_identity() {
     let src = simple(
@@ -213,7 +216,7 @@ fn clip_and_identity() {
     }
 }
 
-/// Один поток: сырые байты и ключи фильтров (Flate, LZW с предиктором, A85 + Flate).
+/// One stream: raw bytes and filter keys (Flate, LZW with a predictor, A85 + Flate).
 #[test]
 fn single_stream_is_a_raw_slice() {
     let flate = zlib(MARK);
@@ -234,7 +237,7 @@ fn single_stream_is_a_raw_slice() {
         let mut target = fresh();
         let moved = form(&src, &mut target, FormGroup::Drop).unwrap();
         let Body::Stream(raw) = target.get(moved.value[0].id).unwrap().unwrap().body.clone() else {
-            panic!("не поток");
+            panic!("not a stream");
         };
         assert_eq!(&raw.data[..], &data[..], "{entries}");
         let Body::Stream(orig) = src.get(id(4)).unwrap().unwrap().body.clone() else {
@@ -260,8 +263,9 @@ fn single_stream_is_a_raw_slice() {
     }
 }
 
-/// Массив из трёх частей, где `1 0 0` в первой, а `rg` во второй: склейка через LF.
-/// Без `/Contents` — пустая форма; без `/Resources` — `<< >>`; `q` без `Q` — как есть.
+/// An array of three parts where `1 0 0` is in the first and `rg` in the second: a join by LF.
+/// Without `/Contents` — an empty form XObject; without `/Resources` — `<< >>`; `q` without `Q` —
+/// as is.
 #[test]
 fn parts_are_joined_and_unbalanced_content_is_kept() {
     let src = simple(
@@ -297,13 +301,13 @@ fn parts_are_joined_and_unbalanced_content_is_kept() {
     assert_eq!(data, b"q 1 0 0 rg 0 0 5 5 re f");
     assert!(
         matches!(dict.get(b"Resources"), Some(Object::Ref(_))),
-        "косвенные ресурсы — ссылкой"
+        "indirect resources — by reference"
     );
 }
 
-/// Группа (Р8): `Isolate` без `/Group` — `<< /S /Transparency /I true >>`; копия
-/// `/Group` — прямой словарь с `/I true` на месте; `Drop` — без группы со счётом;
-/// `AsIs` — как в источнике; `/S /Foo` и без `/S` — не группа прозрачности.
+/// The group (R8): `Isolate` without `/Group` — `<< /S /Transparency /I true >>`; a copy of
+/// `/Group` — a direct dictionary with `/I true` in place; `Drop` — without a group, with a count;
+/// `AsIs` — as in the source; `/S /Foo` and without `/S` — not a transparency group.
 #[test]
 fn group_by_choice() {
     let page = |group: &str| {
@@ -347,7 +351,7 @@ fn group_by_choice() {
     let (group, raw, moved) = group_of(&rgb, FormGroup::Isolate);
     assert!(
         matches!(raw, Some(Object::Dict(_))),
-        "копия /Group — прямой словарь"
+        "the copy of /Group is a direct dictionary"
     );
     let Some(Object::Dict(group)) = group else {
         panic!()
@@ -386,13 +390,13 @@ fn group_by_choice() {
         let (group, _, moved) = group_of(&src, FormGroup::Drop);
         assert_eq!((group, moved.report.groups_dropped), (None, 1), "{odd}");
         let (group, _, _) = group_of(&src, FormGroup::AsIs);
-        assert!(group.is_some(), "{odd}: как в источнике");
+        assert!(group.is_some(), "{odd}: as in the source");
     }
 }
 
-/// Склейка частей `/Contents` — из одного бюджета вызова (`file_bytes` цели), несжатые
-/// части списываются тоже: 20 несжатых частей по 100 000 байтов при пределе 1 000 000 —
-/// `Limit`, цель не тронута; то же двадцатью ссылками на одну часть.
+/// The join of `/Contents` parts is from one call budget (the target's `file_bytes`), uncompressed
+/// parts are charged too: 20 uncompressed parts of 100,000 bytes at a limit of 1,000,000 — `Limit`,
+/// the target is not touched; the same with twenty references to one part.
 #[test]
 fn unfiltered_parts_are_charged() {
     const PART: usize = 100_000;
@@ -433,8 +437,8 @@ fn decode_limit(error: &ifpdf_model::Error) -> bool {
     error.kind == ErrorKind::Limit && error.message.contains("budget")
 }
 
-/// Источник из страниц с группой `/CS [/ICCBased …]`: страница k — профиль
-/// `profile(k)` (`None` — профиль страницы 0).
+/// A source of pages with a group `/CS [/ICCBased …]`: page k — the profile `profile(k)` (`None` —
+/// the profile of page 0).
 fn grouped(count: u32, limits: &Limits, profile: impl Fn(u32) -> Option<Vec<u8>>) -> Document {
     let kids: String = (0..count).map(|k| format!("{} 0 R ", 10 + k)).collect();
     let mut bodies: Vec<(u32, Vec<u8>)> = vec![
@@ -466,8 +470,8 @@ fn grouped(count: u32, limits: &Limits, profile: impl Fn(u32) -> Option<Vec<u8>>
     Document::open(Bytes::from(flat("1.7", &objects)), limits).unwrap()
 }
 
-/// Ж1 ревью диффа: у профиля группы читается заголовок, а не весь профиль: профиль
-/// 2 МБ (Flate) при `file_bytes` источника 1 МБ переносится.
+/// Zh1 of the diff review: for a group profile the header is read, not the whole profile: a 2 MB
+/// profile (Flate) with the source `file_bytes` of 1 MB is transferred.
 #[test]
 fn group_profile_header_only() {
     let limits = Limits {
@@ -486,7 +490,7 @@ fn group_profile_header_only() {
     assert_eq!(moved.value[0].isolated, Some(true));
 }
 
-/// Поток Flate: `empty` пустых хранимых блоков (5 байтов, выхода нет), затем `data`.
+/// A Flate stream: `empty` empty stored blocks (5 bytes, no output), then `data`.
 fn slow_flate(empty: usize, data: &[u8]) -> Vec<u8> {
     let packed = zlib(data);
     let mut out = packed[..2].to_vec();
@@ -497,11 +501,11 @@ fn slow_flate(empty: usize, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Ревью безопасности Ж1: быстрые чтения заголовков профилей групп списывают вход и
-/// выход с бюджета вызова (`file_bytes` источника). 20 страниц, у каждой свой профиль:
-/// 10⁴ пустых блоков (50 КБ без выхода), затем 300 КБ — по отдельности каждый в
-/// пределе, вместе — отказ бюджета распаковки, цель не тронута; один профиль на все
-/// страницы — переносится.
+/// Security review Zh1: the fast reads of group profile headers charge the input and output against
+/// the call budget (the source's `file_bytes`). 20 pages, each with its own profile: 10⁴ empty
+/// blocks (50 KB without output), then 300 KB — each separately within the limit, together — a
+/// decompression budget refusal, the target is not touched; one profile for all pages —
+/// transferred.
 #[test]
 fn group_profile_reads_share_the_call_budget() {
     let limits = Limits {
@@ -532,11 +536,11 @@ fn group_profile_reads_share_the_call_budget() {
     assert_eq!(changed(&target), before);
 }
 
-/// Профиль группы, чей заголовок быстрым чтением не набрать (строка предиктора 70 001
-/// байт), распаковывается целиком из одного бюджета вызова (`file_bytes` источника),
-/// каждый — один раз: десять страниц на одном профиле ~280 КБ переносятся, на десяти
-/// разных — отказ бюджета распаковки (Store таких профилей не видит: сжатые малы),
-/// цель не тронута.
+/// A group profile whose header cannot be collected by the fast read (a predictor row of 70,001
+/// bytes) is decompressed whole from one call budget (the source's `file_bytes`), each once: ten
+/// pages on one profile of ~280 KB are transferred, on ten different ones — a decompression budget
+/// refusal (`Store` does not see such profiles: the compressed ones are small), the target is not
+/// touched.
 #[test]
 fn group_profiles_share_one_budget() {
     const COLUMNS: usize = 70_000;
@@ -579,8 +583,8 @@ fn group_profiles_share_one_budget() {
     assert_eq!(changed(&target), before);
 }
 
-/// Запрещённый `/CS` изолированной группы — `Unsupported`, цель прежняя; ICCBased
-/// `RGB ` и CalRGB — форма есть; профиль короче 20 байтов — `Malformed`.
+/// A forbidden `/CS` of an isolated group — `Unsupported`, the target as before; ICCBased `RGB `
+/// and CalRGB — the form XObject exists; a profile shorter than 20 bytes — `Malformed`.
 #[test]
 fn forbidden_group_spaces() {
     let profile = |space: &[u8; 4]| {
@@ -664,10 +668,10 @@ fn forbidden_group_spaces() {
             None => assert!(result.is_ok(), "{space}: {result:?}"),
             Some(kind) => {
                 assert_eq!(result.unwrap_err().kind, kind, "{space}");
-                assert_eq!(changed(&target), before, "{space}: цель прежняя");
+                assert_eq!(changed(&target), before, "{space}: the target is as before");
             }
         }
-        // `Drop` и `AsIs` пространство не проверяют.
+        // `Drop` and `AsIs` do not check the space.
         assert!(
             form(
                 &src,
@@ -679,8 +683,9 @@ fn forbidden_group_spaces() {
     }
 }
 
-/// Данные страницы (Р10): по умолчанию нет, `page_data_left` = 1 (и у ссылки на битый
-/// объект); с `page_data` — есть. `/OutputIntents` страницы — `transfer.page_output_intent`.
+/// The page data (R10): by default none, `page_data_left` = 1 (also for a reference to a broken
+/// object); with `page_data` — present. The page's `/OutputIntents` —
+/// `transfer.page_output_intent`.
 #[test]
 fn page_data_and_page_output_intents() {
     let src = simple(
@@ -702,7 +707,7 @@ fn page_data_and_page_output_intents() {
         assert!(!dict.contains_key(key));
     }
     assert_eq!(moved.report.page_data_left, 1);
-    assert_eq!(moved.report.copied, 1, "только форма");
+    assert_eq!(moved.report.copied, 1, "form only");
     assert!(
         moved
             .warnings
@@ -710,7 +715,7 @@ fn page_data_and_page_output_intents() {
             .any(|w| w.code == "transfer.page_output_intent")
     );
 
-    // §7.3.7: `null` — ключа нет.
+    // §7.3.7: `null` — no key.
     let nulls = simple(
         "/MediaBox [0 0 50 50] /Contents 4 0 R /Metadata null /PieceInfo 9 0 R /LastModified \
          null /OutputIntents null",
@@ -726,8 +731,8 @@ fn page_data_and_page_output_intents() {
             .any(|w| w.code == "transfer.page_output_intent")
     );
 
-    // Ж-2 повторного ревью правок: объект по ссылке не читается — ключ есть, страница
-    // переносится.
+    // Zh-2 of the re-review of the edits: an object by reference is not read — the key is there,
+    // the page is transferred.
     let broken = simple(
         "/MediaBox [0 0 50 50] /Contents 4 0 R /PieceInfo 9 0 R",
         &[
@@ -735,7 +740,7 @@ fn page_data_and_page_output_intents() {
             (9, b"<< /Private -3.05176e-05 >>".to_vec()),
         ],
     );
-    assert!(broken.get(id(9)).is_err(), "объект 9 битый");
+    assert!(broken.get(id(9)).is_err(), "object 9 is broken");
     let mut target = fresh();
     let moved = form(&broken, &mut target, FormGroup::Drop).unwrap();
     assert_eq!(moved.report.page_data_left, 1);
@@ -765,7 +770,7 @@ fn page_data_and_page_output_intents() {
     assert_eq!(moved.report.page_data_left, 0);
 }
 
-/// Источник: `/Collection` и `/NeedsRendering true` — `Unsupported` у `forms`.
+/// The source: `/Collection` and `/NeedsRendering true` — `Unsupported` at `forms`.
 #[test]
 fn collection_and_needs_rendering_are_refused() {
     for catalog in [
@@ -779,8 +784,8 @@ fn collection_and_needs_rendering_are_refused() {
     }
 }
 
-/// Версия цели (Р3): источник 2.0 → цель 2.0, выход `%PDF-2.0` с `/ID`; ошибка на
-/// третьей странице — версия прежняя.
+/// The target version (R3): source 2.0 → target 2.0, the output `%PDF-2.0` with `/ID`; an error at
+/// the third page — the version as before.
 #[test]
 fn version_is_raised_by_forms() {
     let src = source(
@@ -802,7 +807,7 @@ fn version_is_raised_by_forms() {
     assert!(saved.bytes.starts_with(b"%PDF-2.0"));
     assert!(open(&saved.bytes).store().trailer().contains_key(b"ID"));
 
-    // Три страницы, у третьей — `/BM /Multiply` в словаре печатной аннотации.
+    // Three pages, the third has `/BM /Multiply` in the dictionary of a printable annotation.
     let pages = flat(
         "2.0",
         &[
@@ -824,11 +829,11 @@ fn version_is_raised_by_forms() {
     assert_eq!(target.version(), V17);
     assert!(
         changed(&target).len() == 2,
-        "только объекты нового документа"
+        "only the objects of the new document"
     );
 }
 
-/// Лист с одной страницей, чтобы документ записывался.
+/// A sheet with one page so that the document can be written.
 fn insert_sheet(doc: &mut Document) {
     doc.insert_pages(
         1,
@@ -842,8 +847,8 @@ fn insert_sheet(doc: &mut Document) {
     .unwrap();
 }
 
-/// Повтор: страница дважды в вызове и в двух вызовах — одна форма без новых объектов;
-/// другие параметры — новая форма над тем же замыканием.
+/// Repeat: a page twice in a call and in two calls — one form XObject without new objects; other
+/// parameters — a new form XObject over the same closure.
 #[test]
 fn repeated_forms_are_reused() {
     let src = simple(
@@ -859,7 +864,7 @@ fn repeated_forms_are_reused() {
     let options = FormOptions::new(FormGroup::Drop);
     let first = transfer.forms(&mut target, &[1, 1], &options).unwrap();
     assert_eq!(first.value[0], first.value[1]);
-    assert_eq!(first.report.copied, 3, "форма, ресурсы, ExtGState");
+    assert_eq!(first.report.copied, 3, "form, resources, ExtGState");
     let again = transfer.forms(&mut target, &[1], &options).unwrap();
     assert_eq!(again.value[0], first.value[0]);
     assert_eq!(again.report.copied, 0);
@@ -867,12 +872,12 @@ fn repeated_forms_are_reused() {
         .forms(&mut target, &[1], &FormOptions::new(FormGroup::Isolate))
         .unwrap();
     assert_ne!(other.value[0].id, first.value[0].id);
-    assert_eq!(other.report.copied, 1, "только новая форма");
-    assert_eq!(other.report.reused, 1, "ресурсы из карты");
+    assert_eq!(other.report.copied, 1, "only the new form");
+    assert_eq!(other.report.reused, 1, "resources from the map");
 }
 
-/// 100 размещений одной страницы на листе — выход больше одиночного не более чем на
-/// 8 КБ (принцип 3: повтор — ссылкой).
+/// 100 placements of one page on a sheet — the output is larger than a single one by no more than 8
+/// KB (principle 3: a repeat by reference).
 #[test]
 fn hundred_placements_cost_references() {
     let data = zlib(&b"0 0 1 rg 0 0 10 10 re f\n".repeat(400));
@@ -922,9 +927,9 @@ fn hundred_placements_cost_references() {
     assert!(hundred <= one + 8 * 1024, "{one} → {hundred}");
 }
 
-// Аннотации (Р9): строение внешней формы.
+// Annotations (R9): the structure of the outer form XObject.
 
-/// Страница с печатной аннотацией: вид 8 (`app`), словарь аннотации 7 (`annot`).
+/// A page with a printable annotation: appearance 8 (`app`), annotation dictionary 7 (`annot`).
 fn annotated(
     page_extra: &str,
     annot: &str,
@@ -947,7 +952,7 @@ fn annotated(
 const SQUARE: &str = "/Subtype /Square /Rect [50 60 90 80] /F 4 /AP << /N 8 0 R >>";
 const VIEW: &str = "/Type /XObject /Subtype /Form /BBox [0 0 40 20] /Resources << >>";
 
-/// Внешняя форма: группа на ней, у `/C` — нет; содержимое — `/C`, затем вид.
+/// The outer form XObject: a group on it, `/C` has none; content — `/C`, then the appearance.
 #[test]
 fn stamped_annotation_lives_in_the_outer_form() {
     let src = annotated(
@@ -976,9 +981,10 @@ fn stamped_annotation_lives_in_the_outer_form() {
     assert_eq!(text, "q\n/pdfe1 Do\nQ\nq\n1 0 0 1 50 60 cm\n/pdfe2 Do\nQ\n");
 }
 
-/// Имена `pdfeN`: у страницы `/pdfe3`, у вида `/pdfe7` → `/C` = `/pdfe8`, вид `/pdfe9`.
-/// Форма 9 — со своими пустыми `/Resources`: форму без них `forms` не переносит (посадка
-/// Ц6 S1-50, Т5; [`bare_form_in_closure_is_refused_by_forms_only`]).
+/// The names `pdfeN`: the page has `/pdfe3`, the appearance `/pdfe7` → `/C` = `/pdfe8`, the
+/// appearance `/pdfe9`. Form XObject 9 has its own empty `/Resources`: `forms` does not transfer a
+/// form XObject without them (part Ts6 of S1-50, T5;
+/// [`bare_form_in_closure_is_refused_by_forms_only`]).
 #[test]
 fn own_names_follow_the_model_convention() {
     let src = annotated(
@@ -1002,8 +1008,9 @@ fn own_names_follow_the_model_convention() {
     assert!(String::from_utf8(data).unwrap().contains("/pdfe8 Do"));
 }
 
-/// Изменённые копии: вид без `/Type` и `/Subtype` — дописаны; `/Group` вида при `Drop`
-/// снята, при `Isolate` остаётся; `/StructParents` снят и у изменённой копии (Р4).
+/// Modified copies: an appearance without `/Type` and `/Subtype` — they are added; the appearance's
+/// `/Group` is removed under `Drop`, stays under `Isolate`; `/StructParents` is removed from the
+/// modified copy too (R4).
 #[test]
 fn edited_appearance_copies() {
     let src = annotated(
@@ -1039,10 +1046,9 @@ fn edited_appearance_copies() {
     assert!(!view.contains_key(b"StructParents"));
 }
 
-/// Ревью безопасности: вид с данными во внешнем файле (`/F`, `/FFilter`,
-/// `/FDecodeParms`, §7.3.8.2) не переносится ни изменённой копией (дописаны `/Type` и
-/// `/Subtype`; снята `/Group` при `Drop`), ни копией как есть — тот же `Unsupported`,
-/// цель не тронута.
+/// Security review: an appearance with data in an external file (`/F`, `/FFilter`, `/FDecodeParms`,
+/// §7.3.8.2) is transferred neither as a modified copy (`/Type` and `/Subtype` added; `/Group`
+/// removed under `Drop`) nor as a copy as is — the same `Unsupported`, the target is not touched.
 #[test]
 fn external_appearance_is_unsupported() {
     let group = "/Group << /S /Transparency /CS /DeviceRGB >>";
@@ -1070,10 +1076,10 @@ fn external_appearance_is_unsupported() {
     }
 }
 
-/// Повторное ревью правок посадки 1: данные во внешнем файле у потока содержимого (сырой
-/// срез взял бы только `/Filter`, `/DecodeParms`, `/DL`) и у профиля ICCBased группы
-/// страницы (`Isolate` читает его заголовок раньше обхода) — тот же `Unsupported`, что
-/// у вида, цель не тронута.
+/// Re-review of the edits of part 1: data in an external file of a content stream (a raw slice
+/// would take only `/Filter`, `/DecodeParms`, `/DL`) and of the ICCBased profile of a page group
+/// (`Isolate` reads its header before the walk) — the same `Unsupported` as for an appearance, the
+/// target is not touched.
 #[test]
 fn external_contents_and_group_profile_are_unsupported() {
     let mut header = vec![0u8; 128];
@@ -1113,8 +1119,8 @@ fn external_contents_and_group_profile_are_unsupported() {
     }
 }
 
-/// Не впечатываются: нулевой площади (`/Rect` нулевой ширины, по `f32`, BBox нулевой
-/// площади), непечатные, без вида, `Stamp::None`; счёт по подтипам и предупреждение.
+/// Not flattened: zero area (`/Rect` of zero width, by `f32`, a BBox of zero area), non-printable,
+/// without an appearance, `Stamp::None`; a count by subtype and a warning.
 #[test]
 fn dropped_annotations_are_counted() {
     for (annot, app) in [
@@ -1161,13 +1167,13 @@ fn dropped_annotations_are_counted() {
     let moved = Transfer::new(&src)
         .forms(&mut target, &[1], &options)
         .unwrap();
-    assert_eq!(moved.report.copied, 1, "одна форма");
+    assert_eq!(moved.report.copied, 1, "one form");
     assert_eq!(moved.report.dropped.values().sum::<usize>(), 1);
 }
 
-/// Отказы впечатывания (Р9): `/BM` в словаре аннотации, `TrapNet`, вид без
-/// `/Resources`, NoRotate на повёрнутой; висячая ссылка в `/Annots` — `Malformed` и
-/// при `Stamp::None`. Цель прежняя.
+/// Flattening refusals (R9): `/BM` in the annotation dictionary, `TrapNet`, an appearance without
+/// `/Resources`, NoRotate on a rotated page; a dangling reference in `/Annots` — `Malformed` also
+/// with `Stamp::None`. The target as before.
 #[test]
 fn refused_annotations_leave_the_target() {
     let cases = [
@@ -1222,8 +1228,8 @@ fn refused_annotations_leave_the_target() {
     }
 }
 
-/// `/OC` аннотации: с `/OCProperties` у источника — `BDC /OC /pdfeN`; без них и с
-/// `/OCProperties null` (§7.3.7: ключа нет) — нет `BDC`, нет своих `/Properties`.
+/// The annotation's `/OC`: with the source's `/OCProperties` — `BDC /OC /pdfeN`; without them and
+/// with `/OCProperties null` (§7.3.7: no key) — no `BDC`, no own `/Properties`.
 #[test]
 fn annotation_oc_needs_oc_properties() {
     let oc = "/Subtype /Square /Rect [50 60 90 80] /F 4 /OC 9 0 R /AP << /N 8 0 R >>";
@@ -1275,7 +1281,7 @@ fn annotation_oc_needs_oc_properties() {
     }
 }
 
-/// `/DefaultRGB` страницы — в `/ColorSpace` внешней формы (Р9, Р18).
+/// The page's `/DefaultRGB` — in the `/ColorSpace` of the outer form XObject (R9, R18).
 #[test]
 fn page_defaults_reach_the_outer_form() {
     let src = annotated(
@@ -1295,7 +1301,7 @@ fn page_defaults_reach_the_outer_form() {
     assert!(spaces.contains_key(b"DefaultRGB"));
 }
 
-/// Детерминизм (A10): тот же вызов на свежих документах — одни байты.
+/// Determinism (A10): the same call on fresh documents — the same bytes.
 #[test]
 fn same_forms_same_bytes() {
     let src = annotated(
@@ -1320,8 +1326,8 @@ fn same_forms_same_bytes() {
     let (first, reread) = run();
     assert_eq!(run().0, first);
     assert_eq!(reread, first);
-    // A10: 8 потоков разом переносят ту же страницу из одного `&Document`, у каждого
-    // своя цель, — байты равны однопоточным.
+    // A10: 8 threads at once transfer the same page from one `&Document`, each with its own target
+    // — the bytes equal the single-threaded ones.
     let threads: Vec<Vec<u8>> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..8).map(|_| scope.spawn(|| run().0)).collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
@@ -1329,11 +1335,12 @@ fn same_forms_same_bytes() {
     assert!(threads.iter().all(|bytes| *bytes == first));
 }
 
-/// Посадка Ц6 S1-50, Т5: форма без своих `/Resources` (вызов `Do` или `/G` мягкой маски) в
-/// замыкании ресурсов страницы — `forms` отказывает (`Unsupported`, номер формы в тексте),
-/// цель прежняя: после переноса форма взяла бы ресурсы страницы-носителя (ISO 32000-2
-/// §7.8.3). Та же страница через `pages` переносится, копия формы — данные и словарь
-/// источника; форма со своими `/Resources` — форма есть.
+/// Part Ts6 of S1-50, T5: a form XObject without its own `/Resources` (a `Do` call or the `/G` of a
+/// soft mask) in the closure of the page resources — `forms` refuses (`Unsupported`, the form
+/// XObject number in the text), the target as before: after the transfer the form XObject would
+/// take the resources of the carrier page (ISO 32000-2 §7.8.3). The same page through `pages` is
+/// transferred, the form XObject copy is the data and dictionary of the source; a form XObject with
+/// its own `/Resources` — the form XObject exists.
 #[test]
 fn bare_form_in_closure_is_refused_by_forms_only() {
     let bare = stream("/Type /XObject /Subtype /Form /BBox [0 0 20 20]", MARK);
@@ -1373,17 +1380,17 @@ fn bare_form_in_closure_is_refused_by_forms_only() {
         let result = form(&src, &mut target, FormGroup::Drop);
         match refused {
             true => {
-                let error = result.err().unwrap_or_else(|| panic!("{what}: отказ"));
+                let error = result.err().unwrap_or_else(|| panic!("{what}: refusal"));
                 assert_eq!(error.kind, ErrorKind::Unsupported, "{what}: {error:?}");
                 assert!(
                     error.to_string().contains("form 6 0 R without /Resources"),
                     "{what}: {error}"
                 );
-                assert_eq!(changed(&target), before, "{what}: цель прежняя");
+                assert_eq!(changed(&target), before, "{what}: the target is as before");
             }
             false => assert!(result.is_ok(), "{what}: {result:?}"),
         }
-        // Перенос страницей: копия формы — словарь и данные источника.
+        // Page transfer: the form XObject copy is the dictionary and data of the source.
         let mut target = fresh();
         let before = changed(&target);
         let moved = Transfer::new(&src).pages(&mut target, &[1], 1);
@@ -1397,8 +1404,12 @@ fn bare_form_in_closure_is_refused_by_forms_only() {
                     && stream_of(&target, *at).1 == src_data
             })
             .collect();
-        assert_eq!(copies.len(), 1, "{what}: одна копия формы");
+        assert_eq!(copies.len(), 1, "{what}: one copy of the form");
         let (dict, _) = stream_of(&target, copies[0]);
-        assert_eq!(keys(&dict), keys(&src_dict), "{what}: словарь копии");
+        assert_eq!(
+            keys(&dict),
+            keys(&src_dict),
+            "{what}: dictionary of the copy"
+        );
     }
 }

@@ -1,6 +1,6 @@
-//! Подстановка невстроенного CID-шрифта и CID без глифа (бриф S1-41, Р2, Р7): выбор глифа
-//! по правилу gs из замера (`docs/tasks/S1-41/measurements.md`, «Шаг 3.2») — отношения
-//! двух путей к одному глифу.
+//! Substitution of a non-embedded CID font and a CID without a glyph (brief S1-41, R2, R7): glyph
+//! choice by the gs rule from a measurement (`docs/tasks/S1-41/measurements.md`, 'Step 3.2') —
+//! relations of two paths to one glyph.
 
 mod common;
 
@@ -9,16 +9,16 @@ use ifpdf_content::Substitute;
 use ifpdf_font::{Fonts, Library, Limits, Pick, cidtable, cjk};
 use ifpdf_freetype::Face;
 
-/// Глиф юникода `u` в шрифте подстановки (cmap Unicode, выбор FreeType); нет — 0.
+/// The glyph of Unicode `u` in the substitution font (Unicode cmap, FreeType's choice); none — 0.
 fn cjk_gid(u: u32) -> u32 {
     let lib = Library::new(&Limits::default().freetype).unwrap();
     let mut face = Face::new(&lib, cjk::bytes().unwrap()).unwrap();
     face.char_index(u).unwrap()
 }
 
-/// Невстроенный Type0 (`/Encoding` — `encoding` как есть: имя или ссылка), потомок
-/// CIDFontType`t` с ROS Adobe-`ordering`, `/ToUnicode` (объект 9) — если `tounicode`;
-/// `extra` — прочие объекты (10…).
+/// A non-embedded Type0 (`/Encoding` — `encoding` as is: a name or a reference), a CIDFontType`t`
+/// descendant with ROS Adobe-`ordering`, a `/ToUnicode` (object 9) — if `tounicode`; `extra` —
+/// other objects (10…).
 fn doc_of(
     encoding: &str,
     ordering: &str,
@@ -69,7 +69,7 @@ fn tounicode(pairs: &[(&str, &str)]) -> String {
     )
 }
 
-/// Шрифт и выбор глифа кода `raw` (двухбайтового) у невстроенного шрифта.
+/// The font and the glyph choice for the code `raw` (two-byte) of a non-embedded font.
 fn pick(bytes: &[u8], cid: u32, raw: u64) -> (Pick, bool) {
     let doc = open(bytes);
     let font = page_fonts(&doc).remove(0);
@@ -79,7 +79,7 @@ fn pick(bytes: &[u8], cid: u32, raw: u64) -> (Pick, bool) {
     (fonts.pick_glyph(&font, cid).unwrap(), blank)
 }
 
-/// Невстроенный CID — программа PDFE CJK Sans (Р7): файл, вид подстановки.
+/// A non-embedded CID — the PDFE CJK Sans program (R7): the file, the kind of substitution.
 #[test]
 fn unembedded_cid_is_cjk() {
     let bytes = doc_of("/UniJIS-UCS2-H", "Japan1", 0, None, "<0041>", &[]);
@@ -94,8 +94,9 @@ fn unembedded_cid_is_cjk() {
     assert_eq!(Substitute::Cjk.file(), Some(cjk::FILE));
 }
 
-/// Без `/ToUnicode`: код Uni-CMap → CID → список CID → глиф того же юникода, что cmap
-/// шрифта (два пути к одному глифу), у обоих типов потомка и у `Identity-H` с той же ROS.
+/// Without `/ToUnicode`: a Uni-CMap code → CID → the CID list → the glyph of the same Unicode as
+/// the font's cmap (two paths to one glyph), for both descendant types and for `Identity-H` with
+/// the same ROS.
 #[test]
 fn table_gives_glyph_of_unicode() {
     let cmap = ifpdf_content::cmap::load_predefined("UniJIS-UCS2-H")
@@ -104,7 +105,7 @@ fn table_gives_glyph_of_unicode() {
     for u in [0x41u32, 0x3042, 0x65E5, 0x30A2] {
         let cid = cmap.mapped(&(u as u16).to_be_bytes()).unwrap();
         let want = cjk_gid(u);
-        assert!(want > cjk::PAD, "U+{u:04X} в наборе");
+        assert!(want > cjk::PAD, "U+{u:04X} in the set");
         for t in [0, 2] {
             let bytes = doc_of(
                 "/UniJIS-UCS2-H",
@@ -143,8 +144,8 @@ fn table_gives_glyph_of_unicode() {
     }
 }
 
-/// `/ToUnicode` идёт первым: код → юникод назначения → глиф, мимо таблицы; назначение
-/// длиннее двух байт — пусто; кода нет в `/ToUnicode` — таблица.
+/// `/ToUnicode` goes first: code → destination Unicode → glyph, bypassing the table; a destination
+/// longer than two bytes — empty; the code not in `/ToUnicode` — the table.
 #[test]
 fn tounicode_first() {
     let tu = tounicode(&[("0041", "0042"), ("0043", "D83CDD00"), ("0044", "4E000041")]);
@@ -185,9 +186,9 @@ fn tounicode_first() {
     assert_eq!(pick(&bytes, cid(0x45), 0x45).0.gid, cjk_gid(0x45));
 }
 
-/// Глиф CID держится по первому коду на странице: второй код того же CID с другим
-/// `/ToUnicode` получает глиф первого (замер, «Шаг 3.2»), в другом рендере страницы —
-/// свой.
+/// A CID's glyph is held by the first code on a page: a second code of the same CID with a
+/// different `/ToUnicode` gets the first one's glyph (measurement, 'Step 3.2'), in another render
+/// of the page — its own.
 #[test]
 fn first_code_holds_cid() {
     let tu = tounicode(&[("0001", "0042"), ("0002", "0043")]);
@@ -214,8 +215,8 @@ fn first_code_holds_cid() {
     assert_eq!(fonts.pick_glyph(&font, 34).unwrap().gid, cjk_gid(0x43));
 }
 
-/// Список CID без единого юникода шрифта — пусто (`.notdef` gs не рисует); списка нет
-/// (Adobe-Identity, исключение «-») — GID = CID: в 1…PAD пусто, за ним — глиф шрифта.
+/// A CID list with no Unicode of the font — empty (gs does not draw `.notdef`); no list
+/// (Adobe-Identity, the '-' exception) — GID = CID: in 1…PAD empty, past it — the font's glyph.
 #[test]
 fn no_glyph_is_blank() {
     let lib = ifpdf_freetype::Library::new(&Limits::default().freetype).unwrap();
@@ -246,7 +247,7 @@ fn no_glyph_is_blank() {
             true
         )
     );
-    // Исключение «Japan1 8719 -»: у основы список есть, у gs — нет (GID = CID, пусто).
+    // The exception 'Japan1 8719 -': the base has a list, gs has none (GID = CID, empty).
     assert!(lists.get(8719).is_none());
     let bytes = doc_of("/Identity-H", "Japan1", 0, None, "<220F>", &[]);
     assert_eq!(
@@ -285,10 +286,10 @@ fn no_glyph_is_blank() {
     );
 }
 
-/// Откат А6 «таблица CID → Unicode снята» (GID = CID) на всех CID 0…[`cjk::PAD`] четырёх
-/// ROS (`Identity-H`, без `/ToUnicode` — случаи «нет» сверки 3.2): с откатом каждый CID
-/// рисуется пустым глифом подстановки, без отката глиф виден только у CID со списком —
-/// откат проваливает ровно их (число — `measurements.md`, «Шаг 3.5», А6).
+/// Rollback A6 'the CID → Unicode table removed' (GID = CID) on all CIDs 0…[`cjk::PAD`] of four ROS
+/// (`Identity-H`, no `/ToUnicode` — the 'none' cases of check 3.2): with the rollback each CID is
+/// drawn as an empty substitution glyph, without it a glyph is visible only for CIDs with a list —
+/// the rollback fails exactly them (the number — `measurements.md`, 'Step 3.5', A6).
 #[test]
 fn rollback_no_table() {
     let lib = Library::new(&Limits::default().freetype).unwrap();
@@ -307,28 +308,28 @@ fn rollback_no_table() {
         for cid in 0..=cjk::PAD {
             assert!(
                 gid_cid.cid_code(&font, cid, cid.into(), 2).unwrap(),
-                "{ordering} CID {cid}: откат рисует не пусто"
+                "{ordering} CID {cid}: the rollback draws non-empty"
             );
             assert_eq!(gid_cid.pick_glyph(&font, cid).unwrap().gid, cid);
             if !table.cid_code(&font, cid, cid.into(), 2).unwrap() {
                 assert!(
                     lists.get(cid).is_some(),
-                    "{ordering} CID {cid}: глиф без списка"
+                    "{ordering} CID {cid}: a glyph without a list"
                 );
                 failed += 1;
             }
         }
-        assert!(failed > 0, "{ordering}: откат ничего не провалил");
+        assert!(failed > 0, "{ordering}: the rollback failed nothing");
         eprintln!(
-            "А6 «таблица снята», {ordering}: провалено {failed} CID из {}",
+            "A6 'table removed', {ordering}: {failed} CID failed out of {}",
             cjk::PAD + 1
         );
     }
 }
 
-/// CID без глифа во встроенном CIDFontType2 с notdef-записью кода (Р2, §9.7.6.3, абз. 1):
-/// глиф notdef-CID и запись «по стандарту» (gs — глиф 0; без notdef-записи — `rules.rs`,
-/// `gid_past_num_glyphs`).
+/// A CID without a glyph in an embedded CIDFontType2 with a notdef entry for the code (R2,
+/// §9.7.6.3, para 1): the notdef-CID glyph and the 'by the standard' entry (gs — glyph 0; without a
+/// notdef entry — `rules.rs`, `gid_past_num_glyphs`).
 #[test]
 fn cid_without_glyph_notdef() {
     let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
@@ -346,7 +347,7 @@ fn cid_without_glyph_notdef() {
     let lib = Library::new(&Limits::default().freetype).unwrap();
     let mut fonts = Fonts::new(&doc, &lib, &Limits::default()).unwrap();
     assert!(!fonts.cid_code(&font, 28672, 0x7000, 2).unwrap());
-    // Без `/CIDToGIDMap` — тождественно (табл. 117): notdef-CID 36 — GID 36.
+    // Without `/CIDToGIDMap` — identity (Table 117): notdef-CID 36 — GID 36.
     assert_eq!(
         fonts.pick_glyph(&font, 28672).unwrap(),
         Pick {

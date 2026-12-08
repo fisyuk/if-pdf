@@ -1,6 +1,6 @@
-//! Shadings in translatable spaces (S1-52 П3, decision 2, step 2.1): types 2 and 3 and
+//! Shadings in translatable spaces (S1-52 P3, decision 2, step 2.1): types 2 and 3 and
 //! their functions are converted to type-0 pieces, `/Background` converted, Separation and
-//! ICC = P shadings change only their space. Acceptance: ΔE00 (Т13) on the shading field
+//! ICC = P shadings change only their space. Acceptance: ΔE00 (T13) on the shading field
 //! against the source render on P; structure of the written function.
 
 use std::sync::Arc;
@@ -84,7 +84,7 @@ fn dict(doc: &Document, num: u32) -> Dict {
     value.dict().cloned().expect("dict")
 }
 
-/// `run` of `make()`, then Т13 on the whole page (the shading field): mean ≤ 0.5,
+/// `run` of `make()`, then T13 on the whole page (the shading field): mean ≤ 0.5,
 /// p99 ≤ 2.0, share over 5 ≤ 0.1 %; two runs give the same bytes (principle 5).
 fn converted(name: &str, make: &dyn Fn() -> Document) -> (Report, Document) {
     let plan = plan();
@@ -114,7 +114,7 @@ const RED_BLUE: &str = "<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1]
 
 /// Types 2 and 3 in DeviceRGB, ICCBased RGB and Lab with type 2, steep type 2 (N = 200,
 /// its steep end spread over the page by `/Domain [0.9 1]`),
-/// type 0 and type 4 functions: ΔE (Т13); `/ColorSpace /DeviceCMYK`, the function one
+/// type 0 and type 4 functions: ΔE (T13); `/ColorSpace /DeviceCMYK`, the function one
 /// type-0 piece of 1 024 16-bit samples with 4 outputs.
 #[test]
 fn axial_and_radial() {
@@ -205,7 +205,7 @@ fn axial_and_radial() {
 
 /// A hard stop (type 3 stitching, `/Bounds [0.5]`) seen through `/Domain [0.49 0.51]`: the
 /// written function keeps `/Bounds` with one piece per interval, so the stop stays hard
-/// (ΔE, Т13); a function array whose components stitch at 0.3 and 0.7: one piece per
+/// (ΔE, T13); a function array whose components stitch at 0.3 and 0.7: one piece per
 /// interval of the union, 3 pieces with 4 outputs each.
 #[test]
 fn stitching_and_arrays() {
@@ -251,7 +251,7 @@ fn stitching_and_arrays() {
 }
 
 /// `/Background` of a shading pattern (§8.7.4.5.1: used by a pattern fill, ignored by
-/// `sh`) is converted: the area outside the axis keeps its colour (ΔE, Т13); the shading
+/// `sh`) is converted: the area outside the axis keeps its colour (ΔE, T13); the shading
 /// is direct in the pattern, so the pattern object is edited.
 #[test]
 fn background_in_pattern() {
@@ -410,9 +410,9 @@ fn shading_refusals() {
     );
 }
 
-/// Type 1 (step 2.2): one 2-input type 0 of 512 × 512 nodes (Т13, `GRID`) over the former
-/// `/Domain`; the sharp diagonal synthetic of step 0.3 (`sharpd`, red → blue over 0.02 of
-/// the diagonal) and a function over `[0 2 0 1]`: ΔE (Т13) against the source render.
+/// Type 1 (step 2.2): one 2-input type 0 of 512 × 512 nodes (T13, `GRID`) over the former
+/// `/Domain`; the sharp diagonal synthetic of step 0.3 (`sharpd`, red → blue over 0.02 of the
+/// diagonal) and a function over `[0 2 0 1]`: ΔE (T13) against the source render.
 #[test]
 fn type1_grid() {
     let sharpd = b"{ add 1 sub 50 mul 0.5 add dup 0 lt { pop 0 } if dup 1 gt { pop 1 } if dup 1 \
@@ -465,7 +465,7 @@ fn type1_grid() {
 /// Gray and RGB targets (all three models, decision 2): a constant shading writes, at every
 /// node, the sample the renderer reads as the value the vector path writes for the same
 /// colour (`quant::unit` of both). A type 4 mesh with a parametric `/Function` keeps its
-/// data; its function is converted (ΔE, Т13, on the CMYK target).
+/// data; its function is converted (ΔE, T13, on the CMYK target).
 #[test]
 fn models_and_mesh_function() {
     use ifpdf_transform::Model;
@@ -656,8 +656,8 @@ fn mesh_doc(shading: &[u8]) -> Document {
     )
 }
 
-/// Meshes without `/Function` (steps 2.3, 2.4, Т8): red → blue as a type 4 pair of
-/// triangles, a type 5 lattice, a type 6 and a type 7 patch: ΔE (Т13) against the source
+/// Meshes without `/Function` (steps 2.3, 2.4, T8): red → blue as a type 4 pair of
+/// triangles, a type 5 lattice, a type 6 and a type 7 patch: ΔE (T13) against the source
 /// render; the split count reported agrees with the written cells (each split adds three
 /// cells); DeviceCMYK at 16 bits with `/Decode [0 1 …]`, coordinates as before.
 #[test]
@@ -728,7 +728,7 @@ fn mesh_kept() {
 
 /// A pattern whose `/Shading` is a reference (`6 0 R`), drawn by a pattern fill and by the
 /// pattern of a direct pattern dictionary in the resources: the shading object itself is
-/// converted (ΔE, Т13), each pattern dictionary byte for byte.
+/// converted (ΔE, T13), each pattern dictionary byte for byte.
 #[test]
 fn pattern_shading_by_reference() {
     let shading = format!(
@@ -782,7 +782,7 @@ fn at(doc: &Document, num: u32, path: &[&[u8]]) -> Dict {
 /// A shading written directly in a resource dictionary (step 2.1): a `/Shading` entry
 /// painted by `sh`, a `/Pattern` entry holding its shading directly, and an entry of an
 /// indirect `/Shading` dictionary beside an unpainted one. The painted entry is converted
-/// (ΔE, Т13) in place; the unpainted entry stays as it was.
+/// (ΔE, T13) in place; the unpainted entry stays as it was.
 #[test]
 fn direct_resource_entries() {
     let shading = format!(
@@ -837,7 +837,7 @@ fn direct_resource_entries() {
 
 /// A pattern shading inside a soft mask (brief, decision 1: masks keep their originals byte
 /// for byte): the mask group, its pattern and its RGB shading stay as they were, while the
-/// RGB shading the page paints under that mask converts (ΔE, Т13).
+/// RGB shading the page paints under that mask converts (ΔE, T13).
 #[test]
 fn soft_mask_shading_untouched() {
     let shading = format!(

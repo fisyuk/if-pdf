@@ -1,7 +1,6 @@
-//! Правка шрифтов фикстур для тестов (бриф S1-27, A7, A12): таблицы sfnt по тегу,
-//! сборка с каталогом в заданном порядке, `OS/2.fsType`, `cmap` формата 12, синтетика
-//! `glyf`/`loca`. Формат — OpenType spec (Microsoft): каталог таблиц, `OS/2`, `cmap`,
-//! `glyf`, `loca`, `head`.
+//! Editing the fixture fonts for tests (brief S1-27, A7, A12): sfnt tables by tag, assembly with a
+//! directory in a given order, `OS/2.fsType`, format 12 `cmap`, synthetic `glyf`/`loca`. The format
+//! is the OpenType spec (Microsoft): table directory, `OS/2`, `cmap`, `glyf`, `loca`, `head`.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -17,8 +16,7 @@ fn be32(data: &[u8], at: usize) -> u32 {
     u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
 }
 
-/// Шрифт фикстур `crates/ifpdf-font/tests/fixtures/<name>` или Liberation
-/// (`liberation/<name>`).
+/// The fixture font `crates/ifpdf-font/tests/fixtures/<name>` or Liberation (`liberation/<name>`).
 pub fn fixture(name: &str) -> Arc<[u8]> {
     let path = match name.strip_prefix("liberation/") {
         Some(file) => format!(
@@ -33,7 +31,7 @@ pub fn fixture(name: &str) -> Arc<[u8]> {
     Arc::from(std::fs::read(path).unwrap())
 }
 
-/// Таблицы в порядке каталога.
+/// The tables in directory order.
 pub fn tables(font: &[u8]) -> Vec<(Tag, Vec<u8>)> {
     let count = usize::from(be16(font, 4));
     (0..count)
@@ -52,12 +50,11 @@ pub fn table(font: &[u8], tag: &Tag) -> Vec<u8> {
         .into_iter()
         .find(|(known, _)| known == tag)
         .map(|(_, data)| data)
-        .unwrap_or_else(|| panic!("нет таблицы {}", String::from_utf8_lossy(tag)))
+        .unwrap_or_else(|| panic!("no table {}", String::from_utf8_lossy(tag)))
 }
 
-/// Шрифт из таблиц: каталог и данные в заданном порядке, выравнивание на 4, поля
-/// поиска по числу таблиц; контрольные суммы — 0 (их не проверяют ни FreeType, ни
-/// `subsetter`).
+/// A font from tables: the directory and data in the given order, alignment to 4, search fields by
+/// the number of tables; checksums are 0 (neither FreeType nor `subsetter` checks them).
 pub fn build(version: u32, tables: &[(Tag, Vec<u8>)]) -> Vec<u8> {
     let count = tables.len();
     let selector = usize::BITS - 1 - count.max(1).leading_zeros();
@@ -83,7 +80,7 @@ pub fn build(version: u32, tables: &[(Tag, Vec<u8>)]) -> Vec<u8> {
     out
 }
 
-/// Заменить (или убрать при `None`) таблицу; прочие — как были, по тегу.
+/// Replace (or remove at `None`) a table; the others as they were, by tag.
 pub fn replace(font: &[u8], tag: &Tag, data: Option<Vec<u8>>) -> Vec<u8> {
     let version = be32(font, 0);
     let mut list: Vec<(Tag, Vec<u8>)> = tables(font)
@@ -97,7 +94,8 @@ pub fn replace(font: &[u8], tag: &Tag, data: Option<Vec<u8>>) -> Vec<u8> {
     build(version, &list)
 }
 
-/// Записи каталога в порядке `order` (номера записей исходника); данные на месте.
+/// The directory entries in the order `order` (the entry numbers of the original); the data in
+/// place.
 pub fn permute_directory(font: &[u8], order: &[usize]) -> Vec<u8> {
     let mut out = font.to_vec();
     for (slot, from) in order.iter().enumerate() {
@@ -108,12 +106,12 @@ pub fn permute_directory(font: &[u8], order: &[usize]) -> Vec<u8> {
     out
 }
 
-/// Число записей каталога.
+/// The number of directory entries.
 pub fn directory_len(font: &[u8]) -> usize {
     usize::from(be16(font, 4))
 }
 
-/// `OS/2.fsType` (смещение 8) и, если задана, версия таблицы (смещение 0).
+/// `OS/2.fsType` (offset 8) and, if given, the table version (offset 0).
 pub fn with_fs_type(font: &[u8], fs_type: u16, version: Option<u16>) -> Vec<u8> {
     let mut os2 = table(font, b"OS/2");
     os2[8..10].copy_from_slice(&fs_type.to_be_bytes());
@@ -123,7 +121,7 @@ pub fn with_fs_type(font: &[u8], fs_type: u16, version: Option<u16>) -> Vec<u8> 
     replace(font, b"OS/2", Some(os2))
 }
 
-/// `cmap` с одной подтаблицей (3,10) формата 12: группа на символ.
+/// A `cmap` with one format 12 (3,10) subtable: a group per character.
 pub fn cmap12(map: &BTreeMap<u32, u16>) -> Vec<u8> {
     let mut sub = Vec::new();
     sub.extend_from_slice(&12u16.to_be_bytes());
@@ -151,8 +149,8 @@ pub fn num_glyphs(font: &[u8]) -> u16 {
     be16(&table(font, b"maxp"), 4)
 }
 
-/// Составной глиф: компоненты со сдвигом 0 (флаги ARGS_ARE_XY_VALUES и
-/// MORE_COMPONENTS, аргументы байтами).
+/// A composite glyph: components with offset 0 (the flags ARGS_ARE_XY_VALUES and MORE_COMPONENTS,
+/// arguments as bytes).
 pub fn composite(components: &[u16]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&(-1i16).to_be_bytes());
@@ -166,8 +164,8 @@ pub fn composite(components: &[u16]) -> Vec<u8> {
     out
 }
 
-/// Шрифт с новыми глифами: `glyf` и длинная `loca` (`head.indexToLocFormat` = 1);
-/// число глифов — как было (`glyphs.len()` = `numGlyphs`).
+/// A font with new glyphs: `glyf` and a long `loca` (`head.indexToLocFormat` = 1); the number of
+/// glyphs as it was (`glyphs.len()` = `numGlyphs`).
 pub fn with_glyphs(font: &[u8], glyphs: &[Vec<u8>]) -> Vec<u8> {
     assert_eq!(glyphs.len(), usize::from(num_glyphs(font)));
     let mut glyf = Vec::new();
@@ -187,7 +185,7 @@ pub fn with_glyphs(font: &[u8], glyphs: &[Vec<u8>]) -> Vec<u8> {
     replace(&font, b"glyf", Some(glyf))
 }
 
-/// Подмножество: число глифов программы TrueType (`maxp`).
+/// A subset: the number of glyphs of the TrueType program (`maxp`).
 pub fn program_glyphs(program: &[u8]) -> u16 {
     num_glyphs(program)
 }

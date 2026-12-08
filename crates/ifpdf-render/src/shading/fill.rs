@@ -1,7 +1,7 @@
-//! Заливка кусков шейдинга на устройстве (`research/26` §4.2, §5): правило центра,
-//! линейная заливка трапеции и треугольника в целых (31-битная дробь цвета), полоса
-//! края в «режиме клина» и сплошные многоугольники. Пиксель пишется, только если он в
-//! области (`Area`) и в прямоугольнике `R` (§3.2).
+//! The fill of shading pieces on the device (`research/26` §4.2, §5): the centre rule, the linear
+//! fill of a trapezoid and a triangle in integers (a 31-bit colour fraction), the edge band in
+//! 'wedge mode' and solid polygons. A pixel is written only if it is in the region (`Area`) and in
+//! the rectangle `R` (§3.2).
 
 use ifpdf_raster::{Area, PixelRect};
 
@@ -10,46 +10,46 @@ use crate::Error;
 use crate::device::compose::{Compose, SpanInk};
 use crate::list::Target;
 
-/// Куда пишет шейдинг: плоскости, область, `R`, маска рисуемых плоскостей, счёт.
+/// Where a shading writes: the planes, the region, `R`, the drawn plane mask, the count.
 pub(crate) struct Canvas<'a> {
     pub(crate) target: &'a mut Target,
     pub(crate) region: &'a Area,
-    /// `R` в пикселях (§3.2).
+    /// `R` in pixels (§3.2).
     pub(crate) r: PixelRect,
-    /// Плоскость рисуется (оверпринт при OPM 0, §10.3).
+    /// The plane is drawn (overprint at OPM 0, §10.3).
     pub(crate) drawn: Vec<bool>,
-    /// Записано пикселей (на все плоскости — один отсчёт).
+    /// Pixels written (one sample for all planes).
     pub(crate) pixels: u64,
-    /// Остаток предела `pixels` страницы.
+    /// The remainder of the page `pixels` limit.
     pub(crate) left: u64,
-    /// Маска «плавного цвета»: запись шейдинга типов 2 и 3 снимает бит, типов 1, 4–7 —
-    /// ставит свой источник (бриф S1-19, Р12). Под компоновщиком — `None`: отрезки идут в
-    /// его буфер, маску он не ведёт (как у изображений, `image::write`).
+    /// The 'smooth colour' mask: writing a shading of types 2 and 3 clears the bit, of types 1, 4–7
+    /// — sets its own source (brief S1-19, R12). Under the compositor — `None`: the segments go
+    /// into its buffer, it does not keep the mask (as for images, `image::write`).
     pub(crate) smooth: bool,
-    /// Источник «плавного цвета» записи этого шейдинга; `None` — типы 2 и 3.
+    /// The 'smooth colour' source of this shading's writing; `None` — types 2 and 3.
     pub(crate) source: Option<crate::Smooth>,
     pub(crate) error: Option<Error>,
-    /// Предел страницы `pixels` (для текста ошибки).
+    /// The page `pixels` limit (for the error text).
     pub(crate) limit: u64,
-    /// Записано до этого шейдинга (для текста ошибки).
+    /// Written before this shading (for the error text).
     pub(crate) before: u64,
-    /// Компоновщик (бриф S1-20, шаг 5г): отрезки — в его верхний буфер, а не в
-    /// плоскости; объект начат (`compose_shading_begin`).
+    /// Compositor (brief S1-20, step 5g): the segments — into its top buffer, not into the planes;
+    /// the object is started (`compose_shading_begin`).
     pub(crate) compose: Option<&'a mut Compose>,
-    /// Цвета отрезка по пикселю для компоновщика.
+    /// The per-pixel colours of a segment for the compositor.
     pub(crate) row: Vec<u8>,
-    /// Рамка группы шейдинга gs у узора (`research/27` §18.5) и признак: шейдинг рисовал
-    /// вне неё (там gs не рисует — запись «по стандарту»).
+    /// The frame of the gs shading group for a pattern (`research/27` §18.5) and the flag: the
+    /// shading drew outside it (gs does not draw there — a 'by the standard' record).
     pub(crate) frame: Option<PixelRect>,
     pub(crate) outside: bool,
-    /// Сдвиг записи (С3 ревью диффа посадки 3): шейдинг в ячейке узора-плитки строится в
-    /// координатах растра ячейки (`r`, строки и пиксели рисующих), пишется со сдвигом
-    /// плитки на устройство целым числом пикселей; `region` — уже на устройстве. Вне
-    /// ячейки — (0, 0).
+    /// The writing shift (S3 of the diff review of part 3): a shading in a tiling pattern cell is
+    /// built in the coordinates of the cell raster (`r`, the rows and pixels of the painters),
+    /// written with the tile shift onto the device by a whole number of pixels; `region` — already
+    /// on the device. Outside a cell — (0, 0).
     pub(crate) shift: (i32, i32),
 }
 
-/// ⌈n/d⌉ при d > 0.
+/// ⌈n/d⌉ for d > 0.
 fn ceil_div(n: i128, d: i128) -> i128 {
     -((-n).div_euclid(d))
 }
@@ -72,7 +72,7 @@ impl Canvas<'_> {
         true
     }
 
-    /// Строка или пиксель растра шейдинга на устройстве.
+    /// A row or pixel of the shading raster on the device.
     fn y(&self, row: i32) -> i32 {
         row.saturating_add(self.shift.1)
     }
@@ -81,8 +81,8 @@ impl Canvas<'_> {
         col.saturating_add(self.shift.0)
     }
 
-    /// Отрезки строки `row` растра шейдинга в пределах `[a, b)` внутри области — на
-    /// устройстве.
+    /// The segments of the row `row` of the shading raster within `[a, b)` inside the region — on
+    /// the device.
     fn spans(&self, row: i32, a: i32, b: i32, out: &mut Vec<(i32, i32)>) {
         out.clear();
         if b <= a {
@@ -109,7 +109,7 @@ impl Canvas<'_> {
         }
     }
 
-    /// Пиксель устройства в области.
+    /// A device pixel in the region.
     fn inside(&self, x: i32, y: i32) -> bool {
         match self.region {
             Area::Rect(rect) => x >= rect.x0 && x < rect.x1 && y >= rect.y0 && y < rect.y1,
@@ -117,19 +117,19 @@ impl Canvas<'_> {
         }
     }
 
-    /// Ошибка записи — первая ошибка шейдинга.
+    /// A write error — the first shading error.
     fn wrote(&mut self, result: Result<(), Error>) {
         if let Err(error) = result {
             self.error = Some(error);
         }
     }
 
-    /// Запись маски «плавного цвета»: источник шейдинга или снятие; `None` — не ведётся.
+    /// Writing the 'smooth colour' mask: the shading source or clearing; `None` — not kept.
     fn smooth_write(&self) -> Option<Option<crate::Smooth>> {
         self.smooth.then_some(self.source)
     }
 
-    /// Отрезок в компоновщик (если он есть): `true` — отрезок ушёл туда.
+    /// A segment into the compositor (if there is one): `true` — the segment went there.
     fn compose_span(&mut self, row: i32, x0: i32, x1: i32, ink: SpanInk<'_>) -> bool {
         let Some(compose) = self.compose.as_deref_mut() else {
             return false;
@@ -148,7 +148,7 @@ impl Canvas<'_> {
         true
     }
 
-    /// Строка `row`, пиксели `[a, b)` (уже в `R`) сплошным цветом `cv` (16 бит).
+    /// The row `row`, pixels `[a, b)` (already in `R`) with the solid colour `cv` (16 bit).
     pub(crate) fn solid_row(&mut self, row: i32, a: i32, b: i32, cv: &[u16]) {
         let mut spans = Vec::new();
         self.spans(row, a, b, &mut spans);
@@ -166,8 +166,8 @@ impl Canvas<'_> {
         }
     }
 
-    /// Столбец `col`, строки `[a, b)` (уже в `R`) сплошным цветом (полоса со сменой
-    /// осей, §4.2).
+    /// The column `col`, rows `[a, b)` (already in `R`) with a solid colour (a band with swapped
+    /// axes, §4.2).
     pub(crate) fn solid_column(&mut self, col: i32, a: i32, b: i32, cv: &[u16]) {
         let col = self.x(col);
         for row in a..b {
@@ -189,8 +189,8 @@ impl Canvas<'_> {
         }
     }
 
-    /// Строка `row`, пиксели `[a, b)` (в `R`) линейным цветом §5 п. 6:
-    /// c = c0 + ⌊(i − il)·(c1 − c0)/den⌋, отсчёт — c >> 15 (16 бит), c >> 23 (8 бит).
+    /// The row `row`, pixels `[a, b)` (in `R`) with the linear colour of §5 item 6: c = c0 + ⌊(i −
+    /// il)·(c1 − c0)/den⌋, the sample — c >> 15 (16 bit), c >> 23 (8 bit).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn linear_row(
         &mut self,
@@ -210,8 +210,8 @@ impl Canvas<'_> {
                 return;
             }
             if let Some(compose) = self.compose.as_deref() {
-                // Буфер компоновщика 8 бит: отсчёт c >> 23, как у 8-битной плоскости; 16 бит
-                // (бриф S1-30, Р3): c >> 15, как у 16-битной.
+                // The compositor buffer 8 bit: the sample c >> 23, as for an 8-bit plane; 16 bit
+                // (brief S1-30, R3): c >> 15, as for a 16-bit one.
                 let (process, spots) = compose.span_channels();
                 let value = |k: usize, i: i32| -> i64 {
                     let ca = c0.get(k).copied().unwrap_or(0);
@@ -229,8 +229,8 @@ impl Canvas<'_> {
                     self.compose_span(row, x0, x1, SpanInk::Row16(&buf));
                     continue;
                 }
-                // 8 бит — `eight` верхнего буфера (бриф S1-71): cv ≫ 8 равно c >> 23,
-                // буфер устройства RGB или серого — округлением.
+                // 8 bit — `eight` of the top buffer (brief S1-71): cv ≫ 8 equals c >> 23, the
+                // buffer of an RGB or gray device — by rounding.
                 let eight = compose.eight();
                 let channel = |k: usize, i: i32| eight((value(k, i) >> 15).clamp(0, 65535) as u16);
                 let mut buf = std::mem::take(&mut self.row);
@@ -252,7 +252,7 @@ impl Canvas<'_> {
     }
 }
 
-/// Край трапеции: от (x0, y0) к (x1, y1), y0 < y1 (в своих осях).
+/// A trapezoid edge: from (x0, y0) to (x1, y1), y0 < y1 (in its own axes).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Edge {
     pub(crate) a: P,
@@ -260,13 +260,13 @@ pub(crate) struct Edge {
 }
 
 impl Edge {
-    /// «Почти вертикальный» (§4.2): начало и конец — в одном интервале центров.
+    /// 'Almost vertical' (§4.2): the start and the end are in one interval of centres.
     fn vertical(&self) -> bool {
         (self.a.x + 127) & !255 == (self.b.x + 127) & !255
     }
 
-    /// xl = ⌈X⌉ − 1 (§5 п. 3): наибольшее целое строго меньше пересечения края с
-    /// центральной линией `yc`; у «почти вертикального» X — начало края.
+    /// xl = ⌈X⌉ − 1 (§5 item 3): the largest integer strictly less than the intersection of the
+    /// edge with the centre line `yc`; for an 'almost vertical' one X is the start of the edge.
     pub(crate) fn below(&self, yc: i64) -> i64 {
         if self.vertical() {
             return self.a.x - 1;
@@ -278,33 +278,33 @@ impl Edge {
     }
 }
 
-/// Конец пикселей строки линейной заливки (§5 п. 6 [2026-11-29]): при `ir = il` строка
-/// пуста, при `ir < il` (края пересеклись после округлений) — один пиксель `il` (цветом
-/// c0: у него i − il = 0).
+/// The end of the pixels of a linear fill row (§5 item 6 [2026-11-29]): at `ir = il` the row is
+/// empty, at `ir < il` (the edges crossed after rounding) — one pixel `il` (with the colour c0: for
+/// it i − il = 0).
 fn row_end(il: i64, ir: i64) -> Option<i64> {
     (ir != il).then_some(ir.max(il + 1))
 }
 
-/// Первый пиксель с центром > xl: ⌊(xl − 128)/256⌋ + 1.
+/// The first pixel with the centre > xl: ⌊(xl − 128)/256⌋ + 1.
 pub(crate) fn first_pixel(xl: i64) -> i64 {
     (xl - 128).div_euclid(256) + 1
 }
 
-/// Строки с y_from ≤ 256j + 128 < y_to.
+/// The rows with y_from ≤ 256j + 128 < y_to.
 fn rows(y_from: i64, y_to: i64) -> (i64, i64) {
     let j0 = ceil_div(i128::from(y_from - 128), 256) as i64;
     let j1 = ceil_div(i128::from(y_to - 128), 256) as i64;
     (j0, j1)
 }
 
-/// Цвет края в строке: c_s + ⌊(c_e − c_s)·(yc − ys)/(ye − ys)⌋ (§5 п. 1).
+/// The edge colour in a row: c_s + ⌊(c_e − c_s)·(yc − ys)/(ye − ys)⌋ (§5 item 1).
 fn along(cs: i64, ce: i64, yc: i64, ys: i64, ye: i64) -> i64 {
     let n = i128::from(ce - cs) * i128::from(yc - ys);
     cs + n.div_euclid(i128::from(ye - ys)) as i64
 }
 
-/// Линейная трапеция §5: левый и правый края с цветами концов; строки в
-/// `[y_from, y_to)` и в `R`.
+/// A linear trapezoid of §5: the left and right edges with the colours of the ends; the rows in
+/// `[y_from, y_to)` and in `R`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn trapezoid(
     canvas: &mut Canvas<'_>,
@@ -371,9 +371,9 @@ pub(crate) fn trapezoid(
     }
 }
 
-/// Трапеция «режима клина» (полоса края §4.2, клин §6.7): цвет по строке — от `c0`
-/// при `y_from` к `c1` при `y_to`, по x не меняется. `swap` — оси переставлены: строка
-/// своих осей — столбец устройства.
+/// A 'wedge mode' trapezoid (the edge band §4.2, the wedge §6.7): the colour by row — from `c0` at
+/// `y_from` to `c1` at `y_to`, does not change along x. `swap` — the axes are swapped: a row of its
+/// own axes is a device column.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wedge(
     canvas: &mut Canvas<'_>,
@@ -428,7 +428,7 @@ pub(crate) fn wedge(
     }
 }
 
-/// Сплошная трапеция (`swap` — в переставленных осях): строки `[y_from, y_to)`.
+/// A solid trapezoid (`swap` — in swapped axes): the rows `[y_from, y_to)`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn solid_trapezoid(
     canvas: &mut Canvas<'_>,
@@ -475,8 +475,8 @@ pub(crate) fn solid_trapezoid(
     }
 }
 
-/// Сплошной выпуклый многоугольник правилом центра (§4.2): строка — между крайними
-/// пересечениями рёбер с центральной линией.
+/// A solid convex polygon by the centre rule (§4.2): a row — between the extreme intersections of
+/// the edges with the centre line.
 pub(crate) fn solid_polygon(canvas: &mut Canvas<'_>, pts: &[P], cv: &[u16]) {
     let r = canvas.r;
     let (Some(ymin), Some(ymax)) = (pts.iter().map(|p| p.y).min(), pts.iter().map(|p| p.y).max())
@@ -527,14 +527,15 @@ pub(crate) fn solid_polygon(canvas: &mut Canvas<'_>, pts: &[P], cv: &[u16]) {
     }
 }
 
-/// Сплошной четырёхугольник gs (§19.9 п. 1): вершины `q` по кругу `Q00, Q01, Q11, Q10`,
-/// круг — от первой вершины с наименьшей y. Кусок режется горизонталями по y вершин на
-/// трапеции; рёбра — две цепочки от нижней вершины к верхней (через q1 и через q3), у
-/// невыпуклой цепочки — первое от низа ребро, перекрывающее полосу. Левое и правое
-/// ребро — по одному признаку `orient` (знак произведения у нижней вершины) на весь
-/// кусок: строка, где «левое» правее «правого», пуста. Коллинеарные стороны у нижней
-/// вершины (`orient = 0`) — особые ветки gs не описаны: многоугольником. `clip` — `R` в
-/// fixed, если кусок не помечен «внутри `R`»: трапеции режутся по §20.2.
+/// A solid gs quadrilateral (§19.9 item 1): the vertices `q` in circular order `Q00, Q01, Q11,
+/// Q10`, the cycle — from the first vertex with the smallest y. The piece is cut by horizontals at
+/// the y of the vertices into trapezoids; the edges — two chains from the bottom vertex to the top
+/// one (through q1 and through q3), for a non-convex chain — the first edge from the bottom that
+/// overlaps the band. The left and right edge — by one flag `orient` (the sign of the product at
+/// the bottom vertex) for the whole piece: a row where the 'left' is to the right of the 'right' is
+/// empty. Collinear sides at the bottom vertex (`orient = 0`) — special gs branches are not
+/// described: by a polygon. `clip` — `R` in fixed, if the piece is not marked 'inside `R`': the
+/// trapezoids are cut by §20.2.
 pub(crate) fn solid_quadrangle(
     canvas: &mut Canvas<'_>,
     q: [P; 4],
@@ -542,7 +543,7 @@ pub(crate) fn solid_quadrangle(
     clip: Option<[i64; 4]>,
 ) {
     let [q0, q1, q2, q3] = q;
-    // Первая по кругу вершина с наименьшей y и круг от неё.
+    // The first vertex in circular order with the smallest y and the cycle from it.
     let v = if q0.y <= q1.y && q0.y <= q2.y && q0.y <= q3.y {
         [q0, q1, q2, q3]
     } else if q1.y <= q2.y && q1.y <= q3.y {
@@ -556,8 +557,8 @@ pub(crate) fn solid_quadrangle(
     let turn = i128::from(v1.x - v0.x) * i128::from(v3.y - v0.y)
         - i128::from(v1.y - v0.y) * i128::from(v3.x - v0.x);
     if turn == 0 {
-        // Коллинеарность (§19.9 п. 1): обе стороны у нижней вершины вырождены — ничего;
-        // иначе особые ветки gs на 2 трапеции не описаны — многоугольником.
+        // Collinearity (§19.9 item 1): both sides at the bottom vertex are degenerate — nothing;
+        // otherwise the special gs branches for 2 trapezoids are not described — by a polygon.
         if v1 == v0 && v3 == v0 {
             return;
         }
@@ -565,8 +566,8 @@ pub(crate) fn solid_quadrangle(
         return;
     }
     let e = |a: P, b: P| Edge { a, b };
-    // Верхняя вершина (первая по кругу при равенстве) и две цепочки к ней: через q1
-    // (вперёд по кругу) и через q3 (назад).
+    // The top vertex (the first in circular order on a tie) and the two chains to it: through q1
+    // (forward in circular order) and through q3 (backward).
     let (forward, backward): (Vec<Edge>, Vec<Edge>) = if v1.y >= v2.y && v1.y >= v3.y {
         (vec![e(v0, v1)], vec![e(v0, v3), e(v3, v2), e(v2, v1)])
     } else if v2.y >= v3.y {
@@ -574,7 +575,7 @@ pub(crate) fn solid_quadrangle(
     } else {
         (vec![e(v0, v1), e(v1, v2), e(v2, v3)], vec![e(v0, v3)])
     };
-    // Ребро цепочки на полосе [ya, yb): первое от низа, идущее вверх и перекрывающее её.
+    // The chain edge on the band [ya, yb): the first from the bottom that goes up and overlaps it.
     let active = |chain: &[Edge], ya: i64, yb: i64| -> Option<Edge> {
         chain
             .iter()
@@ -591,7 +592,7 @@ pub(crate) fn solid_quadrangle(
         let (Some(f), Some(b)) = (active(&forward, ya, yb), active(&backward, ya, yb)) else {
             continue;
         };
-        // turn > 0: цепочка через q1 — справа.
+        // turn > 0: the chain through q1 is on the right.
         let (left, right) = if turn > 0 { (b, f) } else { (f, b) };
         match clip {
             Some(frame) => framed_trapezoid(canvas, left, right, ya, yb, frame, cv),
@@ -600,12 +601,12 @@ pub(crate) fn solid_quadrangle(
     }
 }
 
-/// Частное с усечением к нулю (`T` в `research/26` §20.2).
+/// The quotient with truncation toward zero (`T` in `research/26` §20.2).
 fn quot(n: i128, d: i128) -> i64 {
     (n / d) as i64
 }
 
-/// Отвес `x` на `[lo, hi]`.
+/// A vertical at `x` over `[lo, hi]`.
 fn plumb(x: i64, lo: i64, hi: i64) -> Edge {
     Edge {
         a: P::new(x, lo),
@@ -613,13 +614,13 @@ fn plumb(x: i64, lo: i64, hi: i64) -> Edge {
     }
 }
 
-/// Отвесное ребро: оба конца на одной x.
+/// A vertical edge: both ends at one x.
 fn upright(e: &Edge) -> bool {
     e.a.x == e.b.x
 }
 
-/// x точной прямой ребра `e` на высоте `y`, округлённый наружу: у левого ребра — вниз,
-/// у правого — вверх (`research/26` §20.2 п. 3).
+/// The x of the exact line of the edge `e` at the height `y`, rounded outward: for the left edge —
+/// down, for the right one — up (`research/26` §20.2 item 3).
 fn x_at(e: &Edge, y: i64, outward_right: bool) -> i64 {
     let dy = i128::from(e.b.y - e.a.y);
     let n = i128::from(e.a.x) * dy + i128::from(y - e.a.y) * i128::from(e.b.x - e.a.x);
@@ -630,9 +631,9 @@ fn x_at(e: &Edge, y: i64, outward_right: bool) -> i64 {
     }
 }
 
-/// Ребро, привязанное к полосе `[lo, hi]` (§20.2 п. 3): начало ниже `lo` — на прямой
-/// ребра у `lo`, конец выше `hi` — на прямой через новое начало и прежний конец у `hi`;
-/// оба округлены наружу.
+/// An edge snapped to the band `[lo, hi]` (§20.2 item 3): a start below `lo` — on the line of the
+/// edge at `lo`, an end above `hi` — on the line through the new start and the former end at `hi`;
+/// both rounded outward.
 fn bind(e: Edge, lo: i64, hi: i64, outward_right: bool) -> Edge {
     let mut out = e;
     if e.a.y < lo {
@@ -644,16 +645,16 @@ fn bind(e: Edge, lo: i64, hi: i64, outward_right: bool) -> Edge {
     out
 }
 
-/// Зона, где граница строки — вертикаль рамки `wall`, а не ребро `e` (§20.2 п. 5):
-/// полуинтервал `[from, to)` в fixed. `left` — ребро левое.
+/// The zone where the row boundary is the frame vertical `wall`, not the edge `e` (§20.2 item 5):
+/// the half-interval `[from, to)` in fixed. `left` — the edge is the left one.
 fn wall_zone(e: &Edge, wall: i64, lo: i64, hi: i64, left: bool) -> (i64, i64) {
     if upright(e) {
         return (lo, hi);
     }
     let h = i128::from(e.b.y - e.a.y);
     let run = i128::from(e.b.x - e.a.x);
-    // Ребро уходит наружу (левое — влево, правое — вправо): вертикаль служит границей
-    // выше пересечения, иначе — ниже.
+    // The edge goes outward (the left one — left, the right one — right): the vertical serves as
+    // the boundary above the intersection, otherwise — below.
     let outward = if left { run < 0 } else { run > 0 };
     let gap = if left {
         i128::from(if outward { e.a.x - wall } else { e.b.x - wall })
@@ -668,11 +669,11 @@ fn wall_zone(e: &Edge, wall: i64, lo: i64, hi: i64, left: bool) -> (i64, i64) {
     }
 }
 
-/// Сплошная трапеция под рамкой `R` (`frame` — `[x0, y0, x1, y1]` в fixed) по
-/// `research/26` §20.2: `left` и `right` — целые рёбра куска, полоса — `[y_from, y_to)`.
-/// Если ни одно ребро не пересекает вертикали рамки — обычная заливка; иначе рёбра
-/// привязываются к полосе со сдвигом наружу, стык рёбер поднимает край полосы, а у
-/// вертикалей рамки граница строки — сама вертикаль в своей зоне.
+/// A solid trapezoid under the frame `R` (`frame` — `[x0, y0, x1, y1]` in fixed) by `research/26`
+/// §20.2: `left` and `right` — the whole edges of the piece, the band — `[y_from, y_to)`. If no
+/// edge crosses the frame verticals — an ordinary fill; otherwise the edges are snapped to the band
+/// with an outward shift, the junction of the edges raises the band edge, and at the frame
+/// verticals the row boundary is the vertical itself in its zone.
 #[allow(clippy::too_many_arguments)]
 fn framed_trapezoid(
     canvas: &mut Canvas<'_>,
@@ -684,7 +685,7 @@ fn framed_trapezoid(
     cv: &[u16],
 ) {
     let [fx0, fy0, fx1, fy1] = frame;
-    // п. 1: полоса в рамке; рёбра целиком за рамкой.
+    // item 1: the band is in the frame; the edges are entirely beyond the frame.
     let mut lo = y_from.max(fy0);
     let mut hi = y_to.min(fy1);
     if lo >= hi || (left.a.x > fx1 && left.b.x > fx1) || (right.a.x < fx0 && right.b.x < fx0) {
@@ -700,16 +701,16 @@ fn framed_trapezoid(
     } else {
         right
     };
-    // п. 2: решают концы целых рёбер.
+    // item 2: the ends of the whole edges decide.
     let crosses = |e: &Edge| (e.a.x < fx0) != (e.b.x < fx0) || (e.a.x > fx1) != (e.b.x > fx1);
     if !crosses(&l) && !crosses(&r) {
         solid_trapezoid(canvas, false, l, r, lo, hi, cv);
         return;
     }
-    // п. 5: вертикали — по концам до привязки.
+    // item 5: the verticals — by the ends before snapping.
     let wl = fx0.max(l.a.x.min(l.b.x));
     let wr = fx1.min(r.a.x.max(r.b.x));
-    // п. 3: привязка к полосе.
+    // item 3: snapping to the band.
     l = bind(l, lo, hi, false);
     r = bind(r, lo, hi, true);
     if l.a.x < fx0 && l.b.x < fx0 {
@@ -718,7 +719,7 @@ fn framed_trapezoid(
     if r.a.x > fx1 && r.b.x > fx1 {
         r = plumb(fx1, lo, hi);
     }
-    // п. 4: стык внизу, затем вверху (по величинам после низа).
+    // item 4: the junction at the bottom, then at the top (by the values after the bottom).
     if l.a.x > r.a.x {
         if upright(&l) && upright(&r) {
             return;
@@ -755,14 +756,14 @@ fn framed_trapezoid(
             return;
         }
     }
-    // п. 5: зоны вертикалей; у двух рёбер, уходящих влево, левой зоны нет, если правая
-    // кончается ниже её начала.
+    // item 5: the vertical zones; for two edges going left there is no left zone if the right one
+    // ends below its start.
     let mut zl = wall_zone(&l, wl, lo, hi, true);
     let zr = wall_zone(&r, wr, lo, hi, false);
     if l.b.x < l.a.x && r.b.x < r.a.x && zr.1 < zl.0 {
         zl = (hi, hi);
     }
-    // п. 6: строки с центром в полосе и в `R`, граница — по правилу центра.
+    // item 6: the rows with the centre in the band and in `R`, the boundary — by the centre rule.
     let px = canvas.r;
     let yb = lo.max(i64::from(px.y0) * 256);
     let yt = hi.min(i64::from(px.y1) * 256);
@@ -786,8 +787,8 @@ fn framed_trapezoid(
     }
 }
 
-/// Линейный треугольник §5: ориентация, первая — с наименьшей y, разбиение на
-/// трапеции.
+/// A linear triangle of §5: orientation, the first — with the smallest y, the split into
+/// trapezoids.
 pub(crate) fn triangle(canvas: &mut Canvas<'_>, p: [P; 3], c: [&[i64]; 3]) {
     let (mut p0, mut p1, mut p2) = (p[0], p[1], p[2]);
     let (mut c0, mut c1, mut c2) = (c[0], c[1], c[2]);
@@ -797,7 +798,7 @@ pub(crate) fn triangle(canvas: &mut Canvas<'_>, p: [P; 3], c: [&[i64]; 3]) {
         std::mem::swap(&mut p1, &mut p2);
         std::mem::swap(&mut c1, &mut c2);
     }
-    // Первая — вершина с наименьшей y; тройка сдвигается по кругу.
+    // The first — the vertex with the smallest y; the triple is rotated in circular order.
     if p0.y <= p1.y && p0.y <= p2.y {
     } else if p1.y <= p0.y && p1.y <= p2.y {
         (p0, p1, p2) = (p1, p2, p0);
@@ -824,28 +825,29 @@ pub(crate) fn triangle(canvas: &mut Canvas<'_>, p: [P; 3], c: [&[i64]; 3]) {
 mod tests {
     use super::*;
 
-    /// §4.2: строки с центром в [y_from, y_to); столбцы с XL ≤ центр < XR.
+    /// §4.2: the rows with the centre in [y_from, y_to); the columns with XL ≤ centre < XR.
     #[test]
     fn center_rule_rows_and_columns() {
         assert_eq!(rows(39 * 256 + 128, 160 * 256 + 128), (39, 160));
         assert_eq!(rows(40 * 256, 160 * 256), (40, 160));
-        // Центр строки 40 (40·256 + 128) ниже y_from = 40·256 + 129 — строка не входит.
+        // The centre of row 40 (40·256 + 128) is below y_from = 40·256 + 129 — the row is not
+        // included.
         assert_eq!(rows(40 * 256 + 129, 160 * 256 + 129), (41, 161));
-        // Край x = 50 пикселей: первый центр > xl = 50·256 − 1 — пиксель 50 (50,5).
+        // The edge x = 50 pixels: the first centre > xl = 50·256 − 1 — pixel 50 (50.5).
         let edge = Edge {
             a: P::new(50 * 256, 0),
             b: P::new(50 * 256, 256 * 10),
         };
         assert_eq!(first_pixel(edge.below(128)), 50);
-        // Край 50,5: центр 50,5 = XL — входит (XL ≤ центр).
+        // The edge 50.5: the centre 50.5 = XL — included (XL ≤ centre).
         assert_eq!(first_pixel(50 * 256 + 128 - 1), 50);
         assert_eq!(first_pixel(50 * 256 + 128), 51);
     }
 
-    /// §5 п. 6: пересёкшиеся края дают один пиксель `il`, совпавшие — ни одного.
+    /// §5 item 6: crossed edges give one pixel `il`, coinciding ones — none.
     #[test]
     fn crossed_edges_paint_one_pixel() {
-        // Левый край на 10 пикселях, правый — на 9,5: il = 10, ir = 9.
+        // The left edge at 10 pixels, the right one at 9.5: il = 10, ir = 9.
         let left = Edge {
             a: P::new(10 * 256, 0),
             b: P::new(10 * 256, 2560),
@@ -862,7 +864,7 @@ mod tests {
         assert_eq!(row_end(il, il + 3), Some(il + 3));
     }
 
-    /// Закрашенные строки сплошного куска на холсте 20 × 30 (одна плоскость).
+    /// The painted rows of a solid piece on a 20 × 30 canvas (one plane).
     fn painted(quad: bool, q: [P; 4]) -> Vec<(usize, usize)> {
         let mut planes = Target::Band(crate::band::Band::new(
             20,
@@ -923,10 +925,10 @@ mod tests {
         out
     }
 
-    /// §19.9 п. 1: сплошной кусок gs — трапеции между цепочками от нижней вершины, левая и
-    /// правая — по одному знаку у нижней вершины. У перекрученного куска (рёбра 0–1 и
-    /// 3–2 пересекаются) строки, где «левая» цепочка правее «правой», пусты; многоугольник
-    /// «min/max пересечений» их закрашивает. У выпуклого куска оба пути равны.
+    /// §19.9 item 1: a solid gs piece — trapezoids between the chains from the bottom vertex, the
+    /// left and right by one sign at the bottom vertex. For a twisted piece (edges 0–1 and 3–2
+    /// cross) the rows where the 'left' chain is to the right of the 'right' one are empty; the
+    /// 'min/max of intersections' polygon paints them. For a convex piece both paths are equal.
     #[test]
     fn solid_quadrangle_by_chains() {
         let twisted = [
@@ -937,8 +939,7 @@ mod tests {
         ];
         let ours = painted(true, twisted);
         let polygon = painted(false, twisted);
-        // Рёбра пересекаются при y ≈ 2 987 (строка 11,7); строки 12…18 выше — только у
-        // многоугольника.
+        // The edges cross at y ≈ 2 987 (row 11.7); the rows 12…18 above — only for the polygon.
         for y in 12..19 {
             assert!(ours.iter().all(|&(row, _)| row != y), "{ours:?}");
             assert!(polygon.iter().any(|&(row, _)| row == y), "{polygon:?}");
@@ -952,9 +953,9 @@ mod tests {
         assert_eq!(painted(true, convex), painted(false, convex));
     }
 
-    /// §19.9 п. 1: у сплошного четырёхугольника, у которого обе стороны при нижней
-    /// вершине вырождены в точку, ничего не красится (многоугольник по центрам пикселей
-    /// у такого отрезка тоже пуст — правило без следа на пикселях).
+    /// §19.9 item 1: for a solid quadrilateral whose both sides at the bottom vertex degenerate
+    /// into a point nothing is painted (the polygon by pixel centres for such a segment is empty
+    /// too — a rule without a trace on the pixels).
     #[test]
     fn solid_quadrangle_degenerate_sides() {
         let q = [
@@ -967,7 +968,7 @@ mod tests {
         assert_eq!(painted(true, q), painted(false, q));
     }
 
-    /// §5 п. 1: цвет края — деление с округлением вниз.
+    /// §5 item 1: the edge colour — division rounding down.
     #[test]
     fn edge_color_floors() {
         assert_eq!(along(0, 10, 1, 0, 3), 3);

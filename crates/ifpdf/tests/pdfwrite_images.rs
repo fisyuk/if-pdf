@@ -1,6 +1,6 @@
-//! `pdfwrite`: ключи изображений (бриф S1-56, П3): строки таблицы «Ключи gs →
-//! `ImagePlan`» — код и поле плана; тип C по умолчанию, размеры и фильтр выхода против gs
-//! (живой gs — через `gsref`, если манифест сходится), предупреждения, копия без ключей.
+//! `pdfwrite`: image keys (brief S1-56, P3): the rows of the table 'gs keys → `ImagePlan`' — the
+//! code and the plan field; type C by default, the sizes and the output filter against gs (live gs
+//! — via `gsref` if the manifest converges), warnings, a copy without keys.
 
 mod common;
 
@@ -18,13 +18,13 @@ use ifpdf_downsample::{
 
 const GS: &str = gsref::manifest::DEFAULT_GS;
 
-/// Итог запуска в процессе.
+/// The outcome of an in-process run.
 struct Ran {
     code: i32,
     err: String,
 }
 
-/// `gs -q -sDEVICE=pdfwrite <ключи> -o <d>/o.pdf <d>/in.pdf` в процессе.
+/// `gs -q -sDEVICE=pdfwrite <keys> -o <d>/o.pdf <d>/in.pdf` in process.
 fn pdfwrite(d: &Path, keys: &[&str]) -> Ran {
     let mut all: Vec<OsString> = vec!["-q".into(), "-sDEVICE=pdfwrite".into()];
     all.extend(keys.iter().map(OsString::from));
@@ -43,7 +43,7 @@ fn pdfwrite(d: &Path, keys: &[&str]) -> Ran {
     }
 }
 
-/// Живой gs 10.08.0 с теми же ключами; `None` — gs нет или манифест не сходится.
+/// Live gs 10.08.0 with the same keys; `None` — there is no gs or the manifest does not converge.
 fn gs(d: &Path, keys: &[&str]) -> Option<Vec<u8>> {
     gsref::manifest::verify(Path::new(GS)).ok()?;
     let out = d.join("gs.pdf");
@@ -58,7 +58,7 @@ fn gs(d: &Path, keys: &[&str]) -> Option<Vec<u8>> {
     std::fs::read(out).ok()
 }
 
-/// Шум 8 бит (детерминированный LCG); у gs и у нас — `FlateDecode` при `Auto`.
+/// 8-bit noise (a deterministic LCG); in gs and in ours — `FlateDecode` at `Auto`.
 fn noise(n: usize) -> Vec<u8> {
     let mut x: u32 = 0x5156_0056;
     (0..n)
@@ -69,14 +69,14 @@ fn noise(n: usize) -> Vec<u8> {
         .collect()
 }
 
-/// Страница с изображением `w × h` (`/ASCIIHexDecode`, без потерь) в `size` pt.
+/// A page with an image `w × h` (`/ASCIIHexDecode`, lossless) of `size` pt.
 fn image_pdf(space: &str, bits: u32, w: usize, h: usize, size: u32) -> Vec<u8> {
     let n = if space == "/DeviceRGB" { 3 } else { 1 };
     let bytes = (w * n * bits as usize).div_ceil(8) * h;
     data_pdf(space, bits, w, h, size, &noise(bytes))
 }
 
-/// То же с отсчётами `data`.
+/// The same with the samples `data`.
 fn data_pdf(space: &str, bits: u32, w: usize, h: usize, size: u32, data: &[u8]) -> Vec<u8> {
     let hex: String = data.iter().map(|b| format!("{b:02X}")).collect();
     page_pdf(
@@ -94,8 +94,8 @@ fn data_pdf(space: &str, bits: u32, w: usize, h: usize, size: u32, data: &[u8]) 
     )
 }
 
-/// «Фото» RGB 8 бит — вход `photo300` фикстуры `auto.txt` П1
-/// (`ifpdf-image/examples/gs_fixtures.rs`): gs без ключей выбирает `DCTDecode`.
+/// An RGB 8-bit 'photo' — the input `photo300` of the fixture `auto.txt` P1
+/// (`ifpdf-image/examples/gs_fixtures.rs`): gs without keys picks `DCTDecode`.
 fn photo(w: u32, h: u32) -> Vec<u8> {
     let mut x: u32 = 7;
     let mut out = Vec::new();
@@ -111,7 +111,7 @@ fn photo(w: u32, h: u32) -> Vec<u8> {
     out
 }
 
-/// Число после имени `key` в байтах объекта.
+/// The number after the name `key` in the object bytes.
 fn number(raw: &[u8], key: &[u8]) -> Option<u32> {
     let at = raw.windows(key.len()).position(|w| w == key)? + key.len();
     let text: String = raw[at..]
@@ -123,7 +123,7 @@ fn number(raw: &[u8], key: &[u8]) -> Option<u32> {
     text.parse().ok()
 }
 
-/// Изображения выхода: размеры и фильтр (`DCTDecode`, `FlateDecode`, …).
+/// Output images: sizes and filter (`DCTDecode`, `FlateDecode`, …).
 fn images_of(pdf: &[u8]) -> Vec<(u32, u32, String)> {
     let mut out = Vec::new();
     for raw in raws(pdf).values() {
@@ -153,10 +153,10 @@ fn images_of(pdf: &[u8]) -> Vec<(u32, u32, String)> {
     out
 }
 
-/// План по командной строке.
+/// The plan by the command line.
 fn plan_of(line: &str) -> Option<ImagePlan> {
     let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
-    let items = parse::parse(&words, &mut |p| Err(format!("{p}: нет @-файлов"))).expect("разбор");
+    let items = parse::parse(&words, &mut |p| Err(format!("{p}: no @-files"))).expect("parse");
     let switches: Vec<_> = items
         .into_iter()
         .filter_map(|i| match i {
@@ -175,21 +175,22 @@ fn down(target: f64, threshold: f64, kind: Kind) -> Option<Downsample> {
     })
 }
 
-/// Строки таблицы — поле `ImagePlan` (умолчания — набор `/default`, `research/24`
-/// §10.13.4; порог вне [1, 10] — 1,5 у C и 2,0 у G и M, цель меньше 1 — 1, §10.2).
+/// Table rows — an `ImagePlan` field (the defaults are the set `/default`, `research/24`
+/// §10.13.4; a threshold outside [1, 10] — 1.5 for C and 2.0 for G and M, a target below 1 — 1,
+/// §10.2).
 #[test]
 fn rows_fill_plan() {
     assert!(plan_of("").is_none());
     assert!(plan_of("-dDownsampleColorImages=false -dColorImageResolution=72").is_none());
     assert!(plan_of("-dAutoFilterColorImages=false -dColorImageFilter=/FlateEncode").is_none());
     assert!(plan_of("-dPassThroughJPXImages=true -dColorImageDepth=4").is_none());
-    let p = plan_of("-dDownsampleColorImages=true").expect("план");
+    let p = plan_of("-dDownsampleColorImages=true").expect("plan");
     assert_eq!(p.color.downsample, down(150.0, 1.5, Kind::Bicubic));
     assert_eq!(p.gray.downsample, None);
     assert_eq!(p.color.encode, ClassEncode::Auto(DCT));
     assert_eq!(p.color.recompress, Recompress::Off);
     assert_eq!(p.reencode_dct, Reencode::Off);
-    let p = plan_of("-dDownsampleGrayImages=true -dDownsampleMonoImages=true").expect("план");
+    let p = plan_of("-dDownsampleGrayImages=true -dDownsampleMonoImages=true").expect("plan");
     assert_eq!(p.gray.downsample, down(150.0, 1.5, Kind::Subsample));
     assert_eq!(
         p.mono.downsample,
@@ -205,19 +206,19 @@ fn rows_fill_plan() {
          -dGrayImageDownsampleThreshold=11 -dColorImageDownsampleType=/Average \
          -dGrayImageDownsampleType=/Bicubic -dColorImageDepth=4 -dGrayImageDepth=16",
     )
-    .expect("план");
+    .expect("plan");
     assert_eq!(p.color.downsample, down(105.0, 1.5, Kind::Average));
     assert_eq!(p.gray.downsample, down(1.0, 2.0, Kind::Bicubic));
     assert_eq!((p.color.depth, p.gray.depth), (Some(4), None));
     let p =
-        plan_of("-dDownsampleGrayImages=true -dGrayImageDownsampleThreshold=1.7").expect("план");
+        plan_of("-dDownsampleGrayImages=true -dGrayImageDownsampleThreshold=1.7").expect("plan");
     assert_eq!(p.gray.downsample, down(150.0, 1.7, Kind::Subsample));
-    let p = plan_of("-dAutoFilterColorImages=true").expect("план");
+    let p = plan_of("-dAutoFilterColorImages=true").expect("plan");
     assert_eq!(
         (p.color.encode, p.color.recompress),
         (ClassEncode::Auto(DCT), Recompress::Auto)
     );
-    let p = plan_of("-dAutoFilterGrayImages=false").expect("план");
+    let p = plan_of("-dAutoFilterGrayImages=false").expect("plan");
     assert_eq!(
         (p.gray.encode, p.gray.recompress),
         (ClassEncode::Dct(DCT), Recompress::Lossy)
@@ -225,26 +226,26 @@ fn rows_fill_plan() {
     let p = plan_of(
         "-dDownsampleColorImages=true -dAutoFilterColorImages=false -dColorImageFilter=/LZWEncode",
     )
-    .expect("план");
+    .expect("plan");
     assert_eq!(
         (p.color.encode, p.color.recompress),
         (ClassEncode::Flate, Recompress::Off)
     );
-    let p = plan_of("-dDownsampleColorImages=true -dEncodeColorImages=false").expect("план");
+    let p = plan_of("-dDownsampleColorImages=true -dEncodeColorImages=false").expect("plan");
     assert_eq!(p.color.encode, ClassEncode::Plain);
-    let p = plan_of("-dDownsampleMonoImages=true -dMonoImageFilter=/LZWEncode").expect("план");
+    let p = plan_of("-dDownsampleMonoImages=true -dMonoImageFilter=/LZWEncode").expect("plan");
     assert_eq!(p.mono.encode, MonoEncode::Flate);
-    let p = plan_of("-dDownsampleMonoImages=true -dEncodeMonoImages=false").expect("план");
+    let p = plan_of("-dDownsampleMonoImages=true -dEncodeMonoImages=false").expect("plan");
     assert_eq!(p.mono.encode, MonoEncode::Plain);
-    let p = plan_of("-dPassThroughJPEGImages=true").expect("план");
+    let p = plan_of("-dPassThroughJPEGImages=true").expect("plan");
     assert_eq!(p.reencode_dct, Reencode::Masked);
-    let p = plan_of("-dPassThroughJPEGImages=false -dPassThroughJPXImages=false").expect("план");
+    let p = plan_of("-dPassThroughJPEGImages=false -dPassThroughJPXImages=false").expect("plan");
     assert_eq!((p.reencode_dct, p.reencode_jpx), (Reencode::All, true));
-    // Последнее значение сильнее.
+    // The last value is stronger.
     let p = plan_of(
         "-dColorImageResolution=300 -dDownsampleColorImages=true -dColorImageResolution=72",
     )
-    .expect("план");
+    .expect("plan");
     assert_eq!(p.color.downsample, down(72.0, 1.5, Kind::Bicubic));
 }
 
@@ -254,12 +255,12 @@ const DCT: ifpdf_downsample::Dct = ifpdf_downsample::Dct {
     transform: None,
 };
 
-/// Коды строк: отказы — код 1, файла нет; «не применяется» — код 0 и одна строка
+/// Row codes: refusals — code 1, no file; 'not applied' — code 0 and one line
 /// `Warning: switch.ignored`.
 #[test]
 fn row_codes() {
     let d = dir("pdfwrite_images_codes");
-    std::fs::write(d.join("in.pdf"), image_pdf("/DeviceGray", 1, 64, 64, 50)).expect("запись");
+    std::fs::write(d.join("in.pdf"), image_pdf("/DeviceGray", 1, 64, 64, 50)).expect("record");
     for keys in [
         &["-dPDFSETTINGS=/screen"][..],
         &[
@@ -313,13 +314,13 @@ fn row_codes() {
     }
 }
 
-/// Тип C без ключа — Bicubic (`research/24` §10.13.4; М§4): 300×300 в 100 pt (216 ppi),
-/// цель 105 — f = 2,057: Bicubic — 145×145, Subsample было бы 150×150 (§1); цель 72 —
-/// 100×100; размеры и фильтр — как у gs.
+/// Type C without a key — Bicubic (`research/24` §10.13.4; M§4): 300×300 in 100 pt (216 ppi),
+/// target 105 — f = 2.057: Bicubic — 145×145, Subsample would be 150×150 (§1); target 72 — 100×100;
+/// sizes and filter — as in gs.
 #[test]
 fn color_default_kind_is_bicubic() {
     let d = dir("pdfwrite_images_bicubic");
-    std::fs::write(d.join("in.pdf"), image_pdf("/DeviceRGB", 8, 300, 300, 100)).expect("запись");
+    std::fs::write(d.join("in.pdf"), image_pdf("/DeviceRGB", 8, 300, 300, 100)).expect("record");
     let flate = [
         "-dAutoFilterColorImages=false",
         "-dColorImageFilter=/FlateEncode",
@@ -331,7 +332,7 @@ fn color_default_kind_is_bicubic() {
         let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
         let r = pdfwrite(&d, &keys);
         assert_eq!(r.code, 0, "{}", r.err);
-        let ours = images_of(&std::fs::read(d.join("o.pdf")).expect("выход"));
+        let ours = images_of(&std::fs::read(d.join("o.pdf")).expect("output"));
         assert_eq!(ours, [(side, side, "FlateDecode".to_owned())], "{res}");
         if let Some(theirs) = gs(&d, &keys) {
             assert_eq!(images_of(&theirs), ours, "gs, {res}");
@@ -339,8 +340,8 @@ fn color_default_kind_is_bicubic() {
     }
 }
 
-/// Цель без `-d*ImageResolution` — как у gs без `-dPDFSETTINGS` (замер: 150 у цветных и
-/// серых, справка пишет 72; постановление 3 S1-56, п. 3): 600 ppi → размер gs.
+/// A target without `-d*ImageResolution` — as in gs without `-dPDFSETTINGS` (measurement: 150 for
+/// colour and gray, the help says 72; ruling 3 of S1-56, item 3): 600 ppi → the gs size.
 #[test]
 fn default_target_is_gs() {
     let d = dir("pdfwrite_images_default_target");
@@ -353,23 +354,23 @@ fn default_target_is_gs() {
         "-dGrayImageFilter=/FlateEncode",
     ];
     for space in ["/DeviceRGB", "/DeviceGray"] {
-        std::fs::write(d.join("in.pdf"), image_pdf(space, 8, 600, 600, 72)).expect("запись");
+        std::fs::write(d.join("in.pdf"), image_pdf(space, 8, 600, 600, 72)).expect("record");
         let r = pdfwrite(&d, &keys);
         assert_eq!(r.code, 0, "{}", r.err);
-        let ours = images_of(&std::fs::read(d.join("o.pdf")).expect("выход"));
-        assert_ne!(ours[0].0, 600, "{space}: не понижено");
+        let ours = images_of(&std::fs::read(d.join("o.pdf")).expect("output"));
+        assert_ne!(ours[0].0, 600, "{space}: not downsampled");
         if let Some(theirs) = gs(&d, &keys) {
             assert_eq!(images_of(&theirs), ours, "gs, {space}");
         }
     }
 }
 
-/// `-dColorImageFilter=/LZWEncode -dAutoFilterColorImages=false` — `FlateDecode` и одна
-/// строка `Warning: switch.ignored` (строение записи; gs пишет LZW, М§7).
+/// `-dColorImageFilter=/LZWEncode -dAutoFilterColorImages=false` — `FlateDecode` and one
+/// line `Warning: switch.ignored` (write structure; gs writes LZW, M§7).
 #[test]
 fn lzw_written_as_flate() {
     let d = dir("pdfwrite_images_lzw");
-    std::fs::write(d.join("in.pdf"), image_pdf("/DeviceRGB", 8, 300, 300, 100)).expect("запись");
+    std::fs::write(d.join("in.pdf"), image_pdf("/DeviceRGB", 8, 300, 300, 100)).expect("record");
     let r = pdfwrite(
         &d,
         &[
@@ -380,7 +381,7 @@ fn lzw_written_as_flate() {
         ],
     );
     assert_eq!(r.code, 0, "{}", r.err);
-    let ours = images_of(&std::fs::read(d.join("o.pdf")).expect("выход"));
+    let ours = images_of(&std::fs::read(d.join("o.pdf")).expect("output"));
     assert_eq!(ours, [(100, 100, "FlateDecode".to_owned())]);
     let lines: Vec<&str> = r
         .err
@@ -393,8 +394,8 @@ fn lzw_written_as_flate() {
     );
 }
 
-/// Явный `-dAutoFilterColorImages=true` — «фото» без потерь в DCT, как gs (М§7, фикстура
-/// `auto.txt` П1); без ключа — изображение байт в байт (С-3).
+/// An explicit `-dAutoFilterColorImages=true` — a lossless 'photo' into DCT, as gs (M§7, fixture
+/// `auto.txt` P1); without a key — the image byte for byte (S-3).
 #[test]
 fn explicit_autofilter_recompresses_photo() {
     let d = dir("pdfwrite_images_auto");
@@ -403,14 +404,14 @@ fn explicit_autofilter_recompresses_photo() {
         env!("CARGO_MANIFEST_DIR"),
         "/../ifpdf-image/tests/fixtures/downsample/auto.txt"
     ))
-    .expect("фикстура auto.txt");
+    .expect("fixture auto.txt");
     let line = format!("photo300 {} DCTDecode", gsref::hex(&gsref::sha256(&data)));
     assert!(fixture.lines().any(|l| l == line), "{line}");
     let input = data_pdf("/DeviceRGB", 8, 300, 300, 300, &data);
-    std::fs::write(d.join("in.pdf"), &input).expect("запись");
+    std::fs::write(d.join("in.pdf"), &input).expect("record");
     let r = pdfwrite(&d, &["-dAutoFilterColorImages=true"]);
     assert_eq!(r.code, 0, "{}", r.err);
-    let ours = images_of(&std::fs::read(d.join("o.pdf")).expect("выход"));
+    let ours = images_of(&std::fs::read(d.join("o.pdf")).expect("output"));
     assert_eq!(ours, [(300, 300, "DCTDecode".to_owned())]);
     if let Some(theirs) = gs(&d, &["-dAutoFilterColorImages=true"]) {
         assert_eq!(images_of(&theirs), ours, "gs");
@@ -421,10 +422,10 @@ fn explicit_autofilter_recompresses_photo() {
         raws(pdf)
             .into_values()
             .find(|raw| raw.windows(6).any(|w| w == b"/Image"))
-            .expect("изображение")
+            .expect("image")
     };
     assert_eq!(
-        image(&std::fs::read(d.join("o.pdf")).expect("выход")),
+        image(&std::fs::read(d.join("o.pdf")).expect("output")),
         image(&input)
     );
 }

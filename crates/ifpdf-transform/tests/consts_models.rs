@@ -1,7 +1,8 @@
-//! S1-72 П1, «Константы»: записанные числа серого и RGB против независимого счёта lcms —
-//! `tests/data/s172_consts.txt` — выход `docs/tasks/S1-72/method/s172_consts.py` (lcms 2 через
-//! ctypes, плавающая точка, без оптимизации). Значение движка — `quant::unit` записанного
-//! числа; допуск — S1-52 «Принцип» (б): 2/65535 или ΔE00 ≤ 0,1 (Lab через P, Relative).
+//! S1-72 P1, 'Constants': the written gray and RGB numbers against an independent lcms count —
+//! `tests/data/s172_consts.txt` — the output of `docs/tasks/S1-72/method/s172_consts.py` (lcms 2
+//! through ctypes, floating point, no optimization). The engine's value — `quant::unit` of the
+//! written number; the tolerance — S1-52 'Principle' (b): 2/65535 or ΔE00 ≤ 0.1 (Lab through P,
+//! Relative).
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -31,14 +32,14 @@ const WP: &str = "/WhitePoint [0.9642 1 0.8249]";
 
 type Row = (Vec<f64>, Vec<u16>);
 
-/// Режим → строки «вход, значения 16 бит».
+/// Mode → rows 'input, 16-bit values'.
 fn constants() -> BTreeMap<String, Vec<Row>> {
     let mut map: BTreeMap<String, Vec<Row>> = BTreeMap::new();
     for line in include_str!("data/s172_consts.txt").lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         let numbers = |s: &str| -> Vec<f64> {
             s.split(' ')
-                .map(|t| t.parse::<f64>().expect("число"))
+                .map(|t| t.parse::<f64>().expect("number"))
                 .collect()
         };
         let out = numbers(fields[2]).iter().map(|v| *v as u16).collect();
@@ -101,7 +102,7 @@ fn icc(rel: &str, n: u8) -> Vec<u8> {
     .concat()
 }
 
-/// Страница с `/CS0` = `space` (объекты 5… — `rest`) и заливками всех входов.
+/// A page with `/CS0` = `space` (objects 5… — `rest`) and fills of all the inputs.
 fn page(space: &str, set: &str, inputs: &[Vec<f64>], rest: Vec<Vec<u8>>) -> Document {
     let mut content = String::new();
     for input in inputs {
@@ -128,8 +129,8 @@ fn page(space: &str, set: &str, inputs: &[Vec<f64>], rest: Vec<Vec<u8>>) -> Docu
     Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open")
 }
 
-/// Записанные значения: операнды операторов цвета модели (`g`, `rg`, `sc` с n числами);
-/// за каждой заливкой — последний такой оператор перед ней.
+/// The written values: the operands of the model's colour operators (`g`, `rg`, `sc` with n
+/// numbers); for each fill — the last such operator before it.
 fn written(doc: &Document, n: usize) -> Vec<Vec<u16>> {
     let page = doc.page(1).expect("page").expect("page");
     let mut out = Vec::new();
@@ -143,24 +144,22 @@ fn written(doc: &Document, n: usize) -> Vec<Vec<u16>> {
                         .map(|o| match o {
                             Object::Int(i) => unit(*i as f32),
                             Object::Real(v) => unit(v.value() as f32),
-                            other => panic!("операнд {other:?}"),
+                            other => panic!("operand {other:?}"),
                         })
                         .collect(),
                 );
             }
-            b"f" => out.push(last.clone().expect("значение до заливки")),
+            b"f" => out.push(last.clone().expect("value before the fill")),
             _ => {}
         }
     }
     out
 }
 
-/// Перевод всех входов режима `mode` и сравнение с lcms.
+/// Conversion of all the inputs of the mode `mode` and comparison with lcms.
 fn check(mode: &str, space: &str, set: &str, rest: Vec<Vec<u8>>, plan: &Plan) {
     let table = constants();
-    let rows = table
-        .get(mode)
-        .unwrap_or_else(|| panic!("нет режима {mode}"));
+    let rows = table.get(mode).unwrap_or_else(|| panic!("no mode {mode}"));
     compare(mode, rows, space, set, rest, plan);
 }
 
@@ -173,7 +172,7 @@ fn check_cmyk_bpc(mode: &str, plan: &Plan) {
     let table = constants();
     let mut rows = table
         .get(mode)
-        .unwrap_or_else(|| panic!("нет режима {mode}"))
+        .unwrap_or_else(|| panic!("no mode {mode}"))
         .clone();
     let intent = match plan.colors.as_ref().and_then(|t| t.intent) {
         Some(Intent::Perceptual) => Some(ifpdf_icc::Intent::Perceptual),
@@ -233,14 +232,15 @@ fn compare(mode: &str, rows: &[Row], space: &str, set: &str, rest: Vec<Vec<u8>>,
         let de = de00(lab(model, &values), lab(model, want));
         if !close && de > DE_TOLERANCE {
             far.push(format!(
-                "{input:?}: движок {values:?}, lcms {want:?}, ΔE00 {de:.3}"
+                "{input:?}: engine {values:?}, lcms {want:?}, ΔE00 {de:.3}"
             ));
         }
     }
     assert!(far.is_empty(), "{mode}: {far:#?}");
 }
 
-/// Lab D50 значения модели через P (Relative, без BPC): мера расстояния «Принципа» (б).
+/// Lab D50 of the model value through P (Relative, no BPC): the distance measure of 'Principle'
+/// (b).
 fn lab(model: Model, values: &[u16]) -> [f64; 3] {
     let limits = ifpdf_icc::Limits::default();
     let p = ifpdf_icc::Profile::from_bytes(&p(model), &limits).expect("P");
@@ -272,7 +272,7 @@ fn lab(model: Model, values: &[u16]) -> [f64; 3] {
     ]
 }
 
-/// CIEDE2000 (CIE 142-2001; формулы — Sharma, Wu, Dalal 2005), kL = kC = kH = 1.
+/// CIEDE2000 (CIE 142-2001; formulas — Sharma, Wu, Dalal 2005), kL = kC = kH = 1.
 fn de00(x: [f64; 3], y: [f64; 3]) -> f64 {
     let [l1, a1, b1] = x;
     let [l2, a2, b2] = y;
@@ -325,7 +325,7 @@ fn de00(x: [f64; 3], y: [f64; 3]) -> f64 {
         .sqrt()
 }
 
-/// DeviceRGB → серый: намерения 0–3 и BPC.
+/// DeviceRGB → gray: intents 0–3 and BPC.
 #[test]
 fn device_rgb_to_gray() {
     for intent in 0..4 {
@@ -338,8 +338,8 @@ fn device_rgb_to_gray() {
     }
 }
 
-/// DeviceCMYK → серый и → RGB через ICC (`sources.cmyk` → P, выход O), не формулой
-/// §10.4.2.3 (0,419 у `0.1 0.2 0.3 0.4`); CalCMYK — как DeviceCMYK (§8.6.5.1).
+/// DeviceCMYK → gray and → RGB through ICC (`sources.cmyk` → P, output O), not by the formula of
+/// §10.4.2.3 (0.419 for `0.1 0.2 0.3 0.4`); CalCMYK — as DeviceCMYK (§8.6.5.1).
 #[test]
 fn device_cmyk_to_gray_and_rgb() {
     for t in ["g", "r"] {
@@ -357,7 +357,7 @@ fn device_cmyk_to_gray_and_rgb() {
     }
 }
 
-/// ICCBased 1/3/4 ≠ P, `/Default*` (тот же путь — пространство состояния), Lab и Cal.
+/// ICCBased 1/3/4 ≠ P, `/Default*` (the same path — the state's space), Lab and Cal.
 #[test]
 fn icc_lab_cal() {
     let calrgb = format!(
@@ -405,7 +405,8 @@ fn icc_lab_cal() {
         vec![icc(SGREY, 1)],
         &plan("r_sgrey_i1", |_| {}),
     );
-    // `/DefaultGray` при `Rgb` и `/DefaultRGB` при `Gray`: Device-цвет идёт профилем записи.
+    // `/DefaultGray` at `Rgb` and `/DefaultRGB` at `Gray`: a Device colour goes by the entry's
+    // profile.
     let default = |name: &str| format!("[/ICCBased 5 0 R] /{name} [/ICCBased 5 0 R]");
     let mode = "r_g18_i1";
     check(
@@ -425,8 +426,8 @@ fn icc_lab_cal() {
     );
 }
 
-/// `override_embedded` с `sources` модели ≠ P: ICCBased N модели цели берёт `sources`
-/// модели (своя связь), а не слот P.
+/// `override_embedded` with the model's `sources` ≠ P: the ICCBased N of the target model takes the
+/// `sources` of the model (its own link), not the slot P.
 #[test]
 fn override_embedded_source_of_model() {
     check(

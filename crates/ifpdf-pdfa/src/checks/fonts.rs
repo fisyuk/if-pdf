@@ -1,10 +1,9 @@
-//! Font facts of the content pass and the font rules of П3б (S1-60-P3b, brief D1;
-//! `design.md` §2).
+//! Font facts of the content pass and the font rules of P3b (S1-60-P3b, brief D1; `design.md` §2).
 //!
-//! The pass (`content`) gathers, per font object, whether it is shown in a text render
-//! mode other than 3, the set of codes shown and the first place; referenced fonts are the
-//! `Font` entries of the used set (`Tf` names of every stream of the list, Т53). The
-//! judges run after the pass, like `color`.
+//! The pass (`content`) gathers, per font object, whether it is shown in a text render mode other
+//! than 3, the set of codes shown and the first place; referenced fonts are the `Font` entries of
+//! the used set (`Tf` names of every stream of the list, T53). The judges run after the pass, like
+//! `color`.
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -31,7 +30,7 @@ const BYTE_WORDS: usize = 4;
 /// Words of the bit set of two-byte Type0 codes: 65 536 codes.
 const WIDE_WORDS: usize = 1024;
 
-/// Rule tails of П3б of part `number` (rows 11 CID, 28–33, 35 of `requirements.md`).
+/// Rule tails of P3b of part `number` (rows 11 CID, 28–33, 35 of `requirements.md`).
 pub(crate) fn rules(number: u8) -> &'static [&'static str] {
     if number == 1 {
         &[

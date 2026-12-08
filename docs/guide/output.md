@@ -24,8 +24,9 @@ When a run fails, the files it has written are removed.
 
 Raster devices render at `-r<dpi>`. The CMYK devices also take a fractional resolution
 and one value per axis (`-r100.5`, `-r150x300`); the RGB and gray devices take one whole
-number for both axes. Without `-r` the devices render at 72 dpi, and `inkcov` and
-`ink_cov` at 75 dpi. The raster covers the MediaBox,
+number for both axes. Without `-r` the devices render at 72 dpi, `inkcov` and
+`ink_cov` at 75 dpi, and `tiffscaled32`, `tiffscaled24`, `tiffscaled8`, `tiffscaled` and
+`tiffscaled4` at 600 dpi, as in gs. The raster covers the MediaBox,
 or the box chosen with `-dUseCropBox`, `-dUseTrimBox`, `-dUseBleedBox` or `-dUseArtBox`.
 
 ## CMYK devices
@@ -82,7 +83,8 @@ ifpdf -q -sDEVICE=tiff32nc -r72 -sCompression=lzw -o cmyk%d.tif input.pdf
 
 - The file of `tiff32nc` with `-dDownScaleFactor` applied (see Downscaling below):
   compression, profile, resolution and names as on `tiff32nc`. Without the switch, or
-  with `-dDownScaleFactor=1`, it writes the same bytes as `tiff32nc`.
+  with `-dDownScaleFactor=1`, it writes the same bytes as `tiff32nc` at the same `-r`.
+- Without `-r` it renders at 600 dpi, as gs; `tiff32nc` renders at 72.
 
 ```sh
 # page 1 rendered at 144 dpi and reduced to 72 dpi
@@ -145,6 +147,25 @@ ifpdf -q -sDEVICE=psdcmyk -r72 -o page%d.psd input.pdf
 - Without a number in the output name, the JPEG files of all pages follow each other in
   one file or on standard output.
 
+### `tiffsep1`
+
+- One bilevel TIFF per plate, named as the `tiffsep` plates, and no composite file. Each
+  plate is the `tiffsep` plate of the page, process and spot, put through the default
+  screen of its ink (see 1-bit output below). 0 is ink (Photometric 1).
+- `-sCompression` takes `none`, `lzw`, `pack`, `g3` and `g4`; the default is `g4`.
+- The file carries no profile. `-dDownScaleFactor` has no effect: the plates are written
+  at the full resolution, as in gs. A fractional resolution is taken as on `tiffsep`.
+
+### `tiffscaled4`
+
+- One 1-bit CMYK TIFF per page: the `tiff32nc` composite of the page put through the
+  error diffusion (see 1-bit output below), 1 is ink. Spot colours are drawn through
+  their alternate colour space.
+- `-sCompression` takes `none` (the default), `lzw` and `pack`; CCITT `g3` and `g4` are
+  refused, because TIFF 6.0 defines them for bilevel images only.
+- The file carries the output profile, as on `tiff32nc`. More than one page needs a
+  number in the output name.
+
 ### `inkcov` and `ink_cov`
 
 - Text: one line per page with four numbers for cyan, magenta, yellow and black, each
@@ -163,12 +184,18 @@ ifpdf -q -sDEVICE=inkcov -o coverage.txt input.pdf
 
 ### Downscaling
 
-`-dDownScaleFactor=N` on `tiffsep`, `tiffscaled32`, `psdcmyk` and `psdcmyk16` renders
-the page at the resolution of `-r` and reduces each block of N × N pixels to one pixel.
+`-dDownScaleFactor=N` on `tiffsep`, `tiffscaled32`, `psdcmyk` and `psdcmyk16`, and on
+the RGB and gray devices `tiffscaled24` and `tiffscaled8`, renders the page at the
+resolution of `-r` and reduces each block of N × N pixels to one pixel. The error
+diffusion devices `tiffscaled`, `pngmonod` and `tiffscaled4` take the same N, but sum
+the block instead (see 1-bit output below).
 
 - Each ink of the output pixel is the sum of the ink over the block, plus half of N²
   rounded down, divided by N² and rounded down; 8 and 16 bits alike. Pixels on the right
   and bottom edges that do not fill a block are dropped.
+- On `tiffscaled24` and `tiffscaled8` the same rule takes each channel as the file stores
+  it (255 is white), after the page is drawn in the device colour space or, with
+  `-difPDFProof`, after the print proof.
 - Spot plates are reduced the same way, and the composite is built from the reduced
   plates.
 - N is a whole number from 1 to 8 written as one (`2`, not `2.0`), and the resolution
@@ -181,8 +208,9 @@ the page at the resolution of `-r` and reduces each block of N × N pixels to on
 - With N = 1 the files are the same as without the switch.
 - On `jpegcmyk` only N = 1 is taken; 2 to 8 stop with `switch.unsupported`, because gs
   reduces the page there otherwise than on `tiffscaled32`, in a way not yet measured.
-- On `tiff32nc`, `tiff64nc`, `pamcmyk32`, `inkcov` and `ink_cov` the switch has no
-  effect at any value, as in gs.
+- On `tiff32nc`, `tiff64nc`, `pamcmyk32`, `inkcov`, `ink_cov`, `tiffsep1`, `pbmraw` and
+  `pngmono` the switch has no effect at any value, as in gs. The other RGB and gray devices refuse it with
+  `switch.unsupported`.
 
 ## RGB and gray devices
 
@@ -241,6 +269,18 @@ writes LZW. The file carries the device profile (sRGB by default) and records it
 resolution in dpi. More
 than one page needs a number in the output name.
 
+### `tiffscaled24`
+
+- The file of `tiff24nc` with `-dDownScaleFactor` applied (see Downscaling above):
+  samples, compression, profile, the print proof and the page rule as on `tiff24nc`. The
+  file records the resolution divided by N, to 1/1000. Without the switch, or with
+  `-dDownScaleFactor=1`, it writes the bytes of `tiff24nc` at the same `-r`.
+
+```sh
+# page 1 rendered at 144 dpi and reduced to 72 dpi
+ifpdf -q -sDEVICE=tiffscaled24 -r144 -dDownScaleFactor=2 -o rgb%d.tif input.pdf
+```
+
 ### `pnggray`
 
 PNG with one 8-bit gray channel and an `iCCP` chunk with the gray profile, named
@@ -257,6 +297,59 @@ TIFF with one 8-bit gray channel where 255 is white. Compression is as on `tiff2
 The file carries the device profile (sGrey by default) and records its resolution in
 dpi. More than one
 page needs a number in the output name.
+
+### `tiffscaled8`
+
+The file of `tiffgray` with `-dDownScaleFactor` applied, as `tiffscaled24` is the file of
+`tiff24nc`.
+
+### `pbmraw`
+
+PBM (P4) with 1 = black: the `tiffgray` image of the page, with or without
+`-difPDFProof`, put through the default gray screen (see 1-bit output below). Without a
+number in the output name the images of all pages follow each other in one file.
+`-dDownScaleFactor`, `-dTextAlphaBits` and `-dGraphicsAlphaBits` have no effect, as in gs.
+
+```sh
+# every page as a screened 1-bit image at 150 dpi, one after another in one file
+ifpdf -q -sDEVICE=pbmraw -r150 -o pages.pbm input.pdf
+```
+
+### `pngmono`
+
+The pixels of `pbmraw` as a 1-bit gray PNG (0 is black), with the profile chunks of
+`pnggray`. Pages are written as on `pnggray`.
+
+### `pngmonod`
+
+As `pngmono`, with the error diffusion instead of the screen; it takes
+`-dDownScaleFactor` and `-dMinFeatureSize`, and anti-aliasing as `tiffgray`.
+
+### `tiffscaled`
+
+A bilevel TIFF (0 is black, Photometric 1) of the error diffusion of the `tiffgray`
+image, with the profile of `tiffgray`. `-sCompression` takes `none` (the default), `lzw`,
+`pack`, `g3` and `g4`; `-dDownScaleFactor` and `-dMinFeatureSize` as on `pngmonod`.
+
+## 1-bit output
+
+ISO 32000-2 leaves the halftone and the transfer function to the output device and fixes
+their order: colour conversion, then transfer, then halftone (10.5, 10.6). The 1-bit
+devices take the 8-bit image of their family after every colour step and follow gs's
+default device choices:
+
+- Screen (`pbmraw`, `pngmono`, `tiffsep1`): below 150 dpi a 16 × 16 dispersed dither;
+  from 150 dpi a dot screen at 45°, on `tiffsep1` cyan 75°, magenta 15°, yellow 90°, black
+  and spot 45°; one 45° screen from 800 dpi. From 150 to 799 dpi the default transfer
+  lightens the tones once. A fractional resolution builds the screen from the exact value.
+- Error diffusion (`tiffscaled`, `pngmonod`, `tiffscaled4`): serpentine rows, the error
+  in whole numbers truncated toward zero, weights 7, 3, 5 and 1 sixteenths; with
+  `-dDownScaleFactor=N` each output pixel diffuses the sum of its N × N block.
+  `-dMinFeatureSize` takes 0 to 4: 2, 3 and 4 keep lone pixels in 2 × 2 groups, 0 and 1
+  leave the diffusion plain; other values stop with `switch.value`. On `tiffscaled4` the
+  four inks of a row are diffused in the order C, M, Y, K, the error carried from one to
+  the next.
+- `/HT` halftones of the file are not used (10.6.5.1 lets a processor ignore them).
 
 ## PDF output
 
@@ -290,6 +383,25 @@ page needs a number in the output name.
 ```sh
 # copy the pages of input.pdf into a new file
 ifpdf -q -sDEVICE=pdfwrite -o copy.pdf input.pdf
+```
+
+## Text output
+
+### `txtwrite`
+
+- The text of the selected pages, with the Unicode of each glyph from the font's
+  `/ToUnicode`, its glyph name or its CJK collection, in that order (ISO 32000-2, 9.10.2).
+- `-dTextFormat` chooses the form, 3 by default: 0 and 1 are XML with the position of every
+  string and character (1 groups them into blocks and lines), 2 is plain text in UTF-16LE
+  with a byte order mark, 3 is plain text in UTF-8, and 4 is XML with the text matrices.
+  Plain text places each string on a line and column of a character grid of the page.
+- Positions are pixels at the resolution of the run, from the top left of the page.
+- `-o` with a name writes all pages into one file; a number in the name, such as `%d`,
+  gives each page its own file; `-o -` writes to standard output (use `-q` with it).
+
+```sh
+# the text of every page as UTF-8 plain text
+ifpdf -q -sDEVICE=txtwrite -o text.txt input.pdf
 ```
 
 ## No output

@@ -1,24 +1,24 @@
-//! П5а, К8: PNG `ifpdf -difPDFProof` по команде стороны `preview` стенда `gsref`
-//! побайтно равен превью API с теми же параметрами (бриф S1-47, П5а, Р3, Р8). Сравнение — с
-//! API в том же запуске.
+//! P5a, K8: the PNG of `ifpdf -difPDFProof` by the command of the `preview` side of the `gsref`
+//! stand is byte-equal to the API preview with the same parameters (brief S1-47, P5a, R3, R8). The
+//! comparison is with the API in the same run.
 //!
-//! The same parameters include black point compensation: the CLI is the gs compatibility mode
-//! and its proof path keeps `render.bpc = true`, while the engine default and so
-//! `preview_file` have it off (DECISIONS 2026-12-03; coordinator ruling 2026-12-07 on S1-50
-//! Ц5б–Ц12). `k8_synthetic` compares with `preview_file` where black point compensation does
-//! not show; on page 3 with print annotations (a DeviceRGB appearance through an ICC link at
-//! Relative) it compares with `ifpdf_preview::preview` at `render.bpc = true` ([`api_bpc`], the
-//! `preview_file` parameters copied in this test) and asserts that `preview_file` differs.
-//! `corpus_k8` compares every page with [`api_bpc`], so it relies on those copied parameters:
-//! telling a page with an ICC link apart takes a render.
+//! The same parameters include black point compensation: the CLI is the gs compatibility mode and
+//! its proof path keeps `render.bpc = true`, while the engine default and so `preview_file` have it
+//! off (DECISIONS 2026-12-03; coordinator ruling 2026-12-07 on S1-50 Ts5b–Ts12). `k8_synthetic`
+//! compares with `preview_file` where black point compensation does not show; on page 3 with print
+//! annotations (a DeviceRGB appearance through an ICC link at Relative) it compares with
+//! `ifpdf_preview::preview` at `render.bpc = true` ([`api_bpc`], the `preview_file` parameters
+//! copied in this test) and asserts that `preview_file` differs. `corpus_k8` compares every page
+//! with [`api_bpc`], so it relies on those copied parameters: telling a page with an ICC link apart
+//! takes a render.
 //!
-//! - `k8_synthetic` (CI): сетка страниц × dpi × бокс × аннотации × сглаживание, все пары
-//!   значений (`PAIRS`), полное произведение — `k8_synthetic_full` (`#[ignore]`); `pngalpha`,
-//!   `png16malpha` — та же команда с их устройством и прозрачным фоном;
-//! - `corpus_k8` (`#[ignore]`, release): стр. 1 каждого PDF корпуса `PDFE_S147_CORPUS`
-//!   (по умолчанию `corpus-private/web` основной копии), 72 dpi, `media`, `print`, `aa` 1 и
-//!   4; ворота — 0 побайтных расхождений среди страниц, которые дали обе стороны, вне
-//!   страниц, открытых с починкой (`Warning: pdf.repair_*`).
+//! - `k8_synthetic` (CI): a grid of pages × dpi × box × annotations × antialiasing, all pairs of
+//!   values (`PAIRS`), the full product — `k8_synthetic_full` (`#[ignore]`); `pngalpha`,
+//!   `png16malpha` — the same command with their device and a transparent background;
+//! - `corpus_k8` (`#[ignore]`, release): page 1 of every PDF of the corpus `PDFE_S147_CORPUS`
+//!   (by default `corpus-private/web` of the main copy), 72 dpi, `media`, `print`, `aa` 1 and
+//!   4; the gate — 0 byte divergences among the pages that both sides gave, outside the
+//!   pages opened with repair (`Warning: pdf.repair_*`).
 //!
 //! Catches: a CLI option mapped to the wrong `preview_file` parameter, alone or with another;
 //! axes: page, dpi, box, annotations, antialiasing — the option mapping, device — the
@@ -64,7 +64,7 @@ fn without_srgb(png: &[u8]) -> Option<Vec<u8>> {
     (found == want).then_some(out)
 }
 
-/// Ресурсы, которые берёт CLI без `-dNumRenderingThreads`.
+/// The resources that the CLI takes without `-dNumRenderingThreads`.
 fn resources() -> Resources {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     Resources::for_machine(cores, ifpdf_host::physical_memory()).0
@@ -137,13 +137,13 @@ fn api_bpc(
     proof.png(file.dpi).map_err(|e| e.0)
 }
 
-/// Итог вызова движка: PNG или код ошибки (последняя строка stderr), и stderr.
+/// The result of an engine call: a PNG or an error code (the last stderr line), and stderr.
 struct Called {
     png: Result<Vec<u8>, String>,
     stderr: String,
 }
 
-/// Вызов командой стороны; `device` — замена `-sDEVICE=png16m` (та же команда иначе).
+/// A call by the side command; `device` replaces `-sDEVICE=png16m` (the same command otherwise).
 fn call(input: &Path, page: u32, r: &Recipe, at: &Path, device: Option<&str>) -> Called {
     let _ = std::fs::remove_dir_all(at);
     std::fs::create_dir_all(at).unwrap();
@@ -183,8 +183,8 @@ fn call(input: &Path, page: u32, r: &Recipe, at: &Path, device: Option<&str>) ->
     Called { png, stderr }
 }
 
-/// Пять страниц: CMYK-заливка; плашка с наложением; аннотация с видом; разные Media, Crop,
-/// Trim; наклонная кромка.
+/// Five pages: a CMYK fill; a spot ink with overprint; an annotation with an appearance; different
+/// Media, Crop, Trim; a slanted edge.
 fn grid_pdf() -> Vec<u8> {
     let page = |content: u32, extra: &str| {
         format!(
@@ -315,14 +315,14 @@ fn k8_on(grid: &[(u32, u32, PageBox, Annots, u8)]) {
                 let png = got.png.unwrap_or_else(|e| panic!("{e}: {}", got.stderr));
                 assert!(
                     without_srgb(&png) == Some(default(page, &r, true)),
-                    "{device}: стр. {page}, aa {aa}"
+                    "{device}: page {page}, aa {aa}"
                 );
             }
         }
     }
 }
 
-/// К8 на синтетике по [`PAIRS`] (CI).
+/// K8 on the synthetics by [`PAIRS`] (CI).
 #[test]
 fn k8_synthetic() {
     let full = full_grid();
@@ -346,15 +346,15 @@ fn k8_synthetic() {
     k8_on(&PAIRS);
 }
 
-/// К8 на синтетике: полное произведение сетки, 120 строк (`#[ignore]`).
+/// K8 on the synthetics: the full product of the grid, 120 rows (`#[ignore]`).
 #[test]
 #[ignore]
 fn k8_synthetic_full() {
     k8_on(&full_grid());
 }
 
-/// Корень корпуса: `PDFE_S147_CORPUS`, иначе `corpus-private/web` основной копии —
-/// родитель `git rev-parse --path-format=absolute --git-common-dir`.
+/// The corpus root: `PDFE_S147_CORPUS`, else `corpus-private/web` of the main copy —
+/// the parent of `git rev-parse --path-format=absolute --git-common-dir`.
 fn corpus_root() -> PathBuf {
     if let Some(root) = std::env::var_os("PDFE_S147_CORPUS") {
         return PathBuf::from(root);
@@ -390,16 +390,16 @@ fn pdfs(root: &Path, out: &mut Vec<PathBuf>) {
 struct Tally {
     pages: usize,
     equal: usize,
-    /// Расхождения на страницах, открытых с починкой (вне ворот).
+    /// Divergences on pages opened with repair (outside the gate).
     repaired_diff: Vec<String>,
     repaired: usize,
-    /// Расхождения — ворота.
+    /// Divergences — the gate.
     diff: Vec<String>,
-    /// (код API, код CLI) → число.
+    /// (API code, CLI code) → count.
     refused: BTreeMap<(String, String), usize>,
 }
 
-/// К8 на корпусе (отчёт, ворота): `cargo test --release -p ifpdf --test proof_k8
+/// K8 on the corpus (report, gate): `cargo test --release -p ifpdf --test proof_k8
 /// -- --ignored corpus_k8 --nocapture`.
 #[test]
 #[ignore]
@@ -407,7 +407,7 @@ fn corpus_k8() {
     let root = corpus_root();
     let mut files = Vec::new();
     pdfs(&root, &mut files);
-    assert!(!files.is_empty(), "нет PDF в {}", root.display());
+    assert!(!files.is_empty(), "no PDF in {}", root.display());
     let resources = resources();
     let tmp = dir("p5a_k8_corpus");
     let next = AtomicUsize::new(0);
@@ -451,24 +451,24 @@ fn corpus_k8() {
         }
     });
     let t = tally.into_inner().unwrap();
-    println!("К8, корпус {}: файлов {}", root.display(), files.len());
+    println!("K8, corpus {}: files {}", root.display(), files.len());
     println!(
-        "страниц (файл × aa) {}, равных {}, с починкой {}, расхождений вне ворот (починка) {}, расхождений {}",
+        "pages (file × aa) {}, equal {}, with repair {}, divergences outside the gate (repair) {}, divergences {}",
         t.pages,
         t.equal,
         t.repaired,
         t.repaired_diff.len(),
         t.diff.len()
     );
-    println!("| код API | код CLI | число |\n|---|---|---|");
+    println!("| API code | CLI code | count |\n|---|---|---|");
     for ((a, c), n) in &t.refused {
         println!("| {a} | {c} | {n} |");
     }
     for name in &t.repaired_diff {
-        println!("починка, расхождение: {name}");
+        println!("repair, divergence: {name}");
     }
     for name in &t.diff {
-        println!("РАСХОЖДЕНИЕ: {name}");
+        println!("DIVERGENCE: {name}");
     }
-    assert!(t.diff.is_empty(), "расхождений: {}", t.diff.len());
+    assert!(t.diff.is_empty(), "divergences: {}", t.diff.len());
 }

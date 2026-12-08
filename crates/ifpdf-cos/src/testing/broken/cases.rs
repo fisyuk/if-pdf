@@ -1,8 +1,8 @@
-//! Случаи `measurements.md` S1-61 по именам: §1 (`cases` скрипта), §5 (`review_cases`) и
-//! поток без `endstream` при читаемой таблице (`trunc_table_cases`). Перенос
-//! `docs/tasks/S1-61/method/s161_probe.py` по байтам; сжатые данные (`xs_*`, `objstm_*`,
-//! `flate_badsum`, `cut_eof_flate_mid`) — по распакованному содержимому: zlib скрипта и
-//! `testing::zlib` сжимают по-разному.
+//! The cases of `measurements.md` of S1-61 by name: §1 (`cases` of the script), §5 (`review_cases`)
+//! and a stream without `endstream` with a readable table (`trunc_table_cases`). A byte-for-byte
+//! port of `docs/tasks/S1-61/method/s161_probe.py`; the compressed data (`xs_*`, `objstm_*`,
+//! `flate_badsum`, `cut_eof_flate_mid`) by the decoded content: the zlib of the script and
+//! `testing::zlib` compress differently.
 use std::collections::BTreeMap;
 
 use super::{
@@ -12,7 +12,7 @@ use super::{
 };
 use crate::testing::zlib;
 
-/// Случай: имя `measurements.md` и байты.
+/// A case: the name of `measurements.md` and the bytes.
 pub type Case = (&'static str, Vec<u8>);
 
 const HEAD: &[u8] = super::HEAD;
@@ -63,7 +63,7 @@ fn shifted(objs: Vec<Obj>) -> Vec<u8> {
     .build()
 }
 
-/// Поток без `endstream`: словарь с верным `/Length`, `stream` и данные.
+/// A stream without `endstream`: a dictionary with a correct `/Length`, `stream` and the data.
 fn open_stream(data: &[u8]) -> Vec<u8> {
     cat(&[
         format!("<< /Length {} >>\nstream\n", data.len()).as_bytes(),
@@ -71,12 +71,12 @@ fn open_stream(data: &[u8]) -> Vec<u8> {
     ])
 }
 
-/// Число `value` байтами.
+/// The number `value` as bytes.
 fn num(value: usize) -> Vec<u8> {
     value.to_string().into_bytes()
 }
 
-/// zlib без сжатия (`zlib.compress(data, 0)`): один блок stored и adler32.
+/// zlib without compression (`zlib.compress(data, 0)`): one stored block and adler32.
 fn stored(data: &[u8]) -> Vec<u8> {
     let len = u16::try_from(data.len()).unwrap_or(u16::MAX);
     let (mut a, mut b) = (1u32, 0u32);
@@ -93,7 +93,7 @@ fn stored(data: &[u8]) -> Vec<u8> {
     ])
 }
 
-/// Обновление (`incremental` скрипта): объект 6 → K, новая секция с `/Prev`.
+/// An update (`incremental` of the script): object 6 → K, a new section with `/Prev`.
 fn incremental(
     base: &[u8],
     prev: Option<usize>,
@@ -121,7 +121,7 @@ fn incremental(
     cat(&[base, &update])
 }
 
-/// 50 000 и 200 000 объектов без xref и трейлера (`big_noxref` скрипта).
+/// 50 000 and 200 000 objects without xref and trailer (`big_noxref` of the script).
 pub fn big_noxref(n: usize) -> Vec<u8> {
     let mut objs = base();
     objs.extend((0..n).map(|i| {
@@ -134,13 +134,13 @@ pub fn big_noxref(n: usize) -> Vec<u8> {
     cat(&[&body(&objs).0, b"%%EOF\n"])
 }
 
-/// `n` тел `6 0 obj` подряд без xref (`many_dup` скрипта).
+/// `n` bodies `6 0 obj` in a row without xref (`many_dup` of the script).
 pub fn many_dup(n: usize) -> Vec<u8> {
     let filler = cat(&[b"6 0 obj\n", &stream(C2, b"", None), b"\nendobj\n"]);
     cat(&[&body(&base()).0, &filler.repeat(n), b"%%EOF\n"])
 }
 
-/// Случай перестройки, перенесённый раньше (`rebuild_cases`).
+/// A rebuild case ported earlier (`rebuild_cases`).
 fn rebuilt(name: &str) -> Vec<u8> {
     rebuild_cases()
         .into_iter()
@@ -149,7 +149,7 @@ fn rebuilt(name: &str) -> Vec<u8> {
         .unwrap_or_default()
 }
 
-/// §1 без случаев `rebuild_cases` и без объёмных (`big_noxref`, `many_dup`).
+/// §1 without the cases `rebuild_cases` and without the bulky ones (`big_noxref`, `many_dup`).
 #[allow(clippy::too_many_lines)]
 pub fn section1() -> Vec<Case> {
     let objs = base();
@@ -487,8 +487,8 @@ pub fn section1() -> Vec<Case> {
     ]
 }
 
-/// Устройство с двумя трейлерами (`two_trailer_layout` скрипта): первый — `/Root 1`,
-/// последний — `<< /Size 12 >>`; `extra` — второй каталог 8 прямыми телами.
+/// A layout with two trailers (`two_trailer_layout` of the script): the first is `/Root 1`, the
+/// last is `<< /Size 12 >>`; `extra` is a second catalog 8 in direct bodies.
 fn two_trailer_layout(extra: &[Obj], shift: usize, lin: bool) -> Vec<u8> {
     let mut pre = HEAD.to_vec();
     let o7 = pre.len();
@@ -547,8 +547,8 @@ fn two_trailer_layout(extra: &[Obj], shift: usize, lin: bool) -> Vec<u8> {
     ])
 }
 
-/// `lin_section_first` скрипта: в начале пустая секция `0 1` с трейлером `/Root 1 … /Prev`,
-/// в конце основная таблица (`+shift`) и трейлер с `/Root` или без.
+/// `lin_section_first` of the script: at the start an empty section `0 1` with the trailer `/Root 1
+/// … /Prev`, at the end the main table (`+shift`) and a trailer with `/Root` or without.
 fn lin_section_first(shift: usize, last_has_root: bool) -> Vec<u8> {
     let mut data = cat(&[
         HEAD,
@@ -579,7 +579,7 @@ fn lin_section_first(shift: usize, last_has_root: bool) -> Vec<u8> {
     ])
 }
 
-/// §5 без случаев `rebuild_cases`.
+/// §5 without the cases `rebuild_cases`.
 #[allow(clippy::too_many_lines)]
 pub fn section5() -> Vec<Case> {
     let objs = base();
@@ -604,7 +604,7 @@ pub fn section5() -> Vec<Case> {
         &stream(CK, b"", None),
         b"\nendobj\n\x02\x03",
     ]);
-    // Каталог 8 после потока 7 с данными `data` и `/Length` (или верным), обрезан.
+    // Catalog 8 after stream 7 with the data `data` and `/Length` (or a correct one), truncated.
     let after7 = |data: &[u8], length: Option<&[u8]>| {
         cut_after_last_obj(&plain(with(
             &seven(stream(data, b"", length)),
@@ -874,12 +874,13 @@ pub fn section5() -> Vec<Case> {
     ]
 }
 
-/// Команда K 10 × 10 в промежутке за телом 5 (`GAPK` скрипта).
+/// The command K 10 × 10 in the gap after body 5 (`GAPK` of the script).
 pub const GAPK: &[u8] = b"0 0 0 1 k 0 0 10 10 re f\n";
 
-/// Поток без `endstream` при читаемой таблице (`trunc_table_cases` скрипта): расположение
-/// (`mid` — за телом 5 поток 6, `last` — оно последнее перед xref, `midns` — за ним только
-/// словари), `/Length` (нет, `10`, верен) и есть ли `endobj`; в промежутке — `GAPK`.
+/// A stream without `endstream` with a readable table (`trunc_table_cases` of the script): the
+/// position (`mid` — stream 6 after body 5, `last` — it is the last before xref, `midns` — only
+/// dictionaries after it), `/Length` (none, `10`, correct) and whether there is `endobj`; in the
+/// gap — `GAPK`.
 pub fn trunc_table() -> Vec<Case> {
     const NAMES: [&str; 18] = [
         "tt_mid_endobj_nolen",
@@ -932,12 +933,12 @@ pub fn trunc_table() -> Vec<Case> {
     out
 }
 
-/// Все случаи по имени: `rebuild_cases`, §1, §5 и `tt_*`; без объёмных.
+/// All cases by name: `rebuild_cases`, §1, §5 and `tt_*`; without the bulky ones.
 pub fn all() -> Vec<Case> {
     [rebuild_cases(), section1(), section5(), trunc_table()].concat()
 }
 
-/// Дописывание: живое тело `num` — `value` с `endobj`, секция с `/Prev` на `base`.
+/// Appending: the live body `num` — `value` with `endobj`, a section with `/Prev` to `base`.
 fn update(base: &[u8], num: u32, value: &[u8]) -> Vec<u8> {
     let x0 = rfind(base, b"\nxref\n").map_or(0, |at| at + 1);
     let mut update = cat(&[format!("{num} 0 obj\n").as_bytes(), value, b"\nendobj\n"]);
@@ -957,7 +958,8 @@ fn update(base: &[u8], num: u32, value: &[u8]) -> Vec<u8> {
     cat(&[base, &update])
 }
 
-/// Случаи записи П2 (S1-61, бриф П2, шаг 4, и ревью диффа П2); в [`all`] не входят.
+/// The write cases of P2 (S1-61, brief P2, step 4, and the diff review of P2); they are not part of
+/// [`all`].
 pub fn save_p2() -> Vec<Case> {
     let objs = base();
     let catalog = |objs: &[Obj], extra: &str| {
@@ -987,13 +989,13 @@ pub fn save_p2() -> Vec<Case> {
         }
         .build()
     };
-    // Словарь линеаризации первым телом (ревью диффа П2, п. 2).
+    // The linearization dictionary as the first body (diff review of P2, item 2).
     let lin = || {
         let dict = b"<< /Linearized 1 /L 0 /H [0 0] /O 3 /E 0 /N 2 /T 0 >>".to_vec();
         [vec![(7, 0, dict)], objs.clone()].concat()
     };
     vec![
-        // Ревью диффа П2, п. 1: мёртвое 5 без `endobj`, живое 5 дописывания — чистое.
+        // Diff review of P2, item 1: a dead 5 without `endobj`, a live 5 of the append — clean.
         (
             "dead5_noendobj",
             update(&no_endobj(5, objs.clone()), 5, &stream(C1, b"", None)),
@@ -1059,5 +1061,5 @@ pub fn save_p2() -> Vec<Case> {
     ]
 }
 
-/// Страница третьего каталога — голубой 80 × 80 (для сверки красок).
+/// The page of the third catalog — cyan 80 × 80 (for comparing inks).
 pub const THIRD: &[u8] = CC;

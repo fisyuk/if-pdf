@@ -1,18 +1,18 @@
-//! Проход рисований (бриф S1-56, П2, шаг 2; Т1, Т14, Т15).
+//! Drawings pass (brief S1-56, P2, step 2; T1, T14, T15).
 //!
-//! `Interpreter::run` по всем страницам с печатными аннотациями; у каждого изображения —
-//! матрицы его рисований (a, b, c, d с `UserUnit`), из них — наименьшее разрешение для
-//! любых размеров (`Painted::ppi`: у маски — свои W, H на рисованиях родителя, Т5).
-//! Рисования под выключенным `BDC /OC` (`visible = false`) учитываются. Скрытый `Do`
-//! (XObject с выключенным `/OC` интерпретатор не исполняет): у изображения — матрица
-//! `Do` (объект — по последнему `Lookup` категории `XObject`), у формы — всё, что в ней
-//! (с вложенными формами, узорами, глифами, встроенными), в «скрытый слой»; так же —
-//! аннотация с выключенным `/OC`. Страница, чей прогон вернул `Err`, — всё из её
-//! ресурсов, потоков и видов аннотаций в «неполный прогон».
+//! `Interpreter::run` over all pages with printed annotations; for each image — the matrices of its
+//! drawings (a, b, c, d with `UserUnit`), from them — the smallest resolution for any dimensions
+//! (`Painted::ppi`: a mask has its own W, H on the drawings of the parent, T5). Drawings under a
+//! switched-off `BDC /OC` (`visible = false`) are counted. A hidden `Do` (an XObject with `/OC` off
+//! is not executed by the interpreter): for an image — the matrix of `Do` (the object — by the last
+//! `Lookup` of the category `XObject`), for a form — everything in it (with nested forms, patterns,
+//! glyphs, inline images), into the 'hidden layer'; likewise an annotation with `/OC` off. A page
+//! whose run returned `Err` — everything from its resources, streams and annotation appearances
+//! into the 'incomplete run'.
 //!
-//! Порядок событий интерпретатора у `Do` (перепись, «Посадка 2, шаг 0»): у формы
-//! `Operator` `Do` приходит до `enter`, между ними возможны `Lookup`; у изображения
-//! `Paint` — до `Operator` `Do`. `Do` формы без следующего `enter` — не исполнен.
+//! The order of interpreter events at `Do` (census, 'Part 2, step 0'): for a form the `Operator`
+//! `Do` comes before `enter`, `Lookup`s are possible between them; for an image `Paint` comes
+//! before the `Operator` `Do`. The `Do` of a form without a following `enter` — not executed.
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 use ifpdf_content::{
@@ -24,14 +24,14 @@ use ifpdf_model::{Body, Category, Document, ObjId, Object};
 
 use crate::{Error, Limits, Target, codes};
 
-/// Рисования одного изображения.
+/// Drawings of one image.
 pub(crate) struct Painted {
-    /// Событие первого рисования; `None` — только скрытый `Do`.
+    /// The event of the first drawing; `None` — only a hidden `Do`.
     pub image: Option<Image>,
-    /// Встроенное: span `BI … EI` первого рисования и номер страницы (с 1), если поток —
-    /// часть `/Contents` (перечитывание после записи, Т10).
+    /// An inline image: the span `BI … EI` of the first drawing and the page number (from 1) if the
+    /// stream is part of `/Contents` (re-reading after writing, T10).
     pub inline: Option<(Span, Option<usize>)>,
-    /// Матрицы рисований (a, b, c, d, умноженные на `UserUnit`), без повторов.
+    /// Matrices of drawings (a, b, c, d multiplied by `UserUnit`), without repeats.
     pub matrices: Vec<[f64; 4]>,
     known: HashSet<[u64; 4]>,
 }
@@ -53,9 +53,9 @@ impl Painted {
         }
     }
 
-    /// Наименьшее разрешение изображения `width × height` по рисованиям `matrices` (Т1,
-    /// Т2: ppi рисования — как у gs, `resample::ppi`); рисования без площади (ppi 0)
-    /// не считаются; `None` — нет ни одного рисования с площадью.
+    /// The smallest resolution of an image `width × height` over the drawings `matrices` (T1, T2:
+    /// the drawing ppi — as in gs, `resample::ppi`); drawings without area (ppi 0) are not counted;
+    /// `None` — no drawing with area.
     pub fn ppi(matrices: &[[f64; 4]], width: u32, height: u32) -> Option<f64> {
         matrices
             .iter()
@@ -65,19 +65,19 @@ impl Painted {
     }
 }
 
-/// Итог прохода.
+/// Result of the pass.
 pub(crate) struct Scan {
     pub painted: BTreeMap<Target, Painted>,
-    /// В форме или аннотации с выключенным `/OC` (Т1).
+    /// In a form or an annotation with `/OC` off (T1).
     pub hidden: BTreeSet<ObjId>,
-    /// Объекты страниц с неполным прогоном: ресурсы, потоки, виды аннотаций (Т1).
+    /// Objects of pages with an incomplete run: resources, streams, annotation appearances (T1).
     pub incomplete: BTreeSet<ObjId>,
-    /// Страница не открылась: неполон весь документ.
+    /// The page did not open: the whole document is incomplete.
     pub all_incomplete: bool,
 }
 
 impl Scan {
-    /// Причина оставить изображение по проходу (Т1).
+    /// The reason to keep an image by the pass (T1).
     pub fn kept(&self, target: &Target) -> Option<crate::Reason> {
         let id = match target {
             Target::Object(id) => *id,
@@ -95,13 +95,13 @@ impl Scan {
 
 struct Pass {
     unit: f64,
-    /// Номер страницы прогона (с 1).
+    /// Page number of the run (from 1).
     page: usize,
     painted: BTreeMap<Target, Painted>,
-    /// Последний найденный XObject и было ли после него рисование.
+    /// The last XObject found and whether a drawing followed it.
     pending: Option<ObjId>,
     executed: bool,
-    /// Форма, чей `Do` пришёл: исполнена, если следующее событие — вход в неё.
+    /// A form whose `Do` arrived: executed if the next event is entering it.
     form_check: Option<(ObjId, bool)>,
     hidden_forms: BTreeSet<ObjId>,
 }
@@ -118,7 +118,8 @@ impl Pass {
 
 impl Sink for Pass {
     fn lookup(&mut self, l: &Lookup<'_>) {
-        // Поиски между `Do` формы и входом в неё (группа, ресурсы) решения не меняют.
+        // Lookups between the `Do` of a form and the entry into it (group, resources) do not change
+        // the decision.
         if l.category == Category::XObject {
             self.pending = l.found.and_then(|(v, _)| v.id());
             self.executed = false;
@@ -152,16 +153,17 @@ impl Sink for Pass {
         if self.executed {
             return Flow::Continue;
         }
-        // `Do` без рисования: XObject не исполнен (выключенный `/OC`) или форма, вход в
-        // которую придёт следующим событием.
+        // A `Do` without drawing: an XObject not executed (`/OC` off) or a form whose entry comes
+        // as the next event.
         if op.visible {
-            // Видимый `Do` без рисования — форма (вход следом или нулевой `BBox`).
+            // A visible `Do` without drawing is a form (entry follows or a zero `BBox`).
             self.form_check = Some((id, true));
             return Flow::Continue;
         }
         let unit = self.unit;
         let ctm = op.state.ctm.exact;
-        // Тип XObject решает словарь: изображение — матрица `Do`, форма — «скрытый слой».
+        // The XObject type is decided by the dictionary: an image — the matrix of `Do`, a form —
+        // the 'hidden layer'.
         self.form_check = Some((id, false));
         self.painted
             .entry(Target::Object(id))
@@ -228,8 +230,8 @@ fn resolve(doc: &Document, o: &Object) -> Option<Object> {
     }
 }
 
-/// Объекты, достижимые от `roots` по ссылкам значений (словари потоков — тоже), кроме
-/// ключей `/Parent` и `/P`: ресурсы с вложенными формами, узорами, шрифтами Type 3.
+/// Objects reachable from `roots` by value references (stream dictionaries too), except the keys
+/// `/Parent` and `/P`: resources with nested forms, patterns, Type 3 fonts.
 fn closure(
     doc: &Document,
     roots: Vec<Object>,
@@ -270,7 +272,7 @@ fn closure(
     Ok(())
 }
 
-/// Проход по всем страницам.
+/// A pass over all pages.
 pub(crate) fn scan(doc: &Document, limits: &Limits) -> Result<Scan, Error> {
     let mut out = Scan {
         painted: BTreeMap::new(),
@@ -343,7 +345,7 @@ pub(crate) fn scan(doc: &Document, limits: &Limits) -> Result<Scan, Error> {
             closure(doc, roots, limits.reachable, &mut out.incomplete)?;
         }
     }
-    // Скрытый `Do`: формы — в «скрытый слой», изображения остаются с матрицей `Do`.
+    // A hidden `Do`: forms go to the 'hidden layer', images stay with the matrix of `Do`.
     let mut forms = BTreeSet::new();
     for id in std::mem::take(&mut pass.hidden_forms) {
         if stream_subtype(doc, id).as_deref() == Some(b"Image") {

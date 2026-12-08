@@ -1,11 +1,11 @@
-//! A2 брифа S1-32: `Page::read` не разбирает держателя записи заново. Держатель прямой
-//! страницы и унаследованного прямого `/Resources` закреплён при открытии одним `Arc` из
-//! памяти сборки. Счёт — разборы `File::get` при `cache_items: 0`; ожидаемые числа —
-//! расчётом в комментариях.
+//! A2 of brief S1-32: `Page::read` does not parse the entry's holder anew. The holder of a direct
+//! page and of an inherited direct `/Resources` is pinned at open by one `Arc` from the build
+//! memory. The count is the `File::get` parses at `cache_items: 0`; the expected numbers are by
+//! calculation in the comments.
 use ifpdf_cos::testing::{Builder, Row};
 use ifpdf_model::{Bytes, Document, Limits, Name, ObjId, Object, Page, Put};
 
-/// Файл из тел (номер, тело); каталог — объект 1.
+/// A file from bodies (number, body); the catalog is object 1.
 fn file(bodies: &[(u32, String)]) -> Vec<u8> {
     let mut builder = Builder::new("1.7");
     let mut rows = vec![(0, Row::Free(65535))];
@@ -46,12 +46,12 @@ fn open(pdf: &[u8], cache_items: usize) -> Document {
     Document::open(Bytes::from(pdf.to_vec()), &limits).unwrap()
 }
 
-/// Разборов `File::get` с открытия файла.
+/// The `File::get` parses since the file was opened.
 fn parses(doc: &Document) -> usize {
     doc.store().file().map_or(0, |file| file.parse_count())
 }
 
-/// `doc.page` всех страниц: разборов за них.
+/// `doc.page` of all pages: the parses for them.
 fn read_all(doc: &Document) -> usize {
     let before = parses(doc);
     for number in 1..=doc.page_count() {
@@ -60,7 +60,7 @@ fn read_all(doc: &Document) -> usize {
     parses(doc) - before
 }
 
-/// Значения страницы, которые даёт `Page::read`.
+/// The page values that `Page::read` gives.
 fn summary(page: &Page<'_>) -> String {
     format!(
         "{:?} {:?} {} {} {:?} {:?} {:?} {:?} {:?}",
@@ -76,7 +76,7 @@ fn summary(page: &Page<'_>) -> String {
     )
 }
 
-/// Значения всех страниц с кешем по умолчанию и без кеша равны.
+/// The values of all pages with the default cache and without a cache are equal.
 fn same_with_and_without_cache(pdf: &[u8]) {
     let cached = open(pdf, Limits::default().cache_items);
     let uncached = open(pdf, 0);
@@ -84,11 +84,11 @@ fn same_with_and_without_cache(pdf: &[u8]) {
     for number in 1..=cached.page_count() {
         let a = cached.page(number).unwrap().unwrap();
         let b = uncached.page(number).unwrap().unwrap();
-        assert_eq!(summary(&a), summary(&b), "страница {number}");
+        assert_eq!(summary(&a), summary(&b), "page {number}");
     }
 }
 
-/// Плоское дерево: K косвенных страниц, `/Resources << >>` прямо у `/Pages`.
+/// A flat tree: K indirect pages, a direct `/Resources << >>` at `/Pages`.
 fn flat(k: u32, resources: &str) -> Vec<u8> {
     let mut bodies = vec![
         (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
@@ -109,8 +109,8 @@ fn flat(k: u32, resources: &str) -> Vec<u8> {
     file(&bodies)
 }
 
-/// Плоское дерево, K = 2 000: за `doc.page` всех страниц разборов ровно K — объекты
-/// страниц; узел с унаследованным прямым `/Resources` закреплён (без этого — 2K).
+/// A flat tree, K = 2,000: for `doc.page` of all pages there are exactly K parses — the page
+/// objects; the node with an inherited direct `/Resources` is pinned (without this — 2K).
 #[test]
 fn flat_tree_parses_only_page_objects() {
     const K: u32 = 2_000;
@@ -124,9 +124,9 @@ fn flat_tree_parses_only_page_objects() {
     same_with_and_without_cache(&pdf);
 }
 
-/// Прямые страницы: K = 2 000 прямых словарей в `/Kids` корня со своими прямыми
-/// `/MediaBox` и `/Resources`, ссылок нет, кроме `/Contents` (`Page::read` его не
-/// читает). Держатель — корень, закреплён: разборов за `doc.page` всех страниц 0.
+/// Direct pages: K = 2,000 direct dictionaries in the root's `/Kids` with their own direct
+/// `/MediaBox` and `/Resources`, no references except `/Contents` (`Page::read` does not read it).
+/// The holder is the root, pinned: parses for `doc.page` of all pages 0.
 #[test]
 fn direct_pages_parse_nothing() {
     const K: usize = 2_000;
@@ -149,8 +149,8 @@ fn direct_pages_parse_nothing() {
     same_with_and_without_cache(&pdf);
 }
 
-/// Общий `/Kids`: N узлов, у каждого `/Kids 6 0 R`, в объекте 6 — одна прямая
-/// страница с `/Junk [J]`.
+/// A shared `/Kids`: N nodes, each with `/Kids 6 0 R`, object 6 has one direct page with `/Junk
+/// [J]`.
 fn shared_kids(n: u32) -> Vec<u8> {
     let mut bodies = vec![
         (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
@@ -175,9 +175,9 @@ fn shared_kids(n: u32) -> Vec<u8> {
     file(&bodies)
 }
 
-/// Общий `/Kids`, N = 50: объект 6 сборка разбирает один раз — разборов открытия
-/// 1 (каталог) + 1 (корень) + N узлов + 1 = N + 3 = 53, а не 2N + 2 = 102; за
-/// `doc.page` всех страниц — 0. Страницы равны.
+/// A shared `/Kids`, N = 50: the build parses object 6 once — the open parses 1 (catalog) + 1
+/// (root) + N nodes + 1 = N + 3 = 53, not 2N + 2 = 102; for `doc.page` of all pages — 0. The pages
+/// are equal.
 #[test]
 fn shared_kids_array_is_parsed_once() {
     const N: u32 = 50;
@@ -194,7 +194,7 @@ fn shared_kids_array_is_parsed_once() {
     same_with_and_without_cache(&pdf);
 }
 
-/// Правка ключа `key` словаря `dict`.
+/// An edit of the key `key` of the dictionary `dict`.
 fn set(dict: &mut ifpdf_model::Dict, key: &str, value: Object) {
     dict.insert(Name::new(key), value);
 }
@@ -214,15 +214,14 @@ fn ext_gstate() -> Object {
     Object::Dict(resources)
 }
 
-/// Правка документа вне транзакции, затем `doc.page`: страница видит новое значение
-/// закреплённого держателя — правка задевает вид открытия, и он пересобирается. Боксы
-/// приходят из записи вида (`Record.attrs`), поэтому у прямых страниц проверяется и
-/// `/Resources` самой страницы — его `Page::read` читает через закреплённый держатель
-/// (ревью диффа S1-32, Ж1).
+/// A document edit outside a transaction, then `doc.page`: the page sees the new value of the
+/// pinned holder — the edit touches the open view, and it is rebuilt. The boxes come from the view
+/// entry (`Record.attrs`), so for direct pages the page's own `/Resources` is also checked —
+/// `Page::read` reads it through the pinned holder (diff review of S1-32, Zh1).
 #[test]
 fn pages_see_edits_of_pinned_holders() {
     for cache in [Limits::default().cache_items, 0] {
-        // `/Resources` узла.
+        // The node's `/Resources`.
         let mut doc = open(&flat(3, "<< >>"), cache);
         doc.edit(id(2), |put| {
             if let Put::Object(Object::Dict(dict)) = put {
@@ -236,7 +235,7 @@ fn pages_see_edits_of_pinned_holders() {
             assert!(page.resources().dict().contains_key(b"ExtGState"));
         }
 
-        // Словарь прямой страницы внутри `/Kids` узла.
+        // The dictionary of a direct page inside the node's `/Kids`.
         let kids =
             ["<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1 1] /Resources << >> >>"; 2].join(" ");
         let mut doc = open(
@@ -267,7 +266,7 @@ fn pages_see_edits_of_pinned_holders() {
         assert!(first.resources().dict().contains_key(b"ExtGState"));
         assert!(second.resources().dict().is_empty());
 
-        // Объект 6 — общий `/Kids` N узлов.
+        // Object 6 is the shared `/Kids` of N nodes.
         const N: u32 = 5;
         let mut doc = open(&shared_kids(N), cache);
         doc.edit(id(6), |put| {

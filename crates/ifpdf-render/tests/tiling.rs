@@ -1,10 +1,11 @@
-//! A3 S1-49, посадка 3: узоры-плитки против gs (бриф S1-49, посадка 3, «Проверки A3»). Хеши —
-//! `tests/tiling.tsv` (стенд `tests/r11/harness.rs`). Сцены — как замеры шага 0
-//! (`docs/tasks/S1-49/method/s149_tile.py`, `measurements.md` §6, §8, «Посадка 3, шаг 0»).
+//! A3 S1-49, landing 3: tiling patterns against gs (brief S1-49, landing 3, 'Checks A3'). The
+//! hashes are in `tests/tiling.tsv` (the stand `tests/r11/harness.rs`). The scenes are as the
+//! measurements of step 0 (`docs/tasks/S1-49/method/s149_tile.py`, `measurements.md` §6, §8,
+//! 'Landing 3, step 0').
 //!
 //! Catches: a tiling-pattern raster of the own render ≠ gs (cell, period, phase, cell colour);
-//! axes: 72/300/600 dpi — the tiling period reads the scale (`src/tiling.rs`); `psdcmyk16` —
-//! 16-bit samples (S1-81-P6).
+//! axes: 72/300/600 dpi — the tiling period reads the scale (`src/tiling.rs`); `psdcmyk16` — 16-bit
+//! samples (S1-81-P6).
 
 mod common;
 #[path = "r11/harness.rs"]
@@ -14,7 +15,7 @@ use harness::{Case, Expect, case};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/tiling.tsv");
 const HINT: &str =
-    "пересчёт: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test tiling";
+    "recompute: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test tiling";
 const TITLE: &str = "узоры-плитки S1-49";
 
 const C: &str = "1 0 0 0 k ";
@@ -23,7 +24,7 @@ const K: &str = "0 0 0 1 k ";
 
 // ---------------------------------------------------------------- PDF
 
-/// Страница `w` × `h` pt: объекты 4… — `extra` (ссылки `N 0 R`), содержимое — последним.
+/// A page `w` × `h` pt: objects 4… are `extra` (references `N 0 R`), the content is last.
 fn pdf(content: &str, res: &str, extra: &[Vec<u8>], (w, h): (u32, u32)) -> Vec<u8> {
     let mut objs: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -60,7 +61,7 @@ fn pdf(content: &str, res: &str, extra: &[Vec<u8>], (w, h): (u32, u32)) -> Vec<u
     out
 }
 
-/// Узор-плитка.
+/// A tiling pattern.
 #[derive(Clone)]
 struct Pat {
     cell: String,
@@ -121,8 +122,8 @@ impl Pat {
     }
 }
 
-/// Заливка области `area` узором `p` (объект 4, имя `/P`) на странице 200 × 100 pt; до неё —
-/// `before`.
+/// Fill of the area `area` with the pattern `p` (object 4, name `/P`) on a 200 × 100 pt page;
+/// before it, `before`.
 fn tiled(p: &Pat, before: &str, area: &str) -> Vec<u8> {
     pdf(
         &format!("{before}/Pattern cs /P scn {area}"),
@@ -136,7 +137,7 @@ fn fill(p: &Pat) -> Vec<u8> {
     tiled(p, "", "0 0 200 100 re f")
 }
 
-// ---------------------------------------------------------------- сцены
+// ---------------------------------------------------------------- scenes
 
 fn at(name: &str, pdf: Vec<u8>, dpis: &[u32]) -> Vec<Case> {
     dpis.iter()
@@ -144,7 +145,8 @@ fn at(name: &str, pdf: Vec<u8>, dpis: &[u32]) -> Vec<Case> {
         .collect()
 }
 
-/// Осевые сцены в пределах табл. 75 (бриф, «Проверки A3», п. 1): «совпал» побайтно.
+/// Axis-aligned scenes within the limits of table 75 (brief, 'Checks A3', item 1): 'matched' byte
+/// for byte.
 fn axial() -> Vec<Case> {
     let mut out = Vec::new();
     let sq3 = format!("{C}0 0 3 3 re f");
@@ -162,7 +164,7 @@ fn axial() -> Vec<Case> {
         let flip = frac.clone().matrix("1 0 0 -1 0.37 0.61");
         out.extend(at(&format!("flipy_tt{tt}"), fill(&flip), &[72, 300]));
     }
-    // Перекрытие (`BBox` 30, шаг 20) — порядок правила 4; промежутки (`BBox` 10, шаг 20, фон K).
+    // Overlap (`BBox` 30, step 20): the order of rule 4; gaps (`BBox` 10, step 20, background K).
     let ovl = pat(&format!("{C}0 0 30 30 re f {M}22 0 6 30 re f")).bbox("0 0 30 30");
     out.extend(at("ovl_tt2", fill(&ovl.clone().tt(2)), &[72, 300]));
     let gap = pat(&format!("{C}0 0 10 10 re f")).bbox("0 0 10 10");
@@ -171,7 +173,7 @@ fn axial() -> Vec<Case> {
         tiled(&gap, &format!("{K}0 0 200 100 re f "), "10 10 180 80 re f"),
         &[72],
     ));
-    // Шаг меньше пикселя у TT 1 и TT 2 (§6.3).
+    // A step smaller than a pixel at TT 1 and TT 2 (§6.3).
     let fine = pat(&format!("{C}0 0 0.2 0.2 re f"))
         .bbox("0 0 0.5 0.5")
         .step("0.5", "0.5");
@@ -180,7 +182,7 @@ fn axial() -> Vec<Case> {
     out
 }
 
-/// Обтравка, обводка, бесцветный узор, вложенный узор.
+/// Clip, stroke, uncoloured pattern, nested pattern.
 fn kinds() -> Vec<Case> {
     let mut out = Vec::new();
     let p = pat(&format!("{C}0 0 10 10 re f {M}10 10 10 10 re f"));
@@ -237,7 +239,8 @@ fn kinds() -> Vec<Case> {
         ),
         &[72],
     ));
-    // Узор в ячейке узора: внешний — шаг 40, внутри — квадраты внутреннего с шагом 7.
+    // A pattern in a pattern cell: the outer one has step 40, inside it the squares of the inner
+    // one with step 7.
     let inner = pat(&format!("{M}0 0 3 3 re f"))
         .bbox("0 0 7 7")
         .step("7", "7");
@@ -259,14 +262,14 @@ fn kinds() -> Vec<Case> {
     out
 }
 
-/// Текст `Tr` 0, 2, 4, 6 и трафарет узором-плиткой (бриф S1-49, посадка 3, правило 1:
-/// область — то, что закрасила бы обычная заливка).
+/// Text `Tr` 0, 2, 4, 6 and a stencil with a tiling pattern (brief S1-49, landing 3, rule 1: the
+/// area is what an ordinary fill would paint).
 fn text_and_stencil() -> Vec<Case> {
     let mut out = Vec::new();
     let p = pat(&format!("{C}0 0 10 10 re f {M}10 10 10 10 re f"));
     let font = "/F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
-    // Обводка текста — при 300 dpi: при 72 обводка 2–3 pt чёрным уже «по стандарту» у
-    // обводчика (тонкие линии, `/SA`; не от узора).
+    // A text stroke at 300 dpi: at 72, a 2–3 pt stroke in black is already 'by the standard' at the
+    // stroker (thin lines, `/SA`; not from the pattern).
     let text = |name: &str, body: &str, dpis: &[u32]| {
         at(
             name,
@@ -300,7 +303,7 @@ fn text_and_stencil() -> Vec<Case> {
          0 1 1 0 k 0 50 200 50 re f",
         &[300],
     ));
-    // Трафарет 8 × 8 (шахматка по 1 бит) во всю страницу почти.
+    // An 8 × 8 stencil (a checkerboard of 1 bit each) across almost the whole page.
     let mask = common::stream(
         "/Type /XObject /Subtype /Image /Width 8 /Height 8 /ImageMask true \
          /BitsPerComponent 1",
@@ -330,10 +333,10 @@ fn text_and_stencil() -> Vec<Case> {
     out
 }
 
-/// Изображение в ячейке — по правилу накопителя паттерна (`Context::Pattern`: подгонка к
-/// сетке всех сторон ортогонального изображения; замер В3 — `docs/tasks/S1-49/method/s149_img.py`,
-/// `measurements.md`, «Посадка 3», шаг 5): 1 × 1 и 2 × 2, TT 1 в режиме постоянного шага с
-/// масштабом и TT 2 с дробной фазой.
+/// An image in the cell follows the rule of the pattern accumulator (`Context::Pattern`: fitting of
+/// all sides of an orthogonal image to the grid; measurement V3:
+/// `docs/tasks/S1-49/method/s149_img.py`, `measurements.md`, 'Landing 3', step 5): 1 × 1 and 2 × 2,
+/// TT 1 in the constant-step mode with scale and TT 2 with a fractional phase.
 fn images() -> Vec<Case> {
     let mut out = Vec::new();
     let thin = common::stream(
@@ -360,8 +363,8 @@ fn images() -> Vec<Case> {
          /BitsPerComponent 8",
         &[0, 255, 128, 64],
     );
-    // `BBox` 19,2 при шаге 19,3: режим постоянного шага с масштабом и при 72, и при 300 dpi
-    // (|b − |s|| = 0,1 и 0,42 px).
+    // `BBox` 19.2 with step 19.3: the constant-step mode with scale at both 72 and 300 dpi (|b −
+    // |s|| = 0.1 and 0.42 px).
     let img = pat("q 15 0 0 15 2 2 cm /Im Do Q")
         .bbox("0 0 19.2 19.2")
         .step("19.3", "19.3")
@@ -393,9 +396,9 @@ fn images() -> Vec<Case> {
     out
 }
 
-/// Поворот `/Matrix` на 90° (xx = yy = 0 на устройстве: оси узора меняются местами) и
-/// бесцветный узор с базой, заменённой `/DefaultGray` γ 2,2 (М3; шаг 0, п. 5,
-/// `pt2_gray_default`: у gs C220 M200 Y170 K237).
+/// A `/Matrix` rotation by 90° (xx = yy = 0 on the device: the pattern axes swap) and an uncoloured
+/// pattern with a base replaced by `/DefaultGray` γ 2.2 (M3; step 0, item 5, `pt2_gray_default`: gs
+/// gives C220 M200 Y170 K237).
 fn turns() -> Vec<Case> {
     let mut out = Vec::new();
     let sq3 = format!("{C}0 0 3 3 re f");
@@ -428,9 +431,9 @@ fn turns() -> Vec<Case> {
     out
 }
 
-/// Под компоновщиком (бриф S1-49, посадка 3, правило 2), где gs = стандарту (шаг 0, п. 4 и
-/// «Где gs = стандарт»): одна неявная группа на область. Прозрачность страницы — от
-/// `ca`/`CA` рисования узором или от соседнего объекта с `ca 0.5` (`side`).
+/// Under the compositor (brief S1-49, landing 3, rule 2), where gs = the standard (step 0, item 4
+/// and 'Where gs = the standard'): one implicit group per area. The page transparency comes from
+/// `ca`/`CA` of the painting with the pattern or from a neighbouring object with `ca 0.5` (`side`).
 fn composed() -> Vec<Case> {
     let mut out = Vec::new();
     let side = format!("q /H gs {K}150 0 50 20 re f Q ");
@@ -446,14 +449,14 @@ fn composed() -> Vec<Case> {
             (200, 100),
         )
     };
-    // Плитки без перекрытия, `ca 0.5`: C128 везде (`two_nov`).
+    // Tiles without overlap, `ca 0.5`: C128 everywhere (`two_nov`).
     let seam = pat(&format!("{C}0 0 20 20 re f {M}5 5 10 10 re f"));
     out.extend(at(
         "cmp_nov_ca",
         page(&seam, "/S gs /Pattern cs /P scn 0 0 200 100 re f", "", &[]),
         &[72, 300],
     ));
-    // Перекрытие под маской состояния: одна группа (C127 у gs во всех классах).
+    // Overlap under a state mask: one group (C127 in gs in all classes).
     let ovl = pat(&format!("{C}0 0 30 20 re f")).bbox("0 0 30 20");
     let mask = common::stream(
         "/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Group << /S /Transparency /CS \
@@ -470,7 +473,7 @@ fn composed() -> Vec<Case> {
         ),
         &[72],
     ));
-    // Перекрытие, `ca` 1 у заливки, прозрачность страницы от соседа: плитки по порядку.
+    // Overlap, `ca` 1 for the fill, the page transparency from a neighbour: the tiles in order.
     out.extend(at(
         "cmp_ovl_opaque",
         page(
@@ -481,8 +484,8 @@ fn composed() -> Vec<Case> {
         ),
         &[72],
     ));
-    // Multiply внутри ячейки (ресурсы узора — класс C, `ca` 1): неизолированная группа
-    // видит фон (`mul_cell`: C255 M255).
+    // Multiply inside the cell (the pattern resources are class C, `ca` 1): the non-isolated group
+    // sees the background (`mul_cell`: C255 M255).
     let mul =
         pat(&format!("/U gs {C}0 0 10 10 re f")).res("/ExtGState << /U << /BM /Multiply >> >>");
     out.extend(at(
@@ -495,7 +498,7 @@ fn composed() -> Vec<Case> {
         ),
         &[72],
     ));
-    // `ca 0.5` внутри ячейки (класс B), у заливки `ca` 1 (`ovl_cell`).
+    // `ca 0.5` inside the cell (class B), `ca` 1 for the fill (`ovl_cell`).
     let cell_ca = pat(&format!("/U gs {C}0 0 30 20 re f"))
         .bbox("0 0 30 20")
         .res("/ExtGState << /U << /ca 0.5 >> >>");
@@ -504,7 +507,7 @@ fn composed() -> Vec<Case> {
         page(&cell_ca, "/Pattern cs /P scn 0 0 200 100 re f", "", &[]),
         &[72],
     ));
-    // Обводка пути узором с `CA 0.5`, плитки без перекрытия (`CA` — альфа группы).
+    // A path stroke with a pattern with `CA 0.5`, tiles without overlap (`CA` is the group alpha).
     out.extend(at(
         "cmp_stroke_ca",
         page(
@@ -515,7 +518,7 @@ fn composed() -> Vec<Case> {
         ),
         &[300],
     ));
-    // `B` с заливкой узором при `ca` = `CA` = 1 (без неявной группы §11.7.4.4).
+    // `B` with a pattern fill at `ca` = `CA` = 1 (no implicit group of §11.7.4.4).
     out.extend(at(
         "cmp_fill_stroke",
         page(
@@ -526,7 +529,7 @@ fn composed() -> Vec<Case> {
         ),
         &[300],
     ));
-    // Бесцветный узор с `ca 0.5`, база DeviceCMYK.
+    // An uncoloured pattern with `ca 0.5`, base DeviceCMYK.
     let pt2 = pat("0 0 10 10 re f").uncolored();
     out.extend(at(
         "cmp_pt2_ca",
@@ -541,7 +544,7 @@ fn composed() -> Vec<Case> {
         ),
         &[72],
     ));
-    // Вложенный узор под `ca 0.5`.
+    // A nested pattern under `ca 0.5`.
     let inner = pat(&format!("{M}0 0 2 2 re f"))
         .bbox("0 0 4 4")
         .step("4", "4");
@@ -556,7 +559,7 @@ fn composed() -> Vec<Case> {
         ),
         &[72],
     ));
-    // Текст и трафарет узором под `ca 0.5`.
+    // Text and a stencil with a pattern under `ca 0.5`.
     let font = "/F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
     out.extend(at(
         "cmp_text_ca",
@@ -586,9 +589,10 @@ fn composed() -> Vec<Case> {
     out
 }
 
-// ---------------------------------------------------------------- начало ячейки (S1-73 П1)
+// ---------------------------------------------------------------- start of the cell (S1-73 P1)
 
-/// Форма 100 × 100 pt со словарём `/Resources << res >>` (`None` — без `/Resources`).
+/// A 100 × 100 pt form with the dictionary `/Resources << res >>` (`None` means without
+/// `/Resources`).
 fn form(res: Option<&str>, content: &str) -> Vec<u8> {
     let res = res.map_or(String::new(), |r| format!(" /Resources << {r} >>"));
     common::stream(
@@ -597,12 +601,13 @@ fn form(res: Option<&str>, content: &str) -> Vec<u8> {
     )
 }
 
-/// Заливка формы узором `/P` во всю страницу.
+/// Fill of the form with the pattern `/P` over the whole page.
 const FILL: &str = "/Pattern cs /P scn 0 0 100 100 re f";
 
-/// Сцены таблицы брифа S1-73 П1 (`docs/tasks/S1-73/method/s173_syn.py`; страница 100 × 100
-/// pt, ячейка 10 × 10, шаг 10): начало ячейки — начало кадра, где узор поставлен цветом
-/// (ISO 32000-2 §8.7.3.1, шаг b; Т1, Т2), цвет-узор в начале ячейки (Т6).
+/// Scenes of the table of the S1-73 P1 brief (`docs/tasks/S1-73/method/s173_syn.py`; a 100 × 100 pt
+/// page, a 10 × 10 cell, step 10): the start of the cell is the start of the frame where the
+/// pattern was set as the colour (ISO 32000-2 §8.7.3.1, step b; T1, T2), a pattern colour at the
+/// start of the cell (T6).
 fn start_scenes() -> Vec<(&'static str, Vec<u8>)> {
     let cell = |c: &str| pat(c).bbox("0 0 10 10").step("10", "10").object();
     let fm = |content: &str| form(Some("/Pattern << /P 5 0 R >>"), content);
@@ -610,8 +615,9 @@ fn start_scenes() -> Vec<(&'static str, Vec<u8>)> {
     let xo = "/XObject << /Fm 4 0 R >>";
     let plain = cell("0 0 10 10 re f");
     let rgb = cell("0.2 0.6 0.3 rg 0 0 10 10 re f");
-    // t6: F0 ставит P (объект 6) и зовёт Fm; Fm ставит свой P (`own`) и заливает; ячейка Fm
-    // без цвета рисует унаследованным P из F0, его ячейка — от начала страницы (голубой).
+    // t6: F0 sets P (object 6) and calls Fm; Fm sets its own P (`own`) and fills; the cell of Fm
+    // without a colour draws with the inherited P from F0, whose cell is from the start of the page
+    // (cyan).
     let f0 = form(
         Some("/Pattern << /P 6 0 R >> /XObject << /Fm 5 0 R >>"),
         "/Pattern cs /P scn /Fm Do",
@@ -680,7 +686,7 @@ fn start_scenes() -> Vec<(&'static str, Vec<u8>)> {
                 &[f0.clone(), fm_with(7), c5.clone(), c5.clone()],
             ),
         ),
-        // t6s: то же, в F0 и Fm один объект узора — по стандарту голубой, gs — пусто.
+        // t6s: the same, with one pattern object in F0 and Fm: by the standard cyan, in gs empty.
         (
             "t6s",
             page(&format!("{C}/F0 Do"), f0_xo, &[f0, fm_with(6), c5]),
@@ -688,9 +694,9 @@ fn start_scenes() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// Строки набора сцен [`start_scenes`] при 72 dpi: «совпал» с gs; t6s — по стандарту,
-/// двойник — t6 (другой объект узора в Fm, тот же рисунок по стандарту); t2 — по правилу
-/// обводки S1-24.
+/// The rows of the scene set [`start_scenes`] at 72 dpi: 'matched' with gs; t6s is by the standard,
+/// the twin is t6 (another pattern object in Fm, the same picture by the standard); t2 is by the
+/// stroke rule of S1-24.
 fn starts() -> Vec<Case> {
     let scenes = start_scenes();
     let twin = scenes
@@ -698,7 +704,7 @@ fn starts() -> Vec<Case> {
         .find(|(name, _)| *name == "t6")
         .map(|(_, pdf)| pdf.clone())
         .expect("t6");
-    // Двойник t2: та же ячейка с заливкой прямоугольника обводки ширины 6 (концы `butt`).
+    // Twin of t2: the same cell with a fill of the stroke rectangle of width 6 (`butt` caps).
     let fm = form(Some("/Pattern << /P 5 0 R >>"), FILL);
     let rect = pat("2 0 6 10 re f").bbox("0 0 10 10").step("10", "10");
     let t2_twin = pdf(
@@ -711,12 +717,13 @@ fn starts() -> Vec<Case> {
     for (name, pdf) in scenes {
         let cases = at(&format!("start_{name}"), pdf, &[72]);
         out.extend(cases.into_iter().map(|c| match name {
-            // gs сообщает о починке: циклическая ссылка (t6s), поток унаследовал ресурс
-            // (t1n) — замер без `-q`, `measurements.md`, шаг 3.
+            // gs reports a repair: a circular reference (t6s), the stream inherited a resource
+            // (t1n): measured without `-q`, `measurements.md`, step 3.
             "t6s" => c.standard_as("§8.7.3.1 b", twin.clone()).complaint(),
             "t1n" => c.complaint(),
-            // Обводка в ячейке — по правилу S1-24 (табл. 52 /SA; §10.6.4 без подгонки), gs
-            // иначе: столбец сверх ширины 6. Ширина 1 с двойником не сойдётся.
+            // A stroke in the cell follows the rule of S1-24 (table 52 /SA; §10.6.4 without
+            // adjustment); gs does otherwise: a column beyond the width 6. Width 1 will not agree
+            // with a twin.
             "t2" => c.standard_as("Table 52 /SA", t2_twin.clone()),
             _ => c,
         }));
@@ -732,8 +739,8 @@ fn t6s() -> Vec<u8> {
         .expect("t6s")
 }
 
-/// t6s по стандарту (бриф S1-73 П1, Т6): запись `pdf.by_standard` ровно одна, с числом 1 —
-/// одна ячейка Fm внутри ячейки того же объекта (повторы ячеек пропущены).
+/// t6s by the standard (brief S1-73 P1, T6): exactly one `pdf.by_standard` record, with the number
+/// 1: one cell of Fm inside a cell of the same object (cell repeats skipped).
 #[test]
 fn nested_pattern_record_counts_cells() {
     let (_, standard) = own(&t6s(), 72, false, false);
@@ -743,8 +750,8 @@ fn nested_pattern_record_counts_cells() {
     );
 }
 
-/// t6s в режиме gs = gs побайтно (ячейка пуста), без записи и со счётом 0; по стандарту —
-/// иначе.
+/// t6s in the gs mode = gs byte for byte (the cell is empty), without a record and with a count of
+/// 0; by the standard it is otherwise.
 #[test]
 fn nested_pattern_gs_mode_is_gs() {
     if !common::gs_ready(TITLE) {
@@ -756,58 +763,59 @@ fn nested_pattern_gs_mode_is_gs() {
     let input = common::input(&dir.0, "t6s", &pdf);
     let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, 72);
     recipe.profiles = Some(common::Set::Gsref.recipe());
-    let (reference, _) = gsref::reference_full(&cache, &input, 1, &recipe).expect("эталон gs");
+    let (reference, _) = gsref::reference_full(&cache, &input, 1, &recipe).expect("gs reference");
     let gs = common::plates_hash(&reference);
-    // Режим gs — правило цикла по номеру объекта (Т6): ячейка пуста с починкой
-    // `pdf.gs_repair`, поэтому без «черновика» — отказ, как у прочих починок.
+    // The gs mode is the loop rule by object number (T6): the cell is empty with the repair
+    // `pdf.gs_repair`, so without a 'draft' it is a failure, like the other repairs.
     let doc = common::open(&pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page can be read");
     let mut options = ifpdf_render::Options::new(72);
     options.profiles = common::Set::Gsref.render();
     options.gs_mode = true;
     assert!(
         ifpdf_render::render(&doc, &page, &options).is_err(),
-        "без черновика — отказ"
+        "without the draft: refusal"
     );
     options.draft = true;
-    let r = ifpdf_render::render(&doc, &page, &options).expect("режим gs, черновик");
+    let r = ifpdf_render::render(&doc, &page, &options).expect("gs mode, draft");
     assert_eq!(
         common::plates_hash(&common::to_gsref(&r.plates)),
         gs,
-        "режим gs"
+        "gs mode"
     );
-    assert_eq!(r.spent.pattern_nested, 0, "режим gs — счёт 0");
+    assert_eq!(r.spent.pattern_nested, 0, "gs mode: count 0");
     assert!(
         r.warnings
             .iter()
             .all(|w| w.code != ifpdf_content::BY_STANDARD),
-        "режим gs без записи: {:?}",
+        "gs mode without a record: {:?}",
         r.warnings
     );
     let (normal, _) = own(&pdf, 72, false, false);
-    assert_ne!(common::plates_hash(&normal), gs, "по стандарту ≠ gs");
+    assert_ne!(common::plates_hash(&normal), gs, "by the standard ≠ gs");
 }
 
-/// Работы `psdcmyk16` класса «квантование 16 бит» (решение координатора S1-49 на шаге 6,
-/// п. 2): группа плиток цветного узора при `ca` ≠ 1 — формула группы та же, gs на 16 битах
-/// округляет альфу группы плиток по-своему (`measurements.md`, «Посадка 3», шаг 6; на 8
-/// битах — побайтно). Сверка с gs — |Δ| ≤ [`QUANT16_TOLERANCE`] по каждой пластине.
+/// The `psdcmyk16` jobs of the class '16-bit quantization' (the coordinator's decision of S1-49 at
+/// step 6, item 2): a group of tiles of a colour pattern with `ca` ≠ 1: the group formula is the
+/// same, gs at 16 bits rounds the alpha of the tile group in its own way (`measurements.md`,
+/// 'Landing 3', step 6; at 8 bits byte for byte). The comparison with gs is |Δ| ≤
+/// [`QUANT16_TOLERANCE`] on each plate.
 const QUANT16: [&str; 6] = [
     "cmp_nov_ca@72",
     "cmp_nov_ca@300",
     "cmp_stroke_ca@300",
     "cmp_nested_ca@72",
     "cmp_stencil_ca@72",
-    // Бриф S1-73 П1, t4: заливка формы узором при `ca 0.5` на `Do`.
+    // Brief S1-73 P1, t4: a form fill with a pattern at `ca 0.5` on `Do`.
     "start_t4@72",
 ];
 const QUANT16_TOLERANCE: u16 = 2;
 
-/// Сцены брифа S1-73 П2 (`docs/tasks/S1-73/method/s173_p2.py`, `tests/fixtures/s173_p2/`):
-/// обводка текста узором-плиткой. Обводка — при 300 dpi: при 72 двойник голубым — «по
-/// стандарту» правилом обводки S1-24 (табл. 52 `/SA`). b2, b4 (`Tr` 2, перекрытие) — по
-/// глифу (§9.3.6, Т2), двойник для gs — те же глифы отдельными показами. f5 (`TK` false) —
-/// ограничение Т6, тест `text_pattern.rs::tiling_stroke_no_knockout_one_region_per_show`.
+/// Scenes of the S1-73 P2 brief (`docs/tasks/S1-73/method/s173_p2.py`, `tests/fixtures/s173_p2/`):
+/// a text stroke with a tiling pattern. The stroke is at 300 dpi: at 72 the cyan twin is 'by the
+/// standard' by the stroke rule of S1-24 (table 52 `/SA`). b2, b4 (`Tr` 2, overlap) are per glyph
+/// (§9.3.6, T2), the twin for gs is the same glyphs as separate shows. f5 (`TK` false) is the T6
+/// limitation, the test `text_pattern.rs::tiling_stroke_no_knockout_one_region_per_show`.
 fn text_strokes() -> Vec<Case> {
     let scene = |name: &str| {
         let path = format!(
@@ -884,7 +892,7 @@ fn all() -> Vec<Case> {
     assert_eq!(
         marked,
         QUANT16.len(),
-        "перечень «квантование 16 бит» устарел"
+        "the list '16-bit quantization' is out of date"
     );
     out.into_iter()
         .map(|c| {
@@ -907,26 +915,26 @@ fn with_gs() {
     harness::with_gs(&all(), FILE, TITLE, HINT);
 }
 
-/// Отладка: пиксели своего рендера против gs у сцены `PDFE_TILING_CASE` (имя@dpi), первые
-/// расхождения по пластинам.
+/// Debugging: the pixels of the own render against gs for the scene `PDFE_TILING_CASE` (name@dpi),
+/// the first differences per plate.
 #[test]
 #[ignore]
 fn debug_case() {
     let Ok(name) = std::env::var("PDFE_TILING_CASE") else {
         return;
     };
-    // `pwNN@dpi` — строка NN попарного плана A3.
+    // `pwNN@dpi`: row NN of the pairwise plan A3.
     let mut cases = all();
     if let Some((n, dpi)) = name.strip_prefix("pw").and_then(|r| r.split_once('@'))
         && let (Ok(n), Ok(dpi)) = (n.parse::<usize>(), dpi.parse::<u32>())
     {
         cases = at(&format!("pw{n:02}"), pair_pdf(&PAIRWISE[n]), &[dpi]);
     }
-    let case = cases.iter().find(|c| c.name == name).expect("сцена");
+    let case = cases.iter().find(|c| c.name == name).expect("scene");
     let dir = common::Temp::new("tiling-debug");
     let input = common::input(&dir.0, &case.name, &case.pdf);
     let cache = common::cache();
-    // `PDFE_TILING_PSD=1` — 16 бит (`psdcmyk16`).
+    // `PDFE_TILING_PSD=1`: 16 bits (`psdcmyk16`).
     let psd = std::env::var_os("PDFE_TILING_PSD").is_some();
     let device = if psd {
         gsref::Device::Psdcmyk16
@@ -935,13 +943,13 @@ fn debug_case() {
     };
     let mut recipe = gsref::Recipe::new(device, case.dpi);
     recipe.profiles = Some(common::Set::Gsref.recipe());
-    let (gs, _) = gsref::reference_full(&cache, &input, 1, &recipe).expect("эталон");
+    let (gs, _) = gsref::reference_full(&cache, &input, 1, &recipe).expect("reference");
     let mut options = ifpdf_render::Options::new(case.dpi);
     options.profiles = common::Set::Gsref.render();
     if psd {
         options.bits = ifpdf_render::Bits::Sixteen;
     }
-    let (own, _) = harness::ours(&case.pdf, &options, psd).expect("свой рендер");
+    let (own, _) = harness::ours(&case.pdf, &options, psd).expect("own render");
     for plate in &gs.plates {
         let mine = own.plates.iter().find(|p| p.name == plate.name);
         let value = |p: &gsref::Plane, at: usize| match &p.ink {
@@ -976,7 +984,7 @@ fn debug_case() {
                 let o = mine.map_or(0, |p| value(p, at));
                 if g != o && shown < 40 {
                     eprintln!(
-                        "{} ({x}, {y}): gs {g}, свой {o}",
+                        "{} ({x}, {y}): gs {g}, own {o}",
                         String::from_utf8_lossy(&plate.name)
                     );
                     shown += 1;
@@ -986,10 +994,10 @@ fn debug_case() {
     }
 }
 
-// ---------------------------------------------------------------- запись `tiling_tt1_spacing`
+// ---------------------------------------------------------------- record `tiling_tt1_spacing`
 
-/// TT 1 вне режима постоянного шага (|b − |s|| ≥ 0,5 px): квадрат 3 × 3 pt в начале ячейки;
-/// (имя, `BBox` по x, шаг, dpi).
+/// TT 1 outside the constant-step mode (|b − |s|| ≥ 0.5 px): a 3 × 3 pt square at the start of the
+/// cell; (name, `BBox` along x, step, dpi).
 const SPACING: [(&str, &str, &str, u32); 3] = [
     ("spacing_5_3", "5.3", "10.3", 72),
     ("spacing_10_1", "10.1", "10.3", 300),
@@ -1004,15 +1012,15 @@ fn spacing_pdf(bbox_x: &str, step: &str) -> Vec<u8> {
     )
 }
 
-/// Свой рендер `tiffsep`: пластины `gsref`, тексты `pdf.by_standard`.
+/// The own render `tiffsep`: plates `gsref`, texts `pdf.by_standard`.
 fn own(pdf: &[u8], dpi: u32, gs_mode: bool, rollback: bool) -> (gsref::Rendered, Vec<String>) {
     let doc = common::open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page can be read");
     let mut options = ifpdf_render::Options::new(dpi);
     options.profiles = common::Set::Gsref.render();
     options.gs_mode = gs_mode;
     options.rollback.tiling_tt1_spacing = rollback;
-    let r = ifpdf_render::render(&doc, &page, &options).expect("свой рендер");
+    let r = ifpdf_render::render(&doc, &page, &options).expect("own render");
     let standard = r
         .warnings
         .iter()
@@ -1022,11 +1030,11 @@ fn own(pdf: &[u8], dpi: u32, gs_mode: bool, rollback: bool) -> (gsref::Rendered,
     (common::to_gsref(&r.plates), standard)
 }
 
-/// Начала и ширины закрашенных пролётов строки `y` пластины Cyan.
+/// The starts and widths of the painted spans of row `y` of the Cyan plate.
 fn runs_of(r: &gsref::Rendered, y: u32) -> Vec<(u32, u32)> {
     let plate = r.plates.iter().find(|p| p.name == b"Cyan").expect("Cyan");
     let gsref::Samples::U8(v) = &plate.ink else {
-        panic!("8 бит");
+        panic!("8 bits");
     };
     let mut out: Vec<(u32, u32)> = Vec::new();
     for x in 0..r.width {
@@ -1045,13 +1053,14 @@ fn spacing_text() -> &'static str {
     ifpdf_render::GS_MODE_RECORDS
         .iter()
         .find(|r| r.code == "tiling_tt1_spacing")
-        .expect("вид записи")
+        .expect("record kind")
         .text
 }
 
-/// По стандарту (табл. 75): начала плиток — k·round(s) от начала растра плитки 0 (фаза 0 у
-/// `BBox` в начале координат), ширина квадрата — ⌈3·dpi/72⌉ (правило «задет — закрашен» от
-/// целого начала); запись ровно одна. Откат — ⌊k·s⌋ gs: начала другие, записи нет.
+/// By the standard (table 75): the tile starts are k·round(s) from the start of the raster of tile
+/// 0 (phase 0 for `BBox` at the origin), the square width is ⌈3·dpi/72⌉ (the 'touched is painted'
+/// rule from an integer start); exactly one record. The rollback is the ⌊k·s⌋ of gs: other starts,
+/// no record.
 #[test]
 fn tt1_spacing_by_standard() {
     for (name, bbox, step, dpi) in SPACING {
@@ -1065,9 +1074,9 @@ fn tt1_spacing_by_standard() {
         let runs = runs_of(&r, row);
         assert!(runs.len() >= 8, "{name}: {runs:?}");
         for (k, &(start, w)) in runs.iter().enumerate() {
-            assert_eq!(start, k as u32 * p, "{name}: начало плитки {k}");
+            assert_eq!(start, k as u32 * p, "{name}: tile origin {k}");
             if start + w < r.width {
-                assert_eq!(w, width, "{name}: ширина квадрата {k}");
+                assert_eq!(w, width, "{name}: square width {k}");
             }
         }
         assert_eq!(standard, vec![spacing_text().to_string()], "{name}");
@@ -1076,12 +1085,12 @@ fn tt1_spacing_by_standard() {
         let floor: Vec<u32> = (0..starts.len() as u32)
             .map(|k| f64::from(k as f32 * s as f32).floor() as u32)
             .collect();
-        assert_eq!(starts, floor, "{name}: откат — ⌊k·s⌋ gs");
-        assert!(standard.is_empty(), "{name}: откат без записи");
+        assert_eq!(starts, floor, "{name}: rollback, ⌊k·s⌋ gs");
+        assert!(standard.is_empty(), "{name}: rollback without a record");
     }
 }
 
-/// Режим gs = gs побайтно на сценах записи; по стандарту — иначе, чем gs.
+/// The gs mode = gs byte for byte on the scenes of the record; by the standard it differs from gs.
 #[test]
 fn tt1_spacing_gs_mode_is_gs() {
     if !common::gs_ready(TITLE) {
@@ -1094,25 +1103,26 @@ fn tt1_spacing_gs_mode_is_gs() {
         let input = common::input(&dir.0, name, &pdf);
         let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, dpi);
         recipe.profiles = Some(common::Set::Gsref.recipe());
-        let (reference, _) = gsref::reference_full(&cache, &input, 1, &recipe).expect("эталон gs");
+        let (reference, _) =
+            gsref::reference_full(&cache, &input, 1, &recipe).expect("gs reference");
         let gs = common::plates_hash(&reference);
         let (mode, standard) = own(&pdf, dpi, true, false);
-        assert_eq!(common::plates_hash(&mode), gs, "{name}: режим gs");
-        assert!(standard.is_empty(), "{name}: режим gs без записи");
+        assert_eq!(common::plates_hash(&mode), gs, "{name}: gs mode");
+        assert!(standard.is_empty(), "{name}: gs mode without a record");
         let (normal, _) = own(&pdf, dpi, false, false);
         assert_ne!(
             common::plates_hash(&normal),
             gs,
-            "{name}: по стандарту ≠ gs"
+            "{name}: by the standard ≠ gs"
         );
     }
 }
 
-// ---------------------------------------------------------------- записи компоновщика
+// ---------------------------------------------------------------- compositor records
 
-/// Сцены записей `tiling_overlap_alpha` и `tiling_inherit_alpha` (шаг 0, п. 4, `pred`):
-/// узор TT 1, ячейка C во весь `BBox` 30 × 10, шаг 20 (перекрытие по x 25–30 pt, промежуток
-/// по y 10–20 pt), заливка страницы с `ca 0.5`; ресурсы узора — (вид, ресурсы).
+/// Scenes of the records `tiling_overlap_alpha` and `tiling_inherit_alpha` (step 0, item 4,
+/// `pred`): pattern TT 1, cell C over the whole `BBox` 30 × 10, step 20 (overlap along x 25–30 pt,
+/// gap along y 10–20 pt), a page fill with `ca 0.5`; the pattern resources are (kind, resources).
 const ALPHA_RECORDS: [(&str, &str); 3] = [
     ("tiling_overlap_alpha", ""),
     ("tiling_inherit_alpha", "/ExtGState << /U << /ca 0.5 >> >>"),
@@ -1140,12 +1150,12 @@ fn own_with(
     rollback: ifpdf_render::Rollback,
 ) -> (gsref::Rendered, Vec<String>) {
     let doc = common::open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page can be read");
     let mut options = ifpdf_render::Options::new(72);
     options.profiles = common::Set::Gsref.render();
     options.gs_mode = gs_mode;
     options.rollback = rollback;
-    let r = ifpdf_render::render(&doc, &page, &options).expect("свой рендер");
+    let r = ifpdf_render::render(&doc, &page, &options).expect("own render");
     let standard = r
         .warnings
         .iter()
@@ -1155,11 +1165,11 @@ fn own_with(
     (common::to_gsref(&r.plates), standard)
 }
 
-/// Краска C пикселя (x, y) pt страницы 200 × 100 при 72 dpi.
+/// The C colourant of the pixel (x, y) pt of a 200 × 100 page at 72 dpi.
 fn cyan_at(r: &gsref::Rendered, x: u32, y: u32) -> u32 {
     let plate = r.plates.iter().find(|p| p.name == b"Cyan").expect("Cyan");
     let gsref::Samples::U8(v) = &plate.ink else {
-        panic!("8 бит");
+        panic!("8 bits");
     };
     u32::from(v[((100 - y - 1) * r.width + x) as usize])
 }
@@ -1168,15 +1178,15 @@ fn record_text(code: &str) -> String {
     ifpdf_render::GS_MODE_RECORDS
         .iter()
         .find(|r| r.code == code)
-        .expect("вид записи")
+        .expect("record kind")
         .text
         .to_string()
 }
 
-/// По стандарту (правило 2; ISO 32000-2 §11.6.7): одна группа с `ca` 0,5, ячейка с `ca` 1 —
-/// C = round(255·0,5) на перекрытии и вне его, 0 в промежутке; запись своего вида ровно
-/// одна. Откат записи — правило gs, записи нет и перекрытие другое; откат
-/// `tiling_group_per_tile` — перекрытие другое.
+/// By the standard (rule 2; ISO 32000-2 §11.6.7): one group with `ca` 0.5, the cell with `ca` 1: C
+/// = round(255·0.5) on the overlap and outside it, 0 in the gap; exactly one record of its own
+/// kind. The rollback of the record is the gs rule: there is no record and the overlap is
+/// different; the rollback `tiling_group_per_tile`: the overlap is different.
 #[test]
 fn alpha_records_by_standard() {
     let c = (255.0f64 * 0.5).round() as u32;
@@ -1186,18 +1196,26 @@ fn alpha_records_by_standard() {
         let (over, outside, gap) = (cyan_at(&r, 25, 5), cyan_at(&r, 10, 5), cyan_at(&r, 10, 15));
         assert_eq!((over, outside, gap), (c, c, 0), "{code} {res}");
         assert_eq!(standard, vec![record_text(code)], "{code} {res}");
-        let rollback = ifpdf_render::Rollback::from_stand(code).expect("откат");
+        let rollback = ifpdf_render::Rollback::from_stand(code).expect("rollback");
         let (back, standard) = own_with(&pdf, false, rollback);
-        assert!(standard.is_empty(), "{code} {res}: откат без записи");
-        assert_ne!(cyan_at(&back, 25, 5), c, "{code} {res}: откат — правило gs");
-        let per_tile = ifpdf_render::Rollback::from_stand("tiling_group_per_tile").expect("откат");
+        assert!(
+            standard.is_empty(),
+            "{code} {res}: rollback without a record"
+        );
+        assert_ne!(
+            cyan_at(&back, 25, 5),
+            c,
+            "{code} {res}: rollback is the gs rule"
+        );
+        let per_tile =
+            ifpdf_render::Rollback::from_stand("tiling_group_per_tile").expect("rollback");
         let (back, _) = own_with(&pdf, false, per_tile);
-        assert_ne!(cyan_at(&back, 25, 5), c, "{code} {res}: группа на плитку");
+        assert_ne!(cyan_at(&back, 25, 5), c, "{code} {res}: a group per tile");
     }
 }
 
-/// Режим gs = gs побайтно на сценах записей (8 бит) — и вторая заливка тем же узором с `ca`
-/// 1 (кеш gs); по стандарту — иначе, чем gs.
+/// The gs mode = gs byte for byte on the scenes of the records (8 bits), and a second fill with the
+/// same pattern with `ca` 1 (the gs cache); by the standard it differs from gs.
 #[test]
 fn alpha_records_gs_mode_is_gs() {
     if !common::gs_ready(TITLE) {
@@ -1221,25 +1239,28 @@ fn alpha_records_gs_mode_is_gs() {
             let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, 72);
             recipe.profiles = Some(common::Set::Gsref.recipe());
             let (reference, _) =
-                gsref::reference_full(&cache, &input, 1, &recipe).expect("эталон gs");
+                gsref::reference_full(&cache, &input, 1, &recipe).expect("gs reference");
             let gs = common::plates_hash(&reference);
             let (mode, standard) = own_with(&pdf, true, ifpdf_render::Rollback::default());
-            assert_eq!(common::plates_hash(&mode), gs, "{code} {name}: режим gs");
-            assert!(standard.is_empty(), "{code} {name}: режим gs без записи");
+            assert_eq!(common::plates_hash(&mode), gs, "{code} {name}: gs mode");
+            assert!(
+                standard.is_empty(),
+                "{code} {name}: gs mode without a record"
+            );
             let (normal, _) = own_with(&pdf, false, ifpdf_render::Rollback::default());
             assert_ne!(
                 common::plates_hash(&normal),
                 gs,
-                "{code} {name}: по стандарту ≠ gs"
+                "{code} {name}: by the standard ≠ gs"
             );
         }
     }
 }
 
-// ---------------------------------------------------------------- `Tr` 2, 6 по глифу
+// ---------------------------------------------------------------- `Tr` 2, 6 per glyph
 
-/// Текст `Tr` `tr` с заливкой узором-плиткой и обводкой K 3 pt; глифы «A» Helvetica 60 pt с
-/// `Tc` −20 перекрываются (ширина 40 pt, шаг 20 pt); показ — `shows`.
+/// Text `Tr` `tr` with a tiling pattern fill and a K stroke of 3 pt; the 'A' glyphs of Helvetica 60
+/// pt with `Tc` −20 overlap (width 40 pt, step 20 pt); the show is `shows`.
 fn overlap_pdf(tr: &str, shows: &str) -> Vec<u8> {
     let p = pat(&format!("{C}0 0 10 10 re f {M}10 10 10 10 re f"));
     pdf(
@@ -1253,10 +1274,10 @@ fn overlap_pdf(tr: &str, shows: &str) -> Vec<u8> {
     )
 }
 
-/// `Tr` 2, 6 с заливкой узором-плиткой — по глифу (ISO 32000-2 §9.3.6: глиф заливается и
-/// обводится отдельно; решение координатора S1-49 на шаге 5, п. 2): строка одним `Tj` =
-/// те же глифы показами по одному. Режим gs — заливка строки, затем её обводка (gs): на
-/// перекрытии иначе, и равен gs побайтно.
+/// `Tr` 2, 6 with a tiling pattern fill are per glyph (ISO 32000-2 §9.3.6: a glyph is filled and
+/// stroked separately; the coordinator's decision of S1-49 at step 5, item 2): a string in one `Tj`
+/// = the same glyphs as shows one by one. The gs mode is a fill of the string, then its stroke
+/// (gs): on the overlap it differs, and it equals gs byte for byte.
 #[test]
 fn text_fill_stroke_per_glyph() {
     let gs = common::gs_ready(TITLE).then(common::cache);
@@ -1269,32 +1290,33 @@ fn text_fill_stroke_per_glyph() {
         assert_eq!(
             common::plates_hash(&line),
             common::plates_hash(&glyphs),
-            "Tr {tr}: строка = глифы по одному"
+            "Tr {tr}: the line = glyphs one at a time"
         );
         let (mode, _) = own(&one, 300, true, false);
         assert_ne!(
             common::plates_hash(&mode),
             common::plates_hash(&line),
-            "Tr {tr}: режим gs — строка, затем обводка"
+            "Tr {tr}: gs mode: the line, then the stroke"
         );
         if let Some(cache) = &gs {
             let input = common::input(&dir.0, &format!("tr{tr}"), &one);
             let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, 300);
             recipe.profiles = Some(common::Set::Gsref.recipe());
             let (reference, _) =
-                gsref::reference_full(cache, &input, 1, &recipe).expect("эталон gs");
+                gsref::reference_full(cache, &input, 1, &recipe).expect("gs reference");
             assert_eq!(
                 common::plates_hash(&mode),
                 common::plates_hash(&reference),
-                "Tr {tr}: режим gs = gs"
+                "Tr {tr}: gs mode = gs"
             );
         }
     }
 }
 
-// ---------------------------------------------------------------- ускорение (правило 7)
+// ---------------------------------------------------------------- acceleration (rule 7)
 
-/// Свой рендер с откатом `rollback`: хеш пластин (8 или 16 бит), `Spent::tiles`, итог.
+/// The own render with the rollback `rollback`: the plate hash (8 or 16 bits), `Spent::tiles`, the
+/// outcome.
 fn raster_run(
     pdf: &[u8],
     dpi: u32,
@@ -1302,7 +1324,7 @@ fn raster_run(
     rollback: ifpdf_render::Rollback,
 ) -> Result<(String, u64), String> {
     let doc = common::open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page can be read");
     let mut options = ifpdf_render::Options::new(dpi);
     options.profiles = common::Set::Gsref.render();
     options.rollback = rollback;
@@ -1318,9 +1340,9 @@ fn raster_run(
     Ok((common::plates_hash(&plates), r.spent.tiles))
 }
 
-/// Сцены образца (бриф S1-49, «Проверки A3», «Ускорение»; Ж2): ключевая плитка вне страницы
-/// (сдвиг `/Matrix` −10⁴), ячейка больше страницы, область у края страницы, узкие листы
-/// 10 × 5000 pt и 5000 × 10 pt при 1200 dpi (до 83 333 px по оси, |X| ≥ 2¹⁶ px).
+/// Scenes of the sample (brief S1-49, 'Checks A3', 'Acceleration'; Zh2): a key tile outside the
+/// page (`/Matrix` shift −10⁴), a cell larger than the page, an area at the page edge, narrow
+/// sheets 10 × 5000 pt and 5000 × 10 pt at 1200 dpi (up to 83 333 px along the axis, |X| ≥ 2¹⁶ px).
 fn sample_scenes() -> Vec<(String, Vec<u8>, u32)> {
     let cell = format!("{C}0 0 6 6 re f {M}6 6 4 4 re f");
     let p = pat(&cell).bbox("0 0 10.3 10.3").step("10.3", "10.3");
@@ -1367,15 +1389,15 @@ fn sample_scenes() -> Vec<(String, Vec<u8>, u32)> {
     ]
 }
 
-/// Ускорение растром образца (правило 7): пластины побайтно равны плиткам по одной (откат
-/// `tiling_raster_off`) на всех сценах A3 и сценах образца, 8 и 16 бит; ускорение идёт хоть
-/// на части сцен (`Spent::tiles` с ним меньше).
+/// Acceleration by the sample raster (rule 7): the plates are byte for byte equal to the tiles one
+/// by one (rollback `tiling_raster_off`) on all the A3 scenes and the sample scenes, 8 and 16 bits;
+/// the acceleration applies to at least some of the scenes (`Spent::tiles` is lower with it).
 #[test]
 fn raster_equals_per_tile() {
     let mut scenes: Vec<(String, Vec<u8>, u32)> =
         all().into_iter().map(|c| (c.name, c.pdf, c.dpi)).collect();
     scenes.extend(sample_scenes());
-    let off = ifpdf_render::Rollback::from_stand("tiling_raster_off").expect("откат");
+    let off = ifpdf_render::Rollback::from_stand("tiling_raster_off").expect("rollback");
     let mut accelerated = Vec::new();
     for (name, pdf, dpi) in &scenes {
         for sixteen in [false, true] {
@@ -1383,7 +1405,7 @@ fn raster_equals_per_tile() {
             let slow = raster_run(pdf, *dpi, sixteen, off);
             match (fast, slow) {
                 (Ok((a, ta)), Ok((b, tb))) => {
-                    assert_eq!(a, b, "{name} {sixteen}: ускорение ≠ плитки по одной");
+                    assert_eq!(a, b, "{name} {sixteen}: acceleration ≠ tiles one at a time");
                     if ta < tb {
                         accelerated.push(name.clone());
                     }
@@ -1392,26 +1414,29 @@ fn raster_equals_per_tile() {
                     assert_eq!(
                         fast.map(|f| f.0),
                         slow.map(|s| s.0),
-                        "{name} {sixteen}: итог"
+                        "{name} {sixteen}: result"
                     );
                 }
             }
         }
     }
     accelerated.dedup();
-    eprintln!("ускорение: {} сцен: {accelerated:?}", accelerated.len());
+    eprintln!(
+        "acceleration: {} scenes: {accelerated:?}",
+        accelerated.len()
+    );
     for name in ["far", "big", "edge", "tall", "wide"] {
         assert!(
             accelerated.iter().any(|a| a == name),
-            "{name}: без ускорения"
+            "{name}: without acceleration"
         );
     }
 }
 
-/// Бомба Б5 (М2): ячейка 0,01 pt с шагом 0,01 pt на A4 при 600 dpi, TT 1 и TT 2 — ускорением
-/// за ≤ 5 с (одно исполнение ячейки); откат `tiling_raster_off` — плиток больше 2²⁴:
-/// `render.limit` (`tiles`). Release: `cargo test --release -p ifpdf-render --test tiling -- --ignored
-/// bomb_fine`.
+/// Bomb B5 (M2): a cell of 0.01 pt with step 0.01 pt on A4 at 600 dpi, TT 1 and TT 2: by the
+/// acceleration in ≤ 5 s (one execution of the cell); the rollback `tiling_raster_off` gives more
+/// than 2²⁴ tiles: `render.limit` (`tiles`). Release: `cargo test --release -p ifpdf-render --test
+/// tiling -- --ignored bomb_fine`.
 #[test]
 #[ignore]
 fn bomb_fine_raster() {
@@ -1427,30 +1452,30 @@ fn bomb_fine_raster() {
             (595, 842),
         );
         let (fast, took) = b5(&format!("TT {tt}, 0,01 pt"), &pdf, 600, |_| {});
-        let tiles = fast.expect("ускорение").tiles;
-        assert_eq!(tiles, 1, "TT {tt}: одно исполнение ячейки");
+        let tiles = fast.expect("acceleration").tiles;
+        assert_eq!(tiles, 1, "TT {tt}: one execution of the cell");
         assert!(took <= 5.0, "TT {tt}: {took}");
-        let off = ifpdf_render::Rollback::from_stand("tiling_raster_off").expect("откат");
+        let off = ifpdf_render::Rollback::from_stand("tiling_raster_off").expect("rollback");
         let slow = raster_run(&pdf, 600, false, off);
         assert!(
             slow.as_ref()
                 .is_err_and(|e| e.starts_with("render.limit: tiles")),
-            "TT {tt}: откат — {slow:?}"
+            "TT {tt}: rollback: {slow:?}"
         );
     }
 }
 
-// ---------------------------------------------------------------- предел плиток, работа ускорения
+// ---------------------------------------------------------------- tile limit, acceleration work
 
-/// Свой рендер с правкой параметров `tune`: хеш пластин 8 бит, `Spent::tiles`; отказ — как
-/// есть.
+/// The own render with the parameters changed by `tune`: the 8-bit plate hash, `Spent::tiles`; a
+/// failure is returned as it is.
 fn tuned(
     pdf: &[u8],
     dpi: u32,
     tune: impl Fn(&mut ifpdf_render::Options),
 ) -> Result<(String, u64), ifpdf_render::Error> {
     let doc = common::open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page can be read");
     let mut options = ifpdf_render::Options::new(dpi);
     options.profiles = common::Set::Gsref.render();
     tune(&mut options);
@@ -1461,15 +1486,15 @@ fn tuned(
     ))
 }
 
-/// Отказ — предел рендера `what` (`render.limit`).
+/// A failure is the render limit `what` (`render.limit`).
 fn is_limit(r: &Result<(String, u64), ifpdf_render::Error>, what: &str) -> bool {
     matches!(r, Err(e @ ifpdf_render::Error::Limit { what: w, .. }) if e.code() == "render.limit" && *w == what)
 }
 
-/// Предел плиток страницы — `render.limit` (`tiles`), как прочие пределы рендера (решение
-/// координатора на шаге 8, п. 2): плитки по одной без компоновщика, в группе правила 2 и
-/// после образца, чья работа не поместилась в `Limits::work`. С пределом по умолчанию те же
-/// страницы рисуются.
+/// The tile limit of a page is `render.limit` (`tiles`), like the other render limits (the
+/// coordinator's decision at step 8, item 2): tiles one by one without the compositor, in the group
+/// of rule 2 and after a sample whose work did not fit in `Limits::work`. With the default limit
+/// the same pages are drawn.
 #[test]
 fn tiles_limit_is_render_limit() {
     let p = pat(&format!("{C}0 0 1 1 re f"))
@@ -1495,17 +1520,17 @@ fn tiles_limit_is_render_limit() {
             low(o);
         }),
         ("в группе", &composed, &low),
-        ("образец сверх работы", &plain, &low_work),
+        ("sample over the work", &plain, &low_work),
     ];
     for (name, pdf, tune) in cases {
         let refused = tuned(pdf, 72, tune);
         assert!(is_limit(&refused, "tiles"), "{name}: {refused:?}");
-        assert!(tuned(pdf, 72, |_| {}).is_ok(), "{name}: по умолчанию");
+        assert!(tuned(pdf, 72, |_| {}).is_ok(), "{name}: by default");
     }
 }
 
-/// Рендер в отдельном потоке: итог и время; нет итога за 10 с — паника (зависание и паника
-/// потока — красный, а не вечный тест).
+/// A render in a separate thread: the outcome and the time; no outcome within 10 s is a panic (a
+/// hang and a thread panic are red, not an endless test).
 fn tuned_in_time(
     pdf: Vec<u8>,
     dpi: u32,
@@ -1518,18 +1543,18 @@ fn tuned_in_time(
     });
     let r = rx
         .recv_timeout(std::time::Duration::from_secs(10))
-        .unwrap_or_else(|e| panic!("{what}: нет итога за 10 с ({e:?})"));
+        .unwrap_or_else(|e| panic!("{what}: no result in 10 s ({e:?})"));
     (r, start.elapsed().as_secs_f64())
 }
 
-/// Огромный перенос `/Matrix` у осевой решётки (С1 ревью диффа посадки 3): начало плитки
-/// за пределами `i64` — не зависание и не переполнение, а `Ok` или `render.limit` за ≤ 1 с;
-/// x и y, отражение, поворот на 90°, TT 1 и 2.
+/// A huge `/Matrix` translation of an axis-aligned grid (S1 of the diff review of landing 3): a
+/// tile start beyond `i64` is not a hang and not an overflow but `Ok` or `render.limit` within ≤ 1
+/// s; x and y, reflection, rotation by 90°, TT 1 and 2.
 #[test]
 fn far_matrix_is_limit() {
     const FAR: &str = "9300000000000000000.0";
-    // Шестая сцена (Н1 повторного ревью): режим постоянного шага (|b − s| = 0,2) с
-    // отражением по x — целое начало оси переполняло `i64` до проверки «далеко».
+    // The sixth scene (N1 of the repeated review): the constant-step mode (|b − s| = 0.2) with a
+    // reflection in x: the integer start of the axis overflowed `i64` before the 'far away' check.
     for (tt, m, bbox, xstep) in [
         (1, format!("1 0 0 1 {FAR} 0"), "0 0 10 10", "10"),
         (1, format!("-1 0 0 -1 -{FAR} 0"), "0 0 10 10", "10"),
@@ -1546,44 +1571,47 @@ fn far_matrix_is_limit() {
         let what = format!("TT {tt}, BBox [{bbox}], XStep {xstep}, M [{m}]");
         let (r, took) = tuned_in_time(fill(&p), 72, &what);
         assert!(r.is_ok() || is_limit(&r, "tiles"), "{what}: {r:?}");
-        assert!(took <= 1.0, "{what}: {took} с");
+        assert!(took <= 1.0, "{what}: {took} s");
     }
 }
 
-/// Работа периодической заливки (решение координатора по проверке безопасности, п. 1) —
-/// пиксели × плоскости × смещения образца по x × по y — списывается до команды; сверх
-/// остатка `Limits::work` — плитки по одной: пластины те же, что у отката
-/// `tiling_raster_off`, и что у ускорения с пределом по умолчанию.
+/// The work of a periodic fill (the coordinator's decision on the safety check, item 1): pixels ×
+/// planes × sample shifts along x × along y, is charged before the command; beyond the remainder of
+/// `Limits::work` the tiles go one by one: the plates are the same as with the rollback
+/// `tiling_raster_off` and as with the acceleration with the default limit.
 #[test]
 fn raster_work_falls_back() {
     for tt in [1, 2] {
-        // Шаг 1 pt, ячейка 40 pt: 40 смещений образца по каждой оси.
+        // Step 1 pt, cell 40 pt: 40 sample shifts along each axis.
         let p = pat(&format!("{C}0 0 2 2 re f {M}30 30 3 3 re f"))
             .tt(tt)
             .bbox("0 0 40 40")
             .step("1", "1");
         let pdf = fill(&p);
-        let fast = tuned(&pdf, 72, |_| {}).expect("ускорение");
-        let slow = tuned(&pdf, 72, |o| o.rollback.tiling_raster_off = true).expect("по одной");
-        // Предел работы между работой образца (2·10⁴ пикселей × 4 плоскости × 40 × 40
-        // смещений ≈ 1,3·10⁸) и работой плиток по одной с пикселями их рамок (Ср3 ревью
-        // диффа посадки 3: ≈ 3,4·10⁴ плиток × 1 600 ≈ 5,4·10⁷).
+        let fast = tuned(&pdf, 72, |_| {}).expect("acceleration");
+        let slow = tuned(&pdf, 72, |o| o.rollback.tiling_raster_off = true).expect("one at a time");
+        // The work limit between the work of the sample (2·10⁴ pixels × 4 planes × 40 × 40 shifts ≈
+        // 1.3·10⁸) and the work of the tiles one by one with the pixels of their frames (Sr3 of the
+        // diff review of landing 3: ≈ 3.4·10⁴ tiles × 1 600 ≈ 5.4·10⁷).
         let tight = |o: &mut ifpdf_render::Options| o.limits.work = 100_000_000;
-        let back = tuned(&pdf, 72, tight).expect("возврат к плиткам по одной");
-        assert_eq!(fast.1, 1, "TT {tt}: ускорение");
+        let back = tuned(&pdf, 72, tight).expect("return to tiles one at a time");
+        assert_eq!(fast.1, 1, "TT {tt}: acceleration");
         assert!(
             back.1 > 1,
-            "TT {tt}: работа сверх остатка — плитки по одной"
+            "TT {tt}: work over the remainder: tiles one at a time"
         );
-        assert_eq!(back.0, slow.0, "TT {tt}: возврат = плитки по одной");
-        assert_eq!(fast.0, slow.0, "TT {tt}: ускорение = плитки по одной");
+        assert_eq!(back.0, slow.0, "TT {tt}: return = tiles one at a time");
+        assert_eq!(
+            fast.0, slow.0,
+            "TT {tt}: acceleration = tiles one at a time"
+        );
     }
 }
 
-/// Бомба ускорения (решение координатора по проверке безопасности, п. 3): шаг ≪ ячейки
-/// на A4 при 600 dpi — у TT 2 шаг 0,5 px при ячейке 800 px (1 600 плиток на пиксель по
-/// каждой оси, 800 смещений), у TT 1 по стандарту — шаг 1 px (800). Работа ускорения сверх
-/// `Limits::work`, плитки по одной — сверх `Limits::tiles`: `render.limit` (`tiles`) за ≤ 1 с.
+/// The acceleration bomb (the coordinator's decision on the safety check, item 3): step ≪ cell on
+/// A4 at 600 dpi: for TT 2 step 0.5 px with a cell of 800 px (1 600 tiles per pixel along each
+/// axis, 800 shifts), for TT 1 by the standard step 1 px (800). Acceleration work beyond
+/// `Limits::work`, tiles one by one beyond `Limits::tiles`: `render.limit` (`tiles`) in ≤ 1 s.
 /// Release: `cargo test --release -p ifpdf-render --test tiling -- --ignored bomb_overlap`.
 #[test]
 #[ignore]
@@ -1602,21 +1630,21 @@ fn bomb_overlap_raster() {
         let start = std::time::Instant::now();
         let r = tuned(&pdf, 600, |_| {});
         let took = start.elapsed();
-        eprintln!("TT {tt}: {:.3} с, {r:?}", took.as_secs_f64());
+        eprintln!("TT {tt}: {:.3} s, {r:?}", took.as_secs_f64());
         assert!(is_limit(&r, "tiles"), "TT {tt}: {r:?}");
         assert!(took.as_secs_f64() <= 1.0, "TT {tt}: {took:?}");
     }
 }
 
-// ---------------------------------------------------------------- A3: попарный план
+// ---------------------------------------------------------------- A3: pairwise plan
 
-/// Строка попарного плана A3 (бриф S1-49, «Проверки A3», «Остальное»): TT, PaintType, M
-/// (осевая, отражение, поворот 30°, наклон), `BBox` (= шагу 10 pt, больше в пределах
-/// 0,5 px, больше, меньше), компоновщик (нет, `ca 0.5`, Multiply, `/SMask`), рисование
-/// (путь, обводка, текст `Tr` 0, трафарет), ресурсы узора (пусто, с прозрачностью), путь
-/// (ускорение, на плитку). Каждая пара значений двух факторов — хотя бы в одной строке
-/// (жадный подбор), кроме пар, где ускорение по правилу 7 неприменимо: ускорение — только
-/// без компоновщика, при осевой M (и отражении) и ресурсах без прозрачности.
+/// A row of the pairwise plan A3 (brief S1-49, 'Checks A3', 'The rest'): TT, PaintType, M
+/// (axis-aligned, reflection, rotation 30°, skew), `BBox` (= step 10 pt, larger within 0.5 px,
+/// larger, smaller), compositor (none, `ca 0.5`, Multiply, `/SMask`), painting (path, stroke, text
+/// `Tr` 0, stencil), pattern resources (empty, with transparency), path (acceleration, per tile).
+/// Each pair of values of two factors is in at least one row (a greedy pick), except the pairs
+/// where the acceleration by rule 7 does not apply: the acceleration is only without the
+/// compositor, with an axis-aligned M (and a reflection) and resources without transparency.
 type Pair = (
     u8,
     u8,
@@ -1628,10 +1656,11 @@ type Pair = (
     &'static str,
 );
 
-/// Строки 22 и 23 — вне попарного подбора (решение координатора на шаге 10, п. 3): режим
-/// рисования не Normal, неразделимый (Luminosity) — класс A с перекрытием (`ca 0.5`
-/// рисования, фон во всю страницу) и класс B (`ca 0.5` в ресурсах ячейки); правила режима
-/// gs `tiling_overlap_alpha`, `tiling_inherit_alpha` замерены на Multiply и Screen.
+/// Rows 22 and 23 are outside the pairwise pick (the coordinator's decision at step 10, item 3):
+/// the painting mode is not Normal, a non-separable one (Luminosity): class A with an overlap (`ca
+/// 0.5` of the painting, a background over the whole page) and class B (`ca 0.5` in the cell
+/// resources); the gs-mode rules `tiling_overlap_alpha`, `tiling_inherit_alpha` were measured on
+/// Multiply and Screen.
 const PAIRWISE: [Pair; 24] = [
     (1, 1, "axial", "small", "smask", "fill", "empty", "tile"),
     (3, 2, "flip", "near", "ca", "text", "alpha", "tile"),
@@ -1659,7 +1688,8 @@ const PAIRWISE: [Pair; 24] = [
     (1, 1, "axial", "eq", "lum", "fill", "alpha", "tile"),
 ];
 
-/// Страница строки `row` попарного плана: 200 × 100 pt, фон K 30 % в нижней половине.
+/// The page of the row `row` of the pairwise plan: 200 × 100 pt, a K 30 % background in the lower
+/// half.
 fn pair_pdf(&(tt, paint, m, bbox, cmp, draw, res, _): &Pair) -> Vec<u8> {
     let b: f64 = match bbox {
         "eq" => 10.0,
@@ -1668,15 +1698,15 @@ fn pair_pdf(&(tt, paint, m, bbox, cmp, draw, res, _): &Pair) -> Vec<u8> {
         _ => 7.0,
     };
     let (a, h) = (b * 0.6, b * 0.5);
-    // Фон K 30 %: нижняя половина страницы, у `lumk`, `colork`, `lumcak`, `colorcak` — вся
-    // страница.
+    // K 30 % background: the lower half of the page, for `lumk`, `colork`, `lumcak`, `colorcak` the
+    // whole page.
     let ground = if matches!(cmp, "lumk" | "colork" | "lumcak" | "colorcak") {
         "0 0 200 100"
     } else {
         "0 0 200 50"
     };
     let ink = |c: &'static str| if paint == 1 { c } else { "" };
-    // Ресурсы с прозрачностью: `alpha` — `ca 0.5`, `alpha75` — `ca 0.75` (разбор).
+    // Resources with transparency: `alpha` is `ca 0.5`, `alpha75` is `ca 0.75` (parsing).
     let ca = match res {
         "alpha" => Some("0.5"),
         "alpha75" => Some("0.75"),
@@ -1709,11 +1739,12 @@ fn pair_pdf(&(tt, paint, m, bbox, cmp, draw, res, _): &Pair) -> Vec<u8> {
     let (op, state) = match cmp {
         "ca" => ("/S gs ", "/S << /ca 0.5 /CA 0.5 >>".to_string()),
         "mul" => ("/S gs ", "/S << /BM /Multiply >>".to_string()),
-        // Разбор: другие режимы наложения.
+        // Parsing: other blend modes.
         "screen" => ("/S gs ", "/S << /BM /Screen >>".to_string()),
         "mulca" => ("/S gs ", "/S << /BM /Multiply /ca 0.5 >>".to_string()),
-        // Неразделимые режимы (решение координатора на шаге 10, п. 3); `…k` — над фоном
-        // во всю страницу (без непокрашенной страницы: у неё свой вопрос, строка очереди).
+        // Non-separable modes (the coordinator's decision at step 10, item 3); `…k` is over a
+        // background across the whole page (without an unpainted page: it has its own question, a
+        // queue line).
         "lum" | "lumk" => ("/S gs ", "/S << /BM /Luminosity >>".to_string()),
         "color" | "colork" => ("/S gs ", "/S << /BM /Color >>".to_string()),
         "lumcak" => ("/S gs ", "/S << /BM /Luminosity /ca 0.5 >>".to_string()),
@@ -1768,13 +1799,13 @@ fn pair_pdf(&(tt, paint, m, bbox, cmp, draw, res, _): &Pair) -> Vec<u8> {
     )
 }
 
-/// «Без модели» (решение координатора на шаге 9, п. 2): швы неосевой решётки — поворот и
-/// наклон, ячейка доходит до края `BBox`; стандарт о растеризации швов молчит, модели gs
-/// нет (растр супер-ячейки — строка очереди). Закрытый список: строка плана, 16 бит,
-/// наибольшее число «настоящих» пикселей на пластину и наибольший |Δ| среди них (72 dpi,
-/// шаг 10, `measurements.md`). Вне списка — расхождение; строка списка с иным классом или
-/// большими числами — красная. У pw06 граница |Δ| — вся шкала (255 и 65 535): она пуста,
-/// строку держит только число пикселей.
+/// 'No model' (the coordinator's decision at step 9, item 2): the seams of a non-axis-aligned grid:
+/// rotation and skew, the cell reaches the edge of `BBox`; the standard is silent on the
+/// rasterization of seams, there is no gs model (the raster of a super-cell is a queue line). A
+/// closed list: the plan row, 16 bits, the largest number of 'real' pixels per plate and the
+/// largest |Δ| among them (72 dpi, step 10, `measurements.md`). Outside the list is a difference; a
+/// list row with another class or larger numbers is red. For pw06 the bound of |Δ| is the whole
+/// scale (255 and 65 535): it is empty, only the pixel count holds the row.
 const UNMODELED_SEAMS: [(&str, bool, u64, u32); 10] = [
     ("pw03", false, 16, 102),
     ("pw03", true, 16, 26214),
@@ -1788,15 +1819,15 @@ const UNMODELED_SEAMS: [(&str, bool, u64, u32); 10] = [
     ("pw15", true, 61, 13108),
 ];
 
-/// Начало записи `pdf.by_standard` «PaintType 2 с прозрачностью в ресурсах» — правила
-/// режима gs нет (шаг 10).
+/// The start of the `pdf.by_standard` record 'PaintType 2 with transparency in the resources':
+/// there is no gs-mode rule (step 10).
 const UNCOLORED_ALPHA: &str = "tiling pattern PaintType 2";
 
-/// Начало записи `pdf.by_standard` «трафарет узором с прозрачностью в ресурсах, 16 бит» —
-/// правила режима gs нет (шаг 10).
+/// The start of the `pdf.by_standard` record 'stencil with a pattern with transparency in the
+/// resources, 16 bits': there is no gs-mode rule (step 10).
 const STENCIL16_ALPHA: &str = "stencil mask painted with a tiling";
 
-/// Свой рендер строки плана: пластины, записи `pdf.by_standard`, `Spent::tiles`.
+/// The own render of a plan row: plates, `pdf.by_standard` records, `Spent::tiles`.
 fn pair_own(
     pdf: &[u8],
     dpi: u32,
@@ -1805,10 +1836,10 @@ fn pair_own(
     raster_off: bool,
 ) -> (gsref::Rendered, Vec<String>, u64) {
     let doc = common::open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page can be read");
     let mut options = scene_options(dpi, sixteen, raster_off);
     options.gs_mode = gs_mode;
-    let r = ifpdf_render::render(&doc, &page, &options).expect("свой рендер");
+    let r = ifpdf_render::render(&doc, &page, &options).expect("own render");
     let records = r
         .warnings
         .iter()
@@ -1823,8 +1854,8 @@ fn pair_own(
     (plates, records, r.spent.tiles)
 }
 
-/// Классы строки плана `row` на `tiffsep` и `psdcmyk16` (72 dpi): строка вывода; ошибки —
-/// в `errors`.
+/// The classes of the plan row `row` on `tiffsep` and `psdcmyk16` (72 dpi): an output line; errors
+/// go to `errors`.
 fn pair_check(
     row: &Pair,
     name: &str,
@@ -1832,7 +1863,7 @@ fn pair_check(
     cache: &gsref::Cache,
     errors: &mut Vec<String>,
 ) -> String {
-    // Разбор: `PDFE_PAIR_DPI` — другое разрешение (по умолчанию 72).
+    // Parsing: `PDFE_PAIR_DPI` is another resolution (72 by default).
     let dpi = std::env::var("PDFE_PAIR_DPI")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -1847,19 +1878,20 @@ fn pair_check(
     ] {
         let mut recipe = gsref::Recipe::new(device, dpi);
         recipe.profiles = Some(common::Set::Gsref.recipe());
-        let (reference, _) = gsref::reference_full(cache, &input, 1, &recipe).expect("эталон gs");
+        let (reference, _) =
+            gsref::reference_full(cache, &input, 1, &recipe).expect("gs reference");
         let gs = common::plates_hash(&reference);
         let (own, records, tiles) = pair_own(&pdf, dpi, sixteen, false, raster_off);
         if !raster_off && tiles != 1 {
-            errors.push(format!("{name}: без ускорения"));
+            errors.push(format!("{name}: without acceleration"));
         }
         let path = if tiles == 1 {
             "ускорение"
         } else {
-            "на плитку"
+            "per tile"
         };
-        // «Сдвиг края» (`gsref::compare`: все разные пиксели — значение есть в окне 3 × 3
-        // эталона, «настоящих» нет) — только у поворота и наклона (бриф, «Проверки A3»).
+        // 'Edge shift' (`gsref::compare`: every differing pixel has its value in the 3 × 3 window
+        // of the reference, no 'real' ones) only for rotation and skew (brief, 'Checks A3').
         let turned = matches!(row.2, "rot30" | "skew");
         let shifted = |side: &gsref::Rendered| {
             let v = gsref::compare(side, &reference, &gsref::Thresholds::default());
@@ -1873,9 +1905,9 @@ fn pair_check(
         let class = if common::plates_hash(&own) == gs {
             "совпал".to_string()
         } else if sixteen && harness::beyond(&own, &reference, QUANT16_TOLERANCE).is_none() {
-            "квантование 16 бит".to_string()
+            "16-bit quantization".to_string()
         } else if shifted(&own) {
-            "сдвиг края".to_string()
+            "edge shift".to_string()
         } else {
             let (mode, _, _) = pair_own(&pdf, dpi, sixteen, true, raster_off);
             if near(&mode) && !records.is_empty() {
@@ -1884,9 +1916,9 @@ fn pair_check(
                 .iter()
                 .any(|r| r.starts_with(UNCOLORED_ALPHA) || r.starts_with(STENCIL16_ALPHA))
             {
-                // Запись без правила режима gs (решение координатора на шаге 9, п. 2):
-                // режим gs — строка очереди.
-                format!("по стандарту, режим gs — очередь {records:?}")
+                // A record without a gs-mode rule (the coordinator's decision at step 9, item 2):
+                // the gs mode is a queue line.
+                format!("by the standard, the gs mode is a queue line {records:?}")
             } else if let Some(&(_, _, real, maxd)) = UNMODELED_SEAMS
                 .iter()
                 .find(|(n, s, _, _)| *n == name && *s == sixteen)
@@ -1896,8 +1928,7 @@ fn pair_check(
                 let delta = v.units.iter().map(|u| u.real_maxd).max().unwrap_or(0);
                 if most > real || delta > maxd {
                     errors.push(format!(
-                        "{name} {device:?}: без модели (швы), настоящих {most} > {real} или \
-                         |Δ| {delta} > {maxd}"
+                        "{name} {device:?}: no model (seams), real {most} > {real} or |Δ| {delta} > {maxd}"
                     ));
                 }
                 format!("без модели: швы неосевой решётки (настоящих {most}, |Δ| {delta})")
@@ -1920,8 +1951,7 @@ fn pair_check(
                     .collect();
                 let gm = near(&mode);
                 errors.push(format!(
-                    "{name} {device:?}: расхождение, записи {records:?}, режим gs = gs: {gm}, \
-                     {units:?}"
+                    "{name} {device:?}: difference, records {records:?}, the gs mode = gs: {gm}, {units:?}"
                 ));
                 "расхождение".to_string()
             }
@@ -1931,7 +1961,7 @@ fn pair_check(
             .any(|(n, s, _, _)| *n == name && *s == sixteen);
         if listed && !class.starts_with("без модели") && name.starts_with("pw") {
             errors.push(format!(
-                "{name} {device:?}: в перечне «без модели», а класс — {class}"
+                "{name} {device:?}: the list says 'no model', but the class is {class}"
             ));
         }
         line.push_str(&format!(" {device:?} — {class}, {path};"));
@@ -1939,10 +1969,11 @@ fn pair_check(
     line
 }
 
-/// A3, попарный план: у каждой строки и устройства (`tiffsep`, `psdcmyk16`, 72 dpi) класс —
-/// «совпал» (побайтно с gs), «квантование 16 бит» (|Δ| ≤ 2, `psdcmyk16`) или «по стандарту»
-/// (запись `pdf.by_standard`, а режим gs = gs); иного нет. Строки «ускорение» идут
-/// ускорением. Таблица — в выводе теста (`measurements.md`).
+/// A3, the pairwise plan: each row and device (`tiffsep`, `psdcmyk16`, 72 dpi) has the class
+/// 'matched' (byte for byte with gs), '16-bit quantization' (|Δ| ≤ 2, `psdcmyk16`) or 'by the
+/// standard' (a `pdf.by_standard` record, and the gs mode = gs); there is no other. The
+/// 'acceleration' rows run with the acceleration. The table is in the test output
+/// (`measurements.md`).
 #[test]
 fn pairwise_a3() {
     if !common::gs_ready(TITLE) {
@@ -1958,29 +1989,31 @@ fn pairwise_a3() {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
-/// Отсчёт краски `name` в пикселе (x, y) pt страницы при 72 dpi (y — от низа страницы).
+/// The sample of the colourant `name` at the pixel (x, y) pt of the page at 72 dpi (y is from the
+/// page bottom).
 fn ink_at(r: &gsref::Rendered, name: &[u8], x: u32, y: u32) -> u32 {
-    let plate = r.plates.iter().find(|p| p.name == name).expect("краска");
+    let plate = r.plates.iter().find(|p| p.name == name).expect("colourant");
     sample_at(plate, ((r.height - y - 1) * r.width + x) as usize)
 }
 
-/// Отсчёт 8 бит доли `v` (половина вверх).
+/// The 8-bit sample of the fraction `v` (half rounds up).
 fn level(v: f64) -> i64 {
     (v * 255.0 + 0.5).floor() as i64
 }
 
-/// Ср1 ревью диффа посадки 3: PaintType 2 с `ca 0.5` в ресурсах ячейки (запись
-/// `TILING_UNCOLORED_ALPHA`, правила режима gs нет) — свои числа по стандарту, а не любая
-/// разница: база DeviceCMYK 0,2 0,4 0 0,1 над K 30 % (нижняя половина страницы), ячейка —
-/// непрозрачный квадрат [0, 6]² и квадрат [5, 10]² с `ca 0.5` (`pair_pdf`, TT 1, `BBox` =
-/// шагу 10). Normal (ISO 32000-2 §11.3.3, §11.3.7): в непрозрачном — цвет базы, в
-/// полупрозрачном — ½·фон + ½·база: C 0,1, M 0,2, K 0,2. 8 и 16 бит (16 — уровнем 8 бит ±1).
+/// Sr1 of the diff review of landing 3: PaintType 2 with `ca 0.5` in the cell resources (the record
+/// `TILING_UNCOLORED_ALPHA`, no gs-mode rule): the own numbers by the standard, not any difference:
+/// the base DeviceCMYK 0.2 0.4 0 0.1 over K 30 % (the lower half of the page), the cell is an
+/// opaque square [0, 6]² and a square [5, 10]² with `ca 0.5` (`pair_pdf`, TT 1, `BBox` = step 10).
+/// Normal (ISO 32000-2 §11.3.3, §11.3.7): in the opaque one it is the base colour, in the
+/// semi-transparent one ½·background + ½·base: C 0.1, M 0.2, K 0.2. 8 and 16 bits (16 bits by the
+/// 8-bit level ±1).
 #[test]
 fn uncolored_alpha_by_formula() {
     let row: Pair = (1, 2, "axial", "eq", "none", "fill", "alpha", "tile");
     let pdf = pair_pdf(&row);
     let want = [
-        // (x, y) pt: ячейка (2, 2) — непрозрачный; (8, 8) — `ca 0.5`.
+        // (x, y) pt: cell (2, 2) is opaque; (8, 8) is `ca 0.5`.
         ((102, 22), [0.2, 0.4, 0.0, 0.1]),
         ((108, 28), [0.1, 0.2, 0.0, 0.2]),
     ];
@@ -1988,7 +2021,7 @@ fn uncolored_alpha_by_formula() {
         let (own, records, _) = pair_own(&pdf, 72, sixteen, false, false);
         assert!(
             records.iter().any(|r| r.starts_with(UNCOLORED_ALPHA)),
-            "запись: {records:?}"
+            "record: {records:?}"
         );
         for ((x, y), cmyk) in want {
             for (name, v) in [&b"Cyan"[..], b"Magenta", b"Yellow", b"Black"]
@@ -1999,7 +2032,7 @@ fn uncolored_alpha_by_formula() {
                 let got = if sixteen { (got + 128) / 257 } else { got };
                 assert!(
                     (got - level(v)).abs() <= 1,
-                    "16 бит {sixteen}, ({x}, {y}) {}: {got}, по формуле {}",
+                    "16 bits {sixteen}, ({x}, {y}) {}: {got}, by the formula {}",
                     String::from_utf8_lossy(name),
                     level(v)
                 );
@@ -2008,9 +2041,10 @@ fn uncolored_alpha_by_formula() {
     }
 }
 
-/// Ср1 ревью диффа посадки 3: трафарет узором с прозрачностью в ресурсах (pw19, запись
-/// `TILING_STENCIL16_ALPHA`) — свой на 16 битах тот же, что на 8: отсчёт 16 бит = 257 ×
-/// отсчёт 8 бит ± уровень (у gs на `psdcmyk16` — значения порядка 8-битных, строка очереди).
+/// Sr1 of the diff review of landing 3: a stencil with a pattern with transparency in the resources
+/// (pw19, the record `TILING_STENCIL16_ALPHA`): the own result at 16 bits is the same as at 8: the
+/// 16-bit sample = 257 × the 8-bit sample ± a level (for gs on `psdcmyk16` the values are of the
+/// order of 8-bit ones, a queue line).
 #[test]
 fn stencil_alpha_16_is_8() {
     let pdf = pair_pdf(&PAIRWISE[19]);
@@ -2018,7 +2052,7 @@ fn stencil_alpha_16_is_8() {
     let (sixteen, records, _) = pair_own(&pdf, 72, true, false, false);
     assert!(
         records.iter().any(|r| r.starts_with(STENCIL16_ALPHA)),
-        "запись: {records:?}"
+        "record: {records:?}"
     );
     let n = (eight.width * eight.height) as usize;
     for (a, b) in eight.plates.iter().zip(&sixteen.plates) {
@@ -2030,23 +2064,24 @@ fn stencil_alpha_16_is_8() {
         assert_eq!(
             far,
             0,
-            "{}: пикселей вне уровня",
+            "{}: pixels outside the level",
             String::from_utf8_lossy(&a.name)
         );
     }
 }
 
-/// Ср2 ревью диффа посадки 3: свои числа pw23 (Luminosity, ресурсы ячейки с `ca 0.5`, класс
-/// B; по стандарту — одна группа плиток в режиме рисования, ISO 32000-2 §11.6.7) по
-/// формулам §11.3.5: у CMYK C, M, Y — дополнения RGB, B = SetLum(Cb, Lum(Cs)), Lum = 0,3 R +
-/// 0,59 G + 0,11 B; K — от источника. Фон K 30 % (нижняя половина): пиксель ячейки (2, 2) —
-/// C 1 непрозрачный: Lum 0,7 → C = M = Y = 0,3, K 0; пиксель (8, 8) — M 1 с `ca 0.5`: Lum
-/// 0,41 → B: C = M = Y = 0,59, K 0, итог ½·фон + ½·B — C = M = Y = 0,295, K 0,15. 8 бит.
+/// Sr2 of the diff review of landing 3: the own numbers of pw23 (Luminosity, the cell resources
+/// with `ca 0.5`, class B; by the standard one group of tiles in the painting mode, ISO 32000-2
+/// §11.6.7) by the formulas of §11.3.5: for CMYK, C, M, Y are the complements of RGB, B =
+/// SetLum(Cb, Lum(Cs)), Lum = 0.3 R + 0.59 G + 0.11 B; K is from the source. Background K 30 %
+/// (lower half): the cell pixel (2, 2) is C 1 opaque: Lum 0.7 → C = M = Y = 0.3, K 0; the pixel (8,
+/// 8) is M 1 with `ca 0.5`: Lum 0.41 → B: C = M = Y = 0.59, K 0, the result ½·background + ½·B is C
+/// = M = Y = 0.295, K 0.15. 8 bits.
 #[test]
 fn pw23_luminosity_by_formula() {
     let (own, _, _) = pair_own(&pair_pdf(&PAIRWISE[23]), 72, false, false, false);
     let lum = |r: f64, g: f64, b: f64| 0.3 * r + 0.59 * g + 0.11 * b;
-    // Фон: CMY 0 → RGB 1, 1, 1 (Lum 1); SetLum сдвигает все три на l − 1.
+    // Background: CMY 0 → RGB 1, 1, 1 (Lum 1); SetLum shifts all three by l − 1.
     let set = |l: f64| 1.0 - (1.0 + (l - 1.0));
     let c_only = set(lum(0.0, 1.0, 1.0));
     let m_half = 0.5 * set(lum(1.0, 0.0, 1.0));
@@ -2062,7 +2097,7 @@ fn pw23_luminosity_by_formula() {
             let got = i64::from(ink_at(&own, name, x, y));
             assert!(
                 (got - level(v)).abs() <= 1,
-                "({x}, {y}) {}: {got}, по формуле {}",
+                "({x}, {y}) {}: {got}, by the formula {}",
                 String::from_utf8_lossy(name),
                 level(v)
             );
@@ -2070,8 +2105,9 @@ fn pw23_luminosity_by_formula() {
     }
 }
 
-/// Страница 200 × 200 pt: `area` залита узором с осевым шейдингом в ячейке (TT 1, `BBox` =
-/// шагу 100, M — масштаб 0,190933 со сдвигом, как у Altona v2 `technical2` стр. 1, форма Fm7).
+/// A 200 × 200 pt page: `area` is filled with a pattern with an axial shading in the cell (TT 1,
+/// `BBox` = step 100, M is scale 0.190933 with a shift, as in Altona v2 `technical2` p. 1, form
+/// Fm7).
 fn shading_cell_pdf(space: &str, c0: &str, c1: &str, area: &str) -> Vec<u8> {
     let p = pat("q 0 0 100 100 re W n /Sh1 sh Q")
         .bbox("0 0 100 100")
@@ -2089,13 +2125,13 @@ fn shading_cell_pdf(space: &str, c0: &str, c1: &str, area: &str) -> Vec<u8> {
     )
 }
 
-/// Сцены шейдинга в ячейке: DeviceRGB (перевод ICC) и DeviceCMYK.
+/// Scenes of a shading in the cell: DeviceRGB (ICC conversion) and DeviceCMYK.
 const SHADING_CELL: [(&str, &str, &str, &str); 2] = [
     ("rgb", "/DeviceRGB", "1 0.2 0", "0 0.5 1"),
     ("cmyk", "/DeviceCMYK", "0 0.8 1 0", "1 0.5 0 0"),
 ];
 
-/// Отсчёт `i` пластины.
+/// The sample `i` of the plate.
 fn sample_at(plate: &gsref::Plane, i: usize) -> u32 {
     match &plate.ink {
         gsref::Samples::U8(v) => u32::from(v[i]),
@@ -2103,12 +2139,12 @@ fn sample_at(plate: &gsref::Plane, i: usize) -> u32 {
     }
 }
 
-/// Шейдинг в ячейке — один растр на ячейку (С3 ревью диффа посадки 3; правило 3 брифа):
-/// свой рендер ячейки не зависит от области рисования узором — заливка 180 × 180 pt и
-/// заливка всей страницы дают те же пиксели внутри меньшей области (плитки, обрезанные её
-/// краем, — тоже), — и периодичен: у всей страницы пиксель (x, y) = (x + 19, y) = (x, y +
-/// 19) (период режима постоянного шага p = round(0,190933 · 100) = 19 px, `crate::tiling`).
-/// 8 и 16 бит, 72 dpi.
+/// A shading in the cell is one raster per cell (S3 of the diff review of landing 3; rule 3 of the
+/// brief): the own render of the cell does not depend on the area painted with the pattern (a 180 ×
+/// 180 pt fill and a fill of the whole page give the same pixels inside the smaller area, the tiles
+/// cut by its edge too) and is periodic: for the whole page the pixel (x, y) = (x + 19, y) = (x,
+/// y + 19) (the period of the constant-step mode p = round(0.190933 · 100) = 19 px,
+/// `crate::tiling`). 8 and 16 bits, 72 dpi.
 #[test]
 fn shading_cell_one_raster() {
     let p = 19;
@@ -2154,17 +2190,17 @@ fn shading_cell_one_raster() {
                 }
                 assert_eq!(
                     cut, 0,
-                    "{name} 16 бит {sixteen} {plate}: область меняет пиксели ячейки"
+                    "{name} 16 bits {sixteen} {plate}: the area changes the pixels of the cell"
                 );
-                assert_eq!(drift, 0, "{name} 16 бит {sixteen} {plate}: не периодичен");
+                assert_eq!(drift, 0, "{name} 16 bits {sixteen} {plate}: not periodic");
             }
         }
     }
 }
 
-/// A3: шейдинг в ячейке узора-плитки против gs (`tiffsep`, `psdcmyk16`, 72 dpi): DeviceRGB
-/// (перевод ICC) и DeviceCMYK — «совпал», побайтно (до С3 ревью диффа посадки 3 DeviceRGB
-/// был «без модели»: 559 «настоящих» на пластину, |Δ| 5 на 8 битах).
+/// A3: a shading in the cell of a tiling pattern against gs (`tiffsep`, `psdcmyk16`, 72 dpi):
+/// DeviceRGB (ICC conversion) and DeviceCMYK are 'matched', byte for byte (before S3 of the diff
+/// review of landing 3 DeviceRGB was 'no model': 559 'real' pixels per plate, |Δ| 5 at 8 bits).
 #[test]
 fn shading_cell_a3() {
     if !common::gs_ready(TITLE) {
@@ -2183,16 +2219,16 @@ fn shading_cell_a3() {
             let mut recipe = gsref::Recipe::new(device, 72);
             recipe.profiles = Some(common::Set::Gsref.recipe());
             let (reference, _) =
-                gsref::reference_full(&cache, &input, 1, &recipe).expect("эталон gs");
+                gsref::reference_full(&cache, &input, 1, &recipe).expect("gs reference");
             let (own, _, _) = pair_own(&pdf, 72, sixteen, false, false);
             let v = gsref::compare(&own, &reference, &gsref::Thresholds::default());
             let equal = common::plates_hash(&own) == common::plates_hash(&reference);
             let most = v.units.iter().map(|u| u.real).max().unwrap_or(0);
             let delta = v.units.iter().map(|u| u.real_maxd).max().unwrap_or(0);
-            eprintln!("{name} {device:?}: побайтно {equal}, настоящих {most}, |Δ| {delta}");
+            eprintln!("{name} {device:?}: bytewise {equal}, real {most}, |Δ| {delta}");
             if !equal {
                 errors.push(format!(
-                    "{name} {device:?}: не совпал, настоящих {most}, |Δ| {delta}"
+                    "{name} {device:?}: did not match, real {most}, |Δ| {delta}"
                 ));
             }
         }
@@ -2200,9 +2236,9 @@ fn shading_cell_a3() {
     assert!(errors.is_empty(), "{errors:#?}");
 }
 
-/// Разбор расхождений попарного плана (`#[ignore]`): у строки `PDFE_PAIR` (номер) — она же
-/// с одним фактором, заменённым на «простое» значение (M осевая, `BBox` = шагу,
-/// компоновщика нет, ресурсы пусты, рисование — путь, TT 2).
+/// Analysis of the differences of the pairwise plan (`#[ignore]`): for the row `PDFE_PAIR` (a
+/// number): the same row with one factor replaced by a 'simple' value (M axis-aligned, `BBox` =
+/// step, no compositor, empty resources, painting is a path, TT 2).
 #[test]
 #[ignore]
 fn pairwise_probe() {
@@ -2220,19 +2256,19 @@ fn pairwise_probe() {
         let variants: [(&str, Pair); 7] = [
             ("как есть", row),
             (
-                "M осевая",
+                "M axial",
                 (row.0, row.1, "axial", row.3, row.4, row.5, row.6, row.7),
             ),
             (
-                "BBox = шагу",
+                "BBox = step",
                 (row.0, row.1, row.2, "eq", row.4, row.5, row.6, row.7),
             ),
             (
-                "без компоновщика",
+                "without the compositor",
                 (row.0, row.1, row.2, row.3, "none", row.5, row.6, row.7),
             ),
             (
-                "ресурсы пусты",
+                "resources empty",
                 (row.0, row.1, row.2, row.3, row.4, row.5, "empty", row.7),
             ),
             (
@@ -2249,9 +2285,9 @@ fn pairwise_probe() {
     eprintln!("{errors:#?}");
 }
 
-/// Разбор (`#[ignore]`): строки `PDFE_PAIRS` вида `tt,pt,m,bbox,cmp,draw,res,path;…` —
-/// классы, как у `pairwise_a3`, и у расхождений — частые пары значений «gs, свой» по
-/// пластинам (`PDFE_PAIR_DPI` — разрешение).
+/// Analysis (`#[ignore]`): rows `PDFE_PAIRS` of the form `tt,pt,m,bbox,cmp,draw,res,path;…`: the
+/// classes as in `pairwise_a3`, and for the differences the frequent pairs of values 'gs, own' per
+/// plate (`PDFE_PAIR_DPI` is the resolution).
 #[test]
 #[ignore]
 fn pairwise_rows() {
@@ -2270,7 +2306,7 @@ fn pairwise_rows() {
             .split(',')
             .map(|v| &*Box::leak(v.trim().to_string().into_boxed_str()))
             .collect();
-        assert_eq!(f.len(), 8, "строка {row}");
+        assert_eq!(f.len(), 8, "row {row}");
         let pair: Pair = (
             f[0].parse().expect("TT"),
             f[1].parse().expect("PaintType"),
@@ -2296,7 +2332,7 @@ fn pairwise_rows() {
         ] {
             let mut recipe = gsref::Recipe::new(device, dpi);
             recipe.profiles = Some(common::Set::Gsref.recipe());
-            let (gs, _) = gsref::reference_full(&cache, &input, 1, &recipe).expect("эталон gs");
+            let (gs, _) = gsref::reference_full(&cache, &input, 1, &recipe).expect("gs reference");
             let (own, _, _) = pair_own(&pdf, dpi, sixteen, false, pair.7 == "tile");
             for plate in &gs.plates {
                 let Some(mine) = own.plates.iter().find(|p| p.name == plate.name) else {
@@ -2323,7 +2359,7 @@ fn pairwise_rows() {
                 top.truncate(5);
                 if !top.is_empty() {
                     eprintln!(
-                        "  {device:?} {}: (gs, свой) × (пикселей, первый) {top:?}",
+                        "  {device:?} {}: (gs, own) × (pixels, first) {top:?}",
                         String::from_utf8_lossy(&plate.name)
                     );
                 }
@@ -2332,12 +2368,12 @@ fn pairwise_rows() {
     }
 }
 
-// ---------------------------------------------------------------- Б5 (бомбы)
+// ---------------------------------------------------------------- B5 (bombs)
 
-/// Бомба Б5 (`#[ignore]`, release): рендер с правкой `tune`, время и итог; вывод — строка
-/// для `measurements.md` (время, итог, `Spent::tiles`, оценка `Spent::memory`; пик RSS —
-/// `/usr/bin/time -l` у процесса с одной бомбой). Release: `cargo test --release -p
-/// ifpdf-render --test tiling -- --ignored b5_`.
+/// Bomb B5 (`#[ignore]`, release): a render with the parameters changed by `tune`, the time and the
+/// outcome; the output is a line for `measurements.md` (time, outcome, `Spent::tiles`, the estimate
+/// `Spent::memory`; the peak RSS is `/usr/bin/time -l` of a process with one bomb). Release: `cargo
+/// test --release -p ifpdf-render --test tiling -- --ignored b5_`.
 fn b5(
     name: &str,
     pdf: &[u8],
@@ -2345,31 +2381,31 @@ fn b5(
     tune: impl Fn(&mut ifpdf_render::Options),
 ) -> (Result<ifpdf_render::Spent, ifpdf_render::Error>, f64) {
     let doc = common::open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page can be read");
     let mut options = ifpdf_render::Options::new(dpi);
     options.profiles = common::Set::Gsref.render();
     tune(&mut options);
     let (cpu0, start) = (cpu_seconds(), std::time::Instant::now());
     let r = ifpdf_render::render(&doc, &page, &options).map(|r| r.spent);
     let wall = start.elapsed().as_secs_f64();
-    // Время — процессорное время процесса (рендер в одном потоке: `threads` 1), где `ps`
-    // его даёт: стена под чужой нагрузкой машины мерит машину, а не рендер.
+    // The time is the CPU time of the process (the render in one thread: `threads` 1), where `ps`
+    // gives it: wall time under another load of the machine measures the machine, not the render.
     let took = match (cpu0, cpu_seconds()) {
         (Some(a), Some(b)) => b - a,
         _ => wall,
     };
     match &r {
         Ok(spent) => eprintln!(
-            "Б5 {name}: {took:.2} с процессора ({wall:.2} с стены), Ok, плиток {}, оценка \
-             памяти {} байт",
+            "\u{411}5 {name}: {took:.2} s CPU ({wall:.2} s wall), Ok, tiles {}, memory estimate \
+             {} bytes",
             spent.tiles, spent.memory
         ),
-        Err(e) => eprintln!("Б5 {name}: {took:.2} с процессора ({wall:.2} с стены), {e}"),
+        Err(e) => eprintln!("\u{411}5 {name}: {took:.2} s CPU ({wall:.2} s wall), {e}"),
     }
     (r, took)
 }
 
-/// Процессорное время этого процесса, с (`ps -o time=`: `[[ч:]м:]с.доли`).
+/// The CPU time of this process, s (`ps -o time=`: `[[h:]m:]s.fraction`).
 fn cpu_seconds() -> Option<f64> {
     let out = std::process::Command::new("ps")
         .args(["-o", "time=", "-p", &std::process::id().to_string()])
@@ -2381,13 +2417,13 @@ fn cpu_seconds() -> Option<f64> {
     })
 }
 
-/// Отказ пределом рендера `what`.
+/// A failure by the render limit `what`.
 fn limit_of(r: &Result<ifpdf_render::Spent, ifpdf_render::Error>, what: &str) -> bool {
     matches!(r, Err(e @ ifpdf_render::Error::Limit { what: w, .. }) if e.code() == "render.limit" && *w == what)
 }
 
-/// Страница A4 с заливкой узором `/P` (объект 4) и объектами `more` после него; `res` —
-/// ещё ресурсы страницы, `before` — до заливки.
+/// An A4 page with a fill with the pattern `/P` (object 4) and the objects `more` after it; `res`
+/// is more page resources, `before` is before the fill.
 fn a4(p: &Pat, more: &[Vec<u8>], res: &str, before: &str) -> Vec<u8> {
     let mut objs = vec![p.object()];
     objs.extend(more.iter().cloned());
@@ -2399,11 +2435,11 @@ fn a4(p: &Pat, more: &[Vec<u8>], res: &str, before: &str) -> Vec<u8> {
     )
 }
 
-/// Поворот на 30°.
+/// Rotation by 30°.
 const TURN30: &str = "0.866025 0.5 -0.5 0.866025 0 0";
 
-/// Б5: штриховка ячейкой 0,01 pt с шагом 0,01 pt, повёрнутая на 30°, A4, 600 dpi — путь «на
-/// плитку», плиток больше 2²⁴: `render.limit` (`tiles`) за ≤ 1 с.
+/// B5: a hatching with a cell 0.01 pt with step 0.01 pt, rotated by 30°, A4, 600 dpi: the 'per
+/// tile' path, more than 2²⁴ tiles: `render.limit` (`tiles`) in ≤ 1 s.
 #[test]
 #[ignore]
 fn b5_turn30_limit() {
@@ -2411,26 +2447,26 @@ fn b5_turn30_limit() {
         .bbox("0 0 0.01 0.01")
         .step("0.01", "0.01")
         .matrix(TURN30);
-    let (r, took) = b5("поворот 30°, 0,01 pt", &a4(&p, &[], "", ""), 600, |_| {});
+    let (r, took) = b5("rotation 30°, 0.01 pt", &a4(&p, &[], "", ""), 600, |_| {});
     assert!(limit_of(&r, "tiles"), "{r:?}");
     assert!(took <= 1.0, "{took}");
 }
 
-/// Б5: ячейка 10⁶ × 10⁶ pt на A4 при 600 dpi — одна плитка, растр образца больше
-/// `Limits::tile_raster`: путь «на плитку»; `Ok` или отказ пределом за ≤ 60 с.
+/// B5: a 10⁶ × 10⁶ pt cell on A4 at 600 dpi: one tile, the sample raster is larger than
+/// `Limits::tile_raster`: the 'per tile' path; `Ok` or a refusal by a limit in ≤ 60 s.
 #[test]
 #[ignore]
 fn b5_huge_cell() {
     let p = pat(&format!("{C}0 0 1000000 1000000 re f"))
         .bbox("0 0 1000000 1000000")
         .step("1000000", "1000000");
-    let (r, took) = b5("ячейка 10⁶ pt", &a4(&p, &[], "", ""), 600, |_| {});
+    let (r, took) = b5("cell 10⁶ pt", &a4(&p, &[], "", ""), 600, |_| {});
     assert!(r.is_ok() || limit_of(&r, "tiles"), "{r:?}");
     assert!(took <= 60.0, "{took}");
 }
 
-/// Б5: 64 уровня вложенных узоров (ячейка уровня i рисует узор уровня i + 1) на A4 при
-/// 600 dpi — `Ok` или отказ с видом (глубина) за ≤ 60 с.
+/// B5: 64 levels of nested patterns (the cell of level i draws the pattern of level i + 1) on A4 at
+/// 600 dpi: `Ok` or a failure with a kind (depth) in ≤ 60 s.
 #[test]
 #[ignore]
 fn b5_nested64() {
@@ -2454,13 +2490,13 @@ fn b5_nested64() {
         &objs,
         (595, 842),
     );
-    let (r, took) = b5("64 уровня", &pdf, 600, |_| {});
-    eprintln!("64 уровня: {r:?}");
+    let (r, took) = b5("64 levels", &pdf, 600, |_| {});
+    eprintln!("64 levels: {r:?}");
     assert!(took <= 60.0, "{took}");
 }
 
-/// Б5: узор, чья ячейка рисует его же (ссылка на себя), на A4 при 600 dpi — `Ok` или отказ
-/// с видом за ≤ 60 с, без зависания.
+/// B5: a pattern whose cell draws itself (a self-reference) on A4 at 600 dpi: `Ok` or a failure
+/// with a kind in ≤ 60 s, no hang.
 #[test]
 #[ignore]
 fn b5_self_reference() {
@@ -2470,13 +2506,13 @@ fn b5_self_reference() {
     .bbox("0 0 10 10")
     .step("10", "10")
     .res("/Pattern << /P 4 0 R >>");
-    let (r, took) = b5("ссылка на себя", &a4(&p, &[], "", ""), 600, |_| {});
-    eprintln!("ссылка на себя: {r:?}");
+    let (r, took) = b5("reference to itself", &a4(&p, &[], "", ""), 600, |_| {});
+    eprintln!("reference to itself: {r:?}");
     assert!(took <= 60.0, "{took}");
 }
 
-/// Б5: путь «на плитку» у предела — штриховка с шагом 0,18 pt, повёрнутая на 30°, A4 при
-/// 600 dpi (≈ 1,55·10⁷ плиток, не больше 2²⁴): рисунок, а не отказ, `Ok` за ≤ 60 с.
+/// B5: the 'per tile' path at the limit: a hatching with step 0.18 pt, rotated by 30°, A4 at 600
+/// dpi (≈ 1.55·10⁷ tiles, not more than 2²⁴): a picture, not a failure, `Ok` in ≤ 60 s.
 #[test]
 #[ignore]
 fn b5_turn30_at_limit() {
@@ -2484,14 +2520,14 @@ fn b5_turn30_at_limit() {
         .bbox("0 0 0.18 0.18")
         .step("0.18", "0.18")
         .matrix(TURN30);
-    let (r, took) = b5("поворот 30°, 0,18 pt", &a4(&p, &[], "", ""), 600, |_| {});
-    let spent = r.expect("у предела — рисуется");
-    assert!(spent.tiles > 1 << 23, "плиток {}", spent.tiles);
+    let (r, took) = b5("rotation 30°, 0.18 pt", &a4(&p, &[], "", ""), 600, |_| {});
+    let spent = r.expect("at the limit it is drawn");
+    assert!(spent.tiles > 1 << 23, "tiles {}", spent.tiles);
     assert!(took <= 60.0, "{took}");
 }
 
-/// Страница A4 с узором: ячейка — квадрат во весь `BBox` `b` pt, шаг 1 pt, поворот на 30°
-/// (путь «на плитку»): ≈ 5·10⁵ плиток, перекрытие `b`² на пиксель.
+/// An A4 page with a pattern: the cell is a square over the whole `BBox` `b` pt, step 1 pt,
+/// rotation by 30° (the 'per tile' path): ≈ 5·10⁵ tiles, overlap `b`² per pixel.
 fn big_tiles(b: &str) -> Vec<u8> {
     let p = pat(&format!("{C}0 0 {b} {b} re f"))
         .bbox(&format!("0 0 {b} {b}"))
@@ -2500,15 +2536,14 @@ fn big_tiles(b: &str) -> Vec<u8> {
     a4(&p, &[], "", "")
 }
 
-/// Б5 (Ср3 ревью диффа посадки 3): пиксели плиток по одной — в `Limits::work`. Крупная
-/// плитка с перекрытием (`BBox` 40 pt при шаге 1 pt, 600 dpi: ≈ 5·10⁵ плиток по ≈ 2·10⁵
-/// пикселей рамки — ≈ 10¹¹ записей) — `render.limit` (`work`) до исполнения, за ≤ 1 с; у
-/// предела работы (`BBox` 15 pt, ≈ 1,5·10¹⁰ из 2³⁴) — рисунок или отказ пределом за ≤ 60 с
-/// процессора.
+/// B5 (Sr3 of the diff review of landing 3): the pixels of tiles one by one are in `Limits::work`.
+/// A large tile with overlap (`BBox` 40 pt with step 1 pt, 600 dpi: ≈ 5·10⁵ tiles of ≈ 2·10⁵ frame
+/// pixels: ≈ 10¹¹ writes) gives `render.limit` (`work`) before the execution, in ≤ 1 s; at the work
+/// limit (`BBox` 15 pt, ≈ 1.5·10¹⁰ of 2³⁴) a picture or a failure by a limit in ≤ 60 s of CPU.
 #[test]
 #[ignore]
 fn b5_big_tiles() {
-    let (r, took) = b5("плитка 40 pt, шаг 1 pt", &big_tiles("40"), 600, |_| {});
+    let (r, took) = b5("tile 40 pt, step 1 pt", &big_tiles("40"), 600, |_| {});
     assert!(limit_of(&r, "work"), "{r:?}");
     assert!(took <= 1.0, "{took}");
 }
@@ -2516,7 +2551,7 @@ fn b5_big_tiles() {
 #[test]
 #[ignore]
 fn b5_big_tiles_at_limit() {
-    let (r, took) = b5("плитка 15 pt, шаг 1 pt", &big_tiles("15"), 600, |_| {});
+    let (r, took) = b5("tile 15 pt, step 1 pt", &big_tiles("15"), 600, |_| {});
     assert!(
         r.is_ok() || limit_of(&r, "work") || limit_of(&r, "memory"),
         "{r:?}"
@@ -2524,10 +2559,10 @@ fn b5_big_tiles_at_limit() {
     assert!(took <= 60.0, "{took}");
 }
 
-/// Пик RSS (байт) процесса этого теста, запущенного заново с одним тестом `name` и
-/// окружением `PDFE_B5_CHILD` = `scene` (`/usr/bin/time -l`, macOS).
+/// The peak RSS (bytes) of the process of this test, restarted with the one test `name` and the
+/// environment `PDFE_B5_CHILD` = `scene` (`/usr/bin/time -l`, macOS).
 fn child_peak_rss(name: &str, scene: &str) -> u64 {
-    let exe = std::env::current_exe().expect("путь теста");
+    let exe = std::env::current_exe().expect("the test path");
     let out = std::process::Command::new("/usr/bin/time")
         .arg("-l")
         .arg(exe)
@@ -2550,14 +2585,15 @@ fn child_peak_rss(name: &str, scene: &str) -> u64 {
     err.lines()
         .find(|l| l.contains("maximum resident set size"))
         .and_then(|l| l.split_whitespace().next()?.parse().ok())
-        .unwrap_or_else(|| panic!("{scene}: нет пика RSS в {err}"))
+        .unwrap_or_else(|| panic!("{scene}: no peak RSS in {err}"))
 }
 
-/// Б5 (С2 ревью диффа посадки 3): неосевая решётка (поворот 30°) с шагом 0,000016 pt по x и
-/// 100 pt по y на A4 при 72 dpi — ≈ 3,8·10⁸ плиток в ≈ 2²⁶ столбцах: `render.limit` (`tiles`)
-/// за ≤ 1 с, и столбцы не хранятся — пик RSS процесса не больше пика той же страницы со
-/// сплошной заливкой + 10 % (до правки — 2,46 ГБ). Release: `cargo test --release -p
-/// ifpdf-render --test tiling -- --ignored --exact b5_free_columns`.
+/// B5 (S2 of the diff review of landing 3): a non-axis-aligned grid (rotation 30°) with step
+/// 0.000016 pt along x and 100 pt along y on A4 at 72 dpi: ≈ 3.8·10⁸ tiles in ≈ 2²⁶ columns:
+/// `render.limit` (`tiles`) in ≤ 1 s, and the columns are not stored: the peak RSS of the process
+/// is not above the peak of the same page with a solid fill + 10 % (before the fix: 2.46 GB).
+/// Release: `cargo test --release -p ifpdf-render --test tiling -- --ignored --exact
+/// b5_free_columns`.
 #[test]
 #[ignore]
 fn b5_free_columns() {
@@ -2568,37 +2604,43 @@ fn b5_free_columns() {
                 .bbox("0 0 0.000016 100")
                 .step("0.000016", "100")
                 .matrix(TURN30);
-            let (r, took) = b5("неосевая, 2²⁶ столбцов", &a4(&p, &[], "", ""), 72, |_| {});
+            let (r, took) = b5(
+                "non-axis-aligned, 2²⁶ columns",
+                &a4(&p, &[], "", ""),
+                72,
+                |_| {},
+            );
             assert!(limit_of(&r, "tiles"), "{r:?}");
             assert!(took <= 1.0, "{took}");
         }
         Ok("solid") => {
             let pdf = pdf(&format!("{C}0 0 595 842 re f"), "", &[], (595, 842));
-            let (r, _) = b5("сплошная заливка", &pdf, 72, |_| {});
+            let (r, _) = b5("solid fill", &pdf, 72, |_| {});
             assert!(r.is_ok(), "{r:?}");
         }
-        Ok(other) => panic!("нет сцены {other}"),
+        Ok(other) => panic!("no scene {other}"),
         Err(_) => {
             let base = child_peak_rss(name, "solid");
             let free = child_peak_rss(name, "free");
-            eprintln!("Б5 {name}: пик RSS {free} байт, сплошная заливка — {base}");
+            eprintln!("B5 {name}: peak RSS {free} bytes, solid fill {base}");
             assert!(
                 free as f64 <= base as f64 * 1.1,
-                "пик RSS {free} > {base} + 10 %"
+                "peak RSS {free} > {base} + 10 %"
             );
         }
     }
 }
 
-/// Неосевая решётка считается в пространстве устройства: число плиток одной сцены (поворот
-/// 30° и наклон, шаг 1 pt, страница 200 × 100 pt) при 72, 300 и 600 dpi одно с точностью до
-/// краевых — плиток, чья рамка задевает рамку области только запасом в пиксель и
-/// округлением рамки до пикселей (полоса не шире 2 px = 2 pt при 72 dpi с каждой стороны).
-/// Ячейка рисуется (плиток не меньше, чем шагов на площади области).
+/// A non-axis-aligned grid is counted in device space: the number of tiles of one scene (rotation
+/// 30° and skew, step 1 pt, a 200 × 100 pt page) at 72, 300 and 600 dpi is the same up to the edge
+/// ones: the tiles whose frame touches the frame of the area only by the one-pixel margin and the
+/// rounding of the frame to pixels (a band not wider than 2 px = 2 pt at 72 dpi on each side). The
+/// cell is drawn (there are at least as many tiles as steps over the area).
 #[test]
 fn free_grid_count_is_dpi_free() {
     let (w, h, step) = (200.0_f64, 100.0_f64, 1.0_f64);
-    // Краевые: полоса 2 pt вокруг рамки области, расширенной рамкой ячейки (≤ 2 шага).
+    // Edge ones: a 2 pt band around the frame of the area, extended by the frame of the cell (≤ 2
+    // steps).
     let edge = (2.0 * (w + h) + 8.0 * (2.0 + 2.0 * step)) * 2.0 / (step * step);
     for m in [TURN30, "1 0 0.5 1 0 0"] {
         let p = pat(&format!("{C}0 0 0.5 1 re f"))
@@ -2613,21 +2655,21 @@ fn free_grid_count_is_dpi_free() {
         let base = count(72);
         assert!(
             base as f64 >= w * h / (step * step),
-            "M [{m}]: плиток {base}"
+            "M [{m}]: tiles {base}"
         );
         for dpi in [300, 600] {
             let n = count(dpi);
-            eprintln!("M [{m}]: плиток {base} при 72 dpi, {n} при {dpi} dpi (краевых ≤ {edge})");
+            eprintln!("M [{m}]: tiles {base} at 72 dpi, {n} at {dpi} dpi (edge ≤ {edge})");
             assert!(
                 (n as f64 - base as f64).abs() <= edge,
-                "M [{m}]: плиток {n} при {dpi} dpi, {base} при 72 dpi (краевых ≤ {edge})"
+                "M [{m}]: tiles {n} at {dpi} dpi, {base} at 72 dpi (edge ≤ {edge})"
             );
         }
     }
 }
 
-/// Ячейка с группой (`mul_group` шага 0: форма с `/Group` и Multiply над голубым фоном),
-/// шаг `step` pt, TT `tt` — A4.
+/// A cell with a group (`mul_group` of step 0: a form with `/Group` and Multiply over a cyan
+/// background), step `step` pt, TT `tt`: A4.
 fn group_hatch(step: &str, tt: u8) -> Vec<u8> {
     let form = common::stream(
         &format!(
@@ -2644,30 +2686,29 @@ fn group_hatch(step: &str, tt: u8) -> Vec<u8> {
     a4(&p, &[form], "", &format!("{C}0 0 595 842 re f "))
 }
 
-/// Б5 (Ж3): ячейка с группой на штриховке A4 0,5 pt при 600 dpi (≈ 2·10⁶ плиток) и у
-/// предела 2²⁴ (TT 2, шаг 0,175 pt — ≈ 1,6·10⁷ плиток): путь «на плитку», `Ok` за ≤ 60 с
-/// каждая.
+/// B5 (Zh3): a cell with a group on a hatching of A4 0.5 pt at 600 dpi (≈ 2·10⁶ tiles) and at the
+/// limit 2²⁴ (TT 2, step 0.175 pt: ≈ 1.6·10⁷ tiles): the 'per tile' path, `Ok` in ≤ 60 s each.
 #[test]
 #[ignore]
 fn b5_group_hatch() {
-    let (r, took) = b5("группа, 0,5 pt", &group_hatch("0.5", 1), 600, |_| {});
-    let spent = r.expect("штриховка 0,5 pt рисуется");
-    assert!(spent.tiles > 1 << 20, "плиток {}", spent.tiles);
+    let (r, took) = b5("group, 0.5 pt", &group_hatch("0.5", 1), 600, |_| {});
+    let spent = r.expect("the 0.5 pt hatching is drawn");
+    assert!(spent.tiles > 1 << 20, "tiles {}", spent.tiles);
     assert!(took <= 60.0, "{took}");
 }
 
 #[test]
 #[ignore]
 fn b5_group_at_limit() {
-    let (r, took) = b5("группа у предела", &group_hatch("0.175", 2), 600, |_| {});
-    let spent = r.expect("у предела — рисуется");
-    assert!(spent.tiles > 1 << 23, "плиток {}", spent.tiles);
+    let (r, took) = b5("group at the limit", &group_hatch("0.175", 2), 600, |_| {});
+    let spent = r.expect("at the limit it is drawn");
+    assert!(spent.tiles > 1 << 23, "tiles {}", spent.tiles);
     assert!(took <= 60.0, "{took}");
 }
 
-/// Бомба под компоновщиком (решение координатора на шаге 8, п. 1): ячейка 0,01 pt с шагом
-/// 0,01 pt под `ca 0.5` на A4 при 600 dpi — плитки по одной в группе правила 2, плиток
-/// больше 2²⁴: `render.limit` (`tiles`) до исполнения, за ≤ 1 с, а не зависание.
+/// A bomb under the compositor (the coordinator's decision at step 8, item 1): a 0.01 pt cell with
+/// step 0.01 pt under `ca 0.5` on A4 at 600 dpi: tiles one by one in the group of rule 2, more than
+/// 2²⁴ tiles: `render.limit` (`tiles`) before the execution, in ≤ 1 s, not a hang.
 #[test]
 #[ignore]
 fn b5_compose_limit() {
@@ -2675,16 +2716,16 @@ fn b5_compose_limit() {
         .bbox("0 0 0.01 0.01")
         .step("0.01", "0.01");
     let pdf = a4(&p, &[], "/ExtGState << /S << /ca 0.5 >> >>", "/S gs ");
-    let (r, took) = b5("компоновщик, 0,01 pt", &pdf, 600, |_| {});
+    let (r, took) = b5("compositor, 0.01 pt", &pdf, 600, |_| {});
     assert!(limit_of(&r, "tiles"), "{r:?}");
     assert!(took <= 1.0, "{took}");
 }
 
 // ---------------------------------------------------------------- A10, A11
 
-/// Страницы A10 (бриф S1-49, «Общие проверки»): по пути записи пикселей — (сцена A3, откат
-/// `tiling_raster_off`). Плитки по одной без компоновщика и в группе, ускорение (с
-/// перекрытием и шагом меньше пикселя), бесцветный узор, обводка, текст.
+/// A10 pages (brief S1-49, 'General checks'): by the pixel-writing path: (an A3 scene, the rollback
+/// `tiling_raster_off`). Tiles one by one without the compositor and in a group, acceleration (with
+/// overlap and a step smaller than a pixel), an uncoloured pattern, a stroke, text.
 const A10: [(&str, bool); 8] = [
     ("grid_tt1@72", true),
     ("grid_tt1@72", false),
@@ -2700,7 +2741,7 @@ fn scene(name: &str) -> Case {
     all()
         .into_iter()
         .find(|c| c.name == name)
-        .unwrap_or_else(|| panic!("нет сцены {name}"))
+        .unwrap_or_else(|| panic!("no scene {name}"))
 }
 
 fn scene_options(dpi: u32, sixteen: bool, raster_off: bool) -> ifpdf_render::Options {
@@ -2714,7 +2755,7 @@ fn scene_options(dpi: u32, sixteen: bool, raster_off: bool) -> ifpdf_render::Opt
     options
 }
 
-/// Пластины и `Spent` без `memory`.
+/// The plates and `Spent` without `memory`.
 fn view(r: &ifpdf_render::Rendered) -> (String, String) {
     let mut spent = r.spent;
     spent.memory = 0;
@@ -2724,15 +2765,15 @@ fn view(r: &ifpdf_render::Rendered) -> (String, String) {
     )
 }
 
-/// A10: полосы 1, 2, 3, 7, 64 строки, потоки, проходы (`common::A2::Full`) и полосы при 18
-/// потоках — пластины и `Spent` (без `memory`) те же, что одной полосой; граница полосы
-/// проходит и внутри растра образца, и по шву плиток.
+/// A10: strips of 1, 2, 3, 7, 64 rows, threads, passes (`common::A2::Full`) and strips at 18
+/// threads: the plates and `Spent` (without `memory`) are the same as with one strip; the strip
+/// boundary passes both inside the sample raster and along the tile seam.
 #[test]
 fn a10_bands() {
     for (name, raster_off) in A10 {
         let case = scene(name);
         let doc = common::open(&case.pdf);
-        let page = doc.page(1).expect("страница").expect("страница читается");
+        let page = doc.page(1).expect("page").expect("the page can be read");
         for sixteen in [false, true] {
             let options = scene_options(case.dpi, sixteen, raster_off);
             let one = common::render_with(&doc, &page, &options, common::A2::Full)
@@ -2742,38 +2783,38 @@ fn a10_bands() {
                 let mut banded = options.clone();
                 banded.band_rows = rows;
                 banded.threads = threads;
-                let got = ifpdf_render::render(&doc, &page, &banded).expect("полосы");
+                let got = ifpdf_render::render(&doc, &page, &banded).expect("bands");
                 assert_eq!(
                     view(&got),
                     want,
-                    "{name} {sixteen}: полосы {rows}, потоков {threads}"
+                    "{name} {sixteen}: bands {rows}, threads {threads}"
                 );
             }
         }
     }
 }
 
-/// A11 (детерминизм): три сцены (ускорение, плитки по одной в группе, текст) — два процесса
-/// дают те же пластины (хеш этого процесса — `PDFE_TILING_A11` или вывод теста), `threads`
-/// 1 и 18 — побайтно.
+/// A11 (determinism): three scenes (acceleration, tiles one by one in a group, text): two processes
+/// give the same plates (the hash of this process is `PDFE_TILING_A11` or the test output),
+/// `threads` 1 and 18 byte for byte.
 #[test]
 fn a11_determinism() {
     let mut line = String::new();
     for name in ["ovl_tt2@300", "cmp_nov_ca@72", "text_tr0@72"] {
         let case = scene(name);
         let doc = common::open(&case.pdf);
-        let page = doc.page(1).expect("страница").expect("страница читается");
+        let page = doc.page(1).expect("page").expect("the page can be read");
         let mut options = scene_options(case.dpi, false, false);
         options.threads = 1;
         options.band_rows = 5;
-        let one = ifpdf_render::render(&doc, &page, &options).expect("рендер");
+        let one = ifpdf_render::render(&doc, &page, &options).expect("render");
         options.threads = 18;
-        let many = ifpdf_render::render(&doc, &page, &options).expect("рендер");
-        assert_eq!(view(&one), view(&many), "{name}: потоки 1 и 18");
+        let many = ifpdf_render::render(&doc, &page, &options).expect("render");
+        assert_eq!(view(&one), view(&many), "{name}: threads 1 and 18");
         line.push_str(&format!("{name} {} ", view(&one).0));
     }
     eprintln!("A11: {line}");
     if let Ok(want) = std::env::var("PDFE_TILING_A11") {
-        assert_eq!(line.trim(), want.trim(), "A11: другой процесс");
+        assert_eq!(line.trim(), want.trim(), "A11: another process");
     }
 }

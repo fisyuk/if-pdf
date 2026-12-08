@@ -1,12 +1,12 @@
-# Сборка шрифтов подстановки Symbol и ZapfDingbats (бриф S1-74, Р2–Р4) — Type 1 (.pfa).
-# Запуск — из make.sh: python -I build.py <DejaVuSans.ttf> <LICENSE DejaVu> <fonts/> <encodings.rs> <выход>
+# Build of the Symbol and ZapfDingbats substitution fonts (brief S1-74, R2–R4) — Type 1 (.pfa).
+# Run — from make.sh: python -I build.py <DejaVuSans.ttf> <LICENSE DejaVu> <fonts/> <encodings.rs> <output>
 #
-# Глиф: имя (D.5/D.6, добавки AFM) → юникод (pua.tsv, затем AGL: Symbol — glyphlist.txt,
-# ZapfDingbats — zapfdingbats.txt, затем glyphlist.txt) → глиф DejaVu Sans 2.37. Контур × 1000/upem, точки
-# округлены до целых, сдвиг по x — округлённая половина разницы ширины AFM и своей. Ширина
-# hsbw — WX из AFM (копии в папке выхода). Встроенная кодировка — таблица D.5/D.6 из encodings.rs
-# и коды AFM (C >= 0), которых в таблице нет: у ZapfDingbats — 128–141 (S1-74 П3), у Symbol — нет.
-# Выход без дат и случайных байтов: eexec и charstring шифруются с нулевыми затравками.
+# Glyph: name (D.5/D.6, AFM additions) → Unicode (pua.tsv, then the AGL: Symbol — glyphlist.txt,
+# ZapfDingbats — zapfdingbats.txt, then glyphlist.txt) → DejaVu Sans 2.37 glyph. Outline × 1000/upem, points
+# rounded to integers, the x offset — the rounded half of the difference between the AFM width and its own. The
+# hsbw width — WX from the AFM (copies in the output folder). The built-in encoding — the table D.5/D.6 of encodings.rs
+# and the AFM codes (C >= 0) that the table lacks: for ZapfDingbats — 128–141 (S1-74 P3), for Symbol — none.
+# The output has no dates and no random bytes: eexec and charstring are encrypted with zero seeds.
 import math
 import re
 import sys
@@ -18,7 +18,7 @@ from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 
-# Добавки AFM к таблице ZAPF_DINGBATS (D.6): коды 128–141 метрик Core 14 (решение 2026-12-06).
+# AFM additions to the ZAPF_DINGBATS table (D.6): codes 128–141 of the Core 14 metrics (decision 2026-12-06).
 DINGBATS_EXTRA = {
     128: "a89",
     129: "a90",
@@ -37,7 +37,7 @@ DINGBATS_EXTRA = {
 }
 
 FONTS = [
-    # (таблица encodings.rs, AFM, FontName, FullName, списки AGL по порядку, ждём добавок AFM)
+    # (the encodings.rs table, AFM, FontName, FullName, the AGL lists in order, expected AFM additions)
     ("SYMBOL", "Symbol.afm", "PDFESymbol-Regular", "PDFE Symbol", ["glyphlist.txt"], {}),
     (
         "ZAPF_DINGBATS",
@@ -49,7 +49,7 @@ FONTS = [
     ),
 ]
 
-# Строки уведомлений — дословно из LICENSE DejaVu (проверяется ниже).
+# The notice lines — verbatim from the DejaVu LICENSE (checked below).
 COPYRIGHT = [
     "Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved.",
     "Copyright (c) 2006 by Tavmjong Bah. All Rights Reserved.",
@@ -88,13 +88,13 @@ def agl(path):
         if line.startswith("#") or ";" not in line:
             continue
         n, u = line.strip().split(";")
-        if " " not in u:  # только строки с одним кодом, как в движке
+        if " " not in u:  # only lines with one code, as in the engine
             m[n] = int(u, 16)
     return m
 
 
 def afm(path):
-    """Ширины WX по имени, коды C >= 0 (код → имя) и строки шапки."""
+    """WX widths by name, codes C >= 0 (code → name) and the header lines."""
     wx, codes, hdr = {}, {}, {}
     for line in open(path, encoding="latin-1"):
         if line.startswith("C "):
@@ -112,24 +112,24 @@ def afm(path):
 
 
 def builtin(names, codes, extra):
-    """Встроенная кодировка: таблица D.5/D.6 и коды AFM вне её (бриф S1-74 П3, Р1).
+    """Built-in encoding: the table D.5/D.6 and the AFM codes outside it (brief S1-74 P3, R1).
 
-    Сборка падает, если на общем коде имя AFM не равно имени таблицы или добавки AFM
-    не равны ожидаемым (`extra`: у Symbol пусто, у ZapfDingbats — коды 128–141)."""
+    The build fails if, on a shared code, the AFM name differs from the table name or the AFM additions
+    differ from the expected ones (`extra`: empty for Symbol, codes 128–141 for ZapfDingbats)."""
     enc = list(names)
     added = {}
     for c, n in sorted(codes.items()):
         if names[c]:
-            assert names[c] == n, ("имя AFM не равно таблице", c, n, names[c])
+            assert names[c] == n, ("AFM name differs from the table", c, n, names[c])
         else:
             added[c] = n
             enc[c] = n
-    assert added == extra, ("добавки AFM не те", added)
+    assert added == extra, ("AFM additions are not the expected ones", added)
     return enc
 
 
 class Collect(BasePen):
-    """Контуры в абсолютных точках; квадратичные сегменты BasePen переводит в кубические."""
+    """Outlines in absolute points; BasePen converts quadratic segments to cubic ones."""
 
     def __init__(self):
         super().__init__(None)
@@ -174,7 +174,7 @@ def charstring(contours, wx, shift):
                     prog += d + ["rlineto"]
             else:
                 prog += rel(seg[1]) + rel(seg[2]) + rel(seg[3]) + ["rrcurveto"]
-        if cur != start:  # явный отрезок к началу: closepath не двигает текущую точку
+        if cur != start:  # explicit segment to the start: closepath does not move the current point
             prog += [start[0] - cur[0], start[1] - cur[1], "rlineto"]
             cur = start
         prog += ["closepath"]
@@ -240,7 +240,7 @@ def main():
             "% Built by crates/pdfe-font/fonts/symbol/build.py (if-pdf-engine).",
             "% ---- DejaVu fonts LICENSE (typographic quotes shown as ASCII quotes) ----",
         ]
-        # Файл — только ASCII: строгие разборщики Type 1 не принимают иных байтов и в комментариях.
+        # The file is ASCII only: strict Type 1 parsers accept no other bytes, comments included.
         text = lic.decode("utf-8").replace("\u201c", '"').replace("\u201d", '"')
         assert text.isascii()
         head += [("% " + x).rstrip() for x in text.split("\n")]
@@ -287,7 +287,7 @@ def main():
             b"/Subrs 1 array",
         ]
         body = b"\n".join(priv) + b"\n"
-        # Одна подпрограмма «return»: Subrs ждут и строгие разборщики, контуры их не зовут.
+        # One 'return' subroutine: strict parsers expect Subrs too, the outlines do not call them.
         ret = T1CharString(program=["return"])
         ret.compile()
         enc = eexec.encrypt(b"\0\0\0\0" + ret.bytecode, 4330)[0]
@@ -303,7 +303,7 @@ def main():
         data += b"".join(hexed[i : i + 64].encode() + b"\n" for i in range(0, len(hexed), 64))
         data += (b"0" * 64 + b"\n") * 8 + b"cleartomark\n"
         open(out + "/" + fname + ".pfa", "wb").write(data)
-        print(fname, "глифов", len(cs), "байт", len(data), "пустые Р4:", " ".join(empty) or "-")
+        print(fname, "glyphs", len(cs), "bytes", len(data), "empty R4:", " ".join(empty) or "-")
 
 
 main()

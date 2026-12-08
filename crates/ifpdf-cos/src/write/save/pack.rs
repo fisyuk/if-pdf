@@ -1,5 +1,5 @@
-//! Сжатие и поток xref (бриф S1-25, Р7, Р16): Flate новым компрессором на каждый
-//! поток; записи потока xref (§7.5.8, табл. 18) с PNG Up (§7.4.4.4).
+//! Compression and the xref stream (brief S1-25, R7, R16): Flate by a new compressor for each
+//! stream; the xref stream entries (§7.5.8, Table 18) with PNG Up (§7.4.4.4).
 use std::io::Write as _;
 
 use flate2::{Compression, write::ZlibEncoder};
@@ -9,11 +9,11 @@ use crate::object::{Dict, Name, Object, Version};
 
 /// FlateDecode — since PDF 1.2.
 pub const FLATE: Version = Version { major: 1, minor: 2 };
-/// Потоки xref и объектов — с PDF 1.5 (§7.5.8.1).
+/// Xref streams and object streams are from PDF 1.5 (§7.5.8.1).
 pub const STREAMS: Version = Version { major: 1, minor: 5 };
 
-/// Flate (обёртка zlib, уровень по умолчанию) новым компрессором: без общего
-/// состояния между потоками (Р16).
+/// Flate (a zlib wrapper, the default level) by a new compressor: without shared state between
+/// streams (R16).
 pub fn flate(data: &[u8]) -> Result<Vec<u8>, Error> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
     encoder
@@ -24,7 +24,7 @@ pub fn flate(data: &[u8]) -> Result<Vec<u8>, Error> {
         .map_err(|error| malformed(format!("Flate compression: {error}")))
 }
 
-/// Наименьшее число байтов для `value`, не меньше 1.
+/// The smallest number of bytes for `value`, at least 1.
 pub fn width(value: u64) -> usize {
     (8 - (value.leading_zeros() as usize) / 8).max(1)
 }

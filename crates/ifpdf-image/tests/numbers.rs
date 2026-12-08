@@ -1,5 +1,5 @@
-//! Отсчёты и числа (`research/24` §3.2–3.5, §3.7), цветовой ключ (§5.3): отношения и
-//! замеры с источником; у правил gs — откат «ст.» (A2).
+//! Samples and numbers (`research/24` §3.2–3.5, §3.7), the colour key (§5.3): relations and
+//! measurements with a source; for the gs rules, the 'standard' rollback (A2).
 
 use ifpdf_color::indexed_index;
 use ifpdf_image::{ColorKey, Decode, DecodeKind, Rules, index};
@@ -10,9 +10,9 @@ fn cmyk(k: (f32, f32)) -> Vec<(f32, f32)> {
     vec![(0.0, 1.0), (0.0, 1.0), (0.0, 1.0), k]
 }
 
-/// V6, V7 (§3.2): `/Decode [0.25 1.25]` у K при «тождестве» — у gs таблица целыми с
-/// заворотом: 0C → 4C, F8 → 38. По умолчанию — насыщение (ISO 32000-1 §8.9.5.2: значение
-/// вне области — ближайшее допустимое; решение 2026-11-29): известное расхождение.
+/// V6, V7 (§3.2): `/Decode [0.25 1.25]` for K with 'identity': gs has an integer table with
+/// wraparound: 0C → 4C, F8 → 38. The default is clamping (ISO 32000-1 §8.9.5.2: a value outside the
+/// range is the nearest allowed one; decision 2026-11-29): a known divergence.
 #[test]
 fn integer_table_saturates_gs_wraps() {
     let gs = Decode::new(&cmyk((0.25, 1.25)), 8, Rules::gs());
@@ -25,9 +25,9 @@ fn integer_table_saturates_gs_wraps() {
     );
 }
 
-/// V23, V24 (§3.2): тип выбирают компоненты 0 и 1 — Y = 40 (hex) с парой [0.2 0.8]
-/// огрубляется до байта таблицы, на `psdcmyk16` 22 873 (u = f·65535, §3.6); по всем
-/// компонентам (откат) — точно, 22 975.
+/// V23, V24 (§3.2): the type is chosen by components 0 and 1: Y = 40 (hex) with the pair [0.2 0.8]
+/// is coarsened to a table byte, on `psdcmyk16` 22,873 (u = f·65535, §3.6); by all components (the
+/// rollback) it is exact, 22,975.
 #[test]
 fn kind_by_first_two_components() {
     let pairs = vec![(0.0, 1.0), (0.0, 1.0), (0.2, 0.8), (0.0, 1.0)];
@@ -50,12 +50,12 @@ fn kind_by_first_two_components() {
     assert_eq!((u(gs[2]), u(exact[2])), (22_873, 22_975));
 }
 
-/// V20, V21 (§3.4): CMYK 2 бит, K = 0, 1, 2, 3 при K [1 0] — пластина K 00 AA AA 00 и
-/// Y FF у нечётных пикселей; V22 — при 4 битах ошибки нет. Откат — по своей таблице.
+/// V20, V21 (§3.4): CMYK 2 bits, K = 0, 1, 2, 3 with K [1 0]: the K plate 00 AA AA 00 and Y FF at
+/// odd pixels; V22: at 4 bits there is no error. The rollback goes by its own table.
 #[test]
 fn nibble_tables_of_one_and_two_bits() {
     let pairs = cmyk((1.0, 0.0));
-    // Пиксель p: C M Y K по 2 бита, K = p.
+    // Pixel p: C M Y K, 2 bits each, K = p.
     let row = [0b0000_0000, 0b0000_0001, 0b0000_0010, 0b0000_0011];
     let plates = |rules: Rules| -> Vec<(u8, u8)> {
         let decode = Decode::new(&pairs, 2, rules);
@@ -67,18 +67,18 @@ fn nibble_tables_of_one_and_two_bits() {
             })
             .collect()
     };
-    // gs (V20): таблица по номеру полубайта.
+    // gs (V20): a table by nibble number.
     assert_eq!(
         plates(Rules::gs()),
         vec![(0x00, 0x00), (0xFF, 0xAA), (0x00, 0xAA), (0xFF, 0x00)]
     );
-    // По умолчанию — пара своей компоненты (ISO 32000-1 §8.9.5.2): известное расхождение.
+    // By default the pair of its own component (ISO 32000-1 §8.9.5.2): a known divergence.
     let rules = Rules::default();
     assert_eq!(
         plates(rules),
         vec![(0x00, 0xFF), (0x00, 0xAA), (0x00, 0x55), (0x00, 0x00)]
     );
-    // 4 бита: правило не действует.
+    // 4 bits: the rule does not apply.
     let row4 = [0x00, 0x05, 0x00, 0x0A];
     let mut a = [0f32; 4];
     let mut b = [0f32; 4];
@@ -87,8 +87,8 @@ fn nibble_tables_of_one_and_two_bits() {
     assert_eq!(a, b);
 }
 
-/// §3.5: 16 бит через `frac` — 65 536 значений сходятся в 32 761; 0 и 1 дают 0, FFFF —
-/// ровно 1, 8000 — 0,5. Откат «прямо» различает все 65 536.
+/// §3.5: 16 bits through `frac`: 65,536 values converge to 32,761; 0 and 1 give 0, FFFF exactly 1,
+/// 8000 gives 0.5. The 'direct' rollback tells all 65,536 apart.
 #[test]
 fn sixteen_bits_through_frac() {
     let decode = Decode::new(&[(0.0, 1.0)], 16, Rules::default());
@@ -119,8 +119,8 @@ fn sixteen_bits_through_frac() {
     assert_eq!(all.len(), 65_536);
 }
 
-/// §3.3: «произвольный» 1, 2, 4 бита — таблица L: края точно, внутри D0 + v·(D1 −
-/// D0)/(n − 1) с точностью float32.
+/// §3.3: 'arbitrary' 1, 2, 4 bits: the table L: the edges exact, inside D0 + v·(D1 − D0)/(n − 1) to
+/// float32 precision.
 #[test]
 fn arbitrary_low_bits_lookup() {
     for bits in [1u8, 2, 4] {
@@ -135,7 +135,7 @@ fn arbitrary_low_bits_lookup() {
             let expected = 0.2 + f64::from(v) * 0.5 / f64::from(n);
             assert!(
                 (f64::from(f[0]) - expected).abs() < 1e-6,
-                "{bits} бит, v {v}: {}",
+                "{bits} bits, v {v}: {}",
                 f[0]
             );
             if v == 0 {
@@ -148,8 +148,9 @@ fn arbitrary_low_bits_lookup() {
     }
 }
 
-/// §3.7: индекс у gs — (int)(f + 0,001). X3: 2 бита с `/Decode [0 1]` — 0, 0, 0, 1; X4:
-/// 8 бит с `/Decode [0 1.5]` — 0 до A9 и 1 с AA; X6: 16 бит по умолчанию — 0, 0, 2, 2, 256.
+/// §3.7: the gs index is (int)(f + 0.001). X3: 2 bits with `/Decode [0 1]` give 0, 0, 0, 1; X4: 8
+/// bits with `/Decode [0 1.5]` give 0 up to A9 and 1 from AA; X6: 16 bits by default give 0, 0, 2,
+/// 2, 256.
 #[test]
 fn indexed_index_gs() {
     let x3 = Decode::new(&[(0.0, 1.0)], 2, Rules::default());
@@ -178,7 +179,7 @@ fn indexed_index_gs() {
         })
         .collect();
     assert_eq!(got, [0, 0, 2, 2, 256]);
-    // Индекс 8 бит по умолчанию — сам байт; вне [0, hival] — края (X1).
+    // An 8-bit index by default is the byte itself; outside [0, hival] the edges (X1).
     let x8 = Decode::new(&[(0.0, 255.0)], 8, Rules::default());
     for b in 0..=255u8 {
         let mut f = [0f32];
@@ -189,13 +190,13 @@ fn indexed_index_gs() {
     assert_eq!(index(-0.6, 3), 0);
 }
 
-/// Индекс по стандарту (ISO 32000-1 §8.6.6.3: «rounded to the nearest integer», вне
-/// 0…hival — ближайшее) от [`Decode::exact`] — то же, что ближайшее целое к дроби
-/// D0 + s·(D1 − D0)/(2^bpc − 1) в целых (середина — вверх, как С7 S1-15). X4 `/Decode
-/// [0 1.5]`: s/170 — ⌊(s + 85)/170⌋, у s = 0x55 ровно 0,5 — индекс 1 (gs — 0); X3 `/Decode
-/// [0 1]` 2 бита: s/3 — ⌊(2s + 3)/6⌋; `/Decode [0 77.5]` — середина без потери в double;
-/// `/Decode [3 −1]` 4 бита: 3 − 4s/15, вне [0, 3] — края. Пары как записаны
-/// (`with_exact`): 0,1 вместо float32(0,1).
+/// The index by the standard (ISO 32000-1 §8.6.6.3: 'rounded to the nearest integer', outside
+/// 0…hival the nearest one) from [`Decode::exact`] is the same as the nearest integer to the
+/// fraction D0 + s·(D1 − D0)/(2^bpc − 1) in integers (the midpoint rounds up, as S7 of S1-15). X4
+/// `/Decode [0 1.5]`: s/170 is ⌊(s + 85)/170⌋, at s = 0x55 exactly 0.5 gives index 1 (gs: 0); X3
+/// `/Decode [0 1]` 2 bits: s/3 is ⌊(2s + 3)/6⌋; `/Decode [0 77.5]` is a midpoint without loss in
+/// double; `/Decode [3 −1]` 4 bits: 3 − 4s/15, outside [0, 3] the edges. The pairs as written
+/// (`with_exact`): 0.1 instead of float32(0.1).
 #[test]
 fn indexed_index_standard() {
     let x4 = Decode::new(&[(0.0, 1.5)], 8, Rules::default());
@@ -213,8 +214,8 @@ fn indexed_index_standard() {
         indexed_index(x4.exact(&[0x55], 0, 0), 255),
         index(f[0], 255)
     );
-    // `/Decode [0 77.5]`: s·31/102 — ⌊(62s + 102)/204⌋; у s = 51 ровно 15,5 (делением
-    // раньше умножения в double — 15,499…, индекс 15).
+    // `/Decode [0 77.5]`: s·31/102 is ⌊(62s + 102)/204⌋; at s = 51 exactly 15.5 (dividing before
+    // multiplying in double gives 15.499…, index 15).
     let mid = Decode::new(&[(0.0, 77.5)], 8, Rules::default());
     for s in 0..=255u8 {
         let want = ((62 * u32::from(s) + 102) / 204) as u8;
@@ -230,7 +231,7 @@ fn indexed_index_standard() {
         .collect();
     let want: Vec<u8> = (0..4u32).map(|s| ((2 * s + 3) / 6) as u8).collect();
     assert_eq!(got, want);
-    // 3 − 4s/15 = (45 − 4s)/15: ближайшее — ⌊(90 − 8s + 15)/30⌋, отрицательное — 0.
+    // 3 − 4s/15 = (45 − 4s)/15: the nearest is ⌊(90 − 8s + 15)/30⌋, a negative one is 0.
     let down = Decode::new(&[(3.0, -1.0)], 4, Rules::default());
     for s in 0..16u8 {
         let twice = 105 - 8 * i32::from(s);
@@ -245,13 +246,13 @@ fn indexed_index_standard() {
             "s = {s}"
         );
     }
-    // Пары, как записаны: 0,1 + 0,1·s/255·… у s = 255 — ровно D1.
+    // The pairs as written: 0.1 + 0.1·s/255·… at s = 255 exactly D1.
     let written = Decode::new(&[(0.1, 2.6)], 8, Rules::default()).with_exact(&[(0.1, 2.6)]);
     assert_eq!(written.exact(&[255], 0, 0), 2.6);
     assert_eq!(written.exact(&[0], 0, 0), 0.1);
 }
 
-/// §5.3: подготовка ключа pdfi (M14–M24) и ошибка 16 бит (M21, M22).
+/// §5.3: the pdfi key preparation (M14–M24) and the 16-bit error (M21, M22).
 #[test]
 fn color_key_rules() {
     let key = |numbers: &[f64], bits: u8, indexed: bool| {
@@ -264,17 +265,17 @@ fn color_key_rules() {
     // M15: [300 400] → [44 144].
     let k = key(&[300.0, 400.0], 8, false).unwrap();
     assert!(!hides(&k, 43) && hides(&k, 44) && hides(&k, 144) && !hides(&k, 145));
-    // M19: 1 бит [2 3] — ключа нет; M20: [3 3] → [1 1]; M24: Indexed [1 5] → [1 1].
+    // M19: 1 bit [2 3]: no key; M20: [3 3] → [1 1]; M24: Indexed [1 5] → [1 1].
     assert!(key(&[2.0, 3.0], 1, false).is_none());
     let k = key(&[3.0, 3.0], 1, false).unwrap();
     assert!(hides(&k, 0x80) && !hides(&k, 0x00));
     let k = key(&[1.0, 5.0], 1, true).unwrap();
     assert!(hides(&k, 0x80) && !hides(&k, 0x00));
-    // M14: min > max — ключа нет; M18: [0 1] у 1 бита прячет всё.
+    // M14: min > max: no key; M18: [0 1] for 1 bit hides everything.
     assert!(key(&[200.0, 100.0], 8, false).is_none());
     let k = key(&[0.0, 1.0], 1, false).unwrap();
     assert!(hides(&k, 0x00) && hides(&k, 0x80));
-    // M21: 16 бит [16448 32896] прячет отсчёты 0400…0801; M22: [16384 32768] — 0 и 1.
+    // M21: 16 bits [16448 32896] hide the samples 0400…0801; M22: [16384 32768]: 0 and 1.
     let wide =
         |numbers: &[f64], frac: bool| ColorKey::new(numbers, 16, 1, false, frac).unwrap().unwrap();
     let k = wide(&[16448.0, 32896.0], true);
@@ -282,15 +283,15 @@ fn color_key_rules() {
     assert!(!at(&k, 0x03FF) && at(&k, 0x0400) && at(&k, 0x0801) && !at(&k, 0x0802));
     let k = wide(&[16384.0, 32768.0], true);
     assert!(at(&k, 0) && at(&k, 1) && !at(&k, 2) && !at(&k, 16384));
-    // Откат: сравнение с отсчётом.
+    // The rollback: comparison with the sample.
     let k = wide(&[16384.0, 32768.0], false);
     assert!(!at(&k, 1) && at(&k, 16384) && at(&k, 32768));
 }
 
-/// `/Decode` у `/Interpolate` (§4.4 п. 6) по умолчанию — к выходу фильтра линейно,
-/// f′ = D0 + f·(D1 − D0) (ISO 32000-1 §8.9.5.2; решение 2026-11-29): у 16 бит и у 1–4 бит
-/// с «произвольной» парой — то же, что число по паре [0 1] от того же выхода; у gs
-/// (I24–I27) — иначе: известное расхождение.
+/// The `/Decode` of `/Interpolate` (§4.4 item 6) by default is applied to the filter output
+/// linearly, f′ = D0 + f·(D1 − D0) (ISO 32000-1 §8.9.5.2; decision 2026-11-29): for 16 bits and for
+/// 1–4 bits with an 'arbitrary' pair it is the same as the number by the pair [0 1] from the same
+/// output; gs (I24–I27) differs: a known divergence.
 #[test]
 fn interpolated_decode_is_linear_by_standard() {
     for (bits, pair) in [
@@ -313,9 +314,10 @@ fn interpolated_decode_is_linear_by_standard() {
     }
 }
 
-/// §3.3 (FMA, бриф Р15): у 8 бит «произвольного» типа число — D0 + b·F одним округлением
-/// (`f32::mul_add`), F = f32((D1 − D0)/255); откат — умножение и сложение раздельно. Пары
-/// выбраны так, что пути различаются хотя бы на одном b (иначе тест не ловит откат).
+/// §3.3 (FMA, brief R15): for 8 bits of an 'arbitrary' type the number is D0 + b·F with one
+/// rounding (`f32::mul_add`), F = f32((D1 − D0)/255); the rollback is a multiplication and an
+/// addition separately. The pairs are chosen so that the paths differ in at least one b (otherwise
+/// the test does not catch the rollback).
 #[test]
 fn arbitrary_eight_bits_fused() {
     let mut differs = 0;

@@ -1,7 +1,7 @@
-//! Свойства XMP верхнего уровня (бриф S1-60 П2б-2; Т40, Т41): «свойство предопределено или
-//! описано» — 6.6.2.3.1-1 (ч.1 — 6.7.9-2), тип значения — 6.6.2.3.1-2 (ч.1 — 6.7.9-3). Зовёт
-//! `xmp::objects` на пакете, уже разобранном для строки 44, с применимыми описаниями потока
-//! (`Layered`, Т40).
+//! The top-level XMP properties (brief S1-60 P2b-2; T40, T41): 'the property is predefined or
+//! described' — 6.6.2.3.1-1 (part 1 — 6.7.9-2), the value type — 6.6.2.3.1-2 (part 1 — 6.7.9-3).
+//! Calls `xmp::objects` on the packet already parsed for row 44, with the descriptions applicable
+//! to the stream (`Layered`, T40).
 use std::ops::Range;
 
 use ifpdf_conform::{Cause, Date, Place};
@@ -14,7 +14,7 @@ use super::xmp::State;
 use crate::predefined::{EXTENSION, SCHEMAS, edition, predefined_type};
 use crate::value_type::{self, Array, Origin, Type};
 
-/// Правила свойств части `number`: «описано», тип значения.
+/// The property rules of part `number`: 'described', the value type.
 pub(super) fn rules(number: u8) -> [&'static str; 2] {
     if number == 1 {
         ["6.7.9-2", "6.7.9-3"]
@@ -23,14 +23,15 @@ pub(super) fn rules(number: u8) -> [&'static str; 2] {
     }
 }
 
-/// Все правила свойств части — «не проверено».
+/// All the property rules of the part are 'unchecked'.
 pub(super) fn unchecked(cx: &mut Ctx<'_>, reason: &str, cause: Cause) {
     for rule in rules(cx.number) {
         cx.unchecked(rule, reason, cause);
     }
 }
 
-/// Правила свойств к пакету потока `id` по его состоянию (как у описаний, `schemas::check`).
+/// The property rules for the packet of stream `id` by its state (as for the descriptions,
+/// `schemas::check`).
 pub(super) fn check(
     cx: &mut Ctx<'_>,
     id: ObjId,
@@ -53,10 +54,10 @@ pub(super) fn check(
     }
 }
 
-/// Каждое свойство верхнего уровня: предопределено (Т17) или описано (Т40); иначе — одна
-/// находка -1 с местом `whole` свойства. Каталог «неполон», а своим пакетом свойство не
-/// описано — -1 и -2 «не проверено» с причиной каталога. Тип значения (Т41) — у свойства с
-/// определённым типом, кроме `pdfaExtension:schemas`: одна находка -2 на свойство.
+/// Each top-level property: predefined (T17) or described (T40); otherwise one -1 finding with the
+/// place `whole` of the property. The catalog is 'incomplete', and the property is not described by
+/// the own packet — -1 and -2 are 'unchecked' with the catalog's reason. The value type (T41) — for
+/// a property with a defined type, except `pdfaExtension:schemas`: one -2 finding per property.
 fn properties(
     cx: &mut Ctx<'_>,
     id: ObjId,
@@ -107,7 +108,7 @@ fn properties(
             continue;
         }
         if kind == Type::Unknown {
-            // Тип не определён — правило -8 (-17; Т39), по свойству -2 нет.
+            // The type is not defined — rule -8 (-17; T39), there is no -2 for the property.
             if let Some((reason, cause)) = index.incomplete() {
                 cx.unchecked(typed, reason.clone(), *cause);
             }
@@ -154,17 +155,18 @@ fn properties(
     }
 }
 
-/// Итог проверки значения по типу.
+/// The result of checking a value by type.
 enum Verdict {
     Fits,
     Wrong(String),
-    /// Откат 1: язык у предка элемента Lang Alt — модель его не видит.
+    /// Rollback 1: the language on an ancestor of a Lang Alt element — the model does not see it.
     Unmodelled(String),
-    /// Бюджет шагов кончился.
+    /// The step budget ran out.
     Exhausted,
 }
 
-/// Где разбираются типы полей и свои типы: пакет, свойство, его схема и описания.
+/// Where the field types and the own types are parsed: the packet, the property, its schema and the
+/// descriptions.
 struct Model<'m, 'c> {
     bytes: Option<&'m [u8]>,
     encoding: Encoding,
@@ -174,8 +176,9 @@ struct Model<'m, 'c> {
     number: u8,
 }
 
-/// `xml:lang` (атрибут `lang` при любом префиксе) на элементе, который не `rdf:li` и не
-/// `rdf:Alt`, в тексте свойства (Т41, откат 1): язык по умолчанию элементов массива.
+/// `xml:lang` (the attribute `lang` with any prefix) on an element that is neither `rdf:li` nor
+/// `rdf:Alt`, in the text of the property (T41, rollback 1): the default language of the array
+/// elements.
 fn lang_on_holder(model: &Model) -> bool {
     let Some(text) = model
         .bytes
@@ -198,8 +201,8 @@ fn lang_on_holder(model: &Model) -> bool {
     })
 }
 
-/// Запись простого типа `name` (Т41, A020): `Boolean`, `Integer`, `Real`, `Date`,
-/// `MIMEType` — по записи; прочие — любая строка.
+/// The record of a simple type `name` (T41, A020): `Boolean`, `Integer`, `Real`, `Date`, `MIMEType`
+/// — by the record; the others — any string.
 fn simple_fits(name: &str, text: &str) -> bool {
     let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
     match name {
@@ -214,7 +217,7 @@ fn simple_fits(name: &str, text: &str) -> bool {
         }
         "Date" => Date::parse_xmp(text).is_ok(),
         "MIMEType" => {
-            // RFC 2046: `тип/подтип`, обе части — лексемы RFC 2045, 5.1; хвост после `;` — нет.
+            // RFC 2046: `type/subtype`, both parts are RFC 2045 tokens, 5.1; a tail after `;` — no.
             let head = text.split(';').next().unwrap_or_default().trim();
             let token = |part: &str| {
                 !part.is_empty()
@@ -229,7 +232,7 @@ fn simple_fits(name: &str, text: &str) -> bool {
     }
 }
 
-/// Значение квалифицированного свойства — по `rdf:value` (ISO 16684-1, 7.8).
+/// The value of a qualified property — by `rdf:value` (ISO 16684-1, 7.8).
 fn unqualified(value: &Value) -> &Value {
     match value {
         Value::Struct(fields) => fields
@@ -240,7 +243,7 @@ fn unqualified(value: &Value) -> &Value {
     }
 }
 
-/// Значение `value` типа `kind` (Т41); рекурсия — по значению, шаг на узел.
+/// The value `value` of type `kind` (T41); the recursion — by value, a step per node.
 fn conforms(cx: &mut Ctx<'_>, value: &Value, kind: &Type, model: &Model) -> Verdict {
     if !cx.spend(1) {
         return Verdict::Exhausted;
@@ -335,8 +338,8 @@ fn conforms(cx: &mut Ctx<'_>, value: &Value, kind: &Type, model: &Model) -> Verd
     }
 }
 
-/// Свой тип `name` той же схемы: без полей — простое значение (Т41), иначе структура из
-/// полей его пространства.
+/// An own type `name` of the same schema: without fields — a simple value (T41), otherwise a
+/// structure of the fields of its namespace.
 fn custom(cx: &mut Ctx<'_>, value: &Value, name: &str, model: &Model) -> Verdict {
     let Some(defined) = model.index.value_type(model.uri, name) else {
         return Verdict::Fits;

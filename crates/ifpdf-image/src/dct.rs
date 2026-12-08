@@ -1,5 +1,5 @@
-//! DCT (`research/24` §6.1; бриф S1-17, Р10; замер М3): цвет решают только маркеры,
-//! разжатие — `ifpdf-jpeg` (libjpeg-turbo 3.2.1, как у gs).
+//! DCT (`research/24` §6.1; brief S1-17, R10; measurement M3): the colour is decided by the markers
+//! only, decompression — `ifpdf-jpeg` (libjpeg-turbo 3.2.1, as in gs).
 
 use ifpdf_jpeg::{ErrorKind, JpegColor};
 
@@ -37,19 +37,19 @@ fn limits_of(limits: &Limits) -> ifpdf_jpeg::Limits {
     }
 }
 
-/// Число сканов фасада (Р13: «DCT — пределы фасада, `max_scans` 500»).
+/// The facade's scan count (R13: 'DCT — facade limits, `max_scans` 500').
 const MAX_SCANS: u32 = 500;
 
-/// Сведения обхода маркеров до разжатия (ревью диффа шагов 4–5, пп. 2 и 8).
+/// Marker walk data before decompression (diff review of steps 4–5, items 2 and 8).
 #[derive(Debug, Default, PartialEq)]
 struct Markers {
-    /// Маркеров SOS до EOI.
+    /// SOS markers before EOI.
     scans: u64,
-    /// Первый SOF.
+    /// The first SOF.
     frame: Option<Frame>,
 }
 
-/// Ширина, высота и множители выборки (H, V) компонент из SOF.
+/// The width, the height and the sampling factors (H, V) of the components from the SOF.
 #[derive(Debug, Default, PartialEq)]
 struct Frame {
     width: u32,
@@ -57,9 +57,9 @@ struct Frame {
     sampling: Vec<(u8, u8)>,
 }
 
-/// Обход маркеров JPEG (ITU-T T.81, B.1): сегменты с длиной; после SOS — энтропийные
-/// данные до ближайшего 0xFF, за которым не 0x00, не RST и не 0xFF. Счёт сканов — до
-/// EOI или конца данных. Линейно по входу.
+/// A walk over JPEG markers (ITU-T T.81, B.1): segments with a length; after SOS — entropy data up
+/// to the nearest 0xFF followed by neither 0x00, nor RST, nor 0xFF. The scan count — up to EOI or
+/// the end of data. Linear in the input.
 fn markers(data: &[u8]) -> Markers {
     let mut out = Markers::default();
     let byte = |i: usize| data.get(i).copied();
@@ -69,7 +69,7 @@ fn markers(data: &[u8]) -> Markers {
         .and_then(|t| t.iter().position(|&b| b == 0xFF))
     {
         pos += start + 1;
-        // Заполнители 0xFF перед маркером.
+        // 0xFF fill bytes before a marker.
         while byte(pos) == Some(0xFF) {
             pos += 1;
         }
@@ -109,7 +109,7 @@ fn markers(data: &[u8]) -> Markers {
         }
         pos += length;
         if marker == 0xDA {
-            // Энтропийные данные: 0xFF 0x00 и RST — внутри скана.
+            // Entropy data: 0xFF 0x00 and RST are inside a scan.
             loop {
                 let Some(next) = data
                     .get(pos..)
@@ -129,10 +129,9 @@ fn markers(data: &[u8]) -> Markers {
     out
 }
 
-/// Буфер коэффициентов libjpeg у многоскановых изображений (`jdcoefct.c`
-/// `jinit_d_coef_controller`, `jdinput.c` `initial_setup`, libjpeg-turbo 3.2.1): по
-/// компоненте ⌈W·Hᵢ/(8·Hmax)⌉ × ⌈H·Vᵢ/(8·Vmax)⌉ блоков, дополненных до кратных Hᵢ и
-/// Vᵢ, по 64 коэффициента в 2 байта.
+/// libjpeg's coefficient buffer for multi-scan images (`jdcoefct.c` `jinit_d_coef_controller`,
+/// `jdinput.c` `initial_setup`, libjpeg-turbo 3.2.1): per component ⌈W·Hᵢ/(8·Hmax)⌉ ×
+/// ⌈H·Vᵢ/(8·Vmax)⌉ blocks, padded to multiples of Hᵢ and Vᵢ, 64 coefficients of 2 bytes each.
 fn coefficient_bytes(frame: &Frame) -> u64 {
     let Frame {
         width,
@@ -163,9 +162,10 @@ fn coefficient_bytes(frame: &Frame) -> u64 {
         .fold(0u64, u64::saturating_add)
 }
 
-/// Отказ фасада. `output` — W·H·компоненты по заголовку: `need` предела `image_bytes`.
-/// Предел выхода фасад проверяет до разжатия; сканы — по ходу (`max_scans`); прочие
-/// пределы — память libjpeg (`codec_memory`), `need` — буфер коэффициентов `coefficients`.
+/// A facade refusal. `output` — W·H·components by the header: the `need` of the `image_bytes`
+/// limit. The facade checks the output limit before decompression; scans — along the way
+/// (`max_scans`); the other limits are libjpeg memory (`codec_memory`), `need` — the coefficient
+/// buffer `coefficients`.
 fn error_of(
     error: ifpdf_jpeg::Error,
     limits: &Limits,
@@ -194,10 +194,10 @@ fn error_of(
     }
 }
 
-/// Разжатие: строки выхода libjpeg одним потоком, размер выхода. До разжатия в `work`
-/// (`image_work` страницы) списывается выход × число сканов: каждый скан libjpeg
-/// проходит весь буфер коэффициентов (ревью диффа шагов 4–5, п. 2); сканов больше
-/// `max_scans` — `Limit max_scans` по счёту маркеров, без разжатия.
+/// Decompression: libjpeg's output rows as one stream, the output size. Before decompression,
+/// output × the number of scans is charged to `work` (the page's `image_work`): each libjpeg scan
+/// passes through the whole coefficient buffer (diff review of steps 4–5, item 2); more than
+/// `max_scans` scans — `Limit max_scans` by the marker count, without decompression.
 pub(crate) fn decode(
     data: &[u8],
     transform: Option<u8>,

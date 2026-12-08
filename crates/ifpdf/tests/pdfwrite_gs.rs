@@ -1,11 +1,11 @@
-//! К9 — основа `pdfwrite` против gs (бриф S1-47, П2): число страниц, их порядок и боксы
-//! выхода равны выходу gs; оба выхода читает `ifpdf-info`. Случаи: один вход,
-//! `-dFirstPage`/`-dLastPage`, `-sPageList`, два входа, повтор входа со своими
-//! страницами, `%d`, `-dUseTrimBox`, `-dNoUserUnit`. Наш выход сверяется и с ожиданием
-//! по построению синтетики (размер страницы `i` входа известен), так что без gs (не
-//! macOS, `PDFE_GSREF_SKIP=1`) тест проверяет нас по ожиданию. gs — путём и манифестом
-//! `gsref`. Рендер и нетронутые объекты на синтетике — `pdfwrite_base.rs`; на публичном
-//! корпусе — `corpus_k9` (`#[ignore]`).
+//! K9 — the `pdfwrite` base against gs (brief S1-47, P2): the number of pages, their order and the
+//! boxes of the output equal the gs output; both outputs are read by `ifpdf-info`. Cases: one
+//! input, `-dFirstPage`/`-dLastPage`, `-sPageList`, two inputs, an input repeat with its own pages,
+//! `%d`, `-dUseTrimBox`, `-dNoUserUnit`. Our output is also checked against the expectation by the
+//! construction of the synthetics (the page size `i` of the input is known), so without gs (not
+//! macOS, `PDFE_GSREF_SKIP=1`) the test checks us by the expectation. gs — by the `gsref` path and
+//! manifest. Render and untouched objects on the synthetics — `pdfwrite_base.rs`; on the public
+//! corpus — `corpus_k9` (`#[ignore]`).
 
 mod common;
 
@@ -15,22 +15,22 @@ use std::path::{Path, PathBuf};
 use common::{bin, boxes_pdf, call, dir, open, plates, raws, sizes_pdf};
 use ifpdf_model::{ObjId, Object};
 
-/// gs стендов: тот же путь, что у `gsref`.
+/// gs of the stands: the same path as `gsref`.
 const GS: &str = gsref::manifest::DEFAULT_GS;
 
-/// gs проверяется только на macOS (путь и манифест `gsref`).
+/// gs is checked only on macOS (the `gsref` path and manifest).
 fn without_gs(test: &str) -> bool {
     let skip =
         !cfg!(target_os = "macos") || std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1");
     if skip {
-        eprintln!("{test}: сверка с gs пропущена — gs только на macOS");
+        eprintln!("{test}: the check against gs is skipped — gs only on macOS");
     }
     skip
 }
 
-/// Страница выхода по `ifpdf-info`: видимый размер (CropBox × `/UserUnit`, при 90 и 270 —
-/// стороны местами), поворот, действующие боксы относительно начала MediaBox (Media,
-/// Crop, Bleed, Trim, Art) и `/UserUnit`.
+/// An output page by `ifpdf-info`: the visible size (CropBox × `/UserUnit`, at 90 and 270
+/// the sides swapped), rotation, the effective boxes relative to the MediaBox origin (Media,
+/// Crop, Bleed, Trim, Art) and `/UserUnit`.
 #[derive(Clone, Debug)]
 struct Sheet {
     size: [f64; 2],
@@ -39,7 +39,7 @@ struct Sheet {
     unit: f64,
 }
 
-/// Страницы файла по порядку номеров.
+/// Pages of a file in number order.
 fn sheets(bytes: &[u8]) -> Vec<Sheet> {
     let doc = open(bytes);
     let data = ifpdf_info::info(&doc, &ifpdf_info::Limits::default())
@@ -47,8 +47,8 @@ fn sheets(bytes: &[u8]) -> Vec<Sheet> {
         .data;
     let mut out: Vec<(u32, Sheet)> = Vec::new();
     for group in &data.pages {
-        let size = group.size.expect("размер страницы");
-        let b = group.boxes.as_ref().expect("боксы");
+        let size = group.size.expect("page size");
+        let b = group.boxes.as_ref().expect("boxes");
         let (x, y) = (b.media[0], b.media[1]);
         let rel = |r: [f64; 4]| [r[0] - x, r[1] - y, r[2] - x, r[3] - y];
         let sheet = Sheet {
@@ -64,18 +64,18 @@ fn sheets(bytes: &[u8]) -> Vec<Sheet> {
         }
     }
     out.sort_by_key(|(n, _)| *n);
-    assert_eq!(out.len(), data.page_count as usize, "группы страниц");
+    assert_eq!(out.len(), data.page_count as usize, "page groups");
     out.into_iter().map(|(_, s)| s).collect()
 }
 
-/// Равны с допуском 0,01 pt: gs пишет боксы с округлением (корпус: MediaBox `595.28` при
-/// CropBox `595.276`, `141.73` при `141.732` во входе).
+/// Equal within a tolerance of 0.01 pt: gs writes boxes rounded (corpus: MediaBox `595.28` at
+/// CropBox `595.276`, `141.73` at `141.732` in the input).
 fn near(a: &[f64], b: &[f64]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01)
 }
 
-/// Боксы, повёрнутые по часовой на `angle` (как `/Rotate`, ISO 32000-2 §7.7.3.3);
-/// начало координат — у MediaBox, `boxes[0]` — MediaBox.
+/// Boxes rotated clockwise by `angle` (as `/Rotate`, ISO 32000-2 §7.7.3.3);
+/// the origin is at MediaBox, `boxes[0]` is MediaBox.
 fn turn(boxes: &[[f64; 4]; 5], angle: u16) -> [[f64; 4]; 5] {
     let [_, _, w, h] = boxes[0];
     let point = |x: f64, y: f64| match angle % 360 {
@@ -90,15 +90,15 @@ fn turn(boxes: &[[f64; 4]; 5], angle: u16) -> [[f64; 4]; 5] {
     })
 }
 
-/// Страницы равны: видимый размер и боксы. Поворот страницы gs впечатывает в
-/// содержимое и снимает `/Rotate` (замер П2, шаг 0, P2-D `rot`, и с
-/// `-dAutoRotatePages=/None`), мы оставляем `/Rotate` (принцип 1) — наши боксы
-/// сверяются после поворота на разницу `/Rotate` (ревью диффа П2, п. 5). `turned`
-/// (корпус): страница, которую gs повернул сверх `/Rotate` (по направлению текста) —
-/// равна после поворота наших боксов ещё на 90 или 270, в счёт; без `turned` — расхождение.
+/// Pages are equal: visible size and boxes. gs stamps the page rotation into the content and
+/// removes `/Rotate` (measurement P2, step 0, P2-D `rot`, and with `-dAutoRotatePages=/None`), we
+/// keep `/Rotate` (principle 1) — our boxes are compared after the rotation by the difference of
+/// `/Rotate` (diff review P2, item 5). `turned` (corpus): a page that gs rotated beyond `/Rotate`
+/// (by text direction) — is equal after rotating our boxes by 90 or 270 more, counted; without
+/// `turned` — a divergence.
 fn agree(gs: &[Sheet], ours: &[Sheet], mut turned: Option<&mut usize>) -> Result<(), String> {
     if gs.len() != ours.len() {
-        return Err(format!("страниц: gs {}, наших {}", gs.len(), ours.len()));
+        return Err(format!("pages: gs {}, ours {}", gs.len(), ours.len()));
     }
     for (k, (g, o)) in gs.iter().zip(ours).enumerate() {
         let delta = (o.rotate + 360 - g.rotate % 360) % 360;
@@ -120,17 +120,17 @@ fn agree(gs: &[Sheet], ours: &[Sheet], mut turned: Option<&mut usize>) -> Result
             false
         };
         if !same {
-            return Err(format!("стр. {}: gs {g:?}, наша {o:?}", k + 1));
+            return Err(format!("page {}: gs {g:?}, ours {o:?}", k + 1));
         }
     }
     Ok(())
 }
 
-/// Сознательное отличие `-dUse<Box>Box` у страницы без бокса (ревью диффа П2, п. 6): мы
-/// оставляем CropBox — видимый размер по CropBox; gs оставляет размер MediaBox, режет
-/// содержимое по CropBox и снимает его (`measurements.md`, «Посадка П2», `bleedart`).
-/// Наша страница «как у gs» — CropBox и боксы от него равны MediaBox; `None` — CropBox
-/// нашей страницы и так равен MediaBox.
+/// A deliberate difference of `-dUse<Box>Box` for a page without the box (diff review P2, item 6):
+/// we keep CropBox — the visible size is by CropBox; gs keeps the MediaBox size, clips the content
+/// by CropBox and removes it (`measurements.md`, 'Part P2', `bleedart`). Our page 'as in gs' —
+/// CropBox and the boxes from it equal MediaBox; `None` — the CropBox of our page equals MediaBox
+/// anyway.
 fn without_crop(o: &Sheet) -> Option<Sheet> {
     let media = o.boxes[0];
     if near(&o.boxes[1], &media) {
@@ -148,9 +148,9 @@ fn without_crop(o: &Sheet) -> Option<Sheet> {
     })
 }
 
-/// Страницы входа без TrimBox или с TrimBox нулевой площади — те, у которых
-/// `-dUseTrimBox` нашего CLI оставляет CropBox (`src/pdfwrite/mod.rs`, `boxes`); только
-/// они сверяются с gs через [`without_crop`] (повторное ревью П2, решение 2).
+/// Input pages without TrimBox or with a TrimBox of zero area — those for which
+/// `-dUseTrimBox` of our CLI leaves CropBox (`src/pdfwrite/mod.rs`, `boxes`); only
+/// they are compared with gs through [`without_crop`] (re-review P2, decision 2).
 fn trimless(doc: &ifpdf_model::Document) -> Vec<bool> {
     (1..=doc.page_count())
         .map(|n| {
@@ -163,14 +163,15 @@ fn trimless(doc: &ifpdf_model::Document) -> Vec<bool> {
         .collect()
 }
 
-/// Случай: аргументы после `-o <выход>` (входы — имена в папке теста), выход (`%d` —
-/// файл на страницу) и видимые размеры страниц выхода по построению синтетики.
+/// A case: arguments after `-o <output>` (inputs are names in the test folder), the output (`%d` —
+/// a file per page) and the visible sizes of the output pages by the construction of the
+/// synthetics.
 struct Case {
     name: &'static str,
     args: &'static [&'static str],
     out: &'static str,
     sizes: &'static [[f64; 2]],
-    /// Сознательное отличие: страницы без бокса `-dUse<Box>Box` сверяются с gs через
+    /// A deliberate difference: pages without a box `-dUse<Box>Box` are compared with gs through
     /// [`without_crop`].
     crop_kept: bool,
 }
@@ -181,7 +182,7 @@ const B: [[f64; 2]; 2] = [[200.0, 100.0], [210.0, 110.0]];
 fn cases() -> Vec<Case> {
     vec![
         Case {
-            name: "один вход",
+            name: "one input",
             args: &["a.pdf"],
             out: "x.pdf",
             sizes: &A,
@@ -202,7 +203,7 @@ fn cases() -> Vec<Case> {
             crop_kept: false,
         },
         Case {
-            name: "два входа",
+            name: "two inputs",
             args: &["a.pdf", "b.pdf"],
             out: "x.pdf",
             sizes: &[A[0], A[1], A[2], A[3], B[0], B[1]],
@@ -222,8 +223,8 @@ fn cases() -> Vec<Case> {
             sizes: &[A[0], A[1], A[2], A[3], B[1]],
             crop_kept: false,
         },
-        // boxes: TrimBox 160 × 160; off: TrimBox 160 × 160 вне начала координат; rot:
-        // TrimBox 160 × 80 и `/Rotate 90` — видимо 80 × 160.
+        // boxes: TrimBox 160 × 160; off: TrimBox 160 × 160 away from the origin; rot:
+        // TrimBox 160 × 80 and `/Rotate 90` — visible 80 × 160.
         Case {
             name: "UseTrimBox",
             args: &["-dUseTrimBox", "boxes.pdf", "off.pdf", "rot.pdf"],
@@ -231,7 +232,7 @@ fn cases() -> Vec<Case> {
             sizes: &[[160.0, 160.0], [160.0, 160.0], [80.0, 160.0]],
             crop_kept: false,
         },
-        // `/UserUnit 2` у страницы 72 × 36: видимо 144 × 72, с ключом — 72 × 36.
+        // `/UserUnit 2` on a 72 × 36 page: visible 144 × 72, with the key — 72 × 36.
         Case {
             name: "NoUserUnit",
             args: &["-dNoUserUnit", "uu.pdf"],
@@ -246,8 +247,8 @@ fn cases() -> Vec<Case> {
             sizes: &[[144.0, 72.0]],
             crop_kept: false,
         },
-        // Без TrimBox (ревью диффа П2, п. 6): у нас CropBox остаётся — видимо 190 × 190;
-        // gs — 200 × 200 (MediaBox), содержимое обрезано по CropBox. Отличие записано.
+        // Without TrimBox (diff review P2, item 6): in ours CropBox stays — visible 190 × 190;
+        // gs — 200 × 200 (MediaBox), the content clipped by CropBox. The difference is recorded.
         Case {
             name: "UseTrimBox без TrimBox",
             args: &["-dUseTrimBox", "croponly.pdf"],
@@ -283,12 +284,12 @@ fn synth(d: &Path) {
         ),
     ];
     for (name, bytes) in files {
-        std::fs::write(d.join(name), bytes).expect("синтетика");
+        std::fs::write(d.join(name), bytes).expect("synthetics");
     }
 }
 
-/// Запуск `program [gs] -q -sDEVICE=pdfwrite -o <sub>/<out> args…` в папке `d`; итог —
-/// файлы выхода по порядку страниц (`%d` — по номеру) или код и stderr.
+/// Run `program [gs] -q -sDEVICE=pdfwrite -o <sub>/<out> args…` in the folder `d`; the result —
+/// the output files in page order (`%d` — by number) or the code and stderr.
 fn try_produce(
     program: &Path,
     d: &Path,
@@ -297,9 +298,9 @@ fn try_produce(
 ) -> Result<Vec<Vec<u8>>, (Option<i32>, String)> {
     let folder = d.join(sub);
     let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).expect("папка выхода");
+    std::fs::create_dir_all(&folder).expect("output folder");
     let target = format!("{sub}/{}", case.out);
-    // gs и наш бинарник — одной командной строкой (бриф П4).
+    // gs and our binary — by one command line (brief P4).
     let mut args = vec!["-q", "-sDEVICE=pdfwrite", "-o", &target];
     args.extend_from_slice(case.args);
     let o = call(program, &args, d);
@@ -317,17 +318,17 @@ fn try_produce(
         (1..)
             .map(|n| folder.join(case.out.replace("%d", &n.to_string())))
             .take_while(|p| p.exists())
-            .map(|p| std::fs::read(p).expect("выход"))
+            .map(|p| std::fs::read(p).expect("output"))
             .collect()
     } else {
-        vec![std::fs::read(folder.join(case.out)).expect("выход")]
+        vec![std::fs::read(folder.join(case.out)).expect("output")]
     })
 }
 
-/// [`try_produce`] с кодом 0.
+/// [`try_produce`] with code 0.
 fn produce(program: &Path, d: &Path, sub: &str, case: &Case) -> Vec<Vec<u8>> {
     try_produce(program, d, sub, case).unwrap_or_else(|(code, text)| {
-        panic!("{} {}: код {code:?}: {text}", program.display(), case.name)
+        panic!("{} {}: code {code:?}: {text}", program.display(), case.name)
     })
 }
 
@@ -335,22 +336,22 @@ fn all_sheets(files: &[Vec<u8>]) -> Vec<Sheet> {
     files.iter().flat_map(|f| sheets(f)).collect()
 }
 
-/// К9 на синтетике шага 0.
+/// K9 on the step 0 synthetics.
 #[test]
 fn k9_synthetic() {
     let d = dir("k9");
     synth(&d);
     let gs = !without_gs("k9_synthetic");
     if gs {
-        gsref::manifest::verify(Path::new(GS)).expect("манифест gs");
+        gsref::manifest::verify(Path::new(GS)).expect("gs manifest");
     }
     for case in cases() {
         let ours = produce(&bin(), &d, "o", &case);
-        // Детерминизм (принцип 5): второй запуск — те же байты.
+        // Determinism (principle 5): a second run — the same bytes.
         assert_eq!(
             ours,
             produce(&bin(), &d, "o", &case),
-            "{}: два запуска",
+            "{}: two runs",
             case.name
         );
         let mine = all_sheets(&ours);
@@ -358,19 +359,24 @@ fn k9_synthetic() {
         assert!(
             sizes.len() == case.sizes.len()
                 && sizes.iter().zip(case.sizes).all(|(a, b)| near(a, b)),
-            "{}: размеры {sizes:?}, ожидание {:?}",
+            "{}: sizes {sizes:?}, expectation {:?}",
             case.name,
             case.sizes
         );
         if case.out.contains("%d") {
-            assert_eq!(ours.len(), case.sizes.len(), "{}: файлов", case.name);
+            assert_eq!(ours.len(), case.sizes.len(), "{}: files", case.name);
         }
         if gs {
             let theirs = produce(Path::new(GS), &d, "g", &case);
-            assert_eq!(theirs.len(), ours.len(), "{}: файлов gs", case.name);
+            assert_eq!(theirs.len(), ours.len(), "{}: gs files", case.name);
             let compared: Vec<Sheet> = if case.crop_kept {
                 let kept: Vec<Sheet> = mine.iter().filter_map(without_crop).collect();
-                assert_eq!(kept.len(), mine.len(), "{}: CropBox не остался", case.name);
+                assert_eq!(
+                    kept.len(),
+                    mine.len(),
+                    "{}: CropBox did not stay",
+                    case.name
+                );
                 kept
             } else {
                 mine.clone()
@@ -382,10 +388,9 @@ fn k9_synthetic() {
     }
 }
 
-/// Файлы публичного корпуса: `PDFE_S147_CORPUS` — папка (по умолчанию `corpus-private/web`
-/// основной копии, вне git: родитель `git rev-parse --path-format=absolute
-/// --git-common-dir`, как в `tests/proof_k8.rs`), `*.pdf` рекурсивно; имена — только в
-/// stderr.
+/// Files of the public corpus: `PDFE_S147_CORPUS` — a folder (by default `corpus-private/web` of
+/// the main copy, outside git: the parent of `git rev-parse --path-format=absolute
+/// --git-common-dir`, as in `tests/proof_k8.rs`), `*.pdf` recursively; names only in stderr.
 fn corpus() -> Vec<PathBuf> {
     let root = std::env::var_os("PDFE_S147_CORPUS")
         .map(PathBuf::from)
@@ -413,7 +418,7 @@ fn corpus() -> Vec<PathBuf> {
     out
 }
 
-/// Ссылки значения на объекты `ids`.
+/// References of the value to the objects `ids`.
 fn refers(object: &Object, ids: &[ObjId]) -> bool {
     match object {
         Object::Ref(id) => ids.contains(id),
@@ -423,24 +428,23 @@ fn refers(object: &Object, ids: &[ObjId]) -> bool {
     }
 }
 
-/// К9 на публичном корпусе (ревью диффа П2, п. 5): копия, одна страница
-/// (`-dFirstPage=2 -dLastPage=2` при двух и более страницах) и `-dUseTrimBox`; у нас и у
-/// gs — `-dAutoRotatePages=/None` (без поворота по тексту). Страницы и боксы как у gs
-/// (наши — после поворота на `/Rotate`; страница без TrimBox или с TrimBox нулевой
-/// площади — через [`without_crop`], в счёт: он равен числу таких страниц входа, у
-/// которых CropBox не равен MediaBox; страница с TrimBox — напрямую); рендер страницы выхода равен рендеру той же страницы входа (при
-/// `-dUseTrimBox` — входа с `page_box: Trim`); объекты выхода — прежние байты, кроме
-/// дерева страниц и объектов, ссылавшихся на удалённые страницы (путь (А)); два запуска —
-/// одни байты. Вход, который не открывает модель, — пропуск; отказ нашего CLI (код 1) —
-/// отдельный счёт, должен быть пуст (TrimBox без площади в MediaBox — свой счёт); выход
-/// gs, который не читает наша модель, — в счёт, не ошибка.
-/// `cargo test -p ifpdf --test pdfwrite_gs -- --ignored corpus_k9`.
+/// K9 on the public corpus (diff review P2, item 5): a copy, one page (`-dFirstPage=2 -dLastPage=2`
+/// with two or more pages) and `-dUseTrimBox`; in ours and in gs — `-dAutoRotatePages=/None` (no
+/// rotation by text). Pages and boxes as in gs (ours — after rotation by `/Rotate`; a page without
+/// TrimBox or with a TrimBox of zero area — through [`without_crop`], counted: it equals the number
+/// of such input pages for which CropBox is not equal to MediaBox; a page with TrimBox — directly);
+/// the render of the output page equals the render of the same input page (at `-dUseTrimBox` — of
+/// the input with `page_box: Trim`); the output objects — the old bytes, except the page tree and
+/// the objects that referred to removed pages (path (A)); two runs — the same bytes. An input that
+/// the model does not open — a skip; a refusal of our CLI (code 1) — a separate count, must be
+/// empty (a TrimBox without area in MediaBox — its own count); a gs output that our model does not
+/// read — counted, not an error. `cargo test -p ifpdf --test pdfwrite_gs -- --ignored corpus_k9`.
 #[test]
 #[ignore]
 fn corpus_k9() {
     let gs = !without_gs("corpus_k9");
     if gs {
-        gsref::manifest::verify(Path::new(GS)).expect("манифест gs");
+        gsref::manifest::verify(Path::new(GS)).expect("gs manifest");
     }
     let d = dir("k9-corpus");
     let options = ifpdf_render::Options::default();
@@ -454,15 +458,15 @@ fn corpus_k9() {
     const NONE: &str = "-dAutoRotatePages=/None";
     for (index, path) in corpus().iter().enumerate() {
         let label = format!("#{index} {}", path.display());
-        let input = std::fs::read(path).expect("вход");
-        std::fs::write(d.join("in.pdf"), &input).expect("копия входа");
+        let input = std::fs::read(path).expect("input");
+        std::fs::write(d.join("in.pdf"), &input).expect("a copy of the input");
         let Some(count) = ifpdf_model::Document::open(
             ifpdf_model::Bytes::from(input.clone()),
             &ifpdf_model::Limits::default(),
         )
         .ok()
         .map(|doc| doc.page_count()) else {
-            eprintln!("{label}: вход не открывается — пропуск");
+            eprintln!("{label}: the input does not open — skipped");
             skipped += 1;
             continue;
         };
@@ -485,12 +489,12 @@ fn corpus_k9() {
                 crop_kept: trim,
             };
             let ours = match try_produce(&bin(), &d, "o", &case) {
-                Ok(files) => files.into_iter().next().expect("выход"),
+                Ok(files) => files.into_iter().next().expect("output"),
                 Err((code, text)) => {
                     let first_line = text.lines().next().unwrap_or("").to_owned();
                     if code == Some(1) && trim && first_line.contains("has no area inside MediaBox")
                     {
-                        eprintln!("{label} {name}: TrimBox без площади в MediaBox — отказ");
+                        eprintln!("{label} {name}: a TrimBox without area in MediaBox — refusal");
                         no_area += 1;
                     } else if code == Some(1) {
                         refused.push(format!("{label} {name}: {first_line}"));
@@ -503,20 +507,20 @@ fn corpus_k9() {
             checked += 1;
             let again = produce(&bin(), &d, "o", &case).remove(0);
             if again != ours {
-                failures.push(format!("{label} {name}: два запуска — разные байты"));
+                failures.push(format!("{label} {name}: two runs — different bytes"));
             }
             let Ok(mine) = catch_unwind(AssertUnwindSafe(|| sheets(&ours))) else {
-                failures.push(format!("{label} {name}: наш выход не читается"));
+                failures.push(format!("{label} {name}: our output is not readable"));
                 continue;
             };
             if gs {
                 match try_produce(Path::new(GS), &d, "g", &case) {
-                    // Выход gs, который не читает наша модель, — без сверки боксов, в счёт.
+                    // A gs output that our model does not read — without a box check, counted.
                     Ok(theirs) => match catch_unwind(AssertUnwindSafe(|| all_sheets(&theirs))) {
                         Ok(theirs) => {
                             compared += 1;
-                            // Страницы входа без TrimBox: CropBox ≠ MediaBox — путь от входа
-                            // к ожидаемому числу `without_crop`.
+                            // Input pages without TrimBox: CropBox ≠ MediaBox — the path from the
+                            // input to the expected number `without_crop`.
                             let (bare, input_sheets) = if trim {
                                 let src = open(&input);
                                 (trimless(&src), catch_unwind(|| sheets(&input)).ok())
@@ -551,18 +555,20 @@ fn corpus_k9() {
                             }
                         }
                         Err(_) => {
-                            eprintln!("{label} {name}: выход gs не читается — без сверки боксов");
+                            eprintln!(
+                                "{label} {name}: the gs output is not readable — no box check"
+                            );
                             gs_unread += 1;
                         }
                     },
                     Err((code, _)) => {
-                        eprintln!("{label} {name}: gs отказал ({code:?}) — без сверки боксов");
+                        eprintln!("{label} {name}: gs refused ({code:?}) — no box check");
                         gs_failed += 1;
                     }
                 }
             }
-            // Рендер страниц выхода = рендер тех же страниц входа (при `-dUseTrimBox` —
-            // по TrimBox).
+            // The render of the output pages = the render of the same input pages (at
+            // `-dUseTrimBox` — by TrimBox).
             let input_options = if trim { &trim_options } else { &options };
             for k in 0..mine.len() {
                 let at = catch_unwind(AssertUnwindSafe(|| {
@@ -574,11 +580,11 @@ fn corpus_k9() {
                 };
                 let got = catch_unwind(AssertUnwindSafe(|| plates(&ours, k + 1, &options)));
                 if got.ok() != Some(want) {
-                    failures.push(format!("{label} {name}: рендер стр. {}", first + k));
+                    failures.push(format!("{label} {name}: render of page {}", first + k));
                 }
             }
-            // Нетронутые объекты: прежние байты, кроме дерева страниц и ссылавшихся на
-            // удалённые страницы.
+            // Untouched objects: the old bytes, except the page tree and those that referred to
+            // removed pages.
             let (before, after) = (raws(&input), raws(&ours));
             let (src, out) = (open(&input), open(&ours));
             let kept: Vec<ObjId> = (1..=out.page_count())
@@ -611,25 +617,24 @@ fn corpus_k9() {
                         (None, None) => false,
                     });
                 if !tree && !dropped {
-                    failures.push(format!("{label} {name}: объект {number} изменён"));
+                    failures.push(format!("{label} {name}: object {number} changed"));
                 }
             }
         }
     }
     eprintln!(
-        "corpus_k9: проверено {checked}, пропущено входов {skipped}, отказов CLI {}, TrimBox \
-         без площади {no_area}, без рендера входа {unrendered}; сверено с gs {compared}, выход \
-         gs не читается {gs_unread}, gs отказал {gs_failed}; страниц без TrimBox (CropBox \
-         остался) {crop_kept} из {crop_expected} по входу, страниц с поворотом gs сверх \
-         /Rotate {turned}",
+        "corpus_k9: checked {checked}, skipped inputs {skipped}, CLI refusals {}, TrimBox without area {no_area}, without the input render {unrendered}; compared with gs {compared}, gs output not readable {gs_unread}, gs refused {gs_failed}; pages without TrimBox (CropBox kept) {crop_kept} of {crop_expected} by the input, pages with a gs rotation beyond /Rotate {turned}",
         refused.len()
     );
-    assert!(checked > 0, "корпус пуст");
-    assert!(refused.is_empty(), "отказы CLI:\n{}", refused.join("\n"));
-    // С `-dAutoRotatePages=/None` gs сверх `/Rotate` не поворачивает (прогон правок П2).
-    assert_eq!(turned, 0, "страниц с поворотом gs сверх /Rotate");
-    // CropBox остаётся ровно у страниц без TrimBox (или с нулевым), где он не равен
-    // MediaBox (повторное ревью П2, решение 2).
-    assert_eq!(crop_kept, crop_expected, "страниц без TrimBox с CropBox");
+    assert!(checked > 0, "the corpus is empty");
+    assert!(refused.is_empty(), "CLI refusals:\n{}", refused.join("\n"));
+    // With `-dAutoRotatePages=/None` gs does not rotate beyond `/Rotate` (the P2 run of edits).
+    assert_eq!(turned, 0, "pages with a gs rotation beyond /Rotate");
+    // CropBox stays exactly on pages without TrimBox (or with a zero one) where it is not equal to
+    // MediaBox (re-review P2, decision 2).
+    assert_eq!(
+        crop_kept, crop_expected,
+        "pages without TrimBox with CropBox"
+    );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

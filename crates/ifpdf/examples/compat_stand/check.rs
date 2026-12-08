@@ -1,11 +1,11 @@
-//! Стенд совместимости S1-47 П6а (бриф П6а, пп. 2, 3, 5): чтение выхода без распаковки
-//! пикселей, признак рисования страницы `pdfwrite`, отбор выборки корпуса. Общий для
-//! примера `compat_stand`, тестов `compat_stand` и `callers` (`#[path]`).
+//! The S1-47 P6a compatibility stand (brief P6a, items 2, 3, 5): reading the output without
+//! unpacking pixels, the `pdfwrite` page-painted flag, the corpus sample selection. Shared by the
+//! example `compat_stand`, the tests `compat_stand` and `callers` (`#[path]`).
 #![allow(dead_code)]
 
 use ifpdf_model::{Bytes, Document};
 
-/// Формат выхода устройства.
+/// The device output format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Png,
@@ -14,21 +14,22 @@ pub enum Kind {
     Pam,
     Psd,
     Pbm,
-    /// `inkcov`, `ink_cov`: строки текста.
+    /// `inkcov`, `ink_cov`: lines of text.
     Lines,
     Pdf,
-    /// `nullpage`: выхода нет.
+    /// `nullpage`: no output.
     Null,
 }
 
-/// Устройство → расширение выхода и формат (бриф П6а, п. 2). Вне таблицы — `None`.
+/// Device → output extension and format (brief P6a, item 2). Outside the table — `None`.
 pub fn device_kind(device: &str) -> Option<(&'static str, Kind)> {
     Some(match device {
         "png16m" | "pngalpha" | "png16malpha" | "pnggray" | "pngmono" | "pngmonod" => {
             ("png", Kind::Png)
         }
         "jpeg" | "jpeggray" | "jpegcmyk" => ("jpg", Kind::Jpeg),
-        "tiffsep" | "tiff32nc" | "tiff64nc" | "tiff24nc" | "tiffgray" | "tiffscaled32" => {
+        "tiffsep" | "tiff32nc" | "tiff64nc" | "tiff24nc" | "tiffgray" | "tiffscaled32"
+        | "tiffscaled8" | "tiffscaled24" | "tiffsep1" | "tiffscaled" | "tiffscaled4" => {
             ("tif", Kind::Tiff)
         }
         "pamcmyk32" => ("pam", Kind::Pam),
@@ -41,7 +42,7 @@ pub fn device_kind(device: &str) -> Option<(&'static str, Kind)> {
     })
 }
 
-/// Кадры файла (W × H каждого) из заголовков; `None` — не читается.
+/// The frames of a file (W × H each) from the headers; `None` — not readable.
 pub fn frames(kind: Kind, b: &[u8]) -> Option<Vec<(u32, u32)>> {
     match kind {
         Kind::Png => png(b).map(|f| vec![f]),
@@ -58,13 +59,13 @@ fn be32(b: &[u8], i: usize) -> Option<u32> {
     Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?))
 }
 
-/// PNG: IHDR — первый блок после подписи.
+/// PNG: IHDR is the first chunk after the signature.
 fn png(b: &[u8]) -> Option<(u32, u32)> {
     (b.get(..8)? == b"\x89PNG\r\n\x1a\n" && b.get(12..16)? == b"IHDR")
         .then(|| Some((be32(b, 16)?, be32(b, 20)?)))?
 }
 
-/// JPEG: первый маркер SOF (C0–CF, кроме C4, C8, CC).
+/// JPEG: the first SOF marker (C0–CF, except C4, C8, CC).
 fn jpeg(b: &[u8]) -> Option<(u32, u32)> {
     if b.get(..2)? != [0xFF, 0xD8] {
         return None;
@@ -92,10 +93,10 @@ fn jpeg(b: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-/// TIFF: теги 256, 257 каждого IFD цепочки, `II` и `MM`; классический TIFF (подпись 42) и
-/// BigTIFF (подпись 43: смещения по 8 байт, число записей IFD — 8 байт, запись — 20 байт,
-/// тип 16 — LONG8; https://www.awaresystems.be/imaging/tiff/bigtiff.html). Наш `tiffsep`
-/// при 60 008 × 60 008 пишет BigTIFF (замер, `measurements.md`, П6б, решение 3).
+/// TIFF: tags 256, 257 of every IFD of the chain, `II` and `MM`; classic TIFF (signature 42) and
+/// BigTIFF (signature 43: 8-byte offsets, the IFD entry count is 8 bytes, an entry — 20 bytes, type
+/// 16 — LONG8; https://www.awaresystems.be/imaging/tiff/bigtiff.html). Our `tiffsep` at 60 008 × 60
+/// 008 writes BigTIFF (measured, `measurements.md`, P6b, decision 3).
 fn tiff(b: &[u8]) -> Option<Vec<(u32, u32)>> {
     let le = match b.get(..2)? {
         b"II" => true,
@@ -111,7 +112,7 @@ fn tiff(b: &[u8]) -> Option<Vec<(u32, u32)>> {
         }
         Some(v)
     };
-    // (размер смещения, размер числа записей, размер записи)
+    // (the offset size, the entry count size, the entry size)
     let (off, cnt, ent): (usize, usize, usize) = match int(2, 2)? {
         42 => (4, 2, 12),
         43 if int(4, 2)? == 8 && int(6, 2)? == 0 => (8, 8, 20),
@@ -152,7 +153,7 @@ fn tiff(b: &[u8]) -> Option<Vec<(u32, u32)>> {
     Some(out)
 }
 
-/// Слово заголовка PNM/PAM: пропуск пробелов и комментариев `#`.
+/// A PNM/PAM header word: skipping blanks and `#` comments.
 fn word<'a>(b: &'a [u8], i: &mut usize) -> Option<&'a [u8]> {
     loop {
         match *b.get(*i)? {
@@ -176,7 +177,7 @@ fn number(w: &[u8]) -> Option<u64> {
     std::str::from_utf8(w).ok()?.parse().ok()
 }
 
-/// PAM: `WIDTH`, `HEIGHT` каждого изображения; данные пропускаются по `DEPTH`, `MAXVAL`.
+/// PAM: `WIDTH`, `HEIGHT` of each image; the data is skipped by `DEPTH`, `MAXVAL`.
 fn pam(b: &[u8]) -> Option<Vec<(u32, u32)>> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -210,12 +211,12 @@ fn pam(b: &[u8]) -> Option<Vec<(u32, u32)>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// PSD: высота — байты 14–17, ширина — 18–21, big-endian.
+/// PSD: the height — bytes 14–17, the width — 18–21, big-endian.
 fn psd(b: &[u8]) -> Option<(u32, u32)> {
     (b.get(..4)? == b"8BPS").then(|| Some((be32(b, 18)?, be32(b, 14)?)))?
 }
 
-/// PBM (`P4`): ширина и высота каждого изображения.
+/// PBM (`P4`): the width and height of each image.
 fn pbm(b: &[u8]) -> Option<Vec<(u32, u32)>> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -235,8 +236,8 @@ fn pbm(b: &[u8]) -> Option<Vec<(u32, u32)>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// Страница `pdfwrite`: действующие боксы от начала MediaBox (Media, Crop, Bleed, Trim,
-/// Art), `/Rotate`, `/UserUnit` (`ifpdf-info`, как `sheets` в `tests/pdfwrite_gs.rs`).
+/// A `pdfwrite` page: the effective boxes from the start of MediaBox (Media, Crop, Bleed, Trim,
+/// Art), `/Rotate`, `/UserUnit` (`ifpdf-info`, as `sheets` in `tests/pdfwrite_gs.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sheet {
     pub boxes: [[f64; 4]; 5],
@@ -245,7 +246,7 @@ pub struct Sheet {
 }
 
 impl Sheet {
-    /// Равны с допуском 0,01 pt (бриф П6а, п. 5).
+    /// Equal within 0.01 pt (brief P6a, item 5).
     pub fn near(&self, o: &Sheet) -> bool {
         self.rotate == o.rotate
             && (self.unit - o.unit).abs() <= 1e-6
@@ -262,7 +263,7 @@ fn open(bytes: &[u8]) -> Option<Document> {
     Document::open(Bytes::from(bytes.to_vec()), &ifpdf_model::Limits::default()).ok()
 }
 
-/// Страницы PDF по порядку номеров; `None` — не читается.
+/// The PDF pages in page-number order; `None` — not readable.
 pub fn sheets(bytes: &[u8]) -> Option<Vec<Sheet>> {
     let doc = open(bytes)?;
     let data = ifpdf_info::info(&doc, &ifpdf_info::Limits::default())
@@ -288,8 +289,8 @@ pub fn sheets(bytes: &[u8]) -> Option<Vec<Sheet>> {
     (out.len() == data.page_count as usize).then(|| out.into_iter().map(|(_, s)| s).collect())
 }
 
-/// Есть ли на странице рисование: в содержимом есть оператор кроме `q`, `Q`, `cm`
-/// (бриф П6а, п. 5; замер Г). По странице; `None` — не читается.
+/// Whether the page has painting: the content has an operator other than `q`, `Q`, `cm`
+/// (brief P6a, item 5; measurement G). By page; `None` — not readable.
 pub fn drawing(bytes: &[u8]) -> Option<Vec<bool>> {
     let doc = open(bytes)?;
     let mut out = Vec::new();
@@ -308,7 +309,7 @@ pub fn drawing(bytes: &[u8]) -> Option<Vec<bool>> {
     Some(out)
 }
 
-/// Операторы содержимого: слова вне строк, имён, чисел и словарей.
+/// The content operators: words outside strings, names, numbers and dictionaries.
 pub fn draws(b: &[u8]) -> bool {
     let delim = |c: u8| c.is_ascii_whitespace() || b"()<>[]{}/%".contains(&c);
     let mut i = 0;
@@ -367,16 +368,16 @@ pub fn draws(b: &[u8]) -> bool {
     false
 }
 
-/// Выборка корпуса (бриф П6а, п. 3).
+/// The corpus sample (brief P6a, item 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Set {
-    /// `corpus-private/web`: `*.pdf` без учёта регистра.
+    /// `corpus-private/web`: `*.pdf` case-insensitive.
     Web,
-    /// `corpus-private/prod`: имена `bN-NN.pdf`.
+    /// `corpus-private/prod`: names `bN-NN.pdf`.
     Prod,
 }
 
-/// Подходит ли путь (относительно корня выборки) к выборке — по имени файла.
+/// Whether a path (relative to the sample root) suits the sample — by file name.
 pub fn fits(set: Set, path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     match set {
@@ -396,25 +397,26 @@ pub fn fits(set: Set, path: &str) -> bool {
     }
 }
 
-/// Отбор: фильтр имени, сортировка по байтам пути, каждый `step`-й с первого.
+/// Selection: a name filter, sorting by the path bytes, every `step`-th from the first.
 pub fn select(set: Set, paths: &[String], step: usize) -> Vec<String> {
     let mut list: Vec<&String> = paths.iter().filter(|p| fits(set, p)).collect();
     list.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     list.into_iter().step_by(step.max(1)).cloned().collect()
 }
 
-/// Файл выхода стороны пары: имя и кадры (W × H каждого), `None` — не читается.
+/// The output file of a side of a pair: the name and the frames (W × H each), `None` — not
+/// readable.
 pub type Out = (String, Option<Vec<(u32, u32)>>);
 
-/// Пластин плашек на странице у gs без `-dMaxSpots`: не больше 10 (`docs/FACTS.md`,
-/// плашки `tiffsep`, замер S1-13).
+/// Spot-ink plates on a page for gs without `-dMaxSpots`: no more than 10 (`docs/FACTS.md`,
+/// `tiffsep` spot inks, measurement of S1-13).
 pub const GS_SPOTS: usize = 10;
 
-/// Процессные пластины `tiffsep`.
+/// The `tiffsep` process plates.
 const PROCESS: [&str; 4] = ["Cyan", "Magenta", "Yellow", "Black"];
 
-/// Пластина `tiffsep`: `<основа>(<краска>).<расш>`, где `<основа>.<расш>` — файл страницы
-/// из того же списка (самая короткая такая основа). Итог — (файл страницы, краска).
+/// A `tiffsep` plate: `<base>(<ink>).<ext>`, where `<base>.<ext>` is the page file
+/// from the same list (the shortest such base). The result — (the page file, the ink).
 fn plate<'a>(name: &'a str, all: &[&'a str]) -> Option<(&'a str, &'a str)> {
     let (stem, ext) = name.rsplit_once('.')?;
     let body = stem.strip_suffix(')')?;
@@ -428,11 +430,11 @@ fn plate<'a>(name: &'a str, all: &[&'a str]) -> Option<(&'a str, &'a str)> {
         .map(|(page, _, ink)| (page, ink))
 }
 
-/// Класс «плашки сверх 10» (решение координатора, `stop.md` П6а; `design.md`, строка
-/// `-dMaxSpots`): gs без `-dMaxSpots` пишет на странице 10 пластин плашек, мы — все
-/// (принцип 4). Истина, если имена gs — строгое подмножество наших; каждый лишний наш
-/// файл — пластина плашки страницы, у которой gs записал ровно [`GS_SPOTS`] пластин
-/// плашек; общие файлы равны по кадрам и W × H.
+/// The class 'spots over 10' (the coordinator's decision, `stop.md` P6a; `design.md`, the line
+/// `-dMaxSpots`): gs without `-dMaxSpots` writes 10 spot-ink plates on a page, we write all
+/// (principle 4). True if gs's names are a strict subset of ours; each extra file of ours is a
+/// spot-ink plate of a page for which gs wrote exactly [`GS_SPOTS`] spot-ink plates; the shared
+/// files are equal by frames and W × H.
 pub fn spots_over_ten(gs: &[Out], ours: &[Out]) -> bool {
     let theirs: Vec<&str> = gs.iter().map(|f| f.0.as_str()).collect();
     let mine: Vec<&str> = ours.iter().map(|f| f.0.as_str()).collect();
@@ -459,14 +461,15 @@ pub fn spots_over_ten(gs: &[Out], ours: &[Out]) -> bool {
         })
 }
 
-/// Коды графы К11 «не готово рендера / предел» (решение координатора, `stop.md` П6а,
-/// второе): явный отказ с `Error:` и кодом 1 — не молча другой выход.
+/// The codes of the K11 column 'render not ready / limit' (the coordinator's decision, `stop.md`
+/// P6a, the second one): an explicit refusal with `Error:` and code 1 — not silently another
+/// output.
 pub const GAP_CODES: [&str; 2] = ["render.not_ready", "pdf.limit"];
 
-/// Графа К11 «не готово рендера / предел»: gs дал выход (`gs_gave`, бриф п. 5), у нас
-/// код 1 с кодом `err` из [`GAP_CODES`], и колонка «Ожидание» строки (`column`) этого кода
-/// не содержит. Итог — наш код; иначе `None`: код из колонки — исход (б), иной код 1 при
-/// выходе gs — «красное».
+/// The K11 column 'render not ready / limit': gs gave an output (`gs_gave`, brief item 5), we have
+/// code 1 with a code `err` from [`GAP_CODES`], and the 'Expectation' column of the row (`column`)
+/// does not contain that code. The result — our code; otherwise `None`: a code from the column is
+/// outcome (b), another code 1 with a gs output is 'red'.
 pub fn render_gap(
     gs_gave: bool,
     code: Option<i64>,
@@ -479,40 +482,41 @@ pub fn render_gap(
     GAP_CODES.iter().copied().find(|c| *c == err)
 }
 
-/// Класс расхождения «плашки сверх 10» (`spots_over_ten`): в К11 — своя графа, не «а» и не
-/// «красное».
+/// The divergence class 'spots over 10' (`spots_over_ten`): in K11 — its own column, not 'a' and
+/// not 'red'.
 pub const SPOTS: &str = "плашки сверх 10";
 
-/// Коды графы К11 «отказ читателя» (решение координатора 1, `stop.md` П6б, `ea4a5dc1`):
-/// наш отказ читателя на входе при выходе gs — не «красное», своя графа с числом.
+/// The codes of the K11 column 'reader refusal' (coordinator's decision 1, `stop.md` P6b,
+/// `ea4a5dc1`): our reader refusal on the input with a gs output is not 'red', but its own column
+/// with a count.
 pub const READER_CODES: [&str; 1] = ["pdf.unsupported"];
 
-/// Графа К11 «отказ читателя».
+/// The K11 column 'reader refusal'.
 pub const READER: &str = "отказ читателя";
 
-/// Класс «поворот gs по умолчанию» (решение координатора 4, `stop.md` П6б): боксы и
-/// `/UserUnit` равны, наш `/Rotate` 0, у gs другой — эвристика `-dAutoRotatePages` gs
-/// `pdfwrite`; с `-dAutoRotatePages=/None` в строке класс исчезает (замер `measurements.md`,
-/// П6б). При равных боксах `/Rotate` входа — 0 (gs переносит его в боксы), поэтому наш
-/// не 0 — наша ошибка, а не класс (ревью диффа П6б, п. 2).
+/// The class 'gs default rotation' (coordinator's decision 4, `stop.md` P6b): the boxes and
+/// `/UserUnit` are equal, our `/Rotate` is 0, gs has another — the `-dAutoRotatePages` heuristic of
+/// gs `pdfwrite`; with `-dAutoRotatePages=/None` in the line the class disappears (measured
+/// `measurements.md`, P6b). With equal boxes the input's `/Rotate` is 0 (gs moves it into the
+/// boxes), so our non-0 is our error, not a class (diff review P6b, item 2).
 pub const ROT_AUTO: &str = "поворот gs по умолчанию";
 
-/// Класс «`/Rotate` входа в боксах у gs»: у нас `/Rotate` входа (принцип 1), gs переносит
-/// поворот в страницу — боксы gs повёрнуты (при 90 и 270 W и H меняются местами), его
-/// `/Rotate` — 0, без `/None` — любой (замер `measurements.md`, П6б; справка `-h`).
+/// The class 'the input's `/Rotate` in gs's boxes': we have the input's `/Rotate` (principle 1), gs
+/// moves the rotation into the page — gs's boxes are rotated (at 90 and 270 W and H swap), its
+/// `/Rotate` is 0, without `/None` — any (measured `measurements.md`, P6b; the `-h` help).
 pub const ROT_INPUT: &str = "/Rotate входа в боксах у gs";
 
-/// Графа К11 класса [`ROT_AUTO`] (решение координатора 4).
+/// The K11 column of the class [`ROT_AUTO`] (coordinator's decision 4).
 pub const ROTATION: &str = "поворот gs по умолчанию";
 
-/// Графа К11 класса [`ROT_INPUT`] — сознательное отличие из справки `-h` (ревью диффа П6б,
-/// п. 5): посылка решения 4 для класса не выполняется.
+/// The K11 column of the class [`ROT_INPUT`] — a deliberate difference from the `-h` help (diff
+/// review P6b, item 5): the premise of decision 4 does not hold for the class.
 pub const ROTATE_INPUT: &str = "/Rotate входа (справка -h)";
 
-/// Класс поворота страниц `pdfwrite` (`ours`, `gs` — по порядку номеров) или `None`:
-/// [`ROT_INPUT`], если хоть одна страница повёрнута у gs в боксы, иначе [`ROT_AUTO`]; `None` —
-/// страницы равны ([`Sheet::near`]) или хоть одна расходится иначе. `explicit` — в строке
-/// есть `-dAutoRotatePages`: тогда только [`ROT_INPUT`] с `/Rotate` gs 0.
+/// The `pdfwrite` page rotation class (`ours`, `gs` — in page-number order) or `None`:
+/// [`ROT_INPUT`] if at least one page is rotated into the boxes by gs, otherwise [`ROT_AUTO`];
+/// `None` — the pages are equal ([`Sheet::near`]) or at least one differs otherwise. `explicit` —
+/// the line has `-dAutoRotatePages`: then only [`ROT_INPUT`] with gs `/Rotate` 0.
 pub fn rotation(ours: &[Sheet], gs: &[Sheet], explicit: bool) -> Option<&'static str> {
     if ours.len() != gs.len() {
         return None;
@@ -557,36 +561,37 @@ pub fn rotation(ours: &[Sheet], gs: &[Sheet], explicit: bool) -> Option<&'static
     }
 }
 
-/// Исход пары вызывающих в К11 (бриф, «Проверки», К11; графы — решения координатора по
-/// `stop.md` П6а).
+/// The outcome of a caller pair in K11 (brief, 'Checks', K11; the columns — the coordinator's
+/// decisions from `stop.md` P6a).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum K11 {
-    /// (а): оба код 0, расхождения по п. 5 нет.
+    /// (a): both code 0, no divergence by item 5.
     Same,
-    /// (б): наш код 1 с кодом из колонки «Ожидание».
+    /// (b): our code 1 with a code from the 'Expectation' column.
     Refused,
-    /// (в): gs выхода не дал (п. 5); наш исход — в отчёт.
+    /// (v): gs gave no output (item 5); our outcome goes to the report.
     GsNone,
-    /// Графа [`SPOTS`].
+    /// The column [`SPOTS`].
     Spots,
-    /// Графа [`READER`]: наш код.
+    /// The column [`READER`]: our code.
     Reader(&'static str),
-    /// Графа [`ROTATION`].
+    /// The column [`ROTATION`].
     Rotation,
-    /// Графа [`ROTATE_INPUT`].
+    /// The column [`ROTATE_INPUT`].
     RotateInput,
-    /// Графа «не готово рендера / предел» (`render_gap`): наш код.
+    /// The column 'render not ready / limit' (`render_gap`): our code.
     Gap(&'static str),
-    /// Красное.
+    /// Red.
     Red,
 }
 
-/// Исход пары вызывающих в К11. `code` — наш код выхода (`None` — сигнал или «время»),
-/// `timed_out` — наше «время», `err` — код нашей строки `Error: <код>:` (пусто — строки нет),
-/// `column` — колонка «Ожидание» строки, `div` — класс расхождения при «оба код 0» (`None` —
-/// совпадение). Красное без оговорки: падение у нас и наш код 1 без `Error:`. Иначе gs не
-/// дал выхода — (в); при выходе gs красное — код 0 с расхождением вне [`SPOTS`], [`ROT_AUTO`],
-/// [`ROT_INPUT`], код 1 вне колонки, [`READER_CODES`] и графы `render_gap`, наше «время».
+/// Outcome of a caller pair in K11. `code` is our exit code (`None`: a signal or 'time'),
+/// `timed_out` is our 'time', `err` is the code of our `Error: <code>:` line (empty: no line),
+/// `column` is the 'Expectation' column of the row, `div` is the divergence class at 'both code 0'
+/// (`None`: a match). Red without reservation: a crash on our side and our code 1 without `Error:`.
+/// Otherwise gs gave no exit — (v); at a gs exit, red is code 0 with a divergence outside
+/// [`SPOTS`], [`ROT_AUTO`], [`ROT_INPUT`], code 1 outside the column, [`READER_CODES`] and the
+/// `render_gap` column, our 'time'.
 pub fn outcome(
     gs_gave: bool,
     code: Option<i64>,
@@ -617,12 +622,11 @@ pub fn outcome(
     }
 }
 
-/// Причины отказа `render.not_ready` из нашего stderr. Строка — первая
-/// `Error: render.not_ready: <вход>: стр. <N>: <задача>: <признак>, … [(<виды>)]; …`
-/// (`ifpdf-render`, `Error::NotReady`; места `<вход>: стр. <N>: ` может не быть). Итог —
-/// пары [задача, признак] по порядку без повторов: задача целиком (`R10 (S1-20, шаг 5)`),
-/// признак без вида в скобках (бриф П6б, п. 2); `None` — строки нет или она не
-/// разбирается.
+/// Causes of the `render.not_ready` refusal from our stderr. The line is the first `Error:
+/// render.not_ready: <input>: page <N>: <task>: <feature>, … [(<kinds>)]; …` (`ifpdf-render`,
+/// `Error::NotReady`; the place `<input>: page <N>: ` may be absent). The result is the pairs
+/// [task, feature] in order without repeats: the whole task (`R10 (S1-20, step 5)`), the feature
+/// without the kind in brackets (brief P6b, item 2); `None`: there is no line or it does not parse.
 pub fn not_ready_causes(stderr: &str) -> Option<Vec<(String, String)>> {
     let line = stderr
         .lines()
@@ -676,8 +680,8 @@ pub fn not_ready_causes(stderr: &str) -> Option<Vec<(String, String)>> {
     }
 }
 
-/// Наша запись `error` (бриф П6б, п. 2): первая строка `Error: …` stderr целиком, путь входа
-/// `input` заменён на `<in>`; `None` — строки нет.
+/// Our `error` record (brief P6b, item 2): the first `Error: …` line of stderr as a whole, the
+/// input path `input` replaced by `<in>`; `None`: there is no line.
 pub fn error_line(stderr: &str, input: &str) -> Option<String> {
     let line = stderr.lines().find(|l| l.starts_with("Error: "))?;
     Some(if input.is_empty() {
@@ -687,12 +691,13 @@ pub fn error_line(stderr: &str, input: &str) -> Option<String> {
     })
 }
 
-/// Предел `detail` (бриф П6б, п. 2), байт.
+/// Limit of `detail`, bytes.
 pub const DETAIL_MAX: usize = 200;
 
-/// `detail` строки `error`: текст после кода без места `<in>: стр. N: ` (или `<in>: `), не
-/// длиннее [`DETAIL_MAX`] байт с обрезкой по границе символа. Место `<in>: page N: ` — тоже:
-/// оба вида есть в наших записях `REC` 2 (`pdf.unsupported`, замер П6б).
+/// `detail` of an `error` line: the text after the code without the place `<in>: str. N: ` (the
+/// Russian 'str.', letter by letter) or `<in>: `, no longer than [`DETAIL_MAX`] bytes, cut at a
+/// character boundary. The place `<in>: page N: ` too: both forms are in our `REC` 2 records
+/// (`pdf.unsupported`, measurement P6b).
 pub fn detail(error: &str) -> String {
     let rest = error.strip_prefix("Error: ").unwrap_or(error);
     let mut rest = rest.split_once(": ").map_or("", |(_, r)| r);
@@ -715,8 +720,8 @@ pub fn detail(error: &str) -> String {
     rest[..end].to_owned()
 }
 
-/// Число `%8.5f` в единицах 10⁻⁵ без `f64` (бриф П6б, п. 2): цифры, точка, ровно пять
-/// цифр; иначе `None`.
+/// A `%8.5f` number in units of 10⁻⁵ without `f64` (brief P6b, item 2): digits, a point, exactly
+/// five digits; otherwise `None`.
 pub fn fixed5(text: &str) -> Option<i64> {
     let (int, frac) = text.split_once('.')?;
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -726,9 +731,9 @@ pub fn fixed5(text: &str) -> Option<i64> {
     Some(int.parse::<i64>().ok()? * 100_000 + frac.parse::<i64>().ok()?)
 }
 
-/// `cov` выхода `inkcov`, `ink_cov` (бриф П6б, п. 2): на строку страницы — C, M, Y, K в
-/// единицах 10⁻⁵. Строка страницы — четыре первых слова читаются [`fixed5`]; прочие
-/// строки пропускаются.
+/// `cov` of the `inkcov`, `ink_cov` output (brief P6b, item 2): per page line, C, M, Y, K in
+/// units of 10⁻⁵. A page line: its first four words are read by [`fixed5`]; other
+/// lines are skipped.
 pub fn cov(stdout: &str) -> Vec<[i64; 4]> {
     stdout
         .lines()

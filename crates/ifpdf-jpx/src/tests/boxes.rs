@@ -1,5 +1,5 @@
-//! Свой разбор `jp2h` (бриф S1-17, Р1, A2): против эталона `jp2h.tsv` (Homebrew
-//! libopenjp2) и против ручных коробок по T.800, приложение I.
+//! Own `jp2h` parsing (brief S1-17, R1, A2): against the reference `jp2h.tsv` (Homebrew libopenjp2)
+//! and against hand-made boxes by T.800, Annex I.
 
 use std::fs;
 
@@ -7,9 +7,9 @@ use super::{decode_fixture, describe, fixture_files, fixtures};
 use crate::jp2h::{self, Ihdr};
 use crate::{ChannelDef, Colr, ErrorKind, Header, Limits, read_header};
 
-/// `color_space` OpenJPEG по своему разбору (jp2.c сводит `colr` так:
-/// 16 → SRGB 1, 17 → GRAY 2, 18 → SYCC 3, 24 → EYCC 4, 12 → CMYK 5, иное → UNKNOWN −1;
-/// сырой J2K — UNSPECIFIED 0). Сверка с эталоном ниже проверяет это сведение.
+/// The OpenJPEG `color_space` by its own parse (jp2.c reduces `colr` so: 16 → SRGB 1, 17 → GRAY 2,
+/// 18 → SYCC 3, 24 → EYCC 4, 12 → CMYK 5, anything else → UNKNOWN −1; a raw J2K is UNSPECIFIED 0).
+/// The comparison with the reference below checks this reduction.
 fn color_space(header: &Header) -> (i32, Vec<u8>) {
     if header.codestream_only {
         return (0, Vec::new());
@@ -25,7 +25,7 @@ fn color_space(header: &Header) -> (i32, Vec<u8>) {
     }
 }
 
-/// Строка эталона без хешей отсчётов: их сверяет `golden.rs` (З1, З2).
+/// A reference row without sample hashes: `golden.rs` compares those (Z1, Z2).
 fn without_hashes(line: &str) -> String {
     line.split('\t')
         .map(|field| {
@@ -58,7 +58,7 @@ fn own_parse_matches_libopenjp2_reference() {
     assert_eq!(
         reference.len(),
         files.len() * 2,
-        "jp2h.tsv не по всем фикстурам"
+        "jp2h.tsv does not cover all fixtures"
     );
     for (raw, name, expected) in reference {
         let data = &files.iter().find(|(n, _)| *n == name).unwrap().1;
@@ -99,20 +99,20 @@ fn file(header_boxes: &[Vec<u8>]) -> Vec<u8> {
 
 #[test]
 fn t800_annex_i_boxes() {
-    // I.5.3.3: METH 1 — перечислимое; METH 2 — ограниченный ICC; METH 3 — иное.
+    // I.5.3.3: METH 1 is enumerated; METH 2 is a restricted ICC; METH 3 is other.
     let enum12 = boxed(b"colr", &[1, 0, 0, 0, 0, 0, 12]);
     let icc = boxed(b"colr", &[2, 0, 0, b'a', b'b', b'c']);
     let other = boxed(b"colr", &[3, 1, 0, 9, 9]);
-    // I.5.3.4: pclr — NE 3, NPC 2, B = 8 без знака и 12 со знаком.
+    // I.5.3.4: pclr: NE 3, NPC 2, B = 8 unsigned and 12 signed.
     let pclr = boxed(
         b"pclr",
         &[
             0, 3, 2, 7, 0x8B, 10, 0x0F, 0xFF, 20, 0x00, 0x01, 30, 0x08, 0x00,
         ],
     );
-    // I.5.3.5: cmap — две строки (компонента 0, палитра, столбцы 0 и 1).
+    // I.5.3.5: cmap: two rows (component 0, palette, columns 0 and 1).
     let cmap = boxed(b"cmap", &[0, 0, 1, 0, 0, 0, 1, 1]);
-    // I.5.3.6: cdef — канал 0 цвет 1, канал 1 альфа ко всему изображению.
+    // I.5.3.6: cdef: channel 0 colour 1, channel 1 alpha to the whole image.
     let cdef = boxed(b"cdef", &[0, 2, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0]);
     let data = file(&[ihdr(5, 3, 1, 7), enum12, icc, other, pclr, cmap, cdef]);
     let parsed = jp2h::parse(&data).unwrap();
@@ -158,7 +158,7 @@ fn t800_annex_i_boxes() {
 
 #[test]
 fn box_lengths_zero_and_extended() {
-    // I.4: LBox 1 — длина в XLBox (8 байт); LBox 0 — до конца файла.
+    // I.4: LBox 1 is the length in XLBox (8 bytes); LBox 0 is to the end of the file.
     let mut colr = vec![0, 0, 0, 1];
     colr.extend_from_slice(b"colr");
     colr.extend_from_slice(&(16u64 + 7).to_be_bytes());
@@ -176,9 +176,10 @@ fn box_lengths_zero_and_extended() {
 #[test]
 fn broken_boxes_are_malformed() {
     let good = file(&[ihdr(1, 1, 1, 7), boxed(b"colr", &[1, 0, 0, 0, 0, 0, 17])]);
-    // Длина коробки больше данных, длина меньше заголовка, обрезанный colr, pclr без записей.
+    // A box length larger than the data, a length smaller than the header, a truncated colr, a pclr
+    // without entries.
     let mut long = good.clone();
-    let at = jp2h::SIGNATURE.len() + 20; // jp2h после ftyp (20 байт)
+    let at = jp2h::SIGNATURE.len() + 20; // jp2h after ftyp (20 bytes)
     long[at..at + 4].copy_from_slice(&u32::MAX.to_be_bytes());
     let mut short = good.clone();
     short[at..at + 4].copy_from_slice(&3u32.to_be_bytes());

@@ -1,16 +1,16 @@
-//! Перепись наложения S1-43 (решения координатора по ревью диффа посадки 2, п. 10): проход
-//! интерпретатора по файлу с переводом всех плашек (`convert.inks ["*"]`), по каждой единице
-//! пространства с переводимой плашкой (запись функции оттенка Separation или DeviceN) —
-//! классы закрасок вектором: заливка — `op`, обводка — `OP`, и `OPM`.
+//! Overprint census S1-43 (decisions of the coordinator on the diff review of part 2, item 10): a
+//! pass of the interpreter over a file with all spot inks converted (`convert.inks ["*"]`), for
+//! each unit of a space with a converted spot ink (a record of the tint transform of Separation or
+//! DeviceN) — classes of vector painting: fill — `op`, stroke — `OP`, and `OPM`.
 //!
 //! `cargo run --release -p ifpdf-inks --example overprint -- <pdf>`
 //!
-//! Выход — JSON-строка без имён: `{"none": a, "opm1": b, "other": c, "mixed": d,
-//! "wrapped": e, "sites": f, "risky": r}` — единиц без наложения, с наложением только при
-//! `/OPM 1`, только при `/OPM` ≠ 1, при обоих; из двух последних — у узора или Indexed над
-//! единицей; мест цвета под наложением без `/OPM 1`; `risky` — есть `ExtGState`, включающий
-//! наложение без `/OPM 1` или ставящий `/OPM` ≠ 1 (иначе правка прохода не делает).
-//! Без перевода — `{"units": 0}`; отказ — `{"error": "<код>"}`.
+//! The output is a JSON line without names: `{"none": a, "opm1": b, "other": c, "mixed": d,
+//! "wrapped": e, "sites": f, "risky": r}` — units without overprint, with overprint only at `/OPM
+//! 1`, only at `/OPM` ≠ 1, at both; of the last two — those with a pattern or Indexed over the
+//! unit; colour places under overprint without `/OPM 1`; `risky` — there is an `ExtGState` that
+//! turns overprint on without `/OPM 1` or sets `/OPM` ≠ 1 (otherwise the edit does not do a pass).
+//! Without conversion — `{"units": 0}`; a refusal — `{"error": "<code>"}`.
 use std::process::ExitCode;
 
 use ifpdf_inks::{Convert, Limits, Ticket, plan_with};

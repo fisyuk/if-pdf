@@ -1,10 +1,9 @@
-//! Заливка (§4): диапазон строк от обтравки (§4.2), записи строк (§4.3), путь нулевой
-//! высоты (§4.4), сортировка и правило заполнения (§4.5), закраска построчно или
-//! цепочками с трапециями (§4.6). Правило покрытия — «любая часть пикселя» по §4 или
-//! «центр» (бриф Р6, Р16).
+//! Fill (§4): the row range from the clip (§4.2), row records (§4.3), a zero-height path (§4.4),
+//! sorting and the fill rule (§4.5), painting row by row or in chains with trapezoids (§4.6). The
+//! coverage rule is 'any part of the pixel' by §4 or 'centre' (brief R6, R16).
 //!
-//! Всё, что растёт по данным, считается до выделения (бриф Р11): рёбра — при
-//! спрямлении ([`crate::outline`]), записи строк — здесь, до их построения.
+//! Everything that grows with the data is counted before allocation (brief R11): edges — at
+//! flattening ([`crate::outline`]), row records — here, before they are built.
 
 use crate::flatten::{self, FPoint};
 use crate::guard::Frame;
@@ -88,7 +87,7 @@ pub fn fill_twice(path: &Path, fill: &Fill<'_>) -> Result<(Runs, Work, Twice), E
     Ok((runs, work, twice))
 }
 
-/// [`fill`]; `keep` — куда отдать пиксели двойного нанесения ([`fill_twice`]).
+/// [`fill`]; `keep` — where to hand the pixels of the double painting ([`fill_twice`]).
 fn fill_keep(
     path: &Path,
     fill: &Fill<'_>,
@@ -100,8 +99,8 @@ fn fill_keep(
         Method::Bisect
     };
     let plan = plan(path, method, fill.flatness, fill.frame, fill.limits);
-    // §4.2 п. 2 — до предела рёбер, записи точек и спрямления: путь, который обтравку не
-    // задевает, не стоит работы и отказа не даёт.
+    // §4.2 item 2 — before the edge limit, point recording and flattening: a path that does not
+    // touch the clip is not worth the work and gives no refusal.
     if !plan
         .source
         .is_some_and(|source| reaches(&source, fill.clip))
@@ -131,9 +130,9 @@ fn fill_keep(
     pixels_keep(&outline, fill, paint, keep)
 }
 
-/// Путь под прозрачностью — прямоугольник (`research/27` §17.2 п. 1): один подпуть из
-/// четырёх точек со сторонами по осям и ненулевой площадью (повторы точек пропускаются);
-/// его рамка в `fixed`.
+/// A path under transparency is a rectangle (`research/27` §17.2 item 1): one subpath of four
+/// points with sides along the axes and a non-zero area (repeated points are skipped); its bounding
+/// box in `fixed`.
 fn rectangle(o: &Outline) -> Option<FBox> {
     if o.ends.len() != 1 {
         return None;
@@ -154,7 +153,7 @@ fn rectangle(o: &Outline) -> Option<FBox> {
     let [a, b, c, d] = pts[..] else {
         return None;
     };
-    // Стороны по очереди вертикальные и горизонтальные (или наоборот), без нулевых.
+    // The sides alternate vertical and horizontal (or the reverse), with no zero ones.
     let side = |a: FPoint, b: FPoint| match (a.0 == b.0, a.1 == b.1) {
         (true, false) => Some(0),
         (false, true) => Some(1),
@@ -175,10 +174,9 @@ fn rectangle(o: &Outline) -> Option<FBox> {
     })
 }
 
-/// Пиксели прямоугольника под прозрачностью: «любая часть» — [⌊x₀⌋, ⌈x₁⌉) ×
-/// [⌊y₀⌋, ⌈y₁⌉); по центру — центр в [x₀, x₁) × [y₀, y₁) (`research/27` §17.2 п. 1,
-/// §17.4 п. 4). Строки строятся только внутри внешней рамки обтравки, память — под
-/// пределом `memory` до выделения.
+/// Pixels of a rectangle under transparency: 'any part' — [⌊x₀⌋, ⌈x₁⌉) × [⌊y₀⌋, ⌈y₁⌉); by centre —
+/// the centre in [x₀, x₁) × [y₀, y₁) (`research/27` §17.2 item 1, §17.4 item 4). Rows are built
+/// only inside the outer clip box, memory — under the `memory` limit before allocation.
 fn rect_pixels(o: &Outline, r: &FBox, fill: &Fill<'_>) -> Result<(Runs, Work), Error> {
     let (x0, y0, x1, y1) = match fill.coverage {
         Coverage::AnyPart => (
@@ -210,7 +208,7 @@ fn rect_pixels(o: &Outline, r: &FBox, fill: &Fill<'_>) -> Result<(Runs, Work), E
     if rect.is_empty() {
         return Ok((Runs::default(), work));
     }
-    // Строка множества — начало (4 байта) и отрезок (8 байт).
+    // A set row is a start (4 bytes) and a span (8 bytes).
     let rows = u64::from(rect.y1.abs_diff(rect.y0));
     let need = work
         .memory
@@ -225,21 +223,21 @@ fn rect_pixels(o: &Outline, r: &FBox, fill: &Fill<'_>) -> Result<(Runs, Work), E
     Ok((runs, work))
 }
 
-/// Вариант закраски (§4.1, §4.6).
+/// The painting variant (§4.1, §4.6).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Paint {
-    /// Каждая строка — своими отрезками.
+    /// Each row — with its own spans.
     Rows,
-    /// Цепочки строк, внутренние строки — трапециями.
+    /// Chains of rows, inner rows — as trapezoids.
     Chains,
 }
 
-/// Пиксели спрямлённого пути внутри обтравки `fill.clip`.
+/// Pixels of the flattened path inside the clip `fill.clip`.
 pub(crate) fn pixels(o: &Outline, fill: &Fill<'_>, paint: Paint) -> Result<(Runs, Work), Error> {
     pixels_keep(o, fill, paint, None)
 }
 
-/// [`pixels`]; `keep` — пиксели двойного нанесения ([`fill_twice`]).
+/// [`pixels`]; `keep` — pixels of the double painting ([`fill_twice`]).
 fn pixels_keep(
     o: &Outline,
     fill: &Fill<'_>,
@@ -252,7 +250,7 @@ fn pixels_keep(
         memory: o.memory(),
         double: 0,
     };
-    // Номер ребра — 32 бита; рёбер больше 2³² − 1 предел не пропускает.
+    // An edge number is 32 bits; the limit lets through no more than 2³² − 1 edges.
     check("edges", o.edges() as u64, u64::from(u32::MAX))?;
     let runs = match fill.coverage {
         Coverage::AnyPart => any_part(o, fill, paint, &mut work, keep)?,
@@ -263,7 +261,7 @@ fn pixels_keep(
     Ok((runs, work))
 }
 
-/// Внешняя рамка обтравки в `fixed`.
+/// The outer clip box in `fixed`.
 fn fixed_box(rect: &PixelRect) -> FBox {
     FBox {
         x0: i64::from(rect.x0) * 256,
@@ -273,9 +271,9 @@ fn fixed_box(rect: &PixelRect) -> FBox {
     }
 }
 
-/// §4.2 п. 2: рамка исходного пути `source` пересекается с внешней рамкой обтравки
-/// не меньше чем на «минус пиксель» (запас в полпикселя с каждой стороны); иначе не
-/// рисуется ничего. Рамка внутри внутренней рамки обтравки пересекается с ней всегда.
+/// §4.2 item 2: the box of the source path `source` intersects the outer clip box by at least
+/// 'minus one pixel' (a half-pixel margin on each side); otherwise nothing is drawn. A box inside
+/// the inner clip box always intersects it.
 pub(crate) fn reaches(source: &FBox, clip: &Area) -> bool {
     let clip = fixed_box(&clip.outer());
     let (x0, x1) = (source.x0.max(clip.x0), source.x1.min(clip.x1));
@@ -288,12 +286,12 @@ fn ceil256(v: i64) -> i64 {
     -(-v).div_euclid(256)
 }
 
-/// Отрезок строки [L, R] в `fixed` красит столбцы ⌊L/256⌋ … ⌈R/256⌉ − 1 (§4.6).
+/// A row span [L, R] in `fixed` paints the columns ⌊L/256⌋ … ⌈R/256⌉ − 1 (§4.6).
 fn columns(l: i32, r: i32) -> (i64, i64) {
     (i64::from(l).div_euclid(256), ceil256(i64::from(r)))
 }
 
-/// Строки диапазона заливки [b, end) (§4.2).
+/// The rows of the fill range [b, end) (§4.2).
 #[derive(Clone, Copy, Debug)]
 struct Range {
     b: i64,
@@ -306,8 +304,8 @@ impl Range {
     }
 }
 
-/// Запись строки (§4.3): L ≤ R в `fixed`, направление (+1 вниз, −1 вверх, 0 нет),
-/// номера рёбер, давших L и R.
+/// A row record (§4.3): L ≤ R in `fixed`, the direction (+1 down, −1 up, 0 none), the numbers of
+/// the edges that gave L and R.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Rec {
     row: i32,
@@ -318,7 +316,7 @@ struct Rec {
     dir: i8,
 }
 
-/// Отрезок строки после правила заполнения и слияния (§4.5).
+/// A row span after the fill rule and merging (§4.5).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Span {
     row: i32,
@@ -342,8 +340,8 @@ fn any_part(
     if bounds.y0 == bounds.y1 {
         return zero_height(o, &bounds, &clip, work);
     }
-    // §4.2 п. 2: рамка исходного пути внутри внутренней рамки обтравки — обтравка на
-    // диапазон не влияет; иначе пересечение с внешней рамкой.
+    // §4.2 item 2: the box of the source path inside the inner clip box — the clip does not affect
+    // the range; otherwise the intersection with the outer box.
     let inner = fill.clip.inner().map(|rect| fixed_box(&rect));
     let inside = inner.is_some_and(|r| {
         source.x0 >= r.x0 && source.x1 <= r.x1 && source.y0 >= r.y0 && source.y1 <= r.y1
@@ -356,14 +354,14 @@ fn any_part(
         }
         (bounds.y0.max(clip.y0), bounds.y1.min(clip.y1))
     };
-    // §4.2 п. 3.
+    // §4.2 item 3.
     let b = top.div_euclid(256);
     let n = bottom.div_euclid(256) + 1 - b;
     if n <= 0 {
         return Ok(Runs::default());
     }
     let range = Range { b, end: b + n };
-    // Р11: записей — до построения; запись — 32-битный индекс.
+    // R11: records — before building; a record is a 32-bit index.
     let need = count_records(o, &range);
     work.records = need;
     check(
@@ -372,7 +370,7 @@ fn any_part(
         fill.limits.records.min(u64::from(u32::MAX)),
     )?;
     check("work", work.total(), fill.limits.work)?;
-    // Записи, отрезки, строки цепочек и итог: отрезков итога не больше записей.
+    // Records, spans, chain rows and the result: the result has no more spans than records.
     let per_record = (size_of::<Rec>() + size_of::<Span>() + size_of::<&[Span]>()) as u64;
     let output = need
         .saturating_mul(8)
@@ -404,15 +402,15 @@ fn any_part(
     let mut out = Builder::new(range.b as i32);
     match paint {
         Paint::Rows => {
-            // Отрезки строки после слияния (§4.5) не перекрываются: общий у соседних — не
-            // больше одного столбца, так что `twice` не длиннее числа отрезков.
+            // The row spans after merging (§4.5) do not overlap: neighbours share at most one
+            // column, so `twice` is no longer than the number of spans.
             let mut twice = Vec::new();
             paint_rows(&spans, &mut out, &mut twice);
             let cut = fill.clip.cut(&Runs::from_pixels(&mut twice));
             work.double = cut.count();
-            // Режим gs (бриф S1-39, Р4): `twice` уже по возрастанию (`from_pixels`), с
-            // повторами; остаются пиксели внутри обтравки. Отрезки строки `cut` тоже по
-            // возрастанию: проход слиянием, линейно (ревью диффа посадки 2, Ж1).
+            // gs mode (brief S1-39, R4): `twice` is already ascending (`from_pixels`), with
+            // repeats; the pixels inside the clip remain. The spans of the row `cut` are ascending
+            // too: a merge pass, linear (diff review of part 2, Zh1).
             if let Some(keep) = keep {
                 let (mut row, mut spans, mut j) = (None, &[][..], 0);
                 for &(r, c) in &twice {
@@ -436,8 +434,8 @@ fn any_part(
     Ok(out.finish())
 }
 
-/// §4.4: весь спрямлённый путь на одном y — каждый подпуть красит в строке ⌊y/256⌋
-/// отрезок [x_min, x_max] своих точек, даже если y на границе строк.
+/// §4.4: the whole flattened path on one y — each subpath paints in the row ⌊y/256⌋ the span
+/// [x_min, x_max] of its points, even if y is on a row boundary.
 fn zero_height(o: &Outline, bounds: &FBox, clip: &FBox, work: &mut Work) -> Result<Runs, Error> {
     let y = bounds.y0;
     if y < clip.y0 || y > clip.y1 || bounds.x1 < clip.x0 || bounds.x0 > clip.x1 {
@@ -459,7 +457,7 @@ fn zero_height(o: &Outline, bounds: &FBox, clip: &FBox, work: &mut Work) -> Resu
     Ok(out.finish())
 }
 
-/// Рёбра подпутя: отрезки между соседними точками и неявное замыкание.
+/// The edges of a subpath: segments between neighbouring points and the implicit closing.
 fn edges(sub: &[Stored]) -> impl Iterator<Item = (FPoint, FPoint)> + '_ {
     let close = match (sub.last(), sub.first()) {
         (Some(&last), Some(&first)) => Some((last, first)),
@@ -474,8 +472,8 @@ fn edges(sub: &[Stored]) -> impl Iterator<Item = (FPoint, FPoint)> + '_ {
         .map(|(a, b)| (wide(a), wide(b)))
 }
 
-/// Записей не больше, чем кусков рёбер (по куску на строку, которую ребро задевает в
-/// диапазоне, и на горизонталь) плюс две на подпуть (§4.3, конец подпутя).
+/// There are no more records than edge pieces (one piece per row the edge touches in the range, and
+/// per horizontal) plus two per subpath (§4.3, the end of the subpath).
 fn count_records(o: &Outline, range: &Range) -> u64 {
     let mut total = 0u64;
     for sub in o.subpaths() {
@@ -494,8 +492,8 @@ fn count_records(o: &Outline, range: &Range) -> u64 {
     total
 }
 
-/// Записи строк всех подпутей (§4.3). Номер ребра — сквозной с 1 в порядке пути; у
-/// подпутя из m точек m рёбер: m − 1 отрезков и неявное замыкание.
+/// Row records of all subpaths (§4.3). The edge number runs from 1 through the path order; a
+/// subpath of m points has m edges: m − 1 segments and the implicit closing.
 fn walk(o: &Outline, range: &Range, out: &mut Vec<Rec>) {
     let mut number: u32 = 0;
     for sub in o.subpaths() {
@@ -511,18 +509,18 @@ fn walk(o: &Outline, range: &Range, out: &mut Vec<Rec>) {
     }
 }
 
-/// Обход подпутя: одна открытая запись, удержание первой (§4.3).
+/// Walking a subpath: one open record, holding the first (§4.3).
 struct Walker<'a> {
     range: Range,
     out: &'a mut Vec<Rec>,
     cur: Option<Rec>,
     held: Option<Rec>,
     hold_next: bool,
-    /// Подпуть закрыл хоть одну запись с направлением.
+    /// The subpath closed at least one record with a direction.
     closed_any: bool,
 }
 
-/// Запись {x} в строке точки; на границе строк — пустая.
+/// The record {x} in the row of the point; on a row boundary — empty.
 fn point_record(p: FPoint, number: u32) -> Option<Rec> {
     (p.1.rem_euclid(256) != 0).then_some(Rec {
         row: p.1.div_euclid(256) as i32,
@@ -546,15 +544,15 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Запись строки вне диапазона не записывается.
+    /// A row record outside the range is not written.
     fn emit(&mut self, rec: Rec) {
         if self.range.contains(rec.row) {
             self.out.push(rec);
         }
     }
 
-    /// Закрыть открытую запись: без направления не выдаётся; первая выдаваемая
-    /// откладывается (вне диапазона — пропадает, удержание всё равно кончается).
+    /// Close the open record: without a direction it is not emitted; the first emitted one is
+    /// deferred (outside the range — it is lost, the holding ends anyway).
     fn close(&mut self) {
         let Some(rec) = self.cur.take() else {
             return;
@@ -573,7 +571,7 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Кусок ребра в строке `row` от входа `entry` до выхода `exit`.
+    /// A piece of the edge in the row `row` from the entry `entry` to the exit `exit`.
     fn piece(&mut self, row: i64, entry: i64, exit: i64, dir: i8, number: u32) {
         let row = row as i32;
         let (lo, hi) = (entry.min(exit) as i32, entry.max(exit) as i32);
@@ -594,7 +592,7 @@ impl<'a> Walker<'a> {
             }
             return;
         }
-        // Другая строка или смена направления: новая запись с точки входа.
+        // Another row or a change of direction: a new record from the entry point.
         self.close();
         self.cur = Some(Rec {
             row,
@@ -606,11 +604,11 @@ impl<'a> Walker<'a> {
         });
     }
 
-    /// Ребро S → E: обрезание диапазоном, затем куски (§4.3).
+    /// Edge S → E: clipping by the range, then the pieces (§4.3).
     fn edge(&mut self, s: FPoint, e: FPoint, number: u32) {
         let ((sx, sy), (ex, ey)) = (s, e);
         if sy == ey {
-            // Горизонталь: на границе строк — пропуск, иначе кусок без направления.
+            // Horizontal: on a row boundary — skipped, otherwise a piece without a direction.
             if sx != ex && sy.rem_euclid(256) != 0 {
                 self.piece(sy.div_euclid(256), sx, ex, 0, number);
             }
@@ -625,15 +623,15 @@ impl<'a> Walker<'a> {
             rs < b || re >= end
         };
         if outside {
-            // Обход переходит в E; удержание первой записи отменяется.
+            // The walk moves to E; the holding of the first record is cancelled.
             self.cur = point_record(e, number);
             self.hold_next = false;
             return;
         }
-        // Новый x на краю диапазона: t = trunc₀(((ex − sx)·d + trunc₀(h/2)) / h), h = ey − sy
-        // отрезка a → z. Если обрезаются оба конца, сначала — тот, что на верхнем краю
-        // (вниз — начало, вверх — конец), от исходных S и E; второй — от уже обрезанного
-        // первого.
+        // The new x at the range edge: t = trunc₀(((ex − sx)·d + trunc₀(h/2)) / h), h = ey − sy of
+        // the segment a → z. If both ends are clipped, first the one on the upper edge (down — the
+        // start, up — the end), from the original S and E; the second — from the already clipped
+        // first.
         let cut = |a: FPoint, z: FPoint, d: i64| -> i64 {
             let h = i128::from(z.1 - a.1);
             ((i128::from(z.0 - a.0) * i128::from(d) + h / 2) / h) as i64
@@ -673,7 +671,7 @@ impl<'a> Walker<'a> {
         }
     }
 
-    /// Куски ребра по строкам с x пересечений границ по §4.3.
+    /// The pieces of the edge by rows with the x of the boundary crossings by §4.3.
     fn pieces(&mut self, s: FPoint, e: FPoint, number: u32) {
         let ((sx, sy), (ex, ey)) = (s, e);
         if sy == ey {
@@ -697,7 +695,7 @@ impl<'a> Walker<'a> {
         } else {
             (-ey).rem_euclid(256)
         };
-        // Строка куска, уходящего от границы y по ходу ребра.
+        // The row of a piece leaving the boundary y along the edge.
         let row_after = |y: i64| {
             if down {
                 y.div_euclid(256)
@@ -706,7 +704,7 @@ impl<'a> Walker<'a> {
             }
         };
         if p1 > dy {
-            // Ни одной границы: кусок в строке S.
+            // No boundary at all: the piece is in the row of S.
             self.piece(sy.div_euclid(256), sx, ex, dir, number);
             return;
         }
@@ -747,12 +745,13 @@ impl<'a> Walker<'a> {
         if p3 > 0 {
             self.piece(row_after(y), prev, ex, dir, number);
         } else {
-            // Ребро кончилось на границе: запись закрыта и пуста.
+            // The edge ended on a boundary: the record is closed and empty.
             self.close();
         }
     }
 
-    /// Конец подпутя: отложенная запись, последняя открытая, подпуть без выдачи (§4.3).
+    /// The end of a subpath: the deferred record, the last open one, a subpath with no output
+    /// (§4.3).
     fn finish(mut self) {
         let cur = self.cur.take();
         if !self.closed_any {
@@ -793,7 +792,7 @@ impl<'a> Walker<'a> {
     }
 }
 
-/// Правило заполнения и слияние по строкам (§4.5); записи отсортированы.
+/// The fill rule and merging by rows (§4.5); the records are sorted.
 fn apply_rule(records: &[Rec], rule: Rule, out: &mut Vec<Span>) {
     for row in records.chunk_by(|a, b| a.row == b.row) {
         let mut i = 0;
@@ -849,10 +848,9 @@ fn apply_rule(records: &[Rec], rule: Rule, out: &mut Vec<Span>) {
     }
 }
 
-/// Построчный вариант: каждая строка — своими отрезками (§4.6). Отрезки строки
-/// красятся по одному — пиксель, который задевают два отрезка (узкий вырез уже
-/// пикселя), закрашен дважды: он — в `twice` как `(строка, столбец)` (замер S1-20, шаг
-/// 5в: gs составляет его дважды).
+/// The row-by-row variant: each row with its own spans (§4.6). The spans of a row are painted one
+/// by one — a pixel touched by two spans (a notch narrower than a pixel) is painted twice: it is in
+/// `twice` as `(row, column)` (measurement of S1-20, step 5v: gs composes it twice).
 fn paint_rows(spans: &[Span], out: &mut Builder, twice: &mut Vec<(i64, i64)>) {
     let mut buf = Vec::new();
     for row in spans.chunk_by(|a, b| a.row == b.row) {
@@ -878,13 +876,13 @@ fn paint_row(row: &[Span], buf: &mut Vec<(i64, i64)>, out: &mut Builder) {
     out.row(first.row, buf);
 }
 
-/// Строки одной цепочки: то же число отрезков и те же пары (№L, №R) на тех же местах.
+/// The rows of one chain: the same number of spans and the same pairs (#L, #R) at the same places.
 fn same_chain(a: &[Span], b: &[Span]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.nl == y.nl && x.nr == y.nr)
 }
 
-/// Вариант с трапециями (§4.6): первая и последняя строки цепочки — отрезками строки,
-/// внутренние — трапецией на каждом месте по правилу центров.
+/// The trapezoid variant (§4.6): the first and last rows of the chain — as row spans, the inner
+/// ones — a trapezoid at each place by the centre rule.
 fn paint_chains(spans: &[Span], out: &mut Builder) -> Result<(), Error> {
     let mut rows: Vec<&[Span]> = Vec::new();
     reserve(&mut rows, spans.len())?;
@@ -946,7 +944,7 @@ fn paint_chain(chain: &[&[Span]], buf: &mut Vec<(i64, i64)>, out: &mut Builder) 
     }
 }
 
-/// Левая сторона трапеции (§4.6): строки i, i+1, j−2, j−1 — отрезки a, b, c, d.
+/// The left side of a trapezoid (§4.6): rows i, i+1, j−2, j−1 — spans a, b, c, d.
 fn left_side(a: &Span, b: &Span, c: &Span, d: &Span, i: i64, j: i64) -> (FPoint, FPoint) {
     let x = |s: &Span| i64::from(s.l) - 127;
     if a.l <= d.l {
@@ -956,7 +954,7 @@ fn left_side(a: &Span, b: &Span, c: &Span, d: &Span, i: i64, j: i64) -> (FPoint,
     }
 }
 
-/// Правая сторона трапеции (§4.6).
+/// The right side of a trapezoid (§4.6).
 fn right_side(a: &Span, b: &Span, c: &Span, d: &Span, i: i64, j: i64) -> (FPoint, FPoint) {
     let x = |s: &Span| i64::from(s.r) + 128;
     if a.r <= d.r {
@@ -966,9 +964,9 @@ fn right_side(a: &Span, b: &Span, c: &Span, d: &Span, i: i64, j: i64) -> (FPoint
     }
 }
 
-/// Первый столбец c, у которого центр 256c + 128 не левее точного x прямой p→q на
-/// высоте y: ⌈(X − 128)/256⌉. Левая сторона даёт первый закрашенный столбец (X_L ≤
-/// центр), правая — первый незакрашенный (центр < X_R).
+/// The first column c whose centre 256c + 128 is not left of the exact x of the line p→q at height
+/// y: ⌈(X − 128)/256⌉. The left side gives the first painted column (X_L ≤ centre), the right side
+/// — the first unpainted one (centre < X_R).
 fn column_at(p: FPoint, q: FPoint, y: i64) -> i64 {
     let den = i128::from(q.1 - p.1);
     let (num, den) = {
@@ -981,13 +979,13 @@ fn column_at(p: FPoint, q: FPoint, y: i64) -> i64 {
     ceil_div(num - 128 * den, 256 * den) as i64
 }
 
-/// ⌈a/b⌉ при b > 0.
+/// ⌈a/b⌉ for b > 0.
 fn ceil_div(a: i128, b: i128) -> i128 {
     -(-a).div_euclid(b)
 }
 
-/// Точки ребра в центрах строк (`research/25` §20.5): первая строка, X по строкам
-/// (Брезенхем), направление. `None` — ребро центров строк диапазона [b, e) не задевает.
+/// Edge points at the row centres (`research/25` §20.5): the first row, X per row (Bresenham), the
+/// direction. `None` — the edge touches no row centre of the range [b, e).
 fn center_edge(s: FPoint, e: FPoint, b: i64, end: i64) -> Option<(i64, i64, i64, i64, i8)> {
     let (dir, (x0, y0), (x1, y1)) = if s.1 > e.1 { (1i8, e, s) } else { (-1i8, s, e) };
     if y0 == y1 {
@@ -1003,7 +1001,7 @@ fn center_edge(s: FPoint, e: FPoint, b: i64, end: i64) -> Option<(i64, i64, i64,
     if y1 <= ya || y0 > yb || ya > yb {
         return None;
     }
-    // trunc₀((a + ⌊d/2⌋)/d), d > 0: поправка ⌊d/2⌋ — при любом знаке a (§20.5 п. 5).
+    // trunc₀((a + ⌊d/2⌋)/d), d > 0: the correction ⌊d/2⌋ — for any sign of a (§20.5 item 5).
     let step = |a: i128, d: i128| -> i64 { ((a + d / 2) / d) as i64 };
     let (dx, dy) = (i128::from(x1 - x0), i128::from(y1 - y0));
     let xa = if ya > y0 {
@@ -1020,7 +1018,7 @@ fn center_edge(s: FPoint, e: FPoint, b: i64, end: i64) -> Option<(i64, i64, i64,
     Some(((ya - 128).div_euclid(256), (yb - ya) / 256, xa, xb, dir))
 }
 
-/// X строки j ребра по Брезенхему (§20.5 п. 6): X_a + σ·⌈(j·D − ⌊N/2⌋)/N⌉.
+/// The X of row j of the edge by Bresenham (§20.5 item 6): X_a + σ·⌈(j·D − ⌊N/2⌋)/N⌉.
 fn bresenham(xa: i64, xb: i64, n: i64, j: i64) -> i64 {
     if n == 0 {
         return xa;
@@ -1031,10 +1029,10 @@ fn bresenham(xa: i64, xb: i64, n: i64, j: i64) -> i64 {
     xa + sigma * ceil_div(i128::from(j) * d - n / 2, n) as i64
 }
 
-/// Правило «центр» — заливка gs с расширением 0 (`research/25` §20): диапазон строк
-/// §20.4, точки рёбер §20.5, построчный вариант §20.6 или трапеции §20.7. Деление на
-/// части по таблице больше 1 МиБ (§20.8 п. 1) не повторено: у gs не замерено, в
-/// синтетике A5 таких путей нет.
+/// The 'centre' rule — a gs fill with expansion 0 (`research/25` §20): the row range §20.4, edge
+/// points §20.5, the row-by-row variant §20.6 or trapezoids §20.7. Splitting into parts by a table
+/// larger than 1 MiB (§20.8 item 1) is not repeated: not measured in gs, no such paths in the
+/// synthetic A5.
 fn center(o: &Outline, fill: &Fill<'_>, paint: Paint, work: &mut Work) -> Result<Runs, Error> {
     let clip = fixed_box(&fill.clip.outer());
     let (mut y_min, mut y_max) = (i64::MAX, i64::MIN);
@@ -1048,8 +1046,8 @@ fn center(o: &Outline, fill: &Fill<'_>, paint: Paint, work: &mut Work) -> Result
     if y_min > y_max {
         return Ok(Runs::default());
     }
-    // §20.4 п. 2: вне внутреннего прямоугольника обтравки — по внешнему; внутри зажим
-    // ничего не меняет.
+    // §20.4 item 2: outside the inner clip rectangle — by the outer one; inside, the clamp changes
+    // nothing.
     let (y_min, y_max) = (y_min.max(clip.y0), y_max.min(clip.y1));
     let (b, end) = ((y_min + 127).div_euclid(256), (y_max + 128).div_euclid(256));
     if end <= b {
@@ -1072,16 +1070,16 @@ fn center(o: &Outline, fill: &Fill<'_>, paint: Paint, work: &mut Work) -> Result
     )?;
     check("work", work.total(), fill.limits.work)?;
     type Hit = (i32, i64, u32, i8);
-    // (L, R, ребро L, ребро R) и строка со своими отрезками.
+    // (L, R, edge L, edge R) and a row with its own spans.
     type Span = (i64, i64, u32, u32);
     type Row = (i32, Vec<Span>);
     let output = need
         .saturating_mul(8)
         .saturating_add(((end - b) as u64).saturating_mul(4));
-    // Строки, группы трапеций и буфер строки (ревью диффа S1-18 шага 4, Н9) — оценкой
-    // сверху до выделения: строк не больше высоты и точек; отрезков строки не больше
-    // половины её точек (место под них — точно); у списков строк и групп запас роста ×2
-    // и наименьшее место 4; в буфере строки отрезков не больше рёбер.
+    // Rows, trapezoid groups and the row buffer (diff review of S1-18 step 4, N9) — by an upper
+    // estimate before allocation: no more rows than the height and points; no more spans in a row
+    // than half its points (the room for them is exact); the row and group lists have a growth
+    // reserve ×2 and a smallest size of 4; the row buffer has no more spans than edges.
     let rows_max = need.min((end - b) as u64);
     let lists = rows_max.saturating_mul(2).saturating_add(4);
     let mut layout = lists
@@ -1130,7 +1128,7 @@ fn center(o: &Outline, fill: &Fill<'_>, paint: Paint, work: &mut Work) -> Result
         Rule::NonZero => w != 0,
         Rule::EvenOdd => w % 2 != 0,
     };
-    // Отрезки строки по правилу: (L, R, ребро L, ребро R).
+    // The row spans by the rule: (L, R, edge L, edge R).
     let spans = |row: &[Hit]| -> Vec<Span> {
         let mut out = Vec::with_capacity(row.len() / 2);
         let (mut w, mut from) = (0i32, (0i64, 0u32));
@@ -1145,7 +1143,7 @@ fn center(o: &Outline, fill: &Fill<'_>, paint: Paint, work: &mut Work) -> Result
         }
         out
     };
-    // Построчно: L < x_c ≤ R — столбцы ⌊(L − 128)/256⌋ + 1 … ⌊(R − 128)/256⌋.
+    // Row by row: L < x_c ≤ R — the columns ⌊(L − 128)/256⌋ + 1 … ⌊(R − 128)/256⌋.
     let row_cols = |l: i64, r: i64| ((l - 128).div_euclid(256) + 1, (r - 128).div_euclid(256) + 1);
     let mut out = Builder::new(b as i32);
     let mut buf = Vec::new();
@@ -1161,10 +1159,10 @@ fn center(o: &Outline, fill: &Fill<'_>, paint: Paint, work: &mut Work) -> Result
             }
         }
         Paint::Chains => {
-            // §20.7: отрезки с R = L отброшены; группа — подряд идущие строки с тем же
-            // списком пар рёбер; одна строка — построчно, больше — трапеции через первую
-            // и последнюю строку, стороны до Y_j + 1, X_L ≤ x_c < X_R.
-            // Пары рёбер сравниваются без выделения; пустые отрезки убираются на месте.
+            // §20.7: spans with R = L are dropped; a group is consecutive rows with the same list
+            // of edge pairs; one row — row by row, more — trapezoids through the first and last
+            // row, the sides up to Y_j + 1, X_L ≤ x_c < X_R.
+            // The edge pairs are compared without allocation; empty spans are removed in place.
             let same = |a: &[Span], z: &[Span]| {
                 a.iter()
                     .map(|s| (s.2, s.3))

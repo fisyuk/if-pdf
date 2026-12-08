@@ -1,10 +1,10 @@
-//! Сохранение соответствия (бриф S1-53, Р5, П2а): сторож заявок при правке ([`Guard`]),
-//! запись с повторной проверкой выхода ([`write_checked`]), вид правки (Т31) и потоки
-//! метаданных без фильтра (Т32).
+//! Keeping conformance (brief S1-53, R5, P2a): the claim guard on edit ([`Guard`]), writing with a
+//! re-check of the output ([`write_checked`]), the kind of edit (T31) and metadata streams without
+//! a filter (T32).
 //!
-//! Механизм не знает стандарта: даты ведёт [`RuleSet::maintain`], заявку снимает
-//! [`RuleSet::drop_claim`]; здесь — порядок шагов, сравнение «до» и «после» (Т34) и
-//! транзакции.
+//! The mechanism knows no standard: dates are maintained by [`RuleSet::maintain`], a claim is
+//! dropped by [`RuleSet::drop_claim`]; here — the order of steps, the 'before' and 'after'
+//! comparison (T34) and transactions.
 use std::collections::BTreeSet;
 
 use ifpdf_model::{
@@ -29,9 +29,10 @@ pub const DROPPED: &str = "conform.dropped";
 /// conform to the part `Expect::Conforms`. No bytes are returned.
 pub const WRITER: &str = "conform.writer";
 
-/// Обходы повторной проверки выхода при [`Expect::NoNew`] (Т34): запись не меняет
-/// распакованное содержимое потоков, но меняет устройство файла и байты объектов.
-/// Результаты прочих обходов отчёт выхода берёт из проверки документа в памяти.
+/// Traversals of the output re-check at [`Expect::NoNew`] (T34): the write does not change the
+/// decoded content of streams, but changes the layout of the file and the bytes of objects. The
+/// results of the other traversals are taken by the output report from the check of the in-memory
+/// document.
 const WRITTEN: [Scope; 3] = [Scope::Document, Scope::Objects, Scope::Bytes];
 
 /// How to keep conformance: the maintained date (with a zone) and the policy on a break. There are
@@ -80,7 +81,7 @@ pub struct Written {
     pub reports: Vec<Report>,
 }
 
-/// Сторожимая заявка: набор, заявка и полный отчёт «до».
+/// A guarded claim: the set, the claim and the full 'before' report.
 #[derive(Clone)]
 struct Watched {
     set: &'static dyn RuleSet,
@@ -233,12 +234,12 @@ impl Guard {
         if self.watched.is_empty() {
             return self.write(doc, &[], &[], Vec::new(), Vec::new(), options);
         }
-        // Шаг 1: правок нет — даты не трогаются; документ в памяти — как «до».
+        // Step 1: no edits — dates are not touched; the in-memory document — as 'before'.
         let Some(edit) = edit_kind(doc.store())? else {
             let all = self.all();
             return self.write(doc, &all, &all, Vec::new(), Vec::new(), options);
         };
-        // Шаг 2: ведение одним batch.
+        // Step 2: maintenance by one batch.
         batch(doc, |batch| {
             for watched in &self.watched {
                 watched
@@ -247,7 +248,7 @@ impl Guard {
             }
             Ok(())
         })?;
-        // Шаг 3: проверка в памяти и сравнение с «до».
+        // Step 3: in-memory check and comparison with 'before'.
         let mut broken: Vec<(&Watched, Vec<&'static str>)> = Vec::new();
         let mut afters = Vec::new();
         for watched in &self.watched {
@@ -265,7 +266,7 @@ impl Guard {
         if broken.is_empty() {
             return self.write(doc, &self.all(), &afters, Vec::new(), Vec::new(), options);
         }
-        // Шаг 4: поломка.
+        // Step 4: breakage.
         let pairs: Vec<(&'static str, &'static str)> = broken
             .iter()
             .flat_map(|(watched, rules)| rules.iter().map(|rule| (watched.claim.part.name, *rule)))
@@ -302,8 +303,9 @@ impl Guard {
             });
             dropped.push(watched.claim.clone());
         }
-        // Шаг 5: запись; отчёты «до» и шага 3 — только оставшихся заявок. Снятие трогает
-        // только объекты метаданных (Т31), отчёт шага 3 обходов вне `WRITTEN` верен.
+        // Step 5: write; the 'before' and step 3 reports — of the remaining claims only. A drop
+        // touches only metadata objects (T31), the step 3 report of the traversals outside
+        // `WRITTEN` is valid.
         let mut left = Vec::new();
         let mut memory = Vec::new();
         for (watched, after) in self.watched.iter().zip(afters) {
@@ -362,8 +364,8 @@ pub fn write_checked(
     write_expected(doc, sets, expect, None, options, limits)
 }
 
-/// [`write_checked`]; `memory` — готовые отчёты `doc` по заявкам `NoNew` в том же порядке,
-/// иначе обходы вне `WRITTEN` проверяются по `doc` заново.
+/// [`write_checked`]; `memory` — the ready reports of `doc` for the `NoNew` claims in the same
+/// order, otherwise the traversals outside `WRITTEN` are checked against `doc` anew.
 fn write_expected(
     doc: &Document,
     sets: &[&dyn RuleSet],
@@ -444,7 +446,7 @@ fn write_expected(
     Ok(Written { saved, reports })
 }
 
-/// Набор по имени среди `sets`.
+/// A set by name among `sets`.
 fn find_set<'a>(sets: &[&'a dyn RuleSet], name: &str) -> Result<&'a dyn RuleSet, Error> {
     sets.iter()
         .copied()
@@ -452,14 +454,14 @@ fn find_set<'a>(sets: &[&'a dyn RuleSet], name: &str) -> Result<&'a dyn RuleSet,
         .ok_or_else(|| Error::new(PART_RULE, format!("set {name} was not passed")))
 }
 
-/// Та же заявка: часть и носитель.
+/// The same claim: part and carrier.
 fn same_claim(a: &Claim, b: &Claim) -> bool {
     a.part == b.part && a.carrier == b.carrier
 }
 
-/// Сломано по Т34: правила с `error` после, которых не было до, и правила `unchecked`
-/// силы `Shall` после, которые до были проверены без ошибки (`unchecked` по `Should`
-/// вердикт не меняет, Р3). Сравнение — по правилам, по id; сила — из `rules`.
+/// Broken per T34: rules with `error` after that were not there before, and `unchecked` rules of
+/// strength `Shall` after that were checked before without error (`unchecked` at `Should` does not
+/// change the verdict, R3). Comparison — by rules, by id; the strength — from `rules`.
 fn broken_rules(before: &Report, after: &Report, rules: &[&'static Rule]) -> Vec<&'static str> {
     let errors = |report: &Report| -> BTreeSet<&'static str> {
         report
@@ -499,7 +501,7 @@ fn unedited(doc: &Document) -> Result<Bytes, Error> {
     Ok(file.bytes().clone())
 }
 
-/// [`BROKEN`] с перечнем: «часть: правила» по заявкам.
+/// [`BROKEN`] with the list: 'part: rules' by claims.
 fn broken_error(pairs: Vec<(&'static str, &'static str)>, how: &str) -> Error {
     let mut text = String::new();
     for (index, (part, rule)) in pairs.iter().enumerate() {
@@ -518,8 +520,8 @@ fn broken_error(pairs: Vec<(&'static str, &'static str)>, how: &str) -> Error {
     Error::new(BROKEN, format!("new violations {how}: {text}")).with_broken(pairs)
 }
 
-/// Транзакция механизма: `f`, затем Т32 последним шагом. Ошибка `f` откатывает
-/// транзакцию и выносится как есть.
+/// A mechanism transaction: `f`, then T32 as the last step. An error of `f` rolls back the
+/// transaction and is surfaced as is.
 fn batch(
     doc: &mut Document,
     f: impl FnOnce(&mut Batch<'_>) -> Result<(), Error>,
@@ -539,14 +541,14 @@ fn batch(
     }
 }
 
-/// `/Type /Metadata` в словаре.
+/// `/Type /Metadata` in the dictionary.
 fn is_metadata(dict: &Dict) -> bool {
     matches!(dict.get(b"Type"), Some(Object::Name(name)) if name.as_bytes() == b"Metadata")
 }
 
-/// Т32: каждый правленый поток `/Type /Metadata` со `StreamData::Plain` — в
-/// `StreamData::Encoded` с теми же байтами, без `/Filter` и `/DecodeParms`: запись
-/// кладёт его как есть, без сжатия. `Encoded` не трогается.
+/// T32: every edited `/Type /Metadata` stream with `StreamData::Plain` — into `StreamData::Encoded`
+/// with the same bytes, without `/Filter` and `/DecodeParms`: the write puts it as is, without
+/// compression. `Encoded` is not touched.
 fn plain_metadata(batch: &mut Batch<'_>) -> Result<(), ifpdf_model::Error> {
     let ids: Vec<ObjId> = batch.store().changed().collect();
     for id in ids {
@@ -572,7 +574,7 @@ fn plain_metadata(batch: &mut Batch<'_>) -> Result<(), ifpdf_model::Error> {
     Ok(())
 }
 
-/// Номер ссылки `/Info` трейлера.
+/// Reference number of the trailer's `/Info`.
 fn info_number(trailer: &Dict) -> Option<u32> {
     trailer
         .get(b"Info")
@@ -580,7 +582,7 @@ fn info_number(trailer: &Dict) -> Option<u32> {
         .map(|id| id.num)
 }
 
-/// Номер ссылки `/Metadata` словаря каталога `catalog`.
+/// Reference number of `/Metadata` of the catalog dictionary `catalog`.
 fn metadata_number(catalog: Option<&ifpdf_model::Parsed>) -> Option<u32> {
     match catalog.map(|parsed| &parsed.body) {
         Some(Body::Object(Object::Dict(catalog))) => catalog
@@ -591,7 +593,7 @@ fn metadata_number(catalog: Option<&ifpdf_model::Parsed>) -> Option<u32> {
     }
 }
 
-/// Словари равны без ключа `key`.
+/// Dictionaries are equal without key `key`.
 fn same_except(a: &Dict, b: &Dict, key: &[u8]) -> bool {
     let rest = |dict: &Dict| {
         dict.iter()
@@ -604,12 +606,12 @@ fn same_except(a: &Dict, b: &Dict, key: &[u8]) -> bool {
             .all(|(name, value)| b.get(name.as_bytes()) == Some(value))
 }
 
-/// Вид правки (Т31) по `changed()` и трейлеру: `None` — правок нет; `MetadataOnly` —
-/// трейлер отличается от трейлера файла только `/Info`, и каждый правленый объект —
-/// `/Info` трейлера (выхода или файла), поток `/Type /Metadata` или поток `/Metadata`
-/// каталога выхода или файла (у освобождённого — в файле) или каталог, отличный от
-/// каталога файла только `/Metadata`; иначе `Content`.
-/// Документ без исходника — `Content`.
+/// Kind of edit (T31) by `changed()` and the trailer: `None` — no edits; `MetadataOnly` — the
+/// trailer differs from the file's trailer only in `/Info`, and every edited object is the
+/// trailer's `/Info` (of the output or the file), a `/Type /Metadata` stream or the catalog's
+/// `/Metadata` stream of the output or the file (for a freed one — in the file) or a catalog that
+/// differs from the file's catalog only in `/Metadata`; otherwise `Content`. A document without a
+/// source — `Content`.
 pub(crate) fn edit_kind(store: &Store) -> Result<Option<Edit>, Error> {
     let Some(file) = store.file() else {
         return Ok(Some(Edit::Content));
@@ -624,7 +626,8 @@ pub(crate) fn edit_kind(store: &Store) -> Result<Option<Edit>, Error> {
     }
     let infos = [info_number(trailer), info_number(source)];
     let root = store.root();
-    // Потоки `/Metadata` каталога (выхода и файла) — метаданные и без `/Type` (Т31).
+    // The catalog's `/Metadata` streams (of the output and the file) are metadata even without
+    // `/Type` (T31).
     let catalog_metadata = [
         root.and_then(|root| store.get(root).ok().flatten()),
         file.get(file.root()).ok().flatten(),
@@ -635,7 +638,7 @@ pub(crate) fn edit_kind(store: &Store) -> Result<Option<Edit>, Error> {
             continue;
         }
         let now = store.get(id)?;
-        // Тело исходника не читается — считаем, что его нет: решает новое значение.
+        // The source body is not read — we assume there is none: the new value decides.
         let was = file.get(id).ok().flatten();
         let metadata = |parsed: &Option<std::sync::Arc<ifpdf_model::Parsed>>| {
             matches!(

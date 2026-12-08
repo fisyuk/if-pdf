@@ -1,6 +1,5 @@
-//! Размещение отсчётов на устройстве (§2.2–2.8, §5.2): матрица M, `fixed`, поза,
-//! DDA углов, правило центра по ветке, параллелограммы наклона, поправки тонких
-//! изображений.
+//! Placement of samples on the device (§2.2–2.8, §5.2): the matrix M, `fixed`, the pose, the DDA of
+//! the corners, the centre rule per branch, slant parallelograms, corrections for thin images.
 
 use crate::limits::{Error, check};
 use crate::region::PixelRect;
@@ -111,16 +110,28 @@ impl Default for Rules {
     }
 }
 
-/// Правило границы: [a, b) или (a, b].
+/// The boundary rule: [a, b) or (a, b].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Edge {
-    /// [a, b): центр на a принадлежит отсчёту.
+    /// [a, b): a centre at a belongs to the sample.
     Low,
-    /// (a, b]: центр на b принадлежит отсчёту.
+    /// (a, b]: a centre at b belongs to the sample.
     High,
 }
 
 pub(crate) fn floor_div(a: i128, b: i128) -> i128 {
+    // Operands within `i64` take the 64-bit division (the 128-bit one is a library call); the pair
+    // (`i64::MIN`, −1) overflows it and stays on the 128-bit path. Same quotient for every input.
+    if let (Ok(x), Ok(y)) = (i64::try_from(a), i64::try_from(b))
+        && !(x == i64::MIN && y == -1)
+    {
+        let q = x / y;
+        return i128::from(if (x % y != 0) && ((x < 0) != (y < 0)) {
+            q - 1
+        } else {
+            q
+        });
+    }
     let q = a / b;
     if (a % b != 0) && ((a < 0) != (b < 0)) {
         q - 1
@@ -137,9 +148,10 @@ fn clamp64(v: i128) -> i64 {
     v.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64
 }
 
-/// ⌊n / den⌋ при n = `num` + k·`step`, k = 0, 1, …, и den > 0: частное и остаток ведутся
-/// приращением, деление — только при создании (бриф S1-37, Р10). Остаток всегда в
-/// [0, den), поэтому за шаг перенос не больше единицы, и частное то же, что [`floor_div`].
+/// ⌊n / den⌋ at n = `num` + k·`step`, k = 0, 1, …, and den > 0: the quotient and the remainder
+/// advance by increments, the division happens only at creation (brief S1-37, R10). The remainder
+/// is always in [0, den), so the carry per step is at most one, and the quotient is the same as
+/// [`floor_div`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FloorSteps {
     q: i128,
@@ -176,8 +188,8 @@ impl FloorSteps {
     }
 }
 
-/// Углы P(0, j), P(1, j), … одной строки `j` — те же, что [`Placement::corner`], без деления
-/// на каждую ячейку.
+/// The corners P(0, j), P(1, j), … of one row `j` — the same as [`Placement::corner`], without a
+/// division per cell.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RowCorners {
     base: (i128, i128),
@@ -193,15 +205,15 @@ impl RowCorners {
         )
     }
 
-    /// К следующему i.
+    /// To the next i.
     pub(crate) fn advance(&mut self) {
         self.x.advance();
         self.y.advance();
     }
 }
 
-/// Ячейки (пиксели) с центром 256x + 128 в промежутке от `lo` до `hi` (`fixed`) по
-/// правилу `edge`: [x0, x1).
+/// The cells (pixels) with centre 256x + 128 in the interval from `lo` to `hi` (`fixed`) by the
+/// rule `edge`: [x0, x1).
 pub(crate) fn interval_cells(lo: i64, hi: i64, edge: Edge) -> (i64, i64) {
     let (lo, hi) = (i128::from(lo) - 128, i128::from(hi) - 128);
     match edge {
@@ -213,8 +225,8 @@ pub(crate) fn interval_cells(lo: i64, hi: i64, edge: Edge) -> (i64, i64) {
     }
 }
 
-/// Одномерный DDA (§2.4): p(k) = base + ⌊k·d/n⌋, k = 0…n. Шаг k занимает промежуток
-/// между p(k) и p(k + 1) — по возрастанию координаты, при любом знаке d.
+/// One-dimensional DDA (§2.4): p(k) = base + ⌊k·d/n⌋, k = 0…n. Step k occupies the interval between
+/// p(k) and p(k + 1) — in increasing coordinate, for any sign of d.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Dda {
     pub base: i64,
@@ -230,31 +242,31 @@ impl Dda {
         )
     }
 
-    /// Ячейки шага k: [x0, x1), пусто при x0 ≥ x1.
+    /// The cells of step k: [x0, x1), empty at x0 ≥ x1.
     pub fn cells(&self, k: i64, edge: Edge) -> (i64, i64) {
         let (a, b) = (self.at(k), self.at(k + 1));
         interval_cells(a.min(b), a.max(b), edge)
     }
 
-    /// Ячейки всех шагов: промежутки шагов примыкают друг к другу без щелей.
+    /// The cells of all steps: the intervals of the steps abut each other with no gaps.
     pub fn all(&self, edge: Edge) -> (i64, i64) {
         let (a, b) = (self.at(0), self.at(self.n));
         interval_cells(a.min(b), a.max(b), edge)
     }
 
-    /// Шаг, промежуток которого по правилу `edge` содержит центр ячейки `x`.
+    /// The step whose interval by the rule `edge` contains the centre of the cell `x`.
     pub fn step_at(&self, x: i64, edge: Edge) -> Option<i64> {
         let t = 256 * i128::from(x) + 128 - i128::from(self.base);
         let (n, d) = (i128::from(self.n), i128::from(self.d));
         let k = match (d > 0, edge) {
             _ if d == 0 => return None,
-            // k — наибольший с p(k) ≤ t; 0 ≤ t < d.
+            // k is the largest with p(k) ≤ t; 0 ≤ t < d.
             (true, Edge::Low) if (0..d).contains(&t) => floor_div((t + 1) * n - 1, d),
-            // k — наибольший с p(k) < t; 0 < t ≤ d.
+            // k is the largest with p(k) < t; 0 < t ≤ d.
             (true, Edge::High) if t > 0 && t <= d => floor_div(t * n - 1, d),
-            // p убывает, u = −t: наибольший k с p(k) > t; 0 < u ≤ −d.
+            // p decreases, u = −t: the largest k with p(k) > t; 0 < u ≤ −d.
             (false, Edge::Low) if -t > 0 && -t <= -d => floor_div((-t - 1) * n, -d),
-            // наибольший k с p(k) ≥ t; 0 ≤ u < −d.
+            // the largest k with p(k) ≥ t; 0 ≤ u < −d.
             (false, Edge::High) if -t >= 0 && -t < -d => floor_div(-t * n, -d),
             _ => return None,
         };
@@ -280,14 +292,30 @@ pub struct Placement {
     pub(crate) context: Context,
 }
 
-/// ImageMatrix изображения (a, d, f) = [a 0 0 d 0 f] во float32; у `/Mask` без цепочки
-/// (`chain` = false, откат) — точная [w 0 0 −h 0 h] по своим размерам.
+/// The device rows of a `Landscape` placement inside a visible rectangle and the sample each one
+/// takes (S1-87 P3): the same rows and samples as the paints of [`Placement::row_spans`], which
+/// depend on y only, so one plan serves every image row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RowPlan {
+    /// The first device row.
+    pub y0: i32,
+    /// The sample of device row `y0 + k`; `None` — the row takes no sample.
+    pub samples: Vec<Option<u32>>,
+}
+
+/// The range `(a, b)` cut to `[lo, hi)`.
+fn clip_range((a, b): (i64, i64), lo: i32, hi: i32) -> (i64, i64) {
+    (a.max(i64::from(lo)), b.min(i64::from(hi)))
+}
+
+/// The image's ImageMatrix (a, d, f) = [a 0 0 d 0 f] in float32; for a `/Mask` without the chain
+/// (`chain` = false, rollback) — the exact [w 0 0 −h 0 h] by its own size.
 fn image_matrix(kind: Kind, w: u32, h: u32, chain: bool) -> (f32, f32, f32) {
     match kind {
         Kind::Image | Kind::Stencil => (w as f32, -(h as f32), h as f32),
         Kind::Mask { .. } if !chain => (w as f32, -(h as f32), h as f32),
-        // §5.2: обратить ImageMatrix изображения, масштабировать на w/wm и h/hm и снова
-        // обратить, всё во float32.
+        // §5.2: invert the image's ImageMatrix, scale by w/wm and h/hm and invert again, all in
+        // float32.
         Kind::Mask { width, height } => {
             let (iw, ih) = (f64::from(width), f64::from(height));
             let inv_w = (1.0 / iw) as f32;
@@ -335,7 +363,7 @@ fn matrix(ctm: &[f32; 6], im: (f32, f32, f32)) -> [f64; 6] {
     [ixx * xx, mxy, myx, iyy * yy, mtx, mty]
 }
 
-/// T(v) — v·256 с отбрасыванием дробной части к нулю (§2.7).
+/// T(v) — v·256 with the fractional part dropped towards zero (§2.7).
 fn trunc256(v: f64) -> i128 {
     let t = (v * 256.0).trunc();
     if t.is_nan() {
@@ -345,8 +373,8 @@ fn trunc256(v: f64) -> i128 {
     }
 }
 
-/// Подгонка одной стороны в 1 отсчёт (§2.7): начало t и шаг s (пиксели на отсчёт),
-/// n — число отсчётов по стороне.
+/// Fitting one side to 1 sample (§2.7): the start t and the step s (pixels per sample), n — the
+/// number of samples along the side.
 fn fit_side(t: &mut f64, s: &mut f64, n: u32) {
     let n = f64::from(n);
     let start = trunc256(*t);
@@ -362,18 +390,18 @@ fn fit_side(t: &mut f64, s: &mut f64, n: u32) {
     *s = (right - left) as f64 / n;
 }
 
-/// rnd(v) = ⌊v + 0,5⌋ в double, сохранённое во float32, затем в целое с насыщением
-/// до `int32` (§2.3).
+/// rnd(v) = ⌊v + 0.5⌋ in double, stored to float32, then to an integer with saturation to `int32`
+/// (§2.3).
 fn rnd(v: f64) -> i64 {
     i64::from(((v + 0.5).floor() as f32) as i32)
 }
 
-/// Пол 256·v с насыщением до `int32` (§2.3).
+/// Floor of 256·v with saturation to `int32` (§2.3).
 fn floor_fixed(v: f64) -> i64 {
     i64::from((v * 256.0).floor() as i32)
 }
 
-/// Сдвиг в 1 отсчёт (§2.7): середина ложится в центр пикселя, в котором была.
+/// Shift to 1 sample (§2.7): the middle lies at the centre of the pixel it was in.
 fn shift_origin(o: i64, a: i64, b: i64) -> i64 {
     let d = (a + b) >> 1;
     floor_div(i128::from(o + d), 256) as i64 * 256 + 128 - d
@@ -398,8 +426,8 @@ impl Placement {
             Kind::Mask { .. } if !rules.mask_unfitted => true,
             _ => context.grid_fit(kind),
         } && rules.grid_fit;
-        // В мягкой маске изображение и `/Mask` подгоняются по всем сторонам (S1-20, шаг 5);
-        // в паттерне — изображение (S1-49, посадка 3: замер `method/s149_img.py`).
+        // In a soft mask the image and `/Mask` are fitted on all sides (S1-20, step 5); in a
+        // pattern — the image (S1-49, part 3: the measurement `method/s149_img.py`).
         let all = matches!(
             (context, kind),
             (Context::SoftMask, Kind::Image | Kind::Mask { .. }) | (Context::Pattern, Kind::Image)
@@ -588,6 +616,61 @@ impl Placement {
         }
     }
 
+    /// The axes of a `Landscape` placement with something to paint in `visible`: `None` for another
+    /// orientation, an empty image or an empty `visible`.
+    fn landscape(&self, visible: &PixelRect) -> Option<(Dda, Dda)> {
+        (self.orientation == Orientation::Landscape && !self.empty() && !visible.is_empty())
+            .then(|| self.axes())
+    }
+
+    /// The device rows of a `Landscape` placement cut to `visible` (`along` from [`Self::axes`]).
+    fn landscape_rows(&self, along: &Dda, visible: &PixelRect) -> (i64, i64) {
+        clip_range(along.all(self.along), visible.y0, visible.y1)
+    }
+
+    /// The device columns of image row `j` of a `Landscape` placement cut to `visible` (`across`
+    /// from [`Self::axes`]).
+    fn landscape_columns(across: &Dda, j: u32, visible: &PixelRect) -> (i64, i64) {
+        clip_range(
+            across.cells(i64::from(j), Edge::Low),
+            visible.x0,
+            visible.x1,
+        )
+    }
+
+    /// The plan of a `Landscape` placement in `visible` (S1-87 P3): for each device row y of the
+    /// image cut to the rows of `visible`, the sample that [`Self::row_spans`] paints on it. `None`
+    /// unless the placement is `Landscape`, the image is not empty and `visible` is not empty.
+    pub fn row_plan(&self, visible: &PixelRect) -> Option<RowPlan> {
+        let (along, _) = self.landscape(visible)?;
+        let (ya, yb) = self.landscape_rows(&along, visible);
+        if ya >= yb {
+            return Some(RowPlan {
+                y0: visible.y0,
+                samples: Vec::new(),
+            });
+        }
+        let samples = (ya..yb)
+            .map(|y| along.step_at(y, self.along).map(|i| i as u32))
+            .collect();
+        Some(RowPlan {
+            y0: ya as i32,
+            samples,
+        })
+    }
+
+    /// The device columns `[x0, x1)` that image row `j` of a `Landscape` placement paints in
+    /// `visible` (S1-87 P3), the same as in [`Self::row_spans`]. `None` when they are empty, when `j`
+    /// is not a row of the image, or when [`Self::row_plan`] is `None`.
+    pub fn row_extent(&self, j: u32, visible: &PixelRect) -> Option<(i32, i32)> {
+        let (_, across) = self.landscape(visible)?;
+        if j >= self.height {
+            return None;
+        }
+        let (x0, x1) = Self::landscape_columns(&across, j, visible);
+        (x0 < x1).then_some((x0 as i32, x1 as i32))
+    }
+
     /// The pixels that the image may paint (before cropping).
     pub fn bounds(&self) -> PixelRect {
         if self.empty() {
@@ -663,33 +746,39 @@ impl Placement {
                     visible.y0,
                     visible.y1,
                 );
+                if y0 >= y1 {
+                    return Ok(0);
+                }
+                // The spans of a device row depend only on x: computed for the first row, painted
+                // in the same order on every row, each paint charged as before.
                 let (xa, xb) = clip(along.all(self.along), visible.x0, visible.x1);
+                let mut spans = Vec::new();
+                let mut x = xa;
+                while x < xb {
+                    let Some(i) = along.step_at(x, self.along) else {
+                        break;
+                    };
+                    let end = along.cells(i, self.along).1.min(xb);
+                    if end <= x {
+                        break;
+                    }
+                    spans.push((x as i32, end as i32, i as u32));
+                    x = end;
+                }
                 for y in y0..y1 {
-                    let mut x = xa;
-                    while x < xb {
-                        let Some(i) = along.step_at(x, self.along) else {
-                            break;
-                        };
-                        let end = along.cells(i, self.along).1.min(xb);
-                        if end <= x {
-                            break;
-                        }
+                    for &(x0, x1, i) in &spans {
                         charge(&mut work, 1)?;
-                        paint(y as i32, x as i32, end as i32, i as u32);
-                        x = end;
+                        paint(y as i32, x0, x1, i);
                     }
                 }
             }
             Orientation::Landscape => {
-                let (x0, x1) = clip(
-                    across.cells(i64::from(j), Edge::Low),
-                    visible.x0,
-                    visible.x1,
-                );
+                // The ranges of `row_plan` and `row_extent` (S1-87 P3): the same helpers.
+                let (x0, x1) = Self::landscape_columns(&across, j, visible);
                 if x0 >= x1 {
                     return Ok(0);
                 }
-                let (ya, yb) = clip(along.all(self.along), visible.y0, visible.y1);
+                let (ya, yb) = self.landscape_rows(&along, visible);
                 for y in ya..yb {
                     if let Some(i) = along.step_at(y, self.along) {
                         charge(&mut work, 1)?;
@@ -699,7 +788,8 @@ impl Placement {
             }
             Orientation::Skew => {
                 check("work", u64::from(self.width), left)?;
-                // углы строк j и j + 1 приращением по i (Р10 S1-37), а не делением
+                // the corners of rows j and j + 1 by increment over i (R10 of S1-37), not by
+                // division
                 let (mut top, mut bottom) = (self.row_corners(j), self.row_corners(j + 1));
                 let (mut a, mut d) = (top.corner(), bottom.corner());
                 for i in 0..self.width {
@@ -718,9 +808,9 @@ impl Placement {
     }
 }
 
-/// Пиксели параллелограмма `quad` (углы по обходу) по правилу центра для трапеций
-/// (§2.6): строка, если y_min ≤ yc < y_max; в ней — X_l(yc) ≤ xc < X_r(yc), пересечения
-/// точные (рациональные). Итог — число строк.
+/// The pixels of the parallelogram `quad` (corners in walk order) by the centre rule for trapezoids
+/// (§2.6): a row if y_min ≤ yc < y_max; in it — X_l(yc) ≤ xc < X_r(yc), the intersections exact
+/// (rational). The result is the number of rows.
 pub(crate) fn parallelogram(
     quad: &[(i64, i64); 4],
     visible: &PixelRect,
@@ -734,7 +824,7 @@ pub(crate) fn parallelogram(
     for y in ya..yb {
         rows += 1;
         let yc = 256 * i128::from(y) + 128;
-        // Пересечения со сторонами: x = num/den, den > 0.
+        // Intersections with the sides: x = num/den, den > 0.
         let mut left: Option<(i128, i128)> = None;
         let mut right: Option<(i128, i128)> = None;
         for (k, &p) in quad.iter().enumerate() {

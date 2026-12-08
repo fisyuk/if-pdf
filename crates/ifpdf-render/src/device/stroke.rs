@@ -1,16 +1,15 @@
-//! Обводка в устройстве (бриф S1-24, Р1, Р7–Р9, Р11–Р14): `S`, `s`, `B`, `B*`, `b`, `b*`
-//! по `research/22` §2 — обводчиком `ifpdf-raster`, цветом `state.stroke` через перевод
-//! S1-15 (`Op::Stroke`, флаг `OP`), обтравкой момента рисования. Каждый кусок и тонкий
-//! отрезок красится сразу: краска непрозрачна, итог — объединение (§12).
+//! A stroke in the device (brief S1-24, R1, R7–R9, R11–R14): `S`, `s`, `B`, `B*`, `b`, `b*` by
+//! `research/22` §2 — with the `ifpdf-raster` stroker, with the colour `state.stroke` through the
+//! S1-15 conversion (`Op::Stroke`, the flag `OP`), the clip of the moment of painting. Each piece
+//! and thin segment is painted at once: the colourant is opaque, the result is the union (§12).
 //!
-//! Под компоновщиком S1-20 (шаг 5в) обводка — один объект: объединение кусков и тонких
-//! отрезков ([`ifpdf_raster::stroke_area`]) составляется один раз (ISO 32000-1 §11.6.2).
+//! Under the S1-20 compositor (step 5v) a stroke is one object: the union of the pieces and thin
+//! segments ([`ifpdf_raster::stroke_area`]) is composed once (ISO 32000-1 §11.6.2).
 //!
-//! Память распознавателя «градиента из штрихов» (§5.4) живёт у устройства страницы
-//! (Р8): обводки пишут и стирают её по §5.4; заливка, изображение и показ текста на
-//! странице без прозрачности её не стирают (замер Б72, З4 `measurements.md` §2.6) —
-//! устройство отмечает их [`Gradient::event`] для счётчика риска. Под флагом
-//! «компоновщик» — [`Gradient::forget`].
+//! The memory of the 'gradient of strokes' recognizer (§5.4) lives in the page device (R8): strokes
+//! write and erase it by §5.4; a fill, an image and text showing on a page without transparency do
+//! not erase it (measurement B72, Z4 `measurements.md` §2.6) — the device marks them with
+//! [`Gradient::event`] for the risk counter. Under the flag 'compositor' — [`Gradient::forget`].
 
 use std::sync::Arc;
 
@@ -22,50 +21,51 @@ use super::{Device, compose, raster_path};
 use crate::geometry::Layout;
 use crate::{Error, Options};
 
-/// Обводка страницы: память распознавателя, счёт и пределы за страницу, умолчания
-/// состояния.
+/// The strokes of a page: the memory of the recognizer, the count and the limits per page, the
+/// defaults of the state.
 pub(super) struct Strokes {
-    /// Память распознавателя §5.4 (Р8): новая страница — пустая.
+    /// The memory of the §5.4 recognizer (R8): a new page — empty.
     gradient: Gradient,
-    /// Флаг «компоновщик» (Р8): gs включает компоновщик прозрачности по ресурсам
-    /// страницы (`research/27` §1), и тогда заливка, начало изображения и показа текста
-    /// стирают память (S1-20, шаг 5в: обводка под компоновщиком составляется).
+    /// The flag 'compositor' (R8): gs enables the transparency compositor by the resources of the
+    /// page (`research/27` §1), and then a fill, the start of an image and of text showing erase
+    /// the memory (S1-20, step 5v: the stroke under a compositor is composed).
     compositor: bool,
-    /// Счёт обводок страницы (Р14): пределы — по накопленному.
+    /// The count of the strokes of a page (R14): the limits — by the accumulated.
     work: StrokeWork,
     limits: StrokeLimits,
-    /// Stroke adjust gs, если `/SA` не задан: разрешение ниже 150 dpi (`research/22` §1,
-    /// `research/20` §3.1) — для счёта расхождения и режима gs. Свой по умолчанию —
-    /// `false` (ISO 32000-1, табл. 52; ответ координатора 2026-11-29, `review.md`).
+    /// The gs stroke adjust if `/SA` is not set: a resolution below 150 dpi (`research/22` §1,
+    /// `research/20` §3.1) — for the discrepancy count and the gs mode. Its own default is `false`
+    /// (ISO 32000-1, Table 52; the coordinator's answer of 2026-11-29, `review.md`).
     gs_adjust: bool,
-    /// Режим gs ([`Options::gs_mode`]): правила gs там, где обводка по стандарту с ним
-    /// расходится.
+    /// The gs mode ([`Options::gs_mode`]): the gs rules where a stroke by the standard differs from
+    /// it.
     gs: bool,
-    /// Глубина глифов Type 3: в глифе ненулевая толщина, тонкая для gs, — тонким путём,
-    /// как у gs (ISO 32000-1 §10.6.4, последний абзац; ревью диффа шагов 4–5, п. 3).
+    /// The depth of Type 3 glyphs: a non-zero width in a glyph, thin for gs, is stroked by a thin
+    /// path, as in gs (ISO 32000-1 §10.6.4, last paragraph; diff review of steps 4–5, item 3).
     glyphs: u32,
-    /// R₀ — отражение матрицы устройства по умолчанию: `xy·yx > xx·yy` (§3; Р9). У
-    /// `tiffsep` и `psdcmyk16` истинен всегда.
+    /// R₀ — the reflection of the default device matrix: `xy·yx > xx·yy` (§3; R9). For `tiffsep`
+    /// and `psdcmyk16` always true.
     reflected: bool,
-    /// Пунктир последней обводки во `f32` — копия на `d` и множитель длин, а не на
-    /// обводку: тот же `Arc` состояния при том же множителе — тот же массив.
+    /// The dash of the last stroke in `f32` — a copy per `d` and length multiplier, not per stroke:
+    /// the same `Arc` of the state with the same multiplier — the same array.
     dash: Option<(Arc<ifpdf_content::Dash>, u64, Vec<f32>)>,
-    /// Обводок пути глифа, где правило ISO 32000-1 §9.3.6 заменило правило gs (перо и
-    /// пунктир в пространстве пользователя, заливка и обводка по глифу): в счёт
-    /// расхождений и свой текст `pdf.by_standard` (бриф S1-18, шаг 5).
+    /// Strokes of a glyph path where the rule of ISO 32000-1 §9.3.6 replaced the gs rule (pen and
+    /// dash in user space, fill and stroke per glyph): into the discrepancy count and its own
+    /// `pdf.by_standard` text (brief S1-18, step 5).
     pub(super) text_differs: u64,
 }
 
-/// Перо обводки пути глифа (бриф S1-18, шаг 5; `research/25` §11.1; ISO 32000-1 §9.3.6):
-/// матрица пера — в пути ([`ifpdf_raster::Path::with_pen`]), здесь толщина и множитель
-/// пунктира.
+/// The pen of a glyph path stroke (brief S1-18, step 5; `research/25` §11.1; ISO 32000-1 §9.3.6):
+/// the pen matrix is in the path ([`ifpdf_raster::Path::with_pen`]), here the width and the dash
+/// multiplier.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pen {
-    /// |w| для обводчика: полутолщина — f32(width/2) (`research/22` §1).
+    /// |w| for the stroker: the half-width — f32(width/2) (`research/22` §1).
     pub(super) width: f32,
-    /// Делитель длин и фазы пунктира (масштаб s Trm подобия); 1 — как в состоянии.
+    /// The divisor of the dash lengths and phase (the scale s of a Trm that is a similarity); 1 —
+    /// as in the state.
     pub(super) dash_divisor: f64,
-    /// Правило стандарта заменило правило gs у этой обводки: перо или пунктир (§9.3.6).
+    /// The rule of the standard replaced the gs rule for this stroke: pen or dash (§9.3.6).
     pub(super) differs: bool,
 }
 
@@ -81,8 +81,8 @@ impl Strokes {
                 edges: options.limits.stroke_edges,
                 thin_pixels: options.limits.stroke_thin_pixels,
             },
-            // Stroke adjust gs по умолчанию (`research/20` §3.1; бриф S1-78 П2а, п. 1, замер):
-            // включён, если min(rx, ry) < 150.
+            // The gs stroke adjust by default (`research/20` §3.1; brief S1-78 P2a, item 1,
+            // measurement): on if min(rx, ry) < 150.
             gs_adjust: {
                 let [rx, ry] = options.axes();
                 rx.min(ry) < 150.0
@@ -95,18 +95,19 @@ impl Strokes {
         }
     }
 
-    /// Вход в глиф Type 3 (`Scope::Glyph`, бриф S1-18 Р10) — и при пропуске глифа.
+    /// Entry into a Type 3 glyph (`Scope::Glyph`, brief S1-18 R10) — also when the glyph is
+    /// skipped.
     pub(super) fn enter_glyph(&mut self) {
         self.glyphs += 1;
     }
 
-    /// Выход из глифа Type 3.
+    /// Exit from a Type 3 glyph.
     pub(super) fn leave_glyph(&mut self) {
         self.glyphs = self.glyphs.saturating_sub(1);
     }
 
-    /// Событие рисования для памяти распознавателя (Р8): заливка (в том числе заливка
-    /// `B`, `b` перед их обводкой), изображение, показ текста. `sh` — не событие (З4).
+    /// A painting event for the recognizer memory (R8): a fill (including the fill of `B`, `b`
+    /// before their stroke), an image, text showing. `sh` is not an event (Z4).
     pub(super) fn mark(&mut self, kind: &PaintKind<'_>) {
         let event = match kind {
             PaintKind::Path { fill, .. } => fill.is_some(),
@@ -123,7 +124,7 @@ impl Strokes {
         }
     }
 
-    /// Байтов копии пунктира — в оценку памяти обводки.
+    /// Bytes of the dash copy — into the memory estimate of the stroke.
     fn dash_memory(&self) -> u64 {
         self.dash.as_ref().map_or(0, |(_, _, array)| {
             (array.capacity() as u64).saturating_mul(4)
@@ -131,7 +132,7 @@ impl Strokes {
     }
 }
 
-/// Код конца линии состояния (0…3; интерпретатор иных не пропускает, Р10).
+/// The line cap code of the state (0…3; the interpreter lets no others through, R10).
 fn cap(code: u8) -> Cap {
     match code {
         0 => Cap::Butt,
@@ -141,7 +142,7 @@ fn cap(code: u8) -> Cap {
     }
 }
 
-/// Код стыка состояния (0…4).
+/// The line join code of the state (0…4).
 fn join(code: u8) -> Join {
     match code {
         0 => Join::Miter,
@@ -152,22 +153,22 @@ fn join(code: u8) -> Join {
     }
 }
 
-/// Что делать с обводкой по её цвету.
+/// What to do with a stroke by its colour.
 enum Draw {
-    /// Красить значениями и маской `ink`, `mask` устройства.
+    /// Paint with the values and the mask `ink`, `mask` of the device.
     Paint,
-    /// `Separation /None` (и DeviceN из одних `None`): обводка проходит без покраски —
-    /// пишет и стирает память распознавателя, как у gs (замер З7).
+    /// `Separation /None` (and DeviceN of `None` only): the stroke passes without painting — it
+    /// writes and erases the recognizer memory, as in gs (measurement Z7).
     Trace,
-    /// Оверпринт без рисуемых плоскостей — у gs обводка не идёт вовсе, память не
-    /// трогается (замер З7); неготовое или жалоба gs — страница отказывает списком, в
-    /// «черновике» — пропуск.
+    /// Overprint without drawn planes — in gs the stroke does not go at all, the memory is not
+    /// touched (measurement Z7); not-ready or a gs complaint — the page refuses with a list, in a
+    /// 'draft' — skipped.
     Skip,
 }
 
-/// Пространство, которое никогда не красит (ISO 32000-2 §8.6.6.4; S1-50 Ц5а): `Separation
-/// /None`, DeviceN из одних `None` ([`ifpdf_content::no_ink`]). Пустое имя, `N`, `No`, `Non`
-/// красят свою пластину; событие вида Ц5 считает перевод цвета при рисовании.
+/// A space that never paints (ISO 32000-2 §8.6.6.4; S1-50 Ts5a): `Separation /None`, DeviceN of
+/// `None` only ([`ifpdf_content::no_ink`]). An empty name, `N`, `No`, `Non` paint their plate; the
+/// colour conversion counts an event of kind Ts5 at drawing.
 fn never_marks(space: &ColorSpace) -> bool {
     match space {
         ColorSpace::Separation { name, .. } => ifpdf_content::no_ink(name.as_bytes()),
@@ -179,18 +180,18 @@ fn never_marks(space: &ColorSpace) -> bool {
 }
 
 impl Device<'_> {
-    /// Есть ли обводка за рабочим диапазоном gs (Р13): `pdf.gs_limit`.
+    /// Whether there is a stroke beyond the gs working range (R13): `pdf.gs_limit`.
     pub(crate) fn stroke_beyond_gs(&self) -> bool {
         self.strokes.work.beyond_gs
     }
 
-    /// Перевод цвета обводки (Р11): значения и маска — в `ink`, `mask`.
+    /// The colour conversion of a stroke (R11): the values and the mask — into `ink`, `mask`.
     fn stroke_color(&mut self, state: &GState<'_>) -> Result<Draw, Error> {
         let color = &state.stroke;
         if let ColorSpace::Pattern { .. } = &*color.space {
-            // Обводка пути и текста узором идёт областью обводки мимо перевода цвета
-            // (`stroke`, `compose_stroke_shading`, `paint_outlines`; бриф S1-19, S1-49,
-            // S1-73 П2, Т1, Т4); сюда — мимо них: защита [`Device::refuse_pattern_aside`].
+            // A stroke of a path and of text with a pattern goes by the stroke area past the colour
+            // conversion (`stroke`, `compose_stroke_shading`, `paint_outlines`; brief S1-19, S1-49,
+            // S1-73 P2, T1, T4); here — past them: the guard [`Device::refuse_pattern_aside`].
             self.refuse_pattern_aside(Feature::StrokePattern);
             return Ok(Draw::Skip);
         }
@@ -215,16 +216,16 @@ impl Device<'_> {
         Ok(if any { Draw::Paint } else { Draw::Skip })
     }
 
-    /// Обводка пути `path` в состоянии `state` (§2): параметры линии (Р9), обтравка
-    /// момента рисования, память распознавателя страницы (Р8), пределы и счёт за
-    /// страницу (Р14). Работа заливок кусков — в работу страницы S1-14.
+    /// A stroke of the path `path` in the state `state` (§2): the line parameters (R9), the clip of
+    /// the moment of painting, the recognizer memory of the page (R8), the limits and the count per
+    /// page (R14). The work of the fills of the pieces — into the page work of S1-14.
     pub(super) fn stroke(
         &mut self,
         path: &ifpdf_content::Path,
         state: &GState<'_>,
     ) -> Result<(), Error> {
-        // Обводка узором-плиткой (бриф S1-49, посадка 3): область обводки (как у
-        // узора-шейдинга) — в очередь до плиток интерпретатора.
+        // A stroke with a tiling pattern (brief S1-49, part 3): the stroke area (as for a shading
+        // pattern) — into the queue before the tiles of the interpreter.
         if super::tiling_color(&state.stroke) {
             let id = state.stroke.pattern.as_ref().and_then(|p| p.id);
             let runs = self
@@ -233,17 +234,18 @@ impl Device<'_> {
             self.tiling_region(true, id, runs, state);
             return Ok(());
         }
-        // Обводка паттерном-шейдингом (бриф S1-19, дополнение координатора 2026-11-28):
-        // область обводки (`stroke_area` S1-24) — область паттерна (§3.4), флаг `OP`.
+        // A stroke with a shading pattern (brief S1-19, the coordinator's addition of 2026-11-28):
+        // the stroke area (`stroke_area` of S1-24) — the pattern area (§3.4), the flag `OP`.
         if let Some(pattern) = shading_pattern(state) {
             if let Some(runs) = self.stroke_pass(path, state, Pass::Shading)? {
                 crate::shading::pattern_area(self, runs, state, &pattern, true)?;
             }
             return Ok(());
         }
-        // Глиф `d1` в кэше (бриф S1-34, Р3): обводка — часть формы глифа, красится цветом
-        // заливки текста и флагом `op` (ISO 32000-1 табл. 113; замер Ш0.2), как под
-        // компоновщиком (`compose_path`). Толщина, стыки, пунктир — из состояния глифа.
+        // A `d1` glyph in the cache (brief S1-34, R3): the stroke is part of the glyph shape,
+        // painted with the fill colour of the text and the flag `op` (ISO 32000-1 Table 113;
+        // measurement Sh0.2), as under the compositor (`compose_path`). The width, joins, dash —
+        // from the state of the glyph.
         if self.in_cached_glyph() {
             if self.color(state)? {
                 self.stroke_pass(path, state, Pass::Paint)?;
@@ -258,9 +260,9 @@ impl Device<'_> {
         self.stroke_pass(path, state, pass).map(|_| ())
     }
 
-    /// Обводка пути узором-шейдингом под компоновщиком (бриф S1-73 П2, Т4): область — та,
-    /// что у обводки сплошным цветом (объект, `in_b` — часть `B`, `b`), её красит шейдинг
-    /// одним объектом с `CA` и `OP`.
+    /// A path stroke with a shading pattern under the compositor (brief S1-73 P2, T4): the area is
+    /// the one of a solid-colour stroke (an object, `in_b` — part of `B`, `b`), the shading paints
+    /// it as one object with `CA` and `OP`.
     pub(super) fn compose_stroke_shading(
         &mut self,
         path: &ifpdf_content::Path,
@@ -274,7 +276,7 @@ impl Device<'_> {
         crate::shading::pattern_area(self, runs?, state, pattern, true)
     }
 
-    /// Проход обводчика по пути `path` ([`Device::stroke_on`] без пера пути глифа).
+    /// A stroker pass over the path `path` ([`Device::stroke_on`] without the pen of a glyph path).
     fn stroke_pass(
         &mut self,
         path: &ifpdf_content::Path,
@@ -286,9 +288,9 @@ impl Device<'_> {
             .map(|(_, runs)| runs)
     }
 
-    /// Цвет обводки для пути глифа (бриф S1-18, шаг 5): `Some(true)` — красить значениями
-    /// `ink`, `mask`; `Some(false)` — без покраски (память распознавателя); `None` —
-    /// обводки нет.
+    /// The stroke colour for a glyph path (brief S1-18, step 5): `Some(true)` — paint with the
+    /// values `ink`, `mask`; `Some(false)` — without painting (the recognizer memory); `None` — no
+    /// stroke.
     pub(super) fn text_stroke_color(&mut self, state: &GState<'_>) -> Result<Option<bool>, Error> {
         Ok(match self.stroke_color(state)? {
             Draw::Paint => Some(true),
@@ -297,9 +299,9 @@ impl Device<'_> {
         })
     }
 
-    /// Заливка пути глифа задела обводку предыдущего глифа строки при разных цветах
-    /// (ISO 32000-1 §9.3.6: заливка и обводка по глифу; gs — вся строка заливкой, затем
-    /// обводкой): в счёт расхождений (бриф S1-18, шаг 5).
+    /// The fill of a glyph path touched the stroke of the previous glyph of the line with different
+    /// colours (ISO 32000-1 §9.3.6: fill and stroke per glyph; gs — the whole line by fill, then by
+    /// stroke): into the discrepancy count (brief S1-18, step 5).
     pub(super) fn count_text_differs(&mut self) {
         if self.strokes.gs {
             return;
@@ -310,16 +312,16 @@ impl Device<'_> {
         self.spent.stroke_gs_differs = self.strokes.work.gs_differs;
     }
 
-    /// Режим gs ([`Options::gs_mode`]).
+    /// The gs mode ([`Options::gs_mode`]).
     pub(super) fn gs_mode(&self) -> bool {
         self.strokes.gs
     }
 
-    /// Обводка пути устройства `raster` (его матрица — перо) значениями `ink`, `mask`
-    /// (`paint`) или без покраски. `pen` — толщина и пунктир пути глифа, иначе — из
-    /// состояния.
-    /// Итог — рамка закрашенных пикселей (у обводки без покраски — тех, что закрасила
-    /// бы).
+    /// A stroke of the device path `raster` (its matrix is the pen) with the values `ink`, `mask`
+    /// (`paint`) or without painting. `pen` — the width and dash of a glyph path, otherwise — from
+    /// the state.
+    /// The result — the frame of the painted pixels (for a stroke without painting — those it would
+    /// have painted).
     pub(super) fn stroke_raster(
         &mut self,
         raster: &ifpdf_raster::Path,
@@ -332,12 +334,12 @@ impl Device<'_> {
             .map(|(painted, _)| painted)
     }
 
-    /// Проход обводчика по пути устройства `raster` (его матрица — перо): покраска
-    /// каждого куска (`Pass::Paint`), только память и счёт (`Pass::Trace`) или
-    /// объединение кусков и тонких отрезков (`Pass::Area`, компоновщик S1-20: обводка —
-    /// один объект). `pen` — толщина и пунктир пути глифа, иначе — из состояния. Итог —
-    /// рамка закрашенных пикселей (у прохода без покраски — тех, что закрасил бы) и у
-    /// `Pass::Area` — объединение.
+    /// A stroker pass over the device path `raster` (its matrix is the pen): painting each piece
+    /// (`Pass::Paint`), only the memory and the count (`Pass::Trace`) or the union of the pieces
+    /// and thin segments (`Pass::Area`, the S1-20 compositor: a stroke is one object). `pen` — the
+    /// width and dash of a glyph path, otherwise — from the state. The result — the frame of the
+    /// painted pixels (for a pass without painting — those it would have painted) and for
+    /// `Pass::Area` — the union.
     fn stroke_on(
         &mut self,
         raster: &ifpdf_raster::Path,
@@ -346,17 +348,17 @@ impl Device<'_> {
         pen: Option<&Pen>,
     ) -> Result<(Option<PixelRect>, Option<Runs>), Error> {
         let paint = matches!(pass, Pass::Paint);
-        // В глифе Type 3 — и рамкой кэша `d1`, как заливка (замер шага 5 S1-18:
-        // Т-d1-stroke-*).
+        // In a Type 3 glyph — also by the `d1` cache frame, as a fill (measurement of step 5 of
+        // S1-18: T-d1-stroke-*).
         let area = self.area(&state.clip)?;
         let area = self.glyph_cut(area);
         let line = &state.line;
         let divisor = pen.map_or(1.0, |pen| pen.dash_divisor);
         let collecting = self.glyph_collecting();
-        // Вариант закраски кусков и тонкой линии — по состоянию в компоновщике (замер шага
-        // 5в); в глифе Type 3 с кэшем (`d1`) — без него, в `d0` и при отказе кэша — по
-        // состоянию (`research/27` §17.11 пп. 2–3); путь глифа (`pen`, режимы 1, 2, 5, 6) —
-        // правилом глифа.
+        // The fill variant of the pieces and the thin line — by the state in the compositor
+        // (measurement of step 5v); in a Type 3 glyph with a cache (`d1`) — without it, in `d0` and
+        // when the cache refuses — by the state (`research/27` §17.11 items 2–3); a glyph path
+        // (`pen`, modes 1, 2, 5, 6) — by the glyph rule.
         let variant = if matches!(pass, Pass::Area) && !collecting {
             let op = if self.in_fill_stroke {
                 compose::Op::StrokeOfB
@@ -375,9 +377,9 @@ impl Device<'_> {
         if !strokes.dash.as_ref().is_some_and(|(arc, bits, _)| {
             Arc::ptr_eq(arc, &line.dash) && *bits == divisor.to_bits()
         }) {
-            // Элементы — уже f32 по чтению gs (Р3): перевод точен. Пунктир пути глифа в
-            // пространстве пользователя при Trm подобия — длины / s во f32, как gs
-            // прочёл бы их из файла (бриф S1-18, шаг 5).
+            // The elements are already f32 by the gs reading (R3): the conversion is exact. The
+            // dash of a glyph path in user space with a similar Trm — lengths / s in f32, as gs
+            // would read them from the file (brief S1-18, step 5).
             let array = line
                 .dash
                 .array
@@ -415,7 +417,7 @@ impl Device<'_> {
             join: join(line.join),
             miter: line.miter as f32,
             dash,
-            // Незаданный `/SA` — `false` (табл. 52); в режиме gs — подгонка gs.
+            // An unset `/SA` is `false` (Table 52); in the gs mode — the gs fit.
             adjust: state.stroke_adjust.unwrap_or(*gs && *gs_adjust),
             gs_adjust: state.stroke_adjust.unwrap_or(*gs_adjust),
             gs: *gs,
@@ -440,8 +442,8 @@ impl Device<'_> {
                 out = Some(runs);
             })
         } else {
-            // Покраска — общая с заливкой и текстом ([`super::Painter`]): предел пикселей,
-            // плоскости, снятие «плавного цвета» (S1-17).
+            // The painting is shared with fill and text ([`super::Painter`]): the pixel limit, the
+            // planes, the dropping of the 'smooth colour' (S1-17).
             let mut painter = super::Painter {
                 target: &mut self.target,
                 values: &self.ink.values,
@@ -465,8 +467,8 @@ impl Device<'_> {
                     return Ok(());
                 }
                 painter.put(runs).map_err(|error| {
-                    // Отказ покраски — ошибка страницы (`pending`, она и уходит наверх);
-                    // растру — только знак остановки.
+                    // A painting refusal is a page error (`pending`, it goes up); to the raster —
+                    // only the stop flag.
                     pending = Some(error);
                     ifpdf_raster::Error::Limit {
                         what: "pixels",
@@ -476,16 +478,16 @@ impl Device<'_> {
                 })
             })
         };
-        // Перо или пунктир пути глифа по стандарту там, где gs иначе (§9.3.6): обводка в
-        // счёт расхождений один раз, вместе с правилами обводчика; не нарисовавшая ничего
-        // — не в счёт (ревью диффа шага 5, п. 2).
+        // The pen or dash of a glyph path by the standard where gs differs (§9.3.6): the stroke
+        // counts once into the discrepancy count, together with the stroker rules; one that drew
+        // nothing — does not count (diff review of step 5, item 2).
         if pen.is_some_and(|pen| pen.differs) && !self.strokes.gs && painted.is_some() {
             self.strokes.text_differs = self.strokes.text_differs.saturating_add(1);
             if self.strokes.work.gs_differs == counted {
                 self.strokes.work.gs_differs = counted.saturating_add(1);
             }
         }
-        // Счёт обводки — в счёт страницы, и при отказе.
+        // The stroke count — into the page count, also on refusal.
         let work = self.strokes.work;
         self.double = if matches!(pass, Pass::Area) {
             work.fill.double.saturating_sub(double_before)
@@ -512,7 +514,7 @@ impl Device<'_> {
             return Err(error);
         }
         result.map_err(|error| match error {
-            // Пределы обводки — числа обводчика (за страницу, Р14).
+            // The stroke limits are the stroker numbers (per page, R14).
             ifpdf_raster::Error::Limit { what, need, limit } if what.starts_with("stroke_") => {
                 Error::Limit { what, need, limit }
             }
@@ -528,11 +530,11 @@ impl Device<'_> {
         Ok((painted, out))
     }
 
-    /// Путь под компоновщиком (бриф S1-20, шаг 5в; `measurements.md` «Шаг 5в»): заливка
-    /// (`f`), обводка (`S`) или обе одним оператором (`B`, `b`, ISO 32000-1 §11.7.4.4).
-    /// Обводка — объединение кусков, составленное один раз (§11.6.2). В глифе Type 3 с
-    /// кэшем (`d1`) обводка — часть глифа: идёт в его объединение и красится цветом
-    /// заливки текста (замер З1–З3).
+    /// A path under the compositor (brief S1-20, step 5v; `measurements.md` 'Step 5v'): a fill
+    /// (`f`), a stroke (`S`) or both by one operator (`B`, `b`, ISO 32000-1 §11.7.4.4). A stroke is
+    /// the union of the pieces, composed once (§11.6.2). In a Type 3 glyph with a cache (`d1`) the
+    /// stroke is part of the glyph: it goes into its union and is painted with the fill colour of
+    /// the text (measurement Z1–Z3).
     pub(super) fn compose_path(
         &mut self,
         path: &ifpdf_content::Path,
@@ -546,8 +548,8 @@ impl Device<'_> {
             {
                 self.fill(path, rule, state)?;
             }
-            // Глиф с кэшем растрируется в маску кэша без прозрачности: тонкая линия — по
-            // непрозрачному правилу.
+            // A glyph with a cache is rasterized into the cache mask without transparency: the thin
+            // line — by the opaque rule.
             if stroke && self.color(state)? {
                 let runs = self.stroke_area_of(path, state)?;
                 self.compose_marks(runs, state)?;
@@ -572,8 +574,8 @@ impl Device<'_> {
                 }
             };
         };
-        // `B`, `b`: обе части растрируются до нанесения — неявная группа §11.7.4.4 и
-        // временная группа маски (§7.2) накрывают обе.
+        // `B`, `b`: both parts are rasterized before painting — the implicit group of §11.7.4.4 and
+        // the temporary group of the mask (§7.2) cover both.
         self.in_fill_stroke = true;
         let parts = self.fill_stroke_parts(path, rule, state, &By::Solid, &By::Solid);
         self.in_fill_stroke = false;
@@ -752,10 +754,10 @@ impl Device<'_> {
         self.paint_part(&mut part, &look, state, true, &by, None)
     }
 
-    /// Части `B`, `b` до нанесения: заливка и обводка (`None` — часть не рисуется). A part
-    /// by a shading pattern (`fill_pattern`, `stroke_pattern`; brief S1-85, R2) takes the
-    /// area of its single object and no colour; the third value is the shading group frame
-    /// of the fill pattern ([`crate::shading::pattern_fill_area`]).
+    /// The parts of `B`, `b` before painting: the fill and the stroke (`None` — the part is not
+    /// drawn). A part by a shading pattern (`fill_pattern`, `stroke_pattern`; brief S1-85, R2)
+    /// takes the area of its single object and no colour; the third value is the shading group
+    /// frame of the fill pattern ([`crate::shading::pattern_fill_area`]).
     fn fill_stroke_parts(
         &mut self,
         path: &ifpdf_content::Path,
@@ -782,7 +784,7 @@ impl Device<'_> {
             let runs = self.fill_runs(path, rule, state)?;
             Some(pattern_part(runs, compose::Look::of(state)))
         } else if self.color(state)? {
-            // Части `B` — вне Р4 S1-39: `fill_runs` списка `twice` не даёт.
+            // The parts of `B` — outside R4 of S1-39: `fill_runs` yields no `twice` list.
             let runs = self.fill_runs(path, rule, state)?;
             Some(compose::Part {
                 runs,
@@ -824,12 +826,12 @@ impl Device<'_> {
         Ok((fill_part, stroke_part, fill_frame))
     }
 
-    /// Объединение кусков и тонких отрезков обводки (компоновщик); вариант закраски — по
-    /// состоянию ([`compose::variant`]). Под мягкой маской (`research/27` §17.5) рамка
-    /// временной группы у gs — рамка контура обводки (куски, контуры «под стыком»,
-    /// многоугольники тонких отрезков; `StrokeWork::thin_frame`, ⌊⌋/⌈⌉): тонкая линия без
-    /// признака вне её пропадает, куски она не режет (ревью диффа шага 5в, п. 2); память
-    /// распознавателя «градиента из штрихов» перед обводкой стирается.
+    /// The union of the pieces and thin segments of a stroke (compositor); the fill variant — by
+    /// the state ([`compose::variant`]). Under a soft mask (`research/27` §17.5) the frame of the
+    /// temporary group in gs is the frame of the stroke outline (pieces, outlines 'under a join',
+    /// polygons of thin segments; `StrokeWork::thin_frame`, ⌊⌋/⌈⌉): a thin line without the flag
+    /// outside it is lost, it does not clip the pieces (diff review of step 5v, item 2); the memory
+    /// of the 'gradient of strokes' recognizer is erased before the stroke.
     fn stroke_area_of(
         &mut self,
         path: &ifpdf_content::Path,
@@ -845,9 +847,9 @@ impl Device<'_> {
         Ok(self.masked_thin_cut(runs, masked))
     }
 
-    /// Объединение обводки пути глифа `raster` (его матрица — перо `pen`; режимы 1, 2, 5,
-    /// 6 под компоновщиком), как [`Device::stroke_area_of`]; `in_b` — часть заливки с
-    /// обводкой (режимы 2, 6: вариант части `B`).
+    /// The union of the glyph path stroke `raster` (its matrix is the pen `pen`; modes 1, 2, 5, 6
+    /// under the compositor), as [`Device::stroke_area_of`]; `in_b` — a part of a fill with a
+    /// stroke (modes 2, 6: the variant of a part of `B`).
     pub(super) fn glyph_stroke_area(
         &mut self,
         raster: &ifpdf_raster::Path,
@@ -866,9 +868,9 @@ impl Device<'_> {
         Ok(self.masked_thin_cut(runs, masked))
     }
 
-    /// Область обводки пути глифа `raster` (его матрица — перо `pen`) узором вне
-    /// компоновщика (бриф S1-73 П2, Т1): та, что отметил бы сплошной цвет, как у обводки
-    /// пути узором (`Pass::Shading`).
+    /// The stroke area of the glyph path `raster` (its matrix is the pen `pen`) with a pattern
+    /// outside the compositor (brief S1-73 P2, T1): the one a solid colour would mark, as for a
+    /// path stroke with a pattern (`Pass::Shading`).
     pub(super) fn glyph_stroke_region(
         &mut self,
         raster: &ifpdf_raster::Path,
@@ -879,8 +881,8 @@ impl Device<'_> {
         Ok(result?.1.unwrap_or_default())
     }
 
-    /// Под мягкой маской (`masked`) — обрезка рамкой многоугольников тонких отрезков
-    /// последней обводки (`research/27` §17.5), если они были.
+    /// Under a soft mask (`masked`) — clipping by the frame of the thin-segment polygons of the
+    /// last stroke (`research/27` §17.5), if there were any.
     fn masked_thin_cut(&self, runs: Runs, masked: bool) -> Runs {
         if masked && let Some([x0, y0, x1, y1]) = self.strokes.work.thin_frame {
             let ceil = |v: i64| -(-v).div_euclid(256);
@@ -912,23 +914,24 @@ type FillStrokeParts = (
     Option<PixelRect>,
 );
 
-/// Как идёт проход обводчика ([`Device::stroke_pass`]).
+/// How the stroker pass goes ([`Device::stroke_pass`]).
 #[derive(Clone, Copy)]
 enum Pass {
     Paint,
     Trace,
     Area,
-    /// Область обводки паттерном-шейдингом без компоновщика (бриф S1-19): объединение
-    /// кусков, как у `Area`, без варианта закраски и счёта двойного нанесения.
+    /// The stroke area with a shading pattern without a compositor (brief S1-19): the union of the
+    /// pieces, as for `Area`, without the fill variant and the double-painting count.
     Shading,
 }
 
-/// Рамка неявной группы `B` у gs (замер шага 5в, Д1 против Д15, Ж7–Ж38): рамка точек
-/// пути в устройстве (с опорными точками кривых), расширенная по оси на `hw · k` — `k`,
-/// как в правиле З7 обводчика S1-24 (конец √2 у квадратного, стык `M` у острого, 2 у
-/// треугольного, иначе 1; стык не расширяет путь из одного отрезка и путь из замкнутых
-/// подпутей с осевыми отрезками), — без запаса +0,5 px: ⌊⌋/⌈⌉ и пересечение со
-/// страницей (§2.3). Пиксель «потолка» обводки с целой границей она режет.
+/// The frame of the implicit group of `B` in gs (measurement of step 5v, D1 against D15, Zh7–Zh38):
+/// the frame of the path points in the device (with the control points of curves), extended along
+/// the axis by `hw · k` — `k` as in rule Z7 of the S1-24 stroker (the end √2 for a square one, the
+/// join `M` for a sharp one, 2 for a triangular one, otherwise 1; a join does not extend a path of
+/// one segment and a path of closed subpaths with axis-aligned segments), — without the +0.5 px
+/// margin: ⌊⌋/⌈⌉ and the intersection with the page (§2.3). A pixel of the stroke 'ceiling' with an
+/// integer boundary it clips.
 pub(super) fn fill_stroke_frame(
     path: &ifpdf_content::Path,
     state: &GState<'_>,
@@ -948,8 +951,8 @@ pub(super) fn fill_stroke_frame(
         x1 = x1.max(p.0);
         y1 = y1.max(p.1);
     };
-    // Подпути — как у пути устройства `ifpdf-raster`: `m` открывает подпуть первым
-    // рисующим оператором, `h` после `m` — подпуть из точки, `re` — замкнутый.
+    // Subpaths — as in the device path of `ifpdf-raster`: `m` opens a subpath with the first
+    // drawing operator, `h` after `m` — a subpath from the point, `re` — a closed one.
     let mut subpaths = 0usize;
     let mut lines_in_single = 0usize;
     let mut open_single = true;
@@ -1077,12 +1080,12 @@ pub(super) fn fill_stroke_frame(
     )
 }
 
-/// Метка отказа защиты узора (бриф S1-73 П2, Т1): узор, дошедший до перевода цвета мимо
-/// области рисования ([`Device::refuse_pattern_aside`]). До П2 — «R9 обводка текста»:
-/// обводка текста узором.
+/// The refusal label of the pattern guard (brief S1-73 P2, T1): a pattern that reached the colour
+/// conversion past the painting area ([`Device::refuse_pattern_aside`]). Before P2 — 'R9 text
+/// stroke': a text stroke with a pattern.
 pub(crate) const TEXT_STROKE_SHADING: &str = "R9 shading pattern";
 
-/// Паттерн-шейдинг цвета обводки, если он есть.
+/// The shading pattern of the stroke colour, if there is one.
 pub(super) fn shading_pattern<'a>(
     state: &GState<'a>,
 ) -> Option<Arc<ifpdf_content::PatternRef<'a>>> {

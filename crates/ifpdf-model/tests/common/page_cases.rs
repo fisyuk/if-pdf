@@ -1,11 +1,11 @@
-//! Таблицы «Атрибуты страницы» и «Боксы» брифа.
+//! The 'Page attributes' and 'Boksy' tables of the brief.
 use ifpdf_model::{BoxKind, Category, Corners, Document, Object, Page, Rect, Resources};
 
 use super::Step as S;
 use super::cases::{CLEAN, Case, NONE, UNMEASURED, same};
 use super::{Expect, MARK, build, objects, page, single, stream};
 
-/// Первая страница или текст ошибки.
+/// The first page or the error text.
 pub fn first(doc: &Document) -> Result<Page<'_>, String> {
     nth(doc, 1)
 }
@@ -39,7 +39,7 @@ fn declared(page: &Page<'_>, kind: BoxKind) -> Result<Option<Corners>, String> {
         .map_err(|error| error.to_string())
 }
 
-/// Страница без MediaBox по умолчанию: корень `root`, страница `page`.
+/// A page without a MediaBox by default: root `root`, page `page`.
 fn bare(root: &str, page: &str, extra: &[(u32, &str)]) -> Vec<u8> {
     single("", root, page, extra)
 }
@@ -50,7 +50,7 @@ fn rotation(
     want: u16,
     codes: &'static [(super::Step, &'static str)],
 ) -> Case {
-    // Где Ghostscript пишет `integer overflowed`, строка брифа ждёт эту жалобу.
+    // Where Ghostscript writes `integer overflowed`, the brief row expects this complaint.
     let overflow = [
         "rot_4294967386",
         "rot_i64_max",
@@ -199,8 +199,8 @@ pub fn attributes() -> Vec<Case> {
             Expect::Accept(NONE),
             CLEAN,
         ),
-        // Во `float` 524 292,01 и 524 292,03 — это 524 292, gs чист: порог модель
-        // сравнивает во `float`, как gs (п. 5 контракта; ответ координатора).
+        // In a `float` 524,292.01 and 524,292.03 are 524,292, gs is clean: the model compares the
+        // threshold in a `float`, as gs does (item 5 of the contract; the coordinator's answer).
         Case::new(
             "w524292_01",
             T,
@@ -247,8 +247,8 @@ pub fn attributes() -> Vec<Case> {
             Expect::Accept(LIMIT),
             "/undefined in --runpdf--",
         ),
-        // Ghostscript вычитает углы во `float`: 524 292,03 в `f64`, но 524 292,0625 во
-        // `float` (ревью диффа S1-11, п. 5).
+        // Ghostscript subtracts the corners in a `float`: 524,292.03 in `f64`, but 524,292.0625 in
+        // a `float` (diff review of S1-11, item 5).
         Case::new(
             "sub_003_06",
             T,
@@ -552,7 +552,7 @@ pub fn attributes() -> Vec<Case> {
     ] {
         cases.push(rotation(name, value, want, ROTATE_LIMIT));
     }
-    // Кратное 90 вне рабочего диапазона Ghostscript: стандарт допускает — только
+    // A multiple of 90 outside the Ghostscript working range: the standard allows it — only
     // `pdf.gs_limit`.
     cases.push(rotation("rot_2147483610", "2147483610", 90, LIMIT));
     cases.extend([
@@ -766,7 +766,7 @@ pub fn attributes() -> Vec<Case> {
     cases
 }
 
-/// Пять действующих боксов страницы 1.
+/// The five effective boxes of page 1.
 fn five(doc: &Document) -> Result<[Rect; 5], String> {
     let page = first(doc)?;
     Ok([
@@ -925,7 +925,7 @@ pub fn boxes() -> Vec<Case> {
     ]
 }
 
-/// Правила п. 7 контракта: `lookup`, `entries`, `Resources::of`.
+/// The rules of item 7 of the contract: `lookup`, `entries`, `Resources::of`.
 pub fn resources() -> Vec<Case> {
     const T: &str = "Ресурсы (п. 7)";
     let form = stream(
@@ -952,16 +952,16 @@ pub fn resources() -> Vec<Case> {
                 .lookup(Category::XObject, b"Fm0")
                 .map_err(fail)?
                 .value
-                .ok_or("нет Fm0")?;
+                .ok_or("no Fm0")?;
             same("Fm0", fm0.id().map(|id| id.num), Some(5))?;
             let g0 = resources
                 .lookup(Category::ExtGState, b"G0")
                 .map_err(fail)?
                 .value
-                .ok_or("нет G0")?;
-            same("G0 прямой", g0.id(), None)?;
+                .ok_or("no G0")?;
+            same("G0 is direct", g0.id(), None)?;
             same(
-                "G0 — прямой словарь страницы",
+                "G0 is the direct dictionary of the page",
                 matches!(
                     g0.dict().and_then(|dict| dict.get(b"ca")),
                     Some(Object::Real(real)) if real.value() == 0.5
@@ -970,7 +970,7 @@ pub fn resources() -> Vec<Case> {
             )?;
             same("G0 /ca", g0.dict().and_then(|dict| dict.get(b"ca")).is_some(), true)?;
             same(
-                "нет имени",
+                "no name",
                 resources
                     .lookup(Category::ExtGState, b"G9")
                     .map_err(fail)?
@@ -979,7 +979,7 @@ pub fn resources() -> Vec<Case> {
                 true,
             )?;
             same(
-                "нет категории",
+                "no category",
                 resources
                     .entries(Category::Font)
                     .map_err(fail)?
@@ -995,20 +995,20 @@ pub fn resources() -> Vec<Case> {
                 .map(|(name, value)| (name.as_bytes().to_vec(), value.id().map(|id| id.num)))
                 .collect::<Vec<_>>();
             same(
-                "порядок файла",
+                "file order",
                 names,
                 vec![(b"G0".to_vec(), None), (b"G2".to_vec(), Some(6))],
             )?;
             let inner = Resources::of(doc, &fm0)
                 .map_err(fail)?
                 .value
-                .ok_or("у формы нет ресурсов")?;
-            same("держатель формы", inner.holder().map(|id| id.num), Some(5))?;
+                .ok_or("the form has no resources")?;
+            same("form holder", inner.holder().map(|id| id.num), Some(5))?;
             let g1 = inner
                 .lookup(Category::ExtGState, b"G1")
                 .map_err(fail)?
                 .value
-                .ok_or("нет G1")?;
+                .ok_or("no G1")?;
             same("G1", g1.id().map(|id| id.num), Some(6))
         }),
         Case::new(
@@ -1032,9 +1032,9 @@ pub fn resources() -> Vec<Case> {
                 .lookup(Category::XObject, b"Fm0")
                 .map_err(|error| error.to_string())?
                 .value
-                .ok_or("нет Fm0")?;
+                .ok_or("no Fm0")?;
             same(
-                "ресурсы формы",
+                "form resources",
                 Resources::of(doc, &fm0)
                     .map_err(|error| error.to_string())?
                     .value

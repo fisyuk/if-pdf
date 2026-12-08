@@ -1,5 +1,5 @@
-//! Бриф S1-42: факты для PDF/X поверх `info` — виды значений `/Info` (А1), output intents и
-//! профиль ICC (А2), боксы как в файле (А3), XMP (А6).
+//! Brief S1-42: facts for PDF/X over `info` — kinds of `/Info` values (A1), output intents and the
+//! ICC profile (A2), boxes as in the file (A3), XMP (A6).
 mod common;
 
 use common::*;
@@ -15,12 +15,12 @@ fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-/// Профиль потоком Flate.
+/// Profile as a Flate stream.
 fn flate(profile: &[u8]) -> Vec<u8> {
     stream("/N 4 /Filter /FlateDecode", &zlib(profile))
 }
 
-/// Словарь output intent с профилем-объектом `profile` и ключами `extra`.
+/// Output intent dictionary with the profile object `profile` and the keys `extra`.
 fn intent(profile: u32, extra: &str) -> Vec<u8> {
     format!(
         "<</Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (Custom) /DestOutputProfile {profile} 0 R{extra}>>"
@@ -28,7 +28,7 @@ fn intent(profile: u32, extra: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Документ с output intents — объекты с 200 по порядку — и прочими объектами.
+/// A document with output intents — objects from 200 in order — and other objects.
 fn intents_doc(intents: Vec<Vec<u8>>, objects: Vec<(u32, Vec<u8>)>) -> Vec<u8> {
     let refs: Vec<String> = (0..intents.len())
         .map(|index| format!("{} 0 R", 200 + index))
@@ -44,7 +44,7 @@ fn intents_doc(intents: Vec<Vec<u8>>, objects: Vec<(u32, Vec<u8>)>) -> Vec<u8> {
     doc.bytes()
 }
 
-/// Отчёт по одному intent с профилем-объектом 300.
+/// Report of one intent with the profile object 300.
 fn one(profile: Vec<u8>) -> Report {
     report(&intents_doc(vec![intent(300, "")], vec![(300, profile)]))
 }
@@ -53,7 +53,7 @@ fn profile(report: &Report, index: usize) -> Option<&ProfileData> {
     report.data.output_intents[index].profile.as_ref()
 }
 
-/// Заметки об output intents: `(код, текст)`.
+/// Notes on output intents: `(code, text)`.
 fn intent_notes(report: &Report) -> Vec<(String, String)> {
     report
         .notes
@@ -74,7 +74,7 @@ fn v2_profile() -> Vec<u8> {
     Icc::v2().bytes(&[(b"desc", desc_tag(b"Monitor v2"))])
 }
 
-// --- А2 (Р4) ---
+// --- A2 (R4) ---
 
 #[test]
 fn profile_v2_and_v4() {
@@ -83,16 +83,16 @@ fn profile_v2_and_v4() {
         vec![intent(300, ""), intent(301, "")],
         vec![(300, flate(&v4)), (301, flate(&v2))],
     ));
-    let four = profile(&report, 0).expect("профиль v4");
+    let four = profile(&report, 0).expect("profile v4");
     assert_eq!(four.bytes, v4.len() as u64);
-    assert_eq!(four.sha256, sha256(&v4), "SHA-256 распакованных байтов");
+    assert_eq!(four.sha256, sha256(&v4), "SHA-256 of the unpacked bytes");
     assert_eq!(four.version.as_deref(), Some("4.4.0"));
     assert_eq!(four.class.as_deref(), Some("prtr"));
     assert_eq!(four.space.as_deref(), Some("CMYK"));
     assert_eq!(four.pcs.as_deref(), Some("Lab"));
     assert_eq!(four.id.as_deref(), Some(hex(&v4[84..100]).as_str()));
     assert_eq!(four.description.as_deref(), Some("Профиль v4"));
-    let two = profile(&report, 1).expect("профиль v2");
+    let two = profile(&report, 1).expect("profile v2");
     assert_eq!(two.sha256, sha256(&v2));
     assert_eq!(two.version.as_deref(), Some("2.1.0"));
     assert_eq!(
@@ -103,7 +103,7 @@ fn profile_v2_and_v4() {
         ),
         (Some("mntr"), Some("RGB"), Some("XYZ"))
     );
-    assert_eq!(two.id, None, "байты 84–99 — нули");
+    assert_eq!(two.id, None, "bytes 84–99 — zeros");
     assert_eq!(two.description.as_deref(), Some("Monitor v2"));
     assert_eq!(intent_notes(&report), []);
 }
@@ -112,7 +112,7 @@ fn profile_v2_and_v4() {
 fn short_profile_keeps_length_and_hash() {
     let bytes = v4_profile()[..100].to_vec();
     let report = one(flate(&bytes));
-    let found = profile(&report, 0).expect("профиль");
+    let found = profile(&report, 0).expect("profile");
     assert_eq!(
         (found.bytes, found.sha256.as_str()),
         (100, sha256(&bytes).as_str())
@@ -137,14 +137,14 @@ fn short_profile_keeps_length_and_hash() {
 fn header_size_and_acsp_notes_keep_fields() {
     let good = v4_profile();
     let whole = one(flate(&good));
-    let expected = profile(&whole, 0).expect("профиль").clone();
+    let expected = profile(&whole, 0).expect("profile").clone();
     let mut size = good.clone();
     size[0..4].copy_from_slice(&1u32.to_be_bytes());
     let mut acsp = good.clone();
     acsp[36..40].copy_from_slice(b"xxxx");
     for bytes in [size, acsp] {
         let report = one(flate(&bytes));
-        let found = profile(&report, 0).expect("профиль");
+        let found = profile(&report, 0).expect("profile");
         assert_eq!(found.sha256, sha256(&bytes));
         assert_eq!(
             (
@@ -175,14 +175,14 @@ fn unprintable_signatures_are_hex() {
     icc.class = [0, 1, 2, 3];
     icc.space = *b"    ";
     let report = one(flate(&icc.bytes(&[])));
-    let found = profile(&report, 0).expect("профиль");
+    let found = profile(&report, 0).expect("profile");
     assert_eq!(found.class.as_deref(), Some("0x00010203"));
     assert_eq!(found.space.as_deref(), Some("0x20202020"));
-    assert_eq!(found.description, None, "нет тега desc — без заметки");
+    assert_eq!(found.description, None, "no desc tag — no note");
     assert_eq!(intent_notes(&report), []);
 }
 
-/// Профиль `bytes` с полями записи тега `index` (смещение, длина).
+/// Profile `bytes` with the fields of the entry of the tag `index` (offset, length).
 fn patch_entry(mut bytes: Vec<u8>, index: usize, offset: u32, length: u32) -> Vec<u8> {
     let at = 132 + 12 * index;
     bytes[at + 4..at + 8].copy_from_slice(&offset.to_be_bytes());
@@ -195,7 +195,7 @@ fn broken_description_is_null_with_note() {
     let base = v2_profile();
     let offset = u32::from_be_bytes(base[136..140].try_into().expect("4"));
     let mut mluc_odd = Icc::v4().bytes(&[(b"desc", mluc_tag(&[(b"en", b"US", "ab")]))]);
-    // Длина строки первой записи `mluc` (байты 20–23 тега) — нечётная.
+    // The string length of the first `mluc` entry (bytes 20–23 of the tag) is odd.
     let tag = 128 + 4 + 12;
     mluc_odd[tag + 20..tag + 24].copy_from_slice(&3u32.to_be_bytes());
     let cases = [
@@ -207,9 +207,9 @@ fn broken_description_is_null_with_note() {
     ];
     for bytes in cases {
         let report = one(flate(&bytes));
-        let found = profile(&report, 0).expect("профиль");
+        let found = profile(&report, 0).expect("profile");
         assert_eq!(found.description, None);
-        assert!(found.version.is_some(), "заголовок прочитан");
+        assert!(found.version.is_some(), "the header is read");
         let notes = intent_notes(&report);
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert_eq!(notes[0].0, "info.value");
@@ -251,7 +251,7 @@ fn direct_profile_dictionary_refuses_info() {
         vec![b"<</Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (Custom) /DestOutputProfile <</N 4>>>>".to_vec()],
         vec![],
     );
-    let error = info(&open(&bytes), &Limits::default()).expect_err("отказ ядра");
+    let error = info(&open(&bytes), &Limits::default()).expect_err("core refusal");
     assert_eq!(error.code(), "pdf.malformed");
 }
 
@@ -270,7 +270,7 @@ fn absent_profile_and_profile_ref() {
     assert!(!intents[0].profile_ref);
     assert_eq!(intents[1].profile, None);
     assert!(intents[1].profile_ref);
-    assert!(!intents[2].profile_ref, "null — как нет ключа (§7.3.7)");
+    assert!(!intents[2].profile_ref, "null — as no key (§7.3.7)");
     assert_eq!(intent_notes(&report), []);
 }
 
@@ -290,11 +290,11 @@ fn truncated_flate_warns_and_reads() {
         "/N 4 /Filter /FlateDecode",
         &zlib_unfinished(&bytes),
     ));
-    let found = profile(&report, 0).expect("профиль по распакованному");
+    let found = profile(&report, 0).expect("profile by the unpacked");
     assert_eq!(found.sha256, sha256(&bytes));
     let notes = intent_notes(&report);
     assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(notes[0].0.starts_with("pdf."), "код ядра: {notes:?}");
+    assert!(notes[0].0.starts_with("pdf."), "core code: {notes:?}");
     assert!(notes[0].1.starts_with("output intent 1: profile: "));
 }
 
@@ -307,7 +307,7 @@ fn one_object_is_decoded_once() {
     ));
     assert_eq!((profile(&report, 0), profile(&report, 1)), (None, None));
     let notes = intent_notes(&report);
-    assert_eq!(notes.len(), 1, "одна распаковка: {notes:?}");
+    assert_eq!(notes.len(), 1, "one unpacking: {notes:?}");
     assert!(notes[0].0.starts_with("pdf."));
     let whole = report_both(flate(&v4_profile()));
     assert!(profile(&whole, 0).is_some());
@@ -382,7 +382,7 @@ fn registry_name_and_info_are_strings() {
     assert_eq!(notes[0].0, "info.value");
 }
 
-// --- А3 (Р5) ---
+// --- A3 (R5) ---
 
 #[test]
 fn declared_boxes_as_in_file() {
@@ -398,19 +398,19 @@ fn declared_boxes_as_in_file() {
     assert_eq!(
         data.pages.len(),
         3,
-        "равные boxes, разные declared_boxes — разные записи"
+        "equal boxes, different declared_boxes — different entries"
     );
     let first = &data.pages[0];
-    let own = first.declared_boxes.as_ref().expect("боксы прочитаны");
+    let own = first.declared_boxes.as_ref().expect("boxes read");
     assert_eq!(own.trim, Some([-5.0, -5.0, 110.0, 90.0]));
     assert_eq!(
         own.crop,
         Some([-10.0, -10.0, 50.0, 50.0]),
-        "CropBox родителя"
+        "CropBox of the parent"
     );
     assert_eq!((own.bleed, own.art), (None, None));
-    let boxes = first.boxes.as_ref().expect("боксы");
-    assert_eq!(boxes.trim, [0.0, 0.0, 100.0, 90.0], "boxes прижаты");
+    let boxes = first.boxes.as_ref().expect("boxes");
+    assert_eq!(boxes.trim, [0.0, 0.0, 100.0, 90.0], "boxes clamped");
     assert_eq!(boxes.crop, [0.0, 0.0, 50.0, 50.0]);
     assert_eq!(first.boxes, data.pages[1].boxes);
     assert_eq!(first.declared, data.pages[1].declared);
@@ -425,7 +425,7 @@ fn declared_boxes_as_in_file() {
     let own = data_of(&media_only).pages[0]
         .declared_boxes
         .clone()
-        .expect("боксы прочитаны");
+        .expect("boxes read");
     assert_eq!(
         (own.crop, own.bleed, own.trim, own.art),
         (None, None, None, None)
@@ -436,9 +436,9 @@ fn data_of(doc: &Doc) -> ifpdf_info::Data {
     data(&doc.bytes())
 }
 
-// --- А1 (Р2) ---
+// --- A1 (R2) ---
 
-/// Отчёт с трейлерным `/Info` 150 — словарём `info`.
+/// Report with the trailer `/Info` 150 — the dictionary `info`.
 fn with_info(info: &str) -> Report {
     report(
         &Doc::one(b"0 g 0 0 10 10 re f", "<<>>")
@@ -460,7 +460,7 @@ fn info_notes(report: &Report) -> Vec<(String, String)> {
 #[test]
 fn info_value_kinds() {
     use ifpdf_info::ValueKind::{Boolean, Name, Other, String};
-    // (значение `/Trapped`, вид, есть ли в `document_info`, заметок `info.value`).
+    // (the `/Trapped` value, kind, whether it is in `document_info`, `info.value` notes).
     let cases = [
         ("/False", Some(Name), true, 0),
         ("(False)", Some(String), true, 0),
@@ -518,9 +518,9 @@ fn info_kinds_cover_all_read_keys() {
     assert!(without.document_info_kinds.is_empty());
 }
 
-// --- А6 (Р3) ---
+// --- A6 (R3) ---
 
-/// Пределы предпроверки Р3 (константы `xmp.rs`).
+/// Pre-check limits of R3 (constants of `xmp.rs`).
 const XMP_EQ: usize = 65_536;
 const XMP_XMLNS: usize = 256;
 const XMP_ATTRS: usize = 256;
@@ -529,7 +529,8 @@ const XMP_NS_LEN: usize = 1024;
 const PDFXID: &str = r#"xmlns:pdfxid="http://www.npes.org/pdfx/ns/id/""#;
 const PDF: &str = r#"xmlns:pdf="http://ns.adobe.com/pdf/1.3/""#;
 
-/// Пакет XMP: обёртка `x:xmpmeta`, `rdf:RDF` с телом `body`; `before` — перед `rdf:RDF`.
+/// XMP packet: the wrapper `x:xmpmeta`, `rdf:RDF` with the body `body`; `before` — before
+/// `rdf:RDF`.
 fn packet_with(before: &str, body: &str) -> String {
     format!(
         r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/">{before}<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">{body}</rdf:RDF></x:xmpmeta><?xpacket end="w"?>"#
@@ -540,7 +541,7 @@ fn packet(body: &str) -> String {
     packet_with("", body)
 }
 
-/// `rdf:Description` с объявлениями `pdfxid`, `pdf` и дочерними элементами `inner`.
+/// `rdf:Description` with the declarations `pdfxid`, `pdf` and the child elements `inner`.
 fn description(inner: &str) -> String {
     format!(r#"<rdf:Description rdf:about="" {PDFXID} {PDF}>{inner}</rdf:Description>"#)
 }
@@ -551,7 +552,7 @@ fn version(value: &str) -> String {
     ))
 }
 
-/// Отчёт с `/Metadata` каталога — объектом 160 `body`.
+/// Report with the catalog `/Metadata` — the object 160 `body`.
 fn with_metadata(body: Vec<u8>) -> Report {
     report(
         &Doc::one(b"0 g 0 0 10 10 re f", "<<>>")
@@ -577,7 +578,7 @@ fn xmp_notes(report: &Report) -> Vec<(String, String)> {
 /// `(read, gts_pdfx_version, trapped)`.
 type Metadata = (bool, Option<String>, Option<String>);
 
-/// Свойства и заметки XMP.
+/// XMP properties and notes.
 fn xmp_of(bytes: &[u8]) -> (Metadata, Vec<(String, String)>) {
     let report = xmp_report(bytes);
     let metadata = &report.data.metadata;
@@ -595,7 +596,7 @@ fn some(text: &str) -> Option<String> {
     Some(text.to_string())
 }
 
-/// Одна заметка с кодом `code`, текст содержит `part`.
+/// One note with the code `code`, the text contains `part`.
 fn one_note(notes: &[(String, String)], code: &str, part: &str) {
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert_eq!(notes[0].0, code, "{notes:?}");
@@ -658,7 +659,7 @@ fn xmp_first_value_and_non_simple() {
     let (got, notes) = xmp_of(packet(&resource).as_bytes());
     assert_eq!(got, (true, None, None));
     one_note(&notes, "info.value", "not a simple value");
-    // Вхождение «не простой текст» значением не считается: берётся следующее.
+    // An occurrence of 'not simple text' does not count as a value: the next one is taken.
     let later = format!("{alt}{}", description("<pdf:Trapped>True</pdf:Trapped>"));
     assert_eq!(
         xmp_of(packet(&later).as_bytes()).0,
@@ -668,9 +669,9 @@ fn xmp_first_value_and_non_simple() {
 
 #[test]
 fn xmp_empty_element_forms() {
-    // Пустой элемент — по ISO 16684-1 прил. C, C.2.12 (S1-53, ревью диффа П1а, М9; S1-42
-    // читал обе формы пустым текстом): поля-атрибуты (правило 4) — структура, то есть
-    // «не простой текст»; `rdf:value` (правило 1) — значение, прочие атрибуты — квалификаторы.
+    // An empty element — by ISO 16684-1 Annex C, C.2.12 (S1-53, diff review P1a, M9; S1-42 read
+    // both forms as empty text): attribute fields (rule 4) — a structure, that is 'not simple
+    // text'; `rdf:value` (rule 1) — the value, other attributes — qualifiers.
     let fields = description(r#"<pdf:Trapped pdf:a="True" pdf:b="False"/>"#);
     let (got, notes) = xmp_of(packet(&fields).as_bytes());
     assert_eq!(got, (true, None, None));
@@ -735,8 +736,8 @@ fn xmp_encodings() {
     }
 }
 
-/// Начальный тег `rdf:Description` с `count` знаками `=` вне кавычек (с `rdf:about` и двумя
-/// объявлениями) и значением `GTS_PDFXVersion`.
+/// Start tag `rdf:Description` with `count` `=` characters outside quotes (with `rdf:about` and two
+/// declarations) and the value `GTS_PDFXVersion`.
 fn wide(count: usize, value: &str) -> String {
     let attrs: Vec<String> = (0..count - 3).map(|i| format!(r#"a{i}="v=w""#)).collect();
     format!(
@@ -754,7 +755,7 @@ fn xmp_precheck_limits() {
     assert_eq!(
         xmp_of(exact.as_bytes()),
         ((true, some("PDF/X-4"), None), vec![]),
-        "ровно XMP_ATTRS; = в кавычках и в комментарии не в счёт тега"
+        "exactly XMP_ATTRS; = in quotes and in a comment does not count for a tag"
     );
     let over = packet(&wide(XMP_ATTRS + 1, "PDF/X-4"));
     let (got, notes) = xmp_of(over.as_bytes());
@@ -778,7 +779,7 @@ fn xmp_precheck_limits() {
     let (got, notes) = xmp_of(eq.as_bytes());
     assert_eq!(got, (false, None, None));
     one_note(&notes, "info.limit", "'=' characters");
-    // `xmlns:p="…"` — 10 байт и URI.
+    // `xmlns:p="…"` — 10 bytes and the URI.
     for (length, read) in [(XMP_NS_LEN, true), (XMP_NS_LEN + 1, false)] {
         let declaration = format!(r#"<p:e xmlns:p="{}"/>"#, "u".repeat(length - 10));
         let (got, notes) = xmp_of(packet(&description(&declaration)).as_bytes());
@@ -789,8 +790,8 @@ fn xmp_precheck_limits() {
             one_note(&notes, "info.limit", "declaration");
         }
     }
-    // Ревью диффа, М1: `xmlns="…"` — пространство по умолчанию, `Trapped` без префикса
-    // читается; `z:xmlns="…"` — не объявление (Namespaces in XML 1.0 §3), отказ до разбора.
+    // Diff review, M1: `xmlns="…"` — the default namespace, an unprefixed `Trapped` is read;
+    // `z:xmlns="…"` is not a declaration (Namespaces in XML 1.0 §3), refused before parsing.
     let trapped = |name: &str| {
         packet(&format!(
             r#"<rdf:Description rdf:about="" {name}="http://ns.adobe.com/pdf/1.3/"><Trapped>True</Trapped></rdf:Description>"#
@@ -839,8 +840,8 @@ fn xmp_streams_and_absence() {
     assert_eq!(xmp_notes(&none), []);
 }
 
-/// Б3, синтетика: профили А2 и `rich()` и их `ProfileData` — в папку `PDFE_INFO_ICC_DIR`
-/// для сверки с Pillow (`docs/tasks/S1-42/method/stand.py icc`).
+/// B3, synthetic: the profiles of A2 and `rich()` and their `ProfileData` — into the directory
+/// `PDFE_INFO_ICC_DIR` for comparison with Pillow (`docs/tasks/S1-42/method/stand.py icc`).
 #[test]
 #[ignore]
 fn icc_samples() {
@@ -855,10 +856,10 @@ fn icc_samples() {
     ];
     for (name, bytes) in samples {
         let report = one(flate(&bytes));
-        let found = profile(&report, 0).expect("профиль");
-        std::fs::write(dir.join(format!("{name}.icc")), &bytes).expect("профиль пишется");
+        let found = profile(&report, 0).expect("profile");
+        std::fs::write(dir.join(format!("{name}.icc")), &bytes).expect("the profile is written");
         let json = serde_json::to_string(found).expect("JSON");
-        std::fs::write(dir.join(format!("{name}.json")), json).expect("JSON пишется");
+        std::fs::write(dir.join(format!("{name}.json")), json).expect("the JSON is written");
     }
 }
 

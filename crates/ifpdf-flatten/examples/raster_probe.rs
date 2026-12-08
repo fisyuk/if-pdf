@@ -1,46 +1,47 @@
-//! Замеры шага 0 посадки П1б S1-59 (бриф, «П1б», шаг 0).
+//! Measurements of step 0 of landing P1b of S1-59 (brief, 'P1b', step 0).
 //!
-//! `cargo run --release -p ifpdf-flatten --example raster_probe -- grid` — (1), (2): изображение
-//! W × H, 8 бит, DeviceCMYK и DeviceN (Cyan Magenta Yellow Black и две плашки, запасное —
-//! функция типа 4), на странице с MediaBox [10,5 20,25 110,8 70,95] (стороны 100,3 × 50,7)
-//! и `/UserUnit` 1 и 2, ставится матрицей `cm` двух форм (Т18): `A` — одна
-//! `W·72/(dpi·U) 0 0 H·72/(dpi·U) x0 y0 cm`; `B` — `s 0 0 s x0 y0 cm W 0 0 H 0 0 cm`,
-//! s = 72/(dpi·U). Рендер в пространстве страницы (`Options::page_space`) при том же dpi;
-//! строка: dpi, пространство, форма, U, W × H, пикселей, где пластина ≠ отсчёту.
+//! `cargo run --release -p ifpdf-flatten --example raster_probe -- grid` — (1), (2): an image W ×
+//! H, 8 bits, DeviceCMYK and DeviceN (Cyan Magenta Yellow Black and two spot colourants, alternate
+//! — a type 4 function), on a page with MediaBox [10.5 20.25 110.8 70.95] (sides 100.3 × 50.7) and
+//! `/UserUnit` 1 and 2, placed by the `cm` matrix of two forms (T18): `A` — one `W·72/(dpi·U) 0 0
+//! H·72/(dpi·U) x0 y0 cm`; `B` — `s 0 0 s x0 y0 cm W 0 0 H 0 0 cm`, s = 72/(dpi·U). Render in page
+//! space (`Options::page_space`) at the same dpi; a row: dpi, space, form, U, W × H, pixels where
+//! the plate ≠ the sample.
 //!
-//! `… -- corpus <файл> <страница с 1> <dpi>` — (3): рендер `render_rows` в пространстве
-//! страницы, Flate полосами с предиктором PNG Up и без; строка: W × H, пластин, время
-//! рендера с сжатием (мс), байт с предиктором, байт без. Пик памяти — `/usr/bin/time -l`;
-//! `PROBE_MEMORY=<байт>` — предел памяти рендера вместо `Limits::for_dpi`; `PROBE_PASS_ROWS=<строк>`
-//! — строк в проходе рендера.
+//! `… -- corpus <file> <page from 1> <dpi>` — (3): `render_rows` render in page space, Flate by
+//! bands with the PNG Up predictor and without; a row: W × H, plates, the render time with
+//! compression (ms), bytes with the predictor, bytes without. Peak memory — `/usr/bin/time -l`;
+//! `PROBE_MEMORY=<bytes>` — the render memory limit instead of `Limits::for_dpi`;
+//! `PROBE_PASS_ROWS=<rows>` — rows per render pass.
 //!
-//! `… -- sizes <файл>` — стороны страниц в pt с `/UserUnit`: строка `страница с 1, w, h`.
+//! `… -- sizes <file>` — page sides in pt with `/UserUnit`: a row `page from 1, w, h`.
 //!
-//! `… -- check <файл> <страница с 1> <dpi>` — проверки (а) и (б) на корпусе: сведение
-//! документа, запись и повторное открытие; пластины страницы (рендер сведения: пространство
-//! страницы, без аннотаций, профили с `cmyk` = P) исходника и выхода; строка: сведена ли
-//! страница, равны ли имена, пикселей с расхождением отсчётов, наибольшее расхождение
-//! эквивалента (frac), прозрачна ли страница выхода по `detect`.
+//! `… -- check <file> <page from 1> <dpi>` — checks (a) and (b) on the corpus: flattening of the
+//! document, writing and reopening; the plates of the page (flattening render: page space, without
+//! annotations, profiles with `cmyk` = P) of the source and of the output; a row: whether the page
+//! was flattened, whether the names are equal, pixels with a sample divergence, the largest
+//! divergence of the equivalent (frac), whether the output page is transparent by `detect`.
 //!
-//! `… -- flatten <файл> <dpi> [страница с 1]` — сведение документа (`ifpdf_flatten::flatten`,
-//! профили встроенного набора, `max_channels` 32, страница — в `force`) и запись со
-//! `strip_unreachable`; строка: сведённых страниц, наибольший растр W × H, байт сжатых
-//! растров, байт выхода, мс. Пик памяти — `/usr/bin/time -l` (постановление координатора
-//! по шагу 0 П1б, проверка (б)). `PROBE_OUT=<файл>` — записать выход (отчёт (г)).
+//! `… -- flatten <file> <dpi> [page from 1]` — flattening of the document
+//! (`ifpdf_flatten::flatten`, the profiles of the built-in set, `max_channels` 32, the page in
+//! `force`) and writing with `strip_unreachable`; a row: flattened pages, the largest raster W × H,
+//! bytes of compressed rasters, bytes of the output, ms. Peak memory — `/usr/bin/time -l` (the
+//! coordinator's ruling on step 0 of P1b, check (b)). `PROBE_OUT=<file>` — write the output (report
+//! (g)).
 //!
-//! `… -- composite <файл> <страница с 1> <dpi>` — (в) на корпусе, отчёт: сведение, как у
-//! `check`; рендер страницы исходника и выхода с `unavailable` = все плашки страницы (имена —
-//! пластины рендера исходника), пластины CMYK (255 — полная краска) → Lab D50 через P
-//! (`ifpdf_color::Link`, относительное колориметрическое намерение с BPC — как у связей
-//! движка), ΔE00 (CIEDE2000) по каждой точке; строка: сведена ли страница, W × H, плашек,
-//! точек, среднее, p99 (по гистограмме с шагом 0,01), доля точек с ΔE00 > 5, наибольшее,
-//! средние отсчёты пластин C/M/Y/K исходника > выхода.
+//! `… -- composite <file> <page from 1> <dpi>` — (v) on the corpus, report: flattening, as for
+//! `check`; a render of the source page and of the output with `unavailable` = all the page's spot
+//! colourants (names — the plates of the source render), CMYK plates (255 — full colourant) → Lab
+//! D50 through P (`ifpdf_color::Link`, relative colorimetric intent with BPC — as for the engine's
+//! links), ΔE00 (CIEDE2000) at every point; a row: whether the page was flattened, W × H, spot
+//! colourants, points, the mean, p99 (by a histogram with step 0.01), the share of points with ΔE00
+//! > 5, the largest, the mean plate samples C/M/Y/K of the source > the output.
 //!
-//! `… -- form <file> <dpi>` — П4, K3: flatten the whole file with `Annotations::Render`,
-//! write with `strip_unreachable` (to `PROBE_OUT` when set), reopen. One line: flattened
-//! pages, widgets painted, nodes taken out of the field tree, `/AcroForm` before and
-//! after, violations (i)–(iv) of K3 and the column of fields kept only by kids in no
-//! `/Annots`; or the error code, object and cause.
+//! `… -- form <file> <dpi>` — P4, K3: flatten the whole file with `Annotations::Render`, write with
+//! `strip_unreachable` (to `PROBE_OUT` when set), reopen. One line: flattened pages, widgets
+//! painted, nodes taken out of the field tree, `/AcroForm` before and after, violations (i)–(iv) of
+//! K3 and the column of fields kept only by kids in no `/Annots`; or the error code, object and
+//! cause.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -68,8 +69,8 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "raster_probe grid | corpus <файл> <страница> <dpi> | sizes <файл> | \
-                 check | composite <файл> <страница> <dpi> | flatten <файл> <dpi> [страница] | \
+                "raster_probe grid | corpus <file> <page> <dpi> | sizes <file> | \
+                 check | composite <file> <page> <dpi> | flatten <file> <dpi> [page] | \
                  form <file> <dpi>"
             );
             return ExitCode::FAILURE;
@@ -78,7 +79,7 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Отсчёт канала c в пикселе (x, y): перемешанные значения, все 256 встречаются.
+/// Sample of channel c at pixel (x, y): shuffled values, all 256 occur.
 fn sample(x: u32, y: u32, c: u32) -> u8 {
     let v = x
         .wrapping_mul(2_654_435_761)
@@ -91,7 +92,8 @@ fn grid() {
     let (x0, y0, w, h) = (10.5f64, 20.25f64, 100.3f64, 50.7f64);
     for dpi in DPIS {
         for unit in [1.0f64, 2.0] {
-            // Как рендер в пространстве страницы: сторона — `f32`, вверх, почти целое — целое.
+            // As the render in page space: the side is `f32`, rounded up, an almost-integer is an
+            // integer.
             let side = |v: f64| {
                 let v = f64::from(v as f32) * unit * f64::from(dpi) / 72.0;
                 if (v - v.round()).abs() <= v * 1e-6 {
@@ -152,14 +154,16 @@ fn grid() {
                         Bytes::from(document(&objects)),
                         &ifpdf_model::Limits::default(),
                     )
-                    .expect("синтетика");
-                    let page = doc.page(1).expect("страница").expect("читается");
+                    .expect("synthetic");
+                    let page = doc.page(1).expect("page").expect("is readable");
                     let mut options = Options::new(dpi);
                     options.page_space = true;
                     let plates = match render(&doc, &page, &options) {
                         Ok(r) => r.plates,
                         Err(e) => {
-                            println!("{dpi}\t{space}\t{form}\t{unit}\t{width}x{height}\tотказ {e}");
+                            println!(
+                                "{dpi}\t{space}\t{form}\t{unit}\t{width}x{height}\trefusal {e}"
+                            );
                             continue;
                         }
                     };
@@ -196,23 +200,22 @@ fn mismatches(plates: &Plates, width: u32, height: u32, n: u32) -> u64 {
 }
 
 fn corpus(path: &str, page: &str, dpi: &str) {
-    let bytes = std::fs::read(path).expect("файл");
-    let doc =
-        Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("открытие");
-    let number: usize = page.parse().expect("страница");
+    let bytes = std::fs::read(path).expect("file");
+    let doc = Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("opening");
+    let number: usize = page.parse().expect("page");
     let dpi: u32 = dpi.parse().expect("dpi");
-    let page = doc.page(number).expect("страница").expect("читается");
+    let page = doc.page(number).expect("page").expect("is readable");
     let mut options = Options::new(dpi);
     options.page_space = true;
     options.annotations = false;
-    // Предел памяти рендера, байт (`PROBE_MEMORY`; без него — `Limits::for_dpi`).
+    // Render memory limit, bytes (`PROBE_MEMORY`; without it — `Limits::for_dpi`).
     if let Some(memory) = std::env::var("PROBE_MEMORY")
         .ok()
         .and_then(|v| v.parse().ok())
     {
         options.limits.memory = memory;
     }
-    // Строк в проходе рендера (`PROBE_PASS_ROWS`; без него — по плану от `limits.memory`).
+    // Rows per render pass (`PROBE_PASS_ROWS`; without it — by the plan from `limits.memory`).
     if let Some(rows) = std::env::var("PROBE_PASS_ROWS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -267,8 +270,8 @@ fn corpus(path: &str, page: &str, dpi: &str) {
 }
 
 fn open(path: &str) -> Document {
-    let bytes = std::fs::read(path).expect("файл");
-    Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("открытие")
+    let bytes = std::fs::read(path).expect("file");
+    Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("opening")
 }
 
 fn sizes(path: &str) {
@@ -297,7 +300,7 @@ fn params(dpi: &str, page: Option<&str>) -> (ifpdf_flatten::Flatten, ifpdf_flatt
             rgb: std::sync::Arc::from(bytes.rgb),
             output: std::sync::Arc::from(bytes.output),
         },
-        // П2: `PROBE_RENDER` — `Annotations::Render` (проверка корпуса П2).
+        // P2: `PROBE_RENDER` — `Annotations::Render` (the P2 corpus check).
         annotations: if std::env::var_os("PROBE_RENDER").is_some() {
             ifpdf_flatten::Annotations::Render
         } else {
@@ -305,7 +308,7 @@ fn params(dpi: &str, page: Option<&str>) -> (ifpdf_flatten::Flatten, ifpdf_flatt
         },
         unavailable: Vec::new(),
         force: page
-            .map(|p| p.parse::<u32>().expect("страница") - 1)
+            .map(|p| p.parse::<u32>().expect("page") - 1)
             .into_iter()
             .collect(),
         max_channels: 32,
@@ -336,7 +339,7 @@ fn check(path: &str, page: &str, dpi: &str) {
     let source = open(path);
     let mut doc = open(path);
     let (params, limits) = params(dpi, None);
-    let number: usize = page.parse().expect("страница");
+    let number: usize = page.parse().expect("page");
     let report = match ifpdf_flatten::flatten(&mut doc, &params, &limits) {
         Ok(report) => report,
         Err(error) => {
@@ -349,11 +352,11 @@ fn check(path: &str, page: &str, dpi: &str) {
             strip_unreachable: true,
             ..ifpdf_model::SaveOptions::default()
         })
-        .expect("запись");
-    let output = Document::open(saved.bytes, &ifpdf_model::Limits::default()).expect("выход");
+        .expect("writing");
+    let output = Document::open(saved.bytes, &ifpdf_model::Limits::default()).expect("output");
     let options = sweep(&params);
     let plates = |doc: &Document| {
-        let page = doc.page(number).expect("страница").expect("читается");
+        let page = doc.page(number).expect("page").expect("is readable");
         render(doc, &page, &options).map(|r| r.plates)
     };
     let (before, after) = match (plates(&source), plates(&output)) {
@@ -395,7 +398,7 @@ fn check(path: &str, page: &str, dpi: &str) {
     }
     let detection = ifpdf_flatten::detect(&output, (number - 1) as u32, &limits);
     let detected = detection.as_ref().map(|d| d.transparent());
-    // П2, «без двойной печати»: нарисованных аннотаций на сведённой странице выхода.
+    // P2, 'no double printing': drawn annotations on the flattened output page.
     let drawn = detection
         .as_ref()
         .map(|d| d.annotations.iter().filter(|a| a.drawn).count());
@@ -415,8 +418,8 @@ fn check(path: &str, page: &str, dpi: &str) {
 
 const PROCESS: [&[u8]; 4] = [b"Cyan", b"Magenta", b"Yellow", b"Black"];
 
-/// ΔE00 (CIEDE2000; G. Sharma, W. Wu, E. N. Dalal, «The CIEDE2000 color-difference formula:
-/// implementation notes…», Color Res. Appl. 30 (2005), формулы (1)–(22)).
+/// ΔE00 (CIEDE2000; G. Sharma, W. Wu, E. N. Dalal, 'The CIEDE2000 color-difference formula:
+/// implementation notes…', Color Res. Appl. 30 (2005), formulas (1)–(22)).
 fn de2000(x: [f64; 3], y: [f64; 3]) -> f64 {
     let p7 = |c: f64| c.powi(7) / (c.powi(7) + 25f64.powi(7));
     let hue = |b: f64, a: f64| {
@@ -469,7 +472,7 @@ fn de2000(x: [f64; 3], y: [f64; 3]) -> f64 {
 }
 
 fn composite(path: &str, page: &str, dpi: &str) {
-    // Пары 1, 25 и 17 таблицы 1 Sharma и др. (2005): ΔE00 2,0425, 2,0373 и 27,1492.
+    // Pairs 1, 25 and 17 of Table 1 of Sharma et al. (2005): ΔE00 2.0425, 2.0373 and 27.1492.
     for (x, y, want) in [
         ([50.0, 2.6772, -79.7751], [50.0, 0.0, -82.7485], 2.0425),
         (
@@ -484,7 +487,7 @@ fn composite(path: &str, page: &str, dpi: &str) {
     let source = open(path);
     let mut doc = open(path);
     let (params, limits) = params(dpi, None);
-    let number: usize = page.parse().expect("страница");
+    let number: usize = page.parse().expect("page");
     let report = match ifpdf_flatten::flatten(&mut doc, &params, &limits) {
         Ok(report) => report,
         Err(error) => {
@@ -497,12 +500,12 @@ fn composite(path: &str, page: &str, dpi: &str) {
             strip_unreachable: true,
             ..ifpdf_model::SaveOptions::default()
         })
-        .expect("запись");
-    let output = Document::open(saved.bytes, &ifpdf_model::Limits::default()).expect("выход");
+        .expect("writing");
+    let output = Document::open(saved.bytes, &ifpdf_model::Limits::default()).expect("output");
     let flattened = report.pages.iter().any(|p| p.page as usize + 1 == number);
     let mut options = sweep(&params);
     let plates = |doc: &Document, options: &Options| {
-        let page = doc.page(number).expect("страница").expect("читается");
+        let page = doc.page(number).expect("page").expect("is readable");
         render(doc, &page, options).map(|r| r.plates)
     };
     let spots: Vec<Vec<u8>> = match plates(&source, &options) {
@@ -541,7 +544,7 @@ fn composite(path: &str, page: &str, dpi: &str) {
             .collect()
     };
     let (Some(b), Some(a)) = (cmyk(&before), cmyk(&after)) else {
-        println!("planes\tнет пластин CMYK по 8 бит");
+        println!("planes\tno 8-bit CMYK plates");
         return;
     };
     if before.width != after.width || before.height != after.height {
@@ -557,7 +560,7 @@ fn composite(path: &str, page: &str, dpi: &str) {
         &ifpdf_color::Space::lab(),
         ifpdf_color::Intent::RelativeColorimetric,
     )
-    .expect("связь P → Lab");
+    .expect("link P → Lab");
     let lab = |u: &[u16]| {
         [
             f64::from(u[0]) * 100.0 / 65535.0,
@@ -588,8 +591,8 @@ fn composite(path: &str, page: &str, dpi: &str) {
         }
         let mut ob = vec![0u16; ib.len() / 4 * 3];
         let mut oa = vec![0u16; ia.len() / 4 * 3];
-        link.apply(&ib, &mut ob).expect("перевод");
-        link.apply(&ia, &mut oa).expect("перевод");
+        link.apply(&ib, &mut ob).expect("conversion");
+        link.apply(&ia, &mut oa).expect("conversion");
         for (lb, la) in ob.as_chunks::<3>().0.iter().zip(oa.as_chunks::<3>().0) {
             let de = de2000(lab(lb), lab(la));
             sum += de;
@@ -611,7 +614,7 @@ fn composite(path: &str, page: &str, dpi: &str) {
             break;
         }
     }
-    // Средний отсчёт пластин C, M, Y, K исходника и выхода — для разбора больших ΔE00.
+    // Mean plate samples C, M, Y, K of the source and the output — for analysing large ΔE00.
     let means = |planes: &[Vec<u8>]| {
         planes
             .iter()
@@ -645,9 +648,9 @@ fn flatten(path: &str, dpi: &str, page: Option<&str>) {
                     strip_unreachable: true,
                     ..ifpdf_model::SaveOptions::default()
                 })
-                .expect("запись");
+                .expect("writing");
             if let Ok(out) = std::env::var("PROBE_OUT") {
-                std::fs::write(out, &saved.bytes[..]).expect("запись выхода");
+                std::fs::write(out, &saved.bytes[..]).expect("writing the output");
             }
             let largest = report
                 .pages

@@ -1,9 +1,9 @@
-//! Замер З5 (бриф S1-21): время одного превью страницы при заданном k.
+//! Measurement Z5 (brief S1-21): the time of one page preview at a given k.
 //!
-//! `cargo run --release -p ifpdf-preview --example preview_cost -- <pdf> <страница> <dpi>
-//!  <k>` — k: 4, 2 (предел памяти чуть ниже оценки k = 4) или 1 (без сглаживания).
-//! Печатает `k`, размер и время превью, мс; пик памяти процесса снимает
-//! `/usr/bin/time -l` снаружи (`docs/tasks/S1-21/method/z5.py`).
+//! `cargo run --release -p ifpdf-preview --example preview_cost -- <pdf> <page> <dpi> <k>` — k: 4,
+//! 2 (the memory limit a little below the estimate of k = 4) or 1 (no antialiasing). Prints `k`,
+//! the size and the time of the preview, ms; the peak memory of the process is taken by
+//! `/usr/bin/time -l` from outside (`docs/tasks/S1-21/method/z5.py`).
 
 use std::process::ExitCode;
 use std::time::Instant;
@@ -15,25 +15,25 @@ use ifpdf_render::{Options, geometry};
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [path, page, dpi, k] = args.as_slice() else {
-        eprintln!("нужно: <pdf> <страница> <dpi> <k>");
+        eprintln!("required: <pdf> <page> <dpi> <k>");
         return ExitCode::from(2);
     };
     let (Ok(number), Ok(dpi), Ok(k)) =
         (page.parse::<usize>(), dpi.parse::<u32>(), k.parse::<u32>())
     else {
-        eprintln!("страница, dpi и k — числа");
+        eprintln!("page, dpi and k are numbers");
         return ExitCode::from(2);
     };
     let Ok(data) = std::fs::read(path) else {
-        eprintln!("{path}: не читается");
+        eprintln!("{path}: not readable");
         return ExitCode::from(2);
     };
     let Ok(doc) = Document::open(Bytes::from(data), &Limits::default()) else {
-        eprintln!("файл не открылся");
+        eprintln!("the file did not open");
         return ExitCode::from(1);
     };
     let Some(Ok(page)) = doc.page(number) else {
-        eprintln!("страницы нет");
+        eprintln!("there is no such page");
         return ExitCode::from(1);
     };
     let mut render = Options::new(dpi);
@@ -46,7 +46,7 @@ fn main() -> ExitCode {
     if k == 2
         && let (Ok(base), Ok(four)) = (&base, &four)
     {
-        // Чуть ниже оценки k = 4: четыре плоскости при 4 × dpi и память превью.
+        // A little below the estimate of k = 4: four planes at 4 × dpi and the preview memory.
         render.limits.memory = 4 * u64::from(four.width) * u64::from(four.height)
             + own_memory(base.width, base.height, false)
             - 1;

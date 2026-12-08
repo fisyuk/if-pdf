@@ -1,0 +1,11 @@
+<page>
+<span bbox="700 72 700 119" font="Helvetica" size="12.0000">
+<char bbox="700 72 700 119" c="R"/>
+<char bbox="700 72 700 119" c="o"/>
+<char bbox="700 72 700 119" c="t"/>
+<char bbox="700 72 700 119" c="P"/>
+<char bbox="700 72 700 119" c="a"/>
+<char bbox="700 72 700 119" c="g"/>
+<char bbox="700 72 700 119" c="e"/>
+</span>
+</page>

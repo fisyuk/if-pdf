@@ -1,13 +1,13 @@
-//! A5 S1-19 (часть 2: типы 2 и 3): пределы и бомбы шейдингов. `#[ignore]`, release, по
-//! одному:
+//! A5 S1-19 (part 2: types 2 and 3): limits and bombs of shadings. `#[ignore]`, release, one at a
+//! time:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test shading_bombs -- --ignored --test-threads=1
 //! ```
 //!
-//! Счётный распределитель и формула пика — как `tests/bombs.rs` (S1-14 A5): у `Ok` пик
-//! не больше K × (`Spent::memory` + `content.memory` + `content.decoded`) + C. Строки
-//! брифа A5 для сеток (типы 4–7) — часть 3, в конце файла.
+//! The counting allocator and the peak formula are as in `tests/bombs.rs` (S1-14 A5): with `Ok` the
+//! peak is not more than K × (`Spent::memory` + `content.memory` + `content.decoded`) + C. The rows
+//! of the A5 brief for meshes (types 4–7) are part 3, at the end of the file.
 #![allow(unsafe_code)]
 
 #[allow(dead_code)]
@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use common::*;
 use ifpdf_render::{Error, Options, Rendered, Spent, render_measured};
 
-/// Множитель и запас формулы пика (бриф A5; начальные, как у S1-12).
+/// The multiplier and the margin of the peak formula (brief A5; initial, as in S1-12).
 const K: u64 = 3;
 const C: u64 = 16 << 20;
 
@@ -39,10 +39,10 @@ fn grow(size: usize) {
     PEAK.fetch_max(now, Ordering::Relaxed);
 }
 
-// SAFETY: каждый вызов передаётся системному распределителю как есть; счётчики — атомарные.
+// SAFETY: each call is passed to the system allocator as is; the counters are atomic.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -51,7 +51,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc_zeroed(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -60,13 +60,13 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` выделен этим же распределителем с этим `layout`.
+        // SAFETY: `ptr` was allocated by this same allocator with this `layout`.
         unsafe { System.dealloc(ptr, layout) };
         CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        // SAFETY: `ptr` и `layout` — от этого распределителя; новый размер не 0.
+        // SAFETY: `ptr` and `layout` are from this allocator; the new size is not 0.
         let p = unsafe { System.realloc(ptr, layout, new_size) };
         if !p.is_null() {
             grow(new_size);
@@ -79,14 +79,14 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// Бомбы — по одной: счётчик пика общий.
+/// Bombs one at a time: the peak counter is shared.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 struct Run {
     result: Result<Rendered, Error>,
     spent: Spent,
     content: ifpdf_content::Spent,
-    /// Пик сверх памяти до рендера, байт.
+    /// The peak above the memory before the render, bytes.
     peak: u64,
 }
 
@@ -108,7 +108,7 @@ fn run_doc(doc: &ifpdf_model::Document, options: &Options) -> Run {
     }
 }
 
-/// Пик в формуле: с плоскостями — у `Ok`, без них — у отказа до выделения.
+/// The peak in the formula: with planes for `Ok`, without them for a refusal before allocation.
 fn check_peak(name: &str, run: &Run, planes: bool) {
     let content = run.content.memory as u64 + run.content.decoded as u64;
     let bound = if planes {
@@ -117,20 +117,20 @@ fn check_peak(name: &str, run: &Run, planes: bool) {
         K * content + C
     };
     eprintln!(
-        "{name}: пик {} МиБ, оценка рендера {} МиБ, интерпретатор {} МиБ, граница {} МиБ",
+        "{name}: peak {} MiB, render estimate {} MiB, interpreter {} MiB, bound {} MiB",
         run.peak >> 20,
         run.spent.memory >> 20,
         content >> 20,
         bound >> 20
     );
-    assert!(run.peak <= bound, "{name}: пик {} > {bound}", run.peak);
+    assert!(run.peak <= bound, "{name}: peak {} > {bound}", run.peak);
 }
 
 fn limit(run: &Run) -> (&'static str, u64, u64) {
     match &run.result {
         Err(Error::Limit { what, need, limit }) => (what, *need, *limit),
-        Err(e) => panic!("ждали render.limit, вышло {e}"),
-        Ok(_) => panic!("ждали render.limit, вышло Ok"),
+        Err(e) => panic!("expected render.limit, got {e}"),
+        Ok(_) => panic!("expected render.limit, got Ok"),
     }
 }
 
@@ -138,7 +138,7 @@ fn page(media: &str, content: &str, shading: &str, objects: Vec<Vec<u8>>) -> Vec
     cases::sh_page(media, content, shading, objects, "")
 }
 
-/// Функция типа 4 на 10^4 операторов, A0 при 300 dpi, `/SM 0` — `Limit` `function_ops`.
+/// A type 4 function of 10^4 operators, A0 at 300 dpi, `/SM 0`: `Limit` `function_ops`.
 #[test]
 #[ignore]
 fn calculator_function_hits_ops_limit() {
@@ -164,8 +164,8 @@ fn calculator_function_hits_ops_limit() {
     assert_eq!(limit(&r).0, "function_ops");
 }
 
-/// Ось 10^9 pt (§7.6) и радиусы 10^9 с центром вне страницы — без паники, `Ok` или
-/// `Limit`; у `Ok` пик в формуле.
+/// An axis of 10^9 pt (§7.6) and radii of 10^9 with the centre outside the page: no panic, `Ok` or
+/// `Limit`; with `Ok` the peak is in the formula.
 #[test]
 #[ignore]
 fn huge_axis_and_radii() {
@@ -207,16 +207,15 @@ fn huge_axis_and_radii() {
                 &Options::new(dpi),
             );
             match &r.result {
-                Ok(_) => check_peak(&format!("огромные {i} при {dpi}"), &r, true),
+                Ok(_) => check_peak(&format!("huge {i} at {dpi}"), &r, true),
                 Err(Error::Limit { .. }) => {}
-                Err(e) => panic!("огромные {i} при {dpi}: {e}"),
+                Err(e) => panic!("huge {i} at {dpi}: {e}"),
             }
         }
     }
 }
 
-/// `/Sh0 sh` × 10^6 на странице 100 × 100 pt — `Limit` `pixels`, `spent` одинаков в двух
-/// прогонах.
+/// `/Sh0 sh` × 10^6 on a page of 100 × 100 pt: `Limit` `pixels`, `spent` is the same in two runs.
 #[test]
 #[ignore]
 fn million_shadings_hit_pixel_limit() {
@@ -238,19 +237,19 @@ fn million_shadings_hit_pixel_limit() {
     check_peak("10^6 sh", &a, true);
 }
 
-/// 4·10⁵ мелких табличных функций (1 бит, 512 узлов, 64 байта данных; по шейдингу на
-/// функцию, `sh` каждого; ревью дельты части 2, п. 2). Два прогона: «пила» с изломом в
-/// каждом узле (разметка ~4 КиБ у функции, у всех вместе ~1,6 ГиБ) и монотонная ступень
-/// (разметка пустая), остальное то же. Общий на страницу предел перевода цвета держит
-/// разметку: пик первого прогона больше пика второго не больше чем на `cache` и запас `C`
-/// формулы пика; память перевода цвета (кеш и разметка) — не больше двух `cache`.
+/// 4·10⁵ small table functions (1 bit, 512 nodes, 64 bytes of data; a shading per function, `sh` of
+/// each; delta review of part 2, item 2). Two runs: a 'sawtooth' with a kink in every node (the
+/// markup is ~4 KiB per function, ~1.6 GiB over all) and a monotonic step (the markup is empty),
+/// the rest the same. The colour conversion limit shared per page holds the markup: the peak of the
+/// first run is larger than that of the second by at most `cache` and the margin `C` of the peak
+/// formula; the colour conversion memory (cache and markup) is at most two `cache`.
 #[test]
 #[ignore]
 fn many_small_marked_functions_bounded() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let count = 400_000usize;
     let mut o = Options::new(72);
-    // Предел перевода цвета — 16 МиБ: разметки хватает на ~4·10³ функций.
+    // The colour conversion limit is 16 MiB: the markup suffices for ~4·10³ functions.
     o.color.cache = 16 << 20;
     o.content.items = 32_000_000;
     let cache = o.color.cache as u64;
@@ -286,43 +285,43 @@ fn many_small_marked_functions_bounded() {
             ifpdf_model::Document::open(ifpdf_model::Bytes::from(pdf.bytes()), &limits).unwrap();
         let start = std::time::Instant::now();
         let r = run_doc(&doc, &o);
-        eprintln!("4·10⁵ функций: {:?}", start.elapsed());
+        eprintln!("4·10⁵ functions: {:?}", start.elapsed());
         assert!(r.result.is_ok(), "{:?}", r.result.as_ref().err());
         assert!(
             r.spent.color.memory <= 2 * cache,
-            "память перевода цвета {} > 2 × cache {cache}",
+            "colour conversion memory {} > 2 × cache {cache}",
             r.spent.color.memory
         );
-        check_peak("4·10⁵ функций", &r, true);
+        check_peak("4·10⁵ functions", &r, true);
         r
     };
     let saw = run_with(&[0x55; 64]);
     let step: Vec<u8> = (0..64).map(|k| if k < 32 { 0 } else { 0xff }).collect();
     let flat = run_with(&step);
     eprintln!(
-        "пик: «пила» {} МиБ, ступень {} МиБ",
+        "peak: 'sawtooth' {} MiB, step {} MiB",
         saw.peak >> 20,
         flat.peak >> 20
     );
     assert!(
         saw.peak <= flat.peak + cache + C,
-        "пик «пилы» {} > ступень {} + cache {cache} + {C}",
+        "peak of the 'sawtooth' {} > step {} + cache {cache} + {C}",
         saw.peak,
         flat.peak
     );
 }
 
-/// Табличная функция на 64 МиБ отсчётов и `/Sh0 sh` × 10^3 на 100 × 100 pt (ревью диффа
-/// части 2, п. 1; повторное ревью, п. 1): проверка монотонности на каждом уровне деления
-/// не обходит отсчёты куска — разметка считается один раз, при первом запросе, запрос —
-/// двоичным поиском (обход отсчётов — порядка 64·2^20 чтений на запрос каждого `sh`).
-/// Четыре вида: `/Order 1` с одним выходом и 9 выходов («решётка», DeviceN) — 8 бит,
-/// «пила» с периодом 2^20 узлов (немонотонна на кусках шире полупериода); `/Order 1` с
-/// 1 битом на отсчёт (2^29 узлов, «меандр» с тем же периодом; ревью дельты, п. 6);
-/// `/Order 3` («решётка») — 32 бита, строго растёт (обход не обрывается на «неизвестно»
-/// у выброса кубики).
-/// «Решётка» — в «черновике». Время каждого ограничено, `Ok` или `Limit`; у `Ok` пик в
-/// формуле.
+/// A table function on 64 MiB of samples and `/Sh0 sh` × 10^3 on 100 × 100 pt (diff review of part
+/// 2, item 1; repeated review, item 1): the monotonicity check at each division level does not walk
+/// the samples of a piece: the markup is computed once, at the first request, a request is a binary
+/// search (a walk of the samples would be about 64·2^20 reads per request of each `sh`). Four
+/// kinds: `/Order 1` with one output and 9 outputs ('grid', DeviceN) at 8 bits, a 'sawtooth' with a
+/// period of 2^20 nodes (non-monotonic on pieces wider than a half-period); `/Order 1` with 1 bit
+/// per sample (2^29 nodes, a 'square wave' with the same period; delta review, item 6); `/Order 3`
+/// ('grid') at 32 bits, strictly increasing (the walk does not stop at 'unknown' at a cubic
+/// overshoot).
+/// 'Grid' is in the 'draft'. The time of each is bounded, `Ok` or `Limit`; with `Ok` the peak is in
+/// the formula.
 #[test]
 #[ignore]
 fn huge_sampled_function_time_bounded() {
@@ -343,14 +342,14 @@ fn huge_sampled_function_time_bounded() {
         ("Order 1", 1, 8, "/DeviceGray"),
         ("1 бит", 1, 1, "/DeviceGray"),
         ("Order 3", 1, 32, "/DeviceGray"),
-        ("9 выходов", 9, 8, nine.as_str()),
+        ("9 outputs", 9, 8, nine.as_str()),
     ] {
         let size = (64usize << 20) * 8 / outputs / bits;
         let data: Vec<u8> = match bits {
             32 => (0..size as u32)
                 .flat_map(|k| (k * 255).to_be_bytes())
                 .collect(),
-            // Меандр: узлы k с (k / 2^19) нечётным — 1; байт — восемь узлов.
+            // A square wave: the nodes k with (k / 2^19) odd are 1; a byte is eight nodes.
             1 => (0..size / 8)
                 .map(|byte| if (byte * 8 / half) % 2 == 1 { 0xff } else { 0 })
                 .collect(),
@@ -365,7 +364,7 @@ fn huge_sampled_function_time_bounded() {
             &data,
         );
         drop(data);
-        // Запасная функция DeviceN: 9 входов → 4 выхода.
+        // The alternate function of DeviceN: 9 inputs → 4 outputs.
         let tint = stream(
             &format!(
                 "/FunctionType 4 /Domain [{}] /Range [0 1 0 1 0 1 0 1]",
@@ -385,27 +384,27 @@ fn huge_sampled_function_time_bounded() {
         let start = std::time::Instant::now();
         let r = run(&bytes, &o);
         let elapsed = start.elapsed();
-        eprintln!("64 МиБ отсчётов, {name} × 10^3 sh: {elapsed:?}");
+        eprintln!("64 MiB of samples, {name} × 10^3 sh: {elapsed:?}");
         match &r.result {
             Ok(_) => check_peak(name, &r, true),
             Err(Error::Limit { what, need, limit }) => {
-                eprintln!("{name}: предел {what}, нужно {need}, предел {limit}");
+                eprintln!("{name}: limit {what}, needed {need}, limit {limit}");
             }
             Err(e) => panic!("{name}: {e}"),
         }
         assert!(
             elapsed < std::time::Duration::from_secs(60),
-            "64 МиБ отсчётов, {name} × 10^3 sh: {elapsed:?}"
+            "64 MiB of samples, {name} × 10^3 sh: {elapsed:?}"
         );
     }
 }
 
-/// Табличная функция, 4 выхода, «пила» с изломом в каждом узле (ревью диффа части 2,
-/// повторное, п. 2): разметка для монотонности считается только по запросу шейдинга и
-/// не входит в оценку памяти функции. Тинт-функция Separation на странице без шейдинга —
-/// `Ok` при пределе `cache`, который вмещает данные, но не вместил бы разметку; та же
-/// функция у шейдинга DeviceCMYK — разметка не помещается в остаток общего предела
-/// страницы (ревью дельты, п. 2), монотонность «неизвестно», тоже `Ok`.
+/// A table function, 4 outputs, a 'sawtooth' with a kink in every node (diff review of part 2,
+/// repeated, item 2): the markup for monotonicity is computed only on a shading request and is not
+/// part of the function's memory estimate. The Separation tint transform on a page without shading
+/// gives `Ok` at the `cache` limit, which holds the data but would not hold the markup; the same
+/// function of a DeviceCMYK shading: the markup does not fit in the remainder of the shared page
+/// limit (delta review, item 2), monotonicity is 'unknown', also `Ok`.
 #[test]
 fn sampled_marks_lazy() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -419,30 +418,34 @@ fn sampled_marks_lazy() {
         ),
         &data,
     );
-    // Данные — 256 КиБ; изломы — 4·(2^16 − 2) пар по 8 байт, 2 МиБ.
+    // The data is 256 KiB; the kinks are 4·(2^16 − 2) pairs of 8 bytes, 2 MiB.
     let mut o = Options::new(72);
     o.color.cache = 1 << 20;
     let mut pdf = Pdf::new("0 0 100 100", "/CS0 cs 0.5 scn 10 10 80 80 re f");
     pdf.resources = "/ColorSpace << /CS0 [/Separation /Spot /DeviceCMYK 5 0 R] >>".into();
     pdf.objects.push(function.clone());
     let fill = run(&pdf.bytes(), &o);
-    assert!(fill.result.is_ok(), "без шейдинга: {:?}", fill.result.err());
-    // Немонотонна везде — деление до пикселя: страница 4 × 4 pt.
+    assert!(
+        fill.result.is_ok(),
+        "without shading: {:?}",
+        fill.result.err()
+    );
+    // Non-monotonic everywhere: division down to the pixel: a page of 4 × 4 pt.
     let shading = cases::t2("/DeviceCMYK", "0 0 4 0", "false false", "6 0 R", "");
     let bytes = page("0 0 4 4", "", &shading, vec![function]);
     let shaded = run(&bytes, &o);
     assert!(
         shaded.result.is_ok(),
-        "с шейдингом: {:?}",
+        "with shading: {:?}",
         shaded.result.err()
     );
 }
 
-/// Вложенность рекурсий шейдинга — один предел на все (ревью диффа части 2, п. 14), в
-/// потоке со стеком 2 МБ — без переполнения стека, `Ok` или `Limit`: (1) запасной путь
-/// §7.6 с осью ~10^27 пикселей (CTM 10^18, `Coords` ±10^9); (2) самый глубокий из
-/// найденных входов — касание изнутри на A0, функция типа 4 (деление до пикселя), `/SM
-/// 0`, 150 dpi: вложенность 24 из [`ifpdf_render::SHADE_DEPTH`] (`measurements.md` §17).
+/// The nesting of shading recursions has one limit for all (diff review of part 2, item 14); in a
+/// thread with a 2 MB stack, without a stack overflow, `Ok` or `Limit`: (1) the fallback path of
+/// §7.6 with an axis of ~10^27 pixels (CTM 10^18, `Coords` ±10^9); (2) the deepest of the inputs
+/// found: internal tangency on A0, a type 4 function (division down to the pixel), `/SM 0`, 150
+/// dpi: nesting 24 of [`ifpdf_render::SHADE_DEPTH`] (`measurements.md` §17).
 #[test]
 #[ignore]
 fn deep_nesting_in_2mb_stack() {
@@ -479,7 +482,7 @@ fn deep_nesting_in_2mb_stack() {
     for (name, bytes, dpi) in [
         ("§7.6, 72 dpi", far.clone(), 72),
         ("§7.6, 600 dpi", far, 600),
-        ("касание на A0, 150 dpi", tangent, 150),
+        ("tangent on A0, 150 dpi", tangent, 150),
     ] {
         let outcome = std::thread::Builder::new()
             .stack_size(2 << 20)
@@ -490,8 +493,8 @@ fn deep_nesting_in_2mb_stack() {
             })
             .unwrap()
             .join()
-            .expect("поток со стеком 2 МБ");
-        eprintln!("вложенность, {name}: {outcome}");
+            .expect("thread with a 2 MB stack");
+        eprintln!("nesting, {name}: {outcome}");
         assert!(
             outcome == "Ok" || outcome.starts_with("Limit"),
             "{name}: {outcome}"
@@ -499,9 +502,9 @@ fn deep_nesting_in_2mb_stack() {
     }
 }
 
-// ---------- часть 3: сетки 4–7 (бриф A5) ----------
+// ---------- part 3: meshes 4–7 (brief A5) ----------
 
-/// Данные и словарь (без `/Length`) потока, собранного [`meshes::Mesh::stream`].
+/// The data and the dictionary (without `/Length`) of a stream built by [`meshes::Mesh::stream`].
 fn split_stream(obj: &[u8]) -> (String, Vec<u8>) {
     let find = |needle: &[u8]| obj.windows(needle.len()).position(|w| w == needle);
     let start = find(b"stream\n").unwrap() + 7;
@@ -513,7 +516,7 @@ fn split_stream(obj: &[u8]) -> (String, Vec<u8>) {
     )
 }
 
-/// Страница `media` с шейдингом-потоком `dict` + `data` (объект 5) и содержимым `content`.
+/// A page `media` with a shading stream `dict` + `data` (object 5) and the content `content`.
 fn mesh_page(media: &str, content: &str, dict: &str, data: &[u8]) -> Vec<u8> {
     let mut pdf = Pdf::new(media, content);
     pdf.resources = "/Shading << /Sh0 5 0 R >>".into();
@@ -521,7 +524,7 @@ fn mesh_page(media: &str, content: &str, dict: &str, data: &[u8]) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Патч типа 6 на прямоугольник с четырьмя цветами.
+/// A type 6 patch on a rectangle with four colours.
 fn rect_patch(x0: f64, y0: f64, x1: f64, y1: f64) -> meshes::Record {
     meshes::Record {
         flag: Some(0),
@@ -535,8 +538,9 @@ fn rect_patch(x0: f64, y0: f64, x1: f64, y1: f64) -> meshes::Record {
     }
 }
 
-/// Тип 6: 10^6 патчей на всю A4 при 600 dpi — `Limit` `pixels` или `shade_pieces`; пик в
-/// формуле. Предел `pixels` снижен до 2^33, чтобы прогон шёл секунды, а не минуты.
+/// Type 6: 10^6 patches over a whole A4 at 600 dpi: `Limit` `pixels` or `shade_pieces`; the peak is
+/// in the formula. The `pixels` limit is lowered to 2^33 so that the run takes seconds, not
+/// minutes.
 #[test]
 #[ignore]
 fn million_patches_hit_limit() {
@@ -554,11 +558,11 @@ fn million_patches_hit_limit() {
     let r = run(&bytes, &o);
     let (what, _, _) = limit(&r);
     assert!(what == "pixels" || what == "shade_pieces", "{what}");
-    check_peak("10^6 патчей", &r, true);
+    check_peak("10^6 patches", &r, true);
 }
 
-/// Тип 4: треугольник со сторонами больше 2^21 `fixed` при 600 dpi (§11.3) — `Ok` или
-/// `Limit` `shade_pieces`, без паники.
+/// Type 4: a triangle with sides larger than 2^21 `fixed` at 600 dpi (§11.3): `Ok` or `Limit`
+/// `shade_pieces`, no panic.
 #[test]
 #[ignore]
 fn huge_triangle() {
@@ -577,14 +581,15 @@ fn huge_triangle() {
     let bytes = mesh_page("0 0 595 842", "/Sh0 sh", &dict, &data);
     let r = run(&bytes, &Options::new(600));
     match &r.result {
-        Ok(_) => check_peak("треугольник 2^21", &r, true),
+        Ok(_) => check_peak("triangle 2^21", &r, true),
         Err(Error::Limit { what, .. }) => assert_eq!(*what, "shade_pieces"),
-        Err(e) => panic!("треугольник 2^21: {e}"),
+        Err(e) => panic!("triangle 2^21: {e}"),
     }
 }
 
-/// Тип 5: `VerticesPerRow` 2 147 483 647 при 1 КБ данных — ошибка до выделения (жалоба,
-/// как gs: данных меньше ряда, `measurements.md`, «Часть 3»); «черновик» — `Ok`, пусто.
+/// Type 5: `VerticesPerRow` 2 147 483 647 with 1 KB of data is an error before allocation (a
+/// complaint, as in gs: data shorter than a row, `measurements.md`, 'Part 3'); the 'draft' is `Ok`,
+/// empty.
 #[test]
 #[ignore]
 fn huge_row_fails_before_allocation() {
@@ -596,18 +601,18 @@ fn huge_row_fails_before_allocation() {
     let r = run(&bytes, &Options::new(72));
     match &r.result {
         Err(Error::NotReady(_)) => {}
-        other => panic!("ждали отказ, вышло {:?}", other.as_ref().err()),
+        other => panic!("expected a refusal, got {:?}", other.as_ref().err()),
     }
     check_peak("VerticesPerRow 2^31", &r, false);
     let mut draft = Options::new(72);
     draft.draft = true;
     let r = run(&bytes, &draft);
     assert!(r.result.is_ok(), "{:?}", r.result.err());
-    check_peak("VerticesPerRow 2^31, черновик", &r, true);
+    check_peak("VerticesPerRow 2^31, draft", &r, true);
 }
 
-/// Сетка — Flate-бомба на 10^9 байт: `Limit` `shade_bytes`, распаковано не больше
-/// предела + 1.
+/// The mesh is a Flate bomb of 10^9 bytes: `Limit` `shade_bytes`, decompressed at most the limit +
+/// 1.
 #[test]
 #[ignore]
 fn flate_mesh_bomb() {
@@ -627,8 +632,8 @@ fn flate_mesh_bomb() {
     check_peak("Flate-сетка", &r, true);
 }
 
-/// Паттерн-шейдинг типа 6 (сетка ~10 МБ) — заливка 10^5 путей: `Ok` или `Limit`
-/// (`shade_bytes` считает с повторами, Р13); кеш сеток страницы — в пределе памяти.
+/// A type 6 shading pattern (a mesh of ~10 MB) filling 10^5 paths: `Ok` or `Limit` (`shade_bytes`
+/// counts with repeats, R13); the page's mesh cache is within the memory limit.
 #[test]
 #[ignore]
 fn pattern_mesh_many_fills() {
@@ -654,16 +659,16 @@ fn pattern_mesh_many_fills() {
     drop(data);
     let r = run(&bytes, &Options::new(72));
     match &r.result {
-        Ok(_) => check_peak("паттерн-сетка × 10^5", &r, true),
+        Ok(_) => check_peak("mesh pattern × 10^5", &r, true),
         Err(Error::Limit { what, .. }) => {
-            eprintln!("паттерн-сетка × 10^5: Limit {what}");
-            check_peak("паттерн-сетка × 10^5", &r, false);
+            eprintln!("mesh pattern × 10^5: Limit {what}");
+            check_peak("mesh pattern × 10^5", &r, false);
         }
-        Err(e) => panic!("паттерн-сетка × 10^5: {e}"),
+        Err(e) => panic!("mesh pattern × 10^5: {e}"),
     }
 }
 
-/// 10^5 сложенных и вырожденных патчей типа 7 — без паники.
+/// 10^5 folded and degenerate patches of type 7: no panic.
 #[test]
 #[ignore]
 fn folded_tensor_patches() {
@@ -679,7 +684,7 @@ fn folded_tensor_patches() {
             .map(|_| (rng.unit() * 100.0, rng.unit() * 100.0))
             .collect();
         if i % 3 == 0 {
-            // Вырожденный: все точки в одной.
+            // Degenerate: all points in one.
             points = vec![(50.0, 50.0); 16];
         }
         records.push(meshes::Record {
@@ -695,18 +700,18 @@ fn folded_tensor_patches() {
     for dpi in [72, 300] {
         let r = run(&bytes, &Options::new(dpi));
         match &r.result {
-            Ok(_) => check_peak("10^5 сложенных патчей", &r, true),
+            Ok(_) => check_peak("10^5 folded patches", &r, true),
             Err(Error::Limit { .. }) => {}
-            Err(e) => panic!("10^5 сложенных патчей при {dpi}: {e}"),
+            Err(e) => panic!("10^5 folded patches at {dpi}: {e}"),
         }
     }
 }
 
-/// Тип 5 (ревью диффа части 3, п. 1): Flate-сетка из 16 МиБ нулей, вершина — один байт
-/// (`BitsPerCoordinate 1`, `BitsPerComponent 1`, `DeviceGray`), `VerticesPerRow` = N/2 —
-/// два ряда по 2^23 вершин. Ряды рисования — точка устройства (16 байт) и компонента
-/// (4 байта) на вершину, два ряда — в оценке памяти до чтения: `Ok` с пиком в формуле;
-/// предел `memory` ниже оценки — `Limit memory` до выделения рядов.
+/// Type 5 (diff review of part 3, item 1): a Flate mesh of 16 MiB of zeros, a vertex is one byte
+/// (`BitsPerCoordinate 1`, `BitsPerComponent 1`, `DeviceGray`), `VerticesPerRow` = N/2: two rows of
+/// 2^23 vertices. The drawing rows are a device point (16 bytes) and a component (4 bytes) per
+/// vertex, two rows are in the memory estimate before reading: `Ok` with the peak in the formula; a
+/// `memory` limit below the estimate gives `Limit memory` before the rows are allocated.
 #[test]
 #[ignore]
 fn lattice_long_rows_counted() {
@@ -723,10 +728,10 @@ fn lattice_long_rows_counted() {
     assert!(r.result.is_ok(), "{:?}", r.result.as_ref().err());
     assert!(
         r.spent.memory >= rows,
-        "оценка {} < рядов {rows}",
+        "estimate {} < rows {rows}",
         r.spent.memory
     );
-    check_peak("решётка 2 × 2^23", &r, true);
+    check_peak("lattice 2 × 2^23", &r, true);
     let mut o = Options::new(72);
     o.limits.memory = rows;
     let r = run(&bytes, &o);
@@ -734,16 +739,19 @@ fn lattice_long_rows_counted() {
     assert_eq!(what, "memory");
     assert!(need > rows, "{need}");
     eprintln!(
-        "решётка 2 × 2^23, предел memory {} МиБ: Limit memory, пик {} МиБ",
+        "lattice 2 × 2^23, memory limit {} MiB: Limit memory, peak {} MiB",
         rows >> 20,
         r.peak >> 20
     );
-    assert!(r.peak < rows, "ряды выделены до отказа: пик {}", r.peak);
+    assert!(
+        r.peak < rows,
+        "rows allocated before the refusal: peak {}",
+        r.peak
+    );
 }
 
-/// Поток zlib из `n` нулей (как `tests/image_bombs.rs`): фиксированный Хаффман, литерал
-/// 0 и копии 258 байт на расстоянии 1 (RFC 1951, §3.2.6); adler32 нулей —
-/// (n mod 65521) << 16 | 1.
+/// A zlib stream of `n` zeros (as `tests/image_bombs.rs`): fixed Huffman, literal 0 and copies of
+/// 258 bytes at distance 1 (RFC 1951, §3.2.6); the adler32 of the zeros is (n mod 65521) << 16 | 1.
 fn zeros_zlib(n: u64) -> Vec<u8> {
     struct Bits(Vec<u8>, u64, u32);
     impl Bits {
@@ -787,12 +795,12 @@ fn zeros_zlib(n: u64) -> Vec<u8> {
     out
 }
 
-// ---- A5 S1-28: решётка (Ф1, Ц9, Ф3) ----
+// ---- A5 S1-28: grid (F1, Ts9, F3) ----
 
-/// RSS-заменитель: пик счётного распределителя меньше 1 ГиБ (бриф S1-28 A5).
+/// An RSS substitute: the peak of the counting allocator is below 1 GiB (brief S1-28 A5).
 const GIB: u64 = 1 << 30;
 
-/// Табличная функция из `n` нулевых байт отсчётов в FlateDecode (`zeros_zlib`).
+/// A table function of `n` zero bytes of samples in FlateDecode (`zeros_zlib`).
 fn zero_table(domain: &str, range: &str, size: &str, bits: u32, extra: &str, n: u64) -> Vec<u8> {
     stream(
         &format!(
@@ -803,7 +811,7 @@ fn zero_table(domain: &str, range: &str, size: &str, bits: u32, extra: &str, n: 
     )
 }
 
-/// DeviceN на `n` красок `/Bn…` с запасным DeviceCMYK (объект 7: `n − 4` раз `pop`).
+/// DeviceN with `n` colourants `/Bn…` with an alternate DeviceCMYK (object 7: `n − 4` times `pop`).
 fn devicen(n: usize) -> (String, Vec<u8>) {
     let names: Vec<String> = (0..n).map(|j| format!("/Bn{j}")).collect();
     let tint = stream(
@@ -819,7 +827,7 @@ fn devicen(n: usize) -> (String, Vec<u8>) {
     )
 }
 
-/// Страница A4 с шейдингом `shading` при `/SM 0`.
+/// An A4 page with the shading `shading` at `/SM 0`.
 fn a4(shading: &str, objects: Vec<Vec<u8>>) -> Vec<u8> {
     cases::sh_page(
         "0 0 595 842",
@@ -837,21 +845,21 @@ fn type1(space: &str) -> String {
     )
 }
 
-/// `Limit` `function_ops` или `Ok` (пик в формуле); пик < 1 ГиБ.
+/// `Limit` `function_ops` or `Ok` (the peak is in the formula); the peak < 1 GiB.
 fn ops_or_ok(name: &str, r: &Run) {
     match &r.result {
         Ok(_) => check_peak(name, r, true),
         Err(Error::Limit { what, need, limit }) => {
             assert_eq!(*what, "function_ops", "{name}");
-            eprintln!("{name}: предел {what}, нужно {need}, предел {limit}");
+            eprintln!("{name}: limit {what}, needed {need}, limit {limit}");
         }
         Err(e) => panic!("{name}: {e}"),
     }
-    assert!(r.peak < GIB, "{name}: пик {}", r.peak);
+    assert!(r.peak < GIB, "{name}: peak {}", r.peak);
 }
 
-/// Ф1: тип 1, `Size [4096 4096]`, 8 бит; `Size [2 16777216]`, 1 бит (2²⁴ рядов); `Size
-/// [256 256]`, n = 64, 1 бит (перебор выходов). A4 при 300 dpi, `/SM 0`.
+/// F1: type 1, `Size [4096 4096]`, 8 bits; `Size [2 16777216]`, 1 bit (2²⁴ rows); `Size [256 256]`,
+/// n = 64, 1 bit (enumeration of outputs). A4 at 300 dpi, `/SM 0`.
 #[test]
 #[ignore]
 fn f1_lattice_bombs() {
@@ -859,23 +867,24 @@ fn f1_lattice_bombs() {
     let o = Options::new(300);
     let gray = zero_table("0 1 0 1", "0 1", "4096 4096", 8, "", 4096 * 4096);
     let r = run(&a4(&type1("/DeviceGray"), vec![gray]), &o);
-    ops_or_ok("Ф1 4096 × 4096", &r);
+    ops_or_ok("F1 4096 × 4096", &r);
     let rows = zero_table("0 1 0 1", "0 1", "2 16777216", 1, "", 2 * (1 << 24) / 8);
     let r = run(&a4(&type1("/DeviceGray"), vec![rows]), &o);
-    ops_or_ok("Ф1 2 × 2²⁴", &r);
+    ops_or_ok("F1 2 × 2²⁴", &r);
     let (space, tint) = devicen(64);
     let range = vec!["0 1"; 64].join(" ");
     let outputs = zero_table("0 1 0 1", &range, "256 256", 1, "", 256 * 256 * 64 / 8);
     let r = run(&a4(&type1(&space), vec![outputs, tint]), &o);
     match &r.result {
-        // DeviceN шире 32 красок (ISO 32000-1 прил. C) — свой отказ до функции.
-        Err(Error::NotReady(m)) => eprintln!("Ф1 n = 64: {m:?}"),
-        _ => ops_or_ok("Ф1 n = 64", &r),
+        // DeviceN wider than 32 colourants (ISO 32000-1 Annex C): an own refusal before the
+        // function.
+        Err(Error::NotReady(m)) => eprintln!("F1 n = 64: {m:?}"),
+        _ => ops_or_ok("F1 n = 64", &r),
     }
     assert!(r.peak < GIB);
 }
 
-/// Ц9: тип 2, `Size [1048576]`, n = 32, 1 бит; A4 при 300 dpi, `/SM 0`.
+/// Ts9: type 2, `Size [1048576]`, n = 32, 1 bit; A4 at 300 dpi, `/SM 0`.
 #[test]
 #[ignore]
 fn c9_lattice_bomb() {
@@ -885,12 +894,12 @@ fn c9_lattice_bomb() {
     let f = zero_table("0 1", &range, "1048576", 1, "", (1 << 20) * 32 / 8);
     let shading = cases::t2(&space, "0 0 595 0", "true true", "6 0 R", "");
     let r = run(&a4(&shading, vec![f, tint]), &Options::new(300));
-    ops_or_ok("Ц9 2²⁰ × 32", &r);
+    ops_or_ok("Ts9 2²⁰ × 32", &r);
 }
 
-/// Ф3: `Size [4096 4096]`, n = 32, 1 бит, `Order 3` (кеш gs ≈ 38,6 ГБ — gs не
-/// запускать): обычный режим — `NotReady` без вычисления функции; «черновик» — `Limit`
-/// `function_ops` или `Ok`; пик < 1 ГиБ.
+/// F3: `Size [4096 4096]`, n = 32, 1 bit, `Order 3` (the gs cache ≈ 38.6 GB: do not run gs): the
+/// normal mode is `NotReady` without evaluating the function; the 'draft' is `Limit` `function_ops`
+/// or `Ok`; the peak < 1 GiB.
 #[test]
 #[ignore]
 fn f3_lattice_bomb() {
@@ -911,39 +920,40 @@ fn f3_lattice_bomb() {
     match &r.result {
         Err(Error::NotReady(m)) => assert!(
             m.iter()
-                // Вид — первый по порядку предиката: n > 8 — «Ц9-3», иначе «Ф3».
+                // The kind is the first by predicate order: n > 8 gives 'Ts9-3', otherwise 'F3'.
                 .any(|m| m.task == "R9 approximate"
                     && m.kinds.iter().any(|k| k == "F3" || k == "Ts9-3")),
             "{m:?}"
         ),
         other => panic!(
-            "ждали NotReady «R9 приближённо», вышло {:?}",
+            "expected NotReady 'R9 approximate', got {:?}",
             other.as_ref().map(|_| ())
         ),
     }
-    // Функция шейдинга не вычислялась: работа функций та же, что у страницы с крошечной
-    // таблицей того же вида (считается только запасная функция DeviceN — маска пластин).
+    // The function of the shading was not evaluated: the work of the functions is the same as for a
+    // page with a tiny table of the same kind (only the alternate DeviceN function is evaluated,
+    // the plate mask).
     let (space_small, tint_small) = devicen(32);
     let tiny = zero_table("0 1 0 1", &range, "4 4", 1, " /Order 3", 4 * 4 * 32 / 8);
     let small = run(&a4(&type1(&space_small), vec![tiny, tint_small]), &o);
     assert!(matches!(small.result, Err(Error::NotReady(_))));
     assert_eq!(
         r.spent.color.function_ops, small.spent.color.function_ops,
-        "обычный режим вычислял функцию шейдинга"
+        "the normal mode evaluated the shading function"
     );
-    assert!(r.peak < GIB, "пик {}", r.peak);
+    assert!(r.peak < GIB, "peak {}", r.peak);
     o.draft = true;
     let r = run(&bytes, &o);
-    ops_or_ok("Ф3 черновик", &r);
+    ops_or_ok("F3 draft", &r);
 }
 
-/// Ревью диффа S1-28, п. 5: Ф3 с `Decode` шире `Range` — `Order 3`, `Size [4096 4096]`,
-/// n = 32, 1 бит, `Decode [0 2 …]`, `Range [0 1 …]`, нули (все узлы внутри — проверка
-/// `ORDER3_DECODE` перебирает все 2²⁴·32 отсчёта). Обычный режим — `NotReady` без
-/// вычисления функции и без проверки (работа функций — как у страницы с той же таблицей
-/// при `Decode` = `Range`). «Черновик» на малой странице: работа проверки — в
-/// `function_ops` до перебора, ровно 2²⁴ узлов × 32 выхода × 1 чтение больше, чем у той же
-/// таблицы при `Decode` = `Range` (вычисления те же: узлы — нули).
+/// Diff review of S1-28, item 5: F3 with `Decode` wider than `Range`: `Order 3`, `Size [4096
+/// 4096]`, n = 32, 1 bit, `Decode [0 2 …]`, `Range [0 1 …]`, zeros (all nodes inside: the
+/// `ORDER3_DECODE` check enumerates all 2²⁴·32 samples). The normal mode is `NotReady` without
+/// evaluating the function and without the check (the work of the functions is as for a page with
+/// the same table at `Decode` = `Range`). The 'draft' on a small page: the work of the check is in
+/// `function_ops` before the enumeration, exactly 2²⁴ nodes × 32 outputs × 1 read more than for the
+/// same table at `Decode` = `Range` (the evaluations are the same: the nodes are zeros).
 #[test]
 #[ignore]
 fn f3_decode_scan_bomb() {
@@ -972,13 +982,13 @@ fn f3_decode_scan_bomb() {
             "{:?}",
             r.result.as_ref().err()
         );
-        assert!(r.peak < GIB, "пик {}", r.peak);
+        assert!(r.peak < GIB, "peak {}", r.peak);
     }
     assert_eq!(
         a.spent.color.function_ops, b.spent.color.function_ops,
-        "обычный режим проверял узлы"
+        "the normal mode checked the nodes"
     );
-    // «Черновик»: страница 20 × 20 pt при 72 dpi — вычислений мало, итог `Ok`.
+    // The 'draft': a page of 20 × 20 pt at 72 dpi: few evaluations, the result is `Ok`.
     o = Options::new(72);
     o.draft = true;
     let shading = |space: &str| {
@@ -1006,23 +1016,24 @@ fn f3_decode_scan_bomb() {
         b.result.as_ref().err()
     );
     eprintln!(
-        "Ф3 Decode шире, «черновик»: function_ops {} против {}",
+        "F3 Decode is wider, 'draft': function_ops {} against {}",
         a.spent.color.function_ops, b.spent.color.function_ops
     );
     assert_eq!(
         a.spent.color.function_ops - b.spent.color.function_ops,
         (1u64 << 24) * 32,
-        "работа проверки узлов не в function_ops"
+        "the work of the node check is not in function_ops"
     );
 }
 
-/// Находка ревью безопасности S1-28 (Р7): в работе вопроса Ф1 — 4 узла ячейки и чтения
-/// отсчёта. Ф1 `Size [4096 8192]`, 12 бит (12 чтений на отсчёт — больше всех ширин), n = 1,
-/// нули (монотонна — перебор без раннего выхода), пределы по умолчанию. Страница 2 × 2 pt
-/// при 72 dpi: сторона не делится (§6.4: 2 px — одна часть), и первый вопрос — по всей
-/// области: по x — ряды (8191) × ячейки (4095) × 2 направляющие, по y — то же; × 4 узла ×
-/// 12 чтений ≈ 6,4·10⁹ > `function_ops` 2³² — `Limit` до перебора, `need` — потраченное до
-/// вопроса + его работа. Счёт без множителя (≈ 1,3·10⁸) предел пропускал, и перебор шёл.
+/// A finding of the security review of S1-28 (R7): in the work of an F1 query there are 4 cell
+/// nodes and the sample reads. F1 `Size [4096 8192]`, 12 bits (12 reads per sample, more than any
+/// width), n = 1, zeros (monotonic: an enumeration without an early exit), default limits. A page
+/// of 2 × 2 pt at 72 dpi: the side is not divided (§6.4: 2 px is one part), and the first query is
+/// over the whole domain: along x, rows (8191) × cells (4095) × 2 guides, along y the same; × 4
+/// nodes × 12 reads ≈ 6.4·10⁹ > `function_ops` 2³²: `Limit` before the enumeration, `need` is what
+/// was spent before the query + its work. The count without the multiplier (≈ 1.3·10⁸) passed the
+/// limit, and the enumeration ran.
 #[test]
 #[ignore]
 fn f1_reads_bomb() {
@@ -1044,28 +1055,31 @@ fn f1_reads_bomb() {
     let (what, need, cap) = limit(&r);
     assert_eq!(what, "function_ops");
     let spent = r.spent.color.function_ops;
-    // Ряды × ячейки × направляющие по обоим входам.
+    // Rows × cells × guides over both inputs.
     let rows = 2 * (w - 1) * (h - 1) * 2;
     let work = rows * 4 * 12;
-    assert_eq!(need - spent, work, "работа вопроса не по формуле");
+    assert_eq!(
+        need - spent,
+        work,
+        "the work of the query is not by the formula"
+    );
     assert!(
         spent + rows <= cap,
-        "счёт без множителя тоже вышел за предел: {} > {cap}",
+        "the count without the multiplier also went over the limit: {} > {cap}",
         spent + rows
     );
-    assert!(r.peak < GIB, "пик {}", r.peak);
+    assert!(r.peak < GIB, "peak {}", r.peak);
     eprintln!(
-        "Ф1 12 бит 4096 × 8192: предел function_ops, нужно {need} (до вопроса {spent}), \
-         предел {cap}; без множителя {}; {:.2} с, пик {} МиБ",
+        "F1 12 bits 4096 × 8192: limit function_ops, needed {need} (before the query {spent}), limit {cap}; without the multiplier {}; {:.2} s, peak {} MiB",
         spent + rows,
         took.as_secs_f64(),
         r.peak >> 20
     );
 }
 
-/// `/Sh0 sh` × 10 000 с функцией Ф1 `Size [64 64]` на странице 100 × 100 pt: итог (`Ok`
-/// или предел страницы) и `spent` в двух прогонах одинаковы, пик при 10 000 `sh` — не
-/// больше, чем при 100 (+1 МиБ).
+/// `/Sh0 sh` × 10 000 with an F1 function `Size [64 64]` on a page of 100 × 100 pt: the result
+/// (`Ok` or the page limit) and `spent` are the same in two runs, the peak at 10 000 `sh` is not
+/// more than at 100 (+1 MiB).
 #[test]
 #[ignore]
 fn many_f1_shadings_bounded() {
@@ -1090,12 +1104,12 @@ fn many_f1_shadings_bounded() {
     let first = run(&page_of(10_000), &o);
     let second = run(&page_of(10_000), &o);
     assert!(small.result.is_ok(), "{:?}", small.result.as_ref().err());
-    // 10 000 `sh`: `Ok` или предел страницы — одинаково в двух прогонах.
+    // 10 000 `sh`: `Ok` or the page limit, the same in two runs.
     for r in [&first, &second] {
         match &r.result {
             Ok(_) => {}
             Err(Error::Limit { what, need, limit }) => {
-                eprintln!("10 000 sh: предел {what}, нужно {need}, предел {limit}")
+                eprintln!("10 000 sh: limit {what}, needed {need}, limit {limit}")
             }
             Err(e) => panic!("10 000 sh: {e}"),
         }
@@ -1104,7 +1118,7 @@ fn many_f1_shadings_bounded() {
     assert_eq!(text(&first), text(&second));
     assert_eq!(first.spent, second.spent);
     eprintln!(
-        "10 000 sh: пик {} КиБ, 100 sh: {} КиБ",
+        "10 000 sh: peak {} KiB, 100 sh: {} KiB",
         first.peak >> 10,
         small.peak >> 10
     );

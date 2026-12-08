@@ -1,6 +1,6 @@
-//! A4 брифа S1-9: эталон `data` синтетического файла побайтно, два прогона равны; схема
-//! `Data` по правилам `check_schema` `pdfe-ops`; пара `(SCHEMA, sha256 схемы без
-//! "description")`. Пересобрать эталон: `PDFE_INFO_BLESS=1`.
+//! A4 of brief S1-9: the golden `data` of the synthetic file byte for byte, two runs are equal; the
+//! `Data` schema by the rules of `check_schema` of `pdfe-ops`; the pair `(SCHEMA, sha256 of the
+//! schema without "description")`. Rebuild the golden: `PDFE_INFO_BLESS=1`.
 mod common;
 
 use common::schema::{rules, schema, validate};
@@ -20,28 +20,28 @@ fn pretty(bytes: &[u8]) -> String {
 fn golden_data() {
     let bytes = rich();
     let first = pretty(&bytes);
-    assert_eq!(first, pretty(&bytes), "два прогона равны");
+    assert_eq!(first, pretty(&bytes), "two runs are equal");
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/rich.json");
     if std::env::var_os("PDFE_INFO_BLESS").is_some() {
-        std::fs::write(path, &first).expect("эталон пишется");
+        std::fs::write(path, &first).expect("the golden is written");
     }
-    let golden = std::fs::read_to_string(path).expect("эталон есть");
-    assert_eq!(first, golden, "эталон {path}");
+    let golden = std::fs::read_to_string(path).expect("the golden exists");
+    assert_eq!(first, golden, "golden {path}");
 }
 
 #[test]
 fn schema_follows_ops_rules() {
-    rules(schema()).expect("правила check_schema");
+    rules(schema()).expect("the rules of check_schema");
 }
 
 #[test]
 fn validator_rejects() {
     let data = serde_json::to_value(data(&rich())).expect("JSON");
-    validate(schema(), &data, "data").expect("эталон проходит");
+    validate(schema(), &data, "data").expect("the golden passes");
     let mut extra = data.clone();
     extra
         .as_object_mut()
-        .expect("объект")
+        .expect("object")
         .insert("lost".into(), Value::Bool(true));
     assert!(validate(schema(), &extra, "data").is_err());
     let mut wrong = data.clone();
@@ -65,7 +65,7 @@ fn strip(value: &mut Value) {
     }
 }
 
-/// Схема растёт при любой правке: новая — новый `SCHEMA` и новая пара здесь.
+/// The schema grows with any edit: a new one — a new `SCHEMA` and a new pair here.
 #[test]
 fn schema_number_and_hash() {
     let mut value = schema().clone();

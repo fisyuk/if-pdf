@@ -1,7 +1,6 @@
-//! Вызовы прослойки `csrc/shim.c`. Единственное место с `unsafe` и с выбором по
-//! цели в Rust: проверка процессора перед любым вызовом C (бриф S1-17, Р15) —
-//! сборка для x86_64 кладёт VEX-код (`-mfma`, у MSVC `/arch:AVX2`) и в разбор
-//! заголовка.
+//! Calls of the `csrc/shim.c` shim. The only place with `unsafe` and with a choice by target in
+//! Rust: a CPU check before any C call (brief S1-17, R15): the x86_64 build puts VEX code (`-mfma`,
+//! for MSVC `/arch:AVX2`) in the header parse too.
 
 use std::ffi::{c_char, c_int, c_void};
 
@@ -125,8 +124,8 @@ unsafe extern "C" {
     fn pdfe_jpx_alloc_used() -> u64;
 }
 
-/// Есть ли у процессора то, что кладёт в код сборка `build.rs` (бриф, Р15):
-/// на x86_64 — FMA3 и AVX, у MSVC с `/arch:AVX2` — ещё AVX2.
+/// Whether the CPU has what the `build.rs` build puts into the code (brief, R15): on x86_64 FMA3
+/// and AVX, for MSVC with `/arch:AVX2` also AVX2.
 pub(crate) fn cpu_check() -> Result<(), Error> {
     #[cfg(target_arch = "x86_64")]
     {
@@ -148,7 +147,7 @@ pub(crate) fn cpu_check() -> Result<(), Error> {
     Ok(())
 }
 
-/// Заголовок: сведения и компоненты (не больше `cap`; `info.numcomps` — все).
+/// The header: the information and the components (at most `cap`; `info.numcomps` is all).
 pub(crate) fn read_header(
     data: &[u8],
     is_jp2: bool,
@@ -158,8 +157,8 @@ pub(crate) fn read_header(
     let mut report = Report::new();
     let mut info = Info::default();
     let mut comps = vec![Comp::default(); cap];
-    // SAFETY: `data` живёт весь вызов; `info`, `comps` (ёмкость `cap`) и
-    // `report` — свои буферы; прослойка пишет не дальше `cap`.
+    // SAFETY: `data` lives for the whole call; `info`, `comps` (capacity `cap`) and `report` are
+    // its own buffers; the shim writes no further than `cap`.
     let rc = unsafe {
         pdfe_jpx_read_header(
             data.as_ptr(),
@@ -179,11 +178,11 @@ pub(crate) fn read_header(
     Ok((info, comps, report))
 }
 
-/// Итог разжатия: сведения, компоненты, отсчёты по плоскостям, отчёт.
+/// The decompression result: the information, the components, the samples by planes, the report.
 pub(crate) type Planes = (Info, Vec<Comp>, Vec<Vec<i32>>, Box<Report>);
 
-/// Разжатие и копия компонент: `budget` — память OpenJPEG; `limit` вызывается со
-/// сведениями после разжатия и до копии (проверка выхода).
+/// Decompression and the component copy: `budget` is the OpenJPEG memory; `limit` is called with
+/// the information after decompression and before the copy (the output check).
 pub(crate) fn decode(
     data: &[u8],
     is_jp2: bool,
@@ -196,7 +195,7 @@ pub(crate) fn decode(
     let mut report = Report::new();
     let mut info = Info::default();
     let mut comps = vec![Comp::default(); cap];
-    // SAFETY: как в `read_header`; итог — изображение OpenJPEG или NULL.
+    // SAFETY: as in `read_header`; the result is an OpenJPEG image or NULL.
     let handle = unsafe {
         pdfe_jpx_decode(
             data.as_ptr(),
@@ -237,7 +236,7 @@ pub(crate) fn decode(
                 ))
             })?;
         let mut plane = vec![0i32; len];
-        // SAFETY: `plane` — `len` отсчётов; прослойка проверяет w·h == len.
+        // SAFETY: `plane` is `len` samples; the shim checks w·h == len.
         let rc = unsafe { pdfe_jpx_copy(release.0, index as u32, plane.as_mut_ptr(), len) };
         if rc != 0 {
             return Err(Err(Error::new(
@@ -255,20 +254,20 @@ struct Release(*mut c_void);
 
 impl Drop for Release {
     fn drop(&mut self) {
-        // SAFETY: указатель — итог `pdfe_jpx_decode`, освобождается один раз.
+        // SAFETY: the pointer is the result of `pdfe_jpx_decode`, freed once.
         unsafe { pdfe_jpx_release(self.0) }
     }
 }
 
-/// Распределитель: начать сеанс с бюджетом и прочитать счётчик (тесты A7).
+/// The allocator: begin a session with a budget and read the counter (tests A7).
 #[cfg(test)]
 pub(crate) fn alloc_session(budget: u64) {
-    // SAFETY: только поток-локальные счётчики прослойки.
+    // SAFETY: only the shim's thread-local counters.
     unsafe { pdfe_jpx_alloc_begin(budget) }
 }
 
 #[cfg(test)]
 pub(crate) fn alloc_used() -> u64 {
-    // SAFETY: только поток-локальные счётчики прослойки.
+    // SAFETY: only the shim's thread-local counters.
     unsafe { pdfe_jpx_alloc_used() }
 }

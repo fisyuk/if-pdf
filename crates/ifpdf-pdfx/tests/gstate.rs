@@ -1,5 +1,6 @@
-//! ExtGState, полутоны и намерения П3б (бриф S1-53 П3б, проверки 1–5): 15930-7 §6.13, 6.20,
-//! 6.23 на обходе П3а. Пары — Принцип (а): правила `error` мутации минус правила базы = E_r.
+//! ExtGState, halftones and intents of P3b (brief S1-53 P3b, checks 1–5): 15930-7 §6.13, 6.20, 6.23
+//! on the walk of P3a. Pairs — Principle (a): rules with an `error` in the mutation minus those of
+//! the base = E_r.
 use std::collections::BTreeSet;
 
 use ifpdf_conform::{Cause, Level, Limits, Report, Status, Verdict};
@@ -18,7 +19,7 @@ const INTENT: &str = "pdfx.intent";
 const ACTIONS: &str = "pdfx.actions";
 const PRESENTATIONS: &str = "pdfx.presentations";
 const XFA: &str = "pdfx.xfa";
-/// Правила П3б на обходе (без `xfa`: он обход не строит).
+/// Rules of P3b on the walk (without `xfa`: it builds no walk).
 const WALKED: [&str; 6] = [TRANSFER, HALFTONE, BLEND, INTENT, ACTIONS, PRESENTATIONS];
 
 fn errors(report: &Report) -> BTreeSet<&'static str> {
@@ -30,7 +31,7 @@ fn errors(report: &Report) -> BTreeSet<&'static str> {
         .collect()
 }
 
-/// Пара: E_r = правила `error` мутации минус правила базы.
+/// Pair: E_r = rules with an `error` in the mutation minus the rules of the base.
 #[track_caller]
 fn pair(
     base: &Base,
@@ -69,20 +70,21 @@ fn objects(report: &Report, rule: &str) -> Vec<u32> {
         .collect()
 }
 
-/// Полутон типа 5 в `/HT` ExtGState 10: `/Default` — тип 1, `components` — остальные ключи.
+/// A type 5 halftone in `/HT` of ExtGState 10: `/Default` is type 1, `components` are the other
+/// keys.
 fn five(default: &str, components: &str) -> String {
     format!("/HT << /HalftoneType 5 /Default << {TONE}{default} >> {components} >>")
 }
 
 const TF: &str = " /TransferFunction /Identity";
 
-/// Мутация базы с параметром (полутон `/HalftoneName`).
+/// A mutation of the base with a parameter (halftone `/HalftoneName`).
 type Mutation = fn(&mut Base, &str);
 
 #[test]
 fn bases() {
-    // 1. Без находок П3б; «не реализовано» — ровно правила со статусом `NotImplemented`; у
-    // `intent` — «посадка П4».
+    // 1. No findings of P3b; 'not implemented' is exactly the rules with status `NotImplemented`;
+    //    `intent` has 'landing P4'.
     for (base, part) in [
         (Base::x4(), &X4),
         (Base::x4p(), &X4p),
@@ -117,7 +119,7 @@ fn bases() {
             .iter()
             .filter(|u| WALKED.contains(&u.rule) || u.rule == XFA)
             .collect();
-        // The `ri` and inline image `unchecked` ("посадка П4") is gone since П4.
+        // The `ri` and inline image `unchecked` ("landing P4") is gone since P4.
         assert!(p3b_unchecked.is_empty(), "{p3b_unchecked:#?}");
     }
 }
@@ -125,7 +127,7 @@ fn bases() {
 #[test]
 fn transfer() {
     let b = gs();
-    // 2. Откат 1 (`/TR2 /Default`), откат 17 (ссылка на `null`).
+    // 2. Rollback 1 (`/TR2 /Default`), rollback 17 (a reference to `null`).
     pair(&b, &X4, &[TRANSFER], |m| gstate(m, "/TR /Identity"));
     pair(&b, &X4, &[TRANSFER], |m| gstate(m, "/HTP [0 0]"));
     pair(&b, &X4, &[TRANSFER], |m| gstate(m, "/TR2 /Identity"));
@@ -135,7 +137,8 @@ fn transfer() {
         gstate(m, "/HTP 13 0 R");
         m.extra.push("null".to_string());
     });
-    // Косвенный `/ExtGState` с прямым и косвенным ExtGState c `/TR` — две находки. Откат 7.
+    // An indirect `/ExtGState` with a direct and an indirect ExtGState with `/TR`: two findings.
+    // Rollback 7.
     let mut map = gs();
     swap(
         &mut map.page,
@@ -158,7 +161,7 @@ fn transfer() {
         "{:#?}",
         report.findings
     );
-    // ExtGState по месту, а не по ключам: `/TR` мягкой маски, `/TR` вне ресурсов. Откат 6.
+    // ExtGState by place, not by keys: `/TR` of a soft mask, `/TR` outside resources. Rollback 6.
     pair(&b, &X4, &[], |m| {
         m.extra
             .push("<< /S /Luminosity /TR /Identity >>".to_string())
@@ -168,7 +171,7 @@ fn transfer() {
 #[test]
 fn halftone() {
     let b = gs();
-    // 2. Тип и имя. Откат 9 (компоненты типа 5).
+    // 2. Type and name. Rollback 9 (components of type 5).
     pair(&b, &X4, &[HALFTONE], |m| {
         gstate(m, "/HT << /HalftoneType 6 >>")
     });
@@ -181,7 +184,7 @@ fn halftone() {
     pair(&b, &X4, &[HALFTONE], |m| {
         gstate(m, "/HT << /Frequency 60 >>")
     });
-    // Вещественное — не «не имя» (ревью диффа П3б, ДД5).
+    // A real number is not 'not a name' (diff review of P3b, DD5).
     let report = pair(&b, &X4, &[HALFTONE], |m| {
         gstate(
             m,
@@ -201,7 +204,7 @@ fn halftone() {
         "{texts:?}"
     );
     pair(&b, &X4, &[], |m| gstate(m, "/HT /Default"));
-    // `/TransferFunction` (Т12, с. 476). Откат 8.
+    // `/TransferFunction` (T12, p. 476). Rollback 8.
     pair(&b, &X4, &[HALFTONE], |m| {
         gstate(m, &format!("/HT << {TONE}{TF} >>"))
     });
@@ -242,7 +245,7 @@ fn halftone() {
 
 #[test]
 fn halftone_without_space() {
-    // 2. Без `GTS_PDFX`: ключ у основной краски не решается (Т43). Откат 13.
+    // 2. Without `GTS_PDFX`: the key of the primary colourant is not decided (T43). Rollback 13.
     let mut b = gs();
     swap(&mut b.catalog, " /OutputIntents [5 0 R]", "");
     let unknown = |report: &Report| {
@@ -266,7 +269,7 @@ fn halftone_without_space() {
             &five("", &format!("/Cyan << {TONE}{TF} /HalftoneName (x) >>")),
         )
     });
-    // X-4p: пространство — `/ProfileCS (CMYK)` (15930-7 прил. A.2).
+    // X-4p: the space is `/ProfileCS (CMYK)` (15930-7 Annex A.2).
     let mut p = Base::x4p();
     p.page = gs().page;
     p.extra = gs().extra;
@@ -278,7 +281,7 @@ fn halftone_without_space() {
 #[test]
 fn blend_mode() {
     let b = gs();
-    // 2. Откат 10 (`Compatible`), откат 11 (массив).
+    // 2. Rollback 10 (`Compatible`), rollback 11 (an array).
     pair(&b, &X4, &[BLEND], |m| gstate(m, "/BM /Foo"));
     pair(&b, &X4, &[BLEND], |m| gstate(m, "/BM [/Multiply /Foo]"));
     pair(&b, &X4, &[BLEND], |m| gstate(m, "/BM 7"));
@@ -288,7 +291,8 @@ fn blend_mode() {
     });
     pair(&b, &X4, &[], |m| gstate(m, "/BM /Compatible"));
     pair(&b, &X4, &[], |m| gstate(m, "/BM [/Luminosity /Normal]"));
-    // Элемент не имя посреди массива и последним (ревью диффа П3б, ДД1: один проход).
+    // An element that is not a name in the middle of an array and as the last one (diff review of
+    // P3b, DD1: one pass).
     pair(&b, &X4, &[BLEND], |m| gstate(m, "/BM [/Normal 5 /Normal]"));
     pair(&b, &X4, &[BLEND], |m| gstate(m, "/BM [/Normal null]"));
 }
@@ -330,7 +334,7 @@ fn intent() {
 
 #[test]
 fn pattern_type_2() {
-    // 2. `/ExtGState` узора типа 2 — само ExtGState (табл. 4.26). Откат 12.
+    // 2. `/ExtGState` of a type 2 pattern is an ExtGState itself (Table 4.26). Rollback 12.
     let b = pattern2();
     let at = "/ExtGState << /CA 1 >>";
     pair(&b, &X4, &[TRANSFER], |m| {
@@ -354,8 +358,8 @@ fn pattern_type_2() {
 
 #[test]
 fn exemption() {
-    // 3. Освобождение 6.2: ExtGState с `/TR`, полутон с `/HalftoneName`, изображение с
-    // `/Intent /Bar`.
+    // 3. Exemption 6.2: an ExtGState with `/TR`, a halftone with `/HalftoneName`, an image with
+    //    `/Intent /Bar`.
     let named = format!("/HT << {TONE} /HalftoneName (x) >>");
     let w = widget_gs();
     let cases: [(&str, Mutation); 3] = [
@@ -378,12 +382,12 @@ fn exemption() {
         .page
         .push_str(" /Resources << /ExtGState << /G0 12 0 R >> /XObject << /Im0 14 0 R >> >>");
     for (rule, mutate) in cases {
-        // а. Только в ресурсах вида виджета со страницы. Откат 3.
+        // a. Only in the resources of a widget appearance from the page. Rollback 3.
         pair(&w, &X4, &[], |m| mutate(m, &named));
-        // б. И в ресурсах страницы.
+        // b. And in the resources of the page.
         pair(&shared, &X4, &[rule], |m| mutate(m, &named));
-        // д. (б) в X-1a:2001: «посадка П6», находок П3б нет. Brief П3в–П6, D1: a rule whose
-        // old variant is written finds it in X-1a:2001 (T2: only colour is exempt).
+        // d. (b) in X-1a:2001: 'landing P6', no findings of P3b. Brief P3v–P6, D1: a rule whose old
+        // variant is written finds it in X-1a:2001 (T2: only colour is exempt).
         let mut old = shared.clone();
         mutate(&mut old, &named);
         let report = old.report(Some(&X1a2001));
@@ -412,14 +416,14 @@ fn exemption() {
             );
         }
     }
-    // в. Ресурсы вида TrapNet — печатные.
+    // v. Resources of the TrapNet appearance are printed.
     let mut t = trapped();
     t.ap.push_str(" /Resources << /ExtGState << /G0 10 0 R >> >>");
     t.extra = vec!["<< /Type /ExtGState /CA 1 >>".to_string()];
     pair(&t, &X4, &[TRANSFER], |m| {
         swap(&mut m.extra[0], "/CA 1", "/CA 1 /TR /Identity")
     });
-    // г. Недостижимый `/Type /ExtGState` с полутоном `/HalftoneName`. Откат 4.
+    // g. An unreachable `/Type /ExtGState` with a halftone `/HalftoneName`. Rollback 4.
     pair(&gs(), &X4, &[HALFTONE], |m| {
         m.extra.push(format!("<< /Type /ExtGState {named} >>"));
     });
@@ -447,7 +451,7 @@ fn unchecked_walked(report: &Report, text: &str) {
 
 #[test]
 fn broken() {
-    // 4а. Битый номер из ресурсов страницы. Откат 16.
+    // 4a. A broken number from the page resources. Rollback 16.
     let mut b = gs();
     swap(&mut b.page, "/Im0 12 0 R", "/Im0 12 0 R /B 13 0 R");
     swap(&mut b.page, " /Contents", " /Annots [15 0 R] /Contents");
@@ -475,7 +479,7 @@ fn broken() {
         "{:#?}",
         report.findings
     );
-    // б. Битый объект без ссылок на него: находка по недостижимому есть.
+    // b. A broken object with no references to it: there is a finding for the unreachable one.
     let mut orphan = gs();
     orphan.extra.push(BROKEN.to_string());
     orphan
@@ -493,7 +497,7 @@ fn broken() {
 
 #[test]
 fn ceiling() {
-    // 4в.
+    // 4v.
     let mut limits = Limits::default();
     limits.ceiling.items = 1;
     let report = report_bytes(gs().bytes(), Some(&X4), limits);
@@ -502,10 +506,10 @@ fn ceiling() {
 
 #[test]
 fn shared_indirect() {
-    // 5. Общий косвенный объект у s держателей: находка одна на объект (откат 15 —
-    // однократность разбора проверяет модульный тест `walk.rs`).
+    // 5. A shared indirect object with s holders: one finding per object (rollback 15: that it is
+    //    parsed once is checked by the unit test of `walk.rs`).
     let s = 3_000;
-    // Косвенный `/ExtGState` 14 у s форм; в нём ExtGState с `/TR`.
+    // An indirect `/ExtGState` 14 in s forms; in it an ExtGState with `/TR`.
     let mut forms = gs();
     let names: Vec<String> = (0..s).map(|i| format!("/F{i} {} 0 R", 15 + i)).collect();
     swap(
@@ -530,7 +534,7 @@ fn shared_indirect() {
         "{:#?}",
         report.findings
     );
-    // `/BM` 13 у s ExtGState: находка на каждом ExtGState.
+    // `/BM` 13 in s ExtGStates: a finding on each ExtGState.
     let mut blend = gs();
     let names: Vec<String> = (0..s)
         .map(|i| format!("/G{} {} 0 R", i + 1, 14 + i))
@@ -546,7 +550,7 @@ fn shared_indirect() {
         .extend((0..s).map(|_| "<< /BM 13 0 R >>".to_string()));
     let report = blend.report(Some(&X4));
     assert_eq!(count(&report, BLEND), s, "{:#?}", report.unchecked);
-    // Компонент 13 у s полутонов типа 5 под разными красками: находка одна.
+    // Component 13 in s type 5 halftones under different colourants: one finding.
     let mut tones = gs();
     let names: Vec<String> = (0..s)
         .map(|i| format!("/G{} {} 0 R", i + 1, 14 + i))
@@ -573,16 +577,17 @@ fn shared_indirect() {
 
 #[test]
 fn linear_time() {
-    // Ревью диффа П3б, ДД1–ДД2: один объект с n элементами — полная проверка < 1 с (откаты —
-    // поиск элемента `/BM` перебором, места полутона списком с `contains`). Вход — один
-    // массив или словарь, чтобы линейная часть была мала; размеры — `measurements.md`.
+    // Diff review of P3b, DD1–DD2: one object with n elements: the full check takes < 1 s
+    // (rollbacks: the search of a `/BM` element by enumeration, the places of a halftone by a list
+    // with `contains`). The input is one array or dictionary, so that the linear part is small; the
+    // sizes are in `measurements.md`.
     let (n, s) = (100_000, 20_000);
     let mut cases: Vec<(&str, Base, &str, Vec<u32>)> = Vec::new();
-    // `/BM` из n допустимых имён: находок нет.
+    // `/BM` of n valid names: no findings.
     let mut blend = gs();
     gstate(&mut blend, &format!("/BM [{}]", "/Normal ".repeat(n)));
     cases.push(("blend", blend, BLEND, vec![]));
-    // Полутон типа 5 с s красками на общий компонент 13: находка одна, на 13.
+    // A type 5 halftone with s colourants on the shared component 13: one finding, on 13.
     let mut tones = gs();
     let spots: Vec<String> = (0..s).map(|i| format!("/Spot{i} 13 0 R")).collect();
     gstate(&mut tones, &five("", &spots.join(" ")));
@@ -599,7 +604,7 @@ fn linear_time() {
     }
 }
 
-/// Изображение 12 базы [`gs`] с `/Intent /Bar`.
+/// Image 12 of the base [`gs`] with `/Intent /Bar`.
 fn bad_intent(m: &mut Base) {
     swap(
         &mut m.extra[2],
@@ -608,8 +613,8 @@ fn bad_intent(m: &mut Base) {
     );
 }
 
-/// Пары П3б с veraPDF `--flavour 2b` (проверка 8): ExtGState 10 — `gs` в `/Contents` базы
-/// [`gs`], изображение 12 — `Do`.
+/// Pairs of P3b with veraPDF `--flavour 2b` (check 8): ExtGState 10 is `gs` in `/Contents` of the
+/// base [`gs`], image 12 is `Do`.
 const VERA_CASES: [VeraCase; 10] = [
     VeraCase {
         name: "tr",
@@ -673,10 +678,10 @@ const VERA_CASES: [VeraCase; 10] = [
     },
 ];
 
-/// Проверка 8, Принцип (д): синтетика П3б. Вторая база — `/TransferFunction` у `/Default`
-/// при `/Spot1` (разрешён, с. 476); у `/Spot1` ключ есть: без него 6.2.5-6 veraPDF падает
-/// (раздел 8 `requirements.md`, «у прочей краски ключ обязателен»). Мутация — ключ ещё у
-/// `/Cyan`.
+/// Check 8, Principle (d): synthetics of P3b. The second base has `/TransferFunction` in `/Default`
+/// with `/Spot1` (allowed, p. 476); `/Spot1` has the key: without it 6.2.5-6 fails in veraPDF
+/// (section 8 of `requirements.md`, 'the key is required for any other colourant'). The mutation
+/// puts the key into `/Cyan` as well.
 #[test]
 fn verapdf_agrees_on_p3b_pairs() {
     verapdf_agrees("p3b", &gs(), &VERA_CASES);

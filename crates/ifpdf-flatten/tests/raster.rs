@@ -1,6 +1,6 @@
-//! Растр сводимой страницы (бриф S1-59, П1б, «Проверки»): (а) равенство пластин, (б) нет
-//! прозрачности, (в) композит без плашек, «K остаётся K», предиктор, «плашки не
-//! теряются», нетронутое, недостижимое, версия, детерминизм.
+//! Raster of a page to flatten (brief S1-59, P1b, 'Checks'): (a) equality of plates, (b) no
+//! transparency, (v) composite without spot colourants, 'K stays K', predictor, 'spot colourants
+//! are not lost', untouched, unreachable, version, determinism.
 mod common;
 
 use std::sync::Arc;
@@ -10,8 +10,8 @@ use ifpdf_cos::testing::stream_object;
 use ifpdf_flatten::{Flatten, error};
 use ifpdf_model::{Name, Object};
 
-/// Документ из одной страницы: `page` — ключи словаря страницы (без `/Contents`),
-/// содержимое — объект 4, `rest` — с номера 5.
+/// A one-page document: `page` — keys of the page dictionary (without `/Contents`), the content —
+/// object 4, `rest` — from number 5.
 fn doc(page: &str, content: &str, rest: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
     let mut objects = vec![
         obj("<< /Type /Catalog /Pages 2 0 R >>"),
@@ -23,13 +23,13 @@ fn doc(page: &str, content: &str, rest: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
     objects
 }
 
-/// Состояние `/G` с `ca 0.5` — объект 5.
+/// State `/G` with `ca 0.5` — object 5.
 const ALPHA: &str = "<< /Type /ExtGState /ca 0.5 /CA 0.5 >>";
-/// Процесс, затем прозрачный прямоугольник в вылете и внутри.
+/// Process, then a transparent rectangle in the bleed and inside.
 const PAINT: &str = "0.2 0.4 0 0 k 0 0 100 100 re f /G gs 0 0 0.7 0.1 k -5 -5 60 60 re f";
 
-/// Плашки: Separation c запасными DeviceCMYK (тип 2), Lab (тип 2), ICC (тип 2) и DeviceCMYK
-/// (тип 0), DeviceN [SpotC SpotD] с DeviceCMYK (тип 4) — объекты 6…9.
+/// Spot colourants: Separation with alternates DeviceCMYK (type 2), Lab (type 2), ICC (type 2) and
+/// DeviceCMYK (type 0), DeviceN [SpotC SpotD] with DeviceCMYK (type 4) — objects 6…9.
 fn spot_rest() -> Vec<Vec<u8>> {
     vec![
         obj(ALPHA),
@@ -98,7 +98,8 @@ fn process_only_page_is_device_cmyk() {
 
 #[test]
 fn spots_of_all_alternates_become_device_n_channels() {
-    // Плашки 1 и 3+ (Separation и DeviceN, запасные DeviceCMYK, Lab, ICC; функции 0, 2, 4).
+    // Spot colourants 1 and 3+ (Separation and DeviceN, alternates DeviceCMYK, Lab, ICC; functions
+    // 0, 2, 4).
     for (content, expected) in [
         ("/G gs /SA cs 0.8 scn 10 10 50 50 re f", vec!["SpotA"]),
         (
@@ -113,16 +114,16 @@ fn spots_of_all_alternates_become_device_n_channels() {
         assert_eq!(names(&report.pages[0].spots), expected);
         let (dict, _) = &common::raster_images(&output, &report)[0];
         let Some(Object::Array(space)) = dict.get(b"ColorSpace") else {
-            panic!("DeviceN массивом");
+            panic!("DeviceN as an array");
         };
-        assert_eq!(space.len(), 4, "словаря атрибутов нет");
+        assert_eq!(space.len(), 4, "no attributes dictionary");
         assert_eq!(space[0], Object::Name(Name::new("DeviceN")));
     }
 }
 
 #[test]
 fn zero_spot_plane_is_written() {
-    // Плашка установлена `cs` и не нарисована — нулевая плоскость пишется (Т5).
+    // A spot colourant set by `cs` and not drawn — a zero plane is written (T5).
     let (objects, flatten) = spots("/SA cs /G gs 0 0 0 1 k 10 10 50 50 re f", 8);
     let (report, _) = flattened(&objects, &flatten);
     assert_eq!(names(&report.pages[0].spots), vec!["SpotA"]);
@@ -150,7 +151,7 @@ fn overprint_spot_over_process() {
 
 #[test]
 fn transparency_features_of_annex_q() {
-    // Q: `ca`, `/BM`, форма-группа, изображение с `/SMask`.
+    // Q: `ca`, `/BM`, a form group, an image with `/SMask`.
     let cases = [
         (
             "/Resources << /ExtGState << /B 5 0 R >> >>",
@@ -196,7 +197,7 @@ fn transparency_features_of_annex_q() {
 
 #[test]
 fn page_group_is_removed() {
-    // Группа страницы `/CS /DeviceRGB` и ICC CMYK (Т9): снята, растр уже в её пространстве.
+    // A page group `/CS /DeviceRGB` and ICC CMYK (T9): removed, the raster is already in its space.
     for cs in ["/DeviceRGB", "[/ICCBased 6 0 R]"] {
         let objects = doc(
             &format!(
@@ -207,15 +208,15 @@ fn page_group_is_removed() {
             vec![obj(ALPHA), stream_object(COATED, "/N 4")],
         );
         let (_, output) = flattened(&objects, &params());
-        let page = output.page(1).expect("стр.").expect("читается");
-        assert!(page.dict().get(b"Group").is_none(), "группа снята");
+        let page = output.page(1).expect("page").expect("is readable");
+        assert!(page.dict().get(b"Group").is_none(), "the group is removed");
     }
 }
 
 #[test]
 fn geometry_of_page_space() {
-    // `CropBox` меньше `MediaBox` с содержимым в вылете; `/Rotate`; `/UserUnit 2`;
-    // `MediaBox` с ненулевым началом и дробными сторонами (Т3).
+    // `CropBox` smaller than `MediaBox` with content in the bleed; `/Rotate`; `/UserUnit 2`; a
+    // `MediaBox` with a non-zero origin and fractional sides (T3).
     for page in [
         "/MediaBox [0 0 100 100] /CropBox [10 10 90 90]",
         "/MediaBox [0 0 100 60] /Rotate 90",
@@ -234,8 +235,8 @@ fn geometry_of_page_space() {
             flatten.dpi = dpi;
             let (report, output) = flattened(&objects, &flatten);
             let source = open(&objects);
-            let before = source.page(1).expect("стр.").expect("читается");
-            let after = output.page(1).expect("стр.").expect("читается");
+            let before = source.page(1).expect("page").expect("is readable");
+            let after = output.page(1).expect("page").expect("is readable");
             assert_eq!(after.rotate(), before.rotate(), "{page}");
             assert_eq!(after.media_box(), before.media_box(), "{page}");
             assert_eq!(after.crop_box(), before.crop_box(), "{page}");
@@ -248,16 +249,17 @@ fn geometry_of_page_space() {
                     side(media.right - media.left),
                     side(media.top - media.bottom)
                 ),
-                "{page}: W, H вверх"
+                "{page}: W, H rounded up"
             );
-            // Вылет за `CropBox` — в растре (Т3): пиксель (2, 2) сверху несёт Cyan 0,2
-            // заливки всей страницы. Отсчёт — из данных изображения (предиктор Up снят).
+            // The bleed beyond `CropBox` is in the raster (T3): pixel (2, 2) from the top carries
+            // Cyan 0.2 of the fill of the whole page. The sample is from the image data (the Up
+            // predictor removed).
             let (_, raw) = &common::raster_images(&output, &report)[0];
             let stride = report.pages[0].width as usize * 4 + 1;
             let cyan = (0..=2).fold(0u8, |sum, row| {
                 sum.wrapping_add(raw[row * stride + 1 + 2 * 4])
             });
-            assert!(cyan > 0, "{page}: вылет в растре");
+            assert!(cyan > 0, "{page}: overflow in the raster");
         }
     }
 }
@@ -281,9 +283,9 @@ fn two_pages_only_transparent_is_flattened() {
         report.pages.iter().map(|p| p.page).collect::<Vec<_>>(),
         vec![0]
     );
-    // Нетронутая страница — те же номера и байты (проверено в `flattened`), содержимое —
-    // прежний поток 6.
-    let page = output.page(2).expect("стр.").expect("читается");
+    // An untouched page — the same numbers and bytes (checked in `flattened`), the content — the
+    // former stream 6.
+    let page = output.page(2).expect("page").expect("is readable");
     assert_eq!(
         page.dict().get(b"Contents"),
         Some(&Object::Ref(common::id(6)))
@@ -292,7 +294,7 @@ fn two_pages_only_transparent_is_flattened() {
 
 #[test]
 fn forced_group_only_page_is_flattened() {
-    // Т19: страница `group_only` (группа без прозрачного рисования) из `force`.
+    // T19: page `group_only` (a group without transparent drawing) from `force`.
     let objects = doc(
         "/MediaBox [0 0 100 100] /Group << /S /Transparency /CS /DeviceRGB >>",
         "0.1 0.2 0.3 rg 0 0 100 100 re f",
@@ -303,13 +305,13 @@ fn forced_group_only_page_is_flattened() {
     let (report, output) = flattened(&objects, &flatten);
     assert!(report.pages[0].forced);
     assert!(report.pages[0].reasons.is_empty());
-    let page = output.page(1).expect("стр.").expect("читается");
+    let page = output.page(1).expect("page").expect("is readable");
     assert!(page.dict().get(b"Group").is_none());
 }
 
 #[test]
 fn black_stays_black() {
-    // «K остаётся K»: P ≠ встроенного CMYK, K 100 % на сводимой странице — [0 0 0 255].
+    // 'K stays K': P ≠ the built-in CMYK, K 100 % on a page to flatten — [0 0 0 255].
     let objects = doc(
         "/MediaBox [0 0 100 100] /Resources << /ExtGState << /G 5 0 R >> \
          /Font << /F 6 0 R >> >>",
@@ -328,7 +330,7 @@ fn black_stays_black() {
         ifpdf_render::Samples::U8(v) => v[y * 100 + x],
         ifpdf_render::Samples::U16(_) => unreachable!(),
     };
-    // Пиксель (70, 30) сверху — внутри прямоугольника K 100 %.
+    // Pixel (70, 30) from the top — inside the K 100 % rectangle.
     assert_eq!(
         [at(0, 70, 30), at(1, 70, 30), at(2, 70, 30), at(3, 70, 30)],
         [0, 0, 0, 255]
@@ -337,8 +339,8 @@ fn black_stays_black() {
 
 #[test]
 fn spots_are_not_lost() {
-    // 5 плашек при `max_channels` 8 — `flatten.spots`, в том числе когда одна из них
-    // установлена `cs` и не нарисована; при 32 — DeviceN из 9 компонент.
+    // 5 spot colourants at `max_channels` 8 — `flatten.spots`, also when one of them is set by `cs`
+    // and not drawn; at 32 — a DeviceN of 9 components.
     let content = "/G gs /SA cs 1 scn 0 0 30 30 re f /SB cs 0.5 scn 20 20 30 30 re f \
                    /SC cs 0.7 0.3 scn 40 40 30 30 re f /SE cs";
     let (objects, flatten) = spots(content, 8);
@@ -352,14 +354,15 @@ fn spots_are_not_lost() {
         panic!("DeviceN");
     };
     let Object::Array(channels) = &space[1] else {
-        panic!("имена каналов");
+        panic!("channel names");
     };
     assert_eq!(channels.len(), 9);
 
-    // Плашка сверх ёмкости рендера (Т13): ёмкость — имена плашек статического обхода
-    // ресурсов (здесь два имени DeviceN), а `/Colorants` словаря атрибутов регистрирует
-    // SpotC раньше них, и SpotA не вмещается (`Feature::InkDrop`). Отказ — `flatten.spots`
-    // с её именем до рендера, а не отказ рендера (`flatten.render`).
+    // A spot colourant beyond the render capacity (T13): the capacity is the spot colourant names
+    // of the static traversal of resources (here two DeviceN names), while `/Colorants` of the
+    // attributes dictionary registers SpotC before them, and SpotA does not fit
+    // (`Feature::InkDrop`). The refusal is `flatten.spots` with its name before the render, not a
+    // render refusal (`flatten.render`).
     let objects = doc(
         "/MediaBox [0 0 100 100] /Resources << /ExtGState << /G 5 0 R >> /ColorSpace \
          << /DN [/DeviceN [/SpotB /SpotA] /DeviceCMYK 6 0 R << /Colorants << /SpotC \
@@ -381,10 +384,10 @@ fn spots_are_not_lost() {
 
 #[test]
 fn shading_pattern_state_is_flattened() {
-    // Т1: `/ExtGState` используемого узора-шейдинга с ключами прозрачности — признак. Бриф
-    // ждал `flatten.render` (рендер держал их неготовыми), но белый список рендера (S1-28
-    // Р5) уже пускает `CA`, `ca`, `BM`, `SMask`: страница сводится, (а) и (б) — как у
-    // прочих (отклонение П1б, `landing-P1b.md`).
+    // T1: the `/ExtGState` of a used shading pattern with transparency keys is a flag. The brief
+    // expected `flatten.render` (the renderer held them unsupported), but the renderer's white list
+    // (S1-28 R5) already admits `CA`, `ca`, `BM`, `SMask`: the page is flattened, (a) and (b) — as
+    // for the others (deviation P1b, `landing-P1b.md`).
     let objects = doc(
         "/MediaBox [0 0 100 100] /Resources << /Pattern << /P 5 0 R >> >>",
         "/Pattern cs /P scn 0 0 100 100 re f",
@@ -403,24 +406,25 @@ fn shading_pattern_state_is_flattened() {
 
 #[test]
 fn old_content_is_unreachable() {
-    // Т11: метка прежнего потока сведённой страницы после записи со `strip_unreachable`.
+    // T11: the label of the former stream of the flattened page after writing with
+    // `strip_unreachable`.
     let objects = doc(
         "/MediaBox [0 0 100 100] /Resources << /ExtGState << /G 5 0 R >> >>",
         "% MARK-S159\n/G gs 0 0 0 1 k 10 10 50 50 re f",
         vec![obj(ALPHA)],
     );
     let mut doc = open(&objects);
-    ifpdf_flatten::flatten(&mut doc, &params(), &common::limits()).expect("сведение");
+    ifpdf_flatten::flatten(&mut doc, &params(), &common::limits()).expect("flattening");
     let bytes = doc
         .save(&ifpdf_model::SaveOptions {
             strip_unreachable: true,
             ..ifpdf_model::SaveOptions::default()
         })
-        .expect("запись")
+        .expect("writing")
         .bytes;
     assert!(
         !bytes.windows(9).any(|w| w == b"MARK-S159"),
-        "прежнее содержимое в выходе"
+        "the previous content is in the output"
     );
 }
 
@@ -429,13 +433,13 @@ fn output_is_deterministic() {
     let (objects, flatten) = spots("/G gs /SA cs 1 scn 0 0 30 30 re f", 8);
     let run = || {
         let mut doc = open(&objects);
-        ifpdf_flatten::flatten(&mut doc, &flatten, &common::limits()).expect("сведение");
+        ifpdf_flatten::flatten(&mut doc, &flatten, &common::limits()).expect("flattening");
         saved(&doc);
         doc.save(&ifpdf_model::SaveOptions {
             strip_unreachable: true,
             ..ifpdf_model::SaveOptions::default()
         })
-        .expect("запись")
+        .expect("writing")
         .bytes
         .to_vec()
     };
@@ -444,17 +448,17 @@ fn output_is_deterministic() {
 
 #[test]
 fn default_limits_do_not_change_output() {
-    // Т16: пределы `Limits::for_dpi` на обычной странице выход не меняют — тот же выход,
-    // что без пределов.
+    // T16: the `Limits::for_dpi` limits do not change the output on an ordinary page — the same
+    // output as without limits.
     let (objects, flatten) = spots("/G gs /SA cs 1 scn 0 0 30 30 re f", 8);
     let run = |limits: &ifpdf_flatten::Limits| {
         let mut doc = open(&objects);
-        ifpdf_flatten::flatten(&mut doc, &flatten, limits).expect("сведение");
+        ifpdf_flatten::flatten(&mut doc, &flatten, limits).expect("flattening");
         doc.save(&ifpdf_model::SaveOptions {
             strip_unreachable: true,
             ..ifpdf_model::SaveOptions::default()
         })
-        .expect("запись")
+        .expect("writing")
         .bytes
         .to_vec()
     };
@@ -471,9 +475,10 @@ fn default_limits_do_not_change_output() {
 
 #[test]
 fn composite_without_spots_is_linear_sum() {
-    // (в): рендер с `unavailable` = все плашки, исходник и выход — ±1 на пластинах CMYK
-    // (Normal, без наложения, линейные плашки: Separation c DeviceCMYK тип 2, C0 = 0, N = 1;
-    // с DeviceGray C0 = [1], N = 1; DeviceN тип 4, вклад линеен и нулевой при нуле).
+    // (v): the render with `unavailable` = all spot colourants, source and output — ±1 on the CMYK
+    // plates (Normal, no overprint, linear spot colourants: Separation with DeviceCMYK type 2, C0 =
+    // 0, N = 1; with DeviceGray C0 = [1], N = 1; DeviceN type 4, the contribution is linear and
+    // zero at zero).
     let objects = doc(
         "/MediaBox [0 0 100 100] /Resources << /ExtGState << /G 5 0 R >> /ColorSpace 6 0 R >>",
         "0.1 0.2 0 0 k 0 0 100 100 re f /SA cs 0.9 scn 0 0 60 60 re f /G gs \
@@ -511,15 +516,15 @@ fn composite_without_spots_is_linear_sum() {
             unreachable!()
         };
         let worst = b.iter().zip(a).map(|(x, y)| x.abs_diff(*y)).max();
-        assert!(worst <= Some(1), "композит: расхождение {worst:?}");
+        assert!(worst <= Some(1), "composite: divergence {worst:?}");
     }
 }
 
 #[test]
 fn kept_annotation_keeps_page_resource_names() {
-    // Шаг 6: вид оставленной аннотации без своего `/Resources` берёт `/K` из ресурсов
-    // страницы — имя переносится в новый словарь той же ссылкой; печатная непрозрачная
-    // аннотация рисуется поверх растра так же, как над исходником.
+    // Step 6: the appearance of a kept annotation without its own `/Resources` takes `/K` from the
+    // page resources — the name is carried into a new dictionary by the same reference; a printed
+    // opaque annotation is drawn over the raster the same way as over the source.
     let objects = doc(
         "/MediaBox [0 0 100 100] /Annots [6 0 R] \
          /Resources << /ExtGState << /G 5 0 R /K 8 0 R >> >>",
@@ -537,15 +542,18 @@ fn kept_annotation_keeps_page_resource_names() {
     );
     let flatten = params();
     let (_, output) = flattened(&objects, &flatten);
-    let page = output.page(1).expect("стр.").expect("читается");
+    let page = output.page(1).expect("page").expect("is readable");
     let Some(Object::Dict(resources)) = page.dict().get(b"Resources") else {
-        panic!("прямой /Resources");
+        panic!("direct /Resources");
     };
     let Some(Object::Dict(states)) = resources.get(b"ExtGState") else {
-        panic!("/ExtGState перенесён");
+        panic!("/ExtGState is moved");
     };
     assert_eq!(states.get(b"K"), Some(&Object::Ref(common::id(8))));
-    assert!(states.get(b"G").is_none(), "/G не берётся видом");
+    assert!(
+        states.get(b"G").is_none(),
+        "/G is not taken by the appearance"
+    );
     let mut options = sweep(&flatten);
     options.annotations = true;
     common::same_plates(
@@ -556,7 +564,7 @@ fn kept_annotation_keeps_page_resource_names() {
 
 #[test]
 fn raster_limits_refuse_before_writing() {
-    // Т16: `pixels` на страницу, `bytes` на документ — `flatten.limit`, документ прежний.
+    // T16: `pixels` per page, `bytes` per document — `flatten.limit`, the document as before.
     let objects = doc(
         "/MediaBox [0 0 100 100] /Resources << /ExtGState << /G 5 0 R >> >>",
         PAINT,
@@ -569,7 +577,7 @@ fn raster_limits_refuse_before_writing() {
             bytes,
             ..common::limits()
         };
-        let error = ifpdf_flatten::flatten(&mut doc, &params(), &limits).expect_err("предел");
+        let error = ifpdf_flatten::flatten(&mut doc, &params(), &limits).expect_err("limit");
         assert_eq!(error.code, error::LIMIT, "{error}");
         assert!(common::changed(&doc).is_empty());
     }
@@ -577,7 +585,7 @@ fn raster_limits_refuse_before_writing() {
 
 #[test]
 fn broken_input_is_an_error() {
-    // Принцип 7: битый поток содержимого сводимой страницы — ошибка, не паника.
+    // Principle 7: a broken content stream of a page to flatten — an error, not a panic.
     let objects = doc(
         "/MediaBox [0 0 100 100] /Resources << /ExtGState << /G 5 0 R >> /XObject << /F 6 0 R >> >>",
         "/G gs /F Do",
@@ -591,8 +599,9 @@ fn broken_input_is_an_error() {
     );
     let mut doc = open(&objects);
     let error = ifpdf_flatten::flatten(&mut doc, &params(), &common::limits())
-        .expect_err("битый поток формы — ошибка");
-    // Поток формы не читается: код ядра с номером объекта и страницей; документ прежний.
+        .expect_err("a broken form stream is an error");
+    // A form stream is not read: a kernel code with the object number and the page; the document as
+    // before.
     assert_eq!(error.code, "pdf.malformed");
     assert_eq!(error.object.map(|id| id.num), Some(6));
     assert_eq!(error.pages.first().map(|(page, _)| *page), Some(0));

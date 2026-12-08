@@ -1,8 +1,8 @@
-//! Рендер выхода операции аннотаций (бриф S1-57, П1, проверка «Рендер (а)»): снятые
-//! аннотации исчезают из печати, оставленные рисуются как прежде. Входы — синтетика
-//! `crates/ifpdf-content/tests/edit_annots_inputs/mod.rs` без признаков компоновщика
-//! (без `Highlight`, `/CA`, `/ca`, `/BM` у аннотаций); тест утверждает равенство
-//! `compositor_enabled` сторон.
+//! The render of the output of the annotations operation (brief S1-57, P1, the check 'Render (a)'):
+//! the removed annotations disappear from the print, the kept ones are drawn as before. The inputs
+//! — the synthetic `crates/ifpdf-content/tests/edit_annots_inputs/mod.rs` without compositor flags
+//! (no `Highlight`, `/CA`, `/ca`, `/BM` in the annotations); the test asserts the equality of the
+//! sides' `compositor_enabled`.
 #[path = "../../ifpdf-content/tests/edit_annots_inputs/mod.rs"]
 mod inputs;
 
@@ -15,10 +15,10 @@ use ifpdf_model::{
 use ifpdf_render::{Composes, Options, Plates, render};
 
 fn open(bytes: &[u8]) -> Document {
-    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("вход открывается")
+    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("the input opens")
 }
 
-/// Запись и чтение заново: рендер — у выхода как файла.
+/// Write and read again: the render is of the output as a file.
 fn reopen(doc: &Document) -> Document {
     let saved = doc
         .save(&SaveOptions {
@@ -26,31 +26,31 @@ fn reopen(doc: &Document) -> Document {
             compress: false,
             ..SaveOptions::default()
         })
-        .expect("запись");
+        .expect("write");
     open(&saved.bytes)
 }
 
-/// Пластины страницы 1 и решение о компоновщике.
+/// The plates of page 1 and the compositor decision.
 fn rendered(doc: &Document, annotations: bool) -> (Plates, bool) {
-    let page = doc.page(1).expect("страница").expect("читается");
+    let page = doc.page(1).expect("page").expect("readable");
     let mut options = Options::new(72);
     options.annotations = annotations;
-    let plates = render(doc, &page, &options).expect("рендер").plates;
+    let plates = render(doc, &page, &options).expect("render").plates;
     let composes = Composes::new(doc, annotations)
-        .expect("слои")
+        .expect("layers")
         .page(&page)
-        .expect("компоновщик");
+        .expect("compositor");
     (plates, composes)
 }
 
-/// Пластины страницы 1 с аннотациями в «черновике»: неготовое (`AnnotationSynth` вида
-/// поля со шрифтом из `/DR`) пропускается — для положительного контроля.
+/// The plates of page 1 with annotations in 'draft': the not-ready one (`AnnotationSynth` of a
+/// field appearance with a font from `/DR`) is skipped — for the positive control.
 fn drafted(doc: &Document) -> Plates {
-    let page = doc.page(1).expect("страница").expect("читается");
+    let page = doc.page(1).expect("page").expect("readable");
     let mut options = Options::new(72);
     options.annotations = true;
     options.draft = true;
-    render(doc, &page, &options).expect("рендер").plates
+    render(doc, &page, &options).expect("render").plates
 }
 
 fn run(input: &inputs::Input, keep: Types) -> Document {
@@ -60,11 +60,11 @@ fn run(input: &inputs::Input, keep: Types) -> Document {
         stamp: Types::None,
         purpose: Purpose::Print,
     };
-    annots::apply(&mut doc, &plan, &EditOptions::default()).expect("операция");
+    annots::apply(&mut doc, &plan, &EditOptions::default()).expect("operation");
     reopen(&doc)
 }
 
-/// Входы без признаков компоновщика.
+/// Inputs without compositor flags.
 fn inputs() -> Vec<(&'static str, inputs::Input)> {
     vec![
         ("types", inputs::types_without(&["Highlight"])),
@@ -74,7 +74,8 @@ fn inputs() -> Vec<(&'static str, inputs::Input)> {
     ]
 }
 
-/// Снять всё (`keep: None, stamp: None`): печать выхода = вход без аннотаций, 0 уровней.
+/// Remove everything (`keep: None, stamp: None`): the output print = the input without annotations,
+/// 0 levels.
 #[test]
 fn drop_all_renders_as_without_annotations() {
     for (name, input) in inputs() {
@@ -82,17 +83,20 @@ fn drop_all_renders_as_without_annotations() {
         let out = run(&input, Types::None);
         let (got, got_composes) = rendered(&out, true);
         let (want, want_composes) = rendered(&source, false);
-        assert_eq!(got_composes, want_composes, "{name}: компоновщик");
-        assert!(got == want, "{name}: пластины выхода и входа без аннотаций");
-        // Положительный контроль: у входа аннотации печатаются.
+        assert_eq!(got_composes, want_composes, "{name}: compositor");
+        assert!(
+            got == want,
+            "{name}: plates of the output and the input without annotations"
+        );
+        // The positive control: the input's annotations are printed.
         assert!(
             drafted(&source) != want,
-            "{name}: у входа аннотации не видны"
+            "{name}: the annotations of the input are not visible"
         );
     }
 }
 
-/// Входу ставится `Hidden` (бит 2 `/F`) у аннотаций `ids` правкой хранилища.
+/// The input gets `Hidden` (bit 2 of `/F`) on the annotations `ids` by a store edit.
 fn hide(input: &inputs::Input, ids: &BTreeSet<u32>) -> Document {
     let mut doc = open(&input.bytes);
     doc.edit_pages(|edit| {
@@ -110,12 +114,12 @@ fn hide(input: &inputs::Input, ids: &BTreeSet<u32>) -> Document {
         }
         Ok(())
     })
-    .expect("близнец");
+    .expect("twin");
     reopen(&doc)
 }
 
-/// Снять часть (`keep: Only{Square, Text}`, `stamp: None`): печать выхода = печать
-/// близнеца, где прочие аннотации скрыты.
+/// Remove a part (`keep: Only{Square, Text}`, `stamp: None`): the output print = the print of the
+/// twin where the other annotations are hidden.
 #[test]
 fn drop_part_renders_as_hidden_twin() {
     let keep: BTreeSet<Name> = ["Square", "Text"].into_iter().map(Name::new).collect();
@@ -130,14 +134,14 @@ fn drop_part_renders_as_hidden_twin() {
         let out = run(&input, Types::Only(keep.clone()));
         let (got, got_composes) = rendered(&out, true);
         let (want, want_composes) = rendered(&twin, true);
-        assert_eq!(got_composes, want_composes, "{name}: компоновщик");
-        assert!(got == want, "{name}: пластины выхода и близнеца");
+        assert_eq!(got_composes, want_composes, "{name}: compositor");
+        assert!(got == want, "{name}: plates of the output and the twin");
     }
 }
 
-/// Посадка 2, рендер (а): режим gs `-dPreserveAnnots=false` — `render(выход, true)` =
-/// `render(вход, true)`, 0 уровней, на входах с одинаковым признаком компоновщика сторон
-/// (тест это утверждает). Видимые впечатаны, невидимые сняты.
+/// Part 2, render (a): gs mode `-dPreserveAnnots=false` — `render(output, true)` = `render(input,
+/// true)`, 0 levels, on inputs with the same compositor flag of both sides (the test asserts this).
+/// The visible are stamped, the invisible removed.
 #[test]
 fn stamp_all_renders_as_input() {
     let plan = Annotations::gs(&annots::GsKeys {
@@ -149,7 +153,10 @@ fn stamp_all_renders_as_input() {
         ("pairs", inputs::pairs()),
         ("order", inputs::order()),
         ("geom", inputs::geom()),
-        ("flags без Link без вида", inputs::flags_with(false)),
+        (
+            "flags without Link without an appearance",
+            inputs::flags_with(false),
+        ),
     ] {
         let source = open(&input.bytes);
         let mut doc = open(&input.bytes);
@@ -162,28 +169,28 @@ fn stamp_all_renders_as_input() {
         let out = reopen(&doc);
         assert!(
             out.page(1)
-                .expect("страница")
-                .expect("читается")
+                .expect("page")
+                .expect("readable")
                 .dict()
                 .get(b"Annots")
                 .is_none(),
-            "{name}: /Annots снят"
+            "{name}: /Annots removed"
         );
         let (got, got_composes) = rendered(&out, true);
         let (want, want_composes) = rendered(&source, true);
-        assert_eq!(got_composes, want_composes, "{name}: компоновщик");
-        assert!(got == want, "{name}: пластины выхода и входа");
+        assert_eq!(got_composes, want_composes, "{name}: compositor");
+        assert!(got == want, "{name}: plates of the output and the input");
         assert!(
             drafted(&source) != rendered(&source, false).0,
-            "{name}: у входа аннотации видны"
+            "{name}: the annotations of the input are visible"
         );
     }
 }
 
-// ------------------------------------------------------------ посадка 2: случаи (а)
+// ------------------------------------------------------------ part 2: cases (a)
 
-/// Впечатать всё в режиме gs `-dPreserveAnnots=false` (при `View` — с `-dPrinted=false`);
-/// выход — записанный и перечитанный.
+/// Stamp everything in gs mode `-dPreserveAnnots=false` (with `View` — with `-dPrinted=false`); the
+/// output is written and re-read.
 fn stamp(bytes: &[u8], purpose: Purpose) -> (Document, annots::Report) {
     let mut plan = Annotations::gs(&annots::GsKeys {
         preserve: false,
@@ -192,34 +199,35 @@ fn stamp(bytes: &[u8], purpose: Purpose) -> (Document, annots::Report) {
     plan.purpose = purpose;
     let mut doc = open(bytes);
     let report = annots::apply(&mut doc, &plan, &EditOptions::default())
-        .unwrap_or_else(|e| panic!("операция: {e:?}"));
+        .unwrap_or_else(|e| panic!("operation: {e:?}"));
     (reopen(&doc), report)
 }
 
-/// Признак компоновщика сторон: одинаков — пластины равны; иначе — класс «компоновщик»
-/// (бриф S1-57, П2 шаг 6), тест утверждает именно пару `(вход, выход)`.
+/// The compositor flag of the sides: equal — the plates are equal; otherwise — the class
+/// 'compositor' (brief S1-57, P2 step 6), the test asserts exactly the pair `(input, output)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Sides {
     Same,
     Class(bool, bool),
 }
 
-/// Печать выхода против печати входа; положительный контроль — у входа аннотации видны.
+/// The output print against the input print; the positive control — the input's annotations are
+/// visible.
 fn check(name: &str, bytes: &[u8], sides: Sides) -> annots::Report {
     let source = open(bytes);
     let (out, report) = stamp(bytes, Purpose::Print);
     assert!(
         report.stamped.values().sum::<usize>() > 0,
-        "{name}: ничего не впечатано: {report:?}"
+        "{name}: nothing stamped: {report:?}"
     );
     assert!(
         out.page(1)
-            .expect("страница")
-            .expect("читается")
+            .expect("page")
+            .expect("readable")
             .dict()
             .get(b"Annots")
             .is_none(),
-        "{name}: /Annots снят"
+        "{name}: /Annots removed"
     );
     let (got, got_composes) = rendered(&out, true);
     let (want, want_composes) = rendered(&source, true);
@@ -228,27 +236,27 @@ fn check(name: &str, bytes: &[u8], sides: Sides) -> annots::Report {
             assert_eq!(
                 (want_composes, got_composes),
                 (want_composes, want_composes),
-                "{name}: признак компоновщика сторон"
+                "{name}: the compositor flag of the sides"
             );
-            assert!(got == want, "{name}: пластины выхода и входа");
+            assert!(got == want, "{name}: plates of the output and the input");
         }
         Sides::Class(input, output) => {
             assert_eq!(
                 (want_composes, got_composes),
                 (input, output),
-                "{name}: класс «компоновщик»"
+                "{name}: the 'compositor' class"
             );
         }
     }
     assert!(
         drafted(&source) != rendered(&source, false).0,
-        "{name}: у входа аннотации видны"
+        "{name}: the annotations of the input are visible"
     );
     report
 }
 
-/// Одна `Square` с видом `ap_extra` (словарь потока) и данными `data`; `page_extra` —
-/// ключи страницы, `annot_extra` — аннотации.
+/// One `Square` with the appearance `ap_extra` (the stream dictionary) and the data `data`;
+/// `page_extra` — the page keys, `annot_extra` — the annotation's.
 fn single(page_extra: &str, ap_dict: &str, data: &[u8], annot_extra: &str) -> Vec<u8> {
     let mut d = inputs::Doc::new();
     d.page_extra = page_extra.to_string();
@@ -268,9 +276,9 @@ fn single(page_extra: &str, ap_dict: &str, data: &[u8], annot_extra: &str) -> Ve
 const FORM: &str = "/Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << >>";
 const SQUARE: &[u8] = b"0.25 0.5 0.75 rg 2 2 16 16 re f";
 
-/// Страница и вид: `/Rotate`, `/UserUnit`, `/CropBox`, `/Matrix` с `/BBox` вне начала,
-/// вид из `/AS`, вид без `/Subtype` (Т8), `BM /Multiply` внутри вида, `/Group /CS`
-/// страницы, `/OC` вкл. и выкл.
+/// The page and the appearance: `/Rotate`, `/UserUnit`, `/CropBox`, `/Matrix` with `/BBox` away
+/// from the origin, an appearance from `/AS`, an appearance without `/Subtype` (T8), `BM /Multiply`
+/// inside the appearance, the page `/Group /CS`, `/OC` on and off.
 #[test]
 fn stamp_cases_render_as_input() {
     let mut cases: Vec<(String, Vec<u8>, Sides)> = Vec::new();
@@ -328,7 +336,7 @@ fn stamp_cases_render_as_input() {
         ),
         Sides::Same,
     ));
-    // Вид из `/AS`-состояния.
+    // An appearance from the `/AS` state.
     {
         let mut d = inputs::Doc::new();
         let (on, off) = (d.ap(1, ""), d.ap(2, ""));
@@ -343,7 +351,7 @@ fn stamp_cases_render_as_input() {
         );
         cases.push(("вид из /AS".into(), d.build("").bytes, Sides::Same));
     }
-    // `/OC` аннотации: слой выключен (вход `oc`) и включён.
+    // The annotation's `/OC`: the layer is off (input `oc`) and on.
     cases.push(("/OC выкл.".into(), inputs::oc().bytes, Sides::Same));
     {
         let mut d = inputs::Doc::new();
@@ -361,8 +369,9 @@ fn stamp_cases_render_as_input() {
         );
         cases.push(("/OC вкл.".into(), d.build("").bytes, Sides::Same));
     }
-    // Классы «компоновщик»: признак есть у входа и нет у выхода — `Highlight` и `/CA 0.5`
-    // в PDF 1.7; у выхода и нет у входа — вид с изолированной группой и выбиванием.
+    // The 'compositor' classes: the flag is in the input and not in the output — `Highlight` and
+    // `/CA 0.5` in PDF 1.7; in the output and not in the input — an appearance with an isolated
+    // group and knockout.
     {
         let mut d = inputs::Doc::new();
         let ap = d.ap(1, "");
@@ -397,8 +406,9 @@ fn stamp_cases_render_as_input() {
         ),
         Sides::Class(false, true),
     ));
-    // `widgets` без `Tx` без вида; вид со шрифтом только в `/DR` рендер входа не рисует
-    // (`NotReady`, его ожидание — только (б)): у входа он скрыт.
+    // `widgets` without `Tx` without an appearance; an appearance with a font only in `/DR` is not
+    // drawn by the input render (`NotReady`, its expectation is only (b)): in the input it is
+    // hidden.
     {
         let widgets = inputs::widgets_with(false);
         let twin = hide(&widgets, &BTreeSet::from([widgets.by_view(7)]));
@@ -408,10 +418,14 @@ fn stamp_cases_render_as_input() {
                 compress: false,
                 ..SaveOptions::default()
             })
-            .expect("запись")
+            .expect("write")
             .bytes
             .to_vec();
-        cases.push(("widgets без Tx без вида".into(), bytes, Sides::Same));
+        cases.push((
+            "widgets without Tx without an appearance".into(),
+            bytes,
+            Sides::Same,
+        ));
     }
     for (name, bytes, sides) in &cases {
         let report = check(name, bytes, *sides);
@@ -427,8 +441,8 @@ fn stamp_cases_render_as_input() {
     }
 }
 
-/// Общий вид у трёх аннотаций: в ресурсах страницы — одно имя, вызовов `Do` — три;
-/// поток вида — прежний объект.
+/// A common appearance for three annotations: one name in the page resources, three `Do` calls; the
+/// appearance stream is the former object.
 #[test]
 fn shared_view_is_one_name() {
     let mut d = inputs::Doc::new();
@@ -447,15 +461,15 @@ fn shared_view_is_one_name() {
     }
     let bytes = d.build("").bytes;
     let (out, _) = stamp(&bytes, Purpose::Print);
-    let page = out.page(1).expect("страница").expect("читается");
+    let page = out.page(1).expect("page").expect("readable");
     let resources = match page.dict().get(b"Resources") {
         Some(Object::Dict(dict)) => dict.clone(),
-        Some(Object::Ref(id)) => match out.get(*id).expect("ресурсы").as_deref().map(|p| &p.body)
+        Some(Object::Ref(id)) => match out.get(*id).expect("resources").as_deref().map(|p| &p.body)
         {
             Some(ifpdf_model::Body::Object(Object::Dict(dict))) => dict.clone(),
-            other => panic!("ресурсы: {other:?}"),
+            other => panic!("resources: {other:?}"),
         },
-        other => panic!("ресурсы: {other:?}"),
+        other => panic!("resources: {other:?}"),
     };
     let xobjects = match resources.get(b"XObject") {
         Some(Object::Dict(dict)) => dict.clone(),
@@ -465,30 +479,30 @@ fn shared_view_is_one_name() {
         .iter()
         .filter(|(_, value)| **value == Object::Ref(ObjId::new(ap, 0)))
         .collect();
-    assert_eq!(views.len(), 1, "одно имя вида: {xobjects:?}");
+    assert_eq!(views.len(), 1, "one appearance name: {xobjects:?}");
     let name = views[0].0.as_bytes().to_vec();
     let mut call = b"/".to_vec();
     call.extend_from_slice(&name);
     call.extend_from_slice(b" Do");
-    // Запись без сжатия: новые части содержимого читаются как есть.
+    // Writing without compression: the new content parts are read as is.
     let text = out
         .save(&SaveOptions {
             layout: Layout::Classic,
             compress: false,
             ..SaveOptions::default()
         })
-        .expect("запись")
+        .expect("write")
         .bytes
         .to_vec();
     let calls = text
         .windows(call.len())
         .filter(|w| *w == call.as_slice())
         .count();
-    assert_eq!(calls, 3, "три вызова вида");
-    check("общий вид", &bytes, Sides::Same);
+    assert_eq!(calls, 3, "three calls of the appearance");
+    check("common appearance", &bytes, Sides::Same);
 }
 
-/// Входу ставится `/F` по номерам аннотаций правкой хранилища; выход перечитан.
+/// The input gets `/F` by the annotation numbers by a store edit; the output is re-read.
 fn with_flags(bytes: &[u8], flags: &[(u32, i64)]) -> Document {
     let mut doc = open(bytes);
     doc.edit_pages(|edit| {
@@ -502,13 +516,13 @@ fn with_flags(bytes: &[u8], flags: &[(u32, i64)]) -> Document {
         }
         Ok(())
     })
-    .expect("близнец");
+    .expect("twin");
     reopen(&doc)
 }
 
-/// Экран (`purpose: View`, режим gs `-dPreserveAnnots=false -dPrinted=false`): печать
-/// выхода = печать близнеца, где у видимых на экране (табл. 167: без `Hidden` и `NoView`)
-/// `/F` = `Print`, у прочих — `Hidden`.
+/// Screen (`purpose: View`, gs mode `-dPreserveAnnots=false -dPrinted=false`): the output print =
+/// the print of the twin where for those visible on screen (Table 167: without `Hidden` and
+/// `NoView`) `/F` = `Print`, for the others — `Hidden`.
 #[test]
 fn view_stamp_renders_as_print_twin() {
     let input = inputs::flags_with(false);
@@ -517,14 +531,14 @@ fn view_stamp_renders_as_print_twin() {
     for annot in &input.annots {
         let dict = match source
             .get(ObjId::new(annot.id, 0))
-            .expect("объект")
+            .expect("object")
             .as_deref()
         {
             Some(parsed) => match &parsed.body {
                 ifpdf_model::Body::Object(Object::Dict(dict)) => dict.clone(),
-                other => panic!("аннотация {}: {other:?}", annot.id),
+                other => panic!("annotation {}: {other:?}", annot.id),
             },
-            None => panic!("аннотация {}", annot.id),
+            None => panic!("annotation {}", annot.id),
         };
         let flags = match dict.get(b"F") {
             Some(Object::Int(flags)) => *flags,
@@ -539,19 +553,19 @@ fn view_stamp_renders_as_print_twin() {
     assert!(report.stamped.values().sum::<usize>() > 0, "{report:?}");
     let (got, got_composes) = rendered(&out, true);
     let (want, want_composes) = rendered(&twin, true);
-    assert_eq!(got_composes, want_composes, "компоновщик");
-    assert!(got == want, "пластины выхода и близнеца");
-    // Положительный контроль: экран и печать входа различаются.
+    assert_eq!(got_composes, want_composes, "compositor");
+    assert!(got == want, "plates of the output and the twin");
+    // The positive control: the screen and the print of the input differ.
     let (print, _) = stamp(&input.bytes, Purpose::Print);
     assert!(
         rendered(&print, true).0 != got,
-        "экран и печать дают одно и то же"
+        "screen and print give the same"
     );
 }
 
-/// Часть: `keep: Only{Square}`, `stamp: All`. Оставленная после впечатываемой —
-/// равенство (а); оставленная до пересекающегося `Stamp` — `annots.order`, пиксели вне
-/// пересечения равны (Т7).
+/// Part: `keep: Only{Square}`, `stamp: All`. A kept one after a stamped one — equality (a); a kept
+/// one before an intersecting `Stamp` — `annots.order`, the pixels outside the intersection are
+/// equal (T7).
 #[test]
 fn part_stamp_keeps_order() {
     let plan = Annotations {
@@ -561,11 +575,11 @@ fn part_stamp_keeps_order() {
     };
     let run = |bytes: &[u8]| {
         let mut doc = open(bytes);
-        let report = annots::apply(&mut doc, &plan, &EditOptions::default()).expect("операция");
+        let report = annots::apply(&mut doc, &plan, &EditOptions::default()).expect("operation");
         (reopen(&doc), report)
     };
     let order = |report: &annots::Report| report.warnings.iter().any(|w| w.code == "annots.order");
-    // `Stamp` раньше `Square`: порядок рисования прежний.
+    // `Stamp` before `Square`: the drawing order is as before.
     let mut d = inputs::Doc::new();
     let (a1, a2) = (d.ap(1, ""), d.ap(2, ""));
     d.annot(
@@ -592,17 +606,17 @@ fn part_stamp_keeps_order() {
     let source = open(&after.bytes);
     let (got, gc) = rendered(&out, true);
     let (want, wc) = rendered(&source, true);
-    assert_eq!(gc, wc, "компоновщик");
-    assert!(got == want, "пластины выхода и входа");
-    // `Square` раньше `Stamp` (вход `order`): оставленная теперь над впечатанной.
+    assert_eq!(gc, wc, "compositor");
+    assert!(got == want, "plates of the output and the input");
+    // `Square` before `Stamp` (input `order`): the kept one is now above the stamped one.
     let before = inputs::order();
     let (out, report) = run(&before.bytes);
     assert!(order(&report), "{report:?}");
     let source = open(&before.bytes);
     let (got, _) = rendered(&out, true);
     let (want, _) = rendered(&source, true);
-    assert!(got != want, "пересечение должно отличаться");
-    // Пересечение `/Rect` [30 30 50 50] в пикселях при 72 dpi: строки сверху вниз.
+    assert!(got != want, "the intersection must differ");
+    // The intersection of `/Rect` [30 30 50 50] in pixels at 72 dpi: rows from top to bottom.
     let (w, h) = (got.width as usize, got.height as usize);
     let inside = |x: usize, y: usize| {
         let (px, py) = (x as f64 + 0.5, h as f64 - (y as f64 + 0.5));
@@ -612,7 +626,7 @@ fn part_stamp_keeps_order() {
         let (ifpdf_render::Samples::U8(g), ifpdf_render::Samples::U8(wnt)) =
             (&g.samples, &wnt.samples)
         else {
-            panic!("8 бит");
+            panic!("8 bits");
         };
         for y in 0..h {
             for x in 0..w {
@@ -620,7 +634,7 @@ fn part_stamp_keeps_order() {
                     assert_eq!(
                         g[y * w + x],
                         wnt[y * w + x],
-                        "пиксель ({x}, {y}) вне пересечения"
+                        "pixel ({x}, {y}) outside the intersection"
                     );
                 }
             }
@@ -628,14 +642,14 @@ fn part_stamp_keeps_order() {
     }
 }
 
-/// Т6, ревью диффа П2 (Д1, Р3): поле `Tx` без вида и без `/V` — свой вид `Empty`,
-/// `stamped_empty`, печать выхода равна печати входа (рисовать нечего). То же поле с `/V`
-/// рендер рисовал бы (печать входа — `NotReady`, пиксели не сравнить) — отказ
-/// `annots.own_view`, а не снятие как пустого.
+/// T6, diff review of P2 (D1, R3): a `Tx` field without an appearance and without `/V` — its own
+/// appearance `Empty`, `stamped_empty`, the output print equals the input print (nothing to draw).
+/// The same field with `/V` the render would draw (the input print is `NotReady`, the pixels cannot
+/// be compared) — the refusal `annots.own_view`, not removal as an empty one.
 #[test]
 fn own_without_marks_renders_as_input() {
     for value in ["", "/V (Abc)"] {
-        let name = format!("поле Tx без вида {value}");
+        let name = format!("Tx field without an appearance {value}");
         let mut d = inputs::Doc::new();
         let ap = d.add(inputs::stream(FORM, SQUARE));
         d.annot(
@@ -684,7 +698,7 @@ fn own_without_marks_renders_as_input() {
                 let out = reopen(&doc);
                 assert!(
                     rendered(&out, true).0 == rendered(&open(&bytes), true).0,
-                    "{name}: пластины выхода и входа"
+                    "{name}: plates of the output and the input"
                 );
                 assert_eq!(
                     report.stamped_empty.get(&Name::new("Widget")),

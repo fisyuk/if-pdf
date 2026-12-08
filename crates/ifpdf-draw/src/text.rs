@@ -1,6 +1,6 @@
-//! Текст на холсте и текст в кривые (бриф S1-27, Р17, Р19). Коды текста — операнд
-//! `Operand::Codes`: на месте кода — исходный номер глифа, новый номер (CID) пишет
-//! фиксация на то же место (Р17).
+//! Text on the canvas and text as curves (brief S1-27, R17, R19). The text codes are the operand
+//! `Operand::Codes`: at the place of a code is the original glyph number, the new number (CID) is
+//! written by the commit at the same place (R17).
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
@@ -51,7 +51,8 @@ pub struct Text<'a> {
     pub stroke: Option<(Line, Paint)>,
 }
 
-/// Место кодов в чертеже: шрифт, байт первого кода, символы по порядку кодов.
+/// The place of codes in a drawing: the font, the byte of the first code, the characters in code
+/// order.
 #[derive(Clone, Debug)]
 pub(crate) struct Site {
     pub(crate) font: u32,
@@ -59,7 +60,7 @@ pub(crate) struct Site {
     pub(crate) chars: Vec<char>,
 }
 
-/// Кодов в одном `Tj`: строка содержимого ≤ 32 767 байт (прил. C), два байта на код.
+/// Codes in one `Tj`: a content string ≤ 32,767 bytes (Annex C), two bytes per code.
 const CODES_PER_SHOW: usize = 16_383;
 
 impl Text<'_> {
@@ -83,7 +84,7 @@ impl Text<'_> {
         Ok(())
     }
 
-    /// Матрица текста `Tm`.
+    /// The text matrix `Tm`.
     fn tm(&self) -> [f64; 6] {
         let m = self.matrix.0;
         [
@@ -108,7 +109,7 @@ fn hex(value: u16) -> [u8; 4] {
     [digit(12), digit(8), digit(4), digit(0)]
 }
 
-/// Байт кода `i` строки `Tj`, начатой на `at` (Р17): `at + 1 + 4i + ⌊i/60⌋`.
+/// The byte of code `i` of a `Tj` string started at `at` (R17): `at + 1 + 4i + ⌊i/60⌋`.
 pub(crate) fn code_at(at: usize, i: usize) -> usize {
     at + 1 + 4 * i + i / CODES_PER_LINE
 }
@@ -138,7 +139,7 @@ impl Canvas<'_> {
         let embedding = self.draw.font_entry(index)?.embedding;
         if embedding == Embedding::Outlines {
             self.outlined(text, index)?;
-            // Предупреждение — при фиксации, одно на шрифт (ревью диффа посадки 2, п. 7).
+            // The warning is at the commit, one per font (diff review of part 2, item 7).
             self.licensed.insert(index);
             return Ok(());
         }
@@ -203,8 +204,8 @@ impl Canvas<'_> {
         {
             let library = self.draw.library()?;
             let mut face = Face::new(library, bytes).map_err(ft)?;
-            // Контур — один раз на глиф за вызов (повторное ревью правок посадки 2,
-            // п. 3): первая загрузка составного глифа на пределе ссылок стоит до секунды.
+            // The outline once per glyph per call (re-review of the edits of part 2, item 3): the
+            // first load of a composite glyph at the reference limit takes up to a second.
             let mut outlines: BTreeMap<u16, Vec<FtSegment>> = BTreeMap::new();
             let mut pen = 0.0;
             for (gid, width) in &glyphs {
@@ -247,8 +248,7 @@ impl Canvas<'_> {
                             current = (p[0] as f64, p[1] as f64);
                         }
                         FtSegment::Conic(q, p) => {
-                            // Квадратичный → кубический точно: c₁ = p₀ + ⅔(q − p₀),
-                            // c₂ = p₂ + ⅔(q − p₂).
+                            // Quadratic → cubic exactly: c₁ = p₀ + ⅔(q − p₀), c₂ = p₂ + ⅔(q − p₂).
                             let (qx, qy) = (q[0] as f64, q[1] as f64);
                             let (px, py) = (p[0] as f64, p[1] as f64);
                             let c1 = (

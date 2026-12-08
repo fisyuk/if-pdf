@@ -1,5 +1,5 @@
-//! Правка частей по явному условию (бриф S1-68, П1): проверка правил (`parts.invalid`),
-//! затем синтетика Проверки 1.
+//! Edit of parts by an explicit condition (brief S1-68, P1): the check of the rules
+//! (`parts.invalid`), then the synthetics of Check 1.
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
 mod support;
@@ -83,7 +83,8 @@ fn check_ranges() {
     assert!(invalid(&[cmyk([0.6, 0.5])]));
     assert!(invalid(&[cmyk([-0.1, 0.5])]));
     assert!(invalid(&[cmyk([0.0, 1.1])]));
-    // Вне [0, 1] — только у семейств с компонентами в [0, 1]: у Lab тот же интервал верен.
+    // Outside [0, 1] — only for families with components in [0, 1]: for Lab the same interval is
+    // valid.
     let wide = [-100.0, 100.0];
     assert_eq!(
         code(&[fill(vec![components(Family::Lab, &[wide; 3])])]),
@@ -118,7 +119,7 @@ fn check_component_count() {
             assert_eq!(invalid(&rules), count != n, "{family:?}, {count}");
         }
     }
-    // Число компонент ICCBased и DeviceN — по части, не по правилу.
+    // The number of components of ICCBased and DeviceN — by the part, not by the rule.
     for family in [
         Family::IccBased,
         Family::DeviceN,
@@ -140,7 +141,7 @@ fn check_colorant_name() {
     assert_eq!(code(&[fill(vec![colorant(&"я".repeat(63), None)])]), None);
     assert_eq!(code(&[fill(vec![colorant(&"X".repeat(127), None)])]), None);
     assert!(invalid(&[fill(vec![colorant(&"X".repeat(128), None)])]));
-    // Длина — в байтах UTF-8: 64 знака «я» — 128 байт.
+    // Length — in UTF-8 bytes: 64 characters `\u{44f}` — 128 bytes.
     assert!(invalid(&[fill(vec![colorant(&"я".repeat(64), None)])]));
 }
 
@@ -152,7 +153,7 @@ fn rules_json() {
                               {"colorant": {"name": "X", "alone": true}}],
                    "layers": "visible"},
                    "change": {"overprint": true, "mode": 1}}]"#;
-    let rules: Vec<Rule> = serde_json::from_str(text).expect("правила читаются");
+    let rules: Vec<Rule> = serde_json::from_str(text).expect("the rules are read");
     let mut select = Select::new(
         BTreeSet::from([Side::PathFill, Side::TextStroke]),
         Layers::Visible,
@@ -173,9 +174,9 @@ fn rules_json() {
     change.overprint = Some(true);
     change.mode = Some(1);
     assert_eq!(rules, vec![Rule { select, change }]);
-    // Запись и чтение дают то же.
+    // Write and read give the same.
     let again: Vec<Rule> =
-        serde_json::from_str(&serde_json::to_string(&rules).expect("запись")).expect("чтение");
+        serde_json::from_str(&serde_json::to_string(&rules).expect("entry")).expect("reading");
     assert_eq!(again, rules);
 }
 
@@ -193,16 +194,16 @@ fn rules_json_unknown_field() {
         r#"{"select": {"sides": ["image"], "layers": "all",
             "colors": [{"components": {"family": "Lab", "ranges": [], "x": 1}}]},
             "change": {"overprint": false}}"#,
-        // Слой без умолчания (Т4).
+        // A layer without a default (T4).
         r#"{"select": {"sides": ["image"]}, "change": {"overprint": false}}"#,
     ] {
         assert!(serde_json::from_str::<Rule>(bad).is_err(), "{bad}");
     }
 }
 
-// --- Синтетика Проверки 1 -------------------------------------------------------------
+// --- Synthetics of Check 1 ------------------------------------------------------------
 
-/// Страница 100 × 100: содержимое — объект 4, ресурсы — прямые.
+/// A 100 × 100 page: the content — object 4, the resources — direct.
 fn page(content: &str, resources: &str) -> Vec<u8> {
     page_with(content, resources, &[])
 }
@@ -220,34 +221,34 @@ fn planned(bytes: &[u8], rules: &[Rule]) -> Result<PartsPlan, String> {
     plan(&open(bytes), rules, &Limits::default()).map_err(|e| e.code.into_owned())
 }
 
-/// План, правка и запись; без правок — вход.
+/// Plan, edit and write; without edits — the input.
 fn edited(bytes: &[u8], rules: &[Rule]) -> (Vec<u8>, PartsPlan) {
     let mut doc = open(bytes);
-    let plan = plan(&doc, rules, &Limits::default()).expect("план");
-    let applied = apply(&mut doc, &plan, &EditOptions::default()).expect("правка");
+    let plan = plan(&doc, rules, &Limits::default()).expect("plan");
+    let applied = apply(&mut doc, &plan, &EditOptions::default()).expect("edit");
     if plan.is_empty() {
-        assert!(applied.objects.is_empty(), "пустой план ничего не пишет");
+        assert!(applied.objects.is_empty(), "an empty plan writes nothing");
         return (bytes.to_vec(), plan);
     }
-    let saved = doc.save(&SaveOptions::default()).expect("запись");
+    let saved = doc.save(&SaveOptions::default()).expect("entry");
     (saved.bytes.to_vec(), plan)
 }
 
-/// Распакованный поток объекта `number`.
+/// The unpacked stream of object `number`.
 fn data(bytes: &[u8], number: u32) -> String {
     let doc = open(bytes);
     let value = doc
         .value(ObjId::new(number, 0))
-        .expect("объект")
-        .expect("есть");
-    let stream = value.stream().expect("поток");
+        .expect("object")
+        .expect("present");
+    let stream = value.stream().expect("stream");
     let mut out = Vec::new();
     let mut work = ifpdf_model::filter::Work::new(1 << 26);
     doc.decode(stream, 1 << 24, &mut work, |chunk| {
         out.extend_from_slice(chunk)
     })
-    .expect("распаковка");
-    String::from_utf8(out).expect("текст")
+    .expect("unpacking");
+    String::from_utf8(out).expect("text")
 }
 
 fn cmyk(c: f32, m: f32) -> ColorTest {
@@ -257,8 +258,8 @@ fn cmyk(c: f32, m: f32) -> ColorTest {
     )
 }
 
-/// Заливка пути под правилом: обёртка с `/op`, пластины — как у двойника с наложением,
-/// записанным руками.
+/// A path fill under a rule: a wrapper with `/op`, the plates — as the twin with overprint written
+/// by hand.
 #[test]
 fn path_fill_wrapped() {
     let input = page("0 1 0 0 k 0 0 100 100 re f 1 0 0 0 k 10 10 50 50 re f", "");
@@ -281,15 +282,15 @@ fn path_fill_wrapped() {
     assert_eq!((count.selected, count.edited, count.already), (1, 1, 0));
     assert_eq!(plan.report().new_states, 1);
     assert_eq!(plates(&out), plates(&twin));
-    // Повтор на выходе — ноль правок, часть «уже».
-    let again = planned(&out, &rules).expect("план");
+    // A repeat on the output — zero edits, the part is 'already'.
+    let again = planned(&out, &rules).expect("plan");
     assert!(again.is_empty());
     assert_eq!(again.report().rules[0].sides[&Side::PathFill].already, 1);
 }
 
-/// Глиф Type 3 `d1`: его рисования приходят до события оператора показа во внешнем
-/// потоке, место — показ, чей span даёт событие показа перед входом в глиф. Общий глиф у
-/// двух показов разного цвета: правка только у показа выбранного цвета.
+/// A Type 3 glyph `d1`: its paintings come before the event of the show operator in the outer
+/// stream, the place — the show whose span gives the show event before entering the glyph. A glyph
+/// shared by two shows of different colours: an edit only at the show of the selected colour.
 #[test]
 fn type3_glyph_place_is_its_show() {
     let font = "<</Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
@@ -328,8 +329,8 @@ fn type3_glyph_place_is_its_show() {
     );
 }
 
-/// Чужой `gs` с наложением и непарный `q`/`Q` внутри места — `parts.context`; `gs` без
-/// ключей наложения — правка вставкой с возвратом.
+/// A foreign `gs` with overprint and an unpaired `q`/`Q` inside a place — `parts.context`; a `gs`
+/// without overprint keys — an edit by an insertion with a return.
 #[test]
 fn foreign_operators_inside_place() {
     let res = "<</ExtGState <</G <</OP false>> /N <</LW 2>>>>>>";
@@ -351,7 +352,7 @@ fn foreign_operators_inside_place() {
     assert_eq!(data(&out, 4), "/pdfe1 gs\n5 5 10 10 re /N gs f\n/pdfe2 gs");
 }
 
-/// Правило, которое ничего не выбрало, — предупреждение `parts.no_match`, правок нет.
+/// A rule that selected nothing — the warning `parts.no_match`, no edits.
 #[test]
 fn no_match_warns() {
     let input = page("1 0 0 0 k 10 10 50 50 re f", "");
@@ -362,16 +363,16 @@ fn no_match_warns() {
     assert_eq!(codes, ["parts.no_match"]);
 }
 
-// --- Синтетика Проверки 1: стороны, формы, Type 3, ресурсы ----------------------------
+// --- Synthetics of Check 1: sides, forms, Type 3, resources ---------------------------
 
-/// Правило со слоем `layers`.
+/// A rule with the layer `layers`.
 fn rule_in(layers: Layers, sides: &[Side], colors: Vec<ColorTest>, overprint: bool) -> Rule {
     let mut rule = rule(sides, colors, Some(overprint), None);
     rule.select.layers = layers;
     rule
 }
 
-/// Краски X, Y и DeviceN [X Y] (функция — объект 70, см. `devicen`).
+/// Inks X, Y and DeviceN [X Y] (the function — object 70, see `devicen`).
 fn seps() -> String {
     format!(
         "/ColorSpace <</X {} /Y {} /N [/DeviceN [/X /Y] /DeviceCMYK 70 0 R]>>",
@@ -390,7 +391,7 @@ fn devicen() -> (u32, Vec<u8>) {
     )
 }
 
-/// Документ из страниц 100 × 100 и прочих объектов (они заменяют одноимённые).
+/// A document of 100 × 100 pages and other objects (they replace the same-named ones).
 fn doc_of(pages: &[(&str, &str)], extra: &[(u32, Vec<u8>)]) -> Doc {
     let pages = pages
         .iter()
@@ -403,13 +404,13 @@ fn doc_of(pages: &[(&str, &str)], extra: &[(u32, Vec<u8>)]) -> Doc {
     doc
 }
 
-/// Новые `ExtGState` выхода: (`/OP`, `/op`, `/OPM`) по номерам объектов.
+/// New `ExtGState` of the output: (`/OP`, `/op`, `/OPM`) by object numbers.
 fn states(input: &[u8], out: &[u8]) -> Vec<(Option<bool>, Option<bool>, Option<i64>)> {
     let before = raws(input);
     let doc = open(out);
     let mut found = Vec::new();
     for number in raws(out).keys().filter(|n| !before.contains_key(n)) {
-        let Some(value) = doc.value(ObjId::new(*number, 0)).expect("объект") else {
+        let Some(value) = doc.value(ObjId::new(*number, 0)).expect("object") else {
             continue;
         };
         let Some(dict) = value.object().and_then(|o| o.as_dict()) else {
@@ -440,15 +441,15 @@ fn count(plan: &PartsPlan, rule: usize, side: Side) -> (u64, u64, u64) {
     (c.selected, c.edited, c.already)
 }
 
-/// Повтор правила на выходе — ноль правок: имя достижимо из потока места и ставит то,
-/// что запрошено.
+/// A repeat of the rule on the output — zero edits: the name is reachable from the stream of the
+/// place and sets what was requested.
 fn settled(out: &[u8], rules: &[Rule]) {
-    let again = planned(out, rules).expect("повтор");
-    assert!(again.is_empty(), "повтор правит снова");
+    let again = planned(out, rules).expect("repeat");
+    assert!(again.is_empty(), "a repeat edits again");
 }
 
-/// `B` с одной выбранной стороной: `/OP` пишется вместе с `/op` текущего значения, иначе
-/// `/OP` без `/op` поставил бы и заливку (табл. 57); с двумя — обе.
+/// `B` with one selected side: `/OP` is written together with the current `/op` value, otherwise
+/// `/OP` without `/op` would set the fill too (Table 57); with two — both.
 #[test]
 fn fill_stroke_one_and_both_sides() {
     let res = format!("<<{}>>", seps());
@@ -472,7 +473,7 @@ fn fill_stroke_one_and_both_sides() {
     assert_ne!(plates(&out), plates(&twin("/OP true")));
     settled(&out, &stroke);
     dump("b_stroke", &input, &out, &twin("/OP true /op false"));
-    // Фон — тоже заливка: выбор по краске X.
+    // The background is a fill too: the selection by the ink X.
     let both = [rule(
         &[Side::PathStroke, Side::PathFill],
         vec![colorant("X", None)],
@@ -486,7 +487,8 @@ fn fill_stroke_one_and_both_sides() {
     dump("b_both", &input, &out, &twin("/OP true /op true"));
 }
 
-/// Текст в `BT` с `Tr` 2 и путь с `W` — вставка с возвратом; у текста `/OP` с `/op`.
+/// Text in `BT` with `Tr` 2 and a path with `W` — an insertion with a return; for text `/OP` with
+/// `/op`.
 #[test]
 fn text_and_clip_insert_with_restore() {
     let font = "<</Font <</F <</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>>>>>";
@@ -520,8 +522,8 @@ fn text_and_clip_insert_with_restore() {
     settled(&out, &rules);
 }
 
-/// `Do` изображения, трафарет, `BI` и `sh` — обёртка; две обёртки встык: конец первой
-/// раньше начала второй.
+/// `Do` of an image, a stencil, `BI` and `sh` — a wrapper; two wrappers back to back: the end of
+/// the first is before the start of the second.
 #[test]
 fn images_stencil_inline_shading_wrapped() {
     let res = "<</XObject <</Im 10 0 R /St 11 0 R>> /Shading <</Sh 12 0 R>>>>";
@@ -568,7 +570,7 @@ fn images_stencil_inline_shading_wrapped() {
     assert_eq!(count(&plan, 0, Side::Stencil), (1, 1, 0));
     assert_eq!(count(&plan, 0, Side::Shading), (1, 1, 0));
     settled(&out, &rules);
-    // Встык: порядок вставок в одной позиции.
+    // Back to back: the order of insertions at one position.
     let input = page_with("/Im Do/Im Do", res, &extra);
     let (out, _) = edited(&input, &rules);
     let text = data(&out, 4);
@@ -582,7 +584,7 @@ fn images_stencil_inline_shading_wrapped() {
     settled(&out, &rules);
 }
 
-/// Форма: правка в её потоке по всем исполнениям (Т9); цвет — от вызывающего.
+/// A form: an edit in its stream over all executions (T9); the colour — from the caller.
 #[test]
 fn form_executions() {
     let extra = |res: &str| vec![(10, form(b"10 10 50 50 re f", res, ""))];
@@ -594,7 +596,7 @@ fn form_executions() {
         None,
     )];
     let wrapped = "q /pdfe1 gs\n10 10 50 50 re f\nQ";
-    // Два вызова в одном состоянии — одна правка.
+    // Two calls in one state — one edit.
     let input = page_with("1 0 0 0 k /F Do /F Do", res, &extra("<<>>"));
     let (out, plan) = edited(&input, &rules);
     assert_eq!(data(&out, 10), wrapped);
@@ -602,12 +604,12 @@ fn form_executions() {
     assert_eq!(count(&plan, 0, Side::PathFill), (2, 2, 0));
     assert_eq!(plan.report().streams, 1);
     settled(&out, &rules);
-    // Разные состояния, T есть: второй вызов не выбран, но уже под наложением.
+    // Different states, T is there: the second call is not selected, but already under overprint.
     let input = page_with("1 0 0 0 k /F Do /G gs 0 1 0 0 k /F Do", res, &extra("<<>>"));
     let (out, plan) = edited(&input, &rules);
     assert_eq!(data(&out, 10), wrapped);
     assert_eq!(count(&plan, 0, Side::PathFill), (1, 1, 0));
-    // T нет: второй вызов не выбран и без наложения.
+    // No T: the second call is not selected and without overprint.
     let input = page_with("1 0 0 0 k /F Do 0 1 0 0 k /F Do", res, &extra("<<>>"));
     assert_eq!(
         planned(&input, &rules).err().as_deref(),
@@ -760,9 +762,9 @@ fn form_without_resources_names_in_page() {
     assert_eq!(gstates(&out, Doc::page_object(0)), ["pdfe1"]);
     assert_eq!(form_keys(&out, 11), form_keys(&input, 11));
     checked(&out, &rules);
-    // Appearance with own /Resources holding /pdfe1 calls F without /Resources: the
-    // appearance is a caller, so the page's new name is another one; the appearance is
-    // untouched (diff review П3, finding 1).
+    // Appearance with own /Resources holding /pdfe1 calls F without /Resources: the appearance is a
+    // caller, so the page's new name is another one; the appearance is untouched (diff review P3,
+    // finding 1).
     let input = Doc::new(vec![
         Page::new(b"", "<<>>").extra(" /MediaBox [0 0 100 100] /Annots [20 0 R]"),
     ])
@@ -789,7 +791,7 @@ fn form_without_resources_names_in_page() {
     checked(&out, &rules);
 }
 
-/// Вид аннотации: держатель — его поток, имя — в его `/Resources`.
+/// Annotation appearance: the holder — its stream, the name — in its `/Resources`.
 #[test]
 fn annotation_appearance() {
     let body = b"/Y cs 1 scn 0 0 100 100 re f /X cs 1 scn 10 10 50 50 re f";
@@ -827,12 +829,12 @@ fn annotation_appearance() {
     dump("annotation", &input, &out, &twin);
 }
 
-/// Шрифт Type 3 (объект 10) с глифом `a` — объект 11, ресурсы шрифта `res`.
+/// A Type 3 font (object 10) with the glyph `a` — object 11, the font resources `res`.
 fn type3(glyph: &[u8], res: &str) -> Vec<(u32, Vec<u8>)> {
     type3_at(10, glyph, res)
 }
 
-/// Шрифт Type 3 — объект `font`, глиф — `font + 1`.
+/// A Type 3 font — object `font`, the glyph — `font + 1`.
 fn type3_at(font: u32, glyph: &[u8], res: &str) -> Vec<(u32, Vec<u8>)> {
     let res = if res.is_empty() {
         String::new()
@@ -849,8 +851,8 @@ fn type3_at(font: u32, glyph: &[u8], res: &str) -> Vec<(u32, Vec<u8>)> {
     vec![(font, dict.into_bytes()), (font + 1, stream("", glyph))]
 }
 
-/// Type 3: `d0` со своим цветом, `d1` с `gs` внутри, отказы `d0` с `/OP` и `d1` с
-/// обводкой, `Tr` 3 и `Tr` 7.
+/// Type 3: `d0` with its own colour, `d1` with `gs` inside, refusals of `d0` with `/OP` and `d1`
+/// with a stroke, `Tr` 3 and `Tr` 7.
 #[test]
 fn type3_cases() {
     let show = |render: u8, glyph: &[u8], res: &str| {
@@ -868,17 +870,18 @@ fn type3_cases() {
         &[[0.0, 0.0], [0.0, 0.0], [1.0, 1.0], [0.0, 0.0]],
     );
     let by = |color: ColorTest| [rule(&[Side::TextFill], vec![color], Some(true), None)];
-    // d0 со своим цветом: часть — цвета глифа, не показа.
+    // d0 with its own colour: the part is of the glyph colours, not of the show.
     let d0 = show(0, b"1000 0 d0 0 0 1 0 k 0 0 1000 1000 re f", "");
     let (out, _) = edited(&d0, &by(yellow.clone()));
     assert_eq!(data(&out, 4), edited_show(0));
-    assert!(planned(&d0, &by(cmyk(1.0, 0.0))).expect("план").is_empty());
-    // d1 с gs внутри: цвет и op — показа (Т6), gs глифа не мешает.
+    assert!(planned(&d0, &by(cmyk(1.0, 0.0))).expect("plan").is_empty());
+    // d1 with gs inside: the colour and op are of the show (T6), the gs of the glyph does not
+    // interfere.
     let gs = "<</ExtGState <</G <</op false>>>>>>";
     let d1 = show(0, b"1000 0 0 0 1000 1000 d1 /G gs 0 0 1000 1000 re f", gs);
     let (out, _) = edited(&d1, &by(cmyk(1.0, 0.0)));
     assert_eq!(data(&out, 4), edited_show(0));
-    // d0 с /OP в глифе и обводка в глифе d1 — отказ.
+    // d0 with /OP in the glyph and a stroke in a d1 glyph — refusal.
     let op = "<</ExtGState <</G <</OP true>>>>>>";
     let d0_op = show(0, b"1000 0 d0 /G gs 0 0 1000 1000 re f", op);
     let any = [rule(&[Side::TextFill], Vec::new(), Some(true), None)];
@@ -891,9 +894,9 @@ fn type3_cases() {
         planned(&d1_stroke, &any).err().as_deref(),
         Some("parts.context")
     );
-    // Tr 3: глиф не рисуется — hidden; Tr 7 — части.
+    // Tr 3: the glyph is not painted — hidden; Tr 7 — parts.
     let glyph = b"1000 0 0 0 1000 1000 d1 0 0 1000 1000 re f";
-    let hidden = planned(&show(3, glyph, ""), &any).expect("план");
+    let hidden = planned(&show(3, glyph, ""), &any).expect("plan");
     assert!(hidden.is_empty());
     assert_eq!((hidden.report().hidden, hidden.report().parts), (1, 0));
     let clip = show(7, glyph, "");
@@ -901,8 +904,8 @@ fn type3_cases() {
     assert_eq!(data(&out, 4), edited_show(7));
 }
 
-/// Плиточная ячейка — ни правок, ни отказа (Т7); узор-шейдинг со своим `/ExtGState` —
-/// `parts.pattern`, без ключей наложения — правка.
+/// A tiling cell — neither edits nor refusal (T7); a shading pattern with its own `/ExtGState` —
+/// `parts.pattern`, without overprint keys — an edit.
 #[test]
 fn tiling_cell_and_shading_pattern() {
     let tiling = stream(
@@ -938,7 +941,7 @@ fn tiling_cell_and_shading_pattern() {
         res,
         &[(10, tiling.clone()), (11, shading(""))],
     );
-    let plan = planned(&cell, &all).expect("план");
+    let plan = planned(&cell, &all).expect("plan");
     assert!(plan.is_empty());
     assert!(plan.report().cells >= 2, "{:?}", plan.report());
     assert_eq!(plan.report().parts, 0);
@@ -961,8 +964,8 @@ fn tiling_cell_and_shading_pattern() {
     );
 }
 
-/// Общий `OPM` у `B`: другая сторона в DeviceCMYK под наложением — отказ; в Separation —
-/// правка.
+/// Shared `OPM` of `B`: the other side in DeviceCMYK under overprint — refusal; in Separation — an
+/// edit.
 #[test]
 fn shared_mode() {
     let res = format!("<<{} /ExtGState <</G <</OP true>>>>>>", seps());
@@ -989,13 +992,14 @@ fn shared_mode() {
     settled(&out, &rules);
 }
 
-/// `ExtGState` входа с `/OP` без `/op` ставит и заливку (Т1): заливка уже под наложением.
+/// The input `ExtGState` with `/OP` without `/op` sets the fill too (T1): the fill is already under
+/// overprint.
 #[test]
 fn input_op_without_fill_key() {
     let res = "<</ExtGState <</G <</OP true>>>>>>";
     let input = page("/G gs 1 0 0 0 k 10 10 50 50 re f", res);
     let on = [rule(&[Side::PathFill], Vec::new(), Some(true), None)];
-    let plan = planned(&input, &on).expect("план");
+    let plan = planned(&input, &on).expect("plan");
     assert!(plan.is_empty());
     assert_eq!(count(&plan, 0, Side::PathFill), (1, 0, 1));
     let off = [rule(&[Side::PathFill], Vec::new(), Some(false), None)];
@@ -1008,8 +1012,8 @@ fn input_op_without_fill_key() {
     settled(&out, &off);
 }
 
-/// Скрытое `BDC`: при `Visible` — в `hidden`, при `All` — выбрано (Т4); форма под
-/// выключенным `/OC` — `unreached`.
+/// A hidden `BDC`: at `Visible` — to `hidden`, at `All` — selected (T4); a form under a disabled
+/// `/OC` — `unreached`.
 #[test]
 fn hidden_content() {
     let ocg = b"<</Type /OCG /Name (L)>>".to_vec();
@@ -1037,7 +1041,7 @@ fn hidden_content() {
         Vec::new(),
         true,
     )];
-    let plan = planned(&marked, &visible).expect("план");
+    let plan = planned(&marked, &visible).expect("plan");
     assert!(plan.is_empty());
     assert_eq!(plan.report().hidden, 1);
     let all = [rule_in(Layers::All, &[Side::PathFill], Vec::new(), true)];
@@ -1046,13 +1050,13 @@ fn hidden_content() {
         data(&out, 4),
         "/OC /L BDC 1 0 0 0 k q /pdfe1 gs\n10 10 50 50 re f\nQ EMC"
     );
-    let off = planned(&bytes("/F Do"), &all).expect("план");
+    let off = planned(&bytes("/F Do"), &all).expect("plan");
     assert!(off.is_empty());
     assert_eq!((off.report().unreached, off.report().parts), (1, 0));
 }
 
-/// Общий `/Contents` двух страниц: одна правка, имя — у обеих; место через границу частей
-/// `/Contents` — вставка с возвратом.
+/// Shared `/Contents` of two pages: one edit, the name — in both; a place across the boundary of
+/// `/Contents` parts — an insertion with a return.
 #[test]
 fn shared_and_split_contents() {
     let rules = [rule(&[Side::PathFill], Vec::new(), Some(true), None)];
@@ -1092,25 +1096,25 @@ fn shared_and_split_contents() {
     settled(&out, &rules);
 }
 
-/// `/Resources` страницы: унаследованный, косвенный общий у двух страниц (правка на месте,
-/// одно имя), прямой с косвенным `/ExtGState`; `pdfe1` во входе — следующее имя.
+/// `/Resources` of a page: inherited, indirect shared by two pages (an edit in place, one name),
+/// direct with an indirect `/ExtGState`; `pdfe1` in the input — the next name.
 #[test]
 fn page_resource_holders() {
     let rules = [rule(&[Side::PathFill], Vec::new(), Some(true), None)];
     let body = "1 0 0 0 k 10 10 50 50 re f";
     let wrapped = |n: u32| format!("1 0 0 0 k q /pdfe{n} gs\n10 10 50 50 re f\nQ");
     let has = |out: &[u8], number: u32, name: &str| {
-        let raw = raws(out).remove(&number).expect("объект");
+        let raw = raws(out).remove(&number).expect("object");
         raw.windows(name.len()).any(|w| w == name.as_bytes())
     };
-    // Унаследованный.
+    // Inherited.
     let inherited = doc_of(&[(body, "")], &[])
         .pages_extra(" /Resources <</ExtGState <</G <</LW 1>>>>>>")
         .bytes();
     let (out, _) = edited(&inherited, &rules);
     assert_eq!(data(&out, 4), wrapped(1));
     settled(&out, &rules);
-    // Косвенный общий.
+    // Indirect shared.
     let common = doc_of(
         &[(body, "50 0 R"), (body, "50 0 R")],
         &[(50, b"<</ExtGState <</G <</LW 1>>>>>>".to_vec())],
@@ -1121,7 +1125,7 @@ fn page_resource_holders() {
     assert!(has(&out, 50, "/pdfe1"));
     assert_eq!(plan.report().new_states, 1);
     settled(&out, &rules);
-    // Прямой с косвенным /ExtGState.
+    // Direct with an indirect /ExtGState.
     let split = doc_of(
         &[(body, "<</ExtGState 52 0 R>>")],
         &[(52, b"<</G <</LW 1>>>>".to_vec())],
@@ -1130,14 +1134,14 @@ fn page_resource_holders() {
     let (out, _) = edited(&split, &rules);
     assert!(has(&out, 52, "/pdfe1"));
     settled(&out, &rules);
-    // pdfe1 уже занято.
+    // pdfe1 is already taken.
     let taken = page(body, "<</ExtGState <</pdfe1 <</LW 1>>>>>>");
     let (out, _) = edited(&taken, &rules);
     assert_eq!(data(&out, 4), wrapped(2));
     settled(&out, &rules);
 }
 
-/// `Family(DeviceCMYK)` не выбирает DeviceCMYK под `/DefaultCMYK` (Т10).
+/// `Family(DeviceCMYK)` does not select DeviceCMYK under `/DefaultCMYK` (T10).
 #[test]
 fn default_cmyk() {
     let icc = common::Icc::v4().bytes(&[]);
@@ -1149,14 +1153,14 @@ fn default_cmyk() {
     let by = |family: Family| [fill(vec![ColorTest::Family(family)])];
     assert!(
         planned(&input, &by(Family::DeviceCmyk))
-            .expect("план")
+            .expect("plan")
             .is_empty()
     );
-    let plan = planned(&input, &by(Family::IccBased)).expect("план");
+    let plan = planned(&input, &by(Family::IccBased)).expect("plan");
     assert_eq!(count(&plan, 0, Side::PathFill), (1, 1, 0));
 }
 
-/// `Colorant`: Separation, DeviceN, `alone`, изображение без интервала.
+/// `Colorant`: Separation, DeviceN, `alone`, an image without an interval.
 #[test]
 fn colorant_tests() {
     let res = format!("<<{} /XObject <</Im 10 0 R>>>>", seps());
@@ -1180,7 +1184,7 @@ fn colorant_tests() {
             range,
             alone,
         };
-        let plan = planned(&input, &[rule(&[side], vec![test], Some(true), None)]).expect("план");
+        let plan = planned(&input, &[rule(&[side], vec![test], Some(true), None)]).expect("plan");
         count(&plan, 0, side).0
     };
     assert_eq!(selected(Side::PathFill, "X", Some([0.5, 0.5]), false), 3);
@@ -1193,20 +1197,22 @@ fn colorant_tests() {
     assert_eq!(selected(Side::Image, "X", Some([0.0, 1.0]), false), 0);
 }
 
-/// Пары для сверки с gs (`method/s168_twins.py`, E1, E2, E5, E6): при `S168_TWINS=<папка>`
-/// пишутся вход, выход механизма и двойник, где наложение записано руками.
+/// Pairs for comparison with gs (`method/s168_twins.py`, E1, E2, E5, E6): with
+/// `S168_TWINS=<directory>` the input, the mechanism's output and the twin with the overprint
+/// written by hand are written.
 fn dump(name: &str, input: &[u8], out: &[u8], twin: &[u8]) {
     let Some(dir) = std::env::var_os("S168_TWINS") else {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
     for (kind, bytes) in [("in", input), ("out", out), ("twin", twin)] {
-        std::fs::write(dir.join(format!("{name}.{kind}.pdf")), bytes).expect("запись пары");
+        std::fs::write(dir.join(format!("{name}.{kind}.pdf")), bytes).expect("writing the pair");
     }
 }
 
-/// Двойники на плашках: фон Y без наложения, объект X; правило выбирает X. Пластины своего
-/// рендера выхода равны двойнику и отличаются от входа (наложение видно).
+/// Twins on spot inks: background Y without overprint, object X; the rule selects X. The plates of
+/// our own renderer of the output equal the twin and differ from the input (the overprint is
+/// visible).
 #[test]
 fn twins_on_spots() {
     let res = format!(
@@ -1298,25 +1304,28 @@ fn twins_on_spots() {
         let twin = page_with(&format!("{bg}{twin_content}"), &res, &twin_objects);
         let rules = [rule(&[side], x.clone(), Some(true), None)];
         let (out, _) = edited(&input, &rules);
-        assert!(plates(&out) == plates(&twin), "{name}: выход и двойник");
-        // Свой рендер применяет `gs` внутри глифа `d1` (gs — нет, E6): наложение этого
-        // глифа видно только у gs (`method/s168_twins.py`).
+        assert!(plates(&out) == plates(&twin), "{name}: output and twin");
+        // Our own renderer applies `gs` inside a `d1` glyph (gs — not, E6): the overprint of this
+        // glyph is visible only with gs (`method/s168_twins.py`).
         if name != "type3_d1_gs" {
-            assert!(plates(&out) != plates(&input), "{name}: наложение не видно");
+            assert!(
+                plates(&out) != plates(&input),
+                "{name}: the overprint is not visible"
+            );
         }
         settled(&out, &rules);
         dump(name, &input, &out, &twin);
     }
 }
 
-// --- Бомбы (Проверка 5) ----------------------------------------------------------------
+// --- Bombs (Check 5) -----------------------------------------------------------------
 
-/// Вложенные формы с повторами: каждая зовёт следующую дважды, 2⁴⁰ исполнений листа —
-/// `pdf.limit` (предел интерпретатора — 2²⁸ операторов с повторами) за время, без зависания.
-/// Лист — одно рисование и 4 000 дешёвых операторов: до предела около 2¹⁶ исполнений листа.
-/// Время — у интерпретатора (2²⁸ операторов): в `--release` около 30 с, в отладочной сборке
-/// дольше минуты, поэтому только `cargo test --release -p ifpdf-inks --test parts --
-/// --ignored` (`measurements.md`).
+/// Nested forms with repeats: each calls the next twice, 2⁴⁰ executions of the leaf — `pdf.limit`
+/// (the interpreter limit — 2²⁸ operators with repeats) in time, without hanging. The leaf — one
+/// painting and 4,000 cheap operators: up to the limit about 2¹⁶ executions of the leaf. The time
+/// is the interpreter's (2²⁸ operators): in `--release` about 30 s, in a debug build longer than a
+/// minute, so only `cargo test --release -p ifpdf-inks --test parts -- --ignored`
+/// (`measurements.md`).
 #[test]
 #[ignore]
 fn bomb_nested_forms() {
@@ -1343,8 +1352,8 @@ fn bomb_nested_forms() {
     assert_eq!(result.as_deref(), Some("pdf.limit"));
 }
 
-/// Работа правил — различные ключи × правила: 40 000 ключей × 1 024 правила > 2²⁵ —
-/// `pdf.limit`; те же правила на 1 000 ключей — план.
+/// Work of the rules — different keys × rules: 40,000 keys × 1,024 rules > 2²⁵ — `pdf.limit`; the
+/// same rules on 1,000 keys — a plan.
 #[test]
 fn bomb_keys_by_rules() {
     let content = |keys: usize| {
@@ -1364,7 +1373,7 @@ fn bomb_keys_by_rules() {
     assert_eq!(result.as_deref(), Some("pdf.limit"));
 }
 
-/// 1 025 правил — `parts.invalid` у плана, до прохода.
+/// 1,025 rules — `parts.invalid` at the plan, before the pass.
 #[test]
 fn too_many_rules_in_plan() {
     let rules = vec![rule(&[Side::PathFill], Vec::new(), Some(true), None); 1025];
@@ -1375,9 +1384,9 @@ fn too_many_rules_in_plan() {
     );
 }
 
-// --- Ревью диффа П1: правила брифа, которые мутация не роняла -------------------------
+// --- Diff review of P1: rules of the brief that the mutation did not break -------------
 
-/// Все стороны.
+/// All sides.
 const ALL_SIDES: [Side; 7] = [
     Side::PathFill,
     Side::PathStroke,
@@ -1388,9 +1397,9 @@ const ALL_SIDES: [Side; 7] = [
     Side::Shading,
 ];
 
-/// Вставка с возвратом у обводки с `W`: `/OP` пишется вместе с `/op` прежнего значения
-/// (табл. 57: `/OP` без `/op` ставит и `op`, а возврат его сбрасывает). Соседняя заливка
-/// после правки обводки — под тем же наложением, что во входе.
+/// An insertion with a return at a stroke with `W`: `/OP` is written together with the `/op` of the
+/// former value (Table 57: `/OP` without `/op` sets `op` too, and the return resets it). A
+/// neighbouring fill after the edit of the stroke — under the same overprint as in the input.
 #[test]
 fn insert_writes_op_with_fill_key() {
     let input = page(
@@ -1398,12 +1407,15 @@ fn insert_writes_op_with_fill_key() {
         "<</ExtGState <</A <</op true>>>>>>",
     );
     let fills = [rule(&[Side::PathFill], Vec::new(), Some(true), None)];
-    let before = planned(&input, &fills).expect("план входа");
-    assert!(before.is_empty(), "заливка входа уже под наложением");
+    let before = planned(&input, &fills).expect("input plan");
+    assert!(
+        before.is_empty(),
+        "the input fill is already under overprint"
+    );
     let stroke = [rule(&[Side::PathStroke], Vec::new(), Some(true), None)];
     let (out, plan) = edited(&input, &stroke);
     assert_eq!(count(&plan, 0, Side::PathStroke), (1, 1, 0));
-    // Вставка: `OP true` с прежним `op true`; возврат: прежние `OP false`, `op true`.
+    // Insertion: `OP true` with the former `op true`; return: the former `OP false`, `op true`.
     let mut written = states(&input, &out);
     written.sort();
     assert_eq!(
@@ -1414,16 +1426,16 @@ fn insert_writes_op_with_fill_key() {
         ]
     );
     settled(&out, &stroke);
-    let after = planned(&out, &fills).expect("план выхода");
-    assert!(after.is_empty(), "заливка потеряла op входа");
+    let after = planned(&out, &fills).expect("output plan");
+    assert!(after.is_empty(), "the fill lost the input op");
     assert_eq!(
         count(&after, 0, Side::PathFill),
         count(&before, 0, Side::PathFill)
     );
 }
 
-/// Рисования группы мягкой маски — не части (`masks`): правило на все стороны их не
-/// выбирает.
+/// Paintings of a soft mask group are not parts (`masks`): a rule for all sides does not select
+/// them.
 #[test]
 fn soft_mask_paints_not_parts() {
     let input = page_with(
@@ -1439,15 +1451,15 @@ fn soft_mask_paints_not_parts() {
         )],
     );
     let all = [rule(&ALL_SIDES, Vec::new(), Some(true), None)];
-    let plan = planned(&input, &all).expect("план");
+    let plan = planned(&input, &all).expect("plan");
     assert!(plan.is_empty());
     assert!(plan.report().masks >= 1);
     assert_eq!(plan.report().parts, 0);
 }
 
-/// Место с общим началом и разными концами в разных исполнениях — `parts.context`:
-/// `/Contents [A B]` и `[A C]`, путь начат в A и закрашен в B или C. С одинаковыми концами
-/// (`[A B]` у обеих) — правка.
+/// A place with a common start and different ends in different executions — `parts.context`:
+/// `/Contents [A B]` and `[A C]`, a path started in A and painted in B or C. With the same ends
+/// (`[A B]` in both) — an edit.
 #[test]
 fn place_ends_differ() {
     let page_at = |contents: &str| {
@@ -1467,7 +1479,7 @@ fn place_ends_differ() {
         .bytes()
     };
     let rules = [rule(&[Side::PathFill], Vec::new(), Some(true), None)];
-    let same = planned(&doc("4 0 R 20 0 R"), &rules).expect("план");
+    let same = planned(&doc("4 0 R 20 0 R"), &rules).expect("plan");
     assert!(!same.is_empty());
     assert_eq!(
         planned(&doc("4 0 R 21 0 R"), &rules).err().as_deref(),
@@ -1475,9 +1487,9 @@ fn place_ends_differ() {
     );
 }
 
-/// Показ Type 3 под выключенным `BDC` (`visible == false`): его глифы при печати не
-/// исполняются — `unreached`, частей нет, без отказа и при `Layers::All`. Тот же показ без
-/// `BDC` — одна часть.
+/// A Type 3 show under a disabled `BDC` (`visible == false`): its glyphs are not executed in
+/// printing — `unreached`, no parts, no refusal even at `Layers::All`. The same show without `BDC`
+/// — one part.
 #[test]
 fn hidden_type3_show_unreached() {
     let mut extra = type3(b"1000 0 0 0 1000 1000 d1 0 0 1000 1000 re f", "");
@@ -1492,16 +1504,17 @@ fn hidden_type3_show_unreached() {
         .bytes()
     };
     let all = [rule_in(Layers::All, &[Side::TextFill], Vec::new(), true)];
-    let open = planned(&bytes(show), &all).expect("план");
+    let open = planned(&bytes(show), &all).expect("plan");
     assert_eq!((open.report().unreached, open.report().parts), (0, 1));
-    let hidden = planned(&bytes(&format!("/OC /L BDC {show} EMC")), &all).expect("план");
+    let hidden = planned(&bytes(&format!("/OC /L BDC {show} EMC")), &all).expect("plan");
     assert!(hidden.is_empty());
     assert_eq!((hidden.report().unreached, hidden.report().parts), (1, 0));
 }
 
-/// Форма на странице и в группе мягкой маски (`/SMask` словаря `gs`), в ячейке окрашенного
-/// и неокрашенного плиточного узора: исполнения её места в маске и ячейке — невыбранные,
-/// правка наложения — `parts.context` (`design.md` §5, Т7); `masks` и `cells` — прежние.
+/// A form on a page and in a soft mask group (`/SMask` of a `gs` dictionary), in a cell of a
+/// coloured and an uncoloured tiling pattern: the executions of its place in the mask and the cell
+/// are unselected, an overprint edit — `parts.context` (`design.md` §5, T7); `masks` and `cells` —
+/// as before.
 #[test]
 fn place_also_in_mask_or_cell() {
     let f = form(b"0 0 10 10 re f", "<<>>", "");
@@ -1531,7 +1544,8 @@ fn place_also_in_mask_or_cell() {
         (13, tiling(2)),
     ];
     let fill = [rule(&[Side::PathFill], Vec::new(), Some(true), None)];
-    // (содержимое, masks, cells): рисование формы в маске или ячейке и сторона заливки узором.
+    // (content, masks, cells): painting of the form in a mask or cell and the side of a pattern
+    // fill.
     let cases = [
         ("q /M gs Q /F Do", 1, 0),
         ("q /Pattern cs /P scn 0 0 100 100 re f Q /F Do", 0, 2),
@@ -1544,9 +1558,9 @@ fn place_also_in_mask_or_cell() {
             Some("parts.context"),
             "{content}"
         );
-        // Без правки места формы — те же числа маски и ячейки.
+        // Without an edit of the place of the form — the same numbers of the mask and the cell.
         let keep = [rule(&[Side::PathFill], Vec::new(), Some(false), None)];
-        let plan = planned(&input, &keep).expect("план");
+        let plan = planned(&input, &keep).expect("plan");
         assert!(plan.is_empty(), "{content}");
         assert_eq!(
             (
@@ -1560,9 +1574,8 @@ fn place_also_in_mask_or_cell() {
     }
 }
 
-/// `unreached` — по следующему событию после `Do` формы (`design.md` §7): исполненная
-/// форма (`q /F Do Q`, два вызова) — 0; форма с нулевым `/BBox` (интерпретатор её не
-/// рисует) — 1.
+/// `unreached` — by the next event after the `Do` of a form (`design.md` §7): an executed form (`q
+/// /F Do Q`, two calls) — 0; a form with a zero `/BBox` (the interpreter does not paint it) — 1.
 #[test]
 fn executed_form_not_unreached() {
     let res = "<</XObject <</F 10 0 R /Z 11 0 R>>>>";
@@ -1584,7 +1597,7 @@ fn executed_form_not_unreached() {
         ("/Z Do", 1, 0),
         ("q /Z Do Q /F Do", 1, 1),
     ] {
-        let plan = planned(&page_with(content, res, &extra), &fill).expect("план");
+        let plan = planned(&page_with(content, res, &extra), &fill).expect("plan");
         assert_eq!(
             (plan.report().unreached, plan.report().parts),
             (unreached, parts),

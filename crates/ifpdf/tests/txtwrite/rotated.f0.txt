@@ -1,0 +1,25 @@
+<page>
+<span bbox="300 492 300 477" font="Helvetica" size="12.0000">
+<char bbox="300 492 300 477" c="U"/>
+<char bbox="300 492 300 477" c="p"/>
+</span>
+<span bbox="300 192 281 192" font="Helvetica" size="12.0000">
+<char bbox="300 192 293 192" c="F"/>
+<char bbox="293 192 290 192" c="l"/>
+<char bbox="290 192 287 192" c="i"/>
+<char bbox="287 192 281 192" c="p"/>
+</span>
+<span bbox="72 92 127 92" font="Helvetica" size="24.0000">
+<char bbox="72 92 95 92" c="W"/>
+<char bbox="95 92 100 92" c="i"/>
+<char bbox="100 92 113 92" c="d"/>
+<char bbox="113 92 127 92" c="e"/>
+</span>
+<span bbox="100 692 136 692" font="Helvetica" size="12.0000">
+<char bbox="100 692 110 692" c="M"/>
+<char bbox="110 692 117 692" c="o"/>
+<char bbox="117 692 123 692" c="v"/>
+<char bbox="123 692 129 692" c="e"/>
+<char bbox="129 692 136 692" c="d"/>
+</span>
+</page>

@@ -1,5 +1,5 @@
-//! Помощники тестов: страница по `research/21` §1.2, §1.3, чтение чисел по §1.1,
-//! путь из операторов потока, ожидания в виде таблицы §9.3.
+//! Test helpers: a page by `research/21` §1.2, §1.3, reading numbers by §1.1, a path from stream
+//! operators, expectations as the §9.3 table.
 
 use crate::clip::clip;
 use crate::fill::{Coverage, Fill, Rule, fill};
@@ -8,8 +8,8 @@ use crate::limits::Limits;
 use crate::path::Path;
 use crate::region::{Area, Builder, PixelRect, Runs};
 
-/// Страница [0 0 side side] при `dpi` по §1.2, §1.3: растр W × H, начальная матрица
-/// [r 0 0 −r 0 H], обтравка по умолчанию — весь растр (§1.6, дробь высоты не ½).
+/// A page [0 0 side side] at `dpi` by §1.2, §1.3: the raster W × H, the initial matrix [r 0 0 −r 0
+/// H], the default clip — the whole raster (§1.6, the height fraction is not ½).
 pub(crate) struct Page {
     pub(crate) matrix: [f32; 6],
     pub(crate) width: u32,
@@ -42,8 +42,8 @@ impl Page {
     }
 }
 
-/// Вещественное из потока по §1.1: целая часть — 32 бита, дробь — частное двух `f32`
-/// с одним округлением на шаге 10·n + цифра, сумма во `f32`.
+/// A real number from the stream by §1.1: the integer part — 32 bits, the fraction — the quotient
+/// of two `f32` with one rounding at the step 10·n + digit, the sum in `f32`.
 pub(crate) fn gs_number(token: &str) -> f64 {
     let Some((int, frac)) = token.split_once('.') else {
         return token.parse::<i64>().unwrap() as f64;
@@ -65,8 +65,8 @@ pub(crate) fn gs_number(token: &str) -> f64 {
     f64::from(if negative { -v } else { v })
 }
 
-/// Путь из операторов потока (`m l c v y h re`) и правило последнего `f`, `f*`, `W`,
-/// `W*`; `n` ничего не делает.
+/// A path from stream operators (`m l c v y h re`) and the rule of the last `f`, `f*`, `W`, `W*`;
+/// `n` does nothing.
 pub(crate) fn parse(page: &Page, content: &str) -> (Path, Rule) {
     let mut path = Path::new(page.matrix);
     let mut stack: Vec<f64> = Vec::new();
@@ -115,8 +115,8 @@ pub(crate) fn parse(page: &Page, content: &str) -> (Path, Rule) {
     (path, rule)
 }
 
-/// Страница целиком: куски содержимого до `n` — обтравки (`W n`, `W* n`) по порядку,
-/// остаток — заливка внутри них с flatness 1.
+/// A whole page: the content pieces up to `n` are clips (`W n`, `W* n`) in order, the rest is a
+/// fill inside them with flatness 1.
 pub(crate) fn render(page: &Page, content: &str) -> Runs {
     let frame = page.frame();
     let limits = Limits::default();
@@ -146,7 +146,7 @@ pub(crate) fn render(page: &Page, content: &str) -> Runs {
     fill(&path, &f).unwrap().0
 }
 
-/// Пиксели строкой вывода `method/gsfill.py`: `r:a-b,c-d;…`, столбцы [a, b).
+/// Pixels as a line of the output of `method/gsfill.py`: `r:a-b,c-d;…`, columns [a, b).
 pub(crate) fn gs_rows(text: &str) -> Runs {
     let mut b = Builder::new(0);
     for row in text.split(';').filter(|s| !s.is_empty()) {
@@ -163,7 +163,7 @@ pub(crate) fn gs_rows(text: &str) -> Runs {
     b.finish()
 }
 
-/// Строки r0…r1 и столбцы включительно.
+/// Rows r0…r1 and columns inclusive.
 pub(crate) type Part<'a> = (i32, i32, &'a [(i64, i64)]);
 
 pub(crate) fn rows(parts: &[Part<'_>]) -> Runs {
@@ -177,7 +177,7 @@ pub(crate) fn rows(parts: &[Part<'_>]) -> Runs {
     b.finish()
 }
 
-/// Число пикселей, строки и столбцы рамки включительно.
+/// The pixel count, the rows and columns of the box inclusive.
 pub(crate) type Summary = (u64, (i32, i32), (i32, i32));
 
 pub(crate) fn count_and_box(runs: &Runs) -> Summary {

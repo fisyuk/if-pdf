@@ -1,5 +1,5 @@
-//! Правка словарей (бриф S1-58, П1, шаг 4; Т1, Т3, Т5–Т7): шрифт, дескриптор (на месте,
-//! копия или новый по формулам S1-27), `ToUnicode`.
+//! Editing the dictionaries (brief S1-58, P1, step 4; T1, T3, T5–T7): the font, the descriptor (in
+//! place, a copy or a new one by the formulas of S1-27), `ToUnicode`.
 
 use std::collections::BTreeMap;
 
@@ -11,7 +11,7 @@ fn name(text: &[u8]) -> Object {
     Object::Name(Name::new(text.to_vec()))
 }
 
-/// Число: целое — `Int`, иначе вещественное кратчайшей записью (`Real::new`, Т3).
+/// A number: an integer — `Int`, otherwise a real in the shortest notation (`Real::new`, T3).
 pub(crate) fn number(v: f64) -> Object {
     if v.fract() == 0.0 && v.abs() < 1e15 {
         Object::Int(v as i64)
@@ -20,8 +20,8 @@ pub(crate) fn number(v: f64) -> Object {
     }
 }
 
-/// Словарь шрифта после встраивания (без `/FontDescriptor` и `/ToUnicode` — их ставит
-/// запись): `TrueType`, `BaseFont`, без `/Encoding`, `/Widths` по Т3.
+/// The font dictionary after embedding (without `/FontDescriptor` and `/ToUnicode` — the write sets
+/// them): `TrueType`, `BaseFont`, no `/Encoding`, `/Widths` by T3.
 pub(crate) fn font(source: &Dict, base: &[u8], widths: Option<&[f64; 256]>) -> Dict {
     let mut d = source.clone();
     d.insert(Name::new(b"Subtype".to_vec()), name(b"TrueType"));
@@ -38,14 +38,15 @@ pub(crate) fn font(source: &Dict, base: &[u8], widths: Option<&[f64; 256]>) -> D
     d
 }
 
-/// Флаги дескриптора: Symbolic есть, Nonsymbolic нет, прочие биты как были (Т1).
+/// The descriptor flags: Symbolic is set, Nonsymbolic is not, the other bits as they were (T1).
 pub(crate) fn flags(old: i64) -> i64 {
     (old | 4) & !32
 }
 
-/// Дескриптор: правка `source` (на месте или копия) или новый (`source` — `None`). `flags` —
-/// прежние `/Flags` (значение по ссылке, целая часть дроби); нет — по имени файла подстановки
-/// (Т7). `FontFile` и `FontFile3` снимаются, `FontFile2` ставит запись.
+/// The descriptor: an edit of `source` (in place or a copy) or a new one (`source` — `None`).
+/// `flags` — the previous `/Flags` (the value by reference, the integer part of a fraction); none —
+/// by the name of the substitution file (T7). `FontFile` and `FontFile3` are removed, `FontFile2`
+/// is set by the write.
 pub(crate) fn descriptor(
     source: Option<&Dict>,
     flags_in: Option<i64>,
@@ -61,7 +62,7 @@ pub(crate) fn descriptor(
         }
     };
     put_missing(&mut d, b"Type", name(b"FontDescriptor"));
-    // Программа — только `FontFile2` (ISO 32000-2 §9.8.1: не больше одного из трёх ключей).
+    // The program — only `FontFile2` (ISO 32000-2 §9.8.1: at most one of the three keys).
     d.remove(b"FontFile");
     d.remove(b"FontFile3");
     let base_flags = flags_in.unwrap_or_else(|| {
@@ -102,15 +103,15 @@ pub(crate) fn descriptor(
     d
 }
 
-/// CMap `ToUnicode` однобайтовых кодов (§9.10.3): код → UTF-16BE.
+/// A `ToUnicode` CMap of one-byte codes (§9.10.3): code → UTF-16BE.
 pub(crate) fn to_unicode(map: &BTreeMap<u8, u32>) -> Vec<u8> {
     let wide: BTreeMap<u64, u32> = map.iter().map(|(c, u)| (u64::from(*c), *u)).collect();
     to_unicode_n(1, &[], &wide)
 }
 
-/// CMap `ToUnicode` кодов длины `len` байт (§9.10.3; у CID — коды строки до CMap шрифта):
-/// пространства кодов — `spaces` (пусто — все коды этой длины), код → UTF-16BE; коды вне
-/// пространств не пишутся.
+/// A `ToUnicode` CMap of codes of `len` bytes (§9.10.3; for CID — the string codes before the
+/// font's CMap): the code spaces — `spaces` (empty — all codes of this length), code → UTF-16BE;
+/// codes outside the spaces are not written.
 pub(crate) fn to_unicode_n(len: u8, spaces: &[(u64, u64)], map: &BTreeMap<u64, u32>) -> Vec<u8> {
     let width = 2 * usize::from(len);
     let full = [(0, u64::MAX >> (64 - 8 * u32::from(len.clamp(1, 8))))];
@@ -148,16 +149,16 @@ pub(crate) fn to_unicode_n(len: u8, spaces: &[(u64, u64)], map: &BTreeMap<u64, u
     out.into_bytes()
 }
 
-/// Type0 после встраивания (Т13): `BaseFont` — тот же, что у потомка (§9.7.6); `/Encoding`
-/// (CMap) — как был; `DescendantFonts` и `ToUnicode` ставит запись.
+/// Type0 after embedding (T13): `BaseFont` — the same as the descendant's (§9.7.6); `/Encoding`
+/// (CMap) — as it was; `DescendantFonts` and `ToUnicode` are set by the write.
 pub(crate) fn type0(source: &Dict, base: &[u8]) -> Dict {
     let mut d = source.clone();
     d.insert(Name::new(b"BaseFont".to_vec()), name(base));
     d
 }
 
-/// CIDFont после встраивания (Т13): `CIDFontType2`, `BaseFont`; `/W`, `/DW`, `/W2`, `/DW2`,
-/// `CIDSystemInfo` — как были; `FontDescriptor` и `CIDToGIDMap` ставит запись.
+/// CIDFont after embedding (T13): `CIDFontType2`, `BaseFont`; `/W`, `/DW`, `/W2`, `/DW2`,
+/// `CIDSystemInfo` — as they were; `FontDescriptor` and `CIDToGIDMap` are set by the write.
 pub(crate) fn cid_font(source: &Dict, base: &[u8]) -> Dict {
     let mut d = source.clone();
     d.insert(Name::new(b"Subtype".to_vec()), name(b"CIDFontType2"));
@@ -166,27 +167,28 @@ pub(crate) fn cid_font(source: &Dict, base: &[u8]) -> Dict {
     d
 }
 
-/// Наибольший CID, который пишется (`CIDToGIDMap` — 2 байта на CID, GID 16 бит, §9.7.4,
-/// табл. 115; ISO 32000-2, прил. C.2: прежде рекомендованный предел значения CID — 65 535).
-/// CID выше — шрифт не встраивается (`cid::glyphs`), так что потоки ниже не больше 128 КиБ.
+/// The largest CID that is written (`CIDToGIDMap` — 2 bytes per CID, GID 16 bit, §9.7.4, Table 115;
+/// ISO 32000-2, Annex C.2: the formerly recommended limit of the CID value — 65,535). A higher CID
+/// — the font is not embedded (`cid::glyphs`), so the streams below are at most 128 KiB.
 pub(crate) const CID_MAX: u32 = 0xFFFF;
 
-/// Наибольший CID карты; выше [`CID_MAX`] не бывает (`cid::glyphs`), но и тогда — не больше.
+/// The largest CID of the map; above [`CID_MAX`] there is none (`cid::glyphs`), but even then — not
+/// more.
 fn last_cid(map: &BTreeMap<u32, u16>) -> usize {
     map.keys()
         .next_back()
         .map_or(0, |c| (*c).min(CID_MAX) as usize)
 }
 
-/// Байт потоков `CIDToGIDMap` и `CIDSet` карты с наибольшим CID `last` — в счёт
-/// `Limits::bytes`; `None` — переполнение.
+/// The bytes of the `CIDToGIDMap` and `CIDSet` streams of a map with the largest CID `last` — into
+/// the count of `Limits::bytes`; `None` — overflow.
 pub(crate) fn cid_bytes(last: u32) -> Option<u64> {
     let n = u64::from(last).checked_add(1)?;
     n.checked_mul(2)?.checked_add(n.div_ceil(8))
 }
 
-/// Поток `CIDToGIDMap` (§9.7.4, табл. 115): 2 байта на CID 0…наибольший, глиф big-endian;
-/// CID вне карты — 0.
+/// The `CIDToGIDMap` stream (§9.7.4, Table 115): 2 bytes per CID 0…the largest, the glyph
+/// big-endian; a CID outside the map — 0.
 pub(crate) fn gid_map(map: &BTreeMap<u32, u16>) -> Vec<u8> {
     let last = last_cid(map);
     let mut out = vec![0u8; 2 * (last + 1)];
@@ -199,11 +201,11 @@ pub(crate) fn gid_map(map: &BTreeMap<u32, u16>) -> Vec<u8> {
     out
 }
 
-/// Поток `CIDSet` (§9.8.2, табл. 122; старший бит первого байта — CID 0): все CID 0…N, N —
-/// наибольший CID `CIDToGIDMap`. ISO 19005-2 §6.2.11.4.2: `CIDSet` перечисляет все CID,
-/// присутствующие в программе; через `CIDToGIDMap` каждый CID 0…N ведёт на глиф
-/// (неиспользованные — на GID 0). Замер veraPDF 1.30.4 — `measurements.md`, «Посадка 2,
-/// `CIDSet` и veraPDF» (постановление координатора 2026-12-05, п. 2).
+/// The `CIDSet` stream (§9.8.2, Table 122; the high bit of the first byte — CID 0): all CIDs 0…N, N
+/// — the largest CID of the `CIDToGIDMap`. ISO 19005-2 §6.2.11.4.2: `CIDSet` lists all the CIDs
+/// present in the program; through `CIDToGIDMap` each CID 0…N leads to a glyph (unused ones — to
+/// GID 0). The veraPDF 1.30.4 measurement — `measurements.md`, 'Part 2, `CIDSet` and veraPDF'
+/// (coordinator ruling 2026-12-05, item 2).
 pub(crate) fn cid_set(map: &BTreeMap<u32, u16>) -> Vec<u8> {
     let last = last_cid(map);
     let mut out = vec![0xFFu8; last / 8 + 1];

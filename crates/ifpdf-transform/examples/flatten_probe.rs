@@ -1,27 +1,27 @@
-//! Проба `run` с цветом и сведением на файле (бриф S1-59 П3, шаг 4; проверки 8, 9).
+//! Probe of `run` with colour and flattening on a file (brief S1-59 P3, step 4; checks 8, 9).
 //!
-//! `cargo run --release -p ifpdf-transform --example flatten_probe -- <вход> <выход.pdf>
+//! `cargo run --release -p ifpdf-transform --example flatten_probe -- <input> <output.pdf>
 //! [--colors] [--flatten] [--dpi N]`
 //!
-//! - `--colors` — CMYK на P (`crates/ifpdf-color/profiles/ISOcoated_v2_bas.ICC`), источники —
-//!   `sGrey-v4.icc`, `sRGB.icc`; `bpc: true` (режим gs, бриф П3, Р4 (6)), `output_intent:
-//!   Keep`, `blend: Keep`, `image_encode: Flate` (как стенд S1-52 `transform_stand`);
-//! - `--flatten` — `Flatten` режима gs (Т17): `Render`, 32 компоненты, профили — те же;
-//!   `--dpi` — разрешение растра, по умолчанию 150.
+//! - `--colors` — CMYK on P (`crates/ifpdf-color/profiles/ISOcoated_v2_bas.ICC`), sources are
+//!   `sGrey-v4.icc`, `sRGB.icc`; `bpc: true` (gs mode, brief P3, R4 (6)), `output_intent: Keep`,
+//!   `blend: Keep`, `image_encode: Flate` (as stand S1-52 `transform_stand`);
+//! - `--flatten` — `Flatten` of gs mode (T17): `Render`, 32 components, the profiles are the same;
+//!   `--dpi` — raster resolution, 150 by default.
 //!
-//! Запись — `strip_unreachable: true`. Строка TSV на stdout:
-//! 1. код отказа или `ok`;
-//! 2. sha256 выхода (`-` при отказе);
-//! 3. изображения `Report::flatten.images` по порядку: sha256 раскодированных данных и, если
-//!    у пространства есть функция (DeviceN), `/` и sha256 её раскодированных данных (поток)
-//!    или текста словаря; через запятую, `-` — нет;
-//! 4. остаточных ключей прозрачности на выходе (обход проверки 2 (б): копия
-//!    `tests/common::residual` `ifpdf-flatten`);
-//! 5. сведённые страницы (с 1) через запятую, `-` — нет;
-//! 6. места отказа через запятую, `-` — нет; затем текст отказа.
+//! The write is `strip_unreachable: true`. A TSV line on stdout:
+//! 1. the refusal code or `ok`;
+//! 2. sha256 of the output (`-` on refusal);
+//! 3. images of `Report::flatten.images` in order: sha256 of the decoded data and, if
+//!    the space has a function (DeviceN), `/` and sha256 of its decoded data (a stream)
+//!    or of the dictionary text; separated by commas, `-` — none;
+//! 4. residual transparency keys on the output (bypass of check 2 (b): a copy of
+//!    `tests/common::residual` of `ifpdf-flatten`);
+//! 5. flattened pages (from 1) separated by commas, `-` — none;
+//! 6. refusal places separated by commas, `-` — none; then the refusal text.
 //!
-//! SHA-256 — свой (FIPS 180-4), чтобы не добавлять зависимость: сверка — `shasum -a 256`
-//! выхода (`docs/tasks/S1-59/measurements.md`, «Посадка 3»).
+//! SHA-256 is our own (FIPS 180-4), so as not to add a dependency: cross-check — `shasum -a 256`
+//! of the output (`docs/tasks/S1-59/measurements.md`, 'Part 3').
 use std::collections::BTreeSet;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -33,7 +33,7 @@ use ifpdf_transform::{
     Blend, ColorTarget, ImageEncode, Limits, OutputIntentRule, Plan, Sources, run,
 };
 
-/// Предел распаковки изображения и функции.
+/// Limit of unpacking an image and a function.
 const DECODE: usize = 1 << 31;
 
 fn profile(name: &str) -> Arc<[u8]> {
@@ -53,7 +53,7 @@ fn profile(name: &str) -> Arc<[u8]> {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(input), Some(output)) = (args.first(), args.get(1)) else {
-        eprintln!("flatten_probe <вход> <выход.pdf> [--colors] [--flatten] [--dpi N]");
+        eprintln!("flatten_probe <input> <output.pdf> [--colors] [--flatten] [--dpi N]");
         return ExitCode::from(2);
     };
     let mut dpi = 150;
@@ -72,7 +72,7 @@ fn main() -> ExitCode {
                 }
             },
             other => {
-                eprintln!("ключ {other}?");
+                eprintln!("key {other}?");
                 return ExitCode::from(2);
             }
         }
@@ -190,14 +190,14 @@ fn dash(items: &[String]) -> String {
     }
 }
 
-/// sha256 раскодированных данных изображения и функции его пространства.
+/// sha256 of the decoded data of an image and of the function of its space.
 fn image_hash(doc: &Document, id: ObjId) -> String {
     let Some(stream) = stream(doc, id) else {
         return "нет".to_string();
     };
     let mut out = decoded_hash(doc, &stream);
     if let Some(Object::Array(space)) = stream.dict.get(b"ColorSpace") {
-        // `[/DeviceN имена запасное функция]` (ISO 32000-2 §8.6.6.5).
+        // `[/DeviceN names alternate function]` (ISO 32000-2 §8.6.6.5).
         match space.get(3) {
             Some(Object::Ref(function)) => {
                 if let Some(function) = self::stream(doc, *function) {
@@ -237,7 +237,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// SHA-256 по FIPS 180-4, §6.2.
+/// SHA-256 per FIPS 180-4, §6.2.
 fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
@@ -306,9 +306,9 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
-/// Ключи прозрачности ISO 15930-4 §6.16 и `/CA`, `/ca`, `/BM` словарей аннотаций во всём,
-/// что достижимо со страниц (кроме `/Group` словаря страницы): копия
-/// `tests/common::residual` `ifpdf-flatten` без паник (битое — пропуск).
+/// Transparency keys of ISO 15930-4 §6.16 and `/CA`, `/ca`, `/BM` of annotation dictionaries
+/// throughout everything reachable from the pages (except the `/Group` of the page dictionary): a
+/// copy of `tests/common::residual` of `ifpdf-flatten` without panics (a broken one is skipped).
 fn residual(doc: &Document) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen: BTreeSet<ObjId> = BTreeSet::new();
@@ -319,7 +319,7 @@ fn residual(doc: &Document) -> Vec<String> {
         };
         stack.push((format!("стр. {number}"), Object::Dict(page.dict().clone())));
         stack.push((
-            format!("ресурсы стр. {number}"),
+            format!("resources of page {number}"),
             Object::Dict(page.resources().dict().clone()),
         ));
     }

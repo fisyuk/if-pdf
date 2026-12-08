@@ -1,19 +1,19 @@
-//! A3 S1-19: шейдинги типов 2 и 3 с gs. Хеши пластин эталона — `tests/shading.tsv`
-//! (строка на случай × устройство × разрешение, как `synthetic.tsv` S1-14).
+//! A3 S1-19: shadings of types 2 and 3 against gs. The reference plate hashes are in
+//! `tests/shading.tsv` (one row per case × device × resolution, like `synthetic.tsv` of S1-14).
 //!
-//! - `hashes` — везде, без gs: свой рендер против файла.
-//! - `with_gs` — на macOS: эталон gs (рецепт стенда с профилями `gsref.txt`) против
-//!   файла и своего рендера; пересчёт файла — `PDFE_RENDER_REGEN=1`.
-//! - `built_as_described` — на macOS: gs по командной строке описателя (`research/26`,
-//!   «Источники») даёт `sha` строки §17 (проверка постройки, Р15).
-//! - `PDFE_SHADE_ONLY=<подстрока>` — только случаи с подстрокой в имени (отладка).
-//! - Проверка A2 S1-36 (`common::render_with`): полный набор высот полос (1, 2, 3, 7, 64,
-//!   случайная) и проходы — у всех заданий случаев [`full_a2`] (первый случай с каждым
-//!   признаком [`A2_FEATURES`]), у прочих — полосы по 7 строк на задания первого
-//!   разрешения без «черновика» при 8 и 16 битах; вход с теми же настройками проверяется
-//!   один раз на процесс — наибольшей из запрошенных глубин ([`render_case`]).
-//! - Список известных расхождений `tests/shading_known.tsv` — [`KNOWN_DEFAULT`],
-//!   `PDFE_SHADE_KNOWN=1|0`; правила — [`settle`].
+//! - `hashes`: everywhere, without gs: the own render against the file.
+//! - `with_gs`: on macOS: the gs reference (the stand recipe with the profiles `gsref.txt`) against
+//!   the file and the own render; the file is recomputed with `PDFE_RENDER_REGEN=1`.
+//! - `built_as_described`: on macOS: gs run by the command line of the description (`research/26`,
+//!   'Sources') gives the `sha` of the §17 row (a check of the build, R15).
+//! - `PDFE_SHADE_ONLY=<substring>`: only the cases with the substring in the name (debugging).
+//! - Check A2 of S1-36 (`common::render_with`): the full set of band heights (1, 2, 3, 7, 64,
+//!   random) and the passes are for all jobs of the cases in [`full_a2`] (the first case with each
+//!   feature of [`A2_FEATURES`]); for the others, bands of 7 rows on the jobs of the first
+//!   resolution, without the 'draft' at 8 and 16 bits; an input with the same settings is checked
+//!   once per process, with the deepest of the requested depths ([`render_case`]).
+//! - The list of known differences `tests/shading_known.tsv`: [`KNOWN_DEFAULT`],
+//!   `PDFE_SHADE_KNOWN=1|0`; the rules are in [`settle`].
 
 #[path = "shading/branches.rs"]
 mod branches;
@@ -41,21 +41,21 @@ use common::*;
 use ifpdf_render::{Bits, ColorKind, Error, Options};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shading.tsv");
-const HINT: &str = "пересчёт: PDFE_RENDER_REGEN=1 cargo test -p ifpdf-render --test shading";
+const HINT: &str = "recompute: PDFE_RENDER_REGEN=1 cargo test -p ifpdf-render --test shading";
 const KNOWN_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shading_known.tsv");
 
-/// Включён ли по умолчанию список известных расхождений типов 2 и 3 (`KNOWN_FILE`). Пока
-/// Илья не решил, сажать ли часть 2 с остатком (ответ координатора на `stop.md` c90860ac,
-/// п. 5), — нет: A3 требует совпадения всех заданий. `PDFE_SHADE_KNOWN=1` включает
-/// список, `PDFE_SHADE_KNOWN=0` выключает; другое значение — ошибка.
+/// Whether the list of known differences of types 2 and 3 (`KNOWN_FILE`) is on by default. Until
+/// Ilya has decided whether to land part 2 with the remainder (the coordinator's answer to
+/// `stop.md` c90860ac, item 5): no, A3 requires all jobs to match. `PDFE_SHADE_KNOWN=1` turns the
+/// list on, `PDFE_SHADE_KNOWN=0` turns it off; any other value is an error.
 const KNOWN_DEFAULT: bool = false;
 
-/// Задание A3: случай, устройство, разрешение.
+/// A3 job: case, device, resolution.
 type Key = (String, String, u32);
 
-/// Итог сверки задания: `differs` — свой рендер разошёлся с эталоном (только это и прощает
-/// список известных), `own` — хеш своего рендера, `other` — прочие ошибки (вход, эталон,
-/// рендер, ожидание).
+/// Result of the comparison of a job: `differs`: the own render differs from the reference (the
+/// only thing the known list forgives), `own`: the hash of the own render, `other`: other errors
+/// (input, reference, render, expectation).
 struct Verdict {
     key: Key,
     differs: Option<String>,
@@ -75,17 +75,17 @@ impl Verdict {
     }
 }
 
-/// Список известных расхождений: задание → хеш своего рендера на момент посадки.
+/// The list of known differences: job → the hash of the own render at the time of landing.
 type Known = BTreeMap<Key, String>;
 
-/// Строки списка известных расхождений: случай, устройство, dpi, причина, свой хеш.
+/// Rows of the list of known differences: case, device, dpi, reason, own hash.
 fn read_known(text: &str) -> Known {
     text.lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
         .map(|line| {
             let cols: Vec<&str> = line.split('\t').collect();
             let [name, device, dpi, _why, own] = cols[..] else {
-                panic!("строка shading_known.tsv: {line}")
+                panic!("row of shading_known.tsv: {line}")
             };
             let key = (name.to_string(), device.to_string(), dpi.parse().unwrap());
             (key, own.to_string())
@@ -93,29 +93,30 @@ fn read_known(text: &str) -> Known {
         .collect()
 }
 
-/// Список известных расхождений, если он включён (`KNOWN_DEFAULT`, `PDFE_SHADE_KNOWN`).
+/// The list of known differences, if it is on (`KNOWN_DEFAULT`, `PDFE_SHADE_KNOWN`).
 fn known() -> Option<Known> {
     known_switch(std::env::var("PDFE_SHADE_KNOWN"))
         .unwrap()
         .then(|| read_known(&fs::read_to_string(KNOWN_FILE).unwrap()))
 }
 
-/// Значение `PDFE_SHADE_KNOWN`: «1» — включён, «0» — выключен, нет — [`KNOWN_DEFAULT`],
-/// другое — ошибка.
+/// Value of `PDFE_SHADE_KNOWN`: '1' is on, '0' is off, absent is [`KNOWN_DEFAULT`], anything else
+/// is an error.
 fn known_switch(value: Result<String, std::env::VarError>) -> Result<bool, String> {
     match value {
         Ok(v) if v == "1" => Ok(true),
         Ok(v) if v == "0" => Ok(false),
         Err(std::env::VarError::NotPresent) => Ok(KNOWN_DEFAULT),
-        other => Err(format!("PDFE_SHADE_KNOWN: ждали 1 или 0, вышло {other:?}")),
+        other => Err(format!("PDFE_SHADE_KNOWN: expected 1 or 0, got {other:?}")),
     }
 }
 
-/// Ошибки A3 по заданиям (строка на задание) с учётом списка известных `known`:
-/// расхождение из списка прощается, только если свой хеш равен записанному, иначе —
-/// ошибка «изменилось»; не из списка — ошибка; задание из списка, которое сошлось, — тоже
-/// ошибка (строку убрать: список только пустеет по мере охоты); при `whole` (без
-/// `PDFE_SHADE_ONLY`) строка списка без задания — ошибка. Второе — число прощённых.
+/// A3 errors by jobs (one row per job), with the known list `known` taken into account: a
+/// difference from the list is forgiven only if the own hash equals the recorded one, otherwise the
+/// error is 'changed'; one not in the list is an error; a job from the list that matched is an
+/// error too (remove the row: the list only shrinks as the hunt goes on); with `whole` (without
+/// `PDFE_SHADE_ONLY`) a list row without a job is an error. The second item is the number of
+/// forgiven ones.
 fn settle(verdicts: &[Verdict], known: Option<&Known>, whole: bool) -> (Vec<String>, usize) {
     let mut errors = Vec::new();
     let mut forgiven = 0;
@@ -142,7 +143,7 @@ fn settle(verdicts: &[Verdict], known: Option<&Known>, whole: bool) -> (Vec<Stri
         let seen: BTreeSet<&Key> = verdicts.iter().map(|v| &v.key).collect();
         for (name, device, dpi) in known.keys().filter(|k| !seen.contains(k)) {
             errors.push(format!(
-                "{name} {device} {dpi}: строка shading_known.tsv без задания"
+                "{name} {device} {dpi}: row of shading_known.tsv without a job"
             ));
         }
     }
@@ -170,9 +171,9 @@ struct Job<'a> {
     case: &'a Case,
     device: Device,
     dpi: u32,
-    /// Задание «черновика» (`Case::draft`): рендер с `draft`, сверка с gs.
+    /// The 'draft' job (`Case::draft`): a render with `draft`, compared against gs.
     draft: bool,
-    /// Глубина проверки A2 рендеров задания ([`full_a2`]).
+    /// The depth of the A2 check of the renders of the job ([`full_a2`]).
     a2: A2,
 }
 
@@ -186,7 +187,7 @@ impl Job<'_> {
         (name, self.device.name(), self.dpi)
     }
 
-    /// Отказ при 16 битах вместо ожидания случая (`Case::sixteen`).
+    /// A refusal at 16 bits instead of the expectation of the case (`Case::sixteen`).
     fn sixteen(&self) -> Option<&'static str> {
         if self.draft || self.device != Device::Psd16 {
             return None;
@@ -194,7 +195,7 @@ impl Job<'_> {
         self.case.sixteen
     }
 
-    /// Метка ожидаемого отказа обычного режима: 16 бит (`Case::sixteen`) или
+    /// The label of the expected refusal of the normal mode: 16 bits (`Case::sixteen`) or
     /// `Expect::NotReady`.
     fn not_ready(&self) -> Option<&'static str> {
         if self.draft {
@@ -210,8 +211,8 @@ impl Job<'_> {
             Device::Tiffsep => Bits::Eight,
             Device::Psd16 => Bits::Sixteen,
         };
-        // Имена (а) в наборе — только средство (146–148, оттенки и тоны `branches.rs`,
-        // S1-50 Ц5а).
+        // The names (a) in the set are only a means (146–148, the tints and tones of `branches.rs`,
+        // S1-50 Ts5a).
         o.unavailable = common::names_means();
         o
     }
@@ -235,7 +236,7 @@ fn selected() -> Vec<Case> {
         .collect()
 }
 
-/// Все случаи A3: §17 типов 2 и 3, семейства, §17 типов 1, 4–7.
+/// All A3 cases: §17 of types 2 and 3, the families, §17 of types 1, 4–7.
 fn all_cases() -> Vec<Case> {
     cases::all()
         .into_iter()
@@ -243,25 +244,25 @@ fn all_cases() -> Vec<Case> {
         .chain(meshes::research26())
         .chain(mesh_families::all())
         .chain(meshes::review())
-        // Ветки Р11 (S1-28).
+        // The R11 branches (S1-28).
         .chain(branches::all())
-        // Начало узора-шейдинга (бриф S1-73 П1, Т3).
+        // The start of a shading pattern (brief S1-73 P1, T3).
         .chain(cases::starts())
-        // Текст узором-шейдингом (бриф S1-73 П2, шаг 1).
+        // Text with a shading pattern (brief S1-73 P2, step 1).
         .chain(cases::text_patterns())
         // Fill and stroke with a shading part in the implicit group (brief S1-85, check 2).
         .chain(cases::fill_strokes())
         .collect()
 }
 
-/// Cases rendered at every resolution of [`Case::dpis`] (S1-81-P4, step (e)); every other case
-/// only at its first resolution, with its A2 depth. The cases whose gs rows changed at 150,
-/// 300 or 600 dpi while their 72 dpi rows did not (`pdf-e` history of `shading.tsv`,
-/// `f8be8bbdd` and `9d2b5f81a`; `docs/tasks/S1-81-P4/measurements.md`), then one case per
-/// shading type and per mechanism that reads the device pixel size: type 1 (`ф-000`), type 2
-/// with a sampled function and `Extend` (`os-002`), type 3 with `Extend` (`r-002`), type 4
-/// (`с-000`), type 5 (`с-001`; types 6 and 7 — the first list: patch subdivision), smoothness
-/// `/SM` (`р11-ф-р1`), the draft path (`os-041`).
+/// Cases rendered at every resolution of [`Case::dpis`] (S1-81-P4, step (e)); every other case only
+/// at its first resolution, with its A2 depth. The cases whose gs rows changed at 150, 300 or 600
+/// dpi while their 72 dpi rows did not (`pdf-e` history of `shading.tsv`, `f8be8bbdd` and
+/// `9d2b5f81a`; `docs/tasks/S1-81-P4/measurements.md`), then one case per shading type and per
+/// mechanism that reads the device pixel size: type 1 (`f-000`), type 2 with a sampled function and
+/// `Extend` (`os-002`), type 3 with `Extend` (`r-002`), type 4 (`s-000`), type 5 (`s-001`; types 6
+/// and 7: the first list, patch subdivision), smoothness `/SM` (`r11-f-r1`), the draft path
+/// (`os-041`).
 const ALL_DPIS: [&str; 18] = [
     "с-002",
     "с-007",
@@ -285,8 +286,8 @@ const ALL_DPIS: [&str; 18] = [
 
 fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     let mut jobs = Vec::new();
-    // Выбор — по всем случаям, а не по отобранным `PDFE_SHADE_ONLY`: у случая одна
-    // глубина при любом отборе.
+    // The choice is over all cases, not over those selected by `PDFE_SHADE_ONLY`: a case has one
+    // depth under any selection.
     static FULL: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
     let names = FULL.get_or_init(|| {
         let all = all_cases();
@@ -305,8 +306,8 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
                 }
                 for draft in [false, true] {
                     if !draft || case.draft {
-                        // Прочие случаи — одна высота полосы на задание первого разрешения
-                        // без «черновика» у 8 и у 16 бит: два задания случая.
+                        // The other cases: one band height per job of the first resolution, without
+                        // the 'draft' at 8 and at 16 bits: two jobs of the case.
                         let a2 = match (full, i == 0 && !draft) {
                             (true, _) => A2::Full,
                             (false, true) => A2::Light,
@@ -336,7 +337,7 @@ fn read_file() -> BTreeMap<(String, String, u32), (String, String, String)> {
     {
         let cols: Vec<&str> = line.split('\t').collect();
         let [name, device, dpi, sha256, size, hash] = cols[..] else {
-            panic!("строка shading.tsv: {line}")
+            panic!("row of shading.tsv: {line}")
         };
         rows.insert(
             (name.to_string(), device.to_string(), dpi.parse().unwrap()),
@@ -346,7 +347,7 @@ fn read_file() -> BTreeMap<(String, String, u32), (String, String, String)> {
     rows
 }
 
-/// Маска «плавного цвета» стороны в виде `gsref`.
+/// The 'smooth colour' mask of a side in the form of `gsref`.
 fn smooth_of(rendered: &ifpdf_render::Rendered) -> Option<gsref::Smooth> {
     let mask = rendered.smooth.as_ref()?;
     let mut out = gsref::Smooth::new(mask.width, mask.height);
@@ -363,7 +364,7 @@ fn smooth_of(rendered: &ifpdf_render::Rendered) -> Option<gsref::Smooth> {
     Some(out)
 }
 
-/// Хеш маски «плавного цвета»: источник на пиксель по строкам (0 — вне маски).
+/// The hash of the 'smooth colour' mask: the source per pixel by rows (0 is outside the mask).
 fn mask_hash(rendered: &ifpdf_render::Rendered) -> String {
     let Some(mask) = rendered.smooth.as_ref() else {
         return "-".into();
@@ -381,7 +382,7 @@ fn mask_hash(rendered: &ifpdf_render::Rendered) -> String {
     gsref::hex(&gsref::sha256(&bytes))
 }
 
-/// Свой итог «плавного цвета»: рендер с маской и рендер двойника.
+/// The own result of 'smooth colour': a render with the mask and a render of the twin.
 fn own_smooth(
     job: &Job<'_>,
     twin: &[u8],
@@ -389,7 +390,8 @@ fn own_smooth(
     own_smooth_with(job, twin, &job.options())
 }
 
-/// [`own_smooth`] с параметрами `base` (строка варианта — с видом в наборе, бриф S1-50).
+/// [`own_smooth`] with the parameters `base` (a row of the variant: with the kind in the set, brief
+/// S1-50).
 fn own_smooth_with(
     job: &Job<'_>,
     twin: &[u8],
@@ -406,13 +408,13 @@ fn own_smooth_with(
             .chain(&own.repairs)
             .any(|w| w.code == code)
     {
-        return Err(format!("нет предупреждения {code}"));
+        return Err(format!("no warning {code}"));
     }
-    let twin = render_case(twin, base, job.a2).map_err(|e| format!("рендер двойника: {e}"))?;
+    let twin = render_case(twin, base, job.a2).map_err(|e| format!("twin render: {e}"))?;
     Ok((own, twin))
 }
 
-/// Значение строки файла «плавного цвета»: `smooth:<пластины>:<маска>:<двойник>`.
+/// The value of a 'smooth colour' file row: `smooth:<plates>:<mask>:<twin>`.
 fn smooth_value(own: &ifpdf_render::Rendered, twin: &ifpdf_render::Rendered) -> String {
     format!(
         "smooth:{}:{}:{}",
@@ -422,12 +424,12 @@ fn smooth_value(own: &ifpdf_render::Rendered, twin: &ifpdf_render::Rendered) -> 
     )
 }
 
-/// Рендер случая с проверкой A2 глубины `depth`; вход с теми же настройками (у заданий —
-/// разрешение, разрядность, «черновик», маска «плавного цвета») проверяется на процесс
-/// один раз каждой глубиной, которая глубже уже пройденной: `with_gs` рисует задание
-/// дважды, `hashes` и `with_gs` — одни задания, вход двойника «плавного цвета» бывает
-/// заданием другого случая с другой глубиной. Итог — наибольшая из запрошенных глубин при
-/// любом порядке запросов (решение координатора, узкое ревью посадки 3, п. 5).
+/// A render of a case with the A2 check of depth `depth`; an input with the same settings (for
+/// jobs: resolution, bit depth, 'draft', the 'smooth colour' mask) is checked once per process with
+/// each depth that is deeper than the one already passed: `with_gs` draws a job twice, `hashes` and
+/// `with_gs` use the same jobs, and the input of the 'smooth colour' twin can be a job of another
+/// case with another depth. The result is the deepest of the requested depths in any order of
+/// requests (decision of the coordinator, narrow review of landing 3, item 5).
 fn render_case(pdf: &[u8], options: &Options, depth: A2) -> Result<ifpdf_render::Rendered, Error> {
     render_at(pdf, options, a2_depth(pdf, options, depth))
 }
@@ -435,7 +437,7 @@ fn render_case(pdf: &[u8], options: &Options, depth: A2) -> Result<ifpdf_render:
 /// The A2 depth [`render_case`] runs for `depth`: `depth` when it is deeper than the depths
 /// this input with these settings was already checked with in the process, else `Off`.
 fn a2_depth(pdf: &[u8], options: &Options, depth: A2) -> A2 {
-    /// Хеш и длина входа; разрешение; 16 бит, «черновик», маска «плавного цвета».
+    /// Hash and length of the input; resolution; 16 bits, 'draft', the 'smooth colour' mask.
     type Key = (u64, usize, u32, bool, bool, bool);
     static CHECKED: Mutex<BTreeMap<Key, A2>> = Mutex::new(BTreeMap::new());
     let key = {
@@ -535,9 +537,9 @@ fn render_seen(pdf: &[u8], options: &Options, depth: A2) -> Result<Seen, Error> 
     seen
 }
 
-/// Признаки выбора полного набора A2 ([`a2_features`]; решение координатора «A10 и время
-/// `shading`», п. 3, и узкое ревью посадки 3, п. 2): вид шейдинга (типы 1–7) и ветви кода
-/// полос, которые задаёт случай.
+/// Features that select the full A2 set ([`a2_features`]; coordinator's decision 'A10 and the time
+/// of `shading`', item 3, and narrow review of landing 3, item 2): the kind of shading (types 1–7)
+/// and the band code branches that the case sets.
 const A2_FEATURES: [&str; 20] = [
     "тип 1",
     "тип 2",
@@ -561,18 +563,20 @@ const A2_FEATURES: [&str; 20] = [
     "предупреждение",
 ];
 
-/// Признаки случая из [`A2_FEATURES`]: вид шейдинга `/ShadingType` 1–7; узор
-/// (`/PatternType 2`) и оператор `sh`; компоновщик — `/SMask`, `/BM`, `/Group`; `/Background`;
-/// `/Extend [true`; плашка — `/Separation` или `/DeviceN` (пластин больше CMYK: полосы и
-/// сборка с плашками); заливка — без компоновщика поток содержимого с оператором заливки
-/// пути (`f`, `f*`, `F`, `B`, `B*`, `b`, `b*`) и цветом устройства (`k`, `g`, `rg`): команда
-/// полосы `Put`; «черновик»; маска «плавного цвета» с двойником; ожидаемый отказ;
-/// предупреждение. Операторы ищутся только в потоках (в таблице `xref` есть слово `f`).
-/// 8 и 16 бит, разрешения случая и итог-ошибка — задания случая: полный набор идёт на всех.
+/// The features of a case from [`A2_FEATURES`]: the shading kind `/ShadingType` 1–7; a pattern
+/// (`/PatternType 2`) and the `sh` operator; the compositor: `/SMask`, `/BM`, `/Group`;
+/// `/Background`; `/Extend [true`; a spot colourant: `/Separation` or `/DeviceN` (more plates than
+/// CMYK: bands and assembly with spot colourants); a fill: without the compositor, a content stream
+/// with a path-fill operator (`f`, `f*`, `F`, `B`, `B*`, `b`, `b*`) and a device colour (`k`, `g`,
+/// `rg`): the band command `Put`; 'draft'; a 'smooth colour' mask with a twin; an expected refusal;
+/// a warning. The operators are searched only in streams (the word `f` is in the `xref` table). 8
+/// and 16 bits, the resolutions of the case and a result-error are jobs of the case: the full set
+/// runs on all of them.
 fn a2_features(case: &Case) -> Vec<&'static str> {
     let has = |pattern: &[u8]| case.pdf.windows(pattern.len()).any(|w| w == pattern);
     let streams = content_streams(&case.pdf);
-    // Оператор `op` отдельным словом в потоке `s`: пробел или перевод строки до и после.
+    // The operator `op` as a separate word in the stream `s`: a space or a line feed before and
+    // after.
     let word = |s: &[u8], op: &[u8]| {
         s.windows(op.len() + 2).any(|w| {
             w[0].is_ascii_whitespace()
@@ -607,7 +611,7 @@ fn a2_features(case: &Case) -> Vec<&'static str> {
         .collect()
 }
 
-/// Данные потоков PDF с переводом строки по краям: от конца `stream` до `endstream`.
+/// The data of PDF streams with a line feed at the edges: from the end of `stream` to `endstream`.
 fn content_streams(pdf: &[u8]) -> Vec<&[u8]> {
     let find = |from: usize, what: &[u8]| {
         pdf[from..]
@@ -631,9 +635,9 @@ fn content_streams(pdf: &[u8]) -> Vec<&[u8]> {
     out
 }
 
-/// Случаи с полным набором A2: для каждого признака [`a2_features`] — первый по порядку
-/// случай, у которого он есть (выбор детерминирован: порядок случаев — порядок
-/// [`all_cases`]); прочие — полосы по 7 строк (`A2::Light`) на двух заданиях ([`jobs`]).
+/// The cases with the full A2 set: for each feature of [`a2_features`], the first case in order
+/// that has it (the choice is deterministic: the order of the cases is the order of [`all_cases`]);
+/// the others get bands of 7 rows (`A2::Light`) on two jobs ([`jobs`]).
 fn full_a2(cases: &[Case]) -> Vec<bool> {
     let mut seen = BTreeSet::new();
     cases
@@ -646,9 +650,10 @@ fn full_a2(cases: &[Case]) -> Vec<bool> {
         .collect()
 }
 
-/// Полный набор A2 покрывает каждый признак выбора [`A2_FEATURES`] — вид шейдинга (типы
-/// 1–7) и ветви кода полос: признак, который перестал находиться в байтах и полях случаев,
-/// роняет тест, а не уводит его случаи молча в лёгкую проверку (узкое ревью посадки 3, п. 4).
+/// The full A2 set covers every selection feature of [`A2_FEATURES`], the shading kind (types 1–7)
+/// and the band code branches: a feature that is no longer found in the bytes and fields of the
+/// cases fails the test instead of silently moving its cases to the light check (narrow review of
+/// landing 3, item 4).
 #[test]
 fn full_a2_covers_kinds_and_branches() {
     let cases = all_cases();
@@ -659,7 +664,7 @@ fn full_a2_covers_kinds_and_branches() {
         .collect();
     let covered: BTreeSet<&str> = full.iter().flat_map(|case| a2_features(case)).collect();
     eprintln!(
-        "полный набор A2: {} из {} случаев — {:?}",
+        "full A2 set: {} of {} cases, {:?}",
         full.len(),
         cases.len(),
         full.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()
@@ -670,7 +675,7 @@ fn full_a2_covers_kinds_and_branches() {
         .collect();
     assert!(
         missing.is_empty(),
-        "полный набор A2 без {missing:?}: {covered:?}"
+        "full A2 set without {missing:?}: {covered:?}"
     );
 }
 
@@ -679,8 +684,8 @@ static GS_LOCK: Mutex<()> = Mutex::new(());
 fn parallel<T: Send>(jobs: &[Job<'_>], f: impl Fn(&Job<'_>) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<T>>> = Mutex::new((0..jobs.len()).map(|_| None).collect());
-    // Потоков — по `RUST_TEST_THREADS`, если задан (на маке его ставит окружение Claude Code
-    // — правило нагрузки), иначе по числу ядер: в CI задания занимают все ядра.
+    // Threads: by `RUST_TEST_THREADS` if it is set (on the Mac the Claude Code environment sets it,
+    // the load rule), otherwise by the number of cores: in CI the jobs take all the cores.
     let threads = std::env::var("RUST_TEST_THREADS")
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok())
@@ -709,12 +714,12 @@ fn parallel<T: Send>(jobs: &[Job<'_>], f: impl Fn(&Job<'_>) -> T + Sync) -> Vec<
         .collect()
 }
 
-/// Свой рендер сделал что-то по стандарту вопреки gs.
+/// The own render did something by the standard against gs.
 fn by_standard(r: &ifpdf_render::Rendered) -> bool {
     r.warnings.iter().any(|w| w.code == "pdf.by_standard")
 }
 
-/// Итог ожидаемого отказа `NotReady` с меткой `label`.
+/// The result of the expected refusal `NotReady` with the label `label`.
 fn not_ready_result<T>(result: Result<T, Error>, label: &str) -> Result<(String, String), String> {
     match result {
         Err(Error::NotReady(missing)) if missing.iter().any(|m| m.task == label) => {
@@ -725,9 +730,9 @@ fn not_ready_result<T>(result: Result<T, Error>, label: &str) -> Result<(String,
     }
 }
 
-/// Строки, ушедшие из «совпал» по виду S1-50 (бриф S1-50, «Наборы с эталонами gs»;
-/// вариант по строке, [`common::KindRow`]): в файле — хеш gs; свой ≠ ему, счёт вида > 0,
-/// рендер с видом в наборе = ему.
+/// The rows that left 'matched' by the S1-50 kind (brief S1-50, 'Sets with gs references'; a
+/// variant by row, [`common::KindRow`]): the file holds the gs hash; own ≠ it, the kind count > 0,
+/// the render with the kind in the set = it.
 const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "c-005",
@@ -1451,30 +1456,26 @@ const KIND_ROWS: &[KindRow] = &[
     },
 ];
 
-/// Причина строк `tiffsep` (вид Ц1).
-const WHY8: &str = "шейдинг DeviceGray (вершины, функция) — K = 1 − g без кривой (ISO \
-     32000-2 §10.3.2 → §10.4.2.3; §8.7.4.3: цвета шейдинга — в его ColorSpace); gs — кривая \
-     K: в 8 битах расходится на отдельных тонах, которые интерполяция проходит";
-/// Причина строк `psdcmyk16` (вид Ц1).
-const WHY16: &str = "шейдинг DeviceGray (вершины, функция) — K = 1 − g без кривой (ISO \
-     32000-2 §10.3.2 → §10.4.2.3; §8.7.4.3: цвета шейдинга — в его ColorSpace); gs — кривая \
-     K, в 16 битах расходится со светлого края";
+/// The reason of the `tiffsep` rows (kind Ts1).
+const WHY8: &str = "DeviceGray shading (vertices, function): K = 1 − g without a curve (ISO 32000-2 §10.3.2 → §10.4.2.3; §8.7.4.3: the colours of a shading are in its ColorSpace); gs has the curve K: at 8 bits it differs at individual tones that the interpolation passes through";
+/// The reason of the `psdcmyk16` rows (kind Ts1).
+const WHY16: &str = "DeviceGray shading (vertices, function): K = 1 − g without a curve (ISO 32000-2 §10.3.2 → §10.4.2.3; §8.7.4.3: the colours of a shading are in its ColorSpace); gs has the curve K: at 16 bits it differs from the light edge";
 
-/// Строка работы в [`KIND_ROWS`] (у «черновика» — нет).
+/// The job row in [`KIND_ROWS`] (the 'draft' has none).
 fn kind_of(job: &Job<'_>) -> Option<&'static KindRow> {
     (!job.draft)
         .then(|| kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.dpi))
         .flatten()
 }
 
-/// Рендер с видом строки в наборе: хеш.
+/// A render with the kind of the row in the set: the hash.
 fn kind_hash(job: &Job<'_>, row: &KindRow) -> Result<String, String> {
     render_seen(&job.case.pdf, &with_kind(&job.options(), row), A2::Off)
         .map(|r| r.hash)
-        .map_err(|e| format!("рендер с видом: {e}"))
+        .map_err(|e| format!("render with the kind: {e}"))
 }
 
-/// Параметры сверки с gs: у строки варианта — с видом в наборе (бриф S1-50).
+/// Parameters of the comparison with gs: for a variant row, with the kind in the set (brief S1-50).
 fn compared_options(job: &Job<'_>) -> Options {
     match kind_of(job) {
         Some(row) => with_kind(&job.options(), row),
@@ -1482,8 +1483,8 @@ fn compared_options(job: &Job<'_>) -> Options {
     }
 }
 
-/// Проверка строки варианта против хеша gs `file` (у «плавного цвета» — против значения
-/// `smooth:…` файла: оно своё, с видом в наборе).
+/// A check of a variant row against the gs hash `file` (for 'smooth colour', against the file's
+/// value `smooth:…`: it is its own, with the kind in the set).
 fn kind_result(job: &Job<'_>, row: &KindRow, file: &str) -> Result<(), String> {
     if let Some((twin, _)) = job.case.expect.smooth(job.draft) {
         let (own, own_twin) = own_smooth(job, twin)?;
@@ -1501,7 +1502,7 @@ fn kind_result(job: &Job<'_>, row: &KindRow, file: &str) -> Result<(), String> {
     kind_row_check(row, &own.hash, &own.spent, &kind_hash(job, row)?, file)
 }
 
-/// Свой итог: хеш и размер или ожидание.
+/// The own result: hash and size, or the expectation.
 fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     let options = job.options();
     let result = render_seen(&job.case.pdf, &options, job.a2);
@@ -1523,7 +1524,7 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     if job.draft {
         return match result {
             Ok(r) => Ok((r.hash, r.size)),
-            Err(e) => Err(format!("«черновик»: {e}")),
+            Err(e) => Err(format!("'draft': {e}")),
         };
     }
     match &job.case.expect {
@@ -1543,7 +1544,7 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
                 if let Some(code) = job.case.warning
                     && !r.codes.contains(&code)
                 {
-                    return Err(format!("нет предупреждения {code}"));
+                    return Err(format!("no warning {code}"));
                 }
                 let size = if matches!(job.case.expect, Expect::MatchOrStandard) && r.by_standard {
                     "std".to_string()
@@ -1561,14 +1562,15 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
 #[test]
 fn hashes() {
     if std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1") {
-        eprintln!("hashes: пропуск — идёт пересчёт файла");
+        eprintln!("hashes: skipped, the file is being regenerated");
         return;
     }
     let cases = selected();
     let only = std::env::var_os("PDFE_SHADE_ONLY").is_some();
     let (jobs, sampled) = common::shared::sample("shading hashes", jobs(&cases), only);
     let file = read_file();
-    // `PDFE_SHADE_DUMP=<файл>` — свои хеши всех заданий (откаты A2, `method/rollbacks.py`).
+    // `PDFE_SHADE_DUMP=<file>`: the own hashes of all jobs (rollbacks of A2,
+    // `method/rollbacks.py`).
     let dump_to = std::env::var_os("PDFE_SHADE_DUMP");
     let own: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let verdicts: Vec<Verdict> = parallel(&jobs, |job| {
@@ -1576,7 +1578,7 @@ fn hashes() {
         let sha = gsref::hex(&gsref::sha256(&job.case.pdf));
         let (name, device, dpi) = job.key();
         let Some((s, size0, hash0)) = file.get(&(name.clone(), device.to_string(), dpi)) else {
-            verdict.other.push(format!("нет строки в файле; {HINT}"));
+            verdict.other.push(format!("no row in the file; {HINT}"));
             return verdict;
         };
         let hash0 = own_part(hash0);
@@ -1623,11 +1625,11 @@ fn hashes() {
     let (errors, forgiven) = settle(&verdicts, known.as_ref(), whole);
     assert!(
         errors.is_empty(),
-        "шейдинги: {} из {total} не так:\n{}",
+        "shadings: {} of {total} are wrong:\n{}",
         errors.len(),
         errors.join("\n")
     );
-    eprintln!("шейдинги: {total} из {total} по файлу, известных расхождений {forgiven}");
+    eprintln!("shadings: {total} of {total} by the file, known differences {forgiven}");
 }
 
 fn dump(dir: &std::path::Path, name: &str, ours: &gsref::Rendered, reference: &gsref::Rendered) {
@@ -1645,7 +1647,7 @@ fn dump(dir: &std::path::Path, name: &str, ours: &gsref::Rendered, reference: &g
     }
 }
 
-/// Пиксели, где пластины расходятся: число, наибольшая |Δ| (8 бит) и первые места.
+/// Pixels where the plates differ: the count, the largest |Δ| (8 bits) and the first places.
 fn differ(a: &gsref::Rendered, b: &gsref::Rendered) -> String {
     let mut out = Vec::new();
     for (pa, pb) in a.plates.iter().zip(&b.plates) {
@@ -1691,7 +1693,7 @@ fn differ(a: &gsref::Rendered, b: &gsref::Rendered) -> String {
 fn with_gs() {
     let regen = std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1");
     if !gs_ready("with_gs") {
-        assert!(!regen, "пересчёт файла — только с gs на macOS");
+        assert!(!regen, "regenerating the file: only with gs on macOS");
         return;
     }
     let cases = selected();
@@ -1757,8 +1759,8 @@ fn with_gs() {
             _ => reference,
         };
         if let Some((twin, blank)) = job.case.expect.smooth(job.draft) {
-            // По стандарту там, где gs ошибается в цвете (S1-28): свой рендер пишет
-            // `pdf.by_standard` — расхождение с gs допускается, размер — `std`.
+            // By the standard where gs is wrong in colour (S1-28): the own render writes
+            // `pdf.by_standard`: a difference from gs is allowed, the size is `std`.
             let or_standard = matches!(job.case.expect, Expect::SmoothOrStandard { .. })
                 && own_smooth(job, twin).is_ok_and(|(own, _)| by_standard(&own));
             let size = if or_standard {
@@ -1776,7 +1778,7 @@ fn with_gs() {
                     return (None, verdict);
                 }
             };
-            // Расхождение — только в заданиях списка замера (ревью диффа S1-28, п. 4).
+            // A difference only in the jobs of the measurement list (diff review of S1-28, item 4).
             let allowed = match &job.case.expect {
                 Expect::SmoothOrStandard { allowed, .. } => allowed.contains(&(device, dpi)),
                 _ => false,
@@ -1806,8 +1808,8 @@ fn with_gs() {
                             Some((s, _, _)) if *s != sha => {
                                 verdict.other.push(format!("вход изменился; {HINT}"))
                             }
-                            Some(_) => verdict.other.push(format!("свой итог изменился; {HINT}")),
-                            None => verdict.other.push(format!("нет строки в файле; {HINT}")),
+                            Some(_) => verdict.other.push(format!("own result changed; {HINT}")),
+                            None => verdict.other.push(format!("no row in the file; {HINT}")),
                         }
                     }
                     let line = format!("{name}\t{device}\t{dpi}\t{sha}\t{size}\t{value}");
@@ -1836,12 +1838,12 @@ fn with_gs() {
             match file.get(&(name.clone(), device.to_string(), dpi)) {
                 Some((s, _, h)) if *s == sha && *h == gs_hash => {}
                 Some((s, _, _)) if *s != sha => other.push(format!("вход изменился; {HINT}")),
-                Some(_) => other.push(format!("эталон изменился; {HINT}")),
-                None => other.push(format!("нет строки в файле; {HINT}")),
+                Some(_) => other.push(format!("reference changed; {HINT}")),
+                None => other.push(format!("no row in the file; {HINT}")),
             }
         }
-        // Строка варианта (бриф S1-50): с gs сверяется рендер с видом в наборе, а свой
-        // обязан отличаться.
+        // A variant row (brief S1-50): the render with the kind in the set is compared with gs, and
+        // the own one must differ.
         let kind = kind_of(job);
         let options = match kind {
             Some(row) => with_kind(&job.options(), row),
@@ -1852,7 +1854,7 @@ fn with_gs() {
         {
             verdict
                 .other
-                .push("по стандарту = gs, а строка в KIND_ROWS".into());
+                .push("by the standard = gs, but the row is in KIND_ROWS".into());
         }
         match render_seen(&job.case.pdf, &options, job.a2) {
             Ok(r) => {
@@ -1872,7 +1874,7 @@ fn with_gs() {
                         &side,
                         &reference,
                     );
-                    verdict.differs = Some(format!("свой ≠ gs: {}", differ(&side, &reference)));
+                    verdict.differs = Some(format!("own ≠ gs: {}", differ(&side, &reference)));
                 }
             }
             Err(e) => verdict.other.push(format!("рендер: {e}")),
@@ -1893,26 +1895,26 @@ fn with_gs() {
             text.push('\n');
         }
         fs::write(FILE, text).unwrap();
-        eprintln!("shading.tsv пересчитан");
+        eprintln!("shading.tsv regenerated");
     }
     let total = jobs.len();
     if errors.is_empty() {
-        eprintln!("шейдинги с gs: {total} из {total}, известных расхождений {forgiven}");
+        eprintln!("shadings with gs: {total} of {total}, known differences {forgiven}");
         return;
     }
     let kept: PathBuf = out.keep();
     panic!(
-        "шейдинги с gs: {} из {total} не так (растры — {}):\n{}",
+        "shadings with gs: {} of {total} are wrong (rasters: {}):\n{}",
         errors.len(),
         kept.display(),
         errors.join("\n")
     );
 }
 
-/// Сверка «плавного цвета» (бриф Р12, A3): двойник стороны = двойник gs («совпал»),
-/// маска M стороны = пиксели, где двойник gs отличается от страницы без шейдинга, свой
-/// рендер против gs с маской — «совпал» или «совпал с допуском». Итог — значение строки
-/// файла и сводка (наибольшая |Δ| в M, пикселей «плавного цвета»).
+/// The 'smooth colour' comparison (brief R12, A3): the side's twin = the gs twin ('matched'), the
+/// side's mask M = the pixels where the gs twin differs from the page without shading, the own
+/// render against gs with the mask: 'matched' or 'matched within tolerance'. The result is the
+/// value of the file row and a summary (the largest |Δ| in M, the 'smooth colour' pixels).
 fn smooth_against(
     job: &Job<'_>,
     twin: &[u8],
@@ -1927,7 +1929,7 @@ fn smooth_against(
     let twin_result = gsref::compare(&side_twin, twin_ref, &thresholds);
     if twin_result.verdict() != gsref::Verdict::Match {
         errors.push(format!(
-            "двойник ≠ gs ({:?}): {}",
+            "twin ≠ gs ({:?}): {}",
             twin_result.verdict(),
             differ(&side_twin, twin_ref)
         ));
@@ -1937,7 +1939,7 @@ fn smooth_against(
     let check = mask_against(&mask, twin_ref, blank_ref, &side, reference);
     if check.wrong > 0 {
         errors.push(format!(
-            "маска M ≠ gs: {} px [{}]",
+            "mask M ≠ gs: {} px [{}]",
             check.wrong,
             check.first.join(" ")
         ));
@@ -1981,7 +1983,7 @@ fn smooth_against(
             })
             .collect();
         errors.push(format!(
-            "свой ≠ gs ({v:?}): {}; {}",
+            "own ≠ gs ({v:?}): {}; {}",
             units.join(", "),
             differ(&side, reference)
         ));
@@ -2032,39 +2034,41 @@ fn smooth_against(
     ))
 }
 
-/// Пиксели с M ≠ M gs, прощённые правилом п. 1 (а) ([`mask_against`]), допустимы только
-/// при вердикте «совпал» (решение координатора по ревью диффа части 3, п. 3): иначе —
-/// ошибка.
+/// Pixels with M ≠ M gs forgiven by the rule of item 1 (a) ([`mask_against`]) are admissible only
+/// with the verdict 'matched' (decision of the coordinator on the diff review of part 3, item 3):
+/// otherwise it is an error.
 fn forgiven_needs_match(check: &MaskCheck, v: gsref::Verdict) -> Option<String> {
     (check.forgiven > 0 && v != gsref::Verdict::Match).then(|| {
         format!(
-            "маска M: {} px прощено при вердикте {v:?} (нужен Match)",
+            "mask M: {} px forgiven at the verdict {v:?} (Match needed)",
             check.forgiven
         )
     })
 }
 
-/// Хвост значения строки «плавного цвета» в `shading.tsv`: число прощённых пикселей маски
-/// ([`mask_against`]); без gs его не узнать — `hashes` сверяет значение без хвоста.
+/// The tail of the 'smooth colour' row value in `shading.tsv`: the number of forgiven mask pixels
+/// ([`mask_against`]); it cannot be known without gs: `hashes` compares the value without the tail.
 const M_EQ: &str = ":M_eq=";
 
-/// Значение строки `shading.tsv` без хвоста [`M_EQ`] — то, что считает `hashes`.
+/// The value of a `shading.tsv` row without the tail [`M_EQ`]: what `hashes` computes.
 fn own_part(value: &str) -> &str {
     value.split(M_EQ).next().unwrap_or(value)
 }
 
-/// Итог сверки маски M стороны с M gs ([`mask_against`]).
+/// The result of comparing the side's mask M with M gs ([`mask_against`]).
 struct MaskCheck {
-    /// Пикселей с M ≠ M gs, где свой рендер случая ≠ рендеру gs, — ошибка.
+    /// The number of pixels with M ≠ M gs where the own render of the case ≠ the gs render: an
+    /// error.
     wrong: u64,
-    /// Пикселей с M ≠ M gs, где свой рендер случая побайтно равен рендеру gs по всем
-    /// пластинам, — не ошибка.
+    /// The number of pixels with M ≠ M gs where the own render of the case equals the gs render
+    /// byte for byte on all plates: not an error.
     forgiven: u64,
-    /// Первые ошибочные пиксели (для сообщения).
+    /// The first erroneous pixels (for the message).
     first: Vec<String>,
 }
 
-/// Отсчёт пластины `n`-го вхождения имени `name` в `r` в пикселе `k`; пластины нет — 0.
+/// The sample of the plate of the `n`-th occurrence of the name `name` in `r` at pixel `k`; no such
+/// plate: 0.
 fn plate_value(r: &gsref::Rendered, name: &[u8], n: usize, k: usize) -> u32 {
     r.plates
         .iter()
@@ -2076,8 +2080,8 @@ fn plate_value(r: &gsref::Rendered, name: &[u8], n: usize, k: usize) -> u32 {
         })
 }
 
-/// Растры `a` и `b` побайтно равны в пикселе `k` по всем пластинам обоих (пары — по имени и
-/// номеру вхождения имени; пластины нет у одного — её отсчёт 0).
+/// The rasters `a` and `b` are equal byte for byte at pixel `k` on all plates of both (pairs by
+/// name and occurrence number of the name; a plate that one of them lacks has the sample 0).
 fn equal_at(a: &gsref::Rendered, b: &gsref::Rendered, k: usize) -> bool {
     let one_way = |x: &gsref::Rendered, y: &gsref::Rendered| {
         x.plates.iter().enumerate().all(|(i, p)| {
@@ -2088,12 +2092,13 @@ fn equal_at(a: &gsref::Rendered, b: &gsref::Rendered, k: usize) -> bool {
     one_way(a, b) && one_way(b, a)
 }
 
-/// Маска M стороны против M gs (бриф Р12; решение координатора по `stop.md` 5ce74640,
-/// п. 1 (а)). M gs — пиксели, где двойник gs `twin_ref` отличается от страницы без шейдинга
-/// `blank_ref` (любая пластина). Пиксель с M ≠ M gs — ошибка, если свой рендер случая `side`
-/// в нём не равен побайтно рендеру gs `reference` по всем пластинам; при равенстве — не
-/// ошибка: у gs деление сложенного куска патча зависит от цвета, и покрытие цветного случая
-/// там ≠ покрытию двойника (`measurements.md`, «A3 части 3»).
+/// The side's mask M against M gs (brief R12; the coordinator's decision on `stop.md` 5ce74640,
+/// item 1 (a)). M gs is the pixels where the gs twin `twin_ref` differs from the page without
+/// shading `blank_ref` (any plate). A pixel with M ≠ M gs is an error if the own render of the case
+/// `side` there is not equal byte for byte to the gs render `reference` on all plates; if equal, it
+/// is not an error: in gs the division of a folded piece of a patch depends on the colour, and the
+/// coverage of the coloured case there ≠ the coverage of the twin (`measurements.md`, 'A3 of part
+/// 3').
 fn mask_against(
     mask: &gsref::Smooth,
     twin_ref: &gsref::Rendered,
@@ -2130,15 +2135,15 @@ fn mask_against(
     check
 }
 
-/// Эталон случая «по стандарту»: внутри `window` — отсчёты gs на равнозначном файле
-/// (тот же пиксель тех же координат), вне — gs на самом случае.
+/// The reference of a 'by the standard' case: inside `window`, the gs samples on an equivalent file
+/// (the same pixel of the same coordinates), outside, gs on the case itself.
 fn compose(
     case: &gsref::Rendered,
     equivalent: &gsref::Rendered,
     window: [u32; 4],
 ) -> Result<gsref::Rendered, String> {
     let [x0, y0, x1, y1] = window;
-    // `WHOLE` — вся страница.
+    // `WHOLE` is the whole page.
     let (x1, y1) = if window == cases::WHOLE {
         (case.width, case.height)
     } else {
@@ -2146,7 +2151,7 @@ fn compose(
     };
     if x1 > case.width.min(equivalent.width) || y1 > case.height.min(equivalent.height) {
         return Err(format!(
-            "окно {window:?} шире растров {}x{} и {}x{}",
+            "window {window:?} is wider than the rasters {}x{} and {}x{}",
             case.width, case.height, equivalent.width, equivalent.height
         ));
     }
@@ -2154,7 +2159,7 @@ fn compose(
     for plane in &mut out.plates {
         let Some(other) = equivalent.plates.iter().find(|p| p.name == plane.name) else {
             return Err(format!(
-                "у равнозначного файла нет пластины {}",
+                "the equivalent file has no plate {}",
                 String::from_utf8_lossy(&plane.name)
             ));
         };
@@ -2165,7 +2170,7 @@ fn compose(
                 match (&mut plane.ink, &other.ink) {
                     (gsref::Samples::U8(a), gsref::Samples::U8(b)) => a[to] = b[from],
                     (gsref::Samples::U16(a), gsref::Samples::U16(b)) => a[to] = b[from],
-                    _ => return Err("разные глубины пластин".into()),
+                    _ => return Err("different depths of plates".into()),
                 }
             }
         }
@@ -2173,7 +2178,7 @@ fn compose(
     Ok(out)
 }
 
-/// Проверка постройки (Р15): gs по командной строке описателя даёт `sha` §17.
+/// Check of the build (R15): gs run by the command line of the description gives the `sha` of §17.
 #[test]
 fn built_as_described() {
     if !gs_ready("built_as_described") {
@@ -2223,7 +2228,7 @@ fn built_as_described() {
                 }
                 Err(e) => format!("чтение: {e:?}"),
             },
-            Err(_) => "нет пластины".into(),
+            Err(_) => "no plate".into(),
         };
         checked += 1;
         if got != sha {
@@ -2232,11 +2237,11 @@ fn built_as_described() {
     }
     assert!(
         errors.is_empty(),
-        "постройка: {} из {checked} не так:\n{}",
+        "construction: {} of {checked} are wrong:\n{}",
         errors.len(),
         errors.join("\n")
     );
-    eprintln!("постройка: {checked} из {checked} = §17");
+    eprintln!("construction: {checked} of {checked} = §17");
 }
 
 /// The shared render cache ([`render_seen`]) gives what a render without it gives (S1-81-P4,
@@ -2260,13 +2265,13 @@ fn seen_cache_equals_render() {
     eprintln!("render cache: {checked} jobs = render without it");
 }
 
-/// Правило маски ([`mask_against`]; решение координатора по `stop.md` 5ce74640, п. 1 (а)):
-/// пиксель с M ≠ M gs (в обе стороны) не ошибка, только если свой рендер случая в нём
-/// побайтно равен рендеру gs по всем пластинам; иначе — ошибка.
+/// The mask rule ([`mask_against`]; the coordinator's decision on `stop.md` 5ce74640, item 1 (a)):
+/// a pixel with M ≠ M gs (in either direction) is not an error only if the own render of the case
+/// there equals the gs render byte for byte on all plates; otherwise it is an error.
 #[test]
 fn mask_rule_forgives_only_equal_pixels() {
-    // Строка из четырёх пикселей: 0 — в M у обоих, 1 — только в M gs, 2 — только в M
-    // стороны, 3 — ни у кого.
+    // A row of four pixels: 0 is in M of both, 1 only in M gs, 2 only in the side's M, 3 in
+    // neither.
     let raster = |planes: &[(&str, [u8; 4])]| gsref::Rendered {
         width: 4,
         height: 1,
@@ -2291,24 +2296,24 @@ fn mask_rule_forgives_only_equal_pixels() {
         let c = mask_against(&mask, &twin, &blank, side, &reference);
         (c.wrong, c.forgiven)
     };
-    // Свой рендер побайтно = gs: оба пикселя с M ≠ M gs (1 и 2) — не ошибка.
+    // The own render = gs byte for byte: both pixels with M ≠ M gs (1 and 2) are not an error.
     assert_eq!(run(&reference), (0, 2));
-    // Не равен по одной пластине в пикселе 1 (только в M gs) — ошибка.
+    // Not equal on one plate at pixel 1 (only in M gs): an error.
     let side = raster(&[("Cyan", [10, 20, 30, 0]), ("Magenta", [1, 7, 3, 0])]);
     assert_eq!(run(&side), (1, 1));
-    // Не равен в пикселе 2 (только в M стороны) — ошибка.
+    // Not equal at pixel 2 (only in the side's M): an error.
     let side = raster(&[("Cyan", [10, 20, 31, 0]), ("Magenta", [1, 2, 3, 0])]);
     assert_eq!(run(&side), (1, 1));
-    // Пластины нет у стороны, у gs в пикселе 1 она ненулевая — не равно, ошибка.
+    // The side lacks the plate, gs has it non-zero at pixel 1: not equal, an error.
     let side = raster(&[("Cyan", [10, 20, 30, 0])]);
     assert_eq!(run(&side), (2, 0));
-    // Разница вне пикселей с M ≠ M gs (0 и 3) маску не касается.
+    // A difference outside the pixels with M ≠ M gs (0 and 3) does not touch the mask.
     let side = raster(&[("Cyan", [11, 20, 30, 5]), ("Magenta", [1, 2, 3, 0])]);
     assert_eq!(run(&side), (0, 2));
 }
 
-/// Прощённые пиксели маски — только при «совпал» ([`forgiven_needs_match`]); хвост
-/// [`M_EQ`] значения строки `hashes` не видит ([`own_part`]).
+/// The forgiven mask pixels are admissible only with 'matched' ([`forgiven_needs_match`]); `hashes`
+/// does not see the tail [`M_EQ`] of the row value ([`own_part`]).
 #[test]
 fn forgiven_pixels_need_match() {
     let check = |forgiven| MaskCheck {
@@ -2323,23 +2328,23 @@ fn forgiven_pixels_need_match() {
     assert_eq!(own_part("smooth:a:b:c"), "smooth:a:b:c");
 }
 
-/// Строки списка `list`, которых (с тем же хешем) нет в `base`: список только уменьшается.
+/// The rows of the list `list` that are not in `base` (with the same hash): the list only shrinks.
 fn grown<'a>(list: &'a Known, base: &Known) -> Vec<(&'a Key, &'a String)> {
     list.iter()
         .filter(|(key, own)| base.get(*key) != Some(*own))
         .collect()
 }
 
-/// Правила списка известных расхождений ([`settle`], [`known_switch`], [`grown`]) на заданиях без
-/// рендера; строки `shading_known.tsv` — задания A3 (список читается, даже когда
-/// выключен), и список только уменьшается: каждая его строка, с тем же хешем, есть в
-/// `origin/main`, если файл там уже есть.
+/// The rules of the list of known differences ([`settle`], [`known_switch`], [`grown`]) on jobs
+/// without a render; the rows of `shading_known.tsv` are A3 jobs (the list is read even when it is
+/// off), and the list only shrinks: each of its rows, with the same hash, is in `origin/main`, if
+/// the file is already there.
 #[test]
 fn known_list_rules() {
     let key = |name: &str| (name.to_string(), "tiffsep".to_string(), 72);
     let verdict = |name: &str, differs: bool| Verdict {
         key: key(name),
-        differs: differs.then(|| "свой ≠ gs".to_string()),
+        differs: differs.then(|| "own ≠ gs".to_string()),
         own: Some("h".to_string()),
         other: Vec::new(),
     };
@@ -2363,7 +2368,7 @@ fn known_list_rules() {
             .map(|e| e.split(' ').next().unwrap().to_string())
             .collect()
     };
-    // Список выключен — ошибка на каждое расхождение.
+    // The list is off: an error for every difference.
     let (errors, forgiven) = settle(&verdicts, None, true);
     assert_eq!(
         (names(&errors), forgiven),
@@ -2372,8 +2377,8 @@ fn known_list_rules() {
             0
         )
     );
-    // Включён: известное с тем же хешем прощено; новое, сошедшееся и известное с другим
-    // хешем — ошибки, строка без задания — при полном наборе.
+    // On: a known one with the same hash is forgiven; a new one, one that matched, and a known one
+    // with another hash are errors, a row without a job is an error with the full set.
     let (errors, forgiven) = settle(&verdicts, Some(&list), true);
     assert_eq!(
         (names(&errors), forgiven),
@@ -2393,13 +2398,13 @@ fn known_list_rules() {
         names(&errors),
         vec!["новое".to_string(), "сошлось".into(), "изменилось".into()]
     );
-    // Прочая ошибка задания из списка не прощается и не считается «сошлось».
+    // Another error of a job from the list is not forgiven and not counted as 'matched'.
     let mut broken = verdict("известное", true);
     broken.other.push("вход изменился".into());
     let (errors, forgiven) = settle(&[broken], Some(&list), false);
     assert_eq!((errors.len(), forgiven), (1, 1));
     assert!(errors[0].contains("вход изменился") && !errors[0].contains("сошлось"));
-    // Переключатель: 1, 0, нет — умолчание; другое — ошибка.
+    // The switch: 1, 0, absent is the default; anything else is an error.
     assert_eq!(known_switch(Ok("1".into())), Ok(true));
     assert_eq!(known_switch(Ok("0".into())), Ok(false));
     assert_eq!(
@@ -2412,7 +2417,7 @@ fn known_list_rules() {
             "PDFE_SHADE_KNOWN={bad:?}"
         );
     }
-    // «Только уменьшается»: строка убрана — можно; новая строка или другой хеш — нет.
+    // 'Only shrinks': a removed row is fine; a new row or another hash is not.
     let base: Known = [(key("а"), "h".to_string()), (key("б"), "h".to_string())].into();
     let fewer: Known = [(key("а"), "h".to_string())].into();
     let rehashed: Known = [(key("а"), "g".to_string())].into();
@@ -2421,7 +2426,7 @@ fn known_list_rules() {
     assert_eq!(grown(&rehashed, &base).len(), 1);
     assert_eq!(grown(&more, &base).len(), 1);
 
-    // Строки файла — задания A3 (имя с «:draft» — «черновик»).
+    // The rows of the file are A3 jobs (a name with ':draft' is the 'draft').
     let file = read_known(&fs::read_to_string(KNOWN_FILE).unwrap());
     let cases = all_cases();
     let all: BTreeSet<Key> = jobs(&cases)
@@ -2434,10 +2439,10 @@ fn known_list_rules() {
     let stray: Vec<&Key> = file.keys().filter(|k| !all.contains(*k)).collect();
     assert!(
         stray.is_empty(),
-        "строки shading_known.tsv без задания: {stray:?}"
+        "rows of shading_known.tsv without a job: {stray:?}"
     );
 
-    // Список только уменьшается относительно `origin/main`.
+    // The list only shrinks relative to `origin/main`.
     let git = |args: &[&str]| {
         Command::new("git")
             .arg("-C")
@@ -2448,25 +2453,26 @@ fn known_list_rules() {
             .filter(|o| o.status.success())
     };
     if git(&["rev-parse", "--verify", "-q", "origin/main^{commit}"]).is_none() {
-        eprintln!("known_list_rules: нет git или origin/main — «только уменьшается» не проверено");
+        eprintln!("known_list_rules: no git or origin/main, 'only shrinks' not checked");
         return;
     }
     let Some(base) = git(&["show", "origin/main:./tests/shading_known.tsv"]) else {
-        eprintln!("known_list_rules: в origin/main списка ещё нет");
+        eprintln!("known_list_rules: the list is not yet in origin/main");
         return;
     };
     let base = read_known(&String::from_utf8(base.stdout).unwrap());
     let added = grown(&file, &base);
     assert!(
         added.is_empty(),
-        "shading_known.tsv только уменьшается: строк (или хешей) нет в origin/main: {added:?}"
+        "shading_known.tsv only shrinks: rows (or hashes) not in origin/main: {added:?}"
     );
 }
 
-/// Т3, ревью диффа S1-73 П1 (находка 1): `/SM` узора-шейдинга без `/SM` в его `/ExtGState`
-/// берётся из начала кадра, где узор поставлен цветом (ISO 32000-2 §8.7.4.1, табл. 75;
-/// §11.6.7). Два пути к одному ответу: `/SM 0.5` в `gs` до `Do` формы и `/SM 0.5` в
-/// `/ExtGState` узора дают одни пластины; без `/SM` — другие (допуск 0,5 меняет ступени).
+/// T3, diff review of S1-73 P1 (finding 1): the `/SM` of a shading pattern without `/SM` in its
+/// `/ExtGState` is taken from the start of the frame where the pattern is set as a colour (ISO
+/// 32000-2 §8.7.4.1, Table 75; §11.6.7). Two paths to one answer: `/SM 0.5` in `gs` before the `Do`
+/// of the form and `/SM 0.5` in the pattern's `/ExtGState` give the same plates; without `/SM` they
+/// give different ones (the tolerance 0.5 changes the steps).
 #[test]
 fn shading_pattern_smoothness_from_frame_start() {
     let sh = "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Function << \
@@ -2484,13 +2490,16 @@ fn shading_pattern_smoothness_from_frame_start() {
             .push(format!("<< /PatternType 2 /Shading {sh} {ext} >>").into_bytes());
         let bytes = pdf.bytes();
         let doc = open(&bytes);
-        let page = doc.page(1).expect("страница").expect("страница читается");
-        let rendered = render(&doc, &page, &Options::new(72)).expect("рендер");
+        let page = doc.page(1).expect("page").expect("the page can be read");
+        let rendered = render(&doc, &page, &Options::new(72)).expect("render");
         plates_hash(&to_gsref(&rendered.plates))
     };
     let start = scene("/G gs ", "");
     let own = scene("", "/ExtGState << /SM 0.5 >>");
     let none = scene("", "");
-    assert_eq!(start, own, "/SM из начала кадра = /SM узора");
-    assert_ne!(start, none, "/SM 0.5 меняет пластины");
+    assert_eq!(
+        start, own,
+        "/SM from the start of the frame = /SM of the pattern"
+    );
+    assert_ne!(start, none, "/SM 0.5 changes the plates");
 }

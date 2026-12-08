@@ -16,7 +16,7 @@ serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-# Встроенный профиль CMYK для стенда (`examples/output_intent_stand.rs`).
+# Built-in CMYK profile for the stand (`examples/output_intent_stand.rs`).
 ifpdf-color = { path = "../ifpdf-color" }
 ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }
 serde_json = "1"

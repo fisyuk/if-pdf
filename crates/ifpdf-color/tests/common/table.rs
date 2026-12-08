@@ -1,14 +1,13 @@
-//! Таблица случаев `research/23` §10 (выход эталона, 8/16 бит): общая для перевода
-//! цвета без растра (`ifpdf-color/tests/cases.rs`) и синтетики A3 с растром
+//! The table of cases of `research/23` §10 (reference output, 8/16 bit): shared by the colour
+//! conversion without a raster (`ifpdf-color/tests/cases.rs`) and the A3 synthetics with a raster
 //! (`ifpdf-render/tests/color.rs`).
 use super::cells::BASE;
 
-/// Пластины страницы §10.
+/// The plates of the §10 page.
 pub const PLATES: [&str; 8] = ["C", "M", "Y", "K", "SpotA", "SpotB", "cyan", "Spot"];
 
-/// Случаи §10: номер, содержимое клетки (без закраски — её добавляет [`content`]),
-/// пластины 8/16 бит (остальные 0). Нет P02: байт 0 в имени — отказ `ifpdf-cos`, свой
-/// тест.
+/// The cases of §10: number, cell content (without the painting — [`content`] adds it), plates 8/16
+/// bit (the rest 0). No P02: byte 0 in a name — a refusal of `ifpdf-cos`, its own test.
 pub const CASES: &[(&str, &str, &str)] = &[
     ("Q01", "0 0 0 0 k", "все 0"),
     ("Q02", "0.0000153 0 0 0 k", "все 0"),
@@ -103,9 +102,9 @@ pub const CASES: &[(&str, &str, &str)] = &[
     ("G20", "/Perceptual ri /XG cs 0.25 scn", "K 191/48981"),
     ("G21", "/XG cs 0.25 scn", "K 191/49151"),
     ("G22", "/Perceptual ri /IG cs 128 sc", "K 127/32525"),
-    // G23: §10 — K 111/28572 при профилях gs (ICCBased — профиль умолчания gs); при
-    // наборе `gsref.txt` ICCBased, равный `gray`, при Perceptual — связь `gray` →
-    // `output` (замер В1 `measurements.md`, gs 10.08.0).
+    // G23: §10 — K 111/28572 with the gs profiles (ICCBased — the gs default profile); with set
+    // `gsref.txt`, ICCBased equal to `gray`, under Perceptual — the link `gray` → `output`
+    // (measurement V1 of `measurements.md`, gs 10.08.0).
     (
         "G23",
         "/Perceptual ri /ISG cs 0.5625 sc",
@@ -150,7 +149,7 @@ pub const CASES: &[(&str, &str, &str)] = &[
     ),
     ("R12", "/IIC cs 0 1 0 0 sc", "M 255/65535"),
     ("R13", "/IBA cs 0.5 0.25 0 0 sc", "C 127/32767; M 63/16383"),
-    // R14: своё значение по стандарту (A2) — зажим 1,5 в область профиля, как R02.
+    // R14: its own value by the standard (A2) — clamp 1.5 to the profile range, like R02.
     ("R14", "/IRg cs 1.5 1.5 1.5 sc", "все 0"),
     ("F01", "/FT0L cs 0.3 scn", "C 77/19736"),
     ("F02", "/FT0L cs 1 scn", "C 255/65535"),
@@ -160,7 +159,7 @@ pub const CASES: &[(&str, &str, &str)] = &[
     ("F06", "/FT0E cs 0.3 scn", "C 179/46055"),
     ("F07", "/FT0E3 cs 0.3 scn", "C 77/19736"),
     ("F08", "/FT0D cs 0.3 scn", "C 178/45797"),
-    // F09 у gs — K 127/32767 (`cs` пропущен); движок — отказ, «черновик» — пропуск (A2).
+    // F09 in gs — K 127/32767 (`cs` skipped); the engine — a refusal, 'draft' — a skip (A2).
     ("F09", "/FT0S cs 0.5 scn", "все 0"),
     ("F10", "/FT2 cs 0.5 scn", "C 70/17962"),
     ("F11", "/FT2n cs 0.5 scn", "C 230/58982"),
@@ -270,7 +269,7 @@ pub const CASES: &[(&str, &str, &str)] = &[
         "/opt gs 0 1 0 0 k",
         "C 255/65535; M 255/65535; SpotA 255/65535",
     ),
-    // O27: жалоба gs (Г) — починка интерпретатора; значения — как gs и в «черновике».
+    // O27: the gs complaint (G) — an interpreter repair; values — as in gs and in 'draft'.
     ("O27", "/OPM2 gs 0 1 0 0 k", "M 255/65535; SpotA 255/65535"),
     (
         "O28",
@@ -296,7 +295,7 @@ pub const CASES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Содержимое клетки: основа O для случаев O, затем случай и закраска.
+/// The cell content: base O for cases O, then the case and the painting.
 pub fn content(id: &str, case: &str) -> String {
     let base = if id.starts_with('O') { BASE } else { "" };
     let paint = if case.ends_with(" S") {

@@ -1,16 +1,16 @@
-//! A8 S1-29 (бриф): свой рендер против gs (`tiffsep`, весь процесс) на страницах A4 при
-//! 300 dpi — 10 000 заливок Separation `/Black` и 1 000 заливок `/All` в группе страницы
-//! `/CS /DeviceRGB`. `#[ignore]`, release, по одному; gs — по одному процессу:
+//! A8 of S1-29 (brief): the own render against gs (`tiffsep`, the whole process) on A4 pages at 300
+//! dpi — 10,000 Separation `/Black` fills and 1,000 `/All` fills in a page group `/CS /DeviceRGB`.
+//! `#[ignore]`, release, one at a time; gs — one process each:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test group_color_speed -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! Время — лучшее из трёх прогонов; ключи gs — как `transparency_speed.rs` (S1-20).
-//! Медленнее gs вдвое и больше — отказ теста.
+//! The time is the best of three runs; the gs keys are as in `transparency_speed.rs` (S1-20). Twice
+//! as slow as gs or worse — the test fails.
 
 mod common;
-// Общий построитель A3: часть его нужна только `group_color.rs`.
+// The shared A3 builder: part of it is needed only by `group_color.rs`.
 #[allow(dead_code)]
 #[path = "group_color/scene.rs"]
 mod scene;
@@ -33,12 +33,12 @@ fn best(mut f: impl FnMut()) -> Duration {
         .unwrap()
 }
 
-/// A4 в pt.
+/// A4 in pt.
 const W: u32 = 595;
 const H: u32 = 842;
 
-/// Страница A4 с группой `/CS /DeviceRGB`: `n` заливок пространства `space` случайных
-/// прямоугольников и тонов.
+/// An A4 page with a `/CS /DeviceRGB` group: `n` fills in the space `space` of random rectangles
+/// and tones.
 fn page(space: &'static str, n: usize, seed: u64) -> Vec<u8> {
     let mut rng = Lcg(seed);
     let mut doc = Doc::new();
@@ -120,7 +120,7 @@ fn group_color_against_gs() {
         });
         let ratio = ours.as_secs_f64() / gs.as_secs_f64();
         eprintln!(
-            "{name}, {dpi} dpi: свой {:.3} с, gs {:.3} с, отношение {ratio:.2}, работа {work}",
+            "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, work {work}",
             ours.as_secs_f64(),
             gs.as_secs_f64()
         );
@@ -128,5 +128,5 @@ fn group_color_against_gs() {
             slow.push(name);
         }
     }
-    assert!(slow.is_empty(), "медленнее gs вдвое и больше: {slow:?}");
+    assert!(slow.is_empty(), "slower than gs twice or more: {slow:?}");
 }

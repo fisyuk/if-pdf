@@ -1,5 +1,6 @@
-//! A4: библиотека с gs. Синтетика строится здесь, кеш и хранилище входов — во временной
-//! папке. Вне macOS и при `PDFE_GSREF_SKIP=1` тесты пропускаются со строкой в stderr.
+//! A4: the library with gs. Synthetic data is built here, the cache and the input store are in a
+//! temporary folder. Outside macOS and with `PDFE_GSREF_SKIP=1` the tests are skipped with a line
+//! in stderr.
 mod common;
 
 use std::fs;
@@ -17,7 +18,7 @@ fn plate<'a>(rendered: &'a Rendered, name: &[u8]) -> &'a Samples {
         .plates
         .iter()
         .find(|p| p.name == name)
-        .unwrap_or_else(|| panic!("нет пластины {}", String::from_utf8_lossy(name)))
+        .unwrap_or_else(|| panic!("no plate {}", String::from_utf8_lossy(name)))
         .ink
 }
 
@@ -28,14 +29,14 @@ fn names(rendered: &Rendered) -> Vec<Vec<u8>> {
 fn no_reference(result: Result<(Rendered, bool), RefError>) -> &'static str {
     match result {
         Err(RefError::NoReference { code, .. }) => code,
-        Err(RefError::Cache(e)) => panic!("ошибка кеша: {e}"),
-        Ok(_) => panic!("эталон построен"),
+        Err(RefError::Cache(e)) => panic!("cache error: {e}"),
+        Ok(_) => panic!("the reference was built"),
     }
 }
 
 const PROCESS: [&[u8]; 4] = [b"Cyan", b"Magenta", b"Yellow", b"Black"];
 
-/// З1: суффиксы, `Yellow` как процессная, `%`, `/`, UTF-8.
+/// Z1: suffixes, `Yellow` as a process one, `%`, `/`, UTF-8.
 #[test]
 fn spot_names() {
     if !gs_ready("spot_names") {
@@ -66,12 +67,13 @@ fn spot_names() {
         expected.push(spot.to_vec());
     }
     assert_eq!(names(&rendered), expected);
-    // Плашка `Yellow` легла на процессную: тон 0,5 даёт краску на пластине Yellow.
+    // The spot colourant `Yellow` lay on the process one: tint 0.5 gives colourant on the plate
+    // Yellow.
     let Samples::U8(yellow) = plate(&rendered, b"Yellow") else {
         panic!()
     };
     assert!(yellow.contains(&128) || yellow.contains(&127));
-    // Суффиксы в именах файлов: `BLACK` — номер 5, `cyan` — номер 6.
+    // Suffixes in file names: `BLACK` is number 5, `cyan` is number 6.
     let dir = cache.entry_dir(&input, 1, &Recipe::new(Device::Tiffsep, 72));
     for file in [
         "p1(BLACK5).tif",
@@ -84,7 +86,7 @@ fn spot_names() {
     }
 }
 
-/// `YELLOW`/`YELLOW0` и `Die`/`DIE` — том без учёта регистра теряет пластину: `gs.inks`.
+/// `YELLOW`/`YELLOW0` and `Die`/`DIE` — a case-insensitive volume loses a plate: `gs.inks`.
 #[test]
 fn case_collisions() {
     if !gs_ready("case_collisions") {
@@ -107,8 +109,8 @@ fn case_collisions() {
     }
 }
 
-/// Плашки с `"` и переводом строки в имени и с хвостом записи `%%SeparationColor` в
-/// имени — список разобран верно, пластины найдены (З1).
+/// Spot colourants with `"` and a line feed in the name and with the tail of the record
+/// `%%SeparationColor` in the name — the list is parsed correctly, the plates are found (Z1).
 #[test]
 fn quote_and_newline_in_name() {
     if !gs_ready("quote_and_newline_in_name") {
@@ -139,7 +141,7 @@ fn quote_and_newline_in_name() {
     assert_eq!(ink.iter().filter(|&&v| v == 128 || v == 127).count(), 100);
 }
 
-/// Имя из 50 букв `Ж`: имя файла длиннее 255 байт — `gs.error`, не кешируется.
+/// A name of 50 letters `\u{416}`: the file name is longer than 255 bytes — `gs.error`, not cached.
 #[test]
 fn long_name_is_error() {
     if !gs_ready("long_name_is_error") {
@@ -192,7 +194,7 @@ fn many_spots(temp: &Temp, count: usize) -> gsref::Input {
     )
 }
 
-/// 11 нарисованных плашек — 11 пластин; 61 — `gs.spots` (предел `-dMaxSpots=60`).
+/// 11 drawn spot colourants — 11 plates; 61 — `gs.spots` (the limit `-dMaxSpots=60`).
 #[test]
 fn spot_limit() {
     if !gs_ready("spot_limit") {
@@ -221,8 +223,8 @@ fn spot_limit() {
     );
 }
 
-/// Страница 5 из 2 — `gs.nopage`; ширина 524 293 pt — `gs.exit`. Оба кешируются и
-/// читаются без запуска gs.
+/// Page 5 of 2 — `gs.nopage`; width 524 293 pt — `gs.exit`. Both are cached and read without
+/// running gs.
 #[test]
 fn stable_refusals_are_cached() {
     if !gs_ready("stable_refusals_are_cached") {
@@ -265,14 +267,14 @@ fn stable_refusals_are_cached() {
     );
     assert_eq!(cache.stats().gs_runs, 2);
     assert_eq!(cache.stats().hits, 2);
-    // В записи отказа — только index.txt.
+    // In a refusal record — only index.txt.
     let dir = cache.entry_dir(&two, 5, &recipe);
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     assert!(dir.join("index.txt").is_file());
 }
 
-/// PSD: плашка объявлена в `/Resources` страницы, но не нарисована — канал с пустым
-/// именем пропускается.
+/// PSD: a spot colourant is declared in `/Resources` of the page but not drawn — a channel with an
+/// empty name is skipped.
 #[test]
 fn psd_declared_spot_is_skipped() {
     if !gs_ready("psd_declared_spot_is_skipped") {
@@ -294,21 +296,21 @@ fn psd_declared_spot_is_skipped() {
     let mut expected: Vec<Vec<u8>> = PROCESS.iter().map(|p| p.to_vec()).collect();
     expected.push(b"Die".to_vec());
     assert_eq!(names(&rendered), expected);
-    // Плашка 0,5: в файле 32768 (З3), краска 65535 − 32768.
+    // Spot colourant 0.5: in the file 32768 (Z3), colourant 65535 − 32768.
     let Samples::U16(die) = plate(&rendered, b"Die") else {
         panic!()
     };
     assert_eq!(die.iter().filter(|&&v| v == 32767).count(), 100);
-    // В кеше — `p1.psd.gz` и index.txt.
+    // In the cache — `p1.psd.gz` and index.txt.
     let dir = cache.entry_dir(&input, 1, &Recipe::new(Device::Psdcmyk16, 72));
     assert!(dir.join("p1.psd.gz").is_file() && !dir.join("p1.psd").exists());
-    // Повторное чтение из кеша даёт тот же растр.
+    // A repeated read from the cache gives the same raster.
     let (again, _) = reference(&cache, &input, 1, &Recipe::new(Device::Psdcmyk16, 72)).unwrap();
     assert_eq!(again, rendered);
     assert_eq!(cache.stats().hits, 1);
 }
 
-/// Рампа З3: `tiffsep` = `psdcmyk16 >> 8` по каждой пластине — два читателя согласны.
+/// Ramp Z3: `tiffsep` = `psdcmyk16 >> 8` for each plate — two readers agree.
 #[test]
 fn ramp_eight_equals_sixteen_shifted() {
     if !gs_ready("ramp_eight_equals_sixteen_shifted") {
@@ -342,7 +344,7 @@ fn ramp_eight_equals_sixteen_shifted() {
         let shifted: Vec<u8> = b.iter().map(|&v| (v >> 8) as u8).collect();
         assert_eq!(a, &shifted, "{}", String::from_utf8_lossy(&name));
     }
-    // Рампа не пустая: 300 разных тонов на Cyan.
+    // The ramp is not empty: 300 different tones on Cyan.
     let Samples::U8(cyan) = plate(&eight, b"Cyan") else {
         panic!()
     };
@@ -352,7 +354,7 @@ fn ramp_eight_equals_sixteen_shifted() {
     assert!(tones.len() > 200);
 }
 
-/// LZW `tiffsep` = `-sCompression=none` на той же странице.
+/// LZW `tiffsep` = `-sCompression=none` on the same page.
 #[test]
 fn lzw_equals_uncompressed() {
     if !gs_ready("lzw_equals_uncompressed") {
@@ -388,8 +390,8 @@ fn lzw_equals_uncompressed() {
     }
 }
 
-/// Два построения в два кеша побайтно равны; у пластины нет тега 306 (`DateTime`);
-/// в `p<N>` — только файлы gs и `index.txt`.
+/// Two builds into two caches are byte-for-byte equal; a plate has no tag 306 (`DateTime`); in
+/// `p<N>` — only the gs files and `index.txt`.
 #[test]
 fn builds_repeat_byte_for_byte() {
     if !gs_ready("builds_repeat_byte_for_byte") {
@@ -434,10 +436,10 @@ fn builds_repeat_byte_for_byte() {
         );
         if name.ends_with(".tif") {
             let tags = read::tiff_tag_ids(&fs::read(a.join(name)).unwrap()).unwrap();
-            assert!(!tags.contains(&306), "{name}: тег DateTime");
+            assert!(!tags.contains(&306), "{name}: the DateTime tag");
         }
     }
-    // Во временной папке кеша ничего не осталось.
+    // Nothing is left in the temporary folder of the cache.
     assert_eq!(fs::read_dir(temp.path("one/tmp")).unwrap().count(), 0);
 }
 
@@ -456,8 +458,8 @@ impl OpenIn for gsref::Cache {
     }
 }
 
-/// Невстроенный `Arial` = `Helvetica`: держит `-dNONATIVEFONTMAP` (З5). `Times-Roman`
-/// даёт другой растр — сравнение не слепое.
+/// A non-embedded `Arial` = `Helvetica`: held by `-dNONATIVEFONTMAP` (Z5). `Times-Roman` gives a
+/// different raster — the comparison is not blind.
 #[test]
 fn unembedded_fonts_use_gs_substitutes() {
     if !gs_ready("unembedded_fonts_use_gs_substitutes") {
@@ -476,7 +478,8 @@ fn unembedded_fonts_use_gs_substitutes() {
     assert_ne!(black("Times-Roman"), helvetica);
 }
 
-/// `broken_info.pdf`: эталон есть, жалоба gs — да; `Producer` в кеш не попадает.
+/// `broken_info.pdf`: the reference exists, a gs complaint — yes; `Producer` does not get into the
+/// cache.
 #[test]
 fn complaint_without_text() {
     if !gs_ready("complaint_without_text") {
@@ -505,7 +508,7 @@ fn input_clean(temp: &Temp) -> gsref::Input {
     )
 }
 
-/// После `--rebuild` подменённый `index.txt` заменён; без него — прочитан как есть.
+/// After `--rebuild` a substituted `index.txt` is replaced; without it — read as it is.
 #[test]
 fn rebuild_replaces_entry() {
     if !gs_ready("rebuild_replaces_entry") {
@@ -521,7 +524,7 @@ fn rebuild_replaces_entry() {
     assert!(original.contains("complaint=0"));
     fs::write(&index, original.replace("complaint=0", "complaint=1")).unwrap();
     let (_, complaint) = reference(&cache, &input, 1, &recipe).unwrap();
-    assert!(complaint, "без --rebuild запись читается как есть");
+    assert!(complaint, "without --rebuild the record is read as is");
     let rebuild = common::cache(
         &temp,
         Options {
@@ -531,11 +534,11 @@ fn rebuild_replaces_entry() {
     );
     let (_, complaint) = reference(&rebuild, &input, 1, &recipe).unwrap();
     assert!(!complaint);
-    // После `--rebuild` во временной папке кеша не остаётся ни `old`, ни её родителя.
+    // After `--rebuild` neither `old` nor its parent is left in the temporary folder of the cache.
     assert_eq!(fs::read_dir(temp.path("cache/tmp")).unwrap().count(), 0);
     assert_eq!(fs::read_to_string(&index).unwrap(), original);
     assert_eq!(rebuild.stats().gs_runs, 1);
-    // Подменённый файл пластины — ошибка кеша, не «нет эталона».
+    // A substituted plate file is a cache error, not 'no reference'.
     let black = cache.entry_dir(&input, 1, &recipe).join("p1(Black).tif");
     let mut bytes = fs::read(&black).unwrap();
     let last = bytes.len() - 1;
@@ -547,8 +550,8 @@ fn rebuild_replaces_entry() {
     ));
 }
 
-/// Папка убитого прогона с тем же pid (`tmp/<pid>-<n>/out/p1(Stale).tif`) не подменяет
-/// эталон: временная папка всегда создаётся пустой.
+/// The folder of a killed run with the same pid (`tmp/<pid>-<n>/out/p1(Stale).tif`) does not
+/// substitute the reference: the temporary folder is always created empty.
 #[test]
 fn stale_scratch_is_not_reused() {
     if !gs_ready("stale_scratch_is_not_reused") {
@@ -569,8 +572,8 @@ fn stale_scratch_is_not_reused() {
     assert!(!dir.join("p1(Stale).tif").exists());
 }
 
-/// Случайные многоугольники A4 (часть с кривыми), как `research/21` §1.7: 32-битный
-/// линейный конгруэнтный датчик с зерном `seed`.
+/// Random A4 polygons (some with curves), as `research/21` §1.7: a 32-bit linear congruential
+/// generator with the seed `seed`.
 fn band_page(seed: u32) -> String {
     let mut state = seed;
     let mut next = move |range: f64| {
@@ -601,9 +604,10 @@ fn band_page(seed: u32) -> String {
     content
 }
 
-/// Р13 брифа S1-14: страница A4 при 300 dpi больше 10⁷ байт. Без `-dMaxBitmap` gs
-/// рисует её полосами — растр иной, чем у рецепта; с ключом рецепта (2·10⁹ — кадр
-/// A4 300 dpi, 0,56 ГБ, в нём целиком) и 10¹⁶ — один проход, растры равны.
+/// R13 of brief S1-14: an A4 page at 300 dpi is larger than 10⁷ bytes. Without `-dMaxBitmap` gs
+/// draws it in bands — the raster differs from that of the recipe; with the key of the recipe
+/// (2·10⁹ — the frame of A4 at 300 dpi, 0.56 GB, is wholly in it) and with 10¹⁶ — one pass, the
+/// rasters are equal.
 #[test]
 fn max_bitmap_draws_one_pass() {
     if !gs_ready("max_bitmap_draws_one_pass") {
@@ -650,11 +654,11 @@ fn max_bitmap_draws_one_pass() {
         panic!()
     };
     let differ = a.iter().zip(b).filter(|(x, y)| x != y).count();
-    assert!(differ > 0, "полосы не изменили растр");
-    eprintln!("max_bitmap_draws_one_pass: полосы — {differ} отсчётов иначе");
+    assert!(differ > 0, "the bands did not change the raster");
+    eprintln!("max_bitmap_draws_one_pass: bands — {differ} samples differ");
 }
 
-/// Сторона, которую прогон звать не должен.
+/// A side that the run must not call.
 struct Never;
 
 impl gsref::side::Side for Never {
@@ -668,14 +672,14 @@ impl gsref::side::Side for Never {
         _: u32,
         _: &Recipe,
     ) -> Result<Rendered, gsref::side::Refusal> {
-        panic!("сторону не зовут: эталон gs полосами")
+        panic!("the side is not called: the gs reference by bands")
     }
 }
 
-/// Ревью диффа S1-18 шага 4, Н5: страница 4 000 × 4 000 pt при 72 dpi у `psdcmyk16` —
-/// кадр 4 000² × 64 × 2 = 2,048·10⁹ байт больше `-dMaxBitmap`: gs рисует полосами,
-/// прогон даёт итог «gs полосами» и сторону не зовёт. В отчёте — своя строка, «нет
-/// эталона» — 0 (короткое повторное ревью, Н5).
+/// Diff review of S1-18 step 4, N5: a 4 000 × 4 000 pt page at 72 dpi at `psdcmyk16` — the frame 4
+/// 000² × 64 × 2 = 2.048·10⁹ bytes is larger than `-dMaxBitmap`: gs draws in bands, the run gives
+/// the result 'gs bands' and does not call the side. In the report — its own line, 'no reference' —
+/// 0 (short re-review, N5).
 #[test]
 fn banded_reference_is_not_compared() {
     if !gs_ready("banded_reference_is_not_compared") {
@@ -735,7 +739,7 @@ fn banded_reference_is_not_compared() {
     );
 }
 
-/// Сторона «эталон + 5 на Cyan» в квадрате 10 × 10 pt; `mask` — со своей маской на квадрате.
+/// A side 'reference + 5 on Cyan' in a 10 × 10 pt square; `mask` — with its own mask on the square.
 struct Plus5<'a> {
     cache: &'a Cache,
     mask: bool,
@@ -750,7 +754,7 @@ impl Plus5<'_> {
             .find(|p| p.name == b"Cyan")
             .map(|p| &mut p.ink)
         else {
-            panic!("нет Cyan")
+            panic!("no Cyan")
         };
         for v in cyan.iter_mut().filter(|v| **v > 0) {
             *v += 5;
@@ -790,7 +794,7 @@ impl gsref::side::Side for Plus5<'_> {
             .find(|p| p.name == b"Cyan")
             .map(|p| &p.ink)
         else {
-            panic!("нет Cyan")
+            panic!("no Cyan")
         };
         for (i, _) in cyan.iter().enumerate().filter(|(_, v)| **v > 0) {
             let (x, y) = (i as u32 % rendered.width, i as u32 / rendered.width);
@@ -800,8 +804,9 @@ impl gsref::side::Side for Plus5<'_> {
     }
 }
 
-/// S1-19, Р12: маска стороны доходит до сравнения в прогоне (`run::execute`). Квадрат
-/// Cyan 0,5 с +5: с маской — «плавный цвет», «совпал с допуском»; без маски — настоящее.
+/// S1-19, R12: the mask of the side reaches the comparison in the run (`run::execute`). A square of
+/// Cyan 0.5 with +5: with a mask — 'smooth colour', 'match within tolerance'; without a mask —
+/// real.
 #[test]
 fn smooth_mask_reaches_compare() {
     if !gs_ready("smooth_mask_reaches_compare") {
@@ -861,10 +866,10 @@ fn smooth_mask_reaches_compare() {
     assert_eq!(plain.verdict(), gsref::Verdict::Divergence);
 }
 
-/// Р14 (S1-16): `reference_full` у `tiffsep` даёт композит `p1.tif` и числа
-/// `%%SeparationColor`; из кеша — те же; `reference` и `psdcmyk16` композита не дают.
-/// Те же файлы gs, разложенные стороной `dir` (`p.tif` — композит), совпадают с эталоном
-/// и в единице `CMYK`.
+/// R14 (S1-16): `reference_full` at `tiffsep` gives the composite `p1.tif` and the numbers
+/// `%%SeparationColor`; from the cache — the same; `reference` and `psdcmyk16` do not give the
+/// composite. The same gs files laid out by the side `dir` (`p.tif` is the composite) match the
+/// reference also in the unit `CMYK`.
 #[test]
 fn composite_and_colors_from_tiffsep() {
     if !gs_ready("composite_and_colors_from_tiffsep") {
@@ -881,15 +886,19 @@ fn composite_and_colors_from_tiffsep() {
     let (plain, _) = reference(&cache, &input, 1, &recipe).unwrap();
     assert_eq!(plain.composite, None);
     let (full, _) = reference_full(&cache, &input, 1, &recipe).unwrap();
-    assert_eq!(cache.stats().gs_runs, 1, "второй вызов — из кеша");
+    assert_eq!(
+        cache.stats().gs_runs,
+        1,
+        "the second call is from the cache"
+    );
     assert_eq!(full.plates, plain.plates);
-    let composite = full.composite.clone().expect("композит tiffsep");
+    let composite = full.composite.clone().expect("tiffsep composite");
     assert_eq!(
         (composite.width, composite.height),
         (full.width, full.height)
     );
-    // Запасное обеих плашек — C1 [0 0.5 1 0]: число = ⌊⌊c·65535⌋·32760/65535 + ½⌋ (FACTS,
-    // S1-16, З1).
+    // The alternate of both spot colourants is C1 [0 0.5 1 0]: number = ⌊⌊c·65535⌋·32760/65535 + ½⌋
+    // (FACTS, S1-16, Z1).
     let frac = |c: f64| {
         let u = (c * 65535.0).floor();
         (u * 32760.0 / 65535.0 + 0.5).floor() as u16
@@ -900,7 +909,7 @@ fn composite_and_colors_from_tiffsep() {
     let index = fs::read_to_string(dir.join("index.txt")).unwrap();
     let line = format!("color {} {} {} {}\n", want[0], want[1], want[2], want[3]);
     assert_eq!(index.matches(&line).count(), 2, "{index}");
-    // Новый кеш на тех же файлах: композит и числа читаются из index.txt.
+    // A new cache on the same files: the composite and the numbers are read from index.txt.
     let again = Cache::open(
         &temp.path("cache"),
         std::path::Path::new(GS),
@@ -910,11 +919,11 @@ fn composite_and_colors_from_tiffsep() {
     let (cached, _) = reference_full(&again, &input, 1, &recipe).unwrap();
     assert_eq!(again.stats().gs_runs, 0);
     assert_eq!(cached, full);
-    // psdcmyk16 композита не даёт.
+    // psdcmyk16 does not give the composite.
     let (psd, _) = reference_full(&cache, &input, 1, &Recipe::new(Device::Psdcmyk16, 72)).unwrap();
     assert_eq!(psd.composite, None);
 
-    // Сторона `dir` из тех же файлов gs.
+    // Side `dir` from the same gs files.
     let side = gsref::side::DirSide {
         root: temp.path("side"),
         max_pixels: 1 << 30,
@@ -943,7 +952,7 @@ fn composite_and_colors_from_tiffsep() {
     assert_eq!(last.name, COMPOSITE);
     assert_eq!(last.diff, 0);
     assert_eq!(results.verdict(), Verdict::Match);
-    // Тот же композит на один пиксель тяжелее — единица `CMYK` видит разницу.
+    // The same composite is heavier by one pixel — the unit `CMYK` sees the difference.
     let mut heavier = rendered.clone();
     if let Some(c) = heavier.composite.as_mut() {
         let k = c.cmyk[3];
@@ -953,8 +962,8 @@ fn composite_and_colors_from_tiffsep() {
     assert_eq!(results.units.last().unwrap().diff, 1);
 }
 
-/// Страница 220 × 40 с текстом «Hamburg» невстроенным CID-шрифтом (`UniJIS-UCS2-H`,
-/// Adobe-Japan1, CIDFontType0 без программы).
+/// A 220 × 40 page with the text 'Hamburg' in a non-embedded CID font (`UniJIS-UCS2-H`,
+/// Adobe-Japan1, CIDFontType0 without a program).
 fn cid_pdf() -> Vec<u8> {
     let content = b"BT /F1 24 Tf 5 10 Td <00480061006D0062007500720067> Tj ET";
     let mut stream = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
@@ -972,14 +981,14 @@ fn cid_pdf() -> Vec<u8> {
     assemble(&objects, "/Root 1 0 R", 0)
 }
 
-/// TTF подстановки CID в тесте — Liberation Sans карты движка (gs берёт у подстановки CID
-/// только TrueType; знаки «Hamburg» в ней есть).
+/// The TTF of the CID substitution in the test is Liberation Sans of the engine map (of a CID
+/// substitution gs takes only TrueType; the glyphs of 'Hamburg' are in it).
 const CID_TTF: &[u8] =
     include_bytes!("../../ifpdf-font/fonts/liberation-2.1.5/LiberationSans-Regular.ttf");
 
-/// Сторона «двойник»: рендер — эталон gs с TTF подстановки CID (`poke` — один пиксель
-/// пластины Black сдвинут на 1); в воротах — байты TTF (`twin`; без них — откат А6
-/// «двойник снят») и имя CID-шрифта.
+/// Side 'twin': the render is the gs reference with the TTF of the CID substitution (`poke` — one
+/// pixel of the Black plate shifted by 1); in the gate — the TTF bytes (`twin`; without them —
+/// rollback A6 'twin removed') and the name of the CID font.
 struct CidTwin<'a> {
     cache: &'a Cache,
     poke: bool,
@@ -998,7 +1007,7 @@ impl CidTwin<'_> {
                 .find(|p| p.name == b"Black")
                 .unwrap();
             let Samples::U8(ink) = &mut black.ink else {
-                panic!("не 8 бит")
+                panic!("not 8 bit")
             };
             ink[0] = ink[0].wrapping_add(1);
         }
@@ -1036,12 +1045,13 @@ impl gsref::side::Side for CidTwin<'_> {
     }
 }
 
-/// Бриф S1-41, А5 (вторая часть), Р8: страница с подстановкой невстроенного CID-шрифта,
-/// рендер стороны побайтно равен двойнику (gs с тем же TTF, `-sCIDFSubstFont`) — итог «по
-/// решению»; та же страница с рендером, сдвинутым на 1 пиксель, — итог сравнения с
-/// двойником. Двойник отличается от основного эталона (gs подставляет свой шрифт), его
-/// ключ — другой; отчёт — раздел «По решению» с именем шрифта, `report.json` — код. Откат
-/// А6 «двойник снят» (сторона не отдаёт байты TTF): двойника нет — итог основного сравнения.
+/// Brief S1-41, A5 (second part), R8: a page with a substitution of a non-embedded CID font, the
+/// render of the side is byte-for-byte equal to the twin (gs with the same TTF, `-sCIDFSubstFont`)
+/// — the result is 'by decision'; the same page with the render shifted by 1 pixel — the result of
+/// the comparison with the twin. The twin differs from the main reference (gs substitutes its own
+/// font), its key is different; the report — the section 'By decision' with the font name,
+/// `report.json` — the code. Rollback A6 'twin removed' (the side does not give the TTF bytes):
+/// there is no twin — the result of the main comparison.
 #[test]
 fn cid_twin_decision() {
     if !gs_ready("cid_twin_decision") {
@@ -1088,9 +1098,9 @@ fn cid_twin_decision() {
     assert_eq!(dpi.twin, Some(Verdict::Match), "{dpi:?}");
     assert!(dpi.twin_cid);
     assert_eq!(dpi.twin_refusal, None);
-    // Основной эталон — gs со своей подстановкой: сторона с ним не равна.
+    // The main reference is gs with its own substitution: the side is not equal to it.
     let gsref::run::Outcome::Compared(main) = &dpi.outcome else {
-        panic!("не сравнено: {dpi:?}")
+        panic!("not compared: {dpi:?}")
     };
     assert_ne!(main.verdict(), Verdict::Match);
     assert_eq!(pages[0].verdict(), Some(Verdict::Decision));
@@ -1119,7 +1129,7 @@ fn cid_twin_decision() {
     assert_eq!(json["pages"][0]["verdict"], "decision");
     assert_eq!(json["pages"][0]["dpi"][0]["twin_cid"], true);
 
-    // Рендер стороны сдвинут на 1 пиксель — итог сравнения с двойником.
+    // The render of the side is shifted by 1 pixel — the result of the comparison with the twin.
     let poked = CidTwin {
         cache: &cache,
         poke: true,
@@ -1137,8 +1147,8 @@ fn cid_twin_decision() {
     assert_eq!(pages[0].dpis[0].twin, Some(expected));
     assert_eq!(pages[0].verdict(), Some(expected));
 
-    // Откат А6 «двойник снят»: тот же рендер стороны без байтов TTF — итог основного
-    // сравнения (у штампов — «расхождение»), не «по решению».
+    // Rollback A6 'twin removed': the same render of the side without the TTF bytes — the result of
+    // the main comparison (for the stamps — 'divergence'), not 'by decision'.
     let off = CidTwin {
         cache: &cache,
         poke: false,
@@ -1151,8 +1161,8 @@ fn cid_twin_decision() {
     assert_ne!(pages[0].verdict(), Some(Verdict::Decision));
 }
 
-/// Страница 160 × 60 с невстроенными `/Type1 /ZapfDingbats` (код 0x22) и `/Type1 /Symbol`
-/// (коды 0x61, 0xE2) без программ, 40 pt.
+/// A 160 × 60 page with non-embedded `/Type1 /ZapfDingbats` (code 0x22) and `/Type1 /Symbol` (codes
+/// 0x61, 0xE2) without programs, 40 pt.
 fn symbol_pdf() -> Vec<u8> {
     let content = b"BT /F1 40 Tf 5 15 Td <22> Tj /F2 40 Tf <61E2> Tj ET";
     let mut stream = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
@@ -1169,8 +1179,8 @@ fn symbol_pdf() -> Vec<u8> {
     assemble(&objects, "/Root 1 0 R", 0)
 }
 
-/// Программы Type 1 символьной подстановки движка (бриф S1-74, П1) — в порядке
-/// `ifpdf_content::substitute::SYMBOLIC`.
+/// The Type 1 programs of the symbolic substitution of the engine (brief S1-74, P1) — in the order
+/// of `ifpdf_content::substitute::SYMBOLIC`.
 const SYMBOL_PFA: &[u8] = include_bytes!("../../ifpdf-font/fonts/symbol/PDFESymbol-Regular.pfa");
 const DINGBATS_PFA: &[u8] =
     include_bytes!("../../ifpdf-font/fonts/symbol/PDFEDingbats-Regular.pfa");
@@ -1182,10 +1192,10 @@ fn symbol_fonts() -> Vec<gsref::fonts::SymbolFont> {
     ]
 }
 
-/// Сторона «символьный двойник»: рендер — эталон gs с символьными шрифтами в карте (у
-/// рецепта без карты — сам эталон рецепта); `poke` — один пиксель пластины Black сдвинут
-/// на 1; в воротах — список символьных шрифтов (`list`; без него — откат «сторона без
-/// списка»).
+/// Side 'symbolic twin': the render is the gs reference with symbolic fonts in the map (for a
+/// recipe without a map — the reference of the recipe itself); `poke` — one pixel of the Black
+/// plate shifted by 1; in the gate — the list of symbolic fonts (`list`; without it — rollback
+/// 'side without a list').
 struct SymbolTwin<'a> {
     cache: &'a Cache,
     poke: bool,
@@ -1206,7 +1216,7 @@ impl SymbolTwin<'_> {
                 .find(|p| p.name == b"Black")
                 .unwrap();
             let Samples::U8(ink) = &mut black.ink else {
-                panic!("не 8 бит")
+                panic!("not 8 bit")
             };
             ink[0] = ink[0].wrapping_add(1);
         }
@@ -1246,11 +1256,12 @@ impl gsref::side::Side for SymbolTwin<'_> {
     }
 }
 
-/// Бриф S1-74, П2, Р1–Р2: страница с невстроенными Symbol и ZapfDingbats, рендер стороны
-/// побайтно равен двойнику (gs с программами Type 1 движка в карте) — итог «по решению»,
-/// в отчёте — имена карты и признак двойника; рендер, сдвинутый на 1 пиксель, — итог
-/// сравнения с двойником, строка во второй таблице раздела. Сторона без списка — итог
-/// основного сравнения. Рецепт без карты со списком стороны — двойника нет, ошибки нет.
+/// Brief S1-74, P2, R1–R2: a page with non-embedded Symbol and ZapfDingbats, the render of the side
+/// is byte-for-byte equal to the twin (gs with the Type 1 programs of the engine in the map) — the
+/// result is 'by decision', in the report — the names of the map and the mark of the twin; the
+/// render shifted by 1 pixel — the result of the comparison with the twin, a line in the second
+/// table of the section. A side without a list — the result of the main comparison. A recipe
+/// without a map with the list of the side — there is no twin, there is no error.
 #[test]
 fn symbol_twin_decision() {
     if !gs_ready("symbol_twin_decision") {
@@ -1314,9 +1325,9 @@ fn symbol_twin_decision() {
     assert!(dpi.twin_symbol && !dpi.twin_cid, "{dpi:?}");
     assert_eq!(dpi.twin_refusal, None);
     assert_eq!(dpi.symbol_fonts, ["Symbol", "ZapfDingbats"]);
-    // Основной эталон — gs с картой Liberation: сторона с ним не равна.
+    // The main reference is gs with the Liberation map: the side is not equal to it.
     let gsref::run::Outcome::Compared(main) = &dpi.outcome else {
-        panic!("не сравнено: {dpi:?}")
+        panic!("not compared: {dpi:?}")
     };
     let main = main.verdict();
     assert_ne!(main, Verdict::Match);
@@ -1337,8 +1348,8 @@ fn symbol_twin_decision() {
     );
     assert_eq!(entry["twin_symbol"], true);
 
-    // Рендер стороны сдвинут на 1 пиксель — итог сравнения с двойником, строка во второй
-    // таблице раздела.
+    // The render of the side is shifted by 1 pixel — the result of the comparison with the twin, a
+    // line in the second table of the section.
     let poked = SymbolTwin {
         cache: &cache,
         poke: true,
@@ -1365,7 +1376,7 @@ fn symbol_twin_decision() {
         "{md}"
     );
 
-    // Откат «сторона без списка»: тот же рендер — итог основного сравнения.
+    // Rollback 'side without a list': the same render — the result of the main comparison.
     let off = SymbolTwin {
         cache: &cache,
         poke: false,
@@ -1377,8 +1388,8 @@ fn symbol_twin_decision() {
     assert_eq!(pages[0].verdict(), Some(main));
     assert_ne!(pages[0].verdict(), Some(Verdict::Decision));
 
-    // Рецепт без карты, сторона со списком: двойника с символьными шрифтами нет (его не
-    // примет `Recipe::check`), ошибки нет, итог основного сравнения.
+    // A recipe without a map, a side with a list: there is no twin with symbolic fonts
+    // (`Recipe::check` will not accept it), there is no error, the result of the main comparison.
     let mut plain = Recipe::new(Device::Tiffsep, 72);
     plain.fonts = false;
     let plain = [plain];
@@ -1390,7 +1401,7 @@ fn symbol_twin_decision() {
         "{dpi:?}"
     );
     let gsref::run::Outcome::Compared(main) = &dpi.outcome else {
-        panic!("не сравнено: {dpi:?}")
+        panic!("not compared: {dpi:?}")
     };
     assert_ne!(main.verdict(), Verdict::Match);
     assert_eq!(pages[0].verdict(), Some(main.verdict()));
@@ -1403,7 +1414,8 @@ fn store_input(store: &gsref::inputs::Store, row: &gsref::inputs::Row) -> gsref:
     }
 }
 
-/// Эталон-двойник страницы `input` (рецепт `tiffsep` 72 с TTF подстановки CID).
+/// The twin reference of the page `input` (recipe `tiffsep` 72 with the TTF of the CID
+/// substitution).
 fn side_twin(cache: &Cache, input: &gsref::Input) -> Rendered {
     let mut recipe = Recipe::new(Device::Tiffsep, 72);
     recipe.cid_font = Some(gsref::fonts::CidFont::new(CID_TTF.into()));

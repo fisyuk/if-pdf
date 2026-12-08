@@ -5,7 +5,7 @@
 //! `docs/tasks/S1-78/method/s178_p2_paper.tsv`). The case of the name matters (gs does not know
 //! `A4`).
 
-/// Имя, ширина и высота в pt.
+/// Name, width and height in pt.
 const SIZES: [(&str, u16, u16); 56] = [
     ("11x17", 792, 1224),
     ("ledger", 1224, 792),
@@ -137,7 +137,7 @@ pub fn size(name: &str) -> Option<[f64; 2]> {
 mod tests {
     use super::*;
 
-    /// Имена строки классов и таблица размеров — одни и те же, по порядку.
+    /// The class-line names and the size table are the same, in order.
     #[test]
     fn names_are_table() {
         assert!(NAMES.iter().eq(SIZES.iter().map(|(n, _, _)| n)));

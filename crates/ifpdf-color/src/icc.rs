@@ -1,10 +1,10 @@
-//! ICC без lcms (§4.3, §4.6, замеры Л1, Л2): профиль v4 для CalRGB и CalGray, вход
-//! lcms для Lab. По стандарту (бриф S1-50, посадка 2): Lab относительно `/WhitePoint` и
-//! профиль Cal v4.4 — линейный Bradford к D50 (ICC.1:2022 §6.2.1, прил. E); прежние
-//! правила (CAT02, гамма отбрасыванием, Lab всегда D50) — правила gs видов Ц2, Ц3.
+//! ICC without lcms (§4.3, §4.6, measurements L1, L2): a v4 profile for CalRGB and CalGray, an lcms
+//! input for Lab. By the standard (brief S1-50, part 2): Lab relative to `/WhitePoint` and the Cal
+//! profile v4.4 — a linear Bradford to D50 (ICC.1:2022 §6.2.1, Annex E); the earlier rules (CAT02,
+//! gamma by truncation, Lab always D50) — the gs rules of the kinds Ts2, Ts3.
 
-/// Число s15Fixed16 из float (§4.6): отрицательное — 0; старшее слово — ⌊v⌋, младшее —
-/// ⌊(v − ⌊v⌋)·65536⌋ во float; отбрасывание, без округления.
+/// An s15Fixed16 number from float (§4.6): negative — 0; the high word — ⌊v⌋, the low one — ⌊(v −
+/// ⌊v⌋)·65536⌋ in float; truncation, without rounding.
 pub(crate) fn s15(v: f32) -> [u8; 4] {
     if v.is_nan() || v <= 0.0 {
         return [0; 4];
@@ -18,7 +18,7 @@ pub(crate) fn s15(v: f32) -> [u8; 4] {
 /// D50 (§4.6).
 const D50: [f32; 3] = [0.9642, 1.0, 0.8249];
 
-/// CAT02 (§4.6); обратная — четыре знака (§4.6).
+/// CAT02 (§4.6); the inverse — four decimal places (§4.6).
 const M02: [[f32; 3]; 3] = [
     [0.7328, 0.4296, -0.1624],
     [-0.7036, 1.6975, 0.0061],
@@ -43,8 +43,8 @@ fn product(a: &[[f32; 3]; 3], b: &[[f32; 3]; 3]) -> [[f32; 3]; 3] {
     a.map(|row| columns.map(|column| row[0] * column[0] + row[1] * column[1] + row[2] * column[2]))
 }
 
-/// Адаптация к D50 (§4.6): M = M02⁻¹ · diag(L_D50 / L_W) · M02, во float; компонента
-/// L_W ≤ 0 — множитель 1.
+/// Adaptation to D50 (§4.6): M = M02⁻¹ · diag(L_D50 / L_W) · M02, in float; a component L_W ≤ 0 —
+/// the factor 1.
 fn adaptation(white: [f32; 3]) -> [[f32; 3]; 3] {
     let factor = |lw: f32, ld: f32| if lw <= 0.0 { 1.0 } else { ld / lw };
     let [l0, l1, l2] = apply(&M02, white);
@@ -55,7 +55,7 @@ fn adaptation(white: [f32; 3]) -> [[f32; 3]; 3] {
     product(&M02_INVERSE, &scaled)
 }
 
-/// Параметры CalRGB или CalGray (§4.6). У CalGray — одна гамма и нет матрицы.
+/// The parameters of CalRGB or CalGray (§4.6). CalGray has one gamma and no matrix.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Cal {
     pub white: [f32; 3],
@@ -73,7 +73,7 @@ fn xyz(v: [f32; 3]) -> Vec<u8> {
     out
 }
 
-/// `curv` с одним значением гаммы u8Fixed8 = ⌊γ·256⌋ (отбрасывание).
+/// `curv` with one gamma value u8Fixed8 = ⌊γ·256⌋ (truncation).
 fn curve(gamma: f32) -> Vec<u8> {
     let value = (gamma * 256.0).floor().clamp(0.0, 65535.0) as u16;
     let mut out = b"curv\0\0\0\0".to_vec();
@@ -82,8 +82,8 @@ fn curve(gamma: f32) -> Vec<u8> {
     out
 }
 
-/// Профиль ICC v4.2 класса `scnr`, PCS `XYZ `, по правилу §4.6 — правило gs вида Ц3
-/// (`cal_gs`, бриф S1-50, посадка 2): CAT02, гамма u8Fixed8 отбрасыванием, `bkpt`.
+/// An ICC v4.2 profile of class `scnr`, PCS `XYZ `, by the rule of §4.6 — the gs rule of the kind
+/// Ts3 (`cal_gs`, brief S1-50, part 2): CAT02, gamma u8Fixed8 by truncation, `bkpt`.
 pub(crate) fn cal_profile_gs(cal: &Cal) -> Vec<u8> {
     let m = adaptation(cal.white);
     let mut tags: Vec<([u8; 4], Vec<u8>)> =
@@ -139,19 +139,19 @@ pub(crate) fn cal_profile_gs(cal: &Cal) -> Vec<u8> {
     out
 }
 
-/// Белая PCS D50 (ICC.1:2022 §7.2.16).
+/// The PCS white D50 (ICC.1:2022 §7.2.16).
 pub(crate) const PCS_D50: [f64; 3] = [0.9642, 1.0, 0.8249];
 
-/// Белая, точно равная D50 PCS (бриф S1-50, посадка 2; решение координатора 9): числа,
-/// как они прочитаны из файла, против констант §7.2.16; допуска «почти D50» нет.
-/// Сравниваются f32 как прочитаны из файла, без перевода в f64 и без округления:
-/// `/WhitePoint [0.9642 1 0.8249]` — короткий путь, `[0.96422 1 0.82521]` — Bradford
-/// (`ifpdf-render/tests/color_standard.rs`, `lab_near_d50_is_adapted`).
+/// A white point exactly equal to the PCS D50 (brief S1-50, part 2; coordinator's decision 9): the
+/// numbers as they were read from the file against the constants of §7.2.16; there is no 'almost
+/// D50' tolerance. The f32 values are compared as read from the file, without conversion to f64 and
+/// without rounding: `/WhitePoint [0.9642 1 0.8249]` — the short path, `[0.96422 1 0.82521]` —
+/// Bradford (`ifpdf-render/tests/color_standard.rs`, `lab_near_d50_is_adapted`).
 pub(crate) fn is_d50(white: [f32; 3]) -> bool {
     white == [0.9642, 1.0, 0.8249]
 }
 
-/// Конусная матрица Bradford (ICC.1:2022 прил. E, (E.1)).
+/// The Bradford cone matrix (ICC.1:2022 Annex E, (E.1)).
 const BRADFORD: [[f64; 3]; 3] = [
     [0.8951, 0.2664, -0.1614],
     [-0.7502, 1.7135, 0.0367],
@@ -171,7 +171,7 @@ fn product64(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     a.map(|row| columns.map(|column| row[0] * column[0] + row[1] * column[1] + row[2] * column[2]))
 }
 
-/// Обратная 3×3 (присоединённая на определитель); у Bradford определитель ≈ 2,2.
+/// The 3×3 inverse (adjugate over the determinant); for Bradford the determinant ≈ 2.2.
 fn inverse64(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     let [[a, b, c], [d, e, f], [g, h, i]] = *m;
     let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
@@ -183,9 +183,9 @@ fn inverse64(m: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     .map(|row| row.map(|v| v / det))
 }
 
-/// Линейный Bradford от белой `white` к D50 PCS (ICC.1:2022 §6.2.1, (E.2)):
-/// M = B⁻¹ · diag(ρ_D50 / ρ_W) · B, в double. Конусный отклик белой не положительный или
-/// не конечный (битый `/WhitePoint`) — множитель 1, как у прежнего правила.
+/// A linear Bradford from the white `white` to the PCS D50 (ICC.1:2022 §6.2.1, (E.2)): M = B⁻¹ ·
+/// diag(ρ_D50 / ρ_W) · B, in double. A cone response of the white that is not positive or not
+/// finite (a broken `/WhitePoint`) — the factor 1, as in the earlier rule.
 pub(crate) fn bradford(white: [f64; 3]) -> [[f64; 3]; 3] {
     let source = apply64(&BRADFORD, white);
     let target = apply64(&BRADFORD, PCS_D50);
@@ -206,8 +206,8 @@ pub(crate) fn bradford(white: [f64; 3]) -> [[f64; 3]; 3] {
     product64(&inverse64(&BRADFORD), &scaled)
 }
 
-/// Lab относительно `/WhitePoint` (ISO 32000-2 §8.6.5.4; бриф S1-50, посадка 2, вид Ц2):
-/// белая и её адаптация Bradford к D50.
+/// Lab relative to `/WhitePoint` (ISO 32000-2 §8.6.5.4; brief S1-50, part 2, kind Ts2): the white
+/// and its Bradford adaptation to D50.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LabWhite {
     white: [f64; 3],
@@ -223,9 +223,9 @@ impl LabWhite {
         }
     }
 
-    /// L\*, a\*, b\* пространства → Lab D50 PCS: зажим к `/Range` (L — к [0, 100]) в
-    /// величинах пространства, XYZ по белой (§8.6.5.4), Bradford к D50, Lab относительно
-    /// белой PCS (ICC.1:2022 прил. A); после адаптации `/Range` не действует.
+    /// L\*, a\*, b\* of the space → Lab D50 PCS: clamping to `/Range` (L — to [0, 100]) in the
+    /// units of the space, XYZ by the white (§8.6.5.4), Bradford to D50, Lab relative to the PCS
+    /// white (ICC.1:2022 Annex A); after the adaptation `/Range` does not apply.
     pub(crate) fn d50(&self, lab: [f32; 3], a: (f32, f32), b: (f32, f32)) -> [f32; 3] {
         let clamp = |v: f32, (lo, hi): (f32, f32)| {
             if v < lo {
@@ -239,8 +239,8 @@ impl LabWhite {
         let l = f64::from(clamp(lab[0], (0.0, 100.0)));
         let a = f64::from(clamp(lab[1], a));
         let b = f64::from(clamp(lab[2], b));
-        // §8.6.5.4: M = (L + 16)/116, L = M + a/500, N = M − b/200; g(x) = x³ при x ≥ 6/29,
-        // иначе 108/841·(x − 4/29).
+        // §8.6.5.4: M = (L + 16)/116, L = M + a/500, N = M − b/200; g(x) = x³ for x ≥ 6/29,
+        // otherwise 108/841·(x − 4/29).
         let g = |x: f64| {
             if x >= 6.0 / 29.0 {
                 x * x * x
@@ -255,7 +255,7 @@ impl LabWhite {
             self.white[2] * g(m - b / 200.0),
         ];
         let d50 = apply64(&self.adapt, xyz);
-        // Обратная к g: f(t) = t^(1/3) при t > (6/29)³, иначе 841/108·t + 4/29.
+        // The inverse of g: f(t) = t^(1/3) for t > (6/29)³, otherwise 841/108·t + 4/29.
         let f = |t: f64| {
             if t > (6.0f64 / 29.0).powi(3) {
                 t.cbrt()
@@ -276,14 +276,14 @@ impl LabWhite {
     }
 }
 
-/// Профиль CalRGB или CalGray по стандарту (ISO 32000-2 §8.6.5.2–§8.6.5.3 → ICC.1:2022;
-/// бриф S1-50, посадка 2, вид Ц3): v4.4, класс `scnr`, PCS `XYZ `; теги §8.2 и
-/// §8.4.3/§8.4.4 — `desc`, `cprt`, `wtpt` (D50, §9.2.36), `chad` (Bradford, при белой не
-/// D50, §9.2.15), `rXYZ`/`gXYZ`/`bXYZ` — столбцы `/Matrix`, адаптированные Bradford, и TRC
-/// (`kTRC` у CalGray) — `parametricCurveType` функция 0 (§10.18) с гаммой; числа —
-/// s15Fixed16 с округлением, отрицательные сохраняются. `bkpt` нет (в ICC.1:2022 и
-/// ICC.1:2010 такого тега нет), `/BlackPoint` в профиль не идёт. Открыта в крейте: нужна
-/// и посадке 7 (тестовые профили RGB и Gray).
+/// The CalRGB or CalGray profile by the standard (ISO 32000-2 §8.6.5.2–§8.6.5.3 → ICC.1:2022; brief
+/// S1-50, part 2, kind Ts3): v4.4, class `scnr`, PCS `XYZ `; the tags of §8.2 and §8.4.3/§8.4.4 —
+/// `desc`, `cprt`, `wtpt` (D50, §9.2.36), `chad` (Bradford, when the white is not D50, §9.2.15),
+/// `rXYZ`/`gXYZ`/`bXYZ` — the columns of `/Matrix` adapted by Bradford, and the TRC (`kTRC` for
+/// CalGray) — `parametricCurveType` function 0 (§10.18) with the gamma; the numbers — s15Fixed16
+/// with rounding, negative ones are kept. There is no `bkpt` (neither ICC.1:2022 nor ICC.1:2010 has
+/// such a tag), `/BlackPoint` does not go into the profile. Open within the crate: part 7 needs it
+/// too (test RGB and Gray profiles).
 pub(crate) fn cal_profile(cal: &Cal) -> Vec<u8> {
     use crate::iccw::{Tag, mluc, para_gamma, profile_version, sf32, xyz};
     let d50 = is_d50(cal.white);
@@ -347,11 +347,11 @@ pub(crate) fn cal_profile(cal: &Cal) -> Vec<u8> {
     profile_version(0x0440_0000, b"scnr", space, b"XYZ ", &tags)
 }
 
-/// Вход lcms у пространства Lab и ICCBased с профилем Lab (§4.3): L в [0, 100], a и b —
-/// в их диапазон; u₀ = ⌊L·65535/100⌋, u₁ = ⌊f64(f32(a + 128))/255·65535⌋, u₂ так же —
-/// сумма во float, остальное в double (`research/26` §22.2 п. 2, уточнение S1-28 к §4.3).
-/// Второе — значение вне кодирования Lab lcms (диапазон шире [−128, 127]): зажато, вне
-/// эталона.
+/// The lcms input of the Lab space and of ICCBased with a Lab profile (§4.3): L in [0, 100], a and
+/// b — in their range; u₀ = ⌊L·65535/100⌋, u₁ = ⌊f64(f32(a + 128))/255·65535⌋, u₂ likewise — the
+/// sum in float, the rest in double (`research/26` §22.2 item 2, the S1-28 refinement of §4.3). The
+/// second — a value outside the lcms Lab encoding (a range wider than [−128, 127]): clamped,
+/// outside the reference.
 pub(crate) fn lab_input(lab: [f32; 3], a: (f32, f32), b: (f32, f32)) -> ([u16; 3], bool) {
     let clamp = |v: f32, (lo, hi): (f32, f32)| {
         if v < lo {
@@ -373,8 +373,8 @@ pub(crate) fn lab_input(lab: [f32; 3], a: (f32, f32), b: (f32, f32)) -> ([u16; 3
     ([word(u0), word(u1), word(u2)], outside)
 }
 
-/// Lab как запасное (§2.3 п. 3, замер Л1): f32(L/100), f32(f32(a + 128)/255),
-/// f32(f32(b + 128)/255) — каждое действие во float, после зажима по диапазону Lab.
+/// Lab as the alternate (§2.3 item 3, measurement L1): f32(L/100), f32(f32(a + 128)/255), f32(f32(b
+/// + 128)/255) — each operation in float, after clamping to the Lab range.
 pub(crate) fn lab_alternate(lab: [f32; 3], a: (f32, f32), b: (f32, f32)) -> [f32; 3] {
     let clamp = |v: f32, (lo, hi): (f32, f32)| {
         if v < lo {
@@ -395,8 +395,8 @@ pub(crate) fn lab_alternate(lab: [f32; 3], a: (f32, f32), b: (f32, f32)) -> [f32
 mod tests {
     use super::*;
 
-    /// s15Fixed16 — отбрасыванием (§4.6): 0,9642 → 0x0000F6D5 (0,96420288… округлением
-    /// дало бы F6D6).
+    /// s15Fixed16 by truncation (§4.6): 0.9642 → 0x0000F6D5 (0.96420288… by rounding would give
+    /// F6D6).
     #[test]
     fn s15_truncates() {
         assert_eq!(s15(1.0), [0, 1, 0, 0]);
@@ -410,7 +410,7 @@ mod tests {
         u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap())
     }
 
-    /// Тег по сигнатуре: (смещение, длина).
+    /// A tag by signature: (offset, length).
     fn tag(bytes: &[u8], sig: &[u8; 4]) -> Option<(usize, usize)> {
         let count = word(bytes, 128) as usize;
         (0..count).find_map(|i| {
@@ -420,8 +420,8 @@ mod tests {
         })
     }
 
-    /// Профиль CalRGB и CalGray (§4.6): заголовок v4.2 `scnr`, PCS `XYZ `, намерение 3,
-    /// освещение D50; теги и числа по правилу; lcms его читает.
+    /// The CalRGB and CalGray profile (§4.6): a v4.2 header `scnr`, PCS `XYZ `, intent 3, D50
+    /// illuminant; tags and numbers by the rule; lcms reads it.
     #[test]
     fn cal_profile_by_rule() {
         let white = [0.9505, 1.0, 1.089];
@@ -468,20 +468,20 @@ mod tests {
             );
             for name in tags {
                 let sig: [u8; 4] = name.as_bytes().try_into().unwrap();
-                let (at, len) = tag(bytes, &sig).unwrap_or_else(|| panic!("тег {name}"));
+                let (at, len) = tag(bytes, &sig).unwrap_or_else(|| panic!("tag {name}"));
                 assert!(at % 4 == 0 && at + len <= bytes.len(), "{name}");
             }
             let profile = ifpdf_icc::Profile::from_bytes(bytes, &ifpdf_icc::Limits::default())
-                .expect("lcms читает построенный профиль");
+                .expect("lcms reads the built profile");
             assert_eq!(profile.color_space(), model);
             assert_eq!(profile.pcs(), ifpdf_icc::ColorSpace::Xyz);
         }
-        // Гамма — u8Fixed8 отбрасыванием: ⌊2,2·256⌋ = 563, ⌊1,8·256⌋ = 460.
+        // Gamma — u8Fixed8 by truncation: ⌊2.2·256⌋ = 563, ⌊1.8·256⌋ = 460.
         let (at, _) = tag(&rgb, b"rTRC").unwrap();
         assert_eq!(&rgb[at..at + 14], b"curv\0\0\0\0\0\0\0\x01\x02\x33");
         let (at, _) = tag(&rgb, b"gTRC").unwrap();
         assert_eq!(&rgb[at + 12..at + 14], 460u16.to_be_bytes());
-        // wtpt — D50; bkpt — адаптированная чёрная точка, отрицательное → 0.
+        // wtpt — D50; bkpt — the adapted black point, negative → 0.
         let (at, _) = tag(&gray, b"wtpt").unwrap();
         assert_eq!(
             &gray[at + 8..at + 20],
@@ -489,19 +489,20 @@ mod tests {
         );
         let (at, _) = tag(&gray, b"bkpt").unwrap();
         assert_eq!(&gray[at + 8..at + 20], [0u8; 12]);
-        // rXYZ — M, применённая к первому столбцу /Matrix.
+        // rXYZ — M applied to the first column of /Matrix.
         let m = adaptation(white);
         let (at, _) = tag(&rgb, b"rXYZ").unwrap();
         let column = apply(&m, [0.4124, 0.2126, 0.0193]);
         assert_eq!(&rgb[at + 8..at + 20], column.map(s15).concat());
     }
 
-    /// Профиль Cal по стандарту (бриф S1-50, посадка 2; адвокат М5): lcms его разбирает,
-    /// версия 4.4, PCS XYZ; теги — `desc`, `cprt`, `wtpt`, `chad` только при белой не D50,
-    /// колоранты и TRC (`kTRC` у CalGray), `bkpt` нет; гамма `para` функции 0 — s15Fixed16 с
-    /// округлением (2,2 → 144179 = 2,199997; ICC.1:2022 §10.18). Байты `chad` — расчётная
-    /// Bradford, колорантов — она же на столбцах `/Matrix`, s15Fixed16 (§4.6) с округлением;
-    /// у матрицы с отрицательным `Za` отрицательное сохраняется (ревью диффа посадки 2, п. 3).
+    /// The Cal profile by the standard (brief S1-50, part 2; devil's advocate M5): lcms parses it,
+    /// version 4.4, PCS XYZ; tags — `desc`, `cprt`, `wtpt`, `chad` only when the white is not D50,
+    /// colourants and TRC (`kTRC` for CalGray), there is no `bkpt`; gamma `para` of function 0 —
+    /// s15Fixed16 with rounding (2.2 → 144179 = 2.199997; ICC.1:2022 §10.18). The `chad` bytes are
+    /// the computed Bradford, the colourants — the same on the columns of `/Matrix`, s15Fixed16
+    /// (§4.6) with rounding; for a matrix with a negative `Za` the negative is kept (diff review of
+    /// part 2, item 3).
     #[test]
     fn cal_profile_standard_tags() {
         let d65 = [0.9505, 1.0, 1.089];
@@ -537,7 +538,7 @@ mod tests {
         ] {
             let bytes = cal_profile(&cal);
             let profile = ifpdf_icc::Profile::from_bytes(&bytes, &ifpdf_icc::Limits::default())
-                .expect("lcms читает профиль Cal");
+                .expect("lcms reads the Cal profile");
             let (at, _) = tag(
                 &bytes,
                 if cal.matrix.is_some() {
@@ -575,7 +576,7 @@ mod tests {
                     let column = [matrix[k], matrix[k + 1], matrix[k + 2]].map(f64::from);
                     let v = apply64(&adapt, column);
                     negative |= v.iter().any(|&c| c < 0.0);
-                    let (at, len) = tag(&bytes, sig).expect("колорант");
+                    let (at, len) = tag(&bytes, sig).expect("colourant");
                     let want: Vec<u8> = v.iter().flat_map(|&c| fixed(c)).collect();
                     assert_eq!(
                         (&bytes[at..at + 8], &bytes[at + 8..at + len]),
@@ -584,13 +585,16 @@ mod tests {
                         String::from_utf8_lossy(sig)
                     );
                 }
-                assert!(negative, "колорант с отрицательным числом после адаптации");
+                assert!(
+                    negative,
+                    "a colourant with a negative number after adaptation"
+                );
             }
         }
     }
 
-    /// M02⁻¹ — четыре знака, как у gs, а не точная обратная: произведение с M02 не
-    /// единичное (откат A2 «точная обратная» это различает).
+    /// M02⁻¹ — four decimal places, as in gs, not the exact inverse: the product with M02 is not
+    /// the identity (rollback A2 'exact inverse' distinguishes this).
     #[test]
     fn inverse_is_rounded() {
         let identity = product(&M02_INVERSE, &M02);
@@ -602,7 +606,7 @@ mod tests {
         assert!(off > 1e-5, "{off}");
     }
 
-    /// Адаптация белой точки D50 — тождество с точностью float.
+    /// The adaptation of the D50 white point — identity within float accuracy.
     #[test]
     fn adaptation_of_d50_is_near_identity() {
         let m = adaptation(D50);

@@ -1,14 +1,15 @@
-//! Проверка плана (`transform.image_plan`): до прохода, документ не тронут.
+//! Plan check (`transform.image_plan`): before the pass, the document is not touched.
 use crate::{ClassEncode, ClassRule, Error, ImagePlan, Place, codes};
 
-/// Масштаб таблиц DCT, проценты (`QFactor` 0,01…50).
+/// The DCT table scale, percent (`QFactor` 0.01…50).
 const SCALE: std::ops::RangeInclusive<u16> = 1..=5000;
 
 fn bad(field: &'static str, text: String) -> Error {
     Error::at(codes::IMAGE_PLAN, text, Place::Plan(field))
 }
 
-/// Цель и порог понижения: цель — конечное число > 0, порог — конечное число.
+/// The downsampling target and threshold: the target — a finite number > 0, the threshold — a
+/// finite number.
 fn check_downsample(target: f64, threshold: f64, fields: [&'static str; 2]) -> Result<(), Error> {
     if !(target.is_finite() && target > 0.0) {
         return Err(bad(
@@ -130,7 +131,7 @@ mod tests {
             assert_eq!(e.code, codes::IMAGE_PLAN, "{e}");
             match e.places.as_slice() {
                 [Place::Plan(field)] => *field,
-                other => panic!("места {other:?}"),
+                other => panic!("places {other:?}"),
             }
         })
     }
@@ -138,7 +139,8 @@ mod tests {
     #[test]
     fn valid_plan_passes() {
         assert_eq!(field(&plan()), None);
-        // Границы: масштаб 1 и 5000, битности 1, 2, 4, 8, порог < 1 (как 1 — дело CLI).
+        // Bounds: scale 1 and 5000, bit depths 1, 2, 4, 8, threshold < 1 (as 1 — a matter for the
+        // CLI).
         for (scale, depth) in [(1, 1), (5000, 2), (90, 4), (90, 8)] {
             let mut p = plan();
             p.color.encode = ClassEncode::Dct(dct(scale));
@@ -188,7 +190,7 @@ mod tests {
             p.gray.encode = ClassEncode::Dct(dct(scale));
             assert_eq!(field(&p), Some("gray.encode.scale"), "{scale}");
         }
-        // Без понижения план тоже проверяется: масштаб действует у `recompress`.
+        // The plan is checked without downsampling too: the scale applies to `recompress`.
         let mut p = plan();
         p.color.downsample = None;
         p.color.encode = ClassEncode::Dct(dct(0));

@@ -1,6 +1,6 @@
-//! Устройства-писатели S1-78 П1: `tiff64nc`, `psdcmyk`, `psdcmyk16`, `jpegcmyk` — выход CLI
-//! против API `separate`, формат файлов, пределы, несколько страниц и stdout, детерминизм,
-//! сверка с gs (бриф S1-78, П1, «Проверки»).
+//! Writer devices of S1-78 P1: `tiff64nc`, `psdcmyk`, `psdcmyk16`, `jpegcmyk` — the CLI output
+//! against the `separate` API, file format, limits, several pages and stdout, determinism,
+//! comparison with gs (brief S1-78, P1, 'Checks').
 mod common;
 
 use std::collections::BTreeMap;
@@ -17,12 +17,12 @@ fn without_gs(test: &str) -> bool {
     let skip =
         !cfg!(target_os = "macos") || std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1");
     if skip {
-        eprintln!("{test}: сверка с gs пропущена — gs только на macOS");
+        eprintln!("{test}: the check against gs is skipped — gs only on macOS");
     }
     skip
 }
 
-/// Имя PDF `/Name`: байты вне букв и цифр — `#XX`.
+/// The PDF name `/Name`: bytes outside letters and digits — `#XX`.
 fn pdf_name(n: &[u8]) -> String {
     n.iter()
         .map(|&b| {
@@ -35,7 +35,7 @@ fn pdf_name(n: &[u8]) -> String {
         .collect()
 }
 
-/// Страница: MediaBox, содержимое, плашки (`/C<i>`, запасное `C1 [0 0.2 0.8 0.1]`).
+/// A page: MediaBox, content, spot inks (`/C<i>`, alternate `C1 [0 0.2 0.8 0.1]`).
 struct Pg<'a> {
     media: &'a str,
     content: String,
@@ -73,7 +73,7 @@ fn pdf(pages: &[Pg<'_>]) -> Vec<u8> {
     common::raw_pdf(&objs)
 }
 
-/// Заливки по плашкам `spots` полосами по ширине `w` pt.
+/// Fills by the spot inks `spots` as strips along the width `w` pt.
 fn spot_fills(spots: &[Vec<u8>], w: usize) -> String {
     let step = (w / spots.len().max(1)).max(1);
     (0..spots.len())
@@ -81,8 +81,8 @@ fn spot_fills(spots: &[Vec<u8>], w: usize) -> String {
         .collect()
 }
 
-/// Синтетика брифа: стр. 1 — C 0,3 на всю страницу, M 0,4 K 0,1 в углу, `Gold` 0,5; стр. 2 —
-/// K, без плашек.
+/// The brief's synthetics: page 1 — C 0.3 over the whole page, M 0.4 K 0.1 in a corner, `Gold` 0.5;
+/// page 2 — K, without spot inks.
 fn gold_pdf() -> Vec<u8> {
     pdf(&[
         Pg {
@@ -121,7 +121,7 @@ fn ok(out: &std::process::Output) {
     );
 }
 
-/// Код 1 и код ошибки в stderr.
+/// Code 1 and the error code in stderr.
 fn fails(out: &std::process::Output, code: &str) {
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
@@ -130,12 +130,12 @@ fn fails(out: &std::process::Output, code: &str) {
 
 fn files(d: &Path) -> BTreeMap<String, Vec<u8>> {
     std::fs::read_dir(d)
-        .expect("папка")
-        .map(|e| e.expect("запись"))
+        .expect("folder")
+        .map(|e| e.expect("record"))
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            (name, std::fs::read(e.path()).expect("файл"))
+            (name, std::fs::read(e.path()).expect("file"))
         })
         .filter(|(n, _)| !n.ends_with(".pdf"))
         .collect()
@@ -145,7 +145,7 @@ fn output_profile() -> Vec<u8> {
     ifpdf_render::Profiles::default().bytes().output.to_vec()
 }
 
-/// Ресурсы PSD как в файле: (номер, размер из блока, данные, байт выравнивания).
+/// PSD resources as in the file: (number, size from the block, data, padding byte).
 fn psd_resources(b: &[u8]) -> Vec<(u16, u32, Vec<u8>, bool)> {
     let be32 = |at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap());
     let color = be32(26) as usize;
@@ -156,7 +156,7 @@ fn psd_resources(b: &[u8]) -> Vec<(u16, u32, Vec<u8>, bool)> {
     while at < start + 4 + len {
         assert_eq!(&b[at..at + 4], b"8BIM");
         let id = u16::from_be_bytes([b[at + 4], b[at + 5]]);
-        assert_eq!(&b[at + 6..at + 8], [0, 0], "пустое имя");
+        assert_eq!(&b[at + 6..at + 8], [0, 0], "empty name");
         let size = be32(at + 8);
         let data = b[at + 12..at + 12 + size as usize].to_vec();
         at += 12 + size as usize;
@@ -171,7 +171,7 @@ fn psd_resources(b: &[u8]) -> Vec<(u16, u32, Vec<u8>, bool)> {
     out
 }
 
-/// Ожидаемые 14 байт 1007 по эквиваленту frac (бриф п. 2).
+/// The expected 14 bytes of 1007 by the frac equivalent (brief item 2).
 fn display_info(e: [u16; 4]) -> Vec<u8> {
     let mut out = 2u16.to_be_bytes().to_vec();
     for c in e {
@@ -182,7 +182,7 @@ fn display_info(e: [u16; 4]) -> Vec<u8> {
     out
 }
 
-/// Пластины `separate` (TIFF, `gsref`) страницы `page`: имя краски → краска.
+/// Plates of `separate` (TIFF, `gsref`) of the page `page`: ink name → ink.
 fn plates(
     doc: &ifpdf_model::Document,
     page: u32,
@@ -205,7 +205,7 @@ fn plates(
         .plates
         .iter()
         .map(|p| {
-            let file = sink.take(&p.file).expect("пластина");
+            let file = sink.take(&p.file).expect("plate");
             (
                 p.ink.clone(),
                 gsref::read::tiff(&file, MAX).expect("tiff").ink,
@@ -216,12 +216,12 @@ fn plates(
 
 const PROCESS: [&str; 4] = ["Cyan", "Magenta", "Yellow", "Black"];
 
-/// К3-П1 и «Формат» для PSD: канал = пластина `separate`; заголовок, ресурсы, порядок.
+/// K3-P1 and 'Format' for PSD: channel = a `separate` plate; header, resources, order.
 #[test]
 fn psd_equals_separate_and_format() {
     let d = dir("s178_psd");
     let pdf = gold_pdf();
-    std::fs::write(d.join("g.pdf"), &pdf).expect("вход");
+    std::fs::write(d.join("g.pdf"), &pdf).expect("input");
     let doc = common::open(&pdf);
     for (device, bits, depth) in [
         ("psdcmyk", Bits::Eight, 8u16),
@@ -253,7 +253,7 @@ fn psd_equals_separate_and_format() {
             if page == 1 {
                 assert_eq!(res[0].1, 5);
                 assert_eq!(res[0].2, b"\x04Gold");
-                assert!(res[0].3, "байт выравнивания после 1006");
+                assert!(res[0].3, "padding byte after 1006");
                 assert_eq!(res[1].2, display_info([0, 6552, 26208, 3276]));
             } else {
                 assert_eq!((res[0].1, res[1].1), (0, 0));
@@ -284,7 +284,7 @@ fn psd_equals_separate_and_format() {
                     Some(p) => p.to_string(),
                     None => String::from_utf8(name.clone()).unwrap(),
                 };
-                assert!(samples == &api[&key], "{device} стр. {page} {key}");
+                assert!(samples == &api[&key], "{device} page {page} {key}");
             }
         }
         for f in out.keys() {
@@ -292,9 +292,9 @@ fn psd_equals_separate_and_format() {
         }
     }
 
-    // Порядок каналов: рисуются и объявлены `Zeta`, `Alpha`, `YELLOW` → по байтам имени.
+    // Channel order: `Zeta`, `Alpha`, `YELLOW` are drawn and declared → by name bytes.
     let order = spots_pdf(&[b"Zeta", b"Alpha", b"YELLOW"], "0 0 72 36");
-    std::fs::write(d.join("o.pdf"), &order).expect("вход");
+    std::fs::write(d.join("o.pdf"), &order).expect("input");
     ok(&run(
         &d,
         &["-sDEVICE=psdcmyk", "-r72", "-o", "o.psd", "o.pdf"],
@@ -304,8 +304,8 @@ fn psd_equals_separate_and_format() {
     assert_eq!(names, [&b"Alpha"[..], b"YELLOW", b"Zeta"]);
 }
 
-/// Сырые 16-битные отсчёты TIFF `II` без сжатия: полосы по тегам 273 и 279 (SHORT или LONG).
-/// Записи IFD: тег → (тип, число, значение или смещение).
+/// Raw 16-bit samples of an uncompressed `II` TIFF: strips by tags 273 and 279 (SHORT or LONG).
+/// IFD entries: tag → (type, count, value or offset).
 type Tags = BTreeMap<u16, (u16, u32, u32)>;
 
 fn tiff_tags(b: &[u8]) -> Tags {
@@ -357,12 +357,12 @@ fn tiff16(b: &[u8]) -> (Vec<u16>, Tags) {
     (v, tags)
 }
 
-/// К3-П1 и «Формат» для `tiff64nc`: композит = процессные пластины 16 бит `separate`.
+/// K3-P1 and 'Format' for `tiff64nc`: composite = the 16-bit process plates of `separate`.
 #[test]
 fn tiff64nc_equals_separate_and_format() {
     let d = dir("s178_t64");
     let pdf = gold_pdf();
-    std::fs::write(d.join("g.pdf"), &pdf).expect("вход");
+    std::fs::write(d.join("g.pdf"), &pdf).expect("input");
     let doc = common::open(&pdf);
     ok(&run(
         &d,
@@ -379,8 +379,8 @@ fn tiff64nc_equals_separate_and_format() {
             .map(|i| u16::from_le_bytes([b[at + 2 * i], b[at + 2 * i + 1]]))
             .collect();
         assert_eq!(bps, [16; 4], "BitsPerSample");
-        assert_eq!(tags[&259].2, 1, "без сжатия");
-        assert!(tags.contains_key(&34675), "тег ICC");
+        assert_eq!(tags[&259].2, 1, "no compression");
+        assert!(tags.contains_key(&34675), "ICC tag");
         let unavailable = if page == 1 {
             vec![b"Gold".to_vec()]
         } else {
@@ -389,19 +389,20 @@ fn tiff64nc_equals_separate_and_format() {
         let api = plates(&doc, page, Bits::Sixteen, unavailable);
         for (c, p) in PROCESS.iter().enumerate() {
             let gsref::Samples::U16(ink) = &api[*p] else {
-                panic!("16 бит")
+                panic!("16 bit")
             };
             let got: Vec<u16> = values.iter().skip(c).step_by(4).copied().collect();
-            assert!(&got == ink, "стр. {page} {p}");
+            assert!(&got == ink, "page {page} {p}");
         }
         if page == 1 {
-            // C 0,3 в левом верхнем углу: 16 бит — 19660, как у gs 10.08 (замер исполнителя,
-            // measurements.md, «П1, исполнитель»), а не 8 бит × 257 = 77·257 = 19789.
+            // C 0.3 in the top left corner: 16 bit — 19660, as in gs 10.08 (executor measurement,
+            // measurements.md, 'P1, executor'), not 8 bit × 257 = 77·257 = 19789.
             assert_eq!(values[0], 19660);
             assert_ne!(values[0], 77 * 257);
         }
     }
-    // `-sCompression=lzw` — сжатие 5, те же значения (читатель `gsref` — композит 8 бит нет).
+    // `-sCompression=lzw` — compression 5, the same values (the `gsref` reader has no 8-bit
+    // composite).
     ok(&run(
         &d,
         &[
@@ -416,15 +417,16 @@ fn tiff64nc_equals_separate_and_format() {
     let lzw = std::fs::read(d.join("l1.tif")).unwrap();
     let tags = tiff_tags(&lzw);
     assert_eq!(tags[&259].2, 5, "LZW");
-    assert!(!tags.contains_key(&317), "LZW без предиктора");
+    assert!(!tags.contains_key(&317), "LZW without a predictor");
 }
 
-/// К3-П1 для `jpegcmyk`: файл CLI = композит JPEG `separate` с теми же ключами; маркеры.
+/// K3-P1 for `jpegcmyk`: the CLI file = the JPEG composite of `separate` with the same keys;
+/// markers.
 #[test]
 fn jpegcmyk_equals_separate_and_format() {
     let d = dir("s178_jpeg");
     let pdf = gold_pdf();
-    std::fs::write(d.join("g.pdf"), &pdf).expect("вход");
+    std::fs::write(d.join("g.pdf"), &pdf).expect("input");
     let doc = common::open(&pdf);
     ok(&run(
         &d,
@@ -459,7 +461,7 @@ fn jpegcmyk_equals_separate_and_format() {
             .run(&doc, &options, &sink, ifpdf_host::Resources::default())
             .expect("separate");
         assert_eq!(sink.take(&format!("p{page}.jpg")).as_ref(), Some(b));
-        // SOI, APP14 (transform 0), APP2 ICC_PROFILE…, SOF0 C M Y K 1×1, APP0 нет.
+        // SOI, APP14 (transform 0), APP2 ICC_PROFILE…, SOF0 C M Y K 1×1, no APP0.
         assert_eq!(&b[..4], [0xFF, 0xD8, 0xFF, 0xEE]);
         assert_eq!(&b[6..11], b"Adobe");
         assert_eq!(b[17], 0, "transform 0");
@@ -486,14 +488,17 @@ fn jpegcmyk_equals_separate_and_format() {
             }
             at += 2 + len;
         }
-        assert!(!codes.contains(&0xE0), "без JFIF");
-        assert_eq!(codes[1], 0xE2, "APP2 сразу после APP14");
+        assert!(!codes.contains(&0xE0), "no JFIF");
+        assert_eq!(codes[1], 0xE2, "APP2 right after APP14");
         assert_eq!(icc, output_profile());
     }
-    assert_eq!(out["all.jpg"], joined, "без %d — склейка файлов");
+    assert_eq!(
+        out["all.jpg"], joined,
+        "without %d — a concatenation of files"
+    );
 }
 
-/// Пределы описания формата PSD и стороны JPEG — `separate.size`, код 1, файлов нет.
+/// Limits of the PSD format description and of the JPEG sides — `separate.size`, code 1, no files.
 #[test]
 fn limits_before_render() {
     let d = dir("s178_limits");
@@ -521,9 +526,9 @@ fn limits_before_render() {
             &[&format!("-sDEVICE={device}"), "-r72", "-o", "x%d.out", name],
         );
         fails(&out, "separate.size");
-        assert!(files(&d).is_empty(), "{name}: файлы есть");
+        assert!(files(&d).is_empty(), "{name}: the files exist");
     }
-    // Ровно на пределе — пишется: 30 000 px; 52 плашки — 56 каналов; имя 255 байт.
+    // Exactly at the limit — written: 30,000 px; 52 spot inks — 56 channels; a 255-byte name.
     std::fs::write(d.join("w.pdf"), spots_pdf(&[], "0 0 30000 1")).unwrap();
     ok(&run(
         &d,
@@ -551,7 +556,7 @@ fn limits_before_render() {
     assert_eq!(res[0].2[0], 0xFF);
     assert_eq!(&res[0].2[1..], [b'N'; 255]);
 
-    // Две страницы, вторая 30 001 px — отказ, `p1.psd` нет.
+    // Two pages, the second 30,001 px — a refusal, there is no `p1.psd`.
     let d = dir("s178_limits2");
     let two = pdf(&[
         Pg {
@@ -580,7 +585,8 @@ fn names(n: usize) -> Vec<Vec<u8>> {
     (0..n).map(|i| format!("S{i:02}").into_bytes()).collect()
 }
 
-/// Предел выходов в памяти (API, `MemorySink`): точный размер PSD и оценка JPEG с ICC.
+/// Limit of outputs in memory (API, `MemorySink`): the exact size of PSD and the estimate of JPEG
+/// with ICC.
 #[test]
 fn memory_limit_exact() {
     let pdf = gold_pdf();
@@ -603,8 +609,8 @@ fn memory_limit_exact() {
             .map(|_| ())
             .map_err(|e| (e.code.to_string(), e.text))
     };
-    // Отказ до рендера называет нужный размер: при заниженной оценке отказ пришёл бы от
-    // записи с тем же кодом и без него (откат 7 брифа).
+    // The refusal before the render names the needed size: with an underestimate the refusal would
+    // come from the write with the same code and without that size (rollback 7 of the brief).
     let refused = |options: &Options, need: u64| {
         let (code, text) = attempt(options, need - 1).unwrap_err();
         assert_eq!(code, "separate.limit", "{text}");
@@ -620,13 +626,14 @@ fn memory_limit_exact() {
         icc: true,
         ..Options::default()
     };
-    // Заголовок 26, секции 4 + 4 + 4, сжатие 2; ресурсы: 1006 (5 + 1), 1007 (14), 1005 (16),
-    // 1039 (профиль, чётный?) по 12 байт блока; плоскости 5 × 72 × 36.
+    // Header 26, sections 4 + 4 + 4, compression 2; resources: 1006 (5 + 1), 1007 (14), 1005 (16),
+    // 1039 (profile, even?) 12 bytes of block each; planes 5 × 72 × 36.
     let exact =
         26 + 4 + 4 + (12 + 6) + (12 + 14) + (12 + 16) + (12 + icc + icc % 2) + 4 + 2 + 5 * 72 * 36;
     refused(&psd, exact);
     assert_eq!(attempt(&psd, exact), Ok(()));
-    // `icc: false`: ресурса 1039 нет, файл и точный размер короче на его блок.
+    // `icc: false`: there is no resource 1039, the file and the exact size are shorter by its
+    // block.
     let plain = Options {
         icc: false,
         ..psd.clone()
@@ -652,14 +659,15 @@ fn memory_limit_exact() {
         unavailable: vec![b"Gold".to_vec()],
         ..Options::default()
     };
-    // Оценка: 2 × 121 байт на блок 8 × 8 на канал + 333 (М6 S1-16) + профиль + 18 на кусок.
+    // Estimate: 2 × 121 bytes per 8 × 8 block per channel + 333 (M6 S1-16) + profile + 18 per
+    // piece.
     let blocks = 9 * 5 * 4;
     let estimate = 242 * blocks + 333 + icc + 18 * icc.div_ceil(65_519);
     refused(&jpeg, estimate);
     assert_eq!(attempt(&jpeg, estimate), Ok(()));
 }
 
-/// Сочетания опций (п. 3) и композит 16 бит с пластиной плашки — `separate.ticket`.
+/// Option combinations (item 3) and a 16-bit composite with a spot ink plate — `separate.ticket`.
 #[test]
 fn options_check() {
     let ticket = |o: Options| assert_eq!(o.check().unwrap_err().code, "separate.ticket");
@@ -706,7 +714,7 @@ fn options_check() {
             &MemorySink::new(),
             ifpdf_host::Resources::default(),
         )
-        .expect_err("отказ");
+        .expect_err("refusal");
     assert_eq!(error.code, "separate.ticket");
     assert!(
         error.text.contains("page 1") && error.text.contains("Gold"),
@@ -715,7 +723,7 @@ fn options_check() {
     );
 }
 
-/// Несколько страниц и stdout; детерминизм потоков.
+/// Several pages and stdout; determinism of the streams.
 #[test]
 fn pages_stdout_threads() {
     let d = dir("s178_pages");
@@ -738,7 +746,7 @@ fn pages_stdout_threads() {
         &run(&d, &["-sDEVICE=tiff64nc", "-r72", "-o", "-", "g.pdf"]),
         "output.stdout",
     );
-    // Одна страница в `-o -` = файл.
+    // One page in `-o -` = the file.
     let one = run(
         &d,
         &[
@@ -764,7 +772,7 @@ fn pages_stdout_threads() {
         ],
     ));
     assert_eq!(one.stdout, std::fs::read(d.join("x.psd")).unwrap());
-    // Детерминизм.
+    // Determinism.
     for (device, ext) in [
         ("psdcmyk16", "psd"),
         ("tiff64nc", "tif"),
@@ -789,13 +797,13 @@ fn pages_stdout_threads() {
         ));
         for page in 1..=2 {
             let read = |p: &str| std::fs::read(d.join(p.replace("%d", &page.to_string()))).unwrap();
-            assert!(read(&a) == read(&b), "{device} стр. {page}");
+            assert!(read(&a) == read(&b), "{device} page {page}");
         }
     }
 }
 
-/// Сверка с gs: PSD — каналы, имена, порядок, заголовок, 1005, плоскости; 1007 ±1;
-/// `tiff64nc` — значения; имя 255 байт — 1006 как у gs.
+/// Check against gs: PSD — channels, names, order, header, 1005, planes; 1007 ±1;
+/// `tiff64nc` — values; a 255-byte name — 1006 as in gs.
 #[test]
 fn against_gs() {
     if without_gs("against_gs") {
@@ -826,12 +834,12 @@ fn against_gs() {
         ));
         let a = std::fs::read(d.join(&ours)).unwrap();
         let b = std::fs::read(d.join(&theirs)).unwrap();
-        assert_eq!(a[..26], b[..26], "{device}: заголовок");
+        assert_eq!(a[..26], b[..26], "{device}: header");
         let (pa, pb) = (
             gsref::read::psd(&a, MAX).unwrap(),
             gsref::read::psd(&b, MAX).unwrap(),
         );
-        assert_eq!(pa, pb, "{device}: каналы, имена, порядок, плоскости");
+        assert_eq!(pa, pb, "{device}: channels, names, order, planes");
         let (ra, rb) = (psd_resources(&a), psd_resources(&b));
         let find =
             |r: &[(u16, u32, Vec<u8>, bool)], id| r.iter().find(|x| x.0 == id).unwrap().2.clone();
@@ -843,7 +851,7 @@ fn against_gs() {
                 u16::from_be_bytes([x[0], x[1]]),
                 u16::from_be_bytes([y[0], y[1]]),
             );
-            assert!(x.abs_diff(y) <= 1, "{device}: 1007 {x} против {y}");
+            assert!(x.abs_diff(y) <= 1, "{device}: 1007 {x} against {y}");
         }
     }
     ok(&run(
@@ -875,7 +883,7 @@ fn against_gs() {
         let read = |p: String| tiff16(&std::fs::read(d.join(p)).unwrap()).0;
         assert!(
             read(format!("t{page}.tif")) == read(format!("g{page}.tif")),
-            "tiff64nc стр. {page}"
+            "tiff64nc page {page}"
         );
     }
 }

@@ -1,5 +1,5 @@
-//! Карта невстроенных (Р5), AGL и кодировки приложения D (Р6), суммы вложенных
-//! файлов (A2), порог §6.2 и разложение §4.3 (A3).
+//! The map of non-embedded fonts (R5), AGL and the Annex D encodings (R6), sums of the nested files
+//! (A2), the §6.2 threshold and the §4.3 decomposition (A3).
 
 use sha2::{Digest, Sha256};
 
@@ -11,7 +11,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Строки `SHA256SUMS` («сумма  имя») против байтов.
+/// `SHA256SUMS` lines ('sum name') against the bytes.
 fn check_sums(sums: &str, read: impl Fn(&str) -> Vec<u8>) -> usize {
     let mut n = 0;
     for line in sums.lines().filter(|l| !l.trim().is_empty()) {
@@ -40,11 +40,12 @@ fn embedded_files_match_sums() {
     }
     let agl_sums = std::fs::read_to_string(dir.join("fonts/agl/SHA256SUMS")).unwrap();
     assert_eq!(check_sums(&agl_sums, read("fonts/agl")), 3);
-    // Сумма glyphlist.txt — из брифа (Р6).
+    // The sum of glyphlist.txt — from the brief (R6).
     assert!(agl_sums.contains(
         "a3b2f61ced9f3644cc0d4ecde5c59df34ca286c689d9484a43a710a81c466789  glyphlist.txt"
     ));
-    // Сумма zapfdingbats.txt — файла с коммита из `fonts/agl/UPSTREAM` (S1-74, Р4).
+    // The sum of zapfdingbats.txt — of the file from the commit in `fonts/agl/UPSTREAM` (S1-74,
+    // R4).
     assert!(agl_sums.contains(
         "f6394e3cb8a447e84a1dad75d4baaf2aa7f45dc104faf369f4720e1a774ef2dc  zapfdingbats.txt"
     ));
@@ -52,7 +53,7 @@ fn embedded_files_match_sums() {
     assert_eq!(check_sums(&fix_sums, fixture), 25);
 }
 
-/// Семейство и начертание по имени — независимо от таблицы карты.
+/// Family and style by name — independent of the map table.
 fn expected_file(name: &str) -> String {
     let family = if name.starts_with("Helvetica") || name.starts_with("Arial") {
         "Sans"
@@ -83,7 +84,7 @@ fn fontmap_names_go_to_their_files() {
         assert_eq!(file, expected_file(name), "{name}");
         let (found, bytes) = fontmap::lookup(name.as_bytes()).unwrap();
         assert_eq!(found, file);
-        // Имя PostScript файла (name ID 6) — его основа.
+        // The file's PostScript name (name ID 6) — its stem.
         let ps: Vec<u8> = sfnt::names(bytes)
             .unwrap()
             .into_iter()
@@ -98,7 +99,7 @@ fn fontmap_names_go_to_their_files() {
         assert!(face(&lib, bytes).units_per_em() > 0);
         assert!(
             !fontmap::lookup(format!("ABCDEF+{name}").as_bytes()).is_some(),
-            "префикс"
+            "prefix"
         );
         names.push(name);
     }
@@ -143,16 +144,16 @@ fn agl_single_codes_and_uni_names() {
             assert_eq!(agl::unicode(name.as_bytes()), Some(codes[0]), "{name}");
         }
     }
-    assert_eq!(multi, 81, "Р6: 81 строка с несколькими кодами");
+    assert_eq!(multi, 81, "R6: 81 rows with several codes");
     assert_eq!(agl::unicode(b"uni0416"), Some(0x416));
     assert_eq!(agl::unicode(b"uni00c0"), Some(0xC0));
-    assert_eq!(agl::unicode(b"uni00C00"), None, "не 7 символов");
-    assert_eq!(agl::unicode(b"Zhe"), None, "e14: AGL не знает Zhe");
+    assert_eq!(agl::unicode(b"uni00C00"), None, "not 7 characters");
+    assert_eq!(agl::unicode(b"Zhe"), None, "e14: AGL does not know Zhe");
     assert_eq!(agl::unicode(b"afii10023"), Some(0x401));
 }
 
-/// WinAnsi совпадает с ASCII и Latin-1 через AGL, кроме дублей примечаний 5 и 6
-/// приложения D; Standard и WinAnsi в ASCII расходятся только на 0x27 и 0x60.
+/// WinAnsi matches ASCII and Latin-1 through AGL, except the duplicates of notes 5 and 6 of Annex
+/// D; Standard and WinAnsi differ in ASCII only at 0x27 and 0x60.
 #[test]
 fn encodings_against_ascii_and_latin1() {
     for c in (0x20..=0x7E).chain(0xA0..=0xFF) {
@@ -175,7 +176,7 @@ fn encodings_against_ascii_and_latin1() {
             "{c:#x}"
         );
     }
-    assert_eq!(MAC_ROMAN[0xCA], "space", "примечание 6");
+    assert_eq!(MAC_ROMAN[0xCA], "space", "note 6");
     for t in [
         &STANDARD,
         &MAC_ROMAN,
@@ -193,8 +194,8 @@ fn encodings_against_ascii_and_latin1() {
     }
 }
 
-/// Примечание 3 к D.2 (бриф S1-34, Р2): неиспользуемые коды WinAnsi больше 40 (восьм.)
-/// повторяют `bullet` кода 225; Euro, Zcaron и zcaron (128, 142, 158) — прежние имена.
+/// Note 3 to D.2 (brief S1-34, R2): the unused WinAnsi codes above 40 (octal) repeat `bullet` of
+/// code 225; Euro, Zcaron and zcaron (128, 142, 158) keep their former names.
 #[test]
 fn winansi_note3_bullet() {
     let note3: Vec<usize> = (0o41..256)
@@ -203,7 +204,7 @@ fn winansi_note3_bullet() {
     assert_eq!(note3, [0o177, 0o201, 0o215, 0o217, 0o220, 0o235]);
     assert!(
         (0o41..256).all(|c| !WIN_ANSI[c].is_empty()),
-        "примечание 3: пустых нет"
+        "note 3: no empty ones"
     );
     assert_eq!(
         [WIN_ANSI[128], WIN_ANSI[142], WIN_ANSI[158]],
@@ -211,9 +212,8 @@ fn winansi_note3_bullet() {
     );
 }
 
-/// MacRoman приложения D против `mac_roman` Python в `lib10.ttf` (cmap (1,0)):
-/// тот же глиф на каждом коде, кроме 0xDB (currency в PDF, Euro в Mac OS Roman —
-/// примечание 1 к D.2).
+/// The Annex D MacRoman against Python's `mac_roman` in `lib10.ttf` (cmap (1,0)): the same glyph at
+/// every code, except 0xDB (currency in PDF, Euro in Mac OS Roman — note 1 to D.2).
 #[test]
 fn mac_roman_against_lib10() {
     let lib = library();
@@ -233,8 +233,8 @@ fn mac_roman_against_lib10() {
         let want = base.char_index(u).unwrap();
         let got = mac.char_index(c as u32).unwrap();
         if c == 0xDB || c == 0xCA {
-            // Примечания 1 и 6 к D.2: currency против Euro, space против NBSP.
-            assert_ne!(got, want, "{c:#x}: в PDF не так, как в Mac OS Roman");
+            // Notes 1 and 6 to D.2: currency against Euro, space against NBSP.
+            assert_ne!(got, want, "{c:#x}: in PDF it is not as in Mac OS Roman");
             continue;
         }
         if want != 0 {
@@ -245,7 +245,8 @@ fn mac_roman_against_lib10() {
     assert!(compared > 150, "{compared}");
 }
 
-/// Порог §6.2: таблица порога [`scale::bitmap_cap`] и границы e3/e3b (research/25 §6.2).
+/// The §6.2 threshold: the threshold table [`scale::bitmap_cap`] and the bounds e3/e3b (research/25
+/// §6.2).
 #[test]
 fn bitmap_threshold() {
     for dpi in [72, 150, 300, 600] {
@@ -254,7 +255,7 @@ fn bitmap_threshold() {
     assert_eq!(scale::bitmap_cap(1200), 18_000);
     assert_eq!(scale::bitmap_cap(2400), 68_400);
     assert_eq!(scale::bitmap_cap(4800), 80_000);
-    // cbox с размером w×h пикселей.
+    // cbox of size w×h pixels.
     let cbox = |w: i64, h: i64| [0, 0, w * 64, h * 64];
     assert_eq!(scale::raster(319) * 371, 14_840);
     assert!(scale::is_bitmap(cbox(319, 371), 300));
@@ -262,35 +263,35 @@ fn bitmap_threshold() {
     assert!(scale::is_bitmap(cbox(321, 371), 1200));
     assert!(
         !scale::is_bitmap(cbox(321, 375), 1200),
-        "18 000 — уже контур"
+        "18,000 is already an outline"
     );
     assert!(scale::is_bitmap(cbox(512, 1067), 2400), "68 288");
     assert!(!scale::is_bitmap(cbox(128, 4279), 2400), "68 464");
     assert!(scale::is_bitmap(cbox(768, 833), 4800), "79 968");
     assert!(!scale::is_bitmap(cbox(768, 836), 4800), "80 256");
-    // Рамка округляется наружу до целых пикселей.
+    // The box is rounded outward to whole pixels.
     assert_eq!(scale::cbox_pixels([-1, -1, 64, 64]), (2, 2));
-    // Кэш §9: та же формула, upper без множителя 1,5.
+    // The §9 cache: the same formula, upper without the factor 1.5.
     assert!(scale::would_cache([96.9, 96.9], 300));
     assert!(
         scale::would_cache([200.0, 200.0], 300),
-        "203 строк ≤ 10 000/32"
+        "203 rows ≤ 10,000/32"
     );
     assert!(
         !scale::would_cache([400.0, 400.0], 300),
-        "403 строки > 10 000/56"
+        "403 rows > 10,000/56"
     );
     assert!(!scale::would_cache([f64::NAN, 1.0], 300));
 }
 
-/// Разложение §4.3: шаг 7 (минимум 37,5/xr) и сохранение масштаба — высота «H»
-/// в пикселях равна cap height × кегль × dpi/72 (два пути к одному ответу).
+/// Decomposition §4.3: step 7 (minimum 37.5/xr) and scale preservation — the height of 'H' in
+/// pixels equals cap height × point size × dpi/72 (two paths to one answer).
 #[test]
 fn decomposition_keeps_scale() {
-    // 0,25 pt при 72 dpi: шаг 6 (s < 1 → 1,016), размер trunc(1,016·64) = 65.
+    // 0.25 pt at 72 dpi: step 6 (s < 1 → 1.016), size trunc(1.016·64) = 65.
     let s = scale::decompose([16384, 0, 0, 16384], 72, 2048);
     assert_eq!((s.size, s.xr, s.yr), (65, 72, 72));
-    // 16/65536: шаг 3 (fx = 4, xr = 18), шаг 6, шаг 7 (s·xr < 35,4375 → s = 37,5/18).
+    // 16/65536: step 3 (fx = 4, xr = 18), step 6, step 7 (s·xr < 35.4375 → s = 37.5/18).
     let s = scale::decompose([16, 0, 0, 16], 72, 2048);
     assert_eq!((s.size, s.xr, s.yr), (133, 18, 18));
     assert_eq!(scale::nondegenerate([0, 0, 5, 5]), [1, 0, 0, 1]);
@@ -331,13 +332,13 @@ fn decomposition_keeps_scale() {
         let want = head_cap * pt * f64::from(dpi) / 72.0;
         assert!(
             (h - want).abs() <= 0.02 * want + 1.0,
-            "{pt} pt {dpi} dpi: {h} против {want}"
+            "{pt} pt {dpi} dpi: {h} against {want}"
         );
     }
 }
 
-/// Базовые кодировки Type 3 в `ifpdf-content` (бриф S1-18, Р10) — те же таблицы
-/// приложения D, что `encodings.py` пишет здесь: по каждому коду каждой кодировки.
+/// The base encodings of Type 3 in `ifpdf-content` (brief S1-18, R10) — the same Annex D tables
+/// that `encodings.py` writes here: per code of each encoding.
 #[test]
 fn encodings_match_content() {
     use crate::encodings::{MAC_EXPERT, MAC_ROMAN, STANDARD, SYMBOL, WIN_ANSI};
@@ -348,7 +349,7 @@ fn encodings_match_content() {
         (b"MacExpertEncoding", MAC_EXPERT),
         (b"SymbolEncoding", SYMBOL),
     ] {
-        let content = ifpdf_content::encoding_names(name).expect("кодировка в ifpdf-content");
+        let content = ifpdf_content::encoding_names(name).expect("encoding in ifpdf-content");
         let ours: Vec<Option<&str>> = table
             .iter()
             .map(|n| (!n.is_empty()).then_some(*n))
@@ -358,24 +359,24 @@ fn encodings_match_content() {
     assert!(ifpdf_content::encoding_names(b"ZapfDingbatsEncoding").is_none());
 }
 
-/// `pdfetest-sans.ttf` с `unitsPerEm` = `upem` в `head` (смещение 18; контур тот же,
-/// em меньше — глиф в em больше).
+/// `pdfetest-sans.ttf` with `unitsPerEm` = `upem` in `head` (offset 18; the outline is the same,
+/// the em is smaller — the glyph in em is larger).
 fn with_upem(mut bytes: Vec<u8>, upem: u16) -> Vec<u8> {
     let (offset, _) = sfnt::table(&bytes, b"head").unwrap().unwrap();
     bytes[offset + 18..offset + 20].copy_from_slice(&upem.to_be_bytes());
     bytes
 }
 
-/// `pdfetest-sans.ttf` с нулевой рамкой `head` (xMin…yMax, смещение 36): `FontBBox`
-/// грани FreeType — нули (ревью S1-18, Н2).
+/// `pdfetest-sans.ttf` with a zero `head` box (xMin…yMax, offset 36): the FreeType face's
+/// `FontBBox` is zeros (review S1-18, N2).
 fn with_zero_head_bbox(mut bytes: Vec<u8>) -> Vec<u8> {
     let (offset, _) = sfnt::table(&bytes, b"head").unwrap().unwrap();
     bytes[offset + 36..offset + 44].fill(0);
     bytes
 }
 
-/// `t1.pfb` с `/FontBBox {0 0 0 0}` в открытой части; длина та же (пробелы), сегмент
-/// PFB не меняется (ревью S1-18, Н2).
+/// `t1.pfb` with `/FontBBox {0 0 0 0}` in the clear-text part; the length is the same (spaces), the
+/// PFB segment does not change (review S1-18, N2).
 fn with_zero_font_bbox(mut bytes: Vec<u8>) -> Vec<u8> {
     let old = b"{-200 -300 1300 1000}";
     let new = b"{0 0 0 0}            ";
@@ -384,7 +385,7 @@ fn with_zero_font_bbox(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-/// Числа загрузки 26.6: рамка, сдвиг и метрики; отдельно — точки контура
+/// The 26.6 load numbers: box, offset and metrics; separately — the outline points
 /// (`FT_Outline_Decompose`).
 fn loaded_numbers(
     l: &ifpdf_freetype::Loaded,
@@ -412,27 +413,27 @@ fn loaded_numbers(
     (numbers, points)
 }
 
-/// SHA-256 чисел принятых случаев `llp64_bound_is_sound` по порядку обхода (на случай —
-/// число чисел и сами числа, i64 LE): выход FreeType 2.15.0 с 64-битным `FT_Long`
-/// (macOS arm64; на `linux/386` с 32-битным — то же, ревью Н5). На Windows тест тем
-/// самым сверяет 32-битный FreeType с 64-битным.
+/// The SHA-256 of the numbers of the accepted cases of `llp64_bound_is_sound` in traversal order
+/// (per case — the count of numbers and the numbers themselves, i64 LE): the output of FreeType
+/// 2.15.0 with a 64-bit `FT_Long` (macOS arm64; on `linux/386` with a 32-bit one — the same, review
+/// N5). On Windows the test thereby checks the 32-bit FreeType against the 64-bit one.
 const LLP64_NUMBERS: &str = "b66ccdde18eb898af0b9bda69273dca087fb15d9f550e007aaaa6802c35b5f5b";
 
-/// LLP64 (ревью диффа S1-18, Н2, Н3): где проверки LLP64 молчат — размер
-/// (`crate::llp64_size`) и глиф перед загрузкой (`glyph::Llp64` в `glyph::load`), —
-/// FreeType с 64-битным `FT_Long` (macOS, Linux) не выходит за 32 бита ни на входе
-/// (запрос размера, матрица 16.16), ни на выходе (рамка, сдвиг, контур): значит, на
-/// 32-битном `FT_Long` те же числа. Обход — матрицы символа от 1 до 2³¹ − 1 по
-/// диагонали и вне её, 72, 600 и 2400 dpi; шрифты — `pdfetest-sans.ttf` с upem 2048, 64,
-/// 16, 1 (у малых em контур выходит за 2³¹ при 64 битах), OpenType-CFF, Type 1 и те же
-/// TrueType и Type 1 с нулевой рамкой (Н2: рамка глифа — из загрузки `NO_SCALE`, не
-/// `FontBBox`). Где проверка отклоняет, отказ `Limit { what: "llp64" }` — только при 32
-/// битах. Элементы матрицы за 2³¹ есть на любой платформе (Н3: произведение в
-/// разложении — в Rust; через `FT_Matrix_Multiply` на LLP64 их бы не было, и ветка
-/// «матрица» молчала бы). Точки контура — не дальше 2³⁰: `FT_Outline_Decompose`
-/// складывает две точки для середины (ревью Н6). Числа принятых случаев и счётчики
-/// закреплены (`LLP64_NUMBERS`, ревью Н5): на 32 битах сравнение «в `i32`» выполняется
-/// всегда, а хеш сверяет их с 64 битами.
+/// LLP64 (diff review S1-18, N2, N3): where the LLP64 checks are silent (the size
+/// (`crate::llp64_size`) and the glyph before loading (`glyph::Llp64` in `glyph::load`)), FreeType
+/// with a 64-bit `FT_Long` (macOS, Linux) does not exceed 32 bits either on input (the size
+/// request, the 16.16 matrix) or on output (box, offset, outline): hence the same numbers with a
+/// 32-bit `FT_Long`. The sweep — glyph matrices from 1 to 2³¹ − 1 on the diagonal and off it, at
+/// 72, 600 and 2400 dpi; the fonts — `pdfetest-sans.ttf` with upem 2048, 64, 16, 1 (at small em the
+/// outline goes beyond 2³¹ with 64 bits), OpenType-CFF, Type 1 and the same TrueType and Type 1
+/// with a zero box (N2: the glyph box is from the `NO_SCALE` load, not from `FontBBox`). Where the
+/// check rejects, the refusal `Limit { what: "llp64" }` occurs only with 32 bits. Matrix elements
+/// beyond 2³¹ exist on any platform (N3: the product in the decomposition is in Rust; through
+/// `FT_Matrix_Multiply` on LLP64 there would be none, and the 'matrix' branch would be silent).
+/// Outline points go no further than 2³⁰: `FT_Outline_Decompose` adds two points for a midpoint
+/// (review N6). The numbers of the accepted cases and the counters are pinned (`LLP64_NUMBERS`,
+/// review N5): with 32 bits the comparison 'in `i32`' always runs, and the hash checks them against
+/// 64 bits.
 #[test]
 fn llp64_bound_is_sound() {
     let lib = library();
@@ -481,8 +482,8 @@ fn llp64_bound_is_sound() {
         };
         opened += 1;
         let (upem, bbox) = (f.units_per_em(), f.bbox());
-        // «H» и глиф за `num_glyphs`: его загрузка не удаётся, `glyph::load` берёт
-        // глиф 0 (§5.2) и проверяет его рамку.
+        // 'H' and a glyph beyond `num_glyphs`: its load fails, `glyph::load` takes glyph 0 (§5.2)
+        // and checks its box.
         let gids = [f.char_index(u32::from('H')).unwrap(), f.num_glyphs() + 1];
         let flags = crate::glyph::flags(format, false);
         for (&gid, &a) in gids.iter().flat_map(|g| values.iter().map(move |a| (g, a))) {
@@ -523,7 +524,7 @@ fn llp64_bound_is_sound() {
                             |f: &mut ifpdf_freetype::Face<'_>, bits, untricked: &mut bool| {
                                 crate::glyph::load(f, gid, flags, untricked, Some(&guard(bits)))
                             };
-                        // 64 бита: проверка FreeType не зовёт и не отказывает.
+                        // 64 bits: the check neither calls FreeType nor refuses.
                         let plain = load(&mut f, 64, &mut untricked)
                             .unwrap_or_else(|r| panic!("{case}: {r}"))
                             .map(|l| loaded_numbers(&l, &mut f));
@@ -543,7 +544,7 @@ fn llp64_bound_is_sound() {
                             Ok(Some(l)) => l,
                         };
                         let (numbers, points) = loaded_numbers(&l, &mut f);
-                        // Проба `NO_SCALE` перед загрузкой её не меняет.
+                        // The `NO_SCALE` probe before loading does not change it.
                         assert_eq!(
                             plain.as_ref(),
                             Some(&(numbers.clone(), points.clone())),
@@ -562,19 +563,17 @@ fn llp64_bound_is_sound() {
         }
     }
     eprintln!(
-        "LLP64: шрифтов {opened}, проверено {checked}, отклонено по размеру {sized}, \
-         по глифу {glyphs} (у нулевой рамки {zeroed}, у глифа 0 {notdef}), матриц за 2³¹ \
-         {wide}"
+        "LLP64: fonts {opened}, checked {checked}, rejected by size {sized}, by glyph {glyphs} (with a zero frame {zeroed}, with glyph 0 {notdef}), matrices beyond 2³¹ {wide}"
     );
     let digest = hex(&hash.finalize());
-    eprintln!("LLP64: SHA-256 чисел {digest}");
+    eprintln!("LLP64: SHA-256 of the numbers {digest}");
     assert_eq!(opened, 9);
     assert_eq!((checked, sized, glyphs, wide), (11_782, 1_684, 3_768, 486));
     assert!(zeroed > 0 && notdef > 0);
     assert_eq!(digest, LLP64_NUMBERS);
-    // Масштаб `FT_DivFix((size·res + 36)/72, upem)` за 2³¹ при допустимом ppem: при
-    // upem 16 и ppem 65 535 FreeType с 64 битами запрос принимает, а 32-битный
-    // `FT_Long` масштаб 4 194 240·65 536/16 не держит; при upem 2048 — держит.
+    // The scale `FT_DivFix((size·res + 36)/72, upem)` beyond 2³¹ at a valid ppem: at upem 16 and
+    // ppem 65 535 FreeType with 64 bits accepts the request, while a 32-bit `FT_Long` cannot hold
+    // the scale 4 194 240·65 536/16; at upem 2048 it does.
     let mut f = ifpdf_freetype::Face::new(
         &lib,
         std::sync::Arc::from(with_upem(fixture("pdfetest-sans.ttf"), 16)),
@@ -591,10 +590,10 @@ fn llp64_bound_is_sound() {
     assert!(!scale::llp64_size_overflow(&s, 2048));
 }
 
-/// Произведение матриц разложения §4.3 (`scale::multiply`, ревью S1-18, Н3) — в Rust,
-/// как `FT_Matrix_Multiply` и `FT_MulFix` FreeType с 64-битным `FT_Long`: при 64 битах
-/// равны вызову FreeType на любых входах, в том числе с заворотом; при 32 битах — там,
-/// где FreeType не урезает (входы, произведения и суммы в `i32`).
+/// The product of the §4.3 decomposition matrices (`scale::multiply`, review S1-18, N3) — in Rust,
+/// as FreeType's `FT_Matrix_Multiply` and `FT_MulFix` with a 64-bit `FT_Long`: with 64 bits they
+/// equal the FreeType call on any inputs, wraparound included; with 32 bits — where FreeType does
+/// not truncate (inputs, products and sums in `i32`).
 #[test]
 fn multiply_matches_freetype() {
     let values: [i64; 22] = [
@@ -633,7 +632,7 @@ fn multiply_matches_freetype() {
             }
         }
     }
-    // Матрицы из значений по линейному конгруэнтному ряду (зерно 1).
+    // Matrices from the values of a linear congruential sequence (seed 1).
     let mut seed: u64 = 1;
     let mut pick = || {
         seed = seed
@@ -662,14 +661,14 @@ fn multiply_matches_freetype() {
             m += 1;
         }
     }
-    eprintln!("mul_fix: {n} пар, matrix_multiply: {m} пар");
+    eprintln!("mul_fix: {n} pairs, matrix_multiply: {m} pairs");
     assert!(n >= 100 && m >= 100);
 }
 
-/// Ширины из программы на LLP64 (CI 46187696178): у подготовленных Type 1 и CFF грань
-/// FreeType с upem 1, и матрица ширин `METRICS_TM` при 72 dpi не должна упираться в
-/// масштаб 2³¹ — иначе `metrics` отказывает на Windows. Та же проверка для TrueType.
-/// 1000 pt — упирается (разложение §4.3 даёт 512 px, масштаб 2³¹).
+/// Widths from the program on LLP64 (CI 46187696178): for prepared Type 1 and CFF the FreeType face
+/// has upem 1, and the width matrix `METRICS_TM` at 72 dpi must not hit the scale 2³¹ — otherwise
+/// `metrics` refuses on Windows. The same check for TrueType. 1000 pt does hit it (the §4.3
+/// decomposition gives 512 px, the scale 2³¹).
 #[test]
 fn metrics_matrix_fits_llp64() {
     let lib = library();
@@ -697,14 +696,14 @@ fn metrics_matrix_fits_llp64() {
     }
 }
 
-/// Бриф S1-78 П2а, шаг 2: FreeType получает целые части осей (§4.2: hx = trunc(rx·65 536)
-/// >> 16): при `-r100.5` — 100, как при целом 100, а не 101.
+/// Brief S1-78 P2a, step 2: FreeType gets the integer parts of the axes (§4.2: hx = trunc(rx·65
+/// 536) >> 16): with `-r100.5` it is 100, as with an integer 100, not 101.
 #[test]
 fn freetype_gets_whole_resolution() {
     use crate::Resolution;
     assert_eq!(Resolution([100.5, 100.5]).whole(), [100, 100]);
     assert_eq!(Resolution([150.9, 300.2]).whole(), [150, 300]);
-    // Матрица 12 pt при 100 dpi: размер и разрешение FreeType различают 100 и 101.
+    // A 12 pt matrix at 100 dpi: FreeType's size and resolution tell 100 from 101.
     for m in [
         [12 << 16, 0, 0, 12 << 16],
         [9 << 16, 3 << 15, -(3 << 15), 9 << 16],

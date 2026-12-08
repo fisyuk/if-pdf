@@ -1,24 +1,24 @@
-//! sfnt (TrueType, OpenType): границы до FreeType (бриф S1-18, Р5) и голый CFF
-//! из OpenType.
+//! sfnt (TrueType, OpenType): the bounds before FreeType (brief S1-18, R5) and a bare CFF from
+//! OpenType.
 //!
-//! Обрезанный TrueType FreeType открывает (бриф, З7), поэтому каталог таблиц и
-//! записи таблиц, которые FreeType читает для этого формата, проверяются здесь.
-//! `hmtx`/`vmtx` FreeType принимает обрезанными и лишние записи за концом
-//! пропускает (`src/sfnt/ttload.c`, `ttmtx.c`) — их границы не проверяются.
+//! FreeType opens a truncated TrueType (brief, Z7), so the table directory and the table records
+//! that FreeType reads for this format are checked here. FreeType accepts `hmtx`/`vmtx` truncated
+//! and skips extra records past the end (`src/sfnt/ttload.c`, `ttmtx.c`) — their bounds are not
+//! checked.
 
 use crate::bytes::{be, slice};
 use crate::program::Fault;
 
 const BAD_DIR: Fault = Fault::Broken("sfnt: table directory past the end of the program");
 
-/// Таблицы, которые FreeType читает при открытии грани и загрузке глифа
-/// TrueType (`src/sfnt/sfobjs.c`, `src/truetype/ttobjs.c`, `ttgload.c`).
+/// The tables FreeType reads when opening a face and loading a TrueType glyph (`src/sfnt/sfobjs.c`,
+/// `src/truetype/ttobjs.c`, `ttgload.c`).
 const READ_TT: [&[u8; 4]; 12] = [
     b"head", b"hhea", b"maxp", b"cmap", b"name", b"OS/2", b"post", b"loca", b"glyf", b"cvt ",
     b"fpgm", b"prep",
 ];
 
-/// Начало каталога таблиц: у `ttcf` — первый шрифт коллекции.
+/// The start of the table directory: for `ttcf`, the first font of the collection.
 fn directory(data: &[u8]) -> Result<usize, Fault> {
     match slice(data, 0, 4) {
         Some(b"ttcf") => be(data, 12, 4).ok_or(BAD_DIR),
@@ -27,7 +27,7 @@ fn directory(data: &[u8]) -> Result<usize, Fault> {
     }
 }
 
-/// Записи каталога: (тег, смещение, длина).
+/// Directory records: (tag, offset, length).
 fn tables(data: &[u8]) -> Result<Vec<([u8; 4], usize, usize)>, Fault> {
     let dir = directory(data)?;
     let num = be(data, dir + 4, 2).ok_or(BAD_DIR)?;
@@ -48,7 +48,7 @@ fn tables(data: &[u8]) -> Result<Vec<([u8; 4], usize, usize)>, Fault> {
     Ok(out)
 }
 
-/// Таблица по тегу: (смещение, длина); каталог проверен.
+/// A table by tag: (offset, length); the directory is checked.
 pub(crate) fn table(data: &[u8], tag: &[u8; 4]) -> Result<Option<(usize, usize)>, Fault> {
     Ok(tables(data)?
         .into_iter()
@@ -56,7 +56,7 @@ pub(crate) fn table(data: &[u8], tag: &[u8; 4]) -> Result<Option<(usize, usize)>
         .map(|(_, off, len)| (off, len)))
 }
 
-/// Границы TrueType: каталог и читаемые FreeType таблицы в программе.
+/// TrueType bounds: the directory and the tables FreeType reads, within the program.
 pub(crate) fn check_truetype(data: &[u8]) -> Result<(), Fault> {
     if data.is_empty() {
         return Err(Fault::Broken("empty font program"));
@@ -69,14 +69,14 @@ pub(crate) fn check_truetype(data: &[u8]) -> Result<(), Fault> {
     Ok(())
 }
 
-/// Подтаблицы `cmap` программы: (платформа, кодировка) записей в порядке файла.
-/// `Some(пусто)` — таблицы нет; `None` — заголовок не читается (тогда правила выбора
-/// берут список грани как есть).
+/// The program's `cmap` subtables: (platform, encoding) of the records in file order. `Some(empty)`
+/// — no table; `None` — the header is unreadable (then the choice rules take the face's list as
+/// is).
 ///
-/// Нужен, чтобы отличить подтаблицы файла от Unicode-таблицы, которую FreeType
-/// синтезирует по именам `post`, если своей Unicode в файле нет (`sfnt_load_face`,
-/// `src/sfnt/sfobjs.c` 2.15.0, `FT_CONFIG_OPTION_POSTSCRIPT_NAMES`): gs её не видит
-/// (`measurements.md`, «Семейства A5: правила кодировок»).
+/// Needed to tell the file's subtables from the Unicode table FreeType synthesizes from `post`
+/// names if the file has no Unicode of its own (`sfnt_load_face`, `src/sfnt/sfobjs.c` 2.15.0,
+/// `FT_CONFIG_OPTION_POSTSCRIPT_NAMES`): gs does not see it (`measurements.md`, 'Families A5:
+/// encoding rules').
 pub(crate) fn cmap_records(data: &[u8]) -> Option<Vec<(u16, u16)>> {
     let Ok(found) = table(data, b"cmap") else {
         return None;
@@ -95,12 +95,12 @@ pub(crate) fn cmap_records(data: &[u8]) -> Option<Vec<(u16, u16)>> {
     Some(out)
 }
 
-/// Есть ли таблица `glyf` (OpenType с `glyf` — как TrueType, Р5).
+/// Whether there is a `glyf` table (an OpenType with `glyf` is like TrueType, R5).
 pub(crate) fn has_glyf(data: &[u8]) -> Result<bool, Fault> {
     Ok(table(data, b"glyf")?.is_some())
 }
 
-/// Голый CFF из OpenType (`CFF `); `CFF2` — `Later`.
+/// A bare CFF from OpenType (`CFF `); `CFF2` — `Later`.
 pub(crate) fn extract_cff(data: &[u8]) -> Result<Vec<u8>, Fault> {
     if table(data, b"CFF2")?.is_some() {
         return Err(Fault::Later("CFF2"));
@@ -114,14 +114,14 @@ pub(crate) fn extract_cff(data: &[u8]) -> Result<Vec<u8>, Fault> {
         .ok_or(Fault::Broken("OpenType: CFF table past the end"))
 }
 
-/// Строки таблицы `name`, кроме ID 0, 7, 13, 14 (тест Reserved Font Name, Р15):
-/// (ID, байты как есть).
+/// The `name` table strings except ID 0, 7, 13, 14 (the Reserved Font Name test, R15): (ID, bytes
+/// as is).
 #[cfg(test)]
 pub(crate) fn names(data: &[u8]) -> Result<Vec<(u16, Vec<u8>)>, Fault> {
     let Some((off, _)) = table(data, b"name")? else {
         return Ok(Vec::new());
     };
-    let bad = Fault::Broken("sfnt: битая таблица name");
+    let bad = Fault::Broken("sfnt: broken name table");
     let count = be(data, off + 2, 2).ok_or(bad)?;
     let strings = off + be(data, off + 4, 2).ok_or(bad)?;
     let mut out = Vec::new();

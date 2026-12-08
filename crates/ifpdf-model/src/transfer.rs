@@ -1,15 +1,15 @@
-//! Перенос между документами (бриф S1-33): копия графа объектов источника в цель одной
-//! транзакцией, страница источника как Form XObject цели, слои. Сессия [`Session`] —
-//! перенос объектов в транзакции вызывающего; шаги для расширений — [`steps`] (бриф
+//! Transfer between documents (brief S1-33): a copy of the source object graph into the target in
+//! one transaction, a source page as a target Form XObject, layers. The session [`Session`] —
+//! transfer of objects in the caller's transaction; the steps for extensions — [`steps`] (brief
 //! S1-63).
 //!
-//! Реестр [`Transfer`] держит заём источника и карту «объект источника → копия» на пару
-//! «источник → цель» (Р2): общий подграф копируется один раз, повтор вызова не копирует
-//! ничего. Копия идёт двумя проходами (Р3): обход в глубину с порядком «при открытии»
-//! от корней вызова даёт каждому новому объекту индекс, запись добавляет объекты по
-//! возрастанию индекса, номер — `base` + индекс. Ссылки на страницы, узлы дерева и
-//! каталог источника не обходятся, ссылки на отсутствующие объекты — `null` (Р4).
-//! Ошибка или паника внутри вызова откатывают цель, карта остаётся прежней (Р5).
+//! The registry [`Transfer`] holds the source borrow and the map 'source object → copy' per 'source
+//! → target' pair (R2): a shared subgraph is copied once, a repeated call copies nothing. The copy
+//! goes in two passes (R3): a depth-first walk in the 'at open' order from the call roots gives
+//! each new object an index, the write adds objects in ascending index, the number is `base` +
+//! index. References to pages, tree nodes and the catalog of the source are not walked, references
+//! to missing objects are `null` (R4). An error or a panic inside a call rolls back the target, the
+//! map stays as before (R5).
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::filter::Work;
@@ -237,7 +237,7 @@ impl Budget {
     }
 }
 
-/// Ошибка вызова (`edit.argument`).
+/// A call error (`edit.argument`).
 pub(crate) fn argument(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Argument, message)
 }
@@ -261,8 +261,8 @@ pub fn malformed(object: Option<ObjId>, message: impl Into<String>) -> Error {
     }
 }
 
-/// Копии реестра, на которые сослалась запись вызова, живы в цели (Р12, S1-33 Р2):
-/// освобождённая — `edit.argument`, транзакция откатывается.
+/// The registry copies that the call's write referred to are in use in the target (R12, S1-33 R2):
+/// a freed one — `edit.argument`, the transaction is rolled back.
 fn check_used(batch: &crate::edit::Batch<'_>, used: &BTreeSet<ObjId>) -> Result<(), Error> {
     for copy in used {
         if batch.get(*copy)?.is_none() {
@@ -545,7 +545,7 @@ impl<'s> Transfer<'s> {
     }
 }
 
-/// Предупреждения `pages` по счёту отчёта (Р11).
+/// The `pages` warnings by the report count (R11).
 fn page_warnings<T>(moved: &mut Moved<T>) {
     let report = &moved.report;
     let mut add = |code: &'static str, count: usize, text: &str| {

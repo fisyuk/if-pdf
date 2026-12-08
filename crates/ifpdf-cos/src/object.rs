@@ -1,8 +1,7 @@
-//! Значения PDF (§7.3) и их разбор из лексем.
+//! PDF values (§7.3) and their parse from tokens.
 //!
-//! Повтор ключа — случай 2: остаётся первое значение, как у Ghostscript, остальные в
-//! [`Dict`] не попадают, но разбираются; предупреждение `pdf.duplicate_key` идёт в
-//! [`Parsed::warnings`].
+//! A repeated key is case 2: the first value stays, as in Ghostscript, the rest do not get into the
+//! [`Dict`] but are parsed; the warning `pdf.duplicate_key` goes to [`Parsed::warnings`].
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -74,15 +73,15 @@ pub struct Real {
     value: f64,
 }
 
-/// `size_of::<Object>()` входит в оценку памяти разобранного (`ifpdf-content`, `read.rs`):
-/// лексема в самом `Real` (бриф S1-37, Р8) его не увеличивает.
+/// `size_of::<Object>()` is part of the memory estimate of the parsed value (`ifpdf-content`,
+/// `read.rs`): the token inside `Real` itself (brief S1-37, R8) does not increase it.
 const _: () = assert!(std::mem::size_of::<Object>() <= 48);
 
-/// Наибольшая лексема вещественного, которая хранится в самом значении, без кучи.
+/// The longest real token that is stored in the value itself, without the heap.
 const SHORT: usize = 22;
 
-/// Байты лексемы: короткая — в самом значении, длинная — в куче (бриф S1-37, Р8: без
-/// выделения на каждое вещественное содержимого).
+/// The token bytes: a short one in the value itself, a long one on the heap (brief S1-37, R8: no
+/// allocation per real content).
 #[derive(Clone)]
 enum Lexeme {
     Short { len: u8, bytes: [u8; SHORT] },
@@ -168,9 +167,9 @@ impl Real {
     }
 }
 
-/// Разбор вещественного лексемы по правилу gs; `None` — |целая часть| ≥ 2³¹.
+/// Parsing a real from its token by the gs rule; `None` — |integer part| ≥ 2³¹.
 fn gs_real(lexeme: &[u8]) -> Option<(f32, bool)> {
-    // Накопление дроби останавливается, когда n > (FLT_MAX − 9)/10 (`research/21` §1.1).
+    // The accumulation of the fraction stops when n > (FLT_MAX − 9)/10 (`research/21` §1.1).
     const STOP: f32 = (f32::MAX - 9.0) / 10.0;
     let mut bytes = lexeme.iter().copied().peekable();
     let mut negative = false;
@@ -225,7 +224,7 @@ impl Name {
     }
 }
 
-/// С какого числа пар словарь получает индекс по ключу.
+/// From how many pairs a dictionary gets an index by key.
 const INDEXED: usize = 32;
 
 /// A dictionary: pairs in file order, without repeated keys. A dictionary of [`INDEXED`] pairs or
@@ -256,7 +255,7 @@ impl Dict {
     fn new(entries: Vec<(Name, Object)>) -> Self {
         let mut index = Vec::new();
         if entries.len() >= INDEXED {
-            // Пар не больше `Limits::items`, номер пары помещается в `u32`.
+            // At most `Limits::items` pairs, the pair number fits in `u32`.
             index = (0..entries.len())
                 .filter_map(|position| u32::try_from(position).ok())
                 .collect();
@@ -420,28 +419,28 @@ pub struct Version {
     pub minor: u8,
 }
 
-/// Разбор значений из лексем. Позиции лексера переводятся в смещения ошибок через
-/// `locate`: у прямого объекта это смещение в файле, у члена `/ObjStm` — смещение
-/// самого потока.
+/// Parsing values from tokens. Lexer positions are turned into error offsets through `locate`: for
+/// a direct object it is the offset in the file, for a compressed object of an `/ObjStm` — the
+/// offset of the stream itself.
 pub(crate) struct Values<'a, F: Fn(usize) -> usize> {
     pub(crate) lexer: Lexer<'a>,
     pub(crate) object: Option<ObjId>,
     pub(crate) limits: Limits,
     pub(crate) locate: F,
     pub(crate) warnings: Vec<Warning>,
-    /// Сколько ещё элементов массивов и пар словарей можно разобрать: предел
-    /// `Limits::value_items` на одно значение или общий счётчик открытия.
+    /// How many more array items and dictionary pairs can be parsed: the limit
+    /// `Limits::value_items` per value or the shared open counter.
     pub(crate) items_left: usize,
-    /// Повторы ключей в значении: первые [`DUPLICATES`] — по предупреждению, остальные —
-    /// в одном сводном; `summary` — его место в `warnings`.
+    /// Repeated keys in a value: the first [`DUPLICATES`] get a warning each, the rest — one
+    /// summary warning; `summary` is its place in `warnings`.
     duplicates: usize,
     summary: Option<usize>,
 }
 
-/// Наибольшее число предупреждений `pdf.duplicate_key` о повторе ключа в одном
-/// значении; сверх — одно сводное с тем же кодом. Модель отдаёт предупреждения
-/// объекта на каждом ленивом шаге, и полмиллиона повторов в общем `/Resources`
-/// повторялись бы на каждой странице (перепроверка ревью диффа S1-11, `b13`).
+/// The greatest number of `pdf.duplicate_key` warnings about a repeated key in one value; beyond it
+/// — one summary warning with the same code. The model hands out the warnings of an object at every
+/// lazy step, and half a million repeats in a shared `/Resources` would be repeated on every page
+/// (a re-check of the diff review of S1-11, `b13`).
 const DUPLICATES: usize = 16;
 
 impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
@@ -458,7 +457,7 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
         }
     }
 
-    /// Повтор ключа `key` в словаре на позиции `at`.
+    /// A repeat of the key `key` in a dictionary at position `at`.
     fn duplicate(&mut self, key: &[u8], at: usize) {
         self.duplicates += 1;
         if self.duplicates <= DUPLICATES {
@@ -489,7 +488,7 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
         }
     }
 
-    /// Взять остаток общего счётчика элементов вместо своего предела.
+    /// Take the remainder of the shared item counter instead of its own limit.
     pub(crate) fn sharing(mut self, items_left: usize) -> Self {
         self.items_left = items_left;
         self
@@ -503,7 +502,7 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
         token.bytes(self.lexer.source())
     }
 
-    /// Следующее значение; `None` — лексем больше нет.
+    /// The next value; `None` — no more tokens.
     pub(crate) fn value(&mut self) -> Result<Option<Object>, Error> {
         let position = self.lexer.position();
         let token = self
@@ -516,7 +515,7 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
         }
     }
 
-    /// Ровно одно значение до конца среза лексера.
+    /// Exactly one value up to the end of the lexer slice.
     pub(crate) fn single(&mut self) -> Result<Object, Error> {
         let start = self.lexer.position();
         let value = self
@@ -526,7 +525,7 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
         Ok(value)
     }
 
-    /// После значения — только пробельные и комментарии.
+    /// After the value only white space and comments.
     pub(crate) fn end(&mut self) -> Result<(), Error> {
         let position = self.lexer.position();
         match self
@@ -631,7 +630,7 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
         Ok(())
     }
 
-    /// Предел элементов одного массива или словаря и всего значения.
+    /// The limit of items of one array or dictionary and of the whole value.
     fn count(&mut self, items: usize, at: usize) -> Result<(), Error> {
         if items >= self.limits.items {
             return Err(self.fail(limit("too many elements in a PDF array or dictionary"), at));
@@ -643,7 +642,7 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
         Ok(())
     }
 
-    /// Ссылка `N G R`: N от 0 до `u32::MAX`, G от 0 до 65 535. `0 0 R` — ссылка.
+    /// A reference `N G R`: N from 0 to `u32::MAX`, G from 0 to 65 535. `0 0 R` is a reference.
     fn reference(&mut self, first: &Token) -> Result<Option<ObjId>, Error> {
         let source = self.lexer.source();
         let mut ahead = self.lexer.clone();
@@ -678,7 +677,7 @@ impl<'a, F: Fn(usize) -> usize> Values<'a, F> {
 
     fn dict(&mut self, depth: usize) -> Result<Dict, Error> {
         let mut entries: Vec<(Name, Object)> = Vec::new();
-        // Повтор ищется по множеству ключей: проверка не квадратична по их числу.
+        // A repeat is looked up in a set of keys: the check is not quadratic in their number.
         let mut keys = BTreeSet::new();
         let mut pairs = 0;
         loop {

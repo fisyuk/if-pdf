@@ -1,30 +1,31 @@
-//! A5 (бриф S1-16): API `separate` (`Separate::run`; бриф S1-46, Р3) по готовым страницам корпуса
-//! (список `gsref`: путь, метка, страницы, признаки, sha256). Наборы — `tiff` 8 бит и
-//! `png` 16 бит при каждом разрешении `--dpi`. Проверки:
-//! - без `render.not_ready` и паник (любая ошибка — строка «error»);
-//! - разжатые пластины (читатели `gsref`) равны хешам `ifpdf_render::render` с теми же
-//!   `Options`, имена — по Р5 (плашки — `p<N>s<k>(<краска>)`);
-//! - композит `tiff` 8 бит = `tiff_composite` от тех же пластин и их `Plane::equivalent`
-//!   (шаг 4);
-//! - эквиваленты плашек (шаг 4): `Plane::equivalent` рендера в «черновике» (плашки и
-//!   эквиваленты от неготового не зависят: они из переписи) = числам `%%SeparationColor`
-//!   эталона `tiffsep` при 72 dpi (рецепт с `--profiles` — набор `gsref.txt`, кеш `gsref`;
-//!   при промахе кеша gs строит эталон сам, по одному процессу) — строка набора `equiv`;
-//!   неравные при `pdf.by_standard` правила функций С1–С5 у рендера страницы — итог
-//!   `by_standard` («стандарт сильнее gs», S1-15), не ошибка; прочие `pdf.by_standard`
-//!   эквивалент не меняют, неравенство при них — `differ`;
-//! - время вызова API на прогон (документ открыт заранее).
+//! A5 (brief S1-16): the `separate` API (`Separate::run`; brief S1-46, R3) over the ready pages of
+//! the corpus (the `gsref` list: path, label, pages, flags, sha256). The sets — `tiff` 8 bit and
+//! `png` 16 bit at every `--dpi` resolution. Checks:
+//! - without `render.not_ready` and panics (any error — an 'error' line);
+//! - the decompressed plates (`gsref` readers) equal the hashes of `ifpdf_render::render` with the
+//!   same `Options`, names — by R5 (spot inks — `p<N>s<k>(<ink>)`);
+//! - the `tiff` 8-bit composite = `tiff_composite` of the same plates and their `Plane::equivalent`
+//!   (step 4);
+//! - the spot ink equivalents (step 4): `Plane::equivalent` of the render in 'draft' (spot inks and
+//!   equivalents do not depend on what is not ready: they are from the census) = the numbers of
+//!   `%%SeparationColor` of the `tiffsep` reference at 72 dpi (the recipe with `--profiles` — the
+//!   set `gsref.txt`, the `gsref` cache; on a cache miss gs builds the reference itself, one
+//!   process) — the set line `equiv`; unequal with `pdf.by_standard` of the function rules S1–S5 in
+//!   the page render — the result `by_standard` ('the standard is stronger than gs', S1-15), not an
+//!   error; other `pdf.by_standard` do not change the equivalent, an inequality with them is
+//!   `differ`;
+//! - the time of an API call per run (the document is opened beforehand).
 //!
-//! `--equivalents-only` — только строки `equiv`, без операции: для страниц с плашками
-//! вне списка готовых.
+//! `--equivalents-only` — only the `equiv` lines, without the operation: for pages with spot inks
+//! outside the list of ready ones.
 //!
 //! ```sh
 //! cargo run --release -p ifpdf-separate --example corpus -- \
 //!     --dpi 72,300 corpus-private/s115/ready.tsv > corpus-private/s116/corpus-op.tsv
 //! ```
 //!
-//! В вывод идёт метка строки списка, если она есть, иначе путь; `/Info` и имена плашек — нет.
-//! Код выхода — 1, если хоть одна страница не прошла.
+//! The output carries the label of the list line, if there is one, otherwise the path; `/Info` and
+//! spot ink names — no. The exit code is 1 if at least one page did not pass.
 
 use std::path::Path;
 use std::time::Instant;
@@ -53,7 +54,7 @@ fn plane_hash(width: u32, height: u32, bits: Bits, name: &[u8], ink: gsref::Samp
     )
 }
 
-/// Имена файлов пластин по Р5 (префикс `p`).
+/// Plate file names by R5 (prefix `p`).
 fn plate_files(plates: &Plates, page: u32, ext: &str) -> Vec<String> {
     let mut k = 0;
     plates
@@ -71,7 +72,7 @@ fn plate_files(plates: &Plates, page: u32, ext: &str) -> Vec<String> {
         .collect()
 }
 
-/// Приёмник в память с порядком создания файлов.
+/// A sink into memory with the order of file creation.
 #[derive(Default)]
 struct Files {
     sink: MemorySink,
@@ -79,9 +80,9 @@ struct Files {
 }
 
 impl Files {
-    /// Зафиксированные файлы: имя, байты.
+    /// Committed files: name, bytes.
     fn take(&self) -> Vec<(String, Vec<u8>)> {
-        let names = self.names.lock().expect("имена");
+        let names = self.names.lock().expect("names");
         names
             .iter()
             .map(|name| (name.clone(), self.sink.take(name).unwrap_or_default()))
@@ -91,7 +92,7 @@ impl Files {
 
 impl OutputSink for Files {
     fn create(&self, name: &str) -> Result<Box<dyn HostFile>, ifpdf_host::Error> {
-        self.names.lock().expect("имена").push(name.to_string());
+        self.names.lock().expect("names").push(name.to_string());
         self.sink.create(name)
     }
 
@@ -100,11 +101,11 @@ impl OutputSink for Files {
     }
 }
 
-/// Итог вызова: файлы или ошибка API.
+/// The result of a call: files or an API error.
 type Outcome = Result<Vec<(String, Vec<u8>)>, ifpdf_separate::Error>;
 
-/// Пластины и композит API против рендера: `None` — равны, иначе причина (без имён
-/// красок).
+/// The API plates and composite against the render: `None` — equal, otherwise the reason (without
+/// ink names).
 fn compare(
     run: &Outcome,
     doc: &Document,
@@ -119,7 +120,7 @@ fn compare(
     };
     let page_ref = match doc.page(page as usize) {
         Some(Ok(page_ref)) => page_ref,
-        Some(Err(error)) => return Some(format!("страница: {}", error.kind.code())),
+        Some(Err(error)) => return Some(format!("page: {}", error.kind.code())),
         None => return Some("нет страницы".into()),
     };
     let mut options = Options::new(dpi);
@@ -135,7 +136,7 @@ fn compare(
         .enumerate()
     {
         let Some((_, bytes)) = outputs.iter().find(|(file, _)| *file == name) else {
-            return Some(format!("нет файла пластины {k}"));
+            return Some(format!("no plate file {k}"));
         };
         let (width, height, ink) = if ext == "tif" {
             match gsref::read::tiff(bytes, 1 << 34) {
@@ -145,7 +146,7 @@ fn compare(
         } else {
             match gsref::read::png(bytes, 1 << 34) {
                 Ok(gsref::read::PngImage::Gray(gray)) => (gray.width, gray.height, gray.ink),
-                _ => return Some(format!("пластина {k}: PNG не читается")),
+                _ => return Some(format!("plate {k}: the PNG is not readable")),
             }
         };
         let own = match &plane.samples {
@@ -162,7 +163,7 @@ fn compare(
         if (width, height) != (plates.width, plates.height)
             || plane_hash(width, height, bits, plane.name.as_bytes(), ink) != want
         {
-            return Some(format!("пластина {k}: не равна рендеру"));
+            return Some(format!("plate {k}: not equal to the render"));
         }
     }
     if bits == Bits::Eight {
@@ -170,7 +171,7 @@ fn compare(
         for plane in &plates.planes {
             match (&plane.samples, plane.equivalent) {
                 (Samples::U8(v), Some(e)) => inks.push((Ink::U8(v), Equivalent(e))),
-                _ => return Some("пластина без эквивалента".into()),
+                _ => return Some("a plate without an equivalent".into()),
             }
         }
         let want = match tiff_composite(
@@ -194,24 +195,24 @@ fn compare(
     None
 }
 
-/// Итог сверки эквивалентов страницы с `%%SeparationColor`.
+/// The result of comparing the page equivalents with `%%SeparationColor`.
 enum Equiv {
-    /// Плашек нет.
+    /// No spot inks.
     NoSpots,
-    /// Плашек n, все равны.
+    /// n spot inks, all equal.
     Equal(usize),
-    /// Не равны: причина без имён красок.
+    /// Not equal: a reason without ink names.
     Differ(String),
-    /// Не равны, у рендера страницы `pdf.by_standard` правила функций С1–С5 S1-15 (только
-    /// они меняют эквивалент; ревью диффа шага 4, п. 3): причина.
+    /// Not equal, the page render has `pdf.by_standard` of the function rules S1–S5 of S1-15 (only
+    /// they change the equivalent; diff review of step 4, item 3): the reason.
     ByStandard(String),
-    /// Эталона нет (код gsref).
+    /// No reference (the `gsref` code).
     NoReference(String),
 }
 
-/// Текст `pdf.by_standard` правила функций С1–С5 (`ifpdf_color::function::Quirks`):
-/// граница типа 3, `/Encode` типа 0 при `/Order 3`, `/Domain` и `/Range`, `not` булева.
-/// Прочие правила «по стандарту» (Indexed, OPM, OP, изображения) эквивалент не меняют.
+/// The text of `pdf.by_standard` of the function rules S1–S5 (`ifpdf_color::function::Quirks`): the
+/// type 3 boundary, `/Encode` of type 0 at `/Order 3`, `/Domain` and `/Range`, Boolean `not`. The
+/// other 'by the standard' rules (Indexed, OPM, OP, images) do not change the equivalent.
 fn function_rule(text: &str) -> bool {
     use ifpdf_color::function::Quirks;
     [
@@ -237,7 +238,7 @@ fn equivalents(
         return Equiv::NoReference("page".into());
     };
     let mut options = Options::new(72);
-    // Сравнение с gs — в настройке gs (бриф S1-50, посадка 1, «Инфраструктура» (б)).
+    // The comparison with gs is in the gs setup (brief S1-50, part 1, 'Infrastructure' (b)).
     options.bpc = true;
     options.draft = true;
     let (plates, by_standard) = match render(doc, &page_ref, &options) {
@@ -267,7 +268,7 @@ fn equivalents(
     };
     let mut recipe = gsref::Recipe::new(gsref::Device::Tiffsep, 72);
     let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ifpdf-color/profiles/gsref.txt");
-    recipe.profiles = Some(gsref::Profiles::load(&list).expect("профили gsref.txt"));
+    recipe.profiles = Some(gsref::Profiles::load(&list).expect("profiles gsref.txt"));
     let reference = match gsref::reference_full(cache, &input, page, &recipe) {
         Ok((reference, _)) => reference,
         Err(error) => return Equiv::NoReference(format!("{error:?}")),
@@ -287,7 +288,7 @@ fn equivalents(
     } else {
         let differ = ours.iter().zip(&theirs).filter(|(a, b)| a != b).count();
         let why = format!(
-            "плашек {} и {}, не равны {differ}",
+            "spot inks {} and {}, not equal {differ}",
             ours.len(),
             theirs.len()
         );
@@ -315,35 +316,34 @@ fn main() {
             other => list = Some(other.to_string()),
         }
     }
-    let list = list.expect("список страниц");
-    let text = std::fs::read_to_string(&list).expect("список");
+    let list = list.expect("list of pages");
+    let text = std::fs::read_to_string(&list).expect("list");
     let rows =
         gsref::inputs::parse_list(&text, Path::new(&list).parent().unwrap_or(Path::new(".")))
-            .expect("разбор списка");
-    let root = gsref::cli::cache_root(None).expect("корень кеша");
+            .expect("parsing the list");
+    let root = gsref::cli::cache_root(None).expect("cache root");
     let cache = gsref::Cache::open(
         &root,
         Path::new("/opt/homebrew/bin/gs"),
         gsref::Options::default(),
     )
-    .expect("кеш gsref");
+    .expect("gsref cache");
     let engine = Separate::default();
     let sets = [
         ("tiff", 8u32, Bits::Eight, "tif"),
         ("png", 16, Bits::Sixteen, "png"),
     ];
     println!(
-        "# A5 S1-16: separate по готовым страницам — набор, dpi, итог, мс операции; набор equiv \
-         — эквиваленты плашек против %%SeparationColor (72 dpi)"
+        "# A5 S1-16: separate over ready pages — set, dpi, result, operation ms; the set equiv — spot ink equivalents against %%SeparationColor (72 dpi)"
     );
-    println!("метка или путь\tстраница\tнабор\tdpi\tитог\tмс");
+    println!("label or path\tpage\tset\tdpi\tresult\tms");
     let mut failed = 0;
     let mut total = 0;
     let (mut spot_pages, mut equiv_equal, mut equiv_differ, mut equiv_missing) = (0, 0, 0, 0);
     let mut equiv_standard = 0;
     let mut millis: Vec<f64> = Vec::new();
     for row in &rows {
-        let bytes = std::fs::read(&row.path).expect("файл списка");
+        let bytes = std::fs::read(&row.path).expect("list file");
         let doc = Document::open(Bytes::from(bytes.clone()), &Limits::default()).expect("PDF");
         let name = row
             .label
@@ -415,10 +415,7 @@ fn main() {
     let median = millis.get(millis.len() / 2).copied().unwrap_or(0.0);
     let max = millis.last().copied().unwrap_or(0.0);
     eprintln!(
-        "A5 corpus: прогонов {total}, равны рендеру {}, ошибок {failed}; мс на прогон: медиана \
-         {median:.1}, наибольшее {max:.1}; эквиваленты: страниц с плашками {spot_pages}, равны \
-         {equiv_equal}, по стандарту {equiv_standard}, не равны {equiv_differ}, без эталона \
-         {equiv_missing}",
+        "A5 corpus: runs {total}, equal to the render {}, errors {failed}; ms per run: median {median:.1}, largest {max:.1}; equivalents: pages with spot inks {spot_pages}, equal {equiv_equal}, by the standard {equiv_standard}, not equal {equiv_differ}, without a reference {equiv_missing}",
         total - failed
     );
     if failed > 0 || equiv_differ > 0 {

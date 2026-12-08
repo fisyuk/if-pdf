@@ -1,25 +1,25 @@
-//! Стенд правки на корпусе (бриф S1-26, A6, A8). Запуск (release, один процесс):
-//! `cargo run --release -p ifpdf-render --example edit_stand -- <список> <вид> --out <папка>`.
+//! The edit stand on the corpus (brief S1-26, A6, A8). Run (release, one process):
+//! `cargo run --release -p ifpdf-render --example edit_stand -- <list> <kind> --out <folder>`.
 //!
-//! `--out <папка>` is required (S1-82): the stand has no default output folder; without
-//! it or without its value — the usage line and exit code 2, nothing written. The former
-//! layout — `--out <main checkout>/corpus-private/s126`.
+//! `--out <folder>` is required (S1-82): the stand has no default output folder; without it or
+//! without its value — the usage line and exit code 2, nothing written. The former layout — `--out
+//! <main checkout>/corpus-private/s126`.
 //!
-//! - список — строки «путь»; файлы из `corpus-private/prod/` подписываются `prod-N`: у
-//!   них в CSV только числа и коды;
-//! - вид `pages` (часть 2) — правки дерева и атрибутов, сверка своей моделью выхода:
-//!   `reorder` (обратный порядок), `remove` (каждая вторая), `insert` (пустая страница в
-//!   начало и в конец с MediaBox первой), `rotate` (все на 1 одним вызовом), `trim`
-//!   (TrimBox всех = CropBox, ужатый на 1 pt);
-//! - правленый документ пишется полной `Auto` и открывается `Document::open` с
-//!   `Limits::default()`; `changed()` — ожидаемому множеству; нетронутые объекты
-//!   выхода — те же значения (поток — те же байты данных);
-//! - строка на файл и правку — в `<папка>/<вид>.csv` сразу после файла; готовые при
-//!   перезапуске пропускаются, оборванная последняя строка отбрасывается;
-//! - замок `<папка>/stand.lock` с pid: стенд уже идёт — выход.
+//! - list — lines 'path'; the files from `corpus-private/prod/` are labelled `prod-N`: in the CSV
+//!   they have only numbers and codes;
+//! - kind `pages` (part 2) — edits of the tree and of the attributes, checked against the own model
+//!   of the output: `reorder` (reverse order), `remove` (every second), `insert` (an empty page at
+//!   the start and at the end with the MediaBox of the first), `rotate` (all by 1 in one call),
+//!   `trim` (the TrimBox of all = CropBox, shrunk by 1 pt);
+//! - the edited document is written by a full save `Auto` and opened with `Document::open` with
+//!   `Limits::default()`; `changed()` — equal to the expected set; the untouched objects of the
+//!   output — the same values (a stream — the same data bytes);
+//! - a line per file and edit — in `<folder>/<kind>.csv` right after the file; the finished ones
+//!   are skipped on restart, a torn last line is dropped;
+//! - the lock `<folder>/stand.lock` with a pid: the stand is already running — exit.
 //!
-//! Вид «над и под» (надпечатка) — стенд продукта `pdfe-overlay/examples/place_stand.rs`
-//! (бриф S1-62, П-Д2).
+//! The kind 'above and below' (overprint) — the product stand
+//! `pdfe-overlay/examples/place_stand.rs` (brief S1-62, P-D2).
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -52,20 +52,20 @@ fn main() {
         eprintln!("{usage}");
         std::process::exit(2);
     };
-    std::fs::create_dir_all(&out).expect("папка выхода");
+    std::fs::create_dir_all(&out).expect("output folder");
     let _lock = Lock::take(&out.join("stand.lock"));
     match view.as_str() {
         "pages" => pages_view(list, &out),
         "annots" => annots_view(list, &out),
         "span" => span_view(list, &out),
         other => {
-            eprintln!("нет вида {other}");
+            eprintln!("no kind {other}");
             std::process::exit(2);
         }
     }
 }
 
-/// Замок стенда: файл с pid; живой процесс — выход, мёртвый — замок берётся заново.
+/// The stand lock: a file with a pid; a live process — exit, a dead one — the lock is taken anew.
 struct Lock(PathBuf);
 
 impl Lock {
@@ -78,11 +78,11 @@ impl Lock {
                     .status()
                     .is_ok_and(|status| status.success());
             if alive {
-                eprintln!("стенд уже идёт: pid {pid}");
+                eprintln!("the stand is already running: pid {pid}");
                 std::process::exit(3);
             }
         }
-        std::fs::write(path, std::process::id().to_string()).expect("замок");
+        std::fs::write(path, std::process::id().to_string()).expect("lock");
         Lock(path.to_path_buf())
     }
 }
@@ -103,7 +103,7 @@ fn label(path: &str) -> String {
     path.to_string()
 }
 
-/// Поля строки CSV (поле в кавычках — с запятыми).
+/// The fields of a CSV line (a field in quotes — with commas).
 fn fields(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut field = String::new();
@@ -132,12 +132,12 @@ fn quote(text: &str) -> String {
     }
 }
 
-/// Готовые пары (файл, правка); оборванные строки отбрасываются и файл переписывается.
+/// The finished pairs (file, edit); torn lines are dropped and the file is rewritten.
 fn done(path: &Path) -> BTreeSet<(String, String)> {
     done_with(path, HEADER, FIELDS)
 }
 
-/// То же для вида со своим заголовком.
+/// The same for a kind with its own header.
 fn done_with(path: &Path, header: &str, width: usize) -> BTreeSet<(String, String)> {
     let Ok(text) = std::fs::read_to_string(path) else {
         std::fs::write(path, format!("{header}\n")).expect("csv");
@@ -156,14 +156,14 @@ fn done_with(path: &Path, header: &str, width: usize) -> BTreeSet<(String, Strin
     done
 }
 
-/// Что модель читает у страницы.
+/// What the model reads of a page.
 #[derive(Clone, Debug, PartialEq)]
 struct Facts {
     id: ObjId,
     boxes: Vec<[f64; 4]>,
     rotate: u16,
     user_unit: f64,
-    /// Действующие ресурсы: равный словарь (держатель после переноса может смениться).
+    /// The effective resources: an equal dictionary (the holder may change after a transfer).
     resources: Dict,
     contents: Option<Object>,
     annots: Option<Object>,
@@ -180,7 +180,7 @@ const KINDS: [BoxKind; 5] = [
 fn facts(doc: &Document) -> Result<Vec<Facts>, Error> {
     let mut out = Vec::with_capacity(doc.page_count());
     for number in 1..=doc.page_count() {
-        let page = doc.page(number).expect("номер")?;
+        let page = doc.page(number).expect("number")?;
         let mut boxes = Vec::new();
         for kind in KINDS {
             let r = page.effective(kind)?.value;
@@ -188,7 +188,7 @@ fn facts(doc: &Document) -> Result<Vec<Facts>, Error> {
         }
         let id = page
             .id()
-            .ok_or_else(|| Error::new(ifpdf_model::ErrorKind::Unsupported, "прямая страница"))?;
+            .ok_or_else(|| Error::new(ifpdf_model::ErrorKind::Unsupported, "direct page"))?;
         out.push(Facts {
             id,
             boxes,
@@ -202,7 +202,7 @@ fn facts(doc: &Document) -> Result<Vec<Facts>, Error> {
     Ok(out)
 }
 
-/// Дерево по публичным словарям: родитель страницы и узла, дети узла.
+/// The tree by the public dictionaries: the parent of a page and of a node, the children of a node.
 struct Shape {
     parent: BTreeMap<ObjId, ObjId>,
     kids: BTreeMap<ObjId, Vec<ObjId>>,
@@ -226,7 +226,7 @@ fn resolve(doc: &Document, object: &Object) -> Option<Object> {
     }
 }
 
-/// Узлы и родители; `None` — прямой словарь или повтор (правка отказывает).
+/// The nodes and parents; `None` — a direct dictionary or a repeat (the edit refuses).
 fn shape(doc: &Document) -> Option<Shape> {
     let root = doc.catalog().get(b"Pages")?.as_ref_id()?;
     let mut parent = BTreeMap::new();
@@ -315,7 +315,7 @@ fn open(bytes: &[u8]) -> Result<Document, Error> {
     Document::open(Bytes::from(bytes.to_vec()), &Limits::default())
 }
 
-/// Живые номера исходника.
+/// The in-use numbers of the source.
 fn source_ids(doc: &Document) -> Vec<ObjId> {
     let Some(file) = doc.store().file() else {
         return Vec::new();
@@ -331,8 +331,8 @@ fn source_ids(doc: &Document) -> Vec<ObjId> {
         .collect()
 }
 
-/// Те же значения; у потока — тот же словарь и те же байты данных (место в файле —
-/// другое).
+/// The same values; for a stream — the same dictionary and the same data bytes (the place in the
+/// file is different).
 fn same_body(a: &Body, b: &Body) -> bool {
     match (a, b) {
         (Body::Object(x), Body::Object(y)) => x == y,
@@ -341,9 +341,9 @@ fn same_body(a: &Body, b: &Body) -> bool {
     }
 }
 
-/// Нетронутые объекты выхода — те же значения, что у входа. Кроме того, что полная
-/// запись отбрасывает по S1-25: линеаризация (`Summary::dropped`), исходные `/ObjStm` и
-/// секции-потоки xref.
+/// The untouched objects of the output — the same values as in the input. Except what a full save
+/// drops by S1-25: linearization (`Summary::dropped`), the source `/ObjStm`s and the xref stream
+/// sections.
 fn untouched(
     input: &Document,
     output: &Document,
@@ -386,7 +386,7 @@ fn untouched(
 fn pages_view(list: &str, out: &Path) {
     let csv = out.join("pages.csv");
     let done = done(&csv);
-    let text = std::fs::read_to_string(list).expect("список");
+    let text = std::fs::read_to_string(list).expect("list");
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .open(&csv)
@@ -415,7 +415,7 @@ fn pages_view(list: &str, out: &Path) {
             total.0 += 1;
             total.1 += row.edit_ms;
             total.2 += row.save_ms;
-            // У `prod-*` — только коды: текст ошибки мог бы назвать содержимое.
+            // For `prod-*` — only codes: the text of an error could name the contents.
             let status = if name.starts_with("prod-") {
                 row.status
                     .splitn(3, ':')
@@ -443,7 +443,7 @@ fn pages_view(list: &str, out: &Path) {
         file.flush().expect("csv");
     }
     for (key, (count, edit, save)) in totals {
-        eprintln!("{key}: {count} файлов, правка {edit:.1} мс, запись {save:.1} мс");
+        eprintln!("{key}: {count} files, edit {edit:.1} ms, write {save:.1} ms");
     }
 }
 
@@ -644,7 +644,7 @@ fn rect_of(values: &[f64; 4]) -> Rect {
     }
 }
 
-/// Бокс, ужатый на 1 pt с каждой стороны, где сторона больше 2 pt.
+/// A box shrunk by 1 pt on each side where the side is longer than 2 pt.
 fn shrink(rect: &Rect) -> Rect {
     let mut out = *rect;
     if rect.right - rect.left > 2.0 {
@@ -658,7 +658,7 @@ fn shrink(rect: &Rect) -> Rect {
     out
 }
 
-/// Массив, который пишет правка (Р17).
+/// The array that an edit writes (R17).
 fn trim_object(rect: &Rect) -> Object {
     let number = |value: f64| {
         if value.fract() == 0.0 && value >= f64::from(i32::MIN) && value <= f64::from(i32::MAX) {
@@ -675,7 +675,7 @@ fn trim_object(rect: &Rect) -> Object {
     ])
 }
 
-/// Сверка выхода своей моделью; `None` — всё как ждали.
+/// A check of the output by the own model; `None` — all as expected.
 fn check(edit: &str, before: &[Facts], after: &[Facts]) -> Option<String> {
     let n = before.len();
     match edit {
@@ -746,21 +746,21 @@ fn check(edit: &str, before: &[Facts], after: &[Facts]) -> Option<String> {
     }
 }
 
-// ---------- общее видов «аннотации» и «span»: свой рендер и растр gs ----------
+// ---------- common to the kinds 'annotations' and 'span': own render and the gs raster ----------
 
 const DPI: u32 = 36;
 const GS: &str = "/opt/homebrew/bin/gs";
 
-/// Пластины страницы по именам; отказ рендера — код.
+/// The plates of a page by name; a render refusal — the code.
 type Planes = Result<Vec<(Vec<u8>, Vec<u8>)>, String>;
 
-/// Свой рендер страницы «черновиком»: неготовое пропускается одинаково у входа и
-/// выхода, отказ — только пределы и ошибки модели.
+/// Own render of a page as a 'draft': the not-ready is skipped the same way for the input and the
+/// output, a refusal — only limits and model errors.
 fn own_planes(doc: &Document, number: usize) -> Planes {
     own_render(doc, number).0
 }
 
-/// То же и рисовался ли «черновик» (пропущено неготовое).
+/// The same, and whether the 'draft' was drawn (the not-ready skipped).
 fn own_render(doc: &Document, number: usize) -> (Planes, bool) {
     let page = match doc.page(number) {
         Some(Ok(page)) => page,
@@ -768,7 +768,7 @@ fn own_render(doc: &Document, number: usize) -> (Planes, bool) {
         None => return (Err("номер".into()), false),
     };
     let mut options = ifpdf_render::Options::new(DPI);
-    // Сравнение с gs — в настройке gs (бриф S1-50, посадка 1, «Инфраструктура» (б)).
+    // The comparison with gs is in the gs set-up (brief S1-50, part 1, 'Infrastructure' (b)).
     options.bpc = true;
     options.draft = true;
     match ifpdf_render::render(doc, &page, &options) {
@@ -794,9 +794,9 @@ fn planes_of(plates: &ifpdf_render::Plates) -> Vec<(Vec<u8>, Vec<u8>)> {
         .collect()
 }
 
-/// Счёт сверок стороны: ok (строгая сверка), отказ тот же у входа и выхода, сверка с
-/// базой (строгая не прошла, [`compare_with_base`] — прошла), прочие расхождения
-/// (первые 3).
+/// The count of a side's comparisons: ok (strict comparison), the same refusal for the input and
+/// the output, comparison with the base (the strict one failed, [`compare_with_base`] passed),
+/// other divergences (the first 3).
 #[derive(Default)]
 struct Tally {
     ok: usize,
@@ -806,7 +806,7 @@ struct Tally {
 }
 
 impl Tally {
-    /// `result`: `Ok(None)` — строгая сверка, `Ok(Some(почему))` — по базе.
+    /// `result`: `Ok(None)` — strict comparison, `Ok(Some(why))` — by the base.
     fn add(
         &mut self,
         number: usize,
@@ -838,7 +838,7 @@ impl Tally {
     }
 }
 
-/// Растр gs `tiffsep -r36` страницы (кеш `gsref`): пластины по именам.
+/// The gs `tiffsep -r36` raster of a page (the `gsref` cache): plates by name.
 struct Gs {
     cache: gsref::Cache,
     tmp: PathBuf,
@@ -863,7 +863,7 @@ impl Gs {
             None => {
                 let path = self.tmp.join(format!("{}.pdf", gsref::hex(&sha256)));
                 if !path.exists() {
-                    std::fs::write(&path, bytes).expect("файл gs");
+                    std::fs::write(&path, bytes).expect("gs file");
                 }
                 path
             }
@@ -902,14 +902,14 @@ impl Gs {
     }
 }
 
-// ---------- вид «аннотации» (часть 3б, A6) ----------
+// ---------- kind 'annotations' (part 3b, A6) ----------
 
 const ANNOTS_HEADER: &str =
     "file,edit,status,pages,annotated,removed,edit_ms,changed,untouched,warnings,gs";
 const ANNOTS_FIELDS: usize = 11;
 
-/// RGB страниц gs `png16m -r36 -dShowAcroForm=false` (и `-dShowAnnots=false`): по файлу
-/// `p<N>.png` на страницу, один процесс на документ.
+/// RGB of the gs pages `png16m -r36 -dShowAcroForm=false` (and `-dShowAnnots=false`): a file
+/// `p<N>.png` per page, one process per document.
 fn gs_rgb(
     path: &Path,
     pages: usize,
@@ -960,7 +960,7 @@ fn gs_rgb(
 fn annots_view(list: &str, out: &Path) {
     let csv = out.join("annots.csv");
     let done = done_with(&csv, ANNOTS_HEADER, ANNOTS_FIELDS);
-    let text = std::fs::read_to_string(list).expect("список");
+    let text = std::fs::read_to_string(list).expect("list");
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .open(&csv)
@@ -991,7 +991,7 @@ fn annots_view(list: &str, out: &Path) {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// Поля строки после `edit`: status, pages, annotated, removed, edit_ms, changed,
+/// The fields of a line after `edit`: status, pages, annotated, removed, edit_ms, changed,
 /// untouched, warnings, gs.
 fn annots_file(path: &str, bytes: &[u8], tmp: &Path) -> Vec<String> {
     let row = |status: String| {
@@ -1045,8 +1045,8 @@ fn annots_file(path: &str, bytes: &[u8], tmp: &Path) -> Vec<String> {
         Ok(done) => done,
         Err(error) => return row(format!("error:{}:{}", error.code(), error.message)),
     };
-    // Ожидаемые правки — словари страниц, где что-то удалено (пустой `/Annots` не
-    // правится).
+    // The expected edits — the page dictionaries where something is removed (an empty `/Annots` is
+    // not edited).
     let pages: BTreeSet<ObjId> = touched
         .iter()
         .filter_map(|k| input.page(*k).and_then(Result::ok).and_then(|p| p.id()))
@@ -1081,11 +1081,12 @@ fn annots_file(path: &str, bytes: &[u8], tmp: &Path) -> Vec<String> {
         &numbers,
         &saved.summary.dropped.linearization,
     );
-    // gs: выход с аннотациями = вход без аннотаций (обработка /AcroForm выключена в обоих).
+    // gs: the output with annotations = the input without annotations (the /AcroForm handling is
+    // off in both).
     let gs = if Path::new(GS).exists() {
         let written = tmp.join("out.pdf");
         let _ = std::fs::create_dir_all(tmp);
-        std::fs::write(&written, &saved.bytes[..]).expect("выход");
+        std::fs::write(&written, &saved.bytes[..]).expect("output");
         let before = gs_rgb(Path::new(path), n, false, &tmp.join("in"));
         let after = gs_rgb(&written, n, true, &tmp.join("out"));
         match (before, after) {
@@ -1126,14 +1127,14 @@ fn annots_file(path: &str, bytes: &[u8], tmp: &Path) -> Vec<String> {
     ]
 }
 
-// ---------- вид «span» (часть 4, A6) ----------
+// ---------- kind 'span' (part 4, A6) ----------
 
 const SPAN_HEADER: &str = "file,edit,status,pages,run_pages,edit_ms,save_ms,size_in,size_out,\
                            streams,inserted,unsupported,changed,untouched,warnings,own,gs";
 const SPAN_FIELDS: usize = 17;
 
-/// Места операторов с операндами страницы (без повторов): `None` — интерпретатор
-/// страницу не прогнал.
+/// The places of the operators with operands of a page (no repeats): `None` — the interpreter did
+/// not run the page.
 fn operator_starts(doc: &Document, number: usize) -> Option<Vec<ifpdf_content::Pos>> {
     struct Starts(BTreeSet<ifpdf_content::Pos>);
     impl ifpdf_content::Sink for Starts {
@@ -1152,7 +1153,7 @@ fn operator_starts(doc: &Document, number: usize) -> Option<Vec<ifpdf_content::P
     Some(sink.0.into_iter().collect())
 }
 
-/// Распакованные данные потока.
+/// The decompressed data of a stream.
 fn stream_data(doc: &Document, id: ObjId) -> Option<Vec<u8>> {
     let parsed = doc.get(id).ok()??;
     let Body::Stream(stream) = &parsed.body else {
@@ -1170,7 +1171,7 @@ fn stream_data(doc: &Document, id: ObjId) -> Option<Vec<u8>> {
 fn span_view(list: &str, out: &Path) {
     let csv = out.join("span.csv");
     let done = done_with(&csv, SPAN_HEADER, SPAN_FIELDS);
-    let text = std::fs::read_to_string(list).expect("список");
+    let text = std::fs::read_to_string(list).expect("list");
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .open(&csv)
@@ -1210,8 +1211,8 @@ fn span_view(list: &str, out: &Path) {
     }
 }
 
-/// Строки файла: `object` (все страницы, `Scope::Object`) и, у файла с общей частью
-/// `/Contents`, `page` (`Scope::Page` на первой такой странице).
+/// The lines of a file: `object` (all pages, `Scope::Object`) and, for a file with a shared
+/// `/Contents` part, `page` (`Scope::Page` on the first such page).
 fn span_file(path: &str, bytes: &[u8], gs: Option<&Gs>) -> Vec<(&'static str, Vec<String>)> {
     let fail = |status: String| {
         let mut row = vec![status];
@@ -1233,7 +1234,7 @@ fn span_file(path: &str, bytes: &[u8], gs: Option<&Gs>) -> Vec<(&'static str, Ve
         (source, planes)
     });
     let mut rows = Vec::new();
-    // Общие части `/Contents`: первая страница, у которой часть стоит и у другой.
+    // The shared `/Contents` parts: the first page whose part is also on another page.
     let mut owners: BTreeMap<ObjId, BTreeSet<usize>> = BTreeMap::new();
     for k in 1..=n {
         if let Some(Ok(page)) = input.page(k)
@@ -1293,7 +1294,7 @@ fn span_edit(
     let mut inserted = 0usize;
     let mut unsupported = 0usize;
     let mut warnings = Vec::new();
-    // Ожидаемые данные: по потоку — места вставок.
+    // The expected data: per stream — the places of the insertions.
     let mut expected: BTreeMap<ObjId, BTreeSet<u64>> = BTreeMap::new();
     let mut failed = None;
     for (k, list) in starts.iter().enumerate() {
@@ -1314,7 +1315,8 @@ fn span_edit(
                 (Some(_), _) => continue,
             };
             let id = pos.stream.id();
-            // Поток формы, уже правленный другой страницей, — места те же: не повторять.
+            // A form stream already edited by another page — the places are the same: do not
+            // repeat.
             if only.is_none()
                 && expected
                     .get(&id)
@@ -1379,8 +1381,8 @@ fn span_edit(
             return row;
         }
     };
-    // Потоки выхода — вход с пробелами на ожидаемых местах (у копии `Scope::Page` —
-    // новый номер на месте части страницы).
+    // The output streams — the input with spaces at the expected places (the copy of `Scope::Page`
+    // has a new number in the place of the page's part).
     let mut streams_ok = true;
     let mut copies = 0usize;
     for (id, places) in &expected {
@@ -1450,7 +1452,7 @@ fn span_edit(
         &numbers,
         &saved.summary.dropped.linearization,
     );
-    // Рендер: та же картинка на всех страницах.
+    // Render: the same picture on all pages.
     let mut own = Tally::default();
     for k in 1..=n {
         let got = own_planes(&output, k);

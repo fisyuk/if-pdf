@@ -1,31 +1,28 @@
-//! Проход содержимого П3а-1а (бриф П3а-1а, «Как», пп. 2, 3; `design.md`, Т3, Т27, Т43,
-//! Т45–Т47).
+//! The P3a-1a content pass (brief P3a-1a, 'How', items 2, 3; `design.md`, T3, T27, T43, T45–T47).
 //!
-//! 1. Перепись каждой страницы дерева (`ifpdf_content::Interpreter::census_measured`,
-//!    печатные аннотации) с приёмником: набор используемого — найденные имена категорий
-//!    XObject, Pattern, Font, ExtGState (Т3) — и вошедшие аннотации.
-//! 2. Перечень потоков лексики с владельцами (Т46, Т47): `/Contents` страницы; формы и
-//!    ячейки узоров из набора; все `/CharProcs` используемого Type 3; форма `/G` мягкой
-//!    маски используемого `ExtGState`; вид печатной аннотации (`/AP /N`, у кнопки — все
-//!    состояния).
-//! 3. Лексика — по разу на поток перечня: распаковка `unpack`, записи
-//!    `ifpdf_content::edit::each_operator` (операторы, глубина `q`, имена ресурсов, фильтры
-//!    встроенных изображений) и лексер Т27 по тем же байтам.
+//! 1. A census of every page of the tree (`ifpdf_content::Interpreter::census_measured`, printed
+//!    annotations) with a sink: the set of used — the found names of the categories XObject,
+//!    Pattern, Font, ExtGState (T3) — and the annotations entered.
+//! 2. The list of lexing streams with owners (T46, T47): the page's `/Contents`; forms and pattern
+//!    cells from the set; all `/CharProcs` of a used Type 3; the `/G` form of the soft mask of a
+//!    used `ExtGState`; the appearance of a printed annotation (`/AP /N`, for a button — all
+//!    states).
+//! 3. Lexing — once per stream of the list: decompression `unpack`, the records
+//!    `ifpdf_content::edit::each_operator` (operators, `q` depth, resource names, filters of inline
+//!    images) and the T27 lexer over the same bytes.
 //!
-//! 4. Т53 (П3а-1б): имена операндов `gs`, `Do`, `Tf`, `scn`/`SCN` из записей каждого
-//!    потока перечня разрешаются в `/Resources` владельца (без ключа — страницы) и идут в
-//!    набор и перечень, как найденное переписью; новые потоки лексируются в том же
-//!    проходе, каждый — раз. Узор-заливка: его `/ExtGState` — в набор, `/G` мягкой маски
-//!    того — в перечень (Т46, Т50).
+//! 4. T53 (P3a-1b): the operand names of `gs`, `Do`, `Tf`, `scn`/`SCN` from the records of every
+//!    stream of the list are resolved in the owner's `/Resources` (without the key — the page's)
+//!    and go into the set and the list as found by the census; new streams are lexed in the same
+//!    pass, each once. A pattern fill: its `/ExtGState` — into the set, the `/G` of its soft mask —
+//!    into the list (T46, T50).
 //!
-//! 5. Факты цвета П3а-2 (`facts`): Device-цвет потоков по лексике и рисованию,
-//!    употребления объектов цвета с масками потоков, `/CS` групп, OPM, прозрачность
-//!    страниц.
+//! 5. The P3a-2 colour facts (`facts`): the Device colour of streams by lexing and drawing, uses of
+//!    colour objects with the stream masks, the `/CS` of groups, OPM, page transparency.
 //!
-//! 6. Font facts of П3б (`fonts`; S1-60-P3b, D1): shows of every font object, any
-//!    visibility.
+//! 6. Font facts of P3b (`fonts`; S1-60-P3b, D1): shows of every font object, any visibility.
 //!
-//! Итог — [`Pass`]: его берут правила П3а-1а, П3а-1б и П3а-2.
+//! The result is [`Pass`]: it is taken by the rules P3a-1a, P3a-1b and P3a-2.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -49,16 +46,15 @@ mod facts;
 pub(crate) use facts::{Colors, DEFAULTS, Defaults, Family, Spread, device_family};
 use facts::{Families, Painter, Pending, ResKey, same_as, target_of};
 
-/// Ключ ресурса набора используемого: косвенный объект; прямое значение — держатель и
-/// имя.
+/// The resource key of the used set: an indirect object; a direct value — the holder and the name.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum Key {
     Object(ObjId),
     Direct(ObjId, Vec<u8>),
 }
 
-/// Владелец потока для Т47: страница (номер с 1); поток формы, ячейки или вида; словарь
-/// шрифта Type 3 у `/CharProcs`.
+/// The stream owner for T47: a page (number from 1); a form, cell or appearance stream; the Type 3
+/// font dictionary of `/CharProcs`.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum Owner {
     Page(usize),
@@ -66,33 +62,33 @@ pub(crate) enum Owner {
     Font(Key),
 }
 
-/// Поток перечня: `/Contents` страницы (номер с 1) или поток объекта.
+/// A stream of the list: the page's `/Contents` (number from 1) or an object's stream.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum Target {
     Contents(usize),
     Object(ObjId),
 }
 
-/// Виды потока перечня — флаги (бриф П3а-1б, «Как», п. 2): по ним правила форм
-/// отбирают формы (Т50).
+/// The kinds of a stream of the list — flags (brief P3a-1b, 'How', item 2): by them the form rules
+/// select forms (T50).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Kinds(u8);
 
 impl Kinds {
-    /// `/Contents` страницы.
+    /// The page's `/Contents`.
     pub const CONTENTS: Kinds = Kinds(1);
-    /// Форма XObject.
+    /// A form XObject.
     pub const FORM: Kinds = Kinds(2);
-    /// Ячейка узора.
+    /// A pattern cell.
     pub const CELL: Kinds = Kinds(4);
-    /// Глиф `/CharProcs` Type 3.
+    /// A Type 3 `/CharProcs` glyph.
     pub const GLYPH: Kinds = Kinds(8);
-    /// `/G` мягкой маски.
+    /// The `/G` of a soft mask.
     pub const MASK: Kinds = Kinds(16);
-    /// Вид аннотации.
+    /// An annotation appearance.
     pub const APPEARANCE: Kinds = Kinds(32);
 
-    /// Есть ли среди флагов хоть один из `other`.
+    /// Whether the flags include at least one of `other`.
     pub fn any(self, other: Kinds) -> bool {
         self.0 & other.0 != 0
     }
@@ -110,8 +106,8 @@ impl std::ops::BitOr for Kinds {
     }
 }
 
-/// Поток перечня: страница, где он встретился первым, владельцы — есть ли у каждого свой
-/// ключ `/Resources`, — и виды.
+/// A stream of the list: the page where it was met first, the owners — whether each has its own
+/// `/Resources` key — and the kinds.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Listed {
     pub page: usize,
@@ -119,15 +115,15 @@ pub(crate) struct Listed {
     pub kinds: Kinds,
 }
 
-/// Ресурс набора используемого: значение и первая страница, где его нашли перепись или
-/// лексика (Т53).
+/// A resource of the used set: the value and the first page where the census or the lexing found it
+/// (T53).
 #[derive(Clone, Debug)]
 pub(crate) struct Used {
     pub value: Value,
     pub page: usize,
 }
 
-/// Первое место и число мест одного факта лексики.
+/// The first place and the number of places of one lexing fact.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Hit {
     pub first: Option<Span>,
@@ -143,82 +139,82 @@ impl Hit {
     }
 }
 
-/// Почему правила лексики потока не решились.
+/// Why the lexing rules of a stream were not decided.
 #[derive(Debug)]
 pub(crate) enum Halt {
-    /// Распаковка не удалась: все правила лексики потока.
+    /// Decompression failed: all the stream's lexing rules.
     Unpack(Stop),
-    /// Бюджет шагов кончился: все правила лексики потока (`Engine`).
+    /// The step budget is exhausted: all the stream's lexing rules (`Engine`).
     Budget,
-    /// Оборванная лексема или ошибка разбора операнда (`Unsupported`): записи до неё
-    /// проверены; правила, кроме Т27, — `File`.
+    /// A cut-off token or an operand parse error (`Unsupported`): the records before it are
+    /// checked; the rules other than T27 — `File`.
     Broken,
-    /// Прочие ошибки `each_operator`: `Limit` (и предел шагов поиска имени) — `Engine`,
-    /// иначе — `File`; все правила лексики потока.
+    /// Other `each_operator` errors: `Limit` (and the name search step limit) — `Engine`, otherwise
+    /// — `File`; all the stream's lexing rules.
     Failed(Stop),
 }
 
-/// Итог лексики потока.
+/// The lexing result of a stream.
 #[derive(Debug, Default)]
 pub(crate) struct Lexis {
-    /// Записей `each_operator`.
+    /// `each_operator` records.
     pub records: u64,
-    /// Оператор вне табл. A.1 ISO 32000-1 (`BX`/`EX` не освобождают).
+    /// An operator outside Table A.1 of ISO 32000-1 (`BX`/`EX` do not exempt).
     pub unknown: Hit,
-    /// `q` глубже 28 (Т43).
+    /// `q` deeper than 28 (T43).
     pub deep: Hit,
-    /// Операнд-имя ресурса (Т47).
+    /// A resource name operand (T47).
     pub refs: Hit,
-    /// Фильтр встроенного изображения не из допустимых части (Т45).
+    /// An inline image filter not among those allowed for the part (T45).
     pub filters: Hit,
-    /// Намерение — операнд `ri` или `/Intent` встроенного — вне четырёх имён.
+    /// The intent — an `ri` operand or the `/Intent` of an inline image — outside the four names.
     pub intent: Hit,
-    /// `/I` (`/Interpolate`) встроенного не `false` (Т45).
+    /// The `/I` (`/Interpolate`) of an inline image is not `false` (T45).
     pub interpolate: Hit,
-    /// `/BPC` встроенного не маски вне перечня части.
+    /// The `/BPC` of a non-mask inline image outside the part's list.
     pub bits: Hit,
-    /// `/BPC` встроенной маски (`/IM true`) не 1.
+    /// The `/BPC` of an inline mask (`/IM true`) is not 1.
     pub mask_bits: Hit,
-    /// Ч.1: `/F` встроенного называет JPXDecode (Т52).
+    /// Part 1: the `/F` of an inline image names JPXDecode (T52).
     pub jpx: Hit,
-    /// П3а-2, Т60 (а): Device-операторы и `cs`/`CS`/`BI` с Device-именем — по семействам
+    /// P3a-2, T60 (a): Device operators and `cs`/`CS`/`BI` with a Device name — by the families
     /// Gray, RGB, CMYK.
     pub device: Families<Hit>,
-    /// Т53: имена ресурсов потока (категория, имя) — до разрешения; после него пусто.
+    /// T53: the resource names of a stream (category, name) — before resolution; empty after it.
     pub names: BTreeSet<(Category, Vec<u8>)>,
-    /// Т53: разрешение имени отказало — правила словарей П3а-1б не решены.
+    /// T53: the name resolution refused — the P3a-1b dictionary rules are not decided.
     pub unresolved: Option<Stop>,
-    /// Т27: итог лексера по склеенным байтам; начала частей `/Contents` в них.
+    /// T27: the lexer result over the joined bytes; the starts of the `/Contents` parts in them.
     pub scan: lex::Scan,
     pub bases: Vec<usize>,
     pub halt: Option<Halt>,
 }
 
-/// Итог прохода.
+/// The pass result.
 #[derive(Debug, Default)]
 pub(crate) struct Pass {
-    /// Набор используемого (Т3, Т53): значение и первая страница.
+    /// The used set (T3, T53): the value and the first page.
     pub used: BTreeMap<(Category, Key), Used>,
-    /// Перечень потоков лексики (Т46).
+    /// The list of lexing streams (T46).
     pub streams: BTreeMap<Target, Listed>,
-    /// Лексика потоков перечня.
+    /// The lexing of the streams of the list.
     pub lexis: BTreeMap<Target, Lexis>,
-    /// Отказ переписи страницы: номер, причина, вид.
+    /// A page census refusal: the number, the reason, the kind.
     pub cut: Vec<(usize, String, Cause)>,
-    /// Потоков, прошедших лексику.
+    /// Streams that went through lexing.
     pub lexed: usize,
-    /// Аннотации-объекты, чей вид уже в перечне: массив `/Annots` из N ссылок на одну
-    /// аннотацию разбирается раз.
+    /// Annotation objects whose appearance is already in the list: an `/Annots` array of N
+    /// references to one annotation is parsed once.
     annotations: BTreeSet<ObjId>,
-    /// Факты цвета П3а-2.
+    /// The P3a-2 colour facts.
     pub colors: Colors,
-    /// Font facts of П3б.
+    /// Font facts of P3b.
     pub fonts: FontFacts,
     /// Marked content of a level A part (S1-86, D6, D7).
     pub marked: Marked,
 }
 
-/// Правила П3а-1а части `number` (без Т27).
+/// The P3a-1a rules of part `number` (without T27).
 pub(crate) fn own_rules(number: u8) -> &'static [&'static str] {
     if number == 1 {
         &["6.2.10-1", "6.1.12-8", "6.1.10-2"]
@@ -227,8 +223,8 @@ pub(crate) fn own_rules(number: u8) -> &'static [&'static str] {
     }
 }
 
-/// Правила Т27 части `number`: шестнадцатеричные строки и пределы лексем строки 10, кроме
-/// числа объектов.
+/// The T27 rules of part `number`: hexadecimal strings and the token limits of line 10, except the
+/// number of objects.
 pub(crate) fn t27_rules(number: u8) -> &'static [&'static str] {
     if number == 1 {
         &[
@@ -242,8 +238,8 @@ pub(crate) fn t27_rules(number: u8) -> &'static [&'static str] {
     }
 }
 
-/// Правила П3а-1б части `number`: словари графики, намерения, ключи встроенного
-/// изображения (бриф П3а-1б, «Что»).
+/// The P3a-1b rules of part `number`: graphics dictionaries, intents, inline image keys (brief
+/// P3a-1b, 'What').
 pub(crate) fn graphics_rules(number: u8) -> &'static [&'static str] {
     if number == 1 {
         &[
@@ -260,7 +256,7 @@ pub(crate) fn graphics_rules(number: u8) -> &'static [&'static str] {
     }
 }
 
-/// Правила П3а-2 части `number`: цвет (бриф П3а-2, «Что»).
+/// The P3a-2 rules of part `number`: colour (brief P3a-2, 'What').
 pub(crate) fn color_rules(number: u8) -> &'static [&'static str] {
     if number == 1 {
         &[
@@ -291,9 +287,8 @@ pub(crate) fn color_rules(number: u8) -> &'static [&'static str] {
     }
 }
 
-/// Ворота прохода: в проверке есть правило П3а-1а, П3а-1б или П3а-2 части `number`
-/// (`wants` — по хвосту id; бриф П3а-1б, «Как», п. 2; бриф П3а-2, «Как», п. 2). Т27 проход
-/// не запускает.
+/// The pass gate: the check has a P3a-1a, P3a-1b or P3a-2 rule of part `number` (`wants` — by the
+/// id tail; brief P3a-1b, 'How', item 2; brief P3a-2, 'How', item 2). T27 does not start the pass.
 pub(crate) fn gated(number: u8, wants: impl Fn(&str) -> bool) -> bool {
     own_rules(number)
         .iter()
@@ -303,8 +298,8 @@ pub(crate) fn gated(number: u8, wants: impl Fn(&str) -> bool) -> bool {
         .any(|tail| wants(tail))
 }
 
-/// Проход по документу `cx` и правила П3а-1а по его итогу. Ни одно правило П3а-1а и
-/// П3а-1б в этой проверке не идёт — прохода нет.
+/// The pass over document `cx` and the P3a-1a rules by its result. No P3a-1a or P3a-1b rule runs in
+/// this check — there is no pass.
 pub(crate) fn run(cx: &mut Ctx<'_>, limits: &Limits) {
     let wants = |cx: &Ctx<'_>, tail: &str| cx.id(tail).is_some_and(|id| cx.out.wants(id));
     if !gated(cx.number, |tail| wants(cx, tail))
@@ -326,8 +321,8 @@ pub(crate) fn run(cx: &mut Ctx<'_>, limits: &Limits) {
     super::unicode::run(cx, &pass);
 }
 
-/// «Не проверено» прохода: одна запись на пару «правило, причина» — первая причина и
-/// число отказов (ревью диффа П3а-1а, п. 7): отчёт не растёт с числом потоков.
+/// The pass's 'unchecked': one entry per pair 'rule, reason' — the first reason and the number of
+/// refusals (diff review of P3a-1a, item 7): the report does not grow with the number of streams.
 #[derive(Default)]
 pub(crate) struct Skipped(BTreeMap<(&'static str, Cause), (String, usize)>);
 
@@ -356,9 +351,9 @@ impl Skipped {
     }
 }
 
-/// Предел открытых массивов и словарей лексера Т27 в потоке содержимого: предел
-/// вложенности операндов вызова, не больше умолчания, плюс один — не короче
-/// `each_operator` (ревью диффа П3а-1а, п. 1).
+/// The limit of open arrays and dictionaries of the T27 lexer in a content stream: the call's
+/// operand nesting limit, not more than the default, plus one — not shorter than `each_operator`
+/// (diff review of P3a-1a, item 1).
 fn content_depth(limits: &Limits) -> usize {
     limits
         .content
@@ -368,7 +363,7 @@ fn content_depth(limits: &Limits) -> usize {
         .saturating_add(1)
 }
 
-/// Находки и «не проверено» по итогу прохода (бриф П3а-1а, «Как», пп. 2–5).
+/// Findings and 'unchecked' by the result of the pass (brief P3a-1a, 'How', items 2–5).
 fn judge(cx: &mut Ctx<'_>, pass: &Pass, limits: &Limits) {
     let number = cx.number;
     let lexical: Vec<&str> = own_rules(number)
@@ -389,7 +384,7 @@ fn judge(cx: &mut Ctx<'_>, pass: &Pass, limits: &Limits) {
     } else {
         ("6.2.2-1", "6.1.13-8", "6.1.10-1")
     };
-    // Т47: владелец без своего `/Resources` — первый поток со ссылками.
+    // T47: an owner without its own `/Resources` — the first stream with references.
     let mut owners: BTreeMap<&Owner, (Target, Span, usize)> = BTreeMap::new();
     for (target, lexis) in &pass.lexis {
         let Some(listed) = pass.streams.get(target) else {
@@ -494,8 +489,8 @@ fn judge(cx: &mut Ctx<'_>, pass: &Pass, limits: &Limits) {
     }
 }
 
-/// Место находки: страница; поток (`ObjId`, у `/Contents` — страница); `span` — смещения
-/// в склеенных байтах потока (части `/Contents` — через LF).
+/// The place of a finding: the page; the stream (`ObjId`, for `/Contents` — the page); `span` —
+/// offsets in the joined bytes of the stream (the `/Contents` parts joined by LF).
 pub(crate) fn place(
     doc: &Document,
     target: Target,
@@ -525,8 +520,8 @@ pub(crate) fn describe(target: Target) -> String {
     }
 }
 
-/// Т27 по итогу лексера потока: одна находка на правило и поток, первое место и число
-/// мест (`file::values` — те же пороги для тел объектов).
+/// T27 by the result of the stream lexer: one finding per rule and stream, the first place and the
+/// number of places (`file::values` — the same thresholds for object bodies).
 fn t27(cx: &mut Ctx<'_>, target: Target, page: usize, lexis: &Lexis) {
     let one = cx.number == 1;
     let scan = &lexis.scan;
@@ -635,7 +630,8 @@ fn t27(cx: &mut Ctx<'_>, target: Target, page: usize, lexis: &Lexis) {
     }
 }
 
-/// Учёт работы вызова: остаток шагов и бюджет распаковки (`Ctx::budget`, `Ctx::work`).
+/// The work accounting of a call: the remaining steps and the decompression budget (`Ctx::budget`,
+/// `Ctx::work`).
 pub(crate) struct Meter<'m> {
     pub budget: &'m mut u64,
     pub work: &'m mut Work,
@@ -655,45 +651,45 @@ impl Meter<'_> {
         }
     }
 
-    /// Списать `bytes` распакованного с бюджета.
+    /// Write off `bytes` of decompressed data from the budget.
     fn charge(&mut self, bytes: usize) {
         *self.work = Work::new(self.work.left().saturating_sub(bytes));
     }
 }
 
-/// Перепись страниц, перечень потоков и их лексика (части `number`).
+/// The census of pages, the list of streams and their lexing (of part `number`).
 #[cfg(test)]
 pub(crate) fn pass(doc: &Document, number: u8, limits: &Limits, meter: &mut Meter<'_>) -> Pass {
     timed(doc, number, Conformance::B, limits, meter, None)
 }
 
-/// Время одной страницы (бриф П3а-1а, проверка 5): проход — перепись с приёмником,
-/// пополнение перечня, распаковка, записи с фактами, лексер Т27; база — перепись без
-/// приёмника и записи `each_operator` без фактов по тем же потокам.
+/// The time of one page (brief P3a-1a, check 5): the pass — the census with a sink, list
+/// replenishment, decompression, records with facts, the T27 lexer; the base — the census without a
+/// sink and the `each_operator` records without facts over the same streams.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PageTime {
-    /// Номер страницы с 1.
+    /// Page number from 1.
     pub page: usize,
-    /// Потоков, впервые вошедших в перечень на странице.
+    /// Streams that entered the list for the first time on the page.
     pub streams: usize,
     pub census: Duration,
     pub list: Duration,
     pub unpack: Duration,
     pub lex: Duration,
     pub t27: Duration,
-    /// Разрешение имён Т53.
+    /// T53 name resolution.
     pub names: Duration,
     pub base_census: Duration,
     pub base_ops: Duration,
 }
 
 impl PageTime {
-    /// Проход страницы.
+    /// The page pass.
     pub fn ours(&self) -> Duration {
         self.census + self.list + self.unpack + self.lex + self.t27 + self.names
     }
 
-    /// База страницы.
+    /// The page base.
     pub fn base(&self) -> Duration {
         self.base_census + self.base_ops
     }
@@ -714,23 +710,23 @@ impl PageTime {
     }
 }
 
-/// Время прохода документа (бриф П3а-1б, проверка 5): страницы прохода и базы, правила
-/// П3а-1б по итогу прохода.
+/// Document pass time (brief P3a-1b, check 5): the pages of the pass and of the base, the P3a-1b
+/// rules by the result of the pass.
 #[derive(Clone, Debug, Default)]
 pub struct ContentTimes {
     pub pages: Vec<PageTime>,
-    /// Правила П3а-1б (`graphics`) по итогу прохода, на файл.
+    /// The P3a-1b rules (`graphics`) by the result of the pass, per file.
     pub graphics: Duration,
-    /// Правила П3а-2 (`color`) по итогу прохода, на файл (бриф П3а-2, проверка 5).
+    /// The P3a-2 rules (`color`) by the result of the pass, per file (brief P3a-2, check 5).
     pub color: Duration,
-    /// Font judges of П3б (`fonts`) after the pass, per file (S1-60-P3b, K5).
+    /// Font judges of P3b (`fonts`) after the pass, per file (S1-60-P3b, K5).
     pub fonts: Duration,
 }
 
-/// Pass time over the pages of a document of part `part` (its number and level: S1-86, K5),
-/// of the base and of the rules of П3а-1б and П3а-2: the best of three for each share (briefs
-/// П3а-1а, П3а-1б and П3а-2, check 5). Limits are the defaults, as in `check`; rule findings
-/// are dropped ([`Silent`]).
+/// Pass time over the pages of a document of part `part` (its number and level: S1-86, K5), of the
+/// base and of the rules of P3a-1b and P3a-2: the best of three for each share (briefs P3a-1a,
+/// P3a-1b and P3a-2, check 5). Limits are the defaults, as in `check`; rule findings are dropped
+/// ([`Silent`]).
 pub fn times(doc: &Document, part: &ifpdf_conform::Part) -> ContentTimes {
     let number = crate::parts::number(part).unwrap_or(2);
     let level = crate::parts::conformance(part);
@@ -784,7 +780,8 @@ pub fn times(doc: &Document, part: &ifpdf_conform::Part) -> ContentTimes {
     best
 }
 
-/// База сравнения: перепись без приёмника и записи без фактов по потокам страницы.
+/// The comparison base: the census without a sink and the records without facts over the streams of
+/// the page.
 fn base(doc: &Document, limits: &Limits, pages: &mut [(PageTime, Vec<Target>)]) {
     let options = Options {
         limits: limits.content,
@@ -814,7 +811,7 @@ fn base(doc: &Document, limits: &Limits, pages: &mut [(PageTime, Vec<Target>)]) 
     }
 }
 
-/// Проход; `times` — время страниц и их новые потоки (проверка 5).
+/// The pass; `times` — the time of the pages and their new streams (check 5).
 fn timed(
     doc: &Document,
     number: u8,
@@ -963,8 +960,8 @@ fn timed(
             list.annotation(&annotation);
         }
         time.list = start.elapsed();
-        // Т53: имена потока пополняют набор и перечень; новые потоки — в очередь этой же
-        // страницы, каждый поток — раз.
+        // T53: the names of a stream add to the set and the list; new streams go to the queue of
+        // the same page, each stream once.
         let mut queue: VecDeque<Target> = list.fresh.drain(..).collect();
         let mut lexed = Vec::new();
         while let Some(target) = queue.pop_front() {
@@ -988,18 +985,18 @@ fn timed(
     pass
 }
 
-/// Приёмник переписи: найденные имена категорий Т3 и вошедшие аннотации страницы.
+/// The census sink: the found names of the T3 categories and the annotations of the page entered.
 struct Collect<'s> {
     used: &'s mut BTreeMap<(Category, Key), Used>,
     page: usize,
-    /// Новые в наборе на этой странице: категория, ключ, значение.
+    /// New in the set on this page: category, key, value.
     fresh: Vec<(Category, Key, Value)>,
-    /// Аннотации-объекты, уже вошедшие на этой или прежних страницах.
+    /// Annotation objects already entered on this or earlier pages.
     seen: &'s mut BTreeSet<ObjId>,
     annotations: Vec<Value>,
-    /// Факты цвета П3а-2.
+    /// The P3a-2 colour facts.
     painter: Painter<'s>,
-    /// Font facts of П3б.
+    /// Font facts of P3b.
     fonts: &'s mut FontFacts,
     /// Marked-content stack of a level A part.
     marks: Option<Stack<'s>>,
@@ -1035,8 +1032,8 @@ impl Sink for Collect<'_> {
         ) {
             return;
         }
-        // Поиск `/Default*` при подмене — не употребление по имени (Т61): подменившая
-        // запись употреблена, только если подменила Device-цвет (`facts`).
+        // A `/Default*` lookup at substitution is not a use by name (T61): the entry that
+        // substituted is used only if it substituted a Device colour (`facts`).
         if lookup.category == Category::ColorSpace && DEFAULTS.contains(&lookup.name) {
             return;
         }
@@ -1129,17 +1126,17 @@ impl Sink for Collect<'_> {
     }
 }
 
-/// Пополнение перечня потоков одной страницы.
+/// Adding to the list of streams of one page.
 struct List<'l> {
     doc: &'l Document,
     number: u8,
     page: usize,
     streams: &'l mut BTreeMap<Target, Listed>,
-    /// Набор используемого: Т53 и узор-заливка пополняют его.
+    /// The set of used: T53 and a shading pattern add to it.
     used: &'l mut BTreeMap<(Category, Key), Used>,
-    /// Факты цвета П3а-2: употребления объектов по именам потока.
+    /// P3a-2 colour facts: the uses of objects by the names of the stream.
     colors: &'l mut Colors,
-    /// Потоки, впервые попавшие в перечень на этой странице, по порядку.
+    /// Streams that first got into the list on this page, in order.
     fresh: Vec<Target>,
 }
 
@@ -1158,8 +1155,9 @@ impl<'l> List<'l> {
         listed.kinds.insert(kind);
     }
 
-    /// Ресурс `value` категории `category` под именем `name` найден (перепись — через
-    /// `Collect`, здесь — Т53 и узор-заливка): впервые — в набор и в перечень.
+    /// The resource `value` of category `category` under the name `name` is found (the census —
+    /// through `Collect`, here — T53 and a shading pattern): the first time — into the set and the
+    /// list.
     fn found(&mut self, category: Category, name: &[u8], value: Value) {
         let key = match value.id() {
             Some(id) => Key::Object(id),
@@ -1178,9 +1176,9 @@ impl<'l> List<'l> {
         self.resource(category, key, &value);
     }
 
-    /// Т53: имена потока `target` — в `/Resources` каждого владельца со своим ключом, без
-    /// ключа — страницы (ISO 32000-2, 7.8.3); шаг бюджета на имя. Бюджет кончился —
-    /// `Halt::Budget`; отказ чтения ресурсов — `Lexis::unresolved`.
+    /// T53: the names of stream `target` — in the `/Resources` of each owner with its own key,
+    /// without a key — of the page (ISO 32000-2, 7.8.3); a budget step per name. The budget ran out
+    /// — `Halt::Budget`; a refusal to read resources — `Lexis::unresolved`.
     fn names(&mut self, page: &Page<'_>, target: Target, lexis: &mut Lexis, meter: &mut Meter<'_>) {
         let names = std::mem::take(&mut lexis.names);
         if names.is_empty() {
@@ -1221,7 +1219,7 @@ impl<'l> List<'l> {
                 },
                 None => None,
             };
-            // Одни и те же ресурсы у двух владельцев — раз.
+            // The same resources of two owners — once.
             if !done.insert(own_resources.as_ref().and_then(Resources::holder)) {
                 continue;
             }
@@ -1276,9 +1274,9 @@ impl<'l> List<'l> {
         }
     }
 
-    /// Словари ресурсов потока `target` (Т61, как имена Т53): свой `/Resources` каждого
-    /// владельца, без ключа — страницы; одинаковые — раз. Отказ чтения — в
-    /// `Lexis::unresolved`, если передана лексика.
+    /// The resource dictionaries of stream `target` (T61, like the T53 names): the own `/Resources`
+    /// of each owner, without a key — of the page; identical ones — once. A refusal to read — into
+    /// `Lexis::unresolved`, if the lexis is passed.
     fn resources_of(
         &self,
         page: &Page<'l>,
@@ -1325,8 +1323,8 @@ impl<'l> List<'l> {
         out
     }
 
-    /// Т60 (а): Device-операторы лексики потока `target` — Device-цвет потока или
-    /// употреблённая запись `/Default*` его ресурсов (Т61).
+    /// T60 (a): the Device operators of the lexis of stream `target` — a Device colour of the
+    /// stream or a used `/Default*` entry of its resources (T61).
     fn devices(&mut self, page: &Page<'l>, target: Target, lexis: &mut Lexis) {
         let device = lexis.device;
         if Family::ALL
@@ -1354,9 +1352,9 @@ impl<'l> List<'l> {
         }
     }
 
-    /// Восстановление цвета, выбранного в другом потоке (бриф П3а-2, «Как», п. 2): в
-    /// лексике потока выбора есть Device-оператор семейства, и узел равен записи
-    /// `/Default*` потока рисования или потока выбора.
+    /// Restoring a colour selected in another stream (brief P3a-2, 'How', item 2): the lexis of the
+    /// selecting stream has a Device operator of the family, and the node equals the `/Default*`
+    /// entry of the painting stream or of the selecting stream.
     fn restore(&mut self, page: &Page<'l>, pending: Vec<Pending>, lexes: &BTreeMap<Target, Lexis>) {
         for item in pending {
             if !lexes
@@ -1396,9 +1394,9 @@ impl<'l> List<'l> {
         }
     }
 
-    /// Device colour set in the painting stream (`Painter::unselected`): a place of Т60 (б)
-    /// unless the lexis of the stream has a Device operator of the family, which then
-    /// counted the selection (Т60 (а), Т85).
+    /// Device colour set in the painting stream (`Painter::unselected`): a place of T60 (b) unless
+    /// the lexis of the stream has a Device operator of the family, which then counted the
+    /// selection (T60 (a), T85).
     fn unselected(
         &mut self,
         unselected: BTreeMap<(Target, ResKey, Family), Hit>,
@@ -1416,7 +1414,7 @@ impl<'l> List<'l> {
         }
     }
 
-    /// Поток-объект `object` (ссылка на поток) вида `kind`, владелец — он сам.
+    /// A stream object `object` (a reference to a stream) of kind `kind`, its owner is itself.
     fn stream_ref(&mut self, object: Option<&Object>, kind: Kinds) {
         let Some(Object::Ref(id)) = object else {
             return;
@@ -1430,8 +1428,8 @@ impl<'l> List<'l> {
         }
     }
 
-    /// Узор-заливка (`/PatternType 2`, ISO 32000-1, табл. 76): его `/ExtGState` — в набор,
-    /// `/G` мягкой маски того — в перечень (Т46, Т50).
+    /// A shading pattern (`/PatternType 2`, ISO 32000-1, Table 76): its `/ExtGState` — into the
+    /// set, the `/G` of the soft mask of that — into the list (T46, T50).
     fn shading_pattern(&mut self, value: &Value) {
         let Some(dict) = value.dict() else {
             return;
@@ -1453,8 +1451,8 @@ impl<'l> List<'l> {
         self.found(Category::ExtGState, b"ExtGState", state);
     }
 
-    /// Ресурс из набора используемого: форма, ячейка узора, `/CharProcs` Type 3, `/G`
-    /// мягкой маски `ExtGState`.
+    /// A resource from the set of used: a form, a pattern cell, Type 3 `/CharProcs`, the `/G` of an
+    /// `ExtGState` soft mask.
     fn resource(&mut self, category: Category, key: Key, value: &Value) {
         match category {
             Category::Pattern if value.stream().is_none() => self.shading_pattern(value),
@@ -1518,7 +1516,7 @@ impl<'l> List<'l> {
         }
     }
 
-    /// Вид аннотации: `/AP /N` — поток или словарь состояний (все).
+    /// An annotation appearance: `/AP /N` — a stream or a dictionary of states (all of them).
     fn annotation(&mut self, annotation: &Value) {
         let Some(dict) = annotation.dict() else {
             return;
@@ -1537,7 +1535,7 @@ impl<'l> List<'l> {
         }
     }
 
-    /// Значение со снятой ссылкой (не поток).
+    /// A dereferenced value (not a stream).
     fn resolve(&self, object: Option<&Object>) -> Option<Object> {
         match object? {
             Object::Ref(id) => match &self.doc.get(*id).ok()??.body {
@@ -1564,13 +1562,13 @@ impl<'l> List<'l> {
     }
 }
 
-/// Свой ключ `/Resources` (`null` — как нет, ISO 32000-1 §7.3.9).
+/// The own `/Resources` key (`null` — as absent, ISO 32000-1 §7.3.9).
 fn has_resources(dict: &Dict) -> bool {
     dict.get(b"Resources")
         .is_some_and(|object| !matches!(object, Object::Null))
 }
 
-/// Операторы содержимого: ISO 32000-1, прил. A, табл. A.1 (73).
+/// Content operators: ISO 32000-1, Annex A, Table A.1 (73).
 const OPERATORS: [&[u8]; 73] = [
     b"b", b"B", b"b*", b"B*", b"BDC", b"BI", b"BMC", b"BT", b"BX", b"c", b"cm", b"CS", b"cs", b"d",
     b"d0", b"d1", b"Do", b"DP", b"EI", b"EMC", b"ET", b"EX", b"f", b"F", b"f*", b"G", b"g", b"gs",
@@ -1580,14 +1578,14 @@ const OPERATORS: [&[u8]; 73] = [
     b"y", b"'", b"\"",
 ];
 
-/// Вложенность `q` (ISO 32000-1, прил. C, табл. C.1; Т43).
+/// `q` nesting (ISO 32000-1, Annex C, Table C.1; T43).
 const SAVES: u64 = 28;
 
-/// Имена пространств, которые не ресурсы (Т47): Device-имена и `Pattern` у `cs`/`CS`.
+/// Space names that are not resources (T47): Device names and `Pattern` for `cs`/`CS`.
 const DEVICE: [&[u8]; 4] = [b"DeviceGray", b"DeviceRGB", b"DeviceCMYK", b"Pattern"];
 
-/// Имена `/CS` встроенного изображения, которые не ресурсы: Device-имена и сокращения
-/// табл. 94 ISO 32000-1 (Т45, Т47).
+/// Names of the `/CS` of an inline image that are not resources: Device names and the abbreviations
+/// of Table 94 of ISO 32000-1 (T45, T47).
 const INLINE_SPACES: [&[u8]; 8] = [
     b"DeviceGray",
     b"DeviceRGB",
@@ -1599,8 +1597,8 @@ const INLINE_SPACES: [&[u8]; 8] = [
     b"I",
 ];
 
-/// Фильтры табл. 6 ISO 32000-1 и сокращения табл. 94, допустимые во встроенном
-/// изображении ч.2/3 (ISO 19005-2, 6.1.10; Т45): всё, кроме LZW и Crypt.
+/// The filters of Table 6 of ISO 32000-1 and the abbreviations of Table 94 allowed in an inline
+/// image of parts 2/3 (ISO 19005-2, 6.1.10; T45): all except LZW and Crypt.
 const INLINE_FILTERS: [&[u8]; 14] = [
     b"ASCIIHexDecode",
     b"AHx",
@@ -1618,7 +1616,7 @@ const INLINE_FILTERS: [&[u8]; 14] = [
     b"JPXDecode",
 ];
 
-/// Распаковка и лексика одного потока перечня.
+/// The decompression and the lexis of one stream of the list.
 fn lex_stream(
     doc: &Document,
     number: u8,
@@ -1698,8 +1696,8 @@ fn lex_stream(
     }
     time.unpack += start.elapsed();
     let start = Instant::now();
-    // Распаковка `each_operator` — тот же объём ещё раз; её бюджет свой, поэтому остаток
-    // вызова проверяется до неё (ревью диффа П3а-1а, п. 4).
+    // The decompression of `each_operator` is the same volume once more; its budget is its own, so
+    // the rest of the call is checked before it (diff review of P3a-1a, item 4).
     if meter.work.left() < decoded {
         lexis.halt = Some(Halt::Unpack(Stop {
             reason: format!(
@@ -1759,14 +1757,14 @@ fn lex_stream(
     lexis
 }
 
-/// Состояние обхода записей одного потока.
+/// The state of the traversal of the records of one stream.
 struct Walk {
     number: u8,
-    /// Глубина `q` (Т43): лишний `Q` ниже 0 не опускает.
+    /// The `q` depth (T43): an extra `Q` does not take it below 0.
     depth: u64,
-    /// Хвосты `ID…EI` в склеенных байтах — для лексера Т27.
+    /// The `ID…EI` tails in the joined bytes — for the T27 lexer.
     skips: Vec<Range<usize>>,
-    /// Конец последней записи в склеенных байтах.
+    /// The end of the last record in the joined bytes.
     last_end: usize,
     out_of_budget: bool,
 }
@@ -1822,7 +1820,7 @@ impl Walk {
     }
 }
 
-/// Смещение места в склеенных байтах потока.
+/// The offset of a place in the joined bytes of the stream.
 fn flat(bases: &[usize], pos: Pos) -> usize {
     let offset = usize::try_from(pos.offset).unwrap_or(usize::MAX);
     match pos.stream {
@@ -1836,7 +1834,7 @@ fn flat(bases: &[usize], pos: Pos) -> usize {
     }
 }
 
-/// Операнд-имя ресурса у оператора (Т47).
+/// The resource-name operand of an operator (T47).
 fn references(name: &[u8], operands: &[Object]) -> bool {
     let named = |index: usize| operands.get(index).and_then(Object::as_name);
     match name {
@@ -1848,9 +1846,9 @@ fn references(name: &[u8], operands: &[Object]) -> bool {
     }
 }
 
-/// Т53: категория и имя ресурса у оператора — `gs`, `Do`, `Tf` (первый операнд),
-/// `scn`/`SCN` (последний операнд-имя — узор); П3а-2 — `cs`/`CS` с именем ресурса
-/// `/ColorSpace`, `sh` (Т60 (а)).
+/// T53: the category and the resource name of an operator — `gs`, `Do`, `Tf` (the first operand),
+/// `scn`/`SCN` (the last name operand — a pattern); P3a-2 — `cs`/`CS` with a resource name of
+/// `/ColorSpace`, `sh` (T60 (a)).
 fn resource_name<'o>(name: &[u8], operands: &'o [Object]) -> Option<(Category, &'o [u8])> {
     let (category, operand) = match name {
         b"gs" => (Category::ExtGState, operands.first()),
@@ -1867,8 +1865,8 @@ fn resource_name<'o>(name: &[u8], operands: &'o [Object]) -> Option<(Category, &
     Some((category, operand?.as_name()?))
 }
 
-/// Т60 (а): семейство Device-оператора — `G`/`g`, `RG`/`rg`, `K`/`k`, `CS`/`cs` с
-/// Device-именем.
+/// T60 (a): the family of a Device operator — `G`/`g`, `RG`/`rg`, `K`/`k`, `CS`/`cs` with a Device
+/// name.
 fn device_operator(name: &[u8], operands: &[Object]) -> Option<Family> {
     match name {
         b"G" | b"g" => Some(Family::Gray),
@@ -1879,8 +1877,8 @@ fn device_operator(name: &[u8], operands: &[Object]) -> Option<Family> {
     }
 }
 
-/// Т60 (а): `/CS` встроенного изображения — Device-имя или сокращение (и база
-/// встроенного Indexed) — Device-цвет потока; имя ресурса — в имена Т53.
+/// T60 (a): the `/CS` of an inline image — a Device name or an abbreviation (and the base of an
+/// inline Indexed) — a Device colour of the stream; a resource name — into the T53 names.
 fn inline_color(dict: &Dict, lexis: &mut Lexis, span: Span) {
     for space in inline_values(dict, b"CS", b"ColorSpace") {
         let name = match space {
@@ -1907,7 +1905,7 @@ fn inline_color(dict: &Dict, lexis: &mut Lexis, span: Span) {
     }
 }
 
-/// Намерения табл. 70 ISO 32000-1 (ISO 19005-2, 6.2.6; ч.1 — 6.2.9).
+/// The intents of Table 70 of ISO 32000-1 (ISO 19005-2, 6.2.6; part 1 — 6.2.9).
 pub(crate) const INTENTS: [&[u8]; 4] = [
     b"RelativeColorimetric",
     b"AbsoluteColorimetric",
@@ -1915,12 +1913,13 @@ pub(crate) const INTENTS: [&[u8]; 4] = [
     b"Saturation",
 ];
 
-/// Биты компоненты изображения части `number` (ISO 19005-2, 6.2.8; ч.1 — 6.2.4, без 16).
+/// The bits per component of an image of part `number` (ISO 19005-2, 6.2.8; part 1 — 6.2.4, without
+/// 16).
 pub(crate) fn bits_allowed(number: u8, bits: i64) -> bool {
     matches!(bits, 1 | 2 | 4 | 8) || (number != 1 && bits == 16)
 }
 
-/// Значения ключа встроенного изображения: сокращение и полное имя (Т45), без `null`.
+/// The values of an inline image key: the abbreviation and the full name (T45), without `null`.
 fn inline_values<'d>(dict: &'d Dict, short: &[u8], long: &[u8]) -> Vec<&'d Object> {
     [short, long]
         .into_iter()
@@ -1929,8 +1928,8 @@ fn inline_values<'d>(dict: &'d Dict, short: &[u8], long: &[u8]) -> Vec<&'d Objec
         .collect()
 }
 
-/// Ключи встроенного изображения П3а-1б: `/Intent`, `/I`, `/BPC` при `/IM`, ч.1 — `/F`
-/// с JPXDecode.
+/// The inline image keys of P3a-1b: `/Intent`, `/I`, `/BPC` with `/IM`, part 1 — `/F` with
+/// JPXDecode.
 fn inline_keys(dict: &Dict, number: u8, lexis: &mut Lexis, span: Span) {
     if inline_values(dict, b"Intent", b"Intent")
         .into_iter()
@@ -1973,7 +1972,7 @@ fn inline_keys(dict: &Dict, number: u8, lexis: &mut Lexis, span: Span) {
     }
 }
 
-/// `/CS` (`/ColorSpace`) встроенного изображения — имя ресурса (Т45, Т47).
+/// The `/CS` (`/ColorSpace`) of an inline image is a resource name (T45, T47).
 fn inline_space(dict: &Dict) -> bool {
     [b"CS".as_slice(), b"ColorSpace"].iter().any(|key| {
         dict.get(key)
@@ -1982,8 +1981,8 @@ fn inline_space(dict: &Dict) -> bool {
     })
 }
 
-/// Фильтры встроенного изображения допустимы в части `number` (Т45): ч.1 — всё, кроме
-/// LZW; ч.2/3 — только фильтры табл. 6 ISO 32000-1, кроме LZW и Crypt.
+/// The filters of an inline image are allowed in part `number` (T45): part 1 — all except LZW;
+/// parts 2/3 — only the filters of Table 6 of ISO 32000-1, except LZW and Crypt.
 fn filters_allowed(dict: &Dict, number: u8) -> bool {
     let allowed = |name: &[u8]| {
         if number == 1 {

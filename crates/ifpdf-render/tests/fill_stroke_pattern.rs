@@ -146,9 +146,9 @@ fn text_shading_covers_like_solid() {
     }
 }
 
-/// Check 1c: the grouped pattern scenes rendered in passes at a small memory give the rows of
-/// the whole page (as `bands.rs::passes_by_memory_give_same_rows`); the tiling and text ones
-/// hold the group open across the cells (diff review П1, item 2).
+/// Check 1c: the grouped pattern scenes rendered in passes at a small memory give the rows of the
+/// whole page (as `bands.rs::passes_by_memory_give_same_rows`); the tiling and text ones hold the
+/// group open across the cells (diff review P1, item 2).
 #[test]
 fn passes_give_same_rows() {
     let names = [
@@ -446,9 +446,9 @@ fn tiling_group_closes_once() {
     }
 }
 
-/// Diff review П1, item 1: the watch's glyphs of a show painted for a tiling part (`Tr` 2,
-/// `ca` = `CA` = 0.5) leave the memory count at the end of the show, so the memory peak of
-/// many such shows is that of one.
+/// Diff review P1, item 1: the watch's glyphs of a show painted for a tiling part (`Tr` 2, `ca` =
+/// `CA` = 0.5) leave the memory count at the end of the show, so the memory peak of many such shows
+/// is that of one.
 #[test]
 fn tiling_text_memory_does_not_grow_with_shows() {
     let page = |paint: &str, shows: usize| {

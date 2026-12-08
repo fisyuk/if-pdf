@@ -1,26 +1,25 @@
-//! Сборка FreeType 2.15.0 из среза `vendor/` и прослойки `csrc/shim.c`
-//! (бриф S1-18, Р2; образец — бриф S1-23, п. 4).
+//! Building FreeType 2.15.0 from the `vendor/` slice and the shim `csrc/shim.c` (brief S1-18, R2;
+//! model — brief S1-23, item 4).
 //!
-//! `ftoption.h` генерируется из вложенного шаблона правками Homebrew (бриф,
-//! З5), кроме внешних библиотек и невключённых модулей, и снятием
-//! `FT_CONFIG_OPTION_ENVIRONMENT_PROPERTIES` (gs не зовёт
-//! `FT_Set_Default_Properties`, research/25 §2). Каждая правка находит свою
-//! строку ровно один раз, иначе `panic!`. `ftmodule.h` — свой список модулей в
-//! порядке Homebrew. Оба кладутся в `OUT_DIR/cfg` и подставляются через
-//! `FT_CONFIG_OPTIONS_H` и `FT_CONFIG_MODULES_H`.
+//! `ftoption.h` is generated from the bundled template by the Homebrew edits (brief, Z5), except
+//! external libraries and modules not included, and by removing
+//! `FT_CONFIG_OPTION_ENVIRONMENT_PROPERTIES` (gs does not call `FT_Set_Default_Properties`,
+//! research/25 §2). Each edit finds its line exactly once, otherwise `panic!`. `ftmodule.h` — its
+//! own module list in Homebrew order. Both go to `OUT_DIR/cfg` and are substituted through
+//! `FT_CONFIG_OPTIONS_H` and `FT_CONFIG_MODULES_H`.
 //!
-//! `-O2` в любом профиле cargo, `warnings(false)`, `inherit_rustflags(false)`,
-//! флаги точности не передаются; заданные `CC`/`CFLAGS` — предупреждение.
+//! `-O2` in any cargo profile, `warnings(false)`, `inherit_rustflags(false)`, no precision flags
+//! are passed; set `CC`/`CFLAGS` — a warning.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Переменные, через которые `cc` или сам компилятор берут флаги из окружения.
+/// The variables through which `cc` or the compiler itself take flags from the environment.
 const FLAG_VARS: [&str; 3] = ["CC", "CFLAGS", "CRATE_CC_NO_DEFAULTS"];
 const COMPILER_VARS: [&str; 2] = ["CL", "_CL_"];
 
-/// Компилируемые файлы среза (бриф, Р2): база, нужные расширения и модули.
+/// The compiled files of the slice (brief, R2): the base, the needed extensions and modules.
 const SOURCES: [&str; 17] = [
     "src/base/ftsystem.c",
     "src/base/ftinit.c",
@@ -41,7 +40,7 @@ const SOURCES: [&str; 17] = [
     "src/psnames/psnames.c",
 ];
 
-/// Модули в порядке `ftmodule.h` Homebrew, без форматов вне PDF (бриф, Р2).
+/// Modules in the order of Homebrew's `ftmodule.h`, without formats outside PDF (brief, R2).
 const MODULES: [&str; 11] = [
     "FT_Driver_ClassRec, tt_driver_class",
     "FT_Driver_ClassRec, t1_driver_class",
@@ -56,14 +55,15 @@ const MODULES: [&str; 11] = [
     "FT_Module_Class, psnames_module_class",
 ];
 
-/// Правки шаблона `ftoption.h`: строка шаблона → строка результата.
+/// Edits of the `ftoption.h` template: a template line → a result line.
 const OPTION_EDITS: [(&str, &str); 5] = [
-    // Свои: gs не зовёт FT_Set_Default_Properties (research/25 §2).
+    // Our own: gs does not call FT_Set_Default_Properties (research/25 §2).
     (
         "#define FT_CONFIG_OPTION_ENVIRONMENT_PROPERTIES",
         "/* #define FT_CONFIG_OPTION_ENVIRONMENT_PROPERTIES */",
     ),
-    // Модулей gzip и lzw в срезе нет: без внешних библиотек и форматов вне PDF.
+    // The gzip and lzw modules are not in the slice: no external libraries and no formats outside
+    // PDF.
     (
         "#define FT_CONFIG_OPTION_USE_LZW",
         "/* #define FT_CONFIG_OPTION_USE_LZW */",
@@ -72,7 +72,7 @@ const OPTION_EDITS: [(&str, &str); 5] = [
         "#define FT_CONFIG_OPTION_USE_ZLIB",
         "/* #define FT_CONFIG_OPTION_USE_ZLIB */",
     ),
-    // Правки Homebrew (`--without-harfbuzz`).
+    // Homebrew edits (`--without-harfbuzz`).
     (
         "/* #define FT_CONFIG_OPTION_USE_HARFBUZZ */",
         "/* #undef FT_CONFIG_OPTION_USE_HARFBUZZ */",
@@ -116,7 +116,7 @@ fn read_upstream(vendor: &Path) -> Upstream {
     }
 }
 
-/// Предупреждение о флагах из окружения: они могут изменить пиксели.
+/// A warning about flags from the environment: they can change pixels.
 fn warn_env_flags() {
     let target = env::var("TARGET").unwrap_or_default();
     let target_us = target.replace(['-', '.'], "_");
@@ -139,7 +139,7 @@ fn warn_env_flags() {
     }
 }
 
-/// `ftoption.h` из шаблона: каждая правка — ровно одна строка шаблона.
+/// `ftoption.h` from the template: each edit is exactly one template line.
 fn generate_options(template: &str) -> String {
     let mut lines: Vec<String> = template.lines().map(str::to_string).collect();
     for (from, to) in OPTION_EDITS {
@@ -176,7 +176,7 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let vendor = root.join("vendor");
     let upstream = read_upstream(&vendor);
-    // Механизм заплаток (бриф S1-23, п. 3) пишется вместе с первой заплаткой.
+    // The patch mechanism (brief S1-23, item 3) is written together with the first patch.
     assert!(
         upstream.patches == 0,
         "vendor/UPSTREAM has patches, but build.rs does not apply them yet (brief S1-23, item 3)"
@@ -203,7 +203,7 @@ fn main() {
         .define("FT_CONFIG_MODULES_H", "<pdfe_ftmodule.h>")
         .include(&cfg)
         .include(lib.join("include"))
-        // Прослойке нужен внутренний `ttinterp.h` (хук байткода, Р4).
+        // The shim needs the internal `ttinterp.h` (the bytecode hook, R4).
         .include(lib.join("src/truetype"))
         .opt_level(2)
         .warnings(false)

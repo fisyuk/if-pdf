@@ -1,7 +1,7 @@
-//! S1-52 П1б, шаг 1: Indexed и `[/Pattern база]` (бриф П1б, пп. 1–3, 5, 6, 7) — объект
-//! пространства правится, операторы тонов и индексов — нет; равенство пластин («Принцип»
-//! (а)), таблица против lcms (`tests/data/s152_consts.txt`, `p1b_idx_srgb`), тождество
-//! ICC = P, невмешательство, контекст (Т9), `/DefaultRGB` у базы, общий с маской объект.
+//! S1-52 P1b, step 1: Indexed and `[/Pattern base]` (brief P1b, items 1–3, 5, 6, 7) — the space
+//! object is edited, the tint and index operators are not; equality of plates ('Principle' (a)),
+//! the table against lcms (`tests/data/s152_consts.txt`, `p1b_idx_srgb`), identity ICC = P,
+//! non-interference, context (T9), `/DefaultRGB` of the base, an object shared with a mask.
 //!
 //! Catches: a converted colour space whose plates differ from the source, an edit outside the
 //! space object, a tint function not reused; axes: space kind (Indexed, Pattern base,
@@ -47,8 +47,8 @@ fn icc(rel: &str, n: u8) -> Vec<u8> {
     stream(&format!("/N {n}"), &profile(rel))
 }
 
-/// Объекты 1…: 1 — каталог, 2 — страницы, 3 — страница (`page` — лишние ключи),
-/// 4 — содержимое, далее `rest` с номера 5.
+/// Objects 1…: 1 — catalog, 2 — pages, 3 — page (`page` — extra keys),
+/// 4 — content, then `rest` from number 5.
 fn doc(page: &str, content: &[u8], rest: Vec<Vec<u8>>) -> Document {
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -75,7 +75,7 @@ fn object(doc: &Document, num: u32) -> Object {
         .expect("object")
 }
 
-/// Запись `/ColorSpace` ресурсов страницы (ссылка — как есть).
+/// The `/ColorSpace` entry of the page resources (a reference — as is).
 fn entry(doc: &Document, name: &[u8]) -> Object {
     let page = object(doc, 3);
     let resources = page
@@ -90,7 +90,7 @@ fn entry(doc: &Document, name: &[u8]) -> Object {
     spaces.get(name).cloned().expect("entry")
 }
 
-/// Операторы страницы — байты лексем без пробелов в порядке потока.
+/// The page operators — the lexeme bytes without blanks in stream order.
 fn ops(doc: &Document) -> Vec<String> {
     let page = doc.page(1).expect("page").expect("page");
     operators(doc, OpTarget::Page(&page))
@@ -104,7 +104,7 @@ fn ops(doc: &Document) -> Vec<String> {
         .collect()
 }
 
-/// Пластины страницы 1: рендер на P с профилями `sources`.
+/// The plates of page 1: the render on P with the `sources` profiles.
 fn plates(doc: &Document, plan: &Plan, bits: ifpdf_render::Bits) -> Vec<Vec<u16>> {
     let target = plan.colors.as_ref().expect("colors");
     let mut options = ifpdf_render::Options::new(72);
@@ -129,7 +129,7 @@ fn plates(doc: &Document, plan: &Plan, bits: ifpdf_render::Bits) -> Vec<Vec<u16>
         .collect()
 }
 
-/// Перевод `make()`: равенство пластин ±1 при `bits`, «осталось не CMYK» своим обходом — 0.
+/// Conversion of `make()`: plate equality ±1 at `bits`, 'non-CMYK left' by its own walk — 0.
 fn converted(name: &str, make: &dyn Fn() -> Document, bits: &[ifpdf_render::Bits]) -> Report {
     let plan = plan();
     let mut after = make();
@@ -153,8 +153,8 @@ fn converted(name: &str, make: &dyn Fn() -> Document, bits: &[ifpdf_render::Bits
     report
 }
 
-/// Пространства не CMYK в записях `/ColorSpace` страницы и вложенных массивах (база,
-/// ссылки разыменованы): своим обходом, не кодом движка.
+/// Non-CMYK spaces in the `/ColorSpace` entries of the page and in nested arrays (the base,
+/// references dereferenced): by its own walk, not by engine code.
 fn not_cmyk(doc: &Document) -> Vec<String> {
     fn walk(doc: &Document, object: &Object, depth: usize, out: &mut Vec<String>) {
         if depth > 8 {
@@ -178,7 +178,7 @@ fn not_cmyk(doc: &Document) -> Vec<String> {
                 }
             }
             Object::Array(items) => items.iter().for_each(|i| walk(doc, i, depth + 1, out)),
-            // Атрибуты DeviceN: `/Colorants`, `/Process` (бриф П1б, «Синтетика»).
+            // DeviceN attributes: `/Colorants`, `/Process` (brief P1b, 'Synthetic').
             Object::Dict(dict) => dict.iter().for_each(|(_, v)| walk(doc, v, depth + 1, out)),
             _ => {}
         }
@@ -199,7 +199,7 @@ fn not_cmyk(doc: &Document) -> Vec<String> {
     out
 }
 
-/// Входы `p1b_idx_srgb` (байты записи) и CMYK 16 бит lcms.
+/// Inputs `p1b_idx_srgb` (the entry bytes) and CMYK 16 bits from lcms.
 fn idx_constants() -> Vec<([u8; 3], [u16; 4])> {
     include_str!("data/s152_consts.txt")
         .lines()
@@ -208,7 +208,7 @@ fn idx_constants() -> Vec<([u8; 3], [u16; 4])> {
             let fields: Vec<&str> = line.split('\t').collect();
             let numbers = |s: &str| -> Vec<u16> {
                 s.split(' ')
-                    .map(|t| t.parse::<u16>().expect("число"))
+                    .map(|t| t.parse::<u16>().expect("number"))
                     .collect()
             };
             let i = numbers(fields[1]);
@@ -221,7 +221,7 @@ fn idx_constants() -> Vec<([u8; 3], [u16; 4])> {
         .collect()
 }
 
-/// Indexed над DeviceRGB с записями констант: каждая запись — своя полоса.
+/// Indexed over DeviceRGB with constant entries: each entry — its own band.
 fn indexed_doc(entry: &str, extra: Vec<Vec<u8>>) -> Document {
     let rows = idx_constants();
     let mut content = String::from("/CS0 cs ");
@@ -242,8 +242,8 @@ fn rgb_table() -> String {
         .collect()
 }
 
-/// Indexed над sRGB: равенство пластин (8 бит), операторы байт в байт, база `/DeviceCMYK`,
-/// таблица — ±1 на 8 битах против lcms по чтению рендера (путь C).
+/// Indexed over sRGB: equal plates (8 bits), operators byte for byte, the base `/DeviceCMYK`,
+/// the table — ±1 at 8 bits against lcms by the render's reading (path C).
 #[test]
 fn indexed_over_rgb() {
     let hival = idx_constants().len() - 1;
@@ -253,32 +253,33 @@ fn indexed_over_rgb() {
     assert_eq!(report.indexed_spaces, 1);
     let mut after = make();
     run(&mut after, &plan(), &Limits::default()).expect("run");
-    assert_eq!(ops(&after), ops(&make()), "операторы индексов не меняются");
+    assert_eq!(ops(&after), ops(&make()), "index operators do not change");
     let Object::Array(items) = entry(&after, b"CS0") else {
-        panic!("массив");
+        panic!("array");
     };
     assert_eq!(items[1], Object::Name(Name::new(&b"DeviceCMYK"[..])));
     let Object::Str(table) = &items[3] else {
-        panic!("таблица строкой");
+        panic!("a table as a string");
     };
     assert_eq!(table.len(), (hival + 1) * 4);
-    // ±1 на 8 битах: байт движка против байта, ближайшего к пластине lcms по чтению рендера.
+    // ±1 at 8 bits: the engine's byte against the byte nearest to the lcms plate by the render's
+    // reading.
     let read = |b: u8| path_c(unit(f32::from(b) / 255.0));
     for ((input, lcms), bytes) in idx_constants().iter().zip(table.chunks(4)) {
         for (b, cv) in bytes.iter().zip(lcms) {
             let want = (0..=255u8)
                 .min_by_key(|x| read(*x).abs_diff(path_c(*cv)))
-                .expect("байт");
+                .expect("byte");
             assert!(
                 b.abs_diff(want) <= 1,
-                "{input:?}: байт {b}, по lcms {want} (lcms {cv})"
+                "{input:?}: byte {b}, by lcms {want} (lcms {cv})"
             );
         }
     }
 }
 
-/// Косвенный массив Indexed — на месте тем же номером, запись ресурса — прежняя ссылка;
-/// поток таблицы — снятая ссылка.
+/// An indirect Indexed array — in place under the same number, the resource entry — the old
+/// reference; the table stream — a removed reference.
 #[test]
 fn indexed_indirect_in_place() {
     let hival = idx_constants().len() - 1;
@@ -297,7 +298,7 @@ fn indexed_indirect_in_place() {
     };
     let report = converted("Indexed indirect", &make, &[ifpdf_render::Bits::Eight]);
     assert_eq!(report.indexed_spaces, 1);
-    assert_eq!(report.removed_refs, 1, "поток таблицы");
+    assert_eq!(report.removed_refs, 1, "the table stream");
     let mut after = make();
     run(&mut after, &plan(), &Limits::default()).expect("run");
     assert_eq!(
@@ -305,13 +306,14 @@ fn indexed_indirect_in_place() {
         Object::Ref(ObjId { num: 5, r#gen: 0 })
     );
     let Object::Array(items) = object(&after, 5) else {
-        panic!("массив");
+        panic!("array");
     };
     assert_eq!(items[1], Object::Name(Name::new(&b"DeviceCMYK"[..])));
     assert!(matches!(items[3], Object::Str(_)));
 }
 
-/// База ICC = P — `/DeviceCMYK`, таблица байт в байт (Т3); база DeviceCMYK — документ прежний.
+/// An ICC base = P — `/DeviceCMYK`, the table byte for byte (T3); a DeviceCMYK base — the document
+/// is the old one.
 #[test]
 fn indexed_identity_and_untouched() {
     let make = || {
@@ -324,7 +326,7 @@ fn indexed_identity_and_untouched() {
     let report = run(&mut after, &plan(), &Limits::default()).expect("run");
     assert_eq!(report.indexed_spaces, 1);
     let Object::Array(items) = entry(&after, b"CS0") else {
-        panic!("массив");
+        panic!("array");
     };
     assert_eq!(items[1], Object::Name(Name::new(&b"DeviceCMYK"[..])));
     assert_eq!(items[3], Object::Str(vec![0, 255, 0, 128, 255, 0, 0, 0]));
@@ -345,8 +347,9 @@ fn pattern_cell() -> Vec<u8> {
     )
 }
 
-/// `[/Pattern /DeviceRGB]`: пластины равны на 8 и 16 битах; `scn` — четыре числа и имя узора;
-/// база — `/DeviceCMYK`. `[/Pattern Indexed]` — Indexed правится, `scn` индекса прежний.
+/// `[/Pattern /DeviceRGB]`: the plates are equal at 8 and 16 bits; `scn` — four numbers and a
+/// pattern name; the base — `/DeviceCMYK`. `[/Pattern Indexed]` — Indexed is edited, the index
+/// `scn` is the old one.
 #[test]
 fn pattern_with_base() {
     let make = || {
@@ -392,8 +395,8 @@ fn pattern_with_base() {
     assert_eq!(ops(&after), ops(&make()));
 }
 
-/// Форма с Indexed, вызванная с разными `ri`, — `transform.context`; с одинаковыми — одна
-/// таблица (Т9, бриф П1б, п. 6).
+/// A form with Indexed, called with different `ri`, — `transform.context`; with the same — one
+/// table (T9, brief P1b, item 6).
 #[test]
 fn indexed_context_by_intent() {
     let make = |content: &[u8]| {
@@ -419,8 +422,8 @@ fn indexed_context_by_intent() {
     assert_eq!(report.indexed_spaces, 1);
 }
 
-/// Device-база Indexed берёт `/DefaultRGB` области (§8.6.5.6): пластины равны, запись
-/// `/DefaultRGB` снята (Т2).
+/// A Device base of Indexed takes the region's `/DefaultRGB` (§8.6.5.6): the plates are equal, the
+/// entry `/DefaultRGB` is removed (T2).
 #[test]
 fn indexed_base_under_default_rgb() {
     let make = || {
@@ -435,8 +438,8 @@ fn indexed_base_under_default_rgb() {
     assert_eq!((report.indexed_spaces, report.defaults_removed), (1, 1));
 }
 
-/// An indirect Indexed or Separation object shared by a soft mask and the page (brief П1б,
-/// п. 7; П1д, decision 3): the page's entry points at the copy 7, written in the model;
+/// An indirect Indexed or Separation object shared by a soft mask and the page (brief P1b,
+/// item 7; P1d, decision 3): the page's entry points at the copy 7, written in the model;
 /// the object 5 and the mask form 6 stay untouched. The Separation copy is 8: new tint
 /// functions are numbered first.
 #[test]
@@ -490,8 +493,8 @@ fn spaces_shared_with_soft_mask_copied() {
     }
 }
 
-/// `[/Pattern /DeviceRGB]` под `/DefaultRGB`: база берёт его (§8.6.5.6), пластины равны,
-/// запись снята (Т2).
+/// `[/Pattern /DeviceRGB]` under `/DefaultRGB`: the base takes it (§8.6.5.6), the plates are equal,
+/// the entry is removed (T2).
 #[test]
 fn pattern_base_under_default_rgb() {
     let make = || {
@@ -510,8 +513,8 @@ fn pattern_base_under_default_rgb() {
     assert_eq!((report.pattern_spaces, report.defaults_removed), (1, 1));
 }
 
-/// Наложение (§8.6.7: `OPM` — только при текущем DeviceCMYK): Indexed и узор с базой под
-/// `OP` + `OPM 1`, у перевода — нулевой тон; пластины равны.
+/// Overprint (§8.6.7: `OPM` — only with the current DeviceCMYK): Indexed and a pattern with a base
+/// under `OP` + `OPM 1`, a zero tint after conversion; the plates are equal.
 #[test]
 fn overprint_mode_with_zero_tone() {
     let gs = "/ExtGState << /GS0 << /OP true /op true /OPM 1 >> >>";
@@ -542,9 +545,10 @@ fn overprint_mode_with_zero_tone() {
     );
 }
 
-/// Атрибуты DeviceN (бриф П1б, п. 4): запись `/Colorants` NChannel — как Separation (косвенная
-/// — на месте, общая с ресурсом Separation — одна новая функция), `/Process` ICC = P →
-/// `/DeviceCMYK`; своё запасное DeviceCMYK и функция — байт в байт; «осталось не CMYK» — 0.
+/// DeviceN attributes (brief P1b, item 4): a `/Colorants` entry of an NChannel — as Separation (an
+/// indirect one — in place, one shared with a Separation resource — one new function), `/Process`
+/// ICC = P → `/DeviceCMYK`; its own DeviceCMYK alternate and function — byte for byte; 'non-CMYK
+/// left' — 0.
 #[test]
 fn device_n_attributes() {
     let tint = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1 >>";
@@ -572,10 +576,10 @@ fn device_n_attributes() {
     let mut after = make();
     run(&mut after, &plan(), &Limits::default()).expect("run");
     let Object::Array(items) = entry(&after, b"CS0") else {
-        panic!("массив");
+        panic!("array");
     };
     let Object::Array(before) = entry(&make(), b"CS0") else {
-        panic!("массив");
+        panic!("array");
     };
     assert_eq!(items[..4], before[..4]);
     let process = items[4]
@@ -586,7 +590,7 @@ fn device_n_attributes() {
         .cloned();
     assert_eq!(process, Some(Object::Name(Name::new(&b"DeviceCMYK"[..]))));
     let Object::Array(spot) = object(&after, 6) else {
-        panic!("массив");
+        panic!("array");
     };
     assert_eq!(spot[2], Object::Name(Name::new(&b"DeviceCMYK"[..])));
     assert!(matches!(spot[3], Object::Ref(_)), "{spot:?}");
@@ -596,8 +600,8 @@ fn device_n_attributes() {
     );
 }
 
-/// `/Process` DeviceRGB у DeviceN (бриф П1б, п. 4: иное — `transform.not_ready`): отказ с
-/// местом, байты сохранения прежние.
+/// A DeviceN `/Process` DeviceRGB (brief P1b, item 4: anything else — `transform.not_ready`): a
+/// refusal with a place, the saved bytes are the old ones.
 #[test]
 fn device_n_process_rgb_refused() {
     let make = || {
@@ -616,14 +620,14 @@ fn device_n_process_rgb_refused() {
     assert_eq!(saved(&after), saved(&make()));
 }
 
-// ---- Шаг 2: Separation и DeviceN (бриф П1б, пп. 4, 7–9) ----
+// ---- Step 2: Separation and DeviceN (brief P1b, items 4, 7–9) ----
 
-/// Запасное DeviceRGB тип 2 `C1 [0 0.5 1]` (как §1 брифа П1б).
+/// A DeviceRGB alternate of type 2 `C1 [0 0.5 1]` (as §1 of the P1b brief).
 const SPOT_RGB: &str = "[/Separation /Spot /DeviceRGB << /FunctionType 2 /Domain [0 1] \
                         /C0 [1 1 1] /C1 [0 0.5 1] /N 1 >>]";
 
-/// Функция типа 4 n входов → RGB: n = 1 — серый, n = 2 — (a, b, (a + b)/2), n ≥ 3 — первые
-/// три входа.
+/// A type 4 function of n inputs → RGB: n = 1 — gray, n = 2 — (a, b, (a + b)/2), n ≥ 3 — the first
+/// three inputs.
 fn tint_fn(n: usize) -> Vec<u8> {
     let domain = "0 1 ".repeat(n);
     let body = match n {
@@ -637,13 +641,14 @@ fn tint_fn(n: usize) -> Vec<u8> {
     )
 }
 
-/// DeviceN n красок с запасным DeviceRGB и функцией `5 0 R`.
+/// A DeviceN of n colourants with a DeviceRGB alternate and the function `5 0 R`.
 fn device_n(n: usize) -> String {
     let names: Vec<String> = (0..n).map(|i| format!("/C{i}")).collect();
     format!("[/DeviceN [{}] /DeviceRGB 5 0 R]", names.join(" "))
 }
 
-/// Массив Separation или DeviceN в объекте (и в базе Indexed или узора), ссылки разыменованы.
+/// A Separation or DeviceN array in an object (and in the base of Indexed or of a pattern),
+/// references dereferenced.
 fn tint_space(doc: &Document, object: &Object) -> Option<Vec<Object>> {
     let object = match object {
         Object::Ref(_) => resolve(doc, object).ok().flatten()?,
@@ -661,12 +666,12 @@ fn tint_space(doc: &Document, object: &Object) -> Option<Vec<Object>> {
     items.iter().find_map(|i| tint_space(doc, i))
 }
 
-/// Отказ: код, место, байты сохранения после неудачного `run` — прежние.
+/// A refusal: the code, the place, the saved bytes after a failed `run` — the old ones.
 fn refused(name: &str, make: &dyn Fn() -> Document, limits: &Limits, code: &str, kind: &str) {
     refused_by(name, make, &plan(), limits, code, kind);
 }
 
-/// [`refused`] с планом `plan`.
+/// [`refused`] with the plan `plan`.
 fn refused_by(
     name: &str,
     make: &dyn Fn() -> Document,
@@ -685,9 +690,10 @@ fn refused_by(
     assert_eq!(saved(&after), saved(&make()), "{name}");
 }
 
-/// Separation (запасное ICC sRGB, DeviceRGB, Lab), DeviceN n = 2, Indexed и узор над
-/// Separation (бриф П1б, п. 4): пластины равны, «осталось не CMYK» — 0, операторы тонов и
-/// таблица Indexed байт в байт; запасное — `/DeviceCMYK`, функция — новая, ссылкой, Flate.
+/// Separation (an ICC sRGB, DeviceRGB, Lab alternate), DeviceN n = 2, Indexed and a pattern over
+/// Separation (brief P1b, item 4): the plates are equal, 'non-CMYK left' — 0, the tint operators
+/// and the Indexed table byte for byte; the alternate — `/DeviceCMYK`, the function — new, by
+/// reference, Flate.
 #[test]
 fn tints_converted() {
     let tones: &[u8] = b"/CS0 cs 0.3 sc 0 0 4 8 re f 1 sc 4 0 4 8 re f";
@@ -720,7 +726,7 @@ fn tints_converted() {
             "",
         ),
         (
-            "Indexed над Separation",
+            "Indexed over Separation",
             format!("[/Indexed {SPOT_RGB} 1 <30E0>]"),
             b"/CS0 cs 0 sc 0 0 4 8 re f 1 sc 4 0 4 8 re f",
             vec![],
@@ -758,19 +764,21 @@ fn tints_converted() {
             "{name}: {items:?}"
         );
         assert!(matches!(items[3], Object::Ref(_)), "{name}: {items:?}");
-        // Новая функция — поток с `/Filter /FlateDecode` (решение координатора, рд4).
+        // The new function — a stream with `/Filter /FlateDecode` (the coordinator's decision,
+        // rd4).
         if let Object::Ref(id) = &items[3] {
             let parsed = after.get(*id).expect("get").expect(name);
             let ifpdf_model::Body::Stream(function) = &parsed.body else {
-                panic!("{name}: функция не поток");
+                panic!("{name}: the function is not a stream");
             };
             assert_eq!(
                 function.dict.get(b"Filter").and_then(Object::as_name),
                 Some(&b"FlateDecode"[..]),
                 "{name}"
             );
-            // Предиктор — без конструкций новее PDF 1.3: `BitsPerComponent` 1, 2, 4, 8
-            // (16 — с PDF 1.5, ISO 32000-2, табл. 8); заголовок transform не меняет (рд9).
+            // The predictor — with no constructs newer than PDF 1.3: `BitsPerComponent` 1, 2, 4, 8
+            // (16 — since PDF 1.5, ISO 32000-2, Table 8); transform does not change the header
+            // (rd9).
             if let Some(Object::Dict(parms)) = function.dict.get(b"DecodeParms") {
                 let bits = parms.get(b"BitsPerComponent");
                 assert!(
@@ -783,13 +791,13 @@ fn tints_converted() {
             (entry(&after, b"CS0"), entry(&make(), b"CS0"))
             && a[0].as_name() == Some(&b"Indexed"[..])
         {
-            assert_eq!((&a[2], &a[3]), (&b[2], &b[3]), "{name}: таблица");
+            assert_eq!((&a[2], &a[3]), (&b[2], &b[3]), "{name}: the table");
         }
     }
 }
 
 /// A type 2 pattern holding a DeviceRGB shading directly, in a direct `/Pattern` entry:
-/// refused before П3 (ревью диффа П1б, рд12); since П3 step 2.1 the entry's shading is
+/// refused before P3 (diff review P1b, rd12); since P3 step 2.1 the entry's shading is
 /// converted in place (`/ColorSpace /DeviceCMYK`, new `/Function`), its other keys and the
 /// pattern's keys byte for byte.
 #[test]
@@ -799,7 +807,7 @@ fn pattern_shading_rgb_converted() {
                 [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >> >> >> >>";
     let make = || doc(page, b"/Pattern cs /P0 scn 0 0 8 8 re f", vec![]);
     let mut after = make();
-    let report = run(&mut after, &plan(), &Limits::default()).expect("узор типа 2 DeviceRGB");
+    let report = run(&mut after, &plan(), &Limits::default()).expect("a type 2 pattern DeviceRGB");
     assert_eq!(report.shadings, 1, "{report}");
     let (before, after) = (pattern_entry(&make()), pattern_entry(&after));
     let shading = |d: &Dict| d.get(b"Shading").and_then(Object::as_dict).cloned();
@@ -830,7 +838,7 @@ fn pattern_entry(doc: &Document) -> Dict {
         .expect("/P0")
 }
 
-/// План модели `model` (S1-72 П1): P — sGrey-v4 у серого, sRGB у RGB.
+/// A plan of the model `model` (S1-72 P1): P — sGrey-v4 for gray, sRGB for RGB.
 fn plan_for(model: Model) -> Plan {
     let sources = Sources::new(
         profile("ifpdf-color/profiles/sGrey-v4.icc"),
@@ -849,12 +857,12 @@ fn plan_for(model: Model) -> Plan {
     plan
 }
 
-/// Рд1 (ревью диффа П1б, отклонение 11): цели серого и RGB (S1-72) при каждом виде П1б —
-/// Indexed, база узора, Separation, DeviceN, DeviceN только с переводимыми `/Colorants` —
-/// дают `transform.not_ready` своего вида с местом; байты сохранения прежние. База и
-/// запасное — пространство, переводимое при цели: DeviceRGB и DeviceCMYK у серого,
-/// DeviceCMYK у RGB. A type 2 pattern with a translatable shading (рд10), refused before П3,
-/// converts into the model's space since П3 step 2.1.
+/// Rd1 (diff review P1b, deviation 11): gray and RGB targets (S1-72) with each P1b kind — Indexed,
+/// a pattern base, Separation, DeviceN, DeviceN with only convertible `/Colorants` — give
+/// `transform.not_ready` of their kind with a place; the saved bytes are the old ones. The base and
+/// the alternate — a space convertible at the target: DeviceRGB and DeviceCMYK for gray, DeviceCMYK
+/// for RGB. A type 2 pattern with a translatable shading (rd10), refused before P3, converts into
+/// the model's space since P3 step 2.1.
 #[test]
 fn p1b_kinds_refused_for_gray_and_rgb() {
     let tint = |n: usize| {
@@ -925,7 +933,7 @@ fn p1b_kinds_refused_for_gray_and_rgb() {
                 let page = format!("/Resources << {resources} >>");
                 let make = || doc(&page, content.as_bytes(), rest.clone());
                 if kind == "shading" {
-                    // П3 step 2.1: the entry's shading converts into the model's space.
+                    // P3 step 2.1: the entry's shading converts into the model's space.
                     let mut after = make();
                     let report = run(&mut after, &plan, &Limits::default())
                         .unwrap_or_else(|e| panic!("{model:?} {base} {kind}: {e}"));
@@ -958,9 +966,9 @@ fn p1b_kinds_refused_for_gray_and_rgb() {
     }
 }
 
-/// Тождество (Т3): запасное ICC = P — `/DeviceCMYK`, функция прежняя (та же ссылка, объект
-/// байт в байт). Невмешательство (Т2, Т4): запасное DeviceGray и DeviceCMYK без `/Default*` —
-/// документ прежний.
+/// Identity (T3): an ICC alternate = P — `/DeviceCMYK`, the function is the old one (the same
+/// reference, the object byte for byte). Non-interference (T2, T4): a DeviceGray and a DeviceCMYK
+/// alternate without `/Default*` — the document is the old one.
 #[test]
 fn tint_identity_and_untouched() {
     let make = || {
@@ -978,7 +986,7 @@ fn tint_identity_and_untouched() {
     let report = run(&mut after, &plan(), &Limits::default()).expect("run");
     assert!(report.functions.is_empty(), "{report}");
     let Object::Array(items) = entry(&after, b"CS0") else {
-        panic!("массив");
+        panic!("array");
     };
     assert_eq!(items[2], Object::Name(Name::new(&b"DeviceCMYK"[..])));
     assert_eq!(items[3], Object::Ref(ObjId { num: 6, r#gen: 0 }));
@@ -999,9 +1007,9 @@ fn tint_identity_and_untouched() {
     }
 }
 
-/// Контекст (Т9, бриф П1б, п. 6): форма с Separation (запасное RGB), вызванная с разными
-/// `ri`, — `transform.context`; с одинаковыми — одна функция; форма без своих ресурсов на двух
-/// страницах с разным `/DefaultRGB` — `transform.context`.
+/// Context (T9, brief P1b, item 6): a form with Separation (an RGB alternate), called with
+/// different `ri`, — `transform.context`; with the same — one function; a form without its own
+/// resources on two pages with different `/DefaultRGB` — `transform.context`.
 #[test]
 fn tint_context() {
     let make = |content: &'static [u8]| {
@@ -1061,8 +1069,8 @@ fn tint_context() {
     );
 }
 
-/// Наложение (§8.6.7: `OPM` — только при текущем DeviceCMYK): Separation с запасным RGB под
-/// `OP` + `OPM 1`, у перевода запасного — нулевой K; пластины равны.
+/// Overprint (§8.6.7: `OPM` — only with the current DeviceCMYK): a Separation with an RGB alternate
+/// under `OP` + `OPM 1`, a zero K from the alternate's conversion; the plates are equal.
 #[test]
 fn tint_overprint_mode() {
     let make = || {
@@ -1077,10 +1085,10 @@ fn tint_overprint_mode() {
     converted("Separation OPM", &make, &[ifpdf_render::Bits::Eight]);
 }
 
-/// Отказы П1б, п. 7 и п. 4: изображение, `BI`, шейдинг с пространством П1б (since П2 and П3
-/// they convert: only the space changes, plates ±1); общий с маской
-/// объект; поток без вызовов; n > 20 — `transform.not_ready` с местом, документ прежний.
-/// `Model::Gray` в основе нет (`measurements.md`, «Посадка П1б»).
+/// P1b refusals, item 7 and item 4: an image, `BI`, a shading with a P1b space (since P2 and P3
+/// they convert: only the space changes, plates ±1); an object shared with a mask; a stream without
+/// calls; n > 20 — `transform.not_ready` with a place, the document is the old one. `Model::Gray`
+/// is not in the basis (`measurements.md`, 'Part P1b').
 #[test]
 fn tint_refusals() {
     type Case = (
@@ -1168,7 +1176,7 @@ fn tint_refusals() {
         let page = format!("/Resources << {resources} >>");
         let make = || doc(&page, content, rest.clone());
         if matches!(name, "шейдинг" | "узор типа 2") {
-            // П3 step 2.1 (brief П1д–П3, decision 2): a Separation shading written in a
+            // P3 step 2.1 (brief P1d–P3, decision 2): a Separation shading written in a
             // resource entry changes only its space; plates ±1.
             let report = converted(name, &make, &[ifpdf_render::Bits::Eight]);
             assert_eq!(
@@ -1179,7 +1187,7 @@ fn tint_refusals() {
             continue;
         }
         if matches!(name, "изображение" | "изображение Indexed" | "BI") {
-            // П2 (brief П1д–П3, decision 1): a Separation or Indexed image changes only its
+            // P2 (brief P1d–P3, decision 1): a Separation or Indexed image changes only its
             // space, the data stays byte for byte; plates ±1. Inline (step 1.2): the
             // resource follows, the content stream stays byte for byte.
             let report = converted(name, &make, &[ifpdf_render::Bits::Eight]);
@@ -1203,9 +1211,9 @@ fn tint_refusals() {
     }
 }
 
-/// n = 7: потолок ⌊2^(20/7)⌋ = 7 < 8 — выборка m = 7 и `transform.sampled` с местом (бриф
-/// П1б, п. 4); n = 20 (2²⁰ узлов) под малым `Limits::work` и функция под малым
-/// `Limits::memory` — `pdf.limit` до записи (п. 8).
+/// n = 7: the ceiling ⌊2^(20/7)⌋ = 7 < 8 — a sample m = 7 and `transform.sampled` with a place
+/// (brief P1b, item 4); n = 20 (2²⁰ nodes) under a small `Limits::work` and a function under a
+/// small `Limits::memory` — `pdf.limit` before the write (item 8).
 #[test]
 fn tint_sampled_and_limits() {
     let make = || {
@@ -1248,9 +1256,9 @@ fn tint_sampled_and_limits() {
     refused("memory", &spot, &small, code::LIMIT, "");
 }
 
-/// `Limits::memory` — по ходу прохода (ревью диффа П1б, рд2): 200 DeviceN n = 2 с функцией,
-/// чьи середины не сходятся ни на одном m (выборка до потолка 1 024² — 8 МиБ), при пределе
-/// памяти 16 МиБ останавливаются пределом памяти раньше предела работы на десять функций.
+/// `Limits::memory` — during the pass (diff review P1b, rd2): 200 DeviceN n = 2 with a function
+/// whose midpoints converge at no m (a sample up to the ceiling 1 024² — 8 MiB), at a memory limit
+/// of 16 MiB stop by the memory limit ten functions earlier than by the work limit.
 #[test]
 fn tint_memory_in_pass() {
     let make = || {
@@ -1271,7 +1279,7 @@ fn tint_memory_in_pass() {
         resources.push_str(" >> >>");
         doc(&resources, content.as_bytes(), rest)
     };
-    // Работа одной функции до потолка: Σ (m² + (m − 1)²) по m = 8, 16, …, 1 024.
+    // The work of one function up to the ceiling: Σ (m² + (m − 1)²) over m = 8, 16, …, 1 024.
     let per: u64 = [8u64, 16, 32, 64, 128, 256, 512, 1024]
         .iter()
         .map(|m| m * m + (m - 1) * (m - 1))
@@ -1282,9 +1290,9 @@ fn tint_memory_in_pass() {
     refused("память по ходу", &make, &limits, code::LIMIT, "memory");
 }
 
-/// Запись `/Colorants` с непереводимым запасным (DeviceGray) и той же функцией, что у
-/// Separation с ICC-серым запасным, остаётся как есть (Т4; ревью диффа П1б, рд3); Separation
-/// переведено.
+/// A `/Colorants` entry with a non-convertible alternate (DeviceGray) and the same function as for
+/// a Separation with an ICC gray alternate stays as it is (T4; diff review P1b, rd3); the
+/// Separation is converted.
 #[test]
 fn colorants_keep_untranslated_alternate() {
     let page = "/Resources << /ColorSpace << /CS0 [/DeviceN [/Spot] /DeviceRGB << /FunctionType 2 \
@@ -1317,16 +1325,16 @@ fn colorants_keep_untranslated_alternate() {
     assert_ne!(
         entry(&after, b"CS1"),
         entry(&make(), b"CS1"),
-        "CS1 переведено"
+        "CS1 is converted"
     );
     assert_eq!(colorant(&after), colorant(&make()));
 }
 
-/// Бомбы (бриф П1б, «Бомбы»): 10⁴ Separation с одной функцией — косвенной и прямой — одна
-/// новая функция; 40 DeviceN n = 2 после перевода рендерятся при `ifpdf_color::Limits` по
-/// умолчанию.
+/// Bombs (brief P1b, 'Bombs'): 10⁴ Separation with one function — indirect and direct — one
+/// new function; 40 DeviceN n = 2 after conversion are rendered at the default
+/// `ifpdf_color::Limits`.
 ///
-/// Count (S1-81-P5, audit B1): 1 000 Separation, not 10⁴. «One new function» holds at any
+/// Count (S1-81-P5, audit B1): 1 000 Separation, not 10⁴. 'One new function' holds at any
 /// count, so a missing reuse fails at 1 000 as at 10⁴; a reuse by a quadratic search over the
 /// spaces seen stays visible at 1 000 (5 · 10⁵ comparisons per form).
 #[test]
@@ -1364,7 +1372,8 @@ fn tint_bombs() {
     let mut content = String::new();
     let mut rest = Vec::new();
     for i in 0..40 {
-        // Имена красок общие: предел красок рендера (64) — не предмет теста.
+        // The colourant names are shared: the render's colourant limit (64) is not what the test is
+        // about.
         resources.push_str(&format!(
             " /D{i} [/DeviceN [/A /B] /DeviceRGB {} 0 R]",
             5 + i
@@ -1389,11 +1398,11 @@ fn tint_bombs() {
     println!("40 DeviceN n = 2: m {:?}", report.functions);
     assert_eq!(report.functions.values().sum::<usize>(), 40, "{report}");
     let planes = plates(&d, &plan(), ifpdf_render::Bits::Eight);
-    // CMYK и краски A, B своими пластинами.
+    // CMYK and the colourants A, B by their own plates.
     assert_eq!(planes.len(), 6);
 }
 
-/// Документ П1б для детерминизма: Separation, DeviceN n = 2, Indexed над Separation.
+/// A P1b document for determinism: Separation, DeviceN n = 2, Indexed over Separation.
 fn p1b_outcome() -> String {
     let mut d = doc(
         &format!(
@@ -1419,10 +1428,10 @@ fn p1b_deterministic_child() {
     }
 }
 
-/// Одинаковые вход и план — одинаковые байты и `Report` в двух процессах (принцип 5).
+/// The same input and plan — the same bytes and `Report` in two processes (principle 5).
 #[test]
 fn p1b_deterministic_in_two_processes() {
-    let exe = std::env::current_exe().expect("тест");
+    let exe = std::env::current_exe().expect("test");
     let out = std::process::Command::new(exe)
         .args([
             "p1b_deterministic_child",
@@ -1432,12 +1441,12 @@ fn p1b_deterministic_in_two_processes() {
         ])
         .env("S152_P1B_CHILD", "1")
         .output()
-        .expect("второй процесс");
+        .expect("the second process");
     let text = String::from_utf8_lossy(&out.stdout);
     let theirs = text
         .split("ИТОГ<<")
         .nth(1)
         .and_then(|t| t.split(">>ИТОГ").next())
-        .expect("итог второго процесса");
+        .expect("the result of the second process");
     assert_eq!(theirs, p1b_outcome());
 }

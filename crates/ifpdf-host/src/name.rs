@@ -1,4 +1,4 @@
-//! Имя файла в выходной папке (`output.name`). Правило годится для Windows, macOS и Linux:
+//! A file name in the output folder (`output.name`). The rule suits Windows, macOS and Linux:
 //! https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file
 
 use crate::Error;
@@ -6,7 +6,7 @@ use crate::Error;
 /// The name length in UTF-8 bytes, at most.
 pub const NAME_MAX_BYTES: usize = 255;
 
-/// Имена устройств Windows: запрещены без учёта регистра и с любым расширением.
+/// Windows device names: forbidden regardless of case and with any extension.
 const RESERVED: [&str; 28] = [
     "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
     "COM9", "COM¹", "COM²", "COM³", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8",
@@ -57,7 +57,7 @@ fn forbidden(ch: char) -> bool {
         || ('\u{7f}'..='\u{9f}').contains(&ch)
 }
 
-/// Равенство без учёта регистра ASCII; `¹²³` регистра не имеют.
+/// Equality ignoring ASCII case; `¹²³` have no case.
 fn reserved_eq(reserved: &str, stem: &str) -> bool {
     let mut a = reserved.chars();
     let mut b = stem.chars();

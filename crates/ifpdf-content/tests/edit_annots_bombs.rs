@@ -1,9 +1,9 @@
-//! Бомбы операции аннотаций (бриф S1-57, П1, «Бомбы»): 10⁵ аннотаций на странице и
-//! 10⁴ страниц по 10 — время линейно (отношение времени к N у двух размеров ≤ 2,5);
-//! `/Annots` — ссылка на массив из 10⁶ `null`; цикл `/Parent` у всплывающих; паник 0.
-//! Только release, по одной:
-//! `cargo test --release -p ifpdf-content --test edit_annots_bombs -- --ignored --exact <имя>`;
-//! пик памяти — `/usr/bin/time -l` на бинарнике теста с тем же фильтром.
+//! Bombs of the annotations operation (brief S1-57, P1, 'Bombs'): 10⁵ annotations on one page and
+//! 10⁴ pages of 10 each: the time is linear (the ratio of time to N for two sizes ≤ 2.5); `/Annots`
+//! is a reference to an array of 10⁶ `null`; a `/Parent` loop among popups; 0 panics. Release only,
+//! one at a time:
+//! `cargo test --release -p ifpdf-content --test edit_annots_bombs -- --ignored --exact <name>`;
+//! the peak memory is `/usr/bin/time -l` on the test binary with the same filter.
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -12,8 +12,8 @@ use ifpdf_model::{
     Body, Bytes, Dict, Document, EditOptions, ErrorKind, Limits, Name, ObjId, Object,
 };
 
-/// PDF 1.7 из тел объектов 1…n по порядку (номер = место + 1); тело пишется прямо в
-/// выход.
+/// A PDF 1.7 from the bodies of objects 1…n in order (the number = the place + 1); a body is
+/// written straight into the output.
 fn file(count: u32, body: impl Fn(u32, &mut Vec<u8>)) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::with_capacity(count as usize);
@@ -38,12 +38,12 @@ fn file(count: u32, body: impl Fn(u32, &mut Vec<u8>)) -> Vec<u8> {
     out
 }
 
-/// Словарь объекта `id` документа.
+/// The dictionary of the object `id` of the document.
 fn dict(doc: &Document, id: u32) -> Dict {
     match &doc
         .get(ObjId::new(id, 0))
-        .expect("чтение")
-        .expect("объект")
+        .expect("reading")
+        .expect("object")
         .body
     {
         Body::Object(Object::Dict(dict)) => dict.clone(),
@@ -51,11 +51,11 @@ fn dict(doc: &Document, id: u32) -> Dict {
     }
 }
 
-/// Прямой `/Annots` страницы `id`.
+/// The direct `/Annots` of the page `id`.
 fn annots_of(doc: &Document, id: u32) -> Vec<Object> {
     match dict(doc, id).get(b"Annots") {
         Some(Object::Array(items)) => items.clone(),
-        other => panic!("/Annots — прямой массив: {other:?}"),
+        other => panic!("/Annots is a direct array: {other:?}"),
     }
 }
 
@@ -67,11 +67,11 @@ fn limits() -> Limits {
 }
 
 fn open(bytes: Vec<u8>, limits: &Limits) -> Document {
-    Document::open(Bytes::from(bytes), limits).expect("файл открывается")
+    Document::open(Bytes::from(bytes), limits).expect("the file opens")
 }
 
-/// Тройка аннотаций с номера `first`: `Square` (`/F 4`, `/Popup` на следующую),
-/// закрытая всплывающая (`/Parent` на `Square`) и скрытый `Circle` (`/F 2`).
+/// A triple of annotations from the number `first`: a `Square` (`/F 4`, `/Popup` to the next), a
+/// closed popup (`/Parent` to the `Square`) and a hidden `Circle` (`/F 2`).
 fn triple(first: u32, number: u32, page: u32, out: &mut Vec<u8>) {
     let text = match (number - first) % 3 {
         0 => format!(
@@ -90,8 +90,8 @@ fn triple(first: u32, number: u32, page: u32, out: &mut Vec<u8>) {
 
 const CONTENT: &[u8] = b"<< /Length 14 >>\nstream\n0 0 10 10 re f\nendstream";
 
-/// Одна страница с `n` аннотациями (`n` кратно 3): 1 — каталог, 2 — дерево, 3 —
-/// страница, 4 — содержимое, 5… — аннотации.
+/// One page with `n` annotations (`n` a multiple of 3): 1 is the catalog, 2 the tree, 3 the page, 4
+/// the content, 5… the annotations.
 fn one_page(n: u32) -> Vec<u8> {
     file(4 + n, |number, out| match number {
         1 => out.extend_from_slice(b"<< /Type /Catalog /Pages 2 0 R >>"),
@@ -111,8 +111,9 @@ fn one_page(n: u32) -> Vec<u8> {
     })
 }
 
-/// `pages` страниц по `per` аннотаций (`per` кратно 3): 1 — каталог, 2 — дерево, 3 —
-/// общее содержимое; страница k (с 0) — объект 4 + k·(per + 1), за ней её аннотации.
+/// `pages` pages of `per` annotations each (`per` a multiple of 3): 1 is the catalog, 2 the tree, 3
+/// the shared content; the page k (from 0) is the object 4 + k·(per + 1), its annotations follow
+/// it.
 fn many_pages(pages: u32, per: u32) -> Vec<u8> {
     let step = per + 1;
     let page_of = |k: u32| 4 + k * step;
@@ -145,9 +146,9 @@ fn many_pages(pages: u32, per: u32) -> Vec<u8> {
     })
 }
 
-/// `keep: Only{Square}`, `stamp: All`, печать: всплывающие закрыты и `Circle` скрыт —
-/// кандидаты невидимы, сняты; у каждого `Square` снят ключ `/Popup` (Т9). Модель
-/// читается на каждой странице.
+/// `keep: Only{Square}`, `stamp: All`, print: the popups are closed and the `Circle` is hidden: the
+/// candidates are invisible, removed; each `Square` loses the key `/Popup` (T9). The model is read
+/// on every page.
 fn plan() -> Annotations {
     Annotations {
         keep: Types::Only([Name::new("Square")].into_iter().collect()),
@@ -156,20 +157,20 @@ fn plan() -> Annotations {
     }
 }
 
-/// Время операции (лучшее из трёх, вход каждый раз открыт заново) и её итог.
+/// The operation time (the best of three, the input opened anew each time) and its outcome.
 fn timed(bytes: &[u8], limits: &Limits) -> (Duration, Report, Document) {
     let mut best = None;
     let mut last = None;
     for _ in 0..3 {
         let mut doc = open(bytes.to_vec(), limits);
         let start = Instant::now();
-        let report = annots::apply(&mut doc, &plan(), &EditOptions::default()).expect("операция");
+        let report = annots::apply(&mut doc, &plan(), &EditOptions::default()).expect("operation");
         let spent = start.elapsed();
         best = Some(best.map_or(spent, |b: Duration| b.min(spent)));
         last = Some((report, doc));
     }
-    let (report, doc) = last.expect("три прогона");
-    (best.expect("три прогона"), report, doc)
+    let (report, doc) = last.expect("three runs");
+    (best.expect("three runs"), report, doc)
 }
 
 fn check(report: &Report, triples: usize) {
@@ -180,14 +181,14 @@ fn check(report: &Report, triples: usize) {
     assert!(report.content_removed);
 }
 
-/// Отношение времени к N у большого и малого размера.
+/// The ratio of time to N for the large and the small size.
 fn ratio(small: (Duration, u32), large: (Duration, u32)) -> f64 {
     let per = |(time, n): (Duration, u32)| time.as_secs_f64() / f64::from(n);
     per(large) / per(small)
 }
 
 #[test]
-#[ignore = "бомба: release, по одной"]
+#[ignore = "bomb: release, one by one"]
 fn many_annotations_on_one_page_linear() {
     let limits = limits();
     let (small, large) = (20_001, 100_002);
@@ -195,16 +196,16 @@ fn many_annotations_on_one_page_linear() {
     check(&report, small as usize / 3);
     let (t2, report, doc) = timed(&one_page(large), &limits);
     check(&report, large as usize / 3);
-    // Т9: у оставленных `Square` нет `/Popup`, `/Annots` — только они.
+    // T9: the kept `Square`s have no `/Popup`, `/Annots` holds only them.
     assert_eq!(annots_of(&doc, 3).len(), large as usize / 3);
     assert!(dict(&doc, 5).get(b"Popup").is_none());
     let r = ratio((t1, small), (t2, large));
-    eprintln!("одна страница: {small} — {t1:?}, {large} — {t2:?}, отношение {r:.2}");
-    assert!(r <= 2.5, "время не линейно: {r:.2}");
+    eprintln!("one page: {small} — {t1:?}, {large} — {t2:?}, ratio {r:.2}");
+    assert!(r <= 2.5, "the time is not linear: {r:.2}");
 }
 
 #[test]
-#[ignore = "бомба: release, по одной"]
+#[ignore = "bomb: release, one by one"]
 fn many_pages_linear() {
     let limits = limits();
     let (small, large) = (2_000, 10_000);
@@ -213,15 +214,15 @@ fn many_pages_linear() {
     let (t2, report, _) = timed(&many_pages(large, 9), &limits);
     check(&report, large as usize * 3);
     let r = ratio((t1, small), (t2, large));
-    eprintln!("страниц: {small} — {t1:?}, {large} — {t2:?}, отношение {r:.2}");
-    assert!(r <= 2.5, "время не линейно: {r:.2}");
+    eprintln!("pages: {small} — {t1:?}, {large} — {t2:?}, ratio {r:.2}");
+    assert!(r <= 2.5, "the time is not linear: {r:.2}");
 }
 
-/// `/Annots` — ссылка на массив из 10⁶ `null` и `Square` в конце: при пределах по
-/// умолчанию — `Limit`, при поднятых — `Square` снят, `null` остались, предупреждение
+/// `/Annots` is a reference to an array of 10⁶ `null` and a `Square` at the end: at the default
+/// limits `Limit`, at raised ones the `Square` is removed, the `null`s stay, a warning
 /// `annots.not_annotation`.
 #[test]
-#[ignore = "бомба: release, по одной"]
+#[ignore = "bomb: release, one by one"]
 fn million_nulls() {
     const NULLS: usize = 1_000_000;
     let bytes = file(6, |number, out| match number {
@@ -249,10 +250,10 @@ fn million_nulls() {
     let mut doc = open(bytes.clone(), &Limits::default());
     let start = Instant::now();
     let error =
-        annots::apply(&mut doc, &drop_all, &EditOptions::default()).expect_err("предел элементов");
+        annots::apply(&mut doc, &drop_all, &EditOptions::default()).expect_err("the items limit");
     assert_eq!(error.kind, ErrorKind::Limit, "{error}");
     assert!(doc.store().changed().next().is_none());
-    eprintln!("10⁶ null, пределы по умолчанию: {:?}", start.elapsed());
+    eprintln!("10⁶ null, default limits: {:?}", start.elapsed());
     let raised = Limits {
         items: 2_000_000,
         value_items: 2_000_000,
@@ -260,8 +261,8 @@ fn million_nulls() {
     };
     let mut doc = open(bytes, &raised);
     let start = Instant::now();
-    let report = annots::apply(&mut doc, &drop_all, &EditOptions::default()).expect("операция");
-    eprintln!("10⁶ null, поднятые пределы: {:?}", start.elapsed());
+    let report = annots::apply(&mut doc, &drop_all, &EditOptions::default()).expect("operation");
+    eprintln!("10⁶ null, raised limits: {:?}", start.elapsed());
     assert_eq!(report.dropped.get(&Name::new("Square")), Some(&1));
     assert!(
         report
@@ -274,10 +275,10 @@ fn million_nulls() {
     assert!(items.iter().all(|item| *item == Object::Null));
 }
 
-/// Цикл `/Parent` у всплывающих: 5 ↔ 6, 7 — сам себе родитель, 8 — на `Square` 9,
-/// чей `/Popup` — 8. Все планы — итог или отказ, без паники и зависания.
+/// A `/Parent` loop among popups: 5 ↔ 6, 7 is its own parent, 8 points to `Square` 9, whose
+/// `/Popup` is 8. All plans are an outcome or a refusal, with no panic and no hang.
 #[test]
-#[ignore = "бомба: release, по одной"]
+#[ignore = "bomb: release, one by one"]
 fn popup_parent_cycle() {
     let bytes = file(9, |number, out| {
         let text = match number {
@@ -287,7 +288,7 @@ fn popup_parent_cycle() {
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
                  /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R] >>",
             ),
-            4 => String::from_utf8(CONTENT.to_vec()).expect("текст"),
+            4 => String::from_utf8(CONTENT.to_vec()).expect("text"),
             5 => popup_text(6),
             6 => popup_text(5),
             7 => popup_text(7),
@@ -327,22 +328,22 @@ fn popup_parent_cycle() {
     }
     assert!(outcomes.iter().any(|ok| *ok));
     let doc = open(bytes, &Limits::default());
-    let page = doc.page(1).expect("страница").expect("читается");
+    let page = doc.page(1).expect("page").expect("is readable");
     for purpose in [Purpose::Print, Purpose::View] {
         let _ = page.annotations_for(purpose);
     }
-    eprintln!("цикл /Parent: {:?}", start.elapsed());
+    eprintln!("/Parent cycle: {:?}", start.elapsed());
 }
 
-/// Открытая видимая всплывающая с родителем `parent`.
+/// An open visible popup with the parent `parent`.
 fn popup_text(parent: u32) -> String {
     format!(
         "<< /Type /Annot /Subtype /Popup /Rect [0 0 10 10] /F 4 /Open true /Parent {parent} 0 R >>"
     )
 }
 
-/// Одна страница с `n` аннотациями `Square` (`/F 4`) с одним общим видом: 1 — каталог,
-/// 2 — дерево, 3 — страница, 4 — содержимое, 5 — вид, 6… — аннотации.
+/// One page with `n` `Square` annotations (`/F 4`) with one shared appearance: 1 is the catalog, 2
+/// the tree, 3 the page, 4 the content, 5 the appearance, 6… the annotations.
 fn one_view(n: u32) -> Vec<u8> {
     file(5 + n, |number, out| match number {
         1 => out.extend_from_slice(b"<< /Type /Catalog /Pages 2 0 R >>"),
@@ -376,10 +377,11 @@ fn one_view(n: u32) -> Vec<u8> {
     })
 }
 
-/// П2, «Бомбы»: 10⁵ аннотаций с одним видом на странице — впечатаны все, в ресурсах
-/// страницы одна запись вида, часть впечатывания ≤ 10⁵ · 64 байт, время линейно.
+/// P2, 'Bombs': 10⁵ annotations with one appearance on a page: all are flattened, in the page
+/// resources there is one appearance entry, the flattening part ≤ 10⁵ · 64 bytes, the time is
+/// linear.
 #[test]
-#[ignore = "бомба: release, по одной"]
+#[ignore = "bomb: release, one by one"]
 fn many_stamps_of_one_view_linear() {
     let limits = limits();
     let plan = Annotations {
@@ -394,17 +396,18 @@ fn many_stamps_of_one_view_linear() {
         for _ in 0..3 {
             let mut doc = open(bytes.clone(), &limits);
             let start = Instant::now();
-            let report = annots::apply(&mut doc, &plan, &EditOptions::default()).expect("операция");
+            let report =
+                annots::apply(&mut doc, &plan, &EditOptions::default()).expect("operation");
             let spent = start.elapsed();
             best = Some(best.map_or(spent, |b| b.min(spent)));
             last = Some((report, doc));
         }
-        let (report, doc) = last.expect("три прогона");
+        let (report, doc) = last.expect("three runs");
         assert_eq!(
             report.stamped.get(&Name::new("Square")),
             Some(&(n as usize))
         );
-        (best.expect("три прогона"), doc)
+        (best.expect("three runs"), doc)
     };
     let (small, large) = (20_000, 100_000);
     let (t1, _) = stamp(small);
@@ -416,34 +419,33 @@ fn many_stamps_of_one_view_linear() {
     let Some(Object::Dict(xobjects)) = resources.get(b"XObject") else {
         panic!("/XObject: {resources:?}");
     };
-    assert_eq!(xobjects.len(), 1, "одна запись вида");
+    assert_eq!(xobjects.len(), 1, "one appearance entry");
     let Some(Object::Array(parts)) = page.get(b"Contents") else {
         panic!("/Contents");
     };
     let last = parts
         .last()
         .and_then(Object::as_ref_id)
-        .expect("часть впечатывания");
-    let Body::Stream(stream) = &doc.get(last).expect("часть").expect("есть").body else {
-        panic!("часть не поток");
+        .expect("flattening part");
+    let Body::Stream(stream) = &doc.get(last).expect("part").expect("present").body else {
+        panic!("the part is not a stream");
     };
     let mut work = ifpdf_model::filter::Work::new(1 << 30);
     let mut size = 0usize;
     doc.decode(stream, 1 << 30, &mut work, |chunk| size += chunk.len())
-        .expect("распаковка");
-    assert!(
-        size <= large as usize * 64,
-        "часть впечатывания: {size} байт"
-    );
+        .expect("decompression");
+    assert!(size <= large as usize * 64, "flattening part: {size} bytes");
     let r = ratio((t1, small), (t2, large));
-    eprintln!("один вид: {small} — {t1:?}, {large} — {t2:?}, отношение {r:.2}, часть {size} байт");
-    assert!(r <= 2.5, "время не линейно: {r:.2}");
+    eprintln!(
+        "one appearance: {small} — {t1:?}, {large} — {t2:?}, ratio {r:.2}, part {size} bytes"
+    );
+    assert!(r <= 2.5, "the time is not linear: {r:.2}");
 }
 
-/// Одна страница: `n` аннотаций по очереди `Square` (остаётся) и `Stamp` (впечатывается,
-/// общий вид 5); `/Rect` не пересекаются; `views` — у каждой `Stamp` свой вид (объекты
-/// после аннотаций). 1 — каталог, 2 — дерево, 3 — страница, 4 — содержимое, 5 — вид,
-/// 6… — аннотации.
+/// One page: `n` annotations alternating `Square` (stays) and `Stamp` (is flattened, shared
+/// appearance 5); the `/Rect`s do not intersect; `views`: each `Stamp` has its own appearance
+/// (objects after the annotations). 1 is the catalog, 2 the tree, 3 the page, 4 the content, 5 the
+/// appearance, 6… the annotations.
 fn alternating(n: u32, views: bool) -> Vec<u8> {
     let extra = if views { n } else { 0 };
     file(5 + n + extra, |number, out| match number {
@@ -486,7 +488,7 @@ fn alternating(n: u32, views: bool) -> Vec<u8> {
     })
 }
 
-/// Ревью диффа П2 (Д3): время операции на `alternating` у двух размеров; отношение к N.
+/// Diff review of P2 (D3): the operation time on `alternating` for two sizes; the ratio to N.
 fn alternating_ratio(views: bool, small: u32, large: u32) -> f64 {
     let limits = limits();
     let time = |n: u32| {
@@ -504,24 +506,24 @@ fn alternating_ratio(views: bool, small: u32, large: u32) -> f64 {
     };
     let (t1, t2) = (time(small), time(large));
     let r = ratio((t1, small), (t2, large));
-    eprintln!("views {views}: {small} — {t1:?}, {large} — {t2:?}, отношение {r:.2}");
+    eprintln!("views {views}: {small} — {t1:?}, {large} — {t2:?}, ratio {r:.2}");
     r
 }
 
-/// П2, ревью диффа (Д3): оставленные и впечатанные вперемежку, `/Rect` не пересекаются
-/// (`annots.order` проверяет каждую пару) — время линейно.
+/// P2, diff review (D3): the kept and flattened ones alternate, the `/Rect`s do not intersect
+/// (`annots.order` checks every pair): the time is linear.
 #[test]
-#[ignore = "бомба: release, по одной"]
+#[ignore = "bomb: release, one by one"]
 fn order_check_linear() {
     let r = alternating_ratio(false, 20_000, 100_000);
-    assert!(r <= 2.5, "время не линейно: {r:.2}");
+    assert!(r <= 2.5, "the time is not linear: {r:.2}");
 }
 
-/// П2, ревью диффа (Д3): у каждой впечатанной свой вид (`add_resource` на каждый) — время
-/// линейно (размеры — в пределах числа записей xref `limits()`).
+/// P2, diff review (D3): each flattened one has its own appearance (`add_resource` for each): the
+/// time is linear (the sizes are within the number of xref entries of `limits()`).
 #[test]
-#[ignore = "бомба: release, по одной"]
+#[ignore = "bomb: release, one by one"]
 fn many_views_linear() {
     let r = alternating_ratio(true, 10_000, 50_000);
-    assert!(r <= 2.5, "время не линейно: {r:.2}");
+    assert!(r <= 2.5, "the time is not linear: {r:.2}");
 }

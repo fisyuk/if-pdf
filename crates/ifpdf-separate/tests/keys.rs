@@ -1,7 +1,7 @@
-//! Printer's keys through the separation API (brief S1-78-P3, п. 9): `Options::keys`
-//! reaches the census and the render — the files of a page under a rule are the files of
-//! its twin page, byte for byte, names included, at 8 and 16 bit. The rules themselves
-//! are checked in `ifpdf-content/tests/force.rs` and `ifpdf-render/tests/keys.rs`.
+//! Printer's keys through the separation API (brief S1-78-P3, item 9): `Options::keys` reaches the
+//! census and the render — the files of a page under a rule are the files of its twin page, byte
+//! for byte, names included, at 8 and 16 bit. The rules themselves are checked in
+//! `ifpdf-content/tests/force.rs` and `ifpdf-render/tests/keys.rs`.
 mod util;
 
 use ifpdf_content::Force;
@@ -194,7 +194,7 @@ fn opaque_reaches_the_census_of_the_pages() {
     }
 }
 
-// ---- К7: the device link (brief S1-78-P3, п. 7) ---------------------------------
+// ---- K7: the device link (brief S1-78-P3, item 7) ---------------------------------
 
 /// A page gs was measured on: the case `name` of the request `request` in
 /// `docs/tasks/S1-78-P3/method/` (media 240 × 100; objects 1–4 are the catalog, the page
@@ -371,13 +371,13 @@ fn k7_tint_link_leaves_pixels_without_ink() {
     }
 }
 
-/// The link runs on render rows, before the reducer (brief п. 7): at downscale 2 the
-/// linked plates are the reducer applied to the linked plates at downscale 1. The tint
-/// link is not linear (C squared, Y = 51 where there is ink), so the two orders differ
-/// wherever a 2 × 2 block mixes ink and paper; on `flat` the fill `4 15 20 70 re` covers
-/// render rows 15–84 of a media 100 high, so the block of output row 7 holds row 14
-/// (paper) and row 15 (ink). The reducer of the test, (Σ + ⌊N²/2⌋) div N² per plate
-/// (brief S1-78 П2б, `src/downscale.rs`), is first held against the run without the link.
+/// The link runs on render rows, before the reducer (brief item 7): at downscale 2 the linked
+/// plates are the reducer applied to the linked plates at downscale 1. The tint link is not linear
+/// (C squared, Y = 51 where there is ink), so the two orders differ wherever a 2 × 2 block mixes
+/// ink and paper; on `flat` the fill `4 15 20 70 re` covers render rows 15–84 of a media 100 high,
+/// so the block of output row 7 holds row 14 (paper) and row 15 (ink). The reducer of the test,
+/// (Σ + ⌊N²/2⌋) div N² per plate (brief S1-78 P2b, `src/downscale.rs`), is first held against the
+/// run without the link.
 #[test]
 fn k7_link_runs_before_the_reducer() {
     if closed_absent("docs/tasks/S1-78-P3/method") {

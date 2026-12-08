@@ -1,5 +1,5 @@
-//! Перепись возможностей страницы (`research/20` §7, «Учёт задачи»): признак — задача,
-//! которая его умеет. Страница готова к рендеру, когда готовы все её признаки.
+//! Census of the page capabilities (`research/20` §7, 'Task accounting'): a feature is the task
+//! that handles it. A page is ready to render when all its features are ready.
 
 macro_rules! features {
     ($($variant:ident = $name:literal, $task:literal;)*) => {
@@ -47,10 +47,11 @@ features! {
     SeparationAll = "all", "R5";
     SeparationNone = "none", "R5";
     Overprint = "overprint", "R5";
-    // `/DefaultGray`, `/DefaultCMYK` текущих ресурсов при выборе DeviceGray, DeviceCMYK —
-    // замена по ISO 32000-2 §8.6.5.6 (бриф S1-49, посадка 2; решение Ильи 2026-12-03:
-    // ICCBased не выходного профиля переводит и чистый K — заметка `render.default_applied`).
-    // `/DefaultRGB` — признак `default_rgb`.
+    // `/DefaultGray`, `/DefaultCMYK` of the current resources when DeviceGray, DeviceCMYK is
+    // selected: a replacement by ISO 32000-2 §8.6.5.6 (brief S1-49, part 2; Ilya's decision
+    // 2026-12-03: an ICCBased space that is not the output profile converts, and so does pure K;
+    // the note is `render.default_applied`).
+    // `/DefaultRGB` is the feature `default_rgb`.
     DefaultSpace = "default_space", "R5";
     DeviceParams = "device_params", "R5";
     Image = "image", "R7";
@@ -76,8 +77,8 @@ features! {
     ImageDecode = "image_decode", "R7";
     ImageInterpolate = "image_interpolate", "R7";
     TextType1 = "text_type1", "R8";
-    // Бриф S1-18, Р11: `MMType1` — задача «R8+» (очередь); предопределённые CMap и
-    // CMap-потоки — S1-41, посадка 2.
+    // Brief S1-18, R11: `MMType1` is the task 'R8+' (queue); predefined CMaps and CMap streams are
+    // S1-41, part 2.
     TextMMType1 = "text_mmtype1", "R8+";
     TextTrueType = "text_truetype", "R8";
     TextType0Identity = "text_type0_identity", "R8";
@@ -88,11 +89,11 @@ features! {
     FontProgramMetrics = "font_program_metrics", "R8";
     TextClip = "text_clip", "R8";
     TextClipEmpty = "text_clip_empty", "R8";
-    // Бриф S1-18, Р11: новые — в конце блока R8. Видимый глиф не Type 3 в режиме `Tr`
-    // 1, 2, 5, 6 — обводка пути глифа (шаг 5, после S1-24).
+    // Brief S1-18, R11: new ones at the end of the R8 block. A visible glyph that is not Type 3 in
+    // mode `Tr` 1, 2, 5, 6: the stroke of the glyph path (step 5, after S1-24).
     TextStroke = "text_stroke", "R8";
-    // Нет программы у простого шрифта (кроме Type 3) или у потомка Type0 (ISO
-    // 32000-1 §9.5): подстановка по своей карте (Р5).
+    // No program for a simple font (except Type 3) or for a Type0 descendant (ISO 32000-1 §9.5):
+    // substitution by its own map (R5).
     TextUnembedded = "text_unembedded", "R8";
     ShadingFunction = "shading_1", "R9";
     ShadingAxial = "shading_2", "R9";
@@ -102,8 +103,8 @@ features! {
     ShadingCoons = "shading_6", "R9";
     ShadingTensor = "shading_7", "R9";
     ShadingPattern = "shading_pattern", "R9";
-    // Бриф S1-19, Р9: плиточные паттерны в S1-19 не входят — S1-49, посадка 3 (рендер
-    // готов; в компоновщике — «R10 (S1-20, шаг 5)», пока его нет).
+    // Brief S1-19, R9: tiling patterns are not part of S1-19; they are S1-49, part 3 (the render is
+    // ready; in the compositor it is 'R10 (S1-20, step 5)' until that exists).
     TilingColored = "tiling_colored", "R9";
     TilingUncolored = "tiling_uncolored", "R9";
     FormGroup = "form_group", "R10";
@@ -116,65 +117,70 @@ features! {
     ConstantAlpha = "constant_alpha", "R10";
     AlphaIsShape = "alpha_is_shape", "R10";
     TextKnockout = "text_knockout", "R10";
-    // Бриф S1-21, Р9: вид аннотаций готов с частью 2, слои — с частью 1; `ifpdf-render`
-    // метки «R11» и «R11 слои» не держит. Аннотация без `/AP` — «пусто», починка или
-    // `annotation_synth` (Р3).
+    // Brief S1-21, R9: the annotation appearance is ready with part 2, layers with part 1;
+    // `ifpdf-render` does not keep the labels 'R11' and 'R11 layers'. An annotation without `/AP`
+    // is 'empty', a repair or `annotation_synth` (R3).
     Annotation = "annotation", "R11";
     OptionalContent = "optional_content", "R11 layers";
     XObjectOc = "xobject_oc", "R11 layers";
-    // Бриф S1-21, Р2, Р3, Р9: свой рисунок gs (рамка `Link` с видом без `/BS`, окно
-    // `Popup`, вид без `/AP`), `/FixedPrint`, PDF 2.0 `/CA`, `/ca`, `/BM` и `NoRotate`
-    // на повёрнутой странице — «R11+», вне задачи.
+    // Brief S1-21, R2, R3, R9: the own drawing of gs (a `Link` border with an appearance without
+    // `/BS`, a `Popup` window, an appearance without `/AP`), `/FixedPrint`, PDF 2.0 `/CA`, `/ca`,
+    // `/BM` and `NoRotate` on a rotated page are 'R11+', outside the task.
     AnnotationSynth = "annotation_synth", "R11+";
     AnnotationFixedPrint = "annotation_fixed_print", "R11+";
     AnnotationOpacity = "annotation_opacity", "R11+";
     AnnotationNoRotate = "annotation_no_rotate", "R11+";
-    // Бриф S1-20, Р3 п. 8 и Р13. Не в конце перечисления: последние три держит тест
-    // S1-14 (`tests/s114.rs`, `new_features_come_last`); порядок прежних не меняется.
-    // Задача — «R10+» (виды без модели; метка «R10+ (S1-20)» в `ifpdf-render`, шаг 4).
-    // `image_smask_in_mask` — «R10» с шага 5а: рисуется по стандарту (ISO 32000-1,
-    // табл. 89, `SMask`), где gs иначе — `pdf.by_standard`. `soft_light` — «R10» с
-    // посадки 1 S1-49: рисуется по ISO 32000-1 §11.3.5 (16 бит — со счётом О13).
+    // Brief S1-20, R3 item 8 and R13. Not at the end of the enumeration: the last three are held by
+    // the test of S1-14 (`tests/s114.rs`, `new_features_come_last`); the order of the earlier ones
+    // does not change.
+    // The task is 'R10+' (kinds without a model; the label 'R10+ (S1-20)' in `ifpdf-render`, step
+    // 4).
+    // `image_smask_in_mask` is 'R10' since step 5a: it is drawn by the standard (ISO 32000-1, Table
+    // 89, `SMask`), where gs differs: `pdf.by_standard`. `soft_light` is 'R10' since part 1 of
+    // S1-49: it is drawn by ISO 32000-1 §11.3.5 (16 bit: with the O13 count).
     SoftLight = "soft_light", "R10";
     ImageSmaskInMask = "image_smask_in_mask", "R10";
     GroupSubtype = "group_subtype", "R10+";
     GroupSpace = "group_space", "R10+";
-    // Бриф S1-20, Р2: компоновщик gs включён по ресурсам страницы (`research/27` §1).
-    // Ставит его `ifpdf-render` (модуль `gs_compositor`), интерпретатор — никогда.
+    // Brief S1-20, R2: the gs compositor is enabled by the page resources (`research/27` §1).
+    // It is set by `ifpdf-render` (module `gs_compositor`), never by the interpreter.
     GsCompositor = "gs_compositor", "R10";
-    // Бриф S1-29, Р5: неготовое рендера в группах, видимое переписи. Группа мягкой маски с
-    // `/CS` (или `/ColorSpace`) ICCBased, CalGray, CalRGB, Lab — то же условие, что у
-    // `open_mask` рендера; готов с S1-40 (бриф Р4, Р6: маска без управления цветом, как gs,
-    // решение Ильи 2026-12-01 — «R10»), признак остаётся: видно, где маска CIE. CalRGB и
-    // CalGray в дереве пространства рисования мягкой маски (само, база Indexed и узора,
-    // запасное Separation и DeviceN) — у рендера модели нет («R5+»). Не в конце
-    // перечисления: как у S1-20, последние четыре держит `tests/s114.rs`.
+    // Brief S1-29, R5: what is not ready in the render, in groups, visible to the census. A soft
+    // mask group with `/CS` (or `/ColorSpace`) ICCBased, CalGray, CalRGB, Lab: the same condition
+    // as in `open_mask` of the render; ready since S1-40 (brief R4, R6: a mask without colour
+    // management, as gs does, Ilya's decision 2026-12-01: 'R10'), the feature remains: it shows
+    // where the mask is CIE. CalRGB and CalGray in the tree of the soft mask's drawing space (the
+    // space itself, the base of Indexed and of a pattern, the alternate of Separation and DeviceN)
+    // have no model in the render ('R5+'). Not at the end of the enumeration: as in S1-20, the last
+    // four are held by `tests/s114.rs`.
     SoftMaskCie = "soft_mask_cie", "R10";
     CalInSoftMask = "cal_in_soft_mask", "R5+";
-    // Бриф S1-34, Р10: `/DefaultRGB` текущих ресурсов при выборе DeviceRGB — замена по
-    // ISO 32000-2 §8.6.5.6. Не в конце перечисления: последние четыре держит
-    // `tests/s114.rs`, новые — до `Transfer` (`tests/s129.rs`).
+    // Brief S1-34, R10: `/DefaultRGB` of the current resources when DeviceRGB is selected: a
+    // replacement by ISO 32000-2 §8.6.5.6. Not at the end of the enumeration: the last four are
+    // held by `tests/s114.rs`, new ones go before `Transfer` (`tests/s129.rs`).
     DefaultRgb = "default_rgb", "R5";
-    // Бриф S1-41, Р5; ревью диффа посадки 2, М3: отказ шрифта Type0 по CMap (имя не из
-    // 141 и не `Identity-*`, битый поток) виден переписи без рендера (принцип 2). Класс —
-    // «gs рисует, мы нет», как отказ `GsOnly`: Type0 простым шрифтом не подменяем, задачи
-    // «на потом» нет (решение координатора, `review.md`, ревью диффа посадки 2, п. 6). Не
-    // в конце перечисления: как у S1-20, последние четыре держит `tests/s114.rs`.
+    // Brief S1-41, R5; diff review of part 2, M3: a Type0 font refused because of its CMap (a name
+    // not among the 141 and not `Identity-*`, a broken stream) is visible to the census without
+    // rendering (principle 2). The class is 'gs draws, we do not', like the `GsOnly` refusal: we do
+    // not replace Type0 with a simple font, and there is no 'later' task (coordinator's decision,
+    // `review.md`, diff review of part 2, item 6). Not at the end of the enumeration: as in S1-20,
+    // the last four are held by `tests/s114.rs`.
     TextType0CMapRefused = "text_type0_cmap_refused", "gs draws, we do not";
-    // Бриф S1-15, Р10 п. 10, замер П1: `/TR`, `/TR2` функцией или массивом меняют
-    // пластины gs; модель переноса не замерена. Не в конце перечисления: последние три
-    // держит тест S1-14 (`tests/s114.rs`, `new_features_come_last`), как у S1-20.
+    // Brief S1-15, R10 item 10, measurement P1: `/TR`, `/TR2` as a function or an array change the
+    // gs plates; the transfer model is not measured. Not at the end of the enumeration: the last
+    // three are held by the test of S1-14 (`tests/s114.rs`, `new_features_come_last`), as in S1-20.
     Transfer = "transfer", "R5+";
     GsRepair = "gs_repair", "Ilya";
     InkDrop = "ink_drop", "Ilya";
-    // Бриф S1-14, Р2: новые — в конце, порядок признаков в CSV S1-12 не сдвигается.
-    // Видимая обводка `S`, `s`, `B`, `B*`, `b`, `b*` — R4: рисует S1-24 (бриф S1-24, Р10
-    // п. 7, Р12). Обводка узором, под текстовой обтравкой, в группе или в цвете не R4
-    // остаётся неготовой через свои признаки.
+    // Brief S1-14, R2: new ones go at the end, the order of the features in the CSV of S1-12 does
+    // not shift.
+    // A visible stroke `S`, `s`, `B`, `B*`, `b`, `b*` is R4: drawn by S1-24 (brief S1-24, R10 item
+    // 7, R12). A stroke with a pattern, under a text clip, in a group or in a colour is not R4: it
+    // stays not ready through its own features.
     Stroke = "stroke", "R4";
-    // `ri` или `/RI`, в том числе с неизвестным именем: R4 рисует все четыре намерения.
+    // `ri` or `/RI`, including one with an unknown name: R4 draws all four rendering intents.
     Intent = "intent", "R4";
-    // Бриф S1-24, Р10 п. 8: видимая обводка цветом-паттерном (плиточным или шейдингом)
-    // держится до S1-19 — она красит узором область `stroke_area`.
+    // Brief S1-24, R10 item 8: a visible stroke with a pattern colour (tiling or shading) is held
+    // until S1-19: it paints the area `stroke_area` with the pattern.
     StrokePattern = "stroke_pattern", "S1-19";
 }

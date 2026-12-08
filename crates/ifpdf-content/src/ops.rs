@@ -1,4 +1,4 @@
-//! Операторы содержимого (табл. A.1) по правилу четырёх случаев (бриф S1-12, п. 8).
+//! Content operators (Table A.1) by the four-case rule (brief S1-12, item 8).
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -18,14 +18,14 @@ use crate::run::{At, Cont, Level, Mark, NewFrame, Run, ScopeData, ScopeKey, quot
 use crate::space::{DefaultKey, DefaultValue, Node, device, parse};
 use crate::state::{BlackPoint, Clip, Dash, FillRule, GState, Group, Segment, SoftMask};
 
-/// Найденный ресурс: значение, место и контекст, где он найден.
+/// A found resource: the value, the place and the context where it was found.
 type Found = (Value, Place, usize);
 
 pub(crate) mod search;
 
-/// Привязанный кадр (S1-22): ячейка паттерна, глиф Type 3, группа мягкой маски, вид
-/// аннотации — gs ищет имя у страницы раньше вызывающих, а за таким кадром ниже T сразу
-/// идут ресурсы страницы.
+/// A bound frame (S1-22): a pattern cell, a Type 3 glyph, a soft mask group, an annotation
+/// appearance: gs looks for the name at the page before the callers, and behind such a frame below
+/// T the page resources follow at once.
 fn bound(level: Level) -> bool {
     matches!(
         level,
@@ -33,20 +33,20 @@ fn bound(level: Level) -> bool {
     )
 }
 
-/// Кадр, поиск ниже которого — класс Г (решение 2026-11-28; у gs — раздел errors):
-/// ячейка паттерна, глиф Type 3 (`d0` и `d1`), группа мягкой маски.
+/// A frame below which the lookup is class G (decision 2026-11-28; in gs, the errors section): a
+/// pattern cell, a Type 3 glyph (`d0` and `d1`), a soft mask group.
 fn cuts(level: Level) -> bool {
     matches!(level, Level::Pattern | Level::Glyph | Level::Mask)
 }
 
-/// Вид операнда.
+/// The operand kind.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Arg {
     Num,
     Name,
     Str,
     Array,
-    /// Имя или словарь (свойство `BDC`/`DP`).
+    /// A name or a dictionary (the property of `BDC`/`DP`).
     Prop,
 }
 
@@ -60,26 +60,26 @@ fn fits(object: &Object, arg: Arg) -> bool {
     }
 }
 
-/// Число операнда (проверено `fits`).
+/// The operand number (checked by `fits`).
 pub(crate) fn num(object: &Object) -> f64 {
     number(object).unwrap_or(0.0)
 }
 
-/// Значение по чтению gs (`read::gs_number`) или точное — для чисел словаря.
+/// A value as gs reads it (`read::gs_number`) or exact, for dictionary numbers.
 fn gs_or_exact(object: &Object) -> Option<(f64, f64, bool)> {
     let exact = number(object)?;
     let (gs, beyond) = gs_number(object)?;
     Some((exact, gs, beyond))
 }
 
-/// Числа ключа-массива: точные, по чтению gs и был ли предел чтения gs.
+/// The numbers of an array key: exact, as gs reads them, and whether the gs read limit was hit.
 pub(crate) struct Numbers {
     exact: Vec<f64>,
     gs: Vec<f64>,
     beyond: bool,
 }
 
-/// Прямоугольник из углов `[x1 y1 x2 y2]`, нормализован.
+/// A rectangle from the corners `[x1 y1 x2 y2]`, normalized.
 fn rect_from(corners: &[f64]) -> Option<Rect> {
     let [x1, y1, x2, y2] = <[f64; 4]>::try_from(corners).ok()?;
     Some(Rect {
@@ -90,7 +90,7 @@ fn rect_from(corners: &[f64]) -> Option<Rect> {
     })
 }
 
-/// Имя операнда.
+/// The operand name.
 pub(crate) fn name_of(object: &Object) -> Name {
     match object {
         Object::Name(name) => name.clone(),
@@ -98,26 +98,26 @@ pub(crate) fn name_of(object: &Object) -> Name {
     }
 }
 
-/// Плиточная ячейка после рисования.
+/// A tiling cell after drawing.
 pub(crate) struct Cell<'d> {
     pub(crate) pattern: Arc<PatternRef<'d>>,
     pub(crate) color: Color<'d>,
-    /// Ячейка обводки, а не заливки.
+    /// A stroke cell, not a fill one.
     pub(crate) stroke: bool,
-    /// Разобранная ячейка и плитки приёмника (бриф S1-49, посадка 3, правило 1) — после
-    /// первого входа; `next` — номер следующей плитки.
+    /// The parsed cell and the sink's tiles (brief S1-49, part 3, rule 1), after the first entry;
+    /// `next` is the number of the next tile.
     pub(crate) ready: Option<Arc<Ready<'d>>>,
     pub(crate) next: usize,
-    /// После последней плитки — обводка `B`, `b` (заливка узором-плиткой) или остаток
-    /// показа текста.
+    /// After the last tile: the stroke of `B`, `b` (a fill with a tiling pattern) or the rest of
+    /// the text show.
     pub(crate) then: Option<Then>,
 }
 
-/// Продолжение после плиток ячейки (бриф S1-49, посадка 3).
+/// The continuation after the tiles of a cell (brief S1-49, part 3).
 pub(crate) enum Then {
-    /// Обводка `B`, `b` после плиток заливки.
+    /// The stroke of `B`, `b` after the fill tiles.
     Late(Box<LateStroke>),
-    /// Показ текста после плиток заливки пачки глифов.
+    /// The text show after the fill tiles of a glyph batch.
     Show(Box<crate::text::Show>),
 }
 
@@ -130,21 +130,22 @@ impl Then {
     }
 }
 
-/// Обводка `B`, `b` после плиток заливки: путь, места, обтравка `W` того же оператора.
+/// The stroke of `B`, `b` after the fill tiles: the path, the places, the `W` clip of the same
+/// operator.
 pub(crate) struct LateStroke {
     path: Arc<crate::state::Path>,
     spans: Vec<crate::events::Span>,
     clip: Option<FillRule>,
 }
 
-/// Цвет — плиточный узор.
+/// The colour is a tiling pattern.
 fn tiling_color(color: &Color<'_>) -> bool {
     matches!(&*color.space, ColorSpace::Pattern { .. })
         && color.pattern.as_ref().is_some_and(|p| p.tiling)
 }
 
-/// Обводка `B`, `b` после плиток заливки (бриф S1-49, посадка 3): рисование обводки, её
-/// ячейка узора-плитки, затем обтравка `W` оператора.
+/// The stroke of `B`, `b` after the fill tiles (brief S1-49, part 3): drawing the stroke, its
+/// tiling pattern cell, then the `W` clip of the operator.
 pub(crate) fn late_stroke(run: &mut Run<'_, '_>, late: LateStroke) -> Result<(), Error> {
     run.paint(
         PaintKind::Path {
@@ -185,7 +186,7 @@ pub(crate) fn late_stroke(run: &mut Run<'_, '_>, late: LateStroke) -> Result<(),
     Ok(())
 }
 
-/// Ячейка, разобранная один раз на рисование: исполняется на каждую плитку.
+/// A cell parsed once per drawing: executed for every tile.
 #[derive(Clone)]
 pub(crate) struct Ready<'d> {
     value: Value,
@@ -196,15 +197,16 @@ pub(crate) struct Ready<'d> {
     inherited: Option<bool>,
     content: Arc<Content>,
     mode: crate::run::Mode,
-    /// Начало ячейки (бриф S1-73 П1, Т2) с матрицей `ctm`, без обтравки `BBox` и альфы
-    /// плитки: у неокрашенного узора (§8.7.3.3) заливка и обводка — цвет `scn`.
+    /// The start of a cell (brief S1-73 P1, T2) with the matrix `ctm`, without the `BBox` clip and
+    /// the tile alpha: for an uncoloured pattern (§8.7.3.3) the fill and the stroke are the `scn`
+    /// colour.
     start: GState<'d>,
     key: Option<ScopeKey>,
-    /// Число плиток приёмника ([`crate::Sink::tiles`]); `None` — одно исполнение.
+    /// The number of the sink's tiles ([`crate::Sink::tiles`]); `None` is one execution.
     tiles: Option<usize>,
 }
 
-/// Разобранный ExtGState (табл. 58): только заданные ключи.
+/// A parsed ExtGState (Table 58): only the keys that are set.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ExtG {
     width: Option<f64>,
@@ -213,26 +215,26 @@ pub(crate) struct ExtG {
     miter: Option<f64>,
     dash: Option<Arc<Dash>>,
     intent: Option<Name>,
-    /// `/RI` с неизвестным именем: `intent` — `RelativeColorimetric` (решение
-    /// 2026-11-28, п. 3; бриф S1-14, Р14).
+    /// `/RI` with an unknown name: `intent` is `RelativeColorimetric` (decision 2026-11-28, item 3;
+    /// brief S1-14, R14).
     intent_unknown: bool,
     stroke_overprint: Option<bool>,
     fill_overprint: Option<bool>,
-    /// Ключ `op` есть в словаре, с любым значением: тогда `OP` ставит только обводку,
-    /// даже если `op` остановил разбор (`research/22` §16.1, замер `/OP true /op 5` =
-    /// `/OP true /op false`; промежуточное ревью диффа S1-20, п. 2).
+    /// The key `op` is in the dictionary, with any value: then `OP` sets only the stroke, even if
+    /// `op` stopped the parse (`research/22` §16.1, measurement `/OP true /op 5` = `/OP true /op
+    /// false`; interim diff review of S1-20, item 2).
     fill_overprint_key: bool,
-    /// Место первого ключа линии (`LW`, `ML`, `D`) с числом за пределом чтения gs
-    /// (`pdf.gs_limit`; бриф S1-24, Р10): после остановки раньше него — не действует.
+    /// The place of the first line key (`LW`, `ML`, `D`) with a number beyond the gs read limit
+    /// (`pdf.gs_limit`; brief S1-24, R10): after a stop before it, it does not apply.
     line_beyond: Option<u8>,
     mode: Option<u8>,
-    /// Шрифт и размер: точный и по чтению gs.
+    /// The font and the size: exact and as gs reads them.
     font: Option<(Arc<Font>, f64, f32)>,
     device: [Option<Value>; 7],
-    /// В действующем переносе (`/TR2`, без него `/TR`) после остановки разбора есть
-    /// функция: признак `transfer` (бриф S1-15, Р10 п. 10, замер П1).
+    /// The effective transfer (`/TR2`, without it `/TR`) has a function after the parse stop: the
+    /// `transfer` feature (brief S1-15, R10 item 10, measurement P1).
     transfer: bool,
-    /// По чтению gs (Р15); `flatness_beyond` — за пределом чтения gs.
+    /// As gs reads it (R15); `flatness_beyond` is beyond the gs read limit.
     flatness: Option<f64>,
     flatness_beyond: bool,
     smoothness: Option<f64>,
@@ -248,33 +250,33 @@ pub(crate) struct ExtG {
     black_point: Option<BlackPoint>,
     /// `/UseBlackPtComp` with an unknown value: `Default` with a `pdf.content` note.
     black_point_unknown: bool,
-    /// Что сказать при каждом `gs` с этим ExtGState, с местом ключа в порядке gs:
-    /// замечания ключей после места остановки отбрасываются (gs до них не доходит).
+    /// What to say at every `gs` with this ExtGState, with the key place in gs order: the remarks
+    /// of keys after the stop place are dropped (gs does not reach them).
     issues: Vec<(u8, Issue)>,
 }
 
-/// Замечание разбора ExtGState: класс Г (`pdf.gs_repair`) или 2 (`pdf.content`).
+/// An ExtGState parse remark: class G (`pdf.gs_repair`) or 2 (`pdf.content`).
 #[derive(Clone, Debug)]
 enum Issue {
     Repair(String),
     Content(String),
 }
 
-/// Итог проверки параметра устройства (`research/22` §16.2).
+/// The result of checking a device parameter (`research/22` §16.2).
 enum Device {
-    /// Значение ставится.
+    /// The value is set.
     Set,
-    /// Жалоба gs без остановки разбора: ключ не ставится.
+    /// A gs complaint without stopping the parse: the key is not set.
     Complain(&'static str),
-    /// Остановка разбора на этом ключе.
+    /// A parse stop at this key.
     Stop(String),
 }
 
-/// Место ключа ExtGState в порядке разбора gs: на первом неверном ключе gs
-/// останавливается, он и ключи после него не действуют, ключи до него — действуют;
-/// порядок записи не важен. Порядок — `research/22` §16 (ветка описателя S1-24, коммит
-/// 7fdb1d4, вводная координатора S1-20); места `BM`, `SMask`, `CA`, `ca` — и замер
-/// S1-20 (`measurements.md`).
+/// The place of an ExtGState key in gs parse order: on the first invalid key gs stops, it and the
+/// keys after it do not apply, the keys before it apply; the write order does not matter. The order
+/// is `research/22` §16 (the describer branch of S1-24, commit 7fdb1d4, the coordinator's briefing
+/// of S1-20); the places of `BM`, `SMask`, `CA`, `ca` are also the S1-20 measurement
+/// (`measurements.md`).
 fn gs_rank(key: &[u8]) -> Option<u8> {
     const ORDER: [&[u8]; 26] = [
         b"LW", b"LC", b"LJ", b"ML", b"D", b"RI", b"OP", b"op", b"OPM", b"Font", b"BG", b"BG2",
@@ -287,9 +289,9 @@ fn gs_rank(key: &[u8]) -> Option<u8> {
         .map(|place| place as u8)
 }
 
-/// Целое значения словаря по `research/22` §16.2: целое — младшие 32 бита как знаковое;
-/// вещественное с целым значением (по чтению gs) — оно же и `true` (gs предупреждает);
-/// дробное и не число — `None`.
+/// An integer of a dictionary value by `research/22` §16.2: an integer is the low 32 bits as
+/// signed; a real with an integer value (as gs reads it) is the same and also `true` (gs warns); a
+/// fractional one and a non-number give `None`.
 fn dict_int(object: &Object) -> Option<(i64, bool)> {
     match object {
         Object::Int(value) => Some((i64::from(*value as i32), false)),
@@ -301,8 +303,8 @@ fn dict_int(object: &Object) -> Option<(i64, bool)> {
     }
 }
 
-/// Массив пунктира по чтению gs (`research/22` §1, §16.2): элементы не меньше 0 и не все
-/// нули; пустой — сплошная линия.
+/// A dash array as gs reads it (`research/22` §1, §16.2): elements not less than 0 and not all
+/// zeros; an empty one is a solid line.
 fn dash_valid(array: &[f64]) -> Result<(), &'static str> {
     if array.iter().any(|value| *value < 0.0 || !value.is_finite()) {
         return Err("has a negative element");
@@ -313,8 +315,8 @@ fn dash_valid(array: &[f64]) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Режимы, которые gs принимает в `/BM` именем (табл. 136 ISO 32000-1; `Compatible` —
-/// как Normal, `CompatibleOverprint` — замер S1-20, R2 и R8): иное имя — ошибка.
+/// The modes that gs accepts in `/BM` by name (Table 136 of ISO 32000-1; `Compatible` as Normal,
+/// `CompatibleOverprint` is the S1-20 measurement, R2 and R8): another name is an error.
 fn blend_known(name: &[u8]) -> bool {
     matches!(
         name,
@@ -339,7 +341,7 @@ fn blend_known(name: &[u8]) -> bool {
     )
 }
 
-/// Действующий режим `/BM`: имя или первое известное имя массива, иначе Normal
+/// The effective `/BM` mode: a name or the first known name of an array, otherwise Normal
 /// (§11.3.5).
 fn blend_effective(blend: &Object) -> &[u8] {
     match blend {
@@ -354,8 +356,7 @@ fn blend_effective(blend: &Object) -> &[u8] {
 }
 
 impl ExtG {
-    /// Остановка разбора на ключе места `rank`: он и ключи дальше по порядку gs не
-    /// действуют.
+    /// A parse stop at the key of place `rank`: it and the keys further in gs order do not apply.
     fn cut(&mut self, rank: u8) {
         let off = |key: &[u8]| gs_rank(key).is_some_and(|place| place >= rank);
         if off(b"LW") {
@@ -389,7 +390,7 @@ impl ExtG {
         if off(b"Font") {
             self.font = None;
         }
-        // Слоты `device`: TR, TR2, BG, BG2, UCR, UCR2, HT.
+        // The `device` slots: TR, TR2, BG, BG2, UCR, UCR2, HT.
         let keys: [&[u8]; 7] = [b"TR", b"TR2", b"BG", b"BG2", b"UCR", b"UCR2", b"HT"];
         for (slot, key) in self.device.iter_mut().zip(keys) {
             if off(key) {
@@ -427,13 +428,13 @@ impl ExtG {
         if self.line_beyond.is_some_and(|place| place >= rank) {
             self.line_beyond = None;
         }
-        // Ключи после места остановки gs не читает: их замечаний нет (промежуточное
-        // ревью диффа S1-20, п. 5). Замечание самого ключа остановки остаётся.
+        // gs does not read the keys after the stop place: they have no remarks (interim diff review
+        // of S1-20, item 5). The remark of the stop key itself stays.
         self.issues.retain(|(place, _)| *place <= rank);
     }
 
-    /// Оценка байтов разобранного ExtGState для `Spent::held`: пунктир, копия `/BM`,
-    /// значения функций и маски. Шрифт — общий `Arc` памяти шрифтов.
+    /// An estimate of the bytes of a parsed ExtGState for `Spent::held`: the dash, a copy of `/BM`,
+    /// the function and mask values. The font is a shared `Arc` of the font memory.
     fn weight(&self) -> usize {
         let dash = self.dash.as_ref().map_or(0, |dash| 8 * dash.array.len());
         let blend = self
@@ -461,7 +462,7 @@ struct MaskSpec {
     transfer: Option<Value>,
 }
 
-/// `/BM /Normal` — один `Arc` на процесс: сброс режима в группе формы не выделяет.
+/// `/BM /Normal` is one `Arc` per process: resetting the mode in a form group does not allocate.
 fn normal_blend() -> Arc<Object> {
     static NORMAL: std::sync::OnceLock<Arc<Object>> = std::sync::OnceLock::new();
     NORMAL
@@ -469,17 +470,17 @@ fn normal_blend() -> Arc<Object> {
         .clone()
 }
 
-/// Паттерн ресурса.
+/// A resource pattern.
 #[derive(Clone, Debug)]
 pub(crate) struct PatternInfo {
     value: Value,
     tiling: bool,
     uncolored: bool,
-    /// Пространство и тип шейдинга у PatternType 2.
+    /// The space and the shading type of PatternType 2.
     shading: Option<(Arc<ColorSpace>, u8)>,
 }
 
-/// Шейдинг ресурса или паттерна.
+/// A shading of a resource or of a pattern.
 #[derive(Clone, Debug)]
 struct ShadingInfo {
     value: Value,
@@ -487,8 +488,8 @@ struct ShadingInfo {
     kind: u8,
 }
 
-/// Форма: BBox, `/Matrix`, группа. `*_gs` — числа по чтению gs для цепочки gs и
-/// обтравки рендера (бриф S1-14, Р15); `beyond` — среди них было за пределом чтения gs.
+/// A form: BBox, `/Matrix`, group. `*_gs` are numbers as gs reads them for the gs chain and the
+/// render clip (brief S1-14, R15); `beyond` means that some of them were beyond the gs read limit.
 #[derive(Clone, Debug)]
 struct FormInfo {
     bbox: Rect,
@@ -500,9 +501,8 @@ struct FormInfo {
 
 const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
-/// Кеши прогона по месту значения или номеру объекта (ревью диффа S1-12, п. 3): общий
-/// объект разбирается один раз, сколько бы контекстов и имён на него ни ссылалось.
-/// Каждая запись — в `Spent::held`.
+/// The run caches by value place or object number (diff review of S1-12, item 3): a shared object
+/// is parsed once, however many contexts and names refer to it. Each entry goes into `Spent::held`.
 #[derive(Default)]
 pub(crate) struct Caches<'d> {
     spaces: BTreeMap<Place, Result<Arc<ColorSpace>, Refusal>>,
@@ -511,30 +511,29 @@ pub(crate) struct Caches<'d> {
     shadings: BTreeMap<Place, Result<Arc<ShadingInfo>, Refusal>>,
     pub(crate) fonts: BTreeMap<Place, Result<Arc<Font>, Refusal>>,
     forms: BTreeMap<ObjId, Result<Arc<FormInfo>, Refusal>>,
-    /// Группа формы: разбор `/Group` и `/CS` — один раз на форму, а не на каждый `Do`.
+    /// A form group: the parse of `/Group` and `/CS` is once per form, not per `Do`.
     pub(crate) groups: BTreeMap<ObjId, Option<Group>>,
-    /// Фильтры изображений и их признаки переписи по объекту `/Filter`, если он по
-    /// ссылке.
+    /// Image filters and their census features by the `/Filter` object, if it is by reference.
     filters: BTreeMap<ObjId, Filters>,
     images: BTreeMap<ObjId, Result<Arc<Image>, Refusal>>,
-    /// Выбор `/Alternates` (E10) по объекту изображения: обход массива — один раз на
-    /// прогон, а не на каждый `Do` (ревью безопасности b667f98).
+    /// The choice of `/Alternates` (E10) by the image object: the array walk is once per run, not
+    /// per `Do` (security review b667f98).
     alternates: BTreeMap<ObjId, Option<Value>>,
-    /// `/Default*` контекста по ключу и что о нём сказано (бриф S1-34, Р10; ревью диффа
-    /// С1; бриф S1-49, посадка 2): разбор, сказанное и найденное значение — для события
-    /// поиска из кеша (четвёртое ревью правок посадки 1a S1-44, С2).
+    /// The `/Default*` of a context by key and what was said about it (brief S1-34, R10; diff
+    /// review S1; brief S1-49, part 2): the parse, what was said, and the found value, for the
+    /// lookup event from the cache (fourth review of the edits of part 1a of S1-44, S2).
     pub(crate) defaults:
         BTreeMap<(usize, DefaultKey), (DefaultValue, crate::space::Said, Option<Value>)>,
-    /// Замена мест Device-пространств общего пространства: (адрес пространства, адрес
-    /// `/Default*`) → (пространство, замена).
+    /// The replacement of places of Device spaces of a shared space: (the space address, the
+    /// `/Default*` address) → (the space, the replacement).
     pub(crate) substituted: BTreeMap<(usize, usize), (Arc<ColorSpace>, Arc<ColorSpace>)>,
-    /// Контексты, чьи `/Default*` разобраны при входе вне группы мягкой маски (бриф
-    /// S1-34, Р10; замер Ш0.9).
+    /// The contexts whose `/Default*` were parsed on entry outside a soft mask group (brief S1-34,
+    /// R10; measurement Sh0.9).
     pub(crate) default_outside_mask: std::collections::BTreeSet<usize>,
     _life: std::marker::PhantomData<&'d ()>,
 }
 
-/// Вид XObject по `/Subtype`.
+/// The XObject kind by `/Subtype`.
 #[derive(Clone, Copy)]
 enum XKind {
     Image,
@@ -543,12 +542,12 @@ enum XKind {
     Other,
 }
 
-/// Операторы построения пути.
+/// Path construction operators.
 fn construction(name: &[u8]) -> bool {
     matches!(name, b"m" | b"l" | b"c" | b"v" | b"y" | b"h" | b"re")
 }
 
-/// Операторы рисования пути.
+/// Path painting operators.
 fn painting(name: &[u8]) -> bool {
     matches!(
         name,
@@ -556,7 +555,7 @@ fn painting(name: &[u8]) -> bool {
     )
 }
 
-/// Текстовые операторы, которым нужен `BT`.
+/// Text operators that need `BT`.
 fn needs_text(name: &[u8]) -> bool {
     matches!(
         name,
@@ -564,7 +563,7 @@ fn needs_text(name: &[u8]) -> bool {
     )
 }
 
-/// Все операторы табл. A.1.
+/// All operators of Table A.1.
 fn known(name: &[u8]) -> bool {
     matches!(
         name,
@@ -642,8 +641,8 @@ fn known(name: &[u8]) -> bool {
 }
 
 impl<'i, 'd> Run<'i, 'd> {
-    /// Последние `kinds.len()` операндов нужных видов; мало или не тот вид — Г, лишние —
-    /// класс 2.
+    /// The last `kinds.len()` operands of the needed kinds; too few or a wrong kind is G, extra
+    /// ones are class 2.
     pub(crate) fn args<'o>(
         &mut self,
         name: &[u8],
@@ -686,8 +685,8 @@ impl<'i, 'd> Run<'i, 'd> {
         Some(tail)
     }
 
-    /// Числа операндов по чтению gs (`research/21` §1.1; бриф S1-14, Р15) — для цепочки
-    /// gs и рендера. Число за пределом чтения gs — точное, с `pdf.gs_limit`.
+    /// The operand numbers as gs reads them (`research/21` §1.1; brief S1-14, R15) for the gs chain
+    /// and the render. A number beyond the gs read limit is exact, with `pdf.gs_limit`.
     pub(crate) fn gs_values(&mut self, name: &[u8], operands: &[Object], at: At) -> Vec<f64> {
         let mut beyond = false;
         let values = operands
@@ -704,7 +703,7 @@ impl<'i, 'd> Run<'i, 'd> {
         values
     }
 
-    /// `pdf.gs_limit`: число за пределом чтения gs (`what` — где).
+    /// `pdf.gs_limit`: a number beyond the gs read limit (`what` is where).
     fn gs_limit_number(&mut self, what: &str, at: usize) {
         self.note(
             "pdf.gs_limit",
@@ -715,8 +714,9 @@ impl<'i, 'd> Run<'i, 'd> {
         );
     }
 
-    /// Хватает ли операндов: проверка до списка видов, который у DeviceN на N имён
-    /// стоил бы N на каждый `sc` (перепроверка ревью диффа, Н4). Мало — как у `args`.
+    /// Whether there are enough operands: the check goes before the list of kinds, which for
+    /// DeviceN with N names would cost N per `sc` (re-check of the diff review, N4). Too few is as
+    /// in `args`.
     fn enough(&mut self, name: &[u8], operands: &[Object], need: usize, at: At) -> bool {
         if operands.len() < need {
             self.repair(
@@ -728,9 +728,9 @@ impl<'i, 'd> Run<'i, 'd> {
         true
     }
 
-    /// Исполнить оператор.
-    /// Исполнение оператора. Операнды остаются в `ops` (буфер прогона переиспользуется);
-    /// текстовым операторам они отдаются целиком.
+    /// Execute an operator.
+    /// The execution of an operator. The operands stay in `ops` (the run buffer is reused); text
+    /// operators are given them whole.
     pub(crate) fn dispatch(
         &mut self,
         name: &[u8],
@@ -851,9 +851,9 @@ impl<'i, 'd> Run<'i, 'd> {
                 .map(|frame| frame.content.pos(at.from).stream.id());
             return Err(crate::memo::limit("page q depth limit exceeded", place));
         }
-        // Копия держит сверх предыдущей то, что у неё своё: пунктир и компоненты
-        // цвета. Пунктиров в стеках `q` — не больше одного стека операндов: иначе
-        // `[N чисел] 0 d q` × K держит K пунктиров (перепроверка ревью диффа, Н7).
+        // A copy holds beyond the previous one what is its own: the dash and the colour components.
+        // The dashes in the `q` stacks are at most one operand stack's worth: otherwise `[N
+        // numbers] 0 d q` × K holds K dashes (re-check of the diff review, N7).
         let Some(frame) = self.frames.last() else {
             return Ok(());
         };
@@ -879,7 +879,7 @@ impl<'i, 'd> Run<'i, 'd> {
                 Some(mut state) => {
                     self.saved_dash = self.saved_dash.saturating_sub(state.saved_dash);
                     self.saved_bytes = self.saved_bytes.saturating_sub(state.saved_bytes);
-                    // Матрицы текста — состояние текстового объекта, а не графики.
+                    // The text matrices are the state of the text object, not of the graphics.
                     state.text.matrix = frame.state.text.matrix;
                     state.text.line = frame.state.text.line;
                     state.text.known = frame.state.text.known;
@@ -918,8 +918,8 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Параметры линии (бриф S1-24, Р10): числа — по чтению gs (`research/22` §1;
-    /// бриф S1-14, Р15), коды концов и стыков — с расширениями gs.
+    /// The line parameters (brief S1-24, R10): the numbers are as gs reads them (`research/22` §1;
+    /// brief S1-14, R15), the cap and join codes are with gs extensions.
     fn line_state(&mut self, name: &[u8], ops: &[Object], at: At) -> Result<(), Error> {
         match name {
             b"w" => {
@@ -946,9 +946,9 @@ impl<'i, 'd> Run<'i, 'd> {
                 let Some(args) = self.args(name, ops, &[Arg::Num], at) else {
                     return Ok(());
                 };
-                // `research/22` §1: `J` 0…3 (3 — треугольный конец), `j` 0…4 (3 — «нет
-                // стыка», 4 — треугольный); целое, записанное вещественным, — как целое с
-                // предупреждением gs; дробное и вне диапазона — оператор пропущен (замер З3).
+                // `research/22` §1: `J` 0…3 (3 is a triangular cap), `j` 0…4 (3 is 'no join', 4 is
+                // triangular); an integer written as a real is an integer with a gs warning; a
+                // fractional one and one out of range: the operator is skipped (measurement Z3).
                 let top = if name == b"J" { 3.0 } else { 4.0 };
                 let object = args.first();
                 let value = self
@@ -1012,8 +1012,8 @@ impl<'i, 'd> Run<'i, 'd> {
                 let (Some(Object::Array(items)), Some(phase)) = (args.first(), args.get(1)) else {
                     return Ok(());
                 };
-                // Числа по чтению gs; отрицательная фаза допустима (ISO 32000-2:2020
-                // §8.4.3.6; `research/22` §10.1 п. 3) — класс 1.
+                // Numbers as gs reads them; a negative phase is allowed (ISO 32000-2:2020 §8.4.3.6;
+                // `research/22` §10.1 item 3): class 1.
                 let mut beyond = false;
                 let array: Option<Vec<f64>> = items
                     .iter()
@@ -1051,8 +1051,8 @@ impl<'i, 'd> Run<'i, 'd> {
                     .first()
                     .map(name_of)
                     .unwrap_or_else(|| Name::new(Vec::new()));
-                // Неизвестное имя — `RelativeColorimetric`, как у gs и по §8.6.5.8
-                // (решение 2026-11-28, п. 3; бриф S1-14, Р14): сброс, а не прежнее.
+                // An unknown name is `RelativeColorimetric`, as in gs and by §8.6.5.8 (decision
+                // 2026-11-28, item 3; brief S1-14, R14): a reset, not the previous one.
                 let intent = if intent_known(intent.as_bytes()) {
                     intent
                 } else {
@@ -1075,8 +1075,8 @@ impl<'i, 'd> Run<'i, 'd> {
                 if !(0.0..=100.0).contains(&value) {
                     self.content("i outside 0…100 (class 2)", at.from);
                 }
-                // `i` больше 1 gs ставит 1 (`research/21` §3.1; бриф S1-14, Р14); общий
-                // зажим 0,2…100 — у рендера.
+                // gs sets `i` greater than 1 to 1 (`research/21` §3.1; brief S1-14, R14); the
+                // common clamp 0.2…100 is in the render.
                 let flatness = self
                     .gs_values(name, args, at)
                     .first()
@@ -1092,7 +1092,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    // ---- пути ----
+    // ---- paths ----
 
     fn construct(&mut self, name: &[u8], ops: &[Object], at: At) -> Result<(), Error> {
         let kinds: &[Arg] = match name {
@@ -1138,12 +1138,12 @@ impl<'i, 'd> Run<'i, 'd> {
                     path.current = Some((value(4), value(5)));
                     Segment::Curve(value(0), value(1), value(2), value(3), value(4), value(5))
                 }
-                // табл. 59: у `v` первая опорная точка — текущая.
+                // Table 59: for `v` the first control point is the current one.
                 b"v" => {
                     path.current = Some((value(2), value(3)));
                     Segment::Curve(cx, cy, value(0), value(1), value(2), value(3))
                 }
-                // у `y` вторая опорная точка — конечная.
+                // for `y` the second control point is the end one.
                 b"y" => {
                     path.current = Some((value(2), value(3)));
                     Segment::Curve(value(0), value(1), value(2), value(3), value(2), value(3))
@@ -1226,9 +1226,9 @@ impl<'i, 'd> Run<'i, 'd> {
             self.memo.feature(Feature::Path);
             if stroke {
                 self.memo.feature(Feature::Stroke);
-                // Р10 п. 8 брифа S1-24: обводка паттерном — до S1-19; обводка узором-
-                // плиткой — без признака (бриф S1-49, посадка 3, ревью Ж4: готова и в
-                // компоновщике; её узор даёт свой признак).
+                // R10 item 8 of brief S1-24: a stroke with a pattern is until S1-19; a stroke with
+                // a tiling pattern has no feature (brief S1-49, part 3, review Zh4: it is ready in
+                // the compositor too; its pattern gives its own feature).
                 if self.frame().is_some_and(|frame| {
                     matches!(*frame.state.stroke.space, ColorSpace::Pattern { .. })
                         && !tiling_color(&frame.state.stroke)
@@ -1249,9 +1249,9 @@ impl<'i, 'd> Run<'i, 'd> {
                 }
             }
         }
-        // `B`, `b` с заливкой узором-плиткой (бриф S1-49, посадка 3): плитки заливки рисуются
-        // до обводки (заливка, затем обводка — ISO 32000-1 §8.5.3.1) — обводка, её ячейки и
-        // обтравка `W` идут продолжением после плиток.
+        // `B`, `b` with a tiling pattern fill (brief S1-49, part 3): the fill tiles are drawn
+        // before the stroke (the fill, then the stroke: ISO 32000-1 §8.5.3.1): the stroke, its
+        // cells and the `W` clip go as a continuation after the tiles.
         let late = visible
             && stroke
             && fill.is_some()
@@ -1318,7 +1318,7 @@ impl<'i, 'd> Run<'i, 'd> {
             )?;
         }
         self.emit(name, ops, at);
-        // Ячейки плиточных паттернов исполняются при каждом рисовании (решение 2).
+        // The cells of tiling patterns are executed at every drawing (decision 2).
         if visible && painted {
             let mut cells = Vec::new();
             if let Some(frame) = self.frame() {
@@ -1350,8 +1350,8 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Признаки цвета рисования: пространство, у паттерна-шейдинга — его тип и
-    /// пространство.
+    /// The features of the painting colour: the space, and for a shading pattern its type and
+    /// space.
     pub(crate) fn color_features(&mut self, color: &Color<'d>) -> Result<(), Error> {
         if color.gs_differs {
             self.default_gs_differs += 1;
@@ -1367,10 +1367,11 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Признаки пространства рисования.
+    /// The features of the painting space.
     pub(crate) fn space_features(&mut self, space: &ColorSpace) -> Result<(), Error> {
-        // Бриф S1-29, Р5: CalRGB и CalGray в дереве пространства рисования мягкой маски (и
-        // вложенных в неё групп) — у рендера цель маски, модели нет (`prepare`, «R5+»).
+        // Brief S1-29, R5: CalRGB and CalGray in the tree of the painting space of a soft mask (and
+        // of the groups nested in it): the render's mask target has no model for them (`prepare`,
+        // 'R5+').
         if self.frame().is_some_and(|frame| frame.mode.mask) && cal_inside(space) {
             self.memo.feature(Feature::CalInSoftMask);
         }
@@ -1411,9 +1412,9 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    // ---- цвет ----
+    // ---- colour ----
 
-    /// Пространство ресурса или семейства по имени операнда.
+    /// The space of a resource or family by operand name.
     fn space_named(&mut self, name: &Name) -> Result<Result<Arc<ColorSpace>, Refusal>, Error> {
         if let Some(space) = device(name.as_bytes(), false) {
             return Ok(Ok(Arc::new(space)));
@@ -1427,7 +1428,7 @@ impl<'i, 'd> Run<'i, 'd> {
         self.space_at(place, value)
     }
 
-    /// Пространство значения по месту: один разбор на место за прогон.
+    /// The space of a value by place: one parse per place per run.
     pub(crate) fn space_at(
         &mut self,
         place: Place,
@@ -1447,9 +1448,9 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(found)
     }
 
-    /// Пространство вложенного значения (`/ColorSpace` шейдинга и изображения, `/CS`
-    /// группы): по ссылке — один разбор на объект за прогон; прямое — разбор в счёт
-    /// удержанного, его держит запись кеша владельца.
+    /// The space of a nested value (`/ColorSpace` of a shading and an image, `/CS` of a group): by
+    /// reference one parse per object per run; a direct one is parsed within the held count, its
+    /// cache entry of the owner holds it.
     pub(crate) fn space_of(
         &mut self,
         value: Value,
@@ -1465,7 +1466,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(found)
     }
 
-    /// Ресурс в ресурсах верхнего кадра; у унаследованных — класс А или Г.
+    /// A resource in the resources of the top frame; for inherited ones, class A or G.
     pub(crate) fn lookup(
         &mut self,
         category: Category,
@@ -1474,7 +1475,8 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(self.resolve(category, name)?.map(|(value, _, _)| value))
     }
 
-    /// Шаг поиска сверх ресурсов верхнего кадра — оператор (ревью диффа S1-12, п. 11).
+    /// A lookup step beyond the resources of the top frame is an operator (diff review of S1-12,
+    /// item 11).
     fn walk(&mut self) -> Result<(), Error> {
         self.memo.spent.operators += 1;
         if self.memo.spent.operators > self.it.options.limits.operators {
@@ -1489,7 +1491,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// ExtGState по имени ресурса.
+    /// An ExtGState by resource name.
     fn ext_named(&mut self, name: &Name) -> Result<Result<Arc<ExtG>, Refusal>, Error> {
         let Some((value, place, _)) = self.resolve(Category::ExtGState, name)? else {
             return Ok(Err(format!(
@@ -1534,8 +1536,8 @@ impl<'i, 'd> Run<'i, 'd> {
             );
             return Ok(());
         }
-        // ISO 32000-2 §8.6.5.6: DeviceGray, DeviceRGB, DeviceCMYK (само, база Indexed,
-        // запасное) — `/Default*` потока.
+        // ISO 32000-2 §8.6.5.6: DeviceGray, DeviceRGB, DeviceCMYK (itself, the base of Indexed, the
+        // alternate) use the stream's `/Default*`.
         let selected = self.select(&space, true, at.from)?;
         let space = selected.space;
         self.register(&space, at.from)?;
@@ -1633,11 +1635,12 @@ impl<'i, 'd> Run<'i, 'd> {
                     let mut shading = info.shading.clone();
                     gs_differs = false;
                     if let Some((space, kind)) = &info.shading {
-                        // Пространство шейдинга узора — `/Default*` потока, где ставится
-                        // узор (ISO 32000-2 §8.6.5.6; бриф S1-34, Р10; бриф S1-49, посадка 2).
+                        // The space of a pattern's shading is the `/Default*` of the stream where
+                        // the pattern is set (ISO 32000-2 §8.6.5.6; brief S1-34, R10; brief S1-49,
+                        // part 2).
                         let selected = self.select(space, true, at.from)?;
                         gs_differs = selected.differs;
-                        // Паттерн-шейдинг ставит пространство сразу, и в скрытом (Р: В1).
+                        // A shading pattern sets the space at once, also in a hidden one (R: V1).
                         self.register(&selected.space, at.from)?;
                         shading = Some((selected.space, *kind));
                     }
@@ -1745,8 +1748,8 @@ impl<'i, 'd> Run<'i, 'd> {
             self.emit(name, ops, at);
             return Ok(());
         }
-        // ISO 32000-2 §8.6.5.6: `g`, `rg`, `k` (и `G`, `RG`, `K`) выбирают Device-пространство
-        // — `/Default*` потока (бриф S1-34, Р10; бриф S1-49, посадка 2).
+        // ISO 32000-2 §8.6.5.6: `g`, `rg`, `k` (and `G`, `RG`, `K`) select a Device space: the
+        // stream's `/Default*` (brief S1-34, R10; brief S1-49, part 2).
         let selected = self.select(&Arc::new(space), false, at.from)?;
         if !matches!(*selected.space, ColorSpace::DeviceRGB) {
             self.register(&selected.space, at.from)?;
@@ -1771,7 +1774,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Паттерн ресурса.
+    /// A resource pattern.
     fn pattern_named(&mut self, name: &Name) -> Result<Result<Arc<PatternInfo>, Refusal>, Error> {
         let Some((value, place, _)) = self.resolve(Category::Pattern, name)? else {
             return Ok(Err(format!(
@@ -1827,7 +1830,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
-    /// Значение ключа после разыменования.
+    /// A key value after dereferencing.
     pub(crate) fn key(&mut self, value: &Value, key: &[u8]) -> Result<Option<Value>, Error> {
         match value.key(key) {
             Some(child) => resolve(&mut self.memo, child),
@@ -1835,7 +1838,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
-    /// Целое ключа; не целое — `None`.
+    /// An integer of a key; not an integer gives `None`.
     fn int_key(&mut self, value: &Value, key: &[u8]) -> Result<Option<i64>, Error> {
         Ok(self
             .key(value, key)?
@@ -1844,7 +1847,7 @@ impl<'i, 'd> Run<'i, 'd> {
             .map(|number| number as i64))
     }
 
-    /// Массив из `n` чисел ключа: нет ключа — `Ok(None)`, не тот — `Err(())`.
+    /// An array of `n` numbers of a key: no key gives `Ok(None)`, a wrong one gives `Err(())`.
     fn numbers_key(
         &mut self,
         value: &Value,
@@ -1962,8 +1965,8 @@ impl<'i, 'd> Run<'i, 'd> {
                 at.from,
             );
         }
-        // ISO 32000-2 §8.6.5.6: `/ColorSpace /Device*` шейдинга — `/Default*` потока, где
-        // `sh` (бриф S1-34, Р10; бриф S1-49, посадка 2).
+        // ISO 32000-2 §8.6.5.6: `/ColorSpace /Device*` of a shading is the `/Default*` of the
+        // stream where `sh` is (brief S1-34, R10; brief S1-49, part 2).
         let selected = self.select(&info.space, true, at.from)?;
         let space = selected.space;
         if visible {
@@ -2016,8 +2019,8 @@ impl<'i, 'd> Run<'i, 'd> {
                 Issue::Content(text) => self.content(format!("gs: {text}"), at.from),
             }
         }
-        // `AIS` и `TK` gs разбирает после `/SMask` (`research/27` §18.3 п. 6): в снимок
-        // маски идут их значения до этого `ExtGState`.
+        // gs parses `AIS` and `TK` after `/SMask` (`research/27` §18.3 item 6): the mask snapshot
+        // gets their values from before this `ExtGState`.
         let held = self
             .frame()
             .map(|frame| (frame.state.alpha.is_shape, frame.state.text_knockout));
@@ -2033,8 +2036,8 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Разбор ExtGState по месту `place` без копии значений (ревью диффа S1-12, п. 3):
-    /// копируются только пунктир (числа) и `/BM` (один `Arc` на ExtGState).
+    /// ExtGState parse by place `place` without copying values (diff review of S1-12, item 3): only
+    /// the dash (numbers) and `/BM` (one `Arc` per ExtGState) are copied.
     fn ext_info(&mut self, value: Value, place: &Place) -> Result<Result<ExtG, Refusal>, Error> {
         let Some(dict) = value.dict() else {
             return Ok(Err("ExtGState is not a dictionary".into()));
@@ -2044,8 +2047,8 @@ impl<'i, 'd> Run<'i, 'd> {
         let (has_bg2, has_ucr2) = (present(b"BG2"), present(b"UCR2"));
         let mut ext = ExtG::default();
         let mut stop: Option<u8> = None;
-        // Шрифт `/Font` загружается после прохода, только если разбор gs до него
-        // доходит (промежуточное ревью диффа S1-20, п. 5).
+        // The `/Font` font is loaded after the pass, only if the gs parse reaches it (interim diff
+        // review of S1-20, item 5).
         let mut pending_font = None;
         for key in &keys {
             if key.as_bytes() == b"UseBlackPtComp" {
@@ -2065,17 +2068,17 @@ impl<'i, 'd> Run<'i, 'd> {
                 });
                 continue;
             }
-            // Ключи не из порядка gs не читаются (`research/22` §16.1).
+            // Keys that are not in the gs order are not read (`research/22` §16.1).
             let Some(rank) = gs_rank(key.as_bytes()) else {
                 continue;
             };
-            // §16.1: при `BG2` ключ `BG` не читается, при `UCR2` — `UCR` (бриф S1-24,
-            // Р10 п. 6).
+            // §16.1: with `BG2` the key `BG` is not read, with `UCR2` the key `UCR` is not (brief
+            // S1-24, R10 item 6).
             if (key.as_bytes() == b"BG" && has_bg2) || (key.as_bytes() == b"UCR" && has_ucr2) {
                 continue;
             }
             let Some(found) = self.key(&value, key.as_bytes())? else {
-                // Ссылка на отсутствующий объект — неверный тип: остановка (§16.2).
+                // A reference to a missing object is a wrong type: a stop (§16.2).
                 stop = Some(stop.map_or(rank, |stop| stop.min(rank)));
                 ext.issues.push((
                     rank,
@@ -2094,13 +2097,13 @@ impl<'i, 'd> Run<'i, 'd> {
             };
             let bad = |what: &str| format!("/{what} ExtGState has an invalid type");
             let wrong = |what: &str| format!("/{} ExtGState {what}", quoted(key.as_bytes()));
-            // Причина остановки разбора gs на этом ключе.
+            // The reason for the gs parse stop at this key.
             let failure: Option<String> = 'key: {
                 match key.as_bytes() {
-                    // Ключи линии — по `research/22` §16.2 (бриф S1-24, Р10 п. 6; замер З3):
-                    // числа по чтению gs; `/LC` 0…3, `/LJ` 0…4 (расширения gs); `/ML`
-                    // меньше 1 и пунктир с отрицательным элементом или из нулей —
-                    // остановка; у `/D` лишние элементы после фазы не мешают.
+                    // The line keys are by `research/22` §16.2 (brief S1-24, R10 item 6;
+                    // measurement Z3): numbers as gs reads them; `/LC` 0…3, `/LJ` 0…4 (gs
+                    // extensions); `/ML` less than 1 and a dash with a negative element or of zeros
+                    // is a stop; in `/D` extra elements after the phase do not matter.
                     b"LW" => match object.and_then(gs_number) {
                         Some((width, beyond)) => {
                             ext.width = Some(width.abs());
@@ -2228,9 +2231,9 @@ impl<'i, 'd> Run<'i, 'd> {
                             None => break 'key Some(bad("op")),
                         }
                     }
-                    // Целое по правилу gs (`research/22` §16.2; бриф S1-15, Р10 п. 9 в
-                    // замене координатора): младшие 32 бита как знаковое, `1.0` — с
-                    // предупреждением (класс 2), дробное и не число — остановка.
+                    // An integer by the gs rule (`research/22` §16.2; brief S1-15, R10 item 9 in
+                    // the coordinator's replacement): the low 32 bits as signed, `1.0` with a
+                    // warning (class 2), a fractional one and a non-number is a stop.
                     b"OPM" => {
                         let (whole, real) = match object {
                             Some(Object::Int(value)) => (Some(*value), false),
@@ -2266,7 +2269,7 @@ impl<'i, 'd> Run<'i, 'd> {
                             Some(child) => resolve(&mut self.memo, child)?,
                             None => None,
                         };
-                        // Размер — точный и по чтению gs (бриф S1-18, Р7).
+                        // The size is exact and as gs reads it (brief S1-18, R7).
                         let size = match found.item(1) {
                             Some(child) => resolve(&mut self.memo, child)?.and_then(|size| {
                                 size.object().and_then(|object| {
@@ -2281,10 +2284,10 @@ impl<'i, 'd> Run<'i, 'd> {
                         let at = Place::within(&font, place);
                         pending_font = Some((font, size, at));
                     }
-                    // `research/22` §16.1, §16.2 и замер П1 (бриф S1-15, Р10 п. 10): `BG` при
-                    // `BG2` и `UCR` при `UCR2` не читаются (пропуск — в начале цикла, до
-                    // чтения значения); недопустимое имя — жалоба без остановки, ключ не
-                    // ставится; неверный тип или форма — остановка.
+                    // `research/22` §16.1, §16.2 and measurement P1 (brief S1-15, R10 item 10):
+                    // `BG` with `BG2` and `UCR` with `UCR2` are not read (the skip is at the start
+                    // of the loop, before reading the value); an invalid name is a complaint
+                    // without a stop, the key is not set; a wrong type or form is a stop.
                     b"TR" | b"TR2" | b"BG" | b"BG2" | b"UCR" | b"UCR2" | b"HT" => {
                         let key = key.as_bytes();
                         match self.device_check(key, &found)? {
@@ -2315,8 +2318,8 @@ impl<'i, 'd> Run<'i, 'd> {
                         }
                         None => break 'key Some(bad("FL")),
                     },
-                    // Бриф S1-19, Р6, Р7: чтение gs (Р15 S1-14), как есть; вне [0, 1] —
-                    // стандарт нарушен (ISO 32000-1 §10.6.3), gs молчит: класс 2.
+                    // Brief S1-19, R6, R7: the gs read (R15 of S1-14), as is; outside [0, 1] the
+                    // standard is violated (ISO 32000-1 §10.6.3), gs is silent: class 2.
                     b"SM" => match object.and_then(gs_number) {
                         Some((value, _)) => {
                             ext.smoothness = Some(value);
@@ -2336,8 +2339,9 @@ impl<'i, 'd> Run<'i, 'd> {
                         Some(flag) => ext.adjust = Some(flag),
                         None => break 'key Some(bad("SA")),
                     },
-                    // Р3 п. 5: имя — из известных, иначе gs с ошибкой останавливает разбор
-                    // (замер S1-20); массив — как в файле, выбор — у рисовальщика.
+                    // R3 item 5: the name is among the known ones, otherwise gs stops the parse
+                    // with an error (S1-20 measurement); an array is as in the file, the choice is
+                    // the drawer's.
                     b"BM" => match object {
                         Some(Object::Name(name)) if blend_known(name.as_bytes()) => {
                             ext.blend = Some(Arc::new(Object::Name(name.clone())))
@@ -2351,10 +2355,11 @@ impl<'i, 'd> Run<'i, 'd> {
                         }
                         _ => break 'key Some(bad("BM")),
                     },
-                    // Р3 п. 6, `research/22` §16 и замер S1-20: имя найденного ресурса
-                    // ExtGState и значение не имя и не словарь gs молча пропускает (класс 2),
-                    // имя без ресурса — с предупреждением останавливает разбор (Г), словарь
-                    // при разборе не проверяется (жалоба — при маске, Г).
+                    // R3 item 6, `research/22` §16 and the S1-20 measurement: gs silently skips
+                    // (class 2) the name of a found ExtGState resource and a value that is neither
+                    // a name nor a dictionary, a name without a resource stops the parse with a
+                    // warning (G), the dictionary is not checked at parse time (the complaint comes
+                    // at the mask, G).
                     b"SMask" => match object {
                         Some(Object::Name(name)) if name.as_bytes() == b"None" => {
                             ext.mask = Some(None)
@@ -2386,8 +2391,8 @@ impl<'i, 'd> Run<'i, 'd> {
                             ),
                         )),
                     },
-                    // Р3 п. 4: вне [0, 1] gs зажимает с предупреждением (Г), разбор идёт
-                    // дальше (замер S1-20).
+                    // R3 item 4: outside [0, 1] gs clamps with a warning (G), the parse goes on
+                    // (S1-20 measurement).
                     b"CA" => match numeric {
                         Some(value) => {
                             if !(0.0..=1.0).contains(&value) {
@@ -2438,8 +2443,8 @@ impl<'i, 'd> Run<'i, 'd> {
                 ));
             }
         }
-        // Шрифт — только если gs до `/Font` доходит; не загрузился — остановка на нём
-        // (`research/22` §16.2: «`[0]` не шрифт или не загрузился»).
+        // The font only if gs reaches `/Font`; if it did not load, a stop at it (`research/22`
+        // §16.2: '`[0]` is not a font or did not load').
         if let Some((font, size, at)) = pending_font
             && let Some(rank) = gs_rank(b"Font")
             && stop.is_none_or(|stop| stop > rank)
@@ -2460,8 +2465,8 @@ impl<'i, 'd> Run<'i, 'd> {
         if let Some(stop) = stop {
             ext.cut(stop);
         }
-        // Действующий перенос — после остановки: ключи за ней gs не читает (`/LC 5 /TR
-        // <функция>` переноса не даёт).
+        // The effective transfer is after the stop: gs does not read the keys behind it (`/LC 5 /TR
+        // <function>` gives no transfer).
         let [tr, tr2, ..] = &ext.device;
         if let Some(transfer) = tr2.as_ref().or(tr.as_ref()) {
             ext.transfer = self.transfer_has_function(transfer)?;
@@ -2469,8 +2474,8 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(Ok(ext))
     }
 
-    /// Значение параметра устройства по таблице `research/22` §16.2 (и замеру П1 для
-    /// `/TransferFunction` полутона).
+    /// The value of a device parameter by the table of `research/22` §16.2 (and measurement P1 for
+    /// the halftone `/TransferFunction`).
     fn device_check(&mut self, key: &[u8], found: &Value) -> Result<Device, Error> {
         let label = String::from_utf8_lossy(key).into_owned();
         let name = found.object().and_then(Object::as_name);
@@ -2563,14 +2568,14 @@ impl<'i, 'd> Run<'i, 'd> {
         })
     }
 
-    /// Функция «1 вход → 1 выход» (перенос `/TR`, `/TR2`, `research/22` §16.2).
+    /// A '1 input → 1 output' function (the transfer `/TR`, `/TR2`, `research/22` §16.2).
     fn transfer_function(&mut self, value: &Value) -> Result<bool, Error> {
         let function =
             value.stream().is_some() || value.object().is_some_and(|o| o.as_dict().is_some());
         Ok(function && self.function_shape(value, 0)? == Some((1, 1)))
     }
 
-    /// В переносе есть функция: значение само функция или массив с функцией.
+    /// The transfer has a function: the value is itself a function or an array with a function.
     fn transfer_has_function(&mut self, value: &Value) -> Result<bool, Error> {
         if let Some(Object::Array(items)) = value.object() {
             for index in 0..items.len() {
@@ -2587,11 +2592,11 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(value.object().and_then(Object::as_name).is_none())
     }
 
-    /// Число входов и выходов функции параметров устройства по форме словаря:
-    /// `/FunctionType` 0 и 4 — поток с `/Domain` и `/Range`; 2 — словарь, выходов —
-    /// длина `/C0` и `/C1` (без них 1, разные — не строится); 3 — словарь с
-    /// `/Functions`, выходов — по `/Range` или по первой функции. Отсчёты и программа
-    /// типа 4 не проверяются (строка очереди). `None` — не функция.
+    /// The number of inputs and outputs of a device parameter function by the dictionary shape:
+    /// `/FunctionType` 0 and 4 is a stream with `/Domain` and `/Range`; 2 is a dictionary, the
+    /// outputs are the length of `/C0` and `/C1` (1 without them, if they differ it is not built);
+    /// 3 is a dictionary with `/Functions`, the outputs are by `/Range` or by the first function.
+    /// The samples and the type 4 program are not checked (a queue line). `None` is not a function.
     fn function_shape(
         &mut self,
         value: &Value,
@@ -2650,8 +2655,8 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(outputs.map(|outputs| (inputs, outputs)))
     }
 
-    /// У полутона (`/HT`) или его составляющих типа 5 `/TransferFunction` — словарь, а
-    /// не поток (замер П1: gs жалуется `typecheck`, пластины не меняются).
+    /// For a halftone (`/HT`) or its type 5 components `/TransferFunction` is a dictionary, not a
+    /// stream (measurement P1: gs complains `typecheck`, the plates do not change).
     fn halftone_transfer_dict(&mut self, halftone: &Value) -> Result<bool, Error> {
         let dict_function = |found: &Option<Value>| {
             found
@@ -2679,9 +2684,9 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(false)
     }
 
-    /// Словарь `/SMask`: маска (нет — маски нет) и жалоба gs. Разбор ExtGState на нём
-    /// не останавливается (`research/22` §16; замер S1-20: `/S` неизвестный — маска
-    /// Luminosity, без `/G` — маски нет, прежняя тоже снята).
+    /// The `/SMask` dictionary: the mask (none means no mask) and the gs complaint. The ExtGState
+    /// parse does not stop at it (`research/22` §16; S1-20 measurement: an unknown `/S` is a
+    /// Luminosity mask, without `/G` there is no mask, the previous one is removed too).
     fn mask_spec(&mut self, value: &Value) -> Result<(Option<MaskSpec>, Option<String>), Error> {
         let mut issue = None;
         let subtype = match self.key(value, b"S")?.as_ref().and_then(Value::object) {
@@ -2779,8 +2784,8 @@ impl<'i, 'd> Run<'i, 'd> {
             {
                 state.black_point = black_point;
             }
-            // табл. 58, замер Г1: `/OP` без ключа `/op` задаёт и `op`; ключ `/op` с
-            // любым значением, даже неверным, это отменяет (`research/22` §16.1).
+            // Table 58, measurement G1: `/OP` without the key `/op` sets `op` as well; the key
+            // `/op` with any value, even a wrong one, cancels this (`research/22` §16.1).
             // `Force::overprint_off`: `/OP`, `/op`, `/OPM` are not applied.
             if !force.overprint_off {
                 if let Some(stroke) = ext.stroke_overprint {
@@ -2899,17 +2904,18 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Мягкая маска при `gs`: группа исполняется отдельной областью с CTM этого момента
-    /// (§11.6.5.2); плашек не даёт.
+    /// A soft mask at `gs`: the group is executed as a separate region with the CTM of this moment
+    /// (§11.6.5.2); it gives no spot colourants.
     ///
-    /// Состояние группы — копия состояния на момент `gs`, после ключей этого `ExtGState`
-    /// до `/SMask` по порядку gs (цвет, линия, текст, обтравка, `/RI`, `/SM`, `/FL` и
-    /// прочее): стандарт задаёт только CTM маски (ISO 32000-1 §11.6.5.2), gs рисует поток
-    /// маски в снятой копии (`research/27` §18.3 п. 6; замер шага 6 — `measurements.md`,
-    /// A3 `ШМ-6*`, страница корпуса с обтравкой при `gs`). `AIS` и `TK` gs разбирает после
-    /// `/SMask`: `held` — их значения до этого `ExtGState` (A3 `ШМ-6-ais`, `ШМ-6-tk`).
-    /// Сброс — по §11.6.6 для группы прозрачности: режим Normal, альфы 1, маски нет; к
-    /// обтравке добавляется `/BBox` группы.
+    /// The group state is a copy of the state at the moment of `gs`, after the keys of this
+    /// `ExtGState` up to `/SMask` in gs order (colour, line, text, clip, `/RI`, `/SM`, `/FL` and
+    /// the rest): the standard sets only the CTM of the mask (ISO 32000-1 §11.6.5.2), gs draws the
+    /// mask stream in the taken copy (`research/27` §18.3 item 6; the step 6 measurement:
+    /// `measurements.md`, A3 `ShM-6*`, a corpus page with a clip at `gs`). gs parses `AIS` and `TK`
+    /// after `/SMask`: `held` is their values from before this `ExtGState` (A3 `ShM-6-ais`,
+    /// `ShM-6-tk`).
+    /// The reset is by §11.6.6 for a transparency group: mode Normal, alphas 1, no mask; the
+    /// group's `/BBox` is added to the clip.
     fn soft_mask(&mut self, spec: &MaskSpec, held: (bool, bool), at: At) -> Result<(), Error> {
         let Some(frame) = self.frame() else {
             return Ok(());
@@ -2953,8 +2959,8 @@ impl<'i, 'd> Run<'i, 'd> {
         }
         let matrix = Matrix::read(info.matrix, info.matrix_gs).then(&ctm);
         let form_group = self.form_group(id, &group)?;
-        // Бриф S1-29, Р5: группа маски с `/CS` CIE — то же условие, что у `open_mask`
-        // рендера: `/CS`, иначе `/ColorSpace`, при любом `/S` маски и словаря группы.
+        // Brief S1-29, R5: a mask group with a CIE `/CS` is the same condition as in `open_mask` of
+        // the render: `/CS`, otherwise `/ColorSpace`, for any mask `/S` and group dictionary.
         if let Some(found) = &form_group
             && let Some(space) = found.space.as_ref().or(found.color_space.as_ref())
             && matches!(
@@ -2969,8 +2975,8 @@ impl<'i, 'd> Run<'i, 'd> {
         }
         let (context, inherited) = self.bound_resources(Owner::Object(id), &group)?;
         let bytes = self.memo.decode(&group)?;
-        // Маска, заданная в процедуре глифа Type 3, — у рендера `R10+` (gs рисует её не
-        // снятым цветом, замер ревью диффа шага 6, С1): здесь — как вне глифа.
+        // A mask set in a Type 3 glyph procedure is `R10+` for the render (gs draws it not with the
+        // taken colour, measurement of the step 6 diff review, S1): here it is as outside a glyph.
         let mut state = caller;
         state.ctm = matrix;
         state.base = matrix;
@@ -2989,8 +2995,8 @@ impl<'i, 'd> Run<'i, 'd> {
             mask: true,
             ..parent_mode
         };
-        // Ключ пропуска повтора в `inks` — по состоянию группы маски, снятому при `gs`
-        // (Р3 п. 7; шаг 6): узоры цвета и шрифт — как у формы (`key_for`).
+        // The repeat-skip key in `inks` is by the mask group state taken at `gs` (R3 item 7; step
+        // 6): the pattern colours and the font are as for a form (`key_for`).
         let key = self.skip_repeats.then(|| {
             let mut key = ScopeKey::of(
                 Level::Mask,
@@ -3024,8 +3030,8 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Свой `/Resources` ячейки, глифа Type 3 или группы маски; нет — ресурсы страницы,
-    /// как gs (S1-22, правка 2; вид аннотации — так же).
+    /// The own `/Resources` of a cell, a Type 3 glyph or a mask group; none gives the page
+    /// resources, as in gs (S1-22, fix 2; an annotation appearance is the same).
     pub(crate) fn bound_resources(
         &mut self,
         owner: Owner,
@@ -3037,10 +3043,10 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
-    /// Свой `/Resources` формы; нет — ресурсы страницы, откуда бы её ни вызвали (ISO
-    /// 32000-2 §7.8.3; решение 2026-12-05, посадка Ц6 S1-50). С правилом gs
-    /// ([`crate::Interpreter::set_form_resources_gs`]) — контекст gs вызывающего кадра (замер
-    /// S1-22; решение 2026-11-28).
+    /// The own `/Resources` of a form; none gives the page resources, from wherever it is called
+    /// (ISO 32000-2 §7.8.3; decision 2026-12-05, part Ts6 of S1-50). With the gs rule
+    /// ([`crate::Interpreter::set_form_resources_gs`]) it is the gs context of the calling frame
+    /// (S1-22 measurement; decision 2026-11-28).
     pub(crate) fn resources_for(
         &mut self,
         owner: Owner,
@@ -3059,16 +3065,17 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
-    /// Контекст gs верхнего кадра — вызывающего для нового кадра (у страницы до входа —
-    /// страница).
+    /// The gs context of the top frame: the caller for a new frame (for a page before entering, the
+    /// page).
     pub(crate) fn caller_gs_context(&self) -> usize {
         self.frame()
             .map_or(self.page_context, |frame| frame.gs_context)
     }
 
-    /// Поле ключа повтора формы без своих `/Resources` (посадка Ц6 S1-50): контекст кадра
-    /// и контекст gs вызывающего, если он не страница. У ячейки, глифа и маски без своих
-    /// ресурсов контекст gs — страница: поле — один контекст ([`ScopeKey::of`]).
+    /// The repeat key field of a form without its own `/Resources` (part Ts6 of S1-50): the frame
+    /// context and the gs context of the caller, if it is not a page. For a cell, a glyph and a
+    /// mask without their own resources the gs context is the page: the field is one context
+    /// ([`ScopeKey::of`]).
     pub(crate) fn inherit_key(
         &self,
         context: usize,
@@ -3078,12 +3085,12 @@ impl<'i, 'd> Run<'i, 'd> {
         inherited.map(|_| (context, (gs != self.page_context).then_some(gs)))
     }
 
-    /// Исполняется ли объект сейчас: цикл форм, паттернов, глифов.
+    /// Whether the object is being executed now: a cycle of forms, patterns, glyphs.
     pub(crate) fn active(&self, id: ObjId) -> bool {
         self.frames.iter().any(|frame| frame.object == Some(id))
     }
 
-    /// Обтравка по BBox области в её пространстве.
+    /// A clip by the BBox of the region in its space.
     pub(crate) fn bbox_clip(&self, state: &mut GState<'d>, bbox: &Rect, ctm: Matrix) {
         let parent = state.clip.clone();
         state.clip = Arc::new(Clip::Path {
@@ -3161,8 +3168,8 @@ impl<'i, 'd> Run<'i, 'd> {
             self.repair("Do: XObject is not a stream", at.from);
             return Ok(());
         }
-        // Вид XObject — без копии имени: `/Subtype` может быть длинным, а `Do`
-        // повторяться (ревью диффа S1-12, п. 9).
+        // The XObject kind without copying the name: `/Subtype` may be long, and `Do` may repeat
+        // (diff review of S1-12, item 9).
         let subtype = self.key(&value, b"Subtype")?;
         let kind = match subtype
             .as_ref()
@@ -3173,14 +3180,14 @@ impl<'i, 'd> Run<'i, 'd> {
             Some(Some(b"Form")) => XKind::Form,
             Some(_) => XKind::Other,
         };
-        // /OC XObject: выключенный — не исполняется (§8.11.3.3). Значение не копируется:
-        // прямой OCMD может нести `/OCGs` на миллион ссылок, а `Do` повторяться.
+        // /OC of an XObject: a switched-off one is not executed (§8.11.3.3). The value is not
+        // copied: a direct OCMD may carry `/OCGs` of a million references, and `Do` may repeat.
         let holder = value.clone();
         if let Some(raw) = holder.dict().and_then(|dict| dict.get(b"OC")) {
             self.memo.feature(Feature::XObjectOc);
             let resolved = self.key(&value, b"OC")?;
-            // `/OC` не словарь: gs пишет «Optional content (/OC) did not reference a
-            // dictionary object» и рисует — починка (бриф S1-21, Р1; замер З1 `do_oc_*`).
+            // `/OC` is not a dictionary: gs writes 'Optional content (/OC) did not reference a
+            // dictionary object' and draws: a repair (brief S1-21, R1; measurement Z1 `do_oc_*`).
             let not_dict = resolved
                 .as_ref()
                 .is_some_and(|found| found.stream().is_some() || found.dict().is_none());
@@ -3213,7 +3220,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
     }
 
-    /// Событие оператора, который не исполнил область: `visible: false`.
+    /// The event of an operator that did not execute a region: `visible: false`.
     fn emit_hidden(&mut self, name: &[u8], ops: &[Object], at: At) {
         let hidden = self.hidden;
         self.hidden += 1;
@@ -3256,8 +3263,8 @@ impl<'i, 'd> Run<'i, 'd> {
                     self.memo.feature(Feature::FormGroup);
                 }
             } else if self.visible() {
-                // gs сбрасывает состояние и у такой группы (замер S1-20, R9), по
-                // стандарту она не группа: по событиям не отличить (Р3 п. 2).
+                // gs resets the state for such a group too (S1-20 measurement, R9), by the standard
+                // it is not a group: the events do not tell them apart (R3 item 2).
                 self.memo.feature(Feature::GroupSubtype);
             }
         }
@@ -3277,8 +3284,8 @@ impl<'i, 'd> Run<'i, 'd> {
             soft_mask: state.soft_mask.clone(),
             overprint: state.overprint,
         });
-        // §11.6.6: внутри группы прозрачности `ca`, `CA` — 1, режим Normal, маски нет;
-        // `AIS` — как у вызывающего.
+        // §11.6.6: inside a transparency group `ca`, `CA` are 1, the mode is Normal, there is no
+        // mask; `AIS` is as the caller's.
         if group.as_ref().is_some_and(|group| group.transparency) {
             state.alpha.fill = 1.0;
             state.alpha.stroke = 1.0;
@@ -3315,8 +3322,8 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Группа формы `id`: `/Group` и его `/CS` разбираются один раз за прогон (ревью
-    /// диффа S1-12, п. 3); признаки группы ставит первый разбор.
+    /// The form group `id`: `/Group` and its `/CS` are parsed once per run (diff review of S1-12,
+    /// item 3); the group features are set by the first parse.
     fn form_group(&mut self, id: ObjId, value: &Value) -> Result<Option<Group>, Error> {
         // `Force::opaque`: `/Group` of a form is not announced, the form is a plain form.
         if self.force.opaque {
@@ -3334,7 +3341,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(group)
     }
 
-    /// Ключ пропуска повтора (решение 9) по состоянию верхнего кадра.
+    /// The repeat-skip key (decision 9) by the state of the top frame.
     pub(crate) fn key_for(
         &self,
         level: Level,
@@ -3346,8 +3353,8 @@ impl<'i, 'd> Run<'i, 'd> {
         self.key_with(level, object, code, inherited, &frame.state)
     }
 
-    /// Ключ пропуска повтора (решение 9) по состоянию `state`: у ячейки узора — её начало
-    /// (бриф S1-73 П1, Т5); режим и видимость — верхнего кадра.
+    /// The repeat-skip key (decision 9) by the state `state`: for a pattern cell it is its start
+    /// (brief S1-73 P1, T5); the mode and the visibility are the top frame's.
     pub(crate) fn key_with(
         &self,
         level: Level,
@@ -3406,8 +3413,8 @@ impl<'i, 'd> Run<'i, 'd> {
         let jpx = filters
             .last()
             .is_some_and(|name| name.as_bytes() == b"JPXDecode");
-        // E8, E9: `ImageMask` с `/ColorSpace` — маска при BPC 1 без `/Mask`, иначе
-        // обычное изображение; у gs — сообщение в обоих случаях.
+        // E8, E9: an `ImageMask` with `/ColorSpace` is a mask at BPC 1 without `/Mask`, otherwise
+        // an ordinary image; gs gives a message in both cases.
         let bpc_one = bits
             .as_ref()
             .is_none_or(|found| found.object().and_then(number) == Some(1.0));
@@ -3505,8 +3512,8 @@ impl<'i, 'd> Run<'i, 'd> {
         }))
     }
 
-    /// Ключ словаря изображения; нет — сокращение встроенного (E13: gs его принимает с
-    /// сообщением).
+    /// An image dictionary key; none gives the abbreviation of the inline one (E13: gs accepts it
+    /// with a message).
     fn image_key(
         &mut self,
         value: &Value,
@@ -3524,7 +3531,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(found)
     }
 
-    /// Числа массива по элементам (`None` — не число); не массив — один `None`.
+    /// The array numbers by elements (`None` means not a number); a non-array is one `None`.
     fn number_items(&mut self, found: &Value) -> Result<Vec<Option<f64>>, Error> {
         let Some(Object::Array(items)) = found.object() else {
             return Ok(vec![None]);
@@ -3537,16 +3544,16 @@ impl<'i, 'd> Run<'i, 'd> {
             };
             out.push(item.and_then(|item| item.object().and_then(number)));
         }
-        // Копия чисел — в оценке памяти прогона, как список фильтров.
+        // The copy of the numbers is in the run's memory estimate, as the filter list.
         self.memo.objects += 8 * out.len();
         Ok(out)
     }
 
-    /// `/Alternates` (§8.9.5.4, E10): запись с `/DefaultForPrinting true` заменяет
-    /// изображение, прочие не действуют. Выбор — один на объект изображения за прогон;
-    /// обход массива списывается в работу элементов (`Spent::items`) по одному на
-    /// элемент, так что длинный массив упирается в `Limits::items`, а повторные `Do`
-    /// его не обходят (ревью безопасности b667f98, как Б1 и Н1 у `/Filter`).
+    /// `/Alternates` (§8.9.5.4, E10): an entry with `/DefaultForPrinting true` replaces the image,
+    /// the others do not apply. The choice is one per image object per run; the array walk is
+    /// charged to the element work (`Spent::items`) one per element, so a long array runs into
+    /// `Limits::items`, and repeated `Do` do not walk it (security review b667f98, as B1 and N1 for
+    /// `/Filter`).
     fn alternate(&mut self, value: &Value) -> Result<Option<Value>, Error> {
         let id = value.id().unwrap_or_else(|| value.holder());
         if let Some(found) = self.cache.alternates.get(&id) {
@@ -3587,14 +3594,14 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(None)
     }
 
-    /// Имена `/Filter` по порядку.
-    /// Фильтры изображения. `/Filter` по ссылке — один список на объект за прогон, а не
-    /// копия на каждое изображение (перепроверка ревью диффа, Н1); прямой — у одного
-    /// изображения, оно разбирается один раз.
+    /// The `/Filter` names in order.
+    /// The image filters. A `/Filter` by reference is one list per object per run, not a copy per
+    /// image (re-check of the diff review, N1); a direct one belongs to one image, which is parsed
+    /// once.
     ///
-    /// Признаки переписи по фильтрам считаются здесь же, один раз на список: обход
-    /// общего `/Filter` на каждый `Do` стоил бы его длину на оператор мимо `Spent`
-    /// (финальная перепроверка ревью диффа, Б1).
+    /// The census features by filter are computed here too, once per list: a walk of a shared
+    /// `/Filter` at every `Do` would cost its length per operator outside `Spent` (final re-check
+    /// of the diff review, B1).
     fn filters(&mut self, value: &Value) -> Result<Filters, Error> {
         let shared = match value.dict().and_then(|dict| dict.get(b"Filter")) {
             Some(Object::Ref(id)) => Some(*id),
@@ -3625,8 +3632,8 @@ impl<'i, 'd> Run<'i, 'd> {
             _ => Arc::from(Vec::new()),
         };
         let features = filter_features(&list);
-        // Копия имён и признаки — в оценке памяти прогона: у общего объекта — одни, у
-        // прямого — на изображение, которое разбирается один раз.
+        // The copy of the names and the features are in the run's memory estimate: for a shared
+        // object, one; for a direct one, per image, which is parsed once.
         self.memo.objects += 2 * crate::memo::ENTRY + 16 * list.len();
         let filters = (list, features);
         if let Some(id) = shared {
@@ -3649,7 +3656,7 @@ impl<'i, 'd> Run<'i, 'd> {
         Ok(())
     }
 
-    /// Рисование изображения: пространство регистрируется только в видимом.
+    /// The drawing of an image: the space is registered only in a visible one.
     fn draw_image(&mut self, image: &Image, at: At) -> Result<(), Error> {
         for note in image.notes.iter() {
             if note.repair {
@@ -3661,10 +3668,11 @@ impl<'i, 'd> Run<'i, 'd> {
         if image.skip == Skip::All {
             return Ok(());
         }
-        // ISO 32000-2 §8.6.5.6: Device-пространство изображения (само, база Indexed,
-        // запасное) — `/Default*` потока, где `Do` или `BI`; JPX без `/ColorSpace` — замену
-        // берёт рендер у `colr` 18 (`/DefaultRGB`, замер Ш0.6) и 12 (`/DefaultCMYK`, шаг 0
-        // посадки 2 S1-49), счёт расхождения с gs — сверху (бриф S1-34, Р10).
+        // ISO 32000-2 §8.6.5.6: the Device space of an image (itself, the base of Indexed, the
+        // alternate) is the `/Default*` of the stream where `Do` or `BI` is; a JPX without
+        // `/ColorSpace`: the render takes the replacement by `colr` 18 (`/DefaultRGB`, measurement
+        // Sh0.6) and 12 (`/DefaultCMYK`, step 0 of part 2 of S1-49), the count of the divergence
+        // from gs is an upper bound (brief S1-34, R10).
         let owned;
         let mut differs = false;
         let image = if image.masks.stencil {
@@ -3689,9 +3697,9 @@ impl<'i, 'd> Run<'i, 'd> {
                 &owned
             }
         } else if image.filters.iter().any(|f| f.as_bytes() == b"JPXDecode") {
-            // `colr` 18 — `/DefaultRGB`, `colr` 12 — `/DefaultCMYK` (S1-49 шаг 0 посадки 2,
-            // `jpx_k_*`); `colr` 17 и 16 gs не заменяет. Какой `colr`, знает рендер: он же
-            // запоминает применённый `/DefaultCMYK` для заметки.
+            // `colr` 18 is `/DefaultRGB`, `colr` 12 is `/DefaultCMYK` (S1-49 step 0 of part 2,
+            // `jpx_k_*`); `colr` 17 and 16 gs does not replace. Which `colr` it is, the render
+            // knows: it also remembers the applied `/DefaultCMYK` for the note.
             let (context, top) = self.top_context();
             let rgb = Arc::new(ColorSpace::DeviceRGB);
             let rgb = self.select_in(&rgb, false, at.from, context, top)?;
@@ -3721,8 +3729,8 @@ impl<'i, 'd> Run<'i, 'd> {
             );
         }
         if visible && let Some(space) = &image.space {
-            // Пространство, разобранное из словаря встроенного на этом `BI`, не
-            // запоминается: память держала бы каждое (перепроверка ревью диффа, Н2).
+            // A space parsed from the dictionary of an inline image at this `BI` is not remembered:
+            // the memory would hold every one (re-check of the diff review, N2).
             self.register_as(space, at.from, image.shared_space)?;
         }
         if image.skip == Skip::Paint {
@@ -3740,8 +3748,8 @@ impl<'i, 'd> Run<'i, 'd> {
                 self.default_gs_differs += 1;
             }
             self.image_features(image)?;
-            // Изображение с `/SMask` или `SMaskInData` при маске состояния: у gs
-            // отклонение шире §8.6 (Р8 брифа S1-20); рисуется по стандарту (шаг 5а).
+            // An image with `/SMask` or `SMaskInData` under a state mask: in gs the rejection is
+            // wider than §8.6 (R8 of brief S1-20); it is drawn by the standard (step 5a).
             if image.masks.soft
                 && self
                     .frame()
@@ -3752,7 +3760,7 @@ impl<'i, 'd> Run<'i, 'd> {
         }
         let spans: Vec<_> = self.span(at).into_iter().collect();
         let painted = self.paint(PaintKind::Image(image), &spans);
-        // Трафарет узором-плиткой: ячейки после рисования (бриф S1-49, посадка 3).
+        // A stencil with a tiling pattern: the cells after drawing (brief S1-49, part 3).
         if visible
             && painted
             && image.masks.stencil
@@ -3773,8 +3781,8 @@ impl<'i, 'd> Run<'i, 'd> {
         if image.filters.is_empty() {
             self.memo.feature(Feature::ImageRaw);
         }
-        // Признаки фильтров посчитаны при разборе изображения (`filter_features`): на
-        // `Do` — не больше девяти, а не обход списка (Б1).
+        // The filter features are counted at the image parse (`filter_features`): per `Do` at most
+        // nine, not a list walk (B1).
         for feature in image.filter_features.iter() {
             self.memo.feature(*feature);
         }
@@ -3901,8 +3909,8 @@ impl<'i, 'd> Run<'i, 'd> {
                                 Some((value, _, _))
                                     if value.stream().is_some() || value.dict().is_none() =>
                                 {
-                                    // gs: видно, молча (`research/29` §2.3; замер З1
-                                    // `bdc_prop_*`) — правило (2).
+                                    // gs: visible, silently (`research/29` §2.3; measurement Z1
+                                    // `bdc_prop_*`): rule (2).
                                     self.content(
                                         format!(
                                             "BDC /OC: property /{} is not a dictionary (§14.6.2): visible, as gs does (class 2)",
@@ -3912,8 +3920,8 @@ impl<'i, 'd> Run<'i, 'd> {
                                     );
                                 }
                                 Some((value, place, _)) => {
-                                    // Без копии значения: прямая запись может быть большой,
-                                    // а `BDC` — повторяться.
+                                    // Without copying the value: a direct entry may be big, and
+                                    // `BDC` may repeat.
                                     let reference;
                                     let raw = match value.id() {
                                         Some(id) => {
@@ -4002,7 +4010,7 @@ impl<'i, 'd> Run<'i, 'd> {
     }
 }
 
-/// Намерения табл. 70.
+/// The intents of Table 70.
 fn intent_known(name: &[u8]) -> bool {
     matches!(
         name,
@@ -4010,8 +4018,8 @@ fn intent_known(name: &[u8]) -> bool {
     )
 }
 
-/// Ячейки паттернов после рисования, по одной; у ячейки с плитками приёмника — по
-/// плитке (бриф S1-49, посадка 3, правило 1).
+/// The pattern cells after drawing, one by one; for a cell with the sink's tiles, tile by tile
+/// (brief S1-49, part 3, rule 1).
 pub(crate) fn cells<'d>(run: &mut Run<'_, 'd>, mut cells: Vec<Cell<'d>>) -> Result<(), Error> {
     if cells.is_empty() {
         return Ok(());
@@ -4025,8 +4033,8 @@ pub(crate) fn cells<'d>(run: &mut Run<'_, 'd>, mut cells: Vec<Cell<'d>>) -> Resu
         },
     };
     let mut index = cell.next;
-    // После последней плитки ответа — новый ответ приёмника ([`crate::Sink::tiles_again`]:
-    // образец ускорения не подошёл — плитки по одной; бриф S1-49, посадка 3, правило 7).
+    // After the last tile of an answer: a new sink answer ([`crate::Sink::tiles_again`]: the
+    // acceleration sample did not fit, the tiles go one by one; brief S1-49, part 3, rule 7).
     if let Some(count) = ready.tiles
         && index >= count
     {
@@ -4063,7 +4071,7 @@ pub(crate) fn cells<'d>(run: &mut Run<'_, 'd>, mut cells: Vec<Cell<'d>>) -> Resu
         },
         None => (ready.ctm, true, None, None),
     };
-    // У ячейки с плитками — и после последней: ответ [`crate::Sink::tiles_again`].
+    // For a cell with tiles, after the last one too: the answer [`crate::Sink::tiles_again`].
     let more = ready.tiles.is_some();
     let skip = ready.tiles.is_some() && tile.is_none();
     let then = if more {
@@ -4115,8 +4123,8 @@ pub(crate) fn cells<'d>(run: &mut Run<'_, 'd>, mut cells: Vec<Cell<'d>>) -> Resu
     Ok(())
 }
 
-/// Остаток ячеек — продолжением кадра; ячеек нет — обводка `then` сразу, показ текста —
-/// продолжением.
+/// The rest of the cells as a continuation of the frame; with no cells, the stroke `then` at once,
+/// the text show as a continuation.
 fn cells_then<'d>(
     run: &mut Run<'_, 'd>,
     cells: Vec<Cell<'d>>,
@@ -4140,8 +4148,8 @@ fn cells_then<'d>(
     }
 }
 
-/// Ячейка заливки узором-плиткой после рисования текста или трафарета (бриф S1-49,
-/// посадка 3, правило 1): `None` — заливка не узор-плитка.
+/// The cell of a fill with a tiling pattern after drawing text or a stencil (brief S1-49, part 3,
+/// rule 1): `None` means the fill is not a tiling pattern.
 pub(crate) fn fill_cell<'d>(run: &Run<'_, 'd>) -> Option<Cell<'d>> {
     let frame = run.frame()?;
     let color = &frame.state.fill;
@@ -4158,8 +4166,8 @@ pub(crate) fn fill_cell<'d>(run: &Run<'_, 'd>) -> Option<Cell<'d>> {
     })
 }
 
-/// Ячейка обводки узором-плиткой после рисования обводки `B`, `b` или текста `Tr` 1, 2,
-/// 5, 6 (бриф S1-73 П2, Т3): `None` — обводка не узор-плитка.
+/// The cell of a stroke with a tiling pattern after drawing a stroke `B`, `b` or text `Tr` 1, 2, 5,
+/// 6 (brief S1-73 P2, T3): `None` means the stroke is not a tiling pattern.
 pub(crate) fn stroke_cell<'d>(run: &Run<'_, 'd>) -> Option<Cell<'d>> {
     let frame = run.frame()?;
     let color = &frame.state.stroke;
@@ -4176,8 +4184,9 @@ pub(crate) fn stroke_cell<'d>(run: &Run<'_, 'd>) -> Option<Cell<'d>> {
     })
 }
 
-/// Разбор ячейки на рисование: шаги, `BBox`, матрица, ресурсы, поток, плитки приёмника и
-/// их счёт в пределе `tiles`. `None` — ячейка не исполняется (жалоба уже записана).
+/// The parse of a cell for drawing: the steps, `BBox`, the matrix, the resources, the stream, the
+/// sink's tiles and their count within the limit `tiles`. `None` means the cell is not executed
+/// (the complaint is already recorded).
 fn ready_cell<'d>(run: &mut Run<'_, 'd>, cell: &Cell<'d>) -> Result<Option<Ready<'d>>, Error> {
     let pattern = &cell.pattern;
     let value = pattern.pattern.clone();
@@ -4202,11 +4211,12 @@ fn ready_cell<'d>(run: &mut Run<'_, 'd>, cell: &Cell<'d>) -> Result<Option<Ready
             return Ok(None);
         }
     };
-    // Цикл (бриф S1-73 П1, Т6): ячейка того же объекта среди кадров, лежавших при `scn`
-    // этого узора, — узор поставлен в своей же ячейке, прямо или через форму, глиф, другой
-    // узор. Ячейка того же объекта только выше них — вложение с другим началом (цвет-узор
-    // в начале ячейки, §8.7.3.1 b): конечно, по стандарту исполняется; gs оставляет такую
-    // ячейку пустой без сообщения (замер t6s), в режиме gs — цикл по номеру объекта.
+    // A cycle (brief S1-73 P1, T6): a cell of the same object among the frames that lay at `scn` of
+    // this pattern: the pattern is set in its own cell, directly or through a form, a glyph,
+    // another pattern. A cell of the same object only above them is a nesting with a different
+    // start (a pattern colour at the start of a cell, §8.7.3.1 b): finite, executed by the
+    // standard; gs leaves such a cell empty without a message (measurement t6s), in gs mode a cycle
+    // is by object number.
     let below = run.frames.get(..pattern.depth).unwrap_or(&run.frames);
     let cycle = below.iter().any(|frame| frame.object == Some(id));
     if cycle || (run.active(id) && run.it.gs_mode) {
@@ -4322,10 +4332,10 @@ fn ready_cell<'d>(run: &mut Run<'_, 'd>, cell: &Cell<'d>) -> Result<Option<Ready
     }))
 }
 
-/// Начало ячейки узора-плитки (ISO 32000-2 §8.7.3.1 b, §11.6.7; бриф S1-73 П1, Т2):
-/// состояние начала родительского потока `parent` целиком, кроме CTM — матрица ячейки
-/// `ctm`; прозрачности — `/BM` Normal, мягкой маски нет, `ca` и `CA` 1 (`AIS` — из начала);
-/// обтравки — только страница (`BBox` кладёт [`cells`]); стек `q` — пуст (свой у кадра).
+/// The start of a tiling pattern cell (ISO 32000-2 §8.7.3.1 b, §11.6.7; brief S1-73 P1, T2): the
+/// whole start state of the parent stream `parent`, except the CTM, which is the cell matrix `ctm`;
+/// transparency: `/BM` Normal, no soft mask, `ca` and `CA` 1 (`AIS` from the start); clip: only the
+/// page (`BBox` is put by [`cells`]); the `q` stack is empty (the frame has its own).
 fn cell_start<'d>(parent: &GState<'d>, ctm: Matrix) -> GState<'d> {
     let initial = GState::new(ctm);
     let mut state = parent.clone();
@@ -4343,10 +4353,10 @@ fn cell_start<'d>(parent: &GState<'d>, ctm: Matrix) -> GState<'d> {
     state
 }
 
-/// Прозрачность в ресурсах узора `context` (бриф S1-49, посадка 3, шаг 0, п. 4): класс B —
-/// ExtGState с `ca` или `CA` < 1 или `/SMask` не `/None`, изображение со `/SMask`, форма с
-/// `/Group`; класс C — только `/BM` не `/Normal` (и не `/Compatible`). Битые записи не
-/// считаются; предел — ошибка.
+/// Transparency in the resources of the pattern `context` (brief S1-49, part 3, step 0, item 4):
+/// class B is an ExtGState with `ca` or `CA` < 1 or `/SMask` not `/None`, an image with `/SMask`, a
+/// form with `/Group`; class C is only `/BM` not `/Normal` (and not `/Compatible`). Broken entries
+/// are not counted; a limit is an error.
 fn cell_transparency(
     run: &mut Run<'_, '_>,
     context: usize,
@@ -4417,8 +4427,8 @@ fn cell_transparency(
     })
 }
 
-/// Печатная аннотация (§12.5.5): вид исполняется с матрицей `AA = Matrix × A`.
-/// Печатная аннотация номер `index` в `/Annots` страницы.
+/// A printable annotation (§12.5.5): the appearance is executed with the matrix `AA = Matrix × A`.
+/// The printable annotation number `index` in the page `/Annots`.
 pub(crate) fn annotation(
     run: &mut Run<'_, '_>,
     annotation: Annotation,
@@ -4436,9 +4446,9 @@ pub(crate) fn annotation(
             offset: None,
         });
     };
-    // `/OC` аннотации — по §8.11.3.3 (бриф S1-21, Р2): выключенный слой прячет
-    // аннотацию, как непечатную; gs `/OC` аннотаций не читает. Счёт плашек §1.11 — без
-    // изменений (`inks.rs`).
+    // The `/OC` of an annotation is by §8.11.3.3 (brief S1-21, R2): a switched-off layer hides the
+    // annotation, as a non-printable one; gs does not read the `/OC` of annotations. The spot
+    // colourant count of §1.11 is unchanged (`inks.rs`).
     if let Some(raw) = annotation.oc() {
         let resolved = match annotation.value.key(b"OC") {
             Some(child) => resolve(&mut run.memo, child)?,
@@ -4449,9 +4459,9 @@ pub(crate) fn annotation(
             run.memo
                 .visible(layers, raw, resolved.as_ref(), OcPlace::Annotation(index))?;
         if !visible {
-            // Раз на страницу на вид (Р10): без номера объекта, повтор сливается. Пустой
-            // вид и пустой свой вид (Р3) gs тоже не рисует — расхождения нет (ревью диффа
-            // части 1, п. 7; части 2, Н1).
+            // Once per page per appearance (R10): without an object number, a repeat merges. An
+            // empty appearance and an empty own appearance (R3) gs does not draw either: there is
+            // no divergence (diff review of part 1, item 7; of part 2, N1).
             let drawn = match annotation.appearance() {
                 Appearance::Stream(_) => true,
                 Appearance::Own => !matches!(
@@ -4472,7 +4482,7 @@ pub(crate) fn annotation(
             return Ok(());
         }
     }
-    // Неготовое «R11+» и починки gs (бриф S1-21, Р2, Р9).
+    // Not ready, 'R11+', and gs repairs (brief S1-21, R2, R9).
     let pending = annotation.pending();
     for (on, feature) in [
         (pending.synth, Feature::AnnotationSynth),
@@ -4495,9 +4505,9 @@ pub(crate) fn annotation(
     let appearance = match annotation.appearance() {
         Appearance::Stream(stream) => stream.clone(),
         Appearance::Empty => return Ok(()),
-        // Свой рисунок gs уже отмечен признаком `annotation_synth`.
+        // The own drawing of gs is already marked by the feature `annotation_synth`.
         Appearance::Own if pending.synth => return Ok(()),
-        // Свой вид gs не повторяется (Р3): готов только пустой по данным.
+        // The own appearance of gs is not repeated (R3): only the one empty by data is ready.
         Appearance::Own => {
             match own_view(run, &annotation)? {
                 OwnView::Empty => {}
@@ -4519,9 +4529,10 @@ pub(crate) fn annotation(
         );
         return Ok(());
     };
-    // `/OC` потока вида — как у формы (`research/29` §2.3, замер А38b): выключенный —
-    // аннотация не рисуется; не словарь — починка gs, как у `Do` (З1 `do_oc_*`).
-    // Без копии `/OC`: прямой OCMD может быть большим, а аннотаций — много.
+    // `/OC` of an appearance stream is as for a form (`research/29` §2.3, measurement A38b): a
+    // switched-off one means the annotation is not drawn; a non-dictionary is a gs repair, as for
+    // `Do` (Z1 `do_oc_*`).
+    // No copy of `/OC`: a direct OCMD may be big, and there are many annotations.
     let holder = appearance.clone();
     if let Some(raw) = holder.dict().and_then(|dict| dict.get(b"OC")) {
         run.memo.feature(Feature::XObjectOc);
@@ -4552,7 +4563,7 @@ pub(crate) fn annotation(
             }
         }
     }
-    // Р4, `research/29` §1.5. `/Rect`: нет — [0 0 1 1] (модель уже предупредила).
+    // R4, `research/29` §1.5. `/Rect`: none means [0 0 1 1] (the model has already warned).
     let (rect, rect_gs, rect_beyond) = match run.numbers_key(&annotation.value, b"Rect", 4)? {
         Ok(Some(numbers)) => match (
             rect_from(&numbers.exact),
@@ -4563,7 +4574,7 @@ pub(crate) fn annotation(
         },
         Ok(None) => (UNIT, UNIT, false),
         Err(()) => {
-            // Модель такой `/Rect` не пропускает; на случай иного пути — как gs.
+            // The model does not let such a `/Rect` through; for another path, as gs does.
             note(
                 run,
                 "pdf.gs_repair",
@@ -4573,8 +4584,8 @@ pub(crate) fn annotation(
             return Ok(());
         }
     };
-    // Вид: `/BBox` и `/Matrix`. Нет `/BBox` — сообщение gs и вид без масштаба с
-    // отсечением [0 0 1 1] (замер А5b, З2 `no_bbox`).
+    // The appearance: `/BBox` and `/Matrix`. No `/BBox`: a gs message and an appearance without
+    // scaling with the clip [0 0 1 1] (measurement A5b, Z2 `no_bbox`).
     let (bbox, bbox_gs, matrix, matrix_gs, view_beyond, has_bbox) = match run
         .form_info(&appearance)?
     {
@@ -4621,7 +4632,7 @@ pub(crate) fn annotation(
             (UNIT, UNIT, exact, gs, matrix_beyond, false)
         }
     };
-    // B′ — рамка углов `BBox` после `/Matrix`: точная и по числам gs во float32.
+    // B′ is the box of the `BBox` corners after `/Matrix`: exact and by the gs numbers in float32.
     let framed = |bbox: &Rect, m: &[f64; 6]| {
         let corners = [
             (bbox.left, bbox.bottom),
@@ -4658,7 +4669,7 @@ pub(crate) fn annotation(
         );
         return Ok(());
     }
-    // `/Rect` нулевой ширины или высоты — сообщение gs, вид только переносом (А4).
+    // A `/Rect` of zero width or height: a gs message, the appearance by translation only (A4).
     let zero = rect_gs.right == rect_gs.left || rect_gs.top == rect_gs.bottom;
     if has_bbox && zero {
         note(
@@ -4675,9 +4686,9 @@ pub(crate) fn annotation(
             "no gs reference: a number of the annotation appearance /Rect, /BBox or /Matrix is beyond the Ghostscript read limit; the value is taken by the standard",
         );
     }
-    // A = T(R₀) · S(sx, sy) · T(−B′₀) от начальной матрицы страницы: точная — от
-    // единичной, цепочка gs — сдвиги по `research/21` §1.3 и правило масштаба
-    // (`matrix::translate32`, `matrix::scale32`).
+    // A = T(R₀) · S(sx, sy) · T(−B′₀) from the initial page matrix: exact from the identity, the gs
+    // chain by shifts per `research/21` §1.3 and the scale rule (`matrix::translate32`,
+    // `matrix::scale32`).
     let start = Matrix::start(run.it.options.device);
     let mut gs = translate32(start.gs, rect_gs.left, rect_gs.bottom);
     let mut exact = [1.0, 0.0, 0.0, 1.0, rect.left, rect.bottom];
@@ -4698,8 +4709,8 @@ pub(crate) fn annotation(
         ];
     }
     let placed = Matrix { exact, gs };
-    // Вид исполняется как форма: `/Matrix` по правилу `cm`, отсечение `BBox`, группа
-    // (`research/29` §1.5 п. 5); состояние — начальное состояние страницы (§1.1).
+    // The appearance is executed as a form: `/Matrix` by the `cm` rule, the `BBox` clip, the group
+    // (`research/29` §1.5 item 5); the state is the initial page state (§1.1).
     let ctm = Matrix::read(matrix, matrix_gs).then(&placed);
     let (context, inherited) = match run.memo.resources_of(Owner::Object(id), &appearance)? {
         Some(context) => (context, None),
@@ -4732,8 +4743,9 @@ pub(crate) fn annotation(
     if run.visible() {
         run.memo.feature(Feature::Annotation);
     }
-    // Область аннотации без своего содержимого, в ней — вид как форма: так у gs вид
-    // исполняется формой внутри `q … Q` аннотации, и группа вида — группа формы S1-20.
+    // The annotation region without its own content, with the appearance in it as a form: in gs the
+    // appearance is executed as a form inside the annotation's `q … Q`, and the appearance group is
+    // the form group of S1-20.
     let entered = run.enter(NewFrame {
         scope: ScopeData::Annotation {
             annotation: Box::new(annotation),
@@ -4773,7 +4785,7 @@ pub(crate) fn annotation(
     Ok(())
 }
 
-/// [0 0 1 1]: `/Rect` и отсечение вида без `/BBox` у gs (`research/29` §1.5).
+/// [0 0 1 1]: `/Rect` and the appearance clip without `/BBox` in gs (`research/29` §1.5).
 const UNIT: Rect = Rect {
     left: 0.0,
     bottom: 0.0,
@@ -4781,9 +4793,9 @@ const UNIT: Rect = Rect {
     top: 1.0,
 };
 
-/// Числа во float32 и обратно в double (`research/29` §1.5: числа `/Rect`, `/BBox`,
-/// `/Matrix` аннотации). `beyond` — среди чисел было за пределом чтения gs: тогда
-/// значения по стандарту, без float32 (как обещает `pdf.gs_limit`).
+/// Numbers in float32 and back to double (`research/29` §1.5: the numbers of the annotation's
+/// `/Rect`, `/BBox`, `/Matrix`). `beyond` means some of the numbers were beyond the gs read limit:
+/// then the values are by the standard, without float32 (as `pdf.gs_limit` promises).
 fn f32s(values: &[f64], beyond: bool) -> Vec<f64> {
     values
         .iter()
@@ -4797,27 +4809,29 @@ fn f32s(values: &[f64], beyond: bool) -> Vec<f64> {
         .collect()
 }
 
-/// Свой вид gs печатной аннотации без `/AP` (бриф S1-21, Р3; З3).
+/// The own gs appearance of a printable annotation without `/AP` (brief S1-21, R3; Z3).
 enum OwnView {
-    /// Пуст по данным, gs молчит: страница готова.
+    /// Empty by data, gs is silent: the page is ready.
     Empty,
-    /// Пуст и по стандарту, и у gs, но gs пишет сообщение: не рисуется, `pdf.content`
-    /// с текстом (класс «вне структуры», DECISIONS 2026-11-27; ревью диффа части 2, п. 6).
+    /// Empty both by the standard and in gs, but gs writes a message: not drawn, `pdf.content` with
+    /// the text (class 'outside the structure', DECISIONS 2026-11-27; diff review of part 2, item
+    /// 6).
     Warn(&'static str),
-    /// gs пишет сообщение — починка.
+    /// gs writes a message: a repair.
     Repair(&'static str),
-    /// Свой вид gs — «R11+».
+    /// The own gs appearance is 'R11+'.
     Synth,
 }
 
-/// Сообщение gs у `Widget` без `/AP` со своим `/FT` `/Tx` или `/Ch`, `/Parent` и
-/// найденным `/DA` (З3).
+/// The gs message for a `Widget` without `/AP` with its own `/FT` `/Tx` or `/Ch`, `/Parent` and a
+/// found `/DA` (Z3).
 const CIRCULAR: &str = "Widget without /AP with its own /FT /Tx or /Ch, /Parent and /DA: gs writes 'circular reference to indirect object' (Z3)";
 
-/// Ветви «пусто» — только нужные корпусу (З3): `Link` с толщиной рамки ≤ 0 и `Widget`
-/// со своим `/FT /Tx`, `/MK` без `/BG` и `/BC`, без `/V`, со шрифтом `/DA`, найденным,
-/// как у gs. С `/Parent` и найденным `/DA` gs пишет `circular reference to indirect
-/// object`: такой вид пуст с предупреждением, если `/V` нет и по цепочке `/Parent`.
+/// The 'empty' branches are only those the corpus needs (Z3): `Link` with a border width ≤ 0 and
+/// `Widget` with its own `/FT /Tx`, `/MK` without `/BG` and `/BC`, without `/V`, with a found `/DA`
+/// font, as in gs. With `/Parent` and a found `/DA` gs writes `circular reference to indirect
+/// object`: such an appearance is empty with a warning if there is no `/V` also along the `/Parent`
+/// chain.
 fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, Error> {
     match annotation.subtype.as_bytes() {
         b"Link" => Ok(match border_width(run, &annotation.value)? {
@@ -4829,9 +4843,9 @@ fn own_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, E
     }
 }
 
-/// Толщина рамки `Link` (`research/29` §1.6.2): при словаре `/BS` — `/BS /W` (нет —
-/// 1), иначе третий элемент `/Border` (нет `/Border` — 1). `None` — не число или
-/// `/Border` короче трёх.
+/// The border width of a `Link` (`research/29` §1.6.2): with a `/BS` dictionary, `/BS /W` (none
+/// means 1), otherwise the third element of `/Border` (no `/Border` means 1). `None` means not a
+/// number or a `/Border` shorter than three.
 fn border_width(run: &mut Run<'_, '_>, value: &Value) -> Result<Option<f64>, Error> {
     if let Some(style) = value.key(b"BS")
         && let Some(style) = resolve(&mut run.memo, style)?
@@ -4862,10 +4876,10 @@ fn border_width(run: &mut Run<'_, '_>, value: &Value) -> Result<Option<f64>, Err
     }
 }
 
-/// `Widget` без `/AP` (`research/29` §1.6.16; З3).
+/// A `Widget` without `/AP` (`research/29` §1.6.16; Z3).
 fn widget_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView, Error> {
     let value = &annotation.value;
-    // `/FT` по `/Parent` здесь не ищется.
+    // `/FT` is not looked up by `/Parent` here.
     let ft = match value.key(b"FT") {
         Some(ft) => resolve(&mut run.memo, ft)?,
         None => None,
@@ -4874,9 +4888,10 @@ fn widget_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView
         .as_ref()
         .and_then(|ft| ft.object())
         .and_then(Object::as_name);
-    // Бриф S1-34, Р5 (`research/29` §1.6.16; замер Ш0.4): свой `/FT /Sig` или `/Btn` без
-    // цветов `/MK` gs не рисует, молча (с `/Parent` и `/V` тоже): рамки `/MK` нет, а текста
-    // у кнопки и подписи нет. Цвета `/MK` — рамка, свой вид «R11+».
+    // Brief S1-34, R5 (`research/29` §1.6.16; measurement Sh0.4): gs does not draw a `/FT /Sig` or
+    // `/Btn` of its own without `/MK` colours, silently (with `/Parent` and `/V` too): there is no
+    // `/MK` border, and a button and a signature have no text. With `/MK` colours: a border, its
+    // own appearance 'R11+'.
     if matches!(ft, Some(b"Sig" | b"Btn")) {
         return Ok(if plain_mk(run, value)? {
             OwnView::Empty
@@ -4895,13 +4910,14 @@ fn widget_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView
         let Some(da) = da else {
             return Ok(OwnView::Synth);
         };
-        // Ревью диффа части 2, п. 6: `/V` только по цепочке — по стандарту значение поля
-        // (табл. 220), gs его не рисует (З3 `w_parent_v_parent`) — свой вид, «R11+».
+        // Diff review of part 2, item 6: `/V` only along the chain is by the standard the field
+        // value (Table 220), gs does not draw it (Z3 `w_parent_v_parent`): its own appearance,
+        // 'R11+'.
         if text_field && !own_v && parent_v(run, value)? {
             return Ok(OwnView::Synth);
         }
-        // Пусто и по стандарту (§12.7.3.3: пустое значение, `/MK` без цветов), и у gs;
-        // `/Ch`, `/V` у виджета, цвета `/MK`, шрифт не найден — починка («Илья»).
+        // Empty both by the standard (§12.7.3.3: an empty value, `/MK` without colours) and in gs;
+        // `/Ch`, `/V` on a widget, `/MK` colours, a font not found: a repair ('Ilya').
         let empty = text_field
             && !own_v
             && plain_mk(run, value)?
@@ -4935,7 +4951,7 @@ fn widget_view(run: &mut Run<'_, '_>, annotation: &Annotation) -> Result<OwnView
     })
 }
 
-/// `/MK` нет или словарь без `/BG` и `/BC`: рамки `/MK` у gs нет (§1.6.16).
+/// No `/MK`, or a dictionary without `/BG` and `/BC`: gs has no `/MK` border (§1.6.16).
 fn plain_mk(run: &mut Run<'_, '_>, value: &Value) -> Result<bool, Error> {
     let Some(mk) = value.key(b"MK") else {
         return Ok(true);
@@ -4949,7 +4965,8 @@ fn plain_mk(run: &mut Run<'_, '_>, value: &Value) -> Result<bool, Error> {
     Ok(!present(run, &mk, b"BG")? && !present(run, &mk, b"BC")?)
 }
 
-/// Предки поля по `/Parent`: словари, без повторов, не глубже предела вложенности.
+/// The ancestors of a field by `/Parent`: dictionaries, without repeats, not deeper than the
+/// nesting limit.
 fn parents(run: &mut Run<'_, '_>, value: &Value) -> Result<Vec<Value>, Error> {
     let mut out = Vec::new();
     let mut seen: BTreeSet<ObjId> = value.id().into_iter().collect();
@@ -4975,7 +4992,7 @@ fn parents(run: &mut Run<'_, '_>, value: &Value) -> Result<Vec<Value>, Error> {
     Ok(out)
 }
 
-/// `/V` у кого-то из предков поля (табл. 220: значение наследуется).
+/// `/V` on some ancestor of the field (Table 220: the value is inherited).
 fn parent_v(run: &mut Run<'_, '_>, value: &Value) -> Result<bool, Error> {
     for parent in parents(run, value)? {
         if present(run, &parent, b"V")? {
@@ -4985,7 +5002,7 @@ fn parent_v(run: &mut Run<'_, '_>, value: &Value) -> Result<bool, Error> {
     Ok(false)
 }
 
-/// Ключ есть и не `null` (ссылка — через память прогона).
+/// The key is present and not `null` (a reference goes through the run memory).
 fn present(run: &mut Run<'_, '_>, value: &Value, key: &[u8]) -> Result<bool, Error> {
     Ok(match value.key(key) {
         Some(child) => resolve(&mut run.memo, child)?
@@ -4994,8 +5011,8 @@ fn present(run: &mut Run<'_, '_>, value: &Value, key: &[u8]) -> Result<bool, Err
     })
 }
 
-/// `/DA` поля: у себя, по цепочке `/Parent`, затем в `/AcroForm` (`research/29`
-/// §1.6.16). Строка; не строка — как нет.
+/// The `/DA` of a field: its own, along the `/Parent` chain, then in `/AcroForm` (`research/29`
+/// §1.6.16). A string; a non-string is as absent.
 fn field_da(run: &mut Run<'_, '_>, value: &Value) -> Result<Option<Vec<u8>>, Error> {
     let mut node = Some(value.clone());
     let mut seen = BTreeSet::new();
@@ -5036,8 +5053,8 @@ fn field_da(run: &mut Run<'_, '_>, value: &Value) -> Result<Option<Vec<u8>>, Err
     })
 }
 
-/// Словарь значения `object`: прямой — он сам, ссылка — через память прогона (значение
-/// держит `keep`).
+/// The dictionary of the value `object`: a direct one is itself, a reference goes through the run
+/// memory (the value is held by `keep`).
 fn dict_of<'a>(
     run: &mut Run<'_, '_>,
     object: Option<&'a Object>,
@@ -5054,8 +5071,8 @@ fn dict_of<'a>(
     }
 }
 
-/// Имя шрифта `/DA`: строка делится только по пробелам, шрифт — лексема за две до
-/// первой `Tf`, если она имя (`research/29` §1.6.16).
+/// The font name of `/DA`: the string is split only by spaces, the font is the token two before the
+/// first `Tf`, if it is a name (`research/29` §1.6.16).
 fn da_font(da: &[u8]) -> Option<Vec<u8>> {
     let tokens: Vec<&[u8]> = da.split(|&b| b == b' ').filter(|t| !t.is_empty()).collect();
     let at = tokens.iter().position(|t| *t == b"Tf")?;
@@ -5063,10 +5080,10 @@ fn da_font(da: &[u8]) -> Option<Vec<u8>> {
     name.strip_prefix(b"/").map(<[u8]>::to_vec)
 }
 
-/// Найден ли шрифт `/DA` у gs (`research/29` §1.6.16): у поля и дальше по цепочке
-/// `/Parent` — `/Resources`, затем `/DR` хозяина (сам узел, а если у него нет `/DR` и
-/// `/Parent`, — `/AcroForm`); затем ресурсы страницы. Ссылка на отсутствующий объект —
-/// не найден (ревью диффа части 2, Н2).
+/// Whether gs finds the `/DA` font (`research/29` §1.6.16): at the field and further along the
+/// `/Parent` chain, `/Resources`, then the owner's `/DR` (the node itself, and if it has no `/DR`
+/// and `/Parent`, `/AcroForm`); then the page resources. A reference to a missing object is not
+/// found (diff review of part 2, N2).
 fn widget_font(run: &mut Run<'_, '_>, value: &Value, font: &[u8]) -> Result<bool, Error> {
     let doc = run.it.doc;
     let mut nodes = vec![value.clone()];
@@ -5110,12 +5127,12 @@ fn widget_font(run: &mut Run<'_, '_>, value: &Value, font: &[u8]) -> Result<bool
     Ok(run.resolve_in(context, 0, Category::Font, font)?.is_some())
 }
 
-/// Ключ встроенного изображения: сокращение и полное имя (табл. 93).
+/// An inline image key: the abbreviation and the full name (Table 93).
 fn inline_get<'o>(dict: &'o ifpdf_model::Dict, short: &[u8], long: &[u8]) -> Option<&'o Object> {
     dict.get(short).or_else(|| dict.get(long))
 }
 
-/// Встроенное изображение `BI … ID … EI` (§8.9.7).
+/// An inline image `BI … ID … EI` (§8.9.7).
 pub(crate) fn inline_image(
     run: &mut Run<'_, '_>,
     content: &Arc<Content>,
@@ -5143,7 +5160,7 @@ pub(crate) fn inline_image(
     if leftover {
         run.content("extra operands before BI (class 2)", bi);
     }
-    // Словарь до `ID`.
+    // The dictionary up to `ID`.
     let mut lexer = Lexer::new(bytes, dict_start);
     let id_token = loop {
         match lexer.next() {
@@ -5231,13 +5248,13 @@ pub(crate) fn inline_image(
     let height = inline_get(&dict, b"H", b"Height");
     let bits = inline_get(&dict, b"BPC", b"BitsPerComponent");
     let mask = inline_get(&dict, b"Mask", b"Mask");
-    // E8, E9 — как у XObject.
+    // E8, E9: as for an XObject.
     let both = image_mask && inline_get(&dict, b"CS", b"ColorSpace").is_some();
     let bpc_one = bits.is_none_or(|found| number(found) == Some(1.0));
     let stencil = image_mask && (!both || (bpc_one && mask.is_none()));
-    // Пространство: имя семейства, ресурс /ColorSpace или массив. Ресурс — общий `Arc`
-    // памяти по месту, его регистрацию можно запомнить; семейство и массив
-    // разбираются на каждый `BI` (перепроверка ревью диффа, Н2; ревью безопасности).
+    // The space: a family name, a /ColorSpace resource or an array. A resource is a shared `Arc` of
+    // the memory by place, its registration can be remembered; a family and an array are parsed for
+    // every `BI` (re-check of the diff review, N2; security review).
     let mut refusal: Option<String> = None;
     let mut shared_space = false;
     let mut space: Option<Arc<ColorSpace>> = match inline_get(&dict, b"CS", b"ColorSpace") {
@@ -5278,7 +5295,7 @@ pub(crate) fn inline_image(
         });
     }
     if !stencil && space.is_none() && refusal.is_none() && !jpx {
-        // E12: встроенное без `/ColorSpace` gs рисует как DeviceRGB.
+        // E12: gs draws an inline image without `/ColorSpace` as DeviceRGB.
         space = device(b"DeviceRGB", false).map(Arc::new);
         extra.push(DictNote {
             repair: true,
@@ -5425,7 +5442,7 @@ pub(crate) fn inline_image(
 }
 
 impl Run<'_, '_> {
-    /// Пространство ресурса по имени (для встроенного изображения).
+    /// The space of a resource by name (for an inline image).
     pub(crate) fn space_named_pub(
         &mut self,
         name: &Name,
@@ -5434,11 +5451,11 @@ impl Run<'_, '_> {
     }
 }
 
-/// Фильтры изображения и признаки переписи по ним.
+/// The image filters and the census features for them.
 type Filters = (Arc<[Name]>, Arc<[Feature]>);
 
-/// Признаки переписи по фильтрам изображения: без повторов, в порядке первого
-/// появления; их не больше девяти.
+/// The census features by image filter: without repeats, in order of first appearance; there are at
+/// most nine.
 fn filter_features(filters: &[Name]) -> Arc<[Feature]> {
     let mut out: Vec<Feature> = Vec::new();
     for filter in filters {
@@ -5460,9 +5477,9 @@ fn filter_features(filters: &[Name]) -> Arc<[Feature]> {
     out.into()
 }
 
-/// CalRGB или CalGray в пространстве, которое рендер готовит: само пространство и запасное
-/// Separation и DeviceN (бриф S1-29, Р5). Базу Indexed и узора `space_features` обходит
-/// сам.
+/// CalRGB or CalGray in the space that the render prepares: the space itself and the alternate
+/// Separation and DeviceN (brief S1-29, R5). The base of Indexed and of a pattern is walked by
+/// `space_features` itself.
 fn cal_inside(space: &ColorSpace) -> bool {
     match space {
         ColorSpace::CalGray(_) | ColorSpace::CalRGB(_) => true,

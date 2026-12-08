@@ -1,6 +1,6 @@
-//! Обход полей подписи (Р11, принцип 7): бомбы ревью диффа части 4 (п. 1) — счёт
-//! разборов и обхода по формуле, предел `Limits::items`. Время только печатается
-//! (бриф S1-32, решение 11).
+//! The signature field walk (R11, principle 7): the bombs of the diff review of part 4 (item 1) —
+//! the count of parses and of the walk by formula, the limit `Limits::items`. Time is only printed
+//! (brief S1-32, decision 11).
 use std::time::{Duration, Instant};
 
 use ifpdf_cos::testing::{Builder, Row};
@@ -9,8 +9,8 @@ use ifpdf_cos::{Bytes, Limits};
 use super::{Source, Walk, signed_with};
 use crate::Document;
 
-/// Файл: каталог 1 с `/AcroForm << /Fields [fields] >>`, корень 2, страница 3,
-/// содержимое 4; `bodies` — прочие тела по возрастанию номера.
+/// A file: catalog 1 with `/AcroForm << /Fields [fields] >>`, root 2, page 3, content 4; `bodies` —
+/// the other bodies in ascending number.
 fn file(fields: &str, bodies: &[(u32, String)]) -> Vec<u8> {
     let catalog = format!("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{fields}] >> >>");
     let mut builder = Builder::new("1.7");
@@ -43,7 +43,7 @@ fn refs(numbers: std::ops::Range<u32>) -> String {
         .join(" ")
 }
 
-/// Обход: итог, счёт, разборов `File::get` за обход (бриф S1-32, Р4) и время.
+/// The walk: the result, the count, the `File::get` parses per walk (brief S1-32, R4) and the time.
 fn walk(bytes: Vec<u8>, limits: &Limits) -> (Result<bool, String>, Walk, usize, Duration) {
     let doc = Document::open(Bytes::from(bytes), limits).unwrap();
     let parses = || doc.store().file().map_or(0, |file| file.parse_count());
@@ -55,10 +55,10 @@ fn walk(bytes: Vec<u8>, limits: &Limits) -> (Result<bool, String>, Walk, usize, 
     (signed, walk, parses() - before, elapsed)
 }
 
-/// Бомба 1 ревью: в `/Fields` n прямых полей `<< /Kids 10 0 R >>`, объект 10 — массив
-/// m ссылок (на отсутствующие объекты). Массив по ссылке обходится один раз: в стек
-/// ложатся n корней и m элементов, а не n·m. Без кеша разборов за обход ровно 2:
-/// каталог (`Source::catalog`) и массив 10 один раз; отсутствующий объект — не разбор.
+/// Review bomb 1: `/Fields` has n direct fields `<< /Kids 10 0 R >>`, object 10 is an array of m
+/// references (to missing objects). An array by reference is walked once: n roots and m items go on
+/// the stack, not n·m. Without a parse cache there are exactly 2 per walk: the catalog
+/// (`Source::catalog`) and array 10 once; a missing object is not a parse.
 #[test]
 fn shared_kids_array_is_walked_once() {
     const N: usize = 32_000;
@@ -71,7 +71,7 @@ fn shared_kids_array_is_walked_once() {
     let bytes = file(&fields, &[(10, format!("[{}]", refs(11..11 + M)))]);
     let (signed, walk, parses, elapsed) = walk(bytes, &limits);
     eprintln!(
-        "n = m = 32 000: {elapsed:?}, разборов {parses}, в стек {}, пик {} ({} Б)",
+        "n = m = 32 000: {elapsed:?}, parses {parses}, onto the stack {}, peak {} ({} B)",
         walk.pushed,
         walk.peak,
         walk.peak * size_of::<super::Item>()
@@ -82,10 +82,10 @@ fn shared_kids_array_is_walked_once() {
     assert!(walk.peak <= N + M as usize, "{walk:?}");
 }
 
-/// Бомба 2 ревью: 10⁵ полей `<< /Kids 10 0 R >>`, объект 10 — массив ссылок на них
-/// всех. Раньше каждый уровень вложенности клал массив снова (пик — 64 копии массива);
-/// теперь массив ложится один раз: в стек — корень и 10⁵ элементов. Без кеша разборов
-/// за обход ровно N + 2: каталог, N полей и массив 10 один раз.
+/// Review bomb 2: 10⁵ fields `<< /Kids 10 0 R >>`, object 10 is an array of references to all of
+/// them. Before, each nesting level put the array again (peak — 64 copies of the array); now the
+/// array goes once: the root and 10⁵ items on the stack. Without a parse cache there are exactly N
+/// + 2 per walk: the catalog, N fields and array 10 once.
 #[test]
 fn self_referencing_kids_array_is_walked_once() {
     const N: u32 = 100_000;
@@ -98,7 +98,7 @@ fn self_referencing_kids_array_is_walked_once() {
     bodies.extend((11..11 + N).map(|number| (number, "<< /Kids 10 0 R >>".to_string())));
     let (signed, walk, parses, elapsed) = walk(file("11 0 R", &bodies), &limits);
     eprintln!(
-        "10⁵ полей на массив 10: {elapsed:?}, разборов {parses}, в стек {}, пик {} ({} Б)",
+        "10⁵ fields per array of 10: {elapsed:?}, parses {parses}, onto the stack {}, peak {} ({} B)",
         walk.pushed,
         walk.peak,
         walk.peak * size_of::<super::Item>()
@@ -109,9 +109,9 @@ fn self_referencing_kids_array_is_walked_once() {
     assert!(walk.peak <= N as usize, "{walk:?}");
 }
 
-/// Второй рубеж: m полей, у каждого прямой `/Kids` со ссылками на все m — каждое поле
-/// читается один раз, но кладёт m элементов (m² за обход). Сверх `Limits::items` —
-/// «предел», а не квадратичный обход.
+/// The second line of defence: m fields, each with a direct `/Kids` with references to all m — each
+/// field is read once, but puts m items (m² per walk). Beyond `Limits::items` — 'limit', not a
+/// quadratic walk.
 #[test]
 fn walk_beyond_items_is_a_limit() {
     const M: u32 = 200;

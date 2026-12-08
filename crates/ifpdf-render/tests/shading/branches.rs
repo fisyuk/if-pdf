@@ -1,6 +1,7 @@
-//! Случаи веток Р11 (S1-28; `research/26` §22.1 п. 15, §22.2 п. 6): замеры Ос-р1, Ф-р1,
-//! Ф-р2, Л-р1…Л-р4 и пробы правила типа 1 (`docs/tasks/S1-28/measurements.md`). Входы
-//! зафиксированы этим файлом до первой сверки с gs.
+//! The cases of the R11 branches (S1-28; `research/26` §22.1 item 15, §22.2 item 6): the
+//! measurements Os-r1, F-r1, F-r2, L-r1…L-r4 and the probes of the type 1 rule
+//! (`docs/tasks/S1-28/measurements.md`). The inputs are fixed by this file before the first
+//! comparison with gs.
 
 use crate::cases::{Case, Expect, sh_page, t2, t3};
 use crate::common::{Pdf, stream};
@@ -11,8 +12,8 @@ use crate::meshes::{Mesh, Record, rect_points, triangles};
 const R11: &str = "R9 approximate";
 const CMYK: &str = "/DeviceCMYK";
 
-/// Ветка Р11, вид `NotReady`: обычный режим — `NotReady`, «черновик» с gs не сверяется
-/// (бриф S1-28 Р2; Ос3 в «черновике» ≠ gs на 3 заданиях из 160, `measurements.md` §3).
+/// The R11 branch, kind `NotReady`: the normal mode is `NotReady`, the 'draft' is not compared with
+/// gs (brief S1-28 R2; Os3 in the 'draft' ≠ gs on 3 jobs of 160, `measurements.md` §3).
 fn branch(name: &str, pdf: Vec<u8>, dpis: &[u32]) -> Case {
     Case {
         name: format!("р11-{name}"),
@@ -26,7 +27,7 @@ fn branch(name: &str, pdf: Vec<u8>, dpis: &[u32]) -> Case {
     }
 }
 
-/// Готовый вид: «совпал» побайтно.
+/// A ready kind: 'matched' byte for byte.
 fn exact(name: &str, pdf: Vec<u8>, dpis: &[u32]) -> Case {
     Case {
         name: format!("р11-{name}"),
@@ -40,7 +41,7 @@ fn exact(name: &str, pdf: Vec<u8>, dpis: &[u32]) -> Case {
     }
 }
 
-/// Табличная функция CMYK: отсчёты C по узлам (первый вход быстрее), M = Y = K = 0.
+/// A CMYK table function: the C samples by nodes (the first input is the fastest), M = Y = K = 0.
 fn table_c(size: &[u32], c: &[u8], extra: &str) -> Vec<u8> {
     let domain = vec!["0 1"; size.len()].join(" ");
     let size: Vec<String> = size.iter().map(u32::to_string).collect();
@@ -55,8 +56,8 @@ fn table_c(size: &[u32], c: &[u8], extra: &str) -> Vec<u8> {
     )
 }
 
-/// Ос-р1 (§22.1 п. 15): `Order 3`, `Decode` шире `Range` — зажим узлов до интерполяции
-/// (п. 10) или после (§21.7 п. 1).
+/// Os-r1 (§22.1 item 15): `Order 3`, `Decode` wider than `Range`: clamping of the nodes before
+/// interpolation (item 10) or after it (§21.7 item 1).
 fn os_r1() -> Case {
     let f = table_c(
         &[5],
@@ -71,13 +72,13 @@ fn os_r1() -> Case {
     )
 }
 
-/// Тип 1 Ф-р1, Ф-р2: `Domain [0 1 0 1]`, `Matrix [200 0 0 200 0 0]`, `/SM 0.2`;
-/// табличная `Size [21 2]` (обе строки одинаковы) или PostScript.
+/// Type 1 F-r1, F-r2: `Domain [0 1 0 1]`, `Matrix [200 0 0 200 0 0]`, `/SM 0.2`; a table function
+/// `Size [21 2]` (both rows are identical) or PostScript.
 fn type1(function: Vec<u8>) -> Vec<u8> {
     type1_page(function, true)
 }
 
-/// Страница типа 1; без `sh` — страница без шейдинга (M у gs, Р12).
+/// A type 1 page; without `sh` it is a page without shading (M in gs, R12).
 fn type1_page(function: Vec<u8>, sh: bool) -> Vec<u8> {
     let shading = "<< /ShadingType 1 /ColorSpace /DeviceCMYK /Domain [0 1 0 1] \
                    /Matrix [200 0 0 200 0 0] /Function 6 0 R >>";
@@ -88,8 +89,8 @@ fn type1_page(function: Vec<u8>, sh: bool) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Вид Ф1 (S1-28, Р3): тип 1 классом «плавный цвет» (Р12 S1-19), двойник — постоянная
-/// функция типа 4.
+/// Kind F1 (S1-28, R3): type 1 as the 'smooth colour' class (R12 of S1-19), the twin is a constant
+/// type 4 function.
 fn smooth1(name: &str, function: Vec<u8>, dpis: &[u32]) -> Case {
     Case {
         name: format!("р11-{name}"),
@@ -126,9 +127,10 @@ fn f_rows() -> Vec<Case> {
             &[72, 300],
         ),
     ];
-    // Видимые варианты: у типа 1 немонотонность по x делит вдоль y (кривая 0 патча идёт по
-    // x, маска не переставляется), поэтому выброс C по x делением не виден. Виден он через
-    // M, плавно растущую по y (255·(y/2 + y²/2)): с делением вдоль y M точнее прямой.
+    // Visible variants: for type 1, a non-monotonic function along x divides along y (curve 0 of
+    // the patch goes along x, the mask is not permuted), so an outlier of C along x is not visible
+    // through the division. It is visible through M that grows smoothly along y (255·(y/2 + y²/2)):
+    // with the division along y, M is more exact than a straight line.
     let m_curve = |j: usize| {
         let y = j as f64 / 20.0;
         (255.0 * (0.5 * y + 0.5 * y * y)).round() as u8
@@ -156,7 +158,7 @@ fn f_rows() -> Vec<Case> {
     ] {
         out.push(smooth1(name, cm(&row), &[72, 300]));
     }
-    // Проба: PostScript с ямой при x ∈ (0,2; 0,3) — всегда немонотонна по x (§6.8).
+    // Probe: PostScript with a dip at x ∈ (0.2; 0.3) is always non-monotonic along x (§6.8).
     let ps = stream(
         "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
         b"{ pop dup 0.2 gt 1 index 0.3 lt and { pop 0.1 } { 1 exch sub 0.94118 mul } ifelse \
@@ -172,7 +174,7 @@ fn lab_f(c0: &str, c1: &str) -> String {
     format!("<< /FunctionType 2 /Domain [0 1] /C0 [{c0}] /C1 [{c1}] /N 1 >>")
 }
 
-/// Л-р1…Л-р3 (§22.2 п. 6).
+/// L-r1…L-r3 (§22.2 item 6).
 fn lab() -> Vec<Case> {
     let ff = "false false";
     let axis = |space: &str, f: &str, env: &str, ext: &str, media: &str| {
@@ -189,8 +191,9 @@ fn lab() -> Vec<Case> {
     let f132 = lab_f("90 -60 40", "30 60 -40");
     let same_sign = lab_f("90 10 20", "30 60 70");
     let wide = "[/Lab << /WhitePoint [0.9505 1 1.089] /Range [-200 200 -200 200] >>]";
-    // Ветка Р11 (а) снята (S1-28 Р4): Л-р1, Л-р2 — побайтно с gs; Л-р3 (`Range` шире
-    // ±128) — по стандарту: свой = gs двойника, где функция ограничена `/Range`.
+    // The R11 branch (a) is lifted (S1-28 R4): L-r1, L-r2 are byte for byte with gs; L-r3 (`Range`
+    // wider than ±128) is by the standard: own = the gs of the twin, where the function is limited
+    // by `/Range`.
     let r3 = |range: &str| {
         let f = format!(
             "<< /FunctionType 2 /Domain [0 1] /C0 [50 -150 0] /C1 [50 150 0] /N 1{range} >>"
@@ -212,10 +215,10 @@ fn lab() -> Vec<Case> {
     ]
 }
 
-/// A7 S1-28 (Р4, `icc.rs::lab_input`): сплошная заливка Lab — 308 троек × 2 `Range`
-/// (616 клеток 4 × 4 pt). У половины троек a или b таковы, что сумма a + 128 во float и в
-/// double дают разный 16-битный вход связи (`research/26` §22.2 п. 2 против `research/23`
-/// §4.3); у случайных значений это редкость (6 на 10 000).
+/// A7 S1-28 (R4, `icc.rs::lab_input`): a solid Lab fill, 308 triples × 2 `Range` (616 cells of 4 ×
+/// 4 pt). For half of the triples a or b are such that the sum a + 128 in float and in double gives
+/// a different 16-bit input of the link (`research/26` §22.2 item 2 against `research/23` §4.3);
+/// for random values this is rare (6 in 10,000).
 fn lab_solid() -> Case {
     let differs = |v: f64| {
         let a = v as f32;
@@ -268,9 +271,10 @@ fn lab_solid() -> Case {
     exact("л-сплошь", pdf.bytes(), &[72])
 }
 
-/// Р5 (`/ExtGState` паттерна): разрешённые ключи — «совпал» (`/TR /Default` — с
-/// `pdf.content`); `/SM` паттерна действует, `/SM` состояния — ни до `scn` (С12), ни после
-/// (С14) — нет (З5 S1-19); ключ вне списка — `NotReady` «R9 ExtGState паттерна».
+/// R5 (`/ExtGState` of a pattern): the allowed keys are 'matched' (`/TR /Default` with
+/// `pdf.content`); the pattern's `/SM` takes effect, the state's `/SM` does not, neither before
+/// `scn` (S12) nor after it (S14) (Z5 of S1-19); a key outside the list is `NotReady` 'R9 ExtGState
+/// of a pattern'.
 fn pattern_ext() -> Vec<Case> {
     let page = |ext: &str, before: &str, after: &str| {
         let mut pdf = Pdf::new(
@@ -325,7 +329,7 @@ fn pattern_ext() -> Vec<Case> {
     out
 }
 
-/// Л-р4 (§22.2 п. 6): тип 4 и тип 6, `Function` тип 2 без `Range`, `C1 [1.5 0 0 0]`.
+/// L-r4 (§22.2 item 6): type 4 and type 6, `Function` type 2 without `Range`, `C1 [1.5 0 0 0]`.
 fn l_r4() -> Vec<Case> {
     let f = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1.5 0 0 0] /N 1 >>";
     let tri = triangles(&[[
@@ -352,9 +356,9 @@ fn l_r4() -> Vec<Case> {
     ]
 }
 
-/// Путь `Order 3` на заливке (S1-15, функция оттенка): Separation или DeviceN через
-/// запасное DeviceCMYK (`/Non…` — не краски устройства), сетка клеток `re f` с оттенками
-/// на `n` уровнях по каждому входу.
+/// The `Order 3` path on a fill (S1-15, the tint transform): Separation or DeviceN through the
+/// alternate DeviceCMYK (`/Non…` are not device colourants), a grid of `re f` cells with tints at
+/// `n` levels per input.
 fn tint_page(names: &[&str], function: Vec<u8>, n: u32) -> Vec<u8> {
     let m = names.len();
     let space = if m == 1 {
@@ -388,8 +392,8 @@ fn tint_page(names: &[&str], function: Vec<u8>, n: u32) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Табличная функция CMYK с `m` входами (`Size` по входам), `Order 3`, `extra`; отсчёты —
-/// по формуле (выходы C и M меняются по всем входам, Y и K — 0).
+/// A CMYK table function with `m` inputs (`Size` per input), `Order 3`, `extra`; the samples are by
+/// the formula (outputs C and M vary over all inputs, Y and K are 0).
 fn table_cubic(size: &[u32], extra: &str) -> Vec<u8> {
     let domain = vec!["0 1"; size.len()].join(" ");
     let nodes: u32 = size.iter().product();
@@ -418,10 +422,11 @@ fn tints() -> Vec<Case> {
         &[0, 128, 255, 128, 0],
         " /Order 3 /Decode [-0.5 1.5 0 1 0 1 0 1]",
     );
-    // `/Non`, `/No`, `/N` — краски не на устройстве (`unavailable` набора, S1-50 Ц5а):
-    // Separation идёт через запасное, как у gs (`research/23` §1.3, §2.3).
-    // `Decode` шире `Range` (Р1): по стандарту, `pdf.by_standard`; свой = gs двойника, у
-    // функции которого `Range` накрывает `Decode` (ожидание сменено после сверки шага 5).
+    // `/Non`, `/No`, `/N` are colourants not on the device (`unavailable` of the set, S1-50 Ts5a):
+    // Separation goes through the alternate, as in gs (`research/23` §1.3, §2.3). `Decode` wider
+    // than `Range` (R1): by the standard, `pdf.by_standard`; own = the gs of the twin whose
+    // function's `Range` covers `Decode` (the expectation was changed after the comparison of step
+    // 5).
     let standard = |name: &str, names: &[&str], f: Vec<u8>, range: &str| Case {
         expect: Expect::Standard {
             equivalent: tint_page(names, ranged(&f, range), 101),
@@ -452,7 +457,8 @@ fn tints() -> Vec<Case> {
     ]
 }
 
-/// Поток функции с `/Range [0 1 0 1 0 1 0 1]`, заменённым на `range` (длина данных та же).
+/// A function stream with `/Range [0 1 0 1 0 1 0 1]` replaced by `range` (the data length is the
+/// same).
 fn ranged(f: &[u8], range: &str) -> Vec<u8> {
     let from = b"/Range [0 1 0 1 0 1 0 1]";
     let at = f
@@ -465,9 +471,9 @@ fn ranged(f: &[u8], range: &str) -> Vec<u8> {
     out
 }
 
-/// Табличная `Order 3` с одним входом на заливке Separation `/Non` (122 тона, как
-/// `research/23` §3.1): `Size`, разрядность, `Decode` и `Range` (4 выхода); отсчёты C — с
-/// резкими перепадами (выбросы кубики), M — плавные.
+/// A table function `Order 3` with one input on a Separation fill `/Non` (122 tones, like
+/// `research/23` §3.1): `Size`, bit depth, `Decode` and `Range` (4 outputs); the C samples with
+/// sharp drops (cubic overshoots), M smooth.
 fn tone(name: &str, size: u32, bits: u32, decode: &str, range: &str) -> Case {
     let top = (1u64 << bits) - 1;
     let sharp = [0.0, 1.0, 0.0, 1.0, 0.0, 0.78, 0.12];
@@ -512,7 +518,7 @@ fn tones() -> Vec<Case> {
         tone_standard("7-8-шире", 7, 8, "-0.5 1.5 -0.2 1.2 0 1 0 1"),
         tone_standard("5-16-шире", 5, 16, "-0.5 1.5 -0.2 1.2 0 1 0 1"),
         tone("7-8-узкий", 7, 8, "", "0.2 0.8 0.1 0.6 0 1 0 1"),
-        // Узкий `Range`: двойника нет (решение 2) — свой хеш с `pdf.by_standard`.
+        // A narrow `Range`: there is no twin (decision 2): the own hash with `pdf.by_standard`.
         Case {
             expect: Expect::MatchOrStandard,
             warning: Some("pdf.by_standard"),
@@ -521,8 +527,9 @@ fn tones() -> Vec<Case> {
     ]
 }
 
-/// Тон с `Decode` шире `Range [0 1 …]` (Р1): по стандарту, `pdf.by_standard`; свой = gs
-/// двойника с `Range`, равным `Decode` (ожидание сменено после сверки шага 5).
+/// A tone with `Decode` wider than `Range [0 1 …]` (R1): by the standard, `pdf.by_standard`; own =
+/// the gs of the twin with `Range` equal to `Decode` (the expectation was changed after the
+/// comparison of step 5).
 fn tone_standard(name: &str, size: u32, bits: u32, decode: &str) -> Case {
     Case {
         expect: Expect::Standard {
@@ -534,14 +541,14 @@ fn tone_standard(name: &str, size: u32, bits: u32, decode: &str) -> Case {
     }
 }
 
-/// Зёрна видов решётки (решения координатора, п. 2): зафиксированы до первой сверки.
+/// Seeds of the grid kinds (coordinator's decisions, item 2): fixed before the first comparison.
 const SEED_OS3: u64 = 0x5128_0003;
 const SEED_C9: u64 = 0x5128_0009;
 const DPIS: [u32; 4] = [72, 150, 300, 600];
 
-/// Ос3: табличная с одним входом `Order 3` (`Decode` = `Range`), осевые и радиальные со
-/// случайной геометрией, `Extend`, `Domain`; 4 выхода (C, M случайны, Y, K — 0); `Size`
-/// 4…10. «Черновик» — побайтно с gs (модель без кеша полюсов).
+/// Os3: a table function with one input `Order 3` (`Decode` = `Range`), axial and radial with
+/// random geometry, `Extend`, `Domain`; 4 outputs (C, M random, Y, K are 0); `Size` 4…10. The
+/// 'draft' is byte for byte with gs (a model without the pole cache).
 fn os3() -> Vec<Case> {
     let mut rng = Rng(SEED_OS3);
     let mut out = Vec::new();
@@ -617,15 +624,15 @@ fn os3() -> Vec<Case> {
     out
 }
 
-/// Ц9: DeviceN на 9 или 10 красок одной табличной функцией `Order 1` с одним входом (n > 8),
-/// случайные отсчёты (немонотонные выходы), `Size` 3…12; осевые и радиальные.
+/// Ts9: DeviceN with 9 or 10 colourants by one table function `Order 1` with one input (n > 8),
+/// random samples (non-monotonic outputs), `Size` 3…12; axial and radial.
 fn c9() -> Vec<Case> {
     let mut rng = Rng(SEED_C9);
     let mut out = Vec::new();
     for i in 0..20 {
-        // 9 или 10 красок: при 11 и больше у `psdcmyk16` пластины расходятся с gs и без
-        // табличной функции (замер, `measurements.md` §3; строка очереди). Генератор сменён
-        // после первой сверки (было 9…12).
+        // 9 or 10 colourants: at 11 and more, for `psdcmyk16` the plates differ from gs even
+        // without the table function (measurement, `measurements.md` §3; a queue line). The
+        // generator was changed after the first comparison (it was 9…12).
         let inks = 9 + rng.pick(2);
         let size = 3 + rng.pick(10) as u32;
         let names: Vec<String> = (0..inks).map(|j| format!("/C9i{i}x{j}")).collect();
@@ -669,10 +676,10 @@ fn c9() -> Vec<Case> {
     out
 }
 
-/// Прочие виды `NotReady` Р2 (бриф S1-28, A3: «по 2 на прочие виды»): Ф3 (в том числе
-/// кубика по одному входу из двух), С3 (сетки 4 и 6), Ц9-3 (осевой и радиальный), `Order 3`
-/// с `Encode` не по умолчанию, паттерн с `Order 3`. Обычный режим — `NotReady`
-/// «R9 приближённо», вид — в строке файла; «черновик» с gs не сверяется.
+/// The other `NotReady` kinds of R2 (brief S1-28, A3: '2 per other kind'): F3 (including the cubic
+/// by one input of two), S3 (meshes 4 and 6), Ts9-3 (axial and radial), `Order 3` with a
+/// non-default `Encode`, a pattern with `Order 3`. The normal mode is `NotReady` 'R9 approximate',
+/// the kind is in the file row; the 'draft' is not compared with gs.
 fn kinds() -> Vec<Case> {
     let cubic = |size: &[u32], extra: &str| {
         let count = size.iter().product::<u32>() as usize;
@@ -767,12 +774,12 @@ fn kinds() -> Vec<Case> {
     out
 }
 
-/// Ревью диффа S1-28, п. 1 (`measurements.md` §14): сетка Indexed (тип 4, два сплошных
-/// треугольника, таблица ревьюера). gs берёт байт как значение компоненты базы (b/255).
-/// База Lab — по стандарту, `pdf.by_standard`, свой = gs двойника прямыми цветами в
-/// `/Range` базы; ICCBased с `/Range` шире [0, 1] — как gs (b/255), `pdf.content`;
-/// ICCBased с `/Range` уже [0, 1] и на Lab — `NotReady`; ICCBased без `/Range` —
-/// контроль. Входы и ожидания — до сверки с gs.
+/// Diff review of S1-28, item 1 (`measurements.md` §14): an Indexed mesh (type 4, two solid
+/// triangles, the reviewer's table). gs takes the byte as the value of a base component (b/255). A
+/// Lab base is by the standard, `pdf.by_standard`, own = the gs of the twin with direct colours in
+/// the base's `/Range`; ICCBased with `/Range` wider than [0, 1] is as in gs (b/255),
+/// `pdf.content`; ICCBased with `/Range` narrower than [0, 1] and on Lab is `NotReady`; ICCBased
+/// without `/Range` is the control. The inputs and expectations are before the comparison with gs.
 fn indexed() -> Vec<Case> {
     use crate::common::SRGB;
     use crate::meshes::{indexed_pair, sh_page as mesh_page};
@@ -829,9 +836,9 @@ fn indexed() -> Vec<Case> {
     out
 }
 
-/// Ревью диффа S1-28, п. 2 (`measurements.md` §14): Lab с `/Range` не из 4 чисел — вход
-/// битый, gs жалуется и не рисует; у нас — `NotReady` «R9 приближённо» (вид «Lab с битым
-/// /Range»). Осевой случая 132, 72 dpi.
+/// Diff review of S1-28, item 2 (`measurements.md` §14): Lab with a `/Range` that is not 4 numbers:
+/// the input is broken, gs complains and does not draw; we give `NotReady` 'R9 approximate' (the
+/// kind 'Lab with a broken /Range'). The axial of case 132, 72 dpi.
 fn lab_broken() -> Vec<Case> {
     let f132 = lab_f("90 -60 40", "30 60 -40");
     [
@@ -851,8 +858,8 @@ fn lab_broken() -> Vec<Case> {
     .collect()
 }
 
-/// ICCBased sRGB с `/Range [0 2 0 2 0 2]` (объект 6) и осевой с выходом за [0, 1] (Р4,
-/// ICC шире); `range` — `/Range` функции двойника.
+/// ICCBased sRGB with `/Range [0 2 0 2 0 2]` (object 6) and an axial one with an output outside [0,
+/// 1] (R4, ICC wider); `range` is the `/Range` of the twin's function.
 fn icc_wide_axial(range: &str) -> (String, Vec<u8>) {
     let f =
         format!("<< /FunctionType 2 /Domain [0 1] /C0 [0 0.2 1.6] /C1 [1.8 0.9 0] /N 1{range} >>");
@@ -862,19 +869,19 @@ fn icc_wide_axial(range: &str) -> (String, Vec<u8>) {
     )
 }
 
-/// Ревью диффа S1-28, пп. 3, 6: Lab (случай 132 и «один знак») и ICC шире — в мягкой маске
-/// `/S /Luminosity` с группой `/CS /DeviceGray` и под компоновщиком (`/ca 0.5`,
-/// `/BM /Multiply`, оба), 72 и 300 dpi. Lab — «совпал», ICC шире — свой = gs двойника
-/// (`/Range [0 1 …]` у функции), `pdf.gs_limit`, в маске — `NotReady`; при 16 битах — те
-/// же ожидания (метку 16 бит компоновщика S1-20 сняла S1-30, Р8). Входы и ожидания — до сверки
-/// с gs (кроме ICC шире в маске).
+/// Diff review of S1-28, items 3, 6: Lab (case 132 and 'one sign') and ICC wider, in a soft mask
+/// `/S /Luminosity` with a group `/CS /DeviceGray` and under a compositor (`/ca 0.5`, `/BM
+/// /Multiply`, both), 72 and 300 dpi. Lab is 'matched', ICC wider is own = the gs of the twin
+/// (`/Range [0 1 …]` of the function), `pdf.gs_limit`, in the mask `NotReady`; at 16 bits the same
+/// expectations (the 16-bit label of the compositor of S1-20 was removed by S1-30, R8). The inputs
+/// and expectations are before the comparison with gs (except ICC wider in the mask).
 fn composed() -> Vec<Case> {
     let dpis = [72, 300];
     let mb = "0 0 200 200";
     let f132 = lab_f("90 -60 40", "30 60 -40");
     let same_sign = lab_f("90 10 20", "30 60 70");
     let lab_axial = |f: &str| t2(LAB, "0 0 200 0", "false false", f, "");
-    // Маска: форма 5 с группой DeviceGray рисует шейдинг 6; страница — K 100 % под маской.
+    // Mask: form 5 with a DeviceGray group draws shading 6; the page is K 100 % under the mask.
     let masked = |shading: &str, extra: Vec<Vec<u8>>| {
         let mut pdf = Pdf::new(mb, "/M0 gs 0 0 0 1 k 0 0 200 200 re f");
         pdf.resources =
@@ -896,8 +903,9 @@ fn composed() -> Vec<Case> {
             &dpis,
         ),
     ];
-    // ICC шире в маске (профиль — объект 7): свой ≠ gs двойника (`measurements.md` §14) —
-    // `NotReady` «R9 приближённо»; ожидание сменено после первой сверки (было `Standard`).
+    // ICC wider in a mask (the profile is object 7): own ≠ the gs of the twin (`measurements.md`
+    // §14), `NotReady` 'R9 approximate'; the expectation was changed after the first comparison (it
+    // was `Standard`).
     let icc_masked = |range: &str| {
         let (shading, profile) = icc_wide_axial(range);
         masked(&shading.replace("6 0 R", "7 0 R"), vec![profile])
@@ -930,7 +938,7 @@ fn composed() -> Vec<Case> {
     out
 }
 
-/// Все случаи веток Р11.
+/// All cases of the R11 branches.
 pub fn all() -> Vec<Case> {
     let mut out = vec![os_r1()];
     out.extend(f_rows());

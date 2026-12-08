@@ -1,86 +1,88 @@
-//! «Ленивый арбитр» однопроходного эталона (бриф S1-36, Р8 (б)): однопроходный кадр gs
-//! (`frame=single`) молча теряет содержимое на части больших страниц (`docs/tasks/S1-36/
-//! measurements.md` §4), а полосы gs (`frame=bands`) целы, но отличаются от однопроходного
-//! сдвигом края на 1 (§2). Арбитр сравнивает два выхода gs одной страницы по пластинам:
-//! - разницы только «сдвиг края» (значение пикселя есть в окне 3 × 3 другого выхода, и
-//!   наоборот — правило `method/shiftcheck.py`) — однопроходный цел;
-//! - **признак потери** — пластины нет у однопроходного или однопроходный «площе» полос:
-//!   среди пикселей вне сдвига доля нулевых или ровных (окно 3 × 3 одного значения) у него
-//!   больше, чем у полос, на [`FLATTER`] — однопроходный неполон;
-//! - иначе — «разбор»: разница вне сдвига без признака потери.
+//! The 'lazy arbiter' of the single-pass reference (brief S1-36, R8 (b)): a single-pass gs frame
+//! (`frame=single`) silently loses content on some large pages (`docs/tasks/S1-36/ measurements.md`
+//! §4), while the gs bands (`frame=bands`) are intact but differ from the single-pass one by an
+//! edge shift of 1 (§2). The arbiter compares two gs outputs of one page by plates:
+//! - differences that are only an 'edge shift' (the pixel value is in the 3 × 3 window of the other
+//!   output, and vice versa — the rule of `method/shiftcheck.py`) — the single-pass one is intact;
+//! - **sign of loss** — the plate is missing in the single-pass one or the single-pass one is
+//!   'flatter' than the bands: among the pixels outside the shift, the share of zero or flat ones
+//!   (3 × 3 window of one value) in it is greater than in the bands by [`FLATTER`] — the
+//!   single-pass one is incomplete;
+//! - otherwise — 'review': a difference outside the shift without a sign of loss.
 //!
-//! Композит не сравнивается: у `tiffsep` он производный от пластин.
+//! The composite is not compared: in `tiffsep` it is derived from the plates.
 use crate::{Plane, Rendered, Samples};
 
 pub mod rows;
 
-/// Порог «площе» (бриф S1-36, Р8 (б)): доля нулевых или ровных пикселей вне сдвига у
-/// однопроходного выхода больше, чем у полос, не меньше чем на эту долю (замер `prod-2`
-/// при 1200 dpi, `docs/tasks/S1-36/measurements.md`, «Посадка 1», шаг 1).
+/// The 'flatter' threshold (brief S1-36, R8 (b)): the share of zero or flat pixels outside the
+/// shift in the single-pass output is greater than in the bands by at least this share (measurement
+/// `prod-2` at 1200 dpi, `docs/tasks/S1-36/measurements.md`, 'Part 1', step 1).
 pub const FLATTER: f64 = 0.25;
 
-/// Пластина: однопроходный против полос.
+/// A plate: single-pass against bands.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PlaneCheck {
-    /// Номер пластины в выходе полос.
+    /// Plate number in the bands output.
     pub index: usize,
-    /// Разных пикселей.
+    /// Pixels that differ.
     pub diff: u64,
-    /// Из них «сдвиг края на 1».
+    /// Of them 'edge shift by 1'.
     pub shift: u64,
-    /// Вне сдвига: нулевых или ровных у однопроходного и у полос.
+    /// Outside the shift: zero or flat ones in the single-pass output and in the bands.
     pub flat_single: u64,
     pub flat_bands: u64,
 }
 
 impl PlaneCheck {
-    /// Разных пикселей вне сдвига.
+    /// Pixels that differ outside the shift.
     pub fn other(&self) -> u64 {
         self.diff - self.shift
     }
 
-    /// Однопроходный «площе» полос: доля нулевых или ровных вне сдвига больше на `margin`.
+    /// The single-pass one is 'flatter' than the bands: the share of zero or flat ones outside the
+    /// shift is greater by `margin`.
     pub fn flatter(&self, margin: f64) -> bool {
         let other = self.other();
         other > 0 && (self.flat_single as f64 - self.flat_bands as f64) >= margin * other as f64
     }
 }
 
-/// Итог сравнения однопроходного выхода с полосами.
+/// Result of comparing the single-pass output with the bands.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Arbitration {
-    /// Пластин полос, которых нет у однопроходного (по имени).
+    /// Plates of the bands that the single-pass output does not have (by name).
     pub missing: usize,
-    /// Пластин однопроходного, которых нет у полос.
+    /// Plates of the single-pass output that the bands do not have.
     pub extra: usize,
     pub size_equal: bool,
-    /// Пластины, общие по имени, с разницей (без разницы — не перечисляются).
+    /// Plates common by name with a difference (those without a difference are not listed).
     pub planes: Vec<PlaneCheck>,
 }
 
-/// Решение арбитра и прочие причины выбора эталона итога (ревью диффа посадки 1 S1-36,
-/// Ж8 и вопрос 1).
+/// The arbiter's decision and other reasons for choosing the reference of the result (diff review
+/// of part 1 of S1-36, Zh8 and question 1).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Decision {
-    /// Только «сдвиг края»: однопроходный цел, итог страницы — по нему.
+    /// Only 'edge shift': the single-pass one is intact, the page result is by it.
     Intact,
-    /// Признак потери: эталон — полосы.
+    /// Sign of loss: the reference is the bands.
     Incomplete,
-    /// Разница вне сдвига без признака потери: итог «разбор».
+    /// A difference outside the shift without a sign of loss: the result is 'review'.
     Unexplained,
-    /// Однопроходный gs дал строку отказа (`gs.error`): эталон — полосы. Не итог
-    /// [`Arbitration::decision`].
+    /// The single-pass gs gave a refusal line (`gs.error`): the reference is the bands. Not a
+    /// result of [`Arbitration::decision`].
     Error,
-    /// Однопроходный gs снят сторожем (`gs.memory`): эталон — полосы. Не итог
-    /// [`Arbitration::decision`].
+    /// The single-pass gs was killed by the watchdog (`gs.memory`): the reference is the bands. Not
+    /// a result of [`Arbitration::decision`].
     Memory,
-    /// Признак был, полос нет («нет эталона» у полос): итог — по однопроходному. Не итог
-    /// [`Arbitration::decision`].
+    /// There was a sign, there are no bands ('no reference' for the bands): the result is by the
+    /// single-pass one. Not a result of [`Arbitration::decision`].
     NoBands,
 }
 
 impl Decision {
-    /// Все решения: порядок кодов отчёта.
+    /// All decisions: the order of the report codes.
     pub const ALL: [Self; 6] = [
         Self::Intact,
         Self::Incomplete,
@@ -90,7 +92,7 @@ impl Decision {
         Self::NoBands,
     ];
 
-    /// Код в отчёте и в построчных итогах.
+    /// The code in the report and in the per-line results.
     pub fn code(self) -> &'static str {
         match self {
             Self::Intact => "intact",
@@ -106,8 +108,8 @@ impl Decision {
         Self::ALL.into_iter().find(|d| d.code() == code)
     }
 
-    /// Отказ однопроходного gs, после которого эталон — полосы (ревью диффа посадки 1,
-    /// вопрос 1; Р8 (г)): `gs.error` и `gs.memory`. Прочие коды — «нет эталона».
+    /// A refusal of the single-pass gs after which the reference is the bands (diff review of part
+    /// 1, question 1; R8 (g)): `gs.error` and `gs.memory`. Other codes — 'no reference'.
     pub fn after_single(code: &str) -> Option<Self> {
         match code {
             "gs.error" => Some(Self::Error),
@@ -116,7 +118,8 @@ impl Decision {
         }
     }
 
-    /// Однопроходный не годится в эталон: эталон итога — полосы.
+    /// The single-pass one is not fit to be the reference: the reference of the result is the
+    /// bands.
     pub fn loses_single(self) -> bool {
         matches!(self, Self::Incomplete | Self::Error | Self::Memory)
     }
@@ -141,7 +144,7 @@ impl Arbitration {
     }
 }
 
-/// Сравнить однопроходный выход `single` с полосами `bands` по пластинам (по имени).
+/// Compare the single-pass output `single` with the bands `bands` by plates (by name).
 pub fn check(single: &Rendered, bands: &Rendered) -> Arbitration {
     let mut out = Arbitration {
         size_equal: (single.width, single.height) == (bands.width, bands.height),
@@ -180,11 +183,11 @@ pub fn check(single: &Rendered, bands: &Rendered) -> Arbitration {
     out
 }
 
-/// Целые пластины однопроходного (ревью диффа посадки 1, вопрос 2; решение координатора
-/// 6): есть у полос под тем же именем и отличаются от них не больше «сдвига края» — их
-/// сверяют с однопроходным (полосы gs против однопроходного сдвигают края с перекосом
-/// знака, `measurements.md`, «Вопрос 2»). Пластины — переносом из `single`; при разном
-/// размере растров — ни одной.
+/// Whole plates of the single-pass output (diff review of part 1, question 2; coordinator's
+/// decision 6): the bands have one under the same name and they differ from it by no more than an
+/// 'edge shift' — they are compared with the single-pass one (gs bands against the single-pass one
+/// shift edges with a sign skew, `measurements.md`, 'Question 2'). The plates are carried over from
+/// `single`; with different raster sizes — none.
 pub fn intact(single: Rendered, bands: &Rendered, check: &Arbitration) -> Vec<Plane> {
     if !check.size_equal || single.bits != bands.bits {
         return Vec::new();
@@ -209,8 +212,8 @@ pub fn intact(single: Rendered, bands: &Rendered, check: &Arbitration) -> Vec<Pl
     out
 }
 
-/// Эталон по пластинам: пластины `bands` с именами из `kept` заменяются ими (композит —
-/// полос). Итог — число замен.
+/// Reference by plates: the plates of `bands` with names from `kept` are replaced by them (the
+/// composite — by that of the bands). The result is the number of replacements.
 pub fn mix(bands: &mut Rendered, kept: Vec<Plane>) -> u32 {
     let mut n = 0;
     for plate in kept {
@@ -222,7 +225,7 @@ pub fn mix(bands: &mut Rendered, kept: Vec<Plane>) -> u32 {
     n
 }
 
-/// Одна пластина `a` (однопроходный) против `b` (полосы), `w × h`.
+/// One plate `a` (single-pass) against `b` (bands), `w × h`.
 fn plane<T: Copy + Eq + Default>(a: &[T], b: &[T], w: usize, h: usize) -> PlaneCheck {
     let mut out = PlaneCheck::default();
     if a.len() != w * h || b.len() != w * h {
@@ -230,7 +233,7 @@ fn plane<T: Copy + Eq + Default>(a: &[T], b: &[T], w: usize, h: usize) -> PlaneC
         return out;
     }
     let zero = T::default();
-    // Значение `v` есть в окне 3 × 3 вокруг (x, y) плоскости `p`.
+    // The value `v` is in the 3 × 3 window around (x, y) of the plane `p`.
     let in_window = |p: &[T], x: usize, y: usize, v: T| -> bool {
         for yy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
             for xx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
@@ -241,7 +244,7 @@ fn plane<T: Copy + Eq + Default>(a: &[T], b: &[T], w: usize, h: usize) -> PlaneC
         }
         false
     };
-    // Нулевой или ровный: окно 3 × 3 (в пределах плоскости) одного значения.
+    // Zero or flat: the 3 × 3 window (within the plane) of one value.
     let flat = |p: &[T], x: usize, y: usize| -> bool {
         let Some(&v) = p.get(y * w + x) else {
             return false;
@@ -274,7 +277,7 @@ fn plane<T: Copy + Eq + Default>(a: &[T], b: &[T], w: usize, h: usize) -> PlaneC
     out
 }
 
-/// Все отсчёты окна 3 × 3 вокруг (x, y) (в пределах плоскости) равны `v`.
+/// All samples of the 3 × 3 window around (x, y) (within the plane) are equal to `v`.
 pub(crate) fn in_window_all<T: Copy + Eq>(
     p: &[T],
     x: usize,
@@ -315,20 +318,20 @@ mod tests {
         }
     }
 
-    /// Полоса 4 × 6 с краем: столбцы 0–1 — 0, 2–3 — 200.
+    /// A 4 × 6 band with an edge: columns 0–1 — 0, 2–3 — 200.
     fn edge(at: usize) -> Vec<u8> {
         (0..6)
             .flat_map(|_| (0..4).map(move |x| if x < at { 0 } else { 200 }))
             .collect()
     }
 
-    /// Пятна разной краски: однопроходный «площе» — у него поле ровное.
+    /// Blobs of different colourants: the single-pass one is 'flatter' — its field is flat.
     fn spotted() -> Vec<u8> {
         (0..24).map(|i| [10, 90, 170][i % 3]).collect()
     }
 
-    /// Эталон по пластинам (вопрос 2): целые пластины однопроходного (только сдвиг или
-    /// равные) — его, потерянная («площе») и недостающая — полос.
+    /// Reference by plates (question 2): whole plates of the single-pass output (only a shift or
+    /// equal) — its own, a lost ('flatter') and a missing one — those of the bands.
     #[test]
     fn intact_plates_replace_bands() {
         let bands = page(
@@ -360,7 +363,7 @@ mod tests {
         assert_eq!(mixed.plates[0], single.plates[2]);
         assert_eq!(mixed.plates[1..3], bands.plates[1..3]);
         assert_eq!(mixed.plates[3], bands.plates[3]);
-        // Растры разного размера — пластин однопроходного нет.
+        // Rasters of different sizes — no plates of the single-pass output.
         let small = page(4, 5, &[("Cyan", edge(3)[..20].to_vec())]);
         assert!(intact(small.clone(), &bands, &check(&small, &bands)).is_empty());
     }
@@ -386,7 +389,7 @@ mod tests {
         assert_eq!((a.missing, a.extra), (1, 0));
         assert_eq!(a.decision(FLATTER), Decision::Incomplete);
 
-        // Пластина — ровное поле там, где у полос пятна: «площе».
+        // The plate is a flat field where the bands have spots: 'flatter'.
         let flat = page(4, 6, &[("Cyan", vec![0; 24]), ("Die", edge(2))]);
         let a = check(&flat, &bands);
         let p = a.planes[0];
@@ -397,8 +400,8 @@ mod tests {
         assert_eq!(a.decision(FLATTER), Decision::Incomplete);
     }
 
-    /// Порог «площе» — по доле вне сдвига: разница 0,26 — потеря, 0,24 — нет (ревью диффа
-    /// посадки 1, Ж3).
+    /// The 'flatter' threshold is by the share outside the shift: a difference of 0.26 — a loss,
+    /// 0.24 — not (diff review of part 1, Zh3).
     #[test]
     fn flatter_boundary() {
         let at = |flat_single: u64| PlaneCheck {
@@ -409,7 +412,7 @@ mod tests {
         };
         assert!(at(36).flatter(FLATTER));
         assert!(!at(34).flatter(FLATTER));
-        // Без разницы вне сдвига «площе» не бывает.
+        // Without a difference outside the shift there is no 'flatter'.
         let shift = PlaneCheck {
             diff: 5,
             shift: 5,
@@ -419,8 +422,8 @@ mod tests {
         assert!(!shift.flatter(0.0));
     }
 
-    /// Отказ однопроходного gs: строка отказа и сторож — полосы; прочие коды — «нет
-    /// эталона» (ревью диффа посадки 1, вопрос 1). Коды решений читаются обратно.
+    /// A refusal of the single-pass gs: the refusal line and the watchdog — the bands; other codes
+    /// — 'no reference' (diff review of part 1, question 1). The decision codes are read back.
     #[test]
     fn single_failure_goes_to_bands() {
         assert_eq!(Decision::after_single("gs.error"), Some(Decision::Error));
@@ -442,13 +445,13 @@ mod tests {
 
     #[test]
     fn other_difference_without_loss_is_unexplained() {
-        // Другой цвет того же рисунка: вне сдвига, но не «площе».
+        // Another colour of the same picture: outside the shift, but not 'flatter'.
         let bands = page(4, 6, &[("Cyan", spotted())]);
         let recolored: Vec<u8> = spotted().iter().map(|v| v + 30).collect();
         let a = check(&page(4, 6, &[("Cyan", recolored)]), &bands);
         assert!(a.planes[0].other() > 0);
         assert_eq!(a.decision(FLATTER), Decision::Unexplained);
-        // Другой размер и лишняя пластина — тоже «разбор».
+        // Another size and an extra plate — also 'review'.
         let wide = page(6, 4, &[("Cyan", spotted())]);
         assert_eq!(
             check(&wide, &bands).decision(FLATTER),

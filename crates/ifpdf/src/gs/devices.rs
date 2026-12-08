@@ -15,6 +15,8 @@ pub enum Family {
     /// `nullpage`, `-dNODISPLAY`: parsing and drawing without output.
     Null,
     Pdfwrite,
+    /// `txtwrite` (brief S1-77): text extraction.
+    Text,
 }
 
 /// A row of the table R3.
@@ -38,14 +40,17 @@ pub struct Device {
 const fn dev(name: &'static str, family: Family, landing: &'static str, seekable: bool) -> Device {
     let ready = matches!(
         family,
-        Family::Null | Family::Pdfwrite | Family::Cmyk | Family::Rgb | Family::Gray
+        Family::Null | Family::Pdfwrite | Family::Cmyk | Family::Rgb | Family::Gray | Family::Text
     );
-    // Цветопроба ключом — все восемь RGB и серых устройств (П5а, П5б).
+    // Proof by key — all RGB and gray devices (P5a, P5b; S1-78 P5a).
     let proof = matches!(family, Family::Rgb | Family::Gray);
-    let dpi = if matches!(name.as_bytes(), b"inkcov" | b"ink_cov") {
-        75
-    } else {
-        72
+    // The `tiffscaled*` family: 600 dpi, as gs (brief S1-78 P5a, decision 3; measure p5_dev2).
+    let dpi = match name.as_bytes() {
+        b"inkcov" | b"ink_cov" => 75,
+        b"tiffscaled8" | b"tiffscaled24" | b"tiffscaled32" => 600,
+        // `tiffscaled` and `tiffscaled4` as their family (brief S1-78 P5b, decision 7).
+        b"tiffscaled" | b"tiffscaled4" => 600,
+        _ => 72,
     };
     Device {
         name,
@@ -59,7 +64,7 @@ const fn dev(name: &'static str, family: Family, landing: &'static str, seekable
 }
 
 /// The devices of the first version (R3).
-pub const DEVICES: [Device; 20] = [
+pub const DEVICES: [Device; 29] = [
     dev("nullpage", Family::Null, "P1", false),
     dev("pdfwrite", Family::Pdfwrite, "P2", false),
     dev("tiffsep", Family::Cmyk, "P3", true),
@@ -80,22 +85,25 @@ pub const DEVICES: [Device; 20] = [
     dev("psdcmyk16", Family::Cmyk, "S1-78 P1", false),
     dev("jpegcmyk", Family::Cmyk, "S1-78 P1", false),
     dev("tiffscaled32", Family::Cmyk, "S1-78 P2b", true),
+    dev("txtwrite", Family::Text, "S1-77", false),
+    dev("tiffscaled8", Family::Gray, "S1-78 P5a", true),
+    dev("tiffscaled24", Family::Rgb, "S1-78 P5a", true),
+    dev("tiffsep1", Family::Cmyk, "S1-78 P5b", true),
+    dev("tiffscaled4", Family::Cmyk, "S1-78 P5b", true),
+    dev("pbmraw", Family::Gray, "S1-78 P5b", false),
+    dev("pngmono", Family::Gray, "S1-78 P5b", false),
+    dev("pngmonod", Family::Gray, "S1-78 P5b", false),
+    dev("tiffscaled", Family::Gray, "S1-78 P5b", true),
 ];
 
 /// Notable gs devices that are absent (R3, the last row; queue lines).
-pub const NOT_SUPPORTED: [&str; 18] = [
-    "pbmraw",
-    "pngmono",
-    "pngmonod",
+pub const NOT_SUPPORTED: [&str; 12] = [
     "bbox",
-    "txtwrite",
-    "tiffsep1",
     "tiff48nc",
     "png48",
     "png256",
     "psdrgb",
     "psdrgb16",
-    "tiffscaled",
     "ps2write",
     "eps2write",
     "docxwrite",

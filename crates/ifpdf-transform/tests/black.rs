@@ -1,6 +1,7 @@
-//! S1-54 Ч2: `BlackPaint` — класс (Т7), пороги (Т8), запись (Т9), правка и возврат цвета
-//! (Т10), невмешательство, контекст. Ожидания — рукописные потоки и числа независимого
-//! скрипта `docs/tasks/S1-54/method/s154_ch2_thr_consts.py` (lcms ctypes, Relative + BPC).
+//! S1-54 Ch2: `BlackPaint` — the class (T7), thresholds (T8), the write (T9), the edit and return
+//! of colour (T10), non-interference, context. The expectations are hand-written streams and
+//! numbers of an independent script `docs/tasks/S1-54/method/s154_ch2_thr_consts.py` (lcms ctypes,
+//! Relative + BPC).
 use std::sync::Arc;
 
 use ifpdf_color::Profiles;
@@ -27,8 +28,8 @@ fn coated() -> Arc<[u8]> {
     profile("ifpdf-color/profiles/ISOcoated_v2_bas.ICC")
 }
 
-/// CMYK-профиль ≠ P: ISOcoated с другим намерением в заголовке (v2, ID нет — сравнение по
-/// байтам, Т3 S1-52).
+/// A CMYK profile ≠ P: ISOcoated with another intent in the header (v2, no ID — comparison by
+/// bytes, T3 of S1-52).
 fn other_cmyk() -> Arc<[u8]> {
     let mut bytes = coated().to_vec();
     bytes[67] ^= 1;
@@ -62,14 +63,14 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
 
 const FONT: &str = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >>";
 
-/// 1 — каталог, 2 — страницы, 3 — страница (`resources` — содержимое словаря ресурсов;
-/// без своего `/Font` к нему добавляется `FONT`), 4… — части содержимого, далее `rest`
-/// (номера после частей).
+/// 1 — catalog, 2 — pages, 3 — page (`resources` — the content of the resource dictionary;
+/// without its own `/Font`, `FONT` is added to it), 4… — parts of the content, then `rest`
+/// (numbers after the parts).
 fn doc(resources: &str, parts: &[&[u8]], rest: Vec<Vec<u8>>) -> Document {
     doc_with("", "", resources, parts, rest)
 }
 
-/// Как [`doc`], с записями каталога `catalog` и страницы `page`.
+/// As [`doc`], with the catalog entries `catalog` and the page entries `page`.
 fn doc_with(
     catalog: &str,
     page: &str,
@@ -132,7 +133,7 @@ fn saved(doc: &Document) -> Vec<u8> {
         .to_vec()
 }
 
-/// Прогон и операторы страницы.
+/// The run and the operators of the page.
 fn after(plan: &Plan, resources: &str, parts: &[&[u8]], rest: Vec<Vec<u8>>) -> Vec<String> {
     let mut doc = doc(resources, parts, rest);
     run(&mut doc, plan, &Limits::default()).expect("run");
@@ -143,7 +144,7 @@ fn split(text: &str) -> Vec<String> {
     text.split(" | ").map(str::to_string).collect()
 }
 
-/// Текст цвета `color` (DeviceRGB или DeviceCMYK): записанный цвет перед `Tj`.
+/// Text of the colour `color` (DeviceRGB or DeviceCMYK): the written colour before `Tj`.
 fn text_mark(plan: &Plan, color: &str) -> String {
     let content = format!("{color} BT /F1 12 Tf 10 10 Td (a) Tj ET");
     let ops = after(plan, "", &[content.as_bytes()], vec![]);
@@ -153,7 +154,7 @@ fn text_mark(plan: &Plan, color: &str) -> String {
 
 #[test]
 fn thresholds_on_independent_constants() {
-    // Нейтраль sRGB у L* 90 ± 0,05; a*, b* ± 3 ± 0,05; a* −3,2; 237/242/236; ISOcoated K.
+    // Neutral sRGB at L* 90 ± 0.05; a*, b* ± 3 ± 0.05; a* −3.2; 237/242/236; ISOcoated K.
     let p = plan(true, false);
     for (color, expected) in [
         ("0.886999 0.886999 0.886999 rg", "0 g"),
@@ -181,7 +182,8 @@ fn thresholds_on_independent_constants() {
 
 #[test]
 fn thresholds_out_of_range() {
-    // §6, §7: L ≤ 0 — серые белые, насыщенные чёрные; C = 200 — все белые; L 101, C −1 — все чёрные.
+    // §6, §7: L ≤ 0 — gray whites, saturated blacks; C = 200 — all whites; L 101, C −1 — all
+    // blacks.
     let colors = [
         "1 g",
         "0.9 0.9 0.9 rg",
@@ -220,7 +222,7 @@ fn non_finite_threshold_refused() {
 
 #[test]
 fn restore_after_text() {
-    // «t-after»: путь после текста того же цвета — прежний цвет.
+    // 't-after': a path after text of the same colour — the old colour.
     let ops = after(
         &plan(true, false),
         "",
@@ -235,7 +237,7 @@ fn restore_after_text() {
 
 #[test]
 fn restore_after_path_and_two_shows() {
-    // «v-text-after» и «t-inside».
+    // 'v-text-after' and 't-inside'.
     let ops = after(
         &plan(false, true),
         "",
@@ -269,7 +271,7 @@ fn icc(bytes: &[u8], n: u8) -> Vec<u8> {
 
 #[test]
 fn late_sc_restores_space() {
-    // `sc` без `cs` после серии: возврат копией `cs` и значения.
+    // `sc` without `cs` after a series: the return by a copy of `cs` and the value.
     let ops = after(
         &plan(true, false),
         "/ColorSpace << /CS0 [/ICCBased 5 0 R] >>",
@@ -282,7 +284,7 @@ fn late_sc_restores_space() {
             "/CS0 cs | 0.5 0 0 sc | BT | /F1 12 Tf | 0 g | (a) Tj | ET | /CS0 cs | 0.5 0 0 sc | 0.7 0 0 sc | 0 0 5 5 re | f"
         )
     );
-    // `cs` внутри `q … Q` после `Q` не действует (решение 4): возврат — `cs` до `q`.
+    // `cs` inside `q … Q` has no effect after `Q` (decision 4): the return is the `cs` before `q`.
     let ops = after(
         &plan(true, false),
         "/ColorSpace << /CS0 [/ICCBased 5 0 R] /CS1 [/ICCBased 6 0 R] >>",
@@ -299,7 +301,7 @@ fn late_sc_restores_space() {
 
 #[test]
 fn restore_takes_effective_color_after_q() {
-    // Решение 4: действующий цвет по состоянию, не текстуально последний оператор.
+    // Decision 4: the effective colour by state, not the textually last operator.
     let ops = after(
         &plan(true, false),
         "",
@@ -316,8 +318,8 @@ fn restore_takes_effective_color_after_q() {
 
 #[test]
 fn series_ended_inside_q_resumes_after_q() {
-    // Т10, ревью диффа Ч2 (1): серия, начатая снаружи `q` и кончившаяся внутри (рисование
-    // вне класса, `rg`, `sc`), после `Q` снова действует — возврат перед следующим путём.
+    // T10, diff review Ch2 (1): a series begun outside `q` and ended inside (painting
+    // outside the class, `rg`, `sc`) acts again after `Q` — the return goes before the next path.
     for (content, want) in [
         (
             "0.8 0 0 rg BT /F1 12 Tf (x) Tj ET q 0 0 5 5 re f Q 10 10 5 5 re f",
@@ -347,8 +349,8 @@ fn series_ended_inside_q_resumes_after_q() {
 
 #[test]
 fn restore_before_stencil_only() {
-    // Т10: прежний цвет заливки нужен трафарету (встроенному и XObject), другому
-    // изображению — нет: возврата перед ним нет.
+    // T10: the former fill colour is needed by a stencil mask (inline and XObject), not by another
+    // image: there is no return before it.
     let resources = "/XObject << /Im0 5 0 R /Mk0 6 0 R >>";
     let rest = || {
         vec![
@@ -377,7 +379,7 @@ fn restore_before_stencil_only() {
 
 #[test]
 fn restore_across_contents_parts() {
-    // Т10, М5: части `/Contents` — один поток; возврат копией во второй части.
+    // T10, M5: the parts of `/Contents` are one stream; the return by a copy in the second part.
     let mut doc = doc(
         "/ColorSpace << /CS0 [/ICCBased 6 0 R] >>",
         &[
@@ -396,7 +398,7 @@ fn restore_across_contents_parts() {
 
 #[test]
 fn outside_class_untouched() {
-    // Indexed, Separation, изображение-трафарет, путь при `vector: false`: байт в байт.
+    // Indexed, Separation, a stencil mask image, a path at `vector: false`: byte for byte.
     let resources = "/ColorSpace << /I0 [/Indexed /DeviceRGB 1 <000000FFFFFF>] /S0 [/Separation /Spot /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1 >>] >>";
     for content in [
         &b"/I0 cs 0 sc BT /F1 12 Tf (a) Tj ET"[..],
@@ -414,7 +416,8 @@ fn outside_class_untouched() {
 
 #[test]
 fn cal_spaces_in_class() {
-    // Т7: CalRGB и CalGray — класс; гамма 2.2, белый D65, как в замере §1 (gs — `0 g`).
+    // T7: CalRGB and CalGray — the class; gamma 2.2, white D65, as in the measurement of §1 (gs —
+    // `0 g`).
     let resources = "/ColorSpace << /CR [/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [2.2 2.2 2.2] >>] /CW [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] /CG [/CalGray << /WhitePoint [0.9505 1 1.089] /Gamma 2.2 >>] >>";
     for (color, want) in [
         ("/CR cs 0.8 0 0 sc", "0 g"),
@@ -428,7 +431,7 @@ fn cal_spaces_in_class() {
         let at = ops.iter().position(|l| l.ends_with("Tj")).expect("Tj");
         assert_eq!(ops[at - 1], want, "{color}: {ops:?}");
     }
-    // Путь после текста — прежний цвет Cal.
+    // A path after text — the old Cal colour.
     let ops = after(
         &plan(true, false),
         resources,
@@ -441,8 +444,8 @@ fn cal_spaces_in_class() {
             "/CR cs | 0.8 0 0 sc | BT | /F1 12 Tf | 0 g | (a) Tj | ET | /CR cs | 0.8 0 0 sc | 0 0 5 5 re | f"
         )
     );
-    // Т11, потоки без вызовов — тот же класс: неиспользуемые формы ресурсов (6, 9; в 9
-    // `/DefaultRGB` = CalRGB), вид `/D` (8); выбранный `/N` (7) — вызываемый путь.
+    // T11, streams without calls — the same class: unused resource forms (6, 9; in 9
+    // `/DefaultRGB` = CalRGB), the `/D` appearance (8); the selected `/N` (7) — a called path.
     let form = |colors: &str, color: &str| {
         stream(
             &format!(
@@ -475,7 +478,7 @@ fn cal_spaces_in_class() {
 
 #[test]
 fn overprint_mode_one_keeps_device_cmyk() {
-    // Т9 п. 1 (решение 20): под OPM 1 чёрный — DeviceCMYK; под OPM 0 — `0 g`.
+    // T9 item 1 (decision 20): under OPM 1 black is DeviceCMYK; under OPM 0 — `0 g`.
     let gs =
         "/ExtGState << /O1 << /OP true /op true /OPM 1 >> /O0 << /OP true /op true /OPM 0 >> >>";
     for (gs_name, color, want) in [
@@ -490,7 +493,7 @@ fn overprint_mode_one_keeps_device_cmyk() {
         let at = ops.iter().position(|l| l.ends_with("Tj")).expect("Tj");
         assert_eq!(ops[at - 1], want, "{gs_name} {color}");
     }
-    // `sources.cmyk` ≠ P (С3): отказа нет, запись та же.
+    // `sources.cmyk` ≠ P (S3): no refusal, the entry is the same.
     let mut p = Plan::default();
     p.black = Some(BlackPaint {
         sources: Arc::new(Profiles::new(gray(), srgb(), other_cmyk(), coated())),
@@ -503,7 +506,8 @@ fn overprint_mode_one_keeps_device_cmyk() {
         vec![],
     );
     assert!(ops.contains(&"0 0 0 1 k".to_string()), "{ops:?}");
-    // То же с переводом, `sources.cmyk` перевода ≠ P: отказа нет, DeviceCMYK на P.
+    // The same with a conversion, `sources.cmyk` of the conversion ≠ P: no refusal, DeviceCMYK on
+    // P.
     p.colors = Some(ColorTarget::new(
         coated(),
         Sources::new(gray(), srgb(), other_cmyk()),
@@ -516,9 +520,10 @@ fn overprint_mode_one_keeps_device_cmyk() {
     );
     let at = ops.iter().position(|l| l.ends_with("Tj")).expect("Tj");
     assert_eq!(ops[at - 1], "0 0 0 1 k", "{ops:?}");
-    // `/DefaultCMYK` ≠ P под OPM 1 — `0 g`, отказа нет (отклонение от буквы Т9 п. 1):
-    // ненулевой режим — у DeviceCMYK и неявно преобразованного (ISO 32000-2 §8.6.7), а
-    // подменённый ICC ≠ P неявно не преобразуется (§8.6.5.7) и и так выбивает.
+    // `/DefaultCMYK` ≠ P under OPM 1 — `0 g`, no refusal (a departure from the letter of T9 item
+    // 1): the non-zero mode applies to DeviceCMYK and to an implicitly converted space (ISO 32000-2
+    // §8.6.7), while a substituted ICC ≠ P is not implicitly converted (§8.6.5.7) and knocks out
+    // anyway.
     let ops = after(
         &plan(true, false),
         &format!("{gs} /ColorSpace << /DefaultCMYK [/ICCBased 5 0 R] >>"),
@@ -531,7 +536,7 @@ fn overprint_mode_one_keeps_device_cmyk() {
 
 #[test]
 fn default_gray_writes_device_cmyk() {
-    // Т9 п. 2: под `/DefaultGray` — DeviceCMYK; вместе с `/DefaultCMYK` ≠ P — отказ.
+    // T9 item 2: under `/DefaultGray` — DeviceCMYK; together with `/DefaultCMYK` ≠ P — a refusal.
     let ops = after(
         &plan(true, false),
         "/ColorSpace << /DefaultGray [/ICCBased 5 0 R] >>",
@@ -539,7 +544,7 @@ fn default_gray_writes_device_cmyk() {
         vec![icc(&gray(), 1)],
     );
     assert!(ops.contains(&"0 0 0 1 k".to_string()), "{ops:?}");
-    // `sources.cmyk` ≠ P: так же, отказа нет.
+    // `sources.cmyk` ≠ P: the same, no refusal.
     let mut p = Plan::default();
     p.black = Some(BlackPaint {
         sources: Arc::new(Profiles::new(gray(), srgb(), other_cmyk(), coated())),
@@ -565,7 +570,8 @@ fn default_gray_writes_device_cmyk() {
 
 #[test]
 fn form_inherited_color_context() {
-    // Форма с унаследованным RGB из двух мест: одно значение — правка; RGB и плашка — отказ.
+    // A form with inherited RGB from two places: one value — an edit; RGB and a spot colourant — a
+    // refusal.
     let form = stream(
         &format!("/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Resources << {FONT} >>"),
         b"BT /F1 12 Tf (a) Tj ET 0 0 5 5 re f",
@@ -594,7 +600,8 @@ fn form_inherited_color_context() {
 
 #[test]
 fn black_text_with_conversion_restores_converted() {
-    // Решение 3: с переводом возврат — записью перевода (в выходе нет `rg`).
+    // Decision 3: with a conversion the return is by writing the conversion (no `rg` in the
+    // output).
     let mut p = plan(true, false);
     p.colors = Some(ColorTarget::new(
         coated(),
@@ -615,7 +622,7 @@ fn black_text_with_conversion_restores_converted() {
 
 #[test]
 fn deterministic_and_untouched_streams() {
-    // Поток без объектов класса — байт в байт; два прогона — одни байты.
+    // A stream with no objects of the class — byte for byte; two runs — the same bytes.
     let make = || {
         doc(
             "",
@@ -633,9 +640,9 @@ fn deterministic_and_untouched_streams() {
 
 #[test]
 fn type3_untouched() {
-    // Т11: глифы Type 3 не чернятся (`U`, §1), и сам показ шрифтом Type 3 — тоже.
-    // Один словарь `/Font` на странице: с двумя ключами `/Font` шрифт T3 не находился, и
-    // тест проходил и без правки шага (откат 6 был зелёным).
+    // T11: Type 3 glyphs are not blackened (`U`, §1), nor is showing with a Type 3 font itself.
+    // One `/Font` dictionary per page: with two `/Font` keys the T3 font was not found, and
+    // the test passed even without the step edit (rollback 6 was green).
     let t3 = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> /T3 << /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 5 0 R >> /Encoding << /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] >> >>";
     let glyph = stream("", b"1000 0 d0 0 0 1000 1000 re f");
     let mut doc = doc(t3, &[b"0.8 0 0 rg BT /T3 12 Tf (a) Tj ET"], vec![glyph]);
@@ -647,7 +654,7 @@ fn type3_untouched() {
 
 #[test]
 fn soft_mask_group_untouched() {
-    // Т11, решение 2026-12-01: группа мягкой маски не правится.
+    // T11, decision of 2026-12-01: a soft mask group is not edited.
     let mask = stream(
         &format!(
             "/Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group << /S /Transparency /CS /DeviceGray >> /Resources << {FONT} >>"
@@ -672,7 +679,7 @@ fn soft_mask_group_untouched() {
 
 #[test]
 fn icc_equal_to_destination_under_overprint() {
-    // Т9 п. 1: ICCBased = P (выходной профиль `sources`, не `sources.cmyk`) под OPM 1 —
+    // T9 item 1: ICCBased = P (the output profile of `sources`, not `sources.cmyk`) under OPM 1 —
     // DeviceCMYK.
     let mut p = Plan::default();
     p.black = Some(BlackPaint {
@@ -689,15 +696,15 @@ fn icc_equal_to_destination_under_overprint() {
     assert_eq!(ops[at - 1], "0 0 0 1 k", "{ops:?}");
 }
 
-/// Страница из `n` повторов `unit` (бомба).
+/// A page of `n` repeats of `unit` (a bomb).
 fn repeated(unit: &str, n: usize) -> Document {
     doc("", &[unit.repeat(n).as_bytes()], vec![])
 }
 
 #[test]
 fn bomb_many_texts_linear() {
-    // Бомба: 10⁵ текстовых объектов, у каждого после `ET` — путь прежнего цвета. Каждому
-    // тексту — одна вставка `0 g` и один возврат: выход 10 операторов на повтор.
+    // A bomb: 10⁵ text objects, each with a path of the former colour after `ET`. For each
+    // text — one `0 g` insertion and one return: an output of 10 operators per repeat.
     let n = 100_000;
     let unit = "0.8 0 0 rg BT /F1 12 Tf 10 10 Td (a) Tj ET 0 0 1 1 re f ";
     let mut doc = repeated(unit, n);
@@ -708,20 +715,20 @@ fn bomb_many_texts_linear() {
     assert_eq!(ops.iter().filter(|l| *l == "0 g").count(), n);
     assert_eq!(ops.iter().filter(|l| *l == "0.8 0 0 rg").count(), 2 * n);
 
-    // Предел работы меньше прохода — `pdf.limit`, документ прежний.
+    // A work limit below the pass — `pdf.limit`, the document is the old one.
     let mut doc = repeated(unit, n);
     let before = saved(&doc);
     let mut limits = Limits::default();
     limits.work = n as u64;
-    let error = run(&mut doc, &plan(true, false), &limits).expect_err("предел");
+    let error = run(&mut doc, &plan(true, false), &limits).expect_err("limit");
     assert_eq!(error.code, code::LIMIT, "{error}");
     assert_eq!(saved(&doc), before);
 }
 
 #[test]
 fn bomb_nested_forms_end_with_error() {
-    // Формы в формах глубже предела областей интерпретатора (1 024): ошибка, не паника;
-    // документ прежний.
+    // Forms in forms deeper than the interpreter's region limit (1 024): an error, not a panic;
+    // the document is the old one.
     let depth = 1100;
     let mut rest = Vec::new();
     for i in 0..depth {
@@ -748,7 +755,7 @@ fn bomb_nested_forms_end_with_error() {
     assert_eq!(saved(&doc), before);
 }
 
-/// Пластины страницы 1 на P (`coated`) с профилями `black` (8 или 16 бит).
+/// The plates of page 1 on P (`coated`) with the `black` profiles (8 or 16 bits).
 fn plates(doc: &Document, bits: ifpdf_render::Bits) -> Vec<Vec<u16>> {
     let mut options = ifpdf_render::Options::new(72);
     options.bits = bits;
@@ -766,8 +773,9 @@ fn plates(doc: &Document, bits: ifpdf_render::Bits) -> Vec<Vec<u16>> {
         .collect()
 }
 
-/// «Принцип» (в): пластины выхода шага равны пластинам PDF, где цвет класса вписан руками
-/// (`expected`), ±0 на 8 и 16 битах; исходник рисуется иначе (случай не пустой).
+/// 'Principle' (v): the step output plates equal the plates of a PDF where the class colour is
+/// written by hand (`expected`), ±0 at 8 and 16 bits; the source is painted differently (the case
+/// is not empty).
 fn same_plates(
     name: &str,
     plan: &Plan,
@@ -782,12 +790,12 @@ fn same_plates(
         assert_ne!(
             plates(&input(), bits),
             want,
-            "{name} {bits:?}: случай пустой"
+            "{name} {bits:?}: the case is empty"
         );
     }
 }
 
-/// Страница с формами: `resources` страницы, `content`, `rest` с номера 5.
+/// A page with forms: the page `resources`, `content`, `rest` from number 5.
 fn page(resources: &str, content: &str, rest: &[(&str, &str)]) -> Document {
     let rest = rest.iter().map(|(d, s)| stream(d, s.as_bytes())).collect();
     doc(resources, &[content.as_bytes()], rest)
@@ -795,7 +803,8 @@ fn page(resources: &str, content: &str, rest: &[(&str, &str)]) -> Document {
 
 #[test]
 fn plates_text_and_vector_classes() {
-    // §1, §2: текст и путь в Gray, RGB, CMYK, ICCBased; белый по порогу на чёрном фоне.
+    // §1, §2: text and path in Gray, RGB, CMYK, ICCBased; white by the threshold on a black
+    // background.
     let bg = "0 0 0 1 k 0 0 100 100 re f ";
     let cases: [(&str, Plan, String, String); 6] = [
         (
@@ -847,7 +856,8 @@ fn plates_text_and_vector_classes() {
 
 #[test]
 fn plates_pattern_forms_annotation() {
-    // Шаг 0: ячейка узора с цветом, вложенные формы (цвет вызывающего), вид аннотации.
+    // Step 0: a pattern cell with a colour, nested forms (the caller's colour), an annotation
+    // appearance.
     let pattern = |cell: &'static str| {
         move || {
             page(
@@ -917,8 +927,8 @@ fn plates_pattern_forms_annotation() {
 
 #[test]
 fn plates_overprint_over_cmyk_image() {
-    // Наложение с фоном-изображением DeviceCMYK (C, M): текст и путь DeviceCMYK под OPM 1 —
-    // `0 0 0 1 k`, голубая и пурпурная пластины фона под ними остаются.
+    // Overprint with a DeviceCMYK image background (C, M): DeviceCMYK text and path under OPM 1 —
+    // `0 0 0 1 k`, the cyan and magenta plates of the background under them stay.
     let make = |color: &'static str| {
         move || {
             page(
@@ -941,7 +951,7 @@ fn plates_overprint_over_cmyk_image() {
     );
 }
 
-/// Форма с текстом и путём цветом `color` (вид аннотации или форма ресурсов).
+/// A form with text and a path in the colour `color` (an annotation appearance or a resource form).
 fn colored_form(color: &str) -> Vec<u8> {
     stream(
         &format!("/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << {FONT} >>"),
@@ -951,9 +961,9 @@ fn colored_form(color: &str) -> Vec<u8> {
 
 #[test]
 fn uncalled_streams_blackened() {
-    // Т11: потоки без вызовов — вид непечатной аннотации (8), невыбранный `/N` (10), `/D`
-    // (11), неиспользуемая форма ресурсов (7) — рисуются с начальным состоянием, как
-    // выбранный печатный вид (9), который исполняет интерпретатор.
+    // T11: streams without calls — the appearance of a non-printing annotation (8), an unselected
+    // `/N` (10), `/D` (11), an unused resource form (7) — are painted with the initial state, like
+    // the selected printing appearance (9), which the interpreter executes.
     let mut doc = doc_with(
         "",
         "/Annots [5 0 R 6 0 R]",
@@ -981,8 +991,8 @@ fn uncalled_streams_blackened() {
 
 #[test]
 fn uncalled_initial_state_and_nested_form() {
-    // Начальное состояние §8.4.1 (DeviceGray 0): текст без установки цвета — чёрный без
-    // вставки возврата синтезом `0 g`; вложенная форма — с цветом вызывающего.
+    // The initial state of §8.4.1 (DeviceGray 0): text with no colour set — black with no
+    // return insertion by synthesis of `0 g`; a nested form — with the caller's colour.
     let inner = stream(
         &format!("/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << {FONT} >>"),
         b"BT /F1 12 Tf (b) Tj ET 0 0 5 5 re f",
@@ -1007,8 +1017,8 @@ fn uncalled_initial_state_and_nested_form() {
 
 #[test]
 fn hidden_form_takes_caller_color() {
-    // Форма под `Do` с выключенным `/OC` исполнена не была: обход с цветом вызывающего,
-    // возврат — синтез его `rg`.
+    // A form under `Do` with `/OC` off was not executed: a walk with the caller's colour,
+    // the return — synthesis of its `rg`.
     let mut form = colored_form("");
     let at = form.windows(6).position(|w| w == b"/BBox ").expect("bbox");
     form.splice(at..at, b"/OC 6 0 R ".iter().copied());
@@ -1028,7 +1038,8 @@ fn hidden_form_takes_caller_color() {
 
 #[test]
 fn uncalled_with_conversion_restores_converted() {
-    // С переводом: возврат в потоке без вызовов — записью перевода его оператора.
+    // With a conversion: the return in a stream without calls — by writing the conversion of its
+    // operator.
     let mut p = plan(true, false);
     p.colors = Some(ColorTarget::new(
         coated(),

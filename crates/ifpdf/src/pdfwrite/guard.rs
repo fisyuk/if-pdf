@@ -36,7 +36,7 @@ use crate::CliError;
 /// Guarded rule sets: PDF/X, then PDF/A (claims are identified in this order).
 pub const SETS: [&'static dyn RuleSet; 2] = [&ifpdf_pdfx::SET, &ifpdf_pdfa::SET];
 
-/// Rule sets whose claims colour conversion drops (S1-72 П4 brief, item 4; design В3 (Б));
+/// Rule sets whose claims colour conversion drops (S1-72 P4 brief, item 4; design V3 (B));
 /// the same sets as [`SETS`].
 const CONVERTED: [&'static dyn RuleSet; 2] = [&ifpdf_pdfx::SET, &ifpdf_pdfa::SET];
 
@@ -74,17 +74,17 @@ pub struct Guarded {
     claims: Vec<Claim>,
 }
 
-/// Ошибка сторожа — ошибка CLI с исходным кодом.
+/// A guard error is a CLI error with the original code.
 fn cli(label: &str, error: &Error) -> CliError {
     CliError::new(error.code, format!("{label}: {}", error.message))
 }
 
-/// Строка `conform.dropped` о снятой заявке.
+/// A `conform.dropped` line about a dropped claim.
 fn line(label: &str, text: &str) -> String {
     format!("Warning: {DROPPED}: {label}: {text}")
 }
 
-/// Строки о заявках `claims`, снятых из-за `cause`.
+/// Lines about the claims `claims` dropped because of `cause`.
 fn lines(label: &str, claims: &[Claim], cause: &Error) -> Vec<String> {
     claims
         .iter()
@@ -97,7 +97,8 @@ fn lines(label: &str, claims: &[Claim], cause: &Error) -> Vec<String> {
         .collect()
 }
 
-/// Заявки документа по наборам `sets`; `Err` `identify` — код 1: заявки неизвестны.
+/// Claims of the document by the sets `sets`; `Err` of `identify` is code 1: the claims are
+/// unknown.
 fn claims(
     doc: &Document,
     sets: &[&'static dyn RuleSet],
@@ -112,7 +113,8 @@ fn claims(
     Ok(all)
 }
 
-/// Снять заявки `doomed` одной транзакцией; затем заявок нет, иначе `conform.writer`.
+/// Drop the claims `doomed` in one transaction; afterwards there are no claims, otherwise
+/// `conform.writer`.
 fn drop_all(
     doc: &mut Document,
     doomed: &[(&'static dyn RuleSet, Claim)],
@@ -275,8 +277,8 @@ pub fn save(
                 Err(error) if error.code == WRITER || error.code == GUARD => {
                     Err(cli(label, &error))
                 }
-                // Сломался сторож, а не запись (с′): снять, что осталось в документе, и
-                // писать; строки — по заявкам `begin`.
+                // The guard broke, not the write (s′): drop what is left in the document and
+                // write; the lines are by the claims of `begin`.
                 Err(cause) => {
                     let limits = Limits::default();
                     let left = claims(doc, &guarded.sets, &limits, label)?;

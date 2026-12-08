@@ -1,29 +1,29 @@
-//! A2 и A3 брифа S1-36 на файлах. Опора — рендер одной полосой, один поток, один проход
-//! (`render`); сравниваются отсчёты пластин (хеш по строкам), имена, эквиваленты,
-//! предупреждения, жалобы, `Spent` (кроме `memory`) и ошибки (`pixels`/`memory` — вид и
-//! предел, Р4).
+//! A2 and A3 of brief S1-36 on files. The baseline — a render with one band, one thread, one pass
+//! (`render`); compared are the plate samples (a hash by rows), the names, the equivalents, the
+//! warnings, the complaints, `Spent` (except `memory`) and the errors (`pixels`/`memory` — the kind
+//! and the limit, R4).
 //!
-//! - `S136_SET=corpus` — все страницы файлов `corpus-private/s112/stand_list.txt`
-//!   основной копии: случайная высота полосы на страницу, все потоки (A2).
-//! - `S136_SET=prod` — `prod-1…3`, `b2`, `b3`, `b4`: случайная высота; T = 1 в памяти,
-//!   2 прохода при T = 4 и 5 проходов при всех потоках (A2). С `S136_A3=1` — вместо них
-//!   проходы по плану памяти (`S136_A3_GIB`, умолчание 4 и 16 ГиБ) при T = 1 и всех, и
-//!   3 повтора при меньшем пределе и всех потоках (A3).
+//! - `S136_SET=corpus` — all pages of the files of `corpus-private/s112/stand_list.txt` of the main
+//!   copy: a random band height per page, all threads (A2).
+//! - `S136_SET=prod` — `prod-1…3`, `b2`, `b3`, `b4`: a random height; T = 1 in memory, 2 passes at
+//!   T = 4 and 5 passes at all threads (A2). With `S136_A3=1` — instead of them the passes by the
+//!   memory plan (`S136_A3_GIB`, default 4 and 16 GiB) at T = 1 and all, and 3 repeats at a smaller
+//!   limit and all threads (A3).
 //!
-//! `S136_DPI` (через запятую), `S136_JOBS` (страниц сразу, 1), `S136_SEED` (36),
-//! `S136_MEMORY_GIB` — предел опоры (28). Отказ пределом работы проходами при опоре `Ok`
-//! — повтор с пределами × 64 (как `common::render`). Метки — `bN-NN`, `prod-N`, у корпуса
-//! — 12 знаков sha256 файла и номер страницы. Файлы списка, которых нет на диске, —
-//! пропуск числом в итоге, не расхождение (решение координатора, посадка 3, A2 на
-//! корпусе, п. 2).
+//! `S136_DPI` (comma-separated), `S136_JOBS` (pages at once, 1), `S136_SEED` (36),
+//! `S136_MEMORY_GIB` — the baseline limit (28). A refusal by the work limit by passes when the
+//! baseline is `Ok` — a repeat with limits × 64 (as `common::render`). The labels are `bN-NN`,
+//! `prod-N`, for the corpus — 12 characters of the file's sha256 and the page number. Files of the
+//! list that are not on disk — a skip counted in the total, not a divergence (the coordinator's
+//! decision, part 3, A2 on the corpus, item 2).
 //!
-//! При отказе страницы сравниваются ошибка целиком (код, текст, предел, `need`) и `Spent`
-//! без `memory` и `pixels`: `pixels` — аддитивный счётчик Б, на момент отказа он зависит
-//! от того, сколько закраски успело пройти, и сравнивается только видом и пределом отказа
-//! (Р4, расширено на любой отказ — решение координатора, посадка 3, A2 на корпусе, п. 1).
-//! `S136_ONLY` — только страницы `метка:номер` (через запятую); `S136_REFUSALS=1` — на
-//! страницах, где опора отказывает, вместо вариантов набора 3 повтора × T = 1 и все ×
-//! полоса по плану (0) и случайная, в памяти: ошибка — та же, что у опоры.
+//! On a page refusal the whole error (code, text, limit, `need`) and `Spent` without `memory` and
+//! `pixels` are compared: `pixels` is the additive counter B, at the moment of the refusal it
+//! depends on how much painting managed to pass, and is compared only by the kind and the limit of
+//! the refusal (R4, extended to any refusal — the coordinator's decision, part 3, A2 on the corpus,
+//! item 1). `S136_ONLY` — only the pages `label:number` (comma-separated); `S136_REFUSALS=1` — on
+//! the pages where the baseline refuses, instead of the set variants 3 repeats × T = 1 and all × a
+//! band by the plan (0) and a random one, in memory: the error is the same as the baseline's.
 //!
 //! ```sh
 //! S136_SET=prod S136_DPI=72,300 cargo test --release -p ifpdf-render --test bands_files \
@@ -48,9 +48,9 @@ fn env<T: std::str::FromStr>(name: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
-/// Файлы набора: метка и путь.
+/// The files of the set: the label and the path.
 fn files(set: &str) -> Vec<(String, PathBuf)> {
-    let root = gsref::cli::main_checkout().expect("основная копия");
+    let root = gsref::cli::main_checkout().expect("main copy");
     match set {
         "corpus" => std::fs::read_to_string(root.join("corpus-private/s112/stand_list.txt"))
             .expect("stand_list.txt")
@@ -71,7 +71,7 @@ fn files(set: &str) -> Vec<(String, PathBuf)> {
                 .collect();
             for batch in ["b2", "b3", "b4"] {
                 let mut names: Vec<PathBuf> = std::fs::read_dir(base.join(batch))
-                    .expect("пачка")
+                    .expect("batch")
                     .filter_map(|e| e.ok().map(|e| e.path()))
                     .filter(|p| p.extension().is_some_and(|x| x == "pdf"))
                     .collect();
@@ -83,11 +83,11 @@ fn files(set: &str) -> Vec<(String, PathBuf)> {
             }
             out
         }
-        other => panic!("S136_SET={other}: corpus или prod"),
+        other => panic!("S136_SET={other}: corpus or prod"),
     }
 }
 
-/// Хеши плоскостей: строки по порядку, каждая — одним `write`.
+/// The plane hashes: the rows in order, each by one `write`.
 #[derive(Clone)]
 struct Hashes(Vec<DefaultHasher>);
 
@@ -116,7 +116,7 @@ impl Hashes {
     }
 }
 
-/// Итог без отсчётов: то, что сравнивает A2.
+/// The result without samples: what A2 compares.
 fn view(result: &Result<Rendered, Error>, spent: &Spent, content: &dyn std::fmt::Debug) -> String {
     match result {
         Ok(r) => {
@@ -153,7 +153,7 @@ fn view(result: &Result<Rendered, Error>, spent: &Spent, content: &dyn std::fmt:
     }
 }
 
-/// Опора: одна полоса, один поток, страница в памяти.
+/// The baseline: one band, one thread, the page in memory.
 fn reference(
     doc: &ifpdf_model::Document,
     page: &ifpdf_model::Page<'_>,
@@ -174,7 +174,7 @@ fn reference(
     (view(&result, &spent, &content), h.finish(), height)
 }
 
-/// Потоковый рендер с хешами строк; проходов.
+/// A streaming render with row hashes; passes.
 fn rows(
     doc: &ifpdf_model::Document,
     page: &ifpdf_model::Page<'_>,
@@ -215,20 +215,23 @@ fn bands_on_files() {
         .split(',')
         .filter(|x| !x.is_empty())
         .map(|x| {
-            let (label, number) = x.split_once(':').expect("S136_ONLY: метка:номер");
-            (label.to_string(), number.parse().expect("S136_ONLY: номер"))
+            let (label, number) = x.split_once(':').expect("S136_ONLY: label:number");
+            (
+                label.to_string(),
+                number.parse().expect("S136_ONLY: number"),
+            )
         })
         .collect();
     let all = std::thread::available_parallelism().map_or(1, |n| n.get());
     let files = files(&set);
     eprintln!(
-        "набор {set}, файлов {}, dpi {dpis:?}, зерно {seed}, A3 {a3}",
+        "set {set}, files {}, dpi {dpis:?}, seed {seed}, A3 {a3}",
         files.len()
     );
     let next = AtomicUsize::new(0);
     let bad = Mutex::new(Vec::<String>::new());
     let refusals = Mutex::new(std::collections::HashMap::<(String, u64), String>::new());
-    // страниц, вариантов, повторов с пределами × 64, отказов опоры, файлов нет на диске
+    // pages, variants, repeats with limits × 64, baseline refusals, files not on disk
     let counts = Mutex::new([0u64; 5]);
     std::thread::scope(|scope| {
         for _ in 0..jobs {
@@ -247,7 +250,7 @@ fn bands_on_files() {
                     continue;
                 };
                 let Ok(doc) = ifpdf_model::Document::open(bytes.into(), &Default::default()) else {
-                    eprintln!("{label}: не открывается");
+                    eprintln!("{label}: does not open");
                     continue;
                 };
                 for number in 1..=doc.page_count() {
@@ -255,7 +258,7 @@ fn bands_on_files() {
                         continue;
                     }
                     let Some(Ok(page)) = doc.page(number) else {
-                        eprintln!("{label} стр. {number}: страница не открывается");
+                        eprintln!("{label} p. {number}: the page does not open");
                         continue;
                     };
                     for &dpi in &dpis {
@@ -269,7 +272,8 @@ fn bands_on_files() {
                             turn = turn.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
                             1 + (turn >> 58) as u32
                         };
-                        // (полоса, потоки, строк в проходе или 0 — по плану, предел памяти, в памяти)
+                        // (band, threads, rows per pass or 0 — by the plan, the memory limit, in
+                        // memory)
                         let mut variants: Vec<(u32, usize, u32, u64, bool)> = Vec::new();
                         if refusals_mode && !want.starts_with('[') {
                             for _ in 0..3 {
@@ -316,8 +320,8 @@ fn bands_on_files() {
                                 }
                                 (g, gh, p)
                             };
-                            // A3: отказ `memory` плана — один и тот же при любых T на том же
-                            // пределе; иначе — как опора.
+                            // A3: the plan's `memory` refusal is the same at any T on the same
+                            // limit; otherwise — as the baseline.
                             let same = if a3 && got.starts_with("memory") {
                                 let mut seen = refusals.lock().unwrap();
                                 let at = seen.entry((name.clone(), mem)).or_insert_with(|| got.clone());
@@ -325,7 +329,7 @@ fn bands_on_files() {
                             } else {
                                 got == want && got_h == want_h
                             };
-                            line.push(format!("B{band_rows}/T{threads}/R{pass_rows}/{}Г: {passes}", mem >> 30));
+                            line.push(format!("B{band_rows}/T{threads}/R{pass_rows}/{}G: {passes}", mem >> 30));
                             counts.lock().unwrap()[1] += 1;
                             if !same {
                                 bad.lock().unwrap().push(format!("{name}: {band_rows}/{threads}/{pass_rows}/{mem}\n  {got}\n  {want}"));
@@ -337,7 +341,7 @@ fn bands_on_files() {
                             c[3] += 1;
                         }
                         drop(c);
-                        eprintln!("{name}: {:.1} с; опора {}; {}", started.elapsed().as_secs_f64(), if want.starts_with('[') { "Ok" } else { want.split(' ').next().unwrap_or("") }, line.join(", "));
+                        eprintln!("{name}: {:.1} s; baseline {}; {}", started.elapsed().as_secs_f64(), if want.starts_with('[') { "Ok" } else { want.split(' ').next().unwrap_or("") }, line.join(", "));
                     }
                 }
             });
@@ -346,7 +350,7 @@ fn bands_on_files() {
     let c = counts.into_inner().unwrap();
     let bad = bad.into_inner().unwrap();
     eprintln!(
-        "итог: страниц × dpi {}, вариантов {}, повторов с пределами × 64 {}, отказов опоры {}, файлов нет на диске {}, расхождений {}",
+        "total: pages × dpi {}, variants {}, repeats with limits × 64 {}, baseline refusals {}, files missing on disk {}, divergences {}",
         c[0],
         c[1],
         c[2],

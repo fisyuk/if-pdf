@@ -1,13 +1,13 @@
-//! A8 (бриф S1-16): устойчивость в обычном `cargo test` — страницы 10 × 10 pt, `dpi` ≤ 72.
+//! A8 (brief S1-16): robustness in ordinary `cargo test` — pages of 10 × 10 pt, `dpi` ≤ 72.
 //!
-//! - 2 000 замен байта (зерно в тесте) в пяти синтетических PDF через API — `Ok` или
-//!   ошибка, без паники (паника API роняет тест).
+//! - 2,000 byte replacements (the seed is in the test) in five synthetic PDFs through the API —
+//!   `Ok` or an error, no panic (an API panic fails the test).
 
 mod util;
 
 use util::*;
 
-/// 64-битный LCG Кнута.
+/// A 64-bit Knuth LCG.
 struct Lcg(u64);
 
 impl Lcg {
@@ -63,7 +63,7 @@ fn inputs() -> Vec<Vec<u8>> {
     ]
 }
 
-/// 2 000 замен байта: 400 на каждый из пяти файлов; тикеты чередуются.
+/// 2,000 byte replacements: 400 for each of the five files; the tickets alternate.
 #[test]
 fn byte_replacements_do_not_panic() {
     let mut rng = Lcg(0x5116_a8a8);
@@ -101,7 +101,7 @@ fn byte_replacements_do_not_panic() {
             bytes[at] = rng.below(256) as u8;
             let ticket = rng.pick(&tickets).clone();
             let run = run(&engine, ticket, &bytes);
-            no_panic(&run, &format!("файл {k}, замена {n} на {at}"));
+            no_panic(&run, &format!("file {k}, replacement {n} at {at}"));
             outcomes[match run.outcome.status {
                 Status::Ok => 0,
                 Status::Warning => 1,
@@ -110,7 +110,7 @@ fn byte_replacements_do_not_panic() {
         }
     }
     eprintln!(
-        "A8: замены байта — ok {}, warning {}, error {}",
+        "A8: byte replacements — ok {}, warning {}, error {}",
         outcomes[0], outcomes[1], outcomes[2]
     );
     assert_eq!(outcomes.iter().sum::<usize>(), 2_000);

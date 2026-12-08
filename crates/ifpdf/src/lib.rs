@@ -71,7 +71,7 @@ pub fn run(
     }
 }
 
-/// Аргументы — UTF-8; иначе ошибка `cli.encoding`.
+/// Arguments are UTF-8; otherwise the `cli.encoding` error.
 pub(crate) fn strings(args: &[OsString]) -> Result<Vec<String>, CliError> {
     args.iter()
         .map(|a| {
@@ -82,7 +82,7 @@ pub(crate) fn strings(args: &[OsString]) -> Result<Vec<String>, CliError> {
         .collect()
 }
 
-/// Ошибка в stderr, код 1.
+/// Error to stderr, code 1.
 pub(crate) fn fail(error: &CliError, err: &mut dyn Write) -> i32 {
     let _ = writeln!(err, "{error}");
     1

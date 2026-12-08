@@ -1,12 +1,11 @@
-//! Сцены S1-27 (A4, A5, A8, A9, A10): документы и ожидание пластин формулой. Общие для
-//! тестов (`tests/plates.rs`, `tests/golden.rs`) и примера `examples/scenes.rs`.
+//! The S1-27 scenes (A4, A5, A8, A9, A10): documents and the plate expectation by a formula. Shared
+//! by the tests (`tests/plates.rs`, `tests/golden.rs`) and the example `examples/scenes.rs`.
 //!
-//! Страницы 72 dpi, прямоугольники по сетке пикселей. Ожидание пластины — операции по
-//! порядку отрисовки: «выбить и закрасить», «`All`», «только эти пластины»
-//! (оверпринт). Уровень тона: путь K (`k`, DeviceCMYK) и путь T (Separation и DeviceN
-//! напрямую, `All`) — `docs/research/23_gs_color_rules.md` §5.2, §5.4, §5.5;
-//! DeviceGray 0 → K 255, 0,5 → K 127 — `docs/research/20_render_like_ghostscript.md`
-//! §2.1, §3.5 (замеры `tiffsep`).
+//! Pages at 72 dpi, rectangles on the pixel grid. The plate expectation is operations in painting
+//! order: 'knock out and paint', '`All`', 'only these plates' (overprint). The tint level: the K
+//! path (`k`, DeviceCMYK) and the T path (Separation and DeviceN directly, `All`) —
+//! `docs/research/23_gs_color_rules.md` §5.2, §5.4, §5.5; DeviceGray 0 → K 255, 0.5 → K 127 —
+//! `docs/research/20_render_like_ghostscript.md` §2.1, §3.5 (`tiffsep` measurements).
 #![allow(dead_code)]
 
 use std::sync::Arc;
@@ -18,7 +17,7 @@ use ifpdf_draw::{
 };
 use ifpdf_model::{Document, Limits, SaveOptions, Version};
 
-/// Уровень 8 бит пути K для компоненты `c` DeviceCMYK (`research/23` §5.2, §5.5).
+/// The 8-bit level of the K path for the component `c` of DeviceCMYK (`research/23` §5.2, §5.5).
 pub fn level_k(c: f64) -> u8 {
     let c = f64::from(c as f32);
     let u = (c * 65535.0).floor() as u32;
@@ -27,7 +26,7 @@ pub fn level_k(c: f64) -> u8 {
     (cv >> 8) as u8
 }
 
-/// Уровень 8 бит пути T для тона `t` (`research/23` §5.4, §5.5).
+/// The 8-bit level of the T path for the tint `t` (`research/23` §5.4, §5.5).
 pub fn level_t(t: f64) -> u8 {
     let t = f64::from(t as f32);
     let frac = if t <= 0.0 {
@@ -41,48 +40,48 @@ pub fn level_t(t: f64) -> u8 {
     (cv >> 8) as u8
 }
 
-/// Прямоугольник пикселей `[x0, y0, x1, y1)` в единицах страницы (y вверх).
+/// A pixel rectangle `[x0, y0, x1, y1)` in page units (y up).
 pub type Area = [u32; 4];
 
-/// Операция ожидания.
+/// An expectation operation.
 #[derive(Clone, Debug)]
 pub enum Op {
-    /// Выбить все пластины и закрасить названные.
+    /// Knock out all plates and paint the named ones.
     Knock(Area, Vec<(&'static str, u8)>),
-    /// Только названные пластины (оверпринт, `None` — пустой список).
+    /// Only the named plates (overprint, `None` — an empty list).
     Only(Area, Vec<(&'static str, u8)>),
-    /// `All`: все пластины.
+    /// `All`: all plates.
     All(Area, u8),
-    /// Выбить C, M, Y, K и закрасить названные; плашки сохранены (оверпринт
-    /// DeviceCMYK при OPM 0 и DeviceGray: `research/20` §3.7, п. 1, 3).
+    /// Knock out C, M, Y, K and paint the named ones; the spot plates are kept (overprint of
+    /// DeviceCMYK at OPM 0 and DeviceGray: `research/20` §3.7, items 1, 3).
     Process(Area, Vec<(&'static str, u8)>),
-    /// Как `Knock`, но уровень — формулой смешения без модели округления: допуск ±1
-    /// (прозрачность).
+    /// As `Knock`, but the level is by a blend formula without the rounding model: tolerance ±1
+    /// (transparency).
     Blend(Area, Vec<(&'static str, u8)>),
-    /// Строка текста на белом: все пластины выбиты, названная — свободна (растр глифов
-    /// формулой не считается), но в области есть закрашенные отсчёты.
+    /// A text line on white: all plates are knocked out, the named one is free (the glyph raster is
+    /// not computed by a formula), but the area has painted samples.
     Glyphs(Area, &'static str),
 }
 
-/// Допуск уровня в областях `Op::Blend`.
+/// The level tolerance in `Op::Blend` areas.
 pub const BLEND_SLACK: u8 = 1;
 
 const PROCESS: [&str; 4] = ["Cyan", "Magenta", "Yellow", "Black"];
 
-/// Ожидание страницы.
+/// The page expectation.
 #[derive(Clone, Debug)]
 pub struct Expect {
     pub width: u32,
     pub height: u32,
-    /// Плашки в порядке регистрации.
+    /// Spot colourants in registration order.
     pub spots: Vec<&'static str>,
-    /// Ставилась `All`.
+    /// `All` was set.
     pub all: bool,
     pub ops: Vec<Op>,
 }
 
 impl Expect {
-    /// Пластины: имя и отсчёты сверху вниз.
+    /// Plates: the name and the samples from top to bottom.
     pub fn planes(&self) -> Vec<(String, Vec<u8>)> {
         let mut names: Vec<String> = ["Cyan", "Magenta", "Yellow", "Black"]
             .iter()
@@ -127,8 +126,8 @@ impl Expect {
 }
 
 impl Expect {
-    /// Допуск каждого отсчёта: `BLEND_SLACK` в последней покрывшей его области
-    /// `Op::Blend`, иначе 0.
+    /// The tolerance of each sample: `BLEND_SLACK` in the last `Op::Blend` area that covered it,
+    /// otherwise 0.
     pub fn slack(&self) -> Vec<u8> {
         let mut slack = vec![0u8; (self.width * self.height) as usize];
         for op in &self.ops {
@@ -153,8 +152,8 @@ impl Expect {
 }
 
 impl Expect {
-    /// Области строк текста: (пластина, область) — отсчёты пластины в области
-    /// сравниваются не с ожиданием, а «есть закрашенные».
+    /// Text line areas: (plate, area) — the plate's samples in the area are compared not with an
+    /// expectation but with 'there are painted ones'.
     pub fn glyphs(&self) -> Vec<(&'static str, Area)> {
         self.ops
             .iter()
@@ -166,7 +165,7 @@ impl Expect {
     }
 }
 
-/// Сцена: документ и ожидание страниц (`None` — только классы gs).
+/// A scene: a document and the page expectation (`None` — only the gs classes).
 pub struct Scene {
     pub name: &'static str,
     pub doc: Document,
@@ -207,8 +206,8 @@ fn spot(name: &str, alternate: Alternate) -> Ink {
 
 const FULL: Area = [0, 0, 200, 100];
 
-/// Сцена 1 (часть 1): Device-цвет, краски, наборы, линии и отсечение, форма с
-/// поворотами — по странице на тему.
+/// Scene 1 (part 1): Device colour, colourants, sets, lines and clipping, a form XObject with
+/// rotations — a page per topic.
 pub fn part1() -> Scene {
     let mut doc = Document::new(V14, &Limits::default()).unwrap();
     let mut draw = Draw::new(DrawLimits::default());
@@ -291,7 +290,7 @@ fn device(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>>) 
             ops,
         }),
     );
-    // RGB: только классы gs (перевод цвета — правило S1-15).
+    // RGB: only the gs classes (colour conversion is rule S1-15).
     commit(
         draw,
         doc,
@@ -442,13 +441,13 @@ fn lines(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>>) {
         ));
     }
     ops.push(Op::Knock([129, 90, 151, 92], vec![("Black", k)]));
-    // Рамка обводки прямоугольника: внешняя [149, 49]–[181, 81], внутренняя без краски.
+    // The stroke frame of a rectangle: outer [149, 49]–[181, 81], inner one without colourant.
     ops.push(Op::Knock([149, 49, 181, 81], vec![("Black", k)]));
     ops.push(Op::Knock([151, 51, 179, 79], vec![]));
-    // Отсечение: голубой только в [10, 10]–[50, 30]; после Q — пурпурный без отсечения.
+    // Clipping: cyan only in [10, 10]–[50, 30]; after Q — magenta without clipping.
     ops.push(Op::Knock([10, 10, 50, 30], vec![("Cyan", 255)]));
     ops.push(Op::Knock([60, 10, 70, 20], vec![("Magenta", 255)]));
-    // Вложенный save со сдвигом и своим отсечением.
+    // A nested save with a shift and its own clipping.
     ops.push(Op::Knock([20, 40, 30, 45], vec![("Yellow", 255)]));
     commit(
         draw,
@@ -496,7 +495,7 @@ fn lines(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>>) {
             ops,
         }),
     );
-    // Круглые концы и стыки, срез, пунктир с фазой: только классы gs.
+    // Round caps and joins, a cut, a dash with a phase: only the gs classes.
     commit(
         draw,
         doc,
@@ -610,7 +609,7 @@ fn forms(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>>) {
     );
 }
 
-/// Боксы и поворот: `pdfinfo -box` против своей модели (A3).
+/// Boxes and rotation: `pdfinfo -box` against its own model (A3).
 fn boxes(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>>) {
     let mut spec = page(200, 100);
     spec.crop = Some(Rect::new(1.0, 2.0, 199.0, 98.0));
@@ -634,8 +633,8 @@ fn boxes(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>>) {
     pages.push(None);
 }
 
-/// Сцена 2 (часть 2): оверпринт, прозрачность и группы, маски, слои и кусок A10 без
-/// текста; `/Info` и XMP.
+/// Scene 2 (part 2): overprint, transparency and groups, masks, layers and a piece of A10 without
+/// text; `/Info` and XMP.
 pub fn part2() -> Scene {
     let mut doc = Document::new(V14, &Limits::default()).unwrap();
     let mut draw = Draw::new(DrawLimits::default());
@@ -653,7 +652,7 @@ pub fn part2() -> Scene {
     }
 }
 
-/// `/Info` и XMP сцены 2.
+/// The `/Info` and XMP of scene 2.
 pub fn part2_info() -> Info {
     Info {
         title: Some("S1-27 сцена 2".into()),
@@ -685,8 +684,8 @@ fn op_state(fill: bool, stroke: bool, mode: u8) -> GState {
     }
 }
 
-/// Оверпринт на `tiffsep` (`research/20` §3.7, FACTS «Оверпринт на `tiffsep`»): под
-/// каждой полосой голубой 100 % и плашка `Spot1` с оверпринтом.
+/// Overprint on `tiffsep` (`research/20` §3.7, FACTS 'Overprint on `tiffsep`'): under each strip
+/// cyan 100 % and the spot colourant `Spot1` with overprint.
 fn overprint(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>>) {
     let spot1 = draw
         .ink(spot("Spot1", Alternate::Cmyk([0.0, 0.0, 1.0, 0.0])))
@@ -744,7 +743,7 @@ fn overprint(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>
                     None => canvas.fill(&area, FillRule::NonZero, &paint).unwrap(),
                 }
             }
-            // Обводка: `/OP true`, `/op false`.
+            // A stroke: `/OP true`, `/op false`.
             let mut line = Path::new();
             line.move_to(f64::from(x(7)), 50.0);
             line.line_to(f64::from(x(7) + 20), 50.0);
@@ -779,14 +778,13 @@ fn alpha(value: f64, blend: Blend) -> GState {
     }
 }
 
-/// Уровень смеси `value` (0…1) без модели округления: путь K, допуск `BLEND_SLACK`.
+/// The blend level `value` (0…1) without the rounding model: the K path, tolerance `BLEND_SLACK`.
 fn mix(value: f64) -> u8 {
     level_k(value)
 }
 
-/// Прозрачность (A5): `ca 0,5` Normal и Multiply над CMYK и плашкой, выбивающая и
-/// изолированная группы, маски `Luminosity` и `Alpha`; группа страницы `/CS
-/// /DeviceCMYK`.
+/// Transparency (A5): `ca 0.5` Normal and Multiply over CMYK and a spot colourant, knockout and
+/// isolated groups, `Luminosity` and `Alpha` masks; the page group `/CS /DeviceCMYK`.
 fn transparency(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>>) {
     let spot1 = draw
         .ink(spot("Spot1", Alternate::Cmyk([0.0, 0.0, 1.0, 0.0])))
@@ -794,7 +792,7 @@ fn transparency(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expe
     let magenta = Paint::Cmyk([0.0, 1.0, 0.0, 0.0]);
     let left = [5, 5, 95, 95];
     let right = [105, 5, 195, 95];
-    // Группы масок: Luminosity (`/CS /DeviceGray`, `/BC [0]`) и Alpha.
+    // Mask groups: Luminosity (`/CS /DeviceGray`, `/BC [0]`) and Alpha.
     let mask_group = |draw: &mut Draw, doc: &mut Document, area: Area, cs| {
         let mut canvas = draw.canvas();
         fill(&mut canvas, area, Paint::Gray(1.0));
@@ -822,7 +820,7 @@ fn transparency(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expe
             [115, 70, 145, 90],
             vec![("Magenta", mix(0.5)), ("Spot1", mix(0.5))],
         ),
-        // Multiply 0,5: компонента 0,5·cb + 0,5·(1 − (1 − cb)(1 − cs)).
+        // Multiply 0.5: the component 0.5·cb + 0.5·(1 − (1 − cb)(1 − cs)).
         Op::Blend(
             [15, 45, 45, 65],
             vec![("Magenta", mix(0.5)), ("Yellow", mix(1.0))],
@@ -831,7 +829,7 @@ fn transparency(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expe
             [115, 45, 145, 65],
             vec![("Magenta", mix(0.5)), ("Spot1", mix(1.0))],
         ),
-        // Выбивающая группа: второй объект — над фоном группы, а не над первым.
+        // A knockout group: the second object is over the group backdrop, not over the first.
         Op::Blend(
             [10, 20, 25, 40],
             vec![("Cyan", mix(0.5)), ("Yellow", mix(0.5))],
@@ -840,9 +838,9 @@ fn transparency(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expe
             [25, 20, 50, 40],
             vec![("Magenta", mix(0.5)), ("Yellow", mix(0.5))],
         ),
-        // Изолированная группа: Multiply над прозрачным фоном — как Normal.
+        // An isolated group: Multiply over a transparent backdrop is as Normal.
         Op::Knock([60, 20, 90, 40], vec![("Magenta", 255)]),
-        // Маски: заливка видна только там, где группа маски закрасила.
+        // Masks: the fill is visible only where the mask group painted.
         Op::Knock([110, 20, 130, 40], vec![("Magenta", 255)]),
         Op::Knock([150, 20, 170, 40], vec![("Magenta", 255)]),
     ];
@@ -929,8 +927,9 @@ fn transparency(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expe
     }));
 }
 
-/// Слои (A5) и кусок A10 без текста: печать — по `/AS` `/Print`; линия реза —
-/// `CutContour` в слое `Cut` с оверпринтом, 100 %; метки — `All` формой, 4 постановки.
+/// Layers (A5) and a piece of A10 without text: print by `/AS` `/Print`; the cut line is
+/// `CutContour` in the layer `Cut` with overprint, 100 %; the marks are `All` by a form XObject, 4
+/// placements.
 fn layers(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>>) {
     let combos = [(true, true), (true, false), (false, true), (false, false)];
     let ids: Vec<LayerId> = combos
@@ -956,7 +955,7 @@ fn layers(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>>) 
         .ink(spot("CutContour", Alternate::Cmyk([0.0, 1.0, 0.0, 0.0])))
         .unwrap();
     let all = draw.ink(Ink::All).unwrap();
-    // Метка: `All` 100 %, одна форма.
+    // A mark: `All` 100 %, one form XObject.
     let mut canvas = draw.canvas();
     fill(&mut canvas, [0, 0, 6, 6], Paint::Ink(all, 1.0));
     let drawing = canvas.finish();
@@ -964,7 +963,7 @@ fn layers(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>>) 
         .form(doc, drawing, &FormSpec::new(Rect::new(0.0, 0.0, 6.0, 6.0)))
         .unwrap()
         .value;
-    // Форма в непечатаемом слое.
+    // A form XObject in a non-printing layer.
     let mut canvas = draw.canvas();
     fill(
         &mut canvas,
@@ -1062,7 +1061,7 @@ fn layers(draw: &mut Draw, doc: &mut Document, pages: &mut Vec<Option<Expect>>) 
     }
 }
 
-/// Шрифт фикстур `ifpdf-font` (OFL): `tests/fixtures/<name>` или Liberation 2.1.5.
+/// The `ifpdf-font` fixture font (OFL): `tests/fixtures/<name>` or Liberation 2.1.5.
 pub fn font_file(name: &str) -> Arc<[u8]> {
     let base = env!("CARGO_MANIFEST_DIR");
     let path = match name.strip_prefix("liberation/") {
@@ -1072,11 +1071,11 @@ pub fn font_file(name: &str) -> Arc<[u8]> {
     Arc::from(std::fs::read(path).unwrap())
 }
 
-/// Подпись сцены 3 (A10): Liberation Sans с кириллицей.
+/// The caption of scene 3 (A10): Liberation Sans with Cyrillic.
 pub const CAPTION: &str = "Лист печати и реза № 1";
 
-/// Страница A10: обрез A4 (595,276 × 841,89) со сдвигом 10, вылеты 3 мм (8,504),
-/// MediaBox целый — сетка пикселей при 72 dpi.
+/// The A10 page: a trim of A4 (595.276 × 841.89) with an offset of 10, 3 mm bleeds (8.504), the
+/// MediaBox whole — the pixel grid at 72 dpi.
 pub const SHEET: [u32; 2] = [615, 862];
 
 fn sheet() -> NewPage {
@@ -1100,16 +1099,17 @@ fn line_of(text: &str, font: FontId, size: f64, origin: (f64, f64), paint: Paint
     }
 }
 
-/// Сцена 3 (часть 3) — сценарий A10 без изображений: лист A4 с обрезом и вылетами,
-/// подпись Liberation Sans, приводные метки `All` формой × 4, линия реза `CutContour`
-/// в слое `Cut` с оверпринтом 100 %, печатное — в слое `Print`; тот же лист со слоем
-/// реза `print = false`; страница строк TrueType, CFF и кривых (только классы gs).
+/// Scene 3 (part 3) — the A10 scenario without images: an A4 sheet with trim and bleeds, a
+/// Liberation Sans caption, registration marks `All` by a form XObject × 4, a cut line `CutContour`
+/// in the layer `Cut` with overprint 100 %, the printing content in the layer `Print`; the same
+/// sheet with the cut layer `print = false`; a page of TrueType, CFF and curve strings (only the gs
+/// classes).
 pub fn part3() -> Scene {
     let mut doc = Document::new(V14, &Limits::default()).unwrap();
     let mut draw = Draw::new(DrawLimits::default());
     let mut pages = Vec::new();
     let liberation = sheets(&mut draw, &mut doc, &mut pages, None);
-    // Строки TrueType, CFF и кривыми — сверка с gs по классам текста (S1-18).
+    // TrueType, CFF and curve strings — compared with gs by text classes (S1-18).
     let sans = draw.font(font_file("pdfetest-sans.ttf"), 0).unwrap().id;
     let cff = draw.font(font_file("otf-cff.otf"), 0).unwrap().id;
     let black = || Paint::Cmyk([0.0, 0.0, 0.0, 1.0]);
@@ -1142,20 +1142,21 @@ pub fn part3() -> Scene {
     }
 }
 
-/// Изображения листа A10 (часть 4): JPEG CMYK и PNG с альфой в слое `Print`.
+/// The images of the A10 sheet (part 4): a CMYK JPEG and a PNG with alpha in the layer `Print`.
 pub struct SheetImages {
     pub jpeg: ifpdf_draw::ImageId,
     pub png: ifpdf_draw::ImageId,
 }
 
-/// Область JPEG CMYK листа A10 и задуманные уровни (до инверсии данных, Р13).
+/// The CMYK JPEG area of the A10 sheet and the intended levels (before the data inversion, R13).
 pub const SHEET_JPEG: Area = [100, 100, 200, 180];
 pub const SHEET_JPEG_LEVELS: [u8; 4] = [51, 153, 0, 26];
-/// Область PNG чёрного с альфой 128 листа A10.
+/// The black PNG area with alpha 128 of the A10 sheet.
 pub const SHEET_PNG: Area = [300, 100, 400, 180];
 
-/// Листы A10 (сцены 3 и 4): лист со слоем реза и тот же со слоем реза
-/// `print = false`; с `images` — JPEG и PNG в слое `Print`. Итог — шрифт подписи.
+/// The A10 sheets (scenes 3 and 4): a sheet with the cut layer and the same with the cut layer
+/// `print = false`; with `images` — JPEG and PNG in the layer `Print`. The result is the caption
+/// font.
 fn sheets(
     draw: &mut Draw,
     doc: &mut Document,
@@ -1277,8 +1278,8 @@ fn sheets(
     liberation
 }
 
-/// Сцена шрифта с запретом встраивания (`fsType` 0x0002 в копии `pdfetest-sans.ttf`):
-/// текст кривыми, шрифтов в файле нет (`pdffonts` пуст; A7).
+/// A scene of a font with an embedding ban (`fsType` 0x0002 in a copy of `pdfetest-sans.ttf`): text
+/// as curves, no fonts in the file (`pdffonts` is empty; A7).
 pub fn part3_restricted() -> Scene {
     let mut doc = Document::new(V14, &Limits::default()).unwrap();
     let mut draw = Draw::new(DrawLimits::default());
@@ -1304,8 +1305,8 @@ pub fn part3_restricted() -> Scene {
     }
 }
 
-/// JPEG CMYK «как Photoshop»: плоское поле 16 × 16, данные инвертированы (255 − уровень),
-/// маркер Adobe (`ifpdf_jpeg::encode` пишет его у CMYK); `Auto` даёт `/Decode [1 0 …]`.
+/// A CMYK JPEG 'as Photoshop': a flat 16 × 16 field, the data inverted (255 − level), the Adobe
+/// marker (`ifpdf_jpeg::encode` writes it for CMYK); `Auto` gives `/Decode [1 0 …]`.
 pub fn inverted_cmyk_jpeg(levels: [u8; 4]) -> Arc<[u8]> {
     let pixel = levels.map(|level| 255 - level);
     let data: Vec<u8> = (0..16 * 16).flat_map(|_| pixel).collect();
@@ -1327,7 +1328,7 @@ pub fn inverted_cmyk_jpeg(levels: [u8; 4]) -> Arc<[u8]> {
     Arc::from(bytes)
 }
 
-/// PNG серый с альфой 16 × 16: серый `gray`, альфа `alpha`.
+/// A grey PNG with alpha 16 × 16: grey `gray`, alpha `alpha`.
 pub fn gray_alpha_png(gray: u8, alpha: u8) -> Arc<[u8]> {
     let mut out = Vec::new();
     {
@@ -1342,12 +1343,12 @@ pub fn gray_alpha_png(gray: u8, alpha: u8) -> Arc<[u8]> {
     Arc::from(out)
 }
 
-/// Биты трафарета сцены 4 (8 × 1): закрашены ячейки 0, 2, 3, 6.
+/// The stencil mask bits of scene 4 (8 × 1): cells 0, 2, 3, 6 are painted.
 pub const STENCIL_BITS: u8 = 0b1011_0010;
 
-/// Сцена 4 (часть 4) — сценарий A10 целиком: листы сцены 3 с JPEG CMYK (данные
-/// инвертированы, маркер Adobe, `Auto`) и PNG с альфой в слое `Print`; страница
-/// трафарета плашкой и сырых выборок CMYK.
+/// Scene 4 (part 4) — the whole A10 scenario: the sheets of scene 3 with a CMYK JPEG (data
+/// inverted, Adobe marker, `Auto`) and a PNG with alpha in the layer `Print`; a page of a stencil
+/// mask by a spot colourant and of raw CMYK samples.
 pub fn part4() -> Scene {
     let mut doc = Document::new(V14, &Limits::default()).unwrap();
     let mut draw = Draw::new(DrawLimits::default());
@@ -1373,7 +1374,7 @@ pub fn part4() -> Scene {
         &mut pages,
         Some(&SheetImages { jpeg, png }),
     );
-    // Трафарет плашкой: бит 1 — закрашен, краска только на своей пластине.
+    // A stencil mask by a spot colourant: bit 1 is painted, the colourant only on its own plate.
     let lak = draw
         .ink(spot("Лак", Alternate::Cmyk([0.0, 0.0, 0.2, 0.0])))
         .unwrap();
@@ -1423,9 +1424,9 @@ pub fn part4() -> Scene {
         all: false,
         ops,
     }));
-    // Плашка с альтернативой ICC CMYK и изолированная группа с `/CS` ICC (ревью диффа
-    // посадки 2, п. 3; Р8, Р10, A4): на `tiffsep` плашка — своя пластина, группа в
-    // пространстве профиля вывода — те же уровни CMYK.
+    // A spot colourant with an ICC CMYK alternate colour space and an isolated group with an ICC
+    // `/CS` (diff review of part 2, item 3; R8, R10, A4): on `tiffsep` the spot colourant is its
+    // own plate, the group in the output profile space — the same CMYK levels.
     let cmyk = draw
         .icc(Arc::from(
             std::fs::read(concat!(

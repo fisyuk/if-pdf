@@ -1,5 +1,5 @@
-//! Модульные тесты `ifpdf-icc` (бриф S1-23, A3–A8). Входы строит тест;
-//! профили — `tests/fixtures/icc` (бриф, п. 13).
+//! Unit tests of `ifpdf-icc` (brief S1-23, A3–A8). The inputs are built by the test; the profiles —
+//! `tests/fixtures/icc` (brief, item 13).
 
 mod bpc;
 mod golden;
@@ -12,7 +12,7 @@ use std::path::Path;
 
 use crate::{Intent, Limits, Model, Options, Precalc, Profile, Transform, ffi};
 
-/// Профиль из фикстур или встроенный.
+/// A profile from the fixtures or the built-in one.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Prof {
     File(&'static str),
@@ -38,7 +38,7 @@ pub(crate) fn profile(prof: Prof) -> Profile {
     }
 }
 
-/// Пара A4: имя, источник и приёмник с моделями.
+/// An A4 pair: name, source and destination with models.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Pair {
     pub name: &'static str,
@@ -58,8 +58,8 @@ const fn pair(name: &'static str, src: Prof, sm: Model, dst: Prof, dm: Model) ->
     }
 }
 
-/// Пары A4: sRGB.icc↔FOGRA39, FOGRA39→FOGRA39, PSO_Uncoated↔FOGRA39,
-/// Lab D50↔FOGRA39, sGrey-v4→FOGRA39, sRGB.icc→Lab D50.
+/// The A4 pairs: sRGB.icc↔FOGRA39, FOGRA39→FOGRA39, PSO_Uncoated↔FOGRA39, Lab D50↔FOGRA39,
+/// sGrey-v4→FOGRA39, sRGB.icc→Lab D50.
 pub(crate) const PAIRS: [Pair; 9] = [
     pair("srgb-fogra39", SRGB, Model::Rgb, FOGRA39, Model::Cmyk),
     pair("fogra39-srgb", FOGRA39, Model::Cmyk, SRGB, Model::Rgb),
@@ -85,7 +85,7 @@ pub(crate) const INTENTS: [Intent; 4] = [
     Intent::AbsoluteColorimetric,
 ];
 
-/// Наборы флагов A4: `Default`, `Default`+BPC, `High`, `High`+BPC.
+/// The A4 flag sets: `Default`, `Default`+BPC, `High`, `High`+BPC.
 pub(crate) const FLAG_SETS: [(Precalc, bool); 4] = [
     (Precalc::Default, false),
     (Precalc::Default, true),
@@ -101,7 +101,7 @@ pub(crate) fn options(intent: Intent, (precalc, bpc): (Precalc, bool)) -> Option
     }
 }
 
-/// Генератор xorshift64 с зерном в тесте.
+/// An xorshift64 generator with the seed in the test.
 pub(crate) struct XorShift(pub u64);
 
 impl XorShift {
@@ -115,7 +115,7 @@ impl XorShift {
     }
 }
 
-/// Все сочетания `steps` уровней на канал в 16-битной шкале.
+/// All combinations of `steps` levels per channel on the 16-bit scale.
 fn grid(channels: usize, steps: u32) -> Vec<u16> {
     let level = |i: u32| u16::try_from((i * 65535 + (steps - 1) / 2) / (steps - 1)).unwrap();
     let total = (steps as usize).pow(u32::try_from(channels).unwrap());
@@ -132,8 +132,8 @@ fn grid(channels: usize, steps: u32) -> Vec<u16> {
     out
 }
 
-/// Вход A4: сетка (CMYK — 18 значений на канал, RGB и Lab — 52, серый — все
-/// 256) и 20 000 случайных пикселей xorshift.
+/// The A4 input: a grid (CMYK — 18 values per channel, RGB and Lab — 52, gray — all 256) and 20,000
+/// random xorshift pixels.
 pub(crate) fn input(model: Model) -> Vec<u16> {
     let mut out = match model {
         Model::Gray => (0u16..=255).map(|v| v * 257).collect(),
@@ -147,7 +147,7 @@ pub(crate) fn input(model: Model) -> Vec<u16> {
     out
 }
 
-/// Выход фасада.
+/// The facade output.
 pub(crate) fn run(pair: &Pair, options: &Options, limits: &Limits, input: &[u16]) -> Vec<u16> {
     let t = Transform::new(
         &profile(pair.src),
@@ -172,8 +172,8 @@ fn library_reports_upstream() {
     assert_eq!((lib.name, lib.version), ("little-cms2", "2.19.1"));
 }
 
-/// `LCMS_VERSION` вложенного `lcms2.h` равен версии `UPSTREAM` без номера
-/// исправления: 2.19.1 → 2190.
+/// `LCMS_VERSION` of the bundled `lcms2.h` equals the `UPSTREAM` version without the fix number:
+/// 2.19.1 → 2190.
 #[test]
 fn lcms_version_matches_upstream() {
     let upstream = crate::vendor_check::read_upstream(&crate::vendor_check::vendor_dir()).unwrap();
@@ -186,12 +186,12 @@ fn lcms_version_matches_upstream() {
     assert_eq!(
         ffi::lcms_version(),
         major * 1000 + minor * 10,
-        "версия {}",
+        "version {}",
         upstream.version
     );
 }
 
-/// Заголовок встроенного Lab D50 в фасаде равен тому, что читает lcms2.
+/// The header of the built-in Lab D50 in the facade equals what lcms2 reads.
 #[test]
 fn lab_d50_header_matches_lcms2() {
     let info = ffi::profile_info(ffi::Source::LabD50, 1 << 20).unwrap();
@@ -213,7 +213,7 @@ fn profile_header_fields() {
     assert_eq!(srgb.class(), crate::Class::Display);
 }
 
-/// A7: `Profile::memory()` — байты плюс заголовок; у встроенного — заголовок.
+/// A7: `Profile::memory()` — the bytes plus the header; for a built-in one — the header.
 #[test]
 fn profile_memory() {
     let header = std::mem::size_of::<crate::Header>();

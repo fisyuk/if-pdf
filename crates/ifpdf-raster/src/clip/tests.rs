@@ -1,13 +1,13 @@
-//! Обтравка по `research/21` §5. Случаи с номерами — строки таблицы §9.3 (замеры gs
-//! 10.08.0): обтравка ставится путём до `W n`, затем `0 0 100 100 re f` внутри неё.
-//! Остальное — отношения.
+//! Clip by `research/21` §5. Numbered cases are rows of the §9.3 table (gs 10.08.0 measurements):
+//! the clip is set by a path before `W n`, then `0 0 100 100 re f` inside it.
+//! The rest are relations.
 
 use super::*;
 use crate::fill::fill;
 use crate::outline::outline;
 use crate::testing::{CIRCLE, Page, Summary, count_and_box, page, parse, rows};
 
-/// Обтравка цепочкой путей, затем заливка всей страницы.
+/// Clip by a chain of paths, then a fill of the whole page.
 fn clipped(p: &Page, clips: &[&str]) -> Runs {
     let frame = p.frame();
     let limits = Limits::default();
@@ -31,7 +31,7 @@ fn clipped(p: &Page, clips: &[&str]) -> Runs {
     fill(&path, &f).unwrap().0
 }
 
-/// §9.3 G: обтравки с точным итогом.
+/// §9.3 G: clips with an exact result.
 #[test]
 fn exact_cases() {
     let p = page(72, 100.0);
@@ -94,7 +94,7 @@ fn exact_cases() {
     }
 }
 
-/// §9.3 G: число пикселей и рамка.
+/// §9.3 G: pixel count and bounding box.
 #[test]
 fn counted_cases() {
     let p = page(72, 100.0);
@@ -120,8 +120,8 @@ fn counted_cases() {
     }
 }
 
-/// Отношение: прямоугольник по §5.2 и по §5.3 — одно множество (§5.3, последняя
-/// строка), кроме вырожденных; обтравка-прямоугольник хранится прямоугольником.
+/// Relation: a rectangle by §5.2 and by §5.3 is one set (§5.3, last row), except degenerate ones; a
+/// rectangle clip is stored as a rectangle.
 #[test]
 fn rect_rule_equals_general() {
     let p = page(72, 100.0);
@@ -154,16 +154,16 @@ fn rect_rule_equals_general() {
         )
         .unwrap();
         let Area::Rect(rect) = by_rect else {
-            panic!("прямоугольник по §5.2");
+            panic!("rectangle by §5.2");
         };
         assert_eq!(Runs::from_rect(&rect), runs);
         assert_eq!(normalize(runs), Area::Rect(rect));
     }
 }
 
-/// Отношение (бриф S1-18, Р9): обтравка с покрытием «центр» — множество заливки того
-/// же пути с покрытием «центр» внутри старой обтравки; прямоугольник §5.2 её не
-/// касается — у прямоугольника с дробными краями «центр» уже «любой части».
+/// Relation (brief S1-18, R9): a clip with 'centre' coverage is the fill set of the same path with
+/// 'centre' coverage inside the old clip; the §5.2 rectangle does not touch it — for a rectangle
+/// with fractional edges 'centre' is already 'any part'.
 #[test]
 fn center_clip_is_center_fill() {
     let p = page(72, 100.0);
@@ -206,8 +206,8 @@ fn center_clip_is_center_fill() {
     }
 }
 
-/// §4.2 п. 2 до спрямления: обтравка кривой ниже страницы — пустое множество без
-/// записи точек и без работы; та же кривая на странице спрямляется.
+/// §4.2 item 2 before flattening: a clip of a curve below the page is an empty set with no point
+/// recording and no work; the same curve on the page is flattened.
 #[test]
 fn invisible_clip_is_not_flattened() {
     let p = page(72, 100.0);
@@ -228,15 +228,15 @@ fn invisible_clip_is_not_flattened() {
     assert!(!area.is_empty() && work.edges > 200);
 }
 
-/// Отношение: `W n` прямоугольником больше страницы — то же, что без обтравки (A2).
+/// Relation: `W n` with a rectangle larger than the page is the same as no clip (A2).
 #[test]
 fn page_sized_clip_changes_nothing() {
     let p = page(72, 100.0);
     assert_eq!(clipped(&p, &["-10 -10 300 300 re W n"]), clipped(&p, &[]));
 }
 
-/// Кеш: запись живёт, пока узел держит кто-то кроме кеша; сверх ёмкости вытесняется
-/// давно не нужная.
+/// Cache: an entry lives while someone besides the cache holds the node; over capacity the
+/// long-unused one is evicted.
 #[test]
 fn cache_drops_unowned_and_old() {
     let area = |w: i32| {
@@ -252,17 +252,17 @@ fn cache_drops_unowned_and_old() {
     cache.insert(Arc::clone(&a), area(1));
     cache.insert(Arc::clone(&b), area(2));
     assert_eq!(cache.get(&a).as_deref(), Some(&*area(1)));
-    // b — давно не нужная: уходит при вставке третьей.
+    // b is long unused: it goes out when the third is inserted.
     cache.insert(Arc::clone(&c), area(3));
     assert_eq!(cache.len(), 2);
     assert!(cache.get(&b).is_none());
     assert!(cache.get(&a).is_some() && cache.get(&c).is_some());
-    // Узел a больше никто не держит — запись снимается.
+    // Nobody holds node a any more — the entry is removed.
     drop(a);
     cache.sweep();
     assert_eq!(cache.len(), 1);
     assert!(cache.get(&c).is_some());
-    // Предел байтов: остаётся одна последняя запись.
+    // Byte limit: one last entry remains.
     let mut small: ClipCache<u32> = ClipCache::new(8, 1);
     small.insert(Arc::clone(&b), area(1));
     small.insert(Arc::clone(&c), area(2));

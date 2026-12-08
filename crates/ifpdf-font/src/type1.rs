@@ -1,24 +1,24 @@
-//! Type 1 (PFB, PFA, поток `FontFile`): границы до FreeType и единичная
-//! FontMatrix в открытой части (бриф S1-18, Р5; research/25 §4.4).
+//! Type 1 (PFB, PFA, a `FontFile` stream): bounds before FreeType and an identity FontMatrix in the
+//! clear-text part (brief S1-18, R5; research/25 §4.4).
 //!
-//! `/FontMatrix` открытой части (массив или процедура) заменяется на
-//! `[1 0 0 1 0 0]`; нет ключа — строка `/FontMatrix [1 0 0 1 0 0] readonly def`
-//! вставляется в начало строки с `eexec`. У PFB длина первого сегмента
-//! правится. `/FontMatrix` в зашифрованной части — `Later`. Битая: нет
-//! `eexec`, сегмент PFB за концом, зашифрованная часть короче 4 байт.
+//! The `/FontMatrix` of the clear-text part (an array or a procedure) is replaced by `[1 0 0 1 0
+//! 0]`; with no key, the line `/FontMatrix [1 0 0 1 0 0] readonly def` is inserted at the start of
+//! the line with `eexec`. For PFB the first segment's length is adjusted. A `/FontMatrix` in the
+//! encrypted part — `Later`. Broken: no `eexec`, a PFB segment past the end, an encrypted part
+//! shorter than 4 bytes.
 
 use crate::bytes::{byte, find, le32, rfind, slice};
 use crate::program::{DEFAULT_MATRIX, Fault};
 
 const IDENTITY: &[u8] = b"[1 0 0 1 0 0]";
 
-/// Итог подготовки Type 1.
+/// The result of preparing a Type 1.
 pub(crate) struct Normalized {
     pub bytes: Vec<u8>,
     pub matrix: [f64; 6],
 }
 
-/// Сегменты PFB: (тип, данные). Тип 3 — конец.
+/// PFB segments: (type, data). Type 3 is the end.
 fn pfb_segments(data: &[u8]) -> Result<Vec<(u8, &[u8])>, Fault> {
     let bad = Fault::Broken("Type 1: PFB segment past the end of the program");
     let mut out = Vec::new();
@@ -47,7 +47,7 @@ fn is_space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | 0)
 }
 
-/// Открытая часть и зашифрованная (после `eexec` и пробелов).
+/// The clear-text part and the encrypted one (after `eexec` and the white space).
 pub(crate) fn split(data: &[u8]) -> Result<(usize, usize), Fault> {
     let eexec = find(data, b"eexec", 0).ok_or(Fault::Broken("Type 1: no eexec"))?;
     let mut start = eexec + 5;
@@ -57,8 +57,8 @@ pub(crate) fn split(data: &[u8]) -> Result<(usize, usize), Fault> {
     Ok((eexec, start))
 }
 
-/// Расшифровка eexec (r = 55665); шестнадцатеричная запись — по первым 4 байтам,
-/// как `src/type1/t1parse.c` FreeType.
+/// eexec decryption (r = 55665); the hexadecimal form is detected by the first 4 bytes, as in
+/// FreeType's `src/type1/t1parse.c`.
 fn decrypt(cipher: &[u8]) -> Vec<u8> {
     let hex = cipher.len() >= 4 && cipher.iter().take(4).all(u8::is_ascii_hexdigit);
     let bytes: Vec<u8> = if hex {
@@ -85,7 +85,7 @@ fn decrypt(cipher: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-/// Ключ `/name` как отдельное имя (за ним не буква имени).
+/// The key `/name` as a separate name (not followed by a name letter).
 pub(crate) fn find_key(data: &[u8], key: &[u8], from: usize) -> Option<usize> {
     let mut at = from;
     loop {
@@ -98,7 +98,7 @@ pub(crate) fn find_key(data: &[u8], key: &[u8], from: usize) -> Option<usize> {
     }
 }
 
-/// Значение FontMatrix после ключа: диапазон `[...]`/`{...}` и числа.
+/// The FontMatrix value after the key: the `[...]`/`{...}` range and the numbers.
 fn matrix_value(data: &[u8], key_end: usize) -> Result<((usize, usize), [f64; 6]), Fault> {
     let bad = Fault::Broken("Type 1: broken FontMatrix");
     let mut start = key_end;
@@ -122,7 +122,7 @@ fn matrix_value(data: &[u8], key_end: usize) -> Result<((usize, usize), [f64; 6]
     Ok(((start, end), matrix))
 }
 
-/// Открытая часть с единичной FontMatrix и исходная матрица.
+/// The clear-text part with an identity FontMatrix and the source matrix.
 fn fix_clear(clear: &[u8], eexec: usize) -> Result<(Vec<u8>, [f64; 6]), Fault> {
     if let Some(at) = find_key(clear, b"/PaintType", 0) {
         let rest = slice(clear, at + 10, (at + 24).min(clear.len())).unwrap_or_default();
@@ -156,7 +156,7 @@ fn fix_clear(clear: &[u8], eexec: usize) -> Result<(Vec<u8>, [f64; 6]), Fault> {
     }
 }
 
-/// `/FontMatrix` в зашифрованной части — `Later`.
+/// A `/FontMatrix` in the encrypted part — `Later`.
 fn check_private(cipher: &[u8]) -> Result<(), Fault> {
     if cipher.len() < 4 {
         return Err(Fault::Broken(
@@ -169,7 +169,7 @@ fn check_private(cipher: &[u8]) -> Result<(), Fault> {
     Ok(())
 }
 
-/// Type 1 с единичной FontMatrix; границы проверены.
+/// A Type 1 with an identity FontMatrix; bounds checked.
 pub(crate) fn normalize(data: &[u8]) -> Result<Normalized, Fault> {
     if data.is_empty() {
         return Err(Fault::Broken("empty font program"));
@@ -205,7 +205,7 @@ pub(crate) fn normalize(data: &[u8]) -> Result<Normalized, Fault> {
     Ok(Normalized { bytes: out, matrix })
 }
 
-/// `/FontName` и `/FamilyName` открытой части — для теста Reserved Font Name.
+/// The `/FontName` and `/FamilyName` of the clear-text part — for the Reserved Font Name test.
 #[cfg(test)]
 pub(crate) fn names(data: &[u8]) -> Vec<Vec<u8>> {
     let clear = if slice(data, 0, 2) == Some(&[0x80, 0x01]) {

@@ -1,10 +1,10 @@
-//! `hayro-jpeg2000` 0.5.0 против OpenJPEG 2.5.4 (`ifpdf-jpx`): бриф S1-17, шаг 1 (З2) —
-//! числа в `result.md`, без замены. Входы — фикстуры `tests/fixtures/*.jp2` и `*.j2k` и
-//! потоки корпуса `corpus-private/s117/jpx/*.jpx` основной копии, если они есть (32 разных
-//! потока, вне git). Сравниваются отсчёты компонент до палитры (`raw_palette`,
-//! `resolve_palette_indices: false`): у `hayro-jpeg2000` — `f32`, округлённый до целого.
-//! Перевод цвета `hayro-jpeg2000` (`colr` 13 YCCK, 14 CIELab, 18 sYCC) не сравнивается —
-//! такие входы пропускаются счётом. Вывод — только счёт.
+//! `hayro-jpeg2000` 0.5.0 against OpenJPEG 2.5.4 (`ifpdf-jpx`): brief S1-17, step 1 (Z2): the
+//! numbers go to `result.md`, no replacement. The inputs are the fixtures `tests/fixtures/*.jp2`
+//! and `*.j2k` and the corpus streams `corpus-private/s117/jpx/*.jpx` of the main checkout, if they
+//! exist (32 distinct streams, outside git). The component samples before the palette are compared
+//! (`raw_palette`, `resolve_palette_indices: false`): for `hayro-jpeg2000` it is `f32` rounded to
+//! an integer. The colour conversion of `hayro-jpeg2000` (`colr` 13 YCCK, 14 CIELab, 18 sYCC) is
+//! not compared: such inputs are skipped with a count. The output is a count only.
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-jpx --test hayro -- --ignored --nocapture
@@ -32,14 +32,14 @@ fn main_checkout() -> PathBuf {
         .to_path_buf()
 }
 
-/// Преобразование кодового потока по первому COD: 9/7 или 5/3; `None` — COD не найден.
+/// The codestream transform by the first COD: 9/7 or 5/3; `None` means COD was not found.
 fn wavelet(data: &[u8]) -> Option<&'static str> {
     let soc = data
         .windows(4)
         .position(|w| w == [0xFF, 0x4F, 0xFF, 0x51])?;
     let cod = soc + data[soc..].windows(2).position(|w| w == [0xFF, 0x52])?;
-    // COD: маркер (2), длина (2), Scod (1), SGcod (4), SPcod: уровни, ширина и высота
-    // блока, стиль, преобразование (ITU-T T.800, табл. A.12, A.15).
+    // COD: marker (2), length (2), Scod (1), SGcod (4), SPcod: levels, block width and height,
+    // style, transform (ITU-T T.800, Tables A.12, A.15).
     match data.get(cod + 2 + 2 + 1 + 4 + 4)? {
         0 => Some("9/7"),
         1 => Some("5/3"),
@@ -47,7 +47,7 @@ fn wavelet(data: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Перечислимое пространство первой коробки `colr` с METH 1 (T.800, I.5.3.3).
+/// The enumerated space of the first `colr` box with METH 1 (T.800, I.5.3.3).
 fn enumerated(data: &[u8]) -> Option<u32> {
     let at = data.windows(4).position(|w| w == b"colr")? + 4;
     if *data.get(at)? != 1 {
@@ -170,7 +170,7 @@ fn hayro_against_openjpeg() {
         if file.more > 0 {
             let name = path.file_name().unwrap().to_string_lossy();
             eprintln!(
-                "{source} {kind} {name}: |Δ| > 1 у {} из {}, наибольшая {}; компонент {}, точность {:?}",
+                "{source} {kind} {name}: |Δ| > 1 for {} of {}, largest {}; component {}, precision {:?}",
                 file.more,
                 file.samples,
                 file.max,
@@ -192,7 +192,7 @@ fn hayro_against_openjpeg() {
     }
     for ((source, kind), t) in &by {
         eprintln!(
-            "{source}\t{kind}\tфайлов {}\tотсчётов {}\tравны {}\t|Δ| = 1: {} ({:.3} %)\t|Δ| > 1: {}\tнаибольшая {}",
+            "{source}\t{kind}\tfiles {}\tsamples {}\tequal {}\t|Δ| = 1: {} ({:.3} %)\t|Δ| > 1: {}\tlargest {}",
             t.files,
             t.samples,
             t.equal,
@@ -203,7 +203,7 @@ fn hayro_against_openjpeg() {
         );
     }
     for (why, n) in &skipped {
-        eprintln!("пропущено: {why} — {n}");
+        eprintln!("skipped: {why} — {n}");
     }
-    assert!(!by.is_empty(), "нет входов");
+    assert!(!by.is_empty(), "no inputs");
 }

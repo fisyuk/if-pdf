@@ -1,6 +1,6 @@
-//! Состояние графики ExtGState (бриф S1-27, Р10): оверпринт, режим оверпринта,
-//! прозрачность и режим наложения, мягкая маска. Оверпринт — свойство отрисовки, а не
-//! краски: умолчания технических красок задаёт тикет операции.
+//! The ExtGState graphics state (brief S1-27, R10): overprint, overprint mode, transparency and
+//! blend mode, soft mask. Overprint is a property of painting, not of a colourant: the defaults of
+//! technical colourants are set by the operation ticket.
 use ifpdf_cos::{Dict, Object};
 
 use crate::canvas::GroupSpace;
@@ -70,7 +70,8 @@ pub struct GState {
 }
 
 impl GState {
-    /// Словарь ExtGState: заданные ключи в порядке табл. 58 и средства для версии.
+    /// An ExtGState dictionary: the given keys in the order of Table 58 and the features for the
+    /// version.
     pub(crate) fn dict(&self) -> Result<(Dict, Vec<Feature>), Error> {
         let mut pairs = vec![("Type", name("ExtGState"))];
         let mut features = Vec::new();
@@ -124,8 +125,8 @@ pub struct Mask {
     pub backdrop: Option<Vec<f64>>,
 }
 
-/// ExtGState с `/SMask << /Type /Mask /S … /G … /BC … >>`; `group` — объект формы и её
-/// группа (`None` — формы без группы).
+/// An ExtGState with `/SMask << /Type /Mask /S … /G … /BC … >>`; `group` is the form XObject and
+/// its group (`None` — form XObjects without a group).
 pub(crate) fn mask_dict(
     mask: &Mask,
     form: Object,

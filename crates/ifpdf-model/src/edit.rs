@@ -1,8 +1,8 @@
-//! Правка документа (бриф S1-25, Р2, Р3, Р11, Р12): правки идут в слой изменений
-//! [`Store`] и видны ленивым чтениям сразу. Вид открытия (каталог, версия, `/Info`, тип
-//! `/OutputIntents`, дерево страниц) строится заново теми же функциями, что при
-//! `open`, только если правка задевает прочитанное при открытии. Правка — всё или
-//! ничего: ошибка правки или пересборки откатывает её журналом `Store`.
+//! Document editing (brief S1-25, R2, R3, R11, R12): edits go into the change layer [`Store`] and
+//! are visible to lazy reads at once. The open view (catalog, version, `/Info`, the type of
+//! `/OutputIntents`, the page tree) is rebuilt by the same functions as at `open`, only if the edit
+//! touches something read at open. An edit is all or nothing: an error of the edit or of the
+//! rebuild rolls it back by the `Store` journal.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -26,8 +26,8 @@ pub(crate) use pages::{
     InsertPlan, number_object, plan_insert, record_value, rect_object, write_nodes,
 };
 
-/// Ключи словаря узла или страницы, которые читает дерево (`tree.rs`): `/Type`, `/Kids`,
-/// `/Count`, `/Parent`, наследуемые атрибуты (табл. 30) и `/UserUnit`.
+/// The keys of a node or page dictionary that the tree reads (`tree.rs`): `/Type`, `/Kids`,
+/// `/Count`, `/Parent`, the inheritable attributes (Table 30) and `/UserUnit`.
 pub(crate) const TREE_KEYS: [&[u8]; 9] = [
     b"Type",
     b"Kids",
@@ -40,17 +40,18 @@ pub(crate) const TREE_KEYS: [&[u8]; 9] = [
     b"UserUnit",
 ];
 
-/// Номера, правка которых задевает вид открытия сверх общего правила «любая правка
-/// объекта, прочитанного открытием» (`opened`): каталог, объекты `/OutputIntents`,
-/// `/Kids` по ссылке и держатели записей дерева, лежащих внутри другого объекта, —
-/// в `opened`, и их любая правка пересобирает вид.
+/// The numbers whose edit touches the open view beyond the general rule 'any edit of an object read
+/// at open' (`opened`): the catalog, the `/OutputIntents` objects, `/Kids` by reference and the
+/// holders of tree entries lying inside another object — are in `opened`, and any edit of them
+/// rebuilds the view.
 #[derive(Debug, Default)]
 pub(crate) struct Watch {
-    /// Трейлерный `/Info` и номера по ссылкам из боксов, `/Rotate`, `/UserUnit`
-    /// (`derefs` дерева): любая правка, `free` и новый объект под этим номером — даже
-    /// если номер — запись дерева или ссылка вела на отсутствующий объект (§7.3.10).
+    /// The trailer `/Info` and the numbers by references from the boxes, `/Rotate`, `/UserUnit`
+    /// (the tree's `derefs`): any edit, `free` and a new object under this number — even if the
+    /// number is a tree entry or the reference led to a missing object (§7.3.10).
     always: BTreeSet<u32>,
-    /// Узлы и страницы, чей словарь — сам объект: правка ключей [`TREE_KEYS`] или `free`.
+    /// Nodes and pages whose dictionary is the object itself: an edit of the [`TREE_KEYS`] keys or
+    /// `free`.
     records: BTreeMap<u32, ObjId>,
 }
 
@@ -259,16 +260,16 @@ impl Batch<'_> {
     }
 }
 
-/// Открытая транзакция [`Document::batch`]. Не завершённая [`Open::finish`] — ошибка
-/// правки или пересборки, паника в замыкании — откатывается в `Drop` журналом `Store`:
-/// документ остаётся прежним, журнал закрыт.
+/// An open [`Document::batch`] transaction. One not finished by [`Open::finish`] — an error of the
+/// edit or the rebuild, a panic in the closure — is rolled back in `Drop` by the `Store` journal:
+/// the document stays as before, the journal is closed.
 struct Open<'a> {
     doc: &'a mut Document,
     txn: Option<Txn>,
 }
 
 impl Open<'_> {
-    /// Пересобрать вид открытия, если правки его задели, и закрыть транзакцию.
+    /// Rebuild the open view if the edits touched it, and close the transaction.
     fn finish(mut self) -> Result<(), Error> {
         let view = match &self.txn {
             Some(txn) if self.doc.affected(txn) => {
@@ -294,8 +295,8 @@ impl Drop for Open<'_> {
     }
 }
 
-/// Узел или страница до и после правки одинаковы для дерева: тот же вид тела и те же
-/// значения [`TREE_KEYS`]. Ошибка чтения — «не одинаковы»: пересборка решит сама.
+/// A node or page before and after the edit is the same for the tree: the same body kind and the
+/// same [`TREE_KEYS`] values. A read error — 'not the same': the rebuild decides itself.
 fn same_for_tree(
     before: Result<Option<Arc<Parsed>>, Error>,
     after: Result<Option<Arc<Parsed>>, Error>,
@@ -312,7 +313,7 @@ fn same_for_tree(
     }
 }
 
-/// Вид тела и словарь: словарь, иное значение, поток.
+/// The body kind and the dictionary: a dictionary, another value, a stream.
 fn part(parsed: &Parsed) -> (u8, Option<&Dict>) {
     match &parsed.body {
         Body::Object(Object::Dict(dict)) => (0, Some(dict)),

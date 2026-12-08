@@ -1,14 +1,14 @@
-"""Наборы знаков для урезания Noto Sans CJK (бриф S1-41, раздел «Размер поставки»).
+"""Character sets for subsetting Noto Sans CJK (brief S1-41, section 'Delivery size').
 
-Пишет файлы кодовых точек Unicode (по одной в строке, `U+XXXX`) в папку OUT:
-  jis0208.txt  — JIS X 0208 (все двухбайтовые коды EUC-JP без префикса 0x8F)
-  jis0201.txt  — JIS X 0201: ASCII 0x20–0x7E и полуширинная катакана (EUC-JP 0x8E xx)
-  gb2312.txt   — GB 2312 (все двухбайтовые коды EUC-CN)
-  ksx1001.txt  — KS X 1001 (все двухбайтовые коды EUC-KR)
-  big5.txt     — Big5 целиком (кодек `big5` Python)
-  big5l1.txt   — Big5, уровень 1 ханьцзы (0xA440–0xC67E) и знаки 0xA140–0xA3BF
-Источник таблиц — кодеки стандартной библиотеки Python (лицензия PSF), только как
-средство подготовки. Запуск: python3 -I charsets.py OUT
+Writes files of Unicode code points (one per line, `U+XXXX`) into the folder OUT:
+  jis0208.txt  — JIS X 0208 (all two-byte EUC-JP codes without the 0x8F prefix)
+  jis0201.txt  — JIS X 0201: ASCII 0x20–0x7E and half-width katakana (EUC-JP 0x8E xx)
+  gb2312.txt   — GB 2312 (all two-byte EUC-CN codes)
+  ksx1001.txt  — KS X 1001 (all two-byte EUC-KR codes)
+  big5.txt     — the whole of Big5 (the Python `big5` codec)
+  big5l1.txt   — Big5, hanzi level 1 (0xA440–0xC67E) and symbols 0xA140–0xA3BF
+Source of the tables — the codecs of the Python standard library (PSF licence), only as
+a preparation tool. Run: python3 -I charsets.py OUT
 """
 import pathlib
 import sys

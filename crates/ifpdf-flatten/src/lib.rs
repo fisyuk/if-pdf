@@ -3,7 +3,7 @@
 //! from it (decisions 2026-11-29, 2026-12-03 'the standard outranks gs').
 //!
 //! Part P1a: detection by Annex Q of ISO 32000-2 ([`detect`]; T1, T10, T15) and
-//! neutralisation of the residual transparency keys of ISO 15930-4 §6.16 on unflattenable pages and
+//! neutralization of the residual transparency keys of ISO 15930-4 §6.16 on unflattenable pages and
 //! on kept annotations (T2). Part P1b: a flattenable page (transparent by Q or
 //! named in [`Flatten::force`]) is replaced by a raster of the whole page in the page space
 //! (T3): a DeviceCMYK or DeviceN image with spot colourants (T5), the samples are the renderer
@@ -95,7 +95,7 @@ pub struct Limits {
     /// Dictionary elements per document (pairs of resource dictionaries and `/AP` states, elements
     /// when searching for places of direct dictionaries). There are three counts, each against its
     /// own `walk` limit: the judgement
-    /// 'by presence' of the appearance streams (all together), the neutralisation walk, the search
+    /// 'by presence' of the appearance streams (all together), the neutralization walk, the search
     /// for places of direct
     /// dictionaries. Bound: the work of the walks per document is at most 3 × `walk` elements
     /// (deviation 4 of P1a). In [`Limits::for_dpi`] it is 2²⁴.
@@ -169,11 +169,11 @@ pub struct PageReport {
 pub struct Report {
     /// Flattened pages in order.
     pub pages: Vec<PageReport>,
-    /// Neutralised keys: object and key. A direct dictionary is listed under the number of its
+    /// Neutralized keys: object and key. A direct dictionary is listed under the number of its
     /// holder
     /// (the page dictionary, the `/Annots` array, the form stream).
     pub neutralized: Vec<(ObjId, Name)>,
-    /// Annotations removed from `/Annots` by the P1a neutralisation (T10); those removed at
+    /// Annotations removed from `/Annots` by the P1a neutralization (T10); those removed at
     /// `Render` are in
     /// [`PageReport`].
     pub dropped_annotations: Vec<AnnotRef>,
@@ -229,7 +229,7 @@ pub fn prepare(doc: &Document, flatten: &Flatten, limits: &Limits) -> Result<Pre
     Ok(Prepared { plan })
 }
 
-/// Flattens document transparency (P1a: without flattenable pages, neutralisation only):
+/// Flattens document transparency (P1a: without flattenable pages, neutralization only):
 /// [`prepare`], then one transaction: `/LastModified` of the flattenable pages with `/PieceInfo`
 /// (ISO 32000-2 §7.7.3.3, Table 31) and [`Prepared::commit`]. Nothing to write: the document is
 /// not touched.
@@ -238,7 +238,7 @@ pub fn flatten(doc: &mut Document, flatten: &Flatten, limits: &Limits) -> Result
     if prepared.is_empty() {
         return Ok(prepared.into_report());
     }
-    // Номера `edit_pages` — с 1.
+    // Numbers of `edit_pages` — from 1.
     let pages: Vec<usize> = prepared.pages().iter().map(|page| page + 1).collect();
     Ok(doc.edit_pages(|edit| {
         edit.touch_contents(&pages, &[], &EditOptions::default())?;
@@ -246,7 +246,7 @@ pub fn flatten(doc: &mut Document, flatten: &Flatten, limits: &Limits) -> Result
     })?)
 }
 
-/// Проверка вызова до обнаружения.
+/// Check of the call before detection.
 fn check(doc: &Document, flatten: &Flatten) -> Result<(), Error> {
     if !(4..=32).contains(&flatten.max_channels) {
         return Err(Error::new(
@@ -271,15 +271,15 @@ fn check(doc: &Document, flatten: &Flatten) -> Result<(), Error> {
     if flatten.dpi == 0 {
         return Err(Error::new(error::DPI, "dpi 0 (T3)"));
     }
-    // Заголовок ICC (ICC.1 §7.2.6): пространство данных — байты 16…20.
+    // ICC header (ICC.1 §7.2.6): the data space — bytes 16…20.
     if flatten.color.output.get(16..20) != Some(&b"CMYK"[..]) {
         return Err(Error::new(
             error::TARGET,
             "output P is not a CMYK profile (T4)",
         ));
     }
-    // П2, Р5: процессные пластины у цели CMYK есть всегда; `All` и `None` — не краски
-    // (ISO 32000-2 §8.6.6.4).
+    // P2, R5: the process plates of a CMYK target are always there; `All` and `None` are not
+    // colourants (ISO 32000-2 §8.6.6.4).
     if let Some(name) = flatten.unavailable.iter().find(|name| {
         matches!(
             name.as_bytes(),
@@ -297,7 +297,7 @@ fn check(doc: &Document, flatten: &Flatten) -> Result<(), Error> {
     Ok(())
 }
 
-/// `Flatten::unavailable` для рендера: байты имён, без повторов, по сортировке (П2, Р5).
+/// `Flatten::unavailable` for the render: name bytes, without repeats, sorted (P2, R5).
 pub(crate) fn unavailable(flatten: &Flatten) -> Vec<Vec<u8>> {
     let names: std::collections::BTreeSet<Vec<u8>> = flatten
         .unavailable

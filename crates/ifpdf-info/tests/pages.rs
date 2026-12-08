@@ -1,4 +1,4 @@
-//! A3 брифа S1-9: «Боксы», «Аннотации», «Страницы», «Обход и циклы», «Предел вызова».
+//! A3 of brief S1-9: 'Boxes', 'Annotations', 'Pages', 'Walk and cycles', 'Call limit'.
 mod common;
 
 use std::collections::BTreeMap;
@@ -23,7 +23,7 @@ fn inherited_boxes_with_rotate() {
     let found = first(&doc);
     assert_eq!(found.rotate, Some(90));
     assert_eq!(found.size, Some([80.0, 200.0]));
-    let boxes = found.boxes.expect("боксы");
+    let boxes = found.boxes.expect("boxes");
     assert_eq!(boxes.media, [0.0, 0.0, 300.0, 100.0]);
     assert_eq!(boxes.crop, [10.0, 10.0, 210.0, 90.0]);
     assert_eq!(
@@ -39,7 +39,7 @@ fn user_unit() {
         (found.size, found.user_unit),
         (Some([200.0, 100.0]), Some(2.0))
     );
-    assert_eq!(found.boxes.expect("боксы").media, [0.0, 0.0, 100.0, 50.0]);
+    assert_eq!(found.boxes.expect("boxes").media, [0.0, 0.0, 100.0, 50.0]);
     let doc = page(" /MediaBox [0 0 100 50]").pages_extra(" /UserUnit 2");
     let found = first(&doc);
     assert_eq!(
@@ -51,20 +51,20 @@ fn user_unit() {
 #[test]
 fn boxes_are_clipped_and_normalized() {
     let found = first(&page(" /MediaBox [0 0 600 200] /TrimBox [-10 -10 700 300]"));
-    assert_eq!(found.boxes.expect("боксы").trim, [0.0, 0.0, 600.0, 200.0]);
+    assert_eq!(found.boxes.expect("boxes").trim, [0.0, 0.0, 600.0, 200.0]);
     let outside = page(" /MediaBox [0 0 100 100] /TrimBox [200 200 300 300]");
     let bytes = outside.bytes();
     let doc = open(&bytes);
-    let model = doc.page(1).expect("страница").expect("страница");
-    let rect = model.effective(BoxKind::Trim).expect("бокс").value;
+    let model = doc.page(1).expect("page").expect("page");
+    let rect = model.effective(BoxKind::Trim).expect("box").value;
     let found = first(&outside);
     assert_eq!(
-        found.boxes.expect("боксы").trim,
+        found.boxes.expect("boxes").trim,
         [rect.left, rect.bottom, rect.right, rect.top]
     );
     assert_eq!(rect.right - rect.left, 0.0);
     let found = first(&page(" /MediaBox [600 200 0 0]"));
-    assert_eq!(found.boxes.expect("боксы").media, [0.0, 0.0, 600.0, 200.0]);
+    assert_eq!(found.boxes.expect("boxes").media, [0.0, 0.0, 600.0, 200.0]);
     let found = first(&page(" /MediaBox [0 0 100 100] /TrimBox [0 0 50 50]"));
     assert_eq!(
         found.declared,
@@ -111,10 +111,10 @@ fn annotations_count_printed_by_model() {
     let model = open(&bytes);
     let annotations = model
         .page(1)
-        .expect("страница")
-        .expect("страница")
+        .expect("page")
+        .expect("page")
         .annotations()
-        .expect("аннотации")
+        .expect("annotations")
         .value;
     let mut expected: BTreeMap<String, (u32, u32)> = BTreeMap::new();
     for annotation in &annotations {
@@ -126,7 +126,7 @@ fn annotations_count_printed_by_model() {
     }
     let found: BTreeMap<String, (u32, u32)> = first(&doc)
         .annotations
-        .expect("аннотации")
+        .expect("annotations")
         .into_iter()
         .map(|(name, count)| (name, (count.count, count.printed)))
         .collect();
@@ -178,7 +178,7 @@ fn cycle_with_spot_on_two_pages() {
     for number in 1..=2 {
         assert_eq!(interpreter_inks(&bytes, number).0, ["Spot"]);
     }
-    let found = ink(&data, InkKind::Spot, "Spot").expect("краска");
+    let found = ink(&data, InkKind::Spot, "Spot").expect("ink");
     assert_eq!(found.plates, Some(vec![[1, 2]]));
     assert_eq!(found.painted, Some(vec![[1, 2]]));
 }
@@ -194,14 +194,14 @@ fn shared_resources_spot_only_on_page_two() {
         sep("Spot")
     ));
     let data = data(&doc.bytes());
-    let found = ink(&data, InkKind::Spot, "Spot").expect("краска");
+    let found = ink(&data, InkKind::Spot, "Spot").expect("ink");
     assert_eq!(
         (found.plates.clone(), found.painted.clone()),
         (Some(vec![[2, 2]]), Some(vec![[2, 2]]))
     );
 }
 
-/// 14 форм, каждая трижды вызывает следующую: `run` исполнил бы 3^14 повторов.
+/// 14 forms, each calls the next one three times: `run` would execute 3^14 repeats.
 pub fn forms14() -> Doc {
     let mut doc = Doc::one(b"/F0 Do", "<</XObject <</F0 100 0 R>>>>");
     for level in 0..14u32 {
@@ -276,7 +276,7 @@ fn call_limit_by_each_quantity() {
         assert_eq!(pages[0].numbers, [[1, 1]]);
         assert!(pages[0].error.is_none() && pages[0].features.is_some());
         assert_eq!(pages[1].numbers, [[2, 3]]);
-        let error = pages[1].error.as_ref().expect("ошибка");
+        let error = pages[1].error.as_ref().expect("error");
         assert_eq!(error.code, "info.limit");
         assert_eq!(pages[1].boxes, None);
         assert_eq!(report.data.unread, [[2, 3]], "{ceiling:?}");
@@ -289,8 +289,8 @@ fn call_limit_by_each_quantity() {
     }
 }
 
-/// Потолки по умолчанию — таблица Р12 брифа: операторы 2^30, байты лексера 2^34,
-/// распаковка 16 ГиБ, элементы 64 000 000, глифы 2^30.
+/// Default caps — the table R12 of the brief: operators 2^30, lexer bytes 2^34, decompression 16
+/// GiB, elements 64 000 000, glyphs 2^30.
 #[test]
 fn default_ceilings() {
     assert_eq!(
@@ -306,8 +306,8 @@ fn default_ceilings() {
     assert_eq!(Limits::default().ceiling, Work::default());
 }
 
-/// Распаковка — 64 × P, байты лексера — 1 × P (Р12): потолки `Work::scaled` от малых
-/// пределов страницы.
+/// Decompression — 64 × P, lexer bytes — 1 × P (R12): the caps `Work::scaled` from small page
+/// limits.
 #[test]
 fn scaled_ceilings() {
     let scaled = |content: ifpdf_content::Limits| Limits {
@@ -318,7 +318,7 @@ fn scaled_ceilings() {
         decoded: 1000,
         ..ifpdf_content::Limits::default()
     });
-    // 8 страниц, каждая распаковывает почти P: при 64 × P все полны.
+    // 8 pages, each decompresses almost P: at 64 × P all are full.
     let mut body = b"0 0 10 10 re f\n".to_vec();
     body.resize(990, b' ');
     let decoded = Doc::new(vec![Page::new(&body, "<<>>"); 8]).bytes();
@@ -332,7 +332,7 @@ fn scaled_ceilings() {
         bytes: 1000,
         ..ifpdf_content::Limits::default()
     });
-    // Три страницы по 0,6 P байтов лексера: при 1 × P третья — сверх предела.
+    // Three pages of 0.6 P lexer bytes each: at 1 × P the third is beyond the limit.
     let mut body = b"0 0 10 10 re f\n".to_vec();
     body.resize(600, b' ');
     let lexed = Doc::new(vec![Page::new(&body, "<<>>"); 3]).bytes();

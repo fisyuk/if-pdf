@@ -1,7 +1,7 @@
-//! Встраивание шрифтов при фиксации (бриф S1-27, Р17, Р18): номера глифов по порядку
-//! мест кодов, подмножество `subsetter` с проверкой входа и выхода, объекты Type 0,
-//! CIDFont, дескриптор, программа и `ToUnicode` — заводятся при первой фиксации и
-//! переписываются теми же номерами, когда растёт набор или меняется `ToUnicode`.
+//! Font embedding at commit (brief S1-27, R17, R18): glyph numbers by the order of the code places,
+//! a `subsetter` subset with a check of the input and the output, the Type 0, CIDFont, descriptor,
+//! program and `ToUnicode` objects — are created at the first commit and rewritten with the same
+//! numbers when the set grows or `ToUnicode` changes.
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -18,16 +18,16 @@ use crate::sfnt::{Outlines, input};
 use crate::text::{Site, code_at, read_code, write_code};
 use crate::version::Feature;
 
-/// Подставной сбой подмножества (тесты A7): на наборе с глифом `gid`. Наружу — только с
-/// признаком `testing` (ревью диффа посадки 2, п. 12).
+/// A fake subset failure (tests A7): on a set with the glyph `gid`. Exposed outside only with the
+/// `testing` flag (diff review of part 2, item 12).
 #[cfg_attr(not(feature = "testing"), allow(dead_code))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SubsetFault {
-    /// `subsetter` вернул ошибку.
+    /// `subsetter` returned an error.
     Fail,
-    /// Выход обрезан наполовину.
+    /// The output is cut in half.
     Truncate,
-    /// `subsetter` паникует.
+    /// `subsetter` panics.
     Panic,
 }
 
@@ -35,10 +35,10 @@ fn subset_error(text: impl Into<String>) -> Error {
     Error::new(ErrorKind::Input, "draw.font_subset", text)
 }
 
-/// Записей в блоке `beginbfchar` (Р18).
+/// Entries in a `beginbfchar` block (R18).
 const BFCHAR_BLOCK: usize = 100;
 
-/// Таблица `tag` sfnt без проверки состава (выход `subsetter`).
+/// A table `tag` of the sfnt without a check of the composition (the `subsetter` output).
 fn table_of<'a>(data: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
     let count = usize::from(u16::from_be_bytes([*data.get(4)?, *data.get(5)?]));
     for index in 0..count {
@@ -56,7 +56,7 @@ fn table_of<'a>(data: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
     None
 }
 
-/// Целое из INDEX/DICT CFF.
+/// An integer from a CFF INDEX/DICT.
 fn be_n(data: &[u8], at: usize, size: usize) -> Option<usize> {
     let bytes = data.get(at..at + size)?;
     Some(
@@ -66,7 +66,7 @@ fn be_n(data: &[u8], at: usize, size: usize) -> Option<usize> {
     )
 }
 
-/// INDEX CFF с `at`: данные элементов и конец.
+/// A CFF INDEX at `at`: the element data and the end.
 fn cff_index(data: &[u8], at: usize) -> Option<(Vec<&[u8]>, usize)> {
     let count = be_n(data, at, 2)?;
     if count == 0 {
@@ -85,7 +85,7 @@ fn cff_index(data: &[u8], at: usize) -> Option<(Vec<&[u8]>, usize)> {
     Some((items, base + *offsets.last()?))
 }
 
-/// ROS верхнего словаря CFF: (Registry, Ordering, Supplement) строками и числом.
+/// ROS of the CFF top dictionary: (Registry, Ordering, Supplement) as strings and a number.
 fn cff_ros(cff: &[u8]) -> Option<(Vec<u8>, Vec<u8>, i64)> {
     let header = usize::from(*cff.get(2)?);
     let (_, after_names) = cff_index(cff, header)?;
@@ -128,7 +128,7 @@ fn cff_ros(cff: &[u8]) -> Option<(Vec<u8>, Vec<u8>, i64)> {
                 at += 5;
             }
             30 => {
-                // Вещественное: полубайты до 0xf.
+                // A real: nibbles up to 0xf.
                 at += 1;
                 loop {
                     let byte = *top.get(at)?;
@@ -157,7 +157,7 @@ fn cff_ros(cff: &[u8]) -> Option<(Vec<u8>, Vec<u8>, i64)> {
     None
 }
 
-/// Тег подмножества: шесть букв `A`–`Z` из SHA-256 (§9.6.4).
+/// The subset tag: six letters `A`–`Z` from SHA-256 (§9.6.4).
 fn tag_of(digest: &[u8]) -> String {
     digest
         .iter()
@@ -174,7 +174,7 @@ fn utf16_hex(ch: char) -> String {
         .collect()
 }
 
-/// CMap `ToUnicode` (§9.10.3): CID → UTF-16BE, блоки по [`BFCHAR_BLOCK`].
+/// The `ToUnicode` CMap (§9.10.3): CID → UTF-16BE, blocks by [`BFCHAR_BLOCK`].
 pub(crate) fn to_unicode(map: &BTreeMap<u16, char>) -> Vec<u8> {
     let mut out = String::from(
         "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
@@ -195,7 +195,7 @@ pub(crate) fn to_unicode(map: &BTreeMap<u16, char>) -> Vec<u8> {
 }
 
 impl Draw {
-    /// Снимок состояния шрифта до первой правки в этой фиксации (Р23).
+    /// A snapshot of the font state before the first edit in this commit (R23).
     fn touch_font(&mut self, c: &mut Commit<'_, '_>, index: u32) -> Result<(), Error> {
         if c.fonts.insert(index) {
             let live = self.font_entry(index)?.live.clone();
@@ -204,7 +204,7 @@ impl Draw {
         Ok(())
     }
 
-    /// Объект Type 0 шрифта: при первом употреблении — номера всех объектов шрифта.
+    /// The Type 0 object of a font: at first use — the numbers of all objects of the font.
     pub(crate) fn font_object(
         &mut self,
         c: &mut Commit<'_, '_>,
@@ -229,7 +229,8 @@ impl Draw {
         Ok(type0)
     }
 
-    /// Номера глифов по порядку мест (Р17): исходный номер → `remap`, на то же место.
+    /// Glyph numbers by the order of places (R17): the original number → `remap`, to the same
+    /// place.
     pub(crate) fn remap_sites(
         &mut self,
         c: &mut Commit<'_, '_>,
@@ -278,7 +279,7 @@ impl Draw {
         Ok(())
     }
 
-    /// Объекты задетых шрифтов в конце фиксации (Р17).
+    /// The objects of the touched fonts at the end of the commit (R17).
     pub(crate) fn finish_fonts(&mut self, c: &mut Commit<'_, '_>) -> Result<(), Error> {
         let touched: Vec<u32> = c.fonts.iter().copied().collect();
         for index in touched {
@@ -367,7 +368,7 @@ impl Draw {
         Ok(())
     }
 
-    /// Имя шрифта: `TAG+Имя` у подмножества, иначе имя.
+    /// The font name: `TAG+Name` for a subset, otherwise the name.
     fn base_name(&self, index: u32) -> Result<String, Error> {
         let entry = self.font_entry(index)?;
         Ok(match &entry.live.tag {
@@ -376,7 +377,7 @@ impl Draw {
         })
     }
 
-    /// Программа шрифта (подмножество с проверками) и тег (у `Subset`).
+    /// The font program (a subset with checks) and the tag (for `Subset`).
     fn program(
         &mut self,
         index: u32,
@@ -384,8 +385,8 @@ impl Draw {
     ) -> Result<(Vec<u8>, Option<String>), Error> {
         let fault = self.subset_fault;
         let limits = self.limits;
-        // Проверка выхода грузит каждый глиф подмножества: развёрнутые составные — в
-        // пределах до `subsetter` (ревью диффа посадки 2, п. 1).
+        // The output check loads each glyph of the subset: the expanded composites are within the
+        // limits before `subsetter` (diff review of part 2, item 1).
         let set: Vec<u16> = self
             .font_entry(index)?
             .live
@@ -426,7 +427,7 @@ impl Draw {
         if faulted == Some(SubsetFault::Truncate) {
             subset.truncate(subset.len() / 2);
         }
-        // Проверка выхода (Р17).
+        // The output check (R17).
         let expected = usize::from(remapper.num_gids())
             + if outlines == Outlines::TrueType {
                 extra
@@ -544,7 +545,7 @@ impl Draw {
                 .ok_or_else(|| usage("draw.internal", "glyph without a width"))?;
             widths.insert(cid, width);
         }
-        // `/W`: подряд идущие CID — одним массивом `c [w1 w2 …]`.
+        // `/W`: consecutive CIDs in one array `c [w1 w2 …]`.
         let mut w = Vec::new();
         let mut run: Option<(u16, Vec<Object>)> = None;
         let mut last = None;
@@ -631,7 +632,7 @@ impl Draw {
             let h = face.char_index(u32::from('H')).map_err(ft)?;
             (latin, u16::try_from(h).ok().filter(|h| *h != 0))
         };
-        // `CapHeight` по `H`: глиф проверяется до загрузки, как у холста.
+        // `CapHeight` by `H`: the glyph is checked before loading, as for the canvas.
         let cap_top = match h {
             Some(h) => {
                 self.check_glyph(index, h)?;
@@ -694,7 +695,7 @@ impl Draw {
 mod tests {
     use super::*;
 
-    /// Разбор своего CMap: CID → символ, размеры блоков `beginbfchar`.
+    /// Parsing its own CMap: CID → character, the sizes of `beginbfchar` blocks.
     fn parse(cmap: &[u8]) -> (BTreeMap<u16, char>, Vec<usize>) {
         let text = std::str::from_utf8(cmap).unwrap();
         let mut map = BTreeMap::new();

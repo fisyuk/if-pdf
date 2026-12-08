@@ -1,5 +1,5 @@
-//! Общее тестов `ifpdf-output-intent`: PDF по частям, профили, вызов API `edit` и
-//! намерения с явными полями.
+//! Common to the `ifpdf-output-intent` tests: a PDF by parts, profiles, a call of the `edit` API
+//! and intents with explicit fields.
 #![allow(dead_code)]
 
 use ifpdf_cos::testing::{Builder, Row};
@@ -33,8 +33,8 @@ pub fn cgats() -> Vec<u8> {
 
 pub const PSO_INFO: &str = "PSO Uncoated ISO12647 (basICColor)";
 
-/// PDF: каталог 1 с ключами `extra`, страницы 2, страница 3 (`page` — её ключи), затем
-/// `objects` с номера 4; `trailer` — ключи трейлера.
+/// PDF: catalog 1 with keys `extra`, pages 2, page 3 (`page` — its keys), then `objects` from
+/// number 4; `trailer` — the trailer keys.
 pub fn pdf_with(
     version: &str,
     extra: &str,
@@ -68,7 +68,7 @@ pub fn pdf(extra: &str, objects: &[Vec<u8>]) -> Vec<u8> {
     pdf_with("1.7", extra, "", objects, "")
 }
 
-/// Поток `<< {dict} /Length n >>` с данными как есть.
+/// A stream `<< {dict} /Length n >>` with the data as is.
 pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
     out.extend_from_slice(data);
@@ -76,7 +76,7 @@ pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Словарь намерения `/S {s}` c `(Custom)`, `/Info` и профилем `profile`.
+/// An intent dictionary `/S {s}` with `(Custom)`, `/Info` and the profile `profile`.
 pub fn intent(s: &str, info: &str, profile: u32) -> Vec<u8> {
     format!(
         "<< /Type /OutputIntent /S /{s} /OutputConditionIdentifier (Custom) /Info ({info}) \
@@ -85,13 +85,14 @@ pub fn intent(s: &str, info: &str, profile: u32) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Текст условия `FOGRA39` реестра ICC (https://registry.color.org/cmyk-registry/fogra39).
+/// The text of the `FOGRA39` condition of the ICC registry
+/// (https://registry.color.org/cmyk-registry/fogra39).
 pub const FOGRA39_CONDITION: &str = "ISO 12647-2:2004 / Amd 1, Offset commercial and \
                                      specialty printing according to ISO 12647-2, paper \
                                      type 1 or 2 (gloss or matte coated offset, 115 g/m2), \
                                      screen frequency 60/cm";
 
-/// `GTS_PDFX` `Custom` с профилем `profile`, `/Info` — его описание.
+/// `GTS_PDFX` `Custom` with the profile `profile`, `/Info` — its description.
 pub fn described(profile: &[u8]) -> Intent<'_> {
     Intent {
         subtype: b"GTS_PDFX".to_vec(),
@@ -103,7 +104,7 @@ pub fn described(profile: &[u8]) -> Intent<'_> {
     }
 }
 
-/// Как [`described`], но `/Info` — `info`.
+/// Like [`described`], but `/Info` is `info`.
 pub fn titled<'a>(profile: &'a [u8], info: &str) -> Intent<'a> {
     Intent {
         info: Info::Text(Some(info.to_string())),
@@ -111,8 +112,8 @@ pub fn titled<'a>(profile: &'a [u8], info: &str) -> Intent<'a> {
     }
 }
 
-/// `GTS_PDFX` `FOGRA39` со встроенным профилем CMYK и строками реестра ICC, `/Info` —
-/// описание профиля.
+/// `GTS_PDFX` `FOGRA39` with the built-in CMYK profile and ICC registry strings, `/Info` — the
+/// profile description.
 pub fn fogra39() -> Intent<'static> {
     Intent {
         subtype: b"GTS_PDFX".to_vec(),
@@ -136,22 +137,22 @@ pub fn if_missing(intent: Intent<'_>) -> Options<'_> {
     }
 }
 
-/// Убрать намерения `/S {subtype}` (`None` — все).
+/// Remove the intents `/S {subtype}` (`None` — all).
 pub fn remove(subtype: Option<&str>) -> Options<'static> {
     Options {
         change: Change::Remove(subtype.map(|s| s.as_bytes().to_vec())),
     }
 }
 
-/// Итог вызова API.
+/// The result of an API call.
 pub type Run = Result<Edited, Error>;
 
-/// Вызов API над копией документа.
+/// An API call over a copy of the document.
 pub fn run(options: Options, document: &[u8]) -> Run {
     edit(document.to_vec(), &options)
 }
 
-/// Коды предупреждений.
+/// Warning codes.
 pub fn warnings(run: &Run) -> Vec<String> {
     match run {
         Ok(edited) => edited
@@ -163,15 +164,15 @@ pub fn warnings(run: &Run) -> Vec<String> {
     }
 }
 
-/// Код ошибки.
+/// Error code.
 pub fn error(run: &Run) -> String {
     match run {
         Err(error) => error.code.to_string(),
-        Ok(edited) => panic!("нет ошибки: {:?}", edited.data),
+        Ok(edited) => panic!("no error: {:?}", edited.data),
     }
 }
 
-/// Байты выхода.
+/// Output bytes.
 pub fn edited(run: &Run) -> Vec<u8> {
     match run {
         Ok(edited) => edited.bytes.to_vec(),
@@ -179,7 +180,7 @@ pub fn edited(run: &Run) -> Vec<u8> {
     }
 }
 
-/// Данные — JSON, как в отчёте.
+/// The data as JSON, as in the report.
 pub fn data(run: &Run) -> Value {
     match run {
         Ok(edited) => serde_json::to_value(&edited.data).unwrap(),

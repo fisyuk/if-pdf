@@ -1,36 +1,38 @@
-//! Решётка плиточного узора на устройстве (бриф S1-49, посадка 3, правила 3 и 4). Модель gs
-//! снята замером: `docs/tasks/S1-49/measurements.md`, «Посадка 3», «Шаг 0»; расчёт-эталон —
-//! `docs/tasks/S1-49/method/s149_tile.py` (`axis_mask`), он повторяет gs на 1 118 сценах.
+//! The tiling pattern lattice on the device (brief S1-49, part 3, rules 3 and 4). The gs model is
+//! taken by measurement: `docs/tasks/S1-49/measurements.md`, 'Part 3', 'Step 0'; the reference
+//! calculation — `docs/tasks/S1-49/method/s149_tile.py` (`axis_mask`), it repeats gs on 1 118
+//! scenes.
 //!
-//! Числа файла и элементы матрицы узора на устройстве — во `f32`, перевод точки — в `f64`;
-//! округление «половина вверх». По оси: s = f32(шаг·xx), b = f32(|xx|·ширина `BBox`), lo —
-//! наименьший край `BBox` на устройстве.
+//! The file numbers and the elements of the pattern matrix on the device — in `f32`, the point
+//! conversion — in `f64`; 'half up' rounding. Along an axis: s = f32(step·xx), b = f32(|xx|·the
+//! width of `BBox`), lo — the smallest edge of `BBox` on the device.
 //!
-//! - **Режим постоянного шага** (TT 1/3; |b − |s|| < 0,5 по обеим осям): период
-//!   p = max(1, round(b)), содержимое — с масштабом σ = (p − 1/256)/|s|; начало растра
-//!   G = round(lo) (у отрицательной оси ещё + round(|s|) − p), начало ячейки
-//!   t₀ = G + σ·(X(0) − lo) до 1/256 px; плитка k — сдвиг k·p, обтравка [G, G + p).
-//! - **Иначе** (TT 2; TT 1/3 вне режима): масштаба нет; G = round(lo), t₀ = G + X(0) − lo до
-//!   1/256 px; плитка k — сдвиг ⌊f32(k·s)⌋. Обтравка: TT 2 — [G, ⌈G + b⌉), у ячейки с
-//!   прозрачностью при b ≤ |s| — ещё до начала соседней плитки; TT 1/3 — [G, G + max(1,
-//!   round(b))). Движок по стандарту держит у TT 1/3 постоянный шаг p = max(1, round(|s|))
-//!   (табл. 75; запись `tiling_tt1_spacing`), начало и обтравка — те же.
+//! - **Constant spacing mode** (TT 1/3; |b − |s|| < 0.5 on both axes): the period p = max(1,
+//!   round(b)), the content — with the scale σ = (p − 1/256)/|s|; the raster origin G = round(lo)
+//!   (for a negative axis also + round(|s|) − p), the cell origin t₀ = G + σ·(X(0) − lo) to 1/256
+//!   px; the tile k — the shift k·p, the clip [G, G + p).
+//! - **Otherwise** (TT 2; TT 1/3 outside the mode): no scale; G = round(lo), t₀ = G + X(0) − lo to
+//!   1/256 px; the tile k — the shift ⌊f32(k·s)⌋. The clip: TT 2 — [G, ⌈G + b⌉), for a cell with
+//!   transparency at b ≤ |s| — also up to the start of the neighbouring tile; TT 1/3 — [G, G +
+//!   max(1, round(b))). The engine by the standard keeps for TT 1/3 the constant step p = max(1,
+//!   round(|s|)) (Table 75; the record `tiling_tt1_spacing`), the origin and clip — the same.
 
-/// Сверх стольких столбцов (или строк) решётки на область — предел плиток без перебора:
-/// в каждом непустом столбце хоть одна плитка, а 2²⁶ > 2²⁴ (умолчание `Limits::tiles`).
+/// Beyond this many columns (or rows) of the lattice per region — the tile limit without
+/// enumeration: every non-empty column has at least one tile, and 2²⁶ > 2²⁴ (the default
+/// `Limits::tiles`).
 pub(crate) const MAX_LINES: i64 = 1 << 26;
 
-/// Дальше 2³¹ px от начала устройства (край `BBox`, ширина ячейки, шаг) номера и начала
-/// плиток в `i64` не считаются без переполнения — предел без перебора (С1 ревью диффа
-/// посадки 3: перенос `/Matrix` 9,3·10¹⁸ — зависание).
+/// Beyond 2³¹ px from the device origin (the `BBox` edge, the cell width, the step) the numbers and
+/// origins of tiles in `i64` cannot be computed without overflow — a limit without enumeration (S1
+/// of the diff review of part 3: a `/Matrix` translation of 9.3·10¹⁸ — a hang).
 pub(crate) const FAR: f64 = 2_147_483_648.0;
 
-/// Округление «половина вверх»: ⌊v + 0,5⌋.
+/// 'Half up' rounding: ⌊v + 0.5⌋.
 fn round_up(v: f64) -> i64 {
     (v + 0.5).floor() as i64
 }
 
-/// До 1/256 px: ⌊256·v + 0,5⌋/256 (`ifpdf_raster::to_fixed`).
+/// To 1/256 px: ⌊256·v + 0.5⌋/256 (`ifpdf_raster::to_fixed`).
 fn to_256(v: f64) -> f64 {
     (v * 256.0 + 0.5).floor() / 256.0
 }
@@ -39,36 +41,37 @@ fn f32_of(v: f64) -> f64 {
     f64::from(v as f32)
 }
 
-/// Шаг плиток по оси.
+/// The tile step along an axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Step {
-    /// Постоянный период, px.
+    /// The constant period, px.
     Period(i64),
-    /// Плитка k — сдвиг ⌊f32(k·s)⌋ px.
+    /// The tile k — the shift ⌊f32(k·s)⌋ px.
     Floor(f64),
 }
 
-/// Ось решётки на устройстве.
+/// A lattice axis on the device.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Axis {
-    /// Начало растра плитки 0, px.
+    /// The raster origin of tile 0, px.
     pub(crate) start: i64,
-    /// Начало ячейки (точка узора 0) в рамке плитки: t₀ − start, кратно 1/256 px.
+    /// The cell origin (pattern point 0) in the tile frame: t₀ − start, a multiple of 1/256 px.
     pub(crate) origin: f64,
-    /// Элемент матрицы ячейки в рамке плитки: σ·xx (вне режима — xx).
+    /// The cell matrix element in the tile frame: σ·xx (outside the mode — xx).
     pub(crate) scale: f64,
     pub(crate) step: Step,
-    /// Длина обтравки плитки от её начала, px.
+    /// The length of the tile clip from its origin, px.
     pub(crate) clip: i64,
-    /// Обтравка клеткой решётки: до начала соседней по оси плитки.
+    /// Clipping by the lattice cell: up to the start of the tile neighbouring along the axis.
     pub(crate) cell: bool,
-    /// Режим постоянного шага (общий для осей).
+    /// The constant spacing mode (shared by the axes).
     pub(crate) constant: bool,
-    /// Шаг на устройстве s — не целый: ⌊k·s⌋ gs и постоянный шаг расходятся.
+    /// The step on the device s is not whole: gs ⌊k·s⌋ and the constant step diverge.
     pub(crate) fractional: bool,
 }
 
-/// Вход оси: элементы матрицы узора на устройстве, шаг и края `BBox` в пространстве узора.
+/// The axis input: the elements of the pattern matrix on the device, the step and the `BBox` edges
+/// in pattern space.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AxisIn {
     pub(crate) xx: f32,
@@ -79,7 +82,7 @@ pub(crate) struct AxisIn {
 }
 
 impl AxisIn {
-    /// s и b оси (`f32`).
+    /// s and b of the axis (`f32`).
     fn s_b(&self) -> (f64, f64) {
         let xx = f64::from(self.xx);
         (
@@ -89,22 +92,23 @@ impl AxisIn {
     }
 }
 
-/// Как строится решётка.
+/// How the lattice is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Mode {
     /// `/TilingType`.
     pub(crate) tiling_type: u8,
-    /// В ресурсах узора есть прозрачность (класс B шага 0, п. 4).
+    /// The pattern resources contain transparency (class B of step 0, item 4).
     pub(crate) transparent: bool,
-    /// TT 1/3 вне режима постоянного шага — постоянный шаг по стандарту (иначе ⌊k·s⌋ gs).
+    /// TT 1/3 outside the constant spacing mode — the constant step by the standard (otherwise
+    /// ⌊k·s⌋ of gs).
     pub(crate) by_standard: bool,
-    /// Узор в ячейке узора: содержимое режима постоянного шага — без сжатия на 1/256 px
-    /// (масштаб p/|s|; замер A3 `nested`, `tests/tiling.rs`).
+    /// A pattern in a pattern cell: the content of the constant spacing mode — without the 1/256 px
+    /// compression (the scale p/|s|; measurement A3 `nested`, `tests/tiling.rs`).
     pub(crate) nested: bool,
 }
 
-/// Режим постоянного шага у TT 1/3: |b − |s|| < 0,5 по обеим осям (общий для осей; ровно
-/// 0,5 — уже нет).
+/// The constant spacing mode for TT 1/3: |b − |s|| < 0.5 on both axes (shared by the axes; exactly
+/// 0.5 — already not).
 pub(crate) fn constant(tiling_type: u8, x: &AxisIn, y: &AxisIn) -> bool {
     let near = |a: &AxisIn| {
         let xx = f64::from(a.xx).abs();
@@ -115,16 +119,16 @@ pub(crate) fn constant(tiling_type: u8, x: &AxisIn, y: &AxisIn) -> bool {
     tiling_type != 2 && near(x) && near(y)
 }
 
-/// Ось без решётки — `BBox` нулевой ширины, нулевой или нечисловой шаг: ячейка ничего не
-/// рисует (замер `bb_zero`, `bb_flat`); у такой оси [`axis`] — `None`.
+/// An axis without a lattice — a `BBox` of zero width, a zero or non-numeric step: the cell draws
+/// nothing (measurement `bb_zero`, `bb_flat`); for such an axis [`axis`] is `None`.
 pub(crate) fn empty(a: &AxisIn) -> bool {
     let (s, b) = a.s_b();
     b == 0.0 || s == 0.0 || !s.is_finite() || !b.is_finite()
 }
 
-/// Ось дальше [`FAR`]: нижний край `BBox` на устройстве, его ширина или шаг (для оси, у
-/// которой [`empty`] — нет). Проверяется до [`axis`]: её целые начала дальше `FAR`
-/// переполняют `i64` (Н1 повторного ревью диффа посадки 3).
+/// An axis beyond [`FAR`]: the lower edge of `BBox` on the device, its width or the step (for an
+/// axis for which [`empty`] is no). Checked before [`axis`]: its integer origins beyond `FAR`
+/// overflow `i64` (N1 of the repeat diff review of part 3).
 pub(crate) fn far(a: &AxisIn) -> bool {
     let xx = f64::from(a.xx);
     let tx = f64::from(a.tx);
@@ -133,7 +137,7 @@ pub(crate) fn far(a: &AxisIn) -> bool {
     !(lo.abs() <= FAR && s.abs() <= FAR && b <= FAR)
 }
 
-/// Ось решётки; `None` — `BBox` нулевой ширины: ячейка ничего не рисует (замер `bb_zero`,
+/// A lattice axis; `None` — a `BBox` of zero width: the cell draws nothing (measurement `bb_zero`,
 /// `bb_flat`).
 pub(crate) fn axis(a: &AxisIn, mode: Mode, constant: bool) -> Option<Axis> {
     let xx = f64::from(a.xx);
@@ -191,7 +195,7 @@ pub(crate) fn axis(a: &AxisIn, mode: Mode, constant: bool) -> Option<Axis> {
 }
 
 impl Axis {
-    /// Сдвиг плитки k от плитки 0, px.
+    /// The shift of tile k from tile 0, px.
     pub(crate) fn offset(&self, k: i64) -> i64 {
         match self.step {
             Step::Period(p) => k.saturating_mul(p),
@@ -199,7 +203,7 @@ impl Axis {
         }
     }
 
-    /// Пиксели плитки k по оси: [начало, конец) обтравки.
+    /// The pixels of tile k along the axis: [start, end) of the clip.
     pub(crate) fn span(&self, k: i64) -> (i64, i64) {
         let from = self.start.saturating_add(self.offset(k));
         let mut to = from.saturating_add(self.clip);
@@ -213,8 +217,8 @@ impl Axis {
         (from, to)
     }
 
-    /// Номера плиток, чья обтравка задевает пиксели [lo, hi), по возрастанию сдвига;
-    /// пусто — `None`.
+    /// The numbers of tiles whose clip touches the pixels [lo, hi), in increasing shift; empty —
+    /// `None`.
     pub(crate) fn tiles(&self, lo: i64, hi: i64) -> Option<(i64, i64)> {
         if hi <= lo {
             return None;
@@ -223,9 +227,9 @@ impl Axis {
             Step::Period(p) => p as f64,
             Step::Floor(s) => s,
         };
-        // Грубо по шагу (в `f64`: без переполнения), затем на плитку шире и точный отбор
-        // краями; перебор не длиннее [`MAX_LINES`] + 3 — столько линий над рамкой вызывающий
-        // проверяет до (иначе предел), здесь — только защита.
+        // Roughly by the step (in `f64`: without overflow), then one tile wider and an exact
+        // selection by the edges; the enumeration is no longer than [`MAX_LINES`] + 3 — that many
+        // lines over the frame the caller checks before (otherwise the limit), here — only a guard.
         let a = (lo as f64 - self.start as f64 - self.clip as f64) / per;
         let b = (hi as f64 - self.start as f64) / per;
         let k0 = (a.min(b).floor() as i64).saturating_sub(1);
@@ -243,21 +247,22 @@ impl Axis {
     }
 }
 
-/// Различные начала плиток оси по возрастанию (ускорение, правило 7; решение координатора
-/// по проверке безопасности, п. 2): пиксель `at` берут плитки с началом в (at − clip, at] —
-/// смещения образца at − начало, без повторов, без перебора плиток на пиксель. Строится
-/// один раз на заливку (фаза А), память — в оценке.
+/// The distinct tile origins of an axis in increasing order (acceleration, rule 7; coordinator
+/// decision on the security check, item 2): the pixel `at` is taken by the tiles with the origin in
+/// (at − clip, at] — the sample offsets at − origin, without repeats, without enumerating tiles per
+/// pixel. Built once per fill (phase A), the memory — in the estimate.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Starts(Vec<i64>);
 
 impl Starts {
-    /// Начала плиток `first..=last` оси (перебор — `last − first + 1`, его списывает
-    /// вызывающий до постройки); `None` — память не выделилась.
+    /// The tile origins `first..=last` of an axis (the enumeration — `last − first + 1`, charged by
+    /// the caller before the build); `None` — the memory was not allocated.
     pub(crate) fn new(axis: &Axis, first: i64, last: i64) -> Option<Starts> {
         let mut starts: Vec<i64> = Vec::new();
         for k in first..=last {
             let from = axis.span(k).0;
-            // Начала монотонны по k (сдвиг ⌊f32(k·s)⌋ или k·p): повтор — только подряд.
+            // The origins are monotonic in k (the shift ⌊f32(k·s)⌋ or k·p): a repeat — only
+            // consecutive.
             if starts.last() != Some(&from) {
                 starts.try_reserve(1).ok()?;
                 starts.push(from);
@@ -268,14 +273,14 @@ impl Starts {
         Some(Starts(starts))
     }
 
-    /// Начала плиток, задевающих пиксель `at`, по возрастанию.
+    /// The origins of the tiles touching the pixel `at`, in increasing order.
     pub(crate) fn window(&self, at: i64, clip: i64) -> &[i64] {
         let lo = self.0.partition_point(|&t| t <= at.saturating_sub(clip));
         let hi = self.0.partition_point(|&t| t <= at);
         self.0.get(lo..hi).unwrap_or(&[])
     }
 
-    /// Наибольшее число начал на пиксель (смещений образца по оси).
+    /// The largest number of origins per pixel (the sample offsets along an axis).
     pub(crate) fn widest(&self, clip: i64) -> u64 {
         let mut j = 0;
         let mut most = 0;
@@ -288,7 +293,7 @@ impl Starts {
         most as u64
     }
 
-    /// Байт в памяти.
+    /// Bytes in memory.
     pub(crate) fn bytes(&self) -> u64 {
         (self.0.len() as u64).saturating_mul(std::mem::size_of::<i64>() as u64)
     }
@@ -298,8 +303,8 @@ impl Starts {
 mod tests {
     use super::*;
 
-    /// Ось x страницы при `dpi`: xx = f32(dpi/72), без сдвига `/Matrix`; числа файла — во
-    /// `f32`, как их читает gs.
+    /// The page x axis at `dpi`: xx = f32(dpi/72), without the `/Matrix` shift; the file numbers —
+    /// in `f32`, as gs reads them.
     fn x_axis(dpi: f64, step: f32, width: f32) -> AxisIn {
         AxisIn {
             xx: (dpi / 72.0) as f32,
@@ -321,8 +326,8 @@ mod tests {
         nested: false,
     };
 
-    /// `measurements.md` §6.4 (`frac_*`, 300 dpi) и §8.1 (72 dpi, `BBox` 5,3 при шаге 10,3):
-    /// начала плиток gs.
+    /// `measurements.md` §6.4 (`frac_*`, 300 dpi) and §8.1 (72 dpi, `BBox` 5.3 at step 10.3): the
+    /// tile origins of gs.
     #[test]
     fn starts_follow_gs() {
         let a = x_axis(300.0, 10.3, 10.3);
@@ -342,7 +347,8 @@ mod tests {
         assert!(!constant(1, &narrow, &narrow));
         let floor = axis(&narrow, GS, false).unwrap();
         assert_eq!(starts(&floor, 8), vec![0, 10, 20, 30, 41, 51, 61, 72]);
-        // По стандарту (табл. 75): постоянный шаг round(|s|) — запись `tiling_tt1_spacing`.
+        // By the standard (Table 75): the constant step round(|s|) — the record
+        // `tiling_tt1_spacing`.
         let standard = Mode {
             by_standard: true,
             ..GS
@@ -351,9 +357,9 @@ mod tests {
         assert_eq!(starts(&standard, 8), vec![0, 10, 20, 30, 40, 50, 60, 70]);
     }
 
-    /// `measurements.md` §8.1: период режима — round(b), не round(|s|): 300 dpi, `BBox` 10,2 pt
-    /// (b = 42,5 px во `f32` чуть меньше) — 42, 10,4 pt — 43; 72 dpi, шаг 10,3, `BBox` 10,5 —
-    /// 11; `BBox` 10,81 — уже не режим.
+    /// `measurements.md` §8.1: the period of the mode — round(b), not round(|s|): 300 dpi, `BBox`
+    /// 10.2 pt (b = 42.5 px in `f32` slightly less) — 42, 10.4 pt — 43; 72 dpi, step 10.3, `BBox`
+    /// 10.5 — 11; `BBox` 10.81 — already not the mode.
     #[test]
     fn period_is_round_of_bbox() {
         for (dpi, width, want) in [
@@ -370,7 +376,8 @@ mod tests {
         assert!(!constant(1, &a, &a));
     }
 
-    /// Режим общий для осей: ось y вне его переводит и ось x (§8.1, `BBox` 5,3 × 10,3).
+    /// The mode is shared by the axes: the y axis outside it takes the x axis out too (§8.1, `BBox`
+    /// 5.3 × 10.3).
     #[test]
     fn mode_is_common_to_axes() {
         let x = x_axis(72.0, 10.3, 10.3);
@@ -380,8 +387,8 @@ mod tests {
         assert!(!constant(2, &x, &x));
     }
 
-    /// Обтравка: клетка у TT 2 с прозрачностью — до начала соседней плитки; плитки с
-    /// перекрытием (`BBox` больше шага) клеткой не режутся.
+    /// The clip: the cell for TT 2 with transparency — up to the start of the neighbouring tile;
+    /// overlapping tiles (`BBox` larger than the step) are not clipped by the cell.
     #[test]
     fn cell_clip_only_for_transparent_tt2() {
         let a = x_axis(72.0, 10.3, 10.3);
@@ -396,19 +403,19 @@ mod tests {
         let o = axis(&a, opaque, false).unwrap();
         let t = axis(&a, clear, false).unwrap();
         for k in 0..8 {
-            assert_eq!(t.span(k).1, t.span(k + 1).0, "клетка {k}");
+            assert_eq!(t.span(k).1, t.span(k + 1).0, "cell {k}");
             assert_eq!(
                 o.span(k).1 - o.span(k).0,
                 11,
-                "BBox 10,3 px задевает 11 пикселей"
+                "BBox 10.3 px touches 11 pixels"
             );
         }
         let wide = x_axis(72.0, 10.3, 10.5);
         let w = axis(&wide, clear, false).unwrap();
-        assert!(w.span(0).1 > w.span(1).0, "b > |s|: перекрытие");
+        assert!(w.span(0).1 > w.span(1).0, "b > |s|: overlap");
     }
 
-    /// Номера плиток, задевающих пиксели, — те и только те, чья обтравка их задевает.
+    /// The numbers of tiles that touch the pixels — those and only those whose clip touches them.
     #[test]
     fn tiles_cover_exactly() {
         for (dpi, step, width, tt) in [
@@ -434,8 +441,9 @@ mod tests {
         }
     }
 
-    /// Окно начал пикселя = различные начала плиток, чья обтравка его задевает (перебор
-    /// плиток `Axis::tiles`); наибольшее окно — наибольшее из окон пикселей.
+    /// The origin window of a pixel = the distinct origins of the tiles whose clip touches it
+    /// (enumeration of the tiles `Axis::tiles`); the largest window — the largest of the pixel
+    /// windows.
     #[test]
     fn starts_window_is_tiles_of_pixel() {
         for (dpi, step, width, tt) in [

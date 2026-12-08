@@ -1,8 +1,8 @@
-//! Цель перевода через [`Converter`] против тех же замеров gs, что модели шага 3
-//! (решение координатора по промежуточному ревью шага 3, п. 1): З1 — заливки в мягкой
-//! маске (`mask/z1*.tsv`, без изображений — их путь у S1-17, шаг 5), З3 — объекты в
-//! группах (`group/z3*.tsv`). Цвета событий — из прогона интерпретатора по своему PDF;
-//! gs в тестах не запускается.
+//! The conversion target through [`Converter`] against the same gs measurements as the models of
+//! step 3 (the coordinator's decision on the interim review of step 3, item 1): Z1 — fills in a
+//! soft mask (`mask/z1*.tsv`, without images — their path is in S1-17, step 5), Z3 — objects in
+//! groups (`group/z3*.tsv`). The colours of events — from a run of the interpreter over its own
+//! PDF; gs is not run in the tests.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -35,7 +35,7 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Файл из одной страницы: ресурсы `resources`, содержимое `content`, объекты от 10.
+/// A one-page file: resources `resources`, content `content`, objects from 10.
 fn file(content: &[u8], resources: &str, objects: &BTreeMap<u32, Vec<u8>>) -> Vec<u8> {
     let mut all = objects.clone();
     all.insert(1, b"<</Type /Catalog /Pages 2 0 R>>".to_vec());
@@ -72,7 +72,7 @@ fn file(content: &[u8], resources: &str, objects: &BTreeMap<u32, Vec<u8>>) -> Ve
     out
 }
 
-/// Заливка события: пространство, компоненты, намерение.
+/// The fill of an event: space, components, intent.
 struct Fill {
     space: Arc<ColorSpace>,
     components: Vec<f32>,
@@ -98,7 +98,7 @@ impl Sink for Recorder {
     }
 }
 
-/// Прогон: заливки по порядку и плоскости страницы.
+/// A run: the fills in order and the planes of the page.
 fn run(doc: &Document) -> (Vec<Fill>, crate::Planes) {
     let interpreter = Interpreter::new(doc, ifpdf_content::Options::default())
         .unwrap()
@@ -115,7 +115,7 @@ fn open(bytes: Vec<u8>) -> Document {
     Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).unwrap()
 }
 
-/// Пространства замеров (`method/m_z1.py`, `m_z3.py`) и потоки профилей.
+/// The spaces of the measurements (`method/m_z1.py`, `m_z3.py`) and the profile streams.
 fn resources(objects: &mut BTreeMap<u32, Vec<u8>>) -> String {
     objects.insert(10, stream("/N 3", WIDE));
     objects.insert(11, stream("/N 3", &fixture(testing::SRGB)));
@@ -155,7 +155,7 @@ fn resources(objects: &mut BTreeMap<u32, Vec<u8>>) -> String {
     )
 }
 
-/// Оператор цвета вида замера.
+/// The colour operator of the measurement kind.
 fn paint(kind: &str, values: &str) -> String {
     let space = match kind {
         "cmyk" => return format!("{values} k"),
@@ -174,7 +174,7 @@ fn paint(kind: &str, values: &str) -> String {
         "iccI" => "/II",
         "iccG" => "/IG",
         "lab" => "/LB",
-        other => panic!("вид {other}"),
+        other => panic!("kind {other}"),
     };
     format!("{space} cs {values} scn")
 }
@@ -188,16 +188,17 @@ fn intent_name(name: &str) -> Intent {
     }
 }
 
-/// Строка замера идёт через профиль CMYK маски — как `through_cmyk` в `mask/tests.rs`:
-/// CMYK, Separation и DeviceN с запасным CMYK, ICCBased с четырьмя компонентами.
+/// A measurement row goes through the CMYK profile of the mask — as `through_cmyk` in
+/// `mask/tests.rs`: CMYK, Separation and DeviceN with an alternate CMYK, ICCBased with four
+/// components.
 fn through_mask_cmyk(kind: &str, comps: usize) -> bool {
     matches!(kind, "cmyk" | "sepC" | "sepK" | "devn") || (kind.starts_with("icc") && comps == 4)
 }
 
-/// З1 через [`Converter`] с целью [`Target::MaskGray`]: заливки всех видов (кроме
-/// изображений) — значение маски `m₁₆ ≫ 8` равно K замера gs. Строки через профиль CMYK
-/// маски — ±1 (узлы без поправок, бриф S1-70, Р8), прочие — точно; число неточных
-/// равно замеру.
+/// Z1 through [`Converter`] with the target [`Target::MaskGray`]: fills of all kinds (except
+/// images) — the mask value `m₁₆ ≫ 8` equals K of the gs measurement. The rows through the CMYK
+/// profile of the mask — ±1 (nodes without corrections, brief S1-70, R8), the others — exactly; the
+/// number of inexact ones equals the measurement.
 #[test]
 fn mask_target_matches_gs() {
     let mut rows = testing::rows(Z1);
@@ -238,11 +239,11 @@ fn mask_target_matches_gs() {
             e.0 += 1;
             inexact += 1;
         } else if e.2.len() < 3 {
-            e.2.push(format!("{}: gs {want}, цель {got}", r[2]));
+            e.2.push(format!("{}: gs {want}, target {got}", r[2]));
         }
     }
-    // Число неточных строк — замер S1-70 (`docs/tasks/S1-70/measurements.md`).
-    assert_eq!(inexact, 8, "неточных строк (±1, через CMYK)");
+    // The number of inexact rows — the measurement of S1-70 (`docs/tasks/S1-70/measurements.md`).
+    assert_eq!(inexact, 8, "inexact rows (±1, via CMYK)");
     let total: usize = stats.values().map(|(_, n, _)| n).sum();
     assert_eq!(total, 15_042 - 9 * 256 + 28);
     for (kind, (ok, n, bad)) in &stats {
@@ -250,16 +251,16 @@ fn mask_target_matches_gs() {
     }
 }
 
-/// Цепочка пространств контейнера З3 изнутри наружу (`group/tests.rs`, `chain`):
-/// `gray`, `rgb`, `cmyk` — Device-пространства, `wide`, `pso` — ICCBased из потока.
+/// The chain of the Z3 container spaces from inside out (`group/tests.rs`, `chain`): `gray`, `rgb`,
+/// `cmyk` — Device spaces, `wide`, `pso` — ICCBased from a stream.
 fn chain(cont: &str) -> Vec<&'static str> {
     match cont {
         "isoRGB" | "pageRGB" | "percRGB" | "iccS" | "f_isoRGB" | "f_pageRGB" | "spotRGB" => {
             vec!["rgb"]
         }
         "isoGray" | "pageGray" | "spotGray" | "sepCS" => vec!["gray"],
-        // Форма `/CS [/ICCBased sGrey]` (байты = серому рецепта): по стандарту — своим
-        // профилем, не DeviceGray (бриф S1-50, посадка 1, решение координатора 5).
+        // The form `/CS [/ICCBased sGrey]` (bytes = the recipe gray): by the standard — with its
+        // own profile, not DeviceGray (brief S1-50, part 1, coordinator's decision 5).
         "iccG" => vec!["icc_gray"],
         "iccW" | "pageW" => vec!["wide"],
         "iccP" | "pageP" | "iccPGray" => vec!["pso"],
@@ -269,19 +270,19 @@ fn chain(cont: &str) -> Vec<&'static str> {
         "wInRGB" => vec!["wide", "rgb"],
         "f_isoCMYK" => vec!["cmyk"],
         "nonisoRGB" | "f_none" => vec![],
-        other => panic!("контейнер {other}"),
+        other => panic!("container {other}"),
     }
 }
 
-/// З3 через [`Converter`] с целью [`Target::Process`] и [`BufferConvert`]: объект →
-/// буфер группы → пространство родителя → пластины совпали с gs во всех контейнерах.
+/// Z3 through [`Converter`] with the target [`Target::Process`] and [`BufferConvert`]: object →
+/// group buffer → parent space → plates matched gs in all containers.
 #[test]
 fn group_target_matches_gs() {
     let mut rows = testing::rows(Z3);
     rows.extend(testing::rows(Z3B));
     let mut objects = BTreeMap::new();
     let res = resources(&mut objects);
-    // Маркеры пространств групп: `/IW`, `/IP` и Device*; затем объекты строк.
+    // Markers of the group spaces: `/IW`, `/IP` and Device*; then the objects of the rows.
     let mut content =
         String::from("/IW cs 0 0 0 scn 0 0 1 1 re f /IP cs 0 0 0 0 scn 0 0 1 1 re f\n");
     content.push_str("/S3 cs 0 scn 0 0 1 1 re f /D3 cs 0 0 scn 0 0 1 1 re f\n");
@@ -312,7 +313,8 @@ fn group_target_matches_gs() {
     let mut departed: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     let icc = [wide, pso, icc_gray];
     for (r, fill) in rows.iter().zip(&fills[5..]) {
-        // Сверка с gs: компенсация чёрной точки — явно, как у gs (S1-50, посадка 1, (б)).
+        // Comparison with gs: the black point compensation — explicit, as in gs (S1-50, part 1,
+        // (b)).
         let options = if r[0].starts_with("f_") {
             Options {
                 profiles: foreign.clone(),
@@ -331,8 +333,8 @@ fn group_target_matches_gs() {
         e.1 += 1;
         let listed = GRAY_GROUPS.iter().any(|g| (g.0, g.1) == (r[0], r[1]));
         let ok = if got == want {
-            // Строка «совпал» — без точного под-счёта Ц1, кроме белого буфера группы
-            // DeviceGray (бриф S1-50, «Наборы с эталонами gs»).
+            // A row 'matched' — without an exact Ts1 sub-count, except for the white buffer of a
+            // DeviceGray group (brief S1-50, 'Sets with gs references').
             spent.gray_exact[0] == 0 || white
         } else if spent.bpc_iso[0] > 0 && !listed {
             // Left gs by C12 (S1-50 landing 8, ISO 18619 at Perceptual and Saturation): with
@@ -345,7 +347,7 @@ fn group_target_matches_gs() {
             let (lcms, lcms_spent, _) = z3_row(&doc, &planes, &options, r, fill, &icc);
             lcms == want && lcms_spent.bpc_iso == spent.bpc_iso
         } else if listed {
-            // Ушла по Ц1: точный счёт на 8 битах, с видом Ц1 в наборе — = gs.
+            // Went away by Ts1: the exact count at 8 bits, with the kind Ts1 in the set — = gs.
             *departed.entry((r[0], r[1])).or_default() += 1;
             let options = Options {
                 color_gs: options.color_gs.with(crate::ColorKind::Gray),
@@ -363,7 +365,7 @@ fn group_target_matches_gs() {
             e.0 += 1;
         } else if e.2.len() < 3 {
             e.2.push(format!(
-                "{} {}: gs {want:?}, цель {got:?}, счёт Ц1 {:?}",
+                "{} {}: gs {want:?}, target {got:?}, count Ts1 {:?}",
                 r[2], r[3], spent.gray_exact
             ));
         }
@@ -373,7 +375,7 @@ fn group_target_matches_gs() {
     for (cont, (ok, n, bad)) in &stats {
         assert_eq!(ok, n, "{cont}: {bad:?}");
     }
-    // Список не устарел: каждая его пара ушла хотя бы одной строкой.
+    // The list is not stale: each of its pairs went away by at least one row.
     for (cont, object, why) in GRAY_GROUPS {
         assert!(
             departed.contains_key(&(*cont, *object)),
@@ -382,30 +384,30 @@ fn group_target_matches_gs() {
     }
 }
 
-/// Пары «контейнер, объект» З3, строки которых уходят от gs по виду Ц1 (бриф S1-50,
-/// посадка 1, «Наборы с эталонами gs»; вариант ожидания по строке): в таблице — замер gs;
-/// по стандарту строка ≠ gs и точный под-счёт Ц1 на 8 битах > 0, с видом Ц1 в наборе
-/// (`gray_curve`) — = gs без счёта. Причина — третьим полем.
+/// The Z3 pairs 'container, object' whose rows go away from gs by the kind Ts1 (brief S1-50, part
+/// 1, 'Sets with gs references'; the expectation variant per row): in the table — the gs
+/// measurement; by the standard the row ≠ gs and the exact Ts1 sub-count at 8 bits > 0, with the
+/// kind Ts1 in the set (`gray_curve`) — = gs without a count. The reason — the third field.
 const GRAY_GROUPS: &[(&str, &str, &str)] = &[
     (
         "cmykGrayPerc",
         "gray",
-        "серое в группе DeviceCMYK при P — K = 1 − g (§10.4.2.3); gs — кривая K по намерению",
+        "gray in a DeviceCMYK group under P — K = 1 − g (§10.4.2.3); gs — the K curve by the intent",
     ),
     (
         "grayInRGB",
         "cmyk",
-        "DeviceCMYK в группе DeviceGray — §10.4.2.3 (толкование 10); gs — связь выход → sGrey",
+        "DeviceCMYK in a DeviceGray group — §10.4.2.3 (interpretation 10); gs — the link output → sGrey",
     ),
     (
         "iccP",
         "gray",
-        "серое в ICC CMYK-группе — K = 1 − g; gs — кривая K (тон 0,1328 при R расходится)",
+        "gray in an ICC CMYK group — K = 1 − g; gs — the K curve (tint 0.1328 at R diverges)",
     ),
     (
         "iccPGray",
         "gray",
-        "серое в ICC CMYK-группе при P — K = 1 − g; gs — кривая K по намерению",
+        "gray in an ICC CMYK group under P — K = 1 − g; gs — the K curve by the intent",
     ),
     ("isoGray", "cmyk", BUFFER),
     ("isoGray", "gray", BUFFER),
@@ -421,11 +423,11 @@ const GRAY_GROUPS: &[(&str, &str, &str)] = &[
     ("sepCS", "rgb", BUFFER),
 ];
 
-const BUFFER: &str = "буфер группы DeviceGray в CMYK — K = 1 − b (ISO 32000-2 §11.7.2, §10.3.2 → §10.4.2.3); gs — связь sGrey → выход";
+const BUFFER: &str = "the DeviceGray group buffer into CMYK — K = 1 − b (ISO 32000-2 §11.7.2, §10.3.2 → §10.4.2.3); gs — the link sGrey → output";
 
-/// Одна строка З3: объект → буфер группы → пространство родителя → пластины (8 бит:
-/// процессные и плашки); счёт перевода; был ли на пути белый буфер DeviceGray,
-/// переведённый в CMYK (связь sGrey и K = 1 − b на нём совпадают).
+/// One Z3 row: object → group buffer → parent space → plates (8 bits: process colourants and spot
+/// colourants); the conversion count; whether a white DeviceGray buffer converted to CMYK was on
+/// the path (the link sGrey and K = 1 − b on it coincide).
 fn z3_row(
     doc: &Document,
     planes: &crate::Planes,
@@ -487,9 +489,9 @@ fn z3_row(
     (got, converter.spent(), white)
 }
 
-/// Цель «пластины» — поведение S1-15: те же значения, что без цели; группа в пространстве
-/// пластин (`/CS /DeviceCMYK` при CMYK рецепта, равном выходному) — те же значения, что
-/// пластины, у всех видов заливок замеров.
+/// The target 'plates' — the S1-15 behaviour: the same values as without a target; a group in the
+/// plate space (`/CS /DeviceCMYK` with the recipe CMYK equal to the output) — the same values as
+/// the plates, for all kinds of measurement fills.
 #[test]
 fn planes_target_is_default() {
     let mut objects = BTreeMap::new();
@@ -541,12 +543,12 @@ fn planes_target_is_default() {
     }
 }
 
-// ---- бриф S1-29: процессные краски и `/All` в группах со своим пространством (A2) ----
+// ---- brief S1-29: process colourants and `/All` in groups with their own space (A2) ----
 
-/// Пространства S1-29: процессные имена (`SC`, `DC`, `IC`) и их двойники с именами не на
-/// пластинах (`SZ`, `DZ`, `IZ`: те же запасные и функции — значит, через запасное);
-/// `/All` с запасными CMYK (`AL`), серым (`AG`), CalRGB (`AC`) и с функцией не той
-/// размерности (`AB`); плашка `SpotA` (`SA`); ICCBased PSO (`IP`) и выходной (`II`).
+/// The S1-29 spaces: process names (`SC`, `DC`, `IC`) and their twins with names not on the plates
+/// (`SZ`, `DZ`, `IZ`: the same alternates and functions — so through the alternate); `/All` with
+/// alternates CMYK (`AL`), gray (`AG`), CalRGB (`AC`) and with a function of the wrong dimension
+/// (`AB`); the spot colourant `SpotA` (`SA`); ICCBased PSO (`IP`) and the output one (`II`).
 fn s129_file() -> Vec<u8> {
     let mut objects = BTreeMap::new();
     objects.insert(12, stream("/N 4", &fixture(testing::PSO)));
@@ -584,8 +586,8 @@ fn s129_file() -> Vec<u8> {
     file(content.as_bytes(), &res, &objects)
 }
 
-/// Заливки по именам ресурсов и плоскости страницы без `SpotZ` и `SpotY` (их нет на
-/// пластинах — Separation и DeviceN с ними идут через запасное).
+/// Fills by resource names and the planes of the page without `SpotZ` and `SpotY` (they are not on
+/// the plates — Separation and DeviceN with them go through the alternate).
 struct S129 {
     doc: Document,
     spaces: BTreeMap<&'static str, Arc<ColorSpace>>,
@@ -628,7 +630,7 @@ fn s129() -> S129 {
     }
 }
 
-/// Рецепт с CMYK PSO (≠ выходному ISOcoated): `/CS /DeviceCMYK` — не родное.
+/// A recipe with CMYK PSO (≠ the output ISOcoated): `/CS /DeviceCMYK` is not native.
 fn pso_options() -> Options {
     Options {
         profiles: Arc::new(Profiles::new(
@@ -646,8 +648,8 @@ impl S129 {
         self.spaces[name].clone()
     }
 
-    /// Конвертер рецепта `options` с целью — группой пространства `group` (`None` —
-    /// пластины).
+    /// The converter of the recipe `options` with the target — a group of the space `group` (`None`
+    /// — plates).
     fn converter(&self, options: &Options, group: Option<&ColorSpace>) -> Converter<'_> {
         let mut converter = Converter::new(&self.doc, &self.planes, options).unwrap();
         if let Some(space) = group {
@@ -657,7 +659,7 @@ impl S129 {
         converter
     }
 
-    /// Значения и итог рисования.
+    /// The values and the result of drawing.
     fn paint(
         &self,
         converter: &mut Converter<'_>,
@@ -671,14 +673,14 @@ impl S129 {
         (values, painted)
     }
 
-    /// Группы со своим пространством (не выходным): рецепт и `/CS`.
+    /// Groups with their own space (not the output one): the recipe and `/CS`.
     fn own_groups(&self) -> Vec<(&'static str, Options, ColorSpace)> {
         vec![
             ("Gray", Options::default(), ColorSpace::DeviceGray),
             ("RGB", Options::default(), ColorSpace::DeviceRGB),
             ("ICC PSO", Options::default(), (*self.space("IP")).clone()),
             (
-                "DeviceCMYK, рецепт PSO",
+                "DeviceCMYK, recipe PSO",
                 pso_options(),
                 ColorSpace::DeviceCMYK,
             ),
@@ -686,10 +688,10 @@ impl S129 {
     }
 }
 
-/// Р1: в группе со своим пространством Separation с процессным именем, DeviceN с
-/// процессным именем и плашкой и Indexed над ними — целиком через запасное: те же
-/// значения, что у двойников с именами не на пластинах (плашка DeviceN тоже не пишется).
-/// An ICCBased CMYK group is outside (S1-50 C10, ISO 32000-2 §11.7.2 (a)):
+/// R1: in a group with its own space Separation with a process name, DeviceN with a process name
+/// and a spot colourant and Indexed over them — wholly through the alternate: the same values as
+/// for the twins with names not on the plates (a DeviceN spot colourant is not written either). An
+/// ICCBased CMYK group is outside (S1-50 C10, ISO 32000-2 §11.7.2 (a)):
 /// [`c10_process_names_are_icc_cmyk_group_components`].
 #[test]
 fn s129_process_ink_in_own_group_goes_by_alternate() {
@@ -713,9 +715,9 @@ fn s129_process_ink_in_own_group_goes_by_alternate() {
     }
 }
 
-/// Р1: родные пространства — ICCBased с байтами выходного профиля и `/CS /DeviceCMYK` при
-/// CMYK рецепта = выходному — краска напрямую, как на пластинах; `/CS /DeviceCMYK` при CMYK
-/// рецепта ≠ выходному — не родное (группа не в пространстве пластин).
+/// R1: native spaces — ICCBased with the bytes of the output profile and `/CS /DeviceCMYK` with the
+/// recipe CMYK = the output — the colourant directly, as on the plates; `/CS /DeviceCMYK` with the
+/// recipe CMYK ≠ the output — not native (the group is not in the plate space).
 #[test]
 fn s129_native_groups_paint_directly() {
     let t = s129();
@@ -771,10 +773,10 @@ fn by_standard(converter: Converter<'_>) -> bool {
         .any(|w| w.code == crate::BY_STANDARD)
 }
 
-/// Р1: the `pdf.by_standard` record only in a CMYK group that is not the output (gs writes the
-/// ink into its channel); in Gray and RGB groups (gs also through the alternate) and in a mask,
-/// no record. In an
-/// ICCBased CMYK group the engine paints the component as gs does (S1-50 C10): no record.
+/// R1: the `pdf.by_standard` record only in a CMYK group that is not the output (gs writes the ink
+/// into its channel); in Gray and RGB groups (gs also through the alternate) and in a mask, no
+/// record. In an ICCBased CMYK group the engine paints the component as gs does (S1-50 C10): no
+/// record.
 #[test]
 fn s129_by_standard_only_in_cmyk_groups() {
     let t = s129();
@@ -790,9 +792,8 @@ fn s129_by_standard_only_in_cmyk_groups() {
     assert!(!by_standard(mask));
 }
 
-/// Р1, «Кеш»: один объект пространства (одна запись ресурсов) на странице, в родной и в
-/// не родной группе одного конвертера — в каждой цели то же, что у отдельного конвертера
-/// с одной этой целью.
+/// R1, 'Cache': one space object (one resource entry) on a page, in a native and a non-native group
+/// of one converter — in each target the same as for a separate converter with this one target.
 #[test]
 fn s129_one_space_object_keeps_decision_per_target() {
     let t = s129();
@@ -832,17 +833,17 @@ fn s129_one_space_object_keeps_decision_per_target() {
     }
 }
 
-/// Значение `/All` тона t в аддитивном канале цели — путь T дополнения: cv(32760 −
-/// frac(t)) (замер шага 1 S1-29, `allpath`: 256 из 256 у тонов k/256).
+/// The value of `/All` of tone t in an additive channel of the target — path T of the complement:
+/// cv(32760 − frac(t)) (measurement of step 1 of S1-29, `allpath`: 256 of 256 for tones k/256).
 fn all_additive(t: f32) -> u16 {
     crate::quant::cv(crate::quant::FRAC_MAX - crate::quant::frac_t(t))
 }
 
-/// Р2: `/All` тона t в группе со своим пространством — процессные каналы как цвет группы
-/// «полная краска» (Gray, RGB — 1 − t: при t = 0,25 то же, что цвет группы 0,75; CMYK —
-/// t: то же, что `/All` на пластинах), плашки — как `/All` на пластинах (путь T);
-/// запасное не действует (запасные CMYK и серый — одно). Тон 114/256 различает путь T и
-/// путь K от 1 − t (замер шага 1, `allpath`).
+/// R2: `/All` of tone t in a group with its own space — the process channels as the group colour
+/// 'full colourant' (Gray, RGB — 1 − t: at t = 0.25 the same as the group colour 0.75; CMYK — t:
+/// the same as `/All` on the plates), the spot colourants — as `/All` on the plates (path T); the
+/// alternate does not act (the alternates CMYK and gray are the same). The tone 114/256
+/// distinguishes path T and path K from 1 − t (measurement of step 1, `allpath`).
 #[test]
 fn s129_all_in_own_group_is_group_color() {
     let t = s129();
@@ -860,10 +861,10 @@ fn s129_all_in_own_group_is_group_color() {
         let (all, painted) = t.paint(&mut a, &t.space("AL"), &[0.25]);
         assert_eq!(painted, crate::Painted::Ink, "{label}");
         let (gray_all, _) = t.paint(&mut a, &t.space("AG"), &[0.25]);
-        assert_eq!(all, gray_all, "{label}: запасное не действует");
+        assert_eq!(all, gray_all, "{label}: the alternate does not apply");
         let mut b = t.converter(&options, Some(&group));
         let (want, _) = t.paint(&mut b, &own, &components);
-        assert_eq!(all[..4], want[..4], "{label}: цвет группы");
+        assert_eq!(all[..4], want[..4], "{label}: the group colour");
         for tone in [0.25f32, 114.0 / 256.0] {
             let (all, _) = t.paint(&mut a, &t.space("AL"), &[tone]);
             let mut page = t.converter(&options, None);
@@ -872,18 +873,18 @@ fn s129_all_in_own_group_is_group_color() {
                 assert!(all[..channels].iter().all(|&v| v == all_additive(tone)));
                 assert!(all[channels..4].iter().all(|&v| v == 0), "{label}");
             } else {
-                assert_eq!(all[..4], on_page[..4], "{label} {tone}: путь T");
+                assert_eq!(all[..4], on_page[..4], "{label} {tone}: path T");
             }
             assert!(t.planes.count() > 4);
-            assert_eq!(all[4..], on_page[4..], "{label} {tone}: плашки");
+            assert_eq!(all[4..], on_page[4..], "{label} {tone}: spot colourants");
         }
     }
 }
 
-/// Р2: `/All` тона t в маске — серый 1 − t (при t = 0,25 то же, что DeviceGray 0,75 в
-/// маске; путь T дополнения — замер `allpath`); запасное не действует. Во вложенной
-/// группе маски со служебным RGB — цвет группы (1 − t), без плашек; запасное CMYK там без
-/// модели (`mask_prepared_described` S1-20) — `R5+`.
+/// R2: `/All` of tone t in a mask — gray 1 − t (at t = 0.25 the same as DeviceGray 0.75 in a mask;
+/// path T of the complement — the `allpath` measurement); the alternate does not act. In a nested
+/// mask group with a service RGB — the group colour (1 − t), without spot colourants; the alternate
+/// CMYK there has no model (`mask_prepared_described` S1-20) — `R5+`.
 #[test]
 fn s129_all_in_mask() {
     let t = s129();
@@ -906,14 +907,17 @@ fn s129_all_in_mask() {
     let (got, painted) = t.paint(&mut nested, &t.space("AG"), &[0.25]);
     assert_eq!(painted, crate::Painted::Ink);
     assert_eq!(got[..4], want[..4]);
-    assert!(got[4..].iter().all(|&v| v == 0), "в маске плашек нет");
+    assert!(
+        got[4..].iter().all(|&v| v == 0),
+        "no spot colourants in the mask"
+    );
     let (_, painted) = t.paint(&mut nested, &t.space("AL"), &[0.25]);
     assert_eq!(painted, crate::Painted::Unready);
 }
 
-/// Р2: запасное и функция `/All` готовятся до проверки имени (§8.6.6.4: «valid values
-/// shall still be provided»): запасное CalRGB в маске — `R5+`, функция не той
-/// размерности — отказ, как на пластинах.
+/// R2: the alternate and the function of `/All` are prepared before the name check (§8.6.6.4:
+/// 'valid values shall still be provided'): the alternate CalRGB in a mask — `R5+`, a function of
+/// the wrong dimension — a refusal, as on the plates.
 #[test]
 fn s129_all_prepares_alternate_first() {
     let t = s129();
@@ -938,10 +942,10 @@ fn s129_all_prepares_alternate_first() {
     );
 }
 
-/// 16-битный перевод буфера (бриф S1-30, Р2): [`BufferConvert::convert16`] — та же связь,
-/// что у [`BufferConvert::convert`], без ×257 и сведения. На 8-битных значениях, расширенных
-/// ×257, сведённый выход 16-битного перевода равен 8-битному переводу — два пути к одному
-/// ответу; тождество копирует отсчёты как есть.
+/// The 16-bit buffer conversion (brief S1-30, R2): [`BufferConvert::convert16`] — the same link as
+/// [`BufferConvert::convert`], without ×257 and the reduction. On 8-bit values extended ×257 the
+/// reduced output of the 16-bit conversion equals the 8-bit conversion — two paths to one answer;
+/// identity copies the samples as is.
 #[test]
 fn convert16_matches_convert_on_widened() {
     let doc = open(file(b"", "<< >>", &BTreeMap::new()));
@@ -980,7 +984,7 @@ fn convert16_matches_convert_on_widened() {
             assert_eq!(narrowed, dst8, "{from:?} → {to:?}");
             if link.is_identity() {
                 identities += 1;
-                assert_eq!(dst16, src16, "{from:?}: тождество");
+                assert_eq!(dst16, src16, "{from:?}: identity");
             } else {
                 links += 1;
             }
@@ -988,14 +992,14 @@ fn convert16_matches_convert_on_widened() {
     }
     assert!(
         links > 0 && identities > 0,
-        "связей {links}, тождеств {identities}"
+        "links {links}, identities {identities}"
     );
 }
 
-// --- S1-71, П1, шаг 1: устройство RGB или серого (`design.md` Р1–Р4) ---
+// --- S1-71, P1, step 1: an RGB or gray device (`design.md` R1–R4) ---
 
-/// Рецепт устройства модели `output`: профили набора — sGrey, sRGB, ISOcoated; профиль
-/// устройства — `output`.
+/// A recipe of a device of the model `output`: the profiles of the set — sGrey, sRGB, ISOcoated;
+/// the device profile — `output`.
 fn device_options(output: &[u8]) -> Options {
     Options {
         profiles: Arc::new(Profiles::new(
@@ -1008,10 +1012,10 @@ fn device_options(output: &[u8]) -> Options {
     }
 }
 
-/// Страница S1-71: Separation и DeviceN с процессными именами и их двойники с плашками
-/// (одно запасное и одна функция), `/All`, `/None`, DeviceN из одних `None`, NChannel
-/// `[/Cyan /Spot]` с `/Process` DeviceCMYK и записью `/Colorants` у `Spot` (М22), его
-/// двойник без NChannel, Separation с запасным DeviceCMYK «полный Cyan», ICCBased sRGB.
+/// The S1-71 page: Separation and DeviceN with process names and their twins with spot colourants
+/// (one alternate and one function), `/All`, `/None`, DeviceN of `None` only, NChannel `[/Cyan
+/// /Spot]` with `/Process` DeviceCMYK and a `/Colorants` entry for `Spot` (M22), its twin without
+/// NChannel, Separation with the alternate DeviceCMYK 'full Cyan', ICCBased sRGB.
 struct S171 {
     doc: Document,
     spaces: BTreeMap<&'static str, Arc<ColorSpace>>,
@@ -1086,7 +1090,7 @@ impl S171 {
         self.spaces[name].clone()
     }
 
-    /// Конвертер устройства без плоскостей плашек (бриф S1-71, шаг 3 п. 3).
+    /// A device converter without spot colourant planes (brief S1-71, step 3 item 3).
     fn converter(&self, options: &Options) -> Converter<'_> {
         Converter::new(&self.doc, &crate::Planes::default(), options).unwrap()
     }
@@ -1104,8 +1108,8 @@ impl S171 {
     }
 }
 
-/// Шаг 1 п. 1: группа `/CS /DeviceRGB` на RGB-устройстве и `/DeviceGray` на сером — вид
-/// `Output`: тождество при закрытии; на пластинах — прежний вид RGB со связью.
+/// Step 1 item 1: a group `/CS /DeviceRGB` on an RGB device and `/DeviceGray` on a gray one — the
+/// kind `Output`: identity on closing; on plates — the earlier RGB kind with a link.
 #[test]
 fn s171_device_family_group_is_output() {
     let t = s171();
@@ -1134,7 +1138,8 @@ fn s171_device_family_group_is_output() {
                 .unwrap()
                 .is_identity()
         );
-        // ICCBased с профилем, побайтно равным профилю устройства, — тоже вид `Output`.
+        // ICCBased with a profile byte-for-byte equal to the device profile is also the kind
+        // `Output`.
         if model == crate::link::Model::Rgb {
             let icc = c.group_space(&t.space("IR")).unwrap().unwrap();
             assert!(icc.is_output(), "ICCBased sRGB");
@@ -1146,9 +1151,9 @@ fn s171_device_family_group_is_output() {
     assert!(!rgb.is_output());
 }
 
-/// Шаг 1 п. 2 (Р3): на устройстве RGB или серого процессные имена недоступны —
-/// Separation и DeviceN с ними рисуются через запасное, как двойники с плашками; на
-/// пластинах — по-разному (`/Cyan` — в свою пластину).
+/// Step 1 item 2 (R3): on an RGB or gray device the process names are unavailable — Separation and
+/// DeviceN with them are drawn through the alternate, like the twins with spot colourants; on
+/// plates — differently (`/Cyan` — into its own plate).
 #[test]
 fn s171_names_go_by_alternate_on_device() {
     let t = s171();
@@ -1159,17 +1164,17 @@ fn s171_names_go_by_alternate_on_device() {
             let (a, pa) = S171::paint(&mut c, &t.space(named), comps);
             let (b, _) = S171::paint(&mut c, &t.space(twin), comps);
             assert_eq!(pa, crate::Painted::Ink, "{output} {named}");
-            assert_eq!(a, b, "{output} {named}: через запасное");
+            assert_eq!(a, b, "{output} {named}: via the alternate");
         }
     }
     let mut plates = t.converter(&Options::default());
     let (a, _) = S171::paint(&mut plates, &t.space("SC"), &[0.6]);
     let (b, _) = S171::paint(&mut plates, &t.space("SZ"), &[0.6]);
-    assert_ne!(a, b, "пластины: /Cyan — в свою пластину");
+    assert_ne!(a, b, "plates: /Cyan — into its own plate");
 }
 
-/// Шаг 1 п. 2: `All` — дополнение тона во все каналы (§8.6.6.4); `None` и DeviceN из одних
-/// `None` ничего не рисуют (§8.6.6.5).
+/// Step 1 item 2: `All` — the complement of the tone into all channels (§8.6.6.4); `None` and
+/// DeviceN of `None` only draw nothing (§8.6.6.5).
 #[test]
 fn s171_all_and_none_on_device() {
     let t = s171();
@@ -1182,7 +1187,7 @@ fn s171_all_and_none_on_device() {
             all[..channels].iter().all(|&v| v == all_additive(0.25)),
             "{output}"
         );
-        assert_eq!(crate::quant::device_eight(all[0]), 191, "М7");
+        assert_eq!(crate::quant::device_eight(all[0]), 191, "M7");
         for name in ["NO", "NN"] {
             let comps: &[f32] = if name == "NO" { &[1.0] } else { &[1.0, 1.0] };
             let (_, painted) = S171::paint(&mut c, &t.space(name), comps);
@@ -1191,9 +1196,9 @@ fn s171_all_and_none_on_device() {
     }
 }
 
-/// Шаг 1 п. 2 (М22): NChannel `[/Cyan /Spot]` с `/Process` DeviceCMYK на RGB-устройстве —
-/// по компонентам: тона 1 0 — лист CMYK (1, 0, 0, 0) в устройство, как Separation с
-/// запасным DeviceCMYK «полный Cyan»; без NChannel — через запасное (CMYK 0 0 1 0).
+/// Step 1 item 2 (M22): NChannel `[/Cyan /Spot]` with `/Process` DeviceCMYK on an RGB device — by
+/// components: tones 1 0 — the CMYK leaf (1, 0, 0, 0) to the device, like Separation with the
+/// alternate DeviceCMYK 'full Cyan'; without NChannel — through the alternate (CMYK 0 0 1 0).
 #[test]
 fn s171_nchannel_by_components_on_device() {
     let t = s171();
@@ -1202,14 +1207,14 @@ fn s171_nchannel_by_components_on_device() {
     let (nc, _) = S171::paint(&mut c, &t.space("NC"), &[1.0, 0.0]);
     let (qc, _) = S171::paint(&mut c, &t.space("QC"), &[1.0]);
     let (nz, _) = S171::paint(&mut c, &t.space("NZ"), &[1.0, 0.0]);
-    assert_eq!(nc[..3], qc[..3], "по компонентам");
-    assert_ne!(nc[..3], nz[..3], "запасное целиком — другое");
+    assert_eq!(nc[..3], qc[..3], "by components");
+    assert_ne!(nc[..3], nz[..3], "the whole alternate is different");
 }
 
-/// Шаг 1 пп. 3–4: DeviceRGB на RGB-устройстве и DeviceGray на сером — без связи, cv =
-/// ⌊v·65535⌋ и при профиле устройства не sRGB; 8 бит буфера устройства — округлением
-/// (М5: 255, 127, 64; `≫ 8` дал бы 63). ICCBased с байтами профиля RGB набора при
-/// другом профиле устройства — связью.
+/// Step 1 items 3–4: DeviceRGB on an RGB device and DeviceGray on a gray one — without a link, cv =
+/// ⌊v·65535⌋ also with a device profile other than sRGB; the 8 bits of the device buffer — by
+/// rounding (M5: 255, 127, 64; `≫ 8` would give 63). ICCBased with the bytes of the RGB profile of
+/// the set with another device profile — by a link.
 #[test]
 fn s171_device_family_maps_directly() {
     let t = s171();
@@ -1219,34 +1224,34 @@ fn s171_device_family_maps_directly() {
         let options = device_options(&output);
         let mut c = t.converter(&options);
         let (v, _) = S171::paint(&mut c, &Arc::new(ColorSpace::DeviceRGB), &rgb);
-        assert_eq!(v[..3], want[..], "DeviceRGB без связи");
+        assert_eq!(v[..3], want[..], "DeviceRGB without a link");
         let eight = c.eight();
         let bytes: Vec<u8> = v[..3].iter().map(|&cv| eight(cv)).collect();
-        assert_eq!(bytes, [255, 127, 64], "М5");
+        assert_eq!(bytes, [255, 127, 64], "M5");
         let (icc, _) = S171::paint(&mut c, &t.space("IR"), &[0.5; 3]);
         let half = crate::quant::unit(0.5);
         if output[..] == *WIDE {
             assert_ne!(
                 icc[..3],
                 [half; 3],
-                "ICCBased sRGB в другой профиль — связью"
+                "ICCBased sRGB into another profile — by a link"
             );
         } else {
-            assert_eq!(icc[..3], [half; 3], "ICCBased, равный профилю устройства");
+            assert_eq!(icc[..3], [half; 3], "ICCBased equal to the device profile");
         }
     }
     let options = device_options(&fixture(testing::SGREY));
     let mut c = t.converter(&options);
     let (v, _) = S171::paint(&mut c, &Arc::new(ColorSpace::DeviceGray), &[0.5]);
     assert_eq!(v[0], crate::quant::unit(0.5));
-    assert_eq!(c.eight()(v[0]), 127, "М2");
+    assert_eq!(c.eight()(v[0]), 127, "M2");
     let plates = t.converter(&Options::default());
-    assert_eq!(plates.eight()(16383), 63, "пластины — cv ≫ 8");
+    assert_eq!(plates.eight()(16383), 63, "plates — cv ≫ 8");
 }
 
-/// Проверка линейности шейдинга идёт тем же путём, что цвет (`research/26` §6.9): на
-/// устройстве RGB с профилем не sRGB DeviceRGB — без связи, значит «линейно всегда»;
-/// ICCBased sRGB — связью, значит проверка ICC.
+/// The shading linearity check goes by the same path as the colour (`research/26` §6.9): on an RGB
+/// device with a profile other than sRGB DeviceRGB — without a link, so 'always linear'; ICCBased
+/// sRGB — by a link, so an ICC check.
 #[test]
 fn s171_device_shading_linearity_follows_color() {
     use crate::convert::Linearity;
@@ -1254,9 +1259,13 @@ fn s171_device_shading_linearity_follows_color() {
     let options = device_options(WIDE);
     let mut c = t.converter(&options);
     let device = c.shade_space(&ColorSpace::DeviceRGB).expect("DeviceRGB");
-    assert_eq!(device.linearity(), Linearity::Always, "DeviceRGB без связи");
+    assert_eq!(
+        device.linearity(),
+        Linearity::Always,
+        "DeviceRGB without a link"
+    );
     let icc = c.shade_space(&t.space("IR")).expect("ICCBased");
-    assert_eq!(icc.linearity(), Linearity::Icc, "ICCBased sRGB — связью");
+    assert_eq!(icc.linearity(), Linearity::Icc, "ICCBased sRGB — by a link");
 }
 
 /// S1-50 C9 ([`page_group_composes`]): the decision is by the output of the colour options it

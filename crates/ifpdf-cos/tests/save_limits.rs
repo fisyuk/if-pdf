@@ -1,6 +1,7 @@
-//! Бомбы и пределы записи (бриф S1-25, A8, Р13): свой выход всегда открывается теми же
-//! пределами. Замеры времени на 10⁶ объектов — стенд `save_stand --bombs` (release).
-//! Пределы дописывания — у продукта (бриф S1-51, Т1): `pdfe-incremental/tests/save_limits.rs`.
+//! Bombs and limits of writing (brief S1-25, A8, R13): the own output always opens with the same
+//! limits. The time measurements on 10⁶ objects are the stand `save_stand --bombs` (release). The
+//! limits of appending belong to the product (brief S1-51, T1):
+//! `pdfe-incremental/tests/save_limits.rs`.
 use std::collections::BTreeSet;
 
 use ifpdf_cos::testing::compare::{Failure, roundtrip_with};
@@ -34,19 +35,19 @@ fn refusal(
 ) -> ifpdf_cos::Error {
     match roundtrip_with(bytes, limits, options, &BTreeSet::new(), edit) {
         Err(Failure::Save(error)) => error,
-        other => panic!("ждали отказ записи, а не {:?}", other.map(|_| ())),
+        other => panic!("expected a write refusal, not {:?}", other.map(|_| ())),
     }
 }
 
 #[test]
 fn hostile_size_is_a_limit_without_a_table() {
-    // /Size 4·10⁹ при паре объектов: полная запись — Limit, таблица не строится.
+    // /Size 4·10⁹ with a couple of objects: the full write is Limit, the table is not built.
     let bytes = base("/Size 4000000000 /Root 1 0 R", |_, _| {});
     let started = std::time::Instant::now();
     let error = refusal(&bytes, &Limits::default(), &full(), |_| Ok(()));
     assert_eq!(error.kind, ErrorKind::Limit);
     assert!(started.elapsed().as_secs() < 5);
-    // Таблица 0 51 при /Size 10⁶: номер нового объекта — 51, полная запись — Limit.
+    // A table 0 51 with /Size 10⁶: the number of a new object is 51, the full write is Limit.
     let bytes = base("/Size 1000000 /Root 1 0 R", |builder, rows| {
         for number in 5..51 {
             let at = builder.obj(number, 0, b"null");
@@ -67,7 +68,7 @@ fn output_above_file_bytes_is_a_limit() {
         file_bytes: bytes.len() + 1_000,
         ..Limits::default()
     };
-    // Без сжатия: данные пишутся как есть.
+    // Without compression: the data is written as is.
     let plain = SaveOptions {
         compress: false,
         ..full()
@@ -85,7 +86,8 @@ fn output_above_file_bytes_is_a_limit() {
 
 #[test]
 fn long_reference_chain_is_stripped_without_recursion() {
-    // Цепочка ссылок 1 → 2 → … → N: обход Р10 и запись — без рекурсии по ссылкам.
+    // A chain of references 1 → 2 → … → N: the R10 traversal and the write are without recursion
+    // over references.
     const COUNT: u32 = 200_000;
     let limits = Limits {
         entries: 2 * COUNT as usize,

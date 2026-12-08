@@ -1,10 +1,10 @@
-//! Разбор CMap и деление строки (бриф S1-41, Р1, Р2, Р13; замеры gs — `measurements.md`,
-//! «Шаг 2.1»).
+//! Parse of a CMap and division of a string (brief S1-41, R1, R2, R13; gs measurements:
+//! `measurements.md`, 'Step 2.1').
 use std::collections::BTreeSet;
 
 use super::*;
 
-/// Тело CMap-потока вокруг записей `text`.
+/// The body of a CMap stream around the entries `text`.
 fn body(text: &str) -> Vec<u8> {
     format!(
         "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
@@ -51,7 +51,7 @@ fn stream(text: &str) -> CMap {
     load_stream(&body(text)).unwrap()
 }
 
-/// Все коды с записью (свои и основы) по возрастанию (длина, код).
+/// All codes with an entry (own and of the base) ascending (length, code).
 fn codes(cmap: &CMap, out: &mut BTreeSet<(usize, u64)>) {
     for table in [&cmap.cids, &cmap.notdefs] {
         for &(first, last, _) in &table.pieces {
@@ -67,8 +67,8 @@ fn codes(cmap: &CMap, out: &mut BTreeSet<(usize, u64)>) {
     }
 }
 
-/// А1: каждая из 141 CMap блоба разбирается; коды с записью и их CID — как у скрипта
-/// `method/cmapcount.py` (число и свёртка FNV-1a).
+/// A1: each of the 141 CMaps of the blob parses; the codes with an entry and their CIDs are as in
+/// the script `method/cmapcount.py` (the count and the FNV-1a fold).
 #[test]
 fn predefined_match_script() {
     let want = include_str!("counts.tsv");
@@ -81,7 +81,7 @@ fn predefined_match_script() {
             u64::from_str_radix(parts.next().unwrap(), 16).unwrap(),
         );
         let cmap = load_predefined(name)
-            .unwrap_or_else(|| panic!("{name}: нет в блобе"))
+            .unwrap_or_else(|| panic!("{name}: not in the blob"))
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         let mut all = BTreeSet::new();
         codes(&cmap, &mut all);
@@ -90,15 +90,15 @@ fn predefined_match_script() {
             let bytes = &code.to_be_bytes()[8 - len..];
             let (cid, used) = cmap
                 .lookup(bytes)
-                .unwrap_or_else(|| panic!("{name}: {code:x} без записи"));
+                .unwrap_or_else(|| panic!("{name}: {code:x} without an entry"));
             assert_eq!(used, len, "{name}: {code:x}");
             let text: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
             for b in format!("{text}:{cid}\n").bytes() {
                 h = (h ^ u64::from(b)).wrapping_mul(0x100000001b3);
             }
         }
-        assert_eq!(all.len(), count, "{name}: число кодов");
-        assert_eq!(h, hash, "{name}: свёртка");
+        assert_eq!(all.len(), count, "{name}: number of codes");
+        assert_eq!(h, hash, "{name}: hash");
         assert!(cmap.notes.is_empty(), "{name}: {:?}", cmap.notes);
         seen += 1;
     }
@@ -106,7 +106,7 @@ fn predefined_match_script() {
     assert_eq!(index().count(), 141);
 }
 
-/// `-V` — `/WMode 1` своего тела; основа `usecmap` (`-H`) — общая с `-H`.
+/// `-V` is `/WMode 1` of its own body; the `usecmap` base (`-H`) is shared with `-H`.
 #[test]
 fn vertical_and_base_shared() {
     let h = load_predefined("90ms-RKSJ-H").unwrap().unwrap();
@@ -114,14 +114,14 @@ fn vertical_and_base_shared() {
     assert_eq!((h.wmode, v.wmode), (0, 1));
     assert!(Arc::ptr_eq(v.base.as_ref().unwrap(), &h));
     assert!(load_predefined("UniAKR-UTF16-H").is_none());
-    // `Identity-H`/`-V` — встроенные (ревью диффа посадки 2, Ж1): CID = код, `-V` — WMode 1.
+    // `Identity-H`/`-V` are built in (diff review of part 2, Zh1): CID = code, `-V` is WMode 1.
     let ih = load_predefined("Identity-H").unwrap().unwrap();
     let iv = load_predefined("Identity-V").unwrap().unwrap();
     assert_eq!((ih.wmode, iv.wmode), (0, 1));
     assert_eq!(cids(&ih, "0000 0102 FFFF 41"), [0, 0x102, 0xFFFF, 0]);
 }
 
-/// Деление по §9.7.6.2–9.7.6.3 там, где gs делит так же (замер 2.1).
+/// Division by §9.7.6.2–9.7.6.3 where gs divides the same way (measurement 2.1).
 #[test]
 fn division_as_gs() {
     let m = stream(MIXED);
@@ -161,32 +161,32 @@ fn division_as_gs() {
     assert_eq!(cids(&f, "8140 41"), [9, 66]);
 }
 
-/// Неверные и неотображённые коды — по стандарту (gs делит иначе, замер 2.1).
+/// Invalid and unmapped codes follow the standard (gs divides differently, measurement 2.1).
 #[test]
 fn division_by_standard() {
     let tie = stream(
         "2 begincodespacerange <8140> <817E> <81A0A1> <81FEFE> endcodespacerange\n\
          2 begincidrange <8140> <817E> 100 <81A0A1> <81A0FE> 2000 endcidrange",
     );
-    // §9.7.6.3 б): равные частичные — самое короткое пространство (gs: 0, 0).
+    // §9.7.6.3 b): equal partial matches give the shortest range (gs: 0, 0).
     assert_eq!(cids(&tie, "8130 8141"), [0, 101]);
     let space = stream(
         "2 begincodespacerange <00> <7F> <8040> <81A0> endcodespacerange\n\
          1 begincidrange <00> <7F> 1 endcidrange\n1 begincidchar <80B0> 500 endcidchar",
     );
-    // Побайтно 80B0 вне <8040>…<81A0> (gs по записи — 500).
+    // Byte by byte 80B0 is outside <8040>…<81A0> (gs by the entry: 500).
     assert_eq!(cids(&space, "80B0 41"), [0, 66]);
     assert_eq!(kinds(&space, "80B0 41"), [Kind::Invalid, Kind::Mapped]);
     let gbk = stream(
         "3 begincodespacerange <00> <7F> <81308130> <8139FE39> <8140> <81FE> endcodespacerange\n\
          1 begincidrange <00> <7F> 1 endcidrange",
     );
-    // Верный 4-байтовый без записи — один код (gs — по байту).
+    // A valid 4-byte code without an entry is one code (gs: byte by byte).
     assert_eq!(cids(&gbk, "81308130 41"), [0, 66]);
     assert_eq!(kinds(&gbk, "81308130 41"), [Kind::Unmapped, Kind::Mapped]);
 }
 
-/// Где стандарт молчит — как gs: поздняя запись, прямоугольник, отброшенные записи.
+/// Where the standard is silent, as gs does: a later entry, a rectangle, dropped entries.
 #[test]
 fn records_as_gs() {
     let late = stream(&format!(
@@ -242,15 +242,15 @@ fn records_as_gs() {
         nine.notes,
         ["CMap entries dropped (code longer than 8 bytes): 1"]
     );
-    // Прямоугольник шире 256 строк — перебором.
+    // A rectangle wider than 256 rows: by linear search.
     let big = stream(
         "1 begincodespacerange <000000> <FFFFFF> endcodespacerange\n\
          1 begincidrange <000000> <FFFFFF> 0 endcidrange",
     );
     assert_eq!(big.cids.wide.len(), 1);
     assert_eq!(cids(&big, "000102 FFFFFF"), [258, 0xFF_FFFF]);
-    // 8-байтовый прямоугольник: номер кода + CID за `u64` — CID 0, не переполнение
-    // (ревью диффа посадки 2, С1).
+    // An 8-byte rectangle: the code number + a CID beyond `u64` is CID 0, no overflow (diff review
+    // of part 2, S1).
     let eight = stream(
         "1 begincodespacerange <0000000000000000> <FFFFFFFFFFFFFFFF> endcodespacerange\n\
          1 begincidrange <0000000000000000> <FFFFFFFFFFFFFFFF> 1 endcidrange",
@@ -258,8 +258,8 @@ fn records_as_gs() {
     assert_eq!(split(&eight, &hex("FFFFFFFFFFFFFFFF")), [(0, 8)]);
 }
 
-/// Предел «широких» прямоугольников — на всю цепочку основ: поиск кода идёт по цепочке
-/// (ревью диффа посадки 2, М1).
+/// The limit on 'wide' rectangles covers the whole chain of bases: the code lookup goes along the
+/// chain (diff review of part 2, M1).
 #[test]
 fn wide_limit_on_chain() {
     let wide = |from: u32, count: u32| {
@@ -278,8 +278,8 @@ fn wide_limit_on_chain() {
     assert!(assemble(parse(&wide(40, 25)).unwrap(), Some(base)).is_err());
 }
 
-/// `usecmap` тела и битые потоки (Р5): оператор пропускается, обрыв и пустое пространство —
-/// ошибка.
+/// `usecmap` of the body and broken streams (R5): the operator is skipped; a truncation and an
+/// empty codespace range are an error.
 #[test]
 fn base_and_broken() {
     let rk = load_predefined("90ms-RKSJ-H").unwrap().unwrap();
@@ -301,7 +301,7 @@ fn base_and_broken() {
     assert_eq!(stream(&format!("{BYTE}/WMode 1 def")).wmode, 1);
 }
 
-/// Битый блоб — ошибка, не паника; длина — ровно по индексу.
+/// A broken blob is an error, not a panic; the length is exactly by the index.
 #[test]
 fn broken_blob() {
     let total = index().map(|(_, at, len, _)| at + len).max().unwrap();
@@ -316,7 +316,7 @@ fn broken_blob() {
     assert!(unpack(compressed(), total - 1).is_err());
 }
 
-/// А6: откат «частичное совпадение §9.7.6.3 б) снято» проваливает свои случаи деления.
+/// A6: the rollback 'the partial match of §9.7.6.3 b) is removed' fails its division cases.
 #[test]
 fn rollback_partial() {
     let cases: Vec<(&str, &str, Vec<u32>)> = vec![
@@ -368,5 +368,235 @@ fn rollback_partial() {
         }
         failed += usize::from(&got != want);
     }
-    assert_eq!(failed, 2, "откат проваливает свои случаи");
+    assert_eq!(failed, 2, "the rollback fails its cases");
+}
+
+/// A ToUnicode stream around the entries `text`.
+fn tounicode(text: &str) -> ToUnicode {
+    load_tounicode(&body(&format!(
+        "1 begincodespacerange <0000> <FFFF> endcodespacerange\n{text}"
+    )))
+    .unwrap()
+}
+
+/// The scalars `text` gives for the two-byte code `code`, and whether it replaced a surrogate.
+fn scalars_of(t: &ToUnicode, code: u64) -> Option<(String, bool)> {
+    let mut out = Vec::new();
+    t.text(2, code, &mut out)
+        .map(|replaced| (out.into_iter().collect(), replaced))
+}
+
+/// The `what` of each warning of the map, in order (`Tally::warnings`).
+fn kinds_of(t: &ToUnicode) -> Vec<&'static str> {
+    const WHAT: [&str; 5] = [
+        "empty destination",
+        "odd length",
+        "over 512 bytes",
+        "past the bound",
+        "undefined shape",
+    ];
+    t.warnings()
+        .iter()
+        .map(|w| {
+            assert_eq!((w.code, w.object), ("pdf.gs_reading", None), "{w}");
+            WHAT.into_iter()
+                .find(|what| w.text.contains(what))
+                .unwrap_or("?")
+        })
+        .collect()
+}
+
+/// `ToUnicode::text` (brief S1-77, decisions 2, 5, 7, 13, 14): destinations decode as UTF-16BE
+/// (§9.10.3), `bfrange` strings grow byte by byte without carry, broken destinations and ranges
+/// read as gs 10.08 (research/34 §2.1 a–g, `txt_broken`, m 13) with one `pdf.gs_reading`
+/// warning per kind and map; `get` keeps its S1-41 meaning on the same maps.
+#[test]
+fn tounicode_text() {
+    let s = |v: &str| Some((v.to_string(), false));
+    let fffd = Some(("\u{FFFD}".to_string(), true));
+    let a256 = "0041".repeat(256);
+    let a257 = "0041".repeat(257);
+    let big514p = format!("00410042{}00430044", "0000".repeat(253));
+    // (entries, [(code, scalars)], warnings by kind)
+    type Row<'a> = (String, Vec<(u64, Option<(String, bool)>)>, Vec<&'a str>);
+    let rows: Vec<Row> = vec![
+        // Valid destinations, no warning: §9.10.3 and its example of a pair.
+        (
+            format!(
+                "6 beginbfchar <0001> <0041> <0002> <00660069> <0003> <D83DDE00> \
+                 <0004> <0041004200430044> <0005> <{a256}> <0006> <41> endbfchar\n\
+                 2 beginbfrange <0010> <0017> <00F8> <0020> <0021> [<0062> <D840DC3E>] endbfrange"
+            ),
+            vec![
+                (1, s("A")),
+                (2, s("fi")),
+                (3, s("\u{1F600}")),
+                (4, s("ABCD")),
+                (5, s(&"A".repeat(256))),
+                (6, s("A")),
+                (0x10, s("\u{F8}")),
+                (0x17, s("\u{FF}")),
+                (0x20, s("b")),
+                (0x21, s("\u{2003E}")),
+                (0x18, None),
+            ],
+            vec![],
+        ),
+        // Lone surrogates: U+FFFD, reported.
+        (
+            "2 beginbfchar <0001> <D83D> <0002> <DE00> endbfchar".into(),
+            vec![(1, fffd.clone()), (2, fffd.clone())],
+            vec![],
+        ),
+        // Past the bound of §9.10.3: bytewise growth without carry, one warning per map.
+        (
+            "3 beginbfrange <0010> <0020> <00F8> <0100> <02FF> <0000> <0300> <0400> <D700> \
+             endbfrange"
+                .into(),
+            vec![
+                (0x17, s("\u{FF}")),
+                (0x18, s("\u{0}")),
+                (0x20, s("\u{8}")),
+                (0x1FF, s("\u{FF}")),
+                (0x2FF, s("\u{1FF}")),
+                (0x3FF, s("\u{D7FF}")),
+                (0x400, fffd.clone()),
+            ],
+            vec!["past the bound"],
+        ),
+        // D5: one empty destination drops its `bfchar` block; two bring the pairs back in line.
+        (
+            "3 beginbfchar <0001> <0041> <0002> <> <0003> <0043> endbfchar\n\
+             1 beginbfchar <0004> <0044> endbfchar\n\
+             2 beginbfchar <0011> <> <0045> <> endbfchar"
+                .into(),
+            vec![(1, None), (2, None), (3, None), (4, s("D")), (0x11, s("E"))],
+            vec!["empty destination"],
+        ),
+        // D5 in `bfrange`: the block re-paired in triples from its end.
+        (
+            "2 beginbfrange <0001> <0002> <> <0003> <0003> <0043> endbfrange\n\
+             2 beginbfrange <0011> <0011> <0041> <0012> <0012> <> endbfrange"
+                .into(),
+            vec![
+                (1, None),
+                (2, None),
+                (3, s("C")),
+                (0x11, None),
+                (0x12, None),
+            ],
+            vec!["empty destination", "undefined shape"],
+        ),
+        // D5 in arrays: an empty element shortens the array.
+        (
+            "2 beginbfrange <0001> <0003> [<0041> <> <0043>] <0011> <0013> [<> <> <0043>] \
+             endbfrange"
+                .into(),
+            vec![
+                (1, s("A")),
+                (2, s("C")),
+                (3, None),
+                (0x11, s("C")),
+                (0x12, s("D")),
+                (0x13, s("E")),
+            ],
+            vec!["empty destination", "undefined shape"],
+        ),
+        // Range shape without empty elements.
+        (
+            "4 beginbfrange <0001> <0003> [<0041>] <0011> <0012> [<0041> <0042> <0043>] \
+             <0021> <0024> [<0041> <0042>] <0031> <0033> [<0041> <0042>] endbfrange"
+                .into(),
+            vec![
+                (1, s("A")),
+                (2, s("B")),
+                (3, s("C")),
+                (0x11, s("A")),
+                (0x12, s("B")),
+                (0x13, None),
+                (0x21, None),
+                (0x24, None),
+                (0x31, s("A")),
+                (0x32, s("B")),
+                (0x33, None),
+            ],
+            vec!["undefined shape"],
+        ),
+        // D6 and over 512 bytes by the `txt_broken` values and m 13: a sum in `bfchar`, an OR
+        // in `bfrange`, the stored size by the value, growth after the folding.
+        (
+            format!(
+                "6 beginbfchar <0001> <01F600> <0002> <0041004243> <0003> <{a257}> \
+                 <0004> <{big514p}> <0005> <00FF000000FF000000> <0006> <000000004100000000> \
+                 endbfchar\n\
+                 3 beginbfrange <0011> <0013> [<0041004243> <{big514p}> <{a257}>] \
+                 <0021> <0022> <{big514p}> <0031> <0032> <000000004100000000> endbfrange"
+            ),
+            vec![
+                (1, s("\u{1}\u{F600}")),
+                (2, s("\u{4100}\u{4243}")),
+                (3, s("\u{2080}\u{20C1}")),
+                (4, s("\u{85}\u{85}")),
+                (5, s("\u{FE00}\u{0}")),
+                (6, s("A")),
+                (0x11, s("\u{4100}\u{4243}")),
+                (0x12, s("CE")),
+                (0x13, s("AA")),
+                (0x21, s("CE")),
+                (0x22, s("CF")),
+                (0x31, s("A")),
+                (0x32, s("B")),
+            ],
+            vec!["odd length", "over 512 bytes"],
+        ),
+        // A one-element array over a reversed range: no entry, one entry of undefined shape.
+        (
+            "1 beginbfrange <0003> <0001> [<0041>] endbfrange".into(),
+            vec![(1, None), (3, None)],
+            vec!["undefined shape"],
+        ),
+    ];
+    for (entries, codes, warnings) in &rows {
+        let t = tounicode(entries);
+        for (code, want) in codes {
+            assert_eq!(&scalars_of(&t, *code), want, "code {code:#x} of {entries}");
+        }
+        assert_eq!(&kinds_of(&t), warnings, "{entries}");
+    }
+    // Each kind once per map, with the count of its entries.
+    let t = tounicode(&rows[3].0);
+    assert!(
+        t.warnings()[0].text.contains("ToUnicode: 3 empty"),
+        "{:?}",
+        t.warnings()
+    );
+    let reversed = tounicode(&rows[rows.len() - 1].0);
+    assert!(
+        reversed.warnings()[0]
+            .text
+            .contains("ToUnicode: 1 bfrange range of undefined shape"),
+        "{:?}",
+        reversed.warnings()
+    );
+    // `get` keeps its meaning (decision 7): the other entries of a block with an empty
+    // destination, the growth with carry, two bytes at most.
+    assert_eq!(t.get(2, 1), Some(Some(0x41)));
+    assert_eq!(t.get(2, 2), Some(None));
+    assert_eq!(t.get(2, 3), Some(Some(0x43)));
+    let t = tounicode(&rows[2].0);
+    assert_eq!(t.get(2, 0x18), Some(Some(0x100)));
+    assert_eq!(t.get(2, 0x2FF), Some(Some(0x1FF)));
+    let t = tounicode(&rows[0].0);
+    assert_eq!(t.get(2, 2), Some(None));
+    assert_eq!(t.get(2, 0x21), Some(None));
+    // A range is stored once: the weight follows the stream, not the 2²⁰ codes.
+    let entries = format!(
+        "1 beginbfrange <000000> <0FFFFF> <{}> endbfrange",
+        "0041".repeat(256)
+    );
+    let t = tounicode(&entries);
+    let mut out = Vec::new();
+    assert_eq!(t.text(3, 0x0F_FFFF, &mut out), Some(false));
+    assert_eq!(t.len(), 1 << 20);
+    assert!(t.weight() < 4 * entries.len(), "{}", t.weight());
 }

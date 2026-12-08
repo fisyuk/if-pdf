@@ -1,5 +1,5 @@
-//! S1-52 П1а: операторы вектора, начальный цвет, тождество ICC = P, невмешательство,
-//! контекст (Т9), потоки без вызовов, маски (Т6), наложение (Т5), output intent (Т10).
+//! S1-52 P1a: vector operators, the initial colour, identity ICC = P, non-interference,
+//! context (T9), streams without calls, masks (T6), overprint (T5), output intent (T10).
 use std::sync::Arc;
 
 use ifpdf_content::edit::{OpTarget, operators};
@@ -45,8 +45,8 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     .concat()
 }
 
-/// Документ из объектов 1…n: 1 — каталог (`catalog` — лишние ключи), 2 — страницы,
-/// 3 — страница (`page` — лишние ключи), 4 — содержимое, далее `rest`.
+/// A document of objects 1…n: 1 — catalog (`catalog` — extra keys), 2 — pages,
+/// 3 — page (`page` — extra keys), 4 — content, then `rest`.
 fn doc(catalog: &str, page: &str, content: &[u8], rest: Vec<Vec<u8>>) -> Document {
     let mut objects = vec![
         format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>").into_bytes(),
@@ -76,7 +76,7 @@ fn show(object: &Object) -> String {
     }
 }
 
-/// Операторы страницы 1 или потока `id` — строками «операнды оператор».
+/// The operators of page 1 or of the stream `id` — as rows 'operands operator'.
 fn ops(doc: &Document, id: Option<u32>) -> Vec<String> {
     let page = doc.page(1).expect("page").expect("page");
     let target = match id {
@@ -103,7 +103,7 @@ fn icc(bytes: &[u8], n: u8) -> Vec<u8> {
     .concat()
 }
 
-/// Числа операнда в [0, 1], четыре компоненты.
+/// The operand numbers in [0, 1], four components.
 fn cmyk_operands(line: &str, op: &str) -> bool {
     let parts: Vec<&str> = line.split(' ').collect();
     parts.len() == 5
@@ -128,8 +128,8 @@ fn rgb_operators_become_cmyk() {
     assert_eq!(report.operators, 2);
 }
 
-/// Начальный цвет (§8.6.8): после `/DeviceRGB cs` — `/DeviceCMYK cs` и переведённый
-/// чёрный `sc`; `sc` с тремя операндами не остаётся.
+/// The initial colour (§8.6.8): after `/DeviceRGB cs` — `/DeviceCMYK cs` and the converted
+/// black `sc`; an `sc` with three operands does not remain.
 #[test]
 fn device_rgb_cs_gets_initial_color() {
     let mut doc = doc(
@@ -150,7 +150,7 @@ fn device_rgb_cs_gets_initial_color() {
     assert_eq!(report.operators, 1);
 }
 
-/// Т3: ICCBased = P → `/DeviceCMYK` с теми же числами; начальный `0 0 0 0` вставлен.
+/// T3: ICCBased = P → `/DeviceCMYK` with the same numbers; the initial `0 0 0 0` is inserted.
 #[test]
 fn icc_equal_to_destination_is_identity() {
     let mut doc = doc(
@@ -187,7 +187,7 @@ fn icc_equal_to_destination_is_identity() {
     assert_eq!((report.resources, report.removed_refs), (1, 1));
 }
 
-/// Невмешательство: DeviceGray и DeviceCMYK без `/Default*` — байт в байт.
+/// Non-interference: DeviceGray and DeviceCMYK without `/Default*` — byte for byte.
 #[test]
 fn gray_and_cmyk_without_defaults_untouched() {
     let mut doc = doc("", "", b"0.5 g 0 0 5 5 re f 0 0 1 0 K 0 0 5 5 re S", vec![]);
@@ -209,8 +209,8 @@ fn form_doc(page_content: &[u8]) -> Document {
     )
 }
 
-/// Т9: форма в двух вызовах с разным `ri` — `transform.context`, документ прежний; с
-/// одинаковым — одна правка формы.
+/// T9: a form in two calls with different `ri` — `transform.context`, the document is the old one;
+/// with the same — one edit of the form.
 #[test]
 fn form_context_by_intent() {
     let mut doc = form_doc(b"/Perceptual ri /Fm0 Do /RelativeColorimetric ri /Fm0 Do");
@@ -225,7 +225,7 @@ fn form_context_by_intent() {
     assert!(cmyk_operands(&ops(&doc, Some(5))[0], "k"));
 }
 
-/// Невыбранное состояние `/AS` — переведено лексически с начальным состоянием.
+/// An unselected `/AS` state — converted lexically with the initial state.
 #[test]
 fn unselected_appearance_state_converted() {
     let mut doc = doc(
@@ -247,8 +247,8 @@ fn unselected_appearance_state_converted() {
     );
 }
 
-/// Т6: содержимое мягкой маски не переводится; a stream shared with the mask is copied for
-/// the page (П1д, decision 3); a `/CS0` of the page's own resources that a mask without
+/// T6: the content of a soft mask is not converted; a stream shared with the mask is copied for
+/// the page (P1d, decision 3); a `/CS0` of the page's own resources that a mask without
 /// `/Resources` inherits is a shared region root: `transform.context`.
 #[test]
 fn soft_mask_content_untouched() {
@@ -281,7 +281,7 @@ fn soft_mask_content_untouched() {
     assert!(cmyk_operands(&ops(&doc, Some(6))[0], "k"), "page copy 6");
     assert_eq!(report.copies, 1);
 
-    // `cs /CS0` из общего словаря страницы в маске и вне её.
+    // `cs /CS0` from the page's shared dictionary in a mask and outside it.
     let mut shared_dict = crate::doc(
         "",
         "/Resources << /ColorSpace << /CS0 [/ICCBased 6 0 R] >> /ExtGState << /GS0 << /SMask << /S /Luminosity /G 5 0 R >> >> >> >>",
@@ -301,8 +301,8 @@ fn soft_mask_content_untouched() {
     assert_eq!(saved(&shared_dict), before);
 }
 
-/// Т5: `OP`/`op` + `OPM 1` и нулевой тон после перевода: `Visible` — DeviceN процессных
-/// красок на месте установки (П1в, п. 4), `Gs` — DeviceCMYK и `transform.opm_zero`.
+/// T5: `OP`/`op` + `OPM 1` and a zero tint after conversion: `Visible` — a DeviceN of the process
+/// colourants at the setting place (P1v, item 4), `Gs` — DeviceCMYK and `transform.opm_zero`.
 #[test]
 fn overprint_mode_zero_tone() {
     let make = || {
@@ -345,9 +345,9 @@ fn intent_doc(extra: &str, rest: Vec<Vec<u8>>) -> Document {
     )
 }
 
-/// Т10: `None` и ≠ P — `transform.intent_mismatch`; `Keep` — предупреждение; `Drop` —
-/// снят, снятые ссылки > 0; `Drop` с PDF/A в XMP под чужим префиксом — отказ; `Replace`
-/// — отказ.
+/// T10: `None` and ≠ P — `transform.intent_mismatch`; `Keep` — a warning; `Drop` — removed, removed
+/// references > 0; `Drop` with PDF/A in XMP under a foreign prefix — a refusal; `Replace` — a
+/// refusal.
 #[test]
 fn output_intent_rules() {
     let mut doc = intent_doc("", vec![]);
@@ -399,7 +399,7 @@ fn output_intent_rules() {
             identifier: b"x".to_vec(),
         })
     });
-    // `Replace` (П1д, decision 4): the intent gets P as a new stream in place of 5.
+    // `Replace` (P1d, decision 4): the intent gets P as a new stream in place of 5.
     run(&mut doc, &replace, &Limits::default()).expect("replace");
     let intent = intents(&doc, None).remove(0);
     assert_ne!(
@@ -427,12 +427,12 @@ fn intents(doc: &Document, page: Option<usize>) -> Vec<ifpdf_model::Dict> {
         .collect()
 }
 
-/// Output intent `Replace` (П1д, decision 4; Т10): catalog and page intents get exactly
-/// `/Type`, `/S`, `/DestOutputProfile` = P (an intent profile equal to P by reference, else a
-/// new stream of P's bytes), `/OutputConditionIdentifier` of the rule and `/Info` = P's
-/// description; the old profile is a removed reference; DeviceCMYK paints left at the CMYK
-/// target are counted in `transform.output_intent`; at Gray, P of the model and no such
-/// warning; P's class off the `/S` rule (an RGB P under `GTS_PDFX`) is warned.
+/// Output intent `Replace` (P1d, decision 4; T10): catalog and page intents get exactly `/Type`,
+/// `/S`, `/DestOutputProfile` = P (an intent profile equal to P by reference, else a new stream of
+/// P's bytes), `/OutputConditionIdentifier` of the rule and `/Info` = P's description; the old
+/// profile is a removed reference; DeviceCMYK paints left at the CMYK target are counted in
+/// `transform.output_intent`; at Gray, P of the model and no such warning; P's class off the `/S`
+/// rule (an RGB P under `GTS_PDFX`) is warned.
 #[test]
 fn output_intent_replace() {
     let replace = |model: ifpdf_transform::Model, destination: Arc<[u8]>| {
@@ -604,8 +604,8 @@ fn accented(bytes: &[u8]) -> Arc<[u8]> {
     out.into()
 }
 
-/// Diff review П1д–П3, G1 (decision 4: `/Info` as S1-45 writes it; ISO 32000-2 §7.9.2.2,
-/// table 401): for a profile whose description has a character outside ASCII, `Replace`
+/// Diff review P1d–P3, G1 (decision 4: `/Info` as S1-45 writes it; ISO 32000-2 §7.9.2.2,
+/// Table 401): for a profile whose description has a character outside ASCII, `Replace`
 /// writes the `/Info` string `ifpdf-output-intent` writes for the same profile.
 #[test]
 fn output_intent_replace_info_as_s1_45() {
@@ -650,7 +650,8 @@ fn output_intent_replace_info_as_s1_45() {
     );
 }
 
-/// Пластины страницы 1: рендер на P с профилями `sources` (Т2: DeviceCMYK на P без связи).
+/// The plates of page 1: the render on P with the `sources` profiles (T2: DeviceCMYK on P with no
+/// link).
 fn plates(doc: &Document, plan: &Plan, bits: ifpdf_render::Bits) -> Vec<Vec<u16>> {
     let target = plan.colors.as_ref().expect("colors");
     let mut options = ifpdf_render::Options::new(72);
@@ -675,7 +676,8 @@ fn plates(doc: &Document, plan: &Plan, bits: ifpdf_render::Bits) -> Vec<Vec<u16>
         .collect()
 }
 
-/// Равенство пластин («Принцип» (а)): рендер исходника и перевода, ±1 на 8 и 16 битах.
+/// Equality of plates ('Principle' (a)): the render of the source and of the conversion, ±1 at 8
+/// and 16 bits.
 fn same_plates(name: &str, make: &dyn Fn() -> Document, plan: &Plan) {
     for bits in [ifpdf_render::Bits::Eight, ifpdf_render::Bits::Sixteen] {
         let source = make();
@@ -703,8 +705,8 @@ fn same_plates(name: &str, make: &dyn Fn() -> Document, plan: &Plan) {
     }
 }
 
-/// Число операндов `sc`/`SC`/`scn`/`SCN` (кроме узоров) равно числу компонент текущего
-/// пространства, где оно известно по потоку (§8.6.8).
+/// The operand count of `sc`/`SC`/`scn`/`SCN` (except patterns) equals the component count of the
+/// current space, where it is known from the stream (§8.6.8).
 fn operand_counts(name: &str, lines: &[String]) {
     let mut current: (Option<usize>, Option<usize>) = (Some(1), Some(1));
     let mut stack = Vec::new();
@@ -745,7 +747,7 @@ fn operand_counts(name: &str, lines: &[String]) {
 const WIDE: &str = "ifpdf-color/src/group/WideGamutCompat-v4.icc";
 const UNCOATED: &str = "ifpdf-icc/tests/fixtures/icc/PSO_Uncoated_ISO12647_bas.ICC";
 
-/// Случай равенства: имя, ключи страницы, содержимое, объекты 5…
+/// An equality case: the name, the page keys, the content, objects 5…
 type Case<'a> = (&'a str, &'a str, &'a [u8], Vec<Vec<u8>>);
 
 #[test]

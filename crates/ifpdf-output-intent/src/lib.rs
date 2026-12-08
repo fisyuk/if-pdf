@@ -29,7 +29,7 @@ use ifpdf_model::{Bytes, Document, SaveOptions, Saved};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-/// `/S` намерения PDF/X: заявку PDF/X без него правка отмечает предупреждением.
+/// The intent's `/S` of PDF/X: a PDF/X claim without it is marked by the edit with a warning.
 const GTS_PDFX: &str = "GTS_PDFX";
 
 /// The edit: what to do with the set. The write is a full save; appending is the product's
@@ -140,20 +140,21 @@ pub struct Data {
     pub output_intents: Vec<IntentData>,
 }
 
-/// Ошибка ядра модели: код вида, текст — сообщение.
+/// A model kernel error: the kind code, the text — the message.
 fn pdf_error(error: ifpdf_model::Error) -> Error {
     Error::new(error.kind.code(), error.message)
 }
 
-/// Ошибка `ifpdf-draw`: его код (`draw.*` или `pdf.*`) и текст.
+/// An `ifpdf-draw` error: its code (`draw.*` or `pdf.*`) and text.
 fn draw_error(error: ifpdf_draw::Error) -> Error {
     Error::new(error.code, error.message)
 }
 
-/// Новое намерение: профиль проходит `Draw::icc`, `/Info` — строка или описание профиля.
-/// Второе — заметки разбора описания, если `/Info` взят из него (ревью диффа S1-45, М6).
+/// A new intent: the profile goes through `Draw::icc`, `/Info` — a string or the profile
+/// description. The second one — the notes of parsing the description, if `/Info` is taken from it
+/// (diff review of S1-45, M6).
 fn spec_of(intent: &Intent, draw: &mut Draw) -> Result<(OutputIntentSpec, Vec<String>), Error> {
-    // Предел профиля — до копии байтов (ревью диффа S1-45, М3).
+    // The profile limit — before the copy of the bytes (diff review of S1-45, M3).
     if let Some(bytes) = intent.profile
         && bytes.len() > draw.limits().icc_bytes
     {
@@ -176,7 +177,7 @@ fn spec_of(intent: &Intent, draw: &mut Draw) -> Result<(OutputIntentSpec, Vec<St
         Info::Text(text) => text.clone(),
         Info::Description => {
             let header = bytes.as_deref().map(ifpdf_info::icc_header);
-            // Пустое описание — как отсутствующее: `/Info ()` условия не называет.
+            // An empty description — as absent: `/Info ()` does not name the condition.
             let description = header
                 .as_ref()
                 .and_then(|header| header.description.clone())
@@ -219,7 +220,7 @@ pub struct Edited {
     pub bytes: Bytes,
 }
 
-/// Предупреждения по порядку.
+/// Warnings in order.
 #[derive(Default)]
 struct Warnings(Vec<(Cow<'static, str>, String)>);
 
@@ -318,7 +319,7 @@ fn class_text(class: [u8; 4]) -> String {
     String::from_utf8_lossy(&class).into_owned()
 }
 
-/// Предупреждения правки (Р4).
+/// Warnings of the edit (R4).
 fn warn(
     out: &mut Warnings,
     doc: &Document,

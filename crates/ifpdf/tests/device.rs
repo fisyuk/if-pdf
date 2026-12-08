@@ -1,6 +1,6 @@
 //! RGB and gray devices without `-difPDFProof`: output in the device colour space through the
 //! CLI (brief S1-71 P2b, step 4). Values M1–M17 — gs 10.08.0 (`docs/tasks/S1-71/design.md`,
-//! «Замер gs»); classes — brief item 6; file profile — item 5 (PNG 3rd ed. §11.3.2.3,
+//! 'gs measurement'); classes — brief item 6; file profile — item 5 (PNG 3rd ed. §11.3.2.3,
 //! §11.3.2.5; ICC.1:2010, B.4; TIFF tag 34675).
 mod common;
 
@@ -257,7 +257,7 @@ fn gs_profiles(gray: bool) -> Vec<String> {
     ]
 }
 
-/// M1, M3, M5, M10, M11, M12, M17 through the CLI with the profiles of «Замер gs»: the gs
+/// M1, M3, M5, M10, M11, M12, M17 through the CLI with the profiles of 'gs measurement': the gs
 /// values of the table.
 #[test]
 fn m_values_through_cli() {
@@ -502,7 +502,7 @@ fn api_device(pdf: &[u8], k: u8, transparent: bool, bpc: bool) -> Vec<u8> {
 }
 
 /// `-dBlackPtComp=0` and `-sDefaultCMYKProfile` act on the device path (brief S1-71 P2b,
-/// item 3; diff review П2б, finding 1): a `0 0 0 1 k` page on `png16m` without compensation
+/// item 3; diff review P2b, finding 1): a `0 0 0 1 k` page on `png16m` without compensation
 /// differs from the default run and equals the API page with `bpc = false`; another CMYK
 /// source profile changes it too.
 #[test]
@@ -542,7 +542,7 @@ fn pngalpha_antialias() {
     assert_ne!(one, four);
 }
 
-/// `--memory` on the device path (diff review П2б, ruling 2): on `png16m` and `pnggray` a limit
+/// `--memory` on the device path (diff review P2b, ruling 2): on `png16m` and `pnggray` a limit
 /// the page fits gives the bytes of the run without the switch; one byte below the memory of
 /// the device page (`device_memory` of the output size and channels) is the `memory` refusal
 /// before rendering: the need is that memory, the limit the switch value, exit 1, no file.

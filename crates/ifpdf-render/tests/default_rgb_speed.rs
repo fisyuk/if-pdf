@@ -1,11 +1,10 @@
-//! A8 S1-34 (бриф): скорость `/DefaultRGB`. `#[ignore]`, release, по одному:
+//! A8 S1-34 (brief): `/DefaultRGB` speed. `#[ignore]`, release, one at a time:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test default_rgb_speed -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! Время — лучшее из пяти чередующихся прогонов (открытие, интерпретатор и рендер
-//! страницы).
+//! The time is the best of five alternating runs (open, interpreter and page render).
 
 mod common;
 
@@ -14,8 +13,8 @@ use std::time::{Duration, Instant};
 use common::*;
 use ifpdf_render::{Options, render};
 
-/// Лучшее время двух работ из пяти прогонов; прогоны чередуются, чтобы нагрузка машины
-/// доставалась обеим поровну.
+/// The best time of two jobs out of five runs; the runs alternate so that the machine load falls to
+/// both equally.
 fn best_pair(mut a: impl FnMut(), mut b: impl FnMut()) -> (Duration, Duration) {
     let mut out = (Duration::MAX, Duration::MAX);
     for _ in 0..5 {
@@ -29,8 +28,8 @@ fn best_pair(mut a: impl FnMut(), mut b: impl FnMut()) -> (Duration, Duration) {
     out
 }
 
-/// Страница A4: 10 000 заливок 2 × 2 pt разными цветами — `rg` при `/DefaultRGB`
-/// ICCBased (sRGB), у двойника — `/X cs … scn` с тем же ICCBased.
+/// An A4 page: 10,000 fills of 2 × 2 pt with different colours — `rg` at an ICCBased (sRGB)
+/// `/DefaultRGB`, the twin has `/X cs … scn` with the same ICCBased.
 fn page(twin: bool) -> Vec<u8> {
     let mut content = String::new();
     for k in 0..10_000usize {
@@ -55,7 +54,7 @@ fn page(twin: bool) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Хеш пластин рендера.
+/// The render's plate hash.
 fn draw(bytes: &[u8], dpi: u32) -> String {
     let doc = open(bytes);
     let page = doc.page(1).unwrap().unwrap();
@@ -63,8 +62,8 @@ fn draw(bytes: &[u8], dpi: u32) -> String {
     plates_hash(&to_gsref(&r.plates))
 }
 
-/// A8: 10 000 `rg` при `/DefaultRGB` ICCBased — не медленнее той же страницы с явным
-/// `/X cs … scn` больше чем в 1,1 раза; рендер тот же (72 и 300 dpi).
+/// A8: 10,000 `rg` at an ICCBased `/DefaultRGB` — not slower than the same page with an explicit
+/// `/X cs … scn` by more than 1.1 times; the render is the same (72 and 300 dpi).
 #[test]
 #[ignore]
 fn default_rgb_no_slower_than_explicit() {
@@ -83,7 +82,7 @@ fn default_rgb_no_slower_than_explicit() {
         );
         let ratio = t_default.as_secs_f64() / t_twin.as_secs_f64();
         eprintln!(
-            "{dpi} dpi: /DefaultRGB {:.3} с, /X cs … scn {:.3} с, отношение {ratio:.3}",
+            "{dpi} dpi: /DefaultRGB {:.3} s, /X cs … scn {:.3} s, ratio {ratio:.3}",
             t_default.as_secs_f64(),
             t_twin.as_secs_f64()
         );
@@ -93,6 +92,6 @@ fn default_rgb_no_slower_than_explicit() {
     }
     assert!(
         slow.is_empty(),
-        "медленнее двойника больше 1,1 раза: {slow:?}"
+        "slower than the twin by more than 1.1 times: {slow:?}"
     );
 }

@@ -1,12 +1,11 @@
-//! Device link of the finished process plates (brief S1-78-P3, п. 7;
-//! `-sDeviceLinkProfile`): a printer's option outside ISO 32000-2, off by default. The
-//! page is rendered to the output profile as without it; then every pixel (C, M, Y, K) of
-//! the process plates goes through the link — an ICC profile of class `link`, CMYK → CMYK
-//! (ICC.1:2022, 8.6). Spot plates do not change. A pixel whose four process samples are
-//! all 0 is left as it is.
+//! Device link of the finished process plates (brief S1-78-P3, item 7; `-sDeviceLinkProfile`): a
+//! printer's option outside ISO 32000-2, off by default. The page is rendered to the output profile
+//! as without it; then every pixel (C, M, Y, K) of the process plates goes through the link — an
+//! ICC profile of class `link`, CMYK → CMYK (ICC.1:2022, 8.6). Spot plates do not change. A pixel
+//! whose four process samples are all 0 is left as it is.
 //!
-//! The filter sits between the render and the downscale reducer: it changes render rows
-//! in place and holds nothing.
+//! The filter sits between the render and the downscale reducer: it changes render rows in place
+//! and holds nothing.
 
 use ifpdf_render::{DeviceLink, DeviceLinkError, Plates, Samples};
 

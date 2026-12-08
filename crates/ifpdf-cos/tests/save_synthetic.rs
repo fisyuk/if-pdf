@@ -1,14 +1,14 @@
-//! Синтетика S1-10 (97 случаев) во всех видах записи (бриф S1-25, A3): каждый
-//! открывающийся файл записывается, выход открывается своим разбором и сходится со
-//! входом; ожидания по именам — из брифа. Дописывание (без правок и с пробной правкой
-//! A4) — у продукта (бриф S1-51, Т1): `pdfe-incremental/tests/save_synthetic.rs`.
+//! The S1-10 synthetic set (97 cases) in all kinds of writing (brief S1-25, A3): every file that
+//! opens is written, the output opens by its own parse and converges with the input; the
+//! expectations by names are from the brief. Appending (without edits and with the trial edit A4)
+//! belongs to the product (brief S1-51, T1): `pdfe-incremental/tests/save_synthetic.rs`.
 use std::collections::BTreeSet;
 
 use ifpdf_cos::testing::compare::{Failure, roundtrip};
 use ifpdf_cos::testing::{Outcome, Step, synthetic};
 use ifpdf_cos::{Bytes, Entry, ErrorKind, File, Layout, Limits, ObjId, SaveOptions};
 
-/// Виды полной записи шапки A3: `Classic`, `Compact`, `Auto`.
+/// The kinds of the full write of the A3 header: `Classic`, `Compact`, `Auto`.
 fn kinds() -> Vec<(&'static str, SaveOptions)> {
     let full = |layout| SaveOptions {
         layout,
@@ -24,9 +24,9 @@ fn kinds() -> Vec<(&'static str, SaveOptions)> {
 #[derive(Default)]
 struct Counts {
     written: usize,
-    /// Член /ObjStm с ошибкой get — полная запись (Р8).
+    /// A compressed object of /ObjStm with a get error — the full write (R8).
     member: usize,
-    /// Ссылка на номер, не живой из-за дефекта, — полная запись (Р8).
+    /// A reference to a number that is not in use because of a defect — the full write (R8).
     not_live: usize,
 }
 
@@ -40,7 +40,7 @@ fn every_synthetic_file_that_opens_is_written() {
         };
         opened += 1;
         let missing: BTreeSet<u32> = ifpdf_cos::testing::compare::linearization(&file);
-        // Член /ObjStm с ошибкой get — отказ записи с этой ошибкой (Р8).
+        // A compressed object of /ObjStm with a get error — a write refusal with this error (R8).
         let broken_member = file.index().entries.iter().find_map(|(&number, entry)| {
             matches!(entry, Entry::Packed { .. })
                 .then(|| file.get(ObjId::new(number, 0)).err())
@@ -49,10 +49,12 @@ fn every_synthetic_file_that_opens_is_written() {
         for (kind, options) in kinds() {
             let result = roundtrip(&case.bytes, &options, &missing, |_| Ok(()));
             if let Some(expected) = &broken_member {
-                let error = result
-                    .err()
-                    .and_then(Failure::save)
-                    .unwrap_or_else(|| panic!("{} {kind}: ждали отказ члена", case.name));
+                let error = result.err().and_then(Failure::save).unwrap_or_else(|| {
+                    panic!(
+                        "{} {kind}: expected a refusal of the compressed object",
+                        case.name
+                    )
+                });
                 assert_eq!(&error, expected, "{}", case.name);
                 counts.member += 1;
                 continue;
@@ -62,7 +64,7 @@ fn every_synthetic_file_that_opens_is_written() {
                     let error = result
                         .err()
                         .and_then(Failure::save)
-                        .unwrap_or_else(|| panic!("{} {kind}: ждали отказ Р8", case.name));
+                        .unwrap_or_else(|| panic!("{} {kind}: expected an R8 refusal", case.name));
                     assert_eq!(error.kind, ErrorKind::Malformed, "{} {kind}", case.name);
                     assert!(
                         error.message.contains("not in use"),
@@ -87,13 +89,13 @@ fn every_synthetic_file_that_opens_is_written() {
             }
         }
     }
-    // Открываются все случаи, кроме отказов при открытии по ожиданиям S1-10.
+    // All cases open, except the refusals at open by the S1-10 expectations.
     let refused_open = synthetic()
         .iter()
         .filter(|case| case.step == Step::Open && matches!(case.outcome, Outcome::Refuse(..)))
         .count();
     assert_eq!(opened, synthetic().len() - refused_open);
-    // Р8: два случая в каждом виде полной записи.
+    // R8: two cases in each kind of the full write.
     assert_eq!(counts.not_live, 2 * kinds().len());
     assert_eq!(
         counts.written + counts.member + counts.not_live,
@@ -101,8 +103,9 @@ fn every_synthetic_file_that_opens_is_written() {
     );
 }
 
-/// Объект `/Length` контейнера `/ObjStm` правлен: полная запись пишет — контейнер
-/// отброшен, члены — прямыми. Отказ дописывания — у продукта.
+/// The `/Length` object of an `/ObjStm` container is edited: the full write writes — the container
+/// is dropped, the compressed objects are written directly. The refusal of appending belongs to the
+/// product.
 #[test]
 fn length_object_of_an_object_stream_is_dropped_in_a_full_write() {
     let case = synthetic()
@@ -110,7 +113,7 @@ fn length_object_of_an_object_stream_is_dropped_in_a_full_write() {
         .find(|case| case.name == "objstm_length_ref")
         .unwrap();
     let file = File::open(Bytes::from(case.bytes.clone()), &Limits::default()).unwrap();
-    // Контейнер /ObjStm с косвенным /Length и объект длины.
+    // An /ObjStm container with an indirect /Length and the length object.
     let length = file
         .index()
         .entries

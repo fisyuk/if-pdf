@@ -76,8 +76,8 @@ pub use set::{Pdfa, SET};
 pub use table::RULES;
 pub use write::{write, write_with};
 
-/// Время прохода содержимого по страницам и правил П3а-1б по его итогу — для стенда
-/// `pdfa_stand content-times` (бриф П3а-1а и П3а-1б, проверка 5). Не API.
+/// The pass time of the content over the pages and of the P3a-1b rules by its result — for the
+/// stand `pdfa_stand content-times` (brief P3a-1a and P3a-1b, check 5). Not an API.
 #[doc(hidden)]
 pub use checks::{ContentTimes, PageTime, times as content_times};
 

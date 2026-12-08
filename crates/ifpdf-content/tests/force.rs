@@ -1,7 +1,7 @@
-//! `Force` (brief S1-78-P3, п. 2–4, п. 9): what a run with a forced rule gives its sink
-//! is what the twin page gives — the page without the operators of the dropped kind,
-//! without the overprint keys, without transparency. The events are compared as a
-//! trace: every paint with the state it paints in, and every scope with its group.
+//! `Force` (brief S1-78-P3, items 2–4, item 9): what a run with a forced rule gives its sink is
+//! what the twin page gives — the page without the operators of the dropped kind, without the
+//! overprint keys, without transparency. The events are compared as a trace: every paint with the
+//! state it paints in, and every scope with its group.
 mod common;
 
 use common::{Page, form, open, stream};

@@ -1,19 +1,20 @@
-//! Функции замены у шейдингов (бриф S1-43, Р14): вид функции по записи файла (типы 0, 2,
-//! 3, 4), «тождественно ноль» по виду, композиция функции шейдинга f и функции оттенка g
-//! одной программой типа 4. Стыковки сводятся в один список кусков (вход каждого — цепочка
-//! «обрезка по `/Domain`, `/Encode`» тех же чисел, что у вычислителя), кусок выбирается
-//! сбалансированным деревом `ifelse`; вход на границе — правый кусок (§7.10.4, как
-//! `ifpdf-color`). Глубина скобок больше 10 или число, которое не записать не длиннее 16
-//! знаков, — путь выборки ([`Fail::Sample`]); программа больше 1 МБ (оценка до развёртки
-//! или запись) или звеньев развёртки больше 2^20 — `pdf.limit` ([`Fail::Limit`]).
+//! Replacement functions of shadings (brief S1-43, R14): the kind of a function by the file record
+//! (types 0, 2, 3, 4), 'identically zero' by kind, the composition of a shading function f and a
+//! tint transform g by one type 4 program. Junctions are folded into one list of pieces (the input
+//! of each — a chain 'clamp by `/Domain`, `/Encode`' of the same numbers as in the evaluator), a
+//! piece is selected by a balanced `ifelse` tree; an input on the boundary — the right piece
+//! (§7.10.4, as `ifpdf-color`). A brace depth over 10 or a number that cannot be written in not
+//! more than 16 characters — the sampled path ([`Fail::Sample`]); a program over 1 MB (an estimate
+//! before unfolding or the record) or unfolding links over 2^20 — `pdf.limit` ([`Fail::Limit`]).
 //!
-//! Общий узел (одна функция частью многих стыковок) обходится один раз: «есть выборка»,
-//! «тождественно ноль» и число выходов считаются при построении ([`Shape::stitch`]);
-//! развёртка делит путь куска звеньями `Rc`, без копий, и тратит оценку длины программы
-//! до записи (ревью безопасности шага 2.5, пп. 1 и 2).
+//! A shared node (one function as a part of many junctions) is walked once: 'has a sampled
+//! function', 'identically zero' and the number of outputs are counted at construction
+//! ([`Shape::stitch`]); the unfolding shares the path of a piece by `Rc` links, without copies, and
+//! spends the estimate of the program length before the record (security review of step 2.5, items
+//! 1 and 2).
 use std::rc::Rc;
 
-/// Вид функции по записи файла.
+/// Kind of a function by the file record.
 #[derive(Debug)]
 pub(crate) enum Shape {
     Exp {
@@ -29,34 +30,34 @@ pub(crate) enum Shape {
         parts: Vec<Rc<Shape>>,
         bounds: Vec<f32>,
         encode: Vec<f32>,
-        /// Сведения по частям — при построении, один раз на узел.
+        /// Information by parts — at construction, once per node.
         facts: Facts,
     },
     Calc {
         domain: Vec<f32>,
         range: Vec<f32>,
-        /// Лексемы между внешними скобками.
+        /// Tokens between the outer braces.
         body: Vec<Vec<u8>>,
     },
-    /// Тип 0: только домен (ревью диффа посадки 2, Б-С3).
+    /// Type 0: the domain only (diff review of part 2, B-S3).
     Sampled { domain: [f32; 2] },
 }
 
-/// Сведения стыковки по частям, посчитанные при построении (части — уже построенные узлы,
-/// их сведения готовы): обход общего узла не повторяется.
+/// Junction information by parts, computed at construction (the parts are already built nodes,
+/// their information is ready): the walk of a shared node is not repeated.
 #[derive(Debug)]
 pub(crate) struct Facts {
     sampled: bool,
-    /// «Тождественно ноль» выходов `0..OUTPUTS`.
+    /// 'Identically zero' of the outputs `0..OUTPUTS`.
     zeros: Vec<Zero>,
-    /// Выходов у первой части; `None` — не известно (табличная).
+    /// Outputs of the first part; `None` — unknown (tabular).
     outputs: Option<usize>,
 }
 
-/// Выходов функции не больше (как у вычислителя `ifpdf-color`, `MAX_DIMENSION`).
+/// The function has not more outputs (as in the evaluator of `ifpdf-color`, `MAX_DIMENSION`).
 pub(crate) const OUTPUTS: usize = 64;
 
-/// Канал тождественно нулевой: да, нет, недоказуемо (тип 4).
+/// A channel identically zero: yes, no, unprovable (type 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Zero {
     Yes,
@@ -65,7 +66,7 @@ pub(crate) enum Zero {
 }
 
 impl Zero {
-    /// Оба нулевые (смешение, композиция частей).
+    /// Both zero (mixing, composition of parts).
     pub(crate) fn and(self, other: Zero) -> Zero {
         match (self, other) {
             (Zero::No, _) | (_, Zero::No) => Zero::No,
@@ -86,8 +87,8 @@ fn permits_zero(range: Option<&Vec<f32>>, j: usize) -> bool {
 }
 
 impl Shape {
-    /// Выход `j` тождественно нулевой — по виду (Р14): тип 2 — `C0`, `C1`; тип 3 — у всех
-    /// частей; тип 4 — недоказуемо; тип 0 — путь выборки, решает таблица выхода.
+    /// Output `j` is identically zero — by kind (R14): type 2 — `C0`, `C1`; type 3 — in all parts;
+    /// type 4 — unprovable; type 0 — the sampled path, the output table decides.
     pub(crate) fn zero(&self, j: usize) -> Zero {
         match self {
             Shape::Exp { range, c0, c1, .. } => {
@@ -96,7 +97,8 @@ impl Shape {
                     && permits_zero(range.as_ref(), j);
                 if zero { Zero::Yes } else { Zero::No }
             }
-            // Выход сверх `OUTPUTS` — «нет»: ошибиться можно только в сторону «оставить канал».
+            // An output beyond `OUTPUTS` is 'no': a mistake is possible only toward 'keep the
+            // channel'.
             Shape::Stitch { facts, .. } => facts.zeros.get(j).copied().unwrap_or(Zero::No),
             Shape::Calc { .. } => Zero::Unknown,
             Shape::Sampled { .. } => Zero::No,
@@ -114,7 +116,7 @@ impl Shape {
         }
     }
 
-    /// Есть табличная функция (путь выборки).
+    /// There is a tabular function (the sampled path).
     pub(crate) fn sampled(&self) -> bool {
         match self {
             Shape::Sampled { .. } => true,
@@ -123,7 +125,7 @@ impl Shape {
         }
     }
 
-    /// Число выходов по записи; `None` — табличная (решает вычислитель).
+    /// Number of outputs by the record; `None` — tabular (the evaluator decides).
     pub(crate) fn outputs(&self) -> Option<usize> {
         match self {
             Shape::Exp { c0, .. } => Some(c0.len()),
@@ -133,8 +135,8 @@ impl Shape {
         }
     }
 
-    /// Стыковка: сведения по частям — один раз, части уже построены (у каждой свои
-    /// сведения готовы), так что общий узел не обходится заново.
+    /// Junction: information by parts — once, the parts are already built (each one's information
+    /// is ready), so a shared node is not walked again.
     pub(crate) fn stitch(
         domain: [f32; 2],
         range: Option<Vec<f32>>,
@@ -174,7 +176,7 @@ impl Shape {
     }
 }
 
-/// Лексемы программы типа 4: скобки, прочее — до разделителя; комментарии `%` — мимо.
+/// Tokens of a type 4 program: braces, the rest — up to a separator; `%` comments — skipped.
 pub(crate) fn tokens(program: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let mut current = Vec::new();
@@ -203,27 +205,27 @@ pub(crate) fn tokens(program: &[u8]) -> Vec<Vec<u8>> {
     out
 }
 
-/// Почему композиция не записана.
+/// Why the composition is not written.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Fail {
-    /// Путь выборки: тип 0, глубина скобок больше 10, число не записать.
+    /// The sampled path: type 0, brace depth over 10, a number that cannot be written.
     Sample,
-    /// `pdf.limit`: причина — программа больше 1 МБ (запись или оценка до развёртки),
-    /// звеньев развёртки больше 2^20.
+    /// `pdf.limit`: the reason — a program over 1 MB (the record or the estimate before unfolding),
+    /// unfolding links over 2^20.
     Limit(&'static str),
 }
 
-/// Предел глубины скобок gs 10.08.0 (FACTS, повторное ревью С3).
+/// The brace depth limit of gs 10.08.0 (FACTS, re-review C3).
 pub(crate) const DEPTH: usize = 10;
-/// Предел длины программы (Р15).
+/// The program length limit (R15).
 pub(crate) const PROGRAM: usize = 1 << 20;
-/// Звеньев развёртки стыковки (Р15): память пути — звено на часть, без копий.
+/// Junction unfolding links (R15): the path memory — a link per part, without copies.
 const LINKS: usize = 1 << 20;
-/// Нижняя оценка записи одного уровня пути куска, байт: обрезка по `/Domain` — 16 лексем
-/// `dup a lt { pop a } if dup b gt { pop b } if`, не короче 43 байт, и `/Encode`.
+/// Lower estimate of the record of one level of a piece path, bytes: clamping by `/Domain` — 16
+/// tokens `dup a lt { pop a } if dup b gt { pop b } if`, not shorter than 43 bytes, and `/Encode`.
 const LEVEL_BYTES: usize = 40;
 
-/// Запись программы: лексемы через пробел, глубина скобок, предел длины.
+/// Program record: tokens separated by a space, brace depth, length limit.
 #[derive(Default)]
 pub(crate) struct Writer {
     pub(crate) out: Vec<u8>,
@@ -263,7 +265,7 @@ impl Writer {
         self.tok(value.to_string().as_bytes())
     }
 
-    /// Значение на вершине — в [lo, hi].
+    /// The value on top is in [lo, hi].
     fn clip(&mut self, lo: f32, hi: f32) -> Result<(), Fail> {
         for (bound, op) in [(lo, b"lt"), (hi, b"gt")] {
             self.tok(b"dup")?;
@@ -278,7 +280,7 @@ impl Writer {
         Ok(())
     }
 
-    /// Верхние `pairs.len() / 2` значений — каждое в свою пару (по порядку снизу).
+    /// The top `pairs.len() / 2` values — each into its own pair (in order from the bottom).
     fn clip_all(&mut self, pairs: &[f32]) -> Result<(), Fail> {
         let count = pairs.len() / 2;
         for pair in pairs.chunks(2).take(count) {
@@ -294,7 +296,7 @@ impl Writer {
         Ok(())
     }
 
-    /// Убрать значение на глубине `depth` от вершины.
+    /// Remove the value at depth `depth` from the top.
     fn remove(&mut self, depth: usize) -> Result<(), Fail> {
         if depth > 0 {
             self.int(depth + 1)?;
@@ -305,8 +307,8 @@ impl Writer {
     }
 }
 
-/// Число программы: целое (|v| < 2^31) — без точки, прочее — кратчайшая запись f32 или
-/// фиксированная точка; не длиннее 16 знаков (FACTS 443, повторное ревью М1), иначе `None`.
+/// A program number: an integer (|v| < 2^31) — without a point, otherwise — the shortest form of an
+/// f32 or fixed point; not longer than 16 characters (FACTS 443, re-review M1), otherwise `None`.
 pub(crate) fn number(value: f32) -> Option<String> {
     if !value.is_finite() {
         return None;
@@ -338,8 +340,8 @@ pub(crate) fn number(value: f32) -> Option<String> {
     (text.len() <= 16).then_some(text)
 }
 
-/// Функция шейдинга f: одна (n выходов), массив n функций 1 → 1, нет (сетка без
-/// `/Function`: значение t — вход g).
+/// Shading function f: one (n outputs), an array of n functions 1 → 1, none (a mesh without
+/// `/Function`: the value t is the input of g).
 pub(crate) enum FSpec {
     Single(Rc<Shape>),
     Array(Vec<Rc<Shape>>),
@@ -356,7 +358,7 @@ impl FSpec {
     }
 }
 
-/// Функция оттенка g: Separation/DeviceN — одна; NChannel — смешение Р9.
+/// Tint transform g: Separation/DeviceN — one; NChannel — mixing R9.
 pub(crate) enum GSpec {
     Tint(Rc<Shape>),
     Mix(Vec<MixPart>),
@@ -369,8 +371,9 @@ pub(crate) enum MixPart {
 }
 
 impl GSpec {
-    /// Канал k (0..4 у CMYK) тождественно нулевой — по разбору, для следа перевода
-    /// ([`crate::convert`], `trace_of`): процессная часть смешения — компонента входа, не нуль.
+    /// Channel k (0..4 for CMYK) is identically zero — by parsing, for the trace of the conversion
+    /// ([`crate::convert`], `trace_of`): the process part of the mixing is an input component, not
+    /// a zero.
     pub(crate) fn zero(&self, k: usize) -> Zero {
         match self {
             GSpec::Tint(g) => g.zero(k),
@@ -399,8 +402,9 @@ impl GSpec {
     }
 }
 
-/// Звено пути куска: стыковка (её `/Range`), обрезка по её `/Domain` и `/Encode` выбранной
-/// части; `up` — внешнее звено. Звенья общие у кусков: путь не копируется на кусок.
+/// A link of the path of a piece: a junction (its `/Range`), clamping by its `/Domain` and
+/// `/Encode` of the chosen part; `up` — the outer link. Links are shared by pieces: the path is not
+/// copied per piece.
 struct Link {
     up: Option<Rc<Link>>,
     stitch: Rc<Shape>,
@@ -410,29 +414,29 @@ struct Link {
     levels: usize,
 }
 
-/// Кусок стыковки: начало по входу x, путь (внутреннее звено), лист.
+/// A junction piece: the start by input x, the path (the inner link), the leaf.
 struct Piece {
     start: f64,
     link: Option<Rc<Link>>,
     leaf: Rc<Shape>,
 }
 
-/// Развёртка: куски, остаток оценки программы, число звеньев.
+/// Unfolding: the pieces, the rest of the program estimate, the number of links.
 struct Flat {
     pieces: Vec<Piece>,
-    /// Остаток оценки длины программы, байт: кусок пишет свой путь целиком, уровень пути —
-    /// не меньше `LEVEL_BYTES`.
+    /// The rest of the program length estimate, bytes: a piece writes its whole path, a path level
+    /// is not less than `LEVEL_BYTES`.
     left: usize,
     links: usize,
 }
 
-/// Причина `pdf.limit` при записи.
+/// The reason of `pdf.limit` at the record.
 const WRITTEN: &str = "type 4 composition program exceeds 1 MB";
-/// Причина `pdf.limit` по оценке до развёртки.
+/// The reason of `pdf.limit` by the estimate before unfolding.
 const ESTIMATED: &str =
     "the estimate of the type 4 composition program before expansion exceeds 1 MB";
 
-/// x' = clamp(a + b·x, lo, hi) — вход текущего уровня как функция x.
+/// x' = clamp(a + b·x, lo, hi) — the input of the current level as a function of x.
 #[derive(Clone, Copy)]
 struct Map {
     a: f64,
@@ -447,7 +451,7 @@ impl Map {
     }
 }
 
-/// Куски стыковки `shape` на [lo, hi) по x.
+/// Pieces of the junction `shape` on [lo, hi) by x.
 fn flatten(
     shape: &Rc<Shape>,
     span: (f64, f64),
@@ -477,7 +481,7 @@ fn flatten(
         return Ok(());
     };
     let (d0, d1) = (f64::from(*d0), f64::from(*d1));
-    // Вход после обрезки по `/Domain`.
+    // Input after clamping by `/Domain`.
     let (mut lo, mut hi) = (map.lo.max(d0), map.hi.min(d1));
     if lo > hi {
         let v = if map.hi < d0 { d0 } else { d1 };
@@ -487,7 +491,7 @@ fn flatten(
     let clipped = Map { lo, hi, ..map };
     let k = parts.len();
     if k == 0 {
-        // Построение отказывает раньше (`inks.malformed`); здесь — без кусков.
+        // The construction refuses earlier (`inks.malformed`); here — without pieces.
         return Ok(());
     }
     let bound = |j: usize| -> f64 {
@@ -499,15 +503,15 @@ fn flatten(
             bounds.get(j - 1).map_or(d1, |b| f64::from(*b))
         }
     };
-    // Перебор частей — работа развёртки (ревью диффа посадки 2, Б-С2): все k частей
-    // в счёт звеньев до цикла; звенья рекурсии — в нём же (их не больше k).
+    // Iterating over the parts is the work of unfolding (diff review of part 2, B-S2): all k parts
+    // are in the link count before the loop; the recursion links are in it too (not more than k).
     flat.links = flat.links.saturating_add(k);
     if flat.links > LINKS {
         return Err(Fail::Limit(
             "more than 2^20 links of the stitching expansion",
         ));
     }
-    // Куски по x: (начало, конец, номер части).
+    // Pieces by x: (start, end, part number).
     let mut list: Vec<(f64, f64, usize)> = Vec::new();
     if clipped.b == 0.0 || lo == hi {
         let v = clipped.at(0.0);
@@ -548,8 +552,8 @@ fn flatten(
                 (to, from)
             };
             let (from, to) = (from.max(span.0), to.min(span.1));
-            // Пустой кусок в конце — только у конечного конца (ревью диффа посадки 2, Б-М2:
-            // кусок (+∞, +∞) уводил функцию в выборку).
+            // An empty piece at the end — only at a finite end (diff review of part 2, B-M2: the
+            // piece (+∞, +∞) led the function into sampling).
             if from < to
                 || (from == to
                     && to == span.1
@@ -600,7 +604,7 @@ fn flatten(
     Ok(())
 }
 
-/// Лист (тип 2 или 4): входы на вершине, выходы вместо них.
+/// Leaf (type 2 or 4): inputs on top, outputs instead of them.
 fn leaf(w: &mut Writer, shape: &Rc<Shape>) -> Result<(), Fail> {
     match &**shape {
         Shape::Exp {
@@ -667,8 +671,9 @@ fn leaf(w: &mut Writer, shape: &Rc<Shape>) -> Result<(), Fail> {
     }
 }
 
-/// Функция с одним входом: стыковка — список кусков и дерево `ifelse`, прочее — лист.
-/// Оценка развёртки — остаток предела программы после уже записанного.
+/// A function with one input: a junction — a list of pieces and an `ifelse` tree, otherwise — a
+/// leaf.
+/// The unfolding estimate — the rest of the program limit after what is already written.
 fn one(w: &mut Writer, shape: &Rc<Shape>) -> Result<(), Fail> {
     let Shape::Stitch { .. } = &**shape else {
         return leaf(w, shape);
@@ -698,7 +703,7 @@ fn tree(w: &mut Writer, pieces: &[Piece]) -> Result<(), Fail> {
     match pieces {
         [] => Err(Fail::Sample),
         [piece] => {
-            // Путь — от внутреннего звена к внешнему; шаги пишутся внешними первыми.
+            // The path goes from the inner link to the outer one; steps are written outer first.
             let mut path: Vec<&Link> = Vec::new();
             let mut at = piece.link.as_deref();
             while let Some(link) = at {
@@ -723,7 +728,7 @@ fn tree(w: &mut Writer, pieces: &[Piece]) -> Result<(), Fail> {
                 }
             }
             leaf(w, &piece.leaf)?;
-            // `/Range` стыковок — внутренние первыми.
+            // The `/Range` of junctions — inner first.
             for link in &path {
                 if let Shape::Stitch {
                     range: Some(range), ..
@@ -752,13 +757,13 @@ fn tree(w: &mut Writer, pieces: &[Piece]) -> Result<(), Fail> {
     }
 }
 
-/// Тело композиции (без внешних скобок): t обрезан по `domain`, f, g. Выход — компоненты
-/// запасного (у NChannel — C, M, Y, K).
+/// Body of the composition (without outer braces): t clamped by `domain`, f, g. The output — the
+/// components of the alternate (for NChannel — C, M, Y, K).
 pub(crate) fn compose(f: &FSpec, g: &GSpec, domain: [f32; 2]) -> Result<Writer, Fail> {
     if f.sampled() || g.sampled() {
         return Err(Fail::Sample);
     }
-    // Внешние скобки — уровень 1 (их пишет `finish`).
+    // Outer braces — level 1 (written by `finish`).
     let mut w = Writer {
         level: 1,
         depth: 1,
@@ -795,7 +800,7 @@ pub(crate) fn compose(f: &FSpec, g: &GSpec, domain: [f32; 2]) -> Result<Writer, 
     Ok(w)
 }
 
-/// Смешение Р9 по компонентам: c_k = 1 − Π(1 − вклад), вклады обрезаны по [0, 1].
+/// Mixing R9 by components: c_k = 1 − Π(1 − contribution), contributions clamped to [0, 1].
 fn mix(w: &mut Writer, parts: &[MixPart]) -> Result<(), Fail> {
     let n = parts.len();
     for k in 0..4 {
@@ -840,7 +845,7 @@ fn mix(w: &mut Writer, parts: &[MixPart]) -> Result<(), Fail> {
     Ok(())
 }
 
-/// Программа целиком: `{ тело [проекция на каналы маски] }`; маска `None` — все выходы.
+/// The whole program: `{ body [projection onto the mask channels] }`; mask `None` — all outputs.
 pub(crate) fn finish(body: &Writer, mask: Option<u8>) -> Result<Vec<u8>, Fail> {
     let mut w = Writer::default();
     w.tok(b"{")?;
@@ -870,7 +875,7 @@ mod tests {
         assert_eq!(number(0.5).as_deref(), Some("0.5"));
         assert_eq!(number(-3.0).as_deref(), Some("-3"));
         assert_eq!(number(3e9).as_deref(), Some("3000000000.0"));
-        let tiny = number(1.234_567_8e-10).expect("запись");
+        let tiny = number(1.234_567_8e-10).expect("entry");
         assert!(tiny.len() <= 16 && tiny.contains('.'), "{tiny}");
         assert_eq!(number(f32::NAN), None);
         assert_eq!(number(1e20), None);

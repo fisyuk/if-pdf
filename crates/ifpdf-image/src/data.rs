@@ -1,8 +1,8 @@
-//! Открытие изображения и строки данных (`research/24` §7, §8; бриф S1-17, Р4, Р13).
+//! Opening an image and data rows (`research/24` §7, §8; brief S1-17, R4, R13).
 //!
-//! Без кодека строки идут по мере распаковки: изображение целиком в памяти не
-//! держится. Кодек отдаёт изображение целиком, в пределах Р13. Выход любого кодека —
-//! поток байтов, который изображение режет своими строками (М2).
+//! Without a codec the rows go as the data is decompressed: the whole image is not held in memory.
+//! A codec delivers the whole image, within R13. The output of any codec is a byte stream that the
+//! image cuts into its own rows (M2).
 
 use ifpdf_content::{ColorSpace, Flow, Image, Src};
 use ifpdf_cos::filter::{self, Filter, Params, Predictor, Work};
@@ -16,18 +16,18 @@ use crate::key::ColorKey;
 use crate::numbers::{Decode, Rules};
 use crate::{Branch, Codec, Error, Layout, Limits, Notes, limit as limit_error, not_ready, repair};
 
-/// Звено цепочки встроенного изображения.
+/// A filter in the chain of an inline image.
 #[derive(Clone, Debug)]
 struct Link {
     filter: Filter,
     params: Params,
 }
 
-/// Кодек и его состояние после открытия.
+/// A codec and its state after opening.
 #[derive(Clone, Debug)]
 enum CodecState {
     None,
-    /// `/ColorTransform` из `/DecodeParms`, если он целое 0 или 1.
+    /// `/ColorTransform` from `/DecodeParms`, if it is the integer 0 or 1.
     Dct(Option<u8>),
     Jpx(Plan),
     Jbig2 {
@@ -37,10 +37,10 @@ enum CodecState {
     Ccitt(ccitt::Params),
 }
 
-/// Что открытию нужно от изображения: событие интерпретатора или словарь маски
-/// `/Mask` потоком (`research/24` §5.2).
+/// What opening needs from the image: an interpreter event or the dictionary of a `/Mask` mask as a
+/// stream (`research/24` §5.2).
 struct Info<'a> {
-    /// Словарь: поток XObject или словарь встроенного.
+    /// A dictionary: an XObject stream or an inline image's dictionary.
     src: &'a Src,
     width: f64,
     height: f64,
@@ -82,7 +82,7 @@ fn is_codec(name: &[u8]) -> Option<Codec> {
     })
 }
 
-/// Ошибка модели при распаковке: предел — `Limit`, прочее — вид Р3.
+/// A model error at decompression: a limit — `Limit`, otherwise a kind R3.
 fn from_model(error: ifpdf_model::Error, what: &'static str, limit: u64) -> Error {
     match error.kind {
         ErrorKind::Limit => limit_error(what, limit.saturating_add(1), limit),
@@ -91,7 +91,7 @@ fn from_model(error: ifpdf_model::Error, what: &'static str, limit: u64) -> Erro
     }
 }
 
-/// `/DecodeParms` по звеньям: одна запись на фильтр (`None` — нет или не словарь).
+/// `/DecodeParms` by filters: one entry per filter (`None` — absent or not a dictionary).
 fn parms_list(doc: &Document, dict: &Dict, count: usize) -> Result<Vec<Option<Dict>>, Error> {
     let mut out = vec![None; count];
     let Some(item) = dict::get(doc, dict, b"DecodeParms", b"DP")? else {
@@ -116,7 +116,8 @@ fn parms_list(doc: &Document, dict: &Dict, count: usize) -> Result<Vec<Option<Di
     Ok(out)
 }
 
-/// Параметры звена встроенного: `/EarlyChange` и предиктор (как `File::decode_params`).
+/// Parameters of an inline image's filter: `/EarlyChange` and the predictor (as
+/// `File::decode_params`).
 fn link_params(
     doc: &Document,
     filter: Filter,
@@ -167,9 +168,9 @@ pub(crate) fn open<'a>(
     open_info(doc, &info, inline, limits, work)
 }
 
-/// Маска `/Mask` потоком (`research/24` §5.2): однобитное изображение со своими
-/// `/Width`, `/Height`, `/Decode` и фильтрами, отсчёт 0 открывает (при `/Decode [1 0]`
-/// — 1). `src` — поток маски. BPC, кроме 1, — R7+ (не замерено).
+/// A `/Mask` as a stream (`research/24` §5.2): a one-bit image with its own `/Width`, `/Height`,
+/// `/Decode` and filters, a sample 0 opens (with `/Decode [1 0]` — 1). `src` is the mask stream.
+/// BPC other than 1 — R7+ (not measured).
 pub(crate) fn open_mask<'a>(
     doc: &'a Document,
     src: &'a Src,
@@ -205,7 +206,7 @@ pub(crate) fn open_mask<'a>(
                     }
                 }
             }
-            // `null` — без фильтра, как у данных изображения (ревью диффа части 3, п. 11).
+            // `null` — no filter, as for image data (diff review of part 3, item 11).
             None | Some(Object::Null) => {}
             Some(_) => return Err(not_ready("/Mask: /Filter is neither a name nor an array")),
         }
@@ -243,7 +244,7 @@ fn open_info<'a>(
     let (width, height) = (image.width as u32, image.height as u32);
     let stencil = image.stencil;
 
-    // Цепочка фильтров.
+    // The filter chain.
     let names: Vec<&[u8]> = image.filters.iter().map(|n| n.as_bytes()).collect();
     let parms = parms_list(doc, dict, names.len())?;
     let mut codec = Codec::None;
@@ -279,7 +280,7 @@ fn open_info<'a>(
         parms.last().cloned().flatten()
     };
 
-    // Компоненты и биты.
+    // Components and bits.
     let space = image.space;
     let indexed = matches!(space, Some(ColorSpace::Indexed { .. }));
     let mut input = None;
@@ -335,8 +336,8 @@ fn open_info<'a>(
                 strict: true,
             },
         );
-        // Предел фасада — до разжатия и до счёта памяти страницы (как у CCITT): бомба
-        // заголовка — `codec_memory`, а не общий `memory`.
+        // The facade limit — before decompression and before the page memory count (as for CCITT):
+        // a header bomb is `codec_memory`, not the general `memory`.
         if codec_memory > limits.codec_memory {
             return Err(limit_error(
                 "codec_memory",
@@ -364,24 +365,24 @@ fn open_info<'a>(
         return Err(not_ready(format!("{components} image components")));
     }
 
-    // /Decode (§8; М8). По умолчанию — PDF 32000-1, табл. 90: Indexed [0 2^bpc − 1],
-    // Lab [0 100 amin amax bmin bmax] по /Range, ICCBased — /Range потока профиля; прочие
-    // [0 1]. Lab и ICCBased — по стандарту, сверка с gs — семейство З A3 (замер М4 шага 7).
+    // /Decode (§8; M8). The default — PDF 32000-1, Table 90: Indexed [0 2^bpc − 1], Lab [0 100 amin
+    // amax bmin bmax] by /Range, ICCBased — the /Range of the profile stream; others [0 1]. Lab and
+    // ICCBased — by the standard, the comparison with gs — family Z A3 (measurement M4 of step 7).
     let n = 1u32 << bits;
     let mut pairs = match space {
         Some(ColorSpace::Indexed { .. }) => vec![(0.0, (n - 1) as f32); components],
         Some(space) => default_pairs(doc, space, components)?,
         None => vec![(0.0, 1.0); components],
     };
-    // У JPX не маски `/Decode` не действует (ISO 32000-1 §7.4.9, табл. 89; gs применяет
-    // его, K9 — известное расхождение, решение 2026-11-29).
+    // For JPX that is not a mask `/Decode` has no effect (ISO 32000-1 §7.4.9, Table 89; gs applies
+    // it, K9 — a known divergence, decision 2026-11-29).
     let jpx_decode = codec == Codec::Jpx && !stencil;
     if jpx_decode && dict::get(doc, dict, b"Decode", b"D")?.is_some() {
         notes.by_standard(
             "JPX: /Decode has no effect (ISO 32000-1 §7.4.9); gs applies it: a known discrepancy",
         );
     }
-    // Пары, как записаны (double), — для индекса `Indexed` по стандарту (§8.6.6.3).
+    // Pairs as written (double) — for the `Indexed` index by the standard (§8.6.6.3).
     let mut exact: Vec<(f64, f64)> = Vec::new();
     if let Some(item) = dict::get(doc, dict, b"Decode", b"D")?.filter(|_| !jpx_decode) {
         let list =
@@ -393,7 +394,7 @@ fn open_info<'a>(
             return Err(not_ready("odd /Decode"));
         }
         for (c, pair) in pairs.iter_mut().enumerate() {
-            // Недостающие пары — [0 1] (E11), лишние не действуют.
+            // Missing pairs — [0 1] (E11), extra ones have no effect.
             let written = match (
                 list.get(2 * c).copied().flatten(),
                 list.get(2 * c + 1).copied().flatten(),
@@ -405,15 +406,15 @@ fn open_info<'a>(
             exact.push(written);
         }
     }
-    // Индекс `Indexed` — сам отсчёт (ISO 32000-1 §8.6.6.3): у 16 бит без `frac` gs
-    // (отсчёты 1, 3 у gs дают индексы 0, 2 — X6, известное расхождение).
+    // The `Indexed` index is the sample itself (ISO 32000-1 §8.6.6.3): for 16 bits without gs's
+    // `frac` (samples 1, 3 give indices 0, 2 in gs — X6, a known divergence).
     let rules = Rules {
         frac16: !indexed,
         ..Rules::default()
     };
     let decode = Decode::new(&pairs, bits, rules).with_exact(&exact);
 
-    // Цветовой ключ (§5.3).
+    // The colour key (§5.3).
     let mut key = None;
     if !stencil
         && let Some(item) = dict
@@ -425,9 +426,10 @@ fn open_info<'a>(
     {
         let numbers: Option<Vec<f64>> = list.into_iter().collect();
         let numbers = numbers.ok_or_else(|| not_ready("/Mask with a non-number"))?;
-        // 16 бит — с отсчётами (ISO 32000-1 §8.9.6.4), не с `frac` gs (§5.3, M21, M22 —
-        // известное расхождение).
-        // JPX: числа — в единицах отсчёта точности p (§8.9.6.4), отсчёт — к `bits`.
+        // 16 bits — with samples (ISO 32000-1 §8.9.6.4), not with gs's `frac` (§5.3, M21, M22 — a
+        // known divergence).
+        // JPX: the numbers are in units of the precision sample p (§8.9.6.4), the sample — to
+        // `bits`.
         let numbers = match &state {
             CodecState::Jpx(plan) => crate::jpx::key_numbers(&numbers, plan)?,
             _ => Some(numbers),
@@ -437,9 +439,9 @@ fn open_info<'a>(
         }
     }
 
-    // Размер строк и предел данных: у распаковки и кодека — по W·H до разжатия; без
-    // фильтров данные — сам поток, они уже в памяти файла (A5: 2^31 × 1 и 10 байт —
-    // Г «данных меньше»).
+    // The row size and the data limit: for decompression and the codec — by W·H before
+    // decompression; without filters the data is the stream itself, already in the file's memory
+    // (A5: 2^31 × 1 and 10 bytes — G 'less data').
     let row_bits = u64::from(width) * components as u64 * u64::from(bits);
     let row_bytes = row_bits.div_ceil(8);
     let need = row_bytes.saturating_mul(u64::from(height));
@@ -449,7 +451,7 @@ fn open_info<'a>(
     let row_bytes = usize::try_from(row_bytes)
         .map_err(|_| limit_error("image_bytes", row_bytes, limits.image_bytes))?;
 
-    // Кодек: параметры и заголовки до разжатия.
+    // The codec: parameters and headers before decompression.
     match codec {
         Codec::Ccitt => {
             let params = ccitt_params(doc, codec_parms.as_ref())?;
@@ -475,7 +477,7 @@ fn open_info<'a>(
             )?;
             charge(work, bytes.len())?;
             let scan = jbig2::scan(&bytes)?;
-            // Заголовки сегментов `/JBIG2Globals`: `hayro-jbig2` разбирает их так же.
+            // The headers of `/JBIG2Globals` segments: `hayro-jbig2` parses them the same way.
             let mut globals_headers = 0;
             let globals = match codec_parms.as_ref().and_then(|p| p.get(b"JBIG2Globals")) {
                 Some(object) => {
@@ -504,9 +506,9 @@ fn open_info<'a>(
                 }
                 None => None,
             };
-            // Память `hayro-jbig2`: 3 растра страницы, растры регионов, заголовки
-            // сегментов данных и глобальных, глобальные данные (ревью диффа части 1,
-            // п. 3, 4; повторное ревью правок, находки 2, 3). Без страницы разжатия нет.
+            // The memory of `hayro-jbig2`: 3 page rasters, region rasters, the headers of data and
+            // global segments, the global data (diff review of part 1, items 3, 4; re-review of the
+            // fixes, findings 2, 3). Without a page there is no decompression.
             if scan.page.is_some() {
                 let page = scan.page_bytes();
                 if page > limits.image_bytes {
@@ -525,8 +527,8 @@ fn open_info<'a>(
             state = CodecState::Jbig2 { scan, globals };
         }
         Codec::Dct => {
-            // `/ColorTransform` действует без маркера Adobe (ISO 32000-1, табл. 13; gs его не
-            // читает — известное расхождение, решение 2026-11-29).
+            // `/ColorTransform` acts without an Adobe marker (ISO 32000-1, Table 13; gs does not
+            // read it — a known divergence, decision 2026-11-29).
             let transform = match codec_parms.as_ref().and_then(|p| p.get(b"ColorTransform")) {
                 Some(object) => match dict::resolve(doc, object)?
                     .as_ref()
@@ -614,10 +616,10 @@ fn ccitt_params(doc: &Document, parms: Option<&Dict>) -> Result<ccitt::Params, E
     Ok(params)
 }
 
-/// Вход кодека: данные после звеньев до него, целиком, в пределе `image_bytes` и в
-/// остатке `left` счётчика страницы (повторное ревью правок части 1, находка 4): при
-/// почти исчерпанном `image_work` разжатие останавливается на остатке. Списывает
-/// вызывающий — длину входа.
+/// The codec input: the data after the filters before it, whole, within the `image_bytes` limit and
+/// the remainder `left` of the page counter (re-review of the part 1 fixes, finding 4): with
+/// `image_work` almost exhausted, decompression stops at the remainder. The caller charges the
+/// length of the input.
 fn codec_input(
     doc: &Document,
     src: &Src,
@@ -653,8 +655,8 @@ fn codec_input(
     Ok(out)
 }
 
-/// Ошибка разжатия входа кодека; `left` — остаток счётчика страницы при начале: меньше
-/// `image_bytes` — предел `image_work`.
+/// A codec input decompression error; `left` — the page counter's remainder at the start: less than
+/// `image_bytes` — the `image_work` limit.
 fn codec_input_error(error: ifpdf_model::Error, limits: &Limits, left: usize) -> Error {
     match error.kind {
         ErrorKind::Limit if (left as u64) < limits.image_bytes => {
@@ -669,8 +671,8 @@ fn codec_input_error(error: ifpdf_model::Error, limits: &Limits, left: usize) ->
     }
 }
 
-/// Нарезка потока байтов на строки изображения. Строка растёт по мере данных: при 10
-/// байтах изображения шириной 2^31 выделяется 10 байт, а не строка (A5).
+/// Cutting a byte stream into image rows. A row grows as data arrives: with 10 bytes of an image of
+/// width 2^31, 10 bytes are allocated, not a row (A5).
 struct Cut<'f, F: FnMut(u32, &[u8]) -> Flow> {
     row: Vec<u8>,
     row_bytes: usize,
@@ -703,7 +705,7 @@ impl<F: FnMut(u32, &[u8]) -> Flow> Cut<'_, F> {
     }
 }
 
-/// Предупреждение распаковки → вид Р3 (М1, М9).
+/// A decompression warning → kind R3 (M1, M9).
 fn note_warning(notes: &mut Notes, warning: &Warning) {
     match warning.code {
         "pdf.predictor_real" => notes.repair("/Predictor in fractional notation (M9)"),
@@ -714,7 +716,7 @@ fn note_warning(notes: &mut Notes, warning: &Warning) {
     }
 }
 
-/// Списать `bytes` из общего счётчика распаковки страницы.
+/// Charge `bytes` from the page's common decompression counter.
 fn charge(work: &mut Work, bytes: usize) -> Result<(), Error> {
     if bytes > work.left() {
         return Err(limit_error("image_work", bytes as u64, work.left() as u64));
@@ -723,7 +725,7 @@ fn charge(work: &mut Work, bytes: usize) -> Result<(), Error> {
     Ok(())
 }
 
-/// Работа кодека в пикселях (JBIG2, CCITT) — до разжатия, в счёт `image_work`.
+/// A codec's work in pixels (JBIG2, CCITT) — before decompression, into `image_work`.
 fn charge_pixels(work: &mut Work, pixels: u64) -> Result<(), Error> {
     charge(work, usize::try_from(pixels).unwrap_or(usize::MAX))
 }
@@ -764,8 +766,8 @@ impl Opened<'_> {
         };
         let failure = match &self.codec {
             CodecState::None => {
-                // Данные без фильтра `ifpdf-cos` не списывает (распаковки нет): списываются
-                // здесь, сколько их возьмёт изображение (ревью диффа части 1, п. 4).
+                // Data without a filter is not charged by `ifpdf-cos` (no decompression): it is
+                // charged here, as much as the image takes (diff review of part 1, item 4).
                 if self.raw {
                     let len = match (self.inline, self.src) {
                         (Some(data), _) => data.len(),
@@ -817,9 +819,9 @@ impl Opened<'_> {
                 }
             }
             codec => {
-                // Вход кодека — выход звеньев до него: в счёт `image_work`, как у
-                // распаковки без кодека (ревью диффа части 1, п. 4). JPX и JBIG2 прочли и
-                // списали его (и `/JBIG2Globals`) при открытии.
+                // The codec input is the output of the filters before it: into `image_work`, as for
+                // decompression without a codec (diff review of part 1, item 4). JPX and JBIG2 read
+                // and charged it (and `/JBIG2Globals`) at opening.
                 let input = match self.input.take() {
                     Some(bytes) => bytes,
                     None => {
@@ -836,8 +838,9 @@ impl Opened<'_> {
                         bytes
                     }
                 };
-                // DCT списывает выход × сканы сам, до разжатия (ревью диффа шагов 4–5, п. 2);
-                // JBIG2 и CCITT — пиксели до разжатия (ревью диффа части 3, п. 3).
+                // DCT charges output × scans itself, before decompression (diff review of steps
+                // 4–5, item 2); JBIG2 and CCITT — pixels before decompression (diff review of part
+                // 3, item 3).
                 let charged = matches!(
                     codec,
                     CodecState::Dct(_) | CodecState::Jbig2 { .. } | CodecState::Ccitt(_)
@@ -925,8 +928,8 @@ impl Opened<'_> {
     }
 }
 
-/// Пары `/Decode` по умолчанию у Lab и ICCBased (PDF 32000-1, табл. 90): Lab — L [0 100] и
-/// a, b по `/Range` (нет — [−100 100]), ICCBased — `/Range` потока (нет — [0 1]).
+/// The default `/Decode` pairs of Lab and ICCBased (PDF 32000-1, Table 90): Lab — L [0 100] and a,
+/// b by `/Range` (none — [−100 100]), ICCBased — the stream's `/Range` (none — [0 1]).
 fn default_pairs(
     doc: &Document,
     space: &ColorSpace,
@@ -934,7 +937,7 @@ fn default_pairs(
 ) -> Result<Vec<(f32, f32)>, Error> {
     let mut pairs = vec![(0.0f32, 1.0f32); components];
     let range = |src: &Src| -> Result<Option<Vec<f64>>, Error> {
-        // Словарь Lab или словарь потока профиля ICCBased.
+        // A Lab dictionary or an ICCBased profile stream's dictionary.
         let Some(dict) = dict::of(src) else {
             return Ok(None);
         };

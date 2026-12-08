@@ -1,7 +1,7 @@
-//! Обнаружение по приложению Q ISO 32000-2 (бриф S1-59, П1а, шаг 2; Т1, Т15) и исход
-//! сведения: прозрачная страница — растр (П1б) с проверками (а) и (б), при нарисованной
-//! прозрачной аннотации и `Keep` — `flatten.annotation`; непрозрачная — нейтрализация с
-//! проверками (а′) и (б). Случаи §2 `measurements.md` и «Проверки» П1а.
+//! Detection per Annex Q of ISO 32000-2 (brief S1-59, P1a, step 2; T1, T15) and the outcome of
+//! flattening: a transparent page — a raster (P1b) with checks (a) and (b), with a drawn
+//! transparent annotation and `Keep` — `flatten.annotation`; an opaque one — neutralization with
+//! checks (a′) and (b). The §2 cases of `measurements.md` and the P1a 'Checks'.
 mod common;
 
 use common::{id, limits, neutralized, obj, open, params, refused, single};
@@ -10,11 +10,11 @@ use ifpdf_flatten::{Detection, Reason, detect, error};
 use ifpdf_model::Name;
 
 fn detected(objects: &[Vec<u8>]) -> Detection {
-    detect(&open(objects), 0, &limits()).expect("обнаружение")
+    detect(&open(objects), 0, &limits()).expect("detection")
 }
 
-/// Прозрачная страница: обнаружение и сведение страницы 0 — растр с (а) и (б) (П1б); при
-/// нарисованной прозрачной аннотации (`Keep`) — отказ `flatten.annotation` со страницей 0.
+/// A transparent page: detection and flattening of page 0 — a raster with (a) and (b) (P1b); with a
+/// drawn transparent annotation (`Keep`) — the refusal `flatten.annotation` with page 0.
 fn transparent(objects: &[Vec<u8>]) -> Detection {
     let detection = detected(objects);
     assert!(detection.transparent(), "{detection:?}");
@@ -32,13 +32,13 @@ fn pages_of(error: &ifpdf_flatten::Error) -> Vec<u32> {
     error.pages.iter().map(|(page, _)| *page).collect()
 }
 
-/// Сведённые страницы (проверки выхода — `common::flattened`).
+/// Flattened pages (the output checks — `common::flattened`).
 fn flattened_pages(objects: &[Vec<u8>]) -> Vec<u32> {
     let (report, _) = common::flattened(objects, &params());
     report.pages.iter().map(|page| page.page).collect()
 }
 
-/// Непрозрачная страница: обнаружение и нейтрализованные ключи.
+/// An opaque page: detection and neutralized keys.
 fn opaque(objects: &[Vec<u8>]) -> (Detection, Vec<(u32, String)>) {
     let detection = detected(objects);
     assert!(!detection.transparent(), "{detection:?}");
@@ -64,7 +64,7 @@ const STATE: &str = "/Resources << /ExtGState << /G 5 0 R >> >>";
 
 #[test]
 fn group_only_is_opaque() {
-    // §2 `group_only`: группа страницы — не признак (Q её не называет); её не трогаем (Т2).
+    // §2 `group_only`: the page group is not a flag (Q does not name it); we do not touch it (T2).
     let objects = single(
         "",
         "/Group << /S /Transparency /CS /DeviceRGB /I true >>",
@@ -84,10 +84,7 @@ fn null_state_is_opaque() {
         state("/ca 1 /CA 1.0 /BM /Normal /SMask /None"),
     );
     let (_, keys) = opaque(&objects);
-    assert!(
-        keys.is_empty(),
-        "нейтральные значения не правятся: {keys:?}"
-    );
+    assert!(keys.is_empty(), "neutral values are not edited: {keys:?}");
 }
 
 #[test]
@@ -109,7 +106,7 @@ fn ca_zero_is_transparent() {
 
 #[test]
 fn unused_state_is_neutralized() {
-    // §2 `unused`: признак — при рисовании (Q.2), неиспользуемый ключ — нейтрализуется.
+    // §2 `unused`: the flag is on drawing (Q.2), an unused key is neutralized.
     let objects = single("", STATE, "0 0 0 1 k 10 10 50 50 re f", state("/ca 0.5"));
     let (detection, keys) = opaque(&objects);
     assert!(!detection.idle);
@@ -118,7 +115,7 @@ fn unused_state_is_neutralized() {
 
 #[test]
 fn state_without_painting_is_opaque() {
-    // `gs` без рисования: `n` не рисует.
+    // `gs` without drawing: `n` does not draw.
     let objects = single("", STATE, "/G gs 10 10 50 50 re n", state("/ca 0.5"));
     let (detection, keys) = opaque(&objects);
     assert!(detection.idle, "{detection:?}");
@@ -127,7 +124,7 @@ fn state_without_painting_is_opaque() {
 
 #[test]
 fn fill_under_stroke_alpha_is_transparent() {
-    // Q.2 буквально: `CA` < 1 — признак и у заливки без обводки.
+    // Q.2 literally: `CA` < 1 is a flag also for a fill without a stroke.
     let objects = single(
         "",
         STATE,
@@ -139,7 +136,7 @@ fn fill_under_stroke_alpha_is_transparent() {
 
 #[test]
 fn compatible_blend_is_opaque() {
-    // §11.3.5: Compatible — «как Normal»; 15930-4 §6.16 его разрешает (Т1).
+    // §11.3.5: Compatible — 'as Normal'; 15930-4 §6.16 allows it (T1).
     let objects = single(
         "",
         STATE,
@@ -177,7 +174,7 @@ fn group_form() -> Vec<u8> {
 
 #[test]
 fn called_group_form_is_transparent() {
-    // §2 `form_group`, Q.3: группа прозрачности — признак и при непрозрачном внутри.
+    // §2 `form_group`, Q.3: a transparency group is a flag even if the inside is opaque.
     let objects = single(
         "",
         "/Resources << /XObject << /F 5 0 R >> >>",
@@ -242,7 +239,7 @@ fn unused_masked_image_is_neutralized() {
 
 #[test]
 fn tiling_pattern_with_alpha_is_transparent() {
-    // Q.2: ячейка узора — как форма, судится по своему рисованию.
+    // Q.2: a pattern cell — like a form, judged by its own drawing.
     let objects = single(
         "",
         "/Resources << /Pattern << /P 5 0 R >> >>",
@@ -269,7 +266,7 @@ fn shading_pattern() -> Vec<u8> {
 
 #[test]
 fn used_shading_pattern_state_is_transparent() {
-    // Т1: `/ExtGState` используемого узора-шейдинга — признак.
+    // T1: the `/ExtGState` of a used shading pattern is a flag.
     let objects = single(
         "",
         "/Resources << /Pattern << /P 5 0 R >> >>",
@@ -299,7 +296,7 @@ fn unused_shading_pattern_state_is_neutralized() {
 
 #[test]
 fn type3_glyph_with_alpha_is_transparent() {
-    // Q.5: глиф Type 3 — как форма.
+    // Q.5: a Type 3 glyph — like a form.
     let objects = single(
         "",
         "/Resources << /Font << /F 5 0 R >> >>",
@@ -324,7 +321,7 @@ fn type3_glyph_with_alpha_is_transparent() {
 
 #[test]
 fn hidden_layer_only_is_neutralized_with_warning() {
-    // Т15: содержимое скрытого слоя не рисуется — не признак; его ключ нейтрализуется.
+    // T15: the content of a hidden layer is not drawn — not a flag; its key is neutralized.
     let objects = single(
         "/OCProperties << /OCGs [6 0 R] /D << /OFF [6 0 R] >> >>",
         "/Resources << /ExtGState << /G 5 0 R >> /Properties << /L 6 0 R >> >>",
@@ -343,14 +340,14 @@ fn hidden_layer_only_is_neutralized_with_warning() {
     );
     assert_eq!(keys, vec![(5, "ca".to_string())]);
     let mut doc = open(&objects);
-    let report = ifpdf_flatten::flatten(&mut doc, &params(), &limits()).expect("сведение");
+    let report = ifpdf_flatten::flatten(&mut doc, &params(), &limits()).expect("flattening");
     let codes: Vec<_> = report.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, vec![error::LAYERS]);
 }
 
 #[test]
 fn two_pages_only_transparent_is_named() {
-    // §2 `two`: сводимая — только стр. 0.
+    // §2 `two`: to flatten — only p. 0.
     let objects = vec![
         obj("<< /Type /Catalog /Pages 2 0 R >>"),
         obj("<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>"),
@@ -364,14 +361,14 @@ fn two_pages_only_transparent_is_named() {
         obj("<< /Type /ExtGState /ca 0.5 >>"),
     ];
     let doc = open(&objects);
-    assert!(detect(&doc, 0, &limits()).expect("стр. 0").transparent());
-    assert!(!detect(&doc, 1, &limits()).expect("стр. 1").transparent());
+    assert!(detect(&doc, 0, &limits()).expect("page 0").transparent());
+    assert!(!detect(&doc, 1, &limits()).expect("page 1").transparent());
     assert_eq!(flattened_pages(&objects), vec![0]);
 }
 
 #[test]
 fn annotation_view_alpha_is_transparent() {
-    // §2 `annot`: нарисованный поток вида судится при рисовании.
+    // §2 `annot`: a drawn appearance stream is judged on drawing.
     let objects = single(
         "",
         "/Annots [5 0 R]",
@@ -399,8 +396,8 @@ fn annotation_view_alpha_is_transparent() {
 
 #[test]
 fn annotation_dictionary_alpha_is_not_a_sign() {
-    // §2 `annot_ca`: `/CA` словаря при виде не применяется (§12.5.2) — не признак (Т1),
-    // нейтрализуется.
+    // §2 `annot_ca`: the `/CA` of a dictionary with an appearance is not applied (§12.5.2) — not a
+    // flag (T1), neutralized.
     let objects = single(
         "",
         "/Annots [5 0 R]",
@@ -416,9 +413,9 @@ fn annotation_dictionary_alpha_is_not_a_sign() {
     let (_, keys) = opaque(&objects);
     assert_eq!(keys, vec![(5, "CA".to_string())]);
     let (_, output) = neutralized(&objects);
-    let annotation = output.get(id(5)).expect("чтение").expect("аннотация");
+    let annotation = output.get(id(5)).expect("reading").expect("annotation");
     let ifpdf_model::Body::Object(ifpdf_model::Object::Dict(dict)) = &annotation.body else {
-        panic!("словарь аннотации");
+        panic!("annotation dictionary");
     };
     assert_eq!(dict.get(b"CA"), Some(&ifpdf_model::Object::Int(1)));
     assert_eq!(
@@ -429,8 +426,8 @@ fn annotation_dictionary_alpha_is_not_a_sign() {
 
 #[test]
 fn shared_transparent_form_is_seen_on_every_page() {
-    // Один интерпретатор на документ: повтор формы на другой странице не теряет событий —
-    // обе страницы прозрачны.
+    // One interpreter per document: a repeat of a form on another page does not lose events — both
+    // pages are transparent.
     let objects = vec![
         obj("<< /Type /Catalog /Pages 2 0 R >>"),
         obj("<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>"),
@@ -455,8 +452,9 @@ fn shared_transparent_form_is_seen_on_every_page() {
 
 #[test]
 fn repeated_form_under_alpha_is_transparent() {
-    // Ревью диффа П1а, Ср1 (отклонение 5): повтор формы под прозрачным состоянием перепись
-    // пропускает (ключ области без `alpha`) — прозрачность даёт запись на `Do`.
+    // Diff review of P1a, Sr1 (deviation 5): a repeat of a form under a transparent state is
+    // skipped by the census (the scope key without `alpha`) — the transparency is given by the
+    // record at `Do`.
     let objects = single(
         "",
         "/Resources << /XObject << /F 5 0 R >> /ExtGState << /G 6 0 R >> >>",
@@ -477,8 +475,8 @@ fn repeated_form_under_alpha_is_transparent() {
 
 #[test]
 fn empty_form_under_alpha_is_opaque() {
-    // Ревью диффа П1а, М1: форма исполнилась и ничего не нарисовала — прозрачного элемента
-    // нет; состояние нейтрализуется.
+    // Diff review of P1a, M1: the form was executed and drew nothing — there is no transparent
+    // element; the state is neutralized.
     let objects = single(
         "",
         "/Resources << /XObject << /E 5 0 R >> /ExtGState << /G 6 0 R >> >>",

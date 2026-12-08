@@ -1,9 +1,9 @@
-//! Построчные итоги прогона с продолжением после обрыва (бриф S1-36, Р8 (в)): каждая
-//! готовая задача «страница × разрешение» дописывается строкой JSON в `progress.jsonl`
-//! каталога отчёта; прогон с `--resume` и тем же `--out` берёт готовые строки и не
-//! повторяет их задачи. Первая строка — заголовок прогона (команда, сторона, рецепты):
-//! чужой заголовок — ошибка, а не смешанный отчёт. Строка, которую не удалось прочитать
-//! (оборвана записью), считается несделанной.
+//! Per-line results of a run with resuming after an interruption (brief S1-36, R8 (v)): each
+//! finished task 'page × resolution' is appended as a JSON line to `progress.jsonl` of the report
+//! directory; a run with `--resume` and the same `--out` takes the finished lines and does not
+//! repeat their tasks. The first line is the run header (command, side, recipes): a foreign header
+//! is an error, not a mixed report. A line that could not be read (cut off by a write) counts as
+//! not done.
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -22,13 +22,13 @@ use crate::side::{Refusal, RefusalKind};
 use crate::smooth::{SmoothStats, Source};
 use crate::{Bits, Error, Frame, hex, inks, parse_sha256};
 
-/// Формат файла: `2` — заголовок с пределами прогона, строка с `gate`, `side_bands` и
-/// `plates_single` (ревью диффа посадки 1 S1-36, Ж2, вопросы 2–3; риск rebase 2).
+/// File format: `2` — a header with the limits of the run, a line with `gate`, `side_bands` and
+/// `plates_single` (diff review of part 1 of S1-36, Zh2, questions 2–3; rebase risk 2).
 pub const FORMAT: &str = "gsref-progress-2";
-/// Имя файла в каталоге отчёта.
+/// File name in the report directory.
 pub const FILE: &str = "progress.jsonl";
 
-/// Коды «нет эталона» (`Outcome::NoReference`) — по ним строка возвращает `&'static str`.
+/// Codes of 'no reference' (`Outcome::NoReference`) — a line returns a `&'static str` by them.
 const NO_REFERENCE: [&str; 14] = [
     "input.changed",
     "gs.error",
@@ -46,24 +46,24 @@ const NO_REFERENCE: [&str; 14] = [
     "stand.spool",
 ];
 
-/// Причины, по которым двойник не принят (`DpiResult::twin_refusal`, бриф S1-41, Р8):
-/// коды «нет эталона» и `gs.bands`.
+/// Reasons why a twin is not accepted (`DpiResult::twin_refusal`, brief S1-41, R8): the codes of
+/// 'no reference' and `gs.bands`.
 const TWIN_REFUSAL: [&str; 1] = ["gs.bands"];
 
-/// Коды отказа сравнения (`UnitResults::refusal`).
+/// Codes of a comparison refusal (`UnitResults::refusal`).
 const COMPARE_REFUSAL: [&str; 3] = ["side.bits", "side.format", "side.kind"];
 
 type Key = (usize, u32, u32, [u8; 32]);
 
-/// Готовые задачи и файл итогов.
+/// Finished tasks and the results file.
 pub struct Progress {
     done: HashMap<Key, DpiResult>,
     file: Mutex<File>,
 }
 
 impl Progress {
-    /// Открыть `<dir>/progress.jsonl`: при `resume` — прочитать готовые строки (заголовок
-    /// должен совпасть с `header`), иначе — начать файл заголовком.
+    /// Open `<dir>/progress.jsonl`: with `resume` — read the finished lines (the header must match
+    /// `header`), otherwise — start the file with the header.
     pub fn open(dir: &Path, header: &Value, resume: bool) -> Result<Self, Error> {
         let path = dir.join(FILE);
         let fail = |e: std::io::Error| Error::new("report", format!("{}: {e}", path.display()));
@@ -76,7 +76,7 @@ impl Progress {
                 if lines.next() != Some(head.as_str()) {
                     return Err(Error::new(
                         "args",
-                        format!("{}: итоги другого прогона", path.display()),
+                        format!("{}: totals of another run", path.display()),
                     ));
                 }
                 for line in lines {
@@ -88,7 +88,7 @@ impl Progress {
                         done.insert(key, result);
                     }
                 }
-                // Оборванная последняя строка: следующая запись — с новой строки.
+                // A cut-off last line: the next write starts on a new line.
                 let mut file = OpenOptions::new().append(true).open(&path).map_err(fail)?;
                 if !text.is_empty() && !text.ends_with('\n') {
                     file.write_all(b"\n").map_err(fail)?;
@@ -107,7 +107,7 @@ impl Progress {
         })
     }
 
-    /// Готовых задач.
+    /// Finished tasks.
     pub fn len(&self) -> usize {
         self.done.len()
     }
@@ -116,12 +116,12 @@ impl Progress {
         self.done.is_empty()
     }
 
-    /// Итог готовой задачи: строка списка, страница, разрешение, sha256 входа.
+    /// Result of a finished task: the list line, the page, the resolution, the sha256 of the input.
     pub fn done(&self, line: usize, page: u32, dpi: u32, sha: &[u8; 32]) -> Option<DpiResult> {
         self.done.get(&(line, page, dpi, *sha)).cloned()
     }
 
-    /// Дописать итог задачи строкой.
+    /// Append the result of a task as a line.
     pub fn record(
         &self,
         line: usize,
@@ -140,7 +140,7 @@ impl Progress {
         let mut file = self
             .file
             .lock()
-            .map_err(|_| Error::new("report", "файл итогов недоступен"))?;
+            .map_err(|_| Error::new("report", "the totals file is unavailable"))?;
         file.write_all(text.as_bytes())
             .and_then(|()| file.flush())
             .map_err(|e| Error::new("report", format!("{FILE}: {e}")))
@@ -155,7 +155,7 @@ fn read_line(value: &Value) -> Option<(Key, DpiResult)> {
     Some(((line, page, result.dpi, sha), result))
 }
 
-// ---------- запись ----------
+// ---------- write ----------
 
 fn nanos(d: Duration) -> u64 {
     u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
@@ -169,7 +169,7 @@ fn samples_hex(values: &[u16]) -> String {
     out
 }
 
-/// Строка итога задачи: всё, что нужно `report.json`, `report.md` и вырезкам.
+/// Task result line: everything that `report.json`, `report.md` and the excerpts need.
 pub fn dpi_value(r: &DpiResult) -> Value {
     let outcome = match &r.outcome {
         Outcome::Built { size, bits, planes } => json!({
@@ -296,7 +296,7 @@ fn unit_value(u: &UnitResult) -> Value {
     })
 }
 
-// ---------- чтение ----------
+// ---------- read ----------
 
 fn num(v: &Value) -> Option<u64> {
     v.as_u64()
@@ -359,7 +359,7 @@ fn static_code(list: &[&'static str], text: &str) -> Option<&'static str> {
     list.iter().copied().find(|c| *c == text)
 }
 
-/// Итог задачи из строки [`dpi_value`].
+/// Result of a task from the line [`dpi_value`].
 pub fn dpi_from(v: &Value) -> Option<DpiResult> {
     let outcome = v.get("outcome")?;
     let outcome = if let Some(b) = outcome.get("built") {
@@ -466,12 +466,12 @@ pub fn dpi_from(v: &Value) -> Option<DpiResult> {
             .map(|g| g.as_str().map(str::to_string))
             .collect::<Option<Vec<_>>>()?,
         twin: verdict_of(v.get("twin")?)?,
-        // Поля S1-41, посадка 3 (Р8): в строках прежнего стенда их нет — по умолчанию.
+        // Fields of S1-41, part 3 (R8): the lines of the earlier stand do not have them — default.
         twin_cid: match v.get("twin_cid") {
             None => false,
             Some(b) => b.as_bool()?,
         },
-        // Поля S1-74, П2 (Р2): в строках прежнего стенда их нет — по умолчанию.
+        // Fields of S1-74, P2 (R2): the lines of the earlier stand do not have them — default.
         twin_symbol: match v.get("twin_symbol") {
             None => false,
             Some(b) => b.as_bool()?,
@@ -759,8 +759,8 @@ mod tests {
         }
     }
 
-    /// Строка итога читается в тот же итог: «настоящие» области и вырезки, маска «плавного
-    /// цвета», знаковый тест сглаживания, отказ стороны, «нет эталона».
+    /// The result line is read into the same result: the 'real' regions and excerpts, the 'smooth
+    /// colour' mask, the anti-aliasing sign test, the side refusal, 'no reference'.
     #[test]
     fn line_round_trip() {
         let t = Thresholds::default();
@@ -828,8 +828,8 @@ mod tests {
         }
     }
 
-    /// Строка журнала до S1-74, П2 (без `twin_symbol` и `symbol_fonts`) читается со
-    /// значениями по умолчанию; прочие поля — как записаны.
+    /// A journal line before S1-74, P2 (without `twin_symbol` and `symbol_fonts`) is read with
+    /// default values; the other fields — as written.
     #[test]
     fn line_without_symbol_fields() {
         let case = result(Outcome::NoReference("gs.memory"), Vec::new());

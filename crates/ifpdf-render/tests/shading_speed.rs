@@ -1,15 +1,15 @@
-//! A8 S1-19, часть 2: скорость шейдингов типов 2 и 3 против gs с рецептом эталона
-//! (`tiffsep`, весь процесс). `#[ignore]`, release, по одному:
+//! A8 S1-19, part 2: the speed of shadings of types 2 and 3 against gs with the reference recipe
+//! (`tiffsep`, the whole process). `#[ignore]`, release, one at a time:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test shading_speed -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! Страницы (зерно в тесте): A4 с 1 000 осевых и 200 радиальных шейдингов, каждый под
-//! своим `re W n` (бриф A8, страница 1), при 300 и 600 dpi; A0 с осевым шейдингом во всю
-//! страницу и нелинейной функцией — при 100 dpi (600 dpi не мерить: ответ координатора
-//! на `stop.md` bf21660a). Время — лучшее из трёх прогонов; медленнее gs вдвое и
-//! больше — провал.
+//! Pages (the seed is in the test): A4 with 1 000 axial and 200 radial shadings, each under its own
+//! `re W n` (brief A8, page 1), at 300 and 600 dpi; A0 with an axial shading over the whole page
+//! and a non-linear function at 100 dpi (do not measure 600 dpi: the coordinator's answer to
+//! `stop.md` bf21660a). The time is the best of three runs; twice as slow as gs or more is a
+//! failure.
 
 mod common;
 
@@ -39,7 +39,7 @@ fn cmyk(rng: &mut Lcg) -> String {
     (0..4).map(|_| n(rng.unit())).collect::<Vec<_>>().join(" ")
 }
 
-/// Функция цвета: тип 2 с `N` 1, 1,5 или 2,2; каждая пятая — сшитая из двух.
+/// The colour function: type 2 with `N` 1, 1.5 or 2.2; every fifth is stitched from two.
 fn function(rng: &mut Lcg) -> String {
     let t2 = |rng: &mut Lcg| {
         let exponent = ["1", "1.5", "2.2"][(rng.next() % 3) as usize];
@@ -61,7 +61,7 @@ fn function(rng: &mut Lcg) -> String {
     }
 }
 
-/// A4: 50 осевых и 20 радиальных объектов, 1 000 и 200 рисований под своим `re W n`.
+/// A4: 50 axial and 20 radial objects, 1 000 and 200 drawings, each under its own `re W n`.
 fn mixed() -> Vec<u8> {
     let (w, h) = (595.0, 842.0);
     let mut rng = Lcg(0x5119_a8a8);
@@ -122,7 +122,7 @@ fn mixed() -> Vec<u8> {
     pdf.bytes()
 }
 
-/// A0: осевой во всю страницу, функция типа 2 с `N` 2,2.
+/// A0: an axial over the whole page, a type 2 function with `N` 2.2.
 fn a0() -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 2384 3370", "/S0 sh");
     pdf.resources = "/Shading << /S0 5 0 R >>".into();
@@ -147,7 +147,7 @@ fn shadings_against_gs() {
     ]);
 }
 
-/// Страницы против gs: лучшее из трёх, медленнее вдвое и больше — провал.
+/// The pages against gs: the best of three, twice as slow or more is a failure.
 fn against_gs(pages: Vec<(&str, Vec<u8>, Vec<u32>)>) {
     let dir = Temp::new("shading-speed");
     let mut slow = Vec::new();
@@ -189,8 +189,7 @@ fn against_gs(pages: Vec<(&str, Vec<u8>, Vec<u32>)>) {
             });
             let ratio = ours.as_secs_f64() / gs.as_secs_f64();
             eprintln!(
-                "{name}, {dpi} dpi: свой {:.3} с, gs {:.3} с, отношение {ratio:.2}, \
-                 предупреждения {warnings:?}",
+                "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, warnings {warnings:?}",
                 ours.as_secs_f64(),
                 gs.as_secs_f64()
             );
@@ -199,12 +198,15 @@ fn against_gs(pages: Vec<(&str, Vec<u8>, Vec<u32>)>) {
             }
         }
     }
-    assert!(slow.is_empty(), "медленнее gs вдвое и больше: {slow:?}");
+    assert!(
+        slow.is_empty(),
+        "slower than gs by a factor of two or more: {slow:?}"
+    );
 }
 
-// ---- A8 S1-28: решётка и Lab ----
+// ---- A8 S1-28: grid and Lab ----
 
-/// Гладкие отсчёты 8 бит: `count` узлов × `n` выходов (синусоиды со сдвигом по выходу).
+/// Smooth 8-bit samples: `count` nodes × `n` outputs (sinusoids shifted per output).
 fn smooth_samples(rng: &mut Lcg, width: usize, height: usize, n: usize) -> Vec<u8> {
     let phase: Vec<f64> = (0..n).map(|_| rng.unit() * 6.0).collect();
     let mut out = Vec::with_capacity(width * height * n);
@@ -219,7 +221,7 @@ fn smooth_samples(rng: &mut Lcg, width: usize, height: usize, n: usize) -> Vec<u
     out
 }
 
-/// A4: тип 1 во всю страницу, табличная `Size [256 256]`, n = 4 (Ф1).
+/// A4: type 1 over the whole page, a table function `Size [256 256]`, n = 4 (F1).
 fn f1_page() -> Vec<u8> {
     let mut rng = Lcg(0x5128_a8f1);
     let f = stream(
@@ -238,8 +240,8 @@ fn f1_page() -> Vec<u8> {
     pdf.bytes()
 }
 
-/// A4: 100 осевых в сетке 10 × 10, каждый под своим `re W n`; `space` и функция — объект 6
-/// (у Ц9 — таблица `Size [256]`, n = 10; у Lab — тип 2 по шейдингу).
+/// A4: 100 axials in a 10 × 10 grid, each under its own `re W n`; `space` and the function are
+/// object 6 (for Ts9, a table `Size [256]`, n = 10; for Lab, type 2 by the shading).
 fn hundred_axial(
     space: &str,
     objects: Vec<Vec<u8>>,
@@ -276,7 +278,7 @@ fn hundred_axial(
     pdf.bytes()
 }
 
-/// 100 осевых с Ц9: DeviceN на 10 красок, одна таблица `Size [256]`, n = 10.
+/// 100 axials with Ts9: DeviceN with 10 colourants, one table `Size [256]`, n = 10.
 fn c9_page() -> Vec<u8> {
     let mut rng = Lcg(0x5128_a8c9);
     let table = stream(
@@ -298,7 +300,7 @@ fn c9_page() -> Vec<u8> {
     hundred_axial(&space, vec![table, tint], |_| "5 0 R".into())
 }
 
-/// 100 осевых Lab (`Range [−100 100 −100 100]`), функция типа 2 со случайными концами.
+/// 100 Lab axials (`Range [−100 100 −100 100]`), a type 2 function with random ends.
 fn lab_page() -> Vec<u8> {
     let mut rng = Lcg(0x5128_a81b);
     let ends: Vec<String> = (0..100)
@@ -325,7 +327,7 @@ fn lab_page() -> Vec<u8> {
     )
 }
 
-/// A8 S1-28: Ф1, Ц9 и Lab при 300 dpi против gs.
+/// A8 S1-28: F1, Ts9 and Lab at 300 dpi against gs.
 #[test]
 #[ignore]
 fn r11_against_gs() {

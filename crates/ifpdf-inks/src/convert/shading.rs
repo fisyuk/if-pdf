@@ -1,11 +1,11 @@
-//! Шейдинги (бриф S1-43, Р14; ответ Ильи (Б), решения координатора 2026-12-02):
-//! `/ColorSpace` → запасное, `/Function` → композиция f и g одной программой типа 4 или
-//! выборка (g или f типа 0, глубина скобок больше 10) — по кускам стыковки f функции
-//! типа 0 на 1 024 отсчёта 16 бит, собранные стыковкой с прежними `/Bounds`;
-//! `/Background` — переведённый. Под наложением — DeviceN из процессных, не равных нулю
-//! тождественно (по виду функций; у выборки — по таблице выхода). Сетка без `/Function`
-//! в Separation — `/Function` = g. Каждое вычисление функции — бюджет `function_ops` и
-//! кеш правки ([`super::Values`]).
+//! Shadings (brief S1-43, R14; Ilya's answer (B), coordinator decisions of 2026-12-02):
+//! `/ColorSpace` → the alternate, `/Function` → a composition of f and g by one type 4 program or a
+//! sampled function (g or f of type 0, brace depth over 10) — by the pieces of the junction of f, a
+//! type 0 function with 1 024 samples of 16 bits, assembled by the junction with the former
+//! `/Bounds`; `/Background` — converted. Under overprint — a DeviceN of process inks not
+//! identically equal to zero (by the kind of functions; for a sampled one — by the output table). A
+//! mesh without `/Function` in Separation — `/Function` = g. Each function evaluation — the
+//! `function_ops` budget and the edit cache ([`super::Values`]).
 use std::rc::Rc;
 
 use ifpdf_color::function::Function;
@@ -15,46 +15,46 @@ use super::{Conv, Converter, Error, ImageSpace, OverprintZero, Part};
 use crate::function::{self, FSpec, Fail, GSpec, MixPart, Shape};
 use crate::walk::Step;
 
-/// Шейдинг для событий интерпретатора: объект или запись прямого словаря.
+/// A shading for interpreter events: an object or a direct dictionary record.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ShadingKey {
     Id(ObjId),
     Direct(Vec<u8>),
 }
 
-/// Ключ прямого словаря — его запись.
+/// The key of a direct dictionary is its record.
 pub(crate) fn direct_key(object: &Object) -> Option<ShadingKey> {
     let mut out = Vec::new();
     ifpdf_cos::write::object(&mut out, object).ok()?;
     Some(ShadingKey::Direct(out))
 }
 
-/// Шейдинг с переводимым пространством до решения о наложении.
+/// A shading with a converted space before the overprint decision.
 pub(crate) struct ShadingTr {
     pub(crate) key: ShadingKey,
     holder: ObjId,
     path: Vec<Step>,
-    /// Выход — DeviceCMYK (наложение решает интерпретатор).
+    /// The output is DeviceCMYK (overprint is decided by the interpreter).
     pub(crate) cmyk: bool,
     indexed: bool,
     space: Object,
     ranges: Vec<(f32, f32)>,
     domain: [f32; 2],
     conv: Rc<Conv>,
-    /// Запись `/Function` шейдинга (ссылка или прямое значение): ключ композиции.
+    /// The `/Function` record of a shading (a reference or a direct value): the composition key.
     f_key: Vec<u8>,
     f: FSpec,
     fns: Vec<Rc<Function>>,
     g: Option<GSpec>,
-    /// Сетка без `/Function` (Separation): запись g.
+    /// A mesh without `/Function` (Separation): the record g.
     mesh_g: Option<Object>,
     background: Option<Vec<f32>>,
-    /// Indexed над DeviceN следа (ч. 7, решение 3): маска базы.
+    /// Indexed over the DeviceN of the trace (item 7, decision 3): the mask of the base.
     wrap: Option<u8>,
 }
 
-/// Новая функция шейдинга. `slot` — номер новой функции: шейдинги с общими f, g,
-/// доменом и маской делят один объект (ревью диффа посадки 2, Б-С1; принцип 3).
+/// A new shading function. `slot` — the number of the new function: shadings with shared f, g,
+/// domain and mask share one object (diff review of part 2, B-S1; principle 3).
 #[derive(Clone, Debug)]
 pub(crate) enum NewFunction {
     Keep,
@@ -74,17 +74,18 @@ pub(crate) enum NewFunction {
     },
 }
 
-/// Ключ композиции: запись f, перевод g ([`Conv::key`]), домен.
+/// Composition key: the record of f, the conversion of g ([`Conv::key`]), the domain.
 pub(crate) type ComposeKey = (Vec<u8>, u64, [u32; 2]);
 
-/// Композиция f и g одного ключа: программа или выборка, процессные, не равные нулю
-/// тождественно (по виду функций или по отсчётам), и есть ли «неизвестно».
+/// Composition of f and g of one key: a program or a sampled function, the process inks not
+/// identically equal to zero (by the kind of functions or by the samples), and whether there is an
+/// 'unknown'.
 pub(crate) struct Composed {
     result: Result<function::Writer, (Vec<f32>, Vec<Piece>)>,
 }
 
 impl NewFunction {
-    /// Номер новой функции.
+    /// Number of the new function.
     pub(crate) fn slot(&self) -> Option<usize> {
         match self {
             NewFunction::Calc { slot, .. } | NewFunction::Sampled { slot, .. } => Some(*slot),
@@ -93,18 +94,18 @@ impl NewFunction {
     }
 }
 
-/// Кусок выборки: таблица 1 024 отсчётов на [lo, hi] или константа (пустой кусок).
+/// A piece of a sampled function: a table of 1 024 samples on [lo, hi] or a constant (an empty
+/// piece).
 #[derive(Clone, Debug)]
 pub(crate) struct Piece {
     lo: f32,
     hi: f32,
-    /// Отсчёты по компонентам, 16 бит; у константы — одна точка.
+    /// Samples by components, 16 bit; for a constant — one point.
     values: Vec<u16>,
     constant: bool,
 }
 
-/// Правка шейдинга: держатель, путь до словаря, новые `/ColorSpace`, `/Function`,
-/// `/Background`.
+/// Shading edit: holder, path to the dictionary, new `/ColorSpace`, `/Function`, `/Background`.
 #[derive(Clone, Debug)]
 pub(crate) struct ShadingEdit {
     pub(crate) holder: ObjId,
@@ -130,7 +131,7 @@ fn reals(values: impl IntoIterator<Item = f32>) -> Object {
 }
 
 impl NewFunction {
-    /// Запись: новые потоки — через `add`; значение `/Function` или `None` (прежняя).
+    /// Record: new streams — through `add`; the `/Function` value or `None` (the former one).
     pub(crate) fn write<E>(
         &self,
         add: &mut dyn FnMut(Dict, Vec<u8>) -> Result<ObjId, E>,
@@ -224,7 +225,7 @@ fn limit(holder: ObjId, why: &str) -> Error {
     Error::new("pdf.limit", format!("shading {}: {why}", holder.num)).at(holder)
 }
 
-/// Нормированный 16-битный отсчёт компоненты.
+/// Normalized 16-bit component sample.
 fn quantize(value: f32, (lo, hi): (f32, f32)) -> u16 {
     let v = if value.is_finite() {
         value.clamp(lo, hi)
@@ -236,7 +237,7 @@ fn quantize(value: f32, (lo, hi): (f32, f32)) -> u16 {
 }
 
 impl Converter<'_> {
-    /// Вид функции по записи файла (memo по объекту; узлов — до 2^20, вложенность — по
+    /// Kind of a function by the file record (memo by object; nodes — up to 2^20, nesting — by
     /// `function_depth`).
     fn shape(&mut self, object: &Object, depth: usize) -> Result<Rc<Shape>, Error> {
         self.shape_of(object, None, depth)
@@ -314,8 +315,8 @@ impl Converter<'_> {
             domain.first().copied().unwrap_or(0.0),
             domain.get(1).copied().unwrap_or(1.0),
         ];
-        // `/Range` — 2 × выходов (табл. 38), выходов не больше `OUTPUTS`: длина пути
-        // развёртки ограничена числом выходов (ревью безопасности шага 2.5, п. 1).
+        // `/Range` — 2 × outputs (Table 38), outputs not more than `OUTPUTS`: the length of the
+        // unfolding path is bounded by the number of outputs (security review of step 2.5, item 1).
         let check_range = |range: Option<&Vec<f32>>, outputs: Option<usize>| match range {
             Some(range) if range.is_empty() || range.len() % 2 != 0 => {
                 Err(malformed("invalid /Range"))
@@ -409,7 +410,7 @@ impl Converter<'_> {
         }
     }
 
-    /// Шейдинг по месту `(holder, path)` со словарём `dict`; `None` — не переводится.
+    /// A shading by the place `(holder, path)` with the dictionary `dict`; `None` — not converted.
     pub(crate) fn shading(
         &mut self,
         holder: ObjId,
@@ -492,9 +493,9 @@ impl Converter<'_> {
                     tr.fns.push(self.shared_function(item)?);
                     shapes.push(self.shape(item, 0)?);
                 }
-                // Домен новой функции — t шейдинга (ревью диффа посадки 2, Б-С3, Б-М3):
-                // `/Domain` у типов 2–3, диапазон t из `/Decode` у сеток; каждая f
-                // обрезает t по своему домену сама (лист программы, выборка).
+                // The domain of the new function is the t of the shading (diff review of part 2,
+                // B-S3, B-M3): `/Domain` for types 2–3, the range of t from `/Decode` for meshes;
+                // each f clamps t to its own domain itself (a program leaf, a sampled function).
                 let pair = |list: &[f32]| match list {
                     [a, b, ..] if a.is_finite() && b.is_finite() => Some([*a, *b]),
                     _ => None,
@@ -514,11 +515,11 @@ impl Converter<'_> {
                         _ => None,
                     },
                 };
-                // Область каждой f накрывает `/Domain` шейдинга (ISO 32000-1 §8.7.4.5.3,
-                // табл. 80–81: «Each function's domain shall be a superset of that of the
-                // shading dictionary»); иначе вход битый — его не рисуют ни наш рендер, ни
-                // gs, и перевод его не «чинит» (решения координатора, ревью диффа посадки 2,
-                // часть 3, п. 1). Сравнение — как у рендера (`Function::covers`).
+                // The domain of each f covers the shading `/Domain` (ISO 32000-1 §8.7.4.5.3, Tables
+                // 80–81: 'Each function's domain shall be a superset of that of the shading
+                // dictionary'); otherwise the input is broken — neither our render nor gs draws it,
+                // and the conversion does not 'repair' it (coordinator decisions, diff review of
+                // part 2, part 3, item 1). The comparison is as in the render (`Function::covers`).
                 if let (2 | 3, Some([t0, t1])) = (kind, own)
                     && shapes.iter().any(|s| {
                         let [d0, d1] = s.domain();
@@ -531,11 +532,11 @@ impl Converter<'_> {
                     )
                     .at(holder));
                 }
-                // Сетки: рендер зажимает t вершины в область первой f (ISO 32000-1 табл.
-                // 84 требует, чтобы она накрывала интервал t `/Decode`); где не накрывает
-                // (вход битый, строка очереди), новая функция берёт интервал, зажатый в ту
-                // же область, — перевод рисуется как рендер (ревью диффа посадки 2, ч. 4,
-                // решение 3). У годного входа — сам интервал.
+                // Meshes: the render clamps the vertex t into the domain of the first f (ISO
+                // 32000-1 Table 84 requires it to cover the t interval of `/Decode`); where it does
+                // not cover (a broken input, a queue line), the new function takes the interval
+                // clamped into the same domain — the conversion is drawn as the render (diff review
+                // of part 2, item 4, decision 3). For a valid input — the interval itself.
                 let own = match (kind, own, shapes.first().map(|s| s.domain())) {
                     (4.., Some([t0, t1]), Some([d0, d1]))
                         if !(d0 <= t0.min(t1) && d1 >= t0.max(t1)) =>
@@ -580,7 +581,7 @@ impl Converter<'_> {
         Ok(Some(tr))
     }
 
-    /// f(t) и g(f(t)) — из бюджета и кеша правки.
+    /// f(t) and g(f(t)) — from the budget and the cache of the edit.
     fn gf(&mut self, tr: &ShadingTr, t: f32) -> Result<Vec<f32>, Error> {
         let inputs = match &tr.f {
             FSpec::Identity => vec![t],
@@ -595,7 +596,7 @@ impl Converter<'_> {
         self.values.get(&tr.conv, &inputs)
     }
 
-    /// Выборка по кускам стыковки f (Р14): 1 024 отсчёта 16 бит на кусок.
+    /// Sampling by the pieces of the junction of f (R14): 1 024 samples of 16 bits per piece.
     fn sample(&mut self, tr: &ShadingTr) -> Result<(Vec<f32>, Vec<Piece>), Error> {
         let [d0, d1] = tr.domain;
         let bounds: Vec<f32> = match &tr.f {
@@ -609,8 +610,8 @@ impl Converter<'_> {
             },
             _ => Vec::new(),
         };
-        // Границы f — в домене шейдинга, по возрастанию (домен t может быть уже или шире
-        // домена f, Б-С3).
+        // The bounds of f — in the shading domain, ascending (the domain of t may be narrower or
+        // wider than the domain of f, B-S3).
         let (low, high) = (d0.min(d1), d0.max(d1));
         let mut floor = low;
         let bounds: Vec<f32> = bounds
@@ -665,8 +666,8 @@ impl Converter<'_> {
             values.reserve(SAMPLES * m);
             for s in 0..SAMPLES {
                 let t = if s + 1 == SAMPLES {
-                    // Правый край не последнего куска — ещё этот кусок (вход на границе —
-                    // правый кусок, §7.10.4).
+                    // The right edge of a non-last piece is still this piece (an input on the
+                    // boundary — the right piece, §7.10.4).
                     if i + 1 == count {
                         hi
                     } else {
@@ -693,8 +694,8 @@ impl Converter<'_> {
         Ok((bounds, pieces))
     }
 
-    /// Правка шейдинга после решения о наложении; `None` — под наложением не красит
-    /// ничего (место `sh` убрать).
+    /// Shading edit after the overprint decision; `None` — under overprint it paints nothing
+    /// (remove the `sh` place).
     pub(crate) fn finish_shading(
         &mut self,
         tr: &ShadingTr,
@@ -710,8 +711,8 @@ impl Converter<'_> {
                 background,
             };
         if tr.indexed {
-            // Indexed над DeviceN следа красит весь след и под наложением (ч. 7, решение 3);
-            // над DeviceCMYK под наложением — отказ, как прежде.
+            // Indexed over the DeviceN of the trace paints the whole trace under overprint too
+            // (item 7, decision 3); over DeviceCMYK under overprint — a refusal, as before.
             if want && tr.wrap.is_none() {
                 return Err(unsupported(tr.holder, "Indexed under overprint"));
             }
@@ -742,8 +743,8 @@ impl Converter<'_> {
         let Some(g) = &tr.g else {
             return Ok(None);
         };
-        // Композиция — одна на (f, g, домен): общие функции разбираются, сводятся и
-        // выбираются один раз (ревью диффа посадки 2, Б-С1, Б-С2).
+        // A composition is one per (f, g, domain): shared functions are parsed, folded and sampled
+        // once (diff review of part 2, B-S1, B-S2).
         let key: ComposeKey = (
             tr.f_key.clone(),
             tr.conv.key(),
@@ -764,20 +765,22 @@ impl Converter<'_> {
         };
         let mut mask = 0xFu8;
         if want {
-            // След есть у каждого перевода с запасным DeviceCMYK, когда в документе есть
-            // наложение (`decide`; повторное ревью диффа посадки 2, Ж2): прежний запасной путь
-            // «по разбору f и g» недостижим и удалён. Нет следа — отказ, не догадка.
+            // A trace exists for every conversion with the alternate DeviceCMYK when the document
+            // has overprint (`decide`; re-review of the diff of part 2, Zh2): the former alternate
+            // path 'by parsing f and g' is unreachable and removed. No trace — a refusal, not a
+            // guess.
             let Some(trace) = self.traces.get(&tr.conv.key()).map(|t| t.1) else {
                 return Err(unsupported(
                     tr.holder,
                     "shading under overprint without a conversion trace",
                 ));
             };
-            // Под наложением при `erase` — весь след перевода, нулём тоже (ревью диффа посадки
-            // 2, ч. 7, решение 2; ч. 8, решение 2), при `keep` и `erase_vector` — каналы, не
-            // нулевые хоть в одной точке сетки области, куске или фоне (разбор вида типа 4 не
-            // докажет нуль пустой краски). Вычисленное значение вне следа — отказ при любом
-            // значении (ч. 7, решение 4).
+            // Under overprint with `erase` — the whole trace of the conversion, a zero too (diff
+            // review of part 2, item 7, decision 2; item 8, decision 2), with `keep` and
+            // `erase_vector` — the channels that are not zero in at least one point of the domain
+            // grid, a piece or the background (parsing the kind of type 4 does not prove a zero of
+            // an empty ink). A computed value outside the trace — a refusal at any value (item 7,
+            // decision 4).
             {
                 let mut seen = 0u8;
                 if let Some(values) = &tr.background {
@@ -841,8 +844,8 @@ impl Converter<'_> {
                                 };
                                 limit(tr.holder, why)
                             })?;
-                        // Новые потоки всего — не больше `file_bytes` (Р15), программы
-                        // тоже (Б-С1): проверка на плане.
+                        // New streams in total — not more than `file_bytes` (R15), programs too
+                        // (B-S1): checked on the plan.
                         self.new_bytes = self.new_bytes.saturating_add(program.len() as u64);
                         if self.new_bytes > self.file_bytes {
                             return Err(limit(
@@ -858,10 +861,10 @@ impl Converter<'_> {
                         }
                     }
                     Err((bounds, pieces)) => {
-                        // Отсчёты записанного объекта (после маски, 2 байта на значение) —
-                        // в новых потоках до копии, как программа выше (Р15; ревью
-                        // безопасности Б-С1). Отсчёты выборки в кеше композиции — в счёте
-                        // `sample`.
+                        // The samples of the written object (after the mask, 2 bytes per value) —
+                        // in the new streams before the copy, like the program above (R15; security
+                        // review B-S1). The samples of a sampled function in the composition cache
+                        // — in the count `sample`.
                         let kept = if process { mask.count_ones() as u64 } else { 4 };
                         let need: u64 = pieces
                             .iter()
@@ -925,7 +928,7 @@ impl Converter<'_> {
     }
 }
 
-/// Ненулевые компоненты (биты C, M, Y, K) значения.
+/// Non-zero components (bits C, M, Y, K) of a value.
 fn nonzero(values: impl Iterator<Item = f32>) -> u8 {
     values
         .take(4)

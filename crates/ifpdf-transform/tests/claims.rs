@@ -1,6 +1,6 @@
-//! S1-72 П3: заявления PDF/X и PDF/A при `output_intent: Drop` (бриф П3, design Р10).
-//! Вход — синтетика: страница `0 0 0 1 k 0 0 10 10 re f`, намерение `/S /GTS_PDFX` или
-//! `/S /GTS_PDFA1` с CMYK-профилем тестовых данных, заявка в своём носителе.
+//! S1-72 P3: PDF/X and PDF/A claims at `output_intent: Drop` (brief P3, design R10).
+//! The input is synthetic: a page `0 0 0 1 k 0 0 10 10 re f`, an intent `/S /GTS_PDFX` or
+//! `/S /GTS_PDFA1` with a CMYK profile from the test data, the claim in its own carrier.
 use std::sync::Arc;
 
 use ifpdf_conform::{Date, Guard, OnBreak, Part, Preserve, Preserved, RuleSet};
@@ -9,7 +9,7 @@ use ifpdf_transform::{
     ColorTarget, Error, Limits, Model, OutputIntentRule, Plan, Report, Sources, code, run,
 };
 
-/// Части, чью поломку снятием намерений видит сторож; равен `GUARDED` в `src/run.rs`.
+/// Parts whose breakage by removing intents the guard sees; equals `GUARDED` in `src/run.rs`.
 const GUARDED_PARTS: [&Part; 15] = [
     &ifpdf_pdfx::X4,
     &ifpdf_pdfx::X4p,
@@ -28,8 +28,8 @@ const GUARDED_PARTS: [&Part; 15] = [
     &ifpdf_pdfx::X3_2003,
 ];
 
-/// Части, которые сторож снимает, только если в каталоге ровно одно `/S /GTS_PDFX`; копия
-/// приватной `ONE_GTS_PDFX` в `src/run.rs`.
+/// Parts that the guard removes only if the catalog has exactly one `/S /GTS_PDFX`; a copy
+/// of the private `ONE_GTS_PDFX` in `src/run.rs`.
 const ONE_GTS_PDFX_PARTS: [&Part; 7] = [
     &ifpdf_pdfx::X4,
     &ifpdf_pdfx::X4p,
@@ -40,7 +40,7 @@ const ONE_GTS_PDFX_PARTS: [&Part; 7] = [
     &ifpdf_pdfx::X3_2003,
 ];
 
-/// Наборы сторожа.
+/// The guard's sets.
 const SETS: [&'static dyn RuleSet; 2] = [&ifpdf_pdfx::SET, &ifpdf_pdfa::SET];
 
 const PSO: &str = "ifpdf-icc/tests/fixtures/icc/PSO_Uncoated_ISO12647_bas.ICC";
@@ -49,7 +49,7 @@ const SRGB: &str = "ifpdf-color/profiles/sRGB.icc";
 const ISO: &str = "ifpdf-color/profiles/ISOcoated_v2_bas.ICC";
 const MODELS: [Model; 3] = [Model::Cmyk, Model::Gray, Model::Rgb];
 
-/// Тексты видов (бриф П3, п. 4).
+/// Texts of the kinds (brief P3, item 4).
 const CLAIM: &str = "output intent Drop with a PDF/X or PDF/A claim: write through the conformance guard and set claims_guarded";
 const CANNOT: &str =
     "not supported yet: output intent Drop with a claim the conformance guard cannot drop yet";
@@ -73,40 +73,40 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     .concat()
 }
 
-/// Намерение `/S /<subtype>` с CMYK-профилем объекта 5.
+/// An intent `/S /<subtype>` with the CMYK profile of object 5.
 fn intent(subtype: &str) -> String {
     format!(
         "<< /Type /OutputIntent /S /{subtype} /OutputConditionIdentifier (FOGRA39) /DestOutputProfile 5 0 R >>"
     )
 }
 
-/// Пакет XMP с атрибутами `attributes` у `rdf:Description`.
+/// An XMP packet with the attributes `attributes` on `rdf:Description`.
 fn xmp(attributes: &str) -> String {
     format!(
         "<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description rdf:about='' {attributes}/></rdf:RDF></x:xmpmeta>"
     )
 }
 
-/// Синтетика: намерения каталога и страницы, атрибуты XMP каталога, ключи `/Info`.
+/// Synthetic: the catalog and page intents, the catalog XMP attributes, the `/Info` keys.
 #[derive(Clone, Default)]
 struct Synth {
     catalog: Vec<String>,
     page: Vec<String>,
     xmp: Option<String>,
     info: String,
-    /// Ключи страницы сверх намерений, приписка к содержимому и объекты 8…
+    /// Page keys beyond the intents, an addition to the content and objects 8…
     resources: String,
     content: String,
     extra: Vec<Vec<u8>>,
-    /// Содержимое вместо `0 0 0 1 k 0 0 10 10 re f` (Т67 S1-60).
+    /// Content instead of `0 0 0 1 k 0 0 10 10 re f` (T67 of S1-60).
     body: Option<String>,
-    /// Профиль объекта 5 вместо CMYK (путь от корня `crates`).
+    /// The profile of object 5 instead of CMYK (path from the root `crates`).
     profile: Option<&'static str>,
 }
 
 impl Synth {
-    /// Байты: 1 — каталог, 2 — страницы, 3 — страница, 4 — содержимое, 5 — CMYK-профиль,
-    /// 6 — XMP (или пустой словарь), 7 — `/Info` в трейлере, далее `extra`.
+    /// Bytes: 1 — catalog, 2 — pages, 3 — page, 4 — content, 5 — CMYK profile,
+    /// 6 — XMP (or an empty dictionary), 7 — `/Info` in the trailer, then `extra`.
     fn bytes(&self) -> Vec<u8> {
         let list = |items: &[String]| {
             if items.is_empty() {
@@ -162,7 +162,7 @@ impl Synth {
         Document::open(Bytes::from(self.bytes()), &OpenLimits::default()).expect("open")
     }
 
-    /// Две заявки в одном файле: намерения, атрибуты XMP и ключи `/Info` вместе.
+    /// Two claims in one file: intents, XMP attributes and `/Info` keys together.
     fn and(mut self, other: Synth) -> Synth {
         self.catalog.extend(other.catalog);
         self.xmp = match (self.xmp, other.xmp) {
@@ -174,9 +174,9 @@ impl Synth {
     }
 }
 
-/// Заявка части `part` в своём носителе с намерением своего набора в каталоге: старые
-/// части PDF/X — `/Info` (X-1a:2001 — с `/GTS_PDFXConformance`), X-4, X-4p, X-5* — XMP
-/// `pdfxid`, PDF/A — XMP `pdfaid:part`, `pdfaid:conformance`.
+/// A claim of the part `part` in its own carrier with an intent of its set in the catalog: the old
+/// PDF/X parts — `/Info` (X-1a:2001 — with `/GTS_PDFXConformance`), X-4, X-4p, X-5* — XMP `pdfxid`,
+/// PDF/A — XMP `pdfaid:part`, `pdfaid:conformance`.
 fn claimed(part: &Part) -> Synth {
     if part.set == "pdfa" {
         let rest = part.name.strip_prefix("PDF/A-").expect("PDF/A");
@@ -217,7 +217,7 @@ fn claimed(part: &Part) -> Synth {
     }
 }
 
-/// Опознаёт ли `identify` набора часть `part` на документе.
+/// Whether `identify` of the set recognizes the part `part` on the document.
 fn identified(doc: &Document, part: &Part) -> bool {
     SETS.iter().any(|set| {
         set.identify(doc, &ifpdf_conform::Limits::default())
@@ -232,7 +232,7 @@ fn date() -> Date {
     Date::new(2027, 3, 4, 15, 30, 0, Some(180)).expect("date")
 }
 
-/// Сторож с `Limits::default()`: `begin`, правка `edit`, `save` с `OnBreak::Drop`.
+/// The guard with `Limits::default()`: `begin`, the edit `edit`, `save` with `OnBreak::Drop`.
 fn guarded<T>(
     doc: &mut Document,
     edit: impl FnOnce(&mut Document) -> T,
@@ -248,7 +248,7 @@ fn guarded<T>(
     (value, saved)
 }
 
-/// Снять `/OutputIntents` каталога правкой каталога, без `run`.
+/// Remove the catalog's `/OutputIntents` by a catalog edit, without `run`.
 fn drop_catalog_intents(doc: &mut Document) {
     let root = doc.store().root().expect("root");
     doc.batch(|batch| {
@@ -262,9 +262,9 @@ fn drop_catalog_intents(doc: &mut Document) {
     .expect("batch");
 }
 
-/// Т5. Согласие со сторожем: снятие намерений каталога правкой — заявка в `dropped` ⇔
-/// часть в `GUARDED_PARTS`; часть `GUARDED_PARTS` с двумя `/GTS_PDFX` — заявка не снята
-/// (строка 4 п. 4).
+/// T5. Agreement with the guard: removing the catalog intents by an edit — a claim in `dropped` ⇔
+/// the part in `GUARDED_PARTS`; a `GUARDED_PARTS` part with two `/GTS_PDFX` — the claim is not
+/// removed (line 4 of item 4).
 #[test]
 fn guard_agrees() {
     let parts = ifpdf_pdfx::SET
@@ -286,14 +286,16 @@ fn guard_agrees() {
         checked.push(part.name);
         assert_eq!(
             dropped, guarded,
-            "{}: снята — {dropped}; правка: часть — в `GUARDED` (`ifpdf-transform/src/run.rs`) \
-             и `GUARDED_PARTS` (`tests/claims.rs`); для PDF/A — ещё `ifpdf_pdfa::SET` в `SETS` \
-             сторожа CLI",
+            "{}: dropped — {dropped}; fix: the part goes into `GUARDED` (`ifpdf-transform/src/run.rs`) and `GUARDED_PARTS` (`tests/claims.rs`); for PDF/A also `ifpdf_pdfa::SET` into `SETS` of the CLI guard",
             part.name
         );
     }
     for part in GUARDED_PARTS {
-        assert!(checked.contains(&part.name), "{}: не опознана", part.name);
+        assert!(
+            checked.contains(&part.name),
+            "{}: not identified",
+            part.name
+        );
     }
 
     for part in ONE_GTS_PDFX_PARTS {
@@ -305,14 +307,15 @@ fn guard_agrees() {
         let saved = saved.expect("save");
         assert!(
             saved.dropped.is_empty(),
-            "{} с двумя /GTS_PDFX: {:?}",
+            "{} with two /GTS_PDFX: {:?}",
             part.name,
             saved.dropped
         );
     }
 }
 
-/// План модели `model` (P: sGrey-v4, sRGB, ISO Coated v2), `output_intent` и подтверждение.
+/// A plan of the model `model` (P: sGrey-v4, sRGB, ISO Coated v2), `output_intent` and the
+/// confirmation.
 fn plan(model: Model, rule: Option<OutputIntentRule>, guarded: bool) -> Plan {
     let sources = Sources::new(profile(SGREY), profile(SRGB), profile(ISO));
     let p = match model {
@@ -340,18 +343,19 @@ fn saved(doc: &Document) -> Vec<u8> {
         .to_vec()
 }
 
-/// Отказ кодом `code` с местами `places` (точно); байты сохранения прежние.
+/// A refusal with the code `code` and the places `places` (exactly); the saved bytes are the old
+/// ones.
 fn refused(name: &str, synth: &Synth, plan: &Plan, code: &str, places: &[&str]) -> Error {
     let mut doc = synth.open();
     let before = saved(&doc);
     let error = run(&mut doc, plan, &Limits::default()).expect_err(name);
     assert_eq!(error.code, code, "{name}: {error}");
     assert_eq!(error.places, places, "{name}: {error}");
-    assert_eq!(saved(&doc), before, "{name}: документ изменён");
+    assert_eq!(saved(&doc), before, "{name}: the document is changed");
     error
 }
 
-/// Предупреждения `transform.claim` отчёта.
+/// The `transform.claim` warnings of the report.
 fn claim_warnings(report: &Report) -> Vec<&ifpdf_transform::Warning> {
     report
         .warnings
@@ -368,10 +372,11 @@ fn a2b() -> Synth {
     claimed(&ifpdf_pdfa::A2B)
 }
 
-/// Т1. Без подтверждения: отказ `transform.claim` с местами всех заявок, документ прежний;
-/// заявка вместе с причиной `transform.not_ready` (изображение DeviceCMYK, П1а) при `Gray` и
-/// `Rgb` — отказ этой причины, как без заявки. Не группа формы с `/CS` ≠ цели: с S1-52 П1в
-/// это `transform.group_space`, а без `/I true` она правилам П1в не подлежит (§11.7.2).
+/// T1. Without confirmation: the refusal `transform.claim` with the places of all claims, the
+/// document is the old one; a claim together with the cause `transform.not_ready` (a DeviceCMYK
+/// image, P1a) at `Gray` and `Rgb` — a refusal of that cause, as without a claim. Not a form group
+/// with `/CS` ≠ the target: since S1-52 P1v it is `transform.group_space`, and without `/I true` it
+/// is not subject to the P1v rules (§11.7.2).
 #[test]
 fn t1_unconfirmed() {
     let cases: [(&str, Synth, &[&str]); 4] = [
@@ -412,8 +417,8 @@ fn t1_unconfirmed() {
             ..Synth::default()
         };
         let mut doc = image(bare).open();
-        let alone = run(&mut doc, &plan, &Limits::default()).expect_err("без заявки");
-        // П2: the image converts only with `image_encode`; without it the refusal is
+        let alone = run(&mut doc, &plan, &Limits::default()).expect_err("no claim");
+        // P2: the image converts only with `image_encode`; without it the refusal is
         // `transform.image_encode`, still ahead of the claim.
         assert_eq!(alone.code, code::IMAGE_ENCODE, "{model:?}: {alone}");
         assert!(alone.message.contains("image"), "{model:?}: {alone}");
@@ -429,8 +434,8 @@ fn t1_unconfirmed() {
     }
 }
 
-/// Перечитанный выход: намерений нет ни в каталоге, ни на страницах; заявок нет ни у
-/// одного набора; `/Info` без `GTS_PDFXVersion`, XMP без свойств `pdfxid`.
+/// The reread output: no intents in the catalog or on the pages; no claims in any
+/// set; `/Info` without `GTS_PDFXVersion`, XMP without `pdfxid` properties.
 fn assert_no_claims(name: &str, bytes: &[u8], part: &Part) {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &OpenLimits::default()).expect("open");
     assert!(doc.catalog().get(b"OutputIntents").is_none(), "{name}");
@@ -462,7 +467,7 @@ fn assert_no_claims(name: &str, bytes: &[u8], part: &Part) {
     };
     let Some(ifpdf_model::Body::Stream(stream)) = doc.get(id).expect("XMP").map(|p| p.body.clone())
     else {
-        panic!("{name}: XMP — не поток");
+        panic!("{name}: XMP is not a stream");
     };
     let mut packet = Vec::new();
     let mut work = ifpdf_model::filter::Work::new(ifpdf_xmp::XMP_BUDGET);
@@ -478,15 +483,15 @@ fn assert_no_claims(name: &str, bytes: &[u8], part: &Part) {
 }
 
 /// Where a guarded part carries its claim: X-4, X-4p and the PDF/A parts — in XMP; the old
-/// PDF/X parts — in `/Info` (S1-53 П6).
+/// PDF/X parts — in `/Info` (S1-53 P6).
 fn claims_in_xmp(part: &Part) -> bool {
     [ifpdf_pdfx::X4, ifpdf_pdfx::X4p].contains(part)
         || ifpdf_pdfa::SET.parts().iter().any(|p| **p == *part)
 }
 
-/// Т2. Подтверждение, части `GUARDED_PARTS`, X-4 с копией в `/Info` и X-4 + PDF/A-2b
-/// (S1-60 П3а-2: обе заявки снимаются): `run` — `Ok` с предупреждением `transform.claim`,
-/// `Guard::save` снимает ровно эти заявки.
+/// T2. Confirmation, the parts of `GUARDED_PARTS`, X-4 with a copy in `/Info` and X-4 + PDF/A-2b
+/// (S1-60 P3a-2: both claims are removed): `run` — `Ok` with the warning `transform.claim`,
+/// `Guard::save` removes exactly these claims.
 #[test]
 fn t2_confirmed() {
     let mut cases: Vec<(String, Synth, Vec<&Part>)> = GUARDED_PARTS
@@ -564,10 +569,9 @@ fn t2_confirmed() {
     }
 }
 
-/// Т3. Подтверждение, отказы `transform.not_ready`; документ прежний.
-/// (а) части вне `GUARDED_PARTS`, опознанные на синтетике; (б) части `ONE_GTS_PDFX_PARTS`,
-/// у которых в каталоге не ровно одно
-/// `/S /GTS_PDFX` (ревью диффа П3, п. 1).
+/// T3. Confirmation, refusals `transform.not_ready`; the document is the old one. (a) parts outside
+/// `GUARDED_PARTS`, recognized on the synthetic; (b) parts of `ONE_GTS_PDFX_PARTS` that do not have
+/// exactly one `/S /GTS_PDFX` in the catalog (diff review P3, item 1).
 #[test]
 fn t3_confirmed_refusals() {
     let mut cases: Vec<(String, Synth, Vec<String>)> = Vec::new();
@@ -635,8 +639,8 @@ fn t3_confirmed_refusals() {
     }
 }
 
-/// Т4. Неопознанные заявки: сторож их не видит — при подтверждении `transform.not_ready`;
-/// объявления пространств без свойств — не заявки.
+/// T4. Unrecognized claims: the guard does not see them — with confirmation `transform.not_ready`;
+/// namespace declarations without properties are not claims.
 #[test]
 fn t4_unidentified() {
     let unknown_info = Synth {
@@ -649,7 +653,7 @@ fn t4_unidentified() {
         let identified = set
             .identify(&doc, &ifpdf_conform::Limits::default())
             .expect("identify");
-        assert!(identified.claims.is_empty(), "PDF/X-9 опознана");
+        assert!(identified.claims.is_empty(), "PDF/X-9 is identified");
     }
     for model in MODELS {
         for (guarded, code) in [(false, code::CLAIM), (true, code::NOT_READY)] {
@@ -692,7 +696,7 @@ fn t4_unidentified() {
                 .expect("identify")
                 .claims
                 .is_empty()),
-            "pdfaid:part 9 опознана"
+            "pdfaid:part 9 is identified"
         );
         refused(
             &format!("{model:?} pdfaid:part 9"),
@@ -708,7 +712,7 @@ fn t4_unidentified() {
             ..Synth::default()
         };
         for guarded in [false, true] {
-            let name = format!("{model:?} объявления {guarded}");
+            let name = format!("{model:?} declarations {guarded}");
             let mut doc = declared.open();
             let report = run(&mut doc, &dropping(model, guarded), &Limits::default())
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -718,10 +722,10 @@ fn t4_unidentified() {
     }
 }
 
-/// Т67 S1-60 (А): Device-цвет PDF/A при снятии намерений правкой каталога — заявка,
-/// ложная уже на входе (то же правило нарушено и до правки), остаётся; новое нарушение
-/// снимает её. Строка очереди о ISO 19005-1, 6.5.3: A-1b с `/C` аннотации и RGB-намерением
-/// без Device-цвета — заявка снята.
+/// T67 of S1-60 (A): a PDF/A Device colour when the intents are removed by a catalog edit is a
+/// claim already false on input (the same rule is broken before the edit), it stays; a new
+/// violation removes it. The queue line on ISO 19005-1, 6.5.3: A-1b with an annotation `/C` and an
+/// RGB intent without a Device colour — the claim is removed.
 #[test]
 fn t67_device_color_claims() {
     let dropped = |synth: &Synth| -> Vec<&'static str> {
@@ -740,14 +744,14 @@ fn t67_device_color_claims() {
     };
     assert!(
         dropped(&rg_only).is_empty(),
-        "A-2b, rg и CMYK-намерение: {:?}",
+        "A-2b, rg and a CMYK intent: {:?}",
         dropped(&rg_only)
     );
     let rg_and_k = Synth {
         content: " 1 0 0 rg 0 0 5 5 re f".to_string(),
         ..a2b()
     };
-    assert_eq!(dropped(&rg_and_k), ["PDF/A-2b"], "A-2b, rg и k");
+    assert_eq!(dropped(&rg_and_k), ["PDF/A-2b"], "A-2b, rg and k");
     let annotation = Synth {
         body: Some(String::new()),
         profile: Some(SRGB),
@@ -757,11 +761,15 @@ fn t67_device_color_claims() {
         ],
         ..claimed(&ifpdf_pdfa::A1B)
     };
-    assert_eq!(dropped(&annotation), ["PDF/A-1b"], "A-1b, /C аннотации");
+    assert_eq!(
+        dropped(&annotation),
+        ["PDF/A-1b"],
+        "A-1b, /C of an annotation"
+    );
 }
 
-/// Т6. Без действия: подтверждение при `Keep`, `None`, `Replace` и при `Drop` без намерений
-/// даёт то же, что без него; `ColorTarget::new` — `false`.
+/// T6. No action: confirmation at `Keep`, `None`, `Replace` and at `Drop` without intents
+/// gives the same as without it; `ColorTarget::new` — `false`.
 #[test]
 fn t6_no_effect() {
     let x1a = claimed(&ifpdf_pdfx::X1a2001);
@@ -776,7 +784,7 @@ fn t6_no_effect() {
         catalog: Vec::new(),
         ..x1a.clone()
     };
-    // Пустой элемент списка даёт `/OutputIntents []`: ключ есть, намерений нет.
+    // An empty list element gives `/OutputIntents []`: the key is there, no intents.
     let empty_catalog = Synth {
         catalog: vec![String::new()],
         ..x1a.clone()
@@ -799,7 +807,7 @@ fn t6_no_effect() {
             assert_eq!(outcome(true), outcome(false), "{model:?} {rule:?}");
         }
         for (name, synth) in [
-            ("без намерений", &bare),
+            ("without intents", &bare),
             ("пустой /OutputIntents каталога", &empty_catalog),
             ("пустой /OutputIntents страницы", &empty_page),
         ] {

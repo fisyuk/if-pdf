@@ -1,23 +1,24 @@
-//! Стенд встраивания шрифтов (бриф S1-58).
+//! Font embedding stand (brief S1-58).
 //!
-//! `cargo run -p ifpdf-font --example embed_stand -- compare <a.pdf> <b.pdf> [--dpi 72,150,300,600]`
-//! — рендер движка (`ifpdf-render`, 8 бит) двух файлов постранично: разных пикселей (место,
-//! где хоть одна пластина различается) на каждом разрешении. Замеры шага 0 П1 (Т3, Т4).
+//! `cargo run -p ifpdf-font --example embed_stand -- compare <a.pdf> <b.pdf> [--dpi
+//! 72,150,300,600]` — the render of the engine (`ifpdf-render`, 8 bit) of two files page by page:
+//! differing pixels (a place where at least one plate differs) at each resolution. Measurements of
+//! step 0 of P1 (T3, T4).
 //!
-//! `… -- run <набор> <файл>…` — встраивание всех невстроенных (`Embed::new(vec![], Keep)`) по
-//! каждому файлу: перепись по отчёту `prepare` (новые признаки шага 0), `run`, байты до и
-//! после, время; (а) — рендер движка всех страниц на 150 dpi (разных и дальних пикселей;
-//! `S158_NO_RENDER` — без (а)); невмешательство — объекты входа, кроме правленых, те же
-//! (пропавшие служебные записи — отдельно); дескриптор, правленый на месте, — все объекты
-//! входа, которые на него ссылаются, встроенные цели с одной программой `FontFile2` (Т7); у
-//! CID-целей (П2) — условия класса (а) «автохинтер подмножества без байт-кода»: (i) контроль
-//! «весь файл» (`Limits::whole_cid`) на страницах с разными, (ii) контуры, (iii) ширины и
-//! `hmtx` (`cid_glyphs`). Выход (`Layout::Classic`) и ожидания (д) — в
-//! папку `$S158_OUT` (если задана) для (б)–(е): `method/s158_stand.py`.
-//! Печатает только номер файла в наборе и числа (правило боевых файлов).
+//! `… -- run <set> <file>…` — embedding of all non-embedded fonts (`Embed::new(vec![], Keep)`) per
+//! file: census by the `prepare` report (new features of step 0), `run`, bytes before and after,
+//! time; (a) — the engine render of all pages at 150 dpi (differing and distant pixels;
+//! `S158_NO_RENDER` — without (a)); non-interference — the input objects, except the edited ones,
+//! are the same (service entries that disappeared — separately); a descriptor edited in place — all
+//! input objects that reference it are embedded targets with one program `FontFile2` (T7); for CID
+//! targets (P2) — the conditions of class (a) 'subset autohinter without bytecode': (i) the 'whole
+//! file' check (`Limits::whole_cid`) on pages with differences, (ii) outlines, (iii) widths and
+//! `hmtx` (`cid_glyphs`). The output (`Layout::Classic`) and the expectations (d) — into the folder
+//! `$S158_OUT` (if set) for (b)–(e): `method/s158_stand.py`.
+//! Prints only the file number in the set and numbers (the production-file rule).
 //!
-//! `… -- gs <a.pdf> <b.pdf> [--dpi 150]` — (б) стенда: рендер gs 10.08.0 с картой движка
-//! (`gsref`), все страницы, по странице — разных, дальних пикселей и краски.
+//! `… -- gs <a.pdf> <b.pdf> [--dpi 150]` — (b) of the stand: a gs 10.08.0 render with the engine
+//! map (`gsref`), all pages, per page — differing and distant pixels and colourant pixels.
 
 use std::process::ExitCode;
 
@@ -29,8 +30,8 @@ fn open(path: &str) -> Result<Document, String> {
     Document::open(Bytes::from(bytes), &Limits::default()).map_err(|e| format!("{path}: {e}"))
 }
 
-/// Рендер страницы `number` при `dpi`: пластины построчно, по байту на пиксель и пластину
-/// (16 бит — старший байт).
+/// Render of page `number` at `dpi`: the plates row by row, one byte per pixel and plate (16 bit —
+/// the high byte).
 fn raster(doc: &Document, number: usize, dpi: u32) -> Result<(usize, usize, Vec<Vec<u8>>), String> {
     let page = doc
         .page(number)
@@ -50,9 +51,10 @@ fn raster(doc: &Document, number: usize, dpi: u32) -> Result<(usize, usize, Vec<
     Ok((plates.width as usize, plates.height as usize, planes))
 }
 
-/// Разных пикселей между рендерами и из них «дальних»: значение пикселя одного растра
-/// не найдено среди соседей 3×3 в другом (сдвиг края больше пикселя). Допуск классов
-/// (а) брифа — `measurements.md`, «Посадка 1, шаг 0». Третье — пикселей краски в `a`.
+/// Differing pixels between renders and of them the 'distant' ones: the pixel value of one raster
+/// is not found among the 3×3 neighbours in the other (an edge shift of more than a pixel). The
+/// tolerance of the classes (a) of the brief — `measurements.md`, 'Part 1, step 0'. The third — the
+/// colourant pixels in `a`.
 pub fn differing(
     a: &Document,
     b: &Document,
@@ -62,12 +64,13 @@ pub fn differing(
     let (wa, ha, pa) = raster(a, number, dpi)?;
     let (wb, hb, pb) = raster(b, number, dpi)?;
     if (wa, ha) != (wb, hb) || pa.len() != pb.len() {
-        return Err("разные размеры или пластины".into());
+        return Err("different sizes or plates".into());
     }
     Ok(diff_planes(wa, ha, &pa, &pb))
 }
 
-/// Разных, дальних и краски (в `pa`) двух растров `w × h` из пластин; 0 — нет краски.
+/// Differing, distant and colourant (in `pa`) pixels of two rasters `w × h` of plates; 0 — no
+/// colourant.
 fn diff_planes(wa: usize, ha: usize, pa: &[Vec<u8>], pb: &[Vec<u8>]) -> (u64, u64, u64) {
     let at = |planes: &[Vec<u8>], i: usize| -> Vec<u8> {
         planes
@@ -98,7 +101,7 @@ fn diff_planes(wa: usize, ha: usize, pa: &[Vec<u8>], pb: &[Vec<u8>]) -> (u64, u6
     (n, far, ink)
 }
 
-/// PGM (`pgmraw` gs): ширина, высота, отсчёты.
+/// PGM (`pgmraw` of gs): width, height, samples.
 fn pgm(data: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
     let mut fields = Vec::new();
     let mut pos = 0;
@@ -118,8 +121,8 @@ fn pgm(data: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
     Some((w, h, data.get(pos..)?.to_vec()))
 }
 
-/// (б) стенда: gs 10.08.0 с картой движка (`gsref::fonts::prepare`, как в тестах), `pgmraw`,
-/// все страницы двух файлов; по странице — разных, дальних, краски.
+/// (b) of the stand: gs 10.08.0 with the engine map (`gsref::fonts::prepare`, as in the tests),
+/// `pgmraw`, all pages of two files; per page — differing, distant, colourant.
 fn gs(args: &[String]) -> Result<(), String> {
     let [a, b, rest @ ..] = args else {
         return Err("gs <a.pdf> <b.pdf> [--dpi 150]".into());
@@ -160,9 +163,9 @@ fn gs(args: &[String]) -> Result<(), String> {
                 return Err(format!("страница {number}: pgm"));
             };
             if (wa, ha) != (wb, hb) {
-                return Err(format!("страница {number}: разные размеры"));
+                return Err(format!("page {number}: different sizes"));
             }
-            // 255 — белое; краска — не 255: одна «пластина» с инверсией.
+            // 255 — white; colourant — not 255: one 'plate' with inversion.
             let inv = |r: Vec<u8>| vec![r.into_iter().map(|v| 255 - v).collect::<Vec<u8>>()];
             pages.push(diff_planes(wa, ha, &inv(ra), &inv(rb)));
         }
@@ -171,7 +174,7 @@ fn gs(args: &[String]) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&dir);
     for (i, (n, far, ink)) in result?.into_iter().enumerate() {
         println!(
-            "страница {}: разных {n}, дальних {far}, краски {ink}",
+            "page {}: differing {n}, distant {far}, colourant {ink}",
             i + 1
         );
     }
@@ -196,15 +199,16 @@ fn compare(args: &[String]) -> Result<(), String> {
         for &dpi in &dpis {
             let (n, far, ink) = differing(&da, &db, number, dpi)?;
             println!(
-                "страница {number}, {dpi} dpi: разных пикселей {n}, дальних {far}, краски {ink}"
+                "page {number}, {dpi} dpi: differing pixels {n}, distant {far}, colourant {ink}"
             );
         }
     }
     Ok(())
 }
 
-/// Служебная запись: 0 — поток объектов или ссылок, 1 — словарь линеаризации, 2 — возможный
-/// поток подсказок (поток без `/Type` и `/Subtype`, с `/S`; считается только в линеаризованном).
+/// Service entry: 0 — an object stream or a reference stream, 1 — a linearization dictionary, 2 — a
+/// possible hint stream (a stream without `/Type` and `/Subtype`, with `/S`; counted only in a
+/// linearized file).
 fn service(doc: &Document, n: u32) -> Option<u8> {
     let parsed = doc.get(ifpdf_model::ObjId::new(n, 0)).ok()??;
     match &parsed.body {
@@ -224,7 +228,7 @@ fn service(doc: &Document, n: u32) -> Option<u8> {
     }
 }
 
-/// Обратные ссылки входа: объект → объекты, чьи значения на него ссылаются (все записи).
+/// Back references of the input: an object → the objects whose values reference it (all entries).
 fn referrers(
     doc: &Document,
 ) -> std::collections::BTreeMap<ifpdf_model::ObjId, std::collections::BTreeSet<ifpdf_model::ObjId>>
@@ -272,8 +276,8 @@ fn objects(doc: &Document) -> std::collections::BTreeMap<u32, String> {
         .collect()
 }
 
-/// Коды цели по выбору рендера (`Fonts::pick_glyph`): видимый `.notdef` (GID 0, рисуется) и
-/// без рисования — ожидания (д) для `s158_check.py`.
+/// Target codes by the render choice (`Fonts::pick_glyph`): a visible `.notdef` (GID 0, drawn) and
+/// without drawing — the expectations (d) for `s158_check.py`.
 fn slots(
     doc: &Document,
     ids: &std::collections::BTreeSet<ifpdf_model::ObjId>,
@@ -329,7 +333,7 @@ fn slots(
     out
 }
 
-/// Распакованный поток `id` (фильтры модели); `None` — не поток или не распаковался.
+/// Decompressed stream `id` (the model's filters); `None` — not a stream or not decompressed.
 fn stream_data(doc: &Document, id: ifpdf_model::ObjId) -> Option<Vec<u8>> {
     let parsed = doc.get(id).ok()??;
     let ifpdf_model::Body::Stream(s) = &parsed.body else {
@@ -342,13 +346,13 @@ fn stream_data(doc: &Document, id: ifpdf_model::ObjId) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Слово sfnt по смещению `at` (big-endian).
+/// An sfnt word at offset `at` (big-endian).
 fn be16(d: &[u8], at: usize) -> Option<usize> {
     d.get(at..at + 2)
         .map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
 }
 
-/// Таблица sfnt `tag` (каталог таблиц OpenType).
+/// The sfnt table `tag` (the OpenType table directory).
 fn sfnt_table<'a>(font: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
     let be32 = |at: usize| {
         font.get(at..at + 4)
@@ -361,7 +365,7 @@ fn sfnt_table<'a>(font: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
     font.get(offset..offset.checked_add(len)?)
 }
 
-/// `advanceWidth` глифа `gid` (`hmtx`, `hhea.numberOfHMetrics`) и `unitsPerEm` (`head`).
+/// `advanceWidth` of glyph `gid` (`hmtx`, `hhea.numberOfHMetrics`) and `unitsPerEm` (`head`).
 fn advance(font: &[u8], gid: usize) -> Option<(usize, usize)> {
     let upem = be16(sfnt_table(font, b"head")?, 18)?;
     let n = be16(sfnt_table(font, b"hhea")?, 34)?;
@@ -369,7 +373,7 @@ fn advance(font: &[u8], gid: usize) -> Option<(usize, usize)> {
     Some((w, upem))
 }
 
-/// Потомок Type0 `id` (первый `/DescendantFonts`, косвенные ссылки разрешены).
+/// The Type0 descendant of `id` (the first `/DescendantFonts`, indirect references resolved).
 fn descendant(doc: &Document, id: ifpdf_model::ObjId) -> Option<ifpdf_model::Object> {
     let resolve = |o: &ifpdf_model::Object| match o {
         ifpdf_model::Object::Ref(r) => doc.value(*r).ok().flatten()?.object().cloned(),
@@ -383,8 +387,8 @@ fn descendant(doc: &Document, id: ifpdf_model::ObjId) -> Option<ifpdf_model::Obj
     resolve(kids.first()?)
 }
 
-/// CID-цель выхода `id` (Type0): `CIDToGIDMap` и программа (`FontFile2` дескриптора) потомка;
-/// дескриптор — косвенный или прямой.
+/// The CID target of output `id` (Type0): the `CIDToGIDMap` and the program (`FontFile2` of the
+/// descriptor) of the descendant; the descriptor — indirect or direct.
 fn cid_parts(doc: &Document, id: ifpdf_model::ObjId) -> Option<(Vec<u8>, Vec<u8>)> {
     let child = descendant(doc, id)?;
     let child = child.as_dict()?;
@@ -397,7 +401,8 @@ fn cid_parts(doc: &Document, id: ifpdf_model::ObjId) -> Option<(Vec<u8>, Vec<u8>
     Some((map, stream_data(doc, file)?))
 }
 
-/// Показы страницы `number`: номер словаря шрифта (0 — прямой), шрифт и глифы по порядку.
+/// Shows of page `number`: the font dictionary number (0 — direct), the font and the glyphs in
+/// order.
 type Shows = Vec<(
     u32,
     std::sync::Arc<ifpdf_content::Font>,
@@ -426,13 +431,13 @@ fn shows(doc: &Document, number: usize) -> Shows {
     sink.0
 }
 
-/// (а) у CID, условия (ii) и (iii) класса «автохинтер подмножества без байт-кода»
-/// (постановление 2 координатора 2026-12-05) — как `glyphs_same` в `tests/embed_p2.rs`, по
-/// показам CID-целей `targets` (номера Type0) на всех страницах. Глиф CID — по первому коду
-/// страницы (`Fonts::cid_code`, как у рендера). Числа: `[показанных CID, контур выхода ≠ контура
-/// входа (`Fonts::outline`), ширина рендера выхода ≠ входа (`Font::width`), `hmtx` глифа выхода
-/// (по `CIDToGIDMap`) ≠ round(w·U), показы входа и выхода не совпали (число, шрифт, коды),
-/// `hmtx` сверено (глиф CID ≠ 0)]`.
+/// (a) for CID, the conditions (ii) and (iii) of the class 'subset autohinter without bytecode'
+/// (coordinator ruling 2 of 2026-12-05) — as `glyphs_same` in `tests/embed_p2.rs`, over the shows
+/// of the CID targets `targets` (Type0 numbers) on all pages. The CID glyph — by the first code of
+/// the page (`Fonts::cid_code`, as in the render). The numbers: `[CIDs shown, output outline ≠
+/// input outline (`Fonts::outline`), render width of output ≠ input (`Font::width`), `hmtx` of the
+/// output glyph (by `CIDToGIDMap`) ≠ round(w·U), the input and output shows did not match (count,
+/// font, codes), `hmtx` compared (CID glyph ≠ 0)]`.
 fn cid_glyphs(
     input: &Document,
     output: &Document,
@@ -507,14 +512,14 @@ fn cid_glyphs(
 fn stand(args: &[String]) -> Result<(), String> {
     use ifpdf_font::embed::{self, Embed, Unavailable};
     let [set, files @ ..] = args else {
-        return Err("run <набор> <файл>…".into());
+        return Err("run <set> <file>…".into());
     };
     let out_dir = std::env::var_os("S158_OUT").map(std::path::PathBuf::from);
     let order = Embed::new(Vec::new(), Unavailable::Keep);
     for (i, path) in files.iter().enumerate() {
         let label = format!("{set}-{:02}", i + 1);
         let Ok(input) = open(path) else {
-            println!("{label}: не открылся");
+            println!("{label}: did not open");
             continue;
         };
         let start = std::time::Instant::now();
@@ -550,16 +555,17 @@ fn stand(args: &[String]) -> Result<(), String> {
         let before = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
         let output = Document::open(Bytes::from(saved.clone()), &Limits::default())
             .map_err(|e| e.to_string())?;
-        // Перепись по выходу: дескриптор цели на месте, копией или новый; `/Widths` переписаны.
-        // Невмешательство: объекты входа, кроме правленых словарей и дескрипторов на месте.
+        // Census of the output: the target descriptor in place, a copy or new; `/Widths` rewritten.
+        // Non-interference: the input objects, except the edited dictionaries and descriptors in
+        // place.
         let key = |doc: &Document, id: ifpdf_model::ObjId, k: &[u8]| {
             doc.value(id)
                 .ok()
                 .flatten()
                 .and_then(|v| v.dict().and_then(|d| d.get(k)).cloned())
         };
-        // Держатель дескриптора (Т13): у простого — сам шрифт; у Type0 — потомок (косвенный —
-        // его номер, прямой — Type0) и дескриптор потомка.
+        // The descriptor holder (T13): for a simple font — the font itself; for Type0 — the
+        // descendant (indirect — its number, direct — Type0) and the descendant's descriptor.
         let holder = |doc: &Document, id: ifpdf_model::ObjId| {
             let kids = match key(doc, id, b"DescendantFonts") {
                 Some(ifpdf_model::Object::Ref(r)) => doc
@@ -593,7 +599,8 @@ fn stand(args: &[String]) -> Result<(), String> {
             edited.insert(e.font.num);
             let (c_in, fd_in) = holder(&input, e.font);
             let (c_out, fd_out) = holder(&output, e.font);
-            // Потомок на месте — тем же номером (правится); копия — номер другой, вход не тронут.
+            // A descendant in place — the same number (edited); a copy — another number, the input
+            // is not touched.
             if let Some(c) = c_in
                 && c_in == c_out
             {
@@ -615,8 +622,8 @@ fn stand(args: &[String]) -> Result<(), String> {
                 rewidth += 1;
             }
         }
-        // Дескриптор на месте (Т7): все объекты входа, которые на него ссылаются, — встроенные
-        // цели, и программа у них одна — `FontFile2` дескриптора (без `FontFile`, `FontFile3`).
+        // A descriptor in place (T7): all input objects that reference it are embedded targets, and
+        // they have one program — the descriptor's `FontFile2` (without `FontFile`, `FontFile3`).
         let mut bad_shared = 0;
         if !shared.is_empty() {
             let parents = referrers(&input);
@@ -638,8 +645,9 @@ fn stand(args: &[String]) -> Result<(), String> {
             }
         }
         let after = objects(&output);
-        // Пропавшие в выходе служебные записи — дело записи (`Layout::Classic`), не встраивания:
-        // потоки объектов и ссылок, словарь линеаризации и поток подсказок.
+        // Service entries that disappeared in the output are a matter of writing
+        // (`Layout::Classic`), not of embedding: object and reference streams, the linearization
+        // dictionary and the hint stream.
         let objs = objects(&input);
         let linearized = objs.keys().any(|n| service(&input, *n) == Some(1));
         let (mut changed, mut dropped) = (0, 0);
@@ -655,7 +663,7 @@ fn stand(args: &[String]) -> Result<(), String> {
         }
         let (mut pages, mut differ, mut far) = (0, 0, 0);
         let mut differ_pages = Vec::new();
-        // `S158_NO_RENDER` — без (а) (повтор переписи и невмешательства).
+        // `S158_NO_RENDER` — without (a) (a repeat of the census and non-interference).
         let render = std::env::var_os("S158_NO_RENDER").is_none();
         if render && !report.embedded.is_empty() {
             for number in 1..=input.page_count() {
@@ -668,14 +676,14 @@ fn stand(args: &[String]) -> Result<(), String> {
                             differ_pages.push(number);
                         }
                     }
-                    Err(e) => println!("{label}: страница {number}: {e}"),
+                    Err(e) => println!("{label}: page {number}: {e}"),
                 }
             }
         }
-        // (а) у CID — условия класса «автохинтер подмножества без байт-кода» (постановление 2
-        // координатора 2026-12-05): (ii) и (iii) — `cid_glyphs`; (i) контроль причины — тот же
-        // вход с рычагом `Limits::whole_cid` (весь файл подстановки в выходе), страницы с
-        // разными пикселями выше: разных должно быть 0.
+        // (a) for CID — the conditions of the class 'subset autohinter without bytecode'
+        // (coordinator ruling 2 of 2026-12-05): (ii) and (iii) — `cid_glyphs`; (i) a check of the
+        // cause — the same input with the lever `Limits::whole_cid` (the whole substitution file in
+        // the output), the pages with differing pixels above: there must be 0 differing.
         let targets: std::collections::BTreeSet<u32> = report
             .embedded
             .iter()
@@ -704,23 +712,20 @@ fn stand(args: &[String]) -> Result<(), String> {
                         Ok((n, _, _)) => control.1 += usize::from(n > 0),
                         Err(e) => {
                             control.1 += 1;
-                            println!("{label}: контроль, страница {number}: {e}");
+                            println!("{label}: control, page {number}: {e}");
                         }
                     }
                 }
             }
             format!(
-                " | (а) CID: показанных CID {shown}, контур ≠ {outline}, ширина ≠ {width}, \
-                 hmtx ≠ {hmtx} из {sized}, показы не совпали {mismatch}; (i) «весь файл»: страниц {}, \
-                 с разными {}",
+                " | (a) CID: shown CIDs {shown}, outline ≠ {outline}, width ≠ {width}, \
+                 hmtx ≠ {hmtx} of {sized}, shows did not match {mismatch}; (i) 'whole file': \
+                 pages {}, with differing {}",
                 control.0, control.1
             )
         };
         println!(
-            "{label}: {classes:?} символьных {symbolic} notdef {} empty {} acroform {} \
-             недостижимых {} программ {} | дескрипторов на месте {in_place}, копий {copies}, \
-             новых {fresh}, на месте с ошибкой {bad_shared}, /Widths переписано {rewidth} | байт {before} → {} | {took} мс | (а) 150 dpi: \
-             страниц {pages}, разных {differ}, с дальними {far} | изменено чужих объектов {changed}, пропало служебных {dropped}{cid_line}",
+            "{label}: {classes:?} symbolic {symbolic} notdef {} empty {} acroform {} unreachable {} programs {} | descriptors in place {in_place}, copies {copies}, new {fresh}, in place with an error {bad_shared}, /Widths rewritten {rewidth} | bytes {before} → {} | {took} ms | (a) 150 dpi: pages {pages}, differing {differ}, with distant {far} | foreign objects changed {changed}, service objects dropped {dropped}{cid_line}",
             r.notdef.len(),
             r.empty.len(),
             r.acroform.len(),
@@ -736,10 +741,11 @@ fn stand(args: &[String]) -> Result<(), String> {
                 std::fs::read(path).unwrap_or_default(),
             );
             let _ = std::fs::write(dir.join(format!("{label}.out.pdf")), &saved);
-            // Строка на цель: номер, коды видимого `.notdef`, коды без рисования, использованные
-            // коды с `.notdef` (исключения (е)).
-            // CID-цели (П2) — в `<метка>.cid`: номер Type0, CID без глифа подстановки (пустой
-            // глиф, `Report.empty_cids`; `-` — нет); источник (д) — файл подстановки рядом.
+            // A line per target: number, the codes of the visible `.notdef`, the codes without
+            // drawing, the used codes with `.notdef` (exceptions (e)).
+            // CID targets (P2) — in `<label>.cid`: the Type0 number, the CIDs without a
+            // substitution glyph (an empty glyph, `Report.empty_cids`; `-` — none); the source (d)
+            // — the substitution file next to it.
             let cid: Vec<ifpdf_model::ObjId> = report
                 .embedded
                 .iter()
@@ -798,9 +804,9 @@ fn stand(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Перепись CID-шрифтов (П2, шаг 0): по невстроенному Type0, который встречает проход
-/// интерпретатора, — CMap, `Ordering`, `/W`, `/W2`, вертикальный, подстановка, CID, коды строки,
-/// раунды (наибольшее число разных первых кодов CID на страницах), `ToUnicode`.
+/// Census of CID fonts (P2, step 0): per non-embedded Type0 met by the interpreter pass — CMap,
+/// `Ordering`, `/W`, `/W2`, vertical, substitution, CID, string codes, rounds (the largest number
+/// of different first CID codes on pages), `ToUnicode`.
 fn census_cid(args: &[String]) -> Result<(), String> {
     use ifpdf_content::{Flow, Font, Interpreter, Paint, PaintKind, Sink};
     use std::collections::{BTreeMap, BTreeSet};
@@ -834,14 +840,14 @@ fn census_cid(args: &[String]) -> Result<(), String> {
         }
     }
     let [set, files @ ..] = args else {
-        return Err("embed_stand cid <набор> <файл>…".into());
+        return Err("embed_stand cid <set> <file>…".into());
     };
     for (n, path) in files.iter().enumerate() {
         let label = format!("{set}-{}", n + 1);
         let doc = match open(path) {
             Ok(d) => d,
             Err(e) => {
-                println!("{label} не открылся: {e}");
+                println!("{label} did not open: {e}");
                 continue;
             }
         };
@@ -900,16 +906,16 @@ fn census_cid(args: &[String]) -> Result<(), String> {
             let codes: usize = raws.values().map(BTreeSet::len).sum();
             let lens: BTreeSet<u8> = raws.values().flatten().map(|r| r.1).collect();
             println!(
-                "{label} шрифт {} cmap={cmap} ordering={ordering} W={} W2={} DW={} вертикальный={} подстановка={:?} CID={} кодов={codes} длины={lens:?} раундов={rounds} ToUnicode={}",
+                "{label} font {} cmap={cmap} ordering={ordering} W={} W2={} DW={} vertical={} substitution={:?} CID={} codes={codes} lengths={lens:?} rounds={rounds} ToUnicode={}",
                 id.num,
                 has(b"W"),
                 has(b"W2"),
                 has(b"DW"),
-                if font.vertical() { "да" } else { "нет" },
+                if font.vertical() { "yes" } else { "нет" },
                 font.substitute,
                 firsts.len(),
                 if dict.is_some_and(|d| d.contains_key(b"ToUnicode")) {
-                    "да"
+                    "yes"
                 } else {
                     "нет"
                 },

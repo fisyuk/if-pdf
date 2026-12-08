@@ -1,0 +1,6 @@
+<page>
+<span bbox="72 92 96 92" font="Ryumin-Light-90ms-RKSJ-H" size="12.0000">
+<char bbox="72 92 84 92" c="&#x3042;"/>
+<char bbox="84 92 96 92" c="&#x6ecb;"/>
+</span>
+</page>

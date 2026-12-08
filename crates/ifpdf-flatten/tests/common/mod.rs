@@ -1,5 +1,5 @@
-//! Помощники тестов `ifpdf-flatten` (бриф S1-59, П1а, «Проверки»): синтетика, параметры,
-//! независимые проверки выхода (а′) и (б).
+//! Helpers of the `ifpdf-flatten` tests (brief S1-59, P1a, 'Checks'): synthetic data, parameters,
+//! independent output checks (a′) and (b).
 #![allow(dead_code)]
 
 use std::collections::BTreeSet;
@@ -9,17 +9,17 @@ use ifpdf_cos::testing::{document, stream_object};
 use ifpdf_flatten::{Annotations, Color, Flatten, Limits, Report};
 use ifpdf_model::{Body, Bytes, Document, ObjId, Object, SaveOptions};
 
-/// Документ из тел объектов: каталог — объект 1.
+/// A document from object bodies: the catalog is object 1.
 pub fn open(objects: &[Vec<u8>]) -> Document {
     Document::open(
         Bytes::from(document(objects)),
         &ifpdf_model::Limits::default(),
     )
-    .expect("синтетика открывается")
+    .expect("the synthetic opens")
 }
 
-/// Одна страница 100×100: каталог 1 (`catalog` — доп. ключи), дерево 2, страница 3
-/// (`page` — доп. ключи), содержимое 4, далее `rest` с номера 5.
+/// One 100×100 page: catalog 1 (`catalog` — extra keys), tree 2, page 3 (`page` — extra keys),
+/// content 4, then `rest` from number 5.
 pub fn single(catalog: &str, page: &str, content: &str, rest: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
     let mut objects = vec![
         format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>").into_bytes(),
@@ -36,7 +36,7 @@ pub fn obj(text: &str) -> Vec<u8> {
     text.as_bytes().to_vec()
 }
 
-/// Поток формы 40×40 с ресурсами `resources` и содержимым `content`.
+/// A 40×40 form stream with resources `resources` and content `content`.
 pub fn form(resources: &str, content: &str) -> Vec<u8> {
     stream_object(
         content.as_bytes(),
@@ -53,22 +53,23 @@ pub fn limits() -> Limits {
     }
 }
 
-/// Заголовок ICC с пространством данных CMYK (ICC.1 §7.2.6, байты 16…20): для проверки
-/// цели вызова — растра в П1а нет.
+/// An ICC header with the CMYK data space (ICC.1 §7.2.6, bytes 16…20): for checking the call's
+/// target — there is no raster in P1a.
 pub fn cmyk_profile() -> Arc<[u8]> {
     let mut header = vec![0u8; 128];
     header[16..20].copy_from_slice(b"CMYK");
     header.into()
 }
 
-/// Профили набора `ifpdf-color` и второй CMYK-профиль (не встроенный) для «K остаётся K».
+/// The profiles of the `ifpdf-color` set and a second CMYK profile (not the built-in one) for 'K
+/// stays K'.
 pub const GRAY: &[u8] = include_bytes!("../../../ifpdf-color/profiles/sGrey-v4.icc");
 pub const RGB: &[u8] = include_bytes!("../../../ifpdf-color/profiles/sRGB.icc");
 pub const COATED: &[u8] = include_bytes!("../../../ifpdf-color/profiles/ISOcoated_v2_bas.ICC");
 pub const UNCOATED: &[u8] =
     include_bytes!("../../../ifpdf-icc/tests/fixtures/icc/PSO_Uncoated_ISO12647_bas.ICC");
 
-/// Параметры сведения: 72 dpi, профили набора (P — встроенный CMYK), `Keep`, 8 компонент.
+/// Flattening parameters: 72 dpi, the set's profiles (P — the built-in CMYK), `Keep`, 8 components.
 pub fn params() -> Flatten {
     Flatten {
         dpi: 72,
@@ -88,35 +89,35 @@ pub fn id(num: u32) -> ObjId {
     ObjId::new(num, 0)
 }
 
-/// Запись после сведения (Т11) и повторное открытие.
+/// Writing after flattening (T11) and reopening.
 pub fn saved(doc: &Document) -> Document {
     let saved = doc
         .save(&SaveOptions {
             strip_unreachable: true,
             ..SaveOptions::default()
         })
-        .expect("запись");
-    Document::open(saved.bytes, &ifpdf_model::Limits::default()).expect("выход открывается")
+        .expect("writing");
+    Document::open(saved.bytes, &ifpdf_model::Limits::default()).expect("the output opens")
 }
 
-/// Пластины всех страниц рендером по умолчанию (печатные аннотации рисуются).
+/// The plates of all pages by the default render (printed annotations are drawn).
 pub fn plates(doc: &Document) -> Vec<ifpdf_render::Plates> {
     (1..=doc.page_count())
         .map(|number| {
             let page = doc
                 .page(number)
-                .expect("страница")
-                .expect("страница читается");
+                .expect("page")
+                .expect("the page is readable");
             ifpdf_render::render(doc, &page, &ifpdf_render::Options::default())
-                .expect("рендер")
+                .expect("render")
                 .plates
         })
         .collect()
 }
 
-/// Ключи прозрачности ISO 15930-4 §6.16 и `/CA`, `/ca`, `/BM` словарей аннотаций во всём,
-/// что достижимо со страниц по любым ссылкам (кроме `/Group` словаря страницы, Т2):
-/// независимо от обхода крейта — по всем словарям, без ролей.
+/// The ISO 15930-4 §6.16 transparency keys and `/CA`, `/ca`, `/BM` of annotation dictionaries in
+/// everything reachable from pages by any references (except the `/Group` of the page dictionary,
+/// T2): independently of the crate's traversal — over all dictionaries, without roles.
 pub fn residual(doc: &Document) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen: BTreeSet<ObjId> = BTreeSet::new();
@@ -124,11 +125,11 @@ pub fn residual(doc: &Document) -> Vec<String> {
     for number in 1..=doc.page_count() {
         let page = doc
             .page(number)
-            .expect("страница")
-            .expect("страница читается");
+            .expect("page")
+            .expect("the page is readable");
         stack.push((format!("стр. {number}"), Object::Dict(page.dict().clone())));
         stack.push((
-            format!("ресурсы стр. {number}"),
+            format!("resources of page {number}"),
             Object::Dict(page.resources().dict().clone()),
         ));
     }
@@ -138,7 +139,7 @@ pub fn residual(doc: &Document) -> Vec<String> {
                 if !seen.insert(target) {
                     continue;
                 }
-                let Some(parsed) = doc.get(target).expect("чтение") else {
+                let Some(parsed) = doc.get(target).expect("reading") else {
                     continue;
                 };
                 let place = format!("{} {}", target.num, target.r#gen);
@@ -196,7 +197,7 @@ pub fn residual(doc: &Document) -> Vec<String> {
 fn group_transparency(doc: &Document, group: &Object) -> bool {
     let dict = match group {
         Object::Dict(dict) => dict.clone(),
-        Object::Ref(target) => match doc.get(*target).expect("чтение").as_deref() {
+        Object::Ref(target) => match doc.get(*target).expect("reading").as_deref() {
             Some(parsed) => match &parsed.body {
                 Body::Object(Object::Dict(dict)) => dict.clone(),
                 _ => return false,
@@ -216,7 +217,7 @@ fn number(value: &Object) -> Option<f64> {
     }
 }
 
-/// `pages[].transparency` `ifpdf-info` по страницам.
+/// `pages[].transparency` of `ifpdf-info` by pages.
 pub fn info_transparency(doc: &Document) -> Vec<Option<bool>> {
     let report = ifpdf_info::info(doc, &ifpdf_info::Limits::default()).expect("ifpdf-info");
     report
@@ -227,63 +228,71 @@ pub fn info_transparency(doc: &Document) -> Vec<Option<bool>> {
         .collect()
 }
 
-/// Изменённые объекты документа.
+/// Changed objects of the document.
 pub fn changed(doc: &Document) -> BTreeSet<ObjId> {
     doc.store().changed().collect()
 }
 
-/// Свести без сводимых страниц и проверить выход: (а′) рендер выхода = рендер исходника
-/// побайтно; (б) ключей прозрачности нет, `ifpdf-info` — без прозрачности; изменены ровно
-/// держатели `neutralized` и страницы снятых аннотаций — прочие объекты нетронуты;
-/// держатели `neutralized` есть в выходе.
+/// Flatten without pages to flatten and check the output: (a′) the render of the output = the
+/// render of the source byte for byte; (b) there are no transparency keys, `ifpdf-info` — without
+/// transparency; exactly the `neutralized` holders and the pages of removed annotations are changed
+/// — other objects are untouched; the `neutralized` holders are in the output.
 pub fn neutralized(objects: &[Vec<u8>]) -> (Report, Document) {
     let source = open(objects);
     let before = plates(&source);
     let mut doc = open(objects);
-    let report = ifpdf_flatten::flatten(&mut doc, &params(), &limits()).expect("сведение");
-    assert!(report.pages.is_empty(), "сводимых страниц нет");
+    let report = ifpdf_flatten::flatten(&mut doc, &params(), &limits()).expect("flattening");
+    assert!(report.pages.is_empty(), "no pages to flatten");
     let mut expected: BTreeSet<ObjId> = report.neutralized.iter().map(|(id, _)| *id).collect();
     for dropped in &report.dropped_annotations {
         let page = doc
             .page(dropped.page as usize + 1)
-            .expect("страница")
-            .expect("страница читается");
-        expected.insert(page.id().expect("косвенная страница"));
+            .expect("page")
+            .expect("the page is readable");
+        expected.insert(page.id().expect("indirect page"));
     }
-    assert_eq!(changed(&doc), expected, "изменены ровно правленые объекты");
+    assert_eq!(
+        changed(&doc),
+        expected,
+        "exactly the edited objects are changed"
+    );
     let output = saved(&doc);
     for (holder, key) in &report.neutralized {
         assert!(
-            output.get(*holder).expect("чтение").is_some(),
-            "держатель {holder:?} ({key:?}) есть в выходе"
+            output.get(*holder).expect("reading").is_some(),
+            "holder {holder:?} ({key:?}) is in the output"
         );
     }
-    assert_eq!(residual(&output), Vec::<String>::new(), "(б): ключей нет");
-    // Ревью диффа П1а, М4: признак есть и он «нет» — `None` (признак не определён) не
-    // проходит.
+    assert_eq!(residual(&output), Vec::<String>::new(), "(b): no keys");
+    // Diff review of P1a, M4: the flag exists and is 'no' — `None` (the flag is not defined) does
+    // not pass.
     assert!(
         info_transparency(&output).iter().all(|t| *t == Some(false)),
-        "(б): ifpdf-info без прозрачности: {:?}",
+        "(b): ifpdf-info without transparency: {:?}",
         info_transparency(&output)
     );
-    assert_eq!(plates(&output), before, "(а′): рендер побайтно прежний");
+    assert_eq!(
+        plates(&output),
+        before,
+        "(a′): the render is the same byte for byte"
+    );
     (report, output)
 }
 
-/// Код отказа сведения.
+/// The flattening refusal code.
 pub fn refused(objects: &[Vec<u8>], flatten: &Flatten) -> ifpdf_flatten::Error {
     let mut doc = open(objects);
-    let error = ifpdf_flatten::flatten(&mut doc, flatten, &limits()).expect_err("отказ");
+    let error = ifpdf_flatten::flatten(&mut doc, flatten, &limits()).expect_err("refusal");
     assert!(
         changed(&doc).is_empty(),
-        "при отказе документ прежний (Т12)"
+        "on a refusal the document is unchanged (T12)"
     );
     error
 }
 
-/// Параметры рендера сведения (П1б): пространство страницы (Т3), аннотации — при `Render`
-/// (П2, проверка (а)), `unavailable` сведения по сортировке без повторов, профили с `cmyk`
-/// = P (Т8). Обе стороны (а) рендерятся с ними.
+/// Flattening render parameters (P1b): page space (T3), annotations — with `Render` (P2, check
+/// (a)), the flattening's `unavailable` sorted without repeats, profiles with `cmyk` = P (T8). Both
+/// sides of (a) are rendered with them.
 pub fn sweep(flatten: &Flatten) -> ifpdf_render::Options {
     let mut options = ifpdf_render::Options::new(flatten.dpi);
     options.page_space = true;
@@ -303,60 +312,63 @@ pub fn sweep(flatten: &Flatten) -> ifpdf_render::Options {
     options
 }
 
-/// Пластины всех страниц с параметрами `options`.
+/// The plates of all pages with parameters `options`.
 pub fn plates_with(doc: &Document, options: &ifpdf_render::Options) -> Vec<ifpdf_render::Plates> {
     (1..=doc.page_count())
         .map(|number| {
             let page = doc
                 .page(number)
-                .expect("страница")
-                .expect("страница читается");
+                .expect("page")
+                .expect("the page is readable");
             ifpdf_render::render(doc, &page, options)
-                .expect("рендер")
+                .expect("render")
                 .plates
         })
         .collect()
 }
 
-/// (а): имена, порядок и отсчёты пластин побайтно, эквиваленты ±1 frac.
+/// (a): names, order and plate samples byte for byte, equivalents ±1 frac.
 pub fn same_plates(before: &[ifpdf_render::Plates], after: &[ifpdf_render::Plates]) {
-    assert_eq!(before.len(), after.len(), "страниц");
+    assert_eq!(before.len(), after.len(), "pages");
     for (page, (b, a)) in before.iter().zip(after).enumerate() {
         assert_eq!(
             (b.width, b.height),
             (a.width, a.height),
-            "стр. {page}: размер"
+            "page {page}: size"
         );
         let names = |p: &ifpdf_render::Plates| -> Vec<_> {
             p.planes.iter().map(|plane| plane.name.clone()).collect()
         };
-        assert_eq!(names(b), names(a), "стр. {page}: имена и порядок пластин");
+        assert_eq!(names(b), names(a), "page {page}: names and order of plates");
         for (pb, pa) in b.planes.iter().zip(&a.planes) {
             assert!(
                 pb.samples == pa.samples,
-                "стр. {page}: отсчёты пластины {:?}",
+                "page {page}: samples of the plate {:?}",
                 pb.name
             );
-            let (eb, ea) = (pb.equivalent.expect("экв."), pa.equivalent.expect("экв."));
+            let (eb, ea) = (
+                pb.equivalent.expect("equiv."),
+                pa.equivalent.expect("equiv."),
+            );
             assert!(
                 eb.iter().zip(ea).all(|(x, y)| x.abs_diff(y) <= 1),
-                "стр. {page}: эквивалент {:?}: {eb:?} и {ea:?}",
+                "page {page}: equivalent {:?}: {eb:?} and {ea:?}",
                 pb.name
             );
         }
     }
 }
 
-/// Изображения растра выхода: словарь и распакованные Flate данные (без предиктора).
+/// The output raster images: the dictionary and the Flate-decoded data (without the predictor).
 pub fn raster_images(doc: &Document, report: &Report) -> Vec<(ifpdf_model::Dict, Vec<u8>)> {
     use std::io::Read as _;
     report
         .images
         .iter()
         .map(|id| {
-            let parsed = doc.get(*id).expect("чтение").expect("изображение есть");
+            let parsed = doc.get(*id).expect("reading").expect("the image is there");
             let Body::Stream(stream) = &parsed.body else {
-                panic!("изображение — поток");
+                panic!("the image is a stream");
             };
             let mut raw = Vec::new();
             flate2::read::ZlibDecoder::new(&stream.data[..])
@@ -367,23 +379,23 @@ pub fn raster_images(doc: &Document, report: &Report) -> Vec<(ifpdf_model::Dict,
         .collect()
 }
 
-/// Свести со сводимыми страницами и проверить выход: (а) на всех страницах, (б),
-/// нетронутое (изменены только сведённые страницы, держатели `neutralized` и страницы
-/// снятых аннотаций; прочие объекты входа — байт в байт), предиктор (байт фильтра каждой
-/// строки — 2), версия входа.
+/// Flatten with pages to flatten and check the output: (a) on all pages, (b), untouched (only the
+/// flattened pages, the `neutralized` holders and the pages of removed annotations are changed;
+/// other input objects — byte for byte), the predictor (the filter byte of each row — 2), the input
+/// version.
 pub fn flattened(objects: &[Vec<u8>], flatten: &Flatten) -> (Report, Document) {
     flattened_with(objects, flatten, &[])
 }
 
-/// [`flattened`], where the objects `also` may change too: holders of the links of the
-/// annotations painted into the raster (П4: catalog, field nodes, `/Popup` parents).
+/// [`flattened`], where the objects `also` may change too: holders of the links of the annotations
+/// painted into the raster (P4: catalog, field nodes, `/Popup` parents).
 pub fn flattened_with(objects: &[Vec<u8>], flatten: &Flatten, also: &[u32]) -> (Report, Document) {
     let source = open(objects);
     let options = sweep(flatten);
     let before = plates_with(&source, &options);
     let mut doc = open(objects);
-    let report = ifpdf_flatten::flatten(&mut doc, flatten, &limits()).expect("сведение");
-    assert!(!report.pages.is_empty(), "есть сведённые страницы");
+    let report = ifpdf_flatten::flatten(&mut doc, flatten, &limits()).expect("flattening");
+    assert!(!report.pages.is_empty(), "there are flattened pages");
     let mut allowed: BTreeSet<ObjId> = report.neutralized.iter().map(|(id, _)| *id).collect();
     allowed.extend(also.iter().map(|num| id(*num)));
     for number in report
@@ -394,35 +406,35 @@ pub fn flattened_with(objects: &[Vec<u8>], flatten: &Flatten, also: &[u32]) -> (
     {
         let page = source
             .page(number as usize + 1)
-            .expect("страница")
-            .expect("страница читается");
-        allowed.insert(page.id().expect("косвенная страница"));
+            .expect("page")
+            .expect("the page is readable");
+        allowed.insert(page.id().expect("indirect page"));
     }
     let next = source.store().next_id();
     for id in changed(&doc) {
         assert!(
             allowed.contains(&id) || id.num >= next.num,
-            "объект входа {id:?} изменён"
+            "input object {id:?} changed"
         );
     }
     let output = saved(&doc);
     same_plates(&before, &plates_with(&output, &options));
-    // П2, «без двойной печати»: на сведённых страницах выхода нет нарисованных аннотаций.
+    // P2, 'no double printing': there are no drawn annotations on the flattened output pages.
     if flatten.annotations == Annotations::Render {
         for page in &report.pages {
-            let detection =
-                ifpdf_flatten::detect(&output, page.page, &limits()).expect("обнаружение выхода");
+            let detection = ifpdf_flatten::detect(&output, page.page, &limits())
+                .expect("detection of the output");
             assert!(
                 detection.annotations.iter().all(|a| !a.drawn),
-                "стр. {}: нарисованная аннотация осталась (двойная печать)",
+                "page {}: the painted annotation remained (double printing)",
                 page.page
             );
         }
     }
-    assert_eq!(residual(&output), Vec::<String>::new(), "(б): ключей нет");
+    assert_eq!(residual(&output), Vec::<String>::new(), "(b): no keys");
     assert!(
         info_transparency(&output).iter().all(|t| *t == Some(false)),
-        "(б): ifpdf-info без прозрачности: {:?}",
+        "(b): ifpdf-info without transparency: {:?}",
         info_transparency(&output)
     );
     for (page, (dict, raw)) in report.pages.iter().zip(raster_images(&output, &report)) {
@@ -439,10 +451,14 @@ pub fn flattened_with(objects: &[Vec<u8>], flatten: &Flatten, also: &[u32]) -> (
         assert_eq!(int(b"Colors"), n as i64);
         assert_eq!(int(b"Columns"), i64::from(page.width));
         let stride = page.width as usize * n + 1;
-        assert_eq!(raw.len(), stride * page.height as usize, "длина отсчётов");
+        assert_eq!(
+            raw.len(),
+            stride * page.height as usize,
+            "length of samples"
+        );
         assert!(
             raw.chunks(stride).all(|row| row[0] == 2),
-            "байт фильтра — 2"
+            "filter byte is 2"
         );
     }
     let header = |bytes: &[u8]| bytes[..8].to_vec();
@@ -451,12 +467,12 @@ pub fn flattened_with(objects: &[Vec<u8>], flatten: &Flatten, also: &[u32]) -> (
             strip_unreachable: true,
             ..SaveOptions::default()
         })
-        .expect("запись")
+        .expect("writing")
         .bytes;
     assert_eq!(
         header(&saved_bytes),
         header(&document(objects)),
-        "версия — как у входа"
+        "the version is as in the input"
     );
     (report, output)
 }

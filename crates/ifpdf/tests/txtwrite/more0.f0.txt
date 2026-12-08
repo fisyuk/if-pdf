@@ -1,0 +1,93 @@
+<page>
+<span bbox="72 92 85 92" font="Helvetica" size="12.0000">
+<char bbox="72 92 79 92" c="a"/>
+<char bbox="79 92 85 92" c="b"/>
+</span>
+<span bbox="85 92 98 92" font="Helvetica" size="12.0000">
+<char bbox="85 92 91 92" c="c"/>
+<char bbox="91 92 98 92" c="d"/>
+</span>
+<span bbox="72 112 85 112" font="Helvetica" size="12.0000">
+<char bbox="72 112 79 112" c="a"/>
+<char bbox="79 112 85 112" c="b"/>
+</span>
+<span bbox="85 112 98 112" font="Helvetica" size="12.0000">
+<char bbox="85 112 91 112" c="c"/>
+<char bbox="91 112 98 112" c="d"/>
+</span>
+<span bbox="72 132 84 132" font="" size="12.0000">
+<char bbox="72 132 78 132" c="A"/>
+<char bbox="78 132 84 132" c="B"/>
+</span>
+<span bbox="72 152 95 152" font="Helvetica" size="12.0000">
+<char bbox="72 152 79 152" c="L"/>
+<char bbox="79 152 85 152" c="a"/>
+<char bbox="85 152 89 152" c="t"/>
+<char bbox="89 152 95 152" c="e"/>
+</span>
+</page>
+<page>
+<span bbox="72 92 90 92" font="Helvetica" size="12.0000">
+<char bbox="72 92 78 92" c="x"/>
+<char bbox="78 92 84 92" c="&#x5d3;"/>
+<char bbox="84 92 84 92" c="&#x5b2;"/>
+<char bbox="84 92 90 92" c="x"/>
+</span>
+<span bbox="72 112 90 112" font="Helvetica" size="12.0000">
+<char bbox="72 112 78 112" c="x"/>
+<char bbox="78 112 84 112" c="B"/>
+<char bbox="84 112 90 112" c="x"/>
+</span>
+<span bbox="72 132 90 132" font="Helvetica" size="12.0000">
+<char bbox="72 132 78 132" c="x"/>
+<char bbox="78 132 84 132" c="&#xe9;"/>
+<char bbox="84 132 90 132" c="x"/>
+</span>
+</page>
+<page>
+<span bbox="72 92 108 92" font="TestCID-Identity-H" size="12.0000">
+<char bbox="72 92 79 92" c="&#xf8;"/>
+<char bbox="79 92 86 92" c="&#xff;"/>
+<char bbox="86 92 94 92" c="&#x0;"/>
+<char bbox="94 92 101 92" c="&#x8;"/>
+<char bbox="101 92 108 92" c="&#x1;"/>
+<char bbox="108 92 108 92" c="&#xf600;"/>
+</span>
+<span bbox="72 112 108 112" font="TestCID-Identity-H" size="12.0000">
+<char bbox="72 112 79 112" c="&#x10;"/>
+<char bbox="79 112 86 112" c="&#x18;"/>
+<char bbox="86 112 94 112" c="A"/>
+<char bbox="94 112 101 112" c="&#x100;"/>
+<char bbox="101 112 108 112" c="&#x1ff;"/>
+</span>
+<span bbox="72 132 86 132" font="TestCID-TestS" size="12.0000">
+<char bbox="72 132 79 132" c="&#xfffd;"/>
+<char bbox="79 132 86 132" c="A"/>
+</span>
+</page>
+<page>
+<span bbox="72 92 79 92" font="TestX-TestX" size="12.0000">
+<char bbox="72 92 79 92" c="A"/>
+</span>
+</page>
+<page>
+<span bbox="72 92 108 92" font="Ryumin-Light-Identity-H" size="12.0000">
+<char bbox="72 92 84 92" c=" "/>
+<char bbox="84 92 96 92" c="A"/>
+<char bbox="96 92 108 92" c="&#x3042;"/>
+</span>
+</page>
+<page>
+<span bbox="72 92 94 92" font="Helvetica" size="10.0000">
+<char bbox="72 92 79 92" c="P"/>
+<char bbox="79 92 81 92" c="l"/>
+<char bbox="81 92 86 92" c="a"/>
+<char bbox="86 92 89 92" c="i"/>
+<char bbox="89 92 94 92" c="n"/>
+</span>
+<span bbox="300 92 300 122" font="TestCID-Identity-V" size="10.0000">
+<char bbox="300 92 300 122" c="A"/>
+<char bbox="300 92 300 122" c="B"/>
+<char bbox="300 92 300 122" c="C"/>
+</span>
+</page>

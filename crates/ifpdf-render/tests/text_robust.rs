@@ -1,6 +1,6 @@
-//! A9 (бриф S1-18): 100 000 случайных текстовых показов — 10 000 страниц по 10: матрицы
-//! с числами за пределом `f32` (∞ после перевода), огромные `Tc`, `Tw`, `Tz`, `Ts`,
-//! все `Tr`, TrueType, Type 3 и невстроенный шрифт. Итог любой, без паники.
+//! A9 (brief S1-18): 100 000 random text shows: 10 000 pages of 10: matrices with numbers beyond
+//! `f32` (∞ after conversion), huge `Tc`, `Tw`, `Tz`, `Ts`, all `Tr`, TrueType, Type 3 and a
+//! non-embedded font. Any outcome, without a panic.
 //!
 //!     cargo test --release -p ifpdf-render --test text_robust -- --ignored
 
@@ -27,8 +27,8 @@ impl Lcg {
     }
 }
 
-/// Числа без показателя (в PDF его нет), большие — вещественные (целое вне i64 —
-/// ошибка разбора файла): 10⁻³⁰, 10³⁰, 3,4·10³⁸, 10³⁹, 10³⁰⁰.
+/// Numbers without an exponent (PDF has none), big ones are reals (an integer beyond i64 is a file
+/// parse error): 10⁻³⁰, 10³⁰, 3.4·10³⁸, 10³⁹, 10³⁰⁰.
 const E30: &str = "1000000000000000000000000000000.0";
 const E39: &str = "1000000000000000000000000000000000000000.0";
 const NUMBERS: &[&str] = &[
@@ -48,8 +48,8 @@ const NUMBERS: &[&str] = &[
     "0.000001",
 ];
 
-/// Страница 100 × 100 pt: `/F0` TrueType (Liberation Sans), `/F1` Type 3, `/F2`
-/// невстроенный Helvetica.
+/// A 100 × 100 pt page: `/F0` TrueType (Liberation Sans), `/F1` Type 3, `/F2` non-embedded
+/// Helvetica.
 fn page(content: &str) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 100 100", content);
     pdf.resources = "/Font << /F0 5 0 R /F1 8 0 R /F2 << /Type /Font /Subtype /Type1 \
@@ -123,7 +123,7 @@ fn show(rng: &mut Lcg) -> String {
 #[test]
 #[ignore]
 fn random_text_shows() {
-    // Страница без случайностей рисуется: иначе проверка ничего не трогает.
+    // A page without the random parts is drawn: otherwise the check exercises nothing.
     {
         let bytes = page("BT /F0 12 Tf 10 10 Td (Hamb) Tj /F1 12 Tf (HI) Tj /F2 12 Tf (H) Tj ET");
         let doc = open(&bytes);
@@ -152,5 +152,5 @@ fn random_text_shows() {
         };
         *outcomes.entry(key).or_insert(0u32) += 1;
     }
-    eprintln!("100 000 показов (10 000 страниц): {outcomes:?}");
+    eprintln!("100 000 shows (10 000 pages): {outcomes:?}");
 }

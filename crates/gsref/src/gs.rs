@@ -1,10 +1,10 @@
-//! Запуск gs и разбор его вывода (бриф, Р2, Р5).
+//! Running gs and parsing its output (brief, R2, R5).
 //!
-//! Окружение — пустое, кроме `PATH=/usr/bin:/bin` и `TMPDIR`: `GS_OPTIONS`, `GS_LIB`,
-//! `GS_FONTPATH`, `GS_DEVICE` меняют работу gs (документация, «Summary of environment
-//! variables»; З5). stdout и stderr идут в файлы, не в каналы: иначе вывод больше 64 КБ
-//! подвесит gs. Из вывода сохраняются только код и флаг жалобы: в тексте бывает
-//! `Producer` (З4).
+//! The environment is empty except `PATH=/usr/bin:/bin` and `TMPDIR`: `GS_OPTIONS`, `GS_LIB`,
+//! `GS_FONTPATH`, `GS_DEVICE` change the work of gs (documentation, 'Summary of environment
+//! variables'; Z5). stdout and stderr go to files, not to pipes: otherwise output over 64 KB would
+//! hang gs. Only the code and the complaint flag are kept from the output: the text may hold
+//! `Producer` (Z4).
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -13,14 +13,14 @@ use std::time::{Duration, Instant};
 use crate::inks;
 use crate::{Error, Recipe};
 
-/// Служебные строки gs: не говорят о файле. Образец — `SERVICE` стенда S1-10
-/// (`crates/ifpdf-cos/examples/gs_stand.rs`); из строк `GPL Ghostscript` служебна только
-/// шапка `GPL Ghostscript <версия> (<дата>)` — см. [`is_service`].
+/// Service lines of gs: they say nothing about a file. The model is `SERVICE` of the stand S1-10
+/// (`crates/ifpdf-cos/examples/gs_stand.rs`); of the `GPL Ghostscript` lines only the banner `GPL
+/// Ghostscript <version> (<date>)` is service — see [`is_service`].
 ///
-/// `libpng warning: keyword truncated` (бриф S1-21, Р13): `png16m` пишет путь
-/// `-sOutputICCProfile` ключевым словом `iCCP`, libpng режет его до 79 байт и
-/// предупреждает. Строка — о длине пути профиля рецепта, а не о файле; без неё флаг
-/// жалобы `png16m` с профилями зависел бы от папки (замер З4, `measurements.md`).
+/// `libpng warning: keyword truncated` (brief S1-21, R13): `png16m` writes the path of
+/// `-sOutputICCProfile` as the keyword `iCCP`, libpng cuts it to 79 bytes and warns. The line is
+/// about the length of the recipe profile path, not about a file; without it the complaint flag of
+/// `png16m` with profiles would depend on the directory (measurement Z4, `measurements.md`).
 pub const SERVICE: [&str; 9] = [
     "Copyright (C)",
     "This software is supplied",
@@ -33,13 +33,13 @@ pub const SERVICE: [&str; 9] = [
     "libpng warning: keyword truncated",
 ];
 
-/// Страница за пределом числа страниц (З4): код 0, файлов нет.
+/// A page beyond the number of pages (Z4): code 0, no files.
 const BEYOND: &str = "Requested FirstPage is greater than the number of pages";
 
-/// Предел плашек gs: остальные уходят в CMYK (З1, З3).
+/// Limit of gs spot colourants: the rest go to CMYK (Z1, Z3).
 const MAX_SPOTS: &str = "Max spot colorants reached";
 
-/// Строки отказа: страница не нарисована или нарисована не вся.
+/// Refusal lines: the page is not drawn or not drawn entirely.
 const FAILURES: [&str; 4] = [
     "Error: /",
     "Could not open the file",
@@ -47,37 +47,38 @@ const FAILURES: [&str; 4] = [
     "Couldn't initialise file",
 ];
 
-/// Что сказал gs.
+/// What gs said.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Said {
-    /// Имена плашек из `%%SeparationColor` по порядку.
+    /// Spot colourant names from `%%SeparationColor` in order.
     pub spots: Vec<Vec<u8>>,
-    /// Числа `%%SeparationColor` (frac 0…32760) в порядке `spots`; у нечитаемой записи —
-    /// нули и флаг `bad_colors`.
+    /// The `%%SeparationColor` numbers (frac 0…32760) in the order of `spots`; for an unreadable
+    /// entry — zeros and the flag `bad_colors`.
     pub colors: Vec<[u16; 4]>,
-    /// Число `%%SeparationColor` больше 32 760: вывод gs нечитаем (`gs.unreadable`).
+    /// A `%%SeparationColor` number greater than 32 760: the gs output is unreadable
+    /// (`gs.unreadable`).
     pub bad_colors: bool,
     /// `Max spot colorants reached`.
     pub max_spots: bool,
-    /// Строка отказа.
+    /// Refusal line.
     pub failure: bool,
     /// `Requested FirstPage is greater than the number of pages`.
     pub beyond: bool,
-    /// Непустая строка сверх служебных и `%%SeparationColor`.
+    /// A non-empty line beyond the service ones and `%%SeparationColor`.
     pub complaint: bool,
-    /// Строки `Loading font X … from P`: имя и путь (бриф S1-18, Р13). Только в
-    /// памяти прогона: в кеш не пишутся.
+    /// Lines `Loading font X … from P`: name and path (brief S1-18, R13). Only in the memory of the
+    /// run: they are not written to the cache.
     pub loaded: Vec<(Vec<u8>, Vec<u8>)>,
-    /// Строки `Loading CIDFont X substitute from P`: имя и путь (бриф S1-41, Р8). Только в
-    /// памяти прогона.
+    /// Lines `Loading CIDFont X substitute from P`: name and path (brief S1-41, R8). Only in the
+    /// memory of the run.
     pub cid_loaded: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
-/// Разбор вывода gs (Р5). Сначала из вывода вырезаются записи `%%SeparationColor`
-/// (в имени бывают `"` и перевод строки, З1), затем каждая строка ищется на подстроки
-/// отказа — до отсечения служебных. Остальные непустые строки, кроме служебных, ставят
-/// флаг жалобы; сообщения с префиксом `GPL Ghostscript <версия>:` — тоже жалоба
-/// (ревью диффа, решение координатора 4).
+/// Parsing the gs output (R5). First the `%%SeparationColor` entries are cut from the output (the
+/// name may hold `"` and a line feed, Z1), then each line is searched for refusal substrings —
+/// before the service ones are cut off. Other non-empty lines, except service ones, set the
+/// complaint flag; messages with the prefix `GPL Ghostscript <version>:` are also a complaint (diff
+/// review, coordinator's decision 4).
 pub fn parse(stdout: &[u8], stderr: &[u8]) -> Said {
     let mut said = Said::default();
     for stream in [stdout, stderr] {
@@ -118,8 +119,8 @@ pub fn parse(stdout: &[u8], stderr: &[u8]) -> Said {
     said
 }
 
-/// Дождаться процесса, запущенного в `started`, не дольше `timeout`. `None` — таймаут:
-/// процесс убит.
+/// Wait for the process started in `started`, not longer than `timeout`. `None` — timeout: the
+/// process is killed.
 pub fn wait(
     child: &mut Child,
     started: Instant,
@@ -140,7 +141,7 @@ pub fn wait(
     }
 }
 
-/// Служебная строка: шапка `GPL Ghostscript <версия> (` или префикс из `SERVICE`.
+/// Service line: the banner `GPL Ghostscript <version> (` or a prefix from `SERVICE`.
 pub fn is_service(line: &[u8]) -> bool {
     if let Some(rest) = line.strip_prefix(b"GPL Ghostscript ") {
         let version = rest.iter().take_while(|&&b| b != b' ').count();
@@ -153,9 +154,10 @@ pub fn is_service(line: &[u8]) -> bool {
         .any(|prefix| line.starts_with(prefix.as_bytes()))
 }
 
-/// Итог «нет эталона» по концу gs и составу выхода: код и устойчив ли он (кешируется).
-/// `None` — файлы есть, их читает вызывающий. Пустой выход — `gs.nopage` только при
-/// строке `Requested FirstPage…`, иначе `gs.error` (ревью диффа, решение координатора 6).
+/// The result 'no reference' by the end of gs and the composition of the output: the code and
+/// whether it is stable (cached). `None` — there are files, the caller reads them. An empty output
+/// is `gs.nopage` only with the line `Requested FirstPage…`, otherwise `gs.error` (diff review,
+/// coordinator's decision 6).
 pub fn refusal(exit: Exit, said: &Said, no_files: bool) -> Option<(&'static str, bool)> {
     match exit {
         Exit::Timeout => Some(("gs.timeout", false)),
@@ -175,32 +177,32 @@ fn contains(line: &[u8], needle: &[u8]) -> bool {
     line.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Как закончился gs.
+/// How gs ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Exit {
     Code(i32),
     Signal,
     Timeout,
-    /// Снят сторожем: RSS больше бюджета (бриф S1-36, Р8 (в)).
+    /// Killed by the watchdog: RSS above the budget (brief S1-36, R8 (v)).
     Memory,
 }
 
-/// Итог запуска.
+/// Result of the run.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Run {
     pub exit: Exit,
     pub said: Said,
     pub elapsed: Duration,
-    /// Наибольший замеренный RSS gs, байт (опрос `ps`; 0 — не замерен).
+    /// The largest measured RSS of gs, bytes (`ps` poll; 0 — not measured).
     pub peak: u64,
 }
 
-/// Сторож gs (бриф S1-36, Р8 (в)): бюджет RSS и папка файлов PID.
+/// The gs watchdog (brief S1-36, R8 (v)): the RSS budget and the directory of PID files.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Watch {
-    /// Бюджет RSS процесса gs, байт: выше — снять, итог `gs.memory`.
+    /// RSS budget of the gs process, bytes: above it — kill, result `gs.memory`.
     pub memory: u64,
-    /// Папка файлов PID (`<корень кеша>/gs-pids`); `None` — без файла.
+    /// Directory of PID files (`<cache root>/gs-pids`); `None` — no file.
     pub pids: Option<PathBuf>,
 }
 
@@ -213,24 +215,24 @@ impl Default for Watch {
     }
 }
 
-/// Как закончился процесс под сторожем.
+/// How the process under the watchdog ended.
 pub enum Ended {
     Status(ExitStatus),
     Timeout,
     Memory,
 }
 
-/// Опрос RSS сторожем.
+/// RSS poll by the watchdog.
 const POLL: Duration = Duration::from_millis(250);
 
-/// RSS процесса, байт (`ps -o rss=`, КиБ); `None` — процесса нет.
+/// RSS of the process, bytes (`ps -o rss=`, KiB); `None` — there is no process.
 pub fn rss(pid: u32) -> Option<u64> {
     let out = ps(&["-o", "rss=", "-p", &pid.to_string()])?;
     out.trim().parse::<u64>().ok().map(|kib| kib * 1024)
 }
 
-/// Время старта и имя процесса (`ps -o lstart=,comm=`): по ним файл PID узнаёт свой
-/// процесс (номер PID переиспользуется; ревью-2 М2). `None` — процесса нет.
+/// Start time and name of the process (`ps -o lstart=,comm=`): by them a PID file recognizes its
+/// process (a PID number is reused; review-2 M2). `None` — there is no process.
 pub fn identity(pid: u32) -> Option<String> {
     ps(&["-o", "lstart=,comm=", "-p", &pid.to_string()])
         .map(|s| s.trim().to_string())
@@ -249,8 +251,8 @@ fn ps(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Дождаться процесса не дольше `timeout`, снимая его при RSS больше `memory` (опрос `ps`
-/// раз в [`POLL`]). Второе — наибольший замеренный RSS.
+/// Wait for the process not longer than `timeout`, killing it when RSS is greater than `memory` (a
+/// `ps` poll once per [`POLL`]). The second is the largest measured RSS.
 pub fn wait_watched(
     child: &mut Child,
     started: Instant,
@@ -284,8 +286,8 @@ pub fn wait_watched(
     }
 }
 
-/// Файл PID процесса gs: `<папка>/<pid стенда>-<pid gs>.pid` — строки `gs <pid>\t<время
-/// старта и имя>` и `stand <pid>\t<…>`. Удаляется, когда gs закончился.
+/// PID file of a gs process: `<directory>/<stand pid>-<gs pid>.pid` — lines `gs <pid>\t<start time
+/// and name>` and `stand <pid>\t<…>`. Deleted when gs has ended.
 struct PidFile(Option<PathBuf>);
 
 impl PidFile {
@@ -312,9 +314,10 @@ impl Drop for PidFile {
     }
 }
 
-/// Снять процессы gs, оставшиеся от прошлых прогонов (сирота после смерти сессии; бриф
-/// S1-36, Р8 (в)): по файлам PID в `dir`, только если имя и время старта gs совпали, а
-/// стенд, записавший файл, уже не тот (живой стенд свой gs ждёт сам). Итог — снятых.
+/// Kill the gs processes left from earlier runs (an orphan after the death of a session; brief
+/// S1-36, R8 (v)): by the PID files in `dir`, only if the name and start time of gs match and the
+/// stand that wrote the file is no longer the current one (a live stand waits for its own gs
+/// itself). The result is the number killed.
 pub fn reap(dir: &Path) -> usize {
     let Ok(entries) = fs::read_dir(dir) else {
         return 0;
@@ -353,16 +356,16 @@ pub fn reap(dir: &Path) -> usize {
     killed
 }
 
-/// Шрифты запуска gs: файл карты (`-sFONTMAP`) и TTF подстановки CID у двойника
-/// (`-sCIDFSubstFont`, бриф S1-41, Р8) — пути копий кеша.
+/// Fonts of the gs run: the map file (`-sFONTMAP`) and the TTF of the CID substitution for the twin
+/// (`-sCIDFSubstFont`, brief S1-41, R8) — paths of the cache copies.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FontPaths<'a> {
     pub map: Option<&'a Path>,
     pub cid: Option<&'a Path>,
 }
 
-/// Запустить gs на одной странице. Выход — в `out/p%d.<ext>`, журналы и `TMPDIR` —
-/// в `log/`; журналы читает и разбирает эта функция, папку `log/` удаляет вызывающий.
+/// Run gs on one page. The output goes to `out/p%d.<ext>`, the logs and `TMPDIR` — to `log/`; this
+/// function reads and parses the logs, the caller deletes the `log/` directory.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     gs: &Path,
@@ -378,8 +381,8 @@ pub fn run(
     let io = |what: &str, e: std::io::Error| Error::new("gs", format!("{what}: {e}"));
     let stdout_path = log.join("stdout");
     let stderr_path = log.join("stderr");
-    let stdout = File::create(&stdout_path).map_err(|e| io("журнал gs", e))?;
-    let stderr = File::create(&stderr_path).map_err(|e| io("журнал gs", e))?;
+    let stdout = File::create(&stdout_path).map_err(|e| io("gs log", e))?;
+    let stderr = File::create(&stderr_path).map_err(|e| io("gs log", e))?;
     let output = out.join(format!("p%d.{}", recipe.device.extension()));
     let mut command = Command::new(gs);
     command
@@ -406,7 +409,7 @@ pub fn run(
         .map_err(|e| io(&format!("запуск {}", gs.display()), e))?;
     let pid_file = PidFile::new(watch.pids.as_deref(), child.id());
     let (ended, peak) = wait_watched(&mut child, started, timeout, watch.memory)
-        .map_err(|e| io("ожидание gs", e))?;
+        .map_err(|e| io("waiting for gs", e))?;
     drop(pid_file);
     let exit = match ended {
         Ended::Status(status) => status.code().map_or(Exit::Signal, Exit::Code),
@@ -414,8 +417,8 @@ pub fn run(
         Ended::Memory => Exit::Memory,
     };
     let elapsed = started.elapsed();
-    let stdout = fs::read(&stdout_path).map_err(|e| io("журнал gs", e))?;
-    let stderr = fs::read(&stderr_path).map_err(|e| io("журнал gs", e))?;
+    let stdout = fs::read(&stdout_path).map_err(|e| io("gs log", e))?;
+    let stderr = fs::read(&stderr_path).map_err(|e| io("gs log", e))?;
     Ok(Run {
         exit,
         said: parse(&stdout, &stderr),
@@ -446,13 +449,13 @@ Processing pages 1 through 1.\nPage 1\nLoading font Helv (or substitute) from x\
                 ..Said::default()
             }
         );
-        // Сводка о починке и `warning:` — только флаг.
+        // The repair summary and `warning:` — only the flag.
         let repaired = parse(
             banner,
             b"   **** Error: something repaired\nwarning: ignoring zlib error\n",
         );
         assert!(repaired.complaint && !repaired.failure && !repaired.max_spots);
-        // Строка отказа с префиксом `GPL Ghostscript <версия>:` — отказ и жалоба.
+        // A refusal line with the prefix `GPL Ghostscript <version>:` — a refusal and a complaint.
         let prefixed = parse(
             b"GPL Ghostscript 10.08.0: **** Could not open the file x\n",
             b"",
@@ -473,24 +476,25 @@ Processing pages 1 through 1.\nPage 1\nLoading font Helv (or substitute) from x\
         assert!(error.failure && error.complaint);
         let spots = parse(b"", b"   **** Max spot colorants reached.\n");
         assert!(spots.max_spots && spots.complaint);
-        // Имя плашки с переводом строки не даёт жалобы.
+        // A spot colourant name with a line feed gives no complaint.
         let named = parse(
             b"",
             b"%%SeparationColor: \"a\nb\" 100% ink = 0 0 0 0 CMYK\n",
         );
         assert_eq!(named.spots, [b"a\nb".to_vec()]);
         assert!(!named.complaint);
-        // Длинный путь профиля в `iCCP` у `png16m` — не жалоба; прочие строки libpng — да.
+        // A long profile path in `iCCP` of `png16m` is not a complaint; other libpng lines are.
         assert!(!parse(b"", b"libpng warning: keyword truncated\n").complaint);
         assert!(parse(b"", b"libpng warning: iCCP: known incorrect sRGB profile\n").complaint);
     }
 
-    /// Сторож (S1-36, Р8 (в)): процесс выше бюджета снят, пик замерен; файл PID сироты —
-    /// процесс снят при совпадении имени и времени старта, а файл живого стенда не трогается.
+    /// The watchdog (S1-36, R8 (v)): a process above the budget is killed, the peak is measured;
+    /// the PID file of an orphan — the process is killed when the name and start time match, and
+    /// the file of a live stand is not touched.
     #[test]
     fn watchdog_and_orphans() {
         if !Path::new("/bin/ps").exists() || identity(std::process::id()).is_none() {
-            eprintln!("пропуск: нет /bin/ps");
+            eprintln!("skipped: no /bin/ps");
             return;
         }
         let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
@@ -508,17 +512,17 @@ Processing pages 1 through 1.\nPage 1\nLoading font Helv (or substitute) from x\
         let orphan_pid = orphan.id();
         let gs_ident = identity(orphan_pid).unwrap();
         let stand_id = identity(own).unwrap();
-        // Живой стенд — файл и процесс остаются.
+        // A live stand — the file and the process stay.
         let live = dir.join("live.pid");
         let text = |stand: &str| format!("gs {orphan_pid}\t{gs_ident}\nstand {own}\t{stand}\n");
         fs::write(&live, text(&stand_id)).unwrap();
         assert_eq!(reap(&dir), 0);
         assert!(live.exists());
         assert!(orphan.try_wait().unwrap().is_none());
-        // Стенд не тот (время старта другое) — сирота снят, файл удалён.
+        // Not the same stand (another start time) — the orphan is killed, the file is deleted.
         fs::remove_file(&live).unwrap();
         fs::write(dir.join("dead.pid"), text("Thu Jan  1 00:00:00 1970 stand")).unwrap();
-        // Имя или время gs не совпали — процесс не трогается.
+        // The name or time of gs did not match — the process is not touched.
         fs::write(
             dir.join("other.pid"),
             format!("gs {orphan_pid}\tчужой\nstand 1\tнет\n"),
@@ -534,8 +538,8 @@ Processing pages 1 through 1.\nPage 1\nLoading font Helv (or substitute) from x\
     #[test]
     fn refusal_codes() {
         let said = Said::default();
-        // Число `%%SeparationColor` больше 32 760 — нечитаемо, не в кеш (ревью диффа S1-16,
-        // п. 7).
+        // A `%%SeparationColor` number greater than 32 760 — unreadable, not into the cache (diff
+        // review of S1-16, item 7).
         let over = parse(
             b"%%SeparationColor: \"Die\" 100% ink = 0 0 40000 0 CMYK\n",
             b"",
@@ -555,7 +559,7 @@ Processing pages 1 through 1.\nPage 1\nLoading font Helv (or substitute) from x\
             refusal(Exit::Code(0), &beyond, true),
             Some(("gs.nopage", true))
         );
-        // Пустой выход без строки о странице — не кешируемый `gs.error`.
+        // An empty output without a page line — a non-cacheable `gs.error`.
         assert_eq!(
             refusal(Exit::Code(0), &said, true),
             Some(("gs.error", false))
@@ -569,7 +573,7 @@ Processing pages 1 through 1.\nPage 1\nLoading font Helv (or substitute) from x\
             refusal(Exit::Signal, &said, false),
             Some(("gs.signal", false))
         );
-        // Снят сторожем памяти — не в кеш (S1-36, Р8 (в)).
+        // Killed by the memory watchdog — not into the cache (S1-36, R8 (v)).
         assert_eq!(
             refusal(Exit::Memory, &said, false),
             Some(("gs.memory", false))

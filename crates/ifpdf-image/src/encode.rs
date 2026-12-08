@@ -120,12 +120,12 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Наибольшая сторона DCT: стороны от 65 500 у gs — Flate (§10.10.1), у libjpeg —
+/// The largest DCT side: sides from 65 500 are Flate in gs (§10.10.1), in libjpeg —
 /// `JPEG_MAX_DIMENSION`.
 const DCT_MAX_SIDE: u32 = 65_499;
 
-/// Наибольшая ширина CCITT: кодер `fax` 0.3.0 считает разность позиций переходов в
-/// `i16`, шире 32 767 отсчётов она переполняется.
+/// The largest CCITT width: the `fax` 0.3.0 encoder computes the difference of the transition
+/// positions in `i16`, which overflows beyond 32 767 samples.
 const CCITT_MAX_WIDTH: u32 = 32_767;
 
 /// Whether DCT suits the samples (§10.10.1): 1, 3, 4 components, 8 or 16 bits, sides below 65 500.
@@ -207,15 +207,15 @@ pub fn encode(
 enum Kind {
     Flate {
         zlib: ZlibEncoder<Vec<u8>>,
-        /// Строка с байтом фильтра PNG.
+        /// A row with a PNG filter byte.
         line: Vec<u8>,
-        /// Байт на отсчёт для Sub: ⌈n·b/8⌉, не меньше 1 (PNG §9.2).
+        /// Bytes per sample for Sub: ⌈n·b/8⌉, at least 1 (PNG §9.2).
         step: usize,
     },
     Dct {
         jpeg: ifpdf_jpeg::Encoder,
         out: Vec<u8>,
-        /// Строка 8 бит из 16.
+        /// A row of 8 bits from 16.
         line: Vec<u8>,
     },
     Ccitt {
@@ -353,7 +353,7 @@ impl Encoder {
                 let limit = self.limit;
                 fax.encode_line(pels, width)
                     .map_err(|Over(need)| Error::Limit { need, limit })?;
-                // Предел уже проверил писатель битов, байт за байтом.
+                // The limit was already checked by the bit writer, byte by byte.
                 0
             }
             Kind::Plain { out } => {
@@ -447,17 +447,17 @@ impl Encoder {
     }
 }
 
-/// Выход CCITT перерос предел: нужная длина, байт.
+/// The CCITT output exceeded the limit: the needed length, bytes.
 struct Over(u64);
 
-/// Писатель битов CCITT: копит биты в байты, как `fax::VecWriter` (старший бит первым),
-/// но отказывает [`Over`], как только выход перерос предел `image_bytes`. Буфер растёт
-/// не дальше предела, поэтому память выхода — не больше предела и байта.
+/// The CCITT bit writer: accumulates bits into bytes, as `fax::VecWriter` (the most significant bit
+/// first), but refuses [`Over`] as soon as the output exceeds the `image_bytes` limit. The buffer
+/// grows no further than the limit, so the output memory is no more than the limit and a byte.
 struct Capped {
     data: Vec<u8>,
-    /// Биты, ещё не собранные в байт, — старшие биты слова.
+    /// The bits not yet assembled into a byte are the high bits of the word.
     partial: u32,
-    /// Сколько их (0…7 между вызовами).
+    /// How many of them (0…7 between calls).
     len: u8,
     limit: u64,
 }
@@ -478,7 +478,7 @@ impl Capped {
             return Err(Over(len + 1));
         }
         if self.data.len() == self.data.capacity() {
-            // Удвоение, но не дальше предела.
+            // Doubling, but no further than the limit.
             let room = usize::try_from(self.limit - len).unwrap_or(usize::MAX);
             self.data
                 .reserve_exact(self.data.capacity().max(64).min(room));
@@ -487,7 +487,7 @@ impl Capped {
         Ok(())
     }
 
-    /// Добивка нулями до байта; итог.
+    /// Zero padding to a byte; the result.
     fn finish(mut self) -> Result<Vec<u8>, Over> {
         if self.len > 0 {
             self.byte((self.partial >> 24) as u8)?;
@@ -500,7 +500,7 @@ impl BitWriter for Capped {
     type Error = Over;
 
     fn write(&mut self, bits: Bits) -> Result<(), Over> {
-        // Коды `fax` — не длиннее 16 бит, `len` < 8: сдвиг не меньше 8.
+        // `fax` codes are no longer than 16 bits, `len` < 8: the shift is at least 8.
         self.partial |= u32::from(bits.data) << (32 - u32::from(self.len) - u32::from(bits.len));
         self.len += bits.len;
         while self.len >= 8 {
@@ -512,7 +512,7 @@ impl BitWriter for Capped {
     }
 }
 
-/// Байт слева на `step` (PNG Sub); у первых `step` байт — 0.
+/// The byte to the left by `step` (PNG Sub); for the first `step` bytes — 0.
 fn left(row: &[u8], i: usize, step: usize) -> u8 {
     i.checked_sub(step)
         .and_then(|j| row.get(j))
@@ -693,7 +693,7 @@ enum Direction {
     Down,
 }
 
-/// Перепады последовательности: (их число c, Σ ширин вершин, Σ ширин впадин, Σ склонов).
+/// Swings of a sequence: (their count c, Σ widths of peaks, Σ widths of valleys, Σ slopes).
 fn sequence(p: &[u8]) -> (u64, u64, u64, u64) {
     let w = p.len();
     let Some(&first) = p.first() else {
@@ -750,8 +750,8 @@ fn sequence(p: &[u8]) -> (u64, u64, u64, u64) {
         let Some(kind) = turn else {
             continue;
         };
-        // j — последний номер из (s, i − 1], где отсчёт ниже e − 16 (у впадины — выше
-        // e + 16); такого нет — s.
+        // j — the last index from (s, i − 1] where the sample is below e − 16 (for a valley — above
+        // e + 16); none — s.
         let far = |q: u8| {
             let q = i32::from(q);
             if kind == Direction::Up {

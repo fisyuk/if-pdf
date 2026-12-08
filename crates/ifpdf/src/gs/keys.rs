@@ -39,7 +39,7 @@ const KINDS: [(Kind, &str); 3] = [
     (Kind::Image, "Image"),
 ];
 
-/// The colour keys of the command line (brief S1-78-P3, п. 5, п. 6, п. 10):
+/// The colour keys of the command line (brief S1-78-P3, items 5, 6, 10):
 /// `-dRenderIntent`, `-d{Vector,Text,Image}Intent` (0…3), `-d{…}BlackPt` (0, 1),
 /// `-d{…}KPreserve` (0, 1, 2), `-s{…}ICCProfile` and `-sProofProfile`. Without any of them
 /// — `None`. Another value is `switch.value`; a profile file that cannot be read is
@@ -75,7 +75,7 @@ pub(super) fn color(switches: &[Switch]) -> Result<Option<Arc<Overrides>>, CliEr
 }
 
 /// The last value of the switch `name`, an integer 0…`max`; another value is
-/// `switch.value` (gs takes it with code 0: deliberate difference, п. 10).
+/// `switch.value` (gs takes it with code 0: deliberate difference, item 10).
 fn integer(switches: &[Switch], name: &str, max: i64) -> Result<Option<i64>, CliError> {
     let Some(switch) = last(switches, name) else {
         return Ok(None);
@@ -111,7 +111,7 @@ fn read(switches: &[Switch], name: &str) -> Result<Option<Arc<[u8]>>, CliError> 
         .map_err(|e| CliError::new("profile.read", format!("{}: {e}", switch.raw)))
 }
 
-/// The device link of the command line (brief S1-78-P3, п. 7): the bytes of the file of
+/// The device link of the command line (brief S1-78-P3, item 7): the bytes of the file of
 /// the last `-sDeviceLinkProfile`, `None` without the key. The header of the file is
 /// checked before (`exec::profile`); a file the library does not take as a CMYK → CMYK
 /// link is refused here, before any file is written: `profile.class`, `profile.space`,

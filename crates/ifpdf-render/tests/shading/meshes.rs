@@ -1,13 +1,13 @@
-//! Случаи A3 S1-19 типов 1, 4–7: `research/26` §17 (74–112, 122, 134, 166–169) по
-//! легенде «Сеточные данные» и двойники Р12 (та же геометрия сплошными цветами), и
-//! страницы без шейдинга (M у gs). Поток сетки пишется как в `method/shlib.py`: числа
-//! старшим битом вперёд, каждая вершина и каждый патч — с границы байта, код —
-//! `round((v − D0)/(D1 − D0)·(2^bits − 1))` (половина — к чётному, как в Python).
+//! The A3 cases of S1-19 of types 1, 4–7: `research/26` §17 (74–112, 122, 134, 166–169) by the
+//! legend 'Mesh data' and the R12 twins (the same geometry with solid colours) and pages without
+//! shading (M in gs). A mesh stream is written as in `method/shlib.py`: numbers most significant
+//! bit first, each vertex and each patch from a byte boundary, the code is `round((v − D0)/(D1 −
+//! D0)·(2^bits − 1))` (half to even, as in Python).
 
 use crate::cases::{Case, Expect};
 use crate::common::{Pdf, stream};
 
-/// Запись чисел старшим битом вперёд.
+/// Writing numbers most significant bit first.
 #[derive(Default)]
 pub struct Bits {
     out: Vec<u8>,
@@ -42,7 +42,7 @@ impl Bits {
     }
 }
 
-/// Координаты: `Decode [0 255.99609375]` при 16 битах — код 256·x (§17).
+/// Coordinates: `Decode [0 255.99609375]` at 16 bits gives the code 256·x (§17).
 pub const XY: (f64, f64) = (0.0, 255.99609375);
 
 pub fn code(v: f64, d0: f64, d1: f64, bits: u32) -> u64 {
@@ -52,10 +52,10 @@ pub fn code(v: f64, d0: f64, d1: f64, bits: u32) -> u64 {
         .clamp(0.0, top) as u64
 }
 
-/// Точка и цвет вершины.
+/// A point and the colour of a vertex.
 pub type Vx = ((f64, f64), Vec<f64>);
 
-/// Запись сетки: у типов 4, 6, 7 — флаг, точки, цвета; у типа 5 флага нет.
+/// A mesh record: types 4, 6, 7 have a flag, points, colours; type 5 has no flag.
 #[derive(Clone)]
 pub struct Record {
     pub flag: Option<u64>,
@@ -63,7 +63,7 @@ pub struct Record {
     pub colors: Vec<Vec<f64>>,
 }
 
-/// Параметры потока сетки.
+/// The parameters of a mesh stream.
 #[derive(Clone)]
 pub struct Mesh {
     pub kind: u8,
@@ -74,12 +74,12 @@ pub struct Mesh {
     pub cdec: Vec<(f64, f64)>,
     pub function: String,
     pub extra: String,
-    /// `Decode` координат (x и y — одна пара).
+    /// The coordinate `Decode` (x and y are one pair).
     pub xy: (f64, f64),
 }
 
 impl Mesh {
-    /// Сетка CMYK без функции, 16/16/8.
+    /// A CMYK mesh without a function, 16/16/8.
     pub fn cmyk(kind: u8) -> Mesh {
         Mesh {
             kind,
@@ -94,7 +94,7 @@ impl Mesh {
         }
     }
 
-    /// С функцией: одна компонента `t`, `Decode` `[0 1]`.
+    /// With a function: one component `t`, `Decode` `[0 1]`.
     pub fn with_function(kind: u8, function: &str) -> Mesh {
         Mesh {
             cdec: vec![(0.0, 1.0)],
@@ -103,7 +103,7 @@ impl Mesh {
         }
     }
 
-    /// Поток сетки (объект) по записям.
+    /// A mesh stream (an object) from records.
     pub fn stream(&self, records: &[Record]) -> Vec<u8> {
         let mut w = Bits::default();
         for r in records {
@@ -163,7 +163,7 @@ impl Mesh {
     }
 }
 
-/// Число как в `shlib.num`: целое — без точки, иначе `repr` Python.
+/// A number as in `shlib.num`: an integer without a point, otherwise the Python `repr`.
 pub fn num(v: f64) -> String {
     if v == v.trunc() && v.abs() < 1e15 {
         format!("{}", v as i64)
@@ -172,7 +172,7 @@ pub fn num(v: f64) -> String {
     }
 }
 
-/// Тип 4: каждый треугольник — флаг 0 и три вершины.
+/// Type 4: each triangle is a flag 0 and three vertices.
 pub fn triangles(list: &[[Vx; 3]]) -> Vec<Record> {
     list.iter()
         .flat_map(|tri| {
@@ -185,8 +185,8 @@ pub fn triangles(list: &[[Vx; 3]]) -> Vec<Record> {
         .collect()
 }
 
-/// 12 граничных точек прямоугольного патча (§17, 99–106): от (x0, y0) вверх по левой
-/// стороне, по верху, вниз по правой, назад по низу; контрольные — на третях.
+/// The 12 boundary points of a rectangular patch (§17, 99–106): from (x0, y0) up the left side,
+/// along the top, down the right, back along the bottom; the control points are at the thirds.
 pub fn rect_points(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<(f64, f64)> {
     let c = [(x0, y0), (x0, y1), (x1, y1), (x1, y0)];
     let mut out = Vec::new();
@@ -200,7 +200,7 @@ pub fn rect_points(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<(f64, f64)> {
     out
 }
 
-/// Внутренние точки типа 7 прямоугольника (⅓,⅓), (⅓,⅔), (⅔,⅔), (⅔,⅓) — в этом порядке.
+/// The inner points of a type 7 rectangle (⅓,⅓), (⅓,⅔), (⅔,⅔), (⅔,⅓), in this order.
 pub fn rect_inner(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<(f64, f64)> {
     let at = |u: f64, v: f64| (x0 + (x1 - x0) * u, y0 + (y1 - y0) * v);
     vec![
@@ -216,7 +216,7 @@ pub fn cm(c: f64, m: f64) -> Vec<f64> {
     vec![c, m, 0.0, 0.0]
 }
 
-/// Сплошные цвета двойников (Р12): у каждого патча или треугольника свой, ненулевой.
+/// The solid colours of the twins (R12): each patch or triangle has its own, non-zero.
 pub const SOLID: [[f64; 4]; 6] = [
     [0.6, 0.0, 0.0, 0.0],
     [0.0, 0.6, 0.0, 0.0],
@@ -226,9 +226,9 @@ pub const SOLID: [[f64; 4]; 6] = [
     [0.4, 0.0, 0.4, 0.0],
 ];
 
-/// Двойник сетки: та же геометрия, `/DeviceCMYK` без функции, по цвету `SOLID` на
-/// элемент: у записи с флагом 0 (у типа 4 — у треугольника из трёх записей с флагом 0)
-/// — новый, у продолжения и у типа 5 — цвет соседа.
+/// A mesh twin: the same geometry, `/DeviceCMYK` without a function, with one `SOLID` colour per
+/// element: a record with flag 0 (for type 4, a triangle of three records with flag 0) gets a new
+/// one, a continuation and type 5 take the neighbour's colour.
 pub fn twin(mesh: &Mesh, records: &[Record]) -> Vec<u8> {
     let plain = Mesh {
         space: "/DeviceCMYK".into(),
@@ -251,7 +251,7 @@ pub fn twin(mesh: &Mesh, records: &[Record]) -> Vec<u8> {
         let fresh = match (mesh.kind, r.flag) {
             (5, _) => out.is_empty(),
             (4, Some(0)) => {
-                // Три записи с флагом 0 — один треугольник.
+                // Three records with flag 0 are one triangle.
                 let start = pending == 0;
                 pending = (pending + 1) % 3;
                 start
@@ -272,13 +272,13 @@ pub fn twin(mesh: &Mesh, records: &[Record]) -> Vec<u8> {
     plain.stream(&out)
 }
 
-/// Таблица Indexed ревью диффа S1-28, п. 1: три записи по 3 байта.
+/// The Indexed table of the diff review of S1-28, item 1: three records of 3 bytes.
 pub const INDEXED_TABLE: [u8; 9] = [0x80, 0x00, 0xFF, 0xC0, 0xFF, 0x00, 0x40, 0x80, 0x80];
 
-/// Ревью диффа S1-28, п. 1 (`docs/tasks/S1-28/method/r11.py`, `indexed-mesh`): тип 4, два
-/// сплошных треугольника с индексами 0 и 1 — поток сетки Indexed над `base` с таблицей
-/// [`INDEXED_TABLE`] и поток двойника прямыми цветами в `twin_space`: байт b записи — код
-/// 8 бит при `Decode` `twin_decode` (значение d0 + b·(d1 − d0)/255).
+/// Diff review of S1-28, item 1 (`docs/tasks/S1-28/method/r11.py`, `indexed-mesh`): type 4, two
+/// solid triangles with the indices 0 and 1: an Indexed mesh stream over `base` with the table
+/// [`INDEXED_TABLE`] and a twin stream with direct colours in `twin_space`: the byte b of a record
+/// is an 8-bit code with `Decode` `twin_decode` (the value d0 + b·(d1 − d0)/255).
 pub fn indexed_pair(
     base: &str,
     twin_space: &str,
@@ -322,7 +322,7 @@ pub fn indexed_pair(
     )
 }
 
-/// Страница сетки: шейдинг — объект 5, `/Sh0 sh`.
+/// A mesh page: the shading is object 5, `/Sh0 sh`.
 pub fn sh_page(shading: Vec<u8>, objects: Vec<Vec<u8>>) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 200 200", "/Sh0 sh");
     pdf.resources = "/Shading << /Sh0 5 0 R >>".into();
@@ -331,7 +331,7 @@ pub fn sh_page(shading: Vec<u8>, objects: Vec<Vec<u8>>) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Пустая страница (M у gs: где страница двойника от неё отличается).
+/// An empty page (M in gs: where the page of the twin differs from it).
 pub fn blank() -> Vec<u8> {
     Pdf::new("0 0 200 200", "").bytes()
 }
@@ -358,7 +358,7 @@ fn smooth(
     }
 }
 
-/// Функция типа 1 случаев 74–79: тип 4 с двумя входами (объект 6).
+/// The type 1 function of cases 74–79: type 4 with two inputs (object 6).
 fn ps2(program: &str) -> Vec<u8> {
     stream(
         "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
@@ -368,7 +368,7 @@ fn ps2(program: &str) -> Vec<u8> {
 
 const XY_X: &str = "{ 2 copy mul 3 1 roll pop 0 0 }";
 const SINES: &str = "{ 360 mul sin 1 add 2 div exch 360 mul cos 1 add 2 div 0 0 }";
-/// Постоянная функция двойника типа 1.
+/// The constant function of a type 1 twin.
 const CONST2: &str = "{ pop pop 0.6 0 0 0 }";
 
 fn t1(domain: &str, matrix: &str) -> Vec<u8> {
@@ -379,10 +379,10 @@ fn t1(domain: &str, matrix: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Случаи §17 типов 1, 4–7.
+/// The §17 cases of types 1, 4–7.
 pub fn research26() -> Vec<Case> {
     let mut out = Vec::new();
-    // 74–79: тип 1.
+    // 74–79: type 1.
     for (n, dpi, program, domain, matrix, plate, sha) in [
         (
             74,
@@ -458,7 +458,7 @@ pub fn research26() -> Vec<Case> {
         let twin = sh_page(twin(mesh, records), Vec::new());
         smooth(format!("r26-{n:03}"), dpi, pdf, twin, Some((plate, sha)))
     };
-    // 80–83: треугольник (20,20) (180,30) (100,180).
+    // 80–83: the triangle (20,20) (180,30) (100,180).
     let direct = triangles(&[tri(
         (20.0, 20.0),
         (180.0, 30.0),
@@ -494,7 +494,7 @@ pub fn research26() -> Vec<Case> {
         "0bf03e455110",
     ));
     out.push(mesh_case(83, 300, &fmesh, &fn2, "Cyan", "4a90e480f139"));
-    // 84–86: два треугольника x0…x1 × 40…160, C = 0,5.
+    // 84–86: two triangles x0…x1 × 40…160, C = 0.5.
     for (n, x0, x1, sha) in [
         (84, 50.0, 150.0, "3de5317206a7"),
         (85, 50.3, 150.6, "8fa8ddb27c69"),
@@ -507,7 +507,7 @@ pub fn research26() -> Vec<Case> {
         ]);
         out.push(mesh_case(n, 72, &Mesh::cmyk(4), &r, "Cyan", sha));
     }
-    // 87: горизонтальное верхнее ребро на целом y.
+    // 87: a horizontal top edge at an integer y.
     let c = || cm(0.5, 0.0);
     let r = triangles(&[tri(
         (50.0, 160.0),
@@ -525,7 +525,7 @@ pub fn research26() -> Vec<Case> {
         "Cyan",
         "1f5f3a313852",
     ));
-    // 88: перекрытие треугольников.
+    // 88: overlapping triangles.
     let r = triangles(&[
         tri(
             (20.0, 20.0),
@@ -552,7 +552,7 @@ pub fn research26() -> Vec<Case> {
         "Magenta",
         "3fbf86abff0b",
     ));
-    // 89, 90: продолжение флагом 1 и 2.
+    // 89, 90: continuation by flags 1 and 2.
     for (n, flag, sha) in [(89, 1, "551bda9d6cd8"), (90, 2, "67ab1cad44b2")] {
         let mut r = triangles(&[tri(
             (20.0, 20.0),
@@ -569,7 +569,7 @@ pub fn research26() -> Vec<Case> {
         });
         out.push(mesh_case(n, 72, &Mesh::cmyk(4), &r, "Cyan", sha));
     }
-    // 92–95: разрядность координат.
+    // 92–95: coordinate bit depth.
     for (n, bpc, sha) in [
         (92, 32, "f16a8ecdaada"),
         (93, 24, "f16a8ecdaada"),
@@ -590,7 +590,7 @@ pub fn research26() -> Vec<Case> {
         };
         out.push(mesh_case(n, 72, &m, &r, "Cyan", sha));
     }
-    // 96: 4 бита на компоненту.
+    // 96: 4 bits per component.
     let r = triangles(&[tri(
         (20.0, 20.0),
         (180.0, 20.0),
@@ -604,7 +604,7 @@ pub fn research26() -> Vec<Case> {
         ..Mesh::cmyk(4)
     };
     out.push(mesh_case(96, 72, &m, &r, "Cyan", "23b72b556f00"));
-    // 97, 98: решётка 3×3, строки снизу вверх.
+    // 97, 98: a 3×3 grid, rows from the bottom up.
     let mut lattice = Vec::new();
     for j in 0..3 {
         let mut points = Vec::new();
@@ -628,7 +628,7 @@ pub fn research26() -> Vec<Case> {
     };
     out.push(mesh_case(97, 72, &m5, &lattice, "Cyan", "4f0e4d9cf2b9"));
     out.push(mesh_case(98, 300, &m5, &lattice, "Magenta", "af820d932315"));
-    // 99–106: прямоугольный патч 20…180.
+    // 99–106: a rectangular patch 20…180.
     let rect = rect_points(20.0, 20.0, 180.0, 180.0);
     let inner = rect_inner(20.0, 20.0, 180.0, 180.0);
     let bilinear = vec![cm(0.0, 0.0), cm(1.0, 0.0), cm(1.0, 1.0), cm(0.0, 1.0)];
@@ -661,7 +661,7 @@ pub fn research26() -> Vec<Case> {
         };
         out.push(mesh_case(n, dpi, &m, &patch(kind, colors), "Cyan", sha));
     }
-    // 107, 108: патч x0…x1 × 40…160, C = 0,5.
+    // 107, 108: a patch x0…x1 × 40…160, C = 0.5.
     for (n, x0, x1, sha) in [
         (107, 50.0, 150.0, "3de5317206a7"),
         (108, 50.3, 150.6, "8fa8ddb27c69"),
@@ -673,7 +673,7 @@ pub fn research26() -> Vec<Case> {
         }];
         out.push(mesh_case(n, 72, &Mesh::cmyk(6), &r, "Cyan", sha));
     }
-    // 109: два патча, позже — сверху.
+    // 109: two patches, the later on top.
     let r = vec![
         Record {
             flag: Some(0),
@@ -694,7 +694,7 @@ pub fn research26() -> Vec<Case> {
         "Magenta",
         "3d03c2c96818",
     ));
-    // 110: сложенный патч.
+    // 110: a folded patch.
     let folded = [
         (20.0, 20.0),
         (20.0, 73.0),
@@ -722,7 +722,7 @@ pub fn research26() -> Vec<Case> {
         "Cyan",
         "4ded0697cc62",
     ));
-    // 111: кривые края.
+    // 111: curved edges.
     let curved = [
         (40.0, 40.0),
         (20.0, 90.0),
@@ -750,7 +750,7 @@ pub fn research26() -> Vec<Case> {
         "Cyan",
         "a7f429ed9ead",
     ));
-    // 112: патч 20…100 × 20…180, затем флаг 2.
+    // 112: a patch 20…100 × 20…180, then flag 2.
     let r = vec![
         Record {
             flag: Some(0),
@@ -780,7 +780,7 @@ pub fn research26() -> Vec<Case> {
         "Cyan",
         "baec3ab77432",
     ));
-    // 122: паттерн с сеткой типа 4 (как 80), заливка `re f`.
+    // 122: a pattern with a type 4 mesh (as 80), fill `re f`.
     {
         let shading = Mesh::cmyk(4).stream(&direct);
         let twin_shading = twin(&Mesh::cmyk(4), &direct);
@@ -800,7 +800,7 @@ pub fn research26() -> Vec<Case> {
             Some(("Cyan", "c90236dcdd60")),
         ));
     }
-    // 134: Indexed, индекс 8 бит, `Decode` индекса `[0 255]`.
+    // 134: Indexed, an 8-bit index, the index `Decode` `[0 255]`.
     {
         let m = Mesh {
             space: "[/Indexed /DeviceCMYK 2 <00000000 FF000000 00FF0000>]".into(),
@@ -818,7 +818,7 @@ pub fn research26() -> Vec<Case> {
         )]);
         out.push(mesh_case(134, 72, &m, &r, "Cyan", "9df10ab889cb"));
     }
-    // 166: функция FL, `t` вне области функции (`Decode` t `[0 2]`).
+    // 166: the FL function, `t` outside the function domain (`Decode` t `[0 2]`).
     {
         let m = Mesh {
             cdec: vec![(0.0, 2.0)],
@@ -834,7 +834,7 @@ pub fn research26() -> Vec<Case> {
         )]);
         out.push(mesh_case(166, 72, &m, &r, "Cyan", "ddaef7afb874"));
     }
-    // 167–169: первый флаг ≠ 0 — отказ всегда (Р8); «черновик» с gs не сверяется.
+    // 167–169: a first flag ≠ 0 is always a refusal (R8); the 'draft' is not compared with gs.
     let rec = |flag: u64, p: (f64, f64), c: f64| Record {
         flag: Some(flag),
         points: vec![p],
@@ -871,7 +871,7 @@ pub fn research26() -> Vec<Case> {
             draft: false,
         });
     }
-    // 91: `BitsPerFlag 1` — жалоба gs (Р8), «черновик» = gs (пусто).
+    // 91: `BitsPerFlag 1` is a gs complaint (R8), 'draft' = gs (empty).
     {
         let r = triangles(&[tri(
             (20.0, 20.0),
@@ -899,11 +899,12 @@ pub fn research26() -> Vec<Case> {
     out
 }
 
-/// Случаи ревью диффа части 3, пп. 7, 8 (`measurements.md`, «Ревью диффа части 3»; замер
-/// gs 10.08.0): `/Background` у Indexed — индекс (`trunc`, зажат в [0, hival]); неверный
-/// `/Background` (не массив, короче числа компонент, не число среди первых) — шейдинг не
-/// рисуется (`pdf.content`); тип 1 с необратимой `/Matrix` и перевёрнутым `/Domain` —
-/// пусто, как gs. Под шейдингом — жёлтая подложка: фон с индексом 0 её закрывает.
+/// Cases of the diff review of part 3, items 7, 8 (`measurements.md`, 'Diff review of part 3'; a gs
+/// 10.08.0 measurement): `/Background` of Indexed is an index (`trunc`, clamped to [0, hival]); an
+/// invalid `/Background` (not an array, shorter than the number of components, a non-number among
+/// the first) means the shading is not drawn (`pdf.content`); type 1 with a non-invertible
+/// `/Matrix` and a reversed `/Domain` gives empty, as in gs. Under the shading there is a yellow
+/// backing: a background with index 0 covers it.
 pub fn review() -> Vec<Case> {
     let indexed = Mesh {
         space: "[/Indexed /DeviceCMYK 2 <00000000 FF000000 00FF0000>]".into(),
@@ -927,7 +928,7 @@ pub fn review() -> Vec<Case> {
         ]])
     };
     let under = "0 0 1 0 k 0 0 200 200 re f ";
-    // Паттерн-заливка всей страницы (паттерн — объект 5, шейдинг — 6) или `sh`.
+    // A pattern fill of the whole page (the pattern is object 5, the shading is 6) or `sh`.
     let pattern = |shading: Vec<u8>| {
         let mut pdf = Pdf::new(
             "0 0 200 200",
@@ -963,8 +964,8 @@ pub fn review() -> Vec<Case> {
     let one = tri_of(vec![1.0]);
     let cyan = tri_of(vec![1.0, 0.0, 0.0, 0.0]);
     let mut out = vec![
-        // Indexed: индекс 2; 4 > hival — 2; 1,5 — 1; −1 — 0 (закрывает подложку); три числа
-        // — первое.
+        // Indexed: index 2; 4 > hival gives 2; 1.5 gives 1; −1 gives 0 (covers the backing); three
+        // numbers: the first.
         case("idx-2", pattern(with(&indexed, "[2]").stream(&one)), None),
         case("idx-4", pattern(with(&indexed, "[4]").stream(&one)), None),
         case(
@@ -992,7 +993,8 @@ pub fn review() -> Vec<Case> {
             sh(with(&indexed, "/Foo").stream(&one)),
             content,
         ),
-        // DeviceCMYK: короче четырёх и не число среди первых — не рисуется; хвост — любой.
+        // DeviceCMYK: shorter than four and a non-number among the first: not drawn; the tail is
+        // anything.
         case(
             "cmyk-sh-3",
             sh(with(&cmyk, "[0 1 0]").stream(&cyan)),
@@ -1009,7 +1011,7 @@ pub fn review() -> Vec<Case> {
             None,
         ),
     ];
-    // Тип 2 с коротким `/Background` — тоже не рисуется.
+    // Type 2 with a short `/Background` is not drawn either.
     out.push(case(
         "axial-sh-3",
         sh(
@@ -1020,7 +1022,7 @@ pub fn review() -> Vec<Case> {
         ),
         content,
     ));
-    // Тип 1: необратимая `/Matrix` (строки равны) и перевёрнутый `/Domain` — пусто.
+    // Type 1: a non-invertible `/Matrix` (equal rows) and a reversed `/Domain` give empty.
     let functional = |extra: &str| {
         let mut pdf = Pdf::new("0 0 200 200", &format!("{under}/Sh0 sh"));
         pdf.resources = "/Shading << /Sh0 5 0 R >>".into();

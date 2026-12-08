@@ -1,5 +1,5 @@
-//! Render keys of the gs command line on the CMYK raster devices (brief S1-78-P3): К1–К3
-//! against gs and the rows of К8 for the keys of п. 2–4.
+//! Render keys of the gs command line on the CMYK raster devices (brief S1-78-P3): K1–K3
+//! against gs and the rows of K8 for the keys of items 2–4.
 //!
 //! "= gs": the probe pixel of every slot, every plate, is within ±1 of gs run here with
 //! the same keys. Pages are the cases of the requests in `docs/tasks/S1-78-P3/method/`
@@ -90,7 +90,7 @@ const FT: &[&str] = &["-dFILTERTEXT"];
 const FV: &[&str] = &["-dFILTERVECTOR"];
 const FALL: &[&str] = &["-dFILTERIMAGE", "-dFILTERTEXT", "-dFILTERVECTOR"];
 
-/// К1 = gs, `tiff32nc`: the slots of `p3_filter`, `p3_kinds2`, `p3_edge`.
+/// K1 = gs, `tiff32nc`: the slots of `p3_filter`, `p3_kinds2`, `p3_edge`.
 #[test]
 fn k1_filters_equal_gs() {
     equals_gs("k1", &KINDS, "tiff32nc", &[FI, FT, FV, FALL], 8, &[]);
@@ -99,7 +99,7 @@ fn k1_filters_equal_gs() {
     equals_gs("k1", &EDGE, "tiff32nc", &[FI, FT, FV], 8, &[]);
 }
 
-/// К1, `tiffsep`: as gs but slot 0 of `kinds` under `-dFILTERIMAGE` — gs drops the Type 1
+/// K1, `tiffsep`: as gs but slot 0 of `kinds` under `-dFILTERIMAGE` — gs drops the Type 1
 /// text there too, the engine keeps it (deliberate: the text keeps its base value).
 #[test]
 fn k1_filters_on_tiffsep() {
@@ -125,7 +125,7 @@ fn k1_filters_on_tiffsep() {
     }
 }
 
-/// К1: the Spot plate file of `edge` is written with `-dFILTERVECTOR`, as gs writes it.
+/// K1: the Spot plate file of `edge` is written with `-dFILTERVECTOR`, as gs writes it.
 #[test]
 fn k1_spot_plate_file_stays() {
     let d = dir("k1_spot_file");
@@ -145,7 +145,7 @@ fn k1_spot_plate_file_stays() {
     }
 }
 
-/// К2 = gs: `over` on `tiffsep` (every plate) and on `tiff32nc`.
+/// K2 = gs: `over` on `tiffsep` (every plate) and on `tiff32nc`.
 #[test]
 fn k2_overprint_disable_equals_gs() {
     let sets: &[&[&str]] = &[&["-dOverprint=/disable"]];
@@ -153,7 +153,7 @@ fn k2_overprint_disable_equals_gs() {
     equals_gs("k2", &OVER, "tiff32nc", sets, 8, &[]);
 }
 
-/// К3 = gs: the slots of `transp` and `group`.
+/// K3 = gs: the slots of `transp` and `group`.
 #[test]
 fn k3_no_transparency_equals_gs() {
     let sets: &[&[&str]] = &[&["-dNOTRANSPARENCY"]];
@@ -161,7 +161,7 @@ fn k3_no_transparency_equals_gs() {
     equals_gs("k3", &GROUP, "tiff32nc", sets, 8, &[]);
 }
 
-/// К2, К8: `/enable`, `/simulate` and the `=false` keys — the bytes of a run without
+/// K2, K8: `/enable`, `/simulate` and the `=false` keys — the bytes of a run without
 /// them; a later `=false` takes the key back, a later `true` puts it on.
 #[test]
 fn k8_no_action_values_change_nothing() {
@@ -210,7 +210,7 @@ fn k8_no_action_values_change_nothing() {
     assert!(files(&d, "a") != files(&d, "c"));
 }
 
-/// К8: the other families keep their classes — RGB and gray refuse the keys and write no
+/// K8: the other families keep their classes — RGB and gray refuse the keys and write no
 /// file; `nullpage` takes them with code 0.
 #[test]
 fn k8_other_families_as_before() {
@@ -244,7 +244,7 @@ fn k8_other_families_as_before() {
     }
 }
 
-/// К8, colour keys (п. 10): a value outside the list is `switch.value`; a profile file
+/// K8, colour keys (item 10): a value outside the list is `switch.value`; a profile file
 /// that is missing is `profile.read`, truncated or not ICC — `profile.not_icc`, of a wrong
 /// colour space — `profile.space`, of a wrong class (the device link as a kind profile and
 /// as the proof) — `profile.class`. Code 1 and no file in every case.
@@ -291,7 +291,7 @@ fn k8_colour_key_values_and_files_are_refused() {
     rows.push(("-sProofProfile=text.icc".into(), "profile.not_icc"));
     rows.push(("-sProofProfile=lab.icc".into(), "profile.space"));
     rows.push((format!("-sProofProfile={link}"), "profile.class"));
-    // The device link (п. 7): class `link`, CMYK on both sides (bytes 16–19 and 20–23 of
+    // The device link (item 7): class `link`, CMYK on both sides (bytes 16–19 and 20–23 of
     // the header); a file with the header of a link and nothing the library reads after
     // it is no profile.
     let swap = std::fs::read(&link).unwrap();
@@ -349,7 +349,7 @@ fn k8_colour_key_values_and_files_are_refused() {
     }
 }
 
-/// К8, colour keys that name the value the run already has give the bytes of a run without
+/// K8, colour keys that name the value the run already has give the bytes of a run without
 /// them, and the others change the file: the intent of the page is RelativeColorimetric
 /// and `bpc` is on; a kind is stronger than the page-wide key; the last value wins; a kind
 /// profile equal to the output profile is the output profile; a proof equal to the source
@@ -426,7 +426,7 @@ fn skips(sets: std::ops::Range<usize>, slots: &[usize]) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// К4 = gs: `ri` with `-dRenderIntent=N`, slots 0–6 (slot 7 is the white fill, whose
+/// K4 = gs: `ri` with `-dRenderIntent=N`, slots 0–6 (slot 7 is the white fill, whose
 /// AbsoluteColorimetric value the brief leaves out).
 #[test]
 fn k4_intent_key_equals_gs() {
@@ -440,7 +440,7 @@ fn k4_intent_key_equals_gs() {
     equals_gs_on("k4", &case, "tiff32nc", &sets, 8, &skips(0..4, &[7]));
 }
 
-/// К5 = gs: the keys by kind of `p3_color` on `kinds` and `kindsk`, of `p3_color2` on
+/// K5 = gs: the keys by kind of `p3_color` on `kinds` and `kindsk`, of `p3_color2` on
 /// `kindsg` and `rik`, of `p3_link2` on `kinds3`. The variants of the requests are taken
 /// less their base; the profiles are those of the repository in both programs.
 #[test]
@@ -509,7 +509,7 @@ fn k5_kind_keys_equal_gs() {
     equals_gs_on("k5", &link2.case("kinds3"), "tiff32nc", &profiles, 8, &[]);
 }
 
-/// The variants of К6: those of `p3_proof2`, then RelativeColorimetric named, of `p3_proof`.
+/// The variants of K6: those of `p3_proof2`, then RelativeColorimetric named, of `p3_proof`.
 const PROOF_SETS: [&str; 15] = [
     "e_proof",
     "e_proof_ri0",
@@ -528,7 +528,7 @@ const PROOF_SETS: [&str; 15] = [
     "e_proof_ri1",
 ];
 
-/// C12 rows of К6 (S1-50): `(case, variant, slot)` where the CLI differs from gs under a
+/// C12 rows of K6 (S1-50): `(case, variant, slot)` where the CLI differs from gs under a
 /// proof at Perceptual or Saturation. The CLI compensates the black point there by
 /// ISO 18619, gs by the lcms flag (DECISIONS 2026-12-03); the CLI has no key for the colour
 /// set, so these rows stay a difference from gs.
@@ -577,7 +577,7 @@ fn differs_from_gs(
     out
 }
 
-/// К6 = gs, `tiff32nc`: the variants of `PROOF_SETS` on `kinds`, `kindsk`, `grid`, `ri`,
+/// K6 = gs, `tiff32nc`: the variants of `PROOF_SETS` on `kinds`, `kindsk`, `grid`, `ri`,
 /// except the C12 rows of `C12_PROOF`, which must differ from gs. Left out: the slots after
 /// text under a key by kind, and under a proof equal to the profile of DeviceCMYK the slots
 /// gs still chains (what the first fill colour of the run paints: deliberate, FACTS).
@@ -612,7 +612,7 @@ fn k6_proof_equals_gs() {
     );
 }
 
-/// К6, overprint: `over` under the proof on `tiffsep` = gs on every plate, and the Spot
+/// K6, overprint: `over` under the proof on `tiffsep` = gs on every plate, and the Spot
 /// plate is the file of the run without the key. On `tiff32nc` the slots of OPM 1 (0, 1,
 /// 5) are the `tiffsep` values of gs, the engine having one rule for both devices; slots
 /// 2, 3, 6 = gs `tiff32nc`. Slot 4 is DeviceGray, which gs alone changes under a proof.
@@ -676,7 +676,7 @@ fn k6_overprint_under_a_proof_equals_gs_tiffsep() {
     }
 }
 
-/// К6, refusal: `transp` with a proof is `render.not_ready` and no file; with
+/// K6, refusal: `transp` with a proof is `render.not_ready` and no file; with
 /// `-dNOTRANSPARENCY` added the file is that of the twin without the transparency keys
 /// (`gs` operators of the content, the ExtGState resources, `/SMask` of the image) under
 /// the same proof.
@@ -732,7 +732,7 @@ fn k6_transparency_with_a_proof_is_refused() {
     );
 }
 
-/// К7 = gs, `tiff32nc`: the swap link (`e_link` of `p3_proof`) on `kinds` and on slots
+/// K7 = gs, `tiff32nc`: the swap link (`e_link` of `p3_proof`) on `kinds` and on slots
 /// 0–4 of `grid`; the tint link (`e_tint` of `p3_link2`) on `kinds` and on `empty`, where
 /// paper without ink takes none though the link maps no ink to Y 51. Slots 5–7 of `grid`
 /// are DeviceCMYK, which gs sends through the connection space on the way to the link
@@ -759,7 +759,7 @@ fn k7_link_equals_gs() {
     equals_gs_on("k7t", &request.case("empty"), "tiff32nc", &tint, 8, &[]);
 }
 
-/// К7, own, through the command line: with the swap link every pixel of the composite is
+/// K7, own, through the command line: with the swap link every pixel of the composite is
 /// the pixel of the run without the link with C and M exchanged — on `kindsk` (DeviceCMYK
 /// equal to the output profile is not converted on the way: 51,179,25,76, the gs base of
 /// `measure p3_proof`, becomes 179,51,25,76; gs gives 190,93,63,32: deliberate, FACTS),

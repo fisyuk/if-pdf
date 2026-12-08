@@ -1,11 +1,11 @@
-//! A6: время на тяжёлых деревьях. Тесты `#[ignore]`, запуск:
-//! `cargo test --release -p ifpdf-model -- --ignored <имя>`.
+//! A6: time on heavy trees. The tests are `#[ignore]`, run: `cargo test --release -p ifpdf-model --
+//! --ignored <name>`.
 use std::time::{Duration, Instant};
 
 use ifpdf_cos::testing::{Builder, Row};
 use ifpdf_model::{Bytes, Document, ErrorKind, Limits};
 
-/// Файл из тел (номер, тело); каталог — объект 1.
+/// A file from bodies (number, body); the catalog is object 1.
 fn file(bodies: Vec<(u32, Vec<u8>)>) -> Vec<u8> {
     let mut builder = Builder::new("1.7");
     let mut rows = vec![(0, Row::Free(65535))];
@@ -26,7 +26,7 @@ fn junk(items: usize) -> String {
 
 const CONTENT: &[u8] = b"<< /Length 18 >>\nstream\n0 g 0 0 20 20 re f\nendstream";
 
-/// `open` и `page(n)` всех страниц; время и число страниц.
+/// `open` and `page(n)` of all pages; the time and the number of pages.
 fn open_all(pdf: Vec<u8>) -> (Duration, usize, Document) {
     let started = Instant::now();
     let document = Document::open(Bytes::from(pdf), &Limits::default()).unwrap();
@@ -36,8 +36,8 @@ fn open_all(pdf: Vec<u8>) -> (Duration, usize, Document) {
     (started.elapsed(), document.page_count(), document)
 }
 
-/// Корень `/Pages` с `/Resources` на 900 000 элементов и 50 000 страниц с общим
-/// `/Contents`: `open` и `page(n)` всех страниц — меньше 5 с.
+/// A `/Pages` root with `/Resources` of 900,000 items and 50,000 pages with a shared `/Contents`:
+/// `open` and `page(n)` of all pages — under 5 s.
 #[test]
 #[ignore]
 fn heavy_root_resources_and_fifty_thousand_pages() {
@@ -65,15 +65,15 @@ fn heavy_root_resources_and_fifty_thousand_pages() {
         ));
     }
     let (elapsed, pages, _) = open_all(file(bodies));
-    eprintln!("900 000 элементов в /Resources, {pages} страниц: {elapsed:?}");
+    eprintln!("900 000 elements in /Resources, {pages} pages: {elapsed:?}");
     assert_eq!(pages, PAGES as usize);
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Четыре тяжёлых узла-источника (замер адвоката, п. 5): корень с `/Resources` на
-/// 990 000 элементов, под ним узлы с MediaBox, CropBox и `/Rotate`, у каждого `/Junk`
-/// на 990 000; 10 000 страниц в промежуточных узлах по 100. `page(n)` не читает узлы
-/// заново: `open` и `page(n)` всех страниц — меньше 5 с.
+/// Four heavy source nodes (the advocate's measurement, item 5): a root with `/Resources` of
+/// 990,000 items, under it nodes with MediaBox, CropBox and `/Rotate`, each with `/Junk` of
+/// 990,000; 10,000 pages in intermediate nodes of 100. `page(n)` does not read the nodes anew:
+/// `open` and `page(n)` of all pages — under 5 s.
 #[test]
 #[ignore]
 fn four_heavy_source_nodes() {
@@ -135,7 +135,7 @@ fn four_heavy_source_nodes() {
         }
     }
     let (elapsed, pages, document) = open_all(file(bodies));
-    eprintln!("четыре тяжёлых узла, {pages} страниц: {elapsed:?}");
+    eprintln!("four heavy nodes, {pages} pages: {elapsed:?}");
     assert_eq!(pages, 10_000);
     let page = document.page(10_000).unwrap().unwrap();
     assert_eq!(page.rotate(), 90);
@@ -144,10 +144,10 @@ fn four_heavy_source_nodes() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Те же четыре тяжёлых узла при `cache_items: 0` (бриф S1-32, A2): держатель
-/// унаследованного прямого `/Resources` корня закреплён при открытии, боксы и
-/// `/Rotate` узлов — сырые значения записей. За `page(n)` всех страниц разборов
-/// `File::get` ровно 10 000 — объекты страниц, без узлов.
+/// The same four heavy nodes at `cache_items: 0` (brief S1-32, A2): the holder of the root's
+/// inherited direct `/Resources` is pinned at open, the boxes and `/Rotate` of the nodes are raw
+/// values of the entries. For `page(n)` of all pages there are exactly 10,000 `File::get` parses —
+/// the page objects, without nodes.
 #[test]
 #[ignore]
 fn four_heavy_source_nodes_uncached() {
@@ -210,7 +210,7 @@ fn four_heavy_source_nodes_uncached() {
     }
     let read = parses() - before;
     eprintln!(
-        "четыре тяжёлых узла без кеша, {} страниц: {:?}, разборов за page(n) {read}",
+        "four heavy nodes without a cache, {} pages: {:?}, parses per page(n) {read}",
         document.page_count(),
         started.elapsed()
     );
@@ -222,12 +222,12 @@ fn four_heavy_source_nodes_uncached() {
     assert_eq!(page.resources().holder().map(|id| id.num), Some(2));
 }
 
-/// Бомба повторов: узел `[X X]` в 20 уровней — 2^20 страниц. `Limit` быстрее 1 с.
+/// A repeat bomb: a node `[X X]` in 20 levels — 2^20 pages. `Limit` faster than 1 s.
 #[test]
 #[ignore]
 fn a_bomb_of_repeats_is_a_limit() {
     let mut bodies = vec![(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec())];
-    // Узел уровня k — объект 2 + k; лист — объект 100.
+    // The node of level k is object 2 + k; the leaf is object 100.
     for level in 0..20u32 {
         let number = 2 + level;
         let child = if level == 19 { 100 } else { number + 1 };
@@ -246,7 +246,7 @@ fn a_bomb_of_repeats_is_a_limit() {
     let started = Instant::now();
     let error = Document::open(Bytes::from(file(bodies)), &Limits::default()).unwrap_err();
     let elapsed = started.elapsed();
-    eprintln!("бомба [X X] в 20 уровней: {elapsed:?}, {error}");
+    eprintln!("bomb [X X] of 20 levels: {elapsed:?}, {error}");
     assert_eq!(error.kind, ErrorKind::Limit, "{error}");
     assert!(error.message.contains("too many pages"), "{error}");
     assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");

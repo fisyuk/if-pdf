@@ -1,53 +1,53 @@
-//! Класс «плавный цвет» (бриф S1-19, Р12; Контракт п. 1).
+//! Class 'smooth colour' (brief S1-19, R12; Contract item 1).
 //!
-//! Сторона даёт маску M: на пиксель — источник «плавного цвета» или ничего. Внутри M по
-//! каждой единице: |Δ| = 0 — «равно»; 1 ≤ |Δ| ≤ порога источника для разрядности растра
-//! — «плавный цвет»; больше — «выше порога». Пиксели выше порога — кандидаты допуска
-//! (решения Ильи 2026-11-28, вариант (Б), и 2026-11-29, варианты (А) и (1)). Пятно —
-//! 8-связное множество кандидатов одного источника в одной единице. В допуск идут пятна не
-//! больше [`Thresholds::smooth_spot`] пикселей (одиночные и пары); есть пятно больше — все
-//! кандидаты источника в единице «настоящие». Затем доля: кандидатов больше одного на
-//! [`Thresholds::smooth_per`] пикселей M источника в единице — тоже все «настоящие»;
-//! иначе они «плавный цвет».
-//! Пиксель вне M кандидатом не бывает (кроме «трещины» ниже) — его судит свой класс.
-//! Округления, сдвига, знакового теста и пометок «систематическое округление» и «16 бит»
-//! внутри M нет; эрозии нет. «Плавный цвет» принимается, как округление: итог — «совпал с
-//! допуском».
+//! The side gives a mask M: per pixel — a source of 'smooth colour' or nothing. Inside M for each
+//! unit: |Δ| = 0 — 'equal'; 1 ≤ |Δ| ≤ the threshold of the source for the bit depth of the raster —
+//! 'smooth colour'; greater — 'above the threshold'. Pixels above the threshold are candidates of
+//! the tolerance (Ilya's decisions 2026-11-28, variant (B), and 2026-11-29, variants (A) and (1)).
+//! A blob is an 8-connected set of candidates of one source in one unit. Blobs of not more than
+//! [`Thresholds::smooth_spot`] pixels (single ones and pairs) go into the tolerance; if there is a
+//! larger blob, all candidates of the source in the unit are 'real'. Then the share: more than one
+//! candidate per [`Thresholds::smooth_per`] pixels of M of the source in the unit — also all are
+//! 'real'; otherwise they are 'smooth colour'. A pixel outside M is never a candidate (except a
+//! 'crack' below) — its own class judges it. There is no rounding, shift, sign test, and no marks
+//! 'systematic rounding' and '16 bit' inside M; there is no erosion. 'Smooth colour' is accepted as
+//! rounding: the result is 'match within tolerance'.
 //!
-//! Край M патчей ([`Source::Patch`], типы 6–7; решение Ильи 2026-11-28, вариант (1)):
-//! пиксели, у которых в окне радиуса сдвига есть и пиксель M, и пиксель вне M. На краю
-//! пиксель, который объясняет «сдвиг», — «сдвиг на краю»: он не идёт в знаковый тест
-//! (группы, перекос страницы, «рассеянный перекос»); внутри M прежде — только выше порога.
-//! Не объяснил точный «сдвиг» — «плавный сдвиг» (решение координатора 2026-11-28 по (Б) и
-//! (1)): у A(i) в окне B и у B(i) в окне A есть отсчёт, отличный не больше порога T той же
-//! разрядности; тоже без знакового теста, отдельным счётом. «Трещина» стороны (решения
-//! координатора 2026-11-28 по (1) и по ревью диффа части 1б): пиксель вне M, у которого
-//! оба соседа по одному из четырёх направлений — в M патчей (щель ровно в 1 пиксель), а
-//! отсчёт эталона объяснён соседом стороны из M патчей (не больше T). «Трещины» — тоже
-//! кандидаты допуска своего источника, под тем же правилом пятен и доли: трещина и
-//! соседний пиксель выше порога — одно пятно; в допуске — «совпал с допуском» без
-//! знакового теста, отдельным счётом.
-//! Вне M — прежние классы. Маски нет — итог тот же, что у [`compare`](crate::compare).
+//! The edge of M of patches ([`Source::Patch`], types 6–7; Ilya's decision 2026-11-28, variant
+//! (1)): pixels whose window of the shift radius has both an M pixel and a pixel outside M. On the
+//! edge a pixel that a 'shift' explains is an 'edge shift': it does not go into the sign test
+//! (groups, page skew, 'scattered skew'); inside M before that — only above the threshold. What an
+//! exact 'shift' did not explain is a 'smooth shift' (coordinator's decision 2026-11-28 on (B) and
+//! (1)): A(i) has in the window of B and B(i) has in the window of A a sample that differs by not
+//! more than the threshold T of the same bit depth; also without a sign test, counted separately. A
+//! 'crack' of the side (coordinator's decisions 2026-11-28 on (1) and on the diff review of part
+//! 1b): a pixel outside M both of whose neighbours in one of the four directions are in the M of
+//! patches (a gap of exactly 1 pixel), and the sample of the reference is explained by the
+//! neighbour of the side from the M of patches (not more than T). 'Cracks' are also candidates of
+//! the tolerance of their source, under the same rule of blobs and share: a crack and a
+//! neighbouring pixel above the threshold are one blob; in the tolerance — 'match within tolerance'
+//! without a sign test, counted separately. Outside M — the earlier classes. No mask — the result
+//! is the same as for [`compare`](crate::compare).
 use std::collections::BTreeMap;
 
 use crate::classes::{self, Thresholds, UnitResults};
 use crate::{Bits, Rendered};
 
-/// Источник «плавного цвета» на пикселе стороны.
+/// Source of 'smooth colour' on a pixel of the side.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Source {
-    /// Шейдинг типов 1, 4, 5 (S1-19).
+    /// Shading of types 1, 4, 5 (S1-19).
     Shade,
-    /// Шейдинг-патчи типов 6, 7 (S1-19): край M — «сдвигом» без знакового теста.
+    /// Patch shading of types 6, 7 (S1-19): the edge of M — by 'shift' without a sign test.
     Patch,
-    /// Фильтр `/Interpolate` изображения (бриф S1-17, Р9, Р14): последнее значение
-    /// пикселя дал фильтр; сглаживающее увеличение маски ближайшим соседом в M не входит.
+    /// The `/Interpolate` filter of an image (brief S1-17, R9, R14): the filter gave the last pixel
+    /// value; the smoothing enlargement of the mask by the nearest neighbour is not part of M.
     Interpolate,
 }
 
 impl Source {
-    /// Машинное имя в `report.json`.
+    /// Machine name in `report.json`.
     pub fn code(self) -> &'static str {
         match self {
             Self::Shade => "shade",
@@ -64,13 +64,13 @@ impl Source {
         }
     }
 
-    /// Край M сверяется «сдвигом» без знакового теста.
+    /// The edge of M is compared by 'shift' without a sign test.
     pub fn edge(self) -> bool {
         matches!(self, Self::Patch)
     }
 }
 
-/// Порог в единицах устройства: (8 бит, 16 бит), как `rounding` и `wide16`.
+/// Threshold in device units: (8 bit, 16 bit), as `rounding` and `wide16`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Levels {
     pub eight: u32,
@@ -78,7 +78,7 @@ pub struct Levels {
 }
 
 impl Levels {
-    /// (T, 257·T): уровень 8 бит — 257 уровней 16 бит (65535 = 257·255).
+    /// (T, 257·T): a level of 8 bit is 257 levels of 16 bit (65535 = 257·255).
     pub const fn of_eight(t: u32) -> Self {
         Self {
             eight: t,
@@ -86,7 +86,7 @@ impl Levels {
         }
     }
 
-    /// Порог для разрядности растра.
+    /// Threshold for the bit depth of the raster.
     pub fn at(self, bits: Bits) -> u32 {
         match bits {
             Bits::Eight => self.eight,
@@ -95,37 +95,39 @@ impl Levels {
     }
 }
 
-/// T шейдингов — решение Ильи 2026-11-28, вариант (Б): 13 — наибольшая |Δ| типов 1, 4, 5
-/// в замере шага 0 «gs против gs» (`docs/tasks/S1-19/measurements.md`, §2, «**Порог.**»).
+/// T of shadings — Ilya's decision 2026-11-28, variant (B): 13 is the largest |Δ| of types 1, 4, 5
+/// in the measurement of step 0 'gs against gs' (`docs/tasks/S1-19/measurements.md`, §2,
+/// '**Threshold.**').
 pub const SMOOTH_SHADE: u32 = 13;
 
-/// Допуск шейдингов — то же решение: не больше 1 пикселя выше порога на 10 000 пикселей M.
+/// Tolerance of shadings — the same decision: not more than 1 pixel above the threshold per 10 000
+/// pixels of M.
 pub const SMOOTH_SHADE_PER: u64 = 10_000;
 
-/// Пятно шейдингов в допуске — решения Ильи 2026-11-29, варианты (А) и (1): связное
-/// множество кандидатов до 2 пикселей идёт в допуск, от 3 — ошибка. 2 — наибольшее пятно
-/// в замере «gs против gs» (`docs/tasks/S1-19/measurements.md`, §7).
+/// Blob of shadings in the tolerance — Ilya's decisions 2026-11-29, variants (A) and (1): a
+/// connected set of candidates of up to 2 pixels goes into the tolerance, from 3 — an error. 2 is
+/// the largest blob in the measurement 'gs against gs' (`docs/tasks/S1-19/measurements.md`, §7).
 pub const SMOOTH_SHADE_SPOT: u64 = 2;
-/// Порог интерполяции (бриф S1-17, Р9 вариант (А), Р14; до решения Ильи — вариант (А)):
-/// 8 бит — 0 (фильтр точен по `research/24` §4.4), 16 бит — 2 (путь K-кривой DeviceGray
-/// на `psdcmyk16`, §4.4 «Проверка»). Допуска нет (решение Ильи по S1-17 (А): порог без
-/// допуска; [`Thresholds::smooth_per`] — 0).
+/// Interpolation threshold (brief S1-17, R9 variant (A), R14; before Ilya's decision — variant
+/// (A)): 8 bit — 0 (the filter is exact by `research/24` §4.4), 16 bit — 2 (the K-curve path of
+/// DeviceGray on `psdcmyk16`, §4.4 'Check'). No tolerance (Ilya's decision on S1-17 (A): a
+/// threshold without tolerance; [`Thresholds::smooth_per`] is 0).
 pub const INTERPOLATE: Levels = Levels {
     eight: 0,
     sixteen: 2,
 };
 
-/// Маска стороны: источник на пиксель растра стороны, по строкам сверху вниз.
+/// Mask of the side: a source per pixel of the raster of the side, by rows from top to bottom.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Smooth {
     pub width: u32,
     pub height: u32,
-    /// `width × height` отсчётов; `None` — пиксель вне M.
+    /// `width × height` samples; `None` — the pixel is outside M.
     pub sources: Vec<Option<Source>>,
 }
 
 impl Smooth {
-    /// Пустая маска: ни одного пикселя в M.
+    /// An empty mask: no pixel in M.
     pub fn new(width: u32, height: u32) -> Self {
         let area = u64::from(width) * u64::from(height);
         Self {
@@ -139,20 +141,20 @@ impl Smooth {
         (x < self.width && y < self.height).then(|| y as usize * self.width as usize + x as usize)
     }
 
-    /// Источник пикселя; вне растра — `None`.
+    /// Source of a pixel; outside the raster — `None`.
     pub fn get(&self, x: u32, y: u32) -> Option<Source> {
         self.index(x, y)
             .and_then(|i| self.sources.get(i).copied().flatten())
     }
 
-    /// Поставить источник пикселя; вне растра — ничего.
+    /// Set the source of a pixel; outside the raster — nothing.
     pub fn set(&mut self, x: u32, y: u32, source: Option<Source>) {
         if let Some(slot) = self.index(x, y).and_then(|i| self.sources.get_mut(i)) {
             *slot = source;
         }
     }
 
-    /// Размер маски совпадает с растром стороны.
+    /// The mask size equals the raster of the side.
     pub(crate) fn fits(&self, side: &Rendered) -> bool {
         self.width == side.width
             && self.height == side.height
@@ -160,41 +162,41 @@ impl Smooth {
     }
 }
 
-/// Счёт «плавного цвета» одной единицы по одному источнику.
+/// Count of 'smooth colour' of one unit by one source.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SmoothStats {
     pub source: Source,
-    /// Порог источника для разрядности растра.
+    /// Threshold of the source for the bit depth of the raster.
     pub threshold: u32,
-    /// Пикселей M в общей части.
+    /// Pixels of M in the common part.
     pub mask: u64,
-    /// Пикселей «плавного цвета»: 1 ≤ |Δ| ≤ `threshold`.
+    /// Pixels of 'smooth colour': 1 ≤ |Δ| ≤ `threshold`.
     pub smooth: u64,
-    /// Пикселей M выше порога (без «сдвига на краю»): кандидаты допуска.
+    /// Pixels of M above the threshold (without 'edge shift'): candidates of the tolerance.
     pub above: u64,
-    /// Кандидаты допуска («выше порога» и «трещины») «настоящие»: есть пятно больше
-    /// [`Thresholds::smooth_spot`] или их больше допуска.
+    /// The candidates of the tolerance ('above the threshold' and 'cracks') are 'real': there is a
+    /// blob larger than [`Thresholds::smooth_spot`] or there are more of them than the tolerance.
     pub over: bool,
-    /// Пятен: 8-связных множеств из 2 и более кандидатов допуска этого источника, в том
-    /// числе в допуске (решения Ильи 2026-11-29, (А) и (1)).
+    /// Blobs: 8-connected sets of 2 or more candidates of the tolerance of this source, including
+    /// those in the tolerance (Ilya's decisions 2026-11-29, (A) and (1)).
     pub spots: u64,
-    /// Пикселей в наибольшем связном множестве кандидатов (одиночный — 1). 0 — кандидатов
-    /// нет или пятна не искались: итог источника решён долей (без допуска или доля
-    /// превышена), все кандидаты и так «настоящие».
+    /// Pixels in the largest connected set of candidates (a single one is 1). 0 — there are no
+    /// candidates or blobs were not searched: the result of the source is decided by the share (no
+    /// tolerance or the share is exceeded), all candidates are 'real' anyway.
     pub spot_max: u64,
-    /// «Сдвиг на краю» M ([`Source::edge`]), внутри M и рядом: без знакового теста.
+    /// 'Edge shift' of M ([`Source::edge`]), inside M and nearby: without a sign test.
     pub edge_shift: u64,
-    /// «Плавный сдвиг на краю»: сосед другой стороны в радиусе сдвига отличается не больше
-    /// `threshold` (точного совпадения нет); тоже без знакового теста.
+    /// 'Smooth shift' on the edge: a neighbour of the other side within the shift radius differs by
+    /// not more than `threshold` (there is no exact match); also without a sign test.
     pub edge_smooth: u64,
-    /// «Трещина» стороны у патчей: щель ровно в 1 пиксель вне M, отсчёт эталона объяснён
-    /// соседом из M (не больше `threshold`); кандидат допуска, как `above`; в допуске — без
-    /// знакового теста.
+    /// 'Crack' of the side at patches: a gap of exactly 1 pixel outside M, the reference sample is
+    /// explained by a neighbour from M (not more than `threshold`); a tolerance candidate, like
+    /// `above`; within the tolerance — without a sign test.
     pub edge_crack: u64,
-    /// Наибольшая |Δ| в M (вместе с «настоящими») и пикселей на ней.
+    /// The largest |Δ| in M (together with the 'real' ones) and the number of pixels at it.
     pub max_delta: u32,
     pub at_max: u64,
-    /// Гистограмма |Δ| от 1 до `threshold`: только непустые.
+    /// Histogram of |Δ| from 1 to `threshold`: non-empty bins only.
     pub histogram: BTreeMap<u32, u64>,
 }
 
@@ -218,7 +220,7 @@ impl SmoothStats {
         }
     }
 
-    /// Учесть пиксель M с |Δ| = `delta`; `true` — «плавный цвет».
+    /// Count an M pixel with |Δ| = `delta`; `true` — 'smooth colour'.
     pub(crate) fn note(&mut self, delta: u32) -> bool {
         self.mask += 1;
         match delta.cmp(&self.max_delta) {
@@ -238,9 +240,9 @@ impl SmoothStats {
     }
 }
 
-/// Сравнить растр стороны с эталоном с маской «плавного цвета» стороны.
-/// `compare(s, r, t) == compare_smooth(s, r, None, t)`; маска другого размера, чем растр
-/// стороны, — отказ `side.format`.
+/// Compare the raster of the side with the reference using the 'smooth colour' mask of the side.
+/// `compare(s, r, t) == compare_smooth(s, r, None, t)`; a mask of a size other than the raster of
+/// the side — refusal `side.format`.
 pub fn compare_smooth(
     side: &Rendered,
     reference: &Rendered,

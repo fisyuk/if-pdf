@@ -1,29 +1,31 @@
-//! Стенд сторожа PDF/X (бриф S1-53 П2б, шаг 5).
+//! The stand of the PDF/X guard (brief S1-53 P2b, step 5).
 //!
 //! ```text
-//! guard_stand <корень> <папка набора> > guard_stand.jsonl
+//! guard_stand <root> <set folder> > guard_stand.jsonl
 //! ```
 //!
-//! Набор — все `*.pdf` папки вглубь (по байтам пути, относительно `<корень>`); берутся файлы
-//! с заявкой по `identify` набора PDF/X. На каждый файл — четыре правки, на каждую — строка
-//! JSONL:
+//! The set is all `*.pdf` of the folder, deep (by path bytes, relative to `<root>`); the files
+//! taken are those with a claim by `identify` of the PDF/X set. Four edits per file, one JSONL row
+//! per edit:
 //!
-//! - `a` — правок нет; `b` — `put` объекта `/Info` тем же значением; `c` — первый поток
-//!   содержимого стр. 1 заново, распакованными байтами как `Plain`; `a`–`c` — `Refuse`;
-//! - `d` — поломка, `Drop`: среди заявок есть X-4 или X-4p — `/Perms` с `/DocMDP`
-//!   (`pdfx.perms`); иначе, кроме X-5*, — `apply_intent_edit` с `Remove(Some(GTS_PDFX))`
+//! - `a` — no edit; `b` — `put` of the `/Info` object with the same value; `c` — the first content
+//!   stream of page 1 anew, with the decompressed bytes as `Plain`; `a`–`c` — `Refuse`;
+//! - `d` — a breakage, `Drop`: among the claims there is X-4 or X-4p — `/Perms` with `/DocMDP`
+//!   (`pdfx.perms`); otherwise, except X-5*, — `apply_intent_edit` with `Remove(Some(GTS_PDFX))`
 //!   (`pdfx.oi.count`); X-5* — `skip`;
-//! - неприменимая правка (нет `/Info` по ссылке, потока, распаковки; снимать нечего — нет
-//!   намерений `GTS_PDFX`) — исход `skip`.
+//! - an inapplicable edit (no `/Info` by reference, no stream, no decompression; nothing to remove
+//!   — no `GTS_PDFX` intents) — outcome `skip`.
 //!
-//! Дата ведения d — `date::after_data` входа; её ошибка — d₀ = `2027-01-01T00:00:00Z`, код
-//! ошибки — в поле `date`. Запись без сторожа — `doc.save_options()` до `Guard::save`; затем
-//! отношения (1)/(1′)–(5) (`tests/common/relations.rs`) и сверх них для `d`: снятые заявки —
-//! ровно те, что сломаны в записи без сторожа (Т34 по паре отчётов), заявки выхода — заявки
-//! входа вне снятых. Поля строки: файл, заявки, правка, исход (`ok`, код ошибки, `skip`,
-//! `panic`), сломанные пары, снятые заявки, нарушенные отношения, SHA-256 выхода, `us` —
-//! время `Guard::save` в микросекундах. Два прогона сравниваются без поля `us`. Итоги — в
-//! stderr; код выхода 1 — паника, нарушенное отношение или исход вне ожидания.
+//! The maintenance date d is `date::after_data` of the input; its error — d₀ =
+//! `2027-01-01T00:00:00Z`, the error code is in field `date`. A write without the guard is
+//! `doc.save_options()` before `Guard::save`; then relations (1)/(1′)–(5)
+//! (`tests/common/relations.rs`) and beyond them for `d`: the removed claims are exactly those
+//! broken in the write without the guard (T34 by the pair of reports), the output claims are the
+//! input claims outside the removed. Row fields: file, claims, edit, outcome (`ok`, error code,
+//! `skip`, `panic`), broken pairs, removed claims, violated relations, SHA-256 of the output, `us`
+//! — the time of `Guard::save` in microseconds. Two runs are compared without field `us`. The
+//! totals go to stderr; exit code 1 — a panic, a violated relation or an outcome outside the
+//! expected.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 #[path = "../tests/common/relations.rs"]
@@ -48,10 +50,10 @@ use relations::Run;
 
 const EDITS: [&str; 4] = ["a", "b", "c", "d"];
 
-/// Все `*.pdf` папки вглубь; ссылки на папки не раскрываются, ссылки на файлы — берутся.
+/// All `*.pdf` of the folder, deep; links to folders are not followed, links to files are taken.
 fn walk(dir: &Path, key: &str, out: &mut Vec<(String, PathBuf)>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
-        eprintln!("папка не читается: {}", dir.display());
+        eprintln!("folder is not readable: {}", dir.display());
         return;
     };
     for entry in entries.flatten() {
@@ -81,8 +83,8 @@ fn same_claim(a: &Claim, b: &Claim) -> bool {
     a.part == b.part && a.carrier == b.carrier
 }
 
-/// Правка `edit` вызывающего: вид правки для отношений и поведение при поломке; `Err` —
-/// правка неприменима (причина).
+/// The caller's edit `edit`: the kind of edit for the relations and the behaviour on a breakage;
+/// `Err` — the edit is inapplicable (the cause).
 fn apply(
     edit: &str,
     doc: &mut Document,
@@ -136,8 +138,8 @@ fn apply(
     }
 }
 
-/// Первый поток содержимого стр. 1 заново: распакованные байты как `Plain`, словарь без
-/// ключей кодирования.
+/// The first content stream of page 1 anew: the decompressed bytes as `Plain`, the dictionary
+/// without encoding keys.
 fn rewrite_contents(doc: &mut Document) -> Result<(), String> {
     let page = doc
         .page(1)
@@ -179,8 +181,8 @@ fn rewrite_contents(doc: &mut Document) -> Result<(), String> {
     .map_err(|error| format!("put потока: {error}"))
 }
 
-/// Сверх отношений для `d`: заявки выхода — заявки входа вне снятых. «Снятые — ровно
-/// сломанные» считает `relations` ((1′) и (1)).
+/// Beyond the relations for `d`: the output claims are the input claims outside the removed. 'The
+/// removed are exactly the broken' is counted by `relations` ((1′) and (1)).
 fn dropped_relations(
     claims: &[Claim],
     output: &[u8],
@@ -197,7 +199,7 @@ fn dropped_relations(
         let gone = dropped.iter().any(|known| same_claim(known, claim));
         if !known || gone {
             out.push(format!(
-                "(г) заявка выхода {} вне ожидания",
+                "(g) the claim of the output {} is outside the expectation",
                 claim.part.name
             ));
         }
@@ -205,7 +207,7 @@ fn dropped_relations(
     Ok(out)
 }
 
-/// Одна правка файла: поля строки JSONL, кроме файла и заявок.
+/// One edit of a file: the JSONL row fields except the file and the claims.
 fn one(input: &[u8], edit: &str, claims: &[Claim], date: &Date) -> Value {
     let mut doc = match relations::open(input) {
         Ok(doc) => doc,
@@ -246,7 +248,7 @@ fn one(input: &[u8], edit: &str, claims: &[Claim], date: &Date) -> Value {
             if edit == "d" {
                 match dropped_relations(claims, output, &preserved.dropped) {
                     Ok(found) => violated.extend(found),
-                    Err(error) => violated.push(format!("(г) прогон: {error}")),
+                    Err(error) => violated.push(format!("(g) run: {error}")),
                 }
             }
             json!({
@@ -289,7 +291,7 @@ struct Tally {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [root, set] = args.as_slice() else {
-        eprintln!("guard_stand <корень> <папка набора>");
+        eprintln!("guard_stand <root> <set folder>");
         return ExitCode::from(2);
     };
     let root = Path::new(root);
@@ -358,7 +360,8 @@ fn main() -> ExitCode {
                 };
                 *tally.dropped.entry(label).or_insert(0) += 1;
             }
-            // Бриф, шаг 5: `Err(pdfx.maintain)` с причиной — норма, сверяется с переписью.
+            // The brief, step 5: `Err(pdfx.maintain)` with a cause is the norm, it is compared with
+            // the census.
             if outcome == "pdfx.maintain" {
                 tally.maintain += 1;
             }
@@ -376,28 +379,28 @@ fn main() -> ExitCode {
     }
     tally.times.sort_unstable();
     eprintln!(
-        "файлов {}, с заявкой {}, без заявки {}, не открыто {}, паник {}",
+        "files {}, with a claim {}, without a claim {}, not opened {}, panics {}",
         tally.files,
         tally.files - tally.unclaimed - tally.unopened,
         tally.unclaimed,
         tally.unopened,
         tally.panics
     );
-    eprintln!("дата: {:?}", tally.dates);
-    eprintln!("исходы: {:?}", tally.outcomes);
+    eprintln!("date: {:?}", tally.dates);
+    eprintln!("outcomes: {:?}", tally.outcomes);
     eprintln!("skip: {:?}", tally.skips);
     eprintln!("d, dropped: {:?}", tally.dropped);
     eprintln!(
-        "Err(pdfx.maintain) {} (сверить с переписью)",
+        "Err(pdfx.maintain) {} (check against the census)",
         tally.maintain
     );
     eprintln!(
-        "строк с нарушенным отношением {}, вне ожидания {}",
+        "rows with a violated relation {}, outside the expectation {}",
         tally.violated, tally.unexpected
     );
     if let (Some(max), false) = (tally.times.last(), tally.times.is_empty()) {
         eprintln!(
-            "Guard::save, мкс: медиана {}, максимум {max}",
+            "Guard::save, us: median {}, maximum {max}",
             tally.times[tally.times.len() / 2]
         );
     }

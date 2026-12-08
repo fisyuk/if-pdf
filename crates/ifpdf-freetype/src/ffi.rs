@@ -1,5 +1,5 @@
-//! Вызовы прослойки `csrc/shim.c`. Единственное место крейта с `unsafe`
-//! (кроме `ffi::homebrew` в тестах); наружу — безопасные обёртки.
+//! Calls of the shim `csrc/shim.c`. The only place of the crate with `unsafe` (except
+//! `ffi::homebrew` in tests); outward — safe wrappers.
 
 use std::ffi::{CString, c_char, c_int};
 use std::ptr::NonNull;
@@ -14,7 +14,7 @@ pub(crate) const STATUS_LOAD: c_int = 2;
 pub(crate) const STATUS_LIMIT: c_int = 3;
 pub(crate) const STATUS_USAGE: c_int = 4;
 
-/// Отказ прослойки: статус и ошибка.
+/// A shim refusal: status and error.
 pub(crate) type Fail = (c_int, Box<RawError>);
 
 pub(crate) const SEGMENT_MOVE: i32 = 0;
@@ -25,7 +25,7 @@ pub(crate) const SEGMENT_CUBIC: i32 = 3;
 /// `FT_GLYPH_FORMAT_OUTLINE` (`ftimage.h`): `FT_IMAGE_TAG('o','u','t','l')`.
 pub(crate) const GLYPH_FORMAT_OUTLINE: i32 = 0x6f75_746c;
 
-/// Число полей `pdfe_ft_layout`.
+/// The number of fields of `pdfe_ft_layout`.
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) const LAYOUT: usize = 24;
 
@@ -117,7 +117,7 @@ pub(crate) struct RawBitmap {
     pub pitch: i32,
 }
 
-/// Непрозрачные структуры прослойки.
+/// The shim's opaque structures.
 #[repr(C)]
 pub(crate) struct RawLibrary {
     _private: [u8; 0],
@@ -212,20 +212,19 @@ unsafe extern "C" {
     fn pdfe_ft_layout(out: *mut u64);
 }
 
-/// Владеющий указатель на библиотеку прослойки. FreeType не держит
-/// глобального состояния: библиотеку можно передать в другой поток, но не
-/// делить между потоками (`Library` — `Send`, не `Sync`).
+/// An owning pointer to the shim's library. FreeType keeps no global state: the library can be
+/// passed to another thread but not shared between threads (`Library` is `Send`, not `Sync`).
 pub(crate) struct LibraryHandle(NonNull<RawLibrary>);
 
-// SAFETY: прослойка и FreeType не держат глобального изменяемого состояния;
-// всё состояние библиотеки — в её структуре. Пользоваться ею можно из любого
-// потока по очереди; одновременный доступ исключает `Library: !Sync`.
+// SAFETY: the shim and FreeType keep no global mutable state; all the library's state is in its
+// structure. It can be used from any thread in turn; simultaneous access is excluded by `Library:
+// !Sync`.
 unsafe impl Send for LibraryHandle {}
 
 impl Drop for LibraryHandle {
     fn drop(&mut self) {
-        // SAFETY: указатель получен от `pdfe_ft_library_new`, грани библиотеки
-        // уже закрыты (каждая `Face` занимает `&Library`).
+        // SAFETY: the pointer was obtained from `pdfe_ft_library_new`, the library's faces are
+        // already closed (each `Face` borrows `&Library`).
         unsafe { pdfe_ft_library_done(self.0.as_ptr()) }
     }
 }
@@ -238,7 +237,7 @@ pub(crate) fn library_new(
 ) -> Result<LibraryHandle, Fail> {
     let mut out = std::ptr::null_mut();
     let mut err = RawError::new();
-    // SAFETY: выходные указатели — на свои переменные.
+    // SAFETY: the output pointers point to own variables.
     let status = unsafe {
         pdfe_ft_library_new(
             budget,
@@ -258,24 +257,24 @@ pub(crate) fn library_new(
 impl LibraryHandle {
     pub fn stats(&self) -> RawStats {
         let mut out = RawStats::default();
-        // SAFETY: живая библиотека, выход — своя структура.
+        // SAFETY: a live library, the output is an own structure.
         unsafe { pdfe_ft_library_stats(self.0.as_ptr(), &mut out) };
         out
     }
 
     pub fn version(&self) -> [i32; 3] {
         let mut out = [0i32; 3];
-        // SAFETY: живая библиотека, выход — массив из трёх чисел.
+        // SAFETY: a live library, the output is an array of three numbers.
         unsafe { pdfe_ft_library_version(self.0.as_ptr(), out.as_mut_ptr()) };
         out
     }
 
-    /// Новая грань из байтов; байты должны жить, пока жива грань.
+    /// A new face from bytes; the bytes must live as long as the face.
     pub fn face_new(&self, bytes: &[u8]) -> Result<FaceHandle, Fail> {
         let mut out = std::ptr::null_mut();
         let mut err = RawError::new();
-        // SAFETY: живая библиотека; байты живут не меньше грани — их держит
-        // `Face` в `Arc<[u8]>` рядом с `FaceHandle`.
+        // SAFETY: a live library; the bytes live at least as long as the face — they are held by
+        // the `Face` in an `Arc<[u8]>` beside the `FaceHandle`.
         let status = unsafe {
             pdfe_ft_face_new(
                 self.0.as_ptr(),
@@ -292,18 +291,18 @@ impl LibraryHandle {
     }
 }
 
-/// Владеющий указатель на грань прослойки.
+/// An owning pointer to the shim's face.
 pub(crate) struct FaceHandle(NonNull<RawFace>);
 
 impl Drop for FaceHandle {
     fn drop(&mut self) {
-        // SAFETY: указатель получен от `pdfe_ft_face_new`, библиотека жива
-        // (грань занимает `&Library`).
+        // SAFETY: the pointer was obtained from `pdfe_ft_face_new`, the library is alive (the face
+        // borrows `&Library`).
         unsafe { pdfe_ft_face_done(self.0.as_ptr()) }
     }
 }
 
-/// Итог вызова прослойки: `Ok` или (статус, ошибка).
+/// The result of a shim call: `Ok` or (status, error).
 pub(crate) type Status = Result<(), Fail>;
 
 fn status(code: c_int, err: RawError) -> Status {
@@ -328,31 +327,31 @@ impl FaceHandle {
             num_charmaps: 0,
             format: [0; 32],
         };
-        // SAFETY: живая грань, выход — своя структура.
+        // SAFETY: a live face, the output is an own structure.
         unsafe { pdfe_ft_face_info(self.ptr(), &mut out) };
         out
     }
 
     pub fn untrick(&mut self) {
-        // SAFETY: живая грань.
+        // SAFETY: a live face.
         unsafe { pdfe_ft_face_untrick(self.ptr()) }
     }
 
     pub fn charmap(&self, index: i32) -> Option<[i32; 3]> {
         let mut out = [0i32; 3];
-        // SAFETY: живая грань; индекс проверяет прослойка; выход — три числа.
+        // SAFETY: a live face; the shim checks the index; the output is three numbers.
         let code = unsafe { pdfe_ft_charmap(self.ptr(), index, out.as_mut_ptr()) };
         (code == STATUS_OK).then_some(out)
     }
 
     pub fn charmap_selected(&self) -> i32 {
-        // SAFETY: живая грань.
+        // SAFETY: a live face.
         unsafe { pdfe_ft_charmap_selected(self.ptr()) }
     }
 
     pub fn select_charmap(&mut self, index: i32) -> Status {
         let mut err = RawError::new();
-        // SAFETY: живая грань; индекс проверяет прослойка.
+        // SAFETY: a live face; the shim checks the index.
         let code = unsafe { pdfe_ft_select_charmap(self.ptr(), index, &mut err) };
         status(code, err)
     }
@@ -360,7 +359,7 @@ impl FaceHandle {
     pub fn char_index(&mut self, code: u32) -> Result<u32, Fail> {
         let mut out = 0u32;
         let mut err = RawError::new();
-        // SAFETY: живая грань; выход и ошибка — свои переменные.
+        // SAFETY: a live face; the output and the error are own variables.
         let code = unsafe { pdfe_ft_char_index(self.ptr(), code, &mut out, &mut err) };
         status(code, err).map(|()| out)
     }
@@ -371,7 +370,8 @@ impl FaceHandle {
         };
         let mut out = 0u32;
         let mut err = RawError::new();
-        // SAFETY: живая грань; имя — строка C на время вызова; выход и ошибка — свои.
+        // SAFETY: a live face; the name is a C string for the duration of the call; the output and
+        // the error are own.
         let code = unsafe { pdfe_ft_name_index(self.ptr(), name.as_ptr(), &mut out, &mut err) };
         status(code, err).map(|()| out)
     }
@@ -380,7 +380,8 @@ impl FaceHandle {
         let mut buf = [0 as c_char; 256];
         let mut found: c_int = 0;
         let mut err = RawError::new();
-        // SAFETY: живая грань; буфер на 256 байт, длина передана; выход и ошибка — свои.
+        // SAFETY: a live face; a 256-byte buffer, the length is passed; the output and the error
+        // are own.
         let code = unsafe {
             pdfe_ft_glyph_name(self.ptr(), gid, buf.as_mut_ptr(), 256, &mut found, &mut err)
         };
@@ -399,27 +400,27 @@ impl FaceHandle {
     pub fn sfnt_table(&mut self, tag: u32) -> Result<Option<u64>, Fail> {
         let mut len = -1i64;
         let mut err = RawError::new();
-        // SAFETY: живая грань; выход и ошибка — свои переменные.
+        // SAFETY: a live face; the output and the error are own variables.
         let code = unsafe { pdfe_ft_sfnt_table(self.ptr(), tag, &mut len, &mut err) };
         status(code, err).map(|()| u64::try_from(len).ok())
     }
 
     pub fn set_size(&mut self, width: i64, height: i64, xres: u32, yres: u32) -> Status {
         let mut err = RawError::new();
-        // SAFETY: живая грань, ошибка — своя структура.
+        // SAFETY: a live face, the error is an own structure.
         let code = unsafe { pdfe_ft_set_size(self.ptr(), width, height, xres, yres, &mut err) };
         status(code, err)
     }
 
     pub fn set_transform(&mut self, m: [i64; 4]) {
-        // SAFETY: живая грань; матрица — четыре числа.
+        // SAFETY: a live face; the matrix is four numbers.
         unsafe { pdfe_ft_set_transform(self.ptr(), m.as_ptr()) }
     }
 
     pub fn load(&mut self, gid: u32, flags: i32) -> Result<RawLoaded, Fail> {
         let mut out = RawLoaded::default();
         let mut err = RawError::new();
-        // SAFETY: живая грань, выходы — свои структуры.
+        // SAFETY: a live face, the outputs are own structures.
         let code = unsafe { pdfe_ft_load(self.ptr(), gid, flags, &mut out, &mut err) };
         status(code, err).map(|()| out)
     }
@@ -428,7 +429,7 @@ impl FaceHandle {
         let mut buf = vec![RawSegment::default(); cap];
         let mut len = 0usize;
         let mut err = RawError::new();
-        // SAFETY: живая грань; буфер на `cap` сегментов, длина передана.
+        // SAFETY: a live face; a buffer for `cap` segments, the length is passed.
         let code =
             unsafe { pdfe_ft_outline(self.ptr(), buf.as_mut_ptr(), cap, &mut len, &mut err) };
         status(code, err)?;
@@ -439,14 +440,14 @@ impl FaceHandle {
     pub fn render_mono(&mut self, ppem: u16) -> Result<(RawBitmap, Vec<u8>), Fail> {
         let mut out = RawBitmap::default();
         let mut err = RawError::new();
-        // SAFETY: живая грань, выходы — свои структуры.
+        // SAFETY: a live face, the outputs are own structures.
         let code = unsafe { pdfe_ft_render_mono(self.ptr(), ppem, &mut out, &mut err) };
         status(code, err)?;
         let row = out.pitch.unsigned_abs() as usize;
         let len = row.saturating_mul(out.rows as usize);
         let mut bits = vec![0u8; len];
-        // SAFETY: живая грань; буфер ровно на |pitch| × rows байт — столько
-        // прослойка и копирует, иначе возвращает USAGE без записи.
+        // SAFETY: a live face; the buffer is exactly |pitch| × rows bytes — that is how much the
+        // shim copies, otherwise it returns USAGE without writing.
         let code = unsafe { pdfe_ft_bitmap_copy(self.ptr(), bits.as_mut_ptr(), len) };
         let mut err = RawError::new();
         err.code = 0;
@@ -457,25 +458,25 @@ impl FaceHandle {
 
 pub(crate) fn matrix_multiply(a: [i64; 4], b: [i64; 4]) -> [i64; 4] {
     let mut out = b;
-    // SAFETY: обе матрицы — по четыре числа.
+    // SAFETY: both matrices are four numbers each.
     unsafe { pdfe_ft_matrix_multiply(a.as_ptr(), out.as_mut_ptr()) };
     out
 }
 
 pub(crate) fn mul_fix(a: i64, b: i64) -> i64 {
-    // SAFETY: чистая функция над числами.
+    // SAFETY: a pure function over numbers.
     unsafe { pdfe_ft_mul_fix(a, b) }
 }
 
 pub(crate) fn long_bits() -> u32 {
-    // SAFETY: чистая функция.
+    // SAFETY: a pure function.
     unsafe { pdfe_ft_long_bits() }.unsigned_abs()
 }
 
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) fn layout() -> [u64; LAYOUT] {
     let mut out = [0u64; LAYOUT];
-    // SAFETY: массив ровно на `PDFE_FT_LAYOUT` чисел.
+    // SAFETY: an array of exactly `PDFE_FT_LAYOUT` numbers.
     unsafe { pdfe_ft_layout(out.as_mut_ptr()) };
     out
 }

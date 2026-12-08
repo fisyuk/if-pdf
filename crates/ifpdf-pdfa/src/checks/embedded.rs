@@ -1,17 +1,16 @@
-//! Вложенные файлы (строка 48; бриф S1-60 П2а, Т33, Т19): ч.1 — 6.1.11; ч.2 — 6.8-2, -5;
-//! ч.3 — 6.8-1…-4.
+//! Embedded files (row 48; brief S1-60 P2a, T33, T19): part 1 — 6.1.11; part 2 — 6.8-2, -5; part 3
+//! — 6.8-1…-4.
 //!
-//! Спецификация вложенного файла — достижимый словарь с `/EF` (ISO 19005-3, 6.8; прил. E,
-//! E.2, прим. 2), опознанный по месту, а вне мест — по типу (Т33, П2б-1); вложенный файл —
-//! каждый поток словаря `/EF`, один раз на объект. Словари, массивы `/AF` и места
-//! собирает обход достижимого (`objects::reachable`).
+//! A file specification is a reachable dictionary with `/EF` (ISO 19005-3, 6.8; Annex E, E.2, Note
+//! 2), recognized by place, and outside the places — by type (T33, P2b-1); an embedded file is each
+//! stream of the `/EF` dictionary, once per object. The dictionaries, the `/AF` arrays and the
+//! places are gathered by the traversal of the reachable (`objects::reachable`).
 //!
-//! Nested PDF (part 2, 6.8-5; Т19, S1-60-P3b T104): the stream is opened in memory and its
-//! claim is read: it does not open or claims neither part 1 nor part 2 — a violation; with
-//! a claim of part 1 or 2 it is checked by level B of that part (`checks/nested.rs`):
-//! `Conforms` — the rule holds, `Fails` — a violation that names the rules of the nested
-//! file, `Undetermined` or deeper than `nested::DEPTH` — "unchecked" (`Engine`). Nothing
-//! is written to disk.
+//! Nested PDF (part 2, 6.8-5; T19, S1-60-P3b T104): the stream is opened in memory and its claim is
+//! read: it does not open or claims neither part 1 nor part 2 — a violation; with a claim of part 1
+//! or 2 it is checked by level B of that part (`checks/nested.rs`): `Conforms` — the rule holds,
+//! `Fails` — a violation that names the rules of the nested file, `Undetermined` or deeper than
+//! `nested::DEPTH` — "unchecked" (`Engine`). Nothing is written to disk.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_conform::Cause;
@@ -23,7 +22,7 @@ use super::nested::{OPENED as NESTED, Outcome, outcome};
 use super::{Ctx, Got, at, at_key};
 use crate::claim::{PDFAID, metadata_stream};
 
-/// Правила строки 48 части `number`.
+/// The row 48 rules of part `number`.
 fn rules(number: u8) -> &'static [&'static str] {
     match number {
         1 => &["6.1.11-1"],
@@ -49,15 +48,15 @@ pub(super) fn run(cx: &mut Ctx<'_>) {
     }
     let specs = std::mem::take(&mut cx.found.specs);
     let mut streams = BTreeSet::new();
-    // Итоги опознания по номерам объектов: общий `/EF` у многих спецификаций смотрится один
-    // раз; словарь `/EF` по ссылке — тоже один раз (его потоки уже в `streams`).
+    // The recognition results by object number: a shared `/EF` of many specifications is looked at
+    // once; an `/EF` dictionary by reference — also once (its streams are already in `streams`).
     let mut kinds = Kinds::default();
     let mut ef_seen = BTreeSet::new();
     for spec in &specs {
         match recognized(cx, spec, &mut kinds) {
             Some(true) => {}
             Some(false) => continue,
-            // Бюджет шагов кончился: правила строки 48 уже «не проверено».
+            // The step budget ran out: the row 48 rules are already 'unchecked'.
             None => break,
         }
         let place = at(spec.id.or(Some(spec.owner)));
@@ -134,19 +133,21 @@ pub(super) fn run(cx: &mut Ctx<'_>) {
     }
 }
 
-/// Итоги опознания: словарь `/EF` по ссылке — есть ли в нём поток; значение `/EF` — поток ли.
+/// The recognition results: an `/EF` dictionary by reference — whether it has a stream; an `/EF`
+/// value — whether it is a stream.
 #[derive(Default)]
 struct Kinds {
     ef: BTreeMap<ObjId, bool>,
     values: BTreeMap<ObjId, bool>,
 }
 
-/// Спецификация ли словарь с `/EF` (Т33): место главнее типа. На месте — значение дерева
-/// `/EmbeddedFiles` (ISO 32000-1, табл. 31), `/FS` аннотации `FileAttachment` (табл. 184),
-/// в ч.3 — элемент массива `/AF` (ISO 19005-3, прил. E) — при любом `/Type`. Вне мест — по
-/// типу (табл. 44): `/Type /Filespec` — да, иной `/Type` — нет; без `/Type` — если `/EF` —
-/// словарь и хоть одно его значение — поток. Загрузки — в счёт бюджета шагов; итог по
-/// значению `/EF` — в `kinds`. Бюджет кончился — `None` (правила строки 48 «не проверено»).
+/// Whether a dictionary with `/EF` is a specification (T33): the place outranks the type. At a
+/// place — a value of the `/EmbeddedFiles` tree (ISO 32000-1, Table 31), the `/FS` of a
+/// `FileAttachment` annotation (Table 184), in part 3 — an element of an `/AF` array (ISO 19005-3,
+/// Annex E) — with any `/Type`. Outside the places — by type (Table 44): `/Type /Filespec` — yes,
+/// another `/Type` — no; without `/Type` — if `/EF` is a dictionary and at least one of its values
+/// is a stream. The loads are charged to the step budget; the result by `/EF` value goes into
+/// `kinds`. The budget ran out — `None` (the row 48 rules 'unchecked').
 fn recognized(cx: &mut Ctx<'_>, spec: &super::Spec, kinds: &mut Kinds) -> Option<bool> {
     let number = cx.number;
     let placed = spec.placed
@@ -181,8 +182,8 @@ fn recognized(cx: &mut Ctx<'_>, spec: &super::Spec, kinds: &mut Kinds) -> Option
     Some(found)
 }
 
-/// Есть ли среди значений словаря `/EF` поток; загрузки — в счёт бюджета, итог по номеру —
-/// в `kinds`. Бюджет кончился — `None`.
+/// Whether there is a stream among the values of the `/EF` dictionary; the loads are charged to the
+/// budget, the result by number goes into `kinds`. The budget ran out — `None`.
 fn has_stream(cx: &mut Ctx<'_>, ef: &Dict, kinds: &mut BTreeMap<ObjId, bool>) -> Option<bool> {
     let number = cx.number;
     for (_, value) in ef.iter() {
@@ -212,7 +213,8 @@ fn has_stream(cx: &mut Ctx<'_>, ef: &Dict, kinds: &mut BTreeMap<ObjId, bool>) ->
     Some(false)
 }
 
-/// Знак лексемы MIME (RFC 2045, 5.1): US-ASCII, не пробел, не управляющий, не tspecials.
+/// A MIME token character (RFC 2045, 5.1): US-ASCII, not a space, not a control character, not
+/// tspecials.
 fn token(part: &[u8]) -> bool {
     !part.is_empty()
         && part
@@ -220,7 +222,7 @@ fn token(part: &[u8]) -> bool {
             .all(|&byte| byte.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?=".contains(&byte))
 }
 
-/// Вид `тип/подтип` (RFC 2045, 5.1).
+/// The form `type/subtype` (RFC 2045, 5.1).
 fn mime_type(name: &[u8]) -> bool {
     let mut parts = name.splitn(2, |&byte| byte == b'/');
     match (parts.next(), parts.next()) {
@@ -229,8 +231,8 @@ fn mime_type(name: &[u8]) -> bool {
     }
 }
 
-/// 6.8-1 (ч.3): MIME — `/Subtype` потока вложенного файла, нет — `/Subtype`
-/// спецификации (Т33: опечатка E.1).
+/// 6.8-1 (part 3): the MIME is the `/Subtype` of the embedded file stream, if absent — the
+/// `/Subtype` of the specification (T33: a typo in E.1).
 fn mime(cx: &mut Ctx<'_>, id: ObjId, stream: &Stream, spec: &Dict) {
     let own = cx.value(&stream.dict, b"Subtype", &["6.8-1"]);
     let own = own.as_ref().and_then(Got::name).map(<[u8]>::to_vec);
@@ -259,7 +261,7 @@ fn mime(cx: &mut Ctx<'_>, id: ObjId, stream: &Stream, spec: &Dict) {
     }
 }
 
-/// 6.8-5 (ч.2): вложенный файл — PDF/A-1 или PDF/A-2 (Т19).
+/// 6.8-5 (part 2): the embedded file is PDF/A-1 or PDF/A-2 (T19).
 fn nested(cx: &mut Ctx<'_>, id: ObjId, stream: &Stream) {
     const RULE: &str = "6.8-5";
     let later = "the nested PDF/A is not checked";

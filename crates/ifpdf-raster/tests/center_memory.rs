@@ -1,8 +1,9 @@
-//! Память правила «центр» (ревью диффа S1-18 шага 4, Н9): пик выделений заливки не
-//! больше её оценки `Work::memory` и итога с запасом роста ×2 — строки, группы трапеций
-//! и ключи групп входят в оценку до выделения. Итог в проверке предела оценён 8 байтами
-//! на точку, а точек не меньше двух на отрезок: не меньше двух итогов. Счётный распределитель — только в этом бинарнике;
-//! `realloc` считается как `alloc(new)`, затем `dealloc(old)`.
+//! The memory of the 'centre' rule (diff review of S1-18 step 4, N9): the peak of the fill
+//! allocations is no more than its estimate `Work::memory` and the result with a growth reserve ×2
+//! — rows, trapezoid groups and group keys enter the estimate before allocation. The result in the
+//! limit check is estimated at 8 bytes per point, and there are no fewer than two points per
+//! segment: no fewer than two results. The counting allocator is only in this binary; `realloc` is
+//! counted as `alloc(new)`, then `dealloc(old)`.
 #![allow(unsafe_code)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -20,10 +21,10 @@ fn grow(size: usize) {
     PEAK.fetch_max(now, Ordering::Relaxed);
 }
 
-// SAFETY: каждый вызов передаётся системному распределителю как есть; счётчики — атомарные.
+// SAFETY: each call is passed to the system allocator as is; the counters are atomic.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -32,13 +33,13 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` выделен этим же распределителем с этим `layout`.
+        // SAFETY: `ptr` was allocated by this same allocator with this `layout`.
         unsafe { System.dealloc(ptr, layout) };
         CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        // SAFETY: `ptr` и `layout` — от этого распределителя; новый размер не 0.
+        // SAFETY: `ptr` and `layout` are from this allocator; the new size is not 0.
         let p = unsafe { System.realloc(ptr, layout, new_size) };
         if !p.is_null() {
             grow(new_size);
@@ -51,9 +52,9 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// `stripes` полос шириной 1 пиксель через `rows` строк: на каждой строке столько же
-/// отрезков. С `curves` — у каждой полосы вырожденная кривая (вариант построчный при
-/// flatness 0,5), без — только отрезки (трапеции).
+/// `stripes` strips 1 pixel wide through `rows` rows: each row has the same number of spans. With
+/// `curves` — each strip has a degenerate curve (the row-by-row variant at flatness 0.5), without —
+/// only segments (trapezoids).
 fn stripes(stripes: u32, rows: u32, curves: bool) -> Path {
     let mut path = Path::new([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
     let h = f64::from(rows);
@@ -100,12 +101,12 @@ fn center_peak_within_estimate() {
         let peak = (PEAK.load(Ordering::Relaxed) - base) as u64;
         let bound = work.memory + 2 * runs.memory();
         eprintln!(
-            "кривые {curves}: пик {peak}, оценка {}, итог {}, отрезков {}",
+            "curves {curves}: peak {peak}, estimate {}, result {}, segments {}",
             work.memory,
             runs.memory(),
             runs.spans()
         );
-        assert_eq!(runs.spans(), (n * h) as usize, "кривые {curves}");
-        assert!(peak <= bound, "кривые {curves}: пик {peak} > {bound}");
+        assert_eq!(runs.spans(), (n * h) as usize, "curves {curves}");
+        assert!(peak <= bound, "curves {curves}: peak {peak} > {bound}");
     }
 }

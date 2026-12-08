@@ -1,6 +1,6 @@
-//! Шрифты и текст (бриф S1-27, Р16–Р20; A7): встраивание подмножества, своя пересборка
-//! sfnt, права `fsType`, составные глифы, рост набора, `Whole`, `ToUnicode`, откаты
-//! фиксации, отказы и пределы.
+//! Fonts and text (brief S1-27, R16–R20; A7): subset embedding, own sfnt reassembly, `fsType`
+//! rights, composite glyphs, set growth, `Whole`, `ToUnicode`, commit rollbacks, refusals and
+//! limits.
 mod common;
 
 use std::collections::BTreeMap;
@@ -30,7 +30,7 @@ fn text<'a>(font: FontId, chars: &'a str) -> Text<'a> {
     }
 }
 
-/// Страница с одной строкой текста.
+/// A page with one line of text.
 fn put(
     draw: &mut Draw,
     doc: &mut Document,
@@ -51,7 +51,7 @@ fn name_of(dict: &Dict, key: &[u8]) -> String {
     String::from_utf8(dict.get(key).unwrap().as_name().unwrap().to_vec()).unwrap()
 }
 
-/// Объекты одного шрифта по ссылкам от Type 0.
+/// The objects of one font by references from Type 0.
 #[derive(Debug)]
 struct FontSet {
     type0: (ObjId, Dict),
@@ -97,7 +97,7 @@ fn font_objects(doc: &Document) -> usize {
     })
 }
 
-/// Отображение `ToUnicode` разбором своего CMap: CID → строка.
+/// The `ToUnicode` mapping by parsing its own CMap: CID → string.
 fn to_unicode(bytes: &[u8]) -> BTreeMap<u16, String> {
     let text = String::from_utf8(bytes.to_vec()).unwrap();
     let mut out = BTreeMap::new();
@@ -123,10 +123,10 @@ fn to_unicode(bytes: &[u8]) -> BTreeMap<u16, String> {
     out
 }
 
-/// `/W` → CID → ширина.
+/// `/W` → CID → width.
 fn widths(cid: &Dict) -> BTreeMap<u16, f64> {
     let Object::Array(items) = cid.get(b"W").unwrap() else {
-        panic!("/W не массив");
+        panic!("/W is not an array");
     };
     let mut out = BTreeMap::new();
     for pair in items.chunks(2) {
@@ -138,7 +138,7 @@ fn widths(cid: &Dict) -> BTreeMap<u16, f64> {
     out
 }
 
-/// Коды `Tj` содержимого страницы `number` по порядку.
+/// The `Tj` codes of the content of page `number` in order.
 fn codes(doc: &Document, number: usize) -> Vec<u16> {
     let page = doc.page(number).unwrap().unwrap();
     let id = common::reference(page.dict(), b"Contents");
@@ -159,8 +159,8 @@ fn codes(doc: &Document, number: usize) -> Vec<u16> {
     out
 }
 
-/// Встраивание строки: запись → открытие без предупреждений, интерпретатор без
-/// замечаний, `BaseFont`, `ToUnicode` и `/W` против `measure`. Итог — документ.
+/// Embedding a string: write → open without warnings, the interpreter without remarks, `BaseFont`,
+/// `ToUnicode` and `/W` against `measure`. The result is a document.
 fn embed(font: Arc<[u8]>, chars: &str, cff: bool) -> Document {
     let mut doc = new_doc();
     let mut draw = draw();
@@ -194,11 +194,11 @@ fn embed(font: Arc<[u8]>, chars: &str, cff: bool) -> Document {
         name_of(&set.cid.1, b"Subtype"),
         if cff { "CIDFontType0" } else { "CIDFontType2" }
     );
-    // `ToUnicode` обратно — та же строка по кодам содержимого.
+    // `ToUnicode` back — the same string by the content codes.
     let map = to_unicode(&data(&back, set.to_unicode));
     let shown: String = codes(&back, 1).iter().map(|c| map[c].as_str()).collect();
     assert_eq!(shown, chars);
-    // `/W` × size/1000 по кодам = `measure`.
+    // `/W` × size/1000 by the codes = `measure`.
     let w = widths(&set.cid.1);
     let total: f64 = codes(&back, 1).iter().map(|c| w[c] * 12.0 / 1000.0).sum();
     let measured = draw.measure(info.id, 12.0, chars, 0.0).unwrap();
@@ -224,7 +224,7 @@ fn cff_subset_reads_back() {
 
 #[test]
 fn cff_subset_ros_is_adobe_identity() {
-    // ROS верхнего словаря встроенной CFF — разбор `ifpdf-font` (свой разборщик CFF).
+    // ROS of the top dictionary of the embedded CFF — the `ifpdf-font` parse (its own CFF parser).
     let doc = embed(fixture("otf-cff.otf"), "Hello", true);
     let set = &font_sets(&doc)[0];
     let cff = data(&doc, set.file);
@@ -234,8 +234,8 @@ fn cff_subset_ros_is_adobe_identity() {
     assert_eq!(ros, Some((b"Adobe".to_vec(), b"Identity".to_vec(), 0)));
 }
 
-/// ROS CFF разбором INDEX и верхнего DICT (CFF spec, Adobe TN #5176 §8, §9, оператор
-/// 12 30).
+/// The CFF ROS by parsing the INDEX and the top DICT (CFF spec, Adobe TN #5176 §8, §9, operator 12
+/// 30).
 fn ros(cff: &[u8]) -> Option<(Vec<u8>, Vec<u8>, i64)> {
     fn index(data: &[u8], at: usize) -> Option<(Vec<Vec<u8>>, usize)> {
         let count = usize::from(u16::from_be_bytes([data[at], data[at + 1]]));
@@ -310,7 +310,7 @@ fn ros(cff: &[u8]) -> Option<(Vec<u8>, Vec<u8>, i64)> {
     None
 }
 
-/// Программа шрифта единственного встроенного шрифта страницы со строкой.
+/// The font program of the only embedded font of a page with a string.
 fn program_of(font: &[u8], chars: &str) -> Vec<u8> {
     let mut doc = new_doc();
     let mut draw = draw();
@@ -321,9 +321,9 @@ fn program_of(font: &[u8], chars: &str) -> Vec<u8> {
 
 #[test]
 fn directory_order_does_not_change_subset() {
-    // Р16: каталог задом наперёд и с переставленными первой и последней записями —
-    // подмножество то же, что у исходника (`subsetter` 0.2.6 ищет таблицы двоичным
-    // поиском по каталогу как в файле — замер `method/sort_probe.rs`).
+    // R16: a directory backwards and with the first and last entries swapped — the same subset as
+    // for the original (`subsetter` 0.2.6 looks for tables by binary search over the directory as
+    // in the file — the measurement `method/sort_probe.rs`).
     for (name, chars) in [
         ("pdfetest-sans.ttf", "Hello Привет"),
         ("otf-cff.otf", "Hello"),
@@ -348,7 +348,7 @@ fn directory_order_does_not_change_subset() {
 fn directory_refusals() {
     let font = fixture("pdfetest-sans.ttf");
     let mut draw = draw();
-    // Повтор тега: вторая запись получает тег первой.
+    // A repeated tag: the second entry gets the tag of the first.
     let mut twice = font.to_vec();
     let first: [u8; 4] = twice[12..16].try_into().unwrap();
     twice[28..32].copy_from_slice(&first);
@@ -358,7 +358,7 @@ fn directory_refusals() {
         (ErrorKind::Input, "draw.font"),
         "{error}"
     );
-    // Запись за концом данных: длина последней записи сверх файла.
+    // An entry past the end of the data: the length of the last entry beyond the file.
     let mut beyond = font.to_vec();
     let at = 12 + 16 * (sfnt::directory_len(&font) - 1) + 12;
     beyond[at..at + 4].copy_from_slice(&(font.len() as u32).to_be_bytes());
@@ -370,7 +370,8 @@ fn directory_refusals() {
     );
 }
 
-/// Коллекция `ttcf` из двух шрифтов: смещения таблиц членов — от начала файла.
+/// A `ttcf` collection of two fonts: the table offsets of the members are from the start of the
+/// file.
 fn collection(fonts: &[&[u8]]) -> Vec<u8> {
     let header = 12 + 4 * fonts.len();
     let mut out = b"ttcf".to_vec();
@@ -409,7 +410,7 @@ fn collection_member_by_index() {
         let info = draw.font(ttc.clone(), index).unwrap();
         put(&mut draw, &mut doc, info.id, "Привет").unwrap();
         let member = data(&doc, font_sets(&doc)[0].file);
-        assert_eq!(member, program_of(alone, "Привет"), "член {index}");
+        assert_eq!(member, program_of(alone, "Привет"), "member {index}");
     }
     let error = draw().font(ttc, 2).unwrap_err();
     assert_eq!(
@@ -422,7 +423,7 @@ fn collection_member_by_index() {
 #[test]
 fn refusals() {
     let mut draw = draw();
-    // Символа нет в шрифте — список символов, без `.notdef`.
+    // A character not in the font — the list of characters, without `.notdef`.
     let info = draw.font(fixture("pdfetest-sans.ttf"), 0).unwrap();
     let mut canvas = draw.canvas();
     let error = canvas.text(&text(info.id, "A中bア")).unwrap_err();
@@ -435,7 +436,7 @@ fn refusals() {
         "{error}"
     );
     drop(canvas);
-    // Type 1, голый CFF, CFF2, без cmap.
+    // Type 1, bare CFF, CFF2, no cmap.
     for (name, bytes) in [
         ("t1.pfb", fixture("t1.pfb").to_vec()),
         ("type1c-2048.cff", fixture("type1c-2048.cff").to_vec()),
@@ -454,9 +455,9 @@ fn refusals() {
             "{name}: {error}"
         );
     }
-    // Только символьный `cmap` (1,0) и `post` 3.0 без имён глифов: FreeType 2.15 не из
-    // чего синтезировать Unicode-cmap (с именами `post` он его синтезирует, и шрифт
-    // принимается — `result.md`).
+    // Only a symbolic `cmap` (1,0) and `post` 3.0 without glyph names: FreeType 2.15 has nothing to
+    // synthesize a Unicode cmap from (with `post` names it synthesizes one, and the font is
+    // accepted — `result.md`).
     let font = fixture("pdfetest-sans.ttf");
     let mut post = sfnt::table(&font, b"post");
     post.truncate(32);
@@ -483,15 +484,15 @@ fn refusals() {
 
 #[test]
 fn composite_glyphs_counted_outside_set() {
-    // «Привет мир»: 8 разных символов + `.notdef` = 9 номеров; компоненты составных
-    // кириллических глифов вне набора `glyf::closure` дописывает после них — 12
-    // глифов подмножества (замер повторного ревью, `review.md`, п. 1).
+    // 'Privet mir' (in Cyrillic): 8 distinct characters + `.notdef` = 9 numbers; the components of
+    // composite Cyrillic glyphs outside the set are appended after them by `glyf::closure` — 12
+    // glyphs of the subset (re-review measurement, `review.md`, item 1).
     for name in ["pdfetest-sans.ttf", "liberation/LiberationSans-Regular.ttf"] {
         let program = program_of(&fixture(name), "Привет мир");
         assert_eq!(sfnt::program_glyphs(&program), 12, "{name}");
     }
-    // CFF: компонент нет — глифов программы (`FontFile3`, по FreeType) столько же, сколько
-    // номеров: разные символы «Hello» и `.notdef` (ревью диффа посадки 2, п. 13).
+    // CFF: no components — the glyphs of the program (`FontFile3`, by FreeType) are as many as the
+    // numbers: the distinct characters of 'Hello' and `.notdef` (diff review of part 2, item 13).
     let mut doc = new_doc();
     let mut draw = draw();
     let info = draw.font(fixture("otf-cff.otf"), 0).unwrap();
@@ -519,7 +520,7 @@ fn growing_set_rewrites_same_objects() {
     put(&mut draw, &mut doc, info.id, "abc").unwrap();
     let (_, second) = reopen(&doc);
     let after = &font_sets(&second)[0];
-    assert_eq!(font_sets(&second).len(), 1, "один шрифт");
+    assert_eq!(font_sets(&second).len(), 1, "one font");
     assert_eq!(
         (
             before.type0.0,
@@ -535,13 +536,13 @@ fn growing_set_rewrites_same_objects() {
             after.file,
             after.to_unicode
         ),
-        "те же номера объектов"
+        "same object numbers"
     );
     let tag_after = name_of(&after.type0.1, b"BaseFont");
-    assert_ne!(tag_before[..6], tag_after[..6], "тег сменился");
+    assert_ne!(tag_before[..6], tag_after[..6], "the tag changed");
     assert_eq!(tag_before[6..], tag_after[6..]);
     assert_eq!(widths(&after.cid.1).len(), 3);
-    // Обе страницы показывают свои строки через тот же `ToUnicode`.
+    // Both pages show their strings through the same `ToUnicode`.
     let map = to_unicode(&data(&second, after.to_unicode));
     for (number, chars) in [(1, "ab"), (2, "abc")] {
         let shown: String = codes(&second, number)
@@ -550,15 +551,14 @@ fn growing_set_rewrites_same_objects() {
             .collect();
         assert_eq!(shown, chars);
     }
-    // Тот же набор — объекты шрифта не переписываются (байты файла растут только на
-    // страницу).
+    // The same set — the font objects are not rewritten (the file bytes grow only by the page).
     put(&mut draw, &mut doc, info.id, "cab").unwrap();
     let (_, third) = reopen(&doc);
     assert_eq!(
         name_of(&font_sets(&third)[0].type0.1, b"BaseFont"),
         tag_after
     );
-    // Два подмножества разных шрифтов — разные теги.
+    // Two subsets of different fonts — different tags.
     let other = draw.font(fixture("otf-cff.otf"), 0).unwrap();
     put(&mut draw, &mut doc, other.id, "ab").unwrap();
     let (_, fourth) = reopen(&doc);
@@ -570,7 +570,8 @@ fn growing_set_rewrites_same_objects() {
     assert_ne!(tags[0], tags[1]);
 }
 
-/// Права встраивания правкой `OS/2.fsType` копии `pdfetest-sans.ttf` (версия `OS/2` 3).
+/// The embedding rights by editing `OS/2.fsType` of a copy of `pdfetest-sans.ttf` (`OS/2` version
+/// 3).
 fn rights(fs_type: u16, version: Option<u16>) -> Arc<[u8]> {
     Arc::from(sfnt::with_fs_type(
         &fixture("pdfetest-sans.ttf"),
@@ -632,7 +633,7 @@ fn fs_type_rules() {
 
 #[test]
 fn restricted_font_text_is_outlined_text() {
-    // Запрет (0x0002): `canvas.text` пишет те же операторы, что `text_outlined`.
+    // The ban (0x0002): `canvas.text` writes the same operators as `text_outlined`.
     let mut draw = draw();
     let info = draw.font(rights(0x0002, None), 0).unwrap();
     let mut doc = new_doc();
@@ -656,8 +657,8 @@ fn restricted_font_text_is_outlined_text() {
 
 #[test]
 fn whole_font_program_written_once() {
-    // 0x0100: весь шрифт, CID = исходный номер, тега нет; программа — один раз, `/W` и
-    // `ToUnicode` переписываются по употреблённым глифам.
+    // 0x0100: the whole font, CID = the original number, no tag; the program once, `/W` and
+    // `ToUnicode` are rewritten by the used glyphs.
     let mut doc = new_doc();
     let mut draw = draw();
     let info = draw.font(rights(0x0100, None), 0).unwrap();
@@ -671,18 +672,18 @@ fn whole_font_program_written_once() {
         sfnt::num_glyphs(&fixture("pdfetest-sans.ttf"))
     );
     let base = name_of(&before.type0.1, b"BaseFont");
-    assert!(!base.contains('+'), "без тега: {base}");
+    assert!(!base.contains('+'), "no tag: {base}");
     put(&mut draw, &mut doc, info.id, "Яc").unwrap();
     let (_, second) = reopen(&doc);
     let after = &font_sets(&second)[0];
     assert_eq!(after.file, before.file);
-    assert_eq!(data(&second, after.file), program, "программа та же");
+    assert_eq!(data(&second, after.file), program, "same program");
     assert_eq!(name_of(&after.type0.1, b"BaseFont"), base);
     let map = to_unicode(&data(&second, after.to_unicode));
     let shown: String = map.values().map(String::as_str).collect();
     let mut want: Vec<char> = "abЯc".chars().collect();
     want.sort_by_key(|ch| {
-        // CID = исходный номер глифа: порядок `ToUnicode` — по номерам.
+        // CID = the original glyph number: the `ToUnicode` order is by number.
         codes(&second, 1)
             .into_iter()
             .chain(codes(&second, 2))
@@ -698,8 +699,8 @@ fn whole_font_program_written_once() {
     }
 }
 
-/// `pdfetest-sans.ttf` с `cmap` (3,10) формата 12: те же символы 0x20–0x7E и
-/// кириллица, NBSP — глиф пробела, U+1F600 — глиф `A`.
+/// `pdfetest-sans.ttf` with a format 12 `cmap` (3,10): the same characters 0x20–0x7E and Cyrillic,
+/// NBSP is the space glyph, U+1F600 is the glyph `A`.
 fn shared_space_font() -> Arc<[u8]> {
     let font = fixture("pdfetest-sans.ttf");
     let library = ifpdf_freetype::Library::new(&ifpdf_freetype::Limits::default()).unwrap();
@@ -719,8 +720,8 @@ fn shared_space_font() -> Arc<[u8]> {
 
 #[test]
 fn shared_glyph_takes_smallest_code() {
-    // NBSP в первой фиксации, пробел (тот же глиф) — во второй: набор тот же,
-    // `ToUnicode` переписан кодом пробела, предупреждение `draw.tounicode_shared`.
+    // NBSP in the first commit, space (the same glyph) in the second: the same set, `ToUnicode` is
+    // rewritten with the space code, the warning `draw.tounicode_shared`.
     let font = shared_space_font();
     let mut doc = new_doc();
     let mut draw = draw();
@@ -735,14 +736,10 @@ fn shared_glyph_takes_smallest_code() {
     let codes_of: Vec<&str> = second.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes_of, ["draw.tounicode_shared"]);
     let set = &font_sets(&doc)[0];
-    assert_eq!(
-        data(&doc, set.file),
-        program,
-        "набор тот же — программа та же"
-    );
+    assert_eq!(data(&doc, set.file), program, "same set — same program");
     let map = to_unicode(&data(&doc, set.to_unicode));
     assert_eq!(map.values().cloned().collect::<String>(), "a b");
-    // Порядок вызовов не важен: сначала пробел, затем NBSP — тот же `ToUnicode`.
+    // The call order does not matter: first space, then NBSP — the same `ToUnicode`.
     let mut other = new_doc();
     let mut draw = Draw::new(DrawLimits::default());
     let info = draw.font(font, 0).unwrap();
@@ -767,8 +764,8 @@ fn outside_bmp_is_surrogate_pair() {
     assert_eq!(map.values().cloned().collect::<String>(), "\u{1F600}");
 }
 
-/// Прогон фиксаций: строки по страницам; `fail` — строка фиксации с подставным сбоем
-/// (вставляется перед страницей с этим номером), `discard` — выброшенный чертёж.
+/// A run of commits: strings by pages; `fail` is the commit line with a fake failure (inserted
+/// before the page with this number), `discard` is a discarded drawing.
 fn run_pages(pages: &[&str], fail: Option<(usize, SubsetFault, &str)>, discard: bool) -> Vec<u8> {
     let mut doc = new_doc();
     let mut draw = draw();
@@ -790,7 +787,7 @@ fn run_pages(pages: &[&str], fail: Option<(usize, SubsetFault, &str)>, discard: 
             let error = put(&mut draw, &mut doc, info.id, bad).unwrap_err();
             assert_eq!(error.code, "draw.font_subset", "{fault:?}: {error}");
             draw.fault_subset(None);
-            assert_eq!(saved(&doc), before, "документ прежний");
+            assert_eq!(saved(&doc), before, "the document is as before");
         }
         if discard && i == 1 {
             let mut canvas = draw.canvas();
@@ -813,13 +810,13 @@ fn failed_commit_and_discarded_drawing_leave_no_trace() {
             "{fault:?}"
         );
     }
-    assert_eq!(run_pages(&pages, None, true), clean, "выброшенный чертёж");
+    assert_eq!(run_pages(&pages, None, true), clean, "discarded drawing");
 }
 
 #[test]
 fn numbers_follow_commit_order() {
-    // `pages()` с тремя чертежами и формой, собранной раньше них: номера глифов — по
-    // порядку фиксаций, а не сборки.
+    // `pages()` with three drawings and a form XObject assembled before them: the glyph numbers
+    // follow the commit order, not the assembly order.
     let build = |form_first: bool| {
         let mut doc = new_doc();
         let mut draw = draw();
@@ -886,7 +883,7 @@ fn text_chars_limit() {
 
 #[test]
 fn long_text_split_into_shows() {
-    // 16 383 кода на `Tj` (строка содержимого ≤ 32 767 байт, прил. C).
+    // 16,383 codes per `Tj` (a content string ≤ 32,767 bytes, Annex C).
     let mut doc = new_doc();
     let mut draw = draw();
     let info = draw.font(fixture("pdfetest-sans.ttf"), 0).unwrap();
@@ -921,8 +918,8 @@ fn font_size_limits() {
 
 #[test]
 fn outline_segments_limit() {
-    // `dots.ttf` — бомба контуров (S1-18): глиф «A» — 4 000 одноточечных контуров
-    // (`ifpdf-font/tests/fixtures/README.md`); 300 таких глифов — больше 2²⁰ сегментов.
+    // `dots.ttf` is an outline bomb (S1-18): the glyph 'A' is 4,000 one-point contours
+    // (`ifpdf-font/tests/fixtures/README.md`); 300 such glyphs are more than 2²⁰ segments.
     let mut draw = draw();
     let info = draw.font(fixture("dots.ttf"), 0).unwrap();
     let chars = "A".repeat(300);
@@ -938,7 +935,7 @@ fn outline_segments_limit() {
 
 #[test]
 fn truncated_fonts_fail_without_panic() {
-    // 200 обрезок каждого шрифта фикстур: ошибка или успех, но не паника.
+    // 200 truncations of each fixture font: an error or success, but not a panic.
     for name in [
         "pdfetest-sans.ttf",
         "otf-cff.otf",
@@ -963,11 +960,11 @@ fn truncated_fonts_fail_without_panic() {
     }
 }
 
-/// Шрифт с цепочкой составных глифов от глифа `A` глубиной `depth` (прочие пусты).
+/// A font with a chain of composite glyphs from the glyph `A` of depth `depth` (the others empty).
 fn chain(depth: usize) -> Arc<[u8]> {
     let font = fixture("pdfetest-sans.ttf");
     let glyphs = usize::from(sfnt::num_glyphs(&font));
-    let start = 34; // `A` в `pdfetest-sans.ttf`
+    let start = 34; // `A` in `pdfetest-sans.ttf`
     let mut list = vec![Vec::new(); glyphs];
     for (gid, glyph) in list.iter_mut().enumerate().skip(start).take(depth) {
         *glyph = sfnt::composite(&[(gid + 1) as u16]);
@@ -977,8 +974,8 @@ fn chain(depth: usize) -> Arc<[u8]> {
 
 #[test]
 fn composite_depth_refused_at_measure() {
-    // Повторное ревью правок посадки 2, п. 4: глубина составного глифа проверяется до
-    // загрузки FreeType и у `measure`, без фиксации: 16 — ширина, 17 — `Limit`.
+    // Re-review of the edits of part 2, item 4: the depth of a composite glyph is checked before
+    // FreeType loads and in `measure`, without a commit: 16 — a width, 17 — `Limit`.
     for (depth, ok) in [(16, true), (17, false)] {
         let mut draw = draw();
         let info = draw.font(chain(depth), 0).unwrap();
@@ -989,16 +986,15 @@ fn composite_depth_refused_at_measure() {
                 (ErrorKind::Limit, "draw.composite_depth"),
                 "{error}"
             ),
-            (_, other) => panic!("глубина {depth}: {other:?}"),
+            (_, other) => panic!("depth {depth}: {other:?}"),
         }
     }
 }
 
 #[test]
 fn outlined_glyph_loaded_once_per_call() {
-    // Повторное ревью правок посадки 2, п. 3: текст кривыми грузит контур глифа один раз
-    // за вызов — «AAAB» даёт две загрузки FreeType (A и B), «AAAA» в новом вызове — ещё
-    // одну.
+    // Re-review of the edits of part 2, item 3: text as curves loads a glyph outline once per call
+    // — 'AAAB' gives two FreeType loads (A and B), 'AAAA' in a new call — one more.
     let mut draw = draw();
     let info = draw.font(fixture("pdfetest-sans.ttf"), 0).unwrap();
     let mut canvas = draw.canvas();
@@ -1010,8 +1006,7 @@ fn outlined_glyph_loaded_once_per_call() {
 
 #[test]
 fn composite_limits_before_subsetter() {
-    // Цепочка глубиной `composite_depth` — проходит, на одну глубже — `Limit`; документ
-    // прежний.
+    // A chain of depth `composite_depth` — passes, one deeper — `Limit`; the document is as before.
     for (depth, ok) in [(16, true), (17, false)] {
         let mut doc = new_doc();
         let mut draw = draw();
@@ -1028,10 +1023,10 @@ fn composite_limits_before_subsetter() {
                 );
                 assert_eq!(saved_or_empty(&doc), before);
             }
-            (_, other) => panic!("глубина {depth}: {other:?}"),
+            (_, other) => panic!("depth {depth}: {other:?}"),
         }
     }
-    // 10⁵ ссылок компонент в одном глифе — `Limit` `composite_refs` (2¹⁶).
+    // 10⁵ component references in one glyph — `Limit` `composite_refs` (2¹⁶).
     let font = fixture("pdfetest-sans.ttf");
     let mut list = vec![Vec::new(); usize::from(sfnt::num_glyphs(&font))];
     list[34] = sfnt::composite(&vec![35u16; 100_000]);
@@ -1047,7 +1042,7 @@ fn composite_limits_before_subsetter() {
     );
 }
 
-/// Байты документа или пусто, если записывать нечего (нет страниц).
+/// The document bytes or empty if there is nothing to write (no pages).
 fn saved_or_empty(doc: &Document) -> Vec<u8> {
     doc.save(&SaveOptions::default())
         .map(|saved| saved.bytes.to_vec())
@@ -1056,8 +1051,8 @@ fn saved_or_empty(doc: &Document) -> Vec<u8> {
 
 #[test]
 fn same_tag_gets_next_from_hash() {
-    // §9.6.4: разные подмножества — разные теги. Подставной тег у всех шрифтов: второе
-    // подмножество берёт следующий тег из хеша со счётчиком.
+    // §9.6.4: different subsets — different tags. A fake tag for all fonts: the second subset takes
+    // the next tag from the hash with a counter.
     let mut doc = new_doc();
     let mut draw = draw();
     draw.fault_tag(Some("AAAAAA".into()));
@@ -1078,9 +1073,9 @@ fn same_tag_gets_next_from_hash() {
     );
 }
 
-/// `pdfetest-sans.ttf` с «веером» составных от глифа `root` («A» — 34, «H» — 41):
-/// уровень i ссылается `fans[i]` раз на глиф уровня i + 1, последний уровень пуст;
-/// прочие глифы пусты.
+/// `pdfetest-sans.ttf` with a 'fan' of composites from the glyph `root` ('A' — 34, 'H' — 41): level
+/// i refers `fans[i]` times to a glyph of level i + 1, the last level is empty; the other glyphs
+/// are empty.
 fn fan_at(root: usize, fans: &[usize]) -> Arc<[u8]> {
     let font = fixture("pdfetest-sans.ttf");
     let mut list = vec![Vec::new(); usize::from(sfnt::num_glyphs(&font))];
@@ -1095,7 +1090,7 @@ fn fan(fans: &[usize]) -> Arc<[u8]> {
     fan_at(34, fans)
 }
 
-/// Развёрнутое число ссылок «веера»: E = Σ (1 + E(c)), снизу вверх.
+/// The expanded number of references of a 'fan': E = Σ (1 + E(c)), bottom up.
 fn expanded(fans: &[usize]) -> usize {
     fans.iter()
         .rev()
@@ -1104,8 +1099,8 @@ fn expanded(fans: &[usize]) -> usize {
 
 #[test]
 fn expanded_refs_by_formula() {
-    // Ревью диффа посадки 2, п. 1: FreeType разворачивает составной глиф без
-    // запоминания; предел — по развёрнутому числу ссылок, а не по уникальным.
+    // Diff review of part 2, item 1: FreeType expands a composite glyph without remembering; the
+    // limit is by the expanded number of references, not by unique ones.
     let fans = [8, 8, 8, 8];
     let total = expanded(&fans);
     assert_eq!(total, 4680);
@@ -1131,7 +1126,7 @@ fn expanded_refs_by_formula() {
                     (ErrorKind::Limit, "draw.composite_refs"),
                     "{label}: {error}"
                 ),
-                (_, other) => panic!("{label}, предел {most}: {other:?}"),
+                (_, other) => panic!("{label}, limit {most}: {other:?}"),
             }
         }
     }
@@ -1139,7 +1134,7 @@ fn expanded_refs_by_formula() {
 
 #[test]
 fn fan_bomb_refused_fast() {
-    // 30⁴: уникальных ссылок 120, развёрнутых 837 930 — отказ до загрузки FreeType.
+    // 30⁴: 120 unique references, 837,930 expanded — a refusal before FreeType loads.
     let fans = [30, 30, 30, 30];
     assert!(expanded(&fans) > DrawLimits::default().composite_refs);
     let mut draw = draw();
@@ -1161,9 +1156,9 @@ fn fan_bomb_refused_fast() {
 
 #[test]
 fn whole_font_and_cap_height_glyphs_checked() {
-    // Проверка выхода грузит каждый глиф подмножества (`Whole` — весь шрифт), `CapHeight`
-    // — глиф «H»: развёрнутые составные проверяются и там (п. 1). Веер 8⁴ при пределе
-    // меньше 4 680; текст — «I» (пустой глиф, не составной).
+    // The output check loads each glyph of the subset (`Whole` — the whole font), `CapHeight` — the
+    // glyph 'H': the expanded composites are checked there too (item 1). A fan 8⁴ at a limit below
+    // 4,680; the text is 'I' (an empty glyph, not a composite).
     let fans = [8, 8, 8, 8];
     let whole = Arc::from(sfnt::with_fs_type(&fan(&fans), 0x0100, None));
     for (label, font, embedding) in [
@@ -1192,8 +1187,8 @@ fn whole_font_and_cap_height_glyphs_checked() {
 
 #[test]
 fn short_os2_version_0_keeps_rights() {
-    // Ревью диффа посадки 2, п. 2: `OS/2` версии 0 у старых шрифтов Apple — 68 байт (до
-    // `usLastCharIndex`); права встраивания в ней есть.
+    // Diff review of part 2, item 2: the version 0 `OS/2` of old Apple fonts is 68 bytes (up to
+    // `usLastCharIndex`); the embedding rights are in it.
     let base = fixture("pdfetest-sans.ttf");
     let short = |fs_type: u16| -> Arc<[u8]> {
         let mut os2 = sfnt::table(&base, b"OS/2");
@@ -1211,7 +1206,7 @@ fn short_os2_version_0_keeps_rights() {
         draw.font(short(0x0000), 0).unwrap().embedding,
         Embedding::Subset
     );
-    // Короткая таблица — метрики из `hhea`, шрифт встраивается.
+    // A short table — the metrics from `hhea`, the font is embedded.
     let info = draw.font(short(0x0000), 0).unwrap();
     let mut doc = new_doc();
     put(&mut draw, &mut doc, info.id, "Hello").unwrap();
@@ -1219,8 +1214,8 @@ fn short_os2_version_0_keeps_rights() {
 
 #[test]
 fn font_license_once_per_commit() {
-    // Ревью диффа посадки 2, п. 7 (Р19): `draw.font_license` — одно на шрифт в фиксации,
-    // сколько бы чертежей и групп его ни употребили.
+    // Diff review of part 2, item 7 (R19): `draw.font_license` is one per font in a commit, however
+    // many drawings and groups use it.
     let mut draw = draw();
     let info = draw.font(rights(0x0002, None), 0).unwrap();
     let drawing = |draw: &mut Draw| {
@@ -1234,7 +1229,7 @@ fn font_license_once_per_commit() {
     let committed = draw.pages(&mut doc, pages).unwrap();
     let codes: Vec<&str> = committed.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, ["draw.font_license"]);
-    // Следующая фиксация предупреждает снова — одно.
+    // The next commit warns again — one.
     let next = drawing(&mut draw);
     let committed = draw.page(&mut doc, &page(), next).unwrap();
     let codes: Vec<&str> = committed.warnings.iter().map(|w| w.code).collect();
@@ -1243,16 +1238,15 @@ fn font_license_once_per_commit() {
 
 #[test]
 fn descriptor_flags_by_latin_set() {
-    // Ревью диффа посадки 2, п. 14 (табл. 123): Nonsymbolic (бит 6, 32) — в шрифте все
-    // латинские A…Z, иначе Symbolic (бит 3, 4); биты исключают друг друга.
+    // Diff review of part 2, item 14 (Table 123): Nonsymbolic (bit 6, 32) — the font has all Latin
+    // A…Z, otherwise Symbolic (bit 3, 4); the bits exclude each other.
     let base = fixture("pdfetest-sans.ttf");
     let only_h = sfnt::replace(
         &base,
         b"cmap",
         Some(sfnt::cmap12(&BTreeMap::from([(u32::from('H'), 41u16)]))),
     );
-    for (label, font, latin) in [("A…Z", base, true), ("только H", Arc::from(only_h), false)]
-    {
+    for (label, font, latin) in [("A…Z", base, true), ("only H", Arc::from(only_h), false)] {
         let mut doc = new_doc();
         let mut draw = draw();
         let info = draw.font(font, 0).unwrap();
@@ -1267,7 +1261,7 @@ fn descriptor_flags_by_latin_set() {
     }
 }
 
-/// Абсциссы начальных точек `m` содержимого чертежа по порядку.
+/// The abscissas of the start points `m` of the drawing content in order.
 fn move_xs(content: &[u8]) -> Vec<f64> {
     let text = std::str::from_utf8(content).unwrap();
     let tokens: Vec<&str> = text.split_whitespace().collect();
@@ -1280,9 +1274,9 @@ fn move_xs(content: &[u8]) -> Vec<f64> {
 
 #[test]
 fn char_spacing_in_text_measure_and_outlines() {
-    // Ревью диффа посадки 2, п. 5 (Р16, Р19, A7): `Tc` = `char_spacing`; `measure` =
-    // Σ `/W` × size/1000 + n × `char_spacing`; у кривых i-й глиф сдвинут на i ×
-    // `char_spacing` против прогона без интервала.
+    // Diff review of part 2, item 5 (R16, R19, A7): `Tc` = `char_spacing`; `measure` = Σ `/W` ×
+    // size/1000 + n × `char_spacing`; for curves the i-th glyph is shifted by i × `char_spacing`
+    // against a run without spacing.
     let spacing = 1.5;
     let chars = "III";
     let mut doc = new_doc();
@@ -1307,7 +1301,7 @@ fn char_spacing_in_text_measure_and_outlines() {
         .sum();
     let measured = draw.measure(info.id, 12.0, chars, spacing).unwrap();
     assert!((total - measured).abs() < 1e-9, "{total} {measured}");
-    // Кривые: те же контуры, сдвиг i-го глифа — i × интервал.
+    // Curves: the same outlines, the shift of the i-th glyph is i × spacing.
     let outlined = |draw: &mut Draw, text: &Text<'_>| {
         let mut canvas = draw.canvas();
         canvas.text_outlined(text).unwrap();
@@ -1322,7 +1316,7 @@ fn char_spacing_in_text_measure_and_outlines() {
         let shift = (j / per_glyph) as f64 * spacing;
         assert!(
             (b - a - shift).abs() < 1e-9,
-            "m №{j}: {a} → {b}, сдвиг {shift}"
+            "m #{j}: {a} → {b}, shift {shift}"
         );
     }
 }

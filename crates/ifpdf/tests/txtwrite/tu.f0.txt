@@ -1,0 +1,29 @@
+<page>
+<span bbox="72 92 122 92" font="TestCID-Identity-H" size="12.0000">
+<char bbox="72 92 79 92" c="&#x1;"/>
+<char bbox="79 92 86 92" c="&#x2;"/>
+<char bbox="86 92 94 92" c="&#x3;"/>
+<char bbox="94 92 101 92" c="&#x4;"/>
+<char bbox="101 92 108 92" c="&#x5;"/>
+<char bbox="108 92 115 92" c="&#x6;"/>
+<char bbox="115 92 122 92" c="&#x7;"/>
+</span>
+<span bbox="72 112 94 112" font="TestCID-Identity-H" size="12.0000">
+<char bbox="72 112 79 112" c="X"/>
+<char bbox="79 112 86 112" c="Y"/>
+<char bbox="86 112 86 112" c="Y"/>
+<char bbox="86 112 94 112" c="Z"/>
+</span>
+<span bbox="72 132 86 132" font="TestCID-Identity-H" size="12.0000">
+<char bbox="72 132 79 132" c="A"/>
+<char bbox="79 132 86 132" c="B"/>
+</span>
+<span bbox="72 152 113 152" font="Helvetica" size="12.0000">
+<char bbox="72 152 80 152" c="Z"/>
+<char bbox="80 152 88 152" c="B"/>
+<char bbox="88 152 97 152" c="f"/>
+<char bbox="97 152 97 152" c="i"/>
+<char bbox="97 152 105 152" c="&#x1f600;"/>
+<char bbox="105 152 113 152" c="E"/>
+</span>
+</page>

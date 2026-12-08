@@ -1,8 +1,8 @@
-//! Манифест эталонной сборки Ghostscript (бриф, Р3). `brew` не вызывается.
+//! Manifest of the reference Ghostscript build (brief, R3). `brew` is not called.
 //!
-//! Хешируемая часть — строки `bin`, `lib`, `share` по порядку байтов; её sha256 —
-//! хеш манифеста. Пути — от корня `Cellar`, поэтому тот же код считает манифест и по
-//! кегам, распакованным в другую папку (`manifest_in_cellar`, проверка A9).
+//! The hashed part is the lines `bin`, `lib`, `share` in byte order; its sha256 is the manifest
+//! hash. Paths are from the root of `Cellar`, so the same code computes the manifest also for kegs
+//! unpacked into another directory (`manifest_in_cellar`, check A9).
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
@@ -13,18 +13,18 @@ use sha2::{Digest, Sha256};
 
 use crate::{Error, hex, sha256};
 
-/// Версия эталонного gs (DECISIONS, «Эталонная сборка…»).
+/// Version of the reference gs (DECISIONS, 'Reference build…').
 pub const GS_VERSION: &str = "10.08.0";
-/// Путь gs по умолчанию.
+/// Default path of gs.
 pub const DEFAULT_GS: &str = "/opt/homebrew/bin/gs";
-/// `Cellar` установки Homebrew.
+/// `Cellar` of the Homebrew installation.
 const LIVE_CELLAR: &str = "/opt/homebrew/Cellar";
-/// Ожидаемый манифест из git. Смена файла — только решением Ильи.
+/// The expected manifest from git. A change of the file is only by Ilya's decision.
 pub const EXPECTED: &str = include_str!("../manifest.txt");
-/// Путь `manifest.txt` в исходниках (для `gsref manifest --write`).
+/// Path of `manifest.txt` in the sources (for `gsref manifest --write`).
 pub const EXPECTED_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/manifest.txt");
 
-/// Библиотеки, которые хешируются: так в DECISIONS («Эталонная сборка…»).
+/// Libraries that are hashed: as in DECISIONS ('Reference build…').
 pub const HASHED_LIBS: [&str; 7] = [
     "freetype",
     "little-cms2",
@@ -34,8 +34,8 @@ pub const HASHED_LIBS: [&str; 7] = [
     "libpng",
     "libtiff",
 ];
-/// Библиотеки без хеша: на пиксели эталона не влияют (`fontconfig` — при
-/// `-dNONATIVEFONTMAP`, З5; остальные — OCR и прочее, З6).
+/// Libraries without a hash: they do not affect the pixels of the reference (`fontconfig` — with
+/// `-dNONATIVEFONTMAP`, Z5; the others — OCR and the rest, Z6).
 pub const IGNORED_LIBS: [&str; 5] = [
     "fontconfig",
     "libidn",
@@ -44,7 +44,7 @@ pub const IGNORED_LIBS: [&str; 5] = [
     "libarchive",
 ];
 
-/// Подсказка при расхождении манифеста: шаги восстановления (FACTS, бриф Р12).
+/// Hint on a manifest mismatch: recovery steps (FACTS, brief R12).
 pub const RESTORE_HINT: &str = "\
 Эталонная сборка gs изменилась. Восстановление — docs/FACTS.md, «Восстановление эталонной \
 сборки Ghostscript» (бриф S1-13, Р12):
@@ -61,25 +61,25 @@ pub const RESTORE_HINT: &str = "\
     brew pin <формула>; cargo xtask gsref manifest.
 Пропустить тесты с gs: PDFE_GSREF_SKIP=1.";
 
-/// Манифест сборки.
+/// Manifest of the build.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Manifest {
-    /// Хешируемая часть: строки `bin`, `lib`, `share` по порядку байтов.
+    /// Hashed part: the lines `bin`, `lib`, `share` in byte order.
     pub hashed: Vec<String>,
-    /// Строки `ignored <формула>/<версия>` по порядку.
+    /// Lines `ignored <formula>/<version>` in order.
     pub ignored: Vec<String>,
-    /// Строка `os <сборка macOS>`.
+    /// The line `os <macOS build>`.
     pub os: Option<String>,
 }
 
-/// Итог сверки с ожидаемым манифестом.
+/// Result of the comparison with the expected manifest.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Comparison {
-    /// Ожидаемые хешируемые строки, которых нет.
+    /// Expected hashed lines that are missing.
     pub missing: Vec<String>,
-    /// Хешируемые строки, которых не ждали.
+    /// Hashed lines that were not expected.
     pub extra: Vec<String>,
-    /// Расхождения `ignored` и `os`.
+    /// Mismatches of `ignored` and `os`.
     pub warnings: Vec<String>,
 }
 
@@ -90,7 +90,7 @@ impl Comparison {
 }
 
 impl Manifest {
-    /// Хеш манифеста: sha256 хешируемых строк, каждая с переводом строки.
+    /// Manifest hash: sha256 of the hashed lines, each with a line feed.
     pub fn hash(&self) -> [u8; 32] {
         let mut hasher = Sha256::new();
         for line in &self.hashed {
@@ -100,12 +100,12 @@ impl Manifest {
         hasher.finalize().into()
     }
 
-    /// Первые 12 знаков хеша — имя папки кеша.
+    /// The first 12 characters of the hash are the name of the cache directory.
     pub fn short(&self) -> String {
         hex(&self.hash()).chars().take(12).collect()
     }
 
-    /// Текст `manifest.txt`.
+    /// Text of `manifest.txt`.
     pub fn text(&self) -> String {
         let mut text = String::from(
             "# Манифест эталонной сборки Ghostscript (бриф S1-13, Р3). Пишет `gsref manifest --write`.\n\
@@ -129,7 +129,7 @@ impl Manifest {
                 Some("bin" | "lib" | "share") => manifest.hashed.push(line.to_string()),
                 Some("ignored") => manifest.ignored.push(line.to_string()),
                 Some("os") => manifest.os = Some(line.to_string()),
-                _ => return Err(Error::new("manifest", format!("строка манифеста «{line}»"))),
+                _ => return Err(Error::new("manifest", format!("manifest line '{line}'"))),
             }
         }
         manifest.hashed.sort();
@@ -137,21 +137,21 @@ impl Manifest {
         Ok(manifest)
     }
 
-    /// Сверка с ожидаемым: хешируемая часть — по строкам, `ignored` и `os` — предупреждения.
+    /// Comparison with the expected one: the hashed part — by lines, `ignored` and `os` — warnings.
     pub fn compare(&self, expected: &Self) -> Comparison {
         let have: BTreeSet<&String> = self.hashed.iter().collect();
         let want: BTreeSet<&String> = expected.hashed.iter().collect();
         let mut warnings = Vec::new();
         if self.ignored != expected.ignored {
             warnings.push(format!(
-                "библиотеки без хеша: ожидалось [{}], есть [{}]",
+                "libraries without a hash: expected [{}], found [{}]",
                 expected.ignored.join("; "),
                 self.ignored.join("; ")
             ));
         }
         if self.os != expected.os {
             warnings.push(format!(
-                "сборка macOS: ожидалось «{}», есть «{}»",
+                "macOS build: expected '{}', found '{}'",
                 expected.os.as_deref().unwrap_or("—"),
                 self.os.as_deref().unwrap_or("—")
             ));
@@ -164,7 +164,7 @@ impl Manifest {
     }
 }
 
-/// Ожидаемый манифест из `manifest.txt`.
+/// The expected manifest from `manifest.txt`.
 pub fn expected() -> Result<Manifest, Error> {
     Manifest::parse(EXPECTED)
 }
@@ -173,13 +173,13 @@ fn fail(message: impl Into<String>) -> Error {
     Error::new("manifest", message)
 }
 
-/// Манифест установленной сборки по пути gs (`/opt/homebrew/bin/gs`).
+/// Manifest of the installed build by the path of gs (`/opt/homebrew/bin/gs`).
 pub fn manifest(gs: &Path) -> Result<Manifest, Error> {
     build(gs, None)
 }
 
-/// Манифест по кегам, распакованным в `cellar` (`<cellar>/<формула>/<версия>/…`):
-/// зависимости `…/opt/<формула>/lib/<файл>` ищутся в `cellar`, а не в установке.
+/// Manifest by the kegs unpacked into `cellar` (`<cellar>/<formula>/<version>/…`): dependencies
+/// `…/opt/<formula>/lib/<file>` are looked up in `cellar`, not in the installation.
 pub fn manifest_in_cellar(cellar: &Path) -> Result<Manifest, Error> {
     let cellar =
         fs::canonicalize(cellar).map_err(|e| fail(format!("{}: {e}", cellar.display())))?;
@@ -187,9 +187,9 @@ pub fn manifest_in_cellar(cellar: &Path) -> Result<Manifest, Error> {
     build(&version.join("bin").join("gs"), Some(&cellar))
 }
 
-/// Посчитать манифест и сверить с `manifest.txt`. Расхождение хешируемой части и любая
-/// ошибка подсчёта — отказ с подсказкой восстановления. Возвращает манифест и
-/// предупреждения (`ignored`, `os`).
+/// Compute the manifest and compare it with `manifest.txt`. A mismatch of the hashed part and any
+/// counting error is a refusal with a recovery hint. Returns the manifest and the warnings
+/// (`ignored`, `os`).
 pub fn verify(gs: &Path) -> Result<(Manifest, Vec<String>), Error> {
     let with_hint = |message: String| fail(format!("{message}\n\n{RESTORE_HINT}"));
     let actual = manifest(gs).map_err(|e| with_hint(e.message))?;
@@ -197,7 +197,7 @@ pub fn verify(gs: &Path) -> Result<(Manifest, Vec<String>), Error> {
     let comparison = actual.compare(&expected);
     if !comparison.matches() {
         let mut message = format!(
-            "манифест gs {} не совпал с crates/gsref/manifest.txt:\n",
+            "the gs manifest {} does not match crates/gsref/manifest.txt:\n",
             gs.display()
         );
         for line in &comparison.missing {
@@ -213,12 +213,12 @@ pub fn verify(gs: &Path) -> Result<(Manifest, Vec<String>), Error> {
 
 fn build(gs: &Path, cellar_override: Option<&Path>) -> Result<Manifest, Error> {
     if !cfg!(target_os = "macos") {
-        return Err(fail("манифест считается только на macOS (бриф, Р1)"));
+        return Err(fail("the manifest is computed only on macOS (brief, R1)"));
     }
     let version = capture(gs, &["--version"], true)?;
     if version.trim() != GS_VERSION {
         return Err(fail(format!(
-            "gs --version: «{}», нужно {GS_VERSION}",
+            "gs --version: '{}', need {GS_VERSION}",
             version.trim()
         )));
     }
@@ -228,7 +228,7 @@ fn build(gs: &Path, cellar_override: Option<&Path>) -> Result<Manifest, Error> {
         && expected != cellar
     {
         return Err(fail(format!(
-            "gs {} не в {}",
+            "gs {} is not in {}",
             bin.display(),
             expected.display()
         )));
@@ -269,8 +269,8 @@ fn build(gs: &Path, cellar_override: Option<&Path>) -> Result<Manifest, Error> {
         let live = || fs::canonicalize(path).map_err(|e| fail(format!("{path}: {e}")));
         let resolved = match cellar_override {
             None => live()?,
-            // Хешируемые библиотеки — только из распакованных кегов; библиотеки без хеша,
-            // которых среди кегов нет, — из установки.
+            // Hashed libraries are only from the unpacked kegs; libraries without a hash that are
+            // not among the kegs are from the installation.
             Some(cellar) => match opt_formula(path) {
                 Some(formula)
                     if !HASHED_LIBS.contains(&formula.as_str())
@@ -284,16 +284,16 @@ fn build(gs: &Path, cellar_override: Option<&Path>) -> Result<Manifest, Error> {
         let rel = resolved
             .strip_prefix(&cellar)
             .or_else(|_| resolved.strip_prefix(LIVE_CELLAR))
-            .map_err(|_| fail(format!("незнакомая зависимость вне Cellar: {path}")))?;
+            .map_err(|_| fail(format!("unknown dependency outside the Cellar: {path}")))?;
         let parts: Vec<String> = rel
             .components()
             .map(|c| c.as_os_str().to_string_lossy().into_owned())
             .collect();
         let [formula, version, lib, file @ ..] = parts.as_slice() else {
-            return Err(fail(format!("незнакомая зависимость: {path}")));
+            return Err(fail(format!("unknown dependency: {path}")));
         };
         if lib != "lib" || file.is_empty() {
-            return Err(fail(format!("незнакомая зависимость: {path}")));
+            return Err(fail(format!("unknown dependency: {path}")));
         }
         if HASHED_LIBS.contains(&formula.as_str()) {
             hashed.push(format!(
@@ -304,11 +304,11 @@ fn build(gs: &Path, cellar_override: Option<&Path>) -> Result<Manifest, Error> {
         } else if IGNORED_LIBS.contains(&formula.as_str()) {
             ignored.insert(format!("ignored {formula}/{version}"));
         } else {
-            return Err(fail(format!("незнакомая несистемная зависимость: {path}")));
+            return Err(fail(format!("unknown non-system dependency: {path}")));
         }
     }
     if dependencies == 0 {
-        return Err(fail(format!("otool -L {} не дал списка", bin.display())));
+        return Err(fail(format!("otool -L {} gave no list", bin.display())));
     }
     let os = capture(Path::new("sw_vers"), &["-buildVersion"], false)?;
     hashed.sort();
@@ -319,9 +319,9 @@ fn build(gs: &Path, cellar_override: Option<&Path>) -> Result<Manifest, Error> {
     })
 }
 
-/// `<cellar>/<формула>/<версия>/bin/gs` → корень `Cellar` и кег.
+/// `<cellar>/<formula>/<version>/bin/gs` → the root of `Cellar` and the keg.
 fn keg_of(bin: &Path) -> Result<(PathBuf, PathBuf), Error> {
-    let not_keg = || fail(format!("gs {} не в кеге Homebrew", bin.display()));
+    let not_keg = || fail(format!("gs {} is not in a Homebrew keg", bin.display()));
     let dir = bin.parent().ok_or_else(not_keg)?;
     if dir.file_name().is_none_or(|n| n != "bin") {
         return Err(not_keg());
@@ -345,7 +345,7 @@ fn slash_path(rel: &Path) -> String {
         .join("/")
 }
 
-/// Единственная версия формулы в `cellar`.
+/// The only version of a formula in `cellar`.
 fn single_version(cellar: &Path, formula: &str) -> Result<PathBuf, Error> {
     let dir = cellar.join(formula);
     let mut versions = Vec::new();
@@ -358,14 +358,14 @@ fn single_version(cellar: &Path, formula: &str) -> Result<PathBuf, Error> {
     match versions.as_slice() {
         [one] => Ok(one.clone()),
         _ => Err(fail(format!(
-            "в {} не одна версия: {}",
+            "{} does not hold exactly one version: {}",
             dir.display(),
             versions.len()
         ))),
     }
 }
 
-/// Формула и путь внутри `lib/` зависимости `…/opt/<формула>/lib/<файл>`.
+/// Formula and the path inside `lib/` of a dependency `…/opt/<formula>/lib/<file>`.
 fn opt_parts(path: &str) -> Option<(String, Vec<String>)> {
     let names: Vec<String> = Path::new(path)
         .components()
@@ -384,16 +384,16 @@ fn opt_formula(path: &str) -> Option<String> {
     opt_parts(path).map(|(formula, _)| formula)
 }
 
-/// Зависимость `…/opt/<формула>/lib/<файл>` внутри распакованного `cellar`.
+/// Dependency `…/opt/<formula>/lib/<file>` inside the unpacked `cellar`.
 fn in_cellar(cellar: &Path, path: &str) -> Result<PathBuf, Error> {
     let (formula, rest) =
-        opt_parts(path).ok_or_else(|| fail(format!("незнакомая зависимость: {path}")))?;
+        opt_parts(path).ok_or_else(|| fail(format!("unknown dependency: {path}")))?;
     let mut candidate = single_version(cellar, &formula)?.join("lib");
     candidate.extend(rest);
     let resolved =
         fs::canonicalize(&candidate).map_err(|e| fail(format!("{}: {e}", candidate.display())))?;
     if !resolved.starts_with(cellar) {
-        return Err(fail(format!("{} ведёт вне {}", path, cellar.display())));
+        return Err(fail(format!("{} leads outside {}", path, cellar.display())));
     }
     Ok(resolved)
 }
@@ -402,8 +402,8 @@ fn read(path: &Path) -> Result<Vec<u8>, Error> {
     fs::read(path).map_err(|e| fail(format!("{}: {e}", path.display())))
 }
 
-/// sha256 дерева: пути файлов по порядку байтов и sha256 каждого; символьная ссылка —
-/// её цель. Возвращает число записей и хеш.
+/// sha256 of a tree: the file paths in byte order and the sha256 of each; a symbolic link — its
+/// target. Returns the number of entries and the hash.
 pub fn tree_hash(root: &Path) -> Result<(usize, [u8; 32]), Error> {
     let mut entries = Vec::new();
     walk(root, root, &mut entries)?;
@@ -425,7 +425,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(Vec<u8>, String)>) -> Result<(),
             fs::symlink_metadata(&path).map_err(|e| fail(format!("{}: {e}", path.display())))?;
         let rel = path
             .strip_prefix(root)
-            .map_err(|_| fail("путь вне дерева"))?;
+            .map_err(|_| fail("the path is outside the tree"))?;
         let mut key = Vec::new();
         for (k, component) in rel.components().enumerate() {
             if k > 0 {
@@ -445,7 +445,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<(Vec<u8>, String)>) -> Result<(),
     Ok(())
 }
 
-/// Вывод команды. `clean` — пустое окружение, как у запуска gs.
+/// Output of a command. `clean` — an empty environment, as for the gs run.
 fn capture(program: &Path, args: &[impl AsRef<OsStr>], clean: bool) -> Result<String, Error> {
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null());
@@ -457,23 +457,23 @@ fn capture(program: &Path, args: &[impl AsRef<OsStr>], clean: bool) -> Result<St
         .map_err(|e| fail(format!("{}: {e}", program.display())))?;
     if !output.status.success() {
         return Err(fail(format!(
-            "{} завершился с {}",
+            "{} exited with {}",
             program.display(),
             output.status
         )));
     }
     String::from_utf8(output.stdout)
-        .map_err(|_| fail(format!("{}: вывод не UTF-8", program.display())))
+        .map_err(|_| fail(format!("{}: output is not UTF-8", program.display())))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Версии `manifest.txt` равны строке DECISIONS 2026-11-27 «Эталонная сборка
-    /// Ghostscript — Homebrew этой машины: `ghostscript` 10.08.0 … freetype 2.15.0,
-    /// jpeg-turbo 3.2.1, libpng 1.6.59, libtiff 4.7.2, little-cms2 2.19.1, openjpeg
-    /// 2.5.4_1; jbig2dec 0.20 …».
+    /// The versions of `manifest.txt` equal the line of DECISIONS 2026-11-27 'The reference build
+    /// of Ghostscript is Homebrew of this machine: `ghostscript` 10.08.0 … freetype 2.15.0,
+    /// jpeg-turbo 3.2.1, libpng 1.6.59, libtiff 4.7.2, little-cms2 2.19.1, openjpeg 2.5.4_1;
+    /// jbig2dec 0.20 …'.
     #[test]
     fn expected_versions_follow_decisions() {
         let manifest = expected().unwrap();

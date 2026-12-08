@@ -1,5 +1,5 @@
-//! Полная запись `Classic` на малых файлах (бриф S1-25, Р4, Р6, Р14); синтетика по §7.5 —
-//! в `tests/save_*.rs`.
+//! The full `Classic` write on small files (brief S1-25, R4, R6, R14); the synthetics by §7.5 are
+//! in `tests/save_*.rs`.
 use super::*;
 use crate::error::{ErrorKind, Limits};
 use crate::file::File;
@@ -48,13 +48,13 @@ fn untouched_file_keeps_bodies_and_numbers() {
     assert_eq!(saved.summary.rewritten, 0);
     assert!(saved.warnings.is_empty(), "{:?}", saved.warnings);
     assert!(saved.bytes.starts_with(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n"));
-    // /ID: без /ID во входе обе части равны.
+    // /ID: without /ID in the input both parts are equal.
     let Some(Object::Array(id)) = output.trailer().get(b"ID") else {
         panic!()
     };
     assert_eq!(id.len(), 2);
     assert_eq!(id.first(), id.get(1));
-    // Идемпотентность: save(open(save(x))) == save(x).
+    // Idempotence: save(open(save(x))) == save(x).
     let again = Store::from_file(output).save(&classic()).unwrap();
     assert_eq!(again.bytes, saved.bytes);
 }
@@ -129,7 +129,7 @@ fn new_store_writes_a_document() {
     assert_eq!(output.index().size, 3);
     assert!(output.warnings().is_empty());
     assert_eq!(saved.summary.added, 2);
-    // Освобождённый каталог без нового /Root — отказ записи.
+    // A freed catalog without a new /Root is a write refusal.
     store.free(catalog).unwrap();
     assert_eq!(
         store.save(&classic()).unwrap_err().kind,
@@ -139,8 +139,8 @@ fn new_store_writes_a_document() {
 
 #[test]
 fn strip_queue_holds_each_object_once() {
-    // 10 000 ссылок на один объект: в очередь обхода strip_unreachable (Р10) номер встаёт
-    // один раз — очередь не длиннее числа объектов, а не числа ссылок.
+    // 10 000 references to one object: in the strip_unreachable (R10) walk queue the number enters
+    // once — the queue is no longer than the number of objects, not the number of references.
     let many = format!("[{}]", "6 0 R ".repeat(10_000));
     let input = flat(
         "1.7",
@@ -156,5 +156,5 @@ fn strip_queue_holds_each_object_once() {
     let store = Store::from_file(open(&input));
     let (reached, peak) = full::Plan::new(&store).reachable().unwrap();
     assert_eq!(reached.len(), 6);
-    assert!(peak <= reached.len(), "очередь {peak}");
+    assert!(peak <= reached.len(), "queue {peak}");
 }

@@ -1,6 +1,5 @@
-//! Запись правок (бриф S1-68, шаг 4; `design.md` §6): способ места, ключи, новые
-//! `ExtGState`, имена, держатели ресурсов, `Rewrite`; `apply` — одна транзакция
-//! `edit_pages`.
+//! Writing of edits (brief S1-68, step 4; `design.md` §6): the method of a place, keys, new
+//! `ExtGState`, names, resource holders, `Rewrite`; `apply` — one `edit_pages` transaction.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_content::Pos;
@@ -13,17 +12,17 @@ use super::meter::{Meter, REWRITE_EDIT, grown, pushed, sort_scratch};
 use super::pass::{Holder, entry, leaf};
 use crate::{Applied, Error, Touched, Warning};
 
-/// Куда вписать имена держателя (`design.md` §6, «Объекты и имена»).
+/// Where to write the names of a holder (`design.md` §6, 'Objects and names').
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Slot {
-    /// Словарь по пути `path` (ключи от корня объекта `id`); `create` — подсловаря категории
-    /// там нет, ключ `create` добавляется.
+    /// The dictionary at path `path` (keys from the root of object `id`); `create` — the category
+    /// subdictionary is not there, the key `create` is added.
     InPlace {
         id: ObjId,
         path: Vec<&'static [u8]>,
         create: Option<&'static [u8]>,
     },
-    /// Прямой или унаследованный словарь страницы: `PageEdit::add_resource`.
+    /// A direct or inherited page dictionary: `PageEdit::add_resource`.
     Page {
         number: usize,
         id: Option<ObjId>,
@@ -31,57 +30,57 @@ pub(crate) enum Slot {
     },
 }
 
-/// Запись держателя: состояние или пространство (номер в `states` или `spaces`).
+/// Record of a holder: a state or a space (number in `states` or `spaces`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Entry {
     State(usize),
     Space(usize),
 }
 
-/// Объект пространства: ссылка на определение входа или новый объект.
+/// Space object: a reference to the definition of the entry or a new object.
 #[derive(Clone, Debug)]
 pub(crate) enum SpaceObj {
     Existing(ObjId),
     Put(Object),
 }
 
-/// Новый `/ColorSpace` изображения: объект пространства Separation (номер в `spaces`) или
-/// новый массив Indexed (номер в `indexed`).
+/// New `/ColorSpace` of an image: a Separation space object (number in `spaces`) or a new Indexed
+/// array (number in `indexed`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ImageTarget {
     Space(usize),
     Indexed(usize),
 }
 
-/// Записанная часть плана.
+/// The written part of the plan.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Written {
     pub rewrite: Rewrite,
-    /// Новые `ExtGState`: значения и имена, по первому появлению.
+    /// New `ExtGState`: values and names, by first appearance.
     pub states: Vec<(Vals, Name)>,
-    /// Пространства Separation: объект и имя, по первому появлению (П2); без имени — только
-    /// у изображений (П3).
+    /// Separation spaces: object and name, by first appearance (P2); without a name — only for
+    /// images (P3).
     pub spaces: Vec<(SpaceObj, Option<Name>)>,
-    /// Новые массивы Indexed (П3): база (`None` — DeviceCMYK, иначе номер в `spaces`),
-    /// hival, таблица; по первому появлению.
+    /// New Indexed arrays (P3): the base (`None` — DeviceCMYK, otherwise a number in `spaces`),
+    /// hival, the table; by first appearance.
     pub indexed: Vec<(Option<usize>, u8, Table)>,
-    /// Правки словарей изображений: объект, новый `/ColorSpace`, убрать ли `/Decode`.
+    /// Edits of image dictionaries: the object, the new `/ColorSpace`, whether to remove `/Decode`.
     pub images: Vec<(ObjId, ImageTarget, bool)>,
-    /// Страницы, рисующие правленые изображения, по возрастанию, без повторов: им
-    /// `/LastModified`, документу `/ModDate`, как страницам переписанных потоков (решение
-    /// координатора 2 второй остановки П3; ISO 32000-2 §14.5).
+    /// Pages painting the edited images, ascending, without repeats: they get `/LastModified`, the
+    /// document `/ModDate`, like the pages of rewritten streams (decision 2 of the coordinator at
+    /// the second stop of P3; ISO 32000-2 §14.5).
     pub pages: Vec<usize>,
-    /// Формы, рисующие правленые изображения (сами или через вложенную форму), по
-    /// возрастанию, без повторов: им `/LastModified` при `/PieceInfo` (постановление
-    /// координатора о формах, П3; ISO 32000-2 табл. 93).
+    /// Forms painting the edited images (themselves or through a nested form), ascending, without
+    /// repeats: they get `/LastModified` with `/PieceInfo` (the coordinator's ruling on forms, P3;
+    /// ISO 32000-2 Table 93).
     pub forms: Vec<ObjId>,
-    /// Держатели: куда и какие записи.
+    /// Holders: where and which records.
     pub slots: Vec<(Slot, BTreeSet<Entry>)>,
-    /// Занятые имена входа — `avoid` у `add_resource`.
+    /// Names of the entry that are taken — `avoid` of `add_resource`.
     pub avoid: BTreeSet<Name>,
-    /// Новых объектов пространств.
+    /// New space objects.
     pub new_spaces: usize,
-    /// Правленых мест.
+    /// Edited places.
     pub edits: usize,
 }
 
@@ -96,8 +95,8 @@ fn category_key(spaces: bool) -> &'static [u8] {
     }
 }
 
-/// Место имён категории в словаре ресурсов `res` объекта `id` (ключ `/Resources` уже
-/// пройден по `path`).
+/// Place of the category names in the resource dictionary `res` of object `id` (the `/Resources`
+/// key is already passed by `path`).
 fn in_resources(
     doc: &Document,
     res: &Dict,
@@ -141,7 +140,7 @@ fn in_resources(
     })
 }
 
-/// Косвенный словарь ресурсов `r`.
+/// The indirect resource dictionary `r`.
 fn indirect(doc: &Document, r: ObjId, spaces: bool) -> Result<Slot, Error> {
     let value = doc
         .value(r)?
@@ -197,7 +196,7 @@ fn slot(doc: &Document, holder: Holder, spaces: bool) -> Result<Slot, Error> {
     }
 }
 
-/// Ключи словаря категории держателя (для выбора свободного имени).
+/// Keys of the category dictionary of the holder (to choose a free name).
 fn slot_names(doc: &Document, slot: &Slot) -> Result<Vec<Name>, Error> {
     let Slot::InPlace { id, path, create } = slot else {
         return Ok(Vec::new());
@@ -215,7 +214,7 @@ fn slot_names(doc: &Document, slot: &Slot) -> Result<Vec<Name>, Error> {
     Ok(dict.map_or_else(Vec::new, |d| d.iter().map(|(k, _)| k.clone()).collect()))
 }
 
-/// Номер имени `pdfeN`.
+/// Number of the name `pdfeN`.
 fn pdfe_number(name: &[u8]) -> Option<u64> {
     let digits = name.strip_prefix(b"pdfe")?;
     if digits.is_empty() || digits.len() > 18 || !digits.iter().all(u8::is_ascii_digit) {
@@ -238,8 +237,8 @@ fn malformed_number() -> Error {
     )
 }
 
-/// Номер состояния `vals` по первому появлению (`None` — пустое) и рост памяти: запись
-/// карты и ёмкость `states`.
+/// Number of the state `vals` by first appearance (`None` — empty) and memory growth: a map record
+/// and the capacity of `states`.
 fn intern(
     index: &mut BTreeMap<Vals, usize>,
     states: &mut Vec<Vals>,
@@ -258,7 +257,7 @@ fn intern(
     (Some(i), grow)
 }
 
-/// Память пути держателя (`Vec` ключей).
+/// Memory of the holder path (a `Vec` of keys).
 fn slot_size(slot: &Slot) -> usize {
     match slot {
         Slot::InPlace { path, .. } => path.capacity() * std::mem::size_of::<&[u8]>(),
@@ -266,12 +265,13 @@ fn slot_size(slot: &Slot) -> usize {
     }
 }
 
-/// Память имени: `Arc<[u8]>` со счётчиками.
+/// Memory of a name: `Arc<[u8]>` with counters.
 fn name_size(name: &Name) -> usize {
     (2 * std::mem::size_of::<usize>() + name.as_bytes().len()).next_multiple_of(8)
 }
 
-/// Память копии значения (`clone`: ёмкость `Vec` равна длине; имя — общий `Arc`).
+/// Memory of a value copy (`clone`: the capacity of a `Vec` equals its length; a name is a shared
+/// `Arc`).
 fn object_size(object: &Object) -> usize {
     match object {
         Object::Str(bytes) => bytes.len(),
@@ -289,13 +289,13 @@ fn object_size(object: &Object) -> usize {
     }
 }
 
-/// Сортированное множество из итератора без точного размера: `Vec` по `push`, буфер
-/// сортировки (замер аудита, §5).
+/// A sorted set from an iterator without exact size: a `Vec` by `push`, the sort buffer (audit
+/// measurement, §5).
 fn set_temp(len: usize, size: usize) -> usize {
     pushed(len) * size + sort_scratch(len, size)
 }
 
-/// Байты нового цвета стороны (`design.md` §6а).
+/// Bytes of the new colour of a side (`design.md` §6a).
 fn color_bytes(
     color: &ColorVal,
     stroke: bool,
@@ -343,9 +343,9 @@ fn color_bytes(
     Ok(out)
 }
 
-/// Правки потоков, состояния, пространства, имена и держатели плана. `between` — до и
-/// после вызова `taken_names` (замер S1-76, Т1; у пустого плана — два вызова подряд).
-/// Счёт памяти — в `meter` (бриф S1-76 П2).
+/// Edits of streams, states, spaces, names and holders of the plan. `between` — before and after
+/// the call of `taken_names` (S1-76 measurement, T1; for an empty plan — two calls in a row). The
+/// memory count is in `meter` (brief S1-76 P2).
 pub(crate) fn write(
     doc: &Document,
     edits: &[Edit],
@@ -359,7 +359,7 @@ pub(crate) fn write(
         between();
         return Ok(Written::default());
     }
-    // Состояния и пространства по первому появлению.
+    // States and spaces by first appearance.
     let mut index: BTreeMap<Vals, usize> = BTreeMap::new();
     let mut states: Vec<Vals> = Vec::new();
     let mut space_index: BTreeMap<u32, usize> = BTreeMap::new();
@@ -392,8 +392,8 @@ pub(crate) fn write(
         uses.push((set, back, used));
         meter.charge(grow, "states of places")?;
     }
-    // Пространства изображений (П3): Separation цели — тот же объект, что у векторных частей;
-    // имён у них нет.
+    // Image spaces (P3): the Separation of the target is the same object as for vector parts; they
+    // have no names.
     let named = space_defs.len();
     let mut indexed: Vec<(Option<usize>, u8, Table)> = Vec::new();
     let mut indexed_index: BTreeMap<(Option<usize>, u8, Table), usize> = BTreeMap::new();
@@ -429,7 +429,8 @@ pub(crate) fn write(
                 ImageTarget::Indexed(array((Some(base), *hival, table.clone())))
             }
         };
-        // Новый массив: запись карты и две копии ключа с таблицей (карта и `indexed`).
+        // A new array: a map record and two copies of the key with the table (the map and
+        // `indexed`).
         let mut grow = (space_index.len() - len) * space_entry
             + grown(cap, space_defs.capacity(), std::mem::size_of::<u32>())
             + grown(array_cap, indexed.capacity(), std::mem::size_of::<Array>());
@@ -443,16 +444,16 @@ pub(crate) fn write(
         image_list.push((image.id, target, image.drop_decode));
         meter.charge(grow, "image spaces")?;
     }
-    // Держатели.
+    // Holders.
     let mut slots: BTreeMap<Slot, BTreeSet<Entry>> = BTreeMap::new();
     let mut slot_order: Vec<Slot> = Vec::new();
     let mut known: BTreeMap<(Holder, bool), Slot> = BTreeMap::new();
-    // Записи карт — при худшем порядке ключей (бриф S1-76 П3, Т5).
+    // Map records at the worst key order (brief S1-76 P3, T5).
     let known_entry = entry::<(Holder, bool), Slot>();
     let slot_entry = entry::<Slot, BTreeSet<Entry>>();
     let entry_leaf = leaf::<Entry, ()>();
     let entry_next = entry::<Entry, ()>();
-    // Карта `slots` уходит в `Written::slots` списком; её записи — до того.
+    // The map `slots` goes to `Written::slots` as a list; its records are before that.
     let mut slots_held = 0;
     let mut callers: BTreeSet<ObjId> = BTreeSet::new();
     for (edit, (set, back, used)) in edits.iter().zip(&uses) {
@@ -491,7 +492,7 @@ pub(crate) fn write(
                     (_, true) => entry_next,
                 };
                 if slots.len() > len {
-                    // Ключ карты и копия в `slot_order`.
+                    // Map key and a copy in `slot_order`.
                     slots_held += slot_entry + size;
                     grow += slot_entry
                         + 2 * size
@@ -501,8 +502,8 @@ pub(crate) fn write(
             }
         }
     }
-    // Имена: больше наибольшего `pdfeN` среди занятых имён входа; один счётчик у
-    // состояний и пространств.
+    // Names: greater than the largest `pdfeN` among the taken names of the entry; one counter for
+    // states and spaces.
     let pages: Vec<usize> = (1..=doc.page_count()).collect();
     meter.charge(
         pages.capacity() * std::mem::size_of::<usize>(),
@@ -511,9 +512,9 @@ pub(crate) fn write(
     between();
     let taken = ifpdf_content::edit::taken_names(doc, &pages).map_err(Error::from)?;
     between();
-    // Итог вызова (Т4): записи и имена; при переходе в `avoid` записи снимаются, имена
-    // переходят. Блок имён входа — на прежнем начислении (бриф S1-76 П3, Т6): он держит
-    // байты общих `Arc` имён и оба множества сразу.
+    // Result of the call (T4): records and names; on moving to `avoid` the records are released,
+    // the names move. The block of entry names is on the former charge (brief S1-76 P3, T6): it
+    // holds the bytes of the shared `Arc` names and both sets at once.
     let taken_entry = leaf::<(Category, Name), ()>() / 6;
     let taken_names: usize = taken.iter().map(|(_, name)| name_size(name)).sum();
     let taken_held = taken.len() * taken_entry;
@@ -539,7 +540,7 @@ pub(crate) fn write(
         let slot = &slot;
         let len = avoid.len();
         avoid.extend(slot_names(doc, slot)?);
-        // Поштучная вставка — по общему правилу (бриф S1-76 П3, Т6).
+        // Insertion one by one — by the general rule (brief S1-76 P3, T6).
         meter.charge((avoid.len() - len) * entry::<Name, ()>(), "input names")?;
     }
     let start = avoid
@@ -568,7 +569,7 @@ pub(crate) fn write(
             + space_names.len() * entry::<u32, Name>(),
         "new names",
     )?;
-    // Потоки: вставки по месту, у одного места — конец раньше начала следующего.
+    // Streams: insertions by place, for one place — the end earlier than the start of the next.
     type Insert = (Pos, u8, usize, Vec<u8>);
     let mut inserts: Vec<Insert> = Vec::new();
     for (seq, (edit, (set, back, _))) in edits.iter().zip(&uses).enumerate() {
@@ -615,8 +616,8 @@ pub(crate) fn write(
         (a.0.stream.id(), a.0.offset, a.1, a.2).cmp(&(b.0.stream.id(), b.0.offset, b.1, b.2))
     });
     meter.release(scratch);
-    // Байты вставок переходят в `Rewrite` без копии; его `Vec` правок растёт вдвое, с 4
-    // (замер аудита, §5); буфер `inserts` снимается после цикла.
+    // The bytes of insertions move into `Rewrite` without a copy; its `Vec` of edits grows by
+    // doubling, from 4 (audit measurement, §5); the `inserts` buffer is released after the loop.
     let inserts_held = inserts.capacity() * std::mem::size_of::<Insert>();
     let mut rewrite = Rewrite::new();
     let mut rewrite_cap = 0;
@@ -632,7 +633,7 @@ pub(crate) fn write(
         }
     }
     meter.release(inserts_held);
-    // Объекты пространств: весь косвенный объект — ссылка, прямой и `New` — новый объект.
+    // Space objects: a whole indirect object — a reference, a direct one and `New` — a new object.
     let mut new_spaces = 0;
     meter.charge(
         space_defs.len() * std::mem::size_of::<(SpaceObj, Option<Name>)>(),
@@ -658,7 +659,8 @@ pub(crate) fn write(
         };
         spaces.push((obj, name));
     }
-    // Итог: новые `Vec` списков; прежние буферы и записи карты `slots` снимаются.
+    // Result: the new `Vec` lists; the former buffers and the records of the `slots` map are
+    // released.
     meter.charge(
         states.len() * std::mem::size_of::<(Vals, Name)>()
             + slot_order.len() * std::mem::size_of::<(Slot, BTreeSet<Entry>)>(),
@@ -677,7 +679,7 @@ pub(crate) fn write(
         })
         .collect();
     meter.release(old);
-    // Страницы и формы правленых изображений: множество — на время сборки.
+    // Pages and forms of the edited images: the set — for the time of assembly.
     let page_count: usize = images.iter().map(|image| image.pages.len()).sum();
     let form_count: usize = images.iter().map(|image| image.forms.len()).sum();
     let temp = set_temp(page_count, std::mem::size_of::<usize>())
@@ -735,7 +737,7 @@ fn malformed(text: &str) -> ifpdf_model::Error {
     ifpdf_model::Error::new(ErrorKind::Malformed, text.to_string())
 }
 
-/// Словарь по пути ключей внутри `dict`: правка `f`.
+/// Dictionary by key path inside `dict`: edit `f`.
 fn in_dict(
     dict: &mut Dict,
     path: &[&[u8]],
@@ -761,7 +763,7 @@ fn in_dict(
     result
 }
 
-/// Применить запись в документ одной транзакцией.
+/// Apply the write to the document in one transaction.
 pub(crate) fn apply(
     doc: &mut Document,
     written: &Written,
@@ -801,7 +803,7 @@ pub(crate) fn apply(
             };
             space_ids.push(id);
         }
-        // Массивы Indexed и словари изображений (П3): данные потоков не трогаются.
+        // Indexed arrays and image dictionaries (P3): the stream data is not touched.
         let mut indexed_ids = Vec::with_capacity(written.indexed.len());
         for (base, hival, table) in &written.indexed {
             let base = match base {

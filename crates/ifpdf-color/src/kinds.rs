@@ -148,7 +148,7 @@ impl ColorGs {
 mod tests {
     use super::*;
 
-    /// Имена и места взаимно однозначны; «режим gs = gs» — ровно виды с кодом gs.
+    /// Names and places are one-to-one; 'gs mode = gs' — exactly the kinds with a gs code.
     #[test]
     fn names_and_sets() {
         for (i, kind) in ColorKind::ALL.into_iter().enumerate() {

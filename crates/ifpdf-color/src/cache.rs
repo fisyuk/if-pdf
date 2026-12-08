@@ -1,7 +1,6 @@
-//! Кеш перевода цвета страницы (бриф Р7, Р14): подготовленные пространства, функции,
-//! профили и связи файла. Память — оценкой; сверх `Limits::cache` — вытеснение LRU по
-//! порядку обращений (детерминировано: счётчик обращений, без времени); запись больше
-//! предела — `Limit`.
+//! The page colour conversion cache (brief R7, R14): prepared spaces, functions, profiles and links
+//! of the file. Memory by an estimate; beyond `Limits::cache` — LRU eviction by the order of access
+//! (deterministic: an access counter, no time); a record larger than the limit — `Limit`.
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -9,23 +8,24 @@ use ifpdf_model::ObjId;
 
 use crate::Error;
 
-/// Ключ записи.
+/// The key of a record.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Key {
-    /// Пространство: адрес `Arc<ColorSpace>`; запись держит сам `Arc`, адрес не
-    /// переиспользуется, пока запись жива.
+    /// Space: the address of `Arc<ColorSpace>`; the record holds the `Arc` itself, the address is
+    /// not reused while the record is alive.
     Space(usize),
-    /// Пространство без своего объекта — DeviceGray (0), DeviceRGB (1), DeviceCMYK (2):
-    /// по виду, а не по адресу (`g`, `rg`, `k` дают новый `Arc` на каждый оператор;
-    /// ревью диффа шага 4, п. 1).
+    /// A space without its own object — DeviceGray (0), DeviceRGB (1), DeviceCMYK (2): by kind, not
+    /// by address (`g`, `rg`, `k` give a new `Arc` on every operator; diff review of step 4, item
+    /// 1).
     Device(u8),
     Function(ObjId),
     Profile(ObjId),
-    /// Связь файла: байты профиля, намерение, модель входа.
+    /// File link: profile bytes, intent, input model.
     Link(Arc<[u8]>, u8, u8),
-    /// Запись при цели не «пластины» (бриф S1-20, Р9): ключ цели и ключ записи.
+    /// A record for a target other than 'plates' (brief S1-20, R9): the key of the target and the
+    /// key of the record.
     Targeted(Arc<[u8]>, Box<Key>),
-    /// Связь цели группы: байты источника, байты приёмника, намерение, модель входа.
+    /// Group target link: source bytes, destination bytes, intent, input model.
     TargetLink(Arc<[u8]>, Arc<[u8]>, u8, u8),
 }
 
@@ -56,7 +56,7 @@ impl<V> Cache<V> {
         }
     }
 
-    /// Взять запись (обращение); вызывающий кладёт её обратно [`Cache::put`].
+    /// Take a record (an access); the caller puts it back with [`Cache::put`].
     pub(crate) fn take(&mut self, key: &Key) -> Option<V> {
         let entry = self.entries.remove(key)?;
         self.order.remove(&entry.tick);
@@ -64,7 +64,7 @@ impl<V> Cache<V> {
         Some(entry.value)
     }
 
-    /// Посмотреть запись с обращением.
+    /// Look at a record with an access.
     pub(crate) fn get(&mut self, key: &Key) -> Option<&V> {
         self.tick += 1;
         let tick = self.tick;
@@ -75,8 +75,8 @@ impl<V> Cache<V> {
         Some(&entry.value)
     }
 
-    /// Положить запись: запись больше предела — `Limit`; иначе вытесняются самые давние,
-    /// пока сумма не войдёт в предел.
+    /// Put a record: a record larger than the limit — `Limit`; otherwise the oldest ones are
+    /// evicted until the sum fits into the limit.
     pub(crate) fn put(&mut self, key: Key, value: V, memory: usize) -> Result<(), Error> {
         if memory > self.limit {
             return Err(Error::Limit {
@@ -113,12 +113,12 @@ impl<V> Cache<V> {
         Ok(())
     }
 
-    /// Наибольшая сумма памяти за страницу.
+    /// The largest sum of memory per page.
     pub(crate) fn peak(&self) -> usize {
         self.peak
     }
 
-    /// Сумма памяти записей сейчас.
+    /// The sum of the memory of the records now.
     pub(crate) fn total(&self) -> usize {
         self.total
     }

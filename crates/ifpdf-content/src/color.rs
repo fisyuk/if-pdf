@@ -1,5 +1,5 @@
-//! Исходный цвет (бриф S1-12, п. 4): своё перечисление пространств, поля — значения
-//! файла. Перевода цвета нет (`research/19` §4.5).
+//! Source colour (brief S1-12, item 4): its own enumeration of spaces, the fields are the values of
+//! the file. There is no colour conversion (`research/19` §4.5).
 use std::sync::Arc;
 
 use ifpdf_model::{Name, ObjId, Object, Resources, Value};
@@ -118,16 +118,17 @@ pub struct Derived {
     pub(crate) all_name: bool,
 }
 
-/// Плашка, которую регистрирует установка пространства, и откуда она.
+/// The spot colourant that setting the space registers, and where it comes from.
 #[derive(Clone, Debug)]
 pub(crate) struct Plate {
     pub(crate) name: Name,
-    /// Номер имени в массиве DeviceN (у Separation — 0); `None` — запись `/Colorants`.
+    /// The index of the name in a DeviceN array (0 for Separation); `None` is an entry of
+    /// `/Colorants`.
     pub(crate) component: Option<usize>,
 }
 
 impl Derived {
-    /// Сведения по именам массива, ключам `/Colorants` и именам `/Process`.
+    /// Data by the names of the array, the keys of `/Colorants` and the names of `/Process`.
     pub(crate) fn new(
         names: &[Name],
         colorants: &[Name],
@@ -246,15 +247,15 @@ pub fn none_prefix(name: &[u8]) -> bool {
     name.len() <= 4 && b"None".starts_with(name)
 }
 
-/// Имя, которое регистрируется плашкой (бриф S1-15, Р10 п. 3; `research/23` §1.4; S1-50
-/// Ц5а): не процессное, не `None` ([`no_ink`]); `All` — только среди нескольких имён
-/// DeviceN (`many`).
+/// The name that is registered as a spot colourant (brief S1-15, R10 item 3; `research/23` §1.4;
+/// S1-50 Ts5a): not a process name, not `None` ([`no_ink`]); `All` only among several DeviceN names
+/// (`many`).
 pub(crate) fn plate(name: &[u8], many: bool) -> bool {
     !process(name) && !no_ink(name) && (name != b"All" || many)
 }
 
-/// Имя, которое gs считает в ёмкость S (`research/23` §1.1): кроме точных `Cyan`,
-/// `Magenta`, `Yellow`, `Black`, `None`, `All`; пустое, `N`, `No`, `Non` входят.
+/// The name that gs counts into the capacity S (`research/23` §1.1): all except the exact `Cyan`,
+/// `Magenta`, `Yellow`, `Black`, `None`, `All`; the empty one, `N`, `No`, `Non` are included.
 pub(crate) fn counted(name: &[u8]) -> bool {
     !process(name) && name != b"None" && name != b"All"
 }
@@ -518,7 +519,7 @@ impl ColorSpace {
     }
 }
 
-/// Плашки установки пространства: одно имя Separation или список DeviceN.
+/// The spot colourants of setting a space: one Separation name or a DeviceN list.
 pub(crate) enum Plates<'s> {
     One(&'s Name),
     Many(&'s [Plate]),
@@ -536,7 +537,7 @@ impl Plates<'_> {
         self.len() == 0
     }
 
-    /// Имя и компонента по порядку регистрации.
+    /// A name and a component in registration order.
     pub(crate) fn get(&self, index: usize) -> Option<(&Name, Option<usize>)> {
         match self {
             Plates::One(name) => (index == 0).then_some((*name, Some(0))),

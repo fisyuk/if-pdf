@@ -1,21 +1,22 @@
-//! Бомбы и пределы правки дерева и атрибутов (бриф S1-26, A7 части 2), release:
-//! `cargo run --release -p ifpdf-model --example edit_bombs -- <имя>|all`; пик памяти —
-//! `/usr/bin/time -l`. Сводка — в stdout строкой на замер: имя, время, итог.
+//! Bombs and limits of editing the tree and attributes (brief S1-26, A7 of part 2), release: `cargo
+//! run --release -p ifpdf-model --example edit_bombs -- <name>|all`; the peak memory —
+//! `/usr/bin/time -l`. The summary is on stdout, a line per measurement: name, time, result.
 //!
-//! - `rotate-all`, `boxes-all`, `insert-10000`, `remove-5000`, `reorder-reverse` — 10 000
-//!   страниц в плоском дереве, одним вызовом, порог 1 с;
-//! - `rotate-each-1000`, `insert-each-1000` — по одной правке 1 000 раз, время без порога;
-//! - `deep-60` — дерево глубиной 60, `wide-100000` — узел со 100 000 детей
-//!   (`Limits { entries: 200_000, .. }`): вставка, удаление, перестановка без
-//!   переполнения стека, порог 2 с на правку;
-//! - часть 3а: `names-100000` — `add_resource` при 10⁵ имён в категории (порог 10 мс);
-//!   `handle-resources-10000` — ресурс на 10 000 страниц одной ручкой (порог 1 с) и по
-//!   одной ручке на страницу 1 000 раз (замер).
+//! - `rotate-all`, `boxes-all`, `insert-10000`, `remove-5000`, `reorder-reverse` — 10,000 pages in
+//!   a flat tree, one call, threshold 1 s;
+//! - `rotate-each-1000`, `insert-each-1000` — one edit at a time 1,000 times, time without a
+//!   threshold;
+//! - `deep-60` — a tree of depth 60, `wide-100000` — a node with 100,000 children (`Limits {
+//!   entries: 200_000, .. }`): insertion, removal, reordering without stack overflow, threshold 2 s
+//!   per edit;
+//! - part 3a: `names-100000` — `add_resource` with 10⁵ names in a category (threshold 10 ms);
+//!   `handle-resources-10000` — a resource on 10,000 pages with one handle (threshold 1 s) and one
+//!   handle per page 1,000 times (measurement).
 use std::time::Instant;
 
 use ifpdf_model::{BoxKind, Bytes, Category, Document, Limits, Object, PageSpec, Rect};
 
-/// Файл с таблицей xref из тел по номерам 1…n (тело `None` — свободный номер).
+/// A file with an xref table from bodies by numbers 1…n (a `None` body is a free number).
 fn file(bodies: &[Option<String>]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::with_capacity(bodies.len());
@@ -43,7 +44,7 @@ fn file(bodies: &[Option<String>]) -> Vec<u8> {
     out
 }
 
-/// Плоское дерево: каталог 1, корень 2, страницы 3…n+2.
+/// A flat tree: catalog 1, root 2, pages 3…n+2.
 fn flat(n: usize) -> Vec<u8> {
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", i + 3)).collect();
     let mut bodies = vec![
@@ -59,9 +60,9 @@ fn flat(n: usize) -> Vec<u8> {
     file(&bodies)
 }
 
-/// Цепочка узлов глубиной `depth`, на каждом уровне — страница и следующий узел.
+/// A chain of nodes of depth `depth`, at each level a page and the next node.
 fn deep(depth: usize) -> Vec<u8> {
-    // Узел k — номер 2 + 2k, его страница — 3 + 2k.
+    // Node k is number 2 + 2k, its page is 3 + 2k.
     let mut bodies = vec![Some("<< /Type /Catalog /Pages 2 0 R >>".to_string())];
     for level in 0..depth {
         let node = 2 + 2 * level;
@@ -87,7 +88,7 @@ fn deep(depth: usize) -> Vec<u8> {
 }
 
 fn open(bytes: Vec<u8>, limits: &Limits) -> Document {
-    Document::open(Bytes::from(bytes), limits).expect("открытие")
+    Document::open(Bytes::from(bytes), limits).expect("open")
 }
 
 fn time(name: &str, limit: Option<f64>, f: impl FnOnce()) {
@@ -95,11 +96,11 @@ fn time(name: &str, limit: Option<f64>, f: impl FnOnce()) {
     f();
     let seconds = started.elapsed().as_secs_f64();
     let verdict = match limit {
-        Some(limit) if seconds <= limit => format!("ok (≤ {limit} с)"),
-        Some(limit) => format!("МЕДЛЕННО (> {limit} с)"),
+        Some(limit) if seconds <= limit => format!("ok (≤ {limit} s)"),
+        Some(limit) => format!("SLOW (> {limit} s)"),
         None => "замер".to_string(),
     };
-    println!("{name}\t{seconds:.4} с\t{verdict}");
+    println!("{name}\t{seconds:.4} s\t{verdict}");
 }
 
 fn rect(left: f64, bottom: f64, right: f64, top: f64) -> Rect {
@@ -210,8 +211,8 @@ fn run(name: &str) {
             });
         }
         "wide-100000-remove-half" => {
-            // Каждая вторая из 100 000 (ревью диффа посадки 1, п. 3: поиск места в
-            // `/Kids` на каждую страницу был квадратичен — 0,754 с у ревьюера).
+            // Every second one of 100,000 (diff review of part 1, item 3: the search for a place in
+            // `/Kids` for each page was quadratic — 0.754 s for the reviewer).
             let wide = Limits {
                 entries: 200_000,
                 ..Limits::default()
@@ -233,7 +234,7 @@ fn run(name: &str) {
                     entries.join(" ")
                 )),
             ];
-            // 10⁵ пар в одном словаре — на пределе `entries` по умолчанию.
+            // 10⁵ pairs in one dictionary — at the default `entries` limit.
             let wide = Limits {
                 entries: 200_000,
                 ..Limits::default()
@@ -246,8 +247,8 @@ fn run(name: &str) {
             });
         }
         "handle-resources-10000" => {
-            // Одна пересборка на `edit_pages`: ресурс на каждой из 10 000 страниц одной
-            // ручкой; по одной ручке на страницу — 1 000 вызовов для сравнения.
+            // One rebuild per `edit_pages`: a resource on each of 10,000 pages with one handle; one
+            // handle per page — 1,000 calls for comparison.
             let mut doc = open(flat(n), &limits);
             let none = std::collections::BTreeSet::new();
             time(
@@ -277,7 +278,7 @@ fn run(name: &str) {
                 }
             });
         }
-        other => panic!("нет бомбы {other}"),
+        other => panic!("no bomb {other}"),
     }
 }
 

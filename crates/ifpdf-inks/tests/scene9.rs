@@ -1,7 +1,8 @@
-//! S1-50 Ц5а, сцена 9: имена `""`, `N`, `No`, `Non` — краски плана и сведений, как
-//! плашки рендера (`docs/tasks/S1-50/measurements.md`, «Сцена 9», «Посадка Ц5а»); `None`
-//! — не краска. Отношения: план = сведения; выход перевода `N` в процесс = вход на
-//! устройстве без `N`; плашечные пластины рендера = Spot-краски сведений («один набор»).
+//! S1-50 Ts5a, scene 9: the names `""`, `N`, `No`, `Non` — inks of the plan and of the info, as the
+//! spot inks of the renderer (`docs/tasks/S1-50/measurements.md`, 'Scene 9', 'Landing Ts5a');
+//! `None` — not an ink. Relations: plan = info; the output of the conversion of `N` to process =
+//! the input on a device without `N`; the spot plates of the renderer = the Spot inks of the info
+//! ('one set').
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
 mod support;
@@ -13,11 +14,11 @@ use ifpdf_info::InkKind;
 use ifpdf_inks::{Convert, Ticket, plan};
 use support::*;
 
-/// Имена (а) брифа Ц5а.
+/// Names (a) of brief Ts5a.
 const NAMES: [&str; 4] = ["", "N", "No", "Non"];
 
-/// Страница сцены 9: пространство `/X space`, заливка тонами `fill`; объект 100 — функция
-/// запасного DeviceN `[c n]` → (c, 0, 0, 0).
+/// A scene 9 page: the space `/X space`, a fill with the tints `fill`; object 100 — the function of
+/// the DeviceN alternate `[c n]` → (c, 0, 0, 0).
 fn s9(space: &str, fill: &str) -> Vec<u8> {
     Doc::one(
         format!("/X cs {fill} scn 0 0 100 100 re f").as_bytes(),
@@ -33,17 +34,17 @@ fn s9(space: &str, fill: &str) -> Vec<u8> {
     .bytes()
 }
 
-/// Separation `/name` тоном 1, запасное DeviceCMYK M 100.
+/// Separation `/name` at tint 1, the alternate DeviceCMYK M 100.
 fn s9_separation(name: &str) -> Vec<u8> {
     s9(&sep(name), "1")
 }
 
-/// DeviceN `[/Cyan /N]` тонами 0,6 0,8.
+/// DeviceN `[/Cyan /N]` at tints 0.6 0.8.
 fn s9_device_n() -> Vec<u8> {
     s9("[/DeviceN [/Cyan /N] /DeviceCMYK 100 0 R]", "0.6 0.8")
 }
 
-/// Страницы сцены 9 (а): (случай, байты).
+/// Scene 9 pages (a): (case, bytes).
 fn cases() -> Vec<(String, Vec<u8>)> {
     let mut cases: Vec<(String, Vec<u8>)> = NAMES
         .iter()
@@ -53,10 +54,10 @@ fn cases() -> Vec<(String, Vec<u8>)> {
     cases
 }
 
-/// Spot-краски сведений документа.
+/// Spot inks of the info of the document.
 fn info_spots(bytes: &[u8]) -> BTreeSet<String> {
     ifpdf_info::inks_with(&open(bytes), &ifpdf_info::Limits::default(), None)
-        .expect("сведения")
+        .expect("info")
         .inks
         .into_iter()
         .filter(|ink| ink.kind == InkKind::Spot)
@@ -75,12 +76,12 @@ fn convert(inks: &[&str]) -> Ticket {
     }
 }
 
-/// План страницы сцены 9 видит краску (а) своего имени, как сведения; `None` — не краска.
+/// The plan of a scene 9 page sees the ink (a) of its name, as the info; `None` — not an ink.
 #[test]
 fn plan_has_none_prefix_names() {
     for name in NAMES {
         let bytes = s9_separation(name);
-        let planned = plan(&open(&bytes), &Ticket::default()).expect("план");
+        let planned = plan(&open(&bytes), &Ticket::default()).expect("plan");
         let spots: BTreeSet<String> = planned
             .inks
             .iter()
@@ -90,7 +91,7 @@ fn plan_has_none_prefix_names() {
         assert_eq!(spots, BTreeSet::from([name.to_string()]), "/{name}");
         assert!(ifpdf_inks::plan::ink(name.as_bytes()), "/{name}");
     }
-    let planned = plan(&open(&s9_device_n()), &Ticket::default()).expect("план");
+    let planned = plan(&open(&s9_device_n()), &Ticket::default()).expect("plan");
     assert!(
         planned
             .inks
@@ -99,7 +100,7 @@ fn plan_has_none_prefix_names() {
         "{:?}",
         planned.inks
     );
-    let planned = plan(&open(&s9_separation("None")), &Ticket::default()).expect("план");
+    let planned = plan(&open(&s9_separation("None")), &Ticket::default()).expect("plan");
     assert!(
         planned.inks.iter().all(|ink| ink.name != "None"),
         "{:?}",
@@ -108,8 +109,8 @@ fn plan_has_none_prefix_names() {
     assert!(!ifpdf_inks::plan::ink(b"None"));
 }
 
-/// Перевод `N` в процесс: выход на обычном устройстве = вход на устройстве без `N`
-/// (Р10 брифа S1-43); `N` в выходе нет.
+/// Conversion of `N` to process: the output on an ordinary device = the input on a device without
+/// `N` (R10 of brief S1-43); `N` is not in the output.
 #[test]
 fn convert_n_equals_unavailable() {
     for (case, input) in [
@@ -117,7 +118,7 @@ fn convert_n_equals_unavailable() {
         ("DeviceN [/Cyan /N]", s9_device_n()),
     ] {
         let edited = edit(&input, &convert(&["N"])).unwrap_or_else(|e| panic!("{case}: {e:?}"));
-        assert_ne!(edited.bytes, input, "{case}: правка есть");
+        assert_ne!(edited.bytes, input, "{case}: there is an edit");
         assert_eq!(
             plates(&edited.bytes),
             plates_device(&input, &["N"]),
@@ -127,9 +128,9 @@ fn convert_n_equals_unavailable() {
     }
 }
 
-/// «Один набор»: плашечные пластины рендера (после C, M, Y, K) = Spot-краски сведений с
-/// пластиной на странице = Spot-краски, нарисованные на ней (`plates` — правило пластин
-/// интерпретатора, `painted` — правило красок сведений).
+/// 'One set': the spot plates of the renderer (after C, M, Y, K) = the Spot inks of the info with a
+/// plate on the page = the Spot inks painted on it (`plates` — the plate rule of the interpreter,
+/// `painted` — the ink rule of the info).
 #[test]
 fn render_plates_are_info_spots() {
     for (case, bytes) in cases() {
@@ -311,10 +312,10 @@ fn convert_skips_components() {
     }
 }
 
-/// C5b, the plan reads the CMYK test and `/Components` as parsing does (diff review
-/// Ц5б–Ц12, finding 3): an ICCBased `/Process` whose profile has a real `/N 4.0` is CMYK,
-/// and a non-name element of `/Components` is skipped before the first four names are
-/// taken. Info spots = plan set: no `/Components` name in either, `SpotA` in both.
+/// C5b, the plan reads the CMYK test and `/Components` as parsing does (diff review Ts5b–Ts12,
+/// finding 3): an ICCBased `/Process` whose profile has a real `/N 4.0` is CMYK, and a non-name
+/// element of `/Components` is skipped before the first four names are taken. Info spots = plan
+/// set: no `/Components` name in either, `SpotA` in both.
 #[test]
 fn components_read_as_parsing() {
     let bytes = Doc::one(

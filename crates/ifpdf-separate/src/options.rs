@@ -1,14 +1,13 @@
-//! Опции API сепарации (бриф S1-46, Р3) и их проверка. Умолчания — решение проекта (бриф
-//! S1-16, Р3): все страницы, 300 dpi (пластина печатного размера), MediaBox, 8 бит, TIFF
-//! без потерь (как `tiffsep` gs), JPEG 90, композит, приставка `p`, печатные аннотации, без
-//! «черновика».
+//! The separation API options (brief S1-46, R3) and their check. The defaults are a project
+//! decision (brief S1-16, R3): all pages, 300 dpi (a plate of the print size), MediaBox, 8 bit,
+//! lossless TIFF (as gs `tiffsep`), JPEG 90, composite, prefix `p`, print annotations, no 'draft'.
 
 use ifpdf_host::check_output_name;
 use ifpdf_model::BoxKind;
 pub use ifpdf_render::Media;
 
-use crate::Error;
 use crate::downscale::DOWNSCALE_MAX;
+use crate::{Error, OneBit, OneBitCompression};
 
 /// The plate format.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -128,6 +127,10 @@ pub struct Options {
     /// the link (`link.rs`), before the downscale; spot plates do not change, a pixel with
     /// no process ink stays without ink. `None` (the default) — output as without it.
     pub device_link: Option<std::sync::Arc<[u8]>>,
+    /// 1-bit output (brief S1-78 P5b): screened plates (`tiffsep1`) or the diffused composite
+    /// (`tiffscaled4`), [`OneBit`]. 8-bit TIFF only. `None` (the default) — output as without
+    /// it.
+    pub onebit: Option<OneBit>,
 }
 
 impl Default for Options {
@@ -156,6 +159,7 @@ impl Default for Options {
             downscale: 1,
             keys: ifpdf_render::Keys::default(),
             device_link: None,
+            onebit: None,
         }
     }
 }
@@ -232,6 +236,38 @@ impl Options {
             return Err(options_error(
                 "nothing to write: no plates and no composite",
             ));
+        }
+        match &self.onebit {
+            None => {}
+            Some(_) if self.format != Format::Tiff || self.bits != Bits::Eight => {
+                return Err(options_error("1-bit output is 8-bit TIFF only"));
+            }
+            Some(OneBit::Plates { screens, .. }) => {
+                if !self.plates || self.composite || n != 1 {
+                    return Err(options_error(
+                        "1-bit plates: plates: true, composite: false and downscale 1 are required",
+                    ));
+                }
+                if screens.axes() != [rx, ry] {
+                    return Err(options_error(format!(
+                        "1-bit plates: screens of {:?} dpi, resolution {rx} × {ry}",
+                        screens.axes()
+                    )));
+                }
+            }
+            Some(OneBit::Composite { compression, .. }) => {
+                if self.plates || !self.composite || self.composite_format != CompositeFormat::Tiff
+                {
+                    return Err(options_error(
+                        "1-bit composite: plates: false and a TIFF composite are required",
+                    ));
+                }
+                if matches!(compression, OneBitCompression::G3 | OneBitCompression::G4) {
+                    return Err(options_error(
+                        "CCITT compression is defined for bilevel images (TIFF 6.0 §10, §11), not for a CMYK composite",
+                    ));
+                }
+            }
         }
         if let Some(bytes) = &self.device_link {
             crate::link::open(bytes)?;

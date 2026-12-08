@@ -1,6 +1,6 @@
-//! Тяжёлые синтетические страницы A8 (бриф S1-14): 10 000 многоугольников, 10 000
-//! заливок с кривыми, 1 000 путей под обтравкой на A4. Вынесено из `speed.rs` для
-//! A10 S1-16 (`#[path]`); байты страниц прежние.
+//! Heavy synthetic pages A8 (brief S1-14): 10,000 polygons, 10,000 fills with curves, 1,000 paths
+//! under a clip on A4. Moved out of `speed.rs` for A10 of S1-16 (`#[path]`); the page bytes are the
+//! same.
 #![allow(dead_code)]
 
 use crate::common::{Lcg, Pdf, fmt};
@@ -24,7 +24,7 @@ fn color(rng: &mut Lcg) -> String {
     }
 }
 
-/// 10 000 заливок многоугольниками из 3–8 вершин.
+/// 10,000 polygon fills of 3–8 vertices.
 pub fn polygons() -> String {
     let mut rng = Lcg(0x5114_a801);
     let mut s = String::new();
@@ -40,7 +40,7 @@ pub fn polygons() -> String {
     s
 }
 
-/// 10 000 заливок с кривыми: 2–4 кривые на путь.
+/// 10,000 fills with curves: 2–4 curves per path.
 pub fn curves() -> String {
     let mut rng = Lcg(0x5114_a802);
     let mut s = String::new();
@@ -60,8 +60,8 @@ pub fn curves() -> String {
     s
 }
 
-/// 1 000 путей под обтравкой: обтравка — прямоугольник или многоугольник, заливка —
-/// многоугольник с кривой.
+/// 1,000 paths under a clip: the clip is a rectangle or a polygon, the fill — a polygon with a
+/// curve.
 pub fn clipped() -> String {
     let mut rng = Lcg(0x5114_a803);
     let mut s = String::new();
@@ -97,7 +97,7 @@ pub fn clipped() -> String {
     s
 }
 
-/// Три страницы по порядку A8: имя и байты PDF.
+/// Three pages in the order of A8: the name and the PDF bytes.
 pub fn pages() -> [(&'static str, Vec<u8>); 3] {
     [
         ("многоугольники", Pdf::new(A4, &polygons()).bytes()),

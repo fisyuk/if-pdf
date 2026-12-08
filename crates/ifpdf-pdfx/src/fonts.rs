@@ -1,10 +1,10 @@
-//! Fonts of printing text (brief П3в–П6, stage C; design "П5", steps 1–3; 15930-7 §6.5):
+//! Fonts of printing text (brief P3v–P6, stage C; design "P5", steps 1–3; 15930-7 §6.5):
 //! `pdfx.font.embedded`, `notdef`, `widths`, `truetype_encoding`.
 //!
-//! The fonts come from the П4 receiver ([`Facts::content`]): every font shown in printing
-//! content, under hidden optional content too (§6.24). Only the embedded program answers
-//! (`ifpdf-font`), never a substitute; a font the program cannot answer for gives
-//! `unchecked` `Engine` with the reason (decision C1).
+//! The fonts come from the P4 receiver ([`Facts::content`]): every font shown in printing content,
+//! under hidden optional content too (§6.24). Only the embedded program answers (`ifpdf-font`),
+//! never a substitute; a font the program cannot answer for gives `unchecked` `Engine` with the
+//! reason (decision C1).
 use ifpdf_conform::{Cause, Collector, Level, Place};
 use ifpdf_content::FontKind;
 use ifpdf_font::{Fonts, Format, Library};
@@ -66,7 +66,7 @@ pub(crate) fn read(facts: &Facts<'_>) -> Vec<Option<Program>> {
         .collect()
 }
 
-/// Notdef codes and width disagreements of one embedded font (design "П5", step 2).
+/// Notdef codes and width disagreements of one embedded font (design "P5", step 2).
 fn program(fonts: &mut Fonts<'_, '_>, text: &TextFont) -> Program {
     let font = &text.font;
     let program = match fonts.program(font) {
@@ -76,8 +76,8 @@ fn program(fonts: &mut Fonts<'_, '_>, text: &TextFont) -> Program {
     if program.substitute.is_some() {
         return Program::refused("no embedded program".to_string());
     }
-    // `.notdef` is GID 0 of TrueType, CIDFontType2 and CID-keyed CFF; the glyph named
-    // `.notdef` of Type 1 and name-keyed CFF (design "П5", step 2).
+    // `.notdef` is GID 0 of TrueType, CIDFontType2 and CID-keyed CFF; the glyph named `.notdef` of
+    // Type 1 and name-keyed CFF (design "P5", step 2).
     let by_gid = program.format == Format::TrueType || program.cid;
     let mut notdef = Ok(Vec::new());
     let mut widths = Ok(Vec::new());
@@ -117,9 +117,9 @@ fn program(fonts: &mut Fonts<'_, '_>, text: &TextFont) -> Program {
             }
         }
     }
-    // `ifpdf-font` metrics of a CID-keyed CFF whose `FontMatrix` sits only in the FDArray
-    // scale the advance by 1000 (Ghent V50, `Для QUEUE` S1-53 П5): a disagreement there is no
-    // answer (C1), an agreement stays checked (diff review П5+П6, D1).
+    // `ifpdf-font` metrics of a CID-keyed CFF whose `FontMatrix` sits only in the FDArray scale the
+    // advance by 1000 (Ghent V50, `For QUEUE` S1-53 P5): a disagreement there is no answer (C1), an
+    // agreement stays checked (diff review P5+P6, D1).
     let cid_cff = program.cid && program.format == Format::Cff;
     if cid_cff && widths.as_ref().is_ok_and(|list| !list.is_empty()) {
         widths = Err(
@@ -352,11 +352,11 @@ pub(crate) fn notdef(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// `pdfx.font.widths` (6.5.3, T8): the widths of the font dictionary agree with the program;
-/// Type 3 `/Widths` with the `wx` of `d0`/`d1`. X-4 skips a font shown only in rendering
-/// mode 3: §6.5.3 covers fonts "used for rendering", and mode 3 neither fills, strokes nor
-/// clips (ISO 32000-1 §9.3.6; coordinator ruling on the diff review П5+П6, D4). Every other
-/// mode renders, 7 included (it clips).
+/// `pdfx.font.widths` (6.5.3, T8): the widths of the font dictionary agree with the program; Type 3
+/// `/Widths` with the `wx` of `d0`/`d1`. X-4 skips a font shown only in rendering mode 3: §6.5.3
+/// covers fonts "used for rendering", and mode 3 neither fills, strokes nor clips (ISO 32000-1
+/// §9.3.6; coordinator ruling on the diff review P5+P6, D4). Every other mode renders, 7 included
+/// (it clips).
 pub(crate) fn widths(facts: &Facts<'_>, out: &mut Collector) {
     let content = facts.content();
     failed(content, WIDTHS, out);
@@ -393,8 +393,8 @@ pub(crate) fn widths(facts: &Facts<'_>, out: &mut Collector) {
                 let Some(id) = text.font.value.id() else {
                     continue;
                 };
-                // `/Widths` and `wx` are in glyph space: to 1/1000 em by the `FontMatrix`
-                // (T8, the same tolerance; diff review П5+П6, D6).
+                // `/Widths` and `wx` are in glyph space: to 1/1000 em by the `FontMatrix` (T8, the
+                // same tolerance; diff review P5+P6, D6).
                 let scale = type3_scale(facts, text);
                 let list: Vec<(u32, f64, f64)> = text
                     .codes

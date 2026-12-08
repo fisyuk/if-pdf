@@ -1,58 +1,58 @@
-//! Случаи синтетики обводки A3 (бриф S1-24): `research/22` §15 при 72 и 300 dpi (своё
-//! разрешение — в `synthetic.rs` S1-14), строки замеров автора и шага 0 из таблицы
-//! харнеса `ifpdf-raster` (`stroke_table.tsv`, кроме §15), свои семейства Л (обводка) и
-//! П (пунктир). Диапазоны, зёрна и число случаев каждого семейства — здесь; правка
-//! после первой сверки с gs — строкой в `result.md` (бриф A3, «Синтетику нельзя
-//! подогнать»).
+//! The cases of the stroke synthetics of A3 (brief S1-24): `research/22` §15 at 72 and 300 dpi (the
+//! own resolution is in `synthetic.rs` of S1-14), the rows of the author's measurements and of step
+//! 0 from the table of the `ifpdf-raster` harness (`stroke_table.tsv`, except §15), the own
+//! families L (stroke) and P (dash). The ranges, seeds and the number of cases of each family are
+//! here; a change after the first comparison with gs is a line in `result.md` (brief A3, 'The
+//! synthetics cannot be fitted').
 
 use crate::common::{Lcg, Pdf, fmt, gs_number};
 
-/// Случай: вход, разрешения, «черновик».
+/// A case: the input, the resolutions, the 'draft'.
 #[derive(Clone, Debug)]
 pub struct Case {
     pub name: String,
     pub pdf: Vec<u8>,
     pub dpis: Vec<u32>,
-    /// Рендер «черновиком»: на странице есть неготовое, которое gs не рисует (текст в
-    /// режиме 3, изображение за страницей) или жалоба gs на оператор линии (Г, бриф Р10).
+    /// A render by the 'draft': the page has something not ready that gs does not draw (text in
+    /// mode 3, an image outside the page) or a gs complaint about a line operator (G, brief R10).
     pub draft: bool,
-    /// Известное расхождение с gs ([`STANDARD`]).
+    /// A known difference from gs ([`STANDARD`]).
     pub standard: Option<Standard>,
 }
 
-/// Известное расхождение с gs (решение Ильи 2026-11-29 «стандарт сильнее gs»;
+/// A known difference from gs (Ilya's decision of 2026-11-29 'the standard is stronger than gs';
 /// `docs/tasks/S1-24/measurements.md` §8).
 #[derive(Clone, Debug)]
 pub struct Standard {
     pub reason: &'static str,
-    /// Вход, на котором gs рисует то, что стандарт велит на исходном.
+    /// The input on which gs draws what the standard demands on the original.
     pub gs_input: Equivalent,
-    /// Разрешения, где правило срабатывает; `None` — все разрешения случая.
+    /// The resolutions where the rule fires; `None` is all the resolutions of the case.
     pub dpis: Option<&'static [u32]>,
 }
 
-/// Равносильный вход gs у известного расхождения.
+/// The equivalent gs input of a known difference.
 #[derive(Clone, Debug)]
 pub enum Equivalent {
-    /// Свой файл того же размера (ниже 150 dpi `stroke.rs` добавляет к нему `/SA false`).
+    /// The own file of the same size (below 150 dpi `stroke.rs` adds `/SA false` to it).
     Bytes(Vec<u8>),
-    /// Контур кусков своей обводки заливкой при 72 dpi (`stroke.rs`, `contour`): случай
-    /// только из обводок одной краской K, без обтравки и допуска `i`.
+    /// The contour of the pieces of the own stroke by a fill at 72 dpi (`stroke.rs`, `contour`): a
+    /// case only of strokes of one colourant K, without a clip and the tolerance `i`.
     Contour,
-    /// Нет: сверка только счётом `Spent::stroke_gs_differs`.
+    /// None: the comparison is only by the count `Spent::stroke_gs_differs`.
     None,
 }
 
-/// Случаи синтетики, где движок по стандарту, а gs иначе: имя, равносильный вход gs
-/// ([`Change`]), разрешения (`None` — все), причина. Остальные случаи —
-/// `stroke_gs_differs` = 0 на входе с явным `/SA false` (`stroke.rs`).
-const SAME: &str = "ISO 32000-1 §8.4.3.6: пунктир мельче порога gs (research/22 §10.2) — \
-                    штрихи; пиксели те же, что у сплошной gs";
+/// The synthetic cases where the engine follows the standard and gs does otherwise: the name, the
+/// equivalent gs input ([`Change`]), the resolutions (`None` is all), the reason. The other cases
+/// have `stroke_gs_differs` = 0 on the input with an explicit `/SA false` (`stroke.rs`).
+const SAME: &str = "ISO 32000-1 §8.4.3.6: a dash pattern finer than the gs threshold (research/22 §10.2) gives dashes; the pixels are the same as for the solid gs";
 
-/// Равносильный вход gs в [`STANDARD`].
+/// The equivalent gs input in [`STANDARD`].
 #[derive(Clone, Copy)]
 enum Change {
-    /// Замена в потоке; пустая — сам случай (правило сработало, пиксели те же).
+    /// A replacement in the stream; an empty one is the case itself (the rule fired, the pixels are
+    /// the same).
     Replace(&'static str, &'static str),
     /// [`Equivalent::Contour`].
     Contour,
@@ -60,14 +60,12 @@ enum Change {
     None,
 }
 
-/// Тонкая ненулевая обводка (ответ координатора 2026-11-29, `review.md`).
-const THIN: &str = "ISO 32000-1 §10.6.4: ненулевая толщина — каждый задетый пиксель; у gs \
-                    тонкий путь (research/22 §4.1, §4.2, §3 п. 6); вход gs — контур кусков \
-                    заливкой";
+/// A thin non-zero stroke (the coordinator's answer of 2026-11-29, `review.md`).
+const THIN: &str = "ISO 32000-1 §10.6.4: non-zero width — every touched pixel; gs has a thin path (research/22 §4.1, §4.2, §3 item 6); gs input — a contour of pieces by fill";
 
-/// Ревью диффа шагов 4–5 (решения координатора): тонкая ненулевая при подгонке — тонкий
-/// путь, как у gs (ISO 32000-1 §10.6.5), полоса √2 — как у gs: S-Б53, S-Б54 (`/SA true`),
-/// Л-ось-72-S1, Л-стыки-0, S-Г9, S-Г10 — «совпал» с gs напрямую.
+/// Diff review of steps 4–5 (the coordinator's decisions): a thin non-zero stroke with adjustment
+/// is the thin path, as in gs (ISO 32000-1 §10.6.5), the √2 band is as in gs: S-B53, S-B54 (`/SA
+/// true`), L-os-72-S1, L-styki-0, S-G9, S-G10 are 'matched' with gs directly.
 const STANDARD: [(&str, Change, Option<&[u32]>, &str); 42] = [
     ("S-Ж31", Change::Contour, None, SAME),
     ("П-порог-72", Change::Contour, None, SAME),
@@ -76,15 +74,13 @@ const STANDARD: [(&str, Change, Option<&[u32]>, &str); 42] = [
         "S-Ж32",
         Change::None,
         None,
-        "ISO 32000-1 §8.4.3.6: пунктир 0,121 px при 72 dpi — штрихи, у gs сплошная \
-         (research/22 §10.2); подпути штрихов на сетку fixed точно не ложатся",
+        "ISO 32000-1 §8.4.3.6: a dash of 0.121 px at 72 dpi gives dashes, gs gives a solid line (research/22 §10.2); the subpaths of the dashes do not fall exactly on the fixed grid",
     ),
     (
         "П-вершина-0",
         Change::Replace("[2 1 3] 0 d", "[2 1 3 2 1 3] 0 d"),
         None,
-        "ISO 32000-1 §8.4.3.6: массив по порядку; у gs после промежутка a[0] на вершине — \
-         a[0] вместо a[1] (research/22 §10.3 п. 4); вход — тот же массив дважды",
+        "ISO 32000-1 §8.4.3.6: the array in order; gs after a gap at a vertex has a[0] instead of a[1] (research/22 §10.3 item 4); the input is the same array twice",
     ),
     ("S-А21", Change::Contour, Some(&[72]), THIN),
     ("S-А22", Change::Contour, Some(&[72]), THIN),
@@ -125,14 +121,14 @@ const STANDARD: [(&str, Change, Option<&[u32]>, &str); 42] = [
     ("Л-поворот-uu", Change::Contour, None, THIN),
 ];
 
-/// Расхождение случая `name` с его равносильным входом из `pdf`.
+/// The difference of the case `name` from its equivalent input from `pdf`.
 fn standard(name: &str, pdf: &Pdf) -> Option<Standard> {
     let (_, change, dpis, reason) = STANDARD.iter().find(|(n, ..)| *n == name)?;
     let gs_input = match *change {
         Change::Replace("", _) => Equivalent::Bytes(pdf.bytes()),
         Change::Replace(from, to) => {
             let text = String::from_utf8(pdf.content.clone()).unwrap();
-            assert!(text.contains(from), "{name}: нет «{from}»");
+            assert!(text.contains(from), "{name}: no '{from}'");
             let mut other = pdf.clone();
             other.content = text.replace(from, to).into_bytes();
             Equivalent::Bytes(other.bytes())
@@ -147,16 +143,16 @@ fn standard(name: &str, pdf: &Pdf) -> Option<Standard> {
     })
 }
 
-/// Все имена [`STANDARD`] — среди случаев (опечатка в списке — ошибка).
+/// All the names of [`STANDARD`] are among the cases (a typo in the list is an error).
 pub fn standard_names() -> impl Iterator<Item = &'static str> {
     STANDARD.iter().map(|(n, ..)| *n)
 }
 
-/// Зёрна семейств (бриф A3).
+/// The seeds of the families (brief A3).
 pub const SEED_L: u64 = 0x5124_1a00;
 pub const SEED_P: u64 = 0x5124_9a00;
 
-/// Все случаи по порядку: §15, замеры, замер шага 4, Л, П, «Ст».
+/// All cases in order: §15, the measurements, the measurement of step 4, L, P, 'St'.
 pub fn all() -> Vec<Case> {
     let mut cases = section15();
     cases.extend(measured());
@@ -168,12 +164,12 @@ pub fn all() -> Vec<Case> {
     cases
 }
 
-/// Семейство «Ст-тонк»: ненулевая толщина тоньше пикселя при 72 dpi (ISO 32000-1
-/// §10.6.4: каждый задетый пиксель; у gs — тонкий путь, `research/22` §4). Равносильный
-/// вход gs — контур обводки, выписанный здесь вручную заливкой (числа двоичные: при 72 dpi
-/// ложатся на сетку `fixed` точно), без своего обводчика.
+/// The family 'St-tonk': a non-zero width thinner than a pixel at 72 dpi (ISO 32000-1 §10.6.4:
+/// every touched pixel; in gs it is the thin path, `research/22` §4). The equivalent gs input is
+/// the stroke contour written out here by hand as a fill (the numbers are binary: at 72 dpi they
+/// land on the `fixed` grid exactly), without the own stroker.
 pub fn thin_cases() -> Vec<Case> {
-    // Круг радиуса r четырьмя кривыми Безье (κ = 0,5522847).
+    // A circle of radius r by four Bézier curves (κ = 0.5522847).
     let circle = |x: f64, y: f64, r: f64| {
         let k = 0.552_284_7 * r;
         format!(
@@ -246,14 +242,14 @@ pub fn thin_cases() -> Vec<Case> {
         .collect()
 }
 
-// ---------- стандарт сильнее gs: мелкий пунктир ----------
+// ---------- the standard is stronger than gs: a fine dash ----------
 
-/// Ломаная по осям с двоичными числами: при 72 dpi штрихи ложатся на сетку `fixed`
-/// точно. Вершины — на расстоянии 50 (внутри штриха) и 100 (в промежутке).
+/// A polyline along the axes with binary numbers: at 72 dpi the dashes land on the `fixed` grid
+/// exactly. The vertices are at the distance 50 (inside a dash) and 100 (in a gap).
 const POLYLINE: [(f64, f64); 4] = [(10.0, 20.0), (60.0, 20.0), (60.0, 70.0), (20.0, 70.0)];
 
-/// Штрихи пунктира `[on off] phase` на [`POLYLINE`] подпутями: тот же рисунок по ISO
-/// 32000-1 §8.4.3.6 (стык — только внутри штриха, концы штрихов — по `J`).
+/// The dashes `[on off] phase` on the subpaths of [`POLYLINE`]: the same drawing by ISO 32000-1
+/// §8.4.3.6 (a join only inside a dash, the ends of the dashes by `J`).
 fn dashes(on: f64, off: f64, phase: f64) -> String {
     let at = |t: f64| {
         let mut left = t;
@@ -293,9 +289,9 @@ fn dashes(on: f64, off: f64, phase: f64) -> String {
     out
 }
 
-/// Семейство «Ст»: пунктир мельче порога gs (§10.2) при 72 dpi. Равносильный вход gs —
-/// те же штрихи подпутями (у них порога нет); итог движка на исходном должен быть равен
-/// итогу gs на нём побайтно.
+/// Family 'St': a dash finer than the gs threshold (§10.2) at 72 dpi. The equivalent gs input is
+/// the same strokes as subpaths (they have no threshold); the engine's result on the original must
+/// equal the gs result on it byte for byte.
 pub fn standard_cases() -> Vec<Case> {
     let path = format!(
         "{} {} m {} {} l {} {} l {} {} l",
@@ -330,8 +326,7 @@ pub fn standard_cases() -> Vec<Case> {
                 dpis: vec![72],
                 draft: false,
                 standard: Some(Standard {
-                    reason: "ISO 32000-1 §8.4.3.6: пунктир мельче порога gs (research/22 \
-                             §10.2) — штрихи; вход gs — штрихи подпутями",
+                    reason: "ISO 32000-1 §8.4.3.6: a dash pattern finer than the gs threshold (research/22 §10.2) gives dashes; the gs input is dashes as subpaths",
                     gs_input: Equivalent::Bytes(other.bytes()),
                     dpis: None,
                 }),
@@ -344,12 +339,12 @@ pub fn standard_cases() -> Vec<Case> {
 
 const CASES22: &str = include_str!("../synthetic/cases22.tsv");
 
-/// Случаи §15 с жалобой gs на операторы линии (`J`, `j` вне кодов, дробный `J`, `d` с
-/// отрицательным элементом или из нулей): без «черновика» — «Илья» (`synthetic.rs`),
-/// здесь — «черновиком».
+/// Cases §15 with a gs complaint about line operators (`J`, `j` outside the codes, a fractional
+/// `J`, `d` with a negative element or of zeros): 'Ilya' without the 'draft' (`synthetic.rs`), here
+/// with the 'draft'.
 const REPAIRS22: [&str; 6] = ["В14", "В15", "Г23", "Ж15", "Ж16", "Ж17"];
 
-/// Размер страницы `0 0 W H` не больше 100 × 100 pt (бриф A3: ещё 72 и 300 dpi).
+/// The page size `0 0 W H` is at most 100 × 100 pt (brief A3: also 72 and 300 dpi).
 fn small(media: &str) -> bool {
     let v: Vec<f64> = media
         .split_whitespace()
@@ -363,7 +358,7 @@ fn section15() -> Vec<Case> {
     for line in CASES22.lines().filter(|l| !l.starts_with('#')) {
         let cols: Vec<&str> = line.split('\t').collect();
         let [name, media, dpi, gstate, content] = cols[..] else {
-            panic!("строка cases22: {line}")
+            panic!("row of cases22: {line}")
         };
         let own: u32 = dpi.parse().unwrap();
         let repair = REPAIRS22.contains(&name);
@@ -398,15 +393,15 @@ fn section15() -> Vec<Case> {
     cases
 }
 
-// ---------- замеры автора и шага 0 (таблица харнеса) ----------
+// ---------- measurements of the author and of step 0 (the harness table) ----------
 
 const TABLE: &str = include_str!("../../../ifpdf-raster/tests/stroke_table.tsv");
 
-/// Строки замеров с жалобой gs на оператор линии или ключ ExtGState (Г): рендер
-/// «черновиком» (`measurements.md` §2.5).
+/// Measurement rows with a gs complaint about a line operator or an ExtGState key (G): rendered
+/// with the 'draft' (`measurements.md` §2.5).
 const REPAIRS: [&str; 6] = ["З3-5", "З3-6", "З3-10", "З3-11", "З3-12", "З3-22"];
 
-/// Тело `/G0` по столбцу SA таблицы харнеса (`stroke_table.rs`, `extg`).
+/// The body of `/G0` by column SA of the harness table (`stroke_table.rs`, `extg`).
 fn extg(sa: &str) -> Option<String> {
     match sa {
         "true" | "false" => Some(format!("<< /SA {sa} >>")),
@@ -454,12 +449,12 @@ fn measured() -> Vec<Case> {
     cases
 }
 
-// ---------- замер шага 4: память распознавателя у обводки без краски ----------
+// ---------- measurement of step 4: the recognizer memory for a stroke without colourant ----------
 
-/// З7 (`measurements.md`): память распознавателя у обводок, которые ничего не красят.
-/// Пара Б70 (`2.4 w 0 J`, x = 10,95 и 12,95, 72 dpi): сработал ли распознаватель на
-/// второй — видно по столбцу 14. Между ними — вставка; первая обводка — видимая,
-/// `Separation /None` или оверпринт без рисуемых плоскостей (`OP`, OPM 1, `0 0 0 0 K`).
+/// Z7 (`measurements.md`): the recognizer memory for strokes that paint nothing. The pair B70 (`2.4
+/// w 0 J`, x = 10.95 and 12.95, 72 dpi): whether the recognizer fired on the second shows in column
+/// 14. Between them is an insertion; the first stroke is a visible one, `Separation /None` or an
+/// overprint without drawable planes (`OP`, OPM 1, `0 0 0 0 K`).
 fn step4() -> Vec<Case> {
     const A: &str = "0 G 2.4 w 0 J 10.95 25 m 10.95 5 l S ";
     const B: &str = "0 G 2.4 w 0 J 12.95 25 m 12.95 5 l S";
@@ -522,8 +517,8 @@ fn step4() -> Vec<Case> {
     ];
     rows.into_iter()
         .map(|(name, content)| {
-            // Подгонка — явным `/SA true`: распознаватель §5.4 работает только с ней, а по
-            // умолчанию `/SA` — `false` (ISO 32000-1, табл. 52).
+            // The adjustment is an explicit `/SA true`: the §5.4 recognizer works only with it, and
+            // by default `/SA` is `false` (ISO 32000-1, table 52).
             let mut pdf = Pdf::new("0 0 30 30", &format!("/SAt gs {content}"));
             pdf.resources = "/ExtGState << /OPt << /OP true /OPM 1 >> /SAt << /SA true >> >> \
                  /ColorSpace << /NN [/Separation /None /DeviceGray << /FunctionType 2 \
@@ -540,9 +535,9 @@ fn step4() -> Vec<Case> {
         .collect()
 }
 
-// ---------- свои семейства ----------
+// ---------- own families ----------
 
-/// Ресурсы семейств: stroke adjust, допуск, оверпринт, шрифт, плашка.
+/// Resources of the families: stroke adjust, tolerance, overprint, font, spot colourant.
 const RESOURCES: &str = "/ExtGState << /S0 << /SA false >> /S1 << /SA true >> \
      /F5 << /FL 5 >> /F0 << /FL 0.2 >> /OPt << /OP true /OPM 1 >> /OPf << /OP false >> >> \
      /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> \
@@ -584,12 +579,12 @@ impl Builder {
     }
 }
 
-/// Точка в [lo, hi)² с шагом 1/256.
+/// A point in [lo, hi)² with a step of 1/256.
 fn point(rng: &mut Lcg, lo: f64, hi: f64) -> String {
     format!("{} {}", rng.grid(lo, hi), rng.grid(lo, hi))
 }
 
-/// Ломаная из `n` точек в квадрате [lo, hi).
+/// A polyline of `n` points in the square [lo, hi).
 fn polyline(rng: &mut Lcg, n: usize, lo: f64, hi: f64) -> String {
     let mut s = String::new();
     for i in 0..n {
@@ -603,7 +598,7 @@ fn pick<'a>(rng: &mut Lcg, items: &[&'a str]) -> &'a str {
     items[rng.below(items.len() as u64) as usize]
 }
 
-/// Окружность из четырёх кривых.
+/// A circle of four curves.
 fn circle(cx: f64, cy: f64, r: f64) -> String {
     let k = 0.5522847498 * r;
     format!(
@@ -637,7 +632,7 @@ fn circle(cx: f64, cy: f64, r: f64) -> String {
     )
 }
 
-/// Семейство Л — обводка (бриф A3: не меньше 30 случаев).
+/// Family L: stroke (brief A3: at least 30 cases).
 pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
     let mut rng = Lcg(seed);
     let mut b = Builder {
@@ -646,7 +641,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
     };
     let caps = ["0 J", "1 J", "2 J", "3 J"];
     let joins = ["0 j", "1 j", "2 j", "3 j", "4 j"];
-    // 1. Пороги тонкой линии §4.1 при 72/150/300/600 и `0 w`, прямо и с поворотом.
+    // 1. The thin line thresholds of §4.1 at 72/150/300/600 and `0 w`, straight and rotated.
     let thresholds: [(u32, [&str; 5]); 4] = [
         (72, ["0.999", "1", "1.001", "0.9999", "0"]),
         (150, ["0.48", "0.4801", "0.47", "0.49", "0"]),
@@ -680,7 +675,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
             b.push(&name, "0 0 80 70", "", c, &[dpi]);
         }
     }
-    // 2. Все `J`, `j` с `M` у порога и в полосе √2: прямой угол и случайные.
+    // 2. All `J`, `j` with `M` at the threshold and in the √2 band: a right angle and random ones.
     let miters = [
         "1",
         "1.41417",
@@ -713,7 +708,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
         let dpi = [72, 150, 72, 300, 72][k];
         b.push(&format!("стыки-{k}"), "0 0 96 96", "", c, &[dpi]);
     }
-    // 3. Осевые и почти осевые линии с `/SA` вкл. и выкл., дробные положения.
+    // 3. Axial and nearly axial lines with `/SA` on and off, fractional positions.
     for (dpi, sa) in [(72, "S1"), (72, "S0"), (300, "S1"), (300, "S0"), (150, "")] {
         let mut c = if sa.is_empty() {
             String::from("0 G ")
@@ -742,9 +737,9 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
         }
         b.push(&format!("ось-{dpi}-{sa}"), "0 0 60 60", "", c, &[dpi]);
     }
-    // 4. «Гребёнки» для распознавателя §5.4: касающиеся штрихи `0 J` с заливкой,
-    //    невидимым текстом (`3 Tr`) и встроенным изображением за страницей между ними —
-    //    на странице без прозрачности память не стирается (Б72, З4).
+    // 4. 'Combs' for the §5.4 recognizer: touching strokes of `0 J` with a fill, invisible text (`3
+    //    Tr`) and an inline image off the page between them: on a page without transparency the
+    //    memory is not erased (B72, Z4).
     let between = [
         "",
         "1 0 0 0 k 50 2 3 3 re f ",
@@ -754,16 +749,16 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
     for (k, insert) in between.iter().enumerate() {
         for dir in [false, true] {
             let dpi = if dir { 72 } else { 100 };
-            // Положения — в пикселях устройства, по образцу Б70 (`2.4 w`, 10,95 и 12,95
-            // при 72 dpi): толщина 2,4 px, шаг 2 px (касание с малым перекрытием, §5.4
-            // пп. 2–3), дробь 0,95 — подгонка §5.2 сдвигает штрих на 0,45 px и рвёт
-            // касание (п. 4), а срабатывание сдвигает дальнюю кромку через границу
-            // пикселя. Правка после первой сверки с gs: при шаге в толщину и случайных
-            // дробях распознаватель не срабатывал или срабатывал невидимо, откаты памяти
-            // семейство не ловило (строка `result.md`).
+            // The positions are in device pixels, after the pattern of B70 (`2.4 w`, 10.95 and
+            // 12.95 at 72 dpi): thickness 2.4 px, step 2 px (a touch with a small overlap, §5.4
+            // items 2–3), fraction 0.95: the §5.2 adjustment shifts the stroke by 0.45 px and
+            // breaks the touch (item 4), and the firing shifts the far edge across the pixel
+            // boundary. A fix after the first comparison with gs: with a step equal to the
+            // thickness and random fractions the recognizer did not fire or fired invisibly, and
+            // the family did not catch memory rollbacks (the row of `result.md`).
             let scale = f64::from(dpi) / 72.0;
             let w = fmt(2.4 / scale);
-            // Подгонка — явным `/SA true` (`/S1`): по умолчанию `/SA` — `false`.
+            // The adjustment is an explicit `/SA true` (`/S1`): by default `/SA` is `false`.
             let mut c = format!("/S1 gs 0 G {w} w 0 J ");
             let x0 = 6.0 + rng.below(6) as f64 + 0.95;
             for i in 0..6 {
@@ -777,8 +772,8 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
                     fmt(z)
                 ));
             }
-            // Горизонтальная гребёнка: то же по y устройства (верх страницы 60 pt — у
-            // `research/21` §1.6 строка 0; при 100 dpi смещение верха — в дроби).
+            // The horizontal comb: the same along device y (the page top, 60 pt, is row 0 in
+            // `research/21` §1.6; at 100 dpi the offset of the top is in the fraction).
             let y0 = 2.0 + rng.below(4) as f64 + 0.95;
             for i in 0..4 {
                 let y = 60.0 - (y0 + 2.0 * i as f64) / scale;
@@ -791,8 +786,8 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
                     fmt(y)
                 ));
             }
-            // «Черновика» нет: встроенное изображение готово с S1-17 (часть 3), невидимый
-            // текст — с S1-18 (шаг 4).
+            // No 'draft': the inline image is ready since S1-17 (part 3), invisible text since
+            // S1-18 (step 4).
             let draft = false;
             b.push_with(
                 &format!("гребёнка-{k}{}", if dir { "-вверх" } else { "" }),
@@ -804,7 +799,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
             );
         }
     }
-    // 5. Замкнутые подпути с `3 j` и прочими: `h`, `s`, `re`.
+    // 5. Closed subpaths with `3 j` and others: `h`, `s`, `re`.
     for k in 0..2 {
         let mut c = String::from("0 G ");
         for j in joins {
@@ -823,7 +818,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
         ));
         b.push(&format!("замкн-{k}"), "0 0 80 80", "", c, &[[72, 300][k]]);
     }
-    // 6. `re` с нулевыми сторонами, все концы, с подгонкой и без.
+    // 6. `re` with zero sides, all line caps, with the adjustment and without.
     for (k, sa) in ["S1", "S0"].iter().enumerate() {
         let mut c = format!("/{sa} gs 0 G ");
         for (i, cap) in caps.iter().enumerate() {
@@ -836,7 +831,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
         }
         b.push(&format!("re0-{k}"), "0 0 60 60", "", c, &[[72, 150][k]]);
     }
-    // 7. Кривые с широкой линией: окружности, `v`, `y` с `P1 = P0`, `P2 = P3`.
+    // 7. Curves with a wide line: circles, `v`, `y` with `P1 = P0`, `P2 = P3`.
     for (k, dpi) in [72u32, 150, 300].iter().enumerate() {
         let mut c = format!("0 G {} ", pick(&mut rng, &joins));
         c.push_str(&format!(
@@ -873,7 +868,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
         ));
         b.push(&format!("кривые-{k}"), "0 0 96 96", "", c, &[*dpi]);
     }
-    // 8. Матрицы: неравномерная, повёрнутая, отражённые, вырожденные и почти.
+    // 8. Matrices: non-uniform, rotated, reflected, degenerate and nearly so.
     let matrices = [
         ("неравн", "2 0 0 0.5 0 10 cm"),
         ("пов", "0.8 0.6 -0.6 0.8 30 0 cm"),
@@ -904,7 +899,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
             &[[72, 300][k % 2]],
         );
     }
-    // 9. `B`, `b`, `B*`, `b*` — заливка и обводка разными цветами.
+    // 9. `B`, `b`, `B*`, `b*`: fill and stroke in different colours.
     for k in 0..2 {
         let mut c = String::new();
         for (i, op) in ["B", "b", "B*", "b*"].iter().enumerate() {
@@ -920,7 +915,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
         }
         b.push(&format!("B-{k}"), "0 0 96 96", "", c, &[[72, 300][k]]);
     }
-    // 10. Обтравка `W n` и `W S`.
+    // 10. Clip `W n` and `W S`.
     for k in 0..2 {
         let mut c = String::from("0 G ");
         c.push_str(&format!(
@@ -938,7 +933,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
         ));
         b.push(&format!("обтр-{k}"), "0 0 60 60", "", c, &[[72, 150][k]]);
     }
-    // 11. `/Rotate` 0/90/180/270 и `/UserUnit`.
+    // 11. `/Rotate` 0/90/180/270 and `/UserUnit`.
     let pages = [
         ("0", "/Rotate 0"),
         ("90", "/Rotate 90"),
@@ -964,7 +959,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
         ));
         b.push(&format!("поворот-{name}"), "0 0 50 40", keys, c, &[72]);
     }
-    // 12. Точки у границы страницы.
+    // 12. Points near the page boundary.
     for k in 0..2 {
         let c = format!(
             "0 G {} w 1 J 0 0 m 0 0 l S 60 60 m 60 60 l S 0 60 m 0 60 l S 2 J 0 {} m 60 {} l S \
@@ -977,7 +972,7 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
         );
         b.push(&format!("край-{k}"), "0 0 60 60", "", c, &[[72, 300][k]]);
     }
-    // 13. Цвет обводки: серый, CMYK, RGB, плашка с оверпринтом (перевод S1-15).
+    // 13. Stroke colour: grey, CMYK, RGB, a spot colourant with overprint (the S1-15 conversion).
     for k in 0..2 {
         let c = format!(
             "1 0 0 0 k 5 5 50 50 re f 4 w 0.5 G 10 10 m 50 12 l S 0 0.3 0.7 0.1 K 10 20 m 50 22 l S \
@@ -991,12 +986,13 @@ pub fn family_l(seed: u64, family: &str) -> Vec<Case> {
     b.cases
 }
 
-/// f32 по чтению gs и запись: первая запись из `candidates`, чьё чтение даёт `want`.
+/// f32 as gs reads it, and the writing: the first writing from `candidates` whose reading gives
+/// `want`.
 fn token_for(want: f32, candidates: impl IntoIterator<Item = String>) -> Option<String> {
     candidates.into_iter().find(|t| gs_number(t) == want)
 }
 
-/// Записи с 9–11 знаками около `v`.
+/// Writings with 9–11 digits near `v`.
 fn tokens_near(v: f32) -> Vec<String> {
     let mut out = Vec::new();
     for digits in [9, 10, 11, 8] {
@@ -1008,8 +1004,9 @@ fn tokens_near(v: f32) -> Vec<String> {
     out
 }
 
-/// Порог мелкого пунктира §10.2 при матрице [d 0 0 −d]: пара (сплошная, пунктир) —
-/// соседние f32 элемента и их записи, сплошная по формуле описания (`fma32` в `det`).
+/// The §10.2 threshold of a fine dash at the matrix [d 0 0 −d]: a pair (solid, dashed) of
+/// neighbouring f32 of the element and their writings, the solid one by the formula of the
+/// description (`fma32` in `det`).
 fn small_dash_pair(dpi: u32) -> Option<(String, String)> {
     let r = (f64::from(dpi) / 72.0) as f32;
     let det = r.mul_add(-r, -(0f32 * 0f32));
@@ -1031,7 +1028,7 @@ fn small_dash_pair(dpi: u32) -> Option<(String, String)> {
     ))
 }
 
-/// Семейство П — пунктир (бриф A3: не меньше 15 случаев).
+/// Family P: dash (brief A3: at least 15 cases).
 pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
     let mut rng = Lcg(seed);
     let mut b = Builder {
@@ -1040,7 +1037,7 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
     };
     let caps = ["0 J", "1 J", "2 J", "3 J"];
     let joins = ["0 j", "1 j", "2 j", "3 j", "4 j"];
-    // 1. Нечётные массивы, нулевые элементы, фазы отрицательные и больше периода.
+    // 1. Odd arrays, zero elements, negative phases and phases larger than the period.
     let arrays = [
         "[3]",
         "[2 1 3]",
@@ -1080,9 +1077,9 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
             &[[72, 150, 300][k]],
         );
     }
-    // 2. Порог §10.2 ±1 ulp (элемент массива) при 72 и 300 dpi, `1 w` и `4 w`.
+    // 2. The §10.2 threshold ±1 ulp (an array element) at 72 and 300 dpi, `1 w` and `4 w`.
     for dpi in [72u32, 300] {
-        let (solid, dashed) = small_dash_pair(dpi).expect("записи порога");
+        let (solid, dashed) = small_dash_pair(dpi).expect("threshold records");
         let mut c = String::from("0 G 0 J ");
         for (i, m) in [&solid, &dashed, &solid, &dashed].iter().enumerate() {
             let y = 6.0 + 9.0 * i as f64;
@@ -1096,7 +1093,7 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
         }
         b.push(&format!("порог-{dpi}"), "0 0 40 40", "", c, &[dpi]);
     }
-    // 3. Перенос через начало замкнутого подпути: `re`, `h`, `s`.
+    // 3. Carry across the start of a closed subpath: `re`, `h`, `s`.
     for k in 0..2 {
         let c = format!(
             "0 G {} {} w [{} {}] {} d {} 30 20 re S [{} {}] {} d {}h S [{}] 0 d {}s",
@@ -1115,7 +1112,7 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
         );
         b.push(&format!("замкн-{k}"), "0 0 80 80", "", c, &[[72, 150][k]]);
     }
-    // 4. Конец промежутка на вершине (ошибка индекса `a[0]`, §10.3 п. 4).
+    // 4. The end of a gap at a vertex (the index error `a[0]`, §10.3 item 4).
     for (k, (array, at)) in [("[2 1 3]", 8.0), ("[1 2 3 4]", 3.0), ("[1 2 1 2 3]", 4.0)]
         .iter()
         .enumerate()
@@ -1136,7 +1133,7 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
         );
         b.push(&format!("вершина-{k}"), "0 0 44 50", "", c, &[72]);
     }
-    // 5. Дрейф на длинной линии при 300 и 600 dpi.
+    // 5. Drift on a long line at 300 and 600 dpi.
     for dpi in [300u32, 600] {
         let c = format!(
             "0 G 0 J 0.5 w [1 1] 0 d 2 10 m 92 10 l S [{} {}] {} d 2 20 m 92 20 l S \
@@ -1147,7 +1144,7 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
         );
         b.push(&format!("дрейф-{dpi}"), "0 0 94 40", "", c, &[dpi]);
     }
-    // 6. Пунктир на кривых.
+    // 6. Dash on curves.
     for k in 0..2 {
         let c = format!(
             "0 G {} w {} {} [{} {}] {} d {}S [{} {} {}] 0 d {} m {} {} {} c S",
@@ -1168,7 +1165,7 @@ pub fn family_p(seed: u64, family: &str) -> Vec<Case> {
         );
         b.push(&format!("кривые-{k}"), "0 0 80 80", "", c, &[[72, 300][k]]);
     }
-    // 7. Тонкий пунктир; нулевые штрихи на высоте k + ½ (§4.3, §10.5).
+    // 7. A fine dash; zero dashes at height k + ½ (§4.3, §10.5).
     for (k, dpi) in [72u32, 150].iter().enumerate() {
         let c = format!(
             "0 G 0 w [2 2] 0 d 2 4 m 38 4 l S [0 2] 0 d 2 10.5 m 38 10.5 l S \

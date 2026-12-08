@@ -1,11 +1,11 @@
-//! А4 и А6 брифа S1-41 (Р6): подстановка невстроенного простого шрифта вне карты.
+//! A4 and A6 of brief S1-41 (R6): the substitution of a non-embedded simple font outside the map.
 //!
-//! - `as_gs` — на каждом случае сетки 1.1 (`tests/substitute.tsv`, ответ gs из лога)
-//!   файл движка (`Font::substitute`, его же читают рендер и сведения) равен файлу gs;
-//!   точные `Symbol`, `ZapfDingbats` — свой шрифт Type 1 (бриф S1-74, Р5: в сетке gs без
-//!   символьных строк карты), с префиксом подмножества — как gs, по флагам.
-//! - `rollback_force_bold` — откат А6 «ForceBold снят» проваливает случаи с ForceBold, в
-//!   том числе `Myriad-Bold` корпуса (`/Flags 262176`); число — в `measurements.md`.
+//! - `as_gs`: on every case of grid 1.1 (`tests/substitute.tsv`, the gs answer from the log) the
+//!   engine file (`Font::substitute`, read also by the render and the information) equals the gs
+//!   file; the exact `Symbol`, `ZapfDingbats` are its own Type 1 font (brief S1-74, R5: in the gs
+//!   grid without symbol map rows), with a subset prefix as gs does, by the flags.
+//! - `rollback_force_bold`: the A6 rollback 'ForceBold removed' fails the cases with ForceBold,
+//!   `Myriad-Bold` of the corpus included (`/Flags 262176`); the number is in `measurements.md`.
 
 mod common;
 
@@ -22,7 +22,7 @@ struct Row<'a> {
     id: &'a str,
     subtype: &'a str,
     base: &'a str,
-    /// `None` — без дескриптора; второе — ключи дескриптора сверх `/Flags`.
+    /// `None`: without a descriptor; the second are the descriptor keys beyond `/Flags`.
     flags: Option<(i64, String)>,
     italic: &'a str,
     widths: &'a str,
@@ -52,7 +52,7 @@ fn rows() -> Vec<Row<'static>> {
         .collect()
 }
 
-/// Страница со шрифтом случая — те же словари, что у `grid1.py`.
+/// A page with the font of a case: the same dictionaries as in `grid1.py`.
 fn pdf(row: &Row<'_>) -> Vec<u8> {
     let widths = match row.widths {
         "none" => String::new(),
@@ -114,10 +114,10 @@ fn font_of(bytes: &[u8]) -> Arc<Font> {
     let page = doc.page(1).unwrap().unwrap();
     let mut sink = Fonts::default();
     interpreter.run(&page, &mut sink).unwrap();
-    sink.0.into_iter().next().expect("показ")
+    sink.0.into_iter().next().expect("show")
 }
 
-/// Точное имя символьного шрифта: файл подстановки S1-74.
+/// The exact name of a symbol font: the substitution file of S1-74.
 fn symbolic(base: &str) -> Option<&'static str> {
     substitute::SYMBOLIC
         .iter()
@@ -128,9 +128,11 @@ fn symbolic(base: &str) -> Option<&'static str> {
 #[test]
 fn as_gs() {
     let rows = rows();
-    assert_eq!(rows.len(), 500, "сетка 1.1");
+    assert_eq!(rows.len(), 500, "grid 1.1");
     for row in &rows {
-        let chosen = font_of(&pdf(row)).substitute.expect("невстроенный простой");
+        let chosen = font_of(&pdf(row))
+            .substitute
+            .expect("an unembedded simple one");
         if let Some(file) = symbolic(row.base) {
             assert_eq!(
                 chosen,
@@ -156,14 +158,14 @@ fn rollback_force_bold() {
         }
     }
     eprintln!(
-        "откат «ForceBold снят»: провалено {} случаев сетки",
+        "rollback 'ForceBold removed': {} grid cases failed",
         failed.len()
     );
     assert!(
         failed
             .iter()
             .any(|(_, base, flags)| *base == "Myriad-Bold" && flags & 0x40000 != 0),
-        "Myriad-Bold с ForceBold"
+        "Myriad-Bold with ForceBold"
     );
     assert!(failed.iter().all(|(_, _, flags)| flags & 0x40000 != 0));
 }

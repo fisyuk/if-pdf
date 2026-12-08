@@ -1,9 +1,9 @@
 //! `-dBlackText`, `-dBlackVector`, `-dBlackThresholdL`, `-dBlackThresholdC` on the CMYK
-//! raster devices (brief S1-78-P3, п. 8; check К10 and the rows of К8 for these keys).
+//! raster devices (brief S1-78-P3, item 8; check K10 and the rows of K8 for these keys).
 //!
 //! The step is the black step of the `pdfwrite` path, run on the document before the
 //! render: (a) compares the two paths of the engine, (b) compares with gs on the pages of
-//! the request `docs/tasks/S1-78-P3/method/p4_black.json`. К10 (h) is a unit test of
+//! the request `docs/tasks/S1-78-P3/method/p4_black.json`. K10 (h) is a unit test of
 //! `src/gs/black.rs`.
 
 mod common;
@@ -107,7 +107,7 @@ fn context_pdf(two: bool) -> Vec<u8> {
     raw(&[catalog, pages, page(4), plain, form, page(7), refusing])
 }
 
-/// К10 (a): the raster with `-dBlackText` equals the raster of the engine's own
+/// K10 (a): the raster with `-dBlackText` equals the raster of the engine's own
 /// `pdfwrite` output with it, byte for byte; the key changes the raster.
 #[test]
 fn k10a_raster_equals_the_raster_of_own_pdfwrite() {
@@ -138,7 +138,7 @@ fn k10a_raster_equals_the_raster_of_own_pdfwrite() {
     }
 }
 
-/// К10 (b) = gs, `tiff32nc`: every slot of `blackt`, `blackv`, `kinds` with each key, both,
+/// K10 (b) = gs, `tiff32nc`: every slot of `blackt`, `blackv`, `kinds` with each key, both,
 /// and the two thresholds.
 #[test]
 fn k10b_equals_gs() {
@@ -156,7 +156,7 @@ fn k10b_equals_gs() {
     equals_gs("k10b", &KINDS, "tiff32nc", sets, 8, &[]);
 }
 
-/// К10 (b) = gs, `tiffsep`: every plate, the Spot plate among them, with both keys.
+/// K10 (b) = gs, `tiffsep`: every plate, the Spot plate among them, with both keys.
 #[test]
 fn k10b_equals_gs_on_tiffsep() {
     let sets: &[&[&str]] = &[&["-dBlackText", "-dBlackVector"]];
@@ -164,7 +164,7 @@ fn k10b_equals_gs_on_tiffsep() {
     equals_gs("k10bs", &BLACKV, "tiffsep", sets, 8, &[]);
 }
 
-/// К10 (c), К8: the thresholds without a key, the keys `=false`, and a key then `=false`
+/// K10 (c), K8: the thresholds without a key, the keys `=false`, and a key then `=false`
 /// give the bytes of the run without them; `=false` then the key gives the key.
 #[test]
 fn k10c_no_action_values_change_nothing() {
@@ -189,7 +189,7 @@ fn k10c_no_action_values_change_nothing() {
     );
 }
 
-/// К10 (d): with two input files each page equals the page of its file run alone with the
+/// K10 (d): with two input files each page equals the page of its file run alone with the
 /// key, and differs from the page without it.
 #[test]
 fn k10d_every_input_is_changed() {
@@ -209,7 +209,7 @@ fn k10d_every_input_is_changed() {
     }
 }
 
-/// К10 (e), (g): a page the `pdfwrite` path refuses with `transform.context` refuses the
+/// K10 (e), (g): a page the `pdfwrite` path refuses with `transform.context` refuses the
 /// raster run with the same code and text, no file — also as page 2 of a file whose page 1
 /// alone is selected. Without the key both files render.
 #[test]
@@ -249,7 +249,7 @@ fn k10e_refusal_of_the_step_refuses_the_run() {
     );
 }
 
-/// К10 (f): the keys the step is refused with — `switch.unsupported`, no file.
+/// K10 (f): the keys the step is refused with — `switch.unsupported`, no file.
 #[test]
 fn k10f_refused_together_with_the_step() {
     if closed_absent("docs/tasks/S1-78-P3/method/link_swap.icc") {
@@ -293,7 +293,7 @@ fn k10f_refused_together_with_the_step() {
     );
 }
 
-/// К8: a threshold that is not a number — code 1, `switch.value`, no file, with and
+/// K8: a threshold that is not a number — code 1, `switch.value`, no file, with and
 /// without a key; the keys on the RGB and gray families (with `-difPDFProof`) — refused
 /// as before; on `nullpage` — code 0.
 #[test]

@@ -1,5 +1,5 @@
-//! Плоскости страницы (бриф Р3, §1): C, M, Y, K, плашки в порядке регистрации и общий
-//! буфер свободных мест.
+//! The page planes (brief R3, §1): C, M, Y, K, spot colourants in the order of registration and a
+//! shared buffer of free places.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_content::{First, Inks, process};

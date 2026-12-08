@@ -1,62 +1,62 @@
-//! Версия PDF по средствам (бриф S1-27, Р5). Каждая фиксация поднимает требуемую
-//! версию до наибольшей у употреблённых средств — `Batch::require_version` внутри своей
-//! транзакции: неудачная фиксация откатывает и версию.
+//! The PDF version by features (brief S1-27, R5). Each commit raises the required version to the
+//! highest of the features used — `Batch::require_version` inside its own transaction: a failed
+//! commit rolls back the version too.
 use ifpdf_cos::Version;
 
-/// Средство с версией PDF, с которой оно есть.
+/// A feature with the PDF version it is available from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Feature {
-    /// Форма без `/Name`: в PDF 1.0 `/Name` обязателен (табл. 95).
+    /// A form XObject without `/Name`: in PDF 1.0 `/Name` is required (Table 95).
     Form,
-    /// `/Title`, `/Subject`, `/Keywords`, `/ModDate` в `/Info`.
+    /// `/Title`, `/Subject`, `/Keywords`, `/ModDate` in `/Info`.
     InfoTitle,
-    /// Пространство Lab.
+    /// The Lab space.
     Lab,
-    /// ExtGState и оператор `gs`.
+    /// ExtGState and the operator `gs`.
     ExtGState,
-    /// Операторы `SCN`/`scn` (цвет Lab; прочие их пространства — с PDF 1.3).
+    /// The operators `SCN`/`scn` (Lab colour; their other spaces — since PDF 1.3).
     ColorN,
-    /// `/Trapped` в `/Info`.
+    /// `/Trapped` in `/Info`.
     Trapped,
-    /// Краска: Separation есть с PDF 1.2, но её функция типа 2 — с 1.3.
+    /// A colourant: Separation exists since PDF 1.2, but its type 2 function — since 1.3.
     Separation,
-    /// DeviceN и функция типа 4.
+    /// DeviceN and a type 4 function.
     DeviceN,
     /// ICCBased.
     IccBased,
-    /// `/OPM` в ExtGState.
+    /// `/OPM` in ExtGState.
     OverprintMode,
-    /// `/op` в ExtGState.
+    /// `/op` in ExtGState.
     FillOverprint,
     /// BleedBox, TrimBox, ArtBox.
     PrintBoxes,
     /// `FontFile3 /CIDFontType0C`.
     CidFontType0C,
-    /// CIDFontType2 с `FontFile2`.
+    /// CIDFontType2 with `FontFile2`.
     CidFontType2,
-    /// `/Mask` потоком или массивом.
+    /// `/Mask` as a stream or an array.
     Mask,
-    /// Прогрессивный JPEG.
+    /// Progressive JPEG.
     ProgressiveJpeg,
-    /// `/CA`, `/ca`, `/BM`, `/SMask` в ExtGState.
+    /// `/CA`, `/ca`, `/BM`, `/SMask` in ExtGState.
     Transparency,
-    /// Группа прозрачности.
+    /// A transparency group.
     Group,
-    /// `/SMask` и `/Matte` изображения.
+    /// `/SMask` and `/Matte` of an image.
     ImageSoftMask,
-    /// `/Metadata` каталога.
+    /// The catalog's `/Metadata`.
     Metadata,
-    /// Слои: OCG и `/OC`.
+    /// Layers: OCG and `/OC`.
     Layers,
-    /// 16 бит на компоненту изображения.
+    /// 16 bits per component of an image.
     Bits16,
     /// NChannel.
     NChannel,
-    /// `/Locked` конфигурации слоёв.
+    /// `/Locked` of the layer configuration.
     Locked,
-    /// Изображение без `/Name`: в PDF 1.0 `/Name` обязателен (табл. 89).
+    /// An image without `/Name`: in PDF 1.0 `/Name` is required (Table 89).
     Image,
-    /// Фильтр `FlateDecode`.
+    /// The `FlateDecode` filter.
     Flate,
 }
 
@@ -64,7 +64,7 @@ const fn v(minor: u8) -> Version {
     Version { major: 1, minor }
 }
 
-/// Таблица версий: средство, версия, пункт ISO 32000-1:2008.
+/// The version table: feature, version, the ISO 32000-1:2008 clause.
 pub(crate) const TABLE: [(Feature, Version, &str); 26] = [
     (
         Feature::Form,
@@ -150,7 +150,7 @@ pub(crate) const TABLE: [(Feature, Version, &str); 26] = [
     ),
 ];
 
-/// Версия средства по таблице.
+/// The version of a feature by the table.
 pub(crate) fn of(feature: Feature) -> Version {
     TABLE
         .iter()
@@ -158,10 +158,9 @@ pub(crate) fn of(feature: Feature) -> Version {
         .map_or(v(7), |(_, version, _)| *version)
 }
 
-/// Версия PDF для профиля ICC по версии заголовка (байт 8 — старшая, старшая тетрада
-/// байта 9 — младшая) и табл. 67 (Р5): до 2.1 — 1.3; 2.2 и 2.3 — 1.4; 2.4 — 1.5
-/// (своё правило: ICC.1:2001-04 в табл. 67 не названа); 4.0 — 1.5; 4.1 — 1.6; выше —
-/// 1.7.
+/// The PDF version for an ICC profile by the header version (byte 8 is the major one, the high
+/// nibble of byte 9 the minor one) and Table 67 (R5): up to 2.1 — 1.3; 2.2 and 2.3 — 1.4; 2.4 — 1.5
+/// (own rule: ICC.1:2001-04 is not named in Table 67); 4.0 — 1.5; 4.1 — 1.6; above — 1.7.
 pub(crate) fn of_icc(major: u8, minor: u8) -> Version {
     match (major, minor) {
         (0..=1, _) | (2, 0..=1) => v(3),

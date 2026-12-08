@@ -1,9 +1,10 @@
-//! А7 брифа S1-41 (Р12): поле `substitute` у шрифтов — файл подстановки движка у
-//! невстроенного шрифта (выбор — `ifpdf_content::substitute`, тот же у рендера; Type0 — Р7;
-//! равенство рендеру — `ifpdf-render/tests/substitute.rs`), `null` у встроенного и отказа.
-//! `corpus` (`#[ignore]`) — файлы списка `PDFE_INFO_SUBSTITUTE` (строка — путь): шрифты
-//! без программы и их `substitute`; у любого невстроенного простого — файл (у `Symbol`,
-//! `ZapfDingbats` — шрифты S1-74); два прогона сведений побайтно равны (А8).
+//! A7 of brief S1-41 (R12): the field `substitute` of fonts — the engine's substitution file for a
+//! non-embedded font (the choice — `ifpdf_content::substitute`, the same as the renderer's; Type0 —
+//! R7; equality with the renderer — `ifpdf-render/tests/substitute.rs`), `null` for an embedded
+//! font and for a refusal.
+//! `corpus` (`#[ignore]`) — files of the list `PDFE_INFO_SUBSTITUTE` (a line is a path): fonts
+//! without a program and their `substitute`; for any non-embedded simple font — a file (for
+//! `Symbol`, `ZapfDingbats` — the fonts of S1-74); two runs of the info are byte-equal (A8).
 
 mod common;
 
@@ -53,8 +54,8 @@ fn field() {
     );
 }
 
-/// Type0 с невстроенным потомком — PDFE CJK Sans (бриф S1-41, Р7), с неизвестной CMap —
-/// `null` (отказ шрифта).
+/// Type0 with a non-embedded descendant — PDFE CJK Sans (brief S1-41, R7), with an unknown CMap —
+/// `null` (a font refusal).
 #[test]
 fn cid_field() {
     let type0 = |base: &str, encoding: &str| {
@@ -102,15 +103,15 @@ fn cid_field() {
 #[ignore]
 fn corpus() {
     let Ok(list) = std::env::var("PDFE_INFO_SUBSTITUTE") else {
-        eprintln!("PDFE_INFO_SUBSTITUTE не задан — пропуск");
+        eprintln!("PDFE_INFO_SUBSTITUTE is not set — skipped");
         return;
     };
     for path in std::fs::read_to_string(list).unwrap().lines() {
         let bytes = std::fs::read(path).unwrap();
         let data = data(&bytes);
-        // А8: два прогона сведений побайтно равны.
+        // A8: two runs of the info are byte-equal.
         let json = |d: &ifpdf_info::Data| serde_json::to_string(d).unwrap();
-        assert_eq!(json(&data), json(&common::data(&bytes)), "два прогона");
+        assert_eq!(json(&data), json(&common::data(&bytes)), "two runs");
         for f in data.fonts.iter().filter(|f| !f.embedded) {
             let name = f.name.as_deref().unwrap_or("-");
             eprintln!(
@@ -122,7 +123,7 @@ fn corpus() {
             if simple {
                 assert!(f.substitute.is_some(), "{name}");
             }
-            // Невстроенный Type0 с известной CMap — PDFE CJK Sans (Р7).
+            // A non-embedded Type0 with a known CMap — PDFE CJK Sans (R7).
             if f.subtype.as_deref() == Some("Type0") && f.cmap.is_some() {
                 assert_eq!(
                     f.substitute.as_deref(),

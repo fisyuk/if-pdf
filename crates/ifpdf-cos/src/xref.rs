@@ -1,5 +1,5 @@
-//! Секции xref: классическая таблица (§7.5.4) с трейлером (§7.5.5) и поток xref
-//! (§7.5.8). Записи секции разбираются здесь, слияние цепочки — в [`crate::file`].
+//! Xref sections: a classic table (§7.5.4) with a trailer (§7.5.5) and an xref stream (§7.5.8). The
+//! section entries are parsed here, the merge of the chain is in [`crate::file`].
 use std::collections::BTreeMap;
 
 use crate::error::{Error, ErrorKind, Limits, Warning, limit, malformed, quote, unsupported};
@@ -7,7 +7,7 @@ use crate::lexer::{Lexer, boundary, whitespace};
 use crate::object::{Dict, ObjId, Object, Values};
 use crate::repair::RepairKind;
 
-/// Запись секции до слияния.
+/// A section entry before the merge.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Raw {
     Free {
@@ -21,20 +21,20 @@ pub(crate) enum Raw {
         stream: u32,
         index: u32,
     },
-    /// Запись `n` со смещением 0 (`pdf.xref_zero`).
+    /// An entry `n` at offset 0 (`pdf.xref_zero`).
     Zero {
         r#gen: u16,
     },
 }
 
-/// Классическая таблица и её трейлер.
+/// A classic table and its trailer.
 #[derive(Debug)]
 pub(crate) struct Table {
     pub(crate) start: usize,
-    /// Конец `>>` трейлера.
+    /// The end `>>` of the trailer.
     pub(crate) end: usize,
     pub(crate) entries: BTreeMap<u32, Raw>,
-    /// Подсекции: первый номер и число записей.
+    /// Subsections: the first number and the number of entries.
     pub(crate) subsections: Vec<(u32, u32)>,
     pub(crate) trailer: Dict,
     pub(crate) warnings: Vec<Warning>,
@@ -44,7 +44,7 @@ pub(crate) fn xref_entry() -> Error {
     malformed("invalid classic xref table entry")
 }
 
-/// Классическая таблица на `offset` со своим пределом `Limits::value_items` трейлера.
+/// A classic table at `offset` with its own limit `Limits::value_items` of the trailer.
 #[cfg(test)]
 pub(crate) fn read_table(
     bytes: &[u8],
@@ -64,11 +64,11 @@ pub(crate) fn read_table(
     )
 }
 
-/// Классическая таблица на `offset`. Слово `xref` стоит ровно на `offset`; у самой новой
-/// секции перед ним допустимы пробельные (`pdf.startxref`) — это проверяет вызывающий.
-/// Элементы трейлера — в счёт общего счётчика открытия `items_left`.
-/// `fix_entry` — вид `xref_entry` (Г7): запись в 19 байт (один байт EOL) и занятый
-/// объект 0 читаются (свободным), одно предупреждение `pdf.repair_xref_entry` на секцию.
+/// A classic table at `offset`. The word `xref` stands exactly at `offset`; for the newest section
+/// white space is allowed before it (`pdf.startxref`) — the caller checks that. The trailer items
+/// count toward the shared open counter `items_left`. `fix_entry` — the kind `xref_entry` (G7): a
+/// 19-byte entry (one EOL byte) and an in-use object 0 are read (as free), one warning
+/// `pdf.repair_xref_entry` per section.
 pub(crate) fn read_table_counted(
     fix_entry: bool,
     bytes: &[u8],
@@ -169,9 +169,9 @@ pub(crate) fn read_table_counted(
                     None => return Err(error.offset(at)),
                 },
             };
-            // Предупреждения — по поколению из файла, до зажима (бриф S1-34, Р6): у объекта
-            // 0 — прежнее `pdf.xref_free0` (65536 — тоже «не 65535»), у прочих свободных
-            // больше 65535 — `pdf.xref_free_gen`.
+            // Warnings are by the generation from the file, before clamping (brief S1-34, R6): for
+            // object 0 the former `pdf.xref_free0` (65536 is also 'not 65535'), for the other free
+            // ones above 65535 — `pdf.xref_free_gen`.
             match raw {
                 Raw::Zero { .. } => warnings.push(
                     Warning::new("pdf.xref_zero", "xref entry n with offset 0")
@@ -198,8 +198,8 @@ pub(crate) fn read_table_counted(
     }
 }
 
-/// Свободная запись xref с поколением больше 65535 (§7.5.4: «The maximum generation number
-/// is 65,535»): читается с поколением 65535, gs молчит (бриф S1-34, Р6; замер Ш0.5).
+/// A free xref entry with a generation above 65535 (§7.5.4: 'The maximum generation number is
+/// 65,535'): read with generation 65535, gs is silent (brief S1-34, R6; measurement Sh0.5).
 fn free_gen(number: u32, written: u64) -> Warning {
     Warning::new(
         "pdf.xref_free_gen",
@@ -209,9 +209,9 @@ fn free_gen(number: u32, written: u64) -> Warning {
     )
 }
 
-/// Запись ровно в 20 байт: 10 цифр, SP, 5 цифр, SP, `n` или `f`, EOL из двух байт —
-/// SP CR, SP LF или CR LF (§7.5.4). Итог — запись и поколение, как оно записано: у
-/// свободной записи больше 65535 — зажато до 65535 (Р6), у занятой — отказ.
+/// An entry of exactly 20 bytes: 10 digits, SP, 5 digits, SP, `n` or `f`, a two-byte EOL — SP CR,
+/// SP LF or CR LF (§7.5.4). The result is the entry and the generation as written: for a free entry
+/// above 65535 — clamped to 65535 (R6), for an in-use one — a refusal.
 fn entry(row: &[u8], number: u32) -> Result<(Raw, u32), Error> {
     let [field @ .., b' ', g0, g1, g2, g3, g4, b' ', kind, e0, e1] = row else {
         return Err(xref_entry());
@@ -245,9 +245,9 @@ fn entry(row: &[u8], number: u32) -> Result<(Raw, u32), Error> {
     }
 }
 
-/// Вид `xref_entry`: запись в 20 байт с занятым объектом 0 — свободная; запись в 19
-/// байт — 10 цифр, SP, 5 цифр, SP, `n` или `f`, CR или LF. Итог — запись, поколение и
-/// ширина.
+/// The kind `xref_entry`: a 20-byte entry with an in-use object 0 is free; a 19-byte entry — 10
+/// digits, SP, 5 digits, SP, `n` or `f`, CR or LF. The result is the entry, the generation and the
+/// width.
 fn fixed_entry(source: &[u8], at: usize, number: u32) -> Option<(Raw, u32, usize)> {
     let free0 = |row: &[u8]| {
         let mut row = row.to_vec();
@@ -273,7 +273,7 @@ fn fixed_entry(source: &[u8], at: usize, number: u32) -> Option<(Raw, u32, usize
     free0(&padded).map(|(raw, written)| (raw, written, 19))
 }
 
-/// Цифры на `at`, за ними — граница лексемы.
+/// Digits at `at`, followed by a token boundary.
 fn digits(source: &[u8], at: usize) -> Option<(u64, usize)> {
     let run = source
         .get(at..)?
@@ -299,7 +299,7 @@ pub(crate) fn skip_whitespace(source: &[u8], at: usize) -> usize {
         .count()
 }
 
-/// Ключевое слово `word` на `at`, за ним — граница лексемы или конец.
+/// The keyword `word` at `at`, followed by a token boundary or the end.
 pub(crate) fn keyword_at(source: &[u8], at: usize, word: &[u8]) -> bool {
     source.get(at..).is_some_and(|rest| rest.starts_with(word))
         && source
@@ -307,7 +307,7 @@ pub(crate) fn keyword_at(source: &[u8], at: usize, word: &[u8]) -> bool {
             .is_none_or(|byte| boundary(*byte))
 }
 
-/// Записи потока xref (§7.5.8.2–7.5.8.3, табл. 17–18) из распакованных данных.
+/// Xref stream entries (§7.5.8.2–7.5.8.3, Tables 17–18) from the decoded data.
 pub(crate) struct StreamLayout {
     pub(crate) widths: [usize; 3],
     pub(crate) row: usize,
@@ -320,7 +320,7 @@ impl StreamLayout {
         self.ranges.iter().map(|(_, count)| *count as usize).sum()
     }
 
-    /// Ожидаемый размер распакованных данных.
+    /// The expected size of the decoded data.
     pub(crate) fn expected(&self) -> Option<usize> {
         self.count()
             .checked_mul(self.row.checked_add(usize::from(self.predictor))?)
@@ -331,7 +331,7 @@ pub(crate) fn structural_limit() -> Error {
     limit("total decompression budget for xref and /ObjStm exceeded")
 }
 
-/// `/W`, `/Index` и предиктор словаря потока xref. Ключи табл. 17 — прямые.
+/// `/W`, `/Index` and the predictor of the xref stream dictionary. The keys of Table 17 are direct.
 pub(crate) fn stream_layout(
     dict: &Dict,
     size: u32,
@@ -365,7 +365,7 @@ pub(crate) fn stream_layout(
         let next = start
             .checked_add(length)
             .ok_or_else(|| malformed("/Index overflow"))?;
-        // Подсекция из нуля записей допустима (табл. 17).
+        // A subsection of zero entries is allowed (Table 17).
         if start < end || next > size as usize {
             return Err(malformed("overlapping or invalid /Index ranges"));
         }
@@ -385,9 +385,9 @@ pub(crate) fn stream_layout(
     })
 }
 
-/// Записи потока xref и предупреждения о них. Тип 3 и выше — отказ (случай 4:
-/// Ghostscript чинит xref). Свободная запись с поколением больше 65535 — 65535 и
-/// `pdf.xref_free_gen` у любого номера, и у 0 тоже (Р6).
+/// Xref stream entries and warnings about them. Type 3 and above is a refusal (case 4: Ghostscript
+/// repairs the xref). A free entry with a generation above 65535 — 65535 and `pdf.xref_free_gen`
+/// for any number, 0 too (R6).
 pub(crate) fn stream_entries(
     data: &[u8],
     layout: &StreamLayout,
@@ -430,7 +430,7 @@ pub(crate) fn stream_entries(
                     index: u32::try_from(third)
                         .map_err(|_| malformed("invalid index in /ObjStm"))?,
                 },
-                // §7.5.8.3: запись иного типа — ссылка на объект null.
+                // §7.5.8.3: an entry of another type is a reference to the null object.
                 3.. => {
                     warnings.push(Warning::new(
                         "pdf.xref_type",
@@ -461,13 +461,13 @@ fn big_endian(bytes: &[u8], width: usize) -> Result<(u64, &[u8]), Error> {
     Ok((value, rest))
 }
 
-/// Фильтр структурного потока: нет или один FlateDecode; `/DecodeParms` — словарь.
+/// The filter of a structural stream: none or one FlateDecode; `/DecodeParms` is a dictionary.
 pub(crate) struct StructuralFilter {
     pub(crate) flate: bool,
     pub(crate) params: Option<Dict>,
 }
 
-/// `/Filter` и `/DecodeParms` структурного потока — прямые значения.
+/// `/Filter` and `/DecodeParms` of a structural stream are direct values.
 pub(crate) fn structural_filter(dict: &Dict) -> Result<StructuralFilter, Error> {
     let mut array = false;
     let flate = match direct(dict, b"Filter")? {
@@ -574,7 +574,7 @@ fn paeth(left: u8, up: u8, upper_left: u8) -> u8 {
     }
 }
 
-/// Прямое значение ключа: ссылка — ошибка.
+/// A direct value of a key: a reference is an error.
 pub(crate) fn direct<'a>(dict: &'a Dict, key: &[u8]) -> Result<Option<&'a Object>, Error> {
     match dict.get(key) {
         Some(Object::Ref(_)) => Err(malformed(format!(
@@ -585,7 +585,7 @@ pub(crate) fn direct<'a>(dict: &'a Dict, key: &[u8]) -> Result<Option<&'a Object
     }
 }
 
-/// Прямое неотрицательное целое или его отсутствие.
+/// A direct non-negative integer or its absence.
 pub(crate) fn optional_int(dict: &Dict, key: &[u8]) -> Result<Option<usize>, Error> {
     let name = quote(key);
     match dict.get(key) {
@@ -619,12 +619,12 @@ fn direct_integers(dict: &Dict, key: &[u8]) -> Result<Option<Vec<usize>>, Error>
     }
 }
 
-/// Имя `value` у ключа `key` — прямое.
+/// The name `value` of the key `key` is direct.
 pub(crate) fn direct_name(dict: &Dict, key: &[u8], value: &[u8]) -> bool {
     matches!(dict.get(key), Some(Object::Name(name)) if name.as_bytes() == value)
 }
 
-/// Ссылка `/Root` трейлера или словаря потока xref.
+/// The `/Root` reference of the trailer or of the xref stream dictionary.
 pub(crate) fn root_of(dict: &Dict) -> Result<Option<ObjId>, Error> {
     match dict.get(b"Root") {
         Some(Object::Ref(id)) => Ok(Some(*id)),

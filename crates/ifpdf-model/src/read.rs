@@ -1,5 +1,5 @@
-//! Чтение одного шага: разыменование ссылок, предупреждения прочитанных объектов,
-//! место ошибок и предупреждений.
+//! Reading of one step: dereferencing references, the warnings of the objects read, the place of
+//! errors and warnings.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -8,41 +8,41 @@ use ifpdf_cos::{Error, ErrorKind, ObjId, Object, Parsed, Store, Warning};
 use crate::Read;
 use crate::value::{Step, Value};
 
-/// Значение по ключу или индексу после разыменования.
+/// A value by key or index after dereferencing.
 pub(crate) enum Got {
-    /// Ключа нет.
+    /// There is no key.
     Absent,
-    /// Ссылка на отсутствующий или свободный объект (§7.3.10).
+    /// A reference to a missing or free object (§7.3.10).
     Missing(ObjId),
     Found(Value),
 }
 
-/// Контекст одного шага. При открытии копит номера прочитанных объектов; ленивый шаг
-/// пропускает предупреждения объектов, прочитанных при открытии.
+/// The context of one step. At open it collects the numbers of the objects read; a lazy step skips
+/// the warnings of the objects read at open.
 pub(crate) struct Reader<'d> {
     file: &'d Store,
     skip: Option<&'d BTreeSet<ObjId>>,
     pub(crate) seen: BTreeSet<ObjId>,
     pub(crate) warnings: Vec<Warning>,
-    /// Свои предупреждения шага: повтор ищется по множеству, а не перебором `warnings`
-    /// — проверка не квадратична по их числу. Порядок задаёт `warnings`.
+    /// The step's own warnings: a repeat is looked up in a set, not by scanning `warnings` — the
+    /// check is not quadratic in their number. The order is set by `warnings`.
     own: BTreeSet<(&'static str, String, Option<ObjId>, Option<usize>)>,
-    /// Сборка вида открытия: память и бюджет. У ленивых шагов — `None`.
+    /// The open view build: memory and budget. For lazy steps — `None`.
     build: Option<Build>,
 }
 
-/// Состояние сборки вида открытия (бриф S1-32, Р2). Память держит `Arc` каждого
-/// прочитанного в пределе бюджета объекта, кроме объектов страниц-листов, до конца
-/// сборки: повтор номера — тот же `Arc` без `File::get`, при любом `cache_items`.
-/// Бюджет — сумма `Parsed::items` каждого логического чтения, которое вернуло объект, из
-/// памяти, кеша или с разбором; предел — `Limits::open_items`.
+/// The state of the open view build (brief S1-32, R2). The memory holds the `Arc` of each object
+/// read within the budget, except the objects of leaf pages, until the end of the build: a repeat
+/// of a number — the same `Arc` without `File::get`, at any `cache_items`. The budget is the sum of
+/// `Parsed::items` of each logical read that returned an object, from memory, cache or with a
+/// parse; the limit is `Limits::open_items`.
 struct Build {
     memo: BTreeMap<ObjId, Arc<Parsed>>,
     used: usize,
     limit: usize,
-    /// Первое переполнение: вызывающий мог проглотить ошибку (`tree::derefs`), сборка
-    /// всё равно вернёт её. После него сборка больше ничего не читает: каждое чтение —
-    /// это же переполнение (ревью диффа S1-32, С1).
+    /// The first overflow: the caller may have swallowed the error (`tree::derefs`), the build will
+    /// return it anyway. After it the build reads nothing more: each read is this same overflow
+    /// (diff review of S1-32, S1).
     overflow: Option<Error>,
 }
 
@@ -58,7 +58,7 @@ impl<'d> Reader<'d> {
         }
     }
 
-    /// Контекст сборки вида открытия: память сборки и бюджет `limit` (бриф S1-32, Р2).
+    /// The open view build context: the build memory and the budget `limit` (brief S1-32, R2).
     pub(crate) fn building(file: &'d Store, limit: usize) -> Self {
         Self {
             build: Some(Build {
@@ -71,18 +71,18 @@ impl<'d> Reader<'d> {
         }
     }
 
-    /// Первое переполнение бюджета сборки, если было.
+    /// The first overflow of the build budget, if any.
     pub(crate) fn take_overflow(&mut self) -> Option<Error> {
         self.build.as_mut().and_then(|build| build.overflow.take())
     }
 
-    /// Слой изменений документа: чтение — как у `File`, с правками.
+    /// The document change layer: reading is as `File`'s, with edits.
     pub(crate) fn file(&self) -> &'d Store {
         self.file
     }
 
-    /// `Store::get`; предупреждения значения — один раз на объект за шаг. В сборке вида
-    /// открытия — из её памяти и в счёт её бюджета.
+    /// `Store::get`; the value warnings — once per object per step. In an open view build — from
+    /// its memory and counted against its budget.
     pub(crate) fn get(&mut self, id: ObjId) -> Result<Option<Arc<Parsed>>, Error> {
         let parsed = self.load(id)?;
         if let Some(parsed) = &parsed {
@@ -91,10 +91,10 @@ impl<'d> Reader<'d> {
         Ok(parsed)
     }
 
-    /// Чтение без списания: память сборки, затем `Store::get`; предупреждения — как у
-    /// `get`. Списывает потом `settle` — или никто, если это объект листа. После
-    /// переполнения бюджета сборки — сразу оно, без чтения: проглоченная ошибка не даёт
-    /// читать и держать дальше (ревью диффа S1-32, С1).
+    /// A read without charging: the build memory, then `Store::get`; warnings as for `get`. Charged
+    /// later by `settle` — or by no one, if it is a leaf object. After the build budget overflow —
+    /// at once it, without reading: a swallowed error does not let reading and holding go on (diff
+    /// review of S1-32, S1).
     fn load(&mut self, id: ObjId) -> Result<Option<Arc<Parsed>>, Error> {
         if let Some(overflow) = self.build.as_ref().and_then(|build| build.overflow.clone()) {
             return Err(overflow);
@@ -113,9 +113,9 @@ impl<'d> Reader<'d> {
         Ok(parsed)
     }
 
-    /// Списать логическое чтение из бюджета сборки и запомнить объект в её памяти, если
-    /// сумма в пределе. Сумма сверх предела — `Limit`, объект не запоминается; первое
-    /// переполнение запоминается. Вне сборки — ничего.
+    /// Charge a logical read to the build budget and remember the object in its memory, if the sum
+    /// is within the limit. A sum beyond the limit — `Limit`, the object is not remembered; the
+    /// first overflow is remembered. Outside a build — nothing.
     pub(crate) fn settle(&mut self, id: ObjId, parsed: &Arc<Parsed>) -> Result<(), Error> {
         let Some(build) = &mut self.build else {
             return Ok(());
@@ -139,14 +139,14 @@ impl<'d> Reader<'d> {
         Err(error)
     }
 
-    /// Косвенный объект как значение.
+    /// An indirect object as a value.
     pub(crate) fn value(&mut self, id: ObjId) -> Result<Option<Value>, Error> {
         Ok(self.get(id)?.map(|parsed| Value::whole(parsed, id)))
     }
 
-    /// Ссылка разыменовывается, прямое значение берётся по пути без копии. `raw` —
-    /// `None`, если значения нет; `Some(Some(id))` у ссылки. `settle` — списать объект
-    /// по ссылке сразу.
+    /// A reference is dereferenced, a direct value is taken along the path without a copy. `raw` —
+    /// `None` if there is no value; `Some(Some(id))` for a reference. `settle` — charge the object
+    /// by reference at once.
     fn follow(
         &mut self,
         raw: Option<Option<ObjId>>,
@@ -170,7 +170,7 @@ impl<'d> Reader<'d> {
         }
     }
 
-    /// Значение ключа словаря (или словаря потока) `base`.
+    /// The value of a key of the dictionary (or stream dictionary) `base`.
     pub(crate) fn key(&mut self, base: &Value, key: &[u8]) -> Result<Got, Error> {
         let raw = base
             .dict()
@@ -179,14 +179,14 @@ impl<'d> Reader<'d> {
         self.follow(raw, || base.child(Step::key(key)), true)
     }
 
-    /// Элемент массива `base`.
+    /// An item of the array `base`.
     pub(crate) fn item(&mut self, base: &Value, index: usize) -> Result<Got, Error> {
         self.element(base, index, true)
     }
 
-    /// Элемент массива `base`; объект по ссылке не списывается: вызывающий списывает его
-    /// `settle`, когда узнает вид (элемент `/Kids`: узел — да, лист — нет; бриф S1-32,
-    /// Р2).
+    /// An item of the array `base`; an object by reference is not charged: the caller charges it
+    /// with `settle` when it learns the kind (a `/Kids` item: a node — yes, a leaf — no; brief
+    /// S1-32, R2).
     pub(crate) fn item_unsettled(&mut self, base: &Value, index: usize) -> Result<Got, Error> {
         self.element(base, index, false)
     }
@@ -199,7 +199,7 @@ impl<'d> Reader<'d> {
         self.follow(raw, || base.child(Step::Index(index)), settle)
     }
 
-    /// Своё предупреждение; повтор того же — один раз за шаг.
+    /// Its own warning; a repeat of the same one — once per step.
     pub(crate) fn warn(&mut self, warning: Warning) {
         let key = (
             warning.code,
@@ -220,7 +220,7 @@ impl<'d> Reader<'d> {
     }
 }
 
-/// Отказ `Malformed` в объекте `object`.
+/// A `Malformed` refusal in the object `object`.
 pub(crate) fn malformed(file: &Store, object: Option<ObjId>, message: impl Into<String>) -> Error {
     Error {
         kind: ErrorKind::Malformed,
@@ -230,9 +230,9 @@ pub(crate) fn malformed(file: &Store, object: Option<ObjId>, message: impl Into<
     }
 }
 
-/// Байты имён и строк, которые итог вызова копирует из файла в свои элементы: в сумме
-/// не больше `Limits::file_bytes`, иначе `Limit`. Иначе ссылка многих элементов на одно
-/// имя или строку длиной в файл умножает копию на число элементов.
+/// The bytes of names and strings that the call result copies from the file into its items: in
+/// total at most `Limits::file_bytes`, otherwise `Limit`. Otherwise a reference of many items to
+/// one name or string the length of the file multiplies the copy by the number of items.
 pub(crate) struct Copies {
     used: usize,
     limit: usize,
@@ -262,7 +262,7 @@ impl Copies {
     }
 }
 
-/// Отказ `Limit` в объекте `object`.
+/// A `Limit` refusal in the object `object`.
 pub(crate) fn limit(file: &Store, object: Option<ObjId>, message: impl Into<String>) -> Error {
     Error {
         kind: ErrorKind::Limit,
@@ -270,7 +270,7 @@ pub(crate) fn limit(file: &Store, object: Option<ObjId>, message: impl Into<Stri
     }
 }
 
-/// Предупреждение в объекте `object`.
+/// A warning in the object `object`.
 pub(crate) fn warning(
     file: &Store,
     code: &'static str,
@@ -285,7 +285,7 @@ pub(crate) fn warning(
     }
 }
 
-/// Тип значения для текстов: без содержимого файла.
+/// The value type for texts: without file content.
 pub(crate) fn kind_of(object: Option<&Object>) -> &'static str {
     match object {
         None => "stream",
@@ -301,7 +301,7 @@ pub(crate) fn kind_of(object: Option<&Object>) -> &'static str {
     }
 }
 
-/// Номер объекта для текстов.
+/// The object number for texts.
 pub(crate) fn number(id: ObjId) -> String {
     format!("{} {}", id.num, id.r#gen)
 }

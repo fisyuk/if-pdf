@@ -1,7 +1,7 @@
-//! Числа шейдинга (`research/26` §1): точка пользователя в `fixed` усечением (§1.1) и
-//! обратный перевод из устройства по шагам gs (§1.2).
+//! The shading numbers (`research/26` §1): a user point into `fixed` by truncation (§1.1) and the
+//! inverse transform from the device by the gs steps (§1.2).
 
-/// Точка устройства в `fixed` 24.8 (1 пиксель = 256), в 64 битах для счёта.
+/// A device point in `fixed` 24.8 (1 pixel = 256), in 64 bits for counting.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct P {
     pub(crate) x: i64,
@@ -14,12 +14,12 @@ impl P {
     }
 }
 
-/// Предел `fixed`: |X| < 2³¹ (±2²³ пикселя, §1.1).
+/// The `fixed` limit: |X| < 2³¹ (±2²³ pixels, §1.1).
 pub(crate) const FIXED_MAX: i64 = (1 << 31) - 1;
 
-/// Слагаемое `trunc(v·256)` в `fixed` (усечение к нулю); `None` — вне `fixed`. Часть
-/// деления §7.6 переводится так же — v·256 с усечением к нулю (§7.6 п. 3), своим переводом
-/// в `axial.rs`.
+/// The term `trunc(v·256)` in `fixed` (truncation toward zero); `None` — outside `fixed`. A
+/// division part of §7.6 is converted the same way — v·256 with truncation toward zero (§7.6 item
+/// 3), by its own conversion in `axial.rs`.
 pub(crate) fn term(v: f64) -> Option<i64> {
     let t = (v * 256.0).trunc();
     if t.is_finite() && t.abs() <= FIXED_MAX as f64 {
@@ -29,10 +29,10 @@ pub(crate) fn term(v: f64) -> Option<i64> {
     }
 }
 
-/// §1.1: точка пользователя `(x, y)` матрицей `m` (`[xx xy yx yy tx ty]`, `f32`) — в
-/// `fixed` усечением каждого слагаемого: X = trunc(x·xx·256) [если xx ≠ 0] +
-/// trunc(y·yx·256) [если yx ≠ 0] + trunc(tx·256), произведения в `f64`; так же Y.
-/// `None` — не помещается в `fixed` (у gs `limitcheck`).
+/// §1.1: the user point `(x, y)` by the matrix `m` (`[xx xy yx yy tx ty]`, `f32`) — into `fixed` by
+/// truncation of each term: X = trunc(x·xx·256) [if xx ≠ 0] + trunc(y·yx·256) [if yx ≠ 0] +
+/// trunc(tx·256), the products in `f64`; Y likewise. `None` — does not fit into `fixed` (gs
+/// `limitcheck`).
 pub(crate) fn to_fixed(m: &[f32; 6], x: f64, y: f64) -> Option<P> {
     let [xx, xy, yx, yy, tx, ty] = m.map(f64::from);
     let mut fx = term(tx)?;
@@ -55,7 +55,7 @@ pub(crate) fn to_fixed(m: &[f32; 6], x: f64, y: f64) -> Option<P> {
     Some(P::new(fx, fy))
 }
 
-/// §1.1 с насыщением: не помещающееся — до предела `fixed` (§8.2: вершины трубки).
+/// §1.1 with saturation: what does not fit — to the `fixed` limit (§8.2: the tube vertices).
 pub(crate) fn to_fixed_saturated(m: &[f32; 6], x: f64, y: f64) -> P {
     let [xx, xy, yx, yy, tx, ty] = m.map(f64::from);
     let sat = |v: f64| -> i64 {
@@ -86,19 +86,19 @@ pub(crate) fn to_fixed_saturated(m: &[f32; 6], x: f64, y: f64) -> P {
     )
 }
 
-/// Обратная матрица по §1.2 для общего случая: элементы — `f32`.
+/// The inverse matrix by §1.2 for the general case: the elements — `f32`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Inverse {
-    /// Без поворота: деление на xx и yy.
+    /// Without rotation: division by xx and yy.
     Scale([f64; 6]),
-    /// Только поворот на 90°: x = (Y − ty)/xy, y = (X − tx)/yx.
+    /// Only a 90° rotation: x = (Y − ty)/xy, y = (X − tx)/yx.
     Swap([f64; 6]),
-    /// Обращение в `f32`.
+    /// The inversion in `f32`.
     General([f32; 6]),
 }
 
 impl Inverse {
-    /// Обратная к `m` по §1.2; `None` — вырождена.
+    /// The inverse of `m` by §1.2; `None` — degenerate.
     pub(crate) fn of(m: &[f32; 6]) -> Option<Inverse> {
         let [xx, xy, yx, yy, tx, ty] = *m;
         if xy == 0.0 && yx == 0.0 {
@@ -110,7 +110,7 @@ impl Inverse {
         if xx == 0.0 && yy == 0.0 {
             return Some(Inverse::Swap(m.map(f64::from)));
         }
-        // §1.2 [2026-11-29], §18.5: в `f32`, первое произведение слито со сложением.
+        // §1.2 [2026-11-29], §18.5: in `f32`, the first product fused with the addition.
         let det = xx.mul_add(yy, -(xy * yx));
         if det == 0.0 || !det.is_finite() {
             return None;
@@ -124,14 +124,14 @@ impl Inverse {
         Some(Inverse::General([ixx, ixy, iyx, iyy, itx, ity]))
     }
 
-    /// Точка устройства `(x, y)` (пиксели, `f64`) в пространство матрицы.
+    /// A device point `(x, y)` (pixels, `f64`) into the matrix space.
     pub(crate) fn point(&self, x: f64, y: f64) -> (f64, f64) {
         match *self {
             Inverse::Scale([xx, _, _, yy, tx, ty]) => ((x - tx) / xx, (y - ty) / yy),
             Inverse::Swap([_, xy, yx, _, tx, ty]) => ((y - ty) / xy, (x - tx) / yx),
             Inverse::General([xx, xy, yx, yy, tx, ty]) => {
-                // §1.2 [2026-11-29]: x' = f32(f32(X·xx') + tx') — первая сумма в `f32`,
-                // затем + f32(Y·yx') в `f64`; так же y'.
+                // §1.2 [2026-11-29]: x' = f32(f32(X·xx') + tx') — the first sum in `f32`, then +
+                // f32(Y·yx') in `f64`; y' likewise.
                 let mut ux = f64::from((x * f64::from(xx)) as f32 + tx);
                 if yx != 0.0 {
                     ux += f64::from((y * f64::from(yx)) as f32);
@@ -145,7 +145,8 @@ impl Inverse {
         }
     }
 
-    /// Рамка образа прямоугольника `[x0, x1] × [y0, y1]`: min/max по четырём углам.
+    /// The frame of the image of the rectangle `[x0, x1] × [y0, y1]`: min/max over the four
+    /// corners.
     pub(crate) fn rect(&self, x0: f64, y0: f64, x1: f64, y1: f64) -> [f64; 4] {
         let corners = [
             self.point(x0, y0),
@@ -169,7 +170,7 @@ impl Inverse {
     }
 }
 
-/// Середина двух `fixed` по §6.5: (a >> 1) + (b >> 1) + ((a | b) & 1).
+/// The midpoint of two `fixed` by §6.5: (a >> 1) + (b >> 1) + ((a | b) & 1).
 pub(crate) fn mid(a: i64, b: i64) -> i64 {
     (a >> 1) + (b >> 1) + ((a | b) & 1)
 }
@@ -182,15 +183,15 @@ pub(crate) fn mid_p(a: P, b: P) -> P {
 mod tests {
     use super::*;
 
-    /// §1.1: каждое слагаемое усекается отдельно, к нулю; округление `research/21` §1.5
-    /// дало бы другое число.
+    /// §1.1: each term is truncated separately, toward zero; the rounding of `research/21` §1.5
+    /// would give another number.
     #[test]
     fn truncates_each_term() {
         let m = [1.0, 0.0, 0.0, -1.0, 0.0, 200.0];
-        // x = 10,003 → 2560,768 → 2560 (округление дало бы 2561).
+        // x = 10.003 → 2560.768 → 2560 (rounding would give 2561).
         let p = to_fixed(&m, 10.003, 0.0).unwrap();
         assert_eq!(p, P::new(2560, 51200));
-        // Отрицательное: −0,003·256 = −0,768 → 0 (к нулю), не −1.
+        // Negative: −0.003·256 = −0.768 → 0 (toward zero), not −1.
         let p = to_fixed(&m, -0.003, 199.997).unwrap();
         assert_eq!(p.x, 0);
         // y·yy = −199,997 → −51199,232 → −51199; + 51200 = 1.
@@ -198,7 +199,7 @@ mod tests {
         assert!(to_fixed(&m, 9.0e6, 0.0).is_none());
     }
 
-    /// §1.2: без поворота — деление, в `f64`; с поворотом — обратная во `f32`.
+    /// §1.2: without rotation — division, in `f64`; with rotation — the inverse in `f32`.
     #[test]
     fn inverse_steps() {
         let m = [4.166_666_5, 0.0, 0.0, -4.166_666_5, 0.0, 833.0];

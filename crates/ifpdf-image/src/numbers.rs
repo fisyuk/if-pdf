@@ -1,13 +1,13 @@
-//! Отсчёты и числа (`research/24` §3.1–3.5) и индекс `Indexed` (§3.7).
+//! Samples and numbers (`research/24` §3.1–3.5) and the `Indexed` index (§3.7).
 //!
-//! Каждая странность gs — именованное правило [`Rules`] с откатом к стандарту
-//! (Р5, A2). По умолчанию правила, противоречащие стандарту, выключены (решение
-//! 2026-11-29), прочие — как у gs; [`Rules::gs`] — все как у gs.
+//! Each gs oddity is a named rule [`Rules`] with a rollback to the standard (R5, A2). By default
+//! the rules that contradict the standard are off (decision 2026-11-29), the others — as in gs;
+//! [`Rules::gs`] — all as in gs.
 
-/// f32(1/255): множитель типов «тождество» и «инверсия» (§3.2).
+/// f32(1/255): the multiplier of the 'identity' and 'inversion' types (§3.2).
 const INV255: f32 = (1.0f64 / 255.0) as f32;
 
-/// Единица `frac` у 16 бит (§3.5).
+/// The `frac` unit for 16 bits (§3.5).
 const FRAC_ONE: u32 = 32760;
 
 /// The decoding type (§3.2): one per image.
@@ -145,7 +145,7 @@ impl Decode {
         }
         let factor = |(d0, d1): (f32, f32)| (f64::from(d1 - d0) / 255.0) as f32;
         let factor8 = pairs.iter().map(|p| factor(*p)).collect();
-        // Ячейки, кратные 15/(n − 1) (§3.3); прочие gs не заполняет.
+        // Cells that are multiples of 15/(n − 1) (§3.3); gs does not fill the others.
         let step = 15 / (n.clamp(2, 16) - 1) as usize;
         let lookup = pairs
             .iter()
@@ -246,8 +246,8 @@ impl Decode {
                     d0 + v as f32 * ((d1 - d0) / 65535.0)
                 }
             } else {
-                // Таблица — своей компоненты; при `nibble_tables` у 1 и 2 бит — по номеру
-                // полубайта строки (§3.4).
+                // The table belongs to its component; with `nibble_tables` for 1 and 2 bits — by
+                // the number of the row's nibble (§3.4).
                 let b = self.byte(self.table_of(s, c), v);
                 match self.kind {
                     DecodeKind::Identity | DecodeKind::Inverse => f32::from(b) * INV255,
@@ -344,7 +344,7 @@ impl Decode {
     }
 }
 
-/// Тождественная таблица: v·255/(n − 1) (§3.1).
+/// The identity table: v·255/(n − 1) (§3.1).
 fn identity_table(n: u32) -> [u8; 256] {
     let mut table = [0u8; 256];
     let scale = 255 / (n.clamp(2, 256) - 1);
@@ -354,15 +354,15 @@ fn identity_table(n: u32) -> [u8; 256] {
     table
 }
 
-/// Таблица по паре (§3.2): при D1 − D0 = ±1 — целыми с заворотом mod 256, иначе во
-/// float32 с насыщением.
+/// A table by pair (§3.2): at D1 − D0 = ±1 — in integers with wraparound mod 256, otherwise in
+/// float32 with saturation.
 fn pair_table(d0: f32, d1: f32, n: u32, wraps: bool) -> [u8; 256] {
     let mut table = [0u8; 256];
     let span = n.clamp(2, 256) - 1;
     let diff = d1 - d0;
     let count = n.min(256) as usize;
     if diff == 1.0 || diff == -1.0 {
-        // (uint)(D0·65535): float на arm64 переводится с насыщением (отрицательное — 0).
+        // (uint)(D0·65535): a float on arm64 is converted with saturation (a negative one — 0).
         let base = (d0 * 65535.0) as u32;
         let step = (diff * (65535 / span) as f32) as i32;
         for (i, entry) in table.iter_mut().enumerate().take(count) {
@@ -382,7 +382,8 @@ fn pair_table(d0: f32, d1: f32, n: u32, wraps: bool) -> [u8; 256] {
     table
 }
 
-/// Отсчёт номер `s` строки: от старшего бита, 16 бит — старший байт первым (§3.1).
+/// Sample number `s` of a row: from the most significant bit, for 16 bits — the high byte first
+/// (§3.1).
 pub(crate) fn sample(row: &[u8], s: usize, bits: u8) -> u32 {
     match bits {
         8 => row.get(s).copied().map_or(0, u32::from),

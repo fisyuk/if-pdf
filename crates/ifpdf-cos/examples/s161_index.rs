@@ -1,15 +1,15 @@
-//! Индекс и предупреждения открытия по списку файлов (бриф S1-61, П1, шаг 9; М6).
+//! Index and open warnings for a list of files (brief S1-61, P1, step 9; M6).
 //!
-//! Запуск: `cargo run --release -p ifpdf-cos --example s161_index -- <набор> <список> [--time]`.
-//! Набор: `off` — `Repair::off()`, `gs` — `Repair::gs()`, `safe` — `gs()` без видов со знаком
-//! «да» в столбце «Выбор». Список — строки «путь» или «путь<TAB>метка»; метка пишется
-//! вместо пути. На файл — строка JSON в stdout в порядке списка:
-//! `{"file":…,"result":"ok"|код ошибки|"io"|"panic","index":SHA-256,"warnings":{код:число}}`;
-//! у отказа вместо `index` и `warnings` — `"message"` (текст ошибки), `"object"`, `"offset"`.
-//! `index` — SHA-256 канонического вида индекса: по строке на номер — номер, поколение,
-//! вид записи (`n`, `p`, `f`, `s`, `z`), смещение (у члена `/ObjStm` — номер потока и
-//! индекс). С `--time` добавляется `"ms"` — время `File::open_with` без чтения файла с
-//! диска, минимум из трёх открытий. JSON собирается вручную: новых зависимостей нет.
+//! Run: `cargo run --release -p ifpdf-cos --example s161_index -- <set> <list> [--time]`. Set:
+//! `off` — `Repair::off()`, `gs` — `Repair::gs()`, `safe` — `gs()` without the kinds with 'yes' in
+//! the 'Choice' column. The list is lines 'path' or 'path<TAB>label'; the label is written instead
+//! of the path. One JSON line per file on stdout in list order: `{"file":…,"result":"ok"|error
+//! code|"io"|"panic","index":SHA-256,"warnings":{code:count}}`; a refusal has `"message"` (the
+//! error text), `"object"`, `"offset"` instead of `index` and `warnings`. `index` is the SHA-256 of
+//! the canonical form of the index: a line per number — number, generation, entry kind (`n`, `p`,
+//! `f`, `s`, `z`), offset (for a compressed object — the stream number and the index). With
+//! `--time`, `"ms"` is added — the time of `File::open_with` without reading the file from disk,
+//! the minimum of three opens. The JSON is built by hand: no new dependencies.
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -39,7 +39,8 @@ fn main() {
             std::process::exit(2);
         }
     };
-    // Паника — строка итога `panic`, а не обрыв прогона; её текст в stderr не нужен.
+    // A panic is the result line `panic`, not an abort of the run; its text in stderr is not
+    // needed.
     std::panic::set_hook(Box::new(|_| {}));
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -53,11 +54,11 @@ fn main() {
 }
 
 fn usage() -> ! {
-    eprintln!("использование: s161_index <off|gs|safe> <список> [--time]");
+    eprintln!("usage: s161_index <off|gs|safe> <list> [--time]");
     std::process::exit(2);
 }
 
-/// Строка JSON одного файла.
+/// A JSON line of one file.
 fn one(path: &str, label: &str, repair: Repair, time: bool) -> String {
     let mut row = String::from("{\"file\":");
     string(&mut row, label);
@@ -121,7 +122,7 @@ fn one(path: &str, label: &str, repair: Repair, time: bool) -> String {
     row
 }
 
-/// SHA-256 канонического вида индекса: номер, поколение, вид записи, смещение.
+/// SHA-256 of the canonical form of the index: number, generation, entry kind, offset.
 fn index_hash(file: &File) -> String {
     let mut text = String::new();
     for (num, entry) in &file.index().entries {
@@ -141,7 +142,7 @@ fn index_hash(file: &File) -> String {
         })
 }
 
-/// Строка JSON (RFC 8259): кавычка, обратная черта и управляющие — экранированы.
+/// A JSON string (RFC 8259): the quote, the backslash and control characters are escaped.
 fn string(out: &mut String, text: &str) {
     out.push('"');
     for ch in text.chars() {

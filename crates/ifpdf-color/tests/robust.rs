@@ -1,9 +1,14 @@
-//! A6 (бриф S1-15): устойчивость перевода цвета — без паники и падения процесса, итог
-//! `Ok` или `Err`; и рисование без выделений на вызов (Р2, Д13; промежуточное ревью
-//! диффа шагов 0–3, п. 5).
+//! A6 (brief S1-15): the robustness of colour conversion — no panic and no process crash, the
+//! result `Ok` or `Err`; and painting without allocations per call (R2, D13; interim diff review of
+//! steps 0–3, item 5).
 //!
-//! Распределитель этого бинарника считает выделения только в потоке, где включён
-//! счёт (`COUNTING`), — прочие тесты бинарника ему не мешают.
+//! The allocator of this binary counts allocations only in a thread where counting is on
+//! (`COUNTING`) — the other tests of the binary do not interfere.
+//!
+//! Catches: a panic or a process crash on hostile functions and ICC profiles, and an allocation
+//! per painting call; axes: the function reading (gs, standard) — the parser path; random inputs
+//! inside and outside the domain — the evaluation clipping; prefixes and byte replacements of a
+//! profile — the ICC reader.
 #![allow(unsafe_code)]
 
 mod common;
@@ -20,7 +25,7 @@ use common::open;
 use ifpdf_color::{Converter, Ink, Op, Painted, Profiles, Reading, intent_of, planes_status};
 use ifpdf_content::{Flow, Interpreter, Paint, PaintKind, Sink};
 
-// ---------- счёт выделений ----------
+// ---------- allocation count ----------
 
 struct Counting;
 
@@ -29,7 +34,7 @@ thread_local! {
 }
 
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
-/// Байты, выделенные и не освобождённые в потоке со счётом (сальдо).
+/// Bytes allocated and not freed in a thread with counting (the balance).
 static LIVE: AtomicI64 = AtomicI64::new(0);
 
 fn counting() -> bool {
@@ -48,33 +53,33 @@ fn live(delta: i64) {
     }
 }
 
-// SAFETY: каждый вызов передаётся системному распределителю как есть; счётчик — атомарный,
-// флаг потока — `Cell<bool>` без деструктора (доступ не выделяет памяти).
+// SAFETY: each call is passed to the system allocator as is; the counter is atomic, the thread flag
+// is `Cell<bool>` without a destructor (access does not allocate memory).
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count();
         live(layout.size() as i64);
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         count();
         live(layout.size() as i64);
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         live(-(layout.size() as i64));
-        // SAFETY: `ptr` выделен этим же распределителем с этим `layout`.
+        // SAFETY: `ptr` was allocated by this same allocator with this `layout`.
         unsafe { System.dealloc(ptr, layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         count();
         live(new_size as i64 - layout.size() as i64);
-        // SAFETY: `ptr` и `layout` — от этого распределителя; новый размер не 0.
+        // SAFETY: `ptr` and `layout` are from this allocator; the new size is not 0.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -82,7 +87,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// Выделений в этом потоке за время `f`.
+/// Allocations in this thread during `f`.
 fn counted<T>(f: impl FnOnce() -> T) -> (T, u64) {
     let before = ALLOCATIONS.load(Ordering::Relaxed);
     COUNTING.with(|flag| flag.set(true));
@@ -91,8 +96,8 @@ fn counted<T>(f: impl FnOnce() -> T) -> (T, u64) {
     (value, ALLOCATIONS.load(Ordering::Relaxed) - before)
 }
 
-/// Приёмник: каждое рисование — `paint`, без флага оверпринта ещё и `convert`; выделения
-/// считаются у рисований после первого.
+/// A sink: each painting — `paint`, without the overprint flag also `convert`; allocations are
+/// counted for the paintings after the first.
 struct Meter<'c, 'd> {
     converter: &'c mut Converter<'d>,
     ink: Ink,
@@ -112,7 +117,7 @@ impl Sink for Meter<'_, '_> {
         };
         self.converter
             .register(space, intent_of(&op.state.intent))
-            .expect("регистрация");
+            .expect("registration");
         Flow::Continue
     }
 
@@ -129,7 +134,7 @@ impl Sink for Meter<'_, '_> {
             let painted = self
                 .converter
                 .paint(color, paint.state, Op::Fill, &mut self.ink)
-                .expect("рисование");
+                .expect("painting");
             let converted = (!flag).then(|| {
                 self.converter
                     .convert(
@@ -138,7 +143,7 @@ impl Sink for Meter<'_, '_> {
                         intent_of(&paint.state.intent),
                         &mut self.values,
                     )
-                    .expect("перевод")
+                    .expect("conversion")
             });
             (painted, converted)
         });
@@ -151,19 +156,20 @@ impl Sink for Meter<'_, '_> {
     }
 }
 
-/// Выделений у рисований после первого и итоги рисований: файл §10 с `content`.
+/// Allocations of the paintings after the first and the results of the paintings: a §10 file with
+/// `content`.
 fn allocations(content: &str) -> (u64, Vec<Painted>) {
     let doc = open(cells::bytes(content));
     let interpreter = Interpreter::new(&doc, ifpdf_content::Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
-    let page = doc.page(1).expect("страница 1").expect("страница");
-    let inks = interpreter.inks(&page).expect("краски");
+    let page = doc.page(1).expect("page 1").expect("page");
+    let inks = interpreter.inks(&page).expect("colourants");
     let options = options(Profiles::builtin(), false, Reading::Gs);
-    // Имена (а) S1-50 Ц5а — средство пути запасного (`cells::MEANS`).
+    // The names (a) of S1-50 Ts5a — a means of the alternate path (`cells::MEANS`).
     let means: Vec<Vec<u8>> = cells::MEANS.iter().map(|name| name.to_vec()).collect();
-    let planes = planes_status(&inks.inks, &options.limits, &means).expect("плоскости");
-    let mut converter = Converter::new(&doc, &planes, &options).expect("перевод цвета");
+    let planes = planes_status(&inks.inks, &options.limits, &means).expect("planes");
+    let mut converter = Converter::new(&doc, &planes, &options).expect("colour conversion");
     let mut meter = Meter {
         ink: Ink::new(&planes),
         values: vec![0; planes.count()],
@@ -173,13 +179,13 @@ fn allocations(content: &str) -> (u64, Vec<Painted>) {
         allocations: 0,
         painted: Vec::new(),
     };
-    interpreter.run(&page, &mut meter).expect("прогон");
+    interpreter.run(&page, &mut meter).expect("run");
     (meter.allocations, meter.painted)
 }
 
-/// Р2, Д13: рисование и перевод цвета пишут в буфер вызывающего и не выделяют памяти на
-/// вызов — после первого рисования пространства (подготовка, связь, запись кеша) каждое
-/// следующее новым цветом идёт без выделений на всех видах пространств и функций.
+/// R2, D13: painting and colour conversion write into the caller's buffer and allocate no memory
+/// per call — after the first painting of a space (preparation, link, cache entry) each following
+/// one with a new colour goes without allocations on all kinds of spaces and functions.
 #[test]
 fn painting_allocates_nothing_after_first() {
     let tones: Vec<String> = (0..24)
@@ -210,15 +216,15 @@ fn painting_allocates_nothing_after_first() {
         ("All", fills(&|t| format!("/SAll cs {t} scn"))),
         ("DeviceN", fills(&|t| format!("/NAB cs {t} 0.4 scn"))),
         (
-            "DeviceN процессные",
+            "DeviceN process",
             fills(&|t| format!("/BO cs {t} 0.2 0 0.1 0.6 scn")),
         ),
         ("тип 0", fills(&|t| format!("/FT0L cs {t} scn"))),
-        ("тип 0 Order 3", fills(&|t| format!("/FT0C cs {t} scn"))),
+        ("type 0 Order 3", fills(&|t| format!("/FT0C cs {t} scn"))),
         ("тип 2", fills(&|t| format!("/FT2 cs {t} scn"))),
         ("тип 3", fills(&|t| format!("/FT3 cs {t} scn"))),
         ("тип 4", fills(&|t| format!("/FT4F cs {t} scn"))),
-        ("запасное Lab", fills(&|t| format!("/XL cs {t} scn"))),
+        ("alternate Lab", fills(&|t| format!("/XL cs {t} scn"))),
         (
             "Indexed",
             (0..24)
@@ -226,12 +232,12 @@ fn painting_allocates_nothing_after_first() {
                 .collect(),
         ),
         (
-            "Indexed при OPM 1",
+            "Indexed at OPM 1",
             (0..24)
                 .map(|i| format!("/OP1 gs /IO cs {} sc 0 0 1 1 re f ", i % 5))
                 .collect(),
         ),
-        ("оверпринт k", fills(&|t| format!("/OP1 gs {t} 0 0.3 0 k"))),
+        ("overprint k", fills(&|t| format!("/OP1 gs {t} 0 0.3 0 k"))),
     ];
     for (name, content) in cases {
         let (n, painted) = allocations(&format!("q {content} Q"));
@@ -242,13 +248,13 @@ fn painting_allocates_nothing_after_first() {
                 .all(|p| matches!(p, Painted::Ink | Painted::Nothing)),
             "{name}: {painted:?}"
         );
-        assert_eq!(n, 0, "{name}: выделений на 23 рисования — {n}");
+        assert_eq!(n, 0, "{name}: allocations per 23 paintings — {n}");
     }
 }
 
-// ---------- связи умолчания: время и память ----------
+// ---------- default links: time and memory ----------
 
-/// Время и удержанные байты `f` в этом потоке: сальдо выделений после возврата.
+/// The time and held bytes of `f` in this thread: the allocation balance after the return.
 fn kept<T>(f: impl FnOnce() -> T) -> (T, Duration, i64) {
     let before = LIVE.load(Ordering::Relaxed);
     let start = Instant::now();
@@ -260,16 +266,16 @@ fn kept<T>(f: impl FnOnce() -> T) -> (T, Duration, i64) {
     )
 }
 
-/// Бриф S1-15, «Что записать»: время и память связей умолчания. Наборы `gsref.txt`
-/// (cmyk = output — DeviceCMYK тождество, связи нет), `gsref-foreign.txt` (cmyk —
-/// CGATS) и cmyk = PSO Uncoated (самый большой профиль CMYK синтетики A3). На каждый вид и
-/// намерение: сборка в движке — клетка с одной заливкой на свежем
-/// наборе профилей минус та же клетка ещё раз (связь уже в наборе); память — пул lcms той
-/// же связи, собранной `ifpdf_icc` с параметрами связей умолчания (§4.1: намерение, BPC,
-/// `HIGHRESPRECALC`); удержано в куче Rust после первой клетки — разобранный выходной
-/// профиль набора. Запас `icc_memory` над наибольшим пулом одной связи — не меньше 16×
-/// (ответ координатора в `review.md` S1-15). `#[ignore]`, release:
-/// `cargo test --release -p ifpdf-color --test robust -- --ignored default_links --nocapture`.
+/// Brief S1-15, 'What to record': the time and memory of the default links. The sets `gsref.txt`
+/// (cmyk = output — DeviceCMYK is the identity, no link), `gsref-foreign.txt` (cmyk — CGATS) and
+/// cmyk = PSO Uncoated (the largest CMYK profile of the A3 synthetics). For each kind and intent:
+/// the build in the engine — a cell with one fill on a fresh profile set minus the same cell once
+/// more (the link is already in the set); memory — the lcms pool of the same link built by
+/// `ifpdf_icc` with the parameters of the default links (§4.1: intent, BPC, `HIGHRESPRECALC`); held
+/// in the Rust heap after the first cell — the parsed output profile of the set. The `icc_memory`
+/// margin over the largest pool of one link — at least 16× (the coordinator's answer in `review.md`
+/// of S1-15). `#[ignore]`, release: `cargo test --release -p ifpdf-color --test robust -- --ignored
+/// default_links --nocapture`.
 #[test]
 #[ignore]
 fn default_links_time_and_memory() {
@@ -303,15 +309,15 @@ fn default_links_time_and_memory() {
         ),
     ];
     let limits = Limits::default();
-    let output = Profile::from_bytes(cells::ISOCOATED, &limits).expect("выходной профиль");
-    eprintln!("связи умолчания: набор\tвид\tнамерение\tсборка в движке, мс\tпул lcms, байт");
+    let output = Profile::from_bytes(cells::ISOCOATED, &limits).expect("output profile");
+    eprintln!("default links: set\tkind\tintent\tbuild in the engine, ms\tlcms pool, bytes");
     for (set, cmyk) in sets {
         let (mut time, mut pool, mut heap) = (Duration::ZERO, 0usize, 0i64);
         for (kind, fill, source, model) in kinds {
             let source = if model == Model::Cmyk { cmyk } else { source };
             for (intent, icc_intent) in intents {
-                // Свежий набор: связи умолчания живут в нём (`OnceLock`) и строятся первой
-                // заливкой вида при намерении.
+                // A fresh set: the default links live in it (`OnceLock`) and are built by the first
+                // fill of a kind under the intent.
                 let profiles = Arc::new(Profiles::new(
                     cells::GREY.into(),
                     cells::SRGB.into(),
@@ -320,9 +326,9 @@ fn default_links_time_and_memory() {
                 ));
                 let content = format!("/{intent} ri {fill} 0 0 1 1 re f");
                 let options = options(profiles.clone(), false, Reading::Gs);
-                let (_, first, held) = kept(|| cells::cell(&content, &options).expect("клетка"));
+                let (_, first, held) = kept(|| cells::cell(&content, &options).expect("cell"));
                 let (_, again, held_again) =
-                    kept(|| cells::cell(&content, &options).expect("клетка"));
+                    kept(|| cells::cell(&content, &options).expect("cell"));
                 let build = first.saturating_sub(again);
                 heap = heap.max(held - held_again);
                 let memory = if source == cells::ISOCOATED {
@@ -333,37 +339,34 @@ fn default_links_time_and_memory() {
                         black_point_compensation: true,
                         precalc: Precalc::High,
                     };
-                    let source = Profile::from_bytes(source, &limits).expect("профиль");
+                    let source = Profile::from_bytes(source, &limits).expect("profile");
                     Transform::new(&source, model, &output, Model::Cmyk, &options, &limits)
-                        .expect("связь")
+                        .expect("link")
                         .memory()
                 };
                 time += build;
                 pool += memory;
                 largest = largest.max(memory);
                 eprintln!(
-                    "связи умолчания: {set}\t{kind}\t{intent}\t{:.2}\t{memory}",
+                    "default links: {set}\t{kind}\t{intent}\t{:.2}\t{memory}",
                     build.as_secs_f64() * 1e3
                 );
             }
         }
         eprintln!(
-            "связи умолчания: {set} всего: сборка {:.2} мс, пул lcms {pool} байт, в куче Rust \
-             после первой клетки — до {heap} байт",
+            "default links: {set} total: build {:.2} ms, lcms pool {pool} bytes, in the Rust heap after the first cell — up to {heap} bytes",
             time.as_secs_f64() * 1e3
         );
     }
     let icc_memory = ifpdf_color::Limits::default().icc_memory;
     let margin = icc_memory / largest.max(1);
-    eprintln!(
-        "связи умолчания: icc_memory {icc_memory}, наибольший пул {largest}, запас {margin}×"
-    );
-    assert!(margin >= 16, "запас icc_memory {margin}× < 16×");
+    eprintln!("default links: icc_memory {icc_memory}, largest pool {largest}, margin {margin}×");
+    assert!(margin >= 16, "icc_memory margin {margin}× < 16×");
 }
 
-// ---------- A6: случайные функции ----------
+// ---------- A6: random functions ----------
 
-/// Линейный конгруэнтный генератор (Knuth MMIX): зерно в тесте.
+/// A linear congruential generator (Knuth MMIX): the seed is in the test.
 struct Lcg(u64);
 
 impl Lcg {
@@ -388,7 +391,7 @@ impl Lcg {
     }
 }
 
-/// Число записью PDF: целые, дроби, большие и малые, отрицательные.
+/// A number as PDF writes it: integers, fractions, large and small, negative.
 fn number(rng: &mut Lcg) -> String {
     match rng.below(8) {
         0 => format!("{}", rng.below(12) as i64 - 3),
@@ -402,7 +405,7 @@ fn number(rng: &mut Lcg) -> String {
     }
 }
 
-/// Массив из `n` чисел; иногда — не той длины или с нечислом.
+/// An array of `n` numbers; sometimes of the wrong length or with a non-number.
 fn numbers(rng: &mut Lcg, n: usize) -> String {
     let n = match rng.below(10) {
         0 => n + 1,
@@ -416,7 +419,7 @@ fn numbers(rng: &mut Lcg, n: usize) -> String {
     format!("[{}]", items.join(" "))
 }
 
-/// Пары `/Domain` и `/Range`: обычно [0 1], иногда случайные (обратные, пустые).
+/// The `/Domain` and `/Range` pairs: usually [0 1], sometimes random (reversed, empty).
 fn pairs(rng: &mut Lcg, n: usize) -> String {
     if rng.below(4) == 0 {
         return numbers(rng, 2 * n);
@@ -431,7 +434,7 @@ const CALC: [&str; 42] = [
     "dup", "exch", "index", "pop", "roll",
 ];
 
-/// Программа типа 4: операторы, числа, процедуры (иногда несбалансированные), мусор.
+/// A type 4 program: operators, numbers, procedures (sometimes unbalanced), garbage.
 fn program(rng: &mut Lcg) -> String {
     let mut s = String::from("{ ");
     let mut open = 0usize;
@@ -465,7 +468,7 @@ fn program(rng: &mut Lcg) -> String {
     s
 }
 
-/// Случайная функция — объект `id` (подфункции типа 3 — номера 4·id + 1…).
+/// A random function — object `id` (type 3 subfunctions — numbers 4·id + 1…).
 fn random_function(rng: &mut Lcg, objects: &mut BTreeMap<u32, Vec<u8>>, id: u32, depth: u32) {
     let m = 1 + rng.below(3) as usize;
     let n = 1 + rng.below(4) as usize;
@@ -473,7 +476,7 @@ fn random_function(rng: &mut Lcg, objects: &mut BTreeMap<u32, Vec<u8>>, id: u32,
     let domain = pairs(rng, m);
     let range = pairs(rng, n);
     let body = match kind {
-        // Тип 0.
+        // Type 0.
         0..=2 => {
             let size: Vec<String> = (0..m)
                 .map(|_| match rng.below(12) {
@@ -503,7 +506,7 @@ fn random_function(rng: &mut Lcg, objects: &mut BTreeMap<u32, Vec<u8>>, id: u32,
             let data: Vec<u8> = (0..len).map(|_| rng.below(256) as u8).collect();
             common::stream(&dict, &data)
         }
-        // Тип 2.
+        // Type 2.
         3 | 4 => {
             let mut dict = format!("<</FunctionType 2 /Domain {domain} /N {}", number(rng));
             if rng.below(5) != 0 {
@@ -518,7 +521,7 @@ fn random_function(rng: &mut Lcg, objects: &mut BTreeMap<u32, Vec<u8>>, id: u32,
             dict.push_str(">>");
             dict.into_bytes()
         }
-        // Тип 3.
+        // Type 3.
         5 | 6 if depth < 3 => {
             let k = 1 + rng.below(3) as u32;
             let mut refs = Vec::new();
@@ -545,12 +548,12 @@ fn random_function(rng: &mut Lcg, objects: &mut BTreeMap<u32, Vec<u8>>, id: u32,
             )
             .into_bytes()
         }
-        // Тип 4.
+        // Type 4.
         7 | 8 => common::stream(
             &format!("/FunctionType 4 /Domain {domain} /Range {range}"),
             program(rng).as_bytes(),
         ),
-        // Неверный тип или не словарь.
+        // A wrong type or not a dictionary.
         _ => rng
             .pick(&[
                 "<</FunctionType 1 /Domain [0 1]>>",
@@ -565,17 +568,29 @@ fn random_function(rng: &mut Lcg, objects: &mut BTreeMap<u32, Vec<u8>>, id: u32,
     objects.insert(id, body);
 }
 
-/// 100 000 случайных функций (зерно в тесте): разбор при обоих чтениях и вычисление на
-/// четырёх случайных входах — без паники, итог `Ok` или `Err`.
+/// Random functions (the seed is in the test): parsing under both readings and evaluation at four
+/// random inputs — no panic, the result `Ok` or `Err`.
+///
+/// The count (S1-81-P7, decision 3): 10,000 in a debug build — the count of every test run
+/// (`full.sh` and CI test in debug), 100,000 in release — run only by hand, `cargo test --release
+/// -p ifpdf-color --test robust -- --exact random_functions`. The floor of the outcomes scales with
+/// the count (at 100,000: parsed > 10,000, evaluated > 20,000, errors > 1,000, as before);
+/// measured in debug (S1-81-P7, `measurements.md`): at 10,000 parsed 1,272, evaluated 4,220,
+/// errors 868; at 100,000 parsed 12,922, evaluated 43,148, errors 8,540.
 #[test]
 fn random_functions() {
+    const FUNCTIONS: u32 = if cfg!(debug_assertions) {
+        10_000
+    } else {
+        100_000
+    };
     let mut rng = Lcg(0x5115_a6f0);
     let (mut parsed, mut evaluated, mut faults, mut unreadable) = (0u32, 0u32, 0u32, 0u32);
-    for k in 0..100_000u32 {
+    for k in 0..FUNCTIONS {
         let mut objects = BTreeMap::new();
         random_function(&mut rng, &mut objects, 10, 0);
-        // Файл или объект 10, которые `ifpdf-cos` не читает (целое за пределом и т. п.), —
-        // ошибка чтения, а не функции: пропускаются.
+        // A file or object 10 that `ifpdf-cos` does not read (an integer beyond the limit etc.) — a
+        // read error, not a function error: skipped.
         let Ok(doc) = ifpdf_model::Document::open(
             ifpdf_model::Bytes::from(common::file(b"", "<<>>", &objects)),
             &ifpdf_model::Limits::default(),
@@ -615,15 +630,14 @@ fn random_functions() {
         }
     }
     eprintln!(
-        "случайные функции: не читается {unreadable}, разобрано {parsed}, вычислено \
-         {evaluated}, ошибок вычисления {faults}"
+        "random functions: unreadable {unreadable}, parsed {parsed}, evaluated {evaluated}, evaluation errors {faults}"
     );
-    assert!(parsed > 10_000 && evaluated > 20_000 && faults > 1_000);
+    assert!(parsed > FUNCTIONS / 10 && evaluated > FUNCTIONS / 5 && faults > FUNCTIONS / 100);
 }
 
-// ---------- A6: профили ICCBased с изъянами ----------
+// ---------- A6: ICCBased profiles with flaws ----------
 
-/// Страница с ICCBased `/N n` на байтах `profile`: заливка серединой каждой компоненты.
+/// A page with ICCBased `/N n` on the bytes `profile`: a fill with the middle of each component.
 fn icc_file(profile: &[u8], n: usize) -> Vec<u8> {
     let mut objects = BTreeMap::new();
     objects.insert(10, common::stream(&format!("/N {n}"), profile));
@@ -635,14 +649,14 @@ fn icc_file(profile: &[u8], n: usize) -> Vec<u8> {
     )
 }
 
-/// Итог перевода цвета страницы — без паники.
+/// The colour conversion result of the page — no panic.
 #[derive(Clone, Copy, Debug, Default)]
 struct Tally {
-    /// Обе заливки нарисованы.
+    /// Both fills were painted.
     drawn: usize,
-    /// Отказ рисования (жалоба gs или неготовый вид) без ошибки.
+    /// A painting refusal (a gs complaint or a not-ready kind) without an error.
     refused: usize,
-    /// Ошибка перевода цвета (`Err`).
+    /// A colour conversion error (`Err`).
     failed: usize,
 }
 
@@ -663,7 +677,7 @@ const PROFILES: [(&str, &[u8], usize); 3] = [
     ("CGATS001Compat-v2-micro", cells::CGATS, 4),
 ];
 
-/// Замена байта профиля: позиция и байт (особые — 0, 0xFF, 0x80, 0x7F — и случайные).
+/// A byte replacement in a profile: position and byte (special — 0, 0xFF, 0x80, 0x7F — and random).
 fn replaced(rng: &mut Lcg, profile: &[u8]) -> Vec<u8> {
     let mut bytes = profile.to_vec();
     let at = rng.below(bytes.len() as u64) as usize;
@@ -677,17 +691,16 @@ fn replaced(rng: &mut Lcg, profile: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Все префиксы трёх профилей и по 70 замен байта на профиль внутри ICCBased — без
-/// паники, итог `Ok` или `Err`; целый профиль — `Ok`. A profile the engine does not process
-/// gives way to Device by `/N` (S1-50 C7; ISO 32000-2 Table 65): no prefix or replacement is
-/// refused.
+/// All prefixes of three profiles and 70 byte replacements per profile inside ICCBased — no panic,
+/// the result `Ok` or `Err`; a whole profile — `Ok`. A profile the engine does not process gives
+/// way to Device by `/N` (S1-50 C7; ISO 32000-2 Table 65): no prefix or replacement is refused.
 #[test]
 fn icc_prefixes_and_replacements() {
     let mut rng = Lcg(0x5115_1cc0);
     for (name, profile, n) in PROFILES {
         let mut whole = Tally::default();
         whole.add(profile, n);
-        assert_eq!(whole.drawn, 1, "{name}: целый профиль");
+        assert_eq!(whole.drawn, 1, "{name}: the whole profile");
         let mut prefixes = Tally::default();
         for len in 0..profile.len() {
             prefixes.add(&profile[..len], n);
@@ -697,7 +710,7 @@ fn icc_prefixes_and_replacements() {
             replacements.add(&replaced(&mut rng, profile), n);
         }
         eprintln!(
-            "{name}: префиксов {} — {prefixes:?}; замен 70 — {replacements:?}",
+            "{name}: prefixes {} — {prefixes:?}; replacements 70 — {replacements:?}",
             profile.len()
         );
         assert_eq!(
@@ -708,7 +721,7 @@ fn icc_prefixes_and_replacements() {
     }
 }
 
-/// 10 000 замен байта на профиль (release): `cargo test --release -p ifpdf-color --test
+/// 10,000 byte replacements per profile (release): `cargo test --release -p ifpdf-color --test
 /// robust -- --ignored icc_replacements_many`.
 #[test]
 #[ignore]
@@ -720,6 +733,9 @@ fn icc_replacements_many() {
         for _ in 0..10_000 {
             tally.add(&replaced(&mut rng, profile), n);
         }
-        eprintln!("{name}: замен 10 000 — {tally:?}, {:?}", start.elapsed());
+        eprintln!(
+            "{name}: replacements 10,000 — {tally:?}, {:?}",
+            start.elapsed()
+        );
     }
 }

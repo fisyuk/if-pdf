@@ -1,8 +1,8 @@
-//! Поиск ресурсов по имени — единственный путь к памяти ресурсов: [`Memo::lookup`]
-//! берёт [`Probe`], а его строит только этот модуль. Каждый исход поиска — событие
-//! [`crate::Sink::lookup`] (бриф S1-44, решения координатора о поиске ресурсов; четвёртое
-//! ревью правок посадки 1a, С2: `/DefaultRGB`, `/DefaultGray`, `/DefaultCMYK`, шрифт `/DA`
-//! виджета — тоже здесь, [`Run::resolve_in`]).
+//! The search of resources by name is the only path to the resource memory: [`Memo::lookup`] takes
+//! a [`Probe`], and only this module builds it. Every outcome of a search is the event
+//! [`crate::Sink::lookup`] (brief S1-44, the coordinator's decisions on the resource lookup; the
+//! fourth review of the edits of part 1a, S2: `/DefaultRGB`, `/DefaultGray`, `/DefaultCMYK`, the
+//! widget's `/DA` font are here too, [`Run::resolve_in`]).
 //!
 //! [`Memo::lookup`]: crate::memo::Memo::lookup
 
@@ -15,32 +15,32 @@ use crate::events::Lookup;
 use crate::memo::Place;
 use crate::run::{Run, quoted};
 
-/// Право обратиться к памяти ресурсов ([`crate::memo::Memo::lookup`]): строится только
-/// здесь, и поиск мимо события не собрать.
+/// The right to access the resource memory ([`crate::memo::Memo::lookup`]): built only here, and a
+/// search that bypasses the event cannot be assembled.
 pub(crate) struct Probe(());
 
 impl Run<'_, '_> {
-    /// Ресурс, его место и контекст, где он найден — как gs (замер S1-22,
-    /// `docs/tasks/S1-22/method/measure.py`). Для верхнего кадра T:
-    /// 1. ресурсы T;
-    /// 2. у привязанного T (ячейка, глиф Type 3, группа маски, вид) — ресурсы страницы:
-    ///    gs молчит, класс 2;
-    /// 3. кадры ниже T, от ближнего к странице; за привязанным кадром сразу — ресурсы
-    ///    страницы. Поиск ушёл ниже кадра ячейки, глифа или маски — класс Г (у gs —
-    ///    раздел errors); иначе — Гп, `pdf.gs_accepted` (решение 2026-11-28; у gs —
-    ///    warnings).
+    /// A resource, its place and the context where it was found, as in gs (S1-22 measurement,
+    /// `docs/tasks/S1-22/method/measure.py`). For the top frame T:
+    /// 1. the resources of T;
+    /// 2. for a bound T (a cell, a Type 3 glyph, a mask group, an appearance), the page resources:
+    ///    gs is silent, class 2;
+    /// 3. the frames below T, from the nearest one towards the page; behind a bound frame at once
+    ///    the page resources. A search that went below the frame of a cell, glyph or mask is class
+    ///    G (in gs, the errors section); otherwise Gp, `pdf.gs_accepted` (decision 2026-11-28; in
+    ///    gs, warnings).
     ///
-    /// Каждый шаг 2–3 считается в операторы, и с повтором контекста: иначе глубина ×
-    /// имена (ревью диффа S1-12, п. 11). Повтор контекста пропускается без пробы. Итог
-    /// шагов 2–3 не запоминается: промахи не растят память (п. 7).
+    /// Each step 2–3 is counted into operators, and with the context repeat: otherwise depth ×
+    /// names (diff review of S1-12, item 11). A context repeat is skipped without a probe. The
+    /// result of steps 2–3 is not remembered: misses do not grow the memory (item 7).
     ///
-    /// Поиск, ушедший дальше шага 1, а у привязанного T — дальше шага 2, ставит T признак
-    /// «брал у вызывающих» при любом итоге, за O(1): итог T зависит от вызывающих, а
-    /// `Run::leave` передаёт признак вниз до кадра над страницей (бриф S1-22, правка 4).
+    /// A search that went beyond step 1, and for a bound T beyond step 2, sets on T the feature
+    /// 'took from the callers' for any outcome, in O(1): the result of T depends on the callers,
+    /// and `Run::leave` passes the feature down to the frame above the page (brief S1-22, fix 4).
     ///
-    /// Каждый исход поиска — событие [`crate::Sink::lookup`] (бриф S1-44, решения
-    /// координатора о поиске ресурсов): категория, имя, найденное и словарь ресурсов
-    /// контекста находки, номер кадра находки.
+    /// Every outcome of a search is the event [`crate::Sink::lookup`] (brief S1-44, the
+    /// coordinator's decisions on the resource lookup): the category, the name, the found value and
+    /// the resource dictionary of the context of the find, the frame number of the find.
     pub(crate) fn resolve(
         &mut self,
         category: Category,
@@ -62,15 +62,16 @@ impl Run<'_, '_> {
         Ok(found)
     }
 
-    /// Счёт Ц6 (посадка Ц6 S1-50): если в стеке есть кадр, чей контекст gs — не его
-    /// контекст (форма без своих `/Resources`, вызванная не со страницы), итог цепочки gs
-    /// (поиск [`Run::search`] по контекстам gs кадров — как с правилом gs) сравнивается с
-    /// итогом по стандарту (тот же поиск по контекстам кадров). Событие — места находок
-    /// разные или промахнулся только один поиск; ошибка чтения цепочки gs, кроме `Limit`, —
-    /// тоже событие: стандарт этот словарь не читает (ревью диффа Ц6, п. 2), а ошибка
-    /// цепочки по стандарту — та же, что у поиска. Без события [`crate::Sink::lookup`] и
-    /// заметок; шаги по вызывающим — в счёт операторов, как у поиска; ушедшая к
-    /// вызывающим проба ставит кадру признак «брал у вызывающих». С правилом gs — нет.
+    /// The Ts6 count (part Ts6 of S1-50): if the stack has a frame whose gs context is not its own
+    /// context (a form without its own `/Resources` called not from a page), the result of the gs
+    /// chain (the search [`Run::search`] by the gs contexts of the frames, as with the gs rule) is
+    /// compared with the result by the standard (the same search by the contexts of the frames).
+    /// The event is: the find places differ or only one search missed; a read error of the gs
+    /// chain, except `Limit`, is also an event: the standard does not read that dictionary (diff
+    /// review of Ts6, item 2), and the error of the chain by the standard is the same as that of
+    /// the search. Without the event [`crate::Sink::lookup`] and notes; the steps along the callers
+    /// go into the operator count, as in the search; a probe that went to the callers sets the
+    /// 'took from the callers' feature on the frame. With the gs rule, none.
     fn form_resources_probe(&mut self, category: Category, name: &Name) -> Result<(), Error> {
         if self.it.form_resources_gs || self.gs_split == 0 {
             return Ok(());
@@ -86,8 +87,8 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// Цепочка пробы Ц6 — шаги [`Run::search`] по контекстам gs кадров (`gs`) или по их
-    /// контекстам: место находки.
+    /// The Ts6 probe chain: the steps of [`Run::search`] by the gs contexts of the frames (`gs`) or
+    /// by their contexts: the find place.
     fn probe_chain(
         &mut self,
         gs: bool,
@@ -118,8 +119,8 @@ impl Run<'_, '_> {
             .map(|((_, place, _), _, _)| place))
     }
 
-    /// Поиск [`Run::resolve`]: найденное и номер кадра находки (шаг страницы и «не
-    /// найдено» — 0).
+    /// The search [`Run::resolve`]: the found value and the frame number of the find (the page step
+    /// and 'not found' are 0).
     fn search(&mut self, category: Category, name: &Name) -> Result<(Option<Found>, usize), Error> {
         let top = self.frames.len().saturating_sub(1);
         let Some(frame) = self.frame() else {
@@ -191,11 +192,12 @@ impl Run<'_, '_> {
         Ok((Some(found), index))
     }
 
-    /// Шаг 3 поиска: кадры ниже верхнего, от ближнего к странице; за привязанным кадром —
-    /// шаг страницы, его место — этот кадр. Итог — найденное и признак «среди кадров от
-    /// верхнего включительно до места находки, не включая его, есть кадр ячейки, глифа
-    /// или группы маски», и номер кадра находки (шаг страницы — 0). `gs` — по контекстам
-    /// gs кадров (цепочка gs пробы Ц6), иначе — по их контекстам.
+    /// Step 3 of the search: the frames below the top one, from the nearest one towards the page;
+    /// behind a bound frame the page step, its place is this frame. The result is the found value,
+    /// the flag 'among the frames from the top one inclusive to the find place, not including it,
+    /// there is a frame of a cell, a glyph or a mask group', and the frame number of the find (the
+    /// page step is 0). `gs` is by the gs contexts of the frames (the gs chain of the Ts6 probe),
+    /// otherwise by their contexts.
     fn callers(
         &mut self,
         gs: bool,
@@ -229,7 +231,7 @@ impl Run<'_, '_> {
         Ok(None)
     }
 
-    /// Шаг страницы поиска: оператор в счёт, повтор контекста — без пробы.
+    /// The page step of the search: an operator into the count, a context repeat without a probe.
     fn page_step(
         &mut self,
         seen: &mut BTreeSet<usize>,
@@ -247,10 +249,10 @@ impl Run<'_, '_> {
             .map(|(found, place)| (found, place, page)))
     }
 
-    /// Поиск в одном словаре ресурсов — контекста `context` кадра `frame` (`/DefaultRGB`,
-    /// `/DefaultGray`, `/DefaultCMYK` потока; шрифт `/DA` виджета у страницы): событие
-    /// при каждом вызове, на каждом исходе, с кадром `frame` и при промахе — итог от
-    /// вызывающих не зависит (четвёртое ревью правок посадки 1a, С2).
+    /// A search in one resource dictionary: of the context `context` of the frame `frame` (the
+    /// stream's `/DefaultRGB`, `/DefaultGray`, `/DefaultCMYK`; the widget's `/DA` font at the
+    /// page): an event at every call, on every outcome, with the frame `frame`, and on a miss the
+    /// result does not depend on the callers (the fourth review of the edits of part 1a, S2).
     pub(crate) fn resolve_in(
         &mut self,
         context: usize,
@@ -270,8 +272,8 @@ impl Run<'_, '_> {
         Ok(found)
     }
 
-    /// Событие поиска без нового обращения к памяти — итог [`Run::resolve_in`], взятый из
-    /// кеша разбора вызывающего: разбор кешируется, событие — нет (С2).
+    /// A search event without a new access to the memory is the result of [`Run::resolve_in`] taken
+    /// from the cache of the caller's parse: the parse is cached, the event is not (S2).
     pub(crate) fn report(
         &mut self,
         category: Category,

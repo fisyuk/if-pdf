@@ -1,15 +1,15 @@
-//! S1-73 П1: начало ячейки узора-плитки — состояние начала родительского потока узора
-//! (ISO 32000-2 §8.7.3.1 b, §11.6.7; бриф S1-73 П1, Т1, Т2, Т5, Т6). Сцены — как замер
-//! `docs/tasks/S1-73/method/s173_syn.py` (таблица брифа); проверка — по событиям рисования
-//! в ячейке.
+//! S1-73 P1: the start of a tiling pattern cell is the start state of the parent stream of the
+//! pattern (ISO 32000-2 §8.7.3.1 b, §11.6.7; brief S1-73 P1, T1, T2, T5, T6). The scenes are as the
+//! measurement `docs/tasks/S1-73/method/s173_syn.py` (the brief table); the check is by the drawing
+//! events in the cell.
 
 mod common;
 
 use common::*;
 use ifpdf_content::{Flow, Interpreter, Options, Outcome, Paint, Scope, Sink};
 
-/// Рисование в ячейке: глубина ячеек, семейство и компоненты заливки и обводки, ширина
-/// линии, наложение (`OP`, `op`, `OPM`), намерение, альфа заливки.
+/// Drawing in a cell: the depth of cells, the family and components of the fill and stroke, the
+/// line width, the overprint (`OP`, `op`, `OPM`), the rendering intent, the fill alpha.
 #[derive(Clone, Debug, PartialEq)]
 struct Shot {
     cells: usize,
@@ -21,12 +21,12 @@ struct Shot {
     alpha: f64,
 }
 
-/// Приёмник: рисование внутри ячеек и альфа рисования узором вне их.
+/// The sink: drawing inside cells and the alpha of pattern drawing outside them.
 #[derive(Default)]
 struct Cells {
     scopes: Vec<&'static str>,
     shots: Vec<Shot>,
-    /// Альфа заливки рисования цветом-узором вне ячеек.
+    /// The fill alpha of drawing with a pattern colour outside cells.
     outer: Vec<f64>,
 }
 
@@ -75,13 +75,13 @@ impl Sink for Cells {
 fn cells_of(bytes: &[u8], gs_mode: bool) -> (Outcome, Cells) {
     let doc = open(bytes);
     let mut interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
     interpreter.set_gs_mode(gs_mode);
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let mut sink = Cells::default();
-    let outcome = interpreter.run(&page, &mut sink).expect("прогон");
-    assert!(sink.scopes.is_empty(), "каждый enter закрыт leave");
+    let outcome = interpreter.run(&page, &mut sink).expect("run");
+    assert!(sink.scopes.is_empty(), "each enter is closed by leave");
     (outcome, sink)
 }
 
@@ -89,7 +89,7 @@ fn shots(bytes: &[u8]) -> Vec<Shot> {
     cells_of(bytes, false).1.shots
 }
 
-/// Узор-плитка 10 × 10, шаг 10, `PaintType` `paint`, ресурсы `res`.
+/// A 10 × 10 tiling pattern, step 10, `PaintType` `paint`, resources `res`.
 fn tile(cell: &[u8], paint: u8, res: &str) -> Vec<u8> {
     stream(
         format!(
@@ -105,7 +105,7 @@ fn cell(cell: &[u8]) -> Vec<u8> {
     tile(cell, 1, "<< >>")
 }
 
-/// Форма, которая ставит свой узор `/P` (объект `pattern`) и заливает им страницу.
+/// A form that sets its own pattern `/P` (object `pattern`) and fills the page with it.
 fn pattern_form(pattern: u32) -> Vec<u8> {
     form(
         b"/Pattern cs /P scn 0 0 100 100 re f",
@@ -114,7 +114,7 @@ fn pattern_form(pattern: u32) -> Vec<u8> {
     )
 }
 
-/// Сцена «форма с узором»: `before` на странице до `/Fm Do`, ячейка `body`.
+/// The scene 'a form with a pattern': `before` on the page before `/Fm Do`, the cell `body`.
 fn in_form(before: &str, body: &[u8], extra_res: &str, extra: &[(u32, Vec<u8>)]) -> Vec<u8> {
     Page::new(
         format!("{before} /Fm Do").as_bytes(),
@@ -126,7 +126,7 @@ fn in_form(before: &str, body: &[u8], extra_res: &str, extra: &[(u32, Vec<u8>)])
     .bytes()
 }
 
-/// Та же ячейка на странице: начало страницы.
+/// The same cell on the page: the page start.
 fn on_page(before: &str, body: &[u8], extra_res: &str, extra: &[(u32, Vec<u8>)]) -> Vec<u8> {
     Page::new(
         format!("{before} /Pattern cs /P scn 0 0 100 100 re f").as_bytes(),
@@ -141,7 +141,7 @@ const OP: &str = "/ExtGState << /O 12 0 R >>";
 const ALPHA: &str = "/ExtGState << /A 12 0 R >>";
 
 fn first(shots: &[Shot]) -> &Shot {
-    shots.first().expect("в ячейке есть рисование")
+    shots.first().expect("the cell has a draw")
 }
 
 fn cmyk(c: f64, m: f64, y: f64, k: f64) -> (&'static str, Vec<f64>) {
@@ -152,9 +152,10 @@ fn gray(g: f64) -> (&'static str, Vec<f64>) {
     ("DeviceGray", vec![g])
 }
 
-// ---- Т1, Т2: таблица брифа ----
+// ---- T1, T2: the brief table ----
 
-/// t1, t2, t3, t4, c1: начало ячейки — состояние на `Do` формы, где узор поставлен.
+/// t1, t2, t3, t4, c1: the cell start is the state at the `Do` of the form where the pattern was
+/// set.
 #[test]
 fn cell_starts_with_the_state_of_its_parent_stream() {
     let t1 = shots(&in_form("1 0 0 0 k", b"0 0 10 10 re f", "", &[]));
@@ -177,8 +178,16 @@ fn cell_starts_with_the_state_of_its_parent_stream() {
 
     let ext = vec![(12, b"<< /ca 0.5 /CA 0.5 >>".to_vec())];
     let (_, t4) = cells_of(&in_form("/A gs", b"0 0 10 10 re f", ALPHA, &ext), false);
-    assert_eq!(first(&t4.shots).alpha, 1.0, "t4: в ячейке ca 1 (§11.6.7)");
-    assert_eq!(t4.outer, [0.5], "t4: заливка формы узором — ca 0,5");
+    assert_eq!(
+        first(&t4.shots).alpha,
+        1.0,
+        "t4: ca is 1 in the cell (§11.6.7)"
+    );
+    assert_eq!(
+        t4.outer,
+        [0.5],
+        "t4: the pattern fill of the form: ca is 0.5"
+    );
 
     let c1 = shots(&in_form(
         "/AbsoluteColorimetric ri",
@@ -189,7 +198,7 @@ fn cell_starts_with_the_state_of_its_parent_stream() {
     assert_eq!(first(&c1).intent, "AbsoluteColorimetric", "c1");
 }
 
-/// t1p, t3c, c1p: узор поставлен на странице — начало страницы, как и прежде.
+/// t1p, t3c, c1p: the pattern is set on the page: the page start, as before.
 #[test]
 fn cell_on_page_starts_with_the_page_start() {
     let t1p = shots(&on_page("1 0 0 0 k", b"0 0 10 10 re f", "", &[]));
@@ -211,7 +220,8 @@ fn cell_on_page_starts_with_the_page_start() {
     assert_eq!(first(&c1p).intent, "RelativeColorimetric", "c1p");
 }
 
-/// t1n: форма без `/Resources`, узор из словаря страницы — начало формы (Т1).
+/// t1n: a form without `/Resources`, the pattern from the page dictionary: the start of the form
+/// (T1).
 #[test]
 fn form_without_resources_is_the_parent_stream() {
     let bytes = Page::new(
@@ -224,10 +234,10 @@ fn form_without_resources_is_the_parent_stream() {
     assert_eq!(first(&shots(&bytes)).fill, cmyk(1.0, 0.0, 0.0, 0.0));
 }
 
-// ---- Т1: разные родительские потоки ----
+// ---- T1: different parent streams ----
 
-/// Узор внутри ячейки: начало внутренней ячейки — начало внешней (жёлтый на `Do`), а не
-/// цвет, поставленный во внешней ячейке до `scn`.
+/// A pattern inside a cell: the start of the inner cell is the start of the outer one (yellow at
+/// `Do`), not the colour set in the outer cell before `scn`.
 #[test]
 fn pattern_in_a_cell_starts_with_the_outer_cell_start() {
     let inner = cell(b"0 0 5 5 re f");
@@ -252,7 +262,7 @@ fn pattern_in_a_cell_starts_with_the_outer_cell_start() {
     );
 }
 
-/// Узор из ресурсов глифа Type 3: начало кадра глифа — цвет показа.
+/// A pattern from the resources of a Type 3 glyph: the start of the glyph frame is the show colour.
 #[test]
 fn pattern_in_a_glyph_starts_with_the_glyph_start() {
     let font = b"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /g 13 0 R >> /Encoding << /Type /Encoding /Differences [65 /g] >> /FirstChar 65 /LastChar 65 /Widths [1000] /Resources << /Pattern << /P 11 0 R >> >> >>";
@@ -270,8 +280,9 @@ fn pattern_in_a_glyph_starts_with_the_glyph_start() {
     assert_eq!(first(&shots(&bytes)).fill, cmyk(0.0, 0.0, 1.0, 0.0));
 }
 
-/// Вид аннотации и группа мягкой маски начинаются с начального состояния (`w` 1): узор из
-/// их ресурсов — начало их кадра; форма в них с `6 w` на `Do` — начало формы.
+/// An annotation appearance and a soft mask group start from the initial state (`w` 1): a pattern
+/// from their resources starts at their frame; a form in them with `6 w` at `Do` starts at the
+/// form.
 #[test]
 fn pattern_in_annotation_and_mask_starts_with_their_frame() {
     let res = "<< /Pattern << /P 11 0 R >> /XObject << /Fm 14 0 R >> >>";
@@ -321,8 +332,9 @@ fn pattern_in_annotation_and_mask_starts_with_their_frame() {
     }
 }
 
-/// Один узор поставлен в форме Fx (на `Do` — `3 w`) и в форме Fm (на `Do` — `6 w`): два
-/// разных начала. Цвет поставлен в Fx, рисование в Fy (на `Do` — `9 w`): начало Fx.
+/// One pattern is set in the form Fx (`3 w` at `Do`) and in the form Fm (`6 w` at `Do`): two
+/// different starts. The colour is set in Fx, the drawing is in Fy (`9 w` at `Do`): the start of
+/// Fx.
 #[test]
 fn one_pattern_two_parent_streams() {
     let p = cell(b"5 0 m 5 10 l S");
@@ -344,11 +356,11 @@ fn one_pattern_two_parent_streams() {
     assert_eq!(
         widths.last(),
         Some(&3.0),
-        "Fy: начало Fx, не 9 — {widths:?}"
+        "Fy: the start of Fx, not 9 — {widths:?}"
     );
 }
 
-/// `PaintType` 2: цвет — из `scn`, остальное — начало формы (`4 w` на `Do`).
+/// `PaintType` 2: the colour is from `scn`, the rest is the start of the form (`4 w` at `Do`).
 #[test]
 fn uncolored_cell_takes_scn_color_and_the_form_start() {
     let fm = form(
@@ -365,19 +377,19 @@ fn uncolored_cell_takes_scn_color_and_the_form_start() {
     assert_eq!(shot.width, 4.0);
 }
 
-// ---- Т5: пропуск повторов ----
+// ---- T5: repeat skipping ----
 
-/// Итог `inks` и переписи равен полному прогону: ключ ячейки — по её началу (Т5). У
-/// переписи сверх итога — те же различные семейства заливки и обводки рисования в ячейках:
-/// пропуск повтора не теряет ни одного.
+/// The outcome of `inks` and of the census equals a full run: the cell key is by its start (T5).
+/// The census has, beyond the outcome, the same distinct fill and stroke families of drawing in
+/// cells: the repeat skip loses none of them.
 fn repeats_agree(name: &str, bytes: &[u8]) {
     let (run, _) = run(bytes);
     let skipped = inks(bytes).expect("inks");
     let doc = open(bytes);
     let interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let families = |sink: &Cells| -> std::collections::BTreeSet<_> {
         sink.shots
             .iter()
@@ -385,21 +397,21 @@ fn repeats_agree(name: &str, bytes: &[u8]) {
             .collect()
     };
     let mut all = Cells::default();
-    interpreter.run(&page, &mut all).expect("прогон");
+    interpreter.run(&page, &mut all).expect("run");
     let mut sink = Cells::default();
-    let census = interpreter.census(&page, &mut sink).expect("перепись");
+    let census = interpreter.census(&page, &mut sink).expect("census");
     assert_eq!(skipped.inks, run.inks, "{name}: inks");
-    assert_eq!(census.inks, run.inks, "{name}: перепись");
-    assert_eq!(skipped.features, run.features, "{name}: признаки inks");
-    assert_eq!(census.features, run.features, "{name}: признаки переписи");
+    assert_eq!(census.inks, run.inks, "{name}: census");
+    assert_eq!(skipped.features, run.features, "{name}: inks features");
+    assert_eq!(census.features, run.features, "{name}: census features");
     assert_eq!(
         families(&sink),
         families(&all),
-        "{name}: семейства в ячейках"
+        "{name}: families in the cells"
     );
 }
 
-/// Форма с узором в своих ресурсах; ячейка рисует цветом начала.
+/// A form with a pattern in its resources; the cell draws with the start colour.
 fn form_called(calls: &[&str], spaces: &str) -> Vec<u8> {
     let content: Vec<String> = calls.iter().map(|call| format!("{call} /Fm Do")).collect();
     Page::new(
@@ -413,8 +425,8 @@ fn form_called(calls: &[&str], spaces: &str) -> Vec<u8> {
 
 #[test]
 fn repeats_through_cell_start_keep_inks_equal_to_run() {
-    let gold = String::from_utf8(sep("Gold", "0 0.2 0.8 0.1")).expect("строка");
-    let silver = String::from_utf8(sep("Silver", "0 0 0 0.3")).expect("строка");
+    let gold = String::from_utf8(sep("Gold", "0 0.2 0.8 0.1")).expect("string");
+    let silver = String::from_utf8(sep("Silver", "0 0 0 0.3")).expect("string");
     let values = form_called(&["1 0 0 0 k", "0 1 0 0 k", "0 0 1 0 k"], "");
     let spots = form_called(
         &[
@@ -440,8 +452,8 @@ fn repeats_through_cell_start_keep_inks_equal_to_run() {
     .obj(12, &c5)
     .obj(13, &c5)
     .bytes();
-    // `PaintType` 2: один объект узора через два базовых пространства — у состояния
-    // рисования цвет один и тот же узор, различает только начало ячейки (цвет `scn`).
+    // `PaintType` 2: one pattern object through two base spaces: in the drawing state the colour is
+    // the same pattern, only the cell start (the `scn` colour) tells them apart.
     let uncolored = Page::new(
         b"/CSg cs 0.5 /P scn 0 0 10 10 re f /CSc cs 0 0.5 0 0 /P scn 0 0 10 10 re f",
         b"<< /Pattern << /P 11 0 R >> \
@@ -459,11 +471,11 @@ fn repeats_through_cell_start_keep_inks_equal_to_run() {
     }
 }
 
-// ---- Т6: цвет-узор в начале ячейки ----
+// ---- T6: a pattern colour at the cell start ----
 
-/// t6 и t6s: страница голубая, F0 ставит P (объект 12) и зовёт Fm; Fm ставит свой `/P` —
-/// другой объект (13, t6) или тот же (12, t6s). Ячейка Fm без своего цвета рисует узором
-/// F0, его ячейка — голубым.
+/// t6 and t6s: the page is cyan, F0 sets P (object 12) and calls Fm; Fm sets its own `/P`: another
+/// object (13, t6) or the same one (12, t6s). The cell of Fm without its own colour draws with the
+/// pattern of F0, its cell with cyan.
 fn t6(same: bool) -> Vec<u8> {
     let c5 = cell(b"0 0 5 5 re f");
     let f0 = form(
@@ -498,7 +510,7 @@ fn inherited_pattern_color_paints_with_its_own_start() {
         assert_eq!(outcome.pattern_nested, count, "{name}");
         assert!(outcome.repairs.is_empty(), "{name}: {:?}", outcome.repairs);
     }
-    // Режим gs: вложение того же объекта — цикл по номеру, ячейка пуста, счёт 0.
+    // gs mode: nesting the same object is a loop by number, the cell is empty, the count is 0.
     let (outcome, sink) = cells_of(&t6(true), true);
     assert!(nested(&sink).is_empty(), "{:?}", sink.shots);
     assert_eq!(outcome.pattern_nested, 0);
@@ -507,8 +519,8 @@ fn inherited_pattern_color_paints_with_its_own_start() {
     assert_eq!(outcome.pattern_nested, 0);
 }
 
-/// Узор P поставлен в своей ячейке — прямо, через форму, через ячейку узора Q: цикл,
-/// починка, ячейка пуста; предел вложенности не срабатывает.
+/// The pattern P is set in its own cell: directly, through a form, through the cell of a pattern Q:
+/// a loop, a repair, the cell is empty; the nesting limit does not trigger.
 #[test]
 fn pattern_set_in_its_own_cell_is_a_cycle() {
     let res = "<< /Pattern << /P 11 0 R /Q 12 0 R >> /XObject << /Fm 13 0 R >> >>";

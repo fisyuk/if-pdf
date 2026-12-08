@@ -1,7 +1,7 @@
-//! XMP-пакет `/Metadata` каталога (бриф S1-42, Р3): обёртка над `ifpdf-xmp` (бриф S1-53,
-//! Р6). Кодировка, предпроверка и разбор — `ifpdf_xmp::parse`; здесь — свойства
-//! [`PROPERTIES`] верхних `rdf:Description` и заметки с прежними кодами и текстами:
-//! отказ `Limit` — заметка `info.limit`, прочий — `info.value`.
+//! XMP packet of the catalog `/Metadata` (brief S1-42, R3): a wrapper over `ifpdf-xmp` (brief
+//! S1-53, R6). Encoding, pre-check and parsing — `ifpdf_xmp::parse`; here — the properties
+//! [`PROPERTIES`] of the top `rdf:Description` and notes with the former codes and texts: a `Limit`
+//! refusal — note `info.limit`, any other — `info.value`.
 use ifpdf_model::ErrorKind;
 use ifpdf_xmp::{Packet, Value};
 
@@ -10,10 +10,11 @@ use crate::doc::{TEXT, cut};
 use crate::pages::LIMIT;
 use crate::read::VALUE;
 
-/// Распакованных байтов пакета — не больше (`ifpdf_xmp::XMP_BUDGET`).
+/// Decompressed bytes of the packet — at most this (`ifpdf_xmp::XMP_BUDGET`).
 pub use ifpdf_xmp::XMP_BUDGET;
 
-/// Свойства по порядку полей `MetadataData`: URI пространства, локальное имя, имя в заметках.
+/// Properties in the order of the fields of `MetadataData`: namespace URI, local name, name in
+/// notes.
 const PROPERTIES: [(&str, &str, &str); 2] = [
     (
         "http://www.npes.org/pdfx/ns/id/",
@@ -23,10 +24,10 @@ const PROPERTIES: [(&str, &str, &str); 2] = [
     ("http://ns.adobe.com/pdf/1.3/", "Trapped", "pdf:Trapped"),
 ];
 
-/// Заметка: код и текст.
+/// A note: code and text.
 pub type Raw = (&'static str, String);
 
-/// Пустой итог: пакет не прочитан.
+/// Empty result: the packet is not read.
 pub fn unread() -> MetadataData {
     MetadataData {
         read: false,
@@ -35,7 +36,7 @@ pub fn unread() -> MetadataData {
     }
 }
 
-/// Пакет из распакованных байтов: свойства и заметки (тексты начинаются с «XMP: »).
+/// A packet from decompressed bytes: properties and notes (texts begin with 'XMP: ').
 pub fn read(bytes: &[u8], notes: &mut Vec<Raw>) -> MetadataData {
     let packet = match ifpdf_xmp::parse(bytes) {
         Ok(packet) => packet,
@@ -57,9 +58,9 @@ pub fn read(bytes: &[u8], notes: &mut Vec<Raw>) -> MetadataData {
     }
 }
 
-/// Свойства [`PROPERTIES`] по порядку документа: простой текст (`Value::Text`) — значение;
-/// прочее — заметка «не простой текст». Первое вхождение; следующее с другим значением —
-/// заметка.
+/// Properties [`PROPERTIES`] in document order: simple text (`Value::Text`) — the value; anything
+/// else — the note 'not simple text'. The first occurrence; the next one with a different value — a
+/// note.
 fn properties(packet: &Packet, notes: &mut Vec<Raw>) -> [Option<String>; 2] {
     let mut found: [Option<String>; 2] = [None, None];
     for property in packet.properties() {

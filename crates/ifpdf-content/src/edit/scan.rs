@@ -1,7 +1,7 @@
-//! Сканер операторов (бриф S1-26, Р10): один проход по распакованному потоку лексером
-//! `ifpdf-cos`, операторы и их места, встроенные изображения по длине или `inline_end`.
-//! Шрифтов и прочих ресурсов сканер не читает: компоненты именованного пространства
-//! встроенного изображения даёт вызывающий.
+//! The operator scanner (brief S1-26, R10): one pass over the unpacked stream with the `ifpdf-cos`
+//! lexer, the operators and their places, inline images by length or `inline_end`. The scanner does
+//! not read fonts and other resources: the caller gives the components of the named inline image
+//! space.
 use ifpdf_cos::lexer::{Lexer, TokenKind, whitespace};
 use ifpdf_model::{Category, Dict, Name, Object};
 
@@ -75,14 +75,14 @@ pub struct Inline {
     pub tail: Vec<u8>,
 }
 
-/// Операторы, которые меняют состояние графики после себя (Р10).
+/// Operators that change the graphics state after themselves (R10).
 pub(crate) const TOUCH: [&[u8]; 32] = [
     b"cm", b"w", b"J", b"j", b"M", b"d", b"ri", b"i", b"gs", b"CS", b"cs", b"SC", b"SCN", b"sc",
     b"scn", b"G", b"g", b"RG", b"rg", b"K", b"k", b"Tc", b"Tw", b"Tz", b"TL", b"Tf", b"Tr", b"Ts",
     b"TD", b"\"", b"W", b"W*",
 ];
 
-/// Операторы содержимого (ISO 32000-1, прил. A, табл. A.1).
+/// Content operators (ISO 32000-1, Annex A, Table A.1).
 const KNOWN: [&[u8]; 73] = [
     b"b", b"B", b"b*", b"B*", b"BDC", b"BI", b"BMC", b"BT", b"BX", b"c", b"cm", b"CS", b"cs", b"d",
     b"d0", b"d1", b"Do", b"DP", b"EI", b"EMC", b"ET", b"EX", b"f", b"F", b"f*", b"G", b"g", b"gs",
@@ -97,17 +97,17 @@ const PAINT: [&[u8]; 10] = [
     b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*", b"n",
 ];
 
-/// Операндов на стеке не больше, чем у интерпретатора.
+/// At most as many operands on the stack as in the interpreter.
 const OPERANDS: usize = 128;
 
-/// Признаки оператора в [`flags`].
+/// The operator flags in [`flags`].
 const IS_KNOWN: u8 = 1;
 const IS_TOUCH: u8 = 2;
 const IS_CONSTRUCT: u8 = 4;
 const IS_PAINT: u8 = 8;
 
-/// Признаки оператора по таблицам [`KNOWN`], [`TOUCH`], [`CONSTRUCT`], [`PAINT`]: одна
-/// выборка из упорядоченного словаря вместо линейных поисков на каждый оператор.
+/// The operator flags by the tables [`KNOWN`], [`TOUCH`], [`CONSTRUCT`], [`PAINT`]: one lookup in
+/// an ordered dictionary instead of linear searches for every operator.
 fn flags(word: &[u8]) -> u8 {
     static TABLE: std::sync::OnceLock<std::collections::BTreeMap<&'static [u8], u8>> =
         std::sync::OnceLock::new();
@@ -135,16 +135,16 @@ struct Pass<'c> {
     scan: Scan,
     operands: Vec<Object>,
     first: Option<usize>,
-    /// Режим записи операторов ([`records`]): запись отдаётся сразу, без вектора
-    /// (ревью диффа S1-43 посадки 2, А-С5); `false` — остановить проход.
+    /// The operator recording mode ([`records`]): a record is handed out at once, without a vector
+    /// (diff review of S1-43 part 2, A-S5); `false` stops the pass.
     records: Option<&'c mut dyn FnMut(OpRecord) -> bool>,
-    /// Получатель записей остановил проход.
+    /// The record receiver stopped the pass.
     stopped: bool,
 }
 
-/// Проход по `content`. `space` — компоненты пространства встроенного изображения по
-/// значению `/CS`, которое не имя устройства и не массив известного семейства (имя
-/// ресурса этого потока, `ICCBased`); `None` — неизвестно, конец данных ищется по `EI`.
+/// A pass over `content`. `space` is the components of the inline image space by the `/CS` value
+/// that is neither a device name nor an array of a known family (the name of a resource of this
+/// stream, `ICCBased`); `None` means unknown, the data end is looked up by `EI`.
 pub(crate) fn scan_content(
     content: &Content,
     limits: &ifpdf_model::Limits,
@@ -165,11 +165,11 @@ pub(crate) fn scan_content(
     pass.scan
 }
 
-/// Операторы потока по порядку (бриф S1-43, Р12) — тот же проход, что у сканера: те же
-/// лексемы и концы встроенных изображений. Каждая запись отдаётся `visit` сразу (память
-/// прохода не растёт с числом операторов; ревью диффа посадки 2, А-С5); `visit` вернул
-/// `false` — проход остановлен. Итог — (оборван ли поток, остановлен ли проход):
-/// оборванный поток — записи до места обрыва.
+/// The operators of a stream in order (brief S1-43, R12): the same pass as the scanner's: the same
+/// tokens and ends of inline images. Each record is handed to `visit` at once (the pass memory does
+/// not grow with the number of operators; diff review of part 2, A-S5); if `visit` returned
+/// `false`, the pass is stopped. The result is (whether the stream is truncated, whether the pass
+/// is stopped): a truncated stream gives the records up to the place of the truncation.
 pub(crate) fn records<'c>(
     content: &'c Content,
     limits: &'c ifpdf_model::Limits,
@@ -190,9 +190,9 @@ pub(crate) fn records<'c>(
     (pass.scan.broken, pass.stopped)
 }
 
-/// Лексемы потока для правки по span (Р14): места `[начало, конец)` лексем лексера по
-/// порядку; встроенное изображение `BI … EI` — одна лексема (конец данных — как у
-/// сканера). Оборванная лексема или изображение — `None`.
+/// The tokens of a stream for the by-span edit (R14): the places `[start, end)` of the lexer tokens
+/// in order; an inline image `BI … EI` is one token (the data end as in the scanner). A truncated
+/// token or image gives `None`.
 pub(crate) fn lexemes(
     content: &Content,
     limits: &ifpdf_model::Limits,
@@ -229,8 +229,8 @@ pub(crate) fn lexemes(
     }
 }
 
-/// Хвост потока после последней лексемы — пробельные и комментарии — кончается
-/// комментарием без конца строки (§7.2.3: комментарий — до CR или LF).
+/// The tail of the stream after the last token (white-space and comments) ends with a comment
+/// without a line end (§7.2.3: a comment runs to CR or LF).
 fn open_comment(rest: &[u8]) -> bool {
     let mut inside = false;
     for &byte in rest {
@@ -259,7 +259,7 @@ impl Pass<'_> {
                     return;
                 }
                 Err(_) => {
-                    // Незакрытая строка: до конца потока.
+                    // An unclosed string runs to the end of the stream.
                     self.scan.broken = true;
                     return;
                 }
@@ -304,7 +304,8 @@ impl Pass<'_> {
         }
     }
 
-    /// Операнд на стек; позиция после него. Оборванный массив или словарь — конец.
+    /// An operand onto the stack; the position after it. A truncated array or dictionary is the
+    /// end.
     fn operand(&mut self, mut lexer: Lexer<'_>, token: ifpdf_cos::lexer::Token) -> usize {
         let start = token.span.start;
         match ifpdf_cos::operand(&mut lexer, token, self.limits) {
@@ -326,10 +327,11 @@ impl Pass<'_> {
     }
 
     fn operator(&mut self, word: &[u8], start: usize, end: usize) {
-        // Запись операторов имён ресурсов не собирает: их память росла бы с потоком.
+        // The operator record does not collect resource names: their memory would grow with the
+        // stream.
         let recording = self.records.is_some();
         let from = self.first.take().unwrap_or(start);
-        // Место считается только для неизвестного оператора и имени ресурса.
+        // The place is counted only for an unknown operator and a resource name.
         let content = self.content;
         let span = || content.span(from, end);
         let operands = &self.operands;
@@ -441,12 +443,12 @@ impl Pass<'_> {
         }
     }
 
-    /// `BI … ID данные EI`: позиция после `EI`; конца нет — `None` (оборвано). Словарь,
-    /// пространство и длина данных — как у интерпретатора (`ops.rs`, `inline_image`):
-    /// словарь — лексемы до `ID` одним `<< … >>`, длина — после `check_dict`.
+    /// `BI … ID data EI`: the position after `EI`; no end gives `None` (truncated). The dictionary,
+    /// the space and the data length are as in the interpreter (`ops.rs`, `inline_image`): the
+    /// dictionary is the tokens up to `ID` as one `<< … >>`, the length is after `check_dict`.
     fn inline_image(&mut self, bi: usize, after_bi: usize) -> Option<usize> {
         let bytes: &[u8] = &self.content.bytes;
-        // Операнды перед `BI` оператору не достаются (как у интерпретатора).
+        // The operands before `BI` do not go to the operator (as in the interpreter).
         self.operands.clear();
         self.first = None;
         let mut lexer = Lexer::new(bytes, after_bi);
@@ -529,11 +531,11 @@ impl Pass<'_> {
     }
 }
 
-/// Длина данных встроенного изображения без фильтра — счёт интерпретатора (`ops.rs`,
-/// `inline_image`): правила E8, E9 (трафарет), E12 (нет `/CS` — DeviceRGB), значения
-/// после `check_dict`, `H · ⌈W · компоненты · BPC / 8⌉`. С фильтром, при отказе
-/// пространства или неизвестных размерах — `None` (конец ищется по `EI`). Умножения —
-/// с проверкой: переполнение — `None`.
+/// The data length of an inline image without a filter is the interpreter's count (`ops.rs`,
+/// `inline_image`): the rules E8, E9 (stencil mask), E12 (no `/CS` means DeviceRGB), the values
+/// after `check_dict`, `H · ⌈W · components · BPC / 8⌉`. With a filter, with a space refusal or
+/// unknown sizes, `None` (the end is looked up by `EI`). The multiplications are checked: an
+/// overflow gives `None`.
 pub(crate) fn inline_length(
     dict: &ifpdf_model::Dict,
     space: &dyn Fn(&Object) -> Option<usize>,
@@ -571,7 +573,7 @@ pub(crate) fn inline_length(
     } else {
         match cs {
             Some(cs) => space(cs),
-            // E12: без `/ColorSpace` — DeviceRGB; у JPX пространство даёт файл.
+            // E12: without `/ColorSpace` it is DeviceRGB; for JPX the file gives the space.
             None if !jpx => Some(3),
             None => None,
         }
@@ -621,8 +623,8 @@ pub(crate) fn inline_length(
     }
 }
 
-/// Ключ словаря встроенного изображения: сокращение, иначе полное имя (как `inline_get`
-/// интерпретатора).
+/// A key of an inline image dictionary: the abbreviation, otherwise the full name (as `inline_get`
+/// of the interpreter).
 fn inline_get<'o>(dict: &'o ifpdf_model::Dict, short: &[u8], long: &[u8]) -> Option<&'o Object> {
     dict.get(short).or_else(|| dict.get(long))
 }

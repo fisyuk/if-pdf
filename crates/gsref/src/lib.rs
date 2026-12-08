@@ -1,9 +1,9 @@
-//! Стенд сверки с Ghostscript (бриф S1-13): эталон gs по закреплённой сборке, растр
-//! сравниваемой стороны по каналам и класс каждой разницы.
+//! Stand for comparing with Ghostscript (brief S1-13): the gs reference by a pinned build, the
+//! raster of the compared side by channels and the class of each difference.
 //!
-//! Только для разработки: Ghostscript (AGPL) — внешняя программа, его код не берётся.
-//! Платформенное — только через `cfg!()` в теле функций: крейт собирается везде, а
-//! манифест и эталон считаются только на macOS.
+//! For development only: Ghostscript (AGPL) is an external program, its code is not taken.
+//! Platform-specific code only through `cfg!()` in function bodies: the crate builds everywhere,
+//! but the manifest and the reference are computed only on macOS.
 #![deny(unsafe_code)]
 #![cfg_attr(
     not(test),
@@ -54,7 +54,7 @@ pub use read::rows::{Band, PageRows, PlaneRows};
 pub use recipe::{Annots, Device, Frame, Media, PageBox, Profiles, Recipe};
 pub use smooth::{INTERPOLATE, Levels, SMOOTH_SHADE, Smooth, SmoothStats, Source, compare_smooth};
 
-/// Разрядность растра.
+/// Bit depth of a raster.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Bits {
     Eight,
@@ -62,7 +62,7 @@ pub enum Bits {
 }
 
 impl Bits {
-    /// Наибольшее значение отсчёта.
+    /// The largest sample value.
     pub fn max(self) -> u32 {
         match self {
             Self::Eight => 255,
@@ -70,7 +70,7 @@ impl Bits {
         }
     }
 
-    /// Число бит отсчёта.
+    /// Number of bits of a sample.
     pub fn depth(self) -> u8 {
         match self {
             Self::Eight => 8,
@@ -79,7 +79,7 @@ impl Bits {
     }
 }
 
-/// Отсчёты одной плоскости по строкам сверху вниз: краска, 0 — нет краски.
+/// Samples of one plane by rows from top to bottom: colourant, 0 — no colourant.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Samples {
     U8(Vec<u8>),
@@ -105,7 +105,7 @@ impl Samples {
         }
     }
 
-    /// Нет ни одного отсчёта с краской.
+    /// There is no sample with colourant.
     pub fn is_blank(&self) -> bool {
         match self {
             Self::U8(values) => values.iter().all(|&v| v == 0),
@@ -113,7 +113,7 @@ impl Samples {
         }
     }
 
-    /// Пустая плоскость той же разрядности.
+    /// An empty plane of the same bit depth.
     pub fn blank(bits: Bits, len: usize) -> Self {
         match bits {
             Bits::Eight => Self::U8(vec![0; len]),
@@ -122,15 +122,15 @@ impl Samples {
     }
 }
 
-/// Плоскость: пластина краски или канал RGB. Имя — байты как есть.
+/// Plane: a colourant plate or an RGB channel. The name is bytes as they are.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Plane {
     pub name: Vec<u8>,
     pub ink: Samples,
 }
 
-/// Растр страницы: пластины (процессные и плашки) или RGB (`R`, `G`, `B`); у `tiffsep` —
-/// ещё композит CMYK (бриф S1-16, Р14).
+/// Raster of a page: plates (process and spot) or RGB (`R`, `G`, `B`); for `tiffsep` also the CMYK
+/// composite (brief S1-16, R14).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Rendered {
     pub width: u32,
@@ -138,36 +138,37 @@ pub struct Rendered {
     pub bits: Bits,
     pub plates: Vec<Plane>,
     pub rgb: Option<Vec<Plane>>,
-    /// Композит: у эталона — `p<N>.tif` рецепта `tiffsep` ([`reference_full`]), у стороны —
-    /// если она его дала.
+    /// Composite: for the reference — `p<N>.tif` of the recipe `tiffsep` ([`reference_full`]), for
+    /// the side — if it gave one.
     pub composite: Option<Composite>,
 }
 
 impl Rendered {
-    /// Число отсчётов одной плоскости.
+    /// Number of samples of one plane.
     pub fn area(&self) -> u64 {
         u64::from(self.width) * u64::from(self.height)
     }
 
-    /// Все плоскости: пластины, затем каналы RGB.
+    /// All planes: plates, then RGB channels.
     pub fn planes(&self) -> impl Iterator<Item = &Plane> {
         self.plates.iter().chain(self.rgb.iter().flatten())
     }
 
-    /// Размер и разрядность каждой плоскости согласованы с заголовком растра.
+    /// The size and bit depth of each plane agree with the raster header.
     pub fn check(&self) -> Result<(), String> {
-        let area = usize::try_from(self.area()).map_err(|_| "растр слишком велик".to_string())?;
+        let area =
+            usize::try_from(self.area()).map_err(|_| "the raster is too large".to_string())?;
         for plane in self.planes() {
             if plane.ink.len() != area {
                 return Err(format!(
-                    "плоскость {} — {} отсчётов вместо {area}",
+                    "plane {} has {} samples instead of {area}",
                     inks::encode(&plane.name),
                     plane.ink.len()
                 ));
             }
             if plane.ink.bits() != self.bits {
                 return Err(format!(
-                    "плоскость {} другой разрядности",
+                    "plane {} has a different bit depth",
                     inks::encode(&plane.name)
                 ));
             }
@@ -175,34 +176,34 @@ impl Rendered {
         if let Some(rgb) = &self.rgb
             && rgb.len() != 3
         {
-            return Err(format!("каналов RGB {} вместо 3", rgb.len()));
+            return Err(format!("RGB channels {} instead of 3", rgb.len()));
         }
         if let Some(composite) = &self.composite
             && ((composite.width, composite.height) != (self.width, self.height)
                 || composite.cmyk.len() as u64 != self.area() * 4)
         {
-            return Err("композит другого размера, чем растр".into());
+            return Err("the composite is of a different size than the raster".into());
         }
         Ok(())
     }
 }
 
-/// Композит CMYK 8 бит (бриф S1-16, Р14): `p<N>.tif` `tiffsep` или композит стороны.
-/// Сравнивается единицей [`COMPOSITE`] — кортежем четырёх каналов, если его дали обе
-/// стороны (у эталона он есть только при рецепте `tiffsep`).
+/// 8-bit CMYK composite (brief S1-16, R14): `p<N>.tif` of `tiffsep` or the composite of the side.
+/// Compared as the unit [`COMPOSITE`] — a tuple of four channels, if both sides gave it (the
+/// reference has it only with the recipe `tiffsep`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Composite {
     pub width: u32,
     pub height: u32,
-    /// C, M, Y, K по пикселям, строки сверху вниз; краска как есть.
+    /// C, M, Y, K per pixel, rows from top to bottom; colourant as it is.
     pub cmyk: Vec<u8>,
-    /// CMYK-эквиваленты плашек во frac 0…32760 (`%%SeparationColor`) по порядку пластин
-    /// после процессных; у стороны — пусто.
+    /// CMYK equivalents of the spot colourants in frac 0…32760 (`%%SeparationColor`) in plate order
+    /// after the process ones; for the side — empty.
     pub colors: Vec<[u16; 4]>,
 }
 
-/// Хеш композита: sha256 от `gsref-composite-1`, ширины и высоты (`u32` BE) и байтов
-/// C, M, Y, K по пикселям (по образцу [`plane_hash`]).
+/// Hash of the composite: sha256 of `gsref-composite-1`, the width and height (`u32` BE) and the
+/// bytes C, M, Y, K per pixel (on the model of [`plane_hash`]).
 pub fn composite_hash(composite: &Composite) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(b"gsref-composite-1");
@@ -212,7 +213,7 @@ pub fn composite_hash(composite: &Composite) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-/// Входной файл: копия в хранилище входов (`<входы>/<sha256>.pdf`).
+/// Input file: a copy in the input store (`<inputs>/<sha256>.pdf`).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Input {
     pub path: PathBuf,
@@ -222,7 +223,7 @@ pub struct Input {
 }
 
 impl Input {
-    /// Имя входа в отчёте: метка, иначе первые 12 знаков sha256.
+    /// Name of an input in the report: the label, otherwise the first 12 characters of the sha256.
     pub fn name(&self) -> String {
         match &self.label {
             Some(label) => label.clone(),
@@ -231,7 +232,7 @@ impl Input {
     }
 }
 
-/// Ошибка стенда: прогон невозможен (код выхода 2). `code` — машинный код.
+/// Stand error: the run is impossible (exit code 2). `code` is the machine code.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Error {
     pub code: &'static str,
@@ -255,12 +256,12 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Почему эталона нет.
+/// Why there is no reference.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RefError {
-    /// Итог страницы «нет эталона» с кодом (`gs.exit`, `gs.spots`…) — не ошибка стенда.
+    /// A page result 'no reference' with a code (`gs.exit`, `gs.spots`…) is not a stand error.
     NoReference { code: &'static str, complaint: bool },
-    /// Ошибка кеша или запуска: прогон невозможен.
+    /// Cache or launch error: the run is impossible.
     Cache(Error),
 }
 
@@ -270,12 +271,12 @@ impl From<Error> for RefError {
     }
 }
 
-/// sha256 байтов.
+/// sha256 of the bytes.
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     Sha256::digest(data).into()
 }
 
-/// Строчные шестнадцатеричные цифры.
+/// Lower-case hexadecimal digits.
 pub fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -284,7 +285,7 @@ pub fn hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Разбор 64 шестнадцатеричных цифр.
+/// Parsing 64 hexadecimal digits.
 pub fn parse_sha256(text: &str) -> Option<[u8; 32]> {
     let bytes = text.as_bytes();
     if bytes.len() != 64 {
@@ -298,8 +299,9 @@ pub fn parse_sha256(text: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-/// Хеш плоскости (бриф, Р9): sha256 от `gsref-plane-1`, длины имени (`u32` BE), имени,
-/// ширины и высоты (`u32` BE), разрядности (`u8`) и значений краски (байт или `u16` BE).
+/// Hash of a plane (brief, R9): sha256 of `gsref-plane-1`, the length of the name (`u32` BE), the
+/// name, the width and height (`u32` BE), the bit depth (`u8`) and the colourant values (a byte or
+/// `u16` BE).
 pub fn plane_hash(width: u32, height: u32, bits: Bits, plane: &Plane) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(b"gsref-plane-1");

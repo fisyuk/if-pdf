@@ -1,4 +1,4 @@
-//! Правка потоков по span (бриф S1-26, Р14, Р15, A4 «Правка по span», «/PieceInfo»).
+//! The edit of streams by span (brief S1-26, R14, R15, A4 'Edit by span', '/PieceInfo').
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,8 +11,8 @@ use ifpdf_model::{
     Body, Bytes, Dict, Document, EditOptions, ErrorKind, Limits, ObjId, Object, SaveOptions,
 };
 
-/// Страницы 10, 11, … под корнем 2 (MediaBox `[0 0 100 100]`); `pages[i]` — ключи
-/// словаря страницы; `objects` — прочие тела.
+/// Pages 10, 11, … under the root 2 (MediaBox `[0 0 100 100]`); `pages[i]` are the keys of the page
+/// dictionary; `objects` are the other bodies.
 fn file(pages: &[&str], objects: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut all = BTreeMap::new();
     all.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
@@ -56,11 +56,11 @@ fn changed(doc: &Document) -> BTreeSet<u32> {
     doc.store().changed().map(|id| id.num).collect()
 }
 
-/// Распакованные данные потока.
+/// The unpacked data of a stream.
 fn data(doc: &Document, number: u32) -> Vec<u8> {
     let parsed = doc.get(id(number)).unwrap().unwrap();
     let Body::Stream(stream) = &parsed.body else {
-        panic!("не поток {number}")
+        panic!("not a stream {number}")
     };
     let mut out = Vec::new();
     let mut work = ifpdf_model::filter::Work::new(1 << 24);
@@ -83,7 +83,7 @@ fn dict(doc: &Document, number: u32) -> Dict {
     }
 }
 
-/// Части `/Contents` страницы.
+/// The parts of the page `/Contents`.
 fn parts(doc: &Document, page: usize) -> Vec<u32> {
     doc.page(page)
         .unwrap()
@@ -117,7 +117,7 @@ fn span(from: Pos, to: Pos) -> Span {
     Span { from, to }
 }
 
-/// Смещение подстроки `what` в данных `source`.
+/// The offset of the substring `what` in the data `source`.
 fn at(source: &str, what: &str) -> u64 {
     source.find(what).unwrap() as u64
 }
@@ -126,10 +126,10 @@ fn apply(doc: &mut Document, rewrite: Rewrite) -> ifpdf_content::edit::Rewritten
     rewrite.apply(doc, &EditOptions::default()).unwrap()
 }
 
-/// Набор правок случая.
+/// The set of edits of a case.
 type Build<'a> = dyn Fn(&mut Rewrite) + 'a;
 
-/// Ошибка вызова без правки документа.
+/// A call error without an edit of the document.
 fn refused(bytes: &[u8], build: impl Fn(&mut Rewrite)) -> ErrorKind {
     let mut doc = open(bytes);
     let mut rewrite = Rewrite::new();
@@ -137,19 +137,22 @@ fn refused(bytes: &[u8], build: impl Fn(&mut Rewrite)) -> ErrorKind {
     let error = rewrite
         .apply(&mut doc, &EditOptions::default())
         .unwrap_err();
-    assert!(changed(&doc).is_empty(), "документ правлен: {error:?}");
+    assert!(
+        changed(&doc).is_empty(),
+        "the document was edited: {error:?}"
+    );
     error.kind
 }
 
 const SOURCE: &str = "1 0 0 rg 0 0 10 10 re f 0 g 20 20 5 5 re f";
 
-/// Замена, удаление, вставка; правки не по порядку; вне span — те же байты.
+/// A replacement, a deletion, an insertion; edits out of order; outside a span the same bytes.
 #[test]
 fn replace_delete_insert_in_one_stream() {
     let bytes = file(&["/Contents 100 0 R"], &[(100, plain(SOURCE))]);
     let mut doc = open(&bytes);
     let mut rewrite = Rewrite::new();
-    // Поданы не по порядку: вставка в конец, затем `f` → `n`, затем цвет.
+    // Given out of order: an insertion at the end, then `f` → `n`, then the colour.
     let end = SOURCE.len() as u64;
     rewrite.insert(Scope::Object, part(0, 100, end), b" 1 w".to_vec());
     let f = at(SOURCE, "f 0 g");
@@ -166,7 +169,7 @@ fn replace_delete_insert_in_one_stream() {
     let error = rewrite
         .apply(&mut doc, &EditOptions::default())
         .unwrap_err();
-    // Один поток с областями Object и Page — ошибка вызова.
+    // One stream with the Object and Page scopes is a call error.
     assert_eq!(error.kind, ErrorKind::Argument);
     let mut rewrite = Rewrite::new();
     rewrite.insert(Scope::Object, part(0, 100, end), b" 1 w".to_vec());
@@ -188,7 +191,7 @@ fn replace_delete_insert_in_one_stream() {
     assert_eq!(done.streams, [(id(100), id(100))]);
     assert!(done.refiltered.is_empty());
     assert_eq!(changed(&doc), BTreeSet::from([100]));
-    // Без фильтра — пишется без фильтра.
+    // Without a filter: written without a filter.
     assert!(!dict(&doc, 100).contains_key(b"Filter"));
     let saved = doc.save(&SaveOptions::default()).unwrap();
     let again = open(&saved.bytes);
@@ -199,7 +202,7 @@ fn replace_delete_insert_in_one_stream() {
     assert!(!dict(&again, 100).contains_key(b"Filter"));
 }
 
-/// Склейка (Р14): `/GS1 gs` сразу после `0 g`, замена `1 w` — пробел ставится.
+/// The join (R14): `/GS1 gs` right after `0 g`, a replacement `1 w`: a space is inserted.
 #[test]
 fn glued_tokens_get_a_space() {
     let source = "0 g/GS1 gs 0 0 1 1 re f";
@@ -217,7 +220,7 @@ fn glued_tokens_get_a_space() {
     assert_eq!(text(&doc, 100), "0 g 1 w 0 0 1 1 re f");
 }
 
-/// Две части; span через границу частей (операнды в части 1, оператор в части 2).
+/// Two parts; a span across the part boundary (the operands in part 1, the operator in part 2).
 #[test]
 fn two_parts_and_a_span_across_them() {
     let bytes = file(
@@ -236,7 +239,7 @@ fn two_parts_and_a_span_across_them() {
         span(part(0, 100, 0), part(0, 100, 3)),
         b"0.5 g".to_vec(),
     );
-    // Одна часть с областями Object и Page — ошибка; та же правка областью Object.
+    // One part with the Object and Page scopes is an error; the same edit with the Object scope.
     assert_eq!(
         rewrite
             .apply(&mut doc, &EditOptions::default())
@@ -261,8 +264,8 @@ fn two_parts_and_a_span_across_them() {
     assert_eq!(parts(&doc, 1), [100, 101]);
 }
 
-/// Правка формы областью Object — видят все её пользователи; область страницы — только
-/// форма одной страницы; общая форма — `Unsupported`; недостижимая — `edit.argument`.
+/// An edit of a form with the Object scope is seen by all its users; the page scope only the form
+/// of one page; a shared form is `Unsupported`; an unreachable one is `edit.argument`.
 #[test]
 fn forms_and_scopes() {
     let form = stream(
@@ -284,20 +287,20 @@ fn forms_and_scopes() {
         ],
     );
     let edit = |number: u32| span(object(number, 0), object(number, 8));
-    // Object: форма 50 общая у страниц 1 и 2 — правится одна на всех.
+    // Object: the form 50 is shared by pages 1 and 2: one is edited for all.
     let mut doc = open(&bytes);
     let mut rewrite = Rewrite::new();
     rewrite.replace(Scope::Object, edit(50), b"0 1 0 rg".to_vec());
     apply(&mut doc, rewrite);
     assert_eq!(text(&doc, 50), "0 1 0 rg 0 0 5 5 re f");
     assert_eq!(changed(&doc), BTreeSet::from([50]));
-    // Page(1): форма 51 только у страницы 1 — на месте.
+    // Page(1): the form 51 is only on page 1: in place.
     let mut doc = open(&bytes);
     let mut rewrite = Rewrite::new();
     rewrite.replace(Scope::Page(1), edit(51), b"0 1 0 rg".to_vec());
     apply(&mut doc, rewrite);
     assert_eq!(changed(&doc), BTreeSet::from([51]));
-    // Page(1) на общей форме — Unsupported; Page(3) на форме чужой страницы — argument.
+    // Page(1) on a shared form is Unsupported; Page(3) on a form of another page is argument.
     let shared = refused(&bytes, |r| {
         r.replace(Scope::Page(1), edit(50), b"0 g".to_vec())
     });
@@ -308,9 +311,9 @@ fn forms_and_scopes() {
     assert_eq!(foreign, ErrorKind::Argument);
 }
 
-/// Общий поток двух страниц: `Scope::Page` копирует, вторая страница прежняя;
-/// перекрывающиеся правки `Page(1)` и `Page(2)` — две копии; `Pos.part` — по `/Contents`
-/// своей страницы.
+/// A stream shared by two pages: `Scope::Page` copies, the second page is the same as before;
+/// overlapping edits `Page(1)` and `Page(2)` make two copies; `Pos.part` is by the `/Contents` of
+/// its own page.
 #[test]
 fn shared_stream_is_copied_per_page() {
     let bytes = file(
@@ -341,7 +344,7 @@ fn shared_stream_is_copied_per_page() {
     assert_eq!(
         text(&doc, 101),
         "1 0 0 rg 0 0 1 1 re f",
-        "исходный поток прежний"
+        "the source stream is as it was"
     );
     let first = parts(&doc, 1);
     let second = parts(&doc, 2);
@@ -355,8 +358,8 @@ fn shared_stream_is_copied_per_page() {
             .iter()
             .all(|(old, new)| old.num == 101 && *new != *old)
     );
-    // Не та часть у страницы — argument; часть дважды у страницы: Page — Unsupported,
-    // Object правит объект (оба вхождения).
+    // The wrong part of a page is argument; a part twice on a page: Page is Unsupported, Object
+    // edits the object (both occurrences).
     let wrong = refused(&bytes, |r| {
         r.replace(
             Scope::Page(2),
@@ -383,7 +386,7 @@ fn shared_stream_is_copied_per_page() {
     apply(&mut doc, rewrite);
     assert_eq!(text(&doc, 102), "1 g");
     assert_eq!(parts(&doc, 3), [102, 102]);
-    // Span через границу, где часть стоит у другой страницы, — Unsupported.
+    // A span across a boundary where the part stands on another page is Unsupported.
     let across = refused(&bytes, |r| {
         r.replace(
             Scope::Page(1),
@@ -394,8 +397,8 @@ fn shared_stream_is_copied_per_page() {
     assert_eq!(across, ErrorKind::Unsupported);
 }
 
-/// Ошибки вызова: перекрытие, место за концом, посреди лексемы, посреди данных
-/// `BI … EI`, оборванная строка замены — документ прежний.
+/// Call errors: an overlap, a place past the end, in the middle of a token, in the middle of the
+/// `BI … EI` data, a cut-off replacement string: the document unchanged.
 #[test]
 fn argument_errors_leave_the_document() {
     let source = "0 g (abc) Tj BI /W 1 /H 1 /CS /G /BPC 8 ID x EI 1 w";
@@ -414,39 +417,39 @@ fn argument_errors_leave_the_document() {
             Box::new(|r: &mut Rewrite| r.insert(Scope::Object, part(0, 100, 999), b"q".to_vec())),
         ),
         (
-            // Смещение u64::MAX — не «до конца данных» (ревью диффа посадки 2, п. 7).
-            "конец u64::MAX",
+            // The offset u64::MAX is not 'to the end of the data' (diff review of part 2, item 7).
+            "end u64::MAX",
             Box::new(|r: &mut Rewrite| r.replace(Scope::Object, s(4, u64::MAX), b"1 g".to_vec())),
         ),
         (
-            "начало и конец u64::MAX",
+            "start and end u64::MAX",
             Box::new(|r: &mut Rewrite| {
                 r.insert(Scope::Object, part(0, 100, u64::MAX), b"q".to_vec())
             }),
         ),
         (
-            "посреди лексемы",
+            "in the middle of a token",
             Box::new(move |r: &mut Rewrite| {
                 let inside = at(source, "abc") + 1;
                 r.insert(Scope::Object, part(0, 100, inside), b"q".to_vec());
             }),
         ),
         (
-            "посреди BI … EI",
+            "in the middle of BI … EI",
             Box::new(move |r: &mut Rewrite| {
                 let inside = at(source, "/CS");
                 r.insert(Scope::Object, part(0, 100, inside), b"q".to_vec());
             }),
         ),
         (
-            "оборванная строка",
+            "truncated string",
             Box::new(|r: &mut Rewrite| r.replace(Scope::Object, s(0, 3), b"(abc".to_vec())),
         ),
     ];
     for (label, build) in cases {
         assert_eq!(refused(&bytes, build), ErrorKind::Argument, "{label}");
     }
-    // Весь `BI … EI` — можно.
+    // The whole `BI … EI` is allowed.
     let mut doc = open(&bytes);
     let mut rewrite = Rewrite::new();
     let from = at(source, "BI");
@@ -454,7 +457,7 @@ fn argument_errors_leave_the_document() {
     rewrite.delete(Scope::Object, s(from, to));
     apply(&mut doc, rewrite);
     assert_eq!(text(&doc, 100), "0 g (abc) Tj  1 w");
-    // Правка без изменения данных — документ не тронут.
+    // An edit without a data change: the document is untouched.
     let mut doc = open(&bytes);
     let mut rewrite = Rewrite::new();
     rewrite.replace(Scope::Object, s(0, 3), b"0 g".to_vec());
@@ -462,8 +465,8 @@ fn argument_errors_leave_the_document() {
     assert!(changed(&doc).is_empty());
 }
 
-/// Фильтры (Р14 «Запись потока»): Flate — `Plain`; LZW, `[/ASCII85Decode
-/// /FlateDecode]`, Flate с предиктором — Flate и `refiltered`; `/DL` — новая длина.
+/// Filters (R14 'Writing a stream'): Flate is `Plain`; LZW, `[/ASCII85Decode /FlateDecode]`, Flate
+/// with a predictor are Flate and `refiltered`; `/DL` is the new length.
 #[test]
 fn filters_and_dl() {
     let content = b"1 0 0 rg 0 0 1 1 re f";
@@ -522,8 +525,8 @@ fn filters_and_dl() {
     }
 }
 
-/// `/PieceInfo` (Р15): правка части `/Contents` — `/LastModified` страницы = дате тикета;
-/// `Scope::Object` на общем потоке двух страниц — обе; форма — её `/LastModified`.
+/// `/PieceInfo` (R15): an edit of a `/Contents` part: the `/LastModified` of the page = the ticket
+/// date; `Scope::Object` on a stream shared by two pages: both; a form: its `/LastModified`.
 #[test]
 fn piece_info_after_rewrite() {
     let piece = "/PieceInfo << /App << /LastModified (D:20200101000000Z) >> >>";
@@ -570,11 +573,11 @@ fn piece_info_after_rewrite() {
     assert_eq!(text(&doc, 50), "1 g");
 }
 
-/// Пространство `/CS0` встроенного изображения в форме со своими `/Resources`, где его
-/// нет, — у вызывающих, от ближнего к странице, по первому пути индекса (решение
-/// 2026-11-28; ревью диффа посадки 2, п. 3): лексемы потока — те же, что у
-/// интерпретатора, и правка за изображением проходит. Поиск `EI` (или ресурсы страницы
-/// раньше ближнего вызывающего) кончил бы данные иначе — оборванная строка, отказ.
+/// The `/CS0` space of an inline image in a form with its own `/Resources` that lack it is taken
+/// from the callers, starting from the nearest to the page, by the first path of the index
+/// (decision 2026-11-28; diff review of part 2, item 3): the stream tokens are the same as the
+/// interpreter's, and an edit after the image goes through. A search for `EI` (or the page
+/// resources before the nearest caller) would end the data otherwise: a cut-off string, a refusal.
 #[test]
 fn inline_space_of_a_form_from_callers() {
     let rgb = "[/CalRGB << /WhitePoint [0.9505 1 1.089] >>]";
@@ -618,12 +621,12 @@ fn inline_space_of_a_form_from_callers() {
     }
 }
 
-/// Пределы разбора правки — документа, с которыми он открыт (ревью диффа посадки 2,
-/// п. 13), и новые данные всех потоков вызова — не больше его `file_bytes` (ревью
-/// безопасности посадки 2, п. 1): два потока по 904 байта при пределе 1 500 — `Limit`
-/// до транзакции, при подготовке новых данных (не памятью правок `Store` после того, как
-/// все новые данные уже собраны); каждый по отдельности и оба при пределах по умолчанию —
-/// правка проходит.
+/// The edit parse limits are those of the document, with which it is open (diff review of part 2,
+/// item 13), and the new data of all streams of the call is not more than its `file_bytes`
+/// (security review of part 2, item 1): two streams of 904 bytes each at a limit of 1,500 is
+/// `Limit` before the transaction, at the preparation of the new data (not by the memory of the
+/// `Store` edits after all the new data has been collected); each alone, and both at the default
+/// limits, the edit goes through.
 #[test]
 fn limits_of_the_document() {
     let data = "0 g ".repeat(225);

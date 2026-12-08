@@ -1,7 +1,7 @@
-//! A5, разжатие файлов `cjpeg` Homebrew 3.2.1: базовые, `-progressive`,
-//! `-arithmetic`, `-restart 1`, `-optimize`, `-lossless 1`; выборки 1x1, 2x1,
-//! 1x2, 2x2, 4x1; серый и RGB. `decode(…, None)` побайтно равен телу PNM
-//! `djpeg`; `Header::lossless` — только у `-lossless 1`. Только macOS.
+//! A5, decompression of Homebrew 3.2.1 `cjpeg` files: baseline, `-progressive`, `-arithmetic`,
+//! `-restart 1`, `-optimize`, `-lossless 1`; samplings 1x1, 2x1, 1x2, 2x2, 4x1; gray and RGB.
+//! `decode(…, None)` equals the `djpeg` PNM body byte for byte; `Header::lossless` is set only for
+//! `-lossless 1`. macOS only.
 
 use super::{Tools, images, pnm, pnm_body};
 use crate::vendor_check::homebrew_ready;
@@ -58,15 +58,15 @@ fn decode_matches_djpeg() {
                         .zip(&body)
                         .filter(|(a, b)| a != b)
                         .count();
-                    differences.push(format!("{case}: {n} байт отличаются"));
+                    differences.push(format!("{case}: {n} bytes differ"));
                 }
             }
         }
     }
-    eprintln!("decode_matches_djpeg: {checked} файлов cjpeg");
+    eprintln!("decode_matches_djpeg: {checked} cjpeg files");
     assert!(
         differences.is_empty(),
-        "фасад и djpeg расходятся:\n{}",
+        "the facade and djpeg differ:\n{}",
         differences.join("\n")
     );
 }

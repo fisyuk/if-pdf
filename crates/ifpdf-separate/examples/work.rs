@@ -1,17 +1,17 @@
-//! Замер для предела [`ifpdf_separate::Work`] (ревью диффа шага 3, п. 1): сколько работы
-//! интерпретатора дают целые документы корпуса и сколько времени стоит предел вызова.
+//! The measurement for the limit [`ifpdf_separate::Work`] (diff review of step 3, item 1): how much
+//! interpreter work whole corpus documents give and how much time the call limit costs.
 //!
 //! ```sh
 //! cargo run --release -p ifpdf-separate --example work -- corpus-private/s114/model_list.txt
 //! ```
 //!
-//! 1. Корпус (список — путь на строку): сумма `Interpreter::inks` по всем страницам
-//!    документа при 72 dpi — то, что считает перепись операции, и сумма вызова целиком,
-//!    как её считает операция: перепись + 2 × `Rendered::content` (`render_measured`; у
-//!    неготовой страницы — её перепись). В вывод — только числа, без путей и `/Info`.
-//! 2. Скорость: синтетические страницы — поток Flate 64 МиБ пробелов (распаковка и
-//!    лексер) и форма `q Q` 1 МиБ, вызванная 64 раза (операторы и лексер с повторами);
-//!    время одного прохода (лучшее из трёх) и время, за которое вызов исчерпает предел.
+//! 1. The corpus (the list is a path per line): the sum of `Interpreter::inks` over all pages of
+//!    the document at 72 dpi — what the census of the operation counts, and the sum of the whole
+//!    call as the operation counts it: census + 2 × `Rendered::content` (`render_measured`; for a
+//!    page that is not ready — its census). Into the output — only numbers, no paths and `/Info`.
+//! 2. Speed: synthetic pages — a Flate stream of 64 MiB of spaces (decompression and the lexer) and
+//!    a form `q Q` of 1 MiB called 64 times (operators and the lexer with repeats); the time of one
+//!    pass (the best of three) and the time in which a call exhausts the limit.
 
 use std::io::Write;
 use std::time::Instant;
@@ -27,7 +27,7 @@ fn add(total: &mut Spent, spent: &Spent, k: u64) {
     total.decoded += k as usize * spent.decoded;
 }
 
-/// Страниц, сумма переписи и сумма вызова.
+/// Pages, the sum of the census and the sum of the call.
 fn census(doc: &Document) -> Option<(usize, Spent, Spent)> {
     let mut total = Spent::default();
     let mut call = Spent::default();
@@ -107,18 +107,18 @@ fn one_page(resources: &str, content: Vec<u8>, extra: Vec<Vec<u8>>) -> Vec<u8> {
     assemble(&objects)
 }
 
-/// Лучшее из трёх время одного прохода переписи страницы 1 и его работа.
+/// The best of three times of one pass of the census of page 1 and its work.
 fn pass(pdf: Vec<u8>) -> (f64, Spent) {
     let doc = Document::open(Bytes::from(pdf), &Limits::default()).expect("PDF");
-    let page = doc.page(1).expect("стр. 1").expect("стр. 1");
+    let page = doc.page(1).expect("page 1").expect("page 1");
     let interpreter = Interpreter::new(&doc, ifpdf_content::Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
     let mut best = f64::MAX;
     let mut spent = Spent::default();
     for _ in 0..3 {
         let started = Instant::now();
-        spent = interpreter.inks(&page).expect("перепись").spent;
+        spent = interpreter.inks(&page).expect("census").spent;
         best = best.min(started.elapsed().as_secs_f64());
     }
     (best, spent)
@@ -134,7 +134,7 @@ fn main() {
     let mut call_max = (0u64, 0u64, 0u64);
     let mut max_pages = 0usize;
     for list in &lists {
-        let text = std::fs::read_to_string(list).expect("список");
+        let text = std::fs::read_to_string(list).expect("list");
         for path in text
             .lines()
             .map(str::trim)
@@ -165,24 +165,22 @@ fn main() {
     }
     if !lists.is_empty() {
         println!(
-            "корпус: документов {docs} ({pages} страниц, наибольший — {max_pages}), не открылось \
-             или отказ страницы {failed}"
+            "corpus: documents {docs} ({pages} pages, the largest — {max_pages}), did not open or page refusal {failed}"
         );
         for (what, most, call, l) in [
             ("операторов", max.0, call_max.0, limit.operators),
-            ("байтов лексера", max.1, call_max.1, limit.bytes),
-            ("байтов распаковки", max.2, call_max.2, limit.decoded),
+            ("lexer bytes", max.1, call_max.1, limit.bytes),
+            ("decoded bytes", max.2, call_max.2, limit.decoded),
         ] {
             println!(
-                "  {what}: наибольшая сумма переписи документа {most} (оценка до растра ×3 — \
-                 {}), вызова {call}; предел {l}, запас {:.0}×",
+                "  {what}: the largest census sum of a document {most} (estimate before the raster ×3 — {}), of a call {call}; limit {l}, reserve {:.0}×",
                 most * 3,
                 l as f64 / (most * 3).max(call).max(1) as f64
             );
         }
     }
 
-    // Скорость.
+    // Speed.
     let spaces = 64usize << 20;
     let flate = one_page(
         "<< >>",
@@ -202,15 +200,13 @@ fn main() {
     );
     let (t_forms, s_forms) = pass(forms);
     println!(
-        "Flate 64 МиБ пробелов: проход {t_flate:.3} с; распаковка {} Б, лексер {} Б; предел \
-         распаковки вызова — {:.1} с",
+        "Flate 64 MiB of spaces: pass {t_flate:.3} s; unpacking {} B, lexer {} B; the call unpacking limit — {:.1} s",
         s_flate.decoded,
         s_flate.bytes,
         t_flate * limit.decoded as f64 / s_flate.decoded.max(1) as f64
     );
     println!(
-        "форма q Q 1 МиБ × 64: проход {t_forms:.3} с; операторов {}, лексер {} Б; предел \
-         операторов вызова — {:.1} с, предел лексера (по скорости пробелов) — {:.1} с",
+        "form q Q 1 MiB × 64: pass {t_forms:.3} s; operators {}, lexer {} B; the call operators limit — {:.1} s, the lexer limit (by the speed of spaces) — {:.1} s",
         s_forms.operators,
         s_forms.bytes,
         t_forms * limit.operators as f64 / s_forms.operators.max(1) as f64,

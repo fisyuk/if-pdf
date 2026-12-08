@@ -1,12 +1,12 @@
-//! Обвязка veraPDF (бриф S1-53, Р7; П1а, «Проверки»). Без `PDFE_VERAPDF` сверка пропускается,
-//! при `PDFE_VERAPDF_REQUIRED=1` — паника.
+//! veraPDF wrapper (brief S1-53, R7; P1a, 'Checks'). Without `PDFE_VERAPDF` the comparison is
+//! skipped, with `PDFE_VERAPDF_REQUIRED=1` — a panic.
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ifpdf_conform::testing::verapdf::{Flavour, Outcome, VeraPdf, report};
 use ifpdf_cos::testing::{document, page, paint, stream_object};
 
-/// Одностраничный PDF; `stream` — словарь потока содержимого (`/F` или пусто).
+/// A one-page PDF; `stream` — the content stream dictionary (`/F` or empty).
 fn pdf(stream: &str) -> Vec<u8> {
     let content = if stream.is_empty() {
         paint("0 g")
@@ -21,8 +21,8 @@ fn pdf(stream: &str) -> Vec<u8> {
     ])
 }
 
-/// PDF со стандартным обработчиком защиты, пароль пользователя которого не пустой: `/O` и
-/// `/U` не сходятся с пустым паролем (ISO 32000-2 §7.6.4.4.5, алгоритм 6).
+/// A PDF with the standard security handler whose user password is not empty: `/O` and `/U` do not
+/// match the empty password (ISO 32000-2 §7.6.4.4.5, algorithm 6).
 fn locked() -> Vec<u8> {
     let o = "11".repeat(32);
     let u = "22".repeat(32);
@@ -60,7 +60,7 @@ fn synthetic_files() {
     let root = std::env::temp_dir().join(format!("pdfe-conform-verapdf-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
 
-    // ISO 19005-2 §6.1.7.1: в словаре потока нет `/F` — пара 2b `6.1.7.1-3`.
+    // ISO 19005-2 §6.1.7.1: the stream dictionary has no `/F` — pair 2b `6.1.7.1-3`.
     let rules = folder(
         &root,
         "rules",
@@ -83,7 +83,7 @@ fn synthetic_files() {
 
     let encrypted = folder(&root, "locked", &[("locked.pdf", locked())]);
     let run = verapdf.validate(&encrypted, Flavour::A2b);
-    assert_eq!(run.code, 8, "8 — есть зашифрованные (бриф S1-53, Р7)");
+    assert_eq!(run.code, 8, "8: there are encrypted ones (brief S1-53, R7)");
     assert_eq!(run.files["locked.pdf"], Outcome::Encrypted);
 
     fs::remove_dir_all(&root).unwrap();
@@ -97,7 +97,7 @@ fn required_without_script_panics() {
 
 #[test]
 fn other_exception_is_an_outcome() {
-    // Исключение не `PARSE` на одном файле не обрывает разбор отчёта о папке.
+    // An exception other than `PARSE` on one file does not abort the parsing of a folder report.
     let xml = r#"<report><jobs>
         <job><item><name>/x/a.pdf</name></item>
           <validationReport isCompliant="true"><details/></validationReport></job>
@@ -123,7 +123,7 @@ fn other_exception_is_an_outcome() {
 }
 
 #[test]
-#[should_panic(expected = "нет <job> файла b.pdf")]
+#[should_panic(expected = "no <job> of the file b.pdf")]
 fn input_without_job_panics() {
     let xml = r#"<report><jobs><job><item><name>/x/a.pdf</name></item>
         <validationReport isCompliant="true"><details/></validationReport></job></jobs>

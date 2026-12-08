@@ -1,4 +1,4 @@
-//! Чтение словаря изображения: XObject (со ссылками) или встроенного (с сокращениями;
+//! Reading an image dictionary: an XObject (with references) or an inline one (with abbreviations;
 //! `research/24` §8).
 
 use ifpdf_content::Src;
@@ -6,7 +6,7 @@ use ifpdf_model::{Dict, Document, Object, Value};
 
 use crate::Error;
 
-/// Значение ключа: прямой объект или косвенный (поток виден только у него).
+/// A key's value: a direct object or an indirect one (a stream is visible only for the latter).
 #[derive(Clone, Debug)]
 pub(crate) enum Item {
     Object(Object),
@@ -36,7 +36,7 @@ impl Item {
     }
 }
 
-/// Разыменовать объект: ссылка — косвенный объект документа.
+/// Dereference an object: a reference — an indirect object of the document.
 pub(crate) fn resolve(doc: &Document, object: &Object) -> Result<Option<Item>, Error> {
     match object {
         Object::Ref(id) => Ok(doc.value(*id)?.map(Item::Value)),
@@ -44,7 +44,7 @@ pub(crate) fn resolve(doc: &Document, object: &Object) -> Result<Option<Item>, E
     }
 }
 
-/// Ключ словаря `dict`; нет — сокращение (у встроенного и XObject, E13).
+/// A key of the dictionary `dict`; none — the abbreviation (for inline and XObject, E13).
 pub(crate) fn get(
     doc: &Document,
     dict: &Dict,
@@ -57,7 +57,7 @@ pub(crate) fn get(
     }
 }
 
-/// Словарь изображения события.
+/// The event's image dictionary.
 pub(crate) fn of(src: &Src) -> Option<&Dict> {
     match src {
         Src::Value(value) => value.dict(),
@@ -65,7 +65,7 @@ pub(crate) fn of(src: &Src) -> Option<&Dict> {
     }
 }
 
-/// Числа массива по элементам (`None` — не число); не массив — `None`.
+/// Array numbers by elements (`None` — not a number); not an array — `None`.
 pub(crate) fn numbers(doc: &Document, item: &Item) -> Result<Option<Vec<Option<f64>>>, Error> {
     let Some(Object::Array(items)) = item.object() else {
         return Ok(None);
@@ -86,7 +86,7 @@ pub(crate) fn number(object: &Object) -> Option<f64> {
     }
 }
 
-/// Целое значение ключа словаря параметров (дробная запись целого — тоже).
+/// An integer value of a parameter dictionary key (a fractional notation of an integer too).
 pub(crate) fn int(doc: &Document, dict: &Dict, key: &[u8]) -> Result<Option<i64>, Error> {
     let Some(object) = dict.get(key) else {
         return Ok(None);
@@ -100,7 +100,7 @@ pub(crate) fn int(doc: &Document, dict: &Dict, key: &[u8]) -> Result<Option<i64>
         .map(|v| v as i64))
 }
 
-/// Логическое значение ключа словаря параметров.
+/// A boolean value of a parameter dictionary key.
 pub(crate) fn boolean(doc: &Document, dict: &Dict, key: &[u8]) -> Result<Option<bool>, Error> {
     let Some(object) = dict.get(key) else {
         return Ok(None);

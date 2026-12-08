@@ -1,6 +1,6 @@
-//! Сверка с gs на 600 dpi и выше (бриф S1-36, Р8): кадр `single` выбирается до gs,
-//! «ленивый арбитр», бюджет и сторож gs, пометка «неполон», построчные итоги с
-//! продолжением после обрыва.
+//! Comparison with gs at 600 dpi and above (brief S1-36, R8): the frame `single` is chosen before
+//! gs, the 'lazy arbiter', the budget and the watchdog of gs, the mark 'incomplete', per-line
+//! totals with a continuation after an interruption.
 mod common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,8 +12,8 @@ use gsref::run::{FrameNote, Outcome, PageResult, Plan, execute};
 use gsref::side::{Refusal, Side};
 use gsref::{Cache, Device, Frame, Options, Recipe, Rendered, Samples, Thresholds, Verdict};
 
-/// Сторона-копия эталона кадра `frame` (необязательно с +`plus` на Cyan; при `grow` —
-/// правые края заливок шире на 1 px); знает размер растра, если `size`.
+/// A side that is a copy of the reference of frame `frame` (optionally with +`plus` on Cyan; with
+/// `grow` — the right edges of the fills are wider by 1 px); knows the raster size if `size`.
 struct Copy<'a> {
     cache: &'a Cache,
     frame: Frame,
@@ -36,7 +36,7 @@ impl<'a> Copy<'a> {
     }
 }
 
-/// Правый край каждой заливки строки — на 1 px правее (сдвиг края одного знака).
+/// The right edge of every fill of a row is 1 px to the right (an edge shift of one sign).
 fn grow_right(ink: &mut [u8], width: usize) {
     for row in ink.chunks_mut(width) {
         for x in (1..row.len()).rev() {
@@ -87,7 +87,7 @@ impl Side for Copy<'_> {
     }
 }
 
-/// Сторона без gs: пустой растр.
+/// A side without gs: an empty raster.
 struct Blank;
 
 impl Side for Blank {
@@ -115,7 +115,7 @@ struct Setup {
     thresholds: Thresholds,
 }
 
-/// Страница 30 × 30 pt с квадратом Cyan при 600 dpi (250 × 250 px).
+/// A 30 × 30 pt page with a Cyan square at 600 dpi (250 × 250 px).
 fn setup(name: &str) -> Setup {
     let temp = Temp::new(name);
     let source = temp.path("src/page.pdf");
@@ -153,9 +153,10 @@ fn run(s: &Setup, cache: &Cache, side: &dyn Side, progress: Option<&Progress>) -
     execute(&plan).unwrap()
 }
 
-/// На 600 dpi эталон — `single` (ключ с `frame=single`); сторона равна ему — «совпал»,
-/// полосы не запускались. Разница с «настоящими» — арбитр запускает полосы: у малой
-/// страницы полосы — один проход, однопроходный цел, итог — «расхождение» по нему.
+/// At 600 dpi the reference is `single` (the key with `frame=single`); the side equals it —
+/// 'match', the bands were not started. A difference with 'real' regions — the arbiter starts the
+/// bands: for a small page the bands are one pass, the single-pass one is intact, the result is
+/// 'divergence' against it.
 #[test]
 fn single_by_dpi_and_arbiter() {
     if !gs_ready("single_by_dpi_and_arbiter") {
@@ -181,7 +182,7 @@ fn single_by_dpi_and_arbiter() {
     assert_eq!(note.arbiter, Some(gsref::arbiter::Decision::Intact));
     assert_eq!(note.reference, Frame::Single);
     assert!(!note.single_incomplete);
-    // Полосы — второй запуск gs.
+    // The bands are the second gs run.
     assert_eq!(cache.stats().gs_runs, 2);
     let json = gsref::report::json(&meta(&s.recipes, &s.thresholds), &pages);
     assert!(json.contains("\"arbiter\": \"intact\""), "{json}");
@@ -200,9 +201,9 @@ fn meta<'a>(recipes: &'a [Recipe], thresholds: &'a Thresholds) -> gsref::report:
     }
 }
 
-/// Оценка пика однопроходного gs выше бюджета — эталон полосами без запуска `single`;
-/// сторона равна полосам — «сверено с полосами gs», не «совпал». Пометка «неполон» в
-/// кеше — тоже полосы, счёт `gs.single_incomplete`.
+/// The estimate of the peak of single-pass gs above the budget — the reference by bands without
+/// running `single`; the side equals the bands — 'checked against gs bands', not 'match'. The mark
+/// 'incomplete' in the cache — also bands, counted by `gs.single_incomplete`.
 #[test]
 fn bands_over_budget_and_incomplete_mark() {
     if !gs_ready("bands_over_budget_and_incomplete_mark") {
@@ -210,7 +211,7 @@ fn bands_over_budget_and_incomplete_mark() {
     }
     let s = setup("bands");
     let cache = cache(&s.temp, Options::default());
-    // Размер стороны — 10⁵ × 10⁵ px: оценка 43 Б/пкс — 4,3·10¹¹ Б, больше 32 ГБ.
+    // The side size is 10⁵ × 10⁵ px: the estimate of 43 B/px — 4.3·10¹¹ B, more than 32 GB.
     let side = Copy::new(&cache, Frame::Bands, 0, Some((100_000, 100_000)));
     let pages = run(&s, &cache, &side, None);
     let d = &pages[0].dpis[0];
@@ -218,13 +219,13 @@ fn bands_over_budget_and_incomplete_mark() {
     let note = d.frame.unwrap();
     assert!(note.over_budget);
     assert_eq!(note.reference, Frame::Bands);
-    // Один запуск gs — полосы (сторона их взяла первой), однопроходный не запускался.
+    // One gs run — the bands (the side took them first), the single-pass one was not started.
     assert_eq!(cache.stats().gs_runs, 1);
 
     let single = s.recipes[0].with_frame(Frame::Single);
     let input = s.store.resolve(&s.rows[0]).unwrap();
     let gsref::inputs::Resolved::Ready(input) = input else {
-        panic!("вход")
+        panic!("input")
     };
     gsref::reference(&cache, &input, 1, &single).unwrap();
     cache.mark_incomplete(&input, 1, &single).unwrap();
@@ -233,7 +234,8 @@ fn bands_over_budget_and_incomplete_mark() {
     let note = d.frame.unwrap();
     assert!(note.single_incomplete && !note.over_budget);
     assert_eq!(note.reference, Frame::Bands);
-    // Пометка — сохранённое решение арбитра (ревью диффа посадки 1, Ж1); ключ — полос.
+    // The mark is the saved decision of the arbiter (diff review of part 1, Zh1); the key is that
+    // of the bands.
     assert_eq!(note.arbiter, Some(gsref::arbiter::Decision::Incomplete));
     assert_eq!(d.key, s.recipes[0].with_frame(Frame::Bands).key());
     assert_eq!(d.verdict(), Some(Verdict::Bands));
@@ -241,9 +243,9 @@ fn bands_over_budget_and_incomplete_mark() {
     assert!(json.contains("\"gs_single_incomplete\": 1"), "{json}");
 }
 
-/// Бриф S1-36, A10 (ревью диффа посадки 1, Ж3): путь стенда с эталоном-полосами держит
-/// знаковый тест — сторона «полосы + правые края на 1 px шире» (сдвиг одного знака) даёт
-/// «расхождение», не «сверено с полосами gs»; та же сторона без сдвига — «сверено».
+/// Brief S1-36, A10 (diff review of part 1, Zh3): the stand path with the bands reference holds the
+/// sign test — a side 'bands + right edges 1 px wider' (a shift of one sign) gives 'divergence',
+/// not 'checked against gs bands'; the same side without the shift gives 'checked'.
 #[test]
 fn bands_reference_keeps_sign_test() {
     if !gs_ready("bands_reference_keeps_sign_test") {
@@ -267,9 +269,10 @@ fn bands_reference_keeps_sign_test() {
     assert_eq!(pages[0].dpis[0].verdict(), Some(Verdict::Bands));
 }
 
-/// Сторож: gs выше бюджета снят; однопроходный — пометка `gs.memory` с бюджетом и переход
-/// на полосы (ревью диффа посадки 1, вопрос 1), полосы тоже сняты — итог `gs.memory`, их
-/// записи нет. Прогон с большим бюджетом строит однопроходный заново.
+/// Watchdog: gs above the budget is killed; the single-pass one — the mark `gs.memory` with the
+/// budget and a switch to the bands (diff review of part 1, question 1), the bands are killed too —
+/// the result is `gs.memory`, there is no record of them. A run with a larger budget builds the
+/// single-pass one anew.
 #[test]
 fn watchdog_kills_gs_over_budget() {
     if !gs_ready("watchdog_kills_gs_over_budget") {
@@ -288,7 +291,7 @@ fn watchdog_kills_gs_over_budget() {
     assert_eq!(d.outcome, Outcome::NoReference("gs.memory"));
     let input = match s.store.resolve(&s.rows[0]).unwrap() {
         gsref::inputs::Resolved::Ready(input) => input,
-        _ => panic!("вход"),
+        _ => panic!("input"),
     };
     let single = s.recipes[0].with_frame(Frame::Single);
     let index = cache.entry_dir(&input, 1, &single).join("index.txt");
@@ -298,7 +301,7 @@ fn watchdog_kills_gs_over_budget() {
     let bands = s.recipes[0].with_frame(Frame::Bands);
     assert!(!cache.entry_dir(&input, 1, &bands).exists());
     assert_eq!(std::fs::read_dir(cache.pid_dir()).unwrap().count(), 0);
-    // Тот же бюджет — пометка: однопроходный не запускается, полосы — снова.
+    // The same budget — the mark: the single-pass one is not started, the bands are started again.
     let runs = cache.stats().gs_runs;
     let pages = run(&s, &cache, &Blank, None);
     assert_eq!(pages[0].dpis[0].outcome, Outcome::NoReference("gs.memory"));
@@ -312,8 +315,8 @@ fn watchdog_kills_gs_over_budget() {
     assert!(text.contains("result=ok\n"), "{text}");
 }
 
-/// Построчные итоги: прогон пишет строку на задачу; продолжение берёт её и не рисует
-/// сторону снова; итог тот же. Чужой заголовок — ошибка.
+/// Per-line totals: a run writes a line per task; a continuation takes it and does not draw the
+/// side again; the result is the same. A foreign header is an error.
 #[test]
 fn progress_resumes() {
     if !gs_ready("progress_resumes") {
@@ -341,8 +344,8 @@ fn progress_resumes() {
     let _ = FrameNote::verdict;
 }
 
-/// Кеш высокого разрешения (Р8 (з)): записи кадра `single` — в своём корне, PSD — сырым;
-/// сверх предела вытесняется старейшая по отметке доступа; `--no-cache` записи не делает.
+/// The high-resolution cache (R8 (z)): the records of the `single` frame are in their own root, PSD
+/// — raw; beyond the limit the oldest by access mark is evicted; `--no-cache` writes no records.
 #[test]
 fn hi_cache_root() {
     if !gs_ready("hi_cache_root") {
@@ -351,7 +354,7 @@ fn hi_cache_root() {
     let s = setup("hi");
     let input = match s.store.resolve(&s.rows[0]).unwrap() {
         gsref::inputs::Resolved::Ready(input) => input,
-        _ => panic!("вход"),
+        _ => panic!("input"),
     };
     let hi = s.temp.path("hi");
     let options = |max: u64, no_cache: bool| Options {
@@ -362,7 +365,7 @@ fn hi_cache_root() {
     };
     let big = cache(&s.temp, options(u64::MAX, false));
     let at = |dpi: u32, device: Device| Recipe::new(device, dpi).with_frame(Frame::Single);
-    // PSD — раньше (отметка старше), затем TIFF.
+    // PSD is earlier (an older mark), then TIFF.
     gsref::reference(&big, &input, 1, &at(600, Device::Psdcmyk16)).unwrap();
     let psd = big.entry_dir(&input, 1, &at(600, Device::Psdcmyk16));
     assert!(psd.join("p1.psd").is_file());
@@ -372,7 +375,7 @@ fn hi_cache_root() {
     let first = big.entry_dir(&input, 1, &at(600, Device::Tiffsep));
     let hi = std::fs::canonicalize(&hi).unwrap();
     assert!(first.starts_with(&hi), "{}", first.display());
-    // Прежний рецепт — в общем корне.
+    // The earlier recipe is in the common root.
     assert!(
         !big.entry_dir(&input, 1, &Recipe::new(Device::Tiffsep, 600))
             .starts_with(&hi)
@@ -383,7 +386,7 @@ fn hi_cache_root() {
             .map(|e| e.unwrap().metadata().unwrap().len())
             .sum()
     };
-    // Предел меньше двух записей: новая TIFF (меньше PSD) вытесняет старейшую — PSD.
+    // The limit is less than two records: the new TIFF (smaller than PSD) evicts the oldest — PSD.
     let limit = size(&first) + size(&psd) - 1;
     drop(big);
     let small = cache(&s.temp, options(limit, false));

@@ -1,9 +1,10 @@
-//! Свои семейства A3 S1-19, часть 3 (бриф, «Свои семейства»): Ф — тип 1, С — сетки 4–7,
-//! О — ошибки сеток и типа 1, Ц — пространства цвета на типах 4 и 6. Зёрна, диапазоны и
-//! число случаев зафиксированы этим файлом до первой сверки с gs; страницы 100 × 100 pt,
-//! разрешения 72, 150, 300, 600 dpi. Ожидание «плавного цвета» — с двойником Р12 (та же
-//! геометрия сплошными цветами) и страницей без шейдинга (M у gs).
-// Диапазон угла — литерал 6,28, зафиксированный до первой сверки с gs (как `families.rs`).
+//! The own families of A3 S1-19, part 3 (the brief, 'Own families'): F is type 1, S is meshes 4–7,
+//! O is mesh and type 1 errors, Ts is colour spaces on types 4 and 6. The seeds, ranges and the
+//! number of cases are fixed by this file before the first comparison with gs; pages of 100 × 100
+//! pt, resolutions 72, 150, 300, 600 dpi. The 'smooth colour' expectation is with the R12 twin (the
+//! same geometry with solid colours) and a page without shading (M in gs).
+// The angle range is the literal 6.28, fixed before the first comparison with gs (as in
+// `families.rs`).
 #![allow(clippy::approx_constant)]
 
 use crate::cases::{Case, Expect};
@@ -17,11 +18,11 @@ const SEED_C: u64 = 0x5119_0014;
 
 const MB: &str = "0 0 100 100";
 const DPIS: [u32; 4] = [72, 150, 300, 600];
-/// Координаты сеток семейств: `Decode [0 100]` — страница целиком.
+/// The mesh coordinates of the families: `Decode [0 100]` is the whole page.
 const XY: (f64, f64) = (0.0, 100.0);
 
-/// Страница: окружение `env`, затем `/Sh0 sh` (без него при `sh = false` — страница без
-/// шейдинга); шейдинг — объект 5, затем `objects`; `res` — ресурсы сверх `/Shading`.
+/// The page: the environment `env`, then `/Sh0 sh` (without it, with `sh = false`, a page without
+/// shading); the shading is object 5, then `objects`; `res` is the resources beyond `/Shading`.
 pub(crate) fn page(env: &str, res: &str, shading: &[u8], objects: &[Vec<u8>], sh: bool) -> Vec<u8> {
     let content = match (env.is_empty(), sh) {
         (_, false) => env.to_string(),
@@ -35,7 +36,7 @@ pub(crate) fn page(env: &str, res: &str, shading: &[u8], objects: &[Vec<u8>], sh
     pdf.bytes()
 }
 
-/// Случай «плавного цвета»: двойник — шейдинг `twin` с объектами `twin_objects`.
+/// A 'smooth colour' case: the twin is the shading `twin` with the objects `twin_objects`.
 pub(crate) fn smooth(
     name: String,
     (env, res): (&str, &str),
@@ -70,7 +71,7 @@ fn plain(name: String, pdf: Vec<u8>, expect: Expect, draft: bool) -> Case {
     }
 }
 
-/// Функция типа 4 с двумя входами → CMYK (объект 6).
+/// A type 4 function with two inputs → CMYK (object 6).
 pub(crate) fn ps2(program: &str) -> Vec<u8> {
     stream(
         "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
@@ -78,7 +79,7 @@ pub(crate) fn ps2(program: &str) -> Vec<u8> {
     )
 }
 
-/// Программы Ф: (x, y) → CMYK.
+/// The F programs: (x, y) → CMYK.
 const PS2: [&str; 6] = [
     "{ 2 copy mul 3 1 roll pop 0 0 }",
     "{ 360 mul sin 1 add 2 div exch 360 mul cos 1 add 2 div 0 0 }",
@@ -87,10 +88,10 @@ const PS2: [&str; 6] = [
     "{ 2 copy gt { pop } { exch pop } ifelse 0 0 0 }",
     "{ exch 0.5 sub abs 2 mul exch 0.5 sub abs 2 mul 0 0 }",
 ];
-/// Постоянная функция двойника типа 1.
+/// The constant function of a type 1 twin.
 pub(crate) const CONST2: &str = "{ pop pop 0.6 0 0 0 }";
 
-/// Обтравка `re W n` со случайной рамкой.
+/// A clip `re W n` with a random box.
 pub(crate) fn clip(rng: &mut Rng) -> String {
     format!(
         "{} {} {} {} re W n",
@@ -101,9 +102,9 @@ pub(crate) fn clip(rng: &mut Rng) -> String {
     )
 }
 
-/// Ф: тип 1 (20) — `Matrix` с поворотом и масштабом, `Domain`, обтравка, функции типа 4;
-/// каждый пятый — табличная функция с двумя входами (вид Ф1, S1-28: «плавный цвет», как
-/// прочий тип 1).
+/// F: type 1 (20): `Matrix` with rotation and scaling, `Domain`, a clip, type 4 functions; every
+/// fifth is a table function with two inputs (kind F1, S1-28: 'smooth colour', like the other type
+/// 1).
 fn f() -> Vec<Case> {
     let mut rng = Rng(SEED_F);
     let mut out = Vec::new();
@@ -162,7 +163,7 @@ fn f() -> Vec<Case> {
                 ),
                 &data,
             );
-            // Вид Ф1 (S1-28, Р3): «плавный цвет», как прочий тип 1.
+            // Kind F1 (S1-28, R3): 'smooth colour', like the other type 1.
             out.push(smooth(
                 name,
                 (&env, ""),
@@ -182,13 +183,13 @@ fn f() -> Vec<Case> {
     out
 }
 
-/// Цвета сетки.
+/// Mesh colours.
 pub(crate) enum Colors {
-    /// Прямые, `k` компонент в [0, 1].
+    /// Direct, `k` components in [0, 1].
     Direct(usize),
-    /// Функция одного аргумента; `t` в `Decode` `(d0, d1)`.
+    /// A function of one argument; `t` in `Decode` `(d0, d1)`.
     Function(f64, f64),
-    /// Indexed: индексы 0…`hival`.
+    /// Indexed: indices 0…`hival`.
     Indexed(u32),
 }
 
@@ -202,13 +203,13 @@ impl Colors {
     }
 }
 
-/// Случайная точка: обычно на странице, иногда за её краем.
+/// A random point: usually on the page, sometimes beyond its edge.
 fn point(rng: &mut Rng, wide: bool) -> (f64, f64) {
     let (a, b) = if wide { (-15.0, 115.0) } else { (5.0, 95.0) };
     (rng.range(a, b), rng.range(a, b))
 }
 
-/// Записи сетки типа `kind` (4–7) с цветами `colors`.
+/// The records of a mesh of type `kind` (4–7) with the colours `colors`.
 pub(crate) fn records(rng: &mut Rng, kind: u8, colors: &Colors) -> Vec<Record> {
     let wide = rng.chance(0.15);
     let mut out = Vec::new();
@@ -258,7 +259,7 @@ pub(crate) fn records(rng: &mut Rng, kind: u8, colors: &Colors) -> Vec<Record> {
         _ => {
             let count = 1 + rng.pick(3);
             for p in 0..count {
-                // Сложенный патч — крупный разброс контрольных точек (§6.6 п. 6, §12.2).
+                // A folded patch: a large spread of the control points (§6.6 item 6, §12.2).
                 let jitter = if rng.chance(0.35) { 45.0 } else { 6.0 };
                 let (x0, y0) = (rng.range(5.0, 45.0), rng.range(5.0, 45.0));
                 let (x1, y1) = (rng.range(55.0, 95.0), rng.range(55.0, 95.0));
@@ -267,7 +268,7 @@ pub(crate) fn records(rng: &mut Rng, kind: u8, colors: &Colors) -> Vec<Record> {
                     pts.extend(rect_inner(x0, y0, x1, y1));
                 }
                 for (k, q) in pts.iter_mut().enumerate() {
-                    // Углы (0, 3, 6, 9) — малый разброс, остальные — свой.
+                    // The corners (0, 3, 6, 9) have a small spread, the others their own.
                     let d = if k < 12 && k % 3 == 0 { 4.0 } else { jitter };
                     q.0 += rng.range(-d, d);
                     q.1 += rng.range(-d, d);
@@ -276,7 +277,7 @@ pub(crate) fn records(rng: &mut Rng, kind: u8, colors: &Colors) -> Vec<Record> {
                 let (points, ncol) = if flag == 0 {
                     (pts, 4)
                 } else {
-                    // Продолжение: 4 точки общего края — от прежнего патча.
+                    // Continuation: 4 points of the shared edge are from the previous patch.
                     (pts.into_iter().skip(4).collect(), 2)
                 };
                 out.push(Record {
@@ -294,7 +295,7 @@ const BPC: [u32; 8] = [1, 2, 4, 8, 12, 16, 24, 32];
 const BPCM: [u32; 6] = [1, 2, 4, 8, 12, 16];
 const BPF: [u32; 3] = [2, 4, 8];
 
-/// Функции одного аргумента сеток (объект 6): t → CMYK.
+/// The functions of one argument of the meshes (object 6): t → CMYK.
 fn function1(rng: &mut Rng) -> Vec<u8> {
     if rng.chance(0.5) {
         let c0: Vec<String> = (0..4).map(|_| n(rng.range(0.0, 1.0))).collect();
@@ -315,8 +316,8 @@ fn function1(rng: &mut Rng) -> Vec<u8> {
     }
 }
 
-/// С: сетки 4–7 (60, по 15 на тип): случайные вершины, прямые цвета, функция, Indexed,
-/// сложенные и перекрытые патчи, биты 1…32.
+/// S: meshes 4–7 (60, 15 per type): random vertices, direct colours, a function, Indexed, folded
+/// and overlapped patches, bits 1…32.
 fn s() -> Vec<Case> {
     let mut rng = Rng(SEED_S);
     let mut out = Vec::new();
@@ -339,7 +340,7 @@ fn s() -> Vec<Case> {
             }
             2 => {
                 objects.push(function1(&mut rng));
-                // `t` за областью функции — зажим (§11.2).
+                // `t` outside the domain of the function is clamped (§11.2).
                 let d1 = if rng.chance(0.2) { 1.5 } else { 1.0 };
                 let bpcm = BPCM[2 + rng.pick(BPCM.len() - 2)];
                 let mut m = Mesh::with_function(kind, "6 0 R");
@@ -399,8 +400,8 @@ fn s() -> Vec<Case> {
     out
 }
 
-/// Ц: пространства цвета на типах 4 и 6 (12): Separation, DeviceN 2–5, Gray, RGB,
-/// ICCBased RGB и CMYK, Lab (ветка Р11 (а)); у каждой третьей — `OP`/`OPM 1`.
+/// Ts: colour spaces on types 4 and 6 (12): Separation, DeviceN 2–5, Gray, RGB, ICCBased RGB and
+/// CMYK, Lab (the R11 branch (a)); every third has `OP`/`OPM 1`.
 fn c() -> Vec<Case> {
     let mut rng = Rng(SEED_C);
     let mut out = Vec::new();
@@ -485,7 +486,7 @@ fn c() -> Vec<Case> {
     out
 }
 
-/// Треугольник типа 4 CMYK по C (флаги 0).
+/// A type 4 CMYK triangle by C (flags 0).
 fn tri_c(points: [(f64, f64); 3], c: [f64; 3]) -> Vec<Record> {
     points
         .iter()
@@ -500,7 +501,7 @@ fn tri_c(points: [(f64, f64); 3], c: [f64; 3]) -> Vec<Record> {
 
 const TRI: [(f64, f64); 3] = [(10.0, 10.0), (90.0, 15.0), (50.0, 90.0)];
 
-/// Патч типа 6 CMYK прямоугольника.
+/// A type 6 CMYK patch of a rectangle.
 fn patch(flag: u64, x0: f64, y0: f64, x1: f64, y1: f64) -> Record {
     let pts = rect_points(x0, y0, x1, y1);
     let (points, ncol) = if flag == 0 {
@@ -517,7 +518,7 @@ fn patch(flag: u64, x0: f64, y0: f64, x1: f64, y1: f64) -> Record {
     }
 }
 
-/// Тип 4 с функцией: цвет вершины — `t` (C треугольника).
+/// Type 4 with a function: the colour of a vertex is `t` (C of the triangle).
 fn tri_t(c: [f64; 3]) -> Vec<Record> {
     tri_c(TRI, c)
         .into_iter()
@@ -534,8 +535,8 @@ fn tri_t(c: [f64; 3]) -> Vec<Record> {
         .collect()
 }
 
-/// О: ошибки сеток и типа 1 (29) — правила `research/26` §2 и виды Р8 по шагу 0
-/// (`measurements.md` §1, Ж, М, З2).
+/// O: mesh and type 1 errors (29): the rules of `research/26` §2 and the R8 kinds by step 0
+/// (`measurements.md` §1, Zh, M, Z2).
 fn o() -> Vec<Case> {
     let refuse = || Expect::NotReady("Ilya");
     let cmyk4 = Mesh {
@@ -544,10 +545,10 @@ fn o() -> Vec<Case> {
     };
     let tri = tri_c(TRI, [0.2, 0.6, 0.9]);
     let one = |shading: Vec<u8>, objects: &[Vec<u8>]| page("", "", &shading, objects, true);
-    // (pdf, ожидание, «черновик» с gs).
+    // (pdf, expectation, 'draft' with gs).
     let mut list: Vec<(Vec<u8>, Expect, bool)> = Vec::new();
-    // Ошибки разбора — «error executing PDF token», ничего (Ж1, Ж23–Ж26, Ж28):
-    // «черновик» = gs (пусто).
+    // Parse errors give 'error executing PDF token', nothing (Zh1, Zh23–Zh26, Zh28): 'draft' = gs
+    // (empty).
     for m in [
         Mesh {
             bpf: 1,
@@ -589,9 +590,9 @@ fn o() -> Vec<Case> {
     let full = cmyk4.stream(&tri);
     let longer = replace(&full, "0 1 0 1 0 1 0 1]", "0 1 0 1 0 1 0 1 0 1]");
     list.push((one(longer, &[]), refuse(), true));
-    // «error in shading», нарисованное до ошибки остаётся (Ж16, Ж19, Ж21): «черновик»
-    // рисует до обрыва, побайтной сверки сетки нет — без неё; первый патч типа 6 с
-    // флагом 1 (Ж20) — пусто, «черновик» = gs.
+    // 'error in shading', what was drawn before the error stays (Zh16, Zh19, Zh21): the 'draft'
+    // draws up to the break, there is no byte-for-byte comparison of the mesh, so none without it;
+    // the first type 6 patch with flag 1 (Zh20) is empty, 'draft' = gs.
     let mut r = tri.clone();
     r.extend(tri_c(TRI, [0.5, 0.5, 0.5]).into_iter().take(2));
     list.push((one(cmyk4.stream(&r), &[]), refuse(), false));
@@ -616,9 +617,9 @@ fn o() -> Vec<Case> {
         patch(0, 50.0, 10.0, 90.0, 90.0),
     ]);
     list.push((one(cut_stream(&two, 0.75), &[]), refuse(), false));
-    // Тип 1: нет `Function` (Ж11), `Domain` функции уже `Domain` шейдинга (Ж15),
-    // функция с одним входом; сетка: `/ColorSpace /Pattern` (Ж22), функция с 2 выходами
-    // на CMYK (Ж29–Ж32) — ошибки разбора, «черновик» = gs (пусто).
+    // Type 1: no `Function` (Zh11), the function's `Domain` is narrower than the shading's `Domain`
+    // (Zh15), a function with one input; a mesh: `/ColorSpace /Pattern` (Zh22), a function with 2
+    // outputs on CMYK (Zh29–Zh32): parse errors, 'draft' = gs (empty).
     let t1 = |extra: &str| {
         format!("<< /ShadingType 1 /ColorSpace /DeviceCMYK /Matrix [80 0 0 80 10 10]{extra} >>")
             .into_bytes()
@@ -654,8 +655,8 @@ fn o() -> Vec<Case> {
         refuse(),
         true,
     ));
-    // Молча (М18, М39): пустой поток — ничего; у сетки с функцией `Decode` без пары `t`
-    // — ничего (З2, как gs, `pdf.content`).
+    // Silently (M18, M39): an empty stream gives nothing; a mesh with a function and a `Decode`
+    // without a `t` pair gives nothing (Z2, as gs, `pdf.content`).
     list.push((one(cmyk4.stream(&[]), &[]), Expect::Match, false));
     let mf = Mesh {
         xy: XY,
@@ -670,8 +671,8 @@ fn o() -> Vec<Case> {
         Expect::Match,
         false,
     ));
-    // Тип 5 (`measurements.md`, «Часть 3»): неполный последний ряд — «error in shading»,
-    // полные ряды нарисованы; данных меньше ряда — то же, пусто; один ряд — молча пусто.
+    // Type 5 (`measurements.md`, 'Part 3'): an incomplete last row gives 'error in shading', the
+    // full rows are drawn; data shorter than a row: the same, empty; one row: silently empty.
     let m5 = Mesh {
         xy: XY,
         extra: " /VerticesPerRow 3".into(),
@@ -688,9 +689,9 @@ fn o() -> Vec<Case> {
     list.push((one(m5.stream(&lattice), &[]), refuse(), false));
     list.push((one(m5.stream(&[row(10.0, 2)]), &[]), refuse(), true));
     list.push((one(m5.stream(&[row(10.0, 3)]), &[]), Expect::Match, false));
-    // Indexed (`measurements.md`, «Часть 3»): с `Function` — ошибка разбора, пусто;
-    // индекс вне таблицы — «error in shading»: в первом треугольнике — пусто, во втором —
-    // первый нарисован.
+    // Indexed (`measurements.md`, 'Part 3'): with a `Function`, a parse error, empty; an index
+    // outside the table gives 'error in shading': in the first triangle empty, in the second the
+    // first one is drawn.
     let indexed = Mesh {
         space: "[/Indexed /DeviceCMYK 2 <00000000 FF000000 00FF0000>]".into(),
         bpcm: 8,
@@ -731,7 +732,7 @@ fn o() -> Vec<Case> {
         [0.0, 5.0, 1.0],
     ));
     list.push((one(indexed.stream(&second), &[]), refuse(), false));
-    // Первый флаг типа 4 ≠ 0 — отказ всегда (Ф1–Ф4: у gs невоспроизводимо).
+    // A first flag of type 4 ≠ 0 is always a refusal (F1–F4: not reproducible in gs).
     let mut r = tri.clone();
     if let Some(first) = r.first_mut() {
         first.flag = Some(1);
@@ -742,8 +743,8 @@ fn o() -> Vec<Case> {
         .enumerate()
         .map(|(i, (pdf, expect, draft))| plain(format!("ос-{i:03}"), pdf, expect, draft))
         .collect();
-    // «Плавный цвет» с двойником: `BitsPerCoordinate 1` (М19); `Decode` короче на пару —
-    // компонента без пары 0 (М35, З2).
+    // 'Smooth colour' with a twin: `BitsPerCoordinate 1` (M19); a `Decode` shorter by a pair: the
+    // component without a pair is 0 (M35, Z2).
     let m1 = Mesh {
         bpc: 1,
         ..cmyk4.clone()
@@ -767,7 +768,7 @@ fn o() -> Vec<Case> {
     out
 }
 
-/// Поток `obj` (вид `stream` из `common`) с данными, обрезанными до доли `keep`.
+/// The stream `obj` (the `stream` kind from `common`) with the data cut to the fraction `keep`.
 fn cut_stream(obj: &[u8], keep: f64) -> Vec<u8> {
     let start = find(obj, b"stream\n").map(|p| p + 7);
     let end = find(obj, b"\nendstream");
@@ -783,7 +784,8 @@ fn cut_stream(obj: &[u8], keep: f64) -> Vec<u8> {
     stream(&dict, kept)
 }
 
-/// Первое вхождение `old` в словаре потока `obj` → `new` (данные — байт в байт).
+/// The first occurrence of `old` in the dictionary of the stream `obj` → `new` (the data byte for
+/// byte).
 fn replace(obj: &[u8], old: &str, new: &str) -> Vec<u8> {
     let Some(at) = find(obj, old.as_bytes()) else {
         return obj.to_vec();
@@ -798,7 +800,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-/// Все семейства части 3.
+/// All families of part 3.
 pub fn all() -> Vec<Case> {
     let mut out = f();
     out.extend(s());

@@ -1,32 +1,32 @@
-//! Вид матрицы и толщина в устройстве (`research/22` §3), порог тонкой линии (§4.1),
-//! арифметика эталона (§0.1): точки — `fixed` в `i64` (бриф S1-24, Р3, Р13).
+//! The matrix kind and the width on the device (`research/22` §3), the thin line threshold (§4.1),
+//! the reference arithmetic (§0.1): points — `fixed` in `i64` (brief S1-24, R3, R13).
 
-/// Точка или вектор в `fixed` (1/256 пикселя). Внутри рабочего диапазона gs значения —
-/// 32-битные, как у gs; за ним — своё правило Р13 (до ~2⁴⁹).
+/// A point or vector in `fixed` (1/256 pixel). Inside the gs working range the values are 32-bit,
+/// as in gs; beyond it — our own rule R13 (up to ~2⁴⁹).
 pub(crate) type P = (i64, i64);
 
-/// `fma32(a, b, c)` §0.1: `a·b + c` с одним округлением до f32.
+/// `fma32(a, b, c)` §0.1: `a·b + c` with one rounding to f32.
 pub(crate) fn fma32(a: f32, b: f32, c: f32) -> f32 {
     a.mul_add(b, c)
 }
 
-/// `fma(a, b, c)` §0.1: `a·b + c` с одним округлением в `double`.
+/// `fma(a, b, c)` §0.1: `a·b + c` with one rounding in `double`.
 pub(crate) fn fma(a: f64, b: f64, c: f64) -> f64 {
     a.mul_add(b, c)
 }
 
-/// Длина вектора §0.1: `sqrt(fma(x, x, y·y))` — `y·y` округляется, `x·x` нет.
+/// Vector length §0.1: `sqrt(fma(x, x, y·y))` — `y·y` is rounded, `x·x` is not.
 pub(crate) fn len(x: f64, y: f64) -> f64 {
     fma(x, x, y * y).sqrt()
 }
 
-/// trunc: `double` → целое с отбрасыванием к нулю; NaN — 0, за пределом — насыщение
-/// (`as` в Rust; у gs внутри рабочего диапазона итог тот же — бриф Р3).
+/// trunc: `double` → integer with truncation towards zero; NaN — 0, beyond the limit — saturation
+/// (`as` in Rust; in gs inside the working range the result is the same — brief R3).
 pub(crate) fn trunc(v: f64) -> i64 {
     v as i64
 }
 
-/// round½↑ в `fixed`: `(v + 128) & ~255`.
+/// round½↑ in `fixed`: `(v + 128) & ~255`.
 pub(crate) fn rhu(v: i64) -> i64 {
     v.saturating_add(128) & !255
 }
@@ -43,7 +43,7 @@ pub(crate) fn neg(a: P) -> P {
     (a.0.saturating_neg(), a.1.saturating_neg())
 }
 
-/// Вид матрицы §3.
+/// The matrix kind §3.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Kind {
     /// `xy = yx = 0`.
@@ -53,7 +53,7 @@ pub(crate) enum Kind {
     Other,
 }
 
-/// CTM обводки во f32 с видом, флагом отражения и определителем §0.1.
+/// The stroke CTM in f32 with the kind, the reflection flag and the determinant §0.1.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Matrix {
     pub(crate) xx: f32,
@@ -62,9 +62,9 @@ pub(crate) struct Matrix {
     pub(crate) yy: f32,
     pub(crate) kind: Kind,
     pub(crate) uniform: bool,
-    /// Флаг отражения CTM (§3).
+    /// The CTM reflection flag (§3).
     pub(crate) reflected: bool,
-    /// `det = fma32(xx, yy, −f32(xy·yx))` (§0.1, §3 п. 1, §10.2).
+    /// `det = fma32(xx, yy, −f32(xy·yx))` (§0.1, §3 item 1, §10.2).
     pub(crate) det: f32,
 }
 
@@ -96,7 +96,7 @@ impl Matrix {
             match kind {
                 Kind::Portrait => (xx < 0.0) != (yy < 0.0),
                 Kind::Landscape => (xy < 0.0) == (yx < 0.0),
-                // Произведения f32: точное произведение двух f32, округлённое один раз.
+                // f32 products: the exact product of two f32, rounded once.
                 Kind::Other => xy * yx > xx * yy,
             }
         };
@@ -112,9 +112,9 @@ impl Matrix {
         }
     }
 
-    /// Обратный перенос вектора без сдвига (§3 п. 1, §10.3 п. 2): книжная —
-    /// `(x/xx, y/yy)`, альбомная — `(y/xy, x/yx)`, прочая — числители со слиянием и
-    /// `det` §0.1. Нулевой делитель — `(0, 0)`.
+    /// Inverse transfer of a vector without shift (§3 item 1, §10.3 item 2): portrait — `(x/xx,
+    /// y/yy)`, landscape — `(y/xy, x/yx)`, other — numerators with fusing and the §0.1 `det`. A
+    /// zero divisor — `(0, 0)`.
     pub(crate) fn inverse(&self, x: f64, y: f64) -> (f64, f64) {
         let (xx, xy, yx, yy) = (
             f64::from(self.xx),
@@ -147,7 +147,7 @@ impl Matrix {
         }
     }
 
-    /// Вся обводка тонкая (§4.1).
+    /// The whole stroke is thin (§4.1).
     pub(crate) fn thin_everywhere(&self, hw: f32) -> bool {
         if hw == 0.0 {
             return true;
@@ -168,8 +168,8 @@ impl Matrix {
         }
     }
 
-    /// Наибольший растяг матрицы (корень из `Q` §4.1 в `double`, без правил эталона) —
-    /// только для оценки R (бриф Р13).
+    /// The largest stretch of the matrix (the root of the §4.1 `Q` in `double`, without the
+    /// reference rules) — only for the estimate of R (brief R13).
     pub(crate) fn stretch(&self) -> f64 {
         let (xx, xy, yx, yy) = (
             f64::from(self.xx),
@@ -183,8 +183,8 @@ impl Matrix {
         ((s + (a * b).sqrt()) / 2.0).sqrt()
     }
 
-    /// Векторы толщины отрезка с вектором `u` (§3): `c` — вдоль, `p` — поперёк, и
-    /// «тонкий» по осевому правилу неравномерной матрицы (§3 п. 6).
+    /// The width vectors of a segment with the vector `u` (§3): `c` — along, `p` — across, and
+    /// 'thin' by the axial rule of a non-uniform matrix (§3 item 6).
     pub(crate) fn vectors(&self, hw: f32, u: P, r0: bool) -> (P, P, bool) {
         let (ux, uy) = (u.0 as f64, u.1 as f64);
         if self.uniform {
@@ -238,14 +238,14 @@ impl Matrix {
     }
 }
 
-/// `check` предела среза (§7.4), f32: `M`² в (1,9999; 2,0001) — 10⁶, иначе
-/// `2·sqrt(M² − 1)/(M² − 2)`. Точность — по замеру З5 (`measurements.md` §5): `M` — f32,
-/// квадрат, разности, корень и частное — в `double`, итог округляется до f32 один раз;
-/// толкование модели (`M²` во f32) gs опроверг. `M` меньше 1 — 1 (§1).
+/// The `check` of the bevel limit (§7.4), f32: `M`² in (1.9999; 2.0001) — 10⁶, otherwise `2·sqrt(M²
+/// − 1)/(M² − 2)`. The accuracy is by the measurement Z5 (`measurements.md` §5): `M` — f32, the
+/// square, the differences, the root and the quotient — in `double`, the result rounded to f32
+/// once; gs refuted the model's reading (`M²` in f32). `M` below 1 — 1 (§1).
 ///
-/// Полоса около √2 — как у gs: точность сравнения с пределом среза ISO 32000-1 не задаёт
-/// (прил. C, табл. C.1 — около пяти знаков), стандарт здесь молчит (решение координатора
-/// по ревью диффа шагов 4–5 S1-24, п. 3).
+/// The band near √2 — as in gs: ISO 32000-1 does not set the accuracy of comparison with the miter
+/// limit (Annex C, Table C.1 — about five digits), the standard is silent here (the coordinator's
+/// decision at the diff review of steps 4–5 of S1-24, item 3).
 pub(crate) fn miter_bound(miter: f32) -> f32 {
     let m = f64::from(if miter >= 1.0 { miter } else { 1.0 });
     let m2 = m * m;
@@ -264,8 +264,8 @@ mod tests {
         [r, 0.0, 0.0, -r, 0.0, 100.0]
     }
 
-    /// Пороги §4.1: при 300 dpi `0.24 w` тонкая (0,12 · 4,1666665 во f32 = 0,49999997),
-    /// `0.2400001 w` — нет; при 72 dpi `1 w` толстая, `0.999 w` тонкая.
+    /// The §4.1 thresholds: at 300 dpi `0.24 w` is thin (0.12 · 4.1666665 in f32 = 0.49999997),
+    /// `0.2400001 w` is not; at 72 dpi `1 w` is thick, `0.999 w` is thin.
     #[test]
     fn thin_thresholds_in_f32() {
         let m = Matrix::new(&device(300.0));
@@ -278,12 +278,12 @@ mod tests {
         assert!(!m.thin_everywhere(hw(1.0)));
     }
 
-    /// §4.1: у `0.96 0.28 -0.28 0.96 cm` при 72 dpi `Q` = 0,99999994 со слиянием — `1 w`
-    /// тонкая (И16); с отдельным округлением квадратов `Q` = 1 — толстая.
+    /// §4.1: for `0.96 0.28 -0.28 0.96 cm` at 72 dpi `Q` = 0.99999994 with fusing — `1 w` is thin
+    /// (I16); with separate rounding of the squares `Q` = 1 — thick.
     #[test]
     fn thin_threshold_rotation_uses_fma() {
         let (a, b) = (0.96f32, 0.28f32);
-        // CTM = cm · [1 0 0 −1 0 H] во f32.
+        // CTM = cm · [1 0 0 −1 0 H] in f32.
         let m = Matrix::new(&[a, -b, -b, -a, 0.0, 40.0]);
         assert_eq!(m.kind, Kind::Other);
         assert!(m.thin_everywhere(0.5));
@@ -293,11 +293,11 @@ mod tests {
         let sep = (f64::from(s)
             + (f64::from(s1 * s1 + d1 * d1) * f64::from(s2 * s2 + d2 * d2)).sqrt())
             / 2.0;
-        assert!(sep * 0.25 >= 0.25, "отдельное округление: толстая");
+        assert!(sep * 0.25 >= 0.25, "separate rounding: thick");
     }
 
-    /// `det` §0.1 со слиянием: у `0.96 0.28 -0.28 0.96` — 0,99999994 (Ж49), у
-    /// `0.936 0.352 -0.352 0.936` — 1 (Ж50); раздельно — наоборот.
+    /// The §0.1 `det` with fusing: for `0.96 0.28 -0.28 0.96` — 0.99999994 (Zh49), for `0.936 0.352
+    /// -0.352 0.936` — 1 (Zh50); separately — the reverse.
     #[test]
     fn det_uses_fma() {
         let m = Matrix::new(&[0.96, 0.28, -0.28, 0.96, 0.0, 0.0]);
@@ -308,14 +308,14 @@ mod tests {
         assert_ne!(0.936f32 * 0.936 - (0.352f32 * -0.352), 1.0);
     }
 
-    /// §3: равномерная матрица — `c` вдоль отрезка длиной `hw·256·a`, `p` — поворот `c`.
+    /// §3: a uniform matrix — `c` along the segment of length `hw·256·a`, `p` — a rotation of `c`.
     #[test]
     fn uniform_vectors() {
         let m = Matrix::new(&device(72.0));
         assert!(m.uniform && m.reflected);
         let (c, p, thin) = m.vectors(1.0, (2560, 0), true);
         assert_eq!((c, p, thin), ((256, 0), (0, -256), false));
-        // Неравномерная `[2 0 0 1]`: вертикаль 2 px, горизонталь 1 px (§3, следствия).
+        // Non-uniform `[2 0 0 1]`: vertical 2 px, horizontal 1 px (§3, consequences).
         let m = Matrix::new(&[2.0, 0.0, 0.0, -1.0, 0.0, 40.0]);
         assert!(!m.uniform);
         let (_, p, _) = m.vectors(0.5, (0, 2560), true);

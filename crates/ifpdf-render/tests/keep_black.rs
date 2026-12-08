@@ -1,9 +1,14 @@
-//! «Сохранять чёрный» режимами lcms (бриф S1-54 Ч1а, «Проверки», рендер). Ожидания —
-//! таблица `ifpdf-icc/src/tests/kpreserve.tsv`: lcms 2.19.1 Homebrew через ctypes
-//! (`docs/tasks/S1-54/method/s154_lcms_kpreserve.py`), не `ifpdf-icc`; цепочка группы —
-//! вывод того же скрипта и числа gs (`docs/tasks/S1-54/measurements.md`, «Ч1а, шаг 0»).
-//! 72 dpi; C, M, Y, K — первые четыре пластины; допуск ±1 (8 бит — `cv >> 8` против
-//! округления таблицы).
+//! 'Keep black' by the lcms modes (brief S1-54 Ch1a, 'Checks', render). The expectations — the
+//! table `ifpdf-icc/src/tests/kpreserve.tsv`: lcms 2.19.1 Homebrew through ctypes
+//! (`docs/tasks/S1-54/method/s154_lcms_kpreserve.py`), not `ifpdf-icc`; the group chain — the
+//! output of the same script and the gs numbers (`docs/tasks/S1-54/measurements.md`, 'Ch1a, step
+//! 0'). 72 dpi; C, M, Y, K — the first four plates; tolerance ±1 (8 bit — `cv >> 8` against the
+//! table rounding).
+//!
+//! Catches: a keep-black link (lcms K only, K plane) whose output ≠ the lcms table, or one that
+//! acts where the mode must be `OFF` (identity, non-CMYK sources, groups, soft masks); axes: the
+//! source (DeviceCMYK, ICCBased, image, shading, Indexed, spot) — the path that builds the link;
+//! `/ri` and BPC — the intent and flag passed to the link; 8 and 16 bits — the output depth.
 mod common;
 
 use std::sync::Arc;
@@ -13,7 +18,7 @@ use ifpdf_render::{Bits, KeepBlack, KeepCmyk, Options, Profiles, Samples};
 
 const TABLE: &str = include_str!("../../ifpdf-icc/src/tests/kpreserve.tsv");
 
-/// Входы таблицы по порядку.
+/// The table inputs in order.
 const INPUTS: [&str; 8] = [
     "0 0 0 1",
     "0 0 0 0.5",
@@ -27,7 +32,7 @@ const INPUTS: [&str; 8] = [
 
 const MODES: [KeepCmyk; 2] = [KeepCmyk::LcmsKOnly, KeepCmyk::LcmsKPlane];
 
-/// Ожидание таблицы: намерение lcms `code`, BPC, номер входа; 16 и 8 бит.
+/// The table expectation: the lcms intent `code`, BPC, the input number; 16 and 8 bits.
 fn table(code: u32, bpc: bool, n: usize) -> [[u16; 4]; 2] {
     for line in TABLE.lines().filter(|l| !l.starts_with('#')) {
         let v: Vec<u16> = line.split('\t').map(|x| x.parse().unwrap()).collect();
@@ -35,10 +40,10 @@ fn table(code: u32, bpc: bool, n: usize) -> [[u16; 4]; 2] {
             return [[v[7], v[8], v[9], v[10]], [v[11], v[12], v[13], v[14]]];
         }
     }
-    panic!("нет строки {code} {bpc} {n}");
+    panic!("no row {code} {bpc} {n}");
 }
 
-/// Код lcms режима при намерении (`None` — Relative, как без `/ri`).
+/// The lcms code of the mode at an intent (`None` — Relative, as without `/ri`).
 fn code(keep: KeepCmyk, ri: Option<&str>) -> u32 {
     let intent = match ri {
         Some("Perceptual") => 0,
@@ -46,7 +51,7 @@ fn code(keep: KeepCmyk, ri: Option<&str>) -> u32 {
         Some("Saturation") => 2,
         Some(_) => return 3,
     };
-    // Без `match` по `KeepCmyk` вне `ifpdf-color` (бриф: Ч1б добавит варианты).
+    // No `match` on `KeepCmyk` outside `ifpdf-color` (brief: Ch1b will add variants).
     if keep == KeepCmyk::LcmsKOnly {
         intent + 10
     } else if keep == KeepCmyk::LcmsKPlane {
@@ -70,7 +75,8 @@ fn options(profiles: &Profiles, keep: KeepCmyk, bpc: bool, bits: Bits) -> Option
     options.profiles = profiles.clone();
     options.bits = bits;
     options.bpc = bpc;
-    // Форма брифа (Ч1а): вне `ifpdf-color` — только `..KeepBlack::OFF`, Ч1б добавит поля.
+    // The brief's form (Ch1a): outside `ifpdf-color` — only `..KeepBlack::OFF`, Ch1b will add
+    // fields.
     #[allow(clippy::needless_update)]
     let keep_black = KeepBlack {
         cmyk: keep,
@@ -93,7 +99,7 @@ fn cmyk_at(rendered: &ifpdf_render::Rendered, x: u32, y: u32) -> [u16; 4] {
     out
 }
 
-/// Пластины целиком: равенство страниц.
+/// Whole plates: equality of pages.
 fn plates(rendered: &ifpdf_render::Rendered) -> Vec<Vec<u16>> {
     rendered
         .plates
@@ -109,10 +115,10 @@ fn plates(rendered: &ifpdf_render::Rendered) -> Vec<Vec<u16>> {
 fn run(pdf: &Pdf, options: &Options) -> ifpdf_render::Rendered {
     let doc = open(&pdf.bytes());
     let page = doc.page(1).unwrap().unwrap();
-    render(&doc, &page, options).unwrap_or_else(|e| panic!("рендер: {e}"))
+    render(&doc, &page, options).unwrap_or_else(|e| panic!("render: {e}"))
 }
 
-/// Пластины двух рендеров побайтно равны (без вывода массивов).
+/// The plates of two renders are byte-equal (without printing the arrays).
 fn same(a: &ifpdf_render::Rendered, b: &ifpdf_render::Rendered, what: &str) {
     let (a, b) = (plates(a), plates(b));
     let diff = a
@@ -121,26 +127,26 @@ fn same(a: &ifpdf_render::Rendered, b: &ifpdf_render::Rendered, what: &str) {
         .flat_map(|(x, y)| x.iter().zip(y))
         .filter(|(x, y)| x != y)
         .count();
-    assert!(a == b, "{what}: разных отсчётов {diff}");
+    assert!(a == b, "{what}: different samples {diff}");
 }
 
 fn near(got: [u16; 4], want: [u16; 4], what: &str) {
     let ok = got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 1);
-    assert!(ok, "{what}: {got:?}, ожидалось {want:?} ±1");
+    assert!(ok, "{what}: {got:?}, expected {want:?} ±1");
 }
 
-/// Откуда CMYK-цвет объекта.
+/// Where the object's CMYK colour comes from.
 #[derive(Clone, Copy, Debug)]
 enum Source {
-    /// ICCBased `<CGATS>` (объект 5).
+    /// ICCBased `<CGATS>` (object 5).
     Icc,
-    /// DeviceCMYK под `/DefaultCMYK` `<CGATS>`.
+    /// DeviceCMYK under `/DefaultCMYK` `<CGATS>`.
     Default,
-    /// DeviceCMYK при `Profiles::cmyk` = профиль набора.
+    /// DeviceCMYK at `Profiles::cmyk` = the set's profile.
     Device,
 }
 
-/// Восемь квадратов 10 × 10 входов таблицы подряд; `ri` — в начале содержимого.
+/// Eight 10 × 10 squares of the table inputs in a row; `ri` — at the start of the content.
 fn squares(source: Source, ri: Option<&str>, profile: &[u8]) -> Pdf {
     let mut content = ri.map(|ri| format!("/{ri} ri\n")).unwrap_or_default();
     for (i, v) in INPUTS.iter().enumerate() {
@@ -166,8 +172,8 @@ fn square(rendered: &ifpdf_render::Rendered, n: usize) -> [u16; 4] {
     cmyk_at(rendered, 10 * n as u32 + 5, 5)
 }
 
-/// Вектор, три источника (ICCBased, `/DefaultCMYK`, DeviceCMYK при `Profiles::cmyk`), 8 и
-/// 16 бит: константы таблицы кодов 11, 14 (Relative, BPC вкл.).
+/// A vector, three sources (ICCBased, `/DefaultCMYK`, DeviceCMYK at `Profiles::cmyk`), 8 and 16
+/// bits: the constants of the table of codes 11, 14 (Relative, BPC on).
 #[test]
 fn vector_three_sources() {
     for (source, set) in [
@@ -192,40 +198,43 @@ fn vector_three_sources() {
     }
 }
 
-/// `/ri` P, R, S — коды 10–15, Absolute — как `OFF`; BPC вкл. и выкл. (ICCBased `<CGATS>`).
+/// `/ri` and BPC reach the keep link (ICCBased `<CGATS>`), one combination per code path
+/// (S1-81-P7, decision 5): Perceptual with BPC on — the intent (with BPC on, Perceptual and
+/// Relative differ at all 8 inputs of the table); Relative with BPC on and off — the BPC flag,
+/// both ways (in the table only Relative changes with BPC beyond ±1); Absolute with BPC on — the
+/// branch 'Absolute = `OFF`'. Saturation and the other BPC halves are cut: the per-intent values
+/// are `modes_match_lcms_table` of `ifpdf-icc`, the cache index `cache_index_is_injective`.
 #[test]
 fn intents_and_bpc() {
     let set = profiles(ISOCOATED);
-    for ri in [
-        "Perceptual",
-        "RelativeColorimetric",
-        "Saturation",
-        "AbsoluteColorimetric",
+    for (ri, bpc) in [
+        ("Perceptual", true),
+        ("RelativeColorimetric", true),
+        ("RelativeColorimetric", false),
+        ("AbsoluteColorimetric", true),
     ] {
         let pdf = squares(Source::Icc, Some(ri), CGATS);
-        for bpc in [true, false] {
-            let off = run(&pdf, &options(&set, KeepCmyk::Off, bpc, Bits::Eight));
-            for keep in MODES {
-                let rendered = run(&pdf, &options(&set, keep, bpc, Bits::Eight));
-                if ri == "AbsoluteColorimetric" {
-                    same(&rendered, &off, &format!("{ri} {keep:?} {bpc}"));
-                    continue;
-                }
-                for n in 0..INPUTS.len() {
-                    let want = table(code(keep, Some(ri)), bpc, n)[1];
-                    near(
-                        square(&rendered, n),
-                        want,
-                        &format!("{ri} {keep:?} BPC {bpc} {n}"),
-                    );
-                }
+        let off = run(&pdf, &options(&set, KeepCmyk::Off, bpc, Bits::Eight));
+        for keep in MODES {
+            let rendered = run(&pdf, &options(&set, keep, bpc, Bits::Eight));
+            if ri == "AbsoluteColorimetric" {
+                same(&rendered, &off, &format!("{ri} {keep:?} {bpc}"));
+                continue;
+            }
+            for n in 0..INPUTS.len() {
+                let want = table(code(keep, Some(ri)), bpc, n)[1];
+                near(
+                    square(&rendered, n),
+                    want,
+                    &format!("{ri} {keep:?} BPC {bpc} {n}"),
+                );
             }
         }
     }
 }
 
-/// Тождество (профиль = P): DeviceCMYK при `Profiles::cmyk` = `<ISO>` и ICCBased `<ISO>` —
-/// оба режима = `OFF` на `0.01 0 0 1` и `0.5 0.4 0.3 0.6`.
+/// Identity (profile = P): DeviceCMYK at `Profiles::cmyk` = `<ISO>` and ICCBased `<ISO>` — both
+/// modes = `OFF` at `0.01 0 0 1` and `0.5 0.4 0.3 0.6`.
 #[test]
 fn identity_is_off() {
     for (source, set) in [
@@ -247,8 +256,8 @@ fn identity_is_off() {
     }
 }
 
-/// Изображение 1 × 1 ICCBased `<CGATS>` `0 0 0 1`, 8 и 16 бит; осевой шейдинг ICCBased
-/// `<CGATS>` от `0 0 0 1` к `0.5 0 0 1` — концы (продолжения `/Extend`).
+/// A 1 × 1 image ICCBased `<CGATS>` `0 0 0 1`, 8 and 16 bits; an axial shading ICCBased `<CGATS>`
+/// from `0 0 0 1` to `0.5 0 0 1` — the ends (the `/Extend` continuations).
 #[test]
 fn image_and_shading() {
     let set = profiles(ISOCOATED);
@@ -294,8 +303,8 @@ fn image_and_shading() {
     }
 }
 
-/// Осевой шейдинг ICCBased `<CGATS>` (объект 6) на странице 72 × 10: `x` < 20 — `0 0 0 1`,
-/// `x` > 52 — `0.5 0 0 1`.
+/// An axial shading ICCBased `<CGATS>` (object 6) on a 72 × 10 page: `x` < 20 — `0 0 0 1`, `x` > 52
+/// — `0.5 0 0 1`.
 fn shading_page() -> Pdf {
     let mut pdf = Pdf::new("0 0 72 10", "/Sh sh");
     pdf.resources = "/Shading << /Sh 6 0 R >>".into();
@@ -310,8 +319,9 @@ fn shading_dict() -> String {
         .into()
 }
 
-/// Indexed над ICCBased `<CGATS>` (вход таблицы `0 0 0 1`) и плашка с запасным `<CGATS>`
-/// без своей пластины (рисуется запасным, тон 1 → `0 0 0 1`): константы таблицы (Т1).
+/// Indexed over ICCBased `<CGATS>` (the table input `0 0 0 1`) and a spot colourant with the
+/// alternate `<CGATS>` without its own plate (drawn by the alternate, tone 1 → `0 0 0 1`): the
+/// table constants (T1).
 #[test]
 fn indexed_and_spot() {
     let set = profiles(ISOCOATED);
@@ -334,7 +344,7 @@ fn indexed_and_spot() {
     }
 }
 
-/// Источники не CMYK — sRGB ICCBased и Lab — при обоих режимах = `OFF`.
+/// Non-CMYK sources — ICCBased sRGB and Lab — at both modes = `OFF`.
 #[test]
 fn non_cmyk_sources_are_off() {
     let set = profiles(ISOCOATED);
@@ -353,9 +363,10 @@ fn non_cmyk_sources_are_off() {
     }
 }
 
-/// Группа CMYK ≠ P: изолированная группа `/CS` ICCBased `<PSO>`, `/BM /Multiply`, на белом;
-/// внутри `<CGATS>` `0 0 0 1` и `0 0 0 0.5`. Оба режима — цепочка «режим до группы, обычная
-/// после»: 8 бит — числа gs ±1; `OFF` — цепочка обычной 1 (вывод скрипта, стек 8 бит).
+/// A CMYK group ≠ P: an isolated group `/CS` ICCBased `<PSO>`, `/BM /Multiply`, on white; inside
+/// `<CGATS>` `0 0 0 1` and `0 0 0 0.5`. Both modes — the chain 'the mode before the group, the
+/// ordinary one after': 8 bits — the gs numbers ±1; `OFF` — the chain of the ordinary 1 (the script
+/// output, 8-bit stack).
 #[test]
 fn group_cmyk_not_output() {
     let set = profiles(ISOCOATED);
@@ -378,13 +389,13 @@ fn group_cmyk_not_output() {
     }
     let off = run(&pdf, &options(&set, KeepCmyk::Off, true, Bits::Eight));
     for (n, want) in [[186, 169, 152, 198], [111, 84, 81, 28]].iter().enumerate() {
-        near(square(&off, n), *want, &format!("группа OFF {n}"));
+        near(square(&off, n), *want, &format!("group OFF {n}"));
     }
 }
 
-/// Группа страницы `/CS /DeviceRGB` (страница с прозрачностью: `/BM /Multiply` на белом,
-/// иначе группа страницы не составляется): `<CGATS>` `0 0 0 1` при обоих режимах = `OFF`
-/// (назначение не CMYK); группа действует — `OFF` с ней ≠ `OFF` без неё.
+/// A page group `/CS /DeviceRGB` (a page with transparency: `/BM /Multiply` on white, otherwise the
+/// page group is not composed): `<CGATS>` `0 0 0 1` at both modes = `OFF` (the destination is not
+/// CMYK); the group acts — `OFF` with it ≠ `OFF` without it.
 #[test]
 fn rgb_page_group_is_off() {
     let set = profiles(ISOCOATED);
@@ -399,7 +410,7 @@ fn rgb_page_group_is_off() {
     assert_ne!(
         cmyk_at(&off, 5, 5),
         cmyk_at(&plain, 5, 5),
-        "группа страницы не действует"
+        "the page group has no effect"
     );
     for keep in MODES {
         let rendered = run(&pdf, &options(&set, keep, true, Bits::Sixteen));
@@ -407,8 +418,8 @@ fn rgb_page_group_is_off() {
     }
 }
 
-/// Мягкая маска яркости с шейдингом `<CGATS>` внутри; под маской — DeviceCMYK при
-/// `Profiles::cmyk` = P (тождество). Пластины при обоих режимах = `OFF`: маска не цвет.
+/// A luminosity soft mask with a `<CGATS>` shading inside; under the mask — DeviceCMYK at
+/// `Profiles::cmyk` = P (identity). The plates at both modes = `OFF`: a mask is not a colour.
 #[test]
 fn soft_mask_is_off() {
     let set = profiles(ISOCOATED);
@@ -430,8 +441,8 @@ fn soft_mask_is_off() {
     }
 }
 
-/// Общий `Arc<Profiles>` (`Profiles::cmyk` = `<CGATS>`, BPC вкл.): прогоны `OFF`,
-/// `LcmsKOnly`, `OFF` с DeviceCMYK `0 0 0 1` — свои связи у каждого (индекс кеша с режимом).
+/// A shared `Arc<Profiles>` (`Profiles::cmyk` = `<CGATS>`, BPC on): the runs `OFF`, `LcmsKOnly`,
+/// `OFF` with DeviceCMYK `0 0 0 1` — each has its own links (the cache index with the mode).
 #[test]
 fn shared_profiles_keep_modes_apart() {
     let set = profiles(CGATS);
@@ -449,8 +460,8 @@ fn shared_profiles_keep_modes_apart() {
     }
 }
 
-/// Детерминизм при режиме: потоки 1 и 18 — побайтно; второй процесс (этот тест, запущенный
-/// заново) — тот же хеш пластин.
+/// Determinism at a mode: threads 1 and 18 — byte for byte; a second process (this test, started
+/// again) — the same plate hash.
 #[test]
 fn determinism() {
     use std::hash::{DefaultHasher, Hash, Hasher};
@@ -464,7 +475,7 @@ fn determinism() {
             options.threads = 18;
             assert!(
                 plates(&run(&pdf, &options)) == one,
-                "{keep:?}: потоки 1 и 18"
+                "{keep:?}: threads 1 and 18"
             );
             one.hash(&mut hasher);
         }
@@ -489,6 +500,6 @@ fn determinism() {
     assert!(out.status.success(), "{stdout}");
     assert!(
         stdout.contains(&format!("хеш {hash}")),
-        "другой процесс: {stdout}"
+        "another process: {stdout}"
     );
 }

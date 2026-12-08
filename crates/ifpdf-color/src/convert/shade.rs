@@ -1,6 +1,6 @@
-//! Шейдинги (бриф S1-19, Р5; `docs/research/26_gs_shading_rules.md`): функция шейдинга
-//! тем же разбором и счётом работы, что у перевода цвета, и линейность пространства на
-//! отрезке и в треугольнике (§6.9). Поведение S1-15 не меняется.
+//! Shadings (brief S1-19, R5; `docs/research/26_gs_shading_rules.md`): the shading function with
+//! the same parsing and work count as in the colour conversion, and the linearity of the space on a
+//! segment and in a triangle (§6.9). The behaviour of S1-15 does not change.
 
 use std::sync::Arc;
 
@@ -16,8 +16,8 @@ use crate::Target;
 use crate::function::{Broken, Fault, Function};
 use crate::quant::{self, Intent};
 
-/// Проверка §6.9 ICC: середина в 16 битах, её концы, вид (0 — отрезок, 1 — точка
-/// треугольника).
+/// The §6.9 ICC check: the midpoint in 16 bits, its ends, the kind (0 — a segment, 1 — a triangle
+/// point).
 type Check = ([u16; 4], Vec<[u16; 4]>, u8);
 
 /// How to check the linearity of a shading space (`research/26` §6.9).
@@ -50,30 +50,30 @@ impl ShadeSpace {
     }
 }
 
-/// X = T(f32(v·65535)) (`research/26` §22.2 п. 2): произведение в f32, усечение к нулю
-/// в 32-битное целое со знаком, за ±2³¹ — насыщение (NaN — 0). Вход связи — lo(X).
+/// X = T(f32(v·65535)) (`research/26` §22.2 item 2): the product in f32, truncation toward zero
+/// into a signed 32-bit integer, beyond ±2³¹ — saturation (NaN — 0). The link input is lo(X).
 fn wide(v: f32) -> i32 {
     (v * 65535.0) as i32
 }
 
-/// lo(n) — младшие 16 бит (n mod 65536 в дополнительном коде, §22.2 п. 2).
+/// lo(n) — the low 16 bits (n mod 65536 in two's complement, §22.2 item 2).
 fn lo(x: i32) -> u16 {
     x as u16
 }
 
-/// Середина двух X (§22.2 п. 2): сумма 32-битных X по модулю 2³², сдвиг беззнаковый.
+/// The midpoint of two X (§22.2 item 2): the sum of the 32-bit X modulo 2³², an unsigned shift.
 fn half(a: i32, b: i32) -> i32 {
     ((a as u32).wrapping_add(b as u32) >> 1) as i32
 }
 
-/// Порог M = T(max(1, f32(65535·S′))) (§22.2 п. 2): сравнение без отбрасывания старших
-/// бит, при S′ > 1 больше 65535.
+/// The threshold M = T(max(1, f32(65535·S′))) (§22.2 item 2): comparison without dropping the high
+/// bits, for S′ > 1 greater than 65535.
 fn threshold(tolerance: f64) -> i64 {
     i64::from(((65535.0 * tolerance) as f32).max(1.0) as i32)
 }
 
-/// Проверки §6.9 по X вершин (§22.2 п. 2): у отрезка — середина; у треугольника — три
-/// середины сторон и точка lo(half(X0, half(X1, X2))).
+/// The §6.9 checks by the X of the vertices (§22.2 item 2): for a segment — the midpoint; for a
+/// triangle — the three midpoints of the sides and the point lo(half(X0, half(X1, X2))).
 fn checks(xs: &[[i32; 4]]) -> Vec<Check> {
     let src = |x: &[i32; 4]| x.map(lo);
     let mid = |a: &[i32; 4], b: &[i32; 4]| -> [i32; 4] {
@@ -109,8 +109,8 @@ fn prepared_linearity(prepared: &Prepared) -> Linearity {
     match prepared {
         Prepared::Leaf(leaf) => leaf_linearity(leaf),
         Prepared::Alternate(_) => Linearity::Alternate,
-        // NChannel с краской, которой нет на устройстве (бриф S1-43, Р9, Р10): смешение по
-        // компонентам нелинейно — проверка в уровнях пластин, как у запасного.
+        // NChannel with a colourant that is not on the device (brief S1-43, R9, R10): mixing by
+        // components is nonlinear — the check is in plate levels, as for the alternate.
         Prepared::Direct(direct) if direct.mix.is_some() => Linearity::Alternate,
         Prepared::Indexed(indexed) => prepared_linearity(&indexed.base),
         Prepared::Nothing
@@ -122,9 +122,9 @@ fn prepared_linearity(prepared: &Prepared) -> Linearity {
     }
 }
 
-/// Линейность под группой со своим пространством (`research/27` §18.2): тождество — только
-/// когда профиль источника равен профилю группы (DeviceCMYK и DeviceGray в группе RGB,
-/// DeviceCMYK в группе Gray проверяются связью); иначе — проверка, как у ICC.
+/// Linearity under a group with its own space (`research/27` §18.2): identity — only when the
+/// source profile equals the group profile (DeviceCMYK and DeviceGray in an RGB group, DeviceCMYK
+/// in a Gray group are checked by the link); otherwise — the check, as for ICC.
 fn group_linearity(
     prepared: &Prepared,
     group: &crate::GroupSpace,
@@ -135,7 +135,8 @@ fn group_linearity(
             if same_space(&leaf_from(leaf), group) || device_direct(leaf, group, profiles) {
                 return Linearity::Always;
             }
-            // Lab и ICC с `Range` вне [0, 1] — та же проверка по 32-битным X (S1-28 Р4).
+            // Lab and ICC with a `Range` outside [0, 1] — the same check by the 32-bit X (S1-28
+            // R4).
             Linearity::Icc
         }
         Prepared::Indexed(indexed) => group_linearity(&indexed.base, group, profiles),
@@ -143,12 +144,12 @@ fn group_linearity(
     }
 }
 
-/// Линейность в мягкой маске (`research/27` §18.3 пп. 1–4): цель — служебный серый маски,
-/// источник — служебный профиль по модели листа (ICCBased — по числу компонент). Серый —
-/// тождество («линейно всегда»); RGB и CMYK — проверка связью в серый маски по одному
-/// каналу; Lab и ICC с `Range` вне [0, 1] — та же проверка связью по 32-битным X (S1-28
-/// Р4, §22.2 п. 2). Separation и DeviceN в маске — всегда через запасное (`prepare`),
-/// проверка — в уровнях серого маски.
+/// Linearity in a soft mask (`research/27` §18.3 items 1–4): the target is the service gray of the
+/// mask, the source is the service profile by the leaf model (ICCBased — by the number of
+/// components). Gray — identity ('always linear'); RGB and CMYK — a check by the link into the mask
+/// gray, one channel at a time; Lab and ICC with a `Range` outside [0, 1] — the same check by the
+/// link by the 32-bit X (S1-28 R4, §22.2 item 2). Separation and DeviceN in a mask — always through
+/// the alternate (`prepare`), the check — in the levels of the mask gray.
 fn mask_linearity(prepared: &Prepared) -> Linearity {
     match prepared {
         Prepared::Leaf(leaf) => match mask_model(&leaf_from(leaf)) {
@@ -212,12 +213,12 @@ impl Converter<'_> {
         u: &[u16; 4],
         intent: Intent,
     ) -> Result<Option<[u16; 4]>, Error> {
-        // Под группой со своим пространством цвета шейдинга идут связью в пространство
-        // группы (бриф S1-20, Р9; `research/27` §6.7) — ею же и проверка: «та же связь, что
-        // у цвета» (`research/26` §6.9; `research/27` §18.2): у любого источника, тождество
-        // — только у равных профилей; серый в CMYK-группе — кривая K, как у цвета.
-        // В мягкой маске — связь служебного профиля источника в служебный серый маски, тем
-        // же путём, что цвет (`research/27` §18.3 п. 3): один канал, 16 бит.
+        // Under a group with its own space the shading colours go by the link into the group space
+        // (brief S1-20, R9; `research/27` §6.7) — the check is by the same link: 'the same link as
+        // for the colour' (`research/26` §6.9; `research/27` §18.2): for any source, identity —
+        // only for equal profiles; gray in a CMYK group — the curve K, as for the colour. In a soft
+        // mask — the link of the service profile of the source into the service gray of the mask,
+        // by the same path as the colour (`research/27` §18.3 item 3): one channel, 16 bits.
         if matches!(self.target, Target::MaskGray) {
             let model = mask_model(&leaf_from(leaf));
             if model == crate::link::Model::Gray {
@@ -243,8 +244,8 @@ impl Converter<'_> {
             && !group.is_plates()
         {
             let group = group.clone();
-            // Device-пространство устройства RGB или серого (бриф S1-71, Р2) сюда не
-            // доходит: его линейность — «всегда» (`group_linearity`).
+            // A Device space of the RGB or gray device (brief S1-71, R2) does not get here: its
+            // linearity is 'always' (`group_linearity`).
             let gray = matches!(leaf.way, Way::Gray | Way::GrayProfile | Way::Curve)
                 || (group.is_mask() && mask_model(&leaf_from(leaf)) == crate::link::Model::Gray);
             if gray && group.model() == crate::link::Model::Cmyk {
@@ -504,8 +505,8 @@ impl Converter<'_> {
     }
 }
 
-/// DeviceGray по стандарту (бриф S1-50, посадка 1) для проверки линейности: u′ от
-/// f32(1 − u/65535), C = M = Y = 0.
+/// DeviceGray by the standard (brief S1-50, part 1) for the linearity check: u′ from f32(1 −
+/// u/65535), C = M = Y = 0.
 fn gray_standard_u(u: u16) -> [u16; 4] {
     [0, 0, 0, quant::unit(1.0 - f32::from(u) / 65535.0)]
 }
@@ -514,9 +515,9 @@ fn gray_standard_u(u: u16) -> [u16; 4] {
 mod tests {
     use super::*;
 
-    /// `research/26` §22.2 п. 3 (случай 132): X вершин, их младшие 16 бит и середина по
-    /// 32-битной сумме; у a и b, переходящих через 0, она 0, а не 32 768 («сначала 16
-    /// бит»); при одном знаке правила совпадают.
+    /// `research/26` §22.2 item 3 (case 132): the X of the vertices, their low 16 bits and the
+    /// midpoint by the 32-bit sum; for a and b crossing 0 it is 0, not 32 768 ('16 bits first');
+    /// with one sign the rules coincide.
     #[test]
     fn wide_codes_case_132() {
         let x0 = [90.0f32, -60.0, 40.0].map(wide);
@@ -535,15 +536,15 @@ mod tests {
             ends,
             &vec![[65_446, 60, 65_496, 0], [65_506, 65_476, 40, 0]]
         );
-        // Один знак: a от 10 до 60 — 65 526 и 65 476 → 65 501 по обоим правилам.
+        // One sign: a from 10 to 60 — 65 526 and 65 476 → 65 501 by both rules.
         let (a, b) = (wide(10.0), wide(60.0));
         assert_eq!((lo(a), lo(b), lo(half(a, b))), (65_526, 65_476, 65_501));
         assert_eq!((u32::from(lo(a)) + u32::from(lo(b))) >> 1, 65_501);
     }
 
-    /// §22.2 п. 2: T — усечение к нулю (c = −0,5 → −32 767, младшие 16 бит — 32 769), за
-    /// ±2³¹ — насыщение; внутренняя середина треугольника — тоже 32-битная; порог M при
-    /// S′ > 1 больше 65 535.
+    /// §22.2 item 2: T is truncation toward zero (c = −0.5 → −32 767, low 16 bits — 32 769), beyond
+    /// ±2³¹ — saturation; the inner midpoint of a triangle is also 32-bit; the threshold M at S′ >
+    /// 1 is greater than 65 535.
     #[test]
     fn wide_codes_rules() {
         assert_eq!((wide(-0.5), lo(wide(-0.5))), (-32_767, 32_769));
@@ -555,7 +556,7 @@ mod tests {
         let Some((middle, _, 1)) = pairs.last() else {
             panic!("{pairs:?}");
         };
-        // X0 + half(X1, X2) = 0 → 0; по 16-битной середине s12 было бы (60 + 65 476) >> 1.
+        // X0 + half(X1, X2) = 0 → 0; by the 16-bit midpoint s12 it would be (60 + 65 476) >> 1.
         assert_eq!(*middle, [0; 4]);
         assert_eq!(threshold(0.0), 1);
         assert_eq!(threshold(2.0), 131_070);

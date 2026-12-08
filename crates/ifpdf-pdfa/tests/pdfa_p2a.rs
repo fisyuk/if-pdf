@@ -1,11 +1,12 @@
-//! Правила П2а на синтетике (бриф S1-60 П2а, проверки 1, 3, 7, 9): на каждое правило —
-//! файл, который его нарушает; файлы прочих случаев его выполняют. Отношения:
-//! - наш набор нарушенных правил П2а = набору, ради которого случай построен (части 1–3;
-//!   файл строится под часть: заявка `pdfaid:part` — номер части);
-//! - с veraPDF (`PDFE_VERAPDF`): наш вердикт по каждой паре «файл, правило П2а» = вердикту
-//!   veraPDF, кроме пар Т-строк (`EXCEPTIONS`); «не проверено» не сравнивается;
-//! - заметки: `pdfa.info_mismatch` (ч.2/3) — ровно при расхождении `/Info` ↔ XMP, в ч.1
-//!   её нет; `pdfa.rdf_shape` — ровно при правильности пакета без нарушения.
+//! The P2a rules on synthetics (brief S1-60 P2a, checks 1, 3, 7, 9): for each rule a file that
+//! violates it; the files of the other cases satisfy it. Relations:
+//! - our set of violated P2a rules = the set the case is built for (parts 1–3; the file is built
+//!   for the part: the claim `pdfaid:part` is the part number);
+//! - with veraPDF (`PDFE_VERAPDF`): our verdict on each pair 'file, P2a rule' = the veraPDF
+//!   verdict, except the pairs of the T rows (`EXCEPTIONS`); 'unchecked' is not compared;
+//! - notes: `pdfa.info_mismatch` (parts 2/3) — exactly on an `/Info` ↔ XMP mismatch, in part 1
+//!   there is none; `pdfa.rdf_shape` — exactly when the shape of the packet is right, with no
+//!   violation.
 mod common;
 
 use std::collections::BTreeSet;
@@ -20,8 +21,8 @@ use ifpdf_pdfa::{A1B, A2B, A3B, RULES, check_bytes};
 
 const PARTS: [&Part; 3] = [&A1B, &A2B, &A3B];
 
-/// Случай: имя, файл под каждую часть, нарушенные правила П2а частей 1, 2, 3 и число
-/// заметок `pdfa.info_mismatch` в ч.2/3.
+/// A case: name, a file for each part, the violated P2a rules of parts 1, 2, 3 and the number of
+/// `pdfa.info_mismatch` notes in parts 2/3.
 struct Case {
     name: &'static str,
     files: [Vec<u8>; 3],
@@ -42,7 +43,7 @@ fn case(
     }
 }
 
-/// Случай `/Info`: ч.1 — правило `one`, ч.2/3 — `notes` заметок.
+/// An `/Info` case: part 1 — rule `one`, parts 2/3 — `notes` notes.
 fn info_case(
     name: &'static str,
     build: impl Fn(u8) -> Vec<u8>,
@@ -55,7 +56,7 @@ fn info_case(
     }
 }
 
-/// Поток со словарём `dict` и данными `data`.
+/// A stream with dictionary `dict` and data `data`.
 fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut body = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
     body.extend_from_slice(data);
@@ -63,8 +64,8 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     body
 }
 
-/// Каталог (1), `/Pages` (2), страница (3), объект 4 — `meta` (нет — `null`, и в каталоге
-/// нет `/Metadata`), объекты `extra` с номера 5, трейлер с `/ID` и `trailer`.
+/// Catalog (1), `/Pages` (2), page (3), object 4 — `meta` (none — `null`, and the catalog has no
+/// `/Metadata`), objects `extra` from number 5, trailer with `/ID` and `trailer`.
 fn file(
     meta: Option<Vec<u8>>,
     catalog: &str,
@@ -87,34 +88,34 @@ fn file(
     pdf(&objects, &format!("{ID} {trailer}"))
 }
 
-/// Пакет с заявкой части `n` и телом `more` (дополнительные `rdf:Description`).
+/// A packet with the claim of part `n` and body `more` (additional `rdf:Description`).
 fn claim(n: u8, more: &str) -> Vec<u8> {
     packet(&format!("{}\n{more}", claim_elements(&n.to_string(), "B")))
 }
 
-/// Годный файл части `n`.
+/// A satisfying file of part `n`.
 fn base(n: u8) -> Vec<u8> {
     file(Some(metadata(&claim(n, ""))), "", "", &[], "")
 }
 
-/// Годный файл с пакетом `packet` в `/Metadata` каталога.
+/// A satisfying file with packet `packet` in the `/Metadata` of the catalog.
 fn with_packet(packet: &[u8]) -> Vec<u8> {
     file(Some(metadata(packet)), "", "", &[], "")
 }
 
-/// Пакет с заголовком `header` вместо обычного.
+/// A packet with header `header` instead of the usual one.
 fn headed(n: u8, header: &str) -> Vec<u8> {
     let text = String::from_utf8(claim(n, "")).unwrap();
     let body = text.split_once("?>").unwrap().1;
     format!("<?xpacket {header}?>{body}").into_bytes()
 }
 
-/// Пакет без `pdfaid` из `claim_elements`, с телом `rdf` внутри `rdf:RDF`.
+/// A packet without `pdfaid` from `claim_elements`, with body `rdf` inside `rdf:RDF`.
 fn raw(rdf: &str) -> Vec<u8> {
     packet(rdf)
 }
 
-/// `rdf:Description` с пространствами `dc`, `xmp`, `pdf` и телом `body`.
+/// An `rdf:Description` with namespaces `dc`, `xmp`, `pdf` and body `body`.
 fn props(body: &str) -> String {
     format!(
         "<rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
@@ -123,7 +124,7 @@ fn props(body: &str) -> String {
     )
 }
 
-/// Файл части `n` с `/Info` (объект 5) и свойствами `body` в пакете каталога.
+/// A file of part `n` with `/Info` (object 5) and properties `body` in the catalog packet.
 fn info(n: u8, info: &str, body: &str) -> Vec<u8> {
     file(
         Some(metadata(&claim(n, &props(body)))),
@@ -134,7 +135,7 @@ fn info(n: u8, info: &str, body: &str) -> Vec<u8> {
     )
 }
 
-/// Пакет `pdfaid` из элементов `body`.
+/// A `pdfaid` packet of elements `body`.
 fn pdfaid(body: &str) -> Vec<u8> {
     raw(&format!(
         "<rdf:Description rdf:about=\"\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\
@@ -142,8 +143,8 @@ fn pdfaid(body: &str) -> Vec<u8> {
     ))
 }
 
-/// Вложенный файл: каталог с `/Names` (если `names`), `/AF` (если `af`), спецификация
-/// (5) со словарём `spec`, поток (6) со словарём `dict` и данными `data`.
+/// An attached file: a catalog with `/Names` (if `names`), `/AF` (if `af`), a specification (5)
+/// with dictionary `spec`, a stream (6) with dictionary `dict` and data `data`.
 fn embedded(n: u8, names: bool, af: bool, spec: &str, dict: &str, data: &[u8]) -> Vec<u8> {
     let mut catalog = String::new();
     if names {
@@ -164,21 +165,21 @@ fn embedded(n: u8, names: bool, af: bool, spec: &str, dict: &str, data: &[u8]) -
     )
 }
 
-/// Годная спецификация ч.3.
+/// A satisfying specification of part 3.
 const SPEC: &str = "/F (a.txt) /UF (a.txt) /AFRelationship /Data";
-/// MIME потока.
+/// The MIME of the stream.
 const PLAIN: &str = "/Subtype /text#2Fplain";
 
-/// Вложенный файл ч.1–3 с годной спецификацией и содержимым `data`.
+/// An attached file of parts 1–3 with a satisfying specification and content `data`.
 fn attached(n: u8, data: &[u8]) -> Vec<u8> {
     embedded(n, true, true, SPEC, "/Subtype /application#2Fpdf", data)
 }
 
-/// Нарушения строки 48 у годного вложения не-PDF/A по частям.
+/// Violations of row 48 for a satisfying non-PDF/A attachment, by part.
 const ATTACHED: [&[&str]; 3] = [&["6.1.11-1", "6.1.11-2"], &["6.8-5"], &[]];
 
-/// Т33 (П2б-1): спецификация (5) со словарём `spec` и `/EF << ef >>`, поток (6) `text/plain`;
-/// аннотация `FileAttachment` (7) с `/FS 5 0 R` на странице, если `annotation`.
+/// T33 (P2b-1): a specification (5) with dictionary `spec` and `/EF << ef >>`, a stream (6)
+/// `text/plain`; a `FileAttachment` annotation (7) with `/FS 5 0 R` on the page, if `annotation`.
 fn spec_at(n: u8, catalog: &str, spec: &str, ef: &str, annotation: bool) -> Vec<u8> {
     let mut extra = vec![
         format!("<< {spec} /EF << {ef} >> >>").into_bytes(),
@@ -196,14 +197,14 @@ fn spec_at(n: u8, catalog: &str, spec: &str, ef: &str, annotation: bool) -> Vec<
     file(Some(metadata(&claim(n, ""))), catalog, page, &extra, "")
 }
 
-/// Дерево `/EmbeddedFiles` со значением `value`.
+/// An `/EmbeddedFiles` tree with value `value`.
 fn names_with(value: &str) -> String {
     format!("/Names << /EmbeddedFiles << /Names [(a) {value}] >> >>")
 }
 
-/// Т33, массивы по ссылке (ISO 32000-1, 7.3.10): спецификация (5) с `/Type /Foo` на месте —
-/// в дереве `/EmbeddedFiles`, где `/Kids` корня — массив 7 (лист 8), если `kids`, иначе
-/// `/Names` корня — массив 7.
+/// T33, arrays by reference (ISO 32000-1, 7.3.10): a specification (5) with `/Type /Foo` at its
+/// place — in the `/EmbeddedFiles` tree, where `/Kids` of the root is array 7 (leaf 8), if `kids`,
+/// otherwise `/Names` of the root is array 7.
 fn spec_in_tree(n: u8, kids: bool) -> Vec<u8> {
     let mut extra = vec![
         format!("<< /Type /Foo {SPEC} /EF << /F 6 0 R >> >>").into_bytes(),
@@ -221,8 +222,8 @@ fn spec_in_tree(n: u8, kids: bool) -> Vec<u8> {
     file(Some(metadata(&claim(n, ""))), &catalog, "", &extra, "")
 }
 
-/// Т33: аннотация (7) с `/Subtype` по ссылке на имя `FileAttachment` (8) и `/FS` — `fs`;
-/// спецификация (5) с `/Type /Foo`.
+/// T33: an annotation (7) with `/Subtype` by reference to the name `FileAttachment` (8) and `/FS` —
+/// `fs`; a specification (5) with `/Type /Foo`.
 fn fs_by_ref(n: u8, fs: &str) -> Vec<u8> {
     let extra = vec![
         format!("<< /Type /Foo {SPEC} /EF << /F 6 0 R >> >>").into_bytes(),
@@ -239,10 +240,10 @@ fn fs_by_ref(n: u8, fs: &str) -> Vec<u8> {
     )
 }
 
-/// Нарушения спецификации на месте, но не в `/AF`: ч.1 — 6.1.11-1, ч.2 — вложенный не PDF/A,
-/// ч.3 — 6.8-4.
+/// Specification violations at the place, but not in `/AF`: part 1 — 6.1.11-1, part 2 — the
+/// attachment is not PDF/A, part 3 — 6.8-4.
 const PLACED: [&[&str]; 3] = [&["6.1.11-1"], &["6.8-5"], &["6.8-4"]];
-/// То же в дереве `/EmbeddedFiles` (ч.1 — и 6.1.11-2).
+/// The same in the `/EmbeddedFiles` tree (part 1 — and 6.1.11-2).
 const IN_NAMES: [&[&str]; 3] = [&["6.1.11-1", "6.1.11-2"], &["6.8-5"], &["6.8-4"]];
 
 fn cases() -> Vec<Case> {
@@ -260,7 +261,7 @@ fn cases() -> Vec<Case> {
     let no_claim: [&[&str]; 3] = [&["6.7.11-1"], &["6.6.4-1"], &["6.6.4-1"]];
     let text = |value: &str| format!("<rdf:li xml:lang=\"x-default\">{value}</rdf:li>");
     let pdf_minimal = common::minimal(None);
-    // Шифрованный PDF: `/Encrypt` в трейлере — `Document::open` отказывает (`pdf.encrypted`).
+    // An encrypted PDF: `/Encrypt` in the trailer — `Document::open` refuses (`pdf.encrypted`).
     let pdf_encrypted = pdf(
         &[
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -271,11 +272,11 @@ fn cases() -> Vec<Case> {
     );
     vec![
         case("base", base, none),
-        // Строка 44: поток каталога и пакет.
+        // Row 44: the catalog stream and the packet.
         case("no_metadata", |_| file(None, "", "", &[], ""), no_packet),
-        // Проверка 2: `full.pdf` (`full_input()`) — без пакета каталога, текстовый файл в
-        // `/EmbeddedFiles` без MIME и `/AF`; набор — veraPDF (§3 `measurements.md`; 3b — замер
-        // «Посадка P2a») и Т35.
+        // Check 2: `full.pdf` (`full_input()`) — without a catalog packet, a text file in
+        // `/EmbeddedFiles` without MIME and `/AF`; the set is veraPDF (§3 of `measurements.md`; 3b
+        // — the measurement 'Landing P2a') and T35.
         case(
             "full",
             |_| common::full(),
@@ -432,7 +433,7 @@ fn cases() -> Vec<Case> {
             },
             none,
         ),
-        // Строка 47: `pdfaid`.
+        // Row 47: `pdfaid`.
         case(
             "part_space",
             |n| {
@@ -548,7 +549,7 @@ fn cases() -> Vec<Case> {
             },
             no_claim,
         ),
-        // Строка 46: `/Info` ↔ XMP.
+        // Row 46: `/Info` ↔ XMP.
         info_case(
             "info_equal",
             |n| {
@@ -722,7 +723,7 @@ fn cases() -> Vec<Case> {
                 ],
             )
         },
-        // Строка 48: вложенные файлы.
+        // Row 48: attached files.
         case(
             "attached_text",
             |n| embedded(n, true, true, SPEC, PLAIN, b"text"),
@@ -777,8 +778,8 @@ fn cases() -> Vec<Case> {
             |n| attached(n, &with_packet(&claim(3, ""))),
             ATTACHED,
         ),
-        // Т19 (решение координатора 1 первой остановки): шифрование в PDF/A запрещено —
-        // шифрованный вложенный PDF не PDF/A, 6.8-5 нарушено, а не «не проверено».
+        // T19 (coordinator's decision 1 of the first stop): encryption is forbidden in PDF/A — an
+        // encrypted attached PDF is not PDF/A, 6.8-5 is violated, not 'unchecked'.
         case(
             "encrypted_attachment",
             move |n| attached(n, &pdf_encrypted),
@@ -791,7 +792,7 @@ fn cases() -> Vec<Case> {
             },
             none,
         ),
-        // Т33 (П2б-1): место главнее типа; вне мест — по типу.
+        // T33 (P2b-1): the place outranks the type; outside the places — by type.
         case(
             "spec_untyped_stream",
             |n| spec_at(n, "/X 5 0 R", SPEC, "/F 6 0 R", false),
@@ -885,7 +886,7 @@ fn cases() -> Vec<Case> {
     ]
 }
 
-/// Правила П2а части `part` со статусом `Checked`.
+/// P2a rules of part `part` with status `Checked`.
 fn p2a_rules(part: &'static Part) -> Vec<&'static str> {
     RULES
         .iter()
@@ -900,14 +901,14 @@ fn report(bytes: &[u8], part: &'static Part) -> Report {
         part: Some(part),
         ..Options::default()
     };
-    check_bytes(Bytes::from(bytes.to_vec()), &options).expect("проверка")
+    check_bytes(Bytes::from(bytes.to_vec()), &options).expect("check")
 }
 
 fn tail(rule: &str) -> &str {
     rule.split_once(':').map_or(rule, |(_, tail)| tail)
 }
 
-/// Наши нарушенные правила П2а (хвосты id).
+/// Our violated P2a rules (id tails).
 fn ours(report: &Report, part: &'static Part) -> BTreeSet<String> {
     let rules = p2a_rules(part);
     report
@@ -944,7 +945,7 @@ fn each_case_violates_exactly_its_rules() {
             let nested_claim = case.name.starts_with("attached_pdf") && index == 1;
             if !unchecked.is_empty() && !nested_claim {
                 wrong.push(format!(
-                    "{} по {}: не проверено {unchecked:?}",
+                    "{} for {}: unchecked {unchecked:?}",
                     case.name, part.name
                 ));
             }
@@ -961,7 +962,7 @@ fn every_p2a_rule_has_a_violating_case() {
             let covered = cases
                 .iter()
                 .any(|case| case.rules[index].contains(&tail(rule)));
-            assert!(covered, "у {rule} нет случая");
+            assert!(covered, "{rule} has no case");
         }
     }
 }
@@ -1002,9 +1003,8 @@ fn notes_follow_mismatches_and_shape() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Ограничения движка — «не проверено» (`Engine`), не нарушение: UTF-32 по метке, UTF-16
-/// без метки, DTD,
-/// вложенный PDF с заявкой части 2 (проверка вложенного — П3б).
+/// Engine limits — 'unchecked' (`Engine`), not a violation: UTF-32 by the label, UTF-16 without the
+/// label, DTD, an attached PDF with a part 2 claim (checking the attachment is P3b).
 #[test]
 fn engine_limits_are_unchecked() {
     let text = String::from_utf8(claim(2, "")).unwrap();
@@ -1046,26 +1046,27 @@ fn engine_limits_are_unchecked() {
                     .unchecked
                     .iter()
                     .any(|item| item.rule == *rule && item.cause == Cause::Engine),
-                "{name}: {rule} не «не проверено»: {:?}",
+                "{name}: {rule} is not 'unchecked': {:?}",
                 report.unchecked
             );
         }
     }
 }
 
-/// Т-строки: пары «случай, часть, правило», где расхождение с veraPDF названо.
+/// T rows: pairs 'case, part, rule' where the divergence from veraPDF is named.
 const EXCEPTIONS: &[(&str, u8, &str, &str)] = &[
-    // Т33: `/Subtype` аннотации по ссылке на имя `FileAttachment` — значение ключа может быть
-    // косвенным (ISO 32000-1, 7.3.10), `/FS` — место спецификации; veraPDF 1.30.4 такую
-    // аннотацию местом не считает (замер) — «строже, по стандарту».
+    // T33: the `/Subtype` of an annotation by reference to the name `FileAttachment` — the value of
+    // the key may be indirect (ISO 32000-1, 7.3.10), `/FS` is the place of the specification;
+    // veraPDF 1.30.4 does not count such an annotation as a place (measurement) — 'stricter, by the
+    // standard'.
     ("fs_subtype_indirect", 1, "6.1.11-1", "Т33"),
     ("fs_subtype_indirect", 2, "6.8-5", "Т33"),
     ("fs_subtype_indirect", 3, "6.8-4", "Т33"),
     ("fs_subtype_indirect_direct", 1, "6.1.11-1", "Т33"),
     ("fs_subtype_indirect_direct", 2, "6.8-5", "Т33"),
     ("fs_subtype_indirect_direct", 3, "6.8-4", "Т33"),
-    // Т35: без пакета каталога заявки нет — 6.6.4-1 (ч.1 — 6.7.11-1) нарушено; veraPDF без
-    // пакета молчит — «строже, по стандарту».
+    // T35: without a catalog packet there is no claim — 6.6.4-1 (part 1 — 6.7.11-1) is violated;
+    // veraPDF is silent without a packet — 'stricter, by the standard'.
     ("full", 1, "6.7.11-1", "Т35"),
     ("full", 2, "6.6.4-1", "Т35"),
     ("full", 3, "6.6.4-1", "Т35"),
@@ -1078,12 +1079,13 @@ const EXCEPTIONS: &[(&str, u8, &str, &str)] = &[
     ("info_without_packet", 1, "6.7.11-1", "Т35"),
     ("info_without_packet", 2, "6.6.4-1", "Т35"),
     ("info_without_packet", 3, "6.6.4-1", "Т35"),
-    // Т32: два rdf:RDF — запрет XMP (ISO 16684-1, 7.4); veraPDF не ловит — «строже, по стандарту».
+    // T32: two rdf:RDF — forbidden by XMP (ISO 16684-1, 7.4); veraPDF does not catch it —
+    // 'stricter, by the standard'.
     ("two_rdf", 1, "6.7.9-1", "Т32"),
     ("two_rdf", 2, "6.6.2.1-4", "Т32"),
     ("two_rdf", 3, "6.6.2.1-4", "Т32"),
-    // Т35, таблица «Пакет каталога»: при нарушении вида строка 47 — по пакету; veraPDF неверный
-    // пакет не читает и даёт 6.6.4-1 — «мягче, по стандарту».
+    // T35, table 'Catalog packet': on a violation of the shape row 47 is by the packet; veraPDF
+    // does not read an invalid packet and gives 6.6.4-1 — 'more lenient, by the standard'.
     ("typed_node", 1, "6.7.11-1", "Т35"),
     ("typed_node", 2, "6.6.4-1", "Т35"),
     ("typed_node", 3, "6.6.4-1", "Т35"),
@@ -1093,8 +1095,8 @@ const EXCEPTIONS: &[(&str, u8, &str, &str)] = &[
     ("about_mismatch", 1, "6.7.11-1", "Т35"),
     ("about_mismatch", 2, "6.6.4-1", "Т35"),
     ("about_mismatch", 3, "6.6.4-1", "Т35"),
-    // Т35: повтор pdfaid:part — 6.6.4-2 (ISO 16684-1, 6.1: имена уникальны); veraPDF считает
-    // повтор неверной сериализацией (6.6.2.1-4) и заявки не видит (6.6.4-1).
+    // T35: a repeated pdfaid:part — 6.6.4-2 (ISO 16684-1, 6.1: names are unique); veraPDF counts
+    // the repeat as a wrong serialization (6.6.2.1-4) and does not see the claim (6.6.4-1).
     ("part_twice", 1, "6.7.11-2", "Т35"),
     ("part_twice", 2, "6.6.4-2", "Т35"),
     ("part_twice", 3, "6.6.4-2", "Т35"),
@@ -1104,22 +1106,23 @@ const EXCEPTIONS: &[(&str, u8, &str, &str)] = &[
     ("part_twice", 1, "6.7.11-1", "Т35"),
     ("part_twice", 2, "6.6.4-1", "Т35"),
     ("part_twice", 3, "6.6.4-1", "Т35"),
-    // Т34 (ч.1): x-default обязателен, значение — текстовая строка, EF BB BF — PDFDocEncoding:
-    // «строже, по стандарту»; даты без пояса — компоненты (PDF Reference 1.4): «мягче, по стандарту».
+    // T34 (part 1): x-default is required, the value is a text string, EF BB BF is PDFDocEncoding:
+    // 'stricter, by the standard'; dates without a time zone are components (PDF Reference 1.4):
+    // 'more lenient, by the standard'.
     ("title_no_default", 1, "6.7.3-2", "Т34"),
     ("title_not_string", 1, "6.7.3-2", "Т34"),
     ("title_utf8_mark", 1, "6.7.3-2", "Т34"),
-    // Пояс veraPDF — UTC (`verapdf_utc`): `dates_no_zone` и `xmp_date_day_only` совпадают.
+    // The veraPDF time zone is UTC (`verapdf_utc`): `dates_no_zone` and `xmp_date_day_only` match.
     ("dates_one_zone", 1, "6.7.3-1", "Т34"),
-    // Т33 (ч.3): MIME по RFC 2045, 5.1 и /Subtype спецификации при отсутствии у потока; 6.8-3,
-    // 6.8-4 — только спецификации с /EF: «мягче, по стандарту».
+    // T33 (part 3): MIME by RFC 2045, 5.1 and the specification `/Subtype` when the stream has
+    // none; 6.8-3, 6.8-4 — only for specifications with /EF: 'more lenient, by the standard'.
     ("attached_mime_rfc", 3, "6.8-1", "Т33"),
     ("attached_mime_on_spec", 3, "6.8-1", "Т33"),
     ("gotor_url_typed", 3, "6.8-3", "Т33"),
     ("gotor_url_typed", 3, "6.8-4", "Т33"),
-    // Т33 (П2б-1): спецификация без /Type с потоком в /EF вне мест и спецификация с иным
-    // /Type в /FS аннотации FileAttachment — вложенные файлы; veraPDF их не видит —
-    // «строже, по стандарту».
+    // T33 (P2b-1): a specification without /Type with a stream in /EF outside the places and a
+    // specification with another /Type in the /FS of a FileAttachment annotation are attached
+    // files; veraPDF does not see them — 'stricter, by the standard'.
     ("spec_untyped_stream", 1, "6.1.11-1", "Т33"),
     ("spec_untyped_stream", 2, "6.8-5", "Т33"),
     ("spec_untyped_stream", 3, "6.8-4", "Т33"),
@@ -1146,13 +1149,16 @@ fn verapdf_agrees_on_p2a_rules() {
     .enumerate()
     {
         let dir = root.join(format!("part{}", index + 1));
-        std::fs::create_dir_all(&dir).expect("папка");
+        std::fs::create_dir_all(&dir).expect("folder");
         for (number, case) in cases.iter().enumerate() {
-            std::fs::write(dir.join(format!("{number}.pdf")), &case.files[index]).expect("файл");
+            std::fs::write(dir.join(format!("{number}.pdf")), &case.files[index]).expect("file");
         }
         let run = vera.validate(&dir, flavour);
         for (number, case) in cases.iter().enumerate() {
-            let outcome = run.files.get(&format!("{number}.pdf")).expect("итог файла");
+            let outcome = run
+                .files
+                .get(&format!("{number}.pdf"))
+                .expect("outcome of the file");
             let report = report(&case.files[index], part);
             let mine_all = ours(&report, part);
             for rule in p2a_rules(part) {
@@ -1160,7 +1166,7 @@ fn verapdf_agrees_on_p2a_rules() {
                     continue;
                 }
                 let tail = tail(rule);
-                let (clause, test) = tail.rsplit_once('-').expect("пункт и номер");
+                let (clause, test) = tail.rsplit_once('-').expect("clause and number");
                 let theirs = outcome.failed(clause, test);
                 let mine = mine_all.contains(tail);
                 pairs += 1;
@@ -1170,13 +1176,13 @@ fn verapdf_agrees_on_p2a_rules() {
                     .any(|(name, part, r, _)| *name == case.name && *part == n && *r == tail);
                 if mine != theirs && !excused {
                     mismatches.push(format!(
-                        "{} {} {tail}: мы {mine}, veraPDF {theirs}",
+                        "{} {} {tail}: ours {mine}, veraPDF {theirs}",
                         case.name, part.name
                     ));
                 }
                 if mine == theirs && excused {
                     mismatches.push(format!(
-                        "{} {} {tail}: исключение не нужно",
+                        "{} {} {tail}: the exception is not needed",
                         case.name, part.name
                     ));
                 }
@@ -1185,22 +1191,22 @@ fn verapdf_agrees_on_p2a_rules() {
     }
     std::fs::remove_dir_all(&root).ok();
     println!(
-        "П2а: пар «файл, правило» {pairs}, расхождений {}",
+        "P2a: 'file, rule' pairs {pairs}, divergences {}",
         mismatches.len()
     );
     assert!(
         mismatches.is_empty(),
-        "расхождения с veraPDF:\n{}",
+        "divergences from veraPDF:\n{}",
         mismatches.join("\n")
     );
 }
 
-/// Пределы (проверка 7): много потоков метаданных и вложенных PDF — без паник, время
-/// линейно, `unchecked` вместо `Err`.
+/// Limits (check 7): many metadata streams and attached PDFs — no panics, the time is linear,
+/// `unchecked` instead of `Err`.
 #[test]
 fn many_streams_stay_linear() {
     let build = |count: usize| {
-        // Каждый поток с `bytes` в заголовке: его пакет действительно читается.
+        // Every stream with `bytes` in the header: its packet is actually read.
         let packet = headed(2, "begin=\"\" id=\"W5M0MpCehiHzreSzNTczkc9d\" bytes=\"1\"");
         let mut extra = Vec::new();
         let mut dicts = String::new();
@@ -1245,9 +1251,9 @@ fn many_streams_stay_linear() {
     );
 }
 
-/// Т33 (П2б-1), ревью безопасности: тысячи прямых спецификаций в одном узле дерева
-/// `/EmbeddedFiles` и тысячи спецификаций без `/Type` с общим `/EF` — время линейно, без
-/// паник; каждая спецификация опознана.
+/// T33 (P2b-1), security review: thousands of direct specifications in one node of the
+/// `/EmbeddedFiles` tree and thousands of specifications without `/Type` with a common `/EF` — the
+/// time is linear, no panics; every specification is recognized.
 #[test]
 fn many_specs_stay_linear() {
     let tree = |count: usize| {
@@ -1270,7 +1276,8 @@ fn many_specs_stay_linear() {
         for index in 0..count {
             specs.push_str(&format!("<< /F (a{index}) /UF (a{index}) /EF 6 0 R >> "));
         }
-        // Общий `/EF` растёт вместе с числом спецификаций: перебор его на каждой — квадрат.
+        // The common `/EF` grows with the number of specifications: scanning it on each one is
+        // quadratic.
         let ef: String = (0..count / 5)
             .map(|index| format!("/K{index} 2 0 R "))
             .collect();
@@ -1314,9 +1321,9 @@ fn many_specs_stay_linear() {
     }
 }
 
-/// Т33, ревью безопасности (решение 3 по остановке П2б-1): тысячи прямых спецификаций в
-/// косвенном массиве `/AF` каталога (ч.3) — сверка с найденными спецификациями линейна, без
-/// паник; каждая опознана местом (`/Type /Foo`) и связана с `/AF`.
+/// T33, security review (decision 3 on the P2b-1 stop): thousands of direct specifications in the
+/// indirect `/AF` array of the catalog (part 3) — the comparison with the found specifications is
+/// linear, no panics; each is recognized by place (`/Type /Foo`) and linked with `/AF`.
 #[test]
 fn many_direct_af_specs_stay_linear() {
     let build = |count: usize| {
@@ -1347,7 +1354,7 @@ fn many_direct_af_specs_stay_linear() {
                 .filter(|finding| finding.rule == rule)
                 .count()
         };
-        // Нет `/AFRelationship` — у каждой; не элемент `/AF` — ни у одной.
+        // No `/AFRelationship` — on every one; not an element of `/AF` — on none.
         assert_eq!(count_of("pdfa3:6.8-3"), count, "{:?}", report.unchecked);
         assert_eq!(count_of("pdfa3:6.8-4"), 0);
         start.elapsed()
@@ -1359,7 +1366,7 @@ fn many_direct_af_specs_stay_linear() {
     );
 }
 
-/// Невмешательство и детерминизм (проверка 9): две проверки одного файла — один отчёт.
+/// Non-interference and determinism (check 9): two checks of one file — one report.
 #[test]
 fn reports_are_deterministic() {
     for case in cases() {
@@ -1371,7 +1378,7 @@ fn reports_are_deterministic() {
     }
 }
 
-/// Проверка с потолками шагов `items` и распаковки `decoded`.
+/// A check with the ceilings of steps `items` and of decompression `decoded`.
 fn limited(bytes: &[u8], part: &'static Part, items: u64, decoded: u64) -> Report {
     let mut options = Options {
         part: Some(part),
@@ -1379,10 +1386,10 @@ fn limited(bytes: &[u8], part: &'static Part, items: u64, decoded: u64) -> Repor
     };
     options.limits.ceiling.items = items;
     options.limits.ceiling.decoded = decoded;
-    check_bytes(Bytes::from(bytes.to_vec()), &options).expect("проверка")
+    check_bytes(Bytes::from(bytes.to_vec()), &options).expect("check")
 }
 
-/// Правила П2а части `part` с хвостом из `tails` или с началом из `prefixes`.
+/// P2a rules of part `part` with a tail from `tails` or a start from `prefixes`.
 fn group(part: &'static Part, tails: &[&str], prefixes: &[&str]) -> Vec<&'static str> {
     p2a_rules(part)
         .into_iter()
@@ -1393,7 +1400,7 @@ fn group(part: &'static Part, tails: &[&str], prefixes: &[&str]) -> Vec<&'static
         .collect()
 }
 
-/// Правила пакета строки 44 и правила строк 46, 47 по пакету каталога.
+/// The packet rules of row 44 and the rules of rows 46, 47 by the catalog packet.
 fn packet_and_claim(part: &'static Part) -> (Vec<&'static str>, Vec<&'static str>) {
     if std::ptr::eq(part, &A1B) {
         (
@@ -1408,7 +1415,7 @@ fn packet_and_claim(part: &'static Part) -> (Vec<&'static str>, Vec<&'static str
     }
 }
 
-/// Правила `rules` — все «не проверено» с причиной `cause`; иных `unchecked` П2а нет.
+/// Rules `rules` are all 'unchecked' with cause `cause`; there are no other P2a `unchecked`.
 fn assert_unchecked(
     report: &Report,
     part: &'static Part,
@@ -1425,7 +1432,7 @@ fn assert_unchecked(
             .collect();
         assert!(
             !causes.is_empty() && causes.iter().all(|found| *found == cause),
-            "{what}: {rule} — {causes:?} вместо {cause:?}"
+            "{what}: {rule} — {causes:?} instead of {cause:?}"
         );
     }
     let others: Vec<_> = report
@@ -1434,13 +1441,10 @@ fn assert_unchecked(
         .filter(|item| p2a_rules(part).contains(&item.rule) && !rules.contains(&item.rule))
         .map(|item| (item.rule, item.reason.clone()))
         .collect();
-    assert!(
-        others.is_empty(),
-        "{what}: лишние «не проверено» {others:?}"
-    );
+    assert!(others.is_empty(), "{what}: extra 'unchecked' {others:?}");
 }
 
-/// Пакет с заявкой части `n` и свойством `ex:p` из `children` пустых элементов.
+/// A packet with the claim of part `n` and property `ex:p` of `children` empty elements.
 fn wide(n: u8, children: usize) -> Vec<u8> {
     let inner = "<ex:a/>".repeat(children);
     claim(
@@ -1452,9 +1456,9 @@ fn wide(n: u8, children: usize) -> Vec<u8> {
     )
 }
 
-/// Проверка 7: пакет у `XMP_NODES`. Знаков `<` на 64 меньше предела — пакет читается
-/// (правила по пакету проверены); на один больше — предел движка: правила пакета и
-/// заявки «не проверено» (`Engine`), нарушений нет.
+/// Check 7: a packet at `XMP_NODES`. With 64 fewer `<` signs than the limit the packet is read (the
+/// packet rules are checked); with one more — the engine limit: the packet and claim rules are
+/// 'unchecked' (`Engine`), no violations.
 #[test]
 fn packet_at_node_limit() {
     let limit = ifpdf_xmp::XMP_NODES as usize;
@@ -1462,16 +1466,16 @@ fn packet_at_node_limit() {
     let under = with_packet(&wide(2, limit - 64 - fixed));
     let below = report(&under, &A2B);
     assert_eq!(ours(&below, &A2B), BTreeSet::new());
-    assert_unchecked(&below, &A2B, &[], Cause::Engine, "под пределом");
+    assert_unchecked(&below, &A2B, &[], Cause::Engine, "below the limit");
     let over = with_packet(&wide(2, limit + 1 - fixed));
     let above = report(&over, &A2B);
     assert_eq!(ours(&above, &A2B), BTreeSet::new());
     let (packet, claim) = packet_and_claim(&A2B);
     let all: Vec<&str> = packet.into_iter().chain(claim).collect();
-    assert_unchecked(&above, &A2B, &all, Cause::Engine, "сверх предела");
+    assert_unchecked(&above, &A2B, &all, Cause::Engine, "beyond the limit");
 }
 
-/// Пакет с заявкой части `n` и свойством `ex:p` вложенности `depth` (`rdf:parseType`).
+/// A packet with the claim of part `n` and property `ex:p` of nesting `depth` (`rdf:parseType`).
 fn deep(n: u8, depth: usize) -> Vec<u8> {
     let open = "<ex:p rdf:parseType=\"Resource\">".repeat(depth);
     let close = "</ex:p>".repeat(depth);
@@ -1484,30 +1488,34 @@ fn deep(n: u8, depth: usize) -> Vec<u8> {
     )
 }
 
-/// Проверка 7: глубже `XMP_DEPTH` модель срезана — правила строк 46, 47 «не проверено»
-/// (`Engine`), правила пакета строки 44 — по пакету (вид верен: заметка `pdfa.rdf_shape`);
-/// на 10 уровней мельче предела «не проверено» нет.
+/// Check 7: deeper than `XMP_DEPTH` the model is cut — the rules of rows 46, 47 are 'unchecked'
+/// (`Engine`), the packet rules of row 44 are by the packet (the shape is right: note
+/// `pdfa.rdf_shape`); 10 levels shallower than the limit there is no 'unchecked'.
 #[test]
 fn deep_packet_cuts_claim_rules() {
     for (index, part) in PARTS.into_iter().enumerate() {
         let n = u8::try_from(index + 1).unwrap();
         let shallow = report(&with_packet(&deep(n, ifpdf_xmp::XMP_DEPTH - 10)), part);
         assert_eq!(ours(&shallow, part), BTreeSet::new(), "{}", part.name);
-        assert_unchecked(&shallow, part, &[], Cause::Engine, "мельче предела");
+        assert_unchecked(&shallow, part, &[], Cause::Engine, "below the limit");
         let cut = report(&with_packet(&deep(n, ifpdf_xmp::XMP_DEPTH + 10)), part);
         assert_eq!(ours(&cut, part), BTreeSet::new(), "{}", part.name);
         let (_, claim) = packet_and_claim(part);
-        assert_unchecked(&cut, part, &claim, Cause::Engine, "глубже предела");
+        assert_unchecked(&cut, part, &claim, Cause::Engine, "deeper than the limit");
         let shape = cut
             .notes
             .iter()
             .filter(|note| note.code == "pdfa.rdf_shape")
             .count();
-        assert_eq!(shape, 1, "{}: вид пакета проверен", part.name);
+        assert_eq!(
+            shape, 1,
+            "{}: the shape of the packet is checked",
+            part.name
+        );
     }
 }
 
-/// Поток метаданных со сжатием Flate и пакетом `packet`.
+/// A metadata stream with Flate compression and packet `packet`.
 fn flate_metadata(packet: &[u8]) -> Vec<u8> {
     stream(
         "/Type /Metadata /Subtype /XML /Filter /FlateDecode",
@@ -1515,8 +1523,8 @@ fn flate_metadata(packet: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Проверка 7: бомба в потоке метаданных каталога — сверх `ceiling.decoded` правила пакета
-/// и заявки «не проверено» (`Engine`), правила потока (по словарю) проверены.
+/// Check 7: a bomb in the catalog metadata stream — beyond `ceiling.decoded` the packet and claim
+/// rules are 'unchecked' (`Engine`), the stream rules (by the dictionary) are checked.
 #[test]
 fn metadata_bomb_is_unchecked() {
     for (index, part) in PARTS.into_iter().enumerate() {
@@ -1524,7 +1532,7 @@ fn metadata_bomb_is_unchecked() {
         let bomb = claim(n, &" ".repeat(1 << 20));
         let bytes = file(Some(flate_metadata(&bomb)), "", "", &[], "");
         let report = limited(&bytes, part, u64::MAX, 64 << 10);
-        // ч.1: у потока метаданных каталога `/Filter` — 6.7.2-2 (по словарю).
+        // Part 1: the catalog metadata stream has `/Filter` — 6.7.2-2 (by the dictionary).
         let filtered: BTreeSet<String> = if n == 1 {
             BTreeSet::from(["6.7.2-2".to_owned()])
         } else {
@@ -1535,13 +1543,13 @@ fn metadata_bomb_is_unchecked() {
         let all: Vec<&str> = packet.into_iter().chain(claim).collect();
         assert_unchecked(&report, part, &all, Cause::Engine, part.name);
         let free = limited(&bytes, part, u64::MAX, u64::MAX);
-        assert_unchecked(&free, part, &[], Cause::Engine, "без потолка");
+        assert_unchecked(&free, part, &[], Cause::Engine, "without a ceiling");
     }
 }
 
-/// Проверка 7: поток распаковывается один раз. Пакет каталога (4) и пакет потока 5 — по
-/// `size` байт; оба потока упомянуты ещё раз. Потолок 2,5 × `size` — хватает (каждый поток
-/// распакован раз); 1,5 × `size` — пакет потока 5 «не проверено».
+/// Check 7: a stream is decompressed once. The catalog packet (4) and the packet of stream 5 are
+/// `size` bytes each; both streams are mentioned once more. A ceiling of 2.5 × `size` suffices
+/// (each stream is decompressed once); at 1.5 × `size` the packet of stream 5 is 'unchecked'.
 #[test]
 fn each_stream_is_unpacked_once() {
     let packet = claim(2, &" ".repeat(100_000));
@@ -1562,7 +1570,8 @@ fn each_stream_is_unpacked_once() {
     assert_unchecked(&short, &A2B, &packet_rules, Cause::Engine, "1,5 × size");
 }
 
-/// Вложенный файл ч.2 (поток с `dict` и данными `data`) с номером объекта `6 + 2 × index`.
+/// An attached file of part 2 (a stream with `dict` and data `data`) with object number `6 + 2 ×
+/// index`.
 fn attachments(count: usize, dict: &str, data: &[u8]) -> Vec<u8> {
     let mut names = String::new();
     let mut af = String::new();
@@ -1585,8 +1594,8 @@ fn attachments(count: usize, dict: &str, data: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Проверка 7: бомба во вложенном файле ч.2 — сверх `ceiling.decoded` 6.8-5 «не проверено»
-/// (`Engine`); без потолка тот же файл распакован и не PDF — нарушение.
+/// Check 7: a bomb in an attached file of part 2 — beyond `ceiling.decoded` 6.8-5 is 'unchecked'
+/// (`Engine`); without the ceiling the same file is decompressed and is not PDF — a violation.
 #[test]
 fn attachment_bomb_is_unchecked() {
     let data = ifpdf_cos::testing::zlib(&vec![b' '; 4 << 20]);
@@ -1598,10 +1607,11 @@ fn attachment_bomb_is_unchecked() {
     assert_eq!(ours(&free, &A2B), BTreeSet::from(["6.8-5".to_owned()]));
 }
 
-/// Проверка 7: N вложенных PDF, у каждого в пакете бомба больше `XMP_BUDGET` с заявкой
-/// части 3 (прочитанный пакет дал бы нарушение 6.8-5): общий бюджет распаковки кончается —
-/// 6.8-5 «не проверено» (`Engine`), нарушений нет; время линейно по размеру файла (100
-/// вложений — не больше 15 × время 10: распаковка не растёт с числом бомб).
+/// Check 7: N attached PDFs, each with a bomb in the packet larger than `XMP_BUDGET` with a part 3
+/// claim (a read packet would give a 6.8-5 violation): the common decompression budget runs out —
+/// 6.8-5 is 'unchecked' (`Engine`), no violations; the time is linear in the file size (100
+/// attachments — not more than 15 × the time of 10: decompression does not grow with the number of
+/// bombs).
 #[test]
 fn nested_packet_bombs_share_the_budget() {
     let bomb = claim(3, &" ".repeat(ifpdf_xmp::XMP_BUDGET + (1 << 20)));
@@ -1626,21 +1636,21 @@ fn nested_packet_bombs_share_the_budget() {
             &A2B,
             &["pdfa2:6.8-5"],
             Cause::Engine,
-            "бомбы пакетов",
+            "packet bombs",
         );
         elapsed
     };
     let few = time(10);
     let many = time(100);
-    println!("бомбы пакетов вложенных PDF: 10 — {few:?}, 100 — {many:?}");
+    println!("packet bombs of embedded PDFs: 10 — {few:?}, 100 — {many:?}");
     assert!(
         many < few * 15 + std::time::Duration::from_secs(1),
         "{few:?} → {many:?}"
     );
 }
 
-/// Проверка 7: обход достижимого, оборванный потолком шагов (`Engine`) или битым объектом
-/// (`File`), — правила П2а обхода «не проверено» с этой причиной, а не тихий пропуск.
+/// Check 7: a traversal of the reachable cut off by the step ceiling (`Engine`) or by a broken
+/// object (`File`) — the P2a traversal rules are 'unchecked' with this cause, not a silent skip.
 #[test]
 fn cut_walk_is_unchecked() {
     let dicts: String = (0..200)
@@ -1671,10 +1681,10 @@ fn cut_walk_is_unchecked() {
             "",
         );
         let free = limited(&wide, part, u64::MAX, u64::MAX);
-        assert_unchecked(&free, part, &[], Cause::Engine, "без потолка");
+        assert_unchecked(&free, part, &[], Cause::Engine, "without a ceiling");
         let cut = limited(&wide, part, 100, u64::MAX);
-        assert_unchecked(&cut, part, &walk(part), Cause::Engine, "потолок шагов");
-        // Ключ без значения: файл открывается, объект 7 не разбирается.
+        assert_unchecked(&cut, part, &walk(part), Cause::Engine, "step ceiling");
+        // A key without a value: the file opens, object 7 is not parsed.
         let mut broken_extra = extra.clone();
         broken_extra[2] = b"<< /A >>".to_vec();
         let broken = file(
@@ -1685,13 +1695,14 @@ fn cut_walk_is_unchecked() {
             "",
         );
         let report = limited(&broken, part, u64::MAX, u64::MAX);
-        assert_unchecked(&report, part, &walk(part), Cause::File, "битый объект");
+        assert_unchecked(&report, part, &walk(part), Cause::File, "broken object");
     }
 }
 
-/// Т33: дерево `/EmbeddedFiles` глубже предела обхода — обход оборван: правила строки 48
-/// и пакета (как в `cut_walk_is_unchecked`) «не проверено» (`Engine`), а не тихий пропуск
-/// узла (спецификация с `/Type /Foo` в листе иначе не видна).
+/// T33: the `/EmbeddedFiles` tree deeper than the traversal limit — the traversal is cut off: the
+/// rules of row 48 and of the packet (as in `cut_walk_is_unchecked`) are 'unchecked' (`Engine`),
+/// not a silent skip of the node (a specification with `/Type /Foo` in a leaf is otherwise not
+/// seen).
 #[test]
 fn deep_names_tree_is_unchecked() {
     let depth = 70;
@@ -1718,6 +1729,6 @@ fn deep_names_tree_is_unchecked() {
             packet.into_iter().chain(lines).collect()
         };
         let report = limited(&bytes, part, u64::MAX, u64::MAX);
-        assert_unchecked(&report, part, &rules, Cause::Engine, "глубокое дерево");
+        assert_unchecked(&report, part, &rules, Cause::Engine, "deep tree");
     }
 }

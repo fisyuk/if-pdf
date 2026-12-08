@@ -1,6 +1,6 @@
-//! Правки интерпретатора по брифу S1-14: признаки `stroke` и `intent` (Р2), `i` и
-//! неизвестное намерение (Р14), числа по чтению gs (Р15). Ожидания — отношения: то же,
-//! что `Real::gs` `ifpdf-cos`, то же, что другой путь к тому же состоянию.
+//! The interpreter edits by brief S1-14: the features `stroke` and `intent` (R2), `i` and an
+//! unknown rendering intent (R14), numbers by the gs reading (R15). The expectations are relations:
+//! the same as `Real::gs` of `ifpdf-cos`, the same as another path to the same state.
 mod common;
 
 use common::*;
@@ -9,7 +9,7 @@ use ifpdf_content::{
 };
 use ifpdf_model::{Object, Real};
 
-/// Снимок состояния при рисовании пути.
+/// A snapshot of the state at path drawing.
 #[derive(Clone, Debug, PartialEq)]
 struct Shot {
     segments: Vec<Segment>,
@@ -19,9 +19,9 @@ struct Shot {
     width: f64,
     exact: [f64; 6],
     gs: [f32; 6],
-    /// Путь верхнего узла обтравки.
+    /// The path of the top clip node.
     clip: Vec<Segment>,
-    /// Допуск спрямления верхнего узла обтравки.
+    /// The flattening tolerance of the top clip node.
     clip_flatness: Option<f64>,
 }
 
@@ -69,7 +69,7 @@ fn shot(content: &[u8]) -> Shot {
     shots(content, b"<<>>").1.remove(0)
 }
 
-/// Вещественное лексемы по чтению gs через `ifpdf-cos`.
+/// The real of a token by the gs reading through `ifpdf-cos`.
 fn gs(lexeme: &str) -> f64 {
     let bytes = Page::new(b"", b"<<>>")
         .page_extra(format!("/X {lexeme}").as_bytes())
@@ -85,7 +85,7 @@ fn gs(lexeme: &str) -> f64 {
     f64::from(value)
 }
 
-// ---- Р2: признаки переписи ----
+// ---- R2: census features ----
 
 #[test]
 fn stroke_feature_marks_visible_stroke_only() {
@@ -106,13 +106,13 @@ fn stroke_feature_marks_visible_stroke_only() {
         assert_eq!(run.features.contains(&Feature::Stroke), stroke, "{text}");
         assert_eq!(inks.features.contains(&Feature::Stroke), stroke, "{text}");
     }
-    // Бриф S1-24, Р10 п. 7: с шага 4 обводка готова (R4).
+    // Brief S1-24, R10 item 7: since step 4 the stroke is ready (R4).
     assert_eq!(Feature::Stroke.task(), "R4");
     assert_eq!(Feature::Stroke.name(), "stroke");
 }
 
-/// Обводка в скрытом слое — не признак: «видимая обводка» (Р2). Тот же слой
-/// включённым — признак.
+/// A stroke in a hidden layer is not a feature: 'a visible stroke' (R2). The same layer switched on
+/// is a feature.
 #[test]
 fn hidden_stroke_is_not_a_feature() {
     for (off, stroke) in [(&b" /OFF [20 0 R]"[..], false), (b"", true)] {
@@ -150,11 +150,12 @@ fn intent_feature_from_ri_and_ext_state() {
     assert_eq!(Feature::Intent.task(), "R4");
 }
 
-/// Новые признаки — в конце перечисления: порядок прежних в CSV S1-12 тот же.
+/// The new features are at the end of the enumeration: the order of the old ones in the CSV of
+/// S1-12 is the same.
 #[test]
 fn new_features_come_last() {
     let all = Feature::ALL;
-    // S1-24, Р10 п. 8: `stroke_pattern` — после признаков S1-14.
+    // S1-24, R10 item 8: `stroke_pattern` after the features of S1-14.
     assert_eq!(
         &all[all.len() - 3..],
         &[Feature::Stroke, Feature::Intent, Feature::StrokePattern]
@@ -162,10 +163,9 @@ fn new_features_come_last() {
     assert_eq!(all[all.len() - 4], Feature::InkDrop);
 }
 
-// ---- Р14 ----
+// ---- R14 ----
 
-/// `i` больше 1 — как `1 i` (`research/21` §3.1); меньше — как есть; `/FL` не
-/// зажимается единицей.
+/// `i` greater than 1 is as `1 i` (`research/21` §3.1); less is as is; `/FL` is not clamped to one.
 #[test]
 fn flatness_above_one_is_one() {
     let resources = b"<</ExtGState <</F <</FL 5>>>>>>";
@@ -177,8 +177,8 @@ fn flatness_above_one_is_one() {
     assert_eq!(flat(b"0 0 1 1 re f"), 1.0);
 }
 
-/// Неизвестное имя в `ri` и `/RI` — `RelativeColorimetric`, сброс, а не прежнее;
-/// остальные ключи ExtGState действуют (решение 2026-11-28, п. 3).
+/// An unknown name in `ri` and `/RI` is `RelativeColorimetric`, a reset, not the previous one; the
+/// other ExtGState keys act (decision 2026-11-28, item 3).
 #[test]
 fn unknown_intent_resets_to_relative() {
     let resources = b"<</ExtGState <</B <</RI /Bogus /LW 3>>>>>>";
@@ -196,7 +196,7 @@ fn unknown_intent_resets_to_relative() {
     assert_eq!(shots[0].intent, b"AbsoluteColorimetric");
 }
 
-// ---- Р15: числа по чтению gs ----
+// ---- R15: numbers by the gs reading ----
 
 #[test]
 fn path_color_and_cm_numbers_read_like_gs() {
@@ -215,14 +215,14 @@ fn path_color_and_cm_numbers_read_like_gs() {
         ]
     );
     assert_eq!(shot.fill, vec![gs("0.261699855")]);
-    // Точная матрица — по стандарту, цепочка gs — по чтению gs.
+    // The exact matrix is by the standard, the gs chain is by the gs reading.
     assert_eq!(shot.exact[4], 0.070588235);
     assert_eq!(f64::from(shot.gs[4]), a);
     assert_ne!(shot.gs[4], 0.070588235f64 as f32);
 }
 
-/// За пределом чтения gs — точное значение и `pdf.gs_limit`; целое 2³² − 1 — точно и
-/// молча.
+/// Beyond the gs reading limit: the exact value and `pdf.gs_limit`; the integer 2³² − 1 is exact
+/// and silent.
 #[test]
 fn beyond_gs_reading_is_exact_with_warning() {
     for (content, value, limit) in [
@@ -250,7 +250,7 @@ fn beyond_gs_reading_is_exact_with_warning() {
     }
 }
 
-/// `/Matrix` и `/BBox` формы — по чтению gs, как `cm` и `re` (Р15).
+/// The `/Matrix` and `/BBox` of a form are by the gs reading, as `cm` and `re` (R15).
 #[test]
 fn form_matrix_reads_like_cm() {
     let form = stream(
@@ -275,13 +275,13 @@ fn form_matrix_reads_like_cm() {
     );
 }
 
-/// Узел обтравки несёт допуск спрямления момента, когда обтравка встала (промежуточное
-/// ревью диффа S1-14, п. 5): у `W n` — состояния при `n`, у BBox формы — при `Do`;
-/// позднее `i` его не меняет.
+/// A clip node carries the flattening tolerance of the moment when the clip was set (intermediate
+/// diff review of S1-14, item 5): for `W n` the state at `n`, for a form BBox the state at `Do`; a
+/// later `i` does not change it.
 #[test]
 fn clip_node_keeps_flatness_of_its_moment() {
     let resources = b"<</ExtGState <</F <</FL 5>>>>>>";
-    // Последнее событие — заливка; первое у `W n` — сам путь обтравки.
+    // The last event is a fill; the first one for `W n` is the clip path itself.
     let last = |content: &[u8]| shots(content, resources).1.pop().unwrap();
     let s = last(b"0.5 i 0 0 9 9 re W n 0.25 i 0 0 1 1 re f");
     assert_eq!((s.clip_flatness, s.flatness), (Some(gs("0.5")), gs("0.25")));

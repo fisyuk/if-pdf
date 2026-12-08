@@ -1,13 +1,13 @@
-//! Превью sRGB из композита (бриф S1-21, Р5 п. 3): CMYK₈ × 257 → связь lcms 16 бит
-//! `output` → `rgb` набора (`ifpdf_icc::Options::default()`: Relative,
-//! `HIGHRESPRECALC | BLACKPOINTCOMPENSATION`) → ⌊(v + 128) / 257⌋. Замер З4: это побайтно
-//! связь lcms 8 бит с теми же флагами (`docs/tasks/S1-21/measurements.md`). Серая
-//! цветопроба — та же связь в `gray` набора ([`gray_from_composite`]).
+//! The sRGB preview from the composite (brief S1-21, R5 item 3): CMYK₈ × 257 → the lcms 16-bit link
+//! `output` → `rgb` of the set (`ifpdf_icc::Options::default()`: Relative, `HIGHRESPRECALC |
+//! BLACKPOINTCOMPENSATION`) → ⌊(v + 128) / 257⌋. Measurement Z4: this is byte for byte the lcms
+//! 8-bit link with the same flags (`docs/tasks/S1-21/measurements.md`). The grey proof is the same
+//! link into `gray` of the set ([`gray_from_composite`]).
 
 use ifpdf_icc::{Intent, Limits, Model, Options, Precalc, Profile, Transform};
 use ifpdf_render::{Error, Profiles};
 
-/// Пикселей за вызов `Transform::apply`, если ширина строки не дана.
+/// Pixels per `Transform::apply` call, if the row width is not given.
 const CHUNK: usize = 4096;
 
 /// 16 bits to 8 bits, rounded to nearest: ⌊(v + 128) / 257⌋. It matches the lcms `FROM_16_TO_8`
@@ -18,10 +18,10 @@ pub fn narrow(v: u16) -> u8 {
     ((u32::from(v) + 128) / 257) as u8
 }
 
-/// Связь `output` → `rgb` набора (или `gray` — серая цветопроба, бриф S1-47, П5б, п. 2).
+/// The link `output` → `rgb` of the set (or `gray` — the grey proof, brief S1-47, P5b, item 2).
 pub(crate) struct Link {
     transform: Transform,
-    /// Каналов на пиксель выхода: 3 или 1.
+    /// Channels per output pixel: 3 or 1.
     channels: usize,
 }
 
@@ -30,7 +30,8 @@ impl Link {
         Link::to(profiles, Model::Rgb)
     }
 
-    /// Связь `output` → профиль набора модели `model`: `Model::Gray` — `gray`, иначе `rgb`.
+    /// The link `output` → the set profile of model `model`: `Model::Gray` — `gray`, otherwise
+    /// `rgb`.
     fn to(profiles: &Profiles, model: Model) -> Result<Link, Error> {
         let bytes = profiles.bytes();
         let limits = Limits::default();
@@ -54,7 +55,7 @@ impl Link {
             .map_err(profile)
     }
 
-    /// Пиксели `cmyk` (4 байта) → `out` (3 байта или 1) кусками по `step` пикселей.
+    /// Pixels `cmyk` (4 bytes) → `out` (3 bytes or 1) in pieces of `step` pixels.
     pub(crate) fn apply(&self, cmyk: &[u8], out: &mut [u8], step: usize) -> Result<(), Error> {
         let step = step.max(1);
         let mut input = Vec::with_capacity(4 * step);
@@ -75,8 +76,8 @@ impl Link {
     }
 }
 
-/// Ошибка профиля набора: предел lcms — `icc_memory`, прочее — профиль движка
-/// (`pdf.unsupported`, как у рендера).
+/// The set profile error: the lcms limit — `icc_memory`, anything else — the engine profile
+/// (`pdf.unsupported`, as with the render).
 fn profile(error: ifpdf_icc::Error) -> Error {
     if error.kind == ifpdf_icc::ErrorKind::Limit {
         let limit = Limits::default().max_memory as u64;

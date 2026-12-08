@@ -1,5 +1,5 @@
-//! Состояние графики (табл. 52, 53 ISO 32000-1; ExtGState — табл. 58), путь и
-//! обтравка. Значения — как в файле; устройственные параметры не толкуются.
+//! The graphics state (Tables 52, 53 of ISO 32000-1; ExtGState, Table 58), the path and the clip.
+//! The values are as in the file; device parameters are not interpreted.
 use std::sync::{Arc, OnceLock};
 
 use ifpdf_model::{Name, Object, Value};
@@ -68,7 +68,7 @@ pub enum Clip {
     },
 }
 
-/// Общий узел «вся страница».
+/// The common node 'the whole page'.
 pub(crate) fn page_clip() -> Arc<Clip> {
     static PAGE: OnceLock<Arc<Clip>> = OnceLock::new();
     PAGE.get_or_init(|| Arc::new(Clip::Page)).clone()

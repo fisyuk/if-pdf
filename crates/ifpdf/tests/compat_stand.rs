@@ -1,6 +1,6 @@
-//! Модуль стенда совместимости (бриф S1-47 П6а, «Проверки», «Стенд»): отбор выборки,
-//! заголовки выхода, признак рисования. Заголовки строятся здесь по описанию формата и
-//! читаются модулем обратно.
+//! The module of the compatibility stand (brief S1-47 P6a, 'Checks', 'Stand'): the sample
+//! selection, the output headers, the drawing mark. The headers are built here by the format
+//! description and read back by the module.
 
 mod common;
 
@@ -20,7 +20,7 @@ fn list(names: &[&str]) -> Vec<String> {
     names.iter().map(|s| (*s).to_owned()).collect()
 }
 
-/// Отбор по имени — до прореживания; шаг — каждый 10-й с первого по байтам пути.
+/// Selection by name — before thinning; the step is every 10th from the first by path bytes.
 #[test]
 fn selection() {
     let all = list(&["MAP.tsv", "x/b2-01.pdf", "y/A.PDF", "y/b2-01.pdf.bak"]);
@@ -52,7 +52,7 @@ fn jpeg(w: u16, h: u16) -> Vec<u8> {
     b
 }
 
-/// TIFF `MM` из IFD с тегами 256 (SHORT), 257 (LONG) по одному на кадр.
+/// A `MM` TIFF of IFDs with tags 256 (SHORT), 257 (LONG), one per frame.
 fn tiff(sizes: &[(u16, u32)]) -> Vec<u8> {
     let mut b = b"MM\0*".to_vec();
     b.extend(8u32.to_be_bytes());
@@ -96,7 +96,7 @@ fn headers() {
         frames(Kind::Tiff, &tiff(&[(72, 36), (144, 70_000)])),
         Some(vec![(72, 36), (144, 70_000)])
     );
-    // `tiff64nc` (S1-78): 16 бит на канал, W × H — те же теги (бриф П6б, шаг 2).
+    // `tiff64nc` (S1-78): 16 bit per channel, W × H — the same tags (brief P6b, step 2).
     assert_eq!(device_kind("tiff64nc"), Some(("tif", Kind::Tiff)));
     let mut b16 = b"II*\0".to_vec();
     b16.extend(8u32.to_le_bytes());
@@ -109,8 +109,8 @@ fn headers() {
     }
     b16.extend(0u32.to_le_bytes());
     assert_eq!(frames(Kind::Tiff, &b16), Some(vec![(4099, 65_537)]));
-    // BigTIFF (подпись 43; наш `tiffsep` при 60 008 × 60 008, решение 3 координатора П6б):
-    // смещения по 8 байт, запись IFD — 20 байт, W — LONG8 (тип 16), H — LONG.
+    // BigTIFF (signature 43; our `tiffsep` at 60,008 × 60,008, coordinator decision 3 of P6b):
+    // 8-byte offsets, an IFD entry is 20 bytes, W is LONG8 (type 16), H is LONG.
     let mut big = b"II".to_vec();
     for x in [43u16, 8, 0] {
         big.extend(x.to_le_bytes());
@@ -129,13 +129,13 @@ fn headers() {
     assert_eq!(
         frames(Kind::Tiff, &big),
         None,
-        "BigTIFF со смещением не 8 байт"
+        "BigTIFF with an offset that is not 8 bytes"
     );
     let mut two = pam(3, 2);
     two.extend(pam(5, 1));
     assert_eq!(frames(Kind::Pam, &two), Some(vec![(3, 2), (5, 1)]));
     assert_eq!(frames(Kind::Psd, &psd(640, 480)), Some(vec![(640, 480)]));
-    // Нечитаемый выход — «не читается», без паники.
+    // Unreadable output — 'unreadable', without a panic.
     for kind in [
         Kind::Png,
         Kind::Jpeg,
@@ -149,7 +149,7 @@ fn headers() {
     }
 }
 
-/// Только `q`, `Q`, `cm` — не рисование (замер Г).
+/// Only `q`, `Q`, `cm` — not drawing (measurement G).
 #[test]
 fn drawing_flag() {
     let pdf = common::pdf(&["q 0.1 0 0 0.1 0 0 cm Q", "0 0 m 1 1 l S"]);
@@ -157,8 +157,8 @@ fn drawing_flag() {
     assert_eq!(drawing(b"%PDF-1.7 junk"), None);
 }
 
-/// Выход `tiffsep` страницы `page` (`o<page>.tif`): файл страницы, четыре процессные
-/// пластины и плашки `S<k>` для `k` из `spots`; кадр каждого — `size`.
+/// The `tiffsep` output of page `page` (`o<page>.tif`): the page file, four process
+/// plates and spot ink plates `S<k>` for `k` of `spots`; the frame of each is `size`.
 fn sep(page: u32, spots: std::ops::Range<usize>, size: (u32, u32)) -> Vec<Out> {
     let mut v: Vec<String> = vec![format!("o{page}.tif")];
     for ink in ["Cyan", "Magenta", "Yellow", "Black"] {
@@ -168,43 +168,43 @@ fn sep(page: u32, spots: std::ops::Range<usize>, size: (u32, u32)) -> Vec<Out> {
     v.into_iter().map(|n| (n, Some(vec![size]))).collect()
 }
 
-/// «Плашки сверх 10» (решение координатора по `stop.md` П6а): gs — ровно 10 пластин плашек
-/// на странице, мы — все; лишнее у нас — только пластины плашек такой страницы, общие файлы
-/// равны по кадрам и W × H. Каждое нарушение условия — не этот класс.
+/// 'Spot inks over 10' (coordinator decision on `stop.md` P6a): gs gives exactly 10 spot ink plates
+/// on a page, we give all; the extra at ours is only the spot ink plates of such a page, the common
+/// files are equal by frames and W × H. Every violation of the condition is not this class.
 #[test]
 fn spots_over_ten_class() {
     let a = (72, 36);
     let gs = sep(1, 0..GS_SPOTS, a);
     let ours = sep(1, 0..GS_SPOTS + 3, a);
     assert!(spots_over_ten(&gs, &ours));
-    // Две страницы, у обеих gs упёрся в предел.
+    // Two pages, gs hit the limit on both.
     let two = |n: usize| [sep(1, 0..n, a), sep(2, 0..n, a)].concat();
     assert!(spots_over_ten(&two(GS_SPOTS), &two(GS_SPOTS + 1)));
-    // Лишних файлов нет — не этот класс.
+    // No extra files — not this class.
     assert!(!spots_over_ten(&gs, &gs));
-    // У gs на странице плашек меньше 10 — gs не упирался в предел.
+    // gs has fewer than 10 spot inks on the page — gs did not hit the limit.
     let nine = sep(1, 0..GS_SPOTS - 1, a);
     assert!(!spots_over_ten(&nine, &sep(1, 0..GS_SPOTS, a)));
-    // Вторая страница у gs не упёрлась в предел, лишняя пластина — на ней.
+    // gs did not hit the limit on the second page, the extra plate is on it.
     let gs2 = [sep(1, 0..GS_SPOTS, a), sep(2, 0..3, a)].concat();
     let ours2 = [sep(1, 0..GS_SPOTS, a), sep(2, 0..4, a)].concat();
     assert!(!spots_over_ten(&gs2, &ours2));
-    // Лишний файл — не пластина (страница сверх gs).
+    // The extra file is not a plate (a page beyond gs).
     let mut page = gs.clone();
     page.push(("o2.tif".to_owned(), Some(vec![a])));
     assert!(!spots_over_ten(&gs, &page));
-    // Лишний файл — процессная пластина.
+    // The extra file is a process plate.
     let no_black: Vec<Out> = gs
         .iter()
         .filter(|f| f.0 != "o1(Black).tif")
         .cloned()
         .collect();
     assert!(!spots_over_ten(&no_black, &gs));
-    // Общий файл другого размера.
+    // A common file of another size.
     let mut big = ours.clone();
     big[0].1 = Some(vec![(144, 72)]);
     assert!(!spots_over_ten(&gs, &big));
-    // У нас нет пластины gs — имена gs не подмножество наших.
+    // We have no gs plate — the gs names are not a subset of ours.
     let lost: Vec<Out> = ours
         .iter()
         .filter(|f| f.0 != "o1(S0).tif")
@@ -213,9 +213,9 @@ fn spots_over_ten_class() {
     assert!(!spots_over_ten(&gs, &lost));
 }
 
-/// Графа К11 «не готово рендера / предел» (решение координатора, `stop.md` П6а, второе):
-/// только наш код 1 с `render.not_ready` или `pdf.limit` при выходе gs и коде вне колонки
-/// «Ожидание»; иной код 1 остаётся «красным», код из колонки — (б).
+/// The K11 column 'render not ready / limit' (coordinator decision, `stop.md` P6a, the second):
+/// only our code 1 with `render.not_ready` or `pdf.limit` at a gs output and a code outside the
+/// column 'Expectation'; any other code 1 stays 'red', a code from the column is (b).
 #[test]
 fn render_gap_class() {
     let none: &[&str] = &[];
@@ -227,25 +227,26 @@ fn render_gap_class() {
         render_gap(true, Some(1), "pdf.limit", none),
         Some("pdf.limit")
     );
-    // Иной код 1 при выходе gs — «красное», не графа.
+    // Another code 1 at a gs output — 'red', not a column.
     assert_eq!(render_gap(true, Some(1), "pdf.malformed", none), None);
     assert_eq!(render_gap(true, Some(1), "render.limit", none), None);
     assert_eq!(render_gap(true, Some(1), "", none), None);
-    // Код из колонки — исход (б).
+    // A code from the column is outcome (b).
     assert_eq!(
         render_gap(true, Some(1), "render.not_ready", &["render.not_ready"]),
         None
     );
-    // gs не дал выхода — исход (в); наш код 0 или падение — не отказ.
+    // gs gave no output — outcome (v); our code 0 or a crash — not a refusal.
     assert_eq!(render_gap(false, Some(1), "render.not_ready", none), None);
     assert_eq!(render_gap(true, Some(0), "render.not_ready", none), None);
     assert_eq!(render_gap(true, None, "pdf.limit", none), None);
 }
 
-/// Исход пары вызывающих в К11 (бриф, «Проверки», К11): падение и наш код 1 без `Error:` —
-/// красное и тогда, когда gs выхода не дал; иначе без выхода gs — (в). При выходе gs код 1 —
-/// (б) только с кодом колонки «Ожидание», `render.not_ready` вне колонки — графа, иной код —
-/// красное; код 0 — (а), с «плашками сверх 10» — их графа, с иным расхождением — красное.
+/// Outcome of a caller pair in K11 (brief, 'Checks', K11): a crash and our code 1 without `Error:`
+/// — red also when gs gave no output; otherwise without a gs output — (v). At a gs output code 1 is
+/// (b) only with a code of the 'Expectation' column, `render.not_ready` outside the column — the
+/// column, any other code — red; code 0 is (a), with 'spot inks over 10' — their column, with
+/// another divergence — red.
 #[test]
 fn k11_outcome() {
     let col: &[&str] = &["switch.unsupported"];
@@ -282,8 +283,8 @@ fn k11_outcome() {
         K11::Gap("render.not_ready")
     );
     assert_eq!(outcome(true, None, true, "", none, None), K11::Red);
-    // Решения координатора 1 и 4 (`stop.md` П6б): отказ читателя на входе и поворот gs —
-    // свои графы при выходе gs; без выхода gs — (в), в колонке — (б).
+    // Coordinator decisions 1 and 4 (`stop.md` P6b): a reader refusal on the input and the gs
+    // rotation — their own columns at a gs output; without a gs output — (v), in the column — (b).
     assert_eq!(
         outcome(true, Some(1), false, "pdf.unsupported", none, None),
         K11::Reader("pdf.unsupported")
@@ -325,15 +326,16 @@ fn sheet(size: [f64; 2], trim: [f64; 4], rotate: u16) -> Sheet {
     }
 }
 
-/// Класс поворота `pdfwrite` (решение координатора 4; замер `measurements.md`, П6б):
-/// `/Rotate` другой при равных боксах — эвристика gs, только без `-dAutoRotatePages`; боксы
-/// gs повёрнуты на `/Rotate` входа — у gs `/Rotate` 0 (с ключом) или любой (без ключа).
+/// The `pdfwrite` rotation class (coordinator decision 4; measurement `measurements.md`, P6b): a
+/// different `/Rotate` with equal boxes is a gs heuristic, only without `-dAutoRotatePages`; the
+/// boxes of gs are rotated by the `/Rotate` of the input — gs has `/Rotate` 0 (with the key) or any
+/// (without the key).
 #[test]
 fn rotation_class() {
     let one = |s: &Sheet| vec![s.clone()];
     let page = sheet([200.0, 300.0], [10.0, 20.0, 190.0, 260.0], 0);
     let turned_in = sheet([200.0, 300.0], [10.0, 20.0, 190.0, 260.0], 90);
-    // Те же боксы у gs после переноса поворота 90 в страницу: W и H местами.
+    // The same boxes in gs after moving a rotation of 90 into the page: W and H swapped.
     let turned_gs = |r| sheet([300.0, 200.0], [40.0, 10.0, 280.0, 190.0], r);
     let auto = Sheet {
         rotate: 90,
@@ -342,7 +344,7 @@ fn rotation_class() {
     assert_eq!(rotation(&one(&page), &one(&page), false), None);
     assert_eq!(rotation(&one(&page), &one(&auto), false), Some(ROT_AUTO));
     assert_eq!(rotation(&one(&page), &one(&auto), true), None);
-    // Наш `/Rotate` не 0 при равных боксах — наша ошибка, не класс (ревью диффа П6б, п. 2).
+    // Our `/Rotate` is not 0 with equal boxes — our error, not a class (diff review P6b, item 2).
     assert_eq!(rotation(&one(&auto), &one(&page), false), None);
     for explicit in [false, true] {
         assert_eq!(
@@ -363,7 +365,7 @@ fn rotation_class() {
         ),
         Some(ROT_INPUT)
     );
-    // Иные боксы — не поворот; разное число страниц — не поворот.
+    // Other boxes — not a rotation; a different number of pages — not a rotation.
     let trim = sheet([200.0, 300.0], [0.0, 0.0, 200.0, 300.0], 0);
     assert_eq!(rotation(&one(&page), &one(&trim), false), None);
     assert_eq!(
@@ -374,8 +376,8 @@ fn rotation_class() {
     assert_eq!(rotation(&[page], &[unit], false), None);
 }
 
-/// Признаки `render.not_ready` по строке `Error:` нашего stderr: задачи через `; `,
-/// признаки через `, `, виды в скобках (и со скобками внутри) пропускаются.
+/// The `render.not_ready` features by the `Error:` line of our stderr: tasks via `; `,
+/// features via `, `, kinds in brackets (also with brackets inside) are skipped.
 #[test]
 fn not_ready_causes_parse() {
     let causes = |s: &str| {
@@ -397,19 +399,20 @@ fn not_ready_causes_parse() {
         Ilya: gs_repair (изображение: DCT: поток (1) не разжат; ещё); \
         Ilya: text_unembedded, gs_repair (шрифт вне карты /ZapfDingbats)";
     assert_eq!(causes(kinds).as_deref(), Some("gs_repair text_unembedded"));
-    // Без места входа и страницы (`Display` ошибки рендера).
+    // Without the place of the input and page (`Display` of the render error).
     let bare = "Error: render.not_ready: R5+: transfer";
     assert_eq!(causes(bare).as_deref(), Some("transfer"));
-    // Нет строки отказа рендера, незакрытая скобка, признак не из `[a-z0-9_]`.
+    // No render refusal line, an unclosed bracket, a feature not from `[a-z0-9_]`.
     assert_eq!(causes("Error: pdf.limit: x"), None);
     assert_eq!(causes("Error: render.not_ready: R5+: transfer (вид"), None);
     assert_eq!(causes("Error: render.not_ready: R5+: Перенос"), None);
 }
 
-/// Пары [задача, признак] `render.not_ready` (бриф П6б, п. 2): задача целиком, со скобками.
+/// The pairs [task, feature] of `render.not_ready` (brief P6b, item 2): the whole task, with
+/// brackets.
 #[test]
 fn not_ready_pairs() {
-    let pairs = |s: &str| not_ready_causes(s).expect("разбор");
+    let pairs = |s: &str| not_ready_causes(s).expect("parse");
     let line = "Error: render.not_ready: <in>: page 3: R5+: transfer; Ilya: gs_repair (…); \
         R10 (S1-20, шаг 5): x";
     let want = [
@@ -424,14 +427,14 @@ fn not_ready_pairs() {
     assert_eq!(pairs(line), want);
 }
 
-/// Запись `error` и `detail` (бриф П6б, п. 2): путь входа заменён, место снято, кириллица
-/// длиннее 200 байт обрезается по границе символа без паники.
+/// The `error` record and `detail` (brief P6b, item 2): the input path is replaced, the place
+/// removed, Cyrillic longer than 200 bytes is cut at a character boundary without a panic.
 #[test]
 fn error_detail() {
     let input = "/корпус/web/файл.pdf";
     let long = "щ".repeat(150);
     let stderr = format!("Warning: x\nError: pdf.limit: {input}: page 12: {long} {input}\n");
-    let error = error_line(&stderr, input).expect("строка");
+    let error = error_line(&stderr, input).expect("row");
     assert!(!error.contains(input) && error.contains("<in>"), "{error}");
     let d = detail(&error);
     assert!(
@@ -442,7 +445,7 @@ fn error_detail() {
     assert!(d.starts_with('щ'), "{d}");
     assert_eq!(detail("Error: pdf.limit: <in>: глубина 65"), "глубина 65");
     assert_eq!(detail("Error: pdf.limit: глубина 65"), "глубина 65");
-    // Оба вида места в записях `REC` 2 дают одну причину (П6б, графа «отказ читателя»).
+    // Both forms of the place in `REC` 2 records give one cause (P6b, the column 'reader refusal').
     assert_eq!(
         detail("Error: pdf.unsupported: <in>: page 1: внешний поток"),
         detail("Error: pdf.unsupported: <in>: стр. 1: внешний поток")
@@ -450,7 +453,7 @@ fn error_detail() {
     assert_eq!(error_line("Warning: x", input), None);
 }
 
-/// `cov` строки `%8.5f` — целыми в единицах 10⁻⁵ без `f64` (бриф П6б, п. 2).
+/// `cov` of a `%8.5f` line — as integers in units of 10⁻⁵ without `f64` (brief P6b, item 2).
 #[test]
 fn cov_parse() {
     let out = " 0.00007  0.12351  0.00000 99.99999 CMYK OK\nPage 2\n";
@@ -458,8 +461,8 @@ fn cov_parse() {
     assert_eq!(cov("1.5 2 3 4 CMYK OK"), Vec::<[i64; 4]>::new());
 }
 
-/// Число ненулевых, суммы и `z` по каналу на плоскостях 2 × 2 (бриф П6б, «Проверки»,
-/// «Модуль»): `z` — пиксели, где у одной стороны 0, а у другой 1, в любом порядке сторон.
+/// The number of non-zero, the sums and `z` per channel on 2 × 2 planes (brief P6b, 'Checks',
+/// 'Module'): `z` is the pixels where one side has 0 and the other 1, in any order of the sides.
 #[test]
 fn k4_stats_z() {
     let a = [0, 1, 255, 7, 1, 0, 0, 7, 0, 0, 1, 0, 2, 1, 0, 0];
@@ -478,9 +481,9 @@ fn k4_side(w: u32, h: u32, nonzero: u64, sum: u64) -> k4::Side {
     }
 }
 
-/// Допуск К4 (бриф П6б, п. 5) на странице 10 × 10, k = 0: `inkcov` с Δ = 1 пиксель из 100
-/// проходит только с `z` = 1; `ink_cov` с Δ = 1/255 тона одного пикселя — только с 1/255;
-/// «размер», «велика», сверка формулы у нас и у gs.
+/// K4 tolerance (brief P6b, item 5) on a 10 × 10 page, k = 0: `inkcov` with Δ = 1 pixel of 100
+/// passes only with `z` = 1; `ink_cov` with Δ = 1/255 of the tone of one pixel — only with 1/255;
+/// 'size', 'large', the formula check on ours and on gs.
 #[test]
 fn k4_tolerance() {
     use k4::{Dev, Page, page};
@@ -534,8 +537,8 @@ fn k4_tolerance() {
     assert_eq!(page(Dev::Tone, &big, &big, gc, oc, None, None), Page::Big);
 }
 
-/// Файл «страницы» (бриф П6б, п. 5): у стороны строк устройства не столько, сколько кадров,
-/// или у сторон разное число страниц — на 2 и 3 кадрах.
+/// The 'pages' file (brief P6b, item 5): a side has not as many device lines as frames,
+/// or the sides have a different number of pages — on 2 and 3 frames.
 #[test]
 fn k4_pages() {
     assert!(!k4::pages_differ(2, 2, 2, 2));

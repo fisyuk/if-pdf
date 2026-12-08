@@ -1,9 +1,8 @@
-//! Детерминизм (бриф S1-27, Р22, A9): сцена дважды в одном процессе — одни байты;
-//! SHA-256 сцен равны записанным здесь — в `cargo test -p ifpdf-draw` и в
-//! `cargo test --workspace` (другой набор фич `flate2`), на macOS, Linux и Windows (CI
-//! координатора). Обновление `flate2`, `zlib-rs`, `png`, `subsetter` в `Cargo.lock`
-//! пересчитывает эти хеши тем же коммитом; расхождение между сборками или машинами —
-//! остановка.
+//! Determinism (brief S1-27, R22, A9): a scene twice in one process — the same bytes; the SHA-256
+//! of the scenes equal those recorded here — in `cargo test -p ifpdf-draw` and in `cargo test
+//! --workspace` (another set of `flate2` features), on macOS, Linux and Windows (the coordinator's
+//! CI). An update of `flate2`, `zlib-rs`, `png`, `subsetter` in `Cargo.lock` recomputes these
+//! hashes in the same commit; a divergence between builds or machines is a stop.
 mod common;
 
 use common::scenes;
@@ -16,51 +15,52 @@ fn hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Сцена 1 (часть 1).
+/// Scene 1 (part 1).
 const PART1: &str = "8a0debfa193661a82fb2bf7d9e6bfc10d4dd26397600844ddb438125056bf084";
 
-/// Сцена 2 (часть 2).
+/// Scene 2 (part 2).
 const PART2: &str = "15091eed5cc3fb8d98e31f8b814aba2d5bec4415ef6ab0e944c028a93e6f879f";
 
 #[test]
 fn part1_same_bytes_and_golden() {
     let first = scenes::part1().bytes();
     let second = scenes::part1().bytes();
-    assert_eq!(first, second, "две сборки сцены в одном процессе");
-    assert_eq!(hex(&first), PART1, "эталон сцены 1");
+    assert_eq!(first, second, "two builds of the scene in one process");
+    assert_eq!(hex(&first), PART1, "golden of scene 1");
 }
 
 #[test]
 fn part2_same_bytes_and_golden() {
     let first = scenes::part2().bytes();
     let second = scenes::part2().bytes();
-    assert_eq!(first, second, "две сборки сцены в одном процессе");
-    assert_eq!(hex(&first), PART2, "эталон сцены 2");
+    assert_eq!(first, second, "two builds of the scene in one process");
+    assert_eq!(hex(&first), PART2, "golden of scene 2");
 }
 
-/// Сцена 3 (часть 3, A10 без изображений).
+/// Scene 3 (part 3, A10 without images).
 const PART3: &str = "281b006cf2da2ad215cac38f62aff47e7a4b538ca6d09ce8a1531f71f938add1";
 
-/// Сцена 4 (часть 4): листы A10 с JPEG и PNG, трафарет и сырые выборки.
+/// Scene 4 (part 4): the A10 sheets with JPEG and PNG, a stencil mask and raw samples.
 const PART4: &str = "fd2bb8cc8ba0f9c20b896349aaa462b38b2ea1a4beef9fb2b6b25b204a0a3727";
 
-/// Подмножество `pdfetest-sans.ttf` для строки «Hello Привет» (стабильность `subsetter`).
+/// The subset of `pdfetest-sans.ttf` for the string 'Hello Privet' (the second word in Cyrillic)
+/// (`subsetter` stability).
 const SUBSET: &str = "4dafe845385493f8fc7b0a3035b29b409a0bca7a211f62c867230f45dcdd5b58";
 
 #[test]
 fn part3_same_bytes_and_golden() {
     let first = scenes::part3().bytes();
     let second = scenes::part3().bytes();
-    assert_eq!(first, second, "две сборки сцены в одном процессе");
-    assert_eq!(hex(&first), PART3, "эталон сцены 3");
+    assert_eq!(first, second, "two builds of the scene in one process");
+    assert_eq!(hex(&first), PART3, "golden of scene 3");
 }
 
 #[test]
 fn part4_same_bytes_and_golden() {
     let first = scenes::part4().bytes();
     let second = scenes::part4().bytes();
-    assert_eq!(first, second, "две сборки сцены в одном процессе");
-    assert_eq!(hex(&first), PART4, "эталон сцены 4");
+    assert_eq!(first, second, "two builds of the scene in one process");
+    assert_eq!(hex(&first), PART4, "golden of scene 4");
 }
 
 #[test]
@@ -105,6 +105,6 @@ fn subset_golden() {
     assert_eq!(
         hex(&common::data(&doc, file)),
         SUBSET,
-        "эталон подмножества"
+        "golden of the subset"
     );
 }

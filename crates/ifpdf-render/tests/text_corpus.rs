@@ -1,14 +1,14 @@
-//! A7 (бриф S1-18): шрифты готовых страниц корпуса с текстом — сухой прогон
-//! `Fonts::program` (без рендера) и счёт шрифтов при рендере страницы. `#[ignore]`: нужен
-//! список `corpus-private/s118/ready.tsv` основной копии (`docs/tasks/S1-18/method/corpus.sh
+//! A7 (brief S1-18): the fonts of the ready corpus pages with text: a dry run of `Fonts::program`
+//! (without a render) and the count of fonts when a page is rendered. `#[ignore]`: it needs the
+//! list `corpus-private/s118/ready.tsv` of the main copy (`docs/tasks/S1-18/method/corpus.sh
 //! census`).
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test text_corpus -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! В отчёт — только числа и метки `<sha256, 12>-p<N>` (бриф A12): имён шрифтов и файлов
-//! нет.
+//! For the report, only numbers and the labels `<sha256, 12>-p<N>` (brief A12): no names of fonts
+//! and files.
 
 mod common;
 
@@ -21,7 +21,7 @@ use ifpdf_content::{Flow, Font, FontKind, Interpreter, Paint, PaintKind, Sink};
 use ifpdf_font::{Fonts, Library, Limits, Refusal};
 use ifpdf_render::{Error, render};
 
-/// Шрифты показов страницы: по объекту `Arc` (тот же словарь — тот же `Arc`).
+/// The fonts of the page's text shows: by the `Arc` object (the same dictionary is the same `Arc`).
 #[derive(Default)]
 struct Shown {
     fonts: Vec<Arc<Font>>,
@@ -39,9 +39,9 @@ impl Sink for Shown {
     }
 }
 
-/// Строки `ready.tsv`: путь, страница, метка `<sha256, 12>-p<N>`.
+/// The rows of `ready.tsv`: path, page, label `<sha256, 12>-p<N>`.
 fn ready() -> Vec<(String, usize, String)> {
-    let root = gsref::cli::main_checkout().expect("основная копия");
+    let root = gsref::cli::main_checkout().expect("the main copy");
     let list = root.join("corpus-private/s118/ready.tsv");
     let text = std::fs::read_to_string(&list).expect("corpus-private/s118/ready.tsv");
     text.lines()
@@ -53,7 +53,7 @@ fn ready() -> Vec<(String, usize, String)> {
         .collect()
 }
 
-/// Вид отказа для счёта.
+/// The kind of failure for the count.
 fn kind(refusal: &Refusal) -> &'static str {
     match refusal {
         Refusal::Unmapped(_) => "Unmapped",
@@ -66,7 +66,7 @@ fn kind(refusal: &Refusal) -> &'static str {
     }
 }
 
-/// Наибольшее значение и где.
+/// The largest value and where.
 #[derive(Default)]
 struct Max(u64, String);
 
@@ -79,10 +79,10 @@ impl Max {
     }
 }
 
-/// A7: все программы шрифтов готовых страниц с текстом проходят `Fonts::program`; число
-/// граней, отказов по видам, подстановок; затем рендер страницы при 300 dpi — наибольшие
-/// `loads`, `sizes`, опкоды и прогоны байткода, память шрифтов на страницу. Время
-/// сухого прогона — время загрузки шрифтов страницы (A11).
+/// A7: all the font programs of the ready pages with text pass through `Fonts::program`; the number
+/// of faces, failures by kinds, substitutions; then a page render at 300 dpi: the largest `loads`,
+/// `sizes`, opcodes and bytecode runs, the font memory per page. The time of the dry run is the
+/// font load time of the page (A11).
 #[test]
 #[ignore]
 fn ready_fonts_dry_run() {
@@ -95,7 +95,7 @@ fn ready_fonts_dry_run() {
     let mut mismatched = 0u64;
     let mut formats: BTreeMap<String, u64> = BTreeMap::new();
     let mut fonts_total = 0u64;
-    // Шрифты считаются по документу: объект в другой странице того же файла — тот же.
+    // Fonts are counted by document: an object on another page of the same file is the same font.
     let mut counted: BTreeSet<(String, String)> = BTreeSet::new();
     let (mut loads, mut sizes, mut opcodes, mut runs, mut memory, mut programs) = (
         Max::default(),
@@ -130,7 +130,8 @@ fn ready_fonts_dry_run() {
                 continue;
             }
             let outcome = fonts.program(font);
-            // Ключ шрифта в документе — его словарь (`Debug` значения: без имён в отчёте).
+            // The font key in the document is its dictionary (`Debug` of the value: no names in the
+            // report).
             let key = (
                 label.split('-').next().unwrap().to_string(),
                 format!("{:?}", font.value),
@@ -183,8 +184,8 @@ fn ready_fonts_dry_run() {
                 programs.put(f.programs, label);
             }
             Err(Error::NotReady(missing)) => {
-                // Виды отказа — без имён шрифтов (A12): только задача, признаки и
-                // число видов.
+                // Kinds of failure without font names (A12): only the task, the features and the
+                // number of kinds.
                 for m in missing {
                     let features: Vec<&str> = m.features.iter().map(|f| f.name()).collect();
                     *not_ready
@@ -201,19 +202,19 @@ fn ready_fonts_dry_run() {
         }
     }
     eprintln!(
-        "A7: страниц {}, шрифтов (по документу) {fonts_total}, граней {faces}, Type 3 (показов) {type3}",
+        "A7: pages {}, fonts (by document) {fonts_total}, faces {faces}, Type 3 (shows) {type3}",
         rows.len()
     );
     for (format, n) in &formats {
-        eprintln!("A7: грань {format} — {n}");
+        eprintln!("A7: face {format}: {n}");
     }
     for ((kind, why), n) in &refusals {
-        eprintln!("A7: отказ {kind} {why} — {n}");
+        eprintln!("A7: refusal {kind} {why}: {n}");
     }
     for (file, n) in &substitutes {
-        eprintln!("A7: подстановка {file} — {n}");
+        eprintln!("A7: substitution {file}: {n}");
     }
-    eprintln!("A7: тип не по ключу — {mismatched}");
+    eprintln!("A7: type not by key: {mismatched}");
     let limits = ifpdf_render::FontLimits::default();
     for (what, max, limit) in [
         ("loads", &loads, limits.loads),
@@ -229,23 +230,23 @@ fn ready_fonts_dry_run() {
             "-".into()
         };
         eprintln!(
-            "A7: наибольшее {what}\t{}\tпредел {limit}\tзапас {margin}\t{}",
+            "A7: largest {what}\t{}\tlimit {limit}\tmargin {margin}\t{}",
             max.0, max.1
         );
     }
     eprintln!(
-        "A11: загрузка шрифтов страницы (сухой прогон): наибольшая {:.1} мс ({}), в среднем {:.2} мс",
+        "A11: loading the fonts of a page (a dry run): largest {:.1} ms ({}), on average {:.2} ms",
         load_time.0.as_secs_f64() * 1e3,
         load_time.1,
         load_total.as_secs_f64() * 1e3 / rows.len().max(1) as f64
     );
     for (what, n) in &not_ready {
-        eprintln!("A7: не умеем при 300 dpi: {what} — {n}");
+        eprintln!("A7: not supported at 300 dpi: {what}: {n}");
     }
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-/// Значение после разыменования ссылок (не глубже 8).
+/// The value after dereferencing references (not deeper than 8).
 fn deref(
     doc: &ifpdf_model::Document,
     value: Option<ifpdf_model::Value>,
@@ -260,7 +261,7 @@ fn deref(
     None
 }
 
-/// Программа `FontFile3` потомка CIDFontType0 у Type0, распакованная.
+/// The `FontFile3` program of a CIDFontType0 descendant of a Type0, decompressed.
 fn cid_type0_program(doc: &ifpdf_model::Document, font: &Font) -> Option<Vec<u8>> {
     let descendant = deref(doc, deref(doc, font.value.key(b"DescendantFonts"))?.item(0))?;
     let subtype = deref(doc, descendant.key(b"Subtype"))?;
@@ -277,8 +278,8 @@ fn cid_type0_program(doc: &ifpdf_model::Document, font: &Font) -> Option<Vec<u8>
     Some(data)
 }
 
-/// Дробное число в `/W` потомка CIDFontType0 у Type0 (ревью диффа шага 6, п. 2: gs
-/// читает его во `f32`); не CIDFontType0 — `None`.
+/// A fractional number in `/W` of a CIDFontType0 descendant of a Type0 (diff review of step 6, item
+/// 2: gs reads it as `f32`); not CIDFontType0 gives `None`.
 fn cid_type0_fractional_w(doc: &ifpdf_model::Document, font: &Font) -> Option<bool> {
     let descendant = deref(doc, deref(doc, font.value.key(b"DescendantFonts"))?.item(0))?;
     let subtype = deref(doc, descendant.key(b"Subtype"))?;
@@ -308,7 +309,7 @@ fn cid_type0_fractional_w(doc: &ifpdf_model::Document, font: &Font) -> Option<bo
     Some(false)
 }
 
-/// Матрица числами (A12: только числа).
+/// The matrix as numbers (A12: numbers only).
 fn matrix_text(m: &Option<Option<[f64; 6]>>) -> String {
     match m {
         None => "нет".into(),
@@ -323,11 +324,11 @@ fn matrix_text(m: &Option<Option<[f64; 6]>>) -> String {
     }
 }
 
-/// Ревью диффа шага 6, пп. 1–2: программы CIDFontType0 (CFF) на всех страницах переписи
-/// `corpus-private/s118/pages.tsv` — FontMatrix верхнего словаря (есть или нет), матрицы
-/// FD — и итог `Fonts::program` (FontMatrix программы для матрицы символа или отказ).
-/// Программа считается по содержимому; страницы — где показан её шрифт. Ещё — шрифты
-/// CIDFontType0 с дробным числом в `/W` (п. 2). Только числа.
+/// Diff review of step 6, items 1–2: the CIDFontType0 (CFF) programs on all pages of the census
+/// `corpus-private/s118/pages.tsv`: the FontMatrix of the top dictionary (present or not), the FD
+/// matrices, and the result of `Fonts::program` (the program's FontMatrix for the glyph matrix, or
+/// a failure). A program is counted by content; pages are where its font is shown. Also the
+/// CIDFontType0 fonts with a fractional number in `/W` (item 2). Numbers only.
 ///
 /// ```sh
 /// cargo test --release -p ifpdf-render --test text_corpus cid_font_matrices -- --ignored --nocapture
@@ -336,7 +337,7 @@ fn matrix_text(m: &Option<Option<[f64; 6]>>) -> String {
 #[ignore]
 fn cid_font_matrices() {
     use std::hash::{Hash, Hasher};
-    let root = gsref::cli::main_checkout().expect("основная копия");
+    let root = gsref::cli::main_checkout().expect("the main copy");
     let text = std::fs::read_to_string(root.join("corpus-private/s118/pages.tsv"))
         .expect("corpus-private/s118/pages.tsv");
     let mut files: BTreeMap<String, Vec<usize>> = BTreeMap::new();
@@ -351,10 +352,10 @@ fn cid_font_matrices() {
         .into_iter()
         .map(|(path, page, _)| (path, page))
         .collect();
-    // Шрифты CIDFontType0 с дробным `/W` (п. 2): (показов, страниц, готовых страниц).
+    // CIDFontType0 fonts with a fractional `/W` (item 2): (shows, pages, ready pages).
     let mut fractional = (0u64, 0u64, 0u64);
     let limits = Limits::default();
-    // Вид программы → (программ, страниц); программа — по хешу содержимого.
+    // The kind of program → (programs, pages); a program is by the hash of its content.
     let mut classes: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     let mut seen: BTreeSet<(u64, usize)> = BTreeSet::new();
     let (mut pages, mut errors, mut shown_cid) = (0u64, 0u64, 0u64);
@@ -427,14 +428,14 @@ fn cid_font_matrices() {
         }
     }
     eprintln!(
-        "п. 1: страниц {pages}, файлов {}, показов шрифтов CIDFontType0 с FontFile3 {shown_cid}, ошибок прогона {errors}",
+        "item 1: pages {pages}, files {}, shows of CIDFontType0 fonts with FontFile3 {shown_cid}, run errors {errors}",
         files.len()
     );
     for (class, (n, p)) in &classes {
-        eprintln!("п. 1: {class} — программ {n}, страниц {p}");
+        eprintln!("item 1: {class}: programs {n}, pages {p}");
     }
     eprintln!(
-        "п. 2: CIDFontType0 с дробным /W — показов шрифтов {}, страниц {}, из них готовых с текстом {}",
+        "item 2: CIDFontType0 with a fractional /W: font shows {}, pages {}, of them ready with text {}",
         fractional.0, fractional.1, fractional.2
     );
 }

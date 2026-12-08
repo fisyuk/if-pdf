@@ -1,4 +1,4 @@
-//! A3 брифа S1-9, «Пространства рисования» и «Прозрачность».
+//! A3 of brief S1-9, 'Drawing spaces' and 'Transparency'.
 mod common;
 
 use common::*;
@@ -74,7 +74,7 @@ fn icc_lab_and_initial_color() {
 
 #[test]
 fn type3_color() {
-    // d1: цвет глифа не действует — цвет текста.
+    // d1: the glyph colour has no effect — the text colour.
     assert_eq!(
         spaces_of(type3(
             b"0 g BT /T 10 Tf (a) Tj ET",
@@ -83,7 +83,7 @@ fn type3_color() {
         )),
         ["DeviceGray 1 [page]"]
     );
-    // d0: цвет глифа свой, цвет текста (`0 g`) не в счёт.
+    // d0: the glyph has its own colour, the text colour (`0 g`) does not count.
     assert_eq!(
         spaces_of(type3(
             b"0 g BT /T 10 Tf (a) Tj ET",
@@ -92,7 +92,7 @@ fn type3_color() {
         )),
         ["DeviceRGB 3 [page]"]
     );
-    // K4: d0 в глифе, показ в Tr 3.
+    // K4: d0 in a glyph, shown in Tr 3.
     assert!(
         spaces_of(type3(
             b"0 g BT /T 10 Tf 3 Tr (a) Tj ET",
@@ -101,7 +101,7 @@ fn type3_color() {
         ))
         .is_empty()
     );
-    // K6: форма F из глифа в Tr 3, затем со страницы при том же Tr 3.
+    // K6: form F from a glyph in Tr 3, then from the page with the same Tr 3.
     assert_eq!(
         spaces_of(
             type3(
@@ -221,7 +221,7 @@ fn contexts_smask_and_annotation() {
         .obj(102, &form(b"/F Do", "<</XObject <</F 101 0 R>>>>", ""))
     };
     assert_eq!(spaces_of(annotated(b"")), ["DeviceRGB 3 [annotation]"]);
-    // K2: та же форма и на странице.
+    // K2: the same form on the page too.
     assert_eq!(
         spaces_of(annotated(b"/F Do")),
         ["DeviceRGB 3 [page, annotation]"]
@@ -307,7 +307,7 @@ fn image_soft_mask_and_jpx() {
 
 fn transparency(doc: Doc) -> (Option<bool>, Option<bool>, Vec<String>) {
     let data = data(&doc.bytes());
-    let page = data.pages.first().expect("страница");
+    let page = data.pages.first().expect("page");
     (
         page.transparency,
         page.overprint,

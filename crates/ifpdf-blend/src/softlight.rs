@@ -1,33 +1,34 @@
-//! SoftLight (бриф S1-49, посадка 1): ISO 32000-1 §11.3.5, табл. 136, на аддитивных
-//! значениях — у CMYK и плашек дополненных (§11.3.4), как прочие разделимые режимы:
+//! SoftLight (brief S1-49, landing 1): ISO 32000-1 §11.3.5, Table 136, on additive values — for
+//! CMYK and spot colourants complemented (§11.3.4), like the other separable modes:
 //!
-//! B(b, s) = b − (1 − 2s)·b·(1 − b) при s ≤ ½, иначе b + (2s − 1)·(D(b) − b);
-//! D(x) = ((16x − 12)x + 4)x при x ≤ ¼, иначе √x.
+//! B(b, s) = b − (1 − 2s)·b·(1 − b) at s ≤ ½, otherwise b + (2s − 1)·(D(b) − b);
+//! D(x) = ((16x − 12)x + 4)x at x ≤ ¼, otherwise √x.
 //!
-//! 8 бит — целая арифметика gs (`research/27` §5.1; округление стандарт не задаёт) с
-//! таблицами Q и T(b) = round(255·(D(b/255) − b/255)); обе считаются здесь формулами (T —
-//! формулой ISO), чисел из `research/27` нет. От ISO 8 бит отходит меньше чем на единицу.
+//! 8 bits — gs integer arithmetic (`research/27` §5.1; the standard does not define rounding) with
+//! the tables Q and T(b) = round(255·(D(b/255) − b/255)); both are computed here by formulas (T —
+//! by the ISO formula), there are no numbers from `research/27`. At 8 bits it departs from ISO by
+//! less than one.
 //!
-//! 16 бит — по стандарту в `f64` при всех s, итог ⌊65535·B + ½⌋. Правило gs (§16.4) отходит
-//! от ISO больше чем на единицу — ошибка gs О13 ([`Rules::gs_softlight16`]): в режиме gs —
-//! формула §16.4, в работе — ISO со счётом точек, где §16.4 дала бы другое.
+//! 16 bits — per the standard in `f64` for all s, result ⌊65535·B + ½⌋. The gs rule (§16.4) departs
+//! from ISO by more than one — gs error O13 ([`Rules::gs_softlight16`]): in gs mode — the §16.4
+//! formula, in normal operation — ISO with a count of points where §16.4 would give another value.
 
 use crate::depth16::{e, half16};
 use crate::num::d128;
 use crate::rules::Rules;
 
-/// Q(b) = ⌊(b − b²/255)·65536/255 + ½⌋ (§5.1), b = 0…255, точно в целых: (b − b²/255)·65536/255
-/// = 65536·b(255 − b)/65025, половина — 65025/2. Ровно на половине дробь не бывает
-/// (числитель чётный, знаменатель нечётный), поэтому ⌊x + ½⌋ в `double` у gs и здесь — одно.
+/// Q(b) = ⌊(b − b²/255)·65536/255 + ½⌋ (§5.1), b = 0…255, exact in integers: (b − b²/255)·65536/255
+/// = 65536·b(255 − b)/65025, half — 65025/2. Exactly at a half the fraction never occurs (the
+/// numerator is even, the denominator odd), so ⌊x + ½⌋ in `double` in gs and here is the same.
 #[cfg(test)]
 fn q_of(b: i64) -> i32 {
     ((2 * 65536 * b * (255 - b) + 65025) / 130_050) as i32
 }
 
-/// T(b) = round(255·(D(x) − x)), x = b/255, точно в целых. При x ≤ ¼ (b ≤ 63):
-/// 255·(D(x) − x) = (16b³ − 3060b² + 195075b)/65025 ≥ 0; иначе 255·(√x − x) = √(255b) − b, а
-/// round(√n) = k + 1, если n > k² + k (k = ⌊√n⌋), иначе k. Ровно на половине ни одна ветка
-/// не бывает, поэтому направление округления не важно.
+/// T(b) = round(255·(D(x) − x)), x = b/255, exact in integers. At x ≤ ¼ (b ≤ 63): 255·(D(x) − x) =
+/// (16b³ − 3060b² + 195075b)/65025 ≥ 0; otherwise 255·(√x − x) = √(255b) − b, and round(√n) = k + 1
+/// if n > k² + k (k = ⌊√n⌋), otherwise k. Exactly at a half neither branch occurs, so the rounding
+/// direction does not matter.
 #[cfg(test)]
 fn t_of(b: i64) -> i32 {
     if b <= 63 {
@@ -41,8 +42,8 @@ fn t_of(b: i64) -> i32 {
     }
 }
 
-// Ниже — те же Q и T без таблиц и без деления (`f32`), чтобы цикл отрезка векторизовался
-// (скорость, A1 брифа); равенство с [`q_of`], [`t_of`] на всех 256 b — тест
+// Below — the same Q and T without tables and without division (`f32`), so that the span loop
+// vectorises (speed, A1 of the brief); equality with [`q_of`], [`t_of`] on all 256 b — test
 // `fast_equals_exact`.
 
 /// Q(b), b = 0…255: round(x·65536/65025), x = b(255 − b) < 2²⁴.
@@ -51,7 +52,7 @@ fn q_fast(b: i32) -> i32 {
     ((b * (255 - b)) as f32 * (65536.0 / 65025.0) + 0.5) as i32
 }
 
-/// T(b), b = 0…255: при b ≤ 63 — round(N/65025), N = 16b³ − 3060b² + 195075b < 2²⁴; иначе
+/// T(b), b = 0…255: at b ≤ 63 — round(N/65025), N = 16b³ − 3060b² + 195075b < 2²⁴; otherwise
 /// round(√(255b)) − b.
 #[inline(always)]
 fn t_fast(b: i32) -> i32 {
@@ -62,7 +63,7 @@ fn t_fast(b: i32) -> i32 {
     if b <= 63 { poly } else { round }
 }
 
-/// SoftLight 8 бит (§5.1): b, s — дополненные значения 0…255, итог до зажима.
+/// SoftLight 8 bits (§5.1): b, s — complemented values 0…255, result before clamping.
 #[inline(always)]
 pub(crate) fn soft_light8(b: i32, s: i32, rules: &Rules) -> i32 {
     if s < 128 {
@@ -73,8 +74,8 @@ pub(crate) fn soft_light8(b: i32, s: i32, rules: &Rules) -> i32 {
     }
 }
 
-/// SoftLight 16 бит: b, s — дополненные значения 0…65535. По стандарту ([`iso16`]); при
-/// [`Rules::gs_softlight16`] — формула gs ([`gs16`]).
+/// SoftLight 16 bits: b, s — complemented values 0…65535. Per the standard ([`iso16`]); with
+/// [`Rules::gs_softlight16`] — the gs formula ([`gs16`]).
 #[inline(always)]
 pub(crate) fn soft_light16(b: i64, s: i64, rules: &Rules) -> i64 {
     if rules.gs_softlight16 {
@@ -84,15 +85,15 @@ pub(crate) fn soft_light16(b: i64, s: i64, rules: &Rules) -> i64 {
     }
 }
 
-/// 1/65535 и 1/65535².
+/// 1/65535 and 1/65535².
 const INV: f64 = 1.0 / 65535.0;
 const INV2: f64 = 1.0 / (65535.0 * 65535.0);
 
-/// ISO 32000-1 §11.3.5, табл. 136 в `f64`: ⌊65535·B(b/65535, s/65535) + ½⌋. В единицах 16 бит:
-/// при 2s ≤ 65535 — 65535·B = b − (65535 − 2s)·b·(65535 − b)/65535²; иначе
-/// 65535·B = b + (2s − 65535)·E/65535, E = 65535·D(b/65535) − b = √(65535·b) − b при
-/// b > 16383 и 16b³/65535² − 12b²/65535 + 3b при b ≤ 16383 (x ≤ ¼). Произведения целых меньше
-/// 2⁵³ — точны; деления — умножением на обратное (без деления цикл векторизуется).
+/// ISO 32000-1 §11.3.5, Table 136 in `f64`: ⌊65535·B(b/65535, s/65535) + ½⌋. In 16-bit units: at 2s
+/// ≤ 65535 — 65535·B = b − (65535 − 2s)·b·(65535 − b)/65535²; otherwise 65535·B = b + (2s −
+/// 65535)·E/65535, E = 65535·D(b/65535) − b = √(65535·b) − b at b > 16383 and 16b³/65535² −
+/// 12b²/65535 + 3b at b ≤ 16383 (x ≤ ¼). Products of integers below 2⁵³ are exact; divisions are by
+/// multiplying by the reciprocal (without division the loop vectorises).
 #[inline(always)]
 pub(crate) fn iso16(b: i64, s: i64) -> i64 {
     let bf = b as f64;
@@ -109,11 +110,11 @@ pub(crate) fn iso16(b: i64, s: i64) -> i64 {
     (v + 0.5).floor() as i64
 }
 
-/// Формула gs (`research/27` §16.4): при s < 32768 —
-/// b − ⌊((65535 − 2s)·e(b − ⌊b·e(b)/65536⌋) + 32768)/65536⌋, иначе
-/// b + ⌊((2s − 65535)·257·T(⌊b/256⌋) + 32768)/65536⌋ с 8-битной T. Произведения ветки s <
-/// 32768 меньше 2³⁴ — в `f64` точно, ⌊·/65536⌋ — умножение на 2⁻¹⁶ и `floor`; ветка s ≥ 32768
-/// — в `i32` (|(2s − 65535)·257·T| < 2³¹).
+/// The gs formula (`research/27` §16.4): at s < 32768 — b − ⌊((65535 − 2s)·e(b − ⌊b·e(b)/65536⌋) +
+/// 32768)/65536⌋, otherwise b + ⌊((2s − 65535)·257·T(⌊b/256⌋) + 32768)/65536⌋ with the 8-bit T. The
+/// products of the s < 32768 branch are less than 2³⁴ — exact in `f64`, ⌊·/65536⌋ is a
+/// multiplication by 2⁻¹⁶ and `floor`; the s ≥ 32768 branch is in `i32` (|(2s − 65535)·257·T| <
+/// 2³¹).
 #[inline(always)]
 pub(crate) fn gs16(b: i64, s: i64, rules: &Rules) -> i64 {
     const SHIFT: f64 = 1.0 / 65536.0;
@@ -136,7 +137,7 @@ mod tests {
     use crate::depth::{D8, D16, Depth};
     use crate::mode::Mode;
 
-    /// B(b, s) ISO 32000-1 §11.3.5, табл. 136 на долях 0…1 — своё выражение теста.
+    /// B(b, s) of ISO 32000-1 §11.3.5, Table 136 on fractions 0…1 — the test's own expression.
     fn iso(b: f64, s: f64) -> f64 {
         let d = |x: f64| {
             if x <= 0.25 {
@@ -152,8 +153,8 @@ mod tests {
         }
     }
 
-    /// 65535·B для целых b, s 16 бит: ветка s ≤ ½ — точной дробью из целых, другая —
-    /// [`iso`].
+    /// 65535·B for integer b, s of 16 bits: the s ≤ ½ branch — an exact fraction of integers, the
+    /// other one — [`iso`].
     fn iso_units16(b: i64, s: i64) -> f64 {
         if 2 * s <= 65535 {
             let n = (65535 - 2 * s) * b * (65535 - b);
@@ -163,7 +164,8 @@ mod tests {
         }
     }
 
-    /// Два пути к одной T: в целых и та же формула ISO в `f64` с `sqrt`; Q — в целых и в `f64`.
+    /// Two paths to one T: in integers and the same ISO formula in `f64` with `sqrt`; Q — in
+    /// integers and in `f64`.
     #[test]
     fn t_is_iso_formula() {
         for b in 0..256i64 {
@@ -180,8 +182,8 @@ mod tests {
         }
     }
 
-    /// Два пути к одним Q и T: без таблицы (`f32`, цикл отрезка) и точно в целых — на всех
-    /// 256 значениях b.
+    /// Two paths to the same Q and T: without a table (`f32`, span loop) and exact in integers — on
+    /// all 256 values of b.
     #[test]
     fn fast_equals_exact() {
         for b in 0..256 {
@@ -190,8 +192,8 @@ mod tests {
         }
     }
 
-    /// 8 бит: все 65 536 пар — |свой − 255·B_ISO| < 1 (бриф S1-49, A1), в работе и в
-    /// режиме gs одно и то же.
+    /// 8 bits: all 65,536 pairs — |own − 255·B_ISO| < 1 (brief S1-49, A1), the same in normal
+    /// operation and in gs mode.
     #[test]
     fn eight_bit_all_pairs_within_one() {
         let mut worst = (0.0f64, 0, 0);
@@ -206,21 +208,21 @@ mod tests {
                 }
             }
         }
-        assert!(worst.0 < 1.0, "наибольшее |Δ| {worst:?}");
-        eprintln!("8 бит: наибольшее |Δ| {worst:?}");
+        assert!(worst.0 < 1.0, "largest |Δ| {worst:?}");
+        eprintln!("8 bits: largest |Δ| {worst:?}");
     }
 
     fn check16(b: i64, s: i64, worst: &mut (f64, i64, i64)) {
         let own = D16::separable(Mode::SoftLight, b as i32, s as i32, &Rules::ENGINE);
         let d = (f64::from(own) - iso_units16(b, s)).abs();
-        assert!(d <= 0.5 + 1e-9, "b = {b}, s = {s}: свой {own}, |Δ| {d}");
+        assert!(d <= 0.5 + 1e-9, "b = {b}, s = {s}: own {own}, |Δ| {d}");
         if d > worst.0 {
             *worst = (d, b, s);
         }
     }
 
-    /// 16 бит в работе: сетка b шаг 7 × s шаг 61 и 10⁶ случайных пар — |свой − 65535·B_ISO|
-    /// ≤ 0,5 + 10⁻⁹ (бриф S1-49, A1).
+    /// 16 bits in normal operation: the grid b step 7 × s step 61 and 10⁶ random pairs — |own −
+    /// 65535·B_ISO| ≤ 0.5 + 10⁻⁹ (brief S1-49, A1).
     #[test]
     fn sixteen_bit_iso_grid_and_random() {
         let mut worst = (0.0, 0, 0);
@@ -237,10 +239,10 @@ mod tests {
             let (b, s) = (((x >> 33) & 0xffff) as i64, ((x >> 17) & 0xffff) as i64);
             check16(b, s, &mut worst);
         }
-        eprintln!("16 бит: наибольшее |Δ| {worst:?}");
+        eprintln!("16 bits: largest |Δ| {worst:?}");
     }
 
-    /// 16 бит: все 2³² пар (release: `cargo test --release -p ifpdf-blend -- --ignored`).
+    /// 16 bits: all 2³² pairs (release: `cargo test --release -p ifpdf-blend -- --ignored`).
     #[test]
     #[ignore]
     fn sixteen_bit_iso_all_pairs() {
@@ -250,11 +252,11 @@ mod tests {
                 check16(b, s, &mut worst);
             }
         }
-        eprintln!("16 бит, все пары: наибольшее |Δ| {worst:?}");
+        eprintln!("16 bits, all pairs: largest |Δ| {worst:?}");
     }
 
-    /// Два пути к правилу gs §16.4: [`gs16`] (`f64` и `i32`, без таблицы) и та же формула в
-    /// `i64` с T в целых — на сетке b шаг 7 × s шаг 61 и краях.
+    /// Two paths to the gs §16.4 rule: [`gs16`] (`f64` and `i32`, without a table) and the same
+    /// formula in `i64` with T in integers — on the grid b step 7 × s step 61 and the edges.
     #[test]
     fn gs16_equals_integer_formula() {
         let e = |x: i64| x + (x >> 15);
@@ -274,8 +276,8 @@ mod tests {
         }
     }
 
-    /// Три пары, где gs (§16.4) и ISO расходятся больше чем на единицу (`measurements.md`
-    /// §8.6, расчёт формулами): в работе — ISO, в режиме gs — §16.4.
+    /// Three pairs where gs (§16.4) and ISO differ by more than one (`measurements.md` §8.6,
+    /// calculated by formulas): in normal operation — ISO, in gs mode — §16.4.
     #[test]
     fn three_pairs_engine_and_gs() {
         for (b, s, engine, gs) in [

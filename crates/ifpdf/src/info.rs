@@ -1,7 +1,7 @@
-//! Подкоманда `info [--repair] <файл>`: паспорт `ifpdf_info::info` без тикета (Р1). `Data`
-//! — JSON в stdout; заметки — строками `Warning: <код>: <текст>` в stderr. Вход читается
-//! с починкой, как в режиме gs (S1-61 П4): без ключа — все виды, кроме видов «Выбор»; с
-//! `--repair` — все.
+//! The `info [--repair] <file>` subcommand: the passport of `ifpdf_info::info` without a ticket
+//! (R1). `Data` is JSON on stdout; notes are `Warning: <code>: <text>` lines on stderr. The input
+//! is read with repair, as in gs mode (S1-61 P4): without the key all kinds except the 'Choice'
+//! kinds; with `--repair` all.
 
 use std::io::Write;
 
@@ -12,7 +12,7 @@ use crate::gs::parse::REPAIR;
 use crate::{BIN, CliError, fail};
 
 pub(crate) fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    // `--repair` — точное слово, до или после файла; прочее — имя файла.
+    // `--repair` is an exact word, before or after the file; anything else is the file name.
     let repairs = args.iter().filter(|a| *a == REPAIR).count();
     let operands: Vec<&String> = args.iter().filter(|a| *a != REPAIR).collect();
     let ([path], 0 | 1) = (operands.as_slice(), repairs) else {
@@ -36,7 +36,7 @@ pub(crate) fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> 
     }
 }
 
-/// Открыть файл и снять паспорт: JSON с переводом строки и строки предупреждений.
+/// Open the file and take the passport: JSON with a line feed and the warning lines.
 pub(crate) fn report(path: &str, repair: bool) -> Result<(String, Vec<String>), CliError> {
     let doc = open(path, repair)?;
     let report = ifpdf_info::info(&doc, &ifpdf_info::Limits::default())
@@ -52,8 +52,8 @@ pub(crate) fn report(path: &str, repair: bool) -> Result<(String, Vec<String>), 
     Ok((json, notes))
 }
 
-/// Прочитать и открыть PDF с набором починки (`-dPDFSTOPONERROR` у `info` нет). Нет файла
-/// — `input.not_found`; не открылся — код ядра.
+/// Read and open a PDF with the repair set (`info` has no `-dPDFSTOPONERROR`). No file
+/// is `input.not_found`; it did not open — the core code.
 pub(crate) fn open(path: &str, repair: bool) -> Result<Document, CliError> {
     let bytes = std::fs::read(path)
         .map_err(|e| CliError::new("input.not_found", format!("{path}: {e}")))?;

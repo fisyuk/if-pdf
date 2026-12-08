@@ -1,10 +1,9 @@
-//! Правила gs, которые можно выключить для проверки откатов (A2 брифа S1-20).
+//! gs rules that can be switched off to check the rollbacks (A2 of brief S1-20).
 //!
-//! Правила gs включены всегда; ошибки gs (О1–О11 брифа S1-30, О12 брифа S1-40, О13 брифа
-//! S1-49) — поля
-//! `gs_*`: в работе выключены ([`Rules::ENGINE`], по стандарту), в режиме gs включены
-//! ([`Rules::GS`]). Тесты выключают по одному правилу и убеждаются, что хотя бы один
-//! случай без gs ломается (таблица откатов).
+//! The gs rules are always on; gs errors (O1–O11 of brief S1-30, O12 of brief S1-40, O13 of brief
+//! S1-49) are the `gs_*` fields: in normal operation off ([`Rules::ENGINE`], per the standard), in
+//! gs mode on ([`Rules::GS`]). Tests switch off one rule at a time and make sure at least one case
+//! without gs breaks (the rollback table).
 
 /// The `research/27` rule set. Each field is 'the rule applies'.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

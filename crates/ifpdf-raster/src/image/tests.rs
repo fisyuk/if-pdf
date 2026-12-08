@@ -1,11 +1,11 @@
-//! Модульные тесты изображений: формулы §2 и §4 против перебора и случаи
-//! `research/24` §9 (столбец «Ожидается» — замер gs 10.08.0). Без gs.
+//! Unit tests of images: the formulas of §2 and §4 against brute force and the cases of
+//! `research/24` §9 (the 'Expected' column is a gs 10.08.0 measurement). No gs.
 
 use super::place::{Dda, Edge, ceil_div, parallelogram};
 use super::*;
 use crate::region::PixelRect;
 
-/// Детерминированный xorshift.
+/// A deterministic xorshift.
 struct Rng(u64);
 
 impl Rng {
@@ -20,9 +20,9 @@ impl Rng {
     }
 }
 
-// ---------------------------------------------------------------- перебор §2.4–2.6
+// ---------------------------------------------------------------- brute force §2.4–2.6
 
-/// Шаг, промежуток которого содержит центр ячейки `x`, — перебором всех шагов.
+/// The step whose interval contains the centre of the cell `x`, by brute force over all steps.
 fn brute_step(dda: &Dda, x: i64, edge: Edge) -> Option<i64> {
     let c = 256 * x + 128;
     (0..dda.n).find(|&k| {
@@ -56,7 +56,7 @@ fn dda_steps_match_brute_force() {
                     );
                 }
             }
-            // Ячейки всех шагов — объединение ячеек шагов.
+            // The cells of all steps — the union of the cells of the steps.
             let (a0, a1) = dda.all(edge);
             for x in lo..=hi {
                 assert_eq!((a0..a1).contains(&x), brute_step(&dda, x, edge).is_some());
@@ -65,7 +65,7 @@ fn dda_steps_match_brute_force() {
     }
 }
 
-/// §2.4: пол честный и при отрицательной протяжённости; DDA точно ⌊k·D/N⌋.
+/// §2.4: the floor is honest also at a negative extent; the DDA is exactly ⌊k·D/N⌋.
 #[test]
 fn dda_floor_is_honest() {
     let dda = Dda {
@@ -85,8 +85,8 @@ fn dda_floor_is_honest() {
     assert_eq!(ceil_div(-7, 2), -3);
 }
 
-/// Пиксели размещения перебором: у каждого пикселя страницы — отсчёт, промежутки
-/// которого по обеим осям содержат центр (по `Dda::at`, без `step_at` и `cells`).
+/// Placement pixels by brute force: for each pixel of the page — the sample whose intervals on both
+/// axes contain the centre (by `Dda::at`, without `step_at` and `cells`).
 fn brute_ortho(p: &Placement, page: &PixelRect) -> Vec<(i32, i32, u32, u32)> {
     let (along, across) = p.axes();
     let mut out = Vec::new();
@@ -165,7 +165,7 @@ fn ortho_spans_match_brute_force() {
             brute_ortho(&p, &page),
             "{ctm:?} {w}×{h} {branch:?}"
         );
-        // Все закрашенные пиксели — внутри bounds().
+        // All painted pixels are inside bounds().
         let b = p.bounds();
         for (x, y, _, _) in spans_of(&p, &page) {
             assert!(x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1);
@@ -174,9 +174,9 @@ fn ortho_spans_match_brute_force() {
     assert!(checked > 2500);
 }
 
-/// Сдвиг размещения на целое число пикселей (бриф S1-49, посадка 3, правило 3, Ж2):
-/// отсчёты размещения со сдвигом — те же, что без сдвига, смещённые на (dx, dy), у прямых
-/// и косых размещений, и далеко от начала (|X| ≥ 2¹⁶).
+/// Shift of the placement by an integer number of pixels (brief S1-49, part 3, rule 3, Zh2): the
+/// placement samples with the shift are the same as without it, offset by (dx, dy), for straight
+/// and slanted placements, and far from the origin (|X| ≥ 2¹⁶).
 #[test]
 fn offset_shifts_placement_exactly() {
     let mut rng = Rng(0x5149);
@@ -215,9 +215,9 @@ fn offset_shifts_placement_exactly() {
     }
 }
 
-/// Пиксель параллелограмма перебором (§2.6): центр (xc, yc) с y_min ≤ yc < y_max внутри
-/// замкнутого параллелограмма p0 + s·a + t·b (s, t ∈ [0, 1]) и остаётся внутри при
-/// сдвиге вправо на бесконечно малое — это и есть X_l ≤ xc < X_r. Точно в целых.
+/// A parallelogram pixel by brute force (§2.6): the centre (xc, yc) with y_min ≤ yc < y_max inside
+/// the closed parallelogram p0 + s·a + t·b (s, t ∈ [0, 1]) and stays inside when shifted right by
+/// an infinitesimal — that is X_l ≤ xc < X_r. Exact in integers.
 fn brute_inside(quad: &[(i64, i64); 4], xc: i128, yc: i128) -> bool {
     let p0 = (i128::from(quad[0].0), i128::from(quad[0].1));
     let a = (i128::from(quad[1].0) - p0.0, i128::from(quad[1].1) - p0.1);
@@ -252,7 +252,7 @@ fn parallelograms_match_brute_force() {
         y1: 12,
     };
     for case in 0..6000 {
-        // Углы на сетке 1/256 и на кратных 128 (центры) — чтобы ловить ничьи.
+        // Corners on the 1/256 grid and on multiples of 128 (centres) — to catch ties.
         let grid = if case % 2 == 0 { 1 } else { 128 };
         let p0 = (
             rng.range(-512, 1536) / grid * grid,
@@ -288,13 +288,13 @@ fn parallelograms_match_brute_force() {
             }
         }
         want.sort();
-        // У вырожденного (площадь 0) перебор пуст; правило трапеций — тоже.
+        // For a degenerate one (area 0) brute force is empty; the trapezoid rule too.
         assert_eq!(got, want, "{quad:?}");
     }
 }
 
-/// Соседние параллелограммы наклона делят стороны точно: каждый пиксель — не больше
-/// одного отсчёта (§2.6).
+/// Neighbouring slant parallelograms share their sides exactly: each pixel gets at most one sample
+/// (§2.6).
 #[test]
 fn skew_samples_do_not_overlap() {
     let mut rng = Rng(0x5_1717);
@@ -323,11 +323,11 @@ fn skew_samples_do_not_overlap() {
     }
 }
 
-// ---------------------------------------------------------------- случаи §9
+// ---------------------------------------------------------------- cases of §9
 
-/// CTM одного `cm` на базовой матрице страницы (§2.1): [s 0 0 −s 0 Hpx] во float32,
-/// s = f32(dpi/72), Hpx = ⌊H·dpi/72 + 0,5⌋ (H во float32); CTM = (f32(a·s), f32(−b·s),
-/// f32(c·s), f32(−d·s), f32(e·s), f32(−f·s + Hpx)), a…f — float32.
+/// The CTM of one `cm` on the page base matrix (§2.1): [s 0 0 −s 0 Hpx] in float32, s =
+/// f32(dpi/72), Hpx = ⌊H·dpi/72 + 0.5⌋ (H in float32); CTM = (f32(a·s), f32(−b·s), f32(c·s),
+/// f32(−d·s), f32(e·s), f32(−f·s + Hpx)), a…f — float32.
 fn page_ctm(cm: [f64; 6], height: f64, dpi: f64) -> [f32; 6] {
     let s = f64::from((dpi / 72.0) as f32);
     let hpx = (f64::from(height as f32) * dpi / 72.0 + 0.5).floor();
@@ -346,13 +346,13 @@ fn pixels(side: f64, dpi: f64) -> i32 {
     (f64::from(side as f32) * dpi / 72.0 + 0.5).floor() as i32
 }
 
-/// cm «поворот α масштаб s, сдвиг (tx ty)» (§9, «Как читать»).
+/// cm 'rotation α, scale s, shift (tx ty)' (§9, 'How to read').
 fn rot(deg: f64, s: f64, tx: f64, ty: f64) -> [f64; 6] {
     let (sin, cos) = deg.to_radians().sin_cos();
     [s * cos, s * sin, -s * sin, s * cos, tx, ty]
 }
 
-/// Маска `/Mask` случая: ширина, высота, биты по строкам (1 закрывает), `/Decode [1 0]`.
+/// The `/Mask` of the case: width, height, bits by rows (1 masks out), `/Decode [1 0]`.
 struct MaskOf {
     w: u32,
     h: u32,
@@ -360,8 +360,8 @@ struct MaskOf {
     inverted: bool,
 }
 
-/// Случай §9: изображение w × h, значение пластины у каждого отсчёта по строкам
-/// (`plate`), ветка, вид, cm, страница, dpi, ожидаемое «x… y…: строки».
+/// A §9 case: an image w × h, the plate value at each sample by rows (`plate`), the branch, the
+/// kind, cm, the page, dpi, the expected 'x… y…: rows'.
 struct Case {
     id: &'static str,
     w: u32,
@@ -409,7 +409,7 @@ fn case(
     }
 }
 
-/// Диапазон «0–3» или «5».
+/// A range '0–3' or '5'.
 fn range(text: &str) -> (i32, i32) {
     match text.split_once('–') {
         Some((a, b)) => (a.parse().unwrap(), b.parse().unwrap()),
@@ -420,7 +420,7 @@ fn range(text: &str) -> (i32, i32) {
     }
 }
 
-/// Ожидаемая пластина страницы: «x0–1 y0–1: DF 9F / 5F 1F» или «пусто».
+/// The expected plate of the page: 'x0–1 y0–1: DF 9F / 5F 1F' or 'empty'.
 fn expected(text: &str, width: i32, height: i32) -> Vec<u8> {
     let mut plate = vec![0u8; (width * height) as usize];
     if text == "пусто" {
@@ -442,8 +442,8 @@ fn expected(text: &str, width: i32, height: i32) -> Vec<u8> {
     plate
 }
 
-/// Пластина нашего размещения: пиксель берёт значение своего отсчёта; у `/Mask` — если
-/// отсчёт маски у его центра открывает (§5.2).
+/// The plate of our placement: a pixel takes the value of its sample; for `/Mask` — if the mask
+/// sample at its centre opens it (§5.2).
 fn rendered(c: &Case, rules: &Rules) -> Vec<u8> {
     let (width, height) = (pixels(c.page.0, c.dpi), pixels(c.page.1, c.dpi));
     let page = PixelRect {
@@ -500,8 +500,8 @@ fn rendered(c: &Case, rules: &Rules) -> Vec<u8> {
     plate
 }
 
-/// Случаи §9 групп A, B, R и маски M8–M12 (значения пластин — 255 − v у серого, v у
-/// CMYK и красок, FF у закрашенного отсчёта маски).
+/// The §9 cases of groups A, B, R and the masks M8–M12 (plate values — 255 − v for gray, v for CMYK
+/// and colourants, FF for a painted mask sample).
 fn cases() -> Vec<Case> {
     let gray2 = &[0xBF, 0x3F];
     let k2 = &[0x40, 0xC0];
@@ -1159,9 +1159,9 @@ fn cases() -> Vec<Case> {
         "0110",
         false,
     ));
-    // Цепочка float32 матрицы `/Mask` (§5.2; ревью диффа шагов 4–5, п. 4): серое 1×1
-    // с маской 7×1 «0101010» на [s 0 0 2 e 0], s = k/512 pt — там, где цепочка и точная
-    // матрица маски кладут на пиксель разные отсчёты. Ожидается — замер gs 10.08.0
+    // The float32 chain of the `/Mask` matrix (§5.2; diff review of steps 4–5, item 4): gray 1×1
+    // with a 7×1 mask '0101010' on [s 0 0 2 e 0], s = k/512 pt — where the chain and the exact mask
+    // matrix put different samples on a pixel. The expectation is a gs 10.08.0 measurement
     // (`method/mask_f32.py`).
     for (id, k, e, page, expect) in [
         ("F1", 339, 0.125, 2.0, "x0–1 y0–1: .. .. / .. .."),
@@ -1195,7 +1195,7 @@ fn cases() -> Vec<Case> {
     all
 }
 
-/// Случаи, которые расходятся с §9 при правилах `rules`.
+/// Cases that diverge from §9 under the rules `rules`.
 fn failures(rules: &Rules) -> Vec<String> {
     let mut out = Vec::new();
     for c in cases() {
@@ -1207,7 +1207,7 @@ fn failures(rules: &Rules) -> Vec<String> {
     out
 }
 
-/// §9 A, B, R, M8–M12: пиксели и отсчёты — как у gs.
+/// §9 A, B, R, M8–M12: pixels and samples — as in gs.
 #[test]
 fn section_9_geometry_cases_match_ghostscript() {
     let mut report = Vec::new();
@@ -1222,7 +1222,7 @@ fn section_9_geometry_cases_match_ghostscript() {
     assert!(report.is_empty(), "{}", report.join("\n"));
 }
 
-/// A2: откат правила валит хотя бы один случай §9, который его ловит.
+/// A2: a rule rollback fails at least one §9 case that catches it.
 #[test]
 fn geometry_rollbacks_fail_their_cases() {
     let off = |f: fn(&mut Rules)| {
@@ -1234,22 +1234,22 @@ fn geometry_rollbacks_fail_their_cases() {
     for id in ["A2", "A3", "A4", "A10", "A13", "A19", "A21", "A23", "M12"] {
         assert!(
             branches.contains(&id.to_string()),
-            "ветки: {id} ∉ {branches:?}"
+            "branches: {id} ∉ {branches:?}"
         );
     }
     let shift = off(|r| r.shift = false);
     for id in ["B1", "B5"] {
-        assert!(shift.contains(&id.to_string()), "сдвиг: {id} ∉ {shift:?}");
+        assert!(shift.contains(&id.to_string()), "shift: {id} ∉ {shift:?}");
     }
-    // B3 и B4 подгонку не ловят: без неё сдвиг в 1 отсчёт кладёт середину в тот же
-    // пиксель.
+    // B3 and B4 do not catch the fitting: without it the shift to 1 sample puts the middle in the
+    // same pixel.
     let fit = off(|r| r.grid_fit = false);
     for id in ["B7", "B13"] {
-        assert!(fit.contains(&id.to_string()), "подгонка: {id} ∉ {fit:?}");
+        assert!(fit.contains(&id.to_string()), "fitting: {id} ∉ {fit:?}");
     }
-    // B14 откат маски не ловит: изображение и само закрывает один столбец. Правило §5.2
-    // («та же тонкая полоса закрашивает 2 столбца как ImageMask и 1 столбец как /Mask»)
-    // — на самой маске полосы B13: с откатом она закрывает 2 столбца.
+    // B14 does not catch the mask rollback: the image itself masks out one column too. The §5.2
+    // rule ('the same thin strip paints 2 columns as ImageMask and 1 column as /Mask') is on the
+    // strip mask B13 itself: with the rollback it masks out 2 columns.
     let columns = |rules: &Rules| {
         let p = Placement::new(
             &page_ctm([0.2, 0.0, 0.0, 4.0, 1.85, 0.0], 4.0, 72.0),
@@ -1280,24 +1280,26 @@ fn geometry_rollbacks_fail_their_cases() {
         ..Rules::default()
     };
     assert_eq!(columns(&fitted), [1, 2]);
-    // Цепочка float32 матрицы `/Mask`: точная матрица кладёт на пиксель соседний отсчёт.
+    // The float32 chain of the `/Mask` matrix: the exact matrix puts a neighbouring sample on the
+    // pixel.
     let exact = off(|r| r.mask_f32 = false);
     for id in ["F2", "F3", "F4", "F5", "F6"] {
         assert!(
             exact.contains(&id.to_string()),
-            "цепочка /Mask: {id} ∉ {exact:?}"
+            "/Mask chain: {id} ∉ {exact:?}"
         );
     }
-    // Поза и DDA строки случаи §9 не различают (R4, R11 — серые: у наклона то же
-    // правило [a, b)); их ловят два теста ниже.
+    // The pose and the row DDA are not distinguished by the §9 cases (R4, R11 are gray: a slant has
+    // the same rule [a, b)); two tests below catch them.
     assert!(off(|r| r.orientation_by_extents = false).is_empty());
     assert!(off(|r| r.row_dda = false).is_empty());
 }
 
-/// §2.3: поза — по округлённым протяжённостям. CMYK 2×1 A2 с наклоном осей на 2⁻¹⁶
-/// (сдвиг e поправлен так, что M.tx = 0,5 точно и граница отсчётов — снова на центре
-/// пикселя 1) даёт Ry = Cx = 0 — портрет — и те же пиксели, что A2 (замер gs: x1–2,
-/// правило (a, b] ветки CMYK). Откат «по матрице» делает его наклоном с [·, ·).
+/// §2.3: the pose is by the rounded extents. CMYK 2×1 A2 with the axes tilted by 2⁻¹⁶ (the shift e
+/// is corrected so that M.tx = 0.5 exactly and the sample boundary is again at the centre of
+/// pixel 1) gives Ry = Cx = 0 — portrait — and the same pixels as A2 (gs measurement: x1–2, the
+/// rule (a, b] of the CMYK branch). The rollback 'by the matrix' turns it into a slant with
+/// [·, ·).
 #[test]
 fn tiny_skew_is_still_portrait() {
     let a2 = cases().into_iter().find(|c| c.id == "A2").unwrap();
@@ -1328,9 +1330,9 @@ fn tiny_skew_is_still_portrait() {
     assert_ne!(rendered(&c, &by_matrix), want);
 }
 
-/// §2.4, §2.6: DDA строки стартует с начала строки — сторона a = P(i+1, j) − P(i, j)
-/// не зависит от j, сторона b = P(i, j+1) − P(i, j) — от i («b у всех отсчётов строки
-/// одинаков»). Откат «общее округление по i и j» это ломает.
+/// §2.4, §2.6: the row DDA starts from the row start — the side a = P(i+1, j) − P(i, j) does not
+/// depend on j, the side b = P(i, j+1) − P(i, j) — on i ('b is the same for all samples of the
+/// row'). The rollback 'common rounding over i and j' breaks this.
 #[test]
 fn row_dda_restarts_each_row() {
     let check = |rules: &Rules| {
@@ -1358,9 +1360,9 @@ fn row_dda_restarts_each_row() {
     assert!(check(&joint) > 0);
 }
 
-/// Р10 S1-37: углы строки приращением (`row_corners`) = `corner` делением на всех ячейках
-/// 10⁶ случайных размещений — наклон, повороты, отражения, вырожденные матрицы, DDA строки
-/// и общее округление.
+/// R10 S1-37: the row corners by increment (`row_corners`) = `corner` by division on all cells of
+/// 10⁶ random placements — slant, rotations, reflections, degenerate matrices, the row DDA and the
+/// common rounding.
 #[test]
 fn row_corners_equal_corner_on_every_cell() {
     let mut rng = Rng(0x5137_0010);
@@ -1372,7 +1374,7 @@ fn row_corners_equal_corner_on_every_cell() {
     for case in 0..1_000_000 {
         let mut ctm = random_ctm(&mut rng, case % 3 != 0);
         if case % 17 == 0 {
-            // вырожденная: столбцы пропорциональны или нулевые
+            // degenerate: the columns are proportional or zero
             ctm[2] = ctm[0] * 0.5;
             ctm[3] = ctm[1] * 0.5;
         }
@@ -1386,7 +1388,7 @@ fn row_corners_equal_corner_on_every_cell() {
         for j in 0..=h {
             let mut row = p.row_corners(j);
             for i in 0..=w {
-                assert_eq!(row.corner(), p.corner(i, j), "случай {case}: ({i}, {j})");
+                assert_eq!(row.corner(), p.corner(i, j), "case {case}: ({i}, {j})");
                 row.advance();
                 cells += 1;
             }
@@ -1395,7 +1397,7 @@ fn row_corners_equal_corner_on_every_cell() {
     assert!(cells > 10_000_000);
 }
 
-/// ⌊(a + k·b)/c⌋ приращением = делением: знаки, большие a и b, c от 1.
+/// ⌊(a + k·b)/c⌋ by increment = by division: signs, large a and b, c from 1.
 #[test]
 fn floor_steps_equal_floor_div() {
     use super::place::{FloorSteps, floor_div};
@@ -1427,13 +1429,13 @@ fn placement(cm: [f64; 6], w: u32, h: u32, page_h: f64) -> Placement {
     )
 }
 
-/// §4.2: ширина от протяжённости (I10, I11), левый край — по правилу центра; ландшафт
-/// (I12); за краем страницы геометрия сохраняется (I13).
+/// §4.2: the width from the extent (I10, I11), the left edge — by the centre rule; landscape (I12);
+/// beyond the page edge the geometry is kept (I13).
 #[test]
 fn interpolation_rectangles() {
     let rect = |cm, w, h, page_h| placement(cm, w, h, page_h).interpolates(true).unwrap().rect;
     let r = |x0, y0, x1, y1| PixelRect { x0, y0, x1, y1 };
-    // I3: 2 → 3; I10: со сдвигом 0,6 — столбцы 1…3; I11: 0,3…1,7 — один столбец.
+    // I3: 2 → 3; I10: with a shift of 0.6 — columns 1…3; I11: 0.3…1.7 — one column.
     assert_eq!(
         rect([3.0, 0.0, 0.0, 1.0, 0.0, 0.0], 2, 1, 1.0),
         r(0, 0, 3, 1)
@@ -1446,7 +1448,7 @@ fn interpolation_rectangles() {
         rect([1.4, 0.0, 0.0, 1.0, 0.3, 0.0], 2, 1, 1.0),
         r(0, 0, 1, 1)
     );
-    // I1: 8×8 со сдвигом 1,3; I12 — ландшафт [0 8 −8 0 9.3 1.3]; I13 — за левым краем.
+    // I1: 8×8 with a shift of 1.3; I12 — landscape [0 8 −8 0 9.3 1.3]; I13 — beyond the left edge.
     assert_eq!(
         rect([8.0, 0.0, 0.0, 8.0, 1.3, 1.3], 2, 2, 10.0),
         r(1, 1, 9, 9)
@@ -1458,7 +1460,7 @@ fn interpolation_rectangles() {
         rect([8.0, 0.0, 0.0, 8.0, -3.3, 1.3], 2, 2, 10.0),
         r(-3, 1, 5, 9)
     );
-    // Откат «от краёв» (A2) ловит I11.
+    // The rollback 'from the edges' (A2) catches I11.
     let edges = Rules {
         interp_by_extent: false,
         ..Rules::default()
@@ -1475,8 +1477,8 @@ fn interpolation_rectangles() {
     assert_eq!(i11.interpolation().unwrap().rect, r(0, 0, 2, 1));
 }
 
-/// §4.1: 1:1 по обеим осям (I2), 1×1 (I6), наклон (I4) — без интерполяции; 1:1 по одной
-/// оси — с ней (I18); уменьшение — тоже (I9). Признак уменьшения на границе Wout = w.
+/// §4.1: 1:1 on both axes (I2), 1×1 (I6), slant (I4) — without interpolation; 1:1 on one axis —
+/// with it (I18); reduction — also (I9). The reduction flag at the boundary Wout = w.
 #[test]
 fn interpolation_switch_and_shrink_flag() {
     assert!(
@@ -1503,21 +1505,21 @@ fn interpolation_switch_and_shrink_flag() {
         .interpolates(true)
         .unwrap();
     assert_eq!((i18.wout, i18.hout), (3, 2));
-    assert!(!i18.shrinks(), "Wout = w — не уменьшение");
+    assert!(!i18.shrinks(), "Wout = w — not a reduction");
     let i9 = placement([2.0, 0.0, 0.0, 1.0, 0.0, 0.0], 4, 1, 1.0)
         .interpolates(true)
         .unwrap();
     assert_eq!((i9.wout, i9.hout), (2, 1));
     assert!(i9.shrinks());
-    // На 1/256 меньше w: 3 отсчёта на 2,998 пикселя — Wout = 3, ещё не уменьшение;
-    // на 2,99 — Wout = 3 по округлению (|Rx| + 127) >> 8; на 2,5 — 2, уменьшение.
+    // 1/256 less than w: 3 samples over 2.998 pixels — Wout = 3, not yet a reduction; at 2.99 —
+    // Wout = 3 by the rounding (|Rx| + 127) >> 8; at 2.5 — 2, a reduction.
     for (scale, wout, shrinks) in [(3.0 - 1.0 / 512.0, 3, false), (2.49, 2, true)] {
         let p = placement([scale, 0.0, 0.0, 2.0, 0.0, 0.0], 3, 1, 2.0)
             .interpolates(true)
             .unwrap();
         assert_eq!((p.wout, p.shrinks()), (wout, shrinks), "{scale}");
     }
-    // Паттерн: при уменьшении — интерполяция и без /Interpolate (§2.7).
+    // Pattern: on reduction — interpolation even without /Interpolate (§2.7).
     let pattern = Placement::new(
         &page_ctm([2.0, 0.0, 0.0, 1.0, 0.0, 0.0], 1.0, 72.0),
         4,
@@ -1530,24 +1532,21 @@ fn interpolation_switch_and_shrink_flag() {
     assert!(pattern.interpolates(false).is_some());
 }
 
-/// §4.3: сглаживающее увеличение маски при s₁ или s₂ > 2 — граница 2 и 2 ± 10⁻⁵, одна ось.
+/// §4.3: smoothing enlargement of a mask at s₁ or s₂ > 2 — the boundary 2 and 2 ± 10⁻⁵, one axis.
 #[test]
 fn mask_upscale_switch() {
     let ctm = |sx: f64, sy: f64| page_ctm([sx, 0.0, 0.0, sy, 0.0, 0.0], 100.0, 72.0);
-    assert!(!mask_upscale_on(&ctm(4.0, 2.0), 2, 1), "s = 2 — нет");
+    assert!(!mask_upscale_on(&ctm(4.0, 2.0), 2, 1), "s = 2 — no");
     assert!(
         mask_upscale_on(&ctm(4.0 + 2e-5, 2.0), 2, 1),
-        "2 + 10⁻⁵ — есть"
+        "2 + 10⁻⁵ — yes"
     );
     assert!(!mask_upscale_on(&ctm(4.0 - 2e-5, 2.0), 2, 1));
-    assert!(
-        mask_upscale_on(&ctm(1.0, 8.0), 2, 2),
-        "одной оси достаточно"
-    );
-    // I7 (8 на 2 отсчёта — s = 4) и I8 (3 на 2 — 1,5).
+    assert!(mask_upscale_on(&ctm(1.0, 8.0), 2, 2), "one axis is enough");
+    // I7 (8 over 2 samples — s = 4) and I8 (3 over 2 — 1.5).
     assert!(mask_upscale_on(&ctm(8.0, 8.0), 2, 2));
     assert!(!mask_upscale_on(&ctm(3.0, 1.0), 2, 1));
-    // Наклон: длина вектора, а не элемент матрицы.
+    // Slant: the length of the vector, not a matrix element.
     let (sin, cos) = 30f64.to_radians().sin_cos();
     let tilted = page_ctm([4.2 * cos, 4.2 * sin, -sin, cos, 0.0, 0.0], 100.0, 72.0);
     assert!(mask_upscale_on(&tilted, 2, 1));
@@ -1555,8 +1554,8 @@ fn mask_upscale_switch() {
 
 // ---------------------------------------------------------------- §4.4
 
-/// п. 3–4: сумма целых весов выхода близка к 4096·r; веса считаются по окну с
-/// повтором края; постоянный вход даёт постоянный выход при увеличении.
+/// Items 3–4: the sum of the integer output weights is close to 4096·r; the weights are computed
+/// over the window with edge repeat; a constant input gives a constant output on enlargement.
 #[test]
 fn taps_sum_and_edges() {
     let rules = FilterRules::default();
@@ -1574,18 +1573,18 @@ fn taps_sum_and_edges() {
             for i in 0..m {
                 let sum: i64 = taps.of(i).iter().map(|t| i64::from(t.1)).sum();
                 let exact = 4096.0 * r;
-                // Перенос ошибки: остаток e после окна — в (−3/2, 1/2] (усечение к нулю
-                // у отрицательных, п. 4).
+                // Error carry: the remainder e after the window is in (−3/2, 1/2] (truncation
+                // towards zero for negatives, item 4).
                 assert!(
                     (sum as f64 - exact).abs() < 1.5,
-                    "{n}→{m} r {r} i {i}: {sum} против {exact}"
+                    "{n}→{m} r {r} i {i}: {sum} against {exact}"
                 );
                 assert!(taps.of(i).iter().all(|t| t.0 < n));
                 assert!(taps.of(i).windows(2).all(|w| w[0].0 < w[1].0));
             }
         }
     }
-    // I23: ось x 16 бит — сумма 33 или 32 при точной 31,88.
+    // I23: the x axis 16 bits — a sum of 33 or 32 at an exact 31.88.
     let taps = Taps::new(Axis { n: 2, m: 4 }, 255.0 / 32760.0, 0..4, &rules, u64::MAX).unwrap();
     let sums: Vec<i32> = (0..4)
         .map(|i| taps.of(i).iter().map(|t| t.1).sum())
@@ -1593,8 +1592,8 @@ fn taps_sum_and_edges() {
     assert!(sums.iter().all(|s| *s == 32 || *s == 33), "{sums:?}");
 }
 
-/// Строка входа только по [`Filter::columns`] (`push_window`) даёт тот же выход, что
-/// строка целиком (ревью диффа S1-17 части 3, п. 1); столбцы — внутри строки.
+/// An input row only by [`Filter::columns`] (`push_window`) gives the same output as the whole row
+/// (diff review of S1-17 part 3, item 1); the columns are inside the row.
 #[test]
 fn window_row_equals_whole_row() {
     let mut rng = Rng(0x1717_5555);
@@ -1660,8 +1659,8 @@ fn window_row_equals_whole_row() {
     }
 }
 
-/// Видимая часть: выход по столбцам и строкам подмножества равен выходу целиком (п. 9);
-/// строки вне нужных пропускаются.
+/// The visible part: the output by the columns and rows of a subset equals the whole output (item
+/// 9); rows outside the needed ones are skipped.
 #[test]
 fn visible_part_equals_whole() {
     let mut rng = Rng(0x1717_4444);
@@ -1731,7 +1730,7 @@ fn visible_part_equals_whole() {
     }
 }
 
-/// Пределы: память весов и кольца — до выделения, работа — в счёте.
+/// Limits: the weight and ring memory — before allocation, the work — in the count.
 #[test]
 fn filter_limits() {
     let spec = FilterSpec {
@@ -1746,8 +1745,8 @@ fn filter_limits() {
         memory: 1 << 20,
         ..crate::Limits::default()
     };
-    // Окно одного выхода ≈ 2·2²² отсчётов (64 МБ весов) — предел памяти до выделения:
-    // у весов оси и у фильтра целиком.
+    // The window of one output ≈ 2·2²² samples (64 MB of weights) — the memory limit before
+    // allocation: for the axis weights and for the filter as a whole.
     let err = Taps::new(spec.x, 1.0, 0..1, &FilterRules::default(), 1 << 20).unwrap_err();
     assert!(
         matches!(err, crate::Error::Limit { what: "memory", .. }),
@@ -1758,7 +1757,7 @@ fn filter_limits() {
         matches!(err, crate::Error::Limit { what: "memory", .. }),
         "{err:?}"
     );
-    // Кольцо строк: 1 000 столбцов × окно 2·10⁴ строк при уменьшении 10⁴ → 1.
+    // The row ring: 1,000 columns × a window of 2·10⁴ rows at reduction 10⁴ → 1.
     let spec = FilterSpec {
         x: Axis { n: 1000, m: 1000 },
         y: Axis { n: 10_000, m: 1 },
@@ -1769,7 +1768,7 @@ fn filter_limits() {
         matches!(err, crate::Error::Limit { what: "memory", .. }),
         "{err:?}"
     );
-    // Работа: строка входа 1 000 столбцов × окно ≥ 1 — сверх предела 100.
+    // Work: an input row of 1,000 columns × a window ≥ 1 — over the limit 100.
     let spec = FilterSpec {
         x: Axis { n: 10, m: 1000 },
         y: Axis { n: 1, m: 1 },
@@ -1787,9 +1786,9 @@ fn filter_limits() {
     );
 }
 
-/// Бомба A5 (ревью диффа шагов 4–5, п. 1): `ImageMask` 10⁸ × 1 под 30° в 1 pt. Наклон
-/// перебирает все отсчёты строки, хотя закрашен один пиксель: без проверки до обхода
-/// строка шла 8,7 с (release). Остаток работы меньше `width` — `Limit work` до обхода.
+/// Bomb A5 (diff review of steps 4–5, item 1): `ImageMask` 10⁸ × 1 at 30° in 1 pt. The slant walks
+/// over all samples of a row although one pixel is painted: without a check before the walk a row
+/// took 8.7 s (release). The remaining work is less than `width` — `Limit work` before the walk.
 #[test]
 fn skew_row_work_is_checked_before_walk() {
     let width = 100_000_000u32;
@@ -1824,7 +1823,7 @@ fn skew_row_work_is_checked_before_walk() {
         }
     );
     assert!(elapsed.as_secs_f64() < 0.1, "{elapsed:?}");
-    // Небольшая строка под тем же правилом: работа — отсчёты плюс строки, в остатке.
+    // A small row under the same rule: the work — samples plus rows, in the remainder.
     let small = Placement::new(
         &page_ctm([4.0 * cos, 4.0 * sin, -sin, cos, 0.5, 0.5], 4.0, 72.0),
         4,
@@ -1849,11 +1848,11 @@ fn skew_row_work_is_checked_before_walk() {
     ));
 }
 
-/// Р7, флаги R9 и R10 (ревью диффа шагов 4–5, п. 3): подгонка к сетке по месту
-/// ([`Context::grid_fit`], §2.7 «Где ещё есть подгонка») на тонкой полосе B13 — 1 × 4
-/// отсчёта шириной 0,2 пикселя у x = 1,85: подогнанная закрывает столбцы 1–2 (B13 —
-/// `ImageMask` на странице), без подгонки — один. Изображение в паттерне подгоняется,
-/// `ImageMask` в паттерне — нет, `/Mask` в мягкой маске — да.
+/// R7, flags R9 and R10 (diff review of steps 4–5, item 3): fitting to the grid in place
+/// ([`Context::grid_fit`], §2.7 'Where else there is fitting') on the thin strip B13 — 1 × 4
+/// samples of 0.2 pixel width at x = 1.85: the fitted one masks columns 1–2 (B13 — `ImageMask` on
+/// the page), without fitting — one. An image in a pattern is fitted, an `ImageMask` in a pattern
+/// is not, a `/Mask` in a soft mask is.
 #[test]
 fn grid_fit_by_context() {
     let columns = |kind: Kind, context: Context, rules: &Rules| {
@@ -1884,35 +1883,35 @@ fn grid_fit_by_context() {
     let gs = Rules::default();
     let fitted = columns(Kind::Stencil, Context::Page, &gs);
     assert_eq!(fitted, [1, 2], "B13");
-    // Без подгонки: изображение на странице, `ImageMask` в глифе, `/Mask` на странице.
+    // Without fitting: an image on the page, an `ImageMask` in a glyph, a `/Mask` on the page.
     let image = columns(Kind::Image, Context::Page, &gs);
     assert_ne!(image, fitted);
     assert_ne!(columns(Kind::Stencil, Context::Glyph, &gs), fitted);
     assert_ne!(columns(mask, Context::Page, &gs), fitted);
-    // Флаги.
+    // Flags.
     assert_eq!(
         columns(Kind::Image, Context::Pattern, &gs),
         fitted,
-        "изображение в паттерне"
+        "image in a pattern"
     );
     assert_eq!(
         columns(Kind::Stencil, Context::Pattern, &gs),
         columns(Kind::Stencil, Context::Glyph, &gs),
-        "ImageMask в паттерне"
+        "ImageMask in a pattern"
     );
     assert_eq!(
         columns(mask, Context::SoftMask, &gs),
         fitted,
-        "/Mask в мягкой маске"
+        "/Mask in a soft mask"
     );
     assert_eq!(columns(Kind::Image, Context::SoftMask, &gs), fitted);
 }
 
-/// Изображение в паттерне (S1-49, посадка 3; замер `docs/tasks/S1-49/method/s149_img.py`,
-/// gs 10.08.0 `tiffsep`): ортогональное изображение подгоняется по всем сторонам — отсчёты
-/// те же, что у изображения в мягкой маске; `ImageMask` в паттерне — как в глифе. Опора
-/// замера: 72 dpi, чёрное 2 × 2 под `cm` [15 0 0 15 2,3 2,3] — в ячейке столбцы 2–17
-/// (края 2,3…17,3, «любая часть»), на странице 2–16 (центр пикселя).
+/// An image in a pattern (S1-49, part 3; measurement `docs/tasks/S1-49/method/s149_img.py`, gs
+/// 10.08.0 `tiffsep`): an orthogonal image is fitted on all sides — the samples are the same as for
+/// an image in a soft mask; an `ImageMask` in a pattern — as in a glyph. The basis of the
+/// measurement: 72 dpi, a black 2 × 2 under `cm` [15 0 0 15 2.3 2.3] — in the cell columns 2–17
+/// (edges 2.3…17.3, 'any part'), on the page 2–16 (the pixel centre).
 #[test]
 fn pattern_image_fits_all_sides() {
     let mut rng = Rng(0x5149_0003);
@@ -1963,15 +1962,14 @@ fn pattern_image_fits_all_sides() {
         let xs: Vec<i32> = spans_of(&p, &wide).iter().map(|s| s.0).collect();
         (xs.iter().copied().min(), xs.iter().copied().max())
     };
-    assert_eq!(columns(Context::Pattern), (Some(2), Some(17)), "ячейка");
-    assert_eq!(columns(Context::Page), (Some(2), Some(16)), "страница");
+    assert_eq!(columns(Context::Pattern), (Some(2), Some(17)), "cell");
+    assert_eq!(columns(Context::Page), (Some(2), Some(16)), "page");
 }
 
-/// Работа фильтра (ревью диффа шагов 4–5, п. 4): умножения весов на отсчёты. Счёт
-/// фильтра равен счёту по весам осей: каждая нужная строка входа — Σ по видимым
-/// столбцам числа весов оси x × компоненты (проход x), каждая строка выхода — число
-/// весов оси y × столбцы × компоненты (проход y). Строки без выхода прибавляют только
-/// проход x.
+/// The filter work (diff review of steps 4–5, item 4): multiplications of weights by samples. The
+/// filter count equals the count by the axis weights: each needed input row — Σ over the visible
+/// columns of the number of x-axis weights × components (the x pass), each output row — the number
+/// of y-axis weights × columns × components (the y pass). Rows with no output add only the x pass.
 #[test]
 fn filter_work_counts_multiplications() {
     let rules = FilterRules::default();
@@ -2006,7 +2004,7 @@ fn filter_work_counts_multiplications() {
     let y_pass = |i: u32| y.of(i).len() as u64 * cols.len() as u64 * comps;
     assert!(
         x_pass > cols.len() as u64 * comps,
-        "у столбца больше одного веса"
+        "a column has more than one weight"
     );
     let row = vec![100u16; 7 * 3];
     let mut emitted = Vec::new();
@@ -2020,7 +2018,7 @@ fn filter_work_counts_multiplications() {
             step += x_pass;
         }
         step += now.iter().map(|&i| y_pass(i)).sum::<u64>();
-        assert_eq!(filter.work() - before, step, "строка {j}");
+        assert_eq!(filter.work() - before, step, "row {j}");
         want += step;
         emitted.extend(now);
     }
@@ -2029,9 +2027,9 @@ fn filter_work_counts_multiplications() {
     assert_eq!(filter.work(), want);
 }
 
-/// §2.2 п. 1 (ревью диффа шагов 4–5, п. 4): линейная часть CTM поэлементно равна
-/// ImageMatrix [w 0 0 −h 0 h] — «отсчёт = пиксель», M = [1 0 0 1 tx (ty − h)] ровно.
-/// Общая формула п. 2 даёт в double (1/w)·w, а это не 1 у части w — отсюда и случай.
+/// §2.2 item 1 (diff review of steps 4–5, item 4): the linear part of the CTM equals ImageMatrix [w
+/// 0 0 −h 0 h] element by element — 'sample = pixel', M = [1 0 0 1 tx (ty − h)] exactly. The
+/// general formula of item 2 gives (1/w)·w in double, which is not 1 for some w — hence the case.
 #[test]
 fn sample_equals_pixel_matrix_is_exact() {
     let inexact: Vec<u32> = (1..=300u32)
@@ -2066,12 +2064,12 @@ fn sample_equals_pixel_matrix_is_exact() {
     }
 }
 
-/// Подгонка всех сторон в мягкой маске (S1-20, шаг 5; замер
-/// `docs/tasks/S1-20/method/m_img.py`): изображение N × 1 под `/SMask` из 255 в
-/// компоновщике — строка пластины gs `tiffsep` (номер отсчёта на пиксель, `.` — пусто).
-/// Страница 100 × 8 pt, `cm` [sx 0 0 4 tx 2]; `comps` 4 — CMYK (ветка Color), 1 — серое
-/// (Mono). Строки — те, где без маски gs рисует иначе (23 из 30). На странице изображение
-/// по всем сторонам не подгоняется; `ImageMask` в мягкой маске — тоже нет.
+/// Fitting on all sides in a soft mask (S1-20, step 5; measurement
+/// `docs/tasks/S1-20/method/m_img.py`): an N × 1 image under an `/SMask` of 255 in the compositor —
+/// the gs `tiffsep` plate row (the sample number per pixel, `.` — empty). A 100 × 8 pt page, `cm`
+/// [sx 0 0 4 tx 2]; `comps` 4 — CMYK (the Color branch), 1 — gray (Mono). The rows are those where
+/// gs draws differently without the mask (23 of 30). On the page an image is not fitted on all
+/// sides; an `ImageMask` in a soft mask — neither.
 #[test]
 fn soft_mask_fits_all_sides() {
     let rows: [(u8, u32, u32, f64, f64, &str); 23] = [
@@ -2202,12 +2200,163 @@ fn soft_mask_fits_all_sides() {
         let fitted = row(comps, dpi, n, sx, tx, Kind::Image, Context::SoftMask);
         assert_eq!(fitted, gs, "{comps} {dpi} {n} {sx} {tx}");
         let page = row(comps, dpi, n, sx, tx, Kind::Image, Context::Page);
-        assert_ne!(page, gs, "на странице: {comps} {dpi} {n} {sx} {tx}");
+        assert_ne!(page, gs, "on a page: {comps} {dpi} {n} {sx} {tx}");
     }
-    // `ImageMask` в мягкой маске — как на странице.
+    // An `ImageMask` in a soft mask — as on the page.
     let (comps, dpi, n, sx, tx, _) = rows[0];
     assert_eq!(
         row(comps, dpi, n, sx, tx, Kind::Stencil, Context::SoftMask),
         row(comps, dpi, n, sx, tx, Kind::Stencil, Context::Page)
     );
+}
+
+/// `floor_div` and `ceil_div` (the 64-bit path within `i64`, S1-87-P2 K8c) equal the 128-bit
+/// division: random operands of both signs at magnitudes up to 1, 2³⁰, 2⁶² and beyond `i64`,
+/// and the edges of `i64` with ±1 and other divisors.
+#[test]
+fn fast_division_matches_i128() {
+    fn floor_ref(a: i128, b: i128) -> i128 {
+        let q = a / b;
+        if (a % b != 0) && ((a < 0) != (b < 0)) {
+            q - 1
+        } else {
+            q
+        }
+    }
+    fn same(a: i128, b: i128, seed: u64) {
+        assert_eq!(
+            super::place::floor_div(a, b),
+            floor_ref(a, b),
+            "floor_div({a}, {b}), seed {seed:#x}"
+        );
+        assert_eq!(
+            ceil_div(a, b),
+            -floor_ref(-a, b),
+            "ceil_div({a}, {b}), seed {seed:#x}"
+        );
+    }
+    let seed = 0x5187_08C0;
+    let mut rng = Rng(seed);
+    // A magnitude below 2^bits (bits 1, 31, 63, 100), either sign.
+    let value = |rng: &mut Rng| -> i128 {
+        let bits = [1, 31, 63, 100][(rng.next() % 4) as usize];
+        let raw = ((u128::from(rng.next()) << 64) | u128::from(rng.next())) >> (128 - bits);
+        let v = raw as i128;
+        if rng.next().is_multiple_of(2) { v } else { -v }
+    };
+    for _ in 0..50_000 {
+        let (a, b) = (value(&mut rng), value(&mut rng));
+        if b != 0 {
+            same(a, b, seed);
+        }
+    }
+    let (min, max) = (i128::from(i64::MIN), i128::from(i64::MAX));
+    let edges = [min, min + 1, max, max + 1, -max - 2, -1, 0, 1, 255, -256];
+    let divisors = [-1, 1, 2, -2, 256, -255, min, min + 1, max, max + 1];
+    for a in edges {
+        for b in divisors {
+            same(a, b, seed);
+        }
+    }
+}
+
+/// The present Portrait loop of `Placement::row_spans` (before S1-87-P2 K8d): spans computed on
+/// every device row, each paint charged before it.
+fn portrait_reference(
+    p: &Placement,
+    j: u32,
+    visible: &PixelRect,
+    left: u64,
+    out: &mut Vec<(i32, i32, i32, u32)>,
+) -> Result<u64, crate::Error> {
+    if p.width == 0 || p.height == 0 || j >= p.height || visible.is_empty() {
+        return Ok(0);
+    }
+    let clip = |(a, b): (i64, i64), lo: i32, hi: i32| (a.max(i64::from(lo)), b.min(i64::from(hi)));
+    let (along, across) = p.axes();
+    let mut work = 0u64;
+    let (y0, y1) = clip(
+        across.cells(i64::from(j), Edge::Low),
+        visible.y0,
+        visible.y1,
+    );
+    let (xa, xb) = clip(along.all(p.along), visible.x0, visible.x1);
+    for y in y0..y1 {
+        let mut x = xa;
+        while x < xb {
+            let Some(i) = along.step_at(x, p.along) else {
+                break;
+            };
+            let end = along.cells(i, p.along).1.min(xb);
+            if end <= x {
+                break;
+            }
+            work = work.saturating_add(1);
+            crate::limits::check("work", work, left)?;
+            out.push((y as i32, x as i32, end as i32, i as u32));
+            x = end;
+        }
+    }
+    Ok(work)
+}
+
+/// Portrait rows repeat the spans of the first device row (S1-87-P2 K8d): over random Portrait
+/// placements (scales above and below 1, either sign per axis, offsets), visible rectangles that
+/// cut the edges and work limits that run out inside a row, the paint sequence, the work and the
+/// error equal [`portrait_reference`].
+#[test]
+fn portrait_rows_repeat_first_row() {
+    let seed = 0x5187_08D0;
+    let mut rng = Rng(seed);
+    let scale = |rng: &mut Rng| {
+        let v = rng.range(2, 320) as f32 / 7.0;
+        if rng.next().is_multiple_of(2) { v } else { -v }
+    };
+    let mut checked = 0;
+    for case in 0..3000 {
+        let ctm = [
+            scale(&mut rng),
+            0.0,
+            0.0,
+            scale(&mut rng),
+            rng.range(-200, 300) as f32 / 9.0,
+            rng.range(-200, 300) as f32 / 9.0,
+        ];
+        let (w, h) = (rng.range(1, 12) as u32, rng.range(1, 12) as u32);
+        let branch = [Branch::Mono, Branch::Color, Branch::Frac][(rng.next() % 3) as usize];
+        let kind = [Kind::Image, Kind::Stencil][(rng.next() % 2) as usize];
+        let p = Placement::new(&ctm, w, h, branch, kind, Context::Page, &Rules::default());
+        if p.orientation != Orientation::Portrait {
+            continue;
+        }
+        let (x0, y0) = (rng.range(-30, 40) as i32, rng.range(-30, 40) as i32);
+        let visible = PixelRect {
+            x0,
+            y0,
+            x1: x0 + rng.range(0, 50) as i32,
+            y1: y0 + rng.range(0, 50) as i32,
+        };
+        for j in 0..=h {
+            let mut want = Vec::new();
+            let all = portrait_reference(&p, j, &visible, u64::MAX, &mut want);
+            let full = *all.as_ref().expect("no limit");
+            for left in [u64::MAX, full, rng.range(0, full as i64) as u64] {
+                let mut want = Vec::new();
+                let expect = portrait_reference(&p, j, &visible, left, &mut want);
+                let mut got = Vec::new();
+                let result =
+                    p.row_spans(j, &visible, left, |y, x0, x1, i| got.push((y, x0, x1, i)));
+                assert_eq!(
+                    result, expect,
+                    "case {case}, row {j}, left {left}, seed {seed:#x}"
+                );
+                assert_eq!(
+                    got, want,
+                    "case {case}, row {j}, left {left}, seed {seed:#x}"
+                );
+                checked += usize::from(!want.is_empty());
+            }
+        }
+    }
+    assert!(checked > 1000, "{checked}");
 }

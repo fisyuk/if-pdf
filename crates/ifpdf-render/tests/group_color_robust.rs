@@ -1,17 +1,17 @@
-//! A5 и A6 S1-29 (бриф): бомбы цвета в группах и случайные сцены. `#[ignore]`, release, по
-//! одному:
+//! A5 and A6 of S1-29 (brief): colour bombs in groups and random scenes. `#[ignore]`, release, one
+//! at a time:
 //!
 //! ```sh
 //! /usr/bin/time -l cargo test --release -p ifpdf-render --test group_color_robust -- \
-//!     --ignored --test-threads=1 <имя>
+//!     --ignored --test-threads=1 <name>
 //! ```
 //!
-//! Счётный распределитель и формула пика — как `transparency_bombs.rs` (A5 S1-20: K = 3,
-//! C = 16 МиБ).
+//! A counting allocator and the peak formula — as in `transparency_bombs.rs` (A5 of S1-20: K = 3, C
+//! = 16 MiB).
 #![allow(unsafe_code)]
 
 mod common;
-// Общий построитель A3: часть его нужна только `group_color.rs`.
+// The shared A3 builder: part of it is needed only by `group_color.rs`.
 #[allow(dead_code)]
 #[path = "group_color/scene.rs"]
 mod scene;
@@ -25,7 +25,7 @@ use ifpdf_model::{Bytes, Document, Limits};
 use ifpdf_render::{Error, Options, Rendered, Spent, render, render_measured};
 use scene::{Doc, SPOT_REG};
 
-/// Множитель и запас формулы пика (A5 S1-20).
+/// The multiplier and the reserve of the peak formula (A5 of S1-20).
 const K: u64 = 3;
 const C: u64 = 16 << 20;
 
@@ -39,10 +39,10 @@ fn grow(size: usize) {
     PEAK.fetch_max(now, Ordering::Relaxed);
 }
 
-// SAFETY: каждый вызов передаётся системному распределителю как есть; счётчики — атомарные.
+// SAFETY: each call is passed to the system allocator as is; the counters are atomic.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -51,7 +51,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc_zeroed(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -60,13 +60,13 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` выделен этим же распределителем с этим `layout`.
+        // SAFETY: `ptr` was allocated by this same allocator with this `layout`.
         unsafe { System.dealloc(ptr, layout) };
         CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        // SAFETY: `ptr` и `layout` — от этого распределителя; новый размер не 0.
+        // SAFETY: `ptr` and `layout` are from this allocator; the new size is not 0.
         let p = unsafe { System.realloc(ptr, layout, new_size) };
         if !p.is_null() {
             grow(new_size);
@@ -79,14 +79,14 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// Бомбы — по одной: счётчик пика общий.
+/// Bombs — one at a time: the peak counter is shared.
 static SERIAL: Mutex<()> = Mutex::new(());
 
 struct Run {
     result: Result<Rendered, Error>,
     spent: Spent,
     content: ifpdf_content::Spent,
-    /// Пик сверх памяти до рендера, байт.
+    /// The peak above memory before the render, in bytes.
     peak: u64,
 }
 
@@ -105,7 +105,7 @@ fn run(bytes: &[u8], options: &Options) -> Run {
     }
 }
 
-/// Пик в формуле: с плоскостями — у `Ok`, без них — у отказа до выделения.
+/// The peak in the formula: with planes — for `Ok`, without them — for a refusal before allocation.
 fn check_peak(name: &str, run: &Run) {
     let planes = run.result.is_ok();
     let content = run.content.memory as u64 + run.content.decoded as u64;
@@ -119,31 +119,31 @@ fn check_peak(name: &str, run: &Run) {
         Err(e) => e.to_string(),
     };
     eprintln!(
-        "{name}: {outcome}; пик {} МиБ, оценка рендера {} МиБ, интерпретатор {} МиБ, граница \
-         {} МиБ",
+        "{name}: {outcome}; peak {} MiB, render estimate {} MiB, interpreter {} MiB, bound {} MiB",
         run.peak >> 20,
         run.spent.memory >> 20,
         content >> 20,
         bound >> 20
     );
-    assert!(run.peak <= bound, "{name}: пик {} > {bound}", run.peak);
+    assert!(run.peak <= bound, "{name}: peak {} > {bound}", run.peak);
 }
 
-/// Итог — `Ok` или `Limit` из перечня (`render.limit` рендера или предел интерпретатора).
+/// The result — `Ok` or a `Limit` of the list (`render.limit` of the render or the interpreter's
+/// limit).
 fn ok_or_limit(run: &Run, allowed: &[&str]) {
     match &run.result {
         Ok(_) => {}
         Err(Error::Limit { what, .. }) => {
-            assert!(allowed.contains(what), "предел {what}, ждали {allowed:?}")
+            assert!(allowed.contains(what), "limit {what}, expected {allowed:?}")
         }
         Err(Error::Pdf(e)) if e.kind == ifpdf_model::ErrorKind::Limit => {}
-        Err(e) => panic!("ждали Ok или Limit {allowed:?}, вышло {e}"),
+        Err(e) => panic!("expected Ok or Limit {allowed:?}, got {e}"),
     }
 }
 
-/// 1 000 вложенных изолированных групп `/CS /DeviceRGB` 100 × 100 pt, в каждой `/All` 0,5 и
-/// DeviceN `[/Cyan /SpotA]` (0,5 0,5), 72 dpi: `Limit` (глубина, память) или `Ok`; пик в
-/// формуле.
+/// 1,000 nested isolated groups `/CS /DeviceRGB` 100 × 100 pt, in each `/All` 0.5 and DeviceN
+/// `[/Cyan /SpotA]` (0.5 0.5), 72 dpi: `Limit` (depth, memory) or `Ok`; the peak within the
+/// formula.
 #[test]
 #[ignore]
 fn nested_groups_all_and_devicen() {
@@ -167,7 +167,7 @@ fn nested_groups_all_and_devicen() {
     ok_or_limit(&run, &["depth", "memory"]);
 }
 
-/// Профиль sRGB с иной датой (байты 24…35 заголовка ICC): `i` — свой профиль.
+/// An sRGB profile with a different date (bytes 24…35 of the ICC header): `i` — own profile.
 fn dated_srgb(i: u32) -> Vec<u8> {
     let mut icc = SRGB.to_vec();
     let fields = [
@@ -184,8 +184,8 @@ fn dated_srgb(i: u32) -> Vec<u8> {
     icc
 }
 
-/// 10 000 разных Separation `/Cyan` с запасным ICCBased (разные профили — дата) в группе
-/// страницы `/CS /DeviceRGB`, 72 dpi: `Limit` `links` или `Ok`; пик в формуле.
+/// 10,000 different Separation `/Cyan` with an alternate ICCBased (different profiles — the date)
+/// in a page group `/CS /DeviceRGB`, 72 dpi: `Limit` `links` or `Ok`; the peak within the formula.
 #[test]
 #[ignore]
 fn ten_thousand_icc_alternates() {
@@ -217,7 +217,7 @@ fn ten_thousand_icc_alternates() {
 
 // ---------- A6 ----------
 
-/// Рендер первой страницы: открытие и рендер могут отказать, но не упасть.
+/// The render of the first page: opening and rendering may refuse, but not crash.
 fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).ok()?;
     let page = doc.page(1)?.ok()?;
@@ -228,8 +228,8 @@ fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
     )
 }
 
-/// Перепись страницы готова (`ifpdf_render::missing` пусто; компоновщик — как у рендера);
-/// `None` — документ или перепись отказали.
+/// The page census is ready (`ifpdf_render::missing` is empty; the compositor — as in the render);
+/// `None` — the document or the census refused.
 fn census_ready(bytes: &[u8]) -> Option<bool> {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).ok()?;
     let page = doc.page(1)?.ok()?;
@@ -244,14 +244,14 @@ fn census_ready(bytes: &[u8]) -> Option<bool> {
     Some(ifpdf_render::missing(&features).is_empty())
 }
 
-/// Пространства рисования построителя: П, А, плашки, Cal, ICCBased, Lab.
+/// The painting spaces of the builder: P, A, spot colourants, Cal, ICCBased, Lab.
 const SPACES: [&str; 24] = [
     "SepCm", "SepKg", "SepKk", "SepMr", "SepYi", "DnCMY", "DnCA", "DnAll", "AllM", "AllKi", "AllG",
     "AllCal", "SpA", "SepCal", "IdxC", "IdxCal", "iccS", "iccW", "iccP", "iccG", "iccI", "CalRGB",
     "CalGray", "Lab",
 ];
 
-/// `/CS` групп и масок: Device, ICCBased из фикстур, Cal, Lab, мусор.
+/// The `/CS` of groups and masks: Device, ICCBased from fixtures, Cal, Lab, garbage.
 const GROUP_CS: [&str; 16] = [
     "",
     "/DeviceGray",
@@ -300,7 +300,7 @@ fn group_cs(doc: &mut Doc, rng: &mut Lcg) -> String {
     }
 }
 
-/// Плитка: пространство и компоненты (число — любое), состояние, положение.
+/// A tile: space and components (the number is arbitrary), state, position.
 fn tile(doc: &mut Doc, rng: &mut Lcg) -> String {
     let paint = match rng.below(8) {
         0 => format!(
@@ -338,7 +338,7 @@ fn tile(doc: &mut Doc, rng: &mut Lcg) -> String {
     format!("q {state}{paint} {x} {y} {w} {h} re f Q\n")
 }
 
-/// Тело: плитки, изображения, группы и маски со случайным `/CS` и `/BC`.
+/// The body: tiles, images, groups and masks with a random `/CS` and `/BC`.
 fn body(doc: &mut Doc, rng: &mut Lcg, depth: u32) -> String {
     let mut out = String::new();
     for _ in 0..1 + rng.below(5) {
@@ -420,18 +420,18 @@ fn random_page(rng: &mut Lcg) -> Vec<u8> {
     doc.finish(&page, &format!("{SPOT_REG}\n{content}"), 100, 100)
 }
 
-/// Виды после прохода (бриф Р5): перепись их не предсказывает, рендер отказывает
-/// `NotReady` уже после прохода — допустимое расхождение «перепись готова, рендер не
-/// готов». Строки — части текста отказа, оба — служебные профили мягкой маски S1-20
-/// (`research/27` §8.3; строка очереди): цвет CMYK, RGB или Lab во вложенной группе маски
-/// со служебным RGB или CMYK (`mask_prepared_described`) и перевод буфера между
-/// служебными профилями маски (`mask_described`).
+/// Kinds after the pass (brief R5): the census does not predict them, the render refuses `NotReady`
+/// only after the pass — an allowed discrepancy 'the census is ready, the render is not ready'. The
+/// rows are parts of the refusal text, both — the service profiles of the S1-20 soft mask
+/// (`research/27` §8.3; queue line): a CMYK, RGB or Lab colour in a nested mask group with a
+/// service RGB or CMYK (`mask_prepared_described`) and the buffer conversion between the service
+/// profiles of the mask (`mask_described`).
 const AFTER_PASS: [&str; 2] = [
     "an internal RGB or CMYK",
     "between the internal mask profiles",
 ];
 
-/// Текст отказа `NotReady` рендера (виды по задачам).
+/// The text of the `NotReady` refusal of the render (kinds by tasks).
 fn not_ready_kind(bytes: &[u8], options: &Options) -> String {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).unwrap();
     let page = doc.page(1).unwrap().unwrap();
@@ -445,8 +445,8 @@ fn not_ready_kind(bytes: &[u8], options: &Options) -> String {
     }
 }
 
-/// Сцены: без паники; два рендера — равные хеши; каждая сотая страница в четырёх потоках —
-/// те же хеши.
+/// Scenes: no panic; two renders — equal hashes; every hundredth page in four threads — the same
+/// hashes.
 fn scenes(n: usize, seed: u64) {
     let mut rng = Lcg(seed);
     let mut options = Options::new(72);
@@ -458,7 +458,7 @@ fn scenes(n: usize, seed: u64) {
         options.draft = k % 4 == 0;
         let first = exercise(&pdf, &options);
         let second = exercise(&pdf, &options);
-        assert_eq!(first, second, "сцена {k}: два рендера");
+        assert_eq!(first, second, "scene {k}: two renders");
         if k % 100 == 0 {
             let threads: Vec<_> = (0..4)
                 .map(|_| {
@@ -468,11 +468,11 @@ fn scenes(n: usize, seed: u64) {
                 })
                 .collect();
             for t in threads {
-                assert_eq!(t.join().unwrap(), first, "сцена {k}: четыре потока");
+                assert_eq!(t.join().unwrap(), first, "scene {k}: four threads");
             }
         }
-        // Перепись ⇔ рендер (ревью диффа S1-29, М5): без «черновика» рендер не `NotReady`
-        // ⇔ перепись готова; расхождения — только виды после прохода.
+        // Census ⇔ render (diff review of S1-29, M5): without a 'draft' the render is not
+        // `NotReady` ⇔ the census is ready; discrepancies — only the kinds after the pass.
         if !options.draft
             && let Some(ready) = census_ready(&pdf)
         {
@@ -488,7 +488,7 @@ fn scenes(n: usize, seed: u64) {
                         "не готова"
                     };
                     unknown.push(format!(
-                        "сцена {k}: перепись {census}, рендер {first:?} {kind}"
+                        "scene {k}: census {census}, render {first:?} {kind}"
                     ));
                 } else {
                     unknown_over += 1;
@@ -502,25 +502,24 @@ fn scenes(n: usize, seed: u64) {
         }
     }
     eprintln!(
-        "случайные сцены S1-29: {n}, Ok {}, Err {}, не открылись {}; перепись готова, рендер \
-         отказал после прохода — {}",
+        "random scenes S1-29: {n}, Ok {}, Err {}, did not open {}; census ready, render refused after the pass — {}",
         results[0], results[1], results[2], results[3]
     );
     assert!(
         unknown.is_empty(),
-        "перепись ⇔ рендер: расхождений вне видов после прохода {} (и ещё {unknown_over}):\n{}",
+        "census ⇔ render: divergences outside the kinds after the pass {} (and {unknown_over} more):\n{}",
         unknown.len(),
         unknown.join("\n")
     );
 }
 
-/// 300 случайных сцен — в каждом прогоне.
+/// 300 random scenes — in every run.
 #[test]
 fn random_scenes() {
     scenes(300, 0x5129_a6a6);
 }
 
-/// 100 000 случайных сцен (бриф A6) — release.
+/// 100,000 random scenes (brief A6) — release.
 #[test]
 #[ignore]
 fn random_scenes_100k() {

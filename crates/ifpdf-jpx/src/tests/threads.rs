@@ -1,4 +1,4 @@
-//! A7 (бриф S1-17): детерминизм и поток-локальный бюджет распределителя.
+//! A7 (brief S1-17): determinism and the thread-local allocator budget.
 
 use std::thread;
 
@@ -65,7 +65,7 @@ fn budget_is_per_thread() {
 fn counter_returns_to_zero() {
     let data = fixture("gray8_53.jp2");
     decode(&data, &Limits::default(), &Options::default()).unwrap();
-    // Сеанс прослойки закончился: всё, что выделила OpenJPEG, освобождено.
+    // The shim session has ended: everything OpenJPEG allocated is freed.
     assert_eq!(crate::ffi::alloc_used(), 0);
     crate::ffi::alloc_session(0);
 }

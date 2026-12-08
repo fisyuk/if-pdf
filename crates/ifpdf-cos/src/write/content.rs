@@ -23,7 +23,7 @@ pub fn number(out: &mut Vec<u8>, value: f64) -> Result<(), Error> {
         return Err(malformed("content number is not finite"));
     }
     if value.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value) {
-        // Целое в диапазоне i32: приведение точное, `-0.0` даёт 0.
+        // An integer in the i32 range: the conversion is exact, `-0.0` gives 0.
         out.extend_from_slice((value as i64).to_string().as_bytes());
         return Ok(());
     }
@@ -218,7 +218,7 @@ mod tests {
         String::from_utf8(out).unwrap()
     }
 
-    /// Разбор выхода лексером `ifpdf-cos`: операнды значениями, операторы словами.
+    /// Parsing the output with the `ifpdf-cos` lexer: operands as values, operators as words.
     #[derive(Debug, PartialEq)]
     enum Item {
         Operand(Object),
@@ -241,7 +241,7 @@ mod tests {
         items
     }
 
-    /// Операнд, каким его должен прочесть разбор.
+    /// An operand as the parse must read it.
     fn expected(operand: &Operand<'_>) -> Object {
         match operand {
             Operand::Num(value) => {
@@ -265,7 +265,7 @@ mod tests {
 
     fn lines_fit(bytes: &[u8]) {
         for line in bytes.split(|byte| *byte == b'\n') {
-            assert!(line.len() <= LINE, "строка {} знаков", line.len());
+            assert!(line.len() <= LINE, "string of {} characters", line.len());
         }
     }
 
@@ -304,7 +304,7 @@ mod tests {
         assert!(ops.op(&[Operand::Name(b"a\0")], "cs").is_err());
         assert!(ops.op(&[], "").is_err());
         assert!(ops.op(&[], "a b").is_err());
-        // Отказ не оставил байтов.
+        // The refusal left no bytes.
         assert_eq!(ops.len(), 33);
     }
 
@@ -346,19 +346,19 @@ mod tests {
 
     #[test]
     fn wraps_between_tokens() {
-        // 51 операнд «1234» (по 5 знаков с пробелом) и оператор: перенос перед лексемой,
-        // которая довела бы строку до 256 знаков.
+        // 51 operands '1234' (5 characters each with a space) and an operator: a break before the
+        // token that would bring the line to 256 characters.
         let operands = vec![Operand::Int(1234); 60];
         let mut ops = Ops::new();
         ops.op(&operands, "op").unwrap();
         let bytes = ops.into_bytes();
         lines_fit(&bytes);
         let lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
-        // «1234» × 51 через пробел — 51·4 + 50 = 254 знака; 52-я дала бы 259.
+        // '1234' × 51 separated by spaces — 51·4 + 50 = 254 characters; the 52nd would give 259.
         assert_eq!(lines[0].len(), 254);
         assert!(!lines[0].ends_with(b" ") && !lines[1].starts_with(b" "));
         assert_eq!(parse(&bytes).len(), 61);
-        // Длинный массив и значение: те же правила.
+        // A long array and a value: the same rules.
         let items = vec![Operand::Num(0.123_456_789); 40];
         let object = Object::Array(vec![Object::Int(123_456_789); 40]);
         let mut ops = Ops::new();
@@ -394,7 +394,7 @@ mod tests {
                 let at = start + 1 + 4 * i + i / CODES_PER_LINE;
                 assert_eq!(&bytes[at..at + 4], format!("{code:04X}").as_bytes());
             }
-            // LF внутри hex-строки — только после каждых 60 кодов, кроме последнего.
+            // An LF inside a hex string — only after every 60 codes, except the last.
             let tail = &bytes[start..];
             let breaks = tail.iter().filter(|byte| **byte == b'\n').count();
             assert_eq!(breaks, count.saturating_sub(1) / CODES_PER_LINE + 1);
@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn codes_after_other_operand() {
-        // Не первым операндом коды тоже переносятся только по правилу строки.
+        // As a non-first operand the codes are also broken only by the line rule.
         let codes = vec![0x1234u16; 60];
         let mut ops = Ops::new();
         ops.op(&[Operand::Name(&[b'a'; 30]), Operand::Codes(&codes)], "x")

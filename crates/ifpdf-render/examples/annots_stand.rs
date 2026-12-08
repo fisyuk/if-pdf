@@ -1,46 +1,45 @@
-//! Стенд аннотаций (бриф S1-57). Запуск — release, один процесс:
-//! `cargo run --release -p ifpdf-render --example annots_stand -- <вид> …`.
+//! Annotations stand (brief S1-57). Run — release, one process:
+//! `cargo run --release -p ifpdf-render --example annots_stand -- <kind> …`.
 //!
-//! - `--census <pub|web|prod>` — перепись (П1, шаг 0): по сырым `/F`, `/Subtype`,
-//!   `/Open`, `/Popup`, `/Parent` словарей и нынешней модели печати
-//!   (`Page::annotations`), без кода операции. Итог — сводка в stdout; из корпуса
-//!   выносятся только числа (нестандартные подтипы — одной строкой).
-//! - `--census --snapshot <pub|web> <файл>` — снимок `Page::annotations()` (поля и
-//!   предупреждения, ошибки) каждой страницы: путь печати до и после посадки сверяется
-//!   побайтным равенством двух снимков («Проверки П1», «Модель»). Снимок зовёт только
-//!   `annotations()`; на базе (`origin/main`) собирается копия стенда шага 0 (421c4958e) —
-//!   нынешний стенд зовёт операцию посадки.
-//! - `--placement <pub|web|prod>` — перепись П2 (шаги 2–3): кандидаты во впечатывание при
-//!   `-dPreserveAnnots=false` (и с `-dPrinted=false`) по исходам `Annotation::placement`,
-//!   свой вид — по прогону `census`, `/CA`/`/ca` в PDF 1.x, имена вида только в `/DR`,
-//!   порядок Т7 (режим gs без ключей), отказы плана изоляции.
-//! - `--apply <pub|web|prod>` — операция `ifpdf_content::edit::annots::apply` в режиме gs
-//!   (без ключей, `-dPreserveAnnots=false`, `-dShowAnnots=false`) на каждом файле: исходы
-//!   (итог, пусто, отказ по коду, паника), время операции — медиана и максимум, запись
-//!   выхода с `strip_unreachable` (общие проверки брифа).
+//! - `--census <pub|web|prod>` — census (P1, step 0): by the raw `/F`, `/Subtype`, `/Open`,
+//!   `/Popup`, `/Parent` of the dictionaries and the present print model (`Page::annotations`),
+//!   without the operation code. The result is a summary on stdout; only numbers leave the corpus
+//!   (non-standard subtypes in one line).
+//! - `--census --snapshot <pub|web> <file>` — a snapshot of `Page::annotations()` (fields and
+//!   warnings, errors) of every page: the print path before and after the part is checked by byte
+//!   equality of the two snapshots ('Checks P1', 'Model'). The snapshot calls only `annotations()`;
+//!   a copy of the step 0 stand (421c4958e) is built on the base (`origin/main`) — the present
+//!   stand calls the operation of the part.
+//! - `--placement <pub|web|prod>` — census P2 (steps 2–3): candidates for flattening under
+//!   `-dPreserveAnnots=false` (and with `-dPrinted=false`) by the outcomes of
+//!   `Annotation::placement`, own appearance — by the `census` run, `/CA`/`/ca` in PDF 1.x,
+//!   appearance names only in `/DR`, order T7 (the gs mode without keys), refusals of the isolation
+//!   plan.
+//! - `--apply <pub|web|prod>` — the operation `ifpdf_content::edit::annots::apply` in the gs mode
+//!   (without keys, `-dPreserveAnnots=false`, `-dShowAnnots=false`) on every file: outcomes
+//!   (result, empty, refusal by code, panic), operation time — median and maximum, writing the
+//!   output with `strip_unreachable` (the common checks of the brief).
 //!
-//! - `--compare <pub|web|prod>` — сверка П2 (шаг 6), часть (а): операция в режиме gs
-//!   `-dPreserveAnnots=false` (и с `-dPrinted=false`), выход записан и прочитан заново;
-//!   по каждой странице с впечатыванием — свой рендер входа и выхода с аннотациями
-//!   (36 dpi) и признак компоновщика сторон. Классы: равно; компоновщик (признак сторон
-//!   разный); вход не рисуется (`NotReady`); ошибка рендера; расхождение — с ключом
-//!   файла и номером страницы. Часть (в) — gs `tiffsep -r36` входа и выхода тех же
-//!   страниц в том же режиме `-dPrinted` (папка — `ANNOTS_STAND_TMP`, else
-//!   `<system temp>/annots_stand-<pid>`, S1-82; `ANNOTS_STAND_JOBS` процессов gs, по
-//!   умолчанию 8). Классы (в): равно;
-//!   край (все отличия ≤ 1 px от края `/Rect` аннотации); иначе отличия вне края
-//!   объясняются признаками аннотаций, в чьём `/Rect` они лежат: по стандарту `/OC`,
-//!   по стандарту `Popup`, компоновщик (вид из словаря состояний с прозрачностью,
-//!   `Highlight`, `/CA`, `/ca`, `/BM`; признак компоновщика сторон разный — вся
-//!   страница), gs подставляет шрифт (имя вида только в `/DR`); не объяснены —
-//!   расхождение.
+//! - `--compare <pub|web|prod>` — comparison P2 (step 6), part (a): the operation in the gs mode
+//!   `-dPreserveAnnots=false` (and with `-dPrinted=false`), the output written and read again; for
+//!   every page with flattening — own render of the input and of the output with annotations (36
+//!   dpi) and the compositor flag of the two sides. Classes: equal; compositor (the flag of the two
+//!   sides differs); input not drawn (`NotReady`); render error; divergence — with the file key and
+//!   the page number. Part (v) — gs `tiffsep -r36` of the input and of the output of the same pages
+//!   in the same `-dPrinted` mode (folder — `ANNOTS_STAND_TMP`, else `<system
+//!   temp>/annots_stand-<pid>`, S1-82; `ANNOTS_STAND_JOBS` gs processes, 8 by default). Classes
+//!   (v): equal; edge (all differences ≤ 1 px from the edge of the annotation's `/Rect`); otherwise
+//!   the differences outside the edge are explained by the flags of the annotations in whose
+//!   `/Rect` they lie: by the standard `/OC`, by the standard `Popup`, compositor (an appearance
+//!   from the state dictionary with transparency, `Highlight`, `/CA`, `/ca`, `/BM`; the compositor
+//!   flag of the two sides differs — the whole page), gs substitutes a font (the appearance name
+//!   only in `/DR`); not explained — divergence.
 //!
-//! Наборы — как у S1-52 (S1-49 `measurements.md`, «Наборы»): `pub` —
-//! `corpus-private/s112/stand_list.txt` без файлов `prod/` плюс `corpus-private/pdf/**`,
-//! без повторов по sha256; `web` — `corpus-private/web-triage/list.txt`, все страницы;
-//! `prod` — `prod/*.pdf`, `prod/b2`, `b3`, `b4`. Ключи файлов — `pub-N`, `web-N`,
-//! `prod-N`, `bK-N`. The corpus is `corpus-private` of the main checkout (S1-82): run
-//! from inside a checkout of the repository.
+//! Sets — as in S1-52 (S1-49 `measurements.md`, 'Sets'): `pub` —
+//! `corpus-private/s112/stand_list.txt` without the files of `prod/` plus `corpus-private/pdf/**`,
+//! without repeats by sha256; `web` — `corpus-private/web-triage/list.txt`, all pages; `prod` —
+//! `prod/*.pdf`, `prod/b2`, `b3`, `b4`. File keys — `pub-N`, `web-N`, `prod-N`, `bK-N`. The corpus
+//! is `corpus-private` of the main checkout (S1-82): run from inside a checkout of the repository.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -63,8 +62,8 @@ fn corpus() -> PathBuf {
     }
 }
 
-/// Набор D: подтипы, которые `pdfwrite` без ключей оставляет аннотациями
-/// (`measurements.md` S1-57 §1 п. 1).
+/// Set D: the subtypes that `pdfwrite` leaves as annotations without keys (`measurements.md` S1-57
+/// §1 item 1).
 const D: [&str; 18] = [
     "Text",
     "Link",
@@ -86,7 +85,7 @@ const D: [&str; 18] = [
     "TrapNet",
 ];
 
-/// Подтипы табл. 171 ISO 32000-2 (и `3D`, `Projection`, `RichMedia`).
+/// Subtypes of Table 171 of ISO 32000-2 (and `3D`, `Projection`, `RichMedia`).
 const STANDARD: [&str; 28] = [
     "Text",
     "Link",
@@ -135,7 +134,7 @@ fn main() -> ExitCode {
         ["--compare", set] => compare(set),
         _ => {
             eprintln!(
-                "annots_stand --census <pub|web|prod> | --census --snapshot <pub|web> <файл> \
+                "annots_stand --census <pub|web|prod> | --census --snapshot <pub|web> <file> \
                  | --apply <pub|web|prod> | --placement <pub|web|prod> | --compare <pub|web|prod>"
             );
             ExitCode::from(2)
@@ -143,7 +142,7 @@ fn main() -> ExitCode {
     }
 }
 
-// ---------------------------------------------------------------- наборы
+// ---------------------------------------------------------------- sets
 
 fn pdfs(dir: &Path, deep: bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
@@ -170,7 +169,7 @@ fn pdfs(dir: &Path, deep: bool) -> Vec<PathBuf> {
     files
 }
 
-/// Первый столбец строк списка (путь).
+/// The first column of a list line (the path).
 fn listed(list: &Path) -> Vec<PathBuf> {
     let text = std::fs::read_to_string(list).unwrap_or_default();
     let base = list.parent().unwrap_or(Path::new("/"));
@@ -181,7 +180,7 @@ fn listed(list: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Файлы набора с ключами, по порядку.
+/// The files of the set with keys, in order.
 fn files(set: &str) -> Vec<(String, PathBuf)> {
     let root = corpus();
     match set {
@@ -236,9 +235,9 @@ fn open(path: &Path) -> Result<Document, String> {
     Document::open(Bytes::from(bytes), &Limits::default()).map_err(|e| e.code().to_string())
 }
 
-// ---------------------------------------------------------------- сырое чтение
+// ---------------------------------------------------------------- raw reading
 
-/// Значение по ссылке (один уровень) или как есть.
+/// The value by reference (one level) or as is.
 enum Raw {
     Absent,
     Null,
@@ -268,7 +267,7 @@ fn raw(doc: &Document, object: Option<&Object>) -> Raw {
     }
 }
 
-/// Значение ключа, разыменованное на один уровень (не поток).
+/// The value of a key dereferenced by one level (not a stream).
 fn key(doc: &Document, dict: &Dict, name: &[u8]) -> Option<Object> {
     match raw(doc, dict.get(name)) {
         Raw::Dict(dict) => Some(Object::Dict(dict)),
@@ -285,16 +284,16 @@ fn number(object: Option<&Object>) -> Option<f64> {
     }
 }
 
-/// Элемент `/Annots`.
+/// An element of `/Annots`.
 struct Element {
     id: Option<ObjId>,
-    /// `None` — не словарь аннотации (`kind` — что это).
+    /// `None` — not an annotation dictionary (`kind` — what it is).
     dict: Option<Dict>,
     kind: &'static str,
     subtype: Option<String>,
 }
 
-/// Элементы `/Annots` страницы; `Err` — `/Annots` битый.
+/// The elements of the page's `/Annots`; `Err` — `/Annots` is broken.
 fn elements(doc: &Document, page: &Page<'_>) -> Result<Vec<Element>, &'static str> {
     let items = match raw(doc, page.dict().get(b"Annots")) {
         Raw::Absent => return Ok(Vec::new()),
@@ -339,13 +338,13 @@ fn open_popup(doc: &Document, dict: &Dict) -> bool {
     matches!(key(doc, dict, b"Open"), Some(Object::Bool(true)))
 }
 
-/// Видима ли при печати по сырым битам (правило gs, `measurements.md` §1 п. 3).
+/// Whether it is visible when printing, by the raw bits (a gs rule, `measurements.md` §1 item 3).
 fn print_visible(doc: &Document, dict: &Dict, subtype: &str) -> bool {
     let f = flags(doc, dict).unwrap_or(0);
     f & PRINT != 0 && f & HIDDEN == 0 && (subtype != "Popup" || open_popup(doc, dict))
 }
 
-/// Видима ли на экране (§1 п. 4).
+/// Whether it is visible on screen (§1 item 4).
 fn view_visible(doc: &Document, dict: &Dict, subtype: &str) -> bool {
     let f = flags(doc, dict).unwrap_or(0);
     f & HIDDEN == 0 && f & NO_VIEW == 0 && (subtype != "Popup" || open_popup(doc, dict))
@@ -359,7 +358,7 @@ fn bucket(subtype: &str) -> String {
     }
 }
 
-// ---------------------------------------------------------------- перепись
+// ---------------------------------------------------------------- census
 
 #[derive(Default)]
 struct Kind {
@@ -391,11 +390,11 @@ struct Census {
     page_errors: usize,
     annot_pages: usize,
     kinds: BTreeMap<String, Kind>,
-    /// Документы с признаком.
+    /// Documents with the flag.
     docs: BTreeMap<&'static str, usize>,
-    /// Прочие числа.
+    /// Other numbers.
     counts: BTreeMap<String, usize>,
-    /// Режим gs: что впечатал бы / снял бы — по подтипам; страницы и документы.
+    /// The gs mode: what it would flatten / remove — by subtypes; pages and documents.
     gs: BTreeMap<&'static str, BTreeMap<String, usize>>,
     gs_pages: BTreeMap<&'static str, usize>,
     gs_docs: BTreeMap<&'static str, usize>,
@@ -411,7 +410,7 @@ impl Census {
 fn census(set: &str) -> ExitCode {
     let list = files(set);
     if list.is_empty() {
-        eprintln!("набор {set} пуст");
+        eprintln!("set {set} is empty");
         return ExitCode::from(2);
     }
     let mut c = Census::default();
@@ -495,7 +494,8 @@ fn census_doc(doc: &Document, c: &mut Census) {
                 .filter_map(|e| e.id),
         );
     }
-    // Поля без виджетов в `/Annots` (сироты): виджеты дерева `/Fields` вне всех `/Annots`.
+    // Fields without widgets in `/Annots` (orphans): the widgets of the `/Fields` tree outside all
+    // `/Annots`.
     if let Some(acro) = &acro {
         let orphans = orphan_widgets(doc, acro, &all_ids);
         if orphans > 0 {
@@ -578,7 +578,7 @@ fn census_page(
         if !STANDARD.contains(&subtype.as_str()) && f & INVISIBLE != 0 && print {
             c.count("нестандартных с Invisible, видимых при печати", 1);
         }
-        // Режим gs без ключей: D — остаются; прочие — впечатать (видимые) или снять.
+        // The gs mode without keys: D — stay; the rest — flatten (visible) or remove.
         let in_d = D.contains(&subtype.as_str());
         let mut mark = |what: &'static str, c: &mut Census| {
             *c.gs
@@ -596,7 +596,7 @@ fn census_page(
         if view {
             mark("flat_screen_stamp", c);
         }
-        // Всплывающие и связи (Т9).
+        // Popup annotations and links (T9).
         if subtype == "Popup" {
             let parent = match raw(doc, dict.get(b"Parent")) {
                 Raw::Dict(parent) => Some(parent),
@@ -613,7 +613,7 @@ fn census_page(
                         .and_then(|n| n.as_name().map(|n| String::from_utf8_lossy(n).into_owned()))
                 }
                 None => {
-                    // Без `/Parent` — аннотация страницы, чей `/Popup` на неё указывает.
+                    // Without `/Parent` — a page annotation whose `/Popup` points to it.
                     let by_popup = element.id.and_then(|me| {
                         elements.iter().find(|other| {
                             other
@@ -658,7 +658,7 @@ fn census_page(
     for what in gs_page {
         *c.gs_pages.entry(what).or_default() += 1;
     }
-    // Модель печати: вид, неготовое, починки; ошибка — по причине.
+    // The print model: appearance, not-ready, repairs; an error — by its cause.
     match page.annotations() {
         Ok(Read { value, .. }) => {
             for annotation in &value {
@@ -700,7 +700,7 @@ fn model_kind(annotation: &Annotation, c: &mut Census) {
     }
 }
 
-/// Виджеты дерева `/Fields` (с `/Subtype /Widget`), которых нет ни в одном `/Annots`.
+/// The widgets of the `/Fields` tree (with `/Subtype /Widget`) that are in no `/Annots`.
 fn orphan_widgets(doc: &Document, acro: &Dict, listed: &BTreeSet<ObjId>) -> usize {
     let mut stack: Vec<(Object, usize)> = match key(doc, acro, b"Fields") {
         Some(Object::Array(items)) => items.into_iter().map(|item| (item, 0)).collect(),
@@ -783,15 +783,15 @@ fn print_census(set: &str, c: &Census) {
     }
     let _ = writeln!(
         out,
-        "\nВсего аннотаций {}, видимых при печати {}, на экране {}.",
+        "\nTotal annotations {}, visible in print {}, on screen {}.",
         total.total, total.print, total.view
     );
-    let _ = writeln!(out, "\nДокументы: {:?}", c.docs);
-    let _ = writeln!(out, "\nЧисла:");
+    let _ = writeln!(out, "\nDocuments: {:?}", c.docs);
+    let _ = writeln!(out, "\nNumbers:");
     for (what, n) in &c.counts {
         let _ = writeln!(out, "- {what}: {n}");
     }
-    let _ = writeln!(out, "\nРежим gs (страниц / документов; по подтипам):");
+    let _ = writeln!(out, "\ngs mode (pages / documents; by subtype):");
     for what in [
         "keys_stamp",
         "keys_drop",
@@ -801,29 +801,29 @@ fn print_census(set: &str, c: &Census) {
     ] {
         let _ = writeln!(
             out,
-            "- {what}: страниц {}, документов {}; {:?}",
+            "- {what}: pages {}, documents {}; {:?}",
             c.gs_pages.get(what).copied().unwrap_or(0),
             c.gs_docs.get(what).copied().unwrap_or(0),
             c.gs.get(what).cloned().unwrap_or_default()
         );
     }
-    let _ = writeln!(out, "\nОшибки модели (страниц по причинам):");
+    let _ = writeln!(out, "\nModel errors (pages by cause):");
     for (reason, n) in &c.model_errors {
         let _ = writeln!(out, "- {reason}: {n}");
     }
     print!("{out}");
 }
 
-// ---------------------------------------------------------------- снимок
+// ---------------------------------------------------------------- snapshot
 
 fn snapshot(set: &str, out: &Path) -> ExitCode {
     let list = files(set);
     if list.is_empty() {
-        eprintln!("набор {set} пуст");
+        eprintln!("set {set} is empty");
         return ExitCode::from(2);
     }
     let Ok(mut file) = std::fs::File::create(out) else {
-        eprintln!("не создать {}", out.display());
+        eprintln!("cannot create {}", out.display());
         return ExitCode::from(2);
     };
     let mut lines = 0usize;
@@ -878,7 +878,7 @@ fn snapshot(set: &str, out: &Path) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Поля аннотации модели печати.
+/// The fields of an annotation of the print model.
 fn describe(a: &Annotation) -> String {
     let appearance = match a.appearance() {
         Appearance::Stream(value) => format!("stream {:?} {:?}", value.holder(), value.id()),
@@ -903,28 +903,28 @@ fn describe(a: &Annotation) -> String {
     )
 }
 
-// ---------------------------------------------------------------- операция
+// ---------------------------------------------------------------- operation
 
-/// Исходы операции одного режима gs на наборе.
+/// The outcomes of the operation of one gs mode on the set.
 #[derive(Default)]
 struct Applied {
     files: usize,
     open_errors: BTreeMap<String, usize>,
-    /// Итог с правкой / пустая операция.
+    /// A result with an edit / an empty operation.
     changed: usize,
     empty: usize,
-    /// Отказ по коду (`annots.not_ready`, `pdf.malformed`, …).
+    /// A refusal by code (`annots.not_ready`, `pdf.malformed`, …).
     refused: BTreeMap<String, usize>,
     panics: Vec<String>,
-    /// Ошибка записи выхода по коду.
+    /// An error writing the output, by code.
     save_errors: BTreeMap<String, usize>,
     acroform_removed: usize,
     kept: BTreeMap<String, usize>,
     dropped: BTreeMap<String, usize>,
     warnings: BTreeMap<String, usize>,
-    /// Время операции, мс, и ключ файла.
+    /// The operation time, ms, and the file key.
     times: Vec<(f64, String)>,
-    /// Время операции, мс, на файлах, которые она изменила (ревью диффа П2, Р4).
+    /// The operation time, ms, on the files that it changed (diff review P2, R4).
     times_changed: Vec<f64>,
 }
 
@@ -932,7 +932,7 @@ fn apply(set: &str) -> ExitCode {
     use ifpdf_content::edit::annots::{self, Annotations, GsKeys};
     let list = files(set);
     if list.is_empty() {
-        eprintln!("набор {set} пуст");
+        eprintln!("set {set} is empty");
         return ExitCode::from(2);
     }
     let modes: [(&str, GsKeys); 3] = [
@@ -1016,10 +1016,10 @@ fn apply(set: &str) -> ExitCode {
         }
     }
     for ((name, _), r) in modes.iter().zip(results.iter_mut()) {
-        println!("== {set}, режим gs {name}");
+        println!("== {set}, gs mode {name}");
         println!(
-            "файлов {}, не открылись {:?}; итог с правкой {}, пусто {}, отказ {:?}, паник {} {:?}, \
-             ошибок записи {:?}",
+            "files {}, not opened {:?}; outcome with an edit {}, empty {}, refusal {:?}, panics {} {:?}, \
+             write errors {:?}",
             r.files,
             r.open_errors,
             r.changed,
@@ -1030,13 +1030,13 @@ fn apply(set: &str) -> ExitCode {
             r.save_errors
         );
         println!(
-            "/AcroForm снят: {}; оставлено {:?}; снято {:?}; предупреждения {:?}",
+            "/AcroForm removed: {}; kept {:?}; removed {:?}; warnings {:?}",
             r.acroform_removed, r.kept, r.dropped, r.warnings
         );
         r.times.sort_by(|a, b| a.0.total_cmp(&b.0));
         if let (Some(median), Some(max)) = (r.times.get(r.times.len() / 2), r.times.last()) {
             println!(
-                "время операции, мс: медиана {:.3}, максимум {:.3} ({})",
+                "operation time, ms: median {:.3}, maximum {:.3} ({})",
                 median.0, max.0, max.1
             );
         }
@@ -1046,7 +1046,7 @@ fn apply(set: &str) -> ExitCode {
             r.times_changed.last(),
         ) {
             println!(
-                "время на изменённых файлах, мс: медиана {median:.3}, максимум {max:.3}, файлов {}",
+                "time on changed files, ms: median {median:.3}, maximum {max:.3}, files {}",
                 r.times_changed.len()
             );
         }
@@ -1058,9 +1058,9 @@ fn text(name: &ifpdf_model::Name) -> String {
     String::from_utf8_lossy(name.as_bytes()).into_owned()
 }
 
-// ---------------------------------------------------------------- перепись П2
+// ---------------------------------------------------------------- census P2
 
-/// Подсловарь `key` (ссылка разыменовывается).
+/// The sub-dictionary `key` (the reference is dereferenced).
 fn sub(doc: &Document, dict: &Dict, name: &[u8]) -> Option<Dict> {
     match key(doc, dict, name) {
         Some(Object::Dict(dict)) => Some(dict),
@@ -1068,7 +1068,7 @@ fn sub(doc: &Document, dict: &Dict, name: &[u8]) -> Option<Dict> {
     }
 }
 
-/// Распакованный поток объекта `id`.
+/// The decompressed stream of the object `id`.
 fn decoded(doc: &Document, id: ObjId) -> Option<Vec<u8>> {
     let parsed = doc.get(id).ok()??;
     let Body::Stream(stream) = &parsed.body else {
@@ -1083,13 +1083,13 @@ fn decoded(doc: &Document, id: ObjId) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Перепись П2 (бриф S1-57, П2 шаги 2–3).
+/// Census P2 (brief S1-57, P2 steps 2–3).
 fn placement(set: &str) -> ExitCode {
     use ifpdf_content::{Feature, Interpreter, NoSink, Options};
     use ifpdf_model::{Place, Purpose};
     let list = files(set);
     if list.is_empty() {
-        eprintln!("набор {set} пуст");
+        eprintln!("set {set} is empty");
         return ExitCode::from(2);
     }
     let categories: [&[u8]; 6] = [
@@ -1290,14 +1290,14 @@ fn placement(set: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-// ---------------------------------------------------------------- сверка П2, часть (а)
+// ---------------------------------------------------------------- comparison P2, part (a)
 
-/// Свой рендер страницы с аннотациями при 36 dpi и признак компоновщика; ошибка — класс.
+/// Own render of a page with annotations at 36 dpi and the compositor flag; an error — the class.
 fn drawn(doc: &Document, number: usize) -> Result<(ifpdf_render::Plates, bool), String> {
     let page = doc
         .page(number)
         .ok_or_else(|| String::from("нет страницы"))?
-        .map_err(|e| format!("страница: {}", e.code()))?;
+        .map_err(|e| format!("page: {}", e.code()))?;
     let mut options = ifpdf_render::Options::new(36);
     options.annotations = true;
     let plates = match ifpdf_render::render(doc, &page, &options) {
@@ -1313,7 +1313,7 @@ fn drawn(doc: &Document, number: usize) -> Result<(ifpdf_render::Plates, bool), 
     Ok((plates, composes))
 }
 
-/// `/Annots` страницы: ссылка разыменована на уровень; страницы нет — `None`.
+/// The page's `/Annots`: the reference is dereferenced by one level; no page — `None`.
 fn annots_value(doc: &Document, number: usize) -> Option<ifpdf_model::Object> {
     let page = doc.page(number)?.ok()?;
     match page.dict().get(b"Annots")? {
@@ -1325,12 +1325,12 @@ fn annots_value(doc: &Document, number: usize) -> Option<ifpdf_model::Object> {
     }
 }
 
-/// Сверка П2, часть (а) (бриф S1-57, П2 шаг 6).
+/// Comparison P2, part (a) (brief S1-57, P2 step 6).
 fn compare(set: &str) -> ExitCode {
     use ifpdf_content::edit::annots::{self, Annotations, GsKeys, Purpose};
     let list = files(set);
     if list.is_empty() {
-        eprintln!("набор {set} пуст");
+        eprintln!("set {set} is empty");
         return ExitCode::from(2);
     }
     let modes = [
@@ -1345,7 +1345,7 @@ fn compare(set: &str) -> ExitCode {
         let mut files_with = 0usize;
         let mut jobs: Vec<Job> = Vec::new();
         let mut times: Vec<(f64, String)> = Vec::new();
-        // Время на файлах со сверкой (ревью диффа П2, Р4).
+        // The time on the files with a comparison (diff review P2, R4).
         let mut times_with: Vec<f64> = Vec::new();
         for (key, path) in &list {
             let Ok(source) = open(path) else {
@@ -1377,8 +1377,8 @@ fn compare(set: &str) -> ExitCode {
                 }
                 Ok(Ok(report)) => report,
             };
-            // Страницы сверки: с впечатыванием и с изменённым `/Annots` — там кандидаты
-            // сняты или дали `stamped_empty` (ревью диффа П2, Д1).
+            // The pages of the comparison: with flattening and with a changed `/Annots` — there the
+            // candidates are removed or gave `stamped_empty` (diff review P2, D1).
             let mut pages: BTreeSet<usize> = report.pages.iter().copied().collect();
             for number in 1..=source.page_count() {
                 if annots_value(&source, number) != annots_value(&doc, number) {
@@ -1456,20 +1456,20 @@ fn compare(set: &str) -> ExitCode {
                 *classes.entry(class).or_default() += 1;
             }
         }
-        println!("== {set}, режим gs {mode}");
+        println!("== {set}, gs mode {mode}");
         println!(
-            "файлов {}: {outcomes:?}; паник {} {panics:?}",
+            "files {}: {outcomes:?}; panics {} {panics:?}",
             list.len(),
             panics.len()
         );
         println!(
-            "файлов со сверкой {files_with}; страницы (а) {}, по классам: {classes:?}",
+            "files with a comparison {files_with}; pages (a) {}, by class: {classes:?}",
             classes.values().sum::<usize>()
         );
         times.sort_by(|a, b| a.0.total_cmp(&b.0));
         if let (Some(median), Some(max)) = (times.get(times.len() / 2), times.last()) {
             println!(
-                "время операции, мс: медиана {:.3}, максимум {:.3} ({}), файлов {}",
+                "operation time, ms: median {:.3}, maximum {:.3} ({}), files {}",
                 median.0,
                 max.0,
                 max.1,
@@ -1480,7 +1480,7 @@ fn compare(set: &str) -> ExitCode {
         if let (Some(median), Some(max)) = (times_with.get(times_with.len() / 2), times_with.last())
         {
             println!(
-                "время на файлах со сверкой, мс: медиана {median:.3}, максимум {max:.3}, файлов {}",
+                "time on files with a comparison, ms: median {median:.3}, maximum {max:.3}, files {}",
                 times_with.len()
             );
         }
@@ -1488,7 +1488,7 @@ fn compare(set: &str) -> ExitCode {
             println!("  расхождение {line}");
         }
         if differ.len() > 100 {
-            println!("  … и ещё {}", differ.len() - 100);
+            println!("  … and {} more", differ.len() - 100);
         }
         let printed = purpose == Purpose::Print;
         let started = std::time::Instant::now();
@@ -1511,28 +1511,28 @@ fn compare(set: &str) -> ExitCode {
             }
         }
         println!(
-            "страниц (в) {}, gs {:.1} с; по классам (в): {by_class:?}",
+            "pages (v) {}, gs {:.1} s; by class (v): {by_class:?}",
             jobs.len(),
             started.elapsed().as_secs_f64()
         );
         println!(
-            "контроль (в): вход без аннотаций (-dShowAnnots=false -dShowAcroForm=false) равен выходу на {} стр. {blind:?}",
+            "control (v): the input without annotations (-dShowAnnots=false -dShowAcroForm=false) equals the output on {} pages {blind:?}",
             blind.len()
         );
         for line in &lines {
-            println!("  (в) {line}");
+            println!("  (v) {line}");
         }
     }
     ExitCode::SUCCESS
 }
 
-// ---------------------------------------------------------------- сверка П2, часть (в)
+// ---------------------------------------------------------------- comparison P2, part (v)
 
 const GS: &str = "/opt/homebrew/bin/gs";
 const DPI: u32 = 36;
 
-/// Страница части (в): входной и выходной файл, места аннотаций входа, признак
-/// компоновщика сторон разный.
+/// A page of part (v): the input and the output file, the places of the input annotations, the
+/// compositor flag of the two sides differs.
 struct Job {
     key: String,
     number: usize,
@@ -1542,23 +1542,23 @@ struct Job {
     composes: bool,
 }
 
-/// Аннотация входа на растре: `/Rect` в пикселях (x0, y0, x1, y1; y вниз) и признаки,
-/// которыми объясняется отличие внутри него.
+/// An input annotation on the raster: `/Rect` in pixels (x0, y0, x1, y1; y down) and the flags that
+/// explain a difference inside it.
 struct Mark {
     rect: [f64; 4],
     tags: BTreeSet<&'static str>,
-    /// Подтип впечатанной аннотации; `None` — не впечатана.
+    /// The subtype of a flattened annotation; `None` — not flattened.
     stamped: Option<String>,
 }
 
-/// Пластины gs: размер и отсчёты по имени краски.
+/// The gs plates: the size and the samples by colourant name.
 struct Raster {
     width: u32,
     height: u32,
     planes: BTreeMap<Vec<u8>, Vec<u32>>,
 }
 
-/// Признак компоновщика страницы с аннотациями (как в части (а)); ошибка — `None`.
+/// The compositor flag of a page with annotations (as in part (a)); an error — `None`.
 fn composes(doc: &Document, number: usize) -> Option<bool> {
     let page = doc.page(number)?.ok()?;
     ifpdf_render::Composes::new(doc, true)
@@ -1566,7 +1566,7 @@ fn composes(doc: &Document, number: usize) -> Option<bool> {
         .ok()
 }
 
-/// Прозрачность в ресурсах или группе потока вида (табл. 57, 128, §11.6.6).
+/// Transparency in the resources or in the group of an appearance stream (Table 57, 128, §11.6.6).
 fn transparent(doc: &Document, appearance: &Dict) -> bool {
     if appearance.contains_key(b"Group") {
         return true;
@@ -1589,8 +1589,8 @@ fn transparent(doc: &Document, appearance: &Dict) -> bool {
     })
 }
 
-/// Аннотации страницы `number` входа в режиме `purpose`: место на растре gs (`MediaBox`,
-/// `/Rotate`, 36 dpi) и признаки классов (в).
+/// The annotations of the page `number` of the input in the mode `purpose`: the place on the gs
+/// raster (`MediaBox`, `/Rotate`, 36 dpi) and the flags of the classes (v).
 fn marks(doc: &Document, at: usize, purpose: ifpdf_model::Purpose, dr: Option<&Dict>) -> Vec<Mark> {
     use ifpdf_model::Place;
     let categories: [&[u8]; 6] = [
@@ -1680,8 +1680,9 @@ fn marks(doc: &Document, at: usize, purpose: ifpdf_model::Purpose, dr: Option<&D
     out
 }
 
-/// gs `tiffsep -r36` страницы `page` в папке `dir`: `printed` — `-dPrinted`, иначе
-/// `-dPrinted=false` (как `transfer_stand.rs`); `show` — без него `-dShowAnnots=false -dShowAcroForm=false`.
+/// gs `tiffsep -r36` of the page `page` in the folder `dir`: `printed` — `-dPrinted`, else
+/// `-dPrinted=false` (as in `transfer_stand.rs`); `show` — without it `-dShowAnnots=false
+/// -dShowAcroForm=false`.
 fn gs_raster(
     dir: &Path,
     bytes: &[u8],
@@ -1690,9 +1691,9 @@ fn gs_raster(
     show: bool,
 ) -> Result<Raster, String> {
     let _ = std::fs::remove_dir_all(dir);
-    std::fs::create_dir_all(dir).map_err(|e| format!("папка: {e}"))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("folder: {e}"))?;
     let input = dir.join("in.pdf");
-    std::fs::write(&input, bytes).map_err(|e| format!("запись: {e}"))?;
+    std::fs::write(&input, bytes).map_err(|e| format!("write: {e}"))?;
     let mut command = std::process::Command::new(GS);
     command.args([
         "-q",
@@ -1704,7 +1705,8 @@ fn gs_raster(
         } else {
             "-dPrinted=false"
         },
-        // По умолчанию tiffsep держит 10 плашек (FACTS, замер S1-13); 60 — наибольшее.
+        // By default tiffsep keeps 10 spot colourants (FACTS, measurement S1-13); 60 is the
+        // largest.
         "-dMaxSpots=60",
         "-sDEVICE=tiffsep",
         "-sCompression=none",
@@ -1720,7 +1722,7 @@ fn gs_raster(
         .arg(&input);
     let status = command.output().map_err(|e| format!("gs: {e}"))?;
     if !status.status.success() {
-        return Err(format!("gs: код {:?}", status.status.code()));
+        return Err(format!("gs: code {:?}", status.status.code()));
     }
     let mut planes = BTreeMap::new();
     let (mut width, mut height) = (0, 0);
@@ -1744,7 +1746,7 @@ fn gs_raster(
     }
     let _ = std::fs::remove_dir_all(dir);
     if planes.is_empty() {
-        return Err(String::from("gs: пластин нет"));
+        return Err(String::from("gs: no plates"));
     }
     Ok(Raster {
         width,
@@ -1753,8 +1755,8 @@ fn gs_raster(
     })
 }
 
-/// Отличающиеся пиксели (по всем краскам; краски нет с одной стороны — нули) и
-/// наибольшее отличие отсчёта.
+/// The differing pixels (over all colourants; a colourant missing on one side — zeros) and the
+/// largest difference of a sample.
 fn diff_pixels(a: &Raster, b: &Raster) -> (BTreeSet<(u32, u32)>, u32) {
     let names: BTreeSet<&Vec<u8>> = a.planes.keys().chain(b.planes.keys()).collect();
     let (mut pixels, mut most) = (BTreeSet::new(), 0);
@@ -1775,7 +1777,7 @@ fn diff_pixels(a: &Raster, b: &Raster) -> (BTreeSet<(u32, u32)>, u32) {
     (pixels, most)
 }
 
-/// Расстояние от центра пикселя до границы прямоугольника.
+/// The distance from the pixel centre to the border of the rectangle.
 fn to_edge(rect: &[f64; 4], col: u32, row: u32) -> f64 {
     let (x, y) = (f64::from(col) + 0.5, f64::from(row) + 0.5);
     let [x0, y0, x1, y1] = *rect;
@@ -1788,7 +1790,7 @@ fn to_edge(rect: &[f64; 4], col: u32, row: u32) -> f64 {
     }
 }
 
-/// Класс (в) страницы и подробность.
+/// The class (v) of a page and the detail.
 fn classify(job: &Job, a: &Raster, b: &Raster) -> (String, String) {
     if (a.width, a.height) != (b.width, b.height) {
         return (
@@ -1800,7 +1802,7 @@ fn classify(job: &Job, a: &Raster, b: &Raster) -> (String, String) {
     if pixels.is_empty() {
         return (String::from("равно"), String::new());
     }
-    let detail = format!("пикселей {}, наибольшее {most}", pixels.len());
+    let detail = format!("pixels {}, maximum {most}", pixels.len());
     let inner: Vec<&(u32, u32)> = pixels
         .iter()
         .filter(|(c, r)| !job.marks.iter().any(|m| to_edge(&m.rect, *c, *r) <= 1.5))
@@ -1854,13 +1856,13 @@ fn classify(job: &Job, a: &Raster, b: &Raster) -> (String, String) {
     let class: Vec<&str> = tags.into_iter().collect();
     (
         class.join(" + "),
-        format!("{detail}; вне края {}", inner.len()),
+        format!("{detail}; beyond the edge {}", inner.len()),
     )
 }
 
-/// Часть (в): gs входа и выхода каждой страницы, `ANNOTS_STAND_JOBS` процессов.
-/// Третье — контроль: gs входа без аннотаций и виджетов отличается от выхода (впечатанное
-/// видно на растре, равенство (в) не пустое).
+/// Part (v): gs on the input and on the output of each page, `ANNOTS_STAND_JOBS` processes.
+/// The third is a control: gs on the input without annotations and widgets differs from the output
+/// (what was flattened shows on the raster, the equality (v) is not empty).
 fn run_gs(jobs: &[Job], printed: bool) -> Vec<(String, String, bool)> {
     let root = std::env::var_os("ANNOTS_STAND_TMP")
         .map(PathBuf::from)
@@ -1895,8 +1897,9 @@ fn run_gs(jobs: &[Job], printed: bool) -> Vec<(String, String, bool)> {
                         }
                         _ => false,
                     };
-                    // Проверка самой классификации: вход без аннотаций против выхода —
-                    // отличия обязаны лечь в `/Rect` впечатанных («вне всех /Rect» 0).
+                    // A check of the classification itself: the input without annotations against
+                    // the output — the differences must lie in the `/Rect` of the flattened ones
+                    // ('outside all /Rect' 0).
                     let a = if std::env::var_os("ANNOTS_STAND_NEGATIVE").is_some() {
                         bare
                     } else {

@@ -21,13 +21,13 @@
     )
 )]
 
-// `apply`, `pattern`, `plan`, `walk` — открыты вызывающему (бриф S1-51, раздел «У»):
-// свои правки мест имён красок он делает обходом и правкой движка.
+// `apply`, `pattern`, `plan`, `walk` — open to the caller (brief S1-51, section 'U'): it makes its
+// own edits of ink name places by a walk and the engine edit.
 pub mod apply;
 mod convert;
 mod equivalent;
 mod function;
-// Правка частей по явному условию (бриф S1-68).
+// Edit of parts by an explicit condition (brief S1-68).
 pub mod parts;
 pub mod pattern;
 pub mod plan;

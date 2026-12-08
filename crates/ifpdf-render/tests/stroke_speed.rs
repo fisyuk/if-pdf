@@ -1,13 +1,13 @@
-//! A8 обводки: скорость (бриф S1-24). Три тяжёлые синтетические страницы A4 при 300 и
-//! 600 dpi: свой рендер (открытие, перепись, прогон, плоскости) против gs с рецептом
-//! эталона (`tiffsep`, весь процесс). `#[ignore]`, release, по одному:
+//! A8 of the stroke: speed (brief S1-24). Three heavy synthetic A4 pages at 300 and 600 dpi: the
+//! own render (opening, census, run, planes) against gs with the reference recipe (`tiffsep`, the
+//! whole process). `#[ignore]`, release, one at a time:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test stroke_speed -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! Время — лучшее из трёх прогонов. A8 не останавливает: медленнее gs вдвое и больше —
-//! строка очереди с профилем; тест только печатает.
+//! The time is the best of three runs. A8 does not stop the run: twice as slow as gs or more is a
+//! queue row with a profile; the test only prints.
 
 mod common;
 
@@ -34,7 +34,7 @@ fn coord(rng: &mut Lcg, hi: f64) -> String {
     fmt((rng.unit() * hi * 100.0).round() / 100.0)
 }
 
-/// 10 000 ломаных из 3–6 отрезков: все стыки, толщины 0,5–4 pt, пунктир у половины.
+/// 10 000 polylines of 3–6 segments: all joins, thicknesses 0.5–4 pt, a dash for half of them.
 fn joins_and_dashes() -> Vec<u8> {
     let mut rng = Lcg(0x5124_a801);
     let mut s = String::from("0 G ");
@@ -70,7 +70,7 @@ fn joins_and_dashes() -> Vec<u8> {
     Pdf::new(A4, &s).bytes()
 }
 
-/// 10 000 тонких (`0 w`) линий и кривых.
+/// 10 000 thin (`0 w`) lines and curves.
 fn thin_curves() -> Vec<u8> {
     let mut rng = Lcg(0x5124_a802);
     let mut s = String::from("0 G 0 w ");
@@ -90,8 +90,7 @@ fn thin_curves() -> Vec<u8> {
     Pdf::new(A4, &s).bytes()
 }
 
-/// 1 000 широких кривых (`20–60 w`, `1 J 1 j`) под обтравкой — круг из четырёх кривых и
-/// многоугольник.
+/// 1 000 wide curves (`20–60 w`, `1 J 1 j`) under a clip: a circle of four curves and a polygon.
 fn wide_curves_clipped() -> Vec<u8> {
     let mut rng = Lcg(0x5124_a803);
     let mut s = String::from(
@@ -127,9 +126,9 @@ fn heavy_stroke_pages_against_gs() {
     }
     let dir = Temp::new("stroke-speed");
     let pages = [
-        ("10 000 обводок со стыками и пунктиром", joins_and_dashes()),
-        ("10 000 тонких линий с кривыми", thin_curves()),
-        ("1 000 широких кривых под обтравкой", wide_curves_clipped()),
+        ("10 000 strokes with joins and dashes", joins_and_dashes()),
+        ("10 000 thin lines with curves", thin_curves()),
+        ("1 000 wide curves under a clip", wide_curves_clipped()),
     ];
     for (k, (name, bytes)) in pages.iter().enumerate() {
         let path = dir.0.join(format!("{k}.pdf"));
@@ -169,8 +168,7 @@ fn heavy_stroke_pages_against_gs() {
             });
             let spent = spent.unwrap();
             eprintln!(
-                "{name}, {dpi} dpi: свой {:.3} с, gs {:.3} с, отношение {:.2}; отрезков {}, рёбер \
-                 кусков {}, пикселей тонких {}, работа {}",
+                "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {:.2}; segments {}, piece edges {}, thin pixels {}, work {}",
                 ours.as_secs_f64(),
                 gs.as_secs_f64(),
                 ours.as_secs_f64() / gs.as_secs_f64(),

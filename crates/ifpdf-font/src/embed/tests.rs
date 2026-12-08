@@ -1,16 +1,16 @@
-//! Т11: лицензия подстановки — тестом, без ветви кода (бриф S1-58).
+//! T11: the substitution licence — by a test, without a code branch (brief S1-58).
 
 use super::sfnt;
 
-/// `fsType` (OS/2) разрешает встраивание подмножества: нет бит 0x0002 (Restricted), 0x0100
-/// (без подмножеств), 0x0200 (только растр); «просмотр и печать», «правка» — разрешают
-/// (решение 2026-11-30).
+/// `fsType` (OS/2) allows embedding a subset: none of the bits 0x0002 (Restricted), 0x0100 (no
+/// subsetting), 0x0200 (bitmap only) is set; 'preview and print' and 'edit' allow it (decision
+/// 2026-11-30).
 fn embeddable(fs_type: u16) -> bool {
     fs_type & (0x0002 | 0x0100 | 0x0200) == 0
 }
 
 fn fs_type(data: &[u8]) -> u16 {
-    let t = sfnt::tables(data).expect("таблицы");
+    let t = sfnt::tables(data).expect("tables");
     let os2 = t.get(b"OS/2").expect("OS/2");
     u16::from_be_bytes([os2[8], os2[9]])
 }
@@ -34,12 +34,12 @@ fn substitutes_are_embeddable() {
     assert!(embeddable(fs_type(&cjk)), "{}", crate::cjk::FILE);
 }
 
-/// Пространства кодов предопределённой CMap по её тексту в `ifpdf-content` (с основой `usecmap`).
+/// Code spaces of a predefined CMap by its text in `ifpdf-content` (with the `usecmap` base).
 fn codespace(name: &str) -> Vec<(String, String)> {
-    let blob = ifpdf_content::cmap::blob().expect("блоб CMap");
+    let blob = ifpdf_content::cmap::blob().expect("CMap blob");
     let (_, at, len, _) = ifpdf_content::cmap::index()
         .find(|e| e.0 == name)
-        .expect("CMap в индексе");
+        .expect("CMap in the index");
     let text = String::from_utf8_lossy(&blob[at..at + len]).into_owned();
     let mut out = Vec::new();
     if let Some(i) = text.find("usecmap")
@@ -50,7 +50,7 @@ fn codespace(name: &str) -> Vec<(String, String)> {
     let mut rest = text.as_str();
     while let Some(b) = rest.find("begincodespacerange") {
         let after = &rest[b + "begincodespacerange".len()..];
-        let e = after.find("endcodespacerange").expect("конец пространств");
+        let e = after.find("endcodespacerange").expect("end of the spaces");
         let tokens: Vec<String> = after[..e]
             .split_whitespace()
             .map(str::to_uppercase)
@@ -63,8 +63,9 @@ fn codespace(name: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Ревью диффа П2, Д1: пространства предопределённых CMap — два разбора текста дают одно;
-/// `ToUnicode` пишется только у CMap, где все пространства по два байта (ISO 32000-2 §9.10.3).
+/// Diff review P2, D1: the code spaces of predefined CMaps — two parsings of the text give one;
+/// `ToUnicode` is written only for a CMap where all code spaces are two bytes (ISO 32000-2
+/// §9.10.3).
 #[test]
 fn predefined_two_byte_spaces() {
     let mut two = 0;
@@ -85,7 +86,7 @@ fn predefined_two_byte_spaces() {
         assert_eq!(super::cid::predefined_two_byte(name), expect, "{name}");
         two += usize::from(expect.is_some());
     }
-    assert!(two >= 10, "двухбайтовых CMap: {two}");
+    assert!(two >= 10, "two-byte CMaps: {two}");
     for name in [
         "GBK-EUC-H",
         "KSCms-UHC-H",

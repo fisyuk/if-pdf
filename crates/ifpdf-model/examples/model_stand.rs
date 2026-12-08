@@ -1,12 +1,12 @@
-//! Стенд модели на корпусе (проверка A5 брифа S1-11).
+//! The model stand on the corpus (check A5 of brief S1-11).
 //!
-//! Запуск: `cargo run --release -p ifpdf-model --example model_stand -- <список> > итог.csv`.
-//! Список — строки «путь» или «путь<TAB>метка»; метка пишется в CSV вместо пути.
-//! Внешние программы (`PDFINFO`, по умолчанию `pdfinfo`; `GS`, по умолчанию `gs`):
-//! `pdfinfo -box -f 1 -l N <файл>` и `gs -dSAFER -dBATCH -dNOPAUSE -dNODISPLAY -dPDFINFO
-//! <файл>`. Из их вывода берутся только число страниц и строки боксов и `rot`; прочее
-//! (сведения `/Info`) никуда не пишется.
-//! Выход — CSV по RFC 4180 в порядке входа; время — в stderr.
+//! Run: `cargo run --release -p ifpdf-model --example model_stand -- <list> > result.csv`. The list
+//! is lines 'path' or 'path<TAB>label'; the label is written to the CSV instead of the path.
+//! External programs (`PDFINFO`, by default `pdfinfo`; `GS`, by default `gs`): `pdfinfo -box -f 1
+//! -l N <file>` and `gs -dSAFER -dBATCH -dNOPAUSE -dNODISPLAY -dPDFINFO <file>`. From their output
+//! only the number of pages and the lines of boxes and `rot` are taken; the rest (the `/Info`
+//! information) is written nowhere.
+//! The output is a CSV by RFC 4180 in input order; the time goes to stderr.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -17,17 +17,17 @@ use ifpdf_model::{
     BoxKind, Bytes, Category, Document, Error, Limits, Name, ObjId, Object, Rect, Resources, Value,
 };
 
-/// MediaBox, пять действующих боксов и поворот страницы по модели.
+/// MediaBox, the five effective boxes and the page rotation by the model.
 type Geometry = (Rect, [Option<Rect>; 5], u16);
 
-/// Боксы и поворот одной страницы по `pdfinfo`.
+/// The boxes and rotation of one page by `pdfinfo`.
 #[derive(Clone, Debug, Default)]
 struct Reference {
     boxes: BTreeMap<BoxKind, [f64; 4]>,
     rot: Option<i64>,
 }
 
-/// Итог файла.
+/// The result for a file.
 #[derive(Default)]
 struct Row {
     opened: bool,
@@ -68,7 +68,7 @@ fn error_text(error: &Error) -> String {
     format!("{}: {}", error.code(), error.message)
 }
 
-/// Число страниц и боксы по `pdfinfo`: только строки `Pages:`, `Page N <Box>:` и
+/// The number of pages and the boxes by `pdfinfo`: only the lines `Pages:`, `Page N <Box>:` and
 /// `Page N rot:`.
 fn pdfinfo(program: &str, path: &Path, pages: Option<usize>) -> (Option<usize>, Vec<Reference>) {
     let run = |extra: &[String]| {
@@ -134,7 +134,7 @@ fn pdfinfo(program: &str, path: &Path, pages: Option<usize>) -> (Option<usize>, 
     (Some(last), references)
 }
 
-/// Число страниц по `gs -dPDFINFO`: только строка `File has N page(s)`.
+/// The number of pages by `gs -dPDFINFO`: only the line `File has N page(s)`.
 fn gs_pages(program: &str, path: &Path) -> Option<usize> {
     let output = Command::new(program)
         .args([
@@ -168,7 +168,7 @@ fn oc_of(value: &Value) -> Object {
     }
 }
 
-/// Категории ресурсов табл. 33 по порядку.
+/// The resource categories of Table 33 in order.
 const CATEGORIES: [Category; 7] = [
     Category::ExtGState,
     Category::ColorSpace,
@@ -179,7 +179,7 @@ const CATEGORIES: [Category; 7] = [
     Category::Properties,
 ];
 
-/// Боксы по порядку: Media, Crop, Bleed, Trim, Art.
+/// The boxes in order: Media, Crop, Bleed, Trim, Art.
 const BOXES: [BoxKind; 5] = [
     BoxKind::Media,
     BoxKind::Crop,
@@ -188,7 +188,7 @@ const BOXES: [BoxKind; 5] = [
     BoxKind::Art,
 ];
 
-/// Словарь ресурсов на стеке обхода: категория и записи, до которых дошёл обход.
+/// A resource dictionary on the walk stack: the category and the entries the walk has reached.
 struct Frame<'a> {
     resources: Resources<'a>,
     category: usize,
@@ -196,7 +196,8 @@ struct Frame<'a> {
     next: usize,
 }
 
-/// Записи категории `category` словаря `resources`; ошибка — в строку и счётчик.
+/// The entries of the category `category` of the dictionary `resources`; an error goes to the line
+/// and the counter.
 fn entries_of(
     row: &mut Row,
     resources: &Resources<'_>,
@@ -217,9 +218,9 @@ fn entries_of(
     }
 }
 
-/// Ресурсы в глубину, явным стеком: `entries` и `lookup` каждой категории,
-/// `Resources::of` каждой формы один раз на страницу. Глубина вложенности форм не
-/// растит стек вызовов (ревью диффа S1-11, п. 8).
+/// Resources in depth, with an explicit stack: `entries` and `lookup` of each category,
+/// `Resources::of` of each form XObject once per page. The nesting depth of form XObjects does not
+/// grow the call stack (diff review of S1-11, item 8).
 fn walk(
     row: &mut Row,
     document: &Document,
@@ -298,7 +299,7 @@ fn walk(
     }
 }
 
-/// Все вызовы одной страницы; строка-итог для сверки потоков.
+/// All calls of one page; the result line for comparing threads.
 fn page(
     row: &mut Row,
     document: &Document,
@@ -403,7 +404,7 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 0.005 + 1e-9
 }
 
-/// Боксы и `rot` страницы равны `pdfinfo`.
+/// The boxes and `rot` of a page equal `pdfinfo`.
 fn matches(model: &Geometry, reference: &Reference) -> bool {
     let (_, boxes, rotate) = model;
     let boxes_equal =
@@ -425,8 +426,8 @@ fn matches(model: &Geometry, reference: &Reference) -> bool {
     boxes_equal && rot_equal
 }
 
-/// Допустимый класс: `pdfinfo` читает иначе, чем gs — повтор ключа бокса или
-/// `/Rotate`, `null` у CropBox или `/Rotate`, вещественный или не кратный 90 `/Rotate`.
+/// An allowed class: `pdfinfo` reads differently from gs — a repeated box key or `/Rotate`, `null`
+/// in CropBox or `/Rotate`, a real or non-multiple-of-90 `/Rotate`.
 fn admissible(document: &Document, number: usize) -> bool {
     let Some(Ok(page)) = document.page(number) else {
         return false;
@@ -512,7 +513,7 @@ fn run_file(path: &Path, gs: &str, pdfinfo_program: &str) -> (Row, Duration) {
         Err(error) => row.intents_error = error_text(&error),
     }
     elapsed += started.elapsed();
-    // Тот же обход страниц в 4 потоках на новом документе.
+    // The same page walk in 4 threads on a new document.
     let count = document.page_count();
     if let Ok(fresh) = Document::open(
         Bytes::from(std::fs::read(path).unwrap_or_default()),
@@ -575,7 +576,7 @@ fn run_file(path: &Path, gs: &str, pdfinfo_program: &str) -> (Row, Duration) {
 
 fn main() {
     let Some(list) = std::env::args().nth(1) else {
-        eprintln!("использование: model_stand <список>");
+        eprintln!("usage: model_stand <list>");
         std::process::exit(2);
     };
     let gs = std::env::var("GS").unwrap_or_else(|_| "gs".into());
@@ -618,7 +619,7 @@ fn main() {
         if elapsed > slowest.0 {
             slowest = (elapsed, label.to_string());
         }
-        eprintln!("{label}: {:.3} с", elapsed.as_secs_f64());
+        eprintln!("{label}: {:.3} s", elapsed.as_secs_f64());
         let fields = [
             field(label),
             String::from(if row.opened { "да" } else { "нет" }),
@@ -647,7 +648,7 @@ fn main() {
     }
     print!("{csv}");
     eprintln!(
-        "open и обход: сумма {:.3} с, самый медленный {} — {:.3} с",
+        "open and walk: total {:.3} s, slowest {} — {:.3} s",
         total.as_secs_f64(),
         slowest.1,
         slowest.0.as_secs_f64()

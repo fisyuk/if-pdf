@@ -1,7 +1,7 @@
-//! Изображения и профили ICC (бриф S1-27, Р13–Р15, часть 4): JPEG — байты как есть
-//! (`DCTDecode`), PNG и сырые выборки — построчно в Flate при первой фиксации, явные,
-//! мягкие маски и цветовой ключ, трафарет; профиль ICC проходит `ifpdf_icc` до записи.
-//! `draw.image` читает только заголовок и сверяет пределы.
+//! Images and ICC profiles (brief S1-27, R13–R15, part 4): JPEG — bytes as is (`DCTDecode`), PNG
+//! and raw samples — row by row into Flate at the first commit, explicit masks, soft masks and a
+//! colour key mask, a stencil mask; an ICC profile passes `ifpdf_icc` before writing. `draw.image`
+//! reads only the header and checks the limits.
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
 use std::sync::Arc;
@@ -124,19 +124,20 @@ pub struct ImageInfo {
     pub warnings: Vec<Warning>,
 }
 
-/// Профиль реестра: байты, число каналов, версия заголовка, объект `[/ICCBased s]`.
+/// A registry profile: bytes, the number of channels, the header version, the `[/ICCBased s]`
+/// object.
 #[derive(Clone, Debug)]
 pub(crate) struct IccEntry {
     bytes: Arc<[u8]>,
-    /// Отпечаток байтов профиля (`icc_digest`): ключ реестра и сверка с ICCBased
-    /// альтернативы красок существующего документа.
+    /// The fingerprint of the profile bytes (`icc_digest`): the registry key and the check against
+    /// the ICCBased alternate colour space of the colourants of an existing document.
     digest: [u8; 32],
     channels: u8,
     version: Version,
     space: Option<ObjId>,
 }
 
-/// Пространство изображения в реестре.
+/// The image space in the registry.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Space {
     Gray,
@@ -150,17 +151,17 @@ pub(crate) enum Space {
     Indexed(Box<Space>, Vec<u8>),
 }
 
-/// Прозрачность PNG.
+/// PNG transparency.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Alpha {
     None,
-    /// Канал альфы в выборках (серый+A, RGBA).
+    /// The alpha channel in the samples (grey+A, RGBA).
     Channel,
-    /// Альфа по индексам палитры (`tRNS` палитры).
+    /// Alpha by palette indices (the palette's `tRNS`).
     Palette(Vec<u8>),
 }
 
-/// Данные изображения до записи.
+/// The image data before writing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Body {
     Jpeg {
@@ -182,22 +183,21 @@ enum Body {
     },
 }
 
-/// Разобранное изображение: ширина, высота, разрядность, пространство, цветовой
-/// ключ, данные.
+/// A parsed image: width, height, bit depth, space, colour key mask, data.
 type Prepared = (u32, u32, u8, Option<Space>, Option<Vec<u16>>, Body);
 
-/// Поток изображения: данные, фильтр, маска (сжатые байты, разрядность, явная ли).
+/// An image stream: data, filter, mask (compressed bytes, bit depth, whether explicit).
 type Written = (StreamData, &'static str, Option<(Vec<u8>, u8, bool)>);
 
-/// Изображение реестра.
+/// The registry's image.
 #[derive(Clone, Debug)]
 pub(crate) struct ImageEntry {
     width: u32,
     height: u32,
     bpc: u8,
-    /// `None` у трафарета.
+    /// `None` for a stencil mask.
     pub(crate) space: Option<Space>,
-    /// Цветовой ключ `/Mask [min max …]` (§8.9.6.4).
+    /// The colour key mask `/Mask [min max …]` (§8.9.6.4).
     key: Option<Vec<u16>>,
     interpolate: bool,
     layer: Option<u32>,
@@ -220,7 +220,7 @@ fn be16(data: &[u8], at: usize) -> Option<usize> {
     Some(usize::from(u16::from_be_bytes(bytes)))
 }
 
-/// Байтов в строке: ⌈ширина × компоненты × разрядность / 8⌉.
+/// Bytes per row: ⌈width × components × bit depth / 8⌉.
 fn row_bytes(width: u32, components: u8, bpc: u8) -> Option<usize> {
     let bits = u64::from(width)
         .checked_mul(u64::from(components))?
@@ -228,14 +228,14 @@ fn row_bytes(width: u32, components: u8, bpc: u8) -> Option<usize> {
     usize::try_from(bits.div_ceil(8)).ok()
 }
 
-/// Выборок данных всего: строка × высота.
+/// Data samples in total: row × height.
 fn data_bytes(width: u32, height: u32, components: u8, bpc: u8) -> Option<usize> {
     row_bytes(width, components, bpc)?.checked_mul(usize::try_from(height).ok()?)
 }
 
-/// Отпечаток для поиска одинакового (одинаковые байты и параметры — один объект).
-/// Отпечаток байтов профиля ICC: ключ реестра (Р15) и сверка ICCBased красок
-/// существующего документа (Р8).
+/// A fingerprint for finding an identical one (identical bytes and parameters — one object). The
+/// fingerprint of the ICC profile bytes: the registry key (R15) and the ICCBased check of the
+/// colourants of an existing document (R8).
 pub(crate) fn icc_digest(bytes: &[u8]) -> [u8; 32] {
     digest(&[b"icc", bytes])
 }
@@ -249,9 +249,9 @@ fn digest(parts: &[&[u8]]) -> [u8; 32] {
     hasher.finalize().into()
 }
 
-/// Сегменты JPEG своим обходом (Р13): SOI … EOI, длины в пределах данных, после SOS —
-/// энтропийные данные до следующего маркера. Итог — профиль из кусков APP2
-/// `ICC_PROFILE` (`Ok(None)` — кусков нет, `Err` — куски неполные или противоречат).
+/// JPEG segments by own walk (R13): SOI … EOI, lengths within the data, after SOS — the entropy
+/// data up to the next marker. The result is a profile from the APP2 `ICC_PROFILE` pieces
+/// (`Ok(None)` — no pieces, `Err` — the pieces are incomplete or contradict).
 fn jpeg_markers(
     data: &[u8],
     warnings: &mut Vec<Warning>,
@@ -271,10 +271,10 @@ fn jpeg_markers(
     let mut at = 2;
     let mut extraneous = 0usize;
     loop {
-        // Байты не `FF` перед маркером пропускаются, как у libjpeg-turbo (`next_marker`:
-        // «Skip any non-FF bytes», предупреждение `JWRN_EXTRANEOUS_DATA`; ревью диффа
-        // посадки 2, п. 9): заголовок `ifpdf_jpeg` такой файл принимает. Пропуск — с
-        // предупреждением `draw.jpeg_extraneous` (повторное ревью, мелочь 9).
+        // Non-`FF` bytes before a marker are skipped, as in libjpeg-turbo (`next_marker`: 'Skip any
+        // non-FF bytes', the warning `JWRN_EXTRANEOUS_DATA`; diff review of part 2, item 9): the
+        // `ifpdf_jpeg` header accepts such a file. The skip is with the warning
+        // `draw.jpeg_extraneous` (re-review, minor item 9).
         let skip = data
             .get(at..)
             .and_then(|rest| rest.iter().position(|byte| *byte == 0xff))
@@ -313,8 +313,8 @@ fn jpeg_markers(
         }
         at = end;
         if marker == 0xda {
-            // Энтропийные данные: `FF 00` — байт данных, `FF D0…D7` — RST, `FF FF` —
-            // заполнение перед маркером; прочее — следующий маркер.
+            // Entropy data: `FF 00` is a data byte, `FF D0…D7` is RST, `FF FF` is fill before a
+            // marker; anything else is the next marker.
             loop {
                 let offset = data
                     .get(at..)
@@ -372,7 +372,7 @@ fn png_error(error: png::DecodingError) -> Error {
     }
 }
 
-/// Сжатое `size` в пределах `file_bytes` документа (`cap`).
+/// The compressed `size` within the `file_bytes` of the document (`cap`).
 fn within_cap(size: usize, cap: usize) -> Result<(), Error> {
     if size > cap {
         return Err(limit(
@@ -383,8 +383,9 @@ fn within_cap(size: usize, cap: usize) -> Result<(), Error> {
     Ok(())
 }
 
-/// Сжатие Flate как у записи S1-25 (`ZlibEncoder`, `Compression::default()`, новый
-/// компрессор на поток) со сверкой суммы сжатого с `file_bytes` документа по ходу.
+/// Flate compression as in the S1-25 write (`ZlibEncoder`, `Compression::default()`, a new
+/// compressor per stream) with a check of the compressed total against the `file_bytes` of the
+/// document as it goes.
 struct Packer {
     color: ZlibEncoder<Vec<u8>>,
     alpha: Option<ZlibEncoder<Vec<u8>>>,
@@ -439,7 +440,7 @@ impl Packer {
     }
 }
 
-/// Байты строками по 64 КиБ в упаковщик.
+/// The bytes in rows of 64 KiB into the packer.
 fn pack_all(packer: &mut Packer, data: &[u8]) -> Result<(), Error> {
     for chunk in data.chunks(1 << 16) {
         packer.color(chunk)?;
@@ -447,7 +448,7 @@ fn pack_all(packer: &mut Packer, data: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Отсчёты палитры строки (разрядность 1, 2, 4, 8) → альфа по таблице `tRNS`.
+/// The palette samples of a row (bit depth 1, 2, 4, 8) → alpha by the `tRNS` table.
 fn palette_alpha(row: &[u8], width: usize, depth: u8, table: &[u8], out: &mut Vec<u8>) {
     out.clear();
     let per_byte = 8 / usize::from(depth);
@@ -460,7 +461,7 @@ fn palette_alpha(row: &[u8], width: usize, depth: u8, table: &[u8], out: &mut Ve
     }
 }
 
-/// Строка серого+A или RGBA → цвет и альфа.
+/// A grey+A or RGBA row → colour and alpha.
 fn split_alpha(
     row: &[u8],
     channels: usize,
@@ -538,7 +539,8 @@ impl Draw {
                 "profile channel count does not agree with the space",
             ));
         }
-        // Версия заголовка: байт 8 — старшая, старшая тетрада байта 9 — младшая (Р5).
+        // The header version: byte 8 is the major one, the high nibble of byte 9 the minor one
+        // (R5).
         let major = bytes.get(8).copied().unwrap_or(0);
         let minor = bytes.get(9).copied().unwrap_or(0) >> 4;
         let index = u32::try_from(self.iccs.len())
@@ -658,7 +660,7 @@ impl Draw {
                 format!("side {side} exceeds {}", self.limits.image_dimension),
             ));
         }
-        // Произведение — с проверкой: 2³⁰ × 2³⁰ × 16 вне u64 (ревью диффа посадки 2, п. 6).
+        // The product is checked: 2³⁰ × 2³⁰ × 16 is outside u64 (diff review of part 2, item 6).
         let samples = u64::from(width)
             .checked_mul(u64::from(height))
             .and_then(|pixels| pixels.checked_mul(u64::from(components)));
@@ -935,8 +937,8 @@ impl Draw {
             png::ColorType::Grayscale | png::ColorType::Rgb => {
                 if let Some(table) = trns {
                     let max = (1u32 << depth) - 1;
-                    // `png` хранит `tRNS` серого и RGB при разрядности меньше 16 по байту
-                    // на канал (младший байт значения), при 16 — парами big-endian.
+                    // `png` stores the `tRNS` of grey and RGB at a bit depth below 16 one byte per
+                    // channel (the low byte of the value), at 16 — as big-endian pairs.
                     let values: Vec<u16> = if depth == 16 {
                         table
                             .as_chunks::<2>()
@@ -1237,7 +1239,7 @@ impl Draw {
                 ("Height", Object::Int(i64::from(entry.height))),
             ];
             if hard {
-                // Явная маска (§8.9.6.3) — маска-трафарет: `/Decode [1 0]`, бит 1 рисует.
+                // The explicit mask (§8.9.6.3) is a stencil mask: `/Decode [1 0]`, bit 1 paints.
                 c.need(Feature::Mask);
                 mask.push(("ImageMask", Object::Bool(true)));
                 mask.push(("Decode", crate::pdf::nums(&[1.0, 0.0])?));
@@ -1362,7 +1364,7 @@ impl Draw {
     }
 }
 
-/// Отпечаток записи изображения: вид, размеры, пространство, параметры и байты.
+/// The fingerprint of an image record: kind, sizes, space, parameters and bytes.
 fn image_key(entry: &ImageEntry) -> [u8; 32] {
     let head = format!(
         "{}x{}:{}:{:?}:{:?}:{}:{:?}",
@@ -1412,7 +1414,7 @@ fn image_key(entry: &ImageEntry) -> [u8; 32] {
     }
 }
 
-/// Записи одинаковы (отпечаток совпал — сверка байтов).
+/// The records are equal (the fingerprint matched — a byte check).
 fn same_image(a: &ImageEntry, b: &ImageEntry) -> bool {
     a.width == b.width
         && a.height == b.height
@@ -1424,7 +1426,7 @@ fn same_image(a: &ImageEntry, b: &ImageEntry) -> bool {
         && a.body == b.body
 }
 
-/// Срез на весь `Bytes`.
+/// A slice of the whole `Bytes`.
 trait SliceAll {
     fn slice_all(self) -> ifpdf_cos::Slice;
 }
@@ -1483,7 +1485,7 @@ mod tests {
 
     #[test]
     fn markers_refuse_or_skip() {
-        // Пропущенный кусок, повтор, номер вне ряда — профиля нет.
+        // A skipped piece, a repeat, a number out of the series — no profile.
         for parts in [
             vec![icc_chunk(1, 3, b"a"), icc_chunk(3, 3, b"c")],
             vec![icc_chunk(1, 2, b"a"), icc_chunk(1, 2, b"a")],
@@ -1496,7 +1498,7 @@ mod tests {
                     .is_err()
             );
         }
-        // Нет EOI, сегмент за концом — `draw.jpeg_truncated`.
+        // No EOI, a segment past the end — `draw.jpeg_truncated`.
         let error = jpeg_markers(&jpeg(&[], &[1, 2], false), &mut Vec::new()).unwrap_err();
         assert_eq!(error.code, "draw.jpeg_truncated");
         let mut cut = jpeg(&[icc_chunk(1, 1, b"abc")], &[1], true);
@@ -1514,7 +1516,7 @@ mod tests {
     #[test]
     fn palette_alpha_by_depth() {
         let mut out = Vec::new();
-        // 2 бита: индексы 0 1 2 3 в одном байте 0b00_01_10_11.
+        // 2 bits: the indices 0 1 2 3 in one byte 0b00_01_10_11.
         palette_alpha(&[0b0001_1011], 4, 2, &[10, 20], &mut out);
         assert_eq!(out, [10, 20, 255, 255]);
         palette_alpha(&[0b1000_0000], 2, 1, &[0, 7], &mut out);

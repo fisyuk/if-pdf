@@ -1,12 +1,12 @@
-//! A2: правила контракта сверх строк таблиц — предупреждения открытия, границы
-//! номеров страниц, ленивые предупреждения общих объектов.
+//! A2: the contract rules beyond the table rows — open warnings, page number bounds, lazy warnings
+//! of shared objects.
 mod common;
 
 use common::{BOXES, MARK, build, objects, open, run, stream};
 use ifpdf_model::{Category, Document, ObjId, Warning};
 
-/// Две страницы с общим `/Resources 5 0 R`, где ключ повторяется; корень без `/Type`,
-/// у страницы 4 повтор `/Rotate`.
+/// Two pages with a shared `/Resources 5 0 R` where a key repeats; a root without `/Type`, page 4
+/// has a repeated `/Rotate`.
 fn shared() -> Vec<u8> {
     let mut list = objects(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
@@ -62,8 +62,8 @@ fn open_warnings_are_the_same_for_the_same_bytes_and_do_not_change() {
     first.output_intents().unwrap();
     let _ = run(&bytes);
     assert_eq!(first.warnings(), before.as_slice());
-    // Предупреждение повтора ключа объекта, прочитанного при открытии, — только в
-    // `warnings()` открытия, не в шаге страницы.
+    // The repeated key warning of an object read at open is only in the open `warnings()`, not in
+    // the page step.
     let page = first.page(2).unwrap().unwrap();
     assert_eq!(page.rotate(), 90);
     assert!(
@@ -86,9 +86,9 @@ fn pages_outside_one_to_count_are_none() {
     assert!(document.page(2).is_some());
 }
 
-/// Общий `/Resources` с повтором ключа даёт `pdf.duplicate_key` в `Page::warnings()`
-/// обеих страниц при любом порядке и повторе вызовов: модель не хранит, что уже
-/// отдано.
+/// A shared `/Resources` with a repeated key gives `pdf.duplicate_key` in the `Page::warnings()` of
+/// both pages in any order and with repeated calls: the model does not store what was already
+/// given.
 #[test]
 fn a_shared_object_reports_its_warnings_on_every_page() {
     let bytes = shared();
@@ -97,7 +97,7 @@ fn a_shared_object_reports_its_warnings_on_every_page() {
         assert_eq!(
             codes(page.warnings()),
             [("pdf.duplicate_key", Some(ObjId::new(5, 0)))],
-            "страница {number}"
+            "page {number}"
         );
     };
     for order in [[1, 2, 1, 2], [2, 1, 2, 1], [2, 2, 1, 1]] {
@@ -106,7 +106,7 @@ fn a_shared_object_reports_its_warnings_on_every_page() {
             check(&document, number);
         }
     }
-    // Ленивые вызовы над тем же словарём отдают предупреждение тоже: каждый — своё.
+    // Lazy calls over the same dictionary give the warning too: each its own.
     let document = open(&bytes).unwrap();
     let page = document.page(1).unwrap().unwrap();
     let entries = page.resources().entries(Category::ExtGState).unwrap();

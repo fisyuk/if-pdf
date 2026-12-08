@@ -1,13 +1,13 @@
-//! Гибрид во всех видах полной записи (бриф S1-25, Р9, A3): скрытый член `/XRefStm`
-//! переносится. Дописывание гибрида — тест продукта `pdfe-incremental/tests/
-//! save_incremental.rs` (бриф S1-51, Т1: тест режется на два).
+//! A hybrid in all kinds of the full write (brief S1-25, R9, A3): the hidden compressed object of
+//! `/XRefStm` is carried over. The appending of a hybrid is the product test
+//! `pdfe-incremental/tests/save_incremental.rs` (brief S1-51, T1: the test is cut into two).
 use std::collections::BTreeSet;
 
 use ifpdf_cos::testing::compare::roundtrip;
 use ifpdf_cos::testing::{Builder, RED, Row, object_stream};
 use ifpdf_cos::{Bytes, File, Layout, Limits, ObjId, SaveOptions, SectionKind};
 
-/// Гибрид: таблица 0–5 и `/XRefStm` со скрытым членом 6 в `/ObjStm` 5.
+/// A hybrid: a table 0–5 and `/XRefStm` with a hidden compressed object 6 in `/ObjStm` 5.
 fn hybrid() -> Vec<u8> {
     let mut builder = Builder::new("1.5");
     let mut rows = builder.base(RED);

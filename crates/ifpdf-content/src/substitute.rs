@@ -18,16 +18,16 @@
 //!    Helvetica; Italic gives oblique; bold only by ForceBold. A subset prefix is not reduced by
 //!    the map: a prefixed name is also by flags. No descriptor means flags 0.
 
-/// Текст карты: та же таблица, что у `ifpdf-font` и `gsref` (`include_str!`).
+/// The map text: the same table as in `ifpdf-font` and `gsref` (`include_str!`).
 const FONTMAP: &str = include_str!("../../ifpdf-font/fonts/fontmap.txt");
 
-/// FixedPitch, Serif, Italic, ForceBold (ISO 32000-1 табл. 123).
+/// FixedPitch, Serif, Italic, ForceBold (ISO 32000-1 Table 123).
 const FIXED_PITCH: i64 = 1;
 const SERIF: i64 = 2;
 const ITALIC: i64 = 0x40;
 const FORCE_BOLD: i64 = 0x40000;
 
-/// Псевдонимы gs, замеренные на сетке 1.1: имя → имя карты.
+/// The gs aliases measured on grid 1.1: a name to a map name.
 const ALIASES: [(&[u8], &[u8]); 1] = [(b"Helv", b"Helvetica")];
 
 /// The substitute file of a non-embedded CID font (brief S1-41, R7, R9): PDFE CJK Sans, the bytes
@@ -104,7 +104,7 @@ pub fn choose(base_font: &[u8], flags: i64) -> Substitute {
     choose_with(base_font, flags, false)
 }
 
-/// [`choose`] с откатом А6 «ForceBold снят» (`no_force_bold`): только для тестов.
+/// [`choose`] with the rollback A6 'ForceBold removed' (`no_force_bold`): only for tests.
 #[doc(hidden)]
 pub fn choose_with(base_font: &[u8], flags: i64, no_force_bold: bool) -> Substitute {
     if let Some((_, file)) = SYMBOLIC.iter().find(|(name, _)| *name == base_font) {
@@ -153,7 +153,8 @@ pub fn choose_with(base_font: &[u8], flags: i64, no_force_bold: bool) -> Substit
     };
     match mapped(name.as_bytes()) {
         Some(file) => Substitute::Flags(file),
-        // Карта без имён подстановки — отказ, а не паника (карта — файл репозитория).
+        // A map without substitution names is a refusal, not a panic (the map is a repository
+        // file).
         None => Substitute::Refused,
     }
 }

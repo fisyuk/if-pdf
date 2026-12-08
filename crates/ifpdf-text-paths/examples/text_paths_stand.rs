@@ -1,32 +1,34 @@
-//! Стенд П1 S1-55 (бриф, шаг 7; проверка (г)): перевод файлов корпуса в памяти, отказ —
-//! кодом, иначе пластины `ifpdf-render` исходника и выхода на 72 dpi по всем страницам (у
-//! страниц `prod` с глифами мельче 10 pt — и на 300 dpi), строение (шрифтов в выходе —
-//! столько, сколько назвал `Report`), время и размер; `gs -dNoOutputFonts` — время и размер
-//! отчётом, его выход — пол отношения (г) на страницах выше порога (решение 2 координатора
-//! по второй остановке П1, `review.md`).
+//! The P1 stand of S1-55 (brief, step 7; check (g)): translating the corpus files in memory, a
+//! refusal by code, otherwise the `ifpdf-render` plates of the source and of the output at 72 dpi
+//! for all pages (for `prod` pages with glyphs smaller than 10 pt also at 300 dpi), the structure
+//! (the number of fonts in the output is as many as the `Report` named), time and size; `gs
+//! -dNoOutputFonts`: the time and size in the report, its output is the floor of the ratio (g) on
+//! pages above the threshold (decision 2 of the coordinator on the second stop of P1, `review.md`).
 //!
-//! Запуск: `cargo run -p ifpdf-text-paths --example text_paths_stand -- <список> <выход>
-//! <папка gs>`; список — строки «группа<TAB>путь» (`pub`, `web`, `prod`); выход —
-//! `<выход>.files.tsv` (строка на файл) и `<выход>.pages.tsv` (строка на страницу
-//! переведённого файла); папка gs — временная (`mktemp -d`), файл gs в ней удаляется после
-//! каждого входа. Готовые файлы при перезапуске пропускаются. Метка `prod` — имя файла без
-//! пути и расширения (`bN-NN`, `prod-N`); имён шрифтов, красок и `/Info` в выходе нет.
-//! `S155_E300_PAGES=<файл>` — ещё и 300 dpi на страницах из файла (строки «группа<TAB>файл
-//! <TAB>страница…», как `<выход>.fail.tsv` сводки): перепроверка страниц, не прошедших
-//! отношение на 72 dpi. `S155_REPORT_ONLY=1` — только перевод, запись и строение (без gs и
-//! пластин).
+//! Run: `cargo run -p ifpdf-text-paths --example text_paths_stand -- <list> <output> <gs folder>`;
+//! the list is lines 'group<TAB>path' (`pub`, `web`, `prod`); the output is `<output>.files.tsv` (a
+//! line per file) and `<output>.pages.tsv` (a line per page of a translated file); the gs folder is
+//! temporary (`mktemp -d`), the gs file in it is deleted after each input. Finished files are
+//! skipped on a restart. The `prod` label is the file name without path and extension (`bN-NN`,
+//! `prod-N`); there are no font names, colourants or `/Info` in the output.
+//! `S155_E300_PAGES=<file>`: also 300 dpi on the pages from the file (lines
+//! 'group<TAB>file<TAB>page…', like the `<output>.fail.tsv` of the summary): a re-check of the
+//! pages that did not pass the ratio at 72 dpi. `S155_REPORT_ONLY=1`: only the translation, the
+//! write and the structure (without gs and plates).
 //!
-//! Оба вызова gs (`-dNoOutputFonts` и растр) — с картой движка (бриф П3, п. 1):
-//! `-dNONATIVEFONTMAP -sFONTMAP=<карта> --permit-file-read=<папка карты>/`, карта —
-//! `gsref::fonts::prepare(<папка gs>)`. `S155_NO_MAP=1` — без карты, как до П3 (растр без трёх
-//! ключей, `-dNoOutputFonts` — только с `-dNONATIVEFONTMAP`): замер «карта применилась».
+//! Both gs calls (`-dNoOutputFonts` and the raster) are with the engine map (brief P3, item 1):
+//! `-dNONATIVEFONTMAP -sFONTMAP=<map> --permit-file-read=<map folder>/`, the map is
+//! `gsref::fonts::prepare(<gs folder>)`. `S155_NO_MAP=1`: without the map, as before P3 (the raster
+//! without the three keys, `-dNoOutputFonts` only with `-dNONATIVEFONTMAP`): the measurement 'the
+//! map applied'.
 //!
-//! П5 (бриф, п. 4): у страниц с текстом — три растра gs на 72 dpi (исходник, наш выход, выход
-//! gs; по вызову на файл, `-sPageList`) и столбцы `<выход>.pages.tsv` после отметки: A =
-//! E(исходник, наш), B = E(исходник, выход gs), C = E(наш, выход gs) («?» — нет растра или
-//! размеры разные), признаки `t3r7`, `std`, `unemb`, `hidden` ([`Marks`]); у файла —
-//! `kept_appearances`. E(наш, выход gs) на 72 dpi — столбец C (отметки `og72` нет).
-//! `S155_KEEP=<папка>` — наш выход и выход gs каждого файла остаются в папке (снимки, п. 6).
+//! P5 (brief, item 4): for pages with text, three gs rasters at 72 dpi (the source, our output, the
+//! gs output; one call per file, `-sPageList`) and the columns of `<output>.pages.tsv` after the
+//! mark: A = E(source, ours), B = E(source, gs output), C = E(ours, gs output) ('?': no raster or
+//! the sizes differ), the features `t3r7`, `std`, `unemb`, `hidden` ([`Marks`]); for a file
+//! `kept_appearances`. E(ours, gs output) at 72 dpi is column C (the mark `og72` is absent).
+//! `S155_KEEP=<folder>`: our output and the gs output of each file stay in the folder (snapshots,
+//! item 6).
 #[path = "../tests/support/mod.rs"]
 mod support;
 
@@ -47,21 +49,21 @@ use ifpdf_model::{Body, Bytes, Document, Limits, Object, SaveOptions};
 use ifpdf_text_paths::{Invisible, Limits as TextLimits, TextPaths, Unembedded, codes, run};
 use support::{Plate, shift, try_plates};
 
-/// Предел gs на файл.
+/// The gs limit per file.
 const GS_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Ключи карты движка для gs (`-sFONTMAP`, `--permit-file-read`); пусто — без карты.
+/// The engine map keys for gs (`-sFONTMAP`, `--permit-file-read`); empty: without a map.
 static MAP: OnceLock<Vec<String>> = OnceLock::new();
 
 fn map_args() -> &'static [String] {
     MAP.get().map_or(&[], Vec::as_slice)
 }
 
-/// Признаки страницы исходника (П1, П5 п. 4): есть показ; tricky-шрифт у показа; глиф мельче
-/// 10 pt (кегль по Trm); Type 3 в режиме 7 (`t3r7`); прочие случаи «по стандарту» (`std`):
-/// режимы 2, 6, 7, режим 3 с показом после него, обводка при `Tz` ≠ 100 или с пунктиром, `Tm`
-/// с поворотом или скосом; показ невстроенного шрифта (`unemb`); показ с `visible` = false
-/// (`hidden`).
+/// The features of a source page (P1, P5 item 4): there is a show; a tricky font at the show; a
+/// glyph smaller than 10 pt (the size by Trm); Type 3 in mode 7 (`t3r7`); the other 'by the
+/// standard' cases (`std`): modes 2, 6, 7, mode 3 with a show after it, a stroke at `Tz` ≠ 100 or
+/// with a dash, `Tm` with a rotation or skew; a show of a non-embedded font (`unemb`); a show with
+/// `visible` = false (`hidden`).
 #[derive(Clone, Copy, Default)]
 struct Marks {
     text: bool,
@@ -76,7 +78,7 @@ struct Marks {
 struct Flags<'d, 'l> {
     fonts: Fonts<'d, 'l>,
     marks: Marks,
-    /// Был показ в режиме 3.
+    /// There was a show in mode 3.
     mode3: bool,
 }
 
@@ -143,7 +145,7 @@ impl Sink for Flags<'_, '_> {
     }
 }
 
-/// Признаки страниц исходника; страница, которую прогон не прошёл, — с текстом (мерится).
+/// The features of the source pages; a page the run did not pass is with text (it is measured).
 fn flags(doc: &Document, library: &Library) -> Vec<Marks> {
     let mut out = Vec::new();
     let interp = Interpreter::new(
@@ -179,7 +181,7 @@ fn flags(doc: &Document, library: &Library) -> Vec<Marks> {
     out
 }
 
-/// Наибольшая глубина `q` в содержимом страниц.
+/// The greatest `q` depth in the page content.
 fn q_depth(doc: &Document) -> usize {
     let mut far = 0;
     for n in 1..=doc.page_count() {
@@ -204,8 +206,8 @@ fn q_depth(doc: &Document) -> usize {
     far
 }
 
-/// Словарей шрифтов верхнего уровня (`/Type /Font`, кроме потомков Type0) среди живых
-/// объектов.
+/// The top-level font dictionaries (`/Type /Font`, except the Type0 descendants) among the live
+/// objects.
 fn fonts_in(doc: &Document) -> usize {
     support::live(doc)
         .into_iter()
@@ -224,13 +226,13 @@ fn fonts_in(doc: &Document) -> usize {
         .count()
 }
 
-/// E двух страниц по всем пластинам; отказ рендера или разные наборы пластин — текстом.
+/// E of two pages over all plates; a render refusal or different plate sets: as text.
 fn edge(a: &Document, pa: usize, b: &Document, pb: usize, dpi: u32) -> Result<u32, String> {
     let x: Vec<Plate> = try_plates(a, pa, dpi).map_err(|e| format!("рендер a: {e}"))?;
     let y: Vec<Plate> = try_plates(b, pb, dpi).map_err(|e| format!("рендер b: {e}"))?;
     let names = |p: &[Plate]| p.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>();
     if names(&x) != names(&y) {
-        return Err("наборы пластин".into());
+        return Err("plate sets".into());
     }
     let mut far = 0;
     for ((_, sa, w, h), (_, sb, ..)) in x.iter().zip(&y) {
@@ -239,7 +241,7 @@ fn edge(a: &Document, pa: usize, b: &Document, pb: usize, dpi: u32) -> Result<u3
     Ok(far)
 }
 
-/// Ожидание gs с пределом [`GS_TIMEOUT`]: код («timeout» — по пределу).
+/// A gs wait with the limit [`GS_TIMEOUT`]: the code ('timeout': by the limit).
 fn wait(child: std::io::Result<std::process::Child>, start: Instant) -> String {
     let Ok(mut child) = child else {
         return "spawn".into();
@@ -258,7 +260,7 @@ fn wait(child: std::io::Result<std::process::Child>, start: Instant) -> String {
     }
 }
 
-/// `gs -dNoOutputFonts`: время (мс), размер, код («timeout» — по пределу).
+/// `gs -dNoOutputFonts`: the time (ms), the size, the code ('timeout': by the limit).
 fn gs(input: &str, out: &Path) -> (u128, u64, String) {
     let _ = std::fs::remove_file(out);
     let start = Instant::now();
@@ -284,7 +286,7 @@ fn gs(input: &str, out: &Path) -> (u128, u64, String) {
     (ms, size, status)
 }
 
-/// Ключи растра gs (`pgmraw`, серый) с картой движка.
+/// The gs raster keys (`pgmraw`, gray) with the engine map.
 fn raster_cmd(dpi: u32) -> Command {
     let mut c = Command::new("gs");
     c.args(["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-sDEVICE=pgmraw"])
@@ -300,7 +302,8 @@ fn raster_cmd(dpi: u32) -> Command {
     c
 }
 
-/// Растр gs страницы `page` файла `input`: отсчёты (чернила — 255 − серый), ширина, высота.
+/// The gs raster of the page `page` of the file `input`: the samples (ink is 255 − gray), the
+/// width, the height.
 fn gs_raster(input: &Path, page: usize, dpi: u32, out: &Path) -> Result<Plate, String> {
     let status = raster_cmd(dpi)
         .arg(format!("-dFirstPage={page}"))
@@ -317,9 +320,9 @@ fn gs_raster(input: &Path, page: usize, dpi: u32, out: &Path) -> Result<Plate, S
     plate
 }
 
-/// Растры gs страниц `list` (`-sPageList`) файла `input` на 72 dpi одним вызовом (П5 п. 4):
-/// `<dir>/<tag><k>.pgm`, k — порядковый номер в списке с 1 (`measurements.md`, «Посадка 5»);
-/// предел — [`GS_TIMEOUT`], как у `-dNoOutputFonts`. Код gs ≠ 0 — текстом.
+/// The gs rasters of the pages `list` (`-sPageList`) of the file `input` at 72 dpi in one call (P5
+/// item 4): `<dir>/<tag><k>.pgm`, k is the serial number in the list from 1 (`measurements.md`,
+/// 'Part 5'); the limit is [`GS_TIMEOUT`], as for `-dNoOutputFonts`. A gs code ≠ 0 is text.
 fn gs_rasters(input: &Path, list: &str, dir: &Path, tag: &str) -> Result<(), String> {
     let start = Instant::now();
     let child = raster_cmd(72)
@@ -333,10 +336,10 @@ fn gs_rasters(input: &Path, list: &str, dir: &Path, tag: &str) -> Result<(), Str
     }
 }
 
-/// `pgmraw`: отсчёты (чернила — 255 − серый), ширина, высота.
+/// `pgmraw`: the samples (ink is 255 − gray), the width, the height.
 fn read_pgm(path: &Path) -> Result<Plate, String> {
     let b = std::fs::read(path).map_err(|_| "gs: нет растра".to_string())?;
-    // P5, ширина, высота, наибольшее; строки «# …» — комментарии (gs пишет свой).
+    // P5, the width, the height, the maximum; the lines '# …' are comments (gs writes its own).
     let mut fields = Vec::new();
     let mut i = 0;
     while fields.len() < 4 && i < b.len() {
@@ -366,7 +369,7 @@ fn read_pgm(path: &Path) -> Result<Plate, String> {
     Ok(("gray".into(), data.iter().map(|v| 255 - v).collect(), w, h))
 }
 
-/// E двух растров gs; разные размеры — текстом.
+/// E of two gs rasters; different sizes: as text.
 fn pgm_edge(a: &Path, b: &Path) -> Result<u32, String> {
     let (a, b) = (read_pgm(a)?, read_pgm(b)?);
     if (a.2, a.3) != (b.2, b.3) {
@@ -375,7 +378,7 @@ fn pgm_edge(a: &Path, b: &Path) -> Result<u32, String> {
     Ok(shift(&a.1, &b.1, a.2, a.3).1)
 }
 
-/// Список страниц для `-sPageList`: отрезки «a-b» через запятую.
+/// The page list for `-sPageList`: the ranges 'a-b' separated by commas.
 fn page_list(pages: &[usize]) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut i = 0;
@@ -394,7 +397,7 @@ fn page_list(pages: &[usize]) -> String {
     out.join(",")
 }
 
-/// E растров gs двух файлов на странице `page`.
+/// E of the gs rasters of two files on the page `page`.
 fn gs_edge(one: &Path, two: &Path, page: usize, dpi: u32, tmp: &Path) -> Result<u32, String> {
     let a = gs_raster(one, page, dpi, &tmp.join("a.pgm"))?;
     let b = gs_raster(two, page, dpi, &tmp.join("b.pgm"))?;
@@ -404,7 +407,7 @@ fn gs_edge(one: &Path, two: &Path, page: usize, dpi: u32, tmp: &Path) -> Result<
     Ok(shift(&a.1, &b.1, a.2, a.3).1)
 }
 
-/// Текст отказа — без имён (краски, шрифты): до первой скобки или кавычки.
+/// The refusal text without names (colourants, fonts): up to the first bracket or quote.
 fn plain(note: &str) -> String {
     note.split(['(', '[', '{', '"'])
         .next()
@@ -422,13 +425,13 @@ fn main() {
     let (list, out, gs_dir) = (&args[1], &args[2], Path::new(&args[3]));
     let report_only = std::env::var_os("S155_REPORT_ONLY").is_some();
     if !report_only && std::env::var_os("S155_NO_MAP").is_none() {
-        let (map, _) = gsref::fonts::prepare(gs_dir).expect("карта gsref");
-        let dir = map.parent().expect("папка карты");
+        let (map, _) = gsref::fonts::prepare(gs_dir).expect("gsref map");
+        let dir = map.parent().expect("map folder");
         MAP.set(vec![
             format!("-sFONTMAP={}", map.display()),
             format!("--permit-file-read={}/", dir.display()),
         ])
-        .expect("карта один раз");
+        .expect("the map once");
     }
     let recheck: BTreeSet<(String, usize)> = std::env::var("S155_E300_PAGES")
         .ok()
@@ -495,10 +498,12 @@ fn main() {
                 continue;
             }
             Ok(Err(e)) => {
-                // Код и первое место (страница), без текста: в тексте могут быть имена.
+                // The code and the first place (a page), without the text: the text may contain
+                // names.
                 let page = e.places.first().map_or(0, |p| p.page);
                 f.push(format!("page={page}"));
-                // Причина отказа — у кодов, чей текст без имён шрифтов, до первого «/».
+                // The refusal reason for the codes whose text has no font names, up to the first
+                // '/'.
                 if matches!(e.code, codes::NOT_READY | codes::LIMIT | codes::CONTEXT) {
                     let why = plain(&e.text);
                     f.push(format!(
@@ -511,7 +516,7 @@ fn main() {
             }
             Ok(Ok(r)) => r,
         };
-        // Перевод без изменений документ не трогает (обход «после» не запускался).
+        // A translation without changes does not touch the document (the 'after' walk was not run).
         if report.reachable == 0 {
             writeln!(files, "{group}\t{label}\tno_text\t{}", f.join("\t")).unwrap();
             continue;
@@ -541,7 +546,8 @@ fn main() {
         f.push(format!("kept_appearances={}", report.kept_appearances));
         f.push(format!("q_in={}", q_depth(&src)));
         f.push(format!("q_out={}", q_depth(&outdoc)));
-        // Причины оставшихся шрифтов (`Report::fonts_remain`, Р7): постоянные строки, без имён.
+        // The reasons for the remaining fonts (`Report::fonts_remain`, R7): constant strings,
+        // without names.
         let mut why: BTreeMap<&str, usize> = BTreeMap::new();
         for (_, w) in &report.fonts_remain {
             *why.entry(*w).or_default() += 1;
@@ -570,8 +576,8 @@ fn main() {
                 ..Marks::default()
             })
         };
-        // Три растра gs страниц с текстом (П5 п. 4): исходник, наш выход, выход gs; по вызову
-        // на файл, номер растра — порядковый.
+        // Three gs rasters of pages with text (P5 item 4): the source, our output, the gs output;
+        // one call per file, the raster number is the serial number.
         let text_pages: Vec<usize> = (1..=n).filter(|&p| mark(p).text).collect();
         let rdir = gs_dir.join("r");
         let _ = std::fs::remove_dir_all(&rdir);
@@ -617,9 +623,9 @@ fn main() {
                 catch_unwind(AssertUnwindSafe(|| edge(&src, p, &outdoc, p, dpi)))
                     .unwrap_or_else(|_| Err("паника рендера".into()))
             };
-            // Пол (г): E(исходник, выход gs) рендером `ifpdf-render`; выход gs, который он не
-            // рисует (например, запасное ICCBased Lab у Separation), — растрами gs обеих
-            // сторон (`pgmraw`, метка «g»).
+            // The floor (g): E(source, gs output) by the `ifpdf-render` render; a gs output that it
+            // does not draw (for example, the alternate ICCBased Lab of a Separation) by the gs
+            // rasters of both sides (`pgmraw`, the mark 'g').
             let floor = |dpi: u32, note: &mut Vec<String>| -> String {
                 let Some(g) = gsdoc.as_ref().filter(|_| same_pages) else {
                     note.push("gs: нет выхода или другое число страниц".into());
@@ -641,8 +647,8 @@ fn main() {
                 writeln!(pages, "{}", row.join("\t")).unwrap();
                 continue;
             }
-            // A = E(исходник, наш), B = E(исходник, выход gs), C = E(наш, выход gs) растрами gs,
-            // 72 dpi; нет растра или размеры разные — «?» и отметка.
+            // A = E(source, ours), B = E(source, gs output), C = E(ours, gs output) by gs rasters,
+            // 72 dpi; no raster or different sizes: '?' and a mark.
             let k = ordinal[&p];
             let ras = |r: &Result<(), String>, tag: &str| {
                 r.clone().map(|()| rdir.join(format!("{tag}{k}.pgm")))
@@ -697,7 +703,7 @@ fn main() {
             writeln!(pages, "{}", row.join("\t")).unwrap();
         }
         let _ = std::fs::remove_dir_all(&rdir);
-        // Снимки П5 (п. 6): `S155_KEEP=<папка>` — наш выход и выход gs остаются в ней.
+        // The P5 snapshots (item 6): `S155_KEEP=<folder>`: our output and the gs output stay in it.
         if let Some(keep) = std::env::var_os("S155_KEEP") {
             let name = label.replace(['/', ' '], "_");
             let keep = Path::new(&keep);

@@ -16,7 +16,7 @@ pub fn select(
         return page_list(list, count);
     }
     let first = first.unwrap_or(1).max(1);
-    // `LastPage` за концом документа обрезается молча, как у gs (§3 C).
+    // `LastPage` past the end of the document is cut silently, as in gs (§3 C).
     let last = last.unwrap_or(i64::from(count)).min(i64::from(count));
     if first > last {
         return Ok(Vec::new());

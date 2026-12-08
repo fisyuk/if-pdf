@@ -16,7 +16,8 @@
 
 use ifpdf_host::NAME_MAX_BYTES;
 
-/// Знак пишется `%XX` своих байтов: `%`, `~`, запрещённые знаки имени файла и управляющие.
+/// A character is written as `%XX` of its bytes: `%`, `~`, the characters forbidden in a file name
+/// and control ones.
 fn escaped(ch: char) -> bool {
     matches!(
         ch,

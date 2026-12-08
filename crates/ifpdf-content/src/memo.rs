@@ -1,19 +1,18 @@
-//! Память прогона и учёт работы (бриф S1-12, п. 9).
+//! The run memory and the work accounting (brief S1-12, item 9).
 //!
-//! Всё, что прогон прочёл, он держит до конца прогона: `Arc` разобранных объектов по
-//! `ObjId`, категории ресурсов и найденные `lookup`, распакованные потоки, итоги
-//! `visible`. Ни один объект не разбирается прогоном дважды. Элементы объекта,
-//! прочитанного целиком, считаются при первом касании. Прямое значение страницы в
-//! чужом держателе — словарь прямой страницы в `/Kids` или унаследованный прямой
-//! `/Resources` — считается своим поддеревом. Держатель — ближайший косвенный объект,
-//! где лежит значение: узел `/Pages` или косвенный массив `/Kids`. Прогон его не
-//! списывает, пока не придёт к нему по ссылке: разбор держателя — работа модели (бриф
-//! S1-31, Р1–Р2).
+//! Everything that the run has read it holds to the end of the run: the `Arc` of the parsed objects
+//! by `ObjId`, the resource categories and the found `lookup` results, the unpacked streams, the
+//! `visible` results. No object is parsed by the run twice. The elements of an object read as a
+//! whole are counted at the first touch. A direct value of a page in a foreign holder (a direct
+//! page dictionary in `/Kids` or an inherited direct `/Resources`) is counted as its own subtree.
+//! The holder is the nearest indirect object where the value lies: a `/Pages` node or an indirect
+//! `/Kids` array. The run does not charge it until it comes to it by a reference: the parse of the
+//! holder is the model's work (brief S1-31, R1–R2).
 //!
-//! Общее правило памяти (ревью диффа S1-12, решение координатора): всё, что прогон
-//! держит по данным файла, либо делится по объекту (ключ — [`Place`] или `ObjId`, без
-//! копии значения на вызов), либо идёт в общий на прогон счёт удержанного
-//! (`Spent::held`, предел `Limits::held`, сверх — `Limit`).
+//! The general memory rule (diff review of S1-12, the coordinator's decision): everything that the
+//! run holds from the file data is either shared per object (the key is [`Place`] or `ObjId`, no
+//! copy of a value per call) or goes into the run-wide count of what is held (`Spent::held`, limit
+//! `Limits::held`, beyond it `Limit`).
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -27,38 +26,40 @@ use crate::census::Feature;
 use crate::read::Reads;
 use crate::{Limits, Spent};
 
-/// Наибольшее число предупреждений одного кода и текста; сверх — одно сводное.
+/// The largest number of warnings of one code and text; beyond that, one summary.
 const SAME: usize = 16;
 
-/// Оценка байтов записи памяти: узел дерева, ключ и значение без своих данных.
+/// An estimate of the bytes of a memory entry: a tree node, a key and a value without their own
+/// data.
 pub(crate) const ENTRY: usize = 64;
 
-/// Оценка байт на элемент временного списка целей `/OCGs` в модели при промахе
-/// `visible` (`Layers::membership` в `ifpdf-model`): элемент списка с запасом на
-/// удвоение при росте.
+/// An estimate of bytes per element of the temporary list of `/OCGs` targets in the model on a
+/// `visible` miss (`Layers::membership` in `ifpdf-model`): a list element with headroom for
+/// doubling on growth.
 const TARGET: usize = 2 * std::mem::size_of::<Result<ObjId, &'static str>>();
 
-/// Оценка байтов найденного ресурса в памяти контекста: запись, `Value` и место.
+/// An estimate of the bytes of a found resource in the context memory: an entry, a `Value` and a
+/// place.
 const LOOKUP: usize = 3 * ENTRY;
 
-/// Оценка байтов контекста ресурсов: словарь ресурсов и его подсловари.
+/// An estimate of the bytes of a resource context: the resource dictionary and its subdictionaries.
 const CONTEXT: usize = 4 * ENTRY;
 
-/// Предупреждения и починки прогона: без повторов, в порядке появления.
+/// The warnings and repairs of the run: without repeats, in order of appearance.
 ///
-/// Разных записей в обоих списках — не больше `Limits::warnings`: текст несёт имена
-/// из файла (через `ifpdf_cos::quote`, до 64 байт), и без общего предела N разных имён
-/// дали бы N записей. Сверх предела — только счёт по коду, в конце — одна сводная
-/// запись на код (ревью безопасности S1-12, п. 2).
+/// Different entries in both lists are at most `Limits::warnings`: the text carries names from the
+/// file (through `ifpdf_cos::quote`, up to 64 bytes), and without a shared limit N different names
+/// would give N entries. Beyond the limit, only a count by code, and at the end one summary entry
+/// per code (security review of S1-12, item 2).
 #[derive(Default)]
 pub(crate) struct Notes {
     pub(crate) warnings: Vec<Warning>,
     pub(crate) repairs: Vec<Warning>,
     cap: usize,
     exact: BTreeSet<(&'static str, String, Option<ObjId>, Option<usize>)>,
-    /// Код и текст → сколько было и где сводное.
+    /// Code and text → how many there were and where the summary is.
     kinds: BTreeMap<(&'static str, String), (usize, Option<usize>)>,
-    /// Код → сколько записей не вошло сверх предела.
+    /// Code → how many entries did not fit beyond the limit.
     over: BTreeMap<&'static str, u64>,
 }
 
@@ -88,7 +89,7 @@ impl Notes {
         let seen = self.kinds.get(&key).copied();
         let count = seen.map_or(0, |(count, _)| count) + 1;
         let summary = seen.and_then(|(_, summary)| summary);
-        // Новая запись: первая своего вида, одна из первых SAME или первое сводное.
+        // A new entry: the first of its kind, one of the first SAME, or the first summary.
         let adds = count <= SAME || summary.is_none();
         if adds && self.full() {
             *self.over.entry(warning.code).or_insert(0) += 1;
@@ -117,7 +118,7 @@ impl Notes {
         }
     }
 
-    /// Сводные записи сверх предела: по одной на код, в порядке кодов.
+    /// The summary entries beyond the limit: one per code, in code order.
     pub(crate) fn finish(&mut self) {
         let cap = self.cap;
         for (code, count) in std::mem::take(&mut self.over) {
@@ -138,24 +139,24 @@ impl Notes {
     }
 }
 
-/// Место значения ресурса — ключ памяти разобранного (ревью диффа S1-12, п. 3): один
-/// объект — одна запись, сколько бы контекстов и имён на него ни ссылалось. Имя входит
-/// в ключ только у прямой записи, где от него зависит значение.
+/// The place of a resource value is the memory key of the parsed one (diff review of S1-12, item
+/// 3): one object, one entry, however many contexts and names refer to it. The name enters the key
+/// only for a direct entry, where the value depends on it.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Place {
-    /// Косвенный объект (в файле — ссылка).
+    /// An indirect object (a reference in the file).
     Object(ObjId),
-    /// Прямая запись подсловаря категории, который сам косвенный объект.
+    /// A direct entry of a category subdictionary that is itself an indirect object.
     Entry(ObjId, Name),
-    /// Прямая запись прямого подсловаря: контекст (один на словарь ресурсов),
-    /// категория, имя.
+    /// A direct entry of a direct subdictionary: the context (one per resource dictionary), the
+    /// category, the name.
     Local(usize, Category, Name),
-    /// Прямой словарь шрифта в `/Font` ExtGState по месту ExtGState.
+    /// A direct font dictionary in the `/Font` of an ExtGState, by the place of the ExtGState.
     ExtFont(Box<Place>),
 }
 
 impl Place {
-    /// Место значения `value`, найденного по месту `parent`: свой номер или вложение.
+    /// The place of the value `value` found by the place `parent`: its own number or a nesting.
     pub(crate) fn within(value: &Value, parent: &Place) -> Place {
         match value.id() {
             Some(id) => Place::Object(id),
@@ -164,7 +165,7 @@ impl Place {
     }
 }
 
-/// Простое значение ключа памяти без копии байтов: имя — клон `Arc`.
+/// A simple value of a memory key without copying bytes: a name is a clone of the `Arc`.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Atom {
     Name(Name),
@@ -186,8 +187,8 @@ impl Atom {
     }
 }
 
-/// Где записано `/OC`: объект, аннотация страницы по номеру в `/Annots` или запись
-/// `/Properties` по месту.
+/// Where `/OC` is written: an object, a page annotation by its number in `/Annots`, or a
+/// `/Properties` entry by place.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum OcPlace {
     Object(ObjId),
@@ -195,63 +196,66 @@ pub(crate) enum OcPlace {
     Resource(Place),
 }
 
-/// Ключ памяти `visible` (бриф S1-12, п. 9). Байты имён не копируются (ревью диффа
-/// S1-12, п. 9).
+/// The memory key of `visible` (brief S1-12, item 9). The name bytes are not copied (diff review of
+/// S1-12, item 9).
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum VisibleKey {
-    /// OCG по номеру.
+    /// An OCG by number.
     Group(ObjId),
-    /// OCMD с `/OCGs` по ссылке: цель, `/P`, OCMD ли `/Type`, есть ли `/VE`.
+    /// An OCMD with `/OCGs` by reference: the target, `/P`, whether `/Type` is OCMD, whether there
+    /// is a `/VE`.
     Membership {
         target: ObjId,
         policy: Option<Atom>,
         typed: Option<Atom>,
         ve: bool,
     },
-    /// Прямой `/OCGs` или иное: место записи — объект или место `/OC`.
+    /// A direct `/OCGs` or something else: the place of the entry is an object or the place of
+    /// `/OC`.
     Place(OcPlace),
 }
 
-/// Владелец словаря ресурсов: по нему контекст читается один раз.
+/// The owner of a resource dictionary: the context is read once by it.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Owner {
     Page,
-    /// Поток формы, паттерна, `/AP` или шрифт Type 3 по номеру.
+    /// The stream of a form, pattern, `/AP`, or a Type 3 font, by number.
     Object(ObjId),
-    /// Прямой словарь шрифта Type 3 по месту (ревью диффа S1-12, п. 10).
+    /// A direct Type 3 font dictionary by place (diff review of S1-12, item 10).
     Font(Place),
 }
 
-/// Словарь ресурсов, общий для владельцев: объект по ссылке `/Resources` или свой у
-/// владельца. Один словарь — один контекст.
+/// A resource dictionary shared by owners: an object by the `/Resources` reference or the owner's
+/// own. One dictionary is one context.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Shared {
     Object(ObjId),
     Owner(Owner),
 }
 
-/// Подсловарь категории и его номер, если он косвенный объект.
+/// A category subdictionary and its number, if it is an indirect object.
 type Sub<'d> = Option<(ResourceCategory<'d>, Option<ObjId>)>;
 
-/// Контекст ресурсов потока.
+/// The resource context of a stream.
 pub(crate) struct Context<'d> {
     pub(crate) resources: Resources<'d>,
     categories: BTreeMap<Category, Sub<'d>>,
-    /// Только найденные имена: промах не запоминается (ревью диффа S1-12, п. 7).
+    /// Only the found names: a miss is not remembered (diff review of S1-12, item 7).
     lookups: BTreeMap<(Category, Name), (Value, Place)>,
 }
 
-/// Память прогона.
+/// The run memory.
 pub(crate) struct Memo<'d> {
     pub(crate) doc: &'d Document,
     pub(crate) limits: Limits,
     pub(crate) notes: Notes,
     pub(crate) features: BTreeSet<Feature>,
     pub(crate) spent: Spent,
-    /// Объекты, прочитанные целиком: списаны `Parsed::items`, `Arc` — до конца прогона.
+    /// The objects read as a whole: `Parsed::items` is charged, the `Arc` stays until the end of
+    /// the run.
     parsed: BTreeMap<ObjId, Arc<Parsed>>,
-    /// Чужие держатели (бриф S1-31, Р1 (б)): из них прогон взял только прямые значения
-    /// страницы и списал их поддеревья. Не больше двух записей, в `held` не идут (Р4).
+    /// Foreign holders (brief S1-31, R1 (b)): from them the run took only the direct values of the
+    /// page and charged their subtrees. At most two entries, they do not go into `held` (R4).
     foreign: BTreeSet<ObjId>,
     values: BTreeMap<ObjId, Option<Value>>,
     decoded: BTreeMap<ObjId, Arc<[u8]>>,
@@ -261,16 +265,16 @@ pub(crate) struct Memo<'d> {
     visible: BTreeMap<VisibleKey, bool>,
     weights: BTreeMap<ObjId, usize>,
     annotations: Option<Arc<Vec<Annotation>>>,
-    /// Оценка памяти прочитанных объектов и их значений, байт (`Spent::memory`).
+    /// An estimate of the memory of the read objects and their values, in bytes (`Spent::memory`).
     pub(crate) objects: usize,
-    /// Разбор `/Differences` общих кодировок Type 3 по номеру объекта.
+    /// The parse of `/Differences` of shared Type 3 encodings by object number.
     pub(crate) differences: BTreeMap<ObjId, crate::font::Differences>,
-    /// Разобранные CMap-потоки по объекту потока (бриф S1-41, Р2): раз за прогон, вес — в
-    /// `held` один раз; `Err` — текст отказа шрифта.
+    /// The parsed CMap streams by stream object (brief S1-41, R2): once per run, the weight goes
+    /// into `held` once; `Err` is the text of the font refusal.
     pub(crate) cmaps: BTreeMap<ObjId, Result<Arc<crate::cmap::CMap>, String>>,
 }
 
-/// Отказ `Limit` в объекте `object`.
+/// A `Limit` refusal in the object `object`.
 pub(crate) fn limit(message: impl Into<String>, object: Option<ObjId>) -> Error {
     Error {
         kind: ErrorKind::Limit,
@@ -308,7 +312,7 @@ impl<'d> Memo<'d> {
         self.features.insert(feature);
     }
 
-    /// Предупреждения итога модели.
+    /// The warnings of the model result.
     pub(crate) fn absorb<T>(&mut self, read: Read<T>) -> T {
         for warning in read.warnings {
             self.notes.push(warning);
@@ -316,7 +320,7 @@ impl<'d> Memo<'d> {
         read.value
     }
 
-    /// Прибавить к работе элементов `items`.
+    /// Add to the work the elements `items`.
     pub(crate) fn charge(&mut self, items: usize, object: Option<ObjId>) -> Result<(), Error> {
         self.spent.items = self.spent.items.saturating_add(items);
         if self.spent.items > self.limits.items {
@@ -328,8 +332,8 @@ impl<'d> Memo<'d> {
         Ok(())
     }
 
-    /// Прибавить к удержанному прогоном `bytes` (оценка): записи памяти, кеши,
-    /// ключи пропуска повтора, регистрация красок. Сверх `Limits::held` — `Limit`.
+    /// Add `bytes` (an estimate) to what the run holds: the memory entries, the caches, the
+    /// repeat-skip keys, the colourant registration. Beyond `Limits::held`, `Limit`.
     pub(crate) fn retain(&mut self, bytes: usize, object: Option<ObjId>) -> Result<(), Error> {
         self.spent.held = self.spent.held.saturating_add(bytes);
         if self.spent.held > self.limits.held {
@@ -338,9 +342,9 @@ impl<'d> Memo<'d> {
         Ok(())
     }
 
-    /// Коснуться объекта: при первом касании за прогон его вес идёт в работу, а
-    /// `Arc` остаётся в памяти до конца прогона. Приватный: держателя прямого значения
-    /// снаружи касаются только через [`Memo::hold`] и [`Memo::page`] (бриф S1-31, Р5).
+    /// Touch an object: at the first touch per run its weight goes into the work, and the `Arc`
+    /// stays in memory until the end of the run. Private: the holder of a direct value is touched
+    /// from outside only through [`Memo::hold`] and [`Memo::page`] (brief S1-31, R5).
     fn touch(&mut self, id: ObjId) -> Result<Option<Arc<Parsed>>, Error> {
         if let Some(parsed) = self.parsed.get(&id) {
             return Ok(Some(parsed.clone()));
@@ -357,7 +361,7 @@ impl<'d> Memo<'d> {
         Ok(Some(parsed))
     }
 
-    /// Коснуться значения: косвенный объект — целиком, прямое — по правилу держателя
+    /// Touch a value: an indirect object as a whole, a direct one by the holder rule
     /// ([`Memo::within`]).
     pub(crate) fn hold(&mut self, value: &Value) -> Result<(), Error> {
         match value.id() {
@@ -366,12 +370,12 @@ impl<'d> Memo<'d> {
         }
     }
 
-    /// Начало прогона страницы (бриф S1-31, Р1, Р5): косвенная страница — свой объект
-    /// целиком; прямая страница в `/Kids` — поддерево своего словаря в держателе
-    /// [`Page::holder`]. Унаследованный прямой `/Resources` (своего ключа у словаря
-    /// страницы нет, словарь не объект) — тоже поддеревом в своём держателе. Пустые
-    /// ресурсы ничего не списывают. Значение словаря страницы — ссылка на чужой
-    /// держатель — читает его целиком (Р1 (в)).
+    /// The start of a page run (brief S1-31, R1, R5): an indirect page is its own object as a
+    /// whole; a direct page in `/Kids` is the subtree of its dictionary in the holder
+    /// [`Page::holder`]. An inherited direct `/Resources` (the page dictionary has no key of its
+    /// own, the dictionary is not an object) is also a subtree in its own holder. Empty resources
+    /// charge nothing. A page dictionary value that is a reference to a foreign holder reads it as
+    /// a whole (R1 (v)).
     pub(crate) fn page(&mut self, page: &Page<'d>) -> Result<(), Error> {
         match page.id() {
             Some(id) => {
@@ -380,20 +384,20 @@ impl<'d> Memo<'d> {
             None => self.subtree(page.holder(), page.dict())?,
         }
         let resources = page.resources();
-        // Наследование — по отсутствию своего ключа (ISO 32000-1, табл. 30): держатели
-        // ресурсов и прямой страницы могут совпасть и без наследования (Р3).
+        // Inheritance is by the absence of an own key (ISO 32000-1, Table 30): the holders of the
+        // resources and of a direct page may coincide even without inheritance (R3).
         if !page.dict().contains_key(b"Resources")
             && resources.id().is_none()
             && let Some(holder) = resources.holder()
         {
             self.subtree(holder, resources.dict())?;
         }
-        // Ссылку из словаря страницы на чужой держатель (`/Annots 7 0 R`, где 7 —
-        // косвенный массив `/Kids` с этой страницей) модель разыменует сама и отдаст
-        // прогону только прямые значения держателя, а их `within` не списывает. Поэтому
-        // такой держатель читается целиком здесь, по любому ключу (ревью диффа S1-31,
-        // С1). Кроме `/Parent`: через него прогон не читает ничего — наследование модель
-        // разрешила при открытии, а унаследованное уже списано поддеревом выше.
+        // A reference from a page dictionary to a foreign holder (`/Annots 7 0 R`, where 7 is an
+        // indirect `/Kids` array with this page) is dereferenced by the model itself, which hands
+        // to the run only the direct values of the holder, and `within` does not charge them. So
+        // such a holder is read as a whole here, by any key (diff review of S1-31, S1). Except
+        // `/Parent`: the run reads nothing through it, since the model resolved inheritance at
+        // opening and the inherited part is already charged by the subtree above.
         for (name, value) in page.dict().iter() {
             if let Object::Ref(id) = value
                 && name.as_bytes() != b"Parent"
@@ -405,13 +409,13 @@ impl<'d> Memo<'d> {
         Ok(())
     }
 
-    /// Поддерево прямого словаря `dict` страницы в чужом держателе `holder` (Р1 (б)):
-    /// элементы и оценка памяти поддерева, держатель — в множество чужих. Два поддерева
-    /// одного держателя не пересекаются и списываются оба.
+    /// The subtree of the direct dictionary `dict` of a page in a foreign holder `holder` (R1 (b)):
+    /// the elements and the memory estimate of the subtree, the holder goes into the set of foreign
+    /// ones. Two subtrees of one holder do not intersect and both are charged.
     fn subtree(&mut self, holder: ObjId, dict: &Dict) -> Result<(), Error> {
-        // Защитная: [`Memo::page`] — первый вызов прогона, и до этого места в `parsed`
-        // может быть только сама косвенная страница, а держатель прямого значения
-        // страницы — предок или массив `/Kids`, не она (ревью диффа S1-31, М2).
+        // Defensive: [`Memo::page`] is the first call of the run, and before this place only the
+        // indirect page itself can be in `parsed`, while the holder of a direct page value is an
+        // ancestor or the `/Kids` array, not the page (diff review of S1-31, M2).
         debug_assert!(
             !self.parsed.contains_key(&holder),
             "foreign holder {holder:?} is already read in full"
@@ -423,8 +427,8 @@ impl<'d> Memo<'d> {
         Ok(())
     }
 
-    /// Словарь ресурсов: объект по ссылке — целиком, прямой — по правилу держателя
-    /// ([`Memo::within`]); пустые ресурсы — ничего.
+    /// The resource dictionary: an object by reference as a whole, a direct one by the holder rule
+    /// ([`Memo::within`]); empty resources charge nothing.
     fn dict_of(&mut self, resources: &Resources<'d>) -> Result<(), Error> {
         match (resources.id(), resources.holder()) {
             (Some(id), _) => self.touch(id).map(|_| ()),
@@ -433,9 +437,9 @@ impl<'d> Memo<'d> {
         }
     }
 
-    /// Прямое значение в держателе `holder`: держатель, прочитанный целиком или чужой,
-    /// ничего не списывает — значение уже в счёте; иначе он читается целиком, как
-    /// раньше (форма, шрифт, массив `/Annots` по ссылке).
+    /// A direct value in the holder `holder`: a holder read as a whole or a foreign one charges
+    /// nothing, the value is already counted; otherwise it is read as a whole, as before (a form, a
+    /// font, an `/Annots` array by reference).
     fn within(&mut self, holder: ObjId) -> Result<(), Error> {
         if self.parsed.contains_key(&holder) || self.foreign.contains(&holder) {
             return Ok(());
@@ -443,7 +447,7 @@ impl<'d> Memo<'d> {
         self.touch(holder).map(|_| ())
     }
 
-    /// Распакованный поток, один раз за прогон.
+    /// An unpacked stream, once per run.
     pub(crate) fn decode(&mut self, value: &Value) -> Result<Arc<[u8]>, Error> {
         let id = value.id().unwrap_or_else(|| value.holder());
         if let Some(bytes) = self.decoded.get(&id) {
@@ -466,8 +470,8 @@ impl<'d> Memo<'d> {
         }) {
             Ok(decoded) => decoded,
             Err(error) => {
-                // Распакованное до отказа — тоже работа: при отказе прогон отдаёт `Spent`
-                // (`Interpreter::run_measured`), и сверка памяти видит этот буфер.
+                // What was unpacked before a refusal is also work: on a refusal the run hands out
+                // `Spent` (`Interpreter::run_measured`), and the memory check sees this buffer.
                 self.spent.decoded = self.spent.decoded.saturating_add(bytes.len());
                 return Err(if error.kind == ErrorKind::Limit {
                     Error {
@@ -497,7 +501,7 @@ impl<'d> Memo<'d> {
         Ok(bytes)
     }
 
-    /// Контекст страницы — первый.
+    /// The page context is the first.
     pub(crate) fn page_context(&mut self, page: &Page<'d>) -> Result<usize, Error> {
         let resources = page.resources().clone();
         self.context(Owner::Page, Shared::Owner(Owner::Page), resources)
@@ -523,8 +527,8 @@ impl<'d> Memo<'d> {
         Ok(Some(index))
     }
 
-    /// Свой `/Resources` держателя (`Resources::of`), один раз за прогон; нет —
-    /// `None`. Владельцы с одним словарём `/Resources` по ссылке делят контекст.
+    /// The holder's own `/Resources` (`Resources::of`), once per run; none gives `None`. Owners
+    /// with one `/Resources` dictionary by reference share the context.
     pub(crate) fn resources_of(
         &mut self,
         owner: Owner,
@@ -555,7 +559,7 @@ impl<'d> Memo<'d> {
         }
     }
 
-    /// Подсловарь категории контекста и его номер, если он косвенный.
+    /// A subdictionary of a context category and its number, if it is indirect.
     fn category(&mut self, context: usize, category: Category) -> Result<Sub<'d>, Error> {
         let Some(found) = self.contexts.get(context) else {
             return Ok(None);
@@ -564,7 +568,8 @@ impl<'d> Memo<'d> {
             return Ok(sub.clone());
         }
         let resources = found.resources.clone();
-        // Держатель подсловаря: объект по ссылке или держатель словаря ресурсов.
+        // The holder of a subdictionary: an object by reference or the holder of the resource
+        // dictionary.
         let key = category_key(category);
         let reference = match resources.dict().get(key) {
             Some(Object::Ref(id)) => {
@@ -586,8 +591,8 @@ impl<'d> Memo<'d> {
         Ok(sub)
     }
 
-    /// Место прямой записи `name` подсловаря `reference` (или прямого подсловаря
-    /// контекста) либо номер самого значения.
+    /// The place of the direct entry `name` of the subdictionary `reference` (or of a direct
+    /// subdictionary of the context) or the number of the value itself.
     fn place(
         value: &Value,
         context: usize,
@@ -602,10 +607,10 @@ impl<'d> Memo<'d> {
         }
     }
 
-    /// Ресурс по имени и его место; нет — `None`. Только для поиска с событием
-    /// (`ops::search`, [`crate::ops::search::Probe`]). Найденное запоминается, промах — нет:
-    /// N разных отсутствующих имён иначе растили бы память без предела (ревью диффа
-    /// S1-12, п. 7).
+    /// A resource by name and its place; none gives `None`. Only for a lookup with an event
+    /// (`ops::search`, [`crate::ops::search::Probe`]). A found one is remembered, a miss is not: N
+    /// different missing names would otherwise grow the memory without a limit (diff review of
+    /// S1-12, item 7).
     pub(crate) fn lookup(
         &mut self,
         _: crate::ops::search::Probe,
@@ -638,7 +643,7 @@ impl<'d> Memo<'d> {
         Ok(Some((value, place)))
     }
 
-    /// Все ресурсы категории с местами (просмотр ёмкости).
+    /// All resources of a category with their places (the capacity look-through).
     pub(crate) fn entries(
         &mut self,
         context: usize,
@@ -662,14 +667,14 @@ impl<'d> Memo<'d> {
         self.contexts.get(context).map(|found| &found.resources)
     }
 
-    /// Вес объекта, который читает модель, а не прогон: `/OCGs` внутри `visible`.
+    /// The weight of an object that the model reads, not the run: `/OCGs` inside `visible`.
     fn weight(&mut self, id: ObjId) -> Result<usize, Error> {
         if let Some(found) = self.weights.get(&id) {
             return Ok(*found);
         }
         let parsed = self.doc.get(id)?;
         let weight = parsed.as_ref().map_or(1, |parsed| parsed.items);
-        // Разобранный объект живёт в кеше файла и в памяти прогона, как при `touch`.
+        // A parsed object lives in the file cache and in the run memory, as with `touch`.
         if let Some(parsed) = &parsed
             && !self.parsed.contains_key(&id)
         {
@@ -680,7 +685,7 @@ impl<'d> Memo<'d> {
         Ok(weight)
     }
 
-    /// Аннотации страницы, один раз за прогон.
+    /// The page annotations, once per run.
     pub(crate) fn annotations(&mut self, page: &Page<'d>) -> Result<Arc<Vec<Annotation>>, Error> {
         if let Some(found) = &self.annotations {
             return Ok(found.clone());
@@ -698,10 +703,10 @@ impl<'d> Memo<'d> {
         Ok(list)
     }
 
-    /// Видимость `/OC` при печати с памятью по ключу; при промахе вес `/OCGs` идёт в
-    /// работу. `raw` — значение как в файле; `value` — разыменованное; `place` — где
-    /// записано прямое `/OC`. Ключ строится без копии байтов файла (ревью диффа
-    /// S1-12, п. 9).
+    /// The `/OC` visibility for printing with memory by key; on a miss the weight of `/OCGs` goes
+    /// into the work. `raw` is the value as in the file; `value` is the dereferenced one; `place`
+    /// is where the direct `/OC` is written. The key is built without copying the file bytes (diff
+    /// review of S1-12, item 9).
     pub(crate) fn visible(
         &mut self,
         layers: &Layers<'d>,
@@ -746,8 +751,8 @@ impl<'d> Memo<'d> {
             self.touch(*id)?;
         }
         self.charge(weight, None)?;
-        // Модель при промахе строит временный список целей `/OCGs`: оценка `TARGET`
-        // байт на элемент с запасом на рост списка.
+        // On a miss the model builds a temporary list of `/OCGs` targets: an estimate of `TARGET`
+        // bytes per element with headroom for the list's growth.
         self.objects = self.objects.saturating_add(weight.saturating_mul(TARGET));
         let read = layers.visible(raw)?;
         let visible = self.absorb(read);
@@ -771,7 +776,7 @@ impl Reads for Memo<'_> {
     }
 }
 
-/// Ключ категории в словаре ресурсов (табл. 33).
+/// A category key in a resource dictionary (Table 33).
 pub(crate) fn category_key(category: Category) -> &'static [u8] {
     match category {
         Category::ExtGState => b"ExtGState",

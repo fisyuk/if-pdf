@@ -21,17 +21,17 @@ Common switches:
   = or #       -sDEVICE#tiffsep is the same as -sDEVICE=tiffsep
 
 Devices:
-  available: nullpage pdfwrite tiffsep tiff32nc pamcmyk32 inkcov ink_cov png16m* pngalpha* png16malpha* jpeg* tiff24nc* pnggray* jpeggray* tiffgray* tiff64nc psdcmyk psdcmyk16 jpegcmyk tiffscaled32
+  available: nullpage pdfwrite tiffsep tiff32nc pamcmyk32 inkcov ink_cov png16m* pngalpha* png16malpha* jpeg* tiff24nc* pnggray* jpeggray* tiffgray* tiff64nc psdcmyk psdcmyk16 jpegcmyk tiffscaled32 txtwrite tiffscaled8* tiffscaled24* tiffsep1 tiffscaled4 pbmraw* pngmono* pngmonod* tiffscaled*
   not available yet:
   * output in the device colour space; also a print proof with -difPDFProof
   -dNODISPLAY is nullpage
-  not supported: pbmraw pngmono pngmonod bbox txtwrite tiffsep1 tiff48nc png48 png256 psdrgb psdrgb16 tiffscaled ps2write eps2write docxwrite pdfimage8 pdfocr8 xpswrite
+  not supported: bbox tiff48nc png48 png256 psdrgb psdrgb16 ps2write eps2write docxwrite pdfimage8 pdfocr8 xpswrite
 
-Switches (class on CMYK / RGB and gray devices; on nullpage output switches have no action):
+Switches (class on CMYK / RGB and gray devices; on nullpage, and on txtwrite except the page geometry switches, output switches have no action):
   -sOutputFile: supported; output file; %d, %0Nd, %Nd, %ld, %x, %%; - for stdout
   -sDEVICE: supported; device
   -dNODISPLAY (value: true): supported; null device; stronger than -sDEVICE
-  -r (value: a whole dpi, the same for X and Y): supported; resolution; without -r: 72, inkcov and ink_cov 75
+  -r (value: a whole dpi, the same for X and Y): supported; resolution; without -r: 72, inkcov and ink_cov 75, tiffscaled, tiffscaled4, tiffscaled8, tiffscaled24 and tiffscaled32 600
   -r (value: X and Y from 1 to 1000000): supported / refused (exit 1); fractional resolution or different X and Y; RGB and gray devices, with or without the print proof, take one whole dpi
   -r: refused (exit 1); resolution above 1000000
   -g: supported / refused (exit 1); canvas WxH pixels, fixed as with -dFIXEDMEDIA; RGB and gray devices, with or without the print proof, take the page size
@@ -40,7 +40,13 @@ Switches (class on CMYK / RGB and gray devices; on nullpage output switches have
   -dDEVICEWIDTH -dDEVICEHEIGHT (value: an integer 1 to 1000000): supported / refused (exit 1); canvas side in pixels; RGB and gray devices, with or without the print proof, take the page size
   -dDEVICEWIDTH -dDEVICEHEIGHT: refused (exit 1); a canvas side is a whole number of pixels
   -dDownScaleFactor (value: an integer 2 to 8) on jpegcmyk: refused (exit 1); a factor above 1 is not supported on jpegcmyk: gs output there is not the JPEG of the tiffscaled32 raster
-  -dDownScaleFactor: supported / refused (exit 1); N x N pixel blocks averaged into one on tiffsep, tiffscaled32, psdcmyk and psdcmyk16, a whole number 1 to 8, -r at least N; jpegcmyk takes 1 only; no effect on the other CMYK devices, as gs; device geometry on RGB and gray devices is not supported
+  -dTextFormat (value: an integer 0 to 4) on txtwrite: supported; txtwrite output: 0 and 1 XML with positions (1 in blocks), 2 UTF-16LE text, 3 UTF-8 text (default), 4 XML with per-character attributes
+  -dTextFormat on txtwrite: refused (exit 1); txtwrite formats are 0 to 4; gs writes no page for another value
+  -dDownScaleFactor on tiffscaled, pngmonod, tiffscaled4: supported; N x N pixel blocks summed before the error diffusion on tiffscaled, pngmonod and tiffscaled4, a whole number 1 to 8, -r at least N
+  -dDownScaleFactor on pbmraw, pngmono, tiffsep1: no action; no effect on pbmraw, pngmono and tiffsep1: gs writes them full size
+  -dMinFeatureSize on tiffscaled, pngmonod, tiffscaled4: supported; error diffusion on tiffscaled, pngmonod and tiffscaled4: 0 and 1 plain, 2 to 4 keep lone pixels in 2 x 2 groups (one output for 2, 3 and 4); another value is refused; not measured on the other devices
+  -dDownScaleFactor on tiffscaled8, tiffscaled24: supported; N x N pixel blocks averaged into one on tiffscaled8 and tiffscaled24, a whole number 1 to 8, -r at least N
+  -dDownScaleFactor: supported / refused (exit 1); N x N pixel blocks averaged into one on tiffsep, tiffscaled32, psdcmyk and psdcmyk16, a whole number 1 to 8, -r at least N; jpegcmyk takes 1 only; tiffscaled4 sums them before the error diffusion; no effect on the other CMYK devices, as gs; of the RGB and gray devices only tiffscaled8, tiffscaled24, tiffscaled and pngmonod take it (no effect on pbmraw and pngmono), device geometry on the others is not supported
   -sNupControl (value: , 1x1): no action / refused (exit 1); one page per sheet, as without the switch; device geometry on RGB and gray devices is not supported
   -sNupControl: refused (exit 1); device geometry is not supported
   -dFirstPage -dLastPage (value: an integer): supported; pages of each input after the switch
@@ -61,6 +67,7 @@ Switches (class on CMYK / RGB and gray devices; on nullpage output switches have
   -sUseOutputIntent: no action; gs 10.08.0 output does not change with it, alone or with -dUsePDFX3Profile
   -dBlackPtComp (value: 1): supported / no action; without -difPDFProof: supported; black point compensation with the output profile, passed to the renderer explicitly; without the switch: on (the gs rule at the default relative colorimetric intent); the print proof always uses it
   -dBlackPtComp (value: 0): supported / refused (exit 1); without -difPDFProof: supported; no black point compensation with the output profile; the print proof always converts print to sRGB with it
+  -dTextAlphaBits -dGraphicsAlphaBits (value: 1, 2, 4) on pbmraw, pngmono: no action; no effect on pbmraw and pngmono: gs screens them without anti-aliasing
   -dTextAlphaBits -dGraphicsAlphaBits (value: 1): no action / supported; no anti-aliasing; gs default 1, on pngalpha 4
   -dTextAlphaBits -dGraphicsAlphaBits (value: 2, 4): ignored with a warning / supported; anti-aliasing: RGB and gray devices; plates are drawn without it
   -dOverprint (value: /simulate): no action; without -difPDFProof: refused (exit 1) (RGB and gray devices without the print proof do not overprint (ISO 32000-2 8.6.7); use -difPDFProof); plates overprint by themselves; the proof always simulates
@@ -75,6 +82,10 @@ Switches (class on CMYK / RGB and gray devices; on nullpage output switches have
   -dMaxSpots (value: 10): no action; gs default 10; spot plates per page
   -dMaxSpots (value: an integer): by file / no action; refused if a selected page has more spot colours than N; the print proof blends every spot colour
   -dNumRenderingThreads (value: an integer): supported; threads
+  -sCompression (value: none, lzw, pack, g3, g4) on tiffsep1, tiffscaled: supported; 1-bit TIFF compression: none, lzw, pack, g3, g4; default g4 on tiffsep1, none on tiffscaled
+  -sCompression (value: none, lzw, pack) on tiffscaled4: supported; 1-bit CMYK TIFF compression: none (default), lzw, pack
+  -sCompression (value: g3, g4) on tiffscaled4: refused (exit 1); CCITT compression is defined for bilevel images (TIFF 6.0 sections 10 and 11); tiffscaled4 takes none, lzw, pack
+  -sCompression on tiffsep1, tiffscaled, tiffscaled4: refused (exit 1); 1-bit TIFF compression: none, lzw, pack, g3, g4 (not g3, g4 on tiffscaled4); crle is not supported
   -sCompression on psdcmyk, psdcmyk16, jpegcmyk: no action; PSD and JPEG files are not compressed on choice
   -sCompression (value: lzw, none): supported; TIFF compression
   -sCompression: refused (exit 1); TIFF compression: lzw or none
@@ -112,7 +123,7 @@ Switches (class on CMYK / RGB and gray devices; on nullpage output switches have
   -dCCFONTDEBUG -dCFFDEBUG -dCMAPDEBUG -dDEBUG -dDOCIEDEBUG -dEPSDEBUG -dFAPIDEBUG -dINITDEBUG -dPDFDEBUG -dPDFWRDEBUG -dSETPDDEBUG -dSTRESDEBUG -dTTFDEBUG -dVGIFDEBUG -dVJPGDEBUG: no action; gs debugging: none here
   -difPDFDraft (value: true): supported; draft: what is not ready is skipped and listed as warnings, exit 0
   -difPDFStrict (value: true): supported; strict: an ignored switch is an error
-  -difPDFProof (value: true): ignored with a warning / supported; print proof on png16m, pngalpha, png16malpha, jpeg, tiff24nc: plates through the print profile (ISO Coated v2, or the CMYK output intent with -dUsePDFX3Profile; -sOutputICCProfile is refused) to sRGB; on pnggray, jpeggray, tiffgray: the composite through the print profile to sGrey, so DeviceGray goes through print too; spot colours by their equivalents, overprint simulated; not the output of gs devices
+  -difPDFProof (value: true): ignored with a warning / supported; print proof on png16m, pngalpha, png16malpha, jpeg, tiff24nc, tiffscaled24: plates through the print profile (ISO Coated v2, or the CMYK output intent with -dUsePDFX3Profile; -sOutputICCProfile is refused) to sRGB; on pnggray, jpeggray, tiffgray, tiffscaled8: the composite through the print profile to sGrey, so DeviceGray goes through print too; spot colours by their equivalents, overprint simulated; not the output of gs devices
   --repair: supported; also repair the kinds where gs picks one of several candidates (gs mode and info)
   --memory=<size>: supported; memory limit of page rendering (4GiB, 512MiB); by default 3/4 of physical memory; output does not depend on it
   other documented gs switches: refused (not classified yet); undocumented: ignored with a warning
@@ -138,6 +149,7 @@ pdfwrite switches (base: done by the pdfwrite pipeline):
   -dOverprint (value: /simulate, /enable, /disable): no action; rendering switch: gs does not apply it on pdfwrite
   -dMaxSpots -dNumRenderingThreads (value: an integer): no action; rendering switch: gs does not apply it on pdfwrite
   -sCompression -dTIFFDateTime -dPrintSpotCMYK -dDownScaleFactor -dGridFitTT -dAlignToPixels -dColorAccuracy -dMaxBitmap -dBufferSpace -dBandHeight -dBandBufferSpace: no action; rendering switch: gs does not apply it on pdfwrite
+  -dMinFeatureSize: refused (exit 1); rendering switch of the error diffusion devices; not measured on pdfwrite
   -dNOINTERPOLATE -dInterpolateControl: refused (exit 1); gs removes /Interpolate from images; not supported
   -dDOINTERPOLATE (value: true): refused (exit 1); gs sets /Interpolate on images; not supported
   -dDOINTERPOLATE (value: false): no action; gs default false; /Interpolate kept
@@ -299,13 +311,13 @@ Differences from gs:
   a page within 0.032 pt of a gs paper size, or of the -sPAPERSIZE, -dDEVICEWIDTHPOINTS, -dDEVICEWIDTH size without -dFIXEDMEDIA, -g or -dPDFFitPage, keeps its own size with a warning (gs resizes it to that size)
   pdfwrite with %d builds each page file from the whole input: on large files it is slower than gs
   tiff32nc, tiffscaled32, tiff64nc, psdcmyk, psdcmyk16 and jpegcmyk embed our output profile (ISO Coated v2 or -sOutputICCProfile), not the gs default profile
-  tiffsep, tiff32nc, tiffscaled32, tiff64nc, tiff24nc and tiffgray with more than one page need %d in the output name (gs: tiffsep writes page 1, the others a multi-page TIFF)
+  tiffsep, tiff32nc, tiffscaled32, tiff64nc, tiff24nc, tiffscaled24, tiffgray and tiffscaled8 with more than one page need %d in the output name (gs: tiffsep writes page 1, the others a multi-page TIFF)
   psdcmyk and psdcmyk16 with more than one page need %d in the output name, also with -o - (gs: an empty file, exit 0)
   psdcmyk and psdcmyk16: a side over 30000 px, more than 52 spot colours or a spot name over 255 bytes is an error before rendering (gs writes a file outside the PSD format)
   psdcmyk and psdcmyk16: every spot colour is a channel without -dMaxSpots (gs: 10 channels, the rest merged into CMYK); a spot colour declared but not painted has no channel (gs: an unnamed empty channel)
   psdcmyk and psdcmyk16: image resource sizes do not count the pad byte (gs counts it)
   jpegcmyk: -dQFactor is not applied (a warning); the quality is -dJPEGQ, 75 by default
-  -dDownScaleFactor above 8 is an error before rendering (gs: a garbage page, exit 0); so are -r below N (gs: TIFF resolution 0/1) and a page side shorter than N pixels (gs: a broken file, exit 0)
+  -dDownScaleFactor above 8 is an error before rendering (gs: a garbage page, exit 0); so are -r below N (gs: TIFF resolution 0/1) and a page side shorter than N pixels (gs on the CMYK devices: a broken file, exit 0); tiffscaled8 and tiffscaled24 find a short side after that page is rendered and leave no file
   -dDownScaleFactor with -r not divisible by N: the TIFF resolution is r/N to 1/1000 (gs: the whole part of r/N)
   tiffsep, tiff32nc and tiffscaled32 output and plate names longer than 255 bytes are errors before rendering (gs writes them as is); * ? " < > | are written as in gs
   pdfwrite: an output name that gs refuses (** after %d is replaced by *) leaves no file (gs keeps the first page file)

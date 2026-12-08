@@ -1,6 +1,6 @@
-//! Пределы ревью безопасности S1-12: склейка частей `/Contents` с повторами, число разных
-//! предупреждений, байты лексера и глифы с повторами областей. Малые пределы — чтобы
-//! граница проверялась точно: значение предела — `Ok`, на единицу больше — `Limit`.
+//! The limits of the security review of S1-12: the join of `/Contents` parts with repeats, the
+//! number of different warnings, the lexer bytes and the glyphs with region repeats. The limits are
+//! small so that the boundary is checked exactly: the limit value is `Ok`, one more is `Limit`.
 mod common;
 
 use std::collections::BTreeMap;
@@ -23,7 +23,7 @@ fn quiet() -> Recorder {
     }
 }
 
-/// Страница, у которой `/Contents` — `times` ссылок на один поток `part`.
+/// A page whose `/Contents` is `times` references to one stream `part`.
 fn repeated_parts(part: &[u8], times: usize) -> Vec<u8> {
     let mut objects = BTreeMap::new();
     objects.insert(1, b"<</Type /Catalog /Pages 2 0 R>>".to_vec());
@@ -40,8 +40,8 @@ fn repeated_parts(part: &[u8], times: usize) -> Vec<u8> {
     build(&objects, b"")
 }
 
-/// Повторы одной части распаковываются один раз, но склейка растёт с каждым: её длина
-/// с повторами (часть и LF на каждый повтор) — в пределе `decoded`.
+/// The repeats of one part are unpacked once, but the join grows with each: its length with the
+/// repeats (the part and an LF for each repeat) is within `decoded`.
 #[test]
 fn repeated_contents_parts_count_against_decoded() {
     let mut part = b"%".to_vec();
@@ -52,16 +52,20 @@ fn repeated_contents_parts_count_against_decoded() {
         ..Limits::default()
     };
     let fits = run_with(&repeated_parts(&part, 9), options(limits), &mut quiet())
-        .expect("девять повторов — в пределе");
-    assert_eq!(fits.spent.decoded, part.len(), "часть распакована один раз");
+        .expect("nine repeats — within the limit");
+    assert_eq!(
+        fits.spent.decoded,
+        part.len(),
+        "the part is decompressed once"
+    );
     let error = run_with(&repeated_parts(&part, 10), options(limits), &mut quiet())
-        .expect_err("десять повторов — сверх предела склейки");
+        .expect_err("ten repeats — beyond the merge limit");
     assert_eq!(error.kind, ErrorKind::Limit, "{error:?}");
     assert!(error.message.contains("joining"), "{error:?}");
 }
 
-/// N разных имён неизвестных операторов дают не больше `Limits::warnings` записей и
-/// одну сводную на код со счётом остальных.
+/// N different names of unknown operators give not more than `Limits::warnings` entries and one
+/// summary per code with the count of the rest.
 #[test]
 fn distinct_warnings_are_capped() {
     let names: Vec<String> = (0..300).map(|index| format!("x{index}")).collect();
@@ -71,25 +75,25 @@ fn distinct_warnings_are_capped() {
         warnings: 100,
         ..Limits::default()
     };
-    let outcome = run_with(&page.bytes(), options(limits), &mut quiet()).expect("прогон");
+    let outcome = run_with(&page.bytes(), options(limits), &mut quiet()).expect("run");
     assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
-    assert_eq!(outcome.repairs.len(), 101, "100 записей и одна сводная");
+    assert_eq!(outcome.repairs.len(), 101, "100 entries and one summary");
     for (repair, name) in outcome.repairs.iter().zip(&names).take(100) {
         assert!(
             repair.text.contains(&format!("unknown operator {name}:")),
             "{repair:?}"
         );
     }
-    let summary = outcome.repairs.last().expect("сводная");
+    let summary = outcome.repairs.last().expect("summary");
     assert_eq!(summary.code, "pdf.gs_repair");
     assert!(summary.text.ends_with(": 200"), "{summary:?}");
-    // Без предела те же 300 записей.
-    let all = run_with(&page.bytes(), Options::default(), &mut quiet()).expect("прогон");
+    // Without the limit the same 300 entries.
+    let all = run_with(&page.bytes(), Options::default(), &mut quiet()).expect("run");
     assert_eq!(all.repairs.len(), 300);
 }
 
-/// Форма, где комментарий и встроенное изображение с фильтром (поиск `EI` идёт по
-/// данным), вызвана `calls` раз.
+/// A form where a comment and an inline image with a filter (the `EI` search goes through the data)
+/// is called `calls` times.
 fn form_called(calls: usize) -> (Vec<u8>, usize, usize) {
     let mut body = b"%".to_vec();
     body.extend(std::iter::repeat_n(b'x', 500));
@@ -102,8 +106,8 @@ fn form_called(calls: usize) -> (Vec<u8>, usize, usize) {
     (page.bytes(), content.len(), body.len())
 }
 
-/// `spent.bytes` — все байты потоков, сколько раз они исполнены: страница один раз,
-/// форма — на каждый `Do`.
+/// `spent.bytes` is all the bytes of the streams as many times as they are executed: a page once, a
+/// form at every `Do`.
 #[test]
 fn lexed_bytes_count_every_form_call() {
     let (bytes, page, form) = form_called(3);
@@ -113,17 +117,17 @@ fn lexed_bytes_count_every_form_call() {
         bytes: (page + 3 * form) as u64,
         ..Limits::default()
     };
-    run_with(&bytes, options(exact), &mut quiet()).expect("ровно предел — Ok");
+    run_with(&bytes, options(exact), &mut quiet()).expect("exactly the limit — Ok");
     let less = Limits {
         bytes: exact.bytes - 1,
         ..Limits::default()
     };
-    let error = run_with(&bytes, options(less), &mut quiet()).expect_err("на байт меньше");
+    let error = run_with(&bytes, options(less), &mut quiet()).expect_err("one byte less");
     assert_eq!(error.kind, ErrorKind::Limit, "{error:?}");
     assert!(error.message.contains("lexer byte"), "{error:?}");
 }
 
-/// `spent.glyphs` — показанные глифы, в том числе скрытые и в повторах формы.
+/// `spent.glyphs` are the glyphs shown, hidden ones and those in form repeats included.
 #[test]
 fn glyphs_count_hidden_and_repeated() {
     let font = b"/Font <</F1 <</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>>>";
@@ -155,17 +159,17 @@ fn glyphs_count_hidden_and_repeated() {
         glyphs: 19,
         ..Limits::default()
     };
-    run_with(&bytes, options(exact), &mut quiet()).expect("ровно предел — Ok");
+    run_with(&bytes, options(exact), &mut quiet()).expect("exactly the limit — Ok");
     let less = Limits {
         glyphs: 18,
         ..Limits::default()
     };
-    let error = run_with(&bytes, options(less), &mut quiet()).expect_err("на глиф меньше");
+    let error = run_with(&bytes, options(less), &mut quiet()).expect_err("one glyph less");
     assert_eq!(error.kind, ErrorKind::Limit, "{error:?}");
     assert!(error.message.contains("glyph limit"), "{error:?}");
 }
 
-/// Страница с Type0 `Identity-H`, у потомка `/W [1 [n чисел]]`.
+/// A page with a Type0 `Identity-H`, the descendant has `/W [1 [n numbers]]`.
 fn wide_w(n: usize) -> Vec<u8> {
     let widths = vec!["500"; n].join(" ");
     let font = format!(
@@ -178,10 +182,9 @@ fn wide_w(n: usize) -> Vec<u8> {
     .bytes()
 }
 
-/// Вес индекса `/W` в `held` — по размеру элемента (число точное и по чтению gs), а не
-/// заданный вручную (ревью безопасности S1-18): 10⁵ ширин стоят не меньше 10⁵ ×
-/// `size_of::<(f64, f32)>()` байт, и предел `held` между половиной и полным весом —
-/// `Limit`.
+/// The weight of the `/W` index in `held` is by the element size (the number is exact and by the gs
+/// reading), not set by hand (security review of S1-18): 10⁵ widths cost not less than 10⁵ ×
+/// `size_of::<(f64, f32)>()` bytes, and a `held` limit between half and the full weight is `Limit`.
 #[test]
 fn cid_widths_weigh_by_element_size() {
     let n = 100_000;
@@ -195,6 +198,6 @@ fn cid_widths_weigh_by_element_size() {
         ..Limits::default()
     };
     let error = run_with(&wide_w(n + 1), options(limits), &mut quiet())
-        .expect_err("вес /W сверх предела held");
+        .expect_err("the weight of /W beyond the held limit");
     assert_eq!(error.kind, ErrorKind::Limit, "{error:?}");
 }

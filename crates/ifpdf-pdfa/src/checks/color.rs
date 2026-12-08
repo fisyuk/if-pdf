@@ -1,17 +1,17 @@
-//! Правила цвета П3а-2 по итогу прохода (бриф П3а-2, «Как», пп. 3–5; `design.md`, Т9,
-//! Т60–Т66).
+//! The P3a-2 colour rules by the result of the pass (brief P3a-2, 'How', items 3–5; `design.md`,
+//! T9, T60–T66).
 //!
-//! - Употреблённые объекты цвета — пространства, изображения, шейдинги, узоры-шейдинги —
-//!   обходятся со вложенными (Т60): каждый косвенный объект и его маска семейств Device
-//!   внутри — раз; употребление пересекает маску с маской потоков (`Spread`, Т61), пар
-//!   «объект × поток» нет.
-//! - Профиль ICC — первые 128 байт распакованного потока, раз на поток; бюджет вызова
-//!   распаковки свой ([`ICC_BUDGET`]).
-//! - Device-цвет потоков и объектов — по намерению (Т62); OPM (6.2.4.2-2); плашки (Т64);
-//!   JPX (Т65); прозрачность страниц (Т66).
+//! - Used colour objects — spaces, images, shadings, shading patterns — are traversed with the
+//!   nested ones (T60): each indirect object and its mask of the Device families inside — once; a
+//!   use intersects the mask with the mask of the streams (`Spread`, T61), there are no 'object ×
+//!   stream' pairs.
+//! - An ICC profile — the first 128 bytes of the decompressed stream, once per stream; the
+//!   decompression call has its own budget ([`ICC_BUDGET`]).
+//! - The Device colour of streams and objects — by the intent (T62); OPM (6.2.4.2-2); spot
+//!   colourants (T64); JPX (T65); page transparency (T66).
 //!
-//! Шаг бюджета — на узел пространства, имя DeviceN и запись `/Colorants`, узел сравнения
-//! Т64 и коробку JPX; бюджет кончился — нерешённые правила «не проверено» (`Engine`).
+//! A budget step — per space node, DeviceN name and `/Colorants` entry, T64 comparison node and JPX
+//! box; when the budget is exhausted — the undecided rules are 'unchecked' (`Engine`).
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_conform::{Cause, Place};
@@ -24,11 +24,11 @@ use super::content::{
 };
 use super::{Ctx, Got, Intent, Silent, Stop};
 
-/// Бюджет распаковки заголовка профиля ICC на вызов: первый кусок распаковки `ifpdf-cos`
-/// (замер шага 1 брифа П3а-2, `measurements.md`).
+/// The decompression budget of the ICC profile header per call: the first piece of `ifpdf-cos`
+/// decompression (measurement of step 1 of brief P3a-2, `measurements.md`).
 pub(crate) const ICC_BUDGET: usize = 8192;
 
-/// Заголовок профиля ICC (ICC.1, 7.2).
+/// The ICC profile header (ICC.1, 7.2).
 const HEADER: usize = 128;
 
 /// Nesting limit of colour spaces in one walk (base of Indexed and Pattern, alternate of
@@ -36,25 +36,25 @@ const HEADER: usize = 128;
 /// levels (ISO 32000-1, 8.6.6.3: the base of Indexed is neither Indexed nor Pattern).
 const SPACE_DEPTH: usize = 32;
 
-/// Nesting limit of objects compared by value (Т64, 6.2.4.4-2): past it the comparison is
-/// not decided and the rule is "unchecked" (`File`).
+/// Nesting limit of objects compared by value (T64, 6.2.4.4-2): past it the comparison is not
+/// decided and the rule is "unchecked" (`File`).
 const EQUAL_DEPTH: usize = 32;
 
-/// Составляющие процесса DeviceN (ISO 32000-1, 8.6.6.4).
+/// The process components of DeviceN (ISO 32000-1, 8.6.6.4).
 const PROCESS: [&[u8]; 4] = [b"Cyan", b"Magenta", b"Yellow", b"Black"];
 
-/// Хвосты правил П3а-2 части; `None` — правила в части нет.
+/// The tails of the P3a-2 rules of the part; `None` — the part has no rules.
 struct Tails {
     icc: &'static str,
     icc_n: Option<&'static str>,
     opm: Option<&'static str>,
-    /// Device-цвет: Gray, RGB, CMYK.
+    /// Device colour: Gray, RGB, CMYK.
     device: [&'static str; 3],
     inks: &'static str,
     ink_limit: usize,
     colorants: Option<&'static str>,
     same: Option<&'static str>,
-    /// JPX: каналы, APPROX, METH, CIEJab, глубина.
+    /// JPX: channels, APPROX, METH, CIEJab, depth.
     jpx: Option<[&'static str; 5]>,
     group: Option<&'static str>,
 }
@@ -96,7 +96,7 @@ fn tails(number: u8) -> Tails {
 }
 
 impl Tails {
-    /// Правило Device-цвета семейства.
+    /// The Device colour rule of a family.
     fn device(&self, family: Family) -> &'static str {
         let [gray, rgb, cmyk] = self.device;
         match family {
@@ -107,13 +107,13 @@ impl Tails {
     }
 }
 
-/// Число big-endian из 2 байт с `at`.
+/// A big-endian number of 2 bytes at `at`.
 fn be16(data: &[u8], at: usize) -> Option<u16> {
     let bytes = data.get(at..at.checked_add(2)?)?;
     Some(u16::from_be_bytes(bytes.try_into().ok()?))
 }
 
-/// Число big-endian из 4 байт с `at`.
+/// A big-endian number of 4 bytes at `at`.
 fn be32(data: &[u8], at: usize) -> Option<u32> {
     let bytes = data.get(at..at.checked_add(4)?)?;
     Some(u32::from_be_bytes(bytes.try_into().ok()?))
@@ -127,8 +127,8 @@ fn family_name(family: Family) -> &'static str {
     }
 }
 
-/// Счётчики проверки 6 брифа П3а-2: масок посчитано, профилей прочитано, Separation
-/// сравнено с представителем имени.
+/// Counters of check 6 of brief P3a-2: masks counted, profiles read, Separation compared with the
+/// name's representative.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Counts {
     pub masks: u64,
@@ -136,7 +136,7 @@ pub(crate) struct Counts {
     pub compares: u64,
 }
 
-/// Место употреблённого объекта: ключ набора и первая страница.
+/// The place of a used object: the set key and the first page.
 #[derive(Clone)]
 struct At<'k> {
     key: &'k Key,
@@ -144,7 +144,7 @@ struct At<'k> {
 }
 
 impl At<'_> {
-    /// Косвенный — номер; прямое значение — держатель и имя.
+    /// Indirect — a number; a direct value — the holder and the name.
     fn place(&self) -> Place {
         let (object, key) = match self.key {
             Key::Object(id) => (Some(*id), None),
@@ -161,7 +161,7 @@ impl At<'_> {
         }
     }
 
-    /// Место вложенного косвенного объекта `id`.
+    /// The place of a nested indirect object `id`.
     fn object(&self, id: ObjId) -> Place {
         Place {
             page: u32::try_from(self.page).ok(),
@@ -172,30 +172,30 @@ impl At<'_> {
     }
 }
 
-/// Состояние суда.
+/// The judging state.
 struct Judge {
     tails: Tails,
     rules: &'static [&'static str],
     skipped: Skipped,
-    /// Бюджет кончился.
+    /// The budget is exhausted.
     out: bool,
-    /// Маски семейств Device косвенных объектов цвета (Т60): раз на объект.
+    /// Masks of the Device families of indirect colour objects (T60): once per object.
     masks: BTreeMap<ObjId, u8>,
-    /// Объекты на пути обхода — цикл ссылок даёт пустую маску.
+    /// Objects on the traversal path — a reference cycle gives an empty mask.
     path: BTreeSet<ObjId>,
     /// Nesting of [`Judge::space`] calls now; past [`SPACE_DEPTH`] the walk stops.
     depth: usize,
-    /// Профили ICC, уже судимые.
+    /// ICC profiles already judged.
     profiles: BTreeSet<ObjId>,
-    /// Separation по имени: представитель — запасное и функция (Т64).
+    /// Separation by name: the representative — the alternate and the function (T64).
     separations: BTreeMap<Vec<u8>, (Object, Object)>,
-    /// Записи `/Default*`, судимые как подменившие пространства внутри объектов.
+    /// `/Default*` entries judged as having replaced spaces inside objects.
     defaults: BTreeSet<Key>,
     counts: Counts,
 }
 
 impl Judge {
-    /// Шаг бюджета; кончился — все правила `unchecked` (`Engine`) один раз.
+    /// A budget step; exhausted — all rules are `unchecked` (`Engine`) once.
     fn spend(&mut self, cx: &mut Ctx<'_>, steps: u64) -> bool {
         if self.out {
             return false;
@@ -214,10 +214,9 @@ impl Judge {
         }
     }
 
-    /// Маска семейств Device пространства `object` со вложенными; по пути — профили ICC,
-    /// DeviceN и Separation.
-    /// Spaces nested deeper than [`SPACE_DEPTH`] are not walked: the colour rules are
-    /// "unchecked" (`File`), the stack stays bounded (principle 7).
+    /// The mask of the Device families of space `object` with the nested ones; on the way — ICC
+    /// profiles, DeviceN and Separation. Spaces nested deeper than [`SPACE_DEPTH`] are not walked:
+    /// the colour rules are "unchecked" (`File`), the stack stays bounded (principle 7).
     fn space(&mut self, cx: &mut Ctx<'_>, object: &Object, at: &At<'_>) -> u8 {
         if !self.spend(cx, 1) {
             return 0;
@@ -290,7 +289,7 @@ impl Judge {
         }
     }
 
-    /// Профиль ICC `id` (Т9; ч.1 — и `/N`, 6.2.3.2-2): раз на поток.
+    /// The ICC profile `id` (T9; part 1 — also `/N`, 6.2.3.2-2): once per stream.
     fn profile(&mut self, cx: &mut Ctx<'_>, id: ObjId, at: &At<'_>) {
         if !self.profiles.insert(id) {
             return;
@@ -324,8 +323,8 @@ impl Judge {
         self.judge_profile(cx, &header, Some(n), place);
     }
 
-    /// Заголовок профиля `header`; `n` — `/N` потока (`None` — не судится: профиль в
-    /// `colr` JPX).
+    /// The profile header `header`; `n` — the stream's `/N` (`None` — not judged: the profile in
+    /// the `colr` of a JPX).
     fn judge_profile(
         &mut self,
         cx: &mut Ctx<'_>,
@@ -372,8 +371,8 @@ impl Judge {
         }
     }
 
-    /// Separation (Т64, 6.2.4.4-2): первый на имя — представитель, каждый следующий
-    /// сравнивается с ним раз (косвенный объект обходится раз).
+    /// Separation (T64, 6.2.4.4-2): the first per name is the representative, each next one is
+    /// compared with it once (an indirect object is traversed once).
     fn separation(&mut self, cx: &mut Ctx<'_>, items: &[Object], at: &At<'_>) {
         let Some(rule) = self.tails.same else {
             return;
@@ -408,9 +407,9 @@ impl Judge {
         }
     }
 
-    /// Равенство по значению (Т64): ссылки сняты, прямота не важна; потоки — словарь без
-    /// `/Length`, `/Filter`, `/DecodeParms`, `/DL` и распакованные данные (с теми же
-    /// фильтрами и равными сырыми байтами — без распаковки). `None` — не решено.
+    /// Equality by value (T64): references removed, directness does not matter; streams — the
+    /// dictionary without `/Length`, `/Filter`, `/DecodeParms`, `/DL`, and the decompressed data
+    /// (with the same filters and equal raw bytes — without decompression). `None` — not decided.
     fn equal(&mut self, cx: &mut Ctx<'_>, a: &Object, b: &Object, depth: usize) -> Option<bool> {
         if !self.spend(cx, 1) {
             return None;
@@ -525,8 +524,8 @@ impl Judge {
         Some(data.first() == data.get(1))
     }
 
-    /// DeviceN и NChannel (Т64): число красок (6.1.13-9), плашки в `/Colorants`
-    /// (6.2.4.4-1); вложенные — запасное, `/Colorants`, `/Process /ColorSpace`.
+    /// DeviceN and NChannel (T64): the number of colourants (6.1.13-9), spot colourants in
+    /// `/Colorants` (6.2.4.4-1); nested — the alternate, `/Colorants`, `/Process /ColorSpace`.
     fn device_n(&mut self, cx: &mut Ctx<'_>, items: &[Object], at: &At<'_>) -> u8 {
         let rules = self.rules;
         let names_got = items.get(1).and_then(|names| cx.read(names, rules));
@@ -609,8 +608,8 @@ impl Judge {
         mask
     }
 
-    /// Изображение (Т63: маска-трафарет не употребляет цвет; `/SMask` и `/Mask` не
-    /// обходятся): `/ColorSpace` и данные JPX (Т65).
+    /// An image (T63: a stencil mask does not use colour; `/SMask` and `/Mask` are not traversed):
+    /// `/ColorSpace` and the JPX data (T65).
     fn image(&mut self, cx: &mut Ctx<'_>, stream: &Stream, id: Option<ObjId>, at: &At<'_>) -> u8 {
         let dict = &stream.dict;
         let stencil = cx
@@ -632,13 +631,13 @@ impl Judge {
         mask
     }
 
-    /// Шейдинг: `/ColorSpace`.
+    /// A shading: `/ColorSpace`.
     fn shading(&mut self, cx: &mut Ctx<'_>, dict: &Dict, at: &At<'_>) -> u8 {
         dict.get(b"ColorSpace")
             .map_or(0, |space| self.space(cx, space, at))
     }
 
-    /// Употреблённый объект набора: маска семейств Device внутри (раз на косвенный).
+    /// A used object of the set: the mask of Device families inside (once per indirect one).
     fn used(&mut self, cx: &mut Ctx<'_>, category: &Category, key: &Key, used: &Used) -> u8 {
         let at = At {
             key,
@@ -681,8 +680,8 @@ impl Judge {
         mask
     }
 
-    /// Узор-шейдинг (`/PatternType 2`): `/ColorSpace` его шейдинга; ячейка узора — поток
-    /// перечня, её цвет судит лексика.
+    /// A shading pattern (`/PatternType 2`): the `/ColorSpace` of its shading; a pattern cell is a
+    /// stream of the list, its colour is judged by the lexing.
     fn pattern(&mut self, cx: &mut Ctx<'_>, used: &Used, at: &At<'_>) -> u8 {
         let Some(dict) = used.value.dict() else {
             return 0;
@@ -706,7 +705,8 @@ impl Judge {
         }
     }
 
-    /// JPX (Т65): коробки без разжатия; маска — EnumCS 12 без `/ColorSpace` (DeviceCMYK).
+    /// JPX (T65): boxes without decompression; a mask — EnumCS 12 without `/ColorSpace`
+    /// (DeviceCMYK).
     fn jpx(
         &mut self,
         cx: &mut Ctx<'_>,
@@ -791,7 +791,7 @@ impl Judge {
         }
     }
 
-    /// Коробки JP2 (`depth` — вложенность суперкоробки `jp2h`). `false` — бюджет кончился.
+    /// JP2 boxes (`depth` — the nesting of the `jp2h` superbox). `false` — the budget is exhausted.
     fn boxes(&mut self, cx: &mut Ctx<'_>, data: &[u8], info: &mut Jpx, depth: usize) -> bool {
         let mut pos = 0usize;
         while data.len().saturating_sub(pos) >= 8 {
@@ -843,7 +843,7 @@ impl Judge {
     }
 }
 
-/// Спецификация цвета `colr`.
+/// The `colr` colour specification.
 #[derive(Clone, Debug, Default)]
 struct Colr {
     meth: u8,
@@ -852,18 +852,18 @@ struct Colr {
     profile: Option<Vec<u8>>,
 }
 
-/// Сведения JPX (Т65).
+/// JPX data (T65).
 #[derive(Debug, Default)]
 struct Jpx {
-    /// NC `ihdr` или `Csiz` маркера `SIZ`.
+    /// NC of `ihdr` or `Csiz` of the `SIZ` marker.
     channels: Option<u16>,
-    /// Поле BPC `ihdr` (255 — глубины в `bpcc`).
+    /// The BPC field of `ihdr` (255 — the depths are in `bpcc`).
     bpc: Option<u8>,
     bpcc: Option<Vec<u8>>,
-    /// Типы каналов `cdef` (0 — цвет).
+    /// The channel types of `cdef` (0 — colour).
     cdef: Option<Vec<u16>>,
     colrs: Vec<Colr>,
-    /// Глубины каналов.
+    /// Channel depths.
     depths: Vec<u8>,
 }
 
@@ -908,7 +908,7 @@ impl Jpx {
         self.cdef = Some(types);
     }
 
-    /// Маркер `SIZ` кодового потока: число каналов и их глубины.
+    /// The `SIZ` marker of the codestream: the number of channels and their depths.
     fn siz(&mut self, data: &[u8]) {
         if !data.starts_with(&[0xFF, 0x4F, 0xFF, 0x51]) {
             return;
@@ -927,7 +927,7 @@ impl Jpx {
         self.bpc = None;
     }
 
-    /// Глубины из `ihdr` и `bpcc`.
+    /// Depths from `ihdr` and `bpcc`.
     fn finish(&mut self) {
         match (self.bpc, &self.bpcc) {
             (Some(255), Some(bpcc)) => self.depths = bpcc.clone(),
@@ -939,7 +939,7 @@ impl Jpx {
         }
     }
 
-    /// Спецификация цвета, которой пользуются: при нескольких — с APPROX 1, иначе первая.
+    /// The colour specification in use: with several — the one with APPROX 1, otherwise the first.
     fn chosen(&self) -> Option<&Colr> {
         if self.colrs.len() > 1
             && let Some(colr) = self.colrs.iter().find(|colr| colr.approx == 1)
@@ -949,7 +949,7 @@ impl Jpx {
         self.colrs.first()
     }
 
-    /// Каналов цвета: NC без альф по `cdef` (Т65).
+    /// Colour channels: NC without alphas by `cdef` (T65).
     fn colour_channels(&self) -> Option<usize> {
         let channels = usize::from(self.channels?);
         Some(match &self.cdef {
@@ -959,7 +959,7 @@ impl Jpx {
     }
 }
 
-/// Каналов пространства данных профиля (ICC.1:2010, табл. 19).
+/// Channels of the profile's data space (ICC.1:2010, Table 19).
 pub(super) fn channels(space: &[u8]) -> Option<i64> {
     match space {
         b"XYZ " | b"Lab " | b"Luv " | b"YCbr" | b"Yxy " | b"RGB " | b"HSV " | b"HLS " | b"CMY " => {
@@ -976,13 +976,13 @@ pub(super) fn channels(space: &[u8]) -> Option<i64> {
     }
 }
 
-/// Сырые байты потока.
+/// The raw bytes of the stream.
 fn raw(stream: &Stream) -> &[u8] {
     let range = stream.data.range();
     stream.data.bytes().get(range).unwrap_or_default()
 }
 
-/// Последний фильтр потока.
+/// The last filter of the stream.
 fn last_filter(dict: &Dict) -> Option<&[u8]> {
     match dict.get(b"Filter")? {
         Object::Array(items) => items.last().and_then(Object::as_name),
@@ -990,8 +990,8 @@ fn last_filter(dict: &Dict) -> Option<&[u8]> {
     }
 }
 
-/// Первые 128 байт профиля: без фильтра — байты файла; с фильтром — свой вызов
-/// распаковки с бюджетом [`ICC_BUDGET`], `Limit` после 128 байт — успех.
+/// The first 128 bytes of the profile: without a filter — the file bytes; with a filter — its own
+/// decompression call with the budget [`ICC_BUDGET`], `Limit` after 128 bytes is success.
 fn icc_header(cx: &mut Ctx<'_>, id: ObjId, stream: &Stream) -> Result<Vec<u8>, Stop> {
     if !stream.dict.contains_key(b"Filter") {
         let bytes = raw(stream);
@@ -1032,7 +1032,7 @@ fn icc_header(cx: &mut Ctx<'_>, id: ObjId, stream: &Stream) -> Result<Vec<u8>, S
     }
 }
 
-/// Данные JPX: поток до фильтра `JPXDecode` (без других фильтров — байты файла).
+/// JPX data: the stream up to the `JPXDecode` filter (without other filters — the file bytes).
 fn jpx_data(cx: &mut Ctx<'_>, stream: &Stream, id: Option<ObjId>) -> Result<Vec<u8>, Stop> {
     if matches!(stream.dict.get(b"Filter"), Some(Object::Name(_)))
         || matches!(stream.dict.get(b"Filter"), Some(Object::Array(items)) if items.len() == 1)
@@ -1065,13 +1065,13 @@ fn jpx_data(cx: &mut Ctx<'_>, stream: &Stream, id: Option<ObjId>) -> Result<Vec<
     }
 }
 
-/// Намерение (Т62): разбор этапа объектов или тот же разбор без находок П1.
+/// The intent (T62): the parse of the objects stage or the same parse without P1 findings.
 fn intent(cx: &mut Ctx<'_>) -> Intent {
     if let Some(intent) = &cx.intent {
         return intent.clone();
     }
     let catalog = cx.doc.catalog().clone();
-    // `Silent` — без размера: `Box::leak` не выделяет память.
+    // `Silent` — without a size: `Box::leak` does not allocate memory.
     let silent: &'static mut Silent = Box::leak(Box::new(Silent));
     let saved = std::mem::replace(&mut cx.out, silent);
     super::objects::intents(cx, &catalog);
@@ -1079,7 +1079,8 @@ fn intent(cx: &mut Ctx<'_>) -> Intent {
     cx.intent.clone().unwrap_or(Intent::Absent)
 }
 
-/// Разрешён ли Device-цвет семейства при намерении (Т62): `Err` — профиль не читается.
+/// Whether the Device colour of a family is allowed under the intent (T62): `Err` — the profile is
+/// not readable.
 fn allowed(intent: &Intent, family: Family) -> Result<bool, (String, Cause)> {
     match intent {
         Intent::Absent => Ok(false),
@@ -1095,7 +1096,7 @@ fn allowed(intent: &Intent, family: Family) -> Result<bool, (String, Cause)> {
     }
 }
 
-/// Место потока `target` (первое место — `span`).
+/// The place of stream `target` (the first place — `span`).
 fn stream_place(
     cx: &Ctx<'_>,
     pass: &Pass,
@@ -1135,7 +1136,7 @@ fn stream_place(
     }
 }
 
-/// Правила П3а-2 по итогу прохода `pass`.
+/// The P3a-2 rules by the result of pass `pass`.
 pub(crate) fn run(cx: &mut Ctx<'_>, pass: &Pass) -> Counts {
     let number = cx.number;
     let rules = color_rules(number);
@@ -1223,9 +1224,9 @@ pub(crate) fn run(cx: &mut Ctx<'_>, pass: &Pass) -> Counts {
     counts
 }
 
-/// Записи `/Default*`, подменившие Device-пространства внутри объекта с маской `mask`
-/// в потоках с независимым `/Default*` (8.6.5.6, Т61): употреблены — судятся как
-/// пространства (профиль ICC, плашки), каждая запись раз.
+/// `/Default*` entries that replaced Device spaces inside an object with mask `mask` in streams
+/// with an independent `/Default*` (8.6.5.6, T61): used — judged as spaces (an ICC profile, spot
+/// colourants), each entry once.
 fn covering(
     cx: &mut Ctx<'_>,
     judge: &mut Judge,
@@ -1260,8 +1261,8 @@ fn covering(
     }
 }
 
-/// Отказы прохода: перепись страницы, остановка лексики потока, отказ разрешения имён
-/// Т53 — все правила П3а-2 «не проверено» (находки до остановки остаются).
+/// Pass refusals: a page census, a stream lexing stop, a name resolution refusal T53 — all P3a-2
+/// rules are 'unchecked' (findings before the stop stay).
 fn refusals(judge: &mut Judge, pass: &Pass) {
     let rules = judge.rules;
     for (page, reason, cause) in &pass.cut {
@@ -1300,8 +1301,8 @@ fn refusals(judge: &mut Judge, pass: &Pass) {
     }
 }
 
-/// Device-цвет потоков (Т60 (а), (б), Т61, Т62) и OPM (6.2.4.2-2): одна находка на
-/// (правило, поток) — первое место и число мест.
+/// The Device colour of streams (T60 (a), (b), T61, T62) and OPM (6.2.4.2-2): one finding per
+/// (rule, stream) — the first place and the number of places.
 fn streams(cx: &mut Ctx<'_>, judge: &mut Judge, intent: &Intent, pass: &Pass) {
     for (target, families) in &pass.colors.device {
         for family in Family::ALL {
@@ -1345,7 +1346,7 @@ fn streams(cx: &mut Ctx<'_>, judge: &mut Judge, intent: &Intent, pass: &Pass) {
     }
 }
 
-/// 6.2.10-2 (Т66): страница с прозрачностью без PDF/A OutputIntent — `/Group` с `/CS`.
+/// 6.2.10-2 (T66): a page with transparency without a PDF/A OutputIntent — `/Group` with `/CS`.
 fn pages(cx: &mut Ctx<'_>, judge: &Judge, intent: &Intent, pass: &Pass) {
     let Some(rule) = judge.tails.group else {
         return;

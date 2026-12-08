@@ -1,23 +1,23 @@
-//! Сцены S1-27 вне git (бриф S1-27, шаг 5; A4–A10) и проверка независимыми читателями
-//! (A8). Ghostscript, poppler и CoreGraphics (`sips`) — только внешние программы, по
-//! одному процессу.
+//! The S1-27 scenes outside git (brief S1-27, step 5; A4–A10) and the check by independent readers
+//! (A8). Ghostscript, poppler and CoreGraphics (`sips`) are only external programs, one process
+//! each.
 //!
-//! `cargo run -p ifpdf-draw --example scenes -- write <папка>` — PDF сцен и список
-//! `list.tsv` для стенда `render_stand` (сверка пластин с `tiffsep`):
+//! `cargo run -p ifpdf-draw --example scenes -- write <folder>` — the PDFs of the scenes and the
+//! list `list.tsv` for the stand `render_stand` (comparing the plates with `tiffsep`):
 //!
 //! ```text
-//! cargo run --release -p ifpdf-render --example render_stand -- run --list <папка>/list.tsv \
+//! cargo run --release -p ifpdf-render --example render_stand -- run --list <folder>/list.tsv \
 //!   --device tiffsep --dpi 72 --side pdfe --jobs 1 \
 //!   --profiles crates/ifpdf-color/profiles/gsref.txt \
-//!   --cache <папка>/gsref --inputs <папка>/gsref-inputs --out <папка>/report
+//!   --cache <folder>/gsref --inputs <folder>/gsref-inputs --out <folder>/report
 //! ```
 //!
-//! `cargo run --release -p ifpdf-draw --example scenes -- bombs 1` — пределы и время
-//! части (A12), под `/usr/bin/time -l` — пик памяти.
+//! `cargo run --release -p ifpdf-draw --example scenes -- bombs 1` — the limits and time of the
+//! part (A12), under `/usr/bin/time -l` — the peak memory.
 //!
-//! `cargo run -p ifpdf-draw --example scenes -- check <папка>` — A8 по каждой сцене:
-//! класс gs `nullpage` (`gs_classes` S1-25), `pdfinfo`, `pdffonts`, `pdfimages -list`
-//! с пустым stderr, `sips` — код 0, PNG и пустой stderr; `pdfinfo -box` — в отчёт.
+//! `cargo run -p ifpdf-draw --example scenes -- check <folder>` — A8 on every scene: the gs class
+//! `nullpage` (`gs_classes` S1-25), `pdfinfo`, `pdffonts`, `pdfimages -list` with an empty stderr,
+//! `sips` — code 0, a PNG and an empty stderr; `pdfinfo -box` — into the report.
 
 #[path = "../tests/common/scenes.rs"]
 mod scenes;
@@ -44,12 +44,12 @@ fn all() -> Vec<scenes::Scene> {
     ]
 }
 
-/// `/Info` сцены для сверки с `pdfinfo` (A3).
+/// The `/Info` of a scene for comparison with `pdfinfo` (A3).
 fn info_of(name: &str) -> Option<ifpdf_draw::Info> {
     (name == "s127_part2").then(scenes::part2_info)
 }
 
-/// `pdfinfo`: заданные текстовые значения `/Info` видны как есть.
+/// `pdfinfo`: the given text values of `/Info` are visible as they are.
 fn info_match(info: &ifpdf_draw::Info, text: &str) -> bool {
     let mut ok = true;
     for (label, value) in [
@@ -66,14 +66,14 @@ fn info_match(info: &ifpdf_draw::Info, text: &str) -> bool {
             .find(|line| line.starts_with(&format!("{label}:")))
             .map(|line| line[label.len() + 1..].trim().to_string());
         if got.as_deref() != Some(value.as_str()) {
-            println!("  pdfinfo {label}: {got:?}, задано {value:?}");
+            println!("  pdfinfo {label}: {got:?}, given {value:?}");
             ok = false;
         }
     }
     ok
 }
 
-/// Пакет XMP сцены (поток `/Metadata` каталога), если есть.
+/// The XMP packet of the scene (the `/Metadata` stream of the catalog), if any.
 fn xmp_of(doc: &ifpdf_model::Document) -> Option<Vec<u8>> {
     let id = doc.catalog().get(b"Metadata")?.as_ref_id()?;
     let parsed = doc.get(id).ok()??;
@@ -97,14 +97,14 @@ fn write(dir: &Path) -> Result<(), String> {
         std::fs::write(&path, scene.bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         let pages = scene.pages.len();
         list.push_str(&format!("{}.pdf\t{}\t1-{pages}\n", scene.name, scene.name));
-        println!("{}: {} страниц", path.display(), pages);
+        println!("{}: {} pages", path.display(), pages);
     }
     let path = dir.join("list.tsv");
     std::fs::write(&path, list).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(())
 }
 
-/// Код выхода и stderr программы.
+/// The exit code and stderr of the program.
 fn run(program: &str, args: &[&str]) -> Result<(i32, String, String), String> {
     let output = Command::new(program)
         .args(args)
@@ -135,7 +135,7 @@ fn check(dir: &Path) -> Result<bool, String> {
             let (code, _, stderr) = run(&program, &args)?;
             let ok = code == 0 && stderr.trim().is_empty();
             println!(
-                "{}: {tool} — код {code}, stderr {:?}",
+                "{}: {tool} — code {code}, stderr {:?}",
                 scene.name,
                 stderr.trim()
             );
@@ -146,12 +146,12 @@ fn check(dir: &Path) -> Result<bool, String> {
             &["-box", "-f", "1", "-l", "100000", file.as_str()],
         )?;
         let ok = boxes_match(&scene.doc, &boxes);
-        println!("{}: pdfinfo -box = модель — {ok}", scene.name);
+        println!("{}: pdfinfo -box = model — {ok}", scene.name);
         clean &= ok;
         if let Some(info) = info_of(scene.name) {
             let (_, text, _) = run(&format!("{POPPLER}/pdfinfo"), &[file.as_str()])?;
             let ok = info_match(&info, &text);
-            println!("{}: pdfinfo /Info = заданному — {ok}", scene.name);
+            println!("{}: pdfinfo /Info = as given — {ok}", scene.name);
             clean &= ok;
         }
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -167,7 +167,7 @@ fn check(dir: &Path) -> Result<bool, String> {
             let (code, _, stderr) = run("/usr/bin/xmllint", &["--noout", xml_name.as_str()])?;
             let ok = code == 0 && stderr.trim().is_empty();
             println!(
-                "{}: xmllint --noout — код {code}, stderr {:?}",
+                "{}: xmllint --noout — code {code}, stderr {:?}",
                 scene.name,
                 stderr.trim()
             );
@@ -190,7 +190,7 @@ fn check(dir: &Path) -> Result<bool, String> {
         let made = std::fs::metadata(&png).is_ok_and(|m| m.len() > 0);
         let ok = code == 0 && made && stderr.trim().is_empty();
         println!(
-            "{}: sips — код {code}, PNG {made}, stderr {:?}",
+            "{}: sips — code {code}, PNG {made}, stderr {:?}",
             scene.name,
             stderr.trim()
         );
@@ -201,8 +201,8 @@ fn check(dir: &Path) -> Result<bool, String> {
     Ok(clean)
 }
 
-/// A7, A10: `pdftotext` — подпись; `pdffonts` — встроенные подмножества (или пусто у
-/// шрифта с запретом); `sips` рисует подпись (читатель шрифта не FreeType).
+/// A7, A10: `pdftotext` — the caption; `pdffonts` — the embedded subsets (or empty for a font with
+/// a ban); `sips` draws the caption (the font reader is not FreeType).
 fn text_checks(dir: &Path, name: &str, file: &str) -> Result<bool, String> {
     let mut ok = true;
     let (_, fonts, _) = run(&format!("{POPPLER}/pdffonts"), &[file])?;
@@ -223,14 +223,14 @@ fn text_checks(dir: &Path, name: &str, file: &str) -> Result<bool, String> {
                 .collect::<Vec<_>>()
                 .join(" ");
             let good = code == 0 && stderr.trim().is_empty() && joined == want;
-            println!("{name}: pdftotext стр. 1 — {joined:?}, совпало {good}");
+            println!("{name}: pdftotext page 1 — {joined:?}, matched {good}");
             ok &= good;
             let (_, all_text, _) = run(
                 &format!("{POPPLER}/pdftotext"),
                 &["-enc", "UTF-8", "-f", "3", "-l", "3", file, "-"],
             )?;
             let all_text = all_text.split_whitespace().collect::<Vec<_>>().join(" ");
-            println!("{name}: pdftotext стр. 3 — {all_text:?}");
+            println!("{name}: pdftotext page 3 — {all_text:?}");
             for row in &rows {
                 let fields: Vec<&str> = row.split_whitespace().collect();
                 let tagged = fields.first().is_some_and(|font| {
@@ -255,12 +255,12 @@ fn text_checks(dir: &Path, name: &str, file: &str) -> Result<bool, String> {
                 .and_then(|data| caption_ink(&data))
                 .unwrap_or(0);
             let good = code == 0 && stderr.trim().is_empty() && inked > 100;
-            println!("{name}: sips — закрашено в строке подписи {inked}");
+            println!("{name}: sips — painted in the caption row {inked}");
             ok &= good;
             let _ = std::fs::remove_file(&bmp);
         }
         "s127_part3_outlines" => {
-            println!("{name}: pdffonts — строк шрифтов {}", rows.len());
+            println!("{name}: pdffonts — font rows {}", rows.len());
             ok &= rows.is_empty();
         }
         _ => {}
@@ -271,9 +271,8 @@ fn text_checks(dir: &Path, name: &str, file: &str) -> Result<bool, String> {
     Ok(ok)
 }
 
-/// A6, A10: `pdfimages -list` сцены 4 — тип, цвет, компоненты, разрядность и сжатие
-/// по страницам: лист — JPEG CMYK, PNG серый и его `smask`; стр. 3 — трафарет и
-/// сырые CMYK.
+/// A6, A10: `pdfimages -list` of scene 4 — type, colour, components, bit depth and compression by
+/// pages: the sheet — JPEG CMYK, PNG grey and its `smask`; p. 3 — a stencil mask and raw CMYK.
 fn image_list(name: &str, file: &str) -> Result<bool, String> {
     let (code, list, stderr) = run(&format!("{POPPLER}/pdfimages"), &["-list", file])?;
     let rows: Vec<Vec<String>> = list
@@ -304,13 +303,13 @@ fn image_list(name: &str, file: &str) -> Result<bool, String> {
         println!("{name}: pdfimages — {}", row.join(" "));
     }
     let good = code == 0 && stderr.trim().is_empty() && rows == want;
-    println!("{name}: pdfimages -list = ожиданию — {good}");
+    println!("{name}: pdfimages -list = expected — {good}");
     Ok(good)
 }
 
-/// BMP `sips` (32 бита, BITFIELDS BGRA, сверху вниз при отрицательной высоте):
-/// закрашенные (непрозрачные и тёмные) пиксели в полосе подписи сцены 3 —
-/// y 290…324 единиц от низа листа.
+/// The `sips` BMP (32 bits, BITFIELDS BGRA, top to bottom with a negative height): the painted
+/// (opaque and dark) pixels in the caption strip of scene 3 — y 290…324 units from the bottom of
+/// the sheet.
 fn caption_ink(data: &[u8]) -> Option<usize> {
     let word = |at: usize| Some(u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?));
     let offset = word(10)? as usize;
@@ -337,7 +336,7 @@ fn caption_ink(data: &[u8]) -> Option<usize> {
     Some(count)
 }
 
-/// `pdfinfo -box`: боксы и поворот каждой страницы равны действующим по своей модели.
+/// `pdfinfo -box`: the boxes and rotation of each page equal the effective ones by its own model.
 fn boxes_match(doc: &ifpdf_model::Document, text: &str) -> bool {
     use ifpdf_model::BoxKind;
     let mut ok = true;
@@ -368,7 +367,7 @@ fn boxes_match(doc: &ifpdf_model::Document, text: &str) -> bool {
                         .join(" ")
                 });
             if got.as_deref() != Some(want.as_str()) {
-                println!("  стр. {number} {label}: pdfinfo {got:?}, модель {want}");
+                println!("  page {number} {label}: pdfinfo {got:?}, model {want}");
                 ok = false;
             }
         }
@@ -379,7 +378,7 @@ fn boxes_match(doc: &ifpdf_model::Document, text: &str) -> bool {
             .map(|line| line[prefix.len()..].trim().to_string());
         if rot.as_deref() != Some(page.rotate().to_string().as_str()) {
             println!(
-                "  стр. {number} rot: pdfinfo {rot:?}, модель {}",
+                "  page {number} rot: pdfinfo {rot:?}, model {}",
                 page.rotate()
             );
             ok = false;
@@ -388,8 +387,8 @@ fn boxes_match(doc: &ifpdf_model::Document, text: &str) -> bool {
     ok
 }
 
-/// A12 части 1: время постановок формы, страниц и первой фиксации в существующий
-/// документ (чтение красок, Р8).
+/// A12 part 1: the time of placing a form XObject, pages and the first commit into an existing
+/// document (reading colourants, R8).
 fn bombs_part1() -> Result<bool, String> {
     use ifpdf_draw::{
         Affine, Alternate, Draw, DrawLimits, FillRule, FormSpec, Ink, NewPage, Paint,
@@ -401,7 +400,7 @@ fn bombs_part1() -> Result<bool, String> {
     let v14 = ifpdf_model::Version { major: 1, minor: 4 };
     let page = || NewPage::new(Rect::new(0.0, 0.0, 200.0, 100.0));
     let mut ok = true;
-    // Форма × 10⁵ постановок на одной странице: фиксация и запись.
+    // A form XObject × 10⁵ placements on one page: commit and write.
     let mut doc = Document::new(v14, &Limits::default()).map_err(|e| e.to_string())?;
     let mut draw = Draw::new(DrawLimits::default());
     let mut canvas = draw.canvas();
@@ -439,11 +438,11 @@ fn bombs_part1() -> Result<bool, String> {
         .map_err(|e| e.to_string())?;
     let total = started.elapsed();
     println!(
-        "форма × 10⁵: холст и фиксация {placed:?}, с записью {total:?}, файл {} байт",
+        "form × 10⁵: canvas and commit {placed:?}, with the write {total:?}, file {} bytes",
         saved.bytes.len()
     );
     ok &= total.as_secs_f64() < 2.0;
-    // 10 000 страниц одним pages() и по одной page().
+    // 10,000 pages with one pages() and one by one with page().
     let mut doc = Document::new(v14, &Limits::default()).map_err(|e| e.to_string())?;
     let mut draw = Draw::new(DrawLimits::default());
     let list: Vec<_> = (0..10_000)
@@ -461,8 +460,8 @@ fn bombs_part1() -> Result<bool, String> {
         let drawing = draw.canvas().finish();
         draw.page(&mut doc, &page(), drawing).map_err(fail)?;
     }
-    println!("page() × 10 000 по одной: {:?}", started.elapsed());
-    // Первая фиксация в существующий документ 10 000 страниц с плашкой на каждой.
+    println!("page() × 10 000 one at a time: {:?}", started.elapsed());
+    // The first commit into an existing document of 10,000 pages with a spot colourant on each.
     let mut source = Document::new(v14, &Limits::default()).map_err(|e| e.to_string())?;
     let mut writer = Draw::new(DrawLimits::default());
     let cut = Ink::Spot {
@@ -517,7 +516,7 @@ fn bombs_part1() -> Result<bool, String> {
             .and_then(|value| value.id())
     });
     println!(
-        "первая фиксация в документ 10 000 страниц (чтение красок): {spent:?}, предупреждений {}, своя краска = их объект: {}",
+        "first commit into a document of 10 000 pages (reading colourants): {spent:?}, warnings {}, own colourant = their object: {}",
         realized.warnings.len(),
         reused.is_some() && reused == theirs
     );
@@ -525,9 +524,8 @@ fn bombs_part1() -> Result<bool, String> {
     Ok(ok)
 }
 
-/// A12 части 2: 10 000 слоёв по одному (каждый — фиксация с правкой каталога) и
-/// предел `layers`; 10 000 разных ExtGState в одном чертеже; `/Info` и XMP документа
-/// из 10 000 страниц.
+/// A12 part 2: 10,000 layers one by one (each a commit with a catalog edit) and the `layers` limit;
+/// 10,000 different ExtGState in one drawing; the `/Info` and XMP of a document of 10,000 pages.
 fn bombs_part2() -> Result<bool, String> {
     use ifpdf_draw::{Draw, DrawLimits, FillRule, GState, Info, Layer, NewPage, Paint, Path, Rect};
     use ifpdf_model::{Bytes, Document, Limits, SaveOptions};
@@ -550,12 +548,12 @@ fn bombs_part2() -> Result<bool, String> {
         .layer(&mut doc, &Layer::new("L10000"))
         .err()
         .map(|e| e.code);
-    println!("слои 10 000 по одному: {spent:?}; 10 001-й — {refused:?}");
+    println!("layers 10 000 one by one: {spent:?}; the 10 001st — {refused:?}");
     ok &= refused == Some("draw.layers");
     let saved = doc
         .save(&SaveOptions::default())
         .map_err(|e| e.to_string())?;
-    println!("  файл {} байт", saved.bytes.len());
+    println!("  file {} bytes", saved.bytes.len());
     let mut doc = Document::new(v14, &Limits::default()).map_err(|e| e.to_string())?;
     let mut draw = Draw::new(DrawLimits::default());
     let started = Instant::now();
@@ -578,7 +576,7 @@ fn bombs_part2() -> Result<bool, String> {
     let drawing = canvas.finish();
     draw.page(&mut doc, &page(), drawing).map_err(fail)?;
     println!(
-        "ExtGState 10 000 разных в одном чертеже: {:?}",
+        "ExtGState 10 000 different in one drawing: {:?}",
         started.elapsed()
     );
     let mut doc = Document::new(v14, &Limits::default()).map_err(|e| e.to_string())?;
@@ -602,16 +600,15 @@ fn bombs_part2() -> Result<bool, String> {
     draw.set_info(&mut doc, &info).map_err(fail)?;
     draw.set_xmp(&mut doc, &info).map_err(fail)?;
     println!(
-        "/Info и XMP документа 10 000 страниц: {:?}",
+        "/Info and XMP of a document of 10 000 pages: {:?}",
         started.elapsed()
     );
     Ok(ok)
 }
 
-/// A12 части 3: шрифт 70 МБ, `dots.ttf` в кривые, 200 обрезок шрифтов фикстур,
-/// составные сверх `composite_depth` и 10⁵ ссылок компонент, текст 2²⁰ и 2²⁰ + 1
-/// символов; A13 (шрифты): подмножество Liberation Sans на 100 глифов, 1 000 фиксаций
-/// с растущим набором глифов.
+/// A12 part 3: a 70 MB font, `dots.ttf` to curves, 200 truncations of the fixture fonts, composites
+/// beyond `composite_depth` and 10⁵ component references, text of 2²⁰ and 2²⁰ + 1 characters; A13
+/// (fonts): a Liberation Sans subset of 100 glyphs, 1,000 commits with a growing glyph set.
 fn bombs_part3() -> Result<bool, String> {
     use ifpdf_draw::{Affine, Draw, DrawLimits, NewPage, Paint, Rect, Render, Text};
     use ifpdf_model::{Document, Limits};
@@ -634,7 +631,7 @@ fn bombs_part3() -> Result<bool, String> {
         }
     }
     let mut ok = true;
-    // Шрифт 70 МБ: `Limit` до разбора.
+    // A 70 MB font: `Limit` before parsing.
     let mut big = scenes::font_file("pdfetest-sans.ttf").to_vec();
     big.resize(70 * 1000 * 1000, 0);
     let started = Instant::now();
@@ -642,9 +639,9 @@ fn bombs_part3() -> Result<bool, String> {
         .font(Arc::from(big), 0)
         .err()
         .map(|e| e.code);
-    println!("шрифт 70 МБ: {refused:?}, {:?}", started.elapsed());
+    println!("font 70 MB: {refused:?}, {:?}", started.elapsed());
     ok &= refused == Some("draw.font_bytes");
-    // `dots.ttf` в кривые: 300 глифов «A» по 4 000 контуров — сверх 2²⁰ сегментов.
+    // `dots.ttf` to curves: 300 glyphs 'A' of 4,000 contours each — beyond 2²⁰ segments.
     let mut draw = Draw::new(DrawLimits::default());
     let dots = draw
         .font(scenes::font_file("dots.ttf"), 0)
@@ -658,11 +655,11 @@ fn bombs_part3() -> Result<bool, String> {
         .err()
         .map(|e| e.code);
     println!(
-        "dots.ttf в кривые × 300: {refused:?}, {:?}",
+        "dots.ttf to curves × 300: {refused:?}, {:?}",
         started.elapsed()
     );
     ok &= refused == Some("draw.outline_segments");
-    // 200 обрезок каждого шрифта фикстур: ошибка или успех, не паника.
+    // 200 truncations of each fixture font: an error or success, not a panic.
     let started = Instant::now();
     let mut outcomes = [0usize; 3];
     for name in [
@@ -694,14 +691,14 @@ fn bombs_part3() -> Result<bool, String> {
         }
     }
     println!(
-        "800 обрезок файла: отказ font {}, отказ text/page {}, успех {} — {:?}, паник нет",
+        "800 file truncations: font refusal {}, text/page refusal {}, success {} — {:?}, no panics",
         outcomes[0],
         outcomes[1],
         outcomes[2],
         started.elapsed()
     );
-    // Сверх брифа: обрезка одной таблицы при целом каталоге — до FreeType и `subsetter`
-    // доходят битые таблицы (по 20 обрезок каждой таблицы каждого шрифта).
+    // Beyond the brief: the truncation of one table with an intact directory — broken tables reach
+    // FreeType and `subsetter` (20 truncations of each table of each font).
     let started = Instant::now();
     let mut outcomes = [0usize; 3];
     let mut codes: std::collections::BTreeMap<&'static str, usize> = Default::default();
@@ -743,14 +740,14 @@ fn bombs_part3() -> Result<bool, String> {
         }
     }
     println!(
-        "обрезки таблиц: отказ font {}, отказ text/page {}, успех {} — {:?}, паник нет; коды {codes:?}",
+        "table truncations: font refusal {}, text/page refusal {}, success {} — {:?}, no panics; codes {codes:?}",
         outcomes[0],
         outcomes[1],
         outcomes[2],
         started.elapsed()
     );
-    // Составные: цепочка глубины 17, 10⁵ ссылок в одном глифе и «веер» 30⁴ (120
-    // уникальных ссылок, 837 930 развёрнутых) — `Limit` до загрузки FreeType (холст).
+    // Composites: a chain of depth 17, 10⁵ references in one glyph and a 'fan' of 30⁴ (120 unique
+    // references, 837,930 expanded) — `Limit` before the FreeType load (canvas).
     let base = scenes::font_file("pdfetest-sans.ttf");
     let glyphs = usize::from(sfnt::num_glyphs(&base));
     let mut chain = vec![Vec::new(); glyphs];
@@ -764,9 +761,9 @@ fn bombs_part3() -> Result<bool, String> {
         *glyph = sfnt::composite(&[(level + 1) as u16; 30]);
     }
     for (label, list, code) in [
-        ("цепочка 17", chain, "draw.composite_depth"),
-        ("10⁵ ссылок", wide, "draw.composite_refs"),
-        ("веер 30⁴", fan, "draw.composite_refs"),
+        ("chain 17", chain, "draw.composite_depth"),
+        ("10⁵ references", wide, "draw.composite_refs"),
+        ("fan-out 30⁴", fan, "draw.composite_refs"),
     ] {
         let font: Arc<[u8]> = Arc::from(sfnt::with_glyphs(&base, &list));
         let mut doc = Document::new(v14, &Limits::default()).map_err(|e| e.to_string())?;
@@ -777,18 +774,18 @@ fn bombs_part3() -> Result<bool, String> {
         let shown = canvas.text(&line(id, "A"));
         let drawing = canvas.finish();
         let refused = match shown {
-            Err(error) => Some(format!("холст: {}", error.code)),
+            Err(error) => Some(format!("canvas: {}", error.code)),
             Ok(()) => draw
                 .page(&mut doc, &page(), drawing)
                 .err()
-                .map(|error| format!("фиксация: {}", error.code)),
+                .map(|error| format!("commit: {}", error.code)),
         };
-        println!("составные, {label}: {refused:?}, {:?}", started.elapsed());
+        println!("composite, {label}: {refused:?}, {:?}", started.elapsed());
         ok &= refused.is_some_and(|text| text.ends_with(code));
     }
-    // Плоский составной глиф на пределе: 65 536 ссылок на пустой глиф (E = предел
-    // `composite_refs`) — первая загрузка FreeType у `measure`; текст кривыми из 10 000
-    // таких букв грузит контур один раз (повторное ревью правок посадки 2, п. 3).
+    // A flat composite glyph at the limit: 65,536 references to an empty glyph (E = the limit
+    // `composite_refs`) — the first FreeType load is in `measure`; text as curves of 10,000 such
+    // letters loads the outline once (re-review of the edits of part 2, item 3).
     let mut flat = vec![Vec::new(); glyphs];
     flat[34] = sfnt::composite(&vec![35u16; 1 << 16]);
     let font: Arc<[u8]> = Arc::from(sfnt::with_glyphs(&base, &flat));
@@ -808,10 +805,10 @@ fn bombs_part3() -> Result<bool, String> {
         .map_err(fail)?;
     drop(canvas.finish());
     println!(
-        "составной глиф на 65 536 ссылок: measure (первая загрузка) {first:?}, ширина {measured}; текст кривыми 10 000 букв {:?}",
+        "composite glyph with 65 536 references: measure (first load) {first:?}, width {measured}; text as curves 10 000 letters {:?}",
         started.elapsed()
     );
-    // Текст 2²⁰ символов — `Ok`; 2²⁰ + 1 — `Limit`.
+    // Text of 2²⁰ characters — `Ok`; 2²⁰ + 1 — `Limit`.
     let mut doc = Document::new(v14, &Limits::default()).map_err(|e| e.to_string())?;
     let mut draw = Draw::new(DrawLimits::default());
     let sans = draw
@@ -828,15 +825,15 @@ fn bombs_part3() -> Result<bool, String> {
         .save(&ifpdf_model::SaveOptions::default())
         .map_err(|e| e.to_string())?;
     println!(
-        "текст 2²⁰ символов: Ok, холст, фиксация и запись {:?}, файл {} байт",
+        "text 2²⁰ characters: Ok, canvas, commit and write {:?}, file {} bytes",
         started.elapsed(),
         saved.bytes.len()
     );
     let over = format!("{chars}a");
     let refused = draw.canvas().text(&line(sans, &over)).err().map(|e| e.code);
-    println!("текст 2²⁰ + 1: {refused:?}");
+    println!("text 2²⁰ + 1: {refused:?}");
     ok &= refused == Some("draw.text_chars");
-    // A13: подмножество Liberation Sans на 100 глифов.
+    // A13: a Liberation Sans subset of 100 glyphs.
     let liberation = scenes::font_file("liberation/LiberationSans-Regular.ttf");
     let hundred: String = ('A'..='Z')
         .chain('a'..='z')
@@ -853,10 +850,10 @@ fn bombs_part3() -> Result<bool, String> {
     let drawing = canvas.finish();
     draw.page(&mut doc, &page(), drawing).map_err(fail)?;
     println!(
-        "A13: подмножество Liberation Sans, 100 глифов: {:?}",
+        "A13: Liberation Sans subset, 100 glyphs: {:?}",
         started.elapsed()
     );
-    // A13: 1 000 фиксаций с растущим набором (по новому глифу на фиксацию, пока есть).
+    // A13: 1,000 commits with a growing set (one new glyph per commit, while there are any).
     let pool: Vec<char> = ('A'..='Z')
         .chain('a'..='z')
         .chain('А'..='я')
@@ -877,7 +874,7 @@ fn bombs_part3() -> Result<bool, String> {
         .save(&ifpdf_model::SaveOptions::default())
         .map_err(|e| e.to_string())?;
     println!(
-        "A13: 1 000 фиксаций, набор растёт до {} глифов: {:?}, файл {} байт",
+        "A13: 1 000 commits, the set grows to {} glyphs: {:?}, file {} bytes",
         pool.len(),
         started.elapsed(),
         saved.bytes.len()
@@ -885,7 +882,7 @@ fn bombs_part3() -> Result<bool, String> {
     Ok(ok)
 }
 
-/// CRC-32 PNG (ISO 3309, многочлен 0xEDB88320).
+/// The CRC-32 of PNG (ISO 3309, polynomial 0xEDB88320).
 fn crc32(parts: &[&[u8]]) -> u32 {
     let mut crc = 0xffff_ffffu32;
     for part in parts {
@@ -903,9 +900,9 @@ fn crc32(parts: &[&[u8]]) -> u32 {
     !crc
 }
 
-/// PNG своим кодом: IHDR, один IDAT — `deflate` строк от `row` (байт фильтра 0 и
-/// выборки) и `extra` нулей сверх кадра, IEND. Строки сжимаются по ходу, кадр в памяти
-/// целиком не лежит.
+/// A PNG by own code: IHDR, one IDAT — the `deflate` of rows from `row` (a filter byte 0 and
+/// samples) and `extra` zeros beyond the frame, IEND. The rows are compressed as it goes, the frame
+/// does not lie in memory whole.
 fn png_stream(
     width: u32,
     height: u32,
@@ -948,12 +945,11 @@ fn png_stream(
     out
 }
 
-/// A12 части 4: заголовки PNG и JPEG 10⁵ × 10⁵; чересстрочный PNG RGBA 20 000 ×
-/// 20 000; PNG 4 × 4 с 1 ГБ нулей в IDAT сверх кадра; однотонный PNG RGBA 20 000 ×
-/// 20 000 — проходит и при `file_bytes` меньше сжатого — `Limit` у фиксации. A13:
-/// сценарий A10 — создание и запись; JPEG ~50 МБ — время (данные одной копией).
-/// `только` — имя одной бомбы (пик процесса — по одной).
-/// Тело потока ICC: `/N 1`, данные как есть или Flate.
+/// A12 part 4: PNG and JPEG headers 10⁵ × 10⁵; an interlaced RGBA PNG 20,000 × 20,000; a 4 × 4 PNG
+/// with 1 GB of zeros in IDAT beyond the frame; a uniform RGBA PNG 20,000 × 20,000 — passes also
+/// with `file_bytes` smaller than the compressed — `Limit` at the commit. A13: the A10 scenario —
+/// creation and writing; JPEG ~50 MB — time (data in one copy). `only` — the name of one bomb (the
+/// process peak — one at a time). The body of an ICC stream: `/N 1`, data as is or Flate.
 fn icc_stream(data: &[u8], flate: bool) -> Vec<u8> {
     use std::io::Write;
     let data = if flate {
@@ -971,13 +967,13 @@ fn icc_stream(data: &[u8], flate: bool) -> Vec<u8> {
     out
 }
 
-/// Файл: страница с `count` красками `/S0000…` на альтернативе ICCBased; поток краски i
-/// — `stream(i)` (номер и тело; повторный номер — один объект).
-/// Документ с общими объектами по ссылке — тот же, что в тесте
-/// `existing_shared_objects_read_once`: `pages` косвенных страниц с общим
-/// `/ColorSpace 7 0 R`, в нём `CutContour` (22 0) и по `spaces` пространств пяти видов
-/// (DeviceN по ссылке, атрибуты, `/Colorants` и член `/Colorants` по ссылке, словарь
-/// Lab по ссылке), у DeviceN — по `members` членов.
+/// A file: a page with `count` colourants `/S0000…` on an ICCBased alternate colour space; the
+/// stream of colourant i — `stream(i)` (number and body; a repeated number is one object). A
+/// document with shared objects by reference — the same as in the test
+/// `existing_shared_objects_read_once`: `pages` indirect pages with a shared `/ColorSpace 7 0 R`,
+/// in it `CutContour` (22 0) and `spaces` spaces of five kinds each (DeviceN by reference,
+/// attributes, `/Colorants` and a member of `/Colorants` by reference, a Lab dictionary by
+/// reference), for DeviceN — `members` members each.
 fn shared_objects_document(pages: u32, spaces: usize, members: usize) -> Vec<u8> {
     const FUNCTION: &str = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1 >>";
     let mut colorants = String::from("<<");
@@ -1079,9 +1075,10 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
     let want = |name: &str| only.is_none_or(|one| one == name);
     let options = ImageOptions::default();
     let mut ok = true;
-    // Сверка ICCBased у красок существующего документа (ревью безопасности посадки 2):
-    // 10 000 красок на одном потоке профиля и 10 000 разных потоков по 1 МиБ нулей
-    // (Flate) — один поток распаковывается один раз, все — в счёт `file_bytes` документа.
+    // The ICCBased check of the colourants of an existing document (security review of part 2):
+    // 10,000 colourants on one profile stream and 10,000 different streams of 1 MiB of zeros
+    // (Flate) — one stream is decompressed once, all count against the `file_bytes` of the
+    // document.
     if want("icc_scan") {
         let grey = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1089,8 +1086,10 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
         ))
         .map_err(|e| e.to_string())?;
         let zeros = vec![0u8; 1 << 20];
-        for (label, shared) in [("один поток", true), ("разные потоки по 1 МиБ", false)]
-        {
+        for (label, shared) in [
+            ("one stream", true),
+            ("different streams of 1 MiB each", false),
+        ] {
             let count = 10_000usize;
             let file = icc_ink_document(count, |i| {
                 if shared {
@@ -1123,7 +1122,7 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
             let committed = draw.realize(&mut doc, drawing).map_err(fail)?;
             let codes: Vec<&str> = committed.warnings.iter().map(|w| w.code).collect();
             println!(
-                "сверка ICC, {label}: файл {size} байт, {:?}, предупреждения {codes:?}",
+                "ICC check, {label}: file {size} bytes, {:?}, warnings {codes:?}",
                 started.elapsed()
             );
             ok &= if shared {
@@ -1133,8 +1132,8 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
             };
         }
     }
-    // Сверка красок: 10 000 страниц наследуют прямой `/Resources` корня с 1 000 плашек
-    // — один словарь, читается один раз (ключ — словарь, а не держатель).
+    // The colourant check: 10,000 pages inherit the direct `/Resources` of the root with 1,000 spot
+    // colourants — one dictionary, read once (the key is the dictionary, not the holder).
     if want("inherited") {
         let pages = 10_000u32;
         let spots = 1_000u32;
@@ -1202,15 +1201,15 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
                 0,
             )));
         println!(
-            "сверка красок, {pages} стр. с общим прямым /Resources из {spots} плашек: файл {size} байт, {:?}, пространство документа {reused}",
+            "colourant check, {pages} pages with a shared direct /Resources of {spots} spot colourants: file {size} bytes, {:?}, document space {reused}",
             started.elapsed()
         );
         ok &= reused && committed.warnings.is_empty();
     }
-    // Вытеснение по кругу (проба повторного ревью, п. 1): узел `/Pages` на 300 000
-    // элементов `/Junk` с унаследованным прямым `/Resources`, четыре альтернативы —
-    // массивы по 999 000 элементов; страниц 30 и 300. Ключ — держатель и место: узел
-    // читается сверкой один раз, при любом кеше.
+    // Cyclic eviction (the probe of the re-review, item 1): a `/Pages` node of 300,000 `/Junk`
+    // elements with inherited direct `/Resources`, four alternates — arrays of 999,000 elements; 30
+    // and 300 pages. The key is the holder and the place: the node is read by the check once, with
+    // any cache.
     if want("thrash") {
         let zeros = |n: usize| format!("[{}]", "0 ".repeat(n));
         let bigs: Vec<String> = (0..4).map(|_| zeros(999_000)).collect();
@@ -1272,15 +1271,15 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
                 == Some(&ifpdf_cos::Object::Ref(ifpdf_cos::ObjId::new(22, 0)));
             let codes: Vec<&str> = committed.warnings.iter().map(|w| w.code).collect();
             println!(
-                "вытеснение по кругу, {pages} стр.: файл {size} байт, {:?}, пространство документа {reused}, предупреждения {codes:?}",
+                "round-robin eviction, {pages} pages: file {size} bytes, {:?}, document space {reused}, warnings {codes:?}",
                 started.elapsed()
             );
             ok &= reused && codes.is_empty();
         }
     }
-    // Потоки ICC сверх `icc_bytes` (проба повторного ревью, п. 2): N разных потоков по
-    // 16 МиБ + 1 нулей (Flate), `file_bytes` 32 МиБ — неудачная распаковка списывает
-    // бюджет потока, дальше `draw.ink_scan`.
+    // ICC streams beyond `icc_bytes` (the probe of the re-review, item 2): N different streams of
+    // 16 MiB + 1 of zeros (Flate), `file_bytes` 32 MiB — a failed decompression uses up the stream
+    // budget, then `draw.ink_scan`.
     if want("icc_oversize") {
         let grey = std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -1318,16 +1317,16 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
             let committed = draw.realize(&mut doc, drawing).map_err(fail)?;
             let codes: Vec<&str> = committed.warnings.iter().map(|w| w.code).collect();
             println!(
-                "потоки ICC по 16 МиБ + 1, {count} шт.: файл {size} байт, {:?}, предупреждения {codes:?}",
+                "ICC streams of 16 MiB + 1, {count} pcs: file {size} bytes, {:?}, warnings {codes:?}",
                 started.elapsed()
             );
             ok &= codes.contains(&"draw.ink_scan");
         }
     }
-    // Общие объекты по ссылке (вопрос к п. 5 повторного ревью): 10⁴ и 99 000
-    // косвенных страниц с общим `/ColorSpace 7 0 R` на 25 001 и 100 001 пространство —
-    // каждый объект по ссылке разбирается один раз за сверку (без запоминания —
-    // страницы × пространства, до 10¹⁰ разборов).
+    // Shared objects by reference (the question to item 5 of the re-review): 10⁴ and 99,000
+    // indirect pages with a shared `/ColorSpace 7 0 R` of 25,001 and 100,001 spaces — each object
+    // by reference is parsed once per check (without remembering — pages × spaces, up to 10¹⁰
+    // parses).
     if want("shared") {
         for (pages, spaces) in [(10_000u32, 5_000usize), (99_000, 20_000)] {
             let file = shared_objects_document(pages, spaces, 5_000);
@@ -1361,7 +1360,7 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
                 == Some(&ifpdf_cos::Object::Ref(ifpdf_cos::ObjId::new(22, 0)));
             let codes: Vec<&str> = committed.warnings.iter().map(|w| w.code).collect();
             println!(
-                "общие объекты по ссылке, {pages} стр. × {} пространств: файл {size} байт, {:?}, пространство документа {reused}, предупреждения {codes:?}",
+                "shared objects by reference, {pages} pages × {} spaces: file {size} bytes, {:?}, document space {reused}, warnings {codes:?}",
                 5 * spaces + 1,
                 started.elapsed()
             );
@@ -1400,7 +1399,7 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
             .err()
             .map(|e| e.code);
         println!(
-            "чересстрочный PNG RGBA 20 000 × 20 000: {refused:?}, {:?}",
+            "interlaced PNG RGBA 20 000 × 20 000: {refused:?}, {:?}",
             started.elapsed()
         );
         ok &= refused == Some("draw.decode_buffer_bytes");
@@ -1420,7 +1419,10 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
     };
     if want("idat") {
         let png = png_stream(4, 4, 6, false, &[7u8; 16], 1 << 30);
-        println!("PNG 4 × 4 + 1 ГиБ нулей в IDAT: файл {} байт", png.len());
+        println!(
+            "PNG 4 × 4 + 1 GiB of zeros in IDAT: file {} bytes",
+            png.len()
+        );
         let started = Instant::now();
         let mut doc = Document::new(v14, &Limits::default()).map_err(|e| e.to_string())?;
         let mut draw = Draw::new(DrawLimits::default());
@@ -1429,13 +1431,13 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
             .map_err(fail)?
             .id;
         page(&mut doc, &mut draw, image)?;
-        println!("  draw.image и фиксация — Ok, {:?}", started.elapsed());
+        println!("  draw.image and commit — Ok, {:?}", started.elapsed());
     }
     if want("flat") || want("flat_cap") {
         let row: Vec<u8> = (0..20_000).flat_map(|_| [10u8, 200, 30, 128]).collect();
         let png: Arc<[u8]> = Arc::from(png_stream(20_000, 20_000, 6, false, &row, 0));
         println!(
-            "однотонный PNG RGBA 20 000 × 20 000: вход {} байт",
+            "uniform PNG RGBA 20 000 × 20 000: input {} bytes",
             png.len()
         );
         if want("flat") {
@@ -1452,7 +1454,7 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
                 .save(&SaveOptions::default())
                 .map_err(|e| e.to_string())?;
             println!(
-                "  фиксация {committed:?}, с записью {:?}, файл {} байт",
+                "  commit {committed:?}, with the write {:?}, file {} bytes",
                 started.elapsed(),
                 saved.bytes.len()
             );
@@ -1471,7 +1473,7 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
             let started = Instant::now();
             let refused = page(&mut doc, &mut draw, image).err();
             println!(
-                "  file_bytes 500 000: {refused:?}, {:?}; страниц {}",
+                "  file_bytes 500 000: {refused:?}, {:?}; pages {}",
                 started.elapsed(),
                 doc.page_count()
             );
@@ -1485,17 +1487,17 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
         let built = started.elapsed();
         let bytes = scene.bytes();
         println!(
-            "A13: сценарий A10 (сцена 4) — создание {built:?}, с записью {:?}, файл {} байт",
+            "A13: scenario A10 (scene 4) — creation {built:?}, with the write {:?}, file {} bytes",
             started.elapsed(),
             bytes.len()
         );
     }
-    // JPEG ~50 МБ: `jpeg50_make` пишет его в `S127_BIG_JPEG`; `jpeg50_load` только
-    // читает файл в `Arc` (пик — база); `jpeg50` — чтение, регистрация, фиксация и
-    // запись: разница пиков — доля своего кода (данные одной копией).
+    // JPEG ~50 MB: `jpeg50_make` writes it into `S127_BIG_JPEG`; `jpeg50_load` only reads the file
+    // into an `Arc` (the peak is the base); `jpeg50` — reading, registration, commit and write: the
+    // difference of the peaks is the share of our own code (data in one copy).
     let big = std::env::var("S127_BIG_JPEG").unwrap_or_default();
     if only == Some("jpeg50_make") {
-        // Шум 3 500 × 3 500 RGB, качество 100.
+        // Noise 3,500 × 3,500 RGB, quality 100.
         let side = 3_500u32;
         let mut state = 0x1234_5678u32;
         let data: Vec<u8> = (0..side * side * 3)
@@ -1522,7 +1524,7 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
         )
         .map_err(|e| e.to_string())?;
         std::fs::write(&big, &jpeg).map_err(|e| format!("{big}: {e}"))?;
-        println!("JPEG {} байт записан", jpeg.len());
+        println!("JPEG {} bytes written", jpeg.len());
     }
     if only == Some("jpeg50_load") || only == Some("jpeg50") {
         let jpeg: Arc<[u8]> = Arc::from(std::fs::read(&big).map_err(|e| format!("{big}: {e}"))?);
@@ -1541,12 +1543,12 @@ fn bombs_part4(only: Option<&str>) -> Result<bool, String> {
                 .save(&SaveOptions::default())
                 .map_err(|e| e.to_string())?;
             println!(
-                "A13: JPEG {size} байт — регистрация и фиксация {committed:?}, с записью {:?}, файл {} байт",
+                "A13: JPEG {size} bytes — registration and commit {committed:?}, with the write {:?}, file {} bytes",
                 started.elapsed(),
                 saved.bytes.len()
             );
         } else {
-            println!("JPEG {size} байт прочитан");
+            println!("JPEG {size} bytes read");
         }
     }
     Ok(ok)
@@ -1562,16 +1564,16 @@ fn main() -> ExitCode {
         [command, part] if command == "bombs" && part == "3" => bombs_part3(),
         [command, part] if command == "bombs" && part == "4" => bombs_part4(None),
         [command, part, one] if command == "bombs" && part == "4" => bombs_part4(Some(one)),
-        _ => Err("использование: scenes write|check <папка> | bombs <часть>".into()),
+        _ => Err("usage: scenes write|check <folder> | bombs <part>".into()),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => {
-            println!("есть замечания");
+            println!("there are remarks");
             ExitCode::from(1)
         }
         Err(message) => {
-            eprintln!("ошибка: {message}");
+            eprintln!("error: {message}");
             ExitCode::from(2)
         }
     }

@@ -1,46 +1,46 @@
-//! Усреднение растра k × dpi устройства RGB или серого (бриф S1-71 П2б, п. 2; Р7
-//! `design.md`): в пространстве устройства, по сетке и сдвигу превью ([`crate::shift`]:
-//! строка i выхода берёт строки k·i + d … k·i + d + k − 1 растра, d = H_k − k·H; по
-//! горизонтали сдвига нет, лишние столбцы справа отбрасываются).
+//! Averaging of the k × dpi raster of an RGB or grey device (brief S1-71 P2b, item 2; R7
+//! `design.md`): in the device space, by the grid and shift of the preview ([`crate::shift`]:
+//! output row i takes raster rows k·i + d … k·i + d + k − 1, d = H_k − k·H; there is no shift
+//! horizontally, the excess columns on the right are dropped).
 //!
-//! - Подпиксель вне растра — белое (255) с альфой 0: пространство аддитивное, бумага — не
-//!   0, как у пластин.
-//! - Без альфы — по каналу: v = ⌊(Σ + k²/2) / k²⌋.
-//! - С альфой: A = ⌊(ΣA + k²/2) / k²⌋; цвет C = ⌊(Σ(c·a) + ΣA/2) / ΣA⌋ при ΣA > 0, иначе 255:
-//!   цвет неумноженный, пустой пиксель — (255, 255, 255, 0).
+//! - A subpixel outside the raster is white (255) with alpha 0: the space is additive, paper is not
+//!   0, as with plates.
+//! - Without alpha — per channel: v = ⌊(Σ + k²/2) / k²⌋.
+//! - With alpha: A = ⌊(ΣA + k²/2) / k²⌋; the colour C = ⌊(Σ(c·a) + ΣA/2) / ΣA⌋ at ΣA > 0, otherwise
+//!   255: the colour is not premultiplied, an empty pixel is (255, 255, 255, 0).
 //!
-//! Строки растра приходят проходами рендера по порядку ([`Averager::feed`]): в памяти —
-//! изображение и суммы одной строки выхода.
+//! Raster rows arrive by render passes in order ([`Averager::feed`]): in memory — the image and the
+//! sums of one output row.
 
 use ifpdf_render::{Error, Plates, Samples as Plane};
 
 use crate::composite::shift;
 use crate::image::{Image, Samples};
 
-/// Усреднение строк растра k × dpi в изображение `w × h`.
+/// Averaging of the k × dpi raster rows into an image `w × h`.
 pub(crate) struct Averager {
     k: usize,
     d: i64,
     w: usize,
     h: usize,
     samples: Samples,
-    /// Каналы цвета: 3 или 1 (без альфы).
+    /// Colour channels: 3 or 1 (without alpha).
     colors: usize,
     alpha: bool,
-    /// Суммы строки выхода: на пиксель каналы цвета (с альфой — Σ(c·a)), затем ΣA.
+    /// Sums of an output row: per pixel the colour channels (with alpha — Σ(c·a)), then ΣA.
     sums: Vec<u32>,
-    /// Строк растра в суммах.
+    /// Raster rows in the sums.
     rows_in: usize,
-    /// Ширина растра k × dpi (из первых строк).
+    /// The width of the k × dpi raster (from the first rows).
     raster_w: usize,
-    /// Строка выхода, которая копится.
+    /// The output row being accumulated.
     next: usize,
     data: Vec<u8>,
 }
 
 impl Averager {
-    /// `kh` — высота растра k × dpi всей страницы, `w × h` — выход, `samples` — его
-    /// отсчёты.
+    /// `kh` — the height of the k × dpi raster of the whole page, `w × h` — the output, `samples` —
+    /// its samples.
     pub(crate) fn new(k: u8, kh: u32, w: u32, h: u32, samples: Samples) -> Averager {
         let k8 = k.max(1);
         let alpha = samples == Samples::Rgba;
@@ -62,8 +62,8 @@ impl Averager {
         }
     }
 
-    /// Строки растра с `y0`; плоскости — каналы устройства по порядку (`Red`, `Green`,
-    /// `Blue` или `Gray`), с альфой — затем `Alpha`.
+    /// Raster rows from `y0`; the planes are the device channels in order (`Red`, `Green`, `Blue`
+    /// or `Gray`), with alpha — then `Alpha`.
     pub(crate) fn feed(&mut self, y0: u32, rows: &Plates) -> Result<(), Error> {
         let need = self.colors + usize::from(self.alpha);
         let Some(planes) = rows.planes.get(..need) else {
@@ -111,7 +111,7 @@ impl Averager {
         Ok(())
     }
 
-    /// Строка растра (плоскости подряд по `raster_w`) — в суммы строки выхода.
+    /// A raster row (planes in a row by `raster_w`) — into the sums of the output row.
     fn add(&mut self, line: &[u8]) {
         let (k, width, colors) = (self.k, self.raster_w, self.colors);
         let slots = colors + usize::from(self.alpha);
@@ -140,7 +140,7 @@ impl Averager {
         self.rows_in += 1;
     }
 
-    /// Строка выхода `next` из сумм; подпиксели вне растра — белое с альфой 0.
+    /// The output row `next` from the sums; subpixels outside the raster are white with alpha 0.
     fn close(&mut self) {
         let (k, width, colors) = (self.k, self.raster_w, self.colors);
         let slots = colors + usize::from(self.alpha);
@@ -151,7 +151,7 @@ impl Averager {
             if self.alpha {
                 let total = sum.get(colors).copied().unwrap_or(0);
                 for &s in sum.iter().take(colors) {
-                    // ΣA = 0 — пустой пиксель: белое.
+                    // ΣA = 0 — an empty pixel: white.
                     let c = (s + total / 2)
                         .checked_div(total)
                         .map_or(255, |c| c.min(255));
@@ -170,7 +170,7 @@ impl Averager {
         self.next += 1;
     }
 
-    /// Изображение: строки выхода, которым строк растра не пришло, — вне растра.
+    /// The image: output rows to which no raster rows arrived are outside the raster.
     pub(crate) fn finish(mut self) -> Image {
         while self.next < self.h {
             self.close();

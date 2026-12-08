@@ -1,9 +1,9 @@
-//! S1-37, B3 (Р8): быстрый разбор вещественного на всех лексемах корпуса — то же `f64`,
-//! что `str::parse`. Игнорируемый: корпус — папки из `PDFE_REALS_CORPUS` (через `:`), файлы
-//! `.pdf` и `.ai`; печатаются только числа (файлов, лексем, потоков), лексемы — нет.
-//! Лексер идёт по потокам с синтаксисом PDF (`syntax`): двоичные потоки (изображения,
-//! шрифты, профили) лексем не содержат, а незакрытая `(` в двоичных данных с откатом на байт
-//! делает проход квадратичным.
+//! S1-37, B3 (R8): the fast parse of a real on all tokens of the corpus — the same `f64` as
+//! `str::parse`. Ignored: the corpus is the folders of `PDFE_REALS_CORPUS` (separated by `:`), the
+//! `.pdf` and `.ai` files; only numbers are printed (files, tokens, streams), the tokens are not.
+//! The lexer goes over the streams with PDF syntax (`syntax`): binary streams (images, fonts,
+//! profiles) hold no tokens, and an unclosed `(` in binary data with a one-byte backtrack makes the
+//! pass quadratic.
 
 use std::path::{Path, PathBuf};
 
@@ -11,10 +11,11 @@ use ifpdf_cos::filter::Work;
 use ifpdf_cos::lexer::{self, Lexer, TokenKind};
 use ifpdf_cos::{Body, Bytes, Dict, File, Limits, ObjId, Object};
 
-/// Поток с синтаксисом PDF: форма, узор, функция типа 4, поток объектов или поток без
-/// `/Type` и `/Subtype` (содержимое страницы, процедура символа Type 3), если в словаре нет
-/// признаков двоичных данных (`/Width`, `/BitsPerComponent` — изображение и миниатюра;
-/// `/Length1…3` — шрифт; `/N` — профиль ICC; `/FunctionType` не 4 — выборочная функция).
+/// A stream with PDF syntax: a form XObject, a pattern, a type 4 function, an object stream or a
+/// stream without `/Type` and `/Subtype` (page content, a Type 3 glyph procedure), if the
+/// dictionary has no signs of binary data (`/Width`, `/BitsPerComponent` — an image and a
+/// thumbnail; `/Length1…3` — a font; `/N` — an ICC profile; `/FunctionType` not 4 — a sampled
+/// function).
 fn syntax(dict: &Dict) -> bool {
     let name = |key: &[u8]| dict.get(key).and_then(Object::as_name);
     if name(b"Subtype") == Some(b"Form".as_slice()) || name(b"Type") == Some(b"ObjStm".as_slice()) {
@@ -57,7 +58,7 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Лексема вещественного: `lexer::real` (быстрый путь) = `str::parse`, побитно.
+/// A real token: `lexer::real` (the fast path) = `str::parse`, bit for bit.
 fn check(lexeme: &[u8], count: &mut usize) {
     let Ok(text) = std::str::from_utf8(lexeme) else {
         return;
@@ -67,7 +68,7 @@ fn check(lexeme: &[u8], count: &mut usize) {
     assert_eq!(
         got.map(f64::to_bits),
         want.map(f64::to_bits),
-        "лексема №{count}"
+        "token #{count}"
     );
     *count += 1;
 }
@@ -87,7 +88,7 @@ fn walk(object: &Object, count: &mut usize) {
     }
 }
 
-/// Все лексемы-числа с точкой в байтах `data` (распакованный поток).
+/// All number tokens with a point in the bytes of `data` (the decompressed stream).
 fn lex(data: &[u8], count: &mut usize) {
     let mut lexer = Lexer::new(data, 0);
     while lexer.position() < data.len() {
@@ -106,10 +107,10 @@ fn lex(data: &[u8], count: &mut usize) {
 }
 
 #[test]
-#[ignore = "корпус по пути из PDFE_REALS_CORPUS"]
+#[ignore = "corpus at the path from PDFE_REALS_CORPUS"]
 fn every_real_of_the_corpus_parses_as_str_parse() {
     let Ok(dirs) = std::env::var("PDFE_REALS_CORPUS") else {
-        panic!("PDFE_REALS_CORPUS не задан");
+        panic!("PDFE_REALS_CORPUS is not set");
     };
     let mut paths = Vec::new();
     for dir in dirs.split(':') {
@@ -165,7 +166,7 @@ fn every_real_of_the_corpus_parses_as_str_parse() {
         }
     }
     eprintln!(
-        "файлов {opened} из {}, вещественных {count}, потоков с синтаксисом {lexed}, двоичных {skipped}",
+        "files {opened} of {}, reals {count}, streams with syntax {lexed}, binary {skipped}",
         paths.len()
     );
     assert!(count > 0);

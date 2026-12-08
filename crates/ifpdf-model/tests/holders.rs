@@ -1,5 +1,5 @@
-//! Бриф S1-31, шаг 1 (Р3): `Resources::id` и `Page::holder` называют, где лежит
-//! словарь ресурсов и словарь страницы. Остальные пути проходит A1 в
+//! Brief S1-31, step 1 (R3): `Resources::id` and `Page::holder` name where the resource dictionary
+//! and the page dictionary lie. The other paths are passed by A1 in
 //! `ifpdf-content/tests/foreign.rs`.
 mod common;
 
@@ -10,7 +10,8 @@ fn id(number: u32) -> ObjId {
     ObjId::new(number, 0)
 }
 
-/// Унаследованный прямой `/Resources` узла 2: словарь лежит в узле, сам он не объект.
+/// An inherited direct `/Resources` of node 2: the dictionary lies in the node, it is not an object
+/// itself.
 #[test]
 fn inherited_direct_resources_live_in_the_node() {
     let content = stream("", MARK);
@@ -26,8 +27,8 @@ fn inherited_direct_resources_live_in_the_node() {
         ),
         (4, &content),
     ]);
-    let doc = open(&bytes).expect("файл открывается");
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let doc = open(&bytes).expect("the file opens");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     assert_eq!(page.id(), Some(id(3)));
     assert_eq!(page.holder(), id(3));
     assert!(!page.dict().contains_key(b"Resources"));
@@ -37,7 +38,7 @@ fn inherited_direct_resources_live_in_the_node() {
     assert!(resources.dict().contains_key(b"ExtGState"));
 }
 
-/// `/Resources 5 0 R` у страницы: словарь — сам объект 5, `id` равен `holder`.
+/// `/Resources 5 0 R` at a page: the dictionary is object 5 itself, `id` equals `holder`.
 #[test]
 fn referenced_resources_are_their_own_object() {
     let content = stream("", MARK);
@@ -51,14 +52,14 @@ fn referenced_resources_are_their_own_object() {
         (4, &content),
         (5, "<< /ExtGState << >> >>"),
     ]);
-    let doc = open(&bytes).expect("файл открывается");
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let doc = open(&bytes).expect("the file opens");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let resources = page.resources();
     assert_eq!(resources.id(), Some(id(5)));
     assert_eq!(resources.id(), resources.holder());
 }
 
-/// Прямой словарь страницы в `/Kids` узла 2: номера нет, держатель — узел.
+/// A direct page dictionary in the `/Kids` of node 2: no number, the holder is the node.
 #[test]
 fn direct_page_in_kids_lives_in_the_node() {
     let content = stream("", MARK);
@@ -70,12 +71,12 @@ fn direct_page_in_kids_lives_in_the_node() {
         ),
         (4, &content),
     ]);
-    let doc = open(&bytes).expect("файл открывается");
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let doc = open(&bytes).expect("the file opens");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     assert_eq!(page.id(), None);
     assert_eq!(page.holder(), id(2));
     assert!(page.dict().contains_key(b"Resources"));
-    // Свой прямой `/Resources` прямой страницы — тоже в узле.
+    // The own direct `/Resources` of a direct page — in the node too.
     assert_eq!(page.resources().id(), None);
     assert_eq!(page.resources().holder(), Some(id(2)));
 }

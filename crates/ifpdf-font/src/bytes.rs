@@ -1,16 +1,16 @@
-//! Чтение байтов программы без индексации: выход за конец — `None`.
+//! Reading program bytes without indexing: going past the end — `None`.
 
-/// Байт по индексу.
+/// A byte by index.
 pub(crate) fn byte(data: &[u8], at: usize) -> Option<u8> {
     data.get(at).copied()
 }
 
-/// Срез `[start, end)`.
+/// The slice `[start, end)`.
 pub(crate) fn slice(data: &[u8], start: usize, end: usize) -> Option<&[u8]> {
     data.get(start..end)
 }
 
-/// Целое без знака из `size` байт (big-endian), `size` ≤ 8.
+/// An unsigned integer of `size` bytes (big-endian), `size` ≤ 8.
 pub(crate) fn be(data: &[u8], at: usize, size: usize) -> Option<usize> {
     let bytes = slice(data, at, at.checked_add(size)?)?;
     Some(
@@ -20,7 +20,7 @@ pub(crate) fn be(data: &[u8], at: usize, size: usize) -> Option<usize> {
     )
 }
 
-/// Целое без знака из 4 байт (little-endian), длины сегментов PFB.
+/// An unsigned integer of 4 bytes (little-endian), the PFB segment lengths.
 pub(crate) fn le32(data: &[u8], at: usize) -> Option<usize> {
     let bytes = slice(data, at, at.checked_add(4)?)?;
     Some(
@@ -31,7 +31,7 @@ pub(crate) fn le32(data: &[u8], at: usize) -> Option<usize> {
     )
 }
 
-/// Первое вхождение `needle` в `data[from..]`.
+/// The first occurrence of `needle` in `data[from..]`.
 pub(crate) fn find(data: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     if needle.is_empty() {
         return Some(from);
@@ -42,7 +42,7 @@ pub(crate) fn find(data: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|p| p + from)
 }
 
-/// Последнее вхождение `needle` в `data`.
+/// The last occurrence of `needle` in `data`.
 pub(crate) fn rfind(data: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() || needle.len() > data.len() {
         return None;

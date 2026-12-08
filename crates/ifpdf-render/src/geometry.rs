@@ -1,9 +1,9 @@
-//! Геометрия страницы (бриф S1-14, Р3; `research/21` §1.2, §1.3, §1.6): бокс по
-//! `-dUse<Box>Box`, размер растра, начальная матрица устройства, поворот, сдвиг к
-//! началу бокса, `/UserUnit`, обтравка по умолчанию и CropBox. Подгонка gs страницы под
-//! формат (`research/25` §24) только распознаётся: размер растра — от бокса страницы
-//! (ISO 32000-1 табл. 30, §14.11.2), запись `pdf.by_standard`. Холст [`Media`] — как
-//! `-g`, `-dFIXEDMEDIA` и `-dPDFFitPage` gs (бриф S1-78 П2а, п. 2–3).
+//! The page geometry (brief S1-14, R3; `research/21` §1.2, §1.3, §1.6): the box by `-dUse<Box>Box`,
+//! the raster size, the initial device matrix, the rotation, the shift to the box origin,
+//! `/UserUnit`, the default clip and CropBox. The gs fit of a page to a format (`research/25` §24)
+//! is only recognized: the raster size is from the page box (ISO 32000-1 Table 30, §14.11.2), a
+//! `pdf.by_standard` record. The canvas [`Media`] — as `-g`, `-dFIXEDMEDIA` and `-dPDFFitPage` of
+//! gs (brief S1-78 P2a, items 2–3).
 
 use ifpdf_content::Matrix;
 use ifpdf_model::{BoxKind, Page, Read, Warning};
@@ -51,7 +51,7 @@ pub enum Media {
 }
 
 impl Media {
-    /// Стороны в pt; у `Page` нет.
+    /// The sides in pt; none for `Page`.
     pub(crate) fn size(&self) -> Option<[f64; 2]> {
         match *self {
             Media::Page => None,
@@ -61,8 +61,8 @@ impl Media {
         }
     }
 
-    /// Холст в пикселях у `Fixed` и `Fit` (замер: A4 при 10 dpi — 83 × 117):
-    /// W = trunc(width·rx/72 + ½), H — так же по ry.
+    /// The canvas in pixels for `Fixed` and `Fit` (measurement: A4 at 10 dpi — 83 × 117): W =
+    /// trunc(width·rx/72 + ½), H — the same by ry.
     pub(crate) fn pixels(&self, [rx, ry]: [f64; 2]) -> Option<[f64; 2]> {
         match *self {
             Media::Fixed { width, height } | Media::Fit { width, height } => Some([
@@ -74,11 +74,12 @@ impl Media {
     }
 }
 
-/// Поворот при вписывании (постановление координатора по `stop.md` S1-78, `design.md`;
-/// замер `s0b`): четверть оборота нужна, если бокс до `/Rotate` (w0 × h0) строго
-/// альбомный, а холст строго книжный, или наоборот; нужна — 270 при `/Rotate` 270, иначе
-/// 90; не нужна — 180 при `/Rotate` 180, иначе 0. Стандарт задаёт только `/Rotate`
-/// (ISO 32000-2, табл. 31), поворот при вписывании — поведение командной строки gs.
+/// The rotation when fitting (ruling of the coordinator on `stop.md` of S1-78, `design.md`;
+/// measurement `s0b`): a quarter turn is needed if the box before `/Rotate` (w0 × h0) is strictly
+/// landscape and the canvas strictly portrait, or the other way round; if needed — 270 at `/Rotate`
+/// 270, otherwise 90; if not — 180 at `/Rotate` 180, otherwise 0. The standard defines only
+/// `/Rotate` (ISO 32000-2, Table 31), the rotation when fitting is behaviour of the gs command
+/// line.
 pub(crate) fn fit_turn(w0: f64, h0: f64, cw: f64, ch: f64, rotate: u16) -> u16 {
     let quarter = (w0 > h0 && cw < ch) || (w0 < h0 && cw > ch);
     match (quarter, rotate) {
@@ -106,10 +107,9 @@ pub struct GsMedia {
     pub page: [f32; 2],
 }
 
-/// Форматы таблицы gs (`research/25` §24.3), ширина × высота в pt: по размеру одно имя;
-/// запись 0 (Letter 612 × 792) — та же, что `letter`.
-/// Прочие имена таблицы —
-/// повторы этих размеров: выбор идёт по размеру.
+/// The formats of the gs table (`research/25` §24.3), width × height in pt: one name per size;
+/// entry 0 (Letter 612 × 792) — the same as `letter`. The other names of the table — repeats of
+/// these sizes: the choice goes by size.
 const GS_FORMATS: [(&str, u16, u16); 49] = [
     ("11x17", 792, 1224),
     ("ledger", 1224, 792),
@@ -162,15 +162,14 @@ const GS_FORMATS: [(&str, u16, u16); 49] = [
     ("ansi_f", 2016, 2880),
 ];
 
-/// Имя записи 0 в [`GsMedia::name`], когда её размер задан [`Media::Paper`].
+/// The name of entry 0 in [`GsMedia::name`] when its size is set by [`Media::Paper`].
 const PAPER: &str = "media from the keys";
 
-/// Подгонка gs под формат (`research/25` §24.4): кандидат m, если
-/// f32((Pw − mw)² + (Ph − mh)²) ≤ f32(0,001) — несоответствие «любого размера»; из
-/// подходящих — наименьшее несоответствие, при равенстве — меньший номер. Запись 0 —
-/// `paper` ([`Media::Paper`]) или Letter (она же `letter` таблицы), затем форматы таблицы.
-/// Сумма — в `f64` от P во `f32`. Повёрнутое совпадение (+0,01) не выигрывает никогда;
-/// P, равная победителю, — без записи (сдвига нет).
+/// The gs fit to a format (`research/25` §24.4): a candidate m if f32((Pw − mw)² + (Ph − mh)²) ≤
+/// f32(0.001) — the mismatch of 'any size'; of the suitable ones — the smallest mismatch, on a tie
+/// — the smaller number. Entry 0 — `paper` ([`Media::Paper`]) or Letter (the same as `letter` of
+/// the table), then the formats of the table. The sum — in `f64` of P in `f32`. A rotated match
+/// (+0.01) never wins; P equal to the winner — without a record (no shift).
 pub(crate) fn gs_media(page: [f32; 2], paper: Option<[f64; 2]>) -> Option<GsMedia> {
     let [pw, ph] = page.map(f64::from);
     let any = 0.001f32;
@@ -194,20 +193,20 @@ pub(crate) fn gs_media(page: [f32; 2], paper: Option<[f64; 2]>) -> Option<GsMedi
     })
 }
 
-/// Геометрия и то, что рендеру нужно сверх неё: обтравка по умолчанию и CropBox.
+/// The geometry and what the render needs beyond it: the default clip and CropBox.
 #[derive(Clone, Debug)]
 pub(crate) struct Layout {
     pub(crate) geometry: Geometry,
-    /// Обтравка по умолчанию: прямоугольник страницы, привязанный к пикселям (§1.6).
+    /// The default clip: the page rectangle snapped to pixels (§1.6).
     pub(crate) clip: PixelRect,
-    /// Обтравка CropBox (§1.6): прямоугольник `re` и матрица после поворота.
+    /// The CropBox clip (§1.6): the rectangle `re` and the matrix after the rotation.
     pub(crate) crop: Option<Crop>,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Crop {
     pub(crate) matrix: [f32; 6],
-    /// x, y, ширина, высота.
+    /// x, y, width, height.
     pub(crate) rect: [f64; 4],
 }
 
@@ -243,7 +242,7 @@ pub fn geometry(page: &Page<'_>, options: &Options) -> Result<Read<Geometry>, Er
     })
 }
 
-/// Прямоугольник бокса: начало и конец по осям, начало не больше конца.
+/// The box rectangle: the start and end along the axes, the start no greater than the end.
 #[derive(Clone, Copy, Debug)]
 struct Box2 {
     x0: f64,
@@ -282,11 +281,11 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
     let unit = media.user_unit;
     let scaled = |c: [f64; 4]| c.map(|v| v * unit);
     let m = normalized(scaled(media.corners));
-    // §1.2 п. 1 и FACTS «Ghostscript: размер страницы по боксам»: нет нужного бокса или
-    // он нулевой площади — MediaBox; иначе по каждой оси lo = max(первая, низ MediaBox),
-    // hi = min(вторая, верх MediaBox), бокс — от меньшего к большему.
+    // §1.2 item 1 and FACTS 'Ghostscript: page size by boxes': no needed box or it has zero area —
+    // MediaBox; otherwise along each axis lo = max(the first, the bottom of MediaBox), hi = min(the
+    // second, the top of MediaBox), the box — from the smaller to the larger.
     let mut chosen = None;
-    // Пространство страницы (бриф S1-59, Т3): только MediaBox, без поворота и CropBox.
+    // The page space (brief S1-59, T3): only MediaBox, without rotation and CropBox.
     let page_space = options.page_space;
     if options.page_box != BoxKind::Media && !page_space {
         let read = page.gs_box(options.page_box)?;
@@ -307,7 +306,7 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
     }
     let from_media = chosen.is_none();
     let b = chosen.unwrap_or(m);
-    // §1.2 п. 2–3.
+    // §1.2 items 2–3.
     let w = f64::from((b.x1 - b.x0) as f32);
     let h = f64::from((b.y1 - b.y0) as f32);
     let rotate = if page_space { 0 } else { page.rotate() };
@@ -316,8 +315,8 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
     } else {
         (w, h)
     };
-    // §24: gs подогнал бы страницу под формат — по стандарту нет, только запись. На холсте
-    // (`Fixed`, `Fit`) подгонки нет и у gs (`research/25` §24.1).
+    // §24: gs would fit the page to a format — by the standard no, only a record. On the canvas
+    // (`Fixed`, `Fit`) there is no fit in gs either (`research/25` §24.1).
     let gs_media = match options.media {
         Media::Page => gs_media([w as f32, h as f32], None),
         Media::Paper { width, height } => gs_media([w as f32, h as f32], Some([width, height])),
@@ -332,12 +331,13 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
             ),
         ));
     }
-    // Разрешение по осям (бриф S1-78 П2а, п. 1): W = trunc(Pw·rx/72 + ½), H — так же по ry.
+    // The resolution by axes (brief S1-78 P2a, item 1): W = trunc(Pw·rx/72 + ½), H — the same by
+    // ry.
     let [rx, ry] = options.axes();
-    // Размер — к ближайшему (§1.2); в пространстве страницы — вверх (бриф S1-59, Т3): растр
-    // покрывает MediaBox целиком. Сторона в `f32` несёт ошибку до 2⁻²⁴ от величины: целое
-    // число пикселей с ошибкой не больше 10⁻⁶ от величины — целое (100,3 pt при 720 dpi —
-    // 1003, а не 1004; замер шага 0 П1б S1-59).
+    // The size — to the nearest (§1.2); in the page space — up (brief S1-59, T3): the raster covers
+    // MediaBox entirely. A side in `f32` carries an error of up to 2⁻²⁴ of the value: a whole
+    // number of pixels with an error of no more than 10⁻⁶ of the value is whole (100.3 pt at 720
+    // dpi — 1003, not 1004; measurement of step 0 P1b of S1-59).
     let side = |v: f64, dpi: f64| {
         let v = v * dpi / 72.0;
         if !page_space {
@@ -348,7 +348,7 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
             v.ceil()
         }
     };
-    // Холст (`Fixed`, `Fit`) — свой размер, иначе — от бокса страницы.
+    // The canvas (`Fixed`, `Fit`) — its own size, otherwise — from the page box.
     let (width, height) = match options.media.pixels([rx, ry]) {
         Some([cw, ch]) => (cw, ch),
         None => (side(w, rx), side(h, ry)),
@@ -367,7 +367,7 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
         });
     }
     let (width, height) = (width.max(0.0) as u32, height.max(0.0) as u32);
-    // §1.3 п. 1.
+    // §1.3 item 1.
     let initial = [
         (rx / 72.0) as f32,
         0.0,
@@ -376,10 +376,9 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
         0.0,
         height as f32,
     ];
-    // Вписывание (бриф S1-78 П2а, п. 3): поворот R′ вместо `/Rotate`, бокс после него —
-    // Pw′ × Ph′; s = min(Cw/Pw′, Ch/Ph′), перенос ((Cw − s·Pw′)/2, (Ch − s·Ph′)/2) pt.
-    // Матрица «масштаб × перенос × начальная» — `base`; от неё и Pw′ × Ph′ — обтравка по
-    // умолчанию.
+    // Fitting (brief S1-78 P2a, item 3): the rotation R′ instead of `/Rotate`, the box after it —
+    // Pw′ × Ph′; s = min(Cw/Pw′, Ch/Ph′), the translation ((Cw − s·Pw′)/2, (Ch − s·Ph′)/2) pt. The
+    // matrix 'scale × translation × initial' — `base`; from it and Pw′ × Ph′ — the default clip.
     let (base, rotate, w, h) = match options.media {
         Media::Fit {
             width: cw,
@@ -402,17 +401,18 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
         }
         _ => (initial, rotate, w, h),
     };
-    // §1.3 п. 2: поворот страницы.
+    // §1.3 item 2: the page rotation.
     let rotated = match rotate {
         90 => turn(translate(base, 0.0, h), -1),
         180 => turn(translate(base, w, h), 2),
         270 => turn(translate(base, w, 0.0), 1),
         _ => base,
     };
-    // §1.3 п. 3, §1.6: обтравка CropBox, когда бокс страницы — MediaBox. Прямоугольник —
-    // CropBox минус начало нормализованного MediaBox, оба без `/UserUnit`, затем × UserUnit
-    // (замер S1-14, `measurements.md`: при UserUnit 2 и 2,5, с началом MediaBox не в нуле
-    // и с `/Rotate 90` — так; описание по коду в `research/21` §1.6 этим уточнено).
+    // §1.3 item 3, §1.6: the CropBox clip when the page box is MediaBox. The rectangle — CropBox
+    // minus the origin of the normalized MediaBox, both without `/UserUnit`, then × UserUnit
+    // (measurement S1-14, `measurements.md`: at UserUnit 2 and 2.5, with the MediaBox origin not at
+    // zero and with `/Rotate 90` — so; the description by the code in `research/21` §1.6 is refined
+    // by this).
     let mut crop = None;
     if from_media && !page_space {
         let read = page.gs_box(BoxKind::Crop)?;
@@ -431,7 +431,7 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
             });
         }
     }
-    // §1.3 п. 4–5: сдвиг к началу бокса, затем `/UserUnit` слева, как `cm`.
+    // §1.3 items 4–5: the shift to the box origin, then `/UserUnit` on the left, as `cm`.
     let shifted = translate(rotated, -b.x0, -b.y0);
     let device = Matrix::new([unit, 0.0, 0.0, unit, 0.0, 0.0])
         .then(&Matrix {
@@ -447,8 +447,8 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
             y1: i32::try_from(height).unwrap_or(i32::MAX),
         }
     } else {
-        // Холст (вписывание и закреплённый) — наружу: пиксель, который бокс задевает
-        // (замер gs: края на дробных пикселях, `measurements.md`, «П2а, шаги 4–6»).
+        // The canvas (fitting and fixed) — outward: the pixel that the box touches (gs measurement:
+        // edges at fractional pixels, `measurements.md`, 'P2a, steps 4–6').
         let outward = matches!(options.media, Media::Fit { .. } | Media::Fixed { .. });
         default_clip(&base, w, h, width, height, outward)
     };
@@ -470,8 +470,8 @@ pub(crate) fn layout(page: &Page<'_>, options: &Options) -> Result<Read<Layout>,
     })
 }
 
-/// Сдвиг на (dx, dy) по §1.3: dx·xx + dy·yx и dx·xy + dy·yy в `f64` (слагаемое с
-/// нулевым коэффициентом не добавляется), tx' = f32(f32(первое) + tx), так же ty.
+/// The shift by (dx, dy) by §1.3: dx·xx + dy·yx and dx·xy + dy·yy in `f64` (a term with a zero
+/// coefficient is not added), tx' = f32(f32(the first) + tx), likewise ty.
 fn translate(m: [f32; 6], dx: f64, dy: f64) -> [f32; 6] {
     let [xx, xy, yx, yy, tx, ty] = m;
     let sum = |a: f32, b: f32| {
@@ -489,16 +489,16 @@ fn translate(m: [f32; 6], dx: f64, dy: f64) -> [f32; 6] {
     [xx, xy, yx, yy, ntx as f32, nty as f32]
 }
 
-/// Масштаб s по обеим осям слева (S × M): xx, xy, yx, yy — f32(значение · s), перенос
-/// прежний.
+/// The scale s along both axes on the left (S × M): xx, xy, yx, yy — f32(value · s), the
+/// translation as before.
 fn scale(m: [f32; 6], s: f64) -> [f32; 6] {
     let [xx, xy, yx, yy, tx, ty] = m;
     let by = |v: f32| (f64::from(v) * s) as f32;
     [by(xx), by(xy), by(yx), by(yy), tx, ty]
 }
 
-/// Поворот на 90°·k по §1.3: sin и cos точные; xx' = cos·xx + sin·yx, xy' = cos·xy +
-/// sin·yy, yx' = cos·yx − sin·xx, yy' = cos·yy − sin·xy, каждый — `f32`.
+/// A rotation by 90°·k by §1.3: sin and cos exact; xx' = cos·xx + sin·yx, xy' = cos·xy + sin·yy,
+/// yx' = cos·yx − sin·xx, yy' = cos·yy − sin·xy, each — `f32`.
 fn turn(m: [f32; 6], k: i32) -> [f32; 6] {
     let (cos, sin) = match k.rem_euclid(4) {
         1 => (0.0, 1.0),
@@ -517,15 +517,14 @@ fn turn(m: [f32; 6], k: i32) -> [f32; 6] {
     ]
 }
 
-/// Обтравка по умолчанию (§1.6): углы (0, 0) и (w, h) начальной матрицей во `f32`, в
-/// `fixed` с отбрасыванием дроби к нулю, затем к ближайшему целому пикселю (половина
-/// вверх); `outward` — начало вниз, конец вверх (холст, замер S1-78 П2а); в
-/// пределах растра.
+/// The default clip (§1.6): the corners (0, 0) and (w, h) by the initial matrix in `f32`, into
+/// `fixed` with the fraction dropped toward zero, then to the nearest whole pixel (a half up);
+/// `outward` — the start down, the end up (canvas, measurement S1-78 P2a); within the raster.
 fn default_clip(m: &[f32; 6], w: f64, h: f64, width: u32, height: u32, outward: bool) -> PixelRect {
     let [xx, _, _, yy, tx, ty] = *m;
     let x = |v: f64| (v * f64::from(xx)) as f32 + tx;
     let y = |v: f64| (v * f64::from(yy)) as f32 + ty;
-    // Сдвиг к целому: 128 — к ближайшему, 0 — вниз, 255 — вверх.
+    // The shift to a whole: 128 — to the nearest, 0 — down, 255 — up.
     let pixel = |v: f32, up: i64| -> i64 {
         let fixed = (f64::from(v) * 256.0).trunc();
         if fixed.is_nan() {
@@ -557,8 +556,8 @@ fn default_clip(m: &[f32; 6], w: f64, h: f64, width: u32, height: u32, outward: 
 mod tests {
     use super::*;
 
-    /// §1.3: поворот на 90° дважды — то же, что на 180°; сдвиг с нулевыми
-    /// коэффициентами не трогает tx.
+    /// §1.3: a 90° rotation twice — the same as 180°; a shift with zero coefficients does not touch
+    /// tx.
     #[test]
     fn turn_and_translate() {
         let m = [1.5f32, 0.0, 0.0, -1.5, 0.0, 300.0];
@@ -569,7 +568,7 @@ mod tests {
         assert_eq!(t[5], 270.0);
     }
 
-    /// §1.6: высота k + ½ пикселя теряет строку 0 (A02: 100,5 pt при 72 dpi).
+    /// §1.6: a height of k + ½ pixel loses row 0 (A02: 100.5 pt at 72 dpi).
     #[test]
     fn half_pixel_height_loses_row_zero() {
         let m = [1.0f32, 0.0, 0.0, -1.0, 0.0, 101.0];

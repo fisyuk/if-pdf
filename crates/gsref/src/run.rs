@@ -1,5 +1,5 @@
-//! Прогон по списку (бриф, Р9, Р11): входы, эталоны, сторона, сравнение — по страницам
-//! и разрешениям, параллельно (`--jobs`), с результатами по порядку входа.
+//! A run by a list (brief, R9, R11): inputs, references, side, comparison — by pages and
+//! resolutions, in parallel (`--jobs`), with the results in input order.
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -21,61 +21,64 @@ mod stream;
 
 pub use stream::{BAND, SPOOL_MAX, Stream};
 
-/// Итог страницы при одном разрешении.
+/// Result of a page at one resolution.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
-    /// `ref`: эталон есть.
+    /// `ref`: the reference exists.
     Built {
         size: (u32, u32),
         bits: Bits,
         planes: Vec<(Vec<u8>, [u8; 32])>,
     },
-    /// `run`: сравнено.
+    /// `run`: compared.
     Compared(UnitResults),
-    /// «Нет эталона» с кодом.
+    /// 'No reference' with a code.
     NoReference(&'static str),
-    /// Эталон «gs полосами» (код `gs.bands`): кадр больше порога
-    /// [`crate::recipe::BANDED_BYTES`], страница не сверяется — отдельный итог, не «нет
-    /// эталона» (короткое повторное ревью S1-18, Н5).
+    /// Reference 'gs bands' (code `gs.bands`): the frame is greater than the threshold
+    /// [`crate::recipe::BANDED_BYTES`], the page is not compared — a separate result, not 'no
+    /// reference' (short repeated review of S1-18, N5).
     Banded,
-    /// Сторона отказала.
+    /// The side refused.
     Refused(Refusal),
 }
 
-/// Время частей одного сравнения и пики RSS (бриф S1-36, Р8 (в)): только в `report.md`.
+/// Times of the parts of one comparison and RSS peaks (brief S1-36, R8 (v)): only in `report.md`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Times {
-    /// Эталон: gs или кеш.
+    /// The reference: gs or the cache.
     pub reference: Duration,
     pub side: Duration,
     pub compare: Duration,
-    /// Наибольший RSS gs за задачу, байт (0 — эталоны из кеша).
+    /// The largest RSS of gs per task, bytes (0 — the references are from the cache).
     pub gs_rss: u64,
-    /// Наибольший RSS процесса стенда за рендер стороны, байт (опрос `ps`; 0 — нет).
+    /// The largest RSS of the stand process during the render of the side, bytes (`ps` poll; 0 —
+    /// none).
     pub side_rss: u64,
 }
 
-/// Сверка с gs на 600 dpi и выше (бриф S1-36, Р8): кадр эталона итога и решение
-/// арбитра. Только у задач с кадром `single`.
+/// Comparison with gs at 600 dpi and above (brief S1-36, R8): the frame of the result reference and
+/// the decision of the arbiter. Only for tasks with the frame `single`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameNote {
-    /// Эталон итога: [`Frame::Single`] или [`Frame::Bands`].
+    /// Reference of the result: [`Frame::Single`] or [`Frame::Bands`].
     pub reference: Frame,
-    /// Оценка пика однопроходного gs больше бюджета: эталон — полосы.
+    /// The estimate of the single-pass gs peak is greater than the budget: the reference is the
+    /// bands.
     pub over_budget: bool,
-    /// Что выбрало эталон итога: решение арбитра (полосы по признаку или пометка кеша
-    /// «неполон»), отказ однопроходного gs, «полос нет» ([`Decision`]); `None` — эталон
-    /// без арбитра (однопроходный без признака или за бюджетом gs).
+    /// What chose the reference of the result: the decision of the arbiter (bands by a sign or by
+    /// the cache mark 'incomplete'), a refusal of the single-pass gs, 'no bands' ([`Decision`]);
+    /// `None` — a reference without an arbiter (single-pass without a sign or beyond the gs
+    /// budget).
     pub arbiter: Option<Decision>,
-    /// Однопроходный неполон (`gs.single_incomplete`): по арбитру, по пометке кеша или по
-    /// отказу однопроходного gs.
+    /// The single-pass one is incomplete (`gs.single_incomplete`): by the arbiter, by the cache
+    /// mark or by a refusal of the single-pass gs.
     pub single_incomplete: bool,
-    /// Сторона против полос при «разборе» (ревью диффа посадки 1, вопрос 3): только в
-    /// `report.md`; `None` — не сравнивалось.
+    /// Side against the bands at 'review' (diff review of part 1, question 3): only in `report.md`;
+    /// `None` — not compared.
     pub side_bands: Option<Verdict>,
-    /// Эталон по пластинам (ревью диффа посадки 1, вопрос 2; решение координатора 6):
-    /// пластин эталона-полос, взятых у однопроходного (целые — только «сдвиг края» против
-    /// полос); 0 — эталон целиком полосы или однопроходный.
+    /// Reference by plates (diff review of part 1, question 2; coordinator's decision 6): plates of
+    /// the bands reference taken from the single-pass one (whole ones — only an 'edge shift'
+    /// against the bands); 0 — the reference is wholly the bands or wholly the single-pass one.
     pub plates_single: u32,
 }
 
@@ -91,9 +94,10 @@ impl FrameNote {
         }
     }
 
-    /// Решение после однопроходного (Р8 (б), (г); ревью диффа посадки 1, Ж3 и вопрос 1):
-    /// «неполон» арбитра или пометки кеша и отказ однопроходного gs — эталон итога полосы,
-    /// счёт `gs.single_incomplete`; прочие решения — однопроходный.
+    /// Decision after the single-pass one (R8 (b), (g); diff review of part 1, Zh3 and question 1):
+    /// 'incomplete' of the arbiter or of the cache mark and a refusal of the single-pass gs — the
+    /// reference of the result is the bands, the count `gs.single_incomplete`; other decisions —
+    /// the single-pass one.
     fn settle(mut self, decision: Decision) -> Self {
         self.arbiter = Some(decision);
         if decision.loses_single() {
@@ -103,9 +107,10 @@ impl FrameNote {
         self
     }
 
-    /// Итог с учётом эталона: «разбор» при разнице однопроходного с полосами без признака
-    /// потери; «сверено с полосами gs» вместо «совпал» и «совпал с допуском», когда
-    /// эталон — полосы (Р8 (г)); иначе итог сравнения.
+    /// Result taking the reference into account: 'review' when the single-pass one differs from the
+    /// bands without a sign of loss; 'checked against gs bands' instead of 'match' and 'match
+    /// within tolerance' when the reference is the bands (R8 (g)); otherwise the result of the
+    /// comparison.
     pub fn verdict(&self, verdict: Verdict) -> Verdict {
         if self.arbiter == Some(Decision::Unexplained) {
             return Verdict::Review;
@@ -122,65 +127,68 @@ pub struct DpiResult {
     pub dpi: u32,
     pub key: String,
     pub outcome: Outcome,
-    /// Флаг жалобы gs; `None` — gs не дал ответа о файле (`input.changed`).
+    /// The gs complaint flag; `None` — gs gave no answer about the file (`input.changed`).
     pub complaint: Option<bool>,
-    /// Окна вырезок настоящих областей.
+    /// Excerpt windows of the real regions.
     pub windows: Vec<Window>,
     pub times: Times,
-    /// Объектов, нарисованных стороной по стандарту там, где gs иначе, у видов с правилом
-    /// режима gs ([`Side::render_standard`], [`crate::side::ByStandard::count`]); 0 — нет
-    /// или сторона их не считает.
+    /// Objects drawn by the side by the standard where gs does otherwise, for the kinds with a rule
+    /// of the gs mode ([`Side::render_standard`], [`crate::side::ByStandard::count`]); 0 — none or
+    /// the side does not count them.
     pub by_standard: u64,
-    /// Итог сравнения рендера стороны в режиме gs с эталоном ([`Side::render_gs_mode`]):
-    /// только у сравненного разрешения со счётом `by_standard`, не равного эталону
-    /// побайтно; `None` — не сверялось или режима нет.
+    /// Result of comparing the render of the side in the gs mode with the reference
+    /// ([`Side::render_gs_mode`]): only for a compared resolution with a count `by_standard` that
+    /// is not byte-equal to the reference; `None` — not compared or there is no mode.
     pub gs_mode: Option<Verdict>,
-    /// Виды, открывшие ворота сверки в режиме gs ([`crate::side::ByStandard::kinds`], бриф
-    /// S1-39, Р6); в отчёте — только у итога «по стандарту», рядом с `standard_side` (итог
-    /// режима стандарта и сумма отличий по единицам — пластины и композит, как в
-    /// `report.md`). Пусто — ворот нет или сторона видов не даёт.
+    /// Kinds that opened the gate of the comparison in the gs mode
+    /// ([`crate::side::ByStandard::kinds`], brief S1-39, R6); in the report — only for the result
+    /// 'by the standard', next to `standard_side` (the result of the standard mode and the sum of
+    /// differences over the units — plates and composite, as in `report.md`). Empty — there is no
+    /// gate or the side gives no kinds.
     pub gate: Vec<String>,
-    /// Итог сравнения с эталоном-двойником ([`Side::gs_media`], `research/25` §24): только
-    /// у сравненного разрешения, не равного эталону, у страницы, которую gs подгоняет под
-    /// формат; `None` — не сверялось или двойника нет.
+    /// Result of the comparison with the twin reference ([`Side::gs_media`], `research/25` §24):
+    /// only for a compared resolution that is not equal to the reference, for a page that gs fits
+    /// to a format; `None` — not compared or there is no twin.
     pub twin: Option<Verdict>,
-    /// Двойник — с подстановкой CID-шрифта стороны (бриф S1-41, Р8; вместе с подгонкой
-    /// формата, если она есть): его «совпал» — итог «по решению», а не «по стандарту».
+    /// The twin is with the CID font substitution of the side (brief S1-41, R8; together with
+    /// fitting to the format, if there is one): its 'match' is the result 'by decision', not 'by
+    /// the standard'.
     pub twin_cid: bool,
-    /// Двойник — с символьными шрифтами стороны в карте (бриф S1-74, П2, Р2; вместе с
-    /// прочими изменениями двойника): его «совпал» — итог «по решению», как у `twin_cid`.
+    /// The twin is with the symbol fonts of the side in the map (brief S1-74, P2, R2; together with
+    /// the other changes of the twin): its 'match' is the result 'by decision', as for `twin_cid`.
     pub twin_symbol: bool,
-    /// Почему двойник не принят (код «нет эталона» gs двойника: `gs.cidfont` — лог не тот,
-    /// `gs.exit`, …; `gs.bands` — двойник gs полосами): итог прежний, причина — в отчёт.
-    /// `None` — двойник принят или не строился.
+    /// Why the twin is not accepted (the code 'no reference' of the twin gs: `gs.cidfont` — the log
+    /// is not the expected one, `gs.exit`, …; `gs.bands` — the twin is gs bands): the result stays,
+    /// the reason goes to the report. `None` — the twin is accepted or was not built.
     pub twin_refusal: Option<&'static str>,
-    /// Заметок стороны о подстановке невстроенного простого шрифта вне карты
-    /// ([`crate::side::ByStandard::substituted`], бриф S1-41, Р6): строка отчёта «текст
-    /// подстановкой»; итог не меняет.
+    /// Notes of the side on substituting a non-embedded simple font outside the map
+    /// ([`crate::side::ByStandard::substituted`], brief S1-41, R6): the report line 'text by
+    /// substitution'; does not change the result.
     pub substituted: u64,
-    /// Невстроенные CID-шрифты, подставленные стороной ([`crate::side::ByStandard::cid_fonts`],
-    /// бриф S1-41, Р8): в отчёт у итога «по решению». Пусто — подстановки не было.
+    /// Non-embedded CID fonts substituted by the side ([`crate::side::ByStandard::cid_fonts`],
+    /// brief S1-41, R8): into the report for the result 'by decision'. Empty — there was no
+    /// substitution.
     pub cid_fonts: Vec<String>,
-    /// Символьные шрифты, которыми сторона подставила невстроенные `Symbol` и `ZapfDingbats`
-    /// ([`crate::side::ByStandard::symbol_fonts`], бриф S1-74, П2, Р2): имена карты, в отчёт
-    /// у итога «по решению». Пусто — подстановки не было.
+    /// Symbol fonts with which the side substituted the non-embedded `Symbol` and `ZapfDingbats`
+    /// ([`crate::side::ByStandard::symbol_fonts`], brief S1-74, P2, R2): the map names, into the
+    /// report for the result 'by decision'. Empty — there was no substitution.
     pub symbol_fonts: Vec<String>,
-    /// Кадр эталона и арбитр (бриф S1-36, Р8); `None` — прежний рецепт.
+    /// The reference frame and the arbiter (brief S1-36, R8); `None` — the earlier recipe.
     pub frame: Option<FrameNote>,
 }
 
 impl DpiResult {
-    /// Итог; у `ref` с эталоном — `None`.
+    /// Result; for `ref` with a reference — `None`.
     pub fn verdict(&self) -> Option<Verdict> {
         match &self.outcome {
             Outcome::Built { .. } => None,
             Outcome::Compared(results) => {
                 let verdict = standard(results, self.by_standard, self.gs_mode);
                 let verdict = self.frame.map_or(verdict, |note| note.verdict(verdict));
-                // Подгонка gs под формат (§24): сторона рисует по стандарту, сверка — с
-                // двойником; равен — «по стандарту», иначе — его итог. Двойник с
-                // подстановкой CID (бриф S1-41, Р8) или символьными шрифтами стороны в карте
-                // (бриф S1-74, П2, Р1) равен — «по решению».
+                // Fitting by gs to the format (§24): the side draws by the standard, the comparison
+                // is with the twin; equal — 'by the standard', otherwise — its result. A twin with
+                // CID substitution (brief S1-41, R8) or with the symbol fonts of the side in the
+                // map (brief S1-74, P2, R1) that is equal — 'by decision'.
                 Some(match (verdict, self.twin) {
                     (Verdict::Match, _) | (_, None) => verdict,
                     (_, Some(Verdict::Match)) if self.twin_cid || self.twin_symbol => {
@@ -200,13 +208,15 @@ impl DpiResult {
     }
 }
 
-/// Итог сравнения с учётом счёта «по стандарту»: страница, не равная эталону побайтно
-/// («расхождение» или «совпал с допуском»), у которой сторона нарисовала по стандарту там,
-/// где gs иначе, — «по стандарту», только если рендер в режиме gs побайтно равен эталону
-/// (ревью диффа шагов 4–5 S1-24, п. 2: иначе разница не только в правилах стандарта);
-/// иначе — итог сравнения режима gs. Без режима или при отказе рендера в режиме gs — итог
-/// прежний (повторное ревью, п. 3): отказ виден только в `gs_mode` отчёта. Размер, состав
-/// пластин и отказ сравнения счётом не объясняются: там итог прежний.
+/// Result of the comparison taking the 'by the standard' count into account: a page not byte-equal
+/// to the reference ('divergence' or 'match within tolerance') on which the side drew by the
+/// standard where gs does otherwise is 'by the standard' only if the render in the gs mode is
+/// byte-equal to the reference (diff review of steps 4–5 of S1-24, item 2: otherwise the difference
+/// is not only in the rules of the standard); otherwise — the result of the comparison of the gs
+/// mode. Without the mode or when the render in the gs mode is refused — the result is as before
+/// (repeated review, item 3): the refusal is visible only in `gs_mode` of the report. The size, the
+/// set of plates and a comparison refusal are not explained by the count: the result there is as
+/// before.
 fn standard(results: &UnitResults, by_standard: u64, gs_mode: Option<Verdict>) -> Verdict {
     let verdict = results.verdict();
     let explained =
@@ -223,11 +233,12 @@ fn standard(results: &UnitResults, by_standard: u64, gs_mode: Option<Verdict>) -
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PageResult {
-    /// Строка списка, с 1.
+    /// Line of the list, from 1.
     pub line: usize,
-    /// Имя в отчёте: метка, иначе путь из списка.
+    /// Name in the report: the label, otherwise the path from the list.
     pub name: String,
-    /// Короткое имя для файлов отчёта: метка, иначе 12 знаков sha256 (`Input::name`).
+    /// Short name for the report files: the label, otherwise 12 characters of the sha256
+    /// (`Input::name`).
     pub short: String,
     pub sha256: Option<[u8; 32]>,
     pub page: u32,
@@ -236,36 +247,36 @@ pub struct PageResult {
 }
 
 impl PageResult {
-    /// Сторона рисовала невстроенный простой шрифт вне карты подстановкой хотя бы при
-    /// одном разрешении (бриф S1-41, Р6): строка отчёта «текст подстановкой».
+    /// The side drew a non-embedded simple font outside the map by substitution at least at one
+    /// resolution (brief S1-41, R6): the report line 'text by substitution'.
     pub fn substituted(&self) -> bool {
         self.dpis.iter().any(|d| d.substituted > 0)
     }
 
-    /// Худший итог по разрешениям.
+    /// The worst result over the resolutions.
     pub fn verdict(&self) -> Option<Verdict> {
         Verdict::worst(self.dpis.iter().filter_map(DpiResult::verdict))
     }
 
-    /// «Совпал с допуском» при прогоне только на 72 dpi: неверная цифра мелкого
-    /// текста при 72 dpi проходит сдвигами (З7).
+    /// 'Match within tolerance' in a run at 72 dpi only: a wrong digit of small text at 72 dpi
+    /// passes through the shifts (Z7).
     pub fn only_72(&self) -> bool {
         self.verdict() == Some(Verdict::Tolerance) && self.dpis.iter().all(|d| d.dpi <= 72)
     }
 }
 
-/// Что прогнать.
+/// What to run.
 pub struct Plan<'a> {
     pub cache: &'a Cache,
     pub store: &'a Store,
     pub rows: &'a [Row],
-    /// По рецепту на разрешение.
+    /// By a recipe per resolution.
     pub recipes: &'a [Recipe],
-    /// `None` — только эталоны (`ref`).
+    /// `None` — only references (`ref`).
     pub side: Option<&'a dyn Side>,
     pub thresholds: &'a Thresholds,
     pub jobs: usize,
-    /// Построчные итоги с продолжением после обрыва (бриф S1-36, Р8 (в)).
+    /// Per-line results with resuming after an interruption (brief S1-36, R8 (v)).
     pub progress: Option<&'a Progress>,
 }
 
@@ -276,7 +287,7 @@ struct Task<'a> {
     number: u32,
 }
 
-/// Прогнать план. Ошибка кеша или запуска в любой задаче — ошибка всего прогона.
+/// Run the plan. A cache or launch error in any task is an error of the whole run.
 pub fn execute(plan: &Plan<'_>) -> Result<Vec<PageResult>, Error> {
     execute_with(plan, &Stream::default())
 }
@@ -360,7 +371,8 @@ pub fn execute_with(plan: &Plan<'_>, stream: &Stream) -> Result<Vec<PageResult>,
             })
             .collect(),
     );
-    // Большие страницы (кадр gs больше порога) — по одной, без соседей (Р8 (ж)).
+    // Large pages (a gs frame greater than the threshold) — one at a time, without neighbours (R8
+    // (zh)).
     let big = std::sync::RwLock::new(());
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
@@ -387,8 +399,9 @@ pub fn execute_with(plan: &Plan<'_>, stream: &Stream) -> Result<Vec<PageResult>,
                     let size = plan
                         .side
                         .and_then(|side| side.page_pixels(task.input, task.number, recipe));
-                    // Без размера (`ref`, сторона без геометрии) кадр `single` — тоже по
-                    // одной: пик однопроходного gs не оценить (ревью диффа посадки 1, Ж4).
+                    // Without a size (`ref`, a side without geometry) the frame `single` is also
+                    // one at a time: the peak of the single-pass gs cannot be estimated (diff
+                    // review of part 1, Zh4).
                     let large = match size {
                         Some((w, h)) => recipe.device.banded(w, h),
                         None => Frame::choose(recipe.device, recipe.dpi, None) != Frame::Recipe,
@@ -430,7 +443,7 @@ pub fn execute_with(plan: &Plan<'_>, stream: &Stream) -> Result<Vec<PageResult>,
     });
     let slots = slots
         .into_inner()
-        .map_err(|_| Error::new("run", "поток прогона упал"))?;
+        .map_err(|_| Error::new("run", "the run thread failed"))?;
     let mut done: Vec<Vec<Option<DpiResult>>> = pages
         .iter()
         .map(|p| {
@@ -449,7 +462,7 @@ pub fn execute_with(plan: &Plan<'_>, stream: &Stream) -> Result<Vec<PageResult>,
                 }
             }
             Some(Err(error)) => return Err(error),
-            None => return Err(Error::new("run", "прогон остановлен")),
+            None => return Err(Error::new("run", "the run was stopped")),
         }
     }
     for (page, results) in pages.iter_mut().zip(done) {
@@ -460,15 +473,15 @@ pub fn execute_with(plan: &Plan<'_>, stream: &Stream) -> Result<Vec<PageResult>,
     Ok(pages)
 }
 
-/// Замок больших страниц: большая — одна, прочие — вместе.
+/// Lock of large pages: a large one is alone, the others go together.
 #[allow(dead_code)]
 enum Lock<'a> {
     Read(std::sync::LockResult<std::sync::RwLockReadGuard<'a, ()>>),
     Write(std::sync::LockResult<std::sync::RwLockWriteGuard<'a, ()>>),
 }
 
-/// Задача «страница × разрешение»: кадр эталона — до gs (Р8 (а)); `size` — размер растра
-/// по геометрии стороны, если она его знает.
+/// Task 'page × resolution': the reference frame — before gs (R8 (a)); `size` is the raster size by
+/// the geometry of the side, if it knows it.
 fn job(
     plan: &Plan<'_>,
     stream: (&Stream, u64),
@@ -483,7 +496,8 @@ fn job(
     }
 }
 
-/// Прежний рецепт (`-dMaxBitmap=2·10⁹`, начальный кадр Letter): ключи, кеш и итог прежние.
+/// Earlier recipe (`-dMaxBitmap=2·10⁹`, initial frame Letter): the keys, the cache and the result
+/// are as before.
 fn job_recipe(
     plan: &Plan<'_>,
     input: &Input,
@@ -510,7 +524,7 @@ fn job_recipe(
         frame: None,
     };
     let started = Instant::now();
-    // Композит эталона нужен только для сравнения: `ref` его не читает (Р14).
+    // The reference composite is needed only for the comparison: `ref` does not read it (R14).
     let reference = match plan.side {
         Some(_) => crate::reference_full(plan.cache, input, page, recipe),
         None => crate::reference(plan.cache, input, page, recipe),
@@ -526,8 +540,8 @@ fn job_recipe(
         Err(RefError::Cache(error)) => return Err(error),
     };
     result.complaint = Some(complaint);
-    // Кадр страницы больше `-dMaxBitmap`: gs рисовал полосами — эталон не однопроходный,
-    // страница не сверяется и ошибкой движка не считается (Н5).
+    // The page frame is greater than `-dMaxBitmap`: gs drew in bands — the reference is not
+    // single-pass, the page is not compared and is not counted as an engine error (N5).
     if recipe.device.banded(reference.width, reference.height) {
         result.outcome = Outcome::Banded;
         return Ok(result);
@@ -537,8 +551,8 @@ fn job_recipe(
         return Ok(result);
     };
     let started = Instant::now();
-    // Маска «плавного цвета» — если сторона её даёт (Р12 S1-19); счёт «по стандарту» и
-    // его виды — если сторона их ведёт (S1-24; S1-39, Р6).
+    // The 'smooth colour' mask — if the side gives it (R12 of S1-19); the 'by the standard' count
+    // and its kinds — if the side keeps them (S1-24; S1-39, R6).
     let (rendered, side_rss) = sampled(|| side.render_standard(input, page, recipe));
     result.times.side = started.elapsed();
     result.times.side_rss = side_rss;
@@ -585,7 +599,7 @@ fn job_recipe(
     Ok(result)
 }
 
-/// Итог `ref`: размер, разрядность и хеши плоскостей эталона.
+/// Result of `ref`: the size, bit depth and hashes of the reference planes.
 fn built(reference: &crate::Rendered) -> Outcome {
     Outcome::Built {
         size: (reference.width, reference.height),
@@ -600,8 +614,8 @@ fn built(reference: &crate::Rendered) -> Outcome {
     }
 }
 
-/// Наибольший RSS процесса стенда за время `work` (опрос `ps` раз в 250 мс, бриф S1-36,
-/// Р8 (в)): у стороны в процессе — её рендер вместе со всем, что держит стенд.
+/// The largest RSS of the stand process during `work` (a `ps` poll every 250 ms, brief S1-36, R8
+/// (v)): for a side in the process — its render together with everything the stand holds.
 fn sampled<T>(work: impl FnOnce() -> T) -> (T, u64) {
     let stop = AtomicBool::new(false);
     let peak = std::sync::atomic::AtomicU64::new(0);
@@ -627,13 +641,14 @@ fn sampled<T>(work: impl FnOnce() -> T) -> (T, u64) {
     (out, peak.load(Ordering::Relaxed))
 }
 
-/// Эталон или итог «нет эталона».
+/// The reference or the result 'no reference'.
 enum Got {
     Ref(Fetched),
     No(&'static str, bool),
 }
 
-/// Эталон рецепта; `composite` — с композитом `tiffsep` (нужен только сравнению, Р14).
+/// Reference of the recipe; `composite` — with the `tiffsep` composite (needed only for the
+/// comparison, R14).
 fn get(
     plan: &Plan<'_>,
     input: &Input,
@@ -648,28 +663,28 @@ fn get(
     }
 }
 
-/// Эталон итога высокого разрешения (Р8 (б)).
+/// Reference of the result of high resolution (R8 (b)).
 struct Judged {
     reference: crate::Rendered,
-    /// Сравнение стороны с ним; `None` — у `ref`.
+    /// Comparison of the side with it; `None` — for `ref`.
     compared: Option<UnitResults>,
     note: FrameNote,
     complaint: bool,
     peak: u64,
 }
 
-/// Признак, по которому арбитр запускает полосы: недостающий или лишний файл, «настоящие»
-/// области или пометка «краска» у стороны против однопроходного (Р8 (б)).
+/// The sign by which the arbiter starts the bands: a missing or extra file, 'real' regions or the
+/// mark 'colourant' on the side against the single-pass one (R8 (b)).
 fn suspicious(compared: &UnitResults) -> bool {
     !compared.plates_equal || compared.units.iter().any(|u| u.real > 0 || u.marks.ink)
 }
 
-/// «Ленивый арбитр» (Р8 (б)): однопроходный эталон `single` (кадр [`Frame::Single`]) против
-/// рендера стороны; полосы — за бюджетом gs, по пометке кеша «неполон», при отказе
-/// однопроходного gs (`gs.error`, `gs.memory`; ревью диффа посадки 1, вопрос 1) или по
-/// признаку. Эталон итога — переносом, без копии; однопроходный отпускается до чтения
-/// полос с композитом, полосы для арбитра — без композита (ревью диффа посадки 1, С1).
-/// `Err((код, жалоба))` — нет эталона.
+/// The 'lazy arbiter' (R8 (b)): the single-pass reference `single` (frame [`Frame::Single`])
+/// against the render of the side; the bands — beyond the gs budget, by the cache mark
+/// 'incomplete', on a refusal of the single-pass gs (`gs.error`, `gs.memory`; diff review of part
+/// 1, question 1) or by a sign. The reference of the result is moved, not copied; the single-pass
+/// one is released before reading the bands with the composite, the bands for the arbiter are
+/// without the composite (diff review of part 1, S1). `Err((code, complaint))` — no reference.
 fn judge(
     plan: &Plan<'_>,
     input: &Input,
@@ -685,8 +700,9 @@ fn judge(
     let first = match note.over_budget {
         true => None,
         false => match get(plan, input, page, single, ours.is_some())? {
-            // Пометка кеша — сохранённое решение арбитра (ревью диффа посадки 1, Ж1); без
-            // стороны эталон — полосы целиком, со стороной — по пластинам (ниже).
+            // The cache mark is the saved decision of the arbiter (diff review of part 1, Zh1);
+            // without a side the reference is the bands as a whole, with a side — by plates
+            // (below).
             Got::Ref(found) if found.incomplete && ours.is_none() => {
                 note = note.settle(Decision::Incomplete);
                 None
@@ -734,7 +750,8 @@ fn judge(
         complaint: found.complaint,
         peak,
     };
-    // Однопроходный с пометкой «неполон» — сразу к полосам: решение уже принято (Ж1).
+    // The single-pass one with the mark 'incomplete' — straight to the bands: the decision is
+    // already made (Zh1).
     let marked = found.incomplete;
     let compared = match marked {
         true => None,
@@ -749,12 +766,13 @@ fn judge(
     let other = match get(plan, input, page, &bands, plan.cache.no_cache())? {
         Got::Ref(other) => other,
         Got::No(code, complaint) => match compared {
-            // Полос нет — итог по однопроходному, с отметкой (ревью диффа посадки 1, Ж8).
+            // No bands — the result is by the single-pass one, with a note (diff review of part 1,
+            // Zh8).
             Some(compared) => {
                 let note = note.settle(Decision::NoBands);
                 return Ok(Ok(keep(found, compared, note, peak)));
             }
-            // Однопроходный помечен «неполон», полос нет — нет эталона.
+            // The single-pass one is marked 'incomplete', no bands — no reference.
             None => return Ok(Err((code, complaint))),
         },
     };
@@ -766,7 +784,7 @@ fn judge(
     };
     note = note.settle(decision);
     if decision == Decision::Unexplained {
-        // Сторона против полос — в `report.md` (ревью диффа посадки 1, вопрос 3).
+        // Side against the bands — in `report.md` (diff review of part 1, question 3).
         note.side_bands = Some(compare(&other.rendered).verdict());
     }
     if note.reference == Frame::Single
@@ -777,10 +795,11 @@ fn judge(
     if !marked {
         plan.cache.mark_incomplete(input, page, single)?;
     }
-    // Эталон по пластинам (вопрос 2, решение координатора 6): целые пластины
-    // однопроходного — его, прочие и композит — полос.
+    // Reference by plates (question 2, coordinator's decision 6): whole plates of the single-pass
+    // one — its own, the others and the composite — of the bands.
     let kept = arbiter::intact(found.rendered, &other.rendered, &arbitration);
-    // Полосы с композитом: без кеша они уже такие, иначе — перечитать запись.
+    // Bands with the composite: without a cache they are already such, otherwise — re-read the
+    // entry.
     if other.rendered.composite.is_some() || single.device != Device::Tiffsep {
         let mut reference = other.rendered;
         note.plates_single = arbiter::mix(&mut reference, kept);
@@ -796,8 +815,9 @@ fn judge(
     with_bands(plan, input, page, &bands, note, peak, Some(ours), kept)
 }
 
-/// Эталон итога — полосы `bands` (Р8 (б), (г)); пластины `kept` однопроходного — вместо
-/// пластин полос с теми же именами (эталон по пластинам, вопрос 2).
+/// The reference of the result is the bands `bands` (R8 (b), (g)); the plates `kept` of the
+/// single-pass one replace the plates of the bands with the same names (reference by plates,
+/// question 2).
 #[allow(clippy::too_many_arguments)]
 fn with_bands(
     plan: &Plan<'_>,
@@ -833,17 +853,18 @@ fn with_bands(
     }
 }
 
-/// Оценка памяти процесса стенда на задачу кадра `single` после рендера стороны, байт
-/// (ревью диффа посадки 1, С2): растр стороны (плоскости, композит, маска) и ещё один
-/// при счёте «по стандарту» (рендер в режиме gs); эталон — плоскости по числу и разрядности
-/// стороны и композит `tiffsep` (4 Б/пкс); полосы арбитра без композита, если
-/// однопроходный в бюджете gs; запас сравнения — 4 Б/пкс (классы, края, обход).
+/// Estimate of the memory of the stand process for a `single` frame task after rendering the side,
+/// bytes (diff review of part 1, S2): the raster of the side (planes, composite, mask) and one more
+/// with the 'by the standard' count (the render in the gs mode); the reference — planes by the
+/// number and bit depth of the side and the `tiffsep` composite (4 B/px); the arbiter bands without
+/// the composite, if the single-pass one is within the gs budget; the comparison reserve — 4 B/px
+/// (classes, edges, traversal).
 ///
-/// `held` — RSS процесса после рендера стороны (0 — не замерен): вместо растра стороны,
-/// если больше. Распределитель macOS держит освобождённые большие блоки в RSS (кеш
-/// больших блоков: `b2-03` при 600 dpi — 11,8 ГБ после освобождения растра стороны,
-/// `measurements.md`), а сторож машины считает RSS; с `MallocLargeCache=0` RSS ≈ живая
-/// память.
+/// `held` is the RSS of the process after rendering the side (0 — not measured): instead of the
+/// raster of the side, if greater. The macOS allocator keeps freed large blocks in RSS (a cache of
+/// large blocks: `b2-03` at 600 dpi — 11.8 GB after freeing the raster of the side,
+/// `measurements.md`), and the machine watchdog counts RSS; with `MallocLargeCache=0` RSS ≈ live
+/// memory.
 fn stand_bytes(single: &Recipe, ours: &Ours<'_>, gs_memory: u64, held: u64) -> u64 {
     let r = ours.rendered;
     let area = r.area();
@@ -871,13 +892,14 @@ fn stand_bytes(single: &Recipe, ours: &Ours<'_>, gs_memory: u64, held: u64) -> u
         .saturating_add(area.saturating_mul(4))
 }
 
-/// Ключ эталона итога: полосы — их ключ (ревью диффа посадки 1, мелочи).
+/// Key of the reference of the result: for the bands — their key (diff review of part 1, minor
+/// points).
 fn reference_key(single: &Recipe, note: FrameNote) -> String {
     single.with_frame(note.reference).key()
 }
 
-/// Кадр `single` (600 dpi и выше или большой кадр): эталон — по арбитру (Р8 (б)), двойник —
-/// под арбитром (Р8 (а)).
+/// Frame `single` (600 dpi and above or a large frame): the reference is by the arbiter (R8 (b)),
+/// the twin is under the arbiter (R8 (a)).
 fn job_single(
     plan: &Plan<'_>,
     (stream, spool): (&Stream, u64),
@@ -929,7 +951,7 @@ fn job_single(
         result.outcome = built(&judged.reference);
         return Ok(result);
     };
-    // Сторона — до эталона: арбитру нужно её сравнение с однопроходным.
+    // The side — before the reference: the arbiter needs its comparison with the single-pass one.
     let started = Instant::now();
     let (rendered, side_rss) = sampled(|| side.render_standard(input, page, recipe));
     result.times.side = started.elapsed();
@@ -957,7 +979,7 @@ fn job_single(
         cid_font: gate.cid_font,
         symbol_fonts: gate.symbol_fonts,
     };
-    // Бюджет процесса стенда — до gs (С2), с памятью, которую процесс уже держит.
+    // The budget of the stand process — before gs (S2), with the memory the process already holds.
     let held = crate::gs::rss(std::process::id()).unwrap_or(0);
     if stand_bytes(&single, &ours, plan.cache.gs_memory(), held) > plan.cache.stand_memory() {
         result.outcome = Outcome::NoReference("stand.limit");
@@ -999,9 +1021,9 @@ fn job_single(
     Ok(result)
 }
 
-/// Сравнение страницы: при рецепте со сглаживанием (`aa 4`) — класс «край сглаживания»
-/// ([`crate::aa::compare_aa_units`], бриф S1-21, Р13; ревью диффа части 3, М1), иначе —
-/// классы пластин с маской «плавного цвета».
+/// Comparison of a page: with a recipe with anti-aliasing (`aa 4`) — the class 'anti-aliasing edge'
+/// ([`crate::aa::compare_aa_units`], brief S1-21, R13; diff review of part 3, M1), otherwise — the
+/// plate classes with the 'smooth colour' mask.
 fn compare_page(
     rendered: &crate::Rendered,
     reference: &crate::Rendered,
@@ -1016,19 +1038,20 @@ fn compare_page(
     }
 }
 
-/// Рендер стороны для сверки с эталоном и двойником.
+/// Render of the side for comparison with the reference and the twin.
 struct Ours<'a> {
     rendered: &'a crate::Rendered,
     smooth: Option<&'a crate::smooth::Smooth>,
     by_standard: u64,
-    /// TTF подстановки CID стороны ([`crate::side::ByStandard::cid_font`]): двойник с ним.
+    /// The TTF of the CID substitution of the side ([`crate::side::ByStandard::cid_font`]): a twin
+    /// with it.
     cid_font: Option<std::sync::Arc<[u8]>>,
-    /// Символьные шрифты стороны ([`crate::side::ByStandard::symbol_fonts`]): двойник с
-    /// ними в карте.
+    /// Symbol fonts of the side ([`crate::side::ByStandard::symbol_fonts`]): a twin with them in
+    /// the map.
     symbol_fonts: Vec<crate::fonts::SymbolFont>,
 }
 
-/// Страница задачи: план, сторона, вход, номер, рецепт разрешения.
+/// Page of a task: the plan, the side, the input, the number, the recipe of the resolution.
 struct Page<'a> {
     plan: &'a Plan<'a>,
     side: &'a dyn Side,
@@ -1037,20 +1060,20 @@ struct Page<'a> {
     recipe: &'a Recipe,
 }
 
-/// Откуда эталон-двойник (ревью диффа посадки 1, Ж6): прежний рецепт или кадр `single` под
-/// арбитром (Р8 (а)) — с размером стороны для оценки пика.
+/// Where the twin reference comes from (diff review of part 1, Zh6): the earlier recipe or the
+/// frame `single` under the arbiter (R8 (a)) — with the size of the side for the peak estimate.
 #[derive(Clone, Copy)]
 enum Source {
     Recipe,
     Single(Option<(u32, u32)>),
 }
 
-/// Общий хвост сверки (ревью диффа посадки 1, Ж6): вырезки, рендер в режиме gs при счёте
-/// «по стандарту» (S1-24), эталон-двойник у не равной эталону страницы, которую gs
-/// подгоняет под формат (`research/25` §24), где сторона подставила невстроенный
-/// CID-шрифт своим TTF (бриф S1-41, Р8) или невстроенные `Symbol` и `ZapfDingbats` своими
-/// программами Type 1 (бриф S1-74, П2, Р2) — один двойник со всеми изменениями. Эталон
-/// отпускается до двойника (С1).
+/// Common tail of the comparison (diff review of part 1, Zh6): excerpts, the render in the gs mode
+/// with the 'by the standard' count (S1-24), the twin reference for a page not equal to the
+/// reference that gs fits to a format (`research/25` §24), where the side substituted a
+/// non-embedded CID font with its TTF (brief S1-41, R8) or the non-embedded `Symbol` and
+/// `ZapfDingbats` with its Type 1 programs (brief S1-74, P2, R2) — one twin with all the changes.
+/// The reference is released before the twin (S1).
 fn finish(
     at: &Page<'_>,
     ours: &Ours<'_>,
@@ -1074,8 +1097,8 @@ fn finish(
     if unequal {
         let media = at.side.gs_media(at.input, at.page, at.recipe);
         let cid = ours.cid_font.clone().map(CidFont::new);
-        // Символьные шрифты — строки карты: рецепт без карты их не примет (`Recipe::check`),
-        // двойника с ними у него нет.
+        // Symbol fonts are map lines: a recipe without a map will not accept them
+        // (`Recipe::check`), it has no twin with them.
         let symbol = match at.recipe.fonts {
             true => ours.symbol_fonts.clone(),
             false => Vec::new(),
@@ -1093,9 +1116,10 @@ fn finish(
     Ok(())
 }
 
-/// Итог рендера в режиме gs против эталона (S1-24): только при счёте «по стандарту» у
-/// сравнения «расхождение» или «совпал с допуском»; `None` — не сверялось или режима нет.
-/// Время рендера — стороне, сравнения — сравнению.
+/// Result of the render in the gs mode against the reference (S1-24): only when the 'by the
+/// standard' count is present and the comparison is a 'divergence' or 'match within tolerance';
+/// `None` — not compared or there is no mode. The render time goes to the side, the comparison time
+/// to the comparison.
 fn gs_mode(
     at: &Page<'_>,
     by_standard: u64,
@@ -1128,11 +1152,12 @@ fn gs_mode(
     verdict
 }
 
-/// Сверка с эталоном-двойником: тот же рецепт с записью 0 носителей = P, где gs страницу
-/// не подгоняет (`research/25` §24), и (или) с TTF подстановки CID стороны (бриф S1-41,
-/// Р8), и (или) с символьными шрифтами стороны в карте (бриф S1-74, П2, Р2); у кадра
-/// `single` — под арбитром (Р8 (а)). Итог — как у основного эталона, с режимом gs при
-/// счёте «по стандарту». Нет эталона-двойника — `Err` с кодом причины.
+/// Comparison with the twin reference: the same recipe with the record 0 of media = P, where gs
+/// does not fit the page (`research/25` §24), and (or) with the TTF of the CID substitution of the
+/// side (brief S1-41, R8), and (or) with the symbol fonts of the side in the map (brief S1-74, P2,
+/// R2); for the frame `single` — under the arbiter (R8 (a)). The result is as for the main
+/// reference, with the gs mode when the 'by the standard' count is present. No twin reference —
+/// `Err` with the reason code.
 fn twin(
     at: &Page<'_>,
     media: Option<crate::Media>,
@@ -1206,8 +1231,8 @@ mod tests {
         }
     }
 
-    /// Разрешение: сторона `side` против эталона `reference`, счёт «по стандарту» и
-    /// рендер в режиме gs `gs` (сравнивается с эталоном, как в `job`).
+    /// Resolution: the side `side` against the reference `reference`, the 'by the standard' count
+    /// and the render in the gs mode `gs` (compared with the reference, as in `job`).
     fn dpi(side: &[u8], reference: &[u8], by_standard: u64) -> DpiResult {
         dpi_gs(side, reference, by_standard, Some(reference))
     }
@@ -1235,7 +1260,7 @@ mod tests {
         }
     }
 
-    /// RGB-растр 3 × `rows`: в строке 0 | `mid` | 255.
+    /// RGB raster 3 × `rows`: in row 0 | `mid` | 255.
     fn rgb_edge(rows: u32, mid: u8) -> Rendered {
         let channel = |name: &[u8]| Plane {
             name: name.to_vec(),
@@ -1251,9 +1276,9 @@ mod tests {
         }
     }
 
-    /// Рецепт со сглаживанием (`aa 4`) сверяется классом «край сглаживания»: полутон края
-    /// на 32 выше — «совпал с допуском»; тот же растр без сглаживания — «расхождение»
-    /// (сдвиг края его не объясняет). Бриф S1-21, Р13.
+    /// A recipe with anti-aliasing (`aa 4`) is compared by the class 'anti-aliasing edge': an edge
+    /// halftone greater by 32 — 'match within tolerance'; the same raster without anti-aliasing —
+    /// 'divergence' (an edge shift does not explain it). Brief S1-21, R13.
     #[test]
     fn aa_recipe_uses_the_edge_class() {
         let t = Thresholds::default();
@@ -1269,9 +1294,10 @@ mod tests {
         assert!(compared.units[0].marks.aa_sign.is_some());
     }
 
-    /// Эталон-двойник (`research/25` §24): у не равной эталону страницы, которую gs
-    /// подгоняет под формат, итог — сверка с двойником; равен — «по стандарту», иначе —
-    /// итог двойника; равная эталону страница и страница без двойника — прежний итог.
+    /// Twin reference (`research/25` §24): for a page not equal to the reference that gs fits to a
+    /// format, the result is the comparison with the twin; equal — 'by the standard', otherwise —
+    /// the result of the twin; a page equal to the reference and a page without a twin — the
+    /// earlier result.
     #[test]
     fn twin_replaces_unequal_verdict() {
         let reference = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -1300,8 +1326,9 @@ mod tests {
         );
     }
 
-    /// Двойник с подстановкой CID (бриф S1-41, Р8): равен — «по решению», иначе — итог
-    /// двойника; равная эталону страница — «совпал»; двойник не принят — итог прежний.
+    /// Twin with CID substitution (brief S1-41, R8): equal — 'by decision', otherwise — the result
+    /// of the twin; a page equal to the reference — 'match'; the twin is not accepted — the result
+    /// is as before.
     #[test]
     fn cid_twin_gives_decision() {
         let reference = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -1328,14 +1355,14 @@ mod tests {
             with(&reference, Some(Verdict::Divergence)).verdict(),
             Some(Verdict::Match)
         );
-        // «По решению» хуже «по стандарту», лучше «не умеем» и «разбора».
+        // 'By decision' is worse than 'by the standard', better than 'not ready' and 'review'.
         assert!(Verdict::Decision < Verdict::Standard && Verdict::Decision > Verdict::NotReady);
         assert!(Verdict::Decision > Verdict::Review && Verdict::Decision < Verdict::Bands);
     }
 
-    /// Двойник с символьными шрифтами стороны в карте (бриф S1-74, П2, Р1): равен — «по
-    /// решению», иначе — итог двойника; равная эталону страница — «совпал»; без признака
-    /// равный двойник — «по стандарту», как прежде.
+    /// Twin with the symbol fonts of the side in the map (brief S1-74, P2, R1): equal — 'by
+    /// decision', otherwise — the result of the twin; a page equal to the reference — 'match';
+    /// without the sign an equal twin — 'by the standard', as before.
     #[test]
     fn symbol_twin_gives_decision() {
         let reference = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -1368,11 +1395,12 @@ mod tests {
         );
     }
 
-    /// Итог «по стандарту» (S1-24): разница с эталоном, счёт стороны больше 0 и рендер в
-    /// режиме gs, побайтно равный эталону, — «по стандарту»; режим gs не равен эталону —
-    /// итог его сравнения (ревью диффа шагов 4–5, п. 2); режима нет, его рендер отказал
-    /// (повторное ревью, п. 3) или нет счёта — прежний итог; побайтное равенство — «совпал»
-    /// и со счётом; размер счётом не объясняется.
+    /// Result 'by the standard' (S1-24): a difference from the reference, a side count greater than
+    /// 0 and a render in the gs mode byte-equal to the reference — 'by the standard'; the gs mode
+    /// is not equal to the reference — the result of its comparison (diff review of steps 4–5, item
+    /// 2); there is no mode, its render was refused (repeated review, item 3) or there is no count
+    /// — the earlier result; byte equality — 'match' also with a count; the size is not explained
+    /// by the count.
     #[test]
     fn standard_needs_count_and_difference() {
         let reference = [0, 0, 0, 0, 0, 0, 0, 0];
@@ -1385,7 +1413,8 @@ mod tests {
             dpi(&thick, &reference, 3).verdict(),
             Some(Verdict::Standard)
         );
-        // Режим gs не равен эталону: разница не только в правилах стандарта.
+        // The gs mode is not equal to the reference: the difference is not only in the rules of the
+        // standard.
         let near = [0, 0, 0, 1, 0, 0, 0, 0];
         assert_eq!(
             dpi_gs(&thick, &reference, 3, Some(&thick)).verdict(),
@@ -1399,13 +1428,13 @@ mod tests {
             dpi_gs(&thick, &reference, 3, None).verdict(),
             Some(Verdict::Divergence)
         );
-        // Отказ рендера в режиме gs итог не подменяет.
+        // A refusal of the render in the gs mode does not replace the result.
         for refusal in [Verdict::NotReady, Verdict::SideRefusal] {
             let mut refused = dpi(&thick, &reference, 3);
             refused.gs_mode = Some(refusal);
             assert_eq!(refused.verdict(), Some(Verdict::Divergence), "{refusal:?}");
         }
-        // Отличие округлением на 1 — «совпал с допуском», со счётом — «по стандарту».
+        // A rounding difference of 1 — 'match within tolerance', with a count — 'by the standard'.
         let rounded = [0, 1, 0, 0, 0, 0, 0, 0];
         assert_eq!(
             dpi(&rounded, &reference, 0).verdict(),
@@ -1428,7 +1457,8 @@ mod tests {
             dpi(&wider, &reference, 3).verdict(),
             Some(Verdict::Divergence)
         );
-        // Худший итог страницы: «расхождение» без счёта хуже «по стандарту».
+        // The worst result of a page: a 'divergence' without a count is worse than 'by the
+        // standard'.
         let page = PageResult {
             line: 1,
             name: "a".into(),
@@ -1453,8 +1483,8 @@ mod frame_tests {
     use crate::classes::compare;
     use crate::{Plane, Rendered, Samples};
 
-    /// Полосы ширины 4 через 8 px на 64 × 64; в правой половине (`grow`) правый край каждой
-    /// полосы сдвинут на +1 px.
+    /// Bands of width 4 every 8 px on 64 × 64; in the right half (`grow`) the right edge of each
+    /// band is shifted by +1 px.
     fn bars(grow: bool) -> Rendered {
         let ink = (0..64 * 64)
             .map(|i| {
@@ -1476,10 +1506,11 @@ mod frame_tests {
         }
     }
 
-    /// Бриф S1-36, Р8 (г), A10: эталон — полосы gs; сторона — «сдвиг края» одного знака по
-    /// всей правой половине. Каждый пиксель — «сдвиг», но знаковый тест остаётся: итог —
-    /// «расхождение», не «сверено с полосами gs»; без знакового теста (порог больше любой
-    /// группы) — получился бы «сверено с полосами gs». Сдвиг без перекоса — «сверено».
+    /// Brief S1-36, R8 (g), A10: the reference is the gs bands; the side — an 'edge shift' of one
+    /// sign over the whole right half. Each pixel is a 'shift', but the sign test remains: the
+    /// result is 'divergence', not 'checked against gs bands'; without the sign test (a threshold
+    /// greater than any group) it would be 'checked against gs bands'. A shift without a skew —
+    /// 'checked'.
     #[test]
     fn bands_verdict_keeps_sign_test() {
         let note = FrameNote {
@@ -1500,10 +1531,11 @@ mod frame_tests {
         };
         let compared = compare(&bars(true), &bars(false), &blind);
         assert_eq!(note.verdict(compared.verdict()), Verdict::Bands);
-        // Совпал побайтно — всё равно «сверено с полосами gs».
+        // Byte-equal — still 'checked against gs bands'.
         let same = compare(&bars(false), &bars(false), &t);
         assert_eq!(note.verdict(same.verdict()), Verdict::Bands);
-        // Однопроходный эталон — итог сравнения; «разбор» — при решении арбитра.
+        // Single-pass reference — the result of the comparison; 'review' — at the arbiter's
+        // decision.
         let single = FrameNote::new();
         assert_eq!(single.verdict(same.verdict()), Verdict::Match);
         let review = FrameNote {
@@ -1513,10 +1545,11 @@ mod frame_tests {
         assert_eq!(review.verdict(same.verdict()), Verdict::Review);
     }
 
-    /// Решение после однопроходного — путь эталона итога (ревью диффа посадки 1, Ж3,
-    /// вопрос 1, Ж8): «неполон» и отказ однопроходного gs — полосы и счёт
-    /// `gs.single_incomplete`, итог «сверено с полосами gs»; «цел» и «полос нет» —
-    /// однопроходный, итог сравнения; «разбор» — однопроходный, итог «разбор».
+    /// The decision after the single-pass one is the path of the result reference (diff review of
+    /// part 1, Zh3, question 1, Zh8): 'incomplete' and a refusal of the single-pass gs — the bands
+    /// and the count `gs.single_incomplete`, the result 'checked against gs bands'; 'intact' and
+    /// 'no bands' — the single-pass one, the result of the comparison; 'review' — the single-pass
+    /// one, the result 'review'.
     #[test]
     fn settle_picks_reference() {
         let t = Thresholds::default();
@@ -1539,8 +1572,9 @@ mod frame_tests {
         assert_eq!(note.verdict(same), Verdict::Review);
     }
 
-    /// Оценка памяти стенда (С2): полосы арбитра — только если однопроходный в бюджете gs
-    /// (разница — плоскости стороны); рендер в режиме gs — ещё один растр стороны.
+    /// Estimate of the stand memory (S2): the arbiter bands — only if the single-pass one is within
+    /// the gs budget (the difference is the planes of the side); a render in the gs mode — one more
+    /// raster of the side.
     #[test]
     fn stand_bytes_follows_arbiter_and_gs_mode() {
         let r = bars(false);
@@ -1557,12 +1591,12 @@ mod frame_tests {
         let over = stand_bytes(&single, &ours(0), 0, 0);
         assert_eq!(with - over, plates);
         assert_eq!(stand_bytes(&single, &ours(1), u64::MAX, 0) - with, plates);
-        // Память процесса больше растра стороны (одна пластина, без композита и маски) —
-        // вместо него; меньше — не в счёт.
+        // The process memory is greater than the raster of the side (one plate, without composite
+        // and mask) — instead of it; smaller — not counted.
         let side = plates;
         assert_eq!(stand_bytes(&single, &ours(0), 0, side + 7) - over, 7);
         assert_eq!(stand_bytes(&single, &ours(0), 0, side - 7), over);
-        // Эталон `tiffsep` — с композитом 4 Б/пкс, у `psdcmyk16` композита нет.
+        // The `tiffsep` reference — with a composite of 4 B/px, `psdcmyk16` has no composite.
         let psd = Recipe {
             device: Device::Psdcmyk16,
             ..single.clone()
@@ -1577,10 +1611,10 @@ mod frame_tests {
     fn suspicious_on_real_ink_or_plates() {
         let t = Thresholds::default();
         assert!(!suspicious(&compare(&bars(false), &bars(false), &t)));
-        // Полосы правой половины толще: краски больше на 6 % — пометка «краска».
+        // The bands of the right half are thicker: 6 % more colourant — the mark 'colourant'.
         assert!(suspicious(&compare(&bars(true), &bars(false), &t)));
-        // Сдвиг полосы целиком (вдали от края растра): краска та же, настоящих нет — не
-        // признак.
+        // A shift of a whole band (far from the raster edge): the colourant is the same, there are
+        // no real pixels — not a sign.
         let at = |from: usize| {
             let mut r = bars(false);
             r.plates[0].ink = Samples::U8(

@@ -1,9 +1,10 @@
-//! `gsref` — стенд сверки с Ghostscript (бриф S1-13); разбор и прогон — `gsref::cli`.
+//! `gsref` — the stand for comparing with Ghostscript (brief S1-13); parsing and the run —
+//! `gsref::cli`.
 //!
-//! Коды выхода `run` — по худшему итогу, проверка по порядку: 1 — есть «расхождение» или
-//! «отказ стороны»; иначе 7 — «разбор»; 3 — «нет эталона»; 4 — «не умеем»; 5 — «gs
-//! полосами»; 9 — «по решению»; 6 — «по стандарту»; 8 — «сверено с полосами gs»; иначе 0;
-//! 2 — прогон невозможен. `ref`: 0, 3, 2.
+//! Exit codes of `run` — by the worst result, checked in order: 1 — there is a 'divergence' or
+//! 'side refusal'; otherwise 7 — 'review'; 3 — 'no reference'; 4 — 'not ready'; 5 — 'gs bands'; 9 —
+//! 'by decision'; 6 — 'by the standard'; 8 — 'checked against gs bands'; otherwise 0; 2 — the run
+//! is impossible. `ref`: 0, 3, 2.
 #![deny(unsafe_code)]
 
 use std::process::ExitCode;

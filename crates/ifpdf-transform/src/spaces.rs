@@ -1,8 +1,8 @@
-//! Объекты пространств П1б (бриф П1б, пп. 2, 4): правила — отдельными функциями (их зовёт
-//! S1-54 Ч3). Цвет — тем же путём, что рендер: запись Indexed переводит `Converter` через
-//! само пространство Indexed (лист базы — в режиме базы Indexed: байт записи в диапазон
-//! базы, путь C), а не через базу как цвет пространства — иначе база Lab читала бы байт/255
-//! как L в [0, 1].
+//! Objects of P1b spaces (brief P1b, items 2, 4): the rules as separate functions (called by S1-54
+//! Ch3). The colour goes by the same path as the render: an Indexed entry is converted by
+//! `Converter` through the Indexed space itself (the base leaf in Indexed base mode: the entry byte
+//! into the range of the base, path C), not through the base as a colour of a space — otherwise a
+//! Lab base would read the byte/255 as L in [0, 1].
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -16,11 +16,11 @@ use crate::numbers;
 use crate::pass::{Colors, FunctionUse, Kind, TableUse, contains_ref};
 use crate::plan::Model;
 
-/// Таблица Indexed `space` (база переводится, бриф П1б, п. 2) над DeviceCMYK при намерении
-/// `intent`: запись i — пластины рендера исходника для индекса i, байт — ближайший к пластине
-/// по чтению рендера путём C ([`numbers::table_byte`]); итог — (hival + 1)·4 байт. `Ok(Err(вид))` — отказ
-/// `transform.not_ready` с этим видом (короткая таблица; ICC-серое базы при
-/// `override_embedded`).
+/// The Indexed table `space` (the base is converted, brief P1b, item 2) over DeviceCMYK at the
+/// intent `intent`: entry i — the render plates of the source for index i, the byte — the one
+/// nearest to the plate by the render's reading through path C ([`numbers::table_byte`]); the
+/// result — (hival + 1)·4 bytes. `Ok(Err(kind))` — the refusal `transform.not_ready` with this kind
+/// (a short table; an ICC gray base under `override_embedded`).
 pub(crate) fn indexed_cmyk(
     colors: &mut Colors<'_>,
     space: &Arc<ColorSpace>,
@@ -59,26 +59,27 @@ pub(crate) fn indexed_cmyk(
     Ok(Ok(table))
 }
 
-/// Новая выборка запасного DeviceCMYK (бриф П1б, п. 4, §7.10.2): `/Size` — `m` на каждый из
-/// `inputs` входов, отсчёты 16 бит big-endian по 4 выхода, первый вход быстрее.
+/// A new sample of a DeviceCMYK alternate (brief P1b, item 4, §7.10.2): `/Size` — `m` for each of
+/// the `inputs` inputs, samples of 16 bits big-endian, 4 outputs each, the first input varies
+/// fastest.
 #[derive(Clone, Debug)]
 pub(crate) struct Sampled {
     pub inputs: usize,
-    /// Outputs: 4 for a DeviceCMYK alternate; the model's components for a shading (П3).
+    /// Outputs: 4 for a DeviceCMYK alternate; the model's components for a shading (P3).
     pub outputs: usize,
     /// `/Domain` (2 numbers per input); empty: `[0 1]` per input.
     pub domain: Vec<f64>,
     pub m: u32,
-    /// Отсчёты — общим `Arc`: итог из кэша прохода не копируется при каждой покраске.
+    /// Samples — in a shared `Arc`: the result from the pass cache is not copied at every painting.
     pub data: Arc<[u8]>,
-    /// Порог середин не пройден и на потолке.
+    /// The midpoint threshold is not met even at the ceiling.
     pub ceiling: bool,
-    /// Потолок меньше 8 (n ≥ 7): `transform.sampled`.
+    /// The ceiling is below 8 (n ≥ 7): `transform.sampled`.
     pub coarse: bool,
 }
 
-/// Порядок — по полям (входы, m, отсчёты, флаги); общий `Arc` отсчётов равен себе без
-/// сравнения байт (итог из кэша прохода — тот же `Arc`).
+/// The order is by fields (inputs, m, samples, flags); a shared `Arc` of samples equals itself
+/// without comparing bytes (a result from the pass cache is the same `Arc`).
 impl Ord for Sampled {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.inputs
@@ -122,7 +123,7 @@ impl PartialEq for Sampled {
 impl Eq for Sampled {}
 
 impl Sampled {
-    /// Словарь потока функции типа 0.
+    /// The dictionary of a type 0 function stream.
     pub(crate) fn dict(&self) -> Dict {
         let int = |v: i64| Object::Int(v);
         let unit =
@@ -154,13 +155,14 @@ impl Sampled {
         dict
     }
 
-    /// Поток функции для записи: словарь с `/Filter /FlateDecode` (§7.4.4) и сжатые
-    /// отсчёты — Flate новым компрессором на поток, уровень 6, как прочие новые потоки
-    /// движка (решение координатора по ревью диффа П1б, рд4). При [`PREDICTOR`] — строки
-    /// PNG (§7.4.4.4) по `m` отсчётов первого входа, 4 выхода по 16 бит. В `/DecodeParms` —
-    /// `/Colors 8 /BitsPerComponent 8`: те же 8 байт на отсчёт и те же байты строки, что
-    /// `/Colors 4 /BitsPerComponent 16`, но 16 бит предиктора — с PDF 1.5, а `Colors` больше 4 —
-    /// с PDF 1.3 (ISO 32000-2, табл. 8); заголовок transform не меняет (ревью диффа, рд9).
+    /// The function stream for writing: a dictionary with `/Filter /FlateDecode` (§7.4.4) and
+    /// compressed samples — Flate by a new compressor per stream, level 6, like the other new
+    /// streams of the engine (coordinator's ruling on diff review P1b, rd4). With [`PREDICTOR`] —
+    /// PNG rows (§7.4.4.4) of `m` samples of the first input, 4 outputs of 16 bits. In
+    /// `/DecodeParms` — `/Colors 8 /BitsPerComponent 8`: the same 8 bytes per sample and the same
+    /// row bytes as `/Colors 4 /BitsPerComponent 16`, but 16 bits of the predictor — since PDF 1.5,
+    /// and `Colors` over 4 — since PDF 1.3 (ISO 32000-2, Table 8); transform does not change the
+    /// header (diff review, rd9).
     pub(crate) fn stream(&self) -> std::io::Result<(Dict, Vec<u8>)> {
         use std::io::Write as _;
         let mut dict = self.dict();
@@ -191,21 +193,21 @@ impl Sampled {
     }
 }
 
-/// Предиктор PNG новых функций (§7.4.4.4, тип фильтра строки PNG: 1 Sub, 2 Up, 4 Paeth;
-/// `None` — без предиктора): Paeth — на 78 страницах корпуса байты новых функций меньше на
-/// 57,5 % (Sub — так же, Up — без выигрыша), на синтетике n = 2…4 — меньше всех
-/// (`measurements.md`, «Рд4»; решение координатора — включить при выигрыше ≥ 10 %).
+/// The PNG predictor of the new functions (§7.4.4.4, PNG row filter type: 1 Sub, 2 Up, 4 Paeth;
+/// `None` — no predictor): Paeth — on 78 corpus pages the bytes of the new functions are smaller by
+/// 57.5 % (Sub — the same, Up — no gain), on synthetic n = 2…4 — smaller than all
+/// (`measurements.md`, 'Rd4'; the coordinator's decision — enable at a gain ≥ 10 %).
 const PREDICTOR: Option<u8> = Some(4);
 
-/// Строки PNG фильтра `kind` (1 Sub, 2 Up, 4 Paeth) по `row` байт, `bpp` байт на отсчёт
-/// (8 у запасного DeviceCMYK; 2 на выход модели у шейдинга, П3).
+/// PNG rows of the filter `kind` (1 Sub, 2 Up, 4 Paeth) of `row` bytes, `bpp` bytes per sample
+/// (8 for a DeviceCMYK alternate; 2 per model output for a shading, P3).
 fn png_rows(data: &[u8], row: usize, kind: u8, bpp: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() + data.len() / row);
     let zero = vec![0u8; row];
     let mut above: &[u8] = &zero;
     for line in data.chunks(row) {
         out.push(kind);
-        // Байты: x, a (левее на отсчёт), b (выше), c (выше и левее); вне строки — 0.
+        // Bytes: x, a (left by a sample), b (above), c (above and left); outside the row — 0.
         let left = std::iter::repeat_n(0u8, bpp).chain(line.iter().copied());
         let up_left = std::iter::repeat_n(0u8, bpp).chain(above.iter().copied());
         for (((x, a), b), c) in line.iter().zip(left).zip(above.iter()).zip(up_left) {
@@ -221,7 +223,7 @@ fn png_rows(data: &[u8], row: usize, kind: u8, bpp: usize) -> Vec<u8> {
     out
 }
 
-/// Предсказатель Paeth (PNG, ISO/IEC 15948 §9.4).
+/// The Paeth predictor (PNG, ISO/IEC 15948 §9.4).
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let p = i16::from(a) + i16::from(b) - i16::from(c);
     let (pa, pb, pc) = (
@@ -238,14 +240,14 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
-/// Отказ выборки: `transform.not_ready` с видом или предел работы.
+/// A sample refusal: `transform.not_ready` with a kind, or the work limit.
 #[derive(Debug)]
 pub(crate) enum Refused {
     NotReady(&'static str),
     Limit,
 }
 
-/// Наибольшее m с mⁿ ≤ 2²⁰ (⌊2^(20/n)⌋).
+/// The largest m with mⁿ ≤ 2²⁰ (⌊2^(20/n)⌋).
 pub(crate) fn ceiling(n: usize) -> u32 {
     let fits = |m: u64| {
         (0..n)
@@ -259,8 +261,8 @@ pub(crate) fn ceiling(n: usize) -> u32 {
     m as u32
 }
 
-/// Ряд m (бриф П1б, п. 4): 1 вход — 1 024; n ≥ 2 — 8, 16, 32, … ниже потолка, затем потолок;
-/// потолок < 8 — он один.
+/// The series of m (brief P1b, item 4): 1 input — 1 024; n ≥ 2 — 8, 16, 32, … below the ceiling,
+/// then the ceiling; ceiling < 8 — it alone.
 pub(crate) fn series(n: usize) -> Vec<u32> {
     if n == 1 {
         return vec![1024];
@@ -276,8 +278,8 @@ pub(crate) fn series(n: usize) -> Vec<u32> {
     out
 }
 
-/// Узлы сетки m по n входам (первый вход быстрее): точка `index` — координаты
-/// `(digit + shift) / (m - 1)`.
+/// Grid nodes of m for n inputs (the first input varies fastest): the point `index` — the
+/// coordinates `(digit + shift) / (m - 1)`.
 fn point(index: u64, n: usize, m: u32, cells: u64, shift: f64, out: &mut [f32]) {
     let mut rest = index;
     for slot in out.iter_mut().take(n) {
@@ -287,12 +289,12 @@ fn point(index: u64, n: usize, m: u32, cells: u64, shift: f64, out: &mut [f32]) 
     }
 }
 
-/// Выборка Separation или DeviceN `space` над переводимым запасным при намерении `intent`
-/// (бриф П1б, п. 4): узел — прежняя функция (`ifpdf_color::function`, как рендер) → запасное →
-/// пластины (`Colors::plates`) → отсчёт [`numbers::sample`]; m — наименьшее из [`series`], при
-/// котором в серединах всех ячеек чтение рендера новой выборки (среднее 2ⁿ углов, путь C)
-/// отличается от прямого перевода ≤ 128 на каждой пластине. `work` — остаток работы; итог —
-/// выборка и израсходованная работа (узлы и середины).
+/// A sample of a Separation or DeviceN `space` over a convertible alternate at the intent `intent`
+/// (brief P1b, item 4): a node — the old function (`ifpdf_color::function`, as the render) → the
+/// alternate → plates (`Colors::plates`) → the sample [`numbers::sample`]; m — the smallest of
+/// [`series`] at which, at the midpoints of all cells, the render's reading of the new sample (the
+/// mean of the 2ⁿ corners, path C) differs from the direct conversion by ≤ 128 on every plate.
+/// `work` — the work left; the result — the sample and the work spent (nodes and midpoints).
 pub(crate) fn sampled(
     colors: &mut Colors<'_>,
     space: &ColorSpace,
@@ -440,8 +442,9 @@ pub(crate) fn sampled_parts(
     Ok(Err(Refused::NotReady("empty sampling series")))
 }
 
-/// Чтение рендером новой выборки в середине ячейки `cell`: полилинейная интерполяция
-/// (§7.10.2, `/Order 1`) в середине — среднее 2ⁿ углов; компонента DeviceCMYK → путь C.
+/// The render's reading of a new sample at the midpoint of the cell `cell`: multilinear
+/// interpolation (§7.10.2, `/Order 1`) at the midpoint — the mean of the 2ⁿ corners; a DeviceCMYK
+/// component → path C.
 fn midpoint(samples: &[[u16; 4]], cell: u64, n: usize, m: u32, model: Model) -> [u16; 4] {
     let m = u64::from(m);
     let mut base = 0u64;
@@ -472,13 +475,13 @@ fn midpoint(samples: &[[u16; 4]], cell: u64, n: usize, m: u32, model: Model) -> 
         let c = (acc / corners / 65535.0) as f32;
         match model {
             Model::Cmyk => numbers::read_plate(c),
-            // A gray or RGB component is read as the target group's value (S1-72 Р5).
+            // A gray or RGB component is read as the target group's value (S1-72 R5).
             _ => ifpdf_color::quant::unit(c),
         }
     })
 }
 
-/// Запасное ICCBased с профилем пространства Lab (рендер его не готов, бриф П1б, п. 4).
+/// An ICCBased alternate with a Lab profile space (the render has it not ready, brief P1b, item 4).
 fn is_lab_icc(colors: &Colors<'_>, alternate: &ColorSpace) -> bool {
     let ColorSpace::IccBased { profile, .. } = alternate else {
         return false;
@@ -491,10 +494,10 @@ fn is_lab_icc(colors: &Colors<'_>, alternate: &ColorSpace) -> bool {
         .is_some_and(|bytes| bytes.get(16..20) == Some(&b"Lab "[..]))
 }
 
-/// `override_embedded` у цели CMYK (как `Colors::plates`; другая модель — отказ
-/// `object_kind`): база ICCBased N = 3, 4 — DeviceRGB, DeviceCMYK
-/// (профили `sources`); N = 1 — отказ (связь `sources.gray` в четыре краски у базы Indexed не
-/// готова). `Ok(None)` — база не меняется.
+/// `override_embedded` with a CMYK target (as `Colors::plates`; another model — the refusal
+/// `object_kind`): an ICCBased base N = 3, 4 — DeviceRGB, DeviceCMYK (the `sources` profiles); N =
+/// 1 — a refusal (the link `sources.gray` into four colourants for an Indexed base is not ready).
+/// `Ok(None)` — the base does not change.
 fn overridden(
     colors: &Colors<'_>,
     base: &ColorSpace,
@@ -519,31 +522,31 @@ fn overridden(
     })))
 }
 
-/// Новые значения объектов пространств П1б (бриф П1б, пп. 1–4): Indexed — база
-/// `/DeviceCMYK` и записанная таблица строкой (база ICC = P — таблица прежняя, Т3; база
-/// Separation или DeviceN — по п. 4, таблица та же); `[/Pattern база]` — база по тому же
-/// правилу; Separation и DeviceN — запасное `/DeviceCMYK`, функция — ссылка на новую выборку
-/// (запасное ICC = P — функция прежняя). Косвенный массив правится на месте тем же номером
-/// (`objects`), прямой — новым значением записи. Новые функции — номерами с `next` в порядке
-/// обхода, одинаковая выборка — одна функция (принцип 3).
+/// New values of the objects of P1b spaces (brief P1b, items 1–4): Indexed — base `/DeviceCMYK` and
+/// the written table as a string (an ICC base = P — the table is the old one, T3; a base Separation
+/// or DeviceN — by item 4, the table is the same); `[/Pattern base]` — the base by the same rule;
+/// Separation and DeviceN — alternate `/DeviceCMYK`, the function — a reference to the new sample
+/// (an ICC alternate = P — the function is the old one). An indirect array is edited in place under
+/// the same number (`objects`), a direct one — by a new value of the entry. New functions — numbers
+/// from `next` in the order of the walk, an identical sample — one function (principle 3).
 pub(crate) struct Rewrite<'a> {
     pub doc: &'a Document,
     pub tables: &'a [TableUse],
     pub functions: &'a [FunctionUse],
-    /// Косвенные объекты пространств → новое значение.
+    /// Indirect objects of spaces → the new value.
     pub objects: BTreeMap<ObjId, Object>,
-    /// Номер следующей новой функции.
+    /// The number of the next new function.
     pub next: u32,
-    /// Новые функции по номерам.
+    /// New functions by number.
     pub added: Vec<(ObjId, Sampled)>,
     shared: BTreeMap<Sampled, ObjId>,
-    /// Снятые ссылки: прежние потоки таблиц, функции, базы и запасные.
+    /// Removed references: the old table streams, functions, bases and alternates.
     pub removed_refs: usize,
     pub indexed: usize,
     pub patterns: usize,
     pub separations: usize,
     pub device_n: usize,
-    /// Записи `/Colorants`, переписанные как Separation.
+    /// `/Colorants` entries rewritten as Separation.
     pub colorants: usize,
 }
 
@@ -573,8 +576,9 @@ impl<'a> Rewrite<'a> {
 }
 
 impl Rewrite<'_> {
-    /// Значение `object` (прямое или ссылка) пространства `space`: ссылка — правка на месте,
-    /// значение то же; прямое — новое. `Err` — вид отказа `transform.not_ready`.
+    /// The value `object` (direct or a reference) of the space `space`: a reference — an edit in
+    /// place, the value is the same; a direct one — new. `Err` — the kind of the refusal
+    /// `transform.not_ready`.
     pub(crate) fn value(
         &mut self,
         colors: &mut Colors<'_>,
@@ -674,8 +678,8 @@ impl Rewrite<'_> {
         Ok(Object::Array(new))
     }
 
-    /// Запасное → `/DeviceCMYK`, функция → ссылка на новую выборку (запасное ICC = P —
-    /// функция прежняя, Т3).
+    /// Alternate → `/DeviceCMYK`, function → a reference to the new sample (an ICC alternate = P —
+    /// the function is the old one, T3).
     fn alternate(
         &mut self,
         colors: &mut Colors<'_>,
@@ -693,7 +697,7 @@ impl Rewrite<'_> {
         if result.is_none() && !kind.as_is() {
             return Err("tint function without a converted use".into());
         }
-        // `Some(None)` — запасное ICC = P (Т3): функция прежняя.
+        // `Some(None)` — an ICC alternate = P (T3): the function is the old one.
         if let Some(Some(sampled)) = result {
             let id = match self.shared.get(&sampled) {
                 Some(id) => *id,
@@ -714,8 +718,8 @@ impl Rewrite<'_> {
         Ok(())
     }
 
-    /// Правка значения `value` в `slot` правилом `edit`: ссылка — объект на месте тем же
-    /// номером (один раз), прямое — в `slot`. Итог — `slot` изменён.
+    /// Editing the value `value` in `slot` by the rule `edit`: a reference — the object in place
+    /// under the same number (once), a direct one — in `slot`. The result — `slot` changed.
     fn in_place(
         &mut self,
         colors: &mut Colors<'_>,
@@ -741,7 +745,7 @@ impl Rewrite<'_> {
         Ok(false)
     }
 
-    /// Атрибуты DeviceN (бриф П1б, п. 4): `/Colorants` и `/Process`.
+    /// DeviceN attributes (brief P1b, item 4): `/Colorants` and `/Process`.
     fn attributes(
         &mut self,
         colors: &mut Colors<'_>,
@@ -771,8 +775,8 @@ impl Rewrite<'_> {
         Ok(changed)
     }
 
-    /// `/Colorants`: запись, функцию которой перевёл проход (`FunctionUse` по `Src`
-    /// функции), — как Separation (ссылка — на месте); прочие не трогаются.
+    /// `/Colorants`: an entry whose function the pass converted (`FunctionUse` by the `Src` of the
+    /// function) — as Separation (a reference — in place); the others are not touched.
     fn colorants(
         &mut self,
         colors: &mut Colors<'_>,
@@ -800,8 +804,8 @@ impl Rewrite<'_> {
             else {
                 continue;
             };
-            // Запасное записи не переводится (DeviceCMYK, особое) — запись как есть (Т4), даже
-            // если её функцию проход видел у другого пространства (ревью диффа П1б, рд3).
+            // The alternate of an entry that is not converted (DeviceCMYK, special) — the entry as
+            // is (T4), even if the pass saw its function at another space (diff review P1b, rd3).
             if !matches!(
                 colors.kind(alternate),
                 Kind::Translate | Kind::Identity | Kind::GrayDevice
@@ -826,8 +830,8 @@ impl Rewrite<'_> {
         Ok(changed)
     }
 
-    /// `/Process`: `/ColorSpace` ICC = P → `/DeviceCMYK` (Т3); DeviceCMYK — как есть (иное
-    /// проход отказал).
+    /// `/Process`: `/ColorSpace` ICC = P → `/DeviceCMYK` (T3); DeviceCMYK — as is (anything else
+    /// the pass refused).
     fn process(
         &mut self,
         colors: &mut Colors<'_>,
@@ -857,7 +861,7 @@ impl Rewrite<'_> {
         Ok(true)
     }
 
-    /// Записанная таблица объекта Indexed (`Src` таблицы, Т9): один результат — его байты.
+    /// The written table of an Indexed object (the `Src` of the table, T9): one result — its bytes.
     fn table(&self, lookup: &Src) -> Result<Vec<u8>, String> {
         self.tables
             .iter()

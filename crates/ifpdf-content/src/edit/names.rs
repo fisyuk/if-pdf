@@ -1,6 +1,6 @@
-//! Занятые имена ресурсов страниц (бриф S1-26, Р12; решение 2026-11-28): имена
-//! действующих `/Resources`, имена-операнды содержимого и имена, которые потоки,
-//! достижимые со страницы, берут у неё — нет в собственных `/Resources` потока.
+//! The taken resource names of the pages (brief S1-26, R12; decision 2026-11-28): the names of the
+//! active `/Resources`, the name operands of the content, and the names that the streams reachable
+//! from the page take from it, being absent from the stream's own `/Resources`.
 use std::cell::RefCell;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,16 +18,17 @@ use super::{
 use crate::content::Content;
 use crate::events::StreamRef;
 
-/// Ответы поиска пространства встроенного изображения дальше своих ресурсов, которые
-/// дал проход: имя `/CS` → число компонент (`None` — не нашлось, конец данных по `EI`).
-/// Итог прохода годится для другого кадра, если там ответы те же.
+/// The answers of the inline image space lookup beyond its own resources that the pass gave: the
+/// `/CS` name → the number of components (`None` means not found, the data end is by `EI`). The
+/// result of a pass fits another frame if the answers there are the same.
 type Answers = BTreeMap<Vec<u8>, Option<usize>>;
 
-/// Итоги прохода потока с их ответами у вызывающих.
+/// The results of a stream pass with their answers at the callers.
 type Variants<'d> = Vec<(Reached<'d>, Answers)>;
 
-/// Поток, достижимый со страницы: его имена без своего ресурса, потоки, до которых он
-/// дотягивается своими `/Resources`, и сами эти ресурсы (ресурсы кадра его детей).
+/// A stream reachable from the page: its names without its own resource, the streams that it
+/// reaches by its own `/Resources`, and those resources themselves (the resources of the frame of
+/// its children).
 #[derive(Clone, Debug)]
 struct Reached<'d> {
     borrowed: BTreeSet<(Category, Name)>,
@@ -35,10 +36,11 @@ struct Reached<'d> {
     own: Option<Resources<'d>>,
 }
 
-/// Поток и держатель его собственных `/Resources`: сам поток (форма, узор, группа
-/// маски, `/AP`) или шрифт Type 3 у процедуры глифа; `None` — держатель — прямой словарь
-/// (своих ресурсов нет). `bound` — привязанный кадр интерпретатора (узор, глиф, группа
-/// маски, вид аннотации): имя, которого нет в своих ресурсах, ищется сначала у страницы.
+/// A stream and the holder of its own `/Resources`: the stream itself (a form, a pattern, a mask
+/// group, `/AP`) or a Type 3 font for a glyph procedure; `None` means the holder is a direct
+/// dictionary (there are no own resources). `bound` is a bound frame of the interpreter (a pattern,
+/// a glyph, a mask group, an annotation appearance): a name absent from its own resources is looked
+/// up first at the page.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Child {
     pub(crate) id: ObjId,
@@ -65,8 +67,8 @@ pub fn taken_names(doc: &Document, pages: &[usize]) -> Result<BTreeSet<(Category
     Ok(taken)
 }
 
-/// Проход сканера по содержимому страницы — то, что нужно правке: классы конца и
-/// изоляции; имена — без повторов и без мест (`unknown` пуст).
+/// A scanner pass over the page content: what the edit needs: the end and isolation classes; the
+/// names are without repeats and without places (`unknown` is empty).
 fn compact(scan: &Scan) -> Scan {
     let mut seen = BTreeSet::new();
     Scan {
@@ -81,29 +83,29 @@ fn compact(scan: &Scan) -> Scan {
     }
 }
 
-/// Обход занятых имён страниц одного вызова (`taken_names`, план изоляции). Кеш на вызов (Р12;
-/// ревью диффа посадки 2, п. 2; ревью безопасности посадки 2, п. 2):
-/// - потоков `(поток, держатель)` — итог прохода с его ответами поиска у вызывающих
-///   ([`Answers`]); у другого кадра итог берётся, если ответы те же, иначе поток
-///   читается заново;
-/// - содержимого страниц с общим набором частей `/Contents` (несколько страниц вызова) —
-///   так же, по ответам у страницы;
-/// - повторное чтение того, что вызов уже читал (ответы другие), — из общего бюджета
-///   вызова `Limits::decoded`; первое — из бюджета страницы. Так поток, общий у многих
-///   страниц, распаковывается один раз, а повторы ограничены.
+/// The walk of the taken names of the pages of one call (`taken_names`, the isolation plan). The
+/// cache per call (R12; diff review of part 2, item 2; security review of part 2, item 2):
+/// - of the streams `(stream, holder)`: the result of the pass with its lookup answers at the
+///   callers ([`Answers`]); for another frame the result is taken if the answers are the same,
+///   otherwise the stream is read again;
+/// - of the page content with a shared set of `/Contents` parts (several pages of the call): the
+///   same, by the answers at the page;
+/// - a re-read of what the call has already read (the answers are different) is from the shared
+///   budget of the call `Limits::decoded`; the first read is from the page budget. So a stream
+///   shared by many pages is unpacked once, and the repeats are limited.
 pub(crate) struct Taken<'d> {
     doc: &'d Document,
     pub(crate) limits: crate::Limits,
     steps: Rc<Steps>,
     cache: BTreeMap<(ObjId, Option<ObjId>), Variants<'d>>,
-    /// Наборы частей, которые стоят у нескольких страниц вызова, и их проходы.
+    /// The sets of parts that stand with several pages of the call, and their passes.
     shared: BTreeMap<Vec<ObjId>, Vec<(Scan, Answers)>>,
     repeat: Budget,
 }
 
 impl<'d> Taken<'d> {
-    /// Обход страниц `pages` (номера вне диапазона и нечитаемые страницы здесь
-    /// пропускаются — их ошибку даёт обход страницы).
+    /// The walk of the pages `pages` (out-of-range numbers and unreadable pages are skipped here:
+    /// their error comes from the walk of the page).
     pub(crate) fn new(doc: &'d Document, pages: &[usize]) -> Result<Taken<'d>, Error> {
         let limits = limits(doc);
         let mut count: BTreeMap<Vec<ObjId>, usize> = BTreeMap::new();
@@ -134,8 +136,9 @@ impl<'d> Taken<'d> {
         })
     }
 
-    /// Проход сканера по содержимому страницы `page` (кадр страницы); общий набор частей
-    /// — из кеша вызова при тех же ответах. Распаковка — в бюджет `budget` страницы.
+    /// A scanner pass over the content of the page `page` (the page frame); a shared set of parts
+    /// comes from the cache of the call with the same answers. Unpacking is charged to the page
+    /// budget `budget`.
     pub(crate) fn content(&mut self, page: &Page<'d>, budget: &mut Budget) -> Result<Scan, Error> {
         let doc = self.doc;
         let frame = Frame::page(page, &self.steps);
@@ -160,9 +163,9 @@ impl<'d> Taken<'d> {
         Ok(scan)
     }
 
-    /// Занятые имена страницы `page`; `known` — уже готовый проход сканера по её
-    /// содержимому (план изоляции сканирует его): второй раз оно не читается.
-    /// Распаковка — в бюджет `budget` страницы.
+    /// The taken names of the page `page`; `known` is an already finished scanner pass over its
+    /// content (the isolation plan scans it): it is not read a second time. Unpacking is charged to
+    /// the page budget `budget`.
     pub(crate) fn page(
         &mut self,
         page: &Page<'d>,
@@ -184,8 +187,8 @@ impl<'d> Taken<'d> {
                 taken.extend(scan.names.into_iter().map(|u| (u.category, u.name)));
             }
         }
-        // Обход достижимых потоков без рекурсии и без повторов на странице; у каждого —
-        // кадр вызывающего (поиск имени пространства встроенного изображения).
+        // A walk of the reachable streams without recursion and without repeats on a page; each has
+        // the caller's frame (the lookup of the inline image space name).
         let page_frame = Rc::new(Frame::page(page, &self.steps));
         let mut stack: Vec<(Child, Rc<Frame<'d>>)> = children(doc, Some(page.resources()))?
             .into_iter()
@@ -202,7 +205,8 @@ impl<'d> Taken<'d> {
             let repeated = variants.is_some_and(|variants| !variants.is_empty());
             let mut hit = None;
             if let Some(variants) = variants {
-                // Кадр для проверки ответов: свои ресурсы — те же, что у варианта.
+                // The frame for checking the answers: its own resources are the same as the
+                // variant's.
                 let own = variants
                     .first()
                     .and_then(|(reached, _)| reached.own.clone());
@@ -240,7 +244,7 @@ impl<'d> Taken<'d> {
     }
 }
 
-/// Номера частей `/Contents` (прямая часть — номер держателя).
+/// The numbers of the `/Contents` parts (a direct part is the holder's number).
 fn parts_of(parts: &[ifpdf_model::Value]) -> Vec<ObjId> {
     parts
         .iter()
@@ -248,7 +252,7 @@ fn parts_of(parts: &[ifpdf_model::Value]) -> Vec<ObjId> {
         .collect()
 }
 
-/// Ответы `answers` в кадре `frame` те же.
+/// The answers `answers` in the frame `frame` are the same.
 fn same_answers(doc: &Document, frame: &Frame<'_>, answers: &Answers) -> bool {
     let lookup = Lookup::Frame(frame);
     answers.iter().all(|(name, components)| {
@@ -256,7 +260,7 @@ fn same_answers(doc: &Document, frame: &Frame<'_>, answers: &Answers) -> bool {
     })
 }
 
-/// Проход сканера по `content` в кадре `frame` и ответы поиска у вызывающих.
+/// A scanner pass over `content` in the frame `frame` and the lookup answers at the callers.
 fn scan_in(
     doc: &Document,
     content: &Content,
@@ -282,7 +286,7 @@ fn scan_in(
     (scan, answers.into_inner())
 }
 
-/// Свои `/Resources` держателя; нет держателя или ресурсов — `None`.
+/// The holder's own `/Resources`; no holder or no resources gives `None`.
 fn own_resources(doc: &Document, holder: Option<ObjId>) -> Result<Option<Resources<'_>>, Error> {
     Ok(match holder {
         Some(holder) => match doc.value(holder)? {
@@ -293,7 +297,7 @@ fn own_resources(doc: &Document, holder: Option<ObjId>) -> Result<Option<Resourc
     })
 }
 
-/// Имена ресурсов словаря `/Resources` по категориям.
+/// The resource names of a `/Resources` dictionary by category.
 fn dict_names(doc: &Document, resources: &Dict) -> Result<Vec<(Category, Name)>, Error> {
     let mut names = Vec::new();
     for (category, key) in CATEGORIES {
@@ -307,9 +311,10 @@ fn dict_names(doc: &Document, resources: &Dict) -> Result<Vec<(Category, Name)>,
     Ok(names)
 }
 
-/// Поток `child` в кадре `frame`: сканер его данных, имена без своего ресурса, дети по
-/// своим ресурсам, ответы поиска у вызывающих. Не поток — `None`. Распаковка — в бюджет
-/// страницы `budget` и, если вызов этот поток уже читал, ещё в бюджет повторов `repeat`.
+/// The stream `child` in the frame `frame`: the scanner of its data, the names without its own
+/// resource, the children by its own resources, the lookup answers at the callers. Not a stream
+/// gives `None`. Unpacking is charged to the page budget `budget` and, if the call has already read
+/// this stream, also to the repeat budget `repeat`.
 fn reach<'d>(
     doc: &'d Document,
     child: Child,
@@ -329,8 +334,8 @@ fn reach<'d>(
         repeat.charge(bytes.len(), Some(child.id))?;
     }
     let content = Content::single(bytes, StreamRef::Object(child.id));
-    // Пространство встроенного изображения: свои ресурсы, затем вызывающие (решение
-    // 2026-11-28: имя берётся у вызывающих потоков, как у интерпретатора).
+    // The inline image space: its own resources, then the callers (decision 2026-11-28: the name is
+    // taken from the calling streams, as in the interpreter).
     let (scan, answers) = scan_in(doc, &content, frame, limits);
     let own = frame.resources.clone();
     let mut borrowed = BTreeSet::new();
@@ -357,8 +362,8 @@ fn reach<'d>(
     )))
 }
 
-/// Потоки, до которых дотягиваются ресурсы: формы `/XObject`, группы мягких масок
-/// `/ExtGState … /SMask /G`, узорные заливки `/Pattern`, процедуры глифов Type 3 `/Font`.
+/// The streams that the resources reach: the forms `/XObject`, the soft mask groups `/ExtGState …
+/// /SMask /G`, the pattern fills `/Pattern`, the Type 3 glyph procedures `/Font`.
 fn children(doc: &Document, resources: Option<&Resources<'_>>) -> Result<Vec<Child>, Error> {
     let mut out = Vec::new();
     let Some(resources) = resources else {
@@ -420,8 +425,8 @@ fn children(doc: &Document, resources: Option<&Resources<'_>>) -> Result<Vec<Chi
         if font.get(b"Subtype").and_then(Object::as_name) != Some(b"Type3") {
             continue;
         }
-        // Ресурсы процедур глифов — `/Resources` шрифта (§9.6.5); у прямого словаря
-        // шрифта держателя-объекта нет.
+        // The resources of the glyph procedures are the `/Resources` of the font (§9.6.5); a direct
+        // font dictionary has no holder object.
         let font_id = value.as_ref_id();
         let Some(procs) = font.get(b"CharProcs") else {
             continue;
@@ -442,7 +447,7 @@ fn children(doc: &Document, resources: Option<&Resources<'_>>) -> Result<Vec<Chi
     Ok(out)
 }
 
-/// Виды `/AP` аннотаций страницы (`/N`, `/R`, `/D`, все состояния).
+/// The `/AP` appearances of the page annotations (`/N`, `/R`, `/D`, all states).
 fn appearances(doc: &Document, page: &Dict) -> Result<Vec<Child>, Error> {
     let mut out = Vec::new();
     let Some(annots) = page.get(b"Annots") else {
@@ -506,13 +511,14 @@ fn stream_subtype(doc: &Document, id: ObjId) -> Result<Option<Vec<u8>>, Error> {
     })
 }
 
-/// Дети потока по его своим ресурсам: ключ — поток и держатель ресурсов.
+/// The children of a stream by its own resources: the key is the stream and the holder of the
+/// resources.
 pub(crate) type StreamMemo = BTreeMap<(ObjId, Option<ObjId>), Vec<Child>>;
 
-/// Первый путь к потоку в индексе правки по span: страница, где он найден первым (по
-/// возрастанию номеров), держатель его ресурсов, привязан ли кадр и вызывающий поток
-/// (`None` — страница). Цепочка по вызывающим кончается на этой странице: вызывающий
-/// найден на той же странице раньше.
+/// The first path to a stream in the by-span edit index: the page where it was found first (by
+/// ascending numbers), the holder of its resources, whether the frame is bound, and the calling
+/// stream (`None` is the page). The chain of callers ends at this page: the caller was found
+/// earlier on the same page.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Link {
     pub(crate) page: usize,
@@ -521,11 +527,11 @@ pub(crate) struct Link {
     pub(crate) caller: Option<ObjId>,
 }
 
-/// Потоки, достижимые со страницы `number` через её ресурсы и `/AP` аннотаций (формы,
-/// узоры, группы мягких масок, процедуры глифов Type 3, виды аннотаций и их формы), без
-/// частей `/Contents` — индекс «поток → страницы» правки по span (Р14). Без рекурсии;
-/// `memo` — дети потока по его своим ресурсам, общий на все страницы; `links` — первый
-/// путь к каждому потоку (поиск имени у вызывающих).
+/// The streams reachable from the page `number` through its resources and the `/AP` of its
+/// annotations (forms, patterns, soft mask groups, Type 3 glyph procedures, annotation appearances
+/// and their forms), without the `/Contents` parts: the 'stream → pages' index of the by-span edit
+/// (R14). Without recursion; `memo` holds the children of a stream by its own resources, shared by
+/// all pages; `links` holds the first path to each stream (the name lookup at the callers).
 pub(crate) fn page_streams(
     doc: &Document,
     number: usize,
@@ -562,8 +568,8 @@ pub(crate) fn page_streams(
     Ok(seen)
 }
 
-/// Кадр потока `id` по первому пути индекса (`links`): цепочка вызывающих до страницы
-/// пути; нет пути — `None`. Путь глубже `limits.depth` — `Limit`.
+/// The frame of the stream `id` by the first path of the index (`links`): the chain of callers up
+/// to the page of the path; no path gives `None`. A path deeper than `limits.depth` gives `Limit`.
 pub(crate) fn frame_of<'d>(
     doc: &'d Document,
     links: &BTreeMap<ObjId, Link>,
@@ -574,7 +580,8 @@ pub(crate) fn frame_of<'d>(
     let Some(first) = links.get(&id) else {
         return Ok(None);
     };
-    // Путь от потока к странице; длина не больше числа путей (защита от цикла).
+    // The path from a stream to a page; its length is at most the number of paths (protection
+    // against a loop).
     let mut path = vec![*first];
     let mut at = first.caller;
     while let Some(caller) = at {

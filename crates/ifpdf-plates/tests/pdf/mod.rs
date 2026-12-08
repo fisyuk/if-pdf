@@ -1,21 +1,21 @@
-//! Построители синтетических PDF для тестов с gs (бриф S1-16, A3): объекты с номерами с 1,
-//! одна страница, таблица xref. Свои, не общие с `ifpdf-render` (ПР5).
+//! Builders of synthetic PDFs for tests with gs (brief S1-16, A3): objects numbered from 1, one
+//! page, an xref table. Our own, not shared with `ifpdf-render` (PR5).
 #![allow(dead_code)]
 
-/// Документ из объектов; номер объекта — его место в списке, с 1.
+/// A document of objects; the object number is its place in the list, from 1.
 #[derive(Default)]
 pub struct Pdf {
     objects: Vec<Vec<u8>>,
 }
 
 impl Pdf {
-    /// Объект с телом `body`; возвращает номер.
+    /// An object with body `body`; returns the number.
     pub fn obj(&mut self, body: &str) -> usize {
         self.objects.push(body.as_bytes().to_vec());
         self.objects.len()
     }
 
-    /// Поток со словарём `dict` (без `/Length`) и данными `data`.
+    /// A stream with dictionary `dict` (without `/Length`) and data `data`.
     pub fn stream(&mut self, dict: &str, data: &str) -> usize {
         let mut body = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
         body.extend_from_slice(data.as_bytes());
@@ -24,7 +24,7 @@ impl Pdf {
         self.objects.len()
     }
 
-    /// Функция типа 2: C0 — нули, C1 — `c1`, N 1.
+    /// A type 2 function: C0 — zeros, C1 — `c1`, N 1.
     pub fn fn2(&mut self, c1: &[f64]) -> usize {
         let c0 = vec!["0"; c1.len()].join(" ");
         let c1: Vec<String> = c1.iter().map(|&c| num(c)).collect();
@@ -34,8 +34,8 @@ impl Pdf {
         ))
     }
 
-    /// Функция типа 4 (калькулятор PostScript) `code` с `inputs` входами и `outputs`
-    /// выходами, все в [0 1].
+    /// A type 4 function (PostScript calculator) `code` with `inputs` inputs and `outputs` outputs,
+    /// all in [0 1].
     pub fn fn4(&mut self, code: &str, inputs: usize, outputs: usize) -> usize {
         let domain = vec!["0 1"; inputs].join(" ");
         let range = vec!["0 1"; outputs].join(" ");
@@ -45,13 +45,12 @@ impl Pdf {
         )
     }
 
-    /// Separation `/name` с запасным `alternate` и функцией `function`.
+    /// Separation `/name` with alternate `alternate` and function `function`.
     pub fn sep(&mut self, name: &str, alternate: &str, function: usize) -> usize {
         self.obj(&format!("[/Separation /{name} {alternate} {function} 0 R]"))
     }
 
-    /// Документ из одной страницы `w` × `h` pt с содержимым `content` и ресурсами
-    /// `resources`.
+    /// A one-page document `w` × `h` pt with content `content` and resources `resources`.
     pub fn page(mut self, content: &str, resources: &str, w: u32, h: u32) -> Vec<u8> {
         let contents = self.stream("", content);
         let pages = self.objects.len() + 2;
@@ -87,7 +86,7 @@ impl Pdf {
     }
 }
 
-/// Сетка клеток 4 × 4 pt без промежутков, до 32 в строке.
+/// A grid of 4 × 4 pt cells without gaps, up to 32 per row.
 pub struct Grid {
     cols: usize,
     rows: usize,
@@ -104,7 +103,7 @@ impl Grid {
         }
     }
 
-    /// Прямоугольник клетки `i` (без оператора закраски).
+    /// The rectangle of cell `i` (without a painting operator).
     pub fn rect(&self, i: usize) -> String {
         let x = (i % self.cols) * CELL;
         let y = (i / self.cols) * CELL;
@@ -120,7 +119,7 @@ impl Grid {
     }
 }
 
-/// Число для PDF: до 6 знаков после точки, без хвостовых нулей.
+/// A number for PDF: up to 6 digits after the point, without trailing zeros.
 pub fn num(x: f64) -> String {
     let text = format!("{x:.6}");
     let text = text.trim_end_matches('0').trim_end_matches('.');

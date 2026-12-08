@@ -1,14 +1,15 @@
-//! Обход объектов с классами Т41 (бриф S1-53 П3а, «Решение», п. 1–5).
+//! The object walk with the T41 classes (brief S1-53 P3a, 'Decision', items 1–5).
 //!
-//! Один проход по живым номерам (ключи индекса исходника и правок по возрастанию, отсев
-//! `live_gen`): объект читается раз, из него берутся рёбра (ссылки значения), рёбра `/AP`
-//! аннотаций — отдельно, кандидаты в находки и короткий слепок ([`Lite`]) ключей, нужных
-//! для разрешения ссылок после прохода. Значения не держатся. Затем — дерево страниц,
-//! замыкания T, R, O, P, N и отсев кандидатов по классу (Т41, толкование 15930-7 §6.2).
+//! One pass over the live numbers (the keys of the source and edit index in ascending order,
+//! filtered by `live_gen`): an object is read once, from it are taken the edges (references of the
+//! value), the `/AP` edges of annotations — separately, the finding candidates and a short snapshot
+//! ([`Lite`]) of the keys needed to resolve references after the pass. Values are not held. Then —
+//! the page tree, the closures T, R, O, P, N and the filtering of candidates by class (T41,
+//! interpretation of 15930-7 §6.2).
 //!
-//! П3б (бриф S1-53 П3б, п. 1–5): места ExtGState, полутонов, действий, страниц и краски файла
-//! записываются в проходе ([`Spot`]); держатели по местам, косвенные значения по слепку и
-//! отсев — после прохода ([`Gs`]).
+//! P3b (brief S1-53 P3b, items 1–5): the places of ExtGState, halftones, actions, pages and the
+//! colourants of the file are recorded in the pass ([`Spot`]); holders by place, indirect values by
+//! the snapshot and the filtering — after the pass ([`Gs`]).
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_conform::Part;
@@ -46,7 +47,7 @@ pub(crate) const T_BLEND: &str = "pdfx.transparency.blend";
 /// `/CA` or `/ca` of an ExtGState other than 1.0.
 pub(crate) const T_ALPHA: &str = "pdfx.transparency.alpha";
 
-/// Типы действий — табл. 8.44 PDF Reference 1.6.
+/// Action types — Table 8.44 of PDF Reference 1.6.
 const ACTION_TYPES: [&[u8]; 18] = [
     b"GoTo",
     b"GoToR",
@@ -68,8 +69,8 @@ const ACTION_TYPES: [&[u8]; 18] = [
     b"GoTo3DView",
 ];
 
-/// Режимы наложения — табл. 7.2, 7.3 PDF Reference 1.6 и `Compatible` (§7.6.3: «still
-/// recognized as a valid blend mode»).
+/// Blend modes — Tables 7.2, 7.3 of PDF Reference 1.6 and `Compatible` (§7.6.3: 'still recognized
+/// as a valid blend mode').
 const BLEND_MODES: [&[u8]; 17] = [
     b"Normal",
     b"Compatible",
@@ -90,7 +91,7 @@ const BLEND_MODES: [&[u8]; 17] = [
     b"Luminosity",
 ];
 
-/// Намерения 15930-7 §6.23.
+/// Intents of 15930-7 §6.23.
 pub(crate) const INTENTS: [&[u8]; 4] = [
     b"RelativeColorimetric",
     b"AbsoluteColorimetric",
@@ -98,17 +99,17 @@ pub(crate) const INTENTS: [&[u8]; 4] = [
     b"Saturation",
 ];
 
-/// Основные краски пространства условия (Т12).
+/// The primary colourants of the condition space (T12).
 const PRIMARY: [(&[u8; 4], &[&[u8]]); 3] = [
     (b"GRAY", &[b"Gray"]),
     (b"RGB ", &[b"Red", b"Green", b"Blue"]),
     (b"CMYK", &[b"Cyan", b"Magenta", b"Yellow", b"Black"]),
 ];
 
-/// Ключи полутона типа 5, которые не компоненты (табл. 6.7 PDF Reference 1.6).
+/// The keys of a type 5 halftone that are not components (Table 6.7 of PDF Reference 1.6).
 const TONE_OWN: [&[u8]; 3] = [b"Type", b"HalftoneType", b"HalftoneName"];
 
-/// Подтипы аннотаций — табл. 8.16 PDF Reference 1.6.
+/// Annotation subtypes — Table 8.16 of PDF Reference 1.6.
 const ANNOTS: [&[u8]; 25] = [
     b"Text",
     b"Link",
@@ -137,8 +138,8 @@ const ANNOTS: [&[u8]; 25] = [
     b"3D",
 ];
 
-/// Фильтры табл. 3.5 PDF Reference 1.6 без `LZWDecode` и `Crypt` (15930-7 §6.8).
-/// Сокращения табл. 4.44 — только во встроенных изображениях (§4.8.6).
+/// The filters of Table 3.5 of PDF Reference 1.6 without `LZWDecode` and `Crypt` (15930-7 §6.8).
+/// The abbreviations of Table 4.44 — only in inline images (§4.8.6).
 pub(crate) const FILTERS: [&[u8]; 8] = [
     b"ASCIIHexDecode",
     b"ASCII85Decode",
@@ -150,14 +151,14 @@ pub(crate) const FILTERS: [&[u8]; 8] = [
     b"JPXDecode",
 ];
 
-/// A stream filter allowed in `part`: X-4 — [`FILTERS`]; the old parts (bases PDF 1.3 and
-/// 1.4) — the same without `JBIG2Decode` (PDF 1.4, excluded by 15930-4 §6.5 and 15930-6
-/// §6.5) and `JPXDecode` (PDF 1.5): brief П3в–П6, D1, T23.
+/// A stream filter allowed in `part`: X-4 — [`FILTERS`]; the old parts (bases PDF 1.3 and 1.4) —
+/// the same without `JBIG2Decode` (PDF 1.4, excluded by 15930-4 §6.5 and 15930-6 §6.5) and
+/// `JPXDecode` (PDF 1.5): brief P3v–P6, D1, T23.
 pub(crate) fn filter_allowed(name: &[u8], old: bool) -> bool {
     FILTERS.contains(&name) && !(old && matches!(name, b"JBIG2Decode" | b"JPXDecode"))
 }
 
-/// Действия с файловой спецификацией в `/F` (Т25).
+/// Actions with a file specification in `/F` (T25).
 const ACTIONS: [&[u8]; 6] = [
     b"GoToR",
     b"GoToE",
@@ -167,10 +168,10 @@ const ACTIONS: [&[u8]; 6] = [
     b"ImportData",
 ];
 
-/// Сколько номеров называет текст `unchecked`.
+/// How many numbers the `unchecked` text names.
 const FIRST: usize = 8;
 
-/// Класс объекта (Т41).
+/// The class of an object (T41).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Class {
     Printed,
@@ -178,7 +179,7 @@ pub(crate) enum Class {
     Other,
 }
 
-/// Находка правила П3а после отсева по классу.
+/// A P3a rule finding after filtering by class.
 pub(crate) struct Found {
     pub rule: &'static str,
     pub object: ObjId,
@@ -186,8 +187,8 @@ pub(crate) struct Found {
     pub text: String,
 }
 
-/// A leaf of the page tree (brief П3в–П6, A1): its object and the nodes above it, nearest
-/// first (for inherited `MediaBox` and `CropBox`).
+/// A leaf of the page tree (brief P3v–P6, A1): its object and the nodes above it, nearest first
+/// (for inherited `MediaBox` and `CropBox`).
 pub(crate) struct Leaf {
     pub id: ObjId,
     pub up: Vec<ObjId>,
@@ -202,24 +203,25 @@ pub(crate) struct HeldName {
     pub name: Vec<u8>,
 }
 
-/// Итог обхода: находки по правилам и причины `unchecked`.
+/// The walk result: findings by rule and the `unchecked` causes.
 pub(crate) struct Objects {
     pub found: Vec<Found>,
     /// Leaves of the tree from `/Root /Pages` by `/Kids`, in tree order.
     pub pages: Vec<Leaf>,
-    /// Битые и непрочитанные объекты: текст `unchecked` для всех семи правил.
+    /// Broken and unread objects: the `unchecked` text for all seven rules.
     pub unread: Option<String>,
-    /// `/Filter` — не имя и после разрешения ссылок: текст `unchecked` правила фильтров.
+    /// `/Filter` is not a name even after resolving references: the `unchecked` text of the filter
+    /// rule.
     pub not_name: Option<String>,
-    /// `/TransferFunction` полутона без пространства условия (Т43): текст `unchecked`.
+    /// The `/TransferFunction` of a halftone without a condition space (T43): the `unchecked` text.
     pub halftone_unknown: Option<String>,
-    /// Font and colorant names of 15930-7 §6.6 with a byte outside 33–126, in printing
-    /// objects (brief П3в–П6, C2).
+    /// Font and colorant names of 15930-7 §6.6 with a byte outside 33–126, in printing objects
+    /// (brief P3v–P6, C2).
     pub names: Vec<HeldName>,
     /// Names past [`HELD_BYTES`]: text of `unchecked` for both name rules.
     pub names_over: Option<String>,
-    /// Objects that are §6.6 holders as a whole: an indirect name, array of names or
-    /// `/Colorants` dictionary (diff review П5+П6, D2).
+    /// Objects that are §6.6 holders as a whole: an indirect name, array of names or `/Colorants`
+    /// dictionary (diff review P5+P6, D2).
     pub held_whole: BTreeSet<ObjId>,
     /// Image XObjects whose `/Filter` names `JPXDecode`, printing (§6.27).
     pub jpx: Vec<ObjId>,
@@ -228,8 +230,8 @@ pub(crate) struct Objects {
 }
 
 impl Objects {
-    /// Класс номера; номера нет среди живых — прочий.
-    #[allow(dead_code)] // П4
+    /// The class of a number; a number not among the live ones — other.
+    #[allow(dead_code)] // P4
     pub(crate) fn class(&self, num: u32) -> Class {
         self.nums
             .binary_search(&num)
@@ -239,9 +241,9 @@ impl Objects {
     }
 }
 
-/// Слепок значения: ссылки, имена, логические, целые, `null`, строка-метка и словари только
-/// с ключами, которые разрешаются после прохода. Числа и `null` в массивах выпадают (индекс
-/// остаётся), длина массива — для «не имя».
+/// A value snapshot: references, names, booleans, integers, `null`, a label string and dictionaries
+/// with only the keys that are resolved after the pass. Numbers and `null` in arrays drop out (the
+/// index stays), the array length is for 'not a name'.
 #[derive(Clone, Debug)]
 enum Lite {
     Ref(u32),
@@ -261,13 +263,13 @@ enum Lite {
         stream: bool,
         entries: Vec<(Vec<u8>, Lite)>,
     },
-    /// Все ссылки значения вглубь (`/Resources`, `/Contents`, `/Group`).
+    /// All references of a value, deep (`/Resources`, `/Contents`, `/Group`).
     Refs(Vec<u32>),
 }
 
-/// Ключи словарей, которые держит слепок. Словарь объекта, значение `/ExtGState` и полутон
-/// держат ещё все ключи со ссылкой или словарём: имена ExtGState, триггеры `/AA` и краски
-/// компонентов не перечислить (бриф П3б, п. 1).
+/// The dictionary keys the snapshot holds. An object dictionary, the value of `/ExtGState` and a
+/// halftone also hold all keys with a reference or a dictionary: the ExtGState names, the `/AA`
+/// triggers and the component colourants cannot be listed (brief P3b, item 1).
 const KEPT: [&[u8]; 31] = [
     b"F",
     b"EF",
@@ -283,7 +285,7 @@ const KEPT: [&[u8]; 31] = [
     b"Resources",
     b"Contents",
     b"Group",
-    // П3б
+    // P3b
     b"ExtGState",
     b"S",
     b"Next",
@@ -298,7 +300,7 @@ const KEPT: [&[u8]; 31] = [
     b"HalftoneType",
     b"HalftoneName",
     b"TransferFunction",
-    // П6, T39: transparency of an ExtGState.
+    // P6, T39: transparency of an ExtGState.
     b"SMask",
     b"CA",
     b"ca",
@@ -313,13 +315,14 @@ fn refs(object: &Object, out: &mut Vec<u32>) {
     }
 }
 
-/// Полутон: словарь или поток с `/HalftoneType` или `/Type /Halftone` (бриф П3б, п. 1).
+/// A halftone: a dictionary or stream with `/HalftoneType` or `/Type /Halftone` (brief P3b, item
+/// 1).
 fn halftone(dict: &Dict) -> bool {
     dict.get(b"HalftoneType").is_some() || name(dict, b"Type") == Some(b"Halftone")
 }
 
-/// Слепок словаря: ключи [`KEPT`]; `wide` (словарь объекта, значение `/ExtGState`) и полутон —
-/// ещё все ключи со ссылкой или словарём.
+/// A dictionary snapshot: the [`KEPT`] keys; `wide` (an object dictionary, the value of
+/// `/ExtGState`) and a halftone — also all keys with a reference or a dictionary.
 fn lite_dict(dict: &Dict, stream: bool, wide: bool) -> Lite {
     let wide = wide || halftone(dict);
     let entries = dict
@@ -345,7 +348,8 @@ fn lite_dict(dict: &Dict, stream: bool, wide: bool) -> Lite {
     Lite::Dict { stream, entries }
 }
 
-/// Слепок словаря-перечня (`/ExtGState` ресурсов, `/AA`): все ключи со ссылкой или словарём.
+/// A snapshot of a list dictionary (`/ExtGState` of resources, `/AA`): all keys with a reference or
+/// a dictionary.
 fn lite_map(value: &Object) -> Lite {
     match value {
         Object::Dict(dict) => lite_dict(dict, false, true),
@@ -407,7 +411,7 @@ fn name<'d>(dict: &'d Dict, key: &[u8]) -> Option<&'d [u8]> {
     dict.get(key).and_then(Object::as_name)
 }
 
-/// Шаг пути от держателя: ключ словаря или индекс массива.
+/// A path step from a holder: a dictionary key or an array index.
 #[derive(Clone, Copy)]
 enum Seg<'v> {
     Key(&'v [u8]),
@@ -436,7 +440,7 @@ fn append(key: &str, tail: &str) -> String {
     }
 }
 
-/// Аннотация: держатель, путь от него, печатный подтип, рёбра `/AP`.
+/// An annotation: holder, path from it, printing subtype, `/AP` edges.
 struct Annot {
     holder: usize,
     path: String,
@@ -445,17 +449,17 @@ struct Annot {
     ap_index: Vec<usize>,
 }
 
-/// Что разрешить у значения места после прохода.
+/// What to resolve for a place value after the pass.
 enum How {
-    /// Файловая спецификация (Т25).
+    /// A file specification (T25).
     Spec,
-    /// Словарь с `/F`: `/Ref` формы, `/Movie` аннотации.
+    /// A dictionary with `/F`: the `/Ref` of a form, the `/Movie` of an annotation.
     WithF,
-    /// `/OPI` изображения или формы: `/1.3`, `/2.0` — словари с `/F`.
+    /// The `/OPI` of an image or form: `/1.3`, `/2.0` are dictionaries with `/F`.
     Opi,
-    /// `DestOutputProfileRef`: элементы `/URLs`.
+    /// `DestOutputProfileRef`: the elements of `/URLs`.
     ProfileRef,
-    /// `/D` MediaClipData: спецификация, если не поток.
+    /// The `/D` of MediaClipData: a specification, if not a stream.
     Mcd,
     Filter,
     Alternates,
@@ -472,26 +476,26 @@ struct Pending {
     value: Lite,
 }
 
-/// Место П3б, записанное в проходе (бриф П3б, п. 1).
+/// A P3b place recorded in the pass (brief P3b, item 1).
 #[derive(Clone, Copy)]
 enum Role {
-    /// Значение `/Resources` или `/DR`.
+    /// The value of `/Resources` or `/DR`.
     Resources,
-    /// Сам ExtGState: `/Type /ExtGState`, `/ExtGState` узора `/PatternType 2`.
+    /// ExtGState itself: `/Type /ExtGState`, the `/ExtGState` of a `/PatternType 2` pattern.
     ExtGState,
-    /// Полутон по своим ключам.
+    /// A halftone by its own keys.
     Halftone,
-    /// `/Intent` изображения.
+    /// The `/Intent` of an image.
     Intent,
-    /// Действие по `/S` или по месту.
+    /// An action by `/S` or by place.
     Action,
-    /// Значение `/AA`: элементы — действия.
+    /// The value of `/AA`: the elements are actions.
     ActionMap,
     /// `/Type /Page`.
     Page,
-    /// Краска `[/Separation /N …]`.
+    /// A colourant `[/Separation /N …]`.
     Separation,
-    /// Краски `[/DeviceN [/N …] …]`.
+    /// The colourants `[/DeviceN [/N …] …]`.
     DeviceN,
 }
 
@@ -502,7 +506,7 @@ struct Spot {
     value: Lite,
 }
 
-/// Кандидат в находку до отсева: правило, держатель, ключ, текст.
+/// A finding candidate before filtering: rule, holder, key, text.
 struct Candidate {
     rule: &'static str,
     holder: usize,
@@ -525,11 +529,11 @@ struct Pass {
     unread: Vec<usize>,
     first_error: Option<&'static str>,
     ceiling: bool,
-    /// Номера целей рёбер до перевода в индексы.
+    /// The target numbers of the edges before conversion to indices.
     raw_edges: Vec<Vec<u32>>,
-    /// Objects that are an indirect value of `/Sort` (brief П3в–П6, A6 (a)).
+    /// Objects that are an indirect value of `/Sort` (brief P3v–P6, A6 (a)).
     sorts: BTreeSet<u32>,
-    /// Names of §6.6 with a byte outside 33–126: holder, key path, name (brief П3в–П6, C2).
+    /// Names of §6.6 with a byte outside 33–126: holder, key path, name (brief P3v–P6, C2).
     held: Vec<(usize, String, Vec<u8>)>,
     /// Bytes of `held` (names and key paths), at most [`HELD_BYTES`] and one entry.
     held_bytes: usize,
@@ -543,7 +547,7 @@ struct Pass {
     jpx: Vec<usize>,
 }
 
-/// Разбор значения одного объекта.
+/// Parsing the value of one object.
 struct Scan<'p> {
     pass: &'p mut Pass,
     index: usize,
@@ -579,8 +583,8 @@ impl<'p> Scan<'p> {
         });
     }
 
-    /// Сам словарь как значение места: словарь объекта — ссылкой на объект (его слепок),
-    /// вложенный — своим слепком.
+    /// The dictionary itself as a place value: an object dictionary — by a reference to the object
+    /// (its snapshot), a nested one — by its own snapshot.
     fn own(&self, dict: &Dict, path: &[Seg<'_>], stream: bool) -> Lite {
         if path.is_empty() {
             Lite::Ref(self.pass.nums.get(self.index).copied().unwrap_or(0))
@@ -589,7 +593,7 @@ impl<'p> Scan<'p> {
         }
     }
 
-    /// Места П3б, узнаваемые по самому словарю и его ключам (бриф П3б, п. 1).
+    /// P3b places recognized by the dictionary itself and its keys (brief P3b, item 1).
     fn spots(&mut self, dict: &Dict, path: &[Seg<'_>], stream: bool) {
         for key in [b"Resources".as_slice(), b"DR"] {
             if let Some(value) = dict.get(key) {
@@ -619,8 +623,8 @@ impl<'p> Scan<'p> {
             }
             return;
         }
-        // Brief П3в–П6, A6 (a): the value of `/Sort` (`/Type /CollectionSort`, PDF 1.7) is
-        // not an action; an indirect one is dropped after the pass.
+        // Brief P3v–P6, A6 (a): the value of `/Sort` (`/Type /CollectionSort`, PDF 1.7) is not an
+        // action; an indirect one is dropped after the pass.
         if let Some(Object::Ref(id)) = dict.get(b"Sort") {
             self.pass.sorts.insert(id.num);
         }
@@ -630,7 +634,8 @@ impl<'p> Scan<'p> {
             let own = self.own(dict, path, stream);
             self.spot(Role::Action, join(path, b""), own);
         }
-        // `/A` у `/Movie` — активация (табл. 8.33), `/Next` закладки — соседняя закладка.
+        // `/A` of a `/Movie` is an activation (Table 8.33), a bookmark's `/Next` is the adjacent
+        // bookmark.
         let annot = subtype.is_some_and(|s| ANNOTS.contains(&s) && s != b"Movie");
         let outline = dict.get(b"Title").is_some() && dict.get(b"Parent").is_some();
         if (annot || outline)
@@ -729,7 +734,7 @@ impl<'p> Scan<'p> {
         }
     }
 
-    /// Места файловых спецификаций, узнаваемые по самому словарю (Т25).
+    /// The places of file specifications recognized by the dictionary itself (T25).
     fn places(&mut self, dict: &Dict, path: &[Seg<'_>]) {
         if name(dict, b"Type") == Some(b"Filespec") {
             if path.is_empty() {
@@ -774,7 +779,7 @@ impl<'p> Scan<'p> {
         }
     }
 
-    /// Правила словаря потока (бриф П3а, п. 5).
+    /// The stream dictionary rules (brief P3a, item 5).
     fn stream(&mut self, dict: &Dict) {
         let subtype = name(dict, b"Subtype");
         if let Some(file) = dict.get(b"F") {
@@ -858,8 +863,8 @@ impl<'p> Scan<'p> {
         }
     }
 
-    /// A name of §6.6 spelled in this object (brief П3в–П6, C2): kept only with a byte
-    /// outside 33–126, the only names either rule can find; `key` is built only then.
+    /// A name of §6.6 spelled in this object (brief P3v–P6, C2): kept only with a byte outside
+    /// 33–126, the only names either rule can find; `key` is built only then.
     fn hold(&mut self, key: impl FnOnce() -> String, name: &[u8]) {
         hold(self.pass, self.index, key, name);
     }
@@ -909,9 +914,9 @@ impl<'p> Scan<'p> {
     }
 }
 
-/// Most bytes of held §6.6 names, names and key paths together (security review
-/// 2026-12-06, S1-53 П5+П6): the walk copies a key path per name, and a file can hold many
-/// names under long paths. Past it a name is counted, not held.
+/// Most bytes of held §6.6 names, names and key paths together (security review 2026-12-06, S1-53
+/// P5+P6): the walk copies a key path per name, and a file can hold many names under long paths.
+/// Past it a name is counted, not held.
 const HELD_BYTES: usize = 16 << 20;
 
 /// Keep a §6.6 name with a byte outside 33–126 (an ASCII-printable name is UTF-8 and has
@@ -956,7 +961,7 @@ impl Pass {
         self.lites.get(index).unwrap_or(&Lite::Other)
     }
 
-    /// Значение места: ссылка — объект (новый держатель, путь пуст), иначе как есть.
+    /// A place value: a reference — an object (a new holder, the path is empty), otherwise as is.
     fn deref<'a>(
         &'a self,
         holder: usize,
@@ -973,7 +978,7 @@ impl Pass {
     }
 }
 
-/// Разрешение мест после прохода.
+/// Resolving the places after the pass.
 struct Resolve<'a> {
     pass: &'a Pass,
     x4p: bool,
@@ -992,9 +997,10 @@ struct Resolve<'a> {
 }
 
 impl Resolve<'_> {
-    /// Элементы `/URLs` спецификаций `DestOutputProfileRef`: (держатель, ключ, значение).
-    /// Косвенные словарь и массив `/URLs` отдают элементы один раз за проход `done`: места у
-    /// них свои, повтор ничего не добавит, а общий массив у M держателей дал бы M×L.
+    /// The `/URLs` elements of `DestOutputProfileRef` specifications: (holder, key, value). An
+    /// indirect dictionary and `/URLs` array give their elements once per pass `done`: they have
+    /// their own places, a repeat would add nothing, and a common array at M holders would give
+    /// M×L.
     fn urls(
         &self,
         done: &mut [BTreeSet<usize>; 2],
@@ -1084,7 +1090,7 @@ impl Resolve<'_> {
         }
     }
 
-    /// `/Filter` держателя; косвенный объект разбирается один раз на все держатели.
+    /// The holder's `/Filter`; an indirect object is parsed once for all holders.
     fn filter(&mut self, holder: usize, value: &Lite) {
         let (seen, direct) = match value {
             Lite::Ref(num) => {
@@ -1163,7 +1169,7 @@ impl Resolve<'_> {
         }
     }
 
-    /// `/Alternates` изображения; косвенный массив разбирается один раз на все изображения.
+    /// The `/Alternates` of an image; an indirect array is parsed once for all images.
     fn alternates(&mut self, holder: usize, value: &Lite) {
         let found = match value {
             Lite::Ref(num) => {
@@ -1227,7 +1233,7 @@ impl Resolve<'_> {
         });
     }
 
-    /// Значения дерева `/EmbeddedFiles` (Т25).
+    /// The values of the `/EmbeddedFiles` tree (T25).
     fn embedded(&mut self, catalog: usize) {
         let pass = self.pass;
         let Some(names) = pass.lite(catalog).get(b"Names") else {
@@ -1241,7 +1247,7 @@ impl Resolve<'_> {
         };
         let mut stack = vec![(holder, append(&key, "EmbeddedFiles"), root.clone())];
         let mut visited = BTreeSet::new();
-        // Косвенные `/Names` и `/Kids` — раз на все узлы: общий массив не даёт K×L.
+        // Indirect `/Names` and `/Kids` — once for all nodes: a common array does not give K×L.
         let (mut names_seen, mut kids_seen) = (BTreeSet::new(), BTreeSet::new());
         while let Some((holder, key, node)) = stack.pop() {
             let Some((holder, key, node)) = pass.deref(holder, &key, &node) else {
@@ -1278,8 +1284,8 @@ impl Resolve<'_> {
     }
 }
 
-/// Итог разбора значения `/Filter`: плохое имя (номер элемента, текст находки), не имя,
-/// все имена допустимы.
+/// The result of parsing a `/Filter` value: a bad name (the element number, the finding text), not
+/// a name, all names are allowed.
 #[derive(Clone)]
 enum FilterSeen {
     Bad(Option<usize>, String),
@@ -1330,7 +1336,7 @@ fn filter_seen(pass: &Pass, top: &Lite, old: bool) -> FilterSeen {
     }
 }
 
-/// Номер первой альтернативы с `/DefaultForPrinting true`.
+/// The number of the first alternate with `/DefaultForPrinting true`.
 fn default_alternate(pass: &Pass, list: &Lite) -> Option<usize> {
     let Lite::Array { items, .. } = list else {
         return None;
@@ -1342,7 +1348,7 @@ fn default_alternate(pass: &Pass, list: &Lite) -> Option<usize> {
     })
 }
 
-/// Замыкание по рёбрам и рёбрам `/AP` печатных аннотаций; в `avoid` не входит.
+/// The closure over edges and the `/AP` edges of printing annotations; `avoid` is not included.
 fn closure(pass: &Pass, roots: &[usize], avoid: &[bool], printed: &[bool]) -> Vec<bool> {
     let size = pass.nums.len();
     let mut seen = vec![false; size];
@@ -1383,9 +1389,9 @@ fn at(set: &[bool], index: usize) -> bool {
     set.get(index).copied().unwrap_or(false)
 }
 
-/// Живые номера по возрастанию с поколением: ключи индекса исходника и правок, отсев
-/// `live_gen`, без `0`. Не `1..next_id`: номер 4·10⁹ в xref допустим, перебор до него —
-/// часы (проверка 5б).
+/// Live numbers in ascending order with the generation: the keys of the source and edit index,
+/// filtered by `live_gen`, without `0`. Not `1..next_id`: the number 4·10⁹ is allowed in the xref,
+/// iterating up to it takes hours (check 5b).
 pub(crate) fn live(store: &Store) -> Vec<(u32, u16)> {
     let mut numbers: BTreeSet<u32> = store
         .file()
@@ -1400,11 +1406,11 @@ pub(crate) fn live(store: &Store) -> Vec<(u32, u16)> {
 }
 
 impl Objects {
-    /// Обход документа: `items` — потолок элементов прочитанных объектов
+    /// The document walk: `items` is the ceiling of elements of the read objects
     /// (`Limits::ceiling.items`).
     ///
-    /// `space` — пространство условия для `/TransferFunction` полутонов (Т12) или причина,
-    /// почему его нет (Т43).
+    /// `space` is the condition space for the `/TransferFunction` of halftones (T12) or the reason
+    /// why there is none (T43).
     pub(crate) fn read(
         doc: &Document,
         part: &'static Part,
@@ -1491,8 +1497,8 @@ impl Objects {
         for (annot, targets) in pass.annots.iter_mut().zip(ap_index) {
             annot.ap_index = targets;
         }
-        // Brief П3в–П6, C2: an indirect §6.6 name, array of names or `/Colorants` dictionary
-        // spells its names in its own body.
+        // Brief P3v–P6, C2: an indirect §6.6 name, array of names or `/Colorants` dictionary spells
+        // its names in its own body.
         let mut refs = std::mem::take(&mut pass.held_refs);
         refs.sort_unstable();
         refs.dedup();
@@ -1539,7 +1545,7 @@ impl Objects {
     }
 }
 
-/// Дерево страниц, замыкания, разрешение мест и отсев (п. 2–5).
+/// The page tree, closures, resolving the places and filtering (items 2–5).
 fn finish(
     mut pass: Pass,
     x4p: bool,
@@ -1551,7 +1557,8 @@ fn finish(
 ) -> Objects {
     let size = pass.nums.len();
     let catalog = root.and_then(|root| pass.index(root));
-    // Страницы — листья дерева от /Root /Pages по /Kids; ресурсы — свои или узла выше.
+    // Pages are the leaves of the tree from /Root /Pages by /Kids; resources are their own or those
+    // of a node above.
     let mut nodes = mask(size, catalog);
     let mut leaves: Vec<(usize, Option<usize>)> = Vec::new();
     let mut stack: Vec<(usize, Option<usize>, Option<usize>)> = Vec::new();
@@ -1605,7 +1612,7 @@ fn finish(
             None => leaves.push((index, resources)),
         }
     }
-    // Размещённые аннотации: /Annots листьев.
+    // Placed annotations: the /Annots of the leaves.
     let mut placed: BTreeSet<(usize, String)> = BTreeSet::new();
     for &(page, _) in &leaves {
         let (holder, prefix, list) = match pass.lite(page).get(b"Annots") {
@@ -1654,7 +1661,7 @@ fn finish(
         })
         .collect();
     let leaf_mask = mask(size, leaves.iter().map(|&(leaf, _)| leaf));
-    // Предикат «печатная» один — для корней P, разреза O и R.
+    // The predicate 'printing' is one — for the roots P, the cut O and R.
     let printed: Vec<bool> = pass
         .annots
         .iter()
@@ -1670,10 +1677,10 @@ fn finish(
         .collect();
     let none = vec![false; size];
     let reach = closure(&pass, &trailer_roots, &none, &printed);
-    // R: виды непечатных аннотаций, достигнутых от трейлера; словари видов и состояний —
-    // вглубь до потоков. `best` — лучшая глубина на все аннотации сразу: узел раскрывается,
-    // только когда глубина улучшилась (не больше трёх раз), — общий `/AP` у A аннотаций не
-    // даёт A×K записей.
+    // R: the appearances of non-printing annotations reached from the trailer; the appearance and
+    // state dictionaries — deep down to streams. `best` is the best depth for all annotations at
+    // once: a node is expanded only when the depth improved (at most three times) — a common `/AP`
+    // of A annotations does not give A×K entries.
     let mut best = vec![u8::MAX; size];
     let mut work: Vec<(usize, u8)> = Vec::new();
     for (annot, is_printed) in pass.annots.iter().zip(&printed) {
@@ -1736,7 +1743,7 @@ fn finish(
         .unread
         .iter()
         .any(|index| at(&o, *index) || at(&n, *index) || at(&p, *index));
-    // Места: исключения X-4p — первыми, затем по порядку прохода.
+    // Places: the X-4p exceptions first, then in pass order.
     let mut resolve = Resolve {
         pass: &pass,
         x4p,
@@ -1796,10 +1803,10 @@ fn finish(
     }
     let (mut candidates, not_name) = (resolve.candidates, resolve.not_name);
     candidates.extend(std::mem::take(&mut pass.candidates));
-    // П3б: держатели по местам (бриф П3б, п. 1–3, 5).
+    // P3b: holders by place (brief P3b, items 1–3, 5).
     let mut gs = Gs::new(&pass, all);
     for spot in &pass.spots {
-        // Brief П3в–П6, A6 (a): an indirect value of `/Sort` is not an action.
+        // Brief P3v–P6, A6 (a): an indirect value of `/Sort` is not an action.
         let sort = matches!(spot.role, Role::Action)
             && spot.key.is_empty()
             && pass
@@ -1829,14 +1836,15 @@ fn finish(
             classes.get(holder).copied() != Some(Class::NonPrint)
         }
     };
-    // 6.2, абз. 1: действия и JavaScript не освобождены; каталог и страницы — не виды.
+    // 6.2, paragraph 1: actions and JavaScript are not exempt; the catalog and pages are not
+    // appearances.
     let unsifted = |rule: &str| [ACTION, PRESENTATIONS].contains(&rule);
     let halftone_unknown = match (&space, unknown.iter().any(|holder| keep(*holder))) {
         (Err(reason), true) => Some(format!("no GTS_PDFX intent: {reason}")),
         _ => None,
     };
-    // Brief П3в–П6, A6 (b): a direct value under a leaf's own `/Resources` is printing (T2),
-    // the leaf counts as P for that path.
+    // Brief P3v–P6, A6 (b): a direct value under a leaf's own `/Resources` is printing (T2), the
+    // leaf counts as P for that path.
     let own_resources = |candidate: &Candidate| {
         at(&leaf_mask, candidate.holder)
             && (candidate.key == "Resources" || candidate.key.starts_with("Resources/"))
@@ -1934,12 +1942,12 @@ fn finish(
 
 #[cfg(test)]
 thread_local! {
-    /// Разборы слепка п. 3 брифа П3б по номеру (проверка 5).
+    /// Parses of the snapshot of item 3 of brief P3b by number (check 5).
     static PARSED: std::cell::RefCell<BTreeMap<u32, usize>> =
         const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
-/// Разбор слепка объекта для П3б: в тестах — счёт по номеру (проверка 5).
+/// Parsing the object snapshot for P3b: in tests — a count by number (check 5).
 fn counted(num: u32) {
     #[cfg(test)]
     PARSED.with(|parsed| *parsed.borrow_mut().entry(num).or_default() += 1);
@@ -1966,7 +1974,7 @@ fn english(lite: &Lite) -> String {
     }
 }
 
-/// Значение в тексте находки.
+/// A value in the finding text.
 fn shown(lite: &Lite) -> String {
     match lite {
         Lite::Name(name) => format!("/{}", named(name)),
@@ -1980,7 +1988,7 @@ fn shown(lite: &Lite) -> String {
     }
 }
 
-/// Что проверить у значения (бриф П3б, п. 2–3).
+/// What to check on a value (brief P3b, items 2–3).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Want {
     Blend,
@@ -1989,7 +1997,7 @@ enum Want {
     ToneType,
 }
 
-/// Значение ключа: нет (§3.2.8: `null` и ссылка на отсутствующий объект), допустимо, плохое.
+/// A key value: absent (§3.2.8: `null` and a reference to a missing object), allowed, bad.
 #[derive(Clone)]
 enum Seen {
     Absent,
@@ -1997,7 +2005,7 @@ enum Seen {
     Bad(String),
 }
 
-/// Место полутона (Т12): `/HT` ExtGState или компонент типа 5 под краской.
+/// A halftone place (T12): the `/HT` of an ExtGState or a type 5 component under a colourant.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Pos {
     Top,
@@ -2006,11 +2014,12 @@ enum Pos {
 
 struct Tone<'a> {
     lite: &'a Lite,
-    /// Множество, не список: общий компонент под S красками — S мест (ревью диффа П3б, ДД2).
+    /// A set, not a list: a common component under S colourants is S places (diff review of P3b,
+    /// DD2).
     places: BTreeSet<Pos>,
 }
 
-/// Вердикт `/TransferFunction` по месту.
+/// The verdict on `/TransferFunction` by place.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Tf {
     Fine,
@@ -2018,13 +2027,13 @@ enum Tf {
     Bad,
 }
 
-/// П3б после прохода: держатели по местам, косвенные значения по слепку — общий объект
-/// разбирается раз (бриф П3б, п. 1–3).
+/// P3b after the pass: holders by place, indirect values by the snapshot — a common object is
+/// parsed once (brief P3b, items 1–3).
 struct Gs<'a> {
     pass: &'a Pass,
     /// An old part: `/TR2` is forbidden with any value, `/Default` too (T20).
     old: bool,
-    /// Разобранные объекты-словари мест: (вид, номер) — ресурсы, `/ExtGState`, `/AA`.
+    /// The parsed place dictionary objects: (kind, number) — resources, `/ExtGState`, `/AA`.
     maps: BTreeSet<(u8, usize)>,
     ext: BTreeSet<(usize, String)>,
     tones: BTreeMap<(usize, String), Tone<'a>>,
@@ -2060,7 +2069,8 @@ impl<'a> Gs<'a> {
         });
     }
 
-    /// Значение без ссылки: ссылка — слепок объекта; `null` и нет номера — `None`.
+    /// A value without a reference: a reference is the object snapshot; `null` and no number —
+    /// `None`.
     fn resolve(&self, value: &'a Lite) -> Option<&'a Lite> {
         let found = match value {
             Lite::Ref(num) => self.pass.lite(self.pass.index(*num)?),
@@ -2069,13 +2079,14 @@ impl<'a> Gs<'a> {
         (!matches!(found, Lite::Null)).then_some(found)
     }
 
-    /// Место: ссылка — объект (держатель, путь пуст), иначе как есть; `null` — `None`.
+    /// A place: a reference — an object (holder, the path is empty), otherwise as is; `null` —
+    /// `None`.
     fn at(&self, holder: usize, key: &str, value: &'a Lite) -> Option<(usize, String, &'a Lite)> {
         let found = self.pass.deref(holder, key, value)?;
         (!matches!(found.2, Lite::Null)).then_some(found)
     }
 
-    /// Словарь места `kind`; косвенный — раз на номер.
+    /// A place dictionary `kind`; an indirect one — once per number.
     fn open(
         &mut self,
         kind: u8,
@@ -2093,12 +2104,12 @@ impl<'a> Gs<'a> {
         self.at(holder, key, value)
     }
 
-    /// Ключ наличия: есть и не `null` (косвенный — по слепку).
+    /// A presence key: present and not `null` (an indirect one — by the snapshot).
     fn present(&self, value: Option<&'a Lite>) -> bool {
         value.and_then(|value| self.resolve(value)).is_some()
     }
 
-    /// Значение ключа против `want`; косвенное — раз на номер.
+    /// A key value against `want`; an indirect one — once per number.
     fn seen(&mut self, value: Option<&'a Lite>, want: Want) -> Seen {
         let Some(value) = value else {
             return Seen::Absent;
@@ -2128,7 +2139,8 @@ impl<'a> Gs<'a> {
             Want::ToneType => {
                 return match found {
                     Lite::Int(1 | 5) => Seen::Fine,
-                    // Вещественное и прочее без слепка — не «не имя» (ревью диффа П3б, ДД5).
+                    // A real and anything else without a snapshot — not 'not a name' (diff review
+                    // of P3b, DD5).
                     Lite::Other | Lite::Real(_) => Seen::Bad("not the integer 1 or 5".to_string()),
                     other => Seen::Bad(shown(other)),
                 };
@@ -2137,8 +2149,8 @@ impl<'a> Gs<'a> {
         let fine =
             |lite: &Lite| matches!(lite, Lite::Name(name) if names.contains(&name.as_slice()));
         match found {
-            // Один проход (ревью диффа П3б, ДД1): `items` — по возрастанию индекса, пропуск
-            // индекса — элемент без слепка (не имя).
+            // One pass (diff review of P3b, DD1): `items` — by ascending index, a skipped index is
+            // an element without a snapshot (not a name).
             Lite::Array { len, items } if want == Want::Blend => {
                 let mut next = 0;
                 for (at, item) in items {
@@ -2211,8 +2223,8 @@ impl<'a> Gs<'a> {
         }
     }
 
-    /// Словарь ресурсов: значения его `/ExtGState` — ExtGState (все три уровня — прямые или
-    /// ссылкой).
+    /// A resources dictionary: the values of its `/ExtGState` are ExtGStates (all three levels —
+    /// direct or by reference).
     fn resources(&mut self, holder: usize, key: &str, value: &'a Lite) {
         let Some((holder, key, dict)) = self.open(0, holder, key, value) else {
             return;
@@ -2235,7 +2247,7 @@ impl<'a> Gs<'a> {
         }
     }
 
-    /// ExtGState: `/TR`, `/HTP`, `/TR2` (6.13), `/BM` (6.20), `/RI` (6.23), `/HT` — полутон.
+    /// ExtGState: `/TR`, `/HTP`, `/TR2` (6.13), `/BM` (6.20), `/RI` (6.23), `/HT` — a halftone.
     fn ext(&mut self, holder: usize, key: &str, value: &'a Lite) {
         let (holder, key, dict) = match value {
             Lite::Ref(num) => {
@@ -2352,7 +2364,8 @@ impl<'a> Gs<'a> {
         }
     }
 
-    /// Полутон и его места; у типа 5 — компоненты под красками (без рекурсии: очередь).
+    /// A halftone and its places; for type 5 — the components under colourants (without recursion:
+    /// a queue).
     fn tone(&mut self, holder: usize, key: &str, value: &'a Lite, pos: Option<Pos>) {
         let mut work = vec![(holder, key.to_string(), value, pos)];
         while let Some((holder, key, value, pos)) = work.pop() {
@@ -2410,9 +2423,10 @@ impl<'a> Gs<'a> {
         }
     }
 
-    /// Находки полутонов (6.13, Т12) — после всех мест и красок файла. `broken` — есть битый
-    /// или сверх потолка номер: набор красок неполон, `/Default` без найденной неосновной
-    /// краски — без находки (бриф П3б, п. 5). Итог — держатели с ключом без пространства.
+    /// The halftone findings (6.13, T12) — after all the places and colourants of the file.
+    /// `broken` — there is a broken or over-the-ceiling number: the colourant set is incomplete, a
+    /// `/Default` without a found non-primary colourant — no finding (brief P3b, item 5). The
+    /// result — holders with a key without a space.
     fn tones(&mut self, broken: bool, space: &Result<[u8; 4], String>) -> Vec<usize> {
         let primary: Option<&[&[u8]]> = space.as_ref().ok().and_then(|space| {
             PRIMARY
@@ -2480,7 +2494,7 @@ impl<'a> Gs<'a> {
         unknown
     }
 
-    /// Действие и цепочка `/Next` (словарь или массив; без рекурсии: очередь).
+    /// An action and the `/Next` chain (a dictionary or an array; without recursion: a queue).
     fn action(&mut self, holder: usize, key: &str, value: &'a Lite) {
         let mut work = vec![(holder, key.to_string(), value)];
         while let Some((holder, key, value)) = work.pop() {
@@ -2514,7 +2528,7 @@ impl<'a> Gs<'a> {
         }
     }
 
-    /// Страница: `/PresSteps` (6.22).
+    /// A page: `/PresSteps` (6.22).
     fn page(&mut self, holder: usize, key: String, page: &'a Lite) {
         if !page.dict() || !self.pages.insert((holder, key.clone())) {
             return;
@@ -2529,7 +2543,8 @@ impl<'a> Gs<'a> {
         }
     }
 
-    /// Дерево `/JavaScript` в `/Names` каталога с непустым `/Names` или `/Kids` (6.18, Т15).
+    /// The `/JavaScript` tree in the catalog `/Names` with a non-empty `/Names` or `/Kids` (6.18,
+    /// T15).
     fn javascript(&mut self, catalog: usize) {
         let Some(names) = self.pass.lite(catalog).get(b"Names") else {
             return;
@@ -2567,7 +2582,7 @@ mod tests {
 
     use super::PARSED;
 
-    /// PDF из тел объектов 1… по порядку номеров.
+    /// A PDF from the object bodies 1… in order of numbers.
     fn pdf(bodies: &[String]) -> Vec<u8> {
         let mut out = b"%PDF-1.6\n".to_vec();
         let mut offsets = Vec::new();
@@ -2605,9 +2620,9 @@ mod tests {
 
     #[test]
     fn shared_objects_parse_once() {
-        // Проверка 5 брифа П3б (откат 15): общий `/ExtGState` 7 у трёх форм, `/BM` 11 у трёх
-        // ExtGState, компонент 15 у трёх полутонов типа 5 под разными красками — слепок
-        // каждого разбирается один раз, находка одна на объект.
+        // Check 5 of brief P3b (rollback 15): a common `/ExtGState` 7 of three forms, a `/BM` 11 of
+        // three ExtGStates, a component 15 of three type 5 halftones under different colourants —
+        // the snapshot of each is parsed once, one finding per object.
         let tone = "/HalftoneType 1 /Frequency 60 /Angle 0 /SpotFunction /Round";
         let form = |_| {
             "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /ExtGState 7 0 R >> \

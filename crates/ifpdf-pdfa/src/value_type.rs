@@ -1,22 +1,23 @@
-//! Запись типа значения XMP (бриф S1-60 П2б-2, п. 3; Т17, Т39): одна функция разбора для
-//! типов из текста XMP, `pdfaProperty:valueType` и `pdfaField:valueType`.
+//! The XMP value type record (brief S1-60 P2b-2, item 3; T17, T39): one parse function for the
+//! types from the XMP text, `pdfaProperty:valueType` and `pdfaField:valueType`.
 //!
-//! Грамматика (толкование автора брифа П2б-2): слова без учёта регистра ASCII, между словами
-//! ровно один пробел; рекурсивно:
-//! - имя типа текста редакции (`data/xmp-types-*.tsv`, в том числе из нескольких слов:
-//!   `Lang Alt`, `OECF/SFR`);
-//! - `pdfaType:type` той же схемы (свой тип; имя — как записано);
-//! - `alt|bag|seq <запись>`; голые `Alt`, `Bag`, `Seq` — массив без типа элементов (TN 0009,
+//! The grammar (the reading of the author of brief P2b-2): words without regard to ASCII case,
+//! exactly one space between words; recursively:
+//! - the name of a text type of the edition (`data/xmp-types-*.tsv`, including those of several
+//!   words: `Lang Alt`, `OECF/SFR`);
+//! - a `pdfaType:type` of the same schema (an own type; the name — as written);
+//! - `alt|bag|seq <record>`; bare `Alt`, `Bag`, `Seq` — an array without an element type (TN 0009,
 //!   4.5);
-//! - `[open|closed] Choice of <запись>` — как `<запись>`; `Choice`, `open Choice`,
-//!   `closed Choice` — как `Text`.
+//! - `[open|closed] Choice of <record>` — as `<record>`; `Choice`, `open Choice`, `closed Choice` —
+//!   as `Text`.
 //!
-//! Имена вида `undefined` (Т17) — только в записи текста XMP: `String`, `Choice Text`,
-//! `Closed Choice Text` — `Text`; `Seq of points (Integer, Integer)` — `seq` простых значений
-//! (запись точки не проверяется). В описании расширения такое имя не определено (-8, -17).
+//! Names of the kind `undefined` (T17) — only in an XMP text record: `String`, `Choice Text`,
+//! `Closed Choice Text` — `Text`; `Seq of points (Integer, Integer)` — a `seq` of simple values
+//! (the point record is not checked). In an extension description such a name is not defined (-8,
+//! -17).
 use crate::predefined::{Edition, Listed, XmpType};
 
-/// Вид массива.
+/// The array kind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Array {
     Alt,
@@ -24,32 +25,33 @@ pub(crate) enum Array {
     Seq,
 }
 
-/// Разобранная запись типа.
+/// A parsed type record.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Type {
-    /// Простой тип текста — имя из перечня (`Text`, `Integer`, `Date`, …).
+    /// A simple text type — a name from the list (`Text`, `Integer`, `Date`, …).
     Simple(&'static str),
     /// `Lang Alt`.
     LangAlt,
-    /// Массив вида с типом элементов или без него.
+    /// An array of a kind with an element type or without one.
     Array(Array, Option<Box<Type>>),
-    /// Тип-структура текста редакции.
+    /// A structure type of the text of the edition.
     Structure(&'static XmpType),
-    /// Свой тип: `pdfaType:type` той же схемы.
+    /// An own type: a `pdfaType:type` of the same schema.
     Custom(String),
-    /// Запись не разобрана или тип не определён.
+    /// The record is not parsed or the type is not defined.
     Unknown,
 }
 
-/// Откуда запись: текст XMP (имена вида `undefined` годятся) или описание расширения.
+/// Where the record comes from: the XMP text (names of the kind `undefined` are fine) or an
+/// extension description.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Origin {
     Text,
     Description,
 }
 
-/// Тип имени вида `undefined` в записи текста XMP (Т17); новое имя — «неизвестно» (тест
-/// модуля это ловит).
+/// The type of a name of the kind `undefined` in an XMP text record (T17); a new name is 'unknown'
+/// (the module test catches this).
 fn undefined(name: &str) -> Type {
     match name {
         "String" | "Choice Text" | "Closed Choice Text" => Type::Simple("Text"),
@@ -60,8 +62,8 @@ fn undefined(name: &str) -> Type {
     }
 }
 
-/// Разбор записи `written` типа редакции `edition`; `custom` — есть ли свой тип с таким
-/// именем у той же схемы.
+/// The parse of record `written` of a type of edition `edition`; `custom` — whether the same schema
+/// has an own type with such a name.
 pub(crate) fn parse(
     written: &str,
     edition: &Edition,
@@ -142,14 +144,14 @@ mod tests {
     use super::*;
     use crate::predefined::{cmp_ignore_case, edition};
 
-    /// Строки TSV редакции `year` (без заголовка), столбцы по имени заголовка.
+    /// The TSV rows of edition `year` (without the header), the columns by the header name.
     fn tsv(name: &str) -> Vec<std::collections::BTreeMap<String, String>> {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../docs/tasks/S1-60/data")
             .join(name);
-        let text = std::fs::read_to_string(&path).expect("TSV перечня");
+        let text = std::fs::read_to_string(&path).expect("TSV of the list");
         let mut lines = text.lines();
-        let head: Vec<&str> = lines.next().expect("заголовок").split('\t').collect();
+        let head: Vec<&str> = lines.next().expect("header").split('\t').collect();
         lines
             .map(|line| {
                 head.iter()
@@ -164,8 +166,9 @@ mod tests {
         if year == 2004 { 1 } else { 2 }
     }
 
-    /// `xmp_lists.rs` совпадает с TSV построчно: свойства (URI, имя, тип), типы (имя, вид,
-    /// URI полей без синонимов), поля (тип, имя, тип поля); числа строк равны.
+    /// `xmp_lists.rs` matches the TSV row by row: the properties (URI, name, type), the types
+    /// (name, kind, field URIs without synonyms), the fields (type, name, field type); the row
+    /// counts are equal.
     #[test]
     fn lists_match_tsv() {
         if closed_absent("docs/tasks/S1-60/data") {
@@ -175,21 +178,21 @@ mod tests {
             let ed = edition(number(year));
             assert_eq!(ed.year, year);
             let props = tsv(&format!("xmp-predefined-{year}.tsv"));
-            assert_eq!(props.len(), ed.properties.len(), "свойства {year}");
+            assert_eq!(props.len(), ed.properties.len(), "properties {year}");
             for row in &props {
                 let item = ed
                     .property(&row["namespace_uri"], &row["property"])
-                    .unwrap_or_else(|| panic!("{year}: нет {row:?}"));
+                    .unwrap_or_else(|| panic!("{year}: no {row:?}"));
                 assert_eq!(item.written, row["value_type"], "{year}: {row:?}");
                 assert_eq!(item.source, format!("XMP {year}, p. {}", row["page"]));
             }
             let types = tsv(&format!("xmp-types-{year}.tsv"));
             let (fields, kinds): (Vec<_>, Vec<_>) =
                 types.iter().partition(|row| !row["field"].is_empty());
-            assert_eq!(kinds.len(), ed.types.len(), "типы {year}");
-            assert_eq!(fields.len(), ed.fields.len(), "поля {year}");
+            assert_eq!(kinds.len(), ed.types.len(), "types {year}");
+            assert_eq!(fields.len(), ed.fields.len(), "fields {year}");
             for row in kinds {
-                let item = ed.xmp_type(&row["type"]).expect("тип");
+                let item = ed.xmp_type(&row["type"]).expect("type");
                 assert_eq!(item.name, row["type"]);
                 let kind = match row["kind"].as_str() {
                     "simple" => Listed::Simple,
@@ -206,13 +209,13 @@ mod tests {
                 let item = found
                     .iter()
                     .find(|item| item.name == row["field"])
-                    .unwrap_or_else(|| panic!("{year}: нет поля {row:?}"));
+                    .unwrap_or_else(|| panic!("{year}: no field {row:?}"));
                 assert_eq!(item.written, row["field_type"], "{year}: {row:?}");
             }
         }
     }
 
-    /// Срезы строго возрастают по ключу поиска.
+    /// The slices strictly increase by the search key.
     #[test]
     fn lists_are_sorted() {
         for number in [1, 2] {
@@ -233,8 +236,8 @@ mod tests {
         }
     }
 
-    /// Каждое написание `value_type` и `field_type` обоих TSV разбирается как запись текста
-    /// без «неизвестно».
+    /// Each spelling of `value_type` and `field_type` of both TSV files is parsed as a text record
+    /// without 'unknown'.
     #[test]
     fn every_listed_spelling_parses() {
         if closed_absent("docs/tasks/S1-60/data") {
@@ -259,7 +262,7 @@ mod tests {
         }
     }
 
-    /// Рекурсия, регистр, пробелы, голые массивы, имена `undefined` и свой тип (Т39).
+    /// The recursion, the case, the spaces, bare arrays, `undefined` names and an own type (T39).
     #[test]
     fn grammar() {
         let none = |_: &str| false;
@@ -296,7 +299,7 @@ mod tests {
             Type::Array(Array::Seq, Some(Box::new(Type::Custom("Mine".to_owned()))))
         );
         assert_eq!(parse("mine", ed, d, &mine), Type::Unknown);
-        // Редакция: `Colorant` есть только в 2005, `Thumbnail` — в обеих.
+        // The edition: `Colorant` is only in 2005, `Thumbnail` — in both.
         assert_eq!(parse("Colorant", edition(1), d, &none), Type::Unknown);
         assert!(matches!(
             parse("Colorant", ed, d, &none),

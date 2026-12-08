@@ -1,16 +1,16 @@
-//! A4 брифа S1-21: композит и превью sRGB из пластин.
+//! A4 of brief S1-21: the composite and sRGB preview from plates.
 //!
-//! - Фикстура lcms 8 бит (`tests/fixtures/lcms8.tsv`, замер З4): `srgb_from_composite`
-//!   равен связи lcms `TYPE_CMYK_8 → TYPE_RGB_8`; округление 16 → 8 — упаковке lcms.
-//! - Семейство **КП** (`kp_cases`): `kp_hashes` — везде, без gs: свой композит и альфа
-//!   против `tests/preview.tsv`; `kp_with_gs` — на macOS: композит = композит `tiffsep`,
-//!   альфа = «хоть одна пластина `tiffsep` > 0», превью = та же функция от композита
-//!   `tiffsep`, `png16m -dOverprint=/simulate` — классы без ошибки, `png16m` по
-//!   умолчанию на страницах только из `DeviceCMYK` — не больше ±2. Пересчёт файла —
-//!   только из эталонов gs: `PDFE_RENDER_REGEN=1`.
-//! - Композит без эквивалента и общий буфер свободных мест; PNG и JPEG.
+//! - The 8-bit lcms fixture (`tests/fixtures/lcms8.tsv`, measurement Z4): `srgb_from_composite`
+//!   equals the lcms link `TYPE_CMYK_8 → TYPE_RGB_8`; the 16 → 8 rounding is the lcms packing.
+//! - The family **KP** (`kp_cases`): `kp_hashes` — everywhere, without gs: our composite and alpha
+//!   against `tests/preview.tsv`; `kp_with_gs` — on macOS: composite = the `tiffsep` composite,
+//!   alpha = 'at least one `tiffsep` plate > 0', preview = the same function of the `tiffsep`
+//!   composite, `png16m -dOverprint=/simulate` — classes without an error, `png16m` by default on
+//!   pages of only `DeviceCMYK` — not more than ±2. Regenerating the file — only from the gs
+//!   references: `PDFE_RENDER_REGEN=1`.
+//! - A composite without an equivalent and the common buffer of free places; PNG and JPEG.
 //!
-//! Композит превью на входах A2 и A3 сверяет `ifpdf-render/tests/r11/harness.rs`.
+//! The preview composite on inputs A2 and A3 is compared by `ifpdf-render/tests/r11/harness.rs`.
 
 #[path = "../../ifpdf-render/tests/common/mod.rs"]
 mod common;
@@ -25,19 +25,18 @@ use ifpdf_preview::{Preview, PreviewOptions, compose, narrow, preview, srgb_from
 use ifpdf_render::{Bits, Plane, Plates, Samples};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/preview.tsv");
-const HINT: &str = "пересчёт — PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-preview \
-                    --test preview kp_with_gs";
+const HINT: &str = "regenerate — PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-preview --test preview kp_with_gs";
 const FULL: u16 = 32760;
 
-// ---------- фикстура lcms 8 бит ----------
+// ---------- 8-bit lcms fixture ----------
 
 fn fixture() -> Vec<([u8; 4], [u8; 3])> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/lcms8.tsv");
-    let text = fs::read_to_string(&path).expect("фикстура lcms8.tsv");
+    let text = fs::read_to_string(&path).expect("the fixture lcms8.tsv");
     text.lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
         .map(|line| {
-            let (cmyk, rgb) = line.split_once('\t').expect("строка фикстуры");
+            let (cmyk, rgb) = line.split_once('\t').expect("fixture line");
             let nums = |s: &str| -> Vec<u8> { s.split(' ').map(|v| v.parse().unwrap()).collect() };
             (
                 nums(cmyk).try_into().unwrap(),
@@ -47,8 +46,8 @@ fn fixture() -> Vec<([u8; 4], [u8; 3])> {
         .collect()
 }
 
-/// Р5 п. 3, A4: путь 16 бит с округлением = связь lcms 8 бит с теми же флагами на наборе
-/// З4 (4 096 случайных и узлы 5⁴).
+/// R5 item 3, A4: the 16-bit path with rounding = the 8-bit lcms link with the same flags on the
+/// set Z4 (4,096 random ones and the 5⁴ nodes).
 #[test]
 fn srgb_is_lcms_8bit() {
     let rows = fixture();
@@ -61,18 +60,18 @@ fn srgb_is_lcms_8bit() {
         .collect();
     assert!(
         diff.is_empty(),
-        "{} из {} ≠ lcms 8 бит, первые {:?}",
+        "{} of {} ≠ lcms 8 bit, the first {:?}",
         diff.len(),
         rows.len(),
         &diff[..diff.len().min(5)]
     );
-    // Известные значения (бриф, A4).
+    // Known values (brief, A4).
     let known = srgb_from_composite(&[0, 0, 0, 0, 0, 0, 0, 255], &Default::default()).unwrap();
     assert_eq!(known, [255, 255, 255, 26, 25, 24]);
 }
 
-/// ⌊(v + 128) / 257⌋ = упаковка lcms `FROM_16_TO_8` ⌊(v·65281 + 2²³) / 2²⁴⌋
-/// (`crates/ifpdf-icc/vendor/lcms2-2.19.1/src/lcms2_internal.h:126`) на всех значениях.
+/// ⌊(v + 128) / 257⌋ = the lcms packing `FROM_16_TO_8` ⌊(v·65281 + 2²³) / 2²⁴⌋
+/// (`crates/ifpdf-icc/vendor/lcms2-2.19.1/src/lcms2_internal.h:126`) on all values.
 #[test]
 fn rounding_is_lcms_8bit() {
     for v in 0..=u16::MAX {
@@ -81,10 +80,10 @@ fn rounding_is_lcms_8bit() {
     }
 }
 
-// ---------- семейство КП ----------
+// ---------- the KP family ----------
 
-/// Неиспользуемый `/OP true` у каждой страницы КП: путь `png16m /simulate` включается
-/// (`research/29` §4.2); `GS0`, `GS1` — оверпринт с OPM 0 и 1.
+/// An unused `/OP true` on every KP page: the `png16m /simulate` path is switched on (`research/29`
+/// §4.2); `GS0`, `GS1` — overprint with OPM 0 and 1.
 const EXT: &str = "/ExtGState << /OPon << /OP true >> /GS0 << /OP true /op true /OPM 0 >> \
                    /GS1 << /OP true /op true /OPM 1 >> >>";
 
@@ -107,7 +106,7 @@ fn kp(content: &str, spaces: &[(String, String)], objects: Vec<Vec<u8>>) -> Vec<
     pdf.bytes()
 }
 
-/// Сетка квадратов 20 pt: 6 × 4.
+/// A grid of squares of 20 pt: 6 × 4.
 fn grid(colors: &[String]) -> String {
     let mut out = String::new();
     for (i, color) in colors.iter().enumerate() {
@@ -150,7 +149,7 @@ fn spots(n: usize) -> Vec<u8> {
         colors.push(format!("/S{s} cs {} scn", tints[(i / n) % tints.len()]));
     }
     let mut content = grid(&colors);
-    // Перекрытия плашек (выбивание без оверпринта) поверх процессного.
+    // Overlaps of spot inks (knockout without overprint) over a process one.
     content.push_str("0.2 0.1 0 0 k 5 5 50 30 re f\n");
     for s in 0..n {
         content.push_str(&format!(
@@ -176,7 +175,8 @@ fn kp_cases() -> Vec<(String, Vec<u8>)> {
     for n in 1..=8 {
         cases.push((format!("КП-spots{n}"), spots(n)));
     }
-    // `All` поверх процессного; `Gold` объявлено и не рисует: свободное место, общий буфер.
+    // `All` over a process one; `Gold` is declared and does not paint: a free place, the common
+    // buffer.
     cases.push((
         "КП-all".into(),
         kp(
@@ -221,7 +221,7 @@ fn kp_cases() -> Vec<(String, Vec<u8>)> {
             Vec::new(),
         ),
     ));
-    // DeviceN двух плашек: функция типа 4 (c, m, y, k) = (0,1·t1, 0,9·t2, 0,5·t1, 0).
+    // DeviceN of two spot inks: a type 4 function (c, m, y, k) = (0.1·t1, 0.9·t2, 0.5·t1, 0).
     let tint = "{ exch dup 0.1 mul 3 1 roll 0.5 mul exch 0.9 mul exch 0 }";
     let dn_fn = stream(
         "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
@@ -305,7 +305,7 @@ fn kp_cases() -> Vec<(String, Vec<u8>)> {
             Vec::new(),
         ),
     ));
-    // Лак: эквивалент 0 — в композите пусто, в альфе краска есть.
+    // Varnish: equivalent 0 — empty in the composite, ink in alpha.
     cases.push((
         "КП-spot_zero".into(),
         kp(
@@ -314,7 +314,7 @@ fn kp_cases() -> Vec<(String, Vec<u8>)> {
             Vec::new(),
         ),
     ));
-    // Белая заливка прозрачна (Р5 п. 6).
+    // A white fill is transparent (R5 item 6).
     cases.push((
         "КП-white".into(),
         kp(
@@ -338,12 +338,12 @@ fn kp_cases() -> Vec<(String, Vec<u8>)> {
     cases
 }
 
-/// Страницы только из `DeviceCMYK` без оверпринта (Р5 п. 5).
+/// Pages of only `DeviceCMYK` without overprint (R5 item 5).
 const PLAIN_CMYK: [&str; 2] = ["КП-process", "КП-process_b"];
 
-/// Где `png16m /simulate` расходится с композитом `tiffsep` самого gs (замер З4б,
-/// `measurements.md`; строка описателю в QUEUE): превью сверено с композитом `tiffsep`,
-/// здесь — только счёт.
+/// Where `png16m /simulate` differs from the `tiffsep` composite of gs itself (measurement Z4b,
+/// `measurements.md`; a line for the describer in QUEUE): the preview is compared with the
+/// `tiffsep` composite, here — only a count.
 const SIMULATE_DIFFERS: [(&str, &str); 2] = [
     (
         "КП-rgb",
@@ -368,7 +368,7 @@ fn options() -> PreviewOptions {
 fn own(pdf: &[u8]) -> Preview {
     let doc = open(pdf);
     let page = doc.page(1).unwrap().unwrap();
-    preview(&doc, &page, &options()).expect("превью")
+    preview(&doc, &page, &options()).expect("preview")
 }
 
 fn hex_hash(bytes: &[u8]) -> String {
@@ -384,7 +384,7 @@ fn composite_hash(w: u32, h: u32, cmyk: &[u8]) -> String {
     }))
 }
 
-/// Строка файла: размер, хеш композита, хеш альфы.
+/// A file line: size, composite hash, alpha hash.
 fn line_of(w: u32, h: u32, cmyk: &[u8], alpha: &[u8]) -> (String, String, String) {
     (
         format!("{w}x{h}"),
@@ -402,7 +402,7 @@ fn read_file() -> BTreeMap<String, Row> {
         .map(|line| {
             let cols: Vec<&str> = line.split('\t').collect();
             let [name, sha, size, composite, alpha] = cols[..] else {
-                panic!("строка {FILE}: {line}")
+                panic!("line of {FILE}: {line}")
             };
             (
                 name.to_string(),
@@ -424,18 +424,18 @@ fn regen() -> bool {
 #[test]
 fn kp_family_is_complete() {
     let cases = kp_cases();
-    assert!(cases.len() >= 20, "КП — {} случаев", cases.len());
+    assert!(cases.len() >= 20, "KP — {} cases", cases.len());
     let mut names: Vec<&String> = cases.iter().map(|(n, _)| n).collect();
     names.sort();
     names.dedup();
-    assert_eq!(names.len(), cases.len(), "повтор имени");
+    assert_eq!(names.len(), cases.len(), "a repeated name");
 }
 
-/// Свой композит и альфа КП против файла (без gs).
+/// Our composite and alpha of KP against the file (without gs).
 #[test]
 fn kp_hashes() {
     if regen() {
-        eprintln!("kp_hashes: пропуск — идёт пересчёт файла");
+        eprintln!("kp_hashes: skipped — the file is being regenerated");
         return;
     }
     let file = read_file();
@@ -446,11 +446,11 @@ fn kp_hashes() {
             line_of(p.width, p.height, &p.cmyk, p.alpha.as_deref().unwrap());
         let sha = hex_hash(&pdf);
         match file.get(&name) {
-            None => errors.push(format!("{name}: нет строки; {HINT}")),
+            None => errors.push(format!("{name}: no row; {HINT}")),
             Some((s, ..)) if *s != sha => errors.push(format!("{name}: вход изменился; {HINT}")),
             Some((_, fs, fc, fa)) => {
                 if (fs, fc, fa) != (&size, &composite, &alpha) {
-                    errors.push(format!("{name}: свой ≠ файл"));
+                    errors.push(format!("{name}: our own ≠ the file"));
                 }
             }
         }
@@ -458,9 +458,9 @@ fn kp_hashes() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-/// Рецепт эталона превью: профили набора и карта невстроенных шрифтов движка у всех
-/// устройств — у `png16m` по умолчанию её нет (база Hayro S1-13), а превью рисует
-/// невстроенные шрифты по ней (`crates/ifpdf-font/fonts/fontmap.txt`).
+/// The reference recipe of the preview: the set's profiles and the engine's map of non-embedded
+/// fonts for all devices — `png16m` has none by default (Hayro base, S1-13), and the preview draws
+/// non-embedded fonts by it (`crates/ifpdf-font/fonts/fontmap.txt`).
 fn recipe(device: gsref::Device) -> gsref::Recipe {
     let mut r = gsref::Recipe::new(device, 72);
     r.profiles = Some(Set::Gsref.recipe());
@@ -468,7 +468,7 @@ fn recipe(device: gsref::Device) -> gsref::Recipe {
     r
 }
 
-/// RGB превью стороной `gsref`: плоскость канала у `gsref` — 255 − v, как при чтении
+/// The preview RGB by the `gsref` side: the channel plane of `gsref` is 255 − v, as when reading
 /// PNG (`gsref::read::png`).
 fn rgb_rendered(w: u32, h: u32, rgb: &[u8]) -> gsref::Rendered {
     let channel = |k: usize, name: &[u8]| gsref::Plane {
@@ -485,12 +485,12 @@ fn rgb_rendered(w: u32, h: u32, rgb: &[u8]) -> gsref::Rendered {
     }
 }
 
-/// RGB эталона по пикселям (плоскость `gsref` — 255 − v).
+/// The RGB of the reference by pixels (the `gsref` plane is 255 − v).
 fn rgb_of(r: &gsref::Rendered) -> Vec<u8> {
-    let planes = r.rgb.as_ref().expect("RGB эталона");
+    let planes = r.rgb.as_ref().expect("reference RGB");
     let get = |k: usize| match &planes[k].ink {
         gsref::Samples::U8(v) => v.clone(),
-        gsref::Samples::U16(_) => panic!("16 бит"),
+        gsref::Samples::U16(_) => panic!("16 bit"),
     };
     let (r, g, b) = (get(0), get(1), get(2));
     r.iter()
@@ -500,12 +500,12 @@ fn rgb_of(r: &gsref::Rendered) -> Vec<u8> {
         .collect()
 }
 
-/// A4 с gs: композит, альфа, превью от композита `tiffsep`, `png16m /simulate` и
-/// санитарная проверка.
+/// A4 with gs: the composite, alpha, the preview from the `tiffsep` composite, `png16m /simulate`
+/// and a sanity check.
 #[test]
 fn kp_with_gs() {
     if !gs_ready("kp_with_gs") {
-        assert!(!regen(), "пересчёт файла — только с gs на macOS");
+        assert!(!regen(), "regenerating the file — only with gs on macOS");
         return;
     }
     let cache = cache();
@@ -520,18 +520,18 @@ fn kp_with_gs() {
         let mut fail = |e: String| errors.push(format!("{name}: {e}"));
         let (tiffsep, complaint) =
             gsref::reference_full(&cache, &input, 1, &recipe(gsref::Device::Tiffsep))
-                .expect("эталон tiffsep");
+                .expect("tiffsep reference");
         if complaint {
-            fail("жалоба gs у tiffsep".into());
+            fail("gs complaint at tiffsep".into());
         }
-        let theirs = tiffsep.composite.as_ref().expect("композит tiffsep");
+        let theirs = tiffsep.composite.as_ref().expect("tiffsep composite");
         let (w, h) = (tiffsep.width, tiffsep.height);
-        // Альфа gs: хоть одна пластина > 0.
+        // gs alpha: at least one plate > 0.
         let area = (w * h) as usize;
         let mut alpha = vec![0u8; area];
         for plate in &tiffsep.plates {
             let gsref::Samples::U8(ink) = &plate.ink else {
-                panic!("16 бит")
+                panic!("16 bit")
             };
             for (a, &v) in alpha.iter_mut().zip(ink) {
                 if v > 0 {
@@ -549,27 +549,29 @@ fn kp_with_gs() {
         };
         let d = diff(&p.cmyk, &theirs.cmyk, 4);
         if d > 0 {
-            fail(format!("композит ≠ tiffsep в {d} пикселях"));
+            fail(format!("the composite ≠ tiffsep in {d} pixels"));
         }
         let own_alpha = p.alpha.clone().unwrap();
         let d = diff(&own_alpha, &alpha, 1);
         if d > 0 {
-            fail(format!("альфа ≠ пластинам tiffsep в {d} пикселях"));
+            fail(format!("the alpha ≠ the tiffsep plates in {d} pixels"));
         }
         if own_alpha.iter().any(|&a| a != 0 && a != 255) {
-            fail("альфа без сглаживания — не 0 и не 255".into());
+            fail("alpha without antialiasing — neither 0 nor 255".into());
         }
         let from_gs = srgb_from_composite(&theirs.cmyk, &profiles).unwrap();
         let d = diff(&p.rgb, &from_gs, 3);
         if d > 0 {
-            fail(format!("превью ≠ sRGB композита tiffsep в {d} пикселях"));
+            fail(format!(
+                "the preview ≠ sRGB of the tiffsep composite in {d} pixels"
+            ));
         }
-        // `png16m /simulate` — классы (Р5 п. 4; З4: процессные ±1).
+        // `png16m /simulate` — classes (R5 item 4; Z4: process ±1).
         let mut sim = recipe(gsref::Device::Png16m);
         sim.simulate = true;
-        let (png, complaint) = gsref::reference(&cache, &input, 1, &sim).expect("эталон png16m");
+        let (png, complaint) = gsref::reference(&cache, &input, 1, &sim).expect("png16m reference");
         if complaint {
-            fail("жалоба gs у png16m".into());
+            fail("gs complaint at png16m".into());
         }
         let results = gsref::compare(
             &rgb_rendered(w, h, &p.rgb),
@@ -595,29 +597,29 @@ fn kp_with_gs() {
         if verdict < gsref::Verdict::Tolerance && differs.is_none() {
             fail(format!("png16m /simulate: {}", verdict.russian()));
         }
-        // Санитарная проверка (Р5 п. 5): `png16m` по умолчанию — не больше ±2.
+        // The sanity check (R5 item 5): `png16m` by default — not more than ±2.
         if PLAIN_CMYK.contains(&name.as_str()) {
             let (plain, _) = gsref::reference(&cache, &input, 1, &recipe(gsref::Device::Png16m))
-                .expect("эталон png16m");
+                .expect("png16m reference");
             let worst = rgb_of(&plain)
                 .iter()
                 .zip(&p.rgb)
                 .map(|(a, b)| a.abs_diff(*b))
                 .max()
                 .unwrap_or(0);
-            simulate_stats.push(format!("{name}: png16m по умолчанию — до ±{worst}"));
+            simulate_stats.push(format!("{name}: png16m by default — up to ±{worst}"));
             if worst > 2 {
-                fail(format!("png16m по умолчанию: разница {worst} > 2"));
+                fail(format!("png16m by default: difference {worst} > 2"));
             }
         }
         let sha = hex_hash(&pdf);
         let (size, composite, alpha_hash) = line_of(w, h, &theirs.cmyk, &alpha);
         if !regen() {
             match file.get(&name) {
-                None => fail(format!("нет строки; {HINT}")),
+                None => fail(format!("no row; {HINT}")),
                 Some((s, ..)) if *s != sha => fail(format!("вход изменился; {HINT}")),
                 Some((_, fs, fc, fa)) if (fs, fc, fa) != (&size, &composite, &alpha_hash) => {
-                    fail(format!("эталон gs ≠ файл; {HINT}"))
+                    fail(format!("gs reference ≠ file; {HINT}"))
                 }
                 _ => {}
             }
@@ -634,7 +636,7 @@ fn kp_with_gs() {
             text.push('\n');
         }
         fs::write(FILE, text).unwrap();
-        eprintln!("{FILE} пересчитан");
+        eprintln!("{FILE} regenerated");
     }
     for line in &simulate_stats {
         eprintln!("{line}");
@@ -642,13 +644,17 @@ fn kp_with_gs() {
     let kept = if errors.is_empty() {
         String::new()
     } else {
-        format!(" (входы — {})", inputs.keep().display())
+        format!(" (inputs — {})", inputs.keep().display())
     };
-    assert!(errors.is_empty(), "КП с gs{kept}:\n{}", errors.join("\n"));
-    eprintln!("КП с gs: {} из {}", lines.len(), lines.len());
+    assert!(
+        errors.is_empty(),
+        "KP with gs{kept}:\n{}",
+        errors.join("\n")
+    );
+    eprintln!("KP with gs: {} of {}", lines.len(), lines.len());
 }
 
-// ---------- композит: без эквивалента, свободные места ----------
+// ---------- composite: without an equivalent, free places ----------
 
 fn plane(name: &str, samples: Vec<u8>, equivalent: Option<[u16; 4]>) -> Plane {
     Plane {
@@ -658,8 +664,8 @@ fn plane(name: &str, samples: Vec<u8>, equivalent: Option<[u16; 4]>) -> Plane {
     }
 }
 
-/// Р5 п. 2: плоскость без эквивалента («черновик») в композит не входит — предупреждение;
-/// общий буфер свободных мест в композит не входит. Альфа видит обе.
+/// R5 item 2: a plane without an equivalent ('draft') does not enter the composite — a warning; the
+/// common buffer of free places does not enter the composite. Alpha sees both.
 #[test]
 fn left_out_of_composite() {
     let cyan = vec![0, 255, 128, 0];
@@ -689,7 +695,7 @@ fn left_out_of_composite() {
     assert_eq!(codes, ["preview.equivalent"]);
 }
 
-// ---------- PNG и JPEG ----------
+// ---------- PNG and JPEG ----------
 
 fn chunks(png: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     let mut out = Vec::new();
@@ -703,8 +709,8 @@ fn chunks(png: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     out
 }
 
-/// Р5 п. 7: PNG разжимается в те же байты (RGB и RGBA); `pHYs` по dpi, без `tIME` и
-/// текста; два прогона — побайтно равны.
+/// R5 item 7: the PNG decompresses to the same bytes (RGB and RGBA); `pHYs` by dpi, without `tIME`
+/// and text; two runs are byte for byte equal.
 #[test]
 fn png_decodes_to_same_bytes() {
     let pdf = kp_cases().remove(0).1;
@@ -717,7 +723,7 @@ fn png_decodes_to_same_bytes() {
         if channels == 3 {
             fresh.alpha = None;
         }
-        assert_eq!(bytes, fresh.png(72).unwrap(), "два прогона");
+        assert_eq!(bytes, fresh.png(72).unwrap(), "two runs");
         let decoder = png::Decoder::new(std::io::Cursor::new(bytes.clone()));
         let mut reader = decoder.read_info().unwrap();
         let mut buf = vec![0u8; reader.output_buffer_size().unwrap()];
@@ -734,7 +740,7 @@ fn png_decodes_to_same_bytes() {
                 .collect(),
         };
         assert_eq!(buf.len(), want.len());
-        assert_eq!(buf, want, "{channels} канала");
+        assert_eq!(buf, want, "{channels} channels");
         let kinds: Vec<[u8; 4]> = chunks(&bytes).into_iter().map(|(k, _)| k).collect();
         for banned in [b"tIME", b"tEXt", b"zTXt", b"iTXt", b"gAMA", b"iCCP"] {
             assert!(
@@ -756,7 +762,7 @@ fn png_decodes_to_same_bytes() {
     }
 }
 
-/// Р5 п. 7: JPEG — прямой вызов `ifpdf_jpeg::encode` (RGB, `S420`); с альфой — отказ.
+/// R5 item 7: JPEG — a direct call of `ifpdf_jpeg::encode` (RGB, `S420`); with alpha — a refusal.
 #[test]
 fn jpeg_is_direct_encode() {
     let pdf = kp_cases().remove(0).1;

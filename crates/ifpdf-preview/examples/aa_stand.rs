@@ -1,22 +1,22 @@
-//! Стенд сглаженного превью на корпусе (бриф S1-21, A5, З5).
+//! Stand of the antialiased preview on the corpus (brief S1-21, A5, Z5).
 //!
-//! `cargo run --release -p ifpdf-preview --example aa_stand -- --list <L> --out <O.tsv>
-//!  [--dpi 72]` — строка списка: путь, метка (пусто), страница (как перепись
-//! `examples/census`). Профили — `crates/ifpdf-color/profiles/gsref.txt`; gs — один
-//! процесс, кеш `gsref` основной копии (или `PDFE_GSREF_CACHE`).
+//! `cargo run --release -p ifpdf-preview --example aa_stand -- --list <L> --out <O.tsv> [--dpi 72]`
+//! — a list line: path, label (empty), page (as the census `examples/census`). Profiles —
+//! `crates/ifpdf-color/profiles/gsref.txt`; gs — one process, the `gsref` cache of the main copy
+//! (or `PDFE_GSREF_CACHE`).
 //!
-//! На страницу:
-//! 1. своё превью со сглаживанием (k = 4) и свои пластины при k × dpi;
-//! 2. класс своих пластин при k × dpi против `tiffsep` при k × dpi (`gsref::compare`);
-//! 3. точная проверка Р6 п. 1: свой композит против того же пути от пластин `tiffsep`
-//!    при k × dpi (усреднение, композит по `%%SeparationColor`) — классами композита;
-//!    класс не хуже класса пластин;
-//! 4. класс «край сглаживания» против `tiffsep` и `png16m -dOverprint=/simulate` с
-//!    `-dGraphicsAlphaBits=4 -dTextAlphaBits=4`; у `png16m` свой настоящий пиксель
-//!    принимается, если на том же месте настоящий и у gs против себя (sRGB его композита
-//!    `tiffsep` AA4 против его `png16m` AA4; М2); знаковый тест — счётом (М1).
+//! Per page:
+//! 1. our own preview with antialiasing (k = 4) and our own plates at k × dpi;
+//! 2. the class of our plates at k × dpi against `tiffsep` at k × dpi (`gsref::compare`);
+//! 3. the exact check R6 item 1: our composite against the same path from the `tiffsep` plates at k
+//!    × dpi (averaging, the composite by `%%SeparationColor`) — by composite classes; the class is
+//!    not worse than the class of plates;
+//! 4. the class 'antialiasing edge' against `tiffsep` and `png16m -dOverprint=/simulate` with
+//!    `-dGraphicsAlphaBits=4 -dTextAlphaBits=4`; a real pixel of ours in `png16m` is accepted if in
+//!    the same place a real one is also in gs against itself (sRGB of its composite `tiffsep` AA4
+//!    against its `png16m` AA4; M2); a sign test — by count (M1).
 //!
-//! Строки отчёта — без имён плашек и строк `/Info`: путь, страница, числа и итоги.
+//! Report lines — without spot ink names and `/Info` lines: path, page, numbers and totals.
 
 #[path = "../../ifpdf-render/tests/common/mod.rs"]
 mod common;
@@ -34,9 +34,9 @@ use ifpdf_render::{Bits, render};
 
 const FULL: u16 = 32760;
 
-/// Рецепт эталона превью: профили набора и карта невстроенных шрифтов движка у всех
-/// устройств — у `png16m` по умолчанию её нет (база Hayro S1-13), а превью рисует
-/// невстроенные шрифты по ней (`crates/ifpdf-font/fonts/fontmap.txt`).
+/// The reference recipe of the preview: the set's profiles and the engine's map of non-embedded
+/// fonts for all devices — `png16m` has none by default (Hayro base, S1-13), and the preview draws
+/// non-embedded fonts by it (`crates/ifpdf-font/fonts/fontmap.txt`).
 fn recipe(device: gsref::Device, dpi: u32) -> gsref::Recipe {
     let mut r = gsref::Recipe::new(device, dpi);
     r.profiles = Some(Set::Gsref.recipe());
@@ -51,7 +51,7 @@ fn u8_ink(plane: &gsref::Plane) -> Option<&[u8]> {
     }
 }
 
-/// Тот же путь от пластин `tiffsep` при k × dpi: усреднение и композит.
+/// The same path from the `tiffsep` plates at k × dpi: averaging and the composite.
 fn from_plates(k_raster: &gsref::Rendered, k: u8, w: u32, h: u32) -> Option<Vec<u8>> {
     let colors = &k_raster.composite.as_ref()?.colors;
     let process = [b"Cyan".as_slice(), b"Magenta", b"Yellow", b"Black"];
@@ -87,7 +87,7 @@ fn from_plates(k_raster: &gsref::Rendered, k: u8, w: u32, h: u32) -> Option<Vec<
     Some(cmyk)
 }
 
-/// RGB эталона по пикселям (плоскость `gsref` — 255 − v, `gsref::read::png`).
+/// The RGB of the reference by pixels (the `gsref` plane is 255 − v, `gsref::read::png`).
 fn interleave(r: &gsref::Rendered) -> Option<Vec<u8>> {
     let planes = r.rgb.as_ref()?;
     let (a, b, c) = (
@@ -196,7 +196,7 @@ fn page_row(path: &str, number: usize, dpi: u32) -> Result<String, String> {
     let t = gsref::Thresholds::default();
     let k_raster = reference(&recipe(gsref::Device::Tiffsep, kopt.dpi))?;
     let plates = gsref::compare(&own_k, &k_raster, &t).verdict();
-    let path_cmyk = from_plates(&k_raster, k, w, h).ok_or("путь от пластин tiffsep")?;
+    let path_cmyk = from_plates(&k_raster, k, w, h).ok_or("the path from the tiffsep plates")?;
     let composite = gsref::compare(
         &composite_only(w, h, p.cmyk.clone()),
         &composite_only(w, h, path_cmyk),
@@ -206,7 +206,10 @@ fn page_row(path: &str, number: usize, dpi: u32) -> Result<String, String> {
     let mut aa = recipe(gsref::Device::Tiffsep, dpi);
     aa.aa = 4;
     let tiffsep_aa = reference(&aa)?;
-    let theirs = tiffsep_aa.composite.as_ref().ok_or("композит tiffsep AA")?;
+    let theirs = tiffsep_aa
+        .composite
+        .as_ref()
+        .ok_or("tiffsep AA composite")?;
     let thresholds = gsref::AaThresholds::default();
     let on_cmyk = gsref::compare_aa(
         (&p.cmyk, w, h),
@@ -228,7 +231,8 @@ fn page_row(path: &str, number: usize, dpi: u32) -> Result<String, String> {
         3,
         &thresholds,
     );
-    // gs против себя: sRGB композита `tiffsep` AA 4 против `png16m /simulate` AA 4 (З4б).
+    // gs against itself: sRGB of the `tiffsep` composite AA 4 against `png16m /simulate` AA 4
+    // (Z4b).
     let srgb = ifpdf_preview::srgb_from_composite(&theirs.cmyk, &options.profiles)
         .map_err(|e| format!("sRGB: {}", e.code()))?;
     let png_rgb = interleave(&png).ok_or("RGB png16m")?;
@@ -238,11 +242,11 @@ fn page_row(path: &str, number: usize, dpi: u32) -> Result<String, String> {
         3,
         &thresholds,
     );
-    // Свой настоящий пиксель принимается, только если на том же месте настоящий и у gs
-    // против себя (решение координатора М2).
+    // Our real pixel is accepted only if in the same place a real one is also in gs against itself
+    // (decision of the coordinator M2).
     let on_rgb = on_rgb.excuse(&gs_self);
-    // Сведения: у скольких оставшихся настоящих gs против себя на том же месте тоже
-    // отличается (любой класс) и насколько.
+    // Info: for how many of the remaining real ones gs against itself differs in the same place too
+    // (any class) and by how much.
     let (mut there, mut there_max) = (0u64, 0u32);
     for &(x, y, _) in &on_rgb.real_at {
         let i = 3 * (y as usize * theirs.width as usize + x as usize);
@@ -283,7 +287,7 @@ fn main() -> ExitCode {
             .cloned()
     };
     let (Some(list), Some(out)) = (value("--list"), value("--out")) else {
-        eprintln!("нужны --list и --out");
+        eprintln!("--list and --out are required");
         return ExitCode::from(2);
     };
     let dpi: u32 = value("--dpi").and_then(|d| d.parse().ok()).unwrap_or(72);
@@ -311,7 +315,7 @@ fn main() -> ExitCode {
             cols.first(),
             cols.get(2).and_then(|n| n.parse::<usize>().ok()),
         ) else {
-            eprintln!("строка списка: {line}");
+            eprintln!("list line: {line}");
             return ExitCode::from(2);
         };
         let tags = cols.get(3).copied().unwrap_or_default();

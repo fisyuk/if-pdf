@@ -1,4 +1,4 @@
-//! Copy on write along references (П1д, decision 3; design Т6).
+//! Copy on write along references (P1d, decision 3; design T6).
 //!
 //! An object the translatable region edits that a soft mask or a `KeepContent` region also
 //! reaches is copied, and the region's holders point at the copy. A shared holder is copied

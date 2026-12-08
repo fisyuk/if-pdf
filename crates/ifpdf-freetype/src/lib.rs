@@ -361,7 +361,7 @@ pub struct Bitmap {
     pub bits: Vec<u8>,
 }
 
-/// Что лежит в слоте грани.
+/// What lies in the face's slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
     Empty,
@@ -568,8 +568,8 @@ impl<'l> Face<'l> {
         if self.slot != Slot::Outline {
             return Err(Error::usage("outline without a loaded outline glyph"));
         }
-        // Сегментов не больше, чем точек и контуров вместе (по сегменту на
-        // точку и замыкание на контур), с запасом.
+        // No more segments than points and contours together (a segment per point and a closing per
+        // contour), with a margin.
         let cap = self
             .points
             .saturating_add(self.contours.saturating_mul(2))

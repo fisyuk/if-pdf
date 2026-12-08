@@ -1,36 +1,38 @@
-//! Перепись корпуса S1-59, шаг 0 посадки 1а (бриф, «П1а», шаг 0): строка на страницу.
+//! Census of the S1-59 corpus, step 0 of landing 1a (brief, 'P1a', step 0): a row per page.
 //!
-//! `cargo run -p ifpdf-flatten --example census -- <список>` — список строк `метка\tпуть`
-//! (списки переписи S1-49, `corpus-private/s149/{pub,web,prod}.tsv`); прогон по корпусу с
-//! таймаутом и параллельно — `docs/tasks/S1-59/method/s159_census_run.py`, сводка —
+//! `cargo run -p ifpdf-flatten --example census -- <list>` — a list of rows `label\tpath` (the
+//! census lists of S1-49, `corpus-private/s149/{pub,web,prod}.tsv`); a run over the corpus with a
+//! timeout and in parallel — `docs/tasks/S1-59/method/s159_census_run.py`, the summary —
 //! `s159_census_agg.py`.
 //!
-//! Столбцы TSV: метка, страница (с 1), затем `ключ=значение` через табуляцию:
-//! - `gs` — компоновщик gs включён (`ifpdf_render::compositor_enabled`, `research/27` §1):
-//!   признак сведения у `pdfwrite` (`measurements.md` §2);
-//! - `info` — `pages[].transparency` `ifpdf-info` (признаки переписи интерпретатора);
-//! - `spots` — плашек страницы (`Inks::spots`), `dropped` — выпавших сверх ёмкости;
-//! - `op` — исполнен ExtGState с наложением; `crop` — CropBox ≠ MediaBox; `rotate`;
-//!   `uu` — `/UserUnit`;
-//! - `annots` — аннотаций в `/Annots`, `widgets` — виджетов, `akeys` — аннотаций с `/CA`,
-//!   `/ca` ≠ 1 или `/BM` не Normal и не Compatible в словаре, `highlight` — `/Highlight`;
-//! - `layers` — на странице исполнялось содержимое слоёв (признаки `optional_content`,
-//!   `xobject_oc`); `struct` — у страницы `/StructParents`; `group` — у страницы
-//!   `/Group /S /Transparency`;
-//! - `missing` — неготовое рендера до прохода (`ifpdf_render::missing` с признаком
-//!   компоновщика), метки через `;`, `-` — готово;
-//! - `q` — страница прозрачна по приложению Q ISO 32000-2 (`ifpdf_flatten::detect`: содержимое
-//!   или нарисованная аннотация), `qkinds` — виды причин через запятую (`Reason::kind`,
-//!   `annotation` — нарисованная аннотация), `adrawn` — аннотаций с прозрачным нарисованным
-//!   видом, `aother` — с прочими потоками вида, прозрачными по наличию ключей; `qerror` —
-//!   отказ обнаружения (код);
-//! - `cause` — у страницы с признаком gs без признака Q — первая подходящая причина
-//!   расхождения: `hidden` (прозрачность только в скрытом слое), `idle` (`gs` без
-//!   рисования), `akeys` (`/CA`, `/ca`, `/BM` или `/Highlight` аннотации), `group` (группа
-//!   страницы), `unused` (прочее — неиспользуемый ресурс); иначе `-`;
-//! - `ifeat` — признаки прозрачности `ifpdf-info` страницы (имена признаков переписи с
-//!   `group`, `mask`, `alpha`, `blend`, `opacity`) через `;`, `-` — нет;
-//! - `error` — отказ открытия или прогона страницы (код).
+//! TSV columns: label, page (from 1), then `key=value` separated by a tab:
+//! - `gs` — the gs compositor is on (`ifpdf_render::compositor_enabled`, `research/27` §1): the
+//!   flattening flag of `pdfwrite` (`measurements.md` §2);
+//! - `info` — `pages[].transparency` of `ifpdf-info` (the flags of the interpreter census);
+//! - `spots` — the page's spot colourants (`Inks::spots`), `dropped` — those dropped beyond the
+//!   capacity;
+//! - `op` — an ExtGState with overprint was executed; `crop` — CropBox ≠ MediaBox; `rotate`; `uu` —
+//!   `/UserUnit`;
+//! - `annots` — annotations in `/Annots`, `widgets` — widgets, `akeys` — annotations with `/CA`,
+//!   `/ca` ≠ 1 or `/BM` neither Normal nor Compatible in the dictionary, `highlight` —
+//!   `/Highlight`;
+//! - `layers` — the content of layers was executed on the page (flags `optional_content`,
+//!   `xobject_oc`); `struct` — the page has `/StructParents`; `group` — the page has `/Group /S
+//!   /Transparency`;
+//! - `missing` — what the renderer does not support yet, before the pass (`ifpdf_render::missing`
+//!   with the compositor flag), labels separated by `;`, `-` — nothing missing;
+//! - `q` — the page is transparent by Annex Q of ISO 32000-2 (`ifpdf_flatten::detect`: the content
+//!   or a drawn annotation), `qkinds` — the kinds of reasons separated by commas (`Reason::kind`,
+//!   `annotation` — a drawn annotation), `adrawn` — annotations with a transparent drawn
+//!   appearance, `aother` — with other appearance streams transparent by the presence of keys;
+//!   `qerror` — a detection refusal (code);
+//! - `cause` — for a page with the gs flag without the Q flag — the first matching cause of the
+//!   divergence: `hidden` (transparency only in a hidden layer), `idle` (`gs` without drawing),
+//!   `akeys` (`/CA`, `/ca`, `/BM` or `/Highlight` of an annotation), `group` (the page group),
+//!   `unused` (other — an unused resource); otherwise `-`;
+//! - `ifeat` — the transparency flags of `ifpdf-info` of the page (the census flag names with
+//!   `group`, `mask`, `alpha`, `blend`, `opacity`) separated by `;`, `-` — none;
+//! - `error` — a refusal to open or run the page (code).
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::process::ExitCode;
@@ -40,7 +42,7 @@ use ifpdf_model::{Bytes, Document, Limits, Object, Page};
 
 fn main() -> ExitCode {
     let Some(list) = std::env::args().nth(1) else {
-        eprintln!("census <список метка\\tпуть>");
+        eprintln!("census <list label\\tpath>");
         return ExitCode::from(2);
     };
     let text = match std::fs::read_to_string(&list) {
@@ -63,7 +65,7 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Строки страниц одного файла.
+/// Page rows of one file.
 fn file(label: &str, path: &str) -> Vec<String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -94,7 +96,8 @@ fn file(label: &str, path: &str) -> Vec<String> {
             .as_ref()
             .and_then(|report| report.data.pages.get(number - 1))
             .and_then(|data| data.transparency);
-        // Признаки прозрачности `ifpdf-info` страницы — для разбора расхождений с Q.
+        // The transparency flags of `ifpdf-info` of the page — for analysing the divergences from
+        // Q.
         let ifeat = info
             .as_ref()
             .and_then(|report| report.data.pages.get(number - 1))
@@ -126,7 +129,7 @@ fn file(label: &str, path: &str) -> Vec<String> {
     rows
 }
 
-/// Столбцы страницы; `Err` — код отказа.
+/// The page columns; `Err` — the refusal code.
 fn columns(
     doc: &Document,
     interpreter: &Interpreter<'_>,
@@ -188,7 +191,8 @@ fn columns(
         format!("struct={}", u8::from(dict.contains_key(b"StructParents"))),
         format!("group={}", u8::from(group)),
         format!("missing={missing}"),
-        // П2, Р4: неготовое рендера в аннотациях — признаки переписи с печатными аннотациями.
+        // P2, R4: what the renderer does not support yet in annotations — the census flags with
+        // printed annotations.
         format!(
             "ar11={}",
             [
@@ -210,7 +214,7 @@ fn columns(
     .collect())
 }
 
-/// Столбцы приложения Q: `q`, `qkinds`, `adrawn`, `aother`, `cause` (или `qerror`).
+/// The Annex Q columns: `q`, `qkinds`, `adrawn`, `aother`, `cause` (or `qerror`).
 fn q_columns(doc: &Document, number: usize, gs: bool, group: bool, akeys: bool) -> Vec<String> {
     let limits = ifpdf_flatten::Limits {
         content: ifpdf_content::Limits::default(),
@@ -263,9 +267,9 @@ fn q_columns(doc: &Document, number: usize, gs: bool, group: bool, akeys: bool) 
     } else {
         kinds.into_iter().collect::<Vec<_>>().join(",")
     };
-    // П2, шаг 0: нарисованные виджеты; нарисованные всплывающие, на которые ссылается
-    // `/Popup` ненарисованной аннотации; слои и структура исполненного (Р6, Р7: `c` —
-    // содержимое, `a` — виды аннотаций).
+    // P2, step 0: drawn widgets; drawn popups referenced by `/Popup` of an undrawn annotation;
+    // layers and structure of what was executed (R6, R7: `c` — the content, `a` — the appearances
+    // of annotations).
     let annots = doc
         .page(number)
         .and_then(Result::ok)
@@ -313,7 +317,7 @@ fn q_columns(doc: &Document, number: usize, gs: bool, group: bool, akeys: bool) 
     ]
 }
 
-/// Аннотации: всего, виджетов, с ключами прозрачности словаря, `/Highlight`.
+/// Annotations: total, widgets, with the dictionary's transparency keys, `/Highlight`.
 fn annotations(page: &Page<'_>) -> (usize, usize, usize, usize) {
     let Ok(read) = page.annotations() else {
         return (0, 0, 0, 0);
@@ -353,7 +357,7 @@ fn number(object: &Object) -> Option<f64> {
     }
 }
 
-/// Значение по ссылке (без цепочек ссылок).
+/// A value by reference (without reference chains).
 fn resolve(doc: &Document, object: &Object) -> Option<Object> {
     match object {
         Object::Ref(id) => match doc.get(*id).ok()??.body.clone() {

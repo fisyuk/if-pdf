@@ -1,5 +1,5 @@
-//! Разбор пространства цвета (§8.6, табл. 62) из значения файла или из словаря
-//! встроенного изображения. Неверное пространство — отказ оператора (класс Г).
+//! The parse of a colour space (§8.6, Table 62) from a file value or from the dictionary of an
+//! inline image. An invalid space is a refusal of the operator (class G).
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -12,10 +12,10 @@ use crate::read::{Reads, number, resolve};
 use crate::run::{Level, Run};
 use crate::state::Group;
 
-/// Наибольшая вложенность пространств: база, запасное.
+/// The largest nesting of spaces: the base, the alternate.
 const DEPTH: usize = 8;
 
-/// Узел пространства: значение файла (разыменованное) или объект встроенного.
+/// A space node: a file value (dereferenced) or an inline object.
 #[derive(Clone, Debug)]
 pub(crate) enum Node {
     File(Value),
@@ -34,7 +34,7 @@ impl Node {
         matches!(self, Node::Inline(_))
     }
 
-    /// Элемент массива после разыменования.
+    /// An array element after dereferencing.
     fn item(&self, reads: &mut dyn Reads, index: usize) -> Result<Option<Node>, Error> {
         match self {
             Node::File(value) => match value.item(index) {
@@ -68,8 +68,8 @@ impl Node {
     }
 }
 
-/// Семейство по имени без ресурсов: `DeviceGray`, `DeviceRGB`, `DeviceCMYK`,
-/// `Pattern`; у встроенного — и сокращения `G`, `RGB`, `CMYK` (табл. 93).
+/// A family by name without resources: `DeviceGray`, `DeviceRGB`, `DeviceCMYK`, `Pattern`; for an
+/// inline image also the abbreviations `G`, `RGB`, `CMYK` (Table 93).
 pub(crate) fn device(name: &[u8], inline: bool) -> Option<ColorSpace> {
     Some(match name {
         b"DeviceGray" => ColorSpace::DeviceGray,
@@ -83,7 +83,7 @@ pub(crate) fn device(name: &[u8], inline: bool) -> Option<ColorSpace> {
     })
 }
 
-/// Разобрать пространство: имя семейства или массив.
+/// Parse a space: a family name or an array.
 pub(crate) fn parse(
     reads: &mut dyn Reads,
     node: Node,
@@ -301,8 +301,9 @@ fn alternate_and_tint(
     Ok(Ok((Box::new(alternate), tint.src())))
 }
 
-/// Атрибуты DeviceN (табл. 71): ключи `/Colorants` в порядке словаря, NChannel ли,
-/// имена `/Process /Components`, CMYK ли `/Process /ColorSpace` ([`cmyk_process_space`]).
+/// The DeviceN attributes (Table 71): the `/Colorants` keys in dictionary order, whether it is
+/// NChannel, the names of `/Process /Components`, whether `/Process /ColorSpace` is CMYK
+/// ([`cmyk_process_space`]).
 #[allow(clippy::type_complexity)]
 fn attributes(
     reads: &mut dyn Reads,
@@ -362,8 +363,8 @@ fn attributes(
     Ok((colorants, nchannel, process, cmyk))
 }
 
-/// Имена плашек, которые находит просмотр ёмкости (Е1, «Вывод»): Separation, имена
-/// DeviceN, базы Indexed и Pattern — без ключей `/Colorants`.
+/// The names of spot colourants that the capacity scan finds (E1, 'Output'): Separation, the
+/// DeviceN names, the Indexed and Pattern bases, without the `/Colorants` keys.
 pub(crate) fn declared(space: &ColorSpace, out: &mut BTreeSet<Name>) {
     match space {
         ColorSpace::Separation { name, .. } => {
@@ -459,25 +460,24 @@ impl DefaultKey {
     }
 }
 
-/// `/Default*` ресурсов одного потока (ISO 32000-2 §8.6.5.6; бриф S1-34, Р10).
+/// The `/Default*` of the resources of one stream (ISO 32000-2 §8.6.5.6; brief S1-34, R10).
 #[derive(Clone, Debug)]
 pub(crate) enum DefaultValue {
-    /// Ключа нет.
+    /// There is no key.
     Absent,
-    /// То же Device-пространство (`/DefaultRGB /DeviceRGB` и т. п.): допустимо (§8.6.5.6:
-    /// любое, кроме Lab, Indexed, Pattern), замена ничего не меняет.
+    /// The same Device space (`/DefaultRGB /DeviceRGB` and the like): allowed (§8.6.5.6: any but
+    /// Lab, Indexed, Pattern), the replacement changes nothing.
     Device,
-    /// Годное пространство с числом компонент ключа.
+    /// A valid space with the number of components of the key.
     Space(Arc<ColorSpace>),
-    /// Негодное значение (Lab, Indexed, Pattern, не то число компонент, не пространство):
-    /// gs рисует как без него и жалуется (замер Ш0.9 S1-34; §5 и шаг 0 посадки 2
-    /// S1-49) — неготово «Илья» при входе в поток ([`Run::entered_defaults`]); в глифе
-    /// Type 3, чьи ресурсы gs не смотрит, — как без него, с `pdf.content`. Separation и
-    /// DeviceN gs регистрирует — `inks`. `space` — значение разобрано как пространство
-    /// (замер: на такое значение `/Default*` gs выдаёт предупреждение); нет — не
-    /// пространство вовсе: реакция gs
-    /// по видам разная (`[/Separation /SpotA]` — молчит и рисует как без него; ревью диффа
-    /// посадки 2, М5).
+    /// An invalid value (Lab, Indexed, Pattern, a wrong number of components, not a space): gs
+    /// draws as without it and complains (measurement Sh0.9 of S1-34; §5 and step 0 of part 2 of
+    /// S1-49): not ready ('Ilya') on entry into the stream ([`Run::entered_defaults`]); in a Type 3
+    /// glyph, whose resources gs does not look at, as without it, with `pdf.content`. gs registers
+    /// Separation and DeviceN: `inks`. `space`: the value was parsed as a space (measurement: gs
+    /// gives a warning for such a `/Default*` value); no: not a space at all: the reaction of gs
+    /// differs by kind (`[/Separation /SpotA]` is silent and draws as without it; diff review of
+    /// part 2, M5).
     Broken {
         what: String,
         inks: Option<Arc<ColorSpace>>,
@@ -485,17 +485,17 @@ pub(crate) enum DefaultValue {
     },
 }
 
-/// Что сказано о `/Default*` контекста (ревью диффа S1-34, С1): жалоба (или `pdf.content`
-/// у Device-пространства) при входе в поток и `pdf.content` у глифа Type 3 или ячейки
-/// узора — раздельно, раз на контекст и ключ каждое: одно другого не гасит.
+/// What was said about the `/Default*` of a context (diff review of S1-34, S1): a complaint (or
+/// `pdf.content` for a Device space) on entry into a stream and `pdf.content` for a Type 3 glyph or
+/// a pattern cell, separately, once per context and key each: one does not silence the other.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Said {
     pub(crate) entered: bool,
     pub(crate) inside: bool,
 }
 
-/// `/Default*` по цепочке gs у кадра (ревью диффа S1-34, С2): пространство и его
-/// контекст; `None` — нет годного (или в группе маски — без замены).
+/// The `/Default*` along the gs chain of a frame (diff review of S1-34, S2): the space and its
+/// context; `None`: there is no valid one (or, in a mask group, no replacement).
 pub(crate) type GsDefault = Option<(Arc<ColorSpace>, usize)>;
 
 impl DefaultValue {
@@ -506,7 +506,7 @@ impl DefaultValue {
         }
     }
 
-    /// Разобранное значение `/Default*` ключа `key`.
+    /// The parsed value of the `/Default*` of the key `key`.
     fn of(space: &Arc<ColorSpace>, key: DefaultKey) -> DefaultValue {
         let n = key.components();
         let broken = |inks: Option<Arc<ColorSpace>>| DefaultValue::Broken {
@@ -532,21 +532,21 @@ impl DefaultValue {
     }
 }
 
-/// Пространство при выборе (бриф S1-34, Р10).
+/// The space at selection (brief S1-34, R10).
 pub(crate) struct Selected {
     pub(crate) space: Arc<ColorSpace>,
-    /// Пространство по модели gs (замер Ш0.6) не то, что по стандарту: покраска идёт в
-    /// счёт `Outcome::default_gs_differs`. В режиме gs — всегда нет.
+    /// The space by the gs model (measurement Sh0.6) is not the one by the standard: the painting
+    /// goes to the count of `Outcome::default_gs_differs`. In gs mode it is always no.
     pub(crate) differs: bool,
-    /// Чем заменено Device-пространство (ключ и пространство по умолчанию); `None` —
-    /// замены нет.
+    /// What the Device space is replaced by (the key and the default space); `None`: no
+    /// replacement.
     pub(crate) applied: Option<(DefaultKey, Arc<ColorSpace>)>,
 }
 
-/// Место Device-пространства в дереве, которое заменяет `/Default*` (§8.6.5.6): само,
-/// база Indexed, запасное Separation и DeviceN, нижнее пространство Pattern (бесцветный
-/// узор; бриф S1-49, посадка 3, М3: gs заменяет так же — сцена `pt2_gray_default`) — и
-/// ключ замены. `/Alternate` ICCBased — нет: оно не выбрано в PDF.
+/// The place of a Device space in the tree that `/Default*` replaces (§8.6.5.6): itself, the
+/// Indexed base, the Separation and DeviceN alternate, the lower space of Pattern (an uncoloured
+/// pattern; brief S1-49, part 3, M3: gs replaces it in the same way, scene `pt2_gray_default`), and
+/// the replacement key. The `/Alternate` of ICCBased does not: it is not selected in the PDF.
 pub(crate) fn slot(space: &ColorSpace) -> Option<DefaultKey> {
     match space {
         ColorSpace::Indexed { base, .. } | ColorSpace::Pattern { base: Some(base) } => slot(base),
@@ -557,7 +557,7 @@ pub(crate) fn slot(space: &ColorSpace) -> Option<DefaultKey> {
     }
 }
 
-/// Место Device-пространства — запасное Separation или DeviceN (и у базы Indexed).
+/// The place of a Device space is the alternate of Separation or DeviceN (and of an Indexed base).
 fn special_slot(space: &ColorSpace) -> bool {
     match space {
         ColorSpace::Indexed { base, .. } | ColorSpace::Pattern { base: Some(base) } => {
@@ -570,9 +570,9 @@ fn special_slot(space: &ColorSpace) -> bool {
     }
 }
 
-/// Дерево с местом Device-пространства ключа `key`, заменённым на `default`. Внутри
-/// `default` замены нет: его запасное и база второй раз не подменяются (Р10; бриф S1-49,
-/// посадка 2: «замена действует один раз»).
+/// The tree with the Device space place of the key `key` replaced by `default`. Inside `default`
+/// there is no replacement: its alternate and base are not replaced a second time (R10; brief
+/// S1-49, part 2: 'the replacement acts once').
 fn substitute(space: &ColorSpace, key: DefaultKey, default: &ColorSpace) -> ColorSpace {
     match space {
         ColorSpace::Indexed {
@@ -602,8 +602,8 @@ fn substitute(space: &ColorSpace, key: DefaultKey, default: &ColorSpace) -> Colo
     }
 }
 
-/// Пространство по умолчанию не годится как пространство смешения группы (§11.3.4,
-/// табл. 147): Separation и DeviceN.
+/// The default space is not valid as the blending space of a group (§11.3.4, Table 147): Separation
+/// and DeviceN.
 pub(crate) fn not_blending(space: &ColorSpace) -> bool {
     matches!(
         space,
@@ -611,19 +611,20 @@ pub(crate) fn not_blending(space: &ColorSpace) -> bool {
     )
 }
 
-/// Пространство по умолчанию переводит цвет через свой профиль: ICCBased и CalGray
-/// (заметка `render.default_applied`, решение Ильи 2026-12-03; у CMYK рендер ещё сверяет
-/// профиль с выходным).
+/// The default space converts the colour through its profile: ICCBased and CalGray (the note
+/// `render.default_applied`, Ilya's decision 2026-12-03; for CMYK the render still checks the
+/// profile against the output one).
 fn profiled(space: &ColorSpace) -> bool {
     matches!(space, ColorSpace::IccBased { .. } | ColorSpace::CalGray(_))
 }
 
 impl Run<'_, '_> {
-    /// `/Default*` ключа `key` ресурсов контекста `context` кадра `frame`: разбор — один на
-    /// контекст и ключ за прогон. Ищется только в словаре контекста, у вызывающих — нет
-    /// (Р10). Событие поиска — при каждом обращении, и из кеша (четвёртое ревью правок
-    /// посадки 1a S1-44, С2): это единственное место события `/Default*` пространств (трёх
-    /// ключей) — ключ здесь, остальное — [`Run::resolve_in`] и [`Run::report`].
+    /// The `/Default*` of the key `key` of the resources of the context `context` of the frame
+    /// `frame`: the parse is one per context and key per run. It is looked up only in the
+    /// dictionary of the context, not in the callers' (R10). The lookup event comes at every
+    /// access, from the cache too (fourth review of the changes of part 1a of S1-44, S2): this is
+    /// the only place of the event of the `/Default*` spaces (three keys): the key here, the rest
+    /// is [`Run::resolve_in`] and [`Run::report`].
     pub(crate) fn default_of(
         &mut self,
         context: usize,
@@ -657,11 +658,12 @@ impl Run<'_, '_> {
         Ok(found)
     }
 
-    /// `/Default*` ключа `key` контекста для цепочки gs ([`Run::gs_default`]): разобранный —
-    /// из кеша без события (его значение сообщено при входе в поток или подмене в нём, на
-    /// стороне этого потока; цепочка вне режима gs рисованием не правит — только счёт
-    /// переписи; S1-44, решения координатора о проверке правок четвёртого ревью, п. 3), не
-    /// разобранный — [`Run::default_of`] с событием.
+    /// The `/Default*` of the key `key` of the context for the gs chain ([`Run::gs_default`]): a
+    /// parsed one comes from the cache without an event (its value was reported on entry into the
+    /// stream or at the substitution in it, on the side of that stream; a chain outside gs mode
+    /// does not change the drawing, only the census count; S1-44, the coordinator's decisions on
+    /// the check of the changes of the fourth review, item 3), an unparsed one comes from
+    /// [`Run::default_of`] with an event.
     fn default_known(
         &mut self,
         context: usize,
@@ -674,8 +676,8 @@ impl Run<'_, '_> {
         }
     }
 
-    /// Отметить сказанное о `/Default*` контекста (`pick` — какое из двух); `true` —
-    /// уже было сказано.
+    /// Mark what was said about the `/Default*` of a context (`pick` is which of the two); `true`:
+    /// it was already said.
     fn said(&mut self, context: usize, key: DefaultKey, pick: fn(&mut Said) -> &mut bool) -> bool {
         self.cache
             .defaults
@@ -683,7 +685,7 @@ impl Run<'_, '_> {
             .is_some_and(|(_, said, _)| std::mem::replace(pick(said), true))
     }
 
-    /// Сказано ли о `/Default*` контекста при входе в поток.
+    /// Whether the `/Default*` of a context was reported on entry into the stream.
     fn said_on_entry(&self, context: usize, key: DefaultKey) -> bool {
         self.cache
             .defaults
@@ -691,17 +693,16 @@ impl Run<'_, '_> {
             .is_some_and(|(_, said, _)| said.entered)
     }
 
-    /// Вход в поток со своими ресурсами (страница, форма, вид аннотации, группа мягкой
-    /// маски; бриф S1-34, Р10; замер Ш0.9; S1-49 §5): gs разбирает `/Default*` ресурсов
-    /// потока при входе, а не при выборе Device-пространства. Краски Separation и DeviceN
-    /// регистрируются и без покраски (пустые пластины; в группе маски — нет, как у любой
-    /// плашки); на негодное значение gs сообщает, что пространство по умолчанию
-    /// неверно и пропущено, — неготово «Илья» по правилу четырёх случаев
-    /// (п. 3), раз на контекст и ключ. На `/DefaultRGB /DeviceRGB` и `/DefaultCMYK
-    /// /DeviceCMYK` gs жалуется так же, но рисует, как велит стандарт, — `pdf.content` раз
-    /// на контекст (толкование 2026-11-27 о «вне структуры»; ревью диффа М1); на
-    /// `/DefaultGray /DeviceGray` gs молчит (S1-49 §5). Глиф Type 3 сюда не идёт: его
-    /// ресурсы gs не смотрит.
+    /// Entry into a stream with its own resources (a page, a form, an annotation appearance, a soft
+    /// mask group; brief S1-34, R10; measurement Sh0.9; S1-49 §5): gs parses the `/Default*` of the
+    /// stream resources on entry, not when a Device space is selected. The Separation and DeviceN
+    /// colourants are registered even without painting (empty plates; in a mask group they are not,
+    /// as with any spot colourant); for an invalid value gs reports that the default space is wrong
+    /// and skipped: not ready ('Ilya') by the rule of the four cases (item 3), once per context and
+    /// key. For `/DefaultRGB /DeviceRGB` and `/DefaultCMYK /DeviceCMYK` gs complains in the same
+    /// way but draws as the standard says: `pdf.content` once per context (the interpretation of
+    /// 2026-11-27 on 'outside the structure'; diff review M1); for `/DefaultGray /DeviceGray` gs is
+    /// silent (S1-49 §5). A Type 3 glyph does not come here: gs does not look at its resources.
     pub(crate) fn entered_defaults(&mut self, context: usize) -> Result<(), Error> {
         let top = self.frames.len().saturating_sub(1);
         if !self.frame().is_some_and(|frame| frame.mode.mask) {
@@ -764,16 +765,16 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// `/Default*` по модели gs (замер Ш0.6 S1-34; S1-49 §5, §8.3, шаг 0 посадки 2):
-    /// цепочка потоков от кадра `top` к странице, как имена у вызывающих; глиф Type 3 своих
-    /// ресурсов в цепочку не добавляет; Device-пространство и негодное значение
-    /// пропускаются. В группе мягкой маски `/DefaultGray` и `/DefaultCMYK` своего кадра —
-    /// без замены, кроме Separation и DeviceN (шаг 0: свой ICCBased маски gs не применяет,
-    /// свой Separation — применяет). Итог кадра держится в нём до выхода
-    /// (`Frame::gs_default`; ревью диффа С2): у кадра с годным своим — свой, иначе — итог
-    /// кадра под ним, на дне — страничный. Кадры считаются сверху вниз до первого готового
-    /// или годного своего (тот же порядок разбора, что без запоминания), каждый — раз за
-    /// жизнь: выбор стоит O(1) в среднем.
+    /// The `/Default*` by the gs model (measurement Sh0.6 of S1-34; S1-49 §5, §8.3, step 0 of part
+    /// 2): the chain of streams from the frame `top` to the page, like the names among the callers;
+    /// a Type 3 glyph adds no resources of its own to the chain; a Device space and an invalid
+    /// value are skipped. In a soft mask group the `/DefaultGray` and `/DefaultCMYK` of its own
+    /// frame are without replacement, except Separation and DeviceN (step 0: gs does not apply the
+    /// own ICCBased of a mask, and applies the own Separation). The frame outcome is held in it
+    /// until exit (`Frame::gs_default`; diff review S2): for a frame with a valid own one it is its
+    /// own, otherwise the outcome of the frame below, at the bottom the page one. The frames are
+    /// counted from the top down to the first ready or valid own one (the same parse order as
+    /// without remembering), each once per life: the selection costs O(1) on average.
     fn gs_default(&mut self, top: Option<usize>, key: DefaultKey) -> Result<GsDefault, Error> {
         let page = self.page_context;
         let page_default = |run: &mut Self| -> Result<GsDefault, Error> {
@@ -787,7 +788,7 @@ impl Run<'_, '_> {
             return page_default(self);
         };
         let at = key.index();
-        // `low` — нижний кадр без итога: от него до `top` итог — `value`.
+        // `low` is the bottom frame without an outcome: from it to `top` the outcome is `value`.
         let mut low = top + 1;
         let value = loop {
             let Some(below) = low.checked_sub(1) else {
@@ -799,14 +800,14 @@ impl Run<'_, '_> {
             if let Some(known) = frame.gs_default.get(at).and_then(Option::as_ref) {
                 break known.clone();
             }
-            // Модель gs — контекст gs кадра (посадка Ц6 S1-50).
+            // The gs model is the gs context of the frame (part Ts6 of S1-50).
             let (level, context, mask) = (frame.level, frame.gs_context, frame.mode.mask);
             low = below;
             if level != Level::Glyph
                 && let DefaultValue::Space(space) = self.default_known(context, below, key)?
             {
-                // Свои ресурсы кадра маски — контекст не тот, что у кадра под ним (без
-                // `/Resources` форма живёт в словаре вызывающего).
+                // The own resources of a mask frame are a context other than that of the frame
+                // below (without `/Resources` a form lives in the dictionary of its caller).
                 let own = match below.checked_sub(1) {
                     Some(under) => self.frames.get(under).map(|f| f.gs_context) != Some(context),
                     None => context != page,
@@ -825,7 +826,7 @@ impl Run<'_, '_> {
         Ok(value)
     }
 
-    /// Верхний кадр и его контекст (у страницы до входа — контекст страницы).
+    /// The top frame and its context (for a page before entry, the page context).
     pub(crate) fn top_context(&self) -> (usize, Option<usize>) {
         let top = self.frames.len().checked_sub(1);
         let context = top
@@ -834,11 +835,11 @@ impl Run<'_, '_> {
         (context, top)
     }
 
-    /// Выбор пространства (§8.6.5.6; бриф S1-34, Р10; бриф S1-49, посадка 2): места
-    /// DeviceGray, DeviceRGB, DeviceCMYK — `/Default*` ресурсов верхнего кадра; в режиме gs
-    /// — по его цепочке. Заменённое ICCBased или CalGray у Gray и CMYK запоминается для
-    /// заметки `render.default_applied`. `shared` — `space` общий `Arc` прогона: замена
-    /// запоминается.
+    /// The space selection (§8.6.5.6; brief S1-34, R10; brief S1-49, part 2): the places
+    /// DeviceGray, DeviceRGB, DeviceCMYK take the `/Default*` of the resources of the top frame; in
+    /// gs mode along its chain. A replaced ICCBased or CalGray at Gray and CMYK is remembered for
+    /// the note `render.default_applied`. `shared`: `space` is the common `Arc` of the run: the
+    /// replacement is remembered.
     pub(crate) fn select(
         &mut self,
         space: &Arc<ColorSpace>,
@@ -847,9 +848,9 @@ impl Run<'_, '_> {
     ) -> Result<Selected, Error> {
         let (context, top) = self.top_context();
         let selected = self.select_in(space, shared, at, context, top)?;
-        // Запасное Separation и DeviceN при выборе не выбрано: краска есть (§8.6.5.6:
-        // замена — «only if the alternate colour space is actually selected»); заметки нет
-        // (ревью диффа посадки 2, М1).
+        // The Separation and DeviceN alternate is not selected at selection: the colourant exists
+        // (§8.6.5.6: the replacement 'only if the alternate colour space is actually selected');
+        // there is no note (diff review of part 2, M1).
         if !special_slot(space)
             && let Some((key, default)) = &selected.applied
         {
@@ -858,8 +859,7 @@ impl Run<'_, '_> {
         Ok(selected)
     }
 
-    /// Запомнить заменённое `/DefaultGray` или `/DefaultCMYK` с профилем (раз на
-    /// пространство).
+    /// Remember the replaced `/DefaultGray` or `/DefaultCMYK` with the profile (once per space).
     pub(crate) fn note_applied(
         &mut self,
         key: DefaultKey,
@@ -879,11 +879,11 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    /// Выбор в потоке `context` с цепочкой gs от кадра `top`. Негодный `/Default*` — как
-    /// без него (неготово «Илья» и краски — при входе в поток, `entered_defaults`; у глифа
-    /// Type 3 и ячейки узора, куда входа нет, — `pdf.content`, красок нет: ревью диффа С1,
-    /// Ж1). В группе мягкой маски `/DefaultGray` и `/DefaultCMYK` не заменяют; где gs
-    /// заменяет, — счёт `differs`.
+    /// The selection in the stream `context` with the gs chain from the frame `top`. An invalid
+    /// `/Default*` is as without it (not ready ('Ilya') and the colourants on entry into the
+    /// stream, `entered_defaults`; for a Type 3 glyph and a pattern cell, where there is no entry,
+    /// `pdf.content`, no colourants: diff review S1, Zh1). In a soft mask group `/DefaultGray` and
+    /// `/DefaultCMYK` do not replace; where gs replaces, the count is `differs`.
     pub(crate) fn select_in(
         &mut self,
         space: &Arc<ColorSpace>,
@@ -905,10 +905,10 @@ impl Run<'_, '_> {
         if !matches!(own, DefaultValue::Absent) {
             self.memo.feature(key.feature());
         }
-        // Поток, в который был вход, сказал при входе (`entered_defaults`); здесь —
-        // верхний кадр без входа: глиф Type 3 (его ресурсы gs не смотрит и не жалуется,
-        // красок не регистрирует, замер Ш0.9) или ячейка узора (не замерено). Группа
-        // страницы (`top` — нет кадра) — до входа в страницу: молча.
+        // A stream that was entered said it on entry (`entered_defaults`); here is the top frame
+        // without an entry: a Type 3 glyph (gs does not look at its resources and does not
+        // complain, registers no colourants, measurement Sh0.9) or a pattern cell (not measured).
+        // The page group (`top`: no frame) is before entry into the page: silently.
         let top_frame = top.and_then(|top| self.frames.get(top));
         let masked = top_frame.is_some_and(|frame| frame.mode.mask);
         let unentered = top_frame
@@ -939,19 +939,19 @@ impl Run<'_, '_> {
         }
         let gs = self.gs_default(top, key)?;
         let gs_mode = self.it.gs_mode;
-        // В группе мягкой маски по стандарту `/DefaultGray` и `/DefaultCMYK` не заменяют
-        // (бриф S1-49, посадка 2; решение координатора 6 по повторному ревью).
+        // In a soft mask group by the standard `/DefaultGray` and `/DefaultCMYK` do not replace
+        // (brief S1-49, part 2; coordinator's decision 6 on the repeated review).
         let standard = if masked && !key.in_mask() {
             None
         } else {
             own.space().cloned()
         };
-        // Запасное Separation и DeviceN не выбрано (краска есть, §8.6.5.6): замена его не
-        // видна ни по стандарту, ни у gs — счёта нет (ревью диффа посадки 2, М1). Видно одно:
-        // `/Default*` цепочки gs — Separation или DeviceN, и gs отказывает оператору с
-        // жалобой «error executing PDF token» (шаг 0, двойник DeviceN; замер
-        // `s149p2f_spotdn_form_dn`: плашка формы у gs не нарисована), а по стандарту
-        // плашка рисуется.
+        // The Separation and DeviceN alternate is not selected (the colourant exists, §8.6.5.6):
+        // its replacement is visible neither by the standard nor in gs: no count (diff review of
+        // part 2, M1). One thing is visible: the `/Default*` of the gs chain is Separation or
+        // DeviceN, and gs refuses the operator with the complaint 'error executing PDF token' (step
+        // 0, the DeviceN twin; measurement `s149p2f_spotdn_form_dn`: the spot colourant of the form
+        // is not drawn by gs), while by the standard the spot colourant is drawn.
         let inks = |space: Option<&Arc<ColorSpace>>| space.is_some_and(|s| not_blending(s));
         let differs = !gs_mode
             && if special_slot(space) {
@@ -963,7 +963,8 @@ impl Run<'_, '_> {
                     _ => true,
                 }
             };
-        // В режиме gs подменяет цепочка: событие — и по словарю, давшему значение (С2).
+        // In gs mode the chain substitutes: the event is also by the dictionary that gave the value
+        // (S2).
         if gs_mode
             && let Some((_, from)) = &gs
             && *from != context
@@ -984,10 +985,10 @@ impl Run<'_, '_> {
         let Some((default, from)) = chosen else {
             return Ok(unchanged(differs));
         };
-        // Separation или DeviceN потока, разобранного вне группы мягкой маски, в самой
-        // группе: яркость у gs не та, что у того же пространства, заданного в группе явно
-        // (замер Ш0.9, `dr-smask-nores`; S1-49 шаг 0 посадки 2, `m_g_sep_page`), правила
-        // нет — неготово «Илья».
+        // Separation or DeviceN of a stream parsed outside a soft mask group, inside the group: the
+        // luminosity in gs is not that of the same space given in the group explicitly (measurement
+        // Sh0.9, `dr-smask-nores`; S1-49 step 0 of part 2, `m_g_sep_page`), there is no rule: not
+        // ready ('Ilya').
         if not_blending(&default) && masked && self.cache.default_outside_mask.contains(&from) {
             self.repair(
                 format!(
@@ -997,9 +998,9 @@ impl Run<'_, '_> {
             );
             return Ok(unchanged(differs));
         }
-        // Separation или DeviceN запасным Separation и DeviceN: §8.6.6.4 не допускает, gs
-        // отказывает оператору с жалобой (замер Ш0.9, `dr-spot-alt-rgb`; S1-49 шаг 0
-        // посадки 2, двойник DeviceN) — неготово «Илья».
+        // Separation or DeviceN as the alternate of Separation and DeviceN: §8.6.6.4 does not allow
+        // it, gs refuses the operator with a complaint (measurement Sh0.9, `dr-spot-alt-rgb`; S1-49
+        // step 0 of part 2, the DeviceN twin): not ready ('Ilya').
         if not_blending(&default) && special_slot(space) {
             self.repair(
                 format!(
@@ -1016,14 +1017,14 @@ impl Run<'_, '_> {
         })
     }
 
-    /// `/CS` и `/ColorSpace` группы в Device-пространстве (табл. 147; бриф S1-34, Р10;
-    /// замер Ш0.6; S1-49 шаг 0 посадки 2): у группы страницы (`page`, кадров ещё нет) —
-    /// `/Default*` страницы, у группы формы и вида — вызывающего потока (верхний кадр), как
-    /// gs; в режиме gs — цепочка от него. Группа мягкой маски сюда не идёт: итог gs от её
-    /// `/CS` не зависит. Separation и DeviceN не пространство смешения (§11.3.4): у страницы
-    /// — смешение в Device-пространстве, краски регистрируются (как gs, Ш0.6) — их
-    /// возвращает вызов, кадр для регистрации ещё не открыт; у формы — замена, неготовая
-    /// признаком `group_space`.
+    /// The `/CS` and `/ColorSpace` of a group in a Device space (Table 147; brief S1-34, R10;
+    /// measurement Sh0.6; S1-49 step 0 of part 2): for a page group (`page`, no frames yet) the
+    /// `/Default*` of the page, for a form and appearance group that of the calling stream (the top
+    /// frame), as gs does; in gs mode the chain from it. A soft mask group does not come here: the
+    /// gs outcome does not depend on its `/CS`. Separation and DeviceN are not a blending space
+    /// (§11.3.4): for a page, the blending is in a Device space, the colourants are registered (as
+    /// gs does, Sh0.6) and the call returns them, the frame for registration is not yet open; for a
+    /// form, a replacement that is not ready is marked by `group_space`.
     pub(crate) fn group_select(
         &mut self,
         group: &mut Group,
@@ -1058,9 +1059,9 @@ impl Run<'_, '_> {
                 inks = Some(selected.space);
                 continue;
             }
-            // Замена `/CS` группы — применение `/Default*` файла (ISO 32000-2, табл. 145,
-            // `CS`): смешение идёт в его профиле, чистый K может стать составным — заметка,
-            // как при выборе (ревью диффа посадки 2, Ж1).
+            // The replacement of the `/CS` of a group is the application of the file's `/Default*`
+            // (ISO 32000-2, Table 145, `CS`): the blending goes in its profile, pure K may become
+            // composite: a note, as at selection (diff review of part 2, Zh1).
             if let Some((key, default)) = &selected.applied {
                 self.note_applied(*key, default)?;
             }
@@ -1069,10 +1070,10 @@ impl Run<'_, '_> {
         Ok(inks)
     }
 
-    /// Дерево с заменой; общее (`shared`) — одна замена на пару (пространство,
-    /// `/Default*`) за прогон: копия DeviceN на N имён не делается на каждом `cs`.
-    /// Замена не входит в кеш разбора (`space_at`): Indexed по ссылке, общий для двух
-    /// потоков с разными `/Default*`, получает у каждого свою базу (Р10).
+    /// The tree with the replacement; a shared one (`shared`) is one replacement per pair (space,
+    /// `/Default*`) per run: a copy of DeviceN is not made for N names at every `cs`. The
+    /// replacement does not enter the parse cache (`space_at`): an Indexed by reference, shared by
+    /// two streams with different `/Default*`, gets its own base in each (R10).
     fn substituted(
         &mut self,
         space: &Arc<ColorSpace>,
@@ -1090,7 +1091,7 @@ impl Run<'_, '_> {
         let made = Arc::new(substitute(space, key, default));
         self.memo.retain(crate::memo::ENTRY + made.weight(), None)?;
         if shared {
-            // Держим и исходное: его адрес — ключ, он не освободится за прогон.
+            // We hold the original too: its address is the key, it is not freed during the run.
             self.cache
                 .substituted
                 .insert(ptr, (space.clone(), made.clone()));

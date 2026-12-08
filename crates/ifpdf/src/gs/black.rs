@@ -1,9 +1,9 @@
-//! `-dBlackText`, `-dBlackVector`, `-dBlackThresholdL`, `-dBlackThresholdC` on the CMYK
-//! raster devices (brief S1-78-P3, п. 8, path (б)): the black step of the `pdfwrite` path
-//! (`ifpdf_transform::Plan::black`, S1-54) runs on every opened document in memory, before
-//! the render. The class, the thresholds and the refusals are those of
-//! `pdfwrite::plan::black`; the profiles of the step are the ones the render of the
-//! document gets, so the output profile of the step is the output profile of the run.
+//! `-dBlackText`, `-dBlackVector`, `-dBlackThresholdL`, `-dBlackThresholdC` on the CMYK raster
+//! devices (brief S1-78-P3, item 8, path (b)): the black step of the `pdfwrite` path
+//! (`ifpdf_transform::Plan::black`, S1-54) runs on every opened document in memory, before the
+//! render. The class, the thresholds and the refusals are those of `pdfwrite::plan::black`; the
+//! profiles of the step are the ones the render of the document gets, so the output profile of the
+//! step is the output profile of the run.
 //!
 //! The step walks the whole document whatever pages are selected: a page outside
 //! `-dFirstPage`, `-dLastPage` can refuse the run (`docs/guide/compatibility.md`).
@@ -132,7 +132,7 @@ mod tests {
         super::super::plan::plan(&items, None).expect("the plan builds")
     }
 
-    /// К10 (h): under `-dUsePDFX3Profile` the profiles of the step hold the output intent
+    /// K10 (h): under `-dUsePDFX3Profile` the profiles of the step hold the output intent
     /// of the file as the output profile and as the source of DeviceCMYK; without the
     /// switch they are the profiles of the switches (here the built-in set).
     #[test]

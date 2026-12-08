@@ -1,7 +1,7 @@
-//! A4 и A6 одним тестом: выход фасада по каждому случаю A4 сверяется с
-//! LittleCMS Homebrew (macOS) и с эталонным хешем `tests/golden.txt` (все ОС).
-//! Хеши — выход эталонной библиотеки: файл пишется только из прогона со
-//! сверкой с Homebrew, `PDFE_GOLDEN_WRITE=1 cargo test -p ifpdf-icc golden`.
+//! A4 and A6 in one test: the facade output for each A4 case is checked against Homebrew LittleCMS
+//! (macOS) and the reference hash of `tests/golden.txt` (all OSes). The hashes are the output of
+//! the reference library: the file is written only from a run with a check against Homebrew,
+//! `PDFE_GOLDEN_WRITE=1 cargo test -p ifpdf-icc golden`.
 
 use std::fs;
 use std::path::Path;
@@ -96,11 +96,11 @@ mod reference {
 
     impl Reference {
         pub(super) fn open() -> Self {
-            unreachable!("эталон Homebrew — только macOS")
+            unreachable!("the Homebrew reference — macOS only")
         }
 
         pub(super) fn run(&self, _: &Pair, _: &Options, _: &[u16]) -> Vec<u16> {
-            unreachable!("эталон Homebrew — только macOS")
+            unreachable!("the Homebrew reference — macOS only")
         }
     }
 }
@@ -124,7 +124,7 @@ fn golden() {
     let homebrew = homebrew_ready("golden");
     assert!(
         !write || homebrew,
-        "PDFE_GOLDEN_WRITE=1 — только из прогона со сверкой с Homebrew на macOS"
+        "PDFE_GOLDEN_WRITE=1 — only from a run with a check against Homebrew on macOS"
     );
     let reference = homebrew.then(reference::Reference::open);
     let expected: Vec<(String, String)> = if write {
@@ -162,8 +162,7 @@ fn golden() {
                             .max()
                             .unwrap_or(0);
                         differences.push(format!(
-                            "{case}: {diff} значений из {} отличаются от Homebrew, наибольшее \
-                             отклонение {max}",
+                            "{case}: {diff} values of {} differ from Homebrew, the largest deviation {max}",
                             ours.len()
                         ));
                     }
@@ -173,11 +172,11 @@ fn golden() {
         }
     }
     if reference.is_some() {
-        eprintln!("golden: сверено с LittleCMS Homebrew — {checked} случаев");
+        eprintln!("golden: checked against LittleCMS Homebrew — {checked} cases");
     }
     assert!(
         differences.is_empty(),
-        "фасад и Homebrew расходятся:\n{}",
+        "the facade and Homebrew diverge:\n{}",
         differences.join("\n")
     );
 
@@ -192,7 +191,7 @@ fn golden() {
         }
         fs::write(golden_path(), text).unwrap();
         eprintln!(
-            "golden: записано {} случаев в {}",
+            "golden: written {} cases to {}",
             lines.len(),
             golden_path().display()
         );
@@ -203,17 +202,17 @@ fn golden() {
         .zip(&expected)
         .filter(|(a, b)| a != b)
         .map(|((case, sum), (exp_case, exp_sum))| {
-            format!("{case} {sum} — в golden.txt {exp_case} {exp_sum}")
+            format!("{case} {sum} — in golden.txt {exp_case} {exp_sum}")
         })
         .collect();
     assert_eq!(
         lines.len(),
         expected.len(),
-        "число случаев против golden.txt"
+        "the number of cases against golden.txt"
     );
     assert!(
         mismatched.is_empty(),
-        "хеши не равны эталонным:\n{}",
+        "the hashes are not equal to the reference ones:\n{}",
         mismatched.join("\n")
     );
 }

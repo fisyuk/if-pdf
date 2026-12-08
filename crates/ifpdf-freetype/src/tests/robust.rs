@@ -1,13 +1,12 @@
-//! Устойчивость фасада (бриф S1-18, Р4, A9 для фасада): обрезанные и
-//! испорченные программы, малые бюджеты памяти — ошибка, а не падение.
+//! Facade robustness (brief S1-18, R4, A9 for the facade): truncated and corrupted programs, small
+//! memory budgets — an error, not a crash.
 
 use std::sync::Arc;
 
 use super::{TT_FLAGS, XorShift, liberation};
 use crate::{Face, Library, Limits};
 
-/// Открыть, задать размер, загрузить, разобрать и растрировать несколько
-/// глифов; любой итог, кроме падения.
+/// Open, set the size, load, parse and rasterize several glyphs; any outcome except a crash.
 fn exercise(lib: &Library, bytes: Arc<[u8]>) {
     let Ok(mut face) = Face::new(lib, bytes) else {
         return;

@@ -1,5 +1,5 @@
-//! Общее тестов `ifpdf-font`: PDF с одним шрифтом, шрифты страницы через
-//! интерпретатор `ifpdf-content`, фикстуры.
+//! Common parts of the `ifpdf-font` tests: a PDF with one font, a page's fonts through the
+//! `ifpdf-content` interpreter, fixtures.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -16,9 +16,9 @@ pub fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// Копия TrueType с таблицей `post` версии 3.0: имён глифов нет (FreeType снимает
-/// `FT_FACE_FLAG_GLYPH_NAMES` при `FormatType` 3.0, `src/sfnt/sfobjs.c` 2.15.0); прочее
-/// как есть (контрольные суммы FreeType не проверяет).
+/// A copy of a TrueType with a `post` table of version 3.0: no glyph names (FreeType clears
+/// `FT_FACE_FLAG_GLYPH_NAMES` at `FormatType` 3.0, `src/sfnt/sfobjs.c` 2.15.0); the rest as is
+/// (FreeType does not check the checksums).
 pub fn post3(data: &[u8]) -> Vec<u8> {
     let mut out = data.to_vec();
     let tables = usize::from(u16::from_be_bytes([data[4], data[5]]));
@@ -30,7 +30,7 @@ pub fn post3(data: &[u8]) -> Vec<u8> {
             return out;
         }
     }
-    panic!("нет таблицы post");
+    panic!("no post table");
 }
 
 pub fn liberation(name: &str) -> Vec<u8> {
@@ -40,7 +40,7 @@ pub fn liberation(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap()
 }
 
-/// Поток: словарь `dict` и данные.
+/// A stream: the dictionary `dict` and the data.
 pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut out = format!("<<{dict} /Length {}>>stream\n", data.len()).into_bytes();
     out.extend_from_slice(data);
@@ -48,8 +48,8 @@ pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Программа шрифта: ключ дескриптора (`FontFile`, `FontFile2`, `FontFile3`),
-/// доп. ключи потока и байты.
+/// A font program: the descriptor key (`FontFile`, `FontFile2`, `FontFile3`), extra stream keys and
+/// the bytes.
 #[derive(Clone)]
 pub struct Embed {
     pub key: &'static str,
@@ -67,16 +67,16 @@ impl Embed {
     }
 }
 
-/// Шрифт страницы.
+/// A page font.
 #[derive(Clone)]
 pub struct FontSpec {
-    /// Ключи словаря шрифта сверх `/Type /Font` и `/FontDescriptor` (у Type0 —
-    /// ключи CIDFont-потомка в `cid`).
+    /// Font dictionary keys beyond `/Type /Font` and `/FontDescriptor` (for Type0, the CIDFont
+    /// descendant's keys are in `cid`).
     pub dict: String,
-    /// `/Flags` дескриптора; `None` — без дескриптора.
+    /// The descriptor's `/Flags`; `None` — without a descriptor.
     pub flags: Option<u32>,
     pub embed: Option<Embed>,
-    /// Type0: ключи потомка (`/Subtype /CIDFontType2 …`); `None` — простой шрифт.
+    /// Type0: the descendant's keys (`/Subtype /CIDFontType2 …`); `None` — a simple font.
     pub cid: Option<String>,
 }
 
@@ -100,12 +100,12 @@ impl FontSpec {
     }
 }
 
-/// PDF из одной страницы `width × height` pt с шрифтом `/F1` и содержимым.
+/// A one-page PDF of `width × height` pt with the font `/F1` and the content.
 pub fn pdf(font: &FontSpec, content: &str, width: u32, height: u32) -> Vec<u8> {
     pdf_with(font, content, width, height, &[])
 }
 
-/// Как [`pdf`], и ещё объекты `extra` (номера с 9).
+/// As [`pdf`], plus the objects `extra` (numbers from 9).
 pub fn pdf_with(
     font: &FontSpec,
     content: &str,
@@ -168,9 +168,9 @@ pub fn pdf_with(
     build(&objects)
 }
 
-/// PDF из одной страницы 200 × 100 pt со шрифтами `/F0`, `/F1`… — словари `fonts`
-/// (объекты с номера 1000); содержимое показывает каждым шрифтом строку `show`.
-/// `extra` — прочие объекты (номера 5…999).
+/// A one-page 200 × 100 pt PDF with fonts `/F0`, `/F1`… — the dictionaries `fonts` (objects from
+/// number 1000); the content shows the string `show` with every font. `extra` — other objects
+/// (numbers 5…999).
 pub fn pdf_fonts(fonts: &[String], show: &str, extra: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut objects: BTreeMap<u32, Vec<u8>> = extra.iter().cloned().collect();
     let names: String = (0..fonts.len())
@@ -196,7 +196,7 @@ pub fn pdf_fonts(fonts: &[String], show: &str, extra: &[(u32, Vec<u8>)]) -> Vec<
     build(&objects)
 }
 
-/// Дескриптор с программой `pdfetest-sans.ttf` (объекты 6 и 7) для [`pdf_fonts`].
+/// A descriptor with the `pdfetest-sans.ttf` program (objects 6 and 7) for [`pdf_fonts`].
 pub fn shared_program() -> Vec<(u32, Vec<u8>)> {
     vec![
         (
@@ -210,8 +210,8 @@ pub fn shared_program() -> Vec<(u32, Vec<u8>)> {
     ]
 }
 
-/// Карта RunLengthDecode × 2 (ISO 32000-1 §7.4.5): промежуточное звено — `inner`
-/// байт пар (0, 0) («один байт 0») и EOD, итог — `inner / 2` нулей.
+/// A RunLengthDecode × 2 map (ISO 32000-1 §7.4.5): the intermediate filter — `inner` bytes of pairs
+/// (0, 0) ('one byte 0') and EOD, the result — `inner / 2` zeros.
 pub fn double_run_length(inner: usize) -> Vec<u8> {
     let mut out = Vec::new();
     let mut n = inner;
@@ -224,7 +224,7 @@ pub fn double_run_length(inner: usize) -> Vec<u8> {
     out
 }
 
-/// Type0 с CIDFontType2-потомком `descendant` (программа — [`shared_program`]).
+/// A Type0 with a CIDFontType2 descendant `descendant` (program — [`shared_program`]).
 pub fn type0_with(descendant: u32) -> String {
     format!(
         "<</Type /Font /Subtype /Type0 /BaseFont /PdfeTestSans /Encoding /Identity-H \
@@ -232,7 +232,7 @@ pub fn type0_with(descendant: u32) -> String {
     )
 }
 
-/// CIDFontType2-потомок с картой `map` (объект) или без неё.
+/// A CIDFontType2 descendant with the map `map` (an object) or without one.
 pub fn cid_descendant(map: Option<u32>) -> Vec<u8> {
     let map = map
         .map(|m| format!(" /CIDToGIDMap {m} 0 R"))
@@ -245,7 +245,7 @@ pub fn cid_descendant(map: Option<u32>) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Шрифты показов страницы 1 в порядке первого показа.
+/// Page 1's shown fonts in order of first show.
 pub fn page_fonts(doc: &Document) -> Vec<Arc<Font>> {
     let interpreter = Interpreter::new(doc, Options::default()).unwrap().value;
     let page = doc.page(1).unwrap().unwrap();
@@ -298,7 +298,7 @@ impl Sink for Collect {
     }
 }
 
-/// Шрифт первого показа страницы 1.
+/// The font of the first show on page 1.
 pub fn first_font(doc: &Document) -> Arc<Font> {
     let interpreter = Interpreter::new(doc, Options::default()).unwrap().value;
     let page = doc.page(1).unwrap().unwrap();
@@ -306,6 +306,6 @@ pub fn first_font(doc: &Document) -> Arc<Font> {
     let outcome = interpreter.run(&page, &mut sink).unwrap();
     match sink.fonts.into_iter().next() {
         Some(font) => font,
-        None => panic!("показ текста на странице: {outcome:?}"),
+        None => panic!("text show on the page: {outcome:?}"),
     }
 }

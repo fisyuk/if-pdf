@@ -1,17 +1,17 @@
-//! Кодировка пакета (ISO 16684-1:2012 §7.1) и линейная предпроверка байтов до `roxmltree`
-//! (бриф S1-42, Р3; перенос из `ifpdf-info/src/xmp.rs` без изменения поведения — бриф S1-53,
-//! Р6).
+//! Packet encoding (ISO 16684-1:2012 §7.1) and a linear pre-check of the bytes before `roxmltree`
+//! (brief S1-42, R3; moved from `ifpdf-info/src/xmp.rs` with no change of behaviour: brief S1-53,
+//! R6).
 //!
-//! Предпроверка: у `roxmltree` 0.21.2 проверка повторов атрибутов элемента и наследование
-//! пространств имён квадратичны (issue #153, CVE-2026-92987), резерв векторов — по числу
-//! `<` и `=` во входе; пределы держат их работу и память ограниченными.
+//! Pre-check: in `roxmltree` 0.21.2 the check for repeated attributes of an element and the
+//! inheritance of namespaces are quadratic (issue #153, CVE-2026-92987), the reservation of vectors
+//! is by the number of `<` and `=` in the input; the limits keep their work and memory bounded.
 use std::borrow::Cow;
 
 use ifpdf_cos::{Error, ErrorKind};
 
 use crate::{Encoding, XMP_ATTRS, XMP_EQ, XMP_NODES, XMP_NS_LEN, XMP_XMLNS};
 
-/// Текст пакета: кодировка, длина метки порядка байтов и текст без метки.
+/// Packet text: encoding, the length of the byte order mark and text without a mark.
 pub(crate) struct Decoded<'a> {
     pub(crate) encoding: Encoding,
     pub(crate) bom: usize,
@@ -22,8 +22,8 @@ fn malformed(text: &str) -> Error {
     Error::new(ErrorKind::Malformed, text)
 }
 
-/// Текст по метке порядка байтов (§7.1): UTF-32 не читается; UTF-8 с меткой и без;
-/// UTF-16 BE/LE с меткой.
+/// Text by the byte order mark (§7.1): UTF-32 is not read; UTF-8 with a mark and without; UTF-16
+/// BE/LE with a mark.
 pub(crate) fn decode(bytes: &[u8]) -> Result<Decoded<'_>, Error> {
     if bytes.starts_with(&[0, 0, 0xFE, 0xFF]) || bytes.starts_with(&[0xFF, 0xFE, 0, 0]) {
         return Err(malformed("UTF-32 is unreadable"));
@@ -78,7 +78,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Decoded<'_>, Error> {
     })
 }
 
-/// Первое вхождение `needle` в `text` с `from`.
+/// The first occurrence of `needle` in `text` from `from`.
 fn find(text: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
     text.get(from..)?
         .windows(needle.len())
@@ -86,10 +86,10 @@ fn find(text: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
         .map(|at| at + from)
 }
 
-/// Наибольшие по пакету: `=` вне кавычек в одном начальном теге; длина объявления
-/// `xmlns…="…"` от первого байта имени до закрывающей кавычки; и есть ли атрибут с именем
-/// `…:xmlns`. `<!--` — пропуск до `-->`, `<![CDATA[` — до `]]>`, `<?` — до `?>`, прочие
-/// `<!` — до `>`, `</` — конечный тег; кавычки — только внутри начального тега. Линейно.
+/// Maxima over the packet: `=` outside quotes in one start tag; the length of an `xmlns…="…"`
+/// declaration from the first byte of the name to the closing quote; and whether there is an
+/// attribute named `…:xmlns`. `<!--` skips to `-->`, `<![CDATA[` to `]]>`, `<?` to `?>`, other `<!`
+/// to `>`, `</` is an end tag; quotes only inside a start tag. Linear.
 fn scan(text: &[u8]) -> (usize, usize, bool) {
     const SKIPS: [(&[u8], &[u8]); 4] = [
         (b"<!--", b"-->"),
@@ -155,7 +155,7 @@ fn scan(text: &[u8]) -> (usize, usize, bool) {
     (most_eq, most_ns, prefixed)
 }
 
-/// Пределы Р3 S1-42 до `roxmltree`; сверх — `Limit` с текстом заметки.
+/// Limits of R3 of S1-42 before `roxmltree`; over them `Limit` with the note text.
 pub(crate) fn precheck(text: &[u8]) -> Result<(), Error> {
     let limit = |message: String| Err(Error::new(ErrorKind::Limit, message));
     let count = |byte: u8| text.iter().filter(|&&b| b == byte).count();
@@ -179,9 +179,9 @@ pub(crate) fn precheck(text: &[u8]) -> Result<(), Error> {
             "namespace declaration is longer than {XMP_NS_LEN} bytes"
         ));
     }
-    // `p:xmlns` — не объявление (Namespaces in XML 1.0 §3 [2]–[3]: только `xmlns` и
-    // `xmlns:NCName`), а `roxmltree` 0.21.2 принимает его за пространство по умолчанию и
-    // мимо `XMP_NS_LEN` (ревью диффа S1-42, М1).
+    // `p:xmlns` is not a declaration (Namespaces in XML 1.0 §3 [2]–[3]: only `xmlns` and
+    // `xmlns:NCName`), but `roxmltree` 0.21.2 takes it for the default namespace and bypasses
+    // `XMP_NS_LEN` (diff review of S1-42, M1).
     if prefixed {
         return limit("xmlns with a prefix".into());
     }

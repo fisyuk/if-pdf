@@ -61,14 +61,14 @@ pub fn repair_set(stop: bool, repair: bool) -> Repair {
     }
 }
 
-/// Код предупреждения починки: печатается только строкой конца ([`repair_lines`]).
+/// The repair warning code: printed only by the end line ([`repair_lines`]).
 pub(crate) fn repair_code(code: &str) -> bool {
     code.starts_with("pdf.repair_")
 }
 
-/// Строки починки (S1-61 П4, Р1): у каждого открытого входа по порядку — одна строка на
-/// код по порядку `RepairKind`, текст — первого предупреждения с этим кодом среди
-/// документов входа (открытого здесь и открытых устройством).
+/// Repair lines (S1-61 P4, R1): for each opened input in order, one line per
+/// code in `RepairKind` order, the text of the first warning with this code among the
+/// documents of the input (opened here and opened by the device).
 fn repair_lines(opened: &[Opened], report: &mut Report) {
     for (index, o) in opened.iter().enumerate() {
         let mut all: Vec<Warning> = o
@@ -93,28 +93,28 @@ fn model(label: &str, e: ifpdf_model::Error) -> CliError {
     CliError::new(e.kind.code(), format!("{label}: {}", e.message))
 }
 
-/// Пробельные символы PostScript.
+/// PostScript white-space characters.
 fn blank(bytes: &[u8]) -> bool {
     bytes
         .iter()
         .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'\x0c' | b'\0'))
 }
 
-/// Окно заголовка с длиной `%PDF-`: `%PDF-` начинается в первых `Limits::header_window`
-/// байтах, как у движка (S1-61 Т4).
+/// Header window with the length of `%PDF-`: `%PDF-` begins in the first `Limits::header_window`
+/// bytes, as in the engine (S1-61 T4).
 fn head_len() -> usize {
     Limits::default().header_window.saturating_add(4)
 }
 
-/// Начало файла PDF: `%PDF-` начинается в окне `Limits::header_window`.
+/// Start of a PDF file: `%PDF-` begins in the `Limits::header_window` window.
 fn pdf_head(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(head_len())]
         .windows(5)
         .any(|w| w == b"%PDF-")
 }
 
-/// Прочитать файл входа. Размер — по метаданным до чтения: файл больше предела целиком
-/// не читается (ревью диффа П1, п. 8); не PDF и тогда — `input.not_pdf`.
+/// Read the input file. The size by metadata before reading: a file larger than the limit is not
+/// read in full (diff review P1, item 8); a non-PDF is then `input.not_pdf` too.
 fn read_file(path: &str, limit: usize) -> Result<Vec<u8>, CliError> {
     let not_found = |e: std::io::Error| CliError::new("input.not_found", format!("{path}: {e}"));
     let file = std::fs::File::open(path).map_err(not_found)?;
@@ -150,8 +150,8 @@ pub fn open(source: &Source, stdin: &mut dyn Read) -> Result<Opened, CliError> {
     }
 }
 
-/// [`open`] для [`run`]: ошибка выбора страниц (`pages.*`) — вторым элементом, документ
-/// входа остаётся, его строки починки печатаются перед `Error:` (S1-61 П4, ревью диффа п. 3).
+/// [`open`] for [`run`]: a page selection error (`pages.*`) as the second element, the input
+/// document stays, its repair lines are printed before `Error:` (S1-61 P4, diff review item 3).
 fn open_input(
     source: &Source,
     before: &[Switch],
@@ -261,9 +261,9 @@ pub fn profile(name: &str, raw: &str, path: &str, kind: Kind) -> Result<(), CliE
             format!("{raw}: not an ICC profile"),
         ));
     }
-    // Brief S1-78-P3, п. 10: the profile of an object kind is CMYK of class `prtr`; the
-    // proof profile is RGB, CMYK or Gray of class `mntr`, `prtr` or `scnr` (п. 6). The
-    // class is bytes 12–15 of the header (ICC.1:2022, 7.2.5). The device link (п. 7) is
+    // Brief S1-78-P3, item 10: the profile of an object kind is CMYK of class `prtr`; the
+    // proof profile is RGB, CMYK or Gray of class `mntr`, `prtr` or `scnr` (item 6). The
+    // class is bytes 12–15 of the header (ICC.1:2022, 7.2.5). The device link (item 7) is
     // of class `link`, CMYK on both sides: bytes 16–19 and 20–23 (7.2.6, 7.2.7). The keys
     // come here on the CMYK devices only (`plan::COLOR_PROFILE_KEYS`).
     let wrong = |code: &'static str, what: &str, got: &[u8], want: &str| {
@@ -346,11 +346,11 @@ pub fn profile(name: &str, raw: &str, path: &str, kind: Kind) -> Result<(), CliE
 
 /// Execute the plan: profiles, inputs, pages, conditions on the file, the device.
 pub fn run(plan: &Plan, stdin: &mut dyn Read, report: &mut Report) -> Result<(), CliError> {
-    // Ключи раньше входов (Р10): файлы профилей — до первого входа.
+    // Keys before inputs (R10): profile files before the first input.
     for (name, raw, path) in &plan.profiles {
         profile(name, raw, path, plan.kind)?;
     }
-    // Все входы — до первого вывода (Р7); ошибка страниц — после открытия всех.
+    // All inputs before the first output (R7); a page error after all are opened.
     let mut opened = Vec::new();
     let mut pages_error = None;
     for (index, source) in plan.inputs.iter().enumerate() {
@@ -366,14 +366,15 @@ pub fn run(plan: &Plan, stdin: &mut dyn Read, report: &mut Report) -> Result<(),
                         .extend(run.printed.lines().map(|line| (at, line.to_owned())));
                     report.warnings.extend(run.warnings.iter().cloned());
                 }
-                // Вход с ошибкой страниц — в списке ради строк починки; устройство не идёт.
+                // An input with a page error is in the list for the repair lines; the device does
+                // not run.
                 if let Some(e) = error {
                     pages_error.get_or_insert(e);
                 }
                 opened.push(o);
             }
             Err(e) => {
-                // Строки починки открытых входов — перед `Error:` (S1-61 П4).
+                // Repair lines of the opened inputs before `Error:` (S1-61 P4).
                 repair_lines(&opened, report);
                 return Err(e);
             }
@@ -383,21 +384,21 @@ pub fn run(plan: &Plan, stdin: &mut dyn Read, report: &mut Report) -> Result<(),
         Some(e) => Err(e),
         None => device(plan, &mut opened, report),
     };
-    // Строки починки — после работы устройства, по порядку входов (S1-61 П4).
+    // Repair lines after the device runs, in input order (S1-61 P4).
     repair_lines(&opened, report);
     result
 }
 
-/// Входы открыты: проверки и устройство.
+/// Inputs opened: checks and the device.
 fn device(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(), CliError> {
     let pdfwrite = plan.device.family == Family::Pdfwrite;
     if pdfwrite && opened.iter().all(|o| o.doc.is_none() || o.pages.is_empty()) {
-        // Р8: без страниц у `pdfwrite` — код 1, файла нет (gs пишет пустую страницу).
+        // R8: without pages `pdfwrite` gives code 1, no file (gs writes an empty page).
         return Err(CliError::new("pages.none", "no pages selected"));
     }
     for o in opened.iter() {
         if o.doc.is_some() && o.pages.is_empty() {
-            // Текст — по брифу (Р5): без имени файла.
+            // Text per the brief (R5): without the file name.
             report
                 .warnings
                 .push("Warning: pages.none: no pages selected".to_owned());
@@ -409,24 +410,46 @@ fn device(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(),
         Family::Pdfwrite => crate::pdfwrite::run(plan, opened, report),
         Family::Cmyk => super::raster::run(plan, opened, report),
         Family::Rgb | Family::Gray => super::proof::run(plan, opened, report),
+        Family::Text => super::txtwrite::run(plan, opened, report),
     }
 }
 
-/// Условия по файлу (Р5), по порядку ключей.
+/// Conditions on the file (R5), in key order.
 fn checks(plan: &Plan, opened: &[Opened]) -> Result<(), CliError> {
+    /// The file information of an input: computed at its first font or spot condition, reused
+    /// by the later ones; an error is returned by the check that computes it.
+    fn known<'a>(
+        slot: &'a mut Option<ifpdf_info::Data>,
+        doc: &Document,
+    ) -> Result<&'a ifpdf_info::Data, CliError> {
+        let data = match slot.take() {
+            Some(data) => data,
+            None => cond::facts(doc)?,
+        };
+        Ok(slot.insert(data))
+    }
+    // One slot per input, by its index in `opened`.
+    let mut facts: Vec<Option<ifpdf_info::Data>> = opened.iter().map(|_| None).collect();
     for check in &plan.checks {
-        let sources = plan.inputs.iter().zip(opened).skip(check.from);
-        for (source, o) in sources {
+        let sources = plan
+            .inputs
+            .iter()
+            .zip(opened)
+            .zip(facts.iter_mut())
+            .skip(check.from);
+        for ((source, o), slot) in sources {
             let Some(doc) = &o.doc else { continue };
             let reason = match check.cond {
                 Cond::Printed if source.keys.screen => {
                     cond::printed(doc, &o.pages, !source.keys.hide_annots)?
                 }
                 Cond::Printed => None,
-                Cond::Fonts => cond::fonts(doc, &o.pages)?,
-                Cond::MaxSpots => {
-                    cond::spots(doc, &o.pages, check.switch.value.int().unwrap_or(0))?
-                }
+                Cond::Fonts => cond::fonts(known(slot, doc)?, &o.pages),
+                Cond::MaxSpots => cond::spots(
+                    known(slot, doc)?,
+                    &o.pages,
+                    check.switch.value.int().unwrap_or(0),
+                ),
                 Cond::OutputIntent if matches!(plan.kind, Kind::RgbDevice | Kind::GrayDevice) => {
                     cond::device_intent(doc, &plan.switches)?
                 }
@@ -447,7 +470,7 @@ fn checks(plan: &Plan, opened: &[Opened]) -> Result<(), CliError> {
 struct Discard;
 impl Sink for Discard {}
 
-/// `nullpage`: перепись выбранных страниц без вывода; ошибка чтения — код 1 (Р3).
+/// `nullpage`: a census of the selected pages without output; a read error is code 1 (R3).
 fn census(opened: &[Opened], report: &mut Report) -> Result<(), CliError> {
     for o in opened {
         let Some(doc) = &o.doc else { continue };
@@ -491,18 +514,18 @@ fn census(opened: &[Opened], report: &mut Report) -> Result<(), CliError> {
 mod tests {
     use super::*;
 
-    /// Ветка больших файлов `read_file` (S1-61 П4, Т4): окно заголовка — как у малых;
-    /// `%PDF-` с 1 023-го байта — PDF больше предела, с 1 024-го — не PDF.
+    /// Branch of large files of `read_file` (S1-61 P4, T4): the header window is as for small ones;
+    /// `%PDF-` from byte 1,023 is a PDF over the limit, from byte 1,024 not a PDF.
     #[test]
     fn large_file_header_window() {
         let dir = std::env::temp_dir().join(format!("pdfe-s161-read-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("папка");
+        std::fs::create_dir_all(&dir).expect("folder");
         let code = |junk: usize| {
             let mut data = vec![b'x'; junk - 1];
             data.push(b'\n');
             data.extend_from_slice(b"%PDF-1.7\n%%EOF\n");
             let path = dir.join(format!("{junk}.pdf"));
-            std::fs::write(&path, data).expect("файл");
+            std::fs::write(&path, data).expect("file");
             let path = path.to_str().expect("UTF-8").to_owned();
             read_file(&path, 16).err().map(|e| e.code.to_string())
         };

@@ -1,28 +1,28 @@
-//! Случаи синтетики цвета S1-15 (бриф A3): все случаи `research/23` §10 и свои семейства
-//! КП, Ф, И, П, О, Р. Вынесены из `tests/color.rs` без смены входов и хешей `color.tsv`,
-//! чтобы их брали и другие тесты (бриф S1-16, Контракт п. 6):
-//! `#[path = "../../ifpdf-render/tests/color/cases.rs"] mod color_cases;` рядом с
-//! `mod colorkit` (`ifpdf-color/tests/common`) и `mod common` (`ifpdf-render/tests/common`).
+//! The colour synthetics cases of S1-15 (brief A3): all cases of `research/23` §10 and own families
+//! KP, F, I, P, O, R. Moved out of `tests/color.rs` without changing inputs and hashes of
+//! `color.tsv`, so that other tests can take them (brief S1-16, Contract item 6): `#[path =
+//! "../../ifpdf-render/tests/color/cases.rs"] mod color_cases;` next to `mod colorkit`
+//! (`ifpdf-color/tests/common`) and `mod common` (`ifpdf-render/tests/common`).
 
 use std::collections::BTreeMap;
 
 use super::colorkit;
 use super::common::*;
 
-/// Ожидание обычного режима.
+/// The expectation of the normal mode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Expect {
-    /// «Совпал» с gs.
+    /// 'Matched' with gs.
     Match,
-    /// `NotReady`, в списке — метка задачи.
+    /// `NotReady`, the task label in the list.
     NotReady(&'static str),
-    /// Вне эталона: своё значение и предупреждение `pdf.gs_limit`, хеш — свой.
+    /// Outside the reference: the own value and the `pdf.gs_limit` warning, the hash is the own.
     Own,
-    /// По стандарту там, где gs ему противоречит (часть 4, решение 2026-11-29 «стандарт
-    /// сильнее gs»): своё значение и `pdf.by_standard`, хеш — свой. Эталон gs страницы
-    /// обязан от своего отличаться (известное расхождение), а эталон gs на двойнике
-    /// ([`Case::twin`] — файл, который gs рисует по стандарту) — совпасть со своим (ревью
-    /// диффа части 4, находка 1). Строка — пункт ISO 32000-1:2008 и номер С.
+    /// By the standard where gs contradicts it (part 4, the decision of 2026-11-29 'the standard is
+    /// stronger than gs'): the own value and `pdf.by_standard`, the hash is the own. The gs
+    /// reference of the page must differ from the own (a known discrepancy), and the gs reference
+    /// on the twin ([`Case::twin`] — a file that gs draws by the standard) must match the own (diff
+    /// review of part 4, finding 1). The string is an ISO 32000-1:2008 clause and the S number.
     StandardAs(&'static str),
     /// By the standard where gs departs from it and the S1-50 kind has no gs rule (C5c,
     /// coordinator ruling 2026-12-06 on the step-2 stop; like the C5a rows K2, K3, which
@@ -33,18 +33,18 @@ pub enum Expect {
     /// every plane where it departs from gs, so the pixels equal gs; the count is > 0 by the
     /// rule (an upper bound, like the C1 "first event"). The string is the reason.
     MatchKind(ifpdf_render::ColorKind, &'static str),
-    /// Отказ рендера с кодом ошибки (P02, Вопрос 1).
+    /// A render refusal with an error code (P02, Question 1).
     Error,
 }
 
-/// Ожидание «черновика».
+/// The 'draft' expectation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Draft {
-    /// Не проверяется.
+    /// Not checked.
     No,
-    /// «Совпал» с gs.
+    /// 'Matched' with gs.
     Match,
-    /// Свой хеш (рисование пропущено там, где gs рисует, — F09, бриф Р11).
+    /// The own hash (drawing skipped where gs draws — F09, brief R11).
     Own,
 }
 
@@ -54,9 +54,9 @@ pub struct Case {
     pub set: Set,
     pub expect: Expect,
     pub draft: Draft,
-    /// Флаг жалобы `gsref` у эталона по устройствам: `tiffsep`, `psdcmyk16`.
+    /// The `gsref` complaint flag of the reference by device: `tiffsep`, `psdcmyk16`.
     pub complaint: [bool; 2],
-    /// Двойник `Expect::StandardAs`: тот же итог по стандарту, который gs рисует сам.
+    /// The twin `Expect::StandardAs`: the same outcome by the standard that gs draws itself.
     pub twin: Option<Vec<u8>>,
 }
 
@@ -83,7 +83,7 @@ impl Case {
         self
     }
 
-    /// По стандарту (`clause`) с двойником `twin`.
+    /// By the standard (`clause`) with the twin `twin`.
     pub fn standard_as(mut self, clause: &'static str, twin: Vec<u8>) -> Case {
         self.expect = Expect::StandardAs(clause);
         self.twin = Some(twin);
@@ -100,14 +100,15 @@ impl Case {
         self
     }
 
-    /// Жалоба только у `tiffsep` (плашка сверх ёмкости: `psdcmyk16` молчит, замер A3).
+    /// A complaint only from `tiffsep` (a spot colourant beyond capacity: `psdcmyk16` is silent,
+    /// the A3 measurement).
     pub fn complaint_tiffsep(mut self) -> Case {
         self.complaint = [true, false];
         self
     }
 }
 
-// ---------- случаи ----------
+// ---------- cases ----------
 
 pub fn all() -> Vec<Case> {
     let mut cases = Vec::new();
@@ -118,11 +119,11 @@ pub fn all() -> Vec<Case> {
     cases
 }
 
-/// Строки §10, ушедшие из набора с эталонами gs (S1-50 Ц5а, К2 и К3).
+/// §10 rows that left the set with gs references (S1-50 Ts5a, K2 and K3).
 pub const NAMES_A: [&str; 2] = ["N05", "P01"];
 
-/// Страницы §10: семейство по первой букве номера; исключения A3 — своими страницами.
-/// Набор профилей — эталонный.
+/// §10 pages: the family by the first letter of the number; A3 exceptions — own pages. The profile
+/// set is the reference one.
 pub fn section10() -> Vec<(String, Vec<&'static str>, Set)> {
     const OWN: [&str; 16] = [
         "F09", "F17", "R13", "O27", "G18", "R14", "O29", "O30", "P02", "F07", "F12", "O17", "O18",
@@ -131,9 +132,9 @@ pub fn section10() -> Vec<(String, Vec<&'static str>, Set)> {
     let mut families: BTreeMap<char, Vec<&'static str>> = BTreeMap::new();
     let mut pages = Vec::new();
     for &(id, _, _) in colorkit::table::CASES {
-        // N05 (DeviceN `[/No /Non]`, К2) и P01 (пустое имя, К3) — имя предмет строки: по
-        // стандарту свои пластины (S1-50 Ц5а), из набора с эталонами gs ушли —
-        // `color_standard.rs` (сцена 9) и `ifpdf-color` `names_a_by_standard`.
+        // N05 (DeviceN `[/No /Non]`, K2) and P01 (an empty name, K3) — the name is the row's
+        // subject: by the standard own plates (S1-50 Ts5a), they left the set with gs references —
+        // `color_standard.rs` (scene 9) and `ifpdf-color` `names_a_by_standard`.
         if OWN.contains(&id) || NAMES_A.contains(&id) {
             continue;
         }
@@ -151,37 +152,37 @@ pub fn section10() -> Vec<(String, Vec<&'static str>, Set)> {
     pages
 }
 
-/// C5c: Cyan…Black in a Separation or a DeviceN without `/Process` are device colorants,
-/// no link `cmyk` → `output` (S1-50 C5c, ruling (А)); gs links them (measurement О5).
+/// C5c: Cyan…Black in a Separation or a DeviceN without `/Process` are device colorants, no link
+/// `cmyk` → `output` (S1-50 C5c, ruling (A)); gs links them (measurement O5).
 pub const DEVICE_COLORANTS: &str =
     "ISO 32000-2 §8.6.6.4, process names are device colorants (S1-50 C5c); gs links cmyk → output";
 
-/// C5c on the base O only: its process planes are painted over (Indexed CMYK, OPM 1, Р9).
+/// C5c on the base O only: its process planes are painted over (Indexed CMYK, OPM 1, R9).
 pub const COVERED_BASE: &str = "C5c counts the base O (device colorants), Indexed CMYK under OPM 1 paints its process planes over";
 
-/// С3, ISO 32000-1 §7.10.1, табл. 38: выход функции зажимается её `/Range`.
+/// S3, ISO 32000-1 §7.10.1, Table 38: the function output is clamped to its `/Range`.
 pub const RANGE3: &str = "ISO 32000-1 §7.10.1, табл. 38, зажим /Range (С3)";
 
-/// С9, ISO 32000-1 §8.6.7: при OPM 1 плоскость сохраняет только тон 0,0.
-pub const FAINT: &str = "ISO 32000-1 §8.6.7, OPM 1 сохраняет только тон 0,0 (С9)";
+/// S9, ISO 32000-1 §8.6.7: with OPM 1 the plane keeps only the tint 0.0.
+pub const FAINT: &str = "ISO 32000-1 §8.6.7, OPM 1 keeps only the tint 0.0 (S9)";
 
-/// Двойник случая §10 по стандарту (`Expect::StandardAs`): клетка, которую gs рисует так,
-/// как стандарт велит рисовать случай. F07 (С1) — та же функция без `/Encode` на тоне
-/// 1 − 0,3 (f(x) = f₀(1 − x) побитно, f32(1 − f32(0,3)) = f32(0,7)); F12 (С2) — правая
-/// подфункция (объект 32) в начале отрезка, тон 0; O04 (С9) — `/OP0` на той же основе (у
-/// основы Y = K = 0); O15 (С10) — DeviceCMYK запасного (1 0 0 0) при OPM 0; O17–O19 (С8)
-/// — `/OP0`.
+/// The twin of a §10 case by the standard (`Expect::StandardAs`): a cell that gs draws the way the
+/// standard says to draw the case. F07 (S1) — the same function without `/Encode` at the tint 1 −
+/// 0.3 (f(x) = f₀(1 − x) bitwise, f32(1 − f32(0.3)) = f32(0.7)); F12 (S2) — the right subfunction
+/// (object 32) at the start of its segment, tint 0; O04 (S9) — `/OP0` on the same base (the base
+/// has Y = K = 0); O15 (S10) — the alternate's DeviceCMYK (1 0 0 0) at OPM 0; O17–O19 (S8) —
+/// `/OP0`.
 pub fn twin10(id: &str) -> Vec<u8> {
     let (_, text, _) = colorkit::table::CASES
         .iter()
         .find(|(case, _, _)| *case == id)
-        .expect("случай §10");
+        .expect("§10 case");
     let (twin, space) = match id {
         "F07" => ("/TW cs 0.7 scn".to_string(), Some(61)),
         "F12" => ("/TW cs 0 scn".to_string(), Some(32)),
         "O15" => ("/OP0 gs 1 0 0 0 k".to_string(), None),
         "O04" | "O17" | "O18" | "O19" => (text.replacen("/OP1 gs", "/OP0 gs", 1), None),
-        _ => panic!("двойника {id} нет"),
+        _ => panic!("no twin {id}"),
     };
     let body = colorkit::table::content(id, &twin);
     let content = format!("q 1 0 0 1 0 0 cm {body} Q\n");
@@ -193,7 +194,7 @@ pub fn twin10(id: &str) -> Vec<u8> {
             1,
         );
     }
-    // Объект 61 — функция F07 (объект 25) без `/Encode`.
+    // Object 61 — the F07 function (object 25) without `/Encode`.
     let f07 = String::from_utf8_lossy(&objects[&25]).into_owned();
     assert!(f07.contains("/Encode [4 0] /Order 3"));
     let key: &[u8] = b"/Encode [4 0] /Order 3";
@@ -208,7 +209,7 @@ pub fn twin10(id: &str) -> Vec<u8> {
     colorkit::file_with(content.as_bytes(), &resources, &objects, "0 0 32 2")
 }
 
-/// Страница §10: клетки 1 × 1 pt через 2 pt, по 16 в ряд; ресурсы §10.
+/// A §10 page: 1 × 1 pt cells every 2 pt, 16 per row; the §10 resources.
 pub fn page10(name: &str, ids: &[&str], set: Set) -> Case {
     let mut content = String::new();
     for (i, id) in ids.iter().enumerate() {
@@ -219,7 +220,7 @@ pub fn page10(name: &str, ids: &[&str], set: Set) -> Case {
                 let (_, text, _) = colorkit::table::CASES
                     .iter()
                     .find(|(case, _, _)| case == id)
-                    .expect("случай §10");
+                    .expect("§10 case");
                 colorkit::table::content(id, text)
             }
         };
@@ -252,7 +253,7 @@ pub fn page10(name: &str, ids: &[&str], set: Set) -> Case {
         ["R13"] => case.draft(Draft::Match).complaint(),
         ["G18"] => case.complaint(),
         ["R14"] => case.expect(Expect::Own),
-        // Часть 4: по стандарту, §10 хранит замер gs.
+        // Part 4: by the standard, §10 holds the gs measurement.
         ["F07"] => case.standard_as(
             "ISO 32000-1 §7.10.2, /Encode при любом /Order (С1)",
             twin10("F07"),
@@ -261,14 +262,14 @@ pub fn page10(name: &str, ids: &[&str], set: Set) -> Case {
         ["O17"] | ["O18"] | ["O19"] => case.standard_as(INDEXED_OPM, twin10(ids[0])),
         ["O15"] => case.standard_as(ALTERNATE_OP, twin10("O15")),
         ["O04"] => case.standard_as(FAINT, twin10("O04")),
-        // O29, O30 — обводка с флагом `OP`: «совпал» с S1-24 (её бриф, Р12; до неё —
-        // `NotReady` «R4 обводка (S1-24)»).
+        // O29, O30 — a stroke with the `OP` flag: 'matched' with S1-24 (its brief, R12; before it —
+        // `NotReady` 'R4 stroke (S1-24)').
         ["P02"] => case.expect(Expect::Error),
         _ => case,
     }
 }
 
-/// Свои семейства (бриф A3): КП — 8, Ф — 33, И — 20, П — 20, О — 27, Р — 9.
+/// Own families (brief A3): KP — 8, F — 33, I — 20, P — 20, O — 27, R — 9.
 pub fn own() -> Vec<Case> {
     let mut cases = Vec::new();
     cases.extend(quantization());
@@ -280,8 +281,7 @@ pub fn own() -> Vec<Case> {
     cases
 }
 
-/// Страница из клеток: каждая — `q 1 0 0 1 x y cm <under> <op> 0 0 1 1 re f Q`, по
-/// 16 в ряд через 2 pt.
+/// A page of cells: each is `q 1 0 0 1 x y cm <under> <op> 0 0 1 1 re f Q`, 16 per row every 2 pt.
 pub fn grid(ops: &[String], under: &str) -> (String, String) {
     let mut content = String::new();
     for (i, op) in ops.iter().enumerate() {
@@ -294,7 +294,7 @@ pub fn grid(ops: &[String], under: &str) -> (String, String) {
     (content, format!("0 0 32 {}", 2 * rows))
 }
 
-/// Страница своих случаев: ресурсы и объекты с номера 5.
+/// A page of own cases: resources and objects from number 5.
 pub fn pdf(media: &str, content: &str, resources: &str, objects: Vec<Vec<u8>>) -> Vec<u8> {
     let mut pdf = Pdf::new(media, content);
     pdf.resources = resources.to_string();
@@ -302,20 +302,19 @@ pub fn pdf(media: &str, content: &str, resources: &str, objects: Vec<Vec<u8>>) -
     pdf.bytes()
 }
 
-/// Страница на ресурсах §10 (основа O, пространства, состояния) со своими состояниями
-/// `states` сверх §10.
+/// A page on the §10 resources (base O, spaces, states) with own states `states` on top of §10.
 pub fn pdf10(media: &str, content: &str, states: &str) -> Vec<u8> {
     let (resources, objects) = colorkit::cells::resources();
     let resources = resources.replacen("/ExtGState << ", &format!("/ExtGState << {states} "), 1);
     colorkit::file_with(content.as_bytes(), &resources, &objects, media)
 }
 
-/// Тон с 4 знаками.
+/// A tint with 4 digits.
 pub fn tone(rng: &mut Lcg) -> String {
     format!("{:.4}", rng.unit())
 }
 
-/// Тоны клеток: края, середина, ровно границы и случайные.
+/// Cell tints: the edges, the middle, exactly the bounds and random ones.
 pub fn tones(rng: &mut Lcg, extra: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = ["0", "1", "0.5", "0.25", "0.75"]
         .iter()
@@ -332,10 +331,10 @@ pub fn function_ref(n: usize) -> String {
     format!("{n} 0 R")
 }
 
-// ---------- КП — квантование ----------
+// ---------- KP — quantization ----------
 
-/// Рампа по 65 536 u на странице 256 × 256 pt (клетка — пиксель при 72 dpi): `op(u)`
-/// — операция цвета клетки.
+/// A ramp of 65,536 u on a 256 × 256 pt page (a cell is a pixel at 72 dpi): `op(u)` — the cell's
+/// colour operation.
 pub fn ramp(op: impl Fn(u32) -> String) -> String {
     let mut content = String::with_capacity(65536 * 40);
     for u in 0..65536u32 {
@@ -350,7 +349,7 @@ pub fn quantization() -> Vec<Case> {
     let k_fn = b"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >>".to_vec();
     let g_fn = b"<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".to_vec();
     let mut cases = Vec::new();
-    // Путь T: Separation напрямую.
+    // Path T: a Separation directly.
     let content = format!("/S cs\n{}", ramp(|u| format!("{} scn", component_for(u))));
     cases.push(case(
         "КП-T",
@@ -361,7 +360,7 @@ pub fn quantization() -> Vec<Case> {
             vec![k_fn.clone()],
         ),
     ));
-    // Путь C: Separation → DeviceCMYK через запасное.
+    // Path C: a Separation → DeviceCMYK through the alternate.
     let content = format!("/S cs\n{}", ramp(|u| format!("{} scn", component_for(u))));
     cases.push(case(
         "КП-C",
@@ -372,7 +371,7 @@ pub fn quantization() -> Vec<Case> {
             vec![k_fn.clone()],
         ),
     ));
-    // Серый путём C: Separation → DeviceGray при четырёх намерениях.
+    // Gray by path C: a Separation → DeviceGray at four intents.
     for intent in [
         "Perceptual",
         "RelativeColorimetric",
@@ -393,13 +392,13 @@ pub fn quantization() -> Vec<Case> {
             ),
         ));
     }
-    // Путь K через lcms: серые DeviceRGB.
+    // Path K through lcms: gray DeviceRGB.
     let content = ramp(|u| {
         let c = component_for(u);
         format!("{c} {c} {c} rg")
     });
     cases.push(case("КП-K-rgb", pdf(media, &content, "", Vec::new())));
-    // Indexed CMYK и Gray — все записи.
+    // Indexed CMYK and Gray — all entries.
     let mut rng = Lcg(0x5115_0001);
     let cmyk: String = (0..256 * 4)
         .map(|_| format!("{:02x}", rng.below(256)))
@@ -431,35 +430,35 @@ pub fn quantization() -> Vec<Case> {
     cases
 }
 
-// ---------- Ф — функции ----------
+// ---------- F — functions ----------
 
-/// Страница функции `function` (тело объекта 5) как оттенка Separation `/Non` с
-/// запасным DeviceCMYK; тоны — `tones`.
-/// С8, ISO 32000-1 §8.6.7: OPM 1 не действует у Indexed с базой CMYK — C, M, Y, K записи,
-/// как при OPM 0 (gs принимает индекс за голубую компоненту, §10 O17–O19).
-pub const INDEXED_OPM: &str = "ISO 32000-1 §8.6.7, OPM 1 только у DeviceCMYK (С8)";
+/// A function page `function` (the body of object 5) as the tint transform of a Separation `/Non`
+/// with the alternate DeviceCMYK; the tints are `tones`. S8, ISO 32000-1 §8.6.7: OPM 1 does not act
+/// on Indexed with a CMYK base — the C, M, Y, K of the entry, as at OPM 0 (gs takes the index for
+/// the cyan component, §10 O17–O19).
+pub const INDEXED_OPM: &str = "ISO 32000-1 §8.6.7, OPM 1 only for DeviceCMYK (S8)";
 
-/// С10, ISO 32000-1 §8.6.7: через запасное под OP рисуются процессные краски, плашки
-/// сохранены (gs выбивает все плоскости, §10 O15).
-pub const ALTERNATE_OP: &str = "ISO 32000-1 §8.6.7, под OP прочие краски не стираются (С10)";
+/// S10, ISO 32000-1 §8.6.7: through the alternate under OP the process colourants are painted, the
+/// spot colourants are kept (gs knocks out all planes, §10 O15).
+pub const ALTERNATE_OP: &str = "ISO 32000-1 §8.6.7, under OP other colourants are not erased (S10)";
 
-/// С2, ISO 32000-1 §7.10.4: вход ровно на границе `/Bounds` типа 3 — правая подфункция
-/// (gs — левая, §10 F12).
-pub const BOUNDARY: &str = "ISO 32000-1 §7.10.4, полуоткрытые интервалы (С2)";
+/// S2, ISO 32000-1 §7.10.4: an input exactly on a `/Bounds` bound of type 3 — the right subfunction
+/// (gs — the left, §10 F12).
+pub const BOUNDARY: &str = "ISO 32000-1 §7.10.4, half-open intervals (S2)";
 
-/// Перевёрнутый `/Range` функции оттенка: gs жалуется и не строит пространство (замер
-/// ревью диффа части 4: клетки — серым прежнего пространства), правило (3) — ошибка
-/// создания функции, как F09: отказ, решение — за Ильёй (Вопрос 5).
+/// An inverted `/Range` of a tint transform: gs complains and does not build the space (the
+/// measurement of the part 4 diff review: the cells are gray of the previous space), rule (3) — a
+/// function creation error, like F09: a refusal, the decision is Ilya's (Question 5).
 pub fn reversed(case: Case) -> Case {
     case.expect(Expect::NotReady("Ilya"))
         .draft(Draft::Own)
         .complaint()
 }
 
-/// Две страницы тонов: тоны `edges` — своей страницей `<name>-край` по стандарту
-/// (`clause`), остальные — страницей `name`, сверка с gs. Край — (тон, объект правой
-/// подфункции, тон для неё): двойник рисует подфункцию напрямую в начале её отрезка
-/// (e = e₀ точно — тот же вход и то же вычисление).
+/// Two tint pages: the tints `edges` — their own page `<name>-kray` by the standard (`clause`), the
+/// rest — the page `name`, compared with gs. An edge is (a tint, the right subfunction object, the
+/// tint for it): the twin draws the subfunction directly at the start of its segment (e = e₀
+/// exactly — the same input and the same computation).
 pub fn tint_pages_split(
     name: &str,
     function: Vec<u8>,
@@ -475,7 +474,7 @@ pub fn tint_pages_split(
     let cells: Vec<(usize, &str)> = edge
         .iter()
         .map(|t| {
-            let (_, object, tone) = edges.iter().find(|(e, _, _)| e == t).expect("край");
+            let (_, object, tone) = edges.iter().find(|(e, _, _)| e == t).expect("edge");
             (*object, *tone)
         })
         .collect();
@@ -488,8 +487,8 @@ pub fn tint_pages_split(
     ]
 }
 
-/// Страница клеток `/Y<n> cs <тон> scn`: каждая функция `n` (объекты с 5) — функцией
-/// оттенка своей Separation.
+/// A page of cells `/Y<n> cs <tint> scn`: each function `n` (objects from 5) is the tint transform
+/// of its own Separation.
 pub fn direct_page(cells: &[(usize, &str)], objects: Vec<Vec<u8>>) -> Vec<u8> {
     let ops: Vec<String> = cells
         .iter()
@@ -515,7 +514,7 @@ pub fn tint_page(name: &str, function: Vec<u8>, tones: &[String], extra: Vec<Vec
     case(name, tint_pdf(function, tones, extra))
 }
 
-/// Файл страницы тонов: клетки `/X cs <тон> scn`, функция оттенка — объект 5, `extra` — с 6.
+/// A tint page file: cells `/X cs <tint> scn`, the tint transform is object 5, `extra` — from 6.
 pub fn tint_pdf(function: Vec<u8>, tones: &[String], extra: Vec<Vec<u8>>) -> Vec<u8> {
     let ops: Vec<String> = tones.iter().map(|t| format!("/X cs {t} scn")).collect();
     let (content, media) = grid(&ops, "");
@@ -529,7 +528,7 @@ pub fn tint_pdf(function: Vec<u8>, tones: &[String], extra: Vec<Vec<u8>>) -> Vec
     )
 }
 
-/// Отсчёты: случайные, по `bits`, `count` штук.
+/// Samples: random, by `bits`, `count` of them.
 pub fn samples(rng: &mut Lcg, bits: u8, count: usize) -> Vec<u32> {
     let max = if bits == 32 {
         u64::from(u32::MAX)
@@ -544,7 +543,7 @@ pub fn samples(rng: &mut Lcg, bits: u8, count: usize) -> Vec<u32> {
 pub fn functions() -> Vec<Case> {
     let mut rng = Lcg(0x5115_F000);
     let mut cases = Vec::new();
-    // Тип 0, `/Order 1`: все bps, Size 2…9.
+    // Type 0, `/Order 1`: all bps, Size 2…9.
     for (k, bits) in [1u8, 2, 4, 8, 12, 16, 24, 32].into_iter().enumerate() {
         let size = 2 + (k as u32 % 8);
         let data = samples(&mut rng, bits, size as usize * 4);
@@ -557,7 +556,7 @@ pub fn functions() -> Vec<Case> {
             Vec::new(),
         ));
     }
-    // Тип 0, `/Order 3`.
+    // Type 0, `/Order 3`.
     for (bits, size) in [(8u8, 2u32), (8, 5), (16, 9)] {
         let data = samples(&mut rng, bits, size as usize * 4);
         let function = colorkit::sampled(&[size], bits, &data, 4, "/Order 3");
@@ -569,7 +568,7 @@ pub fn functions() -> Vec<Case> {
             Vec::new(),
         ));
     }
-    // `/Encode` и `/Decode`.
+    // `/Encode` and `/Decode`.
     let data = samples(&mut rng, 8, 6 * 4);
     let function = colorkit::sampled(&[6], 8, &data, 4, "/Encode [5 1]");
     let tones_e = tones(&mut rng, &[]);
@@ -578,7 +577,7 @@ pub fn functions() -> Vec<Case> {
     let function = colorkit::sampled(&[4], 8, &data, 4, "/Decode [1 0 0.2 0.9 0 0.5 0.3 1]");
     let tones_d = tones(&mut rng, &[]);
     cases.push(tint_page("Ф-t0-decode", function, &tones_d, Vec::new()));
-    // Тип 2: N, C0/C1, `/Domain`, `/Range`.
+    // Type 2: N, C0/C1, `/Domain`, `/Range`.
     for (k, (n, extra)) in [
         ("1", ""),
         ("2.2", ""),
@@ -611,7 +610,7 @@ pub fn functions() -> Vec<Case> {
             Vec::new(),
         ));
     }
-    // Тип 3: границы, `/Encode`, вложенность, разные подфункции.
+    // Type 3: bounds, `/Encode`, nesting, different subfunctions.
     let t2 = |rng: &mut Lcg| -> Vec<u8> {
         let c0: Vec<String> = (0..4).map(|_| tone(rng)).collect();
         let c1: Vec<String> = (0..4).map(|_| tone(rng)).collect();
@@ -646,7 +645,7 @@ pub fn functions() -> Vec<Case> {
         let extra: Vec<Vec<u8>> = (0..parts).map(|_| t2(&mut rng)).collect();
         let edges: Vec<&str> = bounds.iter().map(String::as_str).collect();
         let tones = tones(&mut rng, &edges);
-        // Граница j — правая подфункция j + 1 (объект 7 + j), e₀ её пары `/Encode`.
+        // Bound j — the right subfunction j + 1 (object 7 + j), e₀ of its `/Encode` pair.
         let sides: Vec<(&str, usize, &str)> = edges
             .iter()
             .enumerate()
@@ -668,8 +667,9 @@ pub fn functions() -> Vec<Case> {
                      /Encode [0 1 0 0.5] >>"
         .to_vec();
     let extra = vec![inner, t2(&mut rng), t2(&mut rng), t2(&mut rng)];
-    // 0,18 — граница 0,3 внутренней функции после `/Encode` внешней (во float 0,18/0,6 —
-    // ровно 0,3). Правые подфункции: внешняя — объект 9 (e₀ = 0), внутренняя — 8 (e₀ = 1).
+    // 0.18 — the 0.3 bound of the inner function after the outer one's `/Encode` (in float 0.18/0.6
+    // is exactly 0.3). The right subfunctions: the outer — object 9 (e₀ = 0), the inner — 8 (e₀ =
+    // 1).
     let edges = ["0.6", "0.18"];
     let tones_n = tones(&mut rng, &edges);
     cases.extend(tint_pages_split(
@@ -699,7 +699,7 @@ pub fn functions() -> Vec<Case> {
         extra,
         BOUNDARY,
     ));
-    // Тип 4: операторы, `if`/`ifelse`, `bitshift`.
+    // Type 4: operators, `if`/`ifelse`, `bitshift`.
     for (name, program) in [
         (
             "arith",
@@ -723,7 +723,7 @@ pub fn functions() -> Vec<Case> {
             "{ dup 0.5 gt { 1 exch sub } { 2 mul } ifelse dup 0.3 lt { pop 0 } if dup dup \
              0.25 ge exch 0.75 le and { 0.9 } { 0.1 } ifelse 0 0 }",
         ),
-        // `gt not` булева — по стандарту (С5): здесь `le`, страница с `not` — `Ф-t4-not`.
+        // The boolean `gt not` — by the standard (S5): here `le`, the page with `not` — `F-t4-not`.
         (
             "bool",
             "{ dup 0.5 ne { 0.2 add } if dup 0.7 le { 0.1 sub } if abs dup 0.4 lt true \
@@ -743,8 +743,8 @@ pub fn functions() -> Vec<Case> {
             "{ 10 mul dup round 10 div exch dup floor 10 div exch dup ceiling 10 div exch \
              truncate 10 div }",
         ),
-        // Шаг 5 (замер В4): булево с целым сверху — над целыми; `if`, `ifelse` без
-        // процедур — пропуск (`pdf.content`, gs молчит).
+        // Step 5 (measurement V4): a boolean with an integer on top — over integers; `if`, `ifelse`
+        // without procedures — skipped (`pdf.content`, gs is silent).
         (
             "bool-int",
             "{ dup 0.5 gt 1 and { 0.8 } { 0.2 } ifelse exch 0.3 lt 1 xor { 0.6 } { 0.4 } \
@@ -761,10 +761,10 @@ pub fn functions() -> Vec<Case> {
             Vec::new(),
         ));
     }
-    // С5, ISO 32000-1 §7.10.5.1: `not` булева — логическое отрицание (gs — побитовое,
-    // `gt not` всегда истина, замер В2). Свой генератор тонов: прочие страницы не сдвигаются.
-    // Двойник — та же программа с `le` вместо `gt not` (страница `Ф-t4-bool`) на тех же
-    // тонах.
+    // S5, ISO 32000-1 §7.10.5.1: the boolean `not` is a logical negation (gs — a bitwise one, `gt
+    // not` is always true, measurement V2). Its own tint generator: the other pages do not shift.
+    // The twin — the same program with `le` instead of `gt not` (the page `F-t4-bool`) on the same
+    // tints.
     let program = "{ dup 0.5 ne { 0.2 add } if dup 0.7 gt not { 0.1 sub } if abs dup 0.4 lt \
                    true xor { 0.5 } { 0.6 } ifelse 0 0 }";
     let function = colorkit::calc(program, "0 1 0 1 0 1 0 1");
@@ -772,20 +772,24 @@ pub fn functions() -> Vec<Case> {
     let tones_not = tones(&mut Lcg(0x5115_F004), &["0.05", "0.3", "0.7", "0.95"]);
     let twin = tint_pdf(twin, &tones_not, Vec::new());
     cases.push(
-        tint_page("Ф-t4-not", function, &tones_not, Vec::new())
-            .standard_as("ISO 32000-1 §7.10.5.1, not булева — логическое (С5)", twin),
+        tint_page("Ф-t4-not", function, &tones_not, Vec::new()).standard_as(
+            "ISO 32000-1 §7.10.5.1, not of a boolean — logical (S5)",
+            twin,
+        ),
     );
-    // С3, С4, ISO 32000-1 §7.10.1, табл. 38: выход вне `/Range` и вход вне `/Domain`
-    // зажимаются; gs не зажимает свой `/Range` типа 3 и 4 и `/Domain` типа 4 (Ф1, Ф4).
+    // S3, S4, ISO 32000-1 §7.10.1, Table 38: an output outside `/Range` and an input outside
+    // `/Domain` are clamped; gs does not clamp its `/Range` of types 3 and 4 and the `/Domain` of
+    // type 4 (F1, F4).
     let mut rng = Lcg(0x5115_F005);
-    // Граница — 0,45, а не 0,5 из тонов: на границе действует С2, не С3.
+    // The bound is 0.45, not 0.5 of the tints: at the bound S2 applies, not S3.
     let range3 = b"<< /FunctionType 3 /Domain [0 1] /Range [0 0.6 0 0.4 0 1 0 1] \
                    /Functions [6 0 R 7 0 R] /Bounds [0.45] /Encode [0 1 0 1] >>"
         .to_vec();
     let extra = vec![t2(&mut rng), t2(&mut rng)];
     let tones_r = tones(&mut rng, &[]);
-    // Двойник типа 3 — тот же `/Range` у подфункций типа 2 (gs его применяет, `research/23`
-    // §3.2–3.3), у самой функции — без `/Range`; выход типа 3 — выход подфункции.
+    // The type 3 twin — the same `/Range` on the type 2 subfunctions (gs applies it, `research/23`
+    // §3.2–3.3), the function itself has no `/Range`; the type 3 output is the subfunction's
+    // output.
     let twin3 = b"<< /FunctionType 3 /Domain [0 1] /Functions [6 0 R 7 0 R] /Bounds [0.45] \
                   /Encode [0 1 0 1] >>"
         .to_vec();
@@ -803,8 +807,8 @@ pub fn functions() -> Vec<Case> {
         .collect();
     let twin = tint_pdf(twin3, &tones_r, twin_extra);
     cases.push(tint_page("Ф-t3-range", range3, &tones_r, extra).standard_as(RANGE3, twin));
-    // Двойник типа 4 — явный зажим первого выхода в [0, 0,6] (`if`) при `/Range [0 1 …]`.
-    // Программа оставляет ровно 4 операнда: лишние — битый вход (§7.10.5.1).
+    // The type 4 twin — an explicit clamp of the first output to [0, 0.6] (`if`) at `/Range [0 1
+    // …]`. The program leaves exactly 4 operands: extra ones are a broken input (§7.10.5.1).
     let program = "{ dup 0.5 add exch 0.3 0 }";
     let range4 = colorkit::calc(program, "0 0.6 0 1 0 1 0 1");
     let clamped = program.replacen(
@@ -823,14 +827,14 @@ pub fn functions() -> Vec<Case> {
         "/FunctionType 4 /Domain [0.2 0.7] /Range [0 1 0 1 0 1 0 1]",
         b"{ dup 0.5 mul exch 1 exch sub 0 0 }",
     );
-    // Двойник — явный зажим входа в [0,2, 0,7] (`if`) при `/Domain [0 1]`.
+    // The twin — an explicit clamp of the input to [0.2, 0.7] (`if`) at `/Domain [0 1]`.
     let twin_domain = colorkit::stream(
         "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1]",
         b"{ dup 0.2 lt { pop 0.2 } if dup 0.7 gt { pop 0.7 } if dup 0.5 mul exch 1 exch sub 0 0 }",
     );
     let tones_d = tones(&mut rng, &["0.1", "0.8"]);
-    // Битый вход у С3 — как gs (сверка): выход ±∞ (`ln 0`, переполнение `exp`; §7.10.5.2 —
-    // ошибка) и перевёрнутый `/Range` (табл. 38) своим `/Range` не зажимаются.
+    // A broken input at S3 — as gs (comparison): an output of ±∞ (`ln 0`, `exp` overflow; §7.10.5.2
+    // — an error) and an inverted `/Range` (Table 38) are not clamped by their own `/Range`.
     let mut broken = Lcg(0x5115_F006);
     for (name, program, range) in [
         (
@@ -872,7 +876,7 @@ pub fn functions() -> Vec<Case> {
     cases
 }
 
-// ---------- И — ICC ----------
+// ---------- I — ICC ----------
 
 pub fn icc() -> Vec<Case> {
     let mut rng = Lcg(0x5115_1CC0);
@@ -880,7 +884,7 @@ pub fn icc() -> Vec<Case> {
     let rgb = |rng: &mut Lcg| format!("{} {} {}", tone(rng), tone(rng), tone(rng));
     let cmyk = |rng: &mut Lcg| {
         let mut c: Vec<String> = (0..4).map(|_| tone(rng)).collect();
-        // Нули — чтобы OPM 1 различал компоненты.
+        // Zeros — so that OPM 1 tells the components apart.
         let zero = rng.below(5) as usize;
         if zero < 4 {
             c[zero] = "0".into();
@@ -890,7 +894,7 @@ pub fn icc() -> Vec<Case> {
     let cells = |rng: &mut Lcg, f: &dyn Fn(&mut Lcg) -> String| -> Vec<String> {
         (0..32).map(|_| f(rng)).collect()
     };
-    // DeviceRGB при четырёх намерениях, неизвестном и через `/RI`.
+    // DeviceRGB at four intents, an unknown one and through `/RI`.
     for (name, prefix, complaint) in [
         ("И-rgb-relative", "", false),
         ("И-rgb-perceptual", "/Perceptual ri ", false),
@@ -907,7 +911,7 @@ pub fn icc() -> Vec<Case> {
         }
         cases.push(c);
     }
-    // Lab: белая точка D50, `/Range` по умолчанию и узкий.
+    // Lab: the D50 white point, the default `/Range` and a narrow one.
     let lab = |rng: &mut Lcg| {
         format!(
             "{:.2} {:.2} {:.2}",
@@ -935,7 +939,7 @@ pub fn icc() -> Vec<Case> {
             ),
         ));
     }
-    // ICCBased Gray, RGB, CMYK (тождество и чужой профиль), RGB при Perceptual.
+    // ICCBased Gray, RGB, CMYK (identity and a foreign profile), RGB at Perceptual.
     for (name, profile, n, prefix) in [
         ("И-icc-gray", GREY, 1, ""),
         ("И-icc-rgb", SRGB, 3, ""),
@@ -959,7 +963,7 @@ pub fn icc() -> Vec<Case> {
             ),
         ));
     }
-    // CalRGB и CalGray со случайными параметрами.
+    // CalRGB and CalGray with random parameters.
     for k in 0..2 {
         let gamma: Vec<String> = (0..3)
             .map(|_| format!("{:.3}", 1.0 + 1.6 * rng.unit()))
@@ -1008,7 +1012,7 @@ pub fn icc() -> Vec<Case> {
             ),
         ));
     }
-    // ICCBased, равный `gray`: рампа при четырёх намерениях (замер В1).
+    // ICCBased equal to `gray`: a ramp at four intents (measurement V1).
     for intent in [
         "RelativeColorimetric",
         "Perceptual",
@@ -1029,8 +1033,8 @@ pub fn icc() -> Vec<Case> {
             ),
         ));
     }
-    // Связь серого страницы (замер В1): первое событие при намерении — рисование
-    // DeviceGray, ICCBased, равного `gray`, или регистрация плашки с запасным серым.
+    // The page gray link (measurement V1): the first event at an intent — drawing DeviceGray, an
+    // ICCBased equal to `gray`, or registering a spot colourant with an alternate gray.
     let grays = |rng: &mut Lcg| -> Vec<String> { (0..6).map(|_| tone(rng)).collect() };
     let g = grays(&mut rng);
     let mix = |first: &str, rest: &[&str]| -> Vec<String> {
@@ -1082,8 +1086,8 @@ pub fn icc() -> Vec<Case> {
         let (content, media) = grid(&ops, "");
         cases.push(case(name, pdf10(&media, &content, "")));
     }
-    // Регистрация плашки с запасным DeviceGray (`EqZ`, `EqG`) — без рисования и после
-    // рисования DeviceGray; при другом намерении.
+    // Registering a spot colourant with an alternate DeviceGray (`EqZ`, `EqG`) — without drawing
+    // and after drawing DeviceGray; at another intent.
     for (name, prefix) in [
         ("И-gray-cs", "/Perceptual ri /EqZ cs "),
         (
@@ -1106,8 +1110,8 @@ pub fn icc() -> Vec<Case> {
         content.push_str(&cells);
         cases.push(case(name, pdf10(&media, &content, "")));
     }
-    // `gsref-foreign`: DeviceCMYK, Separation `/Cyan`, DeviceN `[Cyan Magenta]` с флагом
-    // и без.
+    // `gsref-foreign`: DeviceCMYK, Separation `/Cyan`, DeviceN `[Cyan Magenta]` with the flag and
+    // without.
     let ops: Vec<String> = cells(&mut rng, &|rng| format!("{} k", cmyk(rng)));
     let (content, media) = grid(&ops, "");
     cases.push(case("И-foreign-cmyk", pdf10(&media, &content, "")).set(Set::Foreign));
@@ -1149,12 +1153,12 @@ pub fn icc() -> Vec<Case> {
                 )),
         );
     }
-    // С6, ISO 32000-1 §8.6.6.3: байт записи Indexed — в диапазон компоненты базы Lab; gs
-    // `/Range` базы не применяет (Л2), b/255 идёт прямо в кодирование [−128, 127].
-    // Двойник — Lab с `/Range` кодирования и пересчитанными байтами a, b (расчёт f32: те же
-    // ⌊·65535⌋; L — без пересчёта, его диапазон и кодирование — [0, 100]): при `/Range`
-    // умолчания [−100, 100] и при a в [−50, 50] байты 0, 51, …, 255 — 28, 68, …, 228 и 78,
-    // 98, …, 178; при b в [−60, 60] байты 0, 17, …, 255 — 68, 76, …, 188.
+    // S6, ISO 32000-1 §8.6.6.3: an Indexed entry byte — into the range of the Lab base component;
+    // gs does not apply the base `/Range` (L2), b/255 goes straight into the [−128, 127] encoding.
+    // The twin — Lab with the encoding `/Range` and recomputed a, b bytes (an f32 computation: the
+    // same ⌊·65535⌋; L without recomputation, its range and encoding are [0, 100]): at the default
+    // `/Range` [−100, 100] and at a in [−50, 50] the bytes 0, 51, …, 255 map to 28, 68, …, 228 and
+    // 78, 98, …, 178; at b in [−60, 60] the bytes 0, 17, …, 255 map to 68, 76, …, 188.
     const AB100: [(u8, u8); 6] = [
         (0, 28),
         (51, 68),
@@ -1193,7 +1197,8 @@ pub fn icc() -> Vec<Case> {
         format!("[/Indexed [/Lab << /WhitePoint [0.9642 1 0.8249] {range}>>] 7 <{table}>]")
     };
     let full = "/Range [-128 127 -128 127] ";
-    // Имена — не из §10 (там есть `/ILd`: повтор ключа в `/ColorSpace` берёт §10).
+    // The names are not from §10 (§10 has `/ILd`: a repeated key in `/ColorSpace` takes the §10
+    // one).
     let page = |spaces: [String; 2]| {
         let spaces = format!("/ILx {} /ILy {} ", spaces[0], spaces[1]);
         let ops: Vec<String> = ["ILx", "ILy"]
@@ -1212,8 +1217,9 @@ pub fn icc() -> Vec<Case> {
         "ISO 32000-1 §8.6.6.3, запись Indexed в /Range базы (С6)",
         twin,
     ));
-    // ICCBased с `/Range` не по профилю (§8.6.5.5) — битый вход: как gs (сверка), запись
-    // b/255, `pdf.content`. sRGB объекта 20 с `/Range [0 2 …]`; таблица — байты 0, 17, …
+    // ICCBased with a `/Range` not by the profile (§8.6.5.5) — a broken input: as gs (comparison),
+    // the entry b/255, `pdf.content`. The sRGB of object 20 with `/Range [0 2 …]`; the table —
+    // bytes 0, 17, …
     let table: String = (0..15).map(|i| format!("{:02x}", i * 17)).collect();
     let spaces = format!("/IIR [/Indexed [/ICCBased 20 0 R] 4 <{table}>] ");
     let (resources, objects) = colorkit::cells::resources();
@@ -1222,8 +1228,8 @@ pub fn icc() -> Vec<Case> {
     let (content, media) = grid(&ops, "");
     let pdf = colorkit::file_with(content.as_bytes(), &resources, &objects, &media);
     cases.push(case("И-indexed-icc-range", pdf));
-    // Lab с перевёрнутым `/Range` (§8.6.5.4 велит min ≤ max) — битый вход, как gs (сверка):
-    // прямо и базой Indexed.
+    // Lab with an inverted `/Range` (§8.6.5.4 requires min ≤ max) — a broken input, as gs
+    // (comparison): directly and as the base of an Indexed.
     let mut lab_rng = Lcg(0x5115_1CC7);
     let mut ops: Vec<String> = (0..12)
         .map(|_| {
@@ -1246,11 +1252,10 @@ pub fn icc() -> Vec<Case> {
     let resources = resources.replacen("/ColorSpace << ", &format!("/ColorSpace << {spaces}"), 1);
     let pdf = colorkit::file_with(content.as_bytes(), &resources, &objects, &media);
     cases.push(case("И-lab-reversed", pdf));
-    // С7, ISO 32000-1 §8.6.6.3: вещественный индекс — к ближайшему; gs округляет вверх
-    // уже при дробной части > 0,49999 (`research/23` §4.7). Тоны во float — в полосе
-    // (0,49999; 0,5).
-    // Двойник — целые индексы (⌊v⌋: дробная часть меньше 0,5). Ещё 2,4999999 и 7,49999999
-    // — во float ровно 2,5 и 7,5: индекс по стандарту — от лексемы (Annex C).
+    // S7, ISO 32000-1 §8.6.6.3: a real index — to the nearest; gs rounds up already at a fraction >
+    // 0.49999 (`research/23` §4.7). Float tints — in the band (0.49999; 0.5). The twin — integer
+    // indexes (⌊v⌋: the fraction is less than 0.5). Also 2.4999999 and 7.49999999 — exactly 2.5 and
+    // 7.5 in float: the index by the standard is from the lexeme (Annex C).
     let values = [
         "0.499995",
         "1.499995",
@@ -1263,29 +1268,29 @@ pub fn icc() -> Vec<Case> {
     let ops: Vec<String> = values.iter().map(|v| format!("/IC cs {v} sc")).collect();
     let whole: Vec<String> = values
         .iter()
-        .map(|v| format!("/IC cs {} sc", v.split('.').next().expect("целая часть")))
+        .map(|v| format!("/IC cs {} sc", v.split('.').next().expect("integer part")))
         .collect();
     let (content, media) = grid(&ops, "");
     let (twin, _) = grid(&whole, "");
     cases.push(
         case("И-indexed-round", pdf10(&media, &content, "")).standard_as(
-            "ISO 32000-1 §8.6.6.3 и Annex C, индекс к ближайшему целому (С7)",
+            "ISO 32000-1 §8.6.6.3 and Annex C, the index to the nearest integer (S7)",
             pdf10(&media, &twin, ""),
         ),
     );
     cases
 }
 
-// ---------- П — краски ----------
+// ---------- P — colourants ----------
 
-/// Separation с именем `name` и оттенком в K (объект `function`).
+/// A Separation named `name` with a tint in K (the object `function`).
 pub fn separation(name: &str, function: usize) -> String {
     format!("[/Separation /{name} /DeviceCMYK {function} 0 R]")
 }
 
 pub const K_FN: &[u8] = b"<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1 >>";
 
-/// Функция типа 4 с `n` входами и выходом (0, 0, 0, первый вход).
+/// A type 4 function with `n` inputs and an output (0, 0, 0, the first input).
 pub fn devn_fn(n: usize) -> Vec<u8> {
     let domain = vec!["0 1"; n].join(" ");
     let pops = "exch pop ".repeat(n.saturating_sub(1));
@@ -1298,7 +1303,7 @@ pub fn devn_fn(n: usize) -> Vec<u8> {
 pub fn inks() -> Vec<Case> {
     let mut rng = Lcg(0x5115_0111);
     let mut cases = Vec::new();
-    // Префиксы `None`, `None`, регистр, процессные имена.
+    // Prefixes `None`, `None`, case, process names.
     let spaces = [
         ("E", separation("", 5)),
         ("N", separation("N", 5)),
@@ -1317,9 +1322,9 @@ pub fn inks() -> Vec<Case> {
         .map(|(key, space)| format!("/{key} {space} "))
         .collect();
     let resources = format!("/ColorSpace << {resources}>>");
-    // П-none-prefix (пустое, N, No, Non, None, Nonex) — имена (а) предмет строки (К3, S1-50
-    // Ц5а): по стандарту свои пластины, у gs — запасное, двойника с такими пластинами gs не
-    // даст; строка ушла в `color_standard.rs` (`names_none_prefix_page`).
+    // P-none-prefix (empty, N, No, Non, None, Nonex) — names (a) are the row's subject (K3, S1-50
+    // Ts5a): by the standard own plates, gs has the alternate, and gs will give no twin with such
+    // plates; the row moved to `color_standard.rs` (`names_none_prefix_page`).
     let ops: Vec<String> = ["cy", "Cy", "bl", "Bl", "Ye"]
         .iter()
         .flat_map(|key| ["0.5", "1", "0.25"].map(|t| format!("/{key} cs {t} scn")))
@@ -1329,7 +1334,7 @@ pub fn inks() -> Vec<Case> {
         "П-case",
         pdf(&media, &content, &resources, vec![K_FN.to_vec()]),
     ));
-    // `/Colorants`, NChannel, процессные имена в DeviceN.
+    // `/Colorants`, NChannel, process names in a DeviceN.
     let colorants = format!(
         "[/DeviceN [/DX /DY] /DeviceCMYK 6 0 R << /Colorants << /DX {} >> >>]",
         separation("DX", 5)
@@ -1362,7 +1367,7 @@ pub fn inks() -> Vec<Case> {
             ),
         ));
     }
-    // Ёмкость и `All` до и после регистрации; каналы `psdcmyk16` против S.
+    // Capacity and `All` before and after registration; `psdcmyk16` channels against S.
     let resources = format!(
         "/ColorSpace << /A {} /B {} /C {} /D {} /All {} >>",
         separation("SpotA", 5),
@@ -1390,7 +1395,7 @@ pub fn inks() -> Vec<Case> {
             pdf(&media, &content, &resources, vec![K_FN.to_vec()]),
         ));
     }
-    // 60 плашек (предел эталона), 61 и 64 — вне эталона.
+    // 60 spot colourants (the reference limit), 61 and 64 — outside the reference.
     for (count, expect) in [
         (60usize, Expect::Match),
         (61, Expect::Own),
@@ -1416,7 +1421,7 @@ pub fn inks() -> Vec<Case> {
             .expect(expect),
         );
     }
-    // Плашка сверх ёмкости (Д5): без флага и под флагом — «черновик» как gs.
+    // A spot colourant beyond capacity (D5): without a flag and under a flag — the 'draft' as gs.
     let resources = format!(
         "/ColorSpace << /NV [/DeviceN [/SpotB /SpotA] /DeviceCMYK 6 0 R \
          << /Colorants << /SpotC {} >> >>] /SA {} /SB {} >> \
@@ -1445,7 +1450,7 @@ pub fn inks() -> Vec<Case> {
             .complaint_tiffsep(),
         );
     }
-    // DeviceN на 1, 2, 32, 64 имени; повтор имени.
+    // DeviceN with 1, 2, 32, 64 names; a repeated name.
     for n in [1usize, 2, 32, 64] {
         let names: Vec<String> = (0..n).map(|i| format!("/D{n}x{i:02}")).collect();
         let ops: Vec<String> = (0..16)
@@ -1489,7 +1494,7 @@ pub fn inks() -> Vec<Case> {
             vec![devn_fn(3)],
         ),
     ));
-    // `All` среди имён DeviceN (Р10 п. 3): жалоба gs — отказ; «черновик» — как gs.
+    // `All` among the DeviceN names (R10 item 3): a gs complaint — a refusal; 'draft' — as gs.
     let ops: Vec<String> = (0..8)
         .map(|_| format!("/NAZ cs {} {} scn", tone(&mut rng), tone(&mut rng)))
         .collect();
@@ -1503,7 +1508,7 @@ pub fn inks() -> Vec<Case> {
     cases
 }
 
-// ---------- О — оверпринт ----------
+// ---------- O — overprint ----------
 
 pub fn overprint() -> Vec<Case> {
     let mut rng = Lcg(0x5115_0BE0);
@@ -1555,9 +1560,9 @@ pub fn overprint() -> Vec<Case> {
                 .collect();
             let (content, media) = grid(&ops, under);
             let case = case(format!("О-{kind}-{state}"), pdf10(&media, &content, ""));
-            // Двойники: С8 — Indexed при `/OP0`; С10 — то же запасное без флага (`/OPf`:
-            // рисуются все пластины, путь квантования запасного; DeviceCMYK `k` в 16 битах
-            // квантуется иначе) и SpotA основы, восстановленная `/SA cs 1 scn` под `/OP1`.
+            // Twins: S8 — Indexed at `/OP0`; S10 — the same alternate without the flag (`/OPf`: all
+            // plates are painted, the alternate's quantization path; DeviceCMYK `k` in 16 bit
+            // quantizes differently) and the base's SpotA restored by `/SA cs 1 scn` under `/OP1`.
             let twin = |ops: Vec<String>| {
                 let (twin, _) = grid(&ops, under);
                 pdf10(&media, &twin, "")
@@ -1573,7 +1578,7 @@ pub fn overprint() -> Vec<Case> {
                         let t = op
                             .strip_prefix(&prefix)
                             .and_then(|rest| rest.strip_suffix(" scn"))
-                            .expect("тон запасного");
+                            .expect("tint of the alternate");
                         format!("/OPf gs /XN cs {t} scn 0 0 1 1 re f /OP1 gs /SA cs 1 scn")
                     });
                     case.standard_as(ALTERNATE_OP, twin(ops.collect()))
@@ -1583,8 +1588,8 @@ pub fn overprint() -> Vec<Case> {
         }
     }
     let _ = cmyk;
-    // Порог OPM 1 по исходной компоненте. С9, ISO 32000-1 §8.6.7: плоскость сохраняет
-    // только тон 0,0; gs — и тон до 0,5/255 (§6.2): такие тоны — страницей по стандарту.
+    // The OPM 1 threshold by the source component. S9, ISO 32000-1 §8.6.7: the plane keeps only the
+    // tint 0.0; gs — also a tint up to 0.5/255 (§6.2): such tints are a page by the standard.
     let tones = [
         "0.00196",
         "0.0019607842",
@@ -1596,7 +1601,7 @@ pub fn overprint() -> Vec<Case> {
         "0.001",
     ];
     let faint = |v: &&str| {
-        let c: f32 = v.parse().expect("тон");
+        let c: f32 = v.parse().expect("tint");
         c > 0.0 && f64::from(c) <= 0.5 / 255.0
     };
     for (name, faint_page) in [("О-threshold", false), ("О-threshold-faint", true)] {
@@ -1608,7 +1613,7 @@ pub fn overprint() -> Vec<Case> {
         let (content, media) = grid(&ops, under);
         let case = case(name, pdf10(&media, &content, ""));
         cases.push(if faint_page {
-            // Двойник — `/OP0` на той же подложке: у неё Y = K = 0, нули OPM 1 сохраняет.
+            // The twin — `/OP0` on the same backdrop: it has Y = K = 0, OPM 1 keeps zeros.
             let ops: Vec<String> = ops
                 .iter()
                 .map(|op| op.replacen("/OP1 gs", "/OP0 gs", 1))
@@ -1619,7 +1624,7 @@ pub fn overprint() -> Vec<Case> {
             case
         });
     }
-    // OPM до флага; флаг и OPM в разных `gs`; `q`/`Q`.
+    // OPM before the flag; the flag and OPM in different `gs`; `q`/`Q`.
     let states = "/M1 << /OPM 1 >> /M0 << /OPM 0 >> /Ot << /OP true >> /Of << /OP false >>";
     let ops: Vec<String> = [
         "/M1 gs /Ot gs 0 1 0 0 k",
@@ -1645,7 +1650,7 @@ pub fn overprint() -> Vec<Case> {
     .collect();
     let (content, media) = grid(&ops, under);
     cases.push(case("О-q", pdf10(&media, &content, "")));
-    // Indexed при OPM 1 на обоих наборах; дробный индекс.
+    // Indexed at OPM 1 on both sets; a fractional index.
     let ops: Vec<String> = [
         "0", "1", "2", "3", "4", "0.3", "0.6", "1.4", "1.6", "2.49999", "2.5", "3.6",
     ]
@@ -1658,9 +1663,9 @@ pub fn overprint() -> Vec<Case> {
         case("О-indexed-gsref", pdf10(&media, &content, ""))
             .standard_as(INDEXED_OPM, pdf10(&media, &twin, "")),
     );
-    // The base O (`/BO`, DeviceN `[/Cyan /Magenta /Yellow /Black /SpotA]`, no `/Process`)
-    // paints device colorants in the foreign set (C5c), but Indexed CMYK under OPM 1 without
-    // "profile equal" paints all four process planes over it (Р9): pixels equal gs.
+    // The base O (`/BO`, DeviceN `[/Cyan /Magenta /Yellow /Black /SpotA]`, no `/Process`) paints
+    // device colorants in the foreign set (C5c), but Indexed CMYK under OPM 1 without "profile
+    // equal" paints all four process planes over it (R9): pixels equal gs.
     cases.push(
         case("О-indexed-foreign", pdf10(&media, &content, ""))
             .set(Set::Foreign)
@@ -1669,7 +1674,7 @@ pub fn overprint() -> Vec<Case> {
                 COVERED_BASE,
             )),
     );
-    // Кеш (Д9): заливка, `ri` или `gs` с OPM, заливка тем же цветом.
+    // Cache (D9): a fill, `ri` or `gs` with OPM, a fill with the same colour.
     let pairs = [
         "0.5625 g 0 0 1 1 re f /Perceptual ri",
         "/Perceptual ri 0.5625 g 0 0 1 1 re f /RelativeColorimetric ri",
@@ -1699,7 +1704,7 @@ pub fn overprint() -> Vec<Case> {
     cases
 }
 
-// ---------- Р — параметры устройства ----------
+// ---------- R — device parameters ----------
 
 pub fn device_params() -> Vec<Case> {
     let mut cases = Vec::new();
@@ -1761,7 +1766,7 @@ pub fn device_params() -> Vec<Case> {
             Draft::No,
             false,
         ),
-        // Функция переноса меняет пластины (П1) — `transfer`, `R5+`.
+        // The transfer function changes the plates (P1) — `transfer`, `R5+`.
         (
             "Р-tr-function",
             format!("/TR {f}"),
@@ -1769,7 +1774,7 @@ pub fn device_params() -> Vec<Case> {
             Draft::No,
             false,
         ),
-        // `/TR /Default` — жалоба gs без смены пластин: отказ; «черновик» — как gs.
+        // `/TR /Default` — a gs complaint without a plate change: a refusal; 'draft' — as gs.
         (
             "Р-tr-default",
             "/TR /Default".to_string(),

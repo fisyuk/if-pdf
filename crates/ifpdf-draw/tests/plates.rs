@@ -1,6 +1,6 @@
-//! Пластины своего рендера и краски интерпретатора на сценах (бриф S1-27, A4, A5):
-//! ожидание — формулой (`common::scenes`). Сверка с Ghostscript — стенд `render_stand`
-//! на списке примера `scenes`.
+//! The plates of the own renderer and the colourants of the interpreter on scenes (brief S1-27, A4,
+//! A5): the expectation by a formula (`common::scenes`). The comparison with Ghostscript is the
+//! stand `render_stand` on the list of the `scenes` example.
 mod common;
 
 use common::required;
@@ -9,8 +9,8 @@ use ifpdf_content::{Interpreter, Options as ContentOptions};
 use ifpdf_model::{Bytes, Document, Limits};
 use ifpdf_render::{Options, Samples, render};
 
-/// Номера OCG, у которых печать (`/Usage /Print /PrintState`) расходится с видом
-/// (`/Usage /View /ViewState`), в порядке `/OCProperties /OCGs`.
+/// The OCG numbers whose print (`/Usage /Print /PrintState`) diverges from the view (`/Usage /View
+/// /ViewState`), in the order of `/OCProperties /OCGs`.
 fn split_layers(doc: &Document) -> Vec<u32> {
     use ifpdf_cos::{Body, Object};
     let get = |object: &Object| -> Option<Object> {
@@ -47,12 +47,13 @@ fn split_layers(doc: &Document) -> Vec<u32> {
         .collect()
 }
 
-/// Сцена после записи и открытия: пластины каждой страницы с ожиданием — как ожидание,
-/// краски — как ожидание; документ и интерпретатор без замечаний.
+/// A scene after writing and opening: the plates of each page with the expectation — as the
+/// expectation, the colourants — as the expectation; the document and the interpreter without
+/// remarks.
 fn check(scene: &Scene, tables: &[&str]) {
     let doc = Document::open(Bytes::from(scene.bytes()), &Limits::default()).unwrap();
     assert!(doc.warnings().is_empty(), "{:?}", doc.warnings());
-    // A8: обязательные ключи по таблицам ISO 32000-1.
+    // A8: the required keys by the ISO 32000-1 tables.
     let report = required::check(&doc);
     assert!(
         report.missing.is_empty(),
@@ -63,15 +64,15 @@ fn check(scene: &Scene, tables: &[&str]) {
     for table in tables {
         assert!(
             report.checked.contains_key(table),
-            "{}: нет объекта табл. {table}: {:?}",
+            "{}: no object of table {table}: {:?}",
             scene.name,
             report.checked
         );
     }
     let interpreter = Interpreter::new(&doc, ContentOptions::default()).unwrap();
-    // `pdf.gs_reading` — сведение модели: печать слоя по `/AS` (как gs) расходится с
-    // видом по `/D` (§8.11.4.5); его даёт каждый слой с `view` ≠ `print` (Р11) — ровно
-    // эти слои по одному разу.
+    // `pdf.gs_reading` is information of the model: the layer's print by `/AS` (as gs) diverges
+    // from the view by `/D` (§8.11.4.5); every layer with `view` ≠ `print` gives it (R11) — exactly
+    // these layers, once each.
     let split = split_layers(&doc);
     let noted: Vec<(&str, Option<u32>)> = interpreter
         .warnings
@@ -90,31 +91,31 @@ fn check(scene: &Scene, tables: &[&str]) {
         let outcome = interpreter.inks(&page).unwrap();
         assert!(
             outcome.warnings.is_empty() && outcome.repairs.is_empty(),
-            "{} стр. {number}: {:?} {:?}",
+            "{} page {number}: {:?} {:?}",
             scene.name,
             outcome.warnings,
             outcome.repairs
         );
         let rendered = render(&doc, &page, &Options::default()).unwrap();
-        // `pdf.by_standard` — рендер рисует обводку по ISO 32000-1 там, где gs иначе
-        // (S1-24); `pdf.gs_reading` — слои, как выше: сведения, а не замечания к файлу.
+        // `pdf.by_standard` — the render draws a stroke per ISO 32000-1 where gs differs (S1-24);
+        // `pdf.gs_reading` — layers, as above: information, not remarks on the file.
         assert!(
             rendered.warnings.iter().all(|warning| match warning.code {
                 "pdf.by_standard" => true,
                 "pdf.gs_reading" => warning.object.is_some_and(|id| split.contains(&id.num)),
                 _ => false,
             }),
-            "{} стр. {number}: {:?}",
+            "{} page {number}: {:?}",
             scene.name,
             rendered.warnings
         );
         let Some(expect) = expect else { continue };
         let spots: Vec<&[u8]> = outcome.inks.spots.iter().map(|n| n.as_bytes()).collect();
         let want: Vec<&[u8]> = expect.spots.iter().map(|s| s.as_bytes()).collect();
-        assert_eq!(spots, want, "{} стр. {number}: краски", scene.name);
+        assert_eq!(spots, want, "{} page {number}: colourants", scene.name);
         assert_eq!(
             outcome.inks.all, expect.all,
-            "{} стр. {number}: All",
+            "{} page {number}: All",
             scene.name
         );
         let plates = &rendered.plates;
@@ -133,12 +134,12 @@ fn check(scene: &Scene, tables: &[&str]) {
         };
         let names: Vec<&[u8]> = plates.planes.iter().map(|p| p.name.as_bytes()).collect();
         let want_names: Vec<&[u8]> = planes.iter().map(|(n, _)| n.as_bytes()).collect();
-        assert_eq!(names, want_names, "{} стр. {number}: пластины", scene.name);
+        assert_eq!(names, want_names, "{} page {number}: plates", scene.name);
         for (plane, (name, want)) in plates.planes.iter().zip(&planes) {
             let Samples::U8(got) = &plane.samples else {
-                panic!("не 8 бит");
+                panic!("not 8 bits");
             };
-            // Строки текста (`Op::Glyphs`): пластина свободна, но закрашена хоть где-то.
+            // Text lines (`Op::Glyphs`): the plate is free, but painted somewhere.
             for (plane_name, [x0, y0, x1, y1]) in &glyphs {
                 if plane_name != name {
                     continue;
@@ -147,7 +148,11 @@ fn check(scene: &Scene, tables: &[&str]) {
                     (*x0..*x1)
                         .any(|x| got[((expect.height - 1 - y) * expect.width + x) as usize] != 0)
                 });
-                assert!(inked, "{} стр. {number}: строка текста пуста", scene.name);
+                assert!(
+                    inked,
+                    "{} page {number}: the text string is empty",
+                    scene.name
+                );
             }
             let off = |(i, (a, b)): (usize, (&u8, &u8))| {
                 a.abs_diff(*b) > slack[i] && !inside(name.as_str(), i)
@@ -157,7 +162,7 @@ fn check(scene: &Scene, tables: &[&str]) {
                 let (x, y) = (first as u32 % expect.width, first as u32 / expect.width);
                 let diff = got.iter().zip(want).enumerate().filter(|p| off(*p)).count();
                 panic!(
-                    "{} стр. {number}, пластина {name}: {diff} отсчётов не равны; первый — x {x}, строка {y}: {} против {}",
+                    "{} page {number}, plate {name}: {diff} samples differ; the first — x {x}, row {y}: {} against {}",
                     scene.name, got[first], want[first]
                 );
             }
@@ -167,7 +172,7 @@ fn check(scene: &Scene, tables: &[&str]) {
 
 #[test]
 fn levels_by_rule() {
-    // Замеры `tiffsep` (`research/20` §3.5): 0,1 → 25, 0,25 → 63, 0,5 → 127, 0,75 → 191.
+    // The `tiffsep` measurements (`research/20` §3.5): 0.1 → 25, 0.25 → 63, 0.5 → 127, 0.75 → 191.
     for (c, level) in [
         (0.1, 25),
         (0.25, 63),
@@ -240,8 +245,8 @@ fn a10_one_object_each() {
     use common::{array_head, count, has_name};
     use ifpdf_cos::Object;
     let doc = Document::open(Bytes::from(scenes::part4().bytes()), &Limits::default()).unwrap();
-    // Метка — одна форма на 8 постановок (2 листа × 4 угла); вторая форма — группа
-    // прозрачности стр. 4.
+    // A mark is one form XObject for 8 placements (2 sheets × 4 corners); the second form XObject
+    // is the transparency group of p. 4.
     let form = |o: &Object, group: bool| {
         has_name(o, b"Subtype", b"Form")
             && o.as_dict()
@@ -249,7 +254,7 @@ fn a10_one_object_each() {
     };
     assert_eq!(count(&doc, |o| form(o, false)), 1);
     assert_eq!(count(&doc, |o| form(o, true)), 1);
-    // Пространство каждой краски — один объект.
+    // The space of each colourant is one object.
     for ink in ["CutContour", "All", "Лак", "Голубая"] {
         let spaces = count(&doc, |o| {
             array_head(o, b"Separation")
@@ -258,8 +263,8 @@ fn a10_one_object_each() {
         });
         assert_eq!(spaces, 1, "{ink}");
     }
-    // Изображения: JPEG, PNG и его `/SMask`, трафарет, сырые — по объекту; второй лист
-    // ставит те же.
+    // Images: JPEG, PNG and its `/SMask`, a stencil mask, raw ones — one object each; the second
+    // sheet places the same ones.
     assert_eq!(count(&doc, |o| has_name(o, b"Subtype", b"Image")), 5);
     assert_eq!(count(&doc, |o| has_name(o, b"Subtype", b"Type0")), 1);
 }

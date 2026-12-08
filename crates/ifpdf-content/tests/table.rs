@@ -1,8 +1,14 @@
-//! A2/A3 по таблицам К1, Е1, О1, П1 замеров S1-12 и таблице «S1-22 ресурсы»: у каждой
-//! строки — краски по замеру gs, сброс, класс и предупреждения с потоком и местом, у
-//! строк S1-22 — разделы сводки gs со `stream inherited a resource`. Первый тест
-//! сверяет интерпретатор со строкой таблицы; второй — со свежим запуском `gs tiffsep`
-//! (только macOS, пропуск при `PDFE_GSREF_SKIP=1`).
+//! A2/A3 by the tables K1, E1, O1, P1 of the S1-12 measurements and the table 'S1-22 resources':
+//! each row has the colourants by the gs measurement, the drop, the class and the warnings with
+//! the stream and place, the S1-22 rows have the gs summary sections with `stream inherited a
+//! resource`. The first test checks the interpreter against the table row; the second checks the
+//! table rows against a `gs tiffsep` run (macOS only, skipped at `PDFE_GSREF_SKIP=1`), read from
+//! the gsref cache of gs text runs: gs runs only on a miss (S1-81-P7, decision 2).
+//!
+//! Catches: an interpreter outcome (colourants, drop, class, warnings with the stream and place)
+//! ≠ the measured table row, and a table row gone stale against gs; axes: the table (K1, E1, O1,
+//! P1, S1-22) — the interpreter path the row exercises; the form resources rule (standard, gs) —
+//! the lookup of `/Resources`.
 mod common;
 
 use common::Sections;
@@ -11,20 +17,20 @@ use common::*;
 use ifpdf_content::{Interpreter, Options, Outcome};
 use ifpdf_model::ObjId;
 
-/// Ожидание W/E строки Гп: `stream inherited a resource` только в warnings.
+/// The W/E expectation of a Gp row: `stream inherited a resource` only in warnings.
 const W: Sections = Sections {
     warnings: true,
     errors: false,
 };
 
-/// Первая позиция `needle` в `hay`.
+/// The first position of `needle` in `hay`.
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len())
         .position(|window| window == needle)
 }
 
-/// Объекты процедур Type 3 по порядку исполнения: поток первого оператора после
-/// входа в глиф.
+/// The Type 3 procedure objects in execution order: the stream of the first operator after entry
+/// into the glyph.
 fn glyph_procs(sink: &Recorder) -> Vec<u32> {
     let mut out = Vec::new();
     let mut waiting = false;
@@ -41,9 +47,10 @@ fn glyph_procs(sink: &Recorder) -> Vec<u32> {
     out
 }
 
-/// Ширины и обе цепочки (бриф S1-18, Р7): ширины видимых глифов — как в строке; позиции
-/// известны в обеих цепочках или ни в одной; сдвиг начала gs (24.8) между соседними
-/// глифами равен точному с точностью до усечения по слагаемым и округления (3/256).
+/// The widths and both chains (brief S1-18, R7): the widths of the visible glyphs are as in the
+/// row; the positions are known in both chains or in neither; the gs origin shift (24.8) between
+/// neighbouring glyphs equals the exact one to within the truncation by terms and the rounding
+/// (3/256).
 fn chains(case: &Case, sink: &Recorder) -> Vec<String> {
     let mut problems = Vec::new();
     if let Some(expected) = &case.widths {
@@ -53,7 +60,9 @@ fn chains(case: &Case, sink: &Recorder) -> Vec<String> {
         }
         for glyph in &sink.glyphs {
             if glyph.2.is_some() != glyph.3.is_some() {
-                problems.push(format!("цепочки расходятся в известности: {glyph:?}"));
+                problems.push(format!(
+                    "the chains differ in whether the position is known: {glyph:?}"
+                ));
             }
         }
         for pair in sink.glyphs.windows(2) {
@@ -66,7 +75,9 @@ fn chains(case: &Case, sink: &Recorder) -> Vec<String> {
                 let exact = b[4 + axis] - a[4 + axis];
                 let gs = (gb.origin[axis] - ga.origin[axis]) as f64 / 256.0;
                 if (exact - gs).abs() > 3.0 / 256.0 {
-                    problems.push(format!("сдвиг по оси {axis}: точный {exact}, gs {gs}"));
+                    problems.push(format!(
+                        "shift along the axis {axis}: exact {exact}, gs {gs}"
+                    ));
                 }
             }
         }
@@ -74,52 +85,56 @@ fn chains(case: &Case, sink: &Recorder) -> Vec<String> {
     if let Some(expected) = &case.procs {
         let got = glyph_procs(sink);
         if &got != expected {
-            problems.push(format!("процедуры Type 3 {got:?}, ждали {expected:?}"));
+            problems.push(format!("Type 3 procedures {got:?}, expected {expected:?}"));
         }
     }
     problems
 }
 
-/// `run` и `inks` первой страницы и приёмник прогона; `gs_rule` — форма без своих
-/// `/Resources` по правилу gs (посадка Ц6 S1-50).
+/// `run` and `inks` of the first page and the run sink; `gs_rule`: a form without its own
+/// `/Resources` by the gs rule (part Ts6 of S1-50).
 fn both_with_sink(case: &Case, gs_rule: bool) -> (Outcome, Outcome, Recorder) {
     let doc = open(&case.bytes);
     let mut interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
     interpreter.set_form_resources_gs(gs_rule);
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let mut sink = Recorder::default();
     let run = interpreter
         .run(&page, &mut sink)
-        .unwrap_or_else(|error| panic!("{}: прогон: {error:?}", case.name));
-    assert_eq!(sink.depth, 0, "{}: каждый enter закрыт leave", case.name);
+        .unwrap_or_else(|error| panic!("{}: run: {error:?}", case.name));
+    assert_eq!(
+        sink.depth, 0,
+        "{}: each enter is closed by leave",
+        case.name
+    );
     let inks = interpreter
         .inks(&page)
         .unwrap_or_else(|error| panic!("{}: inks: {error:?}", case.name));
     (run, inks, sink)
 }
 
-/// Отклонения строки от таблицы; пустой список — строка сходится.
+/// The deviations of a row from the table; an empty list: the row agrees.
 fn check(case: &Case, run: &Outcome, inks: &Outcome) -> Vec<String> {
     let mut problems = Vec::new();
     let got: Vec<&[u8]> = run.inks.spots.iter().map(|name| name.as_bytes()).collect();
-    // Строка «по стандарту» — свои краски, иначе — замер gs (бриф S1-21, ответ
-    // координатора на остановку части 1).
+    // A 'by the standard' row: its own colourants, otherwise the gs measurement (brief S1-21, the
+    // coordinator's answer on the stop of part 1).
     let (want, of) = match (case.class, &case.own_spots) {
         (Class::Std, Some(own)) => {
             if *own == case.spots {
                 problems.push(String::from(
-                    "по стандарту, а свои краски равны замеру gs: строка устарела",
+                    "by the standard, but its own colourants equal the gs measurement: the row is outdated",
                 ));
             }
             (own, "по стандарту")
         }
         (Class::Std, None) => {
-            problems.push(String::from("класс Std без own_spots"));
-            (&case.spots, "по замеру")
+            problems.push(String::from("class Std without own_spots"));
+            (&case.spots, "by the measurement")
         }
-        _ => (&case.spots, "по замеру"),
+        _ => (&case.spots, "by the measurement"),
     };
     if got != *want {
         problems.push(format!(
@@ -134,7 +149,7 @@ fn check(case: &Case, run: &Outcome, inks: &Outcome) -> Vec<String> {
     }
     if run.inks.dropped.is_empty() == case.drop {
         problems.push(format!(
-            "сброс {:?}, по замеру {}",
+            "drop {:?}, by the measurement {}",
             run.inks.dropped, case.drop
         ));
     }
@@ -161,14 +176,15 @@ fn check(case: &Case, run: &Outcome, inks: &Outcome) -> Vec<String> {
     };
     if !ok {
         problems.push(format!(
-            "класс {:?}: предупреждения {:?}, починки {:?}",
+            "class {:?}: warnings {:?}, repairs {:?}",
             case.class, run.warnings, run.repairs
         ));
     }
-    // Гп — только поиск у вызывающих форм и страницы: у gs — только warnings (бриф S1-22).
+    // Gp is only a lookup among the calling forms and the page: in gs it is only in warnings (brief
+    // S1-22).
     if case.class == Class::Accepted && case.inherited != Some(W) {
         problems.push(format!(
-            "Гп с ожиданием W/E {:?}, а не только W",
+            "Gp with the W/E expectation {:?}, not only W",
             case.inherited
         ));
     }
@@ -179,9 +195,9 @@ fn check(case: &Case, run: &Outcome, inks: &Outcome) -> Vec<String> {
                 .iter()
                 .find(|(object, _)| *object == note.object)
                 .map(|(_, data)| data.as_slice())
-                .unwrap_or_else(|| panic!("{}: нет потока {}", case.name, note.object));
+                .unwrap_or_else(|| panic!("{}: no stream {}", case.name, note.object));
             find(data, needle)
-                .unwrap_or_else(|| panic!("{}: в потоке {} нет места", case.name, note.object))
+                .unwrap_or_else(|| panic!("{}: no place in the stream {}", case.name, note.object))
         });
         let found = run.warnings.iter().chain(&run.repairs).any(|warning| {
             warning.code == note.code
@@ -199,17 +215,18 @@ fn check(case: &Case, run: &Outcome, inks: &Outcome) -> Vec<String> {
     problems
 }
 
-/// Строки с правилом gs (посадка Ц6 S1-50) — по замеру, счёт Ц6 0; по стандарту —
-/// ушедшие ([`cases::FORM_RESOURCES_ROWS`]) по странице, счёт Ц6 > 0 ровно у отмеченных.
+/// Rows with the gs rule (part Ts6 of S1-50): by the measurement, the Ts6 count 0; by the standard
+/// the ones that left ([`cases::FORM_RESOURCES_ROWS`]) by the page, the Ts6 count > 0 exactly for
+/// the marked.
 #[test]
 fn rows_follow_the_tables() {
     let mut failed = Vec::new();
     let all = cases::all();
-    eprintln!("rows_follow_the_tables: строк {}", all.len());
+    eprintln!("rows_follow_the_tables: rows {}", all.len());
     for row in cases::FORM_RESOURCES_ROWS {
         assert!(
             all.iter().any(|case| case.name == row.0),
-            "строки Ц6 {} нет в таблицах",
+            "the Ts6 row {} is not in the tables",
             row.0
         );
     }
@@ -226,13 +243,13 @@ fn rows_follow_the_tables() {
                 || inks.form_resources_differs != run.form_resources_differs
             {
                 problems.push(format!(
-                    "счёт Ц6 run {} inks {}, ушедшая {gone}",
+                    "the Ts6 count run {} inks {}, the one that left {gone}",
                     run.form_resources_differs, inks.form_resources_differs
                 ));
             }
             if !problems.is_empty() {
                 failed.push(format!(
-                    "{} {} (правило gs {gs_rule}): {}",
+                    "{} {} (gs rule {gs_rule}): {}",
                     case.table,
                     case.name,
                     problems.join("; ")
@@ -242,30 +259,30 @@ fn rows_follow_the_tables() {
     }
     assert!(
         failed.is_empty(),
-        "строк {}, разошлись {}:\n{}",
+        "rows {}, differ {}:\n{}",
         all.len(),
         failed.len(),
         failed.join("\n")
     );
 }
 
-/// Свежий `gs tiffsep`: краски по порядку, сброс, жалобы и код по классу.
+/// A fresh `gs tiffsep`: the colourants in order, the drop, the complaints and the code by class.
 #[test]
 fn rows_match_ghostscript() {
     if !gs_ready("rows_match_ghostscript") {
         return;
     }
-    let temp = Temp::new("table");
+    let cache = cache();
     let mut failed = Vec::new();
     let all = cases::all();
-    eprintln!("rows_match_ghostscript: строк {}", all.len());
+    eprintln!("rows_match_ghostscript: rows {}", all.len());
     for case in &all {
-        let gs = tiffsep(&case.bytes, &temp.0, case.name);
+        let gs = tiffsep_cached(&cache, &case.bytes);
         let mut problems = Vec::new();
         let expected: Vec<Vec<u8>> = case.spots.iter().map(|name| name.to_vec()).collect();
         if gs.spots != expected {
             problems.push(format!(
-                "gs краски {:?}",
+                "gs colourants {:?}",
                 gs.spots
                     .iter()
                     .map(|n| String::from_utf8_lossy(n).into_owned())
@@ -273,7 +290,7 @@ fn rows_match_ghostscript() {
             ));
         }
         if gs.skipping() != case.drop {
-            problems.push(format!("gs сброс {}", gs.skipping()));
+            problems.push(format!("gs drop {}", gs.skipping()));
         }
         let silent = !gs.complains() && !gs.skipping();
         let class_ok = match case.class {
@@ -283,7 +300,7 @@ fn rows_match_ghostscript() {
         };
         if !class_ok {
             problems.push(format!(
-                "класс {:?}: gs код {}, жалобы {:?}",
+                "class {:?}: gs code {}, complaints {:?}",
                 case.class, gs.code, gs.messages
             ));
         }
@@ -291,7 +308,7 @@ fn rows_match_ghostscript() {
             && gs.inherited() != expected
         {
             problems.push(format!(
-                "W/E: gs {:?}, по замеру {expected:?}; сводка {:?}",
+                "W/E: gs {:?}, by the measurement {expected:?}; summary {:?}",
                 gs.inherited(),
                 gs.messages
             ));
@@ -305,9 +322,14 @@ fn rows_match_ghostscript() {
             ));
         }
     }
+    let stats = cache.stats();
+    eprintln!(
+        "rows_match_ghostscript: gs runs {}, cache hits {}",
+        stats.gs_runs, stats.hits
+    );
     assert!(
         failed.is_empty(),
-        "строк {}, разошлись с gs {}:\n{}",
+        "rows {}, differ from gs {}:\n{}",
         all.len(),
         failed.len(),
         failed.join("\n")

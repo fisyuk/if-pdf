@@ -1,5 +1,5 @@
-//! Запись (бриф S1-55, Р5, Р6, Р7, Т10): байты замен, формы глифов, правка словарей
-//! ресурсов в держателях, освобождение недостижимого — в одной транзакции.
+//! Writing (brief S1-55, R5, R6, R7, T10): bytes of replacements, glyph forms, editing of resource
+//! dictionaries in the holders, freeing of the unreachable, in one transaction.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use ifpdf_content::edit::{Rewrite, Scope};
@@ -10,7 +10,7 @@ use ifpdf_model::{Body, Bytes, Dict, Document, EditOptions, Name, ObjId, Object,
 use crate::collect::{Collected, Form, Op, Piece, Site, Stroke, Type3Form};
 use crate::{Error, Report, codes};
 
-/// Число: округление до `d` знаков, затем `number` (без экспоненты, −0 → 0).
+/// Number: rounding to `d` digits, then `number` (no exponent, −0 → 0).
 fn num(out: &mut Vec<u8>, v: f64, d: i32) -> Result<(), Error> {
     let k = 10f64.powi(d);
     let r = (v * k).round() / k;
@@ -30,7 +30,7 @@ fn apply(m: &[f64; 6], p: [f64; 2]) -> [f64; 2] {
     ]
 }
 
-/// Путь контура с матрицей `m` и `d` знаками.
+/// Outline path with matrix `m` and `d` digits.
 fn path(out: &mut Vec<u8>, o: &Outline, m: &[f64; 6], d: i32) -> Result<(), Error> {
     let pt = |out: &mut Vec<u8>, p: [f64; 2]| -> Result<(), Error> {
         let q = apply(m, p);
@@ -62,7 +62,7 @@ fn path(out: &mut Vec<u8>, o: &Outline, m: &[f64; 6], d: i32) -> Result<(), Erro
     Ok(())
 }
 
-/// Точки контура (Т19): каждая — вырожденный подпуть `x y m h`.
+/// Outline points (T19): each is a degenerate subpath `x y m h`.
 fn points(out: &mut Vec<u8>, o: &Outline, m: &[f64; 6], d: i32) -> Result<(), Error> {
     for p in &o.points {
         let q = apply(m, *p);
@@ -74,8 +74,8 @@ fn points(out: &mut Vec<u8>, o: &Outline, m: &[f64; 6], d: i32) -> Result<(), Er
     Ok(())
 }
 
-/// Путь контура и оператор (Р5): `f`; обводка — точки в том же пути и `S`; заливка и
-/// обводка — `B`, точки — после отдельным путём и `S` (Т19).
+/// Outline path and operator (R5): `f`; stroke is the points in the same path and `S`; fill and
+/// stroke is `B`, the points after as a separate path and `S` (T19).
 fn draw(out: &mut Vec<u8>, o: &Outline, m: &[f64; 6], d: i32, op: Op) -> Result<(), Error> {
     path(out, o, m, d)?;
     match op {
@@ -95,18 +95,18 @@ fn draw(out: &mut Vec<u8>, o: &Outline, m: &[f64; 6], d: i32, op: Op) -> Result<
     Ok(())
 }
 
-/// Знаки записи потока с наибольшим модулем CTM `m` (Т10): `cm` и путь на месте.
+/// Digits of writing the stream with the largest CTM modulus `m` (T10): `cm` and a path in place.
 pub(crate) fn stream_digits(m: f64) -> (i32, i32) {
     (digits(6, m, 10), digits(3, m, 9))
 }
 
-/// Числа, записанные `d` знаками, расходятся не больше чем на единицу последнего знака.
+/// Numbers written with `d` digits differ by at most one unit of the last digit.
 fn near(a: f64, b: f64, d: i32) -> bool {
     let k = 10f64.powi(d);
     ((a * k).round() - (b * k).round()).abs() <= 1.0
 }
 
-/// Один контур с двумя матрицами даёт близкие числа (Р8).
+/// One outline with two matrices gives close numbers (R8).
 fn near_path(a: &Outline, am: &[f64; 6], b: &Outline, bm: &[f64; 6], d: i32) -> bool {
     if a.key != b.key {
         return false;
@@ -122,8 +122,8 @@ fn near_path(a: &Outline, am: &[f64; 6], b: &Outline, bm: &[f64; 6], d: i32) -> 
     }) && a.points.iter().all(|p| close(*p))
 }
 
-/// Варианты места совпадают по числам (Р8): прочие лексемы равны, числа — с допуском в
-/// единицу последнего записанного знака; форма обводки — по ключу без L и по L.
+/// Variants of a place agree in numbers (R8): other tokens are equal, numbers within a tolerance of
+/// one unit of the last written digit; the stroke form is by the key without L and by L.
 pub(crate) fn near_sites(a: &Site, b: &Site, m: f64, forms: &[Form]) -> bool {
     let (dc, dp) = stream_digits(m);
     let near6 = |x: &[f64], y: &[f64], d: i32| x.iter().zip(y).all(|(p, q)| near(*p, *q, d));
@@ -161,7 +161,7 @@ pub(crate) fn form_name(n: usize, k: usize) -> Vec<u8> {
     }
 }
 
-/// Байты замены места.
+/// Bytes of the replacement of a place.
 pub(crate) fn render(pieces: &[Piece], m: f64, names: &[Vec<u8>]) -> Result<Vec<u8>, Error> {
     let (dc, dp) = stream_digits(m);
     let mut out = Vec::new();
@@ -200,7 +200,7 @@ pub(crate) fn render(pieces: &[Piece], m: f64, names: &[Vec<u8>]) -> Result<Vec<
     Ok(out)
 }
 
-/// Число записи словаря: целое — `Int`, иначе `Real`.
+/// Number of a dictionary entry: an integer is `Int`, otherwise `Real`.
 fn real(v: f64) -> Result<Object, Error> {
     if v.fract() == 0.0 && v.abs() < 1e9 {
         return Ok(Object::Int(v as i64));
@@ -210,7 +210,7 @@ fn real(v: f64) -> Result<Object, Error> {
         .map_err(|e| Error::new(codes::NOT_READY, e.to_string()))
 }
 
-/// Словарь формы: `/BBox`, `/Matrix`, пустые `/Resources`.
+/// Form dictionary: `/BBox`, `/Matrix`, empty `/Resources`.
 fn form_dict(bbox: [f64; 4], matrix: &[f64; 6]) -> Result<Dict, Error> {
     let mut dict = Dict::default();
     dict.insert(Name::new("Type"), Object::Name(Name::new("XObject")));
@@ -227,9 +227,9 @@ fn form_dict(bbox: [f64; 4], matrix: &[f64; 6]) -> Result<Dict, Error> {
     Ok(dict)
 }
 
-/// Поток формы обводки (Р6): контур × Outline::matrix × L знаками пути на месте (m —
-/// наибольшее по вызовам), точки, оператор; `/Matrix` единичная; `/BBox` — рамка
-/// содержимого с запасом r + 1.
+/// Stream of a stroke form (R6): outline × Outline::matrix × L with the digits of the path in place
+/// (m is the largest over the calls), points, operator; `/Matrix` is the identity; `/BBox` is the
+/// box of the content with the margin r + 1.
 fn stroke_stream(s: &Stroke) -> Result<Put, Error> {
     let l = s.linear;
     let lm = crate::collect::mul(&s.outline.matrix, &[l[0], l[1], l[2], l[3], 0.0, 0.0]);
@@ -273,7 +273,8 @@ fn stroke_stream(s: &Stroke) -> Result<Put, Error> {
     })
 }
 
-/// Поток формы: глифа, обводки или глифа Type 3; `budget` — байтов распаковки.
+/// Form stream: of a glyph, of a stroke or of a Type 3 glyph; `budget` is the bytes of
+/// decompression.
 fn form_stream(doc: &Document, c: &Collected, f: &Form, budget: usize) -> Result<Put, Error> {
     match f {
         Form::Glyph(o) => glyph_stream(o),
@@ -282,10 +283,10 @@ fn form_stream(doc: &Document, c: &Collected, f: &Form, budget: usize) -> Result
     }
 }
 
-/// Поток формы глифа Type 3 (бриф П3, пп. 4–7): распакованный поток `CharProcs` без
-/// вырезанных отрезков (первый оператор, п. 7), `/Matrix` — `FontMatrix` как есть,
-/// `/BBox` — рамка `d1` или рамка рисования `d0` с запасом 1, `/Resources` — ссылка
-/// шрифта (прямой словарь ставит транзакция), без них — пустой словарь.
+/// Stream of a Type 3 glyph form (brief P3, items 4–7): the decompressed `CharProcs` stream without
+/// the cut pieces (the first operator, item 7), `/Matrix` is `FontMatrix` as is, `/BBox` is the
+/// `d1` box or the drawing box of `d0` with margin 1, `/Resources` is the reference of the font
+/// (the transaction sets a direct dictionary), without them an empty dictionary.
 fn type3_stream(
     doc: &Document,
     ext: Option<[f64; 4]>,
@@ -340,7 +341,7 @@ fn type3_stream(
     })
 }
 
-/// Поток формы глифа (Р6).
+/// Stream of a glyph form (R6).
 fn glyph_stream(o: &Outline) -> Result<Put, Error> {
     let mut data = Vec::new();
     path(&mut data, o, &[1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 3)?;
@@ -364,12 +365,13 @@ fn glyph_stream(o: &Outline) -> Result<Put, Error> {
     })
 }
 
-/// Где лежит словарь ресурсов: объект и путь «прямой `/Resources` в нём» или сам объект.
+/// Where the resource dictionary lies: an object and the path 'direct `/Resources` in it', or the
+/// object itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Holder {
-    /// Косвенный словарь ресурсов.
+    /// Indirect resource dictionary.
     Dict(ObjId),
-    /// Прямой `/Resources` в словаре (страница, узел) или в словаре потока.
+    /// Direct `/Resources` in a dictionary (page, node) or in a stream dictionary.
     In(ObjId),
 }
 
@@ -393,7 +395,7 @@ fn holder_dict(doc: &Document, id: ObjId) -> Option<Dict> {
     }
 }
 
-/// Держатель ресурсов потока `stream` (страницы `page` для частей `/Contents`).
+/// Holder of the resources of the stream `stream` (of the page `page` for `/Contents` parts).
 pub(crate) fn stream_holder(doc: &Document, stream: ObjId, page: Option<usize>) -> Option<Holder> {
     if let Some(n) = page {
         let p = doc.page(n)?.ok()?;
@@ -415,7 +417,7 @@ pub(crate) fn stream_holder(doc: &Document, stream: ObjId, page: Option<usize>) 
     }
 }
 
-/// Словарь ресурсов держателя.
+/// Resource dictionary of a holder.
 fn resources_of(doc: &Document, h: Holder) -> Option<Dict> {
     match h {
         Holder::Dict(id) => holder_dict(doc, id),
@@ -423,7 +425,7 @@ fn resources_of(doc: &Document, h: Holder) -> Option<Dict> {
     }
 }
 
-/// Правка словаря ресурсов держателя в транзакции.
+/// Editing a holder's resource dictionary in the transaction.
 fn edit_resources(
     batch: &mut ifpdf_model::Batch<'_>,
     h: Holder,
@@ -485,7 +487,7 @@ fn refs(o: &Object, push: &mut impl FnMut(ObjId)) {
     }
 }
 
-/// Достижимое от трейлера по состоянию `store` (без рекурсии, предел `limit`).
+/// Reachable from the trailer by the state `store` (without recursion, limit `limit`).
 pub(crate) fn reachable(
     store: &ifpdf_model::Store,
     limit: usize,
@@ -520,26 +522,26 @@ pub(crate) fn reachable(
     Ok(seen)
 }
 
-/// Причины, по которым шрифт остался (`Report::fonts_remain`, Р7).
+/// Reasons why a font stayed (`Report::fonts_remain`, R7).
 pub(crate) const KEPT_APPEARANCE: &str = "annotation appearance outside printing";
 pub(crate) const KEPT_STREAM: &str = "stream that page printing does not execute";
 pub(crate) const KEPT_DR: &str = "/AcroForm /DR";
 pub(crate) const KEPT_TYPE3: &str = "Type 3 font resources";
 pub(crate) const KEPT_OTHER: &str = "reachable not through a resource dictionary";
 
-/// Держатели словарей ресурсов (Р7), обход по входу.
+/// Holders of resource dictionaries (R7), a walk by entry.
 pub(crate) struct Holders {
-    /// Все словари `/Resources` по держателям.
+    /// All `/Resources` dictionaries by holders.
     pub all: BTreeSet<Holder>,
-    /// Словари с неисполненным держателем → причина: их `/Font` не трогается.
+    /// Dictionaries with an unexecuted holder → reason: their `/Font` is not touched.
     pub kept: BTreeMap<Holder, &'static str>,
-    /// Шрифты словарей `/Font` с неисполненным держателем и `/AcroForm /DR` → причина.
+    /// Fonts of `/Font` dictionaries with an unexecuted holder and of `/AcroForm /DR` → reason.
     pub fonts: BTreeMap<ObjId, &'static str>,
-    /// Видов аннотаций с текстом, которых проход не исполнял.
+    /// Annotation appearances with text that the pass did not execute.
     pub appearances: u64,
 }
 
-/// Потоки видов аннотации `/AP` (`/N`, `/D`, `/R`; поток или словарь состояний).
+/// Streams of annotation appearances `/AP` (`/N`, `/D`, `/R`; a stream or a state dictionary).
 fn appearance_streams(doc: &Document, ap: &Dict, out: &mut BTreeSet<ObjId>) {
     for key in [&b"N"[..], b"D", b"R"] {
         let mut push = |o: &Object| {
@@ -569,7 +571,7 @@ fn appearance_streams(doc: &Document, ap: &Dict, out: &mut BTreeSet<ObjId>) {
     }
 }
 
-/// Шрифты словаря ресурсов `res` (записи `/Font`, прямого или косвенного).
+/// Fonts of the resource dictionary `res` (entries of `/Font`, direct or indirect).
 fn fonts_of(doc: &Document, res: &Dict) -> Vec<ObjId> {
     res.get(b"Font")
         .and_then(|f| get_dict(doc, f))
@@ -577,8 +579,8 @@ fn fonts_of(doc: &Document, res: &Dict) -> Vec<ObjId> {
         .unwrap_or_default()
 }
 
-/// Держатели словарей ресурсов (Р7): обход по входу; неисполненный держатель — поток с
-/// текстом, которого проход не исполнял, словарь Type 3, `/AcroForm /DR`.
+/// Holders of resource dictionaries (R7): a walk by entry; an unexecuted holder is a stream with
+/// text that the pass did not execute, a Type 3 dictionary, `/AcroForm /DR`.
 pub(crate) fn holders(
     doc: &Document,
     executed: &BTreeSet<ObjId>,
@@ -627,8 +629,8 @@ pub(crate) fn holders(
                 out.kept.entry(Holder::Dict(r)).or_insert(KEPT_DR);
             }
         }
-        // Словарь Type 3 держит свои `/Resources` неисполненными, только если шрифт
-        // остался; у переведённого его `/Font` — по Р7 (бриф П3, п. 5).
+        // A Type 3 dictionary holds its `/Resources` unexecuted only if the font stayed; for a
+        // translated one its `/Font` follows R7 (brief P3, item 5).
         let type3 = dict.get(b"Subtype").and_then(Object::as_name) == Some(b"Type3")
             && !translated.contains(id);
         let unexecuted = stream && !executed.contains(id) && crate::shows_text(doc, *id);
@@ -662,7 +664,7 @@ pub(crate) fn holders(
     Ok(out)
 }
 
-/// Транзакция: замены, формы, ресурсы, освобождение.
+/// Transaction: replacements, forms, resources, freeing.
 pub(crate) fn commit(
     doc: &mut Document,
     c: &Collected,
@@ -670,7 +672,7 @@ pub(crate) fn commit(
     limits: &crate::Limits,
     report: &mut Report,
 ) -> Result<(), Error> {
-    // Держатели и имена форм — по входу.
+    // Holders and form names are by entry.
     let Holders {
         all,
         kept,
@@ -703,9 +705,9 @@ pub(crate) fn commit(
             targets.entry(h).or_default().extend(forms.iter().copied());
         }
     }
-    // Имя формы: /TPn, занятое хоть в одном словаре, куда форма пишется (записи
-    // /XObject), или среди занятых имён страниц, где форму зовут (`taken_names`), —
-    // /TPn_k (Р6).
+    // Form name: /TPn, taken in at least one dictionary where the form is written (the /XObject
+    // entries), or among the taken names of the pages where the form is called (`taken_names`), is
+    // /TPn_k (R6).
     let mut form_pages: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for (stream, forms) in &c.uses {
         for i in forms {
@@ -750,13 +752,14 @@ pub(crate) fn commit(
             k += 1;
         }
     }
-    // Замены по потокам: одно d на поток, варианты должны совпасть (Р8).
+    // Replacements by streams: one d per stream, the variants must agree (R8).
     let mut rewrite = Rewrite::new();
     let mut bytes = 0usize;
     for (stream, sites) in &c.sites {
         let m = sites.values().flatten().fold(0.0f64, |m, s| m.max(s.ctm));
         for (span, variants) in sites {
-            // Варианты — по числам с допуском (Р8); пишутся байты первого вызова.
+            // Variants are by numbers with a tolerance (R8); the bytes of the first call are
+            // written.
             let first = variants.first();
             for v in variants.iter().skip(1) {
                 match first {
@@ -786,7 +789,7 @@ pub(crate) fn commit(
             rewrite.replace(Scope::Object, *span, b);
         }
     }
-    // Потоки форм — по входу, до транзакции (Type 3 распаковывает `CharProcs`).
+    // Streams of forms are by entry, before the transaction (Type 3 decompresses `CharProcs`).
     let mut puts = Vec::with_capacity(c.forms.len());
     for f in &c.forms {
         let put = form_stream(doc, c, f, limits.bytes.saturating_sub(bytes))?;
@@ -824,8 +827,8 @@ pub(crate) fn commit(
         let rewritten = prepared.commit(edit, &options, &[], &[])?;
         warnings.extend(rewritten.warnings);
         let mut ids = Vec::with_capacity(forms.len());
-        // Прямой `/Resources` шрифта Type 3 — один новый объект на шрифт, без `/Font`
-        // (Р7: глиф без текста, п. 8).
+        // The direct `/Resources` of a Type 3 font is one new object per font, without `/Font` (R7:
+        // a glyph without text, item 8).
         let mut direct: BTreeMap<crate::collect::T3Key, ObjId> = BTreeMap::new();
         for (o, mut put) in forms.iter().zip(puts) {
             if let Form::Type3(t) = o
@@ -860,7 +863,7 @@ pub(crate) fn commit(
             if add.is_empty() && !drop_font {
                 continue;
             }
-            // Косвенный /XObject — правка его объекта.
+            // An indirect /XObject is an edit of its object.
             let xobj = resources_of_store(edit.batch().store(), *h)
                 .and_then(|r| r.get(b"XObject").and_then(Object::as_ref_id));
             if let Some(x) = xobj
@@ -893,7 +896,7 @@ pub(crate) fn commit(
                 }
             })?;
         }
-        // Освобождение (Р7): всё живое вне достижимого.
+        // Freeing (R7): everything alive outside the reachable.
         let store = edit.batch().store();
         let reached = reachable(store, limit)
             .map_err(|e| ifpdf_model::Error::new(ifpdf_model::ErrorKind::Limit, e.to_string()))?;
@@ -929,8 +932,8 @@ pub(crate) fn commit(
             }
             free.push((id, len));
         }
-        // Оставшиеся шрифты (Р7): из словарей с неисполненным держателем — с его
-        // причиной; прочие достижимые словари шрифтов (кроме потомков Type0) — «иначе».
+        // Remaining fonts (R7): from dictionaries with an unexecuted holder, with its reason; other
+        // reachable font dictionaries (except Type0 descendants), 'otherwise'.
         for id in &reached {
             let Ok(Some(p)) = store.get(*id) else {
                 continue;
@@ -995,7 +998,7 @@ pub(crate) fn commit(
     Ok(())
 }
 
-/// Номер живого объекта входа с поколением.
+/// Number of a live object of the input with its generation.
 fn live_id(store: &ifpdf_model::Store, n: u32) -> Option<ObjId> {
     match store.file()?.index().entries.get(&n)? {
         Entry::Direct { r#gen, .. } => Some(ObjId::new(n, *r#gen)),
@@ -1004,7 +1007,7 @@ fn live_id(store: &ifpdf_model::Store, n: u32) -> Option<ObjId> {
     }
 }
 
-/// Первая страница, где проход исполнял поток (0 — не исполнял).
+/// First page where the pass executed the stream (0 means it did not execute it).
 fn first_page(c: &Collected, stream: ObjId) -> usize {
     c.pages
         .get(&stream)

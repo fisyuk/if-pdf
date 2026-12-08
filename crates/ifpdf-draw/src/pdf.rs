@@ -1,10 +1,10 @@
-//! Значения PDF для записи: числа по правилу Р3, имена, словари в заданном порядке.
+//! PDF values for writing: numbers by rule R3, names, dictionaries in the given order.
 use ifpdf_cos::{Dict, Name, Object, Real};
 
 use crate::error::{Error, finite};
 
-/// Число по правилу Р3: целое значение в диапазоне `i32` — `Int` (без точки, `-0.0` —
-/// `0`), иначе `Real::new`. Та же лексема, что у `write::content::number`.
+/// A number by rule R3: an integer value in the `i32` range — `Int` (no point, `-0.0` — `0`),
+/// otherwise `Real::new`. The same token as `write::content::number`.
 pub(crate) fn num(value: f64) -> Result<Object, Error> {
     finite(value, "number")?;
     if value.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value) {
@@ -26,7 +26,7 @@ pub(crate) fn name(value: impl Into<Vec<u8>>) -> Object {
     Object::Name(Name::new(value))
 }
 
-/// Словарь из пар в заданном порядке; ключи — свои, без повторов.
+/// A dictionary from pairs in the given order; the keys are own, without repeats.
 pub(crate) fn dict(pairs: Vec<(&str, Object)>) -> Result<Dict, Error> {
     Ok(Dict::from_pairs(
         pairs
@@ -36,7 +36,7 @@ pub(crate) fn dict(pairs: Vec<(&str, Object)>) -> Result<Dict, Error> {
     )?)
 }
 
-/// Число из значения PDF: целое или вещественное.
+/// A number from a PDF value: an integer or a real.
 pub(crate) fn number_of(object: &Object) -> Option<f64> {
     match object {
         Object::Int(value) => Some(*value as f64),
@@ -45,7 +45,7 @@ pub(crate) fn number_of(object: &Object) -> Option<f64> {
     }
 }
 
-/// Массив чисел из значения PDF.
+/// An array of numbers from a PDF value.
 pub(crate) fn numbers_of(object: &Object) -> Option<Vec<f64>> {
     match object {
         Object::Array(items) => items.iter().map(number_of).collect(),
@@ -53,9 +53,9 @@ pub(crate) fn numbers_of(object: &Object) -> Option<Vec<f64>> {
     }
 }
 
-/// Текстовая строка (§7.9.2.2): только печатный ASCII — байты как есть (в нём
-/// PDFDocEncoding совпадает с ASCII), иначе UTF-16BE с BOM `FE FF`; символы вне BMP —
-/// суррогатными парами.
+/// A text string (§7.9.2.2): only printable ASCII — bytes as is (in it PDFDocEncoding coincides
+/// with ASCII), otherwise UTF-16BE with the BOM `FE FF`; characters outside the BMP — as surrogate
+/// pairs.
 pub(crate) fn text(value: &str) -> Object {
     if value.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
         return Object::Str(value.as_bytes().to_vec());
@@ -67,8 +67,8 @@ pub(crate) fn text(value: &str) -> Object {
     Object::Str(bytes)
 }
 
-/// PDFDocEncoding 0x18–0x1F и 0x80–0xA0 (ISO 32000-1, прил. D, табл. D.2); 0x7F, 0x9F,
-/// 0xAD не определены; прочие байты — как Latin-1.
+/// PDFDocEncoding 0x18–0x1F and 0x80–0xA0 (ISO 32000-1, Annex D, Table D.2); 0x7F, 0x9F, 0xAD are
+/// not defined; other bytes — as Latin-1.
 const PDF_DOC: [(u8, char); 40] = [
     (0x18, '\u{02D8}'),
     (0x19, '\u{02C7}'),
@@ -112,8 +112,8 @@ const PDF_DOC: [(u8, char); 40] = [
     (0xA0, '\u{20AC}'),
 ];
 
-/// Текстовая строка (§7.9.2.2): UTF-16BE с BOM `FE FF` или PDFDocEncoding; байт без
-/// символа — U+FFFD.
+/// A text string (§7.9.2.2): UTF-16BE with the BOM `FE FF` or PDFDocEncoding; a byte with no
+/// character — U+FFFD.
 pub(crate) fn decode_text(bytes: &[u8]) -> String {
     if let Some(body) = bytes.strip_prefix(&[0xfe, 0xff]) {
         let units: Vec<u16> = body

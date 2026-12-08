@@ -1,5 +1,5 @@
-//! Вызовы прослойки `csrc/shim.c`. Единственное место крейта с `unsafe`
-//! (кроме `ffi::homebrew` в тестах); наружу — безопасные обёртки.
+//! Calls of the shim `csrc/shim.c`. The only place of the crate with `unsafe` (besides
+//! `ffi::homebrew` in tests); outwards — safe wrappers.
 
 use std::ffi::{c_char, c_int};
 use std::ptr::NonNull;
@@ -60,7 +60,7 @@ struct RawSide {
     model: c_int,
 }
 
-/// Непрозрачное преобразование прослойки.
+/// An opaque transform of the shim.
 #[repr(C)]
 struct RawTransform {
     _private: [u8; 0],
@@ -117,14 +117,14 @@ unsafe extern "C" {
     fn pdfe_icc_transform_free(t: *mut RawTransform);
 }
 
-/// Отказ прослойки.
+/// A shim refusal.
 #[derive(Debug)]
 pub(crate) enum Failure {
-    /// Плагин памяти отказал хоть раз.
+    /// The memory plugin refused at least once.
     Limit,
-    /// lcms2 вернул NULL; первый код и текст обработчика ошибок.
+    /// lcms2 returned NULL; the first code and text of the error handler.
     Lcms { code: u32, text: String },
-    /// Неверные аргументы прослойки.
+    /// Wrong arguments of the shim.
     Usage,
 }
 
@@ -136,12 +136,12 @@ fn failure(status: c_int, err: &RawError) -> Failure {
             text: err.text(),
         },
         STATUS_USAGE => Failure::Usage,
-        // Неизвестный итог прослойки — тоже ошибка вызова.
+        // An unknown shim outcome is a call error too.
         _ => Failure::Usage,
     }
 }
 
-/// Источник профиля для прослойки.
+/// A profile source for the shim.
 #[derive(Clone, Copy)]
 pub(crate) enum Source<'a> {
     Bytes(&'a [u8]),
@@ -167,7 +167,7 @@ impl Source<'_> {
     }
 }
 
-/// Поля заголовка профиля, прочитанные lcms2.
+/// The profile header fields read by lcms2.
 pub(crate) struct Info {
     pub color_space: u32,
     pub pcs: u32,
@@ -175,21 +175,21 @@ pub(crate) struct Info {
     pub channels: i32,
 }
 
-/// `LCMS_VERSION` вложенного `lcms2.h`.
+/// `LCMS_VERSION` of the bundled `lcms2.h`.
 #[cfg(test)]
 pub(crate) fn lcms_version() -> i32 {
-    // SAFETY: функция прослойки без аргументов возвращает константу.
+    // SAFETY: the shim function without arguments returns a constant.
     unsafe { pdfe_icc_lcms_version() }
 }
 
-/// Читает заголовок профиля во временном контексте с бюджетом `budget`.
+/// Reads the profile header in a temporary context with the budget `budget`.
 pub(crate) fn profile_info(source: Source<'_>, budget: usize) -> Result<Info, Failure> {
     let side = source.raw(0);
     let mut info = RawInfo::default();
     let mut err = RawError::new();
-    // SAFETY: `side.bytes` указывает на `side.len` живых байт (или NULL у
-    // встроенного профиля); прослойка их только читает и не хранит после
-    // возврата. `info` и `err` — свои структуры с раскладкой C.
+    // SAFETY: `side.bytes` points to `side.len` live bytes (or NULL for a built-in profile); the
+    // shim only reads them and does not keep them after the return. `info` and `err` — own structs
+    // with the C layout.
     let status = unsafe {
         pdfe_icc_profile_info(
             side.bytes,
@@ -212,23 +212,23 @@ pub(crate) fn profile_info(source: Source<'_>, budget: usize) -> Result<Info, Fa
     }
 }
 
-/// Преобразование прослойки со своим контекстом lcms2.
+/// A shim transform with its own lcms2 context.
 pub(crate) struct Handle {
     raw: NonNull<RawTransform>,
     in_channels: usize,
     out_channels: usize,
 }
 
-// SAFETY: преобразование и его контекст принадлежат только этому `Handle`;
-// `cmsDoTransform` повторно входим (документация lcms2 2.19, `cmsDoTransform`;
-// кэш копируется в локальную, `cmsxform.c`), счётчики плагина памяти атомарны.
+// SAFETY: the transform and its context belong only to this `Handle`; `cmsDoTransform` is reentrant
+// (lcms2 2.19 documentation, `cmsDoTransform`; the cache is copied into a local one, `cmsxform.c`),
+// the counters of the memory plugin are atomic.
 unsafe impl Send for Handle {}
-// SAFETY: см. `Send`; через `&Handle` доступны только `apply`, `memory` и `freeze`.
-// `freeze` only reads the transform (lcms2 copies its pipeline) and allocates
-// through the memory plugin, whose counters are atomic.
+// SAFETY: see `Send`; through `&Handle` only `apply`, `memory` and `freeze` are available. `freeze`
+// only reads the transform (lcms2 copies its pipeline) and allocates through the memory plugin,
+// whose counters are atomic.
 unsafe impl Sync for Handle {}
 
-/// Сторона преобразования: источник профиля, модель прослойки, число каналов.
+/// A side of the transform: the profile source, the shim model, the number of channels.
 pub(crate) struct Side<'a> {
     pub source: Source<'a>,
     pub model: c_int,
@@ -251,9 +251,9 @@ impl Handle {
         let raw_dst = dst.source.raw(dst.model);
         let mut out: *mut RawTransform = std::ptr::null_mut();
         let mut err = RawError::new();
-        // SAFETY: стороны указывают на живые байты профилей (или NULL у
-        // встроенного); прослойка копирует их в свой контекст и не хранит
-        // указатели после возврата. `out` и `err` — свои переменные.
+        // SAFETY: the sides point to live profile bytes (or NULL for a built-in one); the shim
+        // copies them into its context and does not keep the pointers after the return. `out` and
+        // `err` — own variables.
         let status = unsafe {
             pdfe_icc_transform_new(
                 &raw_src, &raw_dst, intent, precalc, bpc, budget, &mut out, &mut err,
@@ -331,7 +331,7 @@ impl Handle {
             return Err(Failure::Usage);
         }
         // SAFETY: on success the shim returns a malloc block of exactly `len`
-        // initialised bytes; it is copied and freed once, here.
+        // initialized bytes; it is copied and freed once, here.
         let copy = unsafe {
             let copy = std::slice::from_raw_parts(bytes, len).to_vec();
             pdfe_icc_bytes_free(bytes);
@@ -340,8 +340,8 @@ impl Handle {
         Ok(copy)
     }
 
-    /// Преобразует `pixels` пикселей. Длины проверяются здесь, чтобы прослойка
-    /// не вышла за буферы; `false` — длины не согласованы.
+    /// Transforms `pixels` pixels. The lengths are checked here so that the shim does not go beyond
+    /// the buffers; `false` — the lengths do not agree.
     pub(crate) fn apply(&self, input: &[u16], output: &mut [u16], pixels: u32) -> bool {
         let n = pixels as usize;
         if self.in_channels.checked_mul(n) != Some(input.len())
@@ -349,9 +349,9 @@ impl Handle {
         {
             return false;
         }
-        // SAFETY: длины буферов ровно `pixels` пикселей входного и выходного
-        // формата (проверено выше), буферы не перекрываются (`&` и `&mut`);
-        // `cmsDoTransform` повторно входим.
+        // SAFETY: the buffer lengths are exactly `pixels` pixels of the input and output format
+        // (checked above), the buffers do not overlap (`&` and `&mut`); `cmsDoTransform` is
+        // reentrant.
         unsafe {
             pdfe_icc_transform_apply(
                 self.raw.as_ptr(),
@@ -363,24 +363,23 @@ impl Handle {
         true
     }
 
-    /// Живые байты пула контекста по счётчику плагина памяти.
-    /// The ISO 18619 link of mode 2 uses its own matrix, not the lcms one.
+    /// Live bytes of the context pool by the memory plugin counter. The ISO 18619 link of mode 2
+    /// uses its own matrix, not the lcms one.
     pub(crate) fn not_lcms(&self) -> bool {
         // SAFETY: the transform lives as long as `Handle`; the call reads one field.
         unsafe { pdfe_icc_transform_not_lcms(self.raw.as_ptr()) != 0 }
     }
 
     pub(crate) fn memory(&self) -> usize {
-        // SAFETY: преобразование живо, пока жив `Handle`; функция читает
-        // атомарный счётчик.
+        // SAFETY: the transform is alive while the `Handle` is alive; the function reads an atomic
+        // counter.
         unsafe { pdfe_icc_transform_memory(self.raw.as_ptr()) }
     }
 }
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        // SAFETY: указатель получен от `pdfe_icc_transform_new` и
-        // освобождается один раз.
+        // SAFETY: the pointer was obtained from `pdfe_icc_transform_new` and is freed once.
         unsafe { pdfe_icc_transform_free(self.raw.as_ptr()) }
     }
 }

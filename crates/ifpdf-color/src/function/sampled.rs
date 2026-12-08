@@ -1,62 +1,62 @@
-//! Тип 0 — выборка (§3.1, Ф5).
+//! Type 0 — sampled (§3.1, F5).
 use super::{Broken, Function, Kind, MAX_DIMENSION, Node, Quirks, Reader, clamp, product};
 use crate::Error;
 use std::sync::OnceLock;
 
-/// Допустимые `/BitsPerSample` (§3.1).
+/// Allowed `/BitsPerSample` (§3.1).
 const BITS: [u8; 8] = [1, 2, 4, 8, 12, 16, 24, 32];
 
-/// Входов, при которых рабочие массивы вычисления — на стеке (все: входов не больше
-/// `MAX_DIMENSION`).
+/// Inputs at which the working arrays of the computation are on the stack (all: inputs not more
+/// than `MAX_DIMENSION`).
 const SMALL: usize = MAX_DIMENSION;
 
 #[derive(Debug)]
 pub(super) struct Sampled {
     size: Vec<u32>,
     bits: u8,
-    /// Чтений на отсчёт ([`Sampled::sample`]): байтов при ширине, кратной 8, иначе битов.
-    /// Один множитель для `cost` вычисления, работы проверки узлов `Order 3` и работы
-    /// вопроса монотонности ([`Sampled::monotonic_work`]).
+    /// Reads per sample ([`Sampled::sample`]): bytes when the width is a multiple of 8, otherwise
+    /// bits. One multiplier for the `cost` of the computation, the work of the `Order 3` node check
+    /// and the work of the monotonicity question ([`Sampled::monotonic_work`]).
     reads: u8,
     cubic: bool,
-    /// `/Encode`: 2·m чисел (по умолчанию [0, Size − 1]).
+    /// `/Encode`: 2·m numbers (by default [0, Size − 1]).
     encode: Vec<f32>,
-    /// `/Encode` задан и не равен умолчанию.
+    /// `/Encode` is given and not equal to the default.
     encode_given: bool,
-    /// `/Decode`: 2·n чисел (по умолчанию `/Range`).
+    /// `/Decode`: 2·n numbers (by default `/Range`).
     decode: Vec<f32>,
-    /// `/Range`: 2·n чисел.
+    /// `/Range`: 2·n numbers.
     range: Vec<f32>,
     outputs: usize,
-    /// Отсчёты, упакованные старшими битами вперёд; первое измерение меняется
-    /// быстрее всех.
+    /// Samples packed most significant bits first; the first dimension changes fastest.
     data: Vec<u8>,
-    /// Разметка для монотонности ([`Marks`]) — лениво, при первом запросе (повторное ревью
-    /// диффа части 2 S1-19, пп. 1–2); `None` — разметка не поместилась в остаток общего на
-    /// страницу предела (ревью дельты, п. 2; [`crate::Converter::monotonic`]): ответ
-    /// «неизвестно». В оценку памяти функции не входит; путь цвета её не строит.
+    /// The markup for monotonicity ([`Marks`]) — lazily, at the first request (repeated diff review
+    /// of part 2 of S1-19, items 1–2); `None` — the markup did not fit into the remainder of the
+    /// page-wide limit (delta review, item 2; [`crate::Converter::monotonic`]): the answer
+    /// 'unknown'. It is not part of the function memory estimate; the colour path does not build
+    /// it.
     marks: OnceLock<Option<Marks>>,
 }
 
-/// Разметка табличной функции с одним входом для монотонности (`research/26` §6.8):
-/// запрос — двоичным поиском, без обхода отсчётов.
+/// The markup of a sampled function with one input for monotonicity (`research/26` §6.8): a request
+/// — by binary search, without walking the samples.
 #[derive(Debug)]
 enum Marks {
-    /// `/Order 1`, не больше 8 выходов: изломы каждого выхода — пары `(k, p)`, где шаг k
-    /// (от узла k − 1 к узлу k) идёт в другую сторону, чем предыдущий ненулевой шаг p.
-    /// По возрастанию k; p тоже растёт (p ≥ k предыдущей пары).
+    /// `/Order 1`, not more than 8 outputs: the breaks of each output — pairs `(k, p)`, where step
+    /// k (from node k − 1 to node k) goes in a different direction than the previous nonzero step
+    /// p. In increasing k; p grows too (p ≥ k of the previous pair).
     Turns(Vec<Vec<(u32, u32)>>),
-    /// «Решётка»: ячейки, где направление неизвестно хоть у одного выхода (по
-    /// возрастанию), и блоки каждого выхода.
+    /// The 'lattice': the cells where the direction is unknown for at least one output (in
+    /// increasing order), and the blocks of each output.
     Lattice {
         unknown: Vec<u32>,
         blocks: Vec<Vec<Block>>,
     },
 }
 
-/// Блок «решётки» по выходу: ячейки `first…=last` подряд, все растут (`up`) или все
-/// убывают; `other` — номер первого следующего блока другого направления (или число
-/// блоков).
+/// A block of the 'lattice' for an output: cells `first…=last` in a row, all growing (`up`) or all
+/// decreasing; `other` — the number of the first next block of the other direction (or the number
+/// of blocks).
 #[derive(Clone, Copy, Debug)]
 struct Block {
     first: u32,
@@ -65,7 +65,7 @@ struct Block {
     up: bool,
 }
 
-/// Направление ячейки по выходу (`research/26` §6.8, ветка «иначе»).
+/// The direction of a cell for an output (`research/26` §6.8, the 'otherwise' branch).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Way {
     Flat,
@@ -116,12 +116,12 @@ pub(super) fn parse(
         Some(Some(3)) => true,
         _ => return Ok(Err(Broken("/Order is neither 1 nor 3"))),
     };
-    // ISO 32000-1 §7.10.2: при `/Size` меньше 4 `/Order 3` не действует (повторное ревью
-    // диффа части 2 S1-19, п. 4). Однозначно — когда меньше 4 у всех входов: линейно; gs
-    // считает кубику, и где она отличается от прямой (есть вход с `/Size` 3) — странность
-    // `ORDER3_SMALL`. Меньше 4 только у части входов — два чтения (не действует совсем или
-    // только по этим входам): как gs, кубика по всем входам, странность `ORDER3_MIXED`
-    // (ревью дельты части 2, п. 3).
+    // ISO 32000-1 §7.10.2: with `/Size` less than 4 `/Order 3` does not apply (repeated diff review
+    // of part 2 of S1-19, item 4). Unambiguous — when it is less than 4 for all inputs: linear; gs
+    // counts a cubic, and where it differs from a straight line (there is an input with `/Size` 3)
+    // — the oddity `ORDER3_SMALL`. Less than 4 for only some inputs — two readings (does not apply
+    // at all or only on these inputs): as gs, a cubic over all inputs, the oddity `ORDER3_MIXED`
+    // (delta review of part 2, item 3).
     let small = size.iter().filter(|&&s| s < 4).count();
     let cubic = declared_cubic && small < size.len();
     if declared_cubic && !cubic && size.iter().any(|&s| s >= 3) {
@@ -147,7 +147,7 @@ pub(super) fn parse(
     if outputs > MAX_DIMENSION {
         return Ok(Err(Broken("more than 64 outputs")));
     }
-    // Нужно байтов: ⌊n·bps·∏Size / 8⌋ — проверка gs (§3.1); читается ⌈…⌉.
+    // Bytes needed: ⌊n·bps·∏Size / 8⌋ — the gs check (§3.1); ⌈…⌉ is read.
     let bits_total = product(
         size.iter()
             .map(|&s| u64::from(s))
@@ -176,10 +176,10 @@ pub(super) fn parse(
     if cubic && encode_given {
         base.quirks |= Quirks::ORDER3_ENCODE;
     }
-    // Работа вычисления (ревью безопасности S1-15, находка 2): на каждый выход свой обход
-    // 2^m узлов (4^m у `/Order 3`), в каждом — чтение отсчёта: по байту при ширине,
-    // кратной 8, иначе по биту ([`Sampled::sample`]).
-    // Оценка — по объявленному `/Order` (с запасом при `/Size` < 4; оценки S1-15 те же).
+    // The work of the computation (security review of S1-15, finding 2): for each output its own
+    // walk over 2^m nodes (4^m for `/Order 3`), in each — a sample read: by a byte when the width
+    // is a multiple of 8, otherwise by a bit ([`Sampled::sample`]). The estimate — by the declared
+    // `/Order` (with a margin at `/Size` < 4; the S1-15 estimates are the same).
     let shift = if declared_cubic { 2 * inputs } else { inputs };
     let nodes = if shift >= 64 { u64::MAX } else { 1u64 << shift };
     let reads = reads_per_sample(bits);
@@ -200,10 +200,10 @@ pub(super) fn parse(
         data,
         marks: OnceLock::new(),
     };
-    // Р1 S1-28: узел после `/Decode` вне `/Range` у кубической — по стандарту, gs иначе
-    // (`ORDER3_DECODE`). Перебор отсчётов — при первом вычислении, его работа (чтения
-    // отсчётов у выходов, где интервал `/Decode` шире `/Range`) — в `cost` до него (ревью
-    // диффа, п. 5).
+    // R1 S1-28: a node after `/Decode` outside `/Range` for a cubic — by the standard, gs
+    // differently (`ORDER3_DECODE`). The enumeration of samples — at the first computation, its
+    // work (sample reads for the outputs where the `/Decode` interval is wider than `/Range`) — in
+    // `cost` before it (diff review, item 5).
     if cubic {
         let nodes = product(sampled.size.iter().map(|&s| u64::from(s))).unwrap_or(u64::MAX);
         let wide = (0..outputs).filter(|&j| sampled.decode_wider(j)).count() as u64;
@@ -218,7 +218,8 @@ pub(super) fn parse(
     Ok(Ok(base))
 }
 
-/// Чтений на отсчёт [`Sampled::sample`]: по байту при ширине, кратной 8, иначе по биту.
+/// Reads per sample [`Sampled::sample`]: by a byte when the width is a multiple of 8, otherwise by
+/// a bit.
 fn reads_per_sample(bits: u8) -> u8 {
     if bits.is_multiple_of(8) {
         bits / 8
@@ -228,8 +229,8 @@ fn reads_per_sample(bits: u8) -> u8 {
 }
 
 impl Sampled {
-    /// Сырой отсчёт j в узле `node` (линейный номер узла) как float: целые как
-    /// float (§3.1 п. 5); чтений — [`reads_per_sample`]. Байты за концом данных — нули.
+    /// The raw sample j at the node `node` (the linear node number) as float: integers as float
+    /// (§3.1 item 5); reads — [`reads_per_sample`]. Bytes beyond the end of the data are zeros.
     fn sample(&self, node: u64, j: usize) -> f32 {
         let bits = u64::from(self.bits);
         let position = (node * self.outputs as u64 + j as u64) * bits;
@@ -251,8 +252,8 @@ impl Sampled {
         value as f32
     }
 
-    /// Интервал `/Decode` выхода `j` выходит за `/Range`: только у таких выходов узлы
-    /// проверяются на `ORDER3_DECODE`.
+    /// The `/Decode` interval of output `j` goes beyond `/Range`: only for such outputs the nodes
+    /// are checked for `ORDER3_DECODE`.
     fn decode_wider(&self, j: usize) -> bool {
         let d0 = self.decode.get(2 * j).copied().unwrap_or(0.0);
         let d1 = self.decode.get(2 * j + 1).copied().unwrap_or(0.0);
@@ -261,10 +262,10 @@ impl Sampled {
         !(d0.min(d1) >= r0 && d0.max(d1) <= r1)
     }
 
-    /// Есть узел, значение которого после `/Decode` (как [`Self::decoded`], до зажима) вне
-    /// `/Range` (странность `ORDER3_DECODE`): перебор отсчётов — только у выходов, где
-    /// интервал `/Decode` выходит за `/Range` ([`Self::decode_wider`]). Вызывается при
-    /// первом вычислении функции; работа — в `cost` (`Function::cost`).
+    /// There is a node whose value after `/Decode` (as [`Self::decoded`], before clamping) is
+    /// outside `/Range` (the oddity `ORDER3_DECODE`): the enumeration of samples — only for the
+    /// outputs where the `/Decode` interval goes beyond `/Range` ([`Self::decode_wider`]). Called
+    /// at the first computation of the function; the work — in `cost` (`Function::cost`).
     pub(super) fn node_outside_range(&self) -> bool {
         let nodes = self
             .size
@@ -286,8 +287,8 @@ impl Sampled {
         })
     }
 
-    /// Декодирование (§3.1 п. 6): v = s·f32(D₁ − D₀)/(2^bps − 1) + D₀ в double, зажим в
-    /// `/Range` — тоже в double.
+    /// Decoding (§3.1 item 6): v = s·f32(D₁ − D₀)/(2^bps − 1) + D₀ in double, clamping into
+    /// `/Range` — also in double.
     fn decoded(&self, s: f32, j: usize) -> f64 {
         let d0 = self.decode.get(2 * j).copied().unwrap_or(0.0);
         let d1 = self.decode.get(2 * j + 1).copied().unwrap_or(0.0);
@@ -311,8 +312,8 @@ impl Sampled {
         output: &mut [f32],
     ) -> Result<(), super::Fault> {
         let m = self.size.len();
-        // Рабочие массивы на стеке до `SMALL` входов, иначе в куче: без выделений на
-        // вычисление обычной функции (бриф Р2).
+        // Working arrays on the stack up to `SMALL` inputs, otherwise on the heap: without
+        // allocations for the computation of an ordinary function (brief R2).
         let mut small = ([0f32; SMALL], [0u64; SMALL], [0f32; SMALL]);
         let mut large: (Vec<f32>, Vec<u64>, Vec<f32>);
         let (position, index, phase): (&mut [f32], &mut [u64], &mut [f32]) = if m <= SMALL {
@@ -325,9 +326,9 @@ impl Sampled {
             large = (vec![0.0; m], vec![0; m], vec![0.0; m]);
             (&mut large.0, &mut large.1, &mut large.2)
         };
-        // Положение по каждому входу во float (§3.1 пп. 1–4). `/Encode` действует и при
-        // `/Order 3` (С1, ISO 32000-1 §7.10.2: eᵢ = Interpolate(xᵢ′, Domain, Encode) при
-        // любом `/Order`); gs его там не учитывает (§10 F07) — странность `ORDER3_ENCODE`.
+        // The position for each input in float (§3.1 items 1–4). `/Encode` acts with `/Order 3` too
+        // (S1, ISO 32000-1 §7.10.2: eᵢ = Interpolate(xᵢ′, Domain, Encode) at any `/Order`); gs does
+        // not take it into account there (§10 F07) — the oddity `ORDER3_ENCODE`.
         for (d, &size) in self.size.iter().enumerate() {
             let x = clamp(input.get(d).copied().unwrap_or(f32::NAN), domain, d);
             let d0 = domain.get(2 * d).copied().unwrap_or(0.0);
@@ -352,8 +353,8 @@ impl Sampled {
             }
         }
         if self.cubic {
-            // `research/26` §21.7 п. 1: интерполяция по сырым отсчётам, `Decode` и зажим в
-            // `/Range` — после неё.
+            // `research/26` §21.7 item 1: interpolation over the raw samples, `Decode` and clamping
+            // into `/Range` — after it.
             for j in 0..self.outputs {
                 let s = self.cubic_node(position, 0, 0, j);
                 let value = self.decoded(s, j);
@@ -377,7 +378,7 @@ impl Sampled {
         Ok(())
     }
 
-    /// Шаг узла вдоль измерения d: произведение `/Size` младших измерений.
+    /// The node step along dimension d: the product of the `/Size` of the lower dimensions.
     fn stride(&self, d: usize) -> u64 {
         self.size
             .iter()
@@ -385,9 +386,8 @@ impl Sampled {
             .fold(1u64, |acc, &s| acc.saturating_mul(u64::from(s)))
     }
 
-    /// `/Order 1` (§3.1 п. 5): сначала вдоль последнего входа, первый — последним;
-    /// измерение с φ = 0 пропускается; s₀ + (s₁ − s₀)·φ — одно округление (FMA эталона,
-    /// бриф Р15).
+    /// `/Order 1` (§3.1 item 5): first along the last input, the first — last; a dimension with φ =
+    /// 0 is skipped; s₀ + (s₁ − s₀)·φ — one rounding (the reference FMA, brief R15).
     fn linear(&self, index: &[u64], phase: &[f32], d: usize, base: u64, j: usize) -> f32 {
         if d == index.len() {
             return self.sample(base, j);
@@ -403,12 +403,12 @@ impl Sampled {
         (s1 - s0).mul_add(phi, s0)
     }
 
-    /// `/Order 3` (`research/26` §21.7 п. 1): измерения с первого (внешнего); на каждом
-    /// уровне — сырые отсчёты как `f32`, итог уровня — `f32`; `φ = 0` — без интерполяции;
-    /// `/Size 2` (бывает только у части входов, [`Quirks::ORDER3_MIXED`]) — прямая в `f32`;
-    /// иначе кубика Кейса `a = −0,5` ([`keys`]) в точке `φ + 1`
-    /// по (s₋₁, s₀, s₁, s₂), у первой ячейки — (s₀, s₀, s₁, s₂), у последней — в точке
-    /// `2 − φ` по (s₁, s₁, s₀, s₋₁).
+    /// `/Order 3` (`research/26` §21.7 item 1): dimensions from the first (outer); at each level —
+    /// the raw samples as `f32`, the level result — `f32`; `φ = 0` — without interpolation; `/Size
+    /// 2` (occurs only for some inputs, [`Quirks::ORDER3_MIXED`]) — a straight line in `f32`;
+    /// otherwise the Keys cubic `a = −0.5` ([`keys`]) at the point `φ + 1` by (s₋₁, s₀, s₁, s₂),
+    /// for the first cell — (s₀, s₀, s₁, s₂), for the last — at the point `2 − φ` by (s₁, s₁, s₀,
+    /// s₋₁).
     fn cubic_node(&self, position: &[f32], d: usize, base: u64, j: usize) -> f32 {
         if d == position.len() {
             return self.sample(base, j);
@@ -427,7 +427,7 @@ impl Sampled {
         }
         if size == 2 {
             let (s0, s1) = (at(0), at(1));
-            // Одно округление, как у `/Order 1` (FMA эталона; здесь — замерить).
+            // One rounding, as for `/Order 1` (the reference FMA; here — to be measured).
             return (s1 - s0).mul_add(phi, s0);
         }
         let (f, x) = if i == 0 {
@@ -442,17 +442,16 @@ impl Sampled {
 }
 
 impl Sampled {
-    /// Правило «решётки» (`research/26` §6.8): `/Order 3`, несколько входов или больше
-    /// 8 выходов.
+    /// The 'lattice' rule (`research/26` §6.8): `/Order 3`, several inputs or more than 8 outputs.
     pub(super) fn lattice(&self) -> bool {
         self.cubic || self.size.len() != 1 || self.outputs > 8
     }
 
-    /// Монотонность на отрезке `a` → `b` (`research/26` §6.8): один вход — по разметке
-    /// ([`Marks`]; нет её — неизвестно), `/Order 1` и не больше 8 выходов — по отсчётам
-    /// целых ячеек, «решётка» — по ячейкам (§21.7 п. 3); два входа `/Order 1` (вид Ф1,
-    /// бриф S1-28, Р3) — §22.1 пп. 2–6 ([`Self::two_inputs`]); прочие с несколькими
-    /// входами — неизвестно по всем.
+    /// Monotonicity on a segment `a` → `b` (`research/26` §6.8): one input — by the markup
+    /// ([`Marks`]; without it — unknown), `/Order 1` and not more than 8 outputs — by the samples
+    /// of whole cells, the 'lattice' — by cells (§21.7 item 3); two `/Order 1` inputs (kind F1,
+    /// brief S1-28, R3) — §22.1 items 2–6 ([`Self::two_inputs`]); others with several inputs —
+    /// unknown for all.
     pub(super) fn monotonic(
         &self,
         domain: &[f32],
@@ -466,7 +465,7 @@ impl Sampled {
             return Ok(self.two_inputs(*x, *y));
         }
         let [(w0, w1)] = cells[..] else {
-            // Несколько входов — «решётка» (типы 1, 4–7, часть 3): «неизвестно» по всем.
+            // Several inputs — a 'lattice' (types 1, 4–7, part 3): 'unknown' for all.
             return Ok(if m >= 32 { u32::MAX } else { (1u32 << m) - 1 });
         };
         let Some(marks) = self.marks(budget) else {
@@ -478,8 +477,8 @@ impl Sampled {
         }))
     }
 
-    /// Окна входов (`research/26` §6.8; §22.1 п. 2): w0 ≤ w1 по `/Encode`, зажим в
-    /// [0, Size − 1], подтяжка шума.
+    /// The input windows (`research/26` §6.8; §22.1 item 2): w0 ≤ w1 by `/Encode`, clamping into
+    /// [0, Size − 1], noise snapping.
     fn windows(&self, domain: &[f32], a: &[f32], b: &[f32]) -> Vec<(f32, f32)> {
         let m = self.size.len();
         let mut cells = Vec::with_capacity(m);
@@ -512,7 +511,7 @@ impl Sampled {
         cells
     }
 
-    /// Вид табличной для готовности шейдинга (бриф S1-28, Р2).
+    /// The kind of a sampled function for shading readiness (brief S1-28, R2).
     pub(super) fn tables(&self) -> super::Tables {
         super::Tables {
             cubic: self.cubic,
@@ -521,10 +520,10 @@ impl Sampled {
         }
     }
 
-    /// Работа вопроса монотонности (бриф S1-28, Р7): у двух входов `/Order 1` — по
-    /// спрашиваемым входам ряды × ячейки × направляющие × выходы × 4 узла ячейки × чтений
-    /// отсчёта (`reads`, как `cost` вычисления; находка ревью безопасности); иначе 0 (один
-    /// вход отвечает по разметке, её память — под пределом `cache`).
+    /// The work of the monotonicity question (brief S1-28, R7): for two `/Order 1` inputs — by the
+    /// queried inputs rows × cells × guides × outputs × 4 cell nodes × sample reads (`reads`, as
+    /// the `cost` of the computation; a finding of the security review); otherwise 0 (one input
+    /// answers by the markup, its memory is under the `cache` limit).
     pub(super) fn monotonic_work(&self, domain: &[f32], a: &[f32], b: &[f32]) -> u64 {
         if self.cubic {
             return 0;
@@ -553,10 +552,10 @@ impl Sampled {
         work
     }
 
-    /// Два входа, `/Order 1` (вид Ф1; `research/26` §22.1 пп. 2–6): выходы по порядку, в
-    /// каждом — входы 0 и 1; спрашиваются входы ненулевой длины; бит входа — если
-    /// немонотонен хоть один ряд ([`Self::row_monotonic`]). Перебор кончается, когда стоят
-    /// биты обоих входов.
+    /// Two inputs, `/Order 1` (kind F1; `research/26` §22.1 items 2–6): the outputs in order, in
+    /// each — inputs 0 and 1; inputs of nonzero length are queried; the input bit is set if at
+    /// least one row is non-monotonic ([`Self::row_monotonic`]). The enumeration ends when the bits
+    /// of both inputs are set.
     fn two_inputs(&self, x: (f32, f32), y: (f32, f32)) -> super::Monotonic {
         let spans = Spans::of(x, y);
         let mut mask = 0u32;
@@ -567,7 +566,7 @@ impl Sampled {
                 if mask & bit != 0 || span.zero {
                     continue;
                 }
-                // Рядов нет (поперечный вход нулевой длины на узле) — монотонен.
+                // No rows (the cross input has zero length at the node) — monotonic.
                 if cross.empty() {
                     continue;
                 }
@@ -582,11 +581,11 @@ impl Sampled {
         mask
     }
 
-    /// Ряд `row` (ячейка поперечного входа) по входу `d` и выходу `k` (§22.1 п. 5):
-    /// ячейки вдоль `d` по возрастанию, у каждой — код каждой направляющей (до первого
-    /// кода 3), коды направляющих — ИЛИ по ячейкам. Ранний выход — когда у двух
-    /// направляющих ровно «растёт» (у одной — не бывает; для «убывает» — нет). Немонотонен,
-    /// если у какой-то направляющей есть и 1, и 2 или есть 3.
+    /// The row `row` (a cell of the cross input) by input `d` and output `k` (§22.1 item 5): cells
+    /// along `d` in increasing order, for each — the code of each guide (up to the first code 3),
+    /// the guide codes — OR over the cells. Early exit — when both guides have exactly 'grows'
+    /// (with one guide it does not happen; for 'decreases' there is none). Non-monotonic if some
+    /// guide has both 1 and 2 or has 3.
     fn row_monotonic(&self, k: usize, d: Input, spans: &Spans, row: u64) -> bool {
         let (span, cross) = spans.along(d);
         let two = !cross.zero;
@@ -608,16 +607,16 @@ impl Sampled {
         first != 3 && !(two && second == 3)
     }
 
-    /// Коды направляющих вдоль входа `d` в ячейке (`xc`, `yc`) по выходу `k` (§22.1 п. 6,
-    /// `Order 1`): полюса — узлы после `/Decode` и зажима (п. 3); сужение на часть ячейки —
-    /// по входу, чья часть ненулевая и не вся ячейка, сначала по входу 1, затем по 0;
-    /// направляющие — линии полюсов вдоль `d` (при нулевой длине поперечного входа одна —
-    /// первая, линия его узла ⌊w⌋, без интерполяции). Код: 1 — растёт, 2 — убывает
-    /// (разность больше 10⁻¹³), иначе 0.
+    /// The codes of the guides along input `d` in the cell (`xc`, `yc`) for output `k` (§22.1 item
+    /// 6, `Order 1`): the poles are the nodes after `/Decode` and clamping (item 3); narrowing to a
+    /// part of the cell — by the input whose part is nonzero and not the whole cell, first by input
+    /// 1, then by 0; the guides are the lines of poles along `d` (with a zero length of the cross
+    /// input there is one — the first, the line of its node ⌊w⌋, without interpolation). Code: 1 —
+    /// grows, 2 — decreases (the difference is greater than 10⁻¹³), otherwise 0.
     fn cell_codes(&self, k: usize, d: Input, spans: &Spans, xc: u64, yc: u64) -> (u8, u8) {
         let width = u64::from(self.size.first().copied().unwrap_or(1));
         let node = |x: u64, y: u64| self.decoded(self.sample(y * width + x, k), k);
-        // q_ab: a — узел по x, b — по y.
+        // q_ab: a — the node along x, b — along y.
         let (mut q00, mut q01) = (node(xc, yc), node(xc, yc + 1));
         let (mut q10, mut q11) = (node(xc + 1, yc), node(xc + 1, yc + 1));
         let lerp = |q0: f64, q1: f64, s: f64| (1.0 - s).mul_add(q0, s * q1);
@@ -647,9 +646,10 @@ impl Sampled {
         }
     }
 
-    /// Разметка — при первом запросе: первый проход считает байты (векторы с их
-    /// заголовками), и если они больше остатка `budget` — `None` навсегда; иначе
-    /// вычитаются из остатка, второй проход заполняет векторы нужной ёмкости.
+    /// The markup — at the first request: the first pass counts the bytes (vectors with their
+    /// headers), and if they are more than the remainder of `budget` — `None` forever; otherwise
+    /// they are subtracted from the remainder, the second pass fills the vectors of the needed
+    /// capacity.
     fn marks(&self, budget: &mut usize) -> Option<&Marks> {
         let heads = (self.outputs + 2).saturating_mul(std::mem::size_of::<Vec<u32>>());
         let mut take = |bytes: usize| -> bool {
@@ -698,8 +698,8 @@ impl Sampled {
             .as_ref()
     }
 
-    /// `/Order 1`, один вход: узлы `⌊w0⌋…⌈w1⌉` целиком; немонотонна, если у выхода есть
-    /// излом (k, p) с p > i0 и k ≤ i1 — первый такой по двоичному поиску (p растёт).
+    /// `/Order 1`, one input: nodes `⌊w0⌋…⌈w1⌉` whole; non-monotonic if the output has a break (k,
+    /// p) with p > i0 and k ≤ i1 — the first such by binary search (p grows).
     fn turns_between(turns: &[Vec<(u32, u32)>], w0: f32, w1: f32) -> bool {
         let i0 = w0.floor() as u64;
         let i1 = w1.ceil() as u64;
@@ -712,12 +712,13 @@ impl Sampled {
         })
     }
 
-    /// Направление ячейки `[k, k + 1]` по выходу `j` на её части `[s0, s1]`
-    /// (`research/26` §6.8, ветка «иначе»; §21.7 п. 3): полюса Безье по сырым отсчётам —
-    /// у `/Order 3` (один вход — значит, `/Size` не меньше 4) касательные кубики Кейса `a = −0,5`,
-    /// `p1 = (a·n₋₁ + 3n₀ − a·n₁)/3`, `p2 = (−a·n₀ + 3n₁ + a·n₂)/3` (у края узел повторён),
-    /// иначе трети отрезка; сужение — делением де Кастельжо. Постоянна — полюса равны с
-    /// допуском 1e-13; растёт или убывает — полюса упорядочены нестрого; иначе — неизвестно.
+    /// The direction of the cell `[k, k + 1]` for output `j` on its part `[s0, s1]` (`research/26`
+    /// §6.8, the 'otherwise' branch; §21.7 item 3): Bézier poles over the raw samples — for `/Order
+    /// 3` (one input, so `/Size` is not less than 4) the tangents of the Keys cubic `a = −0.5`, `p1
+    /// = (a·n₋₁ + 3n₀ − a·n₁)/3`, `p2 = (−a·n₀ + 3n₁ + a·n₂)/3` (at the edge the node is repeated),
+    /// otherwise thirds of the segment; narrowing — by de Casteljau subdivision. Constant — the
+    /// poles are equal with the tolerance 1e-13; grows or decreases — the poles are ordered
+    /// non-strictly; otherwise — unknown.
     fn cell_way(&self, k: i64, j: usize, s0: f64, s1: f64) -> Way {
         let [q0, q1, q2, q3] = narrow(self.cell_poles(k, j), s0, s1);
         if [q1, q2, q3].iter().all(|v| (v - q0).abs() <= 1e-13) {
@@ -731,7 +732,8 @@ impl Sampled {
         }
     }
 
-    /// Полюса Безье ячейки `[k, k + 1]` по выходу `j` в сырых отсчётах ([`Self::cell_way`]).
+    /// The Bézier poles of the cell `[k, k + 1]` for output `j` in raw samples
+    /// ([`Self::cell_way`]).
     fn cell_poles(&self, k: i64, j: usize) -> [f64; 4] {
         let size = i64::from(self.size.first().copied().unwrap_or(1));
         let node = |k: i64| f64::from(self.sample(k.clamp(0, size - 1) as u64, j));
@@ -748,8 +750,8 @@ impl Sampled {
         [p0, p1, p2, p3]
     }
 
-    /// Разметка «решётки» с одним входом по целым ячейкам; со `out` — заполнить. Число
-    /// ячеек «неизвестно» и число блоков каждого выхода.
+    /// The markup of a 'lattice' with one input by whole cells; with `out` — fill. The number of
+    /// 'unknown' cells and the number of blocks of each output.
     fn lattice_marks(
         &self,
         mut out: Option<&mut (Vec<u32>, Vec<Vec<Block>>)>,
@@ -806,7 +808,7 @@ impl Sampled {
         if let Some(o) = out {
             for list in &mut o.1 {
                 let len = list.len() as u32;
-                // Следующий блок: направление, номер, его `other`.
+                // The next block: direction, number, its `other`.
                 let mut next: Option<(bool, u32, u32)> = None;
                 for (i, block) in list.iter_mut().enumerate().rev() {
                     block.other = match next {
@@ -821,10 +823,10 @@ impl Sampled {
         (unknown, blocks)
     }
 
-    /// «Решётка» с одним входом на отрезке `w0…w1` (`research/26` §6.8, ветка «иначе»;
-    /// §21.7 п. 3): две крайние ячейки сужаются на свою часть ([`Self::cell_way`]),
-    /// ячейки между ними — по разметке двоичным поиском. `true` — немонотонна:
-    /// неизвестно или у выхода есть и рост, и спад.
+    /// A 'lattice' with one input on the segment `w0…w1` (`research/26` §6.8, the 'otherwise'
+    /// branch; §21.7 item 3): the two extreme cells are narrowed to their part
+    /// ([`Self::cell_way`]), the cells between them — by the markup with binary search. `true` —
+    /// non-monotonic: unknown or the output has both growth and decrease.
     fn lattice_between(&self, unknown: &[u32], blocks: &[Vec<Block>], w0: f32, w1: f32) -> bool {
         if w0 >= w1 {
             return false;
@@ -836,7 +838,7 @@ impl Sampled {
             return false;
         }
         let (w0, w1) = (f64::from(w0), f64::from(w1));
-        // Ячейки между крайними — целиком.
+        // The cells between the extreme ones — whole.
         let middle = (last - first >= 2).then(|| ((first + 1) as u32, (last - 1) as u32));
         if let Some((a, b)) = middle {
             let at = unknown.partition_point(|&k| k < a);
@@ -882,14 +884,14 @@ impl Sampled {
         false
     }
 
-    /// Изломы выходов по декодированным отсчётам узлов: число пар каждого выхода; с `out`
-    /// — и сами пары по выходам.
+    /// The breaks of the outputs by the decoded samples of nodes: the number of pairs of each
+    /// output; with `out` — also the pairs themselves by outputs.
     fn find_turns(&self, mut out: Option<&mut Vec<Vec<(u32, u32)>>>) -> Vec<usize> {
         let nodes = self.size.first().copied().unwrap_or(0);
         let mut counts = vec![0usize; self.outputs];
         for (j, count) in counts.iter_mut().enumerate() {
             let mut previous = self.decoded(self.sample(0, j), j);
-            // Направление и узел последнего ненулевого шага.
+            // The direction and node of the last nonzero step.
             let mut last: Option<(bool, u32)> = None;
             for node in 1..nodes {
                 let value = self.decoded(self.sample(u64::from(node), j), j);
@@ -917,7 +919,7 @@ impl Sampled {
     }
 }
 
-/// Вход табличной с двумя входами (вид Ф1): x — вход 0, y — вход 1.
+/// The input of a sampled function with two inputs (kind F1): x is input 0, y is input 1.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Input {
     X,
@@ -925,7 +927,7 @@ enum Input {
 }
 
 impl Input {
-    /// Бит маски монотонности.
+    /// A bit of the monotonicity mask.
     fn bit(self) -> u32 {
         match self {
             Input::X => 1,
@@ -934,7 +936,7 @@ impl Input {
     }
 }
 
-/// Ячейки обоих входов.
+/// The cells of both inputs.
 struct Spans {
     x: Span,
     y: Span,
@@ -948,7 +950,7 @@ impl Spans {
         }
     }
 
-    /// Вход `d` и поперечный ему.
+    /// Input `d` and the one cross to it.
     fn along(&self, d: Input) -> (&Span, &Span) {
         match d {
             Input::X => (&self.x, &self.y),
@@ -957,15 +959,15 @@ impl Spans {
     }
 }
 
-/// Ячейки одного входа на окне `[w0, w1]` (`research/26` §22.1 п. 4): j = ⌊w0⌋ …
-/// ⌈w1⌉ − 1, часть [max(w0 − j, 0), min(w1 − j, 1)]; нулевая длина: на узле — ячеек нет,
-/// иначе одна ⌊w⌋ с S0 = S1.
+/// The cells of one input on the window `[w0, w1]` (`research/26` §22.1 item 4): j = ⌊w0⌋ … ⌈w1⌉ −
+/// 1, the part [max(w0 − j, 0), min(w1 − j, 1)]; zero length: at a node — no cells, otherwise one
+/// ⌊w⌋ with S0 = S1.
 struct Span {
     first: u64,
     last: u64,
     w0: f64,
     w1: f64,
-    /// Нулевая длина (w0 = w1).
+    /// Zero length (w0 = w1).
     zero: bool,
 }
 
@@ -987,7 +989,7 @@ impl Span {
         }
     }
 
-    /// Ячеек нет: нулевая длина на целом w.
+    /// No cells: zero length at a whole w.
     fn empty(&self) -> bool {
         self.zero && self.w0 == self.w0.floor()
     }
@@ -1000,15 +1002,15 @@ impl Span {
         }
     }
 
-    /// Часть ячейки `j`.
+    /// The part of the cell `j`.
     fn part(&self, j: u64) -> (f64, f64) {
         let j = j as f64;
         ((self.w0 - j).max(0.0), (self.w1 - j).min(1.0))
     }
 }
 
-/// Кубика Кейса с `a = −0,5` в точке `x` ∈ [1, 2] по значениям в узлах 0, 1, 2, 3
-/// (`research/26` §21.7 п. 1), в `f64`.
+/// The Keys cubic with `a = −0.5` at the point `x` ∈ [1, 2] by the values at nodes 0, 1, 2, 3
+/// (`research/26` §21.7 item 1), in `f64`.
 fn keys(f: [f64; 4], x: f64) -> f64 {
     let a = -0.5;
     let near = |d: f64| (a + 2.0) * d * d * d - (a + 3.0) * d * d + 1.0;
@@ -1017,10 +1019,10 @@ fn keys(f: [f64; 4], x: f64) -> f64 {
     w[0] * f[0] + w[1] * f[1] + w[2] * f[2] + w[3] * f[3]
 }
 
-/// Полюса части `[s0, s1]` кривой Безье с полюсами `p` (деление де Кастельжо).
+/// The poles of the part `[s0, s1]` of a Bézier curve with poles `p` (de Casteljau subdivision).
 fn narrow(p: [f64; 4], s0: f64, s1: f64) -> [f64; 4] {
     let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
-    // Полюса частей [0, t] и [t, 1].
+    // The poles of the parts [0, t] and [t, 1].
     let split = |p: [f64; 4], t: f64| -> ([f64; 4], [f64; 4]) {
         let [a, b, c, d] = p;
         let (ab, bc, cd) = (lerp(a, b, t), lerp(b, c, t), lerp(c, d, t));
@@ -1040,7 +1042,7 @@ fn narrow(p: [f64; 4], s0: f64, s1: f64) -> [f64; 4] {
 mod tests {
     use super::{OnceLock, Sampled, Way};
 
-    /// Таблица с одним входом, 8 бит, `Range` и `Decode` [0 1] у каждого выхода.
+    /// A table with one input, 8 bits, `Range` and `Decode` [0 1] for each output.
     fn table(samples: &[u8], outputs: usize, cubic: bool) -> Sampled {
         let n = samples.len() / outputs;
         Sampled {
@@ -1058,7 +1060,7 @@ mod tests {
         }
     }
 
-    /// Обход всех ячеек, задетых отрезком, — каждая сужена на свою часть.
+    /// A walk over all the cells touched by the segment — each narrowed to its part.
     fn scan(f: &Sampled, w0: f32, w1: f32) -> bool {
         if w0 >= w1 {
             return false;
@@ -1084,9 +1086,9 @@ mod tests {
         })
     }
 
-    /// `research/26` §22.1 п. 13, «один вход, `Order 3`» (бриф S1-28, A2): полюса ячеек
-    /// 0–3 по п. 7 (в сырых отсчётах — числа описания × 255) и ответы «черновика» — все
-    /// ячейки посчитаны (кеша полюсов с заглушками нет, Р2).
+    /// `research/26` §22.1 item 13, 'one input, `Order 3`' (brief S1-28, A2): the poles of cells
+    /// 0–3 by item 7 (in raw samples — the numbers of the description × 255) and the answers of the
+    /// 'draft' — all cells are computed (there is no pole cache with stubs, R2).
     #[test]
     fn order3_example_poles_and_answers() {
         let f = table(&[0, 200, 100, 50, 255], 1, true);
@@ -1099,22 +1101,23 @@ mod tests {
         for (k, w) in want.iter().enumerate() {
             let p = f.cell_poles(k as i64, 0);
             for (a, b) in p.iter().zip(w) {
-                assert!((a / 255.0 - b).abs() < 1e-6, "ячейка {k}: {p:?}");
+                assert!((a / 255.0 - b).abs() < 1e-6, "cell {k}: {p:?}");
             }
         }
         let mut budget = usize::MAX;
         let mut ask = |x0: f32, x1: f32| f.monotonic(&[0.0, 1.0], &[x0], &[x1], &mut budget);
-        // [0, 1]: ячейка 1 — полюса не упорядочены (код 3).
+        // [0, 1]: cell 1 — the poles are not ordered (code 3).
         assert_eq!(ask(0.0, 1.0), Ok(1));
-        // [0,3; 0,6] и [0,3; 0,7]: ячейка 1 на [0,2; 1] и ячейка 2 на [0; 0,4] или [0; 0,8]
-        // убывают — монотонна (у gs с пустым кешем — немонотонна, п. 13).
+        // [0.3; 0.6] and [0.3; 0.7]: cell 1 on [0.2; 1] and cell 2 on [0; 0.4] or [0; 0.8] decrease
+        // — monotonic (in gs with an empty cache — non-monotonic, item 13).
         assert_eq!(ask(0.3, 0.6), Ok(0));
         assert_eq!(ask(0.3, 0.7), Ok(0));
     }
 
-    /// «Решётка» с одним входом (повторное ревью диффа части 2 S1-19, п. 1): ответ по
-    /// разметке — крайние ячейки сужением, середина двоичным поиском — тот же, что обход
-    /// всех ячеек. Отсчёты 0…3 дают постоянные ячейки внутри блоков и выбросы кубики.
+    /// A 'lattice' with one input (repeated diff review of part 2 of S1-19, item 1): the answer by
+    /// the markup — the extreme cells by narrowing, the middle by binary search — is the same as
+    /// the walk over all cells. Samples 0…3 give constant cells inside blocks and overshoots of the
+    /// cubic.
     #[test]
     fn lattice_marks_match_scan() {
         let mut state = 0x5119_0031u64;
@@ -1137,7 +1140,7 @@ mod tests {
             assert!(f.lattice());
             let Some(super::Marks::Lattice { unknown, blocks }) = f.marks(&mut { usize::MAX })
             else {
-                panic!("разметка «решётки»");
+                panic!("the 'lattice' markup");
             };
             let top = (n - 1) as f32;
             for _ in 0..200 {
@@ -1154,7 +1157,7 @@ mod tests {
                 assert_eq!(
                     f.lattice_between(unknown, blocks, w0, w1),
                     want,
-                    "отсчёты {samples:?}, выходов {outputs}, {w0}…{w1}"
+                    "samples {samples:?}, outputs {outputs}, {w0}…{w1}"
                 );
                 checked[usize::from(want)] += 1;
             }

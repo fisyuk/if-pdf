@@ -1,6 +1,6 @@
-//! A7 `ifpdf-jpeg`: устойчивость и бомбы. Без паники и без падения процесса;
-//! итог — `Ok` или `Err`. Тесты с пиком RSS — `#[ignore]`: их гоняют по одному
-//! на бинарнике `--release` под `/usr/bin/time -l` (бриф S1-23, A7).
+//! A7 `ifpdf-jpeg`: robustness and bombs. No panic and no process crash; the result is `Ok` or
+//! `Err`. The tests with an RSS peak are `#[ignore]`: they are run one by one on a `--release`
+//! binary under `/usr/bin/time -l` (brief S1-23, A7).
 
 use super::golden::chunks;
 use super::{XorShift, images};
@@ -8,12 +8,12 @@ use crate::{
     EncodeOptions, ErrorKind, Image, JpegColor, Limits, Pixels, decode, encode, ffi, read_header,
 };
 
-/// Базовый JPEG фасада.
+/// A baseline JPEG of the facade.
 fn baseline(img: &super::Img) -> Vec<u8> {
     encode(&img.image(), &EncodeOptions::default()).unwrap()
 }
 
-/// Параметры прослойки, как у `encode` с `EncodeOptions::default()`.
+/// The shim parameters, as in `encode` with `EncodeOptions::default()`.
 fn args(img: &super::Img) -> ffi::EncodeArgs {
     ffi::EncodeArgs {
         width: img.width,
@@ -33,8 +33,8 @@ fn args(img: &super::Img) -> ffi::EncodeArgs {
     }
 }
 
-/// Прогрессивный JPEG той же libjpeg: `jpeg_simple_progression`, как
-/// `cjpeg -progressive` (только для тестов).
+/// A progressive JPEG of the same libjpeg: `jpeg_simple_progression`, as `cjpeg -progressive`
+/// (tests only).
 pub(crate) fn progressive(img: &super::Img) -> Vec<u8> {
     let args = ffi::EncodeArgs {
         progressive: true,
@@ -51,7 +51,7 @@ fn image(name: &str, pixels: Pixels) -> super::Img {
     images(pixels).into_iter().find(|i| i.name == name).unwrap()
 }
 
-/// Пределы, при которых битый размер в SOF не раздувает выход.
+/// Limits at which a broken size in SOF does not inflate the output.
 fn small_limits() -> Limits {
     Limits {
         max_output_bytes: 4 << 20,
@@ -70,15 +70,15 @@ fn every_prefix_is_ok_with_warnings_or_err() {
         let full = decode(&jpeg, &Limits::default(), None).unwrap();
         assert_eq!(
             full.warning_count, 0,
-            "{kind}: целый файл без предупреждений"
+            "{kind}: a whole file without warnings"
         );
         for len in 0..jpeg.len() {
             match decode(&jpeg[..len], &Limits::default(), None) {
                 Ok(d) => assert!(
                     d.warning_count > 0,
-                    "{kind}, префикс {len}: Ok без предупреждений"
+                    "{kind}, prefix {len}: Ok without warnings"
                 ),
-                Err(e) => assert_ne!(e.kind, ErrorKind::Usage, "{kind}, префикс {len}: {e}"),
+                Err(e) => assert_ne!(e.kind, ErrorKind::Usage, "{kind}, prefix {len}: {e}"),
             }
         }
     }
@@ -104,13 +104,13 @@ fn byte_replacements_do_not_crash() {
     eprintln!("byte_replacements_do_not_crash: Ok {ok}, Err {err}");
 }
 
-/// Поток без энтропийных данных: SOI, DQT, SOFn, DHT (DC и AC), SOS, EOI.
+/// A stream without entropy data: SOI, DQT, SOFn, DHT (DC and AC), SOS, EOI.
 fn bare(sof: u8, width: u16, height: u16, components: u8) -> Vec<u8> {
     let mut j = vec![0xFF, 0xD8];
-    // DQT: таблица 0, 8 бит, все шаги 1.
+    // DQT: table 0, 8 bits, all steps 1.
     j.extend_from_slice(&[0xFF, 0xDB, 0x00, 0x43, 0x00]);
     j.extend_from_slice(&[1u8; 64]);
-    // SOFn: точность 8, размеры, компоненты 1×1 с таблицей 0.
+    // SOFn: precision 8, sizes, components 1×1 with table 0.
     let len = 8 + 3 * u16::from(components);
     j.extend_from_slice(&[0xFF, sof]);
     j.extend_from_slice(&len.to_be_bytes());
@@ -121,13 +121,13 @@ fn bare(sof: u8, width: u16, height: u16, components: u8) -> Vec<u8> {
     for c in 1..=components {
         j.extend_from_slice(&[c, 0x11, 0x00]);
     }
-    // DHT: DC 0 и AC 0, по одному коду длины 1 (символ 0).
+    // DHT: DC 0 and AC 0, one code of length 1 each (symbol 0).
     for class in [0x00u8, 0x10] {
         j.extend_from_slice(&[0xFF, 0xC4, 0x00, 0x14, class, 1]);
         j.extend_from_slice(&[0u8; 15]);
         j.push(0);
     }
-    // SOS: все компоненты, таблицы 0/0; у прогрессивного — первый скан DC.
+    // SOS: all components, tables 0/0; for a progressive one, the first DC scan.
     let len = 6 + 2 * u16::from(components);
     j.extend_from_slice(&[0xFF, 0xDA]);
     j.extend_from_slice(&len.to_be_bytes());
@@ -144,10 +144,10 @@ fn bare(sof: u8, width: u16, height: u16, components: u8) -> Vec<u8> {
     j
 }
 
-/// SOF0 65 500×65 500×3: оценка выхода (12,9 ГБ > 1 ГиБ) до
-/// `jpeg_start_decompress`. Пик RSS < 64 МБ.
+/// SOF0 65,500×65,500×3: the output estimate (12.9 GB > 1 GiB) before `jpeg_start_decompress`. RSS
+/// peak < 64 MB.
 #[test]
-#[ignore = "пик RSS: бинарник --release под /usr/bin/time -l"]
+#[ignore = "RSS peak: a --release binary under /usr/bin/time -l"]
 fn bomb_sof0_65500_is_limit_before_start() {
     let jpeg = bare(0xC0, 65_500, 65_500, 3);
     let header = read_header(&jpeg, &Limits::default()).unwrap();
@@ -156,8 +156,8 @@ fn bomb_sof0_65500_is_limit_before_start() {
     assert_eq!(err.kind, ErrorKind::Limit, "{err}");
 }
 
-/// 65 535×65 535 — больше `JPEG_MAX_DIMENSION` 65 500: `JERR_IMAGE_TOO_BIG`
-/// в `jpeg_read_header`.
+/// 65,535×65,535 is more than `JPEG_MAX_DIMENSION` 65,500: `JERR_IMAGE_TOO_BIG` in
+/// `jpeg_read_header`.
 #[test]
 fn sof0_65535_is_unsupported() {
     let jpeg = bare(0xC0, 65_535, 65_535, 3);
@@ -165,10 +165,10 @@ fn sof0_65535_is_unsupported() {
     assert_eq!(err.kind, ErrorKind::Unsupported, "{err}");
 }
 
-/// SOF2 30 000×30 000×3 при выходе до 8 ГиБ: буфер коэффициентов (5,4 ГБ)
-/// больше `max_memory_to_use` 1 ГиБ — `Limit` от libjpeg. Пик RSS < 1 ГБ.
+/// SOF2 30,000×30,000×3 with an output up to 8 GiB: the coefficient buffer (5.4 GB) is larger than
+/// `max_memory_to_use` 1 GiB: a `Limit` from libjpeg. RSS peak < 1 GB.
 #[test]
-#[ignore = "пик RSS: бинарник --release под /usr/bin/time -l"]
+#[ignore = "RSS peak: a --release binary under /usr/bin/time -l"]
 fn bomb_sof2_30000_is_limit_from_libjpeg() {
     let jpeg = bare(0xC2, 30_000, 30_000, 3);
     let limits = Limits {
@@ -180,8 +180,8 @@ fn bomb_sof2_30000_is_limit_from_libjpeg() {
     assert!(err.message.contains("Memory limit"), "{err}");
 }
 
-/// Прогрессивный 333×217 с 600 повторами последнего скана (З6): по
-/// умолчанию — `Limit` сканов; при `max_scans = 1000` — `Ok` с предупреждениями.
+/// A progressive 333×217 with 600 repeats of the last scan (Z6): by default a scan `Limit`; with
+/// `max_scans = 1000` `Ok` with warnings.
 #[test]
 fn repeated_scans_hit_scan_limit() {
     let img = image("mix-333x217", Pixels::Rgb);
@@ -208,7 +208,7 @@ fn repeated_scans_hit_scan_limit() {
     assert!(decoded.warning_count > 0);
 }
 
-/// Точность 12 в SOF (libjpeg читает её без проверки) — `Unsupported`.
+/// Precision 12 in SOF (libjpeg reads it without a check) is `Unsupported`.
 #[test]
 fn precision_12_is_unsupported() {
     let img = image("mix-64x64", Pixels::Gray);
@@ -289,7 +289,7 @@ fn bad_calls_are_usage() {
         read_header(&jpeg, &zero).unwrap_err().kind,
         ErrorKind::Usage
     );
-    // Цвет, не согласный с числом компонент, и Unknown.
+    // A colour that disagrees with the number of components, and Unknown.
     for color in [
         JpegColor::Gray,
         JpegColor::Cmyk,
@@ -309,11 +309,10 @@ fn bad_calls_are_usage() {
     );
 }
 
-/// Ревью диффа, пп. 1 и 5. Буфер `jpeg_mem_dest` растёт удвоением от 4 096
-/// байт; предел выхода ровно по нужному буферу даёт тот же JPEG, на байт
-/// меньше — `Limit` при очередном росте. Отказ идёт после ростов, которые уже
-/// освободили прежние буферы: прослойка освобождает буфер один раз (раньше —
-/// двойное освобождение и падение процесса).
+/// Diff review, items 1 and 5. The `jpeg_mem_dest` buffer grows by doubling from 4,096 bytes; an
+/// output limit exactly at the needed buffer gives the same JPEG, one byte less gives a `Limit` at
+/// the next growth. The refusal comes after growths that have already freed the earlier buffers:
+/// the shim frees a buffer once (before, a double free and a process crash).
 #[test]
 fn output_cap_is_limit_after_growth() {
     let img = image("noise-333x217", Pixels::Rgb);
@@ -331,7 +330,7 @@ fn output_cap_is_limit_after_growth() {
     }
     assert!(
         needed >= 4 * 4096,
-        "нужен второй рост буфера: {}",
+        "a second buffer growth is needed: {}",
         full.len()
     );
     let capped = ffi::encode(
@@ -360,9 +359,9 @@ fn output_cap_is_limit_after_growth() {
     }
 }
 
-/// Ревью диффа, п. 3: libjpeg-turbo не переводит цвет в lossless, кроме
-/// RGB → RGB (`jdcolor.c:716`). Lossless с цветом YCbCr от вызывающего —
-/// `Unsupported`, а не `Malformed`; тот же файл как RGB разжимается.
+/// Diff review, item 3: libjpeg-turbo does not convert colour in lossless, except RGB → RGB
+/// (`jdcolor.c:716`). Lossless with YCbCr colour from the caller is `Unsupported`, not `Malformed`;
+/// the same file as RGB decompresses.
 #[test]
 fn lossless_with_ycbcr_is_unsupported() {
     let img = image("mix-64x64", Pixels::Rgb);
@@ -379,13 +378,13 @@ fn lossless_with_ycbcr_is_unsupported() {
     let limits = Limits::default();
     assert!(read_header(&jpeg, &limits).unwrap().lossless);
     let rgb = decode(&jpeg, &limits, Some(JpegColor::Rgb)).unwrap();
-    assert_eq!(rgb.data, img.data, "lossless без перевода цвета");
+    assert_eq!(rgb.data, img.data, "lossless without a colour conversion");
     let err = decode(&jpeg, &limits, Some(JpegColor::YCbCr)).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Unsupported, "{err}");
 }
 
-/// Код предупреждения (бриф S1-17, Р10; замер М3): обрыв данных и отсутствие одного
-/// EOI дают `JWRN_JPEG_EOF`, целый файл — ни одного кода; коды и счёт согласованы.
+/// The warning code (brief S1-17, R10; measurement M3): a data truncation and a missing EOI give
+/// `JWRN_JPEG_EOF`, a whole file gives no code; the codes and the count agree.
 #[test]
 fn truncation_is_told_by_warning_code() {
     let img = image("mix-64x64", Pixels::Rgb);

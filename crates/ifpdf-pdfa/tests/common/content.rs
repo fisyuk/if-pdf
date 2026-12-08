@@ -1,5 +1,5 @@
-//! Синтетика проходов содержимого (`pdfa_p3a.rs`, `pdfa_p3a1b.rs`): файл из каталога,
-//! `/Pages`, страницы и `/Contents`, формы, аннотации; отчёт по части.
+//! The synthetics of the content passes (`pdfa_p3a.rs`, `pdfa_p3a1b.rs`): a file of a catalog,
+//! `/Pages`, pages and `/Contents`, forms, annotations; a report by part.
 use ifpdf_conform::{Options, Part, Report};
 use ifpdf_model::Bytes;
 use ifpdf_pdfa::check_bytes;
@@ -13,13 +13,13 @@ pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     body
 }
 
-/// Файл: каталог (1), `/Pages` (2, `pages`), страница (3, `page`), `/Contents` (4,
-/// `content`), объекты `extras` с номера 5.
+/// A file: the catalog (1), `/Pages` (2, `pages`), a page (3, `page`), `/Contents` (4, `content`),
+/// the objects `extras` from number 5.
 pub fn file(pages: &str, page: &str, content: &[u8], extras: Vec<Vec<u8>>) -> Vec<u8> {
     catalogued("", pages, page, content, extras)
 }
 
-/// [`file`] с добавкой `catalog` в словарь каталога.
+/// [`file`] with the addition `catalog` to the catalog dictionary.
 pub fn catalogued(
     catalog: &str,
     pages: &str,
@@ -27,7 +27,7 @@ pub fn catalogued(
     content: &[u8],
     extras: Vec<Vec<u8>>,
 ) -> Vec<u8> {
-    // Свой `/Contents` в `page` (массив частей) — без ключа по умолчанию.
+    // An own `/Contents` in `page` (an array of parts) — without the default key.
     let contents = if page.contains("/Contents") {
         ""
     } else {
@@ -44,7 +44,7 @@ pub fn catalogued(
     pdf(&objects, ID)
 }
 
-/// Страница со своим `/Resources` `resources`.
+/// A page with its own `/Resources` `resources`.
 pub fn page(resources: &str, content: &[u8], extras: Vec<Vec<u8>>) -> Vec<u8> {
     file(
         "",
@@ -65,7 +65,7 @@ pub fn rep(word: &str, count: usize) -> String {
     format!("{word} ").repeat(count)
 }
 
-/// Страница с аннотацией (5), `/AP /N` — `normal`, объекты вида с 6.
+/// A page with an annotation (5), `/AP /N` is `normal`, the appearance objects from 6.
 pub fn annotated(annotation: &str, normal: &str, streams: Vec<Vec<u8>>) -> Vec<u8> {
     let mut extras = vec![
         format!("<< /Type /Annot /Rect [10 10 20 20] {annotation} /AP << /N {normal} >> >>")
@@ -80,7 +80,7 @@ pub fn report(bytes: &[u8], part: &'static Part) -> Report {
         part: Some(part),
         ..Options::default()
     };
-    check_bytes(Bytes::from(bytes.to_vec()), &options).expect("проверка")
+    check_bytes(Bytes::from(bytes.to_vec()), &options).expect("check")
 }
 
 pub fn tail_of(rule: &str) -> &str {

@@ -1,9 +1,14 @@
-//! Счёт памяти плана частей (бриф S1-76, П1–П3): наклоны оценки и настоящей памяти по
-//! стадиям (`design.md` §2, Т1), фантом меток, рост `Colors::own` в счёте, счёт `decide`
-//! и `write`.
+//! Memory count of the parts plan (brief S1-76, P1–P3): slopes of the estimate and of the real
+//! memory by stages (`design.md` §2, T1), the phantom of marks, the growth of `Colors::own` in the
+//! count, the count of `decide` and `write`.
 //!
-//! Счётный распределитель — по образцу `ifpdf-content/tests/bombs.rs`; тесты этого
-//! бинарника идут по одному (`serial`): счётчик общий на процесс.
+//! The counting allocator — after the model of `ifpdf-content/tests/bombs.rs`; the tests of this
+//! binary go one at a time (`serial`): the counter is shared per process.
+//!
+//! Catches: an estimate of the parts plan that grows slower than the real memory (a structure
+//! not charged), a phantom of released marks, a count of `decide`/`write` off the real one; axes:
+//! the document family (the `families` of `slopes`) — the structure of pass P that grows with N;
+//! the stage (P, D, W) — the meter of that stage.
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
 mod support;
@@ -19,7 +24,7 @@ use ifpdf_inks::parts::{
 };
 use support::open;
 
-/// Распределитель, который считает выделенное сейчас и наибольшее.
+/// An allocator that counts what is allocated now and the largest.
 struct Counting;
 
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
@@ -34,10 +39,10 @@ fn shrink(bytes: usize) {
     CURRENT.fetch_sub(bytes, Ordering::Relaxed);
 }
 
-// SAFETY: все вызовы передаются `System` без изменений; счётчики только считают.
+// SAFETY: all calls are passed to `System` unchanged; the counters only count.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: контракт `GlobalAlloc::alloc` передаётся `System` как есть.
+        // SAFETY: the contract of `GlobalAlloc::alloc` is passed to `System` as is.
         let pointer = unsafe { System.alloc(layout) };
         if !pointer.is_null() {
             grow(layout.size());
@@ -46,7 +51,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: как у `alloc`.
+        // SAFETY: as for `alloc`.
         let pointer = unsafe { System.alloc_zeroed(layout) };
         if !pointer.is_null() {
             grow(layout.size());
@@ -55,13 +60,13 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        // SAFETY: блок выделен этим же распределителем с тем же `layout`.
+        // SAFETY: the block was allocated by this same allocator with the same `layout`.
         unsafe { System.dealloc(pointer, layout) };
         shrink(layout.size());
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        // SAFETY: как у `dealloc` и `alloc`.
+        // SAFETY: as for `dealloc` and `alloc`.
         let moved = unsafe { System.realloc(pointer, layout, size) };
         if !moved.is_null() {
             if size >= layout.size() {
@@ -79,7 +84,7 @@ static ALLOCATOR: Counting = Counting;
 
 static SERIAL: Mutex<()> = Mutex::new(());
 
-/// Тесты этого бинарника — по одному: счётчик распределителя общий.
+/// Tests of this binary — one at a time: the allocator counter is shared.
 fn serial() -> MutexGuard<'static, ()> {
     SERIAL
         .lock()
@@ -100,7 +105,7 @@ fn gray() -> Vec<Rule> {
     vec![rule(&[Side::PathFill], change)]
 }
 
-/// `PathFill` → только наложение (учёт цвета выключен).
+/// `PathFill` → overprint only (colour accounting is off).
 fn overprint() -> Vec<Rule> {
     let mut change = Change::default();
     change.overprint = Some(true);
@@ -116,7 +121,7 @@ fn one_page(content: &str, resources: &str, extra: Vec<(u32, Vec<u8>)>) -> Vec<u
     doc.bytes()
 }
 
-/// Б1: страница `i/N g /Fm0 Do` × N, `Fm0` = `0 0 1 1 re f`.
+/// B1: a page `i/N g /Fm0 Do` × N, `Fm0` = `0 0 1 1 re f`.
 fn b1(n: usize) -> Vec<u8> {
     let mut content = String::with_capacity(n * 24);
     for i in 0..n {
@@ -129,12 +134,12 @@ fn b1(n: usize) -> Vec<u8> {
     )
 }
 
-/// Б2 и Б2о: страница `0.5 g 0 0 1 1 re f` × N.
+/// B2 and B2o: a page `0.5 g 0 0 1 1 re f` × N.
 fn b2(n: usize) -> Vec<u8> {
     one_page(&"0.5 g 0 0 1 1 re f\n".repeat(n), "", Vec::new())
 }
 
-/// Б3: N форм `0.5 g 0 0 1 1 re f`, страница `/F<i> Do` × N.
+/// B3: N forms `0.5 g 0 0 1 1 re f`, a page `/F<i> Do` × N.
 fn b3(n: usize) -> Vec<u8> {
     let mut content = String::new();
     let mut names = String::new();
@@ -147,7 +152,7 @@ fn b3(n: usize) -> Vec<u8> {
     one_page(&content, &format!("<</XObject <<{names}>>>>"), extra)
 }
 
-/// Б4: `Fm0` = `0 0 1 1 re f q Q`, страница `/Fm0 Do` × N.
+/// B4: `Fm0` = `0 0 1 1 re f q Q`, a page `/Fm0 Do` × N.
 fn b4(n: usize) -> Vec<u8> {
     one_page(
         &"/Fm0 Do\n".repeat(n),
@@ -156,7 +161,7 @@ fn b4(n: usize) -> Vec<u8> {
     )
 }
 
-/// Б5: страница `/CS0 cs 0.5 scn 0 0 1 1 re f` × N, `CS0` — Separation.
+/// B5: a page `/CS0 cs 0.5 scn 0 0 1 1 re f` × N, `CS0` — Separation.
 fn b5(n: usize) -> Vec<u8> {
     one_page(
         &"/CS0 cs 0.5 scn 0 0 1 1 re f\n".repeat(n),
@@ -165,7 +170,7 @@ fn b5(n: usize) -> Vec<u8> {
     )
 }
 
-/// Изображение 1×1 `DeviceGray` 8 бит.
+/// A 1×1 `DeviceGray` 8 bit image.
 fn gray_image() -> Vec<u8> {
     stream(
         "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
@@ -174,8 +179,8 @@ fn gray_image() -> Vec<u8> {
     )
 }
 
-/// Изображения `k` из `keys`: объект `100 + k`, ресурс `/I<k>`; рисование `/I<k> Do` в
-/// порядке `keys` и словарь `/XObject`.
+/// Images `k` from `keys`: object `100 + k`, resource `/I<k>`; painting `/I<k> Do` in the order of
+/// `keys` and the `/XObject` dictionary.
 fn images(keys: &[usize]) -> (String, String, Vec<(u32, Vec<u8>)>) {
     let mut content = String::with_capacity(keys.len() * 10);
     let mut names = String::with_capacity(keys.len() * 16);
@@ -188,14 +193,14 @@ fn images(keys: &[usize]) -> (String, String, Vec<(u32, Vec<u8>)>) {
     (content, format!("<</XObject <<{names}>>>>"), extra)
 }
 
-/// Б6: страница `/I<i> Do` × N, N изображений 1×1 `DeviceGray` 8 бит.
+/// B6: a page `/I<i> Do` × N, N 1×1 `DeviceGray` 8 bit images.
 fn b6(n: usize) -> Vec<u8> {
     let (content, resources, extra) = images(&(0..n).collect::<Vec<_>>());
     one_page(&content, &resources, extra)
 }
 
-/// Худший порядок ключей (бриф П3, Т5): 0, 2, …, 20, затем 11; дальше циклом при
-/// L = 20, 30, 40, …: L+2, L+4, L+6, L+8, L+10, L+1. Первые `n` членов.
+/// The worst key order (brief P3, T5): 0, 2, …, 20, then 11; then in a cycle at L = 20, 30, 40, …:
+/// L+2, L+4, L+6, L+8, L+10, L+1. The first `n` members.
 fn worst_order(n: usize) -> Vec<usize> {
     let mut keys: Vec<usize> = (0..=10).map(|i| 2 * i).collect();
     keys.push(11);
@@ -208,21 +213,21 @@ fn worst_order(n: usize) -> Vec<usize> {
     keys
 }
 
-/// Б6х: Б6 в худшем порядке (Т5) — номера объектов, имена и порядок рисования.
+/// B6kh: B6 in the worst order (T5) — object numbers, names and painting order.
 fn b6x(n: usize) -> Vec<u8> {
     let (content, resources, extra) = images(&worst_order(n));
     one_page(&content, &resources, extra)
 }
 
-/// Б7: форма `F0` рисует `/I0 Do … /I<N−1> Do` (изображения Б6), страница — `/F0 Do`.
+/// B7: a form `F0` paints `/I0 Do … /I<N−1> Do` (the images of B6), the page — `/F0 Do`.
 fn b7(n: usize) -> Vec<u8> {
     let (content, resources, mut extra) = images(&(0..n).collect::<Vec<_>>());
     extra.push((10, form(content.as_bytes(), &resources, "")));
     one_page("/F0 Do\n", "<</XObject <</F0 10 0 R>>>>", extra)
 }
 
-/// Шрифт Type 3 с глифом `a` (`glyph`) и `/GS0` = `<</OP true>>` в `/Resources` шрифта;
-/// страница `BT /F 12 Tf (a) Tj ET` × N.
+/// A Type 3 font with the glyph `a` (`glyph`) and `/GS0` = `<</OP true>>` in the font `/Resources`;
+/// a page `BT /F 12 Tf (a) Tj ET` × N.
 fn type3_page(n: usize, glyph: &[u8]) -> Vec<u8> {
     let extra = vec![
         (
@@ -243,19 +248,19 @@ fn type3_page(n: usize, glyph: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Б8: глиф `d0` ставит наложение `gs` до первой части — место показа заводит
-/// `glyph_sets`.
+/// B8: the `d0` glyph sets the overprint `gs` before the first part — the place of the show is
+/// created by `glyph_sets`.
 fn b8(n: usize) -> Vec<u8> {
     type3_page(n, b"1000 0 d0 /GS0 gs 0 0 1 1 re f")
 }
 
-/// Б8б: Б8 без `/GS0 gs` — место показа заводит первая часть глифа.
+/// B8b: B8 without `/GS0 gs` — the place of the show is created by the first part of the glyph.
 fn b8b(n: usize) -> Vec<u8> {
     type3_page(n, b"1000 0 d0 0 0 1 1 re f")
 }
 
-/// Б9: одна часть и 4·N неиспользуемых имён `/ExtGState` `/G<i>a` … `/G<i>d` на один
-/// объект `<<>>` (блок имён входа, бриф П3, Т6).
+/// B9: one part and 4·N unused `/ExtGState` names `/G<i>a` … `/G<i>d` on one `<<>>` object (the
+/// block of the entry names, brief P3, T6).
 fn b9(n: usize) -> Vec<u8> {
     let mut names = String::with_capacity(n * 48);
     for i in 0..n {
@@ -270,15 +275,15 @@ fn b9(n: usize) -> Vec<u8> {
     )
 }
 
-/// `Image` → `CmykFromGray` (как `bomb_many_images`).
+/// `Image` → `CmykFromGray` (as `bomb_many_images`).
 fn cmyk_images() -> Vec<Rule> {
     let mut change = Change::default();
     change.color = Some(NewColor::CmykFromGray);
     vec![rule(&[Side::Image], change)]
 }
 
-/// N форм, у каждой `/Im0 Do` (общее изображение 1×1 `DeviceGray` в её `/Resources`),
-/// страница `/F<i> Do` × N.
+/// N forms, each with `/Im0 Do` (a shared 1×1 `DeviceGray` image in its `/Resources`), a page
+/// `/F<i> Do` × N.
 fn images_in_forms(n: usize) -> Vec<u8> {
     let mut content = String::new();
     let mut names = String::new();
@@ -302,9 +307,9 @@ fn images_in_forms(n: usize) -> Vec<u8> {
     one_page(&content, &format!("<</XObject <<{names}>>>>"), extra)
 }
 
-/// N форм, у каждой показ `(a) Tj` шрифтом Type 3 (общий шрифт в её `/Resources`),
-/// страница `/F<i> Do` × N. Глиф `a` — `1000 0 d0` без рисований: рост `own` от показа
-/// забирает только `take_own` показа, рисования глифа его не подбирают.
+/// N forms, each with a show `(a) Tj` by a Type 3 font (a shared font in its `/Resources`), a page
+/// `/F<i> Do` × N. The glyph `a` — `1000 0 d0` without paintings: the growth of `own` from the show
+/// is taken only by the show's `take_own`, the glyph paintings do not pick it up.
 fn type3_in_forms(n: usize) -> Vec<u8> {
     let mut content = String::new();
     let mut names = String::new();
@@ -329,35 +334,35 @@ fn type3_in_forms(n: usize) -> Vec<u8> {
     one_page(&content, &format!("<</XObject <<{names}>>>>"), extra)
 }
 
-/// Замер одного документа (Т1): оценки и настоящая память по стадиям.
+/// Measurement of one document (T1): estimates and real memory by stages.
 #[derive(Clone, Copy, Debug)]
 struct Measured {
     probe: MemProbe,
     real_p: isize,
     real_d: isize,
-    /// Наибольший из пиков `write` до вызова `taken_names` и после него (Т1).
+    /// The largest of the `write` peaks before the call of `taken_names` and after it (T1).
     real_w: isize,
-    /// Пик вызова `taken_names` (Т4): печатается, не утверждается.
+    /// The peak of the call `taken_names` (T4): printed, not asserted.
     call_w: isize,
-    /// Настоящая память, которую держит итог прохода (`CURRENT` в `between`).
+    /// The real memory held by the total of the pass (`CURRENT` in `between`).
     kept_p: isize,
 }
 
-/// Прогон `Interpreter` с `NoSink` по всем страницам свежего документа: пик и остаток
-/// после отпущенного интерпретатора (кэш документа), от `CURRENT` перед прогоном.
+/// A run of `Interpreter` with `NoSink` over all pages of a fresh document: the peak and the
+/// remainder after the released interpreter (the document cache), from `CURRENT` before the run.
 fn nosink(bytes: &[u8]) -> (usize, usize) {
     let doc = open(bytes);
     let base = CURRENT.load(Ordering::Relaxed);
     PEAK.store(base, Ordering::Relaxed);
     {
         let interpreter = ifpdf_content::Interpreter::new(&doc, ifpdf_content::Options::default())
-            .expect("интерпретатор")
+            .expect("interpreter")
             .value;
         for number in 1..=doc.page_count() {
-            let page = doc.page(number).expect("страница").expect("есть");
+            let page = doc.page(number).expect("page").expect("present");
             interpreter
                 .run(&page, &mut ifpdf_content::NoSink)
-                .expect("прогон");
+                .expect("run");
         }
     }
     let peak = PEAK.load(Ordering::Relaxed).saturating_sub(base);
@@ -371,8 +376,8 @@ fn measure(bytes: &[u8], rules: &[Rule]) -> Measured {
     let doc = open(bytes);
     let base = CURRENT.load(Ordering::Relaxed);
     PEAK.store(base, Ordering::Relaxed);
-    // Пики отрезков между вызовами `between`: проход, `decide`, `write` до вызова
-    // `taken_names`, сам вызов; последний отрезок — после цикла.
+    // Peaks of the segments between the `between` calls: the pass, `decide`, `write` up to the call
+    // of `taken_names`, the call itself; the last segment — after the loop.
     let mut peaks = [0usize; 4];
     let mut calls = 0;
     let mut kept = 0;
@@ -386,9 +391,9 @@ fn measure(bytes: &[u8], rules: &[Rule]) -> Measured {
         calls += 1;
         PEAK.store(CURRENT.load(Ordering::Relaxed), Ordering::Relaxed);
     };
-    let probe = memory_probe(&doc, rules, &Limits::default(), &mut between).expect("замер");
+    let probe = memory_probe(&doc, rules, &Limits::default(), &mut between).expect("measurement");
     let tail = PEAK.load(Ordering::Relaxed).saturating_sub(base);
-    assert_eq!(calls, 4, "between — четыре раза");
+    assert_eq!(calls, 4, "between — four times");
     drop(doc);
     let rest = nosink_rest as isize;
     Measured {
@@ -401,27 +406,30 @@ fn measure(bytes: &[u8], rules: &[Rule]) -> Measured {
     }
 }
 
-/// Семейство: имя, документ по N, правила.
+/// Family: name, document by N, rules.
 type Family = (&'static str, fn(usize) -> Vec<u8>, Vec<Rule>);
 
-const N1: usize = 15_360;
-const N2: usize = 30_720;
+/// The two sizes of every family (S1-81-P7, audit B3): 15·2ᵏ with `N2 = 2·N1`, so the `Vec`
+/// capacities of both sizes keep the same ratio; 1,920/3,840 (before: 15,360/30,720, 15 times the
+/// time). The pair corridor (16 B) is absolute: a smaller N weighs fixed noise more per unit.
+const N1: usize = 1_920;
+const N2: usize = 3_840;
 
-/// Наклон на единицу N.
+/// Slope per unit of N.
 fn slope(a: isize, b: isize) -> f64 {
     (b - a) as f64 / (N2 - N1) as f64
 }
 
-/// Строка таблицы: семейство и наклоны по стадиям.
+/// A table row: the family and the slopes by stages.
 struct Slopes {
     family: &'static str,
     at: [Measured; 2],
-    /// Наклоны оценки и настоящей памяти: P, D, W.
+    /// Slopes of the estimate and of the real memory: P, D, W.
     est: [f64; 3],
     real: [f64; 3],
     call_w: f64,
     kept_p: f64,
-    /// Приращения без утверждения: `decide_peak − pass_end`, `real_D − kept_P`.
+    /// Increments without assertion: `decide_peak − pass_end`, `real_D − kept_P`.
     est_dp: f64,
     real_dp: f64,
 }
@@ -446,19 +454,19 @@ fn slopes_of(family: &'static str, doc: fn(usize) -> Vec<u8>, rules: &[Rule]) ->
     }
 }
 
-/// Стадии коридора: P, D и W утверждаются для всех семейств, кроме `PAIR_ONLY` (бриф П3,
-/// шаг 1).
+/// Stages of the corridor: P, D and W are asserted for all families except `PAIR_ONLY` (brief P3,
+/// step 1).
 const STAGES: [&str; 3] = ["P", "D", "W"];
 
-/// Семейства только для пары, без коридора (бриф П3, Т7).
+/// Families for the pair only, without a corridor (brief P3, T7).
 const PAIR_ONLY: [&str; 1] = ["Б8б"];
 
-/// Пары (бриф П3, Т7): документы различаются на единицу N одной структурой;
-/// Δs_est_P ≥ Δs_real_P − 16 Б.
+/// Pairs (brief P3, T7): the documents differ by a unit of N in one structure; Δs_est_P ≥ Δs_real_P
+/// − 16 B.
 const PAIRS: [(&str, &str); 2] = [("Б7", "Б6"), ("Б8", "Б8б")];
 
-/// Наклоны оценки и настоящей памяти по стадиям (`design.md` §2): таблица печатается
-/// после всех замеров.
+/// Slopes of the estimate and of the real memory by stages (`design.md` §2): the table is printed
+/// after all measurements.
 #[test]
 fn slopes() {
     let _serial = serial();
@@ -519,15 +527,15 @@ fn slopes() {
             row.real_dp
         );
     }
-    // Пары (Т7): разность наклонов P.
+    // Pairs (T7): the difference of the P slopes.
     let row = |name: &str| {
         rows.iter()
             .find(|r| r.family == name)
-            .expect("семейство пары")
+            .expect("family of the pair")
     };
     let mut failures = Vec::new();
     println!();
-    println!("| Пара | Δs_est_P | Δs_real_P | Δs_est_D | Δs_real_D | Δs_est_W | Δs_real_W |");
+    println!("| Pair | Δs_est_P | Δs_real_P | Δs_est_D | Δs_real_D | Δs_est_W | Δs_real_W |");
     println!("|---|---|---|---|---|---|---|");
     for (a, b) in PAIRS {
         let (a, b) = (row(a), row(b));
@@ -539,17 +547,18 @@ fn slopes() {
         );
         if est[0] < real[0] - 16.0 {
             failures.push(format!(
-                "пара ({}, {}): Δs_est_P {:.1} ниже Δs_real_P {:.1} − 16",
+                "pair ({}, {}): Δs_est_P {:.1} below Δs_real_P {:.1} − 16",
                 a.family, b.family, est[0], real[0]
             ));
         }
     }
-    // Коридор (`design.md` §2): оценка не ниже настоящей, ложный отказ не раньше чем вдвое.
+    // The corridor (`design.md` §2): the estimate is not below the real one, a false refusal not
+    // earlier than twice.
     for row in rows.iter().filter(|r| !PAIR_ONLY.contains(&r.family)) {
         for ((stage, est), real) in STAGES.iter().zip(row.est).zip(row.real) {
             if !(est >= real - 16.0 && est <= 2.0 * real + 64.0) {
                 failures.push(format!(
-                    "{}: s_est_{stage} {est:.1} вне коридора s_real_{stage} {real:.1}",
+                    "{}: s_est_{stage} {est:.1} outside the corridor s_real_{stage} {real:.1}",
                     row.family
                 ));
             }
@@ -565,7 +574,7 @@ fn limited(memory: usize) -> Limits {
     }
 }
 
-/// Код отказа плана или `None` — план есть.
+/// The refusal code of the plan or `None` — there is a plan.
 fn refused(bytes: Vec<u8>, rules: Vec<Rule>, limits: Limits) -> Option<String> {
     support::within(60, move || {
         plan(&open(&bytes), &rules, &limits)
@@ -574,37 +583,37 @@ fn refused(bytes: Vec<u8>, rules: Vec<Rule>, limits: Limits) -> Option<String> {
     })
 }
 
-/// Фантом (бриф П1, п. 2): метки кадра, покинутого после последнего рисования, выходят
-/// из оценки вместе с кадром.
+/// Phantom (brief P1, item 2): the marks of a frame left after the last painting go out of the
+/// estimate together with the frame.
 #[test]
 fn tail_marks_released() {
     let _serial = serial();
-    // (а) Форма `… f q Q` × 10⁵: настоящая память не растёт.
+    // (a) A form `… f q Q` × 10⁵: the real memory does not grow.
     let bytes = one_page(
         &"/Fm0 Do\n".repeat(100_000),
         "<</XObject <</Fm0 10 0 R>>>>",
         vec![(10, form(b"0 0 1 1 re f q Q", "", ""))],
     );
-    assert_eq!(refused(bytes, gray(), limited(4 << 20)), None, "(а)");
-    // (б) 8 страниц: метки страницы — настоящая память (4·10⁴ × 48 Б = 1,92 МБ), но
-    // с концом страницы выходят из оценки.
+    assert_eq!(refused(bytes, gray(), limited(4 << 20)), None, "(a)");
+    // (b) 8 pages: the page marks are real memory (4·10⁴ × 48 B = 1.92 MB), but with the end of the
+    // page they go out of the estimate.
     let content = format!("0 0 1 1 re f\n{}", "q Q\n".repeat(20_000));
     let page = Page::new(content.as_bytes(), "").extra(" /MediaBox [0 0 100 100]");
     let bytes = Doc::new(vec![page; 8]).bytes();
-    assert_eq!(refused(bytes, gray(), limited(4 << 20)), None, "(б)");
+    assert_eq!(refused(bytes, gray(), limited(4 << 20)), None, "(b)");
 }
 
-/// `own_held` прохода на N = 1 000: не меньше N·48 и не больше (N + 2)·60 (60 Б —
-/// начисление одной записи `Colors::own`: 48 + `size_of::<(ObjId, bool)>()`).
+/// `own_held` of the pass at N = 1,000: not less than N·48 and not more than (N + 2)·60 (60 B — the
+/// charge of one `Colors::own` record: 48 + `size_of::<(ObjId, bool)>()`).
 fn own_held(bytes: &[u8], rules: &[Rule]) -> usize {
     let doc = open(bytes);
     memory_probe(&doc, rules, &Limits::default(), &mut || {})
-        .expect("замер")
+        .expect("measurement")
         .own_held
 }
 
-/// Рост `Colors::own` забирается после `side_color` у рисования (а), после `image_use` (б)
-/// и после `side_color` у показа Type 3 (в).
+/// The growth of `Colors::own` is taken after `side_color` at a painting (a), after `image_use` (b)
+/// and after `side_color` at a Type 3 show (v).
 #[test]
 fn own_taken() {
     let _serial = serial();
@@ -626,60 +635,62 @@ fn own_taken() {
     check(own_held(&type3_in_forms(N), &text), "(в)");
 }
 
-/// Счёт `decide` и `write` (бриф П2, шаг 6): предел между пиком прохода и пиком
-/// `decide` даёт `pdf.limit` стадии «решение»; предел не ниже пиков `decide` и `write` —
-/// план.
+/// The count of `decide` and `write` (brief P2, step 6): a limit between the peak of the pass and
+/// the peak of `decide` gives `pdf.limit` of the stage 'decision'; a limit not below the peaks of
+/// `decide` and `write` — a plan.
 #[test]
 fn dw_limit() {
     let _serial = serial();
     support::within(60, || {
         let bytes = b2(10_000);
-        let probe =
-            memory_probe(&open(&bytes), &gray(), &Limits::default(), &mut || {}).expect("замер");
+        let probe = memory_probe(&open(&bytes), &gray(), &Limits::default(), &mut || {})
+            .expect("measurement");
         assert!(
             probe.decide_peak > probe.pass_peak,
-            "decide_peak {} не выше pass_peak {}",
+            "decide_peak {} not above pass_peak {}",
             probe.decide_peak,
             probe.pass_peak
         );
         let between = probe.pass_peak + (probe.decide_peak - probe.pass_peak) / 2;
         let Err(err) = plan(&open(&bytes), &gray(), &limited(between)) else {
-            panic!("предел между пиками прохода и decide — отказ");
+            panic!("a limit between the pass and decide peaks — a refusal");
         };
         assert_eq!(err.code, "pdf.limit", "{}", err.text);
         for part in ["plan memory estimate", "exhausted: ", "(decision)"] {
-            assert!(err.text.contains(part), "нет «{part}»: {}", err.text);
+            assert!(err.text.contains(part), "no '{part}': {}", err.text);
         }
         let enough = probe.decide_peak.max(probe.write_peak);
-        plan(&open(&bytes), &gray(), &limited(enough)).expect("предел не ниже пиков — план");
+        plan(&open(&bytes), &gray(), &limited(enough))
+            .expect("a limit not below the peaks — a plan");
     });
 }
 
-/// Снятие итога прохода в конце `decide` (бриф П2, п. 3): `released` — итог прохода без
-/// начисленного через канон определений; определение пространства изображения входит в
-/// `defs_held`.
+/// Release of the total of the pass at the end of `decide` (brief P2, item 3): `released` — the
+/// total of the pass without what was charged through the canon of definitions; the definition of
+/// an image space goes into `defs_held`.
 #[test]
 fn released() {
     let _serial = serial();
     const N: usize = 1_000;
     let content = "/CS0 cs 0.5 scn 0 0 1 1 re f\n".repeat(N);
     let probe_of = |bytes: &[u8]| {
-        memory_probe(&open(bytes), &gray(), &Limits::default(), &mut || {}).expect("замер")
+        memory_probe(&open(bytes), &gray(), &Limits::default(), &mut || {}).expect("measurement")
     };
-    // Б5: рост канона — только `reserve`.
+    // B5: the growth of the canon — `reserve` only.
     let b5 = probe_of(&b5(N));
-    assert!(b5.defs_held > 0, "Б5: defs_held 0");
+    assert!(b5.defs_held > 0, "B5: defs_held 0");
     assert!(
         b5.defs_held <= b5.pass_end,
-        "Б5: defs_held {} больше pass_end {}",
+        "B5: defs_held {} above pass_end {}",
         b5.defs_held,
         b5.pass_end
     );
-    assert_eq!(b5.released, b5.pass_end - b5.defs_held, "Б5: released");
-    // Б5 и `/Im0 Do`: изображение 1×1, `/ColorSpace` — Separation с другим именем, тем же
-    // запасным и той же функцией: канон не растёт, новое определение — цена `intern`. Его
-    // заводит `space_defs` поиска `XObject` (`reserve`); `def_of` пути `image_def` встречает
-    // его готовым, прямого роста нет (`measurements.md` §8, откат rb5b).
+    assert_eq!(b5.released, b5.pass_end - b5.defs_held, "B5: released");
+    // B5 and `/Im0 Do`: a 1×1 image, `/ColorSpace` — a Separation with another name, the same
+    // alternate and the same function: the canon does not grow, the new definition is the price of
+    // `intern`. It is created by `space_defs` of the `XObject` lookup (`reserve`); `def_of` of the
+    // path `image_def` meets it ready, there is no direct growth (`measurements.md` §8, rollback
+    // rb5b).
     let image = stream(
         &format!(
             "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace {} \
@@ -699,11 +710,11 @@ fn released() {
     assert_eq!(
         with_image.released,
         with_image.pass_end - with_image.defs_held,
-        "с изображением: released"
+        "with an image: released"
     );
     assert!(
         with_image.defs_held >= b5.defs_held + 3 * 48,
-        "с изображением: defs_held {} против Б5 {}",
+        "with an image: defs_held {} against B5 {}",
         with_image.defs_held,
         b5.defs_held
     );

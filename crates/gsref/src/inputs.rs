@@ -1,19 +1,18 @@
-//! Список входов и хранилище входов (бриф, Р11).
+//! List of inputs and the input store (brief, R11).
 //!
-//! Список — TSV, строки `путь[\tметка[\tстраницы[\tтеги[\tsha256]]]]`; строки с `#` и
-//! лишние столбцы пропускаются, поэтому `baseline.tsv` служит списком. Вход копируется в
-//! хранилище как `<sha256>.pdf`; если sha256 задан и файл в хранилище есть, исходный путь
-//! не читается.
+//! The list is a TSV, lines `path[\tlabel[\tpages[\ttags[\tsha256]]]]`; lines with `#` and extra
+//! columns are skipped, so `baseline.tsv` serves as a list. An input is copied to the store as
+//! `<sha256>.pdf`; if sha256 is given and the file is in the store, the source path is not read.
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{Error, Input, hex, parse_sha256, sha256};
 
-/// Строка списка.
+/// A line of the list.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Row {
-    /// Номер строки в файле, с 1.
+    /// Line number in the file, from 1.
     pub line: usize,
     pub path: PathBuf,
     pub label: Option<String>,
@@ -23,7 +22,7 @@ pub struct Row {
 }
 
 impl Row {
-    /// Имя строки в отчёте: метка, иначе путь.
+    /// Name of the line in the report: the label, otherwise the path.
     pub fn name(&self) -> String {
         self.label
             .clone()
@@ -31,10 +30,10 @@ impl Row {
     }
 }
 
-/// Самое большое число страниц одной строки.
+/// The largest number of pages of one line.
 const MAX_PAGES: usize = 10_000;
 
-/// Разбор списка. Относительный путь — от папки списка.
+/// Parsing the list. A relative path is from the directory of the list.
 pub fn parse_list(text: &str, base: &Path) -> Result<Vec<Row>, Error> {
     let mut rows = Vec::new();
     for (number, line) in text.lines().enumerate() {
@@ -42,11 +41,11 @@ pub fn parse_list(text: &str, base: &Path) -> Result<Vec<Row>, Error> {
         if line.trim().is_empty() || line.starts_with('#') {
             continue;
         }
-        let bad = |what: &str| Error::new("args", format!("список, строка {line_no}: {what}"));
+        let bad = |what: &str| Error::new("args", format!("list, line {line_no}: {what}"));
         let mut columns = line.split('\t');
         let path = columns.next().unwrap_or_default();
         if path.is_empty() {
-            return Err(bad("пустой путь"));
+            return Err(bad("empty path"));
         }
         let label = columns.next().filter(|s| !s.is_empty()).map(str::to_string);
         let pages = parse_pages(columns.next().unwrap_or_default()).map_err(|e| bad(&e))?;
@@ -60,7 +59,7 @@ pub fn parse_list(text: &str, base: &Path) -> Result<Vec<Row>, Error> {
             .collect();
         let sha256 = match columns.next().unwrap_or_default() {
             "" => None,
-            text => Some(parse_sha256(text).ok_or_else(|| bad("sha256 не из 64 цифр"))?),
+            text => Some(parse_sha256(text).ok_or_else(|| bad("sha256 is not 64 digits"))?),
         };
         rows.push(Row {
             line: line_no,
@@ -74,7 +73,7 @@ pub fn parse_list(text: &str, base: &Path) -> Result<Vec<Row>, Error> {
     Ok(rows)
 }
 
-/// `1` (по умолчанию) или `1-3,5`.
+/// `1` (default) or `1-3,5`.
 pub fn parse_pages(text: &str) -> Result<Vec<u32>, String> {
     if text.trim().is_empty() {
         return Ok(vec![1]);
@@ -87,7 +86,7 @@ pub fn parse_pages(text: &str) -> Result<Vec<u32>, String> {
                 .parse::<u32>()
                 .ok()
                 .filter(|&n| n >= 1)
-                .ok_or_else(|| format!("страница «{s}»"))
+                .ok_or_else(|| format!("page '{s}'"))
         };
         let (first, last) = match part.split_once('-') {
             Some((a, b)) => (number(a)?, number(b)?),
@@ -97,7 +96,7 @@ pub fn parse_pages(text: &str) -> Result<Vec<u32>, String> {
             }
         };
         if first > last {
-            return Err(format!("диапазон «{part}»"));
+            return Err(format!("range '{part}'"));
         }
         for page in first..=last {
             if pages.len() >= MAX_PAGES {
@@ -109,18 +108,19 @@ pub fn parse_pages(text: &str) -> Result<Vec<u32>, String> {
     Ok(pages)
 }
 
-/// Хранилище входов `<папка>/<sha256>.pdf`.
+/// Input store `<directory>/<sha256>.pdf`.
 #[derive(Debug)]
 pub struct Store {
     pub dir: PathBuf,
     counter: AtomicU64,
 }
 
-/// Итог поиска входа.
+/// Result of looking up an input.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Resolved {
     Ready(Input),
-    /// sha256 исходного файла ≠ столбцу списка, а в хранилище входа нет (`input.changed`).
+    /// The sha256 of the source file ≠ the column of the list, and the store has no input
+    /// (`input.changed`).
     Changed {
         actual: [u8; 32],
     },
@@ -135,7 +135,7 @@ impl Store {
         if dir.to_string_lossy().contains(['%', ':']) {
             return Err(Error::new(
                 "args",
-                format!("путь хранилища входов с `%` или `:`: {}", dir.display()),
+                format!("the input store path has `%` or `:`: {}", dir.display()),
             ));
         }
         Ok(Self {
@@ -148,7 +148,7 @@ impl Store {
         self.dir.join(format!("{}.pdf", hex(sha)))
     }
 
-    /// Найти вход строки в хранилище или положить его туда.
+    /// Find the input of a line in the store or put it there.
     pub fn resolve(&self, row: &Row) -> Result<Resolved, Error> {
         let ready = |sha: [u8; 32], path: PathBuf| {
             Resolved::Ready(Input {
@@ -166,10 +166,7 @@ impl Store {
                 if sha256(&bytes) != sha {
                     return Err(Error::new(
                         "inputs",
-                        format!(
-                            "хранилище входов: {} не равен своему имени",
-                            stored.display()
-                        ),
+                        format!("input store: {} is not equal to its name", stored.display()),
                     ));
                 }
                 return Ok(ready(sha, stored));
@@ -178,7 +175,7 @@ impl Store {
         let bytes = fs::read(&row.path).map_err(|e| {
             Error::new(
                 "args",
-                format!("список, строка {}: {}: {e}", row.line, row.path.display()),
+                format!("list, line {}: {}: {e}", row.line, row.path.display()),
             )
         })?;
         let actual = sha256(&bytes);
@@ -187,16 +184,14 @@ impl Store {
         }
         let stored = self.path_of(&actual);
         if stored.is_file() {
-            // Копия в хранилище сверяется и без столбца sha256 (ревью диффа, решение 8).
+            // The copy in the store is checked even without the sha256 column (diff review,
+            // decision 8).
             let copy = fs::read(&stored)
                 .map_err(|e| Error::new("inputs", format!("{}: {e}", stored.display())))?;
             if sha256(&copy) != actual {
                 return Err(Error::new(
                     "inputs",
-                    format!(
-                        "хранилище входов: {} не равен своему имени",
-                        stored.display()
-                    ),
+                    format!("input store: {} is not equal to its name", stored.display()),
                 ));
             }
         } else {
@@ -249,8 +244,8 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let source = dir.join("a.pdf");
         fs::write(&source, b"%PDF-1.7 a").unwrap();
-        // Хранилище собирается без `Store::open`: тест проверяет `resolve`, а `open`
-        // запрещает `:` в пути, который на Windows есть всегда (`C:`) (бриф S0-15).
+        // The store is assembled without `Store::open`: the test checks `resolve`, and `open`
+        // forbids `:` in the path, which is always present on Windows (`C:`) (brief S0-15).
         let store = Store {
             dir: dir.join("store"),
             counter: AtomicU64::new(0),

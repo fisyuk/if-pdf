@@ -1,4 +1,4 @@
-//! Байты файла без копий: общий буфер и диапазоны в нём.
+//! File bytes without copies: a shared buffer and ranges in it.
 use std::fmt;
 use std::ops::{Deref, Range};
 use std::sync::Arc;
@@ -19,8 +19,8 @@ impl Bytes {
 }
 
 impl Bytes {
-    /// Хвост этих байтов с `from` без копии: файл с мусором перед `%PDF-` читается со
-    /// смещениями от `%` (ISO 32000-2 §7.5.2).
+    /// The tail of these bytes from `from` without a copy: a file with garbage before `%PDF-` is
+    /// read with offsets from `%` (ISO 32000-2 §7.5.2).
     pub(crate) fn tail(&self, from: usize) -> Bytes {
         Bytes(Arc::new(Tail {
             bytes: self.clone(),

@@ -1,6 +1,7 @@
-//! Занятые имена ресурсов (бриф S1-26, Р12, A4): объединение имён ресурсов и
-//! содержимого страниц и имена, которые достижимые потоки берут у страницы. Те же случаи
-//! с надпечаткой (`place`) — в продукте, `pdfe-overlay/tests/names.rs` (бриф S1-62, П-Д2).
+//! The taken resource names (brief S1-26, R12, A4): the union of the names of the resources and of
+//! the content of the pages and the names that the reachable streams take from the page. The same
+//! cases with an overlay (`place`) are in the product, `pdfe-overlay/tests/names.rs` (brief S1-62,
+//! P-D2).
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,7 +10,8 @@ use common::{build, form, open, run, stream};
 use ifpdf_content::edit::{plan_pages, taken_names};
 use ifpdf_model::{Category, ErrorKind, Name};
 
-/// Документ: каталог 1, узел 2, страницы 3 и 4 с содержимым 5 и 6; `objects` — прочее.
+/// A document: the catalog 1, the node 2, the pages 3 and 4 with the content 5 and 6; `objects` are
+/// the rest.
 fn two_pages(first: (&str, &[u8]), second: (&str, &[u8]), objects: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut all = BTreeMap::new();
     all.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
@@ -64,12 +66,13 @@ fn union_of_resources_content_and_borrowed() {
             ),
         ],
     );
-    // Страница 1: ресурс F1 и имя без ресурса F9.
+    // Page 1: the resource F1 and the name without a resource F9.
     assert_eq!(
         taken(&bytes, &[1]),
         set(&[(Category::Font, "F1"), (Category::Font, "F9")])
     );
-    // Страница 2: ресурс X1 и F1, которого нет в ресурсах формы; F2 у формы свой.
+    // Page 2: the resource X1 and F1, which is not in the resources of the form; F2 is the form's
+    // own.
     assert_eq!(
         taken(&bytes, &[2]),
         set(&[(Category::XObject, "X1"), (Category::Font, "F1")])
@@ -82,13 +85,13 @@ fn union_of_resources_content_and_borrowed() {
             (Category::XObject, "X1"),
         ])
     );
-    // Номер вне диапазона — ошибка вызова.
+    // A number out of range is a call error.
     let error = taken_names(&open(&bytes), &[3]).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Argument);
 }
 
-/// Форма без `/Resources` отдаёт странице все свои имена; вложенная — тоже; имя, которое
-/// есть в ресурсах формы, — нет.
+/// A form without `/Resources` gives the page all its names; a nested one too; a name that is in
+/// the resources of the form does not.
 #[test]
 fn forms_without_resources_borrow_from_the_page() {
     let bytes = two_pages(
@@ -119,8 +122,8 @@ fn forms_without_resources_borrow_from_the_page() {
     );
 }
 
-/// `/AP` аннотаций (`/N` и состояния `/D`), группы мягких масок, узоры, процедуры
-/// глифов Type 3: их имена без своего ресурса заняты у страницы.
+/// The `/AP` of annotations (`/N` and the `/D` states), soft mask groups, patterns, Type 3 glyph
+/// procedures: their names without a resource of their own are taken from the page.
 #[test]
 fn appearances_masks_patterns_and_type3() {
     let page = "/Annots [40 0 R] /Resources << /ExtGState << /GS1 41 0 R >> \
@@ -184,8 +187,7 @@ fn appearances_masks_patterns_and_type3() {
     );
 }
 
-/// Форма, которая зовёт сама себя, и форма, общая у двух страниц, — обход конечен, без
-/// повторов.
+/// A form that calls itself and a form shared by two pages: the walk is finite, without repeats.
 #[test]
 fn cycles_and_shared_forms() {
     let bytes = two_pages(
@@ -206,13 +208,13 @@ fn cycles_and_shared_forms() {
     );
 }
 
-/// Форма без `/Resources` на двух страницах с разными `/CS0` (ревью безопасности): её
-/// встроенное изображение читается по ресурсам страницы, и имена каждой страницы —
-/// свои; обход страниц в любом порядке даёт одно объединение.
+/// A form without `/Resources` on two pages with different `/CS0` (security review): its inline
+/// image is read by the resources of the page, and the names of each page are its own; a walk of
+/// the pages in any order gives one union.
 #[test]
 fn form_without_resources_reads_each_page() {
-    // 1 компонента — данные `abcdef`, дальше `/F7 1 Tf`; 3 компоненты — данные
-    // `abcdef EI /F7 1 Tf` (18 байт), имени нет.
+    // 1 component: the data `abcdef`, then `/F7 1 Tf`; 3 components: the data `abcdef EI /F7 1 Tf`
+    // (18 bytes), no name.
     let gray = "/Resources << /ColorSpace << /CS0 [/CalGray << /WhitePoint [0.9505 1 1.089] >>] >> \
                 /XObject << /X1 20 0 R >> >>";
     let rgb = "/Resources << /ColorSpace << /CS0 [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> \
@@ -238,7 +240,8 @@ fn form_without_resources_reads_each_page() {
     assert_eq!(taken(&bytes, &[1, 2]), set(&first));
 }
 
-/// Имена `Do`, которых интерпретатор не нашёл на первой странице, и число входов в формы.
+/// The `Do` names that the interpreter did not find on the first page, and the number of entries
+/// into forms.
 fn interpreter_view(bytes: &[u8]) -> (BTreeSet<Name>, usize) {
     let (outcome, sink) = run(bytes);
     let missing = outcome
@@ -259,17 +262,18 @@ fn interpreter_view(bytes: &[u8]) -> (BTreeSet<Name>, usize) {
     (missing, forms)
 }
 
-/// Пространство `/CS0` встроенного изображения в форме со своими `/Resources`, где его
-/// нет, берётся у вызывающих, от ближнего к странице, как у интерпретатора (решение
-/// 2026-11-28; ревью диффа посадки 2, п. 3): граница данных изображения у сканера та же,
-/// имена `Do` за ним, которых интерпретатор не нашёл, заняты — и у плана изоляции.
+/// The `/CS0` space of an inline image in a form with its own `/Resources` that lack it is taken
+/// from the callers, starting from the nearest to the page, as the interpreter does (decision
+/// 2026-11-28; diff review of part 2, item 3): the data boundary of the image is the same in the
+/// scanner, the `Do` names after it that the interpreter did not find are taken: also in the
+/// isolation plan.
 #[test]
 fn inline_space_from_callers() {
     let rgb = "[/CalRGB << /WhitePoint [0.9505 1 1.089] >>]";
     let gray = "[/CalGray << /WhitePoint [0.9505 1 1.089] >>]";
-    // (а) Форма у страницы (проба ревьюера): 3 компоненты страницы — данные
-    // `a EI (bcd`, дальше `/pdfe1 Do`; поиск `EI` кончил бы данные на `a` и потерял имя
-    // в оборванной строке.
+    // (a) A form on the page (the reviewer's probe): the page's 3 components: the data `a EI (bcd`,
+    // then `/pdfe1 Do`; a search for `EI` would end the data at `a` and lose the name in the
+    // cut-off string.
     let direct = two_pages(
         (
             &format!("/Resources << /ColorSpace << /CS0 {rgb} >> /XObject << /X1 20 0 R >> >>"),
@@ -285,9 +289,9 @@ fn inline_space_from_callers() {
             ),
         )],
     );
-    // (б) Цепочка страница → форма 20 (свой `/CS0`, 1 компонента) → форма 21 без `/CS0`:
-    // ближний вызывающий даёт 3 байта `EI(`, дальше `/N1 Do`; страница (3 компоненты) —
-    // 9 байт `EI( EI /N` и `1 Do`; поиск `EI` — оборванную строку.
+    // (b) The chain page → form 20 (its own `/CS0`, 1 component) → form 21 without `/CS0`: the
+    // nearest caller gives 3 bytes `EI(`, then `/N1 Do`; the page (3 components) gives 9 bytes `EI(
+    // EI /N` and `1 Do`; a search for `EI` gives a cut-off string.
     let nested = two_pages(
         (
             &format!("/Resources << /ColorSpace << /CS0 {rgb} >> /XObject << /A 20 0 R >> >>"),
@@ -325,8 +329,8 @@ fn inline_space_from_callers() {
             "{name}: {taken:?}"
         );
     }
-    // План изоляции с занятыми именами (его берёт надпечатка продукта) чужую ссылку не
-    // «чинит»: имя `pdfe1` занято.
+    // The isolation plan with taken names (the product overlay takes it) does not 'repair' a
+    // foreign reference: the name `pdfe1` is taken.
     let plans = plan_pages(&open(&direct), &[1], true, true).unwrap();
     assert!(
         plans[0].taken.contains(&Name::new("pdfe1")),
@@ -335,10 +339,10 @@ fn inline_space_from_callers() {
     );
 }
 
-/// Форма со своими `/Resources` без `/CS0` на двух страницах с разными `/CS0`: итог,
-/// найденный у вызывающих, берётся из кеша вызова только при тех же ответах — имена
-/// каждой страницы свои, обход в любом порядке даёт одно объединение (ревью диффа
-/// посадки 2, п. 3; ревью безопасности, п. 2).
+/// A form with its own `/Resources` without `/CS0` on two pages with different `/CS0`: the outcome
+/// found among the callers is taken from the call cache only with the same answers: the names of
+/// each page are its own, a walk in any order gives one union (diff review of part 2, item 3;
+/// security review, item 2).
 #[test]
 fn borrowed_inline_space_follows_each_page() {
     let gray = "/Resources << /ColorSpace << /CS0 [/CalGray << /WhitePoint [0.9505 1 1.089] >>] \
@@ -366,9 +370,9 @@ fn borrowed_inline_space_follows_each_page() {
     assert_eq!(taken(&bytes, &[1, 2]), set(&first));
 }
 
-/// Цепочка вложенных форм глубже предела интерпретатора (`Limits::depth`, 1 024) —
-/// `Limit` у `taken_names` и у плана изоляции с занятыми именами (ревью безопасности
-/// посадки 2, п. 3); цепочка в 1 000 — без отказа.
+/// A chain of nested forms deeper than the interpreter limit (`Limits::depth`, 1,024): `Limit` for
+/// `taken_names` and for the isolation plan with taken names (security review of part 2, item 3); a
+/// chain of 1,000: no refusal.
 #[test]
 fn nesting_deeper_than_the_interpreter_is_a_limit() {
     for (count, deep) in [(1_000u32, false), (1_100, true)] {
@@ -410,9 +414,9 @@ fn nesting_deeper_than_the_interpreter_is_a_limit() {
     }
 }
 
-/// Т4 посадки Ц6 S1-50: F2 без `/Resources` в X3 со своим `/F5`, в F2 `/F5 1 Tf` — имя
-/// занято у страницы, есть ли `/F5` у страницы или нет (страница ищется первой, затем
-/// вызывающие).
+/// T4 of part Ts6 of S1-50: F2 without `/Resources` in X3 with its own `/F5`, in F2 `/F5 1 Tf`: the
+/// name is taken from the page, whether the page has `/F5` or not (the page is looked up first,
+/// then the callers).
 #[test]
 fn form_without_resources_names_go_to_the_page() {
     for page_font in [false, true] {
@@ -442,16 +446,16 @@ fn form_without_resources_names_go_to_the_page() {
         let taken = taken(&bytes, &[1]);
         assert!(
             taken.contains(&(Category::Font, Name::new("F5"))),
-            "/F5 у страницы {page_font}: {taken:?}"
+            "/F5 of the page {page_font}: {taken:?}"
         );
     }
 }
 
-/// Т4 посадки Ц6 S1-50: пространство `/CS0` встроенного изображения в форме без своих
-/// `/Resources` — сначала страница, затем вызывающие, как у интерпретатора. Страница →
-/// форма 20 (свой `/CS0`, 1 компонента) → форма 21 без `/Resources`: страница (3
-/// компоненты) даёт 9 байт `EI( EI /N`, дальше `1 Do` — имени `N1` нет ни у сканера, ни у
-/// интерпретатора; ближний вызывающий (3 байта) открыл бы `/N1 Do`.
+/// T4 of part Ts6 of S1-50: the `/CS0` space of an inline image in a form without its own
+/// `/Resources`: first the page, then the callers, as the interpreter does. The page → form 20 (its
+/// own `/CS0`, 1 component) → form 21 without `/Resources`: the page (3 components) gives 9 bytes
+/// `EI( EI /N`, then `1 Do`: the name `N1` is neither in the scanner nor in the interpreter; the
+/// nearest caller (3 bytes) would have opened `/N1 Do`.
 #[test]
 fn inline_space_in_form_without_resources_takes_the_page() {
     let rgb = "[/CalRGB << /WhitePoint [0.9505 1 1.089] >>]";
@@ -481,10 +485,10 @@ fn inline_space_in_form_without_resources_takes_the_page() {
         ],
     );
     let (missing, _) = interpreter_view(&bytes);
-    assert_eq!(missing, BTreeSet::new(), "интерпретатор: страница первой");
+    assert_eq!(missing, BTreeSet::new(), "interpreter: the page first");
     let taken = taken(&bytes, &[1]);
     assert!(
         !taken.contains(&(Category::XObject, Name::new("N1"))),
-        "сканер: страница первой: {taken:?}"
+        "scanner: the page first: {taken:?}"
     );
 }

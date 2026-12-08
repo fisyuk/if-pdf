@@ -1,10 +1,10 @@
-//! A9 (бриф S1-16, Р13): детерминизм. Два прогона и четыре потока — те же байты файлов и
-//! отчёта; `golden.tsv` — sha256 каждого выхода синтетики всех форматов и разрядностей,
-//! сверяется везде, в том числе в CI. Синтетика — первый случай «совпал» каждого
-//! семейства S1-14 и (шаг 4) синтетики цвета S1-15 с набором `gsref` — плашки,
-//! эквиваленты и композит с ними.
+//! A9 (brief S1-16, R13): determinism. Two runs and four threads — the same bytes of files and
+//! report; `golden.tsv` — the sha256 of every output of the synthetics of all formats and bit
+//! depths, compared everywhere, in CI too. The synthetics — the first case 'matched' of every S1-14
+//! family and (step 4) the colour synthetics of S1-15 with the `gsref` set — spot inks, equivalents
+//! and the composite with them.
 //!
-//! Пересчёт файла — только `PDFE_SEPARATE_REGEN=1` на macOS после зелёных A3 и A4:
+//! Regenerating the file — only `PDFE_SEPARATE_REGEN=1` on macOS after green A3 and A4:
 //!
 //! ```sh
 //! PDFE_SEPARATE_REGEN=1 cargo test -p ifpdf-separate --test golden
@@ -28,7 +28,7 @@ use util::*;
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden.tsv");
 
-/// Наборы: формат и разрядность.
+/// Sets: format and bit depth.
 const SETS: [(&str, u32); 5] = [
     ("tiff", 8),
     ("tiff", 16),
@@ -37,7 +37,7 @@ const SETS: [(&str, u32); 5] = [
     ("jpeg", 8),
 ];
 
-/// Случай золотого файла: имя строки, PDF, разрешение и бокс тикета.
+/// A golden file case: the line name, the PDF, the resolution and the ticket box.
 #[derive(Clone)]
 struct Case {
     name: String,
@@ -46,8 +46,9 @@ struct Case {
     page_box: BoxKind,
 }
 
-/// Первый случай «совпал» каждого семейства синтетики S1-14 — по началу имени; затем
-/// так же у синтетики цвета S1-15 (набор `gsref`, 72 dpi), имя строки — с «цвет ».
+/// The first case 'matched' of each S1-14 synthetics family — by the start of the name; then the
+/// same for the colour synthetics of S1-15 (the `gsref` set, 72 dpi), the line name starts with
+/// `\u{446}\u{432}\u{435}\u{442} ` (the Russian for 'colour').
 fn chosen() -> Vec<Case> {
     let families = ["A", "Г-", "К-", "З-", "О-", "Ч-"];
     let all = cases::all();
@@ -57,7 +58,7 @@ fn chosen() -> Vec<Case> {
             let case = all
                 .iter()
                 .find(|c| c.name.starts_with(f) && matches!(c.expect, Expect::Match))
-                .unwrap_or_else(|| panic!("нет случая семейства {f}"));
+                .unwrap_or_else(|| panic!("no case of the family {f}"));
             Case {
                 name: case.name.clone(),
                 pdf: case.pdf.clone(),
@@ -75,7 +76,7 @@ fn chosen() -> Vec<Case> {
                     && c.set == common::Set::Gsref
                     && c.expect == color_cases::Expect::Match
             })
-            .unwrap_or_else(|| panic!("нет случая цвета семейства {f}"));
+            .unwrap_or_else(|| panic!("no colour case of the family {f}"));
         out.push(Case {
             name: format!("цвет {}", case.name),
             pdf: case.pdf.clone(),
@@ -86,7 +87,7 @@ fn chosen() -> Vec<Case> {
     out
 }
 
-/// Опции API случая: композит — при 8 битах.
+/// API options of a case: the composite — at 8 bit.
 fn options(case: &Case, format: &str, bits: u32) -> sep::Options {
     sep::Options {
         dpi: case.dpi,
@@ -94,13 +95,14 @@ fn options(case: &Case, format: &str, bits: u32) -> sep::Options {
         format: format_of(format),
         page_box: case.page_box,
         composite: bits == 8,
-        // S1-50 Ц5а: имена (а) в наборах — средство пути запасного (`common::NAMES_MEANS`).
+        // S1-50 Ts5a: the names (a) in the sets are a means of the alternate path
+        // (`common::NAMES_MEANS`).
         unavailable: common::names_means(),
         ..Default::default()
     }
 }
 
-/// Строки файла: случай, формат, разрядность, файл, sha256.
+/// File lines: case, format, bit depth, file, sha256.
 fn rows(run: &Run, case: &Case, format: &str, bits: u32) -> Vec<String> {
     assert_ne!(
         run.outcome.status,
@@ -122,10 +124,10 @@ fn rows(run: &Run, case: &Case, format: &str, bits: u32) -> Vec<String> {
         .collect()
 }
 
-/// Итог JSON и выходы: имя, байты.
+/// The JSON result and outputs: name, bytes.
 type Fingerprint = (String, Vec<(String, Vec<u8>)>);
 
-/// Отчёт и выходы одного прогона: для сравнения прогонов.
+/// The report and outputs of one run: for comparing runs.
 fn fingerprint(run: &Run) -> Fingerprint {
     (
         serde_json::to_string(&run.outcome).unwrap(),
@@ -153,10 +155,10 @@ fn golden_hashes() {
     );
     if std::env::var_os("PDFE_SEPARATE_REGEN").is_some_and(|v| v == "1") {
         if !cfg!(target_os = "macos") {
-            panic!("пересчёт — только на macOS");
+            panic!("regeneration — only on macOS");
         }
         std::fs::write(FILE, &text).unwrap();
-        eprintln!("golden.tsv: {} строк записано", lines.len());
+        eprintln!("golden.tsv: {} lines written", lines.len());
         return;
     }
     let file = std::fs::read_to_string(FILE).expect("golden.tsv");
@@ -170,7 +172,7 @@ fn golden_hashes() {
         .collect();
     assert!(
         differ.is_empty() && want.len() == got.len(),
-        "golden.tsv: {} строк иначе (строк {} и {}):\n{}",
+        "golden.tsv: {} lines differ (lines {} and {}):\n{}",
         differ.len(),
         want.len(),
         got.len(),
@@ -178,7 +180,7 @@ fn golden_hashes() {
     );
 }
 
-/// Два прогона подряд и четыре потока — те же байты файлов и отчёта.
+/// Two runs in a row and four threads — the same bytes of files and report.
 #[test]
 fn two_runs_and_four_threads_agree() {
     let engine = engine();
@@ -216,12 +218,12 @@ fn two_runs_and_four_threads_agree() {
             handles.into_iter().map(|h| h.join().unwrap()).collect()
         });
         for (k, (two, case_run)) in threads.iter().enumerate() {
-            assert_eq!(*two, first, "{format} {bits}: поток {k}");
+            assert_eq!(*two, first, "{format} {bits}: thread {k}");
             let case = &cases[(3 * k) % cases.len()];
             let alone = fingerprint(&run(&engine, self::options(case, format, bits), &case.pdf));
             assert_eq!(
                 *case_run, alone,
-                "{format} {bits}: поток {k}, {}",
+                "{format} {bits}: thread {k}, {}",
                 case.name
             );
         }

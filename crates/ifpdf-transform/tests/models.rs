@@ -1,6 +1,6 @@
-//! S1-72 П1: перевод в серый и RGB — равенство в группе цели (`design.md`, (а′)), запись
-//! потока, невмешательство, тождество ICC = P, начальный цвет, `/Default*`, наложение, P,
-//! отказы П1а.
+//! S1-72 P1: conversion to gray and RGB — equality in the target group (`design.md`, (a′)), writing
+//! of the stream, non-interference, identity ICC = P, initial colour, `/Default*`, overprint, P,
+//! refusals of P1a.
 use std::sync::Arc;
 
 use ifpdf_content::edit::{OpTarget, operators};
@@ -22,7 +22,7 @@ const ISO: &str = "ifpdf-color/profiles/ISOcoated_v2_bas.ICC";
 const WIDE: &str = "ifpdf-color/src/group/WideGamutCompat-v4.icc";
 const PSO: &str = "ifpdf-icc/tests/fixtures/icc/PSO_Uncoated_ISO12647_bas.ICC";
 
-/// План модели `model` с P по умолчанию (sGrey-v4, sRGB) и `sources` репозитория.
+/// A plan of the model `model` with P by default (sGrey-v4, sRGB) and the repository's `sources`.
 fn plan(model: Model, f: impl FnOnce(&mut ColorTarget)) -> Plan {
     let sources = Sources::new(profile(SGREY), profile(SRGB), profile(ISO));
     let p = match model {
@@ -57,9 +57,9 @@ fn icc(rel: &str, n: u8) -> Vec<u8> {
     .concat()
 }
 
-/// Документ: 1 — каталог, 2 — страницы, 3 — страница с группой `/CS` модели и ресурсами
-/// `resources`, 4 — содержимое, 5 — неиспользуемая форма с группой (включает компоновщик
-/// рендера: группа страницы действует только с ним), далее `rest` (6…).
+/// The document: 1 — catalog, 2 — pages, 3 — a page with a group `/CS` of the model and the
+/// resources `resources`, 4 — content, 5 — an unused form with a group (it switches on the render's
+/// compositor: a page group acts only with it), then `rest` (6…).
 fn doc(model: Model, resources: &str, content: &str, rest: Vec<Vec<u8>>) -> Document {
     let space = match model {
         Model::Gray => "/DeviceGray",
@@ -119,7 +119,7 @@ fn ops(doc: &Document) -> Vec<String> {
         .collect()
 }
 
-/// Пластины выхода O страницы 1: `Profiles` п. 6 (слот модели — P, выход O).
+/// The output O plates of page 1: `Profiles` item 6 (the model slot is P, the output O).
 fn plates(doc: &Document, plan: &Plan, bits: ifpdf_render::Bits) -> Vec<Vec<u16>> {
     let target = plan.colors.as_ref().expect("colors");
     let s = &target.sources;
@@ -145,7 +145,7 @@ fn plates(doc: &Document, plan: &Plan, bits: ifpdf_render::Bits) -> Vec<Vec<u16>
         .collect()
 }
 
-/// Наибольшее расхождение пластин исходника и перевода на 8 и 16 битах.
+/// The largest divergence of the source and conversion plates at 8 and 16 bits.
 fn worst(make: &dyn Fn() -> Document, plan: &Plan) -> (u16, u16) {
     let mut out = (0, 0);
     for bits in [ifpdf_render::Bits::Eight, ifpdf_render::Bits::Sixteen] {
@@ -170,7 +170,7 @@ fn worst(make: &dyn Fn() -> Document, plan: &Plan) -> (u16, u16) {
     out
 }
 
-/// Виды п. 2 одной страницей: операторы, `cs` Device, ресурсы ICC, Cal, Lab, CalCMYK.
+/// The kinds of item 2 on one page: operators, `cs` Device, ICC resources, Cal, Lab, CalCMYK.
 fn kinds(model: Model) -> Document {
     let content = "0.2 0.6 0.9 rg 0 0 1 1 re f 0.1 0.2 0.3 0.4 k 1 0 1 1 re f \
         0.5 g 2 0 1 1 re f 0.3 0.4 0.5 RG 0 0 m 10 10 l S 0 0 0 1 K 10 0 m 0 10 l S \
@@ -195,7 +195,7 @@ fn kinds(model: Model) -> Document {
     )
 }
 
-/// Записи `/ColorSpace` страницы 1 строками «имя значение».
+/// The `/ColorSpace` entries of page 1 as rows 'name value'.
 fn spaces(doc: &Document) -> Vec<String> {
     let page = doc.page(1).expect("page").expect("page");
     page.resources()
@@ -210,9 +210,9 @@ fn spaces(doc: &Document) -> Vec<String> {
         .collect()
 }
 
-/// «Осталось не <модель>» в потоке страницы (`design.md`, (в)) и число операндов
-/// `sc`/`SC` по текущему пространству (§8.6.8): операторы чужой модели, `cs`-операнд и
-/// значение ресурса — только пространство модели (у RGB ещё DeviceGray).
+/// 'Nothing but <model> left' in the page stream (`design.md`, (v)) and the operand count of
+/// `sc`/`SC` by the current space (§8.6.8): operators of a foreign model, a `cs` operand and a
+/// resource value — only the model's space (for RGB also DeviceGray).
 fn only_model(name: &str, doc: &Document, model: Model, form: Option<u32>) {
     let resources = match form {
         Some(_) => form_spaces(doc),
@@ -274,9 +274,9 @@ fn only_model(name: &str, doc: &Document, model: Model, form: Option<u32>) {
     }
 }
 
-/// `/Default*` всех трёх моделей в полной области — в ресурсах формы (у страницы они
-/// переписали бы `/CS` её группы: группа ≠ цели — отказ П1а): всё переводится, записи
-/// сняты.
+/// `/Default*` of all three models in the full region — in the form's resources (on a page they
+/// would rewrite the `/CS` of its group: a group ≠ the target — a P1a refusal): everything is
+/// converted, the entries are removed.
 fn defaults(model: Model) -> Document {
     let wp = "/WhitePoint [0.9642 1 0.8249]";
     let content = "0.5 g 0 0 1 1 re f 0.2 0.6 0.9 rg 1 0 1 1 re f 0.1 0.2 0.3 0.4 k 2 0 1 1 re f \
@@ -298,7 +298,7 @@ fn defaults(model: Model) -> Document {
     )
 }
 
-/// Записи `/ColorSpace` формы 6 0 R строками «имя значение».
+/// The `/ColorSpace` entries of form 6 0 R as rows 'name value'.
 fn form_spaces(doc: &Document) -> Vec<String> {
     let parsed = doc
         .get(ifpdf_model::ObjId { num: 6, r#gen: 0 })
@@ -321,9 +321,9 @@ fn form_spaces(doc: &Document) -> Vec<String> {
         .collect()
 }
 
-/// (а′) Равенство в группе цели, 8 и 16 бит, ±1; поток — только модель цели; начальный
-/// цвет (рисунок до `sc` после `/DeviceCMYK cs`, после ресурса ICC N = 4 и ICC = P).
-/// P = WideGamut при `Rgb` (ревью диффа П1, 4): `/I3` и `/DefaultRGB` формы — ICC = P.
+/// (a′) Equality in the target group, 8 and 16 bits, ±1; the stream — the target model only; the
+/// initial colour (painting before `sc` after `/DeviceCMYK cs`, after an ICC N = 4 resource and ICC
+/// = P). P = WideGamut at `Rgb` (diff review P1, 4): `/I3` and the form's `/DefaultRGB` — ICC = P.
 #[test]
 fn equal_in_target_group() {
     for (model, p) in [(Model::Gray, SGREY), (Model::Rgb, SRGB), (Model::Rgb, WIDE)] {
@@ -341,8 +341,8 @@ fn equal_in_target_group() {
         }
         let mut converted = defaults(model);
         let report = run(&mut converted, &plan, &Limits::default()).expect("run");
-        // `/DefaultRGB` = P: DeviceRGB под ней не переводится (тождество) — запись не
-        // снимается (п. 8: только при всех переведённых использованиях области).
+        // `/DefaultRGB` = P: DeviceRGB under it is not converted (identity) — the entry is not
+        // removed (item 8: only if all uses of the region are converted).
         let kept: Vec<String> = form_spaces(&converted);
         let want_kept = usize::from(p == WIDE);
         assert_eq!(report.defaults_removed, 3 - want_kept, "{model:?} {p}");
@@ -355,8 +355,8 @@ fn equal_in_target_group() {
     }
 }
 
-/// Невмешательство: `Gray` — DeviceGray без `/DefaultGray`; `Rgb` — DeviceRGB без
-/// `/DefaultRGB` и DeviceGray без `/DefaultGray` — байт в байт.
+/// Non-interference: `Gray` — DeviceGray without `/DefaultGray`; `Rgb` — DeviceRGB without
+/// `/DefaultRGB` and DeviceGray without `/DefaultGray` — byte for byte.
 #[test]
 fn untouched_without_defaults() {
     let gray = "0.5 g 0 0 1 1 re f /DeviceGray cs 0.3 sc 1 0 1 1 re f 0.2 G 0 0 m 5 5 l S";
@@ -370,9 +370,9 @@ fn untouched_without_defaults() {
     }
 }
 
-/// Р3: ICCBased = P → Device-пространство цели, числа те же; при `override_embedded` —
-/// если `sources` модели = P. Пластины (8 и 16 бит, ±1) — и рисунок до `sc` после `/P cs`
-/// (начальный цвет); P = WideGamut при `Rgb` (ревью диффа П1, 3 и 4).
+/// R3: ICCBased = P → the target's Device space, the numbers are the same; with `override_embedded`
+/// — if the model's `sources` = P. Plates (8 and 16 bits, ±1) — and painting before `sc` after `/P
+/// cs` (the initial colour); P = WideGamut at `Rgb` (diff review P1, 3 and 4).
 #[test]
 fn icc_equal_to_destination_is_identity() {
     for (model, rel, n, numbers) in [
@@ -426,8 +426,8 @@ fn icc_equal_to_destination_is_identity() {
     }
 }
 
-/// Р4: `/DefaultGray` ≠ P при `Gray`, `/DefaultRGB` ≠ P при `Rgb` в неполной области (часть
-/// Device-использований — в мягкой маске) — `transform.context`.
+/// R4: `/DefaultGray` ≠ P at `Gray`, `/DefaultRGB` ≠ P at `Rgb` in a partial region (part of the
+/// Device uses are in a soft mask) — `transform.context`.
 #[test]
 fn own_default_in_partly_converted_area() {
     let wp = "/WhitePoint [0.9642 1 0.8249]";
@@ -443,8 +443,8 @@ fn own_default_in_partly_converted_area() {
             "0.2 0.6 0.9 rg",
         ),
     ] {
-        // Область — общий косвенный словарь ресурсов 7 0 R формы 8 0 R и группы мягкой
-        // маски 9 0 R; у страницы `/Default*` нет (группа страницы — цели).
+        // The region is the shared indirect resource dictionary 7 0 R of form 8 0 R and of the soft
+        // mask group 9 0 R; the page has no `/Default*` (the page group is the target's).
         let objects = vec![
             stream(
                 "/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources 7 0 R",
@@ -471,8 +471,8 @@ fn own_default_in_partly_converted_area() {
     }
 }
 
-/// Р7: `OP`/`op` + `OPM 1` и нуль после перевода — при `Visible` нет ни отказа, ни
-/// `transform.opm_zero`, `ExtGState` байт в байт, в потоке нет DeviceN.
+/// R7: `OP`/`op` + `OPM 1` and a zero after conversion — at `Visible` there is neither a refusal
+/// nor `transform.opm_zero`, `ExtGState` byte for byte, no DeviceN in the stream.
 #[test]
 fn overprint_has_no_t5() {
     for model in [Model::Gray, Model::Rgb] {
@@ -509,9 +509,8 @@ fn with_class(rel: &str, class: &[u8; 4]) -> Arc<[u8]> {
     bytes.into()
 }
 
-/// Р1: P чужой модели, класс `link`, LUT `scnr` только с `AToB0Tag` —
-/// `transform.destination`; матричный `mntr` и его копия с классом `scnr`, `spac` —
-/// принимаются.
+/// R1: P of a foreign model, class `link`, a LUT `scnr` with `AToB0Tag` only —
+/// `transform.destination`; a matrix `mntr` and its copy with class `scnr`, `spac` — accepted.
 #[test]
 fn destination_profile() {
     let lut: Arc<[u8]> = profile("ifpdf-transform/tests/data/s172_gray_lut_scnr.icc");
@@ -538,8 +537,8 @@ fn destination_profile() {
             }
         }
     }
-    // Не разбирается `sources.<модель>` при годном P — ошибка называет источник, не P
-    // (ревью диффа П1, 7).
+    // `sources.<model>` fails to parse with a valid P — the error names the source, not P
+    // (diff review P1, 7).
     for (model, name) in [(Model::Gray, "sources.gray"), (Model::Rgb, "sources.rgb")] {
         let d = doc(model, "", "0 0 0 1 k 0 0 1 1 re f", vec![]);
         let plan = plan(model, |t| {
@@ -555,9 +554,9 @@ fn destination_profile() {
 
 const XMP_PDFX: &[u8] = b"<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description xmlns:q='http://www.npes.org/pdfx/ns/id/' q:GTS_PDFXVersion='PDF/X-4'/></rdf:RDF></x:xmpmeta>";
 
-/// `run` отказывает кодом `code` со словом `kind` в тексте и местом со словом `place`;
-/// байты сохранения после неудачного `run` прежние (как `refused` в `tests/refusals.rs`);
-/// `place` = `None` — отказ плана, без места.
+/// `run` refuses with the code `code` with the word `kind` in the text and a place with the word
+/// `place`; the saved bytes after a failed `run` are the old ones (like `refused` in
+/// `tests/refusals.rs`); `place` = `None` — a plan refusal, no place.
 fn refused(
     name: &str,
     mut doc: Document,
@@ -578,12 +577,12 @@ fn refused(
         ),
         None => assert!(error.places.is_empty(), "{name}: {:?}", error.places),
     }
-    assert_eq!(saved(&doc), before, "{name}: документ изменён");
+    assert_eq!(saved(&doc), before, "{name}: the document is changed");
 }
 
-/// Отказы П1а при `Gray` и `Rgb`: группа с `/CS` ≠ цели, изображение, `Drop` с
-/// `/GTS_PDFXVersion` — тот же код, тот же вид и то же место; байты сохранения после
-/// неудачного `run` прежние.
+/// P1a refusals at `Gray` and `Rgb`: a group with `/CS` ≠ the target, an image, `Drop` with
+/// `/GTS_PDFXVersion` — the same code, the same kind and the same place; the saved bytes after a
+/// failed `run` are the old ones.
 #[test]
 fn p1a_refusals() {
     for model in [Model::Gray, Model::Rgb] {
@@ -635,8 +634,8 @@ fn p1a_refusals() {
     }
 }
 
-/// Отклонение 1: `Plan::black` с `Gray`/`Rgb` — `transform.not_ready` (шаг `BlackPaint` пишет
-/// DeviceCMYK); байты прежние (ревью диффа П1, 2).
+/// Deviation 1: `Plan::black` with `Gray`/`Rgb` — `transform.not_ready` (the `BlackPaint` step
+/// writes DeviceCMYK); the bytes are the old ones (diff review P1, 2).
 #[test]
 fn black_paint_with_gray_or_rgb_refused() {
     for model in [Model::Gray, Model::Rgb] {

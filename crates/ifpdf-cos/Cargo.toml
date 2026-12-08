@@ -15,7 +15,7 @@ testing = []
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 sha2 = "0.11"
-# та же сборка, что у `flate2` с `zlib-rs` (без умолчаний, `rust-allocator`): только adler32
+# the same build as that of `flate2` with `zlib-rs` (no defaults, `rust-allocator`): adler32 only
 zlib-rs = { version = "0.6.9", default-features = false, features = ["rust-allocator"] }
 
 [dev-dependencies]

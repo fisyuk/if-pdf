@@ -47,7 +47,7 @@ pub fn entries() -> impl Iterator<Item = (&'static str, &'static str)> {
     ifpdf_content::substitute::map_entries()
 }
 
-/// Байты файла карты или символьной подстановки.
+/// The bytes of a map file or of a symbolic substitution.
 pub(crate) fn bytes(file: &str) -> Option<(&'static str, &'static [u8])> {
     FILES
         .iter()
@@ -56,7 +56,7 @@ pub(crate) fn bytes(file: &str) -> Option<(&'static str, &'static [u8])> {
         .copied()
 }
 
-/// Файл карты для `/BaseFont`: точное совпадение; иначе `None`.
+/// The map file for a `/BaseFont`: an exact match; otherwise `None`.
 #[cfg(test)]
 pub(crate) fn lookup(name: &[u8]) -> Option<(&'static str, &'static [u8])> {
     bytes(ifpdf_content::substitute::mapped(name)?)

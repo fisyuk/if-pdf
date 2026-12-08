@@ -1,7 +1,7 @@
-//! Сохранение соответствия (бриф S1-53, П2а, «Проверки» 1–13): `Guard`, `write_checked`,
-//! вид правки (Т31), Т32, `identify`, `conform.repaired` — на `testing::toy` и двух наборах
-//! этого теста: `layout` (правило устройства файла и правило `/Info`) и `counting` (копия
-//! `toy::DONE` со счётчиком вызовов `identify`).
+//! Keeping conformance (brief S1-53, P2a, 'Checks' 1–13): `Guard`, `write_checked`, the kind of
+//! edit (T31), T32, `identify`, `conform.repaired` — on `testing::toy` and two sets of this test:
+//! `layout` (a file layout rule and an `/Info` rule) and `counting` (a copy of `toy::DONE` with a
+//! counter of `identify` calls).
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -18,10 +18,10 @@ use ifpdf_model::{
     Repair, SaveOptions, Saved, StreamData, Version,
 };
 
-// --- Исходники и помощники ---
+// --- Sources and helpers ---
 
-/// Исходник: каталог 1 (`catalog` — его доп. ключи), страницы 2, страница 3, содержимое 4,
-/// `/Info` 5 (`info` — тело словаря), `extra` — объекты с 6. Трейлер — с `/Info 5 0 R`.
+/// Source: catalog 1 (`catalog` — its extra keys), pages 2, page 3, content 4, `/Info` 5 (`info` —
+/// the dictionary body), `extra` — objects from 6. The trailer has `/Info 5 0 R`.
 fn source(catalog: &str, info: &str, extra: &[Vec<u8>]) -> Vec<u8> {
     let mut objects = vec![
         format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>").into_bytes(),
@@ -54,7 +54,7 @@ fn reopen(saved: &Saved) -> Document {
     Document::open(saved.bytes.clone(), &CosLimits::default()).unwrap()
 }
 
-/// Дата ведения с поясом.
+/// Maintenance date with a time zone.
 fn day() -> Date {
     Date::new(2026, 12, 5, 10, 0, 0, Some(180)).unwrap()
 }
@@ -73,10 +73,10 @@ fn begin(doc: &Document, sets: &[&'static dyn RuleSet]) -> Guard {
     }
 }
 
-/// Ошибка вызова; `Ok` — паника.
+/// A call error; `Ok` — a panic.
 fn refused<T>(result: Result<T, Error>) -> Error {
     match result {
-        Ok(_) => panic!("ждали отказ"),
+        Ok(_) => panic!("expected a refusal"),
         Err(error) => error,
     }
 }
@@ -85,7 +85,7 @@ const INFO: ObjId = ObjId { num: 5, r#gen: 0 };
 const CONTENTS: ObjId = ObjId { num: 4, r#gen: 0 };
 const METADATA: ObjId = ObjId { num: 6, r#gen: 0 };
 
-/// Правка `/Info` (объект 5) вызывающим.
+/// An `/Info` edit (object 5) by the caller.
 fn edit_info(doc: &mut Document, f: impl FnOnce(&mut Dict)) {
     doc.edit(INFO, |put| {
         if let Put::Object(Object::Dict(dict)) = put {
@@ -111,7 +111,7 @@ fn plain(bytes: &[u8]) -> StreamData {
     StreamData::Plain(Bytes::from(bytes.to_vec()))
 }
 
-/// Новый поток содержимого страницы — правка содержимого.
+/// A new page content stream — a content edit.
 fn edit_contents(doc: &mut Document) {
     let data = plain(b"1 g 0 0 10 10 re f");
     doc.put(
@@ -124,7 +124,7 @@ fn edit_contents(doc: &mut Document) {
     .unwrap();
 }
 
-/// Словарь и байты (как в файле) потока `/Metadata` каталога.
+/// Dictionary and bytes (as in the file) of the catalog's `/Metadata` stream.
 fn metadata(doc: &Document) -> (Dict, Vec<u8>) {
     let id = doc
         .catalog()
@@ -133,7 +133,7 @@ fn metadata(doc: &Document) -> (Dict, Vec<u8>) {
         .unwrap();
     let parsed = doc.get(id).unwrap().unwrap();
     let Body::Stream(stream) = &parsed.body else {
-        panic!("/Metadata — не поток");
+        panic!("/Metadata is not a stream");
     };
     (stream.dict.clone(), stream.data.to_vec())
 }
@@ -150,7 +150,7 @@ fn toy_claim() -> Claim {
     }
 }
 
-// --- Набор `layout` ---
+// --- Set `layout` ---
 
 static LAYOUT: Part = Part {
     set: "layout",
@@ -177,13 +177,13 @@ static MARKER: Rule = Rule {
     status: Status::Checked,
 };
 
-/// Пакет, который кладёт `drop_claim` набора `layout`.
+/// The packet that `drop_claim` of set `layout` puts.
 const DROPPED_XMP: &[u8] = b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"/>";
 
-/// Заявка — `/Info /LayoutPart (Layout-1)`. `layout.no_xref_stream`: у какой-либо ревизии
-/// файла поток xref (`Stream` или `Hybrid`) — `error`; `layout.marker`: в `/Info` есть
-/// `/LayoutBreak` — `error`. `maintain` ничего не пишет; `drop_claim` убирает
-/// `/LayoutPart` и кладёт поток `/Metadata` каталога заново как `Plain`.
+/// The claim is `/Info /LayoutPart (Layout-1)`. `layout.no_xref_stream`: if any revision of the
+/// file has an xref stream (`Stream` or `Hybrid`) — `error`; `layout.marker`: `/Info` has
+/// `/LayoutBreak` — `error`. `maintain` writes nothing; `drop_claim` removes `/LayoutPart` and puts
+/// the catalog's `/Metadata` stream anew as `Plain`.
 struct LayoutSet;
 
 static LAYOUT_SET: LayoutSet = LayoutSet;
@@ -234,7 +234,7 @@ impl RuleSet for LayoutSet {
                     "layout.no_xref_stream",
                     Level::Error,
                     Place::default(),
-                    "поток xref",
+                    "xref stream",
                 );
             }
         }
@@ -274,7 +274,7 @@ impl RuleSet for LayoutSet {
         let root = batch.store().root().unwrap();
         let catalog = batch.get(root)?.unwrap();
         let Body::Object(Object::Dict(catalog)) = &catalog.body else {
-            panic!("каталог — не словарь");
+            panic!("the catalog is not a dictionary");
         };
         if let Some(id) = catalog.get(b"Metadata").and_then(Object::as_ref_id) {
             let stream = Put::Stream {
@@ -287,12 +287,12 @@ impl RuleSet for LayoutSet {
     }
 }
 
-// --- Набор `counting` ---
+// --- Set `counting` ---
 
-/// Вызовы `identify` набора `counting`; его зовёт только проверка 8.
+/// `identify` calls of set `counting`; only check 8 calls it.
 static IDENTIFY: AtomicUsize = AtomicUsize::new(0);
 
-/// Копия `toy::DONE` со счётчиком вызовов `identify`.
+/// A copy of `toy::DONE` with a counter of `identify` calls.
 struct Counting;
 
 static COUNTING: Counting = Counting;
@@ -345,13 +345,13 @@ impl RuleSet for Counting {
     }
 }
 
-// --- Набор `faulty` ---
+// --- Set `faulty` ---
 
-/// Код отказа `maintain` набора `faulty`.
+/// The refusal code of `maintain` of set `faulty`.
 const FAULTY: &str = "faulty.maintain";
 
-/// Копия `toy::DONE`: `maintain` ведёт даты как `toy` и при `fail` затем отказывает
-/// (откат записанного, проверка 5); `drop_claim` ничего не делает (проверка снятия).
+/// A copy of `toy::DONE`: `maintain` maintains dates like `toy` and at `fail` then refuses
+/// (rollback of what was written, check 5); `drop_claim` does nothing (the drop check).
 struct Faulty {
     fail: bool,
 }
@@ -396,7 +396,7 @@ impl RuleSet for Faulty {
     ) -> Result<(), Error> {
         DONE.maintain(batch, claim, edit, date)?;
         if self.fail {
-            return Err(Error::new(FAULTY, "отказ после записи"));
+            return Err(Error::new(FAULTY, "refusal after the write"));
         }
         Ok(())
     }
@@ -492,7 +492,7 @@ fn reuse_is_begin_on_another_open() {
     assert_eq!(refused(guard.reuse(&repaired)).code, GUARD);
 }
 
-// --- 2. Т34 ---
+// --- 2. T34 ---
 
 #[test]
 fn broken_compares_rules_not_counts() {
@@ -526,7 +526,7 @@ fn broken_compares_rules_not_counts() {
         )
         .unwrap();
 
-    // `unchecked` правила `Should` вердикт не меняет — и заявку не ломает.
+    // `unchecked` of a `Should` rule does not change the verdict — and does not break the claim.
     let mut doc = open(&bytes);
     let guard = begin(&doc, &toy());
     edit_info(&mut doc, |dict| {
@@ -542,9 +542,9 @@ fn broken_compares_rules_not_counts() {
     assert!(preserved.dropped.is_empty());
 }
 
-// --- 3, 4. Refuse и Drop ---
+// --- 3, 4. Refuse and Drop ---
 
-/// Итог снятия заявки `toy`: снята, предупреждение, выход без заявки.
+/// Result of dropping claim `toy`: dropped, a warning, an output without the claim.
 fn assert_dropped(preserved: &Preserved) {
     assert_eq!(preserved.dropped, [toy_claim()]);
     let codes: Vec<_> = preserved.warnings.iter().map(|note| note.code).collect();
@@ -554,7 +554,7 @@ fn assert_dropped(preserved: &Preserved) {
     assert_eq!(report.verdict, Verdict::NotClaimed);
 }
 
-/// Исходник с заявкой `toy`, `begin` и правка, которая ломает `toy.missing`.
+/// A source with claim `toy`, `begin` and an edit that breaks `toy.missing`.
 fn broken_toy() -> (Document, Guard) {
     let mut doc = open(&source("", "/ToyPart (Toy-1)", &[]));
     let guard = begin(&doc, &toy());
@@ -573,7 +573,7 @@ fn refuse_keeps_edits_then_drop() {
         &SaveOptions::default(),
     ));
     assert_eq!(error.code, BROKEN);
-    // Поломку нашла проверка в памяти до записи: выход не писался.
+    // The breakage was found by the in-memory check before writing: the output was not written.
     assert!(error.message.contains("by the edit"), "{}", error.message);
     let info = doc.info().unwrap();
     assert_eq!(info.get(b"ToyMissing"), Some(&Object::Bool(true)));
@@ -602,7 +602,7 @@ fn drop_at_once() {
     );
 }
 
-// --- 5, 6. Отказ до записи: документ — как после правки вызывающего ---
+// --- 5, 6. Refusal before writing: the document is as after the caller's edit ---
 
 #[test]
 fn maintain_error_rolls_back_its_batch() {
@@ -620,7 +620,7 @@ fn maintain_error_rolls_back_its_batch() {
     assert_eq!(doc.store().changed().collect::<Vec<_>>(), changed);
     assert_eq!(doc.store().trailer(), &trailer);
 
-    // `maintain` записал `/ModDate` и отказал: запись откатывается.
+    // `maintain` wrote `/ModDate` and refused: the write is rolled back.
     let mut doc = open(&source("", "/ToyPart (Toy-1)", &[]));
     let guard = begin(&doc, &[&FAILING]);
     edit_info(&mut doc, |dict| {
@@ -654,9 +654,10 @@ fn date_without_zone_touches_nothing() {
     assert!(doc.info().unwrap().get(b"ModDate").is_none());
 }
 
-// --- 7. Вид правки ---
+// --- 7. Kind of edit ---
 
-/// `/ToyEdit` `/Info` выхода после правки `edit` файла с потоком `/Metadata` (объект 6).
+/// `/ToyEdit` `/Info` of the output after an edit `edit` of a file with a `/Metadata` stream
+/// (object 6).
 fn toy_edit(edit: impl FnOnce(&mut Document)) -> Option<Object> {
     let xmp = stream_object(b"<x/>", "/Type /Metadata /Subtype /XML");
     let mut doc = open(&source("/Metadata 6 0 R", "/ToyPart (Toy-1)", &[xmp]));
@@ -673,7 +674,7 @@ fn toy_edit(edit: impl FnOnce(&mut Document)) -> Option<Object> {
     out.info().unwrap().get(b"ToyEdit").cloned()
 }
 
-/// Поток `/Metadata` каталога без `/Type` — метаданные (Т31; случай 13б брифа П2б).
+/// The catalog's `/Metadata` stream without `/Type` is metadata (T31; case 13b of brief P2b).
 #[test]
 fn edit_kind_catalog_metadata_without_type() {
     let xmp = stream_object(b"<x/>", "/Subtype /XML");
@@ -721,7 +722,7 @@ fn edit_kind_content_or_metadata() {
         }),
         None
     );
-    // Новый поток метаданных и каталог, у которого изменён только `/Metadata`.
+    // A new metadata stream and a catalog in which only `/Metadata` is changed.
     assert_eq!(
         toy_edit(|doc| {
             let stream = Put::Stream {
@@ -746,7 +747,7 @@ fn edit_kind_content_or_metadata() {
             .unwrap()),
         content
     );
-    // Каталог изменён не только в `/Metadata`.
+    // The catalog is changed not only in `/Metadata`.
     assert_eq!(
         toy_edit(|doc| {
             let root = doc.store().root().unwrap();
@@ -787,7 +788,7 @@ fn no_edits_keep_info_bytes() {
     assert_eq!(raw_info(&reopen(&preserved.saved)), raw_info(&open(&bytes)));
 }
 
-// --- 8. identify — один раз ---
+// --- 8. identify — once ---
 
 #[test]
 fn check_identifies_once() {
@@ -797,7 +798,7 @@ fn check_identifies_once() {
     assert_eq!(IDENTIFY.load(Ordering::SeqCst), 1);
 }
 
-// --- 9. Повторная проверка выхода ---
+// --- 9. Re-check of the output ---
 
 #[test]
 fn written_layout_is_checked() {
@@ -841,7 +842,7 @@ fn written_layout_is_checked() {
     assert_eq!(error.broken, [(LAYOUT.name, "layout.no_xref_stream")]);
 }
 
-// --- 10. Т32 ---
+// --- 10. T32 ---
 
 #[test]
 fn edited_metadata_is_written_unfiltered() {
@@ -898,7 +899,7 @@ fn dropped_claim_metadata_is_written_unfiltered() {
     assert_eq!(data, DROPPED_XMP);
 }
 
-// --- 11. Две заявки ---
+// --- 11. Two claims ---
 
 #[test]
 fn two_claims_drop_one() {
@@ -921,7 +922,7 @@ fn two_claims_drop_one() {
     assert_eq!(claims, [&LAYOUT]);
 }
 
-// --- 12. Файл без заявок ---
+// --- 12. A file without claims ---
 
 #[test]
 fn no_claims_is_write_checked() {
@@ -952,13 +953,13 @@ fn no_claims_is_write_checked() {
     assert!(info.get(b"ModDate").is_none() && info.get(b"ToyEdit").is_none());
 }
 
-// --- 13. Вход с починкой ---
+// --- 13. Input with repair ---
 
 #[test]
 fn repaired_input_is_noted() {
     let bytes = source("", "/ToyPart (Toy-1)", &[]);
     let intact = check(&open(&bytes), &DONE, &Options::default()).unwrap();
-    // `startxref` — внутрь тела каталога.
+    // `startxref` — inside the catalog body.
     let value = position(&bytes, b"startxref\n").unwrap() + b"startxref\n".len();
     let end = value + position(&bytes[value..], b"\n").unwrap();
     let inside = position(&bytes, b"/Type /Catalog").unwrap();
@@ -975,7 +976,7 @@ fn repaired_input_is_noted() {
     assert!(intact.notes.iter().all(|note| note.code != REPAIRED));
 }
 
-// --- Ревью диффа П2: заявка не снята или пропала; отчёты выхода по всем правилам ---
+// --- Diff review of P2: a claim not dropped or lost; output reports by all rules ---
 
 #[test]
 fn claim_not_dropped_or_gone_is_writer_error() {
@@ -1010,8 +1011,8 @@ fn claim_not_dropped_or_gone_is_writer_error() {
     assert!(error.message.contains("was lost"), "{}", error.message);
 }
 
-/// Отчёт выхода `report` и полная проверка перечитанного `saved` той же части: вердикт и
-/// правила находок и `unchecked` совпадают.
+/// Output report `report` and a full check of the re-read `saved` of the same part: the verdict and
+/// the rules of findings and `unchecked` coincide.
 fn same_as_full(report: &Report, saved: &Saved) {
     let options = Options {
         part: report.part,
@@ -1030,7 +1031,7 @@ fn same_as_full(report: &Report, saved: &Saved) {
 fn written_reports_cover_all_rules() {
     let bytes = source("", "/ToyPart (Toy-1) /ToyWarn true", &[]);
     let sets: Vec<&'static dyn RuleSet> = vec![&FULL];
-    // Правок нет: обходы вне `Document`, `Objects`, `Bytes` — из отчёта «до».
+    // No edits: the traversals outside `Document`, `Objects`, `Bytes` — from the 'before' report.
     let mut doc = open(&bytes);
     let guard = begin(&doc, &sets);
     let preserved = guard
@@ -1041,7 +1042,7 @@ fn written_reports_cover_all_rules() {
         )
         .unwrap();
     same_as_full(&preserved.reports[0], &preserved.saved);
-    // Правка: из проверки в памяти шага 3.
+    // An edit: from the in-memory check of step 3.
     edit_info(&mut doc, |dict| {
         dict.insert(Name::new("Title"), Object::Str(b"t".to_vec()));
     });
@@ -1053,7 +1054,7 @@ fn written_reports_cover_all_rules() {
         )
         .unwrap();
     same_as_full(&preserved.reports[0], &preserved.saved);
-    // `write_checked`: проверка `doc` по обходам вне `WRITTEN`.
+    // `write_checked`: the check of `doc` by the traversals outside `WRITTEN`.
     let before = check(&doc, &FULL, &Options::default()).unwrap();
     let sets: [&dyn RuleSet; 1] = [&FULL];
     let written = write_checked(

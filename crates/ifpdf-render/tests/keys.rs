@@ -1,7 +1,7 @@
-//! Printer's keys of the render (brief S1-78-P3, К1–К3, own relations): a page under a
-//! rule gives the plates of its twin page, byte for byte, at 8 and 16 bit. The pages are
-//! the cases of the requests in `docs/tasks/S1-78-P3/method/` (`p3_filter`, `p3_kinds2`,
-//! `p3_edge`, `p3_over_transp`, `p3_more`): content and resources copied.
+//! Printer's keys of the render (brief S1-78-P3, K1–K3, own relations): a page under a rule gives
+//! the plates of its twin page, byte for byte, at 8 and 16 bit. The pages are the cases of the
+//! requests in `docs/tasks/S1-78-P3/method/` (`p3_filter`, `p3_kinds2`, `p3_edge`,
+//! `p3_over_transp`, `p3_more`): content and resources copied.
 
 mod common;
 
@@ -125,7 +125,7 @@ fn equal(what: &str, page: &Pdf, force: Force, twin: &Pdf) {
     }
 }
 
-// ---------------------------------------------------------------- К1, case `kinds`
+// ---------------------------------------------------------------- K1, case `kinds`
 
 const KINDS_SHADING: &str = "/Shading << /Sh0 << /ShadingType 2 /ColorSpace /DeviceRGB \
      /Coords [94 0 114 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [0.1 0.9 0.2] /C1 \
@@ -184,7 +184,7 @@ fn k1_kinds_each_drop_equals_the_twin() {
     equal("kinds, drop_text", &all, TEXT, &kinds(true, true, false));
 }
 
-// ---------------------------------------------------------------- К1, case `order2`
+// ---------------------------------------------------------------- K1, case `order2`
 
 /// Case `order2` of `p3_kinds2`: text, polygon fill, rectangle `B`, stencil mask, shading,
 /// rectangle fill, Type 3 glyph, rectangle fill.
@@ -240,7 +240,7 @@ fn k1_order2_each_drop_equals_the_twin() {
     equal("order2, drop_text", &all, TEXT, &order2(true, true, false));
 }
 
-// ---------------------------------------------------------------- К1, case `clipv`
+// ---------------------------------------------------------------- K1, case `clipv`
 
 /// Which twin of `clipv` is built.
 #[derive(Clone, Copy, PartialEq)]
@@ -367,7 +367,7 @@ fn k1_drop_vector_keeps_the_clip_of_a_painted_path() {
     );
 }
 
-// ---------------------------------------------------------------- К1, case `edge`
+// ---------------------------------------------------------------- K1, case `edge`
 
 /// Case `edge` of `p3_edge`, slots: 0 text `Tr` 2; 1 stencil mask painted with a tiling
 /// pattern whose cell is text; 2 the same, the cell is a fill; 3 Separation `/Spot` fill.
@@ -411,8 +411,8 @@ fn k1_edge_each_drop_equals_the_twin() {
     equal("edge, drop_text", &all, TEXT, &edge(Twin::Text));
 }
 
-/// The set of plates does not change (п. 2): the Spot plate whose only object is dropped
-/// is there and empty; without the key it has ink.
+/// The set of plates does not change (item 2): the Spot plate whose only object is dropped is there
+/// and empty; without the key it has ink.
 #[test]
 fn k1_edge_keeps_the_spot_plate() {
     let all = edge(Twin::Page);
@@ -422,7 +422,7 @@ fn k1_edge_keeps_the_spot_plate() {
     }
 }
 
-// ---------------------------------------------------------------- К2, case `over`
+// ---------------------------------------------------------------- K2, case `over`
 
 /// Case `over` of `p3_over_transp`; `gs` — the two `gs` operators are there; `extra` —
 /// one more line and one more ExtGState entry.
@@ -466,7 +466,7 @@ fn k2_overprint_off_equals_the_twin_without_the_gs_operators() {
     );
 }
 
-// ---------------------------------------------------------------- К3
+// ---------------------------------------------------------------- K3
 
 /// Case `transp` of `p3_over_transp`; `on` — the transparency keys are in the
 /// dictionaries (ExtGState `/ca`, `/BM`, `/SMask`, `/CA`, form `/Group`, image `/SMask`).
@@ -641,11 +641,10 @@ fn ca_page(state: &str) -> Pdf {
     )
 }
 
-/// The compositor under `opaque` is decided as for the twin. The probe is a run with a
-/// proof profile, which the render refuses on a compositor page (п. 6): without the keys
-/// the page with `/ca` is `render.not_ready` with the item of the proof alone; under
-/// `opaque` it renders and gives the plates of its twin without the `/ca`, under the same
-/// proof.
+/// The compositor under `opaque` is decided as for the twin. The probe is a run with a proof
+/// profile, which the render refuses on a compositor page (item 6): without the keys the page with
+/// `/ca` is `render.not_ready` with the item of the proof alone; under `opaque` it renders and
+/// gives the plates of its twin without the `/ca`, under the same proof.
 #[test]
 fn k3_opaque_page_is_not_composed() {
     let page = ca_page("/ca 0.5");
@@ -687,7 +686,7 @@ fn k3_opaque_page_is_not_composed() {
     }
 }
 
-// ---------------------------------------------------------------- К4, К5: colour keys
+// ---------------------------------------------------------------- K4, K5: colour keys
 
 /// A render at 72 dpi with the options changed by `set`.
 fn render_with(pdf: &Pdf, bits: Bits, set: impl Fn(&mut Options)) -> Plates {
@@ -750,10 +749,10 @@ fn kinds_of(kind: Kind, only: bool, state: &str) -> Pdf {
 type Key = Box<dyn Fn(&mut Overrides)>;
 type Wide = Box<dyn Fn(&mut Options)>;
 
-/// К5: with a key of a kind, a page of objects of that kind only equals the page-wide run
-/// with the value of the key (an output profile, an intent named by `ri`, `bpc`), and a
-/// page of all the other objects equals the run without keys. The fill of a Type 3 glyph
-/// procedure is among the text objects.
+/// K5: with a key of a kind, a page of objects of that kind only equals the page-wide run with the
+/// value of the key (an output profile, an intent named by `ri`, `bpc`), and a page of all the
+/// other objects equals the run without keys. The fill of a Type 3 glyph procedure is among the
+/// text objects.
 #[test]
 fn k5_a_kind_gets_the_page_wide_run_and_the_others_the_plain_run() {
     for kind in Kind::ALL {
@@ -820,8 +819,8 @@ fn columns(plates: &Plates, from: usize, to: usize) -> Vec<Vec<u16>> {
         .collect()
 }
 
-/// К5: one colour painted as text, then as a stroke, with a text profile — the text is
-/// the page-wide run with that profile, the stroke is the run without keys.
+/// K5: one colour painted as text, then as a stroke, with a text profile — the text is the
+/// page-wide run with that profile, the stroke is the run without keys.
 #[test]
 fn k5_a_stroke_after_text_of_the_same_colour_is_not_text() {
     let page = page(
@@ -879,8 +878,8 @@ fn kinds_cmyk(colour: &str, image: &str) -> Pdf {
     )
 }
 
-/// The kinds of the slots of `kinds`, `kindsk`, `kindsg` by п. 1 of the brief: text,
-/// fill, image, shading, stencil mask, stroke, Type 3 glyph.
+/// The kinds of the slots of `kinds`, `kindsk`, `kindsg` by item 1 of the brief: text, fill, image,
+/// shading, stencil mask, stroke, Type 3 glyph.
 const KINDS_SLOTS: [Kind; 7] = [
     Kind::Text,
     Kind::Vector,
@@ -933,10 +932,10 @@ const KINDS3_SLOTS: [Kind; 8] = [
     Kind::Image,
 ];
 
-/// К5: on the whole pages `kinds`, `kindsk`, `kinds3` with the profile of a kind, each
-/// slot equals the slot of the page-wide run with that profile when its object is of the
-/// kind, and the slot of the run without keys otherwise. `kindsk`: DeviceCMYK under a
-/// kind profile other than its own is converted.
+/// K5: on the whole pages `kinds`, `kindsk`, `kinds3` with the profile of a kind, each slot equals
+/// the slot of the page-wide run with that profile when its object is of the kind, and the slot of
+/// the run without keys otherwise. `kindsk`: DeviceCMYK under a kind profile other than its own is
+/// converted.
 #[test]
 fn k5_on_whole_pages_each_slot_follows_its_kind() {
     let pages: [(&str, Pdf, &[Kind]); 3] = [
@@ -973,9 +972,9 @@ fn k5_on_whole_pages_each_slot_follows_its_kind() {
     }
 }
 
-/// К5, case `kindsg` with `-dKPreserve=1 -dVectorKPreserve=0`: the black mode of a kind
-/// is stronger than the page-wide one — the vector slots equal the run without a black
-/// mode, the others the run with the page-wide mode. PSO output, as in `p3_color2`.
+/// K5, case `kindsg` with `-dKPreserve=1 -dVectorKPreserve=0`: the black mode of a kind is stronger
+/// than the page-wide one — the vector slots equal the run without a black mode, the others the run
+/// with the page-wide mode. PSO output, as in `p3_color2`.
 #[test]
 fn k5_kindsg_black_mode_of_a_kind_is_stronger_than_the_page_wide() {
     use ifpdf_color::{KeepBlack, KeepCmyk};
@@ -1044,9 +1043,9 @@ fn rik(all: Option<&str>) -> Pdf {
     page(FONTS, &lines, &[glyph(GLYPH)])
 }
 
-/// К5, case `rik` with `-dRenderIntent=0 -dVectorIntent=3`: the intent of a kind is
-/// stronger than the page-wide key and than the intents of the page — the strokes equal
-/// the twin with AbsoluteColorimetric everywhere, the images and texts the Perceptual twin.
+/// K5, case `rik` with `-dRenderIntent=0 -dVectorIntent=3`: the intent of a kind is stronger than
+/// the page-wide key and than the intents of the page — the strokes equal the twin with
+/// AbsoluteColorimetric everywhere, the images and texts the Perceptual twin.
 #[test]
 fn k5_rik_intent_of_a_kind_is_stronger_than_the_page_wide_key() {
     let page = rik(None);
@@ -1071,7 +1070,7 @@ fn k5_rik_intent_of_a_kind_is_stronger_than_the_page_wide_key() {
     }
 }
 
-/// Case of К4: a fill under the `ri` operator, a fill under ExtGState `/RI`, an image with
+/// Case of K4: a fill under the `ri` operator, a fill under ExtGState `/RI`, an image with
 /// `/Intent`, then text; `names` — the three intents.
 fn ri(names: [&str; 3]) -> Pdf {
     let [operator, state, image] = names;
@@ -1097,8 +1096,8 @@ fn ri(names: [&str; 3]) -> Pdf {
     )
 }
 
-/// К4: with the intent key N the page equals the twin whose `ri`, ExtGState and image
-/// name N, for the four intents (ISO 32000-2 §8.6.5.8).
+/// K4: with the intent key N the page equals the twin whose `ri`, ExtGState and image name N, for
+/// the four intents (ISO 32000-2 §8.6.5.8).
 #[test]
 fn k4_intent_key_equals_the_twin_that_names_the_intent() {
     let page = ri(["AbsoluteColorimetric", "Perceptual", "RelativeColorimetric"]);
@@ -1126,7 +1125,7 @@ fn k4_intent_key_equals_the_twin_that_names_the_intent() {
     }
 }
 
-// ---------------------------------------------------------------- К6: proof profile
+// ---------------------------------------------------------------- K6: proof profile
 
 /// The 8-bit samples of the first four plates at the pixel (`x`, 50).
 fn probe(plates: &Plates, x: usize) -> [u8; 4] {
@@ -1145,11 +1144,10 @@ fn proof(bytes: &[u8]) -> Keys {
     color(|ov| ov.proof = Some(Arc::from(bytes)))
 }
 
-/// К6, the chain of п. 6 on flat fills: sRGB DeviceRGB, ISO Coated v2 DeviceCMYK and
-/// output (the built-in profiles), PSO Uncoated proof. The numbers are gs 10.08.0 on
-/// `tiff32nc`, `measurements.md`, `measure p3_proof2` (fills of `kinds`, `kindsk`, `ri`,
-/// `grid` slot 6 under the `e_proof*` variants named in the rows); equal within ±1, the
-/// "= gs" of the brief.
+/// K6, the chain of item 6 on flat fills: sRGB DeviceRGB, ISO Coated v2 DeviceCMYK and output (the
+/// built-in profiles), PSO Uncoated proof. The numbers are gs 10.08.0 on `tiff32nc`,
+/// `measurements.md`, `measure p3_proof2` (fills of `kinds`, `kindsk`, `ri`, `grid` slot 6 under
+/// the `e_proof*` variants named in the rows); equal within ±1, the "= gs" of the brief.
 #[test]
 fn k6_flat_fills_under_a_proof_are_the_gs_rows() {
     use ifpdf_color::{KeepBlack, KeepCmyk};
@@ -1210,10 +1208,9 @@ fn k6_flat_fills_under_a_proof_are_the_gs_rows() {
     }
 }
 
-/// К6, S = R: `kindsk` with the DeviceCMYK profile byte-equal to the proof equals the run
-/// without the key — with PSO as both (`e_proof_dpso`) and with the built-in ISO profile
-/// as DeviceCMYK, output and proof (`e_proof_iso`). Another proof changes the page: S
-/// equal to D alone is no skip.
+/// K6, S = R: `kindsk` with the DeviceCMYK profile byte-equal to the proof equals the run without
+/// the key — with PSO as both (`e_proof_dpso`) and with the built-in ISO profile as DeviceCMYK,
+/// output and proof (`e_proof_iso`). Another proof changes the page: S equal to D alone is no skip.
 #[test]
 fn k6_a_source_equal_to_the_proof_goes_as_without_the_key() {
     let page = kinds_cmyk("0.2 0.7 0.1 0.3", "33B31A4D");
@@ -1279,10 +1276,9 @@ fn gray_page(rgb: bool) -> Pdf {
     )
 }
 
-/// К6, DeviceGray and ICCBased with the gray profile: under a proof the page equals the
-/// run with the same keys less the proof (`e_proof`, `e_proof_ri0`, `e_proof_iso`,
-/// `e_proof_vri0`), with the gs rules of colour and without them; the same page with one
-/// DeviceRGB fill does change.
+/// K6, DeviceGray and ICCBased with the gray profile: under a proof the page equals the run with
+/// the same keys less the proof (`e_proof`, `e_proof_ri0`, `e_proof_iso`, `e_proof_vri0`), with the
+/// gs rules of colour and without them; the same page with one DeviceRGB fill does change.
 #[test]
 fn k6_device_gray_goes_as_without_the_key() {
     let builtin = ifpdf_render::Profiles::default();
@@ -1332,11 +1328,10 @@ fn k6_device_gray_goes_as_without_the_key() {
     }
 }
 
-/// К6, overprint under a proof is decided as without it: a cyan fill with OPM 1 over a
-/// magenta fill (slot 1 of `over`) paints the plate of its one source component — C as on
-/// the page with the cyan fill alone — and M, Y, K stay those of the magenta fill alone,
-/// though the chain gives the cyan fill ink there. The whole case `over`: the spot plate
-/// equals the run without the key.
+/// K6, overprint under a proof is decided as without it: a cyan fill with OPM 1 over a magenta fill
+/// (slot 1 of `over`) paints the plate of its one source component — C as on the page with the cyan
+/// fill alone — and M, Y, K stay those of the magenta fill alone, though the chain gives the cyan
+/// fill ink there. The whole case `over`: the spot plate equals the run without the key.
 #[test]
 fn k6_overprint_under_a_proof_tests_the_source_components() {
     let resources = "/ExtGState << /GS0 << /OP true /op true /OPM 1 >> >>";
@@ -1371,9 +1366,9 @@ fn k6_overprint_under_a_proof_tests_the_source_components() {
     }
 }
 
-/// К6, the refusal: a page that goes to the compositor in a run with a proof profile is
-/// `render.not_ready` with the item of the proof; under `opaque` it is rendered and equals
-/// its twin without the transparency keys, rendered with the proof.
+/// K6, the refusal: a page that goes to the compositor in a run with a proof profile is
+/// `render.not_ready` with the item of the proof; under `opaque` it is rendered and equals its twin
+/// without the transparency keys, rendered with the proof.
 #[test]
 fn k6_a_proof_on_a_compositor_page_is_refused() {
     let try_with = |pdf: &Pdf, force: Force| {

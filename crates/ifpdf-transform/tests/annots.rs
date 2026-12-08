@@ -1,5 +1,5 @@
-//! S1-57 П3, шаг 1: шаг аннотаций `run` (`Plan::annotations`) — запись последней в той же
-//! транзакции, один `/LastModified`, атомарность, отчёт (бриф S1-57 П3, Пр1–Пр6).
+//! S1-57 P3, step 1: the annotation step of `run` (`Plan::annotations`) — written last in the same
+//! transaction, one `/LastModified`, atomicity, the report (brief S1-57 P3, Pr1–Pr6).
 #[path = "../../ifpdf-content/tests/edit_annots_inputs/mod.rs"]
 mod inputs;
 
@@ -47,7 +47,7 @@ fn changed(doc: &Document) -> BTreeSet<ObjId> {
     doc.store().changed().collect()
 }
 
-/// Режим gs: `-dPreserveAnnots`, `-dPrinted`.
+/// The gs mode: `-dPreserveAnnots`, `-dPrinted`.
 fn gs(preserve: bool, printed: bool) -> Annotations {
     Annotations::gs(&GsKeys {
         preserve,
@@ -67,10 +67,10 @@ fn colors() -> ColorTarget {
     ColorTarget::new(p(), sources())
 }
 
-/// Страница с `/CS0` (ICCBased RGB, объект 5) и содержимым `content`; в `/Annots` —
-/// `Polygon` (объект 6, вне D) с флагами `flags` и видом (объект 7) `view` в `/CS0` и
-/// `Square` прямым словарём с `/C`, `/IC` и видом (объект 8) — режим gs его оставляет
-/// (сторож S1-72 П2).
+/// A page with `/CS0` (ICCBased RGB, object 5) and the content `content`; in `/Annots` — `Polygon`
+/// (object 6, outside D) with flags `flags` and an appearance (object 7) `view` in `/CS0` and
+/// `Square` as a direct dictionary with `/C`, `/IC` and an appearance (object 8) — the gs mode
+/// leaves it (the guard of S1-72 P2).
 fn polygon_doc(page_extra: &str, content: &str, flags: u32, view: &str) -> Vec<u8> {
     let cs = "/ColorSpace << /CS0 [/ICCBased 5 0 R] >>";
     inputs::pdf(
@@ -103,7 +103,8 @@ fn polygon_doc(page_extra: &str, content: &str, flags: u32, view: &str) -> Vec<u
     )
 }
 
-/// Вход Пр1: перевод цвета страницы и вида, `Polygon` впечатывается, `Square` остаётся.
+/// Input Pr1: conversion of the page colour and the appearance, `Polygon` is stamped, `Square`
+/// stays.
 fn pr1() -> Vec<u8> {
     polygon_doc(
         "",
@@ -113,7 +114,7 @@ fn pr1() -> Vec<u8> {
     )
 }
 
-/// Вход с `/PieceInfo` страницы: переводимый оператор цвета и впечатываемая аннотация.
+/// An input with the page's `/PieceInfo`: a convertible colour operator and a stampable annotation.
 fn piece() -> Vec<u8> {
     polygon_doc(
         "/PieceInfo << /App << /LastModified (D:20200101000000Z) >> >> \
@@ -124,7 +125,7 @@ fn piece() -> Vec<u8> {
     )
 }
 
-/// Пластины страницы 1 на P с профилями `sources`.
+/// The plates of page 1 on P with the `sources` profiles.
 fn plates(doc: &Document, bits: ifpdf_render::Bits) -> Vec<Vec<u16>> {
     let mut options = ifpdf_render::Options::new(72);
     options.bits = bits;
@@ -147,8 +148,8 @@ fn plates(doc: &Document, bits: ifpdf_render::Bits) -> Vec<Vec<u16>> {
         .collect()
 }
 
-/// Пр1. «Вместе = последовательно»: `run(colors + annotations)` даёт те же байты, что
-/// `run(colors)` и затем `annots::apply`; рендер равен «аннотации, затем цвет».
+/// Pr1. 'Together = in sequence': `run(colors + annotations)` gives the same bytes as
+/// `run(colors)` and then `annots::apply`; the render equals 'annotations, then colour'.
 #[test]
 fn together_equals_colors_then_annotations() {
     let input = pr1();
@@ -169,7 +170,7 @@ fn together_equals_colors_then_annotations() {
         &Limits::default(),
     )
     .expect("colors");
-    assert_eq!(first.annotations, None, "план без annotations");
+    assert_eq!(first.annotations, None, "plan without annotations");
     let second =
         annots::apply(&mut sequence, &annotations, &EditOptions::default()).expect("annots");
     assert_eq!(saved(&together), saved(&sequence));
@@ -205,8 +206,8 @@ fn last_modified(doc: &Document) -> Option<Object> {
     page.dict().get(b"LastModified").cloned()
 }
 
-/// Пр2. `/LastModified` страницы, которую правят оба шага, — один раз: дата та же, что
-/// после одного шага (прежняя + 1 с), а не + 2 с.
+/// Pr2. `/LastModified` of a page that both steps edit — once: the date is the same as
+/// after one step (old + 1 s), not + 2 s.
 #[test]
 fn one_last_modified_for_both_steps() {
     let input = piece();
@@ -238,8 +239,8 @@ fn one_last_modified_for_both_steps() {
     assert_eq!(date, last_modified(&annots_only));
 }
 
-/// Пр3. Атомарность: отказ аннотаций при `colors` и отказ цвета при `annotations` —
-/// документ прежний; у отказа с объектом — место (Р2).
+/// Pr3. Atomicity: an annotation refusal with `colors` and a colour refusal with `annotations` —
+/// the document is the old one; a refusal with an object has a place (R2).
 #[test]
 fn refusal_of_either_step_leaves_document() {
     let flags = inputs::flags();
@@ -256,7 +257,8 @@ fn refusal_of_either_step_leaves_document() {
     assert!(changed(&doc).is_empty());
     assert_eq!(saved(&doc), before);
 
-    // Отказ с объектом: место `obj N G` (Р2) — аннотация без `/Subtype`, объект 4.
+    // A refusal with an object: the place `obj N G` (R2) — an annotation without `/Subtype`, object
+    // 4.
     let objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
@@ -294,8 +296,8 @@ fn refusal_of_either_step_leaves_document() {
     assert_eq!(saved(&doc), before);
 }
 
-/// Пр4. Экран и цвет: непечатный `Polygon` с видом `rg` при `purpose: View` впечатан, его
-/// вид переведён лексически (`uncalled.non_printing`).
+/// Pr4. Screen and colour: a non-printing `Polygon` with an `rg` appearance at `purpose: View` is
+/// stamped, its appearance is converted lexically (`uncalled.non_printing`).
 #[test]
 fn view_purpose_stamps_converted_appearance() {
     let input = polygon_doc("", "0 g 0 0 10 10 re f", 0, "1 0 0 rg 0 0 60 60 re f");
@@ -327,8 +329,8 @@ fn view_purpose_stamps_converted_appearance() {
     assert!(calls.iter().any(|n| n == "Do"), "{calls:?}");
 }
 
-/// Пр5. Отчёт: числа по подтипам и строка `Display`, `strip_unreachable()`, строки
-/// предупреждений; без поля — `annotations: None`.
+/// Pr5. The report: counts by subtype and the line `Display`, `strip_unreachable()`, the warning
+/// lines; without the field — `annotations: None`.
 #[test]
 fn report_of_annotation_step() {
     let mut doc = open(&pr1());
@@ -383,8 +385,8 @@ fn report_of_annotation_step() {
     }
 }
 
-/// Пр6. Только аннотации: `run` = `annots::apply` — байты, `Store::changed`, отчёт (с
-/// предупреждениями `/PieceInfo`); пустая операция документ не трогает.
+/// Pr6. Annotations only: `run` = `annots::apply` — bytes, `Store::changed`, the report (with
+/// `/PieceInfo` warnings); an empty operation does not touch the document.
 #[test]
 fn annotations_alone_equal_apply() {
     let cases = [

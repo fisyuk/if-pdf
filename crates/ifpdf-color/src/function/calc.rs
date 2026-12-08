@@ -1,19 +1,19 @@
-//! Тип 4 — калькулятор PostScript (§3.4, Ф3, Ф4). Разбор — без рекурсии на стеке
-//! сверх `function_depth`; вычисление — во float, трансцендентные — `libm` в double
-//! (решение 2026-11-28).
+//! Type 4 — a PostScript calculator (§3.4, F3, F4). Parsing — without recursion on the stack beyond
+//! `function_depth`; computation — in float, transcendentals — `libm` in double (decision
+//! 2026-11-28).
 use super::{Broken, Fault, Function, Kind, Node, Quirks, Reader, clamp, clip_output};
 use crate::{Error, Reading};
 
-/// Наибольшая глубина стека операндов (§3.4).
+/// The largest depth of the operand stack (§3.4).
 const STACK: usize = 256;
 
-/// Длина лексемы числа, которую читает gs (Ф3).
+/// The length of a number token that gs reads (F3).
 const TOKEN: usize = 16;
 
-/// Градусы в радианы.
+/// Degrees to radians.
 const RADIANS: f64 = std::f64::consts::PI / 180.0;
 
-/// Оператор программы.
+/// An operator of the program.
 #[derive(Clone, Debug, PartialEq)]
 enum Op {
     Int(i32),
@@ -113,7 +113,7 @@ pub struct Program {
     ops: Vec<Op>,
 }
 
-/// Элемент разбора: оператор, процедура до `if`/`ifelse` или сами `if`, `ifelse`.
+/// A parse element: an operator, a procedure before `if`/`ifelse`, or `if`, `ifelse` themselves.
 enum Item {
     Op(Op),
     Proc(Vec<Op>),
@@ -121,12 +121,12 @@ enum Item {
     IfElse,
 }
 
-/// Пробел PDF (табл. 1) и разделители программы.
+/// A PDF space (Table 1) and the program delimiters.
 fn space(byte: u8) -> bool {
     matches!(byte, 0 | 9 | 10 | 12 | 13 | 32)
 }
 
-/// Лексема числа: только цифры, `-` и `.` (§3.4, «Разбор»).
+/// A number token: only digits, `-` and `.` (§3.4, 'Parsing').
 fn numeric(token: &[u8]) -> bool {
     !token.is_empty()
         && token
@@ -134,7 +134,7 @@ fn numeric(token: &[u8]) -> bool {
             .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'.'))
 }
 
-/// Префикс `[-]цифры[.цифры]`, как его читают `atoi` и `atof`.
+/// The prefix `[-]digits[.digits]`, as `atoi` and `atof` read it.
 fn prefix(token: &[u8]) -> &[u8] {
     let mut end = 0;
     if token.first() == Some(&b'-') {
@@ -152,9 +152,9 @@ fn prefix(token: &[u8]) -> &[u8] {
     token.get(..end).unwrap_or_default()
 }
 
-/// Число программы по чтению gs (Ф3): часть до точки со знаком длиннее 16 знаков —
-/// ошибка создания; иначе лексема режется до 16 знаков; с точкой — `atof`, затем
-/// float; без точки — `atoi`.
+/// A program number as gs reads it (F3): a part before the point with a sign longer than 16
+/// characters — a creation error; otherwise the token is cut to 16 characters; with a point —
+/// `atof`, then float; without a point — `atoi`.
 fn number(token: &[u8], quirks: &mut Quirks) -> Result<Op, Broken> {
     let whole = token.iter().position(|&b| b == b'.').unwrap_or(token.len());
     if whole > TOKEN {
@@ -191,9 +191,9 @@ pub(super) fn parse(
         return Ok(Err(Broken("type 4 function has no /Range")));
     };
     let outputs = range.len() / 2;
-    // Нужное — `function_bytes` + 1, но не больше остатка `decoded`: короткая программа
-    // не упирается в остаток (ревью диффа шагов 5–6, п. 5); отказ `decoded` — только если
-    // программа длиннее остатка.
+    // The needed amount is `function_bytes` + 1, but not more than the remainder of `decoded`: a
+    // short program does not run into the remainder (diff review of steps 5–6, item 5); a `decoded`
+    // refusal — only if the program is longer than the remainder.
     let limit = reader.limits.function_bytes;
     let need = limit.saturating_add(1).min(reader.work.left());
     let (text, produced) = reader.decode_measured(node, need, "function_bytes")?;
@@ -230,7 +230,7 @@ pub(super) fn parse(
     Ok(Ok(base))
 }
 
-/// Операторов (с вложенными) и оценка памяти.
+/// Operators (with nested ones) and the memory estimate.
 fn measure(ops: &[Op]) -> (u64, usize) {
     let mut count = 0u64;
     let mut memory = 0usize;
@@ -252,7 +252,7 @@ fn measure(ops: &[Op]) -> (u64, usize) {
     (count, memory)
 }
 
-/// Разбор текста программы; `Err` — предел вложенности.
+/// Parsing the program text; `Err` — the nesting limit.
 fn program(
     text: &[u8],
     depth: usize,
@@ -346,9 +346,9 @@ fn program(
     }
 }
 
-/// Процедуры — только перед `if` (одна) и `ifelse` (две). `if`, `ifelse` без процедур
-/// gs молча пропускает (замер В4 `measurements.md`, `m_logic.py`): стек не меняется —
-/// странность `BARE_IF`. Прочие неверные формы — ошибка создания.
+/// Procedures — only before `if` (one) and `ifelse` (two). `if`, `ifelse` without procedures gs
+/// silently skips (measurement V4 `measurements.md`, `m_logic.py`): the stack does not change — the
+/// oddity `BARE_IF`. Other wrong forms — a creation error.
 fn fold(items: Vec<Item>, quirks: &mut Quirks) -> Result<Vec<Op>, Broken> {
     let mut ops = Vec::with_capacity(items.len());
     let mut procs: Vec<Vec<Op>> = Vec::new();
@@ -390,9 +390,9 @@ fn fold(items: Vec<Item>, quirks: &mut Quirks) -> Result<Vec<Op>, Broken> {
     Ok(ops)
 }
 
-/// Значение стека. Булево — пара: как у gs (целое: истина 1, ложь 0, условие — «не 0»;
-/// `not` побитовое, `true not` — −2, тоже истина — замер В2 `measurements.md`) и по
-/// стандарту (логическое).
+/// A stack value. A boolean is a pair: as in gs (an integer: true 1, false 0, a condition — 'not
+/// 0'; `not` is bitwise, `true not` — −2, also true — measurement V2 `measurements.md`) and by the
+/// standard (logical).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Value {
     Int(i32),
@@ -421,7 +421,7 @@ impl Value {
     }
 }
 
-/// Стек операндов фиксированной глубины (§3.4): без выделений на вычисление (бриф Р2).
+/// An operand stack of fixed depth (§3.4): without allocations for the computation (brief R2).
 struct Stack {
     values: [Value; STACK],
     len: usize,
@@ -447,7 +447,7 @@ impl Stack {
         self.values.get_mut(..self.len).unwrap_or_default()
     }
 
-    /// Положить; полон — `false`.
+    /// Push; full — `false`.
     fn push(&mut self, value: Value) -> bool {
         match self.values.get_mut(self.len) {
             Some(slot) => {
@@ -472,7 +472,7 @@ impl Stack {
         self.as_slice().last()
     }
 
-    /// Повторить верхние `n` значений (`copy`); вызывающий проверил глубину.
+    /// Repeat the top `n` values (`copy`); the caller checked the depth.
     fn copy_top(&mut self, n: usize) {
         let from = self.len - n;
         self.values.copy_within(from..self.len, self.len);
@@ -504,10 +504,10 @@ impl Machine {
         Ok((a, b))
     }
 
-    /// Условие `if`, `ifelse` — логическое значение по стандарту (С5, ISO 32000-1
-    /// §7.10.5.1: операторы — как в PostScript, `not` булева — логическое отрицание); где
-    /// gs (булево — целое 0/1, `not` побитовое, условие — «не 0», замер В2) решил бы
-    /// иначе — странность `NOT_BOOL`.
+    /// The condition of `if`, `ifelse` is a logical value by the standard (S5, ISO 32000-1
+    /// §7.10.5.1: the operators are as in PostScript, `not` of a boolean is logical negation);
+    /// where gs (a boolean is an integer 0/1, `not` is bitwise, the condition — 'not 0',
+    /// measurement V2) would decide differently — the oddity `NOT_BOOL`.
     fn condition(&mut self) -> Result<bool, Fault> {
         match self.pop()? {
             Value::Bool(gs, standard) => {
@@ -672,9 +672,10 @@ impl Machine {
                         Op::Or => Bool(x | y, a | b),
                         _ => Bool(x ^ y, a ^ b),
                     },
-                    // Булево снизу, целое сверху: gs молча считает над целыми (булево —
-                    // 0/1 или −2 после `not`), итог — булево с этим целым, истина — «не
-                    // 0» (замер В4). Стандарта нет — логическое значение то же.
+                    // A boolean below, an integer on top: gs silently counts over integers (a
+                    // boolean — 0/1 or −2 after `not`), the result is a boolean with this integer,
+                    // true — 'not 0' (measurement V4). The standard has none — the logical value is
+                    // the same.
                     (Bool(x, _), Int(y)) => {
                         self.quirks |= Quirks::BOOL_INT;
                         let value = match op {
@@ -690,7 +691,7 @@ impl Machine {
             }
             Op::Not => match self.pop()? {
                 Int(x) => self.push(Int(!x)),
-                // gs: побитовое ~ над 0/1 — `not` истины даёт −2, тоже истину (В2).
+                // gs: bitwise ~ over 0/1 — `not` of true gives −2, also true (V2).
                 Bool(x, a) => self.push(Bool(!x, !a)),
                 Real(_) => Err(Fault::Type),
             },
@@ -708,12 +709,12 @@ impl Machine {
             }
             Op::Eq | Op::Ne => {
                 let (a, b) = self.pair()?;
-                // Булевы: gs сравнивает целые (−2 ≠ 0 и ≠ 1, В2), стандарт — значения.
+                // Booleans: gs compares integers (−2 ≠ 0 and ≠ 1, V2), the standard — values.
                 let (gs, standard) = match (a, b) {
                     (Int(x), Int(y)) => (x == y, x == y),
                     (Bool(x, p), Bool(y, q)) => (x == y, p == q),
-                    // Булево с числом — ошибка вычисления: у gs «error executing PDF
-                    // token», закраска отменена (ревью диффа шага 4, п. 3).
+                    // A boolean with a number — an evaluation error: gs has 'error executing PDF
+                    // token', painting is cancelled (diff review of step 4, item 3).
                     (Bool(..), _) | (_, Bool(..)) => return Err(Fault::Type),
                     _ => {
                         let equal = a.real()? == b.real()?;
@@ -804,8 +805,8 @@ fn float_op(op: &Op, x: f32, y: f32) -> f32 {
 }
 
 impl Program {
-    /// Вычисление (§3.4): входы — float на стек, зажатые в `/Domain` (С4; gs не зажимает,
-    /// Ф4); итог — верхние n значений стека, зажатые своим `/Range` (С3; gs — нет).
+    /// Evaluation (§3.4): inputs — float onto the stack, clamped to `/Domain` (S4; gs does not
+    /// clamp, F4); the result — the top n stack values, clamped by its own `/Range` (S3; gs — no).
     pub(super) fn eval(
         &self,
         domain: &[f32],
@@ -819,8 +820,8 @@ impl Program {
             stack: Stack::new(),
             quirks: Quirks::NONE,
         };
-        // С4, ISO 32000-1 §7.10.1, табл. 38: «Input values outside the declared domain
-        // shall be clipped» — вход зажат в `/Domain`; gs не зажимает (Ф4).
+        // S4, ISO 32000-1 §7.10.1, Table 38: 'Input values outside the declared domain shall be
+        // clipped' — the input is clamped to `/Domain`; gs does not clamp (F4).
         for (d, &x) in input.iter().take(inputs).enumerate() {
             let clipped = clamp(x, domain, d);
             if clipped != x {
@@ -845,8 +846,8 @@ impl Program {
                 Value::Int(value) => *value as f32,
                 Value::Real(value) => *value,
             };
-            // С3, табл. 38: «Output values outside the declared range shall be clipped»;
-            // gs не зажимает (Ф1).
+            // S3, Table 38: 'Output values outside the declared range shall be clipped'; gs does
+            // not clamp (F1).
             *out = match range {
                 Some(range) => {
                     let (clipped, odd) = clip_output(value, range, j);

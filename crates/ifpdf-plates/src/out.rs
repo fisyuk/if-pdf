@@ -1,7 +1,8 @@
-//! Приёмник байтов файла (бриф S1-36, Р5): `Write + Seek` вызывающего с общим потолком
-//! страницы. Потолок — сумма байтов всех файлов страницы, счёт атомарный: файлы пишутся
-//! из нескольких потоков. Превышение — [`Error::Cap`] с потолком (не с суммой в момент
-//! превышения: она зависит от расписания потоков, а факт превышения — нет).
+//! The byte sink of a file (brief S1-36, R5): the caller's `Write + Seek` with a ceiling shared by
+//! the page. The ceiling is the sum of the bytes of all files of the page, the count is atomic:
+//! files are written from several threads. An excess is [`Error::Cap`] with the ceiling (not with
+//! the sum at the moment of the excess: it depends on the thread schedule, but the fact of the
+//! excess does not).
 
 use std::io::{Seek, SeekFrom, Write};
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::Error;
 
-/// Потолок байтов страницы и счёт записанного.
+/// The page's byte ceiling and the count of what is written.
 #[derive(Debug)]
 pub(crate) struct Budget {
     cap: u64,
@@ -24,7 +25,7 @@ impl Budget {
         })
     }
 
-    /// Взять `n` байт; сверх потолка — отказ.
+    /// Take `n` bytes; over the ceiling — a refusal.
     fn take(&self, n: u64) -> Result<(), Error> {
         let before = self.used.fetch_add(n, Ordering::Relaxed);
         if before.saturating_add(n) > self.cap {
@@ -34,7 +35,7 @@ impl Budget {
     }
 }
 
-/// Ошибка приёмника: нехватка памяти буфера в памяти — потолок, прочее — запись.
+/// A sink error: lack of memory of an in-memory buffer is the ceiling, anything else is a write.
 pub(crate) fn io_error(err: &std::io::Error, budget: &Budget) -> Error {
     match err.kind() {
         std::io::ErrorKind::OutOfMemory => Error::Cap { cap: budget.cap },
@@ -42,7 +43,7 @@ pub(crate) fn io_error(err: &std::io::Error, budget: &Budget) -> Error {
     }
 }
 
-/// Файл: приёмник, длина записанного и потолок страницы.
+/// A file: the sink, the length of what is written and the page ceiling.
 pub(crate) struct Out<W> {
     w: W,
     pos: u64,
@@ -54,7 +55,7 @@ impl<W: Write + Seek> Out<W> {
         Out { w, pos: 0, budget }
     }
 
-    /// Записано байт (длина файла).
+    /// Bytes written (the file length).
     pub(crate) fn len(&self) -> u64 {
         self.pos
     }
@@ -71,8 +72,9 @@ impl<W: Write + Seek> Out<W> {
         Ok(())
     }
 
-    /// Записать `data` с `at` (плоскости PSD): за концом файла — с ростом длины, промежуток
-    /// до `at` — нули приёмника; потолок — по росту длины. Позиция приёмника — снова конец.
+    /// Write `data` at `at` (PSD planes): past the end of the file — with growth of the length, the
+    /// gap up to `at` is the sink's zeros; the ceiling is by the growth of the length. The sink
+    /// position is the end again.
     pub(crate) fn write_at(&mut self, at: u64, data: &[u8]) -> Result<(), Error> {
         if data.is_empty() {
             return Ok(());
@@ -91,7 +93,7 @@ impl<W: Write + Seek> Out<W> {
         Ok(())
     }
 
-    /// Переписать уже записанные байты с `at` (смещение IFD в заголовке TIFF).
+    /// Rewrite the already written bytes from `at` (the IFD offset in the TIFF header).
     pub(crate) fn patch(&mut self, at: u64, data: &[u8]) -> Result<(), Error> {
         let io = |err: std::io::Error| io_error(&err, &self.budget);
         if at.saturating_add(data.len() as u64) > self.pos {
@@ -105,7 +107,7 @@ impl<W: Write + Seek> Out<W> {
         Ok(())
     }
 
-    /// Приёмник после записи (сброшен) и длина файла.
+    /// The sink after the write (flushed) and the file length.
     pub(crate) fn finish(mut self) -> Result<(W, u64), Error> {
         self.w.flush().map_err(|err| io_error(&err, &self.budget))?;
         Ok((self.w, self.pos))

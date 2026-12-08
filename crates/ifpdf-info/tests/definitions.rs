@@ -1,5 +1,5 @@
-//! A10 брифа S1-43 (часть `info`): `order`, `definitions` (источник, запасное, функция,
-//! эквивалент через крючок, страницы), `inks_with` на правленом документе, `name_bytes`.
+//! A10 of brief S1-43 (the `info` part): `order`, `definitions` (source, alternate, function,
+//! equivalent through the hook, pages), `inks_with` on an edited document, `name_bytes`.
 mod common;
 
 use common::*;
@@ -7,15 +7,15 @@ use ifpdf_content::ColorSpace;
 use ifpdf_info::{DefSource, InkKind, Limits, info_with, inks_with, name, name_bytes};
 use ifpdf_model::{Document, Name, Object, Put};
 
-/// Separation с функцией типа 2 в DeviceGray.
+/// Separation with a type 2 function in DeviceGray.
 fn sep_gray(name: &str) -> String {
     format!(
         "[/Separation /{name} /DeviceGray <</FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0.25] /N 1>>]"
     )
 }
 
-/// Крючок теста: компонента и число компонент запасного вместо вычисления — проверка
-/// передачи пространства и номера компоненты.
+/// Test hook: the component and the component count of the alternate instead of computing — a check
+/// of passing the space and the component number.
 fn probe(
     _: &Document,
     space: &ColorSpace,
@@ -40,7 +40,7 @@ fn data_with(bytes: &[u8]) -> ifpdf_info::Data {
     report.data
 }
 
-/// (имя, вид, order) по порядку `order`.
+/// (name, kind, order) in the order of `order`.
 fn orders(data: &ifpdf_info::Data) -> Vec<(String, InkKind, u32)> {
     let mut list: Vec<_> = data
         .inks
@@ -87,14 +87,15 @@ fn order_by_first_registration_page_by_page() {
             ("All".into(), InkKind::All, 8),
         ]
     );
-    // Порядок поля, а не массива: массив по-прежнему по виду и имени.
+    // The order of the field, not of the array: the array is still by kind and name.
     let names: Vec<&str> = data.inks.iter().map(|ink| ink.name.as_str()).collect();
     assert_eq!(names, ["SpotA", "SpotB", "SpotC", "Black", "All"]);
 }
 
 #[test]
 fn order_puts_unregistered_spots_after_registered() {
-    // Вид состояния `/AP` с плашкой — нарисован, но без пластины (сброс, S1-9).
+    // The appearance of an `/AP` state with a spot ink — painted, but without a plate (dropped,
+    // S1-9).
     let resources = format!("<</ColorSpace <</S {}>>>>", sep("Spot"));
     let late = format!("<</ColorSpace <</Z {}>>>>", sep("Zed"));
     let bytes = Doc::new(vec![
@@ -122,8 +123,8 @@ fn order_puts_unregistered_spots_after_registered() {
 
 #[test]
 fn definitions_by_value_with_pages_and_sources() {
-    // Стр. 1 и 3 — одно определение по значению (функция — разные объекты с равными
-    // данными), стр. 2 — запасное DeviceGray.
+    // Pages 1 and 3 — one definition by value (the function — different objects with equal data),
+    // page 2 — alternate DeviceGray.
     let p1 = "<</ColorSpace <</S [/Separation /Spot /DeviceCMYK 200 0 R]>>>>";
     let p2 = format!("<</ColorSpace <</S {}>>>>", sep_gray("Spot"));
     let p3 = "<</ColorSpace <</S [/Separation /Spot /DeviceCMYK 201 0 R]>>>>";
@@ -173,12 +174,12 @@ fn definitions_by_value_with_pages_and_sources() {
             ),
         ]
     );
-    // Крючок получает пространство регистрации и компоненту; 4 знака.
+    // The hook receives the registration space and the component; 4 characters.
     assert_eq!(
         spot.definitions[0].equivalent,
         Some([0.0, 4.0, 0.1235, 1.0])
     );
-    // Без крючка — `null`; остальное равно.
+    // Without the hook — `null`; the rest is equal.
     let plain = common::data(&bytes);
     let without = ink(&plain, InkKind::Spot, "Spot").expect("Spot");
     assert!(
@@ -192,7 +193,7 @@ fn definitions_by_value_with_pages_and_sources() {
 
 #[test]
 fn definitions_devicen_component_and_colorants() {
-    // DeviceN [/Cyan /A /B] без `/Colorants` у B, с записью у A.
+    // DeviceN [/Cyan /A /B] without `/Colorants` for B, with an entry for A.
     let resources = "<</ColorSpace <</D [/DeviceN [/Cyan /A /B] /DeviceCMYK 102 0 R <</Colorants <</A 103 0 R>>>>]>>>>";
     let bytes = Doc::one(b"/D cs 1 1 1 scn 0 0 10 10 re f", resources)
         .obj(
@@ -232,7 +233,7 @@ fn definitions_devicen_component_and_colorants() {
             Some([2.0, 4.0, 0.1235, 1.0])
         )
     );
-    // Процессная — без определений.
+    // Process — without definitions.
     let cyan = ink(&data, InkKind::Process, "Cyan").expect("Cyan");
     assert!(cyan.definitions.is_empty());
 }
@@ -255,12 +256,12 @@ fn inks_with_reads_edited_document() {
         .expect("inks")
         .inks;
     assert_eq!(before.len(), 1);
-    // Правка: новый объект в памяти — `info` отказывает, `inks_with` читает.
+    // Edit: a new object in memory — `info` refuses, `inks_with` reads.
     doc.add(Put::Object(Object::Name(Name::new("X"))))
-        .expect("правка");
+        .expect("edit");
     assert!(info_with(&doc, &Limits::default(), None).is_err());
     let after = inks_with(&doc, &Limits::default(), None)
-        .expect("inks правленого")
+        .expect("inks of the edited one")
         .inks;
     assert_eq!(after, before);
 }
@@ -275,19 +276,18 @@ fn name_bytes_inverts_name() {
         b"#",
         b"",
     ] {
-        assert_eq!(name_bytes(&name(bytes)).expect("обратимо"), bytes);
+        assert_eq!(name_bytes(&name(bytes)).expect("reversible"), bytes);
     }
-    assert_eq!(name_bytes("#2a").expect("звёздочка"), b"*");
-    assert_eq!(name_bytes("#2A#41").expect("регистр"), b"*A");
+    assert_eq!(name_bytes("#2a").expect("asterisk"), b"*");
+    assert_eq!(name_bytes("#2A#41").expect("letter case"), b"*A");
     assert!(name_bytes("A#4").is_err());
     assert!(name_bytes("A#zz").is_err());
 }
 
-/// Повторное ревью правок, М2: две страницы, у каждой прямое Separation `/S` с прямой
-/// функцией типа 3, вложенной `levels` раз; функции различаются только в самой глубине.
-/// Глубже предела подписи определения остаются раздельными, как у мелкой вложенности
-/// (неизвестная часть прямого значения — своя у регистрации), и есть заметка
-/// `info.limit`; у мелкой — нет.
+/// Re-review of the fixes, M2: two pages, each with a direct Separation `/S` with a direct type 3
+/// function nested `levels` times; the functions differ only at the very depth. Beyond the limit
+/// the definition signatures stay separate, as with shallow nesting (the unknown part of a direct
+/// value is the registration's own), and there is a note `info.limit`; with the shallow one — none.
 #[test]
 fn deep_direct_definitions_stay_apart() {
     fn nested(levels: usize, c1: &str) -> String {

@@ -1,5 +1,5 @@
-//! Помощники тестов: кодировщики фильтров, конструкторы PDF и набор синтетики.
-//! Код фичи проходит те же `deny`, что и крейт: без `unwrap` и индексации.
+//! Test helpers: filter encoders, PDF builders and the synthetic set.
+//! The feature code passes the same `deny` as the crate: no `unwrap` and no indexing.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
@@ -11,7 +11,7 @@ mod synthetic;
 
 pub use synthetic::{Case, Outcome, Step, synthetic};
 
-/// Псевдослучайные байты из алфавита в `alphabet` символов начиная с `a`.
+/// Pseudo-random bytes from an alphabet of `alphabet` symbols starting at `a`.
 pub fn noise(length: usize, alphabet: u8, seed: u32) -> Vec<u8> {
     let mut state = seed;
     (0..length)
@@ -22,7 +22,7 @@ pub fn noise(length: usize, alphabet: u8, seed: u32) -> Vec<u8> {
         .collect()
 }
 
-/// Запись кодов переменной ширины от старшего бита к младшему.
+/// Writing variable-width codes from the most significant bit to the least.
 #[derive(Default)]
 pub struct BitWriter {
     bytes: Vec<u8>,
@@ -41,7 +41,7 @@ impl BitWriter {
         }
     }
 
-    /// Байты; неполный последний байт добивается младшими битами `padding`.
+    /// The bytes; an incomplete last byte is padded with the low bits of `padding`.
     pub fn finish(mut self, padding: u8) -> Vec<u8> {
         if self.count > 0 {
             let filler = u32::from(padding) & ((1 << (8 - self.count)) - 1);
@@ -52,7 +52,7 @@ impl BitWriter {
     }
 }
 
-/// Итог [`lzw_encode`]: байты и что встретилось при кодировании.
+/// The result of [`lzw_encode`]: the bytes and what was met in encoding.
 #[derive(Default)]
 pub struct Encoded {
     pub bytes: Vec<u8>,
@@ -61,9 +61,9 @@ pub struct Encoded {
     pub late_codes: usize,
 }
 
-/// Кодировщик LZW по §7.4.4.2 со стороны кодировщика: при `/EarlyChange 1` первый
-/// 10-битный код идёт после записи 511, при 0 — после записи 512; Clear — когда таблица
-/// полна, а при `late > 0` — после стольких кодов без новых записей.
+/// The LZW encoder by §7.4.4.2 from the encoder side: with `/EarlyChange 1` the first 10-bit code
+/// comes after entry 511, with 0 — after entry 512; Clear — when the table is full, and with `late
+/// > 0` — after that many codes without new entries.
 pub fn lzw_encode(data: &[u8], early_change: bool, late: usize) -> Encoded {
     let width = |size: usize| match size - usize::from(!early_change) {
         2048.. => 12,
@@ -113,7 +113,7 @@ pub fn lzw_encode(data: &[u8], early_change: bool, late: usize) -> Encoded {
     }
     if let Some(code) = current {
         emit(&mut bits, code, size);
-        // Читатель добавит запись и на последний код: EOD идёт уже с её учётом.
+        // The reader will add an entry for the last code too: EOD goes with it counted.
         if since_clear > 0 && size < 4096 {
             size += 1;
         }
@@ -125,7 +125,7 @@ pub fn lzw_encode(data: &[u8], early_change: bool, late: usize) -> Encoded {
     encoded
 }
 
-/// Поток zlib (RFC 1950) быстрого уровня.
+/// A zlib stream (RFC 1950) of the fast level.
 pub fn zlib(data: &[u8]) -> Vec<u8> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
     if encoder.write_all(data).is_err() {
@@ -134,7 +134,8 @@ pub fn zlib(data: &[u8]) -> Vec<u8> {
     encoder.finish().unwrap_or_default()
 }
 
-/// Поток zlib без конца: все данные со сбросом SYNC, но без последнего блока и суммы.
+/// A zlib stream without an end: all the data with a SYNC flush, but without the last block and the
+/// sum.
 pub fn zlib_unfinished(data: &[u8]) -> Vec<u8> {
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
     if encoder.write_all(data).is_err() || encoder.flush().is_err() {
@@ -143,7 +144,7 @@ pub fn zlib_unfinished(data: &[u8]) -> Vec<u8> {
     encoder.get_ref().clone()
 }
 
-/// ASCIIHexDecode без EOD: цифры разного регистра и переводы строк.
+/// ASCIIHexDecode without EOD: digits of both cases and line breaks.
 pub fn ascii_hex(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for (index, byte) in data.iter().enumerate() {
@@ -160,7 +161,7 @@ pub fn ascii_hex(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// ASCII85Decode с `z`, переводами строк и EOD `~>`.
+/// ASCII85Decode with `z`, line breaks and the EOD `~>`.
 pub fn ascii85(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     for (index, chunk) in data.chunks(4).enumerate() {
@@ -187,7 +188,7 @@ pub fn ascii85(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// RunLengthDecode: повторы от двух байтов — серией, остальное — буквально; EOD 128.
+/// RunLengthDecode: repeats of two or more bytes — as a run, the rest literally; EOD 128.
 pub fn run_length(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut rest = data;
@@ -202,7 +203,7 @@ pub fn run_length(data: &[u8]) -> Vec<u8> {
             rest = rest.get(run..).unwrap_or_default();
             continue;
         }
-        // Буквальная серия кончается перед парой одинаковых байтов.
+        // A literal run ends before a pair of equal bytes.
         let mut length = 1;
         while length < 128
             && rest
@@ -219,17 +220,17 @@ pub fn run_length(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Каталог одной страницы.
+/// The catalog of one page.
 pub const CATALOG: &[u8] = b"<< /Type /Catalog /Pages 2 0 R >>";
-/// Дерево из одной страницы 3 0 R.
+/// A tree of one page 3 0 R.
 pub const PAGES: &[u8] = b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>";
 pub const RED: &str = "1 0 0 rg";
 pub const BLUE: &str = "0 0 1 rg";
 pub const GREEN: &str = "0 1 0 rg";
 pub const STATE: &[u8] = b"<< /Type /ExtGState /ca 0.5 >>";
 
-/// Одноревизионный PDF с классической таблицей; каталог — объект 1, объекты по порядку.
-/// Записи xref — по 20 байт (SP LF).
+/// A one-revision PDF with a classic table; the catalog is object 1, the objects in order. xref
+/// entries are 20 bytes each (SP LF).
 pub fn document(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut pdf = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
@@ -256,8 +257,8 @@ pub fn document(objects: &[Vec<u8>]) -> Vec<u8> {
     pdf
 }
 
-/// Одноревизионный PDF с потоком xref (`/W [1 4 2]`) и заголовком `%PDF-{version}`;
-/// каталог — объект 1, поток xref — следующий за `objects`.
+/// A one-revision PDF with an xref stream (`/W [1 4 2]`) and the header `%PDF-{version}`; the
+/// catalog is object 1, the xref stream is the one after `objects`.
 pub fn stream_document(version: &str, objects: &[Vec<u8>]) -> Vec<u8> {
     let mut pdf = format!("%PDF-{version}\n").into_bytes();
     let mut rows = vec![(0u8, 0u32, u16::MAX)];
@@ -289,7 +290,7 @@ pub fn stream_document(version: &str, objects: &[Vec<u8>]) -> Vec<u8> {
     pdf
 }
 
-/// Запись секции для [`Builder`].
+/// A section entry for [`Builder`].
 #[derive(Clone, Copy, Debug)]
 pub enum Row {
     Free(u16),
@@ -297,11 +298,11 @@ pub enum Row {
     Packed(u32, u16),
 }
 
-/// Сборка PDF по частям: тела, таблицы, потоки xref и хвосты в порядке вызовов.
+/// Building a PDF by parts: bodies, tables, xref streams and tails in the order of the calls.
 pub struct Builder(pub Vec<u8>);
 
 impl Builder {
-    /// Заголовок `%PDF-{version}` и строка двоичного комментария.
+    /// The header `%PDF-{version}` and a binary comment line.
     pub fn new(version: &str) -> Self {
         let mut pdf = format!("%PDF-{version}\n").into_bytes();
         pdf.extend_from_slice(b"%\xE2\xE3\xCF\xD3\n");
@@ -317,7 +318,7 @@ impl Builder {
         at
     }
 
-    /// Объекты 1–4 одной страницы; 4 — содержимое с цветом `color`.
+    /// Objects 1–4 of one page; 4 is the content with the colour `color`.
     pub fn base(&mut self, color: &str) -> Vec<(u32, Row)> {
         let offsets = [
             self.obj(1, 0, CATALOG),
@@ -330,7 +331,7 @@ impl Builder {
         rows
     }
 
-    /// Классическая таблица с трейлером `<< {trailer} >>`; записи по 20 байт.
+    /// A classic table with the trailer `<< {trailer} >>`; entries of 20 bytes.
     pub fn table(&mut self, rows: &[(u32, Row)], trailer: &str) -> usize {
         let at = self.0.len();
         self.0.extend_from_slice(b"xref\n");
@@ -355,8 +356,8 @@ impl Builder {
         at
     }
 
-    /// Поток xref номера `number` (`/W [1 4 2]`); если `rows` не называют этот номер,
-    /// поток индексирует себя.
+    /// The xref stream of the number `number` (`/W [1 4 2]`); if `rows` do not name this number,
+    /// the stream indexes itself.
     pub fn stream(&mut self, number: u32, rows: &[(u32, Row)], dict: &str, endobj: bool) -> usize {
         let at = self.0.len();
         let mut rows = rows.to_vec();
@@ -400,7 +401,7 @@ impl Builder {
             .extend_from_slice(format!("startxref\n{at}\n%%EOF\n").as_bytes());
     }
 
-    /// Заменить первую заглушку `9999999999` смещением той же ширины.
+    /// Replace the first placeholder `9999999999` with an offset of the same width.
     pub fn patch(&mut self, value: usize) {
         if let Some(at) = position(&self.0, b"9999999999")
             && let Some(slot) = self.0.get_mut(at..at + 10)
@@ -410,7 +411,7 @@ impl Builder {
     }
 }
 
-/// Записи, разбитые на подсекции с подряд идущими номерами.
+/// Entries split into subsections with consecutive numbers.
 pub fn runs(rows: &[(u32, Row)]) -> Vec<&[(u32, Row)]> {
     let mut runs = Vec::new();
     let mut rest = rows;
@@ -435,7 +436,7 @@ pub fn position(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// Словарь потока с `/Length` и данные с EOL перед `endstream`.
+/// A stream dictionary with `/Length` and the data with an EOL before `endstream`.
 pub fn stream_object(data: &[u8], entries: &str) -> Vec<u8> {
     let mut bytes = format!("<< {entries} /Length {} >>\nstream\n", data.len()).into_bytes();
     bytes.extend_from_slice(data);
@@ -443,7 +444,7 @@ pub fn stream_object(data: &[u8], entries: &str) -> Vec<u8> {
     bytes
 }
 
-/// Содержимое страницы: квадрат цвета `color`.
+/// Page content: a square of the colour `color`.
 pub fn paint(color: &str) -> Vec<u8> {
     stream_object(format!("{color} 0 0 40 40 re f").as_bytes(), "")
 }
@@ -455,7 +456,8 @@ pub fn page(contents: &str, resources: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Поток объектов без сжатия: оглавление и члены, каждый с LF.
+/// An object stream without compression: the table of contents and the compressed objects, each
+/// with an LF.
 pub fn object_stream(members: &[(u32, &[u8])]) -> Vec<u8> {
     let mut directory = String::new();
     let mut body = Vec::new();
@@ -472,7 +474,7 @@ pub fn object_stream(members: &[(u32, &[u8])]) -> Vec<u8> {
     stream_object(&[directory.as_bytes(), &body].concat(), &entries)
 }
 
-/// Одноревизионный PDF из живых тел `objects`; каталог — объект 1.
+/// A one-revision PDF of the live bodies `objects`; the catalog is object 1.
 pub fn flat(version: &str, objects: &[(u32, u16, &[u8])]) -> Vec<u8> {
     let mut builder = Builder::new(version);
     let mut rows = vec![(0, Row::Free(65535))];

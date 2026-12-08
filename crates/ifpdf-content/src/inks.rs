@@ -1,10 +1,10 @@
-//! Краски страницы — пластины `tiffsep` (бриф S1-12, п. 7; К1, Е1).
+//! The page colourants are the `tiffsep` plates (brief S1-12, item 7; K1, E1).
 //!
-//! Плашка регистрируется, когда устанавливается пространство с ней. Перед первой
-//! регистрацией (или первой установкой `All`) прогон один раз просматривает ресурсы
-//! страницы и находит ёмкость N — число разных имён плашек по счёту gs; регистрация
-//! сверх N — сброс (класс Г). Какие имена регистрируются и считаются — правила gs
-//! (бриф S1-15, Р10 пп. 1–3; `research/23` §1.1, §1.3, §1.4), а не `color::spot()`.
+//! A spot colourant is registered when a space with it is set. Before the first registration (or
+//! the first setting of `All`) the run looks through the page resources once and finds the capacity
+//! N: the number of different spot colourant names by the gs count; a registration beyond N is
+//! discarded (class G). Which names are registered and counted is the gs rules (brief S1-15, R10
+//! items 1–3; `research/23` §1.1, §1.3, §1.4), not `color::spot()`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -17,11 +17,11 @@ use crate::read::{number, resolve};
 use crate::run::Run;
 use crate::space::{Node, declared, parse};
 
-/// gs ставит не больше 60 плашек (`-dMaxSpots`, S1-13, З1).
+/// gs sets at most 60 spot colourants (`-dMaxSpots`, S1-13, Z1).
 const MAX_SPOTS: usize = 60;
 
-/// С какого числа плашек пространство запоминается как зарегистрированное: меньшие
-/// регистрируются заново за O(число плашек), без памяти на каждый вызов.
+/// From what number of spot colourants a space is remembered as registered: smaller ones are
+/// registered again in O(the number of spot colourants), without memory per call.
 const REMEMBER: usize = 8;
 
 /// `/Alternate` links of not processed ICCBased spaces the registration follows (S1-50
@@ -88,21 +88,21 @@ impl PartialEq for First {
 
 impl Eq for First {}
 
-/// Регистрация плашек прогона.
+/// The registration of the spot colourants of a run.
 #[derive(Default)]
 pub(crate) struct Registrar {
     pub(crate) spots: Vec<Name>,
-    /// Первая регистрация каждой плашки `spots`, по тому же порядку; `None` — запись
-    /// `/Colorants`, которая не разобралась как Separation.
+    /// The first registration of each spot colourant of `spots`, in the same order; `None` is an
+    /// entry of `/Colorants` that did not parse as a Separation.
     pub(crate) first: Vec<Option<First>>,
     set: BTreeSet<Name>,
     pub(crate) dropped: Vec<Name>,
     dropped_set: BTreeSet<Name>,
     pub(crate) all: bool,
     pub(crate) capacity: Option<usize>,
-    /// Пространства больше `REMEMBER` плашек, все плашки которых уже прошли
-    /// регистрацию: повтор ничего не меняет (ревью диффа S1-12, п. 4). Ключ — адрес
-    /// `Arc`, значение держит `Arc`, так что адрес за прогон не переиспользуется.
+    /// Spaces with more than `REMEMBER` spot colourants, all of whose spot colourants have already
+    /// been registered: a repeat changes nothing (diff review of S1-12, item 4). The key is the
+    /// address of the `Arc`, the value holds the `Arc`, so the address is not reused within a run.
     registered: BTreeMap<usize, Arc<ColorSpace>>,
     /// Answers of the ICCBased check ([`Run::icc_owner`]) for spaces from the memo by place:
     /// how many `/Alternate` links the registration follows. Key — the `Arc` address, the
@@ -111,15 +111,15 @@ pub(crate) struct Registrar {
 }
 
 impl Run<'_, '_> {
-    /// Установка пространства `space`: регистрация его плашек. Внутри группы мягкой
-    /// маски и в глифе `d1` — ничего.
+    /// Setting the space `space`: the registration of its spot colourants. Inside a soft mask group
+    /// and in a `d1` glyph, nothing.
     pub(crate) fn register(&mut self, space: &Arc<ColorSpace>, at: usize) -> Result<(), Error> {
         self.register_as(space, at, true)
     }
 
-    /// Регистрация; `shared` — пространство из памяти по месту, его `Arc` один на
-    /// прогон и его можно запомнить. Пространство встроенного изображения — новое на
-    /// каждый `BI`: память по нему держала бы все (перепроверка ревью диффа, Н2).
+    /// Registration; `shared` is a space from the memory by place, its `Arc` is one per run and it
+    /// can be remembered. The space of an inline image is new for every `BI`: a memory of it would
+    /// hold all of them (re-check of the diff review, N2).
     pub(crate) fn register_as(
         &mut self,
         space: &Arc<ColorSpace>,
@@ -147,7 +147,7 @@ impl Run<'_, '_> {
         if remember && self.inks.registered.contains_key(&address) {
             return Ok(());
         }
-        // Ёмкость — при первой регистрации или первой установке `All` (Р10 п. 2).
+        // The capacity is at the first registration or the first setting of `All` (R10 item 2).
         let capacity = match self.inks.capacity {
             Some(capacity) => capacity,
             None => {
@@ -156,8 +156,8 @@ impl Run<'_, '_> {
                 capacity
             }
         };
-        // Копия базы Indexed или Pattern — одна на регистрацию, общая у её плашек
-        // (промежуточное ревью диффа S1-15, п. 6).
+        // The copy of the base of Indexed or Pattern is one per registration, shared by its spot
+        // colourants (interim diff review of S1-15, item 6).
         let mut base = None;
         for index in 0..plates.len() {
             let Some((name, component)) = plates.get(index) else {
@@ -245,11 +245,11 @@ impl Run<'_, '_> {
         Some(links)
     }
 
-    /// Первая регистрация плашки: пространство, компонента, намерение (Р10 п. 11). У
-    /// записи `/Colorants` — её Separation из атрибутов DeviceN (pdfi ставит каждую
-    /// запись как Separation до самого DeviceN); не разобралась — `None`. `base` —
-    /// the copy of the Indexed or Pattern base (or of the `/Alternate` of a not processed
-    /// ICCBased, S1-50 C7) of this registration, made once. `owner` — the space that
+    /// The first registration of a spot colourant: the space, the component, the rendering intent
+    /// (R10 item 11). For an entry of `/Colorants`, its Separation from the DeviceN attributes
+    /// (pdfi sets every entry as a Separation before the DeviceN itself); `None` if it did not
+    /// parse. `base` is the copy of the Indexed or Pattern base (or of the `/Alternate` of a not
+    /// processed ICCBased, S1-50 C7) of this registration, made once. `owner` is the space that
     /// registers ([`Run::icc_owner`]).
     fn first(
         &mut self,
@@ -320,10 +320,10 @@ impl Run<'_, '_> {
     }
 
     /// Where gs reads the space otherwise than the standard (1≠): `All` in a DeviceN is a gs
-    /// complaint (Г, Р10 item 3 and the table measurement of S1-15 Р10). An empty name and
-    /// `N`, `No`, `Non` of a Separation or DeviceN are inks (S1-50 Ц5а), the `/Process
-    /// /Components` names of an NChannel with a CMYK `/Process` are process components
-    /// (S1-50 C5b): the render's count of kind C5 carries that difference, there is no note.
+    /// complaint (G, R10 item 3 and the table measurement of S1-15 R10). An empty name and `N`,
+    /// `No`, `Non` of a Separation or DeviceN are inks (S1-50 Ts5a), the `/Process /Components`
+    /// names of an NChannel with a CMYK `/Process` are process components (S1-50 C5b): the render's
+    /// count of kind C5 carries that difference, there is no note.
     fn readings(&mut self, space: &ColorSpace, at: usize) {
         match space {
             ColorSpace::DeviceN { derived, .. } => {
@@ -346,21 +346,20 @@ impl Run<'_, '_> {
         }
     }
 
-    /// Ёмкость N (Е1, «Вывод»): просмотр ресурсов страницы без исполнения и распаковки.
-    /// Входят `/ColorSpace`, рекурсивно ресурсы форм, изображений, шейдингов,
-    /// паттернов, шрифтов Type 3 и `/AP /N` всех аннотаций, если это поток и аннотации
-    /// рисуются (`Options::annotations`); не входят
-    /// группы мягких масок и словари состояний `/AP`. Каждое место значения
-    /// просматривается один раз (ревью диффа S1-12, п. 3): общее пространство под N
-    /// именами разбирается один раз.
+    /// The capacity N (E1, 'Output'): a look through the page resources without executing and
+    /// unpacking. It takes in `/ColorSpace`, recursively the resources of forms, images, shadings,
+    /// patterns, Type 3 fonts and the `/AP /N` of all annotations, if it is a stream and
+    /// annotations are drawn (`Options::annotations`); it does not take in soft mask groups and the
+    /// `/AP` state dictionaries. Each place of a value is looked through once (diff review of
+    /// S1-12, item 3): a shared space under N names is parsed once.
     fn capacity(&mut self) -> Result<usize, Error> {
         let mut names = BTreeSet::new();
         let mut seen: BTreeSet<ObjId> = BTreeSet::new();
         let mut places: BTreeSet<Place> = BTreeSet::new();
         let mut contexts = vec![self.page_context];
         let mut done_contexts = BTreeSet::new();
-        // `/AP /N` всех аннотаций страницы, если это поток, — только когда аннотации
-        // рисуются (`-dShowAnnots`, `research/29` §1.11, замер А50).
+        // The `/AP /N` of all page annotations, if it is a stream, only when annotations are drawn
+        // (`-dShowAnnots`, `research/29` §1.11, measurement A50).
         let list = if self.it.options.annotations {
             self.memo.annotations(self.page)?
         } else {
@@ -449,8 +448,7 @@ impl Run<'_, '_> {
         Ok(names.len())
     }
 
-    /// Свой `/Resources` объекта для просмотра; ошибки чтения, кроме пределов, —
-    /// пропуск.
+    /// The object's own `/Resources` for the look-through; read errors, except limits, are skipped.
     fn scan_resources(&mut self, owner: Owner, holder: &Value) -> Result<Option<usize>, Error> {
         match self.memo.resources_of(owner, holder) {
             Ok(found) => Ok(found),
@@ -482,15 +480,15 @@ impl Run<'_, '_> {
         }
     }
 
-    /// Значение ключа — имя `name`; сравнение без копии байтов (ревью диффа S1-12,
-    /// п. 9).
+    /// The key value is the name `name`; a comparison without copying the bytes (diff review of
+    /// S1-12, item 9).
     fn name_is(&mut self, value: &Value, key: &[u8], name: &[u8]) -> Result<bool, Error> {
         Ok(self
             .scan_key(value, key)?
             .is_some_and(|found| found.object().and_then(Object::as_name) == Some(name)))
     }
 
-    /// Имена плашек объявленного пространства; пространство по ссылке — один раз.
+    /// The spot colourant names of a declared space; a space by reference once.
     fn declare(
         &mut self,
         value: Value,

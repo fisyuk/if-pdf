@@ -1,22 +1,23 @@
-//! Сборка OpenJPEG 2.5.4 из среза `vendor/` (заплатки наложены заранее, бриф
-//! S1-17, Р1) и прослойки `csrc/`: `shim.c` и счётный распределитель `alloc.c`
-//! вместо `opj_malloc.c`. Компилируются ровно `OPENJPEG_SRCS` без JPIP; потоков
-//! нет (`MUTEX_stub`), `OPJ_STATIC`, `NDEBUG` (как CMake `Release`), `-O2` в
-//! любом профиле cargo, флаги из `RUSTFLAGS` не наследуются.
+//! Building OpenJPEG 2.5.4 from the `vendor/` slice (the patches applied in advance, brief S1-17,
+//! R1) and the `csrc/` shim: `shim.c` and the counting allocator `alloc.c` instead of
+//! `opj_malloc.c`. Exactly `OPENJPEG_SRCS` without JPIP are compiled; no threads (`MUTEX_stub`),
+//! `OPJ_STATIC`, `NDEBUG` (as CMake `Release`), `-O2` in any cargo profile, flags from `RUSTFLAGS`
+//! are not inherited.
 //!
-//! Флаги сжатия `a·b + c` в FMA выбираются по цели и компилятору (бриф, Р15):
-//! цель — хеши 9/7 как у Homebrew arm64. Это явное исключение из п. 4 S1-23.
+//! The flags that contract `a·b + c` into an FMA are chosen by target and compiler (brief, R15):
+//! the goal is the 9/7 hashes as in Homebrew arm64. This is an explicit exception to item 4 of
+//! S1-23.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Переменные, через которые `cc` или сам компилятор берут флаги из окружения.
+/// The variables through which `cc` or the compiler itself takes flags from the environment.
 const FLAG_VARS: [&str; 3] = ["CC", "CFLAGS", "CRATE_CC_NO_DEFAULTS"];
 const COMPILER_VARS: [&str; 2] = ["CL", "_CL_"];
 
-/// `OPENJPEG_SRCS` из `src/lib/openjp2/CMakeLists.txt` 2.5.4 (первый `set`) без
-/// `opj_malloc.c`: его место занимает `csrc/alloc.c`.
+/// `OPENJPEG_SRCS` from `src/lib/openjp2/CMakeLists.txt` 2.5.4 (the first `set`) without
+/// `opj_malloc.c`: its place is taken by `csrc/alloc.c`.
 const SOURCES: [&str; 21] = [
     "thread",
     "bio",
@@ -66,7 +67,7 @@ fn read_upstream(vendor: &Path) -> Upstream {
     }
 }
 
-/// Предупреждение о флагах из окружения: они могут изменить пиксели.
+/// A warning about flags from the environment: they can change pixels.
 fn warn_env_flags() {
     let target = env::var("TARGET").unwrap_or_default();
     let target_us = target.replace(['-', '.'], "_");
@@ -89,8 +90,8 @@ fn warn_env_flags() {
     }
 }
 
-/// Шаблон CMake: `@VAR@` в строках `#define` — из `vars`; `#cmakedefine X` —
-/// `#define X`, если X в `defined`, иначе `/* #undef X */`; прочие строки как есть.
+/// The CMake template: `@VAR@` in `#define` lines is from `vars`; `#cmakedefine X` is `#define X`
+/// if X is in `defined`, otherwise `/* #undef X */`; other lines as is.
 fn configure(template: &str, vars: &[(&str, &str)], defined: &[&str]) -> String {
     let mut out = String::with_capacity(template.len());
     for line in template.split_inclusive('\n') {
@@ -158,8 +159,8 @@ fn main() {
             .unwrap_or_else(|e| panic!("{header}: {e}"));
     }
 
-    // FMA (бриф, Р15). Флаги — замер: aarch64 clang = Homebrew (З1); x86_64 clang
-    // с -mfma -ffp-contract=fast = arm64 на 18 из 18 файлов 9/7 (замер ревью Д2).
+    // FMA (brief, R15). The flags are a measurement: aarch64 clang = Homebrew (Z1); x86_64 clang
+    // with -mfma -ffp-contract=fast = arm64 on 18 of 18 9/7 files (the D2 review measurement).
     let fma: &[&str] = match (arch.as_str(), msvc, clang, gnu) {
         ("aarch64", false, true, _) => &["-ffp-contract=on"],
         ("x86_64", false, true, _) => &["-mfma", "-ffp-contract=fast"],
@@ -172,7 +173,7 @@ fn main() {
         build.flag(flag);
     }
     println!("cargo:rustc-env=PDFE_JPX_FMA_FLAGS={}", fma.join(" "));
-    // Проверка процессора в `ffi.rs` должна знать, нужен ли AVX2 (MSVC `/arch:AVX2`).
+    // The CPU check in `ffi.rs` must know whether AVX2 is needed (MSVC `/arch:AVX2`).
     let avx2 = fma.contains(&"/arch:AVX2");
     println!(
         "cargo:rustc-env=PDFE_JPX_NEEDS_AVX2={}",

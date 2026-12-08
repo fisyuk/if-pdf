@@ -1,11 +1,11 @@
-//! Враждебное дерево страниц: время и память не растут произведением частей файла
-//! (принцип 7).
+//! A hostile page tree: time and memory do not grow as a product of parts of the file (principle
+//! 7).
 use std::time::{Duration, Instant};
 
 use ifpdf_cos::testing::{Builder, Row};
 use ifpdf_model::{Bytes, Category, Document, ErrorKind, Limits, ObjId, Object};
 
-/// Корень с `/Kids` из `kids` и тела `bodies` (номер, тело); каталог 1, корень 2.
+/// A root with `/Kids` from `kids` and bodies `bodies` (number, body); catalog 1, root 2.
 fn tree(kids: &str, count: usize, bodies: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut file = Builder::new("1.7");
     let mut rows = vec![
@@ -35,9 +35,9 @@ fn tree(kids: &str, count: usize, bodies: &[(u32, Vec<u8>)]) -> Vec<u8> {
     file.0
 }
 
-/// 300 000 страниц без `/Parent` — 300 000 разных `pdf.page_tree`: повтор
-/// предупреждения ищется по множеству, открытие не квадратично (ревью безопасности
-/// S1-11; так же, как 300 000 ключей словаря в S1-10).
+/// 300,000 pages without `/Parent` — 300,000 different `pdf.page_tree`: the warning repeat is
+/// looked up in a set, open is not quadratic (security review of S1-11; as with 300,000 dictionary
+/// keys in S1-10).
 #[test]
 fn hundreds_of_thousands_of_warnings_are_collected_in_linear_time() {
     const PAGES: u32 = 300_000;
@@ -64,12 +64,12 @@ fn hundreds_of_thousands_of_warnings_are_collected_in_linear_time() {
         .filter(|warning| warning.code == "pdf.page_tree")
         .count();
     assert_eq!(warnings, PAGES as usize);
-    // Порог с запасом на медленную машину CI; откат — 179 с в --release.
+    // A threshold with a margin for a slow CI machine; rollback — 179 s in --release.
     assert!(elapsed < Duration::from_secs(60), "{elapsed:?}");
 }
 
-/// Повторные ссылки в `/Kids` считаются против `Limits::entries`, как и первые: корень
-/// из 100 001 ссылки на пустой узел и одной страницы — `Limit` при обходе.
+/// Repeated references in `/Kids` count against `Limits::entries` like the first ones: a root of
+/// 100,001 references to an empty node and one page — `Limit` at the walk.
 #[test]
 fn repeated_kids_references_count_against_entries() {
     let limits = Limits::default();
@@ -96,7 +96,7 @@ fn repeated_kids_references_count_against_entries() {
         "{error}"
     );
     assert!(started.elapsed() < Duration::from_secs(20));
-    // Ровно `entries` ссылок проходят.
+    // Exactly `entries` references pass.
     let mut kids = "5 0 R ".repeat(limits.entries - 1);
     kids.push_str("3 0 R");
     let pdf = tree(&kids, 1, &bodies);
@@ -104,10 +104,10 @@ fn repeated_kids_references_count_against_entries() {
     assert_eq!(document.page_count(), 1);
 }
 
-/// Бомба из узлов без листьев: узел `k` — `/Kids [k+1 k+1]`, последний пуст, рядом одна
-/// страница. Ссылок `/Kids` и листьев мало, проверку `/Count` дерево проходит, а
-/// раскрытие путей удваивается на каждом уровне. Посещений узлов при раскрытии не
-/// больше `Limits::entries`: 17 уровней — 131 071 посещение при пределе 100 000.
+/// A bomb of nodes without leaves: node `k` is `/Kids [k+1 k+1]`, the last is empty, next to it one
+/// page. The `/Kids` references and leaves are few, the tree passes the `/Count` check, but the
+/// path expansion doubles at each level. The node visits in the expansion are at most
+/// `Limits::entries`: 17 levels — 131,071 visits at a limit of 100,000.
 #[test]
 fn a_bomb_of_empty_nodes_is_a_limit() {
     let limits = Limits::default();
@@ -131,7 +131,7 @@ fn a_bomb_of_empty_nodes_is_a_limit() {
     let pdf = tree("5 0 R 3 0 R", 1, &bodies);
     let started = Instant::now();
     let Err(error) = Document::open(Bytes::from(pdf), &limits) else {
-        panic!("бомба из пустых узлов открылась без Limit");
+        panic!("the bomb of empty nodes opened without Limit");
     };
     assert_eq!(error.kind, ErrorKind::Limit, "{error}");
     assert!(
@@ -143,7 +143,7 @@ fn a_bomb_of_empty_nodes_is_a_limit() {
     assert!(started.elapsed() < Duration::from_secs(5));
 }
 
-/// Файл из тел `bodies` (номер, тело); каталог — объект 1.
+/// A file from bodies `bodies` (number, body); the catalog is object 1.
 fn flat_file(bodies: &[(u32, String)]) -> Vec<u8> {
     let mut file = Builder::new("1.7");
     let mut rows = vec![(0, Row::Free(65535))];
@@ -158,7 +158,7 @@ fn flat_file(bodies: &[(u32, String)]) -> Vec<u8> {
     file.0
 }
 
-/// Каталог 1 с ключами `catalog`, корень 2, страница 3 с ключами `page`.
+/// Catalog 1 with the keys `catalog`, root 2, page 3 with the keys `page`.
 fn with_page(catalog: &str, page: &str, mut bodies: Vec<(u32, String)>) -> Vec<u8> {
     bodies.extend([
         (1, format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>")),
@@ -173,7 +173,7 @@ fn with_page(catalog: &str, page: &str, mut bodies: Vec<(u32, String)>) -> Vec<u
     flat_file(&bodies)
 }
 
-/// 1 000 OCG с `/PrintState /OFF`, номера 1000…1999, и массив 15 ссылок на них.
+/// 1,000 OCGs with `/PrintState /OFF`, numbers 1000…1999, and an array 15 of references to them.
 fn print_off_groups() -> Vec<(u32, String)> {
     let mut bodies = (1000..2000)
         .map(|number| {
@@ -193,8 +193,8 @@ fn print_off_groups() -> Vec<(u32, String)> {
     bodies
 }
 
-/// 100 000 записей `/AS` — ссылки на один словарь с `/OCGs` из 1 000 OCG: запись и
-/// состояние OCG читаются один раз, а не 10^8 раз (ревью безопасности S1-11).
+/// 100,000 `/AS` entries — references to one dictionary with `/OCGs` of 1,000 OCGs: the entry and
+/// the OCG state are read once, not 10^8 times (security review of S1-11).
 #[test]
 fn as_entries_sharing_one_dictionary_are_read_once() {
     let mut bodies = print_off_groups();
@@ -215,11 +215,11 @@ fn as_entries_sharing_one_dictionary_are_read_once() {
     assert_eq!(layers.groups().len(), 1_000);
     assert!(layers.groups().iter().all(|id| !layers.is_on(*id)));
     assert!(layers.groups().iter().all(|id| layers.is_on_default(*id)));
-    // Порог с запасом на медленную машину CI; откат — 179 с в --release.
+    // A threshold with a margin for a slow CI machine; rollback — 179 s in --release.
     assert!(elapsed < Duration::from_secs(60), "{elapsed:?}");
 }
 
-/// Пар «запись `/AS`, OCG» больше `Limits::items` — `Limit`.
+/// More 'pairs of an `/AS` entry and an OCG' than `Limits::items` — `Limit`.
 #[test]
 fn as_pairs_beyond_items_are_a_limit() {
     let mut bodies = print_off_groups();
@@ -253,8 +253,8 @@ fn as_pairs_beyond_items_are_a_limit() {
     assert!(error.message.contains("too many pairs"), "{error}");
 }
 
-/// 200 000 ссылок в `/Annots` на один виджет с цепочкой `/Parent` в 60 узлов:
-/// аннотация разбирается один раз (ревью безопасности S1-11).
+/// 200,000 references in `/Annots` to one widget with a `/Parent` chain of 60 nodes: the annotation
+/// is parsed once (security review of S1-11).
 #[test]
 fn a_repeated_annotation_is_read_once() {
     let mut bodies = Vec::new();
@@ -278,13 +278,13 @@ fn a_repeated_annotation_is_read_once() {
     let started = Instant::now();
     let annotations = page.annotations().unwrap().value;
     let elapsed = started.elapsed();
-    eprintln!("200 000 аннотаций: {elapsed:?}");
+    eprintln!("200 000 annotations: {elapsed:?}");
     assert_eq!(annotations.len(), 200_000);
     assert!(annotations.iter().all(|annotation| annotation.printed()));
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// `count` ключей-пустышек одной длины: словарь велик, а нужный ключ — в конце.
+/// `count` dummy keys of one length: the dictionary is large, and the needed key is at the end.
 fn junk(count: usize) -> String {
     (0..count)
         .map(|index| format!("/J{index:07} 0"))
@@ -292,8 +292,8 @@ fn junk(count: usize) -> String {
         .join(" ")
 }
 
-/// Предел без кеша `ifpdf-cos`: каждый `get` разбирает объект заново, общий объект
-/// внутри вызова читается один раз только за счёт памяти модели.
+/// A limit without the `ifpdf-cos` cache: each `get` parses the object anew, a shared object within
+/// a call is read once only thanks to the model's memory.
 fn no_cache() -> Limits {
     Limits {
         cache_items: 0,
@@ -301,16 +301,16 @@ fn no_cache() -> Limits {
     }
 }
 
-/// Поток содержимого с меткой.
+/// A content stream with a label.
 const CONTENT: &str = "<< /Length 18 >>\nstream\n0 g 0 0 20 20 re f\nendstream";
 
-/// Пустая форма для ресурсов и внешнего вида.
+/// An empty form XObject for resources and an appearance.
 const FORM: &str =
     "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 0 >>\nstream\n\nendstream";
 
-/// Ревью диффа S1-11, п. 1: `/Contents` из 50 000 ссылок после 50 000 ключей в словаре
-/// страницы. Каждый элемент — шаг пути по словарю страницы: с индексом ключей
-/// `ifpdf-cos` это O(log n), без него — 1,25·10⁹ сравнений имён.
+/// Diff review of S1-11, item 1: a `/Contents` of 50,000 references after 50,000 keys in the page
+/// dictionary. Each item is a path step in the page dictionary: with the `ifpdf-cos` key index it
+/// is O(log n), without it — 1.25·10⁹ name comparisons.
 #[test]
 fn contents_after_many_keys_are_read_in_linear_time() {
     let page = format!("{} /Contents [{}]", junk(50_000), "4 0 R ".repeat(50_000));
@@ -324,8 +324,8 @@ fn contents_after_many_keys_are_read_in_linear_time() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Ревью диффа S1-11, п. 2: `entries` категории из 100 000 имён — один проход по
-/// парам подсловаря.
+/// Diff review of S1-11, item 2: the `entries` of a category of 100,000 names — one pass over the
+/// pairs of the subdictionary.
 #[test]
 fn entries_of_a_large_category_are_read_in_one_pass() {
     let names = (0..100_000)
@@ -358,8 +358,8 @@ fn entries_of_a_large_category_are_read_in_one_pass() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Ревью диффа S1-11, п. 3: 5 000 элементов `/OutputIntents` — ссылки на один intent
-/// с 50 000 ключей; кеша нет. Intent читается один раз за вызов.
+/// Diff review of S1-11, item 3: 5,000 `/OutputIntents` items — references to one intent with
+/// 50,000 keys; no cache. The intent is read once per call.
 #[test]
 fn a_shared_output_intent_is_read_once_per_call() {
     let intent = format!(
@@ -381,8 +381,8 @@ fn a_shared_output_intent_is_read_once_per_call() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Ревью диффа S1-11, п. 3: 5 000 прямых виджетов с общим `/Parent` из 50 000 ключей;
-/// кеша нет. Цепочка `/Parent` проходится один раз за вызов.
+/// Diff review of S1-11, item 3: 5,000 direct widgets with a shared `/Parent` of 50,000 keys; no
+/// cache. The `/Parent` chain is passed once per call.
 #[test]
 fn a_shared_widget_parent_is_read_once_per_call() {
     let parent = format!("<< {} /FT /Tx /T (f) >>", junk(50_000));
@@ -398,8 +398,8 @@ fn a_shared_widget_parent_is_read_once_per_call() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Ревью диффа S1-11, п. 3: 5 000 аннотаций с общим `/AP`, в `/N` которого 50 000
-/// состояний; кеша нет. `/AP` и состояние читаются один раз за вызов.
+/// Diff review of S1-11, item 3: 5,000 annotations with a shared `/AP` whose `/N` has 50,000
+/// states; no cache. The `/AP` and the state are read once per call.
 #[test]
 fn a_shared_appearance_is_read_once_per_call() {
     let states = (0..50_000)
@@ -427,9 +427,9 @@ fn a_shared_appearance_is_read_once_per_call() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Ревью диффа S1-11, п. 4: 1 000 страниц, `/Rotate` и `/UserUnit` каждой — ссылки на
-/// массивы из 200 000 нулей; кеша нет. Ссылки разыменовываются при открытии один раз
-/// на объект; отказа нет — `pdf.rotate` и `pdf.user_unit` на шаге `page`.
+/// Diff review of S1-11, item 4: 1,000 pages, the `/Rotate` and `/UserUnit` of each are references
+/// to arrays of 200,000 zeros; no cache. The references are dereferenced at open once per object;
+/// no refusal — `pdf.rotate` and `pdf.user_unit` at the `page` step.
 #[test]
 fn attribute_references_are_read_once_at_open() {
     let heavy = format!("[{}]", "0 ".repeat(200_000));
@@ -471,7 +471,8 @@ fn attribute_references_are_read_once_at_open() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Предел с `file_bytes` в 1 000 000 байт: копии повторов в итоге вызова — не больше.
+/// A limit with `file_bytes` of 1,000,000 bytes: the copies of repeats in the call result are not
+/// more.
 fn small_copies() -> Limits {
     Limits {
         file_bytes: 1_000_000,
@@ -479,10 +480,10 @@ fn small_copies() -> Limits {
     }
 }
 
-/// Найдено по пути (ревью диффа S1-11): повтор ссылки на аннотацию с `/Subtype` длиной
-/// 200 000 байт копирует имя в каждый элемент итога. 4 повтора — 800 000 байт, в
-/// пределе; 100 повторов — 20 МБ при `file_bytes` в 1 000 000 — `Limit`, а не память
-/// по числу элементов.
+/// Found on the way (diff review of S1-11): a repeat of a reference to an annotation with a
+/// `/Subtype` of 200,000 bytes copies the name into each item of the result. 4 repeats — 800,000
+/// bytes, within the limit; 100 repeats — 20 MB at `file_bytes` of 1,000,000 — `Limit`, not memory
+/// by the number of items.
 #[test]
 fn copies_of_a_repeated_annotation_are_bounded() {
     let name = "A".repeat(200_000);
@@ -509,7 +510,7 @@ fn copies_of_a_repeated_annotation_are_bounded() {
     }
 }
 
-/// То же для `/OutputIntents`: `/OutputConditionIdentifier` длиной 200 000 байт.
+/// The same for `/OutputIntents`: `/OutputConditionIdentifier` of 200,000 bytes.
 #[test]
 fn copies_of_a_repeated_output_intent_are_bounded() {
     let identifier = "x".repeat(200_000);
@@ -536,9 +537,9 @@ fn copies_of_a_repeated_output_intent_are_bounded() {
     }
 }
 
-/// Перепроверка ревью диффа S1-11, п. 1: прямые аннотации с `/Subtype` — ссылкой на
-/// одно имя длиной 200 000 байт. Каждая аннотация копирует имя в свой итог: 4 — в
-/// пределе, 100 — `Limit` при `file_bytes` в 1 000 000, а не 20 МБ копий.
+/// Recheck of diff review of S1-11, item 1: direct annotations with `/Subtype` as a reference to
+/// one name of 200,000 bytes. Each annotation copies the name into its result: 4 — within the
+/// limit, 100 — `Limit` at `file_bytes` of 1,000,000, not 20 MB of copies.
 #[test]
 fn copies_of_a_shared_subtype_are_bounded() {
     let name = format!("/{}", "A".repeat(200_000));
@@ -560,8 +561,8 @@ fn copies_of_a_shared_subtype_are_bounded() {
     }
 }
 
-/// Перепроверка ревью диффа S1-11, п. 1: прямые output intents с
-/// `/OutputConditionIdentifier` — ссылкой на одну строку длиной 200 000 байт.
+/// Recheck of diff review of S1-11, item 1: direct output intents with `/OutputConditionIdentifier`
+/// as a reference to one string of 200,000 bytes.
 #[test]
 fn copies_of_a_shared_condition_identifier_are_bounded() {
     let identifier = format!("({})", "x".repeat(200_000));
@@ -587,7 +588,7 @@ fn copies_of_a_shared_condition_identifier_are_bounded() {
     }
 }
 
-/// 20 000 страниц и `/Rotate` из `rotate` у корня или у каждой страницы.
+/// 20,000 pages and `/Rotate` from `rotate` at the root or at each page.
 fn pages_with_rotate(root: &str, page: &str, bodies: Vec<(u32, String)>) -> Vec<u8> {
     let kids = (0..20_000)
         .map(|index| format!("{} 0 R", 100 + index))
@@ -610,7 +611,7 @@ fn pages_with_rotate(root: &str, page: &str, bodies: Vec<(u32, String)>) -> Vec<
     flat_file(&all)
 }
 
-/// `open` и `page(n)` всех страниц; у каждой — `pdf.rotate` и поворот 0.
+/// `open` and `page(n)` of all pages; each has `pdf.rotate` and rotation 0.
 fn open_all_pages(pdf: Vec<u8>) -> Duration {
     let started = Instant::now();
     let document = Document::open(Bytes::from(pdf), &Limits::default()).unwrap();
@@ -622,8 +623,8 @@ fn open_all_pages(pdf: Vec<u8>) -> Duration {
     started.elapsed()
 }
 
-/// Перепроверка ревью диффа S1-11, п. 2: `/Rotate` корня — имя в 10 000 000 байт,
-/// 20 000 страниц. Атрибут берётся из записи без копии: иначе 200 ГБ копий.
+/// Recheck of diff review of S1-11, item 2: the root's `/Rotate` is a name of 10,000,000 bytes,
+/// 20,000 pages. The attribute is taken from the entry without a copy: otherwise 200 GB of copies.
 #[test]
 fn a_huge_inherited_name_is_not_copied_per_page() {
     let name = format!("/Rotate /{}", "A".repeat(10_000_000));
@@ -631,9 +632,9 @@ fn a_huge_inherited_name_is_not_copied_per_page() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Перепроверка ревью диффа S1-11, п. 2: `/Rotate` каждой из 20 000 страниц — ссылка на
-/// одно имя в 10 000 000 байт. Объект читается при `open` один раз и не копируется ни
-/// на запись, ни на страницу.
+/// Recheck of diff review of S1-11, item 2: the `/Rotate` of each of 20,000 pages is a reference to
+/// one name of 10,000,000 bytes. The object is read at `open` once and is copied neither to the
+/// entry nor to the page.
 #[test]
 fn a_huge_referenced_name_is_not_copied_per_record() {
     let name = format!("/{}", "A".repeat(10_000_000));
@@ -642,9 +643,9 @@ fn a_huge_referenced_name_is_not_copied_per_record() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Перепроверка ревью диффа S1-11, п. 2: страница под двумя узлами с равным `/Rotate`
-/// — именем в 10 000 000 байт; 49 990 повторов пары. Пара узлов сравнивается один раз,
-/// иначе 500 ГБ сравнений.
+/// Recheck of diff review of S1-11, item 2: a page under two nodes with an equal `/Rotate` — a name
+/// of 10,000,000 bytes; 49,990 repeats of the pair. A node pair is compared once, otherwise 500 GB
+/// of comparisons.
 #[test]
 fn equal_huge_attributes_are_compared_once() {
     let name = format!("/{}", "A".repeat(10_000_000));
@@ -677,9 +678,9 @@ fn equal_huge_attributes_are_compared_once() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Перепроверка ревью диффа S1-11, тот же класс в модели: `/Type` словаря `/OC` —
-/// ссылкой на имя в 5 000 000 байт; 50 000 вызовов `visible` не копируют его, иначе
-/// 250 ГБ копий.
+/// Recheck of diff review of S1-11, the same class in the model: the `/Type` of an `/OC` dictionary
+/// is a reference to a name of 5,000,000 bytes; 50,000 `visible` calls do not copy it, otherwise
+/// 250 GB of copies.
 #[test]
 fn a_huge_oc_type_name_is_not_copied_per_call() {
     let name = format!("/{}", "A".repeat(5_000_000));
@@ -699,9 +700,9 @@ fn a_huge_oc_type_name_is_not_copied_per_call() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Перепроверка ревью диффа S1-11, тот же класс в модели: 20 000 аннотаций с общим
-/// `/AP` и `/AS` — ссылкой на одно имя в 20 000 000 байт. Состояние ищется один раз на
-/// пару «словарь `/N`, объект `/AS`», а не сравнением имени на каждой аннотации.
+/// Recheck of diff review of S1-11, the same class in the model: 20,000 annotations with a shared
+/// `/AP` and `/AS` as a reference to one name of 20,000,000 bytes. The state is looked up once per
+/// pair '`/N` dictionary, `/AS` object', not by comparing the name on each annotation.
 #[test]
 fn a_huge_shared_state_name_is_looked_up_once() {
     let name = format!("/{}", "A".repeat(20_000_000));
@@ -729,9 +730,9 @@ fn a_huge_shared_state_name_is_looked_up_once() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Перепроверка ревью диффа S1-11, тот же класс в модели: `/OCGs` словаря OCMD —
-/// массив по ссылке со строкой в 5 000 000 байт. 50 000 вызовов `visible` отказывают,
-/// не копируя массив, иначе 250 ГБ копий.
+/// Recheck of diff review of S1-11, the same class in the model: the `/OCGs` of an OCMD dictionary
+/// is an array by reference with a string of 5,000,000 bytes. 50,000 `visible` calls refuse without
+/// copying the array, otherwise 250 GB of copies.
 #[test]
 fn ocgs_items_are_not_copied_per_call() {
     let text = format!("({})", "x".repeat(5_000_000));
@@ -755,9 +756,9 @@ fn ocgs_items_are_not_copied_per_call() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Перепроверка ревью диффа S1-11, тот же класс в модели: 50 000 прямых записей `/AS`
-/// в `/D` с `/Event` — ссылкой на одно имя в 5 000 000 байт. Имя сравнивается без
-/// копии, иначе 250 ГБ копий.
+/// Recheck of diff review of S1-11, the same class in the model: 50,000 direct `/AS` entries in
+/// `/D` with `/Event` as a reference to one name of 5,000,000 bytes. The name is compared without a
+/// copy, otherwise 250 GB of copies.
 #[test]
 fn a_huge_shared_event_name_is_not_copied_per_entry() {
     let name = format!("/{}", "A".repeat(5_000_000));
@@ -775,10 +776,10 @@ fn a_huge_shared_event_name_is_not_copied_per_entry() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Перепроверка ревью диффа S1-11, решение координатора: `/Resources` 20 000 страниц —
-/// ссылка на объект с повтором ключа в 10 000 000 байт. Предупреждение
-/// `pdf.duplicate_key` ленивого объекта идёт в каждую страницу; цитата ключа в нём
-/// ограничена 64 байтами, иначе 200 ГБ копий текста.
+/// Recheck of diff review of S1-11, the coordinator's decision: the `/Resources` of 20,000 pages is
+/// a reference to an object with a repeated key of 10,000,000 bytes. The lazy object's
+/// `pdf.duplicate_key` warning goes into each page; the key quote in it is limited to 64 bytes,
+/// otherwise 200 GB of copies of text.
 #[test]
 fn a_huge_duplicate_key_is_not_quoted_per_page() {
     let key = format!("/{}", "K".repeat(10_000_000));
@@ -795,9 +796,9 @@ fn a_huge_duplicate_key_is_not_quoted_per_page() {
     assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Перепроверка ревью диффа S1-11, бомба `b13`: общий `/Resources` 1 000 страниц —
-/// словарь с ключом `/A` 499 000 раз. Предупреждений о повторе в значении — 16 и одно
-/// сводное; иначе каждая страница повторяла бы 498 999 предупреждений.
+/// Recheck of diff review of S1-11, bomb `b13`: the shared `/Resources` of 1,000 pages is a
+/// dictionary with the key `/A` 499,000 times. Warnings about a repeat in the value — 16 and one
+/// summary one; otherwise each page would repeat 498,999 warnings.
 #[test]
 fn duplicate_key_warnings_of_shared_resources_are_capped() {
     let pages = 1_000;

@@ -1,14 +1,15 @@
-//! Кодировка пакета XMP по байтам распаковки, без разбора (Т38): распознавание (бриф S1-60
-//! П2б-1) и правило 6.6.2.1-5 «пакет в UTF-8» (П2б-2; зовётся из `xmp::read`).
+//! The encoding of an XMP packet by the decompressed bytes, without parsing (T38): the recognition
+//! (brief S1-60 P2b-1) and the rule 6.6.2.1-5 'packet in UTF-8' (P2b-2; called from `xmp::read`).
 //!
-//! Сериализация XMP — Unicode, метку U+FEFF читатель учитывает (ISO 16684-1, 7.1). Метка
-//! `EF BB BF` — UTF-8; `00 00 FE FF`, `FF FE 00 00` — UTF-32; `FE FF`, `FF FE` — UTF-16. Без
-//! метки — по первым четырём байтам (XML 1.0 Third Edition, прил. F.1, ненормативное):
-//! `00 00 00 3C`, `3C 00 00 00` — UTF-32; `00 3C 00 3F`, `3C 00 3F 00` — UTF-16; иначе
-//! UTF-8, если объявление XML не называет другую (XML 1.0, 4.3.3). Объявление — только с
-//! начала сущности (байт 0 или сразу за меткой): `<?xml` после `<?xpacket` им не считается.
+//! The XMP serialization is Unicode, the reader takes the U+FEFF mark into account (ISO 16684-1,
+//! 7.1). The mark `EF BB BF` — UTF-8; `00 00 FE FF`, `FF FE 00 00` — UTF-32; `FE FF`, `FF FE` —
+//! UTF-16. Without a mark — by the first four bytes (XML 1.0 Third Edition, Annex F.1,
+//! non-normative): `00 00 00 3C`, `3C 00 00 00` — UTF-32; `00 3C 00 3F`, `3C 00 3F 00` — UTF-16;
+//! otherwise UTF-8, unless the XML declaration names another (XML 1.0, 4.3.3). The declaration
+//! counts only from the start of the entity (byte 0 or right after the mark): a `<?xml` after
+//! `<?xpacket` is not taken for one.
 
-/// Форма кодирования Unicode.
+/// A Unicode encoding form.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Form {
     Utf8,
@@ -18,7 +19,8 @@ pub(crate) enum Form {
     Utf32Le,
 }
 
-/// Итог распознавания: форма, есть ли метка порядка байтов, имя кодировки из объявления.
+/// The recognition result: the form, whether there is a byte order mark, the encoding name from the
+/// declaration.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Detected {
     pub form: Form,
@@ -27,7 +29,7 @@ pub(crate) struct Detected {
 }
 
 impl Detected {
-    /// UTF-16 или UTF-32 без метки порядка байтов (по прил. F.1); для теста-инварианта с
+    /// UTF-16 or UTF-32 without a byte order mark (by Annex F.1); for the invariant test with
     /// `ifpdf_xmp::shape`.
     #[cfg(test)]
     pub fn unmarked_wide(&self) -> bool {
@@ -35,10 +37,10 @@ impl Detected {
     }
 }
 
-/// Почему пакет не в UTF-8 (6.6.2.1-5, Т38: XMP 2005, гл. 5, «PDF»); `None` — UTF-8. Нарушение:
-/// UTF-16, UTF-32, 32-битная единица порядков 2143 и 3412 (`00 00 3C 00`, `00 3C 00 00`; XML
-/// 1.0, прил. F.1 — `shape` читает их как UTF-8 и отвергает как `Malformed`) или объявленная
-/// кодировка не UTF-8 (имя — без учёта регистра, XML 1.0, 4.3.3).
+/// Why the packet is not in UTF-8 (6.6.2.1-5, T38: XMP 2005, chapter 5, 'PDF'); `None` — it is
+/// UTF-8. A violation: UTF-16, UTF-32, a 32-bit unit of orders 2143 and 3412 (`00 00 3C 00`, `00 3C
+/// 00 00`; XML 1.0, Annex F.1 — `shape` reads them as UTF-8 and rejects them as `Malformed`) or a
+/// declared encoding other than UTF-8 (the name is case-insensitive, XML 1.0, 4.3.3).
 pub(crate) fn not_utf8(bytes: &[u8]) -> Option<String> {
     if bytes.starts_with(&[0x00, 0x00, 0x3C, 0x00]) || bytes.starts_with(&[0x00, 0x3C, 0x00, 0x00])
     {
@@ -62,10 +64,11 @@ pub(crate) fn not_utf8(bytes: &[u8]) -> Option<String> {
     }
 }
 
-/// Знаков объявления XML — не больше (объявление короче; дальше не читается).
+/// At most this many characters of the XML declaration (the declaration is shorter; nothing further
+/// is read).
 const DECLARATION: usize = 512;
 
-/// Кодировка пакета по байтам `bytes` (распаковка потока целиком).
+/// The encoding of a packet by bytes `bytes` (the whole stream decompressed).
 pub(crate) fn detect(bytes: &[u8]) -> Detected {
     const TABLE: [(&[u8], Form, bool); 9] = [
         (&[0xEF, 0xBB, 0xBF], Form::Utf8, true),
@@ -92,7 +95,7 @@ pub(crate) fn detect(bytes: &[u8]) -> Detected {
     }
 }
 
-/// ASCII-начало сущности в форме `form`: знаки до первого не-ASCII.
+/// The ASCII start of an entity in form `form`: the characters up to the first non-ASCII one.
 fn ascii_start(bytes: &[u8], form: Form) -> String {
     let width = match form {
         Form::Utf8 => 1,
@@ -118,7 +121,7 @@ fn ascii_start(bytes: &[u8], form: Form) -> String {
     out
 }
 
-/// Имя кодировки из объявления `<?xml … encoding="…"?>` в начале сущности.
+/// The encoding name from the declaration `<?xml … encoding="…"?>` at the start of an entity.
 fn declaration(bytes: &[u8], form: Form) -> Option<String> {
     let text = ascii_start(bytes, form);
     let body = text.strip_prefix("<?xml")?;
@@ -182,7 +185,7 @@ mod tests {
         out
     }
 
-    /// Метки и четыре префикса прил. F.1: форма и метка — как в таблице Т38.
+    /// The marks and the four prefixes of Annex F.1: the form and the mark — as in the T38 table.
     #[test]
     fn marks_and_prefixes() {
         for form in [
@@ -200,8 +203,8 @@ mod tests {
         }
     }
 
-    /// Объявление — с начала сущности (байт 0 или за меткой), в любой форме; после
-    /// `<?xpacket` — не объявление.
+    /// A declaration — from the start of an entity (byte 0 or after the mark), in any form; after
+    /// `<?xpacket` — not a declaration.
     #[test]
     fn declaration_only_at_start() {
         let declared =
@@ -228,10 +231,10 @@ mod tests {
         assert_eq!(declared("<?xmlx encoding=\"a\"?>", Form::Utf8, false), None);
     }
 
-    /// Инвариант с `ifpdf_xmp::shape` (ревью П2б, адвокат 10): `Unsupported` по прил. F.1 ⇔
-    /// Т38 видит UTF-16 или UTF-32 без метки. Входы — четыре префикса F.1, `3C 3F 78 6D` и
-    /// метки порядка байтов, без UTF-32 с меткой и DTD (их `shape` отвергает по другой
-    /// причине).
+    /// The invariant with `ifpdf_xmp::shape` (review of P2b, devil's advocate 10): `Unsupported` by
+    /// Annex F.1 ⇔ T38 sees UTF-16 or UTF-32 without a mark. The inputs — the four F.1 prefixes,
+    /// `3C 3F 78 6D` and the byte order marks, without UTF-32 with a mark and a DTD (`shape`
+    /// rejects them for another reason).
     #[test]
     fn agrees_with_shape_on_unmarked_wide() {
         let declared = format!("<?xml version=\"1.0\"?>{PACKET}");

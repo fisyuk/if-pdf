@@ -1,5 +1,5 @@
-//! Помощники тестов встраивания (бриф S1-58, «Принцип», проверки (а)–(е)).
-//! Общий модуль тестов посадок 1 и 2: каждая берёт свою часть помощников.
+//! Helpers of the embedding tests (brief S1-58, 'Principle', checks (a)–(e)). A common module for
+//! the tests of parts 1 and 2: each takes its own part of the helpers.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
@@ -14,14 +14,14 @@ pub const SIZES: [u32; 4] = [6, 9, 24, 100];
 const PDFTOTEXT: &str = "/opt/homebrew/bin/pdftotext";
 const PDFFONTS: &str = "/opt/homebrew/bin/pdffonts";
 
-/// Файл: 1 — каталог, 2 — страницы, 3 — страница, 4 — содержимое, 5 — шрифт `/F1`,
-/// дальше `extra` с номера 6. `resources` — добавка к словарю ресурсов страницы.
+/// The file: 1 — catalog, 2 — pages, 3 — page, 4 — content, 5 — the font `/F1`, then `extra` from
+/// number 6. `resources` — an addition to the page's resource dictionary.
 pub fn pdf(font: &str, extra: &[String], content: &str) -> Vec<u8> {
     pdf_with(&[font.to_string()], extra, content, "", "")
 }
 
-/// `n` страниц с общим потоком содержимого и одним шрифтом (объект 3) — бомба «один шрифт на
-/// многих страницах».
+/// `n` pages with a shared content stream and one font (object 3) — the 'one font on many pages'
+/// bomb.
 pub fn pages(n: usize, font: &str, content: &str) -> Vec<u8> {
     let kids: String = (0..n).map(|i| format!("{} 0 R ", 5 + i)).collect();
     let mut objects = vec![
@@ -59,8 +59,8 @@ pub fn pages(n: usize, font: &str, content: &str) -> Vec<u8> {
     out
 }
 
-/// Как [`pdf`], но шрифтов несколько (`/F1`, `/F2`, … — объекты 5, 6, …, дальше `extra`) и
-/// добавки к каталогу и ресурсам.
+/// As [`pdf`], but with several fonts (`/F1`, `/F2`, … — objects 5, 6, …, then `extra`) and
+/// additions to the catalog and the resources.
 pub fn pdf_with(
     fonts: &[String],
     extra: &[String],
@@ -111,7 +111,7 @@ pub fn pdf_with(
     out
 }
 
-/// Содержимое: показ `show` (операнды и оператор) шрифтом `/F1` кеглями 6, 9, 24, 100.
+/// Content: the show `show` (operands and operator) with the font `/F1` at sizes 6, 9, 24, 100.
 pub fn lines(show: &str) -> String {
     lines_with("", show)
 }
@@ -127,7 +127,7 @@ pub fn lines_with(prefix: &str, show: &str) -> String {
 }
 
 pub fn open(bytes: &[u8]) -> Document {
-    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("открытие")
+    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("open")
 }
 
 pub fn save(doc: &Document) -> Vec<u8> {
@@ -135,7 +135,7 @@ pub fn save(doc: &Document) -> Vec<u8> {
         layout: Layout::Classic,
         ..SaveOptions::default()
     };
-    doc.save(&options).expect("запись").bytes.to_vec()
+    doc.save(&options).expect("write").bytes.to_vec()
 }
 
 pub fn gs_mode() -> Embed {
@@ -149,10 +149,10 @@ pub fn all(unavailable: Unavailable) -> Embed {
     Embed::new(Vec::new(), unavailable)
 }
 
-/// Встраивание: выход (`Layout::Classic`) и отчёт.
+/// Embedding: the output (`Layout::Classic`) and the report.
 pub fn embed_with(input: &[u8], order: &Embed, limits: &embed::Limits) -> (Vec<u8>, Report) {
     let mut doc = open(input);
-    let report = embed::run(&mut doc, order, limits).expect("встраивание");
+    let report = embed::run(&mut doc, order, limits).expect("embedding");
     (save(&doc), report)
 }
 
@@ -165,12 +165,9 @@ fn planes(doc: &Document, dpi: u32) -> (usize, usize, Vec<Vec<u8>>) {
 }
 
 fn planes_at(doc: &Document, number: usize, dpi: u32) -> (usize, usize, Vec<Vec<u8>>) {
-    let page = doc
-        .page(number)
-        .expect("страница")
-        .expect("страница читается");
+    let page = doc.page(number).expect("page").expect("the page reads");
     let rendered =
-        ifpdf_render::render(doc, &page, &ifpdf_render::Options::new(dpi)).expect("рендер");
+        ifpdf_render::render(doc, &page, &ifpdf_render::Options::new(dpi)).expect("render");
     let planes = rendered
         .plates
         .planes
@@ -187,8 +184,8 @@ fn planes_at(doc: &Document, number: usize, dpi: u32) -> (usize, usize, Vec<Vec<
     )
 }
 
-/// Разница растров: (разных, дальних, краски `a`); дальний — значения нет среди соседей
-/// 3×3 в другом растре (`measurements.md`, «Посадка 1, шаг 0»).
+/// Raster difference: (differing, far, colourant `a`); a far pixel — its value is not among the 3×3
+/// neighbours in the other raster (`measurements.md`, 'Part 1, step 0').
 pub fn diff_rasters(w: usize, h: usize, a: &[Vec<u8>], b: &[Vec<u8>]) -> (u64, u64, u64) {
     let at = |p: &[Vec<u8>], i: usize| -> Vec<u8> { p.iter().map(|x| x[i]).collect() };
     let ink = (0..w * h).filter(|&i| a.iter().any(|p| p[i] != 0)).count() as u64;
@@ -213,7 +210,8 @@ pub fn diff_rasters(w: usize, h: usize, a: &[Vec<u8>], b: &[Vec<u8>]) -> (u64, u
     (n, far, ink)
 }
 
-/// (а): рендер движка входа и выхода на 72/150/300/600 dpi — (dpi, разных, дальних, краски).
+/// (a): the engine render of the input and the output at 72/150/300/600 dpi — (dpi, differing, far,
+/// colourant).
 pub fn engine_diff(input: &[u8], output: &[u8]) -> Vec<(u32, u64, u64, u64)> {
     let (a, b) = (open(input), open(output));
     DPI.iter()
@@ -226,7 +224,7 @@ pub fn engine_diff(input: &[u8], output: &[u8]) -> Vec<(u32, u64, u64, u64)> {
         .collect()
 }
 
-/// (а) страницы `number`: рендер движка входа и выхода на 72/150/300/600 dpi.
+/// (a) of page `number`: the engine render of the input and the output at 72/150/300/600 dpi.
 pub fn engine_diff_page(input: &[u8], output: &[u8], number: usize) -> Vec<(u32, u64, u64, u64)> {
     let (a, b) = (open(input), open(output));
     DPI.iter()
@@ -239,14 +237,15 @@ pub fn engine_diff_page(input: &[u8], output: &[u8], number: usize) -> Vec<(u32,
         .collect()
 }
 
-/// Идёт ли тест с внешними программами: вне macOS и при `PDFE_GSREF_SKIP=1` — пропуск.
+/// Whether the test runs with external programs: outside macOS and with `PDFE_GSREF_SKIP=1` —
+/// skipped.
 pub fn external_ready(test: &str) -> bool {
     if !cfg!(target_os = "macos") {
-        eprintln!("{test}: пропуск — внешние программы сверки только на macOS");
+        eprintln!("{test}: skipped — external comparison programs only on macOS");
         return false;
     }
     if std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1") {
-        eprintln!("{test}: пропуск — PDFE_GSREF_SKIP=1");
+        eprintln!("{test}: skipped — PDFE_GSREF_SKIP=1");
         return false;
     }
     true
@@ -254,11 +253,11 @@ pub fn external_ready(test: &str) -> bool {
 
 pub fn temp_dir(name: &str) -> Temp {
     let dir = std::env::temp_dir().join(format!("pdfe-s158-{name}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("папка");
+    std::fs::create_dir_all(&dir).expect("folder");
     Temp(dir)
 }
 
-/// Временная папка; удаляется вместе с содержимым, когда выходит из области видимости.
+/// A temporary folder; removed with its content when it goes out of scope.
 pub struct Temp(PathBuf);
 
 impl std::ops::Deref for Temp {
@@ -276,11 +275,11 @@ impl Drop for Temp {
 
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     let path = dir.join(name);
-    std::fs::write(&path, bytes).expect("запись файла");
+    std::fs::write(&path, bytes).expect("file write");
     path
 }
 
-/// gs с картой движка (`gsref::fonts::prepare`), `pgmraw`: растр страницы 1.
+/// gs with the engine map (`gsref::fonts::prepare`), `pgmraw`: the raster of page 1.
 fn gs_raster(dir: &Path, pdf: &Path, dpi: u32) -> (usize, usize, Vec<u8>) {
     gs_raster_with(dir, pdf, dpi, 1, &[])
 }
@@ -292,7 +291,7 @@ fn gs_raster_with(
     page: usize,
     extra: &[String],
 ) -> (usize, usize, Vec<u8>) {
-    let (map, _) = gsref::fonts::prepare(dir).expect("карта gsref");
+    let (map, _) = gsref::fonts::prepare(dir).expect("gsref map");
     let out = pdf.with_extension(format!("{dpi}.{page}.pgm"));
     let status = Command::new("gs")
         .args(["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-dNONATIVEFONTMAP"])
@@ -309,7 +308,7 @@ fn gs_raster_with(
         .arg(&out)
         .arg(pdf)
         .status()
-        .expect("gs не запускается");
+        .expect("gs does not start");
     assert!(status.success(), "gs: {status}");
     let data = std::fs::read(&out).expect("pgm");
     let mut fields = Vec::new();
@@ -326,13 +325,13 @@ fn gs_raster_with(
         pos = end + 1;
     }
     (
-        fields[1].parse().expect("ширина"),
-        fields[2].parse().expect("высота"),
+        fields[1].parse().expect("width"),
+        fields[2].parse().expect("height"),
         data[pos..].to_vec(),
     )
 }
 
-/// (б): рендер gs входа и выхода — (dpi, разных, дальних, краски).
+/// (b): the gs render of the input and the output — (dpi, differing, far, colourant).
 pub fn gs_diff(name: &str, input: &[u8], output: &[u8]) -> Vec<(u32, u64, u64, u64)> {
     let dir = temp_dir(name);
     let (a, b) = (write(&dir, "in.pdf", input), write(&dir, "out.pdf", output));
@@ -340,7 +339,7 @@ pub fn gs_diff(name: &str, input: &[u8], output: &[u8]) -> Vec<(u32, u64, u64, u
         .map(|&dpi| {
             let (w, h, ra) = gs_raster(&dir, &a, dpi);
             let (_, _, rb) = gs_raster(&dir, &b, dpi);
-            // pgm: 255 — белое; краска — не 255. Растр — одна «пластина» с инверсией.
+            // pgm: 255 is white; colourant is not 255. The raster is one 'plate' with inversion.
             let inv = |r: Vec<u8>| vec![r.into_iter().map(|v| 255 - v).collect::<Vec<u8>>()];
             let (n, far, ink) = diff_rasters(w, h, &inv(ra), &inv(rb));
             (dpi, n, far, ink)
@@ -348,9 +347,9 @@ pub fn gs_diff(name: &str, input: &[u8], output: &[u8]) -> Vec<(u32, u64, u64, u
         .collect()
 }
 
-/// (б) CID, отчётом: рендер gs (карта движка) входа и выхода, страница `page`. Подстановка
-/// CIDFont входа — своя у gs: `-sCIDFSUBSTPATH`/`-sCIDFSUBSTFONT` gs 10.08.0 на PDF-входе не
-/// меняют растр (`measurements.md`, «Посадка 2, (б) на CID»).
+/// (b) for CID, by report: the gs render (engine map) of the input and the output, page `page`. The
+/// input's CIDFont substitution is gs's own: `-sCIDFSUBSTPATH`/`-sCIDFSUBSTFONT` of gs 10.08.0 do
+/// not change the raster on a PDF input (`measurements.md`, 'Part 2, (b) on CID').
 pub fn gs_diff_cid(
     name: &str,
     input: &[u8],
@@ -370,7 +369,7 @@ pub fn gs_diff_cid(
         .collect()
 }
 
-/// (в): `pdftotext` файла (UTF-8).
+/// (v): the file's `pdftotext` (UTF-8).
 pub fn pdftotext(name: &str, which: &str, bytes: &[u8]) -> String {
     let dir = temp_dir(name);
     let path = write(&dir, &format!("{which}.pdf"), bytes);
@@ -379,18 +378,18 @@ pub fn pdftotext(name: &str, which: &str, bytes: &[u8]) -> String {
         .arg(&path)
         .arg("-")
         .output()
-        .expect("pdftotext не запускается");
+        .expect("pdftotext does not start");
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-/// (г): строки `pdffonts` выхода — (имя, тип, emb, sub, uni).
+/// (g): the output's `pdffonts` lines — (name, type, emb, sub, uni).
 pub fn pdffonts(name: &str, bytes: &[u8]) -> Vec<(String, String, String, String, String)> {
     let dir = temp_dir(name);
     let path = write(&dir, "fonts.pdf", bytes);
     let out = Command::new(PDFFONTS)
         .arg(&path)
         .output()
-        .expect("pdffonts не запускается");
+        .expect("pdffonts does not start");
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     text.lines()
         .skip(2)
@@ -405,7 +404,7 @@ pub fn pdffonts(name: &str, bytes: &[u8]) -> Vec<(String, String, String, String
         .collect()
 }
 
-/// (д): `method/s158_check.py` по файлу; `args` — объекты шрифтов и ожидания.
+/// (d): `method/s158_check.py` on the file; `args` — the font objects and the expectations.
 pub fn check_py(name: &str, bytes: &[u8], args: &[String]) -> (bool, String) {
     let script_path = "docs/tasks/S1-58/method/s158_check.py";
     if !Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -425,7 +424,7 @@ pub fn check_py(name: &str, bytes: &[u8], args: &[String]) -> (bool, String) {
         .arg(&path)
         .args(args)
         .output()
-        .expect("python3 не запускается");
+        .expect("python3 does not start");
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -434,7 +433,7 @@ pub fn check_py(name: &str, bytes: &[u8], args: &[String]) -> (bool, String) {
     (out.status.success(), text)
 }
 
-/// Аргументы (д) по отчёту: объект и файл подстановки каждого встроенного шрифта.
+/// The (d) arguments from the report: the object and the substitution file of each embedded font.
 pub fn check_args(report: &Report, source: &str) -> Vec<String> {
     let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts/liberation-2.1.5");
     report
@@ -444,21 +443,23 @@ pub fn check_args(report: &Report, source: &str) -> Vec<String> {
         .collect()
 }
 
-/// Путь veraPDF из `PDFE_VERAPDF`; переменной нет или она пустая — `None` (пропуск).
+/// The veraPDF path from `PDFE_VERAPDF`; the variable is absent or empty — `None` (skip).
 pub fn verapdf_path() -> Option<std::ffi::OsString> {
     std::env::var_os("PDFE_VERAPDF").filter(|v| !v.is_empty())
 }
 
-/// (е): veraPDF `--flavour 2b`; `None` — нет `PDFE_VERAPDF` (пропуск со строкой).
+/// (e): veraPDF `--flavour 2b`; `None` — no `PDFE_VERAPDF` (skipped with a line).
 pub fn verapdf(test: &str, bytes: &[u8]) -> Option<String> {
     let Some(vera) = verapdf_path() else {
-        eprintln!("{test}: пропуск — нет PDFE_VERAPDF");
+        eprintln!(
+            "{test}: \u{43f}\u{440}\u{43e}\u{43f}\u{443}\u{441}\u{43a} — \u{43d}\u{435}\u{442} PDFE_VERAPDF"
+        );
         return None;
     };
     let version = Command::new(&vera)
         .arg("--version")
         .output()
-        .expect("veraPDF не запускается");
+        .expect("veraPDF does not start");
     let first = String::from_utf8_lossy(&version.stdout)
         .lines()
         .next()
@@ -466,7 +467,7 @@ pub fn verapdf(test: &str, bytes: &[u8]) -> Option<String> {
         .to_string();
     assert!(
         first.starts_with("veraPDF 1.30.4"),
-        "версия veraPDF: {first}"
+        "veraPDF version: {first}"
     );
     let dir = temp_dir(test);
     let path = write(&dir, "vera.pdf", bytes);
@@ -474,8 +475,8 @@ pub fn verapdf(test: &str, bytes: &[u8]) -> Option<String> {
         .args(["--flavour", "2b", "--format", "xml"])
         .arg(&path)
         .output()
-        .expect("veraPDF не запускается");
-    // Код 1 — файл не соответствует, не ошибка запуска.
+        .expect("veraPDF does not start");
+    // Exit code 1 — the file does not conform, not a launch error.
     assert!(
         matches!(out.status.code(), Some(0 | 1)),
         "veraPDF: {:?}",
@@ -484,7 +485,7 @@ pub fn verapdf(test: &str, bytes: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-/// Отказы правил 6.2.11.* veraPDF, чей `context` называет шрифт `base` (по `BaseFont`).
+/// The refusals of veraPDF rules 6.2.11.* whose `context` names the font `base` (by `BaseFont`).
 pub fn vera_font_failures(xml: &str, base: &str) -> Vec<String> {
     let mut out = Vec::new();
     for rule in xml.split("<rule ").skip(1) {
@@ -514,13 +515,13 @@ pub fn vera_font_failures(xml: &str, base: &str) -> Vec<String> {
     out
 }
 
-/// `BaseFont` объекта выхода.
+/// The `BaseFont` of an output object.
 pub fn base_font(bytes: &[u8], num: u32) -> String {
     let doc = open(bytes);
     let value = doc
         .value(ifpdf_model::ObjId::new(num, 0))
-        .expect("объект")
-        .expect("есть объект");
+        .expect("object")
+        .expect("the object exists");
     let name = value
         .dict()
         .and_then(|d| d.get(b"BaseFont"))
@@ -529,13 +530,18 @@ pub fn base_font(bytes: &[u8], num: u32) -> String {
     String::from_utf8_lossy(name).to_string()
 }
 
-/// Встроенная программа шрифта `num` выхода: распакованный `FontFile2` его дескриптора.
+/// The embedded program of the output's font `num`: the unpacked `FontFile2` of its descriptor.
 pub fn program(bytes: &[u8], num: u32) -> Vec<u8> {
     use std::io::Read as _;
     let doc = open(bytes);
     let dict = |id: ifpdf_model::ObjId| -> ifpdf_model::Dict {
-        match &doc.get(id).expect("объект").expect("есть объект").body {
-            ifpdf_model::Body::Object(o) => o.as_dict().expect("словарь").clone(),
+        match &doc
+            .get(id)
+            .expect("object")
+            .expect("the object exists")
+            .body
+        {
+            ifpdf_model::Body::Object(o) => o.as_dict().expect("dictionary").clone(),
             ifpdf_model::Body::Stream(s) => s.dict.clone(),
         }
     };
@@ -548,9 +554,13 @@ pub fn program(bytes: &[u8], num: u32) -> Vec<u8> {
         .get(b"FontFile2")
         .and_then(|o| o.as_ref_id())
         .expect("FontFile2");
-    let ifpdf_model::Body::Stream(s) = &doc.get(file).expect("поток").expect("есть поток").body
+    let ifpdf_model::Body::Stream(s) = &doc
+        .get(file)
+        .expect("stream")
+        .expect("the stream exists")
+        .body
     else {
-        panic!("FontFile2 не поток");
+        panic!("FontFile2 is not a stream");
     };
     let mut out = Vec::new();
     flate2::read::ZlibDecoder::new(&*s.data)
@@ -559,7 +569,7 @@ pub fn program(bytes: &[u8], num: u32) -> Vec<u8> {
     out
 }
 
-/// Таблица sfnt `tag` (OpenType: каталог таблиц).
+/// The sfnt table `tag` (OpenType: the table directory).
 fn table<'a>(font: &'a [u8], tag: &[u8; 4]) -> &'a [u8] {
     let be16 = |at: usize| u16::from_be_bytes([font[at], font[at + 1]]) as usize;
     let be32 = |at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap()) as usize;
@@ -567,19 +577,19 @@ fn table<'a>(font: &'a [u8], tag: &[u8; 4]) -> &'a [u8] {
         .map(|i| 12 + 16 * i)
         .find(|at| &font[*at..*at + 4] == tag)
         .map(|at| &font[be32(at + 8)..be32(at + 8) + be32(at + 12)])
-        .expect("таблица")
+        .expect("table")
 }
 
 fn be16(d: &[u8], at: usize) -> usize {
     u16::from_be_bytes([d[at], d[at + 1]]) as usize
 }
 
-/// `unitsPerEm` программы (`head`, смещение 18).
+/// The program's `unitsPerEm` (`head`, offset 18).
 pub fn upem_of(font: &[u8]) -> usize {
     be16(table(font, b"head"), 18)
 }
 
-/// Глиф кода `c` по подтаблице `cmap` (3,0) формата 4 (0 — нет).
+/// The glyph of code `c` by the `cmap` subtable (3,0) of format 4 (0 — none).
 pub fn gid_of(font: &[u8], c: u16) -> usize {
     let cmap = table(font, b"cmap");
     let sub = (0..be16(cmap, 2))
@@ -587,7 +597,7 @@ pub fn gid_of(font: &[u8], c: u16) -> usize {
         .find(|at| (be16(cmap, *at), be16(cmap, at + 2)) == (3, 0))
         .map(|at| &cmap[u32::from_be_bytes(cmap[at + 4..at + 8].try_into().unwrap()) as usize..])
         .expect("(3,0)");
-    assert_eq!(be16(sub, 0), 4, "формат 4");
+    assert_eq!(be16(sub, 0), 4, "format 4");
     let seg = be16(sub, 6) / 2;
     let c = usize::from(c);
     for i in 0..seg {
@@ -608,7 +618,7 @@ pub fn gid_of(font: &[u8], c: u16) -> usize {
     0
 }
 
-/// Байты `glyf` глифа `gid` (по `loca`).
+/// The `glyf` bytes of glyph `gid` (by `loca`).
 pub fn glyf_of(font: &[u8], gid: usize) -> Vec<u8> {
     let long = be16(table(font, b"head"), 50) == 1;
     let loca = table(font, b"loca");
@@ -621,16 +631,16 @@ pub fn glyf_of(font: &[u8], gid: usize) -> Vec<u8> {
     table(font, b"glyf")[a..b].to_vec()
 }
 
-/// `advanceWidth` глифа `gid` (`hmtx`, `hhea.numberOfHMetrics`).
+/// The `advanceWidth` of glyph `gid` (`hmtx`, `hhea.numberOfHMetrics`).
 pub fn advance_of(font: &[u8], gid: usize) -> usize {
     let n = be16(table(font, b"hhea"), 34);
     be16(table(font, b"hmtx"), 4 * gid.min(n - 1))
 }
 
-/// Нет байт-кода хинтинга (OpenType, таблицы `fpgm`, `prep`, `glyf`): нет `fpgm` и `prep`, у
-/// простых глифов `instructionLength` = 0, у составных нет флага `WE_HAVE_INSTRUCTIONS`
-/// (0x0100). Условие временного класса (а) «автохинтер подмножества без байт-кода» (бриф S1-58,
-/// «Принцип», постановление координатора 2026-12-05).
+/// No hinting bytecode (OpenType, tables `fpgm`, `prep`, `glyf`): no `fpgm` and `prep`, simple
+/// glyphs have `instructionLength` = 0, composite ones lack the flag `WE_HAVE_INSTRUCTIONS`
+/// (0x0100). The condition of the temporary class (a) 'subset autohinter without bytecode' (brief
+/// S1-58, 'Principle', coordinator ruling 2026-12-05).
 pub fn bytecode_free(font: &[u8]) -> bool {
     let has = |tag: &[u8; 4]| (0..be16(font, 4)).any(|i| &font[12 + 16 * i..16 + 16 * i] == tag);
     if has(b"fpgm") || has(b"prep") {
@@ -685,12 +695,12 @@ pub fn objects(bytes: &[u8]) -> Vec<(u32, String)> {
         .collect()
 }
 
-/// Невмешательство: объекты входа, кроме `edited`, в выходе — те же.
+/// Non-interference: the input's objects, except `edited`, are the same in the output.
 pub fn untouched(input: &[u8], output: &[u8], edited: &[u32]) {
     let after: std::collections::BTreeMap<u32, String> = objects(output).into_iter().collect();
     for (n, body) in objects(input) {
         if !edited.contains(&n) {
-            assert_eq!(after.get(&n), Some(&body), "объект {n} изменён");
+            assert_eq!(after.get(&n), Some(&body), "object {n} changed");
         }
     }
 }

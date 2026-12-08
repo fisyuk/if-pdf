@@ -18,7 +18,7 @@ use crate::Error;
 /// The date error code.
 pub const CODE: &str = "conform.date";
 
-/// URI пространства `xmp` (ISO 16684-1 §8.4).
+/// URI of the `xmp` namespace (ISO 16684-1 §8.4).
 const XMP: &str = "http://ns.adobe.com/xap/1.0/";
 
 /// A date: the components from the year to the second, the fraction of a second (nanoseconds;
@@ -40,7 +40,7 @@ fn error(message: impl Into<String>) -> Error {
     Error::new(CODE, message)
 }
 
-/// Байты даты для текста ошибки: до 64 байт, дальше — «…» и длина.
+/// Date bytes for the error text: up to 64 bytes, beyond that — '…' and the length.
 fn quote(bytes: &[u8]) -> String {
     match bytes.get(..64) {
         Some(head) if bytes.len() > 64 => {
@@ -63,7 +63,7 @@ fn days_in_month(year: i64, month: i64) -> i64 {
     }
 }
 
-/// Дней от 1970-01-01 (H. Hinnant, «chrono-Compatible Low-Level Date Algorithms»).
+/// Days since 1970-01-01 (H. Hinnant, 'chrono-Compatible Low-Level Date Algorithms').
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);
@@ -406,7 +406,7 @@ impl Date {
     }
 }
 
-/// Значение с косвенной ссылкой — значение объекта.
+/// A value with an indirect reference — the value of the object.
 fn resolve(doc: &Document, object: &Object) -> Result<Option<Body>, Error> {
     match object {
         Object::Ref(id) => Ok(doc.get(*id)?.map(|parsed| parsed.body.clone())),
@@ -414,11 +414,11 @@ fn resolve(doc: &Document, object: &Object) -> Result<Option<Body>, Error> {
     }
 }
 
-/// Даты данных файла: `/Info CreationDate`, `ModDate` и XMP `xmp:CreateDate`,
-/// `ModifyDate`, `MetadataDate` (все вхождения в верхних `rdf:Description`). Значение есть,
-/// но не дата (не строка, не разбирается, у XMP — не простой текст) — `conform.date`: дата
-/// «позже данных» не опирается на неполный список. `null` и ссылка на отсутствующий объект
-/// — значения нет (ISO 32000-2 §7.3.9).
+/// Dates of the file data: `/Info CreationDate`, `ModDate` and XMP `xmp:CreateDate`, `ModifyDate`,
+/// `MetadataDate` (all occurrences in the top `rdf:Description`s). A value is present but is not a
+/// date (not a string, does not parse, in XMP — not a simple value) — `conform.date`: the date
+/// 'later than the data' does not rest on an incomplete list. `null` and a reference to a missing
+/// object — no value (ISO 32000-2 §7.3.9).
 fn data_dates(doc: &Document) -> Result<Vec<Date>, Error> {
     let mut dates = Vec::new();
     if let Some(info) = doc.info() {

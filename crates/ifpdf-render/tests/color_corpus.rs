@@ -1,15 +1,14 @@
-//! A3 «пространства корпуса» (бриф S1-15, Р9 ревьюера): каждое разное Separation,
-//! DeviceN и Indexed из ресурсов страниц `stand_list.txt` (и форм в них) — синтетическая
-//! страница с рампой против gs при 72 dpi на `tiffsep` и `psdcmyk16`, рецепт
-//! `gsref.txt`. Separation — 256 тонов и края; DeviceN — каждая компонента 0…1 и 64
-//! набора с зерном; Indexed — все записи. The synthetic pages and `report.tsv` are
-//! written into `PDFE_SPACES_OUT`, else `<copy>/target/tmp/color_corpus/spaces`
-//! (`CARGO_TARGET_TMPDIR`, S1-82); the output path goes to stderr, run with
-//! `-- --no-capture` to see it. `cargo clean` and removing the worktree erase `target/`: for
-//! long runs set `PDFE_SPACES_OUT` outside it. The former layout —
-//! `PDFE_SPACES_OUT=<main checkout>/corpus-private/s115/spaces`. Без
-//! `corpus-private` — пропуск со строкой в stderr; хешей в git нет, в выводе — только
-//! счёт. `#[ignore]`, release, gs — по одному процессу:
+//! A3 'corpus spaces' (brief S1-15, the reviewer's R9): each distinct Separation, DeviceN and
+//! Indexed from the resources of the `stand_list.txt` pages (and the forms in them) — a synthetic
+//! page with a space ramp against gs at 72 dpi on `tiffsep` and `psdcmyk16`, the recipe
+//! `gsref.txt`. Separation — 256 tints and edges; DeviceN — each component 0…1 and 64 seeded sets;
+//! Indexed — all entries. The synthetic pages and `report.tsv` are written into `PDFE_SPACES_OUT`,
+//! else `<copy>/target/tmp/color_corpus/spaces` (`CARGO_TARGET_TMPDIR`, S1-82); the output path
+//! goes to stderr, run with `-- --no-capture` to see it. `cargo clean` and removing the worktree
+//! erase `target/`: for long runs set `PDFE_SPACES_OUT` outside it. The former layout —
+//! `PDFE_SPACES_OUT=<main checkout>/corpus-private/s115/spaces`. Without `corpus-private` — skipped
+//! with a line in stderr; there are no hashes in git, the output holds only a count. `#[ignore]`,
+//! release, gs — one process at a time:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test color_corpus -- --ignored --nocapture
@@ -24,7 +23,7 @@ use common::*;
 use ifpdf_model::{Body, Category, Document, Limits, ObjId, Object, Resources};
 use ifpdf_render::{Bits, Error, render};
 
-/// Семейство пространства.
+/// The space family.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Family {
     Separation,
@@ -54,7 +53,7 @@ impl Family {
     }
 }
 
-/// Копия пространства в новый файл: текст пространства и объекты с номера 5.
+/// A copy of a space into a new file: the space text and objects from number 5.
 struct Copy<'d> {
     doc: &'d Document,
     numbers: BTreeMap<ObjId, u32>,
@@ -62,7 +61,7 @@ struct Copy<'d> {
     bytes: usize,
 }
 
-/// Копия больше этого — пропуск (профиль или таблица на мегабайты).
+/// A copy larger than this is skipped (a profile or a table of megabytes).
 const MAX_COPY: usize = 16 << 20;
 
 impl Copy<'_> {
@@ -155,7 +154,7 @@ impl Copy<'_> {
     }
 }
 
-/// Разное пространство: семейство, текст, объекты, число компонент, hival.
+/// A different space: family, text, objects, component count, hival.
 struct Space {
     family: Family,
     text: Vec<u8>,
@@ -164,7 +163,7 @@ struct Space {
     hival: usize,
 }
 
-/// Пространства семейств из ресурсов `resources` (и форм в них, до глубины 8).
+/// Spaces of the families from the `resources` (and the forms in them, to depth 8).
 fn collect(
     doc: &Document,
     resources: &Resources<'_>,
@@ -247,7 +246,7 @@ fn collect(
     }
 }
 
-/// Синтетическая страница с рампой пространства: клетки 1 × 1 pt по 32 в ряд.
+/// A synthetic page with a space ramp: 1 × 1 pt cells, 32 per row.
 fn ramp(space: &Space, rng: &mut Lcg) -> Vec<u8> {
     let mut cells: Vec<String> = Vec::new();
     match space.family {
@@ -295,17 +294,17 @@ fn ramp(space: &Space, rng: &mut Lcg) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Итог сверки одного устройства.
+/// The comparison outcome of one device.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Verdict {
     Match,
-    /// gs с жалобой (флаг `gsref`).
+    /// gs with a complaint (the `gsref` flag).
     Complaint,
-    /// Свой отказ `NotReady` только с `R5+`.
+    /// The own refusal `NotReady` only with `R5+`.
     Later,
-    /// Свой отказ `NotReady` с иной меткой.
+    /// The own refusal `NotReady` with another label.
     NotReady,
-    /// Ошибка разбора или рендера.
+    /// A parse or render error.
     Error,
     Mismatch,
 }
@@ -317,15 +316,15 @@ fn corpus_spaces() {
         return;
     }
     let Ok(root) = gsref::cli::main_checkout() else {
-        eprintln!("corpus_spaces: пропуск — нет основной копии");
+        eprintln!("corpus_spaces: skipped — no main copy");
         return;
     };
     let list = root.join("corpus-private/s112/stand_list.txt");
     let Ok(text) = fs::read_to_string(&list) else {
-        eprintln!("corpus_spaces: пропуск — нет corpus-private/s112/stand_list.txt");
+        eprintln!("corpus_spaces: skipped — no corpus-private/s112/stand_list.txt");
         return;
     };
-    let rows = gsref::inputs::parse_list(&text, list.parent().unwrap()).expect("список");
+    let rows = gsref::inputs::parse_list(&text, list.parent().unwrap()).expect("list");
     let mut spaces = BTreeMap::new();
     let mut skipped = 0;
     for row in &rows {
@@ -370,7 +369,7 @@ fn corpus_spaces() {
             let ours = (|| {
                 let doc = Document::open(ifpdf_model::Bytes::from(pdf.clone()), &Limits::default())
                     .map_err(Error::Pdf)?;
-                let page = doc.page(1).expect("страница").map_err(Error::Pdf)?;
+                let page = doc.page(1).expect("page").map_err(Error::Pdf)?;
                 render(&doc, &page, &options).map(|r| match device {
                     gsref::Device::Tiffsep => to_gsref(&r.plates),
                     _ => to_gsref_psd(&r.plates),
@@ -432,7 +431,7 @@ fn corpus_spaces() {
     for space in spaces.values() {
         *by_family.entry(space.family).or_default() += 1;
     }
-    eprintln!("пространства корпуса: разных {by_family:?}, пропущено (больше 16 МиБ) {skipped}");
+    eprintln!("corpus spaces: different {by_family:?}, skipped (over 16 MiB) {skipped}");
     for ((family, device, verdict), count) in &tally {
         eprintln!("  {} {device} {verdict:?}: {count}", family.name());
     }
@@ -445,18 +444,18 @@ fn corpus_spaces() {
         .sum();
     assert_eq!(
         bad, 0,
-        "не «совпал» вне жалоб gs и R5+: {bad} (report.tsv в spaces/)"
+        "not 'matched' outside the gs complaints and R5+: {bad} (report.tsv in spaces/)"
     );
 }
 
-/// Пределы Р14 без рендера (бриф S1-15, «сверка с наибольшим на корпусе»): наибольшее по
-/// пространствам из ресурсов `ColorSpace` страниц `stand_list.txt`, изображений и
-/// шейдингов (и форм в них, до глубины 8) — распакованный профиль ICCBased
-/// (`profile_bytes`), отсчёты типа 0, программа типа 4, таблица Indexed
-/// (`function_bytes`), вложенность типа 3 и процедур типа 4 (`function_depth`), имён
-/// DeviceN. Таблица — в stderr (место — метка строки списка или путь); запас
-/// `function_bytes` — не меньше 1000×, `profile_bytes` — не меньше 16× (ответ
-/// координатора в `review.md` S1-15: его задаёт один профиль CMYK). Без gs.
+/// R14 limits without a render (brief S1-15, 'comparison with the greatest on the corpus'): the
+/// greatest over the spaces from the `ColorSpace` resources of the `stand_list.txt` pages, images
+/// and shadings (and the forms in them, to depth 8) — the unpacked ICCBased profile
+/// (`profile_bytes`), type 0 samples, a type 4 program, an Indexed table (`function_bytes`), the
+/// nesting of type 3 and of type 4 procedures (`function_depth`), DeviceN names. The table is in
+/// stderr (the place is a list row label or a path); the margin `function_bytes` — at least 1000×,
+/// `profile_bytes` — at least 16× (the coordinator's answer in `review.md` of S1-15: one CMYK
+/// profile sets it). Without gs.
 ///
 /// ```sh
 /// cargo test --release -p ifpdf-render --test color_corpus -- --ignored corpus_color_sizes --nocapture
@@ -465,15 +464,15 @@ fn corpus_spaces() {
 #[ignore]
 fn corpus_color_sizes() {
     let Ok(root) = gsref::cli::main_checkout() else {
-        eprintln!("corpus_color_sizes: пропуск — нет основной копии");
+        eprintln!("corpus_color_sizes: skipped — no main copy");
         return;
     };
     let list = root.join("corpus-private/s112/stand_list.txt");
     let Ok(text) = fs::read_to_string(&list) else {
-        eprintln!("corpus_color_sizes: пропуск — нет corpus-private/s112/stand_list.txt");
+        eprintln!("corpus_color_sizes: skipped — no corpus-private/s112/stand_list.txt");
         return;
     };
-    let rows = gsref::inputs::parse_list(&text, list.parent().unwrap()).expect("список");
+    let rows = gsref::inputs::parse_list(&text, list.parent().unwrap()).expect("list");
     let mut max = BTreeMap::new();
     for row in &rows {
         let Ok(bytes) = fs::read(&row.path) else {
@@ -502,10 +501,10 @@ fn corpus_color_sizes() {
         }
     }
     let limits = ifpdf_render::ColorLimits::default();
-    eprintln!("corpus_color_sizes: счёт\tнаибольшее\tзапас\tгде");
+    eprintln!("corpus_color_sizes: count\tmaximum\tmargin\twhere");
     let mut short = Vec::new();
     for (what, (value, at)) in &max {
-        // Предел и наименьший запас.
+        // The limit and the smallest margin.
         let limit = if what.starts_with("profile_bytes") {
             Some((limits.profile_bytes, 16))
         } else if what.starts_with("function_bytes") {
@@ -524,17 +523,17 @@ fn corpus_color_sizes() {
     }
     assert!(
         short.is_empty(),
-        "запас меньше порога: {}",
+        "the margin is below the threshold: {}",
         short.join(", ")
     );
 }
 
-/// Обход пространств и функций одного файла для [`corpus_color_sizes`].
+/// A walk over the spaces and functions of one file for [`corpus_color_sizes`].
 struct Walk<'d> {
     doc: &'d Document,
     at: String,
     max: &'d mut BTreeMap<&'static str, (usize, String)>,
-    /// Уже измеренные косвенные объекты (пространства, функции, потоки).
+    /// Indirect objects already measured (spaces, functions, streams).
     seen: BTreeSet<ObjId>,
 }
 
@@ -546,7 +545,7 @@ impl Walk<'_> {
         }
     }
 
-    /// Значение по ссылке (или само) и поток, если это поток.
+    /// A value by reference (or itself) and the stream, if it is a stream.
     fn resolve(&self, object: &Object) -> (Option<Object>, Option<ifpdf_model::Stream>) {
         match object {
             Object::Ref(id) => match self.doc.get(*id).ok().flatten().as_deref() {
@@ -564,7 +563,7 @@ impl Walk<'_> {
         }
     }
 
-    /// Первый раз для косвенного объекта (у прямого — всегда).
+    /// The first time for an indirect object (always for a direct one).
     fn first(&mut self, object: &Object) -> bool {
         match object {
             Object::Ref(id) => self.seen.insert(*id),
@@ -629,7 +628,7 @@ impl Walk<'_> {
         }
     }
 
-    /// Пространство: профиль, таблица, функции, вложенные пространства.
+    /// A space: profile, table, functions, nested spaces.
     fn space(&mut self, object: &Object, level: u32) {
         if level > 8 || !self.first(object) {
             return;
@@ -710,7 +709,7 @@ impl Walk<'_> {
         }
     }
 
-    /// Функция или массив функций.
+    /// A function or an array of functions.
     fn functions(&mut self, object: &Object) {
         if let (Some(Object::Array(items)), None) = self.resolve(object) {
             for item in &items {
@@ -721,7 +720,7 @@ impl Walk<'_> {
         }
     }
 
-    /// Функция на уровне `level` (1 — верхняя): размеры и вложенность.
+    /// A function at level `level` (1 — the top): sizes and nesting.
     fn function(&mut self, object: &Object, level: usize) {
         if level > 64 || !self.first(object) {
             return;

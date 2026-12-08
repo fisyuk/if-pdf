@@ -1,16 +1,16 @@
-//! Перепись корпуса по признакам S1-55 (шаг 0 П1 и П2, бриф): без записи, только счёт.
-//! С П2 глифы считаются ещё и по истинному режиму показа (`tglyphs_*`): режиму `Tr` у
-//! события оператора показа, которое приходит после всех рисований показа (у `Tr` 2, 6 с
-//! заливкой узором-плиткой — рисования 0 и 1 одного глифа; 1 повторяет 0 и не считается).
-//! Признаки «не в П2» — ключи `p2_*`. С П3 (шаг 0.3) — признаки Type 3, ключи `t3_*`:
-//! лексический проход потоков `CharProcs` (по шрифту один раз) и вызовы глифов (`enter` и
-//! `leave` области `Scope::Glyph`): рисования внутри — в пространстве глифа (CTM рисования ×
-//! (FontMatrix × Trm)⁻¹), рамка — по опорным точкам пути (у кривой — с контрольными).
-//! Запуск: `cargo run --release -p ifpdf-text-paths --example text_paths_census --
-//! <список> <выход.tsv>`; список — строки «группа<TAB>путь» (`pub`, `web`, `prod`). Строка
-//! выхода на файл: группа, метка (у `prod` — имя файла без пути и расширения, у прочих —
-//! путь), затем пары `ключ=число`. Готовые файлы при перезапуске пропускаются. Имён
-//! шрифтов, красок и `/Info` в выходе нет.
+//! The corpus census by the features of S1-55 (step 0 of P1 and P2, the brief): without writing,
+//! only counting. With P2 the glyphs are also counted by the true show mode (`tglyphs_*`): the `Tr`
+//! mode of the show operator event, which arrives after all the drawings of the show (for `Tr` 2, 6
+//! with a tiling pattern fill, drawings 0 and 1 of one glyph; 1 repeats 0 and is not counted). The
+//! features 'not in P2' are the keys `p2_*`. With P3 (step 0.3) the Type 3 features, the keys
+//! `t3_*`: a lexical pass over the `CharProcs` streams (once per font) and the glyph calls (`enter`
+//! and `leave` of the region `Scope::Glyph`): the drawings inside are in glyph space (the drawing
+//! CTM × (FontMatrix × Trm)⁻¹), the box is by the path anchor points (for a curve with the control
+//! points). Run: `cargo run --release -p ifpdf-text-paths --example text_paths_census -- <list>
+//! <output.tsv>`; the list is lines 'group<TAB>path' (`pub`, `web`, `prod`). One output line per
+//! file: the group, the label (for `prod` the file name without path and extension, for the others
+//! the path), then `key=number` pairs. Finished files are skipped on a restart. There are no font
+//! names, colourants or `/Info` in the output.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write as _;
 use std::sync::Arc;
@@ -25,8 +25,8 @@ use ifpdf_font::{Fonts, Format, Library, Limits as FontLimits, Refusal};
 use ifpdf_model::{Body, Bytes, Category, Document, Limits, ObjId, Object};
 
 type Counts = BTreeMap<String, u64>;
-/// Рамка контура, его матрица, есть ли сегменты и точки (`Outline::points`) — по (шрифт,
-/// код).
+/// The outline box, its matrix, whether there are segments and points (`Outline::points`): by
+/// (font, code).
 type Boxes = HashMap<(usize, u32), Option<Shape>>;
 
 #[derive(Clone, Copy)]
@@ -37,7 +37,8 @@ struct Shape {
     points: bool,
 }
 
-/// Глиф рисования: код, det(M) = 0 при обратимой CTM, точки контура, рамка (устройство).
+/// A glyph drawing: the code, det(M) = 0 with an invertible CTM, the outline points, the box
+/// (device).
 struct Glyph {
     code: u32,
     degenerate: bool,
@@ -45,23 +46,24 @@ struct Glyph {
     bbox: Option<[f64; 4]>,
 }
 
-/// Рисование показа до его оператора (П2): режим рисования, цвета, прозрачность, CTM.
+/// A show drawing before its operator (P2): the drawing mode, the colours, the transparency, the
+/// CTM.
 struct Drawn {
     kind: &'static str,
     mode: u8,
     visible: bool,
     type3: bool,
     stroke_tiled: bool,
-    /// Нетривиальная прозрачность заливки и обводки (правилом Р12).
+    /// Non-trivial transparency of the fill and the stroke (by rule R12).
     alpha: [bool; 2],
     ctm: [f64; 6],
-    /// Запас рамки обводки по x и y в пространстве устройства (бриф П2, п. 5).
+    /// The stroke box margin in x and y in device space (brief P2, item 5).
     pad: [f64; 2],
     glyphs: Vec<Glyph>,
 }
 
-/// Текстовый объект П2: режим, показан ли глиф (видимый, не Type 3 — как у интерпретатора),
-/// глифы обтравки, CTM глифов обтравки, рамки Р12 с обводкой.
+/// The P2 text object: the mode, whether a glyph is shown (visible, not Type 3, as in the
+/// interpreter), the clip glyphs, the CTM of the clip glyphs, the R12 boxes with a stroke.
 #[derive(Default)]
 struct Obj {
     mode: u8,
@@ -82,17 +84,17 @@ struct Census<'d, 'l> {
     doc: &'d Document,
     fonts: Fonts<'d, 'l>,
     c: Counts,
-    /// Шрифт → вид (`T1`, `TT`, `CFF`, `CIDTT`, `CIDCFF`, `T3`, `ERR`).
+    /// Font → kind (`T1`, `TT`, `CFF`, `CIDTT`, `CIDCFF`, `T3`, `ERR`).
     kinds: HashMap<usize, &'static str>,
     executed: BTreeSet<ObjId>,
     calls: HashMap<(ObjId, u64, usize), (u64, u8)>,
-    /// Глифов показа до текущей пачки: пачки одного показа (и глифы Type 3 по одному)
-    /// приходят подряд, оператор показа — после них.
+    /// The glyphs of the show before the current batch: the batches of one show (and Type 3 glyphs
+    /// one by one) come in a row, the show operator after them.
     base: usize,
     context: BTreeSet<ObjId>,
     xobject: Option<ObjId>,
     extgstate: Option<ObjId>,
-    /// Текстовый объект: TK на BT, рамки рисующих глифов с прозрачностью.
+    /// The text object: TK at BT, the boxes of drawing glyphs with transparency.
     tk: bool,
     boxes: Vec<[f64; 4]>,
     many: bool,
@@ -100,23 +102,24 @@ struct Census<'d, 'l> {
     scopes: Vec<(bool, Option<ObjId>)>,
     small: bool,
     type3: BTreeSet<ObjId>,
-    /// Шрифты файла, уже посчитанные (по номеру словаря).
+    /// The fonts of the file already counted (by dictionary number).
     seen: BTreeSet<ObjId>,
     unmapped: bool,
     other_refusal: bool,
     drawn: Vec<Drawn>,
     obj: Option<Obj>,
-    /// Рисования и текстовый объект вызывающего (`enter` — сохранить, `leave` — вернуть).
+    /// The drawings and the text object of the caller (`enter` saves, `leave` restores).
     saved: Vec<(Vec<Drawn>, Option<Obj>)>,
-    /// П3: потоки `CharProcs` файла и вызовы глифов.
+    /// P3: the `CharProcs` streams of the file and the glyph calls.
     t3: T3,
-    /// П3: CTM глифа (FontMatrix × Trm) и поток — от глифа Type 3 показа до `enter`.
+    /// P3: the glyph CTM (FontMatrix × Trm) and the stream: from the Type 3 glyph of the show to
+    /// `enter`.
     pending: Option<([f64; 6], Option<ObjId>)>,
     glyph_calls: Vec<Call>,
 }
 
-/// П3: потоки `CharProcs` файла (по номеру): рамка `d1` (нормализованная; `None` — не
-/// `d1`); вызванные, рисовавшие, рисовавшие за рамкой `d1`.
+/// P3: the `CharProcs` streams of the file (by number): the `d1` box (normalized; `None`: not
+/// `d1`); called, drawing, drawing outside the `d1` box.
 #[derive(Default)]
 struct T3 {
     procs: HashMap<ObjId, Option<[f64; 4]>>,
@@ -125,8 +128,8 @@ struct T3 {
     beyond: BTreeSet<ObjId>,
 }
 
-/// П3: вызов глифа Type 3: обратная CTM глифа, поток, режим показа, рисовал ли, рамка
-/// рисований в пространстве глифа.
+/// P3: a Type 3 glyph call: the inverse glyph CTM, the stream, the show mode, whether it drew, the
+/// box of the drawings in glyph space.
 struct Call {
     inv: Option<[f64; 6]>,
     proc_id: Option<ObjId>,
@@ -163,7 +166,7 @@ fn union(a: Option<[f64; 4]>, b: [f64; 4]) -> [f64; 4] {
     })
 }
 
-/// Словарь объекта (у потока — его словарь); ссылка разыменовывается.
+/// The dictionary of an object (for a stream its dictionary); a reference is dereferenced.
 fn dict_of(doc: &Document, o: &Object) -> Option<ifpdf_model::Dict> {
     match o {
         Object::Dict(d) => Some(d.clone()),
@@ -176,15 +179,15 @@ fn dict_of(doc: &Document, o: &Object) -> Option<ifpdf_model::Dict> {
     }
 }
 
-/// Цветовое пространство `cs`/`CS`, `/CS` или `/ColorSpace` в `BI`: имя ресурса (бриф П3,
-/// п. 5) — имя не `Device*`, `G`, `RGB`, `CMYK`, `Pattern`.
+/// The colour space of `cs`/`CS`, `/CS` or `/ColorSpace` in `BI`: a resource name (brief P3, item
+/// 5): a name that is not `Device*`, `G`, `RGB`, `CMYK`, `Pattern`.
 fn res_space(o: &Object) -> bool {
     o.as_name().is_some_and(|n| {
         !n.starts_with(b"Device") && !matches!(n, b"G" | b"RGB" | b"CMYK" | b"Pattern")
     })
 }
 
-/// Операторы п. 7 брифа П3, которые в форме `d1` не пишутся или отказывают.
+/// The operators of item 7 of brief P3 that are not written into a `d1` form or are refused.
 const D1_OPS: [&[u8]; 21] = [
     b"CS", b"cs", b"SC", b"SCN", b"sc", b"scn", b"G", b"g", b"RG", b"rg", b"K", b"k", b"ri", b"sh",
     b"gs", b"S", b"s", b"B", b"B*", b"b", b"b*",
@@ -442,9 +445,9 @@ impl Census<'_, '_> {
         }
     }
 
-    /// П3: рисование внутри глифа Type 3 — признак «рисует» и рамка в пространстве глифа
-    /// (путь — по опорным точкам с запасом обводки w/2·max(предел среза, √2); изображение —
-    /// единичный квадрат; `sh` — `/BBox` шейдинга, без неё — без рамки).
+    /// P3: drawing inside a Type 3 glyph: the 'draws' feature and the box in glyph space (a path by
+    /// the anchor points with the stroke margin w/2·max(miter limit, √2); an image is the unit
+    /// square; `sh` is the shading `/BBox`, without it no box).
     fn glyph_paint(&mut self, paint: &Paint<'_>) {
         let st = paint.state;
         let user = match &paint.kind {
@@ -503,8 +506,8 @@ impl Census<'_, '_> {
         }
     }
 
-    /// Обтравка объекта на `ET` (или неявном `ET` при смене `Tr` 4–7 → 0–3): Т18 и
-    /// CTM(ET) ≠ CTM глифа обтравки.
+    /// The clip of an object at `ET` (or an implicit `ET` at a `Tr` 4–7 → 0–3 change): T18 and
+    /// CTM(ET) ≠ the CTM of the clip glyph.
     fn close_clip(&mut self, ctm: &[f64; 6]) {
         let Some(o) = self.obj.as_mut() else {
             return;
@@ -536,7 +539,7 @@ impl Census<'_, '_> {
         };
     }
 
-    /// Рисования показа по истинному режиму `mode` (событие оператора показа, П2).
+    /// The drawings of a show by the true mode `mode` (the show operator event, P2).
     fn by_true_mode(&mut self, mode: u8) {
         let drawn = std::mem::take(&mut self.drawn);
         let pair = matches!(mode, 2 | 6)
@@ -548,7 +551,7 @@ impl Census<'_, '_> {
         for d in &drawn {
             let n = d.glyphs.len() as u64;
             if pair {
-                // Рисование 1 повторяет предыдущее рисование 0 (коды по порядку).
+                // Drawing 1 repeats the previous drawing 0 (the codes in order).
                 if d.mode == 0 {
                     last_fill = Some(d);
                     bump(&mut self.c, "p2_tr26_tiled", n);
@@ -729,8 +732,8 @@ impl Sink for Census<'_, '_> {
                 if let Some(o) = self.obj.as_mut() {
                     let (was, shown) = (o.mode, o.shown);
                     o.mode = mode;
-                    // Т17: неявные `ET` и `BT` интерпретатора; без показанного глифа — отказ
-                    // П2, с ним — починка (`transform.text_repair`).
+                    // T17: the implicit `ET` and `BT` of the interpreter; without a shown glyph a
+                    // P2 refusal, with it a repair (`transform.text_repair`).
                     if was >= 4 && mode < 4 {
                         let key = if shown { "p2_t17_repair" } else { "p2_t17" };
                         bump(&mut self.c, key, 1);
@@ -919,7 +922,7 @@ impl Sink for Census<'_, '_> {
                     bbox: None,
                 });
             }
-            // Type 3 — П3: операторы глифа приходят между глифами показа.
+            // Type 3 is P3: the glyph operators come between the glyphs of the show.
             if let (Some(inv), Some(span), false) =
                 (inv, paint.spans.first(), font.kind == FontKind::Type3)
             {
@@ -954,7 +957,7 @@ impl Sink for Census<'_, '_> {
                             points: !o.points.is_empty(),
                         })
                 });
-                // П1: рамки только у глифов с сегментами (глиф из одних точек — пустой).
+                // P1: boxes only for glyphs with segments (a glyph of points alone is empty).
                 if let Some(s) = o.filter(|s| s.segments) {
                     self.boxes.push(boxed(s.bbox, &mul(&s.matrix, &t)));
                 }
@@ -986,7 +989,7 @@ fn libm_hypot(a: f64, b: f64) -> f64 {
     a.hypot(b)
 }
 
-/// Потоки видов аннотаций страницы (`/AP` всех ключей и состояний).
+/// The streams of the appearance kinds of the page annotations (the `/AP` of all keys and states).
 fn appearance_streams(doc: &Document, page: &ifpdf_model::Page<'_>) -> Vec<ObjId> {
     let get = |o: &Object| -> Option<Object> {
         match o {

@@ -1,13 +1,14 @@
-//! А6 и А7 брифа S1-41 (Р6, Р12): подстановка невстроенных простых шрифтов вне карты.
+//! A6 and A7 of the brief S1-41 (R6, R12): substitution of non-embedded simple fonts outside the
+//! map.
 //!
-//! - `rollback_fit` — откат А6 «подгонка ширины снята» (`FontLimits::no_fit`): свой рендер
-//!   случаев А4 (`S1-41-*`, `§19-174…180`, `187`; `tiffsep`) против хеша gs из
-//!   `tests/text.tsv` — проваливает случаи с подгонкой; число — в `measurements.md`.
-//! - `info_matches_render` — А7: файл подстановки сведений (`Font::substitute`, его читает
-//!   `ifpdf-info`) равен файлу заметки рендера «подставлен F».
-//! - `note_marks` — метки заметки, по которым стенд (`render_stand`) считает строку «текст
-//!   подстановкой» (ревью диффа посадки 1, М3): по флагам — [`SUBSTITUTE_FLAGS`], `Helv` —
-//!   [`SUBSTITUTE_ALIAS`], имя из карты — ни той, ни другой.
+//! - `rollback_fit`: the rollback of A6 'width fitting removed' (`FontLimits::no_fit`): the own
+//!   render of the A4 cases (`S1-41-*`, `§19-174…180`, `187`; `tiffsep`) against the gs hash from
+//!   `tests/text.tsv` fails the cases with fitting; the number is in `measurements.md`.
+//! - `info_matches_render`: A7: the file of the substitution information (`Font::substitute`, read
+//!   by `ifpdf-info`) equals the file of the render note 'substituted F'.
+//! - `note_marks`: the marks of the note by which the stand (`render_stand`) counts the row 'text
+//!   by substitution' (diff review of landing 1, M3): by flags [`SUBSTITUTE_FLAGS`], `Helv`
+//!   [`SUBSTITUTE_ALIAS`], a name from the map neither.
 
 #[path = "text/build.rs"]
 mod build;
@@ -31,7 +32,7 @@ use ifpdf_render::{Bits, Options, SUBSTITUTE_ALIAS, SUBSTITUTE_CJK, SUBSTITUTE_F
 
 const FILE: &str = include_str!("text.tsv");
 
-/// Случаи подстановки А4.
+/// The A4 substitution cases.
 fn substituted(name: &str) -> bool {
     name.starts_with("S1-41-")
         || ["174", "175", "176", "177", "178", "179", "180", "187"]
@@ -39,7 +40,7 @@ fn substituted(name: &str) -> bool {
             .any(|n| name == format!("§19-{n}"))
 }
 
-/// Хеши gs `tiffsep` из `text.tsv`: (имя, dpi) → хеш.
+/// The gs `tiffsep` hashes from `text.tsv`: (name, dpi) → hash.
 fn gs_hashes() -> BTreeMap<(String, u32), String> {
     FILE.lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
@@ -76,13 +77,13 @@ fn rollback_fit() {
             .copied()
             .filter(|&dpi| families::at_resolution(&case.name, dpi))
         {
-            let theirs = gs.get(&(case.name.clone(), dpi)).expect("строка text.tsv");
+            let theirs = gs.get(&(case.name.clone(), dpi)).expect("row of text.tsv");
             let mut o = common::gs_options(dpi);
             o.bits = Bits::Eight;
             assert_eq!(
                 &hash(&case.pdf, &o),
                 theirs,
-                "{} {dpi}: без отката",
+                "{} {dpi}: without the rollback",
                 case.name
             );
             o.fonts.no_fit = true;
@@ -93,7 +94,7 @@ fn rollback_fit() {
         }
     }
     eprintln!(
-        "откат «подгонка ширины снята»: провалено {} из {total}: {}",
+        "rollback 'width fitting removed': failed {} of {total}: {}",
         failed.len(),
         failed.join(", ")
     );
@@ -102,7 +103,7 @@ fn rollback_fit() {
     }
     assert!(
         !failed.iter().any(|f| f.starts_with("S1-41-wide")),
-        "широкие /Widths — без подгонки"
+        "wide /Widths: without fitting"
     );
 }
 
@@ -118,8 +119,8 @@ impl Sink for Fonts {
     }
 }
 
-/// Подстановки шрифтов страницы (сведения, `Font::substitute`) и предупреждения её
-/// рендера (72 dpi, черновик) — у случаев А4 и невстроенных.
+/// The font substitutions of a page (information, `Font::substitute`) and the warnings of its
+/// render (72 dpi, draft) for the A4 cases and the non-embedded ones.
 fn observed() -> Vec<(String, Vec<Substitute>, Vec<Warning>)> {
     cases::all()
         .into_iter()
@@ -160,14 +161,14 @@ fn info_matches_render() {
         assert_eq!(a, b, "{name}");
         seen += usize::from(!a.is_empty());
     }
-    assert!(seen > 10, "случаев с подстановкой: {seen}");
+    assert!(seen > 10, "cases with a substitution: {seen}");
 }
 
 #[test]
 fn note_marks() {
     let mut seen = [0usize; 3];
     for (name, subs, warnings) in observed() {
-        // Заметки подстановки — как их отбирает стенд.
+        // The substitution notes, as the stand selects them.
         let notes: Vec<&str> = warnings
             .iter()
             .filter(|w| {
@@ -185,14 +186,14 @@ fn note_marks() {
                 Substitute::Flags(file) => (0, file, SUBSTITUTE_FLAGS),
                 Substitute::Alias(file) => (1, file, SUBSTITUTE_ALIAS),
                 Substitute::Named(file) => (2, file, " (class 2)"),
-                // Symbol, ZapfDingbats (бриф S1-74, Р5): заметка — как у карты.
+                // Symbol, ZapfDingbats (brief S1-74, R5): the note is as for the map.
                 Substitute::Symbolic(file) => (2, file, " (class 2)"),
                 Substitute::Refused => continue,
-                // Невстроенный CID (Р7): своя заметка, класс «по решению».
+                // A non-embedded CID (R7): its own note, the class 'by decision'.
                 Substitute::Cjk => {
                     assert!(
                         notes.iter().any(|t| t.contains(SUBSTITUTE_CJK)),
-                        "{name}: нет заметки CJK: {notes:?}"
+                        "{name}: no CJK note: {notes:?}"
                     );
                     continue;
                 }
@@ -202,17 +203,17 @@ fn note_marks() {
             let want = format!("substituted with {file}{mark}");
             assert!(
                 notes.iter().any(|t| t.contains(&want)),
-                "{name}: нет заметки «{want}»: {notes:?}"
+                "{name}: no note '{want}': {notes:?}"
             );
         }
         assert_eq!(
             counted > 0,
             outside,
-            "{name}: счёт стенда {counted}: {notes:?}"
+            "{name}: bench count {counted}: {notes:?}"
         );
     }
     assert!(
         seen.iter().all(|n| *n > 0),
-        "по флагам, Helv, из карты: {seen:?}"
+        "by flags, Helv, from the map: {seen:?}"
     );
 }

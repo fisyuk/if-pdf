@@ -1,11 +1,11 @@
-//! Серая цветопроба и файлы плоского изображения (бриф S1-47, П5б, п. 2, 3): связь
-//! `output` → `gray` набора, её отношение к цветопробе RGB, PNG и JPEG серые, JPEG RGB.
+//! The grey proof and flat image files (brief S1-47, P5b, items 2, 3): the link `output` → `gray`
+//! of the set, its relation to the RGB proof, grey PNG and JPEG, JPEG RGB.
 
 use ifpdf_icc::{Limits, Model, Options, Profile, Transform};
 use ifpdf_preview::{Image, Samples, gray_from_composite, narrow, srgb_from_composite};
 use ifpdf_render::Profiles;
 
-/// Заливки CMYK: белое, K 100 %, процессные и смешанные.
+/// CMYK fills: white, K 100 %, process and mixed.
 const FILLS: [[u8; 4]; 8] = [
     [0, 0, 0, 0],
     [0, 0, 0, 255],
@@ -17,7 +17,7 @@ const FILLS: [[u8; 4]; 8] = [
     [255, 255, 255, 255],
 ];
 
-/// Связь из теста: встроенные `output` → `gray`, опции по умолчанию, 16 бит.
+/// The link from the test: the built-in `output` → `gray`, default options, 16 bit.
 fn link_gray(cmyk: [u8; 4]) -> u8 {
     let p = Profiles::default();
     let b = p.bytes();
@@ -39,17 +39,18 @@ fn link_gray(cmyk: [u8; 4]) -> u8 {
     narrow(out[0])
 }
 
-/// Функция п. 2 — связь `output` → `gray` набора с опциями по умолчанию; белое → 255.
+/// The function of item 2 — the link `output` → `gray` of the set with default options; white →
+/// 255.
 #[test]
 fn gray_proof_is_the_output_to_gray_link() {
     let cmyk: Vec<u8> = FILLS.iter().flatten().copied().collect();
     let gray = gray_from_composite(&cmyk, &Profiles::default()).unwrap();
     let want: Vec<u8> = FILLS.iter().map(|&f| link_gray(f)).collect();
     assert_eq!(gray, want);
-    assert_eq!(gray[0], 255, "белое");
+    assert_eq!(gray[0], 255, "white");
 }
 
-/// sRGB 8 бит → линейное (IEC 61966-2-1, 5.2).
+/// 8-bit sRGB → linear (IEC 61966-2-1, 5.2).
 fn linear(c: u8) -> f64 {
     let c = f64::from(c) / 255.0;
     if c <= 0.04045 {
@@ -59,7 +60,7 @@ fn linear(c: u8) -> f64 {
     }
 }
 
-/// Линейное → sRGB 8 бит (IEC 61966-2-1, 5.3).
+/// Linear → 8-bit sRGB (IEC 61966-2-1, 5.3).
 fn encode(y: f64) -> f64 {
     let v = if y <= 0.003_130_8 {
         12.92 * y
@@ -69,9 +70,9 @@ fn encode(y: f64) -> f64 {
     v * 255.0
 }
 
-/// Независимо от связи: на нейтральных заливках K серый близок к кодированию sRGB яркости
-/// Y цветопробы RGB той же заливки (`Preview::rgb` непрозрачного превью —
-/// `srgb_from_composite` композита); Y — по основным цветам sRGB (IEC 61966-2-1, 5.2).
+/// Independently of the link: on neutral K fills the grey is close to the sRGB encoding of the
+/// luminance Y of the RGB proof of the same fill (`Preview::rgb` of an opaque preview —
+/// `srgb_from_composite` of the composite); Y — by the sRGB primaries (IEC 61966-2-1, 5.2).
 #[test]
 fn gray_proof_follows_luminance_of_rgb_proof() {
     let profiles = Profiles::default();
@@ -81,10 +82,10 @@ fn gray_proof_follows_luminance_of_rgb_proof() {
         let y = 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
         let want = encode(y);
         let gray = gray_from_composite(&cmyk, &profiles).unwrap()[0];
-        eprintln!("K {k}: серый {gray}, RGB {rgb:?}, кодирование Y {want:.2}");
+        eprintln!("K {k}: grey {gray}, RGB {rgb:?}, Y encoding {want:.2}");
         assert!(
             (f64::from(gray) - want).abs() <= 3.0,
-            "K {k}: серый {gray}, яркость RGB {rgb:?} → {want:.2}"
+            "K {k}: grey {gray}, RGB luminance {rgb:?} → {want:.2}"
         );
         if k == 255 {
             assert!(gray <= 127, "K 100 %: {gray}");
@@ -92,7 +93,7 @@ fn gray_proof_follows_luminance_of_rgb_proof() {
     }
 }
 
-/// Сегменты JPEG до SOS: (маркер, данные без длины).
+/// JPEG segments before SOS: (marker, data without length).
 fn segments(b: &[u8]) -> Vec<(u8, Vec<u8>)> {
     assert_eq!(&b[..2], [0xFF, 0xD8]);
     let mut at = 2;
@@ -110,7 +111,7 @@ fn segments(b: &[u8]) -> Vec<(u8, Vec<u8>)> {
     out
 }
 
-/// JFIF (единицы, X, Y) и компоненты SOF0 (номер, выборка).
+/// JFIF (units, X, Y) and SOF0 components (number, sampling).
 fn jfif_and_sof0(b: &[u8]) -> ((u8, u16, u16), Vec<(u8, u8)>) {
     let s = segments(b);
     let app0 = &s.iter().find(|(m, _)| *m == 0xE0).expect("APP0").1;
@@ -123,7 +124,7 @@ fn jfif_and_sof0(b: &[u8]) -> ((u8, u16, u16), Vec<(u8, u8)>) {
     (jfif, comps)
 }
 
-/// Блоки PNG (имя, данные).
+/// PNG chunks (name, data).
 fn chunks(b: &[u8]) -> Vec<(String, Vec<u8>)> {
     assert_eq!(&b[..8], b"\x89PNG\r\n\x1a\n");
     let mut at = 8;
@@ -147,8 +148,8 @@ fn decode_png(b: &[u8]) -> (png::ColorType, Vec<u8>) {
     (info.color_type, buf)
 }
 
-/// Серые PNG и JPEG: белая страница — 255; PNG — тип 0 без `iCCP`, `pHYs` 2835 при 72 dpi,
-/// яркость — как есть; JPEG — одна компонента 1×1, JFIF в дюймах с dpi.
+/// Grey PNG and JPEG: a white page — 255; PNG — type 0 without `iCCP`, `pHYs` 2835 at 72 dpi,
+/// luminance as is; JPEG — one component 1×1, JFIF in inches with dpi.
 #[test]
 fn gray_png_and_jpeg() {
     let (w, h) = (40u32, 20u32);
@@ -161,19 +162,19 @@ fn gray_png_and_jpeg() {
     let png = white.png(72, None).unwrap();
     let c = chunks(&png);
     assert_eq!(c[0].0, "IHDR");
-    assert_eq!(c[0].1[9], 0, "тип цвета 0");
+    assert_eq!(c[0].1[9], 0, "colour type 0");
     assert!(c.iter().all(|(n, _)| n != "iCCP" && n != "sRGB"));
     let phys = &c.iter().find(|(n, _)| n == "pHYs").unwrap().1;
     assert_eq!(
         &phys[..8],
         [0, 0, 0x0B, 0x13, 0, 0, 0x0B, 0x13],
-        "2835 на метр"
+        "2835 per metre"
     );
     assert_eq!(
         decode_png(&png),
         (png::ColorType::Grayscale, white.data.clone())
     );
-    // Яркость в файле как есть: не 255 − L.
+    // The luminance in the file as is: not 255 − L.
     let ramp = Image {
         data: (0..w * h).map(|i| (i % 256) as u8).collect(),
         ..white.clone()
@@ -182,13 +183,13 @@ fn gray_png_and_jpeg() {
 
     let jpeg = white.jpeg(150, 75, None).unwrap();
     let (jfif, comps) = jfif_and_sof0(&jpeg);
-    assert_eq!(jfif, (1, 150, 150), "JFIF: дюймы, dpi");
+    assert_eq!(jfif, (1, 150, 150), "JFIF: inches, dpi");
     assert_eq!(comps, [(1, 0x11)]);
     let d = ifpdf_jpeg::decode(&jpeg, &ifpdf_jpeg::Limits::default(), None).unwrap();
-    assert!(d.data.iter().all(|&v| v == 255), "белое → 255");
+    assert!(d.data.iter().all(|&v| v == 255), "white → 255");
 }
 
-/// JPEG RGB: SOF0, Y 2×2, Cb и Cr 1×1, JFIF в дюймах с dpi; с альфой — отказ.
+/// RGB JPEG: SOF0, Y 2×2, Cb and Cr 1×1, JFIF in inches with dpi; with alpha — a refusal.
 #[test]
 fn rgb_jpeg_is_s420() {
     let rgb = Image {

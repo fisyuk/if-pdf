@@ -1,5 +1,5 @@
-//! Приёмник переписи (бриф S1-9, Р3, Р5, Р6): стек областей, видимое рисование страницы —
-//! пространства, нарисованные краски, шрифты, изображения.
+//! Census sink (brief S1-9, R3, R5, R6): stack of regions, the visible drawing of a page — spaces,
+//! painted inks, fonts, images.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -13,8 +13,8 @@ use crate::data::{Context, InkKind, Role, SpaceData};
 use crate::read::{Reader, VALUE};
 use crate::text;
 
-/// Ключ шрифта: поля записи, кроме `contexts` и `pages` (Р6). Порядок полей — порядок
-/// списка: имя, номер объекта, прочее.
+/// Font key: the fields of the record except `contexts` and `pages` (R6). The field order is the
+/// order of the list: name, object number, the rest.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct FontKey {
     pub name: Option<String>,
@@ -28,7 +28,7 @@ pub struct FontKey {
     pub cmap: Option<String>,
 }
 
-/// Поля записи изображения (Р6), без контекстов и страниц.
+/// Fields of an image record (R6), without contexts and pages.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImageFields {
     pub width: Option<u32>,
@@ -38,51 +38,51 @@ pub struct ImageFields {
     pub image_mask: bool,
 }
 
-/// Изображение страницы: роли, поля, контексты; маски нарисованного.
+/// Image of a page: roles, fields, contexts; masks of what is painted.
 #[derive(Clone, Debug)]
 pub struct ImageFacts {
     pub roles: BTreeSet<Role>,
     pub fields: ImageFields,
-    /// Поля по роли `image` (из пространства интерпретатора) уже стоят.
+    /// Fields by the role `image` (from the interpreter's space) are already set.
     pub as_image: bool,
     pub contexts: BTreeSet<Context>,
-    /// Объекты `/SMask` и `/Mask`-потока: им — те же контексты.
+    /// Objects `/SMask` and `/Mask` stream: the same contexts go to them.
     pub masks: Vec<ObjId>,
 }
 
-/// Сведения страницы из событий переписи.
+/// Page info from census events.
 #[derive(Debug, Default)]
 pub struct Facts {
-    /// Семейство, компоненты, контекст.
+    /// Family, components, context.
     pub spaces: BTreeSet<(&'static str, u32, Context)>,
-    /// Вид и байты имени нарисованной краски.
+    /// Kind and name bytes of a painted ink.
     pub painted: BTreeSet<(InkKind, Vec<u8>)>,
     pub fonts: BTreeMap<FontKey, BTreeSet<Context>>,
     pub images: BTreeMap<ObjId, ImageFacts>,
-    /// Установленные пространства страницы (бриф S1-43, Р2: источник определения краски):
-    /// адреса пространств `cs`/`CS`, изображений и шейдингов — Separation первой
-    /// регистрации с таким адресом — сама установка, а не запись `/Colorants`.
+    /// Installed spaces of a page (brief S1-43, R2: the source of an ink definition): addresses of
+    /// the spaces of `cs`/`CS`, images and shadings — the Separation of the first registration with
+    /// such an address — is the installation itself, not an entry of `/Colorants`.
     pub set: Seen,
-    /// Базы-Separation установленных Indexed и Pattern и пространства встроенных
-    /// изображений (у них первая регистрация — копия, адреса не совпадают): по имени,
-    /// без повторов по адресу, не больше [`BASES_PER_NAME`] на имя. Сравнение по
-    /// значению — подписями в `pages.rs` (ревью безопасности: без квадрата).
+    /// Separation bases of installed Indexed and Pattern spaces and the spaces of inline images
+    /// (their first registration is a copy, addresses do not match): by name, without repeats by
+    /// address, at most [`BASES_PER_NAME`] per name. Comparison by value — by the signatures in
+    /// `pages.rs` (security review: not quadratic).
     pub bases: BTreeMap<Name, Vec<ColorSpace>>,
-    /// Адреса уже взятых баз и `Arc` установленного пространства, который держит адрес
-    /// занятым (встроенные изображения адреса не дают).
+    /// Addresses of bases already taken and the `Arc` of an installed space that keeps the address
+    /// occupied (inline images give no addresses).
     pub base_addresses: Seen,
-    /// У какого-то имени баз больше [`BASES_PER_NAME`]: лишние не взяты.
+    /// Some name has more bases than [`BASES_PER_NAME`]: the extra ones are not taken.
     pub bases_limited: bool,
 }
 
-/// Баз одного имени на страницу — не больше (ревью безопасности S1-43).
+/// Bases of one name per page — at most (security review S1-43).
 pub const BASES_PER_NAME: usize = 256;
 
-/// Пространство, чьи имена уже в `painted` страницы: адрес и `Arc`, который держит
-/// адрес занятым (у `sh` — `None`: пространство держит память шейдингов прогона).
+/// A space whose names are already in `painted` of the page: the address and the `Arc` that keeps
+/// the address occupied (for `sh` — `None`: the space keeps the memory of the shadings of the run).
 pub type Seen = BTreeMap<usize, Option<Arc<ColorSpace>>>;
 
-/// Приёмник переписи одной страницы.
+/// Census sink of one page.
 pub struct Census<'d> {
     pub reader: Reader<'d>,
     masks: usize,
@@ -116,8 +116,8 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Цвет заливки или обводки по Р5: шейдинг — его пространство, неокрашенный
-    /// плиточный — база, окрашенный плиточный — ничего.
+    /// Colour of a fill or stroke by R5: a shading — its space, an uncoloured tiling pattern — the
+    /// base, a coloured tiling pattern — nothing.
     fn color(&mut self, color: &Color<'_>, context: Context) {
         match &color.pattern {
             Some(pattern) => match &pattern.shading {
@@ -138,7 +138,7 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Пространство рисования: семейство (Р5) и нарисованные краски (Р3).
+    /// Drawing space: the family (R5) and the painted inks (R3).
     fn space(&mut self, space: &ColorSpace, hold: Option<&Arc<ColorSpace>>, context: Context) {
         self.family(space, context);
         self.painted(space, hold, context);
@@ -150,8 +150,8 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Имена красок пространства в `painted`, один раз на пространство за страницу; в
-    /// группе мягкой маски краски не рисуются.
+    /// Ink names of a space into `painted`, once per space per page; in a soft mask group inks are
+    /// not painted.
     fn painted(&mut self, space: &ColorSpace, hold: Option<&Arc<ColorSpace>>, context: Context) {
         if context == Context::Smask || !named(space) {
             return;
@@ -164,9 +164,9 @@ impl<'d> Census<'d> {
         inks(space, &mut self.facts.painted);
     }
 
-    /// Установленное пространство (источник определения краски, Р2 S1-43): адрес — в
-    /// `set`; база-Separation Indexed и Pattern и Separation встроенного изображения —
-    /// в `bases` без повторов по содержанию.
+    /// Installed space (the source of an ink definition, R2 S1-43): the address — in `set`; the
+    /// Separation base of Indexed and Pattern and Separation of an inline image — in `bases`
+    /// without repeats by content.
     fn track(&mut self, space: &ColorSpace, hold: Option<&Arc<ColorSpace>>, inline: bool) {
         let base = match space {
             ColorSpace::Indexed { base, .. } | ColorSpace::Pattern { base: Some(base) } => {
@@ -178,8 +178,7 @@ impl<'d> Census<'d> {
         if let Some(base @ ColorSpace::Separation { name, .. }) = base {
             let address = hold.map(|_| std::ptr::from_ref(base) as usize);
             let list = self.facts.bases.entry(name.clone()).or_default();
-            // Повтор — по адресу (пространство держится) и подряд по содержанию
-            // (встроенные изображения).
+            // Repeat — by address (the space is kept) and consecutively by content (inline images).
             let repeated = address
                 .is_some_and(|address| self.facts.base_addresses.contains_key(&address))
                 || list.last().is_some_and(|last| last.same(base));
@@ -194,9 +193,9 @@ impl<'d> Census<'d> {
                 }
             }
         }
-        // Адрес держится только у Separation: `set` читают лишь первые регистрации
-        // Separation, а `/DeviceRGB cs` даёт новый `Arc` на каждый оператор (ревью диффа
-        // посадки 1, С2).
+        // The address is kept only for Separation: `set` is read only by the first registrations of
+        // Separation, while `/DeviceRGB cs` gives a new `Arc` for each operator (diff review of
+        // part 1, S2).
         if !inline && matches!(space, ColorSpace::Separation { .. }) {
             let address = std::ptr::from_ref(space) as usize;
             self.facts
@@ -235,7 +234,7 @@ impl<'d> Census<'d> {
         } else if let Some(found) = self.facts.images.get_mut(&id)
             && !found.as_image
         {
-            // Объект уже был маской: поля — по роли `image`.
+            // The object was already a mask: fields — by the role `image`.
             found.fields = fields(&mut self.reader, value, Some(image));
             found.as_image = true;
         }
@@ -252,7 +251,7 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Объект маски нарисованного изображения.
+    /// Mask object of a painted image.
     fn mask(&mut self, id: ObjId, role: Role) {
         if !self.facts.images.contains_key(&id) {
             let fields = match self.reader.doc.value(id) {
@@ -292,7 +291,7 @@ impl<'d> Census<'d> {
 }
 
 impl ifpdf_content::Sink for Census<'_> {
-    /// `cs`/`CS`: установленное пространство (Р2 S1-43) — и в скрытом содержимом.
+    /// `cs`/`CS`: an installed space (R2 S1-43) — in hidden content too.
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         match op.name {
             b"cs" => self.track(&op.state.fill.space, Some(&op.state.fill.space), false),
@@ -376,8 +375,8 @@ impl ifpdf_content::Sink for Census<'_> {
                 if image.masks.stencil {
                     self.color(&state.fill, context);
                 } else if let Some(space) = &image.space {
-                    // Пространство встроенного разбирается на каждом `BI`: его адрес не
-                    // держим (`Seen`), имена — заново.
+                    // The space of an inline image is parsed on every `BI`: its address is not kept
+                    // (`Seen`), the names — anew.
                     if image.inline() {
                         self.family(space, context);
                         if context != Context::Smask {
@@ -400,8 +399,8 @@ impl ifpdf_content::Sink for Census<'_> {
     }
 }
 
-/// Семейство и число компонент по Р5: Indexed и Pattern — база; Separation и DeviceN —
-/// ничего (их имена — краски).
+/// Family and component count by R5: Indexed and Pattern — the base; Separation and DeviceN —
+/// nothing (their names are inks).
 pub fn family(space: &ColorSpace) -> Option<(&'static str, u32)> {
     match space {
         ColorSpace::Indexed { base, .. } | ColorSpace::Pattern { base: Some(base) } => family(base),
@@ -412,7 +411,7 @@ pub fn family(space: &ColorSpace) -> Option<(&'static str, u32)> {
     }
 }
 
-/// В пространстве есть имена красок: Separation, DeviceN — сами или базой.
+/// The space has ink names: Separation, DeviceN — themselves or as a base.
 fn named(space: &ColorSpace) -> bool {
     match space {
         ColorSpace::Separation { .. } | ColorSpace::DeviceN { .. } => true,
@@ -421,10 +420,10 @@ fn named(space: &ColorSpace) -> bool {
     }
 }
 
-/// Нарисованные краски пространства по правилу пластин интерпретатора (Р3): процессные
-/// — `process` (a `/Components` name of a CMYK `/Process` of an NChannel is the ink of its
-/// place, S1-50 C5b); Separation `All` или DeviceN из одного `All` — `all`; префиксы `None` —
-/// не краски; прочее, в том числе `All` среди нескольких имён, — `spot`.
+/// Painted inks of a space by the plate rule of the interpreter (R3): process — `process` (a
+/// `/Components` name of a CMYK `/Process` of an NChannel is the ink of its place, S1-50 C5b);
+/// Separation `All` or DeviceN of a single `All` — `all`; prefixes `None` — not inks; the rest,
+/// `All` among several names included, — `spot`.
 pub fn inks(space: &ColorSpace, out: &mut BTreeSet<(InkKind, Vec<u8>)>) {
     match space {
         ColorSpace::Indexed { base, .. } | ColorSpace::Pattern { base: Some(base) } => {
@@ -459,7 +458,7 @@ fn ink(name: &[u8], out: &mut BTreeSet<(InkKind, Vec<u8>)>) {
     out.insert((kind, name.to_vec()));
 }
 
-/// Поля шрифта (Р6).
+/// Font fields (R6).
 fn font_key(reader: &mut Reader<'_>, font: &Font) -> FontKey {
     let value = &font.value;
     let what = "font";
@@ -509,8 +508,8 @@ fn font_key(reader: &mut Reader<'_>, font: &Font) -> FontKey {
     }
 }
 
-/// Вид программы в дескрипторе: `FontFile` — `Type1`, `FontFile2` — `TrueType`,
-/// `FontFile3` — его `/Subtype`.
+/// Kind of the program in the descriptor: `FontFile` — `Type1`, `FontFile2` — `TrueType`,
+/// `FontFile3` — its `/Subtype`.
 fn program(reader: &mut Reader<'_>, font: &Value) -> Option<String> {
     let what = "font descriptor";
     let descriptor = reader.get(font, b"FontDescriptor", what)?;
@@ -540,7 +539,7 @@ fn empty_fields() -> ImageFields {
     }
 }
 
-/// Нарисованное изображение-XObject: поля и маски (`/SMask`, `/Mask`-поток) с ролями.
+/// Painted image XObject: fields and masks (`/SMask`, `/Mask` stream) with roles.
 fn image_facts(
     reader: &mut Reader<'_>,
     value: &Value,
@@ -555,7 +554,7 @@ fn image_facts(
             };
             match found.object() {
                 Some(Object::Ref(id)) => masks.push((*id, role)),
-                // `/Mask` массивом — маска по цвету, своего объекта нет.
+                // `/Mask` as an array — a colour-key mask, it has no object of its own.
                 Some(Object::Array(_)) if role == Role::Mask => {}
                 _ => reader.note(
                     VALUE,
@@ -578,8 +577,8 @@ fn image_facts(
     (facts, masks)
 }
 
-/// Поля изображения: размеры и биты — целые словаря; пространство — у роли `image` из
-/// интерпретатора, у маски — по словарю.
+/// Image fields: sizes and bits — integers of the dictionary; the space — from the interpreter for
+/// the role `image`, for a mask — by the dictionary.
 fn fields(reader: &mut Reader<'_>, value: &Value, image: Option<&Image>) -> ImageFields {
     let what = "image";
     let whole = |reader: &mut Reader<'_>, key: &[u8]| {
@@ -622,7 +621,7 @@ fn fields(reader: &mut Reader<'_>, value: &Value, image: Option<&Image>) -> Imag
     }
 }
 
-/// Пространство изображения роли `image` (Р6).
+/// Space of an image of the role `image` (R6).
 fn space_data(space: &ColorSpace) -> SpaceData {
     let mut colorants = Vec::new();
     names(space, &mut colorants);
@@ -644,8 +643,8 @@ fn names(space: &ColorSpace, out: &mut Vec<String>) {
     }
 }
 
-/// Пространство маски по словарю: имя или первый элемент массива `/ColorSpace`, `/N` у
-/// ICCBased.
+/// Space of a mask by the dictionary: the name or the first element of the `/ColorSpace` array,
+/// `/N` for ICCBased.
 fn mask_space(reader: &mut Reader<'_>, value: &Value) -> Option<SpaceData> {
     let what = "mask colour space";
     let found = reader.get(value, b"ColorSpace", what)?;

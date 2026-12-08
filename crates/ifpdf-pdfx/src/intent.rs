@@ -1,4 +1,4 @@
-//! Правила output intent X-4/X-4p (15930-7 §6.4.1, 6.4.2.1, прил. A.1–A.2; Т5, Т6, Т18).
+//! The X-4/X-4p output intent rules (15930-7 §6.4.1, 6.4.2.1, Annex A.1–A.2; T5, T6, T18).
 use ifpdf_conform::{Cause, Collector, Level, Place};
 use ifpdf_model::{Dict, Object};
 
@@ -6,7 +6,7 @@ use crate::X4p;
 use crate::facts::{Facts, Got, Intent, Intents, Profile, got, text_of};
 use crate::registry::{listed, registry_date};
 
-/// `RegistryName` реестра ICC (15930-7 §6.4.2.1).
+/// `RegistryName` of the ICC registry (15930-7 §6.4.2.1).
 const ICC_REGISTRY: &str = "http://www.color.org";
 
 fn at(intent: &Intent, key: &str) -> Place {
@@ -24,8 +24,8 @@ fn string(facts: &Facts<'_>, dict: &Dict, key: &[u8]) -> Option<String> {
     }
 }
 
-/// URI по RFC 3986 §6.2.2–6.2.3: схема и хост — строчными, порт по умолчанию и пустой
-/// снят, пустой путь — `/`. Не похоже на `схема://` — как есть.
+/// The URI by RFC 3986 §6.2.2–6.2.3: the scheme and host in lower case, the default and the empty
+/// port removed, an empty path — `/`. Not like `scheme://` — as is.
 fn normalize(uri: &str) -> String {
     let Some((scheme, rest)) = uri.split_once("://") else {
         return uri.to_string();
@@ -56,7 +56,7 @@ fn icc_registry(name: &str) -> bool {
     normalize(name) == normalize(ICC_REGISTRY)
 }
 
-/// Вид URL: схема по RFC 3986 §3.1 и непустой остаток.
+/// The URL kind: a scheme by RFC 3986 §3.1 and a non-empty remainder.
 fn url_like(text: &str) -> bool {
     let Some((scheme, rest)) = text.split_once(':') else {
         return false;
@@ -67,7 +67,7 @@ fn url_like(text: &str) -> bool {
         && !rest.is_empty()
 }
 
-/// 6.4.2.1: ровно одно намерение `/S /GTS_PDFX`.
+/// 6.4.2.1: exactly one intent `/S /GTS_PDFX`.
 pub(crate) fn count(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.oi.count";
     let (n, broken) = match &facts.intents {
@@ -100,7 +100,7 @@ pub(crate) fn count(facts: &Facts<'_>, out: &mut Collector) {
     );
 }
 
-/// 6.4.2.1: `OutputConditionIdentifier` есть, текстовая строка.
+/// 6.4.2.1: `OutputConditionIdentifier` is present, a text string.
 pub(crate) fn identifier(facts: &Facts<'_>, out: &mut Collector) {
     for intent in facts.gts() {
         if string(facts, &intent.dict, b"OutputConditionIdentifier").is_none() {
@@ -114,7 +114,7 @@ pub(crate) fn identifier(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.4.2.1: идентификатор `Custom` (без учёта регистра) — не писать.
+/// 6.4.2.1: the identifier `Custom` (case-insensitive) — do not write.
 pub(crate) fn custom(facts: &Facts<'_>, out: &mut Collector) {
     for intent in facts.gts() {
         if let Some(oci) = string(facts, &intent.dict, b"OutputConditionIdentifier")
@@ -130,7 +130,7 @@ pub(crate) fn custom(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// `RegistryName` намерения: нет ключа — `None`; не строка — `Some(Err)`.
+/// The intent's `RegistryName`: no key — `None`; not a string — `Some(Err)`.
 fn registry_of(facts: &Facts<'_>, intent: &Intent) -> Option<Result<String, ()>> {
     let found = got(facts.doc, intent.dict.get(b"RegistryName"));
     if found.missing() {
@@ -142,8 +142,8 @@ fn registry_of(facts: &Facts<'_>, intent: &Intent) -> Option<Result<String, ()>>
     })
 }
 
-/// 6.4.2.1: `RegistryName` реестра ICC — `http://www.color.org`; запись снимка с иным
-/// `RegistryName` — ошибка (Т5).
+/// 6.4.2.1: `RegistryName` of the ICC registry is `http://www.color.org`; a snapshot entry with
+/// another `RegistryName` is an error (T5).
 pub(crate) fn registry_name(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.oi.registry_name";
     for intent in facts.gts() {
@@ -180,8 +180,8 @@ pub(crate) fn registry_required(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.4.2.1: при `RegistryName` ICC идентификатор — имя записи реестра; нет в снимке —
-/// `warning` с датой снимка (Т5).
+/// 6.4.2.1: with the ICC `RegistryName` the identifier is the name of a registry entry; not in the
+/// snapshot — a `warning` with the snapshot date (T5).
 pub(crate) fn registry_entry(facts: &Facts<'_>, out: &mut Collector) {
     for intent in facts.gts() {
         let Some(Ok(name)) = registry_of(facts, intent) else {
@@ -206,7 +206,7 @@ pub(crate) fn registry_entry(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.4.2.1: `RegistryName` не ICC — следует дать URL реестра.
+/// 6.4.2.1: a `RegistryName` that is not ICC — the registry URL should be given.
 pub(crate) fn registry_url(facts: &Facts<'_>, out: &mut Collector) {
     for intent in facts.gts() {
         if let Some(Ok(name)) = registry_of(facts, intent)
@@ -223,7 +223,7 @@ pub(crate) fn registry_url(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.4.2.1: `DestOutputProfile` есть, `DestOutputProfileRef` нет (X-4).
+/// 6.4.2.1: `DestOutputProfile` is present, `DestOutputProfileRef` is not (X-4).
 pub(crate) fn profile_embedded(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.oi.profile_embedded";
     if crate::old(facts.part) {
@@ -313,16 +313,14 @@ fn tag_signatures(bytes: &[u8]) -> Result<Vec<[u8; 4]>, String> {
         .collect())
 }
 
-/// `pdfx.oi.profile_embedded` of the old parts (brief П3в–П6, D1; T21). A present profile
-/// must be a stream. Without one:
-/// - X-1:2001, X-1a:2001 (15930-1 §6.3.2), X-3:2002 (15930-3 §6.2.2): the profile is
-///   required for a condition outside the ICC registry; "outside" is by the registry
-///   snapshot (T5), which may lag, so a `warning`. The X-3:2002 exemption "all colour in the
-///   condition's model" is not read (`requirements.md`: partial);
-/// - X-1a:2003, X-3:2003 (15930-4 and 15930-6 §6.2.2): required without `RegistryName`
-///   `http://www.color.org`, an `error`. In X-3:2003 it is required also when printing
-///   elements use colorimetric spaces; this rule reads no content stream (a `Document`
-///   rule), so with the ICC `RegistryName` it gives `unchecked` `Engine`.
+/// `pdfx.oi.profile_embedded` of the old parts (brief P3v–P6, D1; T21). A present profile must be a
+/// stream. Without one: - X-1:2001, X-1a:2001 (15930-1 §6.3.2), X-3:2002 (15930-3 §6.2.2): the
+/// profile is required for a condition outside the ICC registry; "outside" is by the registry
+/// snapshot (T5), which may lag, so a `warning`. The X-3:2002 exemption "all colour in the
+/// condition's model" is not read (`requirements.md`: partial); - X-1a:2003, X-3:2003 (15930-4 and
+/// 15930-6 §6.2.2): required without `RegistryName` `http://www.color.org`, an `error`. In X-3:2003
+/// it is required also when printing elements use colorimetric spaces; this rule reads no content
+/// stream (a `Document` rule), so with the ICC `RegistryName` it gives `unchecked` `Engine`.
 fn profile_embedded_old(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.oi.profile_embedded";
     let part = facts.part;
@@ -383,8 +381,8 @@ fn profile_embedded_old(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// Заголовок профиля по намерениям `GTS_PDFX` для правила: X-4p — `unchecked` «набор»
-/// (Т18); нет профиля — пропуск (`pdfx.oi.profile_embedded`); нечитаем — `unchecked`.
+/// The profile header by the `GTS_PDFX` intents for a rule: X-4p — `unchecked` 'set' (T18); no
+/// profile — skipped (`pdfx.oi.profile_embedded`); unreadable — `unchecked`.
 fn headers(facts: &Facts<'_>, out: &mut Collector, rule: &'static str) -> Vec<(Place, Vec<u8>)> {
     if *facts.part == X4p {
         out.unchecked(
@@ -405,7 +403,7 @@ fn headers(facts: &Facts<'_>, out: &mut Collector, rule: &'static str) -> Vec<(P
     list
 }
 
-/// 6.4.2.1: класс профиля — `prtr` (ICC.1:2022 §7.2.5: байты 12–15).
+/// 6.4.2.1: the profile class is `prtr` (ICC.1:2022 §7.2.5: bytes 12–15).
 pub(crate) fn profile_class(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.oi.profile_class";
     for (place, bytes) in headers(facts, out, RULE) {
@@ -424,9 +422,9 @@ pub(crate) fn profile_class(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.4.2.1, NOTE 5: версия профиля 2.x или 4.0–4.2 (Т6 а; ICC.1:2022 §7.2.4: байт 8 —
-/// старшая, старшая тетрада байта 9 — минорная). The old parts name ICC.1:1998-09: any
-/// 2.x, and 4.x is an error (T6 a).
+/// 6.4.2.1, NOTE 5: the profile version is 2.x or 4.0–4.2 (T6 a; ICC.1:2022 §7.2.4: byte 8 is the
+/// major, the high nibble of byte 9 is the minor). The old parts name ICC.1:1998-09: any 2.x, and
+/// 4.x is an error (T6 a).
 pub(crate) fn profile_version(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.oi.profile_version";
     let old = crate::old(facts.part);
@@ -455,9 +453,9 @@ pub(crate) fn profile_version(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.4.1: условие — 1, 3 или 4 канала: пространство профиля `GRAY`, `RGB `, `CMYK`
-/// (ICC.1:2022 §7.2.6: байты 16–19). X-1a (15930-1 §6.3.2, 15930-4 §6.2.2): the data are
-/// CMYK, grey and spots, so the condition is `CMYK` (T21).
+/// 6.4.1: the condition is 1, 3 or 4 channels: the profile space `GRAY`, `RGB `, `CMYK` (ICC.1:2022
+/// §7.2.6: bytes 16–19). X-1a (15930-1 §6.3.2, 15930-4 §6.2.2): the data are CMYK, grey and spots,
+/// so the condition is `CMYK` (T21).
 pub(crate) fn channels(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.oi.channels";
     let old = crate::old(facts.part);
@@ -487,8 +485,8 @@ pub(crate) fn channels(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.4.2.1: `OutputCondition` следует давать. X-1 and X-1a:2001 (15930-1 §6.3.2): only when
-/// the identifier is not a registry entry (by the snapshot, T5).
+/// 6.4.2.1: `OutputCondition` should be given. X-1 and X-1a:2001 (15930-1 §6.3.2): only when the
+/// identifier is not a registry entry (by the snapshot, T5).
 pub(crate) fn condition(facts: &Facts<'_>, out: &mut Collector) {
     let x1 = *facts.part == crate::X1_2001 || *facts.part == crate::X1a2001;
     for intent in facts.gts() {
@@ -509,8 +507,8 @@ pub(crate) fn condition(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.4.2.1 NOTE 7, PDF Reference 1.6 табл. 10.50: идентификатора нет в снимке реестра и
-/// нет `Info` — `warning` с датой снимка (Т5).
+/// 6.4.2.1 NOTE 7, PDF Reference 1.6 Table 10.50: the identifier is not in the registry snapshot
+/// and there is no `Info` — a `warning` with the snapshot date (T5).
 pub(crate) fn info(facts: &Facts<'_>, out: &mut Collector) {
     // X-3:2002 (15930-3 §6.2.2): `Info` should be present whatever the identifier.
     if *facts.part == crate::X3_2002 {
@@ -544,7 +542,7 @@ pub(crate) fn info(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// A.1: набор «файл + внешний профиль» — внешний профиль не проверяется (Т18).
+/// A.1: a 'file + external profile' set — the external profile is not checked (T18).
 pub(crate) fn x4p_set(_facts: &Facts<'_>, out: &mut Collector) {
     out.unchecked(
         "pdfx.x4p.set",
@@ -553,8 +551,7 @@ pub(crate) fn x4p_set(_facts: &Facts<'_>, out: &mut Collector) {
     );
 }
 
-/// A.2: `DestOutputProfileRef` со всеми ключами, без `ColorantTable`; `DestOutputProfile`
-/// нет.
+/// A.2: `DestOutputProfileRef` with all keys, without `ColorantTable`; no `DestOutputProfile`.
 pub(crate) fn x4p_profile_ref(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.x4p.profile_ref";
     for intent in facts.gts() {

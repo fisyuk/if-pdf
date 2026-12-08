@@ -1,31 +1,30 @@
-//! JBIG2 (`research/24` §6.3; бриф S1-17, Р12): свой просмотр заголовков сегментов
-//! (T.88 §7.2) до разжатия, затем `hayro-jbig2` с `strict: false` (как gs: обрыв —
-//! страница цвета по умолчанию, мусор в `/JBIG2Globals` пропущен) и второй разбор с
-//! `strict: true` для предупреждения класса 2.
+//! JBIG2 (`research/24` §6.3; brief S1-17, R12): an own scan of the segment headers (T.88 §7.2)
+//! before decompression, then `hayro-jbig2` with `strict: false` (as gs: a truncation — a
+//! default-colour page, garbage in `/JBIG2Globals` skipped) and a second parse with `strict: true`
+//! for a class 2 warning.
 
 use hayro_jbig2::{DecodeSettings, Decoder, Globals, Page};
 
 use crate::{Error, Notes, not_ready};
 
-/// Наибольшая сторона, которую берёт `hayro-jbig2` без бюджета памяти (Р12).
+/// The largest side that `hayro-jbig2` takes without a memory budget (R12).
 const MAX_SIDE: u32 = 65_535;
 
-/// Память `hayro-jbig2` на заголовок сегмента, байт: `Vec<Segment>` разбора — 64 байт на
-/// сегмент, ёмкость растёт удвоением, при переносе старый и новый буферы живут вместе
-/// (3 × 64); буфер устойчивой сортировки по номеру меньше. Замер: 192,0 байт на сегмент
-/// при 2^21 + 1 сегменте (`measurements.md`, М5; повторное ревью правок части 1,
-/// находка 3).
+/// The memory of `hayro-jbig2` per segment header, bytes: the parse's `Vec<Segment>` — 64 bytes per
+/// segment, the capacity grows by doubling, at a move the old and new buffers live together (3 ×
+/// 64); the stable-sort buffer by number is smaller. Measurement: 192.0 bytes per segment at 2^21 +
+/// 1 segments (`measurements.md`, M5; re-review of the part 1 fixes, finding 3).
 const SEGMENT_BYTES: u64 = 192;
 
-/// Сумма площадей generic region — не больше стольких площадей страницы (повторное
-/// ревью правок части 1, находка 1; решение координатора — k = 4): `hayro-jbig2`
-/// разжимает каждый регион целиком и не прерывается, время растёт с числом регионов.
-/// Фикстуры М5 доходят до 2,000 (регионы внахлёст), в корпусе JBIG2 нет — запас вдвое
-/// (`measurements.md`, М5).
+/// The sum of generic region areas — no more than so many page areas (re-review of the part 1
+/// fixes, finding 1; coordinator decision — k = 4): `hayro-jbig2` decompresses each region whole
+/// and is not interrupted, the time grows with the number of regions. The M5 fixtures reach 2.000
+/// (overlapping regions), the JBIG2 corpus has none — a margin of two times (`measurements.md`,
+/// M5).
 const REGION_AREA_PAGES: u64 = 4;
 
-/// Растр `hayro-jbig2` w × h, байт: строка — слова u32, 4·⌈w/32⌉ (`bitmap.rs`, `Word`;
-/// повторное ревью правок части 1, находка 2).
+/// A `hayro-jbig2` raster w × h, bytes: a row is u32 words, 4·⌈w/32⌉ (`bitmap.rs`, `Word`;
+/// re-review of the part 1 fixes, finding 2).
 fn raster(w: u32, h: u32) -> u64 {
     4 * u64::from(w).div_ceil(32) * u64::from(h)
 }
@@ -95,7 +94,7 @@ fn be32(data: &[u8], at: usize) -> Option<u32> {
         .map(u32::from_be_bytes)
 }
 
-/// A scan of the segments of the embedded organisation (T.88 §7.2, ISO 32000-1 §7.4.7): the kinds
+/// A scan of the segments of the embedded organization (T.88 §7.2, ISO 32000-1 §7.4.7): the kinds
 /// other than generic region (36, 38, 39), page information (48), end of page, stripe and file
 /// (49–51), profiles (52) and extensions (62) are R7+, while `hayro-jbig2` has no memory budget; a
 /// page or region side above 65 535 is R7+; an immediate generic region of length 0xFFFFFFFF is
@@ -128,7 +127,7 @@ pub fn scan(data: &[u8]) -> Result<Scan, Error> {
                 count
             }
             5 | 6 => {
-                // Неверное число ссылок: не сегмент — мусор, как обрыв (K26).
+                // A wrong number of references: not a segment — garbage, like a truncation (K26).
                 scan.truncated = true;
                 break;
             }
@@ -172,9 +171,9 @@ pub fn scan(data: &[u8]) -> Result<Scan, Error> {
                     if kind == 48 { "the page" } else { "the region" }
                 )));
             }
-            // Флаги generic region (T.88 §7.4.6.2) после 17 байт сведений о регионе:
-            // EXTTEMPLATE (бит 4) — hayro-jbig2 расходится с gs на всех трёх потоках
-            // `hayro-jbig2/tests` (М5, тест codecs.rs).
+            // Generic region flags (T.88 §7.4.6.2) after the 17 bytes of region information:
+            // EXTTEMPLATE (bit 4) — hayro-jbig2 diverges from gs on all three streams of
+            // `hayro-jbig2/tests` (M5, test codecs.rs).
             if kind != 48 && body.get(17).is_some_and(|f| f & 0x10 != 0) {
                 return Err(not_ready(
                     "JBIG2: generic region with an extended template (EXTTEMPLATE)",
@@ -227,7 +226,7 @@ pub fn scan(data: &[u8]) -> Result<Scan, Error> {
     Ok(scan)
 }
 
-/// Байты строк страницы: бит 1 — белый (растр инвертирован, K22).
+/// The page's row bytes: bit 1 is white (the raster is inverted, K22).
 struct Sink {
     out: Vec<u8>,
     stride: usize,
@@ -265,7 +264,7 @@ impl Decoder for Sink {
     }
 }
 
-/// Страница разобранного потока в байтах строк ⌈W/8⌉ и её ширина.
+/// A page of the parsed stream in row bytes ⌈W/8⌉ and its width.
 fn run(data: &[u8], globals: Option<&[u8]>, strict: bool) -> Option<(Vec<u8>, u32)> {
     let settings = DecodeSettings { strict };
     let globals = match globals {
@@ -287,8 +286,8 @@ fn run(data: &[u8], globals: Option<&[u8]>, strict: bool) -> Option<(Vec<u8>, u3
     Some((sink.out, w))
 }
 
-/// Разжатие страницы: байты строк ⌈W/8⌉ (бит 1 — белый). `page` — просмотр данных,
-/// `globals_scan` — просмотр `/JBIG2Globals`.
+/// Page decompression: row bytes ⌈W/8⌉ (bit 1 is white). `page` — the data scan, `globals_scan` —
+/// the `/JBIG2Globals` scan.
 pub(crate) fn decode(
     data: &[u8],
     globals: Option<&[u8]>,
@@ -298,7 +297,7 @@ pub(crate) fn decode(
     let Some((w, h, default_one)) = page.page else {
         return Err(not_ready("JBIG2 without page information"));
     };
-    // Мусор в `/JBIG2Globals`, который разбор отвергает, у gs пропускается (K26).
+    // Garbage in `/JBIG2Globals` that the parse rejects is skipped in gs (K26).
     let mut globals = globals;
     if let Some(bytes) = globals
         && Globals::new(bytes, &DecodeSettings { strict: false }).is_err()
@@ -321,7 +320,7 @@ pub(crate) fn decode(
             Ok(bytes)
         }
         (None, _) => {
-            // K25: оборванный поток — страница цвета по умолчанию, без сообщения gs.
+            // K25: a truncated stream — a default-colour page, without a gs message.
             notes.warn("JBIG2: stream truncated: a page of the default colour (K25)");
             let stride = (w as usize).div_ceil(8);
             Ok(vec![

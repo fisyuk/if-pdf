@@ -1,5 +1,5 @@
-//! Output intents каталога (бриф S1-45, А1–А9): место нового элемента, «ничего не
-//! менять», повтор профиля файла, версия, ошибки, битый вход, нетронутое байт в байт.
+//! Output intents of the catalog (brief S1-45, A1–A9): the place of a new item, 'change nothing', a
+//! repeat of the file's profile, version, errors, broken input, untouched byte for byte.
 mod common;
 
 use std::sync::Arc;
@@ -54,7 +54,7 @@ fn cgats() -> Arc<[u8]> {
 
 const PSO_INFO: &str = "PSO Uncoated ISO12647 (basICColor)";
 
-/// PDF: каталог 1 с ключами `extra`, страницы 2, страница 3, затем `objects` с номера 4.
+/// A PDF: catalog 1 with the keys `extra`, pages 2, page 3, then `objects` from number 4.
 fn pdf(version: &str, extra: &str, objects: &[Vec<u8>]) -> Vec<u8> {
     let mut builder = Builder::new(version);
     let mut bodies = vec![
@@ -74,7 +74,7 @@ fn pdf(version: &str, extra: &str, objects: &[Vec<u8>]) -> Vec<u8> {
     builder.0
 }
 
-/// Поток `<< {dict} /Length n >>` с данными как есть.
+/// A stream `<< {dict} /Length n >>` with the data as is.
 fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
     out.extend_from_slice(data);
@@ -89,7 +89,7 @@ fn deflate(data: &[u8]) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-/// Словарь намерения `/S {s}` c `(Custom)`, `/Info` и профилем `profile`.
+/// An intent dictionary `/S {s}` with `(Custom)`, `/Info` and the profile `profile`.
 fn intent(s: &str, info: &str, profile: u32) -> Vec<u8> {
     format!(
         "<< /Type /OutputIntent /S /{s} /OutputConditionIdentifier (Custom) /Info ({info}) \
@@ -102,7 +102,7 @@ fn open(bytes: &[u8]) -> Document {
     Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).unwrap()
 }
 
-/// `Custom` с `/Info` и профилем.
+/// `Custom` with `/Info` and a profile.
 fn custom(subtype: &str, info: &str, profile: ifpdf_draw::IccId) -> OutputIntentSpec {
     OutputIntentSpec {
         subtype: subtype.as_bytes().to_vec(),
@@ -114,7 +114,7 @@ fn custom(subtype: &str, info: &str, profile: ifpdf_draw::IccId) -> OutputIntent
     }
 }
 
-/// Правка с профилем `bytes` в своём реестре.
+/// An edit with the profile `bytes` in its own registry.
 fn replace(
     doc: &mut Document,
     subtype: &str,
@@ -129,7 +129,7 @@ fn replace(
     done.value
 }
 
-/// Полная запись, сверка «нетронутое байт в байт» со входом (Р11, А9) и открытие.
+/// A full write, the 'untouched byte for byte' check against the input (R11, A9) and open.
 fn checked(input: &[u8], doc: &Document) -> (Vec<u8>, Document) {
     let (bytes, back) = reopen(doc);
     let source = File::open(Bytes::from(input.to_vec()), &Limits::default()).unwrap();
@@ -141,7 +141,7 @@ fn checked(input: &[u8], doc: &Document) -> (Vec<u8>, Document) {
 fn intents_array(doc: &Document) -> Vec<Object> {
     match doc.catalog().get(b"OutputIntents") {
         Some(Object::Array(items)) => items.clone(),
-        other => panic!("не прямой массив: {other:?}"),
+        other => panic!("not a direct array: {other:?}"),
     }
 }
 
@@ -154,7 +154,7 @@ fn keys(dict: &Dict) -> Vec<String> {
 fn direct(object: &Object) -> &Dict {
     match object {
         Object::Dict(dict) => dict,
-        other => panic!("не прямой словарь: {other:?}"),
+        other => panic!("not a direct dictionary: {other:?}"),
     }
 }
 
@@ -181,8 +181,8 @@ fn changed(doc: &Document) -> usize {
     doc.store().changed().count()
 }
 
-/// А1: файл без намерений — новый `GTS_PDFX` прямым словарём в прямом массиве, поток
-/// `<< /N 4 >>` с байтами профиля.
+/// A1: a file without intents — a new `GTS_PDFX` as a direct dictionary in a direct array, the
+/// stream `<< /N 4 >>` with the profile bytes.
 #[test]
 fn adds_an_intent_to_a_file_without_intents() {
     let input = pdf("1.7", "", &[]);
@@ -230,7 +230,7 @@ fn adds_an_intent_to_a_file_without_intents() {
     assert_eq!(read[0].profile, Some(stream));
 }
 
-/// Вход `[X(4), A1(5)]` косвенными словарями; профили 6 (PSO), 7 (sRGB).
+/// Input `[X(4), A1(5)]` as indirect dictionaries; profiles 6 (PSO), 7 (sRGB).
 fn two_intents() -> Vec<u8> {
     pdf(
         "1.7",
@@ -244,14 +244,14 @@ fn two_intents() -> Vec<u8> {
     )
 }
 
-/// А2: порядок — замена на месте первого элемента того же `/S`; нового `GTS_PDFX` —
-/// в начало, иного `/S` — в конец.
+/// A2: order — replacement in place of the first item with the same `/S`; a new `GTS_PDFX` — to the
+/// front, another `/S` — to the end.
 #[test]
 fn new_element_takes_its_place() {
     let input = two_intents();
     let a1 = Object::Ref(ObjId::new(5, 0));
     let x = Object::Ref(ObjId::new(4, 0));
-    // `GTS_PDFX` заменяется на месте: `[новый X, A1]`, ссылка на A1 та же.
+    // `GTS_PDFX` is replaced in place: `[new X, A1]`, the reference to A1 is the same.
     let mut doc = open(&input);
     let done = replace(&mut doc, "GTS_PDFX", "ISO Coated v2", fogra39());
     assert_eq!((done.action, done.removed), (IntentAction::Replaced, 1));
@@ -263,7 +263,7 @@ fn new_element_takes_its_place() {
         Some(&Object::Name(Name::new("GTS_PDFX")))
     );
     assert_eq!(items[1], a1);
-    // `GTS_PDFA1` — на своём месте: `[X, новый A1]`.
+    // `GTS_PDFA1` — in its own place: `[X, new A1]`.
     let mut doc = open(&input);
     let done = replace(&mut doc, "GTS_PDFA1", "sRGB IEC61966-2.1", srgb());
     assert_eq!(done.action, IntentAction::Replaced);
@@ -274,7 +274,7 @@ fn new_element_takes_its_place() {
         direct(&items[1]).get(b"S"),
         Some(&Object::Name(Name::new("GTS_PDFA1")))
     );
-    // Вход `[A1]`: новый `GTS_PDFX` — в начало, профили разные.
+    // Input `[A1]`: a new `GTS_PDFX` — to the front, the profiles are different.
     let only_a1 = pdf(
         "1.7",
         "/OutputIntents [4 0 R] ",
@@ -287,7 +287,7 @@ fn new_element_takes_its_place() {
     let (_, back) = checked(&only_a1, &doc);
     assert_eq!(s_of(&back), [b"GTS_PDFX".to_vec(), b"GTS_PDFA1".to_vec()]);
     assert_eq!(intents_array(&back)[1], Object::Ref(ObjId::new(4, 0)));
-    // Вход `[X]`: `ISO_PDFE1` — в конец.
+    // Input `[X]`: `ISO_PDFE1` — to the end.
     let only_x = pdf(
         "1.7",
         "/OutputIntents [4 0 R] ",
@@ -301,10 +301,10 @@ fn new_element_takes_its_place() {
     assert_eq!(intents_array(&back)[0], Object::Ref(ObjId::new(4, 0)));
 }
 
-/// А3: «ничего не менять» — документ не трогается.
+/// A3: 'change nothing' — the document is not touched.
 #[test]
 fn equal_intent_is_kept_untouched() {
-    // Тот же `Replace` на выходе первого прогона.
+    // The same `Replace` on the output of the first run.
     let mut doc = open(&pdf("1.7", "", &[]));
     replace(&mut doc, "GTS_PDFX", PSO_INFO, pso());
     let (_, mut back) = reopen(&doc);
@@ -312,7 +312,7 @@ fn equal_intent_is_kept_untouched() {
     assert_eq!(done.action, IntentAction::Kept);
     assert!(matches!(done.profile, ProfileUse::Existing(_)));
     assert_eq!(changed(&back), 0);
-    // Словарь со своими ключами вне табл. 365, те же строки и профиль.
+    // A dictionary with its own keys outside Table 365, the same strings and profile.
     let foreign = pdf(
         "1.6",
         "/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier \
@@ -327,13 +327,13 @@ fn equal_intent_is_kept_untouched() {
         (IntentAction::Kept, ProfileUse::Existing(ObjId::new(4, 0)))
     );
     assert_eq!(changed(&doc), 0);
-    // Другая строка — замена.
+    // Another string — a replacement.
     let mut doc = open(&foreign);
     let done = replace(&mut doc, "GTS_PDFX", "PSO Uncoated", pso());
     assert_eq!(done.action, IntentAction::Replaced);
     assert_eq!(done.profile, ProfileUse::Existing(ObjId::new(4, 0)));
-    // Два элемента того же `/S`, первый равен правке: `Kept` — только при единственном,
-    // здесь оба заменяются одним (Р2).
+    // Two items with the same `/S`, the first equal to the edit: `Kept` only for a single one, here
+    // both are replaced by one (R2).
     let twice = pdf(
         "1.7",
         "/OutputIntents [4 0 R 5 0 R] ",
@@ -360,7 +360,7 @@ fn equal_intent_is_kept_untouched() {
         profile_of(direct(&intents_array(&back)[0])),
         ObjId::new(6, 0)
     );
-    // `IfMissing` при имеющемся `/S`, `Remove` без совпадений.
+    // `IfMissing` with an existing `/S`, `Remove` without matches.
     let input = two_intents();
     let mut doc = open(&input);
     let mut draw = draw();
@@ -376,12 +376,13 @@ fn equal_intent_is_kept_untouched() {
         .apply_intent_edit(&mut doc, &IntentEdit::Remove(Some(b"ISO_PDFE1".to_vec())))
         .unwrap();
     assert_eq!(done.value.action, IntentAction::NoMatch);
-    // Без изменений `profiles_differ` — о наборе входа (PSO и sRGB — разные потоки).
+    // Without changes `profiles_differ` is about the input set (PSO and sRGB are different
+    // streams).
     assert!(done.value.facts.profiles_differ);
     assert_eq!(changed(&doc), 0);
 }
 
-/// А4: `IfMissing` без `/S` — как `Replace`; `Remove` по `/S` и всех.
+/// A4: `IfMissing` without `/S` — as `Replace`; `Remove` by `/S` and all.
 #[test]
 fn if_missing_and_remove() {
     let input = pdf(
@@ -401,7 +402,7 @@ fn if_missing_and_remove() {
     assert_eq!(done.value.action, IntentAction::Added);
     let (_, back) = checked(&input, &doc);
     assert_eq!(s_of(&back), [b"GTS_PDFX".to_vec(), b"GTS_PDFA1".to_vec()]);
-    // `Remove(GTS_PDFX)` — остаётся A1.
+    // `Remove(GTS_PDFX)` — A1 remains.
     let input = two_intents();
     let mut doc = open(&input);
     let done = common::draw()
@@ -413,7 +414,8 @@ fn if_missing_and_remove() {
     );
     let (_, back) = checked(&input, &doc);
     assert_eq!(intents_array(&back), [Object::Ref(ObjId::new(5, 0))]);
-    // `Remove(None)` с косвенным массивом: ключа нет, массив остаётся объектом выхода.
+    // `Remove(None)` with an indirect array: there is no key, the array remains an object of the
+    // output.
     let indirect = pdf(
         "1.7",
         "/OutputIntents 8 0 R ",
@@ -439,10 +441,10 @@ fn if_missing_and_remove() {
     assert!(output.get(ObjId::new(8, 0)).unwrap().is_some());
 }
 
-/// А5: равный поток файла — ссылкой, без нового объекта; иначе — новый.
+/// A5: an equal file stream — by reference, without a new object; otherwise — a new one.
 #[test]
 fn equal_profile_of_the_file_is_reused() {
-    // Профиль заменяемого элемента — тот же поток, новых объектов нет.
+    // The profile of the replaced item is the same stream, no new objects.
     let input = two_intents();
     let mut doc = open(&input);
     let next = doc.store().next_id();
@@ -456,7 +458,8 @@ fn equal_profile_of_the_file_is_reused() {
     );
     assert_eq!(doc.store().next_id(), next);
     checked(&input, &doc);
-    // Сжатый поток со ссылкой в `/Filter` — распаковывается и сравнивается (правило S1-33).
+    // A compressed stream with a reference in `/Filter` — is decompressed and compared (rule
+    // S1-33).
     let packed = pdf(
         "1.7",
         "/OutputIntents [4 0 R] ",
@@ -470,7 +473,7 @@ fn equal_profile_of_the_file_is_reused() {
     let done = replace(&mut doc, "GTS_PDFX", "sRGB", srgb());
     assert_eq!(done.profile, ProfileUse::Existing(ObjId::new(5, 0)));
     assert!(!done.facts.profiles_differ);
-    // Два прогона с одним профилем: `GTS_PDFX`, затем `GTS_PDFA1` — один поток.
+    // Two runs with one profile: `GTS_PDFX`, then `GTS_PDFA1` — one stream.
     let mut doc = open(&pdf("1.7", "", &[]));
     let first = replace(&mut doc, "GTS_PDFX", "sRGB", srgb());
     let second = replace(&mut doc, "GTS_PDFA1", "sRGB", srgb());
@@ -479,7 +482,7 @@ fn equal_profile_of_the_file_is_reused() {
     };
     assert_eq!(second.profile, ProfileUse::Existing(stream_id));
     assert!(!second.facts.profiles_differ);
-    // `/N 4` у RGB-профиля (как в файлах Acrobat) и поток с `/F` — не переиспользуются.
+    // `/N 4` for an RGB profile (as in Acrobat files) and a stream with `/F` — are not reused.
     for dict in ["/N 4", "/N 3 /F (sRGB.icc)"] {
         let input = pdf(
             "1.7",
@@ -496,8 +499,8 @@ fn equal_profile_of_the_file_is_reused() {
     }
 }
 
-/// Набор из `distinct` различных профилей (`/N 3`, sRGB с другим последним байтом), за
-/// которыми — профиль, равный sRGB; все намерения — `GTS_PDFA1`.
+/// A set of `distinct` distinct profiles (`/N 3`, sRGB with another last byte), followed by a
+/// profile equal to sRGB; all intents are `GTS_PDFA1`.
 fn many_profiles(distinct: usize) -> Vec<u8> {
     let srgb = srgb();
     let count = distinct + 1;
@@ -523,7 +526,7 @@ fn many_profiles(distinct: usize) -> Vec<u8> {
     )
 }
 
-/// А5: сравниваются первые 16 различных потоков: 17-й, равный новому, — не сравнивается.
+/// A5: the first 16 distinct streams are compared: the 17th, equal to the new one, is not compared.
 #[test]
 fn only_sixteen_profiles_are_compared() {
     let mut doc = open(&many_profiles(15));
@@ -537,7 +540,7 @@ fn only_sixteen_profiles_are_compared() {
     assert!(matches!(done.profile, ProfileUse::New(_)), "{done:?}");
 }
 
-/// Версия входа, ключи каталога, объекты, профиль, ожидаемый `version_low`.
+/// The input version, the catalog keys, objects, the profile, the expected `version_low`.
 type Case = (
     &'static str,
     &'static str,
@@ -546,7 +549,7 @@ type Case = (
     Option<Version>,
 );
 
-/// А6: версия не поднимается; `version_low` — только если намерений во входе не было.
+/// A6: the version is not raised; `version_low` — only if the input had no intents.
 #[test]
 fn version_is_not_raised() {
     let cases: [Case; 4] = [
@@ -593,7 +596,7 @@ fn error_of(doc: &mut Document, spec: OutputIntentSpec) -> (ErrorKind, &'static 
     (error.kind, error.code)
 }
 
-/// А7: ошибки вызова; документ не меняется.
+/// A7: call errors; the document does not change.
 #[test]
 fn spec_errors_leave_the_document() {
     let mut doc = open(&two_intents());
@@ -607,7 +610,8 @@ fn spec_errors_leave_the_document() {
         (error.kind, error.code)
     };
     let usage = |code| (ErrorKind::Usage, code);
-    // Без профиля и без реестра; `Custom` с реестром — без профиля или без `/Info`.
+    // Without a profile and without a registry; `Custom` with a registry — without a profile or
+    // without `/Info`.
     let registry = Some("http://www.color.org".to_string());
     for spec in [
         OutputIntentSpec {
@@ -628,7 +632,7 @@ fn spec_errors_leave_the_document() {
     ] {
         assert_eq!(run(spec), usage("draw.intent_profile"));
     }
-    // `/S` пустой, 128 байт, с пробелом; пустой `/OutputConditionIdentifier`.
+    // `/S` empty, 128 bytes, with a space; an empty `/OutputConditionIdentifier`.
     for subtype in [Vec::new(), vec![b'A'; 128], b"GTS PDFX".to_vec()] {
         assert_eq!(
             run(OutputIntentSpec {
@@ -645,7 +649,7 @@ fn spec_errors_leave_the_document() {
         }),
         usage("draw.intent")
     );
-    // Строка после кодирования: 32 767 байт — можно, 32 768 — нет (ASCII и UTF-16).
+    // A string after encoding: 32,767 bytes — allowed, 32,768 — not (ASCII and UTF-16).
     for (text, ok) in [
         ("a".repeat(32_767), true),
         ("a".repeat(32_768), false),
@@ -673,7 +677,7 @@ fn spec_errors_leave_the_document() {
         }
     }
     assert_eq!(changed(&doc), 0);
-    // Профиль чужого реестра.
+    // A profile of another registry.
     let other = common::draw().icc(pso()).unwrap();
     assert_eq!(
         error_of(&mut doc, custom("GTS_PDFX", PSO_INFO, other)),
@@ -681,9 +685,9 @@ fn spec_errors_leave_the_document() {
     );
 }
 
-/// А7: профиль класса `abst` и сверх предела — отказ `Draw::icc` (класс `link`,
-/// пространство `Lab `, обрезанный — `images.rs`, `icc_registry`); поле размера не равно
-/// длине у профиля, годного для lcms, — `size_mismatch`.
+/// A7: a profile of class `abst` and beyond the limit — the refusal of `Draw::icc` (class `link`,
+/// space `Lab `, truncated — `images.rs`, `icc_registry`); a size field not equal to the length in
+/// a profile fit for lcms — `size_mismatch`.
 #[test]
 fn profile_checks() {
     let mut draw = draw();
@@ -714,10 +718,10 @@ fn profile_checks() {
     );
 }
 
-/// А8: битый набор — `pdf.malformed`, как у `info`; элемент без `/S` остаётся.
+/// A8: a broken set — `pdf.malformed`, as for `info`; an item without `/S` stays.
 #[test]
 fn malformed_set() {
-    // `/OutputIntents` не массив — отказ уже при открытии (модель, как у `info`).
+    // `/OutputIntents` not an array — a refusal already at open (the model, as for `info`).
     let error = Document::open(
         Bytes::from(pdf("1.7", "/OutputIntents (x) ", &[])),
         &Limits::default(),

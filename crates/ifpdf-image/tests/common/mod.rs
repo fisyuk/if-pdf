@@ -1,5 +1,5 @@
-//! Общее тестов `ifpdf-image`: страница с одним изображением, прогон интерпретатора,
-//! открытие изображения события и его строки.
+//! Shared parts of the `ifpdf-image` tests: a page with one image, an interpreter run, opening the
+//! image of an event and its rows.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -23,7 +23,7 @@ pub fn stream(dict: &[u8], data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Файл: каталог 1, страницы 2, страница 3, содержимое 4, прочие объекты.
+/// The file: catalog 1, pages 2, page 3, content 4, other objects.
 pub fn pdf(content: &[u8], resources: &[u8], objects: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut all: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
     all.insert(1, b"<</Type /Catalog /Pages 2 0 R>>".to_vec());
@@ -61,7 +61,7 @@ pub fn pdf(content: &[u8], resources: &[u8], objects: &[(u32, Vec<u8>)]) -> Vec<
     out
 }
 
-/// Изображения из событий рисования.
+/// The images from the draw events.
 #[derive(Default)]
 struct Grab(Vec<Image>);
 
@@ -75,15 +75,15 @@ impl Sink for Grab {
 }
 
 pub fn open(bytes: &[u8]) -> Document {
-    Document::open(Bytes::from(bytes.to_vec()), &DocLimits::default()).expect("файл открывается")
+    Document::open(Bytes::from(bytes.to_vec()), &DocLimits::default()).expect("the file opens")
 }
 
-/// Изображения первой страницы.
+/// The images of the first page.
 pub fn images(doc: &Document) -> Vec<Image> {
-    try_images(doc).expect("прогон страницы")
+    try_images(doc).expect("page run")
 }
 
-/// Изображения первой страницы; отказ прогона — `None`.
+/// The images of the first page; a run failure is `None`.
 pub fn try_images(doc: &Document) -> Option<Vec<Image>> {
     let interpreter = Interpreter::new(doc, Options::default()).ok()?.value;
     let page = doc.page(1)?.ok()?;
@@ -92,14 +92,14 @@ pub fn try_images(doc: &Document) -> Option<Vec<Image>> {
     Some(grab.0)
 }
 
-/// Итог открытия и строк одного изображения.
+/// The result of opening one image and its rows.
 pub struct Got {
     pub layout: Layout,
     pub rows: Vec<Vec<u8>>,
     pub notes: Notes,
 }
 
-/// Строки изображения `index` страницы.
+/// The rows of the image `index` of the page.
 pub fn rows_of(doc: &Document, image: &Image, limits: &Limits) -> Result<Got, Error> {
     let mut work = Work::new(usize::MAX);
     let mut opened = ifpdf_image::open(doc, image, image.inline_data(), limits, &mut work)?;
@@ -116,7 +116,7 @@ pub fn rows_of(doc: &Document, image: &Image, limits: &Limits) -> Result<Got, Er
     })
 }
 
-/// XObject-изображение со словарём `dict` и данными `data`: строки.
+/// An image XObject with the dictionary `dict` and the data `data`: rows.
 pub fn xobject(dict: &[u8], data: &[u8]) -> Result<Got, Error> {
     xobject_with(dict, data, &[], &Limits::default())
 }
@@ -142,11 +142,11 @@ pub fn xobject_with(
     );
     let doc = open(&bytes);
     let found = images(&doc);
-    let image = found.first().expect("изображение нарисовано");
+    let image = found.first().expect("the image is drawn");
     rows_of(&doc, image, limits)
 }
 
-/// Встроенное изображение: строки.
+/// An inline image: rows.
 pub fn inline(dict: &[u8], data: &[u8]) -> Result<Got, Error> {
     let content = [
         b"q 10 0 0 10 0 0 cm BI ".as_slice(),
@@ -159,11 +159,11 @@ pub fn inline(dict: &[u8], data: &[u8]) -> Result<Got, Error> {
     let bytes = pdf(&content, b"<<>>", &[]);
     let doc = open(&bytes);
     let found = images(&doc);
-    let image = found.first().expect("изображение нарисовано");
+    let image = found.first().expect("the image is drawn");
     rows_of(&doc, image, &Limits::default())
 }
 
-/// Строки фикстуры `.tsv`: поля через табуляцию, без комментариев.
+/// The rows of a `.tsv` fixture: fields separated by tabs, no comments.
 pub fn tsv(name: &str) -> Vec<Vec<String>> {
     std::fs::read_to_string(fixtures().join(name))
         .unwrap()
@@ -173,7 +173,7 @@ pub fn tsv(name: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// zlib без сжатия (RFC 1950, блоки «stored»).
+/// zlib without compression (RFC 1950, 'stored' blocks).
 pub fn zlib(data: &[u8]) -> Vec<u8> {
     let mut out = vec![0x78, 0x01];
     let chunks: Vec<&[u8]> = if data.is_empty() {

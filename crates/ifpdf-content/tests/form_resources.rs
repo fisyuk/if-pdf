@@ -1,7 +1,8 @@
-//! S1-50, посадка Ц6: форма без своих `/Resources` берёт словарь страницы, откуда бы её ни
-//! вызвали (ISO 32000-2 §7.8.3; решение 2026-12-05). С правилом gs
-//! (`Interpreter::set_form_resources_gs`) — словарь вызывающего потока (замер S1-22), счёт
-//! Ц6 (`Outcome::form_resources_differs`) — 0. Сцена 10 — `docs/tasks/S1-50/measurements.md`.
+//! S1-50, part Ts6: a form without its own `/Resources` takes the page dictionary, wherever it is
+//! called from (ISO 32000-2 §7.8.3; decision 2026-12-05). With the gs rule
+//! (`Interpreter::set_form_resources_gs`) it is the dictionary of the calling stream (the
+//! measurement of S1-22), the Ts6 count (`Outcome::form_resources_differs`) is 0. Scene 10 is
+//! `docs/tasks/S1-50/measurements.md`.
 mod common;
 
 use common::*;
@@ -14,47 +15,51 @@ fn space(name: &str) -> String {
     String::from_utf8(sep(name, "0 0 0 1")).expect("ASCII")
 }
 
-/// `run` и `inks` (пропуск повторов) первой страницы; `gs_rule` — правило gs Ц6.
+/// `run` and `inks` (repeat skipping) of the first page; `gs_rule` is the gs rule Ts6.
 fn both(page: &Page, gs_rule: bool) -> (Outcome, Outcome) {
     let bytes = page.bytes();
     let doc = open(&bytes);
     let mut interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
     interpreter.set_form_resources_gs(gs_rule);
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let run = interpreter
         .run(&page, &mut ifpdf_content::NoSink)
-        .expect("прогон");
+        .expect("run");
     let inks = interpreter.inks(&page).expect("inks");
     assert_eq!(run.inks, inks.inks, "inks = run");
     assert_eq!(
         run.form_resources_differs, inks.form_resources_differs,
-        "счёт Ц6 с пропуском повторов = без пропуска"
+        "the Ts6 count with skipping of repeats = without skipping"
     );
     (run, inks)
 }
 
-/// Краски, счёт Ц6 и признак заметки (код, подстрока) по стандарту и с правилом gs.
+/// The colourants, the Ts6 count and the note feature (code, substring) by the standard and with
+/// the gs rule.
 fn expect(page: &Page, standard: (&[&str], u64, (&str, &str)), gs: (&[&str], (&str, &str))) {
     let (run, _) = both(page, false);
-    assert_eq!(spots(&run), standard.0, "краски по стандарту");
+    assert_eq!(spots(&run), standard.0, "colourants by the standard");
     assert_eq!(
         run.form_resources_differs, standard.1,
-        "счёт Ц6 по стандарту"
+        "the Ts6 count by the standard"
     );
     assert!(
         has(&run, standard.2.0, standard.2.1),
-        "по стандарту нет {:?}: {:?}",
+        "by the standard there is no {:?}: {:?}",
         standard.2,
         run.warnings
     );
     let (run, _) = both(page, true);
-    assert_eq!(spots(&run), gs.0, "краски с правилом gs");
-    assert_eq!(run.form_resources_differs, 0, "счёт Ц6 с правилом gs");
+    assert_eq!(spots(&run), gs.0, "colourants with the gs rule");
+    assert_eq!(
+        run.form_resources_differs, 0,
+        "the Ts6 count with the gs rule"
+    );
     assert!(
         has(&run, gs.1.0, gs.1.1),
-        "с правилом gs нет {:?}: {:?}",
+        "with the gs rule there is no {:?}: {:?}",
         gs.1,
         run.warnings
     );
@@ -67,8 +72,8 @@ const PAGE_NOTE: (&str, &str) = (
 const CALLER_NOTE: (&str, &str) = ("pdf.gs_accepted", "resources of the calling stream");
 const FOUND_BELOW: (&str, &str) = ("pdf.gs_accepted", "taken from the calling stream");
 
-/// Сцена 10: у страницы и у F1 со своими `/Resources` один `/CS0` с разными красками; F2
-/// без `/Resources` из F1 — страница, счёт 1; с правилом gs — F1.
+/// Scene 10: the page and F1 with its own `/Resources` have one `/CS0` with different colourants;
+/// F2 without `/Resources` from F1: the page, count 1; with the gs rule: F1.
 #[test]
 fn scene_10_takes_the_page() {
     let page = Page::new(
@@ -101,7 +106,7 @@ fn scene_10_takes_the_page() {
     );
 }
 
-/// F1 и F2 без `/Resources` — страница в обоих режимах, счёта нет.
+/// F1 and F2 without `/Resources`: the page in both modes, no count.
 #[test]
 fn both_without_resources_take_the_page() {
     let page = Page::new(
@@ -121,7 +126,7 @@ fn both_without_resources_take_the_page() {
     );
 }
 
-/// Имя только у F1: находка у F1 (Гп), счёта нет.
+/// The name is only in F1: the finding is at F1 (Gp), no count.
 #[test]
 fn name_only_at_caller_is_found_there() {
     let page = Page::new(b"/F1 Do", b"<</XObject <</F1 10 0 R>>>>")
@@ -147,8 +152,8 @@ fn name_only_at_caller_is_found_there() {
     );
 }
 
-/// Имя только у страницы: страница, заметка А, счёта нет; с правилом gs — Гп (поиск ушёл
-/// ниже F1).
+/// The name is only in the page: the page, note A, no count; with the gs rule Gp (the lookup went
+/// below F1).
 #[test]
 fn name_only_at_page_is_the_page() {
     let page = Page::new(
@@ -171,7 +176,8 @@ fn name_only_at_page_is_the_page() {
     );
 }
 
-/// F0 (своё значение) → F1 (свои, без имени) → F2: страница; с правилом gs — F0, счёт 1.
+/// F0 (its own value) → F1 (its own, without the name) → F2: the page; with the gs rule F0, count
+/// 1.
 #[test]
 fn caller_below_the_nearest_is_not_taken() {
     let page = Page::new(
@@ -208,8 +214,8 @@ fn caller_below_the_nearest_is_not_taken() {
     );
 }
 
-/// Цепочка F1 (свои) → F2 → F3 без `/Resources`: страница. `/F3` в F2 — только у F1
-/// (находка у вызывающего в обоих режимах, счёта нет); `/CS0` в F3 — счёт 1.
+/// The chain F1 (own) → F2 → F3 without `/Resources`: the page. `/F3` in F2 is only in F1 (the
+/// finding is at the caller in both modes, no count); `/CS0` in F3: count 1.
 #[test]
 fn chain_of_forms_without_resources_takes_the_page() {
     let page = Page::new(
@@ -243,9 +249,9 @@ fn chain_of_forms_without_resources_takes_the_page() {
     );
 }
 
-/// Страница с `/CS0` PageSpot и F1 (объект 10) со своими `/Resources`: `/CS0` FormSpot, F2
-/// (11) и F3 (12); F2 без `/Resources` вызывает F3 со своими `/Resources` без `/CS0` (`f3`),
-/// F3 — F4 (13) без `/Resources`, закрашивающую `/CS0` (`f4`).
+/// A page with `/CS0` PageSpot and F1 (object 10) with its own `/Resources`: `/CS0` FormSpot, F2
+/// (11) and F3 (12); F2 without `/Resources` calls F3 with its own `/Resources` without `/CS0`
+/// (`f3`), F3 calls F4 (13) without `/Resources`, which paints with `/CS0` (`f4`).
 fn own_under_bare(f3: (&[u8], &[u8]), f4: &[u8]) -> Page {
     Page::new(
         b"/F1 Do",
@@ -274,9 +280,9 @@ fn own_under_bare(f3: (&[u8], &[u8]), f4: &[u8]) -> Page {
     .obj(13, &form(f4, None, b""))
 }
 
-/// Ревью диффа Ц6, п. 1 (а): F1 (свои) → F2 (без) → F3 (свои, без `/CS0`) → F4 (без),
-/// `/CS0` в F4. По стандарту — страница; цепочка gs идёт за F3 по контекстам gs
-/// вызывающих (F2 — словарь F1): FormSpot, счёт 1.
+/// Diff review of Ts6, item 1 (a): F1 (own) → F2 (without) → F3 (own, without `/CS0`) → F4
+/// (without), `/CS0` in F4. By the standard the page; the gs chain goes past F3 by the gs contexts
+/// of the callers (F2 is the dictionary of F1): FormSpot, count 1.
 #[test]
 fn gs_chain_follows_the_callers_gs_context() {
     let page = own_under_bare((b"/F4 Do", b"<</XObject <</F4 13 0 R>>>>"), FILL);
@@ -287,8 +293,8 @@ fn gs_chain_follows_the_callers_gs_context() {
     );
 }
 
-/// Ревью диффа Ц6, п. 1 (б): та же цепочка, `/CS0` закрашивает сама F3 со своими
-/// `/Resources` над F2 без них: по стандарту F2 — страница, с правилом gs — F1; счёт 1.
+/// Diff review of Ts6, item 1 (b): the same chain, `/CS0` is painted by F3 itself with its own
+/// `/Resources` over F2 without them: by the standard F2 is the page, with the gs rule F1; count 1.
 #[test]
 fn own_resources_above_a_bare_form_are_probed() {
     let page = own_under_bare((FILL, b"<<>>"), b"");
@@ -299,9 +305,9 @@ fn own_resources_above_a_bare_form_are_probed() {
     );
 }
 
-/// Ревью диффа Ц6, п. 2: `/CS0` у F1 — ссылка на отсутствующий объект, F2 без
-/// `/Resources` закрашивает `/CS0`. По стандарту словарь F1 не читается: PageSpot, счёт 1
-/// (цепочка gs кончается ошибкой); с правилом gs — ошибка `Malformed`.
+/// Diff review of Ts6, item 2: the `/CS0` of F1 is a reference to a missing object, F2 without
+/// `/Resources` paints with `/CS0`. By the standard the dictionary of F1 is not read: PageSpot,
+/// count 1 (the gs chain ends in an error); with the gs rule an error `Malformed`.
 #[test]
 fn broken_caller_dictionary_is_a_count_not_an_error() {
     let page = Page::new(
@@ -322,23 +328,27 @@ fn broken_caller_dictionary_is_a_count_not_an_error() {
     )
     .obj(11, &form(FILL, None, b""));
     let (run, _) = both(&page, false);
-    assert_eq!(spots(&run), ["PageSpot"], "краски по стандарту");
-    assert_eq!(run.form_resources_differs, 1, "счёт Ц6 по стандарту");
+    assert_eq!(spots(&run), ["PageSpot"], "colourants by the standard");
+    assert_eq!(
+        run.form_resources_differs, 1,
+        "the Ts6 count by the standard"
+    );
     let bytes = page.bytes();
     let doc = open(&bytes);
     let mut interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
     interpreter.set_form_resources_gs(true);
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let error = interpreter
         .run(&page, &mut ifpdf_content::NoSink)
-        .expect_err("с правилом gs — ошибка словаря F1");
+        .expect_err("with the gs rule: the F1 dictionary error");
     assert_eq!(error.kind, ifpdf_model::ErrorKind::Malformed, "{error}");
 }
 
-/// Пропуск повторов: F2 из F1 и из F1′ с разными `/CS0` — счёт и краски `inks` те же, что
-/// у `run` (`both` сверяет): ключ повтора несёт контекст gs вызывающего.
+/// Repeat skipping: F2 from F1 and from F1′ with different `/CS0`: the count and the `inks`
+/// colourants are the same as in `run` (`both` checks): the repeat key carries the gs context of
+/// the caller.
 #[test]
 fn repeats_keep_the_count() {
     let caller = |spot: &str| {
@@ -373,14 +383,14 @@ fn repeats_keep_the_count() {
     assert_eq!(spots(&run), ["FormSpot", "OtherSpot"]);
 }
 
-/// Событие поиска: категория, имя, у находки — держатель значения и держатель словаря
-/// ресурсов, кадр находки.
+/// A lookup event: the category, the name, for a finding the holder of the value and the holder of
+/// the resources dictionary, the finding frame.
 type Seen = (Category, String, Found, usize);
 
-/// Находка: держатель значения и держатель словаря ресурсов.
+/// A finding: the holder of the value and the holder of the resources dictionary.
 type Found = Option<(u32, Option<u32>)>;
 
-/// Случай категории: имя категории, имя, содержимое F2, значения страницы и вызывающего.
+/// A category case: the category name, the name, the content of F2, the page and caller values.
 type CategoryCase = (&'static str, &'static str, &'static [u8], Vec<u8>, Vec<u8>);
 
 #[derive(Default)]
@@ -407,23 +417,23 @@ impl Sink for Lookups {
     }
 }
 
-/// События поиска и итог прогона первой страницы; `gs_rule` — правило gs Ц6, `gs_mode` —
-/// режим gs `/Default*`.
+/// The lookup events and the outcome of the run of the first page; `gs_rule` is the gs rule Ts6,
+/// `gs_mode` is the gs mode of `/Default*`.
 fn lookups(bytes: &[u8], gs_rule: bool, gs_mode: bool) -> (Lookups, Outcome) {
     let doc = open(bytes);
     let mut interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
     interpreter.set_form_resources_gs(gs_rule);
     interpreter.set_gs_mode(gs_mode);
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let mut sink = Lookups::default();
-    let outcome = interpreter.run(&page, &mut sink).expect("прогон");
-    assert!(sink.operators > 0, "операторы исполнены");
+    let outcome = interpreter.run(&page, &mut sink).expect("run");
+    assert!(sink.operators > 0, "the operators are executed");
     (sink, outcome)
 }
 
-/// События поиска имени `name`.
+/// The lookup events of the name `name`.
 fn found(seen: &[Seen], name: &str) -> Vec<(Found, usize)> {
     seen.iter()
         .filter(|(_, n, _, _)| n == name)
@@ -431,32 +441,38 @@ fn found(seen: &[Seen], name: &str) -> Vec<(Found, usize)> {
         .collect()
 }
 
-/// Страница — объект 3, значение страницы — объект 20, значение вызывающего — 21: по
-/// стандарту одно событие `name` с находкой у страницы, счёт 1; с правилом gs — у
-/// вызывающего `caller`, счёт 0. Кадр в обоих режимах — `frame`, кадр F2 (шаг своих
-/// ресурсов — верхний кадр). Проба — без своего события.
+/// The page is object 3, the page value is object 20, the caller value is 21: by the standard one
+/// event `name` with the finding at the page, count 1; with the gs rule at the caller `caller`,
+/// count 0. The frame in both modes is `frame`, the frame of F2 (the step of its own resources is
+/// the top frame). The probe has no event of its own.
 fn page_vs_caller(bytes: &[u8], name: &str, caller: u32, frame: usize) {
     let (sink, outcome) = lookups(bytes, false, false);
     assert_eq!(
         found(&sink.seen, name),
         [(Some((20, Some(3))), frame)],
-        "по стандарту: {:?}",
+        "by the standard: {:?}",
         sink.seen
     );
-    assert_eq!(outcome.form_resources_differs, 1, "счёт Ц6 по стандарту");
+    assert_eq!(
+        outcome.form_resources_differs, 1,
+        "the Ts6 count by the standard"
+    );
     let (sink, outcome) = lookups(bytes, true, false);
     assert_eq!(
         found(&sink.seen, name),
         [(Some((21, Some(caller))), frame)],
-        "с правилом gs: {:?}",
+        "with the gs rule: {:?}",
         sink.seen
     );
-    assert_eq!(outcome.form_resources_differs, 0, "счёт Ц6 с правилом gs");
+    assert_eq!(
+        outcome.form_resources_differs, 0,
+        "the Ts6 count with the gs rule"
+    );
 }
 
-/// Категории ресурсов: у страницы и у F1 (объект 10, свои `/Resources`) одно имя с
-/// разными значениями (20 и 21); F2 без `/Resources` из F1 — страница по стандарту, F1 с
-/// правилом gs.
+/// The resource categories: the page and F1 (object 10, own `/Resources`) have one name with
+/// different values (20 and 21); F2 without `/Resources` from F1: the page by the standard, F1 with
+/// the gs rule.
 #[test]
 fn every_category_takes_the_page() {
     let shading = |c: u8| {
@@ -526,17 +542,17 @@ fn every_category_takes_the_page() {
             .obj(20, &page_value)
             .obj(21, &caller_value)
             .bytes();
-        eprintln!("категория {category}");
+        eprintln!("category {category}");
         page_vs_caller(&bytes, name, 10, 2);
     }
 }
 
-/// Ресурсы вызывающего со своим `/CS0` (объект 21) и `/F2`, у страницы `/CS0` — 20.
+/// The caller's resources with its own `/CS0` (object 21) and `/F2`, the page `/CS0` is 20.
 const CALLER_RES: &[u8] = b"<</ColorSpace <</CS0 21 0 R>> /XObject <</F2 11 0 R>>>>";
 
-/// Вызывающие со своими ресурсами — ячейка узора, глиф Type 3, вид аннотации, группа
-/// мягкой маски (объект 30): F2 без `/Resources` берёт страницу; с правилом gs — их
-/// словарь.
+/// Callers with their own resources: a pattern cell, a Type 3 glyph, an annotation appearance, a
+/// soft mask group (object 30): F2 without `/Resources` takes the page; with the gs rule their
+/// dictionary.
 #[test]
 fn every_caller_with_resources_gives_the_page() {
     let caller_res = String::from_utf8(CALLER_RES.to_vec()).expect("ASCII");
@@ -596,21 +612,22 @@ fn every_caller_with_resources_gives_the_page() {
             b" /Group <</S /Transparency /CS /DeviceGray>>",
         ),
     );
-    // Кадр F2: у вида аннотации — под кадром аннотации и кадром вида.
+    // The frame of F2: for an annotation appearance, under the annotation frame and the appearance
+    // frame.
     for (what, page, holder, frame) in [
-        ("ячейка узора", cell, 30, 2),
-        ("глиф Type 3", glyph, 30, 2),
-        ("вид аннотации", annotation, 31, 3),
+        ("pattern cell", cell, 30, 2),
+        ("Type 3 glyph", glyph, 30, 2),
+        ("annotation appearance", annotation, 31, 3),
         ("группа мягкой маски", mask, 30, 2),
     ] {
-        eprintln!("вызывающий: {what}");
+        eprintln!("caller: {what}");
         page_vs_caller(&page.bytes(), "CS0", holder, frame);
     }
 }
 
-/// `/Default*` (Т3): F1 с `/DefaultRGB` X (объект 21), страница с Y (20); в F2 без
-/// `/Resources` по стандарту — Y (словарь страницы) и `default_gs_differs` > 0, счёт Ц6
-/// 0 (расхождение — прежний счёт `/Default*`); с `gs_mode` — X.
+/// `/Default*` (T3): F1 with `/DefaultRGB` X (object 21), the page with Y (20); in F2 without
+/// `/Resources` by the standard Y (the page dictionary) and `default_gs_differs` > 0, the Ts6 count
+/// 0 (the difference is the old `/Default*` count); with `gs_mode` X.
 #[test]
 fn default_space_follows_the_page_and_gs_mode() {
     let bytes = Page::new(
@@ -632,7 +649,8 @@ fn default_space_follows_the_page_and_gs_mode() {
         b"[/CalRGB <</WhitePoint [0.9505 1 1.089] /Gamma [2 2 2]>>]",
     )
     .bytes();
-    // События `/DefaultRGB` в кадре F2 (2): у входа в кадры страницы и F1 — свои.
+    // The `/DefaultRGB` events in the frame of F2 (2): at the entry into the frames of the page and
+    // F1 their own.
     let in_f2 = |sink: &Lookups| {
         found(&sink.seen, "DefaultRGB")
             .into_iter()
@@ -644,18 +662,18 @@ fn default_space_follows_the_page_and_gs_mode() {
     let rgb = in_f2(&sink);
     assert!(
         !rgb.is_empty() && rgb.iter().all(|found| *found == Some((20, Some(3)))),
-        "по стандарту — Y страницы: {:?}",
+        "by the standard — Y of the page: {:?}",
         sink.seen
     );
-    assert!(outcome.default_gs_differs > 0, "расхождение `/Default*`");
-    assert_eq!(outcome.form_resources_differs, 0, "счёт Ц6 — 0 (Т3)");
+    assert!(outcome.default_gs_differs > 0, "`/Default*` discrepancy");
+    assert_eq!(outcome.form_resources_differs, 0, "the Ts6 count is 0 (T3)");
     let (sink, outcome) = lookups(&bytes, false, true);
-    // Цепочка gs — последний поиск в кадре F2: X у F1.
+    // The gs chain is the last lookup in the frame of F2: X at F1.
     assert_eq!(
         in_f2(&sink).last(),
         Some(&Some((21, Some(10)))),
-        "с gs_mode — X F1: {:?}",
+        "with gs_mode — X of F1: {:?}",
         sink.seen
     );
-    assert_eq!(outcome.default_gs_differs, 0, "режим gs");
+    assert_eq!(outcome.default_gs_differs, 0, "gs mode");
 }

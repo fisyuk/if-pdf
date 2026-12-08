@@ -1,46 +1,47 @@
-//! Стенд сверки `ifpdf-pdfa` с veraPDF 1.30.4 (бриф S1-60, П1, шаг 4; «Сверка», пп. 4–5).
+//! Stand for the `ifpdf-pdfa` comparison with veraPDF 1.30.4 (brief S1-60, P1, step 4;
+//! 'Comparison', items 4–5).
 //!
 //! ```text
-//! pdfa_stand verapdf <корень набора> [--landings П1,П2а] [--exceptions <tsv>]
-//! pdfa_stand corpus <sets.tsv> [--part 1b|2b|3b] [--sets pub,web,prod] [--landings П1]
-//! pdfa_stand time <файл> [--part 2b]
+//! pdfa_stand verapdf <set root> [--landings P1,P2a] [--exceptions <tsv>]
+//! pdfa_stand corpus <sets.tsv> [--part 1b|2b|3b] [--sets pub,web,prod] [--landings P1]
+//! pdfa_stand time <file> [--part 2b]
 //! pdfa_stand times <sets.tsv> [--part 2b] [--sets pub,web,prod]
 //! pdfa_stand content-times <sets.tsv> [--part 2b] [--sets pub,web,prod]
-//! pdfa_stand report <файл> [--part 2b]
+//! pdfa_stand report <file> [--part 2b]
 //! pdfa_stand convert <sets.tsv | file.pdf> [--part 1b|2b|3b] [--sets …] [--policy …] [--render <dpi>]
 //! ```
 //!
-//! Переменные — как в «Сверке»: `PDFE_VERAPDF`, `JAVA_HOME`.
+//! Variables — as in 'Comparison': `PDFE_VERAPDF`, `JAVA_HOME`.
 //!
-//! - `verapdf` — набор veraPDF: папки `PDF_A-1b` (профиль 1b), `PDF_A-2b` (2b и 3b),
-//!   `PDF_A-3b` (3b), `Isartor test files` (1b, только отчёт, без ворот). Файлы — во
-//!   временные плоские папки `<n>.pdf` (зашифрованные — своей папкой), отчёт — по путям
-//!   набора. Наш `check` — с частью профиля. Ворота: «мы строже» и «мы мягче» вне
-//!   исключений — 0; у файлов `-pass-` нет наших нарушений проверяемых правил. Код выхода 1 —
-//!   ворота не пройдены.
-//! - `corpus` — файлы `sets.tsv` переписи (`method/s160_census.py`): набор, метка, путь,
-//!   SHA-256, часть, уровень. Часть — заявка файла (1–3), без заявки — `--part`, иначе файл
-//!   пропускается. В выводе — метка (у `prod` — `bN-NN`), не путь. Под таблицей группы —
-//!   охват П2а (проверка 5): файлы с нашими нарушениями по правилам П2а, с заметками, с
-//!   потоками метаданных вне каталога и с вложенными PDF (обход достижимого стенда, не
-//!   `check`).
+//! - `verapdf` — the veraPDF set: folders `PDF_A-1b` (profile 1b), `PDF_A-2b` (2b and 3b),
+//!   `PDF_A-3b` (3b), `Isartor test files` (1b, report only, no gates). The files go into temporary
+//!   flat folders `<n>.pdf` (encrypted ones — a folder of their own), the report — by the set's
+//!   paths. Our `check` — with the profile's part. Gates: 'we are stricter' and 'we are more
+//!   lenient' outside the exceptions — 0; files `-pass-` have no violations of ours of the checked
+//!   rules. Exit code 1 — the gates are not passed.
+//! - `corpus` — the files of the census `sets.tsv` (`method/s160_census.py`): set, label, path,
+//!   SHA-256, part, level. The part is the file's claim (1–3), without a claim — `--part`,
+//!   otherwise the file is skipped. The output shows the label (for `prod` — `bN-NN`), not the
+//!   path. Below the table are groups — the P2a coverage (check 5): files with our violations of
+//!   the P2a rules, with notes, with metadata streams outside the catalog and with embedded PDFs (a
+//!   traversal of the stand's reachables, not `check`).
 //!
 //! - `convert` — conversion, veraPDF on every claimed output, render before/after (module
 //!   `stand/convert.rs`; S1-60-P3b step 15, K9).
-//! - `content-times` — время прохода содержимого П3а-1а по страницам корпуса против базы
-//!   (бриф П3а-1а, проверка 5): медиана отношений по страницам, где перепись без приёмника
-//!   не меньше 1 мс, и раскладка долей; суммы правил П3а-1б (`graphics`) и П3а-2 (`color`)
-//!   против прохода (бриф П3а-1б и П3а-2, проверка 5); font judges of П3б (`fonts`) per
-//!   file: their median against the median of the pass per file (S1-60-P3b, K5).
+//! - `content-times` — the time of the P3a-1a content pass over the corpus pages against the base
+//!   (brief P3a-1a, check 5): the median of the ratios over pages where the census without a sink
+//!   is at least 1 ms, and the layout of the shares; the sums of the rules of P3a-1b (`graphics`)
+//!   and P3a-2 (`color`) against the pass (brief P3a-1b and P3a-2, check 5); font judges of P3b
+//!   (`fonts`) per file: their median against the median of the pass per file (S1-60-P3b, K5).
 //!
-//! Классы пары «файл, правило посадки» — п. 4 «Сверки»: совпал, мы строже, мы мягче, не
-//! проверяем, не проверено, ошибка разбора (совпал или расхождение), зашифрован. Своё
-//! правило (`Entry::own`, пары в профиле veraPDF нет): наша находка — «по стандарту»
-//! (`design.md`, Т6, Т52; бриф П3а-1б, проверка 3) — отдельный счёт, вне ворот «строже» и
-//! ворот `-pass-`.
-//! Исключения (`--exceptions`, данные — `tests/data/verapdf-corpus-exceptions.tsv`) — TSV:
-//! путь в наборе, часть (1–3), хвост правила или `*` (весь файл, «разбор: расхождение»),
-//! Т-строка. Исключение, которое не сработало, — тоже не пройденные ворота.
+//! The classes of the pair 'file, rule of the landing' — item 4 of 'Comparison': match, we are
+//! stricter, we are more lenient, not checking, unchecked, parse error (match or divergence),
+//! encrypted. An own rule (`Entry::own`, there is no pair in the veraPDF profile): our finding is
+//! 'by the standard' (`design.md`, T6, T52; brief P3a-1b, check 3) — a separate count, outside the
+//! 'stricter' gate and the `-pass-` gate.
+//! The exceptions (`--exceptions`, data — `tests/data/verapdf-corpus-exceptions.tsv`) — TSV: the
+//! path in the set, the part (1–3), the rule tail or `*` (the whole file, 'parse: divergence'), a
+//! T-line. An exception that did not fire is also a gate not passed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -59,7 +60,7 @@ mod convert;
 #[path = "../tests/common/verapdf.rs"]
 mod verapdf;
 
-/// Класс пары «файл, правило».
+/// The class of a 'file, rule' pair.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Class {
     Same,
@@ -79,38 +80,40 @@ const CLASSES: [(Class, &str); 9] = [
     (Class::Softer, "мягче"),
     (Class::Standard, "по стандарту"),
     (Class::NotChecked, "не проверяем"),
-    (Class::Unchecked, "не проверено"),
-    (Class::ParseSame, "разбор: совпал"),
+    (Class::Unchecked, "unchecked"),
+    (Class::ParseSame, "parse: same"),
     (Class::ParseDiff, "разбор: расхождение"),
     (Class::Encrypted, "зашифрован"),
 ];
 
-/// Файл сверки: метка для вывода, байты, профиль, ворота.
+/// A comparison file: the label for output, the bytes, the profile, the gates.
 struct Input {
     label: String,
     bytes: Vec<u8>,
     flavour: Flavour,
     gated: bool,
-    /// Часть папки набора = части профиля; иначе у `-pass-` не в счёт 6.6.4-2 (заявка
-    /// `pdfaid:part` — часть папки, проверка — по другой части).
+    /// The part of the set's folder = the part of the profile; otherwise for `-pass-` it does not
+    /// count in 6.6.4-2 (the claim `pdfaid:part` is the folder's part, the check — by another
+    /// part).
     native: bool,
 }
 
-/// Итог сверки профиля: счёт классов по правилу, расхождения, нарушения `-pass-`.
+/// The result of a profile comparison: the count of classes by rule, divergences, `-pass-`
+/// violations.
 #[derive(Default)]
 struct Tally {
     by_rule: BTreeMap<&'static str, BTreeMap<Class, usize>>,
     mismatches: Vec<String>,
     excused: usize,
     pass_failures: Vec<String>,
-    /// Исключения, которые сработали (лишнее исключение — тоже не пройденные ворота).
+    /// The exceptions that fired (an excess exception is also a gate not passed).
     used: BTreeSet<(String, u8, String)>,
-    /// Файлы, на которых вызов veraPDF по одному файлу оборван паникой обвязки (код выхода
-    /// вне 0, 1, 7, 8) после сбоя вызова на папку.
+    /// Files on which the single-file veraPDF call was cut short by a wrapper panic (an exit code
+    /// outside 0, 1, 7, 8) after the folder call failed.
     failed_calls: usize,
-    /// Метки этих файлов — в вывод.
+    /// The labels of these files go to the output.
     failed: Vec<String>,
-    /// Своё правило: файл и правило с нашей находкой («по стандарту», вне ворот).
+    /// An own rule: the file and the rule with our finding ('by the standard', outside the gates).
     standard: Vec<String>,
 }
 
@@ -149,14 +152,15 @@ fn flavour(arg: &str) -> Option<Flavour> {
     }
 }
 
-/// Правило посадки части: id, проверяется ли, своё ли (пары в профиле veraPDF нет).
+/// A rule of a part's landing: id, whether it is checked, whether it is own (there is no pair in
+/// the veraPDF profile).
 struct Ruled {
     id: &'static str,
     checked: bool,
     own: bool,
 }
 
-/// Правила посадок `landings` части.
+/// The rules of the landings `landings` of the part.
 fn rules(part: &'static Part, landings: &[String]) -> Vec<Ruled> {
     RULES
         .iter()
@@ -174,8 +178,8 @@ fn tail(id: &str) -> &str {
     id.split_once(':').map(|(_, tail)| tail).unwrap_or(id)
 }
 
-/// Наш итог: `None` — ошибка открытия; иначе нарушенные и «не проверено».
-/// Наш итог: нарушенные правила (текст первой находки) и «не проверено»; `None` — `Err`.
+/// Our result: `None` — an open error; otherwise the violated ones and 'unchecked'. Our result: the
+/// violated rules (the text of the first finding) and 'unchecked'; `None` — `Err`.
 type Ours = Option<(BTreeMap<&'static str, String>, BTreeSet<&'static str>)>;
 
 fn ours(bytes: &[u8], part: &'static Part) -> (Ours, bool) {
@@ -205,14 +209,15 @@ fn encrypt_rule(number: u8) -> String {
     format!("pdfa{number}:6.1.3-2")
 }
 
-/// Вызов veraPDF на папку; паника обвязки (код выхода вне 0, 1, 7, 8) — `None`.
+/// A veraPDF call on a folder; a wrapper panic (an exit code outside 0, 1, 7, 8) — `None`.
 fn call(vera: &VeraPdf, dir: &Path, flavour: Flavour) -> Option<BTreeMap<String, Outcome>> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vera.validate(dir, flavour)))
         .ok()
         .map(|run| run.files)
 }
 
-/// Сверить файлы одного профиля: вызов veraPDF на папку (зашифрованные — своей).
+/// Compare the files of one profile: a veraPDF call on a folder (encrypted ones — a folder of their
+/// own).
 fn compare(
     vera: &VeraPdf,
     work: &Path,
@@ -224,8 +229,8 @@ fn compare(
 ) {
     let part = part_of(flavour);
     let rules = rules(part, landings);
-    // Ворота `-pass-` — проверенные правила, своё тоже (бриф П3а-1б, проверка 3): его
-    // находка на файле `-pass-` — исключение с Т-строкой, как у Т57.
+    // The `-pass-` gate — the checked rules, the own one too (brief P3a-1b, check 3): its finding
+    // on a `-pass-` file — an exception with a T-line, as for T57.
     let checked: Vec<&'static str> = rules
         .iter()
         .filter(|rule| rule.checked)
@@ -235,8 +240,9 @@ fn compare(
         .iter()
         .map(|input| ours(&input.bytes, part))
         .collect();
-    // Вызов veraPDF — на папку до `CHUNK` файлов (зашифрованные — своей папкой). Код выхода
-    // вне 0, 1, 7, 8 обвязка считает паникой: такой вызов — «не проверено» его файлам.
+    // A veraPDF call — on a folder of up to `CHUNK` files (encrypted ones — a folder of their own).
+    // The wrapper treats an exit code outside 0, 1, 7, 8 as a panic: such a call is 'unchecked' for
+    // its files.
     const CHUNK: usize = 100;
     let mut runs: BTreeMap<bool, BTreeMap<String, Outcome>> = BTreeMap::new();
     for encrypted in [false, true] {
@@ -245,29 +251,29 @@ fn compare(
             .collect();
         for (chunk, indices) in members.chunks(CHUNK).enumerate() {
             let dir = work.join(format!("{}-{}-{chunk}", flavour.arg(), u8::from(encrypted)));
-            std::fs::create_dir_all(&dir).expect("временная папка");
+            std::fs::create_dir_all(&dir).expect("temporary folder");
             for index in indices {
                 std::fs::write(dir.join(format!("{index}.pdf")), &inputs[*index].bytes)
-                    .expect("файл");
+                    .expect("file");
             }
-            // Сбой вызова на папке (код 3 — нехватка памяти Java, `CliConstants$ExitCodes`
-            // в `cli-1.30.4.jar`): повтор по одному файлу, чтобы отчёт veraPDF по прочим
-            // файлам папки не терялся; «не проверено» — только файлу, на котором сбой.
+            // A call failure on a folder (code 3 — Java out of memory, `CliConstants$ExitCodes` in
+            // `cli-1.30.4.jar`): a retry file by file, so that the veraPDF report on the other
+            // files of the folder is not lost; 'unchecked' — only for the file on which it failed.
             let files = match call(vera, &dir, flavour) {
                 Some(files) => files,
                 None => {
                     let mut files = BTreeMap::new();
                     for index in indices {
                         let single = dir.join(format!("single-{index}"));
-                        std::fs::create_dir_all(&single).expect("временная папка");
+                        std::fs::create_dir_all(&single).expect("temporary folder");
                         std::fs::write(single.join(format!("{index}.pdf")), &inputs[*index].bytes)
-                            .expect("файл");
+                            .expect("file");
                         match call(vera, &single, flavour) {
                             Some(found) => files.extend(found),
                             None => {
                                 tally.failed_calls += 1;
                                 tally.failed.push(format!(
-                                    "{} PDF/A-{}: сбой вызова veraPDF на одном файле",
+                                    "{} PDF/A-{}: veraPDF call failed on a single file",
                                     inputs[*index].label,
                                     flavour.arg()
                                 ));
@@ -291,7 +297,7 @@ fn compare(
         let theirs = runs
             .get(encrypted)
             .and_then(|files| files.get(&format!("{index}.pdf")))
-            .expect("итог veraPDF по файлу");
+            .expect("veraPDF outcome for the file");
         if input.gated
             && input.label.contains("-pass-")
             && let Some((failed, _)) = mine
@@ -321,11 +327,11 @@ fn compare(
         }
         for rule in &rules {
             let (id, is_checked, own) = (&rule.id, rule.checked, rule.own);
-            let (clause, test) = tail(id).rsplit_once('-').expect("пункт и номер");
+            let (clause, test) = tail(id).rsplit_once('-').expect("clause and number");
             let class = if *encrypted {
                 if *id == encrypt_rule(number(flavour)) {
                     match theirs {
-                        // veraPDF разобрал файл (пароль только владельца) — по его отчёту.
+                        // veraPDF parsed the file (an owner-only password) — by its report.
                         Outcome::Encrypted | Outcome::ParseError => Class::Encrypted,
                         outcome if outcome.failed(clause, test) => Class::Encrypted,
                         Outcome::Validated { .. } => Class::Stricter,
@@ -338,8 +344,8 @@ fn compare(
                 Class::NotChecked
             } else {
                 match (mine, theirs) {
-                    // Вердикта veraPDF нет (исключение или сбой вызова) — «не проверено»,
-                    // открыли мы файл или нет.
+                    // There is no veraPDF verdict (an exception or a call failure) — 'unchecked',
+                    // whether we opened the file or not.
                     (_, Outcome::Exception(_)) => Class::Unchecked,
                     (None, Outcome::ParseError | Outcome::Encrypted) => Class::ParseSame,
                     (None, _) | (Some(_), Outcome::ParseError | Outcome::Encrypted) => {
@@ -368,7 +374,7 @@ fn compare(
                     .push(format!("{} {} {}", input.label, part.name, tail(id)));
             }
             if matches!(class, Class::Stricter | Class::Softer | Class::ParseDiff) && input.gated {
-                // Исключение — по правилу или `*` для всего файла при «разбор: расхождение».
+                // An exception — by rule or `*` for the whole file at 'parse: divergence'.
                 let key = (input.label.clone(), number(flavour), tail(id).to_owned());
                 let whole = (input.label.clone(), number(flavour), "*".to_owned());
                 let hit = if exceptions.contains(&key) {
@@ -387,7 +393,8 @@ fn compare(
                         .find(|(c, _)| *c == class)
                         .map(|(_, name)| *name)
                         .unwrap_or_default();
-                    // У «строже» — текст нашей находки: класс расхождения без чтения файла.
+                    // For 'stricter' — the text of our finding: the class of the divergence without
+                    // reading the file.
                     let text = match (class, mine) {
                         (Class::Stricter, Some((failed, _))) => failed
                             .get(id)
@@ -431,7 +438,7 @@ fn print(title: &str, tally: &Tally) {
     }
     println!("{line}");
     println!(
-        "расхождений с воротами: {}; по исключениям: {}; нарушений у -pass-: {}; сбоев вызова veraPDF: {}",
+        "divergences from the gate: {}; by exceptions: {}; violations of -pass-: {}; veraPDF call failures: {}",
         tally.mismatches.len(),
         tally.excused,
         tally.pass_failures.len(),
@@ -446,7 +453,7 @@ fn print(title: &str, tally: &Tally) {
         println!("  {line}");
     }
     println!(
-        "своё правило, по стандарту (вне ворот): {}",
+        "own rule, by the standard (outside the gate): {}",
         tally.standard.len()
     );
     for line in &tally.standard {
@@ -454,7 +461,7 @@ fn print(title: &str, tally: &Tally) {
     }
 }
 
-/// `*.pdf` под `dir` рекурсивно, по порядку путей.
+/// `*.pdf` under `dir` recursively, in path order.
 fn pdfs(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(read) = std::fs::read_dir(dir) else {
         return;
@@ -479,16 +486,13 @@ fn exceptions(path: Option<&String>) -> BTreeSet<(String, u8, String)> {
     let Some(path) = path else {
         return BTreeSet::new();
     };
-    let text = std::fs::read_to_string(path).expect("файл исключений");
+    let text = std::fs::read_to_string(path).expect("exceptions file");
     text.lines()
         .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
         .map(|line| {
             let cols: Vec<&str> = line.split('\t').collect();
-            assert!(
-                cols.len() >= 3,
-                "исключение: путь, часть, правило, Т — {line}"
-            );
-            let number = cols[1].parse().expect("часть 1–3");
+            assert!(cols.len() >= 3, "exception: path, part, rule, T — {line}");
+            let number = cols[1].parse().expect("part 1–3");
             (cols[0].to_owned(), number, cols[2].to_owned())
         })
         .collect()
@@ -513,7 +517,7 @@ fn verapdf_mode(vera: &VeraPdf, work: &Path, root: &Path, flags: &Flags) -> bool
         let mut files = Vec::new();
         pdfs(&root.join(folder), &mut files);
         if files.is_empty() {
-            println!("## {folder}: файлов нет");
+            println!("## {folder}: no files");
             continue;
         }
         for &flavour in flavours {
@@ -525,7 +529,7 @@ fn verapdf_mode(vera: &VeraPdf, work: &Path, root: &Path, flags: &Flags) -> bool
                         .unwrap_or(path)
                         .to_string_lossy()
                         .into_owned(),
-                    bytes: std::fs::read(path).expect("файл набора"),
+                    bytes: std::fs::read(path).expect("set file"),
                     flavour,
                     gated,
                     native: folder.strip_prefix("PDF_A-").is_none_or(|rest| {
@@ -548,7 +552,7 @@ fn verapdf_mode(vera: &VeraPdf, work: &Path, root: &Path, flags: &Flags) -> bool
                     "{folder}, {} ({} файлов{})",
                     flavour.arg(),
                     inputs.len(),
-                    if gated { "" } else { ", без ворот" }
+                    if gated { "" } else { ", no gate" }
                 ),
                 &tally,
             );
@@ -561,16 +565,12 @@ fn verapdf_mode(vera: &VeraPdf, work: &Path, root: &Path, flags: &Flags) -> bool
     }
     let extra: Vec<_> = excused.difference(&used).collect();
     for (path, number, rule) in &extra {
-        println!("лишнее исключение: {path} ч.{number} {rule}");
+        println!("superfluous exception: {path} part {number} {rule}");
     }
     gate &= extra.is_empty();
     println!(
-        "ворота набора veraPDF: {}",
-        if gate {
-            "пройдены"
-        } else {
-            "не пройдены"
-        }
+        "gate of the veraPDF set: {}",
+        if gate { "passed" } else { "not passed" }
     );
     gate
 }
@@ -593,7 +593,7 @@ fn corpus_mode(vera: &VeraPdf, work: &Path, list: &Path, flags: &Flags) {
     for line in text.lines() {
         let cols: Vec<&str> = line.split('\t').collect();
         let [set, label, path, _sha, claimed, _level] = cols[..] else {
-            panic!("sets.tsv: шесть столбцов");
+            panic!("sets.tsv: six columns");
         };
         if !wanted.iter().any(|want| want == set) {
             continue;
@@ -624,7 +624,7 @@ fn corpus_mode(vera: &VeraPdf, work: &Path, list: &Path, flags: &Flags) {
             });
     }
     for (set, count) in &skipped {
-        println!("{set}: без заявки и без --part (или нет на диске) — {count}");
+        println!("{set}: without a claim and without --part (or not on disk) — {count}");
     }
     for (set, count) in &untagged {
         println!("{set}: --tagged, no /StructTreeRoot in the catalog — {count}");
@@ -643,7 +643,7 @@ fn corpus_mode(vera: &VeraPdf, work: &Path, list: &Path, flags: &Flags) {
             &mut tally,
         );
         print(
-            &format!("{set}, {} ({} файлов)", flavour.arg(), inputs.len()),
+            &format!("{set}, {} ({} files)", flavour.arg(), inputs.len()),
             &tally,
         );
         coverage(flavour, inputs, &landings);
@@ -657,10 +657,10 @@ fn has_tree(bytes: &[u8]) -> bool {
         .is_ok_and(|doc| doc.catalog().get(b"StructTreeRoot").is_some())
 }
 
-/// Охват группы корпуса (бриф П2а, проверка 5; П2б-1, проверка 4): числа файлов с нашими
-/// нарушениями по правилам посадок `--landings` (кроме П1), с заметками по коду, с потоками
-/// метаданных вне каталога, с описаниями расширений, с вложенными PDF и с оборванным
-/// обходом стенда.
+/// The coverage of a corpus group (brief P2a, check 5; P2b-1, check 4): numbers of files with our
+/// violations of the rules of the landings `--landings` (except P1), with notes by code, with
+/// metadata streams outside the catalog, with extension descriptions, with embedded PDFs and with a
+/// cut-short stand traversal.
 fn coverage(flavour: Flavour, inputs: &[Input], landings: &[String]) {
     let part = part_of(flavour);
     let p2a: BTreeSet<&str> = RULES
@@ -756,7 +756,7 @@ fn coverage(flavour: Flavour, inputs: &[Input], landings: &[String]) {
             .join(", ")
     };
     println!(
-        "охват {named}: файлов с нарушениями по правилам: {}",
+        "coverage {named}: files with violations by rules: {}",
         list(&violated)
     );
     println!(
@@ -769,22 +769,23 @@ fn coverage(flavour: Flavour, inputs: &[Input], landings: &[String]) {
         println!("  level rules unchecked: {line}");
     }
     println!(
-        "охват {named}: с заметками: {}; с потоками метаданных вне каталога {outside}; с описаниями расширений (по сырым байтам) {schemas}; с вложенными PDF {embedded}; обход стенда оборван {cut}; не открыто {unopened}",
+        "coverage {named}: with notes: {}; with metadata streams outside the catalog {outside}; with extension descriptions (by raw bytes) {schemas}; with embedded PDFs {embedded}; the stand walk cut off {cut}; not opened {unopened}",
         list(&notes)
     );
 }
 
-/// URI контейнера описаний расширений (ISO 19005-2, 6.6.2.3.3) — признак по сырым байтам
-/// (сжатые пакеты не видны).
+/// The URI of the extension description container (ISO 19005-2, 6.6.2.3.3) — a flag by the raw
+/// bytes (compressed packets are not visible).
 const EXTENSION: &[u8] = b"http://www.aiim.org/pdfa/ns/extension/";
 
-/// Обход стенда, независимый от `check`: достижимое от трейлера по ссылкам, до
-/// `REACH_OBJECTS` объектов (сверх — `cut`).
+/// A stand traversal independent of `check`: what is reachable from the trailer by references, up
+/// to `REACH_OBJECTS` objects (beyond — `cut`).
 #[derive(Default)]
 struct Reach {
-    /// Поток-значение `/Metadata` словаря, кроме потока каталога.
+    /// A stream value of a dictionary's `/Metadata`, except the catalog's stream.
     outside: bool,
-    /// Поток словаря `/EF`, в первых `PDF_PROBE` байтах распаковки которого есть `%PDF-`.
+    /// A stream of an `/EF` dictionary that has `%PDF-` in the first `PDF_PROBE` bytes of its
+    /// decompression.
     embedded_pdf: bool,
     cut: bool,
 }
@@ -853,7 +854,7 @@ fn reach(doc: &Document) -> Reach {
     found
 }
 
-/// Поток косвенного объекта `id`, иначе `None`.
+/// The stream of indirect object `id`, otherwise `None`.
 fn stream_of(doc: &Document, id: ObjId) -> Option<ifpdf_cos::Stream> {
     match &doc.get(id).ok()??.body {
         Body::Stream(stream) => Some(stream.clone()),
@@ -861,8 +862,8 @@ fn stream_of(doc: &Document, id: ObjId) -> Option<ifpdf_cos::Stream> {
     }
 }
 
-/// Значение `/EF` (словарь или ссылка на него): есть поток, в первых `PDF_PROBE` байтах
-/// распаковки которого — `%PDF-`.
+/// An `/EF` value (a dictionary or a reference to it): there is a stream that has `%PDF-` in the
+/// first `PDF_PROBE` bytes of its decompression.
 fn embedded_pdf(doc: &Document, ef: Option<&Object>, work: &mut Work) -> bool {
     let parsed;
     let ef = match ef {
@@ -895,9 +896,9 @@ fn embedded_pdf(doc: &Document, ef: Option<&Object>, work: &mut Work) -> bool {
     })
 }
 
-/// Время открытия и `check` одного файла (откат 2 П1: байтовые правила на 100 МБ). Без
-/// veraPDF; при недостижимых телах словарный проход дешёв, и время `check` — верхняя оценка
-/// байтовых правил.
+/// The open and `check` time of one file (rollback 2 of P1: byte rules on 100 MB). Without veraPDF;
+/// with unreachable bodies the dictionary pass is cheap, and the `check` time is an upper bound for
+/// the byte rules.
 fn time_mode(path: &Path, flags: &Flags) {
     let part = part_of(
         flags
@@ -905,20 +906,20 @@ fn time_mode(path: &Path, flags: &Flags) {
             .map(|arg| flavour(arg).expect("--part 1b|2b|3b"))
             .unwrap_or(Flavour::A2b),
     );
-    let bytes = Bytes::from(std::fs::read(path).expect("файл"));
+    let bytes = Bytes::from(std::fs::read(path).expect("file"));
     let size = bytes.len();
     let start = Instant::now();
-    let doc = Document::open(bytes, &Limits::default()).expect("открывается");
+    let doc = Document::open(bytes, &Limits::default()).expect("opens");
     let opened = start.elapsed().as_secs_f64();
     let options = Options {
         part: Some(part),
         ..Options::default()
     };
     let start = Instant::now();
-    let report = ifpdf_pdfa::check(&doc, &options).expect("проверка");
+    let report = ifpdf_pdfa::check(&doc, &options).expect("check");
     let checked = start.elapsed().as_secs_f64();
     println!(
-        "{} МБ, {}: открытие {opened:.3} с, check {checked:.3} с; находок {}, не проверено {}",
+        "{} MB, {}: opening {opened:.3} s, check {checked:.3} s; findings {}, unchecked {}",
         size / 1_000_000,
         part.name,
         report.findings.len(),
@@ -926,8 +927,8 @@ fn time_mode(path: &Path, flags: &Flags) {
     );
 }
 
-/// Время `check` на корпусе (бриф, «Общие проверки»): медиана и худший файл по
-/// `sets.tsv`, без veraPDF. В вывод идут набор и размер худшего файла, имён нет.
+/// The `check` time on the corpus (brief, 'General checks'): the median and the worst file by
+/// `sets.tsv`, without veraPDF. The output gets the set and the size of the worst file, no names.
 fn times_mode(list: &Path, flags: &Flags) {
     let part = part_of(
         flags
@@ -944,13 +945,13 @@ fn times_mode(list: &Path, flags: &Flags) {
         ..Options::default()
     };
     let text = std::fs::read_to_string(list).expect("sets.tsv");
-    // (check, открытие, набор, размер, не проверено)
+    // (check, open, set, size, unchecked)
     let mut times: Vec<(f64, f64, String, usize, usize)> = Vec::new();
     let (mut unread, mut unopened, mut failed) = (0usize, 0usize, 0usize);
     for line in text.lines() {
         let cols: Vec<&str> = line.split('\t').collect();
         let [set, _label, path, ..] = cols[..] else {
-            panic!("sets.tsv: шесть столбцов");
+            panic!("sets.tsv: six columns");
         };
         if !wanted.iter().any(|want| want == set) {
             continue;
@@ -982,7 +983,7 @@ fn times_mode(list: &Path, flags: &Flags) {
     }
     times.sort_by(|a, b| a.0.total_cmp(&b.0));
     println!(
-        "{}: файлов {}, не прочитано {unread}, не открыто {unopened}, check с ошибкой {failed}",
+        "{}: files {}, unread {unread}, not opened {unopened}, check with an error {failed}",
         part.name,
         times.len()
     );
@@ -992,7 +993,7 @@ fn times_mode(list: &Path, flags: &Flags) {
     let median = times[times.len() / 2].0;
     let total: f64 = times.iter().map(|time| time.0).sum();
     println!(
-        "check: медиана {median:.4} с, худший {:.3} с (набор {}, {:.1} МБ, открытие {:.3} с, не проверено {}), сумма {total:.3} с",
+        "check: median {median:.4} s, worst {:.3} s (set {}, {:.1} MB, opening {:.3} s, unchecked {}), sum {total:.3} s",
         worst.0,
         worst.2,
         worst.3 as f64 / 1e6,
@@ -1001,18 +1002,18 @@ fn times_mode(list: &Path, flags: &Flags) {
     );
     for (checked, opened, set, size, _) in times.iter().rev().take(5) {
         println!(
-            "  {checked:.3} с — {set}, {:.1} МБ, открытие {opened:.3} с",
+            "  {checked:.3} s — {set}, {:.1} MB, opening {opened:.3} s",
             *size as f64 / 1e6
         );
     }
 }
 
-/// Проход содержимого против базы по страницам корпуса (бриф П3а-1а и П3а-1б, проверка 5):
-/// проход — перепись с приёмником, перечень, распаковка, записи с фактами, Т27, имена Т53;
-/// база — перепись без приёмника и `each_operator` по тем же потокам. Лучшее из трёх по
-/// каждой доле; в счёт медианы — страницы, где перепись без приёмника не меньше 1 мс.
-/// Правила П3а-1б (`graphics`) и П3а-2 (`color`) — на файл; их суммы против суммы прохода
-/// по всем страницам (порог 5 % у каждой). Имён в выводе нет.
+/// The content pass against the base by corpus pages (brief P3a-1a and P3a-1b, check 5): the pass —
+/// the census with a sink, the list, decompression, records with facts, T27, the T53 names; the
+/// base — the census without a sink and `each_operator` over the same streams. The best of three
+/// for each share; the median counts the pages where the census without a sink takes at least 1 ms.
+/// The rules of P3a-1b (`graphics`) and P3a-2 (`color`) — per file; their sums against the sum of
+/// the pass over all pages (a 5 % threshold for each). No names in the output.
 fn content_times_mode(list: &Path, flags: &Flags) {
     let part = flags
         .get("--part")
@@ -1025,10 +1026,10 @@ fn content_times_mode(list: &Path, flags: &Flags) {
     let text = std::fs::read_to_string(list).expect("sets.tsv");
     let (mut files, mut unopened, mut pages) = (0usize, 0usize, 0usize);
     let mut ratios: Vec<f64> = Vec::new();
-    // Доли по страницам в счёте: перепись с приёмником, перечень, распаковка, записи, Т27,
-    // имена Т53, перепись без приёмника, записи базы.
+    // Shares by pages in the count: the census with a sink, the list, decompression, records, T27,
+    // the T53 names, the census without a sink, the base records.
     let mut sums = [Duration::ZERO; 8];
-    // Проход по всем страницам, правила П3а-1б и П3а-2 по всем файлам.
+    // The pass over all pages, the rules P3a-1b and P3a-2 over all files.
     let (mut pass_total, mut graphics_total, mut color_total) =
         (Duration::ZERO, Duration::ZERO, Duration::ZERO);
     // Per file: the font judges and the pass over all pages (S1-60-P3b, K5).
@@ -1036,7 +1037,7 @@ fn content_times_mode(list: &Path, flags: &Flags) {
     for line in text.lines() {
         let cols: Vec<&str> = line.split('\t').collect();
         let [set, _label, path, ..] = cols[..] else {
-            panic!("sets.tsv: шесть столбцов");
+            panic!("sets.tsv: six columns");
         };
         if !wanted.iter().any(|want| want == set) {
             continue;
@@ -1084,7 +1085,7 @@ fn content_times_mode(list: &Path, flags: &Flags) {
     }
     ratios.sort_by(f64::total_cmp);
     println!(
-        "{}: файлов {files}, не открыто {unopened}, страниц {pages}, в счёте (перепись ≥ 1 мс) {}",
+        "{}: files {files}, not opened {unopened}, pages {pages}, counted (census ≥ 1 ms) {}",
         part.arg(),
         ratios.len()
     );
@@ -1093,7 +1094,7 @@ fn content_times_mode(list: &Path, flags: &Flags) {
     };
     let at = |q: f64| ratios[((ratios.len() - 1) as f64 * q) as usize];
     println!(
-        "отношение проход / база: медиана {:.3}, 90 % {:.3}, худшее {worst:.3} (порог медианы 1,5)",
+        "ratio pass / base: median {:.3}, 90 % {:.3}, worst {worst:.3} (median threshold 1.5)",
         at(0.5),
         at(0.9)
     );
@@ -1108,7 +1109,7 @@ fn content_times_mode(list: &Path, flags: &Flags) {
         base_ops,
     ] = sums.map(|d| d.as_secs_f64());
     println!(
-        "сумма, с: перепись с приёмником {census:.3} (приёмник {:.3}), перечень {listed:.3}, распаковка {unpack:.3}, записи {lex:.3}, Т27 {t27:.3}, имена Т53 {names:.3}; база: перепись {base_census:.3}, записи {base_ops:.3}",
+        "sum, s: census with a sink {census:.3} (sink {:.3}), list {listed:.3}, unpacking {unpack:.3}, records {lex:.3}, T27 {t27:.3}, names T53 {names:.3}; base: census {base_census:.3}, records {base_ops:.3}",
         census - base_census
     );
     let (pass_total, graphics_total, color_total) = (
@@ -1124,7 +1125,7 @@ fn content_times_mode(list: &Path, flags: &Flags) {
         }
     };
     println!(
-        "все страницы, с: проход {pass_total:.3}, правила П3а-1б (graphics) {graphics_total:.3} — {:.2} % прохода, правила П3а-2 (color) {color_total:.3} — {:.2} % прохода (порог 5 %)",
+        "all pages, s: pass {pass_total:.3}, rules of P3a-1b (graphics) {graphics_total:.3} — {:.2} % of the pass, rules of P3a-2 (color) {color_total:.3} — {:.2} % of the pass (threshold 5 %)",
         share(graphics_total),
         share(color_total)
     );
@@ -1145,8 +1146,8 @@ fn content_times_mode(list: &Path, flags: &Flags) {
     );
 }
 
-/// Наш отчёт по одному файлу: находки (правило, место, текст) и «не проверено» — для
-/// разбора расхождений без чтения файла глазами.
+/// Our report on one file: the findings (rule, place, text) and 'unchecked' — for analysing
+/// divergences without reading the file by eye.
 fn report_mode(path: &Path, flags: &Flags) {
     let part = part_of(
         flags
@@ -1158,20 +1159,20 @@ fn report_mode(path: &Path, flags: &Flags) {
         part: Some(part),
         ..Options::default()
     };
-    match check_bytes(Bytes::from(std::fs::read(path).expect("файл")), &options) {
+    match check_bytes(Bytes::from(std::fs::read(path).expect("file")), &options) {
         Ok(report) => {
             for found in &report.findings {
                 println!("{}\t{:?}\t{}", found.rule, found.place, found.text);
             }
             for item in &report.unchecked {
-                println!("{}\tне проверено\t{}", item.rule, item.reason);
+                println!("{}\tunchecked\t{}", item.rule, item.reason);
             }
         }
-        Err(error) => println!("ошибка\t{error}"),
+        Err(error) => println!("error\t{error}"),
     }
 }
 
-/// Флаги `--ключ значение`.
+/// `--key value` flags.
 struct Flags(BTreeMap<String, String>);
 
 /// Flags without a value (S1-86, step 5): `--force-part` — the `--part` value overrides the
@@ -1184,12 +1185,14 @@ impl Flags {
         let mut map = BTreeMap::new();
         let mut iter = args.iter();
         while let Some(key) = iter.next() {
-            assert!(key.starts_with("--"), "лишний аргумент {key}");
+            assert!(key.starts_with("--"), "extra argument {key}");
             if SWITCHES.contains(&key.as_str()) {
                 map.insert(key.clone(), String::new());
                 continue;
             }
-            let value = iter.next().unwrap_or_else(|| panic!("{key} без значения"));
+            let value = iter
+                .next()
+                .unwrap_or_else(|| panic!("{key} without a value"));
             map.insert(key.clone(), value.clone());
         }
         Flags(map)
@@ -1209,17 +1212,18 @@ impl Flags {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(mode), Some(target)) = (args.first(), args.get(1)) else {
-        eprintln!("pdfa_stand verapdf <корень набора> | corpus <sets.tsv> | time <файл> [флаги]");
+        eprintln!("pdfa_stand verapdf <set root> | corpus <sets.tsv> | time <file> [flags]");
         return ExitCode::from(2);
     };
     let flags = Flags::parse(&args[2..]);
-    // Метка посадки без единого правила — отказ: иначе `P2a` латиницей даёт пустую сверку.
+    // A landing label without a single rule — a refusal: otherwise `P2a` in Latin letters gives an
+    // empty comparison.
     for landing in flags.landings() {
         if !ifpdf_pdfa::RULES
             .iter()
             .any(|entry| entry.landing == landing)
         {
-            eprintln!("посадки «{landing}» нет в таблице правил (--landings)");
+            eprintln!("landing '{landing}' is not in the rule table (--landings)");
             return ExitCode::from(2);
         }
     }
@@ -1240,11 +1244,11 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let work = std::env::temp_dir().join(format!("pdfa-stand-{}", std::process::id()));
-    std::fs::create_dir_all(&work).expect("временная папка");
-    // Пояс veraPDF — UTC той же функцией, что в тесте (бриф П2б-1, «Как», п. 8).
+    std::fs::create_dir_all(&work).expect("temporary folder");
+    // The veraPDF time zone — UTC by the same function as in the test (brief P2b-1, 'How', item 8).
     let Some(vera) = verapdf::verapdf_utc(&work.join("vera")) else {
         std::fs::remove_dir_all(&work).ok();
-        eprintln!("нужна PDFE_VERAPDF");
+        eprintln!("PDFE_VERAPDF is needed");
         return ExitCode::from(2);
     };
     let ok = match mode.as_str() {

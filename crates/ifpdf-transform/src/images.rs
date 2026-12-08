@@ -1,8 +1,8 @@
-//! Images in translatable spaces (S1-52 П2, brief П1д–П3, decision 1; step 1.1: image
+//! Images in translatable spaces (S1-52 P2, brief P1d–P3, decision 1; step 1.1: image
 //! XObjects).
 //!
 //! Indexed, Separation, DeviceN and NChannel images, and ICCBased = P ones, change only
-//! their space (П1б rules), data byte for byte. Other images are decoded by `ifpdf-image`
+//! their space (P1b rules), data byte for byte. Other images are decoded by `ifpdf-image`
 //! (all filters, `/Decode` folded, 1–16 bits) and converted value by value through the
 //! renderer's own conversion (`Colors::plates`, cached per value), then written with the
 //! model's `/ColorSpace`, no `/Decode`, the new `/Filter`, `/DecodeParms` and
@@ -49,7 +49,7 @@ pub(crate) struct Images {
     pub bytes: usize,
     /// Inline images, one entry per call: span, new `BI … EI` text (`None`: kept), place.
     pub inline: Vec<(Span, Option<Vec<u8>>, String)>,
-    /// New 1-bit `/Mask` image masks in place of colour keys (Т16): number (after the new
+    /// New 1-bit `/Mask` image masks in place of colour keys (T16): number (after the new
     /// tint functions), dictionary, Flate data.
     pub masks: Vec<(ObjId, Dict, Bytes)>,
 }
@@ -59,11 +59,11 @@ pub(crate) struct Images {
 struct Converted {
     encoded: Encoded,
     mask: Option<(u32, u32, Vec<u8>)>,
-    /// m′: the converted matte colour written into the soft mask (Т12).
+    /// m′: the converted matte colour written into the soft mask (T12).
     matte: Option<Vec<f64>>,
 }
 
-/// Pre-blended data (Т12, §11.6.5.2): the soft mask, its `/Matte` colour m and α of each
+/// Pre-blended data (T12, §11.6.5.2): the soft mask, its `/Matte` colour m and α of each
 /// parent pixel (row by row).
 struct Matte {
     mask: ObjId,
@@ -89,9 +89,9 @@ pub(crate) fn decide(
     let used = std::mem::take(&mut out.images);
     let mut images = Images::default();
     let device = Object::Name(Name::new(colors.target.model.device()));
-    // Colour keys (Т16): (index in `images.edits`, width, height, mask rows).
+    // Colour keys (T16): (index in `images.edits`, width, height, mask rows).
     let mut keys: Vec<(usize, u32, u32, Vec<u8>)> = Vec::new();
-    // Soft masks with `/Matte` written (Т12): m′.
+    // Soft masks with `/Matte` written (T12): m′.
     let mut mattes: BTreeMap<ObjId, Vec<f64>> = BTreeMap::new();
     for (id, image_use) in &used {
         let refuse = |out: &mut Collected, code: &'static str, kind: &str| {
@@ -230,7 +230,7 @@ pub(crate) fn decide(
                             Object::Int(i64::from(encoded.bits)),
                         );
                         images.bytes = images.bytes.saturating_add(encoded.data.len());
-                        // A colour key (Т16): a 1-bit mask from the source samples; a key
+                        // A colour key (T16): a 1-bit mask from the source samples; a key
                         // the renderer cancels is dropped.
                         if matches!(dict.get(b"Mask"), Some(Object::Array(_))) {
                             dict.remove(b"Mask");
@@ -277,7 +277,7 @@ fn number(v: f64) -> Object {
         .unwrap_or(Object::Int(v.round() as i64))
 }
 
-/// Pre-blended data of image `dict` (event `image`, Т12): its soft mask with `/Matte`, read
+/// Pre-blended data of image `dict` (event `image`, T12): its soft mask with `/Matte`, read
 /// in full through `ifpdf-image` (every filter, DCT and JPX included, as the renderer reads
 /// it). A mask shared with an image that is not converted, unreadable or of another size
 /// than the image: `transform.matte`; α over `memory` (4 bytes a pixel): `pdf.limit`.
@@ -556,7 +556,7 @@ fn inline_text(
             Ok(Ok(Some(text)))
         }
         Kind::Object | Kind::Identity | Kind::GrayDevice => {
-            // The space follows its resource (П1б), the text stays.
+            // The space follows its resource (P1b), the text stays.
             images.spaces += 1;
             Ok(Ok(None))
         }
@@ -740,7 +740,7 @@ fn convert(
         )));
     }
     let bits: u8 = if layout.bits == 16 { 16 } else { 8 };
-    // Т12: m′ by the same conversion, rounded to 5 decimals as written; premultiplication
+    // T12: m′ by the same conversion, rounded to 5 decimals as written; premultiplication
     // removed before conversion (c = m + (c′ − m)/α, α > 0) and applied again with m′.
     let mut matte_out: Option<(Vec<f64>, &[f32], &[f64])> = None;
     if let Some(matte) = matte {

@@ -86,7 +86,7 @@ const fn key(
     }
 }
 
-/// Строка «без действия» владельца S1-47 с умолчанием gs.
+/// A 'no action' row of the S1-47 owner with the gs default.
 const fn same(
     names: &'static [&'static str],
     when: When,
@@ -103,17 +103,17 @@ const fn same(
 use State::{Base, Classic, Ignored, NoAction, Refused, Version};
 
 const S147: &str = "S1-47";
-/// Владелец строк аннотаций (бриф S1-57 П3, Р5).
+/// Owner of the annotation rows (brief S1-57 P3, R5).
 const S157: &str = "S1-57";
 const S156: &str = "S1-56";
 const S158: &str = "S1-58";
-/// Подсказка `-dEmbedAllFonts`, `-dEmbedSubstituteFonts=true` (S1-58 П3, Р8).
+/// Hint `-dEmbedAllFonts`, `-dEmbedSubstituteFonts=true` (S1-58 P3, R8).
 const EMBED: &str = "embeds the substitutes the engine draws with, except the base 14; warnings for fonts left unembedded";
 const ANY: When = When::Any;
 const S154: &str = "S1-54";
-/// Подсказка `-dBlackText`, `-dBlackVector` (бриф S1-54, часть CLI): класс, запись и
-/// отличия от gs (а)–(е) и (ж) — отказ на потоке, который шаг не может прочесть
-/// (решение координатора 2026-12-06, `review-CLI.md`, «Решение координатора (2026-12-06)»).
+/// Hint `-dBlackText`, `-dBlackVector` (brief S1-54, CLI part): the class, the record and the
+/// differences from gs (a)–(e) and (zh) — a refusal on a stream the step cannot read (coordinator
+/// decision 2026-12-06, `review-CLI.md`, 'Coordinator decision (2026-12-06)').
 const BLACK: &str = "text (-dBlackText) or paths (-dBlackVector) in gray, RGB, CMYK, CalGray, \
      CalRGB, Lab or ICC colour become black 0 g, or white 1 g when L* >= -dBlackThresholdL and \
      |a*|, |b*| <= -dBlackThresholdC. Unlike gs: (a) under overprint with /OPM 1 an object in \
@@ -126,7 +126,7 @@ const BLACK: &str = "text (-dBlackText) or paths (-dBlackVector) in gray, RGB, C
      non-CMYK -sOutputICCProfile is profile.space, exit 1, gs takes it; (g) a stream with a \
      filter the engine cannot decode is pdf.unsupported, exit 1 and no output file, gs drops \
      such a form from the page and exits 0";
-/// Пороги: любое число, как у gs (§6); |v| ≥ 10¹² — отказ значения.
+/// Thresholds: any number, as in gs (§6); |v| ≥ 10¹² is a value refusal.
 const THRESHOLD: When = When::Range(-999_999_999_999_999, 999_999_999_999_999);
 const THRESHOLD_HINT: &str = "any number, as in gs; acts only with -dBlackText or -dBlackVector";
 /// Profile keys: the sources of the `-dBlackText`/`-dBlackVector` thresholds, the output one is P
@@ -193,7 +193,7 @@ pub const COLOUR_QUEUE: &[&str] = &[
     "ICCOutputColors",
 ];
 
-/// Ключи без действия и при переводе в серый и RGB (S1-72 П4, п. 3).
+/// Keys without action also under conversion to gray and RGB (S1-72 P4, item 3).
 const COLOUR_INERT: &[&str] = &[
     "UseCIEColor",
     "NOCIE",
@@ -206,16 +206,16 @@ const COLOUR_INERT: &[&str] = &[
 pub const QUEUE_WITH_CONVERSION: &str =
     "not supported yet: proofing, device links and per-object ICC settings (engine queue)";
 
-/// Владелец строк перевода в серый и RGB.
+/// Owner of the rows of conversion to gray and RGB.
 const S172: &str = "S1-72 P4";
-/// Подсказка `-sColorConversionStrategy=Gray`, `=RGB` (бриф S1-72 П4, п. 1).
+/// Hint `-sColorConversionStrategy=Gray`, `=RGB` (brief S1-72 P4, item 1).
 const GRAY_RGB: &str = "converts colour to DeviceGray or DeviceRGB \
      through ICC profiles: the target is -sOutputICCProfile, without it the built-in sGrey or \
      sRGB; output intents are dropped, PDF/X and PDF/A claims are dropped with conform.dropped \
      warnings; a claim the engine cannot identify is transform.not_ready, exit 1, while there is \
      an output intent (gs drops it)";
 
-/// Owner of the `=CMYK` row and of the Preserve pair (S1-52 «П1д–П3», decision 7).
+/// Owner of the `=CMYK` row and of the Preserve pair (S1-52 'P1d–P3', decision 7).
 const S152: &str = "S1-52 P1d–P3";
 /// Hint of `-sColorConversionStrategy=CMYK`.
 const CMYK: &str = "converts colour to DeviceCMYK through ICC profiles: the target is \
@@ -234,7 +234,7 @@ const PAIR: &str = "with -sColorConversionStrategy=CMYK, Gray or RGB: spot colou
 /// The 'not ready' text of an S1-52 part ('Junction with S1-52', item 6).
 pub const TRANSFORM_NOT_READY: &str = "pdfwrite transform not available yet";
 
-// Причины отказа по владельцу (п. 6 «Стыка» S1-52): задача или строка очереди.
+// Refusal causes by owner (item 6 of the 'Seam' of S1-52): a task or a queue row.
 const Q4: &str =
     "not supported yet: device-independent colour and CMYK images to RGB (engine queue)";
 const Q11: &str =
@@ -267,7 +267,7 @@ const ALPHA: &[&str] = &["TextAlphaBits", "GraphicsAlphaBits"];
 /// The `pdfwrite` key table. The order matters: the first row whose name and value fit is taken;
 /// a named key with no fitting row is 'value not supported' (R5).
 pub const KEYS: &[Key] = &[
-    // Основа S1-47 (Р8) и общие ключи `U` (Р5 «На `pdfwrite`»).
+    // The S1-47 base (R8) and the common keys `U` (R5 'On `pdfwrite`').
     key(
         &["OutputFile"],
         ANY,
@@ -326,7 +326,7 @@ pub const KEYS: &[Key] = &[
         S147,
         "interpreter messages to stderr",
     ),
-    // `-dFIXEDMEDIA=false` у gs действует как `-dFIXEDMEDIA` (замер правок П2, P2-E).
+    // `-dFIXEDMEDIA=false` in gs acts as `-dFIXEDMEDIA` (measurement of edits P2, P2-E).
     key(
         &["g", "FIXEDMEDIA"],
         ANY,
@@ -401,6 +401,13 @@ pub const KEYS: &[Key] = &[
         NoAction,
         S147,
         "rendering switch: gs does not apply it on pdfwrite",
+    ),
+    key(
+        &["MinFeatureSize"],
+        ANY,
+        Refused,
+        "S1-78 P5b",
+        "rendering switch of the error diffusion devices; not measured on pdfwrite",
     ),
     key(
         &["NOINTERPOLATE", "InterpolateControl"],
@@ -482,7 +489,7 @@ pub const KEYS: &[Key] = &[
         S147,
         "gs output is the same with and without it (measured)",
     ),
-    // Цвет (таблица S1-52).
+    // Colour (the S1-52 table).
     key(
         &["ColorConversionStrategy"],
         When::Name("CMYK"),
@@ -529,9 +536,9 @@ pub const KEYS: &[Key] = &[
         "VectorDevices.html",
         "CMYK images unchanged",
     ),
-    // Профили (S1-54, часть CLI): `Base` — их читает `plan::black`; после первого входа не
-    // применяются (`switch.ignored`, бриф S1-47 П6б, п. 1 (а)); без `-dBlackText`/
-    // `-dBlackVector` действия нет.
+    // Profiles (S1-54, CLI part): `Base` — `plan::black` reads them; after the first input they are
+    // not applied (`switch.ignored`, brief S1-47 P6b, item 1 (a)); without `-dBlackText`/
+    // `-dBlackVector` there is no action.
     key(
         &PROFILES,
         ANY,
@@ -758,8 +765,8 @@ pub const KEYS: &[Key] = &[
         "queue 14",
         Q14,
     ),
-    // Чёрный (S1-54, часть CLI): `plan::black` → `ifpdf_transform::Plan::black`. `Base` и у
-    // `false`, и у порогов: план их читает, после первого входа — `switch.ignored`.
+    // Black (S1-54, CLI part): `plan::black` → `ifpdf_transform::Plan::black`. `Base` for both
+    // `false` and the thresholds: the plan reads them, after the first input — `switch.ignored`.
     key(
         &["BlackText", "BlackVector"],
         When::Bool(true),
@@ -785,7 +792,7 @@ pub const KEYS: &[Key] = &[
         default: Some(("3", "Use.html")),
         ..key(&["BlackThresholdC"], THRESHOLD, Base, S154, THRESHOLD_HINT)
     },
-    // Изображения (бриф S1-56, «Ключи gs → `ImagePlan`»; сбор плана — `images.rs`).
+    // Images (brief S1-56, 'gs keys → `ImagePlan`'; the plan is collected in `images.rs`).
     key(
         &[
             "DownsampleColorImages",
@@ -1015,8 +1022,8 @@ pub const KEYS: &[Key] = &[
         "S1-47 R6",
         PS,
     ),
-    // Шрифты и текст.
-    // Встраивание шрифтов (S1-58 П3, Р1, Р8): `pdfwrite::plan::embed`.
+    // Fonts and text.
+    // Embedding fonts (S1-58 P3, R1, R8): `pdfwrite::plan::embed`.
     key(&["EmbedAllFonts"], When::Boolean, Base, S158, EMBED),
     key(
         &["EmbedSubstituteFonts"],
@@ -1025,9 +1032,9 @@ pub const KEYS: &[Key] = &[
         S158,
         EMBED,
     ),
-    // `Base`, а не `NoAction`: `plan::embed` читает `false`, поэтому после первого входа —
-    // `switch.ignored`, как `true`; gs его там не применяет (ревью диффа П3, п. 1; бриф
-    // S1-47 П6б, п. 1 (а)).
+    // `Base`, not `NoAction`: `plan::embed` reads `false`, so after the first input —
+    // `switch.ignored`, like `true`; gs does not apply it there (diff review P3, item 1; brief
+    // S1-47 P6b, item 1 (a)).
     key(
         &["EmbedSubstituteFonts"],
         When::Bool(false),
@@ -1035,7 +1042,7 @@ pub const KEYS: &[Key] = &[
         S158,
         "substitutes not embedded; cancels -dEmbedAllFonts",
     ),
-    // Не `Ignored`: строка `switch.ignored` — только при встраивании (S1-58 П3, Р4).
+    // Not `Ignored`: the `switch.ignored` line only at embedding (S1-58 P3, R4).
     key(
         &["SubsetFonts"],
         When::Boolean,
@@ -1092,10 +1099,10 @@ pub const KEYS: &[Key] = &[
         "queue 14",
         Q14,
     ),
-    // Аннотации — строки S1-57 (её «Стык с S1-52 и S1-47», п. 2; бриф П3, Р5). Любой
-    // из четырёх ключей где угодно в строке включает операцию `annotations` (Р7); без них —
-    // копия (С-3). Значение-умолчание — тоже запрос действия (С-4): без ключа gs
-    // впечатывает или снимает аннотации вне D и снимает `/AcroForm`.
+    // Annotations — S1-57 rows (its 'Seam with S1-52 and S1-47', item 2; brief P3, R5). Any of the
+    // four keys anywhere in the line turns on the `annotations` operation (R7); without them — a
+    // copy (S-3). A default value is also a request for the action (S-4): without a key gs stamps
+    // or removes annotations outside D and removes `/AcroForm`.
     key(
         &["PreserveAnnots", "ShowAnnots", "Printed", "ShowAcroForm"],
         When::Bool(true),
@@ -1131,7 +1138,7 @@ pub const KEYS: &[Key] = &[
         S157,
         "annotations outside the kept set are flattened when visible on screen (not Hidden, not NoView) rather than when printable; content layers untouched",
     ),
-    // Версия, прозрачность, стандарты.
+    // Version, transparency, standards.
     key(
         &["CompatibilityLevel"],
         When::Levels(&[1300, 1400, 1500, 1600, 1700]),
@@ -1249,7 +1256,7 @@ pub const KEYS: &[Key] = &[
         S147,
         "service switch: not applied",
     ),
-    // Строение записи и метаданные.
+    // Write structure and metadata.
     key(
         &[
             "CompressPages",

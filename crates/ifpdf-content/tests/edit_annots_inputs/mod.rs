@@ -1,28 +1,28 @@
-//! Входы замеров gs S1-57 на Rust (бриф S1-57, «Принцип», (б)): те же объекты, что строят
-//! `docs/tasks/S1-57/method/s157_gs_probe.py` (`types`, `flags`, `widgets`, `needapp`,
-//! `oc`, `geom`, `order`, `hidden`, `preshid`) и `s157_gs_probe_review.py` (`popup`,
-//! `pairs`, `acro`, `zero`): те же номера объектов, подтипы, флаги и виды. Объект 1 —
-//! каталог, 2 — дерево, 3 — страница, 4 — содержимое, дальше — по порядку `add`. У
-//! каждой аннотации свой вид — заливка `R 0.5 0.25 rg`, R = номер вида / 64.
+//! The inputs of the gs measurements of S1-57 in Rust (brief S1-57, 'Principle', (b)): the same
+//! objects that are built by `docs/tasks/S1-57/method/s157_gs_probe.py` (`types`, `flags`,
+//! `widgets`, `needapp`, `oc`, `geom`, `order`, `hidden`, `preshid`) and `s157_gs_probe_review.py`
+//! (`popup`, `pairs`, `acro`, `zero`): the same object numbers, subtypes, flags and appearances.
+//! Object 1 is the catalog, 2 the tree, 3 the page, 4 the content, then in the order of `add`. Each
+//! annotation has its own appearance: the fill `R 0.5 0.25 rg`, R = the appearance number / 64.
 //!
-//! Модуль подключают тесты `edit_annots.rs`, `ifpdf-model/tests/annots_purpose.rs` и
-//! `ifpdf-render/tests/annots_stamp.rs` (`#[path]`); своих тестов у него нет, и он лежит
-//! `mod.rs` в папке, чтобы Cargo не делал из него пустую цель.
+//! The module is included by the tests `edit_annots.rs`, `ifpdf-model/tests/annots_purpose.rs` and
+//! `ifpdf-render/tests/annots_stamp.rs` (`#[path]`); it has no tests of its own, and it lies as
+//! `mod.rs` in a folder so that Cargo does not make an empty target of it.
 #![allow(dead_code)]
 
-/// Аннотация входа.
+/// An input annotation.
 #[derive(Clone, Debug)]
 pub struct Annot {
-    /// Номер объекта.
+    /// The object number.
     pub id: u32,
     pub subtype: String,
-    /// Номер вида (R = номер / 64); `None` — без вида.
+    /// The appearance number (R = number / 64); `None`: without an appearance.
     pub view: Option<u32>,
-    /// Стоит в `/Annots` страницы.
+    /// Stands in the `/Annots` of the page.
     pub listed: bool,
 }
 
-/// Вход: байты и его аннотации по порядку создания.
+/// An input: the bytes and its annotations in creation order.
 #[derive(Clone, Debug)]
 pub struct Input {
     pub bytes: Vec<u8>,
@@ -30,7 +30,7 @@ pub struct Input {
 }
 
 impl Input {
-    /// Номера аннотаций `/Annots` по порядку.
+    /// The numbers of the `/Annots` annotations in order.
     pub fn listed(&self) -> Vec<u32> {
         self.annots
             .iter()
@@ -39,26 +39,26 @@ impl Input {
             .collect()
     }
 
-    /// Номер аннотации с видом `view`.
+    /// The number of the annotation with the appearance `view`.
     pub fn by_view(&self, view: u32) -> u32 {
         self.annots
             .iter()
             .find(|a| a.view == Some(view))
             .map(|a| a.id)
-            .unwrap_or_else(|| panic!("нет аннотации с видом {view}"))
+            .unwrap_or_else(|| panic!("no annotation with the appearance {view}"))
     }
 
-    /// Номер первой аннотации подтипа `subtype`.
+    /// The number of the first annotation of the subtype `subtype`.
     pub fn by_subtype(&self, subtype: &str) -> u32 {
         self.annots
             .iter()
             .find(|a| a.subtype == subtype)
             .map(|a| a.id)
-            .unwrap_or_else(|| panic!("нет аннотации {subtype}"))
+            .unwrap_or_else(|| panic!("no annotation {subtype}"))
     }
 }
 
-/// Поток как у скриптов.
+/// A stream as in the scripts.
 pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
     out.extend_from_slice(data);
@@ -66,7 +66,7 @@ pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// PDF из тел по порядку (номер = место + 1), классическая таблица.
+/// A PDF from bodies in order (the number = the place + 1), a classic table.
 pub fn pdf(objects: &[Vec<u8>], version: &str) -> Vec<u8> {
     let mut out = format!("%PDF-{version}\n").into_bytes();
     out.extend_from_slice(b"%\xe2\xe3\xcf\xd3\n");
@@ -94,7 +94,7 @@ pub fn pdf(objects: &[Vec<u8>], version: &str) -> Vec<u8> {
     out
 }
 
-/// Строитель как `Doc` скриптов.
+/// A builder like the `Doc` of the scripts.
 pub struct Doc {
     pub objs: Vec<Vec<u8>>,
     pub page_extra: String,
@@ -127,7 +127,7 @@ impl Doc {
         self.objs.len() as u32
     }
 
-    /// Номер под тело, которое запишется позже.
+    /// A number for a body that will be written later.
     pub fn reserve(&mut self) -> u32 {
         self.add(Vec::new())
     }
@@ -136,7 +136,7 @@ impl Doc {
         self.objs[id as usize - 1] = body;
     }
 
-    /// Вид номер `number`: квадрат цвета `number / 64 0.5 0.25`.
+    /// The appearance number `number`: a square of the colour `number / 64 0.5 0.25`.
     pub fn ap(&mut self, number: u32, extra: &str) -> u32 {
         self.ap_bbox(number, "[0 0 20 20]", extra)
     }
@@ -149,7 +149,7 @@ impl Doc {
         ))
     }
 
-    /// Аннотация: тело, подтип, номер вида; `listed` — в `/Annots`.
+    /// An annotation: the body, the subtype, the appearance number; `listed`: in `/Annots`.
     pub fn annot(&mut self, body: String, subtype: &str, view: Option<u32>, listed: bool) -> u32 {
         let id = self.add(body.into_bytes());
         if listed {
@@ -209,14 +209,14 @@ impl Default for Doc {
     }
 }
 
-/// `/Rect` места `i` (как `rect` скриптов).
+/// The `/Rect` of the place `i` (as the `rect` of the scripts).
 pub fn rect(i: u32) -> String {
     let x = 10 + (i % 8) * 22;
     let y = 10 + (i / 8) * 22;
     format!("[{x} {y} {} {}]", x + 20, y + 20)
 }
 
-/// Подтипы `types` по порядку (номер вида — место с 1).
+/// The subtypes `types` in order (the appearance number is the place from 1).
 pub const TYPES: [&str; 29] = [
     "Text",
     "Link",
@@ -249,7 +249,7 @@ pub const TYPES: [&str; 29] = [
     "RichMedia",
 ];
 
-/// `types` с `/F` подтипа по `flag` и без подтипов `skip`.
+/// `types` with the `/F` of a subtype by `flag` and without the subtypes `skip`.
 fn typed(flag: &dyn Fn(&str) -> u32, skip: &[&str]) -> Input {
     let mut d = Doc::new();
     for (i, t) in TYPES.iter().enumerate() {
@@ -281,17 +281,18 @@ fn typed(flag: &dyn Fn(&str) -> u32, skip: &[&str]) -> Input {
     d.build("")
 }
 
-/// Все типы с видом и `/F 4`; виджет — поле `/AcroForm`.
+/// All types with an appearance and `/F 4`; the widget is a field of `/AcroForm`.
 pub fn types() -> Input {
     typed(&|_| 4, &[])
 }
 
-/// `types` без подтипов `skip`.
+/// `types` without the subtypes `skip`.
 pub fn types_without(skip: &[&str]) -> Input {
     typed(&|_| 4, skip)
 }
 
-/// Набор D (замер §1 п. 1) — для входа `hidden`; ожидания тестов держат свою копию.
+/// Set D (measurement §1 item 1): for the input `hidden`; the test expectations hold their own
+/// copy.
 const D_INPUT: [&str; 18] = [
     "Text",
     "Link",
@@ -313,12 +314,12 @@ const D_INPUT: [&str; 18] = [
     "TrapNet",
 ];
 
-/// Вне D всё невидимо: D — `/F 4`, прочие (и виджет) — `/F 0`.
+/// Outside D everything is invisible: D is `/F 4`, the others (and the widget) are `/F 0`.
 pub fn hidden() -> Input {
     typed(&|t| if D_INPUT.contains(&t) { 4 } else { 0 }, &[])
 }
 
-/// Видимы только `Square`, `Link`, `Text`; прочие (и виджет) — `/F 0`.
+/// Only `Square`, `Link`, `Text` are visible; the others (and the widget) are `/F 0`.
 pub fn preshid() -> Input {
     typed(
         &|t| {
@@ -332,7 +333,7 @@ pub fn preshid() -> Input {
     )
 }
 
-/// `/F` случаев `flags` по порядку: `/F 4`, `0`, `6`, `36`, нет, `5`, `260`.
+/// The `/F` of the `flags` cases in order: `/F 4`, `0`, `6`, `36`, none, `5`, `260`.
 pub const FLAGS: [Option<u32>; 7] = [
     Some(4),
     Some(0),
@@ -343,7 +344,8 @@ pub const FLAGS: [Option<u32>; 7] = [
     Some(260),
 ];
 
-/// `Square` и `Widget` с разными `/F`; `Link` без вида с `/F 4` (если `link`).
+/// `Square` and `Widget` with different `/F`; a `Link` without an appearance with `/F 4` (if
+/// `link`).
 pub fn flags_with(link: bool) -> Input {
     let mut d = Doc::new();
     let mut i = 0;
@@ -390,8 +392,8 @@ pub fn flags() -> Input {
     flags_with(true)
 }
 
-/// Поля: флажок `/AS`, поле без вида с `/V` и `/DA` (если `noap`), сирота, поле с двумя
-/// виджетами, шрифт только в `/DR`.
+/// Fields: a checkbox `/AS`, a field without an appearance with `/V` and `/DA` (if `noap`), an
+/// orphan, a field with two widgets, a font only in `/DR`.
 pub fn widgets_with(noap: bool) -> Input {
     let mut d = Doc::new();
     let (on, off) = (d.ap(1, ""), d.ap(2, ""));
@@ -488,7 +490,7 @@ pub fn widgets() -> Input {
     widgets_with(true)
 }
 
-/// `/NeedAppearances true`: вид поля и `/V` расходятся.
+/// `/NeedAppearances true`: the field appearance and the `/V` differ.
 pub fn needapp() -> Input {
     let mut d = Doc::new();
     let font = d.add(
@@ -511,7 +513,7 @@ pub fn needapp() -> Input {
     ))
 }
 
-/// `/OC` аннотации (слой выключен) и `/OC` потока вида.
+/// The `/OC` of an annotation (the layer is off) and the `/OC` of the appearance stream.
 pub fn oc() -> Input {
     let mut d = Doc::new();
     let ocg = d.add(b"<< /Type /OCG /Name (off) >>".to_vec());
@@ -549,7 +551,7 @@ pub fn oc() -> Input {
     d.build("")
 }
 
-/// Вид с повёрнутой `/Matrix`; страница с незакрытым `q` и `cm`.
+/// An appearance with a rotated `/Matrix`; a page with an unclosed `q` and `cm`.
 pub fn geom() -> Input {
     let mut d = Doc::with_content(b"q 2 0 0 2 0 0 cm 0 g 0 90 100 1 re f\n");
     let ap = d.add(stream(
@@ -568,7 +570,7 @@ pub fn geom() -> Input {
     d.build("")
 }
 
-/// `Square` под `Stamp`, пересекаются.
+/// A `Square` under a `Stamp`, they intersect.
 pub fn order() -> Input {
     let mut d = Doc::new();
     let (a1, a2) = (d.ap(1, ""), d.ap(2, ""));
@@ -591,8 +593,8 @@ pub fn order() -> Input {
     d.build("")
 }
 
-/// Всплывающие без родителя, с видом: 1 — без `/Open`, 2 — `/Open false`, 3 —
-/// `/Open true`, 4 — `/F 0 /Open true`; `skip` — каких нет.
+/// Popups without a parent, with an appearance: 1 without `/Open`, 2 `/Open false`, 3 `/Open true`,
+/// 4 `/F 0 /Open true`; `skip` is which ones are absent.
 pub fn popup_without(skip: &[u32]) -> Input {
     let mut d = Doc::new();
     for (k, extra) in [
@@ -623,7 +625,7 @@ pub fn popup() -> Input {
     popup_without(&[])
 }
 
-/// Пара «родитель — всплывающая» (`/Popup` и `/Parent` друг на друга).
+/// A 'parent, popup' pair (`/Popup` and `/Parent` pointing at each other).
 fn pair(d: &mut Doc, parent: &str, k_parent: u32, k_popup: u32, extra: &str) {
     let pop = d.reserve();
     let ap = d.ap(k_parent, "");
@@ -656,8 +658,8 @@ fn pair(d: &mut Doc, parent: &str, k_parent: u32, k_popup: u32, extra: &str) {
     });
 }
 
-/// Пары: 5–6 — `Polygon` (вне D); 7–8 — `Square`; 10–11 — `Text`; 9 — `Unknown1` с
-/// `/F 5`. Порядок `/Annots`: родитель, всплывающая.
+/// Pairs: 5–6 is `Polygon` (outside D); 7–8 `Square`; 10–11 `Text`; 9 `Unknown1` with `/F 5`. The
+/// `/Annots` order: the parent, the popup.
 pub fn pairs() -> Input {
     let mut d = Doc::new();
     pair(&mut d, "Polygon", 5, 6, "/Vertices [0 0 1 1 2 0]");
@@ -676,15 +678,15 @@ pub fn pairs() -> Input {
     d.build("")
 }
 
-/// `/AcroForm << /Fields [] >>`, виджетов и аннотаций нет.
+/// `/AcroForm << /Fields [] >>`, no widgets and no annotations.
 pub fn acro() -> Input {
     let mut d = Doc::new();
     d.cat_extra = String::from("/AcroForm << /Fields [] >>");
     d.build("")
 }
 
-/// 12 — `Square` с `/Rect` нулевой ширины; 13 — `/BBox` нулевой ширины. `skip` — каких
-/// нет.
+/// 12 is a `Square` with a `/Rect` of zero width; 13 has a `/BBox` of zero width. `skip` is which
+/// ones are absent.
 pub fn zero_without(skip: &[u32]) -> Input {
     let mut d = Doc::new();
     if !skip.contains(&12) {

@@ -1,25 +1,25 @@
-//! Стенд записи (бриф S1-25, A4, A5, A8, A9). Виды и замеры дописывания (`incremental`,
-//! `probe-incremental`, `million-incremental`, `big-200` дописыванием) — пример продукта
-//! `pdfe-incremental` `incremental_stand` (бриф S1-51, Т1).
+//! The write stand (brief S1-25, A4, A5, A8, A9). The kinds and measurements of appending
+//! (`incremental`, `probe-incremental`, `million-incremental`, `big-200` by appending) are the
+//! product example `pdfe-incremental` `incremental_stand` (brief S1-51, T1).
 //!
-//! Запуск: `cargo run --release -p ifpdf-cos --example save_stand -- <список> <виды>
-//! --out <папка> [--gs] [--classes <corpus.csv S1-10>]`.
-//! - список — строки «путь»; файлы из `corpus-private/prod/` подписываются `prod-N`: у
-//!   них в CSV только коды, классы, числа и равенство — без текстов ошибок, причин gs и
-//!   текста страниц;
-//! - виды через запятую (см. [`Kind`]); строка на файл и вид — в `<папка>/<вид>.csv`
-//!   сразу после файла, готовые файлы пропускаются (стенд возобновляемый);
-//! - `--gs` — чужие читатели (A5): класс gs выхода (правила `gs_stand`), отрисовка
-//!   `png16m` 36 dpi по страницам и `pdftotext`; итоги входов и выходов — в
-//!   `<папка>/gs_in.csv` и `gs_out.csv` (выходы — по SHA-256 байтов). Внешние программы —
-//!   по одному процессу, с пределом времени;
-//! - `--bombs <имя>` — замер A8 одного случая (время; пик памяти — `/usr/bin/time -l`).
+//! Run: `cargo run --release -p ifpdf-cos --example save_stand -- <list> <kinds> --out <folder>
+//! [--gs] [--classes <corpus.csv S1-10>]`.
+//! - list — lines 'path'; files from `corpus-private/prod/` are signed `prod-N`: for them the CSV
+//!   has only codes, classes, numbers and equality — no error texts, gs reasons or page text;
+//! - kinds separated by commas (see [`Kind`]); a line per file and kind goes to
+//!   `<folder>/<kind>.csv` right after the file, finished files are skipped (the stand is
+//!   resumable);
+//! - `--gs` — foreign readers (A5): the gs class of the output (rules of `gs_stand`), rendering
+//!   `png16m` at 36 dpi per page and `pdftotext`; the results of inputs and outputs go to
+//!   `<folder>/gs_in.csv` and `gs_out.csv` (outputs by the SHA-256 of the bytes). External programs
+//!   run one process at a time, with a time limit;
+//! - `--bombs <name>` — the A8 measurement of one case (time; memory peak — `/usr/bin/time -l`).
 //!
-//! Сводка — в stderr.
+//! The summary goes to stderr.
 //!
-//! `--out <папка>` is required (S1-82): the stand has no default output folder; without
-//! it or without its value — the usage line and exit code 2, nothing written. `--bombs`
-//! needs no `--out`. The former layout — `--out <main checkout>/corpus-private/s125`.
+//! `--out <folder>` is required (S1-82): the stand has no default output folder; without it or
+//! without its value — the usage line and exit code 2, nothing written. `--bombs` needs no `--out`.
+//! The former layout — `--out <main checkout>/corpus-private/s125`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -39,28 +39,28 @@ mod gs_classes;
 
 const GS: &str = "/opt/homebrew/bin/gs";
 const PDFTOTEXT: &str = "/opt/homebrew/bin/pdftotext";
-/// Предел времени одного процесса gs или `pdftotext`.
+/// Time limit of one gs or `pdftotext` process.
 const TIMEOUT: Duration = Duration::from_secs(300);
 
-/// Вид записи стенда.
+/// Write kind of the stand.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind {
-    /// Полная `Classic` без правок.
+    /// Full `Classic` without edits.
     Classic,
-    /// «Переписать всё» (решение координатора п. 7): `edit` каждого живого объекта,
-    /// полная `Classic`.
+    /// 'Rewrite everything' (the coordinator's decision, item 7): `edit` of every live object, full
+    /// `Classic`.
     ClassicAll,
-    /// Полная `Auto` без правок.
+    /// Full `Auto` without edits.
     Auto,
-    /// Полная `Compact` без правок.
+    /// Full `Compact` without edits.
     Compact,
-    /// «Переписать всё», полная `Compact`.
+    /// 'Rewrite everything', full `Compact`.
     CompactAll,
-    /// Пробная правка A4 (`/PDFEProbe` в каталоге и новый поток `Plain`), полная `Auto`.
+    /// Trial edit A4 (`/PDFEProbe` in the catalog and a new `Plain` stream), full `Auto`.
     ProbeAuto,
 }
 
-/// Правка перед записью.
+/// Edit before writing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Edit {
     None,
@@ -265,7 +265,7 @@ fn main() {
     }
 }
 
-/// Подпись файла: у боевых — `prod-N`, у прочих — путь.
+/// File signature: `prod-N` for production files, the path for the others.
 fn label(path: &str) -> String {
     if path.contains("/corpus-private/prod/") {
         return Path::new(path)
@@ -280,7 +280,7 @@ fn private(label: &str) -> bool {
     label.starts_with("prod-")
 }
 
-/// Подписи файлов, уже записанных в CSV вида.
+/// Signatures of files already written to the CSV of the kind.
 fn labels_in(path: &Path) -> BTreeSet<String> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return BTreeSet::new();
@@ -291,7 +291,7 @@ fn labels_in(path: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// Дописать строку CSV (с заголовком у нового файла) и сбросить на диск.
+/// Append a CSV row (with a header for a new file) and flush to disk.
 fn append(path: &Path, fields: &[String]) {
     let fresh = !path.exists();
     let mut text = String::new();
@@ -313,8 +313,8 @@ fn append(path: &Path, fields: &[String]) {
     }
 }
 
-/// Строка CSV по RFC 4180: поля с запятой, `;`, кавычкой или переводом строки — в
-/// кавычках, кавычка удваивается; конец записи — CRLF.
+/// A CSV row by RFC 4180: fields with a comma, `;`, a quote or a line break are in quotes, a quote
+/// is doubled; the end of a record is CRLF.
 fn csv_row(out: &mut String, fields: &[String]) {
     let quoted = fields
         .iter()
@@ -329,7 +329,7 @@ fn csv_row(out: &mut String, fields: &[String]) {
     let _ = write!(out, "{}\r\n", quoted.join(","));
 }
 
-/// Разбор одной строки CSV (RFC 4180, без переводов строк внутри полей).
+/// Parse one CSV row (RFC 4180, no line breaks inside fields).
 fn parse_csv(line: &str) -> Vec<String> {
     let mut fields = Vec::new();
     let mut field = String::new();
@@ -351,7 +351,7 @@ fn parse_csv(line: &str) -> Vec<String> {
     fields
 }
 
-/// Итог файла и вида.
+/// Result of a file and kind.
 #[derive(Default)]
 struct Row {
     source: String,
@@ -375,7 +375,7 @@ struct Row {
     compared: String,
     deterministic: &'static str,
     idempotent: &'static str,
-    /// У входа есть /ID — массив двух строк (прямой или по ссылке).
+    /// The input has /ID — an array of two strings (direct or by reference).
     id: bool,
     save_time: Duration,
     read_time: Duration,
@@ -419,7 +419,7 @@ impl Row {
     }
 }
 
-/// Сводка вида.
+/// Summary of the kind.
 #[derive(Default)]
 struct Totals {
     files: usize,
@@ -461,7 +461,7 @@ impl std::fmt::Display for Totals {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "файлов {}, записано {}, отказов {}, сверка не прошла {}, выход/вход {:.4}, запись {:.3} с (самая долгая {:.3} с), open+get {:.3} с, линеаризация отброшена у {}, pdf.linearization {}",
+            "files {}, written {}, refusals {}, check failed {}, output/input {:.4}, write {:.3} s (longest {:.3} s), open+get {:.3} s, linearization dropped for {}, pdf.linearization {}",
             self.files,
             self.written,
             self.refused,
@@ -476,7 +476,7 @@ impl std::fmt::Display for Totals {
     }
 }
 
-/// Время `open` и `get` всех живых (A9: отношение записи к чтению).
+/// Time of `open` and `get` of all live entries (A9: the ratio of writing to reading).
 fn open_and_get(bytes: &[u8]) -> Duration {
     let started = Instant::now();
     let Ok(file) = File::open(Bytes::from(bytes.to_vec()), &Limits::default()) else {
@@ -500,7 +500,7 @@ fn live(file: &File) -> Vec<ObjId> {
         .collect()
 }
 
-/// Запись одного файла одним видом и проверки A4 (и A5 с `--gs`).
+/// Writing one file in one kind and the checks of A4 (and A5 with `--gs`).
 fn run(kind: Kind, bytes: &[u8], label: &str, readers: Option<&mut Readers>, out: &Path) -> Row {
     let mut row = Row {
         input_bytes: bytes.len(),
@@ -591,9 +591,10 @@ fn run(kind: Kind, bytes: &[u8], label: &str, readers: Option<&mut Readers>, out
         }
     };
     row.output_size = output.index().size;
-    // В «переписать всё» отброшенное не проверяется: правленые кандидаты пишутся.
+    // In 'rewrite everything' what is dropped is not checked: edited candidates are written.
     let checked = compare::compare(&store, &output, &missing).and_then(|report: Report| {
-        // Classic без правок — /Size входа; Compact — плюс контейнеры и поток xref.
+        // Classic without edits — /Size of the input; Compact — plus the containers and the xref
+        // stream.
         let expected = match saved.summary.layout {
             Layout::Compact => row.input_size as usize + saved.summary.object_streams + 1,
             _ => row.input_size as usize,
@@ -604,7 +605,7 @@ fn run(kind: Kind, bytes: &[u8], label: &str, readers: Option<&mut Readers>, out
                 output.index().size
             ));
         }
-        // Первая часть /ID — исходная, если она была (Р6).
+        // The first part of /ID is the original one, if there was one (R6).
         if let Some(first) = &input_id
             && first_id(&output).as_ref() != Some(first)
         {
@@ -630,7 +631,7 @@ fn run(kind: Kind, bytes: &[u8], label: &str, readers: Option<&mut Readers>, out
             };
         }
     }
-    // Детерминизм: та же запись — те же байты; Classic без правок — идемпотентна.
+    // Determinism: the same writing gives the same bytes; Classic without edits is idempotent.
     row.deterministic = match store.save(&options) {
         Ok(again) if again.bytes == saved.bytes => "да",
         _ => "нет",
@@ -650,7 +651,7 @@ fn run(kind: Kind, bytes: &[u8], label: &str, readers: Option<&mut Readers>, out
     row
 }
 
-/// Первая строка `/ID` трейлера: массив двух строк, прямой или по ссылке.
+/// The first `/ID` row of the trailer: an array of two strings, direct or by reference.
 fn first_id(file: &File) -> Option<Vec<u8>> {
     let resolved = match file.trailer().get(b"ID")? {
         Object::Ref(id) => match file.get(*id).ok().flatten()?.body.clone() {
@@ -668,17 +669,17 @@ fn first_id(file: &File) -> Option<Vec<u8>> {
     }
 }
 
-/// Чужие читатели (A5): gs и `pdftotext`, по одному процессу.
+/// Foreign readers (A5): gs and `pdftotext`, one process at a time.
 struct Readers {
-    /// Класс gs входа из `S1-10/corpus.csv`: подпись → класс.
+    /// The gs class of the input from `S1-10/corpus.csv`: signature → class.
     classes: BTreeMap<String, String>,
     inputs: Cache,
     outputs: Cache,
-    /// Устройство отрисовки: `png16m`, если PNG gs детерминирован, иначе `ppmraw`.
+    /// Rendering device: `png16m` if the gs PNG is deterministic, otherwise `ppmraw`.
     device: &'static str,
 }
 
-/// Итоги чужих читателей одного файла: класс gs, причины, отрисовка, текст.
+/// Results of the foreign readers for one file: gs class, reasons, rendering, text.
 #[derive(Clone, Default)]
 struct Seen {
     class: String,
@@ -687,7 +688,7 @@ struct Seen {
     text: String,
 }
 
-/// Кеш итогов в CSV: ключ → итоги.
+/// Cache of results in the CSV: key → results.
 struct Cache {
     path: PathBuf,
     rows: BTreeMap<String, Seen>,
@@ -753,7 +754,7 @@ impl Readers {
             }
         }
         let device = png_deterministic(&args.out, paths);
-        eprintln!("отрисовка: {device}");
+        eprintln!("render: {device}");
         Self {
             classes,
             inputs: Cache::load(args.out.join("gs_in.csv")),
@@ -762,7 +763,8 @@ impl Readers {
         }
     }
 
-    /// Итоги чужих читателей входа и выхода; в строку — классы и равенство.
+    /// Results of the foreign readers for the input and the output; the row gets classes and
+    /// equality.
     fn compare(&mut self, label: &str, input: &[u8], output: &[u8], out: &Path, row: &mut Row) {
         let tmp = out.join("tmp");
         let seen_in = match self.inputs.rows.get(label) {
@@ -824,7 +826,7 @@ fn short(render: &str) -> String {
     format!("код {code}, страниц {pages}")
 }
 
-/// Класс gs, отрисовка и текст файла `path`.
+/// The gs class, rendering and text of the file `path`.
 fn observe(path: &Path, tmp: &Path, device: &'static str) -> Seen {
     let target = path.to_string_lossy().into_owned();
     let (class, reasons) = gs_classes::ghostscript_with(&target, |file, no_annots| {
@@ -844,7 +846,7 @@ fn observe(path: &Path, tmp: &Path, device: &'static str) -> Seen {
     }
 }
 
-/// Отрисовка gs 36 dpi: код выхода и SHA-256 каждой страницы по порядку.
+/// gs rendering at 36 dpi: exit code and SHA-256 of every page in order.
 fn render(path: &Path, tmp: &Path, device: &'static str) -> String {
     let pages = tmp.join("pages");
     let _ = std::fs::remove_dir_all(&pages);
@@ -885,7 +887,7 @@ fn render(path: &Path, tmp: &Path, device: &'static str) -> String {
     result
 }
 
-/// `pdftotext -enc UTF-8 <файл> -`: код выхода и SHA-256 текста.
+/// `pdftotext -enc UTF-8 <file> -`: exit code and SHA-256 of the text.
 fn text(path: &Path, tmp: &Path) -> String {
     let mut command = Command::new(PDFTOTEXT);
     command.args(["-enc", "UTF-8"]).arg(path).arg("-");
@@ -895,7 +897,7 @@ fn text(path: &Path, tmp: &Path) -> String {
     }
 }
 
-/// Запуск с пределом времени; вывод — через файлы, без риска заполнить канал.
+/// A run with a time limit; the output goes through files, with no risk of filling the pipe.
 fn run_limited(command: &mut Command, tmp: &Path) -> Option<(i32, Vec<u8>, Vec<u8>)> {
     let stdout_path = tmp.join("stdout");
     let stderr_path = tmp.join("stderr");
@@ -927,7 +929,7 @@ fn run_limited(command: &mut Command, tmp: &Path) -> Option<(i32, Vec<u8>, Vec<u
     ))
 }
 
-/// Детерминизм PNG gs: первые 5 файлов списка рисуются дважды (бриф, A5).
+/// Determinism of the gs PNG: the first 5 files of the list are drawn twice (brief, A5).
 fn png_deterministic(out: &Path, paths: &[&str]) -> &'static str {
     let tmp = out.join("tmp");
     for path in paths
@@ -938,7 +940,7 @@ fn png_deterministic(out: &Path, paths: &[&str]) -> &'static str {
         let first = render(Path::new(path), &tmp, "png16m");
         let second = render(Path::new(path), &tmp, "png16m");
         if first != second {
-            eprintln!("PNG gs не детерминирован: {path}");
+            eprintln!("gs PNG is not deterministic: {path}");
             return "ppmraw";
         }
     }
@@ -952,7 +954,8 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-/// Замеры A8 (release): время одного случая; пик памяти — снаружи (`/usr/bin/time -l`).
+/// A8 measurements (release): the time of one case; the memory peak is measured outside
+/// (`/usr/bin/time -l`).
 fn bombs(name: &str) {
     let big = Limits {
         entries: 2_000_000,
@@ -964,14 +967,14 @@ fn bombs(name: &str) {
     let version = Version { major: 1, minor: 7 };
     let started = Instant::now();
     let report = match name {
-        // 10⁶ мелких объектов: полная Classic.
+        // 10⁶ small objects: full Classic.
         "million-classic" => {
             let store = million(&big, version);
             let built = started.elapsed();
-            // `PDFE_STAGE`: `store` — только сборка; `noverify` — запись без проверки Р14.
+            // `PDFE_STAGE`: `store` — assembly only; `noverify` — writing without the R14 check.
             let stage = std::env::var("PDFE_STAGE").unwrap_or_default();
             if stage == "store" {
-                return println!("{name}: собрано {:.3} с", built.as_secs_f64());
+                return println!("{name}: collected in {:.3} s", built.as_secs_f64());
             }
             let saved = store.save(&SaveOptions {
                 layout: Layout::Classic,
@@ -993,7 +996,7 @@ fn bombs(name: &str) {
                 saved.map_or(0, |saved| saved.bytes.len())
             )
         }
-        // Словарь из 10⁶ пар: put и запись.
+        // A dictionary of 10⁶ pairs: put and write.
         "dict-million" => {
             let mut store = Store::new(version, &big);
             let pairs = (0..1_000_000)
@@ -1013,14 +1016,14 @@ fn bombs(name: &str) {
                 ..SaveOptions::default()
             });
             format!(
-                "put {:.3} с ({}), запись {:.3} с ({})",
+                "put {:.3} s ({}), write {:.3} s ({})",
                 put.as_secs_f64(),
                 id.is_ok(),
                 (started.elapsed() - before).as_secs_f64(),
                 saved.is_ok()
             )
         }
-        // Цепочка из 10⁶ ссылок: strip_unreachable без переполнения стека.
+        // A chain of 10⁶ references: strip_unreachable without a stack overflow.
         "chain-million" => {
             let mut store = Store::new(version, &big);
             for number in 1..=1_000_000u32 {
@@ -1039,12 +1042,12 @@ fn bombs(name: &str) {
                 ..SaveOptions::default()
             });
             format!(
-                "strip и запись {:.3} с ({})",
+                "strip and write {:.3} s ({})",
                 (started.elapsed() - before).as_secs_f64(),
                 saved.map(|saved| saved.summary.rewritten).unwrap_or(0)
             )
         }
-        // Открыть файл `PDFE_LARGEST` с поднятыми пределами и прочитать все живые (`get`).
+        // Open the file `PDFE_LARGEST` with raised limits and read all live entries (`get`).
         "open-all" => {
             let path = std::env::var("PDFE_LARGEST").unwrap_or_default();
             let bytes = std::fs::read(&path).unwrap_or_default();
@@ -1068,14 +1071,14 @@ fn bombs(name: &str) {
                     .count()
             });
             format!(
-                "open {:.3} с, get {:.3} с ({:?})",
+                "open {:.3} s, get {:.3} s ({:?})",
                 open.as_secs_f64(),
                 (started.elapsed() - open).as_secs_f64(),
                 read.map_err(|error| error.to_string())
             )
         }
         "largest" => {
-            // Самый большой файл корпуса — путь в `PDFE_LARGEST`.
+            // The largest file of the corpus — the path is in `PDFE_LARGEST`.
             let path = std::env::var("PDFE_LARGEST").unwrap_or_default();
             let bytes = std::fs::read(&path).unwrap_or_default();
             let size = bytes.len();
@@ -1085,12 +1088,12 @@ fn bombs(name: &str) {
                 .map(Store::from_file)
                 .and_then(|store| store.save(&SaveOptions::default()));
             format!(
-                "вход {size} байт, запись {:.3} с ({})",
+                "input {size} bytes, write {:.3} s ({})",
                 (started.elapsed() - before).as_secs_f64(),
                 saved.map_or(0, |saved| saved.bytes.len())
             )
         }
-        // 10⁶ объектов: полная Compact.
+        // 10⁶ objects: full Compact.
         "million-compact" => {
             let store = million(&big, version);
             let built = started.elapsed();
@@ -1105,7 +1108,7 @@ fn bombs(name: &str) {
                 saved.map_or(0, |saved| saved.bytes.len())
             )
         }
-        // Синтетика 200 МиБ: поток содержимого 200 МиБ; полная запись с правкой.
+        // A 200 MiB synthetic: a 200 MiB content stream; a full write with an edit.
         "big-200" => {
             let data = vec![b' '; 200 << 20];
             let mut content = format!("<< /Length {} >>\nstream\n", data.len()).into_bytes();
@@ -1128,7 +1131,7 @@ fn bombs(name: &str) {
                     store.save(&options)
                 });
             format!(
-                "вход {size} байт, запись {:.3} с ({})",
+                "input {size} bytes, write {:.3} s ({})",
                 (started.elapsed() - before).as_secs_f64(),
                 result.map_or_else(
                     |error| error.to_string(),
@@ -1136,15 +1139,15 @@ fn bombs(name: &str) {
                 )
             )
         }
-        _ => format!("неизвестный замер {name}"),
+        _ => format!("unknown measurement {name}"),
     };
     println!(
-        "{name}: {report}; всего {:.3} с",
+        "{name}: {report}; total {:.3} s",
         started.elapsed().as_secs_f64()
     );
 }
 
-/// 10⁶ мелких объектов и каталог.
+/// 10⁶ small objects and a catalog.
 fn million(limits: &Limits, version: Version) -> Store {
     let mut store = Store::new(version, limits);
     let catalog = Dict::from_pairs(vec![(

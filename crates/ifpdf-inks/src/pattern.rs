@@ -19,9 +19,9 @@ pub fn split(text: &str) -> Result<Vec<Vec<u8>>, String> {
     text.split('*').map(ifpdf_info::name_bytes).collect()
 }
 
-/// Свёртка регистра (Р4): UTF-8 — `char::to_lowercase` по знакам; иначе — только ASCII.
-/// Вместе со свёрнутыми байтами — начало исходного знака каждого свёрнутого байта и
-/// длина исходника в конце.
+/// Case folding (R4): UTF-8 — `char::to_lowercase` by characters; otherwise — ASCII only. Together
+/// with the folded bytes — the start of the source character of each folded byte and the length of
+/// the source at the end.
 fn fold(bytes: &[u8]) -> (Vec<u8>, Vec<usize>) {
     let mut out = Vec::with_capacity(bytes.len());
     let mut origin = Vec::with_capacity(bytes.len() + 1);
@@ -89,8 +89,8 @@ impl Pattern {
             false => fold(name),
         };
         let spans = self.spans(&subject)?;
-        // Место в свёрнутом — в исходное: начало знака; середина свёртки знака — его
-        // конец (следующий знак).
+        // A position in the folded text → in the source: the start of the character; the middle of
+        // the fold of a character — its end (the next character).
         let back = |at: usize| -> usize {
             let start = origin.get(at).copied().unwrap_or(name.len());
             if at == 0 || origin.get(at.wrapping_sub(1)) != Some(&start) {
@@ -182,7 +182,7 @@ mod tests {
     use super::*;
 
     fn pattern(text: &str, case: bool) -> Pattern {
-        Pattern::new(split(text).expect("шаблон"), case)
+        Pattern::new(split(text).expect("pattern"), case)
     }
 
     #[test]
@@ -216,7 +216,7 @@ mod tests {
             pattern("я*", false).captures("ЯРКИЙ".as_bytes()),
             Some(vec!["РКИЙ".as_bytes().to_vec()])
         );
-        // `İ` → `i̇`: захват после `i` — весь знак, без половины свёртки.
+        // `İ` → `i̇`: a capture after `i` is the whole character, without half of the fold.
         assert_eq!(
             pattern("i*", false).captures("İX".as_bytes()),
             Some(vec![b"X".to_vec()])

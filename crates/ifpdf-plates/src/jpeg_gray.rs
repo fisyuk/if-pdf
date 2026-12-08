@@ -1,7 +1,7 @@
-//! JPEG серой пластины (бриф S1-16, Р9): `ifpdf_jpeg` (libjpeg-turbo 3.2.1, базовый,
-//! `islow`), `Pixels::Gray` с 255 − v, качество и плотность JFIF = dpi. Только 8 бит.
-//! Сжатие строками (бриф S1-36, Р5: `ifpdf_jpeg::Encoder`, те же байты, что сжатие целиком),
-//! выход — в приёмник файла с потолком страницы.
+//! JPEG of a grey plate (brief S1-16, R9): `ifpdf_jpeg` (libjpeg-turbo 3.2.1, baseline, `islow`),
+//! `Pixels::Gray` with 255 − v, the quality and the JFIF density = dpi. 8 bit only. Compression by
+//! rows (brief S1-36, R5: `ifpdf_jpeg::Encoder`, the same bytes as whole compression), the output —
+//! into the file sink with the page ceiling.
 
 use std::io::{Seek, Write};
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use crate::{Ink, PlateSpec};
 /// (`crates/ifpdf-jpeg/vendor/libjpeg-turbo-3.2.1/src/jmorecfg.h`, line 158).
 pub const JPEG_MAX_SIDE: u32 = 65_500;
 
-/// Строк в одном вызове кодера.
+/// Rows in one call of the encoder.
 const BLOCK_ROWS: usize = 64;
 
 /// Gray JPEG plate: the file holds 255 − v; `Empty` is white (255 everywhere).
@@ -58,7 +58,7 @@ pub fn jpeg_gray_with_icc(
     one_file(w, h, u32::from(dpi), vec![spec], &[ink], file, u64::MAX)
 }
 
-/// Сторона, dpi и качество.
+/// The side, dpi and quality.
 fn check(w: u32, h: u32, dpi: [f64; 2], quality: u8) -> Result<(), Error> {
     if w > JPEG_MAX_SIDE || h > JPEG_MAX_SIDE {
         return Err(Error::Size {
@@ -74,22 +74,23 @@ fn check(w: u32, h: u32, dpi: [f64; 2], quality: u8) -> Result<(), Error> {
     Ok(())
 }
 
-/// Файл JPEG в записи: строки копятся блоком и сжимаются, выход кодера — в приёмник.
+/// A JPEG file in a write: rows accumulate in a block and are compressed, the encoder output — into
+/// the sink.
 pub(crate) struct JpegFile<W> {
     encoder: Encoder,
     out: Out<W>,
     block: Vec<u8>,
     stride: usize,
-    /// Ydensity, которую ещё надо поставить в APP0, и начало файла, пока его меньше 18
-    /// байт (кодер отдаёт байты частями).
+    /// The Ydensity that still has to be put into APP0, and the start of the file while it is
+    /// shorter than 18 bytes (the encoder gives bytes in parts).
     ydensity: Option<(u16, Vec<u8>)>,
 }
 
 impl<W: Write + Seek> JpegFile<W> {
-    /// Плотность JFIF по осям — ⌊r + ½⌋, не больше 65 535 (бриф S1-78 П2а, п. 4): кодер
-    /// пишет Xdensity в обе оси, Ydensity ставится в начале файла до записи — байты 16–17
-    /// (14–15 — Xdensity), если за SOI идёт APP0 `JFIF\0`, иначе `Codec`. Profile `icc` —
-    /// APP2 markers after APP0 (brief S1-71 P2b, item 5).
+    /// The JFIF density per axis — ⌊r + ½⌋, not more than 65,535 (brief S1-78 P2a, item 4): the
+    /// encoder writes Xdensity to both axes, Ydensity is set at the start of the file before the
+    /// write — bytes 16–17 (14–15 — Xdensity), if SOI is followed by APP0 `JFIF\0`, otherwise
+    /// `Codec`. Profile `icc` — APP2 markers after APP0 (brief S1-71 P2b, item 5).
     pub(crate) fn start(
         out: Out<W>,
         (w, h): (u32, u32),
@@ -101,7 +102,7 @@ impl<W: Write + Seek> JpegFile<W> {
         let [x, y] = dpi.map(|r| (r + 0.5).floor().min(f64::from(u16::MAX)) as u16);
         let options = EncodeOptions {
             quality,
-            // У серого выборка не действует: компонент один, 1 × 1.
+            // For grey the sampling does not apply: one component, 1 × 1.
             subsampling: Subsampling::S420,
             ycc: None,
             dpi: Some(x),
@@ -153,8 +154,8 @@ impl<W: Write + Seek> JpegFile<W> {
         self.drain()
     }
 
-    /// Композит CMYK `jpegcmyk` (бриф S1-78, П1, п. 4): `Pixels::Cmyk` без YCC, все
-    /// компоненты 1 × 1, без JFIF и плотности; профиль — маркерами APP2 после APP14.
+    /// CMYK composite `jpegcmyk` (brief S1-78, P1, item 4): `Pixels::Cmyk` without YCC, all
+    /// components 1 × 1, without JFIF and density; the profile — by APP2 markers after APP14.
     pub(crate) fn start_cmyk(
         out: Out<W>,
         (w, h): (u32, u32),
@@ -182,13 +183,13 @@ impl<W: Write + Seek> JpegFile<W> {
         Ok(file)
     }
 
-    /// Строка в значениях файла.
+    /// A row in file values.
     pub(crate) fn row(&mut self, data: &[u8]) -> Result<(), Error> {
         if self.block.capacity() == 0 {
             self.block
                 .try_reserve_exact(self.stride.saturating_mul(BLOCK_ROWS))
-                // Не потолок выхода: нехватка памяти — ошибка кодера, как у полос TIFF
-                // (ревью диффа посадки 2 S1-36, М2).
+                // Not the output ceiling: lack of memory is an encoder error, as for TIFF strips
+                // (diff review of part 2 of S1-36, M2).
                 .map_err(|_| Error::Codec("no memory for the JPEG row block".into()))?;
         }
         self.block.extend_from_slice(data);

@@ -1,7 +1,7 @@
-//! A10 брифа S1-43: `info` с вычислителем эквивалента (`order` = порядок пластин
-//! `separate`, `definitions`, `equivalent` = эквиваленту пластины рендера); A9 (детерминизм
-//! в процессе) — у продукта (`pdfe-ink-manager/tests/data.rs`), детерминизм перевода —
-//! `convert_images.rs`.
+//! A10 of brief S1-43: `info` with the equivalent evaluator (`order` = the order of the `separate`
+//! plates, `definitions`, `equivalent` = the equivalent of the renderer plate); A9 (determinism in
+//! a process) — in the product (`pdfe-ink-manager/tests/data.rs`), the determinism of the
+//! conversion — `convert_images.rs`.
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
 mod support;
@@ -11,9 +11,8 @@ use ifpdf_info::{DefSource, Limits, info_with};
 use ifpdf_render::{Options, render};
 use support::*;
 
-/// Две страницы: B, затем A (стр. 1), C (стр. 2); A — DeviceCMYK, B — DeviceGray, C —
-/// Lab; X — только в непечатной аннотации, U — только в неиспользуемом ресурсе, H —
-/// только ключом полутона типа 5.
+/// Two pages: B, then A (p. 1), C (p. 2); A — DeviceCMYK, B — DeviceGray, C — Lab; X — only in a
+/// non-printing annotation, U — only in an unused resource, H — only by a type 5 halftone key.
 fn sample() -> Vec<u8> {
     let first = "<</ColorSpace <</B [/Separation /B /DeviceGray 101 0 R] /A [/Separation /A /DeviceCMYK 100 0 R] \
         /U [/Separation /U /DeviceCMYK 100 0 R]>> \
@@ -66,8 +65,7 @@ fn sample() -> Vec<u8> {
     .bytes()
 }
 
-/// Порядок пластин `separate` по документу: первое появление имени, страница за
-/// страницей.
+/// Order of the `separate` plates by the document: the first appearance of the name, page by page.
 fn plate_order(bytes: &[u8]) -> Vec<String> {
     let mut order = Vec::new();
     for page in plates(bytes) {
@@ -86,7 +84,7 @@ fn a10_info_fields() {
     let doc = open(&bytes);
     let report = info_with(&doc, &Limits::default(), Some(ifpdf_inks::equivalent)).expect("info");
     let inks = &report.data.inks;
-    // `order` — порядок пластин `separate` (процессные 1–4 всегда).
+    // `order` — the order of the `separate` plates (process 1–4 always).
     let mut by_order: Vec<(u32, String)> = inks
         .iter()
         .map(|ink| (ink.order, ink.name.clone()))
@@ -99,7 +97,7 @@ fn a10_info_fields() {
     let ordered: Vec<String> = by_order.into_iter().map(|(_, name)| name).collect();
     assert_eq!(ordered, plates);
     assert_eq!(ordered, ["B", "A", "C"]);
-    // Определения: A — два (DeviceCMYK на стр. 1, DeviceGray на стр. 2).
+    // Definitions: A — two (DeviceCMYK on p. 1, DeviceGray on p. 2).
     let a = inks.iter().find(|ink| ink.name == "A").expect("A");
     let defs: Vec<_> = a
         .definitions
@@ -138,7 +136,7 @@ fn a10_info_fields() {
         ),
         ("Lab", None)
     );
-    // Без крючка — `null`.
+    // Without a hook — `null`.
     let plain = info_with(&doc, &Limits::default(), None).expect("info");
     assert!(
         plain
@@ -150,14 +148,14 @@ fn a10_info_fields() {
     );
 }
 
-/// Эквивалент `definitions` = эквиваленту пластины рендера (frac 0…32760).
+/// The equivalent of `definitions` = the equivalent of the renderer plate (frac 0…32760).
 #[test]
 fn a10_equivalent_matches_render() {
     let bytes = sample();
     let doc = open(&bytes);
     let report = info_with(&doc, &Limits::default(), Some(ifpdf_inks::equivalent)).expect("info");
-    let page = doc.page(1).expect("стр.").expect("стр.");
-    let rendered = render(&doc, &page, &Options::new(72)).expect("рендер");
+    let page = doc.page(1).expect("page").expect("page");
+    let rendered = render(&doc, &page, &Options::new(72)).expect("render");
     let mut checked = 0;
     for plane in &rendered.plates.planes {
         let name = ifpdf_info::name(plane.name.as_bytes());
@@ -170,9 +168,9 @@ fn a10_equivalent_matches_render() {
         let Some(ours) = def.equivalent else { continue };
         for (value, frac) in ours.iter().zip(frac) {
             let diff = (value * 32760.0 - f64::from(frac)).abs();
-            assert!(diff <= 2.0, "{name}: {ours:?} против {frac:?}");
+            assert!(diff <= 2.0, "{name}: {ours:?} against {frac:?}");
         }
         checked += 1;
     }
-    assert_eq!(checked, 2, "A и B");
+    assert_eq!(checked, 2, "A and B");
 }

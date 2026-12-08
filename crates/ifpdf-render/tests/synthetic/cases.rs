@@ -1,23 +1,23 @@
-//! Случаи синтетики A3 (бриф S1-14): `research/21` §9.3, входы `research/22` §15
-//! (обводка — «совпал» с S1-24, Р12), свои семейства Г, К, З, О. Диапазоны, зёрна и число
-//! случаев каждого семейства — здесь; правка после первой сверки с gs — строкой в
-//! `result.md` (бриф A3, «Синтетику нельзя подогнать»).
+//! The cases of the A3 synthetics (brief S1-14): `research/21` §9.3, the inputs of `research/22`
+//! §15 (the stroke is 'matched' since S1-24, R12), own families G, K, Z, O. The ranges, seeds and
+//! the number of cases of each family are here; a fix after the first comparison with gs is a row
+//! in `result.md` (brief A3, 'The synthetics must not be fitted').
 
 use ifpdf_model::BoxKind;
 
 use crate::common::{GREY, Lcg, Pdf, component_for, fmt, stream};
 
-/// Ожидание случая.
+/// The expectation of a case.
 #[derive(Clone, Debug)]
 pub enum Expect {
-    /// «Совпал» с gs, `missing() == []`.
+    /// 'Matched' with gs, `missing() == []`.
     Match,
-    /// Отказ `NotReady`, в списке — метка задачи.
+    /// The refusal `NotReady`, the list holds the label of the task.
     NotReady(&'static str),
-    /// Отношение (Р4): те же пластины, что у входа, заранее обрезанного тестом.
+    /// A relation (R4): the same planes as the input cut beforehand by the test.
     Relation(Vec<u8>),
-    /// Известное расхождение с gs без равносильного входа (S1-24: стандарт сильнее gs,
-    /// решение Ильи 2026-11-29): рендер без отказа, обводка сосчитана в
+    /// A known difference from gs without an equivalent input (S1-24: the standard wins over gs,
+    /// Ilya's decision of 2026-11-29): a render without refusal, the stroke is counted in
     /// `Spent::stroke_gs_differs`.
     Standard,
 }
@@ -29,12 +29,12 @@ pub struct Case {
     pub dpis: Vec<u32>,
     pub page_box: BoxKind,
     pub expect: Expect,
-    /// Случаи одной группы дают одни пластины (у gs и у нас): BBox формы, `re W n`,
-    /// `m l l l h W n`; `/Matrix` и `cm`.
+    /// The cases of one group give the same planes (for gs and for us): the BBox of a form, `re W
+    /// n`, `m l l l h W n`; `/Matrix` and `cm`.
     pub group: Option<String>,
 }
 
-/// Четыре разрешения — только у страниц не больше 100 × 100 pt (бриф A3).
+/// Four resolutions only for pages of at most 100 × 100 pt (brief A3).
 const DPIS: [u32; 4] = [72, 150, 300, 600];
 
 fn dpis(own: u32, small: bool) -> Vec<u32> {
@@ -58,7 +58,7 @@ fn case(name: impl Into<String>, pdf: &Pdf, dpis: Vec<u32>, expect: Expect) -> C
     }
 }
 
-/// Все случаи по порядку: §9.3, обводка, Г, К, З, О, Ч.
+/// All cases in order: §9.3, stroke, G, K, Z, O, Ch.
 pub fn all() -> Vec<Case> {
     let mut cases = research21();
     cases.extend(research22());
@@ -91,7 +91,7 @@ pub fn far21(name: &str) -> bool {
     clipped21(name.trim_end_matches("-far")).is_some()
 }
 
-/// Ключи страницы и ресурсы из столбца «ключи» таблицы §9.3.
+/// The page keys and resources from the column 'keys' of the table §9.3.
 fn keys21(extra: &str, pdf: &mut Pdf) {
     if let Some(fl) = extra.strip_prefix("/FL ") {
         pdf.resources = format!("/ExtGState << /G0 << /FL {fl} >> >>");
@@ -101,7 +101,7 @@ fn keys21(extra: &str, pdf: &mut Pdf) {
     }
 }
 
-/// Наибольшая |координата| пути содержимого, pt.
+/// The largest |coordinate| of the path of the content, pt.
 fn max_coordinate(content: &str) -> f64 {
     content
         .split_whitespace()
@@ -109,7 +109,7 @@ fn max_coordinate(content: &str) -> f64 {
         .fold(0.0, |m, v| m.max(v.abs()))
 }
 
-/// Тот же путь, обрезанный тестом рамкой ±10⁶ pt (Р4, A2): C01, C02, C03, C05.
+/// The same path cut by the test to the box ±10⁶ pt (R4, A2): C01, C02, C03, C05.
 fn clipped21(name: &str) -> Option<&'static str> {
     Some(match name {
         "C01" => "0 0 m 1000000 0 l 1000000 10 l 0 10 l h f",
@@ -124,7 +124,7 @@ fn research21() -> Vec<Case> {
     for line in CASES21.lines().filter(|l| !l.starts_with('#')) {
         let cols: Vec<&str> = line.split('\t').collect();
         let [name, media, dpi, extra, content, _] = cols[..] else {
-            panic!("строка cases21: {line}")
+            panic!("row of cases21: {line}")
         };
         let own: u32 = dpi.parse().unwrap();
         let mut pdf = Pdf::new(media, &format!("0 0 0 1 k {content}"));
@@ -134,11 +134,12 @@ fn research21() -> Vec<Case> {
         let list = dpis(own, small);
         match name {
             "C04" | "D13" => cases.push(case(name, &pdf, vec![own], Expect::NotReady("Ilya"))),
-            // H26 (DeviceRGB) — R5: рисует S1-15 (ожидание сменено по A1 брифа S1-15).
+            // H26 (DeviceRGB) is R5: S1-15 draws it (the expectation changed by A1 of the S1-15
+            // brief).
             "H26" => cases.push(case(name, &pdf, vec![own], Expect::Match)),
             _ => {
                 if let Some(short) = clipped21(name) {
-                    // Где координата за 2²³ px при этом разрешении — отношением.
+                    // Where the coordinate is beyond 2²³ px at this resolution: by a relation.
                     let far = max_coordinate(content);
                     let (beyond, inside): (Vec<u32>, Vec<u32>) = list
                         .iter()
@@ -165,15 +166,15 @@ fn research21() -> Vec<Case> {
     cases
 }
 
-/// Итог таблицы `research/21` §9.3 при своём разрешении: имя, вход, разрешение, итог
-/// (A3: свой рендер его повторяет, иначе описание и gs разошлись). Без случаев с
-/// ожиданием `NotReady` и с координатой за 2²³ px при своём разрешении.
+/// The result of the table `research/21` §9.3 at its own resolution: name, input, resolution,
+/// result (A3: the own render repeats it, otherwise the description and gs differ). Without cases
+/// with the expectation `NotReady` and with a coordinate beyond 2²³ px at their own resolution.
 pub fn table21() -> Vec<(String, Vec<u8>, u32, String)> {
     let mut rows = Vec::new();
     for line in CASES21.lines().filter(|l| !l.starts_with('#')) {
         let cols: Vec<&str> = line.split('\t').collect();
         let [name, media, dpi, extra, content, outcome] = cols[..] else {
-            panic!("строка cases21: {line}")
+            panic!("row of cases21: {line}")
         };
         let dpi: u32 = dpi.parse().unwrap();
         if matches!(name, "C04" | "D13" | "H26")
@@ -189,29 +190,29 @@ pub fn table21() -> Vec<(String, Vec<u8>, u32, String)> {
     rows
 }
 
-/// Случаи §15 с жалобой gs на операторы линии (бриф S1-24, Р10 пп. 4, 5).
+/// The §15 cases with a gs complaint about line operators (brief S1-24, R10 items 4, 5).
 pub const REPAIRS22: [&str; 6] = ["В14", "В15", "Г23", "Ж15", "Ж16", "Ж17"];
 
-/// Случаи §15 с тонкой ненулевой обводкой при своём разрешении: по ISO 32000-1 §10.6.4 —
-/// каждый задетый пиксель, у gs — тонкий путь (ответ координатора S1-24 2026-11-29). Здесь
-/// — счёт `stroke_gs_differs`; рисунок сверяют с gs на контуре кусков заливкой
-/// `tests/stroke.rs` (S1-24: `S-<имя>` при 72 и 300 dpi) и `ifpdf-raster`
-/// `tests/stroke_table.rs` (при своём разрешении).
+/// The §15 cases with a thin non-zero stroke at their own resolution: by ISO 32000-1 §10.6.4 every
+/// touched pixel, in gs a thin path (the coordinator's answer of S1-24, 2026-11-29). Here is the
+/// count `stroke_gs_differs`; the drawing is compared with gs on the contour of the pieces by a
+/// fill in `tests/stroke.rs` (S1-24: `S-<name>` at 72 and 300 dpi) and in `ifpdf-raster`
+/// `tests/stroke_table.rs` (at their own resolution).
 const THIN22: [&str; 18] = [
     "А18", "А19", "А21", "А22", "А24", "А25", "А27", "А28", "А30", "А36", "З8", "И3", "И5", "И6",
     "И11", "Г25", "Г26", "И16",
 ];
 
-/// Случаи §15, где S1-24 рисует по стандарту, а gs иначе (решение Ильи 2026-11-29
-/// «стандарт сильнее gs»; `docs/tasks/S1-24/measurements.md` §8): замена в потоке,
-/// дающая равносильный вход (у gs на нём — рисунок стандарта), или `None`. Случай
-/// сверяется отношением со своим равносильным входом, а тот — с gs (`S-<имя>-равн`).
+/// The §15 cases where S1-24 draws by the standard and gs otherwise (Ilya's decision of 2026-11-29
+/// 'the standard wins over gs'; `docs/tasks/S1-24/measurements.md` §8): a replacement in the stream
+/// giving an equivalent input (on which gs draws the drawing of the standard), or `None`. The case
+/// is compared by a relation with its own equivalent input, and that one with gs (`S-<name>-ravn`).
 ///
-/// Полоса √2 предела среза — как у gs (ревью диффа шагов 4–5, решение координатора п. 3):
-/// Г9 и Г10 — «совпал» с gs напрямую.
+/// The √2 band of the bevel limit is as in gs (diff review of steps 4–5, the coordinator's decision
+/// item 3): G9 and G10 are 'matched' with gs directly.
 const STANDARD22: [(&str, Option<(&str, &str)>); 7] = [
-    // §8.4.3.6: пунктир мельче порога gs (research/22 §10.2) — штрихи; вход — штрихи
-    // подпутями.
+    // §8.4.3.6: a dash finer than the gs threshold (research/22 §10.2) gives strokes; the input is
+    // the strokes as subpaths.
     (
         "Ж23",
         Some((
@@ -244,39 +245,40 @@ const STANDARD22: [(&str, Option<(&str, &str)>); 7] = [
              10 l",
         )),
     ),
-    // §8.4.3.6: массив по порядку; у gs после промежутка a[0] на вершине — a[0] вместо
-    // a[1] (research/22 §10.3 п. 4). Вход — тот же массив дважды.
+    // §8.4.3.6: the array in order; in gs after a gap a[0] at a vertex it is a[0] instead of a[1]
+    // (research/22 §10.3 item 4). The input is the same array twice.
     ("Ж41", Some(("[2 1 3] 0 d", "[2 1 3 2 1 3] 0 d"))),
-    // §8.4.3.6: пунктир мельче порога gs при 300 dpi — штрихи, пиксели те же, что у
-    // сплошной gs (`ifpdf-raster` `stroke_table.rs` — «совпал» с gs; S1-24 `stroke.rs` —
-    // контур при 72 dpi): здесь счёт.
+    // §8.4.3.6: a dash finer than the gs threshold at 300 dpi gives strokes, the pixels are the
+    // same as for the gs solid line (`ifpdf-raster` `stroke_table.rs` is 'matched' with gs; S1-24
+    // `stroke.rs` is the contour at 72 dpi): here the count.
     ("Ж31", None),
-    // Мелкий пунктир при повороте: подпути штрихов на сетку `fixed` точно не ложатся.
+    // A fine dash on a rotation: the subpaths of the strokes do not lie exactly on the `fixed`
+    // grid.
     ("Ж49", None),
 ];
 
-/// Входы `research/22` §15 при своём разрешении — «совпал» с gs (бриф S1-24, Р12: до
-/// S1-24 — `NotReady` «R4 обводка (S1-24)»), кроме [`STANDARD22`].
+/// The inputs of `research/22` §15 at their own resolution are 'matched' with gs (brief S1-24, R12:
+/// before S1-24 it was `NotReady` 'R4 stroke (S1-24)'), except [`STANDARD22`].
 fn research22() -> Vec<Case> {
     let mut cases = Vec::new();
     for line in CASES22.lines().filter(|l| !l.starts_with('#')) {
         let cols: Vec<&str> = line.split('\t').collect();
         let [name, media, dpi, gstate, content] = cols[..] else {
-            panic!("строка cases22: {line}")
+            panic!("row of cases22: {line}")
         };
         let mut pdf = Pdf::new(media, content);
         if !gstate.is_empty() {
             pdf.resources = format!("/ExtGState << /G0 << {gstate} >> >>");
         }
-        // Жалоба gs (`J`, `j` вне кодов gs или дробный, `d` с отрицательным элементом или
-        // из нулей — «error executing PDF token», Г): «Илья» без «черновика» (решение
-        // 2026-11-27); в «черновике» их сверяет `tests/stroke.rs`.
+        // A gs complaint (`J`, `j` outside the gs codes or fractional, `d` with a negative element
+        // or of zeros: 'error executing PDF token', G): 'Ilya' without the 'draft' (decision of
+        // 2026-11-27); in the 'draft' they are compared by `tests/stroke.rs`.
         let standard = STANDARD22.iter().find(|(n, _)| *n == name);
         let dpi: u32 = dpi.parse().unwrap();
-        // Начальное `/SA` — `false` (ISO 32000-1, табл. 52); gs ниже 150 dpi включает
-        // подгонку сам (ответ координатора S1-24 2026-11-29): случай без `/SA` сверяется
-        // отношением с тем же потоком после явного `/SA false`, а тот — с gs
-        // (`S-<имя>-SA`).
+        // The initial `/SA` is `false` (ISO 32000-1, table 52); gs below 150 dpi turns the
+        // adjustment on itself (the coordinator's answer of S1-24, 2026-11-29): a case without
+        // `/SA` is compared by a relation with the same stream after an explicit `/SA false`, and
+        // that one with gs (`S-<name>-SA`).
         if !REPAIRS22.contains(&name) && !gstate.contains("/SA") && dpi < 150 {
             assert!(standard.is_none(), "{name}");
             let mut sa = pdf.clone();
@@ -305,7 +307,7 @@ fn research22() -> Vec<Case> {
         } else if let Some((_, change)) = standard {
             match change {
                 Some((from, to)) => {
-                    assert!(content.contains(from), "{name}: нет «{from}»");
+                    assert!(content.contains(from), "{name}: no '{from}'");
                     let mut other = pdf.clone();
                     other.content = content.replace(from, to).into_bytes();
                     cases.push(case(
@@ -328,10 +330,10 @@ fn research22() -> Vec<Case> {
     cases
 }
 
-// ---------- Г: геометрия ----------
+// ---------- G: geometry ----------
 
-/// Метки положения: несимметричные флажки сеткой от −60 до 460 pt через 40 pt и
-/// треугольник у начала координат.
+/// Position marks: asymmetric flags on a grid from −60 to 460 pt every 40 pt and a triangle at the
+/// origin.
 fn markers() -> String {
     let mut s = String::from("0 0 0 1 k ");
     for i in 0..14 {
@@ -363,8 +365,8 @@ fn box_name(b: BoxKind) -> &'static str {
 }
 
 fn geometry() -> Vec<Case> {
-    // Строки FACTS «Ghostscript: размер страницы по боксам»: MediaBox [0 0 200 100], если
-    // не сказано иное; ключи страницы, ключи `/Pages`, боксы рецепта.
+    // The rows of FACTS 'Ghostscript: page size by boxes': MediaBox [0 0 200 100] unless said
+    // otherwise; page keys, `/Pages` keys, the boxes of the recipe.
     let facts: [(&str, &str, &str, &str, &[BoxKind]); 14] = [
         (
             "bleed_beyond_crop",
@@ -481,7 +483,7 @@ fn geometry() -> Vec<Case> {
             k += 1;
         }
     }
-    // Малые страницы — при четырёх разрешениях.
+    // Small pages at four resolutions.
     let small: [(&str, &str, &str, BoxKind); 18] = [
         ("rotate-0", "0 0 100 60", "/Rotate 0", BoxKind::Media),
         ("rotate-90", "0 0 100 60", "/Rotate 90", BoxKind::Media),
@@ -547,9 +549,9 @@ fn geometry() -> Vec<Case> {
     cases
 }
 
-// ---------- К: квантование ----------
+// ---------- K: quantisation ----------
 
-/// Рампа: 65 536 клеток 1 × 1 pt страницы 256 × 256 pt, клетка u — `prefix(u) x y 1 1 re f`.
+/// A ramp: 65 536 cells of 1 × 1 pt of a 256 × 256 pt page, cell u is `prefix(u) x y 1 1 re f`.
 fn ramp(prefix: impl Fn(&str) -> String, head: &str) -> String {
     let mut s = String::with_capacity(65536 * 40);
     s.push_str(head);
@@ -609,7 +611,7 @@ fn quantization() -> Vec<Case> {
         pdf.resources = intent_states();
         cases.push(case(format!("К-{name}"), &pdf, vec![72], Expect::Match));
     }
-    // `research/23` §10, G08–G19, G24, G25: клетка 10 × 10 pt.
+    // `research/23` §10, G08–G19, G24, G25: a cell of 10 × 10 pt.
     let g: [(&str, &str); 14] = [
         ("G08", "/Perceptual ri 0 g"),
         ("G09", "/Perceptual ri 0.003921569 g"),
@@ -636,12 +638,12 @@ fn quantization() -> Vec<Case> {
             Expect::Match,
         ));
     }
-    // G20–G23: путь C (запасное DeviceGray, Indexed, ICCBased) — R5, рисует S1-15
-    // (ожидание сменено по A1 брифа S1-15). G23 — ICCBased с профилем `gray` набора,
-    // как G23 `research/23` §10; прежняя заглушка из 4 байт — битый профиль, жалоба gs
-    // (отказ по Р11 брифа S1-15) — отдельным случаем `К-icc-broken`: a profile the engine
-    // does not process gives way to its Device `/Alternate`, as gs paints it (S1-50 C7;
-    // ISO 32000-2 Table 65).
+    // G20–G23: path C (the fallback DeviceGray, Indexed, ICCBased) is R5, S1-15 draws it (the
+    // expectation changed by A1 of the S1-15 brief). G23 is ICCBased with the profile `gray` of the
+    // set, as G23 of `research/23` §10; the former 4-byte stub is a broken profile, a gs complaint
+    // (a refusal by R11 of the S1-15 brief), as a separate case `K-icc-broken`: a profile the
+    // engine does not process gives way to its Device `/Alternate`, as gs paints it (S1-50 C7; ISO
+    // 32000-2 Table 65).
     let lookup: String = (0..=255u8).map(|i| format!("{i:02x}")).collect();
     let spaces = format!(
         "/ColorSpace << /XG [/Separation /N /DeviceGray 5 0 R] \
@@ -672,7 +674,7 @@ fn quantization() -> Vec<Case> {
     pdf.resources = spaces.clone();
     pdf.objects = objects.clone();
     cases.push(case("К-icc-broken", &pdf, vec![72], Expect::Match));
-    // Значения вне [0, 1] и длинные дроби (§5.1).
+    // Values outside [0, 1] and long fractions (§5.1).
     let range = "-0.5 g 0 0 5 5 re f 1.5 g 5 0 5 5 re f \
                  -0.25 1.25 0.5 -1 k 0 5 5 5 re f 2 0 -3 0.999 k 5 5 5 5 re f";
     let pdf = Pdf::new("0 0 10 10", range);
@@ -682,7 +684,8 @@ fn quantization() -> Vec<Case> {
                 0.261715114 0.257824063 0.257839322 0.0039215 k 5 5 5 5 re f";
     let pdf = Pdf::new("0 0 10 10", long);
     cases.push(case("К-long", &pdf, dpis(72, true), Expect::Match));
-    // Повтор замера автора: полосы 1 × 4 pt, ряд `g` и ряд `0 0 0 (1 − g) k`, g = i/2000.
+    // A repeat of the author's measurement: bands of 1 × 4 pt, a row of `g` and a row of `0 0 0 (1
+    // − g) k`, g = i/2000.
     let mut strips = String::new();
     for i in 0..=2000 {
         let g = fmt(f64::from(i) / 2000.0);
@@ -693,7 +696,7 @@ fn quantization() -> Vec<Case> {
     }
     let pdf = Pdf::new("0 0 2001 8", &strips);
     cases.push(case("К-strips", &pdf, vec![72], Expect::Match));
-    // Заливка в Separation — R5 (вместо I04); рисует S1-15 (A1 брифа S1-15).
+    // A fill in Separation is R5 (instead of I04); S1-15 draws it (A1 of the S1-15 brief).
     let mut pdf = Pdf::new("0 0 10 10", "/S1 cs 1 scn 0 0 10 10 re f");
     pdf.resources = "/ColorSpace << /S1 [/Separation /Spot1 /DeviceCMYK \
                      << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1 >>] >>"
@@ -702,14 +705,14 @@ fn quantization() -> Vec<Case> {
     cases
 }
 
-// ---------- З: заливка ----------
+// ---------- Z: fill ----------
 
-/// Зерно семейства З; ещё одно зерно ревьюера диффа — `PDFE_RENDER_SEED` (бриф A3).
+/// The seed of the family Z; one more seed, the diff reviewer's, is `PDFE_RENDER_SEED` (brief A3).
 pub const FILL_SEED: u64 = 14;
-/// Зерно семейства О.
+/// The seed of the family O.
 pub const CLIP_SEED: u64 = 15;
 
-/// Многоугольник из `n` вершин в [lo, hi) pt: на сетке 1/256 или с 2–3 знаками.
+/// A polygon of `n` vertices in [lo, hi) pt: on a 1/256 grid or with 2–3 decimal places.
 fn polygon(rng: &mut Lcg, n: usize, lo: f64, hi: f64, grid: bool) -> String {
     let mut s = String::new();
     for i in 0..n {
@@ -724,7 +727,7 @@ fn polygon(rng: &mut Lcg, n: usize, lo: f64, hi: f64, grid: bool) -> String {
     s
 }
 
-/// Звезда {n/2}: самопересечения.
+/// A star {n/2}: self-intersections.
 fn star(rng: &mut Lcg, points: usize) -> String {
     let (cx, cy) = (15.0 + 30.0 * rng.unit(), 15.0 + 30.0 * rng.unit());
     let r = 8.0 + 20.0 * rng.unit();
@@ -745,7 +748,7 @@ fn star(rng: &mut Lcg, points: usize) -> String {
     s
 }
 
-/// Окружность радиуса r из четырёх кривых.
+/// A circle of radius r of four curves.
 fn circle(cx: f64, cy: f64, r: f64) -> String {
     let k = r * 0.5523;
     let p = |x: f64, y: f64| {
@@ -775,7 +778,7 @@ fn circle(cx: f64, cy: f64, r: f64) -> String {
 
 const C: &str = "1000000000 0 0 1000000000 0 0 cm ";
 
-/// Семейство З: 50 случаев на странице 60 × 60 pt при четырёх разрешениях.
+/// Family Z: 50 cases on a 60 × 60 pt page at four resolutions.
 pub fn fills(seed: u64, family: &str) -> Vec<Case> {
     let mut rng = Lcg(seed);
     let mut items: Vec<(String, String, String)> = Vec::new();
@@ -837,7 +840,8 @@ pub fn fills(seed: u64, family: &str) -> Vec<Case> {
     for (i, body) in zero.into_iter().enumerate() {
         items.push((format!("zero-{i}"), String::new(), body));
     }
-    // Кривые у порогов k (§3.2): высота 1,33203125 и 5,33203125 ± 1/256; `i` и `/FL`.
+    // Curves at the thresholds of k (§3.2): height 1.33203125 and 5.33203125 ± 1/256; `i` and
+    // `/FL`.
     let heights = ["31.33203125", "31.3359375", "35.33203125", "35.3359375"];
     for (i, h) in heights.iter().enumerate() {
         let x = rng.grid(2.0, 8.0);
@@ -897,10 +901,10 @@ pub fn fills(seed: u64, family: &str) -> Vec<Case> {
         }
         items.push((format!("long-{i}"), String::new(), format!("{body}h f")));
     }
-    // Огромная CTM: точки за ±2²³ px — у gs там зажим (`research/21` §1.5, «вне
-    // эталона»), у нас точная геометрия (Р4). Отношение — с путём, заранее обрезанным
-    // тестом рамкой ±10⁵ pt. Два треугольника решения координатора (вся страница и
-    // пусто, как у gs) — сверка с gs. Правка после первой сверки (`result.md`).
+    // A huge CTM: points beyond ±2²³ px: gs clamps there (`research/21` §1.5, 'outside the
+    // reference'), we have exact geometry (R4). A relation with the path cut beforehand by the test
+    // to the box ±10⁵ pt. Two triangles of the coordinator's decision (the whole page and empty, as
+    // in gs) are compared with gs. A fix after the first comparison (`result.md`).
     let huge = [
         (
             format!("{C}{C}{C}{C}0 0 m 1 0 l 1 1 l h f"),
@@ -934,13 +938,13 @@ pub fn fills(seed: u64, family: &str) -> Vec<Case> {
         .collect()
 }
 
-// ---------- Ч: чтение чисел и сцепление матриц ----------
+// ---------- Ch: reading numbers and matrix concatenation ----------
 
-/// Зерно поиска страниц семейства Ч.
+/// The seed of the page search of the family Ch.
 const PROBE_SEED: u64 = 0x5114_5eac;
 
-/// Страницы поиска: k mod 3 = 0 — `re` без поворота, 1 — `re` под поворотом, 2 — две
-/// `cm` и треугольник; по 40 фигур, числа с 3–7 знаками.
+/// The search pages: k mod 3 = 0 is `re` without rotation, 1 is `re` under rotation, 2 is two `cm`
+/// and a triangle; 40 shapes each, numbers with 3–7 digits.
 fn probes(count: usize) -> Vec<String> {
     let q = |rng: &mut Lcg, lo: f64, hi: f64, digits: usize| {
         format!("{:.*}", digits, lo + (hi - lo) * rng.unit())
@@ -1006,14 +1010,14 @@ fn probes(count: usize) -> Vec<String> {
     pages
 }
 
-/// Семейство Ч — добавлено после первой сверки (`result.md`): откаты A2 «`re`
-/// накоплением → четыре независимые точки» и «сцепление §1.4 → `f32` на каждом
-/// умножении» семейства Г, К, З, О не ловили. Страницы — из 3 000 страниц поиска
-/// [`probes`], на которых откат меняет пластины своего рендера при 72, 150 или 300 dpi;
-/// эталон — gs.
+/// Family Ch was added after the first comparison (`result.md`): the rollbacks of A2 '`re` by
+/// accumulation → four independent points' and 'concatenation §1.4 → `f32` at each multiplication'
+/// were not caught by the families G, K, Z, O. The pages are from the 3 000 search pages [`probes`]
+/// on which the rollback changes the planes of the own render at 72, 150 or 300 dpi; the reference
+/// is gs.
 fn probe_cases() -> Vec<Case> {
-    // Номера страниц: `re` — 385, 538, 925, 1786, 2827, 2845; сцепление — 38, 82, 107,
-    // 301, 569, 2585, 2845.
+    // Page numbers: `re` is 385, 538, 925, 1786, 2827, 2845; concatenation is 38, 82, 107, 301,
+    // 569, 2585, 2845.
     const PAGES: [usize; 12] = [38, 82, 107, 301, 385, 538, 569, 925, 1786, 2585, 2827, 2845];
     let pages = probes(3000);
     PAGES
@@ -1025,7 +1029,7 @@ fn probe_cases() -> Vec<Case> {
         .collect()
 }
 
-// ---------- О: обтравка ----------
+// ---------- O: clip ----------
 
 fn clips() -> Vec<Case> {
     let mut rng = Lcg(CLIP_SEED);
@@ -1095,8 +1099,9 @@ fn clips() -> Vec<Case> {
         body.push_str(if rng.below(2) == 0 { "f" } else { "f*" });
         push(&mut cases, format!("poly-{i}"), Pdf::new(page, &body), None);
     }
-    // BBox формы против `re W n` и `m l l l h W n` (замер ревьюера). Числа — тысячные:
-    // ширина и высота `re` — точные разности в записи файла.
+    // The BBox of a form against `re W n` and `m l l l h W n` (the reviewer's measurement). The
+    // numbers are thousandths: the width and height of `re` are exact differences in the file
+    // notation.
     for g in 0..3 {
         let mut milli = |lo: u64, hi: u64| lo * 1000 + rng.below((hi - lo) * 1000);
         let (x0, y0, x1, y1) = (milli(2, 20), milli(2, 20), milli(30, 58), milli(30, 58));
@@ -1135,7 +1140,7 @@ fn clips() -> Vec<Case> {
             group,
         );
     }
-    // `/Matrix` формы против `cm`.
+    // The `/Matrix` of a form against `cm`.
     for g in 0..2 {
         let a = std::f64::consts::TAU * rng.unit();
         let q = |v: f64| fmt((v * 1000.0).round() / 1000.0);

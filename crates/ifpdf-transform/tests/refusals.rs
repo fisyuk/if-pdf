@@ -1,6 +1,6 @@
-//! S1-52 П1а: отказы пп. 2, 5, 9, 10 (свой код и место, документ после неудачного `run` —
-//! прежний), бомбы (`pdf.limit`, без паники и зависания) и детерминизм: два процесса дают
-//! одинаковые байты и одинаковый текст `Report` и `Error` с ≥ 8 местами (принцип 5).
+//! S1-52 P1a: refusals of items 2, 5, 9, 10 (own code and place, the document after a failed `run`
+//! — the old one), bombs (`pdf.limit`, no panic or hang) and determinism: two processes give the
+//! same bytes and the same text of `Report` and `Error` with ≥ 8 places (principle 5).
 use std::sync::Arc;
 
 use ifpdf_content::edit::{OpTarget, operators};
@@ -39,9 +39,9 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     .concat()
 }
 
-/// Документ: 1 — каталог (`catalog` — лишние ключи), 2 — страницы, затем по паре «страница,
-/// содержимое» на каждый элемент `pages` (`(лишние ключи, содержимое)`), затем `rest` —
-/// с номера `3 + 2·pages.len()`.
+/// The document: 1 — catalog (`catalog` — extra keys), 2 — pages, then a 'page,
+/// content' pair per element of `pages` (`(extra keys, content)`), then `rest` —
+/// from number `3 + 2·pages.len()`.
 fn document(catalog: &str, pages: &[(String, Vec<u8>)], rest: Vec<Vec<u8>>) -> Document {
     let kids: Vec<String> = (0..pages.len())
         .map(|i| format!("{} 0 R", 3 + 2 * i))
@@ -70,7 +70,7 @@ fn document(catalog: &str, pages: &[(String, Vec<u8>)], rest: Vec<Vec<u8>>) -> D
     Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open")
 }
 
-/// Одна страница; `rest` — с объекта 5.
+/// One page; `rest` — from object 5.
 fn one(catalog: &str, page: &str, content: &[u8], rest: Vec<Vec<u8>>) -> Document {
     document(catalog, &[(page.to_string(), content.to_vec())], rest)
 }
@@ -82,8 +82,8 @@ fn saved(doc: &Document) -> Vec<u8> {
         .to_vec()
 }
 
-/// `run` отказывает кодом `code` со словом `kind` в тексте и местом со словом `place`;
-/// документ прежний.
+/// `run` refuses with the code `code` with the word `kind` in the text and a place with the word
+/// `place`; the document is the old one.
 fn refused(name: &str, mut doc: Document, plan: &Plan, code: &str, kind: &str, place: &str) {
     let before = saved(&doc);
     let error = run(&mut doc, plan, &Limits::default()).expect_err(name);
@@ -93,7 +93,7 @@ fn refused(name: &str, mut doc: Document, plan: &Plan, code: &str, kind: &str, p
         error.places.iter().any(|p| p.contains(place)),
         "{name}: {error}"
     );
-    assert_eq!(saved(&doc), before, "{name}: документ изменён");
+    assert_eq!(saved(&doc), before, "{name}: the document is changed");
 }
 
 const FILL: &[u8] = b"0 0 1 1 re f";
@@ -111,9 +111,9 @@ fn with_space(space: &str, set: &str) -> Document {
 #[test]
 fn based_spaces_refused() {
     let plan = plan();
-    // Indexed, `[/Pattern база]`, Separation и DeviceN переводит П1б (`tests/spaces.rs`);
-    // короткая таблица, функция не по запасному и DeviceN больше 20 компонент — отказ
-    // (бриф П1б, пп. 2, 4).
+    // Indexed, `[/Pattern base]`, Separation and DeviceN are converted by P1b (`tests/spaces.rs`);
+    // a short table, a function not by the alternate and DeviceN with more than 20 components — a
+    // refusal (brief P1b, items 2, 4).
     let names: Vec<String> = (0..21).map(|i| format!("/S{i}")).collect();
     let ones = vec!["1"; 21].join(" ");
     let cases = [
@@ -165,7 +165,7 @@ fn images_shadings_groups_refused() {
             b"\xff\x00\x00",
         )],
     );
-    // П2: an image converts with `image_encode`; without it, `transform.image_encode`.
+    // P2: an image converts with `image_encode`; without it, `transform.image_encode`.
     refused("image", image, &plan, code::IMAGE_ENCODE, "image", "");
     let inline = one(
         "",
@@ -173,7 +173,7 @@ fn images_shadings_groups_refused() {
         b"BI /W 1 /H 1 /CS /RGB /BPC 8 ID \xff\x00\x00 EI",
         vec![],
     );
-    // П2 step 1.2: an inline image converts as an XObject does.
+    // P2 step 1.2: an inline image converts as an XObject does.
     refused("inline", inline, &plan, code::IMAGE_ENCODE, "image", "");
     let shading = one(
         "",
@@ -184,7 +184,7 @@ fn images_shadings_groups_refused() {
         b"/Sh0 sh",
         vec![],
     );
-    // П3 step 2.1: a shading written in a `/Shading` entry converts through that entry.
+    // P3 step 2.1: a shading written in a `/Shading` entry converts through that entry.
     let mut shading = shading;
     let report = run(&mut shading, &plan, &Limits::default()).expect("shading");
     assert_eq!(report.shadings, 1, "{report}");
@@ -194,7 +194,7 @@ fn images_shadings_groups_refused() {
         b"0.1 0.2 0.3 rg 0 0 1 1 re f",
         vec![],
     );
-    // `blend: None` (бриф П1в, п. 2).
+    // `blend: None` (brief P1v, item 2).
     refused(
         "group",
         group,
@@ -242,7 +242,7 @@ fn black_point_and_need_appearances_refused() {
     );
 }
 
-/// Бомба: 10⁵ ресурсов `cs` при пределе работы меньше числа операторов — `pdf.limit`.
+/// A bomb: 10⁵ `cs` resources at a work limit below the number of operators — `pdf.limit`.
 #[test]
 fn many_color_space_resources_hit_limit() {
     let n = 100_000;
@@ -257,14 +257,15 @@ fn many_color_space_resources_hit_limit() {
     let before = saved(&doc);
     let mut limits = Limits::default();
     limits.work = 50_000;
-    let error = run(&mut doc, &plan(), &limits).expect_err("предел");
+    let error = run(&mut doc, &plan(), &limits).expect_err("limit");
     assert_eq!(error.code, code::LIMIT, "{error}");
     assert_eq!(saved(&doc), before);
 }
 
-/// Группа мягкой маски наследует цвет вызывающего на момент `gs` (`ifpdf-content`: состояние
-/// маски — состояние вызывающего): покраска в маске унаследованным DeviceRGB — отказ с
-/// местом в маске, документ прежний; своя установка цвета в маске (`g`) — перевод идёт.
+/// A soft mask group inherits the caller's colour at the moment of `gs` (`ifpdf-content`: the state
+/// of the mask is the state of the caller): painting in a mask with an inherited DeviceRGB — a
+/// refusal with a place in the mask, the document is the old one; the mask's own colour setting
+/// (`g`) — conversion goes.
 #[test]
 fn soft_mask_inheriting_translated_color_refused() {
     let masked = |mask: &[u8]| {
@@ -287,11 +288,11 @@ fn soft_mask_inheriting_translated_color_refused() {
         "obj 5 0",
     );
     let mut own = masked(b"q 1 0 0 1 0 0 cm Q 0.5 g 0 0 9 9 re f");
-    run(&mut own, &plan(), &Limits::default()).expect("своя установка цвета");
+    run(&mut own, &plan(), &Limits::default()).expect("own colour setting");
 }
 
-/// Документ-бомба: `roots` неиспользуемых форм страницы (объекты 6…), каждая — `/X Do` одной
-/// общей формы 5 из `ops` операторов без цвета.
+/// A bomb document: `roots` unused forms of the page (objects 6…), each — `/X Do` of one
+/// shared form 5 of `ops` operators with no colour.
 fn shared_form_bomb(roots: usize, ops: usize) -> Document {
     let mut resources = String::from("/Resources << /XObject <<");
     for i in 0..roots {
@@ -311,36 +312,38 @@ fn shared_form_bomb(roots: usize, ops: usize) -> Document {
     one("", &resources, FILL, rest)
 }
 
-/// Бомба: общая форма 1 000 потоков без вызовов обходится раз — итог под пределом работы
-/// `roots + ops` с запасом (а не `roots · ops`) тот же, что без предела; предел меньше
-/// одной формы — обход кончается `pdf.limit` с местом в этой форме, документ прежний.
+/// A bomb: a shared form of 1 000 streams without calls is walked once — the result under a work
+/// limit `roots + ops` with a margin (not `roots · ops`) is the same as without a limit; a limit
+/// below one form — the walk ends with `pdf.limit` with a place in that form, the document is the
+/// old one.
 #[test]
 fn shared_form_of_uncalled_streams_walked_once() {
     let (roots, ops) = (1_000, 10_000);
     let mut doc = shared_form_bomb(roots, ops);
-    let free = run(&mut doc, &plan(), &Limits::default()).expect("без предела");
+    let free = run(&mut doc, &plan(), &Limits::default()).expect("without a limit");
     assert_eq!(free.uncalled.unused_forms, roots, "{free}");
     let mut limits = Limits::default();
     limits.work = 10 * (roots + ops) as u64;
     assert!(limits.work < (roots * ops) as u64);
     let mut doc = shared_form_bomb(roots, ops);
-    let bounded = run(&mut doc, &plan(), &limits).expect("под пределом");
+    let bounded = run(&mut doc, &plan(), &limits).expect("under the limit");
     assert_eq!(bounded, free);
 
     let mut doc = shared_form_bomb(roots, ops);
     let before = saved(&doc);
     limits.work = (ops / 2) as u64;
-    let error = run(&mut doc, &plan(), &limits).expect_err("предел");
+    let error = run(&mut doc, &plan(), &limits).expect_err("limit");
     assert_eq!(error.code, code::LIMIT, "{error}");
     assert!(error.places.iter().any(|p| p == "obj 5 0"), "{error}");
     assert_eq!(saved(&doc), before);
 }
 
-/// Бомба: формы в формах глубже предела — `pdf.limit`; форма, вызывающая себя, — конец без
-/// паники.
+/// A bomb: forms in forms deeper than the limit — `pdf.limit`; a form that calls itself — an end
+/// with no panic.
 #[test]
 fn nested_forms_end_with_error() {
-    // Глубже предела вложенности областей интерпретатора (1 024, `ifpdf_content::Limits::depth`).
+    // Deeper than the nesting limit of the interpreter's regions (1 024,
+    // `ifpdf_content::Limits::depth`).
     let depth = 1100;
     let mut rest = Vec::new();
     for i in 0..depth {
@@ -366,7 +369,7 @@ fn nested_forms_end_with_error() {
         rest,
     );
     let before = saved(&doc);
-    let error = run(&mut doc, &plan(), &Limits::default()).expect_err("глубина");
+    let error = run(&mut doc, &plan(), &Limits::default()).expect_err("depth");
     assert_eq!(error.code, code::LIMIT, "{error}");
     assert_eq!(saved(&doc), before);
 
@@ -379,8 +382,8 @@ fn nested_forms_end_with_error() {
             b"1 0 0 rg 0 0 1 1 re f /F Do",
         )],
     );
-    // Цикл форм интерпретатор обрывает: перевод кончается — итогом или ошибкой `pdf.*`
-    // с прежним документом.
+    // A cycle of forms is cut by the interpreter: the conversion ends — with a result or a `pdf.*`
+    // error with the old document.
     let mut looped = looped;
     let before = saved(&looped);
     match run(&mut looped, &plan(), &Limits::default()) {
@@ -392,7 +395,8 @@ fn nested_forms_end_with_error() {
     }
 }
 
-/// Успешный перевод с предупреждением о 9 местах (output intent ≠ P) и отказ с 9 местами.
+/// A successful conversion with a warning at 9 places (output intent ≠ P) and a refusal with 9
+/// places.
 fn outcome() -> String {
     let pages: Vec<(String, Vec<u8>)> = (0..9)
         .map(|i| {
@@ -442,13 +446,13 @@ fn outcome() -> String {
                     "/Resources << /Shading << /Sh0 << /ShadingType 2 /ColorSpace /DeviceRGB \
                      /Coords [0 0 1 0] /Function {RGB_FN} >> >> >>"
                 ),
-                // One shading under two intents: `transform.context` (П3, Т7).
+                // One shading under two intents: `transform.context` (P3, T7).
                 format!("{} /Sh0 sh /Perceptual ri /Sh0 sh", " ".repeat(i)).into_bytes(),
             )
         })
         .collect();
     let mut bad = document("", &refused, vec![]);
-    let error: Error = run(&mut bad, &plan(), &Limits::default()).expect_err("отказ");
+    let error: Error = run(&mut bad, &plan(), &Limits::default()).expect_err("refusal");
     assert!(error.places.len() >= 8, "{error}");
     format!(
         "{report}\n{error}\n{:?}\nbytes {} {:016x}",
@@ -458,7 +462,7 @@ fn outcome() -> String {
     )
 }
 
-/// FNV-1a 64: отпечаток байтов для сравнения процессов.
+/// FNV-1a 64: a fingerprint of the bytes for comparing processes.
 fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
@@ -472,10 +476,10 @@ fn deterministic_child() {
     }
 }
 
-/// Одинаковые вход и план — одинаковые байты и текст `Report`/`Error` в двух процессах.
+/// The same input and plan — the same bytes and text of `Report`/`Error` in two processes.
 #[test]
 fn deterministic_in_two_processes() {
-    let exe = std::env::current_exe().expect("тест");
+    let exe = std::env::current_exe().expect("test");
     let out = std::process::Command::new(exe)
         .args([
             "deterministic_child",
@@ -485,17 +489,17 @@ fn deterministic_in_two_processes() {
         ])
         .env("S152_TRANSFORM_CHILD", "1")
         .output()
-        .expect("второй процесс");
+        .expect("the second process");
     let text = String::from_utf8_lossy(&out.stdout);
     let theirs = text
         .split("ИТОГ<<")
         .nth(1)
         .and_then(|t| t.split(">>ИТОГ").next())
-        .expect("итог второго процесса");
+        .expect("the result of the second process");
     assert_eq!(theirs, outcome());
 }
 
-/// Операторы потока `num` — строками «операнды оператор».
+/// The operators of the stream `num` — as rows 'operands operator'.
 fn stream_ops(doc: &Document, num: u32) -> Vec<String> {
     operators(doc, OpTarget::Stream(ObjId { num, r#gen: 0 }))
         .expect("operators")
@@ -511,13 +515,14 @@ fn form(resources: &str, content: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Случай потока без вызовов: имя, содержимое формы, её ресурсы, объект 6, вид отказа.
+/// A case of a stream without calls: the name, the form's content, its resources, object 6, the
+/// kind of the refusal.
 type UncalledCase<'a> = (&'a str, &'a [u8], String, Vec<u8>, &'a str);
 
-/// Ревью диффа П1а, P1: неиспользуемая форма (объект 5) с изображением, `sh`, узором,
-/// шрифтом Type 3 или `BI` с именованным ICC-RGB — `transform.not_ready` с местом в форме,
-/// документ прежний (п. 10 брифа); P1c: форма в ресурсах вызванной формы, сама не
-/// вызванная, переводится как неиспользуемая.
+/// Diff review P1a, P1: an unused form (object 5) with an image, `sh`, a pattern, a Type 3 font or
+/// `BI` with a named ICC-RGB — `transform.not_ready` with a place in the form, the document is the
+/// old one (item 10 of the brief); P1c: a form in the resources of a called form, itself not
+/// called, is converted as unused.
 #[test]
 fn uncalled_streams_refuse_what_they_cannot_translate() {
     let srgb = stream("/N 3", &profile("ifpdf-color/profiles/sRGB.icc"));
@@ -593,9 +598,9 @@ fn uncalled_streams_refuse_what_they_cannot_translate() {
     assert!(!lines.iter().any(|l| l.ends_with(" rg")), "P1c: {lines:?}");
 }
 
-/// P3: форма под выключенным `/OC` наследует пространство вызывающего (Т9, §8.6.8):
-/// DeviceRGB — её `sc` переводится в четыре операнда; ICC-RGB вызывающего — `sc` формы до
-/// своего `cs` — `transform.not_ready` с местом в форме.
+/// P3: a form under a disabled `/OC` inherits the caller's space (T9, §8.6.8): DeviceRGB — its `sc`
+/// is converted into four operands; the caller's ICC-RGB — the form's `sc` before its own `cs` —
+/// `transform.not_ready` with a place in the form.
 #[test]
 fn hidden_form_inherits_caller_space() {
     let hidden = |set: &str, extra: Vec<Vec<u8>>| {
@@ -634,9 +639,9 @@ fn hidden_form_inherits_caller_space() {
     );
 }
 
-/// Маска, наследующая цвет: P4 — `sc` в унаследованном DeviceRGB без заливки — отказ с
-/// местом в маске (§8.6.8); P2 — в маске только `sh` своего пространства — перевод идёт,
-/// маска байт в байт (Т6).
+/// A mask that inherits the colour: P4 — `sc` in an inherited DeviceRGB with no fill — a refusal
+/// with a place in the mask (§8.6.8); P2 — in a mask only `sh` of its own space — conversion goes,
+/// the mask byte for byte (T6).
 #[test]
 fn soft_mask_color_operators_and_shadings() {
     let masked = |page: &[u8], resources: &str, mask: &[u8]| {
@@ -668,12 +673,12 @@ fn soft_mask_color_operators_and_shadings() {
     let mut shaded = masked(b"1 0 0 rg /E1 gs 0 0 6 6 re f", gray, b"/Sh0 sh");
     let before = stream_ops(&shaded, 5);
     run(&mut shaded, &plan(), &Limits::default()).expect("P2");
-    assert_eq!(stream_ops(&shaded, 5), before, "P2: маска изменена");
+    assert_eq!(stream_ops(&shaded, 5), before, "P2: the mask is changed");
 }
 
-/// P5: DeviceCMYK под `/DefaultCMYK` = P (Identity) с `OPM 1` и нулём — запись не меняется,
-/// правило Т5 не срабатывает (`Visible`); намерение страницы с профилем ≠ P при
-/// `output_intent: None` — `transform.intent_mismatch` с местом на странице (п. 8).
+/// P5: DeviceCMYK under `/DefaultCMYK` = P (Identity) with `OPM 1` and a zero — the entry does not
+/// change, rule T5 does not fire (`Visible`); a page intent with a profile ≠ P at `output_intent:
+/// None` — `transform.intent_mismatch` with a place on the page (item 8).
 #[test]
 fn identity_default_cmyk_and_page_intents() {
     let mut doc = one(

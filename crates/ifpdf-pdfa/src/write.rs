@@ -1,14 +1,14 @@
-//! `write`: the file of a converted document, with the PDF/A claim when R1 allows it (S1-60
-//! design, "API" and Principle (е); S1-60-P3b T105).
+//! `write`: the file of a converted document, with the PDF/A claim when R1 allows it (S1-60 design,
+//! "API" and Principle (e); S1-60-P3b T105).
 use ifpdf_conform::{Carrier, Claim, Error, Expect, Limits, RuleSet, WRITER, Written};
 use ifpdf_cos::{Layout, SaveOptions};
 use ifpdf_model::Document;
 
 use crate::convert::{self, Converted, xmp};
 
-/// Save options by part: a full write; part 1 — a classic table (no xref streams, no
-/// `/ObjStm`), parts 2 and 3 — `layout`; compression, unreachable objects left out
-/// (S1-60 Т22), the output verified.
+/// Save options by part: a full write; part 1 — a classic table (no xref streams, no `/ObjStm`),
+/// parts 2 and 3 — `layout`; compression, unreachable objects left out (S1-60 T22), the output
+/// verified.
 fn options(number: u8, layout: Layout) -> SaveOptions {
     SaveOptions {
         layout: if number == 1 { Layout::Classic } else { layout },

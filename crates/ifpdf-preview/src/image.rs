@@ -1,14 +1,15 @@
-//! Плоское изображение 8 бит и его файлы (бриф S1-47, П5б, п. 3): PNG, JPEG и TIFF
-//! цветопробы по устройству. Своих писателей серого и TIFF нет — `ifpdf_plates`:
+//! A flat 8-bit image and its files (brief S1-47, P5b, item 3): PNG, JPEG and TIFF of the proof by
+//! device. There are no writers of our own for grey and TIFF — `ifpdf_plates`:
 //!
-//! - PNG RGB и RGBA — как [`Preview::png`](crate::Preview::png);
-//! - PNG и JPEG серые — `ifpdf_plates::png_gray_with_icc`, `jpeg_gray_with_icc` от 255 − L
-//!   (они пишут 255 − v, то есть L): PNG — тип 0, JPEG — одна компонента;
-//! - JPEG RGB — `ifpdf_jpeg::encode_with_icc`, `S420`, плотность JFIF — dpi;
-//! - TIFF RGB и серый — `ifpdf_plates::tiff_image`: отсчёты как есть, профиль — тегом 34675.
+//! - PNG RGB and RGBA — as [`Preview::png`](crate::Preview::png);
+//! - PNG and JPEG grey — `ifpdf_plates::png_gray_with_icc`, `jpeg_gray_with_icc` of 255 − L (they
+//!   write 255 − v, that is L): PNG — type 0, JPEG — one component;
+//! - JPEG RGB — `ifpdf_jpeg::encode_with_icc`, `S420`, JFIF density — dpi;
+//! - TIFF RGB and grey — `ifpdf_plates::tiff_image_at`: the samples as is, the profile — by tag
+//!   34675, the resolution per axis.
 //!
-//! The profile of the pixels goes into PNG and JPEG by [`FileProfile`] (brief S1-71 P2b,
-//! item 5); without it the files are as before.
+//! The profile of the pixels goes into PNG and JPEG by [`FileProfile`] (brief S1-71 P2b, item 5);
+//! without it the files are as before.
 
 use crate::encode::{EncodeError, jpeg_rgb, png_color};
 
@@ -66,7 +67,7 @@ pub struct Image {
     pub data: Vec<u8>,
 }
 
-/// Ошибка писателя `ifpdf_plates` с именем формата.
+/// An `ifpdf_plates` writer error with the format name.
 fn plates(format: &'static str) -> impl Fn(ifpdf_plates::Error) -> EncodeError {
     move |e| EncodeError(format!("{format}: {e}"))
 }
@@ -78,11 +79,11 @@ fn srgb_on_gray(format: &str) -> EncodeError {
     ))
 }
 
-/// JFIF без плотности, как RGB при dpi больше 65 535 (бриф S1-47, П7, п. 2): в APP0
-/// единицы 0 и плотность 1 × 1 (байты 13–17; JFIF 1.02: единицы 0 — только соотношение
-/// сторон). gs пишет dpi по модулю 65 536 (замер В, `docs/tasks/S1-47/measurements.md`),
-/// при 65 536 — нулевую плотность, а JFIF 1.02 требует ненулевую («should»). Файл должен
-/// начинаться с SOI и APP0 `JFIF\0`; иначе — ошибка, байты не трогаются.
+/// JFIF without density, as RGB at dpi above 65,535 (brief S1-47, P7, item 2): in APP0 units 0 and
+/// density 1 × 1 (bytes 13–17; JFIF 1.02: units 0 — only the aspect ratio). gs writes dpi modulo
+/// 65,536 (measurement V, `docs/tasks/S1-47/measurements.md`), at 65,536 — zero density, and JFIF
+/// 1.02 requires non-zero ('should'). The file must begin with SOI and APP0 `JFIF\0`; otherwise —
+/// an error, the bytes are not touched.
 fn no_density(jpeg: &mut [u8]) -> Result<(), EncodeError> {
     let jfif = jpeg.get(..4) == Some(&[0xFF, 0xD8, 0xFF, 0xE0][..])
         && jpeg.get(6..11) == Some(&b"JFIF\0"[..]);
@@ -197,11 +198,71 @@ impl Image {
         }
     }
 
+    /// The image downscaled by factor `n` (brief S1-78 P5a, decision 2): output pixel (x, y) takes
+    /// the block [xN, xN + N) × [yN, yN + N) of this image, rows counted from the top; each stored
+    /// sample (255 is white) becomes (Σ + ⌊N²/2⌋) div N², the rule of
+    /// `ifpdf_plates::downscale_add` and `downscale_mean` the CMYK plates follow. The right and
+    /// bottom remainders are dropped: the output is ⌊W/N⌋ × ⌊H/N⌋. `n` 0 or 1 gives a copy; an
+    /// empty output (a side shorter than `n`) is an error.
+    pub fn downscale(&self, n: u32) -> Result<Image, EncodeError> {
+        self.check("downscale")?;
+        let n = n.max(1);
+        if n == 1 {
+            return Ok(self.clone());
+        }
+        let width = ifpdf_plates::downscale_side(self.width, n);
+        let height = ifpdf_plates::downscale_side(self.height, n);
+        if width == 0 || height == 0 {
+            return Err(EncodeError(format!(
+                "downscale {n}: image {} × {} gives {width} × {height}",
+                self.width, self.height
+            )));
+        }
+        let channels = self.samples.channels();
+        let row = self.width as usize * channels;
+        let mut sums = vec![0u32; width as usize * channels];
+        let mut data = Vec::with_capacity(sums.len() * height as usize);
+        for block in self
+            .data
+            .chunks_exact(row * n as usize)
+            .take(height as usize)
+        {
+            sums.fill(0);
+            for line in block.chunks_exact(row) {
+                ifpdf_plates::downscale_add(&mut sums, line, n, channels);
+            }
+            data.extend(
+                sums.iter().map(|&sum| {
+                    u8::try_from(ifpdf_plates::downscale_mean(sum, n)).unwrap_or(u8::MAX)
+                }),
+            );
+        }
+        Ok(Image {
+            width,
+            height,
+            samples: self.samples,
+            data,
+        })
+    }
+
     /// TIFF 8 bits, gray or RGB, compression `compression`, profile `icc` in tag 34675, file cap
-    /// `cap`. Alpha is a refusal.
+    /// `cap`. Alpha is a refusal. The same as [`Image::tiff_at`] with `dpi` on both axes.
     pub fn tiff(
         &self,
         dpi: u32,
+        compression: TiffCompression,
+        icc: Option<&[u8]>,
+        cap: u64,
+    ) -> Result<Vec<u8>, EncodeError> {
+        self.tiff_at([f64::from(dpi); 2], compression, icc, cap)
+    }
+
+    /// [`Image::tiff`] with a resolution per axis (rx, ry) in dpi (brief S1-78 P5a, decision 2):
+    /// tags 282 and 283 hold r to 1/1000, as the CMYK files; an integer r gives the bytes of
+    /// [`Image::tiff`].
+    pub fn tiff_at(
+        &self,
+        resolution: [f64; 2],
         compression: TiffCompression,
         icc: Option<&[u8]>,
         cap: u64,
@@ -216,12 +277,12 @@ impl Image {
                 ));
             }
         };
-        ifpdf_plates::tiff_image(
+        ifpdf_plates::tiff_image_at(
             self.width,
             self.height,
             samples,
             &self.data,
-            dpi,
+            resolution,
             compression,
             icc,
             cap,

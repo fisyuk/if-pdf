@@ -1,12 +1,12 @@
-//! Шаг 0 П1 (бриф S1-55, Р10): прокси допуска — пластины исходника против выхода gs
-//! `-dNoOutputFonts` на 300 dpi по случаям (б); П2 (п. 5) — по случаям (а) П2 и узорам
-//! на 72 и 300 dpi. Замер, не проверка: запуск
-//! `cargo test -p ifpdf-text-paths --test proxy -- --ignored --nocapture`.
+//! Step 0 of P1 (brief S1-55, R10): the tolerance proxy, the plates of the source against the gs
+//! output `-dNoOutputFonts` at 300 dpi by cases (b); P2 (item 5) by the cases (a) of P2 and the
+//! patterns at 72 and 300 dpi. A measurement, not a check: run `cargo test -p ifpdf-text-paths
+//! --test proxy -- --ignored --nocapture`.
 mod support;
 
 use support::{case, ink, open, try_edge};
 
-/// Случаи (б) П1 и П2–П3 — пары «наш — gs», где gs и стандарт сходятся (Р10).
+/// Cases (b) of P1 and P2–P3 are 'ours — gs' pairs where gs and the standard agree (R10).
 pub const PAIRS: [&str; 25] = [
     "fill",
     "fill-twice",
@@ -52,13 +52,13 @@ fn source_against_gs_at_300_dpi() {
         };
         let far72 = try_edge(&src, c.first, &gs, c.first, 72).map_or(0, |v| v.0);
         let ink = ink(&src, c.first, 300);
-        println!("{name}\tE={far}\tотлично={count}\tзакрашено={ink}\tE72={far72}");
+        println!("{name}\tE={far}\tdiffering={count}\tpainted={ink}\tE72={far72}");
         worst = worst.max(far);
     }
-    println!("наибольшее E={worst}");
+    println!("largest E={worst}");
 }
 
-/// Случаи (а) П2 (с узорами `pattern`, `pattern-cell`, `pattern-ctx`, `pattern-tr6`).
+/// Cases (a) of P2 (with the patterns `pattern`, `pattern-cell`, `pattern-ctx`, `pattern-tr6`).
 pub const P2: [&str; 16] = [
     "stroke-tz",
     "fillstroke",
@@ -78,7 +78,7 @@ pub const P2: [&str; 16] = [
     "hidden-clip7",
 ];
 
-/// П2, п. 5: прокси «исходник — выход gs» по всем страницам случая, 72 и 300 dpi.
+/// P2, item 5: the 'source — gs output' proxy over all pages of a case, 72 and 300 dpi.
 #[test]
 #[ignore]
 fn p2_source_against_gs() {
@@ -92,7 +92,7 @@ fn p2_source_against_gs() {
                 Err(e) => format!("рендер: {e}\t-"),
             };
             println!(
-                "{name}\tстр. {}\tE72={}\tE300={}\tзакрашено={}",
+                "{name}\tpage {}\tE72={}\tE300={}\tpainted={}",
                 p - c.first + 1,
                 at(72),
                 at(300),
@@ -102,7 +102,7 @@ fn p2_source_against_gs() {
     }
 }
 
-/// Новые случаи П3 (шаг 0.4).
+/// New cases of P3 (step 0.4).
 pub const P3: [&str; 7] = [
     "t3-hidden",
     "t3-stencil",
@@ -113,10 +113,10 @@ pub const P3: [&str; 7] = [
     "t3-space",
 ];
 
-/// П3, шаг 0.5: прокси «исходник — выход gs» по новым случаям, 72 и 300 dpi; пластины
-/// `ifpdf-render` исходника: чернила изображения не-маски `t3-d1image` вне `re f` (стр. x
-/// 26–42, y 108–124 pt) и рисования `t3-d1out` за рамкой `d1` (x 54–90, y 60–140 pt и y
-/// 104–140 pt) — сумма отсчётов всех пластин на 72 dpi.
+/// P3, step 0.5: the 'source — gs output' proxy over the new cases, 72 and 300 dpi; plates of
+/// `ifpdf-render` of the source: the ink of the image of a non-mask `t3-d1image` outside `re f`
+/// (page x 26–42, y 108–124 pt) and the draws of `t3-d1out` beyond the `d1` box (x 54–90, y 60–140
+/// pt and y 104–140 pt): the sum of samples of all plates at 72 dpi.
 #[test]
 #[ignore]
 fn p3_source_against_gs() {
@@ -129,13 +129,14 @@ fn p3_source_against_gs() {
             Err(e) => format!("рендер: {e}\t-"),
         };
         println!(
-            "{name}\tE72={}\tE300={}\tзакрашено={}",
+            "{name}\tE72={}\tE300={}\tpainted={}",
             at(72),
             at(300),
             ink(&src, p, 300)
         );
     }
-    // Сумма отсчётов пластин в прямоугольнике страницы (pt, начало внизу), 72 dpi.
+    // Sum of the samples of the plates in a rectangle of the page (pt, origin at the bottom), 72
+    // dpi.
     let sum = |name: &str, x: [usize; 2], y: [usize; 2]| -> u64 {
         support::plates(&src, case(name).first, 72)
             .iter()
@@ -151,11 +152,11 @@ fn p3_source_against_gs() {
             .sum()
     };
     println!(
-        "t3-d1image: изображение вне re f — {}",
+        "t3-d1image: an image outside re f — {}",
         sum("t3-d1image", [26, 42], [108, 124])
     );
     println!(
-        "t3-d1out: за рамкой d1 — {} (x), {} (y)",
+        "t3-d1out: beyond the d1 box — {} (x), {} (y)",
         sum("t3-d1out", [54, 90], [60, 140]),
         sum("t3-d1out", [10, 90], [104, 140])
     );

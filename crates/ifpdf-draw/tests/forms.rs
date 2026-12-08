@@ -1,4 +1,5 @@
-//! Формы и повтор ссылкой (бриф S1-27, Р12; принцип 3), группы прозрачности (Р10).
+//! Form XObjects and repetition by reference (brief S1-27, R12; principle 3), transparency groups
+//! (R10).
 mod common;
 
 use common::{count, data, dict, draw, has_name, new_doc, page, reference, reopen};
@@ -34,7 +35,7 @@ fn one_form_object_for_all_placements() {
         &mut doc,
         &FormSpec::new(Rect::new(0.0, 0.0, 4.0, 4.0)),
     );
-    // 1 000 постановок на странице: содержимое — ровно байты постановок.
+    // 1,000 placements on a page: the content is exactly the bytes of the placements.
     let mut canvas = draw.canvas();
     let mut expected = Vec::new();
     for i in 0..1000 {
@@ -45,7 +46,7 @@ fn one_form_object_for_all_placements() {
     let drawing = canvas.finish();
     assert_eq!(drawing.content(), expected.as_slice());
     let first = draw.page(&mut doc, &page(), drawing).unwrap().value;
-    // 100 страниц с постановкой.
+    // 100 pages with a placement.
     let list: Vec<_> = (0..100)
         .map(|i| {
             let mut canvas = draw.canvas();
@@ -144,7 +145,7 @@ fn form_dictionary() {
     ));
     assert_eq!(group.get(b"K"), Some(&Object::Bool(true)));
     assert_eq!(back.version().minor, 4);
-    // Пустой или вывернутый BBox — отказ, документ прежний.
+    // An empty or inverted BBox — a refusal, the document as before.
     let before = reopen(&doc).0;
     let drawing = draw.canvas().finish();
     let error = draw
@@ -178,7 +179,7 @@ fn group_is_form_with_group_and_do() {
             )
         })
         .unwrap();
-    // Ошибка внутри группы — группы нет и байтов нет.
+    // An error inside a group — no group and no bytes.
     let before = canvas.content().len();
     assert!(
         canvas

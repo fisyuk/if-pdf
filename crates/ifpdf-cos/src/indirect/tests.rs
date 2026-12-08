@@ -1,9 +1,9 @@
-//! Косвенный объект: границы при открытии (таблица «Границы тел» брифа S1-10),
-//! значение при чтении.
+//! An indirect object: the boundaries on open (the table 'Body boundaries' of brief S1-10), the
+//! value on read.
 use super::*;
 use crate::ErrorKind;
 
-/// Граница объекта в начале `source` и рамка потока, если это поток.
+/// The object boundary at the start of `source` and the stream frame, if it is a stream.
 fn open(source: &[u8], closing: Closing) -> Result<(Head, Option<Frame>), Error> {
     let head = scan(source, 0, source.len(), None, false)?;
     let frame = match head.kind {
@@ -20,12 +20,12 @@ fn open(source: &[u8], closing: Closing) -> Result<(Head, Option<Frame>), Error>
             source.len(),
             closing,
         )?),
-        HeadKind::Stream { .. } => panic!("косвенный /Length"),
+        HeadKind::Stream { .. } => panic!("indirect /Length"),
     };
     Ok((head, frame))
 }
 
-/// Предупреждения границы объекта и рамки.
+/// Warnings of the object boundary and the frame.
 fn codes(source: &[u8], closing: Closing) -> Vec<&'static str> {
     let (head, frame) = open(source, closing).unwrap();
     head.warnings
@@ -49,27 +49,27 @@ fn stream(dict: &str, between: &[u8]) -> Vec<u8> {
 
 #[test]
 fn plain_objects_accept_comments_and_obj_without_space() {
-    // `3 0 obj<<` без пробела: `<` — разделитель (§7.2.2), случай 1.
+    // `3 0 obj<<` without a space: `<` is a delimiter (§7.2.2), case 1.
     let source = b"3 0 obj<</A 1>>endobj";
     let (head, _) = open(source, Closing::Endobj).unwrap();
     assert_eq!(head.id, ObjId::new(3, 0));
     assert_eq!((head.start, head.value.clone()), (0, 7..15));
     assert!(matches!(head.kind, HeadKind::Plain { end: 21 }));
-    // Комментарии между лексемами, CR в строке, нечётная hex-строка — случай 1.
+    // Comments between tokens, a CR in a string, an odd hex string — case 1.
     let source = b"3 0 obj % c\n<< /A (x\ry) /B <414> >> % d\nendobj";
     assert!(codes(source, Closing::Endobj).is_empty());
 }
 
 #[test]
 fn broken_headers_and_offsets_are_refused() {
-    // `3 0obj` — Ghostscript чинит xref: случай 3.
+    // `3 0obj` — Ghostscript repairs the xref: case 3.
     refused(b"3 0obj<<>>endobj", "N G obj");
     refused(b"0 0 obj 1 endobj", "N G obj");
     refused(b"3 70000 obj 1 endobj", "N G obj");
     let source = b"3 1 obj 1 endobj";
     let error = scan(source, 0, source.len(), Some(ObjId::new(3, 0)), false).unwrap_err();
     assert!(error.message.contains("different number"), "{error}");
-    // Смещение на пробельные или комментарий перед `N G obj` — случай 2.
+    // An offset to white space or a comment before `N G obj` — case 2.
     let source = b" % c\n 3 0 obj 1 endobj";
     let head = scan(source, 0, source.len(), None, true).unwrap();
     assert_eq!(head.start, 6);
@@ -78,7 +78,7 @@ fn broken_headers_and_offsets_are_refused() {
         ["pdf.xref_offset"]
     );
     scan(source, 0, source.len(), None, false).unwrap_err();
-    // Смещение внутрь объекта.
+    // An offset into the object.
     scan(b"13 0 obj 1 endobj", 1, 17, Some(ObjId::new(13, 0)), true).unwrap_err();
 }
 
@@ -91,7 +91,7 @@ fn value_boundaries_are_checked_at_open() {
     let error = refused(b"3 0 obj (abc endobj", "unclosed literal string");
     assert_eq!(error.offset, Some(8));
     refused(b"3 0 obj <41 endobj", "unclosed hexadecimal string");
-    // Ошибки значений при открытии не видны.
+    // Value errors are not visible on open.
     open(
         b"3 0 obj [1e0 /A#ZZ 99999999999999999999 { ] endobj",
         Closing::Endobj,
@@ -116,7 +116,7 @@ fn stream_frames_follow_the_table() {
         )
         .is_empty()
     );
-    // Нет EOL перед endstream, CR перед endstream — случай 1.
+    // No EOL before endstream, a CR before endstream — case 1.
     assert!(
         codes(
             &stream("/Length 3", b"\nabcendstream\nendobj"),
@@ -131,7 +131,7 @@ fn stream_frames_follow_the_table() {
         )
         .is_empty()
     );
-    // `stream`, пробел, LF; лишние пробельные перед endstream — случай 2.
+    // `stream`, a space, LF; extra white space before endstream — case 2.
     assert_eq!(
         codes(
             &stream("/Length 3", b" \nabc\nendstream\nendobj"),
@@ -146,7 +146,7 @@ fn stream_frames_follow_the_table() {
         ),
         ["pdf.stream_end"]
     );
-    // `stream` и только CR; без EOL — случай 3.
+    // `stream` and only CR; without an EOL — case 3.
     refused(
         &stream("/Length 3", b"\rabc\nendstream\nendobj"),
         "missing end-of-line",
@@ -155,7 +155,7 @@ fn stream_frames_follow_the_table() {
         &stream("/Length 3", b" abc\nendstream\nendobj"),
         "missing end-of-line",
     );
-    // `/Length` короче или длиннее — случай 3.
+    // `/Length` shorter or longer — case 3.
     refused(
         &stream("/Length 2", b"\nabc\nendstream\nendobj"),
         "/Length does not match",
@@ -168,8 +168,8 @@ fn stream_frames_follow_the_table() {
         &stream("/Length 99", b"\nabc\nendstream\nendobj"),
         "/Length is beyond",
     );
-    // Комментарий между endstream и endobj — пробельный (§7.2.4; S1-61, Т1); комментарий
-    // съедает endobj до конца строки — нет endobj, случай 3.
+    // A comment between endstream and endobj is white space (§7.2.4; S1-61, T1); a comment swallows
+    // endobj to the end of the line — no endobj, case 3.
     assert!(
         codes(
             &stream("/Length 3", b"\nabc\nendstream % c\nendobj"),
@@ -185,7 +185,7 @@ fn stream_frames_follow_the_table() {
         &stream("/Length 3", b"\nabc\nendstream\n4 0 obj"),
         "no endobj",
     );
-    // У секции-потока xref нет endobj — случай 2.
+    // An xref stream section has no endobj — case 2.
     assert_eq!(
         codes(
             &stream("/Length 3", b"\nabc\nendstream\nstartxref"),
@@ -213,7 +213,7 @@ fn length_is_the_first_top_level_entry() {
         length("/A [1 0 R] /Length 9 0 R").unwrap(),
         Length::Ref(ObjId::new(9, 0))
     );
-    // Ошибки значений других ключей не мешают.
+    // Value errors of other keys do not interfere.
     assert_eq!(length("/A#ZZ 1e0 /Length 2").unwrap(), Length::Direct(2));
     for broken in [
         "",
@@ -222,7 +222,8 @@ fn length_is_the_first_top_level_entry() {
         "/Length /X",
         "/Length 1 70000 R",
     ] {
-        // Ошибка — при рамке (S1-61, Р4): с видом `length` граница — по `endstream`.
+        // The error is at the frame (S1-61, R4): with the kind `length` the boundary is by
+        // `endstream`.
         assert_eq!(length(broken).unwrap(), Length::Missing, "{broken}");
         let head = scan(&stream(broken, b"\n"), 0, 999, None, false).unwrap();
         let error = missing_length(&head);

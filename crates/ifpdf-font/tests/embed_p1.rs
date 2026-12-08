@@ -1,4 +1,4 @@
-//! Встраивание шрифтов, посадка 1 — простые шрифты (бриф S1-58, П1, «Проверки»).
+//! Font embedding, part 1 — simple fonts (brief S1-58, P1, 'Checks').
 
 mod embed;
 
@@ -12,30 +12,31 @@ const HAMBURG: &str = "(Hamburgefonts) Tj";
 const SANS: &str = "LiberationSans-Regular.ttf";
 const SERIF: &str = "LiberationSerif-Regular.ttf";
 
-/// Допуски (а), (б) — `measurements.md`, «Посадка 1, шаг 0».
+/// Tolerances (a), (b) — `measurements.md`, 'Part 1, step 0'.
 #[derive(Clone, Copy, PartialEq)]
 enum Tol {
-    /// 0 пикселей.
+    /// 0 pixels.
     Exact,
-    /// «`hmtx` изменён» (Т4): разных ≤ 0,3 краски; с рычагом «`hmtx` исходный» — 0.
+    /// '`hmtx` changed' (T4): differing ≤ 0.3 colourant; with the lever '`hmtx` of the source' — 0.
     Hmtx,
-    /// «Сдвиг цепочки» (Т3): дальних 0.
+    /// 'Chain shift' (T3): 0 far ones.
     Chain,
 }
 
-/// Что проверять у случая.
+/// What to check for a case.
 struct Case<'a> {
     name: &'a str,
     input: Vec<u8>,
     tol: Tol,
-    /// (б): gs рисует вход иначе (`/Differences`, класс «по стандарту», §1 вывод 5).
+    /// (b): gs draws the input differently (`/Differences`, the 'by the standard' class, §1
+    /// conclusion 5).
     gs: bool,
-    /// (в): `Some` — ожидание текста выхода вместо равенства с входом.
+    /// (v): `Some` — the expected output text instead of equality with the input.
     text: Option<String>,
-    /// (в) судится.
+    /// (v) is judged.
     pdftext: bool,
-    /// (г): `ToUnicode` был или записан (Т6) — `uni yes`; класс «символьный без `/Encoding`» —
-    /// `uni no`.
+    /// (g): `ToUnicode` was there or was written (T6) — `uni yes`; the class 'symbolic without
+    /// `/Encoding`' — `uni no`.
     tounicode: bool,
     source: &'a str,
     notdef: &'a [u8],
@@ -63,24 +64,24 @@ fn judge(name: &str, side: &str, tol: Tol, rows: &[(u32, u64, u64, u64)]) {
     for &(dpi, n, far, ink) in rows {
         match tol {
             Tol::Exact => assert_eq!(n, 0, "{name}: {side} {dpi} dpi"),
-            Tol::Chain => assert_eq!(far, 0, "{name}: {side} {dpi} dpi, дальних"),
+            Tol::Chain => assert_eq!(far, 0, "{name}: {side} {dpi} dpi, distant"),
             Tol::Hmtx => assert!(
                 n as f64 <= 0.3 * ink as f64,
-                "{name}: {side} {dpi} dpi, разных {n} при краске {ink}"
+                "{name}: {side} {dpi} dpi, differing {n} at colourant {ink}"
             ),
         }
     }
 }
 
-/// Проверки (а)–(е) случая; выход и отчёт.
+/// Checks (a)–(e) of a case; the output and the report.
 fn check(case: &Case<'_>, order: &ifpdf_font::embed::Embed) -> (Vec<u8>, Report) {
     let (output, report) = embed(&case.input, order);
     assert!(
         !report.embedded.is_empty(),
-        "{}: ничего не встроено",
+        "{}: nothing embedded",
         case.name
     );
-    // (а)
+    // (a)
     judge(
         case.name,
         "(а)",
@@ -95,12 +96,12 @@ fn check(case: &Case<'_>, order: &ifpdf_font::embed::Embed) -> (Vec<u8>, Report)
         let (kept, _) = embed_with(&case.input, order, &limits);
         judge(
             case.name,
-            "(а) hmtx исходный",
+            "(a) hmtx original",
             Tol::Exact,
             &engine_diff(&case.input, &kept),
         );
     }
-    // (г) через info движка.
+    // (g) through the engine's info.
     let doc = open(&output);
     let info = ifpdf_info::info(&doc, &ifpdf_info::Limits::default()).expect("info");
     for e in &report.embedded {
@@ -110,17 +111,17 @@ fn check(case: &Case<'_>, order: &ifpdf_font::embed::Embed) -> (Vec<u8>, Report)
             .fonts
             .iter()
             .find(|f| f.object.as_deref() == Some(id.as_str()))
-            .expect("шрифт в info");
+            .expect("font in info");
         assert!(
             font.embedded && font.subset,
-            "{}: (г) info {font:?}",
+            "{}: (g) info {font:?}",
             case.name
         );
     }
     if !external_ready(case.name) {
         return (output, report);
     }
-    // (б)
+    // (b)
     if case.gs {
         judge(
             case.name,
@@ -129,19 +130,19 @@ fn check(case: &Case<'_>, order: &ifpdf_font::embed::Embed) -> (Vec<u8>, Report)
             &gs_diff(case.name, &case.input, &output),
         );
     }
-    // (в)
+    // (v)
     let text_out = pdftotext(case.name, "out", &output);
     match &case.text {
         _ if !case.pdftext => {}
-        Some(expected) => assert_eq!(&text_out, expected, "{}: (в)", case.name),
+        Some(expected) => assert_eq!(&text_out, expected, "{}: (v)", case.name),
         None => assert_eq!(
             text_out,
             pdftotext(case.name, "in", &case.input),
-            "{}: (в)",
+            "{}: (v)",
             case.name
         ),
     }
-    // (г) через pdffonts.
+    // (g) through pdffonts.
     let bases: Vec<String> = report
         .embedded
         .iter()
@@ -151,18 +152,18 @@ fn check(case: &Case<'_>, order: &ifpdf_font::embed::Embed) -> (Vec<u8>, Report)
     for base in &bases {
         assert!(
             rows.iter().any(|r| &r.0 == base),
-            "{}: (г) нет {base} в pdffonts {rows:?}",
+            "{}: (g) no {base} in pdffonts {rows:?}",
             case.name
         );
     }
     let uni = if case.tounicode { "yes" } else { "no" };
     for row in rows.into_iter().filter(|r| bases.contains(&r.0)) {
-        assert_eq!(row.2, "yes", "{}: (г) {row:?}", case.name);
-        assert_eq!(row.3, "yes", "{}: (г) {row:?}", case.name);
-        assert_eq!(row.4, uni, "{}: (г) {row:?}", case.name);
-        assert!(row.1 == "TrueType", "{}: (г) {row:?}", case.name);
+        assert_eq!(row.2, "yes", "{}: (g) {row:?}", case.name);
+        assert_eq!(row.3, "yes", "{}: (g) {row:?}", case.name);
+        assert_eq!(row.4, uni, "{}: (g) {row:?}", case.name);
+        assert!(row.1 == "TrueType", "{}: (g) {row:?}", case.name);
     }
-    // (д)
+    // (d)
     let mut args = check_args(&report, case.source);
     for e in &report.embedded {
         if !case.notdef.is_empty() {
@@ -175,8 +176,8 @@ fn check(case: &Case<'_>, order: &ifpdf_font::embed::Embed) -> (Vec<u8>, Report)
         }
     }
     let (ok, text) = check_py(case.name, &output, &args);
-    assert!(ok, "{}: (д)\n{text}", case.name);
-    // (е)
+    assert!(ok, "{}: (d)\n{text}", case.name);
+    // (e)
     if let Some(xml) = verapdf(case.name, &output) {
         for e in &report.embedded {
             let base = base_font(&output, e.font.num);
@@ -186,7 +187,7 @@ fn check(case: &Case<'_>, order: &ifpdf_font::embed::Embed) -> (Vec<u8>, Report)
                     !matches!(r.as_str(), "6.2.11.4.1-2" | "6.2.11.5-1" | "6.2.11.8-1")
                 });
             }
-            assert!(failed.is_empty(), "{}: (е) {failed:?}", case.name);
+            assert!(failed.is_empty(), "{}: (e) {failed:?}", case.name);
         }
     }
     (output, report)
@@ -220,14 +221,14 @@ fn b14_standard_14() {
     let (output, report) = check(&Case::new("b14", b14()), &all(Unavailable::Fail));
     assert_eq!(report.embedded[0].class, Class::Named);
     assert!(!report.embedded[0].symbolic);
-    // Повторный `run` на выходе — ничего не меняет.
+    // A repeated `run` on the output changes nothing.
     let (again, second) = embed(&output, &all(Unavailable::Fail));
     assert!(second.embedded.is_empty() && second.kept.is_empty());
     assert_eq!(again, output);
 }
 
-/// Код без глифа подстановки (нет имени, нет в (3,1)) — пустой глиф, не GID 0; (в) у кода без
-/// имени не судится: poppler угадывает знак входа сам.
+/// A code without a substitution glyph (no name, not in (3,1)) — an empty glyph, not GID 0; (v) is
+/// not judged for a code without a name: poppler guesses the input's character itself.
 #[test]
 fn code_without_glyph_is_empty() {
     let case = Case {
@@ -342,14 +343,18 @@ fn fit_and_symbol_are_unavailable() {
         assert!(report.embedded.is_empty(), "{name}");
         assert_eq!(report.kept.len(), 1, "{name}");
         assert_eq!(report.kept[0].reason, reason, "{name}");
-        assert_eq!(output, save(&open(&input)), "{name}: документ прежний");
+        assert_eq!(
+            output,
+            save(&open(&input)),
+            "{name}: the document unchanged"
+        );
         let mut doc = open(&input);
         let error = run(&mut doc, &all(Unavailable::Fail), &Limits::default()).unwrap_err();
         assert_eq!(error.code, UNAVAILABLE, "{name}");
         assert_eq!(
             save(&doc),
             save(&open(&input)),
-            "{name}: ошибка — документ прежний"
+            "{name}: error — the document unchanged"
         );
     }
 }
@@ -371,8 +376,8 @@ fn chain_shift_tc_tw() {
     check(&case, &all(Unavailable::Fail));
 }
 
-/// Коды показа `(abg l)` и 0xE1, 0xA8, прочитанные как Latin-1 (класс «символьный без
-/// `/Encoding`», (в)).
+/// Show codes `(abg l)` and 0xE1, 0xA8, read as Latin-1 (class 'symbolic without `/Encoding`',
+/// (v)).
 const SYMBOL_SHOW: &str = "(abg l\\341\\250) Tj";
 
 fn latin1_text() -> String {
@@ -387,7 +392,8 @@ fn symbolmt_latin_without_tounicode() {
         &[desc("SymbolMT", 4, "")],
         &lines(SYMBOL_SHOW),
     );
-    // (б) не судится: gs рисует вход `SymbolMT` своим Symbol (греческим), выход — латиницей.
+    // (b) is not judged: gs draws the `SymbolMT` input with its own Symbol (Greek), the output — in
+    // Latin.
     let case = Case {
         text: Some(latin1_text()),
         gs: false,
@@ -399,7 +405,7 @@ fn symbolmt_latin_without_tounicode() {
     assert!(!String::from_utf8_lossy(&output).contains("/ToUnicode"));
 }
 
-/// Коды, которые (1,0) LiberationSans-Regular ведёт на GID 0 (`measurements.md` §4).
+/// Codes that (1,0) of LiberationSans-Regular leads to GID 0 (`measurements.md` §4).
 const WINGDINGS_NOTDEF: [u8; 29] = [
     1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
     30, 31, 127, 240,
@@ -430,8 +436,8 @@ fn visible_notdef_reported() {
     );
     let input = pdf(&font, &[desc("Wingdings", 4, "")], &lines("(ab\\177c) Tj"));
     let (output, report) = embed(&input, &all(Unavailable::Fail));
-    // (а) — до отчёта: код 127 рисуется видимым `.notdef`, как во входе.
-    judge("notdef", "(а) hmtx исходный", Tol::Exact, &{
+    // (a) — before the report: code 127 is drawn as a visible `.notdef`, as in the input.
+    judge("notdef", "(a) hmtx original", Tol::Exact, &{
         let (kept, _) = embed_with(
             &input,
             &all(Unavailable::Fail),
@@ -449,12 +455,12 @@ fn visible_notdef_reported() {
         let codes: Vec<String> = WINGDINGS_NOTDEF.iter().map(u8::to_string).collect();
         args.push(format!("--notdef=5:{}", codes.join(",")));
         let (ok, text) = check_py("notdef", &output, &args);
-        assert!(ok, "(д)\n{text}");
-        // (е): нарушения из входа (`.notdef`) — исключения.
+        assert!(ok, "(d)\n{text}");
+        // (e): violations from the input (`.notdef`) are exceptions.
         if let Some(xml) = verapdf("notdef", &output) {
             let mut failed = vera_font_failures(&xml, &base_font(&output, 5));
             failed.retain(|r| !matches!(r.as_str(), "6.2.11.4.1-2" | "6.2.11.5-1" | "6.2.11.8-1"));
-            assert!(failed.is_empty(), "notdef: (е) {failed:?}");
+            assert!(failed.is_empty(), "notdef: (e) {failed:?}");
         }
     }
 }
@@ -470,15 +476,19 @@ fn width_conflict_copies_glyph() {
         tol: Tol::Hmtx,
         ..Case::new("conflict", pdf(&font, &[], &lines("(A\\310A) Tj")))
     };
-    // Код 200 — копия глифа кода 65 (Т4): те же байты `glyf`, другой `hmtx`. До (а): допуск
-    // «`hmtx` изменён» мог бы спрятать копию похожего глифа.
+    // Code 200 — a copy of the glyph of code 65 (T4): the same `glyf` bytes, a different `hmtx`.
+    // Before (a): the tolerance '`hmtx` changed' could hide a copy of a similar glyph.
     let (output, _) = embed(&case.input, &all(Unavailable::Fail));
     let font = program(&output, 5);
     let (a, copy) = (gid_of(&font, 0xF000 + 65), gid_of(&font, 0xF000 + 200));
     assert!(a != 0 && copy != 0 && a != copy, "GID {a}, {copy}");
-    assert_eq!(glyf_of(&font, a), glyf_of(&font, copy), "glyf копии");
+    assert_eq!(glyf_of(&font, a), glyf_of(&font, copy), "glyf of the copy");
     assert!(!glyf_of(&font, a).is_empty());
-    assert_ne!(advance_of(&font, a), advance_of(&font, copy), "hmtx копии");
+    assert_ne!(
+        advance_of(&font, a),
+        advance_of(&font, copy),
+        "hmtx of the copy"
+    );
     check(&case, &all(Unavailable::Fail));
 }
 
@@ -540,8 +550,9 @@ fn descriptor_keys_added() {
     assert!(text.contains("/StemV") && text.contains("/CapHeight"));
 }
 
-/// `/FontFile` и `/FontFile3` дескриптора не потоки (шрифт невстроенный) — сняты, программа
-/// одна, `FontFile2` (ISO 32000-2 §9.8.1); объекты снятых ссылок — недостижимые (Т14).
+/// The descriptor's `/FontFile` and `/FontFile3` that are not streams (the font is non-embedded)
+/// are removed, leaving one program, `FontFile2` (ISO 32000-2 §9.8.1); the objects of the removed
+/// references are unreachable (T14).
 #[test]
 fn font_file_keys_removed() {
     let input = pdf(
@@ -560,17 +571,18 @@ fn font_file_keys_removed() {
     let doc = open(&output);
     let fd = doc
         .value(ObjId::new(6, 0))
-        .expect("дескриптор")
-        .expect("есть дескриптор");
-    let fd = fd.dict().expect("словарь");
+        .expect("descriptor")
+        .expect("the descriptor exists");
+    let fd = fd.dict().expect("dictionary");
     assert!(fd.contains_key(b"FontFile2"));
     assert!(!fd.contains_key(b"FontFile") && !fd.contains_key(b"FontFile3"));
     assert_eq!(report.unreachable, 2);
     untouched(&input, &output, &[5, 6]);
 }
 
-/// `/Flags` дескриптора ссылкой и дробью — значение по ссылке, целая часть; Symbolic есть,
-/// Nonsymbolic нет, прочие биты как были (Т1): 262176 (ForceBold, Nonsymbolic) → 262148.
+/// The descriptor's `/Flags` as a reference and as a fractional number — the value behind the
+/// reference, the integer part; Symbolic is set, Nonsymbolic is not, other bits as they were (T1):
+/// 262176 (ForceBold, Nonsymbolic) → 262148.
 #[test]
 fn flags_by_reference_and_real() {
     let font = "<< /Type /Font /Subtype /TrueType /BaseFont /Arial /FontDescriptor 6 0 R >>";
@@ -592,8 +604,8 @@ fn flags_by_reference_and_real() {
         let doc = open(&output);
         let fd = doc
             .value(ObjId::new(6, 0))
-            .expect("дескриптор")
-            .expect("есть дескриптор");
+            .expect("descriptor")
+            .expect("the descriptor exists");
         let flags = fd.dict().and_then(|d| d.get(b"Flags")).cloned();
         assert_eq!(flags, Some(ifpdf_model::Object::Int(262148)), "{name}");
         assert_eq!(report.unreachable, unreachable, "{name}");
@@ -602,7 +614,7 @@ fn flags_by_reference_and_real() {
 
 #[test]
 fn shared_descriptors() {
-    // Две цели с разными кодировками и общим дескриптором — копии.
+    // Two targets with different encodings and a shared descriptor — copies.
     let input = pdf_with(
         &[
             "<< /Type /Font /Subtype /TrueType /BaseFont /Arial /Encoding /WinAnsiEncoding \
@@ -624,7 +636,8 @@ fn shared_descriptors() {
     assert_eq!(report.embedded.len(), 2);
     assert_eq!(report.programs, 2);
     untouched(&input, &output, &[5, 6]);
-    // Цель Arial и Helvetica в `never` с общим дескриптором: Helvetica и дескриптор — прежние.
+    // The target Arial and Helvetica in `never` with a shared descriptor: Helvetica and the
+    // descriptor are as before.
     let input = pdf_with(
         &[
             "<< /Type /Font /Subtype /TrueType /BaseFont /Arial /FontDescriptor 7 0 R >>"
@@ -659,8 +672,8 @@ fn two_dicts_one_program() {
     assert_eq!(base_font(&output, 5), base_font(&output, 6));
 }
 
-/// Предел `bytes` считает программы после слияния (Т16): 30 одинаковых словарей при пределе в
-/// две программы — одна программа, не отказ (ревью диффа П1, С1).
+/// The `bytes` limit counts programs after the merge (T16): 30 identical dictionaries at a limit of
+/// two programs — one program, not a refusal (diff review P1, S1).
 #[test]
 fn identical_dicts_count_once() {
     let font = "<< /Type /Font /Subtype /TrueType /BaseFont /Arial >>".to_string();
@@ -694,7 +707,7 @@ fn tag_collision_repeats_hash() {
     let (output, _) = embed(&b14(), &all(Unavailable::Fail));
     let ours = base_font(&output, 5);
     let tag = &ours[..6];
-    // Тот же вход и шрифт с нашим тегом в ресурсах (не рисуется).
+    // The same input and a font with our tag in the resources (not drawn).
     let input = pdf_with(
         &["<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string()],
         &[format!(
@@ -757,7 +770,7 @@ fn unreachable_encoding_counted() {
     untouched(&input, &output, &[5]);
 }
 
-/// Восемь шрифтов (у четырёх — свой `/Differences`).
+/// Eight fonts (four have their own `/Differences`).
 fn eight() -> Vec<u8> {
     let fonts: Vec<String> = (0..8)
         .map(|i| match i % 4 {
@@ -785,40 +798,40 @@ fn eight() -> Vec<u8> {
 fn determinism_two_processes() {
     if let Some(path) = std::env::var_os("S158_DETERMINISM_OUT") {
         let (output, _) = embed(&eight(), &all(Unavailable::Fail));
-        std::fs::write(path, output).expect("запись");
+        std::fs::write(path, output).expect("write");
         return;
     }
     let dir = temp_dir("determinism");
     let mut outs = Vec::new();
     for k in 0..2 {
         let path = dir.join(format!("out{k}.pdf"));
-        let status = std::process::Command::new(std::env::current_exe().expect("тест"))
+        let status = std::process::Command::new(std::env::current_exe().expect("test"))
             .args(["--exact", "determinism_two_processes", "--nocapture"])
             .env("S158_DETERMINISM_OUT", &path)
             .status()
-            .expect("процесс");
+            .expect("process");
         assert!(status.success());
-        outs.push(std::fs::read(&path).expect("выход"));
+        outs.push(std::fs::read(&path).expect("output"));
     }
     assert_eq!(outs[0], outs[1]);
     let (_, report) = embed(&eight(), &all(Unavailable::Fail));
     assert_eq!(report.embedded.len(), 8);
 }
 
-/// Пустая `PDFE_VERAPDF` — нет veraPDF: (е) пропускается со строкой, не паника (ревью диффа П1,
-/// Ср1). Переменная задаётся дочернему процессу теста.
+/// An empty `PDFE_VERAPDF` — no veraPDF: (e) is skipped with a line, no panic (diff review P1,
+/// Sr1). The variable is set for the test's child process.
 #[test]
 fn empty_verapdf_skips() {
     if std::env::var_os("S158_VERA_CHILD").is_some() {
         assert!(verapdf("empty_verapdf_skips", b"%PDF-1.7\n").is_none());
         return;
     }
-    let out = std::process::Command::new(std::env::current_exe().expect("тест"))
+    let out = std::process::Command::new(std::env::current_exe().expect("test"))
         .args(["--exact", "empty_verapdf_skips", "--nocapture"])
         .env("PDFE_VERAPDF", "")
         .env("S158_VERA_CHILD", "1")
         .output()
-        .expect("процесс");
+        .expect("process");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{err}");
     assert!(
@@ -827,8 +840,9 @@ fn empty_verapdf_skips() {
     );
 }
 
-/// Словарь шрифта — поток (рендер читает словарь потока): правка словаря невозможна — отказ
-/// `transform.embed_pdf`, документ прежний, а не программа без словаря (ревью диффа П1, М6).
+/// The font dictionary is a stream (the render reads a stream's dictionary): editing the dictionary
+/// is impossible — a `transform.embed_pdf` refusal, the document as before, not a program without a
+/// dictionary (diff review P1, M6).
 #[test]
 fn stream_font_is_error() {
     let input = pdf(
@@ -840,12 +854,12 @@ fn stream_font_is_error() {
     let error = run(&mut doc, &all(Unavailable::Keep), &Limits::default()).unwrap_err();
     assert_eq!(error.code, ifpdf_font::embed::PDF);
     assert_eq!(error.fonts, vec![ObjId::new(5, 0)]);
-    assert_eq!(save(&doc), save(&open(&input)), "документ прежний");
+    assert_eq!(save(&doc), save(&open(&input)), "the document unchanged");
 }
 
 #[test]
 fn bombs() {
-    // Словарь без /BaseFont — подстановка по флагам или отказ, не паника.
+    // A dictionary without /BaseFont — a substitution by flags or a refusal, no panic.
     let input = pdf("<< /Type /Font /Subtype /Type1 >>", &[], &lines(HAMBURG));
     let mut doc = open(&input);
     let _ = run(&mut doc, &all(Unavailable::Keep), &Limits::default());
@@ -858,7 +872,7 @@ fn bombs() {
     );
     let mut doc = open(&input);
     let _ = run(&mut doc, &all(Unavailable::Keep), &Limits::default());
-    // 10 000 словарей с разными /Differences — предел байт новых программ.
+    // 10 000 dictionaries with different /Differences — the byte limit of new programs.
     let names = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
     let fonts: Vec<String> = (0..10_000)
         .map(|i| {
@@ -885,8 +899,8 @@ fn bombs() {
     assert_eq!(error.code, ifpdf_font::embed::LIMIT);
     let unique: BTreeSet<&str> = fonts.iter().map(String::as_str).collect();
     assert_eq!(unique.len(), 10_000);
-    // Один шрифт на 10 000 страницах: одна программа, время — линейно (не больше 30 × время
-    // 1 000 страниц: квадратичный рост дал бы 100 ×).
+    // One font on 10 000 pages: one program, the time is linear (no more than 30 × the time of 1
+    // 000 pages: a quadratic growth would give 100 ×).
     let font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
     let mut took = Vec::new();
     for n in [1_000, 10_000] {
@@ -896,5 +910,5 @@ fn bombs() {
         took.push(start.elapsed().as_secs_f64());
         assert_eq!((report.embedded.len(), report.programs), (1, 1));
     }
-    assert!(took[1] <= 30.0 * took[0] + 0.5, "время {took:?}");
+    assert!(took[1] <= 30.0 * took[0] + 0.5, "time {took:?}");
 }

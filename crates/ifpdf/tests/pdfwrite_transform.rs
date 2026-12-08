@@ -1,8 +1,9 @@
-//! `pdfwrite`, `-sColorConversionStrategy=Gray` и `=RGB` в режиме gs (бриф S1-72 П4,
-//! «Проверки»): одна дорога с прямым `ifpdf_transform::run` (Т1), ключ → поле `ColorTarget`
-//! (Т2), отказы (Т3), заявки PDF/X и PDF/A (Т4), аннотации (Т5), таблица и детерминизм (Т6).
-//! Ожидания — отношения: выход CLI равен выходу `run` с `ColorTarget`, который тест
-//! собирает сам полями п. 2 брифа, и отличается от выхода без ключа.
+//! `pdfwrite`, `-sColorConversionStrategy=Gray` and `=RGB` in gs mode (brief S1-72 P4, 'Checks'):
+//! one road with the direct `ifpdf_transform::run` (T1), key → `ColorTarget` field (T2), refusals
+//! (T3), PDF/X and PDF/A claims (T4), annotations (T5), the table and determinism (T6). The
+//! expectations are relations: the CLI output equals the output of `run` with a `ColorTarget` that
+//! the test builds itself from the fields of item 2 of the brief, and differs from the output
+//! without the key.
 
 mod common;
 
@@ -22,17 +23,17 @@ use ifpdf_transform::{
     Sources,
 };
 
-/// Итог запуска в процессе.
+/// The outcome of an in-process run.
 struct Ran {
     code: i32,
     err: String,
 }
 
-/// `gs -q -sDEVICE=pdfwrite -o {d}/out.pdf … {d}/in.pdf` в процессе; `{d}` — папка теста,
-/// `{g18}`, `{wide}`, `{pso}` — профили репозитория (бриф, «Проверки»).
+/// `gs -q -sDEVICE=pdfwrite -o {d}/out.pdf … {d}/in.pdf` in process; `{d}` is the test folder,
+/// `{g18}`, `{wide}`, `{pso}` are the repository profiles (brief, 'Checks').
 fn pdfwrite(d: &Path, args: &[&str]) -> Ran {
     let _ = std::fs::remove_file(d.join("out.pdf"));
-    let dir = d.to_str().expect("путь UTF-8");
+    let dir = d.to_str().expect("UTF-8 path");
     let mut all = vec!["-q", "-sDEVICE=pdfwrite", "-o", "{d}/out.pdf"];
     all.extend_from_slice(args);
     all.push("{d}/in.pdf");
@@ -65,7 +66,7 @@ const G18: &str = "ifpdf-transform/tests/data/s172_gray_g18.icc";
 const WIDE: &str = "ifpdf-color/src/group/WideGamutCompat-v4.icc";
 const PSO: &str = "ifpdf-icc/tests/fixtures/icc/PSO_Uncoated_ISO12647_bas.ICC";
 
-/// Путь файла репозитория от `crates/`.
+/// The repository file path from `crates/`.
 fn repo(rel: &str) -> String {
     format!("{}/../{rel}", env!("CARGO_MANIFEST_DIR"))
 }
@@ -75,7 +76,7 @@ fn bytes_of(rel: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-/// Поток со словарём `dict` и данными `data`.
+/// A stream with the dictionary `dict` and the data `data`.
 fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     [
         format!("<< {dict} /Length {} >>\nstream\n", data.len()).as_bytes(),
@@ -85,8 +86,8 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     .concat()
 }
 
-/// Одна страница 20 × 20 pt: 1 — каталог (`catalog` сверх `/Pages`), 2 — страницы, 3 —
-/// страница (`resources`, `page` сверх них), 4 — содержимое, далее `extra` с номера 5.
+/// One page 20 × 20 pt: 1 — catalog (`catalog` beyond `/Pages`), 2 — pages, 3 —
+/// the page (`resources`, `page` beyond them), 4 — content, then `extra` from number 5.
 fn synth(content: &str, resources: &str, page: &str, catalog: &str, extra: &[Vec<u8>]) -> Vec<u8> {
     let mut objects = vec![
         format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>").into_bytes(),
@@ -101,8 +102,8 @@ fn synth(content: &str, resources: &str, page: &str, catalog: &str, extra: &[Vec
     ifpdf_cos::testing::document(&objects)
 }
 
-/// Вход Т1: RGB, серый, CMYK и ICCBased (встроенный WideGamut, объект 5) на странице с
-/// группой `/CS /DeviceRGB`; намерение каталога с CMYK-профилем (объект 6).
+/// The T1 input: RGB, gray, CMYK and ICCBased (the built-in WideGamut, object 5) on a page with a
+/// group `/CS /DeviceRGB`; a catalog intent with a CMYK profile (object 6).
 fn t1_input() -> Vec<u8> {
     synth(
         "1 0 0 rg 0 0 4 4 re f 0.5 g 4 0 4 4 re f 0.1 0.2 0.3 0.4 k 8 0 4 4 re f \
@@ -118,14 +119,14 @@ fn t1_input() -> Vec<u8> {
 }
 
 fn write(d: &Path, bytes: &[u8]) {
-    std::fs::write(d.join("in.pdf"), bytes).expect("вход");
+    std::fs::write(d.join("in.pdf"), bytes).expect("input");
 }
 
 fn output(d: &Path) -> Vec<u8> {
-    std::fs::read(d.join("out.pdf")).expect("выход")
+    std::fs::read(d.join("out.pdf")).expect("output")
 }
 
-/// Выход CLI с ключами `args` над входом `input`: код 0.
+/// The CLI output with the keys `args` over the input `input`: code 0.
 fn converted(d: &Path, input: &[u8], args: &[&str]) -> Vec<u8> {
     write(d, input);
     let r = pdfwrite(d, args);
@@ -133,9 +134,9 @@ fn converted(d: &Path, input: &[u8], args: &[&str]) -> Vec<u8> {
     output(d)
 }
 
-/// `ColorTarget` режима gs полями п. 2 брифа (без `plan::colors`): встроенные байты
-/// `ifpdf_render::Profiles`, `bpc`, `Blend::Replace`, `Overprint::Gs`, `Drop`, `Flate`,
-/// подтверждение заявок; `edit` — поле ключа.
+/// The gs-mode `ColorTarget` by the fields of item 2 of the brief (without `plan::colors`): the
+/// built-in bytes `ifpdf_render::Profiles`, `bpc`, `Blend::Replace`, `Overprint::Gs`, `Drop`,
+/// `Flate`, claim confirmation; `edit` is the key field.
 fn target(model: Model, edit: impl FnOnce(&mut ColorTarget)) -> ColorTarget {
     let builtin = ifpdf_render::Profiles::default();
     let b = builtin.bytes();
@@ -157,7 +158,7 @@ fn target(model: Model, edit: impl FnOnce(&mut ColorTarget)) -> ColorTarget {
     t
 }
 
-/// Прямой `ifpdf_transform::run` по входу с целью `target`, запись по умолчанию.
+/// A direct `ifpdf_transform::run` on the input with the target `target`, the default write.
 fn direct(input: &[u8], target: ColorTarget) -> Vec<u8> {
     let mut doc = open(input);
     let mut plan = Plan::default();
@@ -178,7 +179,7 @@ fn show(object: &Object) -> String {
     }
 }
 
-/// Операторы распакованного содержимого страницы 1: `<операнды> <имя>`.
+/// The operators of the decompressed content of page 1: `<operands> <name>`.
 fn ops(bytes: &[u8]) -> Vec<String> {
     let doc = open(bytes);
     let page = doc.page(1).expect("page").expect("page");
@@ -193,7 +194,7 @@ fn ops(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Распакованные данные потока.
+/// The decompressed stream data.
 fn decoded(doc: &Document, s: &ifpdf_model::Stream) -> Vec<u8> {
     let budget = 1 << 26;
     let mut out = Vec::new();
@@ -204,8 +205,8 @@ fn decoded(doc: &Document, s: &ifpdf_model::Stream) -> Vec<u8> {
     out
 }
 
-/// Разыменованное дерево значения: ссылки раскрыты, потоки — словарь без ключей записи и
-/// распакованные данные; номера объектов в дерево не входят.
+/// The dereferenced tree of a value: references expanded, streams — a dictionary without write keys
+/// and the decompressed data; object numbers are not in the tree.
 fn tree(doc: &Document, object: &Object, seen: &mut Vec<ObjId>) -> String {
     match object {
         Object::Ref(id) => {
@@ -249,7 +250,7 @@ fn tree(doc: &Document, object: &Object, seen: &mut Vec<ObjId>) -> String {
     }
 }
 
-/// Страница 1 для сравнения: операторы содержимого и деревья `/Resources`, `/Group`.
+/// Page 1 for comparison: the content operators and the `/Resources`, `/Group` trees.
 fn page(bytes: &[u8]) -> (Vec<String>, String, String) {
     let doc = open(bytes);
     let page = doc.page(1).expect("page").expect("page");
@@ -262,13 +263,13 @@ fn page(bytes: &[u8]) -> (Vec<String>, String, String) {
     (ops(bytes), entry(b"Resources"), entry(b"Group"))
 }
 
-/// `/CS` группы страницы 1.
+/// The `/CS` of the page 1 group.
 fn group_cs(bytes: &[u8]) -> String {
     page(bytes).2
 }
 
-/// Т1. Обе формы `=Gray` и `=RGB` — код 0, страница равна прямому `run`; намерений нет,
-/// группа — модели цели, операторов чужой модели нет, при RGB `0.5 g` на месте (В1).
+/// T1. Both forms `=Gray` and `=RGB` — code 0, the page equals the direct `run`; no intents,
+/// the group is of the target model, no operators of a foreign model, at RGB `0.5 g` in place (V1).
 #[test]
 fn t1_one_road() {
     let d = dir("s172-t1");
@@ -317,7 +318,8 @@ fn t1_one_road() {
     }
 }
 
-/// Т2. Ключ → поле: выход (а) ≠ выходу без ключа, (б) = прямому `run` с этим полем.
+/// T2. Key → field: the output (a) ≠ the output without the key, (b) = the direct `run` with this
+/// field.
 #[test]
 fn t2_switch_to_field() {
     let d = dir("s172-t2");
@@ -390,12 +392,12 @@ fn t2_switch_to_field() {
     for (strategy, model, switch, edit) in cases {
         let without = page(&converted(&d, &input, &[strategy]));
         let with = page(&converted(&d, &input, &[strategy, switch]));
-        assert_ne!(with, without, "{switch}: выход как без ключа");
+        assert_ne!(with, without, "{switch}: the output as without the key");
         let want = page(&direct(&input, target(model, |t| edit(t))));
-        assert_eq!(with, want, "{switch}: не равен прямому run");
+        assert_eq!(with, want, "{switch}: not equal to the direct run");
     }
-    // `-sDefaultGrayProfile`: DeviceGray цель серого и RGB не переводит, ключ действует на
-    // ICCBased N = 1 под `-dOverrideICC` (связь `sources.gray` → P).
+    // `-sDefaultGrayProfile`: DeviceGray is not converted by the gray and RGB target, the key acts
+    // on ICCBased N = 1 under `-dOverrideICC` (the link `sources.gray` → P).
     let icc_gray = synth(
         "/CS1 cs 0.5 sc 0 0 4 4 re f",
         "/ColorSpace << /CS1 [/ICCBased 5 0 R] >>",
@@ -406,7 +408,10 @@ fn t2_switch_to_field() {
     let without = page(&converted(&d, &icc_gray, &[gray, "-dOverrideICC"]));
     let switches = [gray, "-dOverrideICC", "-sDefaultGrayProfile={g18}"];
     let with = page(&converted(&d, &icc_gray, &switches));
-    assert_ne!(with, without, "-sDefaultGrayProfile: выход как без ключа");
+    assert_ne!(
+        with, without,
+        "-sDefaultGrayProfile: the output as without the key"
+    );
     let want = page(&direct(
         &icc_gray,
         target(Model::Gray, |t| {
@@ -414,8 +419,11 @@ fn t2_switch_to_field() {
             t.sources.gray = Arc::from(bytes_of(G18));
         }),
     ));
-    assert_eq!(with, want, "-sDefaultGrayProfile: не равен прямому run");
-    // Группа остаётся `/DeviceRGB` при `Gray` и `None`.
+    assert_eq!(
+        with, want,
+        "-sDefaultGrayProfile: not equal to the direct run"
+    );
+    // The group stays `/DeviceRGB` at `Gray` and `None`.
     let out = converted(&d, &input, &[gray, "-sBlendConversionStrategy=None"]);
     assert!(
         group_cs(&out).contains("/CS /DeviceRGB"),
@@ -424,7 +432,7 @@ fn t2_switch_to_field() {
     );
 }
 
-/// Отказ: код 1, файла нет, `Error: <код>: ` в stderr, строк `conform.dropped` нет.
+/// A refusal: code 1, no file, `Error: <code>: ` in stderr, no `conform.dropped` lines.
 fn fails(d: &Path, input: &[u8], args: &[&str], code: &str) -> String {
     write(d, input);
     let r = pdfwrite(d, args);
@@ -435,11 +443,11 @@ fn fails(d: &Path, input: &[u8], args: &[&str], code: &str) -> String {
         r.err
     );
     assert!(!r.err.contains("conform.dropped"), "{args:?}: {}", r.err);
-    assert!(!d.join("out.pdf").exists(), "{args:?}: файл выхода");
+    assert!(!d.join("out.pdf").exists(), "{args:?}: the output file");
     r.err
 }
 
-/// Изображение DeviceRGB 1×1 (объект 5).
+/// A DeviceRGB 1×1 image (object 5).
 fn image_input() -> Vec<u8> {
     synth(
         "q 10 0 0 10 0 0 cm /Im0 Do Q",
@@ -453,13 +461,13 @@ fn image_input() -> Vec<u8> {
     )
 }
 
-/// Т3. Отказы при переводе — код 1; те же ключи без перевода — код 0 (по случаю на
-/// строку), кроме `=sRGB` и `Managed`; `-dKPreserve=2` с `=Gray` — без действия.
+/// T3. Refusals under conversion — code 1; the same keys without conversion — code 0 (a case per
+/// row), except `=sRGB` and `Managed`; `-dKPreserve=2` with `=Gray` — no action.
 #[test]
 fn t3_refusals() {
     let d = dir("s172-t3");
     let input = t1_input();
-    let folder = d.to_str().expect("путь UTF-8").to_owned();
+    let folder = d.to_str().expect("UTF-8 path").to_owned();
     let profiles_dir = format!("-sICCProfilesDir={folder}");
     let gray = "-sColorConversionStrategy=Gray";
     for switch in [
@@ -469,15 +477,15 @@ fn t3_refusals() {
         profiles_dir.as_str(),
     ] {
         let err = fails(&d, &input, &[gray, switch], "switch.unsupported");
-        // The text names the strategy of the run (S1-52 «П1д–П3», decision 7).
+        // The text names the strategy of the run (S1-52 'P1d–P3', decision 7).
         assert!(
             err.contains("with -sColorConversionStrategy=Gray: "),
             "{err}"
         );
-        // Без перевода — без действия.
+        // Without conversion — no action.
         converted(&d, &input, &[switch]);
     }
-    // Отказ — по последнему значению ключа.
+    // A refusal — by the last value of the key.
     converted(
         &d,
         &input,
@@ -491,7 +499,7 @@ fn t3_refusals() {
         fails(&d, &input, &[gray, switch], code);
         converted(&d, &input, &[switch]);
     }
-    // Серый P с `-dBlackText`: отказ `run`, а не пространство профиля шага черноты.
+    // Gray P with `-dBlackText`: a `run` refusal, not the profile space of the black step.
     let err = fails(
         &d,
         &input,
@@ -499,7 +507,7 @@ fn t3_refusals() {
         "transform.not_ready",
     );
     assert!(err.contains("black paint with gray or RGB target"), "{err}");
-    // An RGB image converts (S1-52 «П1д–П3», decision 1): the page of `run` at gray.
+    // An RGB image converts (S1-52 'P1d–P3', decision 1): the page of `run` at gray.
     assert_eq!(
         page(&converted(&d, &image_input(), &[gray])),
         page(&direct(&image_input(), target(Model::Gray, |_| {})))
@@ -526,7 +534,7 @@ fn t3_refusals() {
     );
 }
 
-/// Т6. Строки таблицы, детерминизм: два запуска `=Gray` побайтно равны (принцип 5).
+/// T6. Table rows, determinism: two `=Gray` runs are byte-equal (principle 5).
 #[test]
 fn t6_table_and_determinism() {
     let rows: Vec<_> = KEYS
@@ -549,14 +557,14 @@ fn t6_table_and_determinism() {
 const PDFXID: &str = "http://www.npes.org/pdfx/ns/id/";
 const PDFAID: &str = "http://www.aiim.org/pdfa/ns/id/";
 
-/// Намерение `/S /<subtype>` с CMYK-профилем объекта 5.
+/// An intent `/S /<subtype>` with the CMYK profile of object 5.
 fn intent(subtype: &str) -> String {
     format!(
         "<< /Type /OutputIntent /S /{subtype} /OutputConditionIdentifier (FOGRA) /DestOutputProfile 5 0 R >>"
     )
 }
 
-/// Заявка: намерения каталога, атрибуты `rdf:Description` XMP каталога, ключи `/Info`.
+/// A claim: catalog intents, the `rdf:Description` attributes of the catalog XMP, the `/Info` keys.
 #[derive(Clone, Default)]
 struct Claim {
     intents: Vec<String>,
@@ -575,7 +583,7 @@ impl Claim {
         }
     }
 
-    /// Старая часть PDF/X в `/Info`.
+    /// An old PDF/X part in `/Info`.
     fn info(version: &str) -> Claim {
         Claim {
             intents: vec![intent("GTS_PDFX")],
@@ -594,8 +602,8 @@ impl Claim {
         }
     }
 
-    /// Даты XMP и `/Info`: сторож ведёт заявку и без перевода (S1-53 П2в), поэтому снять её
-    /// при переводе может только предварительное снятие.
+    /// XMP and `/Info` dates: the guard maintains the claim also without conversion (S1-53 P2v), so
+    /// under conversion it can be dropped only by the preliminary drop.
     fn dates() -> Claim {
         Claim {
             xmp: vec![
@@ -615,7 +623,7 @@ impl Claim {
         self
     }
 
-    /// Байты: страница `0 0 0 1 k 0 0 10 10 re f`, 5 — CMYK-профиль, 6 — XMP, 7 — `/Info`.
+    /// Bytes: page `0 0 0 1 k 0 0 10 10 re f`, 5 — the CMYK profile, 6 — XMP, 7 — `/Info`.
     fn bytes(&self) -> Vec<u8> {
         let intents = if self.intents.is_empty() {
             String::new()
@@ -647,19 +655,19 @@ impl Claim {
     }
 }
 
-/// Пакет XMP каталога, распакованный.
+/// The catalog XMP packet, decompressed.
 fn xmp_text(doc: &Document) -> String {
     let Some(id) = doc.catalog().get(b"Metadata").and_then(Object::as_ref_id) else {
         return String::new();
     };
     let parsed = doc.get(id).expect("XMP").expect("XMP");
     let Body::Stream(s) = &parsed.body else {
-        panic!("XMP — не поток");
+        panic!("XMP is not a stream");
     };
     String::from_utf8_lossy(&decoded(doc, s)).into_owned()
 }
 
-/// Заявки выхода по наборам PDF/X и PDF/A: имена частей.
+/// The claims of the output by the PDF/X and PDF/A sets: part names.
 fn parts(doc: &Document) -> Vec<&'static str> {
     use ifpdf_conform::RuleSet;
     let sets: [&dyn RuleSet; 2] = [&ifpdf_pdfx::SET, &ifpdf_pdfa::SET];
@@ -673,16 +681,17 @@ fn parts(doc: &Document) -> Vec<&'static str> {
         .collect()
 }
 
-/// Строки `conform.dropped` в stderr.
+/// `conform.dropped` lines in stderr.
 fn dropped(err: &str) -> Vec<&str> {
     err.lines()
         .filter(|l| l.contains("conform.dropped"))
         .collect()
 }
 
-/// Т4. Заявки (с датами) при `=Gray`: код 0, заявок нет ни в одном носителе, намерений нет,
-/// строка `conform.dropped` с причиной перевода на заявку по порядку (PDF/X, затем PDF/A).
-/// Неопознанная X-9 при намерении — `transform.not_ready`; без перевода заявка X-4 сохраняется.
+/// T4. Claims (with dates) at `=Gray`: code 0, no claims in any carrier, no intents,
+/// a `conform.dropped` line with the conversion cause per claim in order (PDF/X, then PDF/A).
+/// An unidentified X-9 with an intent — `transform.not_ready`; without conversion the X-4 claim is
+/// kept.
 #[test]
 fn t4_claims() {
     let d = dir("s172-t4");
@@ -710,7 +719,7 @@ fn t4_claims() {
     ];
     for (name, claim, want) in cases {
         let input = claim.and(Claim::dates()).bytes();
-        assert_eq!(parts(&open(&input)), want, "{name}: вход");
+        assert_eq!(parts(&open(&input)), want, "{name}: input");
         write(&d, &input);
         let r = pdfwrite(&d, &[gray]);
         assert_eq!(r.code, 0, "{name}: {}", r.err);
@@ -739,12 +748,13 @@ fn t4_claims() {
             );
         }
     }
-    // Неопознанная заявка при намерении: снять нечем — отказ `run`.
+    // An unidentified claim with an intent: nothing to drop it with — a `run` refusal.
     let x9 = Claim::info("PDF/X-9").bytes();
     assert!(parts(&open(&x9)).is_empty());
     let err = fails(&d, &x9, &[gray], "transform.not_ready");
     assert!(err.contains("conformance guard"), "{err}");
-    // Без перевода сторож ведёт X-4 с датами: правка заявку не ломает (S1-53 П2в).
+    // Without conversion the guard maintains X-4 with dates: the edit does not break the claim
+    // (S1-53 P2v).
     write(&d, &Claim::x4().and(Claim::dates()).bytes());
     let r = pdfwrite(&d, &[]);
     assert_eq!(r.code, 0, "{}", r.err);
@@ -752,7 +762,7 @@ fn t4_claims() {
     assert_eq!(parts(&open(&output(&d))), ["PDF/X-4"]);
 }
 
-/// Страница с аннотацией `annot` (объект 5) и прочим каталога `catalog`.
+/// A page with the annotation `annot` (object 5) and the rest of the catalog `catalog`.
 fn annotated(annot: &str, catalog: &str) -> Vec<u8> {
     synth(
         "0 0 0 1 k 0 0 10 10 re f",
@@ -763,9 +773,10 @@ fn annotated(annot: &str, catalog: &str) -> Vec<u8> {
     )
 }
 
-/// Т5. Записи аннотаций при `=Gray` не трогаются (В2); виджет с `/NeedAppearances true`,
-/// чей вид пересобрался бы в цвет вне модели, — отказ `run`; с `-dShowAnnots=false`
-/// (`Widget` вне `keep`) шаг аннотаций снимает `/AcroForm`, отказа нет.
+/// T5. Annotation records at `=Gray` are not touched (V2); a widget with `/NeedAppearances true`,
+/// whose appearance would be rebuilt into a colour outside the model — a `run` refusal; with
+/// `-dShowAnnots=false` (`Widget` outside `keep`) the annotation step removes `/AcroForm`, no
+/// refusal.
 #[test]
 fn t5_annotations() {
     let d = dir("s172-t5");
@@ -790,7 +801,7 @@ fn t5_annotations() {
     assert!(out.catalog().get(b"AcroForm").is_none());
 }
 
-/// Прямой `run` с целью `target` и шагом плашек `scope` (все краски), запись по умолчанию.
+/// A direct `run` with the target `target` and the inks step `scope` (all inks), the default write.
 fn direct_inks(input: &[u8], target: ColorTarget, scope: InksScope) -> Vec<u8> {
     let mut doc = open(input);
     let mut plan = Plan::default();
@@ -817,7 +828,7 @@ fn scope(separation: bool, device_n: bool) -> InksScope {
 
 const CMYK: &str = "-sColorConversionStrategy=CMYK";
 
-/// S1-52 «П1д–П3», decision 7 (the П1а list). `=CMYK` in both forms is one road with `run`
+/// S1-52 'P1d–P3', decision 7 (the P1a list). `=CMYK` in both forms is one road with `run`
 /// and the gs-mode `ColorTarget`: `1 0 0 rg` leaves as `k`, the output intent is gone; an
 /// RGB image converts (code 0; its plates are held by the `ifpdf-transform` image tests on
 /// the same `run`); a key gives its field; profile keys without the strategy change

@@ -8,10 +8,10 @@ license.workspace = true
 description = "PDF fonts by the Ghostscript rules: the program and map of non-embedded ones, glyph choice, widths, glyph by FAPI, caches"
 
 [dependencies]
-# Распаковка шрифта подстановки CJK (бриф S1-41, Р9, Р11); BSD-3/MIT, уже в Cargo.lock.
+# Decompression of the CJK substitution font (brief S1-41, R9, R11); BSD-3/MIT, already in Cargo.lock.
 brotli-decompressor = "5.0.3"
-# Встраивание (бриф S1-58): сжатие программы, тег, подмножество — как у `ifpdf-draw`,
-# MIT/Apache-2.0, уже в Cargo.lock.
+# Embedding (brief S1-58): font program compression, tag, subset — as in `ifpdf-draw`,
+# MIT/Apache-2.0, already in Cargo.lock.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 libm = "0.2.16"
 ifpdf-content = { path = "../ifpdf-content" }
@@ -22,7 +22,7 @@ subsetter = { version = "=0.2.6", default-features = false }
 
 [dev-dependencies]
 gsref = { path = "../gsref" }
-# Проверки встраивания (бриф S1-58, «Принцип»): рендер и сведения — цикл только в dev.
+# Embedding checks (brief S1-58, 'Principle'): render and info — a cycle only in dev.
 ifpdf-info = { path = "../ifpdf-info" }
 ifpdf-render = { path = "../ifpdf-render" }
 

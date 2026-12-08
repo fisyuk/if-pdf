@@ -89,8 +89,8 @@ impl Error {
                 Error::new(ErrorKind::Usage, "invalid arguments to the lcms2 shim")
             }
             ffi::Failure::Lcms { code, text } => {
-                // Коды lcms2.h: 8 — cmsERROR_UNKNOWN_EXTENSION, 9 —
-                // cmsERROR_COLORSPACE_CHECK, 13 — cmsERROR_NOT_SUITABLE.
+                // The lcms2.h codes: 8 — cmsERROR_UNKNOWN_EXTENSION, 9 — cmsERROR_COLORSPACE_CHECK,
+                // 13 — cmsERROR_NOT_SUITABLE.
                 let kind = match code {
                     9 => ErrorKind::Usage,
                     8 | 13 => ErrorKind::Unsupported,
@@ -199,7 +199,7 @@ impl Class {
     }
 }
 
-/// Разобранный заголовок профиля.
+/// A parsed profile header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Header {
     color_space: ColorSpace,
@@ -219,8 +219,8 @@ impl Header {
     }
 }
 
-/// Заголовок встроенного Lab D50 — как его ставит `cmsCreateLab4Profile`
-/// (`cmsvirt.c`; сверяет модульный тест).
+/// The header of the built-in Lab D50 — as `cmsCreateLab4Profile` sets it (`cmsvirt.c`; checked by
+/// a unit test).
 const LAB_D50_HEADER: Header = Header {
     color_space: ColorSpace::Lab,
     pcs: ColorSpace::Lab,
@@ -386,7 +386,7 @@ pub enum BlackPreservation {
 }
 
 impl BlackPreservation {
-    /// Код намерения lcms2; у Absolute — `None`.
+    /// The lcms2 intent code; for Absolute — `None`.
     fn code(self, intent: Intent) -> Option<c_int> {
         let base = match self {
             BlackPreservation::KOnly => 10,

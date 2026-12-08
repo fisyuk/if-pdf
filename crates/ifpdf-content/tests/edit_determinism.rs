@@ -1,7 +1,6 @@
-//! Детерминизм и идемпотентность правки частей 3а–4 (бриф S1-26, A5): каждый вид правки
-//! дважды на свежем документе — одни байты `Classic`; `save(open(save(x))) == save(x)`.
-//! Случай надпечатки (`place`) — в продукте, `pdfe-overlay/tests/determinism.rs` (бриф
-//! S1-62, П-Д2).
+//! Determinism and idempotence of the edit of parts 3a–4 (brief S1-26, A5): each kind of edit twice
+//! on a fresh document: the same `Classic` bytes; `save(open(save(x))) == save(x)`. The overlay
+//! case (`place`) is in the product, `pdfe-overlay/tests/determinism.rs` (brief S1-62, P-D2).
 mod common;
 
 use std::collections::BTreeMap;
@@ -61,7 +60,7 @@ fn saved(edit: &dyn Fn(&mut Document)) -> Vec<u8> {
     doc.save(&classic()).unwrap().bytes.to_vec()
 }
 
-/// Правка случая.
+/// The edit of a case.
 type Edit = dyn Fn(&mut Document);
 
 #[test]
@@ -131,7 +130,7 @@ fn edits_are_deterministic_and_idempotent_on_save() {
     for (label, edit) in cases {
         let first = saved(edit.as_ref());
         let second = saved(edit.as_ref());
-        assert_eq!(first, second, "{label}: две правки — разные байты");
+        assert_eq!(first, second, "{label}: two edits give different bytes");
         let again = open(&first).save(&classic()).unwrap().bytes.to_vec();
         assert_eq!(again, first, "{label}: save(open(save(x))) != save(x)");
     }

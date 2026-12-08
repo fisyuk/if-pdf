@@ -1,7 +1,7 @@
-//! Цвет сторон для правки цвета (бриф S1-68, П2; `design.md` §6а): записи операторов
-//! цвета по span, связь `Arc` пространства с оператором выбора, определения имён
-//! Separation, разобранные в проходе, значение цвета стороны для равенства и байты
-//! возврата прежнего цвета.
+//! Colour of the sides for the colour edit (brief S1-68, P2; `design.md` §6a): records of colour
+//! operators by span, the link of the space `Arc` with the selection operator, definitions of
+//! Separation names parsed in the pass, the colour value of a side for equality and the bytes of
+//! restoring the former colour.
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use super::pass::NODE;
 use super::plus_zero;
 use crate::Error;
 
-/// Биты ключей `/Default*` словаря места.
+/// Bits of the `/Default*` keys of the place dictionary.
 pub(crate) const DEFAULT_GRAY: u8 = 1;
 pub(crate) const DEFAULT_RGB: u8 = 2;
 pub(crate) const DEFAULT_CMYK: u8 = 4;
@@ -24,30 +24,31 @@ const DEFAULTS: [(&[u8], u8); 3] = [
     (b"DefaultCMYK", DEFAULT_CMYK),
 ];
 
-/// Распаковка потока функции или профиля при сравнении определений — не больше; канон
-/// одного определения — не длиннее.
+/// Decompression of a function or profile stream when comparing definitions — not more than; the
+/// canon of one definition — not longer than.
 const DECODED: usize = 1 << 24;
 
-/// Распаковка всех потоков определений плана — не больше (один бюджет на план).
+/// Decompression of all definition streams of the plan — not more than (one budget per plan).
 const DECODED_PLAN: usize = 1 << 27;
 
-/// Канон: общий бюджет распаковки плана, узлы канона по содержимому и канон косвенных
-/// объектов по номеру (ссылка раскрывается один раз). Составной объект в каноне — номер
-/// узла: равные по содержимому объекты дают один узел, байты потомков не повторяются.
-/// Память канона — против остатка `Limits::edit_memory` до каждой вставки.
+/// Canon: the common decompression budget of the plan, canon nodes by content and the canon of
+/// indirect objects by number (a reference is expanded once). A compound object in the canon is a
+/// node number: objects equal by content give one node, the bytes of the descendants are not
+/// repeated. The canon memory is checked against the rest of `Limits::edit_memory` before every
+/// insertion.
 #[derive(Debug)]
 pub(crate) struct Canon {
     work: Work,
-    /// Косвенный объект → его канон: скаляр или номер узла.
+    /// Indirect object → its canon: a scalar or a node number.
     memo: BTreeMap<ObjId, Box<[u8]>>,
-    /// Содержимое узла (потомки — номерами узлов) → номер узла.
+    /// Node content (descendants by node numbers) → node number.
     nodes: BTreeMap<Box<[u8]>, u32>,
-    /// Рост памяти с прошлого счёта.
+    /// Memory growth since the last count.
     grown: usize,
-    /// Рост памяти за весь план: копится там же, где `grown`, `start` его не сбрасывает
-    /// (бриф S1-76 П2, п. 3).
+    /// Memory growth over the whole plan: accumulated where `grown` is, `start` does not reset it
+    /// (brief S1-76 P2, item 3).
     total: usize,
-    /// Остаток предела памяти прохода на этот счёт.
+    /// The rest of the pass memory limit for this count.
     room: usize,
 }
 
@@ -65,13 +66,13 @@ impl Default for Canon {
 }
 
 impl Canon {
-    /// Новый счёт памяти с остатком предела `room`.
+    /// A new memory count with the rest of the limit `room`.
     fn start(&mut self, room: usize) {
         self.room = room;
         self.grown = 0;
     }
 
-    /// Рост на `bytes` поместится в остаток предела — иначе `pdf.limit` до роста.
+    /// Growth by `bytes` fits into the rest of the limit — otherwise `pdf.limit` before the growth.
     fn fits(&self, bytes: usize) -> Result<(), Error> {
         if self.grown.saturating_add(bytes) > self.room {
             return Err(Error::new(
@@ -85,7 +86,7 @@ impl Canon {
         Ok(())
     }
 
-    /// Учесть рост на `bytes`: сверх остатка предела — `pdf.limit` до роста.
+    /// Account the growth by `bytes`: beyond the rest of the limit — `pdf.limit` before the growth.
     fn reserve(&mut self, bytes: usize) -> Result<(), Error> {
         self.fits(bytes)?;
         self.grown += bytes;
@@ -93,7 +94,7 @@ impl Canon {
         Ok(())
     }
 
-    /// Номер узла с содержимым `content` — в `out`.
+    /// The number of the node with content `content` — into `out`.
     fn node(&mut self, content: Vec<u8>, out: &mut Vec<u8>) -> Result<(), Error> {
         if content.len() > DECODED {
             return Err(too_long());
@@ -122,17 +123,17 @@ fn too_long() -> Error {
     )
 }
 
-/// Глубина разыменования при сравнении определений.
+/// Dereference depth when comparing definitions.
 const DEPTH: usize = 32;
 
-/// Записи нового определения в `Defs::ids`, `input` и `first` по распределителю (бриф
-/// S1-76 П3, шаг 3; `docs/tasks/S1-76/measurements.md` §9).
+/// Records of a new definition in `Defs::ids`, `input` and `first` by the allocator (brief S1-76
+/// P3, step 3; `docs/tasks/S1-76/measurements.md` §9).
 const DEF_ENTRIES: usize = super::pass::entry::<(Vec<u8>, Vec<u8>), u32>()
     + super::pass::entry::<Vec<u8>, Vec<u32>>()
     + super::pass::entry::<Vec<u8>, u32>();
 
-/// Значение цвета стороны для равенства (`design.md` §6а): компоненты — биты f32 после
-/// −0 → +0; `Sep::def` — номер определения (имя и значения запасного и функции).
+/// The colour value of a side for equality (`design.md` §6a): components — f32 bits after −0 → +0;
+/// `Sep::def` — the definition number (the name and values of the alternate and of the function).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ColorVal {
     Gray(u32),
@@ -141,70 +142,70 @@ pub(crate) enum ColorVal {
         def: u32,
         tint: u32,
     },
-    /// Прочее: целевым цветом не бывает.
+    /// Other: it is never a target colour.
     Other,
 }
 
-/// Цвет стороны в исполнении места.
+/// Colour of a side in an execution of a place.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SideColor {
     pub val: ColorVal,
-    /// Тон части для `Tint::Same`: Separation и DeviceN с одним именем.
+    /// Tint of a part for `Tint::Same`: Separation and DeviceN with one name.
     pub tone: Option<u32>,
-    /// Пространство — DeviceGray без замены: серый для `CmykFromGray`.
+    /// The space is DeviceGray without replacement: the grey for `CmykFromGray`.
     pub gray: Option<u32>,
-    /// Ключи `/Default*` словаря места (биты `DEFAULT_*`).
+    /// `/Default*` keys of the place dictionary (bits `DEFAULT_*`).
     pub defaults: u8,
-    /// Байты возврата прежнего цвета или причина, по которой его не вернуть.
+    /// Bytes restoring the former colour, or the reason why it cannot be restored.
     pub restore: Result<Box<[u8]>, &'static str>,
-    /// Заливка узором-шейдингом со своим `/ExtGState` (Т18).
+    /// A fill with a shading pattern with its own `/ExtGState` (T18).
     pub pattern_gs: bool,
-    /// Оператор цвета (`set_by`): по нему часть глифа `d0` отличает цвет из глифа.
+    /// Colour operator (`set_by`): by it a part of a `d0` glyph tells a colour from the glyph.
     pub set_by: Option<(ObjId, u64)>,
 }
 
-/// Оператор цвета файла.
+/// A colour operator of the file.
 #[derive(Debug)]
 pub(crate) struct ColorOp {
     name: Box<[u8]>,
-    /// Операнды, как в файле, каждый с пробелом после.
+    /// Operands as in the file, each with a space after.
     operands: Box<[u8]>,
-    /// Числа операндов: лексема `Real` — `parse::<f32>()`, целое — его значение.
+    /// Numbers of the operands: a `Real` token — `parse::<f32>()`, an integer — its value.
     comps: Box<[u32]>,
-    /// Поиски имён перед оператором: категория, имя, найденное значение.
+    /// Name lookups before an operator: category, name, the found value.
     lookups: Vec<(Category, Box<[u8]>, Option<Value>)>,
-    /// Выбор Device-семейства: ключ `/Default*` и заменено ли пространство.
+    /// Choice of a Device family: the `/Default*` key and whether the space is replaced.
     device: Option<(&'static [u8], bool)>,
 }
 
-/// Источник определения для записи.
+/// Source of a definition for a record.
 #[derive(Clone, Debug)]
 pub(crate) enum DefSrc {
-    /// Весь косвенный объект — ссылка на него.
+    /// The whole indirect object — a reference to it.
     Whole(ObjId),
-    /// Прямой массив — новый косвенный объект с копией.
+    /// A direct array — a new indirect object with a copy.
     Direct(Object),
-    /// Новое определение `New`.
+    /// The new definition `New`.
     New(Object),
 }
 
-/// Определение Separation.
+/// Separation definition.
 #[derive(Clone, Debug)]
 pub(crate) struct Def {
-    /// Источник первого появления (у `New` без равного во входе — новый массив).
+    /// Source of the first appearance (for a `New` without an equal in the input — a new array).
     pub src: DefSrc,
 }
 
-/// Определения имён: разобранные в проходе (`design.md` §6а) и `New` правил.
+/// Name definitions: those parsed in the pass (`design.md` §6a) and the `New` of the rules.
 #[derive(Debug, Default)]
 pub(crate) struct Defs {
     pub list: Vec<Def>,
     ids: BTreeMap<(Vec<u8>, Vec<u8>), u32>,
-    /// Первое разобранное определение имени (`Existing`, Т19).
+    /// The first parsed definition of a name (`Existing`, T19).
     pub first: BTreeMap<Vec<u8>, u32>,
-    /// Определения имени во входе, с записями `/Colorants`, по первому появлению.
+    /// Definitions of a name in the input, with `/Colorants` records, by first appearance.
     pub input: BTreeMap<Vec<u8>, Vec<u32>>,
-    /// Канон значений определений.
+    /// Canon of definition values.
     canon: Canon,
 }
 
@@ -220,9 +221,10 @@ impl Defs {
         (id, true)
     }
 
-    /// Замер Т17 и Т19 (бриф П2, Проверка 5): номер разобранного определения имени `name`
-    /// с тем же значением запасного и функции, если такое есть. Канон — тот же, что у
-    /// прохода (номера узлов общие), память не ограничена: только для замера.
+    /// Measurement T17 and T19 (brief P2, Check 5): the number of the parsed definition of the name
+    /// `name` with the same value of the alternate and of the function, if there is one. The canon
+    /// is the same as in the pass (node numbers are shared), memory is not limited: for the
+    /// measurement only.
     pub(crate) fn parsed(
         &mut self,
         doc: &Document,
@@ -238,13 +240,14 @@ impl Defs {
         Ok(self.ids.get(&(name.to_vec(), key)).copied())
     }
 
-    /// Начислено через канон за весь план (`Canon::total`).
+    /// Accounted through the canon over the whole plan (`Canon::total`).
     pub(crate) fn held(&self) -> usize {
         self.canon.total
     }
 
-    /// Номер определения `New`: равное во входе — его номер. Отдаёт и рост памяти: канон
-    /// нового массива и запись нового определения (как в `def_of`).
+    /// Number of the definition `New`: an equal one in the input — its number. It also returns the
+    /// memory growth: the canon of the new array and the record of the new definition (as in
+    /// `def_of`).
     pub(crate) fn new_def(&mut self, name: &[u8], alternate: [f32; 4]) -> (Option<u32>, usize) {
         let Some(array) = new_array(name, alternate) else {
             return (None, 0);
@@ -256,7 +259,8 @@ impl Defs {
             return (None, 0);
         };
         let mut key = Vec::new();
-        // Новый массив ссылок не держит: канон без документа; память — в счёте `decide`.
+        // A new array holds no references: a canon without a document; the memory is in the count
+        // of `decide`.
         self.canon.start(usize::MAX);
         let parsed = canon(None, alternate, &mut key, 0, &mut self.canon).is_ok()
             && canon(None, function, &mut key, 0, &mut self.canon).is_ok();
@@ -271,7 +275,7 @@ impl Defs {
     }
 }
 
-/// Число записи: `function::number`, обратное чтение (`parse::<f32>()`) — те же биты.
+/// A record number: `function::number`, reading back (`parse::<f32>()`) gives the same bits.
 pub(crate) fn number(v: u32) -> Option<String> {
     let value = f32::from_bits(v);
     let text = crate::function::number(value)?;
@@ -279,7 +283,7 @@ pub(crate) fn number(v: u32) -> Option<String> {
     (plus_zero(back).to_bits() == plus_zero(value).to_bits()).then_some(text)
 }
 
-/// Число записи как число файла: целое или `Real`.
+/// A record number as a file number: an integer or a `Real`.
 fn file_number(text: &str) -> Option<Object> {
     if text.contains('.') {
         Some(Object::Real(
@@ -290,8 +294,8 @@ fn file_number(text: &str) -> Option<Object> {
     }
 }
 
-/// `[/Separation /имя /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [c m
-/// y k] /N 1 >>]` (Т17); число не пишется точно — `None`.
+/// `[/Separation /name /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [c m y k] /N
+/// 1 >>]` (T17); a number that is not written exactly — `None`.
 fn new_array(name: &[u8], alternate: [f32; 4]) -> Option<Object> {
     use ifpdf_model::{Dict, Name};
     let mut c1 = Vec::with_capacity(4);
@@ -327,7 +331,7 @@ fn bytes(out: &mut Vec<u8>, tag: u8, data: &[u8]) {
     out.extend_from_slice(data);
 }
 
-/// Канон объекта без ссылок (ссылка — её номер; у нового массива их нет).
+/// Canon of an object without references (a reference — its number; a new array has none).
 fn canon_plain(object: &Object, out: &mut Vec<u8>, work: &mut usize) {
     *work += 1;
     match object {
@@ -356,9 +360,9 @@ fn canon_plain(object: &Object, out: &mut Vec<u8>, work: &mut usize) {
     }
 }
 
-/// Канон значения после разыменования (`design.md` §6а): объекты PDF по содержимому,
-/// прямой или косвенный и сжатие потока не различаются, числа — по `f64`. Без документа
-/// (новый массив) ссылок нет.
+/// Canon of a value after dereferencing (`design.md` §6a): PDF objects by content, direct or
+/// indirect and stream compression are not told apart, numbers — by `f64`. Without a document (a
+/// new array) there are no references.
 fn canon(
     doc: Option<&Document>,
     object: &Object,
@@ -444,15 +448,16 @@ fn canon_value(
             depth,
             state,
         )?;
-        // Распаковка — не больше остатка предела памяти: копия в `own` ещё до `fits`.
+        // Decompression — not more than the rest of the memory limit: the copy in `own` is made
+        // before `fits`.
         let limit = DECODED.min(state.room.saturating_sub(state.grown));
         let mut data = Vec::new();
         let decoded = doc.decode(stream, limit, &mut state.work, |block| {
             data.extend_from_slice(block)
         });
         if let Err(error) = decoded {
-            // Поток упёрся в остаток памяти, а не в свой или общий бюджет распаковки —
-            // отказ по `edit_memory`.
+            // The stream hit the rest of the memory, not its own or the common decompression budget
+            // — a refusal by `edit_memory`.
             if limit < DECODED && error.code() == "pdf.limit" && state.work.left() > 0 {
                 state.fits(limit.saturating_add(1))?;
             }
@@ -488,7 +493,7 @@ fn found(resources: &Resources<'_>, category: Category, name: &[u8]) -> Option<V
     resources.lookup(category, name).ok().and_then(|r| r.value)
 }
 
-/// Оператор под сторону: `cs`/`CS`, `g`/`G` и т. д.
+/// Operator for a side: `cs`/`CS`, `g`/`G`, etc.
 fn cased(name: &[u8], stroke: bool) -> Vec<u8> {
     match stroke {
         true => name.to_ascii_uppercase(),
@@ -500,27 +505,27 @@ fn span_key(span: &Span) -> (ObjId, u64) {
     (span.from.stream.id(), span.from.offset)
 }
 
-/// Выбор пространства: `Arc` (держится, чтобы адрес не занял другой), первый оператор,
-/// который его поставил, номер определения Separation.
+/// Space choice: the `Arc` (kept so that another one does not take the address), the first operator
+/// that set it, the number of the Separation definition.
 type Select = (Arc<ColorSpace>, Arc<ColorOp>, Option<u32>);
 
-/// Учёт цвета прохода.
+/// Colour accounting of the pass.
 #[derive(Debug, Default)]
 pub(crate) struct Colors {
-    /// Есть правило с `color`: иначе учёт цвета не ведётся.
+    /// There is a rule with `color`: otherwise colour accounting is not kept.
     pub on: bool,
     ops: BTreeMap<(ObjId, u64), Arc<ColorOp>>,
-    /// `Arc` пространства (адрес — только ключ) → первый оператор выбора, определение.
+    /// The space `Arc` (the address is only a key) → the first choice operator, the definition.
     selects: BTreeMap<usize, Select>,
     lookups: Vec<(Category, Box<[u8]>, Option<Value>)>,
     pub defs: Defs,
-    /// Разобранные значения пространств → разобраны ли как выбор (`existing`): значение,
-    /// встреченное сперва только в `/Colorants`, при выборе разбирается ещё раз (`first`).
+    /// Parsed space values → whether parsed as a choice (`existing`): a value met first only in
+    /// `/Colorants` is parsed once more at a choice (`first`).
     seen: BTreeMap<(ObjId, Option<ObjId>, Vec<u8>), bool>,
     pub table: Vec<SideColor>,
     ids: BTreeMap<SideColor, u32>,
     own: BTreeMap<ObjId, bool>,
-    /// Рост `own` с прошлого `take_own` (бриф S1-76 П1, п. 3).
+    /// Growth of `own` since the last `take_own` (brief S1-76 P1, item 3).
     own_grown: usize,
 }
 
@@ -532,7 +537,7 @@ impl Colors {
         }
     }
 
-    /// Новая страница: связь `Arc` — на прогон.
+    /// New page: the `Arc` link — per run.
     pub(crate) fn page(&mut self) -> usize {
         let freed = self.selects.len() * (NODE + 32);
         self.selects.clear();
@@ -540,8 +545,8 @@ impl Colors {
         freed
     }
 
-    /// Поиск ресурса: имена перед оператором и определения имён. Отдаёт рост памяти;
-    /// рост сверх остатка предела `room` — `pdf.limit` до роста.
+    /// Resource lookup: the names before an operator and the name definitions. It returns the
+    /// memory growth; growth beyond the rest of the limit `room` — `pdf.limit` before the growth.
     pub(crate) fn lookup(
         &mut self,
         doc: &Document,
@@ -598,8 +603,9 @@ impl Colors {
         Ok(std::mem::take(&mut self.defs.canon.grown))
     }
 
-    /// Определения в значении пространства: сам массив, база `Indexed` или `Pattern`,
-    /// записи `/Colorants` DeviceN (только для `New`). Рост памяти — в счёт канона.
+    /// Definitions in a space value: the array itself, the `Indexed` or `Pattern` base, the
+    /// `/Colorants` records of a DeviceN (only for `New`). The memory growth — into the canon
+    /// count.
     fn space_defs(
         &mut self,
         doc: &Document,
@@ -622,8 +628,8 @@ impl Colors {
         match self.seen.get(&seen) {
             Some(&done) if done || !existing => return Ok(()),
             Some(_) => {}
-            // Запись — по распределителю, с ёмкостью `Vec` ключа (S1-76 П2, постановление
-            // 2026-12-06; замер — `method/leaf.rs`).
+            // The record — by the allocator, with the `Vec` capacity of the key (S1-76 P2, ruling
+            // of 2026-12-06; measurement — `method/leaf.rs`).
             None => self.defs.canon.reserve(
                 super::pass::entry::<(ObjId, Option<ObjId>, Vec<u8>), bool>() + seen.2.capacity(),
             )?,
@@ -695,8 +701,9 @@ impl Colors {
         Ok(())
     }
 
-    /// Оператор: запись оператора цвета и связь `Arc` → оператор выбора. Отдаёт рост
-    /// памяти; рост канона сверх остатка предела `room` — `pdf.limit` до роста.
+    /// Operator: the record of a colour operator and the link `Arc` → choice operator. It returns
+    /// the memory growth; growth of the canon beyond the rest of the limit `room` — `pdf.limit`
+    /// before the growth.
     pub(crate) fn operator(
         &mut self,
         doc: &Document,
@@ -773,7 +780,7 @@ impl Colors {
                 record
             }
         };
-        // Связь с выбором: `cs`/`CS` с именем ресурса, заменённое Device-семейство.
+        // Link with a choice: `cs`/`CS` with a resource name, a replaced Device family.
         let selects = match lower.as_slice() {
             b"cs" => {
                 !matches!(
@@ -803,7 +810,7 @@ impl Colors {
         Ok(grow + std::mem::take(&mut self.defs.canon.grown))
     }
 
-    /// Номер определения массива Separation значения.
+    /// Number of the definition of the Separation array of a value.
     fn def_of(&mut self, doc: &Document, value: &Value) -> Result<Option<u32>, Error> {
         let Some(array) = deref(doc, value)? else {
             return Ok(None);
@@ -838,8 +845,9 @@ impl Colors {
         Ok(Some(id))
     }
 
-    /// Номер определения Separation пространства изображения (`design.md` §6б): тот же,
-    /// что у разобранных в проходе. Отдаёт рост памяти; сверх остатка `room` — `pdf.limit`.
+    /// Number of the Separation definition of an image space (`design.md` §6b): the same as for
+    /// those parsed in the pass. It returns the memory growth; beyond the rest `room` —
+    /// `pdf.limit`.
     pub(crate) fn image_def(
         &mut self,
         doc: &Document,
@@ -851,7 +859,7 @@ impl Colors {
         Ok((def, std::mem::take(&mut self.defs.canon.grown)))
     }
 
-    /// Поток места со своими `/Resources` (страница — всегда).
+    /// A place stream with its own `/Resources` (a page — always).
     pub(crate) fn own(&mut self, doc: &Document, stream: Option<ObjId>) -> bool {
         let Some(id) = stream else { return true };
         if let Some(own) = self.own.get(&id) {
@@ -867,12 +875,12 @@ impl Colors {
         own
     }
 
-    /// Рост памяти `own` с прошлого вызова.
+    /// Memory growth of `own` since the last call.
     pub(crate) fn take_own(&mut self) -> usize {
         std::mem::take(&mut self.own_grown)
     }
 
-    /// Ключи `/Default*` словарей.
+    /// `/Default*` keys of the dictionaries.
     pub(crate) fn defaults(dicts: &[&Resources<'_>]) -> u8 {
         let mut bits = 0;
         for (name, bit) in DEFAULTS {
@@ -886,8 +894,9 @@ impl Colors {
         bits
     }
 
-    /// Цвет стороны в исполнении: `place` — словарь места, `defaults` — ключи
-    /// `/Default*` словарей места, `own` — у потока места свои `/Resources`.
+    /// Colour of a side in an execution: `place` — the place dictionary, `defaults` — the
+    /// `/Default*` keys of the place dictionaries, `own` — the place stream has its own
+    /// `/Resources`.
     pub(crate) fn side(
         &mut self,
         doc: &Document,
@@ -979,7 +988,7 @@ impl Colors {
             if color.set_by.is_some() {
                 return Err("the colour operator is not written");
             }
-            // Начальный цвет.
+            // Initial colour.
             let (key, name): (&'static [u8], &[u8]) = match space {
                 ColorSpace::DeviceGray => (b"DefaultGray", b"g"),
                 ColorSpace::DeviceRGB => (b"DefaultRGB", b"rg"),
@@ -1018,8 +1027,8 @@ impl Colors {
         let lower = op.name.to_ascii_lowercase();
         let mut out = Vec::new();
         if matches!(lower.as_slice(), b"sc" | b"scn") {
-            // Выбор пространства: Device без замены и `Pattern` без базы — именем семейства
-            // (табл. 73), прочее — оператор, который поставил этот `Arc`.
+            // Space choice: Device without replacement and `Pattern` without a base — by the family
+            // name (Table 73), otherwise — the operator that set this `Arc`.
             let family: Option<&[u8]> = match space {
                 ColorSpace::DeviceGray => {
                     device(b"DefaultGray")?;
@@ -1059,13 +1068,13 @@ impl Colors {
         Ok(out.into())
     }
 
-    /// Номер цвета стороны в таблице. Отдаёт рост памяти.
+    /// Number of a side colour in the table. It returns the memory growth.
     pub(crate) fn intern(&mut self, color: SideColor) -> (u32, usize) {
         if let Some(id) = self.ids.get(&color) {
             return (*id, 0);
         }
-        // Запись `ids` — по распределителю (бриф S1-76 П3, шаг 3); элемент `table` — с
-        // запасом.
+        // The `ids` record — by the allocator (brief S1-76 P3, step 3); the `table` element — with
+        // a reserve.
         let grow = super::pass::entry::<SideColor, u32>()
             + NODE
             + 2 * std::mem::size_of::<SideColor>()
@@ -1077,7 +1086,7 @@ impl Colors {
     }
 }
 
-/// Значение после разыменования ссылок (не глубже 8).
+/// A value after dereferencing references (not deeper than 8).
 fn deref(doc: &Document, value: &Value) -> Result<Option<Value>, Error> {
     let mut current = value.clone();
     for _ in 0..8 {
@@ -1098,7 +1107,7 @@ mod tests {
     use ifpdf_content::{Flow, Interpreter, Options, Sink};
     use ifpdf_model::Bytes;
 
-    /// Страница `contents` с `CS0` — Separation в ресурсах; содержимое — объект 4.
+    /// A page `contents` with `CS0` — a Separation in resources; the content is object 4.
     fn doc(contents: &str) -> Document {
         let bytes = ifpdf_cos::testing::document(&[
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -1110,7 +1119,7 @@ mod tests {
             ),
             ifpdf_cos::testing::stream_object(contents.as_bytes(), ""),
         ]);
-        Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("документ")
+        Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("document")
     }
 
     #[test]
@@ -1119,15 +1128,15 @@ mod tests {
         let mut colors = Colors::new(true);
         let id = ObjId::new(4, 0);
         colors.own(&doc, Some(id));
-        assert!(colors.take_own() > 0, "новая запись — рост");
+        assert!(colors.take_own() > 0, "a new entry — growth");
         colors.own(&doc, Some(id));
-        assert_eq!(colors.take_own(), 0, "повтор — без роста");
+        assert_eq!(colors.take_own(), 0, "a repeat — no growth");
         colors.own(&doc, None);
-        assert_eq!(colors.take_own(), 0, "страница — без записи");
+        assert_eq!(colors.take_own(), 0, "page — no entry");
     }
 
-    /// Передаёт поиски и операторы, кроме названных в `skip`, в `Colors`; после каждого
-    /// переданного оператора — число поисков.
+    /// Passes lookups and operators, except those named in `skip`, to `Colors`; after each passed
+    /// operator — the number of lookups.
     struct Feed<'a> {
         doc: &'a Document,
         colors: Colors,
@@ -1139,14 +1148,14 @@ mod tests {
         fn lookup(&mut self, lookup: &Lookup<'_>) {
             self.colors
                 .lookup(self.doc, lookup, usize::MAX)
-                .expect("поиск");
+                .expect("lookup");
         }
 
         fn operator(&mut self, op: &Operator<'_>) -> Flow {
             if !self.skip.contains(&op.name) {
                 self.colors
                     .operator(self.doc, op, usize::MAX)
-                    .expect("оператор");
+                    .expect("operator");
                 self.after
                     .push((op.name.to_vec(), self.colors.lookups.len()));
             }
@@ -1162,17 +1171,17 @@ mod tests {
             after: Vec::new(),
         };
         let interpreter = Interpreter::new(doc, Options::default())
-            .expect("интерпретатор")
+            .expect("interpreter")
             .value;
-        let page = doc.page(1).expect("страница").expect("есть");
-        interpreter.run(&page, &mut feed).expect("прогон");
+        let page = doc.page(1).expect("page").expect("present");
+        interpreter.run(&page, &mut feed).expect("run");
         feed
     }
 
-    /// Поиски живут до `operator()` любого оператора или `page()` (бриф S1-76 П1, п. 4).
+    /// Lookups live until `operator()` of any operator or `page()` (brief S1-76 P1, item 4).
     #[test]
     fn lookups_one_operator() {
-        // Событие `cs` не передаётся: поиск `CS0` встречает `operator()` нецветового `re`.
+        // The `cs` event is not passed: the `CS0` lookup meets `operator()` of the non-colour `re`.
         let doc = doc("/CS0 cs 0 0 1 1 re f");
         let fed = feed(&doc, &[b"cs"]);
         assert_eq!(
@@ -1181,18 +1190,19 @@ mod tests {
             "{:?}",
             fed.after
         );
-        // Операторы не передаются: поиск остаётся до `page()`.
+        // Operators are not passed: the lookup stays until `page()`.
         let mut fed = feed(&doc, &[b"cs", b"re", b"f"]);
-        assert!(!fed.colors.lookups.is_empty(), "поиски до `page()`");
+        assert!(!fed.colors.lookups.is_empty(), "lookups before `page()`");
         fed.colors.page();
-        assert!(fed.colors.lookups.is_empty(), "`page()` чистит поиски");
+        assert!(fed.colors.lookups.is_empty(), "`page()` clears the lookups");
     }
 
-    /// Прямой рост `Canon` в `def_of` (бриф S1-76 П3, Т8): определение, которого `lookup` не
-    /// встретил (объект 5 не в ресурсах), заводит сам `def_of`. `Defs::held` (итог, который
-    /// снимается на выходе `decide`) растёт на тот же рост, что отдан проходу; повтор — без
-    /// роста. Объект 6 — то же пространство с другим именем: узлы канона уже есть, поэтому
-    /// весь его рост — записи определения (ревью диффа П3, ДП3-1).
+    /// Direct growth of `Canon` in `def_of` (brief S1-76 P3, T8): a definition that `lookup` did
+    /// not meet (object 5 is not in resources) is created by `def_of` itself. `Defs::held` (the
+    /// total that is taken off at the exit of `decide`) grows by the same growth as is given to the
+    /// pass; a repeat — without growth. Object 6 is the same space with another name: the canon
+    /// nodes already exist, so its whole growth is the definition records (diff review of P3,
+    /// DP3-1).
     #[test]
     fn def_of_grows_total() {
         let bytes = ifpdf_cos::testing::document(&[
@@ -1208,38 +1218,44 @@ mod tests {
                 .to_vec(),
         ]);
         let doc =
-            Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("документ");
-        let value = doc.value(ObjId::new(5, 0)).expect("объект").expect("есть");
+            Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("document");
+        let value = doc
+            .value(ObjId::new(5, 0))
+            .expect("object")
+            .expect("present");
         let mut colors = Colors::new(true);
         let before = colors.defs.held();
         let (def, grown) = colors
             .image_def(&doc, &value, usize::MAX)
-            .expect("определение");
-        assert!(def.is_some(), "Separation — определение");
-        assert!(grown > 0, "новое определение — рост");
+            .expect("definition");
+        assert!(def.is_some(), "Separation — a definition");
+        assert!(grown > 0, "a new definition — growth");
         assert_eq!(
             colors.defs.held() - before,
             grown,
-            "итог растёт на рост прохода"
+            "the total grows by the growth of the pass"
         );
         let held = colors.defs.held();
-        let (again, grown) = colors.image_def(&doc, &value, usize::MAX).expect("повтор");
+        let (again, grown) = colors.image_def(&doc, &value, usize::MAX).expect("repeat");
         assert_eq!(
             (again, grown),
             (def, 0),
-            "повтор — то же определение без роста"
+            "a repeat — the same definition without growth"
         );
-        assert_eq!(colors.defs.held(), held, "повтор — итог прежний");
-        let other = doc.value(ObjId::new(6, 0)).expect("объект").expect("есть");
-        let (_, grown) = colors.image_def(&doc, &other, usize::MAX).expect("второе");
+        assert_eq!(colors.defs.held(), held, "a repeat — the total is the same");
+        let other = doc
+            .value(ObjId::new(6, 0))
+            .expect("object")
+            .expect("present");
+        let (_, grown) = colors.image_def(&doc, &other, usize::MAX).expect("second");
         assert!(
             grown >= DEF_ENTRIES,
-            "второе определение — записи Defs: {grown}"
+            "the second definition — Defs entries: {grown}"
         );
         assert_eq!(
             colors.defs.held() - held,
             grown,
-            "итог растёт на рост второго"
+            "the total grows by the growth of the second"
         );
     }
 }

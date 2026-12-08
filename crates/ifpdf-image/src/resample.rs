@@ -173,27 +173,27 @@ pub struct Resampler {
 }
 
 enum Engine {
-    /// Средний отсчёт блока (`Subsample`, `Pick`): строка k·j + ⌊k/2⌋.
+    /// The middle sample of a block (`Subsample`, `Pick`): row k·j + ⌊k/2⌋.
     Sample { k: u32, raw: bool },
-    /// Суммы блока по столбцам выхода.
+    /// Block sums by output columns.
     Average { k: u32, sums: Vec<u64> },
-    /// «Старый бикубический»: строки после свёртки по x (в double), с номером строки.
+    /// 'Old bicubic': rows after the x convolution (in double), with the row number.
     Cubic {
         factor: f32,
         rows: VecDeque<(u32, Vec<f64>)>,
     },
-    /// Фильтр §4.4: строки после прохода x, с номером строки.
+    /// The §4.4 filter: rows after the x pass, with the row number.
     Bicubic {
         x: Taps,
         y: Taps,
         rows: VecDeque<(u32, Vec<u32>)>,
     },
-    /// Без изменений.
+    /// Unchanged.
     Copy,
 }
 
-/// Отсчёты строки (n · W чисел) из упаковки `bits` бит: сами отсчёты (`raw`) или
-/// растянутые до байта у 1–8 бит.
+/// A row's samples (n · W numbers) from `bits`-bit packing: the samples themselves (`raw`) or
+/// stretched to a byte for 1–8 bits.
 fn unpack(row: &[u8], bits: u8, count: usize, raw: bool, out: &mut Vec<u32>) {
     out.clear();
     match bits {
@@ -219,8 +219,8 @@ fn unpack(row: &[u8], bits: u8, count: usize, raw: bool, out: &mut Vec<u32>) {
     out.resize(count, 0);
 }
 
-/// Упаковка `count` отсчётов `values` (уже в `bits` битах) в строку; буфер — ровно
-/// строка.
+/// Packing `count` samples `values` (already in `bits` bits) into a row; the buffer is exactly one
+/// row.
 fn pack(values: impl Iterator<Item = u32>, count: usize, bits: u8, out: &mut Vec<u8>) {
     out.clear();
     out.reserve_exact((count * usize::from(bits)).div_ceil(8));
@@ -251,8 +251,8 @@ fn pack(values: impl Iterator<Item = u32>, count: usize, bits: u8, out: &mut Vec
     }
 }
 
-/// Свёртка Катмулла — Рома (Keys, a = −½) в точке d ∈ [0, 1) между p₁ и p₂, по Горнеру в
-/// порядке gs (§10.6).
+/// The Catmull–Rom convolution (Keys, a = −½) at the point d ∈ [0, 1) between p₁ and p₂, by Horner
+/// in gs's order (§10.6).
 fn catmull_rom(p0: f64, p1: f64, p2: f64, p3: f64, d: f64) -> f64 {
     p1 + 0.5
         * d
@@ -290,8 +290,8 @@ impl Resampler {
                 "downsampling: output bit depth {depth:?}"
             )));
         }
-        // `Size` собирает и вызывающий: блок k ≥ 1, множитель «старого бикубического» —
-        // конечный, не меньше 1 (иначе деление на ноль в `push` или выход без смысла).
+        // `Size` is also built by the caller: a block k ≥ 1, the 'old bicubic' multiplier is finite
+        // and at least 1 (otherwise division by zero in `push` or a meaningless output).
         match size.method {
             Method::Subsample(0) | Method::Average(0) | Method::Pick(0) => {
                 return Err(not_ready(format!(
@@ -317,7 +317,8 @@ impl Resampler {
         };
         let max = if bits == 16 { 65_535 } else { 255 };
         let out_row = u64::from(out_width) * components as u64;
-        // Изображение входа и выхода — не больше `image_bytes` (бомба — отказ до выделения).
+        // The input and output image — no more than `image_bytes` (a bomb — a refusal before
+        // allocation).
         let image = |w: u32, h: u32, b: u8| {
             (u64::from(w) * components as u64 * u64::from(b))
                 .div_ceil(8)
@@ -328,9 +329,10 @@ impl Resampler {
         if size_bytes > limits.image_bytes {
             return Err(limit("image_bytes", size_bytes, limits.image_bytes));
         }
-        // Рабочие строки — в счёт `codec_memory` вместе с окном: строка входа числами u32
-        // (4 байта на отсчёт), строка выхода u32 (4) и временные буферы строки выхода —
-        // сумма Bicubic i64 (8), её итог u32 (4), упаковка (до 2 байт на отсчёт у 16 бит).
+        // Working rows count into `codec_memory` together with the window: an input row as u32
+        // numbers (4 bytes per sample), an output row u32 (4) and the output row's temporary
+        // buffers — the Bicubic i64 sum (8), its result u32 (4), packing (up to 2 bytes per sample
+        // for 16 bits).
         let row_work = (u64::from(width) * components as u64)
             .saturating_mul(4)
             .saturating_add(out_row.saturating_mul(4 + 8 + 4 + 2));
@@ -349,9 +351,9 @@ impl Resampler {
                 }
             }
             Method::Cubic(factor) => {
-                // Окно — строки ⌊y_j⌋ − 1 … ⌊y_j⌋ + 2 следующего выхода и только что
-                // поданная: не больше пяти строк double (строки вне окон не хранятся) и
-                // пять мест очереди.
+                // The window — rows ⌊y_j⌋ − 1 … ⌊y_j⌋ + 2 of the next output and the one just fed:
+                // no more than five double rows (rows outside the windows are not stored) and five
+                // queue places.
                 let entry = std::mem::size_of::<(u32, Vec<f64>)>() as u64;
                 budget = out_row
                     .saturating_mul(8)
@@ -364,10 +366,9 @@ impl Resampler {
                 }
             }
             Method::Bicubic => {
-                // Множители весов r_x = 255/256, r_y = 256/255 (§10.7 при D = 8; при
-                // D < 8 gs насыщается — ошибка gs, считаем как при D = 8, решение
-                // координатора 4). У 16 бит пары у gs нет (gs сводит 16 к 8): r = 1,
-                // постоянное остаётся постоянным.
+                // Weight multipliers r_x = 255/256, r_y = 256/255 (§10.7 at D = 8; at D < 8 gs
+                // saturates — a gs error, we count as at D = 8, coordinator decision 4). For 16
+                // bits gs has no pair (gs reduces 16 to 8): r = 1, a constant stays constant.
                 let (rx, ry) = if bits == 16 {
                     (1.0, 1.0)
                 } else {
@@ -391,8 +392,8 @@ impl Resampler {
                     taps_limit,
                 )
                 .map_err(tap)?;
-                // Веса y — в остаток предела после весов x: оба набора вместе не больше
-                // предела уже при выделении.
+                // The y weights go into the remainder of the limit after the x weights: both sets
+                // together are no more than the limit already at allocation.
                 let y = Taps::new(
                     Axis {
                         n: height,
@@ -404,13 +405,13 @@ impl Resampler {
                     taps_limit.saturating_sub(x.memory()),
                 )
                 .map_err(tap)?;
-                // Окно строк: самое широкое окно выхода по y.
+                // The row window: the widest output window by y.
                 let widest = (0..out_height)
                     .filter_map(|i| y.span(i).map(|(a, b)| u64::from(b - a + 1)))
                     .max()
                     .unwrap_or(1);
-                // Хранятся только строки окна следующего выхода (до самой широкой) — и
-                // столько же мест очереди.
+                // Only the rows of the next output's window are stored (up to the widest) — and as
+                // many queue places.
                 let entry = std::mem::size_of::<(u32, Vec<u32>)>() as u64;
                 budget = out_row
                     .saturating_mul(4)
@@ -691,7 +692,7 @@ impl Resampler {
                 })
                 .collect();
             self.emit(&out, sink);
-            // Строки ниже окна следующего выхода больше не нужны.
+            // Rows below the next output's window are no longer needed.
             self.keep(u32::MAX);
         }
     }

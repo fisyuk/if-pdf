@@ -1,19 +1,20 @@
-//! Слои (§8.11) — только для печати, по правилу Ghostscript 10.08.0 (замер S1-11,
-//! таблица «Слои» брифа; `docs/research/29_gs_annot_oc_aa_rules.md` §2), а где gs на
-//! допустимом входе противоречит стандарту, — по стандарту (бриф S1-21, Р1; решение
-//! 2026-11-29 «стандарт сильнее gs»).
+//! Layers (§8.11) — for print only, by the Ghostscript 10.08.0 rule (measurement S1-11, the
+//! 'Layers' table of the brief; `docs/research/29_gs_annot_oc_aa_rules.md` §2), and where gs on a
+//! valid input contradicts the standard — by the standard (brief S1-21, R1; decision 2026-11-29
+//! 'the standard outranks gs').
 //!
-//! Состояние OCG: `/BaseState /OFF` гасит все OCG, затем `/ON`; иначе все `ON`, а `/ON`
-//! не читается; затем `/OFF`, и при `/BaseState /OFF` тоже; затем каждый `/AS` с
-//! `/Event /Print` по `/Usage /Print /PrintState`. `/VE`, `/Category`, `/Configs`,
-//! `/RBGroups` не действуют; где итог расходится со стандартом — `pdf.gs_reading`.
+//! The OCG state: `/BaseState /OFF` turns off all OCGs, then `/ON`; otherwise all are `ON`, and
+//! `/ON` is not read; then `/OFF`, and with `/BaseState /OFF` too; then each `/AS` with `/Event
+//! /Print` by `/Usage /Print /PrintState`. `/VE`, `/Category`, `/Configs`, `/RBGroups` do not act;
+//! where the result diverges from the standard — `pdf.gs_reading`.
 //!
-//! По стандарту, с `pdf.by_standard` там, где gs рисует иначе: OCG с намерением без
-//! `View` не влияет на видимость (§8.11.2.3), если `/Intent` в `/D` нет или он `/View`
-//! (табл. 101; иначе — как gs, `pdf.oc`); без `/OCProperties` всё видно (§8.11.4.2);
-//! OCMD с одной OCG словарём, которой нет в `/AS`, — по `/P` от состояния OCG, `/Usage`
-//! без `/AS` не действует (§8.11.4.4). OCG из `/AS` у такой OCMD — как gs (`/Usage` поверх
-//! `/P`, `pdf.gs_reading`). Прямой словарь OCG — «объект 0», как у gs (замер З1).
+//! By the standard, with `pdf.by_standard` where gs draws differently: an OCG with an intent
+//! without `View` does not affect visibility (§8.11.2.3) if the `/Intent` in `/D` is absent or is
+//! `/View` (Table 101; otherwise — as gs, `pdf.oc`); without `/OCProperties` everything is visible
+//! (§8.11.4.2); an OCMD with one OCG given as a dictionary that is not in `/AS` — by `/P` from the
+//! OCG state, `/Usage` without `/AS` does not act (§8.11.4.4). An OCG from `/AS` of such an OCMD —
+//! as gs (`/Usage` over `/P`, `pdf.gs_reading`). A direct OCG dictionary is 'object 0', as in gs
+//! (measurement Z1).
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -23,7 +24,7 @@ use crate::Read;
 use crate::document::Document;
 use crate::read::{Got, Reader, kind_of, limit, malformed, number, warning};
 
-/// Код «по стандарту, gs иначе» (решение 2026-11-29; `ifpdf_content::BY_STANDARD`).
+/// The code 'by the standard, gs differently' (decision 2026-11-29; `ifpdf_content::BY_STANDARD`).
 const BY_STANDARD: &str = "pdf.by_standard";
 use crate::value::Value;
 
@@ -95,8 +96,8 @@ impl Document {
         };
         layers.declared = true;
         layers.read_groups(&mut reader, &properties)?;
-        // OCG, прочитанные шагом, — одно множество на весь вызов: `/ON`, `/OFF` и
-        // `/OCGs` каждой записи `/AS` не читают их заново (бриф S1-32, Р1, места 7, 11).
+        // The OCGs read by a step are one set for the whole call: `/ON`, `/OFF` and `/OCGs` of each
+        // `/AS` entry do not read them again (brief S1-32, R1, places 7, 11).
         let mut read = layers.listed.clone();
         layers.configuration(&mut reader, &properties, &mut read)?;
         layers.differences(&mut reader);
@@ -105,15 +106,15 @@ impl Document {
     }
 }
 
-/// Прямой словарь OCG: Ghostscript сравнивает OCG по номеру объекта, у прямого словаря
-/// он 0 (`research/29` §2.1; замер З1 `off_direct_*`, `x_direct_ocg_*`).
+/// A direct OCG dictionary: Ghostscript compares OCGs by object number, for a direct dictionary it
+/// is 0 (`research/29` §2.1; measurement Z1 `off_direct_*`, `x_direct_ocg_*`).
 pub(crate) const DIRECT: ObjId = ObjId { num: 0, r#gen: 0 };
 
-/// Элементы массива `value` — ссылки на объекты. Отсутствующий — отказ, `null`
-/// пропускается. Прямой словарь при `direct` — [`DIRECT`] с `pdf.oc` (табл. 100: OCG —
-/// по косвенной ссылке; gs молчит, замер З1), иначе отказ; иное — отказ. `read` —
-/// номера, которые шаг уже прочёл как объекты: повтор не читается, номер идёт в итог
-/// (бриф S1-32, Р1, места 7, 11).
+/// The items of the array `value` are references to objects. A missing one — a refusal, `null` is
+/// skipped. A direct dictionary with `direct` — [`DIRECT`] with `pdf.oc` (Table 100: an OCG — by an
+/// indirect reference; gs is silent, measurement Z1), otherwise a refusal; anything else — a
+/// refusal. `read` — the numbers the step has already read as objects: a repeat is not read, the
+/// number goes into the result (brief S1-32, R1, places 7, 11).
 fn references(
     reader: &mut Reader<'_>,
     value: &Value,
@@ -213,7 +214,8 @@ impl<'a> Layers<'a> {
             _ => 0,
         };
         for index in 0..len {
-            // Повтор в `/OCGs` узнаётся по номеру до чтения (бриф S1-32, Р1, место 6).
+            // A repeat in `/OCGs` is recognized by number before reading (brief S1-32, R1, place
+            // 6).
             let raw = match array.object() {
                 Some(Object::Array(items)) => items.get(index).and_then(Object::as_ref_id),
                 _ => None,
@@ -237,7 +239,7 @@ impl<'a> Layers<'a> {
                         ));
                     }
                 },
-                // Ghostscript пропускает отсутствующий элемент молча (§7.3.10: null).
+                // Ghostscript skips a missing item silently (§7.3.10: null).
                 Got::Missing(_) | Got::Absent => {}
             }
         }
@@ -323,7 +325,7 @@ impl<'a> Layers<'a> {
                 );
             }
         }
-        // `/ON` при `/BaseState`, не равном `/OFF`, Ghostscript не читает вовсе.
+        // `/ON` with a `/BaseState` not equal to `/OFF` is not read by Ghostscript at all.
         if self.base_off {
             match reader.key(&config, b"ON")? {
                 Got::Absent => {}
@@ -405,7 +407,8 @@ impl<'a> Layers<'a> {
         let mut states: BTreeMap<ObjId, bool> = BTreeMap::new();
         let mut pairs = 0usize;
         for index in 0..len {
-            // Повтор записи узнаётся по номеру до чтения (бриф S1-32, Р1, место 8).
+            // A repeat of an entry is recognized by number before reading (brief S1-32, R1, place
+            // 8).
             let raw = match array.object() {
                 Some(Object::Array(items)) => items.get(index).and_then(Object::as_ref_id),
                 _ => None,
@@ -437,8 +440,8 @@ impl<'a> Layers<'a> {
                 continue;
             }
             let at = Some(entry.holder());
-            // Имя `/Event` сравнивается без копии: по ссылке оно может быть общим и
-            // огромным (ревью диффа S1-11, перепроверка, тот же класс).
+            // The `/Event` name is compared without a copy: by reference it may be shared and huge
+            // (diff review of S1-11, recheck, same class).
             let print = match reader.key(&entry, b"Event")? {
                 Got::Found(found) => found.object().and_then(Object::as_name) == Some(b"Print"),
                 Got::Absent => false,
@@ -456,8 +459,8 @@ impl<'a> Layers<'a> {
             if !print {
                 continue;
             }
-            // Общий массив `/OCGs` по ссылке — по номеру до чтения (бриф S1-32, Р1,
-            // место 12).
+            // A shared `/OCGs` array by reference — by number before reading (brief S1-32, R1,
+            // place 12).
             let shared = entry
                 .dict()
                 .and_then(|dict| dict.get(b"OCGs"))
@@ -754,11 +757,11 @@ impl<'a> Layers<'a> {
                 ),
             )
         };
-        // Без копии: OCG по номеру; прямой словарь — объект 0, как у gs (замер З1
-        // `on_direct_base_off`). Элементы не словари (кроме `null`) и `/OCGs` не словарь,
-        // не массив и не `null` gs пропускает молча и смотрит `/BaseState` (замер З1
-        // `arr_*`, `ocgs_int_*`); модель, как до S1-21, отказывает: правило держит
-        // `tests/hostile.rs` (строка очереди и вопрос координатору).
+        // Without a copy: an OCG by number; a direct dictionary is object 0, as in gs (measurement
+        // Z1 `on_direct_base_off`). Items that are not dictionaries (except `null`) and an `/OCGs`
+        // that is not a dictionary, not an array and not `null` gs skips silently and looks at
+        // `/BaseState` (measurement Z1 `arr_*`, `ocgs_int_*`); the model, as before S1-21, refuses:
+        // the rule is held by `tests/hostile.rs` (a queue line and a question to the coordinator).
         let mut members: Vec<Member<'_>> = Vec::new();
         let mut shape = Shape::Absent;
         let ocgs_ref;
@@ -798,8 +801,8 @@ impl<'a> Layers<'a> {
             Some(Object::Null) => shape = Shape::Null,
             Some(Object::Array(items)) => {
                 shape = Shape::Array;
-                // Член по ссылке — один раз (бриф S1-32, Р1, место 9): повтор `retain`
-                // ниже всё равно убрал бы.
+                // An array member by reference — once (brief S1-32, R1, place 9): a repeat would be
+                // removed by the `retain` below anyway.
                 let mut taken = BTreeSet::new();
                 for item in items {
                     match item {
@@ -848,7 +851,7 @@ impl<'a> Layers<'a> {
                 ));
             }
         }
-        // Повтор OCG в `/OCGs` OCMD ничего не меняет: состояние считается один раз.
+        // A repeat of an OCG in the `/OCGs` of an OCMD changes nothing: the state is computed once.
         let mut seen_ids = BTreeSet::new();
         members.retain(|member| seen_ids.insert(member.id));
         let mut groups = Vec::with_capacity(members.len());
@@ -894,7 +897,7 @@ impl<'a> Layers<'a> {
                     true
                 }
             };
-            // `/Usage /Print /PrintState` gs читает только у OCMD словарём.
+            // `/Usage /Print /PrintState` is read by gs only for an OCMD as a dictionary.
             let usage = match shape {
                 Shape::Single => usage_state(reader, member.id, group)?,
                 _ => None,
@@ -925,7 +928,7 @@ impl<'a> Layers<'a> {
                 b"AnyOn".as_slice()
             }
             Policy::NotName => {
-                // Замер З1 (`p_not_name_*`, `dict_p_int_*`): gs видит такую OCMD всегда.
+                // Measurement Z1 (`p_not_name_*`, `dict_p_int_*`): gs always sees such an OCMD.
                 reader.warn(warning(
                     file,
                     "pdf.oc",
@@ -941,9 +944,9 @@ impl<'a> Layers<'a> {
             b"AllOff" => states.iter().all(|on| !on),
             _ => states.iter().any(|on| *on),
         };
-        // gs (`research/29` §2.2): нет `/OCGs` — видно; нет ни одного словаря — по
-        // `/BaseState`; словарь — `/P` от base(G), затем `/Usage` поверх; массив — `/P`
-        // от base(·) без `/AS`.
+        // gs (`research/29` §2.2): no `/OCGs` — visible; no dictionary at all — by `/BaseState`; a
+        // dictionary — `/P` from base(G), then `/Usage` over it; an array — `/P` from base(·)
+        // without `/AS`.
         let gs = match (shape, groups.as_slice()) {
             (Shape::Absent, _) => true,
             (_, []) => !self.base_off,
@@ -979,14 +982,16 @@ impl<'a> Layers<'a> {
                         why.intent = true;
                     }
                     if kept.is_empty() {
-                        // Толкование брифа Р1: группы без `View` выпали все — OCMD видна.
+                        // The reading of brief R1: the groups without `View` all dropped out — the
+                        // OCMD is visible.
                         true
                     } else if let (Shape::Single, [(group, _, usage)]) = (shape, all) {
                         if self.print.contains_key(group) {
-                            // OCG из `/AS` с `/Event /Print` — как gs: `/Usage /Print
-                            // /PrintState` поверх `/P` (решение координатора по ревью диффа
-                            // части 1, п. 5). По стандарту `/P` — от состояния после `/AS`,
-                            // а без `PrintState` состояние не меняется (§8.11.4.4).
+                            // An OCG from `/AS` with `/Event /Print` — as gs: `/Usage /Print
+                            // /PrintState` over `/P` (the coordinator's decision on the diff review
+                            // of part 1, item 5). By the standard `/P` is from the state after
+                            // `/AS`, and without `PrintState` the state does not change
+                            // (§8.11.4.4).
                             let standard = apply(vec![usage.unwrap_or(self.base(*group))]);
                             if standard != gs {
                                 reader.warn(warning(
@@ -998,14 +1003,14 @@ impl<'a> Layers<'a> {
                             }
                             gs
                         } else {
-                            // Без `/AS` `/Usage` не действует (§8.11.4.4): `/P` от base(G).
+                            // Without `/AS`, `/Usage` does not act (§8.11.4.4): `/P` from base(G).
                             if usage.is_some() {
                                 why.usage = true;
                             }
                             apply(vec![self.base(*group)])
                         }
                     } else {
-                        // Массив — как gs: base(·) без `/AS` (§8.11.4.5 допускает и это).
+                        // An array — as gs: base(·) without `/AS` (§8.11.4.5 allows this too).
                         if kept
                             .iter()
                             .any(|group| self.is_on(*group) != self.base(*group))
@@ -1026,7 +1031,7 @@ impl<'a> Layers<'a> {
     }
 }
 
-/// Итог `/OC`: по правилу движка и по правилу gs.
+/// The `/OC` result: by the engine rule and by the gs rule.
 #[derive(Clone, Copy, Debug)]
 struct Seen {
     ours: bool,
@@ -1042,7 +1047,7 @@ impl Seen {
     }
 }
 
-/// Почему движок рисует по стандарту (Р1): пункты для `pdf.by_standard`.
+/// Why the engine draws by the standard (R1): the items for `pdf.by_standard`.
 #[derive(Default)]
 struct Why {
     properties: bool,
@@ -1068,20 +1073,20 @@ impl Why {
     }
 }
 
-/// Вид `/OCGs` OCMD.
+/// The kind of the `/OCGs` of an OCMD.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Shape {
-    /// Нет ключа.
+    /// No key.
     Absent,
-    /// Словарь (ссылкой или прямой).
+    /// A dictionary (by reference or direct).
     Single,
-    /// Массив.
+    /// An array.
     Array,
-    /// `null` (табл. 99 допускает): у gs — по `/BaseState`.
+    /// `null` (Table 99 allows it): in gs — by `/BaseState`.
     Null,
 }
 
-/// OCG из `/OCGs` OCMD.
+/// An OCG from the `/OCGs` of an OCMD.
 struct Member<'o> {
     id: ObjId,
     holder: Holder<'o>,
@@ -1090,13 +1095,13 @@ struct Member<'o> {
 /// `/P` OCMD.
 enum Policy {
     Known(&'static [u8]),
-    /// Имя не из табл. 99.
+    /// A name not from Table 99.
     Unknown,
-    /// Не имя.
+    /// Not a name.
     NotName,
 }
 
-/// `/P` прямо или по ссылке; ссылка на отсутствующий — отказ.
+/// `/P` direct or by reference; a reference to a missing one — a refusal.
 fn policy_of(
     reader: &mut Reader<'_>,
     object: &Object,
@@ -1129,26 +1134,27 @@ fn policy_of(
     })
 }
 
-/// Намерение OCG (§8.11.2.3) против намерения конфигурации `/D` — `View` (табл. 101).
+/// The OCG intent (§8.11.2.3) against the intent of the `/D` configuration — `View` (Table 101).
 #[derive(Clone, Copy, Debug)]
 enum Intent {
-    /// Есть `View` (или ключа нет).
+    /// There is `View` (or no key).
     View,
-    /// Только допустимые имена без `View` (`Design`) или пустой массив: группа не влияет
-    /// на видимость.
+    /// Only valid names without `View` (`Design`) or an empty array: the group does not affect
+    /// visibility.
     Other,
-    /// Не имя и не массив имён, или имя не `View`/`Design`: нарушение, как у gs.
+    /// Not a name and not an array of names, or a name that is not `View`/`Design`: a violation, as
+    /// in gs.
     Invalid,
 }
 
-/// Ключ памяти намерений: OCG по номеру или значение `/Intent` по ссылке.
+/// The key of the intent memory: an OCG by number or an `/Intent` value by reference.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum IntentKey {
     Group(ObjId),
     Target(ObjId),
 }
 
-/// Намерение по значению `/Intent`.
+/// The intent by the `/Intent` value.
 fn intent_names(object: &Object) -> Intent {
     let names: Vec<&[u8]> = match object {
         Object::Name(name) => vec![name.as_bytes()],
@@ -1193,8 +1199,9 @@ impl Layers<'_> {
         memo.insert(key, intent);
     }
 
-    /// Намерение OCG `id` со словарём `dict`; косвенная OCG и `/Intent` по ссылке
-    /// считаются один раз (прямая OCG — объект 0 — каждый раз: её словарь свой).
+    /// The intent of the OCG `id` with the dictionary `dict`; an indirect OCG and an `/Intent` by
+    /// reference are counted once (a direct OCG — object 0 — every time: its dictionary is its
+    /// own).
     fn intent(&self, reader: &mut Reader<'_>, id: ObjId, dict: &Dict) -> Result<Intent, Error> {
         let group = (id != DIRECT).then_some(IntentKey::Group(id));
         if let Some(found) = group.and_then(|key| self.remembered(key)) {
@@ -1234,9 +1241,9 @@ impl Layers<'_> {
     }
 }
 
-/// `/Usage /Print /PrintState` OCG словаря `dict`: `ON`, `OFF` или `None`, если ключа
-/// нет. Иное значение — отказ: gs жалуется (`An object has an unexpected value`, замер
-/// З1 `dict_usage_foo`).
+/// The `/Usage /Print /PrintState` of the OCG of the dictionary `dict`: `ON`, `OFF` or `None` if
+/// there is no key. Another value — a refusal: gs complains (`An object has an unexpected value`,
+/// measurement Z1 `dict_usage_foo`).
 fn usage_state(reader: &mut Reader<'_>, id: ObjId, dict: &Dict) -> Result<Option<bool>, Error> {
     let place = Some(id).filter(|id| *id != DIRECT);
     let Some(usage) = sub_dict(reader, dict.get(b"Usage"), place, "/Usage OCG")? else {
@@ -1269,7 +1276,7 @@ fn usage_state(reader: &mut Reader<'_>, id: ObjId, dict: &Dict) -> Result<Option
     }
 }
 
-/// Словарь прямо или по ссылке; нет ключа — `None`; иное — отказ.
+/// A dictionary direct or by reference; no key — `None`; anything else — a refusal.
 fn sub_dict<'o>(
     reader: &mut Reader<'_>,
     object: Option<&'o Object>,
@@ -1309,7 +1316,7 @@ fn body_kind(body: &Body) -> &'static str {
     }
 }
 
-/// Словарь `/OC`: прочитанный косвенный объект или прямой словарь вызывающего.
+/// The `/OC` dictionary: a read indirect object or the caller's direct dictionary.
 enum Holder<'o> {
     Parsed(Arc<Parsed>),
     Direct(&'o Dict),
@@ -1327,9 +1334,9 @@ impl Holder<'_> {
     }
 }
 
-/// Имя из списка `known` — прямое или по ссылке, как везде в модели (ревью диффа
-/// S1-11, п. 7); иное имя или не имя — `None`. Имя сравнивается без копии: по ссылке
-/// оно может быть общим и огромным. Ссылка на отсутствующий — отказ.
+/// A name from the list `known` — direct or by reference, as everywhere in the model (diff review
+/// of S1-11, item 7); another name or a non-name — `None`. The name is compared without a copy: by
+/// reference it may be shared and huge. A reference to a missing one — a refusal.
 fn name_of(
     reader: &mut Reader<'_>,
     object: Option<&Object>,
@@ -1357,7 +1364,7 @@ fn name_of(
     })
 }
 
-/// Состояние OCG `id` при печати по её `/Usage /Print /PrintState`; нет — `ON`.
+/// The OCG `id` state in print by its `/Usage /Print /PrintState`; none — `ON`.
 fn print_state(reader: &mut Reader<'_>, id: ObjId) -> Result<bool, Error> {
     let file = reader.file();
     let place = Some(id);

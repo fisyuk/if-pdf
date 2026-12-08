@@ -1,9 +1,9 @@
-//! Замена плашки процессом, вектор (бриф S1-43, Р9, Р11, Р12; ответ Ильи (Б)): записи
-//! `/ColorSpace` ресурсов с переводимой краской — на месте, тем же именем (DeviceCMYK
-//! или само запасное); в потоках — начальный цвет после `cs`/`CS` и операнды
-//! `sc`/`scn`/`SC`/`SCN` по лексемам (`ifpdf_content::edit::operators`); пространство,
-//! унаследованное от вызывающего, — по событиям интерпретатора. Всё читается до
-//! транзакции; правки потоков — один `Rewrite` (область `Object`).
+//! Replacing a spot ink with a process one, vector (brief S1-43, R9, R11, R12; Ilya's answer (B)):
+//! the `/ColorSpace` records of resources with a converted ink — in place, under the same name
+//! (DeviceCMYK or the alternate itself); in streams — the initial colour after `cs`/`CS` and the
+//! operands of `sc`/`scn`/`SC`/`SCN` by tokens (`ifpdf_content::edit::operators`); a space
+//! inherited from the caller — by interpreter events. All is read before the transaction; stream
+//! edits — one `Rewrite` (scope `Object`).
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -26,43 +26,42 @@ use image::{Translated, process_names, process_program};
 pub(crate) use shading::ShadingEdit;
 use shading::{ShadingKey, ShadingTr, direct_key};
 
-/// Роды закрасок в счёте `inks.convert_overprint_zero`: вектор постоянным цветом (контур,
-/// текст, Indexed), изображение, шейдинг, неокрашенный узор.
+/// Kinds of painting in the count `inks.convert_overprint_zero`: a vector with a constant colour
+/// (outline, text, Indexed), an image, a shading, an uncoloured pattern.
 const VECTOR: usize = 0;
 const IMAGE: usize = 1;
 const SHADING: usize = 2;
 const PATTERN: usize = 3;
 
-/// Процессные имена по порядку компонент DeviceCMYK.
+/// Process names in DeviceCMYK component order.
 const PROCESS: [&[u8]; 4] = [b"Cyan", b"Magenta", b"Yellow", b"Black"];
-/// Вложенность пространств (Indexed → Pattern → …), Р15.
+/// Nesting of spaces (Indexed → Pattern → …), R15.
 const DEPTH: usize = 8;
 
-/// Подготовленный перевод: записи ресурсов (держатель, путь, новое значение), правки
-/// потоков, предупреждения.
+/// Prepared conversion: resource records (holder, path, new value), stream edits, warnings.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Conversion {
-    /// Записи `/ColorSpace`: держатель, путь, новое пространство (DeviceN из процессных —
-    /// под наложением без `/OPM 1`, п. 10).
+    /// `/ColorSpace` records: holder, path, new space (DeviceN of process inks — under overprint
+    /// without `/OPM 1`, item 10).
     pub(crate) entries: Vec<(ObjId, Vec<Step>, ImageSpace)>,
-    /// Правки потоков (`Scope::Object`): отрезок и новые байты, по местам.
+    /// Stream edits (`Scope::Object`): the span and the new bytes, by place.
     pub(crate) streams: Vec<(Span, Vec<u8>)>,
     pub(crate) edits: usize,
     pub(crate) warnings: Vec<Warning>,
-    /// Изображения и маски (Р13): ключи словаря и новые данные.
+    /// Images and masks (R13): dictionary keys and new data.
     pub(crate) images: Vec<ImageEdit>,
-    /// Держатели NChannel, процессное пространство которого не на профиле выхода
-    /// вызывающего (S1-52 П1г, ревью диффа): `None` — пространство без держателя.
+    /// Holders of an NChannel whose process space is not on the output profile of the caller (S1-52
+    /// P1g, diff review): `None` — a space without a holder.
     pub(crate) process_off: BTreeSet<Option<ObjId>>,
-    /// Шейдинги (Р14).
+    /// Shadings (R14).
     pub(crate) shadings: Vec<ShadingEdit>,
-    /// Перепись п. 10, если был проход наложения ([`Census`]).
+    /// Census of item 10, if there was an overprint pass ([`Census`]).
     pub(crate) census: Option<Census>,
 }
 
-/// Перепись наложения закрасок вектором по единицам ([`op_key`]): без наложения; наложение
-/// только при `/OPM 1`; только при `/OPM` ≠ 1; при обоих; из двух последних — у узора или
-/// Indexed над единицей; мест цвета под наложением без `/OPM 1`.
+/// Census of overprint of vector painting by units ([`op_key`]): without overprint; overprint only
+/// at `/OPM 1`; only at `/OPM` ≠ 1; at both; of the last two — with a pattern or Indexed over the
+/// unit; colour places under overprint without `/OPM 1`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Census {
     pub none: usize,
@@ -82,20 +81,20 @@ impl Conversion {
     }
 }
 
-/// Пространство изображения после перевода.
+/// Image space after the conversion.
 #[derive(Clone, Debug)]
 pub(crate) enum ImageSpace {
     Object(Object),
-    /// DeviceN из процессных маски (биты C, M, Y, K) над DeviceCMYK; функция типа 4 —
-    /// новый объект, один на маску ([`process_program`]).
+    /// DeviceN of process inks of a mask (bits C, M, Y, K) over DeviceCMYK; a type 4 function — a
+    /// new object, one per mask ([`process_program`]).
     Process(u8),
-    /// Indexed или узор над DeviceN следа (ревью диффа посадки 2, ч. 7, решение 3): массив,
-    /// второй элемент которого (база) заменяется пространством `Process(маска)`.
+    /// Indexed or a pattern over the DeviceN of the trace (diff review of part 2, item 7, decision
+    /// 3): an array whose second element (the base) is replaced with the space `Process(mask)`.
     Wrapped(u8, Object),
 }
 
 impl ImageSpace {
-    /// Маска DeviceN из процессных, если есть.
+    /// The DeviceN mask of process inks, if there is one.
     pub(crate) fn mask(&self) -> Option<u8> {
         match self {
             ImageSpace::Object(_) => None,
@@ -103,7 +102,7 @@ impl ImageSpace {
         }
     }
 
-    /// Значение пространства с готовыми функциями масок; функции нет — `None`.
+    /// Value of a space with ready mask functions; no function — `None`.
     pub(crate) fn resolve(&self, functions: &BTreeMap<u8, ObjId>) -> Option<Object> {
         match self {
             ImageSpace::Object(object) => Some(object.clone()),
@@ -121,8 +120,8 @@ impl ImageSpace {
     }
 }
 
-/// Правка словаря изображения или маски: `/ColorSpace` (с Indexed — `hival` и таблица),
-/// прочие ключи, новые данные (`StreamData::Plain`).
+/// Edit of an image or mask dictionary: `/ColorSpace` (with Indexed — `hival` and the table), the
+/// other keys, new data (`StreamData::Plain`).
 #[derive(Clone, Debug)]
 pub(crate) struct ImageEdit {
     pub(crate) id: ObjId,
@@ -131,10 +130,10 @@ pub(crate) struct ImageEdit {
     pub(crate) data: Option<Vec<u8>>,
 }
 
-/// Indexed: `hival` и таблица.
+/// Indexed: `hival` and the table.
 pub(crate) type Table = (i64, Vec<u8>);
 
-/// Функция типа 4 DeviceN из процессных маски: словарь и программа.
+/// A type 4 function of DeviceN of process inks of a mask: dictionary and program.
 pub(crate) fn process_function(mask: u8) -> (Dict, Vec<u8>) {
     let n = mask.count_ones() as usize;
     let mut dict = Dict::default();
@@ -151,7 +150,7 @@ pub(crate) fn process_function(mask: u8) -> (Dict, Vec<u8>) {
     (dict, process_program(mask))
 }
 
-/// Пространство `ImageSpace::Process` с готовой ссылкой на функцию.
+/// Space `ImageSpace::Process` with a ready reference to the function.
 pub(crate) fn process_space(mask: u8, function: ObjId) -> Object {
     Object::Array(vec![
         Object::Name(Name::new("DeviceN")),
@@ -179,22 +178,21 @@ fn real(value: f32) -> Object {
     }
 }
 
-/// Куда пишет перевод.
+/// Where the conversion writes.
 #[derive(Clone, Debug)]
 struct Out {
-    /// Новое пространство: `/DeviceCMYK`, `/DeviceGray`, `/DeviceRGB` или запасное как
-    /// в файле.
+    /// New space: `/DeviceCMYK`, `/DeviceGray`, `/DeviceRGB` or the alternate as in the file.
     space: Object,
-    /// Устройство: значения обрезаются по [0, 1].
+    /// Device: values are clamped to [0, 1].
     device: bool,
 }
 
-/// Как переводятся значения пространства.
+/// How the values of a space are converted.
 enum Conv {
-    /// Separation или DeviceN целиком: функция оттенка в запасное; `tint` — её запись
-    /// в файле (вид функции для шейдингов, Р14).
+    /// Separation or DeviceN as a whole: the tint transform into the alternate; `tint` — its record
+    /// in the file (the kind of function for shadings, R14).
     Tint {
-        /// Устойчивый номер для кеша значений (ревью диффа посадки 2, А-С1): не адрес.
+        /// A stable number for the value cache (diff review of part 2, A-S1): not an address.
         id: u64,
         function: Box<Function>,
         out: Out,
@@ -202,12 +200,12 @@ enum Conv {
         /// The caller's composed function the definition is mapped to (decision 5).
         g: Option<ObjId>,
     },
-    /// NChannel из переводимых и процессных: DeviceCMYK со смешением Р9.
+    /// NChannel of converted and process inks: DeviceCMYK with the mixing of R9.
     Mix { id: u64, parts: Vec<Part> },
-    /// Узор с переводимой базой: компоненты базы.
+    /// A pattern with a converted base: the components of the base.
     Pattern(Rc<Conv>),
-    /// Indexed над переводимой базой: таблица переведена, индексы прежние; маска — база
-    /// стала DeviceN следа (таблица — в каналах маски; ч. 7, решение 3).
+    /// Indexed over a converted base: the table is converted, the indices are as before; a mask —
+    /// the base became DeviceN of the trace (the table — in the mask channels; item 7, decision 3).
     Indexed(Option<u8>),
 }
 
@@ -218,8 +216,8 @@ enum Part {
 }
 
 impl Conv {
-    /// Ключ кеша значений: номер перевода, у узора — его базы; Indexed значения не
-    /// меняет (тождество одно на все).
+    /// Key of the value cache: the conversion number, for a pattern — of its base; Indexed does not
+    /// change values (one identity for all).
     fn key(&self) -> u64 {
         match self {
             Conv::Tint { id, .. } | Conv::Mix { id, .. } => *id,
@@ -237,10 +235,10 @@ impl Conv {
         }
     }
 
-    /// Значения в новом пространстве.
-    /// Каждое вычисление функции — из бюджета `ops` правки (`Limits::function_ops`, как у
-    /// рендера; ревью безопасности шага 2.3): оценка [`Function::cost`] списывается до
-    /// вычисления, не хватает — `pdf.limit`.
+    /// Values in the new space.
+    /// Each function evaluation is from the `ops` budget of the edit (`Limits::function_ops`, as in
+    /// the renderer; security review of step 2.3): the estimate [`Function::cost`] is charged
+    /// before the evaluation, if it is not enough — `pdf.limit`.
     fn translate(&self, inputs: &[f32], ops: &Cell<u64>) -> Result<Vec<f32>, Error> {
         let eval = |function: &Function, inputs: &[f32]| spend_eval(function, inputs, ops);
         match self {
@@ -281,7 +279,7 @@ impl Conv {
         }
     }
 
-    /// Начальный цвет после `cs` (§8.6.6.4: тон 1,0) — только у Separation и DeviceN.
+    /// Initial colour after `cs` (§8.6.6.4: tint 1.0) — only for Separation and DeviceN.
     fn initial(&self, values: &mut Values) -> Result<Option<Vec<f32>>, Error> {
         match self {
             Conv::Tint { .. } | Conv::Mix { .. } => {
@@ -291,10 +289,11 @@ impl Conv {
         }
     }
 
-    /// Новые значения операндов `sc`/`scn` и имя узора; `None` — правки нет.
-    /// Операнды — числа по числу входов пространства, у узора — и последнее имя (ISO 32000-2
-    /// §8.6.8, табл. 73); иначе — отказ битого содержимого у места `site` (поток, смещение;
-    /// повторное ревью диффа посадки 2, В-Ж3 (а)): перевод «как получится» менял бы рисунок.
+    /// New values of `sc`/`scn` operands and the pattern name; `None` — no edit.
+    /// Operands — numbers by the count of the space's inputs, for a pattern — also the last name
+    /// (ISO 32000-2 §8.6.8, Table 73); otherwise — a refusal of broken content at the place `site`
+    /// (stream, offset; re-review of the diff of part 2, V-Zh3 (a)): a conversion 'as it turns out'
+    /// would change the picture.
     fn operands(
         &self,
         operands: &[Object],
@@ -338,13 +337,13 @@ impl Conv {
     }
 }
 
-/// Новые значения операндов и имя узора.
+/// New operand values and the pattern name.
 type Operands = (Vec<f32>, Option<Name>);
 
-/// Единица пространства ([`op_key`]) и вид ([`op_unit`]).
+/// Unit of a space ([`op_key`]) and kind ([`op_unit`]).
 type Unit = (Vec<u8>, u8);
 
-/// Операнды `sc`/`scn`: значения и имя узора, через пробел.
+/// Operands of `sc`/`scn`: the values and the pattern name, separated by a space.
 fn operand_bytes(values: &[f32], name: Option<&Name>) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
     for value in values {
@@ -359,22 +358,22 @@ fn operand_bytes(values: &[f32], name: Option<&Name>) -> Result<Vec<u8>, Error> 
     Ok(out)
 }
 
-/// Классы исполнений закраски вектором по стороне (п. 10 решений координатора по ревью
-/// диффа посадки 2): наложение стороны выключено; включено при `/OPM 1`; включено при
-/// `/OPM` ≠ 1.
+/// Classes of executions of vector painting by side (item 10 of the coordinator's decisions on the
+/// diff review of part 2): the side's overprint is off; on at `/OPM 1`; on at `/OPM` ≠ 1.
 const NO_OP: u8 = 1;
 const OP_OPM1: u8 = 2;
 const OP_OTHER: u8 = 4;
 
-/// Единица решения о наложении: запись функции оттенка Separation или DeviceN в файле
-/// (ссылка или прямой словарь) — одна у разбора записей ресурсов и у интерпретатора.
+/// Unit of the overprint decision: a record of the tint transform of Separation or DeviceN in the
+/// file (a reference or a direct dictionary) — the same for the resource-record parsing and for the
+/// interpreter.
 fn op_key(tint: &Object) -> Result<Vec<u8>, Error> {
     let mut key = Vec::new();
     ifpdf_cos::write::object(&mut key, tint).map_err(|e| malformed(e.message))?;
     Ok(key)
 }
 
-/// Запись функции оттенка разобранного пространства (как у [`Converter::parsed`]).
+/// Record of the tint transform of a parsed space (as in [`Converter::parsed`]).
 pub(crate) fn tint_record(tint: &Src) -> Object {
     match tint {
         Src::Value(value) => value.id().map_or_else(
@@ -385,8 +384,8 @@ pub(crate) fn tint_record(tint: &Src) -> Object {
     }
 }
 
-/// Единица пространства закраски и вид: 0 — Separation или DeviceN, 1 — Indexed над ним,
-/// 2 — узор над ним.
+/// Unit of the painting space and kind: 0 — Separation or DeviceN, 1 — Indexed over it, 2 — a
+/// pattern over it.
 fn op_unit(space: &ColorSpace, depth: usize) -> Option<Unit> {
     if depth > DEPTH {
         return None;
@@ -403,9 +402,9 @@ fn op_unit(space: &ColorSpace, depth: usize) -> Option<Unit> {
     }
 }
 
-/// Вычисление функции из бюджета `ops` правки (`Limits::function_ops`, как у рендера;
-/// ревью безопасности шага 2.3): оценка [`Function::cost`] списывается до вычисления, не
-/// хватает — `pdf.limit`.
+/// Function evaluation from the `ops` budget of the edit (`Limits::function_ops`, as in the
+/// renderer; security review of step 2.3): the estimate [`Function::cost`] is charged before the
+/// evaluation, if it is not enough — `pdf.limit`.
 fn spend_eval(function: &Function, inputs: &[f32], ops: &Cell<u64>) -> Result<Vec<f32>, Error> {
     let cost = function.cost().max(1);
     let left = ops.get();
@@ -428,12 +427,12 @@ fn spend_eval(function: &Function, inputs: &[f32], ops: &Cell<u64>) -> Result<Ve
     Ok(outputs)
 }
 
-/// Бюджет вычислений и кеш переведённых значений по (пространство, входы): повторы
-/// одного цвета считаются один раз (до 2^20 записей, сверх — без кеша; Р15).
+/// Evaluation budget and the cache of converted values by (space, inputs): repeats of one colour
+/// are counted once (up to 2^20 entries, beyond that — without a cache; R15).
 pub(crate) struct Values {
     ops: Cell<u64>,
     cache: BTreeMap<(u64, Vec<u32>), Vec<f32>>,
-    /// Следующий номер перевода (с 1; 0 — Indexed).
+    /// The next conversion number (from 1; 0 — Indexed).
     next: u64,
 }
 
@@ -463,13 +462,14 @@ impl Values {
         Ok(found)
     }
 
-    /// Номер нового перевода.
+    /// Number of a new conversion.
     fn id(&mut self) -> u64 {
         self.next += 1;
         self.next
     }
 
-    /// Функция вне перевода пространства (f шейдинга при выборке, Р14) — тот же бюджет.
+    /// A function outside the conversion of a space (f of a shading when sampled, R14) — the same
+    /// budget.
     fn eval(&self, function: &Function, inputs: &[f32]) -> Result<Vec<f32>, Error> {
         spend_eval(function, inputs, &self.ops)
     }
@@ -483,8 +483,8 @@ fn number(object: &Object) -> f32 {
     }
 }
 
-/// Кратчайшая запись f32 (рендер выхода прочтёт то же f32; Р14 — не длиннее 16 знаков
-/// у значений [0, 1] не бывает больше).
+/// The shortest form of an f32 (the output render will read the same f32; R14 — for values of [0,
+/// 1] there are never more than 16 characters).
 fn write_number(out: &mut Vec<u8>, value: f32) {
     if value.fract() == 0.0 && value.abs() < 2_147_483_648.0 {
         out.extend_from_slice((value as i64).to_string().as_bytes());
@@ -493,18 +493,19 @@ fn write_number(out: &mut Vec<u8>, value: f32) {
     }
 }
 
-/// Перевод: краски, документ, разобранные пространства.
+/// Conversion: inks, document, parsed spaces.
 pub(crate) struct Converter<'d> {
     doc: &'d Document,
     targets: BTreeSet<Vec<u8>>,
     memo: BTreeMap<ObjId, Option<(Rc<Conv>, Object)>>,
-    /// Прямые определения — по записи значения: одно на значение (Р16).
+    /// Direct definitions — by the record of the value: one per value (R16).
     direct: BTreeMap<Vec<u8>, Option<(Rc<Conv>, Object)>>,
-    /// Переводы разобранных пространств: по записи функции оттенка и устройству.
+    /// Conversions of parsed spaces: by the record of the tint transform and the device.
     parsed_memo: BTreeMap<(Vec<u8>, bool, Option<ObjId>), Rc<Conv>>,
-    /// Разобранные функции по ссылке (Б-С2).
+    /// Parsed functions by reference (B-S2).
     functions: BTreeMap<ObjId, Rc<Function>>,
-    /// Композиции шейдингов по (f, g, домен) и новые функции по ним и маске (Б-С1).
+    /// Compositions of shadings by (f, g, domain) and the new functions by them and the mask
+    /// (B-S1).
     composed: BTreeMap<shading::ComposeKey, Rc<shading::Composed>>,
     made: BTreeMap<(shading::ComposeKey, Option<u8>), shading::NewFunction>,
     work: Work,
@@ -514,84 +515,86 @@ pub(crate) struct Converter<'d> {
     nchannel: usize,
     not_cmyk: BTreeSet<ObjId>,
     not_cmyk_direct: usize,
-    /// Новые данные изображений всего — не больше `file_bytes` документа (Р15).
+    /// The new image data in total — at most `file_bytes` of the document (R15).
     new_bytes: u64,
     file_bytes: u64,
-    /// Изображения, ссылающиеся на маску; `/Matte′` по маске и число переведённых.
+    /// Images referring to a mask; `/Matte′` by mask and the count of converted ones.
     smask_users: BTreeMap<ObjId, usize>,
     mattes: BTreeMap<ObjId, (Object, usize)>,
-    /// Места `Do` и `BI … EI` потоков: (поток, начало) → отрезок записи.
+    /// Places of `Do` and `BI … EI` of streams: (stream, start) → span of the record.
     calls: BTreeMap<(ObjId, u64), Span>,
-    /// Встроенные изображения, ждущие решения о наложении.
+    /// Inline images waiting for the overprint decision.
     inlines: Vec<Inline>,
-    /// Встроенные изображения вне `/Contents` с именем `/CS` от вызывающего (А-С2):
-    /// (поток, начало `BI`).
+    /// Inline images outside `/Contents` with the name `/CS` from the caller (A-S2): (stream, start
+    /// of `BI`).
     inline_names: BTreeSet<(ObjId, u64)>,
     paints_nothing: usize,
-    /// Вид функций шейдингов по объекту и число разобранных узлов (Р14, Р15).
+    /// Kind of the functions of shadings by object and the count of parsed nodes (R14, R15).
     shapes: BTreeMap<ObjId, Rc<crate::function::Shape>>,
     shape_nodes: usize,
-    /// Шейдингов выборкой и под наложением с каналом типа 4 (предупреждения Р14).
+    /// Shadings by sampling and under overprint with a type 4 channel (R14 warnings).
     sampled: usize,
-    /// Единицы ([`op_key`]), закрашенные хоть раз под наложением без `/OPM 1` (п. 10):
-    /// запись переводится в DeviceN из процессных, не равных нулю тождественно.
+    /// Units ([`op_key`]) painted at least once under overprint without `/OPM 1` (item 10): the
+    /// record is converted into a DeviceN of process inks not identically equal to zero.
     overprint: BTreeSet<Vec<u8>>,
-    /// Маски процессных красок переводов этих единиц: номер перевода → маска.
+    /// Masks of the process inks of the conversions of these units: conversion number → mask.
     masks: BTreeMap<u64, u8>,
-    /// Места `cs`/`sc`/`scn`, цвет которых закрашен под наложением без `/OPM 1`.
+    /// Places of `cs`/`sc`/`scn` whose colour is painted under overprint without `/OPM 1`.
     op_sites: BTreeSet<(ObjId, u64)>,
-    /// Закраски под наложением с нулём в канале следа по родам ([`VECTOR`], [`IMAGE`],
-    /// [`SHADING`], [`PATTERN`]) и первый объект (поток закраски, изображение, держатель
-    /// шейдинга).
+    /// Paintings under overprint with a zero in the trace channel by kind ([`VECTOR`], [`IMAGE`],
+    /// [`SHADING`], [`PATTERN`]) and the first object (the painting stream, image, shading holder).
     op_zero: [usize; 4],
     op_zero_at: Option<ObjId>,
-    /// Нуль следа под наложением (ревью диффа посадки 2, ч. 8, решение 2).
+    /// A trace zero under overprint (diff review of part 2, item 8, decision 2).
     pub(crate) mode: OverprintZero,
-    /// Закраски единиц под наложением при `/OPM 1` (ревью диффа посадки 2, ч. 6).
+    /// Paintings of units under overprint at `/OPM 1` (diff review of part 2, item 6).
     opm1: BTreeMap<Vec<u8>, Opm1>,
-    /// Переводы, решение п. 10 по которым принято (разбор записи и интерпретатора).
+    /// Conversions for which the decision of item 10 has been made (parsing of the record and the
+    /// interpreter).
     decided: BTreeSet<u64>,
-    /// Переводы с нулём наблюдаемой компоненты под наложением при `/OPM 1`: запись —
-    /// DeviceN и при всех четырёх (DeviceCMYK при `/OPM 1` нуль не красит).
+    /// Conversions with a zero of the observed component under overprint at `/OPM 1`: the record —
+    /// DeviceN, and with all four (DeviceCMYK at `/OPM 1` does not paint a zero).
     full: BTreeSet<u64>,
-    /// Единицы, закраски которых при `/OPM 1` уже в счёте `op_zero`.
+    /// Units whose paintings at `/OPM 1` are already in the count `op_zero`.
     zero_units: BTreeSet<Vec<u8>>,
-    /// Держатель разбираемого пространства (ресурсы, шейдинг, изображение): объект отказа
-    /// NChannel с негодной функцией оттенка, если пространство прямое (ревью диффа посадки
-    /// 2, ч. 4, решение 3).
+    /// Holder of the space being parsed (resources, shading, image): the object of the refusal of
+    /// an NChannel with an unusable tint transform, if the space is direct (diff review of part 2,
+    /// item 4, decision 3).
     holder: Option<ObjId>,
-    /// В документе есть наложение (проход наложения шёл): следы переводов считаются.
+    /// The document has overprint (the overprint pass ran): conversion traces are counted.
     risky: bool,
-    /// След перевода (номер → по разбору, по вычислению): объединение следов его красок
-    /// по всем пространствам документа и названные процессные (ревью диффа посадки 2, ч. 7,
-    /// решение 1).
+    /// Trace of a conversion (number → by parsing, by evaluation): the union of the traces of its
+    /// inks over all spaces of the document and the named process ones (diff review of part 2, item
+    /// 7, decision 1).
     traces: BTreeMap<u64, (u8, u8)>,
-    /// Краска → группа красок, связанных общими DeviceN, и следы групп
-    /// (по разбору, по вычислению; без названных процессных).
+    /// Ink → group of inks linked by shared DeviceN, and the traces of the groups (by parsing, by
+    /// evaluation; without the named process ones).
     groups: BTreeMap<Vec<u8>, usize>,
     group_traces: Vec<(u8, u8)>,
-    /// Обзор пространств документа до решений: краски пространства и его собственные следы.
+    /// Survey of the document's spaces before the decisions: the inks of a space and its own
+    /// traces.
     survey: Option<Vec<Surveyed>>,
-    /// С каким профилем сравнивается запасное ICCBased N = 4 (S1-52 П1г).
+    /// Which profile the alternate ICCBased N = 4 is compared with (S1-52 P1g).
     destination: crate::plan::Destination<'d>,
-    /// См. [`Conversion::process_off`].
+    /// See [`Conversion::process_off`].
     process_off: BTreeSet<Option<ObjId>>,
     /// The caller's alternate map and scope (S1-52 decisions 5 and 6).
     compose: crate::plan::Compose<'d>,
 }
 
-/// Запись обзора: краски пространства, собственные следы по разбору и по вычислению.
+/// Survey record: the inks of the space, the own traces by parsing and by evaluation.
 type Surveyed = (Vec<Vec<u8>>, u8, u8);
 
-/// Предел числа проб функции оттенка при поиске следа (ревью диффа посадки 2, ч. 7,
-/// решение 4).
+/// Limit of the number of tint transform probes in the trace search (diff review of part 2, item 7,
+/// decision 4).
 pub(crate) const PROBE_LIMIT: usize = 4096;
 
-/// Сетка проб следа (ревью диффа посадки 2, ч. 7, решение 4): один вход — k/1024, k = 0..=1024
-/// (1 025 точек с концами); несколько — углы (при 2^n не больше четверти предела, иначе два:
-/// все 0 и все 1), диагональ (все входы j/256), оси (каждый вход j/64 при прочих 0, затем при
-/// прочих 1, пока не исчерпан предел) и грубая сетка с шагом 1/s, где (s + 1)^n не больше
-/// остатка предела; всего не больше [`PROBE_LIMIT`].
+/// Probe grid of the trace (diff review of part 2, item 7, decision 4): one input — k/1024, k =
+/// 0..=1024 (1 025 points with the ends); several — the corners (at 2^n not more than a quarter of
+/// the limit, otherwise two: all 0 and all 1), the diagonal (all inputs j/256), the axes (each
+/// input j/64 with the others 0, then with the others 1, until the limit is exhausted) and a coarse
+/// grid with the step 1/s, where (s + 1)^n is not more than the rest of the limit; in total not
+/// more than [`PROBE_LIMIT`].
 pub(crate) fn probe_grid(n: usize) -> Vec<Vec<f32>> {
     if n == 0 {
         return Vec::new();
@@ -648,7 +651,8 @@ pub(crate) fn probe_grid(n: usize) -> Vec<Vec<f32>> {
     out
 }
 
-/// Встроенное изображение с переводом: запись, словарь без `/CS` и `/D`, перевод.
+/// Inline image with a conversion: the record, the dictionary without `/CS` and `/D`, the
+/// conversion.
 struct Inline {
     span: Span,
     dict: Dict,
@@ -656,8 +660,8 @@ struct Inline {
     translated: Translated,
 }
 
-/// Краски `convert` (Р4): шаблоны `inks` минус `except`; процессные, `All`, `None` явно —
-/// `inks.reserved`, через `*` — пропуск.
+/// Inks of `convert` (R4): the `inks` patterns minus `except`; process, `All`, `None` explicitly —
+/// `inks.reserved`, through `*` — skipped.
 pub(crate) fn targets(
     convert: &Convert,
     case_sensitive: bool,
@@ -746,12 +750,13 @@ impl<'d> Converter<'d> {
         }
     }
 
-    /// Решение п. 10 для перевода `conv` записи с функцией оттенка `tint` (в файле) и
-    /// запасным DeviceCMYK; `named` — названные в исходном DeviceN процессные (биты C, M, Y,
-    /// K), `names` — краски пространства. След перевода — [`Self::trace_of`].
-    /// Запись — DeviceN следа, если единица закрашена под наложением без `/OPM 1` или под
-    /// наложением при `/OPM 1` с нулём компоненты следа (там DeviceCMYK нуль не красит;
-    /// решение 2 ч. 6); иначе — DeviceCMYK, как прежде.
+    /// The decision of item 10 for the conversion `conv` of a record with the tint transform `tint`
+    /// (in the file) and the alternate DeviceCMYK; `named` — the process inks named in the source
+    /// DeviceN (bits C, M, Y, K), `names` — the inks of the space. The trace of a conversion —
+    /// [`Self::trace_of`].
+    /// The record — the DeviceN of the trace, if the unit is painted under overprint without `/OPM
+    /// 1` or under overprint at `/OPM 1` with a zero of the trace component (where DeviceCMYK does
+    /// not paint a zero; decision 2 of item 6); otherwise — DeviceCMYK, as before.
     fn decide(
         &mut self,
         tint: Option<&Object>,
@@ -778,10 +783,11 @@ impl<'d> Converter<'d> {
         if !other && !self.opm1.contains_key(&key) {
             return Ok(());
         }
-        // Наблюдаемые под `/OPM 1` компоненты (ч. 8, решение 2): `erase` и `erase_vector` —
-        // весь след (объект переведённой плашки красит все каналы следа, нулём тоже; ч. 6,
-        // решение 2); `keep` — только названные процессные (вход красит их явно; ч. 6,
-        // решение 1). В счёт предупреждения — нули всего следа при любом значении.
+        // Components observed under `/OPM 1` (item 8, decision 2): `erase` and `erase_vector` — the
+        // whole trace (the object of a converted spot ink paints all the channels of the trace, a
+        // zero too; item 6, decision 2); `keep` — only the named process ones (the input paints
+        // them explicitly; item 6, decision 1). The warning count includes zeros of the whole trace
+        // at any value.
         let watch = match self.mode {
             OverprintZero::Keep => named,
             OverprintZero::Erase => probed,
@@ -811,10 +817,11 @@ impl<'d> Converter<'d> {
                 }
             }
         }
-        // Маска — след по вычислению (сетка проб) при любом `/OPM` (повторное ревью диффа
-        // посадки 2, решение 1): по разбору вида функции (тип 4 — «неизвестно», тип 0 — «не
-        // нуль») канал вне следа попал бы в DeviceCMYK и при `/OPM` ≠ 1 выбивал бы фон.
-        // Значение вне сетки ловит [`Self::masked`] — отказом.
+        // The mask is the trace by evaluation (the probe grid) at any `/OPM` (re-review of the diff
+        // of part 2, decision 1): by parsing the kind of function (type 4 — 'unknown', type 0 —
+        // 'not zero') a channel outside the trace would get into DeviceCMYK and at `/OPM` ≠ 1 would
+        // knock out the background.
+        // A value outside the grid is caught by [`Self::masked`] — with a refusal.
         let mask = probed;
         if (other || zeros > 0) && mask != 0 {
             self.masks.insert(conv.key(), mask);
@@ -829,14 +836,14 @@ impl<'d> Converter<'d> {
         Ok(())
     }
 
-    /// След перевода `conv` (биты C, M, Y, K): по разбору — процессные, не равные нулю
-    /// тождественно (те же функции, что у шейдингов), по вычислению — из них не нулевые хоть
-    /// в одной пробе (сетка [`probe_grid`] и значения закрасок единицы `key` под `/OPM 1`;
-    /// ревью диффа посадки 2, ч. 6 и ч. 7, решение 4). След — по краске (ч. 7, решение 1):
-    /// к собственному добавляются следы групп красок `names` по всем пространствам
-    /// документа (обзор до решений) и названные процессные `named` (вход красит их явно,
-    /// нулём тоже; ч. 6, решение 1). При обзоре собственный след записывается, группы ещё
-    /// нет.
+    /// The trace of the conversion `conv` (bits C, M, Y, K): by parsing — process inks not
+    /// identically equal to zero (the same functions as those of shadings), by evaluation — those
+    /// of them that are not zero in at least one probe (the grid [`probe_grid`] and the painting
+    /// values of the unit `key` under `/OPM 1`; diff review of part 2, item 6 and item 7, decision
+    /// 4). The trace is by ink (item 7, decision 1): the traces of the ink groups `names` over all
+    /// spaces of the document (the survey before the decisions) and the named process inks `named`
+    /// (the input paints them explicitly, a zero too; item 6, decision 1) are added to its own. In
+    /// the survey the own trace is recorded, the group is not there yet.
     fn trace_of(
         &mut self,
         conv: &Rc<Conv>,
@@ -899,8 +906,8 @@ impl<'d> Converter<'d> {
         Ok(trace)
     }
 
-    /// Перевод с маской п. 10; все четыре — DeviceCMYK как прежде, кроме нуля под
-    /// наложением при `/OPM 1` (тогда DeviceN всех четырёх).
+    /// Conversion with the mask of item 10; all four — DeviceCMYK as before, except a zero under
+    /// overprint at `/OPM 1` (then DeviceN of all four).
     fn process_mask(&self, conv: &Conv) -> Option<u8> {
         match conv {
             Conv::Tint { .. } | Conv::Mix { .. } => self
@@ -912,7 +919,8 @@ impl<'d> Converter<'d> {
         }
     }
 
-    /// Маска базы Indexed или узора, ставшей DeviceN следа (ч. 7, решение 3).
+    /// Mask of the base of an Indexed or a pattern that became the DeviceN of the trace (item 7,
+    /// decision 3).
     fn wrap_mask(&self, conv: &Conv) -> Option<u8> {
         match conv {
             Conv::Indexed(mask) => *mask,
@@ -921,9 +929,9 @@ impl<'d> Converter<'d> {
         }
     }
 
-    /// Значения места `site` по маске п. 10: под наложением компонента маски с нулём —
-    /// в счёт `inks.convert_overprint_zero`; маска не из всех четырёх — только её
-    /// компоненты.
+    /// Values of the place `site` by the mask of item 10: under overprint a mask component with a
+    /// zero — into the count `inks.convert_overprint_zero`; a mask not of all four — only its
+    /// components.
     fn masked(
         &mut self,
         conv: &Conv,
@@ -940,8 +948,8 @@ impl<'d> Converter<'d> {
         {
             return Ok(values);
         }
-        // След по вычислению (ч. 6) мог не застать канал: значение вне маски потерялось бы —
-        // отказ, не тихая порча.
+        // The trace by evaluation (item 6) could miss a channel: a value outside the mask would be
+        // lost — a refusal, not a silent corruption.
         if values
             .iter()
             .enumerate()
@@ -980,7 +988,7 @@ impl<'d> Converter<'d> {
             .collect())
     }
 
-    /// Названные процессные краски имён DeviceN (биты C, M, Y, K).
+    /// Named process inks of the DeviceN names (bits C, M, Y, K).
     fn named_process<'a>(&self, names: impl Iterator<Item = &'a [u8]>) -> u8 {
         names.fold(0, |m, name| match PROCESS.iter().position(|p| *p == name) {
             Some(k) => m | (1 << k),
@@ -1007,8 +1015,8 @@ impl<'d> Converter<'d> {
         }
     }
 
-    /// Краски пространства для следа по краске: без процессных, `All`, `None` (ревью диффа
-    /// посадки 2, ч. 7, решение 1).
+    /// Inks of a space for the trace by ink: without process, `All`, `None` (diff review of part 2,
+    /// item 7, decision 1).
     fn inks_of<'a>(&self, names: impl Iterator<Item = &'a [u8]>) -> Vec<Vec<u8>> {
         names
             .filter(|name| !process(name) && *name != b"All" && !ifpdf_content::no_ink(name))
@@ -1156,8 +1164,8 @@ impl<'d> Converter<'d> {
         }
     }
 
-    /// Функция по ссылке — один разбор на объект (ревью диффа посадки 2, Б-С2: f общая у
-    /// многих шейдингов); прямая — разбор на каждый вызов.
+    /// A function by reference — one parse per object (diff review of part 2, B-S2: f is shared by
+    /// many shadings); a direct one — a parse per call.
     fn shared_function(&mut self, object: &Object) -> Result<Rc<Function>, Error> {
         let Object::Ref(id) = object else {
             return Ok(Rc::new(self.function(object, None)?));
@@ -1170,8 +1178,8 @@ impl<'d> Converter<'d> {
         Ok(function)
     }
 
-    /// Профиль ICCBased N = 4 равен профилю выхода: по умолчанию — выходному профилю
-    /// рендера, иначе — по правилу вызывающего ([`crate::plan::Destination`]).
+    /// The ICCBased N = 4 profile equals the output profile: by default — the output profile of the
+    /// render, otherwise — by the caller's rule ([`crate::plan::Destination`]).
     fn output_profile(&mut self, id: ObjId) -> Result<bool, Error> {
         let same: &dyn Fn(&[u8]) -> bool = match self.destination {
             crate::plan::Destination::Render => &ifpdf_color::is_output_profile,
@@ -1193,8 +1201,8 @@ impl<'d> Converter<'d> {
         Ok(same(&data))
     }
 
-    /// Процессное пространство NChannel (`/Process /ColorSpace`) на профиле выхода:
-    /// DeviceCMYK или ICCBased N = 4 по правилу [`Self::output_profile`]; нет записи — нет.
+    /// The process space of an NChannel (`/Process /ColorSpace`) on the output profile: DeviceCMYK
+    /// or ICCBased N = 4 by the rule [`Self::output_profile`]; no record — no.
     fn process_on_destination(&mut self, attributes: &Dict) -> Result<bool, Error> {
         let process = match attributes.get(b"Process") {
             Some(object) => self.deref(object)?.as_dict().cloned().unwrap_or_default(),
@@ -1222,8 +1230,8 @@ impl<'d> Converter<'d> {
         }
     }
 
-    /// Запасное пространство (Р11, ответ (Б)): DeviceCMYK и ICCBased N = 4, равный
-    /// выходному, — `/DeviceCMYK`; прочие — само запасное.
+    /// Alternate colour space (R11, answer (B)): DeviceCMYK and ICCBased N = 4 equal to the output
+    /// one — `/DeviceCMYK`; the others — the alternate itself.
     fn out(&mut self, alternate: &Object, holder: Option<ObjId>) -> Result<Out, Error> {
         let resolved = self.deref(alternate)?;
         let device = |name: &str, _cmyk: bool| Out {
@@ -1299,7 +1307,7 @@ impl<'d> Converter<'d> {
         }
     }
 
-    /// Пространство записи ресурса: перевод и новое значение; не переводится — `None`.
+    /// Space of a resource record: the conversion and the new value; not converted — `None`.
     fn space(
         &mut self,
         object: &Object,
@@ -1347,7 +1355,7 @@ impl<'d> Converter<'d> {
             _ => return Ok(None),
         };
         let found = self.family(&family, items, id, depth)?;
-        // Решение п. 10 — по записи функции оттенка в файле.
+        // The decision of item 10 — by the record of the tint transform in the file.
         if matches!(family.as_slice(), b"Separation" | b"DeviceN")
             && let Some((conv, space)) = &found
         {
@@ -1378,7 +1386,7 @@ impl<'d> Converter<'d> {
         Ok(found)
     }
 
-    /// Пространство записи по семейству.
+    /// Space of a record by family.
     fn family(
         &mut self,
         family: &[u8],
@@ -1422,8 +1430,8 @@ impl<'d> Converter<'d> {
                 let Some(base) = items.get(1) else {
                     return Ok(None);
                 };
-                // База — DeviceN следа: `[/Pattern <база>]` с заменой базы при записи
-                // ([`ImageSpace::Wrapped`], ч. 7, решение 3).
+                // The base is the DeviceN of the trace: `[/Pattern <base>]` with the base replaced
+                // at write ([`ImageSpace::Wrapped`], item 7, decision 3).
                 match self.space(base, depth + 1)? {
                     Some((conv, space)) => Ok(Some((
                         Rc::new(Conv::Pattern(conv)),
@@ -1499,9 +1507,9 @@ impl<'d> Converter<'d> {
                     ),
                 ));
             }
-            // Функция оттенка NChannel при смешении не вычисляется, но с негодной такое
-            // пространство не рисуют ни рендер, ни gs: перевод его не «чинит» (ревью диффа
-            // посадки 2, ч. 4, решение 3).
+            // The tint transform of an NChannel is not evaluated in mixing, but neither the render
+            // nor gs draws such a space with an unusable one: the conversion does not 'repair' it
+            // (diff review of part 2, item 4, decision 3).
             let tint = items.get(3).cloned().unwrap_or(Object::Null);
             let g = self.mapped(items.get(2).unwrap_or(&Object::Null), &tint);
             if let Err(error) = self.function(&tint, g.map(|(_, _, g)| g)) {
@@ -1554,9 +1562,9 @@ impl<'d> Converter<'d> {
                     }
                 }
             }
-            // Процессные компоненты толкуются в `/Process /ColorSpace` (ISO 32000-2,
-            // таблица 71): не на профиле выхода вызывающего — смешение в DeviceCMYK меняет
-            // цвет; вызывающий отказывает (S1-52 П1г, ревью диффа). Путь S1-43 прежний.
+            // Process components are interpreted in `/Process /ColorSpace` (ISO 32000-2, Table 71):
+            // not on the caller's output profile — mixing in DeviceCMYK changes the colour; the
+            // caller refuses (S1-52 P1g, diff review). The S1-43 path is as before.
             if !whole
                 && !matches!(self.destination, crate::plan::Destination::Render)
                 && parts.iter().any(|part| matches!(part, Part::Process(_)))
@@ -1596,7 +1604,7 @@ impl<'d> Converter<'d> {
         )))
     }
 
-    /// Indexed над переводимой базой (Р12, Р13): таблица переведена, база — новая.
+    /// Indexed over a converted base (R12, R13): the table is converted, the base is new.
     fn indexed(
         &mut self,
         items: &[Object],
@@ -1608,8 +1616,9 @@ impl<'d> Converter<'d> {
         let Some((conv, space)) = self.space(base, depth + 1)? else {
             return Ok(None);
         };
-        // База — DeviceN следа (ч. 7, решение 3): таблица — переведённые значения в каналах
-        // следа (ISO 32000-1 §8.6.6.3 базу DeviceN допускает), база заменяется при записи.
+        // The base is the DeviceN of the trace (item 7, decision 3): the table holds the converted
+        // values in the trace channels (ISO 32000-1 §8.6.6.3 allows a DeviceN base), the base is
+        // replaced at write.
         let mask = self.process_mask(&conv);
         if !matches!(&*conv, Conv::Tint { .. } | Conv::Mix { .. }) {
             return Err(Error::new(
@@ -1691,7 +1700,7 @@ impl<'d> Converter<'d> {
         )))
     }
 
-    /// Закраски рода `kind` с нулём следа под наложением — в счёт предупреждения.
+    /// Paintings of the kind `kind` with a trace zero under overprint — into the warning count.
     pub(crate) fn zero_paints(&mut self, kind: usize, paints: usize, at: ObjId) {
         if let Some(slot) = self.op_zero.get_mut(kind) {
             *slot = slot.saturating_add(paints);
@@ -1699,11 +1708,12 @@ impl<'d> Converter<'d> {
         self.op_zero_at.get_or_insert(at);
     }
 
-    /// Маска изображения под наложением (`paints` закрасок; ревью диффа посадки 2, ч. 7,
-    /// решение 2; ч. 8, решение 2): `erase` — весь след, нулём тоже; `keep` и `erase_vector`
-    /// — каналы, не нулевые хоть в одном отсчёте. Отсчёт вне следа — отказ при любом
-    /// значении. Канал следа, нулевой во всех отсчётах, и записанный канал, нулевой хоть в
-    /// одном отсчёте или записи таблицы, — закраски в счёт `inks.convert_overprint_zero`.
+    /// Mask of an image under overprint (`paints` of paintings; diff review of part 2, item 7,
+    /// decision 2; item 8, decision 2): `erase` — the whole trace, a zero too; `keep` and
+    /// `erase_vector` — the channels that are not zero in at least one sample. A sample outside the
+    /// trace — a refusal at any value. A trace channel that is zero in all samples, and a written
+    /// channel that is zero in at least one sample or table entry, are paintings for the count
+    /// `inks.convert_overprint_zero`.
     fn image_mask(&mut self, found: &Translated, at: ObjId, paints: usize) -> Result<u8, Error> {
         let trace = found.overprint_mask(at)?;
         let nonzero = found.nonzero();
@@ -1711,15 +1721,15 @@ impl<'d> Converter<'d> {
             OverprintZero::Erase => trace,
             OverprintZero::Keep | OverprintZero::EraseVector => nonzero,
         };
-        // В счёт — и записанный канал с возможным нулевым отсчётом (М1): он стирает при
-        // любом значении параметра.
+        // Into the count — also a written channel with a possible zero sample (M1): it erases at
+        // any value of the parameter.
         if trace & !nonzero != 0 || found.zero_in(mask) {
             self.zero_paints(IMAGE, paints, at);
         }
         Ok(mask)
     }
 
-    /// Предупреждения о задетых красках и не-CMYK результате.
+    /// Warnings about affected inks and a non-CMYK result.
     pub(crate) fn warnings(&self) -> Vec<Warning> {
         let mut out = Vec::new();
         if !self.devicen.is_empty() {
@@ -1796,16 +1806,16 @@ impl<'d> Converter<'d> {
     }
 }
 
-/// Цвет состояния в проходе по потоку.
+/// Colour of a state in the pass over a stream.
 #[derive(Clone)]
 enum Cur {
     Known(Option<Rc<Conv>>),
-    /// От вызывающего: решает интерпретатор.
+    /// From the caller: the interpreter decides.
     Inherited,
 }
 
-/// Место, которое решает интерпретатор: поток, начало оператора, заливка или обводка,
-/// `cs` (вставка начального цвета) или `sc` (операнды).
+/// A place that the interpreter decides: the stream, the start of the operator, fill or stroke,
+/// `cs` (inserting the initial colour) or `sc` (operands).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Need {
     stream: ObjId,
@@ -1814,28 +1824,29 @@ struct Need {
     set: bool,
 }
 
-/// Правки потоков без повторов: одно место — одна правка, разные — `inks.convert_context`.
-/// В потоках, которые проходятся больше одного раза (общая часть `/Contents`, глиф в
-/// двух шрифтах), записывается и решение «без правки» (ревью диффа посадки 2, А-С3):
-/// место, которое один проход правит, а другой нет, — тоже `inks.convert_context` (Р12).
+/// Stream edits without repeats: one place — one edit, different ones — `inks.convert_context`.
+/// In streams that are passed more than once (a shared part of `/Contents`, a glyph in two fonts)
+/// the decision 'no edit' is recorded too (diff review of part 2, A-S3): a place that one pass
+/// edits and another does not is also `inks.convert_context` (R12).
 #[derive(Default)]
 struct Edits {
     by_place: BTreeMap<(ObjId, u64, u64), (Span, Vec<u8>)>,
-    /// Потоки, которые проходятся больше одного раза.
+    /// Streams that are passed more than once.
     shared: BTreeSet<ObjId>,
-    /// Места общих потоков без правки.
+    /// Places of shared streams without an edit.
     kept: BTreeSet<(ObjId, u64, u64)>,
-    /// Оценка памяти правок, мест без правки и мест для интерпретатора, байт: не больше
-    /// `cap` (`Limits::edit_memory`; ревью диффа посадки 2, А-С5), сверх — `pdf.limit`
-    /// до роста. По умолчанию 256 МиБ — около 1,6·10⁶ правок `sc` (бомба A12 «10⁶ `scn`» —
-    /// в пределе; поток 64 МиБ из `0.5 scn` — 8·10⁶ правок — нет).
+    /// Memory estimate of the edits, of the places without an edit and of the places for the
+    /// interpreter, bytes: at most `cap` (`Limits::edit_memory`; diff review of part 2, A-S5),
+    /// beyond that — `pdf.limit` before the growth. The default is 256 MiB — about 1.6·10⁶ `sc`
+    /// edits (the bomb A12 '10⁶ `scn`' is within the limit; a 64 MiB stream of `0.5 scn` — 8·10⁶
+    /// edits — is not).
     held: usize,
     cap: usize,
 }
 
-/// Бюджет повторной распаковки общих потоков на `prepare` (ревью диффа посадки 2, А-М4):
-/// первый проход потока даром, каждый следующий списывает его распакованный размер
-/// (размер — счётом распаковки без буфера при втором проходе, один раз на поток).
+/// Budget of the repeated decompression of shared streams per `prepare` (diff review of part 2,
+/// A-M4): the first pass over a stream is free, each next one charges its decompressed size (the
+/// size — by a decompression count without a buffer on the second pass, once per stream).
 struct Repeats {
     left: usize,
     cap: usize,
@@ -1851,7 +1862,8 @@ impl Repeats {
         }
     }
 
-    /// Проход потока `id`; общий (`Edits::shared`) и уже пройденный — списать размер.
+    /// Pass over the stream `id`; a shared one (`Edits::shared`) and already passed — charge the
+    /// size.
     fn charge(&mut self, doc: &Document, id: ObjId, edits: &mut Edits) -> Result<(), Error> {
         if !edits.shared.contains(&id) {
             return Ok(());
@@ -1894,7 +1906,7 @@ impl Repeats {
     }
 }
 
-/// Текст `pdf.limit` предела оценки памяти правок: предел и чем он исчерпан.
+/// Text of `pdf.limit` of the limit of the edit memory estimate: the limit and what exhausted it.
 fn held_limit(cap: usize, held: usize, what: &str) -> Error {
     Error::new(
         "pdf.limit",
@@ -1905,7 +1917,8 @@ fn held_limit(cap: usize, held: usize, what: &str) -> Error {
     )
 }
 
-/// Оценка памяти записи `BTreeMap`/`BTreeSet` сверх ключа и значения: узел и выделение.
+/// Memory estimate of a `BTreeMap`/`BTreeSet` entry beyond the key and the value: the node and the
+/// allocation.
 const NODE: usize = 48;
 
 fn place_key(span: &Span) -> (ObjId, u64, u64) {
@@ -1924,7 +1937,8 @@ fn conflict(id: ObjId) -> Error {
 }
 
 impl Edits {
-    /// Оценка памяти новой записи — до вставки; `what` — род записи для текста предела.
+    /// Memory estimate of a new entry — before the insertion; `what` — the kind of the entry for
+    /// the limit text.
     fn charge(&mut self, bytes: usize, what: &str) -> Result<(), Error> {
         self.held = self.held.saturating_add(bytes);
         if self.held > self.cap {
@@ -1960,7 +1974,7 @@ impl Edits {
         }
     }
 
-    /// Место для интерпретатора ([`Need`]): в той же оценке.
+    /// A place for the interpreter ([`Need`]): in the same estimate.
     fn need(&mut self, needs: &mut BTreeMap<Need, Vec<u8>>, need: Need) -> Result<(), Error> {
         if let std::collections::btree_map::Entry::Vacant(slot) = needs.entry(need) {
             self.charge(
@@ -1972,7 +1986,7 @@ impl Edits {
         Ok(())
     }
 
-    /// Место без правки: в общем потоке запоминается; правка там же — конфликт.
+    /// A place without an edit: remembered in a shared stream; an edit there is a conflict.
     fn keep(&mut self, span: Span) -> Result<(), Error> {
         let key = place_key(&span);
         if !self.shared.contains(&key.0) {
@@ -2002,16 +2016,16 @@ fn op_bytes(values: &[f32], op: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Поток прохода: пространства `/ColorSpace` своих ресурсов; часть `/Contents` или нет.
+/// Stream of the pass: the `/ColorSpace` spaces of its own resources; part of `/Contents` or not.
 struct Stream<'s> {
     spaces: Option<ResourceCategory<'s>>,
     page: bool,
-    /// Вид аннотации (`/AP`): начинается с DeviceGray, как часть `/Contents` (бриф Р12;
-    /// ревью диффа посадки 2, А-М1); имя вне своих ресурсов — как у формы.
+    /// Annotation appearance (`/AP`): starts with DeviceGray, as a part of `/Contents` (brief R12;
+    /// diff review of part 2, A-M1); a name outside its own resources — as with a form.
     appearance: bool,
 }
 
-/// Цвет заливки и обводки в проходе и стек `q`.
+/// Fill and stroke colour in the pass and the `q` stack.
 struct PassState {
     fill: Cur,
     stroke: Cur,
@@ -2033,7 +2047,7 @@ impl Converter<'_> {
         }))
     }
 
-    /// Проход по потоку `target` (Р12): записи по одной, без вектора (А-С5).
+    /// Pass over the stream `target` (R12): records one by one, without a vector (A-S5).
     fn pass(
         &mut self,
         target: OpTarget<'_, '_>,
@@ -2068,7 +2082,7 @@ impl Converter<'_> {
         }
     }
 
-    /// Одна запись прохода.
+    /// One record of the pass.
     fn step(
         &mut self,
         record: &OpRecord,
@@ -2107,7 +2121,7 @@ impl Converter<'_> {
                 } else {
                     match self.lookup(&stream.spaces, &space)? {
                         Some(object) => Cur::Known(self.space(&object, 0)?.map(|(c, _)| c)),
-                        // Имени нет в ресурсах страницы — рендер его не найдёт.
+                        // The name is not in the page resources — the render will not find it.
                         None if stream.page => Cur::Known(None),
                         None => {
                             edits.need(
@@ -2178,7 +2192,8 @@ impl Converter<'_> {
             }
             b"BI" | b"Do" | b"sh" => {
                 let key = (record.span.from.stream.id(), record.span.from.offset);
-                // Место вызова — в оценке памяти правок до вставки (ревью безопасности А-С5).
+                // The place of the call — in the memory estimate of the edits before the insertion
+                // (security review A-S5).
                 if let std::collections::btree_map::Entry::Vacant(slot) = self.calls.entry(key) {
                     edits.charge(
                         size_of::<((ObjId, u64), Span)>() + NODE,
@@ -2192,7 +2207,8 @@ impl Converter<'_> {
                     if before == (self.inlines.len(), self.inline_names.len()) {
                         edits.keep(record.span)?;
                     }
-                    // Ждущее решения о наложении изображение — в оценке памяти правок.
+                    // An image waiting for the overprint decision — in the memory estimate of the
+                    // edits.
                     if self.inlines.len() > before.0
                         && let Some(inline) = self.inlines.last()
                     {
@@ -2217,9 +2233,9 @@ impl Converter<'_> {
         Ok(())
     }
 
-    /// Встроенное изображение (Р12): `/CS` переводимой Separation с запасным Device —
-    /// `Indexed` в словаре `BI`, `/D` свёрнут в таблицу; прочие переводимые — отказ.
-    /// Запись `BI` — после решения о наложении ([`Converter::finish_inline`]).
+    /// Inline image (R12): `/CS` of a converted Separation with a Device alternate — `Indexed` in
+    /// the `BI` dictionary, `/D` folded into the table; other converted ones — a refusal.
+    /// The `BI` record — after the overprint decision ([`Converter::finish_inline`]).
     fn inline(&mut self, stream: &Stream, record: &OpRecord) -> Result<(), Error> {
         let Some(inline) = &record.inline else {
             return Ok(());
@@ -2235,10 +2251,10 @@ impl Converter<'_> {
             Object::Name(name) if is_device(name.as_bytes()) => return Ok(()),
             Object::Name(name) => match self.lookup(&stream.spaces, name.as_bytes())? {
                 Some(object) => object,
-                // Имени нет в ресурсах страницы — рендер его не найдёт.
+                // The name is not in the page resources — the render will not find it.
                 None if stream.page => return Ok(()),
-                // Вне `/Contents` имя берётся у вызывающего (ревью диффа посадки 2,
-                // А-С2): пространство по исполнениям решает интерпретатор.
+                // Outside `/Contents` the name is taken from the caller (diff review of part 2,
+                // A-S2): the interpreter decides the space by the executions.
                 None => {
                     self.inline_names
                         .insert((record.span.from.stream.id(), record.span.from.offset));
@@ -2250,8 +2266,8 @@ impl Converter<'_> {
         let Some((conv, _)) = self.space(&object, 0)? else {
             return Ok(());
         };
-        // Indexed над переводимой краской в ресурсах: запись ресурса переведена (таблица),
-        // индексы `BI` прежние — правки нет (В6).
+        // Indexed over a converted ink in resources: the resource record is converted (the table),
+        // the `BI` indices are as before — no edit (V6).
         if matches!(&*conv, Conv::Indexed(_)) && matches!(cs, Object::Name(_)) {
             return Ok(());
         }
@@ -2310,8 +2326,8 @@ impl Converter<'_> {
         Ok(())
     }
 
-    /// Запись `BI` с пространством `space` (Indexed над ним с таблицей); под наложением
-    /// без красящих каналов — `BI … EI` убирается.
+    /// A `BI` record with the space `space` (Indexed over it with a table); under overprint without
+    /// painting channels — `BI … EI` is removed.
     fn finish_inline(
         &mut self,
         inline: &Inline,
@@ -2338,9 +2354,9 @@ impl Converter<'_> {
                 self.paints_nothing += 1;
                 return edits.put(inline.span, Vec::new());
             }
-            // Особое пространство прямо в `BI` стандарт не допускает (ISO 32000-1 §8.9.7,
-            // ревью диффа посадки 2, Б-Ж1): DeviceN из процессных — только через имя
-            // ресурса `/ColorSpace` (строка очереди).
+            // The standard does not allow a special space directly in `BI` (ISO 32000-1 §8.9.7,
+            // diff review of part 2, B-Zh1): a DeviceN of process inks — only through the name of a
+            // `/ColorSpace` resource (a queue line).
             if mask != 0xF {
                 return Err(Error::new(
                     "inks.convert_unsupported",
@@ -2376,8 +2392,8 @@ impl Converter<'_> {
     }
 }
 
-/// Имя пространства Device в словаре `BI` (§8.9.7, таблица 91): полное или сокращение;
-/// в ресурсах его не ищут.
+/// Name of a Device space in the `BI` dictionary (§8.9.7, Table 91): full or abbreviated; it is not
+/// looked up in resources.
 fn is_device(name: &[u8]) -> bool {
     matches!(
         name,
@@ -2385,42 +2401,44 @@ fn is_device(name: &[u8]) -> bool {
     )
 }
 
-/// Изображение: XObject (номер, `None`) или встроенное (поток, начало `BI`).
+/// Image: an XObject (number, `None`) or inline (stream, start of `BI`).
 type ImageKey = (ObjId, Option<u64>);
 
-/// Сборщик событий интерпретатора для мест [`Need`]: пространство после оператора; для
-/// изображений — места вызова и наложение заливки (`state.overprint.fill`, Р13).
+/// Collector of interpreter events for the places [`Need`]: the space after an operator; for images
+/// — the places of the call and the fill overprint (`state.overprint.fill`, R13).
 struct Collect<'n> {
     wanted: &'n BTreeSet<(ObjId, u64)>,
     found: BTreeMap<(ObjId, u64), Site>,
-    /// Пространство затрагивает переводимую краску ([`involves`]).
+    /// The space involves a converted ink ([`involves`]).
     involves: &'n dyn Fn(&ColorSpace) -> bool,
-    /// Оценка памяти собранного — продолжение счёта правок (`Edits::cap`); сверх — `over`,
-    /// прогон останавливается (ревью безопасности А-С5).
+    /// Memory estimate of what has been collected — a continuation of the edit count
+    /// (`Edits::cap`); beyond it — `over`, the run is stopped (security review A-S5).
     held: usize,
     cap: usize,
     over: bool,
     images: &'n BTreeSet<ImageKey>,
     paints: BTreeMap<ImageKey, BTreeMap<(ObjId, u64), BTreeSet<bool>>>,
-    /// DeviceN-изображения с DCT: первое событие рисования — для распаковки `ifpdf-image`.
+    /// DeviceN images with DCT: the first draw event — for the decompression of `ifpdf-image`.
     dct: &'n BTreeSet<ObjId>,
     dct_images: BTreeMap<ObjId, ifpdf_content::Image>,
-    /// Шейдинги (Р14): место `sh` или `None` — закраска узором-шейдингом.
+    /// Shadings (R14): the place `sh` or `None` — painting with a shading pattern.
     shadings: &'n BTreeSet<ShadingKey>,
     shading_paints: BTreeMap<ShadingKey, Sites>,
-    /// Встроенные изображения с именем `/CS` от вызывающего: затрагивает ли пространство
-    /// переводимую краску хоть в одном исполнении (нет записи — не исполнялось).
+    /// Inline images with the name `/CS` from the caller: whether the space involves a converted
+    /// ink in at least one execution (no record — not executed).
     inline_names: &'n BTreeSet<(ObjId, u64)>,
     inline_spaces: BTreeMap<(ObjId, u64), bool>,
-    /// Что рисует место `Do`/`sh` по исполнениям (повторное ревью диффа посадки 2, решение 6
-    /// второй половины): `Some` — во всех одно изображение или шейдинг, `None` — разное,
-    /// форма или ничего (глиф Type 3 без своих ресурсов, общий поток): такое место не убрать.
+    /// What a `Do`/`sh` place draws by executions (re-review of the diff of part 2, decision 6 of
+    /// the second half): `Some` — one image or shading in all of them, `None` — different ones, a
+    /// form or nothing (a Type 3 glyph without its own resources, a shared stream): such a place
+    /// cannot be removed.
     draws: BTreeMap<(ObjId, u64), Option<Drawn>>,
-    /// Последнее рисование изображения или шейдинга (место и что) — до события его `Do`/`sh`.
+    /// The last drawing of an image or shading (the place and what) — before the event of its
+    /// `Do`/`sh`.
     last_draw: Option<((ObjId, u64), Drawn)>,
 }
 
-/// Что нарисовало место `Do`/`sh`.
+/// What the place `Do`/`sh` drew.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Drawn {
     Image(ImageKey),
@@ -2428,7 +2446,7 @@ enum Drawn {
 }
 
 impl Drawn {
-    /// Оценка памяти записи (ключ прямого шейдинга — его запись).
+    /// Memory estimate of a record (the key of a direct shading — its record).
     fn held(&self) -> usize {
         match self {
             Drawn::Shading(Some(ShadingKey::Direct(bytes))) => bytes.len(),
@@ -2437,19 +2455,19 @@ impl Drawn {
     }
 }
 
-/// Место с цветом от вызывающего по исполнениям: первое пространство и признак, что
-/// встретилось другое, и одно из двух затрагивает переводимую краску (ревью диффа
-/// посадки 2, А-Ж3: не вектор всех исполнений).
+/// A place with a colour from the caller by executions: the first space and a flag that another one
+/// was met, and one of the two involves a converted ink (diff review of part 2, A-Zh3: not a vector
+/// of all executions).
 pub(crate) struct Site {
     first: Arc<ColorSpace>,
     first_involves: bool,
     mixed: bool,
 }
 
-/// Одно пространство по значению (повторное ревью диффа посадки 2, В-М1): как
-/// [`ColorSpace::same`], но значения файла — без держателя (тот же косвенный объект или
-/// равные прямые значения): одинаковые прямые определения в разных словарях ресурсов
-/// переводятся одинаково (бриф, строка 235: отказ, только если переводы разные).
+/// One space by value (re-review of the diff of part 2, V-M1): as [`ColorSpace::same`], but file
+/// values without the holder (the same indirect object or equal direct values): identical direct
+/// definitions in different resource dictionaries are converted identically (brief, line 235: a
+/// refusal only if the conversions differ).
 fn same_value(a: &ColorSpace, b: &ColorSpace, depth: usize) -> bool {
     use ColorSpace as S;
     if depth > DEPTH {
@@ -2539,8 +2557,8 @@ fn same_value(a: &ColorSpace, b: &ColorSpace, depth: usize) -> bool {
     }
 }
 
-/// Пространство затрагивает краску перевода: Separation, DeviceN, база Indexed и узора —
-/// тот же разбор, что у [`Converter::parsed`] (`Some` или отказ).
+/// The space involves an ink of the conversion: Separation, DeviceN, the base of Indexed and of a
+/// pattern — the same parsing as in [`Converter::parsed`] (`Some` or a refusal).
 fn involves(space: &ColorSpace, targets: &BTreeSet<Vec<u8>>, depth: usize) -> bool {
     if depth > DEPTH {
         return true;
@@ -2556,7 +2574,8 @@ fn involves(space: &ColorSpace, targets: &BTreeSet<Vec<u8>>, depth: usize) -> bo
 }
 
 impl Collect<'_> {
-    /// Новая запись — в оценке до вставки; сверх предела — `false` (прогон остановить).
+    /// A new record — in the estimate before the insertion; beyond the limit — `false` (stop the
+    /// run).
     fn charge(&mut self, bytes: usize) -> bool {
         self.held = self.held.saturating_add(bytes);
         if self.held > self.cap {
@@ -2590,10 +2609,10 @@ impl Collect<'_> {
     }
 }
 
-/// Места рисования шейдинга (`None` — закраска узором) и наложение на них.
+/// Drawing places of a shading (`None` — painting with a pattern) and the overprint on them.
 type Sites = BTreeMap<Option<(ObjId, u64)>, BTreeSet<bool>>;
 
-/// Шейдинг узора цвета закраски.
+/// The shading of a pattern of the painting colour.
 fn pattern_key(color: &ifpdf_content::Color<'_>) -> Option<ShadingKey> {
     let pattern = color.pattern.as_ref()?;
     pattern.shading.as_ref()?;
@@ -2607,8 +2626,8 @@ impl Sink for Collect<'_> {
     fn operator(&mut self, op: &Operator<'_>) -> ifpdf_content::Flow {
         let key = (op.span.from.stream.id(), op.span.from.offset);
         if op.name == b"Do" || op.name == b"sh" {
-            // Изображение и шейдинг дают событие рисования до события своего оператора;
-            // форма — нет.
+            // An image and a shading give a draw event before the event of their own operator; a
+            // form does not.
             let drawn = self
                 .last_draw
                 .take()
@@ -2760,23 +2779,22 @@ impl Sink for Collect<'_> {
     }
 }
 
-/// Закраски единицы вектором Separation или DeviceN под наложением при `/OPM 1` (ревью
-/// диффа посадки 2, ч. 6): значения входа функции оттенка (биты f32) → (закрасок, поток
-/// первой). Indexed и узор под наложением — как при `/OPM` ≠ 1 (повторное ревью, решение 2).
+/// Paintings of a unit of vector Separation or DeviceN under overprint at `/OPM 1` (diff review of
+/// part 2, item 6): values of the tint transform input (f32 bits) → (paintings, the stream of the
+/// first one). Indexed and a pattern under overprint — as at `/OPM` ≠ 1 (re-review, decision 2).
 #[derive(Default)]
 struct Opm1 {
     values: BTreeMap<Vec<u32>, (usize, Option<ObjId>)>,
 }
 
-/// Проход наложения (п. 10): классы исполнений закрасок вектором по единицам.
+/// Overprint pass (item 10): classes of executions of vector paintings by units.
 struct Overprints<'n> {
     involves: &'n dyn Fn(&ColorSpace) -> bool,
-    /// Единица → (классы исполнений, виды при `/OPM` ≠ 1).
+    /// Unit → (classes of executions, kinds at `/OPM` ≠ 1).
     units: BTreeMap<Vec<u8>, (u8, u8)>,
     sites: BTreeSet<(ObjId, u64)>,
     opm1: BTreeMap<Vec<u8>, Opm1>,
-    /// Последнее пространство стороны и его единица (пространство держится — адрес не
-    /// переиспользуется).
+    /// The last space of a side and its unit (the space is kept — the address is not reused).
     last: [Option<(Arc<ColorSpace>, Option<Unit>)>; 2],
     held: usize,
     cap: usize,
@@ -2792,7 +2810,7 @@ impl Overprints<'_> {
         !self.over
     }
 
-    /// Закраска стороной (`side` 0 — заливка, 1 — обводка) цветом `color`.
+    /// Painting by a side (`side` 0 — fill, 1 — stroke) with the colour `color`.
     fn side(&mut self, side: usize, color: &ifpdf_content::Color<'_>, on: bool, mode: u8) -> bool {
         let unit = match self.last.get(side) {
             Some(Some((space, unit))) if Arc::ptr_eq(space, &color.space) => unit.clone(),
@@ -2811,10 +2829,11 @@ impl Overprints<'_> {
         let Some((key, kind)) = unit else {
             return true;
         };
-        // Indexed и узор (`kind` ≠ 0) — как при `/OPM` ≠ 1 при любом `/OPM` (повторное ревью
-        // диффа посадки 2, решение 2): ненулевой режим наложения действует, только когда
-        // текущее пространство — DeviceCMYK (ISO 32000-2 §8.6.7), а у них текущее — Indexed
-        // или Pattern; запись — DeviceN следа, на правило `/OPM 1` перевод не опирается.
+        // Indexed and a pattern (`kind` ≠ 0) — as at `/OPM` ≠ 1 at any `/OPM` (re-review of the
+        // diff of part 2, decision 2): a non-zero overprint mode acts only when the current space
+        // is DeviceCMYK (ISO 32000-2 §8.6.7), while for them the current one is Indexed or Pattern;
+        // the record is the DeviceN of the trace, the conversion does not rely on the rule of `/OPM
+        // 1`.
         let class = match (on, mode, kind) {
             (false, _, _) => NO_OP,
             (true, 1, 0) => OP_OPM1,
@@ -2850,8 +2869,8 @@ impl Overprints<'_> {
         true
     }
 
-    /// Закраска единицы `key` Separation или DeviceN под наложением при `/OPM 1`: значения
-    /// входа функции оттенка — компоненты цвета.
+    /// Painting of a unit `key` of Separation or DeviceN under overprint at `/OPM 1`: the tint
+    /// transform input values are the colour components.
     fn opm1_paint(&mut self, key: &[u8], color: &ifpdf_content::Color<'_>) -> bool {
         let at = color.set_by.map(|span| span.from.stream.id());
         let values: Vec<u32> = color
@@ -2914,8 +2933,8 @@ impl Sink for Overprints<'_> {
                 let mode = state.text.render;
                 (matches!(mode, 0 | 2 | 4 | 6), matches!(mode, 1 | 2 | 5 | 6))
             }
-            // Трафарет (`/ImageMask true`, `BI /IM true`) красит постоянным цветом заливки —
-            // как контур (повторное ревью диффа посадки 2, С3, решение 3; ISO 32000-2
+            // A stencil (`/ImageMask true`, `BI /IM true`) paints with a constant fill colour —
+            // like an outline (re-review of the diff of part 2, S3, decision 3; ISO 32000-2
             // §8.9.6.2).
             ifpdf_content::PaintKind::Image(image) if image.masks.stencil => (true, false),
             _ => (false, false),
@@ -2930,9 +2949,9 @@ impl Sink for Overprints<'_> {
     }
 }
 
-/// Пространства Separation и DeviceN с переводимой краской внутри прямого
-/// значения `object` (ссылки не раскрываются; вложенность — до 32): записи ресурсов,
-/// `/ColorSpace` изображений и шейдингов, базы Indexed и узоров, `/Colorants`.
+/// Separation and DeviceN spaces with a converted ink inside a direct value `object` (references
+/// are not expanded; nesting up to 32): resource records, `/ColorSpace` of images and shadings,
+/// bases of Indexed and patterns, `/Colorants`.
 fn spaces_in<'o>(
     object: &'o Object,
     converter: &Converter<'_>,
@@ -2972,19 +2991,20 @@ fn spaces_in<'o>(
 }
 
 impl Converter<'_> {
-    /// Обзор пространств документа (ревью диффа посадки 2, ч. 7, решение 1): собственные
-    /// следы переводов — отдельным переводчиком (его решения и предупреждения не нужны);
-    /// краски одного DeviceN — одна группа, след группы — объединение. Отказ обзора — отказ
-    /// операции.
+    /// Survey of the document's spaces (diff review of part 2, item 7, decision 1): the own traces
+    /// of the conversions — by a separate converter (its decisions and warnings are not needed);
+    /// inks of one DeviceN — one group, the trace of a group — a union. A refusal of the survey — a
+    /// refusal of the operation.
     fn survey_traces(&mut self, surveyed: &[(ObjId, Object)]) -> Result<(), Error> {
         let mut survey = Converter::new(self.doc, self.targets.clone());
         survey.destination = self.destination;
         survey.risky = true;
         survey.survey = Some(Vec::new());
         survey.opm1 = std::mem::take(&mut self.opm1);
-        // Ошибка обзора — ошибка операции (повторное ревью диффа посадки 2, М3): иначе следы
-        // остальных пространств молча вышли бы неполными (бюджет `function_ops` обзора).
-        // Ошибка без объекта — с объектом, где лежит пространство.
+        // A survey error is an operation error (re-review of the diff of part 2, M3): otherwise the
+        // traces of the other spaces would silently come out incomplete (the `function_ops` budget
+        // of the survey).
+        // An error without an object — with the object where the space lies.
         for (id, object) in surveyed {
             survey
                 .space(object, 0)
@@ -3054,13 +3074,13 @@ impl Converter<'_> {
     }
 }
 
-/// Словарь `ExtGState` включает наложение или ставит `/OPM` ≠ 1 (п. 10; при `/OPM 1` —
-/// ревью диффа посадки 2, ч. 6: нуль следа под наложением). Нет таких в документе —
-/// наложения нет, проход наложения не нужен.
+/// An `ExtGState` dictionary turns overprint on or sets `/OPM` ≠ 1 (item 10; at `/OPM 1` — diff
+/// review of part 2, item 6: a trace zero under overprint). None in the document — there is no
+/// overprint, the overprint pass is not needed.
 fn op_risky(dict: &Dict, converter: &Converter) -> Result<bool, Error> {
-    // Значение ссылкой (`/OP 12 0 R`, ISO 32000-2 §7.3.10) читается (ревью диффа посадки 2,
-    // ч. 11, решение 1): объект, который не читается, — ошибка битого входа; ссылка на
-    // отсутствующий объект — `null` (§7.3.10) и наложения не включает, как у интерпретатора.
+    // A value by reference (`/OP 12 0 R`, ISO 32000-2 §7.3.10) is read (diff review of part 2, item
+    // 11, decision 1): an object that cannot be read is a broken-input error; a reference to a
+    // missing object is `null` (§7.3.10) and does not turn overprint on, as in the interpreter.
     let value = |key: &[u8]| dict.get(key).map(|o| converter.deref(o)).transpose();
     let on = |key: &[u8]| Ok::<_, Error>(matches!(value(key)?, Some(Object::Bool(true))));
     let opm = value(b"OPM")?;
@@ -3071,7 +3091,7 @@ fn op_risky(dict: &Dict, converter: &Converter) -> Result<bool, Error> {
 }
 
 impl Converter<'_> {
-    /// Перевод разобранного интерпретатором пространства (только значения).
+    /// Conversion of a space parsed by the interpreter (values only).
     fn parsed(&mut self, space: &ColorSpace, depth: usize) -> Result<Option<Rc<Conv>>, Error> {
         if depth > DEPTH {
             return Err(Error::new("pdf.limit", "nesting of colour spaces"));
@@ -3162,9 +3182,9 @@ impl Converter<'_> {
         }
     }
 
-    /// Перевод функцией оттенка разобранного пространства — один на (функция, устройство)
-    /// (ревью диффа посадки 2, А-С1): места с одним пространством делят перевод и кеш
-    /// значений, функция разбирается один раз.
+    /// Conversion by the tint transform of a parsed space — one per (function, device) (diff review
+    /// of part 2, A-S1): places with one space share the conversion and the value cache, the
+    /// function is parsed once.
     fn parsed_tint(
         &mut self,
         tint: Object,
@@ -3193,7 +3213,7 @@ impl Converter<'_> {
     }
 }
 
-/// Перевод вектора документа (Р11, Р12): записи ресурсов и правки потоков.
+/// Conversion of the vector of a document (R11, R12): resource records and stream edits.
 pub(crate) fn prepare(
     doc: &Document,
     targets: BTreeSet<Vec<u8>>,
@@ -3212,19 +3232,22 @@ pub(crate) fn prepare(
     converter.destination = destination;
     converter.compose = compose;
     let ids = live(doc)?;
-    // Наложение без `/OPM 1` возможно (п. 10) — проход наложения до записей ресурсов.
+    // Overprint without `/OPM 1` is possible (item 10) — the overprint pass before the resource
+    // records.
     let mut risky = limits.overprint_census;
-    // Записи `/ColorSpace` всех словарей ресурсов: держатель и путь.
+    // `/ColorSpace` records of all resource dictionaries: holder and path.
     let mut places: BTreeSet<(ObjId, Vec<Step>)> = BTreeSet::new();
     let mut streams: Vec<ObjId> = Vec::new();
-    // Глифы Type 3: поток, держатель шрифта и путь к нему (пустой — шрифт косвенный).
+    // Type 3 glyphs: the stream, the font holder and the path to it (empty — the font is indirect).
     let mut glyphs: Vec<(ObjId, ObjId, Vec<Step>)> = Vec::new();
     let mut direct_fonts: BTreeSet<(ObjId, Vec<Step>)> = BTreeSet::new();
     let mut pending: Vec<(ObjId, Vec<Step>, Object)> = Vec::new();
     let mut images: Vec<ObjId> = Vec::new();
-    // XObject ресурсов (по ссылке): вид аннотации, который ещё и вызывается `Do` (А-М1).
+    // Resource XObjects (by reference): an annotation appearance that is also called by `Do`
+    // (A-M1).
     let mut xobjects: BTreeSet<ObjId> = BTreeSet::new();
-    // Шейдинги (Р14): объекты со `/ShadingType` и прямые словари (узор типа 2, ресурсы).
+    // Shadings (R14): objects with `/ShadingType` and direct dictionaries (a type 2 pattern,
+    // resources).
     let mut shading_places: Vec<(ObjId, Vec<Step>, Dict, ShadingKey)> = Vec::new();
     let mut direct_places: BTreeMap<(ObjId, Vec<Step>), (Dict, ShadingKey)> = BTreeMap::new();
     let mut surveyed: Vec<(ObjId, Object)> = Vec::new();
@@ -3233,9 +3256,9 @@ pub(crate) fn prepare(
         let Some(parsed) = doc.get(id)? else {
             continue;
         };
-        // Пространства с переводимой краской — для следа по краске (ч. 7, решение 1):
-        // косвенный массив (пространство объектом) — по ссылке (ч. 8: прежде отсекался
-        // выбором словаря выше и в обзор не попадал).
+        // Spaces with a converted ink — for the trace by ink (item 7, decision 1): an indirect
+        // array (the space as an object) — by reference (item 8: before, it was cut off by the
+        // dictionary selection above and did not get into the survey).
         if let Body::Object(object @ Object::Array(_)) = &parsed.body {
             if spaces_in(object, &converter, 0).next().is_some() {
                 surveyed.push((id, Object::Ref(id)));
@@ -3248,7 +3271,7 @@ pub(crate) fn prepare(
             _ => continue,
         };
         risky = risky || op_risky(dict, &converter)?;
-        // Пространства внутри словарей — прямыми значениями.
+        // Spaces inside dictionaries — as direct values.
         let object = Object::Dict(dict.clone());
         for found in spaces_in(&object, &converter, 0) {
             let mut bytes = Vec::new();
@@ -3313,8 +3336,8 @@ pub(crate) fn prepare(
             other => (id, vec![Step::Key(Name::new("Resources"))], other.clone()),
         });
     }
-    // Словари ресурсов: держатель, путь и значение; шрифт Type 3 прямым словарём в
-    // `/Font` добавляет свои `/Resources` и глифы (ревью диффа посадки 2, А-М5).
+    // Resource dictionaries: holder, path and value; a Type 3 font as a direct dictionary in
+    // `/Font` adds its own `/Resources` and glyphs (diff review of part 2, A-M5).
     while let Some((holder, prefix, resources)) = pending.pop() {
         if let Some(entry) = resources.as_dict().and_then(|d| d.get(b"Font")).cloned() {
             let (owner, base) = match &entry {
@@ -3369,7 +3392,7 @@ pub(crate) fn prepare(
                 _ => None,
             }));
         }
-        // Прямые словари `ExtGState` (ссылки — среди объектов выше).
+        // Direct `ExtGState` dictionaries (references — among the objects above).
         if !risky
             && let Some(states) = resources.as_dict().and_then(|d| d.get(b"ExtGState"))
             && let Some(states) = converter.deref(states)?.as_dict()
@@ -3511,8 +3534,8 @@ pub(crate) fn prepare(
             let found = converter.space(entry, 0);
             converter.holder = None;
             let found = found?;
-            // `/DefaultCMYK` и др. (§8.6.5.6) с переводимой краской: замена задела бы
-            // все цвета Device* страницы — отказ (В14).
+            // `/DefaultCMYK` etc. (§8.6.5.6) with a converted ink: a replacement would affect all
+            // Device* colours of the page — a refusal (V14).
             if found.is_some()
                 && matches!(
                     name.as_bytes(),
@@ -3540,15 +3563,16 @@ pub(crate) fn prepare(
             }
         }
     }
-    // Потоки: страницы, формы и ячейки, глифы Type 3.
+    // Streams: pages, forms and cells, Type 3 glyphs.
     let mut edits = Edits {
         cap: edit_memory,
         held,
         ..Edits::default()
     };
-    // Виды аннотаций (А-М1): потоки `/AP` (`/N`, `/R`, `/D`, прямо или по состояниям)
-    // аннотаций страниц. Поток, который ещё и XObject ресурсов (вызывается `Do`), идёт как
-    // форма; цвет от вызывающего в нём — `inks.convert_context` (у вида начало — DeviceGray).
+    // Annotation appearances (A-M1): the `/AP` streams (`/N`, `/R`, `/D`, direct or by states) of
+    // page annotations. A stream that is also a resource XObject (called by `Do`) goes as a form;
+    // the colour from the caller in it — `inks.convert_context` (an appearance starts with
+    // DeviceGray).
     let mut appearances: BTreeSet<ObjId> = BTreeSet::new();
     for number in 1..=doc.page_count() {
         let Some(page) = doc.page(number).transpose()? else {
@@ -3595,7 +3619,7 @@ pub(crate) fn prepare(
     let called: BTreeSet<ObjId> = appearances.intersection(&xobjects).copied().collect();
     let mut list: Vec<(ObjId, ObjId, Vec<Step>)> =
         streams.iter().map(|id| (*id, *id, Vec::new())).collect();
-    // Вид без `/Subtype /Form` — тоже поток содержимого (§12.5.5).
+    // An appearance without `/Subtype /Form` is also a content stream (§12.5.5).
     let known: BTreeSet<ObjId> = streams.iter().copied().collect();
     list.extend(
         appearances
@@ -3607,8 +3631,8 @@ pub(crate) fn prepare(
             .map(|id| (*id, *id, Vec::new())),
     );
     list.extend(glyphs);
-    // Потоки, которые проходятся больше одного раза (А-С3): часть `/Contents` нескольких
-    // страниц или дважды в одной, глиф нескольких шрифтов, поток страницы и формы.
+    // Streams that are passed more than once (A-S3): a part of `/Contents` of several pages or
+    // twice in one, a glyph of several fonts, a page stream and a form.
     let mut passes: BTreeMap<ObjId, usize> = BTreeMap::new();
     for number in 1..=doc.page_count() {
         let Some(page) = doc.page(number).transpose()? else {
@@ -3655,7 +3679,7 @@ pub(crate) fn prepare(
         let Some(mut value) = doc.value(holder)? else {
             return Ok(None);
         };
-        // Шрифт Type 3 прямым словарём (А-М5): путь от держателя.
+        // A Type 3 font as a direct dictionary (A-M5): the path from the holder.
         for step in path {
             let Step::Key(key) = step else {
                 return Ok(None);
@@ -3684,8 +3708,8 @@ pub(crate) fn prepare(
             &mut edits,
             &mut needs,
         )?;
-        // Места потока — диапазоном ключей (повторное ревью диффа посадки 2, В-Ж1: перебор
-        // всех мест на каждый поток — время O(потоков × мест)).
+        // Places of a stream — by a key range (re-review of the diff of part 2, V-Zh1: a scan of
+        // all places for every stream is O(streams × places) time).
         let first = Need {
             stream: id,
             offset: 0,
@@ -3746,7 +3770,7 @@ pub(crate) fn prepare(
         .filter(|s| s.cmyk)
         .map(|s| s.key.clone())
         .collect();
-    // Наложение решает интерпретатор: нужен, если есть изображения в CMYK.
+    // Overprint is decided by the interpreter: needed if there are CMYK images.
     let keys: BTreeSet<ImageKey> = translated
         .iter()
         .filter(|(_, t)| t.base.cmyk)
@@ -3766,7 +3790,7 @@ pub(crate) fn prepare(
         .filter(|(_, t)| t.dct.is_some())
         .map(|(id, _)| *id)
         .collect();
-    // Копия мест для интерпретатора — в оценке памяти правок.
+    // The copy of the places for the interpreter — in the memory estimate of the edits.
     edits.charge(
         wanted
             .len()
@@ -3819,10 +3843,9 @@ pub(crate) fn prepare(
     if !needs.is_empty() {
         resolve(doc, &mut converter, &needs, &collect.found, &mut edits)?;
     }
-    // `BI` с именем от вызывающего: перевод данных встроенного изображения по
-    // унаследованному имени не делается — переводимое пространство или поток не
-    // исполняется — `inks.convert_context` (иначе запись ресурса вызывающего
-    // переведена, а данные `BI` — нет).
+    // `BI` with a name from the caller: the data of an inline image is not converted by an
+    // inherited name — a converted space or a stream that is not executed — `inks.convert_context`
+    // (otherwise the resource record of the caller is converted, but the `BI` data is not).
     for site in &inline_names {
         let convertible = collect.inline_spaces.get(site).is_none_or(|any| *any);
         if !convertible {
@@ -3916,8 +3939,9 @@ fn context_error(stream: ObjId) -> Error {
 }
 
 impl Converter<'_> {
-    /// Изображение без красящих каналов под наложением (Р13): места вызова под
-    /// наложением убираются; место то под наложением, то без — `inks.convert_context`.
+    /// An image without painting channels under overprint (R13): the places of the call under
+    /// overprint are removed; a place that is sometimes under overprint and sometimes not —
+    /// `inks.convert_context`.
     fn remove_under_op(
         &mut self,
         id: ObjId,
@@ -3931,8 +3955,8 @@ impl Converter<'_> {
                 return Err(context_error(site.0).at(id));
             }
             if states.contains(&true) {
-                // Место рисует в других исполнениях другое (решение 6 второй половины
-                // повторного ревью) — не убрать.
+                // The place draws something else in other executions (decision 6 of the second half
+                // of the re-review) — it cannot be removed.
                 if draws.get(site).is_some_and(|found| *found != drawn) {
                     return Err(context_error(site.0).at(id));
                 }
@@ -3948,9 +3972,10 @@ impl Converter<'_> {
 }
 
 impl Converter<'_> {
-    /// Шейдинг без красящих каналов под наложением (Р14): места `sh` под наложением
-    /// убираются; место то под наложением, то без — `inks.convert_context`; закраска
-    /// узором-шейдингом под наложением — `inks.convert_unsupported` (убрать нечего).
+    /// A shading without painting channels under overprint (R14): the `sh` places under overprint
+    /// are removed; a place that is sometimes under overprint and sometimes not —
+    /// `inks.convert_context`; painting with a shading pattern under overprint —
+    /// `inks.convert_unsupported` (nothing to remove).
     fn remove_shading(
         &mut self,
         key: &ShadingKey,
@@ -3982,9 +4007,8 @@ impl Converter<'_> {
     }
 }
 
-/// Места с цветом от вызывающего (Р12): интерпретатор по всем страницам; одно
-/// пространство во всех вызовах — правка по нему; разные с переводом или вызовов нет —
-/// `inks.convert_context`.
+/// Places with a colour from the caller (R12): the interpreter over all pages; one space in all
+/// calls — an edit by it; different ones with a conversion or no calls — `inks.convert_context`.
 fn resolve(
     doc: &Document,
     converter: &mut Converter<'_>,
@@ -3992,9 +4016,9 @@ fn resolve(
     found: &BTreeMap<(ObjId, u64), Site>,
     edits: &mut Edits,
 ) -> Result<(), Error> {
-    // Записи потоков нужны заново: операнды и места — только мест `needs` текущего потока
-    // (места упорядочены по потоку; ревью диффа посадки 2, А-С5 и А-Ж2: без вектора всех
-    // записей и без перебора).
+    // Stream records are needed again: operands and places — only the `needs` places of the current
+    // stream (the places are ordered by stream; diff review of part 2, A-S5 and A-Zh2: without a
+    // vector of all records and without a scan).
     let mut current: Option<(ObjId, BTreeMap<u64, OpRecord>)> = None;
     for need in needs.keys() {
         let context = || {
@@ -4007,7 +4031,7 @@ fn resolve(
             )
             .at(need.stream)
         };
-        // Не исполнялось или разные пространства, одно с переводимой краской, — отказ.
+        // Not executed or different spaces, one with a converted ink — a refusal.
         let Some(site) = found.get(&(need.stream, need.offset)) else {
             return Err(context());
         };
@@ -4031,7 +4055,8 @@ fn resolve(
                 .map(|(n, _)| n.offset)
                 .collect();
             let mut list = BTreeMap::new();
-            // Часть `/Contents` не поток объекта: места решены лексическим проходом.
+            // A part of `/Contents` is not an object stream: the places are decided by a lexical
+            // pass.
             each_operator(doc, OpTarget::Stream(need.stream), &mut |record| {
                 if wanted.contains(&record.span.from.offset) {
                     list.insert(record.span.from.offset, record);
@@ -4085,8 +4110,9 @@ fn resolve(
 mod tests {
     use super::{PROBE_LIMIT, probe_grid};
 
-    /// Сетка проб следа (ревью диффа посадки 2, ч. 7, решение 4): один вход — 1 025 точек
-    /// k/1024 с концами; несколько — углы, оси, диагональ, грубая сетка; не больше предела.
+    /// Probe grid of the trace (diff review of part 2, item 7, decision 4): one input — 1 025
+    /// points k/1024 with the ends; several — corners, axes, a diagonal, a coarse grid; not more
+    /// than the limit.
     #[test]
     fn probe_grid_shape() {
         let one = probe_grid(1);
@@ -4102,19 +4128,19 @@ mod tests {
             assert!(grid.len() <= PROBE_LIMIT, "{n}: {}", grid.len());
             assert!(grid.iter().all(|p| p.len() == n));
             assert!(grid.contains(&vec![0.0; n]) && grid.contains(&vec![1.0; n]));
-            assert!(grid.contains(&vec![0.5; n]), "{n}: диагональ");
+            assert!(grid.contains(&vec![0.5; n]), "{n}: diagonal");
             for i in 0..n {
                 let mut axis = vec![0.0; n];
                 axis[i] = 0.25;
-                assert!(grid.contains(&axis), "{n}: ось {i}");
+                assert!(grid.contains(&axis), "{n}: axis {i}");
             }
         }
         let two = probe_grid(2);
         for corner in [[0.0, 1.0], [1.0, 0.0]] {
             assert!(two.contains(&corner.to_vec()));
         }
-        // Грубая сетка двух входов — шаг не крупнее 1/32: точек с обоими входами строго
-        // внутри (0, 1) и не на диагонали — не меньше 31 · 30.
+        // Coarse grid of two inputs — the step is not coarser than 1/32: points with both inputs
+        // strictly inside (0, 1) and not on the diagonal — not fewer than 31 · 30.
         let inner = two
             .iter()
             .filter(|p| p.iter().all(|v| *v > 0.0 && *v < 1.0) && p[0] != p[1])

@@ -1,15 +1,14 @@
-//! Сверка битмапов глифов с gs (бриф S1-18, A5, шаг 2): `glyph_at` на пустой
-//! пластине против пластины Black `tiffsep` через библиотеку `gsref`,
-//! попиксельно (порог 127, research/25 §2). Случаи — `tests/gs_bitmap.tsv`.
+//! Comparison of glyph bitmaps with gs (brief S1-18, A5, step 2): `glyph_at` on an empty plate
+//! against the Black plate of `tiffsep` through the `gsref` library, pixel by pixel (threshold 127,
+//! research/25 §2). The cases — `tests/gs_bitmap.tsv`.
 //!
-//! `cargo test -p ifpdf-font --test gs_bitmap -- --ignored --nocapture`; только
-//! macOS (эталон gs), `PDFE_GSREF_SKIP=1` — пропуск.
+//! `cargo test -p ifpdf-font --test gs_bitmap -- --ignored --nocapture`; macOS only (the gs
+//! reference), `PDFE_GSREF_SKIP=1` — skipped.
 //!
-//! `gs_bitmap_corpus` reads the corpus of the main checkout and writes
-//! `gs_bitmap_corpus.tsv` into `PDFE_GS_BITMAP_OUT`, else `<copy>/target/tmp/gs_bitmap`
-//! (`CARGO_TARGET_TMPDIR`, S1-82); the output path goes to stderr, run with
-//! `-- --no-capture` to see it. `cargo clean` and removing the worktree erase `target/`:
-//! for long runs set `PDFE_GS_BITMAP_OUT` outside it. The former layout —
+//! `gs_bitmap_corpus` reads the corpus of the main checkout and writes `gs_bitmap_corpus.tsv` into
+//! `PDFE_GS_BITMAP_OUT`, else `<copy>/target/tmp/gs_bitmap` (`CARGO_TARGET_TMPDIR`, S1-82); the
+//! output path goes to stderr, run with `-- --no-capture` to see it. `cargo clean` and removing the
+//! worktree erase `target/`: for long runs set `PDFE_GS_BITMAP_OUT` outside it. The former layout —
 //! `PDFE_GS_BITMAP_OUT=<main checkout>/corpus-private/s118`.
 
 mod common;
@@ -54,7 +53,7 @@ fn cases() -> Vec<Case> {
         .collect()
 }
 
-/// CID = GID Liberation Sans (фикстуры CID-keyed, README).
+/// CID = GID of Liberation Sans (CID-keyed fixtures, README).
 fn cid_of(ch: char) -> u32 {
     let lib = ifpdf_freetype::Library::new(&ifpdf_freetype::Limits::default()).unwrap();
     let mut face =
@@ -62,7 +61,7 @@ fn cid_of(ch: char) -> u32 {
     face.char_index(ch as u32).unwrap()
 }
 
-/// GID символа в TrueType-фикстуре (CIDFontType2 с `/Identity`: код = GID).
+/// The GID of a character in a TrueType fixture (a CIDFontType2 with `/Identity`: code = GID).
 fn gid_of(file: &str, ch: char) -> u32 {
     let lib = ifpdf_freetype::Library::new(&ifpdf_freetype::Limits::default()).unwrap();
     let mut face = ifpdf_freetype::Face::new(&lib, Arc::from(fixture(file))).unwrap();
@@ -133,11 +132,11 @@ fn spec(case: &Case) -> (FontSpec, bool) {
             ),
             true,
         ),
-        other => panic!("вид {other}"),
+        other => panic!("kind {other}"),
     }
 }
 
-/// Глиф на странице: код и начало в пунктах.
+/// A glyph on the page: the code and the origin in points.
 struct Placed {
     code: u32,
     size: u32,
@@ -145,8 +144,8 @@ struct Placed {
     y: u32,
 }
 
-/// Страница: строка на кегль, глифы с шагом, кратным 36 pt; `keep` отбирает
-/// (кегль, код) — глифы выше порога §6.2 в сверку шага 2 не идут.
+/// The page: a line per point size, glyphs with a step that is a multiple of 36 pt; `keep` selects
+/// (size, code) — glyphs above the §6.2 threshold do not go into the step 2 comparison.
 fn layout(
     codes: &[u32],
     cid: bool,
@@ -181,13 +180,13 @@ fn layout(
     (content, placed, width, y + 36)
 }
 
-/// Матрица символа 16.16 FreeType (§4.2): FontMatrix × fs × diag(1, −1).
+/// FreeType's 16.16 glyph matrix (§4.2): FontMatrix × fs × diag(1, −1).
 fn char_tm(matrix: [f64; 6], size: u32) -> [i32; 4] {
     let el = |v: f64| {
         let f = v * 65536.0;
         assert!(
             (f.fract().abs() - 0.5).abs() > 1e-3,
-            "вход у границы округления: {f}"
+            "input at the rounding boundary: {f}"
         );
         (if f >= 0.0 { f + 0.5 } else { f - 0.5 }).trunc() as i32
     };
@@ -200,7 +199,7 @@ fn char_tm(matrix: [f64; 6], size: u32) -> [i32; 4] {
     ]
 }
 
-/// Наш растр страницы: глифы `glyph_at` в целых началах.
+/// Our raster of the page: `glyph_at` glyphs at integer origins.
 fn ours(
     doc: &ifpdf_model::Document,
     placed: &[Placed],
@@ -260,12 +259,12 @@ fn input(dir: &Path, name: &str, bytes: &[u8]) -> gsref::Input {
     };
     match store.resolve(&row).unwrap() {
         Resolved::Ready(input) => input,
-        _ => panic!("вход не принят"),
+        _ => panic!("the input was not accepted"),
     }
 }
 
-/// Сверка одной программы при 72, 300, 600 dpi: строки «dpi, разных, закрашено,
-/// битмапов, выше порога, жалоба» или «dpi отказ: …».
+/// Comparison of one program at 72, 300, 600 dpi: lines 'dpi, differing, painted, bitmaps, above
+/// the threshold, complaint' or 'dpi refusal: …'.
 fn compare(
     dir: &Path,
     cache: &Cache,
@@ -276,7 +275,7 @@ fn compare(
 ) -> Vec<String> {
     let mut lines = Vec::new();
     for dpi in DPIS {
-        // Глифы выше порога §6.2 при этом разрешении — вне шага 2.
+        // Glyphs above the §6.2 threshold at this resolution are outside step 2.
         let (content, _, width_pt, height_pt) = layout(codes, cid, &|_, _| true);
         let probe = open(&pdf(spec, &content, width_pt, height_pt));
         let font = first_font(&probe);
@@ -285,7 +284,7 @@ fn compare(
         let matrix = match fonts.program(&font) {
             Ok(p) => p.matrix,
             Err(e) => {
-                lines.push(format!("{dpi} отказ: {e}"));
+                lines.push(format!("{dpi} refusal: {e}"));
                 continue;
             }
         };
@@ -313,9 +312,9 @@ fn compare(
             .plates
             .iter()
             .find(|p| p.name == b"Black")
-            .expect("пластина Black");
+            .expect("Black plate");
         let Samples::U8(gs) = &black.ink else {
-            panic!("8 бит")
+            panic!("8 bits")
         };
         lines.push(match ours(&doc, &placed, dpi, w, h, height_pt) {
             Ok(ours) => {
@@ -328,20 +327,20 @@ fn compare(
                 format!(
                     "{dpi}\t{diff}\t{inked}\t{} битмапов, {outlines} выше порога\t{}",
                     placed.len(),
-                    if complaint { "жалоба gs" } else { "" }
+                    if complaint { "gs complaint" } else { "" }
                 )
             }
-            Err(e) => format!("{dpi} отказ: {e}"),
+            Err(e) => format!("{dpi} refusal: {e}"),
         });
     }
     lines
 }
 
 #[test]
-#[ignore = "эталон gs: cargo test -p ifpdf-font --test gs_bitmap -- --ignored"]
+#[ignore = "gs reference: cargo test -p ifpdf-font --test gs_bitmap -- --ignored"]
 fn gs_bitmap() {
     if !cfg!(target_os = "macos") || std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1") {
-        eprintln!("gs_bitmap: пропуск");
+        eprintln!("gs_bitmap: skipped");
         return;
     }
     let dir = std::env::temp_dir().join(format!("pdfe-font-gs-bitmap-{}", std::process::id()));
@@ -371,10 +370,10 @@ fn gs_bitmap() {
         }
     }
     let _ = fs::remove_dir_all(&dir);
-    assert!(failed.is_empty(), "не совпали: {failed:#?}");
+    assert!(failed.is_empty(), "did not match: {failed:#?}");
 }
 
-/// Основная копия репозитория (корпус — `corpus-private/` в ней).
+/// The repository's main checkout (the corpus is `corpus-private/` in it).
 fn main_checkout() -> PathBuf {
     let out = std::process::Command::new("git")
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
@@ -395,7 +394,7 @@ fn hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Программы корпуса по путям (по три разных на путь): (путь, ключ, байты).
+/// The corpus programs by paths (three different per path): (path, key, bytes).
 fn corpus_programs(list: &Path) -> Vec<(&'static str, ifpdf_font::Key, Vec<u8>)> {
     use ifpdf_font::Key;
     use ifpdf_model::{ObjId, Object};
@@ -470,7 +469,7 @@ fn corpus_programs(list: &Path) -> Vec<(&'static str, ifpdf_font::Key, Vec<u8>)>
     found
 }
 
-/// Шрифт страницы-пробы и `Fonts` над ней.
+/// A font of the probe page and `Fonts` over it.
 fn with_fonts<T>(
     spec: &FontSpec,
     content: &str,
@@ -483,9 +482,9 @@ fn with_fonts<T>(
     f(&mut fonts, &font)
 }
 
-/// Страница сверки программы корпуса: TrueType и CID-keyed CFF — через Type0
-/// (`/Identity`: код = GID или CID), Type1C — коды 1…24 через `/Differences` с
-/// именами глифов 1…24.
+/// The comparison page of a corpus program: TrueType and CID-keyed CFF — through Type0
+/// (`/Identity`: code = GID or CID), Type1C — codes 1…24 through `/Differences` with glyph names
+/// 1…24.
 fn corpus_spec(path: &str, key: ifpdf_font::Key, data: &[u8]) -> (FontSpec, Vec<u32>, bool) {
     match path {
         "tt-nocmap" => {
@@ -527,14 +526,13 @@ fn corpus_spec(path: &str, key: ifpdf_font::Key, data: &[u8]) -> (FontSpec, Vec<
     }
 }
 
-/// Три программы каждого частого пути из корпуса (A5, шаг 2): sums and counts go into
-/// `gs_bitmap_corpus.tsv` of the output folder (module doc) and the report, font names
-/// nowhere.
+/// Three programs of each frequent path of the corpus (A5, step 2): sums and counts go into
+/// `gs_bitmap_corpus.tsv` of the output folder (module doc) and the report, font names nowhere.
 #[test]
-#[ignore = "корпус и эталон gs: cargo test -p ifpdf-font --test gs_bitmap -- --ignored"]
+#[ignore = "corpus and gs reference: cargo test -p ifpdf-font --test gs_bitmap -- --ignored"]
 fn gs_bitmap_corpus() {
     if !cfg!(target_os = "macos") || std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1") {
-        eprintln!("gs_bitmap_corpus: пропуск");
+        eprintln!("gs_bitmap_corpus: skipped");
         return;
     }
     let main = main_checkout();
@@ -568,9 +566,9 @@ fn gs_bitmap_corpus() {
     let _ = fs::remove_dir_all(&dir);
     for p in ["tt-nocmap", "cid-cff", "type1c-2048"] {
         eprintln!(
-            "{p}: программ {}",
+            "{p}: programs {}",
             programs.iter().filter(|f| f.0 == p).count()
         );
     }
-    assert!(failed.is_empty(), "не совпали: {failed:#?}");
+    assert!(failed.is_empty(), "did not match: {failed:#?}");
 }

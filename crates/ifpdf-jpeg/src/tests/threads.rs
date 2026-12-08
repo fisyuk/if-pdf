@@ -1,4 +1,4 @@
-//! A8 `ifpdf-jpeg`: детерминизм и потоки.
+//! A8 `ifpdf-jpeg`: determinism and threads.
 
 use super::images;
 use crate::{EncodeOptions, Limits, Pixels, decode, encode};
@@ -8,10 +8,10 @@ fn twice_is_identical() {
     for img in images(Pixels::Rgb) {
         let a = encode(&img.image(), &EncodeOptions::default()).unwrap();
         let b = encode(&img.image(), &EncodeOptions::default()).unwrap();
-        assert_eq!(a, b, "{}: сжатие", img.name);
+        assert_eq!(a, b, "{}: compression", img.name);
         let da = decode(&a, &Limits::default(), None).unwrap();
         let db = decode(&a, &Limits::default(), None).unwrap();
-        assert_eq!(da, db, "{}: разжатие", img.name);
+        assert_eq!(da, db, "{}: decompression", img.name);
     }
 }
 

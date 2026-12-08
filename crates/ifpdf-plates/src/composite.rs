@@ -1,5 +1,5 @@
-//! Композит CMYK 8 бит по правилу `tiffsep` (FACTS, S1-16; замер З3, З4):
-//! K_c = min(255, ⌊Σᵢ vᵢ·eᵢ,c / 32760⌋) — сумма целиком в `u64`, одно деление.
+//! CMYK 8 bit composite by the `tiffsep` rule (FACTS, S1-16; measurement Z3, Z4): K_c = min(255,
+//! ⌊Σᵢ vᵢ·eᵢ,c / 32760⌋) — the sum entirely in `u64`, one division.
 
 use crate::Equivalent;
 
@@ -10,7 +10,7 @@ pub const FULL: u16 = 32760;
 /// `out` is 4·w bytes of C, M, Y, K. Places without a name are not passed here.
 pub fn composite_row8(rows: &[(&[u8], Equivalent)], out: &mut [u8]) {
     let pixels = out.as_chunks_mut::<4>().0;
-    // Строка без краски во всех пластинах — нули без счёта по пикселям (бриф S1-37, Р6).
+    // A row without ink in all plates — zeros without counting by pixels (brief S1-37, R6).
     let width = pixels.len();
     if rows
         .iter()
@@ -36,7 +36,7 @@ pub fn composite_row8(rows: &[(&[u8], Equivalent)], out: &mut [u8]) {
     }
 }
 
-/// Все байты нулевые: словами по 8 байт, остаток — по байту.
+/// All bytes are zero: by words of 8 bytes, the remainder — by byte.
 fn blank(row: &[u8]) -> bool {
     let (words, tail) = row.as_chunks::<8>();
     words.iter().all(|word| u64::from_ne_bytes(*word) == 0) && tail.iter().all(|&byte| byte == 0)

@@ -1,7 +1,7 @@
-//! Слои (бриф S1-27, Р11): OCG пишется сразу при регистрации и дополняет
-//! `/OCProperties` каталога; прочее в `/OCProperties` и `/D` не трогается (принцип 1).
-//! Видимость при печати — через `/AS` с `/Event /Print` и `/Usage /Print /PrintState`
-//! (так её берут gs и свой рендер; FACTS «Видимость слоёв в Ghostscript»).
+//! Layers (brief S1-27, R11): an OCG is written at registration and supplements the catalog's
+//! `/OCProperties`; other things in `/OCProperties` and `/D` are not touched (principle 1).
+//! Visibility in print goes through `/AS` with `/Event /Print` and `/Usage /Print /PrintState`
+//! (this is how gs and the own renderer take it; FACTS 'Layer visibility in Ghostscript').
 use ifpdf_cos::{Body, Dict, Name, ObjId, Object, Put};
 use ifpdf_model::{Batch, Document};
 
@@ -108,7 +108,7 @@ fn foreign(text: impl Into<String>) -> Error {
     )
 }
 
-/// Значение косвенного объекта (не потока).
+/// The value of an indirect object (not a stream).
 fn fetch(batch: &Batch<'_>, id: ObjId) -> Result<Object, Error> {
     let parsed = batch
         .get(id)?
@@ -119,7 +119,7 @@ fn fetch(batch: &Batch<'_>, id: ObjId) -> Result<Object, Error> {
     }
 }
 
-/// Значение для чтения: по ссылке — значение объекта.
+/// The value for reading: by reference — the value of the object.
 fn resolved(batch: &Batch<'_>, object: &Object) -> Result<Object, Error> {
     match object {
         Object::Ref(id) => fetch(batch, *id),
@@ -127,8 +127,8 @@ fn resolved(batch: &Batch<'_>, object: &Object) -> Result<Object, Error> {
     }
 }
 
-/// Правка значения на его месте: прямое — в родителе, по ссылке — объект с тем же
-/// номером.
+/// Editing a value in place: a direct one — in the parent, by reference — the object with the same
+/// number.
 fn modify(
     batch: &mut Batch<'_>,
     holder: &mut Object,
@@ -146,7 +146,7 @@ fn modify(
     }
 }
 
-/// Дописать ссылку в массив ключа `key` словаря; нет ключа — создать массив.
+/// Append a reference to the array of the key `key` of a dictionary; no key — create the array.
 fn append(batch: &mut Batch<'_>, dict: &mut Dict, key: &str, ocg: ObjId) -> Result<(), Error> {
     let mut value = dict
         .get(key.as_bytes())
@@ -163,7 +163,7 @@ fn append(batch: &mut Batch<'_>, dict: &mut Dict, key: &str, ocg: ObjId) -> Resu
     Ok(())
 }
 
-/// Запись `/AS` для события: `<< /Event … /OCGs [ocg] /Category [/…] >>`.
+/// An `/AS` entry for an event: `<< /Event … /OCGs [ocg] /Category [/…] >>`.
 fn usage_application(event: &str, ocg: ObjId) -> Result<Object, Error> {
     Ok(Object::Dict(dict(vec![
         ("Event", name(event)),
@@ -172,7 +172,7 @@ fn usage_application(event: &str, ocg: ObjId) -> Result<Object, Error> {
     ])?))
 }
 
-/// Запись `/AS` с событием `event` и категорией ровно `[event]`.
+/// An `/AS` entry with the event `event` and the category exactly `[event]`.
 fn same_application(batch: &Batch<'_>, entry: &Object, event: &str) -> Result<bool, Error> {
     let Object::Dict(entry) = resolved(batch, entry)? else {
         return Ok(false);
@@ -200,7 +200,7 @@ fn same_application(batch: &Batch<'_>, entry: &Object, event: &str) -> Result<bo
     Ok(same_event && same_category)
 }
 
-/// Дополнить конфигурацию `/D` (табл. 101, 103).
+/// Supplement the `/D` configuration (Tables 101, 103).
 fn extend_config(
     batch: &mut Batch<'_>,
     config: &mut Dict,
@@ -256,7 +256,7 @@ fn extend_config(
     Ok(())
 }
 
-/// Новый `/OCProperties` с одним слоем: ключи `/D` в порядке табл. 101.
+/// A new `/OCProperties` with one layer: the `/D` keys in the order of Table 101.
 fn fresh(layer: &Layer, ocg: ObjId) -> Result<Object, Error> {
     let mut config = Vec::new();
     if !layer.view {
@@ -279,7 +279,7 @@ fn fresh(layer: &Layer, ocg: ObjId) -> Result<Object, Error> {
     ])?))
 }
 
-/// Есть ли среди `/OCGs` слой с теми же байтами имени.
+/// Whether `/OCGs` has a layer with the same name bytes.
 fn name_taken(batch: &Batch<'_>, properties: &Dict, encoded: &Object) -> Result<bool, Error> {
     let Some(groups) = properties.get(b"OCGs") else {
         return Ok(false);
@@ -328,7 +328,7 @@ impl Draw {
     }
 }
 
-/// OCG и правка каталога внутри фиксации.
+/// An OCG and a catalog edit inside a commit.
 fn write(
     c: &mut Commit<'_, '_>,
     layer: &Layer,

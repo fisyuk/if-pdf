@@ -1,5 +1,5 @@
-//! Общее для тестов рендера: построитель PDF, чтение чисел как gs, генератор, сторона
-//! `gsref` (растр, хеш пластин, эталон gs).
+//! Common to the render tests: a PDF builder, reading numbers like gs, a generator, the `gsref`
+//! side (a raster, a plate hash, the gs reference).
 #![allow(dead_code)]
 
 pub mod robust;
@@ -12,57 +12,58 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use ifpdf_model::{Bytes, Document, Limits};
 use ifpdf_render::{Bits, Plates, Samples};
 
-/// Имена (а) S1-50 Ц5а — пустое, `N`, `No`, `Non`. В наборах с эталонами gs они — средство
-/// пути запасного (`/Separation /Non …`): по стандарту это краски со своей пластиной
-/// (ISO 32000-2 §8.6.6.4), у gs — запасное. Строка ведёт их краской, которой нет на
-/// устройстве (`Options::unavailable`): путь движка тот же, что у gs, числа прежние. Где
-/// имя — предмет строки, `unavailable` не ставится.
+/// Names (a) of S1-50 Ts5a — empty, `N`, `No`, `Non`. In the sets with gs references they are a
+/// means of the alternate path (`/Separation /Non …`): by the standard they are colourants with
+/// their own plate (ISO 32000-2 §8.6.6.4), in gs — the alternate. The row leads them by a colourant
+/// that is not on the device (`Options::unavailable`): the engine path is the same as gs's, the
+/// numbers are the old ones. Where a name is the row's subject, `unavailable` is not set.
 pub const NAMES_MEANS: [&[u8]; 4] = [b"", b"N", b"No", b"Non"];
 
-/// [`NAMES_MEANS`] для `Options::unavailable`.
+/// [`NAMES_MEANS`] for `Options::unavailable`.
 pub fn names_means() -> Vec<Vec<u8>> {
     NAMES_MEANS.iter().map(|name| name.to_vec()).collect()
 }
 
-/// Параметры рендера в настройке gs (бриф S1-50, посадка 1, «Инфраструктура» (б)): всё, что
-/// сравнивается с эталоном gs, рендерит с ними — `Options::new(dpi)` и `bpc: true` (у gs
-/// компенсация чёрной точки при Relative и Saturation включена, буфер группы — с ней при
-/// любом ключе; `docs/tasks/S1-50/measurements.md`, сцена 13). Где эталона gs нет —
-/// умолчание `Options::new`.
+/// Render parameters in the gs setup (brief S1-50, part 1, 'Infrastructure' (b)): everything
+/// compared with the gs reference renders with them — `Options::new(dpi)` and `bpc: true` (gs has
+/// black point compensation on at Relative and Saturation, the group buffer — with it at any key;
+/// `docs/tasks/S1-50/measurements.md`, scene 13). Where there is no gs reference — the
+/// `Options::new` default.
 pub fn gs_options(dpi: u32) -> ifpdf_render::Options {
     let mut options = ifpdf_render::Options::new(dpi);
     options.bpc = true;
     options
 }
 
-/// Строка набора с эталоном gs, ушедшая из «совпал» по виду S1-50 (бриф S1-50, «Принцип»,
-/// «Наборы с эталонами gs»; вариант ожидания по строке): в TSV у строки остаётся хеш gs.
-/// Проверка ([`kind_row_check`]): свой хеш ≠ хешу файла; `color_gs_differs[вид] > 0`;
-/// рендер с этим видом в наборе (прочие поля — как у строки) = хешу файла.
+/// A row of a set with a gs reference that left 'matched' by the S1-50 kind (brief S1-50,
+/// 'Principle', 'Sets with gs references'; the expectation variant by row): the TSV row keeps the
+/// gs hash. The check ([`kind_row_check`]): the own hash ≠ the file's hash;
+/// `color_gs_differs[kind] > 0`; the render with this kind in the set (the other fields as in the
+/// row) = the file's hash.
 #[allow(dead_code)]
 pub struct KindRow {
-    /// Имя случая (страницы) набора.
+    /// The case name (the page) of the set.
     pub case: &'static str,
-    /// Устройство: `tiffsep` или `psdcmyk16`.
+    /// The device: `tiffsep` or `psdcmyk16`.
     pub device: &'static str,
-    /// Разрешение; 0 — любое разрешение набора.
+    /// The resolution; 0 — any resolution of the set.
     pub dpi: u32,
     pub kind: ifpdf_render::ColorKind,
-    /// Ещё виды, по которым строка уходит из «совпал» (посадка 2: страница семейства §10
-    /// уходит и по Ц1, и по Ц3) — тоже в наборе у рендера с видами и тоже со счётом > 0.
+    /// More kinds by which the row leaves 'matched' (part 2: a §10 family page leaves by both Ts1
+    /// and Ts3) — also in the set of the render with kinds and also with count > 0.
     pub also: &'static [ifpdf_render::ColorKind],
-    /// Причина — правило стандарта против правила gs.
+    /// The reason — a standard rule against a gs rule.
     pub why: &'static str,
 }
 
-/// Причина строки вида Ц2 (бриф S1-50, посадка 2).
+/// The reason of a Ts2 kind row (brief S1-50, part 2).
 #[allow(dead_code)]
 pub const LAB_WHITE_WHY: &str = "Lab с /WhitePoint ≠ D50: XYZ по белой, линейный Bradford к D50 (ISO 32000-2 §8.6.5.4; ICC.1:2022 приложение E); gs — значения Lab как D50 без адаптации";
-/// Причина строки вида Ц3 (бриф S1-50, посадка 2).
+/// The reason of a Ts3 kind row (brief S1-50, part 2).
 #[allow(dead_code)]
-pub const CAL_WHY: &str = "CalRGB и CalGray: точная гамма, линейный Bradford к D50 (ISO 32000-2 §8.6.5.2–§8.6.5.3; ICC.1:2022 приложение E); gs — CAT02 и гамма ⌊γ·256⌋/256";
+pub const CAL_WHY: &str = "CalRGB and CalGray: exact gamma, linear Bradford to D50 (ISO 32000-2 §8.6.5.2–§8.6.5.3; ICC.1:2022 Annex E); gs — CAT02 and gamma ⌊γ·256⌋/256";
 
-/// Строка списка варианта по ключу работы.
+/// A variant list row by the job key.
 #[allow(dead_code)]
 pub fn kind_row<'a>(
     rows: &'a [KindRow],
@@ -74,7 +75,7 @@ pub fn kind_row<'a>(
         .find(|r| r.case == case && r.device == device && (r.dpi == 0 || r.dpi == dpi))
 }
 
-/// Параметры строки с видом строки в наборе (правило gs вида).
+/// Parameters of a row with the row's kind in the set (the gs rule of the kind).
 #[allow(dead_code)]
 pub fn with_kind(options: &ifpdf_render::Options, row: &KindRow) -> ifpdf_render::Options {
     let mut options = options.clone();
@@ -85,8 +86,8 @@ pub fn with_kind(options: &ifpdf_render::Options, row: &KindRow) -> ifpdf_render
     options
 }
 
-/// Проверка строки варианта: `own` — свой хеш по стандарту и его счёт, `kind_hash` —
-/// хеш рендера с видом в наборе, `file` — хеш gs строки в TSV.
+/// Checking a variant row: `own` — the own hash by the standard and its count, `kind_hash` — the
+/// hash of the render with the kind in the set, `file` — the gs hash of the row in the TSV.
 #[allow(dead_code)]
 pub fn kind_row_check(
     row: &KindRow,
@@ -97,12 +98,14 @@ pub fn kind_row_check(
 ) -> Result<(), String> {
     let kind = row.kind.name();
     if own == file {
-        return Err(format!("по стандарту = gs, а строка в списке вида {kind}"));
+        return Err(format!(
+            "by the standard = gs, but the row is in the list of kind {kind}"
+        ));
     }
     for each in std::iter::once(row.kind).chain(row.also.iter().copied()) {
         if spent.color_gs_differs[each.index()] == 0 {
             return Err(format!(
-                "≠ gs без счёта вида {}: {:?}",
+                "≠ gs without the count of kind {}: {:?}",
                 each.name(),
                 spent.color_gs_differs
             ));
@@ -116,9 +119,9 @@ pub fn kind_row_check(
     Ok(())
 }
 
-/// Сужение правила «строка „совпал“ — без записи `pdf.by_standard`» на записи S1-50 (бриф
-/// S1-50, «Наборы с эталонами gs»): законна только запись «первого события» Ц1 (оценка
-/// сверху); точный под-счёт Ц1 и счёт прочих видов на строке «совпал» — ошибка.
+/// Narrowing the rule 'a matched row has no `pdf.by_standard` entry' to S1-50 entries (brief S1-50,
+/// 'Sets with gs references'): only the 'first event' Ts1 entry is lawful (an upper estimate); the
+/// exact Ts1 sub-count and the count of other kinds on a 'matched' row are an error.
 #[allow(dead_code)]
 pub fn kinds_on_match(spent: &ifpdf_render::Spent) -> Option<String> {
     let gray = ifpdf_render::ColorKind::Gray.index();
@@ -129,26 +132,26 @@ pub fn kinds_on_match(spent: &ifpdf_render::Spent) -> Option<String> {
         .any(|(k, &n)| k != gray && n > 0);
     (spent.color.gray_exact > 0 || others).then(|| {
         format!(
-            "совпадение с gs, а счёт вида S1-50 (точный Ц1 {}, виды {:?})",
+            "a match with gs, but the count of kind S1-50 (exact Ts1 {}, kinds {:?})",
             spent.color.gray_exact, spent.color_gs_differs
         )
     })
 }
 
-/// Строка «совпал» с точным под-счётом Ц1 (бриф S1-50, «Наборы с эталонами gs»; решение
-/// координатора 4 третьей остановки посадки 1): счёт по правилу, а пиксели совпали с gs —
-/// причина обязательна. Пиксели сверяются как у любой строки «совпал».
+/// A 'matched' row with the exact Ts1 sub-count (brief S1-50, 'Sets with gs references';
+/// coordinator's decision 4 of the third stop of part 1): the count is by the rule, and the pixels
+/// matched gs — a reason is required. The pixels are compared as for any 'matched' row.
 #[allow(dead_code)]
 pub struct SameRow {
     pub case: &'static str,
     pub device: &'static str,
-    /// Разрешение; 0 — любое разрешение набора.
+    /// The resolution; 0 — any resolution of the set.
     pub dpi: u32,
-    /// Почему счёт есть, а пиксели равны.
+    /// Why there is a count, yet the pixels are equal.
     pub why: &'static str,
 }
 
-/// Строка списка «совпал со счётом Ц1» по ключу работы.
+/// A list row 'matched with the Ts1 count' by the job key.
 #[allow(dead_code)]
 pub fn same_row<'a>(
     rows: &'a [SameRow],
@@ -160,8 +163,8 @@ pub fn same_row<'a>(
         .find(|r| r.case == case && r.device == device && (r.dpi == 0 || r.dpi == dpi))
 }
 
-/// Сужение [`kinds_on_match`] для строки [`SameRow`]: точный под-счёт Ц1 законен, а
-/// обязателен (иначе строка в списке лишняя); счёт прочих видов — ошибка.
+/// Narrowing [`kinds_on_match`] for a [`SameRow`] row: the exact Ts1 sub-count is lawful and
+/// required (otherwise the row in the list is superfluous); the count of other kinds is an error.
 #[allow(dead_code)]
 pub fn kinds_on_same(spent: &ifpdf_render::Spent) -> Option<String> {
     let gray = ifpdf_render::ColorKind::Gray.index();
@@ -172,17 +175,17 @@ pub fn kinds_on_same(spent: &ifpdf_render::Spent) -> Option<String> {
         .any(|(k, &n)| k != gray && n > 0);
     if others {
         return Some(format!(
-            "строка «совпал со счётом Ц1», а счёт прочих видов S1-50: {:?}",
+            "the row 'matched with the Ts1 count', but the count of the other kinds S1-50: {:?}",
             spent.color_gs_differs
         ));
     }
     (spent.color.gray_exact == 0).then(|| {
-        "строка «совпал со счётом Ц1» без точного под-счёта Ц1 — лишняя в списке".to_string()
+        "the row 'matched with the Ts1 count' without the exact Ts1 sub-count — superfluous in the list".to_string()
     })
 }
 
-/// Есть ли запись `pdf.by_standard`, кроме записи «первого события» Ц1 (с ней строка
-/// «совпал» законна; бриф S1-50, «Наборы с эталонами gs»).
+/// Whether there is a `pdf.by_standard` entry other than the 'first event' Ts1 entry (with it a
+/// 'matched' row is lawful; brief S1-50, 'Sets with gs references').
 #[allow(dead_code)]
 pub fn by_standard_beyond_first(warnings: &[ifpdf_model::Warning]) -> bool {
     warnings.iter().any(|w| {
@@ -190,8 +193,9 @@ pub fn by_standard_beyond_first(warnings: &[ifpdf_model::Warning]) -> bool {
     })
 }
 
-/// Есть ли запись `pdf.by_standard`, кроме обеих записей Ц1 (точного под-счёта и «первого
-/// события»): строка «совпал со счётом Ц1» ([`SameRow`]) законна только с ними.
+/// Whether there is a `pdf.by_standard` entry other than both Ts1 entries (the exact sub-count
+/// and the 'first event'): a 'matched with the Ts1 count' row ([`SameRow`]) is lawful only with
+/// them.
 #[allow(dead_code)]
 pub fn by_standard_beyond_gray(warnings: &[ifpdf_model::Warning]) -> bool {
     warnings.iter().any(|w| {
@@ -201,9 +205,9 @@ pub fn by_standard_beyond_gray(warnings: &[ifpdf_model::Warning]) -> bool {
     })
 }
 
-/// «Режим gs = gs» наборов (бриф S1-50, «Принцип», «Правила gs — отдельным полем-набором
-/// видов»): включённый ставит **оба** — прежние правила gs (`gs_mode`) и все виды S1-50 с
-/// кодом gs ([`ifpdf_render::ColorGs::all_gs`]); выключенный — ни того, ни другого.
+/// The 'gs mode = gs' of the sets (brief S1-50, 'Principle', 'The gs rules — a separate field-set
+/// of kinds'): when on it sets **both** — the old gs rules (`gs_mode`) and all S1-50 kinds with a
+/// gs code ([`ifpdf_render::ColorGs::all_gs`]); when off — neither.
 pub fn gs_rules(options: &mut ifpdf_render::Options, on: bool) {
     options.gs_mode = on;
     options.color_gs = if on {
@@ -213,19 +217,19 @@ pub fn gs_rules(options: &mut ifpdf_render::Options, on: bool) {
     };
 }
 
-/// Страница PDF: ключи страницы, ресурсы, содержимое и свои объекты с номера 5.
+/// A PDF page: page keys, resources, content and own objects from number 5.
 #[derive(Clone, Debug, Default)]
 pub struct Pdf {
-    /// Ключи словаря страницы: `/MediaBox [..] /Rotate 90 …`.
+    /// Keys of the page dictionary: `/MediaBox [..] /Rotate 90 …`.
     pub page: String,
-    /// Ключи узла `/Pages` (наследуемые атрибуты).
+    /// Keys of the `/Pages` node (inheritable attributes).
     pub pages: String,
-    /// Словарь ресурсов без `<< >>`.
+    /// A resource dictionary without `<< >>`.
     pub resources: String,
     pub content: Vec<u8>,
-    /// Объекты 5, 6, …: тела.
+    /// Objects 5, 6, …: bodies.
     pub objects: Vec<Vec<u8>>,
-    /// Ключи каталога сверх `/Type /Pages` с пробелом впереди: ` /OCProperties <<…>>`.
+    /// Catalog keys on top of `/Type /Pages` with a leading space: ` /OCProperties <<…>>`.
     pub catalog: String,
 }
 
@@ -276,12 +280,13 @@ impl Pdf {
     }
 }
 
-/// Контуров в глифе «A» фикстуры `dots.ttf` (`docs/tasks/S1-18/method/fixtures.py`,
-/// `dots`): каждый — одна точка, у пути — один `Move`.
+/// Contours in the glyph 'A' of the `dots.ttf` fixture (`docs/tasks/S1-18/method/fixtures.py`,
+/// `dots`): each is one point, the path has one `Move`.
 pub const DOTS: u64 = 4_000;
 
-/// Страница с встроенным TrueType `/F1` из фикстуры `crates/ifpdf-font/tests/fixtures/
-/// dots.ttf` (код 65 — глиф из [`DOTS`] одноточечных контуров); объекты 5 и 6.
+/// A page with an embedded TrueType `/F1` from the fixture
+/// `crates/ifpdf-font/tests/fixtures/dots.ttf` (code 65 — a glyph of [`DOTS`] one-point contours);
+/// objects 5 and 6.
 pub fn dots_pdf(media: &str, content: &str) -> Pdf {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ifpdf-font/tests/fixtures/dots.ttf");
@@ -300,7 +305,7 @@ pub fn dots_pdf(media: &str, content: &str) -> Pdf {
     pdf
 }
 
-/// Поток: ключи словаря и данные.
+/// A stream: dictionary keys and data.
 pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
     out.extend_from_slice(data);
@@ -309,11 +314,11 @@ pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
 }
 
 pub fn open(bytes: &[u8]) -> Document {
-    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("файл открывается")
+    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("the file opens")
 }
 
-/// Вещественное из потока по `research/21` §1.1: целая часть — 32 бита, дробь —
-/// частное двух `f32` с одним округлением на шаге 10·n + цифра, сумма во `f32`.
+/// A real number from a stream by `research/21` §1.1: the integer part is 32 bits, the fraction is
+/// the quotient of two `f32` with one rounding at the step 10·n + digit, the sum in `f32`.
 pub fn gs_number(token: &str) -> f32 {
     let Some((int, frac)) = token.split_once('.') else {
         return token.parse::<i64>().unwrap() as f32;
@@ -335,13 +340,13 @@ pub fn gs_number(token: &str) -> f32 {
     if negative { -v } else { v }
 }
 
-/// u = ⌊c·65535⌋ (`research/23` §5.2 п. 1) у числа, прочитанного как gs.
+/// u = ⌊c·65535⌋ (`research/23` §5.2 item 1) of a number read as gs reads it.
 pub fn unit_of(token: &str) -> u32 {
     let c = gs_number(token).clamp(0.0, 1.0);
     (f64::from(c) * 65535.0).floor() as u32
 }
 
-/// Десятичная запись компоненты с u = ⌊c·65535⌋ ровно `u`.
+/// A decimal notation of a component with u = ⌊c·65535⌋ exactly `u`.
 pub fn component_for(u: u32) -> String {
     if u == 65535 {
         return "1".into();
@@ -354,10 +359,10 @@ pub fn component_for(u: u32) -> String {
             }
         }
     }
-    panic!("нет записи для u = {u}")
+    panic!("no entry for u = {u}")
 }
 
-/// Детерминированный генератор (64-битный LCG Кнута).
+/// A deterministic generator (a 64-bit Knuth LCG).
 pub struct Lcg(pub u64);
 
 impl Lcg {
@@ -369,31 +374,31 @@ impl Lcg {
         self.0 >> 11
     }
 
-    /// Равномерно в [0, 1).
+    /// Uniform in [0, 1).
     pub fn unit(&mut self) -> f64 {
         self.next() as f64 / (1u64 << 53) as f64
     }
 
-    /// Целое в [0, n).
+    /// An integer in [0, n).
     pub fn below(&mut self, n: u64) -> u64 {
         self.next() % n
     }
 
-    /// Число в [lo, hi) с шагом 1/256.
+    /// A number in [lo, hi) with the step 1/256.
     pub fn grid(&mut self, lo: f64, hi: f64) -> String {
         let steps = ((hi - lo) * 256.0) as u64;
         let v = lo + self.below(steps) as f64 / 256.0;
         fmt(v)
     }
 
-    /// Число в [lo, hi) с 2–3 знаками.
+    /// A number in [lo, hi) with 2–3 digits.
     pub fn decimal(&mut self, lo: f64, hi: f64) -> String {
         let digits = 2 + self.below(2) as usize;
         format!("{:.*}", digits, lo + (hi - lo) * self.unit())
     }
 }
 
-/// Запись числа без экспоненты и лишних нулей.
+/// A number notation without an exponent and extra zeros.
 pub fn fmt(v: f64) -> String {
     let mut s = format!("{v:.10}");
     while s.ends_with('0') {
@@ -405,7 +410,7 @@ pub fn fmt(v: f64) -> String {
     if s == "-0" { "0".into() } else { s }
 }
 
-// ---------- профили (бриф S1-15, Р13) ----------
+// ---------- profiles (brief S1-15, R13) ----------
 
 pub const GREY: &[u8] = include_bytes!("../../../ifpdf-color/profiles/sGrey-v4.icc");
 pub const SRGB: &[u8] = include_bytes!("../../../ifpdf-color/profiles/sRGB.icc");
@@ -415,7 +420,8 @@ pub const CGATS: &[u8] =
 pub const PSO: &[u8] =
     include_bytes!("../../../ifpdf-icc/tests/fixtures/icc/PSO_Uncoated_ISO12647_bas.ICC");
 
-/// Набор профилей прогона: эталонный (`gsref.txt`) или чужой CMYK (`gsref-foreign.txt`).
+/// The profile set of a run: the reference one (`gsref.txt`) or a foreign CMYK
+/// (`gsref-foreign.txt`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum Set {
     Gsref,
@@ -430,7 +436,7 @@ impl Set {
         }
     }
 
-    /// Файл списка `--profiles` рецепта `gsref`.
+    /// The `--profiles` list file of the `gsref` recipe.
     pub fn list(self) -> PathBuf {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ifpdf-color");
         match self {
@@ -439,13 +445,13 @@ impl Set {
         }
     }
 
-    /// Профили рецепта `gsref`.
+    /// The profiles of the `gsref` recipe.
     pub fn recipe(self) -> gsref::Profiles {
-        gsref::Profiles::load(&self.list()).expect("список профилей")
+        gsref::Profiles::load(&self.list()).expect("list of profiles")
     }
 
-    /// Профили рендера: встроенные или те же байты, что у рецепта; один набор на процесс
-    /// (связи умолчания строятся раз).
+    /// The render's profiles: built-in or the same bytes as the recipe's; one set per process (the
+    /// default links are built once).
     pub fn render(self) -> ifpdf_render::Profiles {
         use std::sync::{Arc, OnceLock};
         static FOREIGN: OnceLock<ifpdf_render::Profiles> = OnceLock::new();
@@ -468,7 +474,7 @@ impl Set {
 
 // ---------- gsref ----------
 
-/// Растр стороны `gsref` из пластин рендера.
+/// The raster of the `gsref` side from the render's plates.
 pub fn to_gsref(plates: &Plates) -> gsref::Rendered {
     let bits = match plates.bits {
         Bits::Eight => gsref::Bits::Eight,
@@ -494,9 +500,9 @@ pub fn to_gsref(plates: &Plates) -> gsref::Rendered {
     }
 }
 
-/// Растр стороны `gsref` при `psdcmyk16` (бриф S1-15, Р13): как [`to_gsref`] и, если
-/// в общем буфере свободных мест краска, его копии без имени на каждое свободное место
-/// — как сторона `pdfe` стенда.
+/// The raster of the `gsref` side at `psdcmyk16` (brief S1-15, R13): as [`to_gsref`] and, if the
+/// shared buffer has free slots for a colourant, its nameless copies for each free slot — as the
+/// `pdfe` side of the stand.
 pub fn to_gsref_psd(plates: &Plates) -> gsref::Rendered {
     let mut rendered = to_gsref(plates);
     if let Some(shared) = &plates.shared {
@@ -516,8 +522,8 @@ pub fn to_gsref_psd(plates: &Plates) -> gsref::Rendered {
     rendered
 }
 
-/// Хеш набора пластин (бриф A3): sha256 от `gsref::plane_hash` пластин по порядку — C,
-/// M, Y, K, затем плашки в порядке `tiffsep`.
+/// The plate set hash (brief A3): sha256 of the `gsref::plane_hash` of the plates in order — C, M,
+/// Y, K, then the spot colourants in `tiffsep` order.
 pub fn plates_hash(rendered: &gsref::Rendered) -> String {
     let mut all = Vec::new();
     for plane in &rendered.plates {
@@ -531,15 +537,15 @@ pub fn plates_hash(rendered: &gsref::Rendered) -> String {
     gsref::hex(&gsref::sha256(&all))
 }
 
-/// Идёт ли сверка с gs: вне macOS — пропуск со строкой в stderr; на macOS — только
-/// `PDFE_GSREF_SKIP=1`. На macOS без gs или при чужом манифесте тест падает.
+/// Whether the comparison with gs runs: off macOS — skipped with a line in stderr; on macOS — only
+/// `PDFE_GSREF_SKIP=1`. On macOS without gs or with a foreign manifest the test fails.
 pub fn gs_ready(test: &str) -> bool {
     if !cfg!(target_os = "macos") {
-        eprintln!("{test}: пропуск — эталон gs считается только на macOS");
+        eprintln!("{test}: skipped — the gs reference is computed on macOS only");
         return false;
     }
     if std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1") {
-        eprintln!("{test}: пропуск — PDFE_GSREF_SKIP=1");
+        eprintln!("{test}: skipped — PDFE_GSREF_SKIP=1");
         return false;
     }
     true
@@ -547,13 +553,13 @@ pub fn gs_ready(test: &str) -> bool {
 
 pub const GS: &str = "/opt/homebrew/bin/gs";
 
-/// Кеш эталонов: `PDFE_GSREF_CACHE` или `corpus-private/gsref` основной копии.
+/// The reference cache: `PDFE_GSREF_CACHE` or `corpus-private/gsref` of the main copy.
 pub fn cache() -> gsref::Cache {
-    let root = gsref::cli::cache_root(None).expect("корень кеша");
-    gsref::Cache::open(&root, Path::new(GS), gsref::Options::default()).expect("кеш gsref")
+    let root = gsref::cli::cache_root(None).expect("cache root");
+    gsref::Cache::open(&root, Path::new(GS), gsref::Options::default()).expect("gsref cache")
 }
 
-/// Временная папка, удаляется в конце.
+/// A temporary folder, removed at the end.
 pub struct Temp(pub PathBuf);
 
 impl Temp {
@@ -580,7 +586,7 @@ impl Drop for Temp {
     }
 }
 
-/// Вход `gsref`: файл в папке `dir`, имя — sha256.
+/// The `gsref` input: a file in the folder `dir`, the name is the sha256.
 pub fn input(dir: &Path, name: &str, pdf: &[u8]) -> gsref::Input {
     let sha256 = gsref::sha256(pdf);
     let path = dir.join(format!("{}.pdf", gsref::hex(&sha256)));
@@ -595,12 +601,12 @@ pub fn input(dir: &Path, name: &str, pdf: &[u8]) -> gsref::Input {
     }
 }
 
-/// Тот же файл с явным `/SA false` в начале содержимого: приращение (новые объекты 3 —
-/// страница с `/PDFE_SA0` в `/ExtGState` — и поток `/PDFE_SA0 gs`, `/Contents [N 0 R 4
-/// 0 R]`). Начальное `/SA` по ISO 32000-1 (табл. 52) — `false`, gs ниже 150 dpi включает
-/// подгонку сам (ответ координатора 2026-11-29, `review.md`): это равносильный вход gs.
-/// Файлы — из `Pdf::bytes` и `Page::bytes` синтетики текста (каталог — объект 1,
-/// страница — 3, поток — 4).
+/// The same file with an explicit `/SA false` at the start of the content: an increment (new
+/// objects 3 — the page with `/PDFE_SA0` in `/ExtGState` — and the stream `/PDFE_SA0 gs`,
+/// `/Contents [N 0 R 4 0 R]`). The initial `/SA` by ISO 32000-1 (Table 52) is `false`, gs turns
+/// stroke adjustment on itself below 150 dpi (the coordinator's answer of 2026-11-29, `review.md`):
+/// this is an equivalent gs input. The files are from `Pdf::bytes` and `Page::bytes` of the text
+/// synthetics (the catalog is object 1, the page — 3, the stream — 4).
 pub fn sa_false(pdf: &[u8]) -> Vec<u8> {
     let find = |from: usize, what: &[u8]| {
         pdf[from..]
@@ -608,9 +614,9 @@ pub fn sa_false(pdf: &[u8]) -> Vec<u8> {
             .position(|w| w == what)
             .map(|k| k + from)
     };
-    let start = find(0, b"\n3 0 obj\n").expect("страница — объект 3") + 9;
-    let end = find(start, b"\nendobj").expect("конец объекта 3");
-    let page = String::from_utf8(pdf[start..end].to_vec()).expect("словарь страницы");
+    let start = find(0, b"\n3 0 obj\n").expect("the page is object 3") + 9;
+    let end = find(start, b"\nendobj").expect("end of object 3");
+    let page = String::from_utf8(pdf[start..end].to_vec()).expect("page dictionary");
     let tail = String::from_utf8_lossy(&pdf[pdf.len().saturating_sub(64)..]).into_owned();
     let size: usize = {
         let t = String::from_utf8_lossy(pdf);
@@ -666,33 +672,34 @@ pub fn sa_false(pdf: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Глубина проверки A2 у [`render_with`] (решение координатора «A10 и время `shading`»,
-/// п. 3: покрытие случаев то же, способ дешевле; узкое ревью посадки 3, п. 1–3). Порядок —
-/// по глубине: `Off` < `Light` < `Full`.
+/// The A2 check depth of [`render_with`] (the coordinator's decision 'A10 and the `shading` time',
+/// item 3: the case coverage is the same, the way is cheaper; the narrow review of part 3, items
+/// 1–3). Ordered by depth: `Off` < `Light` < `Full`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum A2 {
-    /// Без проверки: этот вход с этими настройками в процессе уже проверен не мельче (принцип
-    /// 5 — рендер тот же).
+    /// No check: this input with these settings has already been checked in the process, not
+    /// shallower (principle 5 — the render is the same).
     Off,
-    /// Одна малая высота полосы — [`LIGHT_ROWS`] строк (у страницы не выше 13 строк —
-    /// половина её высоты: шов полос есть у страницы любой высоты), 4 потока при 8 битах и 1
-    /// при 16; без проходов.
+    /// One small band height — [`LIGHT_ROWS`] rows (for a page not taller than 13 rows — half its
+    /// height: a band seam exists for a page of any height), 4 threads at 8 bit and 1 at 16; no
+    /// passes.
     Light,
-    /// Полный набор: все высоты полосы 1, 2, 3, 7, 64 строки и случайная (1–32 строки), потоки
-    /// 4 и 1 попеременно, и проходы (2–3 прохода, полосы 1–16 строк, 1 или 4 потока). Ход —
-    /// от ключа задания (хеш рендера одной полосой и настроек), а не от счётчика: высоты и
-    /// потоки вызова не зависят от порядка вызовов и потоков теста.
+    /// The full set: all band heights 1, 2, 3, 7, 64 rows and a random one (1–32 rows), threads 4
+    /// and 1 alternately, and passes (2–3 passes, bands of 1–16 rows, 1 or 4 threads). The sequence
+    /// is from the job key (the hash of the one-band render and of the settings), not from a
+    /// counter: the heights and threads of a call do not depend on the order of calls and on the
+    /// test's threads.
     Full,
 }
 
-/// Высота полосы лёгкой проверки A2 (решение координатора, узкое ревью посадки 3, п. 3).
+/// The band height of the light A2 check (the coordinator's decision, the narrow review of part 3,
+/// item 3).
 pub const LIGHT_ROWS: u32 = 7;
 
-/// Рендер с проверкой A2 брифа S1-36: тот же рендер полосами (высоты 1, 2, 3, 7, 64
-/// строки и случайная; потоки 1 и 4) и проходами даёт те же пластины, `Spent` (кроме
-/// `memory`), предупреждения, жалобы и ошибки, что рендер одной полосой (`band_rows`
-/// вызывающего). Отказ по аддитивному пределу `pixels` или `memory` — только вид и предел
-/// (Р4).
+/// A render with the A2 check of the S1-36 brief: the same render by bands (heights 1, 2, 3, 7, 64
+/// rows and a random one; threads 1 and 4) and by passes gives the same plates, `Spent` (except
+/// `memory`), warnings, complaints and errors as the one-band render (the caller's `band_rows`). A
+/// refusal by the additive limit `pixels` or `memory` — only the kind and the limit (R4).
 pub fn render(
     doc: &Document,
     page: &ifpdf_model::Page<'_>,
@@ -701,9 +708,9 @@ pub fn render(
     render_with(doc, page, options, A2::Full)
 }
 
-/// Ключ задания для хода [`A2::Full`]: хеш рендера одной полосой (размеры пластин и всё
-/// прочее строкой — [`banded_view`]) и настроек, которые проверка не меняет. Принцип 5:
-/// тот же вход с теми же настройками — тот же ключ при любом порядке вызовов.
+/// The job key for the sequence of [`A2::Full`]: the hash of the one-band render (the plate sizes
+/// and everything else as a string — [`banded_view`]) and of the settings that the check does not
+/// change. Principle 5: the same input with the same settings — the same key in any order of calls.
 fn seed(options: &ifpdf_render::Options, want: &(Option<Plates>, String)) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut h = DefaultHasher::new();
@@ -724,10 +731,10 @@ fn seed(options: &ifpdf_render::Options, want: &(Option<Plates>, String)) -> u64
     h.finish()
 }
 
-/// Множитель Фибоначчи — разброс битов ключа.
+/// The Fibonacci multiplier — the spread of the key bits.
 const SPREAD: u64 = 0x9E37_79B9_7F4A_7C15;
 
-/// [`render`] с выбранной глубиной проверки.
+/// [`render`] with the chosen check depth.
 pub fn render_with(
     doc: &Document,
     page: &ifpdf_model::Page<'_>,
@@ -757,7 +764,7 @@ pub fn render_with(
         };
         same_in_bands(doc, page, options, &want, (rows, threads, seed));
     }
-    // Проходы (Р2, Р3): 2 или 3 прохода потокового рендера — те же строки и итог.
+    // Passes (R2, R3): 2 or 3 passes of the streaming render — the same rows and outcome.
     let parts = 2 + ((seed >> 8) % 2) as u32;
     let mut passed = options.clone();
     passed.pass_rows = match &one.0 {
@@ -766,21 +773,21 @@ pub fn render_with(
     };
     passed.band_rows = 1 + (spread.rotate_left(16) >> 60) as u32;
     passed.threads = if (seed >> 16).is_multiple_of(3) { 1 } else { 4 };
-    // Ошибка в первом проходе — работа полос (`pixels`, `touched`, «gs иначе»
-    // компоновщика) только его строк: при ошибке она не сравнивается.
+    // An error in the first pass — the work of bands (`pixels`, `touched`, the compositor's 'gs
+    // differs') only of its rows: with an error it is not compared.
     let mut rows = rows_measured(doc, page, &passed);
-    // Работа на проход (решение координатора 2026-12-02): фаза А повторяется на каждом
-    // проходе из бюджета страницы, и страница, чья работа одним проходом в пределе,
-    // проходами может отказать пределом работы — `need` — сумма проходов, кратная работе
-    // прохода, больше предела. Тогда — те же проходы с пределами работы × 64: строки и итог
-    // — как одним проходом.
+    // Work per pass (the coordinator's decision of 2026-12-02): phase A repeats at each pass out of
+    // the page budget, and a page whose work in one pass is within the limit can be refused by the
+    // work limit in passes — `need`, the sum over passes, a multiple of the pass work, is above the
+    // limit. Then — the same passes with the work limits × 64: the rows and the outcome as with one
+    // pass.
     if let (Err(ifpdf_render::Error::Limit { what, need, limit }), Ok(_)) = (&rows.0, &one.0) {
         let each = pass_work(what, &one.1, &format!("{:?}", one.2));
         assert!(
             each.iter()
                 .any(|&w| w > 0 && w <= *limit && need % w == 0 && need / w >= 2)
                 && need > limit,
-            "A2: проходы по {} строк — отказ {what} {need} > {limit}, работа прохода {each:?}",
+            "A2: passes of {} rows — refusal {what} {need} > {limit}, the work of a pass {each:?}",
             passed.pass_rows
         );
         scale_work(&mut passed, 64);
@@ -801,8 +808,7 @@ pub fn render_with(
     let got = banded_view(&rows);
     assert!(
         got.0 == want.0 && got.1 == want.1,
-        "A2: проходы по {} строк, полосы по {}, потоков {} (ключ {seed:016x}) ≠ одна \
-         полоса:\n{}\n{}",
+        "A2: passes of {} rows, bands of {}, threads {} (key {seed:016x}) ≠ one band:\n{}\n{}",
         passed.pass_rows,
         passed.band_rows,
         passed.threads,
@@ -812,8 +818,8 @@ pub fn render_with(
     one.0
 }
 
-/// Рендер полосами по `rows` строк в `threads` потоках (ключ задания `seed`) — тот же,
-/// что одной полосой (`want`).
+/// A render by bands of `rows` rows in `threads` threads (the job key `seed`) — the same as one
+/// band (`want`).
 fn same_in_bands(
     doc: &Document,
     page: &ifpdf_model::Page<'_>,
@@ -827,15 +833,15 @@ fn same_in_bands(
     let got = banded_view(&ifpdf_render::render_measured(doc, page, &banded));
     assert!(
         got.0 == want.0 && got.1 == want.1,
-        "A2: полосы по {rows} строк, потоков {threads} (ключ {seed:016x}) ≠ одна полоса:\n{}\n{}",
+        "A2: bands of {rows} rows, threads {threads} (key {seed:016x}) ≠ one band:\n{}\n{}",
         got.1,
         want.1
     );
 }
 
-/// Работа одного прохода по имени предела работы проходов (`ifpdf_render`,
-/// `pass_work_over`): из `Spent` рендера или из `Spent` интерпретатора (его `Debug` —
-/// модуль включают крейты без `ifpdf-content`). У `decoded` — оба счётчика.
+/// The work of one pass by the name of the pass work limit (`ifpdf_render`, `pass_work_over`): from
+/// the render's `Spent` or the interpreter's `Spent` (its `Debug` — the module is included by
+/// crates without `ifpdf-content`). `decoded` has both counters.
 fn pass_work(what: &str, spent: &ifpdf_render::Spent, content: &str) -> Vec<u64> {
     let field = |name: &str| -> Option<u64> {
         let at = content.find(&format!(" {name}: "))? + name.len() + 3;
@@ -869,7 +875,7 @@ fn pass_work(what: &str, spent: &ifpdf_render::Spent, content: &str) -> Vec<u64>
     render.into_iter().chain(interpreter).collect()
 }
 
-/// Пределы работы проходов × `k` (с насыщением).
+/// The pass work limits × `k` (saturating).
 pub fn scale_work(o: &mut ifpdf_render::Options, k: u64) {
     let u = |v: &mut u64| *v = v.saturating_mul(k);
     let z = |v: &mut usize| *v = v.saturating_mul(k as usize);
@@ -893,10 +899,11 @@ pub fn scale_work(o: &mut ifpdf_render::Options, k: u64) {
     u(&mut o.fonts.programs);
 }
 
-/// Потоковый рендер ([`ifpdf_render::render_rows_masked_measured`]) с пластинами, собранными
-/// из строк проходов; the masks of the passes are joined into `Rendered::smooth` (S1-75 P4c:
-/// every test that sets `smooth_mask` compares the mask of 2–3 passes with that of `render`). Работа интерпретатора — без имени типа: модуль включают и крейты без
-/// `ifpdf-content` в зависимостях (`ifpdf-preview`).
+/// A streaming render ([`ifpdf_render::render_rows_masked_measured`]) with plates assembled from
+/// the rows of the passes; the masks of the passes are joined into `Rendered::smooth` (S1-75 P4c:
+/// every test that sets `smooth_mask` compares the mask of 2–3 passes with that of `render`). The
+/// interpreter's work — without a type name: the module is included also by crates without
+/// `ifpdf-content` in their dependencies (`ifpdf-preview`).
 pub fn rows_measured(
     doc: &Document,
     page: &ifpdf_model::Page<'_>,
@@ -910,7 +917,7 @@ pub fn rows_measured(
     let mut masks: Vec<ifpdf_render::SmoothMask> = Vec::new();
     let mut next = 0u32;
     let mut sink = |y0: u32, rows: Plates, mask: Option<ifpdf_render::SmoothMask>| {
-        assert_eq!(y0, next, "строки проходов не по порядку");
+        assert_eq!(y0, next, "the rows of the passes are not in order");
         next = y0 + rows.height;
         assert_eq!(mask.is_some(), options.smooth_mask, "a mask per pass");
         if let Some(mask) = mask {
@@ -944,7 +951,7 @@ pub fn rows_measured(
                 match (&mut plane.samples, &part.planes[index].samples) {
                     (Samples::U8(all), Samples::U8(rows)) => all.extend_from_slice(rows),
                     (Samples::U16(all), Samples::U16(rows)) => all.extend_from_slice(rows),
-                    _ => panic!("разрядность проходов"),
+                    _ => panic!("the bit depth of the passes"),
                 }
             }
         }
@@ -953,7 +960,7 @@ pub fn rows_measured(
                 match (&mut *shared, &part.shared) {
                     (Samples::U8(all), Some(Samples::U8(rows))) => all.extend_from_slice(rows),
                     (Samples::U16(all), Some(Samples::U16(rows))) => all.extend_from_slice(rows),
-                    _ => panic!("общий буфер проходов"),
+                    _ => panic!("the shared buffer of the passes"),
                 }
             }
         }
@@ -962,7 +969,7 @@ pub fn rows_measured(
     (result, spent, content)
 }
 
-/// Сравнимое у рендера: пластины и всё прочее строкой (`Spent::memory` — 0).
+/// Comparable parts of a render: the plates and everything else as a string (`Spent::memory` — 0).
 fn banded_view<C: std::fmt::Debug>(
     r: &(
         Result<ifpdf_render::Rendered, ifpdf_render::Error>,
@@ -998,8 +1005,8 @@ fn banded_view<C: std::fmt::Debug>(
     }
 }
 
-/// Профиль ICC v2 GRAY γ 2,2 (как `gray_icc` в `docs/tasks/S1-49/method/s149_default.py`):
-/// не выходной серый шага 0.
+/// An ICC v2 GRAY γ 2.2 profile (like `gray_icc` in `docs/tasks/S1-49/method/s149_default.py`): not
+/// the output gray of step 0.
 pub fn g22_icc() -> Vec<u8> {
     fn s15(x: f64) -> [u8; 4] {
         ((x * 65536.0).round() as i32).to_be_bytes()

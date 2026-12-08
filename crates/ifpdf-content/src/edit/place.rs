@@ -1,8 +1,8 @@
-//! Изоляция исходного содержимого страниц по сканеру (бриф S1-26, Р10–Р11): план без
-//! правки ([`plan_pages`]) и правка [`isolate`]. Надпечатка над и под страницей —
-//! продукт (`pdfe-overlay`, бриф S1-51, Д2): ей открыты план и помощники записи
-//! ([`check_pages`], [`part`], [`spread`], [`PREFIX`], [`LEAD`]) — те же, что зовёт
-//! [`isolate`], чтобы номера объектов и предупреждения не разошлись.
+//! Isolation of the original page content by the scanner (brief S1-26, R10–R11): a plan without an
+//! edit ([`plan_pages`]) and the edit [`isolate`]. Overlay above and below the page is a product
+//! (`pdfe-overlay`, brief S1-51, D2): the plan and the write helpers ([`check_pages`], [`part`],
+//! [`spread`], [`PREFIX`], [`LEAD`]) are open to it, the same ones that [`isolate`] calls, so that
+//! the object numbers and the warnings do not diverge.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_model::{
@@ -90,8 +90,8 @@ pub fn check_pages(doc: &Document, pages: &[usize]) -> Result<(), Error> {
     Ok(())
 }
 
-/// План изоляции страницы по сканеру (Р11): приставка, хвост, предупреждения; отказ —
-/// лишний `Q`, `BMC`/`BDC` без `EMC`, оборванная лексема или изображение в конце.
+/// The isolation plan of a page by the scanner (R11): a prefix, a tail, the warnings; a refusal is
+/// an extra `Q`, `BMC`/`BDC` without `EMC`, a truncated token or an image at the end.
 struct Plan {
     prefix: bool,
     tail: Vec<u8>,

@@ -1,28 +1,29 @@
-//! Множество «аннотации и узлы полей источника» (бриф S1-35, Р4) и действия, которые
-//! перенос страницей снимает (Р5, повторное ревью Ж2).
+//! The set 'annotations and field nodes of the source' (brief S1-35, R4) and the actions that a
+//! page transfer removes (R5, re-review Zh2).
 //!
-//! Множество строится один раз на реестр из сырых ссылок: массивы `/Annots` страниц,
-//! спуск по `/Kids` дерева `/AcroForm /Fields`, подъём по `/Parent` виджетов. Битое
-//! (не словарь, висячая ссылка, глубина) пропускается без ошибки: ошибки — только у
-//! переносимых страниц и виджетов. Объекты множества `walk` не обходит, копии строит
-//! `pages` (аннотации) или шаг вызывающего в той же сессии (виджеты и узлы полей —
-//! S1-63), ссылки на них ведёт `Rewriter` по ключу (объект, k).
+//! The set is built once per registry from raw references: the `/Annots` arrays of pages, the
+//! descent along the `/Kids` of the `/AcroForm /Fields` tree, the ascent along the `/Parent` of
+//! widgets. Broken things (a non-dictionary, a dangling reference, depth) are skipped without an
+//! error: errors are only for transferred pages and widgets. The objects of the set are not walked
+//! by `walk`, the copies are built by `pages` (annotations) or by the caller's step in the same
+//! session (widgets and field nodes — S1-63), the references to them are led by `Rewriter` by the
+//! key (object, k).
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::{Body, Dict, Error, ErrorKind, ObjId, Object};
 
 use crate::document::Document;
 
-/// Множество Р4 и сведения об источнике, нужные `pages`.
+/// The R4 set and the source information that `pages` needs.
 #[derive(Debug, Default)]
 pub(crate) struct Members {
-    /// Аннотации `/Annots` всех страниц, кроме виджетов.
+    /// The `/Annots` annotations of all pages, except widgets.
     pub(crate) annots: BTreeSet<ObjId>,
-    /// Виджеты и узлы полей.
+    /// Widgets and field nodes.
     pub(crate) form: BTreeSet<ObjId>,
-    /// Объект страницы источника → запись дерева.
+    /// The source page object → the tree entry.
     pub(crate) page_ids: BTreeMap<ObjId, usize>,
-    /// `/StructTreeRoot` у источника.
+    /// The source's `/StructTreeRoot`.
     pub(crate) structure: bool,
 }
 
@@ -32,7 +33,7 @@ impl Members {
     }
 }
 
-/// Значение по ссылке (одна ступень); отсутствующий или ошибка — `None`.
+/// A value by reference (one step); a missing one or an error — `None`.
 pub(crate) fn deref(doc: &Document, object: Option<&Object>) -> Option<Object> {
     match object? {
         Object::Ref(id) => match doc.get(*id).ok().flatten()?.body.clone() {
@@ -43,7 +44,7 @@ pub(crate) fn deref(doc: &Document, object: Option<&Object>) -> Option<Object> {
     }
 }
 
-/// Словарь косвенного объекта `id`; не словарь или нет — `None`.
+/// The dictionary of an indirect object `id`; not a dictionary or none — `None`.
 pub(crate) fn dict_of(doc: &Document, id: ObjId) -> Option<Dict> {
     match &doc.get(id).ok().flatten()?.body {
         Body::Object(Object::Dict(dict)) => Some(dict.clone()),
@@ -51,7 +52,7 @@ pub(crate) fn dict_of(doc: &Document, id: ObjId) -> Option<Dict> {
     }
 }
 
-/// Ссылки массива (прямого или по ссылке); не массив — пусто.
+/// The references of an array (direct or by reference); not an array — empty.
 pub(crate) fn refs_of(doc: &Document, object: Option<&Object>) -> Vec<ObjId> {
     match deref(doc, object) {
         Some(Object::Array(items)) => items.iter().filter_map(Object::as_ref_id).collect(),
@@ -81,8 +82,8 @@ fn limit(count: usize, limits: usize) -> Result<(), Error> {
 }
 
 impl Members {
-    /// Построение (Р4, повторное ревью Ж1): без рекурсии, с множеством просмотренных;
-    /// больше `limits.entries` элементов — `Limit`.
+    /// The build (R4, re-review Zh1): without recursion, with a set of visited ones; more than
+    /// `limits.entries` items — `Limit`.
     pub(crate) fn build(source: &Document) -> Result<Members, Error> {
         let limits = source.limits;
         let mut members = Members::default();
@@ -120,7 +121,7 @@ impl Members {
         let catalog = source.catalog();
         members.structure = catalog.contains_key(b"StructTreeRoot");
         if let Some(Object::Dict(acroform)) = deref(source, catalog.get(b"AcroForm")) {
-            // Спуск по `/Kids` от `/Fields`.
+            // The descent along `/Kids` from `/Fields`.
             let mut visited = BTreeSet::new();
             let mut stack = refs_of(source, acroform.get(b"Fields"));
             stack.reverse();
@@ -137,7 +138,8 @@ impl Members {
                 stack.extend(refs_of(source, dict.get(b"Kids")).into_iter().rev());
             }
         }
-        // Подъём по `/Parent` виджетов: узлы вне `/Fields` (сироты) тоже в множестве.
+        // The ascent along the `/Parent` of widgets: nodes outside `/Fields` (orphans) are in the
+        // set too.
         let mut climbed = BTreeSet::new();
         for widget in widgets {
             let mut current = widget;
@@ -163,18 +165,18 @@ impl Members {
     }
 }
 
-/// Почему действие снимается целиком (Р5, повторное ревью Ж2).
+/// Why an action is removed whole (R5, re-review Zh2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Death {
-    /// `GoTo` без назначения: счёт `page_refs`.
+    /// `GoTo` without a destination: the count `page_refs`.
     Page,
-    /// Обязательный ключ — ссылка на аннотацию или поле без копии: `annot_refs`.
+    /// A required key is a reference to an annotation or a field without a copy: `annot_refs`.
     Annot,
-    /// `Thread` со ссылкой на статью: `document_refs`.
+    /// `Thread` with a reference to an article: `document_refs`.
     Document,
 }
 
-/// Тип действия словаря: `/S` из известных, которые правила снимают или правят.
+/// The action type of a dictionary: `/S` from the known ones that the rules remove or fix.
 pub(crate) fn action(dict: &Dict) -> Option<&[u8]> {
     let kind = dict.get(b"S").and_then(Object::as_name)?;
     matches!(
@@ -184,8 +186,9 @@ pub(crate) fn action(dict: &Dict) -> Option<&[u8]> {
     .then_some(kind)
 }
 
-/// Снимается ли действие целиком: `member(id)` — `Some(есть ли копия)` у объекта
-/// множества, `None` — не объект множества; `gone(id)` — ссылка на страницу без копии.
+/// Whether an action is removed whole: `member(id)` — `Some(whether there is a copy)` for an object
+/// of the set, `None` — not an object of the set; `gone(id)` — a reference to a page without a
+/// copy.
 pub(crate) fn dead(
     dict: &Dict,
     member: &dyn Fn(ObjId) -> Option<bool>,
@@ -203,8 +206,8 @@ pub(crate) fn dead(
             _ => None,
         },
         b"Thread" => matches!(dict.get(b"D"), Some(Object::Ref(_))).then_some(Death::Document),
-        // `T` обязателен (табл. 210): массив, у которого сняты все элементы, — как
-        // одиночная ссылка без копии.
+        // `T` is required (Table 210): an array all of whose items were removed is like a single
+        // reference without a copy.
         b"Hide" => match dict.get(b"T") {
             Some(Object::Array(items)) => (!items.is_empty()
                 && items
@@ -225,7 +228,7 @@ pub(crate) fn dead(
     }
 }
 
-/// Ключ, который снимается без обхода (Р5): `/SD` у `GoTo`, `/B` ссылкой у `Thread`.
+/// A key removed without a walk (R5): `/SD` of `GoTo`, `/B` by reference of `Thread`.
 pub(crate) fn document_key(dict: &Dict, key: &[u8], value: &Object) -> bool {
     match action(dict) {
         Some(b"GoTo") => key == b"SD",
@@ -234,21 +237,22 @@ pub(crate) fn document_key(dict: &Dict, key: &[u8], value: &Object) -> bool {
     }
 }
 
-/// Ссылки прямого значения для обхода режима `pages`: без снимаемых действий и ключей.
+/// The references of a direct value for the walk of the `pages` mode: without the removable actions
+/// and keys.
 pub(crate) fn collect_live(
     object: &Object,
     out: &mut Vec<ObjId>,
     member: &dyn Fn(ObjId) -> Option<bool>,
     gone: &dyn Fn(ObjId) -> bool,
 ) {
-    // Само значение — снимаемое действие (`/A`, `/PA` словаря): его подграф не обходится,
-    // как у снимаемых элементов массивов и значений словаря ниже (Р5, Р12).
+    // The value itself is a removable action (`/A`, `/PA` of a dictionary): its subgraph is not
+    // walked, as for removable items of arrays and dictionary values below (R5, R12).
     if let Object::Dict(dict) = object
         && dead(dict, member, gone).is_some()
     {
         return;
     }
-    // Без рекурсии: глубина значения ограничена разбором, но стек явный.
+    // Without recursion: the value depth is limited by the parse, but the stack is explicit.
     let mut stack = vec![object];
     while let Some(object) = stack.pop() {
         match object {

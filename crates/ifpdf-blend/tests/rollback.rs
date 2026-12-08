@@ -1,5 +1,5 @@
-//! Откаты (A2 брифа S1-20): правило выключено — хотя бы один случай без gs ломается.
-//! Ожидания — случаи §15 (`scenes.tsv`) и `sweeps.tsv`; gs не запускается.
+//! Rollbacks (A2 of brief S1-20): the rule switched off — at least one case without gs breaks.
+//! Expectations — the §15 cases (`scenes.tsv`) and `sweeps.tsv`; gs is not run.
 
 use ifpdf_blend::Rules;
 use ifpdf_blend::scene::{model, parse};
@@ -13,11 +13,11 @@ fn rows(text: &str) -> Vec<Vec<&str>> {
 
 fn values(text: &str) -> Vec<u8> {
     text.split_whitespace()
-        .map(|v| v.parse().expect("число"))
+        .map(|v| v.parse().expect("number"))
         .collect()
 }
 
-/// Случаи §15 с ожиданием: (id, сцена, ожидание).
+/// §15 cases with an expectation: (id, scene, expectation).
 fn scenes() -> Vec<(String, String, Vec<u8>)> {
     rows(include_str!("scenes.tsv"))
         .into_iter()
@@ -26,7 +26,7 @@ fn scenes() -> Vec<(String, String, Vec<u8>)> {
         .collect()
 }
 
-/// Сколько из случаев с данными id ломается при правилах `rules`.
+/// How many of the cases with the given ids break under rules `rules`.
 fn broken(rules: Rules, ids: &[&str]) -> Vec<String> {
     let all = scenes();
     let mut out = Vec::new();
@@ -34,8 +34,8 @@ fn broken(rules: Rules, ids: &[&str]) -> Vec<String> {
         let (_, scene, exp) = all
             .iter()
             .find(|(i, _, _)| i == id)
-            .unwrap_or_else(|| panic!("нет случая {id}"));
-        let got = model(&parse(scene).expect("сцена"), &rules).ok();
+            .unwrap_or_else(|| panic!("no case {id}"));
+        let got = model(&parse(scene).expect("scene"), &rules).ok();
         if got.as_deref() != Some(exp.as_slice()) {
             out.push(id.to_string());
         }
@@ -51,11 +51,14 @@ fn check(name: &str, rules: Rules, ids: &[String]) {
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     assert!(
         broken(Rules::GS, &ids).is_empty(),
-        "{name}: с правилами gs ломается"
+        "{name}: breaks with the gs rules"
     );
     let b = broken(rules, &ids);
-    assert!(!b.is_empty(), "{name}: откат не ловится на {ids:?}");
-    println!("{name}: ловят {}", b.join(", "));
+    assert!(
+        !b.is_empty(),
+        "{name}: the rollback is not caught on {ids:?}"
+    );
+    println!("{name}: caught by {}", b.join(", "));
 }
 
 fn off(f: impl FnOnce(&mut Rules)) -> Rules {
@@ -67,7 +70,7 @@ fn off(f: impl FnOnce(&mut Rules)) -> Rules {
 #[test]
 fn group_alpha() {
     check(
-        "альфа группы",
+        "group alpha",
         off(|r| r.group_alpha = false),
         &["S8".into(), "S10".into(), "S12".into()],
     );
@@ -76,7 +79,7 @@ fn group_alpha() {
 #[test]
 fn complement() {
     check(
-        "смешение в дополнении",
+        "blending in the complement",
         off(|r| r.complement = false),
         &["S27".into(), "S31".into()],
     );
@@ -85,7 +88,7 @@ fn complement() {
 #[test]
 fn luminosity_int() {
     check(
-        "яркость 77/151/28",
+        "luminosity 77/151/28",
         off(|r| r.luminosity_int = false),
         &range("S", 71, 86),
     );
@@ -94,7 +97,7 @@ fn luminosity_int() {
 #[test]
 fn k_rule() {
     check(
-        "K от источника или фона",
+        "K from the source or the backdrop",
         off(|r| r.k_rule = false),
         &["S74".into(), "S86".into()],
     );
@@ -103,7 +106,7 @@ fn k_rule() {
 #[test]
 fn spot_normal() {
     check(
-        "плашка — Normal при шести режимах",
+        "spot colourant is Normal with six modes",
         off(|r| r.spot_normal = false),
         &range("S", 107, 118),
     );
@@ -112,7 +115,7 @@ fn spot_normal() {
 #[test]
 fn knockout_spots() {
     check(
-        "выбивание: плашки всеми режимами",
+        "knockout: spot colourants with all modes",
         off(|r| r.knockout_spots = false),
         &["KS".into()],
     );
@@ -124,7 +127,7 @@ fn knockout_normal() {
     ids.push("S155".into());
     ids.extend(range("KN", 1, 6));
     check(
-        "своя формула Normal в выбивании",
+        "own Normal formula in knockout",
         off(|r| r.knockout_normal = false),
         &ids,
     );
@@ -133,7 +136,7 @@ fn knockout_normal() {
 #[test]
 fn decompose() {
     check(
-        "раскомпозиция неизолированной",
+        "decomposition of a non-isolated group",
         off(|r| r.decompose = false),
         &range("S", 119, 124),
     );
@@ -151,7 +154,7 @@ fn bc_quant() {
 #[test]
 fn luminosity_over_black() {
     check(
-        "Luminosity: серый на чёрное",
+        "Luminosity: grey on black",
         off(|r| r.luminosity_over_black = false),
         &["MK14".into()],
     );
@@ -160,7 +163,7 @@ fn luminosity_over_black() {
 #[test]
 fn overprint_group() {
     check(
-        "оверпринт с режимом — фон дважды",
+        "overprint with a mode: the backdrop twice",
         off(|r| r.overprint_group = false),
         &["O6".into()],
     );
@@ -169,7 +172,7 @@ fn overprint_group() {
 #[test]
 fn overprint_scale() {
     check(
-        "CompatibleOverprint, шаг 4",
+        "CompatibleOverprint, step 4",
         off(|r| r.overprint_scale = false),
         &["O15".into()],
     );
@@ -178,13 +181,13 @@ fn overprint_scale() {
 #[test]
 fn fast_path() {
     check(
-        "быстрый путь в краске",
+        "fast path in a colourant",
         off(|r| r.fast_path = false),
         &["F1a".into()],
     );
 }
 
-/// `D`, `M`, `U` с +128 и `L` в 16.16 — ловит `sweeps.tsv`.
+/// `D`, `M`, `U` with +128 and `L` in 16.16 — caught by `sweeps.tsv`.
 #[test]
 fn rounding() {
     let rules = off(|r| r.rounding = false);
@@ -192,17 +195,17 @@ fn rounding() {
     let mut n = 0;
     for r in rows(include_str!("sweeps.tsv")) {
         n += 1;
-        let got = model(&parse(r[2]).expect("сцена"), &rules).ok();
+        let got = model(&parse(r[2]).expect("scene"), &rules).ok();
         if got.as_deref() != Some(values(r[3]).as_slice()) {
             bad += 1;
         }
     }
-    assert!(bad > 0, "откат округления не ловится");
-    println!("округление: ловят {bad} из {n} сцен sweeps.tsv");
+    assert!(bad > 0, "the rounding rollback is not caught");
+    println!("rounding: {bad} of {n} scenes of sweeps.tsv catch it");
 }
 
-/// Ленивый фон: те же пластины, что у полной копии, а тронутая площадь, память и
-/// работа — меньше (страница 200 × 200, группы на всю страницу, рисуется одна строка).
+/// Lazy backdrop: the same plates as for a full copy, while the touched area, memory and work are
+/// smaller (a 200 × 200 page, groups over the whole page, one row is drawn).
 #[test]
 fn lazy() {
     use ifpdf_blend::{Ink, Layout, Mode, Params, Rect, Source, Stack, Work};
@@ -219,7 +222,7 @@ fn lazy() {
             rules,
             &mut work,
         )
-        .expect("стек");
+        .expect("stack");
         let bg = [40u8, 80, 120, 10, 200];
         let fg = [200u8, 10, 0, 90, 30];
         let src = |ink: &'static [u8], alpha, mode| Source {
@@ -237,7 +240,7 @@ fn lazy() {
                 &src(Box::leak(Box::new(bg)), 255, Mode::Normal),
                 &mut work,
             )
-            .expect("фон");
+            .expect("backdrop");
         }
         let g = |isolated, knockout| Params {
             isolated,
@@ -246,9 +249,9 @@ fn lazy() {
             mode: Mode::Multiply,
         };
         st.push_group(page, g(false, false), None, &mut work)
-            .expect("группа");
+            .expect("group");
         st.push_group(page, g(false, true), None, &mut work)
-            .expect("выбивающая");
+            .expect("knockout");
         st.mark(
             50,
             10,
@@ -256,21 +259,21 @@ fn lazy() {
             &src(Box::leak(Box::new(fg)), 100, Mode::Screen),
             &mut work,
         )
-        .expect("объект");
-        st.pop_group(None, None, &mut work).expect("закрыть");
-        st.pop_group(None, None, &mut work).expect("закрыть");
-        let planes = st.finish(None, &mut work).expect("вывод");
+        .expect("object");
+        st.pop_group(None, None, &mut work).expect("close");
+        st.pop_group(None, None, &mut work).expect("close");
+        let planes = st.finish(None, &mut work).expect("output");
         (planes, work)
     };
     let (a, wa) = run(Rules::GS);
     let (b, wb) = run(off(|r| r.lazy = false));
-    assert_eq!(a, b, "пластины");
+    assert_eq!(a, b, "plates");
     assert!(
         wa.peak < wb.peak && wa.pixels < wb.pixels,
-        "ленивый {wa:?}, полный {wb:?}"
+        "lazy {wa:?}, full {wb:?}"
     );
     println!(
-        "ленивый фон: пик {} против {}, работа {} против {}",
+        "lazy backdrop: peak {} against {}, work {} against {}",
         wa.peak, wb.peak, wa.pixels, wb.pixels
     );
 }

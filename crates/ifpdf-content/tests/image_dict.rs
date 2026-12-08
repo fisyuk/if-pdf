@@ -1,11 +1,11 @@
-//! Р2 брифа S1-17: срез данных встроенного изображения в событии, `/Alternates` и
-//! задача признака `image_soft_mask`.
+//! R2 of brief S1-17: the data slice of an inline image in the event, `/Alternates` and the task of
+//! the feature `image_soft_mask`.
 mod common;
 
 use common::*;
 use ifpdf_content::{Feature, Flow, Interpreter, Options, Paint, PaintKind, Sink};
 
-/// Данные изображений из событий: у встроенного — срез, у XObject — `None`.
+/// The image data from the events: for an inline one the slice, for an XObject `None`.
 #[derive(Default)]
 struct Grab(Vec<Option<Vec<u8>>>);
 
@@ -29,8 +29,8 @@ fn grab(bytes: &[u8]) -> Vec<Option<Vec<u8>>> {
 
 #[test]
 fn inline_event_carries_its_data_slice() {
-    // Данные с байтом «EI»-подобного вида внутри: срез — ровно от байта после `ID` и
-    // пробела до `EI` по длине W·H.
+    // Data with bytes of an 'EI'-like look inside: the slice is exactly from the byte after `ID`
+    // and the space to `EI` by the length W·H.
     let page = Page::new(
         b"q 4 0 0 1 0 0 cm BI /W 4 /H 1 /CS /G /BPC 8 ID \x10EI\x90 EI Q\nq 2 0 0 1 0 0 cm BI /W 2 /H 1 /CS /G /BPC 8 /F /AHx ID 40C0> EI Q",
         b"<<>>",

@@ -1,38 +1,38 @@
-//! Запись контуров кусков обводки — для равносильного входа gs в тестах (решение Ильи
-//! 2026-11-29 «стандарт сильнее gs»; ответ координатора 2026-11-29, `review.md` S1-24).
+//! Recording the contours of stroke pieces — for the gs-equivalent input in tests (Ilya's decision
+//! of 2026-11-29 'the standard overrides gs'; the coordinator's answer of 2026-11-29, `review.md`
+//! S1-24).
 //!
-//! Ненулевая толщина тоньше пикселя по ISO 32000-1 §10.6.4 закрашивает каждый задетый
-//! пиксель, gs рисует её тонким путём (`research/22` §4.2). Тот же рисунок у gs — заливка
-//! контура обводки: каждый кусок — своей заливкой «любая часть пикселя», итог —
-//! объединение (§12). Пока запись включена в этом потоке ([`recorded`]), обводчик кладёт
-//! сюда контур каждого куска и концы каждого тонкого отрезка нулевой толщины (§4.2: у gs
-//! он зависит только от концов в `fixed`), а рисует как обычно. Вне записи — одна
-//! проверка.
+//! A non-zero width thinner than a pixel by ISO 32000-1 §10.6.4 paints every touched pixel, gs
+//! draws it as a thin path (`research/22` §4.2). The same picture in gs — a fill of the stroke
+//! contour: each piece with its own 'any part of the pixel' fill, the result a union (§12). While
+//! recording is on in this thread ([`recorded`]), the stroker puts here the contour of each piece
+//! and the ends of each thin zero-width segment (§4.2: in gs it depends only on the ends in
+//! `fixed`), and draws as usual. Outside recording — one check.
 
 use std::cell::RefCell;
 
 use super::piece::Outline;
 
-/// Элемент контура в `fixed` устройства (1/256 пикселя).
+/// A contour element in device `fixed` (1/256 pixel).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Element {
     Line((i64, i64)),
     Curve((i64, i64), (i64, i64), (i64, i64)),
 }
 
-/// Замкнутый подпуть контура куска.
+/// A closed subpath of the piece contour.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Contour {
     pub start: (i64, i64),
     pub items: Vec<Element>,
 }
 
-/// Запись по порядку рисования.
+/// Recording in drawing order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Mark {
-    /// Кусок: не больше двух подпутей — контур и, у стыка, «под стыком».
+    /// A piece: at most two subpaths — the contour and, at a join, 'under the join'.
     Piece(Vec<Contour>),
-    /// Тонкий отрезок нулевой толщины: концы (у точки — один и тот же).
+    /// A thin zero-width segment: the ends (for a point — the same one).
     Thin((i64, i64), (i64, i64)),
 }
 
@@ -40,8 +40,8 @@ thread_local! {
     static PIECES: RefCell<Option<Vec<Mark>>> = const { RefCell::new(None) };
 }
 
-/// `f` с записью: итог `f` и записи по порядку рисования. Вложенная запись — ошибка
-/// вызова.
+/// `f` with recording: the result of `f` and the records in drawing order. A nested recording is a
+/// call error.
 pub fn recorded<T>(f: impl FnOnce() -> T) -> (T, Vec<Mark>) {
     PIECES.with(|p| {
         let mut p = p.borrow_mut();

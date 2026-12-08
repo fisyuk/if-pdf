@@ -1,6 +1,6 @@
-//! Шрифты реестра (бриф S1-27, Р16, Р20): пересборка sfnt, Unicode-`cmap`, ширины по
-//! FreeType (`NO_SCALE`), права встраивания `OS/2.fsType`. Грань FreeType открывается
-//! на вызов: `Face<'l>` заимствует `Library`, которую держит `Draw`.
+//! The fonts of the registry (brief S1-27, R16, R20): sfnt reassembly, a Unicode `cmap`, widths by
+//! FreeType (`NO_SCALE`), the embedding rights `OS/2.fsType`. A FreeType face is opened per call:
+//! `Face<'l>` borrows the `Library` that `Draw` holds.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -37,7 +37,7 @@ pub struct FontInfo {
     pub embedding: Embedding,
 }
 
-/// Объекты шрифта в документе.
+/// The font objects in the document.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FontObjects {
     pub(crate) type0: ObjId,
@@ -47,23 +47,23 @@ pub(crate) struct FontObjects {
     pub(crate) to_unicode: ObjId,
 }
 
-/// Изменяемое состояние шрифта: снимок — копия (откат фиксации, Р23).
+/// The mutable font state: a snapshot is a copy (commit rollback, R23).
 #[derive(Clone, Debug)]
 pub(crate) struct FontLive {
     pub(crate) remapper: subsetter::GlyphRemapper,
-    /// Употреблённые глифы: исходный номер → наименьший символ (Р18).
+    /// The used glyphs: original number → the smallest character (R18).
     pub(crate) used: BTreeMap<u16, char>,
     pub(crate) objects: Option<FontObjects>,
-    /// Записано: число употреблённых и отображение `ToUnicode` (новый номер → символ).
+    /// Written: the number of used ones and the `ToUnicode` mapping (new number → character).
     pub(crate) written: Option<(usize, BTreeMap<u16, char>)>,
-    /// Программа шрифта записана (`Whole` — один раз).
+    /// The font program is written (`Whole` — once).
     pub(crate) program: bool,
     pub(crate) tag: Option<String>,
-    /// Предупреждение `draw.font_fstype` ещё не выдано.
+    /// The warning `draw.font_fstype` has not been issued yet.
     pub(crate) fstype_note: Option<String>,
 }
 
-/// Шрифт реестра.
+/// The registry's font.
 #[derive(Debug)]
 pub(crate) struct FontEntry {
     pub(crate) sfnt: Sfnt,
@@ -73,15 +73,15 @@ pub(crate) struct FontEntry {
     pub(crate) glyphs: u16,
     pub(crate) charmap: usize,
     pub(crate) name: String,
-    /// Ширина глифа × 1000 / `unitsPerEm` (Р16), по мере надобности.
+    /// The glyph width × 1000 / `unitsPerEm` (R16), as needed.
     pub(crate) widths: BTreeMap<u16, f64>,
-    /// Развёрнутые составные глифы, проверенные до загрузки FreeType: глиф → (E, d)
+    /// The expanded composite glyphs checked before loading FreeType: glyph → (E, d)
     /// (`Sfnt::check_expanded`).
     pub(crate) expanded: BTreeMap<u16, (u64, usize)>,
     pub(crate) live: FontLive,
 }
 
-/// Право встраивания по `OS/2.fsType` (Р20) и заметка `draw.font_fstype`.
+/// The embedding right by `OS/2.fsType` (R20) and the note `draw.font_fstype`.
 pub(crate) fn embedding_of(sfnt: &Sfnt) -> (Embedding, Option<String>) {
     let Some((version, fs)) = sfnt.fs_type() else {
         return (Embedding::Subset, None);
@@ -100,7 +100,7 @@ pub(crate) fn embedding_of(sfnt: &Sfnt) -> (Embedding, Option<String>) {
     (Embedding::Subset, note)
 }
 
-/// Unicode-`cmap`: (3,10), затем (3,1), затем (0,x).
+/// A Unicode `cmap`: (3,10), then (3,1), then (0,x).
 fn unicode_charmap(face: &Face<'_>) -> Option<usize> {
     let maps = face.charmaps();
     let find = |test: &dyn Fn(u16, u16) -> bool| {
@@ -138,7 +138,7 @@ impl Draw {
     /// number. The same bytes and number give the same `FontId`.
     pub fn font(&mut self, bytes: Arc<[u8]>, index: u32) -> Result<FontInfo, Error> {
         let sfnt = Sfnt::rebuild(&bytes, index, &self.limits)?;
-        // Ключ — SHA-256 пересобранных байтов (Р4); совпадение сверяется байтами.
+        // The key is the SHA-256 of the reassembled bytes (R4); a match is checked by bytes.
         let key: [u8; 32] = Sha256::digest(&sfnt.bytes).into();
         if let Some(&known) = self.font_keys.get(&key)
             && let Some(entry) = self.fonts.get(known as usize)
@@ -253,8 +253,8 @@ impl Draw {
         }
         self.library()?;
         let limits = self.limits;
-        // Поля реестра порознь: грань заимствует библиотеку, проверка глифа — запись
-        // шрифта.
+        // The registry fields separately: the face borrows the library, the glyph check — the font
+        // record.
         let library = self
             .library
             .as_ref()
@@ -281,7 +281,7 @@ impl Draw {
             let width = match entry.widths.get(&gid).or_else(|| fresh.get(&gid)) {
                 Some(width) => *width,
                 None => {
-                    // До загрузки: FreeType разворачивает составной глиф без запоминания.
+                    // Before loading: FreeType expands a composite glyph without remembering.
                     entry
                         .sfnt
                         .check_expanded(gid, &mut entry.expanded, &limits)?;

@@ -1,5 +1,6 @@
-//! S1-72 П2: цвет записей аннотаций, полей и формы (`annotation_colors`), отказ
-//! `/NeedAppearances true` по виджетам, стык с шагом аннотаций S1-57 (бриф П2, Т1–Т8).
+//! S1-72 P2: the colour of annotation entries, fields and the form (`annotation_colors`), the
+//! refusal `/NeedAppearances true` by widgets, the seam with the S1-57 annotation step (brief P2,
+//! T1–T8).
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -33,7 +34,7 @@ fn target(model: Model, annotation_colors: bool) -> ColorTarget {
     };
     let mut target = ColorTarget::new(p, sources);
     target.model = model;
-    // `false` — умолчание `ColorTarget::new` (откат 10: `new` ставит `true` — Т7 красный).
+    // `false` — the default of `ColorTarget::new` (rollback 10: `new` sets `true` — T7 red).
     if annotation_colors {
         target.annotation_colors = true;
     }
@@ -46,7 +47,7 @@ fn plan(model: Model, annotation_colors: bool) -> Plan {
     plan
 }
 
-/// Массив из `n` чисел переводится моделью (строки Р2 «без `/Default*`»).
+/// An array of `n` numbers is converted by the model (rows of R2 'without `/Default*`').
 fn translated(model: Model, n: usize) -> bool {
     match model {
         Model::Cmyk => n == 3,
@@ -63,8 +64,8 @@ fn stream(dict: &str, data: &[u8]) -> String {
     )
 }
 
-/// 1 — каталог (`catalog` — лишние ключи), 2 — страницы, 3 — страница (`page` — лишние
-/// ключи), 4 — содержимое, далее `rest` с номера 5.
+/// 1 — catalog (`catalog` — extra keys), 2 — pages, 3 — page (`page` — extra
+/// keys), 4 — content, then `rest` from number 5.
 fn pdf(catalog: &str, page: &str, content: &str, rest: &[String]) -> Vec<u8> {
     let mut objects = vec![
         format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>").into_bytes(),
@@ -117,7 +118,7 @@ fn changed(doc: &Document) -> BTreeSet<u32> {
     doc.store().changed().map(|id| id.num).collect()
 }
 
-/// Лексема числа как в файле.
+/// The number lexeme as in the file.
 fn lexeme(object: &Object) -> String {
     match object {
         Object::Int(i) => i.to_string(),
@@ -126,7 +127,7 @@ fn lexeme(object: &Object) -> String {
     }
 }
 
-/// Операторы цвета страницы 1 после `run`: операнды и имя.
+/// The colour operators of page 1 after `run`: operands and name.
 fn color_ops(doc: &Document) -> Vec<(Vec<Object>, String)> {
     let page = doc.page(1).expect("page").expect("page");
     operators(doc, OpTarget::Page(&page))
@@ -137,7 +138,7 @@ fn color_ops(doc: &Document) -> Vec<(Vec<Object>, String)> {
         .collect()
 }
 
-/// Запись оператора `/DA`: лексемы операндов и имя через пробел.
+/// A `/DA` operator entry: the operand lexemes and the name separated by a blank.
 fn op_text(op: &(Vec<Object>, String)) -> String {
     let mut parts: Vec<String> = op.0.iter().map(lexeme).collect();
     parts.push(op.1.clone());
@@ -156,8 +157,8 @@ fn refused(result: Result<Report, Error>, kind: &str, place: &str) -> Error {
     error
 }
 
-/// Т1. Массивы длины 0–5: одна дорога с оператором потока (лексемы `/C` равны операндам
-/// переведённого оператора, 0 и 1 — целые), прочие длины не меняются, `malformed`.
+/// T1. Arrays of length 0–5: one route with a stream operator (the `/C` lexemes equal the operands
+/// of the converted operator, 0 and 1 are integers), other lengths do not change, `malformed`.
 #[test]
 fn t1_arrays_one_road() {
     let cases: [(&str, &str, usize); 5] = [
@@ -224,8 +225,8 @@ fn free_text(da: &str) -> String {
     format!("<< /Type /Annot /Subtype /FreeText /Rect [0 0 5 5] /DA {da} >>")
 }
 
-/// Т2. `/DA`: правка только мест переведённых операторов (имя с `#20`, строка с `\(`,
-/// CR между операторами), шестнадцатеричная, без переводимого, по ссылке, `malformed`.
+/// T2. `/DA`: an edit of the places of converted operators only (a name with `#20`, a string with
+/// `\(`, CR between operators), hexadecimal, with nothing to convert, by reference, `malformed`.
 #[test]
 fn t2_default_appearance() {
     let content = "0.2 0.4 0.6 rg 0 0 1 1 re f 0 0 0 1 k 0 0 1 1 re f";
@@ -268,7 +269,8 @@ fn t2_default_appearance() {
         let any = usize::from(translated(model, 3) || translated(model, 4));
         assert_eq!(report.annotation_entries.written_da, any + rgb, "{report}");
     }
-    // Без переводимого — объект прежний; по ссылке — прямое значение, объект прежний.
+    // With nothing to convert — the object is the old one; by reference — a direct value, the
+    // object is the old one.
     let input = pdf(
         "",
         "/Annots [5 0 R 6 0 R]",
@@ -292,7 +294,7 @@ fn t2_default_appearance() {
         obj(&doc, 7),
         Object::Str(b"/Helv 0 Tf 0.2 0.4 0.6 rg".to_vec())
     );
-    // Неверные операнды — не переведены, `malformed`.
+    // Wrong operands — not converted, `malformed`.
     let input = pdf(
         "",
         "/Annots [5 0 R]",
@@ -309,7 +311,7 @@ fn widget(extra: &str) -> String {
     format!("<< /Type /Annot /Subtype /Widget /Rect [0 0 5 5] {extra} >>")
 }
 
-/// Т3. Дерево полей: `/DA` предка, виджет только в `/Kids`, циклы, глубина.
+/// T3. The field tree: an ancestor's `/DA`, a widget only in `/Kids`, cycles, depth.
 #[test]
 fn t3_field_tree() {
     for page in ["", "/Annots [6 0 R]"] {
@@ -335,7 +337,7 @@ fn t3_field_tree() {
         let bg = mk.as_dict().and_then(|d| d.get(b"BG")).cloned();
         assert!(matches!(bg, Some(Object::Array(items)) if items.len() == 4));
     }
-    // Цикл `/Kids` и цикл `/Parent` — итог без зависания.
+    // A `/Kids` cycle and a `/Parent` cycle — the result without a hang.
     let input = pdf(
         "/AcroForm << /Fields [5 0 R] /NeedAppearances true >>",
         "/Annots [6 0 R]",
@@ -348,7 +350,7 @@ fn t3_field_tree() {
     );
     let (_, report) = go(&input, &plan(Model::Cmyk, true));
     assert_eq!(report.expect("run").annotation_entries.written_da, 1);
-    // Глубина сверх `depth` — `pdf.limit`.
+    // Depth beyond `depth` — `pdf.limit`.
     let mut rest: Vec<String> = (5..11)
         .map(|n| format!("<< /T (f{n}) /Kids [{} 0 R] >>", n + 1))
         .collect();
@@ -361,7 +363,7 @@ fn t3_field_tree() {
     assert!(changed(&doc).is_empty());
 }
 
-/// Форма с виджетом 5 на странице: `form` — лишние ключи `/AcroForm`, `extra` — виджета.
+/// A form with widget 5 on the page: `form` — extra keys of `/AcroForm`, `extra` — of the widget.
 fn form_doc(form: &str, extra: &str, rest: &[String]) -> Vec<u8> {
     let mut objects = vec![widget(&format!("/FT /Tx /T (a) {extra}"))];
     objects.extend(rest.iter().cloned());
@@ -373,7 +375,7 @@ fn form_doc(form: &str, extra: &str, rest: &[String]) -> Vec<u8> {
     )
 }
 
-/// Т4. Отказы при `true` (`/Default*` из `/DR`, `cs` в `/DA`) и оставленное: Redact
+/// T4. Refusals at `true` (`/Default*` from `/DR`, `cs` in `/DA`) and what is left: Redact
 /// `/IC`, `/Opt`, `/MK /CA`, `/DS`, `/RC`.
 #[test]
 fn t4_refusals_and_left() {
@@ -399,7 +401,7 @@ fn t4_refusals_and_left() {
         let (doc, report) = go(&input, &plan(model, true));
         refused(report, "/Default*", place);
         assert_eq!(saved(&doc), saved(&open(&input)), "{model:?} {name}");
-        // Без `/Default*` — перевод или прежнее, без отказа.
+        // Without `/Default*` — a conversion or the old one, no refusal.
         let (_, report) = go(&form_doc("", extra, &[]), &plan(model, true));
         report.expect("no refusal");
     }
@@ -436,8 +438,8 @@ fn t4_refusals_and_left() {
     let (doc, report) = go(&input, &plan(Model::Cmyk, true));
     assert_eq!(report.expect("run").annotation_entries.rich, 2);
     assert!(changed(&doc).is_empty());
-    // `/DA` — только у FreeText, Redact, Widget (п. 2): у `Square` не переводится и не
-    // отказывает.
+    // `/DA` — only for FreeText, Redact, Widget (item 2): for `Square` it is not converted and does
+    // not refuse.
     for da in ["0.2 0.4 0.6 rg", "/DeviceRGB cs 1 0 0 sc"] {
         let input = pdf(
             "",
@@ -451,8 +453,8 @@ fn t4_refusals_and_left() {
     }
 }
 
-/// Т5. Держатели: прямой словарь в прямом и косвенном `/Annots`, два одинаковых прямых,
-/// общий массив по ссылке, прямой `/AcroForm`.
+/// T5. Holders: a direct dictionary in a direct and an indirect `/Annots`, two identical direct
+/// ones, a shared array by reference, a direct `/AcroForm`.
 #[test]
 fn t5_holders() {
     let c = square("/C [0.2 0.4 0.6]");
@@ -484,7 +486,7 @@ fn t5_holders() {
         panic!()
     };
     assert!(four(&items));
-    // Общий массив по ссылке у `/C` `Square` и `/IC` Redact.
+    // A shared array by reference for `/C` of `Square` and `/IC` of Redact.
     let input = pdf(
         "",
         "/Annots [5 0 R 7 0 R]",
@@ -499,7 +501,7 @@ fn t5_holders() {
     assert_eq!(changed(&doc), BTreeSet::from([5]));
     assert!(matches!(dict(&doc, 5).get(b"C"), Some(Object::Array(c)) if c.len() == 4));
     assert_eq!(dict(&doc, 7).get(b"IC"), Some(&Object::Ref(id(6))));
-    // Прямой `/AcroForm`.
+    // A direct `/AcroForm`.
     let (doc, report) = go(
         &pdf(
             "/AcroForm << /Fields [] /DA (/Helv 0 Tf 0.2 0.4 0.6 rg) >>",
@@ -513,7 +515,8 @@ fn t5_holders() {
     assert_eq!(changed(&doc), BTreeSet::from([1]));
 }
 
-/// Т6. `/NeedAppearances true`: отказ только у виджетов, чей вид дал бы цвет вне модели.
+/// T6. `/NeedAppearances true`: a refusal only for widgets whose appearance would give a colour
+/// outside the model.
 #[test]
 fn t6_need_appearances() {
     let na = "/NeedAppearances true";
@@ -529,13 +532,13 @@ fn t6_need_appearances() {
         &plan(Model::Gray, false),
     );
     report.expect("gray only");
-    // Наследование: `/AcroForm /DA` и `/DA` предка.
+    // Inheritance: `/AcroForm /DA` and an ancestor's `/DA`.
     refuse(
         form_doc(&format!("{na} {rg}"), "", &[]),
         &plan(Model::Gray, false),
     );
-    // Виджет 5 под полем 6 (`fields` — `/Fields` формы) с записями `extra` и объектами
-    // `rest` с номера 7.
+    // Widget 5 under field 6 (`fields` — `/Fields` of the form) with entries `extra` and objects
+    // `rest` from number 7.
     let parent = |fields: &str, extra: &str, rest: &[String]| {
         let mut objects = vec![
             widget("/Parent 6 0 R"),
@@ -550,7 +553,7 @@ fn t6_need_appearances() {
         )
     };
     refuse(parent("[6 0 R]", "", &[]), &plan(Model::Gray, false));
-    // `/MK /BG` без `/DA` и `0 g` под `/DR /DefaultGray` при `false`.
+    // `/MK /BG` without `/DA` and `0 g` under `/DR /DefaultGray` at `false`.
     refuse(
         form_doc(na, "/MK << /BG [0.2 0.4 0.6] >>", &[]),
         &plan(Model::Gray, false),
@@ -563,8 +566,8 @@ fn t6_need_appearances() {
         ),
         &plan(Model::Gray, false),
     );
-    // `true`: `/Ff` RichText и `/AA /F` только у предка; `/DA` предка вне дерева
-    // `/Fields` не пишется — отказ.
+    // `true`: `/Ff` RichText and `/AA /F` only on an ancestor; an ancestor's `/DA` outside the tree
+    // `/Fields` is not written — a refusal.
     let action = vec!["<< /S /JavaScript /JS (x) >>".to_string()];
     for input in [
         parent("[6 0 R]", "/Ff 33554432", &[]),
@@ -596,15 +599,15 @@ fn t6_need_appearances() {
     ] {
         refuse(form_doc(na, &extra, &rest), &plan(Model::Cmyk, true));
     }
-    // `Widget` ∉ keep: `/AcroForm` снимается — отказа нет.
+    // `Widget` ∉ keep: `/AcroForm` is removed — no refusal.
     let mut plan = plan(Model::Gray, false);
     plan.annotations = Some(Annotations::gs(&GsKeys::default()));
     let (_, report) = go(&form_doc(na, rg, &[]), &plan);
     report.expect("acroform dropped");
 }
 
-/// Т7. Невмешательство: `false` — записи байт в байт, новые числа 0; `true` — меняются
-/// только держатели; два `run` — одни байты.
+/// T7. Non-interference: `false` — entries byte for byte, new numbers 0; `true` — only the
+/// holders change; two `run`s — the same bytes.
 #[test]
 fn t7_untouched() {
     let input = pdf(
@@ -638,8 +641,8 @@ fn t7_untouched() {
         assert!(report.warnings.iter().all(|w| w.code != code::REDACT_IC));
         let (doc, report) = go(&input, &plan(model, true));
         report.expect("run");
-        // Держатели: `Square` 5, виджет 6, каталог 1 с прямым `/AcroForm` (`rg` при `Rgb`
-        // не переводится).
+        // Holders: `Square` 5, widget 6, catalog 1 with a direct `/AcroForm` (`rg` at `Rgb`
+        // is not converted).
         let holders: BTreeSet<u32> = match model {
             Model::Rgb => [5, 6].into(),
             Model::Cmyk | Model::Gray => [1, 5, 6].into(),
@@ -650,9 +653,9 @@ fn t7_untouched() {
     }
 }
 
-/// Вход Пр1 S1-57: страница с `/Annots` `annots`, `Polygon` 5 (впечатывается) с видом 6 и
-/// записями `polygon`, `Square` прямым словарём с `/C`, `/IC` и видом 7 — режим gs его
-/// оставляет.
+/// Input Pr1 of S1-57: a page with `/Annots` `annots`, `Polygon` 5 (stamped) with appearance 6 and
+/// entries `polygon`, `Square` as a direct dictionary with `/C`, `/IC` and appearance 7 — the gs
+/// mode leaves it.
 fn pr1(catalog: &str, annots: &str, polygon: &str, rest: &[String]) -> Vec<u8> {
     let mut objects = vec![format!(
         "<< /Type /Annot /Subtype /Polygon /Rect [1 1 6 6] /Vertices [1 1 6 1 3 6] /F 4 \
@@ -686,7 +689,7 @@ fn with_annotations(model: Model, annotations: Annotations) -> Plan {
     plan
 }
 
-/// `Square` в нынешних `/Annots` страницы 1.
+/// `Square` in the current `/Annots` of page 1.
 fn squares(doc: &Document) -> Vec<Dict> {
     let page = doc.page(1).expect("page").expect("page");
     let annots = page.dict().get(b"Annots").cloned().expect("Annots");
@@ -719,11 +722,12 @@ fn c_len(dict: &Dict) -> usize {
     }
 }
 
-/// Т8. Стык с S1-57: запись по нынешнему состоянию транзакции после шага аннотаций.
+/// T8. The seam with S1-57: an entry by the current state of the transaction after the annotation
+/// step.
 #[test]
 fn t8_with_annotation_step() {
     let gs = Annotations::gs(&GsKeys::default());
-    // Вход Пр1: вместе = `run(colors)`, затем `annots::apply`.
+    // Input Pr1: together = `run(colors)`, then `annots::apply`.
     let input = pr1("", &format!("[5 0 R {SQUARE}]"), "", &[]);
     let (together, report) = go(&input, &with_annotations(Model::Cmyk, gs.clone()));
     let report = report.expect("together");
@@ -736,12 +740,12 @@ fn t8_with_annotation_step() {
     assert_eq!(c_len(&found[0]), 4);
     let a = report.annotation_entries;
     assert_eq!((a.written_c, a.written_ic), (1, 1), "{report}");
-    // Косвенный `/Annots`, сосед впечатывается.
+    // An indirect `/Annots`, the neighbour is stamped.
     let input = pr1("", "8 0 R", "", &[format!("[5 0 R {SQUARE}]")]);
     let (doc, report) = go(&input, &with_annotations(Model::Cmyk, gs.clone()));
     assert_eq!(report.expect("run").annotation_entries.written_c, 1);
     assert_eq!(c_len(&squares(&doc)[0]), 4);
-    // Прямой родитель с `/Popup`, `Popup` ∉ keep.
+    // A direct parent with `/Popup`, `Popup` ∉ keep.
     let square = SQUARE.replace("/F 4", "/F 4 /Popup 8 0 R");
     let input = pr1(
         "",
@@ -759,8 +763,8 @@ fn t8_with_annotation_step() {
     let found = squares(&doc);
     assert!(found[0].get(b"Popup").is_none());
     assert_eq!(c_len(&found[0]), 4);
-    // Впечатываемый `Polygon` с `/C`; `Widget` ∉ keep при косвенном `/AcroForm` с
-    // `/DA … rg`: их записи не пишутся и не считаются.
+    // A stamped `Polygon` with `/C`; `Widget` ∉ keep with an indirect `/AcroForm` with
+    // `/DA … rg`: their entries are neither written nor counted.
     let input = pr1(
         "/AcroForm 8 0 R",
         &format!("[5 0 R {SQUARE} 9 0 R]"),
@@ -788,12 +792,12 @@ fn t8_with_annotation_step() {
     );
 }
 
-/// Т9. Бомба держателей (постановление координатора 2026-12-06): обход держателей и
-/// запись — в счёт `limits.work` вслед за потоками, правка по пути — на месте. Широкий
-/// прямой `/Annots`: все держатели записаны одной правкой страницы; каждый держатель стоит
-/// не меньше единицы работы — предел в половину их числа даёт `pdf.limit`, документ
-/// прежний. Малый вход по возрастанию предела: `pdf.limit` до порога, затем успех;
-/// последний отказ — из записи (её обход тоже считается).
+/// T9. The holders bomb (coordinator's ruling 2026-12-06): the holders walk and the write are
+/// counted against `limits.work` after the streams, an edit along the path — in place. A wide
+/// direct `/Annots`: all holders are written by one page edit; each holder costs at least one unit
+/// of work — a limit of half their number gives `pdf.limit`, the document is the old one. A small
+/// input by ascending limit: `pdf.limit` up to a threshold, then success; the last refusal — from
+/// the write (its walk is counted too).
 #[test]
 fn t9_work_bomb() {
     let c = square("/C [0.2 0.4 0.6]");
@@ -838,12 +842,11 @@ fn t9_work_bomb() {
     assert!(last.message.contains("write"), "{last:?}");
 }
 
-/// Т10. Стык со сведением S1-59 П3 (перенос на S1-52 П1б, связка 9): записи пишутся после
-/// `commit` сведения, по нынешнему `/Annots`. Впечатанный в растр `Square` 6 снят со
-/// страницы — его `/C` не пишется и не считается; скрытый (`/F 2`) `Square` 8 не
-/// рисуется, остаётся и переведён. При
-/// `true` и `false` одни и те же аннотации остаются, правленые объекты расходятся только
-/// держателем 8.
+/// T10. The seam with the S1-59 P3 flatten (moved to S1-52 P1b, bundle 9): entries are written
+/// after the `commit` of flatten, by the current `/Annots`. `Square` 6 stamped into the raster is
+/// removed from the page — its `/C` is neither written nor counted; the hidden (`/F 2`) `Square` 8
+/// is not drawn, stays and is converted. At `true` and `false` the same annotations stay, the
+/// edited objects differ only by the holder 8.
 #[test]
 fn t10_with_flatten() {
     let input = pdf(
@@ -862,7 +865,7 @@ fn t10_with_flatten() {
     );
     let flat = |annotation_colors: bool| {
         let mut target = target(Model::Cmyk, annotation_colors);
-        // S1-59 П3, Р4 (6): растр сведения строится с BPC.
+        // S1-59 P3, R4 (6): the flatten raster is built with BPC.
         target.bpc = true;
         let mut plan = Plan::default();
         plan.colors = Some(target);

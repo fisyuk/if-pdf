@@ -1,4 +1,4 @@
-//! Механизм `check` на игрушечном наборе (бриф S1-53, П1а, «Проверки», вердикт).
+//! The `check` mechanism on the toy set (brief S1-53, P1a, 'Checks', verdict).
 use ifpdf_conform::testing::toy::{DONE, FULL, TOY, TOY_OLD, Toy};
 use ifpdf_conform::{
     Cause, Date, Edit, Level, Options, PART_RULE, Part, RULE_RULE, Report, RuleSet, Verdict, check,
@@ -6,7 +6,7 @@ use ifpdf_conform::{
 use ifpdf_cos::testing::{document, page, paint};
 use ifpdf_model::{Bytes, Dict, Document, Limits, Name, Object, Put};
 
-/// Документ с `/Info` из пар `info` (новый объект, ссылка в трейлере).
+/// A document with `/Info` from the pairs `info` (a new object, a reference in the trailer).
 fn doc(info: &[(&str, Object)]) -> Document {
     let objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -86,7 +86,7 @@ fn should_does_not_change_verdict() {
     let unread = run(&DONE, &[claim("Toy-1"), ("ToyUnread", Object::Null)]);
     assert_eq!(unread.verdict, clean.verdict);
     assert_eq!(rules(&unread), ["toy.unread"]);
-    // Находка правила `Should`, поданная уровнем `Error`, — предупреждение.
+    // A finding of a `Should` rule, given at level `Error`, is a warning.
     let warn = run(&DONE, &[claim("Toy-1"), ("ToyWarn", Object::Null)]);
     assert_eq!(warn.verdict, clean.verdict);
     assert_eq!(warn.findings.len(), 1);
@@ -117,7 +117,7 @@ fn unsupported_part_is_undetermined() {
     assert_eq!(rules(&report), [PART_RULE]);
     assert!(
         report.findings.is_empty(),
-        "правила неподдержанной части не идут"
+        "the rules of an unsupported part do not run"
     );
 }
 
@@ -143,7 +143,7 @@ fn part_from_options_without_claim() {
     assert!(unclaimed.claims.is_empty());
     assert_eq!(unclaimed.part, Some(&TOY));
     assert_eq!(unclaimed.verdict, Verdict::Conforms);
-    // Часть вызова главнее заявки файла.
+    // The call's part outranks the file's claim.
     let claimed = check(&doc(&[claim("Toy-0")]), &DONE, &options).unwrap();
     assert_eq!(claimed.claims.len(), 1);
     assert_eq!(claimed.claims[0].part, &TOY_OLD);
@@ -153,7 +153,7 @@ fn part_from_options_without_claim() {
 
 #[test]
 fn part_outside_set_is_refused() {
-    // Часть чужого набора: без отказа набор дал бы пустой `Conforms`.
+    // A part of a foreign set: without a refusal the set would give an empty `Conforms`.
     static ALIEN: Part = Part {
         set: "other",
         name: "Other-1",
@@ -167,7 +167,7 @@ fn part_outside_set_is_refused() {
         };
         let error = check(&doc(&[claim("Toy-1")]), set, &options).unwrap_err();
         assert_eq!(error.code, PART_RULE);
-        // Та же проверка с частью набора проходит.
+        // The same check with a part of the set passes.
         let own = Options {
             part: Some(&TOY),
             ..Options::default()
@@ -180,8 +180,8 @@ fn part_outside_set_is_refused() {
 fn rule_outside_set_is_unchecked() {
     let clean = run(&DONE, &[claim("Toy-1")]);
     assert_eq!(clean.verdict, Verdict::Conforms);
-    // Находка и `unchecked` с id не из набора не выбрасываются молча: `Conforms` →
-    // `Undetermined`. Находка `toy.skip` (правило набора, которое не идёт) отброшена.
+    // A finding and `unchecked` with an id not from the set are not silently dropped: `Conforms` →
+    // `Undetermined`. The finding `toy.skip` (a rule of the set that does not run) is discarded.
     let typo = run(&DONE, &[claim("Toy-1"), ("ToyTypo", Object::Null)]);
     assert_eq!(typo.verdict, Verdict::Undetermined);
     assert!(typo.findings.is_empty());

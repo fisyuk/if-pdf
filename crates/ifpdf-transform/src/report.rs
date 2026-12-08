@@ -1,4 +1,4 @@
-//! Итог `run` (`design.md`, «API»): числа по видам, снятые ссылки, предупреждения.
+//! The result of `run` (`design.md`, 'API'): counts by kind, removed references, warnings.
 use std::fmt;
 
 /// Streams without calls, walked lexically (T9), by kind.
@@ -157,7 +157,7 @@ impl Report {
     /// conversion
     /// removed references; annotations were removed or flattened, `/AcroForm` was removed (S1-57
     /// T11); flattening
-    /// replaced the content, neutralised keys, removed annotations (S1-59 T11).
+    /// replaced the content, neutralized keys, removed annotations (S1-59 T11).
     pub fn strip_unreachable(&self) -> bool {
         self.removed_refs > 0
             || self
@@ -172,7 +172,7 @@ impl Report {
     }
 }
 
-/// Числа по подтипам: `Имя=N` через запятую по порядку имён.
+/// Counts by subtype: `Name=N` separated by commas in the order of the names.
 fn by_subtype(counts: &std::collections::BTreeMap<ifpdf_model::Name, usize>) -> String {
     counts
         .iter()

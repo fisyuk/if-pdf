@@ -1,10 +1,9 @@
-//! Ревью диффа S1-12, находки 1–11, и его перепроверка, Н1–Н8: память по объекту
-//! (общий объект — один `Arc` разобранного), вес стека операндов, повтор `W`, сегменты
-//! на прогон, промахи имён, поиск у вызывающих, предел удержанного, общие фильтры,
-//! пространства встроенных изображений, отложенные показы Type 3, пунктиры в стеках
-//! `q`. Каждый тест проверяет отношение (два пути к одному объекту — один `Arc`;
-//! граница предела — `Ok`, на единицу больше — `Limit`) и падает при откате своей
-//! правки (откаты — в `result.md`).
+//! Diff review of S1-12, findings 1–11, and its re-check, N1–N8: memory by object (a shared object
+//! is one `Arc` of the parsed), the operand stack weight, the repeat of `W`, segments per run, name
+//! misses, lookup among the callers, the limit of what is held, shared filters, spaces of inline
+//! images, deferred Type 3 shows, dashes in `q` stacks. Each test checks a relation (two paths to
+//! one object: one `Arc`; the limit boundary: `Ok`, one more `Limit`) and fails at the rollback of
+//! its fix (the rollbacks are in `result.md`).
 mod common;
 
 use std::sync::Arc;
@@ -13,7 +12,7 @@ use common::*;
 use ifpdf_content::{Flow, Interpreter, Limits, Options, Outcome, Paint, PaintKind, Scope, Sink};
 use ifpdf_model::{Error, ErrorKind};
 
-/// Адреса разделяемых частей состояния на каждом рисовании и группы форм на входе.
+/// The addresses of the shared parts of the state at every drawing and of the form groups at entry.
 #[derive(Default)]
 struct Addresses {
     blend: Vec<usize>,
@@ -64,13 +63,11 @@ fn options(limits: Limits) -> Options {
     }
 }
 
-/// Прогон первой страницы с приёмником адресов.
+/// A run of the first page with an address sink.
 fn addresses_with(bytes: &[u8], options: Options) -> (Result<Outcome, Error>, Addresses) {
     let doc = open(bytes);
-    let interpreter = Interpreter::new(&doc, options)
-        .expect("интерпретатор")
-        .value;
-    let page = doc.page(1).expect("страница 1").expect("страница");
+    let interpreter = Interpreter::new(&doc, options).expect("interpreter").value;
+    let page = doc.page(1).expect("page 1").expect("page");
     let mut sink = Addresses::default();
     let outcome = interpreter.run(&page, &mut sink);
     (outcome, sink)
@@ -78,7 +75,7 @@ fn addresses_with(bytes: &[u8], options: Options) -> (Result<Outcome, Error>, Ad
 
 fn addresses(bytes: &[u8]) -> (Outcome, Addresses) {
     let (outcome, sink) = addresses_with(bytes, Options::default());
-    (outcome.expect("прогон без отказа"), sink)
+    (outcome.expect("a run without a refusal"), sink)
 }
 
 fn run_limits(bytes: &[u8], limits: Limits) -> Result<Outcome, Error> {
@@ -96,7 +93,10 @@ fn limit(result: &Result<Outcome, Error>, text: &str) {
             assert_eq!(error.kind, ErrorKind::Limit, "{error:?}");
             assert!(error.message.contains(text), "{error:?}");
         }
-        Ok(outcome) => panic!("ожидался Limit «{text}», итог Ok: {:?}", outcome.spent),
+        Ok(outcome) => panic!(
+            "expected Limit '{text}', the outcome is Ok: {:?}",
+            outcome.spent
+        ),
     }
 }
 
@@ -106,7 +106,7 @@ fn cat(parts: &[&[u8]]) -> Vec<u8> {
 
 const SEP: &[u8] = b"[/Separation /SpotA /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1>>]";
 
-/// П. 1: `/BM` одного ExtGState — один `Arc` после `gs`, `q`, повторного `gs` и `Do`.
+/// Item 1: the `/BM` of one ExtGState is one `Arc` after `gs`, `q`, a repeated `gs` and `Do`.
 #[test]
 fn blend_is_one_arc_across_saves_gs_and_forms() {
     let page = Page::new(
@@ -119,7 +119,7 @@ fn blend_is_one_arc_across_saves_gs_and_forms() {
     all_equal(&sink.blend, 3);
 }
 
-/// П. 2: косвенный шрифт под двумя именами ресурса — один разобранный шрифт.
+/// Item 2: an indirect font under two resource names is one parsed font.
 #[test]
 fn font_under_two_names_is_one_arc() {
     let page = Page::new(
@@ -131,8 +131,8 @@ fn font_under_two_names_is_one_arc() {
     all_equal(&sink.font, 2);
 }
 
-/// П. 3: общий ExtGState в своих `/Resources` двух форм — один разбор (один `Arc`
-/// пунктира).
+/// Item 3: a shared ExtGState in the own `/Resources` of two forms is one parse (one `Arc` of the
+/// dash).
 #[test]
 fn shared_extgstate_is_parsed_once_across_contexts() {
     let body = b"/G gs 0 0 1 1 re S";
@@ -144,8 +144,8 @@ fn shared_extgstate_is_parsed_once_across_contexts() {
     all_equal(&sink.dash, 2);
 }
 
-/// П. 3: пространство по ссылке под двумя именами — один разбор; прямая запись общего
-/// словаря `/Resources` двух форм — тоже один (контекст — на словарь, а не на форму).
+/// Item 3: a space by reference under two names is one parse; a direct entry of a shared
+/// `/Resources` dictionary of two forms is also one (the context is per dictionary, not per form).
 #[test]
 fn shared_space_is_parsed_once() {
     let page = Page::new(
@@ -166,7 +166,7 @@ fn shared_space_is_parsed_once() {
     all_equal(&sink.space, 2);
 }
 
-/// П. 3: группа формы с прямым `/CS` разбирается один раз на форму, а не на `Do`.
+/// Item 3: a form group with a direct `/CS` is parsed once per form, not per `Do`.
 #[test]
 fn form_group_is_parsed_once() {
     let group = cat(&[b" /Group <</S /Transparency /CS ", SEP, b">>"]);
@@ -176,7 +176,7 @@ fn form_group_is_parsed_once() {
     all_equal(&sink.group, 2);
 }
 
-/// П. 4: начальный цвет DeviceN — один `Arc` на пространство, а не копия на `cs`.
+/// Item 4: the initial colour of DeviceN is one `Arc` per space, not a copy per `cs`.
 #[test]
 fn device_n_initial_color_is_shared() {
     let devn = b"[/DeviceN [/X /Y /Z] /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1>>]";
@@ -189,8 +189,8 @@ fn device_n_initial_color_is_shared() {
     all_equal(&sink.components, 2);
 }
 
-/// П. 4: плашки DeviceN считаются при разборе — ключи `/Colorants`, затем имена
-/// массива, без повторов; повтор имени — класс 2, как прежде.
+/// Item 4: the DeviceN spot colourants are counted at parse time: the `/Colorants` keys, then the
+/// array names, without repeats; a repeated name is class 2, as before.
 #[test]
 fn device_n_spots_keep_order_and_dedupe() {
     let devn = b"[/DeviceN [/X /Cyan /Y /X] /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1>> <</Colorants <</Y 21 0 R>>>>]";
@@ -202,7 +202,7 @@ fn device_n_spots_keep_order_and_dedupe() {
     assert!(has(&outcome, "pdf.content", "repeated colourant name"));
 }
 
-/// Страница: `count` массивов по `numbers` чисел, `scalars` чисел, затем `tail`.
+/// A page: `count` arrays of `numbers` numbers, `scalars` numbers, then `tail`.
 fn stack(count: usize, numbers: usize, scalars: usize, tail: &[u8]) -> Vec<u8> {
     let array = format!("[{}] ", "0 ".repeat(numbers));
     let content = cat(&[
@@ -213,21 +213,21 @@ fn stack(count: usize, numbers: usize, scalars: usize, tail: &[u8]) -> Vec<u8> {
     Page::new(&content, b"<<>>").bytes()
 }
 
-/// П. 5: вес стека операндов — в пределах `operands.value_items` и 128 (перепроверка,
-/// Н8): сверх — старшие отбрасываются (класс 2); ровно предел — без отбрасывания.
+/// Item 5: the operand stack weight is within `operands.value_items` and 128 (re-check, N8): beyond
+/// it the older ones are discarded (class 2); exactly the limit is without discarding.
 #[test]
 fn operand_stack_weight_is_bounded() {
     let mut limits = Limits::default();
     limits.operands.value_items = 100;
-    // Массив из 99 чисел весит 100 (больше одного операнда не бывает): два массива и
-    // 28 чисел — ровно предел 100 + 128.
-    let fits = run_limits(&stack(2, 99, 28, b"n"), limits).expect("в пределе");
+    // An array of 99 numbers weighs 100 (there is no more than one operand): two arrays and 28
+    // numbers is exactly the limit 100 + 128.
+    let fits = run_limits(&stack(2, 99, 28, b"n"), limits).expect("within the limit");
     assert!(
         !has(&fits, "pdf.content", "elements together"),
         "{:?}",
         fits.warnings
     );
-    let over = run_limits(&stack(2, 99, 29, b"n"), limits).expect("сверх веса — класс 2");
+    let over = run_limits(&stack(2, 99, 29, b"n"), limits).expect("beyond the weight — class 2");
     assert!(
         has(&over, "pdf.content", "elements together"),
         "{:?}",
@@ -235,8 +235,8 @@ fn operand_stack_weight_is_bounded() {
     );
 }
 
-/// Н8: операнд после самого большого допустимого массива не сбрасывает его: `d` с
-/// массивом в `value_items` элементов исполняется.
+/// N8: an operand after the largest allowed array does not reset it: `d` with an array of
+/// `value_items` elements executes.
 #[test]
 fn largest_operand_survives_the_next_one() {
     let mut limits = Limits::default();
@@ -252,7 +252,7 @@ fn largest_operand_survives_the_next_one() {
     );
 }
 
-/// П. 6: повтор `W` в одном пути — сегмент: предел сегментов держит и их.
+/// Item 6: a repeat of `W` in one path is a segment: the segment limit holds them too.
 #[test]
 fn repeated_w_counts_as_segments() {
     let limits = Limits {
@@ -260,13 +260,13 @@ fn repeated_w_counts_as_segments() {
         ..Limits::default()
     };
     let page = |count: usize| Page::new(format!("{}n", "W ".repeat(count)).as_bytes(), b"<<>>");
-    // Первый `W` — не повтор: 11 `W` — 10 сегментов.
-    run_limits(&page(11).bytes(), limits).expect("10 повторов — в пределе");
+    // The first `W` is not a repeat: 11 `W` is 10 segments.
+    run_limits(&page(11).bytes(), limits).expect("10 repeats — within the limit");
     limit(&run_limits(&page(12).bytes(), limits), "segment limit");
 }
 
-/// Страница с открытым путём из `outer` сегментов и мягкой маской, чья группа строит
-/// путь из `inner` сегментов (у группы ещё обтравка по BBox — один сегмент).
+/// A page with an open path of `outer` segments and a soft mask whose group builds a path of
+/// `inner` segments (the group also has a clip by BBox, one segment).
 fn nested_paths(outer: usize, inner: usize) -> Vec<u8> {
     let path = |count: usize| format!("0 0 m {}", "h ".repeat(count - 1));
     let content = format!("{}/G gs n", path(outer));
@@ -284,27 +284,27 @@ fn nested_paths(outer: usize, inner: usize) -> Vec<u8> {
         .bytes()
 }
 
-/// П. 8: сегменты открытых путей всех областей — в одном пределе на прогон.
+/// Item 8: the segments of the open paths of all regions are in one limit per run.
 #[test]
 fn segments_are_counted_per_run() {
     let limits = Limits {
         segments: 20,
         ..Limits::default()
     };
-    // 10 сегментов страницы, 9 пути группы и 1 BBox группы — ровно предел.
-    let fits = run_limits(&nested_paths(10, 9), limits).expect("20 — в пределе");
+    // 10 segments of the page, 9 of the group path and 1 BBox of the group is exactly the limit.
+    let fits = run_limits(&nested_paths(10, 9), limits).expect("20 — within the limit");
     assert_eq!(fits.spent.segments, 20);
     limit(&run_limits(&nested_paths(10, 10), limits), "segment limit");
 }
 
-/// Страница: `count` разных отсутствующих имён `cs`.
+/// A page: `count` different missing `cs` names.
 fn missing(count: usize) -> Vec<u8> {
     let content: String = (0..count).map(|index| format!("/N{index} cs ")).collect();
     Page::new(content.as_bytes(), b"<</ColorSpace <</A /DeviceGray>>>>").bytes()
 }
 
-/// П. 7: промах имени не запоминается: удержанное не растёт с числом разных
-/// отсутствующих имён.
+/// Item 7: a name miss is not remembered: what is held does not grow with the number of different
+/// missing names.
 #[test]
 fn missing_names_are_not_remembered() {
     let (few, _) = addresses(&missing(10));
@@ -312,8 +312,8 @@ fn missing_names_are_not_remembered() {
     assert_eq!(few.spent.held, many.spent.held);
 }
 
-/// Цепочка из `length` форм без `/Resources` (все берут ресурсы страницы); последняя
-/// просит `names` отсутствующих имён.
+/// A chain of `length` forms without `/Resources` (all take the page resources); the last asks for
+/// `names` missing names.
 fn callers(length: usize, names: usize) -> Vec<u8> {
     let mut xobjects = String::from("<</XObject <<");
     let mut page = Page::new(b"/F0 Do", b"");
@@ -331,20 +331,20 @@ fn callers(length: usize, names: usize) -> Vec<u8> {
     page.bytes()
 }
 
-/// П. 11: поиск имени у вызывающих потоков считает каждый пройденный кадр, даже когда
-/// их контексты совпадают.
+/// Item 11: the lookup of a name among the calling streams counts every frame passed, even when
+/// their contexts coincide.
 #[test]
 fn every_caller_frame_counts_as_operator() {
     let (length, names) = (50, 10);
     let (outcome, _) = addresses(&callers(length, names));
-    // Операторы потоков: `Do` страницы и форм, `cs` последней формы.
+    // The stream operators: the `Do` of the page and forms, the `cs` of the last form.
     let own = (length + names) as u64;
-    // Ниже верхнего кадра — `length` кадров (страница и формы, кроме последней).
+    // Below the top frame there are `length` frames (the page and the forms except the last).
     let walked = (length * names) as u64;
     assert_eq!(outcome.spent.operators, own + walked, "{:?}", outcome.spent);
 }
 
-/// Общее правило: удержанное прогоном — в пределе `held`, включительно.
+/// The general rule: what the run holds is within the limit `held`, inclusive.
 #[test]
 fn held_limit_is_inclusive() {
     let page = Page::new(
@@ -362,7 +362,7 @@ fn held_limit_is_inclusive() {
         held,
         ..Limits::default()
     };
-    run_limits(&bytes, exact).expect("ровно предел — Ok");
+    run_limits(&bytes, exact).expect("exactly the limit — Ok");
     let below = Limits {
         held: held - 1,
         ..Limits::default()
@@ -370,8 +370,8 @@ fn held_limit_is_inclusive() {
     limit(&run_limits(&bytes, below), "retained-memory limit");
 }
 
-/// Общее правило: ключи пропуска повтора `inks` — в счёте удержанного (их столько,
-/// сколько разных входов в области).
+/// The general rule: the repeat skipping keys of `inks` are in the count of what is held (there are
+/// as many as there are different region entries).
 #[test]
 fn inks_scope_keys_are_held() {
     let page = Page::new(
@@ -390,7 +390,7 @@ fn inks_scope_keys_are_held() {
     );
 }
 
-/// Н1: общий объект `/Filter` двух изображений — один список фильтров на прогон.
+/// N1: a shared `/Filter` object of two images is one filter list per run.
 #[test]
 fn shared_filter_list_is_one_arc() {
     let image = stream(
@@ -405,9 +405,9 @@ fn shared_filter_list_is_one_arc() {
     all_equal(&sink.filters, 2);
 }
 
-/// Страница: `count` встроенных изображений DeviceN из 9 разных имён (больше порога
-/// памяти регистрации), пространство — в словаре `BI`. Те же имена объявлены в
-/// `/ColorSpace` страницы: ёмкость страницы вмещает все плашки.
+/// A page: `count` inline images of DeviceN of 9 different names (above the registration memory
+/// threshold), the space is in the `BI` dictionary. The same names are declared in the
+/// `/ColorSpace` of the page: the page capacity holds all the spot colourants.
 fn inline_device_n(count: usize) -> Vec<u8> {
     let names: String = (0..9).map(|index| format!("/A{index} ")).collect();
     let space = format!(
@@ -421,8 +421,8 @@ fn inline_device_n(count: usize) -> Vec<u8> {
     .bytes()
 }
 
-/// Н2: пространство из словаря встроенного изображения — новое на каждый `BI`, память
-/// регистрации его не держит: удержанное не растёт с числом изображений.
+/// N2: a space from the dictionary of an inline image is new at every `BI`, the registration memory
+/// does not hold it: what is held does not grow with the number of images.
 #[test]
 fn inline_image_spaces_are_not_remembered() {
     let (few, _) = addresses(&inline_device_n(10));
@@ -431,8 +431,8 @@ fn inline_image_spaces_are_not_remembered() {
     assert_eq!(few.spent.held, many.spent.held);
 }
 
-/// Цепочка из `count` шрифтов Type 3: глиф шрифта `i` показывает глиф шрифта `i + 1`
-/// через `TJ` с массивом из 100 элементов (строка и 99 чисел).
+/// A chain of `count` Type 3 fonts: the glyph of font `i` shows the glyph of font `i + 1` through a
+/// `TJ` with an array of 100 elements (a string and 99 numbers).
 fn type3_chain(count: usize) -> Vec<u8> {
     let mut fonts = String::from("<</Font <<");
     let mut page = Page::new(b"BT /T0 10 Tf (a) Tj ET", b"");
@@ -463,46 +463,47 @@ fn type3_chain(count: usize) -> Vec<u8> {
     page.bytes()
 }
 
-/// Н3: операнды отложенных показов вложенных глифов Type 3 — в пределе
-/// `operands.value_items` и 128 на прогон.
+/// N3: the operands of the deferred shows of nested Type 3 glyphs are within `operands.value_items`
+/// and 128 per run.
 #[test]
 fn deferred_type3_shows_are_bounded() {
     let mut limits = Limits::default();
     limits.operands.value_items = 100;
-    // Отложены `(a)` страницы (1) и `TJ` двух глифов (по 100): 201 — в пределе 228.
-    run_limits(&type3_chain(3), limits).expect("три шрифта — в пределе");
-    // Третий глиф откладывает ещё 100: 301 — сверх.
+    // Deferred: `(a)` of the page (1) and the `TJ` of two glyphs (100 each): 201 is within the
+    // limit 228.
+    run_limits(&type3_chain(3), limits).expect("three fonts — within the limit");
+    // The third glyph defers 100 more: 301 is over.
     limit(
         &run_limits(&type3_chain(4), limits),
         "nested Type 3 glyph showing",
     );
 }
 
-/// Страница: `count` раз пунктир из `numbers` единиц и `q`, затем `tail`.
+/// A page: `count` times a dash of `numbers` ones and `q`, then `tail`.
 fn dash_saves(count: usize, numbers: usize, tail: &str) -> Vec<u8> {
     let save = format!("[{}] 0 d q ", "1 ".repeat(numbers));
     let content = format!("{}{tail}", save.repeat(count));
     Page::new(content.as_bytes(), b"<<>>").bytes()
 }
 
-/// Н7: пунктиры в стеках `q` — в пределе `operands.value_items` и 128 чисел на прогон;
-/// общий с прошлым сохранением пунктир не считается заново.
+/// N7: the dashes in the `q` stacks are within `operands.value_items` and 128 numbers per run; a
+/// dash shared with the previous save is not counted again.
 #[test]
 fn dashes_in_save_stacks_are_bounded() {
     let mut limits = Limits::default();
     limits.operands.value_items = 100;
-    // 4 × 50 = 200 — в пределе 228; 5 × 50 = 250 — сверх.
-    run_limits(&dash_saves(4, 50, ""), limits).expect("200 чисел — в пределе");
+    // 4 × 50 = 200 is within the limit 228; 5 × 50 = 250 is over.
+    run_limits(&dash_saves(4, 50, ""), limits).expect("200 numbers — within the limit");
     limit(
         &run_limits(&dash_saves(5, 50, ""), limits),
         "dashes in saved states",
     );
-    // Один пунктир из 99 чисел под десятью `q` — 99: копий нет.
-    run_limits(&dash_saves(1, 99, &"q ".repeat(9)), limits).expect("общий пунктир");
+    // One dash of 99 numbers under ten `q` is 99: no copies.
+    run_limits(&dash_saves(1, 99, &"q ".repeat(9)), limits).expect("a shared dash");
 }
 
-/// Цепочка потоков: страница и формы `F0`…`F(count − 2)` ставят свой пунктир из
-/// `numbers` единиц и зовут следующую форму; последняя форма — лист.
+/// A chain of streams: the page and the forms `F0`…`F(count − 2)` set their own dash of `numbers`
+/// ones and call the next form; the last form is a leaf.
 fn dash_chain(count: usize, numbers: usize) -> Vec<u8> {
     let dash = format!("[{}] 0 d ", "1 ".repeat(numbers));
     let mut xobjects = String::from("<</XObject <<");
@@ -521,23 +522,23 @@ fn dash_chain(count: usize, numbers: usize) -> Vec<u8> {
     page.bytes()
 }
 
-/// Н7: состояние вызывающего потока ждёт возврата, как копия `q`: его пунктир — в
-/// том же пределе.
+/// N7: the state of the calling stream waits for the return, as a copy of `q` does: its dash is
+/// within the same limit.
 #[test]
 fn dashes_of_caller_frames_are_bounded() {
     let mut limits = Limits::default();
     limits.operands.value_items = 100;
-    // Под листом ждут 4 пунктира по 50 — 200, в пределе 228; 5 — 250, сверх.
-    run_limits(&dash_chain(5, 50), limits).expect("200 чисел — в пределе");
+    // Under the leaf 4 dashes of 50 wait: 200, within 228; 5 is 250, over.
+    run_limits(&dash_chain(5, 50), limits).expect("200 numbers — within the limit");
     limit(
         &run_limits(&dash_chain(6, 50), limits),
         "dashes in saved states",
     );
 }
 
-/// К Н5: узлы обтравки без сегментов — в пределе сегментов отдельным счётом. Узел без
-/// сегментов ставит только неявный `ET` при смене `Tr` 7 → 0 без глифов (как gs);
-/// обычная текстовая обтравка без глифов узла не ставит (ISO 32000-1 §9.3.6).
+/// To N5: clip nodes without segments are within the segment limit as a separate count. A node
+/// without segments is set only by an implicit `ET` at a `Tr` 7 → 0 change without glyphs (as gs
+/// does); an ordinary text clip without glyphs sets no node (ISO 32000-1 §9.3.6).
 #[test]
 fn clip_nodes_without_segments_are_bounded() {
     let limits = Limits {
@@ -546,10 +547,10 @@ fn clip_nodes_without_segments_are_bounded() {
     };
     let page =
         |count: usize| Page::new("BT 7 Tr 0 Tr ET ".repeat(count).as_bytes(), b"<<>>").bytes();
-    let fits = run_limits(&page(10), limits).expect("10 узлов — в пределе");
+    let fits = run_limits(&page(10), limits).expect("10 nodes — within the limit");
     assert_eq!(fits.spent.segments, 0);
     limit(&run_limits(&page(11), limits), "clip node");
     let plain = Page::new("BT 7 Tr ET ".repeat(11).as_bytes(), b"<<>>").bytes();
-    let fits = run_limits(&plain, limits).expect("без глифов — узлов нет");
+    let fits = run_limits(&plain, limits).expect("no glyphs — no nodes");
     assert_eq!(fits.spent.segments, 0);
 }

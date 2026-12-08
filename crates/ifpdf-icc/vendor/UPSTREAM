@@ -1,10 +1,11 @@
-# Источник среза vendor/lcms2-2.19.1 (бриф S1-23, п. 2). Срез побайтно равен
-# файлам архива; суммы файлов — SHA256SUMS (пути от корня архива). Правка среза
-# запрещена: исправление ошибки C — заплатка в vendor/patches (бриф, п. 3).
+# Source of the slice vendor/lcms2-2.19.1 (brief S1-23, item 2). The slice is byte for byte
+# equal to the files of the archive; the sums of the files are in SHA256SUMS (paths from the
+# root of the archive). Editing the slice is forbidden: a fix of a C error is a patch in
+# vendor/patches (brief, item 3).
 formula little-cms2
 version 2.19.1
 url https://downloads.sourceforge.net/project/lcms/lcms/2.19.1/lcms2-2.19.1.tar.gz
 sha256 bfc54f7bab59fbc921012014a8032e4cba4abd46db47d46b76416a8c0b2815c8
 dir lcms2-2.19.1
 date 2026-11-28
-# Заплатки в порядке наложения: «patch <sha256> <имя в vendor/patches>». Пока нет.
+# Patches in the order they are applied: 'patch <sha256> <name in vendor/patches>'. None yet.

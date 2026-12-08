@@ -1,20 +1,20 @@
 /*
- * Счётный распределитель OpenJPEG вместо opj_malloc.c (бриф S1-17, Р13).
+ * A counting OpenJPEG allocator in place of opj_malloc.c (brief S1-17, R13).
  *
- * Девять функций opj_malloc.h. Каждый блок — malloc(size + 48): перед
- * указателем пользователя лежат исходный указатель malloc и размер. Обычный
- * блок выровнен на 16, «aligned» — на 16, «aligned_32» — на 32; освобождение
- * у всех одно, поэтому смешение opj_free и opj_aligned_free безопасно.
+ * The nine functions of opj_malloc.h. Every block is malloc(size + 48): before
+ * the user pointer lie the original malloc pointer and the size. An ordinary
+ * block is aligned to 16, 'aligned' — to 16, 'aligned_32' — to 32; the release
+ * is the same for all, so mixing opj_free and opj_aligned_free is safe.
  *
- * Счётчик и бюджет — поток-локальные: при MUTEX_stub OpenJPEG работает в
- * вызывающем потоке. Превышение бюджета — NULL (OpenJPEG отдаёт ошибку) и
- * флаг для фасада: тот различает «нет памяти по бюджету» и прочие ошибки.
+ * The counter and the budget are thread-local: with MUTEX_stub OpenJPEG runs in
+ * the calling thread. Exceeding the budget gives NULL (OpenJPEG reports an error) and
+ * a flag for the facade: it tells 'no memory by budget' from other errors.
  */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* Как opj_malloc.c: в этом файле malloc и free нужны самому распределителю. */
+/* As in opj_malloc.c: in this file the allocator itself needs malloc and free. */
 #define OPJ_SKIP_POISON
 #include "opj_malloc.h"
 
@@ -93,7 +93,7 @@ static void pdfe_release(void *ptr)
     if (ptr == NULL) {
         return;
     }
-    /* Блок другого сеанса этого потока: счётчик не уходит ниже нуля. */
+    /* A block of another session of this thread: the counter does not go below zero. */
     pdfe_used -= pdfe_used < (uint64_t)pdfe_size(ptr) ? pdfe_used : (uint64_t)pdfe_size(ptr);
     free(((void **)ptr)[-2]);
 }
@@ -106,7 +106,7 @@ static void *pdfe_realloc(void *ptr, size_t size, size_t align)
         return size == 0 ? NULL : pdfe_alloc(size, align, 0);
     }
     if (size == 0) {
-        /* Как opj_malloc.c: блок не освобождается. */
+        /* As in opj_malloc.c: the block is not released. */
         return NULL;
     }
     old = pdfe_size(ptr);

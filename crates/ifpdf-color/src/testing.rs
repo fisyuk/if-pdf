@@ -1,13 +1,13 @@
-//! Общее для модульных тестов S1-20: чтение чисел как gs, профили рецепта, разбор TSV
-//! замеров.
+//! Common to the S1-20 unit tests: reading numbers as gs, the profiles of the recipe, parsing the
+//! TSV measurements.
 
 use std::path::Path;
 use std::sync::Arc;
 
 use crate::link::Space;
 
-/// Вещественное из потока по `research/23` §5.1 (как его читает gs): целая часть —
-/// 32 бита, дробная — накоплением в `f32` с одним округлением, итог `f32(I) + n/d`.
+/// A real from a stream by `research/23` §5.1 (as gs reads it): the integer part — 32 bits, the
+/// fraction — by accumulation in `f32` with one rounding, the result `f32(I) + n/d`.
 pub(crate) fn gs_f32(token: &str) -> f32 {
     let (neg, body) = match token.strip_prefix('-') {
         Some(rest) => (true, rest),
@@ -29,7 +29,8 @@ pub(crate) fn gs_f32(token: &str) -> f32 {
     if neg { -v } else { v }
 }
 
-/// Профиль рецепта из фикстур `ifpdf-icc` (те же файлы и суммы, что в `gsref.txt` S1-15).
+/// The recipe profile from the fixtures of `ifpdf-icc` (the same files and sums as in `gsref.txt`
+/// of S1-15).
 pub(crate) fn recipe(name: &str) -> Space {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../ifpdf-icc/tests/fixtures/icc")
@@ -43,12 +44,12 @@ pub(crate) const SGREY: &str = "sGrey-v4.icc";
 pub(crate) const ISO: &str = "ISOcoated_v2_bas.ICC";
 pub(crate) const PSO: &str = "PSO_Uncoated_ISO12647_bas.ICC";
 
-/// `WideGamutCompat-v4.icc` — фикстура рядом с тестами `group`: архив Debian
-/// `icc-profiles-free_2.4.tar.xz` (SHA-256 334241ba…156da, тот же, что у профилей
-/// рецепта), файл `Compact-ICC-Profiles/profiles/WideGamutCompat-v4.icc`, 464 байта,
-/// SHA-256 e55573dbdc70e88e1b308f2b69700b198b61328c290dad94e55fa5a85030a1f0, без правок;
-/// лицензия CC0 (`Compact-ICC-Profiles/license`, SHA-256 469d87b5…04d9). Тот же файл —
-/// у описателя (`research/27` §6.7, CS10).
+/// `WideGamutCompat-v4.icc` — a fixture next to the `group` tests: the Debian archive
+/// `icc-profiles-free_2.4.tar.xz` (SHA-256 334241ba…156da, the same as for the recipe profiles),
+/// the file `Compact-ICC-Profiles/profiles/WideGamutCompat-v4.icc`, 464 bytes, SHA-256
+/// e55573dbdc70e88e1b308f2b69700b198b61328c290dad94e55fa5a85030a1f0, without edits; licence CC0
+/// (`Compact-ICC-Profiles/license`, SHA-256 469d87b5…04d9). The same file — at the describer
+/// (`research/27` §6.7, CS10).
 pub(crate) fn wide() -> Space {
     Space::from_bytes(Arc::from(
         &include_bytes!("group/WideGamutCompat-v4.icc")[..],
@@ -56,7 +57,7 @@ pub(crate) fn wide() -> Space {
     .unwrap()
 }
 
-/// Строки TSV без комментариев, по столбцам.
+/// The TSV rows without comments, by columns.
 pub(crate) fn rows(text: &str) -> Vec<Vec<&str>> {
     text.lines()
         .filter(|l| !l.is_empty() && !l.starts_with('#'))

@@ -1,13 +1,13 @@
-//! Квантование S1-15 (бриф Р4, A2): пути C и T, серый путём C. Отношения — две формы
-//! одного правила `research/23` §5.3, §5.4; числа — строки §5.6 и §10 (выход эталона).
-//! Тесты S1-14 (путь K, кривая серого) — в `src/quant/tests.rs`.
+//! S1-15 quantization (brief R4, A2): paths C and T, gray by path C. The relations are two forms of
+//! one rule of `research/23` §5.3, §5.4; the numbers — rows of §5.6 and §10 (the reference output).
+//! The S1-14 tests (path K, the gray curve) — in `src/quant/tests.rs`.
 
 use ifpdf_color::Intent;
 use ifpdf_color::quant::{
     FRAC_MAX, cv, eight, frac_c, frac_t, gray_c, gray_k, gray_v, path_c, path_k, path_t, unit,
 };
 
-/// Вещественное из потока по §5.1 (как его читает gs; одно округление в 10·n + c).
+/// A real from a stream by §5.1 (as gs reads it; one rounding in 10·n + c).
 fn gs(token: &str) -> f32 {
     let (int, frac) = token.split_once('.').unwrap_or((token, ""));
     let whole = int.bytes().fold(0i32, |n, d| {
@@ -24,7 +24,7 @@ fn gs(token: &str) -> f32 {
     whole as f32 + n / d
 }
 
-/// Путь C в целых (§5.3 п. 3) = форма во float ⌊u′·32760/65535 + ½⌋ на всех u′.
+/// Path C in integers (§5.3 item 3) = the float form ⌊u′·32760/65535 + ½⌋ on all u′.
 #[test]
 fn path_c_integer_equals_float_form() {
     for u in 0..=u16::MAX {
@@ -33,7 +33,7 @@ fn path_c_integer_equals_float_form() {
     }
 }
 
-/// Точная формула пути T: ⌊t·32760 + ½⌋ дробью (t = m·2^e).
+/// The exact formula of path T: ⌊t·32760 + ½⌋ as a fraction (t = m·2^e).
 fn exact_t(t: f32) -> u16 {
     if t <= 0.0 {
         return 0;
@@ -51,13 +51,13 @@ fn exact_t(t: f32) -> u16 {
     // t = mantissa / 2^shift; ⌊t·32760 + ½⌋ = ⌊(2·mantissa·32760 + 2^shift) / 2^(shift+1)⌋.
     let shift = shift as u32;
     if shift >= 120 {
-        // t·32760 < 2^-80: меньше ½.
+        // t·32760 < 2^-80: less than ½.
         return 0;
     }
     ((2 * mantissa * 32760 + (1u128 << shift)) >> (shift + 1)) as u16
 }
 
-/// Путь T во f64 = точная формула (§5.4) на 65 536 узлах t = k/65535 и рядом с ними.
+/// Path T in f64 = the exact formula (§5.4) at the 65,536 nodes t = k/65535 and near them.
 #[test]
 fn path_t_f64_equals_exact_on_nodes() {
     for k in 0..=u16::MAX {
@@ -73,8 +73,8 @@ fn path_t_f64_equals_exact_on_nodes() {
     assert_eq!(frac_t(1.5), FRAC_MAX);
 }
 
-/// То же на всех f32 из [0, 1] (около 1,07·10⁹ значений) — в release:
-/// `cargo test --release -p ifpdf-color --test quant -- --ignored`.
+/// The same on all f32 of [0, 1] (about 1.07·10⁹ values) — in release: `cargo test --release -p
+/// ifpdf-color --test quant -- --ignored`.
 #[test]
 #[ignore]
 fn path_t_f64_equals_exact_on_all_floats() {
@@ -85,7 +85,7 @@ fn path_t_f64_equals_exact_on_all_floats() {
     }
 }
 
-/// Пути не убывают (§5.3, §5.4); концы: 0 → 0, 100 % → 65535.
+/// The paths do not decrease (§5.3, §5.4); the ends: 0 → 0, 100 % → 65535.
 #[test]
 fn paths_do_not_decrease() {
     for u in 1..=u16::MAX {
@@ -102,7 +102,7 @@ fn paths_do_not_decrease() {
     assert_eq!(cv(FRAC_MAX), 65535);
 }
 
-/// §5.6: где пути K, T и C расходятся (16 бит и 8 бит).
+/// §5.6: where paths K, T and C diverge (16 bit and 8 bit).
 #[test]
 fn table_5_6() {
     let rows = [
@@ -119,7 +119,7 @@ fn table_5_6() {
     }
     assert_eq!(unit(gs("0.003898680")), 255);
     assert_eq!(unit(gs("0.070321202")), 4608);
-    // 8 бит: 0 / 1 / 0 и 18 / 18 / 17.
+    // 8 bit: 0 / 1 / 0 and 18 / 18 / 17.
     assert_eq!(
         (
             eight(path_k(255)),
@@ -134,7 +134,7 @@ fn table_5_6() {
     );
 }
 
-/// §10, случаи T и S (путь T), A01–A04 (путь C через запасное DeviceCMYK, C = t).
+/// §10, cases T and S (path T), A01–A04 (path C through the DeviceCMYK alternate, C = t).
 #[test]
 fn cases_paths_t_and_c() {
     let t = [
@@ -162,8 +162,8 @@ fn cases_paths_t_and_c() {
     }
 }
 
-/// Серый путём C (§4.4 п. 3): запасное DeviceGray A05–A07, G20, G21 и база Indexed
-/// I09–I11, G22 (тон f32(b·(1/255)), §4.7).
+/// Gray by path C (§4.4 item 3): the DeviceGray alternate A05–A07, G20, G21 and the Indexed base
+/// I09–I11, G22 (the tint f32(b·(1/255)), §4.7).
 #[test]
 fn gray_path_c_cases() {
     use Intent::*;
@@ -189,8 +189,8 @@ fn gray_path_c_cases() {
     }
 }
 
-/// Серый путём C отличается от пути K той же кривой — отношение двух путей §4.4 п. 3:
-/// пути совпадают там, где совпадают frac пути K и пути C, и только там.
+/// Gray by path C differs from path K of the same curve — a relation of the two paths of §4.4 item
+/// 3: the paths coincide where frac of path K and path C coincide, and only there.
 #[test]
 fn gray_paths_share_curve() {
     for intent in [Intent::RelativeColorimetric, Intent::Perceptual] {

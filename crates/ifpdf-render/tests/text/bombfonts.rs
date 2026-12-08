@@ -1,10 +1,11 @@
-//! Шрифты бомб A8 и устойчивости A9 (бриф S1-18): правка таблиц sfnt, малый TrueType,
-//! байткод TrueType с циклом, CID-keyed CFF с большими INDEX. Байткод и таблицы — по
-//! спецификациям OpenType (`https://learn.microsoft.com/typography/opentype/spec/`:
-//! `otff`, `glyf`, `loca`, `maxp`, `tt_instructions`) и Adobe TN 5176 (CFF).
+//! The fonts of the A8 bombs and A9 robustness (brief S1-18): editing of the sfnt tables, a small
+//! TrueType, TrueType bytecode with a loop, CID-keyed CFF with large INDEX. The bytecode and the
+//! tables follow the OpenType specifications
+//! (`https://learn.microsoft.com/typography/opentype/spec/`: `otff`, `glyf`, `loca`, `maxp`,
+//! `tt_instructions`) and Adobe TN 5176 (CFF).
 #![allow(dead_code)]
 
-/// Таблицы sfnt по каталогу: (тег, байты).
+/// The sfnt tables by the directory: (tag, bytes).
 pub fn tables(data: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
     let u16_at = |at: usize| u16::from_be_bytes([data[at], data[at + 1]]);
     let u32_at =
@@ -20,7 +21,7 @@ pub fn tables(data: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
         .collect()
 }
 
-/// Сборка sfnt (TrueType, 0x00010000): каталог по тегам, таблицы с выравниванием 4.
+/// Assembly of an sfnt (TrueType, 0x00010000): the directory by tags, the tables aligned to 4.
 pub fn assemble(tables: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
     let mut tables = tables.to_vec();
     tables.sort_by_key(|(tag, _)| *tag);
@@ -59,7 +60,7 @@ pub fn assemble(tables: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
     out
 }
 
-/// Таблица `tag` заменена (или добавлена).
+/// The table `tag` is replaced (or added).
 pub fn with_table(data: &[u8], tag: &[u8; 4], bytes: Vec<u8>) -> Vec<u8> {
     let mut all: Vec<([u8; 4], Vec<u8>)> =
         tables(data).into_iter().filter(|(t, _)| t != tag).collect();
@@ -67,11 +68,11 @@ pub fn with_table(data: &[u8], tag: &[u8; 4], bytes: Vec<u8>) -> Vec<u8> {
     assemble(&all)
 }
 
-/// `fpgm` с деревом вызовов (FreeType 2.15.0 ограничивает обратные переходы и
-/// `LOOPCALL` числом точек и `cvt`, `ttinterp.c`, а `CALL` — нет): функция 0 — 50 пар
-/// `PUSHB[0] 0`, `POP`; функция k = 1…3 — 10 пар `PUSHB[0] k − 1`, `CALL`; функция 4 —
-/// `top` вызовов функции 3. Опкодов одного вызова функции 4 (с `ENDF`): 101 у функции 0,
-/// 1 031, 10 331, 103 331 у 1–3, у 4 — `top` × 103 333 + 1; с [`CALL_ROOT`] — ещё 2.
+/// `fpgm` with a call tree (FreeType 2.15.0 limits backward jumps and `LOOPCALL` by the number of
+/// points and `cvt`, `ttinterp.c`, and `CALL` it does not): function 0 is 50 pairs `PUSHB[0] 0`,
+/// `POP`; function k = 1…3 is 10 pairs `PUSHB[0] k − 1`, `CALL`; function 4 is `top` calls of
+/// function 3. The opcodes of one call of function 4 (with `ENDF`): 101 for function 0, 1 031, 10
+/// 331, 103 331 for 1–3, for 4 it is `top` × 103 333 + 1; with [`CALL_ROOT`] 2 more.
 pub fn call_tree(top: u8) -> Vec<u8> {
     let mut code = Vec::new();
     for k in 0u8..5 {
@@ -94,16 +95,15 @@ pub fn call_tree(top: u8) -> Vec<u8> {
     code
 }
 
-/// Опкодов прогона [`CALL_ROOT`] при `top` вызовах функции 3.
+/// The opcodes of the run [`CALL_ROOT`] at `top` calls of function 3.
 pub fn call_tree_opcodes(top: u64) -> u64 {
     top * 103_333 + 1 + 2
 }
 
-/// Вызов корня дерева: `PUSHB[0] 4`, `CALL`.
+/// A call of the tree root: `PUSHB[0] 4`, `CALL`.
 pub const CALL_ROOT: [u8; 3] = [0xB0, 4, 0x2B];
 
-/// Глифы `glyf` по `loca` (формат из `head`).
-/// Таблицы sfnt: тег и байты.
+/// The `glyf` glyphs by `loca` (the format from `head`). The sfnt tables: tag and bytes.
 type Tables = Vec<([u8; 4], Vec<u8>)>;
 
 fn glyphs(data: &[u8]) -> (Vec<Vec<u8>>, Tables) {
@@ -134,7 +134,7 @@ fn glyphs(data: &[u8]) -> (Vec<Vec<u8>>, Tables) {
     (glyphs, all)
 }
 
-/// sfnt с новыми глифами: `glyf`, `loca` (длинный формат), `head`, `maxp.numGlyphs`.
+/// An sfnt with new glyphs: `glyf`, `loca` (long format), `head`, `maxp.numGlyphs`.
 fn with_glyphs(all: Vec<([u8; 4], Vec<u8>)>, glyphs: &[Vec<u8>]) -> Vec<u8> {
     let mut glyf = Vec::new();
     let mut loca = Vec::new();
@@ -161,7 +161,7 @@ fn with_glyphs(all: Vec<([u8; 4], Vec<u8>)>, glyphs: &[Vec<u8>]) -> Vec<u8> {
     assemble(&out)
 }
 
-/// Простой глиф с другими инструкциями; составной и пустой — как есть.
+/// A simple glyph with other instructions; a composite and an empty one are as they are.
 fn reprogram(glyph: &[u8], program: &[u8]) -> Vec<u8> {
     if glyph.len() < 10 || i16::from_be_bytes([glyph[0], glyph[1]]) < 0 {
         return glyph.to_vec();
@@ -176,9 +176,9 @@ fn reprogram(glyph: &[u8], program: &[u8]) -> Vec<u8> {
     out
 }
 
-/// TrueType, у которого `fpgm` — дерево вызовов [`call_tree`] с `top` вызовами у
-/// корня, а `prep` и все простые глифы зовут корень (бомба A8: «глиф и `prep` с циклом
-/// до 10⁶ опкодов»). `maxp`: стек, функции и размер инструкций — с запасом.
+/// A TrueType whose `fpgm` is the call tree [`call_tree`] with `top` calls at the root, and `prep`
+/// and all simple glyphs call the root (the A8 bomb: 'a glyph and `prep` with a loop of up to 10⁶
+/// opcodes'). `maxp`: the stack, functions and the size of instructions are given with a margin.
 pub fn looping(data: &[u8], top: u8) -> Vec<u8> {
     let (glyphs, all) = glyphs(data);
     let glyphs: Vec<Vec<u8>> = glyphs.iter().map(|g| reprogram(g, &CALL_ROOT)).collect();
@@ -202,16 +202,16 @@ pub fn looping(data: &[u8], top: u8) -> Vec<u8> {
     with_glyphs(all, &glyphs)
 }
 
-/// Как [`looping`], и глиф `gid` — составной из `parts` ссылок на глиф `part` (у каждой
-/// части свой прогон байткода, бриф A8).
+/// As [`looping`], and the glyph `gid` is a composite of `parts` references to the glyph `part`
+/// (each part has its own run of bytecode, brief A8).
 pub fn composite(data: &[u8], top: u8, gid: usize, part: u16, parts: usize) -> Vec<u8> {
     let looped = looping(data, top);
     let (mut glyphs, all) = glyphs(&looped);
     let mut g = Vec::new();
     g.extend_from_slice(&(-1i16).to_be_bytes());
-    g.extend_from_slice(&[0, 0, 0, 0, 0x03, 0xE8, 0x03, 0xE8]); // рамка 0 0 1000 1000
+    g.extend_from_slice(&[0, 0, 0, 0, 0x03, 0xE8, 0x03, 0xE8]); // box 0 0 1000 1000
     for k in 0..parts {
-        // ARG_1_AND_2_ARE_WORDS | ARGS_ARE_XY_VALUES | MORE_COMPONENTS (кроме последней).
+        // ARG_1_AND_2_ARE_WORDS | ARGS_ARE_XY_VALUES | MORE_COMPONENTS (except the last one).
         let more = if k + 1 < parts { 0x0020 } else { 0 };
         g.extend_from_slice(&(0x0003u16 | more).to_be_bytes());
         g.extend_from_slice(&part.to_be_bytes());
@@ -233,7 +233,7 @@ pub fn composite(data: &[u8], top: u8, gid: usize, part: u16, parts: usize) -> V
     with_glyphs(all, &glyphs)
 }
 
-/// `maxp` 1.0 со всеми полями 65 535 (бриф A8).
+/// `maxp` 1.0 with all fields 65 535 (brief A8).
 pub fn maxp_all_max(data: &[u8]) -> Vec<u8> {
     let mut maxp = 0x0001_0000u32.to_be_bytes().to_vec();
     for _ in 0..14 {
@@ -242,8 +242,8 @@ pub fn maxp_all_max(data: &[u8]) -> Vec<u8> {
     with_table(data, b"maxp", maxp)
 }
 
-/// Малый TrueType (≈ 0,5 КиБ): глиф 0 пустой, глиф 1 — квадрат, код 65 подтаблицы (1,0)
-/// формата 0 — глиф 1; без байткода. Для страниц со множеством программ.
+/// A small TrueType (≈ 0.5 KiB): glyph 0 is empty, glyph 1 is a square, code 65 of the subtable
+/// (1,0) of format 0 is glyph 1; no bytecode. For pages with many programs.
 pub fn tiny_truetype() -> Vec<u8> {
     let be16 = |v: i32| (v as u16).to_be_bytes();
     let mut head = Vec::new();
@@ -260,7 +260,7 @@ pub fn tiny_truetype() -> Vec<u8> {
     head.extend_from_slice(&be16(0)); // macStyle
     head.extend_from_slice(&be16(8)); // lowestRecPPEM
     head.extend_from_slice(&be16(2)); // fontDirectionHint
-    head.extend_from_slice(&be16(1)); // indexToLocFormat: длинный
+    head.extend_from_slice(&be16(1)); // indexToLocFormat: long
     head.extend_from_slice(&be16(0)); // glyphDataFormat
     let mut hhea = 0x0001_0000u32.to_be_bytes().to_vec();
     for v in [800, -200, 0, 1000, 0, 0, 1000, 1, 0, 0, 0, 0, 0, 0, 0, 2] {
@@ -275,10 +275,10 @@ pub fn tiny_truetype() -> Vec<u8> {
         hmtx.extend_from_slice(&be16(advance));
         hmtx.extend_from_slice(&be16(lsb));
     }
-    // Квадрат (100, 0)–(900, 800): точки на кривой, приращения int16.
+    // The square (100, 0)–(900, 800): on-curve points, int16 deltas.
     let mut square = Vec::new();
     for v in [1, 100, 0, 900, 800, 3, 0] {
-        square.extend_from_slice(&be16(v)); // контуров, рамка, конец контура, инструкций
+        square.extend_from_slice(&be16(v)); // contours, box, end of contour, instructions
     }
     square.extend_from_slice(&[1, 1, 1, 1]);
     for v in [100, 800, 0, -800, 0, 0, 800, 0] {
@@ -294,7 +294,7 @@ pub fn tiny_truetype() -> Vec<u8> {
     }
     cmap.extend_from_slice(&12u32.to_be_bytes());
     for v in [0, 262, 0] {
-        cmap.extend_from_slice(&be16(v)); // формат 0, длина, язык
+        cmap.extend_from_slice(&be16(v)); // format 0, length, language
     }
     let mut ids = [0u8; 256];
     ids[65] = 1;
@@ -313,13 +313,13 @@ pub fn tiny_truetype() -> Vec<u8> {
     ])
 }
 
-/// Число CFF (TN 5176, табл. 3): всегда 5 байт (оператор 29).
+/// A CFF number (TN 5176, table 3): always 5 bytes (operator 29).
 fn int5(out: &mut Vec<u8>, v: i32) {
     out.push(29);
     out.extend_from_slice(&v.to_be_bytes());
 }
 
-/// INDEX CFF с `offSize` 4.
+/// A CFF INDEX with `offSize` 4.
 fn index(items: &[Vec<u8>]) -> Vec<u8> {
     let mut out = (items.len() as u16).to_be_bytes().to_vec();
     if items.is_empty() {
@@ -338,9 +338,9 @@ fn index(items: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// CID-keyed CFF (TN 5176) с `glyphs` глифами (глиф 0 пустой, прочие — квадрат), одним
-/// Font DICT и локальными и глобальными подпрограммами по `subrs` штук. `beyond` —
-/// последнее смещение INDEX `CharStrings` за концом данных (битая программа).
+/// A CID-keyed CFF (TN 5176) with `glyphs` glyphs (glyph 0 is empty, the others are a square), one
+/// Font DICT and `subrs` local and `subrs` global subroutines each. `beyond` is the last offset of
+/// the `CharStrings` INDEX beyond the end of the data (a broken program).
 pub fn cid_cff(glyphs: u16, subrs: usize, beyond: bool) -> Vec<u8> {
     let square: Vec<u8> = vec![
         239, 239, 21, // 100 100 rmoveto
@@ -356,11 +356,11 @@ pub fn cid_cff(glyphs: u16, subrs: usize, beyond: bool) -> Vec<u8> {
     let name = index(&[b"PdfeTestCid".to_vec()]);
     let strings = index(&[b"Adobe".to_vec(), b"Identity".to_vec()]);
     let global = index(&subr);
-    // charset формата 2: CID 1…glyphs−1 одним отрезком.
+    // A charset of format 2: CID 1…glyphs−1 as one range.
     let mut charset = vec![2];
     charset.extend_from_slice(&1u16.to_be_bytes());
     charset.extend_from_slice(&(glyphs.saturating_sub(2)).to_be_bytes());
-    // FDSelect формата 3: все глифы — FD 0.
+    // FDSelect of format 3: all glyphs are FD 0.
     let mut fdselect = vec![3];
     fdselect.extend_from_slice(&1u16.to_be_bytes());
     fdselect.extend_from_slice(&0u16.to_be_bytes());
@@ -368,18 +368,18 @@ pub fn cid_cff(glyphs: u16, subrs: usize, beyond: bool) -> Vec<u8> {
     fdselect.extend_from_slice(&glyphs.to_be_bytes());
     let mut chars = index(&charstrings);
     if beyond && glyphs > 0 {
-        // Последнее смещение — за концом данных.
+        // The last offset is beyond the end of the data.
         let last = 3 + 4 * usize::from(glyphs);
         chars[last..last + 4].copy_from_slice(&u32::MAX.to_be_bytes());
     }
     let local = index(&subr);
-    // Private: defaultWidthX 0; Subrs — сразу за Private.
+    // Private: defaultWidthX 0; Subrs right after Private.
     let private_len = 2 + 6;
     let mut private = vec![139, 20];
     int5(&mut private, private_len);
     private.push(19); // Subrs
-    // Раскладка: заголовок, Name, Top DICT INDEX, String, Global Subr, charset,
-    // FDSelect, CharStrings, FDArray, Private, Local Subrs. Top DICT — постоянной длины.
+    // Layout: header, Name, Top DICT INDEX, String, Global Subr, charset, FDSelect, CharStrings,
+    // FDArray, Private, Local Subrs. The Top DICT has a constant length.
     let top_len = {
         let mut probe = Vec::new();
         top(&mut probe, 0, 0, 0, 0, glyphs);
@@ -441,7 +441,7 @@ fn top(out: &mut Vec<u8>, charset: i32, fdselect: i32, chars: i32, fdarray: i32,
     out.extend_from_slice(&[12, 36]); // FDArray
 }
 
-/// Глиф кода `code` по подтаблице `cmap` (3,1) формата 4 (OpenType, `cmap`).
+/// The glyph of the code `code` by the `cmap` subtable (3,1) of format 4 (OpenType, `cmap`).
 pub fn gid_of(data: &[u8], code: u16) -> u16 {
     let all = tables(data);
     let cmap = &all.iter().find(|(t, _)| t == b"cmap").expect("cmap").1;
@@ -453,7 +453,7 @@ pub fn gid_of(data: &[u8], code: u16) -> u16 {
         .find(|&rec| (u16_at(rec), u16_at(rec + 2)) == (3, 1))
         .map(|rec| u32_at(rec + 4) as usize)
         .expect("(3,1)");
-    assert_eq!(u16_at(sub), 4, "формат 4");
+    assert_eq!(u16_at(sub), 4, "format 4");
     let segs = usize::from(u16_at(sub + 6)) / 2;
     let ends = sub + 14;
     let starts = ends + 2 * segs + 2;

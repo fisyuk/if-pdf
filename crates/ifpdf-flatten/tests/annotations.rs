@@ -1,6 +1,7 @@
-//! Аннотации на несводимой странице (бриф S1-59, П1а, шаги 2–3; Т2, Т10, Т15): потоки вида,
-//! которые рендер не рисует, судятся по наличию ключей; ненарисованная прозрачная снимается,
-//! кроме Widget, Popup и скрытой слоем; оставленные нейтрализуются.
+//! Annotations on a page not to flatten (brief S1-59, P1a, steps 2–3; T2, T10, T15): appearance
+//! streams that the renderer does not draw are judged by the presence of keys; a not-drawn
+//! transparent one is removed, except Widget, Popup and one hidden by a layer; the kept ones are
+//! neutralized.
 mod common;
 
 use common::{form, id, limits, neutralized, obj, open, single};
@@ -26,12 +27,12 @@ fn codes(report: &Report) -> Vec<&'static str> {
     report.warnings.iter().map(|w| w.code).collect()
 }
 
-/// `/Annots` первой страницы выхода.
+/// `/Annots` of the first output page.
 fn annots(doc: &Document) -> Option<Vec<Object>> {
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page is readable");
     match page.dict().get(b"Annots")? {
         Object::Array(items) => Some(items.clone()),
-        Object::Ref(target) => match &doc.get(*target).expect("чтение")?.body {
+        Object::Ref(target) => match &doc.get(*target).expect("reading")?.body {
             Body::Object(Object::Array(items)) => Some(items.clone()),
             _ => None,
         },
@@ -58,7 +59,8 @@ fn keys(report: &Report) -> Vec<(u32, String)> {
 
 #[test]
 fn transparent_down_view_is_neutralized_with_warning() {
-    // Q.2: все потоки вида; `/D` рендер не рисует — по наличию (Т10), нейтрализуется.
+    // Q.2: all appearance streams; the renderer does not draw `/D` — by presence (T10),
+    // neutralized.
     let objects = single(
         "",
         "/Annots [5 0 R]",
@@ -71,7 +73,7 @@ fn transparent_down_view_is_neutralized_with_warning() {
             alpha(),
         ],
     );
-    let detection = detect(&open(&objects), 0, &limits()).expect("обнаружение");
+    let detection = detect(&open(&objects), 0, &limits()).expect("detection");
     assert!(!detection.transparent());
     let annotation = &detection.annotations[0];
     assert!(annotation.drawn && !annotation.drawn_transparent);
@@ -84,8 +86,8 @@ fn transparent_down_view_is_neutralized_with_warning() {
 
 #[test]
 fn unprinted_transparent_annotation_is_dropped_with_its_popup() {
-    // Т10: ненарисованная с прозрачным видом снимается; всплывающая — вместе с ней
-    // (`remove_annotation`); прочие остаются.
+    // T10: a not-drawn one with a transparent appearance is removed; a popup — together with it
+    // (`remove_annotation`); the others stay.
     let objects = single(
         "",
         "/Annots [5 0 R 9 0 R 10 0 R]",
@@ -122,7 +124,7 @@ fn unprinted_transparent_annotation_is_dropped_with_its_popup() {
         codes(&report),
         vec![error::ANNOTATION_DROPPED, error::ANNOTATION_DROPPED]
     );
-    // Ревью диффа П1а, М3: у всплывающей — свой текст (вид у неё не прозрачен).
+    // Diff review of P1a, M3: a popup has its own text (its appearance is not transparent).
     let texts: Vec<&str> = report.warnings.iter().map(|w| w.text.as_str()).collect();
     assert!(texts[0].contains("appearance is transparent"), "{texts:?}");
     assert!(
@@ -167,8 +169,8 @@ fn unprinted_direct_annotation_is_dropped() {
 
 #[test]
 fn unprinted_widget_and_popup_stay_neutralized() {
-    // Т10: Widget (поле `/AcroForm`) и Popup (`/Popup` родителя) не снимаются, их вид
-    // нейтрализуется; `/AcroForm /DR` — тоже.
+    // T10: Widget (an `/AcroForm` field) and Popup (`/Popup` of the parent) are not removed, their
+    // appearance is neutralized; `/AcroForm /DR` — too.
     let objects = single(
         "/AcroForm << /Fields [5 0 R] /DR << /ExtGState << /D 9 0 R >> >> >>",
         "/Annots [5 0 R 7 0 R 10 0 R]",
@@ -207,7 +209,8 @@ fn unprinted_widget_and_popup_stay_neutralized() {
 
 #[test]
 fn annotation_hidden_by_layer_stays_neutralized() {
-    // Т15: печатная, скрытая выключенным слоем `/OC`, остаётся; вид нейтрализуется.
+    // T15: a printed one, hidden by a switched-off layer `/OC`, stays; the appearance is
+    // neutralized.
     let objects = single(
         "/OCProperties << /OCGs [9 0 R] /D << /OFF [9 0 R] >> >>",
         "/Annots [5 0 R]",
@@ -223,7 +226,7 @@ fn annotation_hidden_by_layer_stays_neutralized() {
             obj("<< /Type /OCG /Name (L) >>"),
         ],
     );
-    let detection = detect(&open(&objects), 0, &limits()).expect("обнаружение");
+    let detection = detect(&open(&objects), 0, &limits()).expect("detection");
     let annotation = &detection.annotations[0];
     assert!(!annotation.drawn && annotation.layer_hidden);
     assert_eq!(annotation.other_transparent, vec![id(6)]);
@@ -256,8 +259,9 @@ fn unused_state_in_kept_view_is_neutralized() {
 
 #[test]
 fn annotation_without_view_keys_warn() {
-    // Т2: ключи словаря аннотации без вида — нейтрализуются с `flatten.annotation_view`.
-    // Непечатная: вид без `/AP` рендер ещё не строит (R11+), (а′) иначе не проверить.
+    // T2: keys of an annotation dictionary without an appearance — neutralized with
+    // `flatten.annotation_view`. Not printed: an appearance without `/AP` is not yet built by the
+    // renderer (R11+), (a′) cannot be checked otherwise.
     let objects = single(
         "",
         "/Annots [5 0 R]",
@@ -276,7 +280,7 @@ fn annotation_without_view_keys_warn() {
 
 #[test]
 fn direct_annotation_is_neutralized_in_its_holder() {
-    // Прямой словарь в `/Annots` правится в держателе — словаре страницы (API П1а).
+    // A direct dictionary in `/Annots` is edited in the holder — the page dictionary (P1a API).
     let objects = single(
         "",
         "/Annots [<< /Type /Annot /Subtype /Square /Rect [10 10 50 50] /F 4 /CA 0.5 \
@@ -290,16 +294,16 @@ fn direct_annotation_is_neutralized_in_its_holder() {
         panic!("/Annots");
     };
     let Some(Object::Dict(dict)) = items.first() else {
-        panic!("прямой словарь");
+        panic!("direct dictionary");
     };
     assert_eq!(dict.get(b"CA"), Some(&Object::Int(1)));
 }
 
 #[test]
 fn direct_annotation_in_rewritten_indirect_annots_is_held_by_page() {
-    // Ревью диффа П1а, Ср2: снятие переписывает косвенный `/Annots` прямым массивом в
-    // словаре страницы (как `remove_annotation`) — правка прямого словаря аннотации
-    // оказывается там, держатель в `neutralized` — страница, а не срезанный массив.
+    // Diff review of P1a, Sr2: removal rewrites an indirect `/Annots` into a direct array in the
+    // page dictionary (as `remove_annotation`) — the edit of a direct annotation dictionary lands
+    // there, the holder in `neutralized` is the page, not the cut-off array.
     let objects = single(
         "",
         "/Annots 5 0 R",
@@ -328,19 +332,16 @@ fn direct_annotation_in_rewritten_indirect_annots_is_held_by_page() {
             id: Some(id(7))
         }]
     );
-    let page = output
-        .page(1)
-        .expect("страница")
-        .expect("страница читается");
+    let page = output.page(1).expect("page").expect("the page is readable");
     let Some(Object::Array(items)) = page.dict().get(b"Annots") else {
-        panic!("прямой /Annots");
+        panic!("direct /Annots");
     };
     let [Object::Dict(dict)] = items.as_slice() else {
-        panic!("одна прямая аннотация: {items:?}");
+        panic!("one direct annotation: {items:?}");
     };
     assert_eq!(dict.get(b"CA"), Some(&Object::Int(1)));
     assert!(
-        output.get(id(5)).expect("чтение").is_none(),
-        "массив срезан"
+        output.get(id(5)).expect("reading").is_none(),
+        "the array is cut"
     );
 }

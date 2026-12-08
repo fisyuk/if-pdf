@@ -1,5 +1,5 @@
-//! Случаи A3 S1-17: таблица `research/24` §9 (страницы по описанию «Как читать») и
-//! семейства с зерном (`families.rs`).
+//! The A3 cases of S1-17: the table of `research/24` §9 (pages by the description 'How to read')
+//! and the families with a seed (`families.rs`).
 #![allow(dead_code)]
 
 #[path = "decoders.rs"]
@@ -9,19 +9,20 @@ mod families;
 
 use super::common::{Pdf, fmt, stream};
 
-/// Ожидание обычного режима.
+/// The expectation of the normal mode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Expect {
-    /// «Совпал» с gs.
+    /// 'Matched' with gs.
     Match,
-    /// Вид Г: обычный режим — `NotReady` «Илья», «черновик» — «совпал».
+    /// Kind G: the normal mode — `NotReady` 'Ilya', the 'draft' — 'matched'.
     Repair,
-    /// `NotReady` с меткой задачи.
+    /// `NotReady` with a task label.
     NotReady(&'static str),
-    /// По стандарту там, где gs ему противоречит (решение 2026-11-29 «стандарт сильнее
-    /// gs»; как `Expect::StandardAs` у `tests/color.rs`): свой растр и `pdf.by_standard`;
-    /// эталон gs страницы от своего отличается (известное расхождение), эталон gs на
-    /// двойнике [`Case::gs_pdf`] — совпадает побайтно. Строка — пункт ISO 32000-1.
+    /// By the standard where gs contradicts it (decision of 2026-11-29 'the standard is stronger
+    /// than gs'; as `Expect::StandardAs` of `tests/color.rs`): the own raster and
+    /// `pdf.by_standard`; the gs reference of the page differs from the own (a known discrepancy),
+    /// the gs reference on the twin [`Case::gs_pdf`] matches byte for byte. The row — a clause of
+    /// ISO 32000-1.
     StandardAs(&'static str),
 }
 
@@ -30,52 +31,53 @@ pub struct Case {
     pub pdf: Vec<u8>,
     pub dpis: Vec<u32>,
     pub expect: Expect,
-    /// Есть `/Interpolate`: свой растр сверяется ещё классом «плавный цвет» (Р14).
+    /// There is `/Interpolate`: the own raster is additionally compared by the 'smooth colour'
+    /// class (R14).
     pub smooth: bool,
-    /// JPX `colr` 16 (Р11): на `tiffsep` — «округление», на `psdcmyk16` — «расхождение»
-    /// с `real_maxd` ≤ 257; в файле — свой хеш с приставкой `close:`.
+    /// JPX `colr` 16 (R11): on `tiffsep` — 'rounding', on `psdcmyk16` — 'discrepancy' with
+    /// `real_maxd` ≤ 257; the file holds the own hash with the prefix `close:`.
     pub close: bool,
-    /// Случай зерна `PDFE_RENDER_SEED` («Г-seed…»): только сверка с gs, строк в файле нет
-    /// (ревью диффа части 3, п. 8).
+    /// A seed case `PDFE_RENDER_SEED` ('G-seed…'): only comparison with gs, no rows in the file
+    /// (diff review of part 3, item 8).
     pub gs_only: bool,
-    /// Равносильный вход для gs (решение 2026-11-29 «стандарт сильнее gs»): там, где gs
-    /// противоречит стандарту, gs рисует файл, на котором стандарт и gs дают одно, — свой
-    /// растр исходного входа сверяется с его эталоном побайтно.
+    /// An equivalent input for gs (decision of 2026-11-29 'the standard is stronger than gs'):
+    /// where gs contradicts the standard, gs draws a file on which the standard and gs give the
+    /// same — the own raster of the original input is compared with its reference byte for byte.
     pub gs_pdf: Option<Vec<u8>>,
-    /// Причина, по которой равносильного входа нет: случай рисуется по стандарту, gs
-    /// может отличаться — тогда в файле свой хеш с приставкой `std:`; стандарт проверяют
-    /// тесты крейтов (`measurements.md`, «Правила по замеру gs против стандарта»).
+    /// The reason why there is no equivalent input: the case is drawn by the standard, gs may
+    /// differ — then the file holds the own hash with the prefix `std:`; the standard is checked by
+    /// the crates' tests (`measurements.md`, 'Rules by the gs measurement against the standard').
     pub standard: Option<&'static str>,
 }
 
-/// Разрешения страниц до 100 × 100 pt (бриф A3).
+/// Resolutions of pages up to 100 × 100 pt (brief A3).
 pub const DPIS: [u32; 4] = [72, 150, 300, 600];
 
-/// `Spot1` (`research/24` §9, «Как читать»).
+/// `Spot1` (`research/24` §9, 'How to read').
 pub const SPOT1: &str = "[/Separation /Spot1 /DeviceCMYK << /FunctionType 2 /Domain [0 1] \
                          /C0 [0 0 0 0] /C1 [0 0 1 0] /N 1 >>]";
 
-/// DeviceN [Cyan Spot1] с функцией Type 4 `{pop pop 0 0 0 0}` (объект 7).
+/// DeviceN [Cyan Spot1] with a Type 4 function `{pop pop 0 0 0 0}` (object 7).
 pub const DEVICEN: &str = "[/DeviceN [/Cyan /Spot1] /DeviceCMYK 7 0 R]";
 
-/// Страница с одним изображением: `q <cm> cm /Im0 Do Q` после `pre`.
+/// A page with one image: `q <cm> cm /Im0 Do Q` after `pre`.
 #[derive(Clone, Debug)]
 pub struct Page {
     pub mb: String,
     pub pre: String,
     pub cm: String,
-    /// Ключи словаря изображения (без `/Type /XObject /Subtype /Image`).
+    /// The image dictionary keys (without `/Type /XObject /Subtype /Image`).
     pub dict: String,
     pub data: Vec<u8>,
-    /// Поток `/Mask` (объект 6): словарь и данные.
+    /// The `/Mask` stream (object 6): the dictionary and the data.
     pub mask: Option<(String, Vec<u8>)>,
-    /// Встроенное изображение вместо XObject.
+    /// An inline image instead of an XObject.
     pub inline: bool,
-    /// Свои объекты с номера 8.
+    /// Own objects from number 8.
     pub extra: Vec<Vec<u8>>,
-    /// Вызовов `Do` (у бомб и семейств — больше одного).
+    /// The `Do` calls (for bombs and families — more than one).
     pub draws: usize,
-    /// Операторы после рисования (не у встроенного).
+    /// The operators after drawing (not for an inline one).
     pub post: String,
 }
 
@@ -161,7 +163,7 @@ impl Page {
     }
 }
 
-/// Байты из hex через пробел и «/».
+/// Bytes from hex separated by a space and '/'.
 pub fn h(text: &str) -> Vec<u8> {
     text.split([' ', '/'])
         .filter(|t| !t.is_empty())
@@ -173,7 +175,7 @@ pub fn h(text: &str) -> Vec<u8> {
         .collect()
 }
 
-/// Биты строк «010/101/010» — по байтам с выравниванием строки.
+/// The bits of rows '010/101/010' — by bytes with row alignment.
 pub fn bits(rows: &str) -> Vec<u8> {
     let mut out = Vec::new();
     for row in rows.split('/') {
@@ -189,7 +191,7 @@ pub fn bits(rows: &str) -> Vec<u8> {
     out
 }
 
-/// Упаковка отсчётов `values` по `bpc` бит со строками ширины `w` (выравнивание строки).
+/// Packing of the `values` samples by `bpc` bits with rows of width `w` (row alignment).
 pub fn pack(values: &[u32], bpc: u32, w: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for row in values.chunks(w.max(1)) {
@@ -215,7 +217,7 @@ pub fn pack(values: &[u32], bpc: u32, w: usize) -> Vec<u8> {
     out
 }
 
-/// cm поворот `deg`° масштаб `s`, сдвиг (tx ty).
+/// cm rotation `deg`° scale `s`, shift (tx ty).
 pub fn rot(deg: f64, s: f64, tx: f64, ty: f64) -> String {
     let (sin, cos) = deg.to_radians().sin_cos();
     format!(
@@ -241,7 +243,7 @@ fn stencil(w: u32, h: u32) -> String {
     format!("/Width {w} /Height {h} /ImageMask true")
 }
 
-/// CMYK-отсчёты с K = `k` и C = M = Y = 0.
+/// CMYK samples with K = `k` and C = M = Y = 0.
 fn k_only(k: &[u8]) -> Vec<u8> {
     k.iter().flat_map(|&v| [0, 0, 0, v]).collect()
 }
@@ -260,12 +262,12 @@ fn indexed(hival: u32, table: &str) -> String {
 }
 
 const K1: &str = "0 0 0 1 k";
-/// Причина «по стандарту» у `/Decode` при `/Interpolate` (I24–I27).
+/// The 'by the standard' reason for `/Decode` with `/Interpolate` (I24–I27).
 const STD_INTERP: &str =
     "/Decode у выхода фильтра: фильтр gs не перестановочен с /Decode, равносильного входа нет";
-/// Неготовое R7+ (S1-17).
+/// A not-ready R7+ (S1-17).
 const R7: Expect = Expect::NotReady("R7+ (S1-17)");
-/// Индекс K `0A 32 5A 82` (§9 X1).
+/// The K index `0A 32 5A 82` (§9 X1).
 const IDX: &str = "0000000A 00000032 0000005A 00000082";
 
 struct Table(Vec<Case>);
@@ -295,8 +297,8 @@ impl Table {
         self.0.last_mut().unwrap()
     }
 
-    /// Случай при разрешениях `DPIS`, кроме `other`: при `other` — `NotReady` «R7+»
-    /// (у `ImageMask` с `/Interpolate` при 2 < s < 4 — уменьшение маски 4w × 4h, Р9).
+    /// A case at the resolutions `DPIS`, except `other`: at `other` — `NotReady` 'R7+' (for an
+    /// `ImageMask` with `/Interpolate` at 2 < s < 4 — a 4w × 4h mask reduction, R9).
     fn split(&mut self, name: &str, page: Page, other: u32) {
         let rest: Vec<u32> = DPIS.iter().copied().filter(|&d| d != other).collect();
         self.push_at(name, page.clone(), Expect::Match, &rest);
@@ -304,13 +306,13 @@ impl Table {
     }
 }
 
-/// Таблица `research/24` §9 (без K1–K11 и K22–K26: декодеры — у семейства Д).
+/// The table of `research/24` §9 (without K1–K11 and K22–K26: the decoders — in family D).
 pub fn table9() -> Vec<Case> {
     let mut t = Table(Vec::new());
     let g8 = |w, h| gray(w, h, 8);
     let c8 = |w, h| cmyk(w, h, 8);
     let sh = "2 0 0 1 0.5 0";
-    // A — правило границы и DDA.
+    // A — the boundary rule and DDA.
     t.add("A1", page("3×1", sh, &g8(2, 1), &h("40 C0")));
     t.add("A2", page("3×1", sh, &c8(2, 1), &k_only(&h("40 C0"))));
     t.add("A3", page("3×1", sh, &gray(2, 1, 16), &h("4000 C000")));
@@ -419,7 +421,7 @@ pub fn table9() -> Vec<Case> {
         "A32",
         page("3×1", "2.0078125 0 0 1 0.5 0", &g8(2, 1), &h("40 C0")),
     );
-    // B — тонкие изображения и подгонка.
+    // B — thin images and fitting.
     t.add(
         "B1",
         page("2×2", "0.4 0 0 0.4 0.1 0.1", &g8(1, 1), &h("00")),
@@ -494,7 +496,7 @@ pub fn table9() -> Vec<Case> {
         )
         .mask(&stencil(1, 4), &bits("0/0/0/0")),
     );
-    // R — повороты и наклон.
+    // R — rotations and slant.
     let r = h("20 60 A0 E0");
     t.add("R1", page("2×2", "0 2 -2 0 2 0", &g8(2, 2), &r));
     t.add("R2", page("2×2", "-2 0 0 -2 2 2", &g8(2, 2), &r));
@@ -531,7 +533,7 @@ pub fn table9() -> Vec<Case> {
         page("2×2", &rot(89.999, 2.0, 2.0, 0.0), &g8(2, 2), &r),
     );
     t.add("R12", page("2×2", "0 2 2 0 0 0", &g8(2, 2), &r));
-    // V — значения.
+    // V — values.
     let one = "1 0 0 1 0 0";
     t.add("V1", page("1×1", one, &g8(1, 1), &h("80")));
     t.add(
@@ -547,8 +549,8 @@ pub fn table9() -> Vec<Case> {
             &h("80"),
         ),
     );
-    // Число вне области — ближайшее допустимое (ISO 32000-1 §8.9.5.2): V4 f = −0,1 → 0,
-    // V5 f = 1,05 → 1; у gs — заворот (K 19, F3). Равносильно — тот же отсчёт без /Decode.
+    // A value outside the range — the nearest allowed (ISO 32000-1 §8.9.5.2): V4 f = −0.1 → 0, V5 f
+    // = 1.05 → 1; gs wraps around (K 19, F3). Equivalent — the same sample without /Decode.
     t.add(
         "V4",
         page(
@@ -579,8 +581,8 @@ pub fn table9() -> Vec<Case> {
             &k_only(&h("0C")),
         ),
     );
-    // V7: K = 0,25 + 248/255 → 1 (§8.9.5.2); равносильно — пара K [1 1] (тип «произвольный»
-    // — по компонентам 0 и 1, как у исходного).
+    // V7: K = 0.25 + 248/255 → 1 (§8.9.5.2); equivalent — the pair K [1 1] (the type 'arbitrary' —
+    // by components 0 and 1, as for the original).
     t.add(
         "V7",
         page(
@@ -655,8 +657,8 @@ pub fn table9() -> Vec<Case> {
         let v: Vec<u32> = k.iter().flat_map(|&k| [0, 0, 0, k]).collect();
         pack(&v, bpc, 16)
     };
-    // У каждой компоненты своя пара (§8.9.5.2): K [1 0] — K = 1 − k/3 (V20) и 1 − k (V21);
-    // у gs таблица по номеру полубайта. Равносильно — 8 бит без /Decode.
+    // Each component has its own pair (§8.9.5.2): K [1 0] — K = 1 − k/3 (V20) and 1 − k (V21); gs
+    // has a table by the nibble number. Equivalent — 8 bits without /Decode.
     t.add(
         "V20",
         page(
@@ -756,9 +758,9 @@ pub fn table9() -> Vec<Case> {
             &pack(&[0, 1, 2, 3], 2, 4),
         ),
     );
-    // Индекс после `/Decode` — к ближайшему целому (ISO 32000-1 §8.6.6.3, как С7 S1-15), у
-    // gs (§3.7) — (int)(f + 0,001): X3 — 0, 0, 1, 1 (gs 0, 0, 0, 1); X4 — s·1,5/255: 0, 0,
-    // 1, 1, 1, 2 (gs 0, 0, 0, 0, 1, 1). Двойник — те же индексы без `/Decode`.
+    // The index after `/Decode` — to the nearest integer (ISO 32000-1 §8.6.6.3, as S7 of S1-15), gs
+    // (§3.7) — (int)(f + 0.001): X3 — 0, 0, 1, 1 (gs 0, 0, 0, 1); X4 — s·1.5/255: 0, 0, 1, 1, 1, 2
+    // (gs 0, 0, 0, 0, 1, 1). The twin — the same indices without `/Decode`.
     let x3 = t.add(
         "X3",
         page(
@@ -797,7 +799,7 @@ pub fn table9() -> Vec<Case> {
         )
         .pdf(),
     );
-    // Короткая таблица — Г (жалоба gs, S1-15 §4.7); «черновик» — нули, как gs.
+    // A short table — G (gs complaint, S1-15 §4.7); the 'draft' — zeros, as gs.
     t.push(
         "X5",
         page(
@@ -808,8 +810,8 @@ pub fn table9() -> Vec<Case> {
         ),
         Expect::Repair,
     );
-    // Индекс — сам отсчёт (§8.6.6.3), вне 0…hival — ближайший (§8.9.5.2): 0, 1, 2, 3, 3;
-    // у gs через `frac` — 0, 0, 2, 2, … Равносильно — 8 бит.
+    // The index is the sample itself (§8.6.6.3), outside 0…hival — the nearest (§8.9.5.2): 0, 1, 2,
+    // 3, 3; gs through `frac` — 0, 0, 2, 2, … Equivalent — 8 bits.
     t.add(
         "X6",
         page(
@@ -846,7 +848,7 @@ pub fn table9() -> Vec<Case> {
             &bits("01011001"),
         ),
     );
-    // M — маски и ключ.
+    // M — masks and the key.
     let m4 = "4 0 0 1 0 0";
     t.add("M1", page("4×1", m4, &stencil(4, 1), &h("50")).pre(K1));
     t.add(
@@ -947,7 +949,7 @@ pub fn table9() -> Vec<Case> {
         "M14",
         page("4×1", m4, &key("128 64", ""), &h("3F 40 80 81")),
     );
-    // Ключ больше 2^bpc − 1 — Г (М8: «recoverable image error»).
+    // A key larger than 2^bpc − 1 — G (M8: 'recoverable image error').
     t.push(
         "M15",
         page("4×1", m4, &key("300 400", ""), &h("2B 2C 90 91")),
@@ -971,9 +973,9 @@ pub fn table9() -> Vec<Case> {
     t.add("M18", page("4×1", m4, &g1("0 1"), &h("50")));
     t.push("M19", page("4×1", m4, &g1("2 3"), &h("50")), Expect::Repair);
     t.push("M20", page("4×1", m4, &g1("3 3"), &h("50")), Expect::Repair);
-    // Ключ сравнивается с отсчётом (§8.9.6.4), у gs — через `frac` (§5.3): M21 — ни один
-    // отсчёт не в [16448, 32896], равносильно — без ключа; M22 — скрыты 4000 и 8000,
-    // равносильно — явная маска (§8.9.6.3) 0110.
+    // The key is compared with the sample (§8.9.6.4), gs — through `frac` (§5.3): M21 — no sample
+    // is in [16448, 32896], equivalent — without a key; M22 — 4000 and 8000 are hidden, equivalent
+    // — an explicit mask (§8.9.6.3) 0110.
     t.add(
         "M21",
         page(
@@ -984,8 +986,8 @@ pub fn table9() -> Vec<Case> {
         ),
     )
     .gs_pdf = Some(page("4×1", m4, &gray(4, 1, 16), &h("03FF 0400 0801 0802")).pdf());
-    // При 300 dpi граница пикселя изображения дробная: явную маску gs покрывает там иначе,
-    // чем ключ (замер: столбец 12 — 0 / 127), — по стандарту без равносильного входа.
+    // At 300 dpi the image pixel boundary is fractional: gs covers an explicit mask differently
+    // than a key (measurement: column 12 — 0 / 127), — by the standard with no equivalent input.
     let m22 = page(
         "4×1",
         m4,
@@ -993,7 +995,8 @@ pub fn table9() -> Vec<Case> {
         &h("3FFF 4000 8000 8001"),
     );
     t.push_at("M22@300", m22.clone(), Expect::Match, &[300])
-        .standard = Some("явная маска у gs на дробной границе пикселя покрывает иначе, чем ключ");
+        .standard =
+        Some("an explicit mask in gs on a fractional pixel border covers differently than the key");
     t.push_at("M22", m22, Expect::Match, &[72, 150, 600]).gs_pdf = Some(
         page(
             "4×1",
@@ -1023,7 +1026,7 @@ pub fn table9() -> Vec<Case> {
         ),
         Expect::Repair,
     );
-    // I — интерполяция.
+    // I — interpolation.
     let int = |d: String| format!("{d} /Interpolate true");
     let chk = h("00 FF FF 00");
     t.add("I1", page("10×10", "8 0 0 8 1.3 1.3", &int(g8(2, 2)), &chk));
@@ -1047,8 +1050,8 @@ pub fn table9() -> Vec<Case> {
         "I7",
         page("8×8", "8 0 0 8 0 0", &int(stencil(2, 2)), &bits("01/10")).pre(K1),
     );
-    // I7 с /Decode [1 0] (ревью диффа части 3, п. 13): увеличение — по маске после
-    // /Decode — красятся единицы.
+    // I7 with /Decode [1 0] (diff review of part 3, item 13): the enlargement — by the mask after
+    // /Decode — ones are painted.
     t.add(
         "I7d",
         page(
@@ -1164,11 +1167,11 @@ pub fn table9() -> Vec<Case> {
         "I23",
         page("4×1", m4, &int(cmyk(2, 1, 16)), &k16(&[0x1234, 0x1234])),
     );
-    // `/Decode` у выхода фильтра — линейно по паре (§8.9.5.2); у gs 16 бит [1 0] — без
-    // инверсии (I24), прочие пары — своей формулой (I25–I27). Равносильного входа нет:
-    // фильтр (выборка — на усмотрение читателя, §8.9.5.3) у gs не перестановочен с
-    // /Decode — отсчёты тех же чисел без /Decode gs рисует иначе (замер: I24 инверсией —
-    // 55/64, I25 при 13 107 = 0,2·65 535 — 51/53 у постоянного C).
+    // `/Decode` of the filter output — linear by the pair (§8.9.5.2); gs with 16 bit [1 0] —
+    // without inversion (I24), the other pairs — by its own formula (I25–I27). There is no
+    // equivalent input: the filter (sampling — at the reader's discretion, §8.9.5.3) of gs does not
+    // commute with /Decode — gs draws the samples of the same numbers without /Decode differently
+    // (measurement: I24 by inversion — 55/64, I25 at 13,107 = 0.2·65,535 — 51/53 for a constant C).
     t.add(
         "I24",
         page(
@@ -1214,7 +1217,7 @@ pub fn table9() -> Vec<Case> {
         page("5×1", "5 0 0 1 0 0", &int(stencil(3, 1)), &bits("010")).pre("0 0 0 0.5 k"),
         150,
     );
-    // K — декодеры без файлов (предикторы, LZW).
+    // K — decoders without files (predictors, LZW).
     let k27: Vec<u8> = (0..20)
         .map(|i| ((40 * (i % 5) + 25 * (i / 5)) % 256) as u8)
         .collect();
@@ -1254,8 +1257,9 @@ pub fn table9() -> Vec<Case> {
             &families::zlib(&families::png(&k27, 5, &[1, 2, 3, 4])),
         ),
     );
-    // K28, K30 (ревью диффа части 3, п. 13): PNG-тег 5 — конец данных; /Predictor 15 без
-    // /Columns — /Columns 1 (§6.5). Г (М9: строки до ошибки распаковки), «черновик» — с gs.
+    // K28, K30 (diff review of part 3, item 13): PNG tag 5 — the end of data; /Predictor 15 without
+    // /Columns — /Columns 1 (§6.5). G (M9: rows up to the decompression error), the 'draft' — with
+    // gs.
     t.push(
         "K28",
         page(
@@ -1282,7 +1286,7 @@ pub fn table9() -> Vec<Case> {
         ),
         Expect::Repair,
     );
-    // E — битые данные и словарь.
+    // E — broken data and dictionary.
     let e16: Vec<u8> = (0..16).map(|i| 16 * i as u8).collect();
     t.push(
         "E1",

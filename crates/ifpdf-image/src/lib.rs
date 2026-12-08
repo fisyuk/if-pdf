@@ -108,12 +108,12 @@ impl From<ifpdf_model::Error> for Error {
     }
 }
 
-/// R7+ с текстом вида.
+/// R7+ with a kind text.
 pub(crate) fn not_ready(kind: impl std::fmt::Display) -> Error {
     Error::NotReady(format!("R7+ (S1-17): {kind}"))
 }
 
-/// Г с текстом вида.
+/// G with a kind text.
 pub(crate) fn repair(kind: impl Into<String>) -> Error {
     Error::Repair(kind.into())
 }

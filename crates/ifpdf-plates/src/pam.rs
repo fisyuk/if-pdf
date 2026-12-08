@@ -1,9 +1,9 @@
-//! PAM CMYK 8 бит — композит устройства `pamcmyk32` (бриф S1-47, П3).
+//! PAM CMYK 8 bit — the composite of device `pamcmyk32` (brief S1-47, P3).
 //!
-//! Формат — Netpbm PAM (https://netpbm.sourceforge.net/doc/pam.html): заголовок строками
-//! `P7`, `WIDTH`, `HEIGHT`, `DEPTH 4`, `MAXVAL 255`, `TUPLTYPE CMYK`, `ENDHDR`, затем
-//! отсчёты строка за строкой, C, M, Y, K на пиксель, 255 — полная краска. Строки-комментария
-//! (у gs — имя программы) нет: выход без времени и имени программы (принцип 5).
+//! The format is Netpbm PAM (https://netpbm.sourceforge.net/doc/pam.html): the header as lines
+//! `P7`, `WIDTH`, `HEIGHT`, `DEPTH 4`, `MAXVAL 255`, `TUPLTYPE CMYK`, `ENDHDR`, then the samples
+//! row by row, C, M, Y, K per pixel, 255 is full ink. There is no comment line (in gs — the program
+//! name): the output has no time and no program name (principle 5).
 
 use std::io::{Seek, Write};
 
@@ -15,7 +15,7 @@ pub fn pam_header(w: u32, h: u32) -> String {
     format!("P7\nWIDTH {w}\nHEIGHT {h}\nDEPTH 4\nMAXVAL 255\nTUPLTYPE CMYK\nENDHDR\n")
 }
 
-/// Файл PAM в записи: заголовок уже записан, строки — по порядку.
+/// A PAM file being written: the header is already written, the rows are in order.
 pub(crate) struct PamFile<W> {
     out: Out<W>,
 }

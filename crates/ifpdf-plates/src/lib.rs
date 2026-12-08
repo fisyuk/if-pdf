@@ -27,29 +27,41 @@
 )]
 
 mod buf;
+mod ccitt;
 mod composite;
+mod diffuse;
+mod downscale;
 mod error;
 mod jpeg_gray;
 mod lzw;
+mod onebit;
 mod out;
+mod packbits;
 mod page;
 mod pam;
 mod png_gray;
 mod psd;
+mod screen;
 mod size;
 mod tiff;
 
 pub use composite::{FULL, composite_row8};
+pub use diffuse::{Diffuse, Diffusion};
+pub use downscale::{downscale_add, downscale_mean, downscale_side};
 pub use error::Error;
 pub use jpeg_gray::{JPEG_MAX_SIDE, jpeg_gray, jpeg_gray_with_icc};
+pub use onebit::{
+    OneBitCompression, onebit_strip, pbm, png_mono, png_mono_with_icc, tiff_bilevel, tiff_cmyk1,
+};
 pub use page::{FileContent, FileFormat, FileSpec, PageWriter, PlateSpec};
 pub use pam::pam_header;
 pub use png_gray::{PngIcc, png_gray, png_gray_with_icc, png_iccp, png_keyword};
 pub use psd::{
     PSD_MAX_CHANNELS, PSD_MAX_SIDE, PSD_NAME_MAX, PsdChannels, PsdSpot, psd_check, psd_size,
 };
+pub use screen::{Screen, ScreenInk};
 pub use size::{TIFF_MAX, jpeg_cmyk_worst, worst_size};
-pub use tiff::{TiffSamples, tiff_composite, tiff_gray, tiff_image};
+pub use tiff::{TiffSamples, tiff_composite, tiff_gray, tiff_image, tiff_image_at};
 
 /// Plate bit depth.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

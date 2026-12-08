@@ -1,12 +1,13 @@
-//! Шрифт подстановки CJK (бриф S1-41, Р9, Р11, Р13, проверка Г): суммы, порог размера,
-//! лицензия, имя, даты `head`, пустые глифы 1…30 571, битый блоб.
+//! The CJK substitution font (brief S1-41, R9, R11, R13, check G): sums, size threshold, licence,
+//! name, `head` dates, empty glyphs 1…30 571, a broken blob.
 use ifpdf_font::cjk::{bytes, compressed, unpack};
 use sha2::{Digest, Sha256};
 
-/// Стоп-порог Р11 (2 190 000 = 1 991 031 × 1,1, `measurements.md` §9.4): блоб не растёт молча.
+/// The stop threshold R11 (2 190 000 = 1 991 031 × 1.1, `measurements.md` §9.4): the blob does not
+/// grow silently.
 const LIMIT: usize = 2_190_000;
 
-/// Наибольший CID четырёх ROS (Adobe-GB1-6): глифы 1…N пустые (Р7, `cidpad.py`).
+/// The largest CID of four ROS (Adobe-GB1-6): glyphs 1…N are empty (R7, `cidpad.py`).
 const PAD: usize = 30_571;
 
 fn hex(data: &[u8]) -> String {
@@ -20,7 +21,7 @@ fn sum_of(file: &str) -> &'static str {
     include_str!("../fonts/cjk/SHA256SUMS")
         .lines()
         .find_map(|l| l.strip_suffix(file)?.strip_suffix("  "))
-        .unwrap_or_else(|| panic!("нет строки {file}"))
+        .unwrap_or_else(|| panic!("no row {file}"))
 }
 
 fn be16(d: &[u8], at: usize) -> usize {
@@ -31,16 +32,16 @@ fn be32(d: &[u8], at: usize) -> u64 {
     u64::from(u32::from_be_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]))
 }
 
-/// Таблица sfnt по тегу: (смещение, длина).
+/// An sfnt table by tag: (offset, length).
 fn table(ttf: &[u8], tag: &[u8; 4]) -> (usize, usize) {
     (0..be16(ttf, 4))
         .map(|i| 12 + 16 * i)
         .find(|&r| &ttf[r..r + 4] == tag)
         .map(|r| (be32(ttf, r + 8) as usize, be32(ttf, r + 12) as usize))
-        .unwrap_or_else(|| panic!("нет таблицы {}", String::from_utf8_lossy(tag)))
+        .unwrap_or_else(|| panic!("no table {}", String::from_utf8_lossy(tag)))
 }
 
-/// Записи `name` (3, 1): (nameID, язык, текст).
+/// `name` records (3, 1): (nameID, language, text).
 fn names(ttf: &[u8]) -> Vec<(usize, usize, String)> {
     let (at, _) = table(ttf, b"name");
     let strings = at + be16(ttf, at + 4);
@@ -63,21 +64,21 @@ fn names(ttf: &[u8]) -> Vec<(usize, usize, String)> {
         .collect()
 }
 
-/// Суммы и порог; распаковка раз на процесс. Время первого обращения (распаковка блоба,
-/// Б3) печатается: release — `cargo test --release -p ifpdf-font --test cjk_blob
-/// sums_and_size -- --nocapture` (`measurements.md`, «Шаг 3.5»).
+/// Sums and threshold; decompression once per process. The time of the first access (blob
+/// decompression, B3) is printed: release — `cargo test --release -p ifpdf-font --test cjk_blob
+/// sums_and_size -- --nocapture` (`measurements.md`, 'Step 3.5').
 #[test]
 fn sums_and_size() {
     assert_eq!(hex(compressed()), sum_of("PDFECJKSans-Regular.ttf.br"));
     let ttf = bytes().unwrap();
     assert_eq!(hex(&ttf), sum_of("PDFECJKSans-Regular.ttf"));
     assert!(compressed().len() <= LIMIT, "{}", compressed().len());
-    // Раз на процесс: тот же `Arc`.
+    // Once per process: the same `Arc`.
     assert!(std::sync::Arc::ptr_eq(&ttf, &bytes().unwrap()));
-    // Распаковка заново — те же байты.
+    // Decompression anew — the same bytes.
     let start = std::time::Instant::now();
     let fresh = unpack(compressed(), ttf.len()).unwrap();
-    eprintln!("распаковка шрифта CJK: {:?}", start.elapsed());
+    eprintln!("unpacking a CJK font: {:?}", start.elapsed());
     assert_eq!(&fresh[..], &ttf[..]);
 }
 
@@ -85,7 +86,7 @@ fn sums_and_size() {
 fn license_and_upstream() {
     let license = include_bytes!("../fonts/cjk/LICENSE");
     let upstream = include_str!("../fonts/cjk/UPSTREAM");
-    // LICENSE — из репозитория Noto побайтно: сумма записана в UPSTREAM.
+    // LICENSE — byte for byte from the Noto repository: the sum is recorded in UPSTREAM.
     assert!(upstream.contains(&format!("SHA-256 LICENSE: {}", hex(license))));
     let text = String::from_utf8_lossy(license);
     assert!(text.contains("SIL OPEN FONT LICENSE Version 1.1"));
@@ -104,14 +105,14 @@ fn name_and_head() {
             .map(|(.., t)| t.as_str())
             .collect()
     };
-    // Уведомления исходника (OFL FAQ 1.10, 1.20, 3.7) — как в Noto Sans CJK JP 2.004.
+    // The source's notices (OFL FAQ 1.10, 1.20, 3.7) — as in Noto Sans CJK JP 2.004.
     assert_eq!(text(0), ["© 2014-2021 Adobe (http://www.adobe.com/)."]);
     assert_eq!(text(7), ["Noto is a trademark of Google Inc."]);
     assert!(text(13)[0].starts_with(
         "This Font Software is licensed under the SIL Open Font License, Version 1.1."
     ));
     assert_eq!(text(14), ["http://scripts.sil.org/OFL"]);
-    // Новое имя производной (OFL FAQ 5.2) — во всех записях, в том числе японских.
+    // A new name of the derivative (OFL FAQ 5.2) — in all records, Japanese ones included.
     assert_eq!(text(1), ["PDFE CJK Sans", "PDFE CJK Sans"]);
     assert_eq!(text(3), ["2.004;PDFE;PDFECJKSans-Regular"]);
     assert_eq!(text(4), ["PDFE CJK Sans", "PDFE CJK Sans"]);
@@ -126,8 +127,8 @@ fn name_and_head() {
             .iter()
             .any(|(id, _, t)| [1, 3, 4, 6].contains(id) && t.contains("Noto"))
     );
-    // head.created и head.modified — как у исходного OTF (3 702 558 171 с от 1904 г.;
-    // fontTools, `measurements.md`, «Шаг 3.1»): сборка без даты.
+    // head.created and head.modified — as in the source OTF (3 702 558 171 s since 1904; fontTools,
+    // `measurements.md`, 'Step 3.1'): a build without a date.
     let (head, _) = table(&ttf, b"head");
     assert_eq!(
         be32(&ttf, head + 20) << 32 | be32(&ttf, head + 24),
@@ -146,12 +147,12 @@ fn padded_glyphs_are_empty() {
     let glyphs = be16(&ttf, maxp + 4);
     assert_eq!(glyphs, 45_225);
     let (head, _) = table(&ttf, b"head");
-    assert_eq!(be16(&ttf, head + 50), 1, "loca длинная");
+    assert_eq!(be16(&ttf, head + 50), 1, "loca is long");
     let (loca, _) = table(&ttf, b"loca");
     let offset = |g: usize| be32(&ttf, loca + 4 * g);
-    // `.notdef` и 1…30 571 — без контура; первый настоящий глиф — 30 572.
+    // `.notdef` and 1…30 571 — without an outline; the first real glyph is 30 572.
     for g in 0..=PAD {
-        assert_eq!(offset(g), offset(g + 1), "глиф {g} не пустой");
+        assert_eq!(offset(g), offset(g + 1), "glyph {g} is not empty");
     }
     assert!(offset(PAD + 2) > offset(PAD + 1) || offset(PAD + 3) > offset(PAD + 2));
 }

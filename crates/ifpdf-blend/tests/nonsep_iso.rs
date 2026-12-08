@@ -1,13 +1,14 @@
-//! Неразделимые режимы по ISO 32000-2 §11.3.5.3 (Ц8а брифа S1-50-C8): оракул — своя запись
-//! формул стандарта (Lum, SetLum, ClipColor, Sat, SetSat, табл. 135) в `f64` по тексту
-//! стандарта, не по коду крейта; константы T2, посчитанные вне крейта.
+//! Non-separable modes per ISO 32000-2 §11.3.5.3 (Ts8a of brief S1-50-C8): the oracle is its own
+//! writing of the standard's formulas (Lum, SetLum, ClipColor, Sat, SetSat, Table 135) in `f64`
+//! from the text of the standard, not from the crate's code; the T2 constants calculated outside
+//! the crate.
 //!
-//! Порядок вызова — `non_separable(mode, Cb, Cs)`, как у смешения: первый аргумент — фон,
-//! второй — источник.
+//! Call order — `non_separable(mode, Cb, Cs)`, as in blending: the first argument is the backdrop,
+//! the second the source.
 
 use ifpdf_blend::{D8, D16, Depth, Mode, Rules};
 
-/// Стандарт: работа без правила gs целой яркости.
+/// Standard: operation without the gs integer-luminosity rule.
 const ISO: Rules = Rules {
     luminosity_int: false,
     ..Rules::ENGINE
@@ -29,7 +30,7 @@ fn sat(c: Rgb) -> f64 {
     r.max(g).max(b) - r.min(g).min(b)
 }
 
-/// ClipColor(C): l, n, x — на входе; ветка n < 0.0, затем ветка x > 1.0.
+/// ClipColor(C): l, n, x — of the input; the n < 0.0 branch, then the x > 1.0 branch.
 fn clip_color(mut c: Rgb) -> Rgb {
     let l = lum(c);
     let n = c.iter().copied().fold(f64::INFINITY, f64::min);
@@ -47,9 +48,9 @@ fn clip_color(mut c: Rgb) -> Rgb {
     c
 }
 
-/// SetLum(C, l): d = l − Lum(C), C + d, ClipColor. Серое (C_red = C_green = C_blue) в
-/// вещественных числах переходит в (l, l, l) точно (0.3 + 0.59 + 0.11 = 1): так и берётся,
-/// чтобы шум `f64` не дал в ClipColor деления 0/0.
+/// SetLum(C, l): d = l − Lum(C), C + d, ClipColor. Grey (C_red = C_green = C_blue) in real numbers
+/// goes to (l, l, l) exactly (0.3 + 0.59 + 0.11 = 1): this is how it is taken, so that `f64` noise
+/// does not give a 0/0 division in ClipColor.
 fn set_lum(c: Rgb, l: f64) -> Rgb {
     if c[0] == c[1] && c[1] == c[2] {
         return [l; 3];
@@ -58,7 +59,7 @@ fn set_lum(c: Rgb, l: f64) -> Rgb {
     clip_color([c[0] + d, c[1] + d, c[2] + d])
 }
 
-/// SetSat(C, s): индексы min, mid, max — по значениям на входе.
+/// SetSat(C, s): the min, mid, max indices — by the input values.
 fn set_sat(c: Rgb, s: f64) -> Rgb {
     let mut idx = [0usize, 1, 2];
     idx.sort_by(|&i, &j| c[i].total_cmp(&c[j]));
@@ -75,18 +76,18 @@ fn set_sat(c: Rgb, s: f64) -> Rgb {
     out
 }
 
-/// B(Cb, Cs) табл. 135.
+/// B(Cb, Cs) Table 135.
 fn table135(mode: Mode, cb: Rgb, cs: Rgb) -> Rgb {
     match mode {
         Mode::Hue => set_lum(set_sat(cs, sat(cb)), lum(cb)),
         Mode::Saturation => set_lum(set_sat(cb, sat(cs)), lum(cb)),
         Mode::Color => set_lum(cs, lum(cb)),
         Mode::Luminosity => set_lum(cb, lum(cs)),
-        _ => unreachable!("не неразделимый режим {mode:?}"),
+        _ => unreachable!("not a non-separable mode {mode:?}"),
     }
 }
 
-/// Сверка одной пары: |свой − max·B| ≤ 0,5 + 10⁻⁹ у каждого канала.
+/// Comparison of one pair: |own − max·B| ≤ 0.5 + 10⁻⁹ for every channel.
 fn check<D: Depth>(mode: Mode, b: [i32; 3], s: [i32; 3], max: f64, bad: &mut Vec<String>) {
     let got = D::non_separable(mode, b, s, &ISO);
     let cb = b.map(|v| f64::from(v) / max);
@@ -100,7 +101,7 @@ fn check<D: Depth>(mode: Mode, b: [i32; 3], s: [i32; 3], max: f64, bad: &mut Vec
     }
 }
 
-/// SplitMix64 — ГПСЧ с семенем.
+/// SplitMix64 — a seeded PRNG.
 struct Rng(u64);
 
 impl Rng {
@@ -148,26 +149,26 @@ fn oracle<D: Depth>(max: i32, seed: u64) {
         }
     }
     assert_eq!(n, 4 * (46_656 + 1_000_000));
-    assert!(bad.is_empty(), "{} бит:\n{}", D::BITS, bad.join("\n"));
+    assert!(bad.is_empty(), "{} bits:\n{}", D::BITS, bad.join("\n"));
 }
 
-/// T1, 8 бит: сетка {0, 51, …, 255}⁶ и 10⁶ случайных пар на режим.
+/// T1, 8 bits: the grid {0, 51, …, 255}⁶ and 10⁶ random pairs per mode.
 #[test]
 fn oracle8() {
     oracle::<D8>(255, 0x5150_c8a8);
 }
 
-/// T1, 16 бит: сетка {0, 13107, …, 65535}⁶ и 10⁶ случайных пар на режим.
+/// T1, 16 bits: the grid {0, 13107, …, 65535}⁶ and 10⁶ random pairs per mode.
 #[test]
 fn oracle16() {
     oracle::<D16>(65535, 0x5150_c8a6);
 }
 
-/// Строка T2: режим, Cb, Cs, ожидание round(255·B).
+/// A T2 row: mode, Cb, Cs, expectation round(255·B).
 type Row = (Mode, [i32; 3], [i32; 3], [i32; 3]);
 
-/// T2: RGB 8 бит, константы §11.3.5.3, посчитанные вне крейта (бриф, T2); в комментариях
-/// у строк — 255·B.
+/// T2: RGB 8 bits, the §11.3.5.3 constants calculated outside the crate (brief, T2); in the
+/// comments of the rows — 255·B.
 const T2: [Row; 6] = [
     // 56,1; 0; 0
     (Mode::Hue, [0, 0, 153], [51, 0, 0], [56, 0, 0]),

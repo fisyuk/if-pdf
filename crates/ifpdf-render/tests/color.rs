@@ -1,24 +1,24 @@
-//! A3: синтетика цвета с gs (бриф S1-15). Хеши пластин лежат в `tests/color.tsv`:
-//! строка на случай × режим × устройство × разрешение × набор профилей — имя, режим
-//! (`normal`, `draft`), устройство, dpi, набор (`gsref`, `foreign`), sha256 входа, размер,
-//! хеш набора пластин (как у `tests/synthetic.rs`; у `psdcmyk16` — со свободными местами,
-//! если в общем буфере краска) или ожидание (`not_ready`, `error:<код>`).
+//! A3: colour synthetics against gs (brief S1-15). The plate hashes are in `tests/color.tsv`: one
+//! line per case × mode × device × resolution × profile set — name, mode (`normal`, `draft`),
+//! device, dpi, set (`gsref`, `foreign`), sha256 of the input, size, the hash of the plate set (as
+//! in `tests/synthetic.rs`; for `psdcmyk16` — with free slots, if a colourant is in the shared
+//! buffer) or an expectation (`not_ready`, `error:<code>`).
 //!
-//! - `hashes` — везде, без gs: свой рендер против файла.
-//! - `with_gs` — на macOS: эталон gs (рецепт с `--profiles` набора, кеш основной копии
-//!   или `PDFE_GSREF_CACHE`) против файла и своего рендера; флаг жалобы `gsref` — как
-//!   у случая. Вне macOS — пропуск; `PDFE_GSREF_SKIP=1` — явный пропуск.
-//! - Пересчёт файла — только из эталонов gs: `PDFE_RENDER_REGEN=1 cargo test --release
-//!   -p ifpdf-render --test color`. У строк «вне эталона» и «черновика», где gs рисует
-//!   иначе по брифу, в файле — свой хеш.
+//! - `hashes` — everywhere, without gs: the own render against the file.
+//! - `with_gs` — on macOS: the gs reference (the recipe with the set's `--profiles`, the cache of
+//!   the main copy or `PDFE_GSREF_CACHE`) against the file and the own render; the `gsref`
+//!   complaint flag — as for the case. Off macOS — skipped; `PDFE_GSREF_SKIP=1` — an explicit skip.
+//! - Regenerating the file — only from the gs references: `PDFE_RENDER_REGEN=1 cargo test --release
+//!   -p ifpdf-render --test color`. For the 'outside the reference' and 'draft' rows, where gs
+//!   draws differently by the brief, the file holds the own hash.
 //!
-//! Случаи: все случаи `research/23` §10 (страницы по семействам; исключения A3 — своими
-//! страницами) и свои семейства КП, Ф, И, П, О, Р (бриф A3; числа — `cases::own`).
+//! Cases: all cases of `research/23` §10 (pages by family; the A3 exceptions — own pages) and own
+//! families KP, F, I, P, O, R (brief A3; the counts — `cases::own`).
 //!
-//! Catches: a colour conversion of the own render ≠ gs (spaces of `research/23` §10, own
-//! families); axes: `tiffsep`/`psdcmyk16` — 8- and 16-bit conversion; `normal`/`draft` — the
-//! draft colour path; profile sets `gsref`/`foreign` — the profile choice; 72 dpi — colour
-//! reads no scale (S1-81-P6).
+//! Catches: a colour conversion of the own render ≠ gs (spaces of `research/23` §10, own families);
+//! axes: `tiffsep`/`psdcmyk16` — 8- and 16-bit conversion; `normal`/`draft` — the draft colour
+//! path; profile sets `gsref`/`foreign` — the profile choice; 72 dpi — colour reads no scale
+//! (S1-81-P6).
 
 #[path = "color/cases.rs"]
 mod cases;
@@ -37,7 +37,7 @@ use ifpdf_render::{Bits, ColorKind, Error, Options, render};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/color.tsv");
 const HINT: &str =
-    "пересчёт: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test color";
+    "recompute: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test color";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Device {
@@ -72,7 +72,7 @@ impl Device {
 
 const DPI: u32 = 72;
 
-/// Работа: случай × режим × устройство.
+/// Job: case × mode × device.
 struct Job<'a> {
     case: &'a Case,
     draft: bool,
@@ -95,7 +95,8 @@ impl Job<'_> {
         o.bits = self.device.bits();
         o.draft = self.draft;
         o.profiles = self.case.set.render();
-        // Имена (а) в наборе — только средство (S1-50 Ц5а; строки, где они предмет, ушли).
+        // Names (a) in the set are only a means (S1-50 Ts5a; the rows where they are the subject
+        // have left).
         o.unavailable = common::names_means();
         o
     }
@@ -106,7 +107,7 @@ impl Job<'_> {
         r
     }
 
-    /// Истина строки — эталон gs.
+    /// The row's truth is the gs reference.
     fn by_gs(&self) -> bool {
         if self.draft {
             self.case.draft == Draft::Match
@@ -137,7 +138,7 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     jobs
 }
 
-/// Свой рендер: растр `gsref` (у `psdcmyk16` — со свободными местами) или ошибка.
+/// The own render: the `gsref` raster (for `psdcmyk16` — with free slots) or an error.
 fn ours(
     pdf: &[u8],
     options: &Options,
@@ -192,19 +193,19 @@ fn own_names(pdf: &[u8], options: &Options, device: Device) -> Vec<Vec<u8>> {
         .unwrap_or_default()
 }
 
-/// [`ours`] и работа рендера (счёт видов S1-50).
+/// [`ours`] and the render's work (the kind count of S1-50).
 fn ours_spent(
     pdf: &[u8],
     options: &Options,
     device: Device,
 ) -> Result<(gsref::Rendered, Vec<&'static str>, ifpdf_render::Spent), Error> {
-    // P02: байт 0 в имени — отказ разбора (Вопрос 1), это ошибка модели, а не паника.
+    // P02: byte 0 in a name — a parse refusal (Question 1), an error of the model, not a panic.
     let doc = ifpdf_model::Document::open(
         ifpdf_model::Bytes::from(pdf.to_vec()),
         &ifpdf_model::Limits::default(),
     )
     .map_err(Error::Pdf)?;
-    let page = doc.page(1).expect("страница 1").map_err(Error::Pdf)?;
+    let page = doc.page(1).expect("page 1").map_err(Error::Pdf)?;
     render(&doc, &page, options).map(|r| {
         let codes = r.warnings.iter().map(|w| w.code).collect();
         let rendered = match device {
@@ -215,9 +216,9 @@ fn ours_spent(
     })
 }
 
-/// Строки, ушедшие из «совпал» по виду S1-50 (бриф S1-50, «Наборы с эталонами gs»;
-/// вариант по строке, [`common::KindRow`]; режим `normal`): в файле — хеш gs; свой ≠ ему,
-/// счёт вида > 0, рендер с видом в наборе = ему.
+/// Rows that left 'matched' by the S1-50 kind (brief S1-50, 'Sets with gs references'; the variant
+/// by row, [`common::KindRow`]; mode `normal`): the file holds the gs hash; the own differs from
+/// it, the kind count > 0, the render with the kind in the set = it.
 const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "§10-G",
@@ -225,7 +226,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[ColorKind::Cal],
-        why: "§10, семейство G: DeviceGray — K = 1 − g без намерения, ICCBased sGrey — своим профилем (ISO 32000-2 §10.3.2 → §10.4.2.3, §8.6.5.5); gs — кривая K по намерению, sGrey как DeviceGray",
+        why: "§10, family G: DeviceGray — K = 1 − g without an intent, ICCBased sGrey — by its own profile (ISO 32000-2 §10.3.2 → §10.4.2.3, §8.6.5.5); gs — the K curve by the intent, sGrey as DeviceGray",
     },
     KindRow {
         case: "§10-G",
@@ -233,7 +234,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[ColorKind::Cal],
-        why: "§10, семейство G: DeviceGray — K = 1 − g без намерения, ICCBased sGrey — своим профилем (ISO 32000-2 §10.3.2 → §10.4.2.3, §8.6.5.5); gs — кривая K по намерению, sGrey как DeviceGray",
+        why: "§10, family G: DeviceGray — K = 1 − g without an intent, ICCBased sGrey — by its own profile (ISO 32000-2 §10.3.2 → §10.4.2.3, §8.6.5.5); gs — the K curve by the intent, sGrey as DeviceGray",
     },
     KindRow {
         case: "§10-I",
@@ -241,7 +242,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "§10, база Indexed DeviceGray — K = 1 − g; gs — кривая K (расходится в 16 битах)",
+        why: "§10, Indexed base DeviceGray — K = 1 − g; gs — the K curve (differs at 16 bits)",
     },
     KindRow {
         case: "§10-G18",
@@ -249,7 +250,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "неизвестное намерение → R, тон 0,0625: K = 1 − g; gs — кривая K",
+        why: "unknown intent → R, tint 0.0625: K = 1 − g; gs — the K curve",
     },
     KindRow {
         case: "§10-G18",
@@ -257,7 +258,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "неизвестное намерение → R, тон 0,0625: K = 1 − g; gs — кривая K",
+        why: "unknown intent → R, tint 0.0625: K = 1 − g; gs — the K curve",
     },
     KindRow {
         case: "КП-CG-Perceptual",
@@ -265,7 +266,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "рампа Separation с запасным DeviceGray — K = 1 − g без намерения; gs — кривая K по намерению (тона рампы расходятся и при R)",
+        why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
     },
     KindRow {
         case: "КП-CG-Perceptual",
@@ -273,7 +274,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "рампа Separation с запасным DeviceGray — K = 1 − g без намерения; gs — кривая K по намерению (тона рампы расходятся и при R)",
+        why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
     },
     KindRow {
         case: "КП-CG-RelativeColorimetric",
@@ -281,7 +282,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "рампа Separation с запасным DeviceGray — K = 1 − g без намерения; gs — кривая K по намерению (тона рампы расходятся и при R)",
+        why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
     },
     KindRow {
         case: "КП-CG-RelativeColorimetric",
@@ -289,7 +290,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "рампа Separation с запасным DeviceGray — K = 1 − g без намерения; gs — кривая K по намерению (тона рампы расходятся и при R)",
+        why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
     },
     KindRow {
         case: "КП-CG-Saturation",
@@ -297,7 +298,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "рампа Separation с запасным DeviceGray — K = 1 − g без намерения; gs — кривая K по намерению (тона рампы расходятся и при R)",
+        why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
     },
     KindRow {
         case: "КП-CG-Saturation",
@@ -305,7 +306,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "рампа Separation с запасным DeviceGray — K = 1 − g без намерения; gs — кривая K по намерению (тона рампы расходятся и при R)",
+        why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
     },
     KindRow {
         case: "КП-CG-AbsoluteColorimetric",
@@ -313,7 +314,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "рампа Separation с запасным DeviceGray — K = 1 − g без намерения; gs — кривая K по намерению (тона рампы расходятся и при R)",
+        why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
     },
     KindRow {
         case: "КП-CG-AbsoluteColorimetric",
@@ -321,7 +322,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "рампа Separation с запасным DeviceGray — K = 1 − g без намерения; gs — кривая K по намерению (тона рампы расходятся и при R)",
+        why: "Separation ramp with an alternate DeviceGray — K = 1 − g without an intent; gs — the K curve by the intent (the ramp tints differ at R too)",
     },
     KindRow {
         case: "КП-indexed",
@@ -329,7 +330,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "база Indexed DeviceGray — K = 1 − g; gs — кривая K (расходится в 16 битах)",
+        why: "Indexed base DeviceGray — K = 1 − g; gs — the K curve (differs at 16 bits)",
     },
     KindRow {
         case: "И-icc-gray",
@@ -337,7 +338,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "ICCBased с байтами sGrey — своим профилем (ISO 32000-2 §8.6.5.5, §10.3.1); gs — как DeviceGray (кривая K)",
+        why: "ICCBased with sGrey bytes — by its own profile (ISO 32000-2 §8.6.5.5, §10.3.1); gs — as DeviceGray (the K curve)",
     },
     KindRow {
         case: "И-icc-gray",
@@ -345,7 +346,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "ICCBased с байтами sGrey — своим профилем (ISO 32000-2 §8.6.5.5, §10.3.1); gs — как DeviceGray (кривая K)",
+        why: "ICCBased with sGrey bytes — by its own profile (ISO 32000-2 §8.6.5.5, §10.3.1); gs — as DeviceGray (the K curve)",
     },
     KindRow {
         case: "И-icc-gray-ramp-RelativeColorimetric",
@@ -353,7 +354,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "ICCBased с байтами sGrey при R — своим профилем; gs — кривая K",
+        why: "ICCBased with sGrey bytes at R — by its own profile; gs — the K curve",
     },
     KindRow {
         case: "И-icc-gray-ramp-RelativeColorimetric",
@@ -361,7 +362,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "ICCBased с байтами sGrey при R — своим профилем; gs — кривая K",
+        why: "ICCBased with sGrey bytes at R — by its own profile; gs — the K curve",
     },
     KindRow {
         case: "И-gray-icc-first",
@@ -369,7 +370,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "«первое событие» серого при намерении не R: по стандарту порядка нет — DeviceGray K = 1 − g, ICCBased своим профилем; gs — связь sGrey или кривая по первому событию",
+        why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
     },
     KindRow {
         case: "И-gray-icc-first",
@@ -377,7 +378,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "«первое событие» серого при намерении не R: по стандарту порядка нет — DeviceGray K = 1 − g, ICCBased своим профилем; gs — связь sGrey или кривая по первому событию",
+        why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
     },
     KindRow {
         case: "И-gray-dev-first",
@@ -385,7 +386,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "«первое событие» серого при намерении не R: по стандарту порядка нет — DeviceGray K = 1 − g, ICCBased своим профилем; gs — связь sGrey или кривая по первому событию",
+        why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
     },
     KindRow {
         case: "И-gray-dev-first",
@@ -393,7 +394,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "«первое событие» серого при намерении не R: по стандарту порядка нет — DeviceGray K = 1 − g, ICCBased своим профилем; gs — связь sGrey или кривая по первому событию",
+        why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
     },
     KindRow {
         case: "И-gray-alt-first",
@@ -401,7 +402,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "«первое событие» серого при намерении не R: по стандарту порядка нет — DeviceGray K = 1 − g, ICCBased своим профилем; gs — связь sGrey или кривая по первому событию",
+        why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
     },
     KindRow {
         case: "И-gray-alt-first",
@@ -409,7 +410,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "«первое событие» серого при намерении не R: по стандарту порядка нет — DeviceGray K = 1 − g, ICCBased своим профилем; gs — связь sGrey или кривая по первому событию",
+        why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
     },
     KindRow {
         case: "И-gray-idx-icc",
@@ -417,7 +418,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "«первое событие» серого при намерении не R: по стандарту порядка нет — DeviceGray K = 1 − g, ICCBased своим профилем; gs — связь sGrey или кривая по первому событию",
+        why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
     },
     KindRow {
         case: "И-gray-idx-icc",
@@ -425,7 +426,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "«первое событие» серого при намерении не R: по стандарту порядка нет — DeviceGray K = 1 − g, ICCBased своим профилем; gs — связь sGrey или кривая по первому событию",
+        why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
     },
     KindRow {
         case: "И-gray-icc-abs",
@@ -433,7 +434,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "«первое событие» серого при намерении не R: по стандарту порядка нет — DeviceGray K = 1 − g, ICCBased своим профилем; gs — связь sGrey или кривая по первому событию",
+        why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
     },
     KindRow {
         case: "И-gray-icc-abs",
@@ -441,7 +442,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "«первое событие» серого при намерении не R: по стандарту порядка нет — DeviceGray K = 1 − g, ICCBased своим профилем; gs — связь sGrey или кривая по первому событию",
+        why: "the 'first event' of gray at an intent other than R: by the standard there is no order — DeviceGray K = 1 − g, ICCBased by its own profile; gs — the sGrey link or the curve by the first event",
     },
     KindRow {
         case: "И-gray-cs",
@@ -449,7 +450,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "регистрация плашки с запасным DeviceGray при P: по стандарту связи не строит, DeviceGray — K = 1 − g; gs — связь sGrey → выход",
+        why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
     },
     KindRow {
         case: "И-gray-cs",
@@ -457,7 +458,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "регистрация плашки с запасным DeviceGray при P: по стандарту связи не строит, DeviceGray — K = 1 − g; gs — связь sGrey → выход",
+        why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
     },
     KindRow {
         case: "И-gray-cs-after",
@@ -465,7 +466,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "регистрация плашки с запасным DeviceGray при P: по стандарту связи не строит, DeviceGray — K = 1 − g; gs — связь sGrey → выход",
+        why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
     },
     KindRow {
         case: "И-gray-cs-after",
@@ -473,7 +474,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "регистрация плашки с запасным DeviceGray при P: по стандарту связи не строит, DeviceGray — K = 1 − g; gs — связь sGrey → выход",
+        why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
     },
     KindRow {
         case: "И-gray-cs-other",
@@ -481,7 +482,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "регистрация плашки с запасным DeviceGray при P: по стандарту связи не строит, DeviceGray — K = 1 − g; gs — связь sGrey → выход",
+        why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
     },
     KindRow {
         case: "И-gray-cs-other",
@@ -489,7 +490,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "регистрация плашки с запасным DeviceGray при P: по стандарту связи не строит, DeviceGray — K = 1 − g; gs — связь sGrey → выход",
+        why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
     },
     KindRow {
         case: "И-gray-cs-fill",
@@ -497,7 +498,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "регистрация плашки с запасным DeviceGray при P: по стандарту связи не строит, DeviceGray — K = 1 − g; gs — связь sGrey → выход",
+        why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
     },
     KindRow {
         case: "И-gray-cs-fill",
@@ -505,7 +506,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "регистрация плашки с запасным DeviceGray при P: по стандарту связи не строит, DeviceGray — K = 1 − g; gs — связь sGrey → выход",
+        why: "registration of a spot colourant with an alternate DeviceGray at P: by the standard builds no link, DeviceGray — K = 1 − g; gs — the sGrey → output link",
     },
     KindRow {
         case: "О-gray-OP0",
@@ -513,7 +514,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "DeviceGray под оверпринтом — K = 1 − g; gs — кривая K (расходится в 16 битах)",
+        why: "DeviceGray under overprint — K = 1 − g; gs — the K curve (differs at 16 bits)",
     },
     KindRow {
         case: "О-gray-OP1",
@@ -521,7 +522,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "DeviceGray под оверпринтом — K = 1 − g; gs — кривая K (расходится в 16 битах)",
+        why: "DeviceGray under overprint — K = 1 − g; gs — the K curve (differs at 16 bits)",
     },
     KindRow {
         case: "О-cache-intent",
@@ -529,7 +530,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "серое при P — K = 1 − g без намерения; gs — кривая K по намерению",
+        why: "gray at P — K = 1 − g without an intent; gs — the K curve by the intent",
     },
     KindRow {
         case: "О-cache-intent",
@@ -537,7 +538,7 @@ const KIND_ROWS: &[KindRow] = &[
         dpi: 0,
         kind: ColorKind::Gray,
         also: &[],
-        why: "серое при P — K = 1 − g без намерения; gs — кривая K по намерению",
+        why: "gray at P — K = 1 − g without an intent; gs — the K curve by the intent",
     },
     KindRow {
         case: "§10-R",
@@ -673,28 +674,28 @@ const KIND_ROWS: &[KindRow] = &[
 /// PSO black point L* 0.53 by ISO 18619 §4.2.3 against 0 of lcms); gs uses the lcms one.
 const BPC_ISO_WHY: &str = "C12: ISO 18619 black point compensation at Saturation";
 
-/// Строка работы в [`KIND_ROWS`].
+/// The job's row in [`KIND_ROWS`].
 fn kind_of(job: &Job<'_>) -> Option<&'static KindRow> {
     (!job.draft)
         .then(|| kind_row(KIND_ROWS, &job.case.name, job.device.name(), DPI))
         .flatten()
 }
 
-/// Рендер с видом строки в наборе: хеш.
+/// The render with the row's kind in the set: the hash.
 fn kind_hash(job: &Job<'_>, row: &KindRow) -> Result<String, String> {
     own_seen(&job.case.pdf, &with_kind(&job.options(), row), job.device)
         .map(|(r, ..)| r.hash)
-        .map_err(|e| format!("рендер с видом: {e}"))
+        .map_err(|e| format!("render with the kind: {e}"))
 }
 
-/// Проверка строки варианта против хеша gs `file`.
+/// Checking the variant row against the gs hash `file`.
 fn kind_result(job: &Job<'_>, row: &KindRow, file: &str) -> Result<(), String> {
     let (own, _, spent) =
         own_seen(&job.case.pdf, &job.options(), job.device).map_err(|e| format!("рендер: {e}"))?;
     kind_row_check(row, &own.hash.clone(), &spent, &kind_hash(job, row)?, file)
 }
 
-/// Свой итог работы: хеш или ожидание, размер.
+/// The own result of the job: a hash or an expectation, the size.
 fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     let options = job.options();
     let result = match own_seen(&job.case.pdf, &options, job.device) {
@@ -716,8 +717,8 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
             spent.color_gs_differs
         ));
     }
-    // «Совпал» — без счёта видов S1-50, кроме «первого события» Ц1 (бриф S1-50). The check
-    // runs before the hash comparison: its message names the row's expectation, not a hash
+    // 'Matched' — without the S1-50 kind count, except the 'first event' Ts1 (brief S1-50). The
+    // check runs before the hash comparison: its message names the row's expectation, not a hash
     // match (S1-50 C5c analysis, `measurements.md`).
     if let (Expect::Match, Ok((_, _, spent)), None) = (job.case.expect, &result, kind_of(job))
         && !job.draft
@@ -742,18 +743,22 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
             if codes.contains(&"pdf.gs_limit") {
                 Ok((r.hash.clone(), format!("{}x{}", r.width, r.height)))
             } else {
-                Err(format!("вне эталона без pdf.gs_limit: {codes:?}"))
+                Err(format!(
+                    "outside the reference without pdf.gs_limit: {codes:?}"
+                ))
             }
         }
         (false, Expect::StandardAs(_), Ok((r, codes))) => {
             if codes.contains(&ifpdf_color::BY_STANDARD) {
                 Ok((r.hash.clone(), format!("{}x{}", r.width, r.height)))
             } else {
-                Err(format!("по стандарту без pdf.by_standard: {codes:?}"))
+                Err(format!(
+                    "by the standard without pdf.by_standard: {codes:?}"
+                ))
             }
         }
         (false, Expect::Error, other) => Err(format!(
-            "ждали ошибку модели, вышло {:?}",
+            "expected a model error, got {:?}",
             other.map(|_| "Ok")
         )),
         (_, _, Ok((r, _))) => Ok((r.hash.clone(), format!("{}x{}", r.width, r.height))),
@@ -761,10 +766,10 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     }
 }
 
-/// Каналы `psdcmyk16` идут у gs по плашкам `/Resources` страницы (S1-13, З3), а хеш
-/// A3 — в порядке `tiffsep` (регистрации): пластины эталона — в порядке имён своего
-/// рендера (его порядок регистрации сверяет `tiffsep`); незнакомые имена — за ними,
-/// безымянные — в конце, порядок внутри групп сохраняется.
+/// gs orders the `psdcmyk16` channels by the page's `/Resources` spot colourants (S1-13, Z3), while
+/// the A3 hash is in `tiffsep` order (registration): the reference plates are in the order of the
+/// own render's names (its registration order is checked by `tiffsep`); unknown names come after
+/// them, unnamed ones at the end, the order within groups is kept.
 fn in_order_of(reference: &gsref::Rendered, own: &[Vec<u8>]) -> gsref::Rendered {
     let names: Vec<&[u8]> = own
         .iter()
@@ -794,7 +799,7 @@ fn read_file() -> BTreeMap<String, (String, String, String)> {
     {
         let cols: Vec<&str> = line.split('\t').collect();
         let [name, mode, device, dpi, set, sha, size, value] = cols[..] else {
-            panic!("строка color.tsv: {line}")
+            panic!("line of color.tsv: {line}")
         };
         rows.insert(
             format!("{name}\t{mode}\t{device}\t{dpi}\t{set}"),
@@ -804,14 +809,14 @@ fn read_file() -> BTreeMap<String, (String, String, String)> {
     rows
 }
 
-/// Эталон gs строится одним процессом разом: промах кеша не запускает пул gs.
+/// The gs reference is built by one process at a time: a cache miss does not start a gs pool.
 static GS: Mutex<()> = Mutex::new(());
 
 fn parallel<T: Send>(jobs: &[Job<'_>], f: impl Fn(&Job<'_>) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<T>>> = Mutex::new((0..jobs.len()).map(|_| None).collect());
-    // Не больше 4 потоков; gs — по одному процессу разом ([`GS`]), решение Ильи о
-    // нагрузке 2026-11-29 (`docs/DECISIONS.md`).
+    // At most 4 threads; gs — one process at a time ([`GS`]), Ilya's decision on load of 2026-11-29
+    // (`docs/DECISIONS.md`).
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
@@ -838,17 +843,17 @@ fn parallel<T: Send>(jobs: &[Job<'_>], f: impl Fn(&Job<'_>) -> T + Sync) -> Vec<
 #[test]
 fn hashes() {
     if std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1") {
-        eprintln!("hashes: пропуск — идёт пересчёт файла");
+        eprintln!("hashes: skipped — the file is being regenerated");
         return;
     }
     let cases = all();
-    let jobs = jobs(&cases);
+    let (jobs, _) = common::shared::sample("color hashes", jobs(&cases), false);
     let file = read_file();
     let errors: Vec<String> = parallel(&jobs, |job| {
         let key = job.key();
         let sha = gsref::hex(&gsref::sha256(&job.case.pdf));
         let Some((file_sha, size, value)) = file.get(&key) else {
-            return Some(format!("{key}: нет строки в файле; {HINT}"));
+            return Some(format!("{key}: no row in the file; {HINT}"));
         };
         if *file_sha != sha {
             return Some(format!("{key}: вход изменился; {HINT}"));
@@ -874,22 +879,22 @@ fn hashes() {
     let total = jobs.len();
     assert!(
         errors.is_empty(),
-        "синтетика цвета: {} из {total} не так:\n{}",
+        "colour synthetics: {} of {total} wrong:\n{}",
         errors.len(),
         errors.join("\n")
     );
-    eprintln!("синтетика цвета: {total} из {total} по файлу");
+    eprintln!("colour synthetics: {total} of {total} by the file");
 }
 
 #[test]
 fn with_gs() {
     let regen = std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1");
     if !gs_ready("with_gs") {
-        assert!(!regen, "пересчёт файла — только с gs на macOS");
+        assert!(!regen, "regeneration of the file — only with gs on macOS");
         return;
     }
     let cases = all();
-    let jobs = jobs(&cases);
+    let (jobs, _) = common::shared::sample("color with_gs", jobs(&cases), false);
     let cache = cache();
     let inputs = Temp::new("color-inputs");
     let file = read_file();
@@ -899,7 +904,8 @@ fn with_gs() {
         let sha = gsref::hex(&gsref::sha256(&job.case.pdf));
         let own = own_result(job);
         let mut errors = Vec::new();
-        // Эталон — у всего, что gs рисует по рецепту (вне эталона и P02 — без него).
+        // The reference exists for everything gs draws by the recipe (outside the reference and P02
+        // — without it).
         let gs = if matches!(job.case.expect, Expect::Own | Expect::Error) {
             None
         } else {
@@ -919,7 +925,7 @@ fn with_gs() {
                 }
             }
         };
-        // Эталон в порядке плоскостей своего рендера (`psdcmyk16`) и его хеш.
+        // The reference in the plane order of the own render (`psdcmyk16`) and its hash.
         let gs = gs.map(|reference| {
             let reference = if job.device == Device::Psd16 {
                 in_order_of(
@@ -956,13 +962,12 @@ fn with_gs() {
                             };
                             let twin_hash = plates_hash(&reference);
                             if *own_hash != twin_hash {
-                                // Свой хеш двойника: где расхождение — в чтении gs или в
-                                // своём по стандарту.
+                                // The own hash of the twin: where the discrepancy is — in the gs
+                                // reading or in the own one by the standard.
                                 let own_twin = ours(twin, &job.options(), job.device)
                                     .map(|(r, _)| plates_hash(&r));
                                 errors.push(format!(
-                                    "по стандарту ({clause}): свой {own_hash} ≠ gs двойника \
-                                     {twin_hash} (свой двойника {own_twin:?})"
+                                    "by the standard ({clause}): the own {own_hash} ≠ gs of the twin {twin_hash} (the own of the twin {own_twin:?})"
                                 ));
                             }
                         }
@@ -982,8 +987,8 @@ fn with_gs() {
                 kind.name()
             ));
         }
-        // Строка варианта (бриф S1-50): с gs сверяется рендер с видом в наборе, а свой
-        // обязан отличаться.
+        // A variant row (brief S1-50): the render with the kind in the set is compared with gs, and
+        // the own must differ.
         let kind = kind_of(job);
         let options = match kind {
             Some(row) => with_kind(&job.options(), row),
@@ -994,7 +999,7 @@ fn with_gs() {
                 if let (Ok((own_hash, _)), Some((_, hash))) = (&own, &gs)
                     && own_hash == hash
                 {
-                    errors.push("по стандарту = gs, а строка в KIND_ROWS".into());
+                    errors.push("by the standard = gs, but the row is in KIND_ROWS".into());
                 }
                 kind_hash(job, row).map(|hash| (hash, String::new()))
             }
@@ -1025,14 +1030,14 @@ fn with_gs() {
                                     })
                                     .collect();
                                 format!(
-                                    "{:?}; плоскостей {} / {}; {}",
+                                    "{:?}; planes {} / {}; {}",
                                     results.verdict(),
                                     side.plates.len(),
                                     reference.plates.len(),
                                     units.join(", ")
                                 )
                             });
-                            errors.push(format!("свой ≠ gs: {diff}"));
+                            errors.push(format!("own ≠ gs: {diff}"));
                         }
                         Err(e) => errors.push(e.clone()),
                     }
@@ -1061,7 +1066,7 @@ fn with_gs() {
                 (Some((_, _, value)), Some((want, _))) if value != want => {
                     errors.push(format!("файл {value} ≠ {want}; {HINT}"))
                 }
-                (None, _) => errors.push(format!("нет строки в файле; {HINT}")),
+                (None, _) => errors.push(format!("no row in the file; {HINT}")),
                 _ => {}
             }
         }
@@ -1078,28 +1083,28 @@ fn with_gs() {
             text.push('\n');
         }
         fs::write(FILE, text).unwrap();
-        eprintln!("color.tsv пересчитан");
+        eprintln!("color.tsv regenerated");
     }
     let errors: Vec<String> = results.into_iter().filter_map(|(_, e)| e).collect();
     let total = jobs.len();
     let kept = if errors.is_empty() {
         String::new()
     } else {
-        format!(" (входы — {})", inputs.keep().display())
+        format!(" (inputs — {})", inputs.keep().display())
     };
     assert!(
         errors.is_empty(),
-        "синтетика цвета с gs{kept}: {} из {total} не так:\n{}",
+        "colour synthetics with gs{kept}: {} of {total} wrong:\n{}",
         errors.len(),
         errors.join("\n")
     );
-    eprintln!("синтетика цвета с gs: {total} из {total}");
+    eprintln!("colour synthetics with gs: {total} of {total}");
 }
 
-/// С7, ISO 32000-1 §8.6.6.3 и Annex C: индекс Indexed — к ближайшему целому от числа,
-/// как записано, а не от float разбора gs: 2,4999999 во float — ровно 2,5 (gs и
-/// округление float дают 3), по стандарту — 2, с `pdf.by_standard`. Цвет, вернувшийся
-/// после `Q`, тоже берёт точное число (по `set_by`).
+/// S7, ISO 32000-1 §8.6.6.3 and Annex C: the Indexed index goes to the nearest integer of the
+/// number as written, not of the float of the gs parse: 2.4999999 in float is exactly 2.5 (gs and
+/// float rounding give 3), by the standard it is 2, with `pdf.by_standard`. A colour that came back
+/// after `Q` also takes the exact number (by `set_by`).
 #[test]
 fn indexed_index_from_lexeme() {
     let run = |cell: &str| {
@@ -1110,7 +1115,7 @@ fn indexed_index_from_lexeme() {
             draft: false,
             device: Device::Psd16,
         };
-        let (rendered, codes) = ours(&pdf, &job.options(), Device::Psd16).expect("рендер");
+        let (rendered, codes) = ours(&pdf, &job.options(), Device::Psd16).expect("render");
         (plates_hash(&rendered), codes)
     };
     let (two, _) = run("/IC cs 2 sc");
@@ -1129,17 +1134,17 @@ fn indexed_index_from_lexeme() {
     assert!(!codes.contains(&ifpdf_color::BY_STANDARD), "{codes:?}");
 }
 
-/// Число случаев по семействам (бриф A3: §10 — все; свои — не меньше 100).
+/// The case count by family (brief A3: §10 — all; own — at least 100).
 #[test]
 fn families_are_complete() {
     let cases = all();
     let count = |prefix: &str| cases.iter().filter(|c| c.name.starts_with(prefix)).count();
-    // §10: 146 случаев из таблицы (без P02, N05, P01) и P02 — на страницах.
+    // §10: 146 cases of the table (without P02, N05, P01) and P02 — on pages.
     let in_pages: usize = section10()
         .iter()
         .map(|(_, ids, _)| ids.len())
         .sum::<usize>();
-    // N05 и P01 ушли из набора с эталонами gs (S1-50 Ц5а).
+    // N05 and P01 left the set with gs references (S1-50 Ts5a).
     assert_eq!(
         in_pages,
         colorkit::table::CASES.len() + 1 - cases::NAMES_A.len()
@@ -1148,7 +1153,7 @@ fn families_are_complete() {
         ("КП-", 8),
         ("Ф-", 30),
         ("И-", 20),
-        // П-none-prefix ушла в `color_standard.rs` (S1-50 Ц5а, К3).
+        // P-none-prefix moved to `color_standard.rs` (S1-50 Ts5a, K3).
         ("П-", 19),
         ("О-", 25),
         ("Р-", 8),
@@ -1159,20 +1164,20 @@ fn families_are_complete() {
         .iter()
         .map(|f| count(f))
         .sum();
-    assert!(own >= 100, "своих {own}");
+    assert!(own >= 100, "own {own}");
     let mut names: Vec<&str> = cases.iter().map(|c| c.name.as_str()).collect();
     names.sort_unstable();
     let total = names.len();
     names.dedup();
-    assert_eq!(names.len(), total, "имена случаев повторяются");
+    assert_eq!(names.len(), total, "case names repeat");
 }
 
-/// Пределы Р14 на синтетике: наибольший счёт цвета и плоскостей плашек у случаев
-/// «совпал» при 600 dpi (16 бит, набор случая) — таблица в stderr. Запас (ответ
-/// координатора в `review.md` S1-15): `function_ops` — не меньше 1000×; `decoded` и
-/// `cache` — не меньше 16× (их задаёт один профиль CMYK и его связь); `links` и
-/// `spots` — только в таблице. `#[ignore]`, release:
-/// `cargo test --release -p ifpdf-render --test color -- --ignored color_spent_at_600 --nocapture`.
+/// R14 limits on the synthetics: the greatest colour count and spot colourant plane count among the
+/// 'matched' cases at 600 dpi (16 bit, the case's set) — a table in stderr. The margin (the
+/// coordinator's answer in `review.md` of S1-15): `function_ops` — at least 1000×; `decoded` and
+/// `cache` — at least 16× (one CMYK profile and its link set them); `links` and `spots` — only in
+/// the table. `#[ignore]`, release: `cargo test --release -p ifpdf-render --test color -- --ignored
+/// color_spent_at_600 --nocapture`.
 #[test]
 #[ignore]
 fn color_spent_at_600() {
@@ -1209,7 +1214,7 @@ fn color_spent_at_600() {
             }
         }
     }
-    // Наименьший запас: `None` — только в таблице.
+    // The smallest margin: `None` — only in the table.
     let rows = [
         ("function_ops", limits.function_ops, Some(1000)),
         ("links", limits.links as u64, None),
@@ -1217,11 +1222,11 @@ fn color_spent_at_600() {
         ("cache", limits.cache as u64, Some(16)),
         ("spots", limits.spots as u64, None),
     ];
-    eprintln!("синтетика цвета: счёт\tнаибольшее\tпредел\tзапас\tгде");
+    eprintln!("colour synthetics: count\tmaximum\tlimit\tmargin\twhere");
     let mut short = Vec::new();
     for ((what, limit, least), (value, at)) in rows.iter().zip(&max) {
         let margin = limit / (*value).max(1);
-        eprintln!("синтетика цвета: {what}\t{value}\t{limit}\t{margin}×\t{at}");
+        eprintln!("colour synthetics: {what}\t{value}\t{limit}\t{margin}×\t{at}");
         if let Some(least) = least
             && margin < *least
         {
@@ -1230,17 +1235,23 @@ fn color_spent_at_600() {
     }
     assert!(
         short.is_empty(),
-        "запас меньше порога: {}",
+        "the margin is below the threshold: {}",
         short.join(", ")
     );
 }
 
-/// A6 (бриф S1-15): замены байта синтетики A3, как A6 S1-14 — тело файла (содержимое,
-/// ресурсы, функции, профили) до таблицы xref; длина файла та же. Рендер обоих режимов
-/// без паники: итог `Ok` или `Err`.
+/// A6 (brief S1-15): replacements of a byte of the A3 synthetics, like A6 of S1-14 — the file body
+/// (content, resources, functions, profiles) before the xref table; the file length is the same.
+/// The render of both modes without a panic: the outcome is `Ok` or `Err`.
+///
+/// Replacements per case (S1-81-P7, decision 3): 1 in a debug build — the count of every test
+/// run (`full.sh` and CI test in debug), 6 in release — run only by hand, `cargo test --release
+/// -p ifpdf-render --test color -- --exact byte_replacements`. The relations (no panic; both
+/// outcomes seen) do not depend on the count; the mode still alternates by case.
 #[test]
 fn byte_replacements() {
     const REPLACEMENTS: [u8; 8] = [0x00, b'(', b'[', b'<', b'9', b'/', b'{', b'}'];
+    const PER_CASE: usize = if cfg!(debug_assertions) { 1 } else { 6 };
     let mut rng = Lcg(0x5115_a6b1);
     let cases = all();
     let (mut ok, mut failed) = (0, 0);
@@ -1250,7 +1261,7 @@ fn byte_replacements() {
             .windows(5)
             .rposition(|w| w == b"xref\n")
             .unwrap_or(case.pdf.len());
-        for j in 0..6 {
+        for j in 0..PER_CASE {
             let mut pdf = case.pdf.clone();
             let at = 15 + rng.below((body - 15) as u64) as usize;
             pdf[at] = REPLACEMENTS[rng.below(REPLACEMENTS.len() as u64) as usize];
@@ -1262,12 +1273,13 @@ fn byte_replacements() {
             }
         }
     }
-    eprintln!("замены байта A3: Ok {ok}, отказов {failed}");
+    eprintln!("byte replacements of A3: Ok {ok}, refusals {failed}");
     assert!(ok > 0 && failed > 0);
 }
 
-/// `Profiles::bytes` (бриф S1-21, Р5 п. 3): превью переводит композит теми же байтами,
-/// что у рендера, — отданными набору или встроенными (`cmyk` и `output` — один файл).
+/// `Profiles::bytes` (brief S1-21, R5 item 3): the preview converts the composite with the same
+/// bytes as the render — those given to the set or the built-in ones (`cmyk` and `output` — one
+/// file).
 #[test]
 fn profile_bytes() {
     let foreign = Set::Foreign.render();

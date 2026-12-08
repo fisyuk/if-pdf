@@ -1,14 +1,14 @@
-//! Цвет по стандарту (бриф S1-50): сцены посадок с ожиданиями-константами из
-//! `docs/tasks/S1-50/measurements.md` («Синтетика», «Шаг 0 задачи», (4)). Их считал
-//! lcms 2.19.1 через ctypes (`method/s150_std.py`), а не `ifpdf-icc`; тест держит обе
-//! ветви компенсации чёрной точки — `bpc: true` и `bpc: false`. Страница 72 × 72 pt,
-//! 72 dpi, значение — в центре заливки; C, M, Y, K — первые четыре пластины.
+//! Colour by the standard (brief S1-50): scenes of the parts with constant expectations from
+//! `docs/tasks/S1-50/measurements.md` ('Synthetics', 'Step 0 of the task', (4)). They were computed
+//! by lcms 2.19.1 through ctypes (`method/s150_std.py`), not by `ifpdf-icc`; the test holds both
+//! branches of black point compensation — `bpc: true` and `bpc: false`. A page of 72 × 72 pt, 72
+//! dpi, the value is at the centre of the fill; C, M, Y, K are the first four plates.
 mod common;
 
 use common::{GREY, ISOCOATED, Pdf, SRGB, open, render, stream};
 use ifpdf_render::{Bits, Options, Samples};
 
-/// C, M, Y, K в точке (x, y) пластин.
+/// C, M, Y, K at the point (x, y) of the plates.
 fn cmyk_at(rendered: &ifpdf_render::Rendered, x: u32, y: u32) -> [u16; 4] {
     let plates = &rendered.plates;
     let at = (y * plates.width + x) as usize;
@@ -22,32 +22,33 @@ fn cmyk_at(rendered: &ifpdf_render::Rendered, x: u32, y: u32) -> [u16; 4] {
     out
 }
 
-/// Рендер страницы `pdf` с компенсацией `bpc` и разрядностью `bits`: C, M, Y, K в центре.
+/// Render of the page `pdf` with the compensation `bpc` and the bit depth `bits`: C, M, Y, K at the
+/// centre.
 fn center(pdf: &Pdf, bpc: bool, bits: Bits) -> [u16; 4] {
     let doc = open(&pdf.bytes());
     let page = doc.page(1).unwrap().unwrap();
     let mut options = Options::new(72);
     options.bits = bits;
     options.bpc = bpc;
-    let rendered = render(&doc, &page, &options).unwrap_or_else(|e| panic!("рендер: {e}"));
+    let rendered = render(&doc, &page, &options).unwrap_or_else(|e| panic!("render: {e}"));
     cmyk_at(&rendered, 36, 36)
 }
 
-/// Равенство с допуском `tol` на каждой краске.
+/// Equality within the tolerance `tol` on each colourant.
 fn near(got: [u16; 4], want: [u16; 4], tol: u16, what: &str) {
     let ok = got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= tol);
-    assert!(ok, "{what}: {got:?}, ожидалось {want:?} ±{tol}");
+    assert!(ok, "{what}: {got:?}, expected {want:?} ±{tol}");
 }
 
-/// sGrey-v4 набора с обнулённым Profile ID (байты 84–99): тот же профиль, другие байты
-/// (сцена 3, «mod»; ICC.1:2022 §7.2.18 — нулевой ID значит «не вычислен»).
+/// The sGrey-v4 of the set with a zeroed Profile ID (bytes 84–99): the same profile, other bytes
+/// (scene 3, 'mod'; ICC.1:2022 §7.2.18 — a zero ID means 'not computed').
 fn grey_mod() -> Vec<u8> {
     let mut bytes = GREY.to_vec();
     bytes[84..100].fill(0);
     bytes
 }
 
-/// Страница с заливкой `fill` в пространстве `/G [/ICCBased 5 0 R]` профиля `profile`.
+/// A page with the fill `fill` in the space `/G [/ICCBased 5 0 R]` of the profile `profile`.
 fn icc_page(profile: &[u8], n: u8, fill: &str) -> Pdf {
     let mut pdf = Pdf::new("0 0 72 72", &format!("/G cs {fill} scn 0 0 72 72 re f"));
     pdf.resources = "/ColorSpace << /G [/ICCBased 5 0 R] >>".into();
@@ -55,7 +56,7 @@ fn icc_page(profile: &[u8], n: u8, fill: &str) -> Pdf {
     pdf
 }
 
-/// Страница с изолированной группой формы `/CS cs` и содержимым `body` на всю страницу.
+/// A page with an isolated form group `/CS cs` and the content `body` over the whole page.
 fn group_page(cs: &str, body: &str) -> Pdf {
     let mut pdf = Pdf::new("0 0 72 72", "/F Do");
     pdf.resources = "/XObject << /F 5 0 R >>".into();
@@ -69,13 +70,13 @@ fn group_page(cs: &str, body: &str) -> Pdf {
     pdf
 }
 
-/// Посадка 1, «Инфраструктура» (а): связи набора профилей кешируются по тройке (вид,
-/// намерение, BPC). В одном процессе `bpc: true`, `false`, `true` дают числа обеих ветвей,
-/// как в отдельных процессах: связь файла (сцена 3, профиль «mod» — кеш страницы), связь
-/// умолчания DeviceRGB (`Profiles::link`) и буфер группы `/DeviceRGB` (`group_link`).
-/// Ожидания — `measurements.md`: сцена 3; «Шаг 0 задачи», (4), строки «с5 /DeviceRGB 0.2 0.7
-/// 0.4 rg» и «с5 /DeviceRGB 0.5 g» (sGrey → sRGB → ISOcoated; ±1 — 8-битный буфер группы).
-/// Сцена с ожиданиями обеих ветвей BPC.
+/// Part 1, 'Infrastructure' (a): the profile set's links are cached by the triple (kind, intent,
+/// BPC). In one process `bpc: true`, `false`, `true` give the numbers of both branches, as in
+/// separate processes: the file link (scene 3, profile 'mod' — the page cache), the DeviceRGB
+/// default link (`Profiles::link`) and the `/DeviceRGB` group buffer (`group_link`). The
+/// expectations are in `measurements.md`: scene 3; 'Step 0 of the task', (4), the rows 's5
+/// /DeviceRGB 0.2 0.7 0.4 rg' and 's5 /DeviceRGB 0.5 g' (sGrey → sRGB → ISOcoated; ±1 — the 8-bit
+/// group buffer). A scene with the expectations of both BPC branches.
 struct Case {
     pdf: Pdf,
     with_bpc: [u16; 4],
@@ -126,8 +127,9 @@ fn bpc_caches_keyed() {
     }
 }
 
-/// Посадка 1, «Инфраструктура» (в): имя вида с кодом gs в откате стенда ставит вид в
-/// набор, вид без кода gs — неизвестное имя (переключатель есть только у вида с кодом gs).
+/// Part 1, 'Infrastructure' (v): the name of a kind with a gs code in the stand's rollback puts the
+/// kind into the set, a kind without a gs code is an unknown name (only a kind with a gs code has a
+/// switch).
 #[test]
 fn stand_rollback_kinds() {
     use ifpdf_color::{ColorGs, ColorKind};
@@ -141,10 +143,10 @@ fn stand_rollback_kinds() {
     }
 }
 
-// ---- Посадка 1: серое по стандарту (сцены 1–5, «Синтетика»; константы — бриф и
-// `measurements.md`, «Шаг 0 задачи», (4)) ----
+// ---- Part 1: gray by the standard (scenes 1–5, 'Synthetics'; the constants — the brief and
+// `measurements.md`, 'Step 0 of the task', (4)) ----
 
-/// Рендер страницы `pdf` с правилом Ц1 по стандарту или по gs (`gray_curve`).
+/// Render of the page `pdf` with the rule Ts1 by the standard or by gs (`gray_curve`).
 fn rendered(pdf: &Pdf, bpc: bool, bits: Bits, gray_curve: bool) -> ifpdf_render::Rendered {
     let doc = open(&pdf.bytes());
     let page = doc.page(1).unwrap().unwrap();
@@ -154,7 +156,7 @@ fn rendered(pdf: &Pdf, bpc: bool, bits: Bits, gray_curve: bool) -> ifpdf_render:
     if gray_curve {
         options.color_gs = ifpdf_render::ColorGs::NONE.with(ifpdf_render::ColorKind::Gray);
     }
-    render(&doc, &page, &options).unwrap_or_else(|e| panic!("рендер: {e}"))
+    render(&doc, &page, &options).unwrap_or_else(|e| panic!("render: {e}"))
 }
 
 fn at(pdf: &Pdf, bpc: bool, bits: Bits, gray_curve: bool) -> [u16; 4] {
@@ -172,8 +174,8 @@ fn fill(content: &str) -> Pdf {
     Pdf::new("0 0 72 72", &format!("{content} 0 0 72 72 re f"))
 }
 
-/// Сцена 1: DeviceGray → K = 1 − g при любом намерении (ISO 32000-2 §10.3.2 → §10.4.2.3),
-/// и K равен пластине `0 0 0 (1−g) k` той же сборки (два пути к одному ответу).
+/// Scene 1: DeviceGray → K = 1 − g at any intent (ISO 32000-2 §10.3.2 → §10.4.2.3), and K equals
+/// the plate of `0 0 0 (1−g) k` of the same build (two paths to one answer).
 #[test]
 fn gray_scene1_k_is_one_minus_g() {
     let tones = [
@@ -196,9 +198,9 @@ fn gray_scene1_k_is_one_minus_g() {
     }
 }
 
-/// Сцена 2 («первое событие», `/Perceptual ri` и `/RI`, с BPC): по стандарту `0.5 g` — K127
-/// (16 бит — 32767, как сцена 1) при любом порядке, и после плашки с запасным DeviceGray,
-/// даже не нарисованной; ICCBased sGrey — своим профилем (C124 M99 Y98 K50).
+/// Scene 2 ('first event', `/Perceptual ri` and `/RI`, with BPC): by the standard `0.5 g` is K127
+/// (16 bit — 32767, as in scene 1) in any order, and after a spot colourant with an alternate
+/// DeviceGray, even one not drawn; the ICCBased sGrey — by its own profile (C124 M99 Y98 K50).
 #[test]
 fn gray_scene2_no_first_event() {
     let icc = |body: &str| {
@@ -216,7 +218,7 @@ fn gray_scene2_no_first_event() {
             .push(b"<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>".to_vec());
         pdf
     };
-    // Все пластины (C, M, Y, K и плашки) в точке (x, 36).
+    // All plates (C, M, Y, K and spot colourants) at the point (x, 36).
     let planes = |r: &ifpdf_render::Rendered, x: u32| -> Vec<u16> {
         let at = (36 * r.plates.width + x) as usize;
         let value = |p: &ifpdf_render::Plane| match &p.samples {
@@ -229,7 +231,8 @@ fn gray_scene2_no_first_event() {
         let r = rendered(pdf, true, bits, curve);
         (cmyk_at(&r, 18, 36), cmyk_at(&r, 54, 36))
     };
-    // (а): слева SpotG 1 — своя пластина, справа `0.5 g` — только K; намерение — `ri` и `/RI`.
+    // (a): on the left SpotG 1 — its own plate, on the right `0.5 g` — only K; the intent — `ri`
+    // and `/RI`.
     for prefix in ["/Perceptual ri", "/R gs"] {
         let pdf = spot(&format!(
             "{prefix} /S cs 1 scn 0 0 36 72 re f 0.5 g 36 0 36 72 re f"
@@ -239,14 +242,14 @@ fn gray_scene2_no_first_event() {
             assert_eq!(
                 (planes(&r, 18), planes(&r, 54)),
                 (vec![0, 0, 0, 0, full], vec![0, 0, 0, k, 0]),
-                "(а) {prefix}, {bits:?}"
+                "(a) {prefix}, {bits:?}"
             );
         }
-        // Правило gs (`gray_curve`): справа — связь «первого события».
+        // The gs rule (`gray_curve`): on the right — the 'first event' link.
         let r = rendered(&pdf, true, Bits::Eight, true);
-        assert_eq!(planes(&r, 54), [124, 99, 98, 50, 0], "(а) {prefix}, gs");
+        assert_eq!(planes(&r, 54), [124, 99, 98, 50, 0], "(a) {prefix}, gs");
     }
-    // (а2): `/S cs 1 scn` без рисования, затем `0.5 g`.
+    // (a2): `/S cs 1 scn` without drawing, then `0.5 g`.
     let unpainted = spot("/Perceptual ri /S cs 1 scn 0.5 g 0 0 72 72 re f");
     assert_eq!(at(&unpainted, true, Bits::Eight, false), [0, 0, 0, 127]);
     assert_eq!(at(&unpainted, true, Bits::Sixteen, false), [0, 0, 0, 32767]);
@@ -256,31 +259,31 @@ fn gray_scene2_no_first_event() {
     let sgrey = [124, 99, 98, 50];
     let k127 = [0, 0, 0, 127];
     let eight = |pdf: &Pdf, curve: bool| left_right(pdf, Bits::Eight, curve);
-    assert_eq!(eight(&icc_then_gray, false), (sgrey, k127), "(б)");
-    assert_eq!(eight(&gray_then_icc, false), (k127, sgrey), "(в)");
-    // Правило gs (`gray_curve`): связь «первого события» — прежние числа.
-    assert_eq!(eight(&icc_then_gray, true), (sgrey, sgrey), "(б) gs");
-    assert_eq!(eight(&gray_then_icc, true), (k127, k127), "(в) gs");
-    // 16 бит: 16-битной константы sGrey при P в `measurements.md` нет — sGrey равен той же
-    // заливке одной на странице, его старшие 8 бит — константе 8 бит; K — 32767.
+    assert_eq!(eight(&icc_then_gray, false), (sgrey, k127), "(b)");
+    assert_eq!(eight(&gray_then_icc, false), (k127, sgrey), "(v)");
+    // The gs rule (`gray_curve`): the 'first event' link — the old numbers.
+    assert_eq!(eight(&icc_then_gray, true), (sgrey, sgrey), "(b) gs");
+    assert_eq!(eight(&gray_then_icc, true), (k127, k127), "(v) gs");
+    // 16 bit: `measurements.md` has no 16-bit constant of sGrey at P — sGrey equals the same single
+    // fill on the page, its high 8 bits are the 8-bit constant; K — 32767.
     let alone = icc("/Perceptual ri /G cs 0.5 scn 0 0 72 72 re f");
     let alone = at(&alone, true, Bits::Sixteen, false);
-    assert_eq!(alone.map(|v| v >> 8), sgrey, "sGrey, 16 бит ≫ 8");
+    assert_eq!(alone.map(|v| v >> 8), sgrey, "sGrey, 16 bits ≫ 8");
     let k16 = [0, 0, 0, 32767];
     let sixteen = |pdf: &Pdf| left_right(pdf, Bits::Sixteen, false);
-    assert_eq!(sixteen(&icc_then_gray), (alone, k16), "(б), 16 бит");
-    assert_eq!(sixteen(&gray_then_icc), (k16, alone), "(в), 16 бит");
+    assert_eq!(sixteen(&icc_then_gray), (alone, k16), "(b), 16 bits");
+    assert_eq!(sixteen(&gray_then_icc), (k16, alone), "(v), 16 bits");
 }
 
-/// 16-битная константа нейтрального sGrey 0,5 → ISOcoated (с BPC, без BPC) — строка «с5
-/// /DeviceRGB 0.5 g: sGrey → sRGB → ISOcoated» `measurements.md`, «Шаг 0 задачи», (4)
-/// (повторное ревью посадки 1, М3). Допуск ±2 в пластине = ±1 в u до пути K
-/// (отклонение 10 «Итога посадки 1»): константа — цепочка связей lcms.
+/// The 16-bit constant of the neutral sGrey 0.5 → ISOcoated (with BPC, without BPC) — the row 's5
+/// /DeviceRGB 0.5 g: sGrey → sRGB → ISOcoated' of `measurements.md`, 'Step 0 of the task', (4) (the
+/// repeated review of part 1, M3). The tolerance ±2 in a plate = ±1 in u before the K path
+/// (deviation 10 of 'The outcome of part 1'): the constant is an lcms chain of links.
 const GREY_HALF_16: ([u16; 4], [u16; 4]) =
     ([31933, 25644, 25368, 13319], [32525, 26170, 25854, 14201]);
 
-/// Сцена 3: ICCBased sGrey — своим профилем, побайтно равный `Profiles::gray` и с
-/// обнулённым Profile ID дают одинаковые пластины (решение координатора 5).
+/// Scene 3: ICCBased sGrey — by its own profile, byte-for-byte equal to `Profiles::gray` and with a
+/// zeroed Profile ID give equal plates (the coordinator's decision 5).
 #[test]
 fn gray_scene3_icc_grey_own_profile() {
     for (fill, with_bpc, without_bpc, sixteen) in [
@@ -299,11 +302,11 @@ fn gray_scene3_icc_grey_own_profile() {
             assert_eq!(exact, want, "sGrey {fill}, bpc {bpc}");
             assert_eq!(
                 exact, modified,
-                "sGrey {fill}: байты и Profile ID, bpc {bpc}"
+                "sGrey {fill}: bytes and Profile ID, bpc {bpc}"
             );
-            // 16 бит: у `0.5` — константа нейтрального sGrey 0,5 ([`GREY_HALF_16`], ±2);
-            // у `0` 16-битной константы в `measurements.md` нет — старшие 8 бит равны
-            // константе 8 бит. Оба профиля дают одинаковые пластины.
+            // 16 bit: for `0.5` — the constant of the neutral sGrey 0.5 ([`GREY_HALF_16`], ±2); for
+            // `0` `measurements.md` has no 16-bit constant — the high 8 bits equal the 8-bit
+            // constant. Both profiles give equal plates.
             let exact = at(&icc_page(GREY, 1, fill), bpc, Bits::Sixteen, false);
             let modified = at(&icc_page(&grey_mod(), 1, fill), bpc, Bits::Sixteen, false);
             match sixteen {
@@ -311,18 +314,18 @@ fn gray_scene3_icc_grey_own_profile() {
                     exact,
                     if bpc { with_bpc } else { without_bpc },
                     2,
-                    &format!("sGrey {fill}, bpc {bpc}, 16 бит"),
+                    &format!("sGrey {fill}, bpc {bpc}, 16 bits"),
                 ),
                 None => assert_eq!(
                     exact.map(|v| v >> 8),
                     want,
-                    "sGrey {fill}, bpc {bpc}, 16 бит ≫ 8"
+                    "sGrey {fill}, bpc {bpc}, 16 bits ≫ 8"
                 ),
             }
-            assert_eq!(exact, modified, "sGrey {fill}, bpc {bpc}, 16 бит");
+            assert_eq!(exact, modified, "sGrey {fill}, bpc {bpc}, 16 bits");
         }
     }
-    // Правило gs: побайтно равный — кривая серого.
+    // The gs rule: byte-for-byte equal — the gray curve.
     assert_eq!(
         at(&icc_page(GREY, 1, "0"), true, Bits::Eight, true),
         [0, 0, 0, 255]
@@ -333,8 +336,8 @@ fn gray_scene3_icc_grey_own_profile() {
     );
 }
 
-/// Изолированная группа формы `/CS cs` с ExtGState `/A` (`/ca 0.5`) и содержимым `body` на
-/// всю страницу; `profile` (словарь и байты) — объект 6.
+/// An isolated form group `/CS cs` with the ExtGState `/A` (`/ca 0.5`) and the content `body` over
+/// the whole page; `profile` (the dictionary and the bytes) is object 6.
 fn form(cs: &str, body: &str, profile: Option<(&str, &[u8])>) -> Pdf {
     let mut pdf = group_page(cs, "");
     pdf.objects[0] = stream(
@@ -351,45 +354,45 @@ fn form(cs: &str, body: &str, profile: Option<(&str, &[u8])>) -> Pdf {
     pdf
 }
 
-/// Сцена 4: буфер группы `/DeviceGray` в CMYK устройства — K = 1 − g (ISO 32000-2
-/// §11.7.2, §10.4.2.3); `/CS [/ICCBased sGrey]` — своим профилем; `/DeviceCMYK`,
-/// `/DeviceRGB` и `[/ICCBased sRGB]` — без изменений. Константы — бриф и `measurements.md`
-/// («Синтетика», сцена 4; «Шаг 0 задачи», (4), строки «с4»).
+/// Scene 4: the `/DeviceGray` group buffer into the device CMYK — K = 1 − g (ISO 32000-2 §11.7.2,
+/// §10.4.2.3); `/CS [/ICCBased sGrey]` — by its own profile; `/DeviceCMYK`, `/DeviceRGB` and
+/// `[/ICCBased sRGB]` — unchanged. The constants — the brief and `measurements.md` ('Synthetics',
+/// scene 4; 'Step 0 of the task', (4), the rows 's4').
 #[test]
 fn gray_scene4_group_buffer() {
     let k = |v: u16| [0, 0, 0, v];
     for bpc in [true, false] {
-        // 8 бит: буфер серого хранит ⌊0,5·255⌋ = 127, K = 255 − 127 = 128 (отклонение 6
-        // «Итога посадки 1»); 16 бит — точно, как `0 0 0 0.5 k`.
+        // 8 bit: the gray buffer holds ⌊0.5·255⌋ = 127, K = 255 − 127 = 128 (deviation 6 of 'The
+        // outcome of part 1'); 16 bit — exact, as `0 0 0 0.5 k`.
         let gray = form("/DeviceGray", "0.5 g", None);
         assert_eq!(at(&gray, bpc, Bits::Eight, false), k(128), "bpc {bpc}");
         assert_eq!(at(&gray, bpc, Bits::Sixteen, false), k(32767), "bpc {bpc}");
-        // `/DeviceCMYK` — серое §10.4.2.3, как сейчас: K127, с `/ca 0.5` — K64.
+        // `/DeviceCMYK` — the gray of §10.4.2.3, as now: K127, with `/ca 0.5` — K64.
         let cmyk = form("/DeviceCMYK", "0.5 g", None);
         assert_eq!(at(&cmyk, bpc, Bits::Eight, false), k(127), "bpc {bpc}");
         assert_eq!(at(&cmyk, bpc, Bits::Sixteen, false), k(32767), "bpc {bpc}");
         let cmyk_half = form("/DeviceCMYK", "/A gs 0.5 g", None);
         assert_eq!(at(&cmyk_half, bpc, Bits::Eight, false), k(64), "bpc {bpc}");
-        // `/ca 0.5`: по стандарту K = ½ · (1 − 0,5) = 0,25 — 0,25·255 = 63,75 → K64 и
-        // 0,25·65535 = 16383,75 → K16384; числа строки «с4 /DeviceGray и /DeviceCMYK»
-        // (K63, K16383) — округление вниз (отклонение 9 «Итога посадки 1»; повторное
-        // ревью, М2).
+        // `/ca 0.5`: by the standard K = ½ · (1 − 0.5) = 0.25 — 0.25·255 = 63.75 → K64 and
+        // 0.25·65535 = 16383.75 → K16384; the numbers of the row 's4 /DeviceGray and /DeviceCMYK'
+        // (K63, K16383) — rounding down (deviation 9 of 'The outcome of part 1'; the repeated
+        // review, M2).
         let half = form("/DeviceGray", "/A gs 0.5 g", None);
         assert_eq!(
             at(&half, bpc, Bits::Eight, false),
             k(64),
-            "ca 0.5, 8 бит, bpc {bpc}"
+            "ca 0.5, 8 bits, bpc {bpc}"
         );
         for pdf in [&half, &cmyk_half] {
             assert_eq!(
                 at(pdf, bpc, Bits::Sixteen, false),
                 k(16384),
-                "ca 0.5, 16 бит, bpc {bpc}"
+                "ca 0.5, 16 bits, bpc {bpc}"
             );
         }
-        // `/DeviceRGB` и `[/ICCBased sRGB]`: R = G = B = 0,5 → sRGB → ISOcoated (±1 —
-        // 8-битный буфер); с `/ca 0.5` — строка «с4 /DeviceRGB» (±1; в 16 битах ±2:
-        // ±2 в пластине = ±1 в u до пути K — отклонение 10 «Итога посадки 1»).
+        // `/DeviceRGB` and `[/ICCBased sRGB]`: R = G = B = 0.5 → sRGB → ISOcoated (±1 — the 8-bit
+        // buffer); with `/ca 0.5` — the row 's4 /DeviceRGB' (±1; in 16 bit ±2: ±2 in a plate = ±1
+        // in u before the K path — deviation 10 of 'The outcome of part 1').
         let (full, half8, half16) = if bpc {
             (
                 [124, 100, 99, 52],
@@ -414,9 +417,9 @@ fn gray_scene4_group_buffer() {
             near(at(&alpha, bpc, Bits::Eight, false), half8, 1, &what);
             near(at(&alpha, bpc, Bits::Sixteen, false), half16, 2, &what);
         }
-        // `/CS [/ICCBased sGrey]` (байты = `Profiles::gray`) — своим профилем: 8 бит — числа
-        // сцены 3 (±1 — 8-битный буфер); 16 бит — константа нейтрального sGrey 0,5
-        // ([`GREY_HALF_16`], ±2 — отклонение 10).
+        // `/CS [/ICCBased sGrey]` (bytes = `Profiles::gray`) — by its own profile: 8 bit — the
+        // numbers of scene 3 (±1 — the 8-bit buffer); 16 bit — the constant of the neutral sGrey
+        // 0.5 ([`GREY_HALF_16`], ±2 — deviation 10).
         let grey = form("[/ICCBased 6 0 R]", "0.5 g", Some(("/N 1", GREY)));
         near(at(&grey, bpc, Bits::Eight, false), full, 1, "/CS sGrey");
         near(
@@ -426,14 +429,14 @@ fn gray_scene4_group_buffer() {
             &format!("/CS sGrey, 16 бит, bpc {bpc}"),
         );
     }
-    // Правило gs: буфер — связь sGrey → выход.
+    // The gs rule: the buffer is the link sGrey → output.
     let gray = form("/DeviceGray", "0.5 g", None);
     assert_eq!(at(&gray, true, Bits::Eight, true), [125, 100, 99, 52]);
 }
 
-/// Сцена 5: группа страницы `/CS /DeviceGray` (действует при неиспользуемом `/ca`):
-/// DeviceCMYK в неё — §10.4.2.3, RGB и ICCBased (и равный выходному) — связью в sGrey,
-/// буфер — K = 1 − g (толкование 10).
+/// Scene 5: the page group `/CS /DeviceGray` (in effect with an unused `/ca`): DeviceCMYK into it —
+/// §10.4.2.3, RGB and ICCBased (and the one equal to the output) — by a link into sGrey, the buffer
+/// is K = 1 − g (interpretation 10).
 #[test]
 fn gray_scene5_page_group() {
     let page = |body: &str| {
@@ -464,8 +467,9 @@ fn gray_scene5_page_group() {
                 &format!("{body}, bpc {bpc}"),
             );
         }
-        // 16 бит: связи — строки «с5/т10» шага 0 (4); ±2 в пластине = ±1 в u до пути K
-        // (отклонение 10 «Итога посадки 1») — только у строк, которые точно не сходятся.
+        // 16 bit: the links are the rows 's5/t10' of step 0 (4); ±2 in a plate = ±1 in u before the
+        // K path (deviation 10 of 'The outcome of part 1') — only for the rows that do not converge
+        // exactly.
         let cases = [
             ("0.5 g", k(32767), 0),
             ("0 0 0 1 k", k(65535), 0),
@@ -482,23 +486,23 @@ fn gray_scene5_page_group() {
             ),
         ];
         for (body, want, tol) in cases {
-            let what = format!("{body}, bpc {bpc}, 16 бит");
+            let what = format!("{body}, bpc {bpc}, 16 bits");
             near(at(&page(body), bpc, Bits::Sixteen, false), want, tol, &what);
         }
-        // `0.2 0.4 0.6 0.1 k` в 16 битах: константы нет — по §10.4.2.3 серое 0,538, как
-        // `0.538 g` той же группы.
+        // `0.2 0.4 0.6 0.1 k` in 16 bit: no constant — by §10.4.2.3 the gray is 0.538, as `0.538 g`
+        // of the same group.
         assert_eq!(
             at(&page("0.2 0.4 0.6 0.1 k"), bpc, Bits::Sixteen, false),
             at(&page("0.538 g"), bpc, Bits::Sixteen, false),
             "§10.4.2.3, bpc {bpc}"
         );
     }
-    // Без группы ICCBased, равный выходному, — тождество при переводе в устройство.
+    // Without a group, an ICCBased equal to the output is the identity on conversion to the device.
     let mut direct = fill("/O cs 0 0 0 1 scn");
     direct.resources = "/ColorSpace << /O [/ICCBased 5 0 R] >>".into();
     direct.objects.push(stream("/N 4", ISOCOATED));
     assert_eq!(at(&direct, true, Bits::Eight, false), [0, 0, 0, 255]);
-    // Правило gs: связи выход → sGrey → выход.
+    // The gs rule: the links output → sGrey → output.
     assert_eq!(
         at(&page("0 0 0 1 k"), true, Bits::Eight, true),
         [195, 172, 156, 209]
@@ -509,7 +513,7 @@ fn gray_scene5_page_group() {
     );
 }
 
-/// Правило gs (`gray_curve`) — прежние числа кривой: сцена 1 при P в 16 битах.
+/// The gs rule (`gray_curve`) — the old numbers of the curve: scene 1 at P in 16 bit.
 #[test]
 fn gray_curve_switch_keeps_gs() {
     let want = [65307, 64003, 48981, 32653, 16327, 1304];
@@ -526,10 +530,11 @@ fn gray_curve_switch_keeps_gs() {
         assert_eq!(got, [0, 0, 0, k], "{g} g");
     }
     let got = at(&fill("0.98 g"), true, Bits::Sixteen, true);
-    assert_eq!(got, [0, 0, 0, 1308], "0.98 g при R");
+    assert_eq!(got, [0, 0, 0, 1308], "0.98 g at R");
 }
 
-/// Счёт Ц1: точный под-счёт и «первое событие» на глубине рендера; записи — с числом.
+/// The Ts1 count: the exact sub-count and the 'first event' at the render depth; the entries —
+/// with the number.
 #[test]
 fn gray_count() {
     let count = |pdf: &Pdf, bits: Bits| {
@@ -565,10 +570,10 @@ fn gray_count() {
     for (body, bits, want) in cases {
         assert_eq!(count(&fill(body), bits), want, "{body}, {bits:?}");
     }
-    // Два рисования — два события.
+    // Two drawings — two events.
     let two = Pdf::new("0 0 72 72", "0.98 g 0 0 9 9 re f 0 0 9 9 re f");
     assert_eq!(count(&two, Bits::Sixteen), (2, 0));
-    // Изображение DeviceGray 8 бит, все 256 тонов, при R в 8 битах — 0.
+    // A DeviceGray 8-bit image, all 256 tints, at R in 8 bit — 0.
     let mut image = Pdf::new("0 0 72 72", "q 72 0 0 72 0 0 cm /I Do Q");
     image.resources = "/XObject << /I 5 0 R >>".into();
     let samples: Vec<u8> = (0..=255).collect();
@@ -579,19 +584,19 @@ fn gray_count() {
     ));
     assert_eq!(count(&image, Bits::Eight), (0, 0));
     assert_eq!(count(&image, Bits::Sixteen), (1, 0));
-    // Группа `/DeviceGray`: перевод буфера — одно событие на `Do`.
+    // A `/DeviceGray` group: the buffer conversion is one event per `Do`.
     assert_eq!(
         count(&group_page("/DeviceGray", "0.5 g"), Bits::Eight),
         (1, 0)
     );
-    // Правило gs — счёта нет.
+    // The gs rule — no count.
     let r = rendered(&fill("/Perceptual ri 0.1 g"), true, Bits::Eight, true);
     assert_eq!((r.spent.color.gray_exact, r.spent.color.gray_first), (0, 0));
 }
 
-/// Страницы со счётом Ц1 для A10 и A11 (посадка 1): заливки при P и R, изображение
-/// DeviceGray 8 бит, группа `/DeviceGray` с серым и DeviceCMYK, `B` и плашка с запасным
-/// DeviceGray при P.
+/// Pages with the Ts1 count for A10 and A11 (part 1): fills at P and R, a DeviceGray 8-bit image, a
+/// `/DeviceGray` group with gray and DeviceCMYK, `B` and a spot colourant with an alternate
+/// DeviceGray at P.
 fn gray_pages() -> Vec<(&'static str, Pdf)> {
     let fills = Pdf::new(
         "0 0 72 72",
@@ -616,11 +621,8 @@ fn gray_pages() -> Vec<(&'static str, Pdf)> {
     vec![
         ("заливки", fills),
         ("изображение", image),
-        ("группа серое", group_page("/DeviceGray", "0.5 g")),
-        (
-            "группа CMYK",
-            group_page("/DeviceGray", "0.2 0.4 0.6 0.1 k"),
-        ),
+        ("group gray", group_page("/DeviceGray", "0.5 g")),
+        ("group CMYK", group_page("/DeviceGray", "0.2 0.4 0.6 0.1 k")),
         (
             "B",
             Pdf::new("0 0 72 72", "0.98 g 0.5 G 6 w 10 10 50 50 re B"),
@@ -629,16 +631,16 @@ fn gray_pages() -> Vec<(&'static str, Pdf)> {
     ]
 }
 
-/// A10 (посадка 1): пластины и `Spent` (кроме `memory`), в том числе `color_gs_differs` и
-/// `color.gray_*`, — от полос (`band_rows` 1, 2, 3, 7), потоков (1 и 18) и проходов
-/// (`render_rows`, `pass_rows` = ⌈H/3⌉) не зависят; счёт Ц1 > 0 хоть на одной глубине.
+/// A10 (part 1): the plates and `Spent` (except `memory`), `color_gs_differs` and `color.gray_*`
+/// included, do not depend on bands (`band_rows` 1, 2, 3, 7), threads (1 and 18) and passes
+/// (`render_rows`, `pass_rows` = ⌈H/3⌉); the Ts1 count > 0 at least at one depth.
 #[test]
 fn gray_count_bands_and_passes() {
     bands_and_passes(gray_pages(), ifpdf_render::ColorKind::Gray);
 }
 
-/// A10 для страниц `pages` и вида `kind`: пластины, `Spent` (кроме `memory`) и записи от
-/// полос, потоков и проходов не зависят; счёт вида > 0 хоть на одной глубине.
+/// A10 for the pages `pages` and the kind `kind`: the plates, `Spent` (except `memory`) and the
+/// entries do not depend on bands, threads and passes; the kind count > 0 at least at one depth.
 fn bands_and_passes(pages: Vec<(&'static str, Pdf)>, kind: ifpdf_render::ColorKind) {
     bands_and_passes_kinds(pages, &[kind]);
 }
@@ -667,10 +669,10 @@ fn bands_and_passes_kinds(pages: Vec<(&'static str, Pdf)>, kinds: &[ifpdf_render
                     let got = render(&doc, &page, &banded).unwrap();
                     let mut spent = got.spent;
                     spent.memory = 0;
-                    let what = format!("{name} {bits:?}, полосы {rows}, потоков {threads}");
-                    assert!(got.plates == one.plates, "{what}: пластины");
+                    let what = format!("{name} {bits:?}, bands {rows}, threads {threads}");
+                    assert!(got.plates == one.plates, "{what}: plates");
                     assert_eq!(spent, want, "{what}: Spent");
-                    assert_eq!(got.warnings, one.warnings, "{what}: записи");
+                    assert_eq!(got.warnings, one.warnings, "{what}: entries");
                 }
             }
             let mut passes = options.clone();
@@ -681,13 +683,13 @@ fn bands_and_passes_kinds(pages: Vec<(&'static str, Pdf)>, kinds: &[ifpdf_render
                 Ok(())
             })
             .unwrap();
-            assert_eq!(n, 3, "{name}: проходов");
+            assert_eq!(n, 3, "{name}: passes");
             let mut spent = rows.spent;
             spent.memory = 0;
-            assert_eq!(spent, want, "{name} {bits:?}: Spent проходами");
+            assert_eq!(spent, want, "{name} {bits:?}: Spent by passes");
             assert_eq!(
                 rows.warnings, one.warnings,
-                "{name} {bits:?}: записи проходами"
+                "{name} {bits:?}: entries by passes"
             );
         }
         for (c, kind) in counted.iter().zip(kinds) {
@@ -696,9 +698,9 @@ fn bands_and_passes_kinds(pages: Vec<(&'static str, Pdf)>, kinds: &[ifpdf_render
     }
 }
 
-/// A11: два рендера одного входа в процессе и `threads` 1 против 18 — пластины и счёт
-/// видов побайтно равны; счёт вида `kind` > 0 хоть на одной глубине (детерминизм между
-/// процессами — `measurements.md`, A11 посадок).
+/// A11: two renders of one input in a process and `threads` 1 against 18 — the plates and the kind
+/// count are byte-for-byte equal; the count of the kind `kind` > 0 at least at one depth (the
+/// determinism between processes — `measurements.md`, A11 of the parts).
 fn deterministic(name: &str, pdf: &Pdf, kind: ifpdf_render::ColorKind) {
     deterministic_with(name, pdf, &[kind], || Options::new(72));
 }
@@ -725,19 +727,19 @@ fn deterministic_with(
         for (n, kind) in counted.iter_mut().zip(kinds) {
             *n += a.spent.color_gs_differs[kind.index()];
         }
-        // Строка для сверки двух процессов (A11): тот же тест, запущенный дважды с
-        // `--nocapture`, печатает те же строки.
+        // A line for comparing two processes (A11): the same test run twice with `--nocapture`
+        // prints the same lines.
         let digest = format!("{:?} {:?}", a.plates, a.spent.color_gs_differs);
         println!(
             "A11 {name} {bits:?} links {} {}",
             a.spent.color.links,
             gsref::hex(&gsref::sha256(digest.as_bytes()))
         );
-        for (got, what) in [(&b, "повтор"), (&c, "18 потоков")] {
-            assert!(got.plates == a.plates, "{name} {bits:?} {what}: пластины");
+        for (got, what) in [(&b, "повтор"), (&c, "18 threads")] {
+            assert!(got.plates == a.plates, "{name} {bits:?} {what}: plates");
             assert_eq!(
                 got.spent.color_gs_differs, a.spent.color_gs_differs,
-                "{name} {bits:?} {what}: счёт"
+                "{name} {bits:?} {what}: count"
             );
         }
     }
@@ -746,7 +748,7 @@ fn deterministic_with(
     }
 }
 
-/// A11 (посадка 1): три страницы со счётом Ц1.
+/// A11 (part 1): three pages with the Ts1 count.
 #[test]
 fn gray_count_deterministic() {
     for (name, pdf) in gray_pages().into_iter().take(3) {
@@ -754,8 +756,8 @@ fn gray_count_deterministic() {
     }
 }
 
-/// A11 (посадка 2): три сцены со счётом Ц2 и Ц3 — заливки Lab D65, изображение CalRGB D65
-/// 8 бит, плашка с запасным Lab D65 (эквивалент — при регистрации краски).
+/// A11 (part 2): three scenes with the Ts2 and Ts3 count — Lab D65 fills, a CalRGB D65 8-bit image,
+/// a spot colourant with an alternate Lab D65 (the equivalent — on registering the colourant).
 #[test]
 fn lab_cal_count_deterministic() {
     use ifpdf_render::ColorKind;
@@ -774,14 +776,18 @@ fn lab_cal_count_deterministic() {
         "/ColorSpace << /S [/Separation /SpotL {LAB_D65} << /FunctionType 2 /Domain [0 1] \
          /C0 [100 0 0] /C1 [30 20 -60] /N 1 >>] >>"
     );
-    deterministic("заливки Lab D65", &lab, ColorKind::LabWhite);
-    deterministic("изображение CalRGB D65", &image, ColorKind::Cal);
-    deterministic("плашка с запасным Lab D65", &spot, ColorKind::LabWhite);
+    deterministic("Lab D65 fills", &lab, ColorKind::LabWhite);
+    deterministic("CalRGB D65 image", &image, ColorKind::Cal);
+    deterministic(
+        "spot colourant with an alternate Lab D65",
+        &spot,
+        ColorKind::LabWhite,
+    );
 }
 
-/// Шаг 2 посадки 1: рисование `B` (заливка и обводка одним `Sink::paint`) — одно событие
-/// цвета, даже если обе краски расходятся с кривой gs; две отдельные закраски — два. Текст
-/// Type 3: глифы одного показа рисуют своими `Sink::paint` — событие на глиф.
+/// Step 2 of part 1: drawing `B` (fill and stroke by one `Sink::paint`) — one colour event, even if
+/// both colourants diverge from the gs curve; two separate paints — two. Type 3 text: the glyphs of
+/// one show are drawn by their own `Sink::paint` — an event per glyph.
 #[test]
 fn gray_event_is_one_paint() {
     let count = |pdf: &Pdf| {
@@ -790,7 +796,7 @@ fn gray_event_is_one_paint() {
             .color
             .gray_exact
     };
-    // 0.98 расходится с кривой в 16 битах при R (K 1310 против 1308; сцена 1).
+    // 0.98 diverges from the curve in 16 bit at R (K 1310 against 1308; scene 1).
     assert_eq!(
         count(&Pdf::new("0 0 72 72", "0.98 g 0.98 G 4 w 10 10 50 50 re B")),
         1
@@ -806,7 +812,7 @@ fn gray_event_is_one_paint() {
         )),
         2
     );
-    // Type 3: глиф `d1` закрашивает текущим цветом текста; показ двух глифов.
+    // Type 3: the glyph `d1` paints with the current text colour; a show of two glyphs.
     let mut text = Pdf::new("0 0 72 72", "0.98 g BT /F 10 Tf 10 10 Td (aa) Tj ET");
     text.resources = "/Font << /F 5 0 R >>".into();
     text.objects.push(
@@ -817,25 +823,25 @@ fn gray_event_is_one_paint() {
     );
     text.objects
         .push(stream("", b"10 0 0 0 10 10 d1 0 0 10 10 re f"));
-    assert_eq!(count(&text), 2, "Type 3: глиф — свой Sink::paint");
+    assert_eq!(count(&text), 2, "Type 3: the glyph — its own Sink::paint");
 }
 
-// ---- Посадка 2: Lab `/WhitePoint`, CalRGB, CalGray (сцены 7–8) ----
+// ---- Part 2: Lab `/WhitePoint`, CalRGB, CalGray (scenes 7–8) ----
 
-/// Lab с белой D65 сцены 7 (`measurements.md`, «Синтетика»).
+/// Lab with the D65 white of scene 7 (`measurements.md`, 'Synthetics').
 const LAB_D65: &str = "[/Lab << /WhitePoint [0.9505 1 1.089] >>]";
-/// Lab с белой, точно равной D50 PCS (ICC.1:2022 §7.2.16).
+/// Lab with a white exactly equal to the D50 PCS (ICC.1:2022 §7.2.16).
 const LAB_D50: &str = "[/Lab << /WhitePoint [0.9642 1 0.8249] >>]";
 
-/// Страница с заливкой `fill scn` в пространстве `/L space`.
+/// A page with the fill `fill scn` in the space `/L space`.
 fn space_page(space: &str, fill: &str) -> Pdf {
     let mut pdf = Pdf::new("0 0 72 72", &format!("/L cs {fill} scn 0 0 72 72 re f"));
     pdf.resources = format!("/ColorSpace << /L {space} >>");
     pdf
 }
 
-/// Рендер с компенсацией `bpc`, разрядностью `bits` и набором видов `kinds`: C, M, Y, K в
-/// центре и счёт видов S1-50.
+/// Render with the compensation `bpc`, the bit depth `bits` and the kind set `kinds`: C, M, Y, K at
+/// the centre and the S1-50 kind count.
 fn center_kinds(
     pdf: &Pdf,
     bpc: bool,
@@ -848,11 +854,12 @@ fn center_kinds(
     options.bits = bits;
     options.bpc = bpc;
     options.color_gs = kinds;
-    let rendered = render(&doc, &page, &options).unwrap_or_else(|e| panic!("рендер: {e}"));
+    let rendered = render(&doc, &page, &options).unwrap_or_else(|e| panic!("render: {e}"));
     (cmyk_at(&rendered, 36, 36), rendered.spent.color_gs_differs)
 }
 
-/// Сцена со значением, ожиданиями обеих ветвей BPC и прежним числом (правило gs, с BPC).
+/// A scene with a value, the expectations of both BPC branches and the old number (the gs rule,
+/// with BPC).
 struct Scene {
     space: &'static str,
     fill: &'static str,
@@ -861,11 +868,12 @@ struct Scene {
     gs: [u16; 4],
 }
 
-/// Сцены по стандарту и по правилу gs вида `kind` (бриф S1-50, посадка 2): 8 бит — константы
-/// с допуском ±1 уровень (к «Lab D50 с пересчитанными значениями»), обе ветви BPC; правило
-/// gs (вид в наборе, BPC) — прежнее число точно, счёт вида 0. Счёт вида по стандарту — 1,
-/// если значение по стандарту ≠ значению gs той же ветви на глубине рендера, иначе 0;
-/// 16 бит ≫ 8 — то же, что 8 бит (путь K: 8-битная пластина — старший байт cv).
+/// Scenes by the standard and by the gs rule of the kind `kind` (brief S1-50, part 2): 8 bit —
+/// constants with a tolerance of ±1 level (to 'Lab D50 with recomputed values'), both BPC branches;
+/// the gs rule (the kind in the set, BPC) — the old number exactly, the kind count 0. The kind
+/// count by the standard is 1 if the value by the standard ≠ the gs value of the same branch at the
+/// render depth, else 0; 16 bit ≫ 8 — the same as 8 bit (the K path: the 8-bit plate is the high
+/// byte of cv).
 fn check_scenes(scenes: &[Scene], kind: ifpdf_color::ColorKind) {
     use ifpdf_color::ColorGs;
     let gs_set = ColorGs::NONE.with(kind);
@@ -882,31 +890,35 @@ fn check_scenes(scenes: &[Scene], kind: ifpdf_color::ColorKind) {
             near(got, want, 1, &format!("{what}, bpc {bpc}"));
             let (gs, gs_counts) = center_kinds(&pdf, bpc, Bits::Eight, gs_set);
             if bpc {
-                assert_eq!(gs, scene.gs, "{what}: правило gs");
+                assert_eq!(gs, scene.gs, "{what}: the gs rule");
             }
-            assert_eq!(gs_counts[kind.index()], 0, "{what}: счёт с видом в наборе");
+            assert_eq!(
+                gs_counts[kind.index()],
+                0,
+                "{what}: the count with the kind in the set"
+            );
             assert_eq!(
                 counts[kind.index()],
                 u64::from(got != gs),
-                "{what}, bpc {bpc}: счёт"
+                "{what}, bpc {bpc}: count"
             );
             let (got16, counts16) = center_kinds(&pdf, bpc, Bits::Sixteen, ColorGs::NONE);
             let (gs16, _) = center_kinds(&pdf, bpc, Bits::Sixteen, gs_set);
-            assert_eq!(got16.map(|v| v >> 8), got, "{what}, bpc {bpc}: 16 бит ≫ 8");
+            assert_eq!(got16.map(|v| v >> 8), got, "{what}, bpc {bpc}: 16 bits ≫ 8");
             assert_eq!(
                 counts16[kind.index()],
                 u64::from(got16 != gs16),
-                "{what}, bpc {bpc}: счёт 16 бит"
+                "{what}, bpc {bpc}: count 16 bits"
             );
         }
     }
 }
 
-/// Сцена 7: Lab с белой D65 — L\*a\*b\* → XYZ по белой (ISO 32000-2 §8.6.5.4), линейный
-/// Bradford к D50 (ICC.1:2022 §6.2.1, прил. E), связь Lab D50 → выход. Lab D50 по стандарту
-/// (`s150_std.py`): (30, 20, −60) → 28,856 10,996 −61,653; (50, 60, −60) → 49,426 54,550
-/// −60,537; (70, −50, 50) → 70,094 −45,755 49,143; нейтрали остаются нейтралями. Правило gs
-/// (`lab_white`) — значения как Lab D50.
+/// Scene 7: Lab with the D65 white — L\*a\*b\* → XYZ by the white (ISO 32000-2 §8.6.5.4), linear
+/// Bradford to D50 (ICC.1:2022 §6.2.1, Annex E), the link Lab D50 → output. Lab D50 by the standard
+/// (`s150_std.py`): (30, 20, −60) → 28.856 10.996 −61.653; (50, 60, −60) → 49.426 54.550 −60.537;
+/// (70, −50, 50) → 70.094 −45.755 49.143; neutrals stay neutral. The gs rule (`lab_white`) — the
+/// values as Lab D50.
 #[test]
 fn lab_white_point_scene7() {
     let scene = |fill, with_bpc, without_bpc, gs| Scene {
@@ -948,12 +960,12 @@ fn lab_white_point_scene7() {
     );
 }
 
-/// Посадка 2: белая `[0.96422 1 0.82521]` — не D50 точно (допуска «почти D50» нет, решение
-/// координатора 9): Bradford, как у любой белой. Lab D50 по стандарту для (30, 20, −60) —
-/// 29,9988 19,9916 −60,0015 (`s150_std.py`, `lab_std`): сдвиг против D50 −0,0012 −0,0084
-/// −0,0015. В 16 битах пластины = Lab D50 с пересчитанными значениями (±2: значения — до
-/// четырёх знаков) и ≠ тем же значениям как Lab D50; белая, точно равная D50, — короткий
-/// путь (= значения как Lab D50, без счёта).
+/// Part 2: the white `[0.96422 1 0.82521]` is not exactly D50 (there is no 'almost D50' tolerance,
+/// the coordinator's decision 9): Bradford, as for any white. Lab D50 by the standard for (30, 20,
+/// −60) — 29.9988 19.9916 −60.0015 (`s150_std.py`, `lab_std`): the shift against D50 −0.0012
+/// −0.0084 −0.0015. In 16 bit the plates = Lab D50 with recomputed values (±2: the values are to
+/// four digits) and ≠ the same values as Lab D50; a white exactly equal to D50 is a short path (=
+/// the values as Lab D50, without a count).
 #[test]
 fn lab_near_d50_is_adapted() {
     use ifpdf_color::{ColorGs, ColorKind};
@@ -971,7 +983,7 @@ fn lab_near_d50_is_adapted() {
             Bits::Sixteen,
             ColorGs::NONE,
         );
-        near(got, recomputed, 2, &format!("почти D50, bpc {bpc}"));
+        near(got, recomputed, 2, &format!("almost D50, bpc {bpc}"));
         let (as_d50, d50_counts) = center_kinds(
             &space_page(LAB_D50, "30 20 -60"),
             bpc,
@@ -980,20 +992,20 @@ fn lab_near_d50_is_adapted() {
         );
         assert_ne!(
             got, as_d50,
-            "почти D50, bpc {bpc}: Bradford, не короткий путь"
+            "almost D50, bpc {bpc}: Bradford, not the short path"
         );
         assert_eq!(counts[ColorKind::LabWhite.index()], 1, "bpc {bpc}");
         assert_eq!(d50_counts[ColorKind::LabWhite.index()], 0, "D50, bpc {bpc}");
     }
 }
 
-/// Сцена 8, γ 2,2: CalRGB и CalGray по стандарту — профиль v4.4 с точной гаммой и
-/// Bradford (ISO 32000-2 §8.6.5.2–§8.6.5.3 → ICC.1:2022). Lab D50 (`s150_std.py`): CalRGB
-/// D65 (0,2 0,7 0,4) → 65,092 −49,950 29,136; (1 0 0) → 54,285 80,832 69,909; нейтрали →
-/// 53,775 0 0; D50 — те же Lab ± 0,01. Правило gs (`cal`) — CAT02 и γ ⌊γ·256⌋/256: прежние
-/// числа (CalGray 0,5 с BPC — C123, модель «сейчас» даёт C124: не вход lcms, а связь —
-/// серый профиль γ 563/256 → ISOcoated с BPC даёт C123, Lab D50 того же L — C124; замер
-/// lcms, `measurements.md`, «Посадка 2»).
+/// Scene 8, γ 2.2: CalRGB and CalGray by the standard — a v4.4 profile with an exact gamma and
+/// Bradford (ISO 32000-2 §8.6.5.2–§8.6.5.3 → ICC.1:2022). Lab D50 (`s150_std.py`): CalRGB D65 (0.2
+/// 0.7 0.4) → 65.092 −49.950 29.136; (1 0 0) → 54.285 80.832 69.909; neutrals → 53.775 0 0; D50 —
+/// the same Lab ± 0.01. The gs rule (`cal`) — CAT02 and γ ⌊γ·256⌋/256: the old numbers (CalGray 0.5
+/// with BPC — C123, the 'now' model gives C124: not an lcms input but a link — a gray profile γ
+/// 563/256 → ISOcoated with BPC gives C123, Lab D50 of the same L — C124; the lcms measurement,
+/// `measurements.md`, 'Part 2').
 #[test]
 fn cal_scene8() {
     const RGB_D65: &str = "[/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [2.2 2.2 2.2] \
@@ -1050,12 +1062,12 @@ fn cal_scene8() {
     );
 }
 
-/// Посадка 2, эквивалент Lab-запасного (ревьюер Ж7, адвокат М8; М6 ревьюера): плашка с
-/// запасным Lab D65 и тоном 1 → (30, 20, −60) — эквивалент тем же правилом, что рисование:
-/// = эквиваленту плашки с запасным Lab D50 и пересчитанными значениями; константы шага 0
-/// (`measurements.md`, «Шаг 0 задачи», (4), «п2 эквивалент»): frac C32760 M24082 без BPC,
-/// C32722 M23986 с BPC (cv C65535 M48175 и C65459 M47983); счёт Ц2 — 1 на регистрацию
-/// краски.
+/// Part 2, the equivalent of the Lab alternate (reviewer Zh7, advocate M8; the reviewer's M6): a
+/// spot colourant with an alternate Lab D65 and tint 1 → (30, 20, −60) — the equivalent by the same
+/// rule as drawing: = the equivalent of a spot colourant with an alternate Lab D50 and recomputed
+/// values; the step 0 constants (`measurements.md`, 'Step 0 of the task', (4), 'p2 equivalent'):
+/// frac C32760 M24082 without BPC, C32722 M23986 with BPC (cv C65535 M48175 and C65459 M47983); the
+/// Ts2 count — 1 per colourant registration.
 #[test]
 fn lab_alternate_equivalent() {
     use ifpdf_color::{ColorGs, ColorKind};
@@ -1073,13 +1085,13 @@ fn lab_alternate_equivalent() {
         let mut options = Options::new(72);
         options.bpc = bpc;
         options.color_gs = kinds;
-        let rendered = render(&doc, &page, &options).unwrap_or_else(|e| panic!("рендер: {e}"));
+        let rendered = render(&doc, &page, &options).unwrap_or_else(|e| panic!("render: {e}"));
         let plane = rendered
             .plates
             .planes
             .iter()
             .find(|plane| plane.name.as_bytes() == b"SpotL")
-            .expect("плоскость SpotL");
+            .expect("plane SpotL");
         (plane.equivalent, rendered.spent.color_gs_differs)
     };
     for (bpc, want) in [(false, [32760, 24082, 0, 0]), (true, [32722, 23986, 0, 0])] {
@@ -1089,12 +1101,12 @@ fn lab_alternate_equivalent() {
             bpc,
             ColorGs::NONE,
         );
-        let got = got.expect("эквивалент");
-        near(got, want, 1, &format!("эквивалент SpotL, bpc {bpc}"));
+        let got = got.expect("equivalent");
+        near(got, want, 1, &format!("equivalent SpotL, bpc {bpc}"));
         assert_eq!(
             Some(got),
             recomputed,
-            "bpc {bpc}: = Lab D50 с пересчитанными"
+            "bpc {bpc}: = Lab D50 with the recomputed ones"
         );
         assert_eq!(counts[ColorKind::LabWhite.index()], 1, "bpc {bpc}");
         let (gs, gs_counts) = equivalent(
@@ -1103,19 +1115,19 @@ fn lab_alternate_equivalent() {
             ColorGs::NONE.with(ColorKind::LabWhite),
         );
         let (as_d50, _) = equivalent(&spot(LAB_D50, "30 20 -60"), bpc, ColorGs::NONE);
-        assert_eq!(gs, as_d50, "bpc {bpc}: правило gs — значения как Lab D50");
+        assert_eq!(gs, as_d50, "bpc {bpc}: the gs rule — values as Lab D50");
         assert_eq!(gs_counts[ColorKind::LabWhite.index()], 0, "bpc {bpc}");
     }
 }
 
-/// Посадка 2, бомба: страница с 10⁴ Lab с разными `/WhitePoint` и 10⁴ CalRGB с разными
-/// белыми (у каждого свой профиль и свой двойник gs). Профили и связи — в прежнем пределе
-/// `links` (связи двойника — в том же счёте): `Ok` или `render.limit` `links`; время по
-/// стандарту — не больше 1,5 времени правил gs (виды Ц2, Ц3 в наборе — прежний код; замер
-/// 1,17 под нагрузкой). Срок «≤ 5 с» прежний код не держит (связь CalRGB → ISOcoated с
-/// точным предрасчётом lcms — ~0,2 с, 128 связей — ~28 с; `measurements.md`, «Посадка 2»,
-/// Б5) — срок брифа заменён этим (решение координатора 1, остановка `88282fc`).
-/// Release, по одному:
+/// Part 2, bomb: a page with 10⁴ Labs with different `/WhitePoint` and 10⁴ CalRGBs with different
+/// whites (each has its own profile and its own gs twin). The profiles and links are within the old
+/// `links` limit (the twin's links are in the same count): `Ok` or `render.limit` `links`; the time
+/// by the standard is at most 1.5 times the time of the gs rules (the kinds Ts2, Ts3 in the set —
+/// the old code; measured 1.17 under load). The old code does not hold the '≤ 5 s' term (a link
+/// CalRGB → ISOcoated with the exact lcms precompute — ~0.2 s, 128 links — ~28 s;
+/// `measurements.md`, 'Part 2', B5) — the brief's term is replaced by this (the coordinator's
+/// decision 1, stop `88282fc`). Release, one at a time:
 ///
 /// ```sh
 /// cargo test --release -p ifpdf-render --test color_standard -- --ignored lab_cal_bomb
@@ -1156,21 +1168,21 @@ fn lab_cal_bomb() {
         match &result {
             Ok(rendered) => assert!(rendered.spent.color.links <= 128),
             Err(Error::Limit { what, .. }) => assert_eq!(*what, "links", "{bits:?}"),
-            Err(e) => panic!("{bits:?}: ждали Ok или render.limit, вышло {e}"),
+            Err(e) => panic!("{bits:?}: expected Ok or render.limit, got {e}"),
         }
         eprintln!("{bits:?} {kinds:?}: {spent:?}");
         times.push(spent.as_secs_f64());
     }
-    assert!(times[0] <= 1.5 * times[1], "по стандарту {times:?}");
+    assert!(times[0] <= 1.5 * times[1], "by the standard {times:?}");
 }
 
-// ---- Посадка 3: намерение на `Do` (Ц4), неизвестное `/Intent`, Indexed и OPM ----
+// ---- Part 3: the intent on `Do` (Ts4), the unknown `/Intent`, Indexed and OPM ----
 
-/// Цвет сцены 6 (`measurements.md`, «Синтетика», сцена 6; «Посадка 3», шаг 0).
+/// The colour of scene 6 (`measurements.md`, 'Synthetics', scene 6; 'Part 3', step 0).
 const SCENE6: &str = "0.15 0.55 0.85 rg";
 
-/// Рендер с компенсацией `bpc`, разрядностью `bits` и набором профилей `profiles`
-/// (`None` — умолчание).
+/// Render with the compensation `bpc`, the bit depth `bits` and the profile set `profiles` (`None`
+/// — the default).
 fn render_set(
     pdf: &Pdf,
     bpc: bool,
@@ -1185,17 +1197,17 @@ fn render_set(
     if let Some(profiles) = profiles {
         options.profiles = profiles.clone();
     }
-    render(&doc, &page, &options).unwrap_or_else(|e| panic!("рендер: {e}"))
+    render(&doc, &page, &options).unwrap_or_else(|e| panic!("render: {e}"))
 }
 
-/// Допуск перевода буфера группы против того же цвета прямо: 8 бит — уровень 8-битного
-/// буфера (±1); 16 бит — 16 уровней (`measurements.md`, (4) шага 0, строка «п3 … в
-/// изолированной группе /DeviceRGB»: цепочка с 16-битным буфером — до 16 уровней).
+/// The tolerance of the group buffer conversion against the same colour directly: 8 bit — a level
+/// of the 8-bit buffer (±1); 16 bit — 16 levels (`measurements.md`, (4) of step 0, the row 'p3 … in
+/// an isolated /DeviceRGB group': a chain with a 16-bit buffer — up to 16 levels).
 fn buffer_tol(bits: Bits) -> u16 {
     if bits == Bits::Sixteen { 16 } else { 1 }
 }
 
-/// Значение по глубине: 8 бит — `eight`, 16 бит — `sixteen`.
+/// The value by depth: 8 bit — `eight`, 16 bit — `sixteen`.
 fn by_bits(bits: Bits, eight: [u16; 4], sixteen: [u16; 4]) -> [u16; 4] {
     if bits == Bits::Sixteen {
         sixteen
@@ -1204,19 +1216,19 @@ fn by_bits(bits: Bits, eight: [u16; 4], sixteen: [u16; 4]) -> [u16; 4] {
     }
 }
 
-/// Страница сцены 6 (а): `/{ri} ri`, затем изолированная группа формы `/CS cs` с цветом
-/// сцены 6.
+/// A page of scene 6 (a): `/{ri} ri`, then an isolated form group `/CS cs` with the colour of scene
+/// 6.
 fn intent_group(cs: &str, ri: &str) -> Pdf {
     let mut pdf = group_page(cs, SCENE6);
     pdf.content = format!("/{ri} ri /F Do").into_bytes();
     pdf
 }
 
-/// RGB-профиль, не равный sRGB (`WideGamutCompat-v4.icc`, фикстура `ifpdf-color`, CC0).
+/// An RGB profile not equal to sRGB (`WideGamutCompat-v4.icc`, an `ifpdf-color` fixture, CC0).
 const WIDE: &[u8] = include_bytes!("../../ifpdf-color/src/group/WideGamutCompat-v4.icc");
 
-/// Набор умолчания с RGB = [`WIDE`]: ICCBased sRGB файла при нём — профиль файла, а не
-/// RGB набора (байты не равны `Profiles::rgb`).
+/// The default set with RGB = [`WIDE`]: the file's ICCBased sRGB with it is the file's profile, not
+/// the set's RGB (the bytes are not equal to `Profiles::rgb`).
 fn wide_set() -> ifpdf_render::Profiles {
     use std::sync::Arc;
     ifpdf_render::Profiles::new(
@@ -1227,9 +1239,9 @@ fn wide_set() -> ifpdf_render::Profiles {
     )
 }
 
-/// Страница сцены 6 под `/{ri} ri` в пространстве `/G [/ICCBased 5 0 R]` (sRGB объектом
-/// 5): заливка `0.15 0.55 0.85 scn` прямо или (`group`) в изолированной группе формы с
-/// `/CS [/ICCBased 5 0 R]` — цвет в пространстве группы, буфер переводит только `Do`.
+/// A page of scene 6 under `/{ri} ri` in the space `/G [/ICCBased 5 0 R]` (sRGB as object 5): the
+/// fill `0.15 0.55 0.85 scn` directly or (`group`) in an isolated form group with `/CS [/ICCBased 5
+/// 0 R]` — the colour is in the group's space, the buffer converts only on `Do`.
 fn icc_scene6(ri: &str, group: bool) -> Pdf {
     let space = "/ColorSpace << /G [/ICCBased 5 0 R] >>";
     let body = "/G cs 0.15 0.55 0.85 scn 0 0 72 72 re f";
@@ -1250,9 +1262,9 @@ fn icc_scene6(ri: &str, group: bool) -> Pdf {
     pdf
 }
 
-/// Страница с изображением 1 × 1 DeviceRGB (`samples`, `bits` бит) на всю страницу под
-/// `/{ri} ri`, со `/SMask` 1 × 1 уровня `alpha`; `intent` — `/Intent` изображения, `matte` —
-/// `/Matte` маски (ISO 32000-2 §11.6.5.3: ключ словаря мягкой маски-изображения).
+/// A page with a 1 × 1 DeviceRGB image (`samples`, `bits` bits) over the whole page under `/{ri}
+/// ri`, with a 1 × 1 `/SMask` of level `alpha`; `intent` — the image's `/Intent`, `matte` — the
+/// mask's `/Matte` (ISO 32000-2 §11.6.5.3: a key of the soft-mask image dictionary).
 fn smask_image(ri: &str, samples: &[u8], bits: u8, alpha: u8, intent: &str, matte: bool) -> Pdf {
     let mut pdf = Pdf::new("0 0 72 72", &format!("/{ri} ri q 72 0 0 72 0 0 cm /I Do Q"));
     pdf.resources = "/XObject << /I 5 0 R >>".into();
@@ -1274,7 +1286,7 @@ fn smask_image(ri: &str, samples: &[u8], bits: u8, alpha: u8, intent: &str, matt
     pdf
 }
 
-/// Записи вида Ц4 рендера.
+/// The Ts4 kind entries of the render.
 fn intent_do_records(rendered: &ifpdf_render::Rendered) -> usize {
     rendered
         .warnings
@@ -1283,11 +1295,11 @@ fn intent_do_records(rendered: &ifpdf_render::Rendered) -> usize {
         .count()
 }
 
-/// Сцена 6, (8 бит, 16 бит) sRGB (0.15 0.55 0.85) → ISOcoated при P (`measurements.md`,
-/// «Посадка 3», шаг 0, lcms).
+/// Scene 6, (8 bit, 16 bit) sRGB (0.15 0.55 0.85) → ISOcoated at P (`measurements.md`, 'Part 3',
+/// step 0, lcms).
 const SCENE6_P: ([u16; 4], [u16; 4]) = ([193, 88, 0, 0], [49522, 22535, 130, 0]);
 
-/// То же при R: с BPC или без (`measurements.md`, «Посадка 3», шаг 0, lcms).
+/// The same at R: with BPC or without (`measurements.md`, 'Part 3', step 0, lcms).
 fn scene6_r(bpc: bool) -> ([u16; 4], [u16; 4]) {
     if bpc {
         ([197, 88, 0, 0], [50572, 22783, 30, 0])
@@ -1296,14 +1308,15 @@ fn scene6_r(bpc: bool) -> ([u16; 4], [u16; 4]) {
     }
 }
 
-/// Цвет сцены 6 прямо под `/{ri} ri` набором умолчания: C, M, Y, K в центре.
+/// The colour of scene 6 directly under `/{ri} ri` by the default set: C, M, Y, K at the centre.
 fn scene6_direct(ri: &str, bpc: bool, bits: Bits) -> [u16; 4] {
     let pdf = fill(&format!("/{ri} ri {SCENE6}"));
     cmyk_at(&render_set(&pdf, bpc, bits, None), 36, 36)
 }
 
-/// Группа сцены 6 рендера `got`: значение — `want` по глубине и `same` (тот же цвет прямо)
-/// с допуском буфера группы; счёт Ц4 > 0 и одна запись вида — только при `perceptual`.
+/// The group of scene 6 of the render `got`: the value is `want` by depth and `same` (the same
+/// colour directly) with the group buffer tolerance; the Ts4 count > 0 and one kind entry — only at
+/// `perceptual`.
 fn intent_check(
     got: &ifpdf_render::Rendered,
     bits: Bits,
@@ -1315,25 +1328,27 @@ fn intent_check(
     let tol = buffer_tol(bits);
     let value = cmyk_at(got, 36, 36);
     near(value, by_bits(bits, want.0, want.1), tol, what);
-    near(value, same, tol, &format!("{what}: = прямо"));
+    near(value, same, tol, &format!("{what}: = directly"));
     let count = got.spent.color_gs_differs[ifpdf_render::ColorKind::IntentDo.index()];
-    assert_eq!(count > 0, perceptual, "{what}: счёт Ц4 {count}");
+    assert_eq!(count > 0, perceptual, "{what}: count Ts4 {count}");
     assert_eq!(intent_do_records(got), usize::from(perceptual), "{what}");
 }
 
-/// Сцена 6, Ц4 (ISO 32000-2 §11.6.6, «Final compositing»; толкование Т1 брифа): буфер
-/// группы переводится в родителя намерением состояния на `Do`, группа изображения с
-/// `/Matte` — его `/Intent`. Ожидания — `measurements.md`, «Посадка 3», шаг 0 (lcms),
-/// и отношение «группа = тот же цвет прямо» с допуском буфера группы; 8 и 16 бит, обе
-/// ветви BPC. Под P — счёт Ц4 > 0 и одна запись вида; под R — счёта и записи нет.
+/// Scene 6, Ts4 (ISO 32000-2 §11.6.6, 'Final compositing'; interpretation T1 of the brief): the
+/// group buffer is converted into the parent by the state's intent on `Do`, an image group with
+/// `/Matte` — by its `/Intent`. The expectations — `measurements.md`, 'Part 3', step 0 (lcms), and
+/// the relation 'group = the same colour directly' with the group buffer tolerance; 8 and 16 bit,
+/// both BPC branches. Under P — the Ts4 count > 0 and one kind entry; under R — no count and no
+/// entry.
 #[test]
 fn intent_do_scene6() {
     let kind = ifpdf_render::ColorKind::IntentDo;
     let p = SCENE6_P;
-    // RGB 38 140 217 при P (изображение сцены 6 (б)).
+    // RGB 38 140 217 at P (the image of scene 6 (b)).
     let p_image = ([193, 88, 0, 0], [49574, 22649, 108, 0]);
-    // ICCBased sRGB группы при RGB набора `WIDE` — профиль файла: буфер переводит связь с
-    // профилем файла (а не связь набора), её намерение — тоже состояния на `Do`.
+    // The group's ICCBased sRGB with the set's RGB `WIDE` is the file's profile: the buffer
+    // converts by the link with the file's profile (not the set's link), its intent is also the
+    // state's on `Do`.
     let wide = wide_set();
     for bits in [Bits::Eight, Bits::Sixteen] {
         let tol = buffer_tol(bits);
@@ -1372,7 +1387,7 @@ fn intent_do_scene6() {
                 let got = render_set(&page, bpc, bits, set);
                 intent_check(&got, bits, want, same, ri == "Perceptual", &what);
             }
-            // `/Matte [0 0 0]`, `/Intent /Perceptual` под Relative состояния.
+            // `/Matte [0 0 0]`, `/Intent /Perceptual` under the state's Relative.
             let what = format!("/Matte, /SMask 255, {bits:?}, bpc {bpc}");
             let got = render_set(
                 &smask_image(
@@ -1395,11 +1410,11 @@ fn intent_do_scene6() {
             );
             assert!(
                 got.spent.color_gs_differs[kind.index()] > 0,
-                "{what}: счёт Ц4"
+                "{what}: count Ts4"
             );
             assert_eq!(intent_do_records(&got), 1, "{what}");
-            // `/SMask` 128: c = m + (c′ − m)/α (ISO 32000-2 §11.6.5.2), m = 0 — то же, что
-            // изображение без `/Matte` со значениями c′/α (16 бит: c′·65535/128).
+            // `/SMask` 128: c = m + (c′ − m)/α (ISO 32000-2 §11.6.5.2), m = 0 — the same as an
+            // image without `/Matte` with the values c′/α (16 bit: c′·65535/128).
             let what = format!("/Matte, /SMask 128, {bits:?}, bpc {bpc}");
             let premul = [19u8, 70, 109];
             let got = render_set(
@@ -1431,13 +1446,13 @@ fn intent_do_scene6() {
             near(cmyk_at(&got, 36, 36), cmyk_at(&plain, 36, 36), tol, &what);
             assert!(
                 got.spent.color_gs_differs[kind.index()] > 0,
-                "{what}: счёт Ц4"
+                "{what}: count Ts4"
             );
         }
     }
 }
 
-/// Набор `Profiles::new(sGrey, sRGB, PSO_Uncoated, ISOcoated)`: DeviceCMYK — PSO, выход —
+/// The set `Profiles::new(sGrey, sRGB, PSO_Uncoated, ISOcoated)`: DeviceCMYK — PSO, the output —
 /// ISOcoated.
 fn pso_set() -> ifpdf_render::Profiles {
     use std::sync::Arc;
@@ -1449,13 +1464,14 @@ fn pso_set() -> ifpdf_render::Profiles {
     )
 }
 
-/// Охрана «как сейчас» посадки 3 (Ц4 меняет перевод буфера, при Relative выход прежний):
-/// набор с PSO, ri R, обе ветви BPC. Ожидания — `measurements.md`, (4) шага 0, строки «п3»
-/// (lcms): `0.2 0.4 0.6 0.1 k` прямо; то же в изолированной группе `/DeviceRGB` — 8 бит те
-/// же (±1: 8-битный буфер группы); фон `1 0 0 0 k`, сверху OPM 1 `0 0 0 0.5 k`. Группа в
-/// 16 битах — числа движка до посадки 3 (бриф: «записать его числа и держать их»;
-/// `measurements.md`, «Посадка 3», шаг 1): lcms цепочкой без квантования буфера даёт с BPC
-/// C16149 M27292 Y38729 K7733 — до 16 уровней от прямого, движок с 16-битным буфером — до 18.
+/// The 'as now' guard of part 3 (Ts4 changes the buffer conversion, at Relative the output is the
+/// old one): the set with PSO, ri R, both BPC branches. The expectations — `measurements.md`, (4)
+/// of step 0, the rows 'p3' (lcms): `0.2 0.4 0.6 0.1 k` directly; the same in an isolated
+/// `/DeviceRGB` group — 8 bit the same (±1: the 8-bit group buffer); the background `1 0 0 0 k`, on
+/// top OPM 1 `0 0 0 0.5 k`. The group in 16 bit — the engine's numbers before part 3 (the brief:
+/// 'write down its numbers and hold them'; `measurements.md`, 'Part 3', step 1): lcms by a chain
+/// without buffer quantization gives with BPC C16149 M27292 Y38729 K7733 — up to 16 levels from
+/// direct, the engine with a 16-bit buffer — up to 18.
 #[test]
 fn intent_do_guard_as_now() {
     let set = pso_set();
@@ -1484,11 +1500,11 @@ fn intent_do_guard_as_now() {
                 ),
             };
             let direct = at(&fill(cmyk));
-            near(direct, direct_want, 1, &format!("{cmyk} прямо, {what}"));
+            near(direct, direct_want, 1, &format!("{cmyk} directly, {what}"));
             let group = at(&group_page("/DeviceRGB", cmyk));
             let in_group = format!("{cmyk} в группе /DeviceRGB, {what}");
             match group_now {
-                Some(now) => assert_eq!(group, now, "{in_group}: как до посадки 3"),
+                Some(now) => assert_eq!(group, now, "{in_group}: as before part 3"),
                 None => near(group, direct, 1, &in_group),
             }
             near(at(&opm), opm_want, 1, &format!("OPM 1, {what}"));
@@ -1496,11 +1512,11 @@ fn intent_do_guard_as_now() {
     }
 }
 
-/// Две малые страницы сцены 6 со счётом Ц4: группа `/DeviceRGB` под P и изображение с
-/// `/Matte` и `/Intent /Perceptual`.
+/// Two small pages of scene 6 with the Ts4 count: a `/DeviceRGB` group under P and an image with
+/// `/Matte` and `/Intent /Perceptual`.
 fn intent_do_pages() -> Vec<(&'static str, Pdf)> {
     vec![
-        ("группа под P", intent_group("/DeviceRGB", "Perceptual")),
+        ("group under P", intent_group("/DeviceRGB", "Perceptual")),
         (
             "/Matte под P",
             smask_image(
@@ -1512,19 +1528,18 @@ fn intent_do_pages() -> Vec<(&'static str, Pdf)> {
                 true,
             ),
         ),
-        ("группа CMYK в маске под P", c4m_ri(true, "Perceptual")),
-        ("группа RGB в маске под P", c4m_ri(false, "Perceptual")),
+        ("CMYK group in a mask under P", c4m_ri(true, "Perceptual")),
+        ("RGB group in a mask under P", c4m_ri(false, "Perceptual")),
     ]
 }
 
-/// A10 (посадка 3): страницы Ц4 — пластины и `Spent` от полос, потоков и проходов не
-/// зависят.
+/// A10 (part 3): the Ts4 pages — the plates and `Spent` do not depend on bands, threads and passes.
 #[test]
 fn intent_do_count_bands_and_passes() {
     bands_and_passes(intent_do_pages(), ifpdf_render::ColorKind::IntentDo);
 }
 
-/// A11 (посадка 3): страницы Ц4 — два рендера и 18 потоков побайтно.
+/// A11 (part 3): the Ts4 pages — two renders and 18 threads byte for byte.
 #[test]
 fn intent_do_count_deterministic() {
     for (name, pdf) in intent_do_pages() {
@@ -1532,7 +1547,7 @@ fn intent_do_count_deterministic() {
     }
 }
 
-/// Изолированная группа формы `/DeviceRGB` с цветом сцены 6 на всю страницу.
+/// An isolated `/DeviceRGB` form group with the colour of scene 6 over the whole page.
 fn scene6_group_form() -> Vec<u8> {
     stream(
         "/Type /XObject /Subtype /Form /BBox [0 0 72 72] \
@@ -1541,11 +1556,12 @@ fn scene6_group_form() -> Vec<u8> {
     )
 }
 
-/// Страница, последний оператор содержимого которой — `Do` изображения под `/Perceptual
-/// ri` (без `Q`), и печатная аннотация на всю страницу: вид — изолированная группа
-/// `/DeviceRGB` с цветом сцены 6. Форма вида лежит и в ресурсах страницы (`/U`, содержимое
-/// её не рисует): форма с `/Group` в ресурсах — признак прозрачности, он включает
-/// компоновщик (`/Group` самого вида — нет), и буфер группы вида переводится.
+/// A page whose last content operator is the image `Do` under `/Perceptual ri` (without `Q`), and a
+/// printed annotation over the whole page: the appearance is an isolated `/DeviceRGB` group with
+/// the colour of scene 6. The appearance form is also in the page resources (`/U`, its content is
+/// not drawn): a form with `/Group` in the resources is a transparency sign, it turns on the
+/// compositor (the appearance's own `/Group` does not), and the appearance's group buffer is
+/// converted.
 fn annotation_after_do() -> Pdf {
     let mut pdf = Pdf::new("0 0 72 72", "/Perceptual ri 72 0 0 72 0 0 cm /I Do");
     pdf.page.push_str(" /Annots [7 0 R]");
@@ -1562,16 +1578,16 @@ fn annotation_after_do() -> Pdf {
     pdf
 }
 
-/// Ц4, вид аннотации: вид рисуется от начального состояния, его намерение —
-/// RelativeColorimetric (ISO 32000-2 §8.4.1, «Device-independent graphics state
-/// parameters»), а не намерение последнего `Do` содержимого страницы: буфер группы вида —
-/// под R (= тот же цвет прямо под R), счёта Ц4 и записи вида нет.
+/// Ts4, the annotation appearance: the appearance is drawn from the initial state, its intent is
+/// RelativeColorimetric (ISO 32000-2 §8.4.1, 'Device-independent graphics state parameters'), not
+/// the intent of the last `Do` of the page content: the appearance's group buffer goes under R (=
+/// the same colour directly under R), there is no Ts4 count and no kind entry.
 #[test]
 fn intent_do_annotation_initial() {
     let pdf = annotation_after_do();
     for bits in [Bits::Eight, Bits::Sixteen] {
         for bpc in [true, false] {
-            let what = format!("вид аннотации после `/I Do` под P, {bits:?}, bpc {bpc}");
+            let what = format!("annotation appearance after `/I Do` under P, {bits:?}, bpc {bpc}");
             let got = render_set(&pdf, bpc, bits, None);
             let same = scene6_direct("RelativeColorimetric", bpc, bits);
             intent_check(&got, bits, scene6_r(bpc), same, false, &what);
@@ -1579,8 +1595,8 @@ fn intent_do_annotation_initial() {
     }
 }
 
-/// Страница вложенных `Do`: `/{outer} ri /F1 Do`; форма F1 без группы — `/{inner} ri /F2
-/// Do`; F2 — изолированная группа `/DeviceRGB` с цветом сцены 6.
+/// A page of nested `Do`: `/{outer} ri /F1 Do`; the form F1 without a group — `/{inner} ri /F2 Do`;
+/// F2 — an isolated `/DeviceRGB` group with the colour of scene 6.
 fn nested_do(outer: &str, inner: &str) -> Pdf {
     let mut pdf = Pdf::new("0 0 72 72", &format!("/{outer} ri /F1 Do"));
     pdf.resources = "/XObject << /F1 5 0 R >>".into();
@@ -1593,9 +1609,9 @@ fn nested_do(outer: &str, inner: &str) -> Pdf {
     pdf
 }
 
-/// Ц4, вложенные `Do`: буфер группы переводится намерением состояния на её собственном
-/// `Do`, а не на `Do` вызвавшей её формы без группы: `/Perceptual ri /F1 Do`, внутри
-/// `/RelativeColorimetric ri /F2 Do` — R; обратно — P.
+/// Ts4, nested `Do`: the group buffer is converted by the state's intent at its own `Do`, not at
+/// the `Do` of the group-less form that called it: `/Perceptual ri /F1 Do`, inside
+/// `/RelativeColorimetric ri /F2 Do` — R; the other way round — P.
 #[test]
 fn intent_do_nested() {
     for bits in [Bits::Eight, Bits::Sixteen] {
@@ -1611,7 +1627,7 @@ fn intent_do_nested() {
                 ),
                 ("RelativeColorimetric", "Perceptual", SCENE6_P, direct_p),
             ] {
-                let what = format!("F1 под {outer}, F2 под {inner}, {bits:?}, bpc {bpc}");
+                let what = format!("F1 under {outer}, F2 under {inner}, {bits:?}, bpc {bpc}");
                 let got = render_set(&nested_do(outer, inner), bpc, bits, None);
                 intent_check(&got, bits, want, same, inner == "Perceptual", &what);
             }
@@ -1619,8 +1635,8 @@ fn intent_do_nested() {
     }
 }
 
-/// Страница с изображением 1 × 1 DeviceRGB 38 140 217 (сцена 6 (в)) под `/Perceptual ri`
-/// с `/Intent /{intent}`.
+/// A page with a 1 × 1 DeviceRGB 38 140 217 image (scene 6 (v)) under `/Perceptual ri` with
+/// `/Intent /{intent}`.
 fn intent_image(intent: &str) -> Pdf {
     let mut pdf = Pdf::new("0 0 72 72", "/Perceptual ri q 72 0 0 72 0 0 cm /I Do Q");
     pdf.resources = "/XObject << /I 5 0 R >>".into();
@@ -1634,11 +1650,11 @@ fn intent_image(intent: &str) -> Pdf {
     pdf
 }
 
-/// Шаг 2 посадки 3: неизвестное имя `/Intent` изображения — RelativeColorimetric (ISO
-/// 32000-2 §8.6.5.8: «shall use the RelativeColorimetric intent by default»), а не
-/// намерение состояния; одна запись `pdf.content`, отказа нет. `/Intent /Foo` под
-/// `/Perceptual ri` = `/Intent /RelativeColorimetric`; RGB 38 140 217 → ISOcoated при R —
-/// C197 M89 с BPC, C203 M91 без (`measurements.md`, «Посадка 3», шаг 0; 16 бит ≫ 8 — то же).
+/// Step 2 of part 3: an unknown image `/Intent` name — RelativeColorimetric (ISO 32000-2 §8.6.5.8:
+/// 'shall use the RelativeColorimetric intent by default'), not the state's intent; one
+/// `pdf.content` entry, no refusal. `/Intent /Foo` under `/Perceptual ri` = `/Intent
+/// /RelativeColorimetric`; RGB 38 140 217 → ISOcoated at R — C197 M89 with BPC, C203 M91 without
+/// (`measurements.md`, 'Part 3', step 0; 16 bit ≫ 8 — the same).
 #[test]
 fn image_unknown_intent_is_relative() {
     for bits in [Bits::Eight, Bits::Sixteen] {
@@ -1666,10 +1682,10 @@ fn image_unknown_intent_is_relative() {
     }
 }
 
-/// Шаг 5 посадки 3, сверка Indexed (ISO 32000-2 §8.6.6.3: индекс — ближайшее целое, «0.5
-/// values shall be rounded up», вне 0…hival — к краю): `[/Indexed /DeviceCMYK 3 …]`,
-/// записи — чистые C, M, Y, K; `0.49`, `0.5`, `1.5`, `2.5`, `3.7`, `-1 sc` — записи 0, 1,
-/// 2, 3, 3, 0. Полосы по 12 pt; DeviceCMYK набора — выход (без связи).
+/// Step 5 of part 3, the Indexed comparison (ISO 32000-2 §8.6.6.3: the index is the nearest
+/// integer, '0.5 values shall be rounded up', outside 0…hival — to the edge): `[/Indexed
+/// /DeviceCMYK 3 …]`, the entries are pure C, M, Y, K; `0.49`, `0.5`, `1.5`, `2.5`, `3.7`, `-1 sc`
+/// — the entries 0, 1, 2, 3, 3, 0. Bands of 12 pt; the set's DeviceCMYK is the output (no link).
 #[test]
 fn indexed_index_rounding() {
     let values = ["0.49", "0.5", "1.5", "2.5", "3.7", "-1"];
@@ -1689,14 +1705,15 @@ fn indexed_index_rounding() {
             let mut want = [0u16; 4];
             want[entry] = full;
             let got = cmyk_at(&rendered, 12 * i as u32 + 6, 36);
-            assert_eq!(got, want, "{v} sc, {bits:?}: запись {entry}");
+            assert_eq!(got, want, "{v} sc, {bits:?}: entry {entry}");
         }
     }
 }
 
-/// Шаг 5 посадки 3, сверка OPM 1 (ISO 32000-2 §8.6.7: ноль — «before quantisation into a
-/// device tint value»): фон `1 0 0 0 k`, сверху `/OP true /OPM 1`. `0.001 0 0 0.5 k` — C
-/// не ноль, фон закрыт: C как у той же заливки прямо; `0 0 0 0.5 k` — C фона (полный).
+/// Step 5 of part 3, the OPM 1 comparison (ISO 32000-2 §8.6.7: zero is 'before quantisation into a
+/// device tint value'): the background `1 0 0 0 k`, on top `/OP true /OPM 1`. `0.001 0 0 0.5 k` — C
+/// is not zero, the background is covered: C as for the same fill directly; `0 0 0 0.5 k` — the
+/// background's C (full).
 #[test]
 fn opm1_zero_before_quantisation() {
     let page = |fill: &str| {
@@ -1712,16 +1729,24 @@ fn opm1_zero_before_quantisation() {
         let at = |pdf: &Pdf| cmyk_at(&render_set(pdf, false, bits, None), 36, 36);
         let tiny = "0.001 0 0 0.5 k";
         let direct = at(&fill(tiny));
-        assert_eq!(at(&page(tiny)), direct, "{tiny}, {bits:?}: фон закрыт");
+        assert_eq!(
+            at(&page(tiny)),
+            direct,
+            "{tiny}, {bits:?}: the background is covered"
+        );
         assert_ne!(direct[0], full, "{tiny}, {bits:?}");
         let zero = "0 0 0 0.5 k";
         let mut want = at(&fill(zero));
         want[0] = full;
-        assert_eq!(at(&page(zero)), want, "{zero}, {bits:?}: C фона");
+        assert_eq!(
+            at(&page(zero)),
+            want,
+            "{zero}, {bits:?}: C of the background"
+        );
     }
 }
 
-/// Плашка `name` (Separation, запасное DeviceCMYK `0 0 0 1`).
+/// A spot colourant `name` (Separation, alternate DeviceCMYK `0 0 0 1`).
 fn spot_space(name: &str) -> String {
     format!(
         "[/Separation /{name} /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
@@ -1729,9 +1754,9 @@ fn spot_space(name: &str) -> String {
     )
 }
 
-/// Сцена 10 (посадка Ц6, `measurements.md`): у страницы `/CS0` — PageSpot, F1 (объект 5)
-/// со своими `/Resources` — `/CS0` FormSpot, F2 (объект 6) без `/Resources` закрашивает
-/// страницу `/CS0`. `own` — есть ли у F1 свои `/Resources` (иначе F1 и F2 без них).
+/// Scene 10 (part Ts6, `measurements.md`): the page has `/CS0` — PageSpot, F1 (object 5) with its
+/// own `/Resources` — `/CS0` FormSpot, F2 (object 6) without `/Resources` paints the page `/CS0`.
+/// `own` — whether F1 has its own `/Resources` (otherwise F1 and F2 have none).
 fn scene10(own: bool) -> Pdf {
     let mut pdf = Pdf::new("0 0 72 72", "/F1 Do");
     pdf.resources = format!(
@@ -1754,9 +1779,9 @@ fn scene10(own: bool) -> Pdf {
     pdf
 }
 
-/// Двойник сцены 10 с видом в наборе (ревью диффа Ц6, п. 3): F2 со своими `/Resources`,
-/// равными `/Resources` F1, — по стандарту закрашивает тем же, чем F2 без них с правилом gs
-/// (до посадки Ц6 — всегда).
+/// The twin of scene 10 with the kind in the set (diff review Ts6, item 3): F2 with its own
+/// `/Resources` equal to the `/Resources` of F1 — by the standard paints with what F2 without them
+/// paints with the gs rule (before part Ts6 — always).
 fn scene10_twin() -> Pdf {
     let mut pdf = scene10(true);
     pdf.objects[1] = stream(
@@ -1770,7 +1795,7 @@ fn scene10_twin() -> Pdf {
     pdf
 }
 
-/// Опции рендера сцены 10 с правилом gs Ц6 или без.
+/// Render options of scene 10 with the gs rule Ts6 or without it.
 fn scene10_options(bits: Bits, gs: bool) -> Options {
     let mut options = Options::new(72);
     options.bits = bits;
@@ -1780,12 +1805,12 @@ fn scene10_options(bits: Bits, gs: bool) -> Options {
     options
 }
 
-/// Все пластины рендера `pdf`: имя и отсчёты.
+/// All plates of the render `pdf`: name and samples.
 fn scene10_all(pdf: &Pdf, bits: Bits, gs: bool) -> Vec<(Vec<u8>, Vec<u16>)> {
     let doc = open(&pdf.bytes());
     let page = doc.page(1).unwrap().unwrap();
     let r =
-        render(&doc, &page, &scene10_options(bits, gs)).unwrap_or_else(|e| panic!("рендер: {e}"));
+        render(&doc, &page, &scene10_options(bits, gs)).unwrap_or_else(|e| panic!("render: {e}"));
     r.plates
         .planes
         .iter()
@@ -1799,12 +1824,13 @@ fn scene10_all(pdf: &Pdf, bits: Bits, gs: bool) -> Vec<(Vec<u8>, Vec<u16>)> {
         .collect()
 }
 
-/// Пластины в центре по именам и записи вида Ц6 рендера `pdf` с правилом gs Ц6 или без.
+/// Plates at the centre by names and the Ts6 kind entries of the render `pdf` with the gs rule Ts6
+/// or without it.
 fn scene10_plates(pdf: &Pdf, bits: Bits, gs: bool) -> (Vec<(String, u16)>, u64, usize) {
     let doc = open(&pdf.bytes());
     let page = doc.page(1).unwrap().unwrap();
     let r =
-        render(&doc, &page, &scene10_options(bits, gs)).unwrap_or_else(|e| panic!("рендер: {e}"));
+        render(&doc, &page, &scene10_options(bits, gs)).unwrap_or_else(|e| panic!("render: {e}"));
     let at = (36 * r.plates.width + 36) as usize;
     let spots = r.plates.planes[4..]
         .iter()
@@ -1831,10 +1857,10 @@ fn scene10_plates(pdf: &Pdf, bits: Bits, gs: bool) -> (Vec<(String, u16)>, u64, 
     )
 }
 
-/// Ц6 (посадка Ц6), 8 и 16 бит: сцена 10 по стандарту — PageSpot полной, пластины
-/// FormSpot нет, счёт > 0 и одна запись вида; с видом в наборе — FormSpot полной, счёт 0,
-/// записи нет, пластины побайтно как у двойника по стандарту. F1 и F2 без `/Resources` —
-/// PageSpot в обоих режимах, счёта нет.
+/// Ts6 (part Ts6), 8 and 16 bit: scene 10 by the standard — PageSpot full, no FormSpot plate,
+/// count > 0 and one kind entry; with the kind in the set — FormSpot full, count 0, no entry,
+/// plates byte for byte as the twin by the standard. F1 and F2 without `/Resources` — PageSpot in
+/// both modes, no count.
 #[test]
 fn form_resources_scene10() {
     for bits in [Bits::Eight, Bits::Sixteen] {
@@ -1843,44 +1869,52 @@ fn form_resources_scene10() {
         assert_eq!(
             spots,
             [("PageSpot".to_string(), full)],
-            "{bits:?} по стандарту"
+            "{bits:?} by the standard"
         );
-        assert!(count > 0, "{bits:?}: счёт Ц6");
-        assert_eq!(records, 1, "{bits:?}: одна запись вида");
+        assert!(count > 0, "{bits:?}: count Ts6");
+        assert_eq!(records, 1, "{bits:?}: one entry of the kind");
         let (spots, count, records) = scene10_plates(&scene10(true), bits, true);
-        assert_eq!(spots, [("FormSpot".to_string(), full)], "{bits:?} с видом");
-        assert_eq!((count, records), (0, 0), "{bits:?}: с видом счёта нет");
+        assert_eq!(
+            spots,
+            [("FormSpot".to_string(), full)],
+            "{bits:?} with the kind"
+        );
+        assert_eq!(
+            (count, records),
+            (0, 0),
+            "{bits:?}: with the kind there is no count"
+        );
         assert!(
             scene10_all(&scene10(true), bits, true) == scene10_all(&scene10_twin(), bits, false),
-            "{bits:?}: с видом пластины побайтно как у двойника по стандарту"
+            "{bits:?}: with the kind the plates are byte for byte as the by-the-standard twin's"
         );
         for gs in [false, true] {
             let (spots, count, records) = scene10_plates(&scene10(false), bits, gs);
             assert_eq!(
                 spots,
                 [("PageSpot".to_string(), full)],
-                "{bits:?} без /Resources, правило gs {gs}"
+                "{bits:?} without /Resources, gs rule {gs}"
             );
             assert_eq!(
                 (count, records),
                 (0, 0),
-                "{bits:?}: без /Resources счёта нет"
+                "{bits:?}: without /Resources there is no count"
             );
         }
     }
 }
 
-/// A10 и A11 (посадка Ц6): сцена 10 — пластины, `Spent` и записи от полос, потоков и
-/// проходов не зависят; два рендера и 18 потоков — побайтно равны.
+/// A10 and A11 (part Ts6): scene 10 — the plates, `Spent` and entries do not depend on bands,
+/// threads and passes; two renders and 18 threads are byte-for-byte equal.
 #[test]
 fn form_resources_count_bands_and_deterministic() {
     use ifpdf_render::ColorKind;
-    bands_and_passes(vec![("сцена 10", scene10(true))], ColorKind::FormResources);
-    deterministic("сцена 10", &scene10(true), ColorKind::FormResources);
+    bands_and_passes(vec![("scene 10", scene10(true))], ColorKind::FormResources);
+    deterministic("scene 10", &scene10(true), ColorKind::FormResources);
 }
 
-/// Узлы CMYK (b по C M Y K) с K = 0, у которых связь маски CMYK → серый на пути буфера
-/// даёт P ≠ R на 8 битах (`measurements.md`, «Посадка Ц4м», шаг 0 (1);
+/// CMYK nodes (b over C M Y K) with K = 0 for which the mask link CMYK → gray on the buffer path
+/// gives P ≠ R at 8 bit (`measurements.md`, 'Part Ts4m', step 0 (1);
 /// `ifpdf-color/tests/mask_intent.rs`).
 const C4M_CMYK: [[u8; 4]; 8] = [
     [136, 102, 0, 0],
@@ -1893,7 +1927,7 @@ const C4M_CMYK: [[u8; 4]; 8] = [
     [204, 170, 17, 0],
 ];
 
-/// Цвета плашек RGB-группы (b по R G B).
+/// Colours of the spot colourants of the RGB group (b over R G B).
 const C4M_RGB: [[u8; 3]; 8] = [
     [255, 0, 0],
     [0, 255, 0],
@@ -1905,13 +1939,13 @@ const C4M_RGB: [[u8; 3]; 8] = [
     [102, 102, 102],
 ];
 
-/// Плашка `i` (0…7): 4 × 2, по 14 × 24 pt, левый нижний угол (2 + 18·(i mod 4),
-/// 6 + 36·(i div 4)).
+/// Spot colourant `i` (0…7): 4 × 2, each 14 × 24 pt, the lower left corner (2 + 18·(i mod 4), 6 +
+/// 36·(i div 4)).
 fn c4m_patch(i: usize) -> (u32, u32) {
     (2 + 18 * (i as u32 % 4), 6 + 36 * (i as u32 / 4))
 }
 
-/// Пиксель (x, строка сверху) внутри какой-либо плашки (72 dpi: пиксель — пункт).
+/// A pixel (x, row from the top) inside any spot colourant (72 dpi: a pixel is a point).
 fn c4m_inside(x: u32, row: u32) -> bool {
     let y = 71 - row;
     (0..8).any(|i| {
@@ -1920,10 +1954,11 @@ fn c4m_inside(x: u32, row: u32) -> bool {
     })
 }
 
-/// Сцена Ц4м (как `method/s150_c4m_gs.py`): `0 0 0 1 k` на всю страницу под мягкой маской
-/// `/Luminosity` с `/CS /DeviceGray`; в содержимом маски — `{inside} /F Do` изолированной
-/// группы `/CS cs` с плашками. `before` — операторы страницы перед `/M gs`, `ext` — ключи
-/// `ExtGState` маски сверх `/SMask`. Цвет плашек — `b/255` десятичной дробью с 6 знаками.
+/// Scene Ts4m (as `method/s150_c4m_gs.py`): `0 0 0 1 k` over the whole page under a `/Luminosity`
+/// soft mask with `/CS /DeviceGray`; the mask content has `{inside} /F Do` of an isolated group
+/// `/CS cs` with the spot colourants. `before` — the page operators before `/M gs`, `ext` — the
+/// mask's `ExtGState` keys on top of `/SMask`. The spot colourant colour is `b/255` as a decimal
+/// fraction with 6 digits.
 fn c4m_scene(cmyk: bool, before: &str, ext: &str, inside: &str) -> Pdf {
     let mut body = String::new();
     for i in 0..8 {
@@ -1967,12 +2002,12 @@ fn c4m_scene(cmyk: bool, before: &str, ext: &str, inside: &str) -> Pdf {
     pdf
 }
 
-/// Сцена Ц4м с `/{ri} ri` в содержимом маски перед `Do` группы.
+/// Scene Ts4m with `/{ri} ri` in the mask content before the group's `Do`.
 fn c4m_ri(cmyk: bool, ri: &str) -> Pdf {
     c4m_scene(cmyk, "", "", &format!("/{ri} ri"))
 }
 
-/// Пластины рендера набором умолчания: по краске — отсчёты строками сверху.
+/// Plates of a render by the default set: per colourant — samples as rows from the top.
 fn c4m_plates(pdf: &Pdf, bits: Bits) -> (Vec<Vec<u16>>, ifpdf_render::Rendered) {
     let got = render_set(pdf, false, bits, None);
     let plates = got
@@ -1987,7 +2022,7 @@ fn c4m_plates(pdf: &Pdf, bits: Bits) -> (Vec<Vec<u16>>, ifpdf_render::Rendered) 
     (plates, got)
 }
 
-/// Счёт Ц4 рендера и число его записей.
+/// The Ts4 count of a render and the number of its entries.
 fn c4m_count(got: &ifpdf_render::Rendered) -> (u64, usize) {
     (
         got.spent.color_gs_differs[ifpdf_render::ColorKind::IntentDo.index()],
@@ -1995,12 +2030,13 @@ fn c4m_count(got: &ifpdf_render::Rendered) -> (u64, usize) {
     )
 }
 
-/// Ц4 в мягкой маске (бриф S1-50, часть Ц4м; ISO 32000-2 §11.6.6, «Final compositing»):
-/// буфер группы `/DeviceCMYK`, вызванной `Do` в содержимом маски, переводится в серый
-/// маски намерением состояния на `Do`. Узлы — с P ≠ R у связи маски (шаг 0 (1)): под P
-/// пластина K отличается от пластины под R; вне плашек пиксели равны; разница на пикселе —
-/// не больше разницы связи (8 бит — 1; 16 бит — 2) плюс 1 на округление компоновки.
-/// Под P — счёт Ц4 > 0 и одна запись вида, под R — 0 и записей нет.
+/// Ts4 in a soft mask (brief S1-50, part Ts4m; ISO 32000-2 §11.6.6, 'Final compositing'): the
+/// buffer of a `/DeviceCMYK` group called by `Do` in the mask content is converted into the mask
+/// gray by the state's intent at `Do`. Nodes — with P ≠ R of the mask link (step 0 (1)): under P
+/// the K plate differs from the plate under R; outside the spot colourants the pixels are equal;
+/// the difference at a pixel is at most the link difference (8 bit — 1; 16 bit — 2) plus 1 for the
+/// composition rounding. Under P — the Ts4 count > 0 and one kind entry, under R — 0 and no
+/// entries.
 #[test]
 fn intent_do_in_soft_mask_cmyk_group() {
     for bits in [Bits::Eight, Bits::Sixteen] {
@@ -2013,36 +2049,43 @@ fn intent_do_in_soft_mask_cmyk_group() {
                 let (x, row) = (at as u32 % 72, at as u32 / 72);
                 let what = format!("{bits:?} пластина {plate} ({x}, {row}): P {a}, R {b}");
                 if c4m_inside(x, row) {
-                    assert!(a.abs_diff(*b) <= tol, "{what}: разница > {tol}");
+                    assert!(a.abs_diff(*b) <= tol, "{what}: difference > {tol}");
                     differ += usize::from(plate == 3 && a != b);
                 } else {
-                    assert_eq!(a, b, "{what}: вне плашек");
+                    assert_eq!(a, b, "{what}: outside the spot colourants");
                 }
             }
         }
         assert!(
             differ > 0,
-            "{bits:?}: пластина K под P равна пластине под R"
+            "{bits:?}: the K plate under P equals the plate under R"
         );
         let (count, records) = c4m_count(&got_p);
-        assert!(count > 0, "{bits:?}: счёт Ц4 под P {count}");
-        assert_eq!(records, 1, "{bits:?}: записи Ц4 под P");
-        assert_eq!(c4m_count(&got_r), (0, 0), "{bits:?}: счёт и записи под R");
+        assert!(count > 0, "{bits:?}: count Ts4 under P {count}");
+        assert_eq!(records, 1, "{bits:?}: entries Ts4 under P");
+        assert_eq!(
+            c4m_count(&got_r),
+            (0, 0),
+            "{bits:?}: count and entries under R"
+        );
     }
 }
 
-/// Ц4м, наследование `ri`: в содержимом маски `ri` нет, намерение — из состояния на `gs`
-/// с маской (`research/27` §18.3 п. 6): (а) `/Perceptual ri` перед `gs`, (б) `/RI
-/// /Perceptual` в том же `ExtGState`, что `/SMask`. Пластины обоих побайтно равны варианту
-/// с `/Perceptual ri` в содержимом маски и отличаются от варианта с `/RelativeColorimetric
-/// ri` там же.
+/// Ts4m, `ri` inheritance: there is no `ri` in the mask content, the intent comes from the state at
+/// the `gs` with the mask (`research/27` §18.3 item 6): (a) `/Perceptual ri` before `gs`, (b) `/RI
+/// /Perceptual` in the same `ExtGState` as `/SMask`. The plates of both are byte-for-byte equal to
+/// the variant with `/Perceptual ri` in the mask content and differ from the variant with
+/// `/RelativeColorimetric ri` there.
 #[test]
 fn intent_do_in_soft_mask_inherits_ri() {
     for bits in [Bits::Eight, Bits::Sixteen] {
         let (p, _) = c4m_plates(&c4m_ri(true, "Perceptual"), bits);
         let (r, _) = c4m_plates(&c4m_ri(true, "RelativeColorimetric"), bits);
         let variants = [
-            ("(а) ri перед gs", c4m_scene(true, "/Perceptual ri", "", "")),
+            (
+                "(a) ri before gs",
+                c4m_scene(true, "/Perceptual ri", "", ""),
+            ),
             (
                 "(б) /RI в ExtGState",
                 c4m_scene(true, "", " /RI /Perceptual", ""),
@@ -2052,19 +2095,19 @@ fn intent_do_in_soft_mask_inherits_ri() {
             let (got, _) = c4m_plates(&pdf, bits);
             assert!(
                 got == p,
-                "{bits:?} {what}: ≠ варианту с /Perceptual ri в маске"
+                "{bits:?} {what}: ≠ the variant with /Perceptual ri in the mask"
             );
             assert!(
                 got != r,
-                "{bits:?} {what}: = варианту с /RelativeColorimetric ri в маске"
+                "{bits:?} {what}: = the variant with /RelativeColorimetric ri in the mask"
             );
         }
     }
 }
 
-/// Ц4м, группа `/DeviceRGB` в маске: связи маски RGB → серый при P и R равны (шаг 0 (1)) —
-/// пластины под P и под R побайтно равны; счёт Ц4 под P > 0 и одна запись вида (перевод
-/// буфера с намерением ≠ Relative), под R — 0 и записей нет.
+/// Ts4m, a `/DeviceRGB` group in the mask: the mask links RGB → gray at P and R are equal (step 0
+/// (1)) — the plates under P and under R are byte-for-byte equal; the Ts4 count under P > 0 and one
+/// kind entry (a buffer conversion with an intent ≠ Relative), under R — 0 and no entries.
 #[test]
 fn intent_do_in_soft_mask_rgb_group() {
     for bits in [Bits::Eight, Bits::Sixteen] {
@@ -2072,23 +2115,27 @@ fn intent_do_in_soft_mask_rgb_group() {
         let (r, got_r) = c4m_plates(&c4m_ri(false, "RelativeColorimetric"), bits);
         assert!(
             p == r,
-            "{bits:?}: пластины RGB-группы под P и R различаются"
+            "{bits:?}: the plates of the RGB group under P and R differ"
         );
         let (count, records) = c4m_count(&got_p);
-        assert!(count > 0, "{bits:?}: счёт Ц4 под P {count}");
-        assert_eq!(records, 1, "{bits:?}: записи Ц4 под P");
-        assert_eq!(c4m_count(&got_r), (0, 0), "{bits:?}: счёт и записи под R");
+        assert!(count > 0, "{bits:?}: count Ts4 under P {count}");
+        assert_eq!(records, 1, "{bits:?}: entries Ts4 under P");
+        assert_eq!(
+            c4m_count(&got_r),
+            (0, 0),
+            "{bits:?}: count and entries under R"
+        );
     }
 }
 
-// ---- Ц5а: имена красок `""`, `N`, `No`, `Non` (сцена 9; `measurements.md`, «Сцена 9»,
-// «Посадка Ц5а») ----
+// ---- Ts5a: colourant names `""`, `N`, `No`, `Non` (scene 9; `measurements.md`, 'Scene 9', 'Part
+// Ts5a') ----
 
-/// Оттенок Separation: запасное DeviceCMYK, M 100.
+/// A Separation tint: the alternate DeviceCMYK, M 100.
 const S9_TINT: &str = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1 >>";
 
-/// Страница сцены 9: пространство `/X space`, заливка тонами `fill` на всю страницу; объект
-/// 5 — функция запасного DeviceN `[c n]` → (c, 0, 0, 0).
+/// A page of scene 9: the space `/X space`, a fill with the tints `fill` over the whole page;
+/// object 5 is the function of the alternate DeviceN `[c n]` → (c, 0, 0, 0).
 fn s9_page(space: &str, fill: &str) -> Pdf {
     let mut pdf = Pdf::new("0 0 72 72", &format!("/X cs {fill} scn 0 0 72 72 re f"));
     pdf.resources = format!("/ColorSpace << /X {space} >>");
@@ -2110,15 +2157,16 @@ fn s9_device_n(names: &str) -> Pdf {
     )
 }
 
-/// Пластины в центре (C, M, Y, K, затем плашки по именам), счёт вида Ц5 и число записей
-/// `NAMES_BY_STANDARD` рендера `pdf`; краски `unavailable` — не на устройстве.
+/// Plates at the centre (C, M, Y, K, then spot colourants by name), the kind count Ts5 and the
+/// number of `NAMES_BY_STANDARD` entries of the render `pdf`; the colourants `unavailable` are not
+/// on the device.
 fn s9_render(pdf: &Pdf, bits: Bits, unavailable: &[&str]) -> (Vec<(String, u16)>, u64, usize) {
     let doc = open(&pdf.bytes());
     let page = doc.page(1).unwrap().unwrap();
     let mut options = Options::new(72);
     options.bits = bits;
     options.unavailable = unavailable.iter().map(|n| n.as_bytes().to_vec()).collect();
-    let r = render(&doc, &page, &options).unwrap_or_else(|e| panic!("рендер: {e}"));
+    let r = render(&doc, &page, &options).unwrap_or_else(|e| panic!("render: {e}"));
     let at = (36 * r.plates.width + 36) as usize;
     let plates = r
         .plates
@@ -2147,21 +2195,21 @@ fn s9_render(pdf: &Pdf, bits: Bits, unavailable: &[&str]) -> (Vec<(String, u16)>
     )
 }
 
-/// Ненулевые пластины: имя и значение.
+/// Non-zero plates: name and value.
 fn s9_inked(plates: &[(String, u16)]) -> Vec<(String, u16)> {
     plates.iter().filter(|(_, v)| *v > 0).cloned().collect()
 }
 
-/// Шкала 8 бит в разрядность `bits`.
+/// The 8-bit scale into the bit depth `bits`.
 fn s9_scale(v8: u16, bits: Bits) -> u16 {
     if bits == Bits::Sixteen { v8 * 257 } else { v8 }
 }
 
-/// Страницы сцены 9 со счётом Ц5 (A10, A11).
+/// Pages of scene 9 with the Ts5 count (A10, A11).
 fn names_pages() -> Vec<(&'static str, Pdf)> {
     vec![
         ("Separation /N", s9_separation("N")),
-        ("Separation пустое имя", s9_separation("")),
+        ("Separation empty name", s9_separation("")),
         ("DeviceN [/Cyan /N]", s9_device_n("/Cyan /N")),
         (
             "NChannel [/Cy /Ma /Ye /Bk /SpotA]",
@@ -2170,9 +2218,9 @@ fn names_pages() -> Vec<(&'static str, Pdf)> {
     ]
 }
 
-/// Ц5а, 8 и 16 бит (ISO 32000-2 §8.6.6.4: особые имена — только `All` и `None`): Separation
-/// `/N`, `/No`, `/Non`, `/` тоном 1 — своя пластина полной, M пуст; `/None` — ничего; DeviceN
-/// `[/Cyan /N]` 0,6 0,8 — C153 и N:204. У каждого случая (а) счёт > 0 и одна запись.
+/// Ts5a, 8 and 16 bit (ISO 32000-2 §8.6.6.4: special names are only `All` and `None`): Separation
+/// `/N`, `/No`, `/Non`, `/` with tint 1 — its own plate full, M empty; `/None` — nothing; DeviceN
+/// `[/Cyan /N]` 0.6 0.8 — C153 and N:204. Each case (a) has count > 0 and one entry.
 #[test]
 fn names_scene9() {
     for bits in [Bits::Eight, Bits::Sixteen] {
@@ -2185,14 +2233,14 @@ fn names_scene9() {
             );
             assert!(
                 plates.iter().any(|(n, _)| n == name),
-                "{bits:?} /{name}: пластина"
+                "{bits:?} /{name}: plate"
             );
-            assert!(count > 0, "{bits:?} /{name}: счёт Ц5 0");
-            assert_eq!(records, 1, "{bits:?} /{name}: записи");
+            assert!(count > 0, "{bits:?} /{name}: count Ts5 0");
+            assert_eq!(records, 1, "{bits:?} /{name}: entries");
         }
         let (plates, count, records) = s9_render(&s9_separation("None"), bits, &[]);
         assert!(s9_inked(&plates).is_empty(), "{bits:?} /None: {plates:?}");
-        assert_eq!((count, records), (0, 0), "{bits:?} /None: счёт");
+        assert_eq!((count, records), (0, 0), "{bits:?} /None: count");
         let (plates, count, records) = s9_render(&s9_device_n("/Cyan /N"), bits, &[]);
         assert_eq!(
             s9_inked(&plates),
@@ -2202,13 +2250,13 @@ fn names_scene9() {
             ],
             "{bits:?} DeviceN [/Cyan /N]"
         );
-        assert!(count > 0, "{bits:?} [/Cyan /N]: счёт Ц5 0");
-        assert_eq!(records, 1, "{bits:?} [/Cyan /N]: записи");
+        assert!(count > 0, "{bits:?} [/Cyan /N]: count Ts5 0");
+        assert_eq!(records, 1, "{bits:?} [/Cyan /N]: entries");
     }
 }
 
-/// Ц5а, охрана «как сейчас», 8 и 16 бит: `/Nx` — Nx полной, `[/Cyan /Nx]` — C153 Nx:204,
-/// счёта Ц5 нет; `All` в DeviceN среди нескольких имён — жалоба gs, отказ, как прежде.
+/// Ts5a, the 'as now' guard, 8 and 16 bit: `/Nx` — Nx full, `[/Cyan /Nx]` — C153 Nx:204, no Ts5
+/// count; `All` in a DeviceN among several names — a gs complaint, a refusal, as before.
 #[test]
 fn names_guard_as_now() {
     for bits in [Bits::Eight, Bits::Sixteen] {
@@ -2225,8 +2273,9 @@ fn names_guard_as_now() {
             "{bits:?} [/Cyan /Nx]"
         );
         assert_eq!((count, records), (0, 0), "{bits:?} [/Cyan /Nx]");
-        // `All` среди нескольких имён DeviceN — плашка `All` и жалоба gs (Г): страница, как
-        // и до Ц5а, отказывает списком (`gs_repair`, `All` сверх ёмкости — `ink_drop`).
+        // `All` among several DeviceN names — a spot colourant `All` and a gs complaint (G): the
+        // page, as before Ts5a, refuses with a list (`gs_repair`, `All` beyond capacity —
+        // `ink_drop`).
         let pdf = s9_device_n("/All /Nx");
         let doc = open(&pdf.bytes());
         let page = doc.page(1).unwrap().unwrap();
@@ -2239,9 +2288,9 @@ fn names_guard_as_now() {
     }
 }
 
-/// Ц5а, счёт при `unavailable`, 8 и 16 бит: Separation `/N` с `N` не на устройстве — путь
-/// gs (запасное, M полной), счёта нет; DeviceN `[/Cyan /N]` с `N` не на устройстве — весь
-/// цвет запасным (§8.6.6.5), у gs компонента не рисуется: счёт > 0.
+/// Ts5a, the count at `unavailable`, 8 and 16 bit: a Separation `/N` with `N` not on the device —
+/// the gs path (the alternate, M full), no count; a DeviceN `[/Cyan /N]` with `N` not on the device
+/// — the whole colour by the alternate (§8.6.6.5), gs does not draw the component: count > 0.
 #[test]
 fn names_count_unavailable() {
     for bits in [Bits::Eight, Bits::Sixteen] {
@@ -2250,20 +2299,26 @@ fn names_count_unavailable() {
             s9_inked(&plates),
             [("Magenta".to_string(), s9_scale(255, bits))]
         );
-        assert_eq!((count, records), (0, 0), "{bits:?} /N в unavailable");
+        assert_eq!((count, records), (0, 0), "{bits:?} /N in unavailable");
         let (_, count, records) = s9_render(&s9_device_n("/Cyan /N"), bits, &["N"]);
-        assert!(count > 0, "{bits:?} [/Cyan /N] с N в unavailable: счёт 0");
-        assert_eq!(records, 1, "{bits:?} [/Cyan /N] с N в unavailable: записи");
+        assert!(
+            count > 0,
+            "{bits:?} [/Cyan /N] with N in unavailable: count 0"
+        );
+        assert_eq!(
+            records, 1,
+            "{bits:?} [/Cyan /N] with N in unavailable: entries"
+        );
     }
 }
 
-/// A10 (Ц5а): страницы сцены 9 со счётом Ц5 — полосы, потоки и проходы.
+/// A10 (Ts5a): pages of scene 9 with the Ts5 count — bands, threads and passes.
 #[test]
 fn names_count_bands_and_passes() {
     bands_and_passes(names_pages(), ifpdf_render::ColorKind::Names);
 }
 
-/// A11 (Ц5а): страницы сцены 9 со счётом Ц5 — два рендера и 18 потоков побайтно.
+/// A11 (Ts5a): pages of scene 9 with the Ts5 count — two renders and 18 threads byte for byte.
 #[test]
 fn names_count_deterministic() {
     for (name, pdf) in names_pages() {
@@ -2271,10 +2326,10 @@ fn names_count_deterministic() {
     }
 }
 
-/// Ц5а, бывшая строка П-none-prefix набора `color` (К3), 8 и 16 бит: на одной странице
-/// пустое имя, `N`, `No`, `Non`, `None`, `Nonex` тоном 1 в своих клетках — плашки `""`, `N`,
-/// `No`, `Non`, `Nonex` в порядке регистрации, полной в своей клетке; `None` — ничего;
-/// событий Ц5 — 4 (по рисованию каждого имени (а)), одна запись.
+/// Ts5a, the former P-none-prefix row of the `color` set (K3), 8 and 16 bit: on one page an empty
+/// name, `N`, `No`, `Non`, `None`, `Nonex` with tint 1 in their own cells — the spot colourants
+/// `""`, `N`, `No`, `Non`, `Nonex` in registration order, full in their own cell; `None` — nothing;
+/// Ts5 events — 4 (one per drawing of each name (a)), one entry.
 #[test]
 fn names_none_prefix_page() {
     let names = ["", "N", "No", "Non", "None", "Nonex"];
@@ -2294,7 +2349,7 @@ fn names_none_prefix_page() {
     for bits in [Bits::Eight, Bits::Sixteen] {
         let mut options = Options::new(72);
         options.bits = bits;
-        let r = render(&doc, &page, &options).unwrap_or_else(|e| panic!("рендер: {e}"));
+        let r = render(&doc, &page, &options).unwrap_or_else(|e| panic!("render: {e}"));
         let spots: Vec<&[u8]> = r.plates.planes[4..]
             .iter()
             .map(|p| p.name.as_bytes())
@@ -2309,29 +2364,25 @@ fn names_none_prefix_page() {
                 };
                 let own = plane.name.as_bytes() == name.as_bytes() && *name != "None";
                 let want = if own { s9_scale(255, bits) } else { 0 };
-                assert_eq!(
-                    value, want,
-                    "{bits:?} клетка /{name}, пластина {:?}",
-                    plane.name
-                );
+                assert_eq!(value, want, "{bits:?} cell /{name}, plate {:?}", plane.name);
             }
         }
         assert_eq!(
             r.spent.color_gs_differs[ifpdf_render::ColorKind::Names.index()],
             4,
-            "{bits:?}: счёт Ц5"
+            "{bits:?}: count Ts5"
         );
         let records = r
             .warnings
             .iter()
             .filter(|w| w.text.starts_with(ifpdf_render::NAMES_BY_STANDARD))
             .count();
-        assert_eq!(records, 1, "{bits:?}: записи");
+        assert_eq!(records, 1, "{bits:?}: entries");
     }
 }
 
-// ---- C5b: NChannel `/Process /Components` by place (ISO 32000-2 §8.6.6.5, Table 71; S1-50
-// part Ц5б–Ц12, `docs/tasks/S1-50/measurements.md` scene 9, M:300–310) ----
+// ---- C5b: NChannel `/Process /Components` by place (ISO 32000-2 §8.6.6.5, Table 71; S1-50 part
+// Ts5b–Ts12, `docs/tasks/S1-50/measurements.md` scene 9, M:300–310) ----
 
 /// Names and tones of scene 9 row "NChannel" (M:310).
 const C5B_NAMES: [&str; 5] = ["Cy", "Ma", "Ye", "Bk", "SpotA"];
@@ -2595,16 +2646,16 @@ fn nchannel_components_guard_as_now() {
     }
 }
 
-/// C5b, a reserved name and a `/Components` name on one plane (diff review Ц5б–Ц12,
-/// finding 6; coordinator answer to the stop at `f9eace73`): in an NChannel over CMYK
-/// `/Components [/Cy /Ma /Ye /Bk]`, `/Black` is plane K by name and `/Bk` plane K by place
-/// (ISO 32000-2 §8.6.6.5, Table 71), and the collision is read as a repeated name: the first
-/// component in order writes the plane (`research/23` §2.2, row N02). 8 and 16 bit, both
-/// BPC branches, separation and RGB device: each page paints the planes of the same page
-/// with names `[/Black /Black]` and the same operands. K is tone path T of the first
-/// operand, 255 · 0.2 = 51 and 255 · 0.6 = 153 (`measurements.md`, "Coordinator rulings on
-/// findings 6 and 2"): the same operands in both orders give the same pixels, the tints
-/// swapped with the names do not. C5 count > 0 and one record (gs: `/Bk` is a spot).
+/// C5b, a reserved name and a `/Components` name on one plane (diff review Ts5b–Ts12, finding 6;
+/// coordinator answer to the stop at `f9eace73`): in an NChannel over CMYK `/Components [/Cy /Ma
+/// /Ye /Bk]`, `/Black` is plane K by name and `/Bk` plane K by place (ISO 32000-2 §8.6.6.5, Table
+/// 71), and the collision is read as a repeated name: the first component in order writes the plane
+/// (`research/23` §2.2, row N02). 8 and 16 bit, both BPC branches, separation and RGB device: each
+/// page paints the planes of the same page with names `[/Black /Black]` and the same operands. K is
+/// tone path T of the first operand, 255 · 0.2 = 51 and 255 · 0.6 = 153 (`measurements.md`,
+/// "Coordinator rulings on findings 6 and 2"): the same operands in both orders give the same
+/// pixels, the tints swapped with the names do not. C5 count > 0 and one record (gs: `/Bk` is a
+/// spot).
 #[test]
 fn nchannel_reserved_and_place_as_repeated_name() {
     const COMPONENTS: [&str; 4] = ["Cy", "Ma", "Ye", "Bk"];
@@ -2641,8 +2692,8 @@ fn nchannel_reserved_and_place_as_repeated_name() {
     }
 }
 
-// ---- C5c: process names when `cmyk` ≠ `output` (S1-50 review-C5a.md:3–11, ruling (А);
-// ISO 32000-2 §8.6.6.4, §11.7.3; M:506–561, rows п3) ----
+// ---- C5c: process names when `cmyk` ≠ `output` (S1-50 review-C5a.md:3–11, ruling (A); ISO 32000-2
+// §8.6.6.4, §11.7.3; M:506–561, rows p3) ----
 
 /// Separation `/Cyan`: alternate DeviceCMYK C 100.
 const C5C_CYAN: &str = "[/Separation /Cyan /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >>]";
@@ -3093,7 +3144,7 @@ fn icc_alternate_chain_bomb() {
     );
 }
 
-// ---- Diff review Ц5б–Ц12, finding 1: C7 branches without a test ----
+// ---- Diff review Ts5b–Ts12, finding 1: C7 branches without a test ----
 
 /// sRGB of the set with the tags a link needs renamed (ICC.1:2022 §7.3: the tag table at
 /// byte 128 is a count and 12-byte entries, the signature first): the header stays an
@@ -3277,14 +3328,14 @@ fn page_cs_count(rendered: &ifpdf_render::Rendered) -> (u64, usize) {
     )
 }
 
-/// Scene 5, `/CS /DeviceRGB` (D:243): without transparency the page is composed in the
-/// group space as with an unused `/ca 0.999` — plates byte-equal (two paths to one answer).
-/// The values are lcms chains (`method/s150_c9_buf8.py`, Relative, "without BPC" and "with
-/// BPC"): at 16 bit the link without a buffer (`measurements.md` M:506–561, rows `с5`), at
-/// 8 bit the same chain through the 8-bit RGB group buffer (the 16-bit RGB value `>> 8`, back
-/// as `× 257`), ±1; at 16 bit ±2 levels of 8 bit (D:243, the group buffer). The count is 1 with its record without `/ca`, 0
-/// with it; the gs rule (`page_cs` in the set) gives the page without its group: the plates
-/// of the same body without `/Group`, count 0.
+/// Scene 5, `/CS /DeviceRGB` (D:243): without transparency the page is composed in the group space
+/// as with an unused `/ca 0.999` — plates byte-equal (two paths to one answer). The values are lcms
+/// chains (`method/s150_c9_buf8.py`, Relative, "without BPC" and "with BPC"): at 16 bit the link
+/// without a buffer (`measurements.md` M:506–561, rows `s5`), at 8 bit the same chain through the
+/// 8-bit RGB group buffer (the 16-bit RGB value `>> 8`, back as `× 257`), ±1; at 16 bit ±2 levels
+/// of 8 bit (D:243, the group buffer). The count is 1 with its record without `/ca`, 0 with it; the
+/// gs rule (`page_cs` in the set) gives the page without its group: the plates of the same body
+/// without `/Group`, count 0.
 #[test]
 fn page_cs_scene5_device_rgb() {
     // (body, 8 bit without BPC, with BPC, 16 bit without BPC, with BPC)
@@ -3537,16 +3588,15 @@ fn s15_render(pdf: &Pdf, bpc: bool, bits: Bits) -> (ifpdf_render::Rendered, u64,
     (rendered, count, records)
 }
 
-/// Scene 15 (a)–(i) (S1-50 C10, D:244–254; ISO 32000-2 §11.7.2): the values are the lcms
-/// chains of `measurements.md` M:506–561, rows `с15…` (8 bit without, with BPC; 16 bit
-/// without, with BPC); tolerance D:244 — ±1 level of 8 bit (the builder's s15Fixed16 and
-/// `para` against the lcms profile) plus ±2 of the group buffer (every case goes through a
-/// page or form group buffer), at 16 bit in levels of 8 bit. The C10 count and its record
-/// are > 0 where a Device object or a Device group space takes the rule (gs: the former
-/// link, variants V1, V3 of step 5.0), 0 where the object is an ICCBased (by `/Default*`
-/// too) and where gs does the same (V2: Cyan…Black as components of the ICC CMYK group, no
-/// OPM for an ICCBased CMYK). (g) OPM 1: an ICCBased CMYK (by `/DefaultCMYK`) has no OPM —
-/// the same as `0 0 0 0.5 k` alone, byte for byte.
+/// Scene 15 (a)–(i) (S1-50 C10, D:244–254; ISO 32000-2 §11.7.2): the values are the lcms chains of
+/// `measurements.md` M:506–561, rows `s15…` (8 bit without, with BPC; 16 bit without, with BPC);
+/// tolerance D:244 — ±1 level of 8 bit (the builder's s15Fixed16 and `para` against the lcms
+/// profile) plus ±2 of the group buffer (every case goes through a page or form group buffer), at
+/// 16 bit in levels of 8 bit. The C10 count and its record are > 0 where a Device object or a
+/// Device group space takes the rule (gs: the former link, variants V1, V3 of step 5.0), 0 where
+/// the object is an ICCBased (by `/Default*` too) and where gs does the same (V2: Cyan…Black as
+/// components of the ICC CMYK group, no OPM for an ICCBased CMYK). (g) OPM 1: an ICCBased CMYK (by
+/// `/DefaultCMYK`) has no OPM — the same as `0 0 0 0.5 k` alone, byte for byte.
 #[test]
 fn group_cie_scene15() {
     const K1: [[u16; 4]; 4] = [
@@ -4075,14 +4125,13 @@ fn bpc_key_scene13() {
     }
 }
 
-/// C12 and C11 under a proof profile (S1-50 diff review Ц8б–Ц12, second round, findings 1
-/// and 2): `[/ICCBased PSO]` `0 0 0 1` with the proof sRGB-v4 over the default output. At
-/// Perceptual the first leg PSO → sRGB-v4 takes ISO 18619, which differs from the lcms flag
-/// on that pair (scene 17 (c); `crates/ifpdf-icc/src/tests/bpc.tsv`): at `bpc: true` C12
-/// counts the fill (one event, one record), at `false` nothing. At Absolute the return leg
-/// sRGB-v4 → output runs at RelativeColorimetric and takes the mode: `/ON` at `bpc: false`
-/// changes the plates against the page without the key, and C11 counts it (one event, one
-/// record).
+/// C12 and C11 under a proof profile (S1-50 diff review Ts8b–Ts12, second round, findings 1 and 2):
+/// `[/ICCBased PSO]` `0 0 0 1` with the proof sRGB-v4 over the default output. At Perceptual the
+/// first leg PSO → sRGB-v4 takes ISO 18619, which differs from the lcms flag on that pair (scene 17
+/// (c); `crates/ifpdf-icc/src/tests/bpc.tsv`): at `bpc: true` C12 counts the fill (one event, one
+/// record), at `false` nothing. At Absolute the return leg sRGB-v4 → output runs at
+/// RelativeColorimetric and takes the mode: `/ON` at `bpc: false` changes the plates against the
+/// page without the key, and C11 counts it (one event, one record).
 #[test]
 fn bpc_counts_under_a_proof() {
     let render_proofed = |ri: &str, key: Option<&str>, bpc: bool| {
@@ -4393,10 +4442,10 @@ fn bpc_scene17_group_modes() {
 
 /// The grey destination (D:343): `[/ICCBased ISOcoated]` and `[/ICCBased PSO]` `0 0 0 1` in an
 /// isolated group `/CS /DeviceGray` (sGrey-v4, matrix/TRC: no §6.3.4.3 correction); the group
-/// buffer goes to the CMYK output as K = 1 − g, so K16 = 65535 − the 16-bit link output of
-/// D:343 (`measurements.md`, "Fourth brief revision", Е): R 11001 without BPC, 6561 with
-/// (ISO 18619 at R = the lcms flag); P and S without BPC and with the lcms flag (C12 in the
-/// set) one value, ISO 18619 another.
+/// buffer goes to the CMYK output as K = 1 − g, so K16 = 65535 − the 16-bit link output of D:343
+/// (`measurements.md`, "Fourth brief revision", E): R 11001 without BPC, 6561 with (ISO 18619 at R
+/// = the lcms flag); P and S without BPC and with the lcms flag (C12 in the set) one value, ISO
+/// 18619 another.
 #[test]
 fn bpc_grey_destination() {
     let page = |profile: &[u8], ri: &str| {

@@ -1,4 +1,4 @@
-//! Документ: каталог, версия, трейлерный `/Info`, дерево страниц (§7.7).
+//! The document: catalog, version, trailer `/Info`, page tree (§7.7).
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,7 +35,7 @@ pub struct Document {
     instance: u64,
 }
 
-/// Счётчик экземпляров [`Document`] в процессе: `open` и `new` берут следующий номер.
+/// The counter of [`Document`] instances in the process: `open` and `new` take the next number.
 static INSTANCES: AtomicU64 = AtomicU64::new(0);
 
 impl Document {
@@ -250,7 +250,7 @@ impl Document {
     }
 }
 
-/// Вид открытия: что `open` читает и проверяет сразу.
+/// The open view: what `open` reads and checks at once.
 pub(crate) struct View {
     catalog: Value,
     info: Option<Value>,
@@ -262,9 +262,9 @@ pub(crate) struct View {
 }
 
 impl View {
-    /// Каталог, `/Version`, трейлерный `/Info`, тип `/OutputIntents` и всё дерево
-    /// страниц. Память сборки и бюджет `Limits::open_items` — на эту сборку (бриф
-    /// S1-32, Р2); переполнение — отказ, даже если читавший ошибку проглотил.
+    /// The catalog, `/Version`, trailer `/Info`, the type of `/OutputIntents` and the whole page
+    /// tree. The build memory and the `Limits::open_items` budget are for this build (brief S1-32,
+    /// R2); an overflow is a refusal, even if the reader that got the error swallowed it.
     pub(crate) fn build(store: &Store, limits: &Limits) -> Result<View, Error> {
         let mut reader = Reader::building(store, limits.open_items);
         let catalog = catalog(&mut reader)?;
@@ -291,7 +291,7 @@ impl View {
     }
 }
 
-/// Каталог: словарь с `/Type /Catalog` (табл. 28).
+/// The catalog: a dictionary with `/Type /Catalog` (Table 28).
 fn catalog(reader: &mut Reader<'_>) -> Result<Value, Error> {
     let file = reader.file();
     let id = file
@@ -323,8 +323,8 @@ fn catalog(reader: &mut Reader<'_>) -> Result<Value, Error> {
     }
 }
 
-/// Версия документа: `/Version` каталога — имя «цифры.цифры», действует, если больше
-/// заголовка; иное — `pdf.version` и версия по заголовку (§7.7.2, табл. 28).
+/// The document version: the catalog's `/Version` — a name 'digits.digits', takes effect if greater
+/// than the header; anything else — `pdf.version` and the header version (§7.7.2, Table 28).
 fn version(reader: &mut Reader<'_>, catalog: &Value) -> Result<Version, Error> {
     let file = reader.file();
     let header = file.header();
@@ -377,12 +377,12 @@ fn parse_version(name: &[u8]) -> Option<Version> {
     })
 }
 
-/// Трейлерный `/Info`: косвенная ссылка на словарь (табл. 15). Прямой словарь, ссылка
-/// на отсутствующий и не словарь — отказ: Ghostscript жалуется при любом прогоне.
+/// The trailer `/Info`: an indirect reference to a dictionary (Table 15). A direct dictionary, a
+/// reference to a missing one and a non-dictionary — a refusal: Ghostscript complains on any run.
 fn info(reader: &mut Reader<'_>) -> Result<Option<Value>, Error> {
     let file = reader.file();
-    // Место — секция трейлера исходника, если трейлер не правлен: у правленого
-    // прежнее смещение указало бы не на тот трейлер.
+    // The place is the trailer section of the original if the trailer was not edited: for an edited
+    // one the old offset would point to the wrong trailer.
     let offset = file
         .file()
         .filter(|source| source.trailer() == file.trailer())
@@ -433,7 +433,7 @@ fn info(reader: &mut Reader<'_>) -> Result<Option<Value>, Error> {
     }
 }
 
-/// `/OutputIntents` каталога — массив (§14.11.5); элементы читает `output_intents`.
+/// The catalog's `/OutputIntents` is an array (§14.11.5); the items are read by `output_intents`.
 fn output_intents_kind(reader: &mut Reader<'_>, catalog: &Value) -> Result<(), Error> {
     let file = reader.file();
     let id = Some(catalog.holder());

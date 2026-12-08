@@ -1,4 +1,4 @@
-//! Записи операторов и правка в чужой транзакции (бриф S1-43, Р12: `operators`,
+//! The operator records and an edit in a foreign transaction (brief S1-43, R12: `operators`,
 //! `Rewrite::prepare` / `Prepared::commit`).
 mod common;
 
@@ -14,7 +14,7 @@ fn id(number: u32) -> ObjId {
     ObjId::new(number, 0)
 }
 
-/// Страница 10 под корнем 2 с ключами `page`; `objects` — прочие тела.
+/// Page 10 under the root 2 with the keys `page`; `objects` are the other bodies.
 fn file(page: &str, objects: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let mut all = BTreeMap::new();
     all.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
@@ -39,7 +39,7 @@ fn open(bytes: &[u8]) -> Document {
 fn data(doc: &Document, number: u32) -> Vec<u8> {
     let parsed = doc.get(id(number)).unwrap().unwrap();
     let Body::Stream(stream) = &parsed.body else {
-        panic!("не поток {number}")
+        panic!("not a stream {number}")
     };
     let mut out = Vec::new();
     let mut work = ifpdf_model::filter::Work::new(1 << 24);
@@ -50,15 +50,16 @@ fn data(doc: &Document, number: u32) -> Vec<u8> {
     out
 }
 
-/// Байты места в одном потоке.
+/// The bytes of a place in one stream.
 fn bytes_at(doc: &Document, span: Span) -> Vec<u8> {
     assert_eq!(span.from.stream, span.to.stream);
     let all = data(doc, span.from.stream.id().num);
     all[span.from.offset as usize..span.to.offset as usize].to_vec()
 }
 
-/// Записи страницы из двух частей: каждая — операнды и имя по месту в потоке, порядок
-/// — как в потоке; встроенное изображение — одна запись от `BI` до `EI`, хвост — от `ID`.
+/// The records of a page of two parts: each is the operands and the name by the place in the
+/// stream, the order is as in the stream; an inline image is one record from `BI` to `EI`, the tail
+/// is from `ID`.
 #[test]
 fn page_records_match_stream_bytes() {
     let part1 = "q /CS0 cs 0.5 scn 0 0 10 10 re f";
@@ -80,7 +81,7 @@ fn page_records_match_stream_bytes() {
     );
     for record in &records {
         let at = bytes_at(&doc, record.span);
-        // Место — от первого операнда (или имени) до конца оператора.
+        // The place is from the first operand (or name) to the end of the operator.
         assert!(
             at.ends_with(b"EI") || at.ends_with(&record.name),
             "{record:?}"
@@ -120,9 +121,9 @@ fn page_records_match_stream_bytes() {
     assert_eq!(bytes_at(&doc, d.span), b"[1 2] 0 d");
 }
 
-/// Поток объекта: длина данных встроенного изображения с именованным пространством — по
-/// его собственным ресурсам (Separation — одна компонента): `EI` внутри данных не
-/// конец, запись та же, что у сканера.
+/// The stream of an object: the data length of an inline image with a named space is by its own
+/// resources (Separation is one component): `EI` inside the data is not the end, the record is the
+/// same as the scanner's.
 #[test]
 fn form_inline_image_length_by_own_resources() {
     let form = b"BI /W 3 /H 1 /CS /X /BPC 8 ID EI  EI 0 g";
@@ -152,7 +153,7 @@ fn form_inline_image_length_by_own_resources() {
     assert_eq!(records[0].span.from.stream, StreamRef::Object(id(30)));
 }
 
-/// Оборванный поток — ошибка, а не неполный список.
+/// A cut-off stream is an error, not an incomplete list.
 #[test]
 fn broken_stream_is_refused() {
     let bytes = file("/Contents 20 0 R", &[(20, stream(b"", b"0 g (open"))]);
@@ -195,8 +196,8 @@ fn form_edit() -> Rewrite {
     rewrite
 }
 
-/// Два пути к одному ответу: `apply` и `prepare` + `commit` в своём `edit_pages` дают
-/// одинаковые байты выхода.
+/// Two paths to one answer: `apply` and `prepare` + `commit` in its own `edit_pages` give the same
+/// output bytes.
 #[test]
 fn prepare_commit_equals_apply() {
     let options = EditOptions {
@@ -215,9 +216,8 @@ fn prepare_commit_equals_apply() {
     assert_eq!(data(&two, 30), b"/CS0 cs 0.25 sc 0 0 5 5 re f");
 }
 
-/// Запись потока в транзакции меняет данные **текущего** значения: правка словаря
-/// формы (прямые `/Resources`) раньше в той же транзакции сохраняется (повторное
-/// ревью С2).
+/// A stream record in a transaction changes the data of the **current** value: an edit of the form
+/// dictionary (direct `/Resources`) earlier in the same transaction is kept (repeated review S2).
 #[test]
 fn commit_keeps_dictionary_edited_in_transaction() {
     let mut doc = open(&form_file());
@@ -225,13 +225,13 @@ fn commit_keeps_dictionary_edited_in_transaction() {
     doc.edit_pages(|edit| {
         edit.batch().edit(id(30), |put| {
             let ifpdf_model::Put::Stream { dict, .. } = put else {
-                panic!("не поток")
+                panic!("not a stream")
             };
             let Some(Object::Dict(mut resources)) = dict.get(b"Resources").cloned() else {
-                panic!("нет ресурсов")
+                panic!("no resources")
             };
             let Some(Object::Dict(mut spaces)) = resources.get(b"ColorSpace").cloned() else {
-                panic!("нет /ColorSpace")
+                panic!("no /ColorSpace")
             };
             spaces.insert(Name::new("CS0"), Object::Name(Name::new("DeviceCMYK")));
             resources.insert(Name::new("ColorSpace"), Object::Dict(spaces));
@@ -246,13 +246,13 @@ fn commit_keeps_dictionary_edited_in_transaction() {
     assert_eq!(data(&again, 30), b"/CS0 cs 0.25 sc 0 0 5 5 re f");
     let parsed = again.get(id(30)).unwrap().unwrap();
     let Body::Stream(stream) = &parsed.body else {
-        panic!("не поток")
+        panic!("not a stream")
     };
     let Some(Object::Dict(resources)) = stream.dict.get(b"Resources") else {
-        panic!("нет ресурсов")
+        panic!("no resources")
     };
     let Some(Object::Dict(spaces)) = resources.get(b"ColorSpace") else {
-        panic!("нет /ColorSpace")
+        panic!("no /ColorSpace")
     };
     assert_eq!(
         spaces.get(b"CS0"),
@@ -260,8 +260,8 @@ fn commit_keeps_dictionary_edited_in_transaction() {
     );
 }
 
-/// Пустая правка с чужими страницами: `commit` ставит `/LastModified` им (один
-/// `touch_contents` на всё).
+/// An empty edit with foreign pages: `commit` sets `/LastModified` for them (one `touch_contents`
+/// for all).
 #[test]
 fn commit_touches_extra_pages() {
     let bytes = file(
@@ -278,7 +278,7 @@ fn commit_touches_extra_pages() {
     doc.edit_pages(|edit| prepared.commit(edit, &options, &[1], &[]))
         .unwrap();
     let Body::Object(Object::Dict(page)) = &doc.get(id(10)).unwrap().unwrap().body else {
-        panic!("не словарь")
+        panic!("not a dictionary")
     };
     assert_eq!(
         page.get(b"LastModified"),

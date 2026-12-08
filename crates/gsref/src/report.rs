@@ -1,7 +1,8 @@
-//! Отчёт прогона (бриф, Р10): `report.json` (полный и детерминированный), `report.md`
-//! (сводка) и вырезки настоящих областей.
+//! Report of a run (brief, R10): `report.json` (full and deterministic), `report.md` (summary) and
+//! excerpts of the real regions.
 //!
-//! Стенд не читает `/Info` и не пишет текст вывода gs; входы с меткой называются меткой.
+//! The stand does not read `/Info` and does not write the gs output text; inputs with a label are
+//! named by the label.
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,36 +16,37 @@ use crate::run::{DpiResult, Outcome, PageResult};
 use crate::side::RefusalKind;
 use crate::{Bits, Error, Recipe, Rendered, Samples, Thresholds, hex, inks};
 
-/// Формат `report.json`.
+/// Format of `report.json`.
 pub const FORMAT: &str = "gsref-report-1";
 
-/// Код итога «gs полосами» в отчёте (Н5).
+/// The result code 'gs bands' in the report (N5).
 const BANDS: &str = "gs.bands";
-/// Вырезок на прогон не больше.
+/// Excerpts per run no more than.
 pub const MAX_CROPS: usize = 200;
-/// Окно вырезки, пикселей по стороне.
+/// Excerpt window, pixels per side.
 pub(crate) const WINDOW: u32 = 64;
-/// Увеличение вырезки.
+/// Magnification of an excerpt.
 const ZOOM: u32 = 8;
 
-/// Окно вокруг настоящей области: отсчёты стороны и эталона по каналам единицы.
+/// A window around a real region: the samples of the side and of the reference by the channels of
+/// the unit.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Window {
-    /// Номер единицы в `UnitResults::units`.
+    /// Number of the unit in `UnitResults::units`.
     pub unit: usize,
-    /// Номер области среди крупнейших (с 0).
+    /// Number of the region among the largest (from 0).
     pub k: usize,
     pub width: u32,
     pub height: u32,
     pub bits: Bits,
     pub rgb: bool,
-    /// Каналы — C, M, Y, K композита (бриф S1-16, Р14).
+    /// The channels are C, M, Y, K of the composite (brief S1-16, R14).
     pub cmyk: bool,
     pub side: Vec<Vec<u16>>,
     pub reference: Vec<Vec<u16>>,
 }
 
-/// Окна вырезок для крупнейших настоящих областей (до 8 на единицу).
+/// Excerpt windows for the largest real regions (up to 8 per unit).
 pub fn windows(side: &Rendered, reference: &Rendered, results: &UnitResults) -> Vec<Window> {
     let mut out = Vec::new();
     for (u, unit) in results.units.iter().enumerate() {
@@ -52,7 +54,7 @@ pub fn windows(side: &Rendered, reference: &Rendered, results: &UnitResults) -> 
             continue;
         }
         let rgb = unit.presence == Presence::Both && unit.name == b"RGB" && side.rgb.is_some();
-        // Композит — всегда последняя единица и только при композите у обеих сторон.
+        // The composite is always the last unit and only when both sides have a composite.
         let cmyk = u + 1 == results.units.len()
             && unit.name == COMPOSITE
             && side.composite.is_some()
@@ -127,22 +129,22 @@ pub fn windows(side: &Rendered, reference: &Rendered, results: &UnitResults) -> 
     out
 }
 
-/// Сведения о прогоне для отчёта.
+/// Information about the run for the report.
 pub struct Meta<'a> {
-    /// `ref` или `run`.
+    /// `ref` or `run`.
     pub command: &'a str,
     pub side: Option<String>,
     pub manifest: [u8; 32],
     pub warnings: Vec<String>,
     pub recipes: &'a [Recipe],
     pub thresholds: &'a Thresholds,
-    /// Пределы и настройки прогона не по умолчанию (ревью диффа посадки 1 S1-36, Ж2): в
-    /// `report.json` — ключом `settings`, только если не пусто, чтобы прежние отчёты
-    /// остались побайтно.
+    /// Limits and settings of the run that are not the default (diff review of part 1 of S1-36,
+    /// Zh2): in `report.json` under the key `settings`, only if not empty, so that the earlier
+    /// reports stay byte for byte.
     pub settings: serde_json::Map<String, Value>,
 }
 
-/// Время прогона: в `report.md`, не в `report.json`.
+/// Run time: in `report.md`, not in `report.json`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Timing {
     pub total: Duration,
@@ -151,7 +153,7 @@ pub struct Timing {
     pub cache_hits: u64,
 }
 
-/// Число с 6 знаками после точки.
+/// A number with 6 digits after the point.
 fn fixed(value: f64) -> Value {
     let rounded = (value * 1e6).round() / 1e6;
     serde_json::Number::from_f64(rounded).map_or(Value::Null, Value::Number)
@@ -197,7 +199,7 @@ fn unit_json(unit: &UnitResult) -> Value {
         "hash_side": hashes(&unit.hash_side),
         "hash_ref": hashes(&unit.hash_ref),
     });
-    // «Плавный цвет» (Р12 S1-19) — только при маске: без неё отчёт прежний.
+    // 'Smooth colour' (R12 of S1-19) — only with a mask: without it the report is as before.
     if !unit.smooth.is_empty()
         && let Some(map) = value.as_object_mut()
     {
@@ -226,8 +228,8 @@ fn unit_json(unit: &UnitResult) -> Value {
                 .collect(),
         );
     }
-    // Знаковый тест класса «край сглаживания» (S1-21, Р13) — только при сглаживании:
-    // без него отчёт прежний; на итог не влияет (DECISIONS 2026-11-30).
+    // Sign test of the class 'anti-aliasing edge' (S1-21, R13) — only with anti-aliasing: without
+    // it the report is as before; it does not affect the result (DECISIONS 2026-11-30).
     if let Some(sign) = &unit.marks.aa_sign
         && let Some(map) = value.as_object_mut()
     {
@@ -255,8 +257,8 @@ fn dpi_json(result: &DpiResult) -> Value {
     let Some(object) = entry.as_object_mut() else {
         return entry;
     };
-    // Кадр эталона и арбитр (S1-36, Р8) — только у кадра `single`: отчёт прежнего рецепта
-    // прежний.
+    // Reference frame and arbiter (S1-36, R8) — only for the frame `single`: the report of the
+    // earlier recipe is as before.
     if let Some(note) = result.frame {
         object.insert(
             "frame".into(),
@@ -267,7 +269,7 @@ fn dpi_json(result: &DpiResult) -> Value {
                 "single_incomplete": note.single_incomplete,
             }),
         );
-        // Эталон по пластинам (вопрос 2) — только не 0.
+        // Reference by plates (question 2) — only if not 0.
         if note.plates_single > 0
             && let Some(Value::Object(frame)) = object.get_mut("frame")
         {
@@ -320,34 +322,35 @@ fn dpi_json(result: &DpiResult) -> Value {
             );
             object.insert("dims_equal".into(), json!(u8::from(results.size_equal)));
             object.insert("plates_equal".into(), json!(u8::from(results.plates_equal)));
-            // Счёт «по стандарту» стороны (S1-24) — только если он есть: отчёт без него
-            // прежний.
+            // The 'by the standard' count of the side (S1-24) — only if present: the report without
+            // it is as before.
             if result.by_standard > 0 {
                 object.insert("by_standard".into(), json!(result.by_standard));
             }
-            // Подстановка невстроенных простых шрифтов вне карты (бриф S1-41, Р6) — только
-            // если она была: отчёт без неё прежний.
+            // Substitution of non-embedded simple fonts outside the map (brief S1-41, R6) — only if
+            // there was one: the report without it is as before.
             if result.substituted > 0 {
                 object.insert("substituted".into(), json!(result.substituted));
             }
-            // Итог рендера в режиме gs — только если он сверялся.
+            // Render result in the gs mode — only if it was compared.
             if let Some(gs) = result.gs_mode {
                 object.insert("gs_mode".into(), json!(gs.code()));
             }
-            // Итог сверки с эталоном-двойником (`research/25` §24) — только если она была.
+            // Result of the comparison with the twin reference (`research/25` §24) — only if there
+            // was one.
             if let Some(twin) = result.twin {
                 object.insert("twin".into(), json!(twin.code()));
             }
-            // Подстановка невстроенных CID-шрифтов (бриф S1-41, Р8): имена, двойник с её
-            // TTF и причина, по которой двойник не принят, — только если они есть.
+            // Substitution of non-embedded CID fonts (brief S1-41, R8): the names, the twin with
+            // its TTF and the reason why the twin is not accepted — only if they are present.
             if !result.cid_fonts.is_empty() {
                 object.insert("cid_fonts".into(), json!(result.cid_fonts));
             }
             if result.twin_cid {
                 object.insert("twin_cid".into(), json!(true));
             }
-            // Символьная подстановка `Symbol` и `ZapfDingbats` (бриф S1-74, П2, Р2): имена
-            // карты и двойник с её программами — только если они есть.
+            // Symbol substitution of `Symbol` and `ZapfDingbats` (brief S1-74, P2, R2): the map
+            // names and the twin with its programs — only if they are present.
             if !result.symbol_fonts.is_empty() {
                 object.insert("symbol_fonts".into(), json!(result.symbol_fonts));
             }
@@ -357,10 +360,11 @@ fn dpi_json(result: &DpiResult) -> Value {
             if let Some(code) = result.twin_refusal {
                 object.insert("twin_refusal".into(), json!(code));
             }
-            // Итог «по стандарту» (бриф S1-39, Р6): итог сравнения рендера режима стандарта
-            // (до режима gs и двойника) и `diff` — сумма отличий по единицам (пластины и
-            // композит), как в `report.md`, — и виды, открывшие ворота режима gs, — только
-            // у него и только непустые: отчёт прочих разрешений прежний.
+            // Result 'by the standard' (brief S1-39, R6): the result of comparing the render of the
+            // standard mode (before the gs mode and the twin) and `diff` — the sum of differences
+            // over the units (plates and composite), as in `report.md`, — and the kinds that opened
+            // the gate of the gs mode — only for it and only non-empty: the report of other
+            // resolutions is as before.
             if result.verdict() == Some(Verdict::Standard) {
                 object.insert(
                     "standard_side".into(),
@@ -382,7 +386,7 @@ fn dpi_json(result: &DpiResult) -> Value {
     entry
 }
 
-/// Задач с однопроходным эталоном «неполон» (`gs.single_incomplete`, S1-36, Р8 (б)).
+/// Tasks with the single-pass reference 'incomplete' (`gs.single_incomplete`, S1-36, R8 (b)).
 pub fn single_incomplete(pages: &[PageResult]) -> usize {
     pages
         .iter()
@@ -391,8 +395,8 @@ pub fn single_incomplete(pages: &[PageResult]) -> usize {
         .count()
 }
 
-/// Раздел «Сверка с gs на 600 dpi и выше» (S1-36, Р8): эталон, арбитр, время и пик RSS
-/// gs и стороны — только в `report.md`.
+/// Section 'Comparison with gs at 600 dpi and above' (S1-36, R8): the reference, the arbiter, the
+/// time and the peak RSS of gs and of the side — only in `report.md`.
 fn frame_section(out: &mut String, pages: &[PageResult]) {
     let rows: Vec<(&PageResult, &DpiResult)> = pages
         .iter()
@@ -449,8 +453,9 @@ fn frame_section(out: &mut String, pages: &[PageResult]) {
     out.push('\n');
 }
 
-/// Раздел «По стандарту» (S1-24): разрешения с итогом «по стандарту» — сторона нарисовала
-/// по стандарту там, где gs иначе, и разница с эталоном этим объяснена; без них — «Нет».
+/// Section 'By the standard' (S1-24): resolutions with the result 'by the standard' — the side drew
+/// by the standard where gs does otherwise, and the difference from the reference is explained by
+/// this; without them — 'No'.
 fn standard_section(out: &mut String, pages: &[PageResult]) {
     out.push_str(
         "## По стандарту
@@ -496,11 +501,11 @@ fn standard_section(out: &mut String, pages: &[PageResult]) {
     out.push('\n');
 }
 
-/// Раздел «По решению» (бриф S1-41, Р8; бриф S1-74, П2, Р2): разрешения с итогом «по
-/// решению» — страница, dpi, подставленные CID-шрифты и символьные шрифты (`Symbol`,
-/// `ZapfDingbats`); затем разрешения с такой подстановкой и другим итогом — итог двойника,
-/// причина, по которой он не принят, или «—», если двойник не строился (в том числе
-/// символьный двойник у рецепта без карты шрифтов).
+/// Section 'By decision' (brief S1-41, R8; brief S1-74, P2, R2): resolutions with the result 'by
+/// decision' — the page, dpi, the substituted CID fonts and symbol fonts (`Symbol`,
+/// `ZapfDingbats`); then resolutions with such a substitution and another result — the result of
+/// the twin, the reason why it is not accepted, or '—' if no twin was built (including the symbol
+/// twin for a recipe without a font map).
 fn decision_section(out: &mut String, pages: &[PageResult]) {
     out.push_str("## По решению\n\n");
     let rows: Vec<(&PageResult, &DpiResult)> = pages
@@ -581,7 +586,7 @@ fn decision_section(out: &mut String, pages: &[PageResult]) {
     }
 }
 
-/// `report.json`: порядок входа, без времени, числа целые или с 6 знаками.
+/// `report.json`: input order, no time, numbers are integers or with 6 digits.
 pub fn json(meta: &Meta<'_>, pages: &[PageResult]) -> String {
     let first = meta.recipes.first();
     let t = meta.thresholds;
@@ -622,8 +627,8 @@ pub fn json(meta: &Meta<'_>, pages: &[PageResult]) -> String {
             "dpi": page.dpis.iter().map(dpi_json).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     });
-    // Счёт `gs.single_incomplete` (S1-36, Р8 (б)) — только не 0: отчёт прежних стендов
-    // прежний.
+    // The count `gs.single_incomplete` (S1-36, R8 (b)) — only if not 0: the report of earlier
+    // stands is as before.
     let incomplete = single_incomplete(pages);
     let mut value = value;
     if incomplete > 0
@@ -643,7 +648,7 @@ pub fn json(meta: &Meta<'_>, pages: &[PageResult]) -> String {
 
 // ---------- report.md ----------
 
-/// Целое с пробелами между тысячами: `22 472 832`.
+/// An integer with spaces between thousands: `22 472 832`.
 fn grouped(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::new();
@@ -656,7 +661,7 @@ fn grouped(value: u64) -> String {
     out
 }
 
-/// Число с `places` знаками и запятой.
+/// A number with `places` digits and a comma.
 fn decimal(value: f64, places: usize) -> String {
     format!("{value:.places$}").replace('.', ",")
 }
@@ -665,7 +670,7 @@ fn percent(part: u64, whole: u64) -> String {
     decimal(100.0 * part as f64 / whole.max(1) as f64, 1)
 }
 
-/// Медиана как `statistics.median`: среднее двух средних при чётном числе.
+/// Median as `statistics.median`: the mean of the two middle ones for an even count.
 fn median(sorted: &[f64]) -> Option<f64> {
     let n = sorted.len();
     if n == 0 {
@@ -679,7 +684,7 @@ fn median(sorted: &[f64]) -> Option<f64> {
     }
 }
 
-/// 75-й процентиль — элемент `x[⌊3n/4⌋]` отсортированного ряда.
+/// The 75th percentile is the element `x[⌊3n/4⌋]` of the sorted series.
 fn p75(sorted: &[f64]) -> Option<f64> {
     sorted.get(3 * sorted.len() / 4).copied()
 }
@@ -689,7 +694,7 @@ fn sorted(mut values: Vec<f64>) -> Vec<f64> {
     values
 }
 
-/// Сумма по единицам страницы при одном разрешении.
+/// Sum over the units of a page at one resolution.
 #[derive(Default)]
 struct PageTotals {
     n: u64,
@@ -708,20 +713,21 @@ struct PageTotals {
     scattered_bias: usize,
     ink_marks: usize,
     wide16: u64,
-    /// Единиц с маской «плавного цвета».
+    /// Units with a 'smooth colour' mask.
     smooth_units: usize,
     smooth_mask: u64,
     smooth: u64,
-    /// Выше порога: в допуске и сверх него; «сдвиг на краю» M патчей.
+    /// Above the threshold: in the tolerance and beyond it; 'shift on the edge' of the M of
+    /// patches.
     smooth_above: u64,
     smooth_over: u64,
     smooth_edge: u64,
     smooth_edge_smooth: u64,
     smooth_edge_crack: u64,
-    /// Пятен кандидатов допуска и пикселей в наибольшем.
+    /// Blobs of tolerance candidates and pixels in the largest.
     smooth_spots: u64,
     smooth_spot_max: u64,
-    /// Наибольшая |Δ| в M и пикселей на ней.
+    /// The largest |Δ| in M and the pixels on it.
     smooth_max: u32,
     smooth_at_max: u64,
 }
@@ -777,7 +783,8 @@ fn summary_table(out: &mut String, dpi: u32, compared: &[(&PageResult, &UnitResu
     let rounding = sum(|t| t.rounding);
     let shift = sum(|t| t.shift);
     let real = sum(|t| t.real);
-    // Итог разрешения — с учётом счёта «по стандарту» (S1-24), если страница его знает.
+    // The result of a resolution — taking into account the 'by the standard' count (S1-24), if the
+    // page knows it.
     let verdict = |page: &PageResult, r: &UnitResults| {
         page.dpis
             .iter()
@@ -926,7 +933,7 @@ fn summary_table(out: &mut String, dpi: u32, compared: &[(&PageResult, &UnitResu
     for (name, value) in rows {
         out.push_str(&format!("| {} | {value} |\n", name.replace('|', "\\|")));
     }
-    // «Плавный цвет» (Р12 S1-19) — только если у какой-то страницы есть маска.
+    // 'Smooth colour' (R12 of S1-19) — only if some page has a mask.
     let masked: Vec<&PageTotals> = all.iter().filter(|t| t.smooth_units > 0).collect();
     if !masked.is_empty() {
         let smooth = sum(|t| t.smooth);
@@ -991,7 +998,7 @@ fn seconds(d: Duration) -> String {
     decimal(d.as_secs_f64(), 1)
 }
 
-/// `report.md`: сводка.
+/// `report.md`: summary.
 pub fn markdown(meta: &Meta<'_>, pages: &[PageResult], timing: &Timing) -> String {
     let mut out = String::new();
     let first = meta.recipes.first();
@@ -1228,9 +1235,9 @@ pub fn markdown(meta: &Meta<'_>, pages: &[PageResult], timing: &Timing) -> Strin
     out
 }
 
-// ---------- вырезки ----------
+// ---------- excerpts ----------
 
-/// Отсчёт → 8 бит.
+/// Sample → 8 bit.
 fn eight(value: u16, bits: Bits) -> u8 {
     match bits {
         Bits::Eight => value.min(255) as u8,
@@ -1238,8 +1245,8 @@ fn eight(value: u16, bits: Bits) -> u8 {
     }
 }
 
-/// Вырезка: сторона | эталон | Δ, ×8. Пластина — оттенками серого (чёрное — краска);
-/// в Δ красный — у стороны больше краски, синий — у эталона.
+/// Excerpt: side | reference | Δ, ×8. A plate is in shades of grey (black is colourant); in Δ red —
+/// the side has more colourant, blue — the reference.
 fn crop_png(window: &Window) -> Result<Vec<u8>, Error> {
     const GAP: u32 = 8;
     let panel = window.width * ZOOM;
@@ -1256,7 +1263,7 @@ fn crop_png(window: &Window) -> Result<Vec<u8>, Error> {
         if window.rgb {
             [255 - value(0), 255 - value(1), 255 - value(2)]
         } else if window.cmyk {
-            // Грубый перевод для глаза: R = 255 − min(255, C + K) и т. д.
+            // A rough conversion for the eye: R = 255 − min(255, C + K), etc.
             let k = u16::from(value(3));
             [0, 1, 2].map(|c| 255 - (u16::from(value(c)) + k).min(255) as u8)
         } else {
@@ -1313,8 +1320,8 @@ fn crop_png(window: &Window) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
-/// Каталог отчёта: `--out`, иначе `<корень кеша>/reports/<side>-<device>-<ГГГГММДД-ччммсс>`
-/// (UTC); если он есть — суффикс `-2`, `-3`…
+/// Report directory: `--out`, otherwise `<cache root>/reports/<side>-<device>-<YYYYMMDD-hhmmss>`
+/// (UTC); if it exists — the suffix `-2`, `-3`…
 pub fn report_dir(
     out: Option<&Path>,
     cache_root: &Path,
@@ -1342,15 +1349,15 @@ pub fn report_dir(
             Err(e) => return Err(fail(&candidate, e)),
         }
     }
-    Err(Error::new("report", "нет свободного имени каталога отчёта"))
+    Err(Error::new("report", "no free name for the report folder"))
 }
 
-/// `ГГГГММДД-ччммсс` по UTC.
+/// `YYYYMMDD-hhmmss` in UTC.
 fn timestamp(now: SystemTime) -> String {
     let secs = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let days = (secs / 86_400) as i64;
     let rest = secs % 86_400;
-    // Дата по дням от 1970-01-01 (алгоритм civil_from_days Х. Хиннанта).
+    // Date by days from 1970-01-01 (the algorithm civil_from_days of H. Hinnant).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -1368,9 +1375,9 @@ fn timestamp(now: SystemTime) -> String {
     )
 }
 
-/// Записать `report.json`, `report.md` и вырезки (не больше 200 по порядку входа).
-/// Имя вырезки начинается с метки входа, иначе с 12 знаков sha256: полный путь в
-/// `%XX` длиннее предела имени файла.
+/// Write `report.json`, `report.md` and the excerpts (not more than 200, in input order). The name
+/// of an excerpt starts with the label of the input, otherwise with 12 characters of the sha256:
+/// the full path in `%XX` is longer than the file name limit.
 pub fn write(
     dir: &Path,
     meta: &Meta<'_>,
@@ -1431,8 +1438,8 @@ mod tests {
         assert_eq!(fixed(0.123_456_789), json!(0.123457));
     }
 
-    /// Поля «плавного цвета» (Р12 S1-19): при маске — в `report.json` и сводке, без маски —
-    /// ни ключа, ни строки, отчёт прежний.
+    /// Fields of 'smooth colour' (R12 of S1-19): with a mask — in `report.json` and the summary,
+    /// without a mask — no key and no line, the report is as before.
     #[test]
     fn smooth_fields_only_with_mask() {
         use crate::smooth::{Levels, Smooth, Source, compare_smooth};
@@ -1502,8 +1509,9 @@ mod tests {
         assert!(text.contains("| Наибольшая \\|Δ\\| в M (пикселей на ней) | 30 (1) |"));
     }
 
-    /// Поля пятен (решения Ильи 2026-11-29, (А) и (1)): у двух страниц с разными пятнами —
-    /// свои `spots` и `spot_max` в `report.json`; в сводке — сумма пятен и наибольшее.
+    /// Blob fields (Ilya's decisions 2026-11-29, (A) and (1)): two pages with different blobs have
+    /// their own `spots` and `spot_max` in `report.json`; in the summary — the sum of blobs and the
+    /// largest.
     #[test]
     fn smooth_spot_fields_two_pages() {
         use crate::smooth::{Levels, Smooth, Source, compare_smooth};
@@ -1519,8 +1527,8 @@ mod tests {
             rgb: None,
             composite: None,
         };
-        // Порог 3, допуск — один кандидат на пиксель M, пятна до 5 пикселей: доля и граница
-        // не мешают счёту.
+        // Threshold 3, tolerance — one candidate per pixel of M, blobs up to 5 pixels: the share
+        // and the bound do not interfere with the count.
         let t = Thresholds {
             smooth_shade: Levels::of_eight(3),
             smooth_shade_per: 1,
@@ -1532,7 +1540,7 @@ mod tests {
         for x in 0..8 {
             mask.set(x, 0, Some(Source::Shade));
         }
-        // Страница A: пара и одиночный; страница B: тройка и пара.
+        // Page A: a pair and a single one; page B: a triple and a pair.
         let a = compare_smooth(
             &plate(&[10, 40, 40, 10, 40, 10, 10, 10]),
             &reference,
@@ -1569,10 +1577,10 @@ mod tests {
         );
     }
 
-    /// Итог «по стандарту» (S1-24) в отчёте: в `report.json` — код `standard` и
-    /// `by_standard` только у разрешения со счётом; в `report.md` — своя строка итогов,
-    /// раздел «По стандарту» и счёт в сводке разрешения; «расхождение» без счёта —
-    /// прежнее, в «Нерешённых».
+    /// The result 'by the standard' (S1-24) in the report: in `report.json` — the code `standard`
+    /// and `by_standard` only for a resolution with a count; in `report.md` — its own line of
+    /// results, the section 'By the standard' and the count in the summary of the resolution; a
+    /// 'divergence' without a count — as before, in 'Unresolved'.
     #[test]
     fn standard_verdict_in_report() {
         use crate::run::Times;
@@ -1659,9 +1667,9 @@ mod tests {
         );
     }
 
-    /// Подстановка вне карты (бриф S1-41, Р6): `substituted` в `report.json` — только у
-    /// разрешения со счётом; в `report.md` — строка «Текст подстановкой» со счётчиком
-    /// страниц; итог страницы — прежний («совпал»).
+    /// Substitution outside the map (brief S1-41, R6): `substituted` in `report.json` — only for a
+    /// resolution with a count; in `report.md` — the line 'Text by substitution' with a counter of
+    /// pages; the page result is as before ('match').
     #[test]
     fn substituted_line_keeps_verdict() {
         use crate::run::Times;
@@ -1730,11 +1738,11 @@ mod tests {
         );
     }
 
-    /// Поля итога «по стандарту» (бриф S1-39, Р6): `standard_side` (итог режима стандарта и
-    /// сумма отличий по единицам — пластины и композит, как в `report.md`) и `gate` (виды
-    /// ворот) — только у разрешения с этим итогом, `gate` — только
-    /// непустой; у прочих разрешений виды ворот в отчёт не попадают, и он побайтно тот же,
-    /// что без них.
+    /// Fields of the result 'by the standard' (brief S1-39, R6): `standard_side` (the result of the
+    /// standard mode and the sum of differences over the units — plates and composite, as in
+    /// `report.md`) and `gate` (the kinds of gate) — only for a resolution with this result, `gate`
+    /// — only non-empty; for other resolutions the kinds of gate do not get into the report, and it
+    /// is byte for byte the same as without them.
     #[test]
     fn standard_fields_only_at_standard() {
         use crate::run::Times;
@@ -1777,7 +1785,8 @@ mod tests {
         };
         let entry = |d: &DpiResult| serde_json::to_string(&dpi_json(d)).unwrap();
         let value = |d: &DpiResult| -> Value { serde_json::from_str(&entry(d)).unwrap() };
-        // «По стандарту»: оба поля; итог режима стандарта — его сравнение с эталоном.
+        // 'By the standard': both fields; the result of the standard mode is its comparison with
+        // the reference.
         let standard = dpi(&thick, 3, Some(Verdict::Match), &["stroke", "kind"]);
         assert_eq!(standard.verdict(), Some(Verdict::Standard));
         let v = value(&standard);
@@ -1787,7 +1796,8 @@ mod tests {
             json!({"verdict": "divergence", "diff": 4})
         );
         assert_eq!(v["gate"], json!(["stroke", "kind"]));
-        // «По стандарту» двойником без ворот: итог режима стандарта есть, видов нет.
+        // 'By the standard' by a twin without a gate: there is a result of the standard mode, no
+        // kinds.
         let twin = DpiResult {
             twin: Some(Verdict::Match),
             ..dpi(&thick, 0, None, &[])
@@ -1796,8 +1806,8 @@ mod tests {
         let v = value(&twin);
         assert_eq!(v["standard_side"]["verdict"], json!("divergence"));
         assert!(v.get("gate").is_none());
-        // Ворота открыты, режим gs ≠ эталону; «совпал» со счётом; без счёта: полей нет, и
-        // запись побайтно та же, что без видов.
+        // The gate is open, the gs mode ≠ the reference; 'match' with a count; without a count: no
+        // fields, and the record is byte for byte the same as without kinds.
         let near = compared(&[0, 0, 0, 1, 0, 0, 0, 0]);
         let same = compared(&[0; 8]);
         for (results, by_standard, gs) in [
@@ -1819,9 +1829,9 @@ mod tests {
         }
     }
 
-    /// Поля символьной подстановки (бриф S1-74, П2, Р2): `symbol_fonts` — только непустой,
-    /// `twin_symbol` — только `true`; у разрешения без подстановки запись побайтно та же,
-    /// что до них.
+    /// Fields of symbol substitution (brief S1-74, P2, R2): `symbol_fonts` — only non-empty,
+    /// `twin_symbol` — only `true`; for a resolution without substitution the record is byte for
+    /// byte the same as before them.
     #[test]
     fn symbol_fields_only_with_substitution() {
         use crate::run::Times;
@@ -1870,7 +1880,7 @@ mod tests {
         let value = dpi_json(&substituted);
         assert_eq!(value["symbol_fonts"], json!(["Symbol", "ZapfDingbats"]));
         assert_eq!(value["twin_symbol"], json!(true));
-        // Имена без двойника (рецепт без карты): имена есть, признака нет.
+        // Names without a twin (a recipe without a map): the names are there, the flag is not.
         let names = DpiResult {
             twin_symbol: false,
             ..substituted
@@ -1882,7 +1892,8 @@ mod tests {
 
     #[test]
     fn utc_timestamp() {
-        // 2026-11-27 12:34:56 UTC = 1 795 782 896 с от начала эпохи (`date -u -r 1795782896`).
+        // 2026-11-27 12:34:56 UTC = 1 795 782 896 s from the start of the epoch (`date -u -r
+        // 1795782896`).
         let t = UNIX_EPOCH + Duration::from_secs(1_795_782_896);
         assert_eq!(timestamp(t), "20261127-123456");
         assert_eq!(timestamp(UNIX_EPOCH), "19700101-000000");

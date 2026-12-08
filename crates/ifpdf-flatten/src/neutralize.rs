@@ -1,12 +1,12 @@
-//! Решение по страницам и аннотациям и нейтрализация остаточных ключей (бриф S1-59, П1а,
-//! шаги 3–4; Т2, Т10, Т12, Т15).
+//! Decision about pages and annotations and neutralization of residual keys (brief S1-59, P1a,
+//! steps 3–4; T2, T10, T12, T15).
 //!
-//! Подготовка ([`prepare`]) — на `&Document`: обнаружение на всех страницах; растр
-//! сводимых страниц (по Q или `force`; П1б, `raster`); решения по аннотациям; обход
-//! объектов, достижимых с несводимых страниц, с оставленных аннотаций и с `/AcroForm /DR`;
-//! предупреждения. Запись ([`Plan::commit`]) — в транзакции вызывающего (`edit_pages`; П3,
-//! Р2): правки ключей на месте, снятие аннотаций, затем растр сведённых страниц; при отказе
-//! документ прежний.
+//! Preparation ([`prepare`]) — on `&Document`: detection on all pages; the raster of the pages to
+//! flatten (by Q or `force`; P1b, `raster`); decisions about annotations; a traversal of the
+//! objects reachable from the pages not to flatten, from the kept annotations and from `/AcroForm
+//! /DR`; warnings. Writing ([`Plan::commit`]) — in the caller's transaction (`edit_pages`; P3, R2):
+//! key edits in place, removal of annotations, then the raster of the flattened pages; on refusal
+//! the document stays as before.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_content::edit::annots::{self as content_annots, Unlink};
@@ -23,25 +23,24 @@ use crate::raster::{self, Raster};
 use crate::walk::{self, Change, Role, Step, Target, Walker, locate, navigate};
 use crate::{AnnotRef, Annotations, Flatten, Limits, PageReport, Report};
 
-/// Что записать.
+/// What to write.
 #[derive(Default)]
 pub(crate) struct Plan {
-    /// Правки ключей по держателям.
+    /// Key edits by holders.
     changes: BTreeMap<ObjId, Vec<Change>>,
-    /// Снимаемые с `/Annots` по номеру в массиве (и всплывающие при разметке): страница
-    /// (с 0) → номера. Запись — одна перезапись `/Annots` на страницу (ревью диффа П1а,
-    /// С1 (а)).
+    /// Removed from `/Annots` by number in the array (and popups at markup): page (from 0) →
+    /// numbers. The write is one rewrite of `/Annots` per page (diff review of P1a, S1 (a)).
     dropped: BTreeMap<u32, BTreeSet<usize>>,
-    /// Растры сведённых страниц по порядку страниц и имена ресурсов страницы, которые
-    /// берут виды оставленных аннотаций (П1б, шаг 6).
+    /// Rasters of the flattened pages in page order and the names of page resources that the
+    /// appearances of kept annotations take (P1b, step 6).
     rasters: Vec<(Raster, BTreeSet<Vec<u8>>)>,
-    /// Links of the annotations painted into the raster at `Render` (П4, D7): fields of
-    /// widgets, `/Popup` of parents of popups.
+    /// Links of the annotations painted into the raster at `Render` (P4, D7): fields of widgets,
+    /// `/Popup` of parents of popups.
     unlink: Option<Unlink>,
     report: Report,
 }
 
-/// Подготовка: обнаружение, решения, правки. Документ не меняется.
+/// Preparation: detection, decisions, edits. The document does not change.
 pub(crate) fn prepare(doc: &Document, flatten: &Flatten, limits: &Limits) -> Result<Plan, Error> {
     let count =
         u32::try_from(doc.page_count()).map_err(|_| Error::new(INPUT, "pages exceed u32"))?;
@@ -56,8 +55,8 @@ pub(crate) fn prepare(doc: &Document, flatten: &Flatten, limits: &Limits) -> Res
         }
         detections.push(detection);
     }
-    // Шаг 7: нарисованная прозрачная аннотация сводимой страницы при `Keep` — впечатать
-    // её без растра нельзя (Т10).
+    // Step 7: a drawn transparent annotation of a page to flatten with `Keep` — it cannot be
+    // stamped in without a raster (T10).
     let drawn: Vec<(u32, String)> = flat
         .iter()
         .filter_map(|(number, _)| {
@@ -82,8 +81,8 @@ pub(crate) fn prepare(doc: &Document, flatten: &Flatten, limits: &Limits) -> Res
         return Err(error);
     }
     let render = flatten.annotations == Annotations::Render;
-    // П4, D7: at `Render` a painted widget leaves with its field and a painted popup leaves
-    // the `/Popup` of its staying parent; decided and refused before rendering (T12).
+    // P4, D7: at `Render` a painted widget leaves with its field and a painted popup leaves the
+    // `/Popup` of its staying parent; decided and refused before rendering (T12).
     let (unlink, widgets) = if render {
         unlink_rendered(doc, &flat, &detections)?
     } else {
@@ -134,7 +133,7 @@ pub(crate) fn prepare(doc: &Document, flatten: &Flatten, limits: &Limits) -> Res
             object: None,
         });
     }
-    // Растр сводимых страниц (П1б): всё — до записи (Т12).
+    // The raster of the pages to flatten (P1b): everything before the write (T12).
     let mut spent = 0u64;
     let mut flattened = BTreeSet::new();
     for (number, forced) in &flat {
@@ -165,18 +164,19 @@ pub(crate) fn prepare(doc: &Document, flatten: &Flatten, limits: &Limits) -> Res
     }
 
     let mut walker = Walker::new(doc, limits.walk, false);
-    // Остаток предела поиска мест прямых словарей на документ.
+    // Remainder of the limit of the search for direct dictionary places per document.
     let mut left = limits.walk;
     let mut claims = Claims::new();
-    // Косвенные массивы `/Annots`: номер страницы → массив (ревью диффа П1а, Ср2).
+    // Indirect `/Annots` arrays: page number → array (diff review of P1a, Sr2).
     let mut arrays: BTreeMap<u32, (ObjId, Option<ObjId>)> = BTreeMap::new();
     acroform_root(doc, &mut walker)?;
     walker.run()?;
-    // Корни страницы — и сразу обход: отказ по пределу или месту несёт номер страницы
-    // (ревью диффа П1а, М5); пройденное раньше не обходится снова (`seen`).
+    // Page roots — and the traversal at once: a refusal by limit or place carries the page number
+    // (diff review of P1a, M5); what was passed earlier is not traversed again (`seen`).
     for (number, detection) in (0..count).zip(&detections) {
-        // Ресурсы сведённой страницы растр больше не берёт; обходятся, только если виды
-        // оставленных аннотаций берут из них имена (они переносятся в новый словарь).
+        // The resources of a flattened page are no longer taken by the raster; they are traversed
+        // only if the appearances of kept annotations take names from them (they are carried into a
+        // new dictionary).
         let walk_resources = !flattened.contains(&number)
             || plan
                 .rasters
@@ -208,8 +208,8 @@ pub(crate) fn prepare(doc: &Document, flatten: &Flatten, limits: &Limits) -> Res
     Ok(plan)
 }
 
-/// Корни обхода страницы `number` (ресурсы, оставленные аннотации), снятие аннотаций и
-/// предупреждения.
+/// Traversal roots of page `number` (resources, kept annotations), removal of annotations and
+/// warnings.
 fn page_roots(
     doc: &Document,
     (number, walk_resources, flat, render): (u32, bool, bool, bool),
@@ -234,7 +234,7 @@ fn page_roots(
     }
     let annots = page.annotations()?.value;
     let removed = removal(&annots, detection, flat && render);
-    // Р7: снятая при `Render` аннотация — элемент структуры.
+    // R7: an annotation removed at `Render` is a structure element.
     let mut structure = false;
     for (index, annotation) in annots.iter().enumerate() {
         let at = AnnotRef {
@@ -274,9 +274,9 @@ fn page_roots(
                 .extend(annotation_warnings(annotation, found));
         }
     }
-    // Нейтрализованное скрытое (П1а). На сведённой странице скрытое содержимого ушло в
-    // растр (о слоях говорит `flat_warnings`, Р6); остаются виды оставленных нарисованных
-    // аннотаций — при `Keep`; при `Render` нарисованные сняты (ревью диффа П2, п. 1).
+    // Neutralized hidden content (P1a). On a flattened page the hidden content went into the raster
+    // (layers are covered by `flat_warnings`, R6); the appearances of kept drawn annotations remain
+    // — with `Keep`; with `Render` the drawn ones are removed (diff review of P2, item 1).
     let hidden: &[Reason] = match (flat, render) {
         (false, _) => &detection.hidden,
         (true, false) => &detection.hidden_views,
@@ -304,8 +304,8 @@ fn page_roots(
     Ok(())
 }
 
-/// Предупреждения сведённой страницы о слоях (Р6) и структуре (Р7, Т15). Части про
-/// аннотации — только при `Render`: при `Keep` виды не в растре.
+/// Warnings of a flattened page about layers (R6) and structure (R7, T15). The parts about
+/// annotations — only with `Render`: with `Keep` the appearances are not in the raster.
 fn flat_warnings(
     page: &Page<'_>,
     detection: &Detection,
@@ -335,8 +335,8 @@ fn flat_warnings(
     }
 }
 
-/// Перечень отчёта сведённой страницы для снятой при `Render` (Р8); снятые П1а — `None`
-/// (они в `Report::dropped_annotations`).
+/// The report list of a flattened page for an annotation removed at `Render` (R8); those removed by
+/// P1a — `None` (they are in `Report::dropped_annotations`).
 fn rendered_list(report: &mut Report, number: u32, cause: Cause) -> Option<&mut Vec<AnnotRef>> {
     let page = report.pages.iter_mut().find(|page| page.page == number)?;
     match cause {
@@ -419,7 +419,7 @@ fn need_appearances(doc: &Document) -> Result<bool, Error> {
 }
 
 impl Plan {
-    /// Писать нечего: правок ключей, снятий и растров нет (П3, Р2).
+    /// Nothing to write: no key edits, removals or rasters (P3, R2).
     pub(crate) fn is_empty(&self) -> bool {
         self.changes.is_empty()
             && self.dropped.is_empty()
@@ -427,7 +427,7 @@ impl Plan {
             && self.unlink.is_none()
     }
 
-    /// Сводимые страницы (с 0) по порядку: их содержимое заменяет растр.
+    /// The pages to flatten (from 0) in order: their content is replaced by a raster.
     pub(crate) fn pages(&self) -> Vec<usize> {
         self.rasters
             .iter()
@@ -435,16 +435,15 @@ impl Plan {
             .collect()
     }
 
-    /// Итог без записи.
+    /// Result without writing.
     pub(crate) fn into_report(self) -> Report {
         self.report
     }
 
-    /// Writes into the transaction `edit`: key changes, then removal of annotations by
-    /// number in `/Annots` (one rewrite of the array per page), then the links of the
-    /// removed annotations (П4, D7: fields, `/Popup`), then the raster of the flattened
-    /// pages (Т12).
-    /// `/LastModified` не ставится: его ставит вызывающий (П3, Р2).
+    /// Writes into the transaction `edit`: key changes, then removal of annotations by number in
+    /// `/Annots` (one rewrite of the array per page), then the links of the removed annotations
+    /// (P4, D7: fields, `/Popup`), then the raster of the flattened pages (T12). `/LastModified` is
+    /// not set: the caller sets it (P3, R2).
     pub(crate) fn commit(self, edit: &mut PageEdit<'_>) -> Result<Report, ifpdf_model::Error> {
         let Plan {
             changes,
@@ -453,7 +452,7 @@ impl Plan {
             unlink,
             mut report,
         } = self;
-        // Страницы со снятием: их правки — вместе с перезаписью `/Annots`.
+        // Pages with removal: their edits go together with the rewrite of `/Annots`.
         let mut pages = BTreeMap::new();
         for (page, indices) in &dropped {
             let number = *page as usize + 1;
@@ -476,12 +475,12 @@ impl Plan {
             let list = changes.get(id).map_or(&[][..], Vec::as_slice);
             drop_annots(edit, *number, indices, list)?;
         }
-        // No new objects before the rasters: their numbering stays (П3).
+        // No new objects before the rasters: their numbering stays (P3).
         if let Some(unlink) = unlink {
             unlink.commit(edit)?;
         }
-        // Растр сведённых страниц по порядку страниц (П1б, шаги 5–6): функция запасного,
-        // изображение, содержимое, словарь страницы.
+        // The raster of flattened pages in page order (P1b, steps 5–6): the alternate's function,
+        // the image, the content, the page dictionary.
         let mut images = Vec::with_capacity(rasters.len());
         for (mut raster, names) in rasters {
             images.push(put_raster(edit, &mut raster, &names)?);
@@ -491,9 +490,9 @@ impl Plan {
     }
 }
 
-/// Записать растр страницы: новые объекты, новое содержимое `q … cm /ImN Do Q` (Т18),
-/// новый прямой `/Resources` (изображение и перенесённые имена видов аннотаций), без
-/// `/Group` (Т9); `/Rotate`, боксы, `/Annots` — как были.
+/// Write a page raster: new objects, new content `q … cm /ImN Do Q` (T18), a new direct
+/// `/Resources` (the image and the carried-over appearance names of annotations), without `/Group`
+/// (T9); `/Rotate`, boxes, `/Annots` — as they were.
 fn put_raster(
     edit: &mut PageEdit<'_>,
     raster: &mut Raster,
@@ -542,7 +541,7 @@ fn put_raster(
     Ok(image)
 }
 
-/// Словарь категории ресурсов — прямой или по ссылке; иное — `None`.
+/// A resource category dictionary — direct or by reference; otherwise — `None`.
 fn category_dict(
     edit: &mut PageEdit<'_>,
     value: &Object,
@@ -557,9 +556,9 @@ fn category_dict(
     }
 }
 
-/// Имена, которые потоки вида оставленных аннотаций сводимой страницы без своего
-/// `/Resources` берут из ресурсов страницы (П1б, шаг 6): имена операндов их операторов
-/// (`ifpdf_content::edit::operators`); поток не читается — `flatten.not_ready`.
+/// The names that the appearance streams of kept annotations of a page to flatten, without their
+/// own `/Resources`, take from the page resources (P1b, step 6): the operand names of their
+/// operators (`ifpdf_content::edit::operators`); a stream that is not read — `flatten.not_ready`.
 fn carried(
     doc: &Document,
     page: &Page<'_>,
@@ -622,10 +621,10 @@ fn misplaced(holder: ObjId) -> ifpdf_model::Error {
     error
 }
 
-/// Страница со снятием получает прямой массив `/Annots` (как `remove_annotation`): правки
-/// прямых словарей в её косвенном массиве переходят в словарь страницы (путь `/Annots`,
-/// номер в массиве), держатель в `neutralized` — страница (ревью диффа П1а, Ср2). Массив,
-/// на который ссылается и страница без снятия, правится и сам.
+/// A page with removal gets a direct `/Annots` array (as `remove_annotation`): edits of direct
+/// dictionaries in its indirect array move into the page dictionary (the `/Annots` path, the number
+/// in the array), the holder in `neutralized` is the page (diff review of P1a, Sr2). An array that
+/// a page without removal also refers to is edited itself too.
 fn move_to_pages(plan: &mut Plan, arrays: &BTreeMap<u32, (ObjId, Option<ObjId>)>) {
     let mut kept: BTreeSet<ObjId> = BTreeSet::new();
     let mut moves: Vec<(ObjId, ObjId)> = Vec::new();
@@ -662,11 +661,11 @@ fn move_to_pages(plan: &mut Plan, arrays: &BTreeMap<u32, (ObjId, Option<ObjId>)>
     }
 }
 
-/// Снять с `/Annots` элементы с номерами `indices` (косвенные и прямые словари, всплывающие
-/// при разметке): новой записью массива в словаре страницы (прямой массив, как
-/// `remove_annotation`); пустой — ключ убирается. Правки `changes` держателя-страницы
-/// (и перенесённые из косвенного массива, путь `/Annots`) применяются до снятия, по
-/// прежним номерам.
+/// Remove from `/Annots` the elements with numbers `indices` (indirect and direct dictionaries,
+/// popups at markup): by a new array entry in the page dictionary (a direct array, as
+/// `remove_annotation`); an empty one — the key is removed. The edits `changes` of the page holder
+/// (and those carried over from the indirect array, path `/Annots`) are applied before the removal,
+/// by the previous numbers.
 fn drop_annots(
     edit: &mut PageEdit<'_>,
     page: usize,
@@ -702,7 +701,7 @@ fn drop_annots(
     let Put::Object(Object::Dict(mut dict)) = put else {
         return Err(malformed());
     };
-    // Копия, а не `remove`: ключ `/Annots` остаётся на своём месте в словаре.
+    // A copy, not `remove`: the `/Annots` key stays in its place in the dictionary.
     let Some(Object::Array(items)) = dict.get(b"Annots").cloned() else {
         return Err(malformed());
     };
@@ -720,10 +719,10 @@ fn drop_annots(
     edit.batch().put(id, Put::Object(Object::Dict(dict)))
 }
 
-/// Снимаемые аннотации страницы (Т10), номер → причина: `None` — ненарисованная с
-/// прозрачным видом, кроме Widget, Popup и скрытой слоем; `Some(разметка)` — всплывающая
-/// снятой разметки (как `remove_annotation`; свой текст предупреждения — ревью диффа П1а,
-/// М3).
+/// The annotations of a page to remove (T10), number → reason: `None` — not drawn with a
+/// transparent appearance, except Widget, Popup and one hidden by a layer; `Some(markup)` — the
+/// popup of a removed markup (as `remove_annotation`; its own warning text — diff review of P1a,
+/// M3).
 fn dropped(annots: &[Annotation], detection: &Detection) -> BTreeMap<usize, Option<usize>> {
     let mut out = BTreeMap::new();
     for found in &detection.annotations {
@@ -753,24 +752,23 @@ fn dropped(annots: &[Annotation], detection: &Detection) -> BTreeMap<usize, Opti
     out
 }
 
-/// Почему аннотация снимается.
+/// Why an annotation is removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cause {
-    /// П1а: ненарисованная с прозрачным видом (Т10).
+    /// P1a: not drawn with a transparent appearance (T10).
     Transparent,
-    /// П1а: всплывающая снятой разметки (номер разметки).
+    /// P1a: the popup of a removed markup (the markup's number).
     PopupOf(usize),
-    /// `Render`: нарисованная, впечатана в растр (Р1, Р2).
+    /// `Render`: drawn, stamped into the raster (R1, R2).
     Rendered,
-    /// `Render`: всплывающая снятой при `Render` разметки (номер разметки; §12.5.6.14).
+    /// `Render`: the popup of a markup removed at `Render` (the markup's number; §12.5.6.14).
     RenderedPopup(usize),
 }
 
-/// Annotations of a page to remove. Without `render`: the П1а removals ([`dropped`]).
-/// With `render` (a flattened page, `Annotations::Render`): also the painted ones not
-/// removed by П1а, widgets and popups included (П4, D7: their links leave by `unlink`);
-/// and the popups of markups removed, found by `/Popup` (§12.5.6.14: "It shall not appear
-/// alone").
+/// Annotations of a page to remove. Without `render`: the P1a removals ([`dropped`]). With `render`
+/// (a flattened page, `Annotations::Render`): also the painted ones not removed by P1a, widgets and
+/// popups included (P4, D7: their links leave by `unlink`); and the popups of markups removed,
+/// found by `/Popup` (§12.5.6.14: "It shall not appear alone").
 fn removal(annots: &[Annotation], detection: &Detection, render: bool) -> BTreeMap<usize, Cause> {
     let mut out: BTreeMap<usize, Cause> = dropped(annots, detection)
         .into_iter()
@@ -805,12 +803,12 @@ fn removal(annots: &[Annotation], detection: &Detection, render: bool) -> BTreeM
     out
 }
 
-/// Ссылка `/Popup` аннотации.
+/// The `/Popup` reference of an annotation.
 fn popup_of(annotation: &Annotation) -> Option<ObjId> {
     annotation.dict().get(b"Popup").and_then(Object::as_ref_id)
 }
 
-/// Предупреждения оставленной аннотации.
+/// Warnings of a kept annotation.
 fn annotation_warnings(annotation: &Annotation, found: &crate::AnnotDetection) -> Vec<Warning> {
     let mut out = Vec::new();
     let page = Some(found.at.page);
@@ -865,8 +863,8 @@ fn annotation_warnings(annotation: &Annotation, found: &crate::AnnotDetection) -
     out
 }
 
-/// В словаре аннотации `/CA`, `/ca` не 1 или `/BM` не Normal и не Compatible (правило
-/// обхода, `walk`).
+/// The annotation dictionary has `/CA`, `/ca` not 1 or `/BM` neither Normal nor Compatible (the
+/// traversal rule, `walk`).
 fn keys_set(dict: &Dict) -> bool {
     let one = |value: &Object| match value {
         Object::Int(1) => true,
@@ -891,16 +889,16 @@ fn page_of(doc: &Document, number: u32) -> Result<Page<'_>, Error> {
     }
 }
 
-/// Страница — владелец места: номер объекта, у прямого словаря в `/Kids` — номер
-/// страницы.
+/// The page is the owner of the place: an object number, for a direct dictionary in `/Kids` — a
+/// page number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PageKey {
     Object(ObjId),
     Number(u32),
 }
 
-/// Чей прямой словарь лежит в месте (ревью диффа П1а, М2): ресурсы страницы (свои — её,
-/// унаследованные — общие) или аннотация (страница, номер в `/Annots`).
+/// Whose direct dictionary lies in the place (diff review of P1a, M2): page resources (own — the
+/// page's, inherited — common) or an annotation (page, number in `/Annots`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Claim {
     Resources(Option<PageKey>),
@@ -926,21 +924,21 @@ impl Claim {
     }
 }
 
-/// Места прямых словарей, найденные по равенству: держатель и путь → владелец.
+/// Places of direct dictionaries found by equality: holder and path → owner.
 type Claims = BTreeMap<(ObjId, Vec<Step>), Claim>;
 
-/// Поиск мест прямых словарей страницы: остаток предела на документ, владельцы мест,
-/// номер страницы (с 0) — для адреса отказа.
+/// Search for the places of a page's direct dictionaries: the remainder of the limit per document,
+/// owners of places, the page number (from 0) — for the refusal address.
 struct Places<'a> {
     left: &'a mut usize,
     claims: &'a mut Claims,
     page: u32,
 }
 
-/// Место прямого словаря `target` в держателе: сначала пути-кандидаты, затем поиск. Место
-/// ищется по равенству словарей: если одно место достаётся двум владельцам (два прямых
-/// словаря с одинаковым значением, вход недопустим), правка одного из них потерялась бы —
-/// `flatten.not_ready` (М2).
+/// The place of direct dictionary `target` in a holder: candidate paths first, then a search. The
+/// place is found by dictionary equality: if one place goes to two owners (two direct dictionaries
+/// with the same value, the input is invalid), an edit of one of them would be lost —
+/// `flatten.not_ready` (M2).
 fn place(
     doc: &Document,
     holder: ObjId,
@@ -967,7 +965,7 @@ fn place(
     match places.claims.get(&(holder, path.clone())) {
         Some(owner) if *owner != claim => {
             let text = match (*owner, claim) {
-                // Р9 П2: один массив `/Annots` у двух страниц — прямой словарь тот же.
+                // R9 P2: one `/Annots` array of two pages — the same direct dictionary.
                 (Claim::Annotation(first, at), Claim::Annotation(second, index))
                     if first != second && at == index =>
                 {
@@ -1000,7 +998,7 @@ fn place(
     }
 }
 
-/// Ресурсы страницы — корень обхода.
+/// The page resources — a traversal root.
 fn resources_root(
     doc: &Document,
     page: &Page<'_>,
@@ -1027,8 +1025,8 @@ fn resources_root(
     walker.root(Role::Resources, holder, path)
 }
 
-/// Оставленная аннотация — корень обхода: косвенная — объект, прямая — место в держателе
-/// (массив `/Annots` или словарь страницы).
+/// A kept annotation is a traversal root: an indirect one — the object, a direct one — a place in
+/// the holder (the `/Annots` array or the page dictionary).
 fn annotation_root(
     doc: &Document,
     annotation: &Annotation,
@@ -1055,7 +1053,7 @@ fn annotation_root(
     walker.root(Role::Annotation, holder, path)
 }
 
-/// `/AcroForm /DR` каталога — корень обхода (ресурсы полей).
+/// The catalog's `/AcroForm /DR` — a traversal root (field resources).
 fn acroform_root(doc: &Document, walker: &mut Walker<'_>) -> Result<(), Error> {
     let Some(catalog) = doc.store().root() else {
         return Ok(());
@@ -1085,7 +1083,7 @@ fn labels(reasons: &[Reason]) -> String {
     reasons.iter().map(label).collect::<Vec<_>>().join(", ")
 }
 
-/// Вид причины и объект: `alpha 5 0`.
+/// Kind of reason and object: `alpha 5 0`.
 fn label(reason: &Reason) -> String {
     let object = match reason {
         Reason::Alpha { stream } | Reason::Blend { stream } | Reason::SoftMask { stream } => {

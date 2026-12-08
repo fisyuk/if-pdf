@@ -1,6 +1,6 @@
-//! Сравниваемая сторона (бриф, Р7): цветопроба движка (`ifpdf -difPDFProof`, бриф
-//! S1-47, П5а; до неё — превью бинарника продукта, до S1-21 — Hayro) или готовые файлы в
-//! формате `dir` (Р6).
+//! The compared side (brief, R7): the engine colour proof (`ifpdf -difPDFProof`, brief S1-47, P5a;
+//! before it — the preview of the product binary, before S1-21 — Hayro) or ready files in the
+//! format `dir` (R6).
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -15,13 +15,13 @@ use crate::recipe::{Annots, Device, PageBox};
 use crate::smooth::Smooth;
 use crate::{Bits, Composite, Input, Plane, Recipe, Rendered, Samples, hex};
 
-/// Сравниваемая сторона: рендер страницы по рецепту.
+/// The compared side: a render of a page by a recipe.
 pub trait Side: Sync {
     fn name(&self) -> String;
     fn render(&self, input: &Input, page: u32, recipe: &Recipe) -> Result<Rendered, Refusal>;
 
-    /// Рендер с маской «плавного цвета» (бриф S1-19, Р12): маска — в размер растра.
-    /// По умолчанию маски нет: сравнение — как у `compare`.
+    /// Render with the 'smooth colour' mask (brief S1-19, R12): the mask is of the raster size. By
+    /// default there is no mask: the comparison is as in `compare`.
     fn render_smooth(
         &self,
         input: &Input,
@@ -32,11 +32,11 @@ pub trait Side: Sync {
             .map(|rendered| (rendered, None))
     }
 
-    /// Рендер с маской и счётом «по стандарту» ([`ByStandard`]): объекты, нарисованные по
-    /// стандарту там, где gs иначе (S1-24, «стандарт сильнее gs»), — те, у которых есть
-    /// правило режима gs (бриф S1-39, Р6), и их виды. Счёт больше 0 у страницы, не равной
-    /// эталону, ведёт к сверке рендера в режиме gs ([`Side::render_gs_mode`]). По
-    /// умолчанию — 0, без видов.
+    /// Render with a mask and the 'by the standard' count ([`ByStandard`]): objects drawn by the
+    /// standard where gs does otherwise (S1-24, 'the standard is stronger than gs') — those that
+    /// have a rule of the gs mode (brief S1-39, R6), and their kinds. A count greater than 0 on a
+    /// page not equal to the reference leads to a comparison of the render in the gs mode
+    /// ([`Side::render_gs_mode`]). By default — 0, no kinds.
     fn render_standard(
         &self,
         input: &Input,
@@ -47,10 +47,10 @@ pub trait Side: Sync {
             .map(|(rendered, smooth)| (rendered, smooth, ByStandard::default()))
     }
 
-    /// Рендер в режиме gs (S1-24, ревью диффа шагов 4–5, п. 2): там, где сторона рисует
-    /// по стандарту, а gs иначе, — правило gs. Итог «по стандарту»
-    /// ([`crate::Verdict::Standard`]) — только если этот рендер побайтно равен эталону;
-    /// иначе — итог его сравнения. `None` — режима у стороны нет (по умолчанию).
+    /// Render in the gs mode (S1-24, diff review of steps 4–5, item 2): where the side draws by the
+    /// standard and gs otherwise — the gs rule. The result 'by the standard'
+    /// ([`crate::Verdict::Standard`]) — only if this render is byte-equal to the reference;
+    /// otherwise — the result of its comparison. `None` — the side has no mode (the default).
     fn render_gs_mode(
         &self,
         input: &Input,
@@ -61,34 +61,34 @@ pub trait Side: Sync {
         None
     }
 
-    /// Размер страницы P, которую gs подгоняет под формат своей таблицы, а сторона —
-    /// нет (`docs/research/25_gs_text_rules.md` §24; ISO 32000-1 табл. 30, §14.11.2). У
-    /// страницы, не равной эталону, стенд строит эталон-двойник — тот же рецепт с
-    /// [`crate::Recipe::media`] = P, где gs не подгоняет: равен рендеру стороны — итог «по
-    /// стандарту», иначе — итог сравнения с двойником. `None` — подгонки нет (по
-    /// умолчанию).
+    /// The size of a page P that gs fits to the format of its table and the side does not
+    /// (`docs/research/25_gs_text_rules.md` §24; ISO 32000-1 Table 30, §14.11.2). For a page not
+    /// equal to the reference the stand builds a twin reference — the same recipe with
+    /// [`crate::Recipe::media`] = P, where gs does not fit: equal to the render of the side — the
+    /// result 'by the standard', otherwise — the result of the comparison with the twin. `None` —
+    /// no fitting (the default).
     fn gs_media(&self, input: &Input, page: u32, recipe: &Recipe) -> Option<crate::Media> {
         let _ = (input, page, recipe);
         None
     }
 
-    /// Размер растра страницы в пикселях по геометрии стороны — до gs (бриф S1-36, Р8 (а),
-    /// ревью Ж11): по нему стенд выбирает кадр эталона и оценивает пик gs. `None` — сторона
-    /// не знает (по умолчанию): кадр — по dpi.
+    /// Size of the page raster in pixels by the geometry of the side — before gs (brief S1-36, R8
+    /// (a), review Zh11): by it the stand chooses the reference frame and estimates the gs peak.
+    /// `None` — the side does not know (the default): the frame is by dpi.
     fn page_pixels(&self, input: &Input, page: u32, recipe: &Recipe) -> Option<(u32, u32)> {
         let _ = (input, page, recipe);
         None
     }
 
-    /// Настройки стороны из ключей стенда (бриф S1-36, Р8 (в)): предел памяти рендера.
-    /// По умолчанию сторона их не берёт.
+    /// Settings of the side from the keys of the stand (brief S1-36, R8 (v)): the render memory
+    /// limit. By default the side takes none.
     fn configure(&self, config: &SideConfig) {
         let _ = config;
     }
 
-    /// Свои настройки стороны, меняющие итог (откат правил `PDFE_STAND_ROLLBACK`, бриф
-    /// S1-39, Р6): «имя → значение» в заголовок построчных итогов и в `report.json` (ревью
-    /// диффа посадки 1 S1-36, Ж2). По умолчанию — нет.
+    /// Own settings of the side that change the result (rollback of the rules
+    /// `PDFE_STAND_ROLLBACK`, brief S1-39, R6): 'name → value' into the header of the per-line
+    /// results and into `report.json` (diff review of part 1 of S1-36, Zh2). By default — none.
     fn settings(&self) -> Vec<(String, String)> {
         Vec::new()
     }
@@ -204,58 +204,59 @@ pub fn push_whole(
     Ok(())
 }
 
-/// Настройки стороны из ключей стенда.
+/// Settings of the side from the keys of the stand.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SideConfig {
-    /// Предел памяти рендера стороны, байт (`--side-memory`).
+    /// Memory limit of the side render, bytes (`--side-memory`).
     pub memory: u64,
-    /// Потоков рендера стороны: ядра / `--jobs`, не меньше 1 (бриф S1-36, Р8 (в)). Выход
-    /// от него не зависит.
+    /// Render threads of the side: cores / `--jobs`, not less than 1 (brief S1-36, R8 (v)). The
+    /// output does not depend on it.
     pub threads: usize,
 }
 
-/// Счёт «по стандарту» стороны ([`Side::render_standard`]; S1-24, бриф S1-39, Р6): ворота
-/// сверки в режиме gs.
+/// The 'by the standard' count of the side ([`Side::render_standard`]; S1-24, brief S1-39, R6): the
+/// gate of the comparison in the gs mode.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ByStandard {
-    /// Объектов, нарисованных по стандарту там, где gs иначе, у видов с правилом режима
-    /// gs; 0 — ворот нет.
+    /// Objects drawn by the standard where gs does otherwise, for the kinds with a rule of the gs
+    /// mode; 0 — no gate.
     pub count: u64,
-    /// Виды, открывшие ворота, короткими кодами стороны (`stroke`, …): в отчёт у итога
-    /// «по стандарту» ([`crate::run::DpiResult::gate`]).
+    /// Kinds that opened the gate, as short side codes (`stroke`, …): into the report for the
+    /// result 'by the standard' ([`crate::run::DpiResult::gate`]).
     pub kinds: Vec<String>,
-    /// Заметок рендера о подстановке невстроенного простого шрифта вне карты — по флагам
-    /// или псевдониму gs (бриф S1-41, Р6; заметки схлопываются по тексту, их число на
-    /// странице ограничено): строка отчёта «текст подстановкой»; итог не меняет. 0 — нет
-    /// или сторона не считает.
+    /// Notes of the render about substituting a non-embedded simple font outside the map — by flags
+    /// or a gs alias (brief S1-41, R6; the notes are collapsed by text, their number per page is
+    /// limited): the report line 'text by substitution'; does not change the result. 0 — none or
+    /// the side does not count.
     pub substituted: u64,
-    /// Байты TTF, которым сторона подставила невстроенный CID-шрифт на странице (бриф
-    /// S1-41, Р8): у страницы, не равной эталону, стенд строит эталон-двойник — gs с тем
-    /// же TTF (`-sCIDFSubstFont`); равен рендеру стороны — итог «по решению». `None` —
-    /// подстановки CID не было или сторона её не ведёт.
+    /// Bytes of the TTF with which the side substituted a non-embedded CID font on the page (brief
+    /// S1-41, R8): for a page not equal to the reference the stand builds a twin reference — gs
+    /// with the same TTF (`-sCIDFSubstFont`); equal to the render of the side — the result 'by
+    /// decision'. `None` — there was no CID substitution or the side does not keep it.
     pub cid_font: Option<Arc<[u8]>>,
-    /// Имена подставленных CID-шрифтов (без `/`) — в отчёт у итога «по решению».
+    /// Names of the substituted CID fonts (without `/`) — into the report for the result 'by
+    /// decision'.
     pub cid_fonts: Vec<String>,
-    /// Символьные шрифты, которыми сторона подставила невстроенные `Symbol` и
-    /// `ZapfDingbats` на странице (бриф S1-74, П2, Р2): имя карты и байты той же программы
-    /// Type 1, без повторов. У страницы, не равной эталону, стенд строит эталон-двойник — gs
-    /// с этими программами в карте ([`crate::Recipe::symbol_fonts`]); равен — итог «по
-    /// решению». Пусто — подстановки не было или сторона её не ведёт.
+    /// Symbol fonts with which the side substituted the non-embedded `Symbol` and `ZapfDingbats` on
+    /// the page (brief S1-74, P2, R2): the map name and the bytes of the same Type 1 program,
+    /// without repeats. For a page not equal to the reference the stand builds a twin reference —
+    /// gs with these programs in the map ([`crate::Recipe::symbol_fonts`]); equal — the result 'by
+    /// decision'. Empty — there was no substitution or the side does not keep it.
     pub symbol_fonts: Vec<crate::fonts::SymbolFont>,
 }
 
-/// Отказ стороны.
+/// Refusal of the side.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Refusal {
     pub kind: RefusalKind,
-    /// Код (`side.kind`, `preview.limit`…) или причина «не умеем».
+    /// Code (`side.kind`, `preview.limit`…) or the reason 'not ready'.
     pub reason: String,
     pub detail: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RefusalKind {
-    /// Неготовое по решению 2026-11-27 («Страница с тем, чего рендер ещё не умеет»).
+    /// Not ready by the decision of 2026-11-27 ('A page with what the render cannot do yet').
     NotReady,
     Failed,
 }
@@ -278,26 +279,26 @@ fn from_read(error: ReadError) -> Refusal {
     failed(reason, error.message)
 }
 
-/// Растр RGB из PNG стороны.
+/// RGB raster from the PNG of the side.
 fn rgb_rendered(image: PngImage) -> Result<Rendered, Refusal> {
     image
         .into_rgb()
-        .ok_or_else(|| failed("side.format", "PNG стороны серый, а нужен RGB"))
+        .ok_or_else(|| failed("side.format", "the side PNG is gray, but RGB is needed"))
 }
 
 // ---------- preview ----------
 
-/// Цветопроба движка через его бинарник (бриф S1-47, П5а, Р8): `ifpdf -q
-/// -sDEVICE=png16m -difPDFProof -dFirstPage=N -dLastPage=N -r<dpi> [-dUse<Box>Box]
-/// [-dShowAnnots=false] -dTextAlphaBits=<aa> -dGraphicsAlphaBits=<aa> -o p.png <вход>`.
-/// Цветопроба даёт RGB: рецепт — `png16m` (с `simulate` или без: наложение симулируется
-/// всегда) и профили набора (она переводит цвет встроенным набором движка — те же файлы,
-/// что `crates/ifpdf-color/profiles/gsref.txt`). Отказ `render.not_ready` — «не умеем» с
-/// текстом отказа, прочие — отказ стороны с кодом.
+/// Engine colour proof through its binary (brief S1-47, P5a, R8): `ifpdf -q -sDEVICE=png16m
+/// -difPDFProof -dFirstPage=N -dLastPage=N -r<dpi> [-dUse<Box>Box] [-dShowAnnots=false]
+/// -dTextAlphaBits=<aa> -dGraphicsAlphaBits=<aa> -o p.png <input>`. The colour proof gives RGB: the
+/// recipe is `png16m` (with `simulate` or without: overprint is simulated always) and the profiles
+/// of the set (it converts colour with the engine's embedded set — the same files as
+/// `crates/ifpdf-color/profiles/gsref.txt`). The refusal `render.not_ready` — 'not ready' with the
+/// text of the refusal, the others — a side refusal with a code.
 pub struct Preview {
-    /// Бинарник `ifpdf`.
+    /// The binary `ifpdf`.
     pub engine: PathBuf,
-    /// Папка для временных папок вызова (`<кеш>/tmp`).
+    /// Directory for the temporary directories of a call (`<cache>/tmp`).
     pub scratch: PathBuf,
     pub timeout: Duration,
     pub max_pixels: u64,
@@ -315,9 +316,9 @@ impl Preview {
         }
     }
 
-    /// Аргументы движка по рецепту и странице, вход — последним: `-dUse<Box>Box` — при
-    /// любом боксе, кроме `media`; `-dShowAnnots=false` — при `annots none`; оба AlphaBits —
-    /// всегда, значение `aa` рецепта (умолчание зависит от устройства).
+    /// Engine arguments by recipe and page, the input last: `-dUse<Box>Box` — for any box except
+    /// `media`; `-dShowAnnots=false` — with `annots none`; both AlphaBits — always, the `aa` value
+    /// of the recipe (the default depends on the device).
     pub fn args(page: u32, recipe: &Recipe, input: &Path) -> Vec<std::ffi::OsString> {
         let mut args: Vec<std::ffi::OsString> = vec![
             "-q".into(),
@@ -346,10 +347,11 @@ impl Preview {
         args
     }
 
-    /// Команда вызова в папке `dir`: движок и вход — абсолютные (пути списка бывают
-    /// относительными), рабочая папка — `dir` (в имени вывода нет `%`), без `GS_OPTIONS` и
-    /// `GS_DEVICE` (движок их читает); stdin пуст, stdout и stderr — в файлы `dir/stdout`,
-    /// `dir/stderr` (канал без вычитки подвесил бы вызов). PNG — `dir/p.png`.
+    /// The call command in the directory `dir`: the engine and the input are absolute (the paths of
+    /// the list may be relative), the working directory is `dir` (there is no `%` in the output
+    /// name), without `GS_OPTIONS` and `GS_DEVICE` (the engine reads them); stdin is empty, stdout
+    /// and stderr go to the files `dir/stdout`, `dir/stderr` (a pipe without draining would hang
+    /// the call). The PNG is `dir/p.png`.
     pub fn command(
         engine: &Path,
         input: &Path,
@@ -371,10 +373,11 @@ impl Preview {
         Ok(command)
     }
 
-    /// Отказ по последней строке stderr движка `Error: <код>: <текст>`: `render.not_ready`
-    /// — «не умеем» с текстом, прочие — отказ стороны с кодом; строки нет — `side.exit`.
-    /// Из текста «не умеем» снят префикс `<вход>: page N: ` вызова (`input` — вход, как его
-    /// получил движок): отчёт группирует «не умеем» по причине, как у стороны `dir`.
+    /// A refusal by the last line of the engine stderr `Error: <code>: <text>`: `render.not_ready`
+    /// — 'not ready' with the text, the others — a side refusal with the code; no line —
+    /// `side.exit`. The prefix `<input>: page N: ` of the call is removed from the 'not ready' text
+    /// (`input` is the input as the engine got it): the report groups 'not ready' by reason, as for
+    /// the side `dir`.
     pub fn refusal(stderr: &str, status: &str, input: &Path, page: u32) -> Refusal {
         let last = stderr.lines().rev().find(|l| !l.trim().is_empty());
         let parsed = last
@@ -411,7 +414,7 @@ impl Preview {
             .map_err(|e| failed("side.io", format!("{}: {e}", self.engine.display())))?;
         let status = crate::gs::wait(&mut child, started, self.timeout)
             .map_err(io)?
-            .ok_or_else(|| failed("side.timeout", "ifpdf не уложился в таймаут"))?;
+            .ok_or_else(|| failed("side.timeout", "ifpdf did not finish within the timeout"))?;
         if !status.success() {
             let text = fs::read_to_string(tmp.join("stderr")).unwrap_or_default();
             return Err(Self::refusal(&text, &status.to_string(), &path, page));
@@ -430,14 +433,13 @@ impl Side for Preview {
         if recipe.device != Device::Png16m {
             return Err(failed(
                 "side.kind",
-                "цветопроба `ifpdf -difPDFProof` даёт RGB: нужен рецепт png16m",
+                "the colour proof `ifpdf -difPDFProof` gives RGB: the recipe png16m is needed",
             ));
         }
         if recipe.profiles.is_none() {
             return Err(failed(
                 "side.profiles",
-                "цветопроба `ifpdf -difPDFProof` переводит цвет набором движка: нужен \
-                 рецепт с профилями (--profiles crates/ifpdf-color/profiles/gsref.txt)",
+                "the colour proof `ifpdf -difPDFProof` converts colour by the engine's set: a recipe with profiles is needed (--profiles crates/ifpdf-color/profiles/gsref.txt)",
             ));
         }
         let n = self.counter.fetch_add(1, Ordering::Relaxed);
@@ -455,10 +457,9 @@ impl Side for Preview {
 
 // ---------- dir ----------
 
-/// Готовые файлы: `<корень>/<sha256 входа>/p<N>-<ключ рецепта>/`. Процессные —
-/// `p(Cyan).tif` … `p(Black).tif`, плашки — `s<k>(<имя>).tif|png`, RGB — `p.png`,
-/// композит CMYK 8 бит — `p.tif` (бриф S1-16, Р14).
-/// Файл `NOT_READY` — «не умеем», его текст — причина.
+/// Ready files: `<root>/<sha256 of the input>/p<N>-<recipe key>/`. Process ones — `p(Cyan).tif` …
+/// `p(Black).tif`, spot ones — `s<k>(<name>).tif|png`, RGB — `p.png`, the 8-bit CMYK composite —
+/// `p.tif` (brief S1-16, R14). The file `NOT_READY` — 'not ready', its text is the reason.
 pub struct DirSide {
     pub root: PathBuf,
     pub max_pixels: u64,
@@ -479,7 +480,7 @@ enum Entry {
     Composite,
 }
 
-/// Разбор имени файла стороны `dir`.
+/// Parsing the name of a file of the side `dir`.
 fn entry(name: &[u8]) -> Option<(Entry, &'static str)> {
     if name == b"p.png" {
         return Some((Entry::Rgb, "png"));
@@ -556,11 +557,14 @@ impl Side for DirSide {
             })?;
             let bytes = fs::read(&path).map_err(io)?;
             if let Entry::Composite = kind {
-                // Композит — всегда 8 бит: разрядность пластин он не задаёт.
+                // The composite is always 8 bit: it does not set the bit depth of the plates.
                 let (width, height, cmyk) =
                     read::tiff_composite(&bytes, self.max_pixels).map_err(from_read)?;
                 if *size.get_or_insert((width, height)) != (width, height) {
-                    return Err(failed("side.format", "файлы стороны разного размера"));
+                    return Err(failed(
+                        "side.format",
+                        "the side files are of different sizes",
+                    ));
                 }
                 composite = Some(Composite {
                     width,
@@ -581,23 +585,29 @@ impl Side for DirSide {
                 (_, "png") => match read::png(&bytes, self.max_pixels).map_err(from_read)? {
                     PngImage::Gray(gray) => single(gray.width, gray.height, gray.ink),
                     PngImage::Rgb { .. } => {
-                        return Err(failed("side.format", "пластина в цветном PNG"));
+                        return Err(failed("side.format", "a plate in a colour PNG"));
                     }
                 },
                 _ => {
                     return Err(failed(
                         "side.format",
-                        "PSD не бывает одной пластиной: читатель PSD — только CMYK",
+                        "a PSD is never a single plate: the PSD reader is CMYK only",
                     ));
                 }
             };
             if *size.get_or_insert((rendered.width, rendered.height))
                 != (rendered.width, rendered.height)
             {
-                return Err(failed("side.format", "файлы стороны разного размера"));
+                return Err(failed(
+                    "side.format",
+                    "the side files are of different sizes",
+                ));
             }
             if *bits.get_or_insert(rendered.bits) != rendered.bits {
-                return Err(failed("side.bits", "файлы стороны разной разрядности"));
+                return Err(failed(
+                    "side.bits",
+                    "the side files are of different bit depths",
+                ));
             }
             match kind {
                 Entry::Rgb => rgb = rendered.rgb,
@@ -629,15 +639,15 @@ impl Side for DirSide {
                 }
             }
         }
-        // Отказ — только при побайтно равных именах: `p(Black)` и `s1(BLACK)`, `s1(Die)` и
-        // `s2(DIE)` — разные файлы и на томе без учёта регистра (ревью диффа, решение
-        // координатора 3). Сверка без учёта регистра — только для имён файлов gs.
+        // A refusal only for byte-equal names: `p(Black)` and `s1(BLACK)`, `s1(Die)` and `s2(DIE)`
+        // are different files even on a volume that ignores case (diff review, coordinator's
+        // decision 3). The case-insensitive comparison is only for the gs file names.
         names.sort();
         if names
             .windows(2)
             .any(|pair| matches!(pair, [a, b] if a == b))
         {
-            return Err(failed("side.names", "два имени пластин побайтно равны"));
+            return Err(failed("side.names", "two plate names are byte-equal"));
         }
         let (width, height) = size.ok_or_else(|| failed("side.format", "нет файлов"))?;
         process.sort_by_key(|(k, _)| *k);
@@ -721,11 +731,11 @@ mod tests {
         let file = crate::read::tests::write_composite(false, 2, 1, true, 1, &cmyk, &[]);
         fs::write(dir.join("p.tif"), file).unwrap();
         let with = side.render(&input, 1, &recipe).unwrap();
-        let composite = with.composite.expect("композит p.tif");
+        let composite = with.composite.expect("composite p.tif");
         assert_eq!((composite.width, composite.height), (2, 1));
         assert_eq!(composite.cmyk, cmyk);
         assert_eq!(with.plates, without.plates);
-        // Композит другого размера — `side.format`.
+        // A composite of another size — `side.format`.
         let wide = crate::read::tests::write_composite(false, 3, 1, false, 1, &[0; 12], &[]);
         fs::write(dir.join("p.tif"), wide).unwrap();
         assert_eq!(
@@ -783,12 +793,12 @@ mod tests {
         let names: Vec<&[u8]> = rendered.plates.iter().map(|p| p.name.as_slice()).collect();
         assert_eq!(names, [b"Cyan".as_slice(), b"Black", b"Varnish", b"Die/1"]);
         assert_eq!(rendered.plates[1].ink, Samples::U8(vec![200, 0]));
-        // `Varnish` и `VARNISH`, `Black` и `BLACK` — разные файлы, имена законны.
+        // `Varnish` and `VARNISH`, `Black` and `BLACK` — different files, the names are legal.
         plate_file(&dir, "s3(VARNISH).tif", 1);
         plate_file(&dir, "s4(BLACK).tif", 2);
         let cased = side.render(&input, 1, &recipe).unwrap();
         assert_eq!(cased.plates.len(), 6);
-        // Побайтно равные имена — отказ `side.names`.
+        // Byte-equal names — the refusal `side.names`.
         plate_file(&dir, "s5(Varnish).tif", 3);
         let twins = side.render(&input, 1, &recipe).unwrap_err();
         assert_eq!(twins.reason, "side.names");

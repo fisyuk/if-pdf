@@ -1,90 +1,96 @@
-//! Стенд сверки своего рендера с Ghostscript (бриф S1-14, Р13): `gsref` со стороной
+//! A stand comparing the own render with Ghostscript (brief S1-14, R13): `gsref` with the side
 //! `pdfe`.
 //!
-//! `cargo run --release -p ifpdf-render --example render_stand -- run --list <L>
-//!  --device tiffsep|psdcmyk16 --dpi 72,300 --side pdfe [--jobs N]` — остальные
-//! аргументы как у `gsref run`.
+//! `cargo run --release -p ifpdf-render --example render_stand -- run --list <L> --device
+//! tiffsep|psdcmyk16 --dpi 72,300 --side pdfe [--jobs N]` — the other arguments as in `gsref run`.
 //!
-//! Рецепт → параметры рендера: `dpi`, `box`, `annots`, профили (бриф S1-15, Р13: байты
-//! четырёх файлов `--profiles`); устройство задаёт разрядность (`tiffsep` — 8 бит,
-//! `psdcmyk16` — 16). `png16m`, `aa` ≠ 1, `profiles=gs` (профилей gs у движка нет) —
-//! отказ стороны `side.kind`, `side.aa`, `side.profiles`. Пластины: `tiffsep` —
-//! именованные; `psdcmyk16` — именованные и, если в общем буфере свободных мест есть
-//! краска, его копии без имени на каждое свободное место (бриф S1-15, Р3). Неготовое —
-//! «не умеем» со списком по задачам; прочие ошибки — отказ стороны с кодом ошибки.
-//! Маска «плавного цвета» (`render_smooth`, бриф S1-19, Р12) — из [`Rendered::smooth`]
-//! рендера: пиксели фильтра `/Interpolate` (бриф S1-17, Р14; ревью диффа части 3, п. 7).
-//! Счёт «по стандарту» (`render_standard`, S1-24; бриф S1-39, Р6) — ворота режима gs:
-//! `Spent::stroke_gs_differs` (обводки, нарисованные по ISO 32000-1 там, где gs иначе),
-//! `Spent::compose_gs_differs` (точки компоновщика по ISO 32000-1 там, где gs иначе, по
-//! видам ошибок gs О1…; бриф S1-30, Р4) и записи `pdf.by_standard` видов с правилом
-//! режима gs (`ifpdf_render::GS_MODE_RECORDS`, сравнение текста записи побайтно); записи
-//! прочих видов ворот не открывают. Виды, открывшие ворота (`stroke`, коды О1… и коды
-//! списка), идут в отчёт у итога «по стандарту» (`gate`). Страница, не равная эталону, с
-//! таким счётом рендерится ещё раз в режиме gs (`render_gs_mode`, `Options::gs_mode`):
-//! равен эталону побайтно — итог «по стандарту», иначе — итог сравнения режима gs (ревью
-//! диффа шагов 4–5 S1-24, п. 2). Страница, которую gs подгоняет под формат своей таблицы
-//! (`research/25` §24; движок по ISO 32000-1 не подгоняет), сверяется ещё и с
-//! эталоном-двойником без подгонки (`gs_media`, `gsref::Recipe::media`).
+//! Recipe → render parameters: `dpi`, `box`, `annots`, profiles (brief S1-15, R13: the bytes of the
+//! four `--profiles` files); the device sets the bit depth (`tiffsep` — 8 bits, `psdcmyk16` — 16).
+//! `png16m`, `aa` ≠ 1, `profiles=gs` (the engine has no gs profiles) — a refusal of the side
+//! `side.kind`, `side.aa`, `side.profiles`. Plates: `tiffsep` — the named ones; `psdcmyk16` — the
+//! named ones and, if the shared buffer of the free slots holds a colourant, its unnamed copies,
+//! one per free slot (brief S1-15, R3). The not-ready — 'cannot' with a list by tasks; other errors
+//! — a refusal of the side with the error code. The mask of 'smooth colour' (`render_smooth`, brief
+//! S1-19, R12) — from [`Rendered::smooth`] of the render: the pixels of the `/Interpolate` filter
+//! (brief S1-17, R14; diff review of part 3, item 7). The count 'by the standard'
+//! (`render_standard`, S1-24; brief S1-39, R6) — the gate of the gs mode:
+//! `Spent::stroke_gs_differs` (strokes drawn by ISO 32000-1 where gs differs),
+//! `Spent::compose_gs_differs` (compositor points by ISO 32000-1 where gs differs, by the kinds of
+//! gs errors O1…; brief S1-30, R4) and the records `pdf.by_standard` of the kinds with a gs-mode
+//! rule (`ifpdf_render::GS_MODE_RECORDS`, the record text compared byte for byte); the records of
+//! other kinds do not open the gate. The kinds that opened the gate (`stroke`, the codes O1… and
+//! the codes of the list) go to the report at the 'by the standard' result (`gate`). A page not
+//! equal to the reference, with such a count, is rendered once more in the gs mode
+//! (`render_gs_mode`, `Options::gs_mode`): equal to the reference byte for byte — the result 'by
+//! the standard', otherwise — the result of the comparison of the gs mode (diff review of steps 4–5
+//! S1-24, item 2). A page that gs fits to the format of its table (`research/25` §24; the engine
+//! does not fit by ISO 32000-1) is also compared with the twin reference without the fit
+//! (`gs_media`, `gsref::Recipe::media`).
 //!
-//! При `tiffsep` сторона даёт и композит CMYK 8 бит (бриф S1-16, Р14): построчно из
-//! пластин и их `Plane::equivalent` по правилу З3 (`ifpdf_plates::composite_row8`).
+//! With `tiffsep` the side gives also the CMYK 8-bit composite (brief S1-16, R14): row by row from
+//! the plates and their `Plane::equivalent` by the rule Z3 (`ifpdf_plates::composite_row8`).
 //!
-//! Все прогоны S1-15 и S1-16: `--profiles crates/ifpdf-color/profiles/gsref.txt`.
+//! All the runs of S1-15 and S1-16: `--profiles crates/ifpdf-color/profiles/gsref.txt`.
 //!
-//! Откат правил на стенде (бриф S1-39, Р6; проверки B3, B4): `PDFE_STAND_ROLLBACK=<имя>[,<имя>…]`
-//! — имена флагов `ifpdf_render::Rollback` задач S1-39, S1-40, S1-49 (`softlight16_iso`;
-//! `Rollback::from_stand`); неизвестное имя — ошибка запуска (код 2). Откат действует на оба рендера стороны (режим стандарта и
-//! режим gs), на эталон и кеш — нет. При старте стенд печатает в stderr действующий откат
-//! или «нет». Отчёт с откатом пишется в свою папку (`--out`) и в «до/после» не идёт.
+//! Rollback of the rules on the stand (brief S1-39, R6; checks B3, B4):
+//! `PDFE_STAND_ROLLBACK=<name>[,<name>…]` — the names of the flags of `ifpdf_render::Rollback` of
+//! the tasks S1-39, S1-40, S1-49 (`softlight16_iso`; `Rollback::from_stand`); an unknown name — a
+//! start error (code 2). The rollback acts on both renders of the side (the standard mode and the
+//! gs mode), on the reference and the cache — no. At start the stand prints the current rollback or
+//! 'none' to stderr. A report with a rollback is written to its own folder (`--out`) and does not
+//! go into 'before/after'.
 //!
-//! Компенсация чёрной точки (бриф S1-50, посадка 1, «Хеши стороны»): `PDFE_STAND_BPC=0|1`
-//! (умолчание 1 — настройка gs) — `Options::bpc` всех рендеров стороны; значение — в
-//! `settings()` и `report.json` (продолжение `--resume` с другим значением — ошибка).
+//! Black point compensation (brief S1-50, part 1, 'Side hashes'): `PDFE_STAND_BPC=0|1` (default 1 —
+//! the gs setting) — `Options::bpc` of all the renders of the side; the value is in `settings()`
+//! and `report.json` (continuing `--resume` with another value — an error).
 //!
-//! «Сохранять чёрный» (бриф S1-54 Ч1а, Ч1б): `PDFE_STAND_KEEP_BLACK=<field>:<mode>` — one of
+//! 'Keep black' (brief S1-54 Ch1a, Ch1b): `PDFE_STAND_KEEP_BLACK=<field>:<mode>` — one of
 //! `cmyk:Pure`, `cmyk:KOnly`, `cmyk:LcmsKOnly`, `cmyk:LcmsKPlane`, `gray:Pure`, `gray:KOnly`,
-//! `rgb:Pure` — `Options::keep_black` всех рендеров стороны; без ключа — `KeepBlack::OFF`. Значение — в
-//! `settings()` (продолжение `--resume` с другим значением — ошибка) и в stderr при старте.
+//! `rgb:Pure` — `Options::keep_black` of all the renders of the side; without the key —
+//! `KeepBlack::OFF`. The value is in `settings()` (continuing `--resume` with another value — an
+//! error) and in stderr at start.
 //!
-//! Повторный рендер в режиме gs (бриф S1-50, «Принцип», «Повторный рендер стенда»): рендер
-//! по стандарту запоминает по ключу (sha256 входа, страница, `Recipe::key`), открыты ли
-//! прежние ворота (обводки, О1–О12, `/Default*`, записи `GS_MODE_RECORDS`) и виды S1-50 с
-//! кодом gs и счётом > 0; `render_gs_mode` забирает запись (нет — например, после
-//! `--resume` — сначала рендер по стандарту) и рендерит с `gs_mode` = «прежние ворота
-//! открыты» и набором видов = эти виды. Остальные правила S1-50 в нём — по стандарту.
+//! Repeated render in the gs mode (brief S1-50, 'Principle', 'Repeated render of the stand'): the
+//! render by the standard remembers by key (sha256 of the input, page, `Recipe::key`) whether the
+//! former gate is open (strokes, O1–O12, `/Default*`, the records `GS_MODE_RECORDS`) and the S1-50
+//! kinds with a gs code and a count > 0; `render_gs_mode` takes the record (none — for example,
+//! after `--resume` — the render by the standard first) and renders with `gs_mode` = 'the former
+//! gate is open' and the set of kinds = these kinds. The other S1-50 rules in it — by the standard.
 //!
-//! Хеши стороны (бриф S1-50, «Принцип», «Хеши стороны»): `PDFE_STAND_HASHES=<файл>` — на
-//! каждый рендер стороны строка TSV в конец файла: sha256 входа, страница, ключ рецепта
-//! (`Recipe::key`), режим (`std` — по стандарту, `gs` — повторный рендер в режиме gs), хеш
-//! пластин (как `plates_hash` наборов: sha256 от `gsref::plane_hash` пластин по порядку, с
-//! именами), виды S1-50 со счётом > 0 (`имя:число` через запятую; пусто — нет). Отказ
-//! строки не даёт. Порядок строк не важен (рендеры идут потоками); сравнивают скрипты
-//! `method/` по ключу. Выход стороны ключ не меняет, в `settings()` не входит.
+//! Side hashes (brief S1-50, 'Principle', 'Side hashes'): `PDFE_STAND_HASHES=<file>` — for each
+//! render of the side a TSV line at the end of the file: sha256 of the input, page, the recipe key
+//! (`Recipe::key`), the mode (`std` — by the standard, `gs` — a repeated render in the gs mode),
+//! the plates hash (as `plates_hash` of the sets: sha256 of `gsref::plane_hash` of the plates in
+//! order, with names), the S1-50 kinds with a count > 0 (`name:number` separated by commas; empty —
+//! none). A refusal gives no line. The order of the lines does not matter (the renders run in
+//! threads); the scripts of `method/` compare by key. The output of the side does not change the
+//! key, and is not part of `settings()`.
 //!
-//! Подстановка невстроенного простого шрифта вне карты (бриф S1-41, Р6) — счёт заметок
-//! шрифта по флагам или по псевдониму gs ([`ifpdf_render::SUBSTITUTE_FLAGS`],
-//! [`ifpdf_render::SUBSTITUTE_ALIAS`]) в `ByStandard::substituted`: строка отчёта «текст
-//! подстановкой» со счётчиком страниц; итог не меняет (gs подставляет те же файлы карты).
+//! Substitution of a non-embedded simple font outside the map (brief S1-41, R6) — the count of the
+//! font notes by flags or by the gs alias ([`ifpdf_render::SUBSTITUTE_FLAGS`],
+//! [`ifpdf_render::SUBSTITUTE_ALIAS`]) in `ByStandard::substituted`: the report line 'text by
+//! substitution' with a page counter; the result does not change (gs substitutes the same files of
+//! the map).
 //!
-//! Подстановка невстроенного CID-шрифта (бриф S1-41, Р7, Р8): заметка шрифта
-//! «CID-шрифт /X не встроен — [`ifpdf_render::SUBSTITUTE_CJK`]» — в `ByStandard::cid_font`
-//! байты распакованного TTF движка (`ifpdf_font::cjk::bytes`, тот же `Arc` на процесс), в
-//! `ByStandard::cid_fonts` — имена X: у страницы, не равной эталону, стенд строит
-//! эталон-двойник — gs с тем же TTF; равен — итог «по решению».
+//! Substitution of a non-embedded CID font (brief S1-41, R7, R8): the font note 'CID font /X is not
+//! embedded — [`ifpdf_render::SUBSTITUTE_CJK`]' — in `ByStandard::cid_font` the bytes of the
+//! decompressed TTF of the engine (`ifpdf_font::cjk::bytes`, the same `Arc` per process), in
+//! `ByStandard::cid_fonts` — the names X: for a page not equal to the reference, the stand builds a
+//! twin reference — gs with the same TTF; equal — the result 'by decision'.
 //!
-//! Подстановка невстроенных `Symbol` и `ZapfDingbats` программами Type 1 движка (бриф
-//! S1-74, П2, Р2): заметка шрифта «шрифт /N не встроен — подставлен F … (класс 2)», F —
-//! файл `ifpdf_content::substitute::SYMBOLIC` — в `ByStandard::symbol_fonts` имя карты из
-//! той же таблицы и байты программы (`ifpdf_font::fontmap::SYMBOLIC_FILES`), без повторов,
-//! в порядке таблицы: у страницы, не равной эталону, стенд строит эталон-двойник — gs с
-//! этими программами в карте (`gsref::Recipe::symbol_fonts`); равен — итог «по решению».
-//! Строку «текст подстановкой» символьная подстановка не открывает (заметка без
-//! [`ifpdf_render::SUBSTITUTE_FLAGS`] и [`ifpdf_render::SUBSTITUTE_ALIAS`]).
+//! Substitution of non-embedded `Symbol` and `ZapfDingbats` by the Type 1 programs of the engine
+//! (brief S1-74, P2, R2): the font note 'font /N is not embedded — F substituted … (class 2)', F —
+//! a file of `ifpdf_content::substitute::SYMBOLIC` — in `ByStandard::symbol_fonts` the map name
+//! from the same table and the bytes of the program (`ifpdf_font::fontmap::SYMBOLIC_FILES`),
+//! without repeats, in the order of the table: for a page not equal to the reference, the stand
+//! builds a twin reference — gs with these programs in the map (`gsref::Recipe::symbol_fonts`);
+//! equal — the result 'by decision'. The line 'text by substitution' is not opened by the symbolic
+//! substitution (a note without [`ifpdf_render::SUBSTITUTE_FLAGS`] and
+//! [`ifpdf_render::SUBSTITUTE_ALIAS`]).
 //!
-//! Краски, которых нет на устройстве (бриф S1-43, Р10): `--unavailable <hex>[,<hex>…]`
-//! (повторяется) — своя сторона рисует их по §8.6.6.4–§8.6.6.5 (`Options::unavailable`),
-//! эталон gs не меняется (его пара — `-dMaxSpots=N`, `method/gs_maxspots.py`).
+//! Colourants that are not on the device (brief S1-43, R10): `--unavailable <hex>[,<hex>…]`
+//! (repeatable) — the own side draws them by §8.6.6.4–§8.6.6.5 (`Options::unavailable`), the gs
+//! reference does not change (its counterpart is `-dMaxSpots=N`, `method/gs_maxspots.py`).
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -104,44 +110,44 @@ use ifpdf_render::{
     SUBSTITUTE_CJK, SUBSTITUTE_FLAGS, Samples, Smooth, SmoothMask,
 };
 
-/// Ключ памяти видов: sha256 входа, страница, ключ рецепта.
+/// The key of the kinds memory: sha256 of the input, the page, the recipe key.
 type GateKey = ([u8; 32], u32, String);
 
-/// Что повторный рендер в режиме gs берёт от рендера по стандарту: открыты ли прежние
-/// ворота и виды S1-50 с кодом gs и счётом > 0.
+/// What a repeated render in the gs mode takes from the render by the standard: whether the former
+/// gate is open and the S1-50 kinds with a gs code and a count > 0.
 #[derive(Clone, Copy, Debug, Default)]
 struct GsRules {
     old: bool,
     kinds: ColorGs,
 }
 
-/// Сторона `pdfe`: профили рецепта — один набор на четыре суммы (связи умолчания
-/// строятся раз на прогон); откат правил `PDFE_STAND_ROLLBACK` (бриф S1-39, Р6). Предел
-/// памяти рендера — из ключа стенда `--side-memory` (бриф S1-36, Р8 (в), ревью Ж12); 0 —
-/// умолчание библиотеки; потоков — ядра / `--jobs` (там же), 0 — умолчание библиотеки.
+/// The side `pdfe`: the recipe profiles — one set for four sums (the default links are built once
+/// per run); the rollback of the rules `PDFE_STAND_ROLLBACK` (brief S1-39, R6). The memory limit of
+/// the render — from the stand key `--side-memory` (brief S1-36, R8 (v), review Zh12); 0 — the
+/// library default; threads — cores / `--jobs` (the same), 0 — the library default.
 #[derive(Default)]
 struct Pdfe {
     profiles: Mutex<Vec<([[u8; 32]; 4], Profiles)>>,
     rollback: Rollback,
     memory: AtomicU64,
     threads: AtomicUsize,
-    /// Краски `--unavailable` (бриф S1-43, Р10).
+    /// The colourants `--unavailable` (brief S1-43, R10).
     unavailable: Vec<Vec<u8>>,
-    /// `PDFE_STAND_BPC=0`: рендеры без компенсации чёрной точки (бриф S1-50, посадка 1);
-    /// умолчание — с ней, как gs.
+    /// `PDFE_STAND_BPC=0`: renders without black point compensation (brief S1-50, part 1); the
+    /// default is with it, as gs.
     bpc_off: bool,
-    /// `PDFE_STAND_KEEP_BLACK` (бриф S1-54 Ч1а); умолчание — выключено.
+    /// `PDFE_STAND_KEEP_BLACK` (brief S1-54 Ch1a); the default is off.
     keep_black: ifpdf_render::KeepBlack,
-    /// `PDFE_STAND_HASHES`: файл строк хешей стороны (бриф S1-50, «Хеши стороны»).
+    /// `PDFE_STAND_HASHES`: the file of the side hash lines (brief S1-50, 'Side hashes').
     hashes: Option<Mutex<std::fs::File>>,
-    /// Память видов рендера по стандарту для `render_gs_mode` (бриф S1-50, «Повторный
-    /// рендер стенда»).
+    /// The kinds memory of the render by the standard for `render_gs_mode` (brief S1-50, 'Repeated
+    /// render of the stand').
     gates: Mutex<HashMap<GateKey, GsRules>>,
 }
 
 impl Pdfe {
-    /// Строка хешей стороны на рендер (`PDFE_STAND_HASHES`): ошибка записи — в stderr, рендер
-    /// не отменяет.
+    /// A side hash line per render (`PDFE_STAND_HASHES`): a write error — to stderr, it does not
+    /// cancel the render.
     fn write_hash(
         &self,
         input: &Input,
@@ -195,14 +201,15 @@ impl Pdfe {
                     eprintln!("PDFE_STAND_HASHES: {e}");
                 }
             }
-            Err(_) => eprintln!("PDFE_STAND_HASHES: файл недоступен"),
+            Err(_) => eprintln!("PDFE_STAND_HASHES: file unavailable"),
         }
     }
 }
 
 impl Pdfe {
-    /// Память видов рендера по стандарту: прежние ворота — любой вид ворот, кроме видов S1-50;
-    /// виды S1-50 в воротах — только с кодом gs ([`ifpdf_render::gs_mode_gate`]).
+    /// The kinds memory of the render by the standard: the former gate — any kind of gate except
+    /// the S1-50 kinds; the S1-50 kinds in the gate — only with a gs code
+    /// ([`ifpdf_render::gs_mode_gate`]).
     fn remember(&self, input: &Input, page: u32, recipe: &Recipe, by_standard: &ByStandard) {
         let mut rules = GsRules::default();
         for name in &by_standard.kinds {
@@ -217,7 +224,8 @@ impl Pdfe {
     }
 }
 
-/// Виды S1-50 со счётом > 0 — `имя:число` через запятую (все виды, в том числе без кода gs).
+/// The S1-50 kinds with a count > 0 — `name:number` separated by commas (all kinds, those without a
+/// gs code too).
 fn color_counts(spent: &ifpdf_render::Spent) -> String {
     ColorKind::ALL
         .into_iter()
@@ -260,8 +268,8 @@ impl Pdfe {
     }
 }
 
-/// Композит `tiffsep` (бриф S1-16, Р10, Р14): строки C, M, Y, K из пластин 8 бит и их
-/// эквивалентов. Без эквивалента у краски (только «черновик») или при 16 битах — нет.
+/// The `tiffsep` composite (brief S1-16, R10, R14): the rows C, M, Y, K from the 8-bit plates and
+/// their equivalents. Without an equivalent for a colourant (only 'draft') or at 16 bits — none.
 fn composite(plates: &Plates) -> Option<gsref::Composite> {
     let width = plates.width as usize;
     let mut planes = Vec::with_capacity(plates.planes.len());
@@ -298,7 +306,7 @@ fn failed(reason: &str, detail: impl Into<String>) -> Refusal {
     }
 }
 
-/// Маска «плавного цвета» рендера в виде `gsref`.
+/// The 'smooth colour' mask of the render in the form of `gsref`.
 fn smooth_of(mask: &SmoothMask) -> gsref::Smooth {
     let mut out = gsref::Smooth::new(mask.width, mask.height);
     for (i, source) in mask.sources.iter().enumerate() {
@@ -354,7 +362,7 @@ impl Side for Pdfe {
         let key = (input.sha256, page, recipe.key());
         let mut rules = self.take_gates(&key);
         if rules.is_none() {
-            // Записи нет (`--resume`): сначала рендер по стандарту — он её кладёт.
+            // No record (`--resume`): the render by the standard first — it puts the record.
             if let Err(e) = self.side(input, page, recipe, true, None) {
                 return Some(Err(e));
             }
@@ -370,8 +378,8 @@ impl Side for Pdfe {
         )
     }
 
-    /// Подгонка gs под формат (`research/25` §24) — по геометрии страницы рендера
-    /// (`Geometry::gs_media`): размер страницы P для эталона-двойника.
+    /// The gs fit to the format (`research/25` §24) — by the geometry of the render page
+    /// (`Geometry::gs_media`): the page size P for the twin reference.
     fn gs_media(&self, input: &Input, page: u32, recipe: &Recipe) -> Option<gsref::Media> {
         let bytes = std::fs::read(&input.path).ok()?;
         let doc = Document::open(Bytes::from(bytes), &Limits::default()).ok()?;
@@ -386,8 +394,8 @@ impl Side for Pdfe {
         gsref::Media::points(w, h)
     }
 
-    /// Размер растра по геометрии рендера — до gs (бриф S1-36, Р8 (а)): по нему стенд
-    /// выбирает кадр эталона и оценивает пик gs.
+    /// The raster size by the render geometry — before gs (brief S1-36, R8 (a)): by it the stand
+    /// chooses the frame of the reference and estimates the gs peak.
     fn page_pixels(&self, input: &Input, page: u32, recipe: &Recipe) -> Option<(u32, u32)> {
         let bytes = std::fs::read(&input.path).ok()?;
         let doc = Document::open(Bytes::from(bytes), &Limits::default()).ok()?;
@@ -452,18 +460,18 @@ impl Side for Pdfe {
         Some(self.stream(input, page, recipe, gs, repeat, sink))
     }
 
-    /// Откат правил S1-39 — в заголовок итогов и в `report.json` (ревью диффа посадки 1
-    /// S1-36, Ж2): продолжение `--resume` с другим откатом — ошибка.
+    /// The rollback of the S1-39 rules — into the header of the totals and into `report.json` (diff
+    /// review of part 1 S1-36, Zh2): continuing `--resume` with another rollback — an error.
     fn settings(&self) -> Vec<(String, String)> {
         let names = self.rollback.stand_names();
         let mut settings = match names.is_empty() {
             true => Vec::new(),
             false => vec![("rollback".into(), names.join(","))],
         };
-        // Бриф S1-50, посадка 1: `PDFE_STAND_BPC`.
+        // Brief S1-50, part 1: `PDFE_STAND_BPC`.
         let bpc = if self.bpc_off { "0" } else { "1" };
         settings.push(("bpc".into(), bpc.into()));
-        // Бриф S1-54 Ч1а: `PDFE_STAND_KEEP_BLACK`.
+        // Brief S1-54 Ch1a: `PDFE_STAND_KEEP_BLACK`.
         settings.push(("keep_black".into(), keep_black_name(self.keep_black).into()));
         settings
     }
@@ -480,14 +488,15 @@ fn page_box(page_box: PageBox) -> BoxKind {
 }
 
 impl Pdfe {
-    /// Запись памяти видов (забирается).
+    /// A record of the kinds memory (it is taken).
     fn take_gates(&self, key: &GateKey) -> Option<GsRules> {
         self.gates.lock().ok()?.remove(key)
     }
 
-    /// Рендер страницы по рецепту; `smooth` — вести маску «плавного цвета», `gs` — режим gs
-    /// повторного рендера (`Options::gs_mode` и набор видов), `None` — по стандарту: тогда
-    /// рендер кладёт память видов. Третье — счёт «по стандарту» ([`gate`]).
+    /// A render of a page by the recipe; `smooth` — keep the 'smooth colour' mask, `gs` — the gs
+    /// mode of the repeated render (`Options::gs_mode` and the set of kinds), `None` — by the
+    /// standard: then the render puts the kinds memory. The third is the count 'by the standard'
+    /// ([`gate`]).
     fn side(
         &self,
         input: &Input,
@@ -531,8 +540,8 @@ impl Pdfe {
         options.gs_mode = rules.old;
         options.color_gs = rules.kinds;
         options.rollback = self.rollback;
-        // Сравнение с gs — в настройке gs (бриф S1-50, посадка 1, «Инфраструктура» (б)),
-        // если `PDFE_STAND_BPC` не выключил компенсацию.
+        // The comparison with gs is in the gs set-up (brief S1-50, part 1, 'Infrastructure' (b)),
+        // if `PDFE_STAND_BPC` did not turn the compensation off.
         options.bpc = !self.bpc_off;
         options.keep_black = self.keep_black;
         options.unavailable = self.unavailable.clone();
@@ -569,8 +578,8 @@ impl Pdfe {
                         ink: ink(plane.samples),
                     })
                     .collect();
-                // `psdcmyk16`: свободные места — копии общего буфера, если в нём краска
-                // (безымянный канал без краски `gsref` пропускает).
+                // `psdcmyk16`: the free slots are copies of the shared buffer, if it holds a
+                // colourant (`gsref` skips an unnamed channel without a colourant).
                 if recipe.device == Device::Psdcmyk16
                     && let Some(shared) = plates.shared
                 {
@@ -655,8 +664,8 @@ impl Pdfe {
         options.gs_mode = rules.old;
         options.color_gs = rules.kinds;
         options.rollback = self.rollback;
-        // Сравнение с gs — в настройке gs (бриф S1-50, посадка 1, «Инфраструктура» (б)),
-        // если `PDFE_STAND_BPC` не выключил компенсацию.
+        // The comparison with gs is in the gs set-up (brief S1-50, part 1, 'Infrastructure' (b)),
+        // if `PDFE_STAND_BPC` did not turn the compensation off.
         options.bpc = !self.bpc_off;
         options.keep_black = self.keep_black;
         options.unavailable = self.unavailable.clone();
@@ -933,16 +942,16 @@ impl Flow<'_> {
     }
 }
 
-/// Ворота режима gs (S1-24; бриф S1-39, Р6): [`ifpdf_render::gs_mode_gate`] — обводки по
-/// стандарту (вид `stroke`), ошибки gs О1–О12 (бриф S1-30, Р4; О12 — бриф S1-40) и записи
-/// `pdf.by_standard` видов [`ifpdf_render::GS_MODE_RECORDS`]; прочие записи — нет. Записи
-/// `pdf.by_standard` компоновщика в [`ifpdf_render::GS_MODE_RECORDS`] не входят: его счёт
-/// берётся из `Spent`, не из записей.
+/// The gate of the gs mode (S1-24; brief S1-39, R6): [`ifpdf_render::gs_mode_gate`] — strokes by
+/// the standard (kind `stroke`), the gs errors O1–O12 (brief S1-30, R4; O12 — brief S1-40) and the
+/// records `pdf.by_standard` of the kinds [`ifpdf_render::GS_MODE_RECORDS`]; other records — no.
+/// The `pdf.by_standard` records of the compositor are not in [`ifpdf_render::GS_MODE_RECORDS`]:
+/// its count is taken from `Spent`, not from the records.
 fn gate(rendered: &ifpdf_render::Rendered) -> ByStandard {
     let (count, kinds) = ifpdf_render::gs_mode_gate(rendered);
-    // Подстановка невстроенного простого шрифта вне карты (бриф S1-41, Р6): заметки шрифта
-    // «… не встроен — подставлен F по флагам …» и «… по псевдониму gs …» — строка отчёта
-    // «текст подстановкой», ворот и итога не меняет.
+    // Substitution of a non-embedded simple font outside the map (brief S1-41, R6): the font notes
+    // '… is not embedded — F substituted by flags …' and '… by the gs alias …' — the report line
+    // 'text by substitution', it changes neither the gate nor the result.
     let substituted = rendered
         .warnings
         .iter()
@@ -952,8 +961,8 @@ fn gate(rendered: &ifpdf_render::Rendered) -> ByStandard {
                 && (w.text.contains(SUBSTITUTE_FLAGS) || w.text.contains(SUBSTITUTE_ALIAS))
         })
         .count() as u64;
-    // Подстановка невстроенного CID-шрифта (бриф S1-41, Р8): имена из заметок шрифта и байты
-    // того же TTF, которым рисовал движок, — для эталона-двойника.
+    // Substitution of a non-embedded CID font (brief S1-41, R8): the names from the font notes and
+    // the bytes of the same TTF that the engine drew with — for the twin reference.
     let suffix = format!(" is not embedded: {SUBSTITUTE_CJK}");
     let mut cid_fonts: Vec<String> = rendered
         .warnings
@@ -982,11 +991,11 @@ fn gate(rendered: &ifpdf_render::Rendered) -> ByStandard {
     }
 }
 
-/// Символьная подстановка невстроенных `Symbol` и `ZapfDingbats` (бриф S1-74, П2, Р2):
-/// заметка шрифта «шрифт /N не встроен — подставлен F … (класс 2)», F — файл
-/// `ifpdf_content::substitute::SYMBOLIC`. Имя карты — из той же таблицы, байты — из
-/// `ifpdf_font::fontmap::SYMBOLIC_FILES`; список без повторов, в порядке таблицы: от
-/// порядка зависит ключ двойника.
+/// The symbolic substitution of non-embedded `Symbol` and `ZapfDingbats` (brief S1-74, P2, R2): the
+/// font note 'font /N is not embedded — F substituted … (class 2)', F — a file of
+/// `ifpdf_content::substitute::SYMBOLIC`. The map name — from the same table, the bytes — from
+/// `ifpdf_font::fontmap::SYMBOLIC_FILES`; the list without repeats, in the order of the table: the
+/// key of the twin depends on the order.
 fn symbol_fonts(rendered: &ifpdf_render::Rendered) -> Vec<gsref::fonts::SymbolFont> {
     let tails: Vec<&str> = rendered
         .warnings
@@ -1007,8 +1016,8 @@ fn symbol_fonts(rendered: &ifpdf_render::Rendered) -> Vec<gsref::fonts::SymbolFo
         .collect()
 }
 
-/// Таблица символьной подстановки: файл и шрифт карты двойника (байты — один `Arc` на
-/// процесс).
+/// The table of the symbolic substitution: the file and the font of the twin's map (the bytes — one
+/// `Arc` per process).
 fn symbolic() -> &'static [(&'static str, gsref::fonts::SymbolFont)] {
     static TABLE: OnceLock<Vec<(&'static str, gsref::fonts::SymbolFont)>> = OnceLock::new();
     TABLE.get_or_init(|| {
@@ -1025,11 +1034,11 @@ fn symbolic() -> &'static [(&'static str, gsref::fonts::SymbolFont)] {
     })
 }
 
-/// Своя сторона полосами и проходами (бриф S1-36, шаг 12): потоковый рендер
-/// [`ifpdf_render::render_rows_masked`] по плану `limits.memory` (`--side-memory`), строки
-/// проходов собираются в пластины страницы — сверке с gs нужна вся страница. With
-/// `smooth_mask` the page is one pass (`pass_rows` above any page height; S1-75 P4c, "Whole
-/// path"): the whole path renders as before the mask went by passes.
+/// The own side by bands and passes (brief S1-36, step 12): the streaming render
+/// [`ifpdf_render::render_rows_masked`] by the plan `limits.memory` (`--side-memory`), the rows of
+/// the passes are collected into the plates of the page — the comparison with gs needs the whole
+/// page. With `smooth_mask` the page is one pass (`pass_rows` above any page height; S1-75 P4c,
+/// "Whole path"): the whole path renders as before the mask went by passes.
 fn render_assembled(
     doc: &Document,
     page: &ifpdf_model::Page<'_>,
@@ -1075,7 +1084,7 @@ fn render_assembled(
 }
 
 fn main() -> ExitCode {
-    // Откат правил S1-39 на стенде (Р6): неизвестное имя — ошибка запуска.
+    // The rollback of the S1-39 rules on the stand (R6): an unknown name — a start error.
     let rollback = match std::env::var("PDFE_STAND_ROLLBACK") {
         Ok(names) => match Rollback::from_stand(&names) {
             Ok(rollback) => rollback,
@@ -1086,52 +1095,52 @@ fn main() -> ExitCode {
         },
         Err(std::env::VarError::NotPresent) => Rollback::default(),
         Err(std::env::VarError::NotUnicode(_)) => {
-            eprintln!("PDFE_STAND_ROLLBACK: не UTF-8");
+            eprintln!("PDFE_STAND_ROLLBACK: not UTF-8");
             return ExitCode::from(2);
         }
     };
-    // Компенсация чёрной точки стороны (бриф S1-50, посадка 1): 0 или 1, умолчание 1.
+    // Black point compensation of the side (brief S1-50, part 1): 0 or 1, default 1.
     let bpc_off = match std::env::var("PDFE_STAND_BPC").as_deref() {
         Ok("0") => true,
         Ok("1") | Err(std::env::VarError::NotPresent) => false,
         Ok(other) => {
-            eprintln!("PDFE_STAND_BPC: «{other}» — ждали 0 или 1");
+            eprintln!("PDFE_STAND_BPC: '{other}' — expected 0 or 1");
             return ExitCode::from(2);
         }
         Err(std::env::VarError::NotUnicode(_)) => {
-            eprintln!("PDFE_STAND_BPC: не UTF-8");
+            eprintln!("PDFE_STAND_BPC: not UTF-8");
             return ExitCode::from(2);
         }
     };
     eprintln!(
-        "render_stand: компенсация чёрной точки (PDFE_STAND_BPC) — {}",
-        if bpc_off { "нет" } else { "да" }
+        "render_stand: black point compensation (PDFE_STAND_BPC) — {}",
+        if bpc_off { "нет" } else { "yes" }
     );
-    // «Сохранять чёрный» стороны (бриф S1-54 Ч1а): без ключа — выключено.
+    // 'Keep black' of the side (brief S1-54 Ch1a): without the key — off.
     let keep_black = match std::env::var("PDFE_STAND_KEEP_BLACK").as_deref() {
         Err(std::env::VarError::NotPresent) => ifpdf_render::KeepBlack::OFF,
         Ok(value) => match keep_black_of(value) {
             Some(keep) => keep,
             None => {
                 eprintln!(
-                    "PDFE_STAND_KEEP_BLACK: «{value}» — ждали одно из: {}",
+                    "PDFE_STAND_KEEP_BLACK: '{value}' — expected one of: {}",
                     KEEP_BLACK_MODES.map(|(name, _)| name).join(", ")
                 );
                 return ExitCode::from(2);
             }
         },
         Err(std::env::VarError::NotUnicode(_)) => {
-            eprintln!("PDFE_STAND_KEEP_BLACK: не UTF-8");
+            eprintln!("PDFE_STAND_KEEP_BLACK: not UTF-8");
             return ExitCode::from(2);
         }
     };
     eprintln!(
-        "render_stand: сохранять чёрный (PDFE_STAND_KEEP_BLACK) — {}",
+        "render_stand: keep black (PDFE_STAND_KEEP_BLACK) — {}",
         keep_black_name(keep_black)
     );
     let names = rollback.stand_names();
     eprintln!(
-        "render_stand: откат правил (PDFE_STAND_ROLLBACK) — {}",
+        "render_stand: rule rollback (PDFE_STAND_ROLLBACK) — {}",
         if names.is_empty() {
             "нет".to_string()
         } else {
@@ -1147,11 +1156,11 @@ fn main() -> ExitCode {
     };
     if !unavailable.is_empty() {
         eprintln!(
-            "render_stand: красок нет на устройстве (--unavailable) — {}",
+            "render_stand: colourants absent from the device (--unavailable) — {}",
             unavailable.len()
         );
     }
-    // Хеши стороны (бриф S1-50, «Хеши стороны»): файл дописывается.
+    // The side hashes (brief S1-50, 'Side hashes'): the file is appended to.
     let hashes = match std::env::var_os("PDFE_STAND_HASHES") {
         Some(path) => match std::fs::OpenOptions::new()
             .create(true)
@@ -1160,7 +1169,7 @@ fn main() -> ExitCode {
         {
             Ok(file) => {
                 eprintln!(
-                    "render_stand: хеши стороны (PDFE_STAND_HASHES) — {}",
+                    "render_stand: side hashes (PDFE_STAND_HASHES) — {}",
                     std::path::Path::new(&path).display()
                 );
                 Some(Mutex::new(file))
@@ -1183,18 +1192,18 @@ fn main() -> ExitCode {
     ExitCode::from(gsref::cli::main(&args, &[&side]))
 }
 
-/// Аргументы для `gsref` и краски `--unavailable`.
+/// The arguments for `gsref` and the colourants `--unavailable`.
 type Keys = (Vec<String>, Vec<Vec<u8>>);
 
-/// Ключ `--unavailable <hex>[,<hex>…]` из аргументов: остальные — для `gsref` (ключ
-/// псевдонимов `--alias` снят с эталоном — бриф S1-51, «Д1»).
+/// The key `--unavailable <hex>[,<hex>…]` from the arguments: the rest — for `gsref` (the alias key
+/// `--alias` is taken off with the reference — brief S1-51, 'D1').
 fn keys(args: Vec<String>) -> Result<Keys, String> {
     let mut rest = Vec::with_capacity(args.len());
     let mut unavailable = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--unavailable" {
-            let value = args.next().ok_or("нет значения <hex>[,<hex>…]")?;
+            let value = args.next().ok_or("no value for <hex>[,<hex>…]")?;
             for name in value.split(',') {
                 unavailable.push(hex(name)?);
             }
@@ -1207,19 +1216,19 @@ fn keys(args: Vec<String>) -> Result<Keys, String> {
 
 fn hex(text: &str) -> Result<Vec<u8>, String> {
     if !text.len().is_multiple_of(2) {
-        return Err(format!("{text}: нечётная длина"));
+        return Err(format!("{text}: odd length"));
     }
     (0..text.len())
         .step_by(2)
         .map(|at| {
             text.get(at..at + 2)
                 .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-                .ok_or_else(|| format!("{text}: не шестнадцатеричная запись"))
+                .ok_or_else(|| format!("{text}: not hexadecimal notation"))
         })
         .collect()
 }
 
-/// Modes of `PDFE_STAND_KEEP_BLACK` (brief S1-54 Ч1а, Ч1б): the value and the option.
+/// Modes of `PDFE_STAND_KEEP_BLACK` (brief S1-54 Ch1a, Ch1b): the value and the option.
 const KEEP_BLACK_MODES: [(&str, ifpdf_render::KeepBlack); 7] = [
     ("cmyk:Pure", keep_cmyk(ifpdf_render::KeepCmyk::Pure)),
     ("cmyk:KOnly", keep_cmyk(ifpdf_render::KeepCmyk::KOnly)),
@@ -1261,7 +1270,7 @@ const fn keep_cmyk(cmyk: ifpdf_render::KeepCmyk) -> ifpdf_render::KeepBlack {
     }
 }
 
-/// Значение `PDFE_STAND_KEEP_BLACK`.
+/// The value of `PDFE_STAND_KEEP_BLACK`.
 fn keep_black_of(value: &str) -> Option<ifpdf_render::KeepBlack> {
     KEEP_BLACK_MODES
         .iter()
@@ -1269,7 +1278,7 @@ fn keep_black_of(value: &str) -> Option<ifpdf_render::KeepBlack> {
         .map(|(_, keep)| *keep)
 }
 
-/// Имя режима для `settings()` и stderr: `off` или значение ключа.
+/// The mode name for `settings()` and stderr: `off` or the value of the key.
 fn keep_black_name(keep: ifpdf_render::KeepBlack) -> &'static str {
     KEEP_BLACK_MODES
         .iter()

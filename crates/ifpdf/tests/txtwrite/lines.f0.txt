@@ -1,0 +1,75 @@
+<page>
+<span bbox="72 92 134 92" font="Helvetica" size="12.0000">
+<char bbox="72 92 81 92" c="H"/>
+<char bbox="81 92 87 92" c="e"/>
+<char bbox="87 92 90 92" c="l"/>
+<char bbox="90 92 93 92" c="l"/>
+<char bbox="93 92 99 92" c="o"/>
+<char bbox="99 92 103 92" c=" "/>
+<char bbox="103 92 114 92" c="W"/>
+<char bbox="114 92 121 92" c="o"/>
+<char bbox="121 92 125 92" c="r"/>
+<char bbox="125 92 127 92" c="l"/>
+<char bbox="127 92 134 92" c="d"/>
+</span>
+<span bbox="72 112 135 112" font="Helvetica" size="12.0000">
+<char bbox="72 112 80 112" c="S"/>
+<char bbox="80 112 87 112" c="e"/>
+<char bbox="87 112 93 112" c="c"/>
+<char bbox="93 112 99 112" c="o"/>
+<char bbox="99 112 106 112" c="n"/>
+<char bbox="106 112 113 112" c="d"/>
+<char bbox="113 112 116 112" c=" "/>
+<char bbox="116 112 119 112" c="l"/>
+<char bbox="119 112 121 112" c="i"/>
+<char bbox="121 112 128 112" c="n"/>
+<char bbox="128 112 135 112" c="e"/>
+</span>
+<span bbox="72 152 92 152" font="Helvetica" size="12.0000">
+<char bbox="72 152 79 152" c="L"/>
+<char bbox="79 152 85 152" c="e"/>
+<char bbox="85 152 89 152" c="f"/>
+<char bbox="89 152 92 152" c="t"/>
+</span>
+<span bbox="300 152 328 152" font="Helvetica" size="12.0000">
+<char bbox="300 152 309 152" c="R"/>
+<char bbox="309 152 311 152" c="i"/>
+<char bbox="311 152 318 152" c="g"/>
+<char bbox="318 152 325 152" c="h"/>
+<char bbox="325 152 328 152" c="t"/>
+</span>
+<span bbox="72 172 97 172" font="Helvetica" size="12.0000">
+<char bbox="72 172 80 172" c="K"/>
+<char bbox="80 172 87 172" c="e"/>
+<char bbox="87 172 91 172" c="r"/>
+<char bbox="91 172 97 172" c="n"/>
+</span>
+<span bbox="133 172 156 172" font="Helvetica" size="12.0000">
+<char bbox="133 172 143 172" c="G"/>
+<char bbox="143 172 149 172" c="a"/>
+<char bbox="149 172 156 172" c="p"/>
+</span>
+<span bbox="72 192 136 192" font="Helvetica" size="12.0000">
+<char bbox="72 192 80 192" c="A"/>
+<char bbox="80 192 88 192" c="&amp;"/>
+<char bbox="88 192 96 192" c="B"/>
+<char bbox="96 192 103 192" c="&lt;"/>
+<char bbox="103 192 112 192" c="C"/>
+<char bbox="112 192 119 192" c="&gt;"/>
+<char bbox="119 192 123 192" c="&quot;"/>
+<char bbox="123 192 130 192" c="q"/>
+<char bbox="130 192 134 192" c="&quot;"/>
+<char bbox="134 192 136 192" c="&apos;"/>
+</span>
+<span bbox="72 232 107 232" font="Helvetica" size="24.0000">
+<char bbox="72 232 88 232" c="B"/>
+<char bbox="88 232 93 232" c="i"/>
+<char bbox="93 232 107 232" c="g"/>
+</span>
+<span bbox="72 292 97 292" font="Helvetica" size="12.0000">
+<char bbox="72 292 80 292" c="P"/>
+<char bbox="80 292 87 292" c="a"/>
+<char bbox="87 292 91 292" c="r"/>
+<char bbox="91 292 97 292" c="a"/>
+</span>
+</page>

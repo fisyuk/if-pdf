@@ -1,15 +1,15 @@
-//! A11 брифа S1-36 (Р8 (д)): большие координаты без gs. Одна и та же синтетика —
-//! заливка, обтравка, обводка, текст, изображение, шейдинг, группа — в начале страницы и
-//! со сдвигом на 2¹⁶ и 2²⁰ px (целое число пикселей; 9216 dpi — 128 px на pt, страница
-//! шириной сдвиг + 16 pt). Координаты, точные в f32 на сдвинутом месте (кратные 1/128 pt),
-//! — окна побайтно равны; с дробями (`cm` с дробным сдвигом и масштабом) — «сдвиг края на
-//! 1» (значение разного пикселя есть в окне 3 × 3 другого выхода, и наоборот — правило
-//! `gsref::arbiter`, `method/shiftcheck.py`) и «плавный сдвиг» (шейдинг: значение — между
-//! крайними окна 3 × 3 другого выхода, и наоборот), прочих нет; числа — в выводе. 8 и 16 бит, одна полоса и случайная высота полосы.
-//! «Плавный сдвиг» — не больше 1 уровня 8 бит (257 в 16 бит; решение координатора,
-//! посадка 3, скорость фазы Б, п. 4): поле цвета шейдинга сдвинуто на долю пикселя
-//! (точность f32 координат устройства на сдвинутом месте).
-//! `#[ignore]`: страница 2²⁰ px шириной — 1–2 ГБ растра.
+//! A11 of the S1-36 brief (R8 (d)): large coordinates without gs. One and the same synthetic —
+//! fill, clip, stroke, text, image, shading, group — at the page start and shifted by 2¹⁶ and 2²⁰
+//! px (an integer number of pixels; 9216 dpi — 128 px per pt, the page is shift + 16 pt wide).
+//! Coordinates exact in f32 at the shifted place (multiples of 1/128 pt) — the windows are
+//! byte-for-byte equal; with fractions (`cm` with a fractional shift and scale) — 'edge shift by 1'
+//! (the value of a different pixel is in the 3 × 3 window of the other output, and vice versa — the
+//! rule of `gsref::arbiter`, `method/shiftcheck.py`) and 'smooth shift' (a shading: the value is
+//! between the extremes of the 3 × 3 window of the other output, and vice versa), no others; the
+//! numbers are in the output. 8 and 16 bit, one band and a random band height. The 'smooth shift'
+//! is at most 1 level of 8 bit (257 in 16 bit; the coordinator's decision, part 3, the phase B
+//! speed, item 4): the shading colour field is shifted by a fraction of a pixel (the f32 precision
+//! of device coordinates at the shifted place). `#[ignore]`: a page 2²⁰ px wide — 1–2 GB of raster.
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test coords -- --ignored --nocapture
@@ -22,11 +22,11 @@ use ifpdf_render::{Bits, Options, Samples, render};
 
 const DPI: u32 = 9216;
 const PX: u32 = 128;
-/// Ширина и высота синтетики, pt.
+/// The width and height of the synthetic, pt.
 const W: u32 = 16;
 const H: u32 = 2;
 
-/// Синтетика в поле 16 × 2 pt; `prefix` — `cm` перед ней (дробный вариант).
+/// The synthetic in a 16 × 2 pt field; `prefix` — the `cm` before it (the fractional variant).
 fn content(shift_pt: u32, prefix: &str) -> String {
     format!(
         "1 0 0 1 {shift_pt} 0 cm {prefix} \
@@ -64,7 +64,7 @@ fn pdf(shift_pt: u32, prefix: &str) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Окно `x0..x0 + W·128` всех плоскостей: отсчёты в u16.
+/// The window `x0..x0 + W·128` of all planes: samples in u16.
 fn window(pdf: &[u8], x0: u32, bits: Bits, band_rows: u32) -> (u32, u32, Vec<Vec<u16>>) {
     let doc = open(pdf);
     let page = doc.page(1).unwrap().unwrap();
@@ -72,7 +72,7 @@ fn window(pdf: &[u8], x0: u32, bits: Bits, band_rows: u32) -> (u32, u32, Vec<Vec
     o.bits = bits;
     o.band_rows = band_rows;
     o.threads = 4;
-    let r = render(&doc, &page, &o).unwrap_or_else(|e| panic!("рендер: {e}"));
+    let r = render(&doc, &page, &o).unwrap_or_else(|e| panic!("render: {e}"));
     let (w, h) = (r.plates.width, r.plates.height);
     let ww = W * PX;
     let planes = r
@@ -94,12 +94,12 @@ fn window(pdf: &[u8], x0: u32, bits: Bits, band_rows: u32) -> (u32, u32, Vec<Vec
     (ww, h, planes)
 }
 
-/// Разные пиксели окон по классам: (разных, «сдвиг края на 1» — значение есть в окне
-/// 3 × 3 другого выхода и наоборот, «плавный сдвиг» — значение лежит между наименьшим и
-/// наибольшим окна 3 × 3 другого выхода и наоборот: поле цвета сдвинуто меньше чем на
-/// пиксель, прочие, наибольшая |Δ| «плавного сдвига»).
+/// Different pixels of the windows by class: (different ones, 'edge shift by 1' — the value is in
+/// the 3 × 3 window of the other output and vice versa, 'smooth shift' — the value lies between the
+/// smallest and the largest of the 3 × 3 window of the other output and vice versa: the colour
+/// field is shifted by less than a pixel, others, the largest |Δ| of the 'smooth shift').
 fn compare(a: &(u32, u32, Vec<Vec<u16>>), b: &(u32, u32, Vec<Vec<u16>>)) -> [u64; 5] {
-    assert_eq!((a.0, a.1, a.2.len()), (b.0, b.1, b.2.len()), "размер окна");
+    assert_eq!((a.0, a.1, a.2.len()), (b.0, b.1, b.2.len()), "window size");
     let (w, h) = (a.0 as i64, a.1 as i64);
     let mut count = [0u64; 5];
     for (pa, pb) in a.2.iter().zip(&b.2) {
@@ -132,7 +132,7 @@ fn compare(a: &(u32, u32, Vec<Vec<u16>>), b: &(u32, u32, Vec<Vec<u16>>)) -> [u64
                     count[4] = count[4].max(u64::from(va.abs_diff(vb)));
                 } else {
                     if count[3] < 12 {
-                        eprintln!("    прочее: x {x}, y {y}: {va} против {vb}");
+                        eprintln!("    other: x {x}, y {y}: {va} against {vb}");
                     }
                     count[3] += 1;
                 }
@@ -150,7 +150,7 @@ fn far_coordinates_draw_the_same() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(36u64);
     let random = 1 + (seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as u32;
-    eprintln!("зерно {seed}: случайная высота полосы {random}");
+    eprintln!("seed {seed}: random band height {random}");
     for (name, prefix) in [
         ("точные", ""),
         ("дробные", "1.0007 0.0003 -0.0002 0.9993 0.3001 0.1703 cm"),
@@ -162,9 +162,7 @@ fn far_coordinates_draw_the_same() {
                     let far = window(&pdf(shift / PX, prefix), shift, bits, band_rows);
                     let [differ, edge, smooth, other, delta] = compare(&origin, &far);
                     eprintln!(
-                        "{name}, {bits:?}, полоса {band_rows}, сдвиг {shift} px: разных {differ}, \
-                         «сдвиг края на 1» {edge}, «плавный сдвиг» {smooth} (|Δ| до {delta}), \
-                         прочих {other}"
+                        "{name}, {bits:?}, band {band_rows}, shift {shift} px: different {differ}, 'edge shift by 1' {edge}, 'smooth shift' {smooth} (|Δ| up to {delta}), others {other}"
                     );
                     if prefix.is_empty() {
                         assert_eq!(differ, 0, "{name} {bits:?} {band_rows} {shift}");

@@ -1,5 +1,6 @@
-//! К7 — вход (бриф S1-47, П4): командная строка gs без подкоманды, имя файла бинарника
-//! на поведение не влияет, своя версия, окружение gs читается всегда; подкоманда `info`.
+//! K7 — the entry (brief S1-47, P4): a gs command line without a subcommand, the binary file name
+//! does not affect behaviour, an own version, the gs environment is always read; the `info`
+//! subcommand.
 
 mod common;
 
@@ -18,15 +19,15 @@ fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-/// Папка теста с двухстраничным `two.pdf`.
+/// The test folder with the two-page `two.pdf`.
 fn two(name: &str) -> PathBuf {
     let d = dir(name);
     std::fs::write(d.join("two.pdf"), pdf(&["0 0 0 1 k 10 10 20 20 re f", ""])).unwrap();
     d
 }
 
-/// Запуск с одной переменной окружения gs: обе сняты, затем задана `var`
-/// (`common::call` их снимает и своей не даёт).
+/// A run with one gs environment variable: both removed, then `var` set
+/// (`common::call` removes them and gives none of its own).
 fn call_env(program: &Path, args: &[&str], cwd: &Path, var: (&str, &str)) -> Output {
     Command::new(program)
         .args(args)
@@ -35,15 +36,15 @@ fn call_env(program: &Path, args: &[&str], cwd: &Path, var: (&str, &str)) -> Out
         .env_remove("GS_DEVICE")
         .env(var.0, var.1)
         .output()
-        .expect("запуск бинарника")
+        .expect("binary run")
 }
 
-/// `[[bin]] name` манифеста равен константе `BIN`.
+/// The manifest's `[[bin]] name` equals the constant `BIN`.
 #[test]
 fn bin_name_is_constant() {
     let manifest =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
-            .expect("манифест");
+            .expect("manifest");
     let section = manifest.split("[[bin]]").nth(1).expect("[[bin]]");
     let name = section
         .lines()
@@ -53,7 +54,8 @@ fn bin_name_is_constant() {
     assert_eq!(bin().file_stem().and_then(|s| s.to_str()), Some(BIN));
 }
 
-/// К7 (а): командная строка gs — без подкоманды; без `-q` в stdout заставка и строки хода.
+/// K7 (a): the gs command line — without a subcommand; without `-q` the banner and progress lines
+/// in stdout.
 #[test]
 fn gs_line_without_subcommand() {
     let d = two("k7-line");
@@ -71,15 +73,15 @@ fn gs_line_without_subcommand() {
     );
 }
 
-/// К7 (б): символьная ссылка с именем `gs` и сам бинарник отвечают одинаково.
+/// K7 (b): a symbolic link named `gs` and the binary itself answer the same.
 #[cfg(unix)]
 #[test]
 fn file_name_does_not_matter() {
     let d = two("k7-link");
     let links = d.join("link");
-    std::fs::create_dir_all(&links).expect("папка ссылки");
+    std::fs::create_dir_all(&links).expect("link folder");
     let gs = links.join("gs");
-    std::os::unix::fs::symlink(bin(), &gs).expect("ссылка gs");
+    std::os::unix::fs::symlink(bin(), &gs).expect("gs link");
     let same = |a: &Output, b: &Output, what: &str| {
         assert_eq!(
             (a.status.code(), stdout(a), stderr(a)),
@@ -106,8 +108,8 @@ fn file_name_does_not_matter() {
     same(&ours, &call_env(&gs, &args, &d, var), "GS_DEVICE");
 }
 
-/// К7 (в): `--version` — своя версия строкой `BIN VERSION`; `-v` и заставка — `NAME
-/// VERSION`; номера gs и слова «Ghostscript» в них нет.
+/// K7 (v): `--version` — the own version as the line `BIN VERSION`; `-v` and the banner — `NAME
+/// VERSION`; there is no gs number and no word 'Ghostscript' in them.
 #[test]
 fn own_version() {
     let d = two("k7-version");
@@ -133,19 +135,19 @@ fn own_version() {
     }
 }
 
-/// Ширина первого изображения PAM `o.pam` в папке `d` после запуска `o`.
+/// Width of the first PAM image `o.pam` in the folder `d` after running `o`.
 fn pam_width(d: &Path, o: &Output) -> String {
     assert_eq!(o.status.code(), Some(0), "{}", stderr(o));
     let pam = std::fs::read(d.join("o.pam")).expect("o.pam");
-    std::fs::remove_file(d.join("o.pam")).expect("удалить o.pam");
+    std::fs::remove_file(d.join("o.pam")).expect("delete o.pam");
     String::from_utf8_lossy(&pam)
         .lines()
         .find_map(|l| l.strip_prefix("WIDTH ").map(str::to_owned))
         .expect("WIDTH")
 }
 
-/// К7 (г): окружение gs читается при любом имени и входе: `GS_DEVICE` — устройство;
-/// `GS_OPTIONS=-r300` действует как `-r300` в строке; двойная кавычка в нём — `env.quote`.
+/// K7 (g): the gs environment is read at any name and input: `GS_DEVICE` — the device;
+/// `GS_OPTIONS=-r300` acts as `-r300` in the line; a double quote in it — `env.quote`.
 #[test]
 fn environment_is_read() {
     let d = two("k7-env");
@@ -168,8 +170,8 @@ fn environment_is_read() {
     );
 }
 
-/// К7 (д): вход один. Без аргументов — справка; `info` — подкоманда, её аргументы — имена
-/// файлов; `gs` и `help` — имена входов, `-V` — незнакомый ключ.
+/// K7 (d): one entry. Without arguments — the help; `info` is a subcommand, its arguments are file
+/// names; `gs` and `help` are input names, `-V` is an unknown key.
 #[test]
 fn single_entry() {
     let d = two("k7-single");
@@ -177,7 +179,7 @@ fn single_entry() {
     let o = call(&bin(), &[], &d);
     assert_eq!(o.status.code(), Some(0));
     assert_eq!(stdout(&o), help());
-    // `info two.pdf` — JSON, как раньше: `info_prints_json`.
+    // `info two.pdf` — JSON, as before: `info_prints_json`.
     for a in ["-h", "--version"] {
         let o = call(&bin(), &["info", a], &d);
         assert_eq!(o.status.code(), Some(1), "info {a}");
@@ -187,8 +189,8 @@ fn single_entry() {
             "{e}"
         );
     }
-    // Старая форма с подкомандой `gs`: `gs` — первый вход, устройство после него не
-    // применяется (Р2), а устройство проверяется раньше входов (Р10).
+    // The old form with the subcommand `gs`: `gs` is the first input, the device after it is not
+    // applied (R2), and the device is checked before the inputs (R10).
     let o = call(&bin(), &["gs", "-q", "-sDEVICE=nullpage", "two.pdf"], &d);
     assert_eq!(o.status.code(), Some(1));
     let e = stderr(&o);
@@ -217,8 +219,8 @@ fn single_entry() {
     assert!(!stdout(&o).contains(TRADEMARK), "{}", stdout(&o));
 }
 
-/// Товарный знак — в справке, в заставке его нет; `-?` и `--help` печатают ту же справку,
-/// что `-h` (бриф, п. 5).
+/// The trademark is in the help, it is not in the banner; `-?` and `--help` print the same help
+/// as `-h` (brief, item 5).
 #[test]
 fn trademark_only_in_help() {
     let d = dir("k7-help");
@@ -237,7 +239,7 @@ fn trademark_only_in_help() {
     assert!(!stdout(&o).contains("Artifex"));
 }
 
-/// `info` — паспорт `ifpdf_info::info` в JSON; нет файла — код 1.
+/// `info` — the `ifpdf_info::info` passport in JSON; no file — code 1.
 #[test]
 fn info_prints_json() {
     let d = dir("info");

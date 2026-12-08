@@ -1,7 +1,7 @@
-//! Отношения сторожа PDF/X после `Guard::save` (бриф S1-53 П2б, «Проверки»): одна функция
-//! для тестов (`tests/guard.rs`) и стенда (`examples/guard_stand.rs`, через `#[path]`).
-//! Каждое отношение считается вторым путём — по входу, записи без сторожа и выходу, а не
-//! по коду `keep.rs`.
+//! The PDF/X guard relations after `Guard::save` (brief S1-53 P2b, 'Checks'): one function for the
+//! tests (`tests/guard.rs`) and the stand (`examples/guard_stand.rs`, via `#[path]`). Each relation
+//! is computed by a second path — from the input, the write without the guard and the output, not
+//! from the `keep.rs` code.
 #![allow(dead_code)]
 
 use std::collections::BTreeSet;
@@ -17,8 +17,9 @@ const XMP: &str = "http://ns.adobe.com/xap/1.0/";
 const PDFXID: &str = "http://www.npes.org/pdfx/ns/id/";
 const MIRROR: &str = "http://ns.adobe.com/pdfx/1.3/";
 
-/// Прогон сторожа: вход, запись без сторожа (те же параметры, до `Guard::save`), выход,
-/// дата ведения, вид правки (`None` — правок нет), снятые заявки и предупреждения.
+/// A guard run: the input, the write without the guard (the same parameters, before `Guard::save`),
+/// the output, the maintenance date, the edit kind (`None` — no edits), the removed claims and
+/// warnings.
 pub struct Run<'a> {
     pub input: &'a [u8],
     pub reference: &'a [u8],
@@ -29,7 +30,7 @@ pub struct Run<'a> {
     pub warnings: &'a [Note],
 }
 
-/// Что ведётся при заявках `claims` и правке `edit` (Т31, по частям; объединение).
+/// What is maintained with claims `claims` and edit `edit` (T31, by part; the union).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Columns {
     pub mod_date: bool,
@@ -55,7 +56,7 @@ pub fn open(bytes: &[u8]) -> Result<Document, String> {
         .map_err(|error| format!("не открывается: {error}"))
 }
 
-/// Распакованные байты и разбор пакета `/Metadata` каталога; нет — `None`.
+/// The decompressed bytes and parse of the catalog `/Metadata` packet; none — `None`.
 pub fn packet(doc: &Document) -> Result<Option<(Vec<u8>, Packet)>, String> {
     let Some(id) = doc.catalog().get(b"Metadata").and_then(Object::as_ref_id) else {
         return Ok(None);
@@ -74,7 +75,7 @@ pub fn packet(doc: &Document) -> Result<Option<(Vec<u8>, Packet)>, String> {
     Ok(Some((bytes, packet)))
 }
 
-/// Значение ключа `/Info` с разыменованием.
+/// The value of an `/Info` key with dereferencing.
 fn info_value(doc: &Document, key: &[u8]) -> Option<Object> {
     match doc.info()?.get(key)? {
         Object::Ref(id) => match doc.get(*id).ok()??.body.clone() {
@@ -97,7 +98,7 @@ fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
     }
 }
 
-/// Ведомая дата XMP: свойство столбца с непустым простым текстом.
+/// The maintained XMP date: a property of the column with a non-empty plain text.
 fn maintained(property: &Property, columns: Columns) -> bool {
     let wanted = property.uri == XMP
         && match property.name.as_str() {
@@ -108,7 +109,7 @@ fn maintained(property: &Property, columns: Columns) -> bool {
     wanted && matches!(&property.value, Value::Text(text) if !text.is_empty())
 }
 
-/// Свойства, которые снимает `drop_claim` заявки `claim` (Т35, по значению).
+/// The properties that `drop_claim` of claim `claim` removes (T35, by value).
 fn doomed<'p>(packet: &'p Packet, claim: &Claim) -> Vec<&'p Property> {
     let claimed = |property: &Property| {
         property.name == "GTS_PDFXVersion"
@@ -128,7 +129,7 @@ fn doomed<'p>(packet: &'p Packet, claim: &Claim) -> Vec<&'p Property> {
         .collect()
 }
 
-/// Сломано по Т34: новые правила с `error` и новые `unchecked` силы `Shall`.
+/// Broken by T34: new rules with `error` and new `unchecked` of strength `Shall`.
 pub fn broken(before: &Report, after: &Report) -> BTreeSet<&'static str> {
     let rules = SET.rules();
     let errors = |report: &Report| -> BTreeSet<&'static str> {
@@ -165,8 +166,8 @@ fn same_claim(a: &Claim, b: &Claim) -> bool {
     a.part == b.part && a.carrier == b.carrier
 }
 
-/// Номера объектов, которые (5) не сравнивает: `/Info`, потоки `/Metadata` (каталога и
-/// `/Type /Metadata`), `/Type /XRef`, `/Type /ObjStm`.
+/// The object numbers that (5) does not compare: `/Info`, the `/Metadata` streams (of the catalog
+/// and `/Type /Metadata`), `/Type /XRef`, `/Type /ObjStm`.
 fn skipped(doc: &Document, num: u32, id: ObjId) -> bool {
     let trailer = doc.store().trailer();
     let info = trailer.get(b"Info").and_then(Object::as_ref_id);
@@ -189,11 +190,11 @@ fn skipped(doc: &Document, num: u32, id: ObjId) -> bool {
     }
 }
 
-/// Нарушенные отношения (1)/(1′)–(5); пусто — всё выполнено.
+/// Violated relations (1)/(1′)–(5); empty means all hold.
 pub fn relations(run: &Run<'_>) -> Vec<String> {
     match check(run) {
         Ok(violated) => violated,
-        Err(error) => vec![format!("прогон отношений: {error}")],
+        Err(error) => vec![format!("relations run: {error}")],
     }
 }
 
@@ -211,13 +212,14 @@ fn check(run: &Run<'_>) -> Result<Vec<String>, String> {
         .identify(&output, &limits)
         .map_err(|error| error.to_string())?
         .claims;
-    // (1), (1′): снятая заявка сломана в записи без сторожа (Т34), её правила — в тексте
-    // `conform.dropped`; у оставшихся сломанного нет — по выходу: запись без сторожа не
-    // ведена, а сторож проверяет после ведения (случай 4).
+    // (1), (1′): the removed claim is broken in the record without the guard (T34), its rules are
+    // in the text of `conform.dropped`; the remaining claims have nothing broken. By the output:
+    // the record without the guard is not maintained, while the guard checks after maintenance
+    // (case 4).
     for claim in run.dropped {
         if !claims_in.iter().any(|known| same_claim(known, claim)) {
             out.push(format!(
-                "(1′) снята заявка {}, которой нет во входе",
+                "(1′) removed claim {} that is not in the input",
                 claim.part.name
             ));
         }
@@ -228,7 +230,7 @@ fn check(run: &Run<'_>) -> Result<Vec<String>, String> {
         if gone {
             if left {
                 out.push(format!(
-                    "(1′) заявка {} снята, но осталась",
+                    "(1′) claim {} is removed but remains",
                     claim.part.name
                 ));
             }
@@ -240,19 +242,19 @@ fn check(run: &Run<'_>) -> Result<Vec<String>, String> {
                 })
                 .collect();
             if notes.is_empty() {
-                out.push(format!("(1′) нет conform.dropped для {}", claim.part.name));
+                out.push(format!("(1′) no conform.dropped for {}", claim.part.name));
             }
             let rules = broken(&report(&input, claim)?, &report(&reference, claim)?);
             if rules.is_empty() {
                 out.push(format!(
-                    "(1′) заявка {} снята, а в записи без сторожа не сломана",
+                    "(1′) claim {} is removed, but it is not broken in the record without the guard",
                     claim.part.name
                 ));
             }
             for rule in rules {
                 if !notes.iter().any(|note| note.text.contains(rule)) {
                     out.push(format!(
-                        "(1′) {rule} заявки {} нет в conform.dropped",
+                        "(1′) {rule} of the claim {} is not in conform.dropped",
                         claim.part.name
                     ));
                 }
@@ -260,14 +262,14 @@ fn check(run: &Run<'_>) -> Result<Vec<String>, String> {
             continue;
         }
         if !left {
-            out.push(format!("(1) заявка {} пропала", claim.part.name));
+            out.push(format!("(1) claim {} is lost", claim.part.name));
         }
         let broken = broken(&report(&input, claim)?, &report(&output, claim)?);
         if !broken.is_empty() {
-            out.push(format!("(1) {}: сломано {broken:?}", claim.part.name));
+            out.push(format!("(1) {}: broken {broken:?}", claim.part.name));
         }
     }
-    // (2) даты `/Info`.
+    // (2) `/Info` dates.
     let columns = columns(&claims_in, run.edit);
     let stamp = run.date.pdf().map_err(|error| error.to_string())?;
     let before = info_value(&input, b"ModDate");
@@ -286,10 +288,10 @@ fn check(run: &Run<'_>) -> Result<Vec<String>, String> {
     if created(&output) != created(&input) {
         out.push("(2) /Info CreationDate изменён".to_string());
     }
-    // (2) даты XMP и (4) байты пакета.
+    // (2) XMP dates and (4) bytes of the packet.
     if let Some((bytes, before_packet)) = packet(&input)? {
         let Some((after_bytes, after)) = packet(&output)? else {
-            out.push("(4) у выхода нет пакета".to_string());
+            out.push("(4) the output has no packet".to_string());
             return Ok(out);
         };
         let xmp = run.date.xmp().map_err(|error| error.to_string())?;
@@ -313,7 +315,7 @@ fn check(run: &Run<'_>) -> Result<Vec<String>, String> {
             expected.splice(range, with);
         }
         if expected != after_bytes {
-            out.push("(4) байты пакета XMP не равны ожидаемым".to_string());
+            out.push("(4) the bytes of the XMP packet differ from the expected ones".to_string());
         }
         for name in ["CreateDate", "ModifyDate", "MetadataDate"] {
             let of = |packet: &Packet| -> Vec<Property> {
@@ -326,7 +328,7 @@ fn check(run: &Run<'_>) -> Result<Vec<String>, String> {
             };
             let (was, now) = (of(&before_packet), of(&after));
             if was.len() != now.len() {
-                out.push(format!("(2) xmp:{name}: число вхождений изменилось"));
+                out.push(format!("(2) xmp:{name}: the number of occurrences changed"));
                 continue;
             }
             for (was, now) in was.iter().zip(&now) {
@@ -338,7 +340,7 @@ fn check(run: &Run<'_>) -> Result<Vec<String>, String> {
                         _ => false,
                     };
                     if !same {
-                        out.push(format!("(2) xmp:{name} = {:?}, ждали d", now.value));
+                        out.push(format!("(2) xmp:{name} = {:?}, expected d", now.value));
                     }
                 } else if was.value != now.value {
                     out.push(format!("(2) xmp:{name} изменено: {:?}", now.value));
@@ -368,9 +370,9 @@ fn check(run: &Run<'_>) -> Result<Vec<String>, String> {
         (Some(_), None) => out.push("(3) у выхода нет /ID".to_string()),
         _ => {}
     }
-    // (5) прочие объекты — байты записи без сторожа.
+    // (5) other objects: the bytes of the record without the guard.
     let (Some(file_ref), Some(file_out)) = (reference.store().file(), output.store().file()) else {
-        return Err("нет исходника у записи".to_string());
+        return Err("the record has no source".to_string());
     };
     let ids = |file: &ifpdf_cos::File| -> BTreeSet<(u32, u16)> {
         file.index()
@@ -393,7 +395,7 @@ fn check(run: &Run<'_>) -> Result<Vec<String>, String> {
         let b = file_out.raw(id).map_err(|error| error.to_string())?;
         if a != b {
             out.push(format!(
-                "(5) объект {num} {generation} отличается от записи без сторожа"
+                "(5) object {num} {generation} differs from the record without the guard"
             ));
         }
     }

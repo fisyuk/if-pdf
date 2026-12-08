@@ -80,8 +80,8 @@ pub fn decompose(m: [i64; 4], res: impl Into<Resolution>, upem: u16) -> Scaled {
     };
     let em_cap = 72.0 * f64::from(upem.max(512));
 
-    // Мелкий масштаб: строки короче 64 растягиваются, разрешение — во столько же раз
-    // меньше. Множитель строки x идёт к первому столбцу, строки y — ко второму.
+    // Small scale: rows shorter than 64 are stretched, the resolution is as many times smaller. The
+    // multiplier of row x goes to the first column, that of row y to the second.
     let mut m = nondegenerate(m);
     let (mut row_x, mut row_y) = rows(&m);
     let (grow_x, grow_y) = if row_x < 64.0 || row_y < 64.0 {
@@ -98,9 +98,9 @@ pub fn decompose(m: [i64; 4], res: impl Into<Resolution>, upem: u16) -> Scaled {
     } else {
         (1.0, 1.0)
     };
-    // Разрешения (§4.3): при hx ≠ hy FreeType получает большее b по обеим осям, а строки
-    // m — множители ax = trunc(hx/b·65 536), ay = trunc(hy/b·65 536) через `FT_MulFix`;
-    // длины строк после этого не пересчитываются.
+    // Resolutions (§4.3): at hx ≠ hy FreeType gets the larger b on both axes, and the rows of m get
+    // the multipliers ax = trunc(hx/b·65 536), ay = trunc(hy/b·65 536) through `FT_MulFix`; the row
+    // lengths are not recomputed after that.
     let res = |h: f64, grow: f64| (h / grow) as i64;
     let (mut xr, mut yr) = if hx == hy {
         (res(hx, grow_x), res(hy, grow_y))
@@ -118,7 +118,7 @@ pub fn decompose(m: [i64; 4], res: impl Into<Resolution>, upem: u16) -> Scaled {
         (res(b, grow_x), res(b, grow_y))
     };
 
-    // Пределы размера в пунктах FreeType.
+    // FreeType's size limits in points.
     let mut size = (row_x / 65536.0).min(row_y / 65536.0);
     if size < 1.0 {
         size *= 1.016 / size;
@@ -137,7 +137,7 @@ pub fn decompose(m: [i64; 4], res: impl Into<Resolution>, upem: u16) -> Scaled {
         }
     }
 
-    // Остаток: матрица, делённая на размер, с поправкой на уменьшенное разрешение.
+    // The remainder: the matrix divided by the size, with a correction for the reduced resolution.
     let unit = (65536.0 / size * k) as i64;
     Scaled {
         size: (size * 64.0) as i64,
@@ -147,20 +147,20 @@ pub fn decompose(m: [i64; 4], res: impl Into<Resolution>, upem: u16) -> Scaled {
     }
 }
 
-/// `FT_MulFix` FreeType с 64-битным `FT_Long` (`FT_MulFix_64`,
-/// `include/freetype/internal/ftcalc.h` 2.15.0): a·b с заворотом (`MUL_INT64`), к нему
-/// 0x8000 и −1 у отрицательного (`ADD_INT64`), арифметический сдвиг на 16. В Rust на
-/// любой платформе (ревью S1-18, Н3): на LLP64 `FT_Long` 32-битный, и FreeType урезал бы
-/// входы и итог. На Linux и macOS — то же, что `FT_MulFix`, на любых входах.
+/// FreeType's `FT_MulFix` with a 64-bit `FT_Long` (`FT_MulFix_64`,
+/// `include/freetype/internal/ftcalc.h` 2.15.0): a·b with wraparound (`MUL_INT64`), plus 0x8000 and
+/// −1 for a negative one (`ADD_INT64`), an arithmetic shift by 16. In Rust on any platform (review
+/// S1-18, N3): on LLP64 `FT_Long` is 32-bit, and FreeType would truncate the inputs and the result.
+/// On Linux and macOS it is the same as `FT_MulFix`, on any inputs.
 pub(crate) fn mul_fix(a: i64, b: i64) -> i64 {
     let ab = a.wrapping_mul(b);
     ab.wrapping_add(0x8000 + (ab >> 63)) >> 16
 }
 
-/// `FT_Matrix_Multiply(a, b)` (`src/base/ftcalc.c` 2.15.0): b := a × b, порядок
-/// xx, xy, yx, yy, каждое — сумма двух [`mul_fix`] с заворотом (`ADD_LONG`); в Rust, а
-/// не через FreeType (ревью S1-18, Н3). Разложению при одном разрешении по обеим осям
-/// произведение не нужно (§4.3); функция остаётся сверкой с FreeType в тестах.
+/// `FT_Matrix_Multiply(a, b)` (`src/base/ftcalc.c` 2.15.0): b := a × b, the order xx, xy, yx, yy,
+/// each a sum of two [`mul_fix`] with wraparound (`ADD_LONG`); in Rust, not through FreeType
+/// (review S1-18, N3). The decomposition at one resolution on both axes does not need the product
+/// (§4.3); the function remains a check against FreeType in tests.
 #[cfg(test)]
 pub(crate) fn multiply(a: [i64; 4], b: [i64; 4]) -> [i64; 4] {
     let [axx, axy, ayx, ayy] = a;
@@ -183,8 +183,8 @@ pub fn llp64_size_overflow(scaled: &Scaled, upem: u16) -> bool {
     llp64_scale(scaled, upem).is_none()
 }
 
-/// Масштаб FreeType (16.16) при размере `scaled`; `None` — запрос, масштаб или элемент
-/// матрицы за 2³¹.
+/// FreeType scale (16.16) at the `scaled` size; `None` — the request, the scale or a matrix element
+/// is beyond 2³¹.
 fn llp64_scale(scaled: &Scaled, upem: u16) -> Option<i128> {
     let limit = i128::from(i32::MAX);
     let upem = i128::from(upem.max(1));

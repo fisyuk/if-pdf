@@ -1,7 +1,7 @@
-//! Downscale of the API (brief S1-78 П2б): К2 (own relation: the rule of decision 1 over
-//! the engine's own N = 1 plates, the composite by the writer from the reduced plates), К3
-//! (resolution pairs), К5 (passes and principle 5), К6 (sizes). К1j left this part by the
-//! coordinator's ruling, outcome (b): `review.md`, "Coordinator on К1j".
+//! Downscale of the API (brief S1-78 P2b): K2 (own relation: the rule of decision 1 over the
+//! engine's own N = 1 plates, the composite by the writer from the reduced plates), K3 (resolution
+//! pairs), K5 (passes and principle 5), K6 (sizes). K1j left this part by the coordinator's ruling,
+//! outcome (b): `review.md`, "Coordinator on K1j".
 mod util;
 
 use std::io::Cursor;
@@ -199,9 +199,9 @@ fn values(ink: Ink) -> Vec<u32> {
     }
 }
 
-/// К2: output at N = 2, 3, 8 equals the rule of decision 1 over the engine's own N = 1
-/// plates; the composite equals the writer's composite of those reduced plates. 8 bit:
-/// both pages, plates and composite; 16 bit: the CMYK page composite, the spot page plates.
+/// K2: output at N = 2, 3, 8 equals the rule of decision 1 over the engine's own N = 1 plates; the
+/// composite equals the writer's composite of those reduced plates. 8 bit: both pages, plates and
+/// composite; 16 bit: the CMYK page composite, the spot page plates.
 #[test]
 fn k2_own_relation() {
     for (label, pdf) in [("image", image_pdf()), ("spot", spot_pdf())] {
@@ -281,8 +281,8 @@ fn psd_resource(psd: &[u8], id: u16) -> Vec<u8> {
     }
 }
 
-/// К3: TIFF pairs (rx/N, ry/N); PSD 1005 = gs (measured, `measurements.md`, "П2б, brief
-/// author" and "П2б, brief review fix").
+/// K3: TIFF pairs (rx/N, ry/N); PSD 1005 = gs (measured, `measurements.md`, "P2b, brief author" and
+/// "P2b, brief review fix").
 #[test]
 fn k3_resolution_pairs() {
     let marked = util::pdf(&[util::page(
@@ -329,7 +329,7 @@ fn k3_resolution_pairs() {
     }
 }
 
-/// К5: N = 3, passes of 7 rows and the default plan give the same bytes; two runs too.
+/// K5: N = 3, passes of 7 rows and the default plan give the same bytes; two runs too.
 #[test]
 fn k5_passes_and_repeat() {
     let pdf = spot_pdf();
@@ -366,8 +366,8 @@ fn k5_passes_and_repeat() {
     }
 }
 
-/// К6: PSD sides are checked on the output, render checks on the render raster; a factor
-/// with r/N below 1 is refused before any file.
+/// K6: PSD sides are checked on the output, render checks on the render raster; a factor with r/N
+/// below 1 is refused before any file.
 #[test]
 fn k6_sizes() {
     let wide = util::pdf(&[util::page("0 0 600 1", "0 0 0 1 k 0 0 300 1 re f")]);

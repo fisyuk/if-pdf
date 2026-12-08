@@ -1,19 +1,19 @@
-//! A3: аннотации при печати против gs (бриф S1-21, Р2–Р4). Хеши — `tests/annots.tsv`
-//! (стенд — `tests/r11/harness.rs`).
+//! A3: annotations at printing against gs (brief S1-21, R2–R4). The hashes — `tests/annots.tsv`
+//! (the stand — `tests/r11/harness.rs`).
 //!
-//! Входы:
-//! - строки «Показ» и `/Annots` `crates/ifpdf-model/tests/common/annot_cases.rs`;
-//! - строки замера З2 (`docs/tasks/S1-21/method/z2.py`, `z2_view.py`) и З3
+//! Inputs:
+//! - the 'Show' and `/Annots` rows of `crates/ifpdf-model/tests/common/annot_cases.rs`;
+//! - the rows of measurement Z2 (`docs/tasks/S1-21/method/z2.py`, `z2_view.py`) and Z3
 //!   (`z3_synth.py`; `measurements.md`);
-//! - входы тестов аннотаций S1-8 `crates/ifpdf-preview/src/tests.rs`;
-//! - семейство АМ: `/Rect`, `/BBox`, `/Matrix` × `/Rotate`;
-//! - группа вида и включение компоновщика (`research/29` §1.9), плашки вида без
-//!   аннотаций (§1.11).
+//! - the inputs of the annotation tests of S1-8 `crates/ifpdf-preview/src/tests.rs`;
+//! - the AM family: `/Rect`, `/BBox`, `/Matrix` × `/Rotate`;
+//! - the appearance group and turning the compositor on (`research/29` §1.9), appearance spot
+//!   colourants without annotations (§1.11).
 //!
-//! Catches: a printed annotation raster ≠ gs (appearance choice, `/Rect`–`/BBox`–`/Matrix`
-//! fit, `/Rotate`, flags, appearance groups); axes: `normal`/`draft` — the draft path;
-//! `tiffsep`/`psdcmyk16` — 8- and 16-bit samples; 72 dpi, a case's own dpi only where a rule
-//! is not seen at 72 (`Case::at_dpi`) (S1-81-P6).
+//! Catches: a printed annotation raster ≠ gs (appearance choice, `/Rect`–`/BBox`–`/Matrix` fit,
+//! `/Rotate`, flags, appearance groups); axes: `normal`/`draft` — the draft path;
+//! `tiffsep`/`psdcmyk16` — 8- and 16-bit samples; 72 dpi, a case's own dpi only where a rule is not
+//! seen at 72 (`Case::at_dpi`) (S1-81-P6).
 
 mod common;
 #[path = "r11/harness.rs"]
@@ -25,23 +25,24 @@ use harness::{Case, Expect, case};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/annots.tsv");
 const HINT: &str =
-    "пересчёт: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test annots";
+    "recompute: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test annots";
 const TITLE: &str = "аннотации S1-21";
 
 const R11_PLUS: &str = "R11+ (S1-21)";
-/// Компоновщик в 16 битах — у соседа (S1-20).
-/// Часть текста `pdf.by_standard` счёта обводки S1-24 (`/SA` по умолчанию — `false`, табл.
-/// 52; gs ниже 150 dpi подгоняет сам).
+/// The compositor in 16 bits is in the neighbour (S1-20).
+/// Part of the text of `pdf.by_standard` of the S1-24 stroke count (`/SA` by default is `false`,
+/// Table 52; gs adjusts it itself below 150 dpi).
 const STROKE_SA: &str = "Table 52 /SA";
 const ILYA: &str = "Ilya";
 
-/// Пункты стандарта строк «по стандарту».
-const PRINT_FLAG: &str = "ISO 32000-1 табл. 165";
+/// The standard clauses of the 'by the standard' rows.
+const PRINT_FLAG: &str = "ISO 32000-1 Table 165";
 const OC: &str = "ISO 32000-1 §8.11.3.3";
-const LINK_BS: &str = "ISO 32000-1 табл. 173";
+const LINK_BS: &str = "ISO 32000-1 Table 173";
 
 const VIEW: &str = "0 1 0 0 k 0 0 100 100 re f";
-/// У `Link` вид — внутренний квадрат: рамка gs у края им не закрыта (З2).
+/// For a `Link` the appearance is an inner square: the gs border at the edge is not covered by it
+/// (Z2).
 const LINK_VIEW: &str = "0 1 0 0 k 10 10 80 80 re f";
 const R: &str = "/Rect [100 0 200 100]";
 const AP: &str = "/AP << /N 5 0 R >>";
@@ -49,8 +50,9 @@ const OCP: &str = "/OCProperties << /OCGs [10 0 R 11 0 R] /D << /OFF [11 0 R] >>
 const BBOX: &str = "/BBox [0 0 100 100]";
 const CONTENT: &str = "1 0 0 0 k 0 0 100 100 re f";
 
-/// Как `annotated` З2: страница 200 × 100, слева голубое содержимое, справа аннотация
-/// `<< /Type /Annot {annot} >>`; вид — объект 5 (`/BBox [0 0 100 100]`, пурпур).
+/// Like `annotated` of Z2: a 200 × 100 page, light blue content on the left, the annotation `<<
+/// /Type /Annot {annot} >>` on the right; the appearance is object 5 (`/BBox [0 0 100 100]`,
+/// magenta).
 #[derive(Default)]
 struct Page<'a> {
     annot: &'a str,
@@ -59,15 +61,15 @@ struct Page<'a> {
     page: &'a str,
     view: &'a str,
     view_dict: &'a str,
-    /// `/BBox` вида; `None` — `[0 0 100 100]`, пустая строка — без `/BBox`.
+    /// The `/BBox` of the appearance; `None` — `[0 0 100 100]`, an empty string — no `/BBox`.
     bbox: Option<&'a str>,
-    /// `/MediaBox`; пусто — `[0 0 200 100]`.
+    /// The `/MediaBox`; empty — `[0 0 200 100]`.
     media: &'a str,
-    /// Содержимое страницы; `None` — голубой квадрат слева.
+    /// The page content; `None` — a light blue square on the left.
     content: Option<&'a str>,
-    /// Тело `/Resources` страницы; пусто — ключа нет.
+    /// The body of the page `/Resources`; empty — no key.
     resources: &'a str,
-    /// Сверх: объекты 6…9, 12… .
+    /// Extra: objects 6…9, 12… .
     objects: Vec<(u32, String)>,
 }
 
@@ -126,8 +128,9 @@ impl Page<'_> {
     }
 }
 
-/// Вид аннотации с цепочкой из `n` форм внутри (объекты 100…99 + n): вид — `/X Do`,
-/// каждая форма цепочки — `/X Do` следующей, последняя — пурпур (`z2_forms.py`).
+/// An annotation appearance with a chain of `n` forms inside (objects 100…99 + n): the appearance
+/// is `/X Do`, each form of the chain is the `/X Do` of the next, the last is magenta
+/// (`z2_forms.py`).
 fn nested_view(n: u32) -> Vec<u8> {
     let objects = (0..n)
         .map(|k| {
@@ -160,7 +163,7 @@ fn annotated(annot: &str) -> Vec<u8> {
     .pdf()
 }
 
-/// Строки З2 (Р2).
+/// The Z2 rows (R2).
 fn z2_rows() -> Vec<Case> {
     let a = |keys: &str| annotated(&format!("{keys} {R} {AP}"));
     let link = |keys: &str| {
@@ -197,8 +200,8 @@ fn z2_rows() -> Vec<Case> {
                 ..Page::default()
             }),
         ),
-        // Пустой вид gs тоже не рисует: `pdf.by_standard` не нужен (ревью диффа части 1,
-        // п. 7).
+        // An empty appearance is not drawn by gs either: `pdf.by_standard` is not needed (diff
+        // review of part 1, item 7).
         case(
             "З2-oc_hidden_c_empty",
             with(Page {
@@ -208,8 +211,8 @@ fn z2_rows() -> Vec<Case> {
                 ..Page::default()
             }),
         ),
-        // Свой вид без `/AP` пуст по данным (Р3: `Link` толщиной 0): у скрытой слоем
-        // аннотации `pdf.by_standard` не нужен (ревью диффа части 2, Н1).
+        // An own appearance without `/AP` is empty by the data (R3: a `Link` of width 0): for an
+        // annotation hidden by a layer `pdf.by_standard` is not needed (diff review of part 2, N1).
         case(
             "З2-oc_hidden_own_empty",
             with(Page {
@@ -346,8 +349,8 @@ fn z2_rows() -> Vec<Case> {
         case("З2-printermark", a("/Subtype /PrinterMark /F 4")),
         case("З2-trapnet", a("/Subtype /TrapNet /F 4")),
         case("З2-unknown_subtype", a("/Subtype /Foo /F 4")),
-        // `/CA` в PDF 1.x не применяется (табл. 170, gs так же). Компоновщик `/CA`
-        // включает, как у gs (`research/27` §1), и в 16 битах (S1-30).
+        // `/CA` does not apply in PDF 1.x (Table 170, gs likewise). The compositor turns `/CA` on,
+        // as in gs (`research/27` §1), also in 16 bits (S1-30).
         case("З2-ca_17", a("/Subtype /Square /F 4 /CA 0.5")),
         case(
             "З2-ca_20",
@@ -381,7 +384,7 @@ fn z2_rows() -> Vec<Case> {
     ]
 }
 
-/// Строки З2 по Р4 (`method/z2_view.py`): числа, особые случаи, состояние.
+/// The Z2 rows by R4 (`method/z2_view.py`): numbers, special cases, state.
 fn z2_view_rows() -> Vec<Case> {
     let sq = |annot: &str| format!("/Subtype /Square /F 4 {annot}");
     let with = |page: Page<'_>| page.pdf();
@@ -486,8 +489,8 @@ fn z2_view_rows() -> Vec<Case> {
                 ..Page::default()
             }),
         ),
-        // М12: числа `/Rect` во float32 видны лишь у больших координат; край половины
-        // вида — 67 при float32 и 66,6 без него (`z2_view.py`, `rect_f32`).
+        // M12: the `/Rect` numbers in float32 are visible only at large coordinates; the
+        // half-appearance edge is 67 with float32 and 66.6 without it (`z2_view.py`, `rect_f32`).
         case(
             "З2в-rect_f32",
             with(Page {
@@ -498,8 +501,8 @@ fn z2_view_rows() -> Vec<Case> {
                 ..Page::default()
             }),
         ),
-        // М3 ревью диффа части 2: целые выше 2²⁴ во float32 не все; край половины вида —
-        // 67 при float32 и 66,5 без него (`z2_view.py`, `rect_int24`).
+        // M3 of the part 2 diff review: not all integers above 2²⁴ fit float32; the half-appearance
+        // edge is 67 with float32 and 66.5 without it (`z2_view.py`, `rect_int24`).
         case(
             "З2в-rect_int24",
             with(Page {
@@ -510,9 +513,9 @@ fn z2_view_rows() -> Vec<Case> {
                 ..Page::default()
             }),
         ),
-        // Правило масштаба (М2 ревью диффа части 2; `measurements.md`, «Правило масштаба»):
-        // xx·sx в double с записью во float32, а не xx·f32(sx). При 600 dpi левый край
-        // заливки — 680,25 пикс., по второму правилу — 679,75: пиксель 679 пуст у gs.
+        // The scale rule (M2 of the part 2 diff review; `measurements.md`, 'The scale rule'): xx·sx
+        // in double stored to float32, not xx·f32(sx). At 600 dpi the left edge of the fill is
+        // 680.25 px, by the second rule — 679.75: pixel 679 is empty in gs.
         case(
             "З2в-scale_rule",
             with(Page {
@@ -523,9 +526,9 @@ fn z2_view_rows() -> Vec<Case> {
             }),
         )
         .at_dpi(600),
-        // За пределом чтения gs (целое > 2³² − 1) — значение по стандарту, без float32:
-        // ширина `/Rect` 100, а не 0 (f32(2³² + 1) = f32(2³² + 101) = 2³²), починки
-        // «scale factor of zero» нет.
+        // Beyond the gs reading limit (an integer > 2³² − 1) — the value by the standard, without
+        // float32: the `/Rect` width is 100, not 0 (f32(2³² + 1) = f32(2³² + 101) = 2³²), there is
+        // no 'scale factor of zero' repair.
         case(
             "З2в-rect_beyond",
             with(Page {
@@ -534,7 +537,7 @@ fn z2_view_rows() -> Vec<Case> {
             }),
         )
         .expect(Expect::Own),
-        // Н4 ревью диффа части 2: вид + 511 форм gs рисует (`z2_forms.py`).
+        // N4 of the part 2 diff review: an appearance + 511 forms is drawn by gs (`z2_forms.py`).
         case("З2в-forms_511", nested_view(511)),
         case(
             "З2в-rot90_page",
@@ -579,10 +582,10 @@ fn z2_view_rows() -> Vec<Case> {
             }),
         )
         .complaint(),
-        // Линия вида — обводка: готова с S1-24 (её бриф, Р12). Без `/SA` ниже 150 dpi gs
-        // по правилу подгоняет её сам, стандарт — нет: счёт S1-24 и `pdf.by_standard`;
-        // пиксели при этом совпали с gs — «совпал» с объявленным предупреждением (решение
-        // координатора S1-24 по `stop.md` 410c38ba).
+        // The appearance line is a stroke: ready since S1-24 (its brief, R12). Without `/SA` below
+        // 150 dpi gs adjusts it itself by the rule, the standard does not: the S1-24 count and
+        // `pdf.by_standard`; the pixels matched gs meanwhile — 'matched' with the declared warning
+        // (the S1-24 coordinator's decision by `stop.md` 410c38ba).
         case(
             "З2в-state_width",
             with(Page {
@@ -605,12 +608,13 @@ fn z2_view_rows() -> Vec<Case> {
     ]
 }
 
-/// Строки З3 (`method/z3_synth.py`): подтипы без `/AP` и ветви Р3.
+/// The Z3 rows (`method/z3_synth.py`): subtypes without `/AP` and the R3 branches.
 fn z3_rows() -> Vec<Case> {
     const HELV: &str = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
     let dr = "/DR << /Font << /Helv 6 0 R >> >>";
     let da = "/DA (/Helv 12 Tf 0 g)";
-    // Без `/AP`: страница 200 × 100 белая, аннотация — объект 7, шрифт — 6, родитель — 8.
+    // Without `/AP`: a white 200 × 100 page, the annotation is object 7, the font — 6, the parent —
+    // 8.
     let page = |annot: &str, acroform: &str, parent: Option<&str>| {
         let fields = if parent.is_some() { "8 0 R" } else { "7 0 R" };
         let catalog = if acroform.is_empty() && parent.is_none() {
@@ -640,8 +644,8 @@ fn z3_rows() -> Vec<Case> {
     let wp = "/Subtype /Widget /Parent 8 0 R";
     let parent_tx = "<< /FT /Tx /T (p) /Kids [7 0 R] >>";
     let mut v = Vec::new();
-    // Подтипы: gs рисует свой вид — «R11+»; ничего не рисует — тоже «R11+» (ветвей
-    // «пусто» у них нет, Р3).
+    // Subtypes: gs draws its own appearance — 'R11+'; draws nothing — also 'R11+' (they have no
+    // 'empty' branches, R3).
     for (name, keys, complaint) in [
         ("text", "/Subtype /Text", false),
         ("link", "/Subtype /Link", false),
@@ -663,7 +667,7 @@ fn z3_rows() -> Vec<Case> {
         }
         v.push(c);
     }
-    // Ветви Р3: `Widget`.
+    // The R3 branches: `Widget`.
     v.extend([
         case(
             "З3-w_tx_da",
@@ -674,8 +678,8 @@ fn z3_rows() -> Vec<Case> {
             plain(&format!("{w} /FT /Tx {da} {dr}")),
         ),
         case("З3-w_tx_noda", plain(&format!("{w} /FT /Tx"))).expect(Expect::NotReady(R11_PLUS)),
-        // Шрифт `/DA` — ссылка на отсутствующий объект: не найден (ревью диффа части 2,
-        // Н2); gs чинит таблицу xref с сообщением.
+        // The `/DA` font is a reference to a missing object: not found (diff review of part 2, N2);
+        // gs repairs the xref table with a message.
         case(
             "З3-w_tx_da_font_broken",
             page(
@@ -704,9 +708,9 @@ fn z3_rows() -> Vec<Case> {
         .expect(Expect::NotReady(R11_PLUS)),
         case("З3-w_ch_da", page(&format!("{w} /FT /Ch {da}"), dr, None))
             .expect(Expect::NotReady(R11_PLUS)),
-        // С `/Parent` и найденным `/DA` gs пишет `circular reference`; без `/V` и цветов
-        // `/MK`, со шрифтом `/DA` вид пуст и по стандарту — не рисуется, `pdf.content`
-        // (ревью диффа части 2, п. 6; корпус — 96 страниц).
+        // With `/Parent` and a found `/DA` gs writes `circular reference`; without `/V` and the
+        // `/MK` colours, with the `/DA` font, the appearance is empty and by the standard is not
+        // drawn, `pdf.content` (diff review of part 2, item 6; corpus — 96 pages).
         case(
             "З3-w_parent_da_self",
             page(&format!("{wp} /FT /Tx {da}"), dr, Some(parent_tx)),
@@ -733,7 +737,8 @@ fn z3_rows() -> Vec<Case> {
         )
         .warns("pdf.content")
         .complaint(),
-        // Шрифт `/DA` — в `/DR` родителя, у `/AcroForm` `/DR` нет (§1.6.16: по цепочке).
+        // The `/DA` font is in the `/DR` of the parent, `/AcroForm` has no `/DR` (§1.6.16: along
+        // the chain).
         case(
             "З3-w_parent_dr_parent",
             page(
@@ -744,7 +749,7 @@ fn z3_rows() -> Vec<Case> {
         )
         .warns("pdf.content")
         .complaint(),
-        // Шрифт не найден, `/V` или цвета `/MK` у виджета — починка («Илья»).
+        // Font not found, `/V` or the `/MK` colours of the widget — a repair ('Ilya').
         case(
             "З3-w_parent_da_nofont",
             page(&format!("{wp} /FT /Tx {da}"), "", Some(parent_tx)),
@@ -767,7 +772,7 @@ fn z3_rows() -> Vec<Case> {
         )
         .expect(Expect::NotReady(ILYA))
         .complaint(),
-        // `/V` только у родителя: по стандарту значение поля, gs его не рисует — «R11+».
+        // `/V` only in the parent: by the standard the field value, gs does not draw it — 'R11+'.
         case(
             "З3-w_parent_v_parent",
             page(
@@ -794,7 +799,7 @@ fn z3_rows() -> Vec<Case> {
         )
         .expect(Expect::NotReady(R11_PLUS)),
     ]);
-    // Ветви Р3: `Link`.
+    // The R3 branches: `Link`.
     for (name, keys) in [
         ("link_bs_w0", "/BS << /W 0 >>"),
         ("link_border0", "/Border [0 0 0]"),
@@ -823,9 +828,9 @@ fn z3_rows() -> Vec<Case> {
     v
 }
 
-/// Входы тестов аннотаций S1-8 (`crates/ifpdf-preview/src/tests.rs`): после содержимого —
-/// серый цвет, синяя обводка, толщина 3, `cm` и незакрытый `q`; виды с поворотом в
-/// `/Matrix`, словарь состояний, `/CA`, `PrinterMark`.
+/// The inputs of the S1-8 annotation tests (`crates/ifpdf-preview/src/tests.rs`): after the content
+/// — a gray colour, a blue stroke, width 3, `cm` and an unclosed `q`; appearances with a rotation
+/// in `/Matrix`, a state dictionary, `/CA`, `PrinterMark`.
 fn s18_rows() -> Vec<Case> {
     const DIRTY: &str = "q 0.9 0.9 0.9 rg 0 0 200 200 re f Q 0 0 1 RG 3 w 0 0 1 rg 2 0 0 2 5 5 cm \
                          q 0 0 20 20 re f";
@@ -835,8 +840,8 @@ fn s18_rows() -> Vec<Case> {
     const TRANSLUCENT: &str =
         "/Subtype /Stamp /Rect [120 120 180 180] /F 4 /CA 0.5 /AP << /N 8 0 R >>";
     const MARK: &str = "/Subtype /PrinterMark /Rect [150 5 190 15] /F 4 /AP << /N 9 0 R >>";
-    // У `WIDGET` S1-8 нет `/T`: модель такой виджет не пропускает (gs его не рисует, с
-    // сообщением). С `/T` — тот же вход, который рисуется.
+    // The S1-8 `WIDGET` has no `/T`: the model does not let such a widget pass (gs does not draw
+    // it, with a message). With `/T` — the same input, which is drawn.
     let widget_t = WIDGET.replace("/FT /Btn", "/FT /Btn /T (w)");
     let source = |catalog: &str, page: &str, annots: &[&str]| {
         let list = annots
@@ -908,9 +913,9 @@ fn s18_rows() -> Vec<Case> {
     let stamp_oc = format!("{STAMP} /OC 10 0 R");
     let hidden = "/OCProperties << /OCGs [10 0 R] /D << /OFF [10 0 R] >> >>";
     let shown = "/OCProperties << /OCGs [10 0 R] /D << >> >>";
-    // Обводка в видах `STAMP` и `WIDGET` готова с S1-24 (её бриф, Р12), под компоновщиком
-    // (`/CA` включает его) — с шага 5в S1-20; компоновщик в 16 битах — у S1-20. Незакрытый
-    // `q` содержимого — жалоба gs.
+    // The stroke in the `STAMP` and `WIDGET` appearances is ready since S1-24 (its brief, R12),
+    // under the compositor (`/CA` turns it on) — since step 5v of S1-20; the compositor in 16 bits
+    // is in S1-20. The unclosed `q` of the content is a gs complaint.
     vec![
         case(
             "S18-printable",
@@ -952,9 +957,9 @@ fn s18_rows() -> Vec<Case> {
     ]
 }
 
-/// Семейство АМ (A3): `/Rect`, `/BBox`, `/Matrix` × `/Rotate` 90, 180, 270. Вид —
-/// несимметричный: пурпур по всему `BBox`, голубой квадрат в левом нижнем углу, жёлтая
-/// полоса сверху.
+/// The AM family (A3): `/Rect`, `/BBox`, `/Matrix` × `/Rotate` 90, 180, 270. The appearance is
+/// asymmetric: magenta over the whole `BBox`, a light blue square in the lower left corner, a
+/// yellow strip on top.
 fn am_rows() -> Vec<Case> {
     let view = |bbox: [f64; 4]| {
         let [x0, y0, x1, y1] = bbox;
@@ -1037,9 +1042,11 @@ fn am_rows() -> Vec<Case> {
     v
 }
 
-/// Группа вида (Р4, `research/29` §1.5, §1.9) и плашки вида без аннотаций (§1.11).
+/// The appearance group (R4, `research/29` §1.5, §1.9) and appearance spot colourants without
+/// annotations (§1.11).
 fn group_rows() -> Vec<Case> {
-    // Две заливки с `ca 0.5` внахлёст: у группы с выбиванием вторая не ложится на первую.
+    // Two fills with `ca 0.5` overlapping: with a knockout group the second does not lie on the
+    // first.
     let grouped = |group: &str| {
         Page {
             annot: &format!("/Subtype /Square /F 4 {R} {AP}"),
@@ -1052,16 +1059,17 @@ fn group_rows() -> Vec<Case> {
         }
         .pdf()
     };
-    // Вид из словаря состояний компоновщик не включает (§1.9: только поток `/AP /N`).
+    // An appearance from the state dictionary does not turn the compositor on (§1.9: only the `/AP
+    // /N` stream).
     let state_group = Page {
         annot: &format!("/Subtype /Square /F 4 {R} /AS /On /AP << /N << /On 5 0 R >> >>"),
         view_dict: "/Group << /S /Transparency >>",
         ..Page::default()
     }
     .pdf();
-    // Плашка `B` и `All` содержимого, плашка `A` вида: без аннотаций места `A` в ёмкости
-    // нет — у `psdcmyk16` нет и свободного места, которое красит `All` (§1.11, А50;
-    // `research/23` §1.4).
+    // Spot colourant `B` and `All` of the content, spot colourant `A` of the appearance: without
+    // annotations there is no place for `A` in the capacity — `psdcmyk16` has no free place that `All` paints either
+    // (§1.11, A50; `research/23` §1.4).
     let separation = |name: &str| {
         format!(
             "[/Separation /{name} /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
@@ -1084,10 +1092,10 @@ fn group_rows() -> Vec<Case> {
         ..Page::default()
     }
     .pdf();
-    // A view group without transparency in the resources does not turn the compositor on
-    // (§1.9; diff review of part 2, М1; measurement `z2_view.py`, `group_only`): in gs the page
-    // group `/CS /DeviceRGB` does not act, the view's K stays K. By the standard (S1-50 C9) the page group acts
-    // always: the row is a `KindRow` of kind `page_cs` (`r11/harness.rs`).
+    // A view group without transparency in the resources does not turn the compositor on (§1.9;
+    // diff review of part 2, M1; measurement `z2_view.py`, `group_only`): in gs the page group `/CS
+    // /DeviceRGB` does not act, the view's K stays K. By the standard (S1-50 C9) the page group
+    // acts always: the row is a `KindRow` of kind `page_cs` (`r11/harness.rs`).
     let group_only = Page {
         annot: &format!("/Subtype /Square /F 4 {R} {AP}"),
         page: "/Group << /S /Transparency /CS /DeviceRGB >>",
@@ -1107,14 +1115,14 @@ fn group_rows() -> Vec<Case> {
     ]
 }
 
-/// Строки «Показ» и `/Annots` модели: отказ — ошибка; печатная — «совпал» (неготовое
-/// «R11+» и починки — `NotReady`); непечатная — «совпал»; 3D без `Print` — по стандарту
-/// с двойником `Hidden`. Жалоба gs — по столбцу строки.
+/// The 'Show' and `/Annots` rows of the model: a refusal — an error; a printable one — 'matched'
+/// (the not-ready 'R11+' and repairs — `NotReady`); a non-printable one — 'matched'; 3D without
+/// `Print` — by the standard with the twin `Hidden`. The gs complaint — by the row column.
 fn model_rows() -> Vec<Case> {
     let mut all = model::annot_cases::annots();
     all.extend(model::annot_cases::printing());
     let mut cases = Vec::new();
-    // Строки «Отбор» (Р2) повторяют З2 — там их ожидания явные.
+    // The 'Selection' rows (R2) repeat Z2 — there their expectations are explicit.
     for row in all.into_iter().filter(|row| row.table != "Отбор") {
         let name = format!("модель-{}", row.name);
         let complained = ![model::cases::CLEAN, model::cases::UNMEASURED].contains(&row.gs);
@@ -1133,16 +1141,17 @@ fn model_rows() -> Vec<Case> {
         let standard = matches!(row.expect, model::Expect::Accept(codes) if codes
             .iter()
             .any(|(_, code)| *code == "pdf.by_standard"));
-        // `Highlight` включает компоновщик gs и непечатный (`research/27` §1); в 16 битах
-        // он ещё не готов.
+        // `Highlight` turns the gs compositor on even when non-printable (`research/27` §1); in 16
+        // bits it is not ready yet.
         c = if standard {
-            // Двойник — та же 3D с `Hidden`: замена той же длины, xref не сдвигается.
+            // The twin — the same 3D with `Hidden`: a replacement of the same length, the xref does
+            // not shift.
             let twin = String::from_utf8_lossy(&row.bytes)
                 .replace("/Subtype /3D /F 0", "/Subtype /3D /F 2")
                 .replace("/Subtype /3D /F 32", "/Subtype /3D /F 34");
             c.standard_as(PRINT_FLAG, twin.into_bytes())
         } else if printed && pending {
-            // Свой рисунок gs (рамка `Link`, вид без `/AP`) — «R11+».
+            // The gs own drawing (the `Link` border, an appearance without `/AP`) — 'R11+'.
             c.expect(Expect::NotReady(R11_PLUS))
         } else if beyond {
             c.expect(Expect::Own)
@@ -1157,9 +1166,9 @@ fn model_rows() -> Vec<Case> {
     cases
 }
 
-/// По модели у печатных аннотаций страницы 1: есть ли печатная, есть ли у какой-то
-/// неготовое «R11+» (`pending` или свой вид без `/AP`, кроме пустых ветвей Р3 — их
-/// здесь нет: у строк модели `Link` и `Widget` без `/AP` не пусты).
+/// By the model for the printable annotations of page 1: whether there is a printable one, whether
+/// any has a not-ready 'R11+' (`pending` or an own appearance without `/AP`, except the empty R3
+/// branches — there are none here: the `Link` and `Widget` model rows without `/AP` are not empty).
 fn selected(pdf: &[u8]) -> (bool, bool) {
     let Ok(doc) = ifpdf_model::Document::open(
         ifpdf_model::Bytes::from(pdf.to_vec()),
@@ -1195,39 +1204,40 @@ fn all() -> Vec<Case> {
     cases
 }
 
-/// Вид аннотации уровнем вложенности форм не считается (Н4 ревью диффа части 2): у gs вид
-/// с цепочкой из 511 форм рисуется, из 512 — `Unrecoverable error` (`z2_forms.py`), как
-/// цепочка из 511 и 512 форм в содержимом страницы (FACTS, замер S1-12 П1).
+/// The annotation appearance is not counted in the form nesting level (N4 of the part 2 diff
+/// review): in gs an appearance with a chain of 511 forms is drawn, with 512 — `Unrecoverable
+/// error` (`z2_forms.py`), like a chain of 511 and 512 forms in the page content (FACTS,
+/// measurement S1-12 P1).
 #[test]
 fn view_form_levels() {
     let limit = |n| {
-        let (_, codes) = harness::render_codes(&nested_view(n), false).expect("рендер");
+        let (_, codes) = harness::render_codes(&nested_view(n), false).expect("render");
         codes.contains(&"pdf.gs_limit")
     };
-    assert!(!limit(511), "вид + 511 форм — в пределах gs");
-    assert!(limit(512), "вид + 512 форм — предел gs");
+    assert!(!limit(511), "appearance + 511 forms — within the gs limit");
+    assert!(limit(512), "appearance + 512 forms — the gs limit");
 }
 
-/// «Совпал» с объявленным `pdf.by_standard` (`Case::match_counted`; решение координатора
-/// S1-24 по `stop.md` 410c38ba): ровно одно объявленное — да; объявленное, но не выданное, —
-/// ошибка; другое или лишнее — ошибка; без объявления — ни одного.
+/// 'Matched' with the declared `pdf.by_standard` (`Case::match_counted`; the S1-24 coordinator's
+/// decision by `stop.md` 410c38ba): exactly one declared — yes; declared but not issued — an error;
+/// another or an extra one — an error; without a declaration — none.
 #[test]
 fn match_counted_needs_exactly_declared_warning() {
-    let stroke = format!("по стандарту (ISO 32000-1 {STROKE_SA}; …), gs иначе: 1 обводка");
+    let stroke = format!("by the standard (ISO 32000-1 {STROKE_SA}; …), gs differs: 1 stroke");
     let other = "аннотация: Link с /BS — рамка по стандарту".to_string();
     let check = harness::standard_warnings;
     assert!(check(Some(STROKE_SA), std::slice::from_ref(&stroke)).is_ok());
-    assert!(check(Some(STROKE_SA), &[]).is_err(), "объявлено, не выдано");
+    assert!(check(Some(STROKE_SA), &[]).is_err(), "declared, not issued");
     assert!(
         check(Some(STROKE_SA), std::slice::from_ref(&other)).is_err(),
-        "другое"
+        "other"
     );
     assert!(
         check(Some(STROKE_SA), &[stroke.clone(), other]).is_err(),
-        "лишнее"
+        "extra"
     );
     assert!(check(None, &[]).is_ok());
-    assert!(check(None, &[stroke]).is_err(), "без объявления");
+    assert!(check(None, &[stroke]).is_err(), "without a declaration");
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! Копия графа одного вызова (Р3–Р5): проход 1 — обход и индексы, проход 2 — запись.
+//! The graph copy of one call (R3–R5): pass 1 — the walk and indices, pass 2 — the write.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -21,9 +21,9 @@ pub fn external(dict: &Dict) -> bool {
         .any(|key| dict.contains_key(key))
 }
 
-/// Поток с данными во внешнем файле не переносится (`Unsupported`): копия ссылалась бы
-/// на чужой файл. Общая проверка копий потоков, изменённых копий видов и содержимого
-/// формы.
+/// A stream with data in an external file is not transferred (`Unsupported`): the copy would refer
+/// to a foreign file. A shared check of stream copies, modified appearance copies and form XObject
+/// content.
 pub(crate) fn refuse_external(dict: &Dict, id: ObjId, what: &str) -> Result<(), Error> {
     if external(dict) {
         return Err(unsupported(
@@ -36,11 +36,12 @@ pub(crate) fn refuse_external(dict: &Dict, id: ObjId, what: &str) -> Result<(), 
     Ok(())
 }
 
-/// Форма без своих `/Resources` (вызов `Do`, `/G` мягкой маски — любая роль) при переносе
-/// формой (`Transfer::forms`) не переносится (`Unsupported` с номером формы): по стандарту
-/// она берёт ресурсы страницы (ISO 32000-2 §7.8.3; решение 2026-12-05) — после переноса
-/// это была бы страница-носитель, а не страница-источник (посадка Ц6 S1-50, Т5). Перенос
-/// страницей (`Transfer::pages`) и объектов — без отказа: ресурсы страницы копии те же.
+/// A form XObject without its own `/Resources` (a `Do` call, the `/G` of a soft mask — any role) is
+/// not transferred by the form transfer (`Transfer::forms`) (`Unsupported` with the form XObject
+/// number): by the standard it takes the page resources (ISO 32000-2 §7.8.3; decision 2026-12-05) —
+/// after the transfer that would be the carrier page, not the source page (part Ts6 of S1-50, T5).
+/// The page transfer (`Transfer::pages`) and the object transfer — without a refusal: the resources
+/// of the copy page are the same.
 pub(crate) fn refuse_bare_form(dict: &Dict, id: ObjId) -> Result<(), Error> {
     if dict.get(b"Subtype").and_then(Object::as_name) == Some(&b"Form"[..])
         && !dict.contains_key(b"Resources")
@@ -56,11 +57,11 @@ pub(crate) fn refuse_bare_form(dict: &Dict, id: ObjId) -> Result<(), Error> {
     Ok(())
 }
 
-/// Объект вызова в порядке индексов.
+/// The call objects in index order.
 enum Slot<'t> {
-    /// Копия объекта источника.
+    /// A copy of a source object.
     Source(Arc<Parsed>),
-    /// Синтетический объект; `None` — место занято, значение ещё не задано.
+    /// A synthetic object; `None` — the place is taken, the value not set yet.
     Synth(Option<Build<'t>>),
 }
 
@@ -103,7 +104,7 @@ pub struct Session<'t, 's> {
     pub(crate) refuse_bare_forms: bool,
 }
 
-/// Значение [`Session::extra`]: в терминах источника или построение при записи.
+/// The value of [`Session::extra`]: in source terms or built at write.
 enum Extra<'t> {
     Value(Object),
     Build(ExtraBuild<'t>),
@@ -112,7 +113,7 @@ enum Extra<'t> {
 /// A value built on write, when the numbers of all copies are known ([`Session::extra_build`]).
 pub type ExtraBuild<'t> = Box<dyn FnOnce(&mut Rewriter<'_>) -> Result<Object, Error> + 't>;
 
-/// План вызова `pages`: записи страниц, (аннотация, k), (узел поля или виджет, k).
+/// The `pages` call plan: page entries, (annotation, k), (field node or widget, k).
 #[derive(Default)]
 pub(crate) struct Planned {
     pub(crate) pages: BTreeSet<usize>,
@@ -120,14 +121,14 @@ pub(crate) struct Planned {
     pub(crate) fields: BTreeSet<(ObjId, usize)>,
 }
 
-/// Копии вызова `pages` по индексам.
+/// The copies of the `pages` call by indices.
 #[derive(Default)]
 pub(crate) struct CallCopies {
-    /// Запись страницы источника → индексы копий по порядку k.
+    /// A source page entry → the copy indices in the order of k.
     pub(crate) pages: BTreeMap<usize, Vec<u32>>,
-    /// (аннотация, k) → первая копия.
+    /// (annotation, k) → the first copy.
     pub(crate) annots: BTreeMap<(ObjId, usize), u32>,
-    /// (виджет или узел поля, k) → копия.
+    /// (widget or field node, k) → copy.
     pub(crate) fields: BTreeMap<(ObjId, usize), u32>,
 }
 
@@ -153,7 +154,7 @@ pub struct Done {
 
 #[cfg(test)]
 thread_local! {
-    /// Паника обхода на объекте с этим индексом (A2 «откат»).
+    /// A walk panic at the object with this index (A2 'rollback').
     pub(crate) static PANIC_AT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
@@ -382,7 +383,7 @@ impl<'t, 's> Session<'t, 's> {
             }
             #[cfg(test)]
             if PANIC_AT.with(std::cell::Cell::get) == Some(self.slots.len()) {
-                panic!("крючок теста: паника обхода");
+                panic!("test hook: panic of the walk");
             }
             let index = self.next_index()?;
             self.slots.push(Slot::Source(parsed));
@@ -454,8 +455,8 @@ impl<'t, 's> Session<'t, 's> {
             named_dests: 0,
             used: BTreeSet::new(),
         };
-        // Слои: вклад источника в терминах цели — один раз; новый `/OCProperties` —
-        // на своё место.
+        // Layers: the source contribution in target terms — once; the new `/OCProperties` — into
+        // its place.
         let mut contribution = None;
         let mut extend = None;
         if let Some(plan) = layers {
@@ -574,7 +575,7 @@ impl Done {
     }
 }
 
-/// Ссылки значения в порядке значения (ключи словаря — в порядке файла).
+/// The references of a value in value order (dictionary keys — in file order).
 pub(crate) fn collect(object: &Object, out: &mut Vec<ObjId>) {
     match object {
         Object::Ref(id) => out.push(*id),
@@ -584,9 +585,9 @@ pub(crate) fn collect(object: &Object, out: &mut Vec<ObjId>) {
     }
 }
 
-/// Версия для цели (С1): наибольшая настоящая (1.0–1.7, 2.0) не выше версии
-/// источника. Заголовок вне списка (`%PDF-3.2` в корпусе) в выход не переходит: запись
-/// с таким заголовком отказывает проверкой (`pdf.header`).
+/// The version for the target (S1): the greatest genuine one (1.0–1.7, 2.0) not above the source
+/// version. A header outside the list (`%PDF-3.2` in the corpus) does not pass into the output: a
+/// write with such a header is refused by a check (`pdf.header`).
 fn known(version: Version) -> Version {
     match (version.major, version.minor) {
         (1, 0..=7) | (2, 0) => version,
@@ -596,7 +597,8 @@ fn known(version: Version) -> Version {
     }
 }
 
-/// Ссылки словаря потока без `/Length`: длину пишет запись (Р3).
+/// The references of a stream dictionary without `/Length`: the length is written by the write
+/// (R3).
 fn collect_stream_dict(dict: &Dict, out: &mut Vec<ObjId>) {
     for (key, item) in dict.iter() {
         if key.as_bytes() != b"Length" {
@@ -626,9 +628,9 @@ pub struct Rewriter<'r> {
     used: BTreeSet<ObjId>,
 }
 
-/// Копии страниц, аннотаций и узлов полей: реестр и вызов (S1-35).
+/// The copies of pages, annotations and field nodes: the registry and the call (S1-35).
 struct Links<'r> {
-    /// Режим `pages`: множество Р4.
+    /// The `pages` mode: the R4 set.
     members: Option<&'r Members>,
     page_ids: Option<&'r BTreeMap<ObjId, usize>>,
     reg_pages: &'r BTreeMap<usize, Vec<ObjId>>,

@@ -1,11 +1,11 @@
-//! Текст на устройстве (бриф S1-18, Р5, Р8–Р11; `docs/research/25_gs_text_rules.md`):
-//! глиф FreeType по FAPI — битмап в целом начале (§3, §6–§7) или контур §8 с заливкой
-//! «центр»; режимы `Tr` 0, 3, 4, 7 и текстовая обтравка (§11); Type 3 — обрезка рамкой
-//! кэша `d1` (§14); отказы шрифтов — список после прохода (Р11).
+//! Text on the device (brief S1-18, R5, R8–R11; `docs/research/25_gs_text_rules.md`): a FreeType
+//! glyph by FAPI — a bitmap at an integer origin (§3, §6–§7) or an outline of §8 with the 'centre'
+//! fill; the modes `Tr` 0, 3, 4, 7 and text clipping (§11); Type 3 — clipping by the `d1` cache
+//! frame (§14); font refusals — a list after the pass (R11).
 //!
-//! Цвет — переводом S1-15 (`Converter::paint(…, Op::Fill)`), как у путей: своего пути
-//! покраски у текста нет. Регистрация плашек — по `cs`/`CS`, как у путей: у текста она
-//! не своя (строка очереди R7–R9).
+//! The colour — by the S1-15 conversion (`Converter::paint(…, Op::Fill)`), as for paths: text has
+//! no painting path of its own. The registration of spot colourants — by `cs`/`CS`, as for paths:
+//! for text it is not its own (queue line R7–R9).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -20,65 +20,69 @@ use super::compose::Look;
 use crate::census::Refused;
 use crate::{Error, SUBSTITUTE_CJK, SUBSTITUTE_CJK_BLANK};
 
-/// Матрица пути в пикселях устройства: точки приходят уже в устройстве.
+/// The path matrix in device pixels: the points already come in the device.
 const DEVICE: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
-/// Оценка сверху байтов пути устройства на сегмент глифа текстовой обтравки (ревью
-/// диффа шага 4, Н1): элемент пути — до трёх точек `f64` и метка, 56 байт; запас ×2 —
-/// рост `Vec` элементов подпутя.
+/// An upper estimate of the bytes of a device path per glyph segment of text clipping (diff review
+/// of step 4, N1): a path element — up to three `f64` points and a tag, 56 bytes; a ×2 reserve —
+/// the growth of the `Vec` of subpath elements.
 const CLIP_SEGMENT: u64 = 2 * (3 * 16 + 8);
 
-/// Добавка к [`CLIP_SEGMENT`] на каждый `Move` (короткое повторное ревью, Н1): подпуть
-/// (48 байт, запас ×2 — рост `Vec` подпутей) и первый буфер его элементов (4 × 56).
-/// Глиф из одноточечных контуров — один `Move` на сегмент.
+/// An addition to [`CLIP_SEGMENT`] for each `Move` (the short repeat review, N1): a subpath (48
+/// bytes, ×2 reserve — the growth of the `Vec` of subpaths) and the first buffer of its elements (4
+/// × 56). A glyph of single-point contours — one `Move` per segment.
 const CLIP_MOVE: u64 = 2 * 48 + 4 * 56;
 
-/// Глиф Type 3 на время его области (§14): целое начало, неокруглённое начало и
-/// обрезка рамкой кэша `d1`.
+/// A Type 3 glyph for the time of its region (§14): the integer origin, the unrounded origin and
+/// the clip by the `d1` cache frame.
 struct Type3Frame {
-    /// Целое начало (ox, oy) и неокруглённое в пикселях — у известной позиции.
+    /// The integer origin (ox, oy) and the unrounded one in pixels — for a known position.
     origin: Option<([i32; 2], [f64; 2])>,
-    /// Обрезка рисунка глифа: рамка кэша или обтравка рамкой `d1` (кэш отказал).
+    /// Clipping of the glyph drawing: the cache frame or the clip by the `d1` frame (the cache
+    /// refused).
     cut: Option<Arc<Area>>,
-    /// Компоновщик, глиф в кэше (`d1`, кэш не отказал): заливки глифа копятся и
-    /// наносятся одним объектом — объединением в конце глифа (замер S1-20, шаг 5б, Т2).
+    /// The compositor, a glyph in the cache (`d1`, the cache did not refuse): the glyph fills are
+    /// accumulated and painted as one object — the union at the end of the glyph (measurement
+    /// S1-20, step 5b, T2).
     collect: Option<Collect>,
-    /// Глиф `d1` в кэше (`would_cache`, с компоновщиком и без): его обводка — часть формы
-    /// глифа и красится цветом заливки текста с флагом `op` (ISO 32000-1 табл. 113; замер
-    /// S1-34 Ш0.2). При отказе кэша gs красит обводку цветом обводки — так и остаётся.
+    /// A `d1` glyph in the cache (`would_cache`, with and without the compositor): its stroke is
+    /// part of the glyph shape and is painted with the fill colour of the text with the flag `op`
+    /// (ISO 32000-1 Table 113; measurement S1-34 Sh0.2). When the cache refuses, gs paints the
+    /// stroke with the stroke colour — it stays so.
     cached: bool,
 }
 
-/// Заливки глифа Type 3 с кэшем до его конца и вид первой из них.
+/// The fills of a Type 3 glyph with a cache until its end, and the kind of the first of them.
 #[derive(Default)]
 struct Collect {
     parts: Vec<Runs>,
     look: Option<Look>,
-    /// Глубина стека компоновщика у `d1`: копятся только заливки этого уровня (группа
-    /// или маска внутри глифа — свой уровень; ревью диффа шагов 5а и 5б, п. 9).
+    /// The compositor stack depth at `d1`: only the fills of this level are accumulated (a group or
+    /// mask inside a glyph is its own level; diff review of steps 5a and 5b, item 9).
     depth: usize,
 }
 
-/// Через сколько частей заливки глифа сливаются в одну (ревью диффа шагов 5а и 5б,
-/// п. 3): размер объединения ограничен рамкой кэша, число частей — этим порогом.
+/// After how many parts the glyph fills are merged into one (diff review of steps 5a and 5b, item
+/// 3): the size of the union is bounded by the cache frame, the number of parts — by this
+/// threshold.
 const MERGE_PARTS: usize = 256;
 
-/// Со сколькими предыдущими глифами показа сверяется перекрытие в режимах 1, 2, 5, 6 под
-/// компоновщиком (запись `pdf.by_standard`; память и работа — ограничены).
+/// With how many previous glyphs of a showing the overlap is checked in modes 1, 2, 5, 6 under the
+/// compositor (a `pdf.by_standard` record; memory and work are bounded).
 const OVERLAP_GLYPHS: usize = 64;
 
-/// Какое перекрытие глифов показа сверять ([`Device::text_glyphs_may_differ`]).
+/// Which glyph overlap of a showing to check ([`Device::text_glyphs_may_differ`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Watch {
     Off,
-    /// Любое: глифы составляются друг с другом.
+    /// Any: the glyphs are composed with each other.
     Any,
-    /// Заливка глифа поверх обводки предыдущего (разная краска).
+    /// The fill of a glyph over the stroke of the previous one (a different colourant).
     FillOverStroke,
 }
 
-/// Глиф показа для сверки перекрытий: рамка, заливка, обводка и их байты (в
-/// [`Device::memory_now`] через [`Text::held`]; ревью диффа шага 5г, п. 1).
+/// A showing glyph for the overlap check: the frame, the fill, the stroke and their bytes (in
+/// [`Device::memory_now`] through [`Text::held`]; diff review of step 5g, item 1).
 pub(super) struct Seen {
     bounds: PixelRect,
     fill: Runs,
@@ -86,35 +90,37 @@ pub(super) struct Seen {
     bytes: u64,
 }
 
-/// Покраска путей глифов показа в режимах 1, 2, 5, 6 под компоновщиком: цвет заливки
-/// (режимы 2, 6) и обводки (`true` — красить, `false` — только память распознавателя), их
-/// OPM 1, перо пути глифа.
+/// The painting of glyph paths of a showing in modes 1, 2, 5, 6 under the compositor: the colour of
+/// the fill (modes 2, 6) and of the stroke (`true` — paint, `false` — only the recognizer memory),
+/// their OPM 1, the pen of the glyph path.
 struct Outlines<'p> {
     fill: Option<(ifpdf_color::Ink, bool)>,
     stroke: Option<(ifpdf_color::Ink, bool, bool)>,
-    /// Узор-шейдинг заливки и обводки (бриф S1-73 П2, Т4) и рамка раскладки `R` показа (по
-    /// стандарту — глиф объектом; в режиме gs показ — один объект, `None`).
+    /// The shading pattern of the fill and stroke (brief S1-73 P2, T4) and the layout frame `R` of
+    /// the showing (by the standard — a glyph as an object; in the gs mode a showing is one object,
+    /// `None`).
     fill_shading: Option<Shaded<'p>>,
     stroke_shading: Option<Shaded<'p>>,
-    /// Режимы 2 и 6: заливка и обводка — один объект (ISO 32000-1 §11.7.4.4).
+    /// Modes 2 and 6: the fill and the stroke are one object (ISO 32000-1 §11.7.4.4).
     both: bool,
     pen_matrix: [f32; 6],
     pen: super::stroke::Pen,
 }
 
-/// Узор-шейдинг пути глифа под компоновщиком и рамка раскладки `R` (`None` — рамка
-/// области).
+/// The shading pattern of a glyph path under the compositor and the layout frame `R` (`None` — the
+/// area frame).
 type Shaded<'p> = (Arc<ifpdf_content::PatternRef<'p>>, Option<PixelRect>);
 
 impl Collect {
-    /// Часть в объединение; набралось [`MERGE_PARTS`] — части отдаются на слияние.
+    /// A part into the union; [`MERGE_PARTS`] gathered — the parts are handed to the merge.
     fn add(&mut self, runs: Runs) -> Option<Vec<Runs>> {
         self.parts.push(runs);
         (self.parts.len() >= MERGE_PARTS).then(|| std::mem::take(&mut self.parts))
     }
 }
 
-/// Цена [`union`]: обход битмапа общей рамки (пиксели рамки и отрезков) и его байты.
+/// The cost of [`union`]: the walk of the bitmap of the common frame (the pixels of the frame and
+/// segments) and its bytes.
 fn union_cost(parts: &[Runs]) -> (u64, u64) {
     let bounds: Vec<PixelRect> = parts.iter().filter_map(Runs::bounds).collect();
     let (Some(x0), Some(y0), Some(x1), Some(y1)) = (
@@ -134,8 +140,8 @@ fn union_cost(parts: &[Runs]) -> (u64, u64) {
     )
 }
 
-/// Объединение множеств `parts` (через битмап их общей рамки). Цена — [`union_cost`]:
-/// звать через [`Device::union_counted`].
+/// The union of the sets `parts` (through the bitmap of their common frame). The cost —
+/// [`union_cost`]: call it through [`Device::union_counted`].
 fn union(parts: &[Runs]) -> Runs {
     let bounds: Vec<PixelRect> = parts.iter().filter_map(Runs::bounds).collect();
     let (Some(x0), Some(y0), Some(x1), Some(y1)) = (
@@ -169,38 +175,39 @@ fn union(parts: &[Runs]) -> Runs {
     Runs::from_bitmap(x0, y0, width as u32, rows as u32, pitch as u32, &bits)
 }
 
-/// Разных предупреждений класса 2 о шрифтах на страницу (подстановка, тип не по ключу):
-/// сверх — только счёт (ревью диффа шага 5, п. 6: 10⁶ словарей шрифтов — не 10⁶ записей).
+/// Different class 2 font warnings per page (substitution, type not by key): beyond that — only the
+/// count (diff review of step 5, item 6: 10⁶ font dictionaries — not 10⁶ records).
 const FONT_NOTES: usize = 100;
 
-/// Текст страницы: шрифты рендера страницы, разрешение, отказы и предупреждения.
+/// The text of the page: the render fonts of the page, the resolution, the refusals and warnings.
 pub(crate) struct Text<'d> {
     fonts: Fonts<'d, 'd>,
-    /// Разрешение по осям (бриф S1-78 П2а, п. 1).
+    /// The resolution by axes (brief S1-78 P2a, item 1).
     res: ifpdf_font::Resolution,
-    /// Отказы без повторов (ревью диффа шага 4, Н6: множество, а не поиск в списке).
+    /// Refusals without repeats (diff review of step 4, N6: a set, not a search in a list).
     refused: BTreeSet<Refused>,
     warnings: Vec<ifpdf_model::Warning>,
-    /// Шрифты (по адресу `Arc`), о которых уже сказано: подстановка, тип не по ключу.
+    /// The fonts (by `Arc` address) already reported: substitution, type not by key.
     told: BTreeSet<usize>,
-    /// Тексты `pdf.by_standard`, уже сказанные на странице: запись — раз на страницу, а не
-    /// на событие (ревью безопасности шага 5: 10⁶ пустых обтравок — одна запись).
+    /// The `pdf.by_standard` texts already said on the page: a record — once per page, not per
+    /// event (security review of step 5: 10⁶ empty clips — one record).
     said: BTreeSet<&'static str>,
-    /// Тексты предупреждений о шрифтах, уже сказанные: повтор сливается; их не больше
-    /// [`FONT_NOTES`], прочие — в счёт `unnoted`.
+    /// The font warning texts already said: a repeat is merged; there are no more than
+    /// [`FONT_NOTES`] of them, the rest — into the count `unnoted`.
     noted: BTreeSet<String>,
     unnoted: u64,
-    /// Подставленные CID-шрифты страницы (адрес `Arc`, имя) и число знаков, нарисованных
-    /// пусто (бриф S1-41, Р7): запись — в конце страницы.
+    /// The substituted CID fonts of the page (the `Arc` address, the name) and the number of
+    /// characters drawn empty (brief S1-41, R7): the record — at the end of the page.
     blank: Vec<(usize, String, u64)>,
-    /// Начало последнего глифа Type 3 из показа: его берёт область глифа.
+    /// The start of the last Type 3 glyph of a showing: the glyph region takes it.
     pending: Option<Option<[i64; 2]>>,
     frames: Vec<Type3Frame>,
-    /// Байты пути показа (режимы 1, 2, 5, 6 под компоновщиком, режим gs), пока его
-    /// заливают и обводят: в [`Device::memory_now`] (ревью безопасности f2d1bce6).
+    /// The bytes of the path of a showing (modes 1, 2, 5, 6 under the compositor, the gs mode)
+    /// while it is filled and stroked: in [`Device::memory_now`] (security review f2d1bce6).
     held: u64,
-    /// Байты глифов показа, с которыми сверяется перекрытие (режимы 1, 2, 5, 6 под
-    /// компоновщиком, по стандарту): в [`Device::memory_now`] (ревью диффа шага 5г, п. 1).
+    /// The bytes of the showing glyphs against which overlaps are checked (modes 1, 2, 5, 6 under
+    /// the compositor, by the standard): in [`Device::memory_now`] (diff review of step 5g, item
+    /// 1).
     watched: u64,
 }
 
@@ -223,7 +230,7 @@ impl<'d> Text<'d> {
         }
     }
 
-    /// Байты пути показа, который сейчас растрируется, и глифов сверки перекрытий.
+    /// The bytes of the showing path being rasterized now and of the overlap-check glyphs.
     pub(crate) fn held(&self) -> u64 {
         self.held.saturating_add(self.watched)
     }
@@ -232,7 +239,7 @@ impl<'d> Text<'d> {
         self.fonts.spent()
     }
 
-    /// `pdf.by_standard` с текстом `text` — раз на страницу.
+    /// `pdf.by_standard` with the text `text` — once per page.
     fn by_standard(&mut self, text: &'static str) {
         if self.said.insert(text) {
             self.warnings
@@ -240,7 +247,7 @@ impl<'d> Text<'d> {
         }
     }
 
-    /// Предупреждение класса 2 о шрифте: тот же текст — одна запись, разных — не больше
+    /// A class 2 font warning: the same text — one record, different ones — no more than
     /// [`FONT_NOTES`].
     fn font_note(&mut self, text: String) {
         if self.noted.contains(&text) {
@@ -254,13 +261,13 @@ impl<'d> Text<'d> {
         self.warnings.push(crate::warning("pdf.content", text));
     }
 
-    /// Отказы по порядку метки, признака и вида.
+    /// Refusals in the order of label, flag and kind.
     pub(crate) fn refused(&self) -> Vec<Refused> {
         self.refused.iter().cloned().collect()
     }
 
-    /// Предупреждения текста; выбор глифа по стандарту там, где у gs глиф другой, — одно
-    /// `pdf.by_standard` на страницу с пунктами (бриф S1-18, шаг 5).
+    /// Text warnings; a glyph choice by the standard where gs has another glyph — one
+    /// `pdf.by_standard` per page with items (brief S1-18, step 5).
     pub(crate) fn take_warnings(&mut self) -> Vec<ifpdf_model::Warning> {
         if self.unnoted > 0 {
             self.warnings.push(crate::warning(
@@ -290,8 +297,8 @@ impl<'d> Text<'d> {
         std::mem::take(&mut self.warnings)
     }
 
-    /// Ширина кода из программы (`Sink::width`, Р7): отказ шрифта — нет ответа, предел —
-    /// ошибка устройства.
+    /// The width of a code from the program (`Sink::width`, R7): a font refusal — no answer, a
+    /// limit — a device error.
     pub(crate) fn width(&mut self, font: &Arc<Font>, code: u32) -> Result<Option<f64>, Error> {
         match self.fonts.metrics(font, code) {
             Ok(m) => Ok(Some(m.advance)),
@@ -301,8 +308,8 @@ impl<'d> Text<'d> {
         }
     }
 
-    /// FontMatrix·(1, 0) программы Type 1 или CFF простого шрифта (`Sink::font_matrix`):
-    /// у TrueType и при отказе — `None`.
+    /// FontMatrix·(1, 0) of a Type 1 or CFF program of a simple font (`Sink::font_matrix`): for
+    /// TrueType and on refusal — `None`.
     pub(crate) fn font_matrix(&mut self, font: &Arc<Font>) -> Option<[f32; 2]> {
         let program = self.fonts.program(font).ok()?;
         match program.format {
@@ -313,13 +320,13 @@ impl<'d> Text<'d> {
         }
     }
 
-    /// Матрица M = FD × CIDFont глифа CIDFontType0 (`Sink::cid_matrix`, `research/25`
-    /// §25.1): у CIDFontType2, не CFF и при отказе — `None`.
+    /// The matrix M = FD × CIDFont of a CIDFontType0 glyph (`Sink::cid_matrix`, `research/25`
+    /// §25.1): for CIDFontType2, non-CFF and on refusal — `None`.
     pub(crate) fn cid_matrix(&mut self, font: &Arc<Font>, code: u32) -> Option<[f32; 4]> {
         self.fonts.cid_matrix(font, code).ok().flatten()
     }
 
-    /// Предел `ifpdf-font` — в числах страницы.
+    /// The `ifpdf-font` limit — in page numbers.
     fn limit(&self, what: &'static str, limit: u64) -> Error {
         let spent = self.fonts.spent();
         let (what, need) = match what {
@@ -338,7 +345,7 @@ impl<'d> Text<'d> {
         }
     }
 
-    /// Отказ шрифта: вид в список (Р11) или ошибка (предел, модель).
+    /// A font refusal: a kind into the list (R11) or an error (limit, model).
     fn refuse(&mut self, font: &Font, refusal: Refusal) -> Result<(), Error> {
         let feature = font_feature(font);
         let (task, feature, kind) = match refusal {
@@ -367,8 +374,9 @@ impl<'d> Text<'d> {
         Ok(())
     }
 
-    /// Коды показа CID-шрифта — в выбор глифа до рисования (бриф S1-41, Р2, Р7: глиф CID по
-    /// первому коду на странице); у подстановки — счёт знаков, нарисованных пусто.
+    /// The showing codes of a CID font — into the glyph choice before drawing (brief S1-41, R2, R7:
+    /// the CID glyph by the first code on the page); for a substitution — the count of characters
+    /// drawn empty.
     pub(crate) fn codes<'g>(
         &mut self,
         font: &Arc<Font>,
@@ -401,8 +409,8 @@ impl<'d> Text<'d> {
         Ok(())
     }
 
-    /// Программа шрифта готова: предупреждения класса 2 — раз на шрифт (Р5). `Ok(false)`
-    /// — отказ записан, глифы шрифта не рисуются.
+    /// The font program is ready: class 2 warnings — once per font (R5). `Ok(false)` — the refusal
+    /// is recorded, the glyphs of the font are not drawn.
     fn ready(&mut self, font: &Arc<Font>) -> Result<bool, Error> {
         let program = match self.fonts.program(font) {
             Ok(program) => program,
@@ -415,12 +423,13 @@ impl<'d> Text<'d> {
         if self.told.insert(key) {
             let name = self.fonts.base_font(font).unwrap_or_default();
             if program.how == Some(ifpdf_content::Substitute::Cjk) {
-                // Невстроенный CID-шрифт (бриф S1-41, Р7): класс «по решению».
+                // A non-embedded CID font (brief S1-41, R7): the class 'by decision'.
                 self.font_note(format!(
                     "CID font /{name} is not embedded: {SUBSTITUTE_CJK}"
                 ));
             } else if let Some(file) = program.substitute {
-                // Вне карты (бриф S1-41, Р6): по флагам с подгонкой ширины или псевдоним gs.
+                // Outside the map (brief S1-41, R6): by the flags with width fitting, or a gs
+                // alias.
                 let how = match program.how {
                     Some(ifpdf_content::Substitute::Flags(_)) => crate::SUBSTITUTE_FLAGS,
                     Some(ifpdf_content::Substitute::Alias(_)) => crate::SUBSTITUTE_ALIAS,
@@ -443,7 +452,7 @@ impl<'d> Text<'d> {
     }
 }
 
-/// Признак переписи вида шрифта.
+/// The flag of the census of the font kind.
 fn font_feature(font: &Font) -> Feature {
     match font.kind {
         FontKind::Type1 => Feature::TextType1,
@@ -459,11 +468,11 @@ fn font_feature(font: &Font) -> Feature {
     }
 }
 
-/// Целое начало §3: (c + 128) >> 8 по каждой оси, насыщенно в `i32`.
-/// Положение глифа со сдвигом плитки узора на целое число пикселей (бриф S1-49, посадка 3,
-/// правило 3): начало в 24.8 — на 256·сдвиг, точно.
-/// Краска пути глифа (режимы 1, 2, 5, 6): сплошной цвет `T` или узор-шейдинг (бриф S1-73
-/// П2, Т1).
+/// The integer origin of §3: (c + 128) >> 8 on each axis, saturating into `i32`.
+/// The glyph position with a pattern tile shift by an integer number of pixels (brief S1-49, part
+/// 3, rule 3): the origin in 24.8 — by 256·shift, exactly.
+/// The paint of a glyph path (modes 1, 2, 5, 6): a solid colour `T` or a shading pattern (brief
+/// S1-73 P2, T1).
 enum GlyphInk<'a, T> {
     Ink(T),
     Shading(Arc<ifpdf_content::PatternRef<'a>>),
@@ -496,8 +505,8 @@ fn integral(origin: [i64; 2]) -> [i32; 2] {
     })
 }
 
-/// Путь устройства из сегментов 24.8 (ось y вниз) со сдвигом `shift` (24.8): контуры
-/// FreeType замкнуты (§8).
+/// A device path from 24.8 segments (the y axis down) with the shift `shift` (24.8): FreeType
+/// contours are closed (§8).
 fn device_path(segments: &[Seg], shift: [i64; 2], path: &mut Path) {
     let px = |p: [i64; 2]| {
         (
@@ -531,9 +540,9 @@ fn device_path(segments: &[Seg], shift: [i64; 2], path: &mut Path) {
     }
 }
 
-/// Допуск спрямления контурного глифа (§8 п. 6, §20.2): 0,001 · наименьший ненулевой модуль
-/// элементов Trm × CTM, не больше flatness состояния; меньше 0,2 — 0, зажим растеризатора
-/// поднимает до 0,2: итог max(0,2; min(0,001·m; φ)).
+/// The flattening tolerance of an outline glyph (§8 item 6, §20.2): 0.001 · the smallest non-zero
+/// modulus of the elements of Trm × CTM, no more than the flatness of the state; below 0.2 — 0, the
+/// rasterizer clamp raises it to 0.2: the result max(0.2; min(0.001·m; φ)).
 fn char_flatness(show: [f32; 6], state: f64) -> f64 {
     let least = show[..4]
         .iter()
@@ -549,7 +558,7 @@ fn char_flatness(show: [f32; 6], state: f64) -> f64 {
     if f < 0.2 { 0.0 } else { f }
 }
 
-/// Пересечение двух областей.
+/// The intersection of two regions.
 fn meet(a: &Area, b: &Area) -> Area {
     match (a, b) {
         (Area::Rect(x), Area::Rect(y)) => Area::Rect(x.intersect(y)),
@@ -561,7 +570,7 @@ fn meet(a: &Area, b: &Area) -> Area {
 }
 
 impl Device<'_> {
-    /// Показ текста (Р8–Р10). Невидимый — ничего; Type 3 рисует своя область.
+    /// Text showing (R8–R10). Invisible — nothing; Type 3 is drawn by its own region.
     pub(super) fn paint_text(
         &mut self,
         paint: &Paint<'_>,
@@ -572,12 +581,12 @@ impl Device<'_> {
             return Ok(());
         }
         if self.text.is_none() {
-            // Перепись текста не дала (защита): рисовать нечем.
+            // The text census gave nothing (guard): there is nothing to draw with.
             self.unexpected.insert(font_feature(font));
             return Ok(());
         }
         let render = paint.state.text.render;
-        // Компоновщик: группа текста `TK` открывается первым рисующим показом (§10).
+        // Compositor: the text group `TK` is opened by the first drawing showing (§10).
         if self.composing() && !glyphs.is_empty() && !matches!(render, 3 | 7) {
             self.compose_text_show(paint.state, render)?;
         }
@@ -594,7 +603,7 @@ impl Device<'_> {
                 }
                 return Ok(());
             }
-            // Область глифа идёт сразу за пачкой: её начало — последний глиф.
+            // The glyph region goes right after the batch: its start is the last glyph.
             let offset = self.offset();
             if let (Some(text), Some(last)) = (self.text.as_mut(), glyphs.last()) {
                 text.pending = Some(last.gs.map(|gs| shifted(gs, offset).origin));
@@ -610,13 +619,13 @@ impl Device<'_> {
             Some(text) => text.ready(font)? && text.codes(font, glyphs).map(|()| true)?,
             None => false,
         };
-        // Заливка узором-плиткой (бриф S1-49, посадка 3, правило 1): область — то, что
-        // закрасила бы обычная заливка глифов; плитки — ячейками интерпретатора после
-        // пачки (под компоновщиком — в группе правила 2).
+        // A fill with a tiling pattern (brief S1-49, part 3, rule 1): the region is what an
+        // ordinary glyph fill would paint; the tiles — as interpreter cells after the batch (under
+        // the compositor — in the group of rule 2).
         let tiled = super::tiling_color(&paint.state.fill);
-        // Заливка узором-шейдингом (бриф S1-73 П2, Т1): область — то, что закрасила бы
-        // обычная заливка глифов (сбор, как у плитки), её красит шейдинг (флаг `op`). Глиф
-        // `d1` — мимо (защита в [`Device::color`]).
+        // A fill with a shading pattern (brief S1-73 P2, T1): the region is what an ordinary glyph
+        // fill would paint (the collection as for a tile), the shading paints it (the flag `op`). A
+        // `d1` glyph — aside (guard in [`Device::color`]).
         let shading = if self.in_cached_glyph() {
             None
         } else {
@@ -626,8 +635,8 @@ impl Device<'_> {
             if !ready {
                 return Ok(());
             }
-            // Рамка раскладки `R` заливки `Tr` 0, 4 — глифа (замер gs, `measurements.md`,
-            // «П2, шаг 1»).
+            // The layout frame `R` of the fill `Tr` 0, 4 — of the glyph (gs measurement,
+            // `measurements.md`, 'P2, step 1').
             for glyph in glyphs {
                 self.tiling_collect_begin();
                 let result = self.fill_glyphs(paint, font, std::slice::from_ref(glyph));
@@ -650,8 +659,9 @@ impl Device<'_> {
             let region = self.tiling_collect_take();
             let region = result.and(region)?;
             let pattern = super::fill_pattern(paint.state);
-            // `Tr` 2, 6, заливка пачки отдельно от обводки (Т3): задела обводку узором-плиткой
-            // предыдущих глифов показа — в счёт расхождений.
+            // `Tr` 2, 6, the fill of the batch separately from the stroke (T3): touched the
+            // tiling-pattern stroke of the previous glyphs of the showing — into the discrepancy
+            // count.
             self.fill_meets_tiled_stroke(&region, Some(pattern));
             // Under transparency the group a late stroke may follow (brief S1-85, R1, R3): a
             // frame holding both parts, the fill's area grown by a bound of the pen.
@@ -675,7 +685,7 @@ impl Device<'_> {
         self.fill_glyphs(paint, font, glyphs)
     }
 
-    /// Глифы пачки заливкой (режимы 0 и 4) — в обтравке состояния.
+    /// The glyphs of the batch by fill (modes 0 and 4) — in the clip of the state.
     fn fill_glyphs(
         &mut self,
         paint: &Paint<'_>,
@@ -689,7 +699,7 @@ impl Device<'_> {
         }
         for glyph in glyphs {
             let Some(gs) = glyph.gs else {
-                // Позиция неизвестна (ширины нет): глиф не ставится (Р7).
+                // The position is unknown (no width): the glyph is not placed (R7).
                 let refusal = Refusal::Later("glyph position is unknown: no width");
                 if let Some(text) = self.text.as_mut() {
                     text.refuse(font, refusal)?;
@@ -710,8 +720,8 @@ impl Device<'_> {
         Ok(())
     }
 
-    /// Режим 0 и заливка режима 4: битмап в целом начале (§7) или контур §8 с заливкой
-    /// «центр».
+    /// Mode 0 and the fill of mode 4: a bitmap at an integer origin (§7) or an outline of §8 with
+    /// the 'centre' fill.
     fn fill_glyph(
         &mut self,
         font: &Arc<Font>,
@@ -724,9 +734,10 @@ impl Device<'_> {
         let Some(text) = self.text.as_mut() else {
             return Ok(());
         };
-        // Компоновщик (замер S1-20, шаг 5б, правило Т1): глиф — контур в целом начале
-        // с заливкой «центр», без битмапа кэша. Буфер устройства RGB или серого — всегда
-        // битмап, как без компоновщика ([`Compose::glyph_outline`], S1-71 П2а).
+        // Compositor (measurement S1-20, step 5b, rule T1): a glyph is an outline at an integer
+        // origin with the 'centre' fill, without the cache bitmap. The buffer of an RGB or gray
+        // device — always a bitmap, as without a compositor ([`Compose::glyph_outline`], S1-71
+        // P2a).
         if let Some(compose) = self.compose.as_mut() {
             compose.next_glyph();
         }
@@ -752,7 +763,7 @@ impl Device<'_> {
         match image {
             GlyphImage::Empty => Ok(()),
             GlyphImage::Bitmap(b) => {
-                // §7.1; некэшированный — причуда §7.3: край n ≤ −1 сдвигается на +1.
+                // §7.1; an uncached one — a quirk of §7.3: the edge n ≤ −1 is shifted by +1.
                 let quirk = |n: i64| if !b.cached && n <= -1 { n + 1 } else { n };
                 let left = quirk(i64::from(ox) + i64::from(b.x));
                 let top = quirk(i64::from(oy) + i64::from(b.y));
@@ -774,15 +785,15 @@ impl Device<'_> {
         }
     }
 
-    /// Путь глифа в точном начале (§11.1) — путь устройства; `None` — отказ шрифта
-    /// записан.
+    /// A glyph path at the exact origin (§11.1) — a device path; `None` — the font refusal is
+    /// recorded.
     fn outline_path(&mut self, font: &Arc<Font>, glyph: &Glyph) -> Result<Option<Path>, Error> {
         let offset = self.offset();
         let Some(text) = self.text.as_mut() else {
             return Ok(None);
         };
         let Some(gs) = glyph.gs else {
-            // Позиция неизвестна (ширины нет): глиф не ставится (Р7).
+            // The position is unknown (no width): the glyph is not placed (R7).
             text.refuse(font, Refusal::Later("glyph position is unknown: no width"))?;
             return Ok(None);
         };
@@ -803,20 +814,20 @@ impl Device<'_> {
         }
     }
 
-    /// Режимы 1, 2, 5, 6 (`research/25` §11.1; ISO 32000-1 §9.3.6; бриф S1-18, шаг 5):
-    /// путь глифа в точном начале — заливка «любой частью» цветом заливки (2, 6) и
-    /// обводка обводчиком S1-24 цветом обводки. Обтравка 5 и 6 — у `ET`, как у 4 и 7.
+    /// Modes 1, 2, 5, 6 (`research/25` §11.1; ISO 32000-1 §9.3.6; brief S1-18, step 5): the glyph
+    /// path at the exact origin — an 'any part' fill with the fill colour (2, 6) and a stroke by
+    /// the S1-24 stroker with the stroke colour. The clip of 5 and 6 — at `ET`, as for 4 and 7.
     ///
-    /// Порядок — по глифу: заливка, затем обводка (§9.3.6: «filling and stroking them one
-    /// at a time … rather than first filling and then stroking them all at once»). gs
-    /// заливает всю строку, затем обводит её (замер шага 5, `measurements.md`): при равных
-    /// цветах порядок не виден; при разных и перекрытии заливки глифа с обводкой
-    /// предыдущих — расхождение со счётом. Режим gs — порядок gs. Под компоновщиком —
-    /// [`Device::compose_outlines`].
+    /// The order is per glyph: fill, then stroke (§9.3.6: 'filling and stroking them one at a time
+    /// … rather than first filling and then stroking them all at once'). gs fills the whole line,
+    /// then strokes it (measurement of step 5, `measurements.md`): with equal colours the order is
+    /// not visible; with different ones and an overlap of the glyph fill with the stroke of the
+    /// previous ones — a discrepancy, with a count. The gs mode — the gs order. Under the
+    /// compositor — [`Device::compose_outlines`].
     ///
-    /// Обводка узором-плиткой (бриф S1-73 П2, Т1, Т3): область обводки пачки — в очередь
-    /// до плиток, ровно одна на рисование, пустая тоже: после него интерпретатор отдаёт
-    /// ячейку обводки.
+    /// A stroke with a tiling pattern (brief S1-73 P2, T1, T3): the stroke area of the batch — into
+    /// the queue before the tiles, exactly one per drawing, an empty one too: after it the
+    /// interpreter hands over the stroke cell.
     fn paint_outlines(
         &mut self,
         paint: &Paint<'_>,
@@ -833,8 +844,8 @@ impl Device<'_> {
         Ok(())
     }
 
-    /// Рисование режимов 1, 2, 5, 6 ([`Device::paint_outlines`]); итог — область обводки
-    /// узором-плиткой (без неё — пустая).
+    /// Drawing in modes 1, 2, 5, 6 ([`Device::paint_outlines`]); the result — the stroke area by a
+    /// tiling pattern (without it — empty).
     fn outlines(
         &mut self,
         paint: &Paint<'_>,
@@ -851,9 +862,9 @@ impl Device<'_> {
             return Ok(Runs::default());
         }
         let opm1 = |device: &Self| device.converter.as_ref().is_some_and(|c| c.opm1());
-        // Узор-шейдинг заливки и обводки (бриф S1-73 П2, Т1): область — та, что отметил бы
-        // сплошной цвет, мимо перевода цвета. Глиф `d1` — мимо (защита); под
-        // компоновщиком — объектом (Т4).
+        // The shading pattern of the fill and stroke (brief S1-73 P2, T1): the region is what a
+        // solid colour would mark, past the colour conversion. A `d1` glyph — aside (guard); under
+        // the compositor — as an object (T4).
         let aside = self.in_cached_glyph();
         let fill_shading = (matches!(render, 2 | 6) && !aside)
             .then(|| super::shading_fill_pattern(state))
@@ -861,8 +872,8 @@ impl Device<'_> {
         let stroke_shading = (!aside)
             .then(|| super::stroke::shading_pattern(state))
             .flatten();
-        // Обводка узором-плиткой (Т1): область — та, что отметил бы сплошной цвет, её
-        // красят плитки ячейки интерпретатора после рисования. Глиф `d1` — мимо (защита).
+        // A stroke with a tiling pattern (T1): the region is what a solid colour would mark, it is
+        // painted by the tiles of the interpreter cell after drawing. A `d1` glyph — aside (guard).
         let stroke_tiled = !aside && super::tiling_color(&state.stroke);
         let fill = if matches!(render, 2 | 6) && fill_shading.is_none() && self.color(state)? {
             Some((self.ink.clone(), self.mask.clone()))
@@ -896,10 +907,10 @@ impl Device<'_> {
         };
         let (pen_matrix, pen) = text_pen(state, show, self.gs_mode());
         if self.composing() && self.glyph_collecting() {
-            // В глифе Type 3 с кэшем (`d1`) текст — часть глифа: кэш — маска без
-            // прозрачности, её красит цвет внешнего текста (ревью диффа шага 5г, п. 3; как
-            // путь в глифе, [`Device::compose_path`]). Заливка и обводка путей глифов — в
-            // объединение глифа; обводка без заливки — без модели.
+            // In a Type 3 glyph with a cache (`d1`) text is part of the glyph: the cache is a mask
+            // without transparency, painted with the colour of the outer text (diff review of step
+            // 5g, item 3; as a path in a glyph, [`Device::compose_path`]). The fill and stroke of
+            // glyph paths — into the union of the glyph; a stroke without a fill — without a model.
             if fill.is_none() && matches!(stroke, Some((_, _, true))) {
                 self.unmodeled_kind(super::compose::GLYPH_TEXT_STROKE.into());
                 return Ok(Runs::default());
@@ -920,10 +931,11 @@ impl Device<'_> {
             return Ok(Runs::default());
         }
         if self.composing() {
-            // Обводка узором-плиткой (Т4): заливка режимов 2, 6 — объектом, обводка —
-            // областью показа (пачки) и группой плиток с `CA`, как у обводки пути.
-            // Рамка раскладки `R` узора-шейдинга — показа, как вне компоновщика (обводка;
-            // заливка режимов 2, 6); в режиме gs показ — один объект.
+            // A stroke with a tiling pattern (T4): the fill of modes 2, 6 — as an object, the
+            // stroke — by the area of the showing (the batch) and a group of tiles with `CA`, as
+            // for a path stroke. The layout frame `R` of a shading pattern — of the showing, as
+            // outside the compositor (a stroke; a fill of modes 2, 6); in the gs mode a showing is
+            // one object.
             let laid = !self.gs_mode();
             let fill_layout = match &fill_shading {
                 Some(_) if laid => Some(self.show_layout(font, glyphs, &area, state, None)?),
@@ -976,8 +988,8 @@ impl Device<'_> {
             let (runs, _) = self.tiled_stroke_region(font, glyphs, state, pen_matrix, &pen)?;
             return Ok(runs);
         }
-        // Равные цвета (или обводка без покраски) — порядок не виден; узор-шейдинг при
-        // заливке и обводке — разные краски (бриф S1-73 П2, Т2).
+        // Equal colours (or a stroke without painting) — the order is not visible; a shading
+        // pattern in a fill and a stroke — different colourants (brief S1-73 P2, T2).
         let has_fill = fill.is_some() || fill_shading.is_some();
         let has_stroke = matches!(stroke, Some((_, _, true))) || stroke_shading.is_some();
         let same = match (&fill, &stroke) {
@@ -993,11 +1005,11 @@ impl Device<'_> {
         };
         let fill = GlyphInk::of(fill, fill_shading);
         let stroke = GlyphInk::of(stroke.map(|(i, m, p)| ((i, m), p)), stroke_shading);
-        // Обводка узором-шейдингом: раскладка шейдинга (`R`, §3.2) у gs — по области
-        // обводки всего показа (замер `measurements.md`, «П2, шаг 1»). Без заливки —
-        // одна область; с заливкой (режимы 2, 6) — покраска по глифу (Т2) с `R` показа.
-        // Заливка узором-шейдингом в режимах 2, 6: `R` у gs — по области заливки всего
-        // показа (путь показа заливается целиком; тот же замер).
+        // A stroke with a shading pattern: the shading layout (`R`, §3.2) in gs — by the stroke
+        // area of the whole showing (measurement `measurements.md`, 'P2, step 1'). Without a fill —
+        // one region; with a fill (modes 2, 6) — painting per glyph (T2) with the `R` of the
+        // showing. A fill with a shading pattern in modes 2, 6: the gs `R` — by the fill area of
+        // the whole showing (the showing path is filled as a whole; the same measurement).
         let mut fill_layout = None;
         if let Some(GlyphInk::Shading(_)) = &fill {
             let mut layout: Option<PixelRect> = None;
@@ -1039,7 +1051,7 @@ impl Device<'_> {
                 crate::shading::pattern_area(self, runs, state, pattern, true)?;
                 return Ok(Runs::default());
             }
-            // Обводка ничего не отмечает — пустые области, рамка не нужна.
+            // A stroke marks nothing — empty areas, no frame needed.
             stroke_layout = Some(layout.unwrap_or(PixelRect {
                 x0: 0,
                 y0: 0,
@@ -1048,10 +1060,10 @@ impl Device<'_> {
             }));
         }
         if stroke_tiled {
-            // Заливка пачки, затем область её обводки — плитки после рисования: по
-            // стандарту пачка — глиф (Т3), в режиме gs — показ (порядок gs). Заливка,
-            // задевшая обводку предыдущих глифов показа, — в счёт расхождений, как у
-            // сплошного цвета (Т2).
+            // The fill of the batch, then the area of its stroke — tiles after drawing: by the
+            // standard the batch is a glyph (T3), in the gs mode — a showing (the gs order). A fill
+            // that touched the stroke of the previous glyphs of the showing — into the discrepancy
+            // count, as for a solid colour (T2).
             for glyph in glyphs {
                 if let (Some(ink), Some(path)) = (&fill, self.outline_path(font, glyph)?) {
                     let runs = self.glyph_fill(&path, ink, fill_layout, &area, state)?;
@@ -1064,7 +1076,7 @@ impl Device<'_> {
             return Ok(runs);
         }
         if self.gs_mode() && !same {
-            // Порядок gs: вся строка заливкой, затем обводкой.
+            // The gs order: the whole line by fill, then by stroke.
             for glyph in glyphs {
                 if let (Some(ink), Some(path)) = (&fill, self.outline_path(font, glyph)?) {
                     self.glyph_fill(&path, ink, fill_layout, &area, state)?;
@@ -1077,8 +1089,9 @@ impl Device<'_> {
             }
             return Ok(Runs::default());
         }
-        // Рамка закрашенного обводками предыдущих глифов строки: заливка, задевшая её при
-        // разных цветах, у gs обводку не перекрыла бы (оценка сверху).
+        // The frame of what the strokes of the previous glyphs of the line painted: a fill that
+        // touched it with different colours would not have overlapped the stroke in gs (an upper
+        // estimate).
         let mut stroked: Option<PixelRect> = None;
         for glyph in glyphs {
             let Some(path) = self.outline_path(font, glyph)? else {
@@ -1106,8 +1119,8 @@ impl Device<'_> {
         Ok(Runs::default())
     }
 
-    /// Область обводки пачки узором-плиткой — та, что отметил бы сплошной цвет (как у
-    /// обводки пути узором, `Pass::Shading`), и её рамка.
+    /// The stroke area of a batch with a tiling pattern — the one a solid colour would mark (as for
+    /// a path stroke with a pattern, `Pass::Shading`), and its frame.
     fn tiled_stroke_region(
         &mut self,
         font: &Arc<Font>,
@@ -1133,8 +1146,9 @@ impl Device<'_> {
         Ok((self.union_counted(&parts)?, frame))
     }
 
-    /// Обводка пачки узором-плиткой по стандарту вне компоновщика: её рамка — к рамке
-    /// обводок предыдущих глифов показа ([`Device::fill_meets_tiled_stroke`]).
+    /// A batch stroke with a tiling pattern by the standard outside the compositor: its frame —
+    /// added to the frame of the strokes of the previous glyphs of the showing
+    /// ([`Device::fill_meets_tiled_stroke`]).
     fn tiled_stroke_done(
         &mut self,
         stroked: Option<PixelRect>,
@@ -1154,10 +1168,10 @@ impl Device<'_> {
         }
     }
 
-    /// Заливка глифа `runs` задела обводку узором-плиткой предыдущих глифов показа (по
-    /// стандарту — по глифу; gs — вся строка заливкой, затем обводкой, §9.3.6): в счёт
-    /// расхождений, как у сплошного цвета. `fill` — узор-плитка заливки (`Some`), тот же,
-    /// что у обводки, — порядок не виден.
+    /// The fill of the glyph `runs` touched the tiling-pattern stroke of the previous glyphs of the
+    /// showing (by the standard — per glyph; gs — the whole line by fill, then by stroke, §9.3.6):
+    /// into the discrepancy count, as for a solid colour. `fill` — the tiling pattern of the fill
+    /// (`Some`), the same as of the stroke — the order is not visible.
     fn fill_meets_tiled_stroke(&mut self, runs: &Runs, fill: Option<Option<ifpdf_model::ObjId>>) {
         let Some((depth, before, stroke)) = self.text_stroked else {
             return;
@@ -1172,10 +1186,10 @@ impl Device<'_> {
         }
     }
 
-    /// Заливка пути глифа (режимы 2 и 6) краской `ink`: сплошным цветом —
-    /// [`Device::fill_outline`], узором-шейдингом — та же область, её красит шейдинг
-    /// (флаг `op`; бриф S1-73 П2, Т1) с рамкой раскладки `layout` (`R` показа); итог —
-    /// закрашенное множество.
+    /// The fill of a glyph path (modes 2 and 6) with the paint `ink`: a solid colour —
+    /// [`Device::fill_outline`], a shading pattern — the same area, painted by the shading (the
+    /// flag `op`; brief S1-73 P2, T1) with the layout frame `layout` (`R` of the showing); the
+    /// result — the painted set.
     fn glyph_fill(
         &mut self,
         path: &Path,
@@ -1200,10 +1214,10 @@ impl Device<'_> {
         }
     }
 
-    /// Обводка пути глифа (режимы 1, 2, 5, 6) краской `ink`: сплошным цветом —
-    /// [`Device::stroke_outline`], узором-шейдингом — область обводки, её красит шейдинг
-    /// (флаг `OP`; бриф S1-73 П2, Т1) с рамкой раскладки `layout` (`R` показа); итог —
-    /// рамка закрашенного.
+    /// The stroke of a glyph path (modes 1, 2, 5, 6) with the paint `ink`: a solid colour —
+    /// [`Device::stroke_outline`], a shading pattern — the stroke area, painted by the shading (the
+    /// flag `OP`; brief S1-73 P2, T1) with the layout frame `layout` (`R` of the showing); the
+    /// result — the frame of the painted.
     fn glyph_stroke(
         &mut self,
         path: Path,
@@ -1234,8 +1248,8 @@ impl Device<'_> {
         }
     }
 
-    /// Заливка пути глифа «любой частью» (режимы 2 и 6, §11.1) значениями `ink`; итог —
-    /// закрашенное множество.
+    /// The 'any part' fill of a glyph path (modes 2 and 6, §11.1) with the values `ink`; the result
+    /// — the painted set.
     fn fill_outline(
         &mut self,
         path: &Path,
@@ -1250,8 +1264,8 @@ impl Device<'_> {
         Ok(runs)
     }
 
-    /// Множество заливки пути глифа «любой частью» (§11.1) вариантом `variant`, со
-    /// счётом работы; пиксели, закрашенные растром дважды, — в `double` устройства.
+    /// The 'any part' fill set of a glyph path (§11.1) with the variant `variant`, with the work
+    /// count; the pixels painted twice by the raster — into the `double` of the device.
     fn outline_runs(
         &mut self,
         path: &Path,
@@ -1280,8 +1294,8 @@ impl Device<'_> {
     }
 
     /// The end of a show painted for a tiling part in the implicit group, or of the page: the
-    /// watch's glyphs of its paints go, and their bytes leave `Text::watched` (diff review П1
-    /// of S1-85, item 1).
+    /// watch's glyphs of its paints go, and their bytes leave `Text::watched` (diff review P1 of
+    /// S1-85, item 1).
     pub(crate) fn fs_seen_drop(&mut self) {
         let freed = self
             .fs_seen
@@ -1292,15 +1306,15 @@ impl Device<'_> {
         }
     }
 
-    /// Режимы 1, 2, 5, 6 под компоновщиком (бриф S1-20, шаг 5г; `research/27` §17.11 п. 4).
-    /// По стандарту глиф — свой объект (ISO 32000-1 §9.3.8: при `TK` false глифы
-    /// составляются друг с другом; §9.3.6 — заливка и обводка по глифу): обводка (1, 5) —
-    /// объект обводки, режимы 2 и 6 — заливка и обводка одним объектом (§11.7.4.4: неявная
-    /// группа, как у `B`). gs строит путь всего показа и обводит его (или заливает и
-    /// обводит одним `B`) один раз (замер шага 5г, `method/m_tstroke.py`): перекрытие глифов
-    /// показа у него составляется один раз, а обводка лежит поверх заливок всех глифов.
-    /// Где перекрытие это меняет — запись `pdf.by_standard`; режим gs — весь показ одним
-    /// объектом.
+    /// Modes 1, 2, 5, 6 under the compositor (brief S1-20, step 5g; `research/27` §17.11 item 4).
+    /// By the standard a glyph is its own object (ISO 32000-1 §9.3.8: with `TK` false the glyphs
+    /// are composed with each other; §9.3.6 — fill and stroke per glyph): a stroke (1, 5) — a
+    /// stroke object, modes 2 and 6 — a fill and a stroke as one object (§11.7.4.4: an implicit
+    /// group, as for `B`). gs builds the path of the whole showing and strokes it (or fills and
+    /// strokes it with one `B`) once (measurement of step 5g, `method/m_tstroke.py`): the overlap
+    /// of the glyphs of the showing is composed once, and the stroke lies over the fills of all
+    /// glyphs. Where the overlap changes this — a `pdf.by_standard` record; the gs mode — the whole
+    /// showing as one object.
     fn compose_outlines(
         &mut self,
         font: &Arc<Font>,
@@ -1310,15 +1324,15 @@ impl Device<'_> {
         state: &GState<'_>,
     ) -> Result<(), Error> {
         if self.gs_mode() {
-            // Режим gs: путь всего показа (charpath) — заливка и обводка один раз.
+            // The gs mode: the path of the whole showing (charpath) — fill and stroke once.
             if let Some(compose) = self.compose.as_mut() {
                 compose.next_glyph();
             }
             let Some((path, bytes)) = self.show_path(font, glyphs)? else {
                 return Ok(());
             };
-            // Путь показа живёт, пока его заливают и обводят: его байты — в памяти
-            // страницы, растру — остаток.
+            // The showing path lives while it is filled and stroked: its bytes — in the memory of
+            // the page, the raster — the remainder.
             self.hold_path(bytes)?;
             let parts = self.outline_parts(path, outlines, area, state);
             if let Some(text) = self.text.as_mut() {
@@ -1327,8 +1341,8 @@ impl Device<'_> {
             let (fill, fill_double, stroke, stroke_double) = parts?;
             return self.compose_outline(outlines, fill, stroke, fill_double, stroke_double, state);
         }
-        // Перекрытие глифов меняет итог: следим за ним только тогда (ISO 32000-1 §9.3.8) и
-        // только до первой записи на странице — она одна (ревью диффа шага 5г, п. 1).
+        // An overlap of glyphs changes the result: we watch it only then (ISO 32000-1 §9.3.8) and
+        // only up to the first record on the page — there is one (diff review of step 5g, item 1).
         let mut watch = self.text_glyphs_may_differ(outlines, state);
         if self.text_glyphs_noted() {
             watch = Watch::Off;
@@ -1370,8 +1384,8 @@ impl Device<'_> {
         result
     }
 
-    /// Глифы показа по одному ([`Device::compose_outlines`] по стандарту); `seen` — глифы
-    /// сверки перекрытий, их байты — в `Text::watched`.
+    /// The glyphs of a showing one by one ([`Device::compose_outlines`] by the standard); `seen` —
+    /// the overlap-check glyphs, their bytes — in `Text::watched`.
     #[allow(clippy::too_many_arguments)]
     fn compose_glyph_outlines(
         &mut self,
@@ -1418,9 +1432,9 @@ impl Device<'_> {
         Ok(())
     }
 
-    /// Заливка (режимы 2, 6) и обводка пути глифа или показа `path` до нанесения: множества
-    /// и пиксели, закрашенные растром дважды. Обводка без покраски — только проход памяти
-    /// распознавателя.
+    /// The fill (modes 2, 6) and the stroke of the glyph or showing path `path` before painting:
+    /// the sets and the pixels painted twice by the raster. A stroke without painting — only the
+    /// pass of the recognizer memory.
     fn outline_parts(
         &mut self,
         path: Path,
@@ -1470,10 +1484,11 @@ impl Device<'_> {
         Ok((fill, fill_double, stroke, stroke_double))
     }
 
-    /// Путь всего показа в точном начале (charpath, §11.1) — режим gs под компоновщиком
-    /// (`research/27` §17.11 п. 4). Сегменты и оценка памяти пути сверяются с пределами по
-    /// ходу, до записи (как у текстовой обтравки). Глиф с отказом шрифта не входит; пустой
-    /// путь — `None`; иначе путь и оценка его байтов.
+    /// The path of the whole showing at the exact origin (charpath, §11.1) — the gs mode under the
+    /// compositor (`research/27` §17.11 item 4). The segments and the memory estimate of the path
+    /// are checked against the limits along the way, before writing (as for text clipping). A glyph
+    /// with a font refusal does not enter; an empty path — `None`; otherwise the path and the
+    /// estimate of its bytes.
     fn show_path(
         &mut self,
         font: &Arc<Font>,
@@ -1528,8 +1543,8 @@ impl Device<'_> {
         Ok((!path.is_empty()).then_some((path, bytes)))
     }
 
-    /// Путь показа в `bytes` байт держится до конца растра: в память страницы (пик — в
-    /// `spent.memory`), сверх предела — `Limit` (ревью безопасности f2d1bce6).
+    /// The showing path of `bytes` bytes is held until the end of the raster: in the memory of the
+    /// page (the peak — in `spent.memory`), beyond the limit — `Limit` (security review f2d1bce6).
     fn hold_path(&mut self, bytes: u64) -> Result<(), Error> {
         let now = self.memory_now();
         let total = now.saturating_add(bytes);
@@ -1548,8 +1563,8 @@ impl Device<'_> {
         Ok(())
     }
 
-    /// Объект глифа (или показа в режиме gs): обводка — [`Device::compose_stroke`],
-    /// режимы 2 и 6 — [`Device::compose_fill_stroke`] с рамкой нарисованного.
+    /// A glyph object (or a showing in the gs mode): the stroke — [`Device::compose_stroke`], modes
+    /// 2 and 6 — [`Device::compose_fill_stroke`] with the frame of what was drawn.
     fn compose_outline(
         &mut self,
         outlines: &Outlines,
@@ -1683,10 +1698,10 @@ impl Device<'_> {
         self.compose_fill_stroke_by(fill_part, stroke_part, state, frame, &mut paint)
     }
 
-    /// A glyph (or show) object with a shading pattern in the fill or the stroke (brief S1-73
-    /// П2, Т4, Т5): modes 1, 5 — the stroke by the shading object; 2, 6 without the implicit
-    /// group (§11.7.4.4; with it — [`Device::compose_shaded_outline_grouped`]) — the fill
-    /// object (solid colour or shading), then the stroke.
+    /// A glyph (or show) object with a shading pattern in the fill or the stroke (brief S1-73 P2,
+    /// T4, T5): modes 1, 5 — the stroke by the shading object; 2, 6 without the implicit group
+    /// (§11.7.4.4; with it — [`Device::compose_shaded_outline_grouped`]) — the fill object (solid
+    /// colour or shading), then the stroke.
     fn compose_shaded_outline(
         &mut self,
         outlines: &Outlines,
@@ -1718,7 +1733,8 @@ impl Device<'_> {
         }
     }
 
-    /// Область `runs` красит узор-шейдинг (`stroke` — обводка) с рамкой раскладки `layout`.
+    /// The region `runs` is painted by the shading pattern (`stroke` — a stroke) with the layout
+    /// frame `layout`.
     fn shade_runs(
         &mut self,
         runs: Runs,
@@ -1735,9 +1751,9 @@ impl Device<'_> {
         }
     }
 
-    /// Рамка раскладки `R` узора-шейдинга показа (бриф S1-73 П2, замер «П2, шаг 1»):
-    /// объединение рамок области заливки глифов (`pen` — `None`) или их обводки; пусто —
-    /// нулевая рамка.
+    /// The layout frame `R` of a shading pattern of a showing (brief S1-73 P2, measurement 'P2,
+    /// step 1'): the union of the frames of the glyph fill area (`pen` — `None`) or of their
+    /// stroke; empty — a zero frame.
     fn show_layout(
         &mut self,
         font: &Arc<Font>,
@@ -1771,11 +1787,11 @@ impl Device<'_> {
         }))
     }
 
-    /// Какое перекрытие глифов показа даёт итог, иной, чем у gs (показ — один объект, его
-    /// обводка поверх заливок): повторное нанесение меняет итог вне выбивающей группы — любое
-    /// (ISO 32000-1 §9.3.8: при `TK` false глифы составляются друг с другом); иначе при
-    /// разной краске заливки и обводки (режимы 2, 6) — заливка глифа поверх обводки
-    /// предыдущего (§9.3.6). Под мягкой маской — своя проверка (`text_overlap`).
+    /// Which glyph overlap of a showing gives a result different from gs (a showing is one object,
+    /// its stroke over the fills): painting again changes the result outside a knockout group — any
+    /// (ISO 32000-1 §9.3.8: with `TK` false the glyphs are composed with each other); otherwise,
+    /// with different colourants of the fill and stroke (modes 2, 6) — the fill of a glyph over the
+    /// stroke of the previous one (§9.3.6). Under a soft mask — its own check (`text_overlap`).
     fn text_glyphs_may_differ(&self, outlines: &Outlines, state: &GState<'_>) -> Watch {
         if state.soft_mask.is_some() {
             return Watch::Off;
@@ -1799,7 +1815,7 @@ impl Device<'_> {
                 return Watch::FillOverStroke;
             }
         }
-        // Узор-шейдинг в заливке или обводке — краски разные (Т2).
+        // A shading pattern in the fill or the stroke — the colourants are different (T2).
         let shaded = outlines.fill_shading.is_some() || outlines.stroke_shading.is_some();
         if shaded && outlines.both && fill && stroke {
             return Watch::FillOverStroke;
@@ -1807,10 +1823,10 @@ impl Device<'_> {
         Watch::Off
     }
 
-    /// Перекрывает ли глиф (заливка `fill` и обводка `stroke`) предыдущие глифы показа
-    /// (последние [`OVERLAP_GLYPHS`]) так, как велит `watch`: да — запись
-    /// `pdf.by_standard` ([`Device::text_glyphs_differ`]). Пересечения — в работе
-    /// страницы до них, копии глифа — в памяти до выделения (ревью диффа шага 5г, п. 1).
+    /// Whether a glyph (fill `fill` and stroke `stroke`) overlaps the previous glyphs of the
+    /// showing (the last [`OVERLAP_GLYPHS`]) as `watch` demands: yes — a `pdf.by_standard` record
+    /// ([`Device::text_glyphs_differ`]). The intersections — into the page work before them, the
+    /// glyph copies — into memory before the allocation (diff review of step 5g, item 1).
     fn watch_glyph(
         &mut self,
         watch: Watch,
@@ -1854,7 +1870,7 @@ impl Device<'_> {
                         || meets(&before.stroke, fill)
                         || meets(&before.stroke, stroke)
                 }
-                // Заливка поверх обводки предыдущего, не накрытая своей обводкой.
+                // A fill over the stroke of the previous glyph, not covered by its own stroke.
                 _ => {
                     let under = before.stroke.intersect(fill);
                     under.count() > under.intersect(stroke).count()
@@ -1899,8 +1915,8 @@ impl Device<'_> {
         Ok(())
     }
 
-    /// Обводка пути глифа пером `pen` (матрица `matrix`) значениями `ink`; итог — рамка
-    /// закрашенного.
+    /// The stroke of a glyph path with the pen `pen` (matrix `matrix`) with the values `ink`; the
+    /// result — the frame of the painted.
     fn stroke_outline(
         &mut self,
         path: Path,
@@ -1916,7 +1932,7 @@ impl Device<'_> {
         self.stroke_raster(&raster, state, ink.2, Some(pen))
     }
 
-    /// Заливка пути устройства правилом ненулевого числа оборотов внутри `area`.
+    /// The fill of a device path by the non-zero winding rule inside `area`.
     fn fill_device(
         &mut self,
         path: &Path,
@@ -1950,11 +1966,13 @@ impl Device<'_> {
         self.put_text_runs(&runs, state)
     }
 
-    /// Покраска множества глифов. В компоновщике глиф — объект, как заливка (бриф S1-20,
-    /// шаг 5; `research/27` §10); иначе — общий [`super::Painter`] устройства: предел
-    /// пикселей, плоскости, снятие «плавного цвета» (бриф S1-17, Р14; сведение S1-24).
+    /// The painting of a set of glyphs. In the compositor a glyph is an object, as a fill (brief
+    /// S1-20, step 5; `research/27` §10); otherwise — the common [`super::Painter`] of the device:
+    /// the pixel limit, the planes, the dropping of the 'smooth colour' (brief S1-17, R14;
+    /// consolidation S1-24).
     fn put_text_runs(&mut self, runs: &Runs, state: &GState<'_>) -> Result<(), Error> {
-        // Заливка текста узором-плиткой (бриф S1-49, посадка 3): область — в сбор.
+        // A fill of text with a tiling pattern (brief S1-49, part 3): the region — into the
+        // collection.
         if self.tiling_collecting() {
             return self.tiling_part(runs.clone());
         }
@@ -1964,12 +1982,12 @@ impl Device<'_> {
         self.put_runs(runs)
     }
 
-    /// Область текстовой обтравки (§11.1): объединение путей глифов в точном начале,
-    /// ненулевое правило, покрытие «центр», внутри `parent`. Без глифов (неявный `ET` при
-    /// смене `Tr`, как gs) — обрезано всё; глифы без контура — обтравки нет (ISO 32000-1
-    /// §9.3.6), а у неявного `ET` (`implicit`, битый вход) — обрезано всё, как gs (ревью
-    /// диффа шага 4, Н10); глиф с отказом шрифта — обрезано всё (Р11: под обтравкой с
-    /// пропущенным глифом не рисуется ничего).
+    /// The text clip region (§11.1): the union of the glyph paths at the exact origin, non-zero
+    /// rule, 'centre' coverage, inside `parent`. Without glyphs (an implicit `ET` at a `Tr` change,
+    /// as gs) — everything is clipped; glyphs without an outline — no clip (ISO 32000-1 §9.3.6),
+    /// and for an implicit `ET` (`implicit`, broken input) — everything is clipped, as gs (diff
+    /// review of step 4, N10); a glyph with a font refusal — everything is clipped (R11: under a
+    /// clip with a skipped glyph nothing is drawn).
     pub(super) fn text_clip_area(
         &mut self,
         parent: &Area,
@@ -1984,10 +2002,11 @@ impl Device<'_> {
             }
             return Ok(empty);
         }
-        // Путь копится до растра: его сегменты и оценка памяти сверяются с пределами
-        // одной области (`edges`, остаток `memory`) по ходу, до записи в путь (Н1).
-        // Сегмент — не меньше ребра после спрямления, так что предел `edges` растра
-        // наступил бы и сам, но после выделения всего пути.
+        // The path is accumulated before the raster: its segments and memory estimate are checked
+        // against the limits of one region (`edges`, the remainder `memory`) along the way, before
+        // writing into the path (N1). A segment is no smaller than an edge after flattening, so the
+        // raster's `edges` limit would be reached by itself, but after the allocation of the whole
+        // path.
         let limits = self.raster_limits();
         let (now, page_memory) = (self.memory_now(), self.limits.memory);
         let (mut segments_total, mut moves_total): (u64, u64) = (0, 0);
@@ -2046,14 +2065,14 @@ impl Device<'_> {
             return Ok(empty);
         }
         if path.is_empty() {
-            // Глифы без контура (пробелы): ISO 32000-1 §9.3.6 — «no clipping shall
-            // occur»; gs обтравливает всё (`research/25` §11.1), стандарт сильнее gs.
-            // Неявный `ET` при смене `Tr` — битый вход: как gs.
+            // Glyphs without an outline (spaces): ISO 32000-1 §9.3.6 — 'no clipping shall occur';
+            // gs clips everything (`research/25` §11.1), the standard is stronger than gs. An
+            // implicit `ET` at a `Tr` change is broken input: as gs.
             if implicit {
                 return Ok(empty);
             }
             if let Some(text) = self.text.as_mut() {
-                // Тот же текст, что у обтравки без глифов чтения: повторы сливает
+                // The same text as for a clip without glyphs of the reading: repeats are merged by
                 // `render`.
                 text.by_standard(ifpdf_content::CLIP_NO_GLYPHS);
             }
@@ -2080,8 +2099,8 @@ impl Device<'_> {
         }
     }
 
-    /// Вход в глиф Type 3 (§14, §11.3): в режиме 3 — пропуск. Запись глифа ставится и
-    /// при пропуске: `leave` приходит всегда.
+    /// Entry into a Type 3 glyph (§14, §11.3): in mode 3 — a skip. The glyph record is set also on
+    /// a skip: `leave` always comes.
     pub(super) fn enter_glyph(&mut self, render: u8) -> bool {
         if let Some(compose) = self.compose.as_mut() {
             compose.next_glyph();
@@ -2103,8 +2122,8 @@ impl Device<'_> {
         render != 3
     }
 
-    /// Конец глифа Type 3: накопленные заливки глифа с кэшем — одним объектом (во
-    /// внешний глиф с кэшем, если он копит, — его частью).
+    /// The end of a Type 3 glyph: the accumulated fills of a glyph with a cache — as one object
+    /// (into the outer glyph with a cache, if it accumulates, — as its part).
     pub(super) fn leave_glyph(&mut self) -> Result<(), Error> {
         let Some(frame) = self.text.as_mut().and_then(|text| text.frames.pop()) else {
             return Ok(());
@@ -2116,7 +2135,7 @@ impl Device<'_> {
         finish
     }
 
-    /// Накопленные заливки глифа с кэшем — одним объектом.
+    /// The accumulated fills of a glyph with a cache — as one object.
     fn finish_glyph(&mut self, frame: Type3Frame) -> Result<(), Error> {
         let Some(Collect {
             parts,
@@ -2140,7 +2159,7 @@ impl Device<'_> {
         self.compose_look(&runs, &look)
     }
 
-    /// Часть в объединение глифа с кэшем; через [`MERGE_PARTS`] частей — слияние.
+    /// A part into the union of a glyph with a cache; after [`MERGE_PARTS`] parts — a merge.
     fn collect_add(&mut self, runs: Runs) -> Result<(), Error> {
         let Some(full) = self.collecting().and_then(|c| c.add(runs)) else {
             return Ok(());
@@ -2152,10 +2171,10 @@ impl Device<'_> {
         Ok(())
     }
 
-    /// [`union`] со счётом (ревью безопасности 9bb13c1c): обход битмапа общей рамки — в
-    /// работу страницы, его байты — в память, проверка пределов до выделения. Рамка у
-    /// глифа с кэшем ограничена рамкой кэша (`would_cache`), так что цена — порядка
-    /// растра глифа.
+    /// [`union`] with the count (security review 9bb13c1c): the walk of the bitmap of the common
+    /// frame — into the page work, its bytes — into memory, the limit check before the allocation.
+    /// The frame of a glyph with a cache is bounded by the cache frame (`would_cache`), so the cost
+    /// is of the order of the glyph raster.
     pub(super) fn union_counted(&mut self, parts: &[Runs]) -> Result<Runs, Error> {
         if let [only] = parts {
             return Ok(only.clone());
@@ -2181,8 +2200,8 @@ impl Device<'_> {
         Ok(union(parts))
     }
 
-    /// Глиф Type 3 с кэшем, который копит заливки (компоновщик), — на уровне стека
-    /// своего `d1`.
+    /// A Type 3 glyph with a cache that accumulates fills (the compositor) — at the stack level of
+    /// its `d1`.
     fn collecting(&mut self) -> Option<&mut Collect> {
         let depth = self.compose.as_ref().map_or(0, |c| c.stack_depth());
         self.text
@@ -2192,7 +2211,7 @@ impl Device<'_> {
             .filter(|collect| collect.depth == depth)
     }
 
-    /// Внутри глифа `d1` в кэше (самый внутренний глиф Type 3).
+    /// Inside a `d1` glyph in the cache (the innermost Type 3 glyph).
     pub(crate) fn in_cached_glyph(&self) -> bool {
         self.text
             .as_ref()
@@ -2200,14 +2219,14 @@ impl Device<'_> {
             .is_some_and(|frame| frame.cached)
     }
 
-    /// Внутри глифа Type 3.
+    /// Inside a Type 3 glyph.
     pub(crate) fn in_glyph(&self) -> bool {
         self.text
             .as_ref()
             .is_some_and(|text| !text.frames.is_empty())
     }
 
-    /// Глиф Type 3 с кэшем копит заливки (компоновщик) на текущем уровне стека.
+    /// A Type 3 glyph with a cache accumulates fills (the compositor) at the current stack level.
     pub(crate) fn glyph_collecting(&self) -> bool {
         let depth = self.compose.as_ref().map_or(0, |c| c.stack_depth());
         self.text
@@ -2217,10 +2236,11 @@ impl Device<'_> {
             .is_some_and(|collect| collect.depth == depth)
     }
 
-    /// Заливка в компоновщике: в глифе Type 3 с кэшем — в его объединение, иначе — объект.
+    /// A fill in the compositor: in a Type 3 glyph with a cache — into its union, otherwise — an
+    /// object.
     pub(crate) fn compose_marks(&mut self, runs: Runs, state: &GState<'_>) -> Result<(), Error> {
         if self.glyph_collecting() {
-            // Кэш глифа — маска без прозрачности: дважды закрашенных нет.
+            // The glyph cache is a mask without transparency: no pixels painted twice.
             self.double = 0;
         }
         if let Some(collect) = self.collecting() {
@@ -2235,9 +2255,9 @@ impl Device<'_> {
         self.compose_fill(&runs, state)
     }
 
-    /// `d1` в глифе Type 3 (§14): рамка кэша относительно целого начала — сдвиг
-    /// ⌈−min⌉ + 1, размер trunc(max − min) + 3; кэш отказал (§9) — обтравка рамкой
-    /// `d1` в неокруглённом начале (не замерено: семейство Т).
+    /// `d1` in a Type 3 glyph (§14): the cache frame relative to the integer origin — the shift
+    /// ⌈−min⌉ + 1, the size trunc(max − min) + 3; the cache refused (§9) — a clip by the `d1` frame
+    /// at the unrounded origin (not measured: the T family).
     pub(super) fn glyph_d1(
         &mut self,
         operands: &[ifpdf_model::Object],
@@ -2259,10 +2279,10 @@ impl Device<'_> {
         else {
             return Ok(());
         };
-        // Рамка `d1` относительно целого начала: линейная часть матрицы глифа цепочки gs
-        // (`f32`), углы — в фикс. 24.8 с усечением к нулю (замер §19-120 при 72–600 dpi и
-        // §19-127 при 150, 300: 300 × 0,040000003 = 12,0000008 даёт 12, 300 × 0,5833333 =
-        // 174,99999 даёт 174).
+        // The `d1` frame relative to the integer origin: the linear part of the glyph matrix of the
+        // gs chain (`f32`), the corners — in fixed-point 24.8 with truncation toward zero
+        // (measurement §19-120 at 72–600 dpi and §19-127 at 150, 300: 300 × 0.040000003 =
+        // 12.0000008 gives 12, 300 × 0.5833333 = 174.99999 gives 174).
         let m = state.ctm.gs.map(f64::from);
         let fixed = |v: f64| (v * 256.0).trunc() / 256.0;
         let corners = [[llx, lly], [llx, ury], [urx, lly], [urx, ury]];
@@ -2277,7 +2297,7 @@ impl Device<'_> {
             return Ok(());
         }
         let cdim = [x_hi - x_lo, y_hi - y_lo];
-        // Рамка кэша: сдвиг ⌈−min⌉ + 1, размер trunc(max − min) + 3 (§14).
+        // The cache frame: the shift ⌈−min⌉ + 1, the size trunc(max − min) + 3 (§14).
         let shift = [(-x_lo).ceil() + 1.0, (-y_lo).ceil() + 1.0];
         let size = [(x_hi - x_lo).trunc() + 3.0, (y_hi - y_lo).trunc() + 3.0];
         let cut = if ifpdf_font::would_cache(cdim, res) {
@@ -2291,9 +2311,9 @@ impl Device<'_> {
                 y1: to(y0 + size[1]),
             })
         } else {
-            // Кэш отказал (§9): обтравка «любой частью» прямоугольником от угла рамки `d1`
-            // в неокруглённом начале размером рамки кэша, без сдвига (замер §19-127 при
-            // 600 dpi — одна точка, семейство Т).
+            // The cache refused (§9): an 'any part' clip by a rectangle from the corner of the `d1`
+            // frame at the unrounded origin of the size of the cache frame, without a shift
+            // (measurement §19-127 at 600 dpi — one point, the T family).
             let x0 = exact[0] + x_lo;
             let y0 = exact[1] + y_lo;
             let mut path = Path::new(DEVICE);
@@ -2333,8 +2353,8 @@ impl Device<'_> {
         Ok(())
     }
 
-    /// Область рисования внутри глифов Type 3: обрезка рамками кэша всех открытых
-    /// глифов (вложенный рисуется в кэш внешнего). Заливки, глифы и изображения (Н3).
+    /// The drawing region inside Type 3 glyphs: clipping by the cache frames of all open glyphs (a
+    /// nested one is drawn into the cache of the outer). Fills, glyphs and images (N3).
     pub(crate) fn glyph_cut(&self, area: Arc<Area>) -> Arc<Area> {
         let Some(text) = &self.text else {
             return area;
@@ -2375,16 +2395,16 @@ fn pen_reach(state: &GState<'_>, glyphs: &[Glyph], gs: bool) -> u32 {
     }
 }
 
-/// Перо пути глифа (`research/25` §11.1; ISO 32000-1 §9.3.6; бриф S1-18, шаг 5):
-/// матрица пера и толщина с пунктиром.
+/// The pen of a glyph path (`research/25` §11.1; ISO 32000-1 §9.3.6; brief S1-18, step 5): the pen
+/// matrix and the width with the dash.
 ///
-/// gs: матрица пера — Trm × CTM (`show`), полутолщина h' = |Trm⁻¹·(hw, 0)|, пунктир — в
-/// пространстве текста (замер шага 5: `[0.06 0.06] 0 d` при 150 pt — штрихи по 9 pt,
-/// `[6 6]` — сплошная). По стандарту параметры линии — в пространстве пользователя. При
-/// Trm подобия (поворот, отражение, равный масштаб s) перо gs то же самое, а пунктир
-/// пространства пользователя — длины / s в пространстве текста: арифметика gs, правило
-/// стандарта. Иначе (`Tz` ≠ 100, неравные или косые Tm) перо gs — эллипс: по стандарту
-/// перо — CTM с толщиной состояния. Режим gs — правило gs.
+/// gs: the pen matrix is Trm × CTM (`show`), the half-width h' = |Trm⁻¹·(hw, 0)|, the dash — in
+/// text space (measurement of step 5: `[0.06 0.06] 0 d` at 150 pt — dashes of 9 pt, `[6 6]` —
+/// solid). By the standard the line parameters are in user space. With a Trm that is a similarity
+/// (rotation, reflection, equal scale s) the gs pen is the same, and the user-space dash is lengths
+/// / s in text space: the gs arithmetic, the rule of the standard. Otherwise (`Tz` ≠ 100, unequal
+/// or skewed Tm) the gs pen is an ellipse: by the standard the pen is the CTM with the width of the
+/// state. The gs mode — the gs rule.
 fn text_pen(state: &GState<'_>, show: [f32; 6], gs: bool) -> ([f32; 6], super::stroke::Pen) {
     let text = &state.text;
     let th = text.gs.scale / 100.0;
@@ -2395,7 +2415,7 @@ fn text_pen(state: &GState<'_>, show: [f32; 6], gs: bool) -> ([f32; 6], super::s
     let [a, b, c, d, ..] = params.then(&text.matrix).gs;
     let hw = (state.line.width.abs() / 2.0) as f32;
     let dashed = !state.line.dash.array.is_empty();
-    // h' = |Trm⁻¹·(hw, 0)|: обратный перенос вектора (hw, 0) строкой на [a b; c d].
+    // h' = |Trm⁻¹·(hw, 0)|: the inverse transform of the vector (hw, 0) as a row by [a b; c d].
     let (a64, b64, c64, d64) = (f64::from(a), f64::from(b), f64::from(c), f64::from(d));
     let det = a64 * d64 - b64 * c64;
     let h = f64::from(hw);
@@ -2411,8 +2431,8 @@ fn text_pen(state: &GState<'_>, show: [f32; 6], gs: bool) -> ([f32; 6], super::s
         dash_divisor: 1.0,
         differs: false,
     };
-    // Перо gs за пределом f32 (крошечная Trm): правила gs нет — ветка стандарта
-    // (ревью диффа шага 5, п. 4).
+    // The gs pen beyond the `f32` range (a tiny Trm): there is no gs rule — the branch of the
+    // standard (diff review of step 5, item 4).
     let finite = gs_pen.width.is_finite();
     if gs && finite {
         return (show, gs_pen);
@@ -2443,8 +2463,8 @@ fn text_pen(state: &GState<'_>, show: [f32; 6], gs: bool) -> ([f32; 6], super::s
     )
 }
 
-/// Объединяющая рамка.
-/// Строк в рамке (цена прохода по строкам множества).
+/// The union frame.
+/// Rows in the frame (the cost of a pass over the rows of the set).
 fn rect_rows(rect: &PixelRect) -> u64 {
     (i64::from(rect.y1) - i64::from(rect.y0)).max(0) as u64
 }
@@ -2458,7 +2478,7 @@ fn union_rect(a: &PixelRect, b: &PixelRect) -> PixelRect {
     }
 }
 
-/// Число операнда по чтению gs (`research/21` §1.1).
+/// The operand number by the gs reading (`research/21` §1.1).
 fn number(object: &ifpdf_model::Object) -> Option<f64> {
     match object {
         ifpdf_model::Object::Int(v) => Some(*v as f64),
@@ -2467,7 +2487,7 @@ fn number(object: &ifpdf_model::Object) -> Option<f64> {
     }
 }
 
-/// Неудача глифа: отказ шрифта (в список) или ошибка страницы.
+/// A glyph failure: a font refusal (into the list) or a page error.
 enum Fail {
     Refusal(Refusal),
     Error(Error),
@@ -2483,7 +2503,7 @@ impl From<Refusal> for Fail {
 mod tests {
     use super::*;
 
-    /// §3: (c + 128) >> 8 — округление половины вверх, и у отрицательных.
+    /// §3: (c + 128) >> 8 — rounding a half up, for negatives too.
     #[test]
     fn integral_origin_rounds_half_up() {
         assert_eq!(integral([10 * 256 + 128, 50 * 256 + 127]), [11, 50]);
@@ -2491,7 +2511,7 @@ mod tests {
         assert_eq!(integral([i64::MAX, i64::MIN]), [i32::MAX, i32::MIN]);
     }
 
-    /// §8 п. 6: 0,001 · наименьший ненулевой модуль, не больше flatness, < 0,2 — 0.
+    /// §8 item 6: 0.001 · the smallest non-zero modulus, no more than flatness, < 0.2 — 0.
     #[test]
     fn char_flatness_rule() {
         let near = |a: f64, b: f64| (a - b).abs() < 1e-12;

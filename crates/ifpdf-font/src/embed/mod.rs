@@ -247,29 +247,29 @@ fn refusal_error(r: &Refusal, font: ObjId) -> Option<Error> {
     }
 }
 
-/// Дескриптор цели.
+/// The target's descriptor.
 #[derive(Clone, Debug)]
 enum Desc {
-    /// Прямой словарь в словаре шрифта.
+    /// A direct dictionary in the font dictionary.
     Inline(Dict),
-    /// Правка на месте (Т7): номер дескриптора в `Prepared::in_place`.
+    /// An edit in place (T7): the descriptor number in `Prepared::in_place`.
     Shared(ObjId),
-    /// Копия или новый.
+    /// A copy or a new one.
     Own(Dict),
 }
 
-/// Где пишется CIDFont цели (Т13).
+/// Where the target's CIDFont is written (T13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
-    /// Тем же номером: все ссылки на него — цели с той же программой и картой.
+    /// Under the same number: all references to it are targets with the same program and map.
     Same(ObjId),
-    /// Прямой словарь в `DescendantFonts` словаря Type0.
+    /// A direct dictionary in `DescendantFonts` of the Type0 dictionary.
     Inline,
-    /// Новый объект: на прежний ссылаются и другие (Т7 для потомков).
+    /// A new object: the previous one is referenced by others too (T7 for descendants).
     Copy,
 }
 
-/// CID-часть плана: потомок, `CIDToGIDMap`, `CIDSet` (сжатые).
+/// The CID part of the plan: the descendant, `CIDToGIDMap`, `CIDSet` (compressed).
 #[derive(Clone, Debug)]
 struct CidPlan {
     place: Place,
@@ -288,7 +288,7 @@ struct Plan {
     cid: Option<CidPlan>,
 }
 
-/// Дескриптор, правленый на месте: словарь, программа, `CIDSet` (сжатый).
+/// A descriptor edited in place: the dictionary, the program, `CIDSet` (compressed).
 #[derive(Clone, Debug)]
 struct Edit {
     dict: Dict,
@@ -306,7 +306,7 @@ pub struct Prepared {
     plans: Vec<Plan>,
 }
 
-/// Дескриптор с программой и `CIDSet` — в запись.
+/// A descriptor with the program and `CIDSet` — to the write.
 fn filled(
     batch: &mut Batch<'_>,
     mut d: Dict,
@@ -375,8 +375,8 @@ impl Prepared {
             let d = filled(batch, edit.dict, file(edit.program)?, edit.cid_set)?;
             batch.put(id, Put::Object(Object::Dict(d)))?;
         }
-        // Общий потомок на месте (Т7) у целей с одним ключом — один: потомок, его дескриптор и
-        // `CIDToGIDMap` пишутся раз (ревью диффа П2, Д2).
+        // A shared descendant in place (T7) of targets with one key is one: the descendant, its
+        // descriptor and `CIDToGIDMap` are written once (diff review of P2, D2).
         let mut written: BTreeSet<ObjId> = BTreeSet::new();
         for plan in plans {
             let mut dict = plan.dict;
@@ -442,7 +442,7 @@ pub fn run(doc: &mut Document, embed: &Embed, limits: &Limits) -> Result<Report,
         .map_err(|e| model_error(&e))
 }
 
-/// `BaseFont` словаря.
+/// The `BaseFont` of the dictionary.
 fn base_font(dict: Option<&Dict>) -> Vec<u8> {
     dict.and_then(|d| d.get(b"BaseFont"))
         .and_then(Object::as_name)
@@ -450,7 +450,7 @@ fn base_font(dict: Option<&Dict>) -> Vec<u8> {
         .unwrap_or_default()
 }
 
-/// Имя без тега подмножества.
+/// The name without the subset tag.
 fn untagged(name: &[u8]) -> &[u8] {
     if ifpdf_content::substitute::subset_prefix(name) {
         name.get(7..).unwrap_or(name)
@@ -463,7 +463,8 @@ fn text(name: &[u8]) -> String {
     crate::escape(&Name::new(name.to_vec()))
 }
 
-/// Тег: шесть букв из SHA-256 (§9.9.2), совпадение — повтор хеша с номером попытки (Т5).
+/// The tag: six letters from SHA-256 (§9.9.2), a collision — a repeat of the hash with the attempt
+/// number (T5).
 fn tag_of(digest: &[u8], taken: &BTreeSet<[u8; 6]>) -> [u8; 6] {
     let letters = |d: &[u8]| -> [u8; 6] {
         let mut t = [b'A'; 6];
@@ -484,8 +485,8 @@ fn tag_of(digest: &[u8], taken: &BTreeSet<[u8; 6]>) -> [u8; 6] {
     tag
 }
 
-/// Собранная программа после слияния одинаковых (Т16): байты, глифов, имя PostScript для
-/// `BaseFont` (Т5) и SHA-256 (тег).
+/// The assembled program after merging identical ones (T16): the bytes, the glyphs, the PostScript
+/// name for `BaseFont` (T5) and SHA-256 (the tag).
 struct Merged {
     bytes: Vec<u8>,
     glyphs: usize,
@@ -493,15 +494,15 @@ struct Merged {
     digest: [u8; 32],
 }
 
-/// Что правится у цели: простой шрифт или Type0 с потомком.
+/// What is edited in a target: a simple font or a Type0 with a descendant.
 enum Kind {
-    /// `/Widths` по Т3 (`None` — не трогаются) и `ToUnicode` по Т6.
+    /// `/Widths` by T3 (`None` — not touched) and `ToUnicode` by T6.
     Simple {
         widths: Option<Box<[f64; 256]>>,
         tounicode: Option<BTreeMap<u8, u32>>,
     },
-    /// Потомок (`Some` — косвенный, номер; `None` — прямой в `DescendantFonts`), карта
-    /// CID → глиф программы, `ToUnicode` (несжатый) по Т6.
+    /// The descendant (`Some` — indirect, the number; `None` — direct in `DescendantFonts`), the
+    /// CID → program glyph map, `ToUnicode` (uncompressed) by T6.
     Cid {
         child: Option<ObjId>,
         map: BTreeMap<u32, u16>,
@@ -509,7 +510,7 @@ enum Kind {
     },
 }
 
-/// Готовая к встраиванию цель; программа — номер в списке слитых.
+/// A target ready for embedding; the program is a number in the list of merged ones.
 struct Ready {
     id: ObjId,
     class: Class,
@@ -520,8 +521,8 @@ struct Ready {
     kind: Kind,
 }
 
-/// Программа в список слитых (Т16): одинаковые байты — одна программа; новая — в счёт
-/// предела `bytes`.
+/// A program into the list of merged ones (T16): identical bytes — one program; a new one — into
+/// the count of the `bytes` limit.
 fn merge(
     built: &mut Vec<Merged>,
     by_digest: &mut BTreeMap<[u8; 32], usize>,
@@ -553,7 +554,7 @@ fn merge(
     Ok(built.len() - 1)
 }
 
-/// Словарь объекта `id` документа.
+/// The dictionary of object `id` of the document.
 fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
     let parsed = doc
         .get(id)
@@ -569,9 +570,9 @@ fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
     }
 }
 
-/// Потомок Type0 (первый элемент `DescendantFonts`): `Ok(Some(номер))` — косвенный,
-/// `Ok(None)` — прямой в прямом массиве; прямой в косвенном массиве — `direct` (правка
-/// чужого объекта-массива), прочее — отказ.
+/// The Type0 descendant (the first element of `DescendantFonts`): `Ok(Some(number))` — indirect,
+/// `Ok(None)` — direct in a direct array; direct in an indirect array — `direct` (an edit of a
+/// foreign array object), anything else — a refusal.
 fn descendant(doc: &Document, id: ObjId) -> Result<Result<Option<ObjId>, Reason>, Error> {
     let type0 = dict_of(doc, id)?;
     let bad = |why: &str| Ok(Err(Reason::Refusal(why.into())));
@@ -591,7 +592,7 @@ fn descendant(doc: &Document, id: ObjId) -> Result<Result<Option<ObjId>, Reason>
     }
 }
 
-/// Словарь потомка цели.
+/// The dictionary of the target's descendant.
 fn child_dict(
     doc: &Document,
     type0: &Dict,
@@ -639,9 +640,9 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
         keep(&mut report, None, &name, reason);
     }
     let mut ready: Vec<Ready> = Vec::new();
-    // Слияние до счёта предела (Т16): программа — функция файла подстановки и `slots`
-    // (`keep_hmtx` один на вызов), сборка — один раз на ключ; одинаковые байты разных ключей —
-    // одна программа по SHA-256. `bytes` считает только новые программы.
+    // Merging before counting the limit (T16): the program is a function of the substitution file
+    // and `slots` (`keep_hmtx` is one per call), the assembly — once per key; identical bytes of
+    // different keys — one program by SHA-256. `bytes` counts only new programs.
     let mut built: Vec<Merged> = Vec::new();
     let mut by_key: BTreeMap<(&'static str, [Slot; 256]), usize> = BTreeMap::new();
     let mut by_digest: BTreeMap<[u8; 32], usize> = BTreeMap::new();
@@ -683,7 +684,7 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
             (_, Some(Substitute::Alias(_))) => Class::Alias,
             (_, Some(Substitute::Flags(_))) => Class::Flags,
         };
-        // CID (П2): Type0 с невстроенным потомком → CIDFontType2 + PDFE CJK Sans (Т13).
+        // CID (P2): a Type0 with a non-embedded descendant → CIDFontType2 + PDFE CJK Sans (T13).
         if class == Class::Cjk {
             let child = match descendant(doc, id)? {
                 Ok(c) => c,
@@ -722,7 +723,8 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
                     }
                 };
             if limits.whole_cid {
-                // Рычаг контроля (временный, см. `Limits::whole_cid`): весь файл, исходные глифы.
+                // The check lever (temporary, see `Limits::whole_cid`): the whole file, the
+                // original glyphs.
                 map = glyphs
                     .entries
                     .iter()
@@ -753,8 +755,9 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
                 one,
                 postscript,
             )?;
-            // `CIDToGIDMap` и `CIDSet` цели — в счёт `Limits::bytes` (постановление
-            // координатора 2026-12-05, п. 3); CID карты не больше `dict::CID_MAX`.
+            // The target's `CIDToGIDMap` and `CIDSet` — into the count of `Limits::bytes`
+            // (coordinator ruling 2026-12-05, item 3); the CID of the map is at most
+            // `dict::CID_MAX`.
             let last = map.keys().next_back().copied().unwrap_or(0);
             total = dict::cid_bytes(last)
                 .and_then(|n| total.checked_add(n))
@@ -784,7 +787,7 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
             });
             continue;
         }
-        // `Fonts` — на одну цель: `Arc<Font>` цели жив, пока жив `Fonts`.
+        // `Fonts` — per target: the target's `Arc<Font>` is alive while `Fonts` is alive.
         let mut fonts = Fonts::new(doc, &library, &limits.font).map_err(|r| {
             refusal_error(&r, id).unwrap_or_else(|| Error::new(PDF, r.to_string(), vec![id]))
         })?;
@@ -877,7 +880,7 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
         };
         let notdef = used(|s| matches!(s, Slot::Notdef));
         let empty = used(|s| matches!(s, Slot::Empty { .. }));
-        // Символьный (Т6, Т10): флаг Symbolic или имя из `SYMBOLIC_NAMES`.
+        // Symbolic (T6, T10): the Symbolic flag or a name from `SYMBOLIC_NAMES`.
         let state = fonts.states.get(&key_of(font));
         let info = state.and_then(|s| s.info.as_ref());
         let flags = info.map_or(0, |i| i.flags);
@@ -972,7 +975,7 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
             ));
         }
     }
-    // Теги (Т5) слитых программ (Т16) — в порядке первой цели.
+    // The tags (T5) of the merged programs (T16) — in the order of the first target.
     let mut programs: Vec<(Vec<u8>, usize)> = Vec::new();
     let mut bases: Vec<Vec<u8>> = Vec::new();
     let mut taken = graph.tags.clone();
@@ -986,9 +989,9 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
         programs.push((flate(&program.bytes)?, program.bytes.len()));
     }
     report.programs = programs.len();
-    // Ключ правки: программа и у CID — SHA-256 `CIDToGIDMap` (у одной программы карты CID
-    // разных целей могут различаться). Общий объект правится на месте, только если все,
-    // кто на него ссылается, — цели с тем же ключом (Т7).
+    // The edit key: the program and, for CID, the SHA-256 of `CIDToGIDMap` (for one program the CID
+    // maps of different targets may differ). A shared object is edited in place only if all that
+    // reference it are targets with the same key (T7).
     type Key = (usize, Option<[u8; 32]>);
     let mut keys: BTreeMap<ObjId, Key> = BTreeMap::new();
     let mut gid_maps: BTreeMap<ObjId, Vec<u8>> = BTreeMap::new();
@@ -1010,8 +1013,9 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
             .get(id)
             .is_some_and(|set| !set.is_empty() && set.iter().all(|q| owners.get(q) == Some(key)))
     };
-    // Потомки (Т13): на месте, прямые или копии; держатели дескрипторов — словари, где стоит
-    // `/FontDescriptor`: у простого — сам шрифт, у CID — потомок на месте или Type0 с прямым.
+    // The descendants (T13): in place, direct or copies; the descriptor holders are the
+    // dictionaries where `/FontDescriptor` stands: for a simple font — the font itself, for CID —
+    // the descendant in place or the Type0 with a direct one.
     let mut places: BTreeMap<ObjId, Place> = BTreeMap::new();
     let mut holders: BTreeMap<ObjId, Key> = BTreeMap::new();
     for r in &ready {
@@ -1044,12 +1048,14 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
     for r in &ready {
         let p = r.program;
         let key = keys.get(&r.id).copied().unwrap_or((p, None));
-        // Цель без словаря (поток, который рендер читает словарём потока): правка словаря
-        // невозможна — отказ, а не программа без цели в `report.programs`.
+        // A target without a dictionary (a stream that the render reads as a stream dictionary):
+        // editing the dictionary is impossible — a refusal, not a program without a target in
+        // `report.programs`.
         let source = dict_of(doc, r.id)?;
         let base = bases.get(p).cloned().unwrap_or_default();
         let place = places.get(&r.id).copied();
-        // Словарь, где стоит `/FontDescriptor`, и его номер, если он правится (держатель).
+        // The dictionary where `/FontDescriptor` stands and its number, if it is edited (the
+        // holder).
         let (holder, holder_id) = match (&r.kind, place) {
             (Kind::Simple { .. }, _) => (source.clone(), Some(r.id)),
             (Kind::Cid { child, .. }, place) => {
@@ -1066,15 +1072,17 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
             .get(b"FontDescriptor")
             .and_then(|o| scan::resolve(doc, o));
         let old_desc = old_desc.as_ref().and_then(Object::as_dict);
-        // `CIDSet` — если был, переписан по подмножеству (19005-2 §6.2.11.4.2), нет — не пишется.
+        // `CIDSet` — if there was one, rewritten by the subset (19005-2 §6.2.11.4.2), if not — not
+        // written.
         let cid_set = match &r.kind {
             Kind::Cid { map, .. } if old_desc.is_some_and(|d| d.contains_key(b"CIDSet")) => {
                 Some(flate(&dict::cid_set(map))?)
             }
             _ => None,
         };
-        // `FontFile`, `FontFile3` дескриптора снимаются (§9.8.1: только один из трёх ключей);
-        // `FontFile2`, `Flags`, `FontName`, `CIDSet` пишутся заново — прежние ссылки тоже сняты.
+        // `FontFile`, `FontFile3` of the descriptor are removed (§9.8.1: only one of the three
+        // keys); `FontFile2`, `Flags`, `FontName`, `CIDSet` are written anew — the previous
+        // references are removed too.
         for k in [
             b"FontFile".as_slice(),
             b"FontFile2",
@@ -1087,7 +1095,8 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
                 removed.insert(*old);
             }
         }
-        // `/Flags` ссылкой или дробью — значение по ссылке, целая часть (как `info.rs`).
+        // `/Flags` by reference or as a fraction — the value by reference, the integer part (as
+        // `info.rs`).
         let old_flags = old_desc
             .and_then(|d| d.get(b"Flags"))
             .and_then(|o| scan::resolve(doc, o))
@@ -1122,7 +1131,8 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
             )),
             _ => Desc::Own(dict::descriptor(None, None, &base, &r.facts, r.file)),
         };
-        // Снятые ссылки держателя (у копии потомка прежний не правится).
+        // The removed references of the holder (for a copy of the descendant the previous one is
+        // not edited).
         if holder_id.is_some() {
             let mut gone_keys = vec![b"FontDescriptor".as_slice()];
             match &r.kind {
@@ -1169,7 +1179,8 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
             }
             Kind::Cid { tounicode, .. } => {
                 let place = place.unwrap_or(Place::Copy);
-                // Копия потомка: прежняя ссылка Type0 (потомок или массив) снята.
+                // A copy of the descendant: the previous Type0 reference (the descendant or an
+                // array) is removed.
                 if place == Place::Copy
                     && let Some(old) = match source.get(b"DescendantFonts") {
                         Some(Object::Ref(a)) => Some(*a),
@@ -1202,8 +1213,8 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
             cid,
         });
     }
-    // Недостижимое (Т14): снятые ссылки, у которых все владельцы — правленые словари шрифтов,
-    // потомки и дескрипторы на месте.
+    // Unreachable (T14): the removed references whose owners are all edited font dictionaries,
+    // descendants and descriptors in place.
     let edited: BTreeSet<ObjId> = ready
         .iter()
         .map(|r| r.id)
@@ -1224,7 +1235,7 @@ pub fn prepare(doc: &Document, embed: &Embed, limits: &Limits) -> Result<Prepare
         .filter(|id| !in_place.contains_key(id) && !edited.contains(id) && orphan(id, &edited))
         .copied()
         .collect();
-    // Всё, что держали только недостижимые, — до неподвижной точки (ревью диффа П2, Д4).
+    // Everything that only the unreachable held — up to a fixed point (diff review of P2, D4).
     loop {
         let children: Vec<ObjId> = graph
             .parents

@@ -1,0 +1,19 @@
+<page>
+<span bbox="72 92 185 92" font="Helvetica" size="12.0000">
+<char bbox="72 92 80 92" c="A"/>
+<char bbox="80 92 91 92" c="&#x416;"/>
+<char bbox="91 92 99 92" c="&#x410;"/>
+<char bbox="99 92 108 92" c="D"/>
+<char bbox="108 92 116 92" c="&#xfb00;"/>
+<char bbox="116 92 123 92" c="F"/>
+<char bbox="123 92 130 92" c="&#x20ac;"/>
+<char bbox="130 92 138 92" c="H"/>
+<char bbox="138 92 142 92" c="I"/>
+<char bbox="142 92 148 92" c="J"/>
+<char bbox="148 92 156 92" c="K"/>
+<char bbox="156 92 159 92" c=" "/>
+<char bbox="159 92 169 92" c="M"/>
+<char bbox="169 92 176 92" c="&#xf6;"/>
+<char bbox="176 92 185 92" c="Q"/>
+</span>
+</page>

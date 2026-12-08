@@ -1,5 +1,5 @@
-//! Модульные тесты переноса: паника обхода откатывает цель, карта прежняя (A2 «откат»;
-//! крючок `cfg(test)` из `tests/` не виден).
+//! Transfer unit tests: a walk panic rolls back the target, the map as before (A2 'rollback'; the
+//! `cfg(test)` hook is not visible from `tests/`).
 use ifpdf_cos::testing::{ascii85, flat, zlib};
 
 use super::form::PROFILE_READS;
@@ -30,8 +30,8 @@ fn target() -> Document {
     Document::new(Version { major: 1, minor: 7 }, &Limits::default()).unwrap()
 }
 
-/// Паника в обходе на втором объекте: цель прежняя, следующий вызов даёт номера свежего
-/// реестра.
+/// A panic in the walk at the second object: the target as before, the next call gives the numbers
+/// of a fresh registry.
 #[test]
 fn panic_in_walk_rolls_back_and_keeps_map() {
     let source = source();
@@ -49,16 +49,16 @@ fn panic_in_walk_rolls_back_and_keeps_map() {
         transfer.objects(&mut target, &[ObjId::new(4, 0)])
     }));
     PANIC_AT.with(|cell| cell.set(None));
-    assert!(caught.is_err(), "крючок паники сработал");
+    assert!(caught.is_err(), "the panic hook fired");
     assert_eq!(target.store().changed().collect::<Vec<_>>(), before);
-    assert!(transfer.map.is_empty(), "карта прежняя");
+    assert!(transfer.map.is_empty(), "the map is as before");
     let again = transfer.objects(&mut target, &[ObjId::new(4, 0)]).unwrap();
     assert_eq!(again.value, expected.value);
     assert_eq!(again.report, expected.report);
 }
 
-/// Бюджет вызова списывает и поток без фильтров (его `Work` не списывает): две
-/// распаковки по 600 байтов из 1 000 — вторая `Limit`.
+/// The call budget also charges a stream without filters (its `Work` does not charge): two
+/// decompressions of 600 bytes out of 1,000 — the second is `Limit`.
 #[test]
 fn budget_charges_unfiltered_bytes() {
     let plain = ifpdf_cos::Stream {
@@ -77,11 +77,11 @@ fn budget_charges_unfiltered_bytes() {
     assert_eq!((error.kind, total), (ErrorKind::Limit, 600));
 }
 
-/// Ж-1 повторного ревью правок посадки 1: заголовок профиля группы читается один раз на
-/// реестр, а не на вызов, и цепочка `[/ASCII85Decode /FlateDecode]` с телом больше
-/// 80 КБ читается быстро. Пять страниц на одном профиле — 2 МБ после распаковки при
-/// `file_bytes` источника 1 МБ, 100 КБ шума делают сжатое тело больше 64 КиБ; по вызову
-/// на страницу: каждая форма изолирована, поток профиля прочитан один раз.
+/// Zh-1 of the re-review of the edits of part 1: the group profile header is read once per
+/// registry, not per call, and a chain `[/ASCII85Decode /FlateDecode]` with a body over 80 KB is
+/// read quickly. Five pages on one profile — 2 MB after decompression with the source `file_bytes`
+/// 1 MB, 100 KB of noise makes the compressed body larger than 64 KiB; one call per page: each form
+/// XObject is isolated, the profile stream is read once.
 #[test]
 fn group_profile_header_once_per_registry() {
     const PAGES: u32 = 5;
@@ -95,7 +95,7 @@ fn group_profile_header_once_per_registry() {
         *byte = state as u8;
     }
     let body = ascii85(&zlib(&data));
-    assert!(body.len() > 80_000, "тело {}", body.len());
+    assert!(body.len() > 80_000, "body {}", body.len());
     let mut profile = format!(
         "<< /N 3 /Filter [/ASCII85Decode /FlateDecode] /Length {} >>\nstream\n",
         body.len()
@@ -124,7 +124,7 @@ fn group_profile_header_once_per_registry() {
     PROFILE_READS.with(|reads| reads.set(0));
     for page in 1..=PAGES as usize {
         let moved = transfer.forms(&mut target, &[page], &options).unwrap();
-        assert_eq!(moved.value[0].isolated, Some(true), "страница {page}");
+        assert_eq!(moved.value[0].isolated, Some(true), "page {page}");
     }
     assert_eq!(PROFILE_READS.with(std::cell::Cell::get), 1);
 }

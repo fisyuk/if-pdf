@@ -13,8 +13,8 @@ use crate::{Error, Ticket, Warning};
 
 /// The length of a name and of a pattern in bytes: not more than this (ISO 32000-1 Annex C).
 pub const MAX_NAME: usize = 127;
-/// Работа плана на вызов: разрешения ссылок обхода мест и сверки имён (ревью
-/// безопасности), сверх — `pdf.limit`.
+/// Work of the plan per call: resolutions of references of the place walk and of the name checks
+/// (security review), beyond that — `pdf.limit`.
 const RULES_WORK: u64 = 1 << 25;
 
 /// The edit plan: what to change and where; the document is untouched.
@@ -58,7 +58,7 @@ impl Plan {
         let Some(convert) = &self.convert else {
             return Vec::new();
         };
-        // NChannel с процессным пространством не на профиле выхода: выход не на P.
+        // NChannel with a process space not on the output profile: the output is not on P.
         let off = |holder: ObjId, output: Output| match convert.process_off.contains(&Some(holder))
         {
             true => Output::Alternate,
@@ -214,7 +214,7 @@ pub enum Output {
     Alternate,
 }
 
-/// Вид выхода нового пространства; у Indexed и узора — по базе.
+/// Kind of the output of the new space; for Indexed and a pattern — by the base.
 fn output(space: &ImageSpace) -> Output {
     match space {
         ImageSpace::Process(_) | ImageSpace::Wrapped(..) => Output::ProcessN,
@@ -393,8 +393,8 @@ pub fn plan_composed(
     let notes = census.notes;
     let mut budget = Budget::default();
     let walked = walk(doc, &mut budget)?;
-    // Пределы сбора красок (потолок вызова, базы, эквиваленты, подписи) — предупреждения
-    // правки: список красок может быть неполон (ревью диффа посадки 1, М4).
+    // The limits of ink collection (call ceiling, bases, equivalents, signatures) — warnings of the
+    // edit: the list of inks may be incomplete (diff review of part 1, M4).
     let mut warnings = limit_notes(&notes);
     warnings.extend(walked.warnings);
     let universe: BTreeSet<Vec<u8>> = walked

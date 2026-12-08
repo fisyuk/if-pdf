@@ -1,21 +1,21 @@
-//! FlateDecode с ограничением на объём результата и точной границей потока.
+//! FlateDecode with a limit on the size of the result and an exact stream boundary.
 //!
-//! Заголовок zlib (RFC 1950) и контрольная сумма adler32 разбираются здесь, а данные
-//! deflate распаковывает `flate2` без обёртки zlib. Так видно, где кончился поток:
-//! внутри данных deflate (`pdf.flate_truncated`), на месте суммы (`pdf.flate_checksum`)
-//! или раньше конца `/Length` (хвост: один EOL — молча, больше пробельных —
-//! `pdf.flate_padding`, иное — `pdf.flate_tail`). Неверная сумма — отказ.
+//! The zlib header (RFC 1950) and the adler32 checksum are parsed here, and the deflate data is
+//! decompressed by `flate2` without the zlib wrapper. So it is visible where the stream ended:
+//! inside the deflate data (`pdf.flate_truncated`), at the place of the sum (`pdf.flate_checksum`)
+//! or before the end of `/Length` (the tail: one EOL — silently, more white space —
+//! `pdf.flate_padding`, anything else — `pdf.flate_tail`). A wrong sum is a refusal.
 use flate2::{Decompress, FlushDecompress, Status};
 
 use crate::error::{Error, Warning, limit, malformed};
 use crate::lexer::whitespace;
 
-/// Что допустимо после конца zlib внутри данных.
+/// What is allowed after the end of zlib inside the data.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Tail {
-    /// Любой хвост — `pdf.flate_tail` (старое чтение потоков xref в `pdfe-doc`).
+    /// Any tail is `pdf.flate_tail` (the old reading of xref streams in `pdfe-doc`).
     Exact,
-    /// Один EOL — молча (§7.3.8.2), больше пробельных — `pdf.flate_padding`.
+    /// One EOL — silently (§7.3.8.2), more white space — `pdf.flate_padding`.
     Padded,
 }
 
@@ -29,7 +29,7 @@ pub(super) fn inflate(
     tail: Tail,
 ) -> Result<Vec<Warning>, Error> {
     let Some((header, body)) = data.split_first_chunk::<2>() else {
-        // Пустой поток или оборванный заголовок.
+        // An empty stream or a cut header.
         if data.first().is_none_or(|cmf| valid_cmf(*cmf)) {
             return Ok(vec![truncated()]);
         }
@@ -70,18 +70,18 @@ pub(super) fn inflate(
     }
 }
 
-/// Метод 8 (deflate) и окно не больше 32 КиБ (RFC 1950, §2.2).
+/// Method 8 (deflate) and a window of at most 32 KiB (RFC 1950, §2.2).
 fn valid_cmf(cmf: u8) -> bool {
     cmf & 0x0f == 8 && cmf >> 4 <= 7
 }
 
-/// Контрольная сумма и хвост после конца данных deflate.
+/// The checksum and the tail after the end of the deflate data.
 fn finish(rest: &[u8], expected: [u8; 4], tail: Tail) -> Result<Vec<Warning>, Error> {
     let mut warnings = Vec::new();
     let after = if let Some(after) = rest.strip_prefix(&expected) {
         after
     } else {
-        // Суммы нет или она оборвана: начало суммы, затем только пробельные.
+        // The sum is missing or cut: the start of the sum, then only white space.
         let known = (0..expected.len().min(rest.len() + 1))
             .rev()
             .find(|count| {
@@ -113,8 +113,9 @@ fn truncated() -> Warning {
     Warning::new("pdf.flate_truncated", TRUNCATED)
 }
 
-/// adler32 по RFC 1950, §8.2: функция `zlib-rs` (векторная там, где есть NEON или AVX2;
-/// бриф S1-37, Р12). Значение то же, что у побайтного счёта (тест — `flate/tests.rs`).
+/// adler32 by RFC 1950, §8.2: the function of `zlib-rs` (vector where NEON or AVX2 is available;
+/// brief S1-37, R12). The value is the same as that of the byte-by-byte count (the test is
+/// `flate/tests.rs`).
 struct Adler(u32);
 
 impl Default for Adler {

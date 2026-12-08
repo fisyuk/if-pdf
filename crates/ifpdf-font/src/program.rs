@@ -1,21 +1,21 @@
-//! Тип программы шрифта и подготовка для FreeType (бриф S1-18, Р5;
-//! research/25 §12.1, §4.4, §16).
+//! The font program type and the preparation for FreeType (brief S1-18, R5; research/25 §12.1,
+//! §4.4, §16).
 
 use std::sync::Arc;
 
 use crate::bytes::slice;
 use crate::{cff, sfnt, type1};
 
-/// Отказ разбора программы: битая (границы), «R8+» или «gs рисует, мы нет».
+/// Refusal to parse a program: broken (bounds), 'R8+' or 'gs draws, we do not'.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fault {
     Broken(&'static str),
     Later(&'static str),
-    /// gs рисует, мы нет.
+    /// gs draws, we do not.
     GsOnly(&'static str),
 }
 
-/// FontMatrix по умолчанию у CFF и Type 1.
+/// The default FontMatrix of CFF and Type 1.
 pub(crate) const DEFAULT_MATRIX: [f64; 6] = [0.001, 0.0, 0.0, 0.001, 0.0, 0.0];
 
 /// The program stream key in the descriptor and its `/Subtype` (for `FontFile3`).
@@ -40,7 +40,7 @@ pub enum Format {
     Cff,
 }
 
-/// Тип по первым байтам (§12.1).
+/// The type by the first bytes (§12.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sniffed {
     TrueType,
@@ -75,25 +75,25 @@ fn by_key(key: Key) -> Sniffed {
     }
 }
 
-/// Программа для FreeType: байты, формат, исходная FontMatrix.
+/// A program for FreeType: bytes, format, the source FontMatrix.
 #[derive(Clone, Debug)]
 pub(crate) struct Prepared {
     pub bytes: Arc<[u8]>,
     pub format: Format,
     pub matrix: [f64; 6],
     pub cid: bool,
-    /// Тип по байтам не совпал с ключом: gs молчит, у нас — предупреждение класса 2.
+    /// The type by bytes does not match the key: gs is silent, we give a class 2 warning.
     pub mismatch: bool,
-    /// Матрицы ширины `/W` у CIDFontType0 (только CFF).
+    /// The `/W` width matrices of CIDFontType0 (CFF only).
     pub widths: Option<Arc<cff::CidMatrices>>,
-    /// Данные мастеров Multiple Master (бриф S1-34, Р4): у CFF — оператор Top DICT
-    /// (12, 24) MultipleMaster, у Type 1 — `/Blend` или `/WeightVector` в открытой части.
-    /// BaseFontName (12, 22) и BaseFontBlend (12, 23) — признаки экземпляра, не мастеров.
+    /// Multiple Master data (brief S1-34, R4): for CFF — the Top DICT operator (12, 24)
+    /// MultipleMaster, for Type 1 — `/Blend` or `/WeightVector` in the clear-text part.
+    /// BaseFontName (12, 22) and BaseFontBlend (12, 23) are signs of an instance, not of masters.
     pub masters: bool,
 }
 
-/// Мастера Multiple Master в программе (Р4): ISO 32000-1 §9.6.2.3 требует у встроенного
-/// MMType1 «an ordinary Type 1 font program, not a multiple master font program».
+/// Multiple Master masters in a program (R4): ISO 32000-1 §9.6.2.3 requires of an embedded MMType1
+/// 'an ordinary Type 1 font program, not a multiple master font program'.
 fn cff_masters(data: &[u8]) -> bool {
     cff::parse(data).is_ok_and(|p| p.entries.iter().any(|e| e.op == 1224))
 }
@@ -109,7 +109,7 @@ fn type1_masters(data: &[u8]) -> bool {
         || type1::find_key(clear, b"/WeightVector", 0).is_some()
 }
 
-/// Тип по байтам, затем по ключу; границы; единичная FontMatrix у Type 1 и CFF.
+/// The type by bytes, then by key; bounds; an identity FontMatrix for Type 1 and CFF.
 pub(crate) fn prepare(data: &[u8], key: Key) -> Result<Prepared, Fault> {
     if data.is_empty() {
         return Err(Fault::Broken("empty font program"));
@@ -168,7 +168,7 @@ pub(crate) fn prepare(data: &[u8], key: Key) -> Result<Prepared, Fault> {
     }
 }
 
-/// OpenType под `FontFile3/OpenType` с TrueType-заголовком — не расхождение.
+/// OpenType under `FontFile3/OpenType` with a TrueType header is not a mismatch.
 fn s_is_sfnt(s: Option<Sniffed>) -> bool {
     matches!(s, Some(Sniffed::TrueType | Sniffed::OpenTypeCff))
 }

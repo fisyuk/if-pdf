@@ -1,5 +1,5 @@
-//! Правка потоков по span (бриф S1-26, Р14): меняется только нужный отрезок
-//! распакованного потока, остальное — байт в байт; `/PieceInfo` — Р15.
+//! The by-span edit of streams (brief S1-26, R14): only the needed segment of the unpacked stream
+//! changes, the rest byte for byte; `/PieceInfo` is R15.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -62,14 +62,14 @@ fn unsupported(object: Option<ObjId>, message: impl Into<String>) -> Error {
     }
 }
 
-/// Индекс «поток → страницы» (Ж9): части `/Contents` страниц и потоки, достижимые через
-/// ресурсы и `/AP`.
+/// The 'stream → pages' index (Zh9): the `/Contents` parts of pages and the streams reachable
+/// through the resources and `/AP`.
 struct Index {
     parts: Vec<Vec<ObjId>>,
     pages: Vec<Option<ObjId>>,
     part_pages: BTreeMap<ObjId, BTreeSet<usize>>,
     stream_pages: BTreeMap<ObjId, BTreeSet<usize>>,
-    /// Первый путь к потоку со страницы (поиск имени у вызывающих).
+    /// The first path to a stream from a page (the name lookup at the callers).
     links: BTreeMap<ObjId, Link>,
 }
 
@@ -112,7 +112,7 @@ impl Index {
             .map_or(&[][..], Vec::as_slice)
     }
 
-    /// Часть стоит у другой страницы, дважды у этой или ещё и формой.
+    /// The part belongs to another page, twice to this one, or to a form as well.
     fn shared_part(&self, part: ObjId, page: usize) -> bool {
         let others = self
             .part_pages
@@ -122,7 +122,7 @@ impl Index {
         others || twice || self.stream_pages.contains_key(&part)
     }
 
-    /// Страницы, на которые действует правка потока `id`.
+    /// The pages affected by the edit of the stream `id`.
     fn users(&self, id: ObjId) -> BTreeSet<usize> {
         let mut out = BTreeSet::new();
         out.extend(self.part_pages.get(&id).into_iter().flatten());
@@ -131,9 +131,9 @@ impl Index {
     }
 }
 
-/// Отрезок правки в одном потоке. `to_end` — до конца данных (часть span через границу
-/// частей); признак отдельный, а не смещение-метка: смещение `u64::MAX` вызова — за
-/// концом данных, `edit.argument` (ревью диффа посадки 2, п. 7).
+/// An edit segment in one stream. `to_end` means up to the end of the data (a span that crosses the
+/// part boundary); the flag is separate rather than an offset marker: the call offset `u64::MAX`
+/// lies beyond the end of the data, `edit.argument` (diff review of part 2, item 7).
 #[derive(Clone, Debug)]
 struct Piece {
     from: usize,
@@ -143,15 +143,15 @@ struct Piece {
     seq: usize,
 }
 
-/// Поток правки и страница, которой он копируется (`None` — правка на месте).
+/// An edit stream and the page it is copied for (`None` means an edit in place).
 type Key = (ObjId, Option<usize>);
 
-/// Правки, разложенные по потокам (Р14 «Группы правок»).
+/// The edits laid out by stream (R14, 'Edit groups').
 #[derive(Default)]
 struct Groups {
     pieces: BTreeMap<Key, Vec<Piece>>,
     kinds: BTreeMap<ObjId, (bool, bool)>,
-    /// Страница, ресурсы которой ищутся у части `/Contents` (встроенные изображения).
+    /// The page whose resources are looked up for a `/Contents` part (inline images).
     page_of: BTreeMap<ObjId, usize>,
 }
 
@@ -340,7 +340,7 @@ impl Prepared {
     }
 }
 
-/// Разложить правку по потокам и областям (Р14 «Область», «Span через границу частей»).
+/// Lay out an edit by streams and regions (R14, 'Region', 'Span across a part boundary').
 fn split(
     index: &Index,
     groups: &mut Groups,
@@ -350,7 +350,7 @@ fn split(
 ) -> Result<(), Error> {
     let Edit { scope, span, bytes } = edit;
     let (from, to) = (span.from, span.to);
-    // Смещение вне `usize` — за концом любых данных: проверка места его отвергнет.
+    // An offset outside `usize` is beyond the end of any data: the place check rejects it.
     let offset = |pos: Pos| usize::try_from(pos.offset).unwrap_or(usize::MAX);
     let page = match scope {
         Scope::Object => None,
@@ -404,7 +404,7 @@ fn split(
             if i > j {
                 return Err(argument("span start after its end"));
             }
-            // Страница, по чьим `/Contents` считаются номера частей.
+            // The page by whose `/Contents` the part numbers are counted.
             let owner = match page {
                 Some(n) => {
                     let parts = index.parts_of(n);
@@ -492,19 +492,20 @@ fn split(
     Ok(())
 }
 
-/// Новый поток правки: словарь, данные, перекодирован ли.
+/// A new edit stream: the dictionary, the data, whether it was re-encoded.
 struct Written {
     key: Key,
     dict: Dict,
     data: StreamData,
     refiltered: bool,
-    /// Фильтр снят (данные `Plain`): у текущего значения убрать `/Filter`, `/DecodeParms`.
+    /// The filter is removed (the data is `Plain`): remove `/Filter`, `/DecodeParms` from the
+    /// current value.
     plain: bool,
-    /// Новая длина для `/DL`.
+    /// The new length for `/DL`.
     length: i64,
 }
 
-/// Обычный символ (ISO 32000-1 §7.2.2): не пробельный и не разделитель.
+/// A regular character (ISO 32000-1 §7.2.2): neither white-space nor a delimiter.
 fn regular(byte: u8) -> bool {
     !matches!(
         byte,
@@ -526,11 +527,11 @@ fn regular(byte: u8) -> bool {
     )
 }
 
-/// Данные, проверки и новые потоки всех групп — до транзакции. Потоки читаются по
-/// одному: распакованное прежнего освобождается до следующего (группы одного потока
-/// идут подряд); бюджет распаковки — на поток. Новые данные всех потоков вызова — не
-/// больше `file_bytes` документа (память правок, S1-25 Р13), сверх — `Limit` до
-/// чтения следующего потока (ревью безопасности посадки 2, п. 1).
+/// The data, the checks and the new streams of all groups, before the transaction. The streams are
+/// read one at a time: the unpacked data of the previous one is released before the next (the
+/// groups of one stream follow in a row); the decompression budget is per stream. The new data of
+/// all streams of a call is at most the document's `file_bytes` (the edit memory, S1-25 R13),
+/// beyond that `Limit` before reading the next stream (security review of part 2, item 1).
 fn prepare(doc: &Document, index: &Index, groups: &Groups) -> Result<Vec<Written>, Error> {
     let limits = limits(doc);
     let file_bytes = limits.operands.file_bytes;
@@ -541,7 +542,7 @@ fn prepare(doc: &Document, index: &Index, groups: &Groups) -> Result<Vec<Written
     for (key, pieces) in &groups.pieces {
         let id = key.0;
         if !matches!(&current, Some((at, _, _)) if *at == id) {
-            // Распакованное прежнего потока — освободить до чтения следующего.
+            // Release the unpacked data of the previous stream before reading the next.
             drop(current.take());
             let parsed = doc
                 .get(id)?
@@ -552,7 +553,7 @@ fn prepare(doc: &Document, index: &Index, groups: &Groups) -> Result<Vec<Written
             if stream.dict.contains_key(b"F") {
                 return Err(unsupported(Some(id), "stream in an external file (/F)"));
             }
-            // Бюджет распаковки — на поток (ревью диффа посадки 2, п. 1).
+            // The decompression budget is per stream (diff review of part 2, item 1).
             let bytes = Budget::new(limits.decoded).decode(doc, stream, id)?;
             current = Some((id, stream.dict.clone(), bytes));
         }
@@ -592,7 +593,7 @@ fn prepare(doc: &Document, index: &Index, groups: &Groups) -> Result<Vec<Written
     Ok(out)
 }
 
-/// Новые данные потока `id` с правками `pieces`; без изменений — `None`.
+/// The new data of the stream `id` with the edits `pieces`; without changes, `None`.
 #[allow(clippy::too_many_arguments)]
 fn rewrite_stream(
     doc: &Document,
@@ -631,8 +632,9 @@ fn rewrite_stream(
         }
         last_end = piece.to;
     }
-    // Предел — до лексем замен (замена сверх предела не разбирается): новые данные не
-    // длиннее `file_bytes` (пробелы склейки — не больше двух на правку).
+    // The limit is before the lexemes of the replacements (a replacement beyond the limit is not
+    // parsed): the new data is at most `file_bytes` long (the joining spaces are at most two per
+    // edit).
     let grown = sorted.iter().fold(len, |total, piece| {
         total
             .saturating_sub(piece.to - piece.from)
@@ -650,9 +652,9 @@ fn rewrite_stream(
             offset: None,
         });
     }
-    // Пространство встроенного изображения — по кадру потока, как у интерпретатора
-    // (решение 2026-11-28): часть `/Contents` — ресурсы страницы; поток, достижимый со
-    // страницы, — свои ресурсы и вызывающие по первому пути индекса; иначе — свои.
+    // The inline image space is by the stream frame, as in the interpreter (decision 2026-11-28): a
+    // `/Contents` part uses the page resources; a stream reachable from the page uses its own
+    // resources and the callers along the first path of the index; otherwise its own.
     let page_number = groups.page_of.get(&id).copied();
     let frame = match page_number {
         Some(number) => doc
@@ -692,7 +694,7 @@ fn rewrite_stream(
         )
     })?;
     steps.check()?;
-    // Концы правок — на границах лексем, не внутри `BI … EI`.
+    // Edit ends are on token boundaries, not inside `BI … EI`.
     let inside = |at: usize| {
         let k = before.partition_point(|(start, _)| *start < at);
         k > 0
@@ -708,10 +710,10 @@ fn rewrite_stream(
             )));
         }
     }
-    // Новые данные и ожидаемые лексемы.
-    // Ёмкость — по оценке длины итога: без удвоения при росте (память правок).
+    // The new data and the expected tokens.
+    // The capacity is by an estimate of the result length: no doubling on growth (the edit memory).
     let mut out: Vec<u8> = Vec::with_capacity(grown);
-    // Ожидаемые лексемы — отрезки исходника и замен, без копий.
+    // The expected tokens are segments of the source and of the replacements, without copies.
     let mut expected: Vec<&[u8]> = Vec::new();
     let mut lexeme = 0usize;
     let mut at = 0usize;
@@ -726,7 +728,7 @@ fn rewrite_stream(
             at,
             piece.from,
         );
-        // Лексемы отрезка уходят.
+        // The tokens of the segment leave.
         while let Some((_, end)) = before.get(lexeme) {
             if *end > piece.to {
                 break;
@@ -785,8 +787,8 @@ fn rewrite_stream(
     Ok(Some(out))
 }
 
-/// Нетронутый отрезок `from..to` исходника — в итог, его лексемы (`before`, с номера
-/// `lexeme`) — в ожидаемые.
+/// An untouched segment `from..to` of the source goes to the result, its tokens (`before`, from the
+/// number `lexeme`) go to the expected ones.
 fn keep_lexemes<'s>(
     source: &'s [u8],
     before: &[(usize, usize)],
@@ -808,9 +810,9 @@ fn keep_lexemes<'s>(
     }
 }
 
-/// Словарь и данные нового потока (Р14 «Запись потока»): без фильтра — без фильтра;
-/// Flate без параметров — `Plain` (запись сжимает); прочие цепочки — `Plain` (Flate),
-/// перекодирован. `/DL` — новая длина.
+/// The dictionary and the data of the new stream (R14 'Stream write'): without a filter, without a
+/// filter; Flate without parameters is `Plain` (the write compresses); other chains are `Plain`
+/// (Flate), re-encoded. `/DL` is the new length.
 fn stream_put(
     doc: &Document,
     dict: &Dict,

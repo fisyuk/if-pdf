@@ -1,24 +1,23 @@
-//! Stand mode `convert` (S1-60 design, П4а/П4б step 7 and "Checks П4б"; S1-60-P3b step 15,
-//! K9).
+//! Stand mode `convert` (S1-60 design, P4a/P4b step 7 and "Checks P4b"; S1-60-P3b step 15, K9).
 //!
 //! ```text
 //! pdfa_stand convert <sets.tsv | file.pdf> [--part 1b|2b|3b] [--sets pub,web,prod]
 //!     [--policy keep|remove|fail] [--fields on|off] [--render <dpi>] [--out <dir>]
 //! ```
 //!
-//! Every file of the sets (or the one file) is converted to each part (all three without
-//! `--part`) under the policy (`remove` by default) with the fields `output_intent` and
-//! `device_defaults` (off with `--fields off`): sRGB for every file, ISOcoated v2 for a file
-//! that paints with DeviceCMYK (R0 of part 2 finds 6.2.4.3-3) or, for part 1, whose
-//! transparency the `flatten` field takes (72 dpi, ISOcoated v2 raster); `device_defaults`
-//! with the same profiles; `fonts` (every substituted font, `Unavailable::Fail`). The outcome per file is "claimed", "no claim" (`Keep`), "refused" with the
-//! refusal code and rules, "write failed", "not opened" or "panic". Every claimed output goes
-//! to veraPDF by its part: a rejection fails the run (exit 1).
+//! Every file of the sets (or the one file) is converted to each part (all three without `--part`)
+//! under the policy (`remove` by default) with the fields `output_intent` and `device_defaults`
+//! (off with `--fields off`): sRGB for every file, ISOcoated v2 for a file that paints with
+//! DeviceCMYK (R0 of part 2 finds 6.2.4.3-3) or, for part 1, whose transparency the `flatten` field
+//! takes (72 dpi, ISOcoated v2 raster); `device_defaults` with the same profiles; `fonts` (every
+//! substituted font, `Unavailable::Fail`). The outcome per file is "claimed", "no claim" (`Keep`),
+//! "refused" with the refusal code and rules, "write failed", "not opened" or "panic". Every
+//! claimed output goes to veraPDF by its part: a rejection fails the run (exit 1).
 //!
-//! `--render <dpi>`: each file is converted once more under `Keep` without fields, so only
-//! `Fix` steps run, and every page of the input and of the written output is rendered by
-//! `ifpdf-render`; the plates must be equal byte for byte (S1-60 design, "Checks П4б",
-//! third item). A page that differs fails the run. `--out <dir>` keeps the outputs.
+//! `--render <dpi>`: each file is converted once more under `Keep` without fields, so only `Fix`
+//! steps run, and every page of the input and of the written output is rendered by `ifpdf-render`;
+//! the plates must be equal byte for byte (S1-60 design, "Checks P4b", third item). A page that
+//! differs fails the run. `--out <dir>` keeps the outputs.
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -173,8 +172,8 @@ fn paints_cmyk(bytes: &[u8]) -> bool {
     finds(bytes, &A2B, &["6.2.4.3-3"])
 }
 
-/// Part 1 transparency the `flatten` field takes (rows of class `П:flatten`): the raster
-/// is CMYK, so the file gets the CMYK intent.
+/// Part 1 transparency the `flatten` field takes (rows of class `P:flatten`): the raster is CMYK,
+/// so the file gets the CMYK intent.
 fn flattened(bytes: &[u8]) -> bool {
     finds(bytes, &A1B, &["6.4-", "6.5.3-1"])
 }

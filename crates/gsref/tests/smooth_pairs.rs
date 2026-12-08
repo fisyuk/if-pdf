@@ -1,23 +1,23 @@
-//! Замер S1-19 через сам `gsref` (решения Ильи 2026-11-28: порог (Б), край (1)): пары
-//! «gs против gs» одного рисунка, сравнение — `run::execute` со стороной «исходное деление»
-//! и маской по её покрытию. Не входит в обычный прогон (`#[ignore]`).
+//! Measurement of S1-19 through `gsref` itself (Ilya's decisions 2026-11-28: threshold (B), edge
+//! (1)): 'gs against gs' pairs of one drawing, the comparison is `run::execute` with the side
+//! 'original division' and a mask by its coverage. Not part of the usual run (`#[ignore]`).
 //!
-//! Список (`docs/tasks/S1-19/method/pairs.py --dump`, `coverage.py --dump`): строки
-//! «вариант, исходный рисунок, метка, тип, dpi, пластина покрытия» через табуляцию.
-//! Сторона — исходный рисунок (эталон gs того же рецепта), маска M — пиксели, где у неё
-//! пластина покрытия не пустая; источник — `Patch` у типов 6, 7 и `Shade` у 1, 4, 5.
-//! Эталон — вариант. Итог — TSV: метка, dpi, разрядность, итог страницы и по каждой
-//! единице с маской — пиксели M, «плавный цвет», выше порога, сверх допуска, «сдвиг на
-//! краю», настоящие, сдвиги, группы с перекосом, перекос страницы, «плавный сдвиг на
-//! краю», «трещина», пятна кандидатов допуска и пикселей в наибольшем (решение (А)),
-//! крупнейшие области «настоящих» (рамка, пикселей, наибольшая |Δ|).
+//! The list (`docs/tasks/S1-19/method/pairs.py --dump`, `coverage.py --dump`): lines 'variant,
+//! original drawing, label, type, dpi, coverage plate' separated by tabs. The side is the original
+//! drawing (the gs reference of the same recipe), the mask M is the pixels where its coverage plate
+//! is non-empty; the source is `Patch` for types 6, 7 and `Shade` for 1, 4, 5. The reference is the
+//! variant. The result is a TSV: label, dpi, bit depth, the result of the page and for each unit
+//! with a mask — M pixels, 'smooth colour', above the threshold, over the tolerance, 'edge shift',
+//! real ones, shifts, groups with a skew, page skew, 'smooth shift' on the edge, 'crack', blobs of
+//! the tolerance candidates and pixels in the largest one (decision (A)), the largest regions of
+//! the 'real' ones (frame, pixels, largest |Δ|).
 //!
-//! Запуск: `GSREF_SMOOTH_PAIRS=<список> GSREF_SMOOTH_OUT=<итог.tsv> GSREF_SMOOTH_BITS=8,16
-//! cargo test --release -p gsref --test smooth_pairs -- --ignored`. Откаты для замера:
-//! `GSREF_SMOOTH_SOURCE=shade` — у всех типов источник без края; `GSREF_SMOOTH_T=<T>`,
-//! `GSREF_SMOOTH_PER=<N>` и `GSREF_SMOOTH_SPOT=<N>` — порог, допуск и наибольшее пятно в
-//! допуске вместо решений (Б), (А) и (1). `GSREF_SMOOTH_JOBS` — параллельных задач (gs и
-//! сравнение), по умолчанию 1.
+//! Run: `GSREF_SMOOTH_PAIRS=<list> GSREF_SMOOTH_OUT=<result.tsv> GSREF_SMOOTH_BITS=8,16 cargo test
+//! --release -p gsref --test smooth_pairs -- --ignored`. Rollbacks for the measurement:
+//! `GSREF_SMOOTH_SOURCE=shade` — a source without an edge for all types; `GSREF_SMOOTH_T=<T>`,
+//! `GSREF_SMOOTH_PER=<N>` and `GSREF_SMOOTH_SPOT=<N>` — the threshold, the tolerance and the
+//! largest blob in the tolerance instead of decisions (B), (A) and (1). `GSREF_SMOOTH_JOBS` —
+//! parallel tasks (gs and comparison), 1 by default.
 mod common;
 
 use std::collections::BTreeMap;
@@ -57,13 +57,13 @@ impl Side for Base<'_> {
         page: u32,
         recipe: &Recipe,
     ) -> Result<(Rendered, Option<Smooth>), Refusal> {
-        let pair = self.pairs.get(&input.sha256).expect("пара");
-        let (rendered, _) = reference(self.cache, &pair.base, page, recipe).expect("эталон");
+        let pair = self.pairs.get(&input.sha256).expect("pair");
+        let (rendered, _) = reference(self.cache, &pair.base, page, recipe).expect("reference");
         let marker = &rendered
             .plates
             .iter()
             .find(|p| p.name == pair.marker)
-            .expect("пластина покрытия")
+            .expect("coverage plate")
             .ink;
         let mut smooth = Smooth::new(rendered.width, rendered.height);
         let painted: Vec<bool> = match marker {
@@ -79,7 +79,7 @@ impl Side for Base<'_> {
     }
 }
 
-/// Крупнейшие области «настоящих» единицы: `x0,y0..x1,y1/пикселей/|Δ|` через `;`.
+/// The largest regions of the 'real' ones of a unit: `x0,y0..x1,y1/pixels/|Δ|` separated by `;`.
 fn regions(unit: &gsref::UnitResult) -> String {
     let all: Vec<String> = unit
         .regions
@@ -101,8 +101,8 @@ fn smooth_pairs() {
     let list = PathBuf::from(std::env::var_os("GSREF_SMOOTH_PAIRS").expect("GSREF_SMOOTH_PAIRS"));
     let out = PathBuf::from(std::env::var_os("GSREF_SMOOTH_OUT").expect("GSREF_SMOOTH_OUT"));
     let bits = std::env::var("GSREF_SMOOTH_BITS").unwrap_or_else(|_| "8".into());
-    // Задача — процесс gs и сравнение; по умолчанию одна (правило нагрузки 2026-11-29: gs —
-    // по одному процессу).
+    // A task is a gs process and a comparison; by default one (the load rule of 2026-11-29: gs —
+    // one process at a time).
     let jobs = std::env::var("GSREF_SMOOTH_JOBS").map_or(1, |j| j.parse().unwrap());
     let temp = Temp::new("smooth-pairs");
     let store = Store::open(&temp.path("inputs")).unwrap();
@@ -126,7 +126,7 @@ fn smooth_pairs() {
     for (k, line) in fs::read_to_string(&list).unwrap().lines().enumerate() {
         let f: Vec<&str> = line.split('\t').collect();
         let [variant, base, label, kind, dpi, marker] = f[..] else {
-            panic!("строка {}: {line}", k + 1)
+            panic!("line {}: {line}", k + 1)
         };
         let input = resolve(variant, label);
         let base = resolve(base, &format!("{label}/base"));

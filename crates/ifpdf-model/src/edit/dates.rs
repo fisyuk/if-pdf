@@ -1,14 +1,14 @@
-//! Даты PDF (ISO 32000-1 §7.9.4) для `/LastModified` и `/ModDate` (бриф S1-26, Р15):
-//! разбор в секунды UTC, запись `D:YYYYMMDDHHmmSSZ`. Календарь — григорианский, без
-//! часов системы (принцип 5).
+//! PDF dates (ISO 32000-1 §7.9.4) for `/LastModified` and `/ModDate` (brief S1-26, R15): parsing
+//! into UTC seconds, writing `D:YYYYMMDDHHmmSSZ`. The calendar is Gregorian, without the system
+//! clock (principle 5).
 
-/// Секунды от 1970-01-01T00:00:00Z.
+/// Seconds since 1970-01-01T00:00:00Z.
 pub(crate) type Moment = i64;
 
-/// Разобрать дату §7.9.4: `D:` (можно без него), год, затем подряд необязательные месяц,
-/// день, часы, минуты, секунды и пояс `Z`, `+HH'mm'` или `-HH'mm'` (апострофы и минуты
-/// пояса — необязательны). По умолчанию месяц и день — 01, прочее — 00; без пояса — как
-/// UTC. Неразборчивая — `None`.
+/// Parse a §7.9.4 date: `D:` (may be absent), the year, then in a row the optional month, day,
+/// hours, minutes, seconds and the zone `Z`, `+HH'mm'` or `-HH'mm'` (the apostrophes and the zone
+/// minutes are optional). By default month and day are 01, the rest 00; without a zone — as UTC. An
+/// illegible one — `None`.
 pub(crate) fn parse(text: &[u8]) -> Option<Moment> {
     let text = text.strip_prefix(b"D:").unwrap_or(text);
     let mut at = 0usize;
@@ -47,7 +47,7 @@ pub(crate) fn parse(text: &[u8]) -> Option<Moment> {
         None => {}
         Some(b'Z') => {
             at += 1;
-            // `Z00'00'` встречается у писателей: допускаем нулевой хвост.
+            // `Z00'00'` occurs in writers: we allow a zero tail.
             let rest = text.get(at..).unwrap_or_default();
             if !rest.iter().all(|byte| matches!(byte, b'0' | b'\'')) {
                 return None;
@@ -82,13 +82,13 @@ pub(crate) fn parse(text: &[u8]) -> Option<Moment> {
     Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset)
 }
 
-/// Первый и последний моменты, которые пишутся четырьмя цифрами года (§7.9.4):
-/// 0000-01-01T00:00:00Z и 9999-12-31T23:59:59Z.
+/// The first and last moments written with a four-digit year (§7.9.4): 0000-01-01T00:00:00Z and
+/// 9999-12-31T23:59:59Z.
 const FIRST: Moment = -62_167_219_200;
 const LAST: Moment = 253_402_300_799;
 
-/// `D:YYYYMMDDHHmmSSZ`; момент вне [`FIRST`]…[`LAST`] — ближний край (ревью диффа
-/// посадки 2, п. 8: иначе год из пяти цифр или со знаком).
+/// `D:YYYYMMDDHHmmSSZ`; a moment outside [`FIRST`]…[`LAST`] — the nearer edge (diff review of part
+/// 2, item 8: otherwise a five-digit or signed year).
 pub(crate) fn format(instant: Moment) -> Vec<u8> {
     let instant = instant.clamp(FIRST, LAST);
     let days = instant.div_euclid(86_400);
@@ -116,7 +116,7 @@ fn days_in_month(year: i64, month: i64) -> i64 {
     }
 }
 
-/// Дни от 1970-01-01 (алгоритм «days from civil», пролептический григорианский).
+/// Days since 1970-01-01 (the 'days from civil' algorithm, proleptic Gregorian).
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);

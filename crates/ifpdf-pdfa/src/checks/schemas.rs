@@ -1,11 +1,12 @@
-//! Описания расширений XMP (строка 45; бриф S1-60 П2б-1, Т39, Т40): проверка описаний по
-//! таблицам ISO 19005-2, 6.6.2.3.3 (ч.1 — Cor.1, 6.7.8) и индексы описаний по
-//! `pdfaSchema:namespaceURI`. Зовёт `xmp::objects` на пакете, уже разобранном для строки 44.
+//! The XMP extension descriptions (row 45; brief S1-60 P2b-1, T39, T40): the check of the
+//! descriptions by the tables of ISO 19005-2, 6.6.2.3.3 (part 1 — Cor.1, 6.7.8) and the description
+//! indexes by `pdfaSchema:namespaceURI`. Calls `xmp::objects` on the packet already parsed for row
+//! 44.
 //!
-//! «`valueType` определён» (6.6.2.3.3-8, -17; ч.1 — 6.7.8-9, -18; П2б-2): запись разбирается
-//! `value_type::parse` по редакции текста XMP части и своим типам той же схемы (Т39).
-//! `pdfaSchema:valueType` и `pdfaType:field` необязательны, поля экземпляров ValueType и Field
-//! не пусты — A029 (TN 0010; Т39).
+//! '`valueType` is defined' (6.6.2.3.3-8, -17; part 1 — 6.7.8-9, -18; P2b-2): the record is parsed
+//! by `value_type::parse` by the edition of the XMP text of the part and the own types of the same
+//! schema (T39). `pdfaSchema:valueType` and `pdfaType:field` are optional, the fields of the
+//! ValueType and Field instances are not empty — A029 (TN 0010; T39).
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -18,10 +19,10 @@ use super::xmp::State;
 use crate::predefined::{EXTENSION, EXTENSION_PREFIX, Kind, SCHEMAS, Struct, edition, structure};
 use crate::value_type::{self, Origin, Type};
 
-/// Проверки «`valueType` определён»: поле `valueType` свойства и поля.
+/// The checks '`valueType` is defined': the `valueType` field of a property and of a field.
 const VALUE_TYPE: [u8; 2] = [8, 17];
 
-/// Правило поля с номером проверки `check` (ч.2/3 — 6.6.2.3.3; ч.1 — на 1 больше в 6.7.8).
+/// The field rule with check number `check` (parts 2/3 — 6.6.2.3.3; part 1 — one more in 6.7.8).
 fn field_rule(number: u8, check: u8) -> String {
     if number == 1 {
         format!("6.7.8-{}", check + 1)
@@ -30,7 +31,7 @@ fn field_rule(number: u8, check: u8) -> String {
     }
 }
 
-/// Лишнее поле: 6.6.2.3.2-1 (ч.1 — 6.7.8-1).
+/// An extra field: 6.6.2.3.2-1 (part 1 — 6.7.8-1).
 fn extra_rule(number: u8) -> &'static str {
     if number == 1 {
         "6.7.8-1"
@@ -39,7 +40,7 @@ fn extra_rule(number: u8) -> &'static str {
     }
 }
 
-/// Контейнер: 6.6.2.3.3-1 (ч.1 — 6.7.8-2).
+/// The container: 6.6.2.3.3-1 (part 1 — 6.7.8-2).
 fn container_rule(number: u8) -> &'static str {
     if number == 1 {
         "6.7.8-2"
@@ -48,7 +49,7 @@ fn container_rule(number: u8) -> &'static str {
     }
 }
 
-/// Правила описаний (П2б-1 и «`valueType` определён» П2б-2) части `number`.
+/// The description rules (P2b-1 and '`valueType` is defined' of P2b-2) of part `number`.
 pub(super) fn rules(number: u8) -> Vec<String> {
     let mut out = vec![
         extra_rule(number).to_owned(),
@@ -58,15 +59,16 @@ pub(super) fn rules(number: u8) -> Vec<String> {
     out
 }
 
-/// Все правила П2б-1 части — «не проверено».
+/// All the P2b-1 rules of the part are 'unchecked'.
 pub(super) fn unchecked(cx: &mut Ctx<'_>, reason: &str, cause: Cause) {
     for rule in rules(cx.number) {
         cx.unchecked(&rule, reason, cause);
     }
 }
 
-/// Правила описаний к пакету потока `id` по его состоянию (таблица «Пакет потока» брифа);
-/// `index` — применимые описания потока (Т40), для «`valueType` определён».
+/// The description rules for the packet of stream `id` by its state (the 'Stream packet' table of
+/// the brief); `index` — the descriptions applicable to the stream (T40), for '`valueType` is
+/// defined'.
 pub(super) fn check(
     cx: &mut Ctx<'_>,
     id: ObjId,
@@ -89,7 +91,7 @@ pub(super) fn check(
     }
 }
 
-/// Место находки: поток и байты свойства пакета.
+/// The place of a finding: the stream and the bytes of the packet property.
 fn place(id: ObjId, span: &Range<usize>) -> Place {
     Place {
         object: Some(id),
@@ -98,8 +100,8 @@ fn place(id: ObjId, span: &Range<usize>) -> Place {
     }
 }
 
-/// Простое значение: `Value::Text`, `Value::Uri` (ISO 16684-1, 7.5) или `rdf:value`
-/// квалифицированного значения (7.8).
+/// A simple value: `Value::Text`, `Value::Uri` (ISO 16684-1, 7.5) or the `rdf:value` of a qualified
+/// value (7.8).
 pub(super) fn simple(value: &Value) -> Option<&str> {
     match value {
         Value::Text(text) | Value::Uri(text) => Some(text),
@@ -111,7 +113,7 @@ pub(super) fn simple(value: &Value) -> Option<&str> {
     }
 }
 
-/// Элементы массива любого вида.
+/// The elements of an array of any kind.
 fn list(value: &Value) -> Vec<&Value> {
     match value {
         Value::Seq(items) | Value::Bag(items) => items.iter().collect(),
@@ -120,7 +122,7 @@ fn list(value: &Value) -> Vec<&Value> {
     }
 }
 
-/// Структуры-элементы массива любого вида (индекс: у не-структуры имён нет).
+/// The structure elements of an array of any kind (the index: a non-structure has no names).
 fn items(value: &Value) -> Vec<&[Property]> {
     list(value)
         .into_iter()
@@ -131,8 +133,9 @@ fn items(value: &Value) -> Vec<&[Property]> {
         .collect()
 }
 
-/// Элементы массива как структуры для проверки полей: элемент не структура — структура без
-/// полей (все поля таблицы отсутствуют; сам вид элемента — правило массива).
+/// The elements of an array as structures for the field check: an element that is not a structure
+/// is a structure without fields (all the table's fields are absent; the kind of the element itself
+/// is the array rule).
 fn checked_items(value: &Value) -> Vec<&[Property]> {
     list(value)
         .into_iter()
@@ -143,7 +146,7 @@ fn checked_items(value: &Value) -> Vec<&[Property]> {
         .collect()
 }
 
-/// Поле `name` структуры `which` (по URI полей и имени) — первое.
+/// The field `name` of structure `which` (by the field URI and name) — the first one.
 fn get<'p>(fields: &'p [Property], which: Struct, name: &str) -> Option<&'p Property> {
     let uri = structure(which).uri;
     fields
@@ -151,7 +154,7 @@ fn get<'p>(fields: &'p [Property], which: Struct, name: &str) -> Option<&'p Prop
         .find(|field| field.uri == uri && field.name == name)
 }
 
-/// Контейнеры описаний пакета: все повторы `pdfaExtension:schemas` (Т39).
+/// The description containers of a packet: all the repeats of `pdfaExtension:schemas` (T39).
 fn containers(packet: &Packet) -> impl Iterator<Item = &Property> {
     packet
         .properties()
@@ -159,7 +162,7 @@ fn containers(packet: &Packet) -> impl Iterator<Item = &Property> {
         .filter(|property| property.uri == EXTENSION && property.name == SCHEMAS)
 }
 
-/// Значения атрибутов с локальным именем `local` при любом префиксе в тексте `text`.
+/// The values of the attributes with the local name `local` with any prefix in the text `text`.
 pub(super) fn attribute_values<'t>(text: &'t str, local: &str) -> Vec<&'t str> {
     let mut out = Vec::new();
     let mut from = 0;
@@ -191,7 +194,7 @@ pub(super) fn attribute_values<'t>(text: &'t str, local: &str) -> Vec<&'t str> {
     out
 }
 
-/// Текст свойства `whole` в кодировке пакета.
+/// The text of property `whole` in the encoding of the packet.
 pub(super) fn text_of(bytes: &[u8], encoding: Encoding, whole: &Range<usize>) -> Option<String> {
     let slice = bytes.get(whole.clone())?;
     Some(match encoding {
@@ -211,8 +214,9 @@ pub(super) fn text_of(bytes: &[u8], encoding: Encoding, whole: &Range<usize>) ->
     })
 }
 
-/// Откат 1 брифа: вид значения вне модели `ifpdf-xmp` — атрибуты `parseType` (не `Resource`)
-/// и `datatype` при любом префиксе в тексте свойства `whole` в кодировке пакета.
+/// Rollback 1 of the brief: the value kind outside the `ifpdf-xmp` model — the `parseType`
+/// attributes (not `Resource`) and `datatype` with any prefix in the text of property `whole` in
+/// the encoding of the packet.
 pub(super) fn unmodelled(bytes: &[u8], encoding: Encoding, whole: &Range<usize>) -> Option<String> {
     let text = text_of(bytes, encoding, whole)?;
     if let Some(kind) = attribute_values(&text, "parseType")
@@ -227,7 +231,7 @@ pub(super) fn unmodelled(bytes: &[u8], encoding: Encoding, whole: &Range<usize>)
     None
 }
 
-/// Описания пакета (Т39).
+/// The descriptions of a packet (T39).
 fn descriptions(
     cx: &mut Ctx<'_>,
     id: ObjId,
@@ -278,7 +282,7 @@ fn descriptions(
     }
 }
 
-/// Вид значения поля не тот — причина.
+/// The value kind of a field is wrong — the reason.
 fn wrong_kind(kind: Kind, value: &Value) -> Option<&'static str> {
     match kind {
         Kind::Text | Kind::Uri => simple(value).is_none().then_some("not a simple value"),
@@ -295,16 +299,16 @@ fn wrong_kind(kind: Kind, value: &Value) -> Option<&'static str> {
     }
 }
 
-/// Где разбирается запись типа: применимые описания потока и `pdfaSchema:namespaceURI`
-/// описания, в котором лежит структура («та же схема», Т39).
+/// Where a type record is parsed: the descriptions applicable to the stream and the
+/// `pdfaSchema:namespaceURI` of the description that holds the structure ('the same schema', T39).
 struct Scope<'s, 'c> {
     index: &'s Layered<'c>,
     uri: Option<&'s str>,
 }
 
-/// «`valueType` определён» (-8, -17; ч.1 — -9, -18): запись `written` разбирается по
-/// редакции текста XMP части и своим типам той же схемы (Т39). Не определён — нарушение;
-/// индекс неполон (каталог не прочитан) — «не проверено» с его причиной.
+/// '`valueType` is defined' (-8, -17; part 1 — -9, -18): the record `written` is parsed by the
+/// edition of the XMP text of the part and the own types of the same schema (T39). Not defined — a
+/// violation; the index is incomplete (the catalog is not read) — 'unchecked' with its reason.
 fn defined_type(cx: &mut Ctx<'_>, rule: &str, at: Place, name: &str, written: &str, scope: &Scope) {
     let custom = |kind: &str| {
         scope
@@ -325,9 +329,9 @@ fn defined_type(cx: &mut Ctx<'_>, rule: &str, at: Place, name: &str, written: &s
     }
 }
 
-/// Поля структуры `which` (Т39): нет поля, повтор, префикс, вид значения — правило поля;
-/// поле вне таблицы — 6.6.2.3.2-1 (ч.1 — 6.7.8-1), одно на структуру. `span` — байты
-/// ближайшего свойства пакета (контейнера или поля-массива).
+/// The fields of structure `which` (T39): no field, a repeat, a prefix, a value kind — a field
+/// rule; a field outside the table — 6.6.2.3.2-1 (part 1 — 6.7.8-1), one per structure. `span` —
+/// the bytes of the nearest packet property (a container or an array field).
 fn fields_of(
     cx: &mut Ctx<'_>,
     id: ObjId,
@@ -363,8 +367,8 @@ fn fields_of(
         let rule = field_rule(number, field.check);
         let name = format!("{}:{}", def.prefix, field.name);
         match found.as_slice() {
-            // A029 (TN 0010, резолюция рабочей группы ISO; Т39): `pdfaSchema:valueType` и
-            // `pdfaType:field` могут отсутствовать — пустой массив.
+            // A029 (TN 0010, a resolution of the ISO working group; T39): `pdfaSchema:valueType`
+            // and `pdfaType:field` may be absent — an empty array.
             [] if (which == Struct::Schema && field.name == "valueType")
                 || (which == Struct::ValueType && field.name == "field") => {}
             [] => cx.fail(&rule, place(id, span), format!("no field {name}")),
@@ -385,7 +389,8 @@ fn fields_of(
                 } else if matches!(which, Struct::ValueType | Struct::Field)
                     && simple(&one.value) == Some("")
                 {
-                    // A029: поля экземпляров ValueType и Field — «present and not empty».
+                    // A029: the fields of the ValueType and Field instances — 'present and not
+                    // empty'.
                     cx.fail(
                         &rule,
                         place(id, &one.whole),
@@ -422,23 +427,24 @@ fn fields_of(
     }
 }
 
-/// Свой тип описания: пространство полей и поля (имя → `pdfaField:valueType`).
+/// An own description type: the field namespace and the fields (name → `pdfaField:valueType`).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Defined {
     pub namespace: Option<String>,
     pub fields: BTreeMap<String, Option<String>>,
 }
 
-/// Описание одной схемы: свойства (имя → `pdfaProperty:valueType`) и свои типы.
+/// The description of one schema: the properties (name → `pdfaProperty:valueType`) and the own
+/// types.
 #[derive(Debug, Default)]
 struct Described {
     properties: BTreeMap<String, Option<String>>,
     types: BTreeMap<String, Defined>,
 }
 
-/// Индекс описаний одного пакета по `pdfaSchema:namespaceURI` (Т40): объединение описаний
-/// той же URI из всех контейнеров пакета (первое имя — в силе). Пакет не прочитан —
-/// индекс «неполон» с причиной.
+/// The description index of one packet by `pdfaSchema:namespaceURI` (T40): the union of the
+/// descriptions of the same URI from all containers of the packet (the first name prevails). The
+/// packet is not read — the index is 'incomplete' with a reason.
 #[derive(Debug, Default)]
 pub(crate) struct Index {
     schemas: BTreeMap<String, Described>,
@@ -446,8 +452,8 @@ pub(crate) struct Index {
 }
 
 impl Index {
-    /// Индекс пакета по состоянию (таблица «Пакет потока» брифа): нет пакета и `Malformed` —
-    /// пуст; не прочитан или срезан — «неполон».
+    /// The packet index by state (the 'Stream packet' table of the brief): no packet and
+    /// `Malformed` — empty; not read or cut off — 'incomplete'.
     pub(crate) fn of(state: Option<&State>) -> Index {
         match state {
             None | Some(State::Malformed(_)) => Index::default(),
@@ -469,7 +475,7 @@ impl Index {
         }
     }
 
-    /// Индекс разобранного пакета; описания с дефектами Т39 тоже описывают (Т40).
+    /// The index of a parsed packet; descriptions with T39 defects describe too (T40).
     pub(crate) fn build(packet: &Packet) -> Index {
         let mut index = Index::default();
         for container in containers(packet) {
@@ -536,25 +542,25 @@ impl Index {
         index
     }
 
-    /// Причина, по которой индекс неполон.
+    /// The reason why the index is incomplete.
     pub(crate) fn incomplete(&self) -> Option<&(String, Cause)> {
         self.incomplete.as_ref()
     }
 
-    /// Свойство `name` схемы `uri`: `Some(тип)` — описано (тип может не быть задан).
+    /// The property `name` of schema `uri`: `Some(type)` — described (the type may be unset).
     fn property(&self, uri: &str, name: &str) -> Option<&Option<String>> {
         self.schemas.get(uri)?.properties.get(name)
     }
 
-    /// Свой тип `name` схемы `uri`.
+    /// The own type `name` of schema `uri`.
     fn value_type(&self, uri: &str, name: &str) -> Option<&Defined> {
         self.schemas.get(uri)?.types.get(name)
     }
 }
 
-/// Индекс потока вне каталога поверх каталожного (Т40, ISO 19005-2, 6.6.2.3.2): схема —
-/// объединение описаний той же URI, своё (URI, имя) вытесняет каталожное. Каталожный
-/// строится один раз на проверку и только читается.
+/// The index of a stream outside the catalog over the catalog one (T40, ISO 19005-2, 6.6.2.3.2): a
+/// schema is the union of the descriptions of the same URI, an own (URI, name) displaces the
+/// catalog one. The catalog index is built once per check and only read.
 pub(crate) struct Layered<'c> {
     catalog: &'c Index,
     own: Index,
@@ -577,7 +583,7 @@ impl<'c> Layered<'c> {
             .or_else(|| self.catalog.value_type(uri, name))
     }
 
-    /// Неполон свой индекс или каталожный — причина (сначала своя).
+    /// The own index or the catalog one is incomplete — the reason (the own first).
     pub(crate) fn incomplete(&self) -> Option<&(String, Cause)> {
         self.own.incomplete().or_else(|| self.catalog.incomplete())
     }
@@ -590,7 +596,8 @@ mod tests {
 
     const NS: &str = "http://example.com/ns/";
 
-    /// Пакет с одним описанием схемы `NS`: свойства (имя, тип) и свои типы (имя).
+    /// A packet with one description of schema `NS`: the properties (name, type) and the own types
+    /// (name).
     fn packet(properties: &[(&str, &str)], types: &[&str]) -> Packet {
         let properties: String = properties
             .iter()
@@ -634,17 +641,17 @@ mod tests {
              <pdfaSchema:valueType><rdf:Seq>{types}</rdf:Seq></pdfaSchema:valueType>\
              </rdf:li></rdf:Bag></pdfaExtension:schemas></rdf:Description></rdf:RDF></x:xmpmeta>"
         );
-        ifpdf_xmp::parse(text.as_bytes()).expect("пакет")
+        ifpdf_xmp::parse(text.as_bytes()).expect("packet")
     }
 
-    /// Тип каталожного описания той же схемы виден потоку страницы; своё (URI, имя)
-    /// вытесняет каталожное (Т40; ревью брифа П2б, адвокат 4).
+    /// The type of a catalog description of the same schema is visible to a page stream; an own
+    /// (URI, name) displaces the catalog one (T40; review of brief P2b, devil's advocate 4).
     #[test]
     fn catalog_type_is_seen_by_page() {
         let catalog = Index::build(&packet(&[("p", "Text")], &["Mine"]));
         let page = Index::build(&packet(&[("p", "Mine"), ("q", "Integer")], &[]));
         let layered = Layered::new(&catalog, page);
-        let mine = layered.value_type(NS, "Mine").expect("тип каталога");
+        let mine = layered.value_type(NS, "Mine").expect("catalog type");
         assert_eq!(mine.namespace.as_deref(), Some("http://example.com/ns/t#"));
         assert_eq!(mine.fields.get("f"), Some(&Some("Text".to_owned())));
         assert_eq!(layered.property(NS, "p"), Some(&Some("Mine".to_owned())));
@@ -654,12 +661,12 @@ mod tests {
         assert!(layered.incomplete().is_none());
     }
 
-    /// Пакет каталога не распакован (ошибка фильтра) — индекс каталога «неполон» (`File`), и
-    /// индекс страницы поверх него — тоже; `Malformed` и «нет пакета» — пуст и полон.
+    /// The catalog packet is not decompressed (a filter error) — the catalog index is 'incomplete'
+    /// (`File`), and the page index over it too; `Malformed` and 'no packet' — empty and complete.
     #[test]
     fn unread_catalog_is_incomplete() {
         let stopped = State::Stopped(Stop {
-            reason: "поток 4 0: не распаковывается".into(),
+            reason: "stream 4 0: not decompressed".into(),
             cause: Cause::File,
         });
         let catalog = Index::of(Some(&stopped));
@@ -681,7 +688,8 @@ mod tests {
         assert!(Index::of(None).incomplete().is_none());
     }
 
-    /// Откат 1: `parseType` не `Resource` и `datatype` при любом префиксе — вне модели.
+    /// Rollback 1: `parseType` other than `Resource` and `datatype` with any prefix — outside the
+    /// model.
     #[test]
     fn unmodelled_attributes() {
         let text = "<a rdf:parseType=\"Resource\"><b x:parseType = 'Literal'/></a>";

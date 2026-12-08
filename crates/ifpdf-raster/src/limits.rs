@@ -1,5 +1,5 @@
-//! Пределы и работа растеризатора (бриф S1-14, Р11): всё, что растёт по данным пути,
-//! считается до выделения.
+//! Limits and work of the rasterizer (brief S1-14, R11): everything that grows with the path data
+//! is counted before allocation.
 
 /// Limits of one fill or clip region, inclusive.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,7 +90,7 @@ pub(crate) fn check(what: &'static str, need: u64, limit: u64) -> Result<(), Err
     }
 }
 
-/// Резерв памяти под `count` элементов; отказ ОС — предел `memory`.
+/// Reserve memory for `count` elements; an OS refusal is the `memory` limit.
 pub(crate) fn reserve<T>(vec: &mut Vec<T>, count: usize) -> Result<(), Error> {
     vec.try_reserve_exact(count).map_err(|_| Error::Limit {
         what: "memory",

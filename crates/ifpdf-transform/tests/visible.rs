@@ -1,10 +1,10 @@
-//! S1-52 П1в: наложение `overprint: Visible` (Т5) — запись DeviceN
-//! `[/Cyan /Magenta /Yellow /Black]` вместо `k` под `OP` + `OPM 1`.
+//! S1-52 P1v: overprint `overprint: Visible` (T5) — a write of DeviceN
+//! `[/Cyan /Magenta /Yellow /Black]` instead of `k` under `OP` + `OPM 1`.
 //!
-//! Шаг 0а: рендер движка (`ifpdf-render`) рисует такую DeviceN как исходник — пластина C
-//! под объектом выбита, как у RGB-исходника, а у `k` с теми же числами C остаётся
-//! (`measurements.md` §2а: gs рисует так же; §11.7.4.3 ISO 32000-2 — ненулевой режим
-//! наложения только у DeviceCMYK).
+//! Step 0a: the engine render (`ifpdf-render`) paints such a DeviceN like the source — the C plate
+//! under the object is knocked out, as for an RGB source, while for `k` with the same numbers C
+//! stays (`measurements.md` §2a: gs paints the same way; ISO 32000-2 §11.7.4.3 — the non-zero
+//! overprint mode only for DeviceCMYK).
 use std::sync::Arc;
 
 use ifpdf_model::{Bytes, Document, Limits as OpenLimits};
@@ -37,7 +37,7 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     .concat()
 }
 
-/// Функция `{}` типа 4: четыре входа → четыре выхода (Т5).
+/// A type 4 function `{}`: four inputs → four outputs (T5).
 fn identity4() -> Vec<u8> {
     stream(
         "/FunctionType 4 /Domain [0 1 0 1 0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
@@ -45,7 +45,7 @@ fn identity4() -> Vec<u8> {
     )
 }
 
-/// 1 — каталог, 2 — страницы, 3 — страница (`resources`), 4 — содержимое, далее `rest`.
+/// 1 — catalog, 2 — pages, 3 — page (`resources`), 4 — content, then `rest`.
 fn doc(resources: &str, content: &[u8], rest: Vec<Vec<u8>>) -> Document {
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -61,8 +61,8 @@ fn doc(resources: &str, content: &[u8], rest: Vec<Vec<u8>>) -> Document {
     Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open")
 }
 
-/// Пиксель (C, M, Y, K) 0–255 страницы 1 в точке (`x`, `y`) от верхнего левого угла;
-/// рендер на P (`coated`), 72 dpi.
+/// The pixel (C, M, Y, K) 0–255 of page 1 at the point (`x`, `y`) from the upper left corner;
+/// the render on P (`coated`), 72 dpi.
 fn pixel(doc: &Document, x: usize, y: usize) -> [u8; 4] {
     let mut options = ifpdf_render::Options::new(72);
     options.bits = ifpdf_render::Bits::Eight;
@@ -84,7 +84,8 @@ fn pixel(doc: &Document, x: usize, y: usize) -> [u8; 4] {
 const OPM1: &str =
     "/ExtGState << /G1 << /OP true /op true /OPM 1 >> /G0 << /OP true /op true /OPM 0 >> >>";
 
-/// Фон `1 0 0 0 k` на весь лист, поверх квадрат 40×40 под `gs` с покраской `paint`.
+/// The background `1 0 0 0 k` over the whole sheet, over it a 40×40 square under `gs` with the
+/// painting `paint`.
 fn page(gs: &str, paint: &str) -> Document {
     let content = format!("1 0 0 0 k 0 0 100 100 re f /{gs} gs {paint} 30 30 40 40 re f");
     doc(
@@ -96,8 +97,8 @@ fn page(gs: &str, paint: &str) -> Document {
     )
 }
 
-/// Шаг 0а: DeviceN процессных красок под `OPM 1` выбивает C, как исходник; `k` с теми же
-/// числами C оставляет; `k` под `OPM 0` — как DeviceN.
+/// Step 0a: the DeviceN of the process colourants under `OPM 1` knocks out C, as the source; `k`
+/// with the same numbers leaves C; `k` under `OPM 0` — as DeviceN.
 #[test]
 fn render_devicen_process_inks_knock_out_like_source() {
     let source = pixel(&page("G1", "1 0 0 rg"), 50, 50);
@@ -106,17 +107,17 @@ fn render_devicen_process_inks_knock_out_like_source() {
     let cmyk = pixel(&page("G1", &format!("{numbers} k")), 50, 50);
     let opm0 = pixel(&page("G0", &format!("{numbers} k")), 50, 50);
     let background = pixel(&page("G1", "1 0 0 rg"), 5, 5);
-    assert_eq!(background, [255, 0, 0, 0], "фон");
-    assert_eq!(source[0], 0, "исходник выбивает C: {source:?}");
+    assert_eq!(background, [255, 0, 0, 0], "background");
+    assert_eq!(source[0], 0, "the source knocks out C: {source:?}");
     assert_eq!(
         devicen[0], source[0],
-        "DeviceN: {devicen:?}, исходник {source:?}"
+        "DeviceN: {devicen:?}, source {source:?}"
     );
-    assert_eq!(cmyk[0], 255, "`k` под OPM 1 оставляет C: {cmyk:?}");
-    assert_eq!(opm0, devicen, "`k` под OPM 0 = DeviceN");
+    assert_eq!(cmyk[0], 255, "`k` under OPM 1 keeps C: {cmyk:?}");
+    assert_eq!(opm0, devicen, "`k` under OPM 0 = DeviceN");
 }
 
-// --- Шаг 2: запись DeviceN (бриф П1в, п. 4) ---
+// --- Step 2: the DeviceN write (brief P1v, item 4) ---
 
 use ifpdf_content::edit::{OpTarget, operators};
 use ifpdf_model::{ObjId, Object, SaveOptions};
@@ -146,7 +147,7 @@ fn show(object: &Object) -> String {
     }
 }
 
-/// Операторы потока `num` строками «операнды оператор».
+/// The operators of the stream `num` as rows 'operands operator'.
 fn ops(doc: &Document, num: u32) -> Vec<String> {
     operators(doc, OpTarget::Stream(ObjId { num, r#gen: 0 }))
         .expect("operators")
@@ -159,7 +160,7 @@ fn ops(doc: &Document, num: u32) -> Vec<String> {
         .collect()
 }
 
-/// Пластины страницы 1 (8 бит, P, BPC цели), все пиксели.
+/// The plates of page 1 (8 bits, P, BPC of the target), all pixels.
 fn plates(doc: &Document) -> Vec<Vec<u8>> {
     let mut options = ifpdf_render::Options::new(72);
     options.bits = ifpdf_render::Bits::Eight;
@@ -179,21 +180,21 @@ fn plates(doc: &Document) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// Пластины до и после перевода равны ±1.
+/// The plates before and after the conversion are equal ±1.
 fn same_plates(name: &str, before: &Document, after: &Document) {
     let (a, b) = (plates(before), plates(after));
     for (plane, (x, y)) in a.iter().zip(&b).enumerate() {
         for (i, (u, v)) in x.iter().zip(y).enumerate() {
             assert!(
                 u.abs_diff(*v) <= 1,
-                "{name}: пластина {plane}, пиксель {i}: {u} → {v}"
+                "{name}: plate {plane}, pixel {i}: {u} → {v}"
             );
         }
     }
 }
 
-/// Документ с фоном `1 0 0 0 k`: содержимое `content` (объект 4), ресурсы `extra`, далее
-/// `rest` (с 5).
+/// A document with the background `1 0 0 0 k`: the content `content` (object 4), the resources
+/// `extra`, then `rest` (from 5).
 fn bg(extra: &str, content: &str, rest: Vec<Vec<u8>>) -> Document {
     doc(
         &format!("{OPM1} {extra}"),
@@ -202,7 +203,7 @@ fn bg(extra: &str, content: &str, rest: Vec<Vec<u8>>) -> Document {
     )
 }
 
-/// Перевод при `Visible`: пластины ±1 к исходнику; операторы потока 4 после.
+/// Conversion at `Visible`: the plates ±1 to the source; the operators of stream 4 after.
 fn visible(name: &str, make: &dyn Fn() -> Document) -> (ifpdf_transform::Report, Vec<String>) {
     let mut after = make();
     let report = run(&mut after, &plan(|_| {}), &Limits::default())
@@ -211,8 +212,8 @@ fn visible(name: &str, make: &dyn Fn() -> Document) -> (ifpdf_transform::Report,
     (report, ops(&after, 4))
 }
 
-/// Заливка, обводка, `B`, трафарет `Do` и `BI … /IM true` под `OPM 1` с нулём: установка,
-/// которой рисуют только под правилом, — DeviceN на месте; пластины ±1 к исходнику.
+/// Fill, stroke, `B`, a stencil `Do` and `BI … /IM true` under `OPM 1` with a zero: a setting
+/// used for painting only under the rule — DeviceN in place; the plates ±1 to the source.
 #[test]
 fn visible_devicen_kinds() {
     let image = "/XObject << /Im0 5 0 R >>";
@@ -261,7 +262,7 @@ fn visible_devicen_kinds() {
     }
 }
 
-/// Числа `k` того же места при `overprint: Gs` (Т15): DeviceN пишет их же.
+/// The `k` numbers of the same place at `overprint: Gs` (T15): DeviceN writes the same ones.
 fn gs_numbers(make: &dyn Fn() -> Document, op: &str) -> String {
     let mut doc = make();
     run(
@@ -284,9 +285,9 @@ fn at(ops: &[String], what: &str) -> usize {
         .unwrap_or_else(|| panic!("{what}: {ops:?}"))
 }
 
-/// Установка, которой рисуют и под правилом, и без него: обёртка — DeviceN перед первым
-/// span построения пути, возврат `k` после рисующего оператора; следующая покраска без
-/// `OPM` — прежним `k`; числа DeviceN — числа `k` при `Gs`.
+/// A setting used for painting both under the rule and without it: a wrapper — DeviceN before the
+/// first span of the path construction, the return `k` after the painting operator; the next
+/// painting without `OPM` — with the old `k`; the DeviceN numbers — the `k` numbers at `Gs`.
 #[test]
 fn visible_wraps_path_and_returns_k() {
     let make = || {
@@ -304,15 +305,15 @@ fn visible_wraps_path_and_returns_k() {
     assert_eq!(
         ops[set + 2],
         "0 0 50 50 re",
-        "перед первым span пути: {ops:?}"
+        "before the first span of the path: {ops:?}"
     );
     assert_eq!(ops[set + 3], "f");
-    assert_eq!(ops[set + 4], format!("{numbers} k"), "возврат: {ops:?}");
-    assert_eq!(ops[set - 1], format!("{numbers} k"), "установка: {ops:?}");
+    assert_eq!(ops[set + 4], format!("{numbers} k"), "return: {ops:?}");
+    assert_eq!(ops[set - 1], format!("{numbers} k"), "setting: {ops:?}");
 }
 
-/// Текст: `Tr 1` берёт флаг `OP` обводки (`op` ложен), `Tr 0` при ложном `op` — без
-/// DeviceN; обёртка — перед `Tj`, возврат `K` после.
+/// Text: `Tr 1` takes the stroke's `OP` flag (`op` is false), `Tr 0` with a false `op` — without
+/// DeviceN; the wrapper — before `Tj`, the return `K` after.
 #[test]
 fn visible_text_stroke_flag_and_wrap() {
     let extra = "/Font << /F0 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> \
@@ -337,20 +338,20 @@ fn visible_text_stroke_flag_and_wrap() {
     let ops = ops(&doc, 4);
     let set = at(&ops, "/DN0 CS");
     assert_eq!(ops[set + 1], format!("{numbers} SCN"), "{ops:?}");
-    assert!(ops[set + 2].ends_with(" Tj"), "перед Tj: {ops:?}");
-    assert_eq!(ops[set + 3], format!("{numbers} K"), "возврат: {ops:?}");
+    assert!(ops[set + 2].ends_with(" Tj"), "before Tj: {ops:?}");
+    assert_eq!(ops[set + 3], format!("{numbers} K"), "return: {ops:?}");
     let mut doc = make(0)();
     let report = run(&mut doc, &plan(|_| {}), &Limits::default()).expect("Tr 0");
     assert_eq!(
         report.devicen + report.devicen_settings,
         0,
-        "Tr 0 при op false"
+        "Tr 0 at op false"
     );
 }
 
-/// Два `sc` подряд в одном пространстве и `sc` во втором потоке `/Contents`: установка перед
-/// `sc` своего канала — обёртками (иначе следующий `sc` шёл бы в DeviceN, табл. 73);
-/// последняя — DeviceN на месте; пластины ±1.
+/// Two `sc` in a row in one space and an `sc` in a second `/Contents` stream: the setting before
+/// the `sc` of its channel — by wrappers (otherwise the next `sc` would go into DeviceN, Table 73);
+/// the last — DeviceN in place; the plates ±1.
 #[test]
 fn visible_next_sc_keeps_wraps() {
     let icc = stream("/N 3", &srgb());
@@ -393,9 +394,9 @@ fn visible_next_sc_keeps_wraps() {
         same_plates(name, &make(split), &after);
         assert_eq!((report.devicen, report.devicen_settings), (1, 1), "{name}");
         let ops = ops(&after, 4);
-        // Начальный цвет после `cs` и первый `sc` — прежними операторами.
+        // The initial colour after `cs` and the first `sc` — with the old operators.
         let sc = ops.iter().filter(|o| o.ends_with(" sc")).count();
-        assert_eq!(sc, 2, "{name}: первый sc — на месте: {ops:?}");
+        assert_eq!(sc, 2, "{name}: the first sc is in place: {ops:?}");
         assert!(
             ops[at(&ops, "/DN0 cs") - 1].ends_with(" sc"),
             "{name}: {ops:?}"
@@ -403,8 +404,8 @@ fn visible_next_sc_keeps_wraps() {
     }
 }
 
-/// Форма в двух вызовах — под `OPM 1` и под `OPM 0`: DeviceN, если её требует хоть один
-/// вызов (обёртки), без отказа; пластины ±1.
+/// A form in two calls — under `OPM 1` and under `OPM 0`: DeviceN if at least one call needs it
+/// (wrappers), with no refusal; the plates ±1.
 #[test]
 fn visible_form_called_with_both_modes() {
     let make = || {
@@ -421,10 +422,11 @@ fn visible_form_called_with_both_modes() {
     assert_eq!((report.devicen, report.devicen_settings), (1, 0));
 }
 
-/// Форма рисует унаследованным цветом (ревью диффа П1в, Д1): обёртка лежит в общей форме,
-/// числа — от установки вызывающего. Второй вызывающий другим цветом (нетронутый `k`, другой
-/// RGB) — отказ «overprint mode 1 with zero tone (DeviceN)» с местом в форме, документ
-/// прежний; оба вызова под одной установкой — обёртка, пластины ±1.
+/// A form paints with an inherited colour (diff review P1v, D1): the wrapper lies in the shared
+/// form, the numbers come from the caller's setting. A second caller with another colour (an
+/// untouched `k`, another RGB) — the refusal 'overprint mode 1 with zero tone (DeviceN)' with a
+/// place in the form, the document is the old one; both calls under one setting — a wrapper, the
+/// plates ±1.
 #[test]
 fn visible_inherited_form_two_callers() {
     let make = |second: &str| {
@@ -453,19 +455,19 @@ fn visible_inherited_form_two_callers() {
         );
         assert!(
             error.places.iter().any(|p| p.starts_with("obj 5 0 ")),
-            "{name}: место в форме: {error}"
+            "{name}: the place in the form: {error}"
         );
-        assert_eq!(saved(&doc), before, "{name}: документ изменён");
+        assert_eq!(saved(&doc), before, "{name}: the document is changed");
     }
     let (report, _) = visible("one caller", &|| make(""));
     assert_eq!((report.devicen, report.devicen_settings), (1, 0));
 }
 
-/// Цели `Gray` и `Rgb` — без правила Т5: DeviceN не пишется.
+/// The `Gray` and `Rgb` targets — without rule T5: DeviceN is not written.
 #[test]
 fn visible_other_models_without_devicen() {
     for model in [Model::Gray, Model::Rgb] {
-        // Источник с нулём после записи у цели: голубой у RGB, чёрный RGB у серого.
+        // A source with a zero after the write at the target: cyan at RGB, RGB black at gray.
         let paint = if model == Model::Gray {
             "0 0 0 rg"
         } else {
@@ -490,8 +492,8 @@ fn visible_other_models_without_devicen() {
     }
 }
 
-/// Детерминизм (принцип 5): два прогона — одни байты. Бомба: 10⁵ обёрток при малом
-/// `Limits::memory` — `pdf.limit`, документ прежний.
+/// Determinism (principle 5): two runs — the same bytes. A bomb: 10⁵ wrappers at a small
+/// `Limits::memory` — `pdf.limit`, the document is the old one.
 #[test]
 fn visible_deterministic_and_bounded() {
     let make = || {
@@ -521,8 +523,8 @@ fn visible_deterministic_and_bounded() {
     assert_eq!(saved(&doc), before);
 }
 
-/// Документ с группой формы `/CS /DeviceRGB` (`Replace`) и DeviceN под `OPM 1` с нулём в ней
-/// (`Visible`): `Report` и байты записи (бриф П1в, «Детерминизм»).
+/// A document with a form group `/CS /DeviceRGB` (`Replace`) and a DeviceN under `OPM 1` with a
+/// zero in it (`Visible`): `Report` and the written bytes (brief P1v, 'Determinism').
 fn p1v_outcome() -> String {
     let form = stream(
         "/Type /XObject /Subtype /Form /BBox [0 0 100 100] \
@@ -555,10 +557,10 @@ fn p1v_deterministic_child() {
     }
 }
 
-/// Одинаковые вход и план — одинаковые байты и `Report` в двух процессах (принцип 5).
+/// The same input and plan — the same bytes and `Report` in two processes (principle 5).
 #[test]
 fn p1v_deterministic_in_two_processes() {
-    let exe = std::env::current_exe().expect("тест");
+    let exe = std::env::current_exe().expect("test");
     let out = std::process::Command::new(exe)
         .args([
             "p1v_deterministic_child",
@@ -568,12 +570,12 @@ fn p1v_deterministic_in_two_processes() {
         ])
         .env("S152_P1V_CHILD", "1")
         .output()
-        .expect("второй процесс");
+        .expect("the second process");
     let text = String::from_utf8_lossy(&out.stdout);
     let theirs = text
         .split("ИТОГ<<")
         .nth(1)
         .and_then(|t| t.split(">>ИТОГ").next())
-        .expect("итог второго процесса");
+        .expect("the result of the second process");
     assert_eq!(theirs, p1v_outcome());
 }

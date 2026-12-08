@@ -1,4 +1,4 @@
-//! События прогона: приёмник, операторы, рисование, области и span.
+//! The run events: the sink, the operators, drawing, regions and spans.
 use std::sync::Arc;
 
 use ifpdf_model::{Annotation, Category, ObjId, Object, Rect, Resources, Value};
@@ -133,7 +133,7 @@ pub struct Tiling<'r> {
     pub pattern: &'r Value,
     /// The pattern matrix × the base matrix of the parent stream: pattern space → device.
     pub matrix: Matrix,
-    /// `/BBox` (normalised) and the steps are numbers as gs reads them (`f32`).
+    /// `/BBox` (normalized) and the steps are numbers as gs reads them (`f32`).
     pub bbox: Rect,
     pub xstep: f64,
     pub ystep: f64,

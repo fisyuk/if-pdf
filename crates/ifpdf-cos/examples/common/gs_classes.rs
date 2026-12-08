@@ -1,10 +1,10 @@
-//! Классы Ghostscript (правила стенда S1-10, `gs_stand.rs`): общий модуль стендов
-//! `gs_stand` и `save_stand` (бриф S1-25, A5). Ghostscript — только внешняя программа.
+//! Ghostscript classes (rules of the S1-10 stand, `gs_stand.rs`): the module shared by the stands
+//! `gs_stand` and `save_stand` (brief S1-25, A5). Ghostscript is only an external program.
 #![allow(dead_code)]
 use std::collections::BTreeSet;
 use std::process::Command;
 
-/// Строки вывода Ghostscript, которые не говорят о файле.
+/// Ghostscript output lines that say nothing about the file.
 const SERVICE: [&str; 9] = [
     "GPL Ghostscript",
     "Copyright (C)",
@@ -17,7 +17,7 @@ const SERVICE: [&str; 9] = [
     "Can't find (or can't open) font",
 ];
 
-/// Строки сводки «файл был починен».
+/// Summary lines 'the file was repaired'.
 const SUMMARY: [&str; 8] = [
     "The following errors were",
     "The following warnings were",
@@ -36,11 +36,11 @@ const VALUE: [&str; 4] = [
     "Invalid number format:",
 ];
 
-/// Причины вне разбора. Последняя — незнакомая брифу, класс по синтетике
-/// `xobject_no_subtype`: верно устроенный файл с XObject без `/Subtype`.
+/// Reasons outside the parse. The last one is unknown to the brief, its class is from the synthetic
+/// file `xobject_no_subtype`: a well-formed file with an XObject without `/Subtype`.
 ///
-/// `File has some garbage before %PDF-`: байты перед `%PDF-` разрешены §7.5.2, прим. 1
-/// (бриф S1-61, Т2, М9).
+/// `File has some garbage before %PDF-`: the bytes before `%PDF-` are allowed by §7.5.2, note 1
+/// (brief S1-61, T2, M9).
 const OUTSIDE: [&str; 6] = [
     "File has some garbage before %PDF-",
     "A FontDescriptor has a missing or bad /FontName",
@@ -59,12 +59,12 @@ enum Class {
     Structure,
 }
 
-/// Итог Ghostscript: класс файла и причины.
+/// Ghostscript result: the file class and the reasons.
 pub fn ghostscript(gs: &str, path: &str) -> (String, Vec<String>) {
     ghostscript_with(path, |path, no_annots| run_gs(gs, path, no_annots))
 }
 
-/// То же с своим запуском `run(путь, без аннотаций)` → код выхода и причины.
+/// The same with its own run `run(path, without annotations)` → exit code and reasons.
 pub fn ghostscript_with(
     path: &str,
     run: impl Fn(&str, bool) -> Option<(i32, Vec<String>)>,
@@ -72,7 +72,7 @@ pub fn ghostscript_with(
     let Some((code, reasons)) = run(path, false) else {
         return ("сбой".into(), vec!["gs не запустился".into()]);
     };
-    // `circular reference` вне структуры, если без аннотаций сообщение пропадает.
+    // `circular reference` is outside the structure if the message disappears without annotations.
     let circular_outside = reasons.iter().any(|reason| reason.contains(CIRCULAR))
         && run(path, true)
             .is_some_and(|(_, without)| !without.iter().any(|reason| reason.contains(CIRCULAR)));
@@ -100,8 +100,8 @@ pub fn ghostscript_with(
     (name.into(), reasons)
 }
 
-/// Аргументы Ghostscript для класса: `-dSAFER -dBATCH -dNOPAUSE -sDEVICE=nullpage`
-/// без `-q`; с `no_annots` — ещё `-dShowAnnots=false`.
+/// Ghostscript arguments for a class: `-dSAFER -dBATCH -dNOPAUSE -sDEVICE=nullpage` without `-q`;
+/// with `no_annots` also `-dShowAnnots=false`.
 pub fn gs_args(no_annots: bool) -> Vec<&'static str> {
     let mut args = vec!["-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=nullpage"];
     if no_annots {
@@ -110,7 +110,7 @@ pub fn gs_args(no_annots: bool) -> Vec<&'static str> {
     args
 }
 
-/// Код выхода и причины из stdout и stderr Ghostscript.
+/// Exit code and reasons from the stdout and stderr of Ghostscript.
 pub fn run_gs(gs: &str, path: &str, no_annots: bool) -> Option<(i32, Vec<String>)> {
     let output = Command::new(gs)
         .args(gs_args(no_annots))
@@ -123,8 +123,8 @@ pub fn run_gs(gs: &str, path: &str, no_annots: bool) -> Option<(i32, Vec<String>
     ))
 }
 
-/// Причины из вывода Ghostscript: без служебных строк и сводки, продолжения строк
-/// склеены, повторы сняты.
+/// Reasons from the Ghostscript output: without service lines and the summary, line continuations
+/// joined, repeats removed.
 pub fn reasons(stdout: &[u8], stderr: &[u8]) -> Vec<String> {
     let mut reasons = Vec::new();
     for stream in [stdout, stderr] {
@@ -136,7 +136,7 @@ pub fn reasons(stdout: &[u8], stderr: &[u8]) -> Vec<String> {
             {
                 continue;
             }
-            // Строка из пробелов и текста без `****` продолжает предыдущую причину.
+            // A line of white space and text without `****` continues the previous reason.
             if line.starts_with(' ')
                 && !line.contains("****")
                 && let Some(reason) = current.as_mut()

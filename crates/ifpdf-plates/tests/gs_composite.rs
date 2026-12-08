@@ -1,9 +1,9 @@
-//! A3 (бриф S1-16): композит из пластин gs без своего рендера. Пластины, числа
-//! `%%SeparationColor` и композит `p1.tif` берутся из эталона `tiffsep` через `gsref`;
-//! `composite_row8` по пластинам с этими числами равен `p1.tif` побайтно. Откаты правила
-//! (FACTS, S1-16; `measurements.md` З3, З4, М4) — каждый роняет свой случай.
+//! A3 (brief S1-16): a composite from gs plates without our own render. The plates, the numbers of
+//! `%%SeparationColor` and the composite `p1.tif` are taken from the `tiffsep` reference through
+//! `gsref`; `composite_row8` over the plates with these numbers equals `p1.tif` byte for byte.
+//! Rollbacks of the rule (FACTS, S1-16; `measurements.md` Z3, Z4, M4) — each fails its own case.
 //!
-//! Вне macOS и при `PDFE_GSREF_SKIP=1` тест пропускается со строкой в stderr.
+//! Outside macOS and with `PDFE_GSREF_SKIP=1` the test is skipped with a line in stderr.
 
 mod pdf;
 
@@ -18,15 +18,15 @@ use pdf::{Grid, Pdf, num};
 
 const GS: &str = "/opt/homebrew/bin/gs";
 
-/// Идёт ли тест с gs (как S1-13): вне macOS — пропуск; на macOS — только
+/// Whether the test with gs runs (as S1-13): outside macOS it is skipped; on macOS — only
 /// `PDFE_GSREF_SKIP=1`.
 fn gs_ready(test: &str) -> bool {
     if !cfg!(target_os = "macos") {
-        eprintln!("{test}: пропуск — эталон gs считается только на macOS");
+        eprintln!("{test}: skipped — the gs reference is computed only on macOS");
         return false;
     }
     if std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1") {
-        eprintln!("{test}: пропуск — PDFE_GSREF_SKIP=1");
+        eprintln!("{test}: skipped — PDFE_GSREF_SKIP=1");
         return false;
     }
     true
@@ -52,7 +52,7 @@ impl Drop for Temp {
     }
 }
 
-/// Эталон `tiffsep` 72 dpi страницы 1 с композитом.
+/// The `tiffsep` reference at 72 dpi of page 1 with the composite.
 struct Stand {
     temp: Temp,
     cache: Cache,
@@ -79,26 +79,26 @@ impl Stand {
             sha256: None,
         };
         let Resolved::Ready(input) = self.store.resolve(&row).unwrap() else {
-            panic!("вход {name} не найден");
+            panic!("input {name} not found");
         };
         let (rendered, _) =
             reference_full(&self.cache, &input, 1, &Recipe::new(Device::Tiffsep, 72))
-                .unwrap_or_else(|e| panic!("{name}: нет эталона: {e:?}"));
+                .unwrap_or_else(|e| panic!("{name}: no reference: {e:?}"));
         rendered
     }
 }
 
 const PROCESS: [&[u8]; 4] = [b"Cyan", b"Magenta", b"Yellow", b"Black"];
 
-/// Пластины эталона с эквивалентами: процессные — свой канал на 100 %, плашки — числа
-/// `%%SeparationColor` по порядку.
+/// Reference plates with equivalents: process plates — their own channel at 100 %, spot inks — the
+/// numbers of `%%SeparationColor` in order.
 fn plates(rendered: &Rendered) -> Vec<(&[u8], Equivalent)> {
-    let composite = rendered.composite.as_ref().expect("композит tiffsep");
+    let composite = rendered.composite.as_ref().expect("tiffsep composite");
     let spots = rendered.plates.len() - 4;
     assert_eq!(
         composite.colors.len(),
         spots,
-        "чисел столько, сколько плашек"
+        "as many numbers as spot inks"
     );
     rendered
         .plates
@@ -106,7 +106,7 @@ fn plates(rendered: &Rendered) -> Vec<(&[u8], Equivalent)> {
         .enumerate()
         .map(|(k, plate)| {
             let Samples::U8(ink) = &plate.ink else {
-                panic!("пластина tiffsep не 8 бит")
+                panic!("the tiffsep plate is not 8 bit")
             };
             let equivalent = match PROCESS.iter().position(|p| *p == plate.name) {
                 Some(c) if k < 4 => Equivalent::PROCESS[c],
@@ -117,16 +117,16 @@ fn plates(rendered: &Rendered) -> Vec<(&[u8], Equivalent)> {
         .collect()
 }
 
-/// Правило композита и его откаты.
+/// The composite rule and its rollbacks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mode {
     /// `composite_row8`: K_c = min(255, ⌊Σ v·e / 32760⌋).
     Rule,
-    /// Откат: отбрасывание по слагаемым, Σ ⌊v·e / 32760⌋.
+    /// Rollback: truncation per term, Σ ⌊v·e / 32760⌋.
     Factor,
-    /// Откат: округление суммы, ⌊(2Σ + 32760) / 65520⌋.
+    /// Rollback: rounding of the sum, ⌊(2Σ + 32760) / 65520⌋.
     Round,
-    /// Откат: эквивалент в байтах, Σ v·⌊(e·255 + 16380) / 32760⌋ / 255.
+    /// Rollback: the equivalent in bytes, Σ v·⌊(e·255 + 16380) / 32760⌋ / 255.
     Bytes,
 }
 
@@ -170,7 +170,7 @@ fn model(rows: &[(&[u8], Equivalent)], w: usize, h: usize, mode: Mode) -> Vec<u8
     out
 }
 
-/// Пикселей, где композиты расходятся.
+/// Pixels where the composites differ.
 fn diff(a: &[u8], b: &[u8]) -> usize {
     assert_eq!(a.len(), b.len());
     a.as_chunks::<4>()
@@ -181,7 +181,7 @@ fn diff(a: &[u8], b: &[u8]) -> usize {
         .count()
 }
 
-/// Расхождения правила и откатов с `p1.tif`.
+/// Differences of the rule and the rollbacks from `p1.tif`.
 fn check(name: &str, rendered: &Rendered) -> [usize; 4] {
     let composite = rendered.composite.as_ref().unwrap();
     let (w, h) = (rendered.width as usize, rendered.height as usize);
@@ -189,8 +189,7 @@ fn check(name: &str, rendered: &Rendered) -> [usize; 4] {
     let counts = [Mode::Rule, Mode::Factor, Mode::Round, Mode::Bytes]
         .map(|mode| diff(&model(&rows, w, h, mode), &composite.cmyk));
     eprintln!(
-        "{name}: {w} × {h}, пластин {}, расхождений с p1.tif: правило {}, пофакторно {}, \
-         округление {}, в байтах {}",
+        "{name}: {w} × {h}, plates {}, differences from p1.tif: rule {}, per factor {}, rounding {}, in bytes {}",
         rows.len(),
         counts[0],
         counts[1],
@@ -201,7 +200,7 @@ fn check(name: &str, rendered: &Rendered) -> [usize; 4] {
     counts
 }
 
-/// Плашки З3 с запасным DeviceCMYK.
+/// Spot inks Z3 with the alternate DeviceCMYK.
 const SPOTS: [(&str, [f64; 4]); 3] = [
     ("Sa", [0.7, 0.1, 0.0, 0.05]),
     ("Sb", [0.05, 0.6, 0.3, 0.1]),
@@ -219,7 +218,7 @@ fn spot_resources(pdf: &mut Pdf, extra: &str) -> String {
     format!("<< /ColorSpace << {} >> {extra} >>", spaces.join(" "))
 }
 
-/// Рампы трёх плашек: 3 × 256 тонов, одна плашка в пикселе.
+/// Ramps of three spot inks: 3 × 256 tones, one spot ink per pixel.
 fn ramps() -> Vec<u8> {
     let mut pdf = Pdf::default();
     let grid = Grid::new(768);
@@ -238,7 +237,7 @@ fn ramps() -> Vec<u8> {
     pdf.page(&content, &resources, grid.width(), grid.height())
 }
 
-/// Псевдослучайные числа теста (LCG, зерно задано).
+/// Pseudo-random numbers of the test (LCG, the seed is fixed).
 struct Lcg(u64);
 
 impl Lcg {
@@ -255,7 +254,7 @@ impl Lcg {
     }
 }
 
-/// 512 наложений трёх плашек с `/OP true /op true` поверх случайного CMYK.
+/// 512 overprints of three spot inks with `/OP true /op true` over random CMYK.
 fn overlays(seed: u64) -> Vec<u8> {
     let mut rng = Lcg(seed);
     let mut pdf = Pdf::default();
@@ -283,8 +282,8 @@ fn overlays(seed: u64) -> Vec<u8> {
     pdf.page(&content, &resources, grid.width(), grid.height())
 }
 
-/// `All` 0,5 до регистрации `SpotLate`; `SpotEarly` зарегистрирована без рисования,
-/// `SpotNever` — только в ресурсах (М4, З4). Запасное `SpotNever` — C1 [0 0 0.5 0].
+/// `All` 0.5 before the registration of `SpotLate`; `SpotEarly` is registered without painting,
+/// `SpotNever` — only in resources (M4, Z4). The alternate of `SpotNever` is C1 [0 0 0.5 0].
 fn all_with_unregistered() -> Vec<u8> {
     let mut pdf = Pdf::default();
     let grid = Grid::new(2);
@@ -306,8 +305,8 @@ fn all_with_unregistered() -> Vec<u8> {
     pdf.page(&content, &resources, grid.width(), grid.height())
 }
 
-/// DeviceN `[/SpotX /SpotY]` с функцией (x, y) → (0,3x, 0,6y, 0, 0) — с `/Colorants`
-/// (`SpotX` — C1 [0.5 0 0 0]) или без; 16 × 16 пар тонов (М2).
+/// DeviceN `[/SpotX /SpotY]` with the function (x, y) → (0.3x, 0.6y, 0, 0) — with `/Colorants`
+/// (`SpotX` — C1 [0.5 0 0 0]) or without; 16 × 16 pairs of tones (M2).
 fn device_n(colorants: bool) -> Vec<u8> {
     let mut pdf = Pdf::default();
     let grid = Grid::new(256);
@@ -339,25 +338,37 @@ fn composite_equals_tiffsep() {
     }
     let stand = Stand::new("a3");
 
-    // Рампы: одна плашка в пикселе — пофакторное отбрасывание совпадает с правилом,
-    // округление и эквивалент в байтах расходятся.
+    // Ramps: one spot ink per pixel — the truncation per factor matches the rule, the rounding and
+    // the equivalent in bytes differ.
     let ramps = stand.reference("ramps", &ramps());
     let [_, factor, round, bytes] = check("рампы", &ramps);
-    assert_eq!(factor, 0, "одна плашка в пикселе: по слагаемым = сумма");
-    assert!(round > 0, "откат «округление» не роняет рампы");
-    assert!(bytes > 0, "откат «эквивалент в байтах» не роняет рампы");
+    assert_eq!(factor, 0, "one spot ink per pixel: per term = the sum");
+    assert!(round > 0, "the rollback 'rounding' does not fail the ramps");
+    assert!(
+        bytes > 0,
+        "the rollback 'equivalent in bytes' does not fail the ramps"
+    );
 
-    // Наложения с оверпринтом роняют все три отката.
+    // Overprints fail all three rollbacks.
     let overlays = stand.reference("overlays", &overlays(16));
-    let [_, factor, round, bytes] = check("512 наложений с OP", &overlays);
-    assert!(factor > 0, "откат «по слагаемым» не роняет наложения");
-    assert!(round > 0, "откат «округление» не роняет наложения");
-    assert!(bytes > 0, "откат «эквивалент в байтах» не роняет наложения");
+    let [_, factor, round, bytes] = check("512 overprints with OP", &overlays);
+    assert!(
+        factor > 0,
+        "the rollback 'per term' does not fail the overprints"
+    );
+    assert!(
+        round > 0,
+        "the rollback 'rounding' does not fail the overprints"
+    );
+    assert!(
+        bytes > 0,
+        "the rollback 'equivalent in bytes' does not fail the overprints"
+    );
 
-    // `All` и незарегистрированная плашка: в композит входят все именованные пластины,
-    // в том числе `SpotLate` после `All`; место без имени (`SpotNever`) — нет.
+    // `All` and an unregistered spot ink: the composite includes all named plates, `SpotLate` after
+    // `All` too; a place without a name (`SpotNever`) does not.
     let all = stand.reference("all", &all_with_unregistered());
-    check("All с незарегистрированной плашкой", &all);
+    check("All with an unregistered spot ink", &all);
     let names: Vec<&[u8]> = all.plates.iter().map(|p| p.name.as_slice()).collect();
     assert_eq!(
         names,
@@ -372,17 +383,17 @@ fn composite_equals_tiffsep() {
     );
     let composite = all.composite.as_ref().unwrap();
     let (w, h) = (all.width as usize, all.height as usize);
-    // Откат «учёт безымянных мест»: `SpotNever` получил бы тон `All` там же, где
-    // `SpotEarly` (обе рисует только `All`), с эквивалентом своего запасного.
+    // Rollback 'accounting of nameless places': `SpotNever` would get the tone of `All` in the same
+    // place as `SpotEarly` (both are painted only by `All`), with the equivalent of its alternate.
     let mut rows = plates(&all);
     let early = rows[4].0;
     let frac = |c: f64| ((c * 65535.0).floor() * f64::from(FULL) / 65535.0 + 0.5).floor() as u16;
     rows.push((early, Equivalent([0, 0, frac(0.5), 0])));
     assert!(
         diff(&model(&rows, w, h, Mode::Rule), &composite.cmyk) > 0,
-        "откат «учёт безымянных мест» не роняет случай All"
+        "the rollback 'accounting of nameless places' does not fail the All case"
     );
-    // Без `SpotLate` (тон `All` на ней) — тоже расходится.
+    // Without `SpotLate` (the tone `All` on it) — it differs too.
     let without_late: Vec<(&[u8], Equivalent)> = plates(&all)
         .into_iter()
         .enumerate()
@@ -391,7 +402,7 @@ fn composite_equals_tiffsep() {
         .collect();
     assert!(diff(&model(&without_late, w, h, Mode::Rule), &composite.cmyk) > 0);
 
-    // DeviceN с `/Colorants` и без.
+    // DeviceN with `/Colorants` and without.
     for colorants in [false, true] {
         let name = if colorants {
             "DeviceN с /Colorants"
@@ -405,7 +416,7 @@ fn composite_equals_tiffsep() {
         check(name, &rendered);
     }
 
-    // Файл `tiff_composite` из тех же пластин читается `gsref` в байты `p1.tif`.
+    // The `tiff_composite` file of the same plates is read by `gsref` into the bytes of `p1.tif`.
     let rows = plates(&overlays);
     let inks: Vec<(Ink<'_>, Equivalent)> = rows.iter().map(|(v, e)| (Ink::U8(v), *e)).collect();
     for compression in [TiffCompression::Lzw, TiffCompression::None] {

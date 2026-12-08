@@ -1,5 +1,5 @@
-//! Кодеки «байты → байты»: известные ответы стандарта, обратимость кодировщиков,
-//! таблица дефектов Flate брифа S1-10 и бюджеты.
+//! 'Bytes → bytes' codecs: the known answers of the standard, reversibility of the encoders, the
+//! Flate defect table of brief S1-10 and the budgets.
 use super::*;
 use crate::ErrorKind;
 use crate::testing::{BitWriter, ascii_hex, ascii85, lzw_encode, noise, run_length, zlib};
@@ -7,7 +7,7 @@ use crate::testing::{BitWriter, ascii_hex, ascii85, lzw_encode, noise, run_lengt
 const LARGE: usize = 1 << 24;
 const SMALL: usize = 4096;
 
-/// Распаковка без предела счётчика: итог, предупреждения или ошибка.
+/// Decoding without a counter limit: the result, warnings or an error.
 fn run(
     data: &[u8],
     filters: &[Filter],
@@ -60,7 +60,7 @@ fn names_and_abbreviations() {
 
 #[test]
 fn lzw_standard_example_has_known_answer() {
-    // ISO 32000-1:2008, §7.4.4.2, пример 2.
+    // ISO 32000-1:2008, §7.4.4.2, example 2.
     let encoded = [0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01];
     let expected = [0x2D, 0x2D, 0x2D, 0x2D, 0x2D, 0x41, 0x2D, 0x2D, 0x2D, 0x42];
     for early_change in [true, false] {
@@ -155,12 +155,12 @@ fn broken_codecs_are_malformed() {
             "{filter:?} {data:?}"
         );
     }
-    // §7.4.3: «Man » — пример стандарта; наибольшая группа — 2^32−1.
+    // §7.4.3: 'Man ' is an example of the standard; the greatest group is 2^32−1.
     assert_eq!(clean(b"9jqo^~>", &[Filter::Ascii85]), b"Man ");
     assert_eq!(clean(b"s8W-! ~ >", &[Filter::Ascii85]), [0xff; 4]);
 }
 
-/// Таблица Flate брифа S1-10: код предупреждения и итог для каждого дефекта zlib.
+/// The Flate table of brief S1-10: the warning code and the result for each zlib defect.
 #[test]
 fn flate_defects_follow_the_table() {
     let data = noise(20_000, 7, 11);
@@ -168,7 +168,7 @@ fn flate_defects_follow_the_table() {
     let (body, checksum) = packed.split_at(packed.len() - 4);
     let flate = |bytes: &[u8]| plain(bytes, &[Filter::Flate]);
 
-    // Оборван внутри данных: всё распакованное и `pdf.flate_truncated`.
+    // Cut inside the data: everything decoded and `pdf.flate_truncated`.
     let (out, warnings) = flate(packed.get(..packed.len() / 2).unwrap()).unwrap();
     assert!(!out.is_empty() && data.starts_with(&out), "{}", out.len());
     assert_eq!(warnings, ["pdf.flate_truncated"]);
@@ -177,7 +177,7 @@ fn flate_defects_follow_the_table() {
         (Vec::new(), vec!["pdf.flate_truncated"])
     );
 
-    // Суммы нет или она неполная: весь выход и `pdf.flate_checksum`.
+    // The sum is missing or incomplete: the whole output and `pdf.flate_checksum`.
     for cut in [0, 1, 3] {
         let bytes = [body, checksum.get(..cut).unwrap()].concat();
         assert_eq!(
@@ -186,15 +186,15 @@ fn flate_defects_follow_the_table() {
             "{cut}"
         );
     }
-    // Неверная сумма — отказ.
+    // A wrong sum is a refusal.
     let mut wrong = packed.clone();
     *wrong.last_mut().unwrap() ^= 1;
     let error = flate(&wrong).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Malformed);
     assert!(error.message.contains("adler32"), "{error}");
 
-    // Хвост внутри `/Length`: один EOL — молча, больше пробельных — `pdf.flate_padding`,
-    // иное — `pdf.flate_tail`.
+    // A tail inside `/Length`: one EOL — silently, more white space — `pdf.flate_padding`, anything
+    // else — `pdf.flate_tail`.
     for eol in [&b"\r"[..], b"\n", b"\r\n"] {
         assert_eq!(
             flate(&[&packed, eol].concat()).unwrap(),
@@ -211,13 +211,13 @@ fn flate_defects_follow_the_table() {
         flate(&[&packed, &b"\nx"[..]].concat()).unwrap(),
         (data.clone(), vec!["pdf.flate_tail"])
     );
-    // Сумма пропущена, за данными — EOL: только `pdf.flate_checksum`.
+    // The sum is omitted, an EOL after the data: only `pdf.flate_checksum`.
     assert_eq!(
         flate(&[body, b"\n"].concat()).unwrap(),
         (data.clone(), vec!["pdf.flate_checksum"])
     );
 
-    // Неверный заголовок zlib.
+    // A wrong zlib header.
     for header in [&b"\x78\x9d"[..], b"\x79\x9c", b"\x78\xbb"] {
         let bytes = [header, packed.get(2..).unwrap()].concat();
         assert_eq!(
@@ -227,7 +227,7 @@ fn flate_defects_follow_the_table() {
         );
     }
 
-    // Старое чтение потоков xref: любой хвост — `pdf.flate_tail`.
+    // The old reading of xref streams: any tail is `pdf.flate_tail`.
     let mut out = Vec::new();
     let warnings = inflate(&[&packed, &b"\n"[..]].concat(), LARGE, |block| {
         out.extend_from_slice(block)
@@ -241,7 +241,7 @@ fn flate_defects_follow_the_table() {
     assert!(inflate(&packed, LARGE, |_| {}).unwrap().is_empty());
 }
 
-/// Распаковать с бюджетом и вернуть ошибку и число байтов, полученных `append`.
+/// Decode with a budget and return the error and the number of bytes received by `append`.
 fn capped(data: &[u8], filters: &[Filter], budget: usize) -> (Result<Vec<Warning>, Error>, usize) {
     let mut received = 0;
     let params = vec![Params::default(); filters.len()];
@@ -288,8 +288,8 @@ fn budget_applies_to_every_link_of_a_chain() {
     assert_eq!(clean(&packed, &chain), b"A");
 }
 
-/// Счётчик работы держит вызывающий: каждое звено вычитается из него, а исчерпание
-/// называет общий бюджет, а не бюджет потока.
+/// The work counter is held by the caller: each link is subtracted from it, and exhaustion names
+/// the shared budget, not the stream budget.
 #[test]
 fn work_counter_is_charged_by_every_link() {
     let text = [vec![b' '; 1000], b"41>".to_vec()].concat();
@@ -325,14 +325,14 @@ fn work_counter_is_charged_by_every_link() {
     );
 }
 
-// Предикторы (бриф S1-17, Р4; `research/24` §6.5): кодирование здесь, обратный ход —
-// переходник; отношения, а не числа.
+// Predictors (brief S1-17, R4; `research/24` §6.5): the encoding is here, the reverse is the
+// adapter; relations, not numbers.
 
 fn pred(kind: i64, colors: i64, bits: i64, columns: i64) -> Predictor {
     Predictor::new(kind, colors, bits, columns).unwrap()
 }
 
-/// Распаковка с предиктором последнего звена.
+/// Decoding with the predictor of the last link.
 fn run_pred(data: &[u8], filters: &[Filter], predictor: Predictor) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
     decode_predicted(
@@ -347,7 +347,7 @@ fn run_pred(data: &[u8], filters: &[Filter], predictor: Predictor) -> Result<Vec
     Ok(out)
 }
 
-/// Отсчёты строки по `bits` бит, старший первым.
+/// The samples of a row of `bits` bits, the most significant first.
 fn sample(row: &[u8], s: usize, bits: usize) -> u32 {
     if bits == 16 {
         return u32::from(u16::from_be_bytes([row[2 * s], row[2 * s + 1]]));
@@ -365,7 +365,8 @@ fn put(row: &mut [u8], s: usize, bits: usize, v: u32) {
     row[bit / 8] |= (v << (8 - bits - bit % 8)) as u8;
 }
 
-/// Кодер TIFF 2 по определению: разность с отсчётом той же компоненты слева.
+/// The TIFF 2 encoder by definition: the difference with the sample of the same component on the
+/// left.
 fn tiff_encode(raw: &[u8], colors: usize, bits: usize, columns: usize) -> Vec<u8> {
     let row_len = (colors * bits * columns).div_ceil(8);
     let mask = if bits == 16 {
@@ -394,7 +395,7 @@ fn tiff_encode(raw: &[u8], colors: usize, bits: usize, columns: usize) -> Vec<u8
     out
 }
 
-/// Кодер PNG по RFC 2083 §6 с тегом на строку.
+/// The PNG encoder by RFC 2083 §6 with a tag per row.
 fn png_encode(raw: &[u8], bpp: usize, row_len: usize, tags: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut prev = vec![0u8; row_len];
@@ -441,7 +442,7 @@ fn predictors_invert_their_encoders_at_every_bpc() {
             let row_len = (colors * bits * columns).div_ceil(8);
             let rows = 5;
             let mut raw = noise(row_len * rows, 255, (bits * 31 + colors) as u32);
-            // Биты дополнения строки — нули, как у кодера.
+            // The padding bits of a row are zeros, as in the encoder.
             let used = colors * bits * columns;
             if used % 8 != 0 {
                 for row in raw.chunks_mut(row_len) {
@@ -452,13 +453,13 @@ fn predictors_invert_their_encoders_at_every_bpc() {
             let tiff = tiff_encode(&raw, colors, bits, columns);
             let p = pred(2, colors as i64, bits as i64, columns as i64);
             let out = run_pred(&zlib(&tiff), &[Filter::Flate], p).unwrap();
-            assert_eq!(out, raw, "TIFF {bits} бит, {colors} компонент");
+            assert_eq!(out, raw, "TIFF {bits} bits, {colors} components");
             let bpp = (colors * bits).div_ceil(8);
             let png = png_encode(&raw, bpp, row_len, &[0, 1, 2, 3, 4]);
             for kind in 10..=15 {
                 let p = pred(kind, colors as i64, bits as i64, columns as i64);
                 let out = run_pred(&zlib(&png), &[Filter::Flate], p).unwrap();
-                assert_eq!(out, raw, "PNG {kind}, {bits} бит, {colors} компонент");
+                assert_eq!(out, raw, "PNG {kind}, {bits} bits, {colors} components");
                 let out = run_pred(&lzw_encode(&png, true, 0).bytes, &[Filter::Lzw], p).unwrap();
                 assert_eq!(out, raw, "LZW PNG {kind}");
             }
@@ -484,7 +485,7 @@ fn png_tag_five_stops_after_previous_rows() {
         )
         .unwrap_err();
         assert_eq!(error.kind, ErrorKind::Malformed);
-        assert_eq!(out, raw[..5 * k], "строка {k}");
+        assert_eq!(out, raw[..5 * k], "row {k}");
     }
 }
 

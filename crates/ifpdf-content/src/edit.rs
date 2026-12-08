@@ -163,8 +163,8 @@ pub fn each_operator(
     Ok(())
 }
 
-/// Пределы правки: пределы разбора — документа (`Store::limits`, с ними он открыт),
-/// бюджет распаковки — `crate::Limits::default().decoded` (у документа его нет).
+/// Edit limits: the parse limits are the document's (`Store::limits`, it is opened with them), the
+/// decompression budget is `crate::Limits::default().decoded` (the document has none).
 pub(crate) fn limits(doc: &Document) -> crate::Limits {
     crate::Limits {
         operands: *doc.store().limits(),
@@ -172,8 +172,8 @@ pub(crate) fn limits(doc: &Document) -> crate::Limits {
     }
 }
 
-/// Бюджет распаковки (`Limits::decoded`): на страницу (план изоляции, `taken_names`) или
-/// на поток (`Rewrite`), как у интерпретатора — на прогон страницы.
+/// The decompression budget (`Limits::decoded`): per page (the isolation plan, `taken_names`) or
+/// per stream (`Rewrite`), as in the interpreter, per page run.
 pub(crate) struct Budget {
     left: usize,
     what: &'static str,
@@ -187,8 +187,8 @@ impl Budget {
         }
     }
 
-    /// Бюджет повторного чтения потоков, которые вызов уже читал (ответы поиска у
-    /// вызывающих другие): общий на вызов.
+    /// The budget for re-reading streams that the call has already read (the callers' lookup
+    /// answers differ): shared by the call.
     pub(crate) fn repeats(total: usize) -> Budget {
         Budget {
             left: total,
@@ -196,7 +196,7 @@ impl Budget {
         }
     }
 
-    /// Распакованные данные потока; сверх бюджета — `Limit`.
+    /// The unpacked data of a stream; beyond the budget, `Limit`.
     pub(crate) fn decode(
         &mut self,
         doc: &Document,
@@ -216,7 +216,7 @@ impl Budget {
         Ok(bytes.into())
     }
 
-    /// Списать `bytes` байт; сверх бюджета — `Limit`.
+    /// Spend `bytes` bytes; beyond the budget, `Limit`.
     pub(crate) fn charge(&mut self, bytes: usize, id: Option<ObjId>) -> Result<(), Error> {
         self.left = self.left.checked_sub(bytes).ok_or_else(|| Error {
             kind: ErrorKind::Limit,
@@ -228,7 +228,7 @@ impl Budget {
     }
 }
 
-/// Части `/Contents` страницы одним потоком (как у интерпретатора).
+/// The `/Contents` parts of a page as one stream (as in the interpreter).
 pub(crate) fn page_content(
     doc: &Document,
     page: &Page<'_>,
@@ -280,22 +280,22 @@ pub fn resolve_dict(doc: &Document, object: &Object) -> Result<Option<Dict>, Err
     })
 }
 
-/// Где ищется имя `/CS` встроенного изображения.
+/// Where the `/CS` name of an inline image is looked up.
 pub(crate) enum Lookup<'a> {
-    /// Кадр потока в документе и его вызывающие (страница, форма, узор, ...).
+    /// A stream frame in the document and its callers (page, form, pattern, ...).
     Frame(&'a Frame<'a>),
-    /// Словарь ресурсов вне документа (чужой буфер, [`scan_buffer`]); нет ресурсов —
-    /// пустой.
+    /// A resource dictionary outside the document (a foreign buffer, [`scan_buffer`]); no resources
+    /// means empty.
     Dict(&'a Dict),
 }
 
-/// Шагов поиска имени у вызывающих на вызов правки (ревью безопасности посадки 2,
-/// п. 4): шаг — один кадр цепочки, найденное запоминается на каждом пройденном кадре,
-/// так что шаги тратятся только на новые пары (кадр, имя). Сверх — `Limit`. 2^22 —
-/// около 1,5 с худшего случая (бомба A7 `lookups_through_a_deep_chain`: 2^24 — 5,7 с).
+/// Steps of the name lookup through the callers per edit call (security review of part 2, item 4):
+/// a step is one frame of the chain, the result is remembered on every frame passed, so steps are
+/// spent only on new (frame, name) pairs. Beyond that, `Limit`. 2^22 is about 1.5 s of the worst
+/// case (bomb A7 `lookups_through_a_deep_chain`: 2^24 is 5.7 s).
 const STEPS: u64 = 1 << 22;
 
-/// Счётчик шагов поиска [`STEPS`] вызова: общий у всех кадров вызова.
+/// The counter of lookup steps [`STEPS`] of a call: shared by all frames of the call.
 pub(crate) struct Steps {
     left: Cell<u64>,
     over: Cell<bool>,
@@ -322,7 +322,7 @@ impl Steps {
         }
     }
 
-    /// Шаги кончились: проход, где поиск оборвался, недостоверен — `Limit`.
+    /// The steps ran out: the pass where the lookup was cut off is unreliable, `Limit`.
     pub(crate) fn check(&self) -> Result<(), Error> {
         if self.over.get() {
             return Err(Error::new(
@@ -336,34 +336,35 @@ impl Steps {
     }
 }
 
-/// Кадр вызова потока для поиска имени ресурса, как у интерпретатора (`ops.rs`,
-/// `resolve`; решение 2026-11-28): свои `/Resources` потока; у привязанного кадра
-/// (ячейка узора, глиф Type 3, группа мягкой маски, вид аннотации) и у формы без своих
-/// `/Resources` (ISO 32000-2 §7.8.3; решение 2026-12-05, посадка Ц6 S1-50, Т4) — сразу
-/// ресурсы страницы; затем вызывающие от ближнего к странице, за привязанным вызывающим
-/// или формой без своих — ресурсы страницы. Кадр страницы — без вызывающего, его ресурсы —
-/// ресурсы страницы.
+/// The frame of a stream call for the lookup of a resource name, as in the interpreter (`ops.rs`,
+/// `resolve`; decision 2026-11-28): the stream's own `/Resources`; for a bound frame (a pattern
+/// cell, a Type 3 glyph, a soft mask group, an annotation appearance) and for a form without its
+/// own `/Resources` (ISO 32000-2 §7.8.3; decision 2026-12-05, part Ts6 of S1-50, T4) straight the
+/// page resources; then the callers from the nearest one towards the page; behind a bound caller or
+/// a form without its own, the page resources. The page frame has no caller, its resources are the
+/// page resources.
 ///
-/// Глубина цепочки — не больше `Limits::depth` интерпретатора (вложенность областей),
-/// сверх — `Limit`; освобождение цепочки — без рекурсии (ревью безопасности посадки 2,
-/// п. 3).
+/// The depth of the chain is at most `Limits::depth` of the interpreter (the nesting of regions),
+/// beyond that `Limit`; the chain is released without recursion (security review of part 2, item
+/// 3).
 pub(crate) struct Frame<'a> {
     pub(crate) resources: Option<Resources<'a>>,
     bound: bool,
     caller: Option<Rc<Frame<'a>>>,
-    /// Кадр страницы цепочки (`None` — это он сам).
+    /// The page frame of the chain (`None` means it is itself).
     root: Option<Rc<Frame<'a>>>,
     depth: usize,
     steps: Rc<Steps>,
-    /// Итог поиска от этого кадра вниз (свои, страница у привязанного, вызывающие) по
-    /// имени: каждый кадр проходится для имени один раз.
+    /// The result of the lookup from this frame downwards (its own, the page for a bound one, the
+    /// callers) by name: each frame is passed once per name.
     memo: RefCell<BTreeMap<Vec<u8>, Option<Value>>>,
-    /// Поиск имени ушёл дальше своих ресурсов: итог прохода зависит от вызывающих.
+    /// The name lookup went beyond its own resources: the result of the pass depends on the
+    /// callers.
     pub(crate) borrowed: Cell<bool>,
 }
 
 impl Drop for Frame<'_> {
-    /// Цепочка вызывающих освобождается циклом: длинная цепочка не исчерпает стек.
+    /// The chain of callers is released by a loop: a long chain does not exhaust the stack.
     fn drop(&mut self) {
         let mut next = self.caller.take();
         while let Some(frame) = next {
@@ -376,13 +377,13 @@ impl Drop for Frame<'_> {
 }
 
 impl<'a> Frame<'a> {
-    /// Кадр страницы; `steps` — счётчик шагов вызова.
+    /// The page frame; `steps` is the step counter of the call.
     pub(crate) fn page(page: &Page<'a>, steps: &Rc<Steps>) -> Frame<'a> {
         Frame::alone(Some(page.resources().clone()), steps)
     }
 
-    /// Кадр без вызывающих с ресурсами `resources`: страница или поток, недостижимый со
-    /// страниц (правка по span).
+    /// A frame without callers with the resources `resources`: a page or a stream not reachable
+    /// from the pages (an edit by span).
     pub(crate) fn alone(resources: Option<Resources<'a>>, steps: &Rc<Steps>) -> Frame<'a> {
         Frame {
             resources,
@@ -396,8 +397,8 @@ impl<'a> Frame<'a> {
         }
     }
 
-    /// Кадр потока со своими ресурсами `resources` (нет своих — `None`), вызванного из
-    /// `caller`; глубже `limits.depth` — `Limit`.
+    /// A stream frame with its own resources `resources` (`None` if none), called from `caller`;
+    /// deeper than `limits.depth`, `Limit`.
     pub(crate) fn called(
         resources: Option<Resources<'a>>,
         bound: bool,
@@ -430,13 +431,13 @@ impl<'a> Frame<'a> {
         })
     }
 
-    /// Ищет ли кадр сразу за своими ресурсами у страницы: привязанный кадр и форма без
-    /// своих `/Resources` (Т4 посадки Ц6 S1-50).
+    /// Whether the frame looks straight at the page's resources after its own: a bound frame and a
+    /// form without its own `/Resources` (T4 of part Ts6 of S1-50).
     fn takes_page(&self) -> bool {
         self.bound || self.resources.is_none()
     }
 
-    /// Ресурс `/ColorSpace` по имени в своих ресурсах кадра; ошибка чтения — `Err`.
+    /// A `/ColorSpace` resource by name in the frame's own resources; a read error is `Err`.
     fn own(&self, name: &[u8]) -> Result<Option<Value>, Error> {
         match &self.resources {
             Some(resources) => Ok(resources.lookup(Category::ColorSpace, name)?.value),
@@ -444,13 +445,14 @@ impl<'a> Frame<'a> {
         }
     }
 
-    /// Ресурс `/ColorSpace` по имени: свои ресурсы, затем по цепочке вызова. Ушёл дальше
-    /// своих — признак [`Frame::borrowed`]; ошибка чтения или кончились шаги — `None`.
+    /// A `/ColorSpace` resource by name: its own resources, then along the call chain. Going beyond
+    /// its own sets the feature [`Frame::borrowed`]; a read error or running out of steps gives
+    /// `None`.
     fn find(&self, name: &[u8]) -> Option<Value> {
         if let Some(found) = self.own(name).ok()? {
             return Some(found);
         }
-        // Кадр страницы: вызывающих нет.
+        // The page frame: no callers.
         let caller = self.caller.as_deref()?;
         self.borrowed.set(true);
         if self.takes_page()
@@ -462,8 +464,8 @@ impl<'a> Frame<'a> {
         caller.chain(name)
     }
 
-    /// Итог поиска от этого кадра вниз: свои, у привязанного — страница, затем
-    /// вызывающие. Цикл по цепочке; итог запоминается на каждом пройденном кадре.
+    /// The result of the lookup from this frame downwards: its own, for a bound one the page, then
+    /// the callers. A loop along the chain; the result is remembered on every frame passed.
     fn chain(&self, name: &[u8]) -> Option<Value> {
         let mut path: Vec<&Frame<'a>> = Vec::new();
         let mut at = Some(self);
@@ -500,7 +502,7 @@ impl<'a> Frame<'a> {
     }
 }
 
-/// Чтение объектов документа для разбора пространства (`space::parse`).
+/// Reading the document's objects for parsing a space (`space::parse`).
 struct DocReads<'d>(&'d Document);
 
 impl Reads for DocReads<'_> {
@@ -509,11 +511,11 @@ impl Reads for DocReads<'_> {
     }
 }
 
-/// Компоненты пространства `/CS` встроенного изображения — как у интерпретатора
-/// (`ops.rs`, `inline_image`): `/I` и `/Indexed` именем — отказ; имя устройства и
-/// сокращение — устройство; иное имя — ресурс `/ColorSpace` по цепочке кадров
-/// ([`Frame`]; разбор `space::parse` значения файла); массив — разбор встроенного. Отказ
-/// разбора — `None`.
+/// The components of the `/CS` space of an inline image, as in the interpreter (`ops.rs`,
+/// `inline_image`): `/I` and `/Indexed` by name is a refusal; a device name and an abbreviation is
+/// a device; another name is a `/ColorSpace` resource along the chain of frames ([`Frame`]; the
+/// file value is parsed by `space::parse`); an array is the parse of the inline one. A parse
+/// refusal is `None`.
 pub(crate) fn inline_components(
     doc: &Document,
     lookup: &Lookup<'_>,
@@ -554,8 +556,8 @@ mod tests {
 
     use super::{Frame, Steps};
 
-    /// Цепочка из миллиона кадров освобождается без рекурсии (ревью безопасности
-    /// посадки 2, п. 3): рекурсивное освобождение исчерпало бы стек потока теста.
+    /// A chain of a million frames is released without recursion (security review of part 2, item
+    /// 3): a recursive release would exhaust the stack of the test thread.
     #[test]
     fn long_chain_drops_without_recursion() {
         let steps = Steps::new();

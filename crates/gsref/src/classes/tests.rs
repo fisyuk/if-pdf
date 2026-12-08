@@ -1,4 +1,4 @@
-//! A2: классы без gs. Растры собираются в тесте.
+//! A2: classes without gs. The rasters are assembled in the test.
 use super::*;
 
 fn plane8(name: &str, w: u32, h: u32, ink: impl Fn(u32, u32) -> u8) -> Plane {
@@ -51,14 +51,13 @@ fn only(results: &UnitResults) -> &UnitResult {
     &results.units[0]
 }
 
-/// Пороги равны строке DECISIONS 2026-11-27: «Пороги классов разницы с Ghostscript —
-/// стартовые, по `docs/research/20_render_like_ghostscript.md` §7: размер страницы —
-/// 0 пикселей (иначе ошибка); округление цвета ±1 уровень из 255; сдвиг края — радиус
-/// 1 пиксель, в обе стороны; знаковый тест — группа от 13 пикселей, ошибка при перекосе
-/// больше 3√n + 2; систематическое округление — пометка при области от 64 пикселей
-/// одного знака; сумма краски по пластине — пометка при расхождении больше 0,1 %; …».
-/// Пометка «рассеянный перекос» — окрестность 5×5 (решение координатора 5); счётчик
-/// 16 бит — 1 < |Δ| ≤ 257 (решение 7).
+/// The thresholds equal the line of DECISIONS 2026-11-27: 'Thresholds of the classes of difference
+/// with Ghostscript are initial, by `docs/research/20_render_like_ghostscript.md` §7: page size — 0
+/// pixels (otherwise an error); colour rounding ±1 level of 255; edge shift — radius 1 pixel, both
+/// ways; sign test — a group of 13 pixels or more, an error at a skew greater than 3√n + 2;
+/// systematic rounding — a mark at a region of 64 pixels or more of one sign; the colourant sum
+/// over a plate — a mark at a difference greater than 0.1 %; …'. The mark 'scattered skew' —
+/// neighbourhood 5×5 (coordinator's decision 5); the 16-bit counter — 1 < |Δ| ≤ 257 (decision 7).
 #[test]
 fn default_thresholds_follow_decisions() {
     let t = Thresholds::default();
@@ -108,16 +107,16 @@ fn rounding_limit_eight_and_sixteen_bits() {
 #[test]
 fn shift_needs_both_directions() {
     let row = |values: [u8; 3]| black(3, 1, move |x, _| values[x as usize]);
-    // A в соседях B и B в соседях A — сдвиг.
+    // A in the neighbours of B and B in the neighbours of A — shift.
     let both = run(&row([50, 10, 90]), &row([10, 50, 90]));
     assert_eq!((only(&both).shift, only(&both).real), (2, 0));
-    // A есть среди соседей B, а B (10) среди соседей A нет — настоящее.
+    // A is among the neighbours of B, but B (10) is not among the neighbours of A — real.
     let one = run(&row([50, 50, 90]), &row([10, 50, 90]));
     assert_eq!((only(&one).shift, only(&one).real), (0, 1));
     assert_eq!(one.verdict(), Verdict::Divergence);
 }
 
-/// Вертикальная линия краски 255 шириной `wide` с колонки `x`, высотой `len` с `y = 10`.
+/// A vertical line of colourant 255 of width `wide` from column `x`, of height `len` from `y = 10`.
 fn line(w: u32, x: u32, wide: u32, len: u32) -> Rendered {
     black(w, w, move |px, py| {
         if px >= x && px < x + wide && (10..10 + len).contains(&py) {
@@ -130,8 +129,8 @@ fn line(w: u32, x: u32, wide: u32, len: u32) -> Rendered {
 
 #[test]
 fn sign_group_thirteen_and_twelve() {
-    // З7: линия 2 px против 1 px длиной 13 — ловится (13 > 3√13 + 2 = 12,8);
-    // длиной 12 — группы нет, по пластине 12 < 12,4.
+    // Z7: a line of 2 px against 1 px of length 13 is caught (13 > 3√13 + 2 = 12.8); of length 12 —
+    // no group, over the plate 12 < 12.4.
     let thirteen = run(&line(80, 20, 2, 13), &line(80, 20, 1, 13));
     let unit = only(&thirteen);
     assert_eq!((unit.shift_plus, unit.shift_minus), (13, 0));
@@ -166,7 +165,7 @@ fn rounding_region_sixty_four_and_sixty_three() {
     assert_eq!(only(&small).rounding, 63);
     assert_eq!(only(&small).marks.systematic_rounding, 0);
     assert_eq!(big.verdict(), Verdict::Tolerance);
-    // Области разных знаков не сливаются: 32 плюса и 32 минуса — не 64.
+    // Regions of different signs do not merge: 32 pluses and 32 minuses are not 64.
     let mixed_side = black(20, 20, |x, y| match (x < 8, y < 4, y < 8) {
         (true, true, _) => 128,
         (true, false, true) => 126,
@@ -180,7 +179,7 @@ fn rounding_region_sixty_four_and_sixty_three() {
 
 #[test]
 fn ink_mark_at_one_tenth_percent() {
-    // ΣB = 1000 · 100 = 100 000; +100 — ровно 0,1 %, +101 — больше.
+    // ΣB = 1000 · 100 = 100 000; +100 is exactly 0.1 %, +101 is greater.
     let reference = black(40, 25, |_, _| 100);
     let side = |extra: u32| {
         black(
@@ -198,7 +197,7 @@ fn ink_mark_at_one_tenth_percent() {
 
 #[test]
 fn size_composition_tie_and_bits() {
-    // Размер: общая часть равна, но страница — расхождение.
+    // Size: the common part is equal, but the page is a divergence.
     let small = black(10, 10, |x, _| x as u8);
     let tall = black(10, 11, |x, _| x as u8);
     let size = run(&small, &tall);
@@ -207,7 +206,7 @@ fn size_composition_tie_and_bits() {
     assert_eq!(only(&size).diff, 0);
     assert_eq!(size.verdict(), Verdict::Divergence);
 
-    // Состав: лишняя пустая плашка у стороны.
+    // Set: an extra empty spot colourant on the side.
     let mut extra = small.clone();
     extra.plates.push(plane8("Die", 10, 10, |_, _| 0));
     let composition = run(&extra, &small);
@@ -215,7 +214,7 @@ fn size_composition_tie_and_bits() {
     assert_eq!(composition.units[1].presence, Presence::SideOnly);
     assert_eq!(composition.units[1].diff, 0);
     assert_eq!(composition.verdict(), Verdict::Divergence);
-    // Плашка только у эталона: сторона пустая того же размера.
+    // A spot colourant only on the reference: the side is empty of the same size.
     let mut die = small.clone();
     die.plates.push(plane8("Die", 10, 10, |x, y| {
         if x == 3 && y == 3 { 200 } else { 0 }
@@ -224,7 +223,7 @@ fn size_composition_tie_and_bits() {
     assert_eq!(missing.units[1].presence, Presence::ReferenceOnly);
     assert_eq!(missing.units[1].real, 1);
 
-    // Ничья у кортежа RGB идёт в «−».
+    // A tie of an RGB tuple goes to '−'.
     let rgb = |pixels: [[u8; 3]; 3]| Rendered {
         width: 3,
         height: 1,
@@ -247,7 +246,7 @@ fn size_composition_tie_and_bits() {
     assert_eq!((unit.shift_plus, unit.shift_minus), (0, 2));
     assert_eq!(unit.hash_side.len(), 3);
 
-    // Разрядность стороны не равна эталону — отказ `side.bits`.
+    // The bit depth of the side is not equal to the reference — refusal `side.bits`.
     let wide = plates(
         10,
         10,
@@ -277,14 +276,14 @@ fn wide_counter_sixteen_bits() {
     );
     let results = run(&side, &reference);
     let unit = only(&results);
-    // |Δ| 2 и 257 считаются, 258 — нет; 1 — округление.
+    // |Δ| of 2 and 257 are counted, 258 is not; 1 is rounding.
     assert_eq!(unit.marks.wide16, Some(2));
     assert_eq!(unit.rounding, 1);
     let eight = run(&black(2, 1, |_, _| 3), &black(2, 1, |_, _| 0));
     assert_eq!(only(&eight).marks.wide16, None);
 }
 
-// ---------- случаи З7 ----------
+// ---------- cases Z7 ----------
 
 #[test]
 fn line_two_px_against_one() {
@@ -387,8 +386,8 @@ fn tint_128_against_127() {
     assert_eq!(results.verdict(), Verdict::Tolerance);
 }
 
-/// Диагональная волосяная линия (k + 10, k + 10), k = 0…62; у стороны нечётные
-/// пиксели выпали (пунктир через пиксель): 31 выпадение, не 8-связны.
+/// A diagonal hairline (k + 10, k + 10), k = 0…62; on the side the odd pixels dropped out (a dotted
+/// line every other pixel): 31 dropouts, not 8-connected.
 fn diagonal(dropout: bool) -> impl Fn(u32, u32) -> u8 {
     move |x, y| {
         let on = x == y && (10..=72).contains(&x);
@@ -400,7 +399,7 @@ fn diagonal(dropout: bool) -> impl Fn(u32, u32) -> u8 {
     }
 }
 
-/// Десять вертикальных линий 1 × 60, у стороны сдвинуты на 1 px.
+/// Ten vertical lines of 1 × 60, shifted by 1 px on the side.
 fn noise(shifted: bool) -> impl Fn(u32, u32) -> u8 {
     move |x, y| {
         let x = if shifted { x.wrapping_sub(1) } else { x };
@@ -442,13 +441,13 @@ fn diagonal_dropout_diluted() {
     );
     assert!(unit.biased_groups.is_empty());
     assert!(!unit.page_bias);
-    // Группы по окрестности 5×5 собирают 31 выпадение в одну группу 0/31.
+    // Groups over the neighbourhood 5×5 gather the 31 dropouts into one group 0/31.
     assert_eq!(unit.marks.scattered_bias, 1);
     assert_eq!(results.verdict(), Verdict::Tolerance);
 }
 
-/// Решение координатора 6: сдвиг краёв объекта в одну сторону — правило растеризации
-/// расходится с gs, знаковый тест ловит его двумя группами, каждая одного знака.
+/// Coordinator's decision 6: a shift of the object edges in one direction — the rasterization rule
+/// diverges from gs, the sign test catches it with two groups, each of one sign.
 #[test]
 fn rectangle_moved_by_one_px() {
     let rect = |x0: u32| {
@@ -530,7 +529,7 @@ fn with_composite(w: u32, h: u32, cmyk: impl Fn(u32, u32) -> [u8; 4]) -> Rendere
 #[test]
 fn composite_unit_is_a_four_channel_tuple() {
     let base = |x: u32, _| [10, 20, 30, if x == 2 { 200 } else { 0 }];
-    // Равные композиты — единица `CMYK` последней, «совпал».
+    // Equal composites — the unit `CMYK` last, 'match'.
     let same = run(&with_composite(5, 1, base), &with_composite(5, 1, base));
     assert_eq!(same.units.len(), 2);
     let unit = &same.units[1];
@@ -539,7 +538,7 @@ fn composite_unit_is_a_four_channel_tuple() {
     assert_eq!(unit.hash_side, unit.hash_ref);
     assert_eq!(same.verdict(), Verdict::Match);
 
-    // Разница ±1 в одном канале — округление, как у RGB.
+    // A difference of ±1 in one channel — rounding, as for RGB.
     let off = |x: u32, y| {
         let mut p = base(x, y);
         if x == 0 {
@@ -552,7 +551,7 @@ fn composite_unit_is_a_four_channel_tuple() {
     assert_eq!((unit.diff, unit.rounding, unit.real), (1, 1, 0));
     assert_eq!(rounded.verdict(), Verdict::Tolerance);
 
-    // Кортеж: по каналам C и K в x = 2 — сдвиг, кортежем — настоящее (как у RGB).
+    // Tuple: in channels C and K at x = 2 — a shift, as a tuple — real (as for RGB).
     let reference = [[0, 0], [5, 0], [0, 0], [0, 9], [0, 0]];
     let mut torn = reference;
     torn[2] = [5, 9];
@@ -564,9 +563,9 @@ fn composite_unit_is_a_four_channel_tuple() {
     let unit = &real.units[1];
     assert_eq!((unit.diff, unit.shift, unit.real), (1, 0, 1));
     assert_eq!(real.verdict(), Verdict::Divergence);
-    // Знак — по Σ краски: у стороны в x = 2 на 14 больше.
+    // Sign by the Σ of the colourant: the side is greater by 14 at x = 2.
     assert_eq!(unit.regions[0].ink_delta, 14);
-    // Те же каналы отдельными пластинами — сдвиг в каждой.
+    // The same channels as separate plates — a shift in each.
     let split = |row: [[u8; 2]; 5]| {
         plates(
             5,
@@ -583,7 +582,7 @@ fn composite_unit_is_a_four_channel_tuple() {
         assert_eq!((unit.shift, unit.real), (1, 0), "{:?}", unit.name);
     }
 
-    // Композит только у одной стороны — единицы нет.
+    // The composite on one side only — there is no unit.
     let one_side = run(&with_composite(5, 1, base), &black(5, 1, |_, _| 0));
     assert_eq!(one_side.units.len(), 1);
     let other_side = run(&black(5, 1, |_, _| 0), &with_composite(5, 1, base));

@@ -1,11 +1,11 @@
-//! `Page::gs_box` (бриф S1-14, Р15): числа боксов и `/UserUnit` по чтению Ghostscript —
-//! те же, что `Real::gs` у каждого числа; прежние методы — точные числа.
+//! `Page::gs_box` (brief S1-14, R15): the box numbers and `/UserUnit` as Ghostscript reads them —
+//! the same as `Real::gs` of each number; the former methods — exact numbers.
 mod common;
 
 use common::{open, single};
 use ifpdf_model::{BoxKind, GsBox, Object, Real};
 
-/// Вещественное лексемы через разбор `ifpdf-cos`.
+/// A real token through the `ifpdf-cos` parse.
 fn real(lexeme: &str) -> Real {
     let doc = open(&single(
         "",
@@ -45,7 +45,7 @@ fn boxes_read_like_real_gs() {
     );
     let doc = open(&bytes).unwrap();
     let page = doc.page(1).unwrap().unwrap();
-    // Унаследованный MediaBox.
+    // An inherited MediaBox.
     let (media, warnings) = gs_box(&bytes, BoxKind::Media);
     let media = media.unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -54,7 +54,7 @@ fn boxes_read_like_real_gs() {
         [gs("0.3"), -gs("0.070588235"), gs("71.84"), gs("1000010.97")]
     );
     assert_eq!(media.user_unit, gs("1.0000001"));
-    // Прежние методы — точные числа.
+    // The former methods — exact numbers.
     assert_eq!(page.media_box().right, 71.84);
     assert_eq!(page.user_unit(), 1.0000001);
     assert_ne!(media.corners[2], 71.84);
@@ -78,8 +78,8 @@ fn no_crop_box_and_default_user_unit() {
     assert_eq!(media.user_unit, 1.0);
 }
 
-/// За пределом чтения gs — точное значение и `pdf.gs_limit` (Р15): вещественное с
-/// целой частью от 2³¹, целое больше 2³² − 1.
+/// Beyond the gs reading limit — the exact value and `pdf.gs_limit` (R15): a real with an integer
+/// part from 2³¹, an integer larger than 2³² − 1.
 #[test]
 fn beyond_gs_reading_is_exact_with_warning() {
     for (media, right) in [

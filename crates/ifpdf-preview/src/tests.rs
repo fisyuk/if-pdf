@@ -8,7 +8,7 @@ use super::{FileOptions, Format, PreviewOptions, preview, preview_file};
 
 const BASIC: &[u8] = include_bytes!("../tests/fixtures/basic.pdf");
 
-/// Итог вызова: ошибка, предупреждения или чисто.
+/// The result of a call: an error, warnings or clean.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Status {
     Ok,
@@ -16,15 +16,15 @@ enum Status {
     Error,
 }
 
-/// Сообщение итога: предупреждение API или ошибка (последней).
+/// The message of the result: an API warning or the (last) error.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Message {
     code: String,
     text: String,
 }
 
-/// Итог вызова API: статус, предупреждения (при ошибке — и она последней), данные в JSON
-/// (при ошибке — нет).
+/// The result of an API call: status, warnings (on an error — it too, last), the data in JSON (on
+/// an error — none).
 #[derive(Clone, Debug, PartialEq)]
 struct Outcome {
     status: Status,
@@ -32,7 +32,7 @@ struct Outcome {
     data: Option<Value>,
 }
 
-/// Файл превью.
+/// The preview file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Output {
     bytes: Vec<u8>,
@@ -43,7 +43,7 @@ struct Run {
     outputs: Vec<Output>,
 }
 
-/// Прогон API `preview_file` с ресурсами по умолчанию.
+/// A run of the `preview_file` API with default resources.
 fn run(pdf: Vec<u8>, options: FileOptions) -> Run {
     let done = preview_file(&pdf, &options, Resources::default());
     let mut messages: Vec<Message> = done
@@ -86,8 +86,8 @@ fn run(pdf: Vec<u8>, options: FileOptions) -> Run {
     }
 }
 
-/// Разрешение по масштабу: round(72 · scale) — 72 dpi на единицу масштаба (единица
-/// пространства пользователя по умолчанию — 1/72 дюйма, ISO 32000-1, 7.7.3.3, табл. 30).
+/// The resolution from the scale: round(72 · scale) — 72 dpi per unit of scale (the default user
+/// space unit is 1/72 inch, ISO 32000-1, 7.7.3.3, Table 30).
 fn dpi_of(scale: f32) -> u32 {
     (72.0 * f64::from(scale)).round() as u32
 }
@@ -103,7 +103,7 @@ fn assert_error(run: &Run, code: &str) {
     assert!(run.outputs.is_empty());
 }
 
-/// Успех вызова: без предупреждений или с ними.
+/// The success of a call: without warnings or with them.
 fn assert_done(run: &Run) {
     assert!(
         matches!(run.outcome.status, Status::Ok | Status::Warning),
@@ -120,7 +120,7 @@ fn codes(run: &Run) -> Vec<String> {
         .collect()
 }
 
-/// Сообщения итога: код и текст.
+/// The result messages: code and text.
 fn messages(run: &Run) -> Vec<(String, String)> {
     run.outcome
         .messages
@@ -168,7 +168,7 @@ impl Image {
         pixel
     }
 
-    /// Отсчёты превью библиотеки в том же виде: RGB или RGBA.
+    /// The library preview samples in the same form: RGB or RGBA.
     fn of(p: &crate::Preview) -> Vec<u8> {
         match &p.alpha {
             None => p.rgb.clone(),
@@ -182,9 +182,9 @@ impl Image {
     }
 }
 
-/// Превью библиотеки с параметрами операции по умолчанию (72 dpi, CropBox, печатные
-/// аннотации, сглаживание, предел памяти ресурсов без хоста — 4 ГиБ): второй путь к тому
-/// же ответу.
+/// The library preview with default operation parameters (72 dpi, CropBox, print annotations,
+/// antialiasing, the resource memory limit without a host — 4 GiB): the second path to the same
+/// answer.
 fn library(pdf: &[u8], dpi: u32, annotations: bool, transparent: bool) -> crate::Preview {
     let doc = ifpdf_model::Document::open(
         ifpdf_model::Bytes::from(pdf.to_vec()),
@@ -242,7 +242,7 @@ fn stream(dictionary: &str, paint: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Страница `w × h` pt с содержимым `paint` и аннотациями `annots` (словари).
+/// A page `w × h` pt with content `paint` and annotations `annots` (dictionaries).
 fn page_with(w: f64, h: f64, paint: &str, annots: &[&str]) -> Vec<u8> {
     let list = annots
         .iter()
@@ -256,7 +256,7 @@ fn page_with(w: f64, h: f64, paint: &str, annots: &[&str]) -> Vec<u8> {
     write_pdf(&[CATALOG, PAGES, page.as_bytes(), &content], "")
 }
 
-/// Печатный `Square` без `/AP`: свой вид gs, «R11+» (`annotation_synth`).
+/// A print `Square` without `/AP`: gs's own appearance, 'R11+' (`annotation_synth`).
 const SYNTH: &str = "/Subtype /Square /Rect [2 2 8 8] /F 4 /C [1 0 0]";
 
 #[test]
@@ -269,22 +269,23 @@ fn defaults_draw_own_preview() {
                     "antialias":true,"k":4,"format":"png"}))
     );
     assert!(!image.rgba);
-    // Второй путь: превью библиотеки с теми же параметрами.
+    // The second path: the library preview with the same parameters.
     let own = library(BASIC, 72, true, false);
     assert_eq!((own.width, own.height), (image.width, image.height));
     assert_eq!(image.pixels, Image::of(&own));
-    // Бумага: (0, 0, 0, 0) → (255, 255, 255) по фикстуре lcms (бриф A4).
+    // Paper: (0, 0, 0, 0) → (255, 255, 255) by the lcms fixture (brief A4).
     assert_eq!(image.pixel(0, 0), [255; 4]);
-    assert_ne!(image.pixel(4, 6), [255; 4], "заливка видна");
-    // Повторяемость: те же байты.
+    assert_ne!(image.pixel(4, 6), [255; 4], "the fill is visible");
+    // Repeatability: the same bytes.
     assert_eq!(
         result.outputs,
         run(BASIC.to_vec(), FileOptions::default()).outputs
     );
 }
 
-/// API сам проверяет опции (бриф S1-46, Р3; принцип 7): разрешение — `preview.scale`,
-/// прозрачный фон у JPEG и качество JPEG — `preview.ticket`; верные опции проходят.
+/// The API checks the options itself (brief S1-46, R3; principle 7): the resolution —
+/// `preview.scale`, a transparent background with JPEG and the JPEG quality — `preview.ticket`;
+/// valid options pass.
 #[test]
 fn api_checks_options() {
     for dpi in [0, 65_536] {
@@ -348,8 +349,8 @@ fn rejects_pages_outside_the_document() {
 
 #[test]
 fn output_size_is_checked_before_render() {
-    // A8: A2 при 600 dpi — 9 925 × 14 033 > 2²⁷ — `preview.limit` до рендера: на
-    // странице есть неготовое, а отказ — по размеру, не `render.not_ready`.
+    // A8: A2 at 600 dpi — 9,925 × 14,033 > 2²⁷ — `preview.limit` before the render: there is
+    // something not ready on the page, and the refusal is by size, not `render.not_ready`.
     let a2 = page_with(1191.0, 1684.0, "", &[SYNTH]);
     assert_error(
         &run(
@@ -371,7 +372,7 @@ fn output_size_is_checked_before_render() {
         ),
         "preview.limit",
     );
-    // Сторона JPEG больше 65 500 — до рендера; у PNG такой стороны нет.
+    // A JPEG side larger than 65,500 — before the render; PNG has no such side.
     let long = page_with(65_501.0, 2.0, "", &[SYNTH]);
     assert_error(
         &run(
@@ -384,7 +385,7 @@ fn output_size_is_checked_before_render() {
         "preview.limit",
     );
     assert_error(&run(long, FileOptions::default()), "render.not_ready");
-    // Границы: 2²⁷ пикселей проходит, на пиксель больше — нет.
+    // Boundaries: 2²⁷ pixels pass, one pixel more — not.
     use super::file::check_size;
     let code = |r: Result<(), super::Error>| r.err().map(|e| e.code.to_string());
     assert_eq!(code(check_size(Format::Png, 72, 8192, 16_384)), None);
@@ -409,14 +410,15 @@ fn output_size_is_checked_before_render() {
     );
 }
 
-/// Предел памяти ресурсов операции (Р11; ревью диффа части 4, Ж2, Ж3; бриф S1-36, Р3: без
-/// хоста — 4 ГиБ; шаг 12): растр k × dpi рисуется проходами и сводится по ходу, в памяти
-/// целиком — только превью (композит CMYK, RGB, альфа и композит краски — (4 + 3 + 1 + 4)·W·H
-/// байт), рендеру — остаток. Пустая страница 1100 × 1600 pt при 600 dpi на прозрачном фоне:
-/// остатка меньше наименьшей памяти рендера при k = 4 (память А — потолки кешей и буферов
-/// по пределам — и две строки растра с запасом вдвое) — `render.limit` до рендера, и k по
-/// памяти не уменьшается. (Пустая A3 при 600 dpi раньше отказывала по оценке «четыре
-/// плоскости при k × dpi»; теперь она рисуется проходами.)
+/// The resource memory limit of the operation (R11; diff review of part 4, Zh2, Zh3; brief S1-36,
+/// R3: without a host — 4 GiB; step 12): the k × dpi raster is drawn by passes and combined as it
+/// goes, only the preview is in memory whole (CMYK composite, RGB, alpha and ink composite —
+/// (4 + 3 + 1 + 4)·W·H bytes), the render gets the remainder. An empty page 1100 × 1600 pt at 600
+/// dpi on a transparent background: the remainder is less than the smallest render memory at
+/// k = 4 (memory A — the ceilings of caches and buffers by limits — and two raster rows with a
+/// twofold reserve) — `render.limit` before the render, and k is not reduced by memory. (An
+/// empty A3 at 600 dpi used to be refused by the estimate 'four planes at k × dpi'; now it is
+/// drawn by passes.)
 #[test]
 fn transparent_page_at_600_dpi_exceeds_operation_memory() {
     let source = page_with(1100.0, 1600.0, "", &[]);
@@ -429,7 +431,7 @@ fn transparent_page_at_600_dpi_exceeds_operation_memory() {
         },
     );
     assert_error(&refused, "render.limit");
-    // W × H — геометрия рендера при 600 и 2400 dpi, второй путь к размеру.
+    // W × H — the render geometry at 600 and 2400 dpi, the second path to the size.
     let doc = ifpdf_model::Document::open(
         ifpdf_model::Bytes::from(source),
         &ifpdf_model::Limits::default(),
@@ -462,9 +464,9 @@ fn transparent_page_at_600_dpi_exceeds_operation_memory() {
     );
 }
 
-/// Бриф S1-36, шаг 12: превью проходами рендера (строки растра k × dpi сводятся по ходу,
-/// хвост — до следующего прохода) — те же байты, что одним проходом: со сглаживанием и
-/// без, на прозрачном фоне и нет; проходы по 1, 3, 5 и 64 строки растра.
+/// Brief S1-36, step 12: the preview by render passes (the k × dpi raster rows are combined as they
+/// go, the tail — until the next pass) — the same bytes as with one pass: with antialiasing and
+/// without, on a transparent background and not; passes of 1, 3, 5 and 64 raster rows.
 #[test]
 fn passes_give_same_preview() {
     let pdf = page_with(
@@ -505,7 +507,7 @@ fn passes_give_same_preview() {
             for rows in [1u32, 3, 5, 64] {
                 assert!(
                     at(transparent, antialias, rows) == one,
-                    "прозрачный {transparent}, сглаживание {antialias}, проходы по {rows}"
+                    "transparent {transparent}, antialiasing {antialias}, passes of {rows}"
                 );
             }
         }
@@ -528,7 +530,7 @@ fn not_ready_is_refused_and_draft_warns() {
         "{:?}",
         refused.outcome
     );
-    // «Черновик»: PNG с предупреждением; без аннотаций неготового нет.
+    // 'Draft': a PNG with a warning; without annotations nothing is not ready.
     let draft = run(
         source.clone(),
         FileOptions {
@@ -542,8 +544,8 @@ fn not_ready_is_refused_and_draft_warns() {
         "{:?}",
         draft.outcome
     );
-    // Предупреждения документа и страницы модели (здесь — нет `/Resources`) отказ не
-    // теряет (ревью диффа части 4, Ж5).
+    // The refusal does not lose the document and page warnings of the model (here — no
+    // `/Resources`) (diff review of part 4, Zh5).
     let mut kept = messages(&refused);
     kept.pop();
     let doc = ifpdf_model::Document::open(
@@ -581,8 +583,8 @@ fn reports_unreadable_and_encrypted_pdf_separately() {
         &run(b"not a pdf".to_vec(), FileOptions::default()),
         "preview.open",
     );
-    // Standard security handler, revision 2 (ISO 32000-1 §7.6.3.3, алгоритмы 2–4):
-    // пароль пользователя — пустой или locked, владельца — owner.
+    // Standard security handler, revision 2 (ISO 32000-1 §7.6.3.3, algorithms 2–4): the user
+    // password is empty or locked, the owner's — owner.
     let encrypted = |o: &str, u: &str| {
         write_pdf(
             &[
@@ -602,18 +604,18 @@ fn reports_unreadable_and_encrypted_pdf_separately() {
         "c92422687facee686e373f10b5c7d04738053152f7e2ee30e11c69ec442576ab",
         "4f5c61371be19952d0b185493cdd4888a6b7932c9ea5c46fbf0d99fb8390637d",
     );
-    // Сторож фикстур: первый открывается паролем locked, второй — пустым (так его
-    // открывало прежнее превью на Hayro).
+    // Fixture guard: the first opens with the password locked, the second — with an empty one (as
+    // the former Hayro preview opened it).
     assert!(hayro::hayro_syntax::Pdf::new_with_password(locked.clone(), "locked").is_ok());
     assert!(hayro::hayro_syntax::Pdf::new(locked.clone()).is_err());
     assert!(hayro::hayro_syntax::Pdf::new(open.clone()).is_ok());
-    // Смена поведения (бриф Р7): шифрованный — отказ, и с пустым паролем.
+    // A behaviour change (brief R7): an encrypted file is a refusal, also with an empty password.
     assert_error(&run(locked, FileOptions::default()), "preview.encrypted");
     assert_error(&run(open, FileOptions::default()), "preview.encrypted");
 }
 
-/// Вход прежнего теста прозрачного фона: `/Rotate 90`, CropBox, `/UserUnit 2`; белая
-/// заливка, синяя под `/ca 0.45`, `Square` с видом.
+/// The input of the former transparent-background test: `/Rotate 90`, CropBox, `/UserUnit 2`; a
+/// white fill, a blue one under `/ca 0.45`, a `Square` with an appearance.
 fn transparent_source() -> Vec<u8> {
     let paint = stream(
         "",
@@ -659,13 +661,13 @@ fn transparent_background_alpha_is_ink_coverage() {
         )
     );
     assert_eq!(image.pixels, Image::of(&library(&source, 72, true, true)));
-    // Альфа — доля подпикселей с краской (Р5 п. 6): бумага и белая заливка прозрачны
-    // (смена поведения: у Hayro белая заливка непрозрачна), краска под `/ca` — 255.
+    // Alpha is the share of subpixels with ink (R5 item 6): paper and a white fill are transparent
+    // (a behaviour change: in Hayro a white fill is opaque), ink under `/ca` — 255.
     assert_eq!(image.pixel(0, 0)[3], 0);
-    assert_eq!(image.pixel(38, 32)[3], 0, "белая заливка");
-    assert_eq!(image.pixel(62, 85)[3], 255, "синяя под /ca 0.45");
-    // Печатная аннотация — по умолчанию в превью; `annotations: none` — нет.
-    assert_eq!(image.pixel(14, 135)[3], 255, "аннотация");
+    assert_eq!(image.pixel(38, 32)[3], 0, "white fill");
+    assert_eq!(image.pixel(62, 85)[3], 255, "blue under /ca 0.45");
+    // A print annotation is in the preview by default; `annotations: none` — not.
+    assert_eq!(image.pixel(14, 135)[3], 255, "annotation");
     let none = run(
         source,
         FileOptions {
@@ -723,7 +725,7 @@ fn box_and_antialias_reach_the_renderer() {
         (json!(160), json!(200))
     );
     assert_ne!((crop.width, crop.height), (160, 200));
-    // Края на долях пикселя: сглаживание их меняет.
+    // Edges at fractions of a pixel: antialiasing changes them.
     let fractional = page_with(20.0, 10.0, "0 0 1 rg 2.3 2.3 4.4 4.4 re f", &[]);
     let smooth = Image::decode(&run(fractional.clone(), FileOptions::default()));
     let plain = run(
@@ -741,7 +743,7 @@ fn box_and_antialias_reach_the_renderer() {
 
 #[test]
 fn same_page_in_four_threads_gives_same_bytes() {
-    // A9: одна страница в четырёх потоках — те же байты PNG и JPEG.
+    // A9: one page in four threads — the same bytes of PNG and JPEG.
     let source = transparent_source();
     for ticket in [
         FileOptions::default(),
@@ -763,12 +765,13 @@ fn same_page_in_four_threads_gives_same_bytes() {
     }
 }
 
-// Слои на листе: оракул — превью входа своим рендером (бриф S1-21, Р7; до S1-21 — Hayro),
-// а не своя функция видимости: лист рисуется так же, как его входы.
+// Layers on a sheet: the oracle is the preview of the input by our own render (brief S1-21, R7;
+// before S1-21 — Hayro), not our own visibility function: the sheet is drawn the same way as its
+// inputs.
 
 const LAYERS: [&str; 3] = ["L1", "L2", "L3"];
 
-/// Квадраты слоёв: L1 — синий, L2 — красный, L3 — зелёный.
+/// Layer squares: L1 — blue, L2 — red, L3 — green.
 fn fill(layer: &str) -> &'static str {
     match layer {
         "L1" => "0 0 1 rg 2 2 10 10 re f",
@@ -794,7 +797,7 @@ fn plain_fills(layers: &[&str]) -> String {
     paint
 }
 
-/// Вход 40×30 pt; OCG — объекты 5–7, `extra` — с 8-го.
+/// An input 40×30 pt; OCG — objects 5–7, `extra` — from the 8th.
 fn layer_source(catalog: &str, paint: &str, extra: &[&str]) -> Vec<u8> {
     let catalog = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
     let content = stream("", paint);
@@ -811,7 +814,8 @@ fn layer_source(catalog: &str, paint: &str, extra: &[&str]) -> Vec<u8> {
     write_pdf(&bodies, "")
 }
 
-/// Вход со слоями, тот же вход без `/OCProperties` и его видимая часть без слоёв.
+/// An input with layers, the same input without `/OCProperties` and its visible part without
+/// layers.
 struct Case {
     layered: Vec<u8>,
     unlayered: Vec<u8>,
@@ -844,10 +848,11 @@ fn png(pdf: Vec<u8>) -> Vec<u8> {
     result.outputs[0].bytes.clone()
 }
 
-/// Лист на новом ядре, как операция `layout` (бриф S1-33, посадка 2): страница 1 входа —
-/// форма с группой по решению рендера о компоновщике, `(вход, x, y)` — размещения;
-/// аннотации — счёт `Report` по подтипам. Output intents входов лист не сводит: это шаг
-/// продукта (бриф S1-63, Т3), во входах этих тестов `/OutputIntents` нет.
+/// A sheet on the new core, as the `layout` operation (brief S1-33, part 2): page 1 of the input —
+/// a form with a group by the render's decision about the compositor, `(input, x, y)` — placements;
+/// annotations — the `Report` count by subtype. The sheet does not merge the output intents of the
+/// inputs: that is a product step (brief S1-63, T3), the inputs of these tests have no
+/// `/OutputIntents`.
 struct Sheet {
     pdf: Vec<u8>,
     stamped: std::collections::BTreeMap<String, usize>,
@@ -958,7 +963,7 @@ fn merged_layers_hide_what_each_source_hides() {
             &format!("<< /OCGs {all} /D << /OFF [6 0 R] /Locked [6 0 R] >> >>"),
             &["L1", "L3"],
         ),
-        // L3 в /D нигде не названа: неверное раскрытие /Unchanged её спрячет.
+        // L3 is not named anywhere in /D: a wrong expansion of /Unchanged would hide it.
         Case::new(
             &format!("<< /OCGs {all} /D << /BaseState /Unchanged /OFF [6 0 R] >> >>"),
             &["L1", "L3"],
@@ -975,17 +980,17 @@ fn merged_layers_hide_what_each_source_hides() {
     assert_eq!(merged, build(|case| &case.visible));
 }
 
-// Аннотации на листе: вход рисует превью с печатными аннотациями (до S1-21 — Hayro
-// с `true`), выход — превью листа, где страница стоит в 0,0 и
-// лист равен видимой области, а аннотации впечатаны в содержимое.
+// Annotations on a sheet: the input is drawn by the preview with print annotations (before S1-21 —
+// Hayro with `true`), the output — the sheet preview, where the page stands at (0, 0) and the sheet
+// equals the visible area, and the annotations are imprinted into the content.
 
-/// Содержимое страницы оставляет состояние графики грязным: цвет и толщина без `Q`,
-/// лишний `q` и `cm`. Штамп, дописанный в содержимое, унаследовал бы это состояние.
+/// The page content leaves the graphics state dirty: a colour and a width without `Q`, an extra `q`
+/// and `cm`. A stamp appended to the content would inherit this state.
 const DIRTY: &str =
     "q 0.9 0.9 0.9 rg 0 0 200 200 re f Q 0 0 1 RG 3 w 0 0 1 rg 2 0 0 2 5 5 cm q 0 0 20 20 re f";
 
-/// Внешние виды — объекты 5–9, `/OC` — объект 10. Ни один не задаёт толщину линии и
-/// цвет штриха, у двух не задан цвет заливки.
+/// Appearances — objects 5–9, `/OC` — object 10. None sets the line width and the stroke colour,
+/// two have no fill colour set.
 fn appearances() -> Vec<Vec<u8>> {
     vec![
         stream(
@@ -1017,7 +1022,8 @@ const WIDGET: &str = "/Subtype /Widget /FT /Btn /T (w) /Rect [20 120 60 160] /F 
 const TRANSLUCENT: &str = "/Subtype /Stamp /Rect [120 120 180 180] /F 4 /CA 0.5 /AP << /N 8 0 R >>";
 const MARK: &str = "/Subtype /PrinterMark /Rect [150 5 190 15] /F 4 /AP << /N 9 0 R >>";
 
-/// Вход 200×200 с аннотациями `annots`; `page` и `catalog` дописываются в словари.
+/// An input 200×200 with annotations `annots`; `page` and `catalog` are appended to the
+/// dictionaries.
 fn annotated_source(catalog: &str, page: &str, annots: &[&str]) -> Vec<u8> {
     let catalog = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
     let list = annots
@@ -1038,7 +1044,7 @@ fn annotated_source(catalog: &str, page: &str, annots: &[&str]) -> Vec<u8> {
     write_pdf(&bodies, "")
 }
 
-/// PNG превью входа с печатными аннотациями (`annotations`) или без них.
+/// The input preview PNG with print annotations (`annotations`) or without them.
 fn input_png(pdf: &[u8], scale: f32, annotations: bool) -> Vec<u8> {
     let annotations = if annotations { "print" } else { "none" };
     let result = run(
@@ -1053,14 +1059,14 @@ fn input_png(pdf: &[u8], scale: f32, annotations: bool) -> Vec<u8> {
     result.outputs[0].bytes.clone()
 }
 
-/// Лист из страницы входа в 0,0 размера её видимой области.
+/// A sheet from the input page at (0, 0) of the size of its visible area.
 fn sheet_of(pdf: &[u8]) -> Sheet {
     let (width, height) = visible_size(pdf);
     layout(&[pdf], width, height, &[(1, 0.0, 0.0)])
 }
 
-/// Видимый размер страницы 1 входа, pt: размер формы переноса (`Transfer::forms`) — CropBox
-/// с `/Rotate` и `/UserUnit`.
+/// The visible size of page 1 of the input, pt: the size of the transfer form (`Transfer::forms`) —
+/// the CropBox with `/Rotate` and `/UserUnit`.
 fn visible_size(pdf: &[u8]) -> (f64, f64) {
     use ifpdf_model::{Document, FormGroup, FormOptions, Limits, Transfer, Version};
     let source =
@@ -1072,12 +1078,12 @@ fn visible_size(pdf: &[u8]) -> (f64, f64) {
     moved.value[0].size
 }
 
-/// PNG превью листа в «черновике»: `layout` оборачивает содержимое страницы в
-/// форму, и лишний `q` грязного содержимого ([`DIRTY`]) остаётся без `Q` уже в конце
-/// потока формы — это починка gs (`gs_repair`, «Илья»), а не класс А, как в конце
-/// содержимого страницы. «Черновик» чинит её как gs (закрывает `q` в конце формы), и
-/// картинка листа сравнима с картинкой входа (строка очереди о `layout`). Пропущено и
-/// починено только это: иные сообщения роняют тест (ревью диффа части 4, Ж4).
+/// The preview PNG of a sheet in 'draft': `layout` wraps the page content in a form, and the extra
+/// `q` of the dirty content ([`DIRTY`]) stays without `Q` already at the end of the form stream —
+/// this is a gs repair (`gs_repair`, 'Ilya'), not class A, as at the end of the page content.
+/// 'Draft' repairs it as gs does (closes `q` at the end of the form), and the sheet picture is
+/// comparable with the input picture (a queue line about `layout`). Only this was skipped and
+/// repaired: other messages fail the test (diff review of part 4, Zh4).
 fn sheet_png(pdf: &[u8], scale: f32) -> Vec<u8> {
     let sheet = sheet_of(pdf).pdf;
     let result = run(
@@ -1101,8 +1107,8 @@ fn sheet_png(pdf: &[u8], scale: f32) -> Vec<u8> {
     ]
     .map(|(code, text)| (code.to_string(), text.to_string()));
     assert_eq!(messages(&result), expected);
-    // Без «черновика» лист отказывает той же починкой. Когда `layout` закроет `q`, тест
-    // упадёт здесь: «черновик» листа снять.
+    // Without 'draft' the sheet is refused by the same repair. When `layout` closes `q`, the test
+    // will fail here: remove the 'draft' of the sheet.
     let refused = run(
         sheet,
         FileOptions {
@@ -1141,7 +1147,7 @@ fn printable_annotations_print_as_readers_draw_them() {
             assert_ne!(
                 input_png(&source, scale, false),
                 expected,
-                "страж: аннотации видны"
+                "guard: the annotations are visible"
             );
             assert_eq!(sheet_png(&source, scale), expected, "{page} × {scale}");
         }
@@ -1168,7 +1174,7 @@ fn unprinted_annotations_are_left_out() {
     assert_ne!(
         input_png(&printed, 1.0, true),
         expected,
-        "страж: тот же штамп с флагом Print виден"
+        "guard: the same stamp with the Print flag is visible"
     );
     assert_eq!(input_png(&source, 1.0, true), expected);
     assert_eq!(sheet_png(&source, 1.0), expected);
@@ -1193,16 +1199,16 @@ fn annotation_layer_decides_visibility_on_the_sheet() {
     assert_eq!(sheet_png(&visible, 1.0), with);
 }
 
-// ---------- A8 операции: пределы (release, по одному, `--ignored`) ----------
+// ---------- A8 of the operation: limits (release, one at a time, `--ignored`) ----------
 
-/// Страница `w × h` pt: K на всю страницу и голубой квадрат с краями на долях пикселя.
+/// A page `w × h` pt: K over the whole page and a cyan square with edges at fractions of a pixel.
 fn filled(w: f64, h: f64) -> Vec<u8> {
     let paint = format!("0 0 0 1 k 0 0 {w} {h} re f 1 0 0 0 k 10.3 10.3 100.4 100.4 re f");
     page_with(w, h, &paint, &[])
 }
 
-/// A8: превью A4 при 300 dpi со сглаживанием — k = 4 в пределе превью 1 ГиБ,
-/// без `render.aa`; файл — превью библиотеки с теми же параметрами.
+/// A8: an A4 preview at 300 dpi with antialiasing — k = 4 within the preview limit of 1 GiB,
+/// without `render.aa`; the file is the library preview with the same parameters.
 #[test]
 #[ignore]
 fn a8_operation_a4_300_keeps_k4() {
@@ -1223,15 +1229,15 @@ fn a8_operation_a4_300_keeps_k4() {
     assert_eq!(own.k, 4);
     assert_eq!(image.pixels, Image::of(&own));
     eprintln!(
-        "A8 операции: A4 300 dpi — {} × {}, k = 4, {} мс",
+        "A8 of the operation: A4 300 dpi — {} × {}, k = 4, {} ms",
         image.width,
         image.height,
         elapsed.as_millis()
     );
 }
 
-/// A8: превью A3 при 600 dpi со сглаживанием — k = 4 и 2 не входят в 1 ГиБ:
-/// k = 1 и предупреждение `render.aa`; файл тот же, что без сглаживания.
+/// A8: an A3 preview at 600 dpi with antialiasing — k = 4 and 2 do not fit in 1 GiB: k = 1 and the
+/// warning `render.aa`; the file is the same as without antialiasing.
 #[test]
 #[ignore]
 fn a8_operation_a3_600_falls_back_to_k1() {
@@ -1264,7 +1270,7 @@ fn a8_operation_a3_600_falls_back_to_k1() {
     );
     assert_eq!(result.outputs, plain.outputs);
     eprintln!(
-        "A8 операции: A3 600 dpi — {} × {}, k = 1, render.aa, {} мс",
+        "A8 of the operation: A3 600 dpi — {} × {}, k = 1, render.aa, {} ms",
         data["width"],
         data["height"],
         elapsed.as_millis()

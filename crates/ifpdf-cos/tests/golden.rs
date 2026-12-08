@@ -1,16 +1,16 @@
-//! Одни байты на всех машинах и сборках (бриф S1-25, A11, Р16): SHA-256 выходов
-//! фиксированной синтетики равны записанным здесь. Проверяется при
-//! `cargo test -p ifpdf-cos` и при `cargo test --workspace` (у `flate2` в графе
-//! workspace — другой набор фич) на macOS, Linux и Windows. Расхождение — остановка
-//! (Р16); обновление `flate2`, `zlib-rs`, `libz-rs-sys`, `miniz_oxide`, `png`, `hayro-*`
-//! пересчитывает эти хеши тем же коммитом.
+//! The same bytes on all machines and builds (brief S1-25, A11, R16): the SHA-256 of the outputs of
+//! the fixed synthetics equal those written here. Checked by `cargo test -p ifpdf-cos` and by
+//! `cargo test --workspace` (in the workspace graph `flate2` has a different set of features) on
+//! macOS, Linux and Windows. A divergence is a stop (R16); an update of `flate2`, `zlib-rs`,
+//! `libz-rs-sys`, `miniz_oxide`, `png`, `hayro-*` recomputes these hashes in the same commit.
 use ifpdf_cos::testing::{Builder, RED, Row, object_stream};
 use ifpdf_cos::{
     Bytes, Dict, File, Layout, Limits, Name, ObjId, Object, Put, SaveOptions, Store, StreamData,
 };
 use sha2::{Digest, Sha256};
 
-/// Вход: таблица с каталогом, страницей и словарём; `/ObjStm` с двумя членами.
+/// Input: a table with a catalog, a page and a dictionary; an `/ObjStm` with two compressed
+/// objects.
 fn input() -> Vec<u8> {
     let mut builder = Builder::new("1.6");
     let mut rows = builder.base(RED);
@@ -29,9 +29,8 @@ fn input() -> Vec<u8> {
     builder.0
 }
 
-/// Правка: новый поток `Plain` содержимого страницы, ключ в каталоге, свободный 8.
-/// Поток — от 64 КиБ: сжатие проходит окно Flate в 32 КиБ (RFC 1951 §2), а не
-/// укладывается в него.
+/// Edit: a new `Plain` stream of page content, a key in the catalog, a free 8. The stream is from
+/// 64 KiB: the compression passes the 32 KiB Flate window (RFC 1951 §2), not fits in it.
 fn edited() -> Store {
     let file = File::open(Bytes::from(input()), &Limits::default()).unwrap();
     let mut store = Store::from_file(file);

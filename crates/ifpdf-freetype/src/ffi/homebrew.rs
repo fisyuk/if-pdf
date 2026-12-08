@@ -1,16 +1,15 @@
-//! FreeType 2.15.0 Homebrew через `dlopen` — сторона эталона в A4 (бриф
-//! S1-18, A4). Прослойку фасада и хук не использует: `FT_Init_FreeType`,
-//! `interpreter-version` 35 и те же вызовы, что делает фасад. Поля структур
-//! читаются через свои зеркала `#[repr(C)]` по `freetype.h`, `ftimage.h`
-//! 2.15.0; их раскладку тест сверяет со вложенными заголовками
-//! (`pdfe_ft_layout` прослойки).
+//! FreeType 2.15.0 of Homebrew through `dlopen` — the reference side in A4 (brief S1-18, A4). It
+//! does not use the facade's shim and hook: `FT_Init_FreeType`, `interpreter-version` 35 and the
+//! same calls the facade makes. The structure fields are read through own `#[repr(C)]` mirrors of
+//! `freetype.h`, `ftimage.h` 2.15.0; their layout is checked by the test against the bundled
+//! headers (the shim's `pdfe_ft_layout`).
 
-// `c_long` на macOS — `i64`; приведения оставлены ради смысла типов C.
+// `c_long` on macOS is `i64`; the casts are kept for the sake of the C types' meaning.
 #![allow(clippy::unnecessary_cast)]
 
 use std::ffi::{CStr, c_char, c_int, c_long, c_short, c_uint, c_ushort, c_void};
 
-/// Путь эталонной библиотеки.
+/// The reference library's path.
 pub(crate) const DYLIB: &CStr = c"/opt/homebrew/opt/freetype/lib/libfreetype.6.dylib";
 
 // <dlfcn.h> macOS SDK: RTLD_NOW 0x2, RTLD_LOCAL 0x4.
@@ -32,7 +31,7 @@ unsafe extern "C" {
     fn dladdr(addr: *const c_void, info: *mut DlInfo) -> c_int;
 }
 
-// ---- зеркала структур FreeType 2.15.0 ------------------------------------
+// ---- mirrors of FreeType 2.15.0 structures ------------------------------------
 
 #[repr(C)]
 pub(crate) struct Vector {
@@ -206,7 +205,7 @@ struct OutlineFuncs {
     delta: c_long,
 }
 
-/// Раскладка зеркал в порядке `pdfe_ft_layout` прослойки.
+/// The mirror layout is in the order of the shim's `pdfe_ft_layout`.
 pub(crate) fn mirror_layout() -> [u64; crate::ffi::LAYOUT] {
     use std::mem::{offset_of, size_of};
     let v = |n: usize| n as u64;
@@ -238,7 +237,7 @@ pub(crate) fn mirror_layout() -> [u64; crate::ffi::LAYOUT] {
     ]
 }
 
-// ---- функции -------------------------------------------------------------
+// ---- functions -------------------------------------------------------------
 
 type InitFreeType = unsafe extern "C" fn(*mut *mut c_void) -> c_int;
 type DoneFreeType = unsafe extern "C" fn(*mut c_void) -> c_int;
@@ -265,7 +264,7 @@ type MulFix = unsafe extern "C" fn(c_long, c_long) -> c_long;
 #[allow(non_camel_case_types)]
 type c_ulong_t = std::ffi::c_ulong;
 
-/// Функции FreeType из dylib Homebrew.
+/// FreeType functions from the Homebrew dylib.
 pub(crate) struct FreeType {
     init: InitFreeType,
     done: DoneFreeType,
@@ -288,21 +287,22 @@ pub(crate) struct FreeType {
 }
 
 fn last_dl_error() -> String {
-    // SAFETY: `dlerror` возвращает NULL или строку C, живую до следующего вызова dl*.
+    // SAFETY: `dlerror` returns NULL or a C string alive until the next dl* call.
     let text = unsafe { dlerror() };
     if text.is_null() {
         String::new()
     } else {
-        // SAFETY: см. выше; строка завершена нулём.
+        // SAFETY: see above; the string is NUL-terminated.
         unsafe { CStr::from_ptr(text) }
             .to_string_lossy()
             .into_owned()
     }
 }
 
-/// Адрес функции `name` в библиотеке `handle`; проверяет, что она из dylib Homebrew.
+/// The address of the function `name` in the library `handle`; checks that it is from the Homebrew
+/// dylib.
 fn symbol(handle: *mut c_void, name: &CStr) -> *mut c_void {
-    // SAFETY: `handle` получен от `dlopen`, `name` — строка C.
+    // SAFETY: `handle` was obtained from `dlopen`, `name` is a C string.
     let ptr = unsafe { dlsym(handle, name.as_ptr()) };
     assert!(!ptr.is_null(), "dlsym {name:?}: {}", last_dl_error());
     let mut info = DlInfo {
@@ -311,32 +311,32 @@ fn symbol(handle: *mut c_void, name: &CStr) -> *mut c_void {
         dli_sname: std::ptr::null(),
         dli_saddr: std::ptr::null_mut(),
     };
-    // SAFETY: `ptr` — адрес из `dlsym`, `info` — своя структура раскладки `Dl_info`.
+    // SAFETY: `ptr` is an address from `dlsym`, `info` is an own structure of the `Dl_info` layout.
     let found = unsafe { dladdr(ptr, &mut info) };
     assert!(found != 0 && !info.dli_fname.is_null(), "dladdr {name:?}");
-    // SAFETY: `dli_fname` — строка C, живая, пока загружена библиотека.
+    // SAFETY: `dli_fname` is a C string, alive while the library is loaded.
     let file = unsafe { CStr::from_ptr(info.dli_fname) }
         .to_string_lossy()
         .into_owned();
     assert!(
         file.contains("libfreetype"),
-        "{name:?} взят не из dylib Homebrew, а из {file}"
+        "{name:?} was taken not from the Homebrew dylib but from {file}"
     );
     ptr
 }
 
 macro_rules! sym {
     ($handle:expr, $name:literal, $ty:ty) => {
-        // SAFETY: сигнатура типа — из заголовков FreeType 2.15.0; указатель
-        // функции того же размера, что `*mut c_void`.
+        // SAFETY: the type signature is from the FreeType 2.15.0 headers; a function pointer has
+        // the same size as `*mut c_void`.
         unsafe { std::mem::transmute::<*mut c_void, $ty>(symbol($handle, $name)) }
     };
 }
 
 impl FreeType {
-    /// Загружает dylib Homebrew; на macOS без Homebrew — падение теста.
+    /// Loads the Homebrew dylib; on macOS without Homebrew — a test failure.
     pub(crate) fn open() -> FreeType {
-        // SAFETY: путь — строка C; библиотека загружается и не выгружается.
+        // SAFETY: the path is a C string; the library is loaded and not unloaded.
         let handle = unsafe { dlopen(DYLIB.as_ptr(), RTLD_NOW | RTLD_LOCAL) };
         assert!(!handle.is_null(), "dlopen {DYLIB:?}: {}", last_dl_error());
         FreeType {
@@ -361,14 +361,14 @@ impl FreeType {
         }
     }
 
-    /// `FT_Init_FreeType` и `interpreter-version` 35.
+    /// `FT_Init_FreeType` and `interpreter-version` 35.
     pub(crate) fn library(&self) -> HbLibrary<'_> {
         let mut lib = std::ptr::null_mut();
-        // SAFETY: выход — свой указатель.
+        // SAFETY: the output is an own pointer.
         let error = unsafe { (self.init)(&mut lib) };
         assert_eq!(error, 0, "FT_Init_FreeType");
         let version: c_uint = 35;
-        // SAFETY: живая библиотека; значение свойства — `FT_UInt`.
+        // SAFETY: a live library; the property value is `FT_UInt`.
         let error = unsafe {
             (self.property_set)(
                 lib,
@@ -394,18 +394,18 @@ impl FreeType {
             yx: b[2] as c_long,
             yy: b[3] as c_long,
         };
-        // SAFETY: обе матрицы — свои структуры раскладки `FT_Matrix`.
+        // SAFETY: both matrices are own structures of the `FT_Matrix` layout.
         unsafe { (self.matrix_multiply)(&ma, &mut mb) };
         [mb.xx as i64, mb.xy as i64, mb.yx as i64, mb.yy as i64]
     }
 
     pub(crate) fn mul_fix(&self, a: i64, b: i64) -> i64 {
-        // SAFETY: чистая функция над числами.
+        // SAFETY: a pure function over numbers.
         unsafe { (self.mul_fix)(a as c_long, b as c_long) as i64 }
     }
 }
 
-/// Библиотека Homebrew.
+/// The Homebrew library.
 pub(crate) struct HbLibrary<'f> {
     ft: &'f FreeType,
     lib: *mut c_void,
@@ -413,7 +413,7 @@ pub(crate) struct HbLibrary<'f> {
 
 impl Drop for HbLibrary<'_> {
     fn drop(&mut self) {
-        // SAFETY: библиотека из `FT_Init_FreeType`; грани закрыты (держат `&self`).
+        // SAFETY: the library from `FT_Init_FreeType`; the faces are closed (they hold `&self`).
         unsafe { (self.ft.done)(self.lib) };
     }
 }
@@ -421,15 +421,15 @@ impl Drop for HbLibrary<'_> {
 impl HbLibrary<'_> {
     pub(crate) fn version(&self) -> [i32; 3] {
         let (mut a, mut b, mut c) = (0, 0, 0);
-        // SAFETY: живая библиотека, выходы — свои числа.
+        // SAFETY: a live library, the outputs are own numbers.
         unsafe { (self.ft.library_version)(self.lib, &mut a, &mut b, &mut c) };
         [a, b, c]
     }
 
-    /// `FT_New_Memory_Face`; `Err(код)` при ошибке.
+    /// `FT_New_Memory_Face`; `Err(code)` on an error.
     pub(crate) fn face<'b>(&'b self, bytes: &'b [u8]) -> Result<HbFace<'b>, i32> {
         let mut face = std::ptr::null_mut();
-        // SAFETY: живая библиотека; байты живут не меньше грани (`'b`).
+        // SAFETY: a live library; the bytes live at least as long as the face (`'b`).
         let error = unsafe {
             (self.ft.new_memory_face)(
                 self.lib,
@@ -446,7 +446,7 @@ impl HbLibrary<'_> {
     }
 }
 
-/// Грань Homebrew.
+/// The Homebrew face.
 pub(crate) struct HbFace<'b> {
     ft: &'b FreeType,
     face: *mut FaceRec,
@@ -454,27 +454,27 @@ pub(crate) struct HbFace<'b> {
 
 impl Drop for HbFace<'_> {
     fn drop(&mut self) {
-        // SAFETY: грань из `FT_New_Memory_Face`.
+        // SAFETY: a face from `FT_New_Memory_Face`.
         unsafe { (self.ft.done_face)(self.face) };
     }
 }
 
-/// Растр Homebrew: left, top, width, rows, |pitch|, байты сверху вниз.
+/// A Homebrew raster: left, top, width, rows, |pitch|, bytes top to bottom.
 pub(crate) type HbBitmap = (i32, i32, u32, u32, u32, Vec<u8>);
 
-/// Сегменты контура Homebrew: (вид, шесть чисел), как у прослойки.
+/// Homebrew outline segments: (kind, six numbers), as in the shim.
 pub(crate) type HbSegment = (i32, [i64; 6]);
 
 unsafe extern "C" fn hb_move(to: *const Vector, user: *mut c_void) -> c_int {
-    // SAFETY: `user` — `Vec<HbSegment>` из `outline`, `to` — точка FreeType.
+    // SAFETY: `user` is the `Vec<HbSegment>` from `outline`, `to` is a FreeType point.
     unsafe { push(user, 0, &[to]) }
 }
 unsafe extern "C" fn hb_line(to: *const Vector, user: *mut c_void) -> c_int {
-    // SAFETY: как у `hb_move`.
+    // SAFETY: as for `hb_move`.
     unsafe { push(user, 1, &[to]) }
 }
 unsafe extern "C" fn hb_conic(c: *const Vector, to: *const Vector, user: *mut c_void) -> c_int {
-    // SAFETY: как у `hb_move`.
+    // SAFETY: as for `hb_move`.
     unsafe { push(user, 2, &[c, to]) }
 }
 unsafe extern "C" fn hb_cubic(
@@ -483,18 +483,18 @@ unsafe extern "C" fn hb_cubic(
     to: *const Vector,
     user: *mut c_void,
 ) -> c_int {
-    // SAFETY: как у `hb_move`.
+    // SAFETY: as for `hb_move`.
     unsafe { push(user, 3, &[c1, c2, to]) }
 }
 
 /// # Safety
-/// `user` — `*mut Vec<HbSegment>`, точки — живые `FT_Vector`.
+/// `user` is a `*mut Vec<HbSegment>`, the points are live `FT_Vector`s.
 unsafe fn push(user: *mut c_void, kind: i32, points: &[*const Vector]) -> c_int {
-    // SAFETY: см. контракт функции.
+    // SAFETY: see the function's contract.
     let out = unsafe { &mut *user.cast::<Vec<HbSegment>>() };
     let mut values = [0i64; 6];
     for (i, p) in points.iter().enumerate() {
-        // SAFETY: см. контракт функции.
+        // SAFETY: see the function's contract.
         let p = unsafe { &**p };
         values[2 * i] = p.x as i64;
         values[2 * i + 1] = p.y as i64;
@@ -505,12 +505,12 @@ unsafe fn push(user: *mut c_void, kind: i32, points: &[*const Vector]) -> c_int 
 
 impl HbFace<'_> {
     fn rec(&self) -> &FaceRec {
-        // SAFETY: живая грань FreeType.
+        // SAFETY: a live FreeType face.
         unsafe { &*self.face }
     }
 
     fn slot(&self) -> &GlyphSlotRec {
-        // SAFETY: у живой грани всегда есть слот.
+        // SAFETY: a live face always has a slot.
         unsafe { &*self.rec().glyph }
     }
 
@@ -536,12 +536,12 @@ impl HbFace<'_> {
         ]
     }
 
-    /// (platform_id, encoding_id, encoding) каждой таблицы cmap.
+    /// (platform_id, encoding_id, encoding) of each cmap table.
     pub(crate) fn charmaps(&self) -> Vec<[i32; 3]> {
         let rec = self.rec();
         (0..rec.num_charmaps as usize)
             .map(|i| {
-                // SAFETY: `charmaps` — массив из `num_charmaps` живых указателей.
+                // SAFETY: `charmaps` is an array of `num_charmaps` live pointers.
                 let map = unsafe { &**rec.charmaps.add(i) };
                 [
                     i32::from(map.platform_id),
@@ -555,7 +555,7 @@ impl HbFace<'_> {
     pub(crate) fn selected_charmap(&self) -> i32 {
         let rec = self.rec();
         for i in 0..rec.num_charmaps as usize {
-            // SAFETY: как в `charmaps`.
+            // SAFETY: as in `charmaps`.
             if unsafe { *rec.charmaps.add(i) } == rec.charmap {
                 return i as i32;
             }
@@ -564,24 +564,24 @@ impl HbFace<'_> {
     }
 
     pub(crate) fn select_charmap(&mut self, index: usize) -> i32 {
-        // SAFETY: индекс меньше `num_charmaps` (проверяет вызывающий тест).
+        // SAFETY: the index is less than `num_charmaps` (checked by the calling test).
         let map = unsafe { *self.rec().charmaps.add(index) };
-        // SAFETY: живая грань и её таблица.
+        // SAFETY: a live face and its table.
         unsafe { (self.ft.set_charmap)(self.face, map) }
     }
 
     pub(crate) fn untrick(&mut self) {
-        // SAFETY: живая грань; поле `face_flags` пишет и gs (research/25 §5.2).
+        // SAFETY: a live face; gs also writes the `face_flags` field (research/25 §5.2).
         unsafe { (*self.face).face_flags &= !(1 << 13) };
     }
 
     pub(crate) fn char_index(&mut self, code: u32) -> u32 {
-        // SAFETY: живая грань.
+        // SAFETY: a live face.
         unsafe { (self.ft.get_char_index)(self.face, c_ulong_t::from(code)) }
     }
 
     pub(crate) fn name_index(&mut self, name: &CStr) -> u32 {
-        // SAFETY: живая грань, имя — строка C.
+        // SAFETY: a live face, the name is a C string.
         unsafe { (self.ft.get_name_index)(self.face, name.as_ptr()) }
     }
 
@@ -590,7 +590,7 @@ impl HbFace<'_> {
             return None;
         }
         let mut buf = [0u8; 256];
-        // SAFETY: живая грань, буфер на 256 байт.
+        // SAFETY: a live face, a 256-byte buffer.
         let error =
             unsafe { (self.ft.get_glyph_name)(self.face, gid, buf.as_mut_ptr().cast(), 256) };
         if error != 0 || buf[0] == 0 {
@@ -601,7 +601,7 @@ impl HbFace<'_> {
     }
 
     pub(crate) fn set_size(&mut self, w: i64, h: i64, xres: u32, yres: u32) -> i32 {
-        // SAFETY: живая грань.
+        // SAFETY: a live face.
         unsafe { (self.ft.set_char_size)(self.face, w as c_long, h as c_long, xres, yres) }
     }
 
@@ -612,13 +612,13 @@ impl HbFace<'_> {
             yx: m[2] as c_long,
             yy: m[3] as c_long,
         };
-        // SAFETY: живая грань; FreeType копирует матрицу.
+        // SAFETY: a live face; FreeType copies the matrix.
         unsafe { (self.ft.set_transform)(self.face, &mut matrix, std::ptr::null_mut()) }
     }
 
-    /// `FT_Load_Glyph`; при успехе — те же поля, что у `pdfe_ft_loaded`.
+    /// `FT_Load_Glyph`; on success — the same fields as `pdfe_ft_loaded`.
     pub(crate) fn load(&mut self, gid: u32, flags: u32) -> Result<crate::ffi::RawLoaded, i32> {
-        // SAFETY: живая грань.
+        // SAFETY: a live face.
         let error = unsafe { (self.ft.load_glyph)(self.face, gid, flags as i32) };
         if error != 0 {
             return Err(error);
@@ -649,7 +649,7 @@ impl HbFace<'_> {
                 x_max: 0,
                 y_max: 0,
             };
-            // SAFETY: контур слота живой.
+            // SAFETY: the slot's outline is live.
             unsafe { (self.ft.outline_get_cbox)(&slot.outline, &mut b) };
             out.cbox = [
                 b.x_min as i64,
@@ -663,7 +663,7 @@ impl HbFace<'_> {
         Ok(out)
     }
 
-    /// `FT_Outline_Decompose` контура слота.
+    /// `FT_Outline_Decompose` of the slot's outline.
     pub(crate) fn outline(&mut self) -> Result<Vec<HbSegment>, i32> {
         let funcs = OutlineFuncs {
             move_to: hb_move,
@@ -674,7 +674,7 @@ impl HbFace<'_> {
             delta: 0,
         };
         let mut out: Vec<HbSegment> = Vec::new();
-        // SAFETY: контур слота живой; `user` — свой вектор на время вызова.
+        // SAFETY: the slot's outline is live; `user` is an own vector for the duration of the call.
         let error = unsafe {
             (self.ft.outline_decompose)(
                 &mut (*(*self.face).glyph).outline,
@@ -688,17 +688,17 @@ impl HbFace<'_> {
         Ok(out)
     }
 
-    /// `FT_Render_Glyph(MONO)` с подменой `x_ppem = y_ppem = ppem`;
-    /// (left, top, width, rows, |pitch|, байты сверху вниз).
+    /// `FT_Render_Glyph(MONO)` with the substitution `x_ppem = y_ppem = ppem`; (left, top, width,
+    /// rows, |pitch|, bytes top to bottom).
     pub(crate) fn render_mono(&mut self, ppem: u16) -> Result<HbBitmap, i32> {
-        // SAFETY: размер грани задан `set_size` до растра.
+        // SAFETY: the face's size was set by `set_size` before the raster.
         let size = unsafe { &mut *(*self.face).size };
         let (x, y) = (size.metrics.x_ppem, size.metrics.y_ppem);
         size.metrics.x_ppem = ppem;
         size.metrics.y_ppem = ppem;
-        // SAFETY: живой слот; 2 — `FT_RENDER_MODE_MONO` (`freetype.h`).
+        // SAFETY: a live slot; 2 is `FT_RENDER_MODE_MONO` (`freetype.h`).
         let error = unsafe { (self.ft.render_glyph)((*self.face).glyph, 2) };
-        // SAFETY: см. выше.
+        // SAFETY: see above.
         let size = unsafe { &mut *(*self.face).size };
         size.metrics.x_ppem = x;
         size.metrics.y_ppem = y;
@@ -715,7 +715,7 @@ impl HbFace<'_> {
             } else {
                 bm.rows as usize - 1 - r
             };
-            // SAFETY: буфер растра — `rows` строк по |pitch| байт.
+            // SAFETY: the raster buffer is `rows` rows of |pitch| bytes.
             let line = unsafe { std::slice::from_raw_parts(bm.buffer.add(src * row), row) };
             bits.extend_from_slice(line);
         }

@@ -1,13 +1,13 @@
-//! Правила потоков и XObject П3а (бриф S1-53 П3а, п. 5): 15930-7 §6.7, 6.8, 6.14, 6.16.
-//! Находки и причины — из обхода с классами Т41 ([`Facts::objects`]); держатель класса
-//! «только непечатный» находок не даёт (15930-7 §6.2, абз. 2). Битый или непрочитанный
-//! объект — `unchecked` правила, причина `File` (Т4).
+//! The stream and XObject rules of P3a (brief S1-53 P3a, item 5): 15930-7 §6.7, 6.8, 6.14, 6.16.
+//! Findings and causes are from the walk with the T41 classes ([`Facts::objects`]); a holder of the
+//! class 'non-printing only' gives no findings (15930-7 §6.2, paragraph 2). A broken or unread
+//! object — the rule is `unchecked`, cause `File` (T4).
 use ifpdf_conform::{Cause, Collector, Level, Place};
 
 use crate::facts::Facts;
 use crate::walk;
 
-/// Находки и `unchecked` правила обхода.
+/// Findings and `unchecked` of the walk rules.
 pub(crate) fn report(facts: &Facts<'_>, out: &mut Collector, rule: &'static str) {
     let objects = facts.objects();
     if let Some(text) = &objects.unread {
@@ -37,9 +37,9 @@ pub(crate) fn image_only(facts: &Facts<'_>, out: &mut Collector) {
     report(facts, out, walk::IMAGE_ONLY);
 }
 
-/// `pdfx.external.opi`: Image и Form XObject без `/OPI` (6.7). X-1:2001 (the X-1 level)
-/// allows `/OPI`, and its OPI rules are queued: an `/OPI` there gives `unchecked` `Engine`
-/// (brief П3в–П6, D2).
+/// `pdfx.external.opi`: Image and Form XObjects without `/OPI` (6.7). X-1:2001 (the X-1 level)
+/// allows `/OPI`, and its OPI rules are queued: an `/OPI` there gives `unchecked` `Engine` (brief
+/// P3v–P6, D2).
 pub(crate) fn opi(facts: &Facts<'_>, out: &mut Collector) {
     if *facts.part == crate::X1_2001 {
         let objects = facts.objects();
@@ -53,12 +53,12 @@ pub(crate) fn opi(facts: &Facts<'_>, out: &mut Collector) {
     report(facts, out, walk::OPI);
 }
 
-/// `pdfx.external.ref`: Form XObject без `/Ref` (6.7).
+/// `pdfx.external.ref`: a Form XObject without `/Ref` (6.7).
 pub(crate) fn reference(facts: &Facts<'_>, out: &mut Collector) {
     report(facts, out, walk::REF);
 }
 
-/// `pdfx.external.filespec_ef`: файловые спецификации — с `/EF` (6.7, Т25).
+/// `pdfx.external.filespec_ef`: file specifications have `/EF` (6.7, T25).
 pub(crate) fn filespec_ef(facts: &Facts<'_>, out: &mut Collector) {
     report(facts, out, walk::FILESPEC_EF);
 }
@@ -69,19 +69,19 @@ pub(crate) fn filespec_none(facts: &Facts<'_>, out: &mut Collector) {
     report(facts, out, walk::FILESPEC_NONE);
 }
 
-/// `pdfx.external.stream_f`: `/F` в словаре потока запрещён (6.7).
+/// `pdfx.external.stream_f`: `/F` in a stream dictionary is forbidden (6.7).
 pub(crate) fn stream_f(facts: &Facts<'_>, out: &mut Collector) {
     report(facts, out, walk::STREAM_F);
 }
 
-/// `pdfx.filter.allowed`: фильтры — табл. 3.5 PDF Reference 1.6 без `LZWDecode` и `Crypt`
-/// (6.8); встроенные изображения — П4.
+/// `pdfx.filter.allowed`: filters — Table 3.5 of PDF Reference 1.6 without `LZWDecode` and `Crypt`
+/// (6.8); inline images — P4.
 ///
-/// Inline image filters come from the operator pass, which runs with the `Content` rules
-/// (decision B5). A scope is what a check reads: without the `Content` scope no content
-/// stream is read, and this rule speaks for objects only. The conformance guard relies on
-/// this: a write leaves content streams unchanged and the guard counts only new errors and
-/// new `unchecked` results (DD5 ruling, 2026-12-06).
+/// Inline image filters come from the operator pass, which runs with the `Content` rules (decision
+/// B5). A scope is what a check reads: without the `Content` scope no content stream is read, and
+/// this rule speaks for objects only. The conformance guard relies on this: a write leaves content
+/// streams unchanged and the guard counts only new errors and new `unchecked` results (DD5 ruling,
+/// 2026-12-06).
 pub(crate) fn filter(facts: &Facts<'_>, out: &mut Collector) {
     report(facts, out, walk::FILTER);
     // Inline image filters: the operator pass, with the `Content` rules (decision B5).
@@ -90,12 +90,12 @@ pub(crate) fn filter(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// `pdfx.ps.xobject`: нет PostScript XObject, у Form нет `/Subtype2 /PS` (6.14).
+/// `pdfx.ps.xobject`: no PostScript XObject, a Form has no `/Subtype2 /PS` (6.14).
 pub(crate) fn ps_xobject(facts: &Facts<'_>, out: &mut Collector) {
     report(facts, out, walk::PS);
 }
 
-/// `pdfx.image.alternates_default`: нет альтернативы с `DefaultForPrinting true` (6.16).
+/// `pdfx.image.alternates_default`: no alternate with `DefaultForPrinting true` (6.16).
 pub(crate) fn alternates_default(facts: &Facts<'_>, out: &mut Collector) {
     report(facts, out, walk::ALTERNATES);
 }

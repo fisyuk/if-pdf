@@ -1,16 +1,16 @@
-//! Буфер выхода с потолком: рост через `try_reserve_exact`, отказ — [`Error::Cap`].
+//! An output buffer with a ceiling: growth through `try_reserve_exact`, refusal — [`Error::Cap`].
 
 use crate::error::Error;
 
-/// Наименьший шаг роста.
+/// The smallest growth step.
 const STEP: usize = 64 * 1024;
 
 pub(crate) struct Capped {
     buf: Vec<u8>,
     cap: u64,
     over: bool,
-    /// Место записи `Write` (бриф S1-36, Р5: писатели пишут в `Write + Seek`): конец
-    /// буфера, кроме правки уже записанного после `Seek`.
+    /// The write position of `Write` (brief S1-36, R5: writers write into `Write + Seek`): the end
+    /// of the buffer, except an edit of what is already written after `Seek`.
     at: usize,
 }
 
@@ -24,7 +24,7 @@ impl Capped {
         }
     }
 
-    /// Место под `extra` байт. Рост — вдвое, но не выше потолка.
+    /// Room for `extra` bytes. Growth — doubling, but not above the ceiling.
     fn room(&mut self, extra: usize) -> Result<(), Error> {
         let len = self.buf.len();
         let need = len.checked_add(extra).ok_or(Error::Cap { cap: self.cap })?;
@@ -66,21 +66,22 @@ impl Capped {
         Ok(())
     }
 
-    /// Байты как есть, с запасом роста (буфер полосы TIFF живёт до записи в файл).
+    /// Bytes as they are, with a growth reserve (a TIFF strip buffer lives until it is written to
+    /// the file).
     pub(crate) fn into_raw(self) -> Vec<u8> {
         self.buf
     }
 
-    /// Байты без запаса роста: ёмкость = длина (иначе удвоение держит до 2× памяти, а
-    /// `output_bytes` считает длину).
+    /// Bytes without a growth reserve: capacity = length (otherwise doubling holds up to 2× memory,
+    /// while `output_bytes` counts the length).
     pub(crate) fn into_vec(mut self) -> Vec<u8> {
         self.buf.shrink_to_fit();
         self.buf
     }
 }
 
-/// Отказ потолка или памяти буфера — `OutOfMemory`: писатели ([`crate::out::Out`])
-/// переводят его в [`Error::Cap`].
+/// A refusal of the ceiling or of the buffer memory — `OutOfMemory`: the writers
+/// ([`crate::out::Out`]) turn it into [`Error::Cap`].
 impl std::io::Write for Capped {
     fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
         let len = self.buf.len();

@@ -22,7 +22,7 @@ use ifpdf_model::Document;
 use crate::CliError;
 use crate::gs::parse::{Switch, Value};
 
-/// ACS-словарь и ImageDict gs по умолчанию: s = 90, `[2 1 1 2]` (бриф, «Ключи», прим. 7).
+/// The ACS dictionary and ImageDict of gs by default: s = 90, `[2 1 1 2]` (brief, 'Keys', note 7).
 const DCT: Dct = Dct {
     scale: 90,
     sampling: Subsampling::S420,
@@ -60,7 +60,7 @@ pub fn preset(name: Option<&str>) -> Preset {
     }
 }
 
-/// Последнее значение ключа `name`.
+/// The last value of the key `name`.
 fn last<'s>(switches: &'s [Switch], name: &str) -> Option<&'s Value> {
     switches
         .iter()
@@ -88,7 +88,8 @@ fn name<'s>(switches: &'s [Switch], key: &str) -> Option<&'s str> {
     last(switches, key)?.text()
 }
 
-/// Цель (целое, меньше 1 — 1) и порог (вне [1, 10] — `fallback`) класса `class`.
+/// The target (an integer, below 1 — 1) and the threshold (outside [1, 10] — `fallback`) of the
+/// class `class`.
 fn target_threshold(switches: &[Switch], class: &str, target: f64, fallback: f64) -> (f64, f64) {
     let target = last(switches, &format!("{class}ImageResolution"))
         .and_then(Value::int)
@@ -104,7 +105,7 @@ fn target_threshold(switches: &[Switch], class: &str, target: f64, fallback: f64
     (target, threshold)
 }
 
-/// Правило класса C (`class` = `Color`) или G (`Gray`).
+/// The rule of class C (`class` = `Color`) or G (`Gray`).
 fn class_rule(switches: &[Switch], class: &str, set: &Preset, i: usize) -> ClassRule {
     let downsample = flag(switches, &format!("Downsample{class}Images"))
         .unwrap_or(set.downsample)
@@ -192,8 +193,8 @@ pub fn plan(switches: &[Switch]) -> Option<ImagePlan> {
 /// The pipeline step: `ifpdf_downsample::run` by the plan of the keys; an error — its code
 /// (`transform.*`).
 pub fn run(doc: &mut Document, switches: &[Switch]) -> Result<(), CliError> {
-    // Цель — целое: `72.0` gs не берёт (rangecheck), а разбор даёт ему `int` (бриф,
-    // «Ключи»; строка `keys.rs` дробное с ненулевой частью отвергает сама).
+    // The target is an integer: gs does not take `72.0` (rangecheck), while the parse gives it an
+    // `int` (brief, 'Keys'; the `keys.rs` row itself rejects a fraction with a non-zero part).
     if let Some(s) = switches
         .iter()
         .find(|s| s.name.ends_with("ImageResolution") && matches!(s.value, Value::Real(_)))

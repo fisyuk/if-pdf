@@ -1,20 +1,20 @@
-//! Шаг аннотаций `run` (бриф S1-57 П3, Р1–Р2): операция
-//! [`ifpdf_content::edit::annots`] готовится на исходном `&Document` раньше прочих шагов,
-//! а пишется последней в той же транзакции и без `/LastModified`: дату всем шагам ставит
-//! один `touch_contents` ([`touch`]). По смыслу аннотации — первые (впечатанный вид —
-//! содержимое страницы), по записи — последние: `commit` перечитывает из транзакции всё,
-//! что правит, кроме `/Annots` страниц — его он пишет по `prepare` (S1-57 design, «Стык с
-//! S1-52 и S1-47», п. 1).
+//! The annotations step of `run` (brief S1-57 P3, R1–R2): the operation
+//! [`ifpdf_content::edit::annots`] is prepared on the source `&Document` earlier than the other
+//! steps, and is written last in the same transaction and without `/LastModified`: the date for all
+//! steps is set by one `touch_contents` ([`touch`]). By meaning annotations come first (a stamped
+//! appearance is page content), by writing last: `commit` rereads from the transaction everything
+//! it edits, except the `/Annots` of pages — it writes that per `prepare` (S1-57 design, 'Junction
+//! with S1-52 and S1-47', item 1).
 use ifpdf_content::edit::Rewritten;
 use ifpdf_content::edit::annots::{self, Annotations, Report};
 use ifpdf_model::{Document, EditOptions, PageEdit};
 
 use crate::error::Error;
 
-/// Подготовленный шаг аннотаций.
+/// The prepared annotations step.
 pub(crate) struct Step(annots::Prepared);
 
-/// Подготовка на исходном документе: выбор, проверки, отказы; документ не меняется.
+/// Preparation on the source document: selection, checks, refusals; the document does not change.
 pub(crate) fn prepare(doc: &Document, plan: &Annotations) -> Result<Step, Error> {
     annots::prepare(doc, plan, &EditOptions::default())
         .map(Step)
@@ -22,23 +22,24 @@ pub(crate) fn prepare(doc: &Document, plan: &Annotations) -> Result<Step, Error>
 }
 
 impl Step {
-    /// Нечего менять: сочетание со сведением не проверяется (бриф S1-59 П3, Р4 (5)).
+    /// Nothing to change: the combination with flattening is not checked (brief S1-59 P3, R4 (5)).
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
-    /// Запись в транзакции `run`, последней; страницы для даты — в [`Report::pages`].
+    /// A write in the `run` transaction, the last one; the pages for the date are in
+    /// [`Report::pages`].
     pub(crate) fn commit(self, edit: &mut PageEdit<'_>) -> Result<Report, ifpdf_model::Error> {
         self.0.commit_untouched(edit)
     }
 }
 
-/// Один `touch_contents` на страницы и формы всех шагов (`EditOptions::default()`).
-/// Его предупреждения (`/PieceInfo`) — в отчёт аннотаций, если шаг есть; без шага они,
-/// как прежде, не сообщаются.
+/// One `touch_contents` for the pages and forms of all steps (`EditOptions::default()`). Its
+/// warnings (`/PieceInfo`) go into the annotations report if the step exists; without the step
+/// they, as before, are not reported.
 ///
-/// Шаг плашек (S1-52 П1г) без шага аннотаций: предупреждения общей `Rewrite` и
-/// `touch_contents` — в `general` (`Some`).
+/// The spot colourants step (S1-52 P1g) without an annotations step: the warnings of the shared
+/// `Rewrite` and `touch_contents` — in `general` (`Some`).
 pub(crate) fn touch(
     edit: &mut PageEdit<'_>,
     streams: Rewritten,
@@ -69,8 +70,8 @@ pub(crate) fn touch(
     }))
 }
 
-/// Ошибка модели → отказ `run` (Р2): текст `annots.<код>: …` — код `annots.<код>` и
-/// остаток текста; иначе — как [`From`]. Место — `obj N G`.
+/// A model error → a `run` refusal (R2): the text `annots.<code>: …` — the code `annots.<code>` and
+/// the rest of the text; otherwise — as [`From`]. The place is `obj N G`.
 pub(crate) fn error(error: ifpdf_model::Error) -> Error {
     let split = error
         .message

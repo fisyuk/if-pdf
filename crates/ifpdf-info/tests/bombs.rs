@@ -1,9 +1,9 @@
-//! A7 брифа S1-9: бомбы. Тяжёлые — `#[ignore]`, release, по одному под
-//! `/usr/bin/time -l`: `cargo test --release -p ifpdf-info --test bombs -- --ignored
-//! --exact <имя>`. Пик RSS и время — в `result.md`.
+//! A7 of brief S1-9: bombs. The heavy ones — `#[ignore]`, release, one at a time under
+//! `/usr/bin/time -l`: `cargo test --release -p ifpdf-info --test bombs -- --ignored --exact
+//! <name>`. Peak RSS and time — in `result.md`.
 //!
-//! Распределитель этого бинарника считает байты только в потоке, где включён счёт
-//! (`allocated_peak`), — прочие тесты бинарника ему не мешают.
+//! The allocator of this binary counts bytes only in the thread where counting is on
+//! (`allocated_peak`) — the other tests of the binary do not disturb it.
 #![allow(unsafe_code)]
 
 mod common;
@@ -17,12 +17,13 @@ use ifpdf_content::{Interpreter, Options};
 use ifpdf_info::{Limits, Report, info};
 use ifpdf_model::{Bytes, Document};
 
-// ---------- счёт выделенных байтов ----------
+// ---------- counting of allocated bytes ----------
 
 struct Counting;
 
 thread_local! {
-    /// Сальдо и наибольшее сальдо выделенных байтов потока, пока идёт счёт (`Some`).
+    /// Balance and the greatest balance of the bytes allocated by a thread while counting is on
+    /// (`Some`).
     static LIVE: Cell<Option<(i64, i64)>> = const { Cell::new(None) };
 }
 
@@ -35,11 +36,11 @@ fn live(delta: i64) {
     });
 }
 
-// SAFETY: каждый вызов передаётся системному распределителю как есть; счёт — в
-// `Cell` потока без деструктора (доступ не выделяет памяти).
+// SAFETY: each call is passed to the system allocator as is; the count is in the thread's `Cell`
+// without a destructor (access does not allocate memory).
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let pointer = unsafe { System.alloc(layout) };
         if !pointer.is_null() {
             live(layout.size() as i64);
@@ -48,7 +49,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let pointer = unsafe { System.alloc_zeroed(layout) };
         if !pointer.is_null() {
             live(layout.size() as i64);
@@ -57,13 +58,13 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        // SAFETY: `pointer` выделен этим же распределителем с этим `layout`.
+        // SAFETY: `pointer` was allocated by this same allocator with this `layout`.
         unsafe { System.dealloc(pointer, layout) };
         live(-(layout.size() as i64));
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        // SAFETY: `pointer` и `layout` — от этого распределителя; новый размер не 0.
+        // SAFETY: `pointer` and `layout` are from this allocator; the new size is not 0.
         let moved = unsafe { System.realloc(pointer, layout, size) };
         if !moved.is_null() {
             live(size as i64 - layout.size() as i64);
@@ -75,7 +76,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// Наибольший прирост выделенных потоком байтов за время `f`.
+/// The greatest growth of the bytes allocated by a thread during `f`.
 fn allocated_peak<T>(f: impl FnOnce() -> T) -> (T, usize) {
     LIVE.with(|cell| cell.set(Some((0, 0))));
     let value = f();
@@ -84,11 +85,12 @@ fn allocated_peak<T>(f: impl FnOnce() -> T) -> (T, usize) {
 }
 
 thread_local! {
-    /// Пик выделенного за последний вызов `info` в [`timed_with`] этого потока, байт.
+    /// The peak of the allocated memory during the last `info` call in [`timed_with`] of this
+    /// thread, bytes.
     static INFO_PEAK: Cell<usize> = const { Cell::new(0) };
 }
 
-/// Файл из тел: каталог 1, классическая таблица.
+/// File of bodies: catalog 1, classic table.
 fn build(objects: &BTreeMap<u32, Vec<u8>>, trailer: &str) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let size = objects.keys().max().map_or(1, |max| max + 1);
@@ -121,7 +123,7 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// `count` страниц (объекты с 1000) с общим содержимым 4 и ресурсами у `/Pages`.
+/// `count` pages (objects from 1000) with shared content 4 and resources at `/Pages`.
 fn shared_pages(count: u32, resources: &str, content: Vec<u8>) -> BTreeMap<u32, Vec<u8>> {
     let mut objects = BTreeMap::new();
     objects.insert(1, b"<</Type /Catalog /Pages 2 0 R>>".to_vec());
@@ -143,8 +145,8 @@ fn shared_pages(count: u32, resources: &str, content: Vec<u8>) -> BTreeMap<u32, 
     objects
 }
 
-/// Пределы разбора файла: 100 000 страниц — больше 100 000 записей xref по умолчанию.
-/// `Document::open` зовёт вызывающий, а не `info` (Р11).
+/// Parse limits of a file: 100 000 pages — more than the default 100 000 xref entries.
+/// `Document::open` is called by the caller, not by `info` (R11).
 fn file_limits() -> ifpdf_model::Limits {
     ifpdf_model::Limits {
         entries: 400_000,
@@ -156,7 +158,8 @@ fn timed(label: &str, bytes: &[u8]) -> (Report, f64) {
     timed_with(label, bytes, &file_limits())
 }
 
-/// FNV-1a 64 от `Debug` данных: по свёртке сверяются два прогона бомбы (A9 брифа S1-31).
+/// FNV-1a 64 of the `Debug` of the data: two runs of a bomb are compared by the hash (A9 of brief
+/// S1-31).
 fn digest(report: &Report) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for byte in format!("{:?}", report.data).bytes() {
@@ -166,10 +169,10 @@ fn digest(report: &Report) -> u64 {
     hash
 }
 
-/// Как [`timed`], с пределами разбора `limits`; время открытия тоже печатается.
+/// As [`timed`], with the parse limits `limits`; the open time is printed too.
 fn timed_with(label: &str, bytes: &[u8], limits: &ifpdf_model::Limits) -> (Report, f64) {
     let started = Instant::now();
-    let doc = Document::open(Bytes::from(bytes.to_vec()), limits).expect("файл открывается");
+    let doc = Document::open(Bytes::from(bytes.to_vec()), limits).expect("the file opens");
     let opened = started.elapsed().as_secs_f64();
     let started = Instant::now();
     let (report, peak) = allocated_peak(|| info(&doc, &Limits::default()));
@@ -177,7 +180,7 @@ fn timed_with(label: &str, bytes: &[u8], limits: &ifpdf_model::Limits) -> (Repor
     let seconds = started.elapsed().as_secs_f64();
     INFO_PEAK.with(|cell| cell.set(peak));
     eprintln!(
-        "{label}: открытие {opened:.2} с, info {seconds:.2} с, выделено на пике {:.1} МиБ, data {:016x}",
+        "{label}: open {opened:.2} s, info {seconds:.2} s, allocated at the peak {:.1} MiB, data {:016x}",
         peak as f64 / MIB as f64,
         digest(&report)
     );
@@ -199,11 +202,10 @@ fn numbers(report: &Report) -> Vec<(Vec<[u32; 2]>, Option<String>)> {
         .collect()
 }
 
-/// 100 000 одинаковых страниц со своими `/Resources`: одна запись. До S1-31 ресурсы у
-/// `/Pages` здесь не годились: прогон списывал каждой странице весь узел `/Pages` с
-/// `/Kids` на 100 000 ссылок. Теперь унаследованный прямой `/Resources` стоит своего
-/// поддерева (бриф S1-31, Р1), это держит [`hundred_thousand_pages_inherited_resources`];
-/// тест остаётся как есть.
+/// 100 000 identical pages with their own `/Resources`: one record. Before S1-31 resources at
+/// `/Pages` were unsuitable here: the run charged each page the whole `/Pages` node with `/Kids` of
+/// 100 000 references. Now an inherited direct `/Resources` costs its subtree (brief S1-31, R1),
+/// which [`hundred_thousand_pages_inherited_resources`] holds; the test stays as it is.
 #[test]
 #[ignore]
 fn hundred_thousand_equal_pages() {
@@ -215,20 +217,20 @@ fn hundred_thousand_equal_pages() {
                 .to_vec(),
         );
     }
-    let (report, _) = timed("100 000 страниц", &build(&objects, ""));
+    let (report, _) = timed("100,000 pages", &build(&objects, ""));
     assert_eq!(numbers(&report), [(vec![[1, 100_000]], None)]);
 }
 
-/// Элементы страниц 1 и `last`: перепись, затем `inks`. Сравниваются с числом по
-/// расчёту брифа S1-31 (Р7), а не выводятся из замера.
+/// Elements of pages 1 and `last`: census, then `inks`. Compared with the number from the
+/// calculation of brief S1-31 (R7), not derived from a measurement.
 fn page_items(bytes: &[u8], limits: &ifpdf_model::Limits, last: usize) -> [u64; 4] {
-    let doc = Document::open(Bytes::from(bytes.to_vec()), limits).expect("файл");
+    let doc = Document::open(Bytes::from(bytes.to_vec()), limits).expect("file");
     let interpreter = Interpreter::new(&doc, Options::default())
-        .expect("слои")
+        .expect("layers")
         .value;
     let mut items = [0; 4];
     for (index, number) in [1, last].into_iter().enumerate() {
-        let page = doc.page(number).expect("страница").expect("страница");
+        let page = doc.page(number).expect("page").expect("page");
         let (_, census) = interpreter.census_measured(&page, &mut ifpdf_content::NoSink);
         let (_, inks) = interpreter.inks_measured(&page);
         items[index] = census.items as u64;
@@ -237,21 +239,21 @@ fn page_items(bytes: &[u8], limits: &ifpdf_model::Limits, last: usize) -> [u64; 
     items
 }
 
-/// Элементов страницы с `/Resources <<>>` у `/Pages` (бриф S1-31, Р7): словарь страницы
-/// `<</Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R>>` — 4 пары и 4
-/// элемента, 8; словарь потока `<</Length …>>` — 1; поддерево `<<>>` — 1 (не меньше 1).
-/// Узел `/Pages` с `/Kids` прогон не списывает (было 100 013).
+/// Elements of a page with `/Resources <<>>` at `/Pages` (brief S1-31, R7): the page dictionary
+/// `<</Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R>>` — 4 pairs and 4
+/// elements, 8; the stream dictionary `<</Length …>>` — 1; the subtree `<<>>` — 1 (not less than
+/// 1). The `/Pages` node with `/Kids` is not charged by the run (it was 100 013).
 const INHERITED_ITEMS: u64 = 8 + 1 + 1;
 
-/// 100 000 равных страниц с ресурсами у `/Pages`: 100 000 × 10 = 10⁶ элементов ≤
-/// потолка 16 × 4 000 000 — все страницы одной записью. Итог — секунды `info`.
+/// 100 000 equal pages with resources at `/Pages`: 100 000 × 10 = 10⁶ elements ≤ the cap 16 × 4 000
+/// 000 — all pages as one record. The result is seconds of `info`.
 fn inherited_resources(label: &str, limits: &ifpdf_model::Limits) -> f64 {
     let objects = shared_pages(100_000, "<<>>", stream("", b"0 0 10 10 re f"));
     let bytes = build(&objects, "");
     assert_eq!(
         page_items(&bytes, limits, 100_000),
         [INHERITED_ITEMS; 4],
-        "перепись и inks страниц 1 и 100 000"
+        "census and inks of pages 1 and 100,000"
     );
     let (report, seconds) = timed_with(label, &bytes, limits);
     assert_eq!(numbers(&report), [(vec![[1, 100_000]], None)]);
@@ -264,11 +266,11 @@ fn hundred_thousand_pages_inherited_resources() {
     inherited_resources("100 000 страниц, ресурсы у /Pages", &file_limits());
 }
 
-/// То же без кеша объектов (`cache_items: 0`): работа прогона та же. Узел `/Pages`
-/// с унаследованным прямым `/Resources` закреплён при открытии, `Page::read` его не
-/// разбирает заново (бриф S1-32, Р3; до S1-32 — 681,6 с, почти всё `doc.page`). Порог
-/// 30 с — грубый сторож бомбы, как у [`shared_separations`]; ожидается время рядом с
-/// вариантом с кешем.
+/// The same without the object cache (`cache_items: 0`): the work of the run is the same. The
+/// `/Pages` node with an inherited direct `/Resources` is pinned at open, `Page::read` does not
+/// parse it again (brief S1-32, R3; before S1-32 — 681.6 s, almost all of it `doc.page`). The
+/// threshold of 30 s is a coarse watchdog of the bomb, as in [`shared_separations`]; the time is
+/// expected to be close to the variant with the cache.
 #[test]
 #[ignore]
 fn hundred_thousand_pages_inherited_resources_uncached() {
@@ -280,16 +282,15 @@ fn hundred_thousand_pages_inherited_resources_uncached() {
     assert!(seconds <= 30.0, "{seconds}");
 }
 
-/// Элементов страницы с общими 10 000 Separation (бриф S1-31, Р7): страница 8, словарь
-/// потока 1, поддерево `<< /ColorSpace 3 0 R >>` 1 и объект 3 целиком, 140 000. В объекте
-/// 3 на каждое из 10 000 пространств: пара, 4 элемента массива, 5 пар функции, `/Domain`
-/// 2, `/C0` 1 и `/C1` 1 — 14. Было 240 014: узел `/Pages` с `/Kids` на 100 000 ссылок.
+/// Elements of a page with shared 10 000 Separation (brief S1-31, R7): page 8, stream dictionary 1,
+/// subtree `<< /ColorSpace 3 0 R >>` 1 and object 3 as a whole, 140 000. In object 3 for each of
+/// the 10 000 spaces: a pair, 4 array elements, 5 function pairs, `/Domain` 2, `/C0` 1 and `/C1` 1
+/// — 14. It was 240 014: the `/Pages` node with `/Kids` of 100 000 references.
 const SEPARATION_ITEMS: u64 = 8 + 1 + 1 + 10_000 * (1 + 4 + 5 + 2 + 1 + 1);
 
-/// `method/revision/shared_seps.py`: 100 000 страниц, общие ресурсы из 10 000
-/// Separation, `cs` на каждой; предел — элементы (16 × P). Сумма перед страницей k —
-/// (k − 1) × 140 010: 457 × 140 010 = 63 984 570 ≤ 64 000 000 < 458 × 140 010 =
-/// 64 124 580, поэтому `info.limit` — с 459-й.
+/// `method/revision/shared_seps.py`: 100 000 pages, shared resources of 10 000 Separation, `cs` on
+/// each; the limit — elements (16 × P). The sum before page k — (k − 1) × 140 010: 457 × 140 010 =
+/// 63 984 570 ≤ 64 000 000 < 458 × 140 010 = 64 124 580, hence `info.limit` — from the 459th.
 #[test]
 #[ignore]
 fn shared_separations() {
@@ -308,11 +309,11 @@ fn shared_separations() {
     assert_eq!(
         page_items(&bytes, &file_limits(), 100_000),
         [SEPARATION_ITEMS; 4],
-        "перепись и inks страниц 1 и 100 000"
+        "census and inks of pages 1 and 100,000"
     );
-    let (report, seconds) = timed("общие 10 000 Separation", &bytes);
+    let (report, seconds) = timed("shared 10,000 Separation", &bytes);
     let found = numbers(&report);
-    eprintln!("страницы: {found:?}");
+    eprintln!("pages: {found:?}");
     assert_eq!(
         found,
         [
@@ -330,13 +331,14 @@ fn shared_separations() {
     assert!(seconds <= 30.0, "{seconds}");
 }
 
-/// Элементов прямой страницы в `/Kids` со своим `/Resources <<>>` (бриф S1-31, Р7):
-/// поддерево словаря страницы — 5 пар и 4 элемента `/MediaBox`, 9 (`<<>>` внутри пуст);
-/// словарь потока — 1. Узел с 10 000 словарей страниц прогон не списывает (было 100 004).
+/// Elements of a direct page in `/Kids` with its own `/Resources <<>>` (brief S1-31, R7): the
+/// subtree of the page dictionary — 5 pairs and 4 elements of `/MediaBox`, 9 (`<<>>` inside is
+/// empty); the stream dictionary — 1. A node with 10 000 page dictionaries is not charged by the
+/// run (it was 100 004).
 const DIRECT_ITEMS: u64 = 9 + 1;
 
-/// 10 000 прямых словарей страниц в `/Kids` узла 2 (табл. 29 требует ссылки, модель
-/// принимает с `pdf.page_tree`): все страницы одной записью.
+/// 10 000 direct page dictionaries in `/Kids` of node 2 (Table 29 requires references, the model
+/// accepts them with `pdf.page_tree`): all pages as one record.
 #[test]
 #[ignore]
 fn ten_thousand_direct_pages() {
@@ -356,14 +358,14 @@ fn ten_thousand_direct_pages() {
     assert_eq!(
         page_items(&bytes, &file_limits(), 10_000),
         [DIRECT_ITEMS; 4],
-        "перепись и inks страниц 1 и 10 000"
+        "census and inks of pages 1 and 10,000"
     );
     let (report, _) = timed("10 000 прямых страниц в /Kids", &bytes);
     assert_eq!(numbers(&report), [(vec![[1, 10_000]], None)]);
 }
 
-/// Повторное ревью, п. 2: DeviceN на 100 000 имён, `/D cs`, затем `/F Do` × 10⁶ — подпись
-/// по адресу `Arc`, а не по байтам имён: `census` не дольше 2 × `inks`.
+/// Re-review, item 2: DeviceN of 100 000 names, `/D cs`, then `/F Do` × 10⁶ — the signature by the
+/// `Arc` address, not by the bytes of the names: `census` takes no longer than 2 × `inks`.
 #[test]
 #[ignore]
 fn devicen_names_repeated_form() {
@@ -395,19 +397,19 @@ fn devicen_names_repeated_form() {
     );
     let bytes = build(&objects, "");
     let doc =
-        Document::open(Bytes::from(bytes.clone()), &ifpdf_model::Limits::default()).expect("файл");
+        Document::open(Bytes::from(bytes.clone()), &ifpdf_model::Limits::default()).expect("file");
     let interpreter = Interpreter::new(&doc, Options::default())
-        .expect("слои")
+        .expect("layers")
         .value;
-    let page = doc.page(1).expect("страница").expect("страница");
+    let page = doc.page(1).expect("page").expect("page");
     let started = Instant::now();
     let inks = interpreter.inks(&page).expect("inks");
     let inks_seconds = started.elapsed().as_secs_f64();
     eprintln!(
-        "inks: {inks_seconds:.2} с, плашек {}",
+        "inks: {inks_seconds:.2} s, spot inks {}",
         inks.inks.spots.len()
     );
-    let (report, seconds) = timed("DeviceN 100 000 имён, Do × 10⁶", &bytes);
+    let (report, seconds) = timed("DeviceN 100,000 names, Do × 10⁶", &bytes);
     assert_eq!(report.data.inks.len(), 100_000);
     assert!(report.data.pages[0].error.is_none());
     assert!(
@@ -416,8 +418,8 @@ fn devicen_names_repeated_form() {
     );
 }
 
-/// `method/revision/numbers_bomb.py`: форма из 10⁷ чисел, 72 разных ключа повтора на
-/// странице, 16 таких страниц; предел — байты лексера (1 × P): с 13-й страницы.
+/// `method/revision/numbers_bomb.py`: a form of 10⁷ numbers, 72 distinct repeat keys on a page, 16
+/// such pages; the limit — lexer bytes (1 × P): from the 13th page.
 #[test]
 #[ignore]
 fn numbers_form_sixteen_pages() {
@@ -443,8 +445,8 @@ fn numbers_form_sixteen_pages() {
             &form,
         ),
     );
-    let (report, seconds) = timed("10⁷ чисел × 72 × 16", &build(&objects, ""));
-    eprintln!("время {seconds:.1} с; страницы {:?}", numbers(&report));
+    let (report, seconds) = timed("10⁷ numbers × 72 × 16", &build(&objects, ""));
+    eprintln!("time {seconds:.1} s; pages {:?}", numbers(&report));
     assert_eq!(
         numbers(&report),
         [
@@ -456,7 +458,7 @@ fn numbers_form_sixteen_pages() {
         .notes
         .iter()
         .find(|note| note.code == "info.limit")
-        .expect("заметка");
+        .expect("note");
     assert!(limit.text.contains("lexer bytes"), "{}", limit.text);
 }
 
@@ -483,7 +485,7 @@ fn ten_thousand_fonts() {
         format!("<</Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources <</Font <<{fonts}>>>>>>").into_bytes(),
     );
     objects.insert(4, stream("", &content));
-    let (report, _) = timed("10 000 шрифтов", &build(&objects, ""));
+    let (report, _) = timed("10 000 fonts", &build(&objects, ""));
     match &report.data.pages[0].error {
         None => assert_eq!(report.data.fonts.len(), 10_000),
         Some(error) => assert_eq!(error.code, "pdf.limit"),
@@ -515,7 +517,7 @@ fn info_hundred_thousand_keys() {
     }
 }
 
-/// Глубина форм сверх предела интерпретатора (1 024) — запись страницы `pdf.limit`.
+/// Form depth beyond the interpreter limit (1 024) — page record `pdf.limit`.
 #[test]
 fn forms_deeper_than_limit() {
     let depth = 1100;
@@ -549,22 +551,19 @@ fn forms_deeper_than_limit() {
         Bytes::from(build(&objects, "")),
         &ifpdf_model::Limits::default(),
     )
-    .expect("файл");
+    .expect("file");
     let report = info(&doc, &Limits::default()).expect("info");
-    let error = report.data.pages[0]
-        .error
-        .as_ref()
-        .expect("ошибка страницы");
+    let error = report.data.pages[0].error.as_ref().expect("page error");
     assert_eq!(error.code, "pdf.limit");
 }
 
-// ---- S1-42, В: XMP и профили output intent ----
+// ---- S1-42, V: XMP and output intent profiles ----
 
 const RDF_NS: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const MIB: usize = 1 << 20;
 
-/// Файл: одна страница, `/Metadata` — поток 5 (`dict`, `data`), output intents — объекты
-/// `intents` (номера с 100) и прочие `objects`.
+/// File: one page, `/Metadata` — stream 5 (`dict`, `data`), output intents — the objects `intents`
+/// (numbers from 100) and the other `objects`.
 fn pdfx_file(
     metadata: Option<(&str, &[u8])>,
     intents: &[Vec<u8>],
@@ -598,15 +597,15 @@ fn pdfx_file(
     build(&all, "")
 }
 
-/// Пакет XMP: `before` — внутри `x:xmpmeta` до `rdf:RDF`; у `rdf:Description` — атрибуты
-/// `attrs`, `GTS_PDFXVersion` и дочерние `body`.
+/// XMP packet: `before` — inside `x:xmpmeta` before `rdf:RDF`; `rdf:Description` has the attributes
+/// `attrs`, `GTS_PDFXVersion` and the child `body`.
 fn xmp_packet(before: &str, attrs: &str, body: &str) -> String {
     format!(
         r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">{before}<rdf:RDF xmlns:rdf="{RDF_NS}"><rdf:Description rdf:about="" xmlns:pdfxid="http://www.npes.org/pdfx/ns/id/"{attrs}><pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion>{body}</rdf:Description></rdf:RDF></x:xmpmeta>"#
     )
 }
 
-/// Бомба XMP: поток Flate (или без фильтра) с пакетом `text`; `(read, коды заметок XMP)`.
+/// XMP bomb: a Flate stream (or without a filter) with the packet `text`; `(read, XMP note codes)`.
 fn xmp_bomb(label: &str, text: &[u8], flate: bool, seconds: f64) -> (Report, Vec<String>) {
     let (dict, data) = if flate {
         (
@@ -617,12 +616,12 @@ fn xmp_bomb(label: &str, text: &[u8], flate: bool, seconds: f64) -> (Report, Vec
         ("/Type /Metadata /Subtype /XML", text.to_vec())
     };
     eprintln!(
-        "{label}: пакет {} байт, поток {} байт",
+        "{label}: package {} bytes, stream {} bytes",
         text.len(),
         data.len()
     );
     let (report, spent) = timed(label, &pdfx_file(Some((dict, &data)), &[], BTreeMap::new()));
-    assert!(spent < seconds, "{label}: {spent:.2} с ≥ {seconds} с");
+    assert!(spent < seconds, "{label}: {spent:.2} s ≥ {seconds} s");
     let codes = report
         .notes
         .iter()
@@ -632,7 +631,7 @@ fn xmp_bomb(label: &str, text: &[u8], flate: bool, seconds: f64) -> (Report, Vec
     (report, codes)
 }
 
-/// Предпроверка или предел узлов: `info.limit`, пакет не прочитан.
+/// Pre-check or node limit: `info.limit`, the packet is not read.
 fn limited(label: &str, text: &[u8], flate: bool) {
     let (report, codes) = xmp_bomb(label, text, flate, 1.0);
     assert!(!report.data.metadata.read, "{label}");
@@ -647,7 +646,7 @@ fn xmp_over_budget() {
     assert_eq!(text.len(), 16 * MIB + 1);
     let (report, codes) = xmp_bomb("xmp_over_budget", text.as_bytes(), true, 1.0);
     assert!(!report.data.metadata.read);
-    assert_eq!(codes, ["pdf.limit"], "код ядра бюджета");
+    assert_eq!(codes, ["pdf.limit"], "budget core code");
 }
 
 #[test]
@@ -686,7 +685,7 @@ fn xmp_long_namespace_uri() {
     );
 }
 
-/// Предпроверка `info.limit` с текстом заметки `part`.
+/// Pre-check `info.limit` with the note text `part`.
 fn limited_by(label: &str, text: &[u8], flate: bool, part: &str) {
     let (report, codes) = xmp_bomb(label, text, flate, 1.0);
     assert!(!report.data.metadata.read, "{label}");
@@ -698,8 +697,8 @@ fn limited_by(label: &str, text: &[u8], flate: bool, part: &str) {
     );
 }
 
-/// Сканер тега без опоры на `XMP_EQ`: 65 000 атрибутов (`=` в пределе) за комментарием
-/// `<!-- > <a " -->`; без пропуска комментария до `-->` — квадратичная проверка повторов.
+/// Tag scanner without relying on `XMP_EQ`: 65 000 attributes (`=` at the limit) behind a comment
+/// `<!-- > <a " -->`; without skipping the comment up to `-->` — a quadratic check of repeats.
 #[test]
 #[ignore]
 fn xmp_attributes_behind_comment_within_eq() {
@@ -713,7 +712,7 @@ fn xmp_attributes_behind_comment_within_eq() {
     );
 }
 
-/// `XMP_NS_LEN` без опоры на `XMP_EQ`: URI 8 МиБ и 250 × 256 префиксных атрибутов.
+/// `XMP_NS_LEN` without relying on `XMP_EQ`: a URI of 8 MiB and 250 × 256 prefixed attributes.
 #[test]
 #[ignore]
 fn xmp_long_namespace_uri_within_eq() {
@@ -761,9 +760,9 @@ fn xmp_nodes_limit() {
     limited("xmp_nodes_limit", text.as_bytes(), true);
 }
 
-/// На пределах предпроверки: 250 вложенных элементов со своим объявлением (URI — у
-/// `XMP_NS_LEN`), внутри — 255 элементов по 256 префиксных атрибутов и `<b></b>`, пока
-/// `<` не у предела.
+/// At the pre-check limits: 250 nested elements with their own declaration (the URI — at
+/// `XMP_NS_LEN`), inside — 255 elements of 256 prefixed attributes each and `<b></b>`, until `<`
+/// reaches the limit.
 #[test]
 #[ignore]
 fn xmp_at_limits() {
@@ -794,9 +793,9 @@ fn xmp_at_limits() {
     );
 }
 
-/// Поиск префикса в `roxmltree` — проход по пространствам в области видимости на каждый
-/// элемент (ревью диффа S1-42, М2): 250 объявлений на `rdf:Description` и 1 048 512
-/// элементов с префиксом, который ищется последним; `<` и `xmlns` — у пределов.
+/// The prefix lookup in `roxmltree` is a pass over the spaces in scope for every element (diff
+/// review S1-42, M2): 250 declarations on `rdf:Description` and 1 048 512 elements with a prefix
+/// that is looked up last; `<` and `xmlns` — at the limits.
 #[test]
 #[ignore]
 fn xmp_prefix_lookup_at_limits() {
@@ -847,8 +846,8 @@ fn xmp_billion_laughs() {
     assert_eq!(codes, ["info.value"]);
 }
 
-/// Поток zlib из `1 + 258 · matches` нулей: литерал 0 и повторы длины 258 на расстоянии 1
-/// фиксированными кодами Хаффмана (RFC 1951, §3.2.6), adler32 (RFC 1950).
+/// A zlib stream of `1 + 258 · matches` zeros: the literal 0 and repeats of length 258 at distance
+/// 1 with fixed Huffman codes (RFC 1951, §3.2.6), adler32 (RFC 1950).
 fn zlib_zeros(matches: usize) -> (Vec<u8>, u64) {
     struct Bits {
         out: Vec<u8>,
@@ -865,7 +864,7 @@ fn zlib_zeros(matches: usize) -> (Vec<u8>, u64) {
                 self.count -= 8;
             }
         }
-        /// Код Хаффмана — старшим битом вперёд.
+        /// Huffman code — most significant bit first.
         fn code(&mut self, code: u64, width: u32) {
             let mut reversed = 0;
             for bit in 0..width {
@@ -896,7 +895,7 @@ fn zlib_zeros(matches: usize) -> (Vec<u8>, u64) {
     (bits.out, total)
 }
 
-/// Output intent с профилем-объектом `profile`.
+/// Output intent with the profile object `profile`.
 fn oi(profile: u32) -> Vec<u8> {
     format!(
         "<</Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier (Custom) /DestOutputProfile {profile} 0 R>>"
@@ -904,16 +903,17 @@ fn oi(profile: u32) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Бомба профилей: `count` intent, у каждого свой объект с 1000 с потоком `/N 4` и `data`.
+/// Profile bomb: `count` intents, each with its own object from 1000 with a stream `/N 4` and
+/// `data`.
 fn profiles_bomb(label: &str, count: usize, filter: &str, data: &[u8], seconds: f64) -> Report {
     let intents: Vec<Vec<u8>> = (0..count).map(|index| oi(1000 + index as u32)).collect();
     let objects = (0..count)
         .map(|index| (1000 + index as u32, stream(&format!("/N 4{filter}"), data)))
         .collect();
     let bytes = pdfx_file(None, &intents, objects);
-    eprintln!("{label}: файл {} байт", bytes.len());
+    eprintln!("{label}: file {} bytes", bytes.len());
     let (report, spent) = timed(label, &bytes);
-    assert!(spent < seconds, "{label}: {spent:.2} с ≥ {seconds} с");
+    assert!(spent < seconds, "{label}: {spent:.2} s ≥ {seconds} s");
     report
 }
 
@@ -958,7 +958,7 @@ fn sixteen_whole_profiles() {
         10.0,
     );
     for intent in &report.data.output_intents {
-        let found = intent.profile.as_ref().expect("профиль");
+        let found = intent.profile.as_ref().expect("profile");
         assert_eq!(found.bytes, 64 * MIB as u64);
         assert_eq!(found.version.as_deref(), Some("4.4.0"));
         assert_eq!(found.description.as_deref(), Some("Bomb v4"));
@@ -966,16 +966,17 @@ fn sixteen_whole_profiles() {
     assert_eq!(intent_codes(&report), Vec::<String>::new());
 }
 
-/// Профиль 64 МиБ, у которого строка описания — весь профиль: v2 `desc` из байтов 0xFF и
-/// v4 `mluc` из непарных суррогатов 0xD800 (каждый — U+FFFD, 3 байта UTF-8). Описание
-/// собирается не длиннее `TEXT + 1` знаков (ревью диффа S1-42, Ж1): пик выделенного за
-/// `info` — один профиль и постоянная C = 16 МиБ (A7 брифа S1-16), а не строка втрое
-/// длиннее профиля.
+/// A 64 MiB profile whose description string is the whole profile: v2 `desc` of 0xFF bytes and v4
+/// `mluc` of unpaired surrogates 0xD800 (each — U+FFFD, 3 UTF-8 bytes). The description is built no
+/// longer than `TEXT + 1` characters (diff review S1-42, Zh1): the peak allocated during `info` —
+/// one profile and the constant C = 16 MiB (A7 of brief S1-16), not a string three times longer
+/// than the profile.
 #[test]
 #[ignore]
 fn profile_description_whole_profile() {
     let size = 64 * MIB;
-    // Тег описания — с байта 144 до конца; длина записи таблицы тегов — байты 140–143.
+    // Description tag — from byte 144 to the end; the length of the tag table entry — bytes
+    // 140–143.
     let whole = |mut profile: Vec<u8>, tag: usize| {
         profile[0..4].copy_from_slice(&(size as u32).to_be_bytes());
         profile[140..144].copy_from_slice(&((size - tag) as u32).to_be_bytes());
@@ -1009,12 +1010,12 @@ fn profile_description_whole_profile() {
         (1001, stream("/N 4 /Filter /FlateDecode", &v4)),
     ]);
     let bytes = pdfx_file(None, &[oi(1000), oi(1001)], objects);
-    eprintln!("{label}: файл {} байт", bytes.len());
+    eprintln!("{label}: file {} bytes", bytes.len());
     let (report, spent) = timed(label, &bytes);
-    assert!(spent < 2.0, "{label}: {spent:.2} с ≥ 2 с");
+    assert!(spent < 2.0, "{label}: {spent:.2} s ≥ 2 s");
     let cut = "\u{FFFD}".repeat(1024);
     for intent in &report.data.output_intents {
-        let found = intent.profile.as_ref().expect("профиль");
+        let found = intent.profile.as_ref().expect("profile");
         assert_eq!(found.bytes, size as u64);
         assert_eq!(found.description.as_deref(), Some(cut.as_str()));
     }
@@ -1022,7 +1023,7 @@ fn profile_description_whole_profile() {
     let peak = INFO_PEAK.with(Cell::get);
     assert!(
         peak <= size + 16 * MIB,
-        "{label}: выделено на пике {peak} байт > профиль + 16 МиБ"
+        "{label}: allocated at the peak {peak} bytes > profile + 16 MiB"
     );
 }
 
@@ -1060,7 +1061,7 @@ fn profile_tag_count_max() {
     let found = report.data.output_intents[0]
         .profile
         .as_ref()
-        .expect("профиль");
+        .expect("profile");
     assert_eq!(found.description, None);
     assert_eq!(intent_codes(&report), ["info.value"]);
 }
@@ -1075,13 +1076,13 @@ fn mluc_record_count_max() {
     let found = report.data.output_intents[0]
         .profile
         .as_ref()
-        .expect("профиль");
+        .expect("profile");
     assert_eq!(found.description.as_deref(), Some("first"));
 }
 
-/// Бомба подписей определений (ревью безопасности S1-43, посадка 1): функция Separation
-/// ссылается на цепочку из 20 массивов, в каждом 1 000 ссылок на следующий; лист —
-/// строка 64 КБ. Подпись ссылки — 32 байта: запись линейна по объектам, а не 1000^глубины.
+/// Bomb of definition signatures (security review S1-43, part 1): the Separation function refers to
+/// a chain of 20 arrays, each with 1 000 references to the next; the leaf is a 64 KB string. The
+/// signature of a reference — 32 bytes: the record is linear in objects, not 1000^depth.
 #[test]
 #[ignore]
 fn definition_signature_dag() {
@@ -1102,19 +1103,19 @@ fn definition_signature_dag() {
     }
     objects.insert(30, format!("({})", "a".repeat(64 << 10)).into_bytes());
     let bytes = build(&objects, "");
-    let (report, seconds) = timed("DAG подписей определения", &bytes);
+    let (report, seconds) = timed("DAG of definition signatures", &bytes);
     let ink = report
         .data
         .inks
         .iter()
         .find(|ink| ink.name == "S")
-        .expect("краска S");
+        .expect("ink S");
     assert_eq!(ink.definitions.len(), 1);
     assert!(seconds <= 5.0, "{seconds}");
 }
 
-/// Ревью диффа S1-43 посадки 1, С2 (тяжёлая, release): 15·10⁶ раз `/DeviceRGB cs` на
-/// странице, Flate (до правки — 5,44 ГБ пика: каждое пространство держалось в `set`).
+/// Diff review S1-43 of part 1, S2 (heavy, release): 15·10⁶ times `/DeviceRGB cs` on a page, Flate
+/// (before the fix — 5.44 GB peak: every space was kept in `set`).
 #[test]
 #[ignore]
 fn device_cs_15m() {

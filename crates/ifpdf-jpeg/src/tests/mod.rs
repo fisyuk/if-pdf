@@ -1,5 +1,5 @@
-//! Модульные тесты `ifpdf-jpeg` (бриф S1-23, A3, A5–A8). Входы синтетические,
-//! их строит тест; эталон — `cjpeg`/`djpeg` Homebrew 3.2.1 (только macOS).
+//! Unit tests of `ifpdf-jpeg` (brief S1-23, A3, A5–A8). The inputs are synthetic, built by the
+//! test; the reference is Homebrew 3.2.1 `cjpeg`/`djpeg` (macOS only).
 
 mod golden;
 mod homebrew;
@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::{EncodeOptions, Image, Pixels, Subsampling};
 
-/// Генератор xorshift64 с зерном в тесте.
+/// An xorshift64 generator with a seed in the test.
 pub(crate) struct XorShift(pub u64);
 
 impl XorShift {
@@ -32,7 +32,7 @@ impl XorShift {
     }
 }
 
-/// Синтетическое изображение.
+/// A synthetic image.
 pub(crate) struct Img {
     pub name: String,
     pub width: u32,
@@ -63,7 +63,7 @@ fn components(pixels: Pixels) -> usize {
     }
 }
 
-/// Значение канала `c` в точке (x, y) по образцу.
+/// The value of channel `c` at the point (x, y) by pattern.
 fn sample(pattern: &str, x: u32, y: u32, c: usize, w: u32, h: u32, rng: &mut XorShift) -> u8 {
     let gx = (x * 255) / (w - 1).max(1);
     let gy = (y * 255) / (h - 1).max(1);
@@ -85,8 +85,8 @@ fn sample(pattern: &str, x: u32, y: u32, c: usize, w: u32, h: u32, rng: &mut Xor
     }
 }
 
-/// Все синтетические изображения раскладки: 4 образца × 3 размера. У CMYK
-/// канал K держится в 230…255 (бриф, A5).
+/// All synthetic images of a layout: 4 patterns × 3 sizes. For CMYK the K channel is held in
+/// 230…255 (brief, A5).
 pub(crate) fn images(pixels: Pixels) -> Vec<Img> {
     let n = components(pixels);
     let mut out = Vec::new();
@@ -118,24 +118,24 @@ pub(crate) fn images(pixels: Pixels) -> Vec<Img> {
     out
 }
 
-/// PGM (серый) или PPM (RGB) для `cjpeg`.
+/// PGM (gray) or PPM (RGB) for `cjpeg`.
 pub(crate) fn pnm(img: &Img) -> Vec<u8> {
     let magic = match img.pixels {
         Pixels::Gray => "P5",
         Pixels::Rgb => "P6",
-        Pixels::Cmyk => panic!("у PNM нет CMYK"),
+        Pixels::Cmyk => panic!("PNM has no CMYK"),
     };
     let mut out = format!("{magic}\n{} {}\n255\n", img.width, img.height).into_bytes();
     out.extend_from_slice(&img.data);
     out
 }
 
-/// Тело PGM/PPM: (ширина, высота, компоненты, байты).
+/// The PGM/PPM body: (width, height, components, bytes).
 pub(crate) fn pnm_body(bytes: &[u8]) -> (u32, u32, usize, Vec<u8>) {
     let channels = match bytes.get(..2) {
         Some(b"P5") => 1,
         Some(b"P6") => 3,
-        other => panic!("не PNM: {other:?}"),
+        other => panic!("not PNM: {other:?}"),
     };
     let mut pos = 2;
     let mut fields = Vec::new();
@@ -167,7 +167,7 @@ pub(crate) fn options(quality: u8, subsampling: Subsampling) -> EncodeOptions {
     }
 }
 
-/// Аргумент `-sample` у `cjpeg` для выборки фасада.
+/// The `-sample` argument of `cjpeg` for a facade sampling.
 pub(crate) fn sample_arg(subsampling: Subsampling) -> &'static str {
     match subsampling {
         Subsampling::S444 => "1x1",
@@ -176,8 +176,7 @@ pub(crate) fn sample_arg(subsampling: Subsampling) -> &'static str {
     }
 }
 
-/// `cjpeg` и `djpeg` Homebrew 3.2.1 с временной папкой
-/// `temp_dir()/pdfe-jpeg-<тест>-<pid>`.
+/// Homebrew 3.2.1 `cjpeg` and `djpeg` with a temporary folder `temp_dir()/pdfe-jpeg-<test>-<pid>`.
 pub(crate) struct Tools {
     dir: PathBuf,
     counter: AtomicUsize,
@@ -191,7 +190,7 @@ impl Tools {
             let out = Command::new(Path::new(BIN).join(tool))
                 .arg("-version")
                 .output()
-                .unwrap_or_else(|e| panic!("{BIN}/{tool}: {e} — нет jpeg-turbo Homebrew"));
+                .unwrap_or_else(|e| panic!("{BIN}/{tool}: {e} — no Homebrew jpeg-turbo"));
             let text = String::from_utf8_lossy(&out.stderr).into_owned()
                 + &String::from_utf8_lossy(&out.stdout);
             assert!(text.contains("version 3.2.1"), "{tool} -version: {text}");
@@ -232,12 +231,12 @@ impl Tools {
         bytes
     }
 
-    /// `cjpeg <args>` от PGM/PPM.
+    /// `cjpeg <args>` from PGM/PPM.
     pub fn cjpeg(&self, input: &[u8], args: &[&str]) -> Vec<u8> {
         self.run("cjpeg", args, input, "pnm", "jpg")
     }
 
-    /// `djpeg` (PNM) от JPEG.
+    /// `djpeg` (PNM) from JPEG.
     pub fn djpeg(&self, jpeg: &[u8]) -> Vec<u8> {
         self.run("djpeg", &["-pnm"], jpeg, "jpg", "pnm")
     }
@@ -258,7 +257,7 @@ fn library_reports_upstream() {
     assert_eq!((lib.name, lib.version), ("jpeg-turbo", "3.2.1"));
 }
 
-/// Серый всегда 1×1: `encode(gray, S420)` = `encode(gray, S444)` (Р7).
+/// Gray is always 1×1: `encode(gray, S420)` = `encode(gray, S444)` (R7).
 #[test]
 fn gray_ignores_subsampling() {
     for img in images(Pixels::Gray) {
@@ -268,8 +267,8 @@ fn gray_ignores_subsampling() {
     }
 }
 
-/// Плотность JFIF: единицы 1, плотности 300 и 300 по раскладке APP0 JFIF
-/// (ITU-T T.871: идентификатор 5 байт, версия 2, единицы 1, X 2, Y 2).
+/// The JFIF density: units 1, densities 300 and 300 by the APP0 JFIF layout (ITU-T T.871:
+/// identifier 5 bytes, version 2, units 1, X 2, Y 2).
 #[test]
 fn dpi_goes_to_jfif() {
     for pixels in [Pixels::Gray, Pixels::Rgb] {
@@ -282,10 +281,10 @@ fn dpi_goes_to_jfif() {
         assert_eq!(
             &jpeg[..4],
             &[0xFF, 0xD8, 0xFF, 0xE0],
-            "{pixels:?}: SOI и APP0"
+            "{pixels:?}: SOI and APP0"
         );
         assert_eq!(&jpeg[6..11], b"JFIF\0", "{pixels:?}");
-        assert_eq!(jpeg[13], 1, "{pixels:?}: единицы — точки на дюйм");
+        assert_eq!(jpeg[13], 1, "{pixels:?}: units are dots per inch");
         assert_eq!(
             u16::from_be_bytes([jpeg[14], jpeg[15]]),
             300,
@@ -297,7 +296,7 @@ fn dpi_goes_to_jfif() {
             "{pixels:?}: Y"
         );
         let plain = crate::encode(&img.image(), &EncodeOptions::default()).unwrap();
-        assert_eq!(plain[13], 0, "{pixels:?}: без dpi — без единиц");
+        assert_eq!(plain[13], 0, "{pixels:?}: without dpi — without units");
     }
     let cmyk = &images(Pixels::Cmyk)[0];
     let opts = EncodeOptions {
@@ -308,9 +307,9 @@ fn dpi_goes_to_jfif() {
     assert_eq!(err.kind, crate::ErrorKind::Usage, "{err}");
 }
 
-/// Сжатие строками (бриф S1-36, Р5, A8): [`crate::Encoder`] при любой нарезке строк даёт те
-/// же байты, что [`crate::encode`] на всём изображении, — серый, RGB, CMYK, три выборки,
-/// с плотностью и без, YCC и без.
+/// Row-by-row compression (brief S1-36, R5, A8): [`crate::Encoder`] with any slicing of rows gives
+/// the same bytes as [`crate::encode`] on the whole image: gray, RGB, CMYK, three samplings, with
+/// and without density, YCC and without.
 #[test]
 fn rows_encoder_is_encode() {
     for pixels in [Pixels::Gray, Pixels::Rgb, Pixels::Cmyk] {
@@ -343,15 +342,15 @@ fn rows_encoder_is_encode() {
                     }
                     enc.finish().unwrap();
                     out.extend_from_slice(enc.output());
-                    assert_eq!(out, whole, "{} {pixels:?} {options:?} по {rows}", img.name);
+                    assert_eq!(out, whole, "{} {pixels:?} {options:?} by {rows}", img.name);
                 }
             }
         }
     }
 }
 
-/// Неверные вызовы сжатия строками — `Usage`, без паники: лишние строки, неполная строка,
-/// конец раньше последней строки.
+/// Wrong calls of row-by-row compression give `Usage`, without a panic: extra rows, an incomplete
+/// row, an end before the last row.
 #[test]
 fn rows_encoder_usage() {
     let options = EncodeOptions::default();

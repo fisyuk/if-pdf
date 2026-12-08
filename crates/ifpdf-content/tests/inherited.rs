@@ -1,6 +1,6 @@
-//! S1-22, П2: имя, которого нет в `/Resources` потока. Значение маски у нас и у gs
-//! (маска плашек не даёт, поэтому — пиксели), счёт шагов поиска в операторы и память
-//! промахов. Бомбы `#[ignore]`:
+//! S1-22, P2: a name that is not in the `/Resources` of the stream. The mask value in ours and in
+//! gs (the mask gives no spot colourants, so pixels), the count of lookup steps into operators and
+//! the memory of misses. The bombs are `#[ignore]`:
 //! `cargo test --release -p ifpdf-content --test inherited -- --ignored --nocapture`.
 mod common;
 
@@ -11,12 +11,12 @@ use common::*;
 use ifpdf_content::{Interpreter, Options, Outcome};
 use ifpdf_model::{Error, ErrorKind, ObjId};
 
-/// Тела `/Fw` (бриф S1-22, П2): у страницы — белое на четверти ширины, у вызывающего —
-/// на трёх четвертях; площади разные, и сумма пластины Black их различает.
+/// The `/Fw` bodies (brief S1-22, P2): the page has white on a quarter of the width, the caller on
+/// three quarters; the areas differ, and the sum of the Black plate tells them apart.
 const PAGE_FW: &[u8] = b"1 g 0 0 25 100 re f";
 const CALLER_FW: &[u8] = b"1 g 0 0 75 100 re f";
 
-/// Объекты потоков, чьи операторы исполнены внутри областей мягкой маски.
+/// The stream objects whose operators were executed inside soft mask regions.
 fn streams_in_masks(sink: &Recorder) -> Vec<ObjId> {
     let mut depth = 0usize;
     let mut found = Vec::new();
@@ -31,27 +31,27 @@ fn streams_in_masks(sink: &Recorder) -> Vec<ObjId> {
     found
 }
 
-/// Прогон первой страницы; `gs_rule` — форма без своих `/Resources` по правилу gs
-/// (посадка Ц6 S1-50).
+/// A run of the first page; `gs_rule`: a form without its own `/Resources` by the gs rule (part Ts6
+/// of S1-50).
 fn run_rule(bytes: &[u8], gs_rule: bool) -> Recorder {
     let doc = open(bytes);
     let mut interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
     interpreter.set_form_resources_gs(gs_rule);
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let mut sink = Recorder::default();
-    interpreter.run(&page, &mut sink).expect("прогон");
+    interpreter.run(&page, &mut sink).expect("run");
     sink
 }
 
-/// Значение у нас: внутри области маски исполнены операторы потока той `/Fw`, которую
-/// находит gs (с правилом gs, посадка Ц6 S1-50), и ни одного оператора другой; по
-/// стандарту у строк [`cases::FORM_RESOURCES_ROWS`] — `/Fw` страницы.
+/// The value in ours: inside the mask region the operators of the stream of the `/Fw` that gs finds
+/// were executed (with the gs rule, part Ts6 of S1-50), and none of the other; by the standard for
+/// the rows of [`cases::FORM_RESOURCES_ROWS`] it is the `/Fw` of the page.
 #[test]
 fn mask_takes_the_value_gs_takes() {
     let rows = cases::mask_rows(PAGE_FW, CALLER_FW);
-    eprintln!("mask_takes_the_value_gs_takes: строк {}", rows.len());
+    eprintln!("mask_takes_the_value_gs_takes: rows {}", rows.len());
     let mut failed = Vec::new();
     for gs_rule in [true, false] {
         for (case, _, fw) in &rows {
@@ -74,8 +74,8 @@ fn mask_takes_the_value_gs_takes() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
-/// Контроль: тот же файл, где `/Fw` объекта `object` лежит в своих ресурсах группы и
-/// группа рисует её сама.
+/// The control: the same file, where the `/Fw` of the object `object` lies in the own resources of
+/// the group and the group draws it itself.
 fn control(page: &Page, object: u32) -> Vec<u8> {
     let resources = format!("<</XObject <</Fw {object} 0 R>>>>");
     page.clone()
@@ -86,15 +86,16 @@ fn control(page: &Page, object: u32) -> Vec<u8> {
         .bytes()
 }
 
-/// Краска пластины Black свежего `gs tiffsep`.
+/// The ink amount of the Black plate of a fresh `gs tiffsep`.
 fn black(pdf: &[u8], temp: &Temp, name: &str) -> u64 {
     let gs = tiffsep(pdf, &temp.0, name);
-    assert_eq!(gs.code, 0, "{name}: код gs {}, {:?}", gs.code, gs.messages);
+    assert_eq!(gs.code, 0, "{name}: gs code {}, {:?}", gs.code, gs.messages);
     plate_ink(&temp.0.join(format!("{name}-p1(Black).tif")))
 }
 
-/// Значение у gs — отношение «вариант = контроль»: сумма пластины Black варианта равна
-/// сумме контроля с ожидаемой `/Fw` и не равна сумме контроля с другой.
+/// The value in gs is the relation 'variant = control': the sum of the Black plate of the variant
+/// equals the sum of the control with the expected `/Fw` and is not equal to the sum of the control
+/// with the other.
 #[test]
 fn gs_takes_the_expected_mask() {
     if !gs_ready("gs_takes_the_expected_mask") {
@@ -102,7 +103,7 @@ fn gs_takes_the_expected_mask() {
     }
     let temp = Temp::new("inherited");
     let rows = cases::mask_rows(PAGE_FW, CALLER_FW);
-    eprintln!("gs_takes_the_expected_mask: строк {}", rows.len());
+    eprintln!("gs_takes_the_expected_mask: rows {}", rows.len());
     let mut failed = Vec::new();
     for (case, page, fw) in &rows {
         let variant = black(&case.bytes, &temp, case.name);
@@ -117,7 +118,7 @@ fn gs_takes_the_expected_mask() {
             &format!("{}-other", case.name),
         );
         eprintln!(
-            "{}: Black — вариант {variant}, контроль {expected}, другая {other}",
+            "{}: Black — variant {variant}, control {expected}, the other {other}",
             case.name
         );
         if variant != expected || variant == other {
@@ -131,9 +132,9 @@ fn gs_takes_the_expected_mask() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
-// ---- повтор в `inks` ----
+// ---- a repeat in `inks` ----
 
-/// `/ColorSpace <</CSA …>>` с плашкой `name`.
+/// `/ColorSpace <</CSA …>>` with the spot colourant `name`.
 fn spot_space(name: &str, c1: &str) -> String {
     format!(
         "/ColorSpace <</CSA {}>>",
@@ -141,8 +142,8 @@ fn spot_space(name: &str, c1: &str) -> String {
     )
 }
 
-/// Я8 (`measure.py`, `P8a`): одна ячейка `<<>>`, `scn` на странице без имени, рисование
-/// в G1 (B) и G2 (C).
+/// Ya8 (`measure.py`, `P8a`): one cell `<<>>`, `scn` on the page without a name, drawing in G1 (B)
+/// and G2 (C).
 fn cell_twice() -> Vec<u8> {
     let cell = stream(
         b"/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources <<>>",
@@ -172,7 +173,8 @@ fn cell_twice() -> Vec<u8> {
     .bytes()
 }
 
-/// Глиф `<<>>` показан в форме X без имени; X зовут G1 (B) и G2 (C), у страницы имени нет.
+/// A glyph `<<>>` shown in the form X without a name; X is called by G1 (B) and G2 (C), the page
+/// has no name.
 fn glyph_through_form() -> Vec<u8> {
     let font = b"<</Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs <</g 15 0 R>> /Encoding <</Type /Encoding /Differences [65 /g]>> /FirstChar 65 /LastChar 65 /Widths [1000] /Resources <<>>>>";
     let caller = |spot: &str, c1: &str| {
@@ -201,9 +203,9 @@ fn glyph_through_form() -> Vec<u8> {
         .bytes()
 }
 
-/// Правка 4 через кадры ячейки и глифа (ревью диффа, п. 1): ключ ячейки идёт в `never`,
-/// признак проходит через кадр глифа к форме — `inks` = `run`; страница отказывает (Г).
-/// Отношение двух путей к одному ответу, gs не нужен.
+/// Change 4 through the frames of a cell and a glyph (diff review, item 1): the cell key goes to
+/// `never`, the feature passes through the glyph frame to the form: `inks` = `run`; the page
+/// refuses (G). A relation of two paths to one answer, gs is not needed.
 #[test]
 fn repeats_through_cell_and_glyph_keep_inks_equal_to_run() {
     for (name, bytes) in [
@@ -216,16 +218,16 @@ fn repeats_through_cell_and_glyph_keep_inks_equal_to_run() {
         assert_eq!(
             spots(&run),
             ["SpotB", "SpotC"],
-            "{name}: краски run по кадру на момент исполнения"
+            "{name}: the run colourants by the frame at the moment of execution"
         );
         assert_eq!(skipped.inks, run.inks, "{name}");
     }
 }
 
-// ---- операторы и память ----
+// ---- operators and memory ----
 
-/// Цепочка «страница → `k` форм со своими ресурсами → ячейка P1 → ячейка P2 `<<>>`»;
-/// P2 просит `n` отсутствующих имён.
+/// The chain 'page → `k` forms with their own resources → the cell P1 → the cell P2 `<<>>`'; P2
+/// asks for `n` missing names.
 fn chain_to_cell(k: usize, n: usize) -> Vec<u8> {
     let mut page = Page::new(b"/F0 Do", b"<</XObject <</F0 100 0 R>>>>");
     for index in 0..k {
@@ -268,14 +270,15 @@ fn chain_to_cell(k: usize, n: usize) -> Vec<u8> {
     .bytes()
 }
 
-/// Р3: каждый шаг поиска сверх своих ресурсов — оператор, и с повтором контекста. На
-/// имя: шаг страницы у P2, кадр P1, шаг страницы за P1, `k` кадров форм, кадр страницы.
+/// R3: every lookup step beyond its own resources is an operator, with a context repeat too. Per
+/// name: the page step at P2, the frame P1, the page step behind P1, `k` form frames, the page
+/// frame.
 #[test]
 fn every_search_step_counts_as_operator() {
     for (k, n) in [(1, 1), (3, 10), (5, 7)] {
         let (outcome, sink) = run(&chain_to_cell(k, n));
-        // Свои операторы по потокам: `Do` страницы и `k − 1` форм; у последней формы и
-        // у P1 — `cs`, `scn`, `re`, `f`; у P2 — `n` пропущенных `cs`.
+        // Own operators by streams: the `Do` of the page and `k − 1` forms; the last form and P1
+        // have `cs`, `scn`, `re`, `f`; P2 has `n` skipped `cs`.
         let own = (1 + (k - 1) + 4 + 4 + n) as u64;
         let walked = (n * (k + 4)) as u64;
         assert_eq!(
@@ -284,18 +287,18 @@ fn every_search_step_counts_as_operator() {
             "k={k} n={n}: {:?}",
             outcome.spent
         );
-        // Пропущенный оператор события `Operator` не даёт.
+        // A skipped operator gives no `Operator` event.
         assert_eq!(
             outcome.spent.operators - sink.operators,
             (n * (k + 5)) as u64,
-            "k={k} n={n}: {:?}, событий {}",
+            "k={k} n={n}: {:?}, events {}",
             outcome.spent,
             sink.operators
         );
     }
 }
 
-/// Глиф Type 3 `<<>>` просит `count` разных отсутствующих имён.
+/// A Type 3 glyph `<<>>` asks for `count` different missing names.
 fn glyph_missing(count: usize) -> Vec<u8> {
     let names: String = (0..count).map(|name| format!("/N{name} cs ")).collect();
     let font = b"<</Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs <</g 15 0 R>> /Encoding <</Type /Encoding /Differences [65 /g]>> /FirstChar 65 /LastChar 65 /Widths [1000] /Resources <<>>>>";
@@ -311,8 +314,8 @@ fn glyph_missing(count: usize) -> Vec<u8> {
     .bytes()
 }
 
-/// Р3: промахи шагов страницы и вызывающих не запоминаются — удержанное не растёт с
-/// числом разных отсутствующих имён.
+/// R3: the misses of the page steps and of the callers are not remembered: what is held does not
+/// grow with the number of different missing names.
 #[test]
 fn page_step_misses_are_not_remembered() {
     let (few, _) = run(&glyph_missing(10));
@@ -320,15 +323,13 @@ fn page_step_misses_are_not_remembered() {
     assert_eq!(few.spent.held, many.spent.held);
 }
 
-// ---- бомбы ----
+// ---- bombs ----
 
-/// `run` и `inks` первой страницы со временем каждого.
+/// `run` and `inks` of the first page with the time of each.
 fn timed(bytes: &[u8], options: Options) -> [(Result<Outcome, Error>, Duration); 2] {
     let doc = open(bytes);
-    let interpreter = Interpreter::new(&doc, options)
-        .expect("интерпретатор")
-        .value;
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let interpreter = Interpreter::new(&doc, options).expect("interpreter").value;
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let start = Instant::now();
     let run = interpreter.run(&page, &mut ifpdf_content::NoSink);
     let run_time = start.elapsed();
@@ -337,8 +338,8 @@ fn timed(bytes: &[u8], options: Options) -> [(Result<Outcome, Error>, Duration);
     [(run, run_time), (inks, start.elapsed())]
 }
 
-/// Цепочка из `length` форм, у предпоследней `/CSA`, последняя `<<>>` делает `/CSA cs`
-/// `searches` раз; содержимое последней сжато Flate.
+/// A chain of `length` forms, the last but one has `/CSA`, the last `<<>>` does `/CSA cs`
+/// `searches` times; the content of the last is Flate-compressed.
 fn deep_chain(length: u32, searches: usize) -> Vec<u8> {
     let mut page = Page::new(b"/F Do", b"<</XObject <</F 100 0 R>>>>");
     for index in 0..length - 1 {
@@ -361,15 +362,16 @@ fn deep_chain(length: u32, searches: usize) -> Vec<u8> {
     page.obj(100 + length - 1, &last).bytes()
 }
 
-/// Глубина цепочки бомбы (откат 6 П3: обход кадров до страницы на каждом поиске).
-/// Проход по кадру дешевле находки в сотни раз, и отношение «откат / правка» от числа
-/// находок не зависит, только от глубины: при 1 000 формах откат добавлял к 0,5 с лишь
-/// 0,14 с, при 10 000 — 6,4 с, при 30 000 — 22 с против 0,8 с (release, `result.md`).
-/// Глубина — сверх предела вложенности по умолчанию; предел поднят только здесь.
+/// The depth of the bomb chain (rollback 6 of P3: a walk of the frames up to the page at every
+/// lookup). A pass over a frame is hundreds of times cheaper than a finding, and the ratio
+/// 'rollback / fix' does not depend on the number of findings, only on the depth: with 1,000 forms
+/// the rollback added to 0.5 s only 0.14 s, with 10,000 6.4 s, with 30,000 22 s against 0.8 s
+/// (release, `result.md`). The depth is beyond the default nesting limit; the limit is raised only
+/// here.
 const DEEP: u32 = 30_000;
 
-/// Повторное ревью, п. 2: отметка «брал у вызывающих» — за O(1) на поиск. Глубокая
-/// цепочка и 10^6 находок у ближнего кадра: `run` и `inks` — `Ok`, каждый меньше 2 с.
+/// Repeated review, item 2: the mark 'took from the callers' is O(1) per lookup. A deep chain and
+/// 10^6 findings at the nearest frame: `run` and `inks` are `Ok`, each under 2 s.
 #[test]
 #[ignore]
 fn deep_chain_with_a_million_finds() {
@@ -379,7 +381,7 @@ fn deep_chain_with_a_million_finds() {
     for (label, (result, time)) in ["run", "inks"].into_iter().zip(timed(&bytes, options)) {
         let outcome = result.unwrap_or_else(|error| panic!("{label}: {error:?}"));
         eprintln!(
-            "deep_chain_with_a_million_finds: {label} {:.3} с, операторов {}",
+            "deep_chain_with_a_million_finds: {label} {:.3} s, operators {}",
             time.as_secs_f64(),
             outcome.spent.operators
         );
@@ -391,9 +393,9 @@ fn deep_chain_with_a_million_finds() {
     }
 }
 
-/// Веер 40 уровней, лист `<<>>` берёт имя у страницы: итог каждой формы зависит от
-/// вызывающих, повтор в `inks` не пропускается, и `inks`, как `run`, упирается в предел
-/// операторов (бриф S1-22, правка 4: ключ с цепочкой контекстов отвергнут).
+/// A fan of 40 levels, the leaf `<<>>` takes the name from the page: the outcome of each form
+/// depends on the callers, a repeat in `inks` is not skipped, and `inks`, like `run`, hits the
+/// operator limit (brief S1-22, change 4: a key with a chain of contexts is rejected).
 #[test]
 #[ignore]
 fn fan_of_forty_levels_with_inherited_leaf() {
@@ -417,7 +419,7 @@ fn fan_of_forty_levels_with_inherited_leaf() {
         .zip(timed(&page.bytes(), Options::default()))
     {
         eprintln!(
-            "fan_of_forty_levels_with_inherited_leaf: {label} {:.3} с",
+            "fan_of_forty_levels_with_inherited_leaf: {label} {:.3} s",
             time.as_secs_f64()
         );
         let error = result.expect_err(label);

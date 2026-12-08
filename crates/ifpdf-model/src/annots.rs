@@ -1,20 +1,20 @@
-//! Аннотации страницы (§12.5) и их показ при печати по правилу Ghostscript 10.08.0.
+//! Page annotations (§12.5) and their display in print by the Ghostscript 10.08.0 rule.
 //!
-//! Правило Ghostscript при печати (замер S1-11, таблица «Показ аннотации при печати»
-//! брифа; `research/29` §1.3): `Hidden` — никогда; остальные — при `Print`; `Popup` —
-//! ещё и при `/Open true`; `NoView` и `Invisible` не действуют. Widget без `/FT` или
-//! `/T` по цепочке `/Parent` Ghostscript не рисует и жалуется — там, где по правилу
-//! выше он бы печатался.
+//! The Ghostscript rule in print (measurement S1-11, the table 'Annotation display in print' of the
+//! brief; `research/29` §1.3): `Hidden` — never; the others — with `Print`; `Popup` — also with
+//! `/Open true`; `NoView` and `Invisible` do not act. A widget without `/FT` or `/T` along the
+//! `/Parent` chain Ghostscript does not draw and complains — where by the rule above it would be
+//! printed.
 //!
-//! Отличия от gs по брифу S1-21, Р2: 3D без `Print` не печатается (табл. 165,
-//! `pdf.by_standard`); у `Link` с видом и `/BS` — только вид (табл. 173). Починки gs с
-//! сообщением — [`Annotation::repair`], неготовое «R11+» — [`Annotation::pending`].
+//! Differences from gs by brief S1-21, R2: a 3D without `Print` is not printed (Table 165,
+//! `pdf.by_standard`); a `Link` with an appearance and `/BS` — the appearance only (Table 173). gs
+//! repairs with a message — [`Annotation::repair`], the not-ready 'R11+' — [`Annotation::pending`].
 //!
-//! Экранный режим (бриф S1-57, Т4; `-dPrinted=false` gs, замер S1-57 §1 п. 4) —
-//! [`Page::annotations_for`] с [`Purpose::View`]: видима — не `Hidden` и не `NoView`;
-//! `Popup` — при `/Open true`; `Invisible` и `ToggleNoView` не действуют, как при печати.
-//! Починки, неготовое, проверка виджета и предупреждения выбора вида считаются у видимых
-//! в своём режиме ([`Annotation::shown`]).
+//! The screen mode (brief S1-57, T4; gs `-dPrinted=false`, measurement S1-57 §1 item 4) —
+//! [`Page::annotations_for`] with [`Purpose::View`]: visible is not `Hidden` and not `NoView`;
+//! `Popup` — with `/Open true`; `Invisible` and `ToggleNoView` do not act, as in print. The
+//! repairs, the not-ready, the widget check and the appearance choice warnings are counted for the
+//! visible ones in their own mode ([`Annotation::shown`]).
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::{Dict, Error, Name, ObjId, Object};
@@ -25,34 +25,34 @@ use crate::page::{Page, Rect, rect_of};
 use crate::read::{Copies, Got, Reader, kind_of, malformed, number, warning};
 use crate::value::{Step, Value, empty};
 
-/// Память одного вызова `annotations` по общим объектам: общий объект читается один
-/// раз за вызов, даже если кеш `ifpdf-cos` его вытеснил (ревью диффа S1-11, п. 3).
+/// The memory of one `annotations` call over shared objects: a shared object is read once per call,
+/// even if the `ifpdf-cos` cache evicted it (diff review of S1-11, item 3).
 #[derive(Default)]
 struct Memo {
-    /// Итог цепочки `/Parent` виджета по номеру родителя и своим `/FT`, `/T`: есть ли
-    /// оба ключа; `Err` — текст отказа.
+    /// The result of the widget's `/Parent` chain by the parent's number and its own `/FT`, `/T`:
+    /// whether both keys are there; `Err` — the refusal text.
     fields: BTreeMap<(ObjId, bool, bool), Result<bool, String>>,
-    /// `/AP /N` по номеру косвенного `/AP`.
+    /// `/AP /N` by the number of the indirect `/AP`.
     normals: BTreeMap<ObjId, Normal>,
-    /// Состояния `/AS` по месту словаря `/N`.
+    /// The `/AS` states by the place of the `/N` dictionary.
     states: BTreeMap<(ObjId, Vec<Step>), States>,
-    /// `/N`, `/R`, `/D` по ссылке из прямого `/AP`: значение по номеру (бриф S1-32,
-    /// Р1, место 3).
+    /// `/N`, `/R`, `/D` by reference from a direct `/AP`: the value by number (brief S1-32, R1,
+    /// place 3).
     views: BTreeMap<ObjId, Value>,
 }
 
-/// Найденные состояния одного словаря `/N`. `/AS` по ссылке ищется по номеру объекта:
-/// общее огромное имя не сравнивается заново на каждой аннотации (ревью диффа S1-11,
-/// перепроверка, тот же класс). Прямое имя — по байтам, копия — одна на имя.
+/// The found states of one `/N` dictionary. An `/AS` by reference is looked up by object number: a
+/// shared huge name is not compared anew on every annotation (diff review of S1-11, recheck, same
+/// class). A direct name — by bytes, one copy per name.
 #[derive(Default)]
 struct States {
     by_ref: BTreeMap<ObjId, Option<Value>>,
     by_name: BTreeMap<Vec<u8>, Option<Value>>,
 }
 
-/// `/AP /N` (без `/N` — `/R`, затем `/D`, как у gs): нет `/AP`, `/AP` без всех трёх,
-/// поток или словарь состояний. `fallback` — `/N` нет: gs пишет сообщение (замер З2,
-/// `no_n_d`, `no_n_r`, `ap_empty`).
+/// `/AP /N` (without `/N` — `/R`, then `/D`, as gs does): no `/AP`, an `/AP` without all three, a
+/// stream or a state dictionary. `fallback` — there is no `/N`: gs writes a message (measurement
+/// Z2, `no_n_d`, `no_n_r`, `ap_empty`).
 #[derive(Clone)]
 enum Normal {
     Absent,
@@ -61,26 +61,26 @@ enum Normal {
     States(Value, bool),
 }
 
-/// Выбранный вид.
+/// The chosen appearance.
 struct Chosen {
     stream: Option<Value>,
     view: View,
     repair: Option<&'static str>,
-    /// `/AS` называет отсутствующее состояние.
+    /// `/AS` names a missing state.
     missing_state: bool,
 }
 
-/// Биты `/F` (§12.5.3, табл. 165).
+/// The `/F` bits (§12.5.3, Table 165).
 const INVISIBLE: u32 = 1;
 const HIDDEN: u32 = 1 << 1;
 const PRINT: u32 = 1 << 2;
 const NO_ZOOM: u32 = 1 << 3;
 const NO_ROTATE: u32 = 1 << 4;
 const NO_VIEW: u32 = 1 << 5;
-/// Биты 1–10 табл. 165; прочие «shall be set to 0».
+/// Bits 1–10 of Table 165; the others 'shall be set to 0'.
 const KNOWN: u32 = (1 << 10) - 1;
 
-/// Типы аннотаций табл. 169 ISO 32000-1.
+/// The annotation types of Table 169 of ISO 32000-1.
 const STANDARD: [&[u8]; 26] = [
     b"Text",
     b"Link",
@@ -121,7 +121,7 @@ pub enum Appearance<'a> {
     Empty,
 }
 
-/// Вид по ключам: поток лежит в `Annotation::appearance`.
+/// An appearance by keys: the stream lies in `Annotation::appearance`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum View {
     Stream,
@@ -151,14 +151,15 @@ pub enum Purpose {
     View,
 }
 
-/// Что известно о странице аннотаций.
+/// What is known about the annotations page.
 #[derive(Clone, Copy)]
 struct Context {
-    /// `/Rotate` страницы не 0.
+    /// The page `/Rotate` is not 0.
     rotated: bool,
-    /// Версия документа — 2.0 и выше (бо́льшая из заголовка и `/Version` каталога).
+    /// The document version is 2.0 and above (the greater of the header and the catalog
+    /// `/Version`).
     v2: bool,
-    /// Режим чтения.
+    /// The read mode.
     purpose: Purpose,
 }
 
@@ -303,7 +304,7 @@ impl Annotation {
         if rect_f32.left == rect_f32.right || rect_f32.bottom == rect_f32.top {
             return Ok(Place::ZeroRect);
         }
-        // Алгоритм §12.5.5: рамка вида после `/Matrix` ложится в `/Rect` (A).
+        // The §12.5.5 algorithm: the appearance box after `/Matrix` lands in `/Rect` (A).
         let ex = (rect.right - rect.left) / (b_exact.right - b_exact.left);
         let ey = (rect.top - rect.bottom) / (b_exact.top - b_exact.bottom);
         let matrix = [
@@ -314,7 +315,7 @@ impl Annotation {
             rect.left - b_exact.left * ex,
             rect.bottom - b_exact.bottom * ey,
         ];
-        // `/OC` действует только при `/OCProperties` каталога (§8.11.4).
+        // `/OC` acts only with the catalog's `/OCProperties` (§8.11.4).
         let oc = if present(doc, doc.catalog().get(b"OCProperties")) {
             self.oc().cloned()
         } else {
@@ -396,10 +397,10 @@ impl Page<'_> {
                 ));
             }
         };
-        // Повтор одной косвенной аннотации в `/Annots` не повторяет разбор: общая
-        // ссылка не умножает работу (ревью безопасности S1-11). Клон копирует имя
-        // `/Subtype`; пути значений — `Arc`.
-        // Номер в итоге, а не копия: второй копии имени `/Subtype` в памяти нет.
+        // A repeat of one indirect annotation in `/Annots` does not repeat the parse: a shared
+        // reference does not multiply the work (security review of S1-11). A clone copies the
+        // `/Subtype` name; value paths — `Arc`. The number in the result, not a copy: there is no
+        // second copy of the `/Subtype` name in memory.
         let mut known: BTreeMap<ObjId, usize> = BTreeMap::new();
         let mut memo = Memo::default();
         let version = doc.version();
@@ -410,7 +411,7 @@ impl Page<'_> {
         };
         let mut copies = Copies::new(doc.limits.file_bytes);
         for index in 0..len {
-            // Повтор узнаётся по номеру до чтения (бриф S1-32, Р1, место 2).
+            // A repeat is recognized by number before reading (brief S1-32, R1, place 2).
             let raw = match array.object() {
                 Some(Object::Array(items)) => items.get(index).and_then(Object::as_ref_id),
                 _ => None,
@@ -461,8 +462,8 @@ impl Page<'_> {
                 continue;
             }
             let parsed = annotation(&mut reader, &mut memo, value, context, doc.limits.depth)?;
-            // Своя копия имени `/Subtype` у каждой аннотации: по ссылке на общее имя
-            // она повторяется на каждый элемент (ревью диффа S1-11, перепроверка, п. 1).
+            // Each annotation has its own copy of the `/Subtype` name: by a reference to a shared
+            // name it would repeat on every item (diff review of S1-11, recheck, item 1).
             copies.spend(file, place, parsed.subtype.as_bytes().len(), "annotations")?;
             annotations.push(parsed);
         }
@@ -532,14 +533,15 @@ fn annotation(
         }
     };
     let name = subtype.as_bytes();
-    // `/Open` всплывающей читается не больше раза: оба режима спрашивают его.
+    // The popup's `/Open` is read at most once: both modes ask for it.
     let mut opened = None;
-    // gs: 3D печатается и без `Print`; по табл. 165 — нет (бриф S1-21, Р2). `Popup` —
-    // только при `/Open true` (`research/29` §1.3).
+    // gs: 3D is printed without `Print` too; by Table 165 — not (brief S1-21, R2). `Popup` — only
+    // with `/Open true` (`research/29` §1.3).
     let printed = flags & HIDDEN == 0
         && flags & PRINT != 0
         && (name != b"Popup" || open(reader, &value, &mut opened)?);
-    // Экран (бриф S1-57, Т4; замер S1-57 §1 п. 4, §3 п. 1): не `Hidden` и не `NoView`.
+    // Screen (brief S1-57, T4; measurement S1-57 §1 item 4, §3 item 1): not `Hidden` and not
+    // `NoView`.
     let shown = match context.purpose {
         Purpose::Print => printed,
         Purpose::View => {
@@ -547,7 +549,7 @@ fn annotation(
                 && (name != b"Popup" || open(reader, &value, &mut opened)?)
         }
     };
-    // Невидимый виджет без `/FT` или `/T` Ghostscript пропускает молча.
+    // An invisible widget without `/FT` or `/T` is skipped silently by Ghostscript.
     if name == b"Widget" && shown && !field(reader, memo, &value, depth)? {
         return Err(refuse(String::from(
             "widget has no /FT or /T along the /Parent chain: Ghostscript does not draw it",
@@ -572,7 +574,7 @@ fn annotation(
         reader.warn(warning(
             file,
             "pdf.by_standard",
-            // Раз на страницу на вид (Р10): без номера объекта.
+            // Once per page per mode (R10): without an object number.
             None,
             "annotation: by the standard a 3D annotation without Print is not printed (Table 165, 'If clear, never print the annotation'); gs: 3D is printed even without Print",
         ));
@@ -638,8 +640,8 @@ fn annotation(
     })
 }
 
-/// `/Open true` у `Popup`; иное значение или его нет — закрыт (табл. 183). Прочитанное
-/// хранится в `opened`.
+/// `/Open true` of a `Popup`; another value or none — closed (Table 183). What was read is kept in
+/// `opened`.
 fn open(reader: &mut Reader<'_>, value: &Value, opened: &mut Option<bool>) -> Result<bool, Error> {
     if let Some(known) = *opened {
         return Ok(known);
@@ -652,7 +654,7 @@ fn open(reader: &mut Reader<'_>, value: &Value, opened: &mut Option<bool>) -> Re
     Ok(known)
 }
 
-/// Ключ есть и не `null`.
+/// The key is there and is not `null`.
 fn present(reader: &mut Reader<'_>, value: &Value, key: &[u8]) -> Result<bool, Error> {
     Ok(match reader.key(value, key)? {
         Got::Found(found) => !matches!(found.object(), Some(Object::Null)),
@@ -660,7 +662,7 @@ fn present(reader: &mut Reader<'_>, value: &Value, key: &[u8]) -> Result<bool, E
     })
 }
 
-/// Число объекта.
+/// The object number.
 fn real(object: Option<&Object>) -> Option<f64> {
     match object {
         Some(Object::Int(value)) => Some(*value as f64),
@@ -669,8 +671,8 @@ fn real(object: Option<&Object>) -> Option<f64> {
     }
 }
 
-/// PDF 2.0: `/CA` или `/ca` не 1, `/BM` не `Normal` и не `Compatible` (бриф S1-21, Р2).
-/// Значение не число и не имя — тоже «не 1»: признак держит страницу неготовой.
+/// PDF 2.0: `/CA` or `/ca` is not 1, `/BM` is not `Normal` and not `Compatible` (brief S1-21, R2).
+/// A value that is not a number or a name is also 'not 1': the sign keeps the page not ready.
 fn opacity(reader: &mut Reader<'_>, value: &Value) -> Result<bool, Error> {
     for key in [b"CA".as_slice(), b"ca"] {
         if let Got::Found(found) = reader.key(value, key)?
@@ -688,19 +690,19 @@ fn opacity(reader: &mut Reader<'_>, value: &Value) -> Result<bool, Error> {
     })
 }
 
-/// Печатная `Link` у gs (`research/29` §1.6.13; бриф S1-21, Р2).
+/// A printable `Link` in gs (`research/29` §1.6.13; brief S1-21, R2).
 #[derive(Default)]
 struct Link {
-    /// `/C []` или ошибка gs по `/C`: ни рамки, ни вида.
+    /// `/C []` or a gs error by `/C`: neither a border nor an appearance.
     empty: bool,
     repair: Option<&'static str>,
-    /// Рамка gs поверх вида без `/BS`.
+    /// The gs border over an appearance without `/BS`.
     synth: bool,
 }
 
-/// `Link`: `/C` пуст — ничего; `/C` из 2 или ≥ 5 чисел — ошибка gs; с видом — рамка gs
-/// по `/BS` (по стандарту — только вид, `pdf.by_standard`) или `/Border` (свой вид gs,
-/// `synth`, если толщина не 0; `/Border` короче трёх — сообщение gs).
+/// `Link`: `/C` empty — nothing; `/C` of 2 or ≥ 5 numbers — a gs error; with an appearance — the gs
+/// border by `/BS` (by the standard — the appearance only, `pdf.by_standard`) or `/Border` (gs's
+/// own appearance, `synth`, if the width is not 0; `/Border` shorter than three — a gs message).
 fn link(reader: &mut Reader<'_>, value: &Value, view: View) -> Result<Link, Error> {
     let file = reader.file();
     let place = Some(value.holder());
@@ -744,7 +746,7 @@ fn link(reader: &mut Reader<'_>, value: &Value, view: View) -> Result<Link, Erro
             reader.warn(warning(
                 file,
                 "pdf.by_standard",
-                // Раз на страницу на вид (Р10): без номера объекта.
+                // Once per page per mode (R10): without an object number.
                 None,
                 "annotation: by the standard a Link with /AP has only the appearance (Table 173: 'The annotation dictionary’s AP entry, if present, takes precedence over the BS entry'); gs: /BS border, then the appearance",
             ));
@@ -774,9 +776,9 @@ fn link(reader: &mut Reader<'_>, value: &Value, view: View) -> Result<Link, Erro
     Ok(link)
 }
 
-/// `/F`: младшие 32 бита в дополнительном коде. Биты вне табл. 165, отрицательное и
-/// вне `u32` — `pdf.annots` (§12.5.3); где Ghostscript пишет `integer overflowed`, —
-/// ещё `pdf.gs_limit`.
+/// `/F`: the low 32 bits in two's complement. Bits outside Table 165, a negative value and one
+/// outside `u32` — `pdf.annots` (§12.5.3); where Ghostscript writes `integer overflowed`, also
+/// `pdf.gs_limit`.
 fn flags(reader: &mut Reader<'_>, raw: i64, place: Option<ObjId>) -> u32 {
     let file = reader.file();
     let flags = raw as u32;
@@ -788,7 +790,7 @@ fn flags(reader: &mut Reader<'_>, raw: i64, place: Option<ObjId>) -> u32 {
             "annotation /F: negative, outside 32 bits or with bits outside Table 165 (§12.5.3: other bits are 0); the low 32 bits are read, as gs does",
         ));
     }
-    // Ghostscript читает младшие 32 бита молча от −2^31 − 1 до 2^32 + 3.
+    // Ghostscript reads the low 32 bits silently from −2^31 − 1 to 2^32 + 3.
     if !(-(1_i64 << 31) - 1..=(1_i64 << 32) + 3).contains(&raw) {
         reader.warn(warning(
             file,
@@ -800,9 +802,9 @@ fn flags(reader: &mut Reader<'_>, raw: i64, place: Option<ObjId>) -> u32 {
     flags
 }
 
-/// Есть ли у виджета `/FT` и `/T` — у себя или у предков по `/Parent`. Глубина — не
-/// больше `limits.depth`; цикл, `/Parent` не словарь или ссылка на отсутствующий —
-/// отказ.
+/// Whether a widget has `/FT` and `/T` — in itself or in its ancestors by `/Parent`. The depth is
+/// at most `limits.depth`; a cycle, a `/Parent` that is not a dictionary or a reference to a
+/// missing one — a refusal.
 fn field(
     reader: &mut Reader<'_>,
     memo: &mut Memo,
@@ -821,7 +823,7 @@ fn field(
     if own_ft && own_t {
         return Ok(true);
     }
-    // Цепочка от косвенного родителя уже пройдена в этом вызове — её итог.
+    // The chain from an indirect parent was already passed in this call — its result.
     let parent = value
         .dict()
         .and_then(|dict| dict.get(b"Parent"))
@@ -839,7 +841,7 @@ fn field(
     chain.map_err(|message| malformed(file, place, message))
 }
 
-/// Цепочка `/Parent` от виджета `value` с его `/FT` и `/T`; `Err` — текст отказа.
+/// The `/Parent` chain from the widget `value` with its `/FT` and `/T`; `Err` — the refusal text.
 fn chain(
     reader: &mut Reader<'_>,
     value: &Value,
@@ -891,11 +893,11 @@ fn chain(
     Ok(Ok(ft && t))
 }
 
-/// Вид (§12.5.5; `research/29` §1.4): `/AP /N` — поток или словарь состояний по `/AS`.
-/// Нет `/N` — `/R`, затем `/D` с починкой gs (нет ни одного — свой вид с ней же); нет
-/// `/AP` — свой вид;
-/// словарь состояний без `/AS` — свой вид с починкой gs; `/AS` нет в словаре — пусто.
-/// Иные типы и ссылки на отсутствующий — отказ.
+/// The appearance (§12.5.5; `research/29` §1.4): `/AP /N` — a stream or a state dictionary by
+/// `/AS`. No `/N` — `/R`, then `/D` with the gs repair (none of them — an own appearance with the
+/// same); no `/AP` — an own appearance; a state dictionary without `/AS` — an own appearance with
+/// the gs repair; `/AS` not in the dictionary — empty. Other types and a reference to a missing one
+/// — a refusal.
 fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result<Chosen, Error> {
     let file = reader.file();
     let place = Some(value.holder());
@@ -909,7 +911,7 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
         };
         malformed(file, place, format!("{what} of the annotation {detail}"))
     };
-    // Общий косвенный `/AP` — один раз за вызов.
+    // A shared indirect `/AP` — once per call.
     let shared = value
         .dict()
         .and_then(|dict| dict.get(b"AP"))
@@ -924,7 +926,7 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
                     let mut normal = Normal::Empty;
                     for (key, what) in [(b"N", "/AP /N"), (b"R", "/AP /R"), (b"D", "/AP /D")] {
                         let fallback = key != b"N";
-                        // Вид по ссылке — один раз за вызов (бриф S1-32, Р1, место 3).
+                        // An appearance by reference — once per call (brief S1-32, R1, place 3).
                         let target = ap
                             .dict()
                             .and_then(|dict| dict.get(key))
@@ -982,8 +984,8 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
         Normal::States(normal, fallback) => (normal, fallback),
     };
     let fallback = fallback.then_some(FALLBACK);
-    // Состояние в общем словаре `/N` — один раз за вызов: `/AS` по ссылке узнаётся по
-    // номеру до чтения (бриф S1-32, Р1, место 10).
+    // A state in a shared `/N` dictionary — once per call: an `/AS` by reference is recognized by
+    // number before reading (brief S1-32, R1, place 10).
     let states = memo
         .states
         .entry((normal.holder(), normal.path().to_vec()))
@@ -1014,7 +1016,7 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
         Got::Found(state) => state,
         other => return Err(refuse("/AS", &other)),
     };
-    // Имя `/AS` — без копии: по ссылке оно может быть общим и огромным.
+    // The `/AS` name — without a copy: by reference it may be shared and huge.
     let Some(state) = holder.object().and_then(Object::as_name) else {
         return Err(refuse("/AS", &Got::Found(holder.clone())));
     };
@@ -1036,8 +1038,8 @@ fn appearance(reader: &mut Reader<'_>, memo: &mut Memo, value: &Value) -> Result
     Ok(chosen(found))
 }
 
-/// Помощники места вида (из переноса формой S1-33; бриф S1-57, П2 шаг 1): числа — точные
-/// и по чтению gs во `float`, рамки, матрицы.
+/// Appearance place helpers (from the form transfer of S1-33; brief S1-57, P2 step 1): numbers —
+/// exact and as gs reads them into a `float`, boxes, matrices.
 pub(crate) mod geometry {
     use ifpdf_cos::{Body, Error, Object};
 
@@ -1045,7 +1047,7 @@ pub(crate) mod geometry {
     use crate::page::Rect;
     use crate::transfer::malformed;
 
-    /// Значение по ссылке (не поток); отсутствующий и `null` — `None`.
+    /// A value by reference (not a stream); a missing one and `null` — `None`.
     pub(crate) fn resolve(
         source: &Document,
         object: Option<&Object>,
@@ -1061,9 +1063,9 @@ pub(crate) mod geometry {
         }
     }
 
-    /// Ключ есть и не `null` (§7.3.7: значение `null` — ключа нет; ссылка на отсутствующий
-    /// объект — `null`, §7.3.10). Объект по ссылке не читается — ключ считается
-    /// присутствующим: проверка наличия не делает битый объект отказом страницы.
+    /// The key is there and is not `null` (§7.3.7: a `null` value means no key; a reference to a
+    /// missing object is `null`, §7.3.10). The object by reference is not read — the key counts as
+    /// present: the presence check does not make a broken object a page refusal.
     pub(crate) fn present(source: &Document, value: Option<&Object>) -> bool {
         match value {
             None | Some(Object::Null) => false,
@@ -1078,7 +1080,7 @@ pub(crate) mod geometry {
         }
     }
 
-    /// Число по ссылке или прямое: точное и по чтению gs во `float`.
+    /// A number by reference or direct: exact and as gs reads it into a `float`.
     pub(crate) fn number(
         source: &Document,
         object: Option<&Object>,
@@ -1090,10 +1092,10 @@ pub(crate) mod geometry {
         })
     }
 
-    /// Числа массива: точные и по чтению gs во `float`.
+    /// The numbers of an array: exact and as gs reads them into a `float`.
     pub(crate) type Numbers = (Vec<f64>, Vec<f64>);
 
-    /// Массив из `n` чисел: точные и по чтению gs; иначе `None`.
+    /// An array of `n` numbers: exact and as gs reads them; otherwise `None`.
     pub(crate) fn numbers(
         source: &Document,
         object: Option<&Object>,
@@ -1131,7 +1133,7 @@ pub(crate) mod geometry {
         (a * x + c * y + e, b * x + d * y + f)
     }
 
-    /// Рамка прямоугольника после матрицы.
+    /// The box of a rectangle after a matrix.
     pub(crate) fn framed(rect: &Rect, m: &[f64; 6]) -> Rect {
         let corners = [
             (rect.left, rect.bottom),

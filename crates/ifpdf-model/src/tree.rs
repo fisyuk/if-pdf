@@ -1,10 +1,10 @@
-//! Дерево страниц (§7.7.3) — всё при открытии, обход в глубину по порядку `/Kids`,
-//! без рекурсии.
+//! The page tree (§7.7.3) — everything at open, a depth-first walk in `/Kids` order, without
+//! recursion.
 //!
-//! Строже Ghostscript (толкование к дереву, `docs/DECISIONS.md`, 2026-11-27): всё
-//! дерево проверяется при открытии; повтор страницы или узла с разными наследуемыми
-//! атрибутами на путях, цикл в `/Kids` и `/Count` узла, не равный числу его листьев, —
-//! отказ, хотя Ghostscript в части таких файлов молчит.
+//! Stricter than Ghostscript (an interpretation for the tree, `docs/DECISIONS.md`, 2026-11-27): the
+//! whole tree is checked at open; a repeat of a page or node with different inheritable attributes
+//! on the paths, a cycle in `/Kids` and a `/Count` of a node that is not equal to the number of its
+//! leaves — a refusal, although Ghostscript is silent on some such files.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
@@ -14,23 +14,23 @@ use ifpdf_cos::{Body, Error, Limits, ObjId, Object, Parsed};
 use crate::read::{Got, Reader, kind_of, limit, malformed, number, warning};
 use crate::value::{Step, Value};
 
-/// Наследуемые атрибуты (табл. 30) и их номера в записи.
+/// The inheritable attributes (Table 30) and their numbers in an entry.
 pub(crate) const RESOURCES: usize = 0;
 pub(crate) const MEDIA: usize = 1;
 pub(crate) const CROP: usize = 2;
 pub(crate) const ROTATE: usize = 3;
 pub(crate) const ATTRIBUTES: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
 
-/// Сырое значение атрибута в записи узла или страницы. Копия — только у числа, имени,
-/// `null`, ссылки и массива не длиннее 4 элементов (иной элемент — `null`: для боксов
-/// это «не число»); словари не копируются.
+/// The raw value of an attribute in a node or page entry. A copy only for a number, name, `null`, a
+/// reference and an array of at most 4 items (another item — `null`: for boxes that is 'not a
+/// number'); dictionaries are not copied.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Raw {
     Absent,
     Value(Object),
-    /// `/Resources` — прямой словарь в самой записи.
+    /// `/Resources` — a direct dictionary in the entry itself.
     Holder,
-    /// Иное: тип и длина для текста отказа.
+    /// Other: the type and length for the refusal text.
     Bad {
         kind: &'static str,
         len: usize,
@@ -80,23 +80,23 @@ impl Raw {
     }
 }
 
-/// Узел или страница дерева: место словаря и свои сырые наследуемые атрибуты.
+/// A tree node or page: the place of the dictionary and its own raw inheritable attributes.
 #[derive(Clone, Debug)]
 pub(crate) struct Record {
-    /// Косвенный объект, где лежит словарь: сам узел или содержащий объект.
+    /// The indirect object where the dictionary lies: the node itself or the containing object.
     pub(crate) holder: ObjId,
     pub(crate) path: Vec<Step>,
     pub(crate) attrs: [Raw; 4],
-    /// Свой `/UserUnit`: не наследуется (табл. 30), читается только у страницы.
+    /// Its own `/UserUnit`: not inherited (Table 30), read only on a page.
     pub(crate) user_unit: Raw,
-    /// Держатель, закреплённый при открытии (бриф S1-32, Р3): словарь записи лежит в
-    /// чужом объекте (путь не пуст) или запись — узел со своим прямым `/Resources`.
-    /// `Page::read` берёт его, а не разбирает держателя заново.
+    /// A holder pinned at open (brief S1-32, R3): the entry's dictionary lies in a foreign object
+    /// (the path is not empty) or the entry is a node with its own direct `/Resources`.
+    /// `Page::read` takes it rather than parsing the holder anew.
     pub(crate) pinned: Option<Pinned>,
 }
 
-/// `Arc` держателя записи из памяти сборки вида: у всех записей одного держателя — один
-/// и тот же. `Debug` печатает вес, а не тело.
+/// The `Arc` of an entry's holder from the open view build memory: the same one for all entries of
+/// one holder. `Debug` prints the weight, not the body.
 #[derive(Clone)]
 pub(crate) struct Pinned(pub(crate) Arc<Parsed>);
 
@@ -106,17 +106,17 @@ impl fmt::Debug for Pinned {
     }
 }
 
-/// Объект по ссылке из атрибута MediaBox, CropBox, `/Rotate`, `/UserUnit` или из
-/// элемента такого прямоугольника, прочитанный при открытии один раз на объект (ревью
-/// диффа S1-11, п. 4). Отказ по нему — по-прежнему на шаге `page`.
+/// An object by reference from the attribute MediaBox, CropBox, `/Rotate`, `/UserUnit` or from an
+/// item of such a rectangle, read once per object at open (diff review of S1-11, item 4). A refusal
+/// on it is still at the `page` step.
 #[derive(Clone, Debug)]
 pub(crate) enum Deref {
-    /// Ссылка на отсутствующий или свободный объект.
+    /// A reference to a missing or free object.
     Missing,
-    /// Ошибка `File::get`.
+    /// A `File::get` error.
     Failed(Error),
     Stream,
-    /// Значение в том же виде, что сырое значение записи.
+    /// A value in the same form as the raw value of an entry.
     Object(Raw),
 }
 
@@ -126,15 +126,15 @@ impl Record {
     }
 }
 
-/// Источник атрибута страницы: запись ближайшего предка по пути `/Kids` с этим
-/// ключом и было ли выше неё значение не `null`.
+/// The source of a page attribute: the entry of the nearest ancestor along the `/Kids` path with
+/// this key and whether there was a non-`null` value above it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Source {
     pub(crate) record: Option<usize>,
     pub(crate) above: bool,
 }
 
-/// Страница: её запись и источники четырёх атрибутов на её пути.
+/// A page: its entry and the sources of four attributes on its path.
 #[derive(Clone, Debug)]
 pub(crate) struct PageEntry {
     pub(crate) record: usize,
@@ -145,14 +145,14 @@ pub(crate) struct PageEntry {
 pub(crate) struct Tree {
     pub(crate) records: Vec<Record>,
     pub(crate) pages: Vec<PageEntry>,
-    /// Ссылки из MediaBox, CropBox, `/Rotate` и `/UserUnit` записей.
+    /// The references from the MediaBox, CropBox, `/Rotate` and `/UserUnit` of the entries.
     pub(crate) derefs: BTreeMap<ObjId, Deref>,
-    /// Дети записи по порядку `/Kids` (номера записей, с повторами): у узла — `Some`, у
-    /// страницы — `None`. Нужно правке дерева (бриф S1-26, Р5); корень — запись 0.
+    /// The children of an entry in `/Kids` order (entry numbers, with repeats): for a node —
+    /// `Some`, for a page — `None`. Needed by tree editing (brief S1-26, R5); the root is entry 0.
     pub(crate) kids: Vec<Option<Vec<usize>>>,
 }
 
-/// `/Count` узла как в файле.
+/// The `/Count` of a node as in the file.
 #[derive(Clone, Copy, Debug)]
 enum Count {
     Int(i64),
@@ -165,16 +165,16 @@ enum Kind {
     Node {
         kids: Vec<usize>,
         count: Count,
-        /// Открыт — стоит на пути от корня.
+        /// Open — stands on the path from the root.
         open: bool,
         leaves: usize,
     },
 }
 
-/// Узел на пути обхода.
+/// A node on the walk path.
 struct Frame {
     record: usize,
-    /// Массив `/Kids`; `None` — у узла нет `/Kids`.
+    /// The `/Kids` array; `None` — the node has no `/Kids`.
     kids: Option<Value>,
     len: usize,
     next: usize,
@@ -186,14 +186,14 @@ struct Builder<'r, 'd> {
     records: Vec<Record>,
     kinds: Vec<Kind>,
     by_id: BTreeMap<ObjId, usize>,
-    /// Элементов `/Kids` с повторами: не больше `limits.entries`.
+    /// `/Kids` items with repeats: at most `limits.entries`.
     references: usize,
-    /// Дерево без страниц допустимо (бриф S1-27, Р5).
+    /// A tree without pages is allowed (brief S1-27, R5).
     allow_empty: bool,
 }
 
-/// Прочитать дерево страниц каталога. Дерево без страниц — отказ (правило gs), кроме
-/// `allow_empty`: документ без исходника, `Document::new` (бриф S1-27, Р5).
+/// Read the page tree of the catalog. A tree without pages is a refusal (the gs rule), except
+/// `allow_empty`: a document without an original, `Document::new` (brief S1-27, R5).
 pub(crate) fn read(
     reader: &mut Reader<'_>,
     catalog: &Value,
@@ -230,9 +230,9 @@ pub(crate) fn read(
     })
 }
 
-/// Ссылки из MediaBox, CropBox, `/Rotate` и `/UserUnit` всех записей и из элементов
-/// этих прямоугольников — один `get` на объект. Тяжёлый объект по ссылке из многих
-/// страниц не перечитывается на каждой, даже если кеш его вытеснил.
+/// The references from the MediaBox, CropBox, `/Rotate` and `/UserUnit` of all entries and from the
+/// items of these rectangles — one `get` per object. A heavy object by reference from many pages is
+/// not re-read on each, even if the cache evicted it.
 fn derefs(reader: &mut Reader<'_>, records: &[Record]) -> Result<BTreeMap<ObjId, Deref>, Error> {
     let mut derefs = BTreeMap::new();
     let elements = |raw: &Raw| -> Vec<ObjId> {
@@ -243,9 +243,9 @@ fn derefs(reader: &mut Reader<'_>, records: &[Record]) -> Result<BTreeMap<ObjId,
             _ => Vec::new(),
         }
     };
-    // Только номера элементов прямоугольника по ссылке, без копии значения: огромное
-    // имя по ссылке из многих записей не копируется на каждую (ревью диффа S1-11,
-    // перепроверка, п. 2).
+    // Only the numbers of the items of a rectangle by reference, without a copy of the value: a
+    // huge name by reference from many entries is not copied for each (diff review of S1-11,
+    // recheck, item 2).
     let mut ensure = |reader: &mut Reader<'_>, id: ObjId| -> Vec<ObjId> {
         let deref = derefs.entry(id).or_insert_with(|| match reader.get(id) {
             Err(error) => Deref::Failed(error),
@@ -268,7 +268,7 @@ fn derefs(reader: &mut Reader<'_>, records: &[Record]) -> Result<BTreeMap<ObjId,
             Some(&record.user_unit),
         ];
         for raw in raws.into_iter().flatten() {
-            // Прямоугольник по ссылке: его элементы — тоже, на один уровень.
+            // A rectangle by reference: its items too, one level.
             let ids = match raw {
                 Raw::Value(Object::Ref(id)) => ensure(reader, *id),
                 _ => elements(raw),
@@ -291,7 +291,8 @@ impl Builder<'_, '_> {
         self.reader.warn(warning);
     }
 
-    /// Корень — значение `/Pages` каталога: ссылка или прямой словарь (табл. 28).
+    /// The root is the value of the catalog's `/Pages`: a reference or a direct dictionary (Table
+    /// 28).
     fn root(&mut self, catalog: &Value) -> Result<(usize, Value), Error> {
         let at = Some(catalog.holder());
         let root = match self.reader.key(catalog, b"Pages")? {
@@ -323,7 +324,7 @@ impl Builder<'_, '_> {
                 "catalog /Pages is a direct dictionary, not an indirect reference (Table 28)",
             );
         }
-        // Корень — всегда узел (табл. 29).
+        // The root is always a node (Table 29).
         match self.type_of(&root)? {
             Some(TypeName::Pages) => {}
             None => self.note(place, "page tree root has no /Type"),
@@ -354,10 +355,10 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// Запись словаря дерева со своими сырыми атрибутами; `node` — узел (корень или
-    /// `/Type /Pages`). Держатель закрепляется `Arc` значения: это `Arc` памяти сборки,
-    /// потому что держатель здесь — узел, массив `/Kids` по ссылке или каталог, а не
-    /// объект листа (бриф S1-32, Р3).
+    /// A tree dictionary entry with its own raw attributes; `node` — a node (the root or `/Type
+    /// /Pages`). The holder is pinned by the `Arc` of the value: this is an `Arc` of the build
+    /// memory, because the holder here is a node, a `/Kids` array by reference or the catalog, not
+    /// a leaf object (brief S1-32, R3).
     fn record(&mut self, value: &Value, node: bool) -> usize {
         let dict = value.dict();
         let raw = |key: usize| {
@@ -393,8 +394,8 @@ impl Builder<'_, '_> {
         self.records.get(record).map(|record| record.holder)
     }
 
-    /// Узел: `/Count` и `/Kids`. Корень без `/Kids` — отказ; иной узел без `/Kids` —
-    /// `pdf.page_tree` и 0 листьев.
+    /// A node: `/Count` and `/Kids`. A root without `/Kids` — a refusal; another node without
+    /// `/Kids` — `pdf.page_tree` and 0 leaves.
     fn node(&mut self, record: usize, value: &Value, root: bool) -> Result<Frame, Error> {
         let place = self.holder(record);
         let count = match self.reader.key(value, b"Count")? {
@@ -457,7 +458,7 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// Обход в глубину по порядку `/Kids`: записи, виды, листья узлов и `/Count`.
+    /// A depth-first walk in `/Kids` order: entries, kinds, node leaves and `/Count`.
     fn walk(&mut self, root: usize, value: &Value) -> Result<(), Error> {
         self.kinds.push(Kind::Node {
             kids: Vec::new(),
@@ -491,11 +492,12 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
-    /// Элемент `index` массива `/Kids` узла `parent`. Новый узел — кадр для обхода.
+    /// The item `index` of the `/Kids` array of the node `parent`. A new node is a frame for the
+    /// walk.
     fn kid(&mut self, parent: usize, kids: &Value, index: usize) -> Result<Option<Frame>, Error> {
         let at = self.holder(parent);
-        // Повторные ссылки считаются наравне с первыми: без повторов элементов `/Kids`
-        // не больше, чем словарей дерева.
+        // Repeated references are counted equally with the first ones: without repeats, there are
+        // no more `/Kids` items than tree dictionaries.
         self.references += 1;
         if self.references > self.limits.entries {
             return Err(limit(
@@ -504,8 +506,8 @@ impl Builder<'_, '_> {
                 "too many /Kids items in the page tree with repeats",
             ));
         }
-        // Повтор узнаётся по номеру до чтения (бриф S1-32, Р1, место 1): узел на пути —
-        // цикл, иначе те же страницы ещё раз.
+        // A repeat is recognized by number before reading (brief S1-32, R1, place 1): a node on the
+        // path is a cycle, otherwise the same pages again.
         let raw = match kids.object() {
             Some(Object::Array(items)) => items.get(index).and_then(Object::as_ref_id),
             _ => None,
@@ -529,8 +531,8 @@ impl Builder<'_, '_> {
             self.push_kid(parent, known);
             return Ok(None);
         }
-        // Объект по ссылке списывается из бюджета сборки после `type_of`, и только у
-        // узла: объект листа сборка разбирает один раз и не держит (бриф S1-32, Р2).
+        // An object by reference is charged to the build budget after `type_of`, and only for a
+        // node: the build parses a leaf object once and does not hold it (brief S1-32, R2).
         let value = match self.reader.item_unsettled(kids, index)? {
             Got::Found(value) => value,
             Got::Missing(target) => {
@@ -589,8 +591,8 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// `/Parent` ребёнка — ссылка на родителя по `/Kids` (табл. 29, 30); иначе
-    /// `pdf.page_tree`. Наследование `/Parent` не читает.
+    /// A child's `/Parent` is a reference to the parent by `/Kids` (Tables 29, 30); otherwise
+    /// `pdf.page_tree`. Inheritance does not read `/Parent`.
     fn parent(&mut self, value: &Value, parent: Option<ObjId>) {
         let Some(parent) = parent else {
             return;
@@ -623,7 +625,8 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// Узел пройден: число листьев с повторами и сверка с `/Count` (табл. 29).
+    /// The node is passed: the number of leaves with repeats and the comparison with `/Count`
+    /// (Table 29).
     fn close(&mut self, record: usize) -> Result<(), Error> {
         let place = self.holder(record);
         let (kids, count) = match self.kinds.get(record) {
@@ -667,7 +670,7 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// Атрибуты `record` поверх унаследованных `parent`.
+    /// The attributes of `record` over the inherited ones of `parent`.
     fn apply(&self, parent: &[Source; 4], record: usize) -> [Source; 4] {
         let mut sources = *parent;
         let Some(own) = self.records.get(record) else {
@@ -692,8 +695,8 @@ impl Builder<'_, '_> {
         sources
     }
 
-    /// Страницы по порядку обхода с повторами и источники их атрибутов по пути
-    /// `/Kids` (§7.7.3.4). Узлов с повторами — не больше `limits.entries`.
+    /// The pages in walk order with repeats and the sources of their attributes along the `/Kids`
+    /// path (§7.7.3.4). Nodes with repeats — at most `limits.entries`.
     fn expand(&self, root: usize) -> Result<Vec<PageEntry>, Error> {
         let mut pages = Vec::new();
         let start = self.apply(&[Source::default(); 4], root);
@@ -732,12 +735,12 @@ impl Builder<'_, '_> {
         Ok(pages)
     }
 
-    /// Повтор страницы: наследуемые атрибуты на всех её путях равны — один источник
-    /// или равные сырые значения; иначе отказ (толкование к дереву, отступление (а)).
+    /// A page repeat: the inheritable attributes on all its paths are equal — one source or equal
+    /// raw values; otherwise a refusal (the tree interpretation, deviation (a)).
     fn repeats(&self, pages: &[PageEntry]) -> Result<(), Error> {
         let mut first: BTreeMap<usize, &PageEntry> = BTreeMap::new();
-        // Пары записей, у которых атрибут уже сравнен и равен: огромное значение не
-        // сравнивается заново на каждом повторе (ревью диффа S1-11, перепроверка).
+        // Pairs of entries whose attribute was already compared and is equal: a huge value is not
+        // compared anew on each repeat (diff review of S1-11, recheck).
         let mut equal: BTreeSet<(usize, usize, usize)> = BTreeSet::new();
         for page in pages {
             let Some(known) = first.get(&page.record) else {

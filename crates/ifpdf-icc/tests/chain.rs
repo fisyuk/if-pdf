@@ -1,7 +1,7 @@
-//! `Transform::chain` and `Transform::freeze` (brief S1-78-P3, step 1), and the
-//! proof table: the rule of the brief's п. 6 on flat colours against the gs rows
-//! of `docs/tasks/S1-78-P3/measurements.md` (blocks `measure p3_proof`,
-//! `measure p3_proof2`; gs 10.08.0, `tiff32nc`, profiles of this folder).
+//! `Transform::chain` and `Transform::freeze` (brief S1-78-P3, step 1), and the proof table: the
+//! rule of the brief's item 6 on flat colours against the gs rows of
+//! `docs/tasks/S1-78-P3/measurements.md` (blocks `measure p3_proof`, `measure p3_proof2`; gs
+//! 10.08.0, `tiff32nc`, profiles of this folder).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -551,11 +551,10 @@ struct Proof {
     legs: Vec<Transform>,
 }
 
-/// The rule of п. 6 with source `s`, proof `r`, output `d` (research/32 §3.1,
-/// §3.2): at RelativeColorimetric one chain `[S, R, R, D]`; otherwise the
-/// ordinary link S → R with the object's intent (and `keep` at Perceptual and
-/// Saturation), frozen, then `[frozen, R, D]` at RelativeColorimetric. Every
-/// transform is 16 bit with the high-resolution precalculation.
+/// The rule of item 6 with source `s`, proof `r`, output `d` (research/32 §3.1, §3.2): at
+/// RelativeColorimetric one chain `[S, R, R, D]`; otherwise the ordinary link S → R with the
+/// object's intent (and `keep` at Perceptual and Saturation), frozen, then `[frozen, R, D]` at
+/// RelativeColorimetric. Every transform is 16 bit with the high-resolution precalculation.
 fn proof(s: &Profile, model: Model, r: &Profile, d: &Profile, keys: Keys) -> Proof {
     let limits = Limits::default();
     let relative = options(Intent::RelativeColorimetric, keys.bpc);

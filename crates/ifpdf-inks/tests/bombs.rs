@@ -1,7 +1,7 @@
-//! Бомбы брифа S1-43 (Р15, A12) и ревью безопасности посадки 1. Лёгкие — обычные
-//! тесты; тяжёлые — `#[ignore]`, release, по одному под `/usr/bin/time -l`:
-//! `cargo test --release -p ifpdf-inks --test bombs -- --ignored --exact <имя>`. Время
-//! и память — в `measurements.md`.
+//! Bombs of brief S1-43 (R15, A12) and of the security review of part 1. Light ones are ordinary
+//! tests; heavy ones are `#[ignore]`, release, one at a time under `/usr/bin/time -l`: `cargo test
+//! --release -p ifpdf-inks --test bombs -- --ignored --exact <name>`. Time and memory are in
+//! `measurements.md`.
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
 mod support;
@@ -23,12 +23,12 @@ fn timed_plan(
         entries: 400_000,
         ..ifpdf_model::Limits::default()
     };
-    let doc = Document::open(Bytes::from(bytes.to_vec()), &limits).expect("файл");
+    let doc = Document::open(Bytes::from(bytes.to_vec()), &limits).expect("file");
     let opened = started.elapsed().as_secs_f64();
     let started = Instant::now();
     let planned = plan(&doc, ticket);
     eprintln!(
-        "{label}: открытие {opened:.2} с, план {:.2} с, итог {:?}",
+        "{label}: open {opened:.2} s, plan {:.2} s, result {:?}",
         started.elapsed().as_secs_f64(),
         planned
             .as_ref()
@@ -38,8 +38,8 @@ fn timed_plan(
     planned
 }
 
-/// Функция типа 0 на 2^20 отсчётов × 4 выхода (4 МБ распакованных), Flate; у тона 1 —
-/// (1, 0, 0, 0). `extra` — ключи словаря (разные функции с теми же данными).
+/// A type 0 function of 2^20 samples × 4 outputs (4 MB unpacked), Flate; at tint 1 — (1, 0, 0, 0).
+/// `extra` — dictionary keys (different functions with the same data).
 fn sampled(extra: &str, data: &[u8]) -> Vec<u8> {
     let mut body = format!(
         "<</FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1 0 1] /Size [1048576] \
@@ -59,8 +59,8 @@ fn samples() -> Vec<u8> {
     ifpdf_cos::testing::zlib(&raw)
 }
 
-/// Страница с плашками `S0`…`S{count−1}` через функции `functions(k)` — каждая
-/// нарисована; функции — объекты с 60 000.
+/// A page with spot inks `S0`…`S{count−1}` through the functions `functions(k)` — each is painted;
+/// the functions are objects from 60 000.
 fn shared_function_file(count: u32, distinct: bool) -> Vec<u8> {
     let spaces: String = (0..count)
         .map(|k| format!("/C{k} {} 0 R ", 1000 + k))
@@ -84,9 +84,9 @@ fn shared_function_file(count: u32, distinct: bool) -> Vec<u8> {
     doc.bytes()
 }
 
-/// Ревью безопасности: 100 плашек с одной функцией на 4 МБ — крючок эквивалента один раз
-/// на значение определения (кеш), общий бюджет 256 МБ не тратится на повторы: у всех
-/// 100 плашек эквивалент есть.
+/// Security review: 100 spot inks with one function of 4 MB — the equivalent hook once per
+/// definition value (cache), the common budget of 256 MB is not spent on repeats: all 100 spot inks
+/// have an equivalent.
 #[test]
 fn bomb_shared_function_equivalent_once() {
     let bytes = shared_function_file(100, false);
@@ -116,8 +116,8 @@ fn bomb_shared_function_equivalent_once() {
     );
 }
 
-/// Ревью безопасности (тяжёлая, release): 70 разных функций по 4 МБ — общий бюджет
-/// крючка на вызов 256 МБ кончается, дальше эквивалент `null` и запись `info.limit`.
+/// Security review (heavy, release): 70 different functions of 4 MB each — the common hook budget
+/// of 256 MB per call runs out, then the equivalent is `null` and there is an `info.limit` record.
 #[test]
 #[ignore]
 fn equivalent_budget_is_shared() {
@@ -142,7 +142,7 @@ fn equivalent_budget_is_shared() {
         })
         .collect();
     eprintln!(
-        "70 функций × 4 МБ: {:.2} с, с эквивалентом {} из {}",
+        "70 functions × 4 MB: {:.2} s, with an equivalent {} of {}",
         started.elapsed().as_secs_f64(),
         values.iter().filter(|known| **known).count(),
         values.len()
@@ -159,9 +159,9 @@ fn equivalent_budget_is_shared() {
     );
 }
 
-/// Ревью безопасности: 300 разных Indexed над Separation `X` (разные функции) — баз
-/// одного имени больше предела (256): запись `info.limit`; источник первого определения —
-/// `separation` (база Indexed — установленное пространство).
+/// Security review: 300 different Indexed over Separation `X` (different functions) — the bases of
+/// one name exceed the limit (256): an `info.limit` record; the source of the first definition —
+/// `separation` (an Indexed base is the installed space).
 #[test]
 fn bomb_indexed_bases_limited() {
     let mut content = String::new();
@@ -197,10 +197,10 @@ fn bomb_indexed_bases_limited() {
     );
 }
 
-/// Ревью диффа посадки 1, С5: 400 массивов DeviceN `array(k)` (объекты с 1000, в
-/// ресурсах страницы) и общие объекты `shared`; план по тикету `ticket`. Общий объект
-/// на 10⁵ элементов разрешается один раз на `ObjId`: 400 разрешений — 4·10⁷ элементов,
-/// больше предела работы плана 2^25 (`pdf.limit`).
+/// Diff review of part 1, S5: 400 DeviceN arrays `array(k)` (objects from 1000, in the page
+/// resources) and shared objects `shared`; the plan by ticket `ticket`. A shared object of 10⁵
+/// elements is resolved once per `ObjId`: 400 resolutions — 4·10⁷ elements, more than the plan work
+/// limit 2^25 (`pdf.limit`).
 fn shared_place_plan(
     array: impl Fn(u32) -> String,
     shared: &[(u32, Vec<u8>)],
@@ -210,7 +210,7 @@ fn shared_place_plan(
     let spaces: String = (0..count)
         .map(|k| format!("/C{k} {} 0 R ", 1000 + k))
         .collect();
-    // Страница не рисует: перепись `info` здесь не меряется.
+    // The page does not paint: the census `info` is not measured here.
     let mut doc = Doc::one(b"0 0 10 10 re f", "<</ColorSpace 5 0 R>>")
         .obj(5, format!("<<{spaces}>>").as_bytes())
         .obj(
@@ -226,13 +226,13 @@ fn shared_place_plan(
     plan(&open(&doc.bytes()), ticket)
 }
 
-/// Массив `[/N0 … /N{count−1}]`.
+/// Array `[/N0 … /N{count−1}]`.
 fn big_names(count: usize) -> Vec<u8> {
     let list: String = (0..count).map(|k| format!("/N{k} ")).collect();
     format!("[{list}]").into_bytes()
 }
 
-/// С5: общий массив имён 10⁵ у 400 NChannel со своими `/Process /Components`.
+/// S5: a shared names array of 10⁵ at 400 NChannel with their own `/Process /Components`.
 #[test]
 fn bomb_shared_devicen_names_once() {
     let planned = shared_place_plan(
@@ -244,10 +244,10 @@ fn bomb_shared_devicen_names_once() {
         &[(6, big_names(100_000))],
         &Ticket::default(),
     );
-    planned.expect("план");
+    planned.expect("plan");
 }
 
-/// С5: общий словарь атрибутов на 10⁵ элементов у 400 DeviceN (не NChannel).
+/// S5: a shared attributes dictionary of 10⁵ elements at 400 DeviceN (not NChannel).
 #[test]
 fn bomb_shared_devicen_attributes_once() {
     let pad = "0 ".repeat(100_000);
@@ -259,10 +259,10 @@ fn bomb_shared_devicen_attributes_once() {
         )],
         &Ticket::default(),
     );
-    planned.expect("план");
+    planned.expect("plan");
 }
 
-/// С5: общий `/Process` с `/Components` на 10⁵ имён у 400 NChannel.
+/// S5: a shared `/Process` with `/Components` of 10⁵ names at 400 NChannel.
 #[test]
 fn bomb_shared_process_components_once() {
     let mut process = b"<</ColorSpace /DeviceCMYK /Components ".to_vec();
@@ -273,11 +273,11 @@ fn bomb_shared_process_components_once() {
         &[(7, process)],
         &Ticket::default(),
     );
-    planned.expect("план");
+    planned.expect("plan");
 }
 
-/// Ревью диффа посадки 1, С5 (тяжёлая, release): общий массив 10⁶ имён у 2 000 массивов
-/// DeviceN, пустой тикет (до правки — 39 с и 2,4 ГБ: копия массива на каждую ссылку).
+/// Diff review of part 1, S5 (heavy, release): a shared array of 10⁶ names at 2,000 DeviceN arrays,
+/// an empty ticket (before the fix — 39 s and 2.4 GB: an array copy per reference).
 #[test]
 #[ignore]
 fn shared_names_2000_arrays() {
@@ -291,13 +291,13 @@ fn shared_names_2000_arrays() {
         doc = doc.obj(1000 + k, b"[/DeviceN 6 0 R /DeviceGray 100 0 R]");
     }
     let bytes = doc.bytes();
-    timed_plan("10⁶ имён × 2 000 DeviceN", &bytes, &Ticket::default()).expect("план");
+    timed_plan("10⁶ names × 2,000 DeviceN", &bytes, &Ticket::default()).expect("plan");
 }
 
-/// П. 16 ревью диффа посадки 1: 400 NChannel с общим `/Process 7 0 R` (`/Components` на
-/// 10⁵ имён) и своими 250 именами каждый — место `/Components` одно, его плашки
-/// объединяются: членство — по множеству (работа — плашки), проход по растущему списку —
-/// 250 · 250 · Σk ≈ 5·10⁹ сверок, больше предела работы плана.
+/// Item 16 of the diff review of part 1: 400 NChannel with a shared `/Process 7 0 R` (`/Components`
+/// of 10⁵ names) and 250 own names each — the `/Components` place is one, its spot inks are united:
+/// membership — by set (work — the spot inks), a walk over a growing list — 250 · 250 · Σk ≈ 5·10⁹
+/// checks, more than the plan work limit.
 #[test]
 fn bomb_components_union_by_set() {
     let mut process = b"<</ColorSpace /DeviceCMYK /Components ".to_vec();
@@ -315,19 +315,20 @@ fn bomb_components_union_by_set() {
         &[(7, process)],
         &Ticket::default(),
     );
-    planned.expect("план");
+    planned.expect("plan");
 }
 
-/// Ревью диффа посадки 1, Ж3 (тяжёлая, release): у первой плашки Lab со ссылкой на поток
-/// 255,5 МБ нулей (Flate) — от общего бюджета распаковки подписей (256 МБ) остаётся
-/// 512 КБ; дальше SA
-/// и SB с функциями типа 0 одного словаря на 1 МБ отсчётов (C = t и M = t): их распаковка
-/// для подписи тоже отказывает, подписи значений свои у объекта — эквивалент SB свой
-/// (0, 1, 0, 0), заметка `info.limit` о подписях есть.
+/// Diff review of part 1, Zh3 (heavy, release): the first spot ink has a Lab with a reference to a
+/// stream of 255.5 MB of zeros (Flate) — of the common budget for unpacking signatures (256 MB) 512
+/// KB remains; then SA and SB with type 0 functions of one dictionary on 1 MB of samples (C = t and
+/// M = t): their unpacking for a signature is refused too, the value signatures are the object's
+/// own — the equivalent of SB is its own (0, 1, 0, 0), the `info.limit` note about signatures is
+/// there.
 #[test]
 #[ignore]
 fn signature_budget_keeps_equivalents_apart() {
-    // Остаток общего бюджета подписей (256 МБ) после потока — 512 КБ: меньше отсчётов SA.
+    // The rest of the common signature budget (256 MB) after the stream — 512 KB: fewer samples
+    // than SA.
     let zeros = vec![0u8; (256 << 20) - (512 << 10)];
     let junk = common::stream("/Filter /FlateDecode", &ifpdf_cos::testing::zlib(&zeros));
     drop(zeros);
@@ -363,7 +364,7 @@ fn signature_budget_keeps_equivalents_apart() {
     )
     .expect("info");
     eprintln!(
-        "подписи сверх бюджета: info {:.2} с",
+        "signatures over the budget: info {:.2} s",
         started.elapsed().as_secs_f64()
     );
     let equivalent = |name: &str| {
@@ -387,8 +388,8 @@ fn signature_budget_keeps_equivalents_apart() {
     );
 }
 
-/// Ревью диффа посадки 1, Ж4 (тяжёлая, release): 5 массивов DeviceN по 999 000 разных
-/// имён (54 МБ), пустой тикет (до правки — 4,78 ГБ пика, около 950 Б на имя).
+/// Diff review of part 1, Zh4 (heavy, release): 5 DeviceN arrays of 999,000 different names (54
+/// MB), an empty ticket (before the fix — a 4.78 GB peak, about 950 B per name).
 #[test]
 #[ignore]
 fn plan_memory_5m_names() {
@@ -404,11 +405,11 @@ fn plan_memory_5m_names() {
         );
     }
     let bytes = doc.bytes();
-    timed_plan("5 × 999 000 имён", &bytes, &Ticket::default()).expect("план");
+    timed_plan("5 × 999,000 names", &bytes, &Ticket::default()).expect("plan");
 }
 
-/// A12 (посадка 2): поток из 10⁶ операторов `scn` с переводимым пространством — замена
-/// всех (`convert.inks ["X"]`) за один лексический проход; выход — правка каждого `scn`.
+/// A12 (part 2): a stream of 10⁶ `scn` operators with a converted space — the replacement of all
+/// (`convert.inks ["X"]`) in one lexical pass; the output — an edit of every `scn`.
 #[test]
 #[ignore]
 fn convert_scn_1m() {
@@ -432,9 +433,9 @@ fn convert_scn_1m() {
         ..Ticket::default()
     };
     let started = Instant::now();
-    let edited = edit(&bytes, &ticket).expect("правка");
+    let edited = edit(&bytes, &ticket).expect("edit");
     eprintln!(
-        "10⁶ scn: вход {} байт, выход {} байт, {:.2} с",
+        "10⁶ scn: input {} bytes, output {} bytes, {:.2} s",
         bytes.len(),
         edited.bytes.len(),
         started.elapsed().as_secs_f64()
@@ -445,9 +446,9 @@ fn convert_scn_1m() {
     assert!(inks.iter().all(|ink| ink.name != "X"));
 }
 
-/// Г3 (решение координатора по шагу 2.6, п. 1): DeviceN-изображение 2048 × 2048, четыре
-/// компоненты, 2^22 различных отсчёта (кеш отсчётов полон) — перевод каждого отсчёта
-/// функцией типа 4; время и скорость (МБ отсчётов в секунду) — в `measurements.md`.
+/// G3 (decision of the coordinator on step 2.6, item 1): a DeviceN image 2048 × 2048, four
+/// components, 2^22 different samples (the sample cache is full) — conversion of each sample by a
+/// type 4 function; the time and the rate (MB of samples per second) are in `measurements.md`.
 #[test]
 #[ignore]
 fn convert_devicen_image_4m_colors() {
@@ -483,10 +484,10 @@ fn convert_devicen_image_4m_colors() {
         ..Ticket::default()
     };
     let started = Instant::now();
-    let edited = edit(&bytes, &ticket).expect("правка");
+    let edited = edit(&bytes, &ticket).expect("edit");
     let spent = started.elapsed().as_secs_f64();
     eprintln!(
-        "DeviceN 2048²×4, 2^22 отсчётов: {:.2} с, {:.1} МБ отсчётов/с, выход {} байт",
+        "DeviceN 2048²×4, 2^22 samples: {:.2} s, {:.1} MB samples/s, output {} bytes",
         spent,
         data.len() as f64 / spent / 1e6,
         edited.bytes.len()
@@ -497,7 +498,7 @@ fn convert_devicen_image_4m_colors() {
     assert!(inks.iter().all(|ink| ink.kind != ifpdf_info::InkKind::Spot));
 }
 
-/// Поток со сжатием Flate.
+/// A stream with Flate compression.
 fn flate(content: &[u8]) -> Vec<u8> {
     let packed = ifpdf_cos::testing::zlib(content);
     let mut body = format!(
@@ -510,7 +511,7 @@ fn flate(content: &[u8]) -> Vec<u8> {
     body
 }
 
-/// Страница X (объекты 3, 4), `/Contents` — `content` со сжатием.
+/// Page X (objects 3, 4), `/Contents` — `content` with compression.
 fn packed_page(content: &[u8]) -> Vec<u8> {
     let x = "[/Separation /X /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
              /C1 [0.8 0 0.4 0.2] /N 1>>]";
@@ -530,34 +531,34 @@ fn convert_x() -> Ticket {
     }
 }
 
-/// Ревью диффа посадки 2, А-С5: сжатый поток 64 МиБ распакованного, `n` × 2^25 после
-/// одной закраски X — записи операторов не копятся (проход колбэком): план под
-/// `/usr/bin/time -l` — пик памяти в `measurements.md` (порог 1 ГиБ).
+/// Diff review of part 2, A-S5: a compressed stream of 64 MiB unpacked, `n` × 2^25 after one
+/// painting of X — operator records do not accumulate (a callback pass): the plan under
+/// `/usr/bin/time -l` — the memory peak in `measurements.md` (threshold 1 GiB).
 #[test]
 #[ignore]
 fn operators_64mb_packed() {
     let mut content = b"/X cs 1 scn 0 0 1 1 re f\n".to_vec();
     content.extend(b"n\n".repeat(1 << 25));
     let bytes = packed_page(&content);
-    eprintln!("файл {} байт", bytes.len());
-    timed_plan("64 МиБ n", &bytes, &convert_x()).expect("план");
+    eprintln!("file {} bytes", bytes.len());
+    timed_plan("64 MiB n", &bytes, &convert_x()).expect("plan");
 }
 
-/// А-С5, правки: сжатый поток 64 МиБ распакованного, `0.5 scn` × 2^23 под X — 2^23
-/// правок сверх оценки памяти правок (256 МиБ — около 1,6·10⁶): `pdf.limit` на плане до
-/// роста, пик памяти (`/usr/bin/time -l`) — в `measurements.md`.
+/// A-S5, edits: a compressed stream of 64 MiB unpacked, `0.5 scn` × 2^23 under X — 2^23 edits
+/// beyond the edit memory estimate (256 MiB — about 1.6·10⁶): `pdf.limit` on the plan before
+/// growth, the memory peak (`/usr/bin/time -l`) in `measurements.md`.
 #[test]
 #[ignore]
 fn edits_64mb_packed() {
     let mut content = b"/X cs\n".to_vec();
     content.extend(b"0.5 scn\n".repeat(1 << 23));
     let bytes = packed_page(&content);
-    eprintln!("файл {} байт", bytes.len());
-    let planned = timed_plan("64 МиБ scn", &bytes, &convert_x());
+    eprintln!("file {} bytes", bytes.len());
+    let planned = timed_plan("64 MiB scn", &bytes, &convert_x());
     assert_eq!(planned.err().map(|e| e.code), Some("pdf.limit".into()));
 }
 
-/// Страница X (объекты 3, 4) с ресурсами `extra`, `/Contents` — `content` со сжатием.
+/// Page X (objects 3, 4) with resources `extra`, `/Contents` — `content` with compression.
 fn packed_page_with(content: &[u8], extra: &str, objects: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let x = "[/Separation /X /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
              /C1 [0.8 0 0.4 0.2] /N 1>>]";
@@ -569,8 +570,8 @@ fn packed_page_with(content: &[u8], extra: &str, objects: &[(u32, Vec<u8>)]) -> 
     doc.bytes()
 }
 
-/// Ревью безопасности А-С5: места вызовов `Do` (сжатый поток, 4·10⁶ `Do` изображения
-/// DeviceGray после одной закраски X) — в оценке памяти правок: `pdf.limit` на плане.
+/// Security review A-S5: the places of `Do` calls (a compressed stream, 4·10⁶ `Do` of a DeviceGray
+/// image after one painting of X) — in the edit memory estimate: `pdf.limit` on the plan.
 #[test]
 #[ignore]
 fn calls_do_4m_packed() {
@@ -580,12 +581,12 @@ fn calls_do_4m_packed() {
                   /BitsPerComponent 8 /Length 1>>\nstream\n\x80\nendstream"
         .to_vec();
     let bytes = packed_page_with(&content, "/XObject <</I 30 0 R>>", &[(30, image)]);
-    eprintln!("файл {} байт", bytes.len());
+    eprintln!("file {} bytes", bytes.len());
     let planned = timed_plan("4·10⁶ Do", &bytes, &convert_x());
     assert_eq!(planned.err().map(|e| e.code), Some("pdf.limit".into()));
 }
 
-/// То же с `sh` (шейдинг DeviceGray): `pdf.limit` на плане.
+/// The same with `sh` (a DeviceGray shading): `pdf.limit` on the plan.
 #[test]
 #[ignore]
 fn calls_sh_4m_packed() {
@@ -595,15 +596,15 @@ fn calls_sh_4m_packed() {
                     /Function <</FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1>>>>"
         .to_vec();
     let bytes = packed_page_with(&content, "/Shading <</S 30 0 R>>", &[(30, shading)]);
-    eprintln!("файл {} байт", bytes.len());
+    eprintln!("file {} bytes", bytes.len());
     let planned = timed_plan("4·10⁶ sh", &bytes, &convert_x());
     assert_eq!(planned.err().map(|e| e.code), Some("pdf.limit".into()));
 }
 
-/// Ревью безопасности А-С5: места с цветом от вызывающего, собранные интерпретатором, —
-/// в той же оценке. Форма из 1,3·10⁶ `0.5 scn` (сжатая), вызвана после `/DeviceGray cs`:
-/// записи мест и копия для интерпретатора — в пределе, собранное прогоном — сверх:
-/// `pdf.limit` на плане (без правок потоков: пространство не переводится).
+/// Security review A-S5: places with a colour from the caller, collected by the interpreter, — in
+/// the same estimate. A form of 1.3·10⁶ `0.5 scn` (compressed), called after `/DeviceGray cs`: the
+/// place records and the copy for the interpreter — within the limit, what the run collected —
+/// beyond: `pdf.limit` on the plan (no stream edits: the space is not converted).
 #[test]
 #[ignore]
 fn found_1300k_packed() {
@@ -619,14 +620,14 @@ fn found_1300k_packed() {
     stream.extend(packed);
     stream.extend(b"\nendstream");
     let bytes = packed_page_with(content, "/XObject <</F 30 0 R>>", &[(30, stream)]);
-    eprintln!("файл {} байт", bytes.len());
-    let planned = timed_plan("1,3·10⁶ мест", &bytes, &convert_x());
+    eprintln!("file {} bytes", bytes.len());
+    let planned = timed_plan("1.3·10⁶ places", &bytes, &convert_x());
     assert_eq!(planned.err().map(|e| e.code), Some("pdf.limit".into()));
 }
 
-/// Ревью диффа посадки 2, Б-С1 (проба ревьюера): N = 400 шейдингов, у всех g — один тип 4
-/// с плоским телом около 880 КБ (сжат), f у каждого своя — 400 разных программ
-/// композиции: их длина входит в новые потоки (`file_bytes`, Р15) — `pdf.limit` на плане.
+/// Diff review of part 2, B-S1 (reviewer's probe): N = 400 shadings, all with g — one type 4 with a
+/// flat body of about 880 KB (compressed), f of each its own — 400 different composition programs:
+/// their length goes into the new streams (`file_bytes`, R15) — `pdf.limit` on the plan.
 #[test]
 #[ignore]
 fn calc_programs_400() {
@@ -656,12 +657,12 @@ fn calc_programs_400() {
         );
     }
     let bytes = doc.obj(5, format!("<<{shadings}>>").as_bytes()).bytes();
-    eprintln!("файл {} байт", bytes.len());
-    let planned = timed_plan("400 программ", &bytes, &convert_x());
+    eprintln!("file {} bytes", bytes.len());
+    let planned = timed_plan("400 programs", &bytes, &convert_x());
     assert_eq!(planned.err().map(|e| e.code), Some("pdf.limit".into()));
 }
 
-/// Поток со словарём `dict` и сжатием Flate.
+/// A stream with the dictionary `dict` and Flate compression.
 fn flate_dict(dict: &str, content: &[u8]) -> Vec<u8> {
     let packed = ifpdf_cos::testing::zlib(content);
     let mut body = format!(
@@ -674,10 +675,11 @@ fn flate_dict(dict: &str, content: &[u8]) -> Vec<u8> {
     body
 }
 
-/// Ревью диффа посадки 2, Б-С2 (проба ревьюера): f = T — стыковка из 256 частей S с узким
-/// `/Encode`, S — стыковка из 2·10⁵ ссылок на одну функцию типа 2; 1 024 шейдинга с f = T.
-/// Перебор частей при каждом заходе — в счёте звеньев развёртки (256 заходов × 2·10⁵ —
-/// сверх 2^20: `pdf.limit`), разбор f по ссылке — один на объект: итог за 60 с.
+/// Diff review of part 2, B-S2 (reviewer's probe): f = T — a stitching of 256 parts S with a narrow
+/// `/Encode`, S — a stitching of 2·10⁵ references to one type 2 function; 1,024 shadings with f =
+/// T. The enumeration of parts at every entry — in the count of the expansion links (256 entries ×
+/// 2·10⁵ — beyond 2^20: `pdf.limit`), the parsing of f by reference — one per object: the total is
+/// within 60 s.
 #[test]
 fn flatten_long_stitch_1024() {
     let (k, m) = (200_000usize, 256usize);
@@ -721,15 +723,15 @@ fn flatten_long_stitch_1024() {
     }
     let bytes = doc.obj(5, format!("<<{shadings}>>").as_bytes()).bytes();
     let planned = within(60, move || {
-        timed_plan("стыковка 1024", &bytes, &convert_x()).map(|_| ())
+        timed_plan("stitching 1024", &bytes, &convert_x()).map(|_| ())
     });
     assert_eq!(planned.err().map(|e| e.code), Some("pdf.limit".into()));
 }
 
-/// Ревью безопасности Б-С1: 100 шейдингов с выборкой (g — тип 0), у каждого свой объект
-/// f — стыковка из 256 частей: выборка каждого — 256 кусков по 1 024 отсчёта CMYK (2 МБ).
-/// Отсчёты выборок в кеше композиции (около 205 МБ) — в пределе `file_bytes`, вместе с
-/// записанными объектами — нет: `pdf.limit` на плане.
+/// Security review B-S1: 100 shadings with a sampled function (g — type 0), each with its own
+/// object f — a stitching of 256 parts: the sampled function of each — 256 pieces of 1,024 CMYK
+/// samples (2 MB). The samples of the sampled functions in the composition cache (about 205 MB) —
+/// within the limit `file_bytes`, together with the written objects — not: `pdf.limit` on the plan.
 #[test]
 #[ignore]
 fn sampled_written_100() {
@@ -765,16 +767,16 @@ fn sampled_written_100() {
         );
     }
     let bytes = doc.obj(5, format!("<<{shadings}>>").as_bytes()).bytes();
-    eprintln!("файл {} байт", bytes.len());
-    let planned = timed_plan("100 выборок", &bytes, &convert_x());
+    eprintln!("file {} bytes", bytes.len());
+    let planned = timed_plan("100 sampled functions", &bytes, &convert_x());
     if let Err(error) = &planned {
         eprintln!("{}", error.text);
     }
     assert_eq!(planned.err().map(|e| e.code), Some("pdf.limit".into()));
 }
 
-/// Ревью диффа посадки 2, Б-Ж3 (проба ревьюера Б): DeviceN-изображение шириной 2^60 и
-/// высотой 0 — w · n · bpc переполняет u64; размеры — насыщающим умножением, `pdf.limit`.
+/// Diff review of part 2, B-Zh3 (probe of reviewer B): a DeviceN image of width 2^60 and height 0 —
+/// w · n · bpc overflows u64; sizes by saturating multiplication, `pdf.limit`.
 #[test]
 fn image_width_2_60() {
     let image = common::stream(
@@ -794,12 +796,12 @@ fn image_width_2_60() {
         .obj(5, &image)
         .obj(6, &function)
         .bytes();
-    let planned = timed_plan("ширина 2^60", &bytes, &convert_x());
+    let planned = timed_plan("width 2^60", &bytes, &convert_x());
     assert_eq!(planned.err().map(|e| e.code), Some("pdf.limit".into()));
 }
 
-/// Решения координатора, часть 2, п. 1: предел оценки памяти правок — поле
-/// `Limits::edit_memory` вызывающего; текст `pdf.limit` называет предел и чем он исчерпан.
+/// Decisions of the coordinator, part 2, item 1: the limit of the edit memory estimate — the field
+/// `Limits::edit_memory` of the caller; the `pdf.limit` text names the limit and what exhausted it.
 #[test]
 fn edit_memory_from_caller() {
     let resources = "<</ColorSpace <</X [/Separation /X /DeviceCMYK 6 0 R]>>>>";
@@ -810,13 +812,13 @@ fn edit_memory_from_caller() {
             b"<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1>>",
         )
         .bytes();
-    let doc = Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("файл");
+    let doc = Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("file");
     assert!(plan(&doc, &convert_x()).is_ok());
     let tight = ifpdf_inks::Limits {
         edit_memory: 4096,
         ..ifpdf_inks::Limits::default()
     };
-    let error = ifpdf_inks::plan_with(&doc, &convert_x(), &tight).expect_err("предел");
+    let error = ifpdf_inks::plan_with(&doc, &convert_x(), &tight).expect_err("limit");
     assert_eq!(error.code, "pdf.limit");
     assert!(
         error.text.contains("Limits::edit_memory limit (4096 bytes"),
@@ -830,10 +832,10 @@ fn edit_memory_from_caller() {
     );
 }
 
-/// Ревью диффа посадки 2, А-М4: общая часть `/Contents` трёх страниц — первый проход даром,
-/// каждый следующий списывает её распакованный размер из общего на документ
-/// `Limits::repeat_decoded`. Предел ровно на два повтора — план есть; на байт меньше —
-/// `pdf.limit`, текст называет предел.
+/// Diff review of part 2, A-M4: the shared part of `/Contents` of three pages — the first pass is
+/// free, each next one debits its unpacked size from the common per-document
+/// `Limits::repeat_decoded`. A limit exactly for two repeats — there is a plan; one byte less —
+/// `pdf.limit`, the text names the limit.
 #[test]
 fn repeat_decoded_shared_contents() {
     let resources = "<</ColorSpace <</X [/Separation /X /DeviceCMYK 20 0 R]>>>>";
@@ -854,7 +856,7 @@ fn repeat_decoded_shared_contents() {
         );
     }
     let doc =
-        Document::open(Bytes::from(doc.bytes()), &ifpdf_model::Limits::default()).expect("файл");
+        Document::open(Bytes::from(doc.bytes()), &ifpdf_model::Limits::default()).expect("file");
     let size = content.len();
     let with = |repeat_decoded: usize| {
         let limits = ifpdf_inks::Limits {
@@ -864,7 +866,7 @@ fn repeat_decoded_shared_contents() {
         ifpdf_inks::plan_with(&doc, &convert_x(), &limits)
     };
     assert!(with(2 * size).is_ok());
-    let error = with(2 * size - 1).expect_err("предел");
+    let error = with(2 * size - 1).expect_err("limit");
     assert_eq!(error.code, "pdf.limit");
     assert!(
         error.text.contains("Limits::repeat_decoded"),
@@ -873,11 +875,12 @@ fn repeat_decoded_shared_contents() {
     );
 }
 
-/// Повторное ревью диффа посадки 2, В-Ж1 (проба `b1.py` ревьюера): форма 5 — `need` раз
-/// `0.5 scn` с цветом от вызывающего (`/DeviceGray cs` перед вызовом: правок нет, места для
-/// интерпретатора есть), `views` видов аннотаций, каждый — и `/XObject` страницы. Проверка
-/// «вид аннотации и форма с цветом от вызывающего» ищет места потока диапазоном ключей:
-/// время линейно (перебором всех мест на каждый вид — 21 с на 8·10⁵ × 5·10³).
+/// Re-review of the diff of part 2, V-Zh1 (reviewer's probe `b1.py`): a form 5 — `need` times `0.5
+/// scn` with a colour from the caller (`/DeviceGray cs` before the call: no edits, places for the
+/// interpreter exist), `views` annotation appearances, each also in the page `/XObject`. The check
+/// 'annotation appearance and a form with a colour from the caller' looks up the places of the
+/// stream by a key range: the time is linear (by enumerating all places for each appearance — 21 s
+/// for 8·10⁵ × 5·10³).
 fn views_and_needs(need: usize, views: u32) -> Vec<u8> {
     let names: String = (0..views)
         .map(|k| format!("/A{k} {} 0 R ", 10 + k))
@@ -920,9 +923,9 @@ fn views_and_needs(need: usize, views: u32) -> Vec<u8> {
     doc.bytes()
 }
 
-/// В-Ж1 (тяжёлая, release): 10⁵ мест × 10³ видов и 8·10⁵ × 10⁴ — правка проходит, время
-/// растёт с размером входа (числа — в выводе), большой случай — в пределах 10 с (перебором
-/// — около 43 с).
+/// V-Zh1 (heavy, release): 10⁵ places × 10³ appearances and 8·10⁵ × 10⁴ — the edit passes, the time
+/// grows with the input size (numbers in the output), the large case within 10 s (by enumeration —
+/// about 43 s).
 #[test]
 #[ignore]
 fn views_times_needs_linear() {
@@ -939,10 +942,10 @@ fn views_times_needs_linear() {
             )
         });
         assert_eq!(seconds.1, Ok(()), "{need} × {views}");
-        eprintln!("{need} × {views}: файл {size} байт, {:.2} с", seconds.0);
+        eprintln!("{need} × {views}: file {size} bytes, {:.2} s", seconds.0);
         times.push(seconds.0);
     }
-    eprintln!("отношение времени {:.1}", times[1] / times[0].max(1e-3));
+    eprintln!("time ratio {:.1}", times[1] / times[0].max(1e-3));
 }
 
 /// One overprint rule over path fills (brief S1-73-P3, B5).
@@ -1026,7 +1029,7 @@ fn timed_walk(bytes: &[u8]) -> (Result<ifpdf_inks::walk::Walk, ifpdf_inks::Error
         entries: 1_000_000,
         ..ifpdf_model::Limits::default()
     };
-    let doc = Document::open(Bytes::from(bytes.to_vec()), &limits).expect("файл");
+    let doc = Document::open(Bytes::from(bytes.to_vec()), &limits).expect("file");
     let started = Instant::now();
     let walked = ifpdf_inks::walk::walk(&doc, &mut ifpdf_inks::plan::Budget::default());
     (walked, started.elapsed().as_secs_f64())
@@ -1057,7 +1060,7 @@ fn bomb_nchannel_process_places_one_pass() {
         )
         .bytes();
     let (walked, seconds) = timed_walk(&bytes);
-    let walked = walked.expect("обход");
+    let walked = walked.expect("traversal");
     eprintln!("{count} NChannel: {seconds:.2} s");
     // `/Cy` (place 0) leaves every names array and `/Colorants`; the spots stay.
     assert!(
@@ -1093,6 +1096,6 @@ fn bomb_shared_attributes_components_once() {
     }
     let (walked, seconds) = timed_walk(&doc.bytes());
     eprintln!("2 000 DeviceN, shared attributes: {seconds:.2} s");
-    walked.expect("обход");
+    walked.expect("traversal");
     assert!(seconds < 5.0, "{seconds:.2} s");
 }

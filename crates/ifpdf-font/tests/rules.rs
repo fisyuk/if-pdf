@@ -1,6 +1,6 @@
-//! Правила без gs через API `ifpdf-font` (бриф S1-18, A3): выбор глифа §12
-//! (строки 128–152, 195–206 таблицы research/25 §19), программа и карта (Р5),
-//! ширины из программы (§13), порог §6.2 на настоящем глифе (строки e3).
+//! Rules without gs through the `ifpdf-font` API (brief S1-18, A3): the §12 glyph choice (lines
+//! 128–152, 195–206 of the research/25 §19 table), the program and the map (R5), widths from the
+//! program (§13), the §6.2 threshold on a real glyph (e3 lines).
 
 mod common;
 
@@ -13,16 +13,17 @@ use common::{
 use ifpdf_content::Substitute;
 use ifpdf_font::{Fonts, Format, GlyphImage, Library, Limits, Pick, Refusal, Seg, Spent};
 
-/// Что должен дать код.
+/// What the code should give.
 #[derive(Clone, Copy, Debug)]
 enum Want {
-    /// Глиф символа Юникода в `pdfetest-sans.ttf` (у производных TrueType GID те же).
+    /// The glyph of a Unicode character in `pdfetest-sans.ttf` (the TrueType derivatives have the
+    /// same GIDs).
     Char(char),
-    /// Глиф с этим именем.
+    /// The glyph with this name.
     Name(&'static str),
-    /// Глиф 0, рисуется (`.notdef`).
+    /// Glyph 0, drawn (`.notdef`).
     Notdef,
-    /// Ничего не рисуется.
+    /// Nothing is drawn.
     Empty,
 }
 
@@ -42,7 +43,7 @@ fn t1(flags: u32, base: &str, encoding: &str) -> FontSpec {
     )
 }
 
-/// Type 1 `t1-dagger.pfb`: глифы `A` и `dagger`, встроенная кодировка 0x41 → A, 0xB2 →
+/// Type 1 `t1-dagger.pfb`: the glyphs `A` and `dagger`, the built-in encoding 0x41 → A, 0xB2 →
 /// dagger.
 fn t1_dagger(encoding: &str) -> FontSpec {
     FontSpec::simple(
@@ -81,7 +82,7 @@ fn check(case: u32, spec: FontSpec, code: u8, want: Want) {
     match want {
         Want::Char(c) => {
             let base = pdfe_freetype_gid(c);
-            assert_eq!((pick.gid, pick.draw), (base, true), "{case}: ждали {c}");
+            assert_eq!((pick.gid, pick.draw), (base, true), "{case}: expected {c}");
         }
         Want::Name(n) => {
             assert!(pick.draw, "{case}");
@@ -92,12 +93,12 @@ fn check(case: u32, spec: FontSpec, code: u8, want: Want) {
             );
         }
         Want::Notdef => assert_eq!((pick.gid, pick.draw), (0, true), "{case}"),
-        Want::Empty => assert!(!pick.draw, "{case}: ждали пусто, {pick:?}"),
+        Want::Empty => assert!(!pick.draw, "{case}: expected empty, {pick:?}"),
     }
 }
 
-/// GID символа в `pdfetest-sans.ttf` через выбор §12 по (3,1) с флагом 32 без
-/// `/Encoding`: другой путь к тому же глифу — `uniXXXX` через AGL.
+/// The GID of a character in `pdfetest-sans.ttf` through the §12 choice by (3,1) with flag 32
+/// without `/Encoding`: another path to the same glyph — `uniXXXX` through AGL.
 fn pdfe_freetype_gid(c: char) -> u32 {
     let spec = tt(
         "pdfetest-sans.ttf",
@@ -111,7 +112,7 @@ fn pdfe_freetype_gid(c: char) -> u32 {
     let lib = Library::new(&Limits::default().freetype).unwrap();
     let mut fonts = Fonts::new(&doc, &lib, &Limits::default()).unwrap();
     let pick = fonts.pick_glyph(&font, 1).unwrap();
-    assert!(pick.gid != 0, "{c} в подмножестве");
+    assert!(pick.gid != 0, "{c} in the subset");
     pick.gid
 }
 
@@ -236,9 +237,9 @@ fn truetype_selection() {
             0x41,
             Want::Char('A'),
         ),
-        // 150, 151 — по ISO 32000-1 §9.6.6.4 (решение Ильи 2026-11-29 «стандарт сильнее
-        // gs»): флаг Nonsymbolic — таблица имён, имя `/BaseFont` не в счёт (gs — A);
-        // `.notdef` из `post` рисуется (gs — пусто).
+        // 150, 151 — by ISO 32000-1 §9.6.6.4 (Ilya's decision 2026-11-29 'the standard beats gs'):
+        // the Nonsymbolic flag — the name table, the `/BaseFont` name does not count (gs — A);
+        // `.notdef` from `post` is drawn (gs — empty).
         (
             150,
             tt(ls, 32, "Symbol", &diff("65 /B")),
@@ -251,8 +252,9 @@ fn truetype_selection() {
             0x41,
             Want::Notdef,
         ),
-        // 151 без имён глифов (`post` 3.0): `.notdef` в `post` не найден — правило gs,
-        // сам код через cmap (ревью диффа шага 4, Н7; замер `К-notdef-post3`: gs — «A»).
+        // 151 without glyph names (`post` 3.0): `.notdef` is not found in `post` — the gs rule, the
+        // code itself through the cmap (diff review of step 4, N7; measurement `K-notdef-post3`: gs
+        // — 'A').
         (
             151,
             FontSpec::simple(
@@ -272,11 +274,12 @@ fn truetype_selection() {
             0x7F,
             Want::Notdef,
         ),
-        // §9.6.6.4: пустое место MacExpert (0xA8) — из StandardEncoding, `currency`
-        // (ревью диффа шага 4, Н4; gs — пусто, замер `К-fill-expert-a8`). Битый
-        // `/Differences` — вход вне стандарта, без дополнения (короткое повторное ревью,
-        // Н4): база без `/Differences`, пустое место — сам код через cmap (3,1), «¨».
-        // gs здесь шрифт отвергает и подставляет свой (замер `measurements.md`) — очередь.
+        // §9.6.6.4: an empty place of MacExpert (0xA8) — from StandardEncoding, `currency` (diff
+        // review of step 4, N4; gs — empty, measurement `K-fill-expert-a8`). A broken
+        // `/Differences` is input outside the standard, without filling (short re-review, N4): a
+        // base without `/Differences`, the empty place — the code itself through cmap (3,1), '¨'.
+        // gs rejects the font here and substitutes its own (measurement in `measurements.md`) —
+        // queue.
         (
             153,
             tt(ls, 32, "PdfeTestSans", &expert("")),
@@ -300,10 +303,11 @@ fn type1_selection() {
     let cases: Vec<(u32, FontSpec, u8, Want)> = vec![
         (195, t1(32, "PdfeTestT1", ""), 0x41, Want::Name("B")),
         (196, t1(32, "PdfeTestT1", WIN), 0x41, Want::Name("A")),
-        // 197, 200, 203, 204, 206 — по ISO 32000-1 (решение Ильи 2026-11-29): словарь без
-        // `/BaseEncoding` у встроенного — от встроенной (табл. 114; gs — StandardEncoding:
-        // 197 — B, 206 — A); имя кодировки действует и у Symbol (табл. 111; gs —
-        // встроенная, B); имени нет в программе — `.notdef` (§9.6.6.2; gs — `uni00c0`).
+        // 197, 200, 203, 204, 206 — by ISO 32000-1 (Ilya's decision 2026-11-29): a dictionary
+        // without `/BaseEncoding` for an embedded font — differences from the built-in one (Table
+        // 114; gs — StandardEncoding: 197 — B, 206 — A); an encoding name also acts for Symbol
+        // (Table 111; gs — the built-in one, B); a name not in the program — `.notdef` (§9.6.6.2;
+        // gs — `uni00c0`).
         (
             197,
             t1(32, "PdfeTestT1", &diff("65 /H")),
@@ -359,9 +363,9 @@ fn type1_selection() {
             0x41,
             Want::Name("B"),
         ),
-        // Дополнение StandardEncoding — только у TrueType (§9.6.6.4): у Type 1 пустое
-        // место MacRoman 0xB2 — `.notdef` (короткое повторное ревью, Н4), хотя `dagger`
-        // есть и во встроенной кодировке на 0xB2, и в StandardEncoding.
+        // The StandardEncoding fill — only for TrueType (§9.6.6.4): for Type 1 the empty place
+        // MacRoman 0xB2 is `.notdef` (short re-review, N4), although `dagger` is both in the
+        // built-in encoding at 0xB2 and in StandardEncoding.
         (207, t1_dagger(""), 0xB2, Want::Name("dagger")),
         (207, t1_dagger(MAC), 0xB2, Want::Name(".notdef")),
     ];
@@ -387,7 +391,7 @@ fn unembedded(base: &str) -> FontSpec {
     )
 }
 
-/// Карта невстроенных и программы (Р5; строки 172–187).
+/// The map of non-embedded fonts and programs (R5; lines 172–187).
 #[test]
 fn programs_and_map() {
     let p = program_of(unembedded("Helvetica")).unwrap();
@@ -397,9 +401,9 @@ fn programs_and_map() {
     );
     let p = program_of(unembedded("Arial,Bold")).unwrap();
     assert_eq!(p.substitute, Some("LiberationSans-Bold.ttf"));
-    // Вне карты — подстановка по флагам, как gs (бриф S1-41, Р6; сетка 1.1), в том числе
-    // с префиксом подмножества и без дескриптора; точные `Symbol`, `ZapfDingbats` — свой
-    // шрифт Type 1 (бриф S1-74, Р5), `ABCDEF+ZapfDingbats` — по флагам, как прочие префиксы.
+    // Outside the map — a substitution by flags, as gs (brief S1-41, R6; grid 1.1), including with
+    // a subset prefix and without a descriptor; the exact `Symbol`, `ZapfDingbats` — an own Type 1
+    // font (brief S1-74, R5), `ABCDEF+ZapfDingbats` — by flags, like other prefixes.
     let mut nodesc = unembedded("FooBarNoFD");
     nodesc.flags = None;
     for spec in [
@@ -435,8 +439,8 @@ fn programs_and_map() {
         "/Subtype /CIDFontType2 /BaseFont /Helvetica",
         None,
     );
-    // Невстроенный CID — PDFE CJK Sans (бриф S1-41, Р7).
-    let program = program_of(cid).expect("невстроенный CID");
+    // A non-embedded CID — PDFE CJK Sans (brief S1-41, R7).
+    let program = program_of(cid).expect("non-embedded CID");
     assert_eq!(
         (program.substitute, program.how),
         (Some(ifpdf_font::cjk::FILE), Some(Substitute::Cjk))
@@ -489,8 +493,8 @@ fn programs_and_map() {
     assert_eq!((p.format, p.matrix[0]), (Format::Cff, 1.0 / 2048.0));
 }
 
-/// GID ≥ `num_glyphs` у CIDFontType2 — глиф CID 0 и запись «по стандарту» (бриф S1-41, Р2;
-/// до посадки 3 — `GsOnly` до FreeType).
+/// GID ≥ `num_glyphs` for a CIDFontType2 — the glyph of CID 0 and the 'by the standard' entry
+/// (brief S1-41, R2; before part 3 — `GsOnly` before FreeType).
 #[test]
 fn gid_past_num_glyphs() {
     let spec = FontSpec::type0(
@@ -503,8 +507,8 @@ fn gid_past_num_glyphs() {
     let font = first_font(&doc);
     let lib = Library::new(&Limits::default().freetype).unwrap();
     let mut fonts = Fonts::new(&doc, &lib, &Limits::default()).unwrap();
-    // CID без глифа (бриф S1-41, Р2): notdef-записи нет — CID 0, GID 0; gs рисует глиф 0
-    // не так, как свой CID 0 (замер шага 3.5) — запись «по стандарту».
+    // A CID without a glyph (brief S1-41, R2): no notdef entry — CID 0, GID 0; gs draws glyph 0 not
+    // as its own CID 0 (measurement of step 3.5) — the 'by the standard' entry.
     assert_eq!(
         fonts.pick_glyph(&font, 0x7000).unwrap(),
         Pick { gid: 0, draw: true }
@@ -513,8 +517,8 @@ fn gid_past_num_glyphs() {
     assert!(fonts.pick_glyph(&font, 36).is_ok());
 }
 
-/// Ширины из программы (§13): TrueType с upem 2048 и Type1C с FontMatrix 1/2048
-/// из тех же контуров дают ту же ширину в 1/1000 em.
+/// Widths from the program (§13): a TrueType with upem 2048 and a Type1C with FontMatrix 1/2048
+/// from the same outlines give the same width in 1/1000 em.
 #[test]
 fn widths_from_program() {
     let advance = |spec: FontSpec, code: u32| {
@@ -543,10 +547,10 @@ fn widths_from_program() {
     assert!(tt.advance > 600.0 && tt.advance < 700.0, "{tt:?}");
 }
 
-/// Подстановка Symbol и ZapfDingbats (бриф S1-74, Р4–Р5): без `/Widths` ширина из
-/// программы Type 1 в 1/1000 em — WX кода во встроенной кодировке по AFM `fonts/symbol/`
-/// (FontMatrix программы, как у встроенного Type 1, а не единичная). ZapfDingbats 0x80 и
-/// 0x8D — коды AFM вне D.6 (S1-74 П3, Р1): WX 390 (a89) и 334 (a96).
+/// Substitution of Symbol and ZapfDingbats (brief S1-74, R4–R5): without `/Widths` the width is
+/// from the Type 1 program in 1/1000 em — the WX of the code in the built-in encoding by the AFM
+/// `fonts/symbol/` (the program's FontMatrix, as for an embedded Type 1, not an identity one).
+/// ZapfDingbats 0x80 and 0x8D — AFM codes outside D.6 (S1-74 P3, R1): WX 390 (a89) and 334 (a96).
 #[test]
 fn symbolic_substitute_widths_from_afm() {
     let wx = |afm: &str, code: u32| -> f64 {
@@ -579,8 +583,8 @@ fn symbolic_substitute_widths_from_afm() {
     }
 }
 
-/// Порог §6.2 на глифе Liberation Sans (research/25 §6.2, e3): последний кегль
-/// битмапом и первый контуром.
+/// The §6.2 threshold on a Liberation Sans glyph (research/25 §6.2, e3): the last point size by
+/// bitmap and the first by outline.
 #[test]
 fn threshold_on_real_glyphs() {
     let spec = FontSpec::simple(
@@ -612,7 +616,7 @@ fn threshold_on_real_glyphs() {
         match glyph(&mut fonts, bitmap) {
             GlyphImage::Bitmap(b) => {
                 if ch == b'o' && dpi == 300 {
-                    // Рамка §6.2 — 319×371 (e3); растр FreeType внутри неё.
+                    // The §6.2 box is 319×371 (e3); the FreeType raster is inside it.
                     assert_eq!(b.width, 319, "e3");
                     assert!((370..=371).contains(&b.rows), "{}", b.rows);
                 }
@@ -629,8 +633,8 @@ fn threshold_on_real_glyphs() {
     assert_eq!((spent.loads, spent.sizes), (8, 8));
 }
 
-/// Пределы Р12: `loads` и `sizes` — `Limit`; пиксели от ёмкости кешей не
-/// зависят (кеш 0 байт и по умолчанию дают те же глифы).
+/// R12 limits: `loads` and `sizes` — `Limit`; pixels do not depend on cache capacity (a 0-byte
+/// cache and the default give the same glyphs).
 #[test]
 fn limits_and_cache_capacity() {
     let spec = tt("pdfetest-sans.ttf", 32, "PdfeTestSans", WIN);
@@ -653,14 +657,14 @@ fn limits_and_cache_capacity() {
     assert_eq!(
         (spent.loads, spent.sizes),
         (20, 4),
-        "sizes — смены пары в порядке страницы"
+        "sizes — pair changes in page order"
     );
     let (tiny, tiny_spent) = render(&Limits {
         cache: 0,
         ..Limits::default()
     });
-    assert_eq!(full, tiny, "пиксели не зависят от ёмкости кеша");
-    // Грань в работе не вытесняется; глифов в кеше нет.
+    assert_eq!(full, tiny, "pixels do not depend on the cache capacity");
+    // A face in use is not evicted; there are no glyphs in the cache.
     assert!(tiny_spent.cache < spent.cache, "{tiny_spent:?} {spent:?}");
     let (limited, _) = render(&Limits {
         loads: 7,
@@ -688,9 +692,9 @@ fn limits_and_cache_capacity() {
     );
 }
 
-/// Сборка матрицы символа (§4.1–§4.2) через сцепление `research/21` §1.4 даёт
-/// то же 16.16, что прямая формула FontMatrix × fs × diag(1, −1) у прямого
-/// текста (два пути к одному ответу); у поворота на 90° — перестановка.
+/// Assembling the glyph matrix (§4.1–§4.2) through the `research/21` §1.4 concatenation gives the
+/// same 16.16 as the direct formula FontMatrix × fs × diag(1, −1) for straight text (two paths to
+/// one answer); for a 90° rotation — a permutation.
 #[test]
 fn char_tm_assembly() {
     for dpi in [72u32, 300, 600] {
@@ -716,8 +720,8 @@ fn char_tm_assembly() {
                 let got = ifpdf_font::char_tm(fm, show, dpi).unwrap();
                 let v = (fm[0] * f64::from(fs) * 65536.0 + 0.5).trunc() as i32;
                 if fs == 162.25 {
-                    // Цепочка f32 (×dpi/72, ×72/dpi) теряет младший разряд: 10 633 215
-                    // при 300 dpi против 10 633 216 прямой формулы — правило §4.1.
+                    // The f32 chain (×dpi/72, ×72/dpi) loses the low digit: 10 633 215 at 300 dpi
+                    // against 10 633 216 from the direct formula — the §4.1 rule.
                     assert!(
                         (got[0] - v).abs() <= 1 && got[0] == got[3],
                         "{fs} pt {dpi} dpi"
@@ -732,21 +736,21 @@ fn char_tm_assembly() {
             .then(&ifpdf_content::Matrix::start(device.map(f64::from)))
             .gs;
         let got = ifpdf_font::char_tm([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], show, dpi).unwrap();
-        // Поворот на 90° против часовой: у FreeType (ось y вверх) xx = cos = 0,
-        // xy = −sin, yx = sin, yy = 0.
-        assert_eq!(got, [0, -(12 << 16), 12 << 16, 0], "{dpi}: поворот на 90°");
+        // Rotation by 90° counter-clockwise: in FreeType (y axis up) xx = cos = 0, xy = −sin, yx =
+        // sin, yy = 0.
+        assert_eq!(got, [0, -(12 << 16), 12 << 16, 0], "{dpi}: a 90° rotation");
     }
     let huge = [1e6f32, 0.0, 0.0, -1e6, 0.0, 0.0];
     assert_eq!(
         ifpdf_font::char_tm([1.0, 0.0, 0.0, 1.0, 0.0, 0.0], huge, 72),
         None,
-        "переполнение 16.16"
+        "16.16 overflow"
     );
 }
 
-/// Предел `sizes` у `charpath` (ревью безопасности): 10⁵ путей глифа с
-/// чередованием двух кеглей при `sizes` = 100 — `Limit` на 101-й смене пары;
-/// `charpath` и `glyph_at` считают одним счётчиком.
+/// The `sizes` limit of `charpath` (security review): 10⁵ glyph paths alternating two point sizes
+/// at `sizes` = 100 — `Limit` at the 101st pair change; `charpath` and `glyph_at` count with one
+/// counter.
 #[test]
 fn charpath_counts_sizes() {
     let spec = tt("pdfetest-sans.ttf", 32, "PdfeTestSans", WIN);
@@ -778,17 +782,16 @@ fn charpath_counts_sizes() {
             }
         ))
     );
-    // Тот же счётчик у glyph_at: следующая смена пары — тоже отказ.
+    // The same counter for glyph_at: the next pair change is also a refusal.
     assert!(matches!(
         fonts.glyph_at(&font, u32::from(b'H'), [9 << 16, 0, 0, 9 << 16], 72),
         Err(Refusal::Limit { what: "sizes", .. })
     ));
 }
 
-/// Повторное открытие грани после вытеснения — в счёт `programs` (ревью
-/// безопасности): два шрифта по кругу при кеше на одну грань — `Limit`; при кеше на
-/// обе грани каждая программа распакована один раз за страницу, как при одном
-/// открытии.
+/// Reopening a face after eviction counts into `programs` (security review): two fonts in turn with
+/// a cache for one face — `Limit`; with a cache for both faces each program is decompressed once
+/// per page, as with a single opening.
 #[test]
 fn reopened_faces_count_programs() {
     let data = fixture("pdfetest-sans.ttf");
@@ -800,7 +803,7 @@ fn reopened_faces_count_programs() {
     );
     let bytes = pdf(&spec, "BT /F1 12 Tf 10 15 Td (H) Tj ET", 200, 100);
     let doc = open(&bytes);
-    // Два прогона — два разных `Arc<Font>`: для `Fonts` это два шрифта.
+    // Two runs — two different `Arc<Font>`: for `Fonts` these are two fonts.
     let fonts2 = [first_font(&doc), first_font(&doc)];
     assert!(!Arc::ptr_eq(&fonts2[0], &fonts2[1]));
     let lib = Library::new(&Limits::default().freetype).unwrap();
@@ -828,15 +831,14 @@ fn reopened_faces_count_programs() {
                 limit: 20 * size
             }
         )),
-        "кеш на одну грань: каждый вызов открывает грань заново"
+        "a cache for one face: every call opens the face anew"
     );
     let (refused, spent) = cycle(&Limits::default());
     assert_eq!(refused, None);
-    assert_eq!(spent.programs, 2 * size, "по одной распаковке на шрифт");
+    assert_eq!(spent.programs, 2 * size, "one unpacking per font");
 }
 
-/// Поток RunLengthDecode: `len` нулевых байт, кроме `at` → `value` (ISO 32000-1,
-/// §7.4.5).
+/// A RunLengthDecode stream: `len` zero bytes, except `at` → `value` (ISO 32000-1, §7.4.5).
 fn run_length_map(len: usize, at: usize, value: [u8; 2]) -> Vec<u8> {
     let mut out = Vec::new();
     let zeros = |mut n: usize, out: &mut Vec<u8>| {
@@ -857,10 +859,9 @@ fn run_length_map(len: usize, at: usize, value: [u8; 2]) -> Vec<u8> {
     out
 }
 
-/// `CIDToGIDMap` хранится не длиннее 2·65 536 байт (ревью безопасности): карта на
-/// 10⁸ байт даёт тот же глиф CID 65 535 и ту же память, что карта ровно на
-/// 131 072 байта (замер gs: карта длиннее 131 072 байт и CID 65 535 — как у gs,
-/// `measurements.md`).
+/// A `CIDToGIDMap` is stored no longer than 2·65 536 bytes (security review): a map of 10⁸ bytes
+/// gives the same glyph of CID 65 535 and the same memory as a map of exactly 131 072 bytes (gs
+/// measurement: a map longer than 131 072 bytes and CID 65 535 — as with gs, `measurements.md`).
 #[test]
 fn cid_to_gid_map_prefix() {
     let gid = 43u16;
@@ -890,10 +891,10 @@ fn cid_to_gid_map_prefix() {
     assert_eq!(probe(100_000_000), exact);
 }
 
-/// Отказ бюджета памяти FreeType при поиске глифа по имени — `Limit`, а не «нет
-/// глифа» (ревью диффа S1-18, п. 8): имя `/foo` не из AGL, TrueType (3, 1) ищет его
-/// в `post`, и FreeType грузит имена при первом поиске. Бюджет — между пиком
-/// открытия грани и памятью после поиска.
+/// A FreeType memory budget refusal during the glyph lookup by name — `Limit`, not 'no glyph' (diff
+/// review S1-18, item 8): the name `/foo` is not from AGL, a TrueType (3, 1) looks for it in
+/// `post`, and FreeType loads the names at the first lookup. The budget is between the peak of
+/// opening the face and the memory after the lookup.
 #[test]
 fn name_lookup_reports_memory_limit() {
     let spec = FontSpec::simple(
@@ -915,12 +916,12 @@ fn name_lookup_reports_memory_limit() {
     let mut fonts = Fonts::new(&doc, &lib, &Limits::default()).unwrap();
     fonts.program(&font).unwrap();
     let opened = lib.peak();
-    // Имени `/foo` в программе нет: глиф — по коду 65 в cmap (3, 1).
+    // The name `/foo` is not in the program: the glyph is by code 65 in cmap (3, 1).
     fonts.pick_glyph(&font, 65).unwrap();
     let named = lib.memory();
     assert!(
         named > opened,
-        "имена post грузятся при поиске: {opened} → {named}"
+        "post names load on lookup: {opened} → {named}"
     );
     drop(fonts);
     let limits = Limits {
@@ -942,14 +943,14 @@ fn name_lookup_reports_memory_limit() {
     );
 }
 
-/// Байты сведений `Fonts` (`Limits::held`): память счёта без кешей и FreeType.
+/// The data bytes of `Fonts` (`Limits::held`): the count's memory without caches and FreeType.
 fn held(fonts: &Fonts<'_, '_>, lib: &Library) -> usize {
     let spent = fonts.spent();
     spent.memory - spent.cache - lib.memory()
 }
 
-/// Страница шрифтов `dicts` и объектов `extra`: шрифты по первому показу, выбор глифа
-/// кода `code` у каждого; итоги выбора и счёт.
+/// A page of fonts `dicts` and objects `extra`: fonts by first show, the glyph choice of code
+/// `code` in each; the choice results and the count.
 fn pick_all(
     dicts: &[String],
     show: &str,
@@ -970,10 +971,10 @@ fn pick_all(
     (results, fonts.spent(), held(&fonts, &lib))
 }
 
-/// `/Differences` (ревью диффа S1-18, п. 1): хранятся только коды 0…255 — массив из
-/// 10⁴ имён держит столько же, сколько его первые 256; общий `/Encoding` N шрифтов
-/// разбирается и идёт в счёт `held` один раз — по сравнению с N копиями объекта;
-/// правила выбора (таблица 256 кодов) — в счёте у каждого шрифта.
+/// `/Differences` (diff review S1-18, item 1): only codes 0…255 are stored — an array of 10⁴ names
+/// holds as much as its first 256; a shared `/Encoding` of N fonts is parsed and counts into `held`
+/// once — compared with N copies of the object; the choice rules (a table of 256 codes) count for
+/// each font.
 #[test]
 fn differences_held_once_and_bounded() {
     let names = |n: usize| (0..n).map(|i| format!("/g{i}")).collect::<String>();
@@ -998,10 +999,10 @@ fn differences_held_once_and_bounded() {
     assert_eq!(
         held_of(1, 10_000, true),
         held_of(1, 256, true),
-        "коды за 255 не хранятся"
+        "codes past 255 are not stored"
     );
     let one = held_of(2, 256, false) - held_of(2, 256, true);
-    assert!(one > 0, "общий /Encoding — один разбор на страницу");
+    assert!(one > 0, "a shared /Encoding is one parse per page");
     assert_eq!(held_of(8, 256, false) - held_of(8, 256, true), 7 * one);
     let (_, _, plain) = pick_all(
         &[
@@ -1016,13 +1017,13 @@ fn differences_held_once_and_bounded() {
     );
     assert!(
         plain >= 256 * std::mem::size_of::<Option<Vec<u8>>>(),
-        "правила выбора в счёте: {plain}"
+        "selection rules in the count: {plain}"
     );
 }
 
-/// Имена `/Encoding` и `/BaseEncoding` (короткая проверка S1-18, Н1): у N шрифтов с
-/// общим `/Encoding` копия имени есть у каждого шрифта и у каждого в счёте `held`;
-/// бомба ревьюера — 256 шрифтов, имя на 4 МиБ — отказ `Limit` при пределах по умолчанию.
+/// The names of `/Encoding` and `/BaseEncoding` (short check S1-18, N1): with N fonts sharing an
+/// `/Encoding`, each font has a copy of the name and counts it in `held`; the reviewer's bomb — 256
+/// fonts, a name of 4 MiB — a `Limit` refusal at the default limits.
 #[test]
 fn encoding_names_held_per_font() {
     let font = "<</Type /Font /Subtype /TrueType /BaseFont /PdfeTestSans /FirstChar 65 \
@@ -1046,7 +1047,7 @@ fn encoding_names_held_per_font() {
         assert_eq!(
             held_of(&long) - held_of("b"),
             4 * (long.len() - 1),
-            "имя {} в счёте у каждого шрифта",
+            "the name {} in the count for every font",
             form("…")
         );
         let limits = Limits::default();
@@ -1056,7 +1057,7 @@ fn encoding_names_held_per_font() {
                 what: "held",
                 limit: limits.held as u64
             })),
-            "бомба {}: {:?}",
+            "bomb {}: {:?}",
             form("…"),
             results.last()
         );
@@ -1064,9 +1065,9 @@ fn encoding_names_held_per_font() {
     }
 }
 
-/// `CIDToGIDMap` по объекту (ревью диффа S1-18, п. 2): общая карта N шрифтов
-/// распаковывается один раз за страницу; работа обеих попыток распаковки (выход всех
-/// звеньев цепочки) — в счёте `programs`, хранимое начало — в счёте `held`.
+/// A `CIDToGIDMap` by object (diff review S1-18, item 2): a shared map of N fonts is decompressed
+/// once per page; the work of both decompression attempts (the output of all filters in the chain)
+/// counts in `programs`, the stored beginning in `held`.
 #[test]
 fn cid_to_gid_map_once_per_object() {
     let size = fixture("pdfetest-sans.ttf").len() as u64;
@@ -1091,17 +1092,17 @@ fn cid_to_gid_map_once_per_object() {
     assert_eq!(results, vec![Ok(())]);
     assert!(
         one.programs > size + inner as u64,
-        "работа распаковки карты в счёте: {}",
+        "the map unpacking work in the count: {}",
         one.programs
     );
-    // Звено 128 КиБ: первая попытка (бюджет 2·MAP_BYTES) удаётся, и в счёте — её работа
-    // (короткая проверка S1-18, Н4).
+    // A filter of 128 KiB: the first attempt (budget 2·MAP_BYTES) succeeds, and its work is in the
+    // count (short check S1-18, N4).
     let small = 1 << 17;
     let (results, first, _) = run(1, small, &Limits::default());
     assert_eq!(results, vec![Ok(())]);
     assert!(
         first.programs > size + small as u64,
-        "работа первой попытки в счёте: {}",
+        "the first attempt's work in the count: {}",
         first.programs
     );
     let (results, four, held_four) = run(4, inner, &Limits::default());
@@ -1109,15 +1110,15 @@ fn cid_to_gid_map_once_per_object() {
     assert_eq!(
         four.programs - one.programs,
         3 * size,
-        "карта — одна распаковка"
+        "a map is one unpacking"
     );
     assert!(
         held_one >= 2 * 65_536,
-        "начало карты в счёте held: {held_one}"
+        "the start of a map in the held count: {held_one}"
     );
     assert!(
         held_four - held_one < 2 * 65_536,
-        "карта в счёте held один раз: {held_one} → {held_four}"
+        "a map in the held count once: {held_one} → {held_four}"
     );
     let (results, _, _) = run(
         1,
@@ -1151,9 +1152,8 @@ fn cid_to_gid_map_once_per_object() {
     );
 }
 
-/// Память выбора глифа — в счёте `held` (ревью диффа S1-18, п. 9): 1 000 разных
-/// кодов CID-шрифта держат не меньше 1 000 записей, и предел `held` ниже этого —
-/// `Limit`.
+/// The glyph choice memory counts in `held` (diff review S1-18, item 9): 1 000 different codes of a
+/// CID font hold at least 1 000 entries, and a `held` limit below that — `Limit`.
 #[test]
 fn picks_count_in_held() {
     let spec = FontSpec::type0(
@@ -1198,9 +1198,9 @@ fn picks_count_in_held() {
     );
 }
 
-/// Контур в насыщенном начале (ревью диффа S1-18, п. 4; принцип 7): сдвиг контура на
-/// начало `i64::MAX`, `i64::MIN` (`Tm` 10³⁵ у интерпретатора) насыщается, а не
-/// переполняется; при начале (0, 0) — тот же контур без сдвига.
+/// An outline at a saturated origin (diff review S1-18, item 4; principle 7): the outline shift to
+/// the origin `i64::MAX`, `i64::MIN` (`Tm` 10³⁵ in the interpreter) saturates rather than
+/// overflows; at the origin (0, 0) — the same outline without a shift.
 #[test]
 fn charpath_at_saturated_origin() {
     let spec = tt("pdfetest-sans.ttf", 32, "PdfeTestSans", WIN);

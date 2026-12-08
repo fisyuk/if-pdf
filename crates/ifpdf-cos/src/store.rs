@@ -1,9 +1,9 @@
-//! Слой изменений над исходным файлом (бриф S1-25, Р2, Р3, Р13): копия при записи.
+//! A layer of changes over the source file (brief S1-25, R2, R3, R13): copy on write.
 //!
-//! Исходный [`File`] не меняется: правки — номера с новыми значениями и освобождённые
-//! номера поверх него. Чтение (`get`, `decode`, `trailer`) видит правки сразу. Номера
-//! новых объектов не переиспользуются никогда. Журнал отката ([`Store::begin`]) пишет
-//! прежнее состояние только первого касания: цена — O(тронутого).
+//! The source [`File`] does not change: the edits are numbers with new values and freed numbers
+//! over it. Reading (`get`, `decode`, `trailer`) sees the edits at once. The numbers of new objects
+//! are never reused. The rollback log ([`Store::begin`]) writes the previous state of the first
+//! touch only: the cost is O(touched).
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -88,7 +88,7 @@ pub struct Txn {
     id: u64,
 }
 
-/// Прежнее состояние, записанное при первом касании.
+/// The previous state, recorded at the first touch.
 #[derive(Debug)]
 struct Journal {
     id: u64,
@@ -159,11 +159,11 @@ pub struct Store {
     transactions: u64,
 }
 
-/// Ключи, которые пишет только запись (Р2, Р4): трейлера (ISO 32000-1 табл. 15 и 19),
-/// словаря потока (табл. 5), потока xref (табл. 17) и потока объектов (табл. 16). Из
-/// трейлера входа они не переносятся, `set_trailer` их не принимает: у выхода с потоком
-/// xref трейлер — словарь потока, и чужой `/F`, `/Filter` или `/W` из него читатели
-/// разобрали бы иначе, чем свой разбор.
+/// Keys that only writing produces (R2, R4): of the trailer (ISO 32000-1 Tables 15 and 19), of the
+/// stream dictionary (Table 5), of the xref stream (Table 17) and of the object stream (Table 16).
+/// They are not carried over from the input trailer, `set_trailer` does not accept them: for an
+/// output with an xref stream the trailer is the stream dictionary, and a foreign `/F`, `/Filter`
+/// or `/W` in it would be read by readers differently from our own parse.
 pub(crate) const WRITER_KEYS: [&[u8]; 18] = [
     b"Size",
     b"Prev",
@@ -188,9 +188,9 @@ pub(crate) const WRITER_KEYS: [&[u8]; 18] = [
 impl Store {
     pub fn from_file(file: File) -> Store {
         let index = file.index();
-        // Наибольший номер во всех секциях и у тел вне секций (`pdf.gap`): номер нового
-        // объекта не совпадёт с номером тела-сироты, на которое может вести висячая
-        // ссылка входа (Р2, Р8).
+        // The greatest number in all sections and of bodies outside sections (`pdf.gap`): the
+        // number of a new object will not coincide with the number of an orphan body that a
+        // dangling reference of the input may lead to (R2, R8).
         let largest = index
             .revisions
             .iter()
@@ -348,7 +348,7 @@ impl Store {
             return Err(limit("too many in-use objects"));
         }
         let number = self.next;
-        // `/Size` выхода — номер + 1 — должен уместиться в u32 и не дойти до 2³² − 1.
+        // The `/Size` of the output — number + 1 — must fit in u32 and not reach 2³² − 1.
         if number >= u32::MAX - 1 {
             return Err(limit("new object number outside u32"));
         }
@@ -679,7 +679,7 @@ impl Store {
     }
 }
 
-/// Оценка памяти элемента изменённого значения (Р13).
+/// The memory estimate of an item of a changed value (R13).
 const ITEM_BYTES: usize = 64;
 
 fn not_live(id: ObjId) -> String {
@@ -689,7 +689,7 @@ fn not_live(id: ObjId) -> String {
     )
 }
 
-/// Правка из значения: поток со срезом своих данных.
+/// An edit from a value: a stream with a slice of its own data.
 fn put_of(parsed: &Parsed, data: Option<StreamData>) -> Put {
     match &parsed.body {
         Body::Object(object) => Put::Object(object.clone()),
@@ -700,7 +700,7 @@ fn put_of(parsed: &Parsed, data: Option<StreamData>) -> Put {
     }
 }
 
-/// `/Filter` и `/DecodeParms` словаря.
+/// The `/Filter` and `/DecodeParms` of a dictionary.
 fn codec_keys(dict: &Dict) -> (Option<Object>, Option<Object>) {
     (
         dict.get(b"Filter").cloned(),
@@ -715,7 +715,7 @@ fn check_name(bytes: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-/// Значение или словарь потока для проверки.
+/// A value or a stream dictionary for checking.
 pub(crate) enum Checked<'a> {
     Object(&'a Object),
     Stream(&'a Dict),
@@ -728,13 +728,12 @@ pub(crate) fn checked(body: &Body) -> Checked<'_> {
     }
 }
 
-/// Пределы чтения для значения правки (Р2): вложенность ≤ `depth`, элементов
-/// массива и пар словаря ≤ `items`, всего ≤ `value_items`; имя без байта 0; число
-/// конечно. Итог — вес значения: элементы массивов и пары словарей, не меньше 1.
-/// Обход без рекурсии.
+/// Read limits for an edit value (R2): nesting ≤ `depth`, array items and dictionary pairs ≤
+/// `items`, total ≤ `value_items`; a name without the byte 0; a finite number. The result is the
+/// weight of the value: array items and dictionary pairs, at least 1. A walk without recursion.
 pub(crate) fn check_value(value: Checked<'_>, limits: &Limits) -> Result<usize, Error> {
     let mut total = 0usize;
-    // Значение и глубина его контейнера: верхний массив или словарь — глубина 0.
+    // A value and the depth of its container: the top array or dictionary has depth 0.
     let mut stack: Vec<(&Object, usize)> = Vec::new();
     let container = |count: usize, depth: usize, total: &mut usize| -> Result<(), Error> {
         if depth >= limits.depth {

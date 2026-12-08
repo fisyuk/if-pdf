@@ -1,8 +1,8 @@
-//! Устройство файла и тела из всех секций xref (бриф S1-60, П1; Т3, Т5, Т24): заголовок
-//! (6.1.2), трейлер и `/ID` (6.1.3), xref (6.1.4), шестнадцатеричные строки (6.1.6),
-//! рамка потока (6.1.7.1; ч.1 — 6.1.7), рамка косвенного объекта (6.1.9; ч.1 — 6.1.8),
-//! пределы объектов (6.1.13; ч.1 — 6.1.12). Номера пунктов — частей 2 и 3; у части 1
-//! свои (`requirements.md`, строки 1–5, 8, 10).
+//! The file structure and the bodies from all xref sections (brief S1-60, P1; T3, T5, T24): the
+//! header (6.1.2), the trailer and `/ID` (6.1.3), xref (6.1.4), the hexadecimal strings (6.1.6),
+//! the stream frame (6.1.7.1; part 1 — 6.1.7), the indirect object frame (6.1.9; part 1 — 6.1.8),
+//! the object limits (6.1.13; part 1 — 6.1.12). The clause numbers are those of parts 2 and 3; part
+//! 1 has its own (`requirements.md`, rows 1–5, 8, 10).
 use std::collections::BTreeSet;
 
 use ifpdf_conform::{Cause, Limits, Place};
@@ -19,7 +19,7 @@ fn white(byte: u8) -> bool {
     matches!(byte, 0 | b'\t' | b'\n' | 0x0C | b'\r' | b' ')
 }
 
-/// Правила обхода тел: шестнадцатеричные строки, рамки, пределы.
+/// The body traversal rules: hexadecimal strings, frames, limits.
 const BODY_RULES: [&str; 2] = ["6.1.6-1", "6.1.6-2"];
 
 pub(super) fn run(cx: &mut Ctx<'_>, limits: &Limits) {
@@ -29,8 +29,8 @@ pub(super) fn run(cx: &mut Ctx<'_>, limits: &Limits) {
     header(cx, file);
     trailer(cx, file);
     xref(cx, file);
-    // Тело читается раз, сколько бы секций на него ни указывало (`bodies` — по смещению
-    // начала), поэтому цена обхода — размер файла.
+    // A body is read once, however many sections point to it (`bodies` — by the start offset), so
+    // the cost of the traversal is the file size.
     let budget = limits.ceiling.bytes;
     let size = file.bytes().len() as u64;
     if size > budget {
@@ -47,12 +47,12 @@ pub(super) fn run(cx: &mut Ctx<'_>, limits: &Limits) {
     bodies(cx, file);
 }
 
-/// Заголовок: ч.2/3 — ровно `%PDF-1.[0-7]` с байта 0 (и действующая версия не 2.0, Т5);
-/// ч.1 — `%PDF-d.d` с байта 0 (решение координатора 3 о Т5). Байт 0 — начало входа как
-/// дан (`File::input`), не хвоста от `%PDF-` (ISO 19005-2, 6.1.2). Затем за строкой
-/// заголовка — EOL, `%` и четыре байта > 127. Строка заголовка — с первого `%PDF-` входа:
-/// разбор принимает его только в своём окне начала файла, а файл открыт — значит, он там,
-/// при любой базе смещений (от `%` или от байта 0).
+/// The header: parts 2/3 — exactly `%PDF-1.[0-7]` from byte 0 (and the effective version is not
+/// 2.0, T5); part 1 — `%PDF-d.d` from byte 0 (coordinator's decision 3 on T5). Byte 0 is the start
+/// of the input as given (`File::input`), not of the tail from `%PDF-` (ISO 19005-2, 6.1.2). Then
+/// after the header line — an EOL, `%` and four bytes > 127. The header line starts at the first
+/// `%PDF-` of the input: the parse accepts it only in its own window at the start of the file, and
+/// the file is open — so it is there, with any offset base (from `%` or from byte 0).
 fn header(cx: &mut Ctx<'_>, file: &File) {
     let input: &[u8] = file.input();
     let line = first_line(input).0;
@@ -109,7 +109,7 @@ fn header(cx: &mut Ctx<'_>, file: &File) {
     }
 }
 
-/// Первая строка `bytes` без EOL и её конец.
+/// The first line of `bytes` without the EOL, and its end.
 fn first_line(bytes: &[u8]) -> (&[u8], usize) {
     let end = bytes
         .iter()
@@ -118,8 +118,8 @@ fn first_line(bytes: &[u8]) -> (&[u8], usize) {
     (bytes.get(..end).unwrap_or_default(), end)
 }
 
-/// Значение за ссылкой (не ссылка — как есть); объекта нет или это поток — `null`.
-/// Битый объект — 6.1.3-1 и 6.1.3-4 «не проверено», итог `Err`.
+/// The value behind a reference (not a reference — as is); no object or a stream — `null`. A broken
+/// object — 6.1.3-1 and 6.1.3-4 'unchecked', the result is `Err`.
 fn id_part(cx: &mut Ctx<'_>, object: &Object) -> Result<Object, ()> {
     let Object::Ref(id) = object else {
         return Ok(object.clone());
@@ -144,15 +144,14 @@ fn id_part(cx: &mut Ctx<'_>, object: &Object) -> Result<Object, ()> {
     }
 }
 
-/// `/ID` трейлера со снятыми ссылками: массив и его строки могут быть косвенными
-/// объектами — прямыми ISO 32000-1, табл. 15 требует их только при `/Encrypt`. Ключа
-/// нет — `Ok(None)`.
+/// The trailer `/ID` dereferenced: the array and its strings may be indirect objects — ISO 32000-1,
+/// Table 15 requires them to be direct only with `/Encrypt`. No key — `Ok(None)`.
 fn id_value(cx: &mut Ctx<'_>, trailer: &Dict) -> Result<Option<Object>, ()> {
     let Some(id) = trailer.get(b"ID") else {
         return Ok(None);
     };
     match id_part(cx, id)? {
-        // Короткий массив: длиннее двух — уже изъян, его элементы не читаются.
+        // A short array: longer than two is already a defect, its elements are not read.
         Object::Array(items) if items.len() == 2 => {
             let mut parts = Vec::with_capacity(2);
             for item in &items {
@@ -164,7 +163,7 @@ fn id_value(cx: &mut Ctx<'_>, trailer: &Dict) -> Result<Option<Object>, ()> {
     }
 }
 
-/// Изъян `/ID` трейлера — не массив из двух непустых строк (Т24) — или `None`.
+/// A trailer `/ID` defect — not an array of two non-empty strings (T24) — or `None`.
 fn id_flaw(id: Option<&Object>) -> Option<&'static str> {
     match id {
         None => Some("trailer has no /ID"),
@@ -186,11 +185,11 @@ fn id_flaw(id: Option<&Object>) -> Option<&'static str> {
     }
 }
 
-/// Трейлер: `/ID` (Т24), `/Encrypt`, данные после последнего `%%EOF`. Трейлер файла —
-/// последний в файле, у линеаризованного — трейлер первой страницы во всех частях
-/// (ISO 19005-1, 6.1.3; ISO 32000-1, F.3.4: секция первой страницы — обновление
-/// документа, который индексирует основная таблица). Файл линеаризован, только пока `/L`
-/// равен его длине ([`linearized`]): с дописанным обновлением трейлер — последний.
+/// The trailer: `/ID` (T24), `/Encrypt`, data after the last `%%EOF`. The file's trailer is the
+/// last one in the file; for a linearized one — the first-page trailer in all parts (ISO 19005-1,
+/// 6.1.3; ISO 32000-1, F.3.4: the first-page section is an update of the document that the main
+/// table indexes). A file is linearized only while `/L` equals its length ([`linearized`]): with an
+/// appended update the trailer is the last one.
 fn trailer(cx: &mut Ctx<'_>, file: &File) {
     let revisions = &file.index().revisions;
     let last = revisions.iter().max_by_key(|revision| revision.offset);
@@ -206,9 +205,9 @@ fn trailer(cx: &mut Ctx<'_>, file: &File) {
     {
         cx.fail("6.1.3-1", at_key(None, "ID"), flaw);
     }
-    // ISO 19005-1 Cor.2, 6.1.3: равенство требуется, когда `/ID` есть в обоих трейлерах
-    // (бриф, Т30). Сравнение — по значениям со снятыми ссылками; `checked_id` у
-    // линеаризованного — `/ID` трейлера первой страницы.
+    // ISO 19005-1 Cor.2, 6.1.3: equality is required when `/ID` is in both trailers (brief, T30).
+    // The comparison is by the dereferenced values; `checked_id` of a linearized file is the `/ID`
+    // of the first-page trailer.
     if linearized
         && cx.number == 1
         && let Some(last) = last
@@ -243,10 +242,10 @@ fn trailer(cx: &mut Ctx<'_>, file: &File) {
     }
 }
 
-/// Линеаризован ли файл: первое по смещению тело — словарь с `/Linearized`, и его `/L`
-/// равен длине файла. ISO 32000-1, табл. F.1, `L`: несовпадение значит, что файл не
-/// линеаризован и читается как обычный PDF (так после дописанного обновления); ISO 19005-1
-/// Cor.2, 6.1.3 при несовпадении `/L` правило о линеаризованном файле не применяет.
+/// Whether the file is linearized: the first body by offset is a dictionary with `/Linearized`, and
+/// its `/L` equals the file length. ISO 32000-1, Table F.1, `L`: a mismatch means the file is not
+/// linearized and is read as an ordinary PDF (so after an appended update); ISO 19005-1 Cor.2,
+/// 6.1.3 does not apply the linearized-file rule on a mismatch of `/L`.
 fn linearized(cx: &mut Ctx<'_>, file: &File) -> bool {
     let first = file
         .index()
@@ -276,8 +275,9 @@ fn linearized(cx: &mut Ctx<'_>, file: &File) -> bool {
     length.is_some_and(|length| u64::try_from(length).ok() == Some(file.bytes().len() as u64))
 }
 
-/// Таблицы xref: за `xref` — один EOL и заголовок подсекции (6.1.4-2); ч.1 — начало и
-/// счёт подсекции через один пробел (6.1.4-1) и нет потоков xref (6.1.4-3).
+/// The xref tables: `xref` is followed by one EOL and a subsection header (6.1.4-2); part 1 — the
+/// start and the count of a subsection separated by one space (6.1.4-1) and no xref streams
+/// (6.1.4-3).
 fn xref(cx: &mut Ctx<'_>, file: &File) {
     let bytes: &[u8] = file.bytes();
     let mut seen = BTreeSet::new();
@@ -293,8 +293,8 @@ fn xref(cx: &mut Ctx<'_>, file: &File) {
             }
             SectionKind::Hybrid { .. } => streams = true,
             SectionKind::Table => {}
-            // Таблица перестроена сканом (S1-61 Р3): секции в файле нет, проверять нечего;
-            // такой вид бывает только при открытии с починкой.
+            // The table is rebuilt by scanning (S1-61 R3): there is no section in the file, nothing
+            // to check; such a form occurs only when opening with repair.
             SectionKind::Rebuilt => continue,
         }
         let offset = revision.offset;
@@ -332,7 +332,7 @@ fn xref(cx: &mut Ctx<'_>, file: &File) {
     }
 }
 
-/// Заголовки подсекций с `at`: начало, один пробел, счёт; записи по 20 байт.
+/// The subsection headers from `at`: the start, one space, the count; entries of 20 bytes.
 fn subsections(bytes: &[u8], mut at: usize) -> bool {
     loop {
         while bytes.get(at).copied().is_some_and(white) {
@@ -377,7 +377,7 @@ fn subsections(bytes: &[u8], mut at: usize) -> bool {
     }
 }
 
-/// Правила пределов части.
+/// The limit rules of the part.
 fn limit_rules(number: u8) -> &'static [&'static str] {
     if number == 1 {
         &[
@@ -388,8 +388,8 @@ fn limit_rules(number: u8) -> &'static [&'static str] {
     }
 }
 
-/// Правила, которые решает только обход тел, кроме [`BODY_RULES`] и [`limit_rules`]:
-/// рамка потока, рамка косвенного объекта, число косвенных объектов.
+/// The rules decided only by the traversal of the bodies, except [`BODY_RULES`] and
+/// [`limit_rules`]: the stream frame, the indirect object frame, the number of indirect objects.
 fn frame_rules(number: u8) -> &'static [&'static str] {
     if number == 1 {
         &["6.1.7-1", "6.1.7-2", "6.1.7-3", "6.1.8-1", "6.1.12-7"]
@@ -398,7 +398,7 @@ fn frame_rules(number: u8) -> &'static [&'static str] {
     }
 }
 
-/// Тела из всех секций xref (Т3) и живые члены `/ObjStm`.
+/// The bodies from all xref sections (T3) and the in-use compressed objects of `/ObjStm`.
 fn bodies(cx: &mut Ctx<'_>, file: &File) {
     let bytes: &[u8] = file.bytes();
     let index = file.index();
@@ -456,8 +456,8 @@ fn bodies(cx: &mut Ctx<'_>, file: &File) {
     }
 }
 
-/// Прямое тело: рамка `N G obj … endobj`, значения, рамка потока. `old` — тело прежней
-/// ревизии (Т3): помечается в тексте находки рамки потока.
+/// A direct body: the `N G obj … endobj` frame, the values, the stream frame. `old` — a body of an
+/// earlier revision (T3): marked in the text of the stream frame finding.
 fn direct(
     cx: &mut Ctx<'_>,
     bytes: &[u8],
@@ -512,7 +512,7 @@ fn direct(
     }
 }
 
-/// Шестнадцатеричные строки и пределы значений тела.
+/// The hexadecimal strings and the value limits of a body.
 fn values(cx: &mut Ctx<'_>, id: ObjId, base: Option<usize>, scan: &Scan) {
     let place = |offset: usize| Place {
         object: Some(id),
@@ -585,8 +585,8 @@ fn values(cx: &mut Ctx<'_>, id: ObjId, base: Option<usize>, scan: &Scan) {
     }
 }
 
-/// Рамка потока: `stream` + CRLF или LF, EOL перед `endstream`, `/Length` = числу байт
-/// данных, нет `/F`, `/FFilter`, `/FDecodeParms`.
+/// The stream frame: `stream` + CRLF or LF, an EOL before `endstream`, `/Length` = the number of
+/// data bytes, no `/F`, `/FFilter`, `/FDecodeParms`.
 fn frame_stream(
     cx: &mut Ctx<'_>,
     id: ObjId,
@@ -644,8 +644,8 @@ fn frame_stream(
         },
         _ => None,
     };
-    // Перед `endstream` CRLF: CR может быть последним байтом данных, а EOL — один LF
-    // (ISO 19005-1, 6.1.7; -2, 6.1.7.1: данные — до «the EOL marker before the endstream»).
+    // CRLF before `endstream`: the CR may be the last data byte, with the EOL being one LF (ISO
+    // 19005-1, 6.1.7; -2, 6.1.7.1: the data go up to 'the EOL marker before the endstream').
     let lengths = [Some(real), (eol_len == 2).then_some(real + 1)];
     if !lengths
         .iter()

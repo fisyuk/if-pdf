@@ -1,13 +1,13 @@
-//! Рендер правки (бриф S1-26, A4 «Аннотации» — gs рисует `/AP` новой аннотации; правка
-//! по span). Свой рендер — всегда; gs 10.08.0 — на macOS через кеш `gsref`
-//! (`common::gs_ready`). Рендер надпечатки («Над и под») — в продукте,
-//! `pdfe-overlay/tests/render.rs` (бриф S1-62, П-Д2).
+//! Render of an edit (brief S1-26, A4 'Annotations' — gs draws the `/AP` of a new annotation; an
+//! edit by span). The own render — always; gs 10.08.0 — on macOS through the `gsref` cache
+//! (`common::gs_ready`). The render of an overprint ('Over and under') is in the product,
+//! `pdfe-overlay/tests/render.rs` (brief S1-62, P-D2).
 mod common;
 
 use ifpdf_model::{Dict, EditOptions, Name, ObjId, Object, SaveOptions};
 
-/// Ресурсы пробы надпечатки — объекты 50–52 каждого файла (как у тестов надпечатки
-/// продукта; входы правки по span — те же файлы).
+/// The overprint probe resources — objects 50–52 of each file (as in the product's overprint tests;
+/// the span edit inputs are the same files).
 const PROBE_OBJECTS: [(u32, &str); 3] = [
     (
         50,
@@ -23,8 +23,7 @@ const PROBE_OBJECTS: [(u32, &str); 3] = [
     ),
 ];
 
-/// Файл: каталог 1, узел 2, страница 3 (вид — `page`), содержимое 4, объекты пробы и
-/// `extra`.
+/// A file: catalog 1, node 2, page 3 (the view — `page`), content 4, the probe objects and `extra`.
 fn file(content: &str, page: &str, extra: &[(u32, String)]) -> Vec<u8> {
     let mut objects = vec![
         (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
@@ -44,7 +43,7 @@ fn stream(data: &str) -> String {
     format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len())
 }
 
-/// PDF 1.7 с таблицей xref из тел объектов по номерам.
+/// PDF 1.7 with an xref table from the object bodies by number.
 fn build(objects: &[(u32, String)]) -> Vec<u8> {
     let mut sorted = objects.to_vec();
     sorted.sort_by_key(|(n, _)| *n);
@@ -69,11 +68,11 @@ fn build(objects: &[(u32, String)]) -> Vec<u8> {
     out
 }
 
-/// Свой рендер страницы 1 в виде растра `gsref`.
+/// The own render of page 1 as a `gsref` raster.
 fn own(bytes: &[u8]) -> gsref::Rendered {
     let doc = common::open(bytes);
-    let page = doc.page(1).expect("страница").expect("страница читается");
-    let rendered = ifpdf_render::render(&doc, &page, &common::gs_options(72)).expect("свой рендер");
+    let page = doc.page(1).expect("page").expect("the page is readable");
+    let rendered = ifpdf_render::render(&doc, &page, &common::gs_options(72)).expect("own render");
     common::to_gsref(&rendered.plates)
 }
 
@@ -92,10 +91,10 @@ fn values(samples: &gsref::Samples) -> Vec<u32> {
     }
 }
 
-/// Число разных отсчётов (вывод без растров).
+/// The number of different samples (the output without rasters).
 fn differ(a: &gsref::Samples, b: &gsref::Samples) -> usize {
     let (a, b) = (values(a), values(b));
-    assert_eq!(a.len(), b.len(), "размер пластины");
+    assert_eq!(a.len(), b.len(), "plate size");
     a.iter().zip(&b).filter(|(x, y)| x != y).count()
 }
 
@@ -111,8 +110,8 @@ fn gs_recipe(device: gsref::Device) -> gsref::Recipe {
     recipe
 }
 
-/// Растр gs страницы 1 (кеш `gsref`). Кеш — один на процесс (его временные папки
-/// нумерует счётчик кеша), gs — по одному процессу за раз.
+/// The gs raster of page 1 (the `gsref` cache). The cache is one per process (its temporary folders
+/// are numbered by the cache counter), gs — one process at a time.
 fn gs(dir: &std::path::Path, name: &str, bytes: &[u8], device: gsref::Device) -> gsref::Rendered {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<gsref::Cache>> = std::sync::OnceLock::new();
     let cache = CACHE
@@ -120,14 +119,14 @@ fn gs(dir: &std::path::Path, name: &str, bytes: &[u8], device: gsref::Device) ->
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let input = common::input(dir, name, bytes);
-    // Жалоба gs (класс А входа — незакрытые `q`, `BT`) растр не меняет.
+    // A gs complaint (an input class A — unclosed `q`, `BT`) does not change the raster.
     let (rendered, _complained) =
-        gsref::reference(&cache, &input, 1, &gs_recipe(device)).expect("эталон gs");
+        gsref::reference(&cache, &input, 1, &gs_recipe(device)).expect("gs reference");
     rendered
 }
 
-/// Аннотации (A4): новая аннотация с `/AP` — gs `png16m` рисует её вид внутри `/Rect`,
-/// вне — прежняя картинка.
+/// Annotations (A4): a new annotation with `/AP` — gs `png16m` draws its appearance inside `/Rect`,
+/// outside — the old picture.
 #[test]
 fn new_annotation_is_drawn_by_gs() {
     let input = build(&[
@@ -167,11 +166,11 @@ fn new_annotation_is_drawn_by_gs() {
         Some(&Object::Array(vec![Object::Ref(id)]))
     );
     let output = doc.save(&SaveOptions::default()).unwrap().bytes.to_vec();
-    // Свой рендер: аннотация рисуется (печатные аннотации).
+    // The own render: the annotation is drawn (printed annotations).
     let (before, after) = (own(&input), own(&output));
     let magenta = |r: &gsref::Rendered| plane(r, b"Magenta").map_or(0, inked);
     assert_eq!(magenta(&before), 0);
-    assert!(magenta(&after) > 0, "свой рендер: /AP новой аннотации");
+    assert!(magenta(&after) > 0, "own render: /AP of the new annotation");
     if !common::gs_ready("edit::new_annotation_is_drawn_by_gs") {
         return;
     }
@@ -179,7 +178,7 @@ fn new_annotation_is_drawn_by_gs() {
     let rgb = |name: &str, bytes: &[u8]| {
         let rendered = gs(&temp.0, name, bytes, gsref::Device::Png16m);
         let planes = rendered.rgb.clone().expect("png16m — RGB");
-        // Каналы `gsref` — краска: 255 − значение PNG.
+        // The `gsref` channels are a colourant: 255 − the PNG value.
         let pixel = |x: u32, y: u32| -> [u32; 3] {
             let at = (y * rendered.width + x) as usize;
             [0, 1, 2].map(|c| 255 - values(&planes[c].ink)[at])
@@ -195,18 +194,22 @@ fn new_annotation_is_drawn_by_gs() {
     let (w0, h0, inside0, source0, blank0) = rgb("annot-in", &input);
     let (w1, h1, inside1, source1, blank1) = rgb("annot-out", &output);
     assert_eq!((w0, h0), (w1, h1));
-    assert_eq!(inside0, [255, 255, 255], "вход: под /Rect пусто");
-    assert_eq!(inside1, [255, 0, 0], "gs рисует /AP новой аннотации");
+    assert_eq!(inside0, [255, 255, 255], "input: empty under /Rect");
+    assert_eq!(
+        inside1,
+        [255, 0, 0],
+        "gs draws the /AP of the new annotation"
+    );
     assert_eq!(
         (source0, blank0),
         (source1, blank1),
-        "вне /Rect — та же картинка"
+        "outside /Rect — the same picture"
     );
 }
 
-/// Правка по span (A4): замена оператора цвета `1 0 0 rg` → `0 0 0 1 k` даёт ту же
-/// картинку, что файл, собранный сразу с заменой; `f` → `n` — объект пропал, остальное
-/// то же.
+/// An edit by span (A4): replacing the colour operator `1 0 0 rg` → `0 0 0 1 k` gives the same
+/// picture as a file built with the replacement at once; `f` → `n` — the object is gone, the rest
+/// is the same.
 #[test]
 fn rewrite_renders_as_the_file_built_with_the_edit() {
     use ifpdf_content::edit::{Rewrite, Scope};
@@ -245,7 +248,7 @@ fn rewrite_renders_as_the_file_built_with_the_edit() {
     };
     let color = edited(&[(0, 8, "0 0 0 1 k")]);
     let direct = file(&source.replacen("1 0 0 rg", "0 0 0 1 k", 1), page, &[]);
-    assert!(same(&own(&color), &own(&direct)), "замена цвета");
+    assert!(same(&own(&color), &own(&direct)), "colour replacement");
     let f = source.find("re f").unwrap() + 3;
     let gone = edited(&[(f, f + 1, "n")]);
     let direct = file(&source.replacen("re f", "re n", 1), page, &[]);

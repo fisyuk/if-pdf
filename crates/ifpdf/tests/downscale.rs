@@ -1,7 +1,8 @@
-//! `-dDownScaleFactor`, `tiffscaled32` and `-sNupControl` of the gs CLI (brief S1-78 П2б).
-//! К1: equal to gs, an external program, as in `geometry.rs`; К3 (CLI): resolution tags;
-//! К4: the CLI rules. The averaging itself against the engine's own N = 1 plates is К2 of
-//! `ifpdf-separate/tests/downscale.rs`.
+//! `-dDownScaleFactor`, `tiffscaled32` and `-sNupControl` of the gs CLI (brief S1-78 P2b).
+//! K1: equal to gs, an external program, as in `geometry.rs`; K3 (CLI): resolution tags;
+//! K4: the CLI rules. The averaging itself against the engine's own N = 1 plates is K2 of
+//! `ifpdf-separate/tests/downscale.rs`. `tiffscaled8` and `tiffscaled24` (brief S1-78 P5a):
+//! K1 against gs and K2 refusals here, K7 in [`k3_tags`].
 mod common;
 
 use std::collections::BTreeMap;
@@ -9,7 +10,7 @@ use std::path::Path;
 
 use common::{GS, bin, boxed, call, dir, psd_1005, raw, stream_bytes, tiff_resolution, without_gs};
 
-/// Process fills of 0.2 steps (their N = 1 rasters equal gs, `measurements.md`, "П2б,
+/// Process fills of 0.2 steps (their N = 1 rasters equal gs, `measurements.md`, "P2b,
 /// executor") on a 73 × 37 pt page; edges off the 2, 3 and 8 pixel grid at `-r72`.
 fn fills_pdf() -> Vec<u8> {
     boxed(
@@ -191,7 +192,7 @@ fn differs(ours: &BTreeMap<String, Vec<u8>>, theirs: &BTreeMap<String, Vec<u8>>)
     None
 }
 
-/// К1: size and decoded samples of every file equal gs on `tiffscaled32`, `tiffsep`
+/// K1: size and decoded samples of every file equal gs on `tiffscaled32`, `tiffsep`
 /// (composite and every plate), `psdcmyk`, `psdcmyk16`. Each case is first checked at
 /// N = 1: the relation is only claimed where the undownscaled output equals gs.
 #[test]
@@ -229,7 +230,147 @@ fn k1_equals_gs() {
     assert_eq!(checked, 2 * 4 * 10);
 }
 
-/// К3 (CLI): TIFF `-r72` N = 2 is 36/1, as gs; `-r100.5x50` N = 2 is the П2а fraction of
+/// The LCG of `method/s178_p5/gen_ds.py` (seed 1): `n` bytes.
+fn lcg(n: usize) -> Vec<u8> {
+    let mut seed = 1u64;
+    (0..n)
+        .map(|_| {
+            seed = (seed * 1_103_515_245 + 12_345) & 0x7FFF_FFFF;
+            (seed >> 23) as u8
+        })
+        .collect()
+}
+
+/// Cases `img_g` and `img_rgb` of `gen_ds.py` without their two fills: a 100 × 100 pt page
+/// with a 200 × 200 image of LCG samples, one sample per pixel at `-r144`.
+fn image_pdf(space: &str, channels: usize) -> Vec<u8> {
+    let hex: String = lcg(200 * 200 * channels)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let content =
+        format!("q 100 0 0 100 0 0 cm BI /W 200 /H 200 /CS {space} /BPC 8 /F /AHx ID {hex}> EI Q");
+    boxed(0.0, 0.0, 100.0, 100.0, "", Some(&content))
+}
+
+/// An uncompressed 8-bit TIFF (TIFF 6.0, sections 2 and 8): width, height, Photometric and the
+/// samples of the first IFD, strips joined.
+fn tiff_raster(t: &[u8]) -> (u32, u32, u32, Vec<u8>) {
+    let le = &t[..2] == b"II";
+    let u16_at = |at: usize| {
+        let b = [t[at], t[at + 1]];
+        u32::from(if le {
+            u16::from_le_bytes(b)
+        } else {
+            u16::from_be_bytes(b)
+        })
+    };
+    let u32_at = |at: usize| {
+        let b: [u8; 4] = t[at..at + 4].try_into().unwrap();
+        if le {
+            u32::from_le_bytes(b)
+        } else {
+            u32::from_be_bytes(b)
+        }
+    };
+    let ifd = u32_at(4) as usize;
+    let mut tags = BTreeMap::new();
+    for i in 0..u16_at(ifd) as usize {
+        let e = ifd + 2 + 12 * i;
+        let tag = u16_at(e);
+        if ![256, 257, 259, 262, 273, 279].contains(&tag) {
+            continue;
+        }
+        let (short, count) = (u16_at(e + 2) == 3, u32_at(e + 4) as usize);
+        let size = if short { 2 } else { 4 };
+        let at = if size * count <= 4 {
+            e + 8
+        } else {
+            u32_at(e + 8) as usize
+        };
+        let values: Vec<u32> = (0..count)
+            .map(|k| {
+                if short {
+                    u16_at(at + 2 * k)
+                } else {
+                    u32_at(at + 4 * k)
+                }
+            })
+            .collect();
+        tags.insert(tag, values);
+    }
+    assert_eq!(tags[&259], [1], "uncompressed");
+    let data = tags[&273]
+        .iter()
+        .zip(&tags[&279])
+        .flat_map(|(&o, &n)| t[o as usize..(o + n) as usize].to_vec())
+        .collect();
+    (tags[&256][0], tags[&257][0], tags[&262][0], data)
+}
+
+/// K1 (brief S1-78 P5a): `tiffscaled8` and `tiffscaled24` at `-r144`, N = 1, 2, 3, on the
+/// image pages: size, Photometric and every sample equal gs. One engine run without gs: the
+/// print proof downscales too (`tiffscaled24 -difPDFProof` N = 2 writes 100 × 100).
+#[test]
+fn k1_gray_rgb_equal_gs() {
+    let d = dir("p5a-k1");
+    std::fs::write(d.join("img_g.pdf"), image_pdf("/DeviceGray", 1)).expect("input");
+    std::fs::write(d.join("img_rgb.pdf"), image_pdf("/DeviceRGB", 3)).expect("input");
+    let proof = format!("-d{}Proof", ifpdf::PREFIX);
+    let args = [proof.as_str(), "-r144", "-dDownScaleFactor=2"];
+    let files = written(&bin(), &d, "proof", "tiffscaled24", &args, "img_rgb.pdf");
+    let (w, h, _, data) = tiff_raster(&files["o.tif"]);
+    assert_eq!((w, h, data.len()), (100, 100, 100 * 100 * 3));
+    if without_gs("k1_gray_rgb_equal_gs") {
+        return;
+    }
+    gsref::manifest::verify(Path::new(GS)).expect("gs manifest");
+    for (device, input) in [
+        ("tiffscaled8", "img_g.pdf"),
+        ("tiffscaled24", "img_rgb.pdf"),
+    ] {
+        for n in [1, 2, 3] {
+            let factor = format!("-dDownScaleFactor={n}");
+            let args = ["-r144", factor.as_str()];
+            let ours = tiff_raster(&written(&bin(), &d, "ours", device, &args, input)["o.tif"]);
+            let theirs =
+                tiff_raster(&written(Path::new(GS), &d, "gs", device, &args, input)["o.tif"]);
+            assert_eq!((ours.0, ours.1), (200 / n, 200 / n), "{device} N = {n}");
+            assert_eq!(
+                (ours.0, ours.1, ours.2),
+                (theirs.0, theirs.1, theirs.2),
+                "{device} N = {n}"
+            );
+            let over = ours.3.iter().zip(&theirs.3).filter(|(a, b)| a != b).count();
+            assert_eq!(ours.3.len(), theirs.3.len(), "{device} N = {n}");
+            assert_eq!(over, 0, "{device} N = {n}: samples off gs");
+        }
+    }
+}
+
+/// K2 (brief S1-78 P5a): on `tiffscaled8` the CMYK value check, code 1 `switch.value` and no
+/// file; `pnggray` keeps its refusal.
+#[test]
+fn k2_gray_rgb_refusals() {
+    let d = dir("p5a-k2");
+    inputs(&d);
+    for v in ["9", "2.0"] {
+        refused(
+            &d,
+            "tiffscaled8",
+            &[&format!("-dDownScaleFactor={v}")],
+            "switch.value",
+        );
+    }
+    refused(
+        &d,
+        "pnggray",
+        &["-dDownScaleFactor=2"],
+        "switch.unsupported",
+    );
+}
+
+/// K3 (CLI): TIFF `-r72` N = 2 is 36/1, as gs; `-r100.5x50` N = 2 is the P2a fraction of
 /// r/N: 50.25 = 201/4 and 25/1. PSD 1005 equals gs: `-r100.5` N = 2, 73 × 37 at `-r72`
 /// N = 2, Letter at `-r2` N = 2, `-r10.00019455` N = 1.
 #[test]
@@ -251,6 +392,10 @@ fn k3_tags() {
         tiff(&bin(), &["-r100.5x50", "-dDownScaleFactor=2"]),
         [(201, 4), (25, 1)]
     );
+    // K7 (brief S1-78 P5a): the gray and RGB TIFF writer takes r/N as `tiffscaled32` does.
+    let r100 = ["-r100", "-dDownScaleFactor=3"];
+    let scaled8 = written(&bin(), &d, "tags8", "tiffscaled8", &r100, "fills.pdf");
+    assert_eq!(tiff_resolution(&scaled8["o.tif"]), tiff(&bin(), &r100));
     if without_gs("k3_tags") {
         return;
     }
@@ -272,9 +417,9 @@ fn k3_tags() {
     }
 }
 
-/// К4: N = 1 is the output without the switch on the applying devices; values outside
+/// K4: N = 1 is the output without the switch on the applying devices; values outside
 /// the rule are `switch.value` there and no effect elsewhere; `jpegcmyk` above 1 is refused
-/// (coordinator's ruling on К1j, outcome (b)); RGB and gray devices refuse as before.
+/// (coordinator's ruling on K1j, outcome (b)); RGB and gray devices refuse as before.
 #[test]
 fn k4_cli() {
     let d = dir("p2b-k4");
@@ -354,10 +499,12 @@ fn k4_cli() {
     refused(&d, "tiffsep", &["-sNupControl=2x1"], "switch.unsupported");
 }
 
-/// К4: `tiffscaled32` without the switch writes the bytes of `tiff32nc`: one page and five
+/// K4: `tiffscaled32` without the switch writes the bytes of `tiff32nc`: one page and five
 /// pages with `%d` (five files), also with `-sCompression=lzw`; five pages without `%d`
 /// are the same refusal on both (code 1, `output.template`, no file: the engine writes no
 /// multi-page TIFF); a page side shorter than N is `separate.size` with no file left.
+/// Without `-r` `tiffscaled32` renders at 600 dpi, so `tiff32nc` takes `-r600` (brief S1-78
+/// P5a, decision 3).
 #[test]
 fn k4_tiffscaled32_is_tiff32nc() {
     let d = dir("p2b-k4-ts");
@@ -374,7 +521,8 @@ fn k4_tiffscaled32_is_tiff32nc() {
             ("five.pdf", "o.tif", 0),
         ] {
             let a = run_to(&bin(), &d, "ts", "tiffscaled32", args, input, output);
-            let b = run_to(&bin(), &d, "nc", "tiff32nc", args, input, output);
+            let r600 = [args, &["-r600"][..]].concat();
+            let b = run_to(&bin(), &d, "nc", "tiff32nc", &r600, input, output);
             let case = format!("{args:?} {input} -o {output}");
             assert_eq!(a.0, Some(if files == 0 { 1 } else { 0 }), "{case}: {}", a.1);
             assert_eq!(a.2.len(), files, "{case}: {:?}", a.2.keys());

@@ -1,10 +1,10 @@
-//! Правка документа (бриф S1-25, часть 4: Р2, Р3, Р12): ленивые чтения видят правки,
-//! вид открытия пересобирается, когда правка его задевает, правка — всё или ничего,
-//! записанный документ открывается с теми же правками. Дописывание — у продукта (бриф
-//! S1-51, Т1): `pdfe-incremental/tests/edit.rs`.
+//! Document editing (brief S1-25, part 4: R2, R3, R12): lazy reads see the edits, the open view is
+//! rebuilt when an edit touches it, an edit is all or nothing, the written document opens with the
+//! same edits. Appending belongs to the product (brief S1-51, T1):
+//! `pdfe-incremental/tests/edit.rs`.
 //!
-//! Ключи пересборки Р3 — по тесту на ключ (`*_key_rebuilds`): откат ключа из списка
-//! роняет его тест (A7).
+//! The R3 rebuild keys — one test per key (`*_key_rebuilds`): rolling back a key of the list fails
+//! its test (A7).
 mod common;
 
 use common::{MARK, build, objects, stream};
@@ -13,9 +13,8 @@ use ifpdf_model::{
     StreamData, Version,
 };
 
-/// Две страницы 3 и 5 под корнем 2 (MediaBox и пустые `/Resources` — у корня),
-/// содержимое 4 и 6, словарь ресурсов 7, трейлерный `/Info` 8. `extra` заменяет или
-/// добавляет тела.
+/// Two pages 3 and 5 under root 2 (MediaBox and empty `/Resources` are at the root), content 4 and
+/// 6, resource dictionary 7, trailer `/Info` 8. `extra` replaces or adds bodies.
 fn two_pages(extra: &[(u32, &str)]) -> Vec<u8> {
     let mut list = objects(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
@@ -45,7 +44,7 @@ fn id(number: u32) -> ObjId {
     ObjId::new(number, 0)
 }
 
-/// Правка ключа словаря объекта `number`.
+/// An edit of a key of the dictionary of object `number`.
 fn set(
     doc: &mut Document,
     number: u32,
@@ -57,7 +56,7 @@ fn set(
             Put::Object(Object::Dict(dict)) | Put::Stream { dict, .. } => {
                 dict.insert(Name::new(key), value);
             }
-            Put::Object(_) => panic!("не словарь"),
+            Put::Object(_) => panic!("not a dictionary"),
         }
         Ok(())
     })
@@ -70,12 +69,12 @@ fn rect(values: [i64; 4]) -> Object {
 fn dict_of(doc: &Document, number: u32) -> Dict {
     match &doc.get(id(number)).unwrap().unwrap().body {
         Body::Object(Object::Dict(dict)) => dict.clone(),
-        other => panic!("не словарь: {other:?}"),
+        other => panic!("not a dictionary: {other:?}"),
     }
 }
 
-/// Правка ключа узла или страницы, после которой дерево не строится: ошибка, и
-/// документ с `Store` прежние.
+/// An edit of a node or page key after which the tree cannot be built: an error, and the document
+/// and `Store` are as before.
 fn refused(doc: &mut Document, number: u32, key: &str, value: Object) {
     let before = dict_of(doc, number);
     let pages = doc.page_count();
@@ -95,7 +94,7 @@ fn type_key_rebuilds() {
 #[test]
 fn kids_key_rebuilds() {
     let mut doc = open(&two_pages(&[]));
-    // /Kids без /Count: /Count узла не равен числу листьев.
+    // /Kids without /Count: the node's /Count is not equal to the number of leaves.
     refused(&mut doc, 2, "Kids", Object::Array(vec![Object::Ref(id(3))]));
 }
 
@@ -118,7 +117,7 @@ fn parent_key_rebuilds() {
     assert!(tree(&doc).is_empty());
     set(&mut doc, 5, "Parent", Object::Ref(id(1))).unwrap();
     assert_eq!(tree(&doc), vec![Some(id(5))]);
-    // Обратная правка — предупреждение пересборки уходит.
+    // The reverse edit — the rebuild warning goes away.
     set(&mut doc, 5, "Parent", Object::Ref(id(2))).unwrap();
     assert!(tree(&doc).is_empty());
 }
@@ -183,7 +182,7 @@ fn user_unit_key_rebuilds() {
     assert_eq!(doc.page(1).unwrap().unwrap().user_unit(), 2.0);
 }
 
-/// Ленивые чтения видят правки сразу; исходный `File` прежний (копия при записи).
+/// Lazy reads see the edits at once; the source `File` is as before (copy on write).
 #[test]
 fn lazy_reads_see_edits() {
     let mut doc = open(&two_pages(&[]));
@@ -209,7 +208,7 @@ fn lazy_reads_see_edits() {
     )
     .unwrap();
     assert_eq!(decoded, data);
-    // Исходник не тронут.
+    // The original is not touched.
     let file = doc.store().file().unwrap();
     let source = file.get(id(3)).unwrap().unwrap();
     match &source.body {
@@ -220,7 +219,7 @@ fn lazy_reads_see_edits() {
     }
 }
 
-/// Трейлер — любая правка: новый `/Info` виден `info()`.
+/// The trailer — any edit: the new `/Info` is visible to `info()`.
 #[test]
 fn trailer_edit_rebuilds() {
     let mut doc = open(&two_pages(&[]));
@@ -236,7 +235,7 @@ fn trailer_edit_rebuilds() {
         doc.info().unwrap().get(b"Title"),
         Some(&Object::Str(b"t".to_vec()))
     );
-    // Ссылка на не словарь: пересборка отказывает, трейлер прежний.
+    // A reference to a non-dictionary: the rebuild refuses, the trailer is as before.
     let number = doc.add(Put::Object(Object::Int(1))).unwrap();
     let error = doc
         .set_trailer(Name::new("Info"), Some(Object::Ref(number)))
@@ -249,20 +248,20 @@ fn trailer_edit_rebuilds() {
     );
 }
 
-/// Место ошибки трейлерного `/Info` после правки (отклонение 19): без правки трейлера —
-/// смещение секции трейлера исходника, как при открытии; трейлер правлен — смещения нет:
-/// прежнее указало бы на трейлер исходника, а не на правленый.
+/// The error place of the trailer `/Info` after an edit (deviation 19): without a trailer edit —
+/// the offset of the original's trailer section, as at open; with a trailer edit — no offset: the
+/// former would point at the original's trailer, not the edited one.
 #[test]
 fn info_error_offset_is_the_source_trailer_only_without_trailer_edits() {
     let mut doc = open(&two_pages(&[]));
     let trailer = doc.store().file().unwrap().index().revisions[0].offset;
-    // Правка самого /Info: трейлер не правлен.
+    // An edit of the /Info itself: the trailer is not edited.
     let error = doc.put(id(8), Put::Object(Object::Int(1))).unwrap_err();
     assert_eq!(
         (error.kind, error.object, error.offset),
         (ErrorKind::Malformed, Some(id(8)), Some(trailer))
     );
-    // Та же правка вместе с правкой трейлера.
+    // The same edit together with a trailer edit.
     let error = doc
         .batch(|batch| {
             batch.set_trailer(Name::new("Custom"), Some(Object::Int(1)))?;
@@ -273,7 +272,7 @@ fn info_error_offset_is_the_source_trailer_only_without_trailer_edits() {
         (error.kind, error.object, error.offset),
         (ErrorKind::Malformed, Some(id(8)), None)
     );
-    // Открытие того же дефекта: место — тоже секция трейлера (`startxref`).
+    // Opening the same defect: the place is the trailer section too (`startxref`).
     let bad = two_pages(&[(8, "1")]);
     let opened = Document::open(Bytes::from(bad.clone()), &Limits::default()).unwrap_err();
     let tail = String::from_utf8_lossy(&bad[bad.len() - 32..]).into_owned();
@@ -289,7 +288,7 @@ fn info_error_offset_is_the_source_trailer_only_without_trailer_edits() {
     );
 }
 
-/// Каталог и `/Info` — любая правка.
+/// The catalog and `/Info` — any edit.
 #[test]
 fn catalog_and_info_edits_rebuild() {
     let mut doc = open(&two_pages(&[]));
@@ -303,12 +302,12 @@ fn catalog_and_info_edits_rebuild() {
         doc.info().unwrap().get(b"Creator"),
         Some(&Object::Str(b"x".to_vec()))
     );
-    // /Version каталога: версия документа.
+    // The catalog's /Version: the document version.
     set(&mut doc, 1, "Version", Object::Name(Name::new("2.0"))).unwrap();
     assert_eq!(doc.version(), Version { major: 2, minor: 0 });
 }
 
-/// Объект по ссылке из бокса (`derefs`) — любая правка.
+/// An object by reference from a box (`derefs`) — any edit.
 #[test]
 fn deref_edit_rebuilds() {
     let mut doc = open(&two_pages(&[
@@ -323,11 +322,10 @@ fn deref_edit_rebuilds() {
     assert_eq!((media.right, media.top), (500.0, 600.0));
 }
 
-/// `/Info` — любая правка, даже если это словарь страницы (правка не задевает ключей
-/// дерева).
+/// `/Info` — any edit, even if it is a page dictionary (the edit touches no tree keys).
 #[test]
 fn info_that_is_a_page_rebuilds() {
-    // Та же длина: смещения xref прежние.
+    // The same length: the xref offsets are as before.
     let mut bytes = two_pages(&[]);
     let at = bytes
         .windows(11)
@@ -342,8 +340,8 @@ fn info_that_is_a_page_rebuilds() {
     );
 }
 
-/// Ссылка бокса на отсутствующий объект: новый объект под этим номером (висячая ссылка,
-/// Р2) пересобирает вид — страница читается с новым боксом.
+/// A box reference to a missing object: a new object under this number (a dangling reference, R2)
+/// rebuilds the view — the page is read with the new box.
 #[test]
 fn revived_box_reference_rebuilds() {
     let mut doc = open(&two_pages(&[(
@@ -357,8 +355,8 @@ fn revived_box_reference_rebuilds() {
     assert_eq!((media.right, media.top), (300.0, 200.0));
 }
 
-/// Прочий объект, прочитанный открытием (`/Kids` по ссылке), — любая правка; правка
-/// нескольких объектов — `batch` с одной пересборкой.
+/// Another object read at open (`/Kids` by reference) — any edit; an edit of several objects — a
+/// `batch` with one rebuild.
 #[test]
 fn opened_object_edit_rebuilds() {
     let bytes = two_pages(&[
@@ -369,7 +367,7 @@ fn opened_object_edit_rebuilds() {
         (9, "[3 0 R 5 0 R]"),
     ]);
     let mut doc = open(&bytes);
-    // Один массив без /Count — дерево неверно: отказ, документ прежний.
+    // One array without /Count — the tree is wrong: a refusal, the document as before.
     let error = doc
         .put(id(9), Put::Object(Object::Array(vec![Object::Ref(id(3))])))
         .unwrap_err();
@@ -391,7 +389,7 @@ fn opened_object_edit_rebuilds() {
     assert!(doc.get(id(5)).unwrap().is_none());
 }
 
-/// Запись дерева внутри другого объекта — любая правка держателя.
+/// A tree entry inside another object — any edit of the holder.
 #[test]
 fn record_inside_holder_rebuilds() {
     let bytes = two_pages(&[
@@ -420,7 +418,7 @@ fn record_inside_holder_rebuilds() {
     assert_eq!((media.right, media.top), (70.0, 80.0));
 }
 
-/// `free` страницы, которая стоит в дереве, — пересборка и отказ.
+/// `free` of a page that stands in the tree — a rebuild and a refusal.
 #[test]
 fn freeing_a_page_rebuilds() {
     let mut doc = open(&two_pages(&[]));
@@ -429,7 +427,7 @@ fn freeing_a_page_rebuilds() {
     assert!(doc.get(id(5)).unwrap().is_some());
 }
 
-/// Ошибка замыкания `batch` — все правки откатываются, номера новых объектов тоже.
+/// A `batch` closure error — all edits are rolled back, the numbers of new objects too.
 #[test]
 fn batch_error_rolls_back() {
     let mut doc = open(&two_pages(&[]));
@@ -451,12 +449,12 @@ fn batch_error_rolls_back() {
     assert_eq!(doc.page(1).unwrap().unwrap().rotate(), 0);
     assert_eq!(doc.version(), Version { major: 1, minor: 7 });
     assert_eq!(doc.add(Put::Object(Object::Null)).unwrap(), id(9));
-    // Вложенной транзакции ручка не открывает: у `Batch` нет `begin` (отказ `Store` —
-    // тест `ifpdf-cos`, `store/tests.rs`).
+    // The handle does not open a nested transaction: `Batch` has no `begin` (a `Store` refusal is
+    // the `ifpdf-cos` test, `store/tests.rs`).
 }
 
-/// Ручка `batch` читает правки своей транзакции; `require_version` в ней действует после
-/// успеха (ревью диффа части 4, п. 4).
+/// The `batch` handle reads the edits of its transaction; `require_version` in it takes effect
+/// after success (diff review of part 4, item 4).
 #[test]
 fn batch_reads_its_own_edits() {
     let mut doc = open(&two_pages(&[]));
@@ -483,9 +481,9 @@ fn batch_reads_its_own_edits() {
     assert_eq!(doc.version(), Version { major: 2, minor: 0 });
 }
 
-/// Паника в замыкании `batch` откатывает правки (ревью диффа части 4, п. 3): документ
-/// прежний, журнал закрыт, запись не видит половины `batch`: полная запись — как у
-/// свежего открытия (дописывание без правок — вход: тест продукта).
+/// A panic in the `batch` closure rolls back the edits (diff review of part 4, item 3): the
+/// document as before, the journal closed, the write does not see half a `batch`: a full write — as
+/// for a fresh open (appending without edits — the input: a product test).
 #[test]
 fn panic_in_batch_rolls_back() {
     let bytes = two_pages(&[]);
@@ -499,7 +497,7 @@ fn panic_in_batch_rolls_back() {
                 }
                 Ok(())
             })?;
-            panic!("сбой посреди batch")
+            panic!("failure in the middle of the batch")
         })
     }));
     assert!(caught.is_err());
@@ -509,12 +507,12 @@ fn panic_in_batch_rolls_back() {
         doc.save(&SaveOptions::default()).unwrap().bytes,
         open(&bytes).save(&SaveOptions::default()).unwrap().bytes
     );
-    // Журнал закрыт: следующая правка идёт, номер нового объекта не потрачен.
+    // The journal is closed: the next edit goes through, the number of a new object is not spent.
     assert_eq!(doc.add(Put::Object(Object::Null)).unwrap(), id(9));
 }
 
-/// Р12: `require_version` поднимает версию документа и выхода, не понижает (дописывание —
-/// тест продукта).
+/// R12: `require_version` raises the version of the document and the output, does not lower it
+/// (appending — a product test).
 #[test]
 fn require_version_raises_the_version() {
     let v20 = Version { major: 2, minor: 0 };
@@ -584,8 +582,7 @@ fn set_version_replaces_requirements_and_caps_the_layout() {
     assert!(text.contains("1.5") && text.contains("1.4"), "{text}");
 }
 
-/// Записанный документ открывается с теми же правками (полная запись; дописывание — тест
-/// продукта).
+/// The written document opens with the same edits (a full write; appending — a product test).
 #[test]
 fn saved_document_has_the_edits() {
     let mut doc = open(&two_pages(&[]));

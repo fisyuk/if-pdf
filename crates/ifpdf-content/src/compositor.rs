@@ -302,8 +302,7 @@ impl Walk<'_, '_> {
             }
             // Only the resources of `/AP /N`, and only of a stream: gs does not look at a
             // dictionary of states, at `/R`, `/D`, or at the `/Group` of the appearance itself
-            // (`research/29` §1.9, §1.11; brief S1-21, Р4; measurement `z2_view.py`,
-            // `group_only`).
+            // (`research/29` §1.9, §1.11; brief S1-21, R4; measurement `z2_view.py`, `group_only`).
             let normal = annotation
                 .value
                 .key(b"AP")

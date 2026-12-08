@@ -1,8 +1,8 @@
-//! Д — декодеры (бриф A3 S1-17: не меньше 80): DCT (4:2:0, 4:2:2, 4:4:4, серый,
-//! прогрессивный, арифметика, restart, CMYK и YCCK с Adobe, JFIF), JPX (5/3 и 9/7; серый,
-//! RGB, CMYK; 8, 12, 16 бит; плитки; `colr` 16, 17), CCITT (G3 1D/2D, G4), JBIG2 generic
-//! region, предикторы, LZW, RunLength, ASCIIHex, ASCII85. Фикстуры — `ifpdf-image`,
-//! `ifpdf-jpx` и свои (`tests/fixtures/`, `method/render_dct.py`).
+//! D — decoders (brief A3 S1-17: at least 80): DCT (4:2:0, 4:2:2, 4:4:4, gray, progressive,
+//! arithmetic, restart, CMYK and YCCK with Adobe, JFIF), JPX (5/3 and 9/7; gray, RGB, CMYK; 8, 12,
+//! 16 bit; tiles; `colr` 16, 17), CCITT (G3 1D/2D, G4), JBIG2 generic region, predictors, LZW,
+//! RunLength, ASCIIHex, ASCII85. The fixtures — `ifpdf-image`, `ifpdf-jpx` and own
+//! (`tests/fixtures/`, `method/render_dct.py`).
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +15,7 @@ fn fixture(dir: &str, name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// Плавный узор с шумом: `w × h × comps` байт.
+/// A smooth pattern with noise: `w × h × comps` bytes.
 fn pattern(rng: &mut Lcg, w: u32, h: u32, comps: u32) -> Vec<u8> {
     let mut out = Vec::new();
     for y in 0..h {
@@ -51,10 +51,10 @@ fn jpeg(
         },
         &options,
     )
-    .expect("JPEG теста")
+    .expect("the test's JPEG")
 }
 
-/// Страница с изображением во всю сторону `w × h` pt.
+/// A page with an image covering the whole `w × h` pt.
 fn full(name: String, w: u32, h: u32, dict: &str, data: &[u8], dpis: Vec<u32>) -> Case {
     case(
         name,
@@ -63,7 +63,7 @@ fn full(name: String, w: u32, h: u32, dict: &str, data: &[u8], dpis: Vec<u32>) -
     )
 }
 
-/// RunLength (PDF 32000-1 §7.4.5): литеральные куски до 128 байт и повторы.
+/// RunLength (PDF 32000-1 §7.4.5): literal pieces of up to 128 bytes and repeats.
 fn run_length(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -126,7 +126,7 @@ fn ascii85(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// PNG-предиктор с `bpp` байтами на пиксель и строкой `row` байт; теги по кругу.
+/// A PNG predictor with `bpp` bytes per pixel and a row of `row` bytes; the tags in rotation.
 fn png_bpp(data: &[u8], row: usize, bpp: usize, tags: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut prev = vec![0u8; row];
@@ -165,8 +165,8 @@ fn png_bpp(data: &[u8], row: usize, bpp: usize, tags: &[u8]) -> Vec<u8> {
 pub fn all() -> Vec<Case> {
     let mut rng = Lcg(0x5117_0008);
     let mut out = Vec::new();
-    // DCT, базовый (`ifpdf-jpeg`): серый, RGB 4:2:0, 4:2:2, 4:4:4, без YCC, CMYK (Adobe 0),
-    // YCCK (Adobe 2), JFIF с плотностью; разные размеры и качество; /Decode [1 0].
+    // DCT, baseline (`ifpdf-jpeg`): gray, RGB 4:2:0, 4:2:2, 4:4:4, without YCC, CMYK (Adobe 0),
+    // YCCK (Adobe 2), JFIF with density; different sizes and quality; /Decode [1 0].
     use ifpdf_jpeg::{EncodeOptions, Pixels, Subsampling};
     let dct = [
         (
@@ -224,7 +224,7 @@ pub fn all() -> Vec<Case> {
             Pixels::Rgb => "/DeviceRGB",
             Pixels::Cmyk => "/DeviceCMYK",
         };
-        // Плотность пишется только в JFIF: у серого и YCbCr.
+        // The density is written only in JFIF: for gray and YCbCr.
         let jfif = matches!(
             (pixels, ycc),
             (Pixels::Gray, _) | (Pixels::Rgb, None | Some(true))
@@ -270,7 +270,7 @@ pub fn all() -> Vec<Case> {
             }
         }
     }
-    // DCT из `cjpeg`: прогрессивный, арифметика, restart.
+    // DCT from `cjpeg`: progressive, arithmetic, restart.
     for (name, space, w, h) in [
         ("dct_gray_progressive.jpg", "/DeviceGray", 37u32, 29u32),
         ("dct_gray_arith.jpg", "/DeviceGray", 37, 29),
@@ -291,9 +291,9 @@ pub fn all() -> Vec<Case> {
             vec![72],
         ));
     }
-    // `/ColorTransform 0` без маркера Adobe — без перевода YCbCr (ISO 32000-1, табл. 13; gs
-    // его не читает, `research/24` §6.1): равносильно — тот же поток, где APP0 JFIF заменён
-    // на APP14 Adobe с transform 0 (по нему gs переводит, §6.1).
+    // `/ColorTransform 0` without the Adobe marker — without the YCbCr conversion (ISO 32000-1,
+    // Table 13; gs does not read it, `research/24` §6.1): equivalent — the same stream with the
+    // APP0 JFIF replaced by APP14 Adobe with transform 0 (gs converts by it, §6.1).
     let jfif = fixture("tests/fixtures", "dct_rgb_restart_444.jpg");
     assert_eq!(jfif[..4], [0xFF, 0xD8, 0xFF, 0xE0]);
     let app0 = 4 + usize::from(u16::from_be_bytes([jfif[4], jfif[5]]));
@@ -311,7 +311,7 @@ pub fn all() -> Vec<Case> {
     );
     c.gs_pdf = Some(page("45×33", "45 0 0 33 0 0", rgb, &adobe).pdf());
     out.push(c);
-    // JPX (`ifpdf-jpx/tests/fixtures`): без /ColorSpace — по colr; с /ColorSpace.
+    // JPX (`ifpdf-jpx/tests/fixtures`): without /ColorSpace — by colr; with /ColorSpace.
     let jpx = [
         (
             "gray8_53.jp2",
@@ -387,8 +387,8 @@ pub fn all() -> Vec<Case> {
             vec![72],
         ));
     }
-    // JPX colr 17 с /Decode [1 0]: у JPX не маски `/Decode` не действует (ISO 32000-1
-    // §7.4.9; gs его применяет, М4) — равносильно тому же без /Decode.
+    // JPX colr 17 with /Decode [1 0]: for a non-mask JPX `/Decode` does not act (ISO 32000-1
+    // §7.4.9; gs applies it, M4) — equivalent to the same without /Decode.
     let gray53 = fixture("../ifpdf-jpx/tests/fixtures", "gray8_53.jp2");
     let mut colr17 = full(
         "Д-jpx-colr17-decode".into(),
@@ -408,11 +408,11 @@ pub fn all() -> Vec<Case> {
         .pdf(),
     );
     out.push(colr17);
-    // Стандарт против gs (решение 2026-11-29), равносильные входы — сырые отсчёты
-    // и JPX одной компонентой (`docs/tasks/S1-17/method/jpx_equiv.py`): `cdef` с
-    // непрозрачностью первой — цвет канала 1 (§7.4.9; gs — «Ignoring extra components»); `pclr` 12, 12, 10 бит — каждая
-    // компонента к 16 битам своим сдвигом (§7.4.9: точность компонент разная; gs —
-    // «recoverable image error», замер `m_std_jpx.py`).
+    // The standard against gs (decision of 2026-11-29), the equivalent inputs — raw samples and a
+    // one-component JPX (`docs/tasks/S1-17/method/jpx_equiv.py`): `cdef` with opacity first — the
+    // colour of channel 1 (§7.4.9; gs — 'Ignoring extra components'); `pclr` 12, 12, 10 bits — each
+    // component to 16 bits by its own shift (§7.4.9: the component precisions differ; gs —
+    // 'recoverable image error', measurement `m_std_jpx.py`).
     let fixtures = "../ifpdf-image/tests/fixtures";
     let alpha_equiv = page(
         "24×12",
@@ -439,7 +439,8 @@ pub fn all() -> Vec<Case> {
         .pdf(),
     );
     out.push(pclr);
-    // 12 бит с `/ColorSpace` (§7.4.9; gs не рисует, K11) — как 16 бит сдвигом v << 4.
+    // 12 bits with `/ColorSpace` (§7.4.9; gs does not draw it, K11) — as 16 bits by the shift v <<
+    // 4.
     let mut gray12 = full(
         "Д-jpx-gray12-cs-std".into(),
         33,
@@ -458,8 +459,8 @@ pub fn all() -> Vec<Case> {
         .pdf(),
     );
     out.push(gray12);
-    // `colr` 16 у 4 компонент при `/ColorSpace` (§7.4.9: `colr` файла не действует; gs —
-    // мусор и «recoverable image error», М4) — равносильно `colr` 12 при том же
+    // `colr` 16 with 4 components at `/ColorSpace` (§7.4.9: the file's `colr` does not act; gs —
+    // garbage and 'recoverable image error', M4) — equivalent to `colr` 12 at the same
     // `/ColorSpace`.
     let cmyk53 = fixture("../ifpdf-jpx/tests/fixtures", "cmyk8_53.jp2");
     let at = cmyk53
@@ -480,10 +481,10 @@ pub fn all() -> Vec<Case> {
     );
     c.gs_pdf = Some(page("40×30", "40 0 0 30 0 0", cmyk_dict, &cmyk53).pdf());
     out.push(c);
-    // Точность 3, 5 и смешанная (1, 8, 8, 8) (повторное ревью части 3, п. 4.2): gs не рисует
-    // («recoverable image error», `method/m_jpx_prec.py`) — полная шкала
-    // round(v·65 535/(2^p − 1)) (§7.4.9, §8.9.5.2 NOTE 4); равносильный вход — DeviceCMYK 16
-    // бит тех же чисел. Отсчёты — `method/jpx_prec_fixtures.py`.
+    // Precision 3, 5 and mixed (1, 8, 8, 8) (repeated review of part 3, item 4.2): gs does not draw
+    // it ('recoverable image error', `method/m_jpx_prec.py`) — the full scale round(v·65,535/(2^p −
+    // 1)) (§7.4.9, §8.9.5.2 NOTE 4); the equivalent input — DeviceCMYK 16 bit of the same numbers.
+    // The samples — `method/jpx_prec_fixtures.py`.
     let full_scale = |v: u32, p: u32| -> u16 {
         let max = (1u32 << p) - 1;
         ((v * 65_535 + max / 2) / max) as u16
@@ -540,8 +541,8 @@ pub fn all() -> Vec<Case> {
         );
         out.push(c);
     }
-    // `colr` 18 (sYCC) без `pclr` (ревью диффа части 3, п. 13): R7+ — перевод YCbCr → sRGB не
-    // сделан (gs переводит, замер `m_std_jpx.py`).
+    // `colr` 18 (sYCC) without `pclr` (diff review of part 3, item 13): R7+ — the YCbCr → sRGB
+    // conversion is not done (gs converts, measurement `m_std_jpx.py`).
     let rgb97 = fixture("../ifpdf-jpx/tests/fixtures", "rgb8_97_ict.jp2");
     let at = rgb97
         .windows(5)
@@ -559,7 +560,7 @@ pub fn all() -> Vec<Case> {
     );
     c.expect = Expect::NotReady("R7+ (S1-17)");
     out.push(c);
-    // CCITT: фикстуры §9 K12–K21 и М6 (`ifpdf-image/tests/fixtures/ccitt.tsv`).
+    // CCITT: the fixtures of §9 K12–K21 and M6 (`ifpdf-image/tests/fixtures/ccitt.tsv`).
     let tsv = String::from_utf8(fixture("../ifpdf-image/tests/fixtures", "ccitt.tsv")).unwrap();
     for line in tsv.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
         let f: Vec<&str> = line.split('\t').collect();
@@ -586,7 +587,7 @@ pub fn all() -> Vec<Case> {
             out.push(case(format!("Д-ccitt-{name}-{k}"), &pg, vec![72]));
         }
     }
-    // JBIG2 generic region (`ifpdf-image/tests/fixtures/jbig2.tsv`) и K22–K26.
+    // JBIG2 generic region (`ifpdf-image/tests/fixtures/jbig2.tsv`) and K22–K26.
     let tsv = String::from_utf8(fixture("../ifpdf-image/tests/fixtures", "jbig2.tsv")).unwrap();
     for line in tsv.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
         let f: Vec<&str> = line.split('\t').collect();
@@ -623,7 +624,7 @@ pub fn all() -> Vec<Case> {
         &fixture("../ifpdf-image/tests/fixtures", "K26.globals"),
     ));
     out.push(case("Д-jbig2-K26".into(), &k26, vec![72]));
-    // Предикторы: PNG (теги 0–4) у серого 8, CMYK 8, серого 16; TIFF 2 у серого и CMYK 8.
+    // Predictors: PNG (tags 0–4) for gray 8, CMYK 8, gray 16; TIFF 2 for gray and CMYK 8.
     let (w, h) = (9u32, 6u32);
     for (name, space, comps, bpc) in [
         ("серое8", "/DeviceGray", 1u32, 8u32),
@@ -674,7 +675,7 @@ pub fn all() -> Vec<Case> {
             ));
         }
     }
-    // LZW: EarlyChange 0 и 1; длинный поток (сброс таблицы).
+    // LZW: EarlyChange 0 and 1; a long stream (table reset).
     let gray: Vec<u8> = pattern(&mut rng, 64, 48, 1);
     for early in [false, true] {
         out.push(full(
@@ -699,7 +700,7 @@ pub fn all() -> Vec<Case> {
         &lzw(&noise, true),
         vec![72],
     ));
-    // RunLength, ASCIIHex, ASCII85, цепочка.
+    // RunLength, ASCIIHex, ASCII85, a chain.
     let cmyk = pattern(&mut rng, 12, 7, 4);
     let dict = "/Width 12 /Height 7 /ColorSpace /DeviceCMYK /BitsPerComponent 8";
     out.push(full(
@@ -734,8 +735,8 @@ pub fn all() -> Vec<Case> {
         &ascii85(&zlib(&cmyk)),
         vec![72],
     ));
-    // Ожидания по своим правилам `ifpdf-image` (М4, М5, М6, K16–K21): Г — «черновик»
-    // сверяется с gs; R7+ — не рисуется. `colr` 16 без `/ColorSpace` — Р11.
+    // Expectations by the own rules of `ifpdf-image` (M4, M5, M6, K16–K21): G — the 'draft' is
+    // compared with gs; R7+ — not drawn. `colr` 16 without `/ColorSpace` — R11.
     const REPAIR: &[&str] = &[
         "Д-ccitt-K16-",
         "Д-ccitt-K18-",
@@ -747,8 +748,8 @@ pub fn all() -> Vec<Case> {
         "Д-ccitt-M6.damaged3_no_eol_flag-",
         "Д-jpx18-signed8",
         "Д-jpx23-gray8_raw",
-        // Значение 3000 в столбце `pclr` 10 бит — больше точности (битый вход; gs —
-        // «recoverable image error»): Г. Допустимый вход — «Д-jpx-pclr_rgb12v-std».
+        // The value 3000 in a 10-bit `pclr` column — above the precision (broken input; gs —
+        // 'recoverable image error'): G. A valid input — 'D-jpx-pclr_rgb12v-std'.
         "Д-jpx16-pclr_rgb12",
     ];
     const NOT_READY: &[&str] = &[
@@ -762,8 +763,8 @@ pub fn all() -> Vec<Case> {
         "Д-jpx22-enum14",
         "Д-jbig2-generic_template0_ext",
     ];
-    // По стандарту с записью `pdf.by_standard` (ISO 32000-1 §7.4.9): точность, которую gs
-    // не рисует, и `/Decode` у JPX — с двойником.
+    // By the standard with a `pdf.by_standard` entry (ISO 32000-1 §7.4.9): a precision that gs does
+    // not draw, and `/Decode` of JPX — with a twin.
     const STANDARD: &[&str] = &[
         "Д-jpx-colr17-decode",
         "Д-jpx-pclr_rgb12v-std",
@@ -778,7 +779,11 @@ pub fn all() -> Vec<Case> {
         } else if NOT_READY.iter().any(|p| c.name.starts_with(p)) {
             c.expect = Expect::NotReady("R7+ (S1-17)");
         } else if STANDARD.contains(&c.name.as_str()) {
-            assert!(c.gs_pdf.is_some(), "{}: по стандарту без двойника", c.name);
+            assert!(
+                c.gs_pdf.is_some(),
+                "{}: by the standard without a twin",
+                c.name
+            );
             c.expect = Expect::StandardAs("§7.4.9");
         }
         c.close = c.name == "Д-jpx12-rgb8_97_ict";

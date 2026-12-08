@@ -1,11 +1,11 @@
-//! Текст (§9.4): текстовый объект, состояние, показ глифов пачками, глифы Type 3,
-//! текстовая обтравка.
+//! Text (§9.4): the text object, the state, the showing of glyphs in batches, Type 3 glyphs, the
+//! text clip.
 //!
-//! Положение идёт двумя цепочками с общими решениями чтения (бриф S1-18, Р7): точная —
-//! `f64` по стандарту (§9.4.4), gs — по `docs/research/25_gs_text_rules.md` §10:
-//! числа текстового состояния во `f32`, текущая точка устройства в `f64`, начало глифа
-//! в 24.8, сдвиг в 24.8 с усечением по слагаемым, числа `TJ` в `f64`, возврат в Tm
-//! через `f32` после строки.
+//! The position goes in two chains with shared reading decisions (brief S1-18, R7): the exact one
+//! is `f64` by the standard (§9.4.4), gs is by `docs/research/25_gs_text_rules.md` §10: the numbers
+//! of the text state in `f32`, the current device point in `f64`, the glyph origin in 24.8, the
+//! shift in 24.8 with truncation by terms, the `TJ` numbers in `f64`, the return to Tm through
+//! `f32` after the string.
 use std::sync::Arc;
 
 use ifpdf_model::{Category, Error, Name, Object, Value};
@@ -22,11 +22,11 @@ use crate::read::{gs_number, number};
 use crate::run::{At, Cont, Level, NewFrame, Run, ScopeData, TextObject, quoted};
 use crate::state::{Clip, GState};
 
-/// Наибольшая пачка глифов одного события (бриф S1-12, п. 2).
+/// The largest batch of glyphs of one event (brief S1-12, item 2).
 pub(crate) const BATCH: usize = 65_536;
 
-/// Тексты `pdf.by_standard` чтения текста (решение Ильи 2026-11-29 «стандарт сильнее
-/// gs»; бриф S1-18, шаг 5): раз на страницу каждый — запись без места.
+/// The `pdf.by_standard` texts of text reading (Ilya's decision 2026-11-29 'the standard is
+/// stronger than gs'; brief S1-18, step 5): once per page each, a record without a place.
 const TR3_ADVANCE: Clause = Clause {
     bit: 1,
     text: "showing in mode 3 moves the position (ISO 32000-1 §9.4.4); gs does not: the following glyphs of the BT are in another place",
@@ -72,20 +72,20 @@ const CLAUSES: [Clause; 7] = [
     CMAP_CODE,
 ];
 
-/// Пункт `pdf.by_standard` чтения текста: бит во множестве [`Clauses`] и текст записи.
+/// A `pdf.by_standard` item of text reading: a bit in the set [`Clauses`] and the record text.
 #[derive(Clone, Copy, Debug)]
 struct Clause {
     bit: u8,
     text: &'static str,
 }
 
-/// Множество пунктов чтения текста без выделения памяти: сказанные на странице
-/// (`Run::said`) и сдвиги положения, которых у gs нет (`TextObject::moved`).
+/// A set of text reading items without memory allocation: the ones said on the page (`Run::said`)
+/// and the position shifts that gs does not have (`TextObject::moved`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Clauses(u8);
 
 impl Clauses {
-    /// Добавить пункт; `true` — его не было.
+    /// Add an item; `true`: it was not there.
     fn insert(&mut self, clause: Clause) -> bool {
         let new = self.0 & clause.bit == 0;
         self.0 |= clause.bit;
@@ -97,8 +97,8 @@ impl Clauses {
     }
 }
 
-/// `pdf.by_standard` страницы: без места, раз на страницу — по флагу, без записи и
-/// выделения памяти у повтора (ревью диффа шага 5, п. 7).
+/// The `pdf.by_standard` of a page: without a place, once per page by a flag, with no record and no
+/// memory allocation on a repeat (diff review of step 5, item 7).
 fn by_standard(run: &mut Run<'_, '_>, clause: Clause) {
     if !run.said.insert(clause) {
         return;
@@ -112,7 +112,7 @@ fn by_standard(run: &mut Run<'_, '_>, clause: Clause) {
     });
 }
 
-/// Показ текста, который может прерваться глифом Type 3.
+/// Showing text that a Type 3 glyph may interrupt.
 pub(crate) struct Show {
     font: Arc<Font>,
     item: usize,
@@ -121,36 +121,37 @@ pub(crate) struct Show {
     operands: Vec<Object>,
     at: At,
     batch: Vec<Glyph>,
-    /// Вес и оценка байтов операндов: считаются при первом откладывании.
+    /// The weight and the byte estimate of the operands: counted at the first deferral.
     weight: Option<(usize, usize)>,
-    /// Цепочка gs строки; `None` — позиции неизвестны.
+    /// The gs chain of the string; `None`: the positions are unknown.
     chain: Option<Chain>,
-    /// Tm и известность позиции до оператора: к ним возвращает ошибка показа gs (Н11).
+    /// Tm and whether the position was known before the operator: the gs show error returns to them
+    /// (N11).
     before: (Matrix, bool),
-    /// `Tr` 2, 6 с заливкой узором-плиткой: пачка, чья обводка рисуется после плиток
-    /// заливки (бриф S1-49, посадка 3). Пачка — один глиф (§9.3.6), в режиме gs — строка.
+    /// `Tr` 2, 6 with a tiling pattern fill: a batch whose stroke is drawn after the fill tiles
+    /// (brief S1-49, part 3). A batch is one glyph (§9.3.6), in gs mode a string.
     stroke_late: Option<Vec<Glyph>>,
 }
 
-/// Цепочка положения gs на время строки (`research/25` §10.1): матрица показа
-/// M = [fs·Th 0 0 fs 0 Ts] × Tm × CTM во `f32` и текущая точка устройства в `f64`.
+/// The gs position chain for the time of a string (`research/25` §10.1): the show matrix M = [fs·Th
+/// 0 0 fs 0 Ts] × Tm × CTM in `f32` and the current device point in `f64`.
 #[derive(Clone, Copy, Debug)]
 struct Chain {
     matrix: [f32; 6],
     point: [f64; 2],
-    /// FontMatrix·(1, 0) программы Type 1 или CFF ([`crate::events::Sink::font_matrix`]).
+    /// FontMatrix·(1, 0) of a Type 1 or CFF program ([`crate::events::Sink::font_matrix`]).
     program: Option<[f32; 2]>,
 }
 
 impl Chain {
-    /// Линейная часть M в `f64`.
+    /// The linear part of M in `f64`.
     fn linear(&self) -> [f64; 4] {
         let [a, b, c, d, ..] = self.matrix.map(f64::from);
         [a, b, c, d]
     }
 
-    /// Вектор (u, v) пространства Trm в 24.8 устройства по слагаемым, каждое с
-    /// усечением к нулю (§10.2 п. 3, §10.4).
+    /// The vector (u, v) of the Trm space in device 24.8 by terms, each truncated toward zero
+    /// (§10.2 item 3, §10.4).
     fn fixed(&self, u: f64, v: f64) -> [i64; 2] {
         let [xx, xy, yx, yy] = self.linear();
         let t = |p: f64| (p * 256.0).trunc() as i64;
@@ -160,26 +161,38 @@ impl Chain {
         ]
     }
 
-    /// Сдвиг текущей точки на 24.8.
+    /// The shift of the current point in 24.8.
     fn advance(&mut self, by: [i64; 2]) {
         self.point[0] += by[0] as f64 / 256.0;
         self.point[1] += by[1] as f64 / 256.0;
     }
 
-    /// Начало глифа: `round½↑(v·256)` текущей точки (§3).
+    /// The glyph origin: `round½↑(v·256)` of the current point (§3).
     fn origin(&self) -> [i64; 2] {
         self.point.map(|v| (v * 256.0 + 0.5).floor() as i64)
     }
 }
 
+/// The shift −v of a WMode 1 glyph origin in the gs chain (`research/25` §10.4): v through the
+/// linear part of the show matrix `matrix`, each term truncated to 24.8. The one computation of
+/// the shift: the chain and [`crate::Font::vertical_shift`] (brief S1-77, decision 8) both call it.
+pub(crate) fn vertical_shift(matrix: [f32; 6], v: &crate::font::VMetrics) -> [i64; 2] {
+    let chain = Chain {
+        matrix,
+        point: [0.0; 2],
+        program: None,
+    };
+    chain.fixed(-f64::from(v.vx.gs) / 1000.0, -f64::from(v.vy.gs) / 1000.0)
+}
+
 impl Show {
-    /// Вес и оценка байтов операндов отложенного показа.
+    /// The weight and the byte estimate of the operands of a deferred show.
     pub(crate) fn weight(&self) -> (usize, usize) {
         self.weight.unwrap_or((0, 0))
     }
 
-    /// Элементы показа — из последнего операнда, без копии: строка `Tj`, `'`, `"` или
-    /// элементы массива `TJ` (строка в 100 МБ не удваивается, бомбы A6).
+    /// The show elements come from the last operand, without a copy: the string of `Tj`, `'`, `"`
+    /// or the elements of the `TJ` array (a 100 MB string is not doubled, bombs A6).
     fn items(&self) -> &[Object] {
         match self.operands.last() {
             Some(Object::Array(items)) => items,
@@ -189,7 +202,7 @@ impl Show {
     }
 }
 
-/// Текстовые операторы.
+/// The text operators.
 pub(crate) fn operator(
     run: &mut Run<'_, '_>,
     name: &[u8],
@@ -250,9 +263,9 @@ pub(crate) fn operator(
                 && current >= 4
                 && mode < 4
             {
-                // gs: неявный `ET` (обтравка вступает в силу) и `BT` со сбросом Tm и Tlm
-                // (`research/25` §11.2, З2 брифа S1-18). Жалоба gs — только после
-                // показанного глифа шрифта не Type 3: Г; в событиях — как gs.
+                // gs: an implicit `ET` (the clip takes effect) and `BT` with a reset of Tm and Tlm
+                // (`research/25` §11.2, Z2 of brief S1-18). The gs complaint comes only after a
+                // shown glyph of a non-Type 3 font: G; in events, as gs does.
                 if shown {
                     run.repair(
                         "Tr from a clipping mode to a non-clipping one inside BT after a glyph: gs complains, implicit ET and BT, Tm and Tlm reset",
@@ -413,9 +426,9 @@ pub(crate) fn operator(
     }
 }
 
-/// Признаки шрифта при `Tf` (Р1, «Шрифты при Tf»).
-/// Признаки переписи и заметки шрифта при установке — `Tf` и `/Font` ExtGState
-/// (ревью диффа S1-18, п. 6: один механизм для обоих).
+/// The font features at `Tf` (R1, 'Fonts at Tf').
+/// The census features and the font note at setting: `Tf` and the `/Font` of ExtGState (diff review
+/// of S1-18, item 6: one mechanism for both).
 pub(crate) fn font_set(run: &mut Run<'_, '_>, font: &Font, at: usize) {
     font_features(run, font);
     for (code, text) in &font.notes {
@@ -427,8 +440,8 @@ fn font_features(run: &mut Run<'_, '_>, font: &Font) {
     let mut add = |feature| run.memo.feature(feature);
     match font.kind {
         FontKind::Type1 => add(Feature::TextType1),
-        // Встроенный MMType1 рисуется как Type 1 (бриф S1-34, Р4); мастера в программе
-        // перепись не видит — отказ даёт рендер.
+        // An embedded MMType1 is drawn as Type 1 (brief S1-34, R4); the census does not see the
+        // masters in the program: the refusal comes from the render.
         FontKind::MMType1 if font.embedded => add(Feature::TextType1),
         FontKind::MMType1 => add(Feature::TextMMType1),
         FontKind::TrueType => add(Feature::TextTrueType),
@@ -440,7 +453,7 @@ fn font_features(run: &mut Run<'_, '_>, font: &Font) {
             _ => Feature::TextType0Stream,
         }),
     }
-    // Рендер отказывает шрифту с неизвестной или битой CMap (Р5) — перепись тоже.
+    // The render refuses a font with an unknown or broken CMap (R5): so does the census.
     if font.cmap_refusal().is_some() {
         add(Feature::TextType0CMapRefused);
     }
@@ -452,9 +465,9 @@ fn font_features(run: &mut Run<'_, '_>, font: &Font) {
     }
 }
 
-/// Шрифт словаря `value` с памятью прогона по месту словаря: косвенный — по номеру, под
-/// сколькими бы именами он ни стоял; прямой — по месту записи (ревью диффа S1-12,
-/// п. 2). Индекс `/W` и `/Widths` строится один раз на шрифт.
+/// The font of the dictionary `value` with the run memory by the place of the dictionary: an
+/// indirect one by number, under however many names it stands; a direct one by the place of the
+/// entry (diff review of S1-12, item 2). The index of `/W` and `/Widths` is built once per font.
 pub(crate) fn font_of(
     run: &mut Run<'_, '_>,
     value: Value,
@@ -474,7 +487,7 @@ pub(crate) fn font_of(
     Ok(found)
 }
 
-/// `BT` и неявный `BT` (§11.2): текстовый объект, Tm и Tlm — единичные.
+/// `BT` and an implicit `BT` (§11.2): the text object, Tm and Tlm are identity.
 fn begin_text(run: &mut Run<'_, '_>) {
     if let Some(frame) = run.frame_mut() {
         if frame.text.is_none() {
@@ -490,10 +503,10 @@ fn begin_text(run: &mut Run<'_, '_>) {
     }
 }
 
-/// `Td`/`TD`: новая строка; сдвиг — точный и по чтению gs.
+/// `Td`/`TD`: a new line; the shift is exact and by the gs reading.
 fn move_line(run: &mut Run<'_, '_>, [tx, ty]: [f64; 2], [gx, gy]: [f64; 2], leading: bool) {
     if let Some(frame) = run.frame_mut() {
-        // Tm от Tlm: положение снова то же, что у gs.
+        // Tm from Tlm: the position is the same as gs's again.
         if let Some(object) = &mut frame.text {
             object.moved = Clauses::default();
         }
@@ -517,13 +530,13 @@ fn next_line(run: &mut Run<'_, '_>) {
     move_line(run, [0.0, -leading], [0.0, -f64::from(gs)], false);
 }
 
-/// Конец текстового объекта (`ET`): текстовая обтравка, если ставился режим 4–7.
+/// The end of a text object (`ET`): the text clip, if mode 4–7 was set.
 pub(crate) fn close_text(run: &mut Run<'_, '_>, at: usize) -> Result<(), Error> {
     end_text(run, at, false)
 }
 
-/// Конец текстового объекта; `implicit` — неявный `ET` при смене `Tr` 4–7 → 0–3 внутри
-/// `BT` (вход нарушает ISO 32000-1 §9.3.6 — читаем как gs, `research/25` §11.2).
+/// The end of a text object; `implicit`: an implicit `ET` at a change of `Tr` 4–7 → 0–3 inside `BT`
+/// (the input violates ISO 32000-1 §9.3.6; we read as gs does, `research/25` §11.2).
 fn end_text(run: &mut Run<'_, '_>, at: usize, implicit: bool) -> Result<(), Error> {
     let Some(frame) = run.frame_mut() else {
         return Ok(());
@@ -555,10 +568,10 @@ fn end_text(run: &mut Run<'_, '_>, at: usize, implicit: bool) -> Result<(), Erro
     if count == 0 {
         run.memo.feature(Feature::TextClipEmpty);
         if !implicit {
-            // ISO 32000-1 §9.3.6: «If no glyphs are shown … no clipping shall occur»;
-            // gs обтравливает всё (`research/25` §11.1) — стандарт сильнее gs (решение
-            // Ильи 2026-11-29). Глифы Type 3 в обтравку не идут (§9.3.6: у Type 3
-            // действует только режим 3).
+            // ISO 32000-1 §9.3.6: 'If no glyphs are shown … no clipping shall occur'; gs clips
+            // everything (`research/25` §11.1): the standard is stronger than gs (Ilya's decision
+            // 2026-11-29). Type 3 glyphs do not go into the clip (§9.3.6: for Type 3 only mode 3
+            // acts).
             by_standard(run, CLIP_EMPTY);
             return Ok(());
         }
@@ -580,7 +593,7 @@ fn end_text(run: &mut Run<'_, '_>, at: usize, implicit: bool) -> Result<(), Erro
     )
 }
 
-/// Матрица параметров строки [fs·Th 0 0 fs 0 Ts]: точная и по чтению gs (§9.4.4;
+/// The matrix of the string parameters [fs·Th 0 0 fs 0 Ts]: exact and by the gs reading (§9.4.4;
 /// `research/25` §4.1, §10.1).
 fn params(text: &crate::state::TextState) -> Matrix {
     let th = text.gs.scale / 100.0;
@@ -597,7 +610,7 @@ fn params(text: &crate::state::TextState) -> Matrix {
     }
 }
 
-/// Начать показ текста.
+/// Start showing text.
 fn show(run: &mut Run<'_, '_>, name: &[u8], operands: Vec<Object>, at: At) -> Result<(), Error> {
     let Some(frame) = run.frame() else {
         return Ok(());
@@ -613,7 +626,7 @@ fn show(run: &mut Run<'_, '_>, name: &[u8], operands: Vec<Object>, at: At) -> Re
         );
         return Ok(());
     }
-    // Ширина `/Widths` у программы Type 1 и CFF идёт через FontMatrix (§13).
+    // The `/Widths` width of a Type 1 and CFF program goes through FontMatrix (§13).
     let program = if font.type3.is_none() && font.single_byte() && !font.program_widths() {
         run.sink.font_matrix(&font)
     } else {
@@ -650,12 +663,12 @@ fn show(run: &mut Run<'_, '_>, name: &[u8], operands: Vec<Object>, at: At) -> Re
     )
 }
 
-/// Отдать пачку глифов приёмнику. Заливка узором-плиткой (не Type 3, видимый текст,
-/// `Tr` 0, 2, 4, 6; бриф S1-49, посадка 3, правило 1) — ячейка после пачки: её отдаёт
-/// ответ, показ продолжается после плиток ([`defer`]). У `Tr` 2, 6 пачка сначала рисуется
-/// заливкой (`Tr` 0), обводка — после плиток (`Show::stroke_late`). Обводка узором-плиткой
-/// (`Tr` 1, 2, 5, 6; бриф S1-73 П2, Т3) — ячейка обводки после рисования обводки пачки:
-/// здесь, если заливка пачки не плитка, иначе — после `stroke_late` ([`resume`]).
+/// Hand a batch of glyphs to the sink. A tiling pattern fill (not Type 3, visible text, `Tr` 0, 2,
+/// 4, 6; brief S1-49, part 3, rule 1): the cell comes after the batch: the reply hands it over, the
+/// show continues after the tiles ([`defer`]). For `Tr` 2, 6 the batch is first drawn by the fill
+/// (`Tr` 0), the stroke after the tiles (`Show::stroke_late`). A tiling pattern stroke (`Tr` 1, 2,
+/// 5, 6; brief S1-73 P2, T3): the stroke cell after the drawing of the batch stroke: here, if the
+/// batch fill is not a tile, otherwise after `stroke_late` ([`resume`]).
 fn flush<'d>(run: &mut Run<'_, 'd>, show: &mut Show) -> Result<Option<Cell<'d>>, Error> {
     if show.batch.is_empty() {
         return Ok(None);
@@ -714,8 +727,8 @@ fn flush<'d>(run: &mut Run<'_, 'd>, show: &mut Show) -> Result<Option<Cell<'d>>,
     Ok(cell.or(stroke))
 }
 
-/// Рисование с режимом `Tr` `render` на время `f` (заливка и обводка `Tr` 2, 6 узором-
-/// плиткой — порознь).
+/// Drawing with the mode `Tr` `render` for the time `f` (the fill and the stroke of `Tr` 2, 6 with
+/// a tiling pattern separately).
 fn with_render(run: &mut Run<'_, '_>, render: u8, f: impl FnOnce(&mut Run<'_, '_>)) {
     let saved = run.frame_mut().map(|frame| {
         let was = frame.state.text.render;
@@ -730,7 +743,7 @@ fn with_render(run: &mut Run<'_, '_>, render: u8, f: impl FnOnce(&mut Run<'_, '_
     }
 }
 
-/// Плитки ячейки `cell` после пачки, затем — остаток показа `show`.
+/// The tiles of the cell `cell` after the batch, then the rest of the show `show`.
 fn defer<'d>(run: &mut Run<'_, 'd>, mut cell: Cell<'d>, mut show: Show) -> Result<(), Error> {
     let (items, weight) = *show.weight.get_or_insert_with(|| {
         show.operands
@@ -747,7 +760,7 @@ fn defer<'d>(run: &mut Run<'_, 'd>, mut cell: Cell<'d>, mut show: Show) -> Resul
     Ok(())
 }
 
-/// Обводка пачки `Tr` 2, 6 после плиток её заливки (`Tr` 1). `true` — пачка была.
+/// The stroke of a `Tr` 2, 6 batch after the tiles of its fill (`Tr` 1). `true`: there was a batch.
 fn stroke_late(run: &mut Run<'_, '_>, show: &mut Show) -> bool {
     let Some(batch) = show.stroke_late.take() else {
         return false;
@@ -766,20 +779,20 @@ fn stroke_late(run: &mut Run<'_, '_>, show: &mut Show) -> bool {
     true
 }
 
-/// Откуда ширина кода (§10.2 п. 1).
+/// Where the code width comes from (§10.2 item 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Source {
-    /// `/Widths` простого шрифта.
+    /// The `/Widths` of a simple font.
     Widths,
     /// `/W`, `/DW` CIDFont.
     Cid,
-    /// Программа шрифта (приёмник).
+    /// The font program (sink).
     Program,
 }
 
-/// Ширина кода и её путь (§10.2 п. 1). `None` — неизвестна. Программу (приёмник)
-/// спрашивает и скрытый показ: он тоже сдвигает позицию (ISO 32000-1 §8.11.3.1; ревью
-/// диффа S1-18 шага 4, Н2).
+/// The code width and its path (§10.2 item 1). `None`: unknown. The program (sink) is asked for
+/// also by a hidden show: it shifts the position too (ISO 32000-1 §8.11.3.1; diff review of S1-18
+/// step 4, N2).
 fn width_of(
     run: &mut Run<'_, '_>,
     font: &Arc<Font>,
@@ -802,7 +815,7 @@ fn width_of(
     }
 }
 
-/// Сдвиг цепочки gs после глифа (`research/25` §10.2, §10.4, §26) в 24.8.
+/// The shift of the gs chain after a glyph (`research/25` §10.2, §10.4, §26) in 24.8.
 fn gs_advance(
     chain: &Chain,
     font: &Font,
@@ -821,10 +834,11 @@ fn gs_advance(
         return [a[0].saturating_add(b[0]), a[1].saturating_add(b[1])];
     }
     if widths {
-        // Ширина `/Widths` (§26.1): w₀ = f32(W·k), k по типу — 1 у Type 3, 0,001 у
-        // TrueType, 0,001/|FontMatrix·(1, 0)| (`f64` от `f32`) у Type 1 и CFF; затем
-        // f32(sign w₀·|w₀·FontMatrix·(1, 0)|) — длина вектора, обе составляющие, сдвиг по x
-        // (у TrueType FontMatrix единичная). Точность — замер шага 6 и §26.1 по коду.
+        // The `/Widths` width (§26.1): w₀ = f32(W·k), k by type: 1 for Type 3, 0.001 for TrueType,
+        // 0.001/|FontMatrix·(1, 0)| (`f64` of `f32`) for Type 1 and CFF; then f32(sign
+        // w₀·|w₀·FontMatrix·(1, 0)|): the vector length, both components, the shift in x (for
+        // TrueType the FontMatrix is identity). The accuracy: the measurement of step 6 and §26.1
+        // by the code.
         let wx = match &font.type3 {
             Some(type3) => crate::font::type3_width(
                 f64::from(raw.gs),
@@ -841,9 +855,10 @@ fn gs_advance(
                 None => (f64::from(raw.gs) * 0.001) as f32,
             },
         };
-        // `Tc`/fs — деление в `f64` от `f32`-значений, сумма с шириной → `f32` (§26.1 п.
-        // 4); `Tw`/fs у пробела — тоже в `f64` и прибавляется без округления, перевод
-        // один (§26.2; замер шага 6, `measurements.md`, «Шаг 6: сдвиг края глифов»).
+        // `Tc`/fs is a division in `f64` of `f32` values, the sum with the width goes to `f32`
+        // (§26.1 item 4); `Tw`/fs at a space is also in `f64` and added without rounding, one
+        // conversion (§26.2; the measurement of step 6, `measurements.md`, 'Step 6: the shift of
+        // the glyph edge').
         let w = (f64::from(wx) + f64::from(g.char_spacing) / size) as f32;
         let w = if space {
             f64::from(w) + f64::from(g.word_spacing) / size
@@ -859,12 +874,11 @@ fn gs_advance(
     }
 }
 
-/// Сдвиг цепочки gs после глифа CIDFontType0 с шириной `/W` (`research/25` §25.1), в
-/// 24.8: ширина W — как её прочитал gs (вещественное число во `f32`, `research/21` §1.1;
-/// §25.1 п. 1 — значение хранится в `double`), назад через N = M⁻¹ (`f32`) — gx =
-/// f32(W·N.xx/1000), gy = f32(W·N.xy/1000); вперёд матрицей символа C = f32(M × S) с
-/// усечением по слагаемым; `Tc` и `Tw` — отдельным вектором (d, 0) через S, d = Tc/fs +
-/// Tw/fs в `f64` (§25.1 п. 7).
+/// The shift of the gs chain after a CIDFontType0 glyph with a `/W` width (`research/25` §25.1), in
+/// 24.8: the width W as gs read it (a real number in `f32`, `research/21` §1.1; §25.1 item 1: the
+/// value is stored in `double`), back through N = M⁻¹ (`f32`): gx = f32(W·N.xx/1000), gy =
+/// f32(W·N.xy/1000); forward by the symbol matrix C = f32(M × S) with truncation by terms; `Tc` and
+/// `Tw` as a separate vector (d, 0) through S, d = Tc/fs + Tw/fs in `f64` (§25.1 item 7).
 fn cid_advance(
     chain: &Chain,
     text: &crate::state::TextState,
@@ -894,9 +908,9 @@ fn cid_advance(
     [a[0].saturating_add(b[0]), a[1].saturating_add(b[1])]
 }
 
-/// Обратная к линейной части M во `f32` (`research/25` §25.1 п. 3): у диагональной —
-/// f32(1/xx), f32(1/yy); иначе det = f32(xx·yy) − f32(xy·yx) в `f64`, элементы
-/// f32(yy/det), f32(−xy/det), f32(−yx/det), f32(xx/det). Вырожденная — нули (ширина 0).
+/// The inverse of the linear part of M in `f32` (`research/25` §25.1 item 3): for a diagonal one
+/// f32(1/xx), f32(1/yy); otherwise det = f32(xx·yy) − f32(xy·yx) in `f64`, the elements
+/// f32(yy/det), f32(−xy/det), f32(−yx/det), f32(xx/det). A degenerate one gives zeros (width 0).
 fn inverse(m: [f32; 4]) -> [f32; 4] {
     let [a, b, c, d] = m;
     if b == 0.0 && c == 0.0 {
@@ -922,9 +936,9 @@ fn inverse(m: [f32; 4]) -> [f32; 4] {
     ]
 }
 
-/// Добавка `Tc` и `Tw` без `/Widths` (`research/25` §10.2 п. 3, §25.1 п. 7, §26.2):
-/// Tc/fs + Tw/fs (у однобайтового кода 32), каждое деление и сумма — в `f64` от
-/// `f32`-значений состояния.
+/// The addition of `Tc` and `Tw` without `/Widths` (`research/25` §10.2 item 3, §25.1 item 7,
+/// §26.2): Tc/fs + Tw/fs (for a one-byte code 32), each division and the sum in `f64` of the `f32`
+/// values of the state.
 fn extra(text: &crate::state::TextState, space: bool) -> f64 {
     let g = &text.gs;
     let size = f64::from(g.size);
@@ -936,8 +950,8 @@ fn extra(text: &crate::state::TextState, space: bool) -> f64 {
     }
 }
 
-/// Возврат цепочки gs в Tm после строки (§10.2 п. 6): текущая точка → пространство Trm
-/// (`f64`) → вектор через [fs·Th 0 0 fs] × Tm → прибавка к Tm.tx, Tm.ty во `f32`.
+/// The return of the gs chain to Tm after a string (§10.2 item 6): the current point → the Trm
+/// space (`f64`) → a vector through [fs·Th 0 0 fs] × Tm → the addition to Tm.tx, Tm.ty in `f32`.
 fn gs_return(text: &mut crate::state::TextState, chain: &Chain) {
     let m = chain.matrix.map(f64::from);
     let det = m[0] * m[3] - m[1] * m[2];
@@ -957,9 +971,9 @@ fn gs_return(text: &mut crate::state::TextState, chain: &Chain) {
     tm[5] = (f64::from(tm[5]) + u * b + v * d) as f32;
 }
 
-/// Продолжить показ: глиф за глифом; у видимого Type 3 — область глифа.
+/// Continue the show: glyph after glyph; for a visible Type 3 the glyph region.
 pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error> {
-    // Обводка пачки после плиток заливки, за ней — ячейка обводки узором-плиткой (Т3).
+    // The stroke of the batch after the fill tiles, then the stroke cell of a tiling pattern (T3).
     if stroke_late(run, &mut show)
         && let Some(cell) = crate::ops::stroke_cell(run)
     {
@@ -971,10 +985,10 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
     let type3 = font.type3.is_some();
     // `Force::drop_text`: no Type 3 glyph procedure runs.
     let procedure_off = type3 && run.drops(Dropped::Text { type3: true });
-    // `Tr` 2, 6 с заливкой или обводкой узором-плиткой — по глифу: глиф заливается (плитки)
-    // и обводится (плитки) отдельно, перекрытия — как у глифов по одному (ISO 32000-2
-    // §9.3.6; решение координатора S1-49 на шаге 5, п. 2; бриф S1-73 П2, Т3). gs заливает
-    // всю пачку, затем обводит её (класс «gs против стандарта») — так и режим gs.
+    // `Tr` 2, 6 with a tiling pattern fill or stroke goes by glyph: a glyph is filled (tiles) and
+    // stroked (tiles) separately, overlaps are as with glyphs one by one (ISO 32000-2 §9.3.6; the
+    // coordinator's decision of S1-49 at step 5, item 2; brief S1-73 P2, T3). gs fills the whole
+    // batch, then strokes it (the class 'gs against the standard'): so does gs mode.
     let batch_cap = if visible
         && !type3
         && !run.it.gs_mode
@@ -988,7 +1002,8 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
         BATCH
     };
     loop {
-        // Из элемента — только код и длина или число: заём операндов не держится дальше.
+        // From an element only the code and the length or the number: the operand borrow is not
+        // held longer.
         let next = match show.items().get(show.item) {
             None => break,
             Some(Object::Str(bytes)) => {
@@ -1000,9 +1015,9 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
         let next = match next {
             Ok(next) => next,
             Err((adjust, n)) => {
-                // Число TJ: сдвиг в тысячных, и у скрытого текста (ISO 32000-1 §8.11.3.1;
-                // gs скрытый не сдвигает — стандарт сильнее gs, Н2). Цепочка gs — в
-                // `f64` без усечения (§10.2 п. 5).
+                // A TJ number: the shift in thousandths, for hidden text too (ISO 32000-1
+                // §8.11.3.1; gs does not shift for hidden: the standard is stronger than gs, N2).
+                // The gs chain is in `f64` without truncation (§10.2 item 5).
                 if let Some(adjust) = adjust
                     && let Some(frame) = run.frame_mut()
                 {
@@ -1053,9 +1068,9 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
             && let Some(type3) = &font.type3
             && type3.broken.contains(&code)
         {
-            // Значение `/CharProcs` не поток (битый вход, ISO 32000-1 табл. 112): gs —
-            // ошибка оператора («error executing PDF token»): нарисованное остаётся,
-            // остаток строки нет, Tm — как до оператора (замер `Т-proc-*`, Н11).
+            // The `/CharProcs` value is not a stream (broken input, ISO 32000-1 Table 112): gs
+            // gives an operator error ('error executing PDF token'): what was drawn stays, the rest
+            // of the string does not, Tm is as before the operator (measurement `T-proc-*`, N11).
             flush(run, &mut show)?;
             if let Some(frame) = run.frame_mut() {
                 (frame.state.text.matrix, frame.state.text.known) = show.before;
@@ -1077,15 +1092,15 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
             by_standard(run, CMAP_CODE);
         }
         run.glyph()?;
-        // Глиф обтравки — сегмент: предел проверяется до того, как список вырастет.
-        // Глиф Type 3 в обтравку не идёт (`research/25` §11.3); скрытый — идёт (ISO
-        // 32000-1 §8.11.3.1: обтравка действует и у скрытого содержимого; gs — нет, Н2).
+        // A clip glyph is a segment: the limit is checked before the list grows. A Type 3 glyph
+        // does not go into the clip (`research/25` §11.3); a hidden one does (ISO 32000-1
+        // §8.11.3.1: the clip acts for hidden content too; gs does not, N2).
         let render = run.frame().map_or(0, |frame| frame.state.text.render);
         if render >= 4 && !type3 {
             run.segments_with(1)?;
         }
-        // Правила стандарта, где gs иначе (бриф S1-18, шаг 5): видимый глиф после сдвига
-        // не по gs, скрытый глиф обтравки, код Type 3 без процедуры.
+        // The standard's rules where gs differs (brief S1-18, step 5): a visible glyph after a
+        // shift not by gs, a hidden clip glyph, a Type 3 code without a procedure.
         let moved = run
             .frame()
             .and_then(|frame| frame.text.as_ref())
@@ -1112,7 +1127,8 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
             run.memo.feature(Feature::TextStroke);
         }
         let width = width_of(run, &font, code, !visible);
-        // Ширина `/W` у CIDFontType0 — через FontMatrix глифа (`research/25` §25.1).
+        // The `/W` width of CIDFontType0 goes through the FontMatrix of the glyph (`research/25`
+        // §25.1).
         let cid_matrix = match width {
             Some((_, Source::Cid)) if !font.single_byte() && !vertical => {
                 run.sink.cid_matrix(&font, code)
@@ -1128,12 +1144,12 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
         };
         let state = &mut frame.state;
         let text = &state.text;
-        // `Tw` — у однобайтового кода 32 (`research/25` §10.2 п. 2; у CMap — замер S1-41,
-        // шаг 2.1).
+        // `Tw` applies to a one-byte code 32 (`research/25` §10.2 item 2; for a CMap, measurement
+        // of S1-41, step 2.1).
         let space = !next.partial && next.len == 1 && next.raw == 32;
         let mut trm = params(text).then(&text.matrix).then(&state.ctm);
         if let Some(v) = vmetrics {
-            // Начало глифа WMode 1 — со сдвигом −v (§9.7.4.3): точная цепочка.
+            // The origin of a WMode 1 glyph is with the shift −v (§9.7.4.3): the exact chain.
             let shift = Matrix::new([
                 1.0,
                 0.0,
@@ -1149,8 +1165,8 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
         let gs = chain.map(|chain| {
             let mut origin = chain.origin();
             if let Some(v) = vmetrics {
-                // §10.4: к округлённой до 24.8 точке — усечённые слагаемые −v.
-                let shift = chain.fixed(-f64::from(v.vx.gs) / 1000.0, -f64::from(v.vy.gs) / 1000.0);
+                // §10.4: to the point rounded to 24.8, the truncated terms −v.
+                let shift = vertical_shift(chain.matrix, &v);
                 origin = [
                     origin[0].saturating_add(shift[0]),
                     origin[1].saturating_add(shift[1]),
@@ -1169,11 +1185,11 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
             matrix: known.then_some(trm),
             gs,
         };
-        // Сдвиг позиции — и у скрытого показа (ISO 32000-1 §8.11.3.1: «the current text
-        // position shall be updated even for text wrapped in optional content»; gs
-        // скрытый не сдвигает — стандарт сильнее gs, ревью диффа шага 4, Н2). Ширины
-        // скрытого глифа нет — позиция не сдвигается, как gs, с предупреждением
-        // (короткое повторное ревью, Н2).
+        // The position shift is also for a hidden show (ISO 32000-1 §8.11.3.1: 'the current text
+        // position shall be updated even for text wrapped in optional content'; gs does not shift
+        // for hidden: the standard is stronger than gs, diff review of step 4, N2). A hidden glyph
+        // without a width does not shift the position, as gs does, with a warning (short repeated
+        // review, N2).
         let mut unknown_hidden = false;
         let at_glyph = state.text.matrix.exact;
         {
@@ -1233,8 +1249,8 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
             if render >= 4 && !type3 {
                 object.clip.push((font.clone(), glyph));
             }
-            // Сдвиг, которого у gs нет: режим 3, скрытый показ; ширина Type 3 вне
-            // FirstChar…LastChar, у gs — `/MissingWidth`.
+            // A shift that gs does not have: mode 3, a hidden show; a Type 3 width outside
+            // FirstChar…LastChar, in gs `/MissingWidth`.
             if state.text.matrix.exact != at_glyph {
                 if !visible {
                     object.moved.insert(HIDDEN_ADVANCE);
@@ -1245,7 +1261,8 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
             if visible && render != 3 && font.type3_width_differs(code) {
                 object.moved.insert(T3_WIDTH);
             }
-            // Жалоба gs при смене `Tr` — только после видимого: скрытый gs не исполняет.
+            // The gs complaint at a `Tr` change comes only after a visible one: gs does not execute
+            // a hidden one.
             object.shown |= visible && !type3;
         }
         if unknown_hidden {
@@ -1260,8 +1277,8 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
         {
             return defer(run, cell, show);
         }
-        // Глиф Type 3: область на каждый показ, только в видимом; рисуется во всех
-        // режимах, кроме 3 (рендер), в начале, округлённом до целого пикселя (§3, §14).
+        // A Type 3 glyph: a region per show, only in a visible one; drawn in all modes except 3
+        // (render), at the origin rounded to a whole pixel (§3, §14).
         if visible
             && !procedure_off
             && let Some(type3) = &font.type3
@@ -1271,8 +1288,8 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
             let integral = match gs {
                 Some(GlyphGs { origin, matrix }) => {
                     let [a, b, c, d, ..] = matrix;
-                    // Начало насыщено (`Chain::origin`): сложение тоже насыщенное
-                    // (ревью диффа S1-18, п. 4; принцип 7).
+                    // The origin is saturated (`Chain::origin`): the addition is saturated too
+                    // (diff review of S1-18, item 4; principle 7).
                     let ox = (origin[0].saturating_add(128) >> 8) as f32;
                     let oy = (origin[1].saturating_add(128) >> 8) as f32;
                     [a, b, c, d, ox, oy]
@@ -1299,8 +1316,8 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
                     at.from,
                 );
             }
-            // Прямой словарь Type 3 — по месту записи: два прямых шрифта одного
-            // держателя не делят `/Resources` (ревью диффа S1-12, п. 10).
+            // A direct Type 3 dictionary is by the place of the entry: two direct fonts of one
+            // holder do not share `/Resources` (diff review of S1-12, item 10).
             let owner = match font.value.id() {
                 Some(id) => Owner::Object(id),
                 None => Owner::Font(font.place.clone()),
@@ -1317,8 +1334,9 @@ pub(crate) fn resume(run: &mut Run<'_, '_>, mut show: Show) -> Result<(), Error>
             mode.paint_off |= degenerate;
             let key = run.key_for(Level::Glyph, id, code, inherited.map(|_| context));
             let font_value = font.value.clone();
-            // Отложенный показ уносит операнды на время глифа: их вес на всех уровнях
-            // вместе — в пределе одного стека операндов (перепроверка ревью диффа, Н3).
+            // A deferred show carries the operands away for the time of a glyph: their weight at
+            // all levels together is within the limit of one operand stack (re-check of the diff
+            // review, N3).
             let (items, weight) = *show.weight.get_or_insert_with(|| {
                 show.operands
                     .iter()

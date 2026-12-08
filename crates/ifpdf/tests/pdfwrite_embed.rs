@@ -1,7 +1,7 @@
-//! `pdfwrite`, встраивание шрифтов (бриф S1-58 П3, «Проверки» К1–К8): ключи
-//! `-dEmbedAllFonts`, `-dEmbedSubstituteFonts`, `-dSubsetFonts`, выбор страниц, строки
-//! отчёта Р6, версия выхода, ошибка встраивания. Синтетику пишет тест; связь CLI с
-//! библиотекой держит К1 (байты CLI = путь `ifpdf_font::embed::run`).
+//! `pdfwrite`, font embedding (brief S1-58 P3, 'Checks' K1–K8): the keys `-dEmbedAllFonts`,
+//! `-dEmbedSubstituteFonts`, `-dSubsetFonts`, page selection, the report lines R6, the output
+//! version, an embedding error. The test writes the synthetics; the link of the CLI with the
+//! library is held by K1 (CLI bytes = the `ifpdf_font::embed::run` path).
 
 mod common;
 
@@ -14,15 +14,15 @@ use ifpdf::{GsEnv, run};
 use ifpdf_font::embed::{self, Embed, Unavailable};
 use ifpdf_model::{Bytes, Document, Layout, Limits, SaveOptions, Version};
 
-/// Итог запуска в процессе.
+/// The outcome of an in-process run.
 struct Ran {
     code: i32,
     err: String,
 }
 
-/// `gs -q -sDEVICE=pdfwrite …` в процессе; `{d}` в аргументах — папка теста.
+/// `gs -q -sDEVICE=pdfwrite …` in process; `{d}` in the arguments is the test folder.
 fn pdfwrite(d: &Path, args: &[&str]) -> Ran {
-    let dir = d.to_str().expect("путь UTF-8");
+    let dir = d.to_str().expect("UTF-8 path");
     let mut all: Vec<OsString> = vec!["-q".into(), "-sDEVICE=pdfwrite".into()];
     all.extend(args.iter().map(|a| OsString::from(a.replace("{d}", dir))));
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -40,7 +40,7 @@ fn pdfwrite(d: &Path, args: &[&str]) -> Ran {
 }
 
 fn write(d: &Path, name: &str, bytes: &[u8]) {
-    std::fs::write(d.join(name), bytes).expect("синтетика");
+    std::fs::write(d.join(name), bytes).expect("synthetics");
 }
 
 fn read(d: &Path, name: &str) -> Vec<u8> {
@@ -51,14 +51,14 @@ fn has(bytes: &[u8], needle: &str) -> bool {
     bytes.windows(needle.len()).any(|w| w == needle.as_bytes())
 }
 
-/// Строк stderr, начинающихся с `prefix`.
+/// Stderr lines that begin with `prefix`.
 fn count(err: &str, prefix: &str) -> usize {
     err.lines().filter(|l| l.starts_with(prefix)).count()
 }
 
-/// Метка входа в строках CLI — путь, как в командной строке.
+/// The input label in the CLI lines is the path as in the command line.
 fn label(d: &Path, name: &str) -> String {
-    format!("{}/{name}", d.to_str().expect("путь UTF-8"))
+    format!("{}/{name}", d.to_str().expect("UTF-8 path"))
 }
 
 /// `/FirstChar 32 /LastChar 126 /Widths [w …]`.
@@ -74,7 +74,7 @@ fn desc(name: &str, flags: u32) -> String {
     )
 }
 
-/// Наименьший CID `Adobe-Japan1`, в списке юникодов которого есть `u`.
+/// The smallest CID of `Adobe-Japan1` whose Unicode list has `u`.
 fn cid_of(u: u32) -> u32 {
     let lists = ifpdf_font::cidtable::lists(b"Japan1").expect("Japan1");
     (0..0x1_0000u32)
@@ -82,9 +82,9 @@ fn cid_of(u: u32) -> u32 {
         .expect("CID")
 }
 
-/// `mix.pdf` (бриф П3, «Проверки»): стр. 1 — `/TrueType /Arial` без программы (WinAnsi,
-/// `/Widths`), `/Type1 /Helvetica` без программы, Type0 `Identity-H` с невстроенным
-/// потомком `Adobe-Japan1`; стр. 2 — `/TrueType /Georgia` без программы, только на ней.
+/// `mix.pdf` (brief P3, 'Checks'): page 1 — `/TrueType /Arial` without a program (WinAnsi,
+/// `/Widths`), `/Type1 /Helvetica` without a program, Type0 `Identity-H` with a non-embedded
+/// descendant `Adobe-Japan1`; page 2 — `/TrueType /Georgia` without a program, only on it.
 fn mix() -> Vec<u8> {
     let codes: String = [cid_of(0x4E00), cid_of(0x65E5), cid_of(0x672C)]
         .iter()
@@ -124,7 +124,7 @@ fn mix() -> Vec<u8> {
         "<< /Type /FontDescriptor /FontName /TestMincho /Flags 4 /FontBBox [0 -120 1000 880] \
          /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>"
             .to_owned(),
-        // Ширины шире подстановки: подгонки (Т12) нет, шрифт встраивается.
+        // Widths wider than the substitute: there is no fitting (T12), the font is embedded.
         format!(
             "<< /Type /Font /Subtype /TrueType /BaseFont /Georgia /Encoding /WinAnsiEncoding {} \
              /FontDescriptor 14 0 R >>",
@@ -135,7 +135,7 @@ fn mix() -> Vec<u8> {
     ])
 }
 
-/// Одна страница со шрифтом `/F1` = объект 5.
+/// One page with the font `/F1` = object 5.
 fn one_font(font: &str, show: &str) -> Vec<u8> {
     page_pdf(
         &format!("BT /F1 12 Tf 2 2 Td {show} Tj ET"),
@@ -153,31 +153,31 @@ fn helv() -> Vec<u8> {
     )
 }
 
-/// Путь библиотеки (К1): открытие, как у CLI без ключей починки, `embed::run` в режиме gs
-/// (Р2), версия не ниже 1.2 (Р5), запись с параметрами копии без ключей.
+/// The library path (K1): opening as the CLI without repair keys, `embed::run` in gs mode
+/// (R2), version not below 1.2 (R5), a write with the copy parameters without keys.
 fn library(input: &[u8]) -> Vec<u8> {
     let mut doc = Document::open_with(
         Bytes::from(input.to_vec()),
         &Limits::default(),
         repair_set(false, false),
     )
-    .expect("открытие");
+    .expect("opening");
     let order = Embed::new(
         embed::STANDARD_14.iter().map(|n| n.to_vec()).collect(),
         Unavailable::Keep,
     );
-    embed::run(&mut doc, &order, &embed::Limits::default()).expect("встраивание");
+    embed::run(&mut doc, &order, &embed::Limits::default()).expect("embedding");
     doc.require_version(Version { major: 1, minor: 2 });
     let options = SaveOptions {
         layout: Layout::Auto,
         strip_unreachable: false,
         ..SaveOptions::default()
     };
-    doc.save(&options).expect("запись").bytes.to_vec()
+    doc.save(&options).expect("record").bytes.to_vec()
 }
 
-/// Шрифты выхода по `ifpdf-info`: номер словаря шрифта и встроен ли. По номеру, а не по
-/// имени: встроенный получает `/BaseFont` подстановки (Т5).
+/// Output fonts by `ifpdf-info`: the font dictionary number and whether embedded. By number, not by
+/// name: an embedded one gets the substitute `/BaseFont` (T5).
 fn fonts(bytes: &[u8]) -> Vec<(u32, bool)> {
     let doc = common::open(bytes);
     let info = ifpdf_info::info(&doc, &ifpdf_info::Limits::default()).expect("info");
@@ -191,7 +191,7 @@ fn fonts(bytes: &[u8]) -> Vec<(u32, bool)> {
         .collect()
 }
 
-/// Встроен ли шрифт с номером `num` (`None` — шрифта в выходе нет).
+/// Whether the font with number `num` is embedded (`None` — there is no such font in the output).
 fn embedded(bytes: &[u8], num: u32) -> Option<bool> {
     fonts(bytes)
         .into_iter()
@@ -199,22 +199,22 @@ fn embedded(bytes: &[u8], num: u32) -> Option<bool> {
         .map(|(_, e)| e)
 }
 
-// Номера шрифтов `mix.pdf`.
+// Font numbers of `mix.pdf`.
 const ARIAL: u32 = 7;
 const HELVETICA: u32 = 8;
 const TYPE0: u32 = 9;
 const GEORGIA: u32 = 12;
 
-/// Выход без ключей встраивания (копия, С-3).
+/// The output without embedding keys (a copy, S-3).
 fn plain(d: &Path, input: &str) -> Vec<u8> {
     let r = pdfwrite(d, &["-o", "{d}/plain.pdf", input]);
     assert_eq!(r.code, 0, "{}", r.err);
     read(d, "plain.pdf")
 }
 
-/// К1. `-dEmbedAllFonts=true` на `mix.pdf`: Arial, Georgia и Type0 встроены, Helvetica — нет;
-/// байты — путь библиотеки; два процесса — одни байты. Откат «`never` пуст» — Helvetica
-/// встроена.
+/// K1. `-dEmbedAllFonts=true` on `mix.pdf`: Arial, Georgia and Type0 are embedded, Helvetica is
+/// not; the bytes are the library path; two processes — the same bytes. Rollback '`never` is empty'
+/// — Helvetica is embedded.
 #[test]
 fn k1_embed_all_fonts() {
     let d = dir("pe-k1");
@@ -230,8 +230,8 @@ fn k1_embed_all_fonts() {
         assert_eq!(embedded(&out, num), Some(true), "{num}: {:?}", fonts(&out));
     }
     assert_eq!(embedded(&out, HELVETICA), Some(false), "{:?}", fonts(&out));
-    assert!(out == library(&input), "байты CLI ≠ путь библиотеки");
-    // Два процесса — одни байты (принцип 5).
+    assert!(out == library(&input), "CLI bytes ≠ the library path");
+    // Two processes — the same bytes (principle 5).
     let mut runs = Vec::new();
     for name in ["a.pdf", "b.pdf"] {
         let path = label(&d, name);
@@ -252,13 +252,13 @@ fn k1_embed_all_fonts() {
     }
     assert!(
         runs[0] == runs[1] && runs[0] == out,
-        "два процесса — разные байты"
+        "two processes — different bytes"
     );
 }
 
-/// К2. `-dEmbedSubstituteFonts=true` и `-dEmbedAllFonts=false` — байты К1; строка
-/// `pdfwrite.embed_all_fonts` — ровно одна у `=false`, у прочих нет; с `%d` — два файла,
-/// строка одна (откат «одинаковые строки не сводятся»).
+/// K2. `-dEmbedSubstituteFonts=true` and `-dEmbedAllFonts=false` — the K1 bytes; the line
+/// `pdfwrite.embed_all_fonts` — exactly one for `=false`, none for others; with `%d` — two files,
+/// one line (rollback 'equal lines are not merged').
 #[test]
 fn k2_substitute_and_all_false() {
     let d = dir("pe-k2");
@@ -273,7 +273,7 @@ fn k2_substitute_and_all_false() {
     ] {
         let r = pdfwrite(&d, &[switch, "-o", "{d}/o.pdf", "{d}/mix.pdf"]);
         assert_eq!(r.code, 0, "{switch}: {}", r.err);
-        assert!(read(&d, "o.pdf") == k1, "{switch}: байты ≠ К1");
+        assert!(read(&d, "o.pdf") == k1, "{switch}: bytes ≠ K1");
         assert_eq!(count(&r.err, LINE), lines, "{switch}: {}", r.err);
     }
     let r = pdfwrite(
@@ -291,9 +291,9 @@ fn k2_substitute_and_all_false() {
     assert_eq!(fonts(&p2), vec![(GEORGIA, true)]);
 }
 
-/// К3. Отмена и порядок (§5): последний `-dEmbedSubstituteFonts=false` отменяет встраивание
-/// в любом порядке с `-dEmbedAllFonts=true`; у `-dEmbedSubstituteFonts` действует последнее
-/// значение.
+/// K3. Cancellation and order (§5): the last `-dEmbedSubstituteFonts=false` cancels embedding
+/// in any order with `-dEmbedAllFonts=true`; for `-dEmbedSubstituteFonts` the last
+/// value applies.
 #[test]
 fn k3_cancel_and_order() {
     let d = dir("pe-k3");
@@ -329,9 +329,9 @@ fn k3_cancel_and_order() {
         assert_eq!(r.code, 0, "{args:?}: {}", r.err);
         assert!(read(&d, "o.pdf") == *want, "{args:?}");
     }
-    // После первого входа gs `-dEmbedSubstituteFonts` не применяет и встраивает (замер —
-    // `measurements.md`, «П3, ревью диффа»): отмена там не действует — код 0,
-    // `switch.ignored`, выход как без неё (бриф П6б, п. 1 (а)).
+    // After the first input gs does not apply `-dEmbedSubstituteFonts` and embeds (measurement —
+    // `measurements.md`, 'P3, diff review'): the cancellation does not act there — code 0,
+    // `switch.ignored`, the output as without it (brief P6b, item 1 (a)).
     let base = ["-dEmbedAllFonts=true", "-o", "{d}/o.pdf", "{d}/mix.pdf"];
     let r = pdfwrite(&d, &base);
     assert_eq!(r.code, 0, "{}", r.err);
@@ -347,11 +347,14 @@ fn k3_cancel_and_order() {
         "{}",
         r.err
     );
-    assert!(read(&d, "o.pdf") == want, "выход не как без ключа");
+    assert!(
+        read(&d, "o.pdf") == want,
+        "the output is not as without the key"
+    );
 }
 
-/// К4. Выбор страниц: шрифт только с невыбранной страницы не встраивается и не пишется
-/// (Т8); программ шрифтов — 2.
+/// K4. Page selection: a font only on a non-selected page is not embedded and not written
+/// (T8); font programs — 2.
 #[test]
 fn k4_selected_pages() {
     let d = dir("pe-k4");
@@ -368,10 +371,10 @@ fn k4_selected_pages() {
     );
     assert_eq!(r.code, 0, "{}", r.err);
     let out = read(&d, "o.pdf");
-    assert!(!has(&out, "Georgia"), "Georgia в выходе");
+    assert!(!has(&out, "Georgia"), "Georgia in the output");
     assert_eq!(embedded(&out, ARIAL), Some(true), "{:?}", fonts(&out));
     assert_eq!(embedded(&out, TYPE0), Some(true), "{:?}", fonts(&out));
-    // Поток программы — с `/Length1` (`Prepared::apply`); во входе таких нет.
+    // The program stream — with `/Length1` (`Prepared::apply`); there are none in the input.
     let programs = raws(&out)
         .values()
         .filter(|raw| has(raw, "/Length1"))
@@ -379,9 +382,9 @@ fn k4_selected_pages() {
     assert_eq!(programs, 2);
 }
 
-/// К5. `-dSubsetFonts=false` при встраивании — «не применяется» (Р4): строка
-/// `switch.ignored` раз, байты К1; с `-difPDFStrict` — ошибка, файла нет; без встраивания
-/// или без целей — действия нет.
+/// K5. `-dSubsetFonts=false` at embedding — 'not applied' (R4): the line
+/// `switch.ignored` once, the K1 bytes; with `-difPDFStrict` — an error, no file; without embedding
+/// or without targets — no action.
 #[test]
 fn k5_subset_fonts_false() {
     let d = dir("pe-k5");
@@ -400,10 +403,10 @@ fn k5_subset_fonts_false() {
         ],
     );
     assert_eq!(r.code, 0, "{}", r.err);
-    assert!(read(&d, "o.pdf") == library(&input), "байты ≠ К1");
+    assert!(read(&d, "o.pdf") == library(&input), "bytes ≠ K1");
     assert_eq!(r.err.lines().filter(|l| *l == LINE).count(), 1, "{}", r.err);
     assert_eq!(count(&r.err, "Warning: switch.ignored"), 1, "{}", r.err);
-    // `-difPDFStrict` — ошибка до записи.
+    // `-difPDFStrict` — an error before the write.
     let _ = std::fs::remove_file(d.join("o.pdf"));
     let r = pdfwrite(
         &d,
@@ -423,8 +426,8 @@ fn k5_subset_fonts_false() {
         "{}",
         r.err
     );
-    assert!(!d.join("o.pdf").exists(), "файл записан");
-    // Без целей (только Helvetica) и без встраивания — копия, строки нет.
+    assert!(!d.join("o.pdf").exists(), "file written");
+    // Without targets (only Helvetica) and without embedding — a copy, no line.
     for (args, file) in [
         (
             vec!["-dEmbedAllFonts=true", "-dSubsetFonts=false"],
@@ -438,17 +441,17 @@ fn k5_subset_fonts_false() {
         all.extend(["-o", "{d}/o.pdf", &input]);
         let r = pdfwrite(&d, &all);
         assert_eq!(r.code, 0, "{args:?} {file}: {}", r.err);
-        assert!(read(&d, "o.pdf") == copy, "{args:?} {file}: не копия");
+        assert!(read(&d, "o.pdf") == copy, "{args:?} {file}: not a copy");
         assert_eq!(count(&r.err, "Warning:"), 0, "{args:?} {file}: {}", r.err);
     }
 }
 
-/// К6. Строки Р6 с `-dEmbedAllFonts=true`, каждый случай — на своём файле; код 0.
+/// K6. The R6 lines with `-dEmbedAllFonts=true`, each case on its own file; code 0.
 #[test]
 fn k6_report_lines() {
     let d = dir("pe-k6");
-    // Символьный TrueType без `/Encoding` (`wingdings_symbolic_truetype` П1); дескриптор —
-    // объект 6 (`page_pdf` пишет объекты с номера 5).
+    // A symbolic TrueType without `/Encoding` (`wingdings_symbolic_truetype` P1); the descriptor is
+    // object 6 (`page_pdf` writes objects from number 5).
     let wingdings = page_pdf(
         "BT /F1 12 Tf 2 2 Td (abg l\\341\\250) Tj ET",
         "/Font << /F1 5 0 R >>",
@@ -540,7 +543,7 @@ fn k6_report_lines() {
     }
 }
 
-/// К7. Версия: встроено хоть что-то — не ниже 1.2 (Р5).
+/// K7. Version: if anything is embedded — not below 1.2 (R5).
 #[test]
 fn k7_version() {
     let d = dir("pe-k7");
@@ -566,8 +569,8 @@ fn k7_version() {
     }
 }
 
-/// К8. Ошибка встраивания: словарь шрифта записан потоком — код 1, `Error:` с кодом один
-/// раз, файла нет; без ключа — копия, код 0.
+/// K8. Embedding error: the font dictionary is written as a stream — code 1, `Error:` with the code
+/// once, no file; without the key — a copy, code 0.
 #[test]
 fn k8_error() {
     let d = dir("pe-k8");
@@ -587,7 +590,7 @@ fn k8_error() {
     let head = format!("Error: transform.embed_pdf: {}: ", label(&d, "bad.pdf"));
     assert!(r.err.starts_with(&head), "{}", r.err);
     assert_eq!(r.err.matches("transform.embed_pdf").count(), 1, "{}", r.err);
-    assert!(!d.join("o.pdf").exists(), "файл записан");
+    assert!(!d.join("o.pdf").exists(), "file written");
     let r = pdfwrite(&d, &["-o", "{d}/o.pdf", "{d}/bad.pdf"]);
     assert_eq!(r.code, 0, "{}", r.err);
     assert!(d.join("o.pdf").exists());

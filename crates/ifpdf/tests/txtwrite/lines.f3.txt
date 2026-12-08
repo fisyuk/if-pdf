@@ -1,0 +1,7 @@
+       Hello World
+       Second line
+       Left               Right
+       Kern Gap
+       A&B<C>"q"'
+       Big
+       Para

@@ -1,4 +1,4 @@
-//! Рамки, счёт работы и памяти, ошибки.
+//! Frames, work and memory counts, errors.
 
 use std::fmt;
 
@@ -126,8 +126,8 @@ impl Work {
     }
 }
 
-/// Отказ ОС в памяти под `count` значений `T` — предел `memory` (Р12 брифа S1-20), а
-/// не обрыв процесса; `limit` 0 — предел поставила ОС, а не [`Work`].
+/// OS refusal of memory for `count` values of `T` — the `memory` limit (R12 of brief S1-20), not a
+/// process abort; `limit` 0 — the limit was set by the OS, not by [`Work`].
 fn refused<T>(count: usize) -> Error {
     Error::Limit {
         what: "memory",
@@ -136,13 +136,13 @@ fn refused<T>(count: usize) -> Error {
     }
 }
 
-/// Запас памяти ещё под `additional` значений; отказ ОС — [`Error::Limit`] `memory`.
+/// Reserve memory for `additional` more values; OS refusal — [`Error::Limit`] `memory`.
 pub(crate) fn reserve<T>(vec: &mut Vec<T>, additional: usize) -> Result<(), Error> {
     vec.try_reserve_exact(additional)
         .map_err(|_| refused::<T>(additional))
 }
 
-/// Новый вектор из `len` значений `fill()`; отказ ОС — [`Error::Limit`] `memory`.
+/// A new vector of `len` values of `fill()`; OS refusal — [`Error::Limit`] `memory`.
 pub(crate) fn filled<T>(len: usize, fill: impl FnMut() -> T) -> Result<Vec<T>, Error> {
     let mut vec = Vec::new();
     reserve(&mut vec, len)?;
@@ -150,7 +150,7 @@ pub(crate) fn filled<T>(len: usize, fill: impl FnMut() -> T) -> Result<Vec<T>, E
     Ok(vec)
 }
 
-/// Новый буфер из `len` нулей; отказ ОС — [`Error::Limit`] `memory`.
+/// A new buffer of `len` zeros; OS refusal — [`Error::Limit`] `memory`.
 pub(crate) fn zeros<S: Default>(len: usize) -> Result<Vec<S>, Error> {
     filled(len, S::default)
 }

@@ -1,6 +1,6 @@
-//! Замена плашки процессом, вектор (бриф S1-43, Р9, Р11, Р12; В1–В4, В9, В11; ответ Ильи
-//! (Б)). Отношение — выход на обычном устройстве = вход на устройстве без краски
-//! (`unavailable`, Р10); под `OP`+`OPM 1` — двойник с `k` (наложение сохраняется).
+//! Replacing a spot ink with process, vector (brief S1-43, R9, R11, R12; V1–V4, V9, V11; Ilya's
+//! answer (B)). The relation — the output on an ordinary device = the input on a device without the
+//! ink (`unavailable`, R10); under `OP` + `OPM 1` — a twin with `k` (overprint is kept).
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
 mod support;
@@ -123,20 +123,20 @@ fn ink_names(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Выгрузка для сверки с gs (`method/gs_convert.py`): `S143_DUMP=<папка>` — файлы
-/// `c_<случай>_<in|out|twin>.pdf`.
+/// Dump for comparison with gs (`method/gs_convert.py`): `S143_DUMP=<directory>` — files
+/// `c_<case>_<in|out|twin>.pdf`.
 fn dump(name: &str, files: &[(&str, &[u8])]) {
     let Ok(dir) = std::env::var("S143_DUMP") else {
         return;
     };
     for (kind, bytes) in files {
         let path = std::path::Path::new(&dir).join(format!("c_{name}_{kind}.pdf"));
-        std::fs::write(path, bytes).expect("запись");
+        std::fs::write(path, bytes).expect("entry");
     }
 }
 
-/// В1 без наложения: выход = вход на устройстве без X — побайтно (вектор), начальный
-/// цвет после `cs` — тон 1; X в выходе нет.
+/// V1 without overprint: output = input on a device without X — byte for byte (vector), the initial
+/// colour after `cs` — tint 1; X is not in the output.
 #[test]
 fn b1_equals_unavailable() {
     let input = doc(vec![b1(false)]);
@@ -156,7 +156,8 @@ fn b1_equals_unavailable() {
     );
 }
 
-/// В1 под `OP`+`OPM 1` (ответ (Б)): нули процессных не трогаются — выход = двойник с `k`.
+/// V1 under `OP` + `OPM 1` (answer (B)): process zeros are not touched — output = the twin with
+/// `k`.
 #[test]
 fn b1_overprint_keeps_zeros() {
     let input = doc(vec![b1(true)]);
@@ -169,8 +170,8 @@ fn b1_overprint_keeps_zeros() {
     assert_eq!(plates(&edited.bytes), plates(&twin));
 }
 
-/// В2: запасные Lab, DeviceRGB, DeviceGray — само запасное, `inks.convert_not_cmyk` с
-/// числом определений.
+/// V2: alternates Lab, DeviceRGB, DeviceGray — the alternate itself, `inks.convert_not_cmyk` with
+/// the number of definitions.
 #[test]
 fn b2_alternates_not_cmyk() {
     let input = doc(vec![b2()]);
@@ -186,7 +187,7 @@ fn b2_alternates_not_cmyk() {
     assert!(warning.text.ends_with(": 3"), "{}", warning.text);
 }
 
-/// В3: DeviceN `[/X /Y]` — целиком, `inks.convert_devicen` называет Y.
+/// V3: DeviceN `[/X /Y]` — as a whole, `inks.convert_devicen` names Y.
 #[test]
 fn b3_devicen_whole() {
     let input = doc(vec![b3()]);
@@ -202,8 +203,8 @@ fn b3_devicen_whole() {
     assert!(warning.text.contains('Y'), "{}", warning.text);
 }
 
-/// NChannel `[/X /Cyan]` под `OP`+`OPM 1` и двойник: X 1 → (0,8 0 0,4 0,2), Cyan 0,2 →
-/// C = 1 − 0,8·0,8 = 0,84 (Р9); Magenta фона не трогается (ответ (Б)).
+/// NChannel `[/X /Cyan]` under `OP` + `OPM 1` and the twin: X 1 → (0.8 0 0.4 0.2), Cyan 0.2 → C = 1
+/// − 0.8·0.8 = 0.84 (R9); Magenta of the background is not touched (answer (B)).
 fn b4_op(twin: bool) -> Page {
     let body = if twin {
         "/OP gs 0.84 0 0.4 0.2 k 5 60 25 25 re f"
@@ -219,9 +220,9 @@ fn b4_op(twin: bool) -> Page {
     )
 }
 
-/// В4: NChannel `[/X /Cyan]` — по компонентам (Р9), без записи X — целиком
-/// (`inks.convert_nchannel`); под наложением — двойник с `k`; с другой плашкой —
-/// `inks.convert_unsupported`, документ прежний.
+/// V4: NChannel `[/X /Cyan]` — by components (R9), without a record of X — as a whole
+/// (`inks.convert_nchannel`); under overprint — a twin with `k`; with another spot ink —
+/// `inks.convert_unsupported`, the document is as before.
 #[test]
 fn b4_nchannel() {
     let input = doc(vec![b4(false)]);
@@ -239,8 +240,8 @@ fn b4_nchannel() {
     );
 }
 
-/// Форма без `cs`, цвет от вызывающего (Р12, В9): один вызывающий с X — переписана по
-/// интерпретатору; два с разными пространствами — `inks.convert_context`.
+/// A form without `cs`, a colour from the caller (R12, V9): one caller with X — rewritten by the
+/// interpreter; two with different spaces — `inks.convert_context`.
 #[test]
 fn b9_inherited_color() {
     let form = |number: u32| {
@@ -269,10 +270,10 @@ fn b9_inherited_color() {
     assert_eq!(refused(&two, &convert(&["X"])), "inks.convert_context");
 }
 
-/// Бомба (ревью безопасности шага 2.3): 10⁵ разных `scn` при дорогой функции замены —
-/// оценка работы (`Function::cost`: операторы типа 4, в том числе в неисполняемой ветви)
-/// списывается из одного бюджета `function_ops` правки; сверх — `pdf.limit`, документ
-/// прежний, за ограниченное время (исполняются дешёвые вычисления).
+/// Bomb (security review of step 2.3): 10⁵ different `scn` with an expensive replacement function —
+/// the work estimate (`Function::cost`: type 4 operators, including in a non-executed branch) is
+/// debited from one `function_ops` budget of the edit; beyond it — `pdf.limit`, the document as
+/// before, in bounded time (cheap computations are executed).
 #[test]
 fn bomb_function_work_is_limited() {
     let mut body = String::from("/X cs");
@@ -303,12 +304,12 @@ fn bomb_function_work_is_limited() {
 
 type Plates = Vec<Vec<(String, Vec<u8>)>>;
 
-/// Пластины равны с допуском `tol` уровней (класс «±1» Р13: квантование таблицы).
+/// Plates are equal within a tolerance of `tol` levels (class '±1' of R13: table quantization).
 fn assert_close(got: &Plates, want: &Plates, tol: u8) {
-    assert_eq!(got.len(), want.len(), "число страниц");
+    assert_eq!(got.len(), want.len(), "page count");
     for (page, (a, b)) in got.iter().zip(want).enumerate() {
         let names = |p: &Vec<(String, Vec<u8>)>| p.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
-        assert_eq!(names(a), names(b), "пластины стр. {}", page + 1);
+        assert_eq!(names(a), names(b), "plates of page {}", page + 1);
         for ((name, x), (_, y)) in a.iter().zip(b) {
             let worst = x
                 .iter()
@@ -316,12 +317,12 @@ fn assert_close(got: &Plates, want: &Plates, tol: u8) {
                 .map(|(p, q)| p.abs_diff(*q))
                 .max()
                 .unwrap_or(0);
-            assert!(worst <= tol, "стр. {} {name}: разница {worst}", page + 1);
+            assert!(worst <= tol, "page {} {name}: difference {worst}", page + 1);
         }
     }
 }
 
-/// Выход = вход на устройстве без X побайтно, X нет в `inks`.
+/// Output = input on a device without X byte for byte, X is not in `inks`.
 fn same_as_unavailable(name: &str, input: &[u8]) -> Vec<u8> {
     let edited = edit(input, &convert(&["X"])).unwrap();
     dump(name, &[("in", input), ("out", &edited.bytes)]);
@@ -330,13 +331,14 @@ fn same_as_unavailable(name: &str, input: &[u8]) -> Vec<u8> {
     edited.bytes
 }
 
-/// Встроенное изображение 2 × 2 (`/AHx`): `/CS` и прочие ключи словаря `BI`.
+/// An inline image 2 × 2 (`/AHx`): `/CS` and the other keys of the `BI` dictionary.
 fn inline(cs: &str, extra: &str, data: &str) -> String {
     format!("q 40 0 0 40 30 30 cm BI /W 2 /H 2 /CS {cs} {extra} /F /AHx ID {data}> EI Q")
 }
 
-/// В6: `/CS` — ресурс X с запасным DeviceCMYK → Indexed в `BI` (`/D` свёрнут), ±1;
-/// ресурс Indexed над X → `BI` без правки; запасное Lab и ресурс DeviceN — отказ.
+/// V6: `/CS` — resource X with the alternate DeviceCMYK → Indexed in `BI` (`/D` folded), ±1; a
+/// resource Indexed over X → `BI` without an edit; the alternate Lab and a DeviceN resource —
+/// refusal.
 #[test]
 fn b6_inline_images() {
     let lab = "[/Separation /X [/Lab <</WhitePoint [0.9505 1 1.089]>>] \
@@ -379,9 +381,9 @@ fn b6_inline_images() {
     }
 }
 
-/// С2 (Р12): форма с прямыми `/Resources /ColorSpace` с X — запись формы `/DeviceCMYK`,
-/// операнды потока переведены (словарь, правленный в транзакции, не затёрт записью
-/// потока).
+/// S2 (R12): a form with direct `/Resources /ColorSpace` with X — the form entry `/DeviceCMYK`, the
+/// stream operands converted (a dictionary edited in the transaction is not overwritten by the
+/// stream write).
 #[test]
 fn c2_form_with_direct_resources() {
     let input = Doc::new(vec![page("/F Do", "<</XObject <</F 30 0 R>>>>")])
@@ -424,8 +426,8 @@ fn c2_form_with_direct_resources() {
     );
 }
 
-/// В8: узор неокрашенный с базой X (после `cs` Pattern начальный цвет не вставляется,
-/// `scn` с именем узора переводится) и окрашенный с X внутри ячейки.
+/// V8: an uncoloured pattern with base X (after `cs` Pattern the initial colour is not inserted,
+/// `scn` with the pattern name is converted) and a coloured one with X inside the cell.
 #[test]
 fn b8_patterns() {
     let cell = |paint: u8, body: &[u8], res: &str| {
@@ -460,8 +462,8 @@ fn b8_patterns() {
     same_as_unavailable("b8c", &colored);
 }
 
-/// В10: скрытое содержимое (`/OC` выключен) и непечатная аннотация с X — переведены тем
-/// же проходом: X нет ни в `inks`, ни в объектах выхода.
+/// V10: hidden content (`/OC` off) and a non-printing annotation with X — converted by the same
+/// pass: X is neither in `inks` nor in the output objects.
 #[test]
 fn b10_hidden_and_annotation() {
     let page = Page::new(
@@ -488,10 +490,10 @@ fn b10_hidden_and_annotation() {
         .bytes();
     assert!(find(&input, b"X", &[]).hits > 0);
     let output = same_as_unavailable("b10", &input);
-    assert_eq!(find(&output, b"X", &[]).hits, 0, "X в объектах выхода");
+    assert_eq!(find(&output, b"X", &[]).hits, 0, "X in the output objects");
 }
 
-/// В12: X в изолированной группе прозрачности (CMYK и RGB) под `ca 0.5` — выход = эталон.
+/// V12: X in an isolated transparency group (CMYK and RGB) under `ca 0.5` — output = reference.
 #[test]
 fn b12_transparency_groups() {
     let group = |cs: &str| {
@@ -515,7 +517,7 @@ fn b12_transparency_groups() {
     }
 }
 
-/// В13: X внутри группы мягкой маски яркости (ревьюер М8) — выходной цвет = эталону.
+/// V13: X inside a luminosity soft mask group (reviewer M8) — the output colour = the reference.
 #[test]
 fn b13_luminosity_mask() {
     let input = Doc::new(vec![page(
@@ -537,7 +539,7 @@ fn b13_luminosity_mask() {
     same_as_unavailable("b13", &input);
 }
 
-/// В14: `/DefaultCMYK` с X — отказ, документ прежний.
+/// V14: `/DefaultCMYK` with X — refusal, the document as before.
 #[test]
 fn b14_default_space() {
     let input = doc(vec![page(
@@ -550,9 +552,9 @@ fn b14_default_space() {
     );
 }
 
-/// Ревью диффа посадки 2, А-С1 (проба ra1): две формы с цветом от вызывающего, X и Y —
-/// кеш значений по устойчивому номеру перевода, а не по адресу временного: цвет одной
-/// формы не попадает в другую.
+/// Diff review of part 2, A-S1 (probe ra1): two forms with a colour from the caller, X and Y — the
+/// value cache by the stable conversion number, not by the address of a temporary: the colour of
+/// one form does not get into the other.
 #[test]
 fn ra1_cache_by_stable_key() {
     let form = |number: u32| {
@@ -575,11 +577,11 @@ fn ra1_cache_by_stable_key() {
     assert_eq!(plates(&edited.bytes), plates_device(&input, &["X", "Y"]));
 }
 
-/// Ревью диффа посадки 2, А-С2 (проба ra2): `BI` в форме и в глифе Type 3 без
-/// `/Resources`, имя `/CS` — из ресурсов вызывающего. Переводимое пространство у
-/// вызывающего — `inks.convert_context` (данные `BI` по унаследованному имени не
-/// переводятся, запись вызывающего не должна переводиться без них); непереводимое —
-/// перевод прочего идёт, выход = эталону.
+/// Diff review of part 2, A-S2 (probe ra2): `BI` in a form and in a Type 3 glyph without
+/// `/Resources`, the `/CS` name — from the caller's resources. A convertible space at the caller —
+/// `inks.convert_context` (`BI` data by an inherited name is not converted, the caller's record
+/// must not be converted without it); an unconvertible one — the conversion of the rest goes on,
+/// output = the reference.
 #[test]
 fn ra2_inline_name_from_caller() {
     let bi = "q 40 0 0 40 30 30 cm BI /W 2 /H 2 /CS /CS0 /BPC 8 /F /AHx ID 00FF80C0> EI Q";
@@ -601,7 +603,7 @@ fn ra2_inline_name_from_caller() {
     same_as_unavailable("ra2_gray", &form("/DeviceGray"));
 }
 
-/// А-С2, то же в глифе Type 3 без `/Resources`.
+/// A-S2, the same in a Type 3 glyph without `/Resources`.
 #[test]
 fn ra2_glyph_inline_name_from_caller() {
     let glyph = Doc::new(vec![page(
@@ -627,10 +629,10 @@ fn ra2_glyph_inline_name_from_caller() {
 
 const Z: &str = "[/Separation /Z /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1>>]";
 
-/// Ревью диффа посадки 2, А-С3 (проба ra3): общая часть `/Contents` двух страниц, `/CS0`
-/// — X на одной и Z на другой: место, которое одна страница правит, а другая нет, —
-/// `inks.convert_context` (Р12); правят по-разному — тоже; при одном X у обеих — перевод,
-/// выход = эталону.
+/// Diff review of part 2, A-S3 (probe ra3): the shared part of `/Contents` of two pages, `/CS0` — X
+/// on one and Z on the other: a place that one page edits and the other does not —
+/// `inks.convert_context` (R12); edited differently — also; with one X at both — conversion, output
+/// = the reference.
 #[test]
 fn ra3_shared_contents_edit_and_keep() {
     let shared = |cs0: &str| {
@@ -653,7 +655,7 @@ fn ra3_shared_contents_edit_and_keep() {
         refused(&shared(Z), &convert(&["X"])),
         "inks.convert_context"
     );
-    // Обе страницы правят место, но по-разному (X и Y) — тоже конфликт.
+    // Both pages edit the place, but differently (X and Y) — also a conflict.
     assert_eq!(
         refused(&shared(Y), &convert(&["X", "Y"])),
         "inks.convert_context"
@@ -661,9 +663,9 @@ fn ra3_shared_contents_edit_and_keep() {
     same_as_unavailable("ra3_same", &shared(X));
 }
 
-/// Ревью диффа посадки 2, А-М2: `g`, `rg`, `k` ставят пространство Device* — следующий `sc`
-/// не X (правки нет); `Q` возвращает пространство до `q` — `sc` после `q /X cs Q` тоже
-/// не X. Выход = эталону `unavailable`.
+/// Diff review of part 2, A-M2: `g`, `rg`, `k` set a Device* space — the next `sc` is not X (no
+/// edit); `Q` returns the space from before `q` — `sc` after `q /X cs Q` is not X either. Output =
+/// the reference `unavailable`.
 #[test]
 fn space_reset_by_device_and_q() {
     let res = format!("<</ColorSpace <</X {X}>>>>");
@@ -681,11 +683,12 @@ fn space_reset_by_device_and_q() {
     }
 }
 
-/// Ревью диффа посадки 2, А-М1 (проба ra6): вид аннотации (`/AP`) начинается с DeviceGray,
-/// как часть `/Contents` (бриф Р12): `0.5 sc` в нём — серый, правки нет; непечатная и
-/// печатная аннотация с X на странице — перевод, выход = эталону, данные вида без X —
-/// байт в байт. X в своих ресурсах вида — переводится. Вид, который ещё и XObject
-/// ресурсов (`Do`) с цветом от вызывающего, — `inks.convert_context`.
+/// Diff review of part 2, A-M1 (probe ra6): an annotation appearance (`/AP`) starts with
+/// DeviceGray, as a part of `/Contents` (brief R12): `0.5 sc` in it is grey, no edit; a
+/// non-printing and a printing annotation with X on the page — conversion, output = the reference,
+/// the appearance data without X — byte for byte. X in the appearance's own resources — converted.
+/// An appearance that is also an XObject of the resources (`Do`) with a colour from the caller —
+/// `inks.convert_context`.
 #[test]
 fn ra6_appearance_starts_gray() {
     let res = format!("<</ColorSpace <</X {X}>> /XObject <</Fm 31 0 R>>>>");
@@ -732,8 +735,9 @@ fn ra6_appearance_starts_gray() {
         };
         assert_eq!(data(&output), data(&input), "{flags} {views}");
     }
-    // Печатный вид проходит и интерпретатор (там начало DeviceGray — другое пространство,
-    // отказ и без проверки вида); непечатный — только через `Do`: отказ — проверка вида.
+    // A printing appearance passes the interpreter too (the start there is DeviceGray — another
+    // space, a refusal even without the appearance check); a non-printing one — only through `Do`:
+    // the refusal is the appearance check.
     for flags in [0, 4] {
         let p = Page::new(format!("{BACK}/X cs 0.5 scn /Fm Do").as_bytes(), &res)
             .extra(&annots(flags, "31 0 R"));
@@ -746,10 +750,11 @@ fn ra6_appearance_starts_gray() {
     }
 }
 
-/// Ревью диффа посадки 2, А-М5: шрифт Type 3 прямым словарём в `/Font` — глифы (`d0`) с
-/// X: по имени из своих `/Resources` шрифта (прямых) и цветом от вызывающего (`sc` без
-/// `cs`). Перевод, выход = эталону, X в `inks` нет. Тот же шрифт косвенным объектом —
-/// тот же итог. У страницы `/CS0` — другая краска (Y): имя глифа — из ресурсов шрифта.
+/// Diff review of part 2, A-M5: a Type 3 font as a direct dictionary in `/Font` — glyphs (`d0`)
+/// with X: by a name from the font's own `/Resources` (direct) and with a colour from the caller
+/// (`sc` without `cs`). Conversion, output = the reference, X is not in `inks`. The same font as an
+/// indirect object — the same result. The page has `/CS0` of another ink (Y): the glyph name is
+/// from the font resources.
 #[test]
 fn type3_direct_font_dict() {
     let font = format!(
@@ -778,12 +783,13 @@ fn type3_direct_font_dict() {
     }
 }
 
-/// Ревью диффа посадки 2, ч. 5, причина К-1 (самовыбивка плашки), ч. 6, решение 2 («след
-/// плашки»): X тоном 1 (квадрат 10–45), поверх X тоном 0 (20–35) под `OP`+`OPM 1`, фон —
-/// Magenta. Вход с X: пластина X в окне выбита, процессные C, Y, K — 0, Magenta — фон.
-/// Выход: X тоном 0 красит свой след (C, Y, K: C1 = [0,8 0 0,4 0,2]) нулём — окно на
-/// процессных такое же, как во входе с X; Magenta (не след) — фон. Прежнее правило (двойник
-/// с `k`: нули не красят, в окне — перевод тона 1) — строка отката ч6-6.
+/// Diff review of part 2, item 5, cause K-1 (self-knockout of a spot ink), item 6, decision 2
+/// ('spot ink trace'): X at tint 1 (a square 10–45), over it X at tint 0 (20–35) under `OP`+`OPM
+/// 1`, the background — Magenta. Input with X: the X plate is knocked out in the window, process C,
+/// Y, K — 0, Magenta — the background. Output: X at tint 0 paints its trace (C, Y, K: C1 = [0.8 0
+/// 0.4 0.2]) with zero — the window on the process plates is the same as in the input with X;
+/// Magenta (not trace) — the background. The former rule (a twin with `k`: zeros do not paint, in
+/// the window — the conversion of tint 1) — rollback line ch6-6.
 fn hidden_backdrop() -> Vec<u8> {
     let body = "/OP gs /X cs 1 scn 10 10 35 35 re f 0 scn 20 20 15 15 re f";
     Doc::new(vec![page(
@@ -815,7 +821,8 @@ fn opm1_zero_conversion_hides_backdrop() {
             );
         }
     }
-    // Кольцо — перевод тона 1 при `/OPM 1`: 255 · (0,8, 0,4, 0,2) = 204, 102, 51; Magenta — фон.
+    // The ring — the conversion of tint 1 at `/OPM 1`: 255 · (0.8, 0.4, 0.2) = 204, 102, 51;
+    // Magenta — the background.
     let ring: Vec<u8> = ["Cyan", "Magenta", "Yellow", "Black"]
         .iter()
         .map(|name| at(&out, name, 12, 12))
@@ -823,20 +830,20 @@ fn opm1_zero_conversion_hides_backdrop() {
     assert_eq!(ring, [204, 255, 102, 51]);
 }
 
-/// Пластина `name` первой страницы.
+/// Plate `name` of the first page.
 fn plate_of<'p>(plates: &'p [Vec<(String, Vec<u8>)>], name: &str) -> &'p [u8] {
     plates[0]
         .iter()
         .find(|(n, _)| n == name)
         .map(|(_, p)| p.as_slice())
-        .expect("пластина")
+        .expect("plate")
 }
 
-/// Ревью диффа посадки 2, ч. 6, решение 1 (причина К-2): DeviceN `[/X /Yellow]` (квадрат
-/// 10–40) и NChannel `[/X /Yellow]` (квадрат 60–90) значением (0,5, 0) под `OP`+`OPM 1`
-/// поверх жёлтой заливки. Вход красит названную процессную Yellow явно, нулём: и при
-/// доступной X, и через запасное (OPM — только для DeviceCMYK, ISO 32000-1 §8.6.7).
-/// Выход — DeviceN следа [Cyan Yellow]: C = 0,8 · 0,5 = 0,4, Y = 0 красится.
+/// Diff review of part 2, item 6, decision 1 (cause K-2): DeviceN `[/X /Yellow]` (a square 10–40)
+/// and NChannel `[/X /Yellow]` (a square 60–90) with the value (0.5, 0) under `OP`+`OPM 1` over a
+/// yellow fill. The input paints the named process Yellow explicitly, with zero: both with X
+/// available and through the alternate (OPM — only for DeviceCMYK, ISO 32000-1 §8.6.7). The output
+/// — the DeviceN of the trace [Cyan Yellow]: C = 0.8 · 0.5 = 0.4, Y = 0 is painted.
 fn named_process() -> Vec<u8> {
     let colorant = "[/Separation /X /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
                     /C1 [0.8 0 0 0] /N 1>>]";
@@ -862,8 +869,8 @@ fn named_process() -> Vec<u8> {
     .bytes()
 }
 
-/// Названная процессная красится явно, нулём тоже, при любом значении `overprint_zero`
-/// (ревью диффа посадки 2, ч. 8, решение 2: параметр — только о следе плашки).
+/// A named process ink is painted explicitly, with zero too, at any value of `overprint_zero` (diff
+/// review of part 2, item 8, decision 2: the parameter is only about the spot ink trace).
 #[test]
 fn opm1_named_process_painted() {
     let input = named_process();
@@ -883,10 +890,11 @@ fn opm1_named_process_painted() {
         let out = plates(&edited.bytes);
         let with_x = plates(&input);
         let without_x = plates_device(&input, &["X"]);
-        // Названная процессная: выход = вход в обоих вариантах.
+        // A named process ink: output = input in both variants.
         assert_eq!(plate_of(&out, "Yellow"), plate_of(&with_x, "Yellow"));
         assert_eq!(plate_of(&out, "Yellow"), plate_of(&without_x, "Yellow"));
-        // Все процессные — как через запасное (фон — только Yellow, канал следа).
+        // All process inks — as through the alternate (the background is only Yellow, the trace
+        // channel).
         for name in ["Cyan", "Magenta", "Yellow", "Black"] {
             assert_eq!(
                 plate_of(&out, name),
@@ -894,7 +902,7 @@ fn opm1_named_process_painted() {
                 "{mode:?} {name}"
             );
         }
-        // Руками: C = 255 · 0,4 = 102, Y = 0 в квадратах; Y = 255 вне.
+        // By hand: C = 255 · 0.4 = 102, Y = 0 in the squares; Y = 255 outside.
         for (x, y) in [(25, 25), (75, 75)] {
             let at = |name: &str| plate_of(&out, name)[(99 - y) * 100 + x];
             assert_eq!((at("Cyan"), at("Yellow")), (102, 0), "({x}, {y})");
@@ -904,11 +912,11 @@ fn opm1_named_process_painted() {
     }
 }
 
-/// Ревью диффа посадки 2, ч. 5, причина Б3 (боевые 82–91): Indexed над X с запасным Lab →
-/// Indexed над Lab (новый Lab с `/Range [-128 127 -128 127]`), таблица — байты (ISO
-/// 32000-1 §8.6.6.3), запись — ближайший байт round(255·(v − min)/(max − min)) значения
-/// функции оттенка. Выход = двойнику с такой таблицей; разница двойника с эталоном (Lab
-/// без квантования) — свойство формата.
+/// Diff review of part 2, item 5, cause B3 (real cases 82–91): Indexed over X with an alternate Lab
+/// → Indexed over Lab (a new Lab with `/Range [-128 127 -128 127]`), the table — bytes (ISO 32000-1
+/// §8.6.6.3), the record — the nearest byte round(255·(v − min)/(max − min)) of the tint transform
+/// value. Output = the twin with such a table; the difference of the twin from the reference (Lab
+/// without quantization) is a property of the format.
 fn indexed_lab(twin: bool) -> Vec<u8> {
     let (c0, c1) = ([97.3f32, 0.3, -0.4], [3.1f32, 10.7, -20.3]);
     let lab = "[/Lab <</WhitePoint [0.9505 1 1.089]>>]";
@@ -966,12 +974,12 @@ fn indexed_lab_table_nearest_byte() {
     assert_eq!(plates(&edited.bytes), plates(&twin));
 }
 
-/// Повторное ревью диффа посадки 2, В-Ж3 (а) (пробы `q5` ревьюера): операнды `sc`/`scn`
-/// переводимого пространства — числа по числу его входов, у узора — и имя (ISO 32000-2
-/// §8.6.8, табл. 73). Лишнее число, строка, нет операндов, одно число у DeviceN двух
-/// красок, имя у Separation, узор без имени — отказ `inks.malformed`, документ прежний;
-/// то же место в форме с цветом от вызывающего — тоже. Годные операнды — перевод, выход =
-/// входу без X.
+/// Re-review of the diff of part 2, V-Zh3 (a) (reviewer's probes `q5`): the operands of `sc`/`scn`
+/// of a convertible space — numbers by the number of its inputs, for a pattern — also a name (ISO
+/// 32000-2 §8.6.8, Table 73). An extra number, a string, no operands, one number for a DeviceN of
+/// two inks, a name for a Separation, a pattern without a name — the refusal `inks.malformed`, the
+/// document as before; the same place in a form with a colour from the caller — also. Valid
+/// operands — conversion, output = the input without X.
 #[test]
 fn malformed_operands_refused() {
     let dn = "[/DeviceN [/X /Cyan] /DeviceCMYK 21 0 R]";
@@ -1030,10 +1038,10 @@ fn malformed_operands_refused() {
     assert_eq!(plates(&edited.bytes), plates_device(&good, &["X"]));
 }
 
-/// Повторное ревью диффа посадки 2, В-М1 (пробы `q1b` ревьюера): форма с цветом от
-/// вызывающего на двух страницах, у каждой своё прямое `/CS0`. Одинаковые определения X в
-/// разных словарях ресурсов — перевод, выход = входу без X; разные определения X (бриф,
-/// строка 235: переводы разные) — `inks.convert_context`.
+/// Re-review of the diff of part 2, V-M1 (reviewer's probes `q1b`): a form with a colour from the
+/// caller on two pages, each with its own direct `/CS0`. Equal definitions of X in different
+/// resource dictionaries — conversion, output = the input without X; different definitions of X
+/// (brief, line 235: the conversions differ) — `inks.convert_context`.
 #[test]
 fn inherited_same_direct_definitions() {
     let two = |second: &str| {

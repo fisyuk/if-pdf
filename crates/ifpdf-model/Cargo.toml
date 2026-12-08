@@ -9,7 +9,7 @@ description = "PDF document model for reading: page tree, boxes, resources, anno
 
 [dependencies]
 ifpdf-cos = { path = "../ifpdf-cos" }
-# Ключ профиля `Document::profile_key` (S1-33, S1-45, ревью безопасности): пакет уже в графе.
+# Key of the profile `Document::profile_key` (S1-33, S1-45, security review): the package is already in the graph.
 sha2 = "0.11"
 
 [dev-dependencies]

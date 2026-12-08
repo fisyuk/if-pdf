@@ -1,19 +1,19 @@
-//! «Сохранять чёрный» в переводе цвета (бриф S1-54 Ч1а, Ч1б; `design.md`, «Ч1»).
+//! 'Keep black' in colour conversion (brief S1-54 Ch1a, Ch1b; `design.md`, 'Ch1').
 //!
-//! `cmyk: LcmsKOnly | LcmsKPlane` — связь CMYK → CMYK от цвета объекта к цели строится
-//! режимом lcms K only или K plane (коды 10–15, `ifpdf_icc::BlackPreservation`): это режим
-//! gs `-dKPreserve=1|2` (`measurements.md` S1-54 §3, «Ч1а»). Стандарт режимов K не задаёт;
-//! опция по умолчанию выключена (`DECISIONS.md`, 2026-12-03).
+//! `cmyk: LcmsKOnly | LcmsKPlane` — the CMYK → CMYK link from the colour of an object to the target
+//! is built in the lcms mode K only or K plane (codes 10–15, `ifpdf_icc::BlackPreservation`): this
+//! is the gs mode `-dKPreserve=1|2` (`measurements.md` S1-54 §3, 'Ch1a'). The standard does not
+//! define K modes; the option is off by default (`DECISIONS.md`, 2026-12-03).
 //!
-//! Где действует: связи умолчания и ICCBased к выходу ([`crate::Profiles`], связь файла),
-//! связи объекта к пространству группы. Не действует: буфер группы → родитель, мягкие маски
-//! (служебные `Link` и листовые связи при `Target::in_mask()`), источник или назначение не
-//! CMYK (связь строится обычной).
+//! Where it acts: the default links and ICCBased links to the output ([`crate::Profiles`], the file
+//! link), the links of an object to the group space. Where it does not act: a group buffer →
+//! parent, soft masks (the service `Link` and leaf links with `Target::in_mask()`), a source or
+//! destination that is not CMYK (the link is built as an ordinary one).
 //!
-//! Own modes (Ч1б): `cmyk: Pure | KOnly`, `gray: Pure`, `rgb: Pure` correct only the paint
-//! colour of the top leaf on a link with a CMYK destination ([`fix`]); their links and cache
-//! indices are those of `Off` ([`KeepCmyk::link`]). `gray: KOnly` replaces ICCBased N = 1
-//! (`/Range` [0 1] or none) and CalGray with DeviceGray when the space is prepared.
+//! Own modes (Ch1b): `cmyk: Pure | KOnly`, `gray: Pure`, `rgb: Pure` correct only the paint colour
+//! of the top leaf on a link with a CMYK destination ([`fix`]); their links and cache indices are
+//! those of `Off` ([`KeepCmyk::link`]). `gray: KOnly` replaces ICCBased N = 1 (`/Range` [0 1] or
+//! none) and CalGray with DeviceGray when the space is prepared.
 
 use ifpdf_icc::{BlackPreservation, Model, Options, Profile, Transform};
 
@@ -110,8 +110,8 @@ impl KeepCmyk {
         }
     }
 
-    /// Режим, который связь `src` → `dst` действительно получает: у пары не CMYK → CMYK —
-    /// `Off` (связь обычная, копий в кешах нет).
+    /// The mode that the link `src` → `dst` really gets: for a non-CMYK → CMYK pair — `Off` (the
+    /// link is ordinary, there are no copies in the caches).
     pub(crate) fn effective(self, src: Model, dst: Model) -> KeepCmyk {
         if src == Model::Cmyk && dst == Model::Cmyk {
             self.link()
@@ -120,7 +120,7 @@ impl KeepCmyk {
         }
     }
 
-    /// Номер режима связи для индексов кешей: `Off` — 0.
+    /// The number of the link mode for the cache indices: `Off` — 0.
     pub(crate) fn code(self) -> usize {
         match self.link() {
             KeepCmyk::LcmsKOnly => 1,
@@ -129,7 +129,7 @@ impl KeepCmyk {
         }
     }
 
-    /// Число режимов (размер измерения индексов).
+    /// The number of modes (the size of the index dimension).
     pub(crate) const COUNT: usize = 3;
 }
 
@@ -155,18 +155,18 @@ pub(crate) fn transform(
     Transform::new_preserving_black(src, src_model, dst, dst_model, options, mode, limits)
 }
 
-/// The link of an object's colour under a proof profile (brief S1-78-P3, п. 6; the gs rule
-/// is `docs/research/32_gs_proof_rules.md`): source `src` → proof `proof` → `proof` →
-/// output `dst`, as one transform.
+/// The link of an object's colour under a proof profile (brief S1-78-P3, item 6; the gs rule is
+/// `docs/research/32_gs_proof_rules.md`): source `src` → proof `proof` → `proof` → output `dst`, as
+/// one transform.
 ///
-/// - `options.intent` RelativeColorimetric: the chain `[src, proof, proof, dst]` at that
-///   intent with the black point compensation of `options` (at Relative every mode of `bpc`
-///   is the lcms2 flag or none); `keep` is not used.
-/// - Another intent: the first leg is the ordinary link `src` → `proof` with the intent,
-///   the compensation mode `bpc` (S1-50 landing 8) and, at Perceptual and Saturation, the black mode
-///   `keep` (where it acts: `src` and `proof` both CMYK); it is frozen into a device link.
-///   The return leg is the chain `[frozen, proof, dst]` at RelativeColorimetric with the
-///   same compensation, whatever the intent of the object.
+/// - `options.intent` RelativeColorimetric: the chain `[src, proof, proof, dst]` at that intent
+///   with the black point compensation of `options` (at Relative every mode of `bpc` is the lcms2
+///   flag or none); `keep` is not used.
+/// - Another intent: the first leg is the ordinary link `src` → `proof` with the intent, the
+///   compensation mode `bpc` (S1-50 landing 8) and, at Perceptual and Saturation, the black mode
+///   `keep` (where it acts: `src` and `proof` both CMYK); it is frozen into a device link. The
+///   return leg is the chain `[frozen, proof, dst]` at RelativeColorimetric with the same
+///   compensation, whatever the intent of the object.
 ///
 /// Every transform is built as the ordinary link (`options.precalc`).
 #[allow(clippy::too_many_arguments)]
@@ -227,10 +227,10 @@ pub(crate) fn proofed(
     .map(|link| link.marked(first.differs_from_lcms()))
 }
 
-/// Correction of the paint colour by the own modes (brief S1-54 Ч1б, «Решение»): input — the
-/// leaf model and its u16 inputs after `quant::unit` (one per channel, values of the source
-/// before the link); output — C, M, Y, K u16 before the path quantisation, or `None`: the
-/// colour goes by the link. The comparison is exact (`design.md`, «Ч1», «Сравнение точное»).
+/// Correction of the paint colour by the own modes (brief S1-54 Ch1b, 'Decision'): input — the leaf
+/// model and its u16 inputs after `quant::unit` (one per channel, values of the source before the
+/// link); output — C, M, Y, K u16 before the path quantisation, or `None`: the colour goes by the
+/// link. The comparison is exact (`design.md`, 'Ch1', 'The comparison is exact').
 pub(crate) fn fix(keep: KeepBlack, model: Model, u: &[u16]) -> Option<[u16; 4]> {
     const BLACK: [u16; 4] = [0, 0, 0, u16::MAX];
     match (model, u) {
@@ -272,8 +272,8 @@ mod tests {
         out
     }
 
-    /// The rule of the brief (Ч1б, «Решение»), written per field: what each field gives on
-    /// one input; the other fields do not act on it.
+    /// The rule of the brief (Ch1b, 'Decision'), written per field: what each field gives on one
+    /// input; the other fields do not act on it.
     fn expected(keep: KeepBlack, model: Model, u: &[u16]) -> Option<[u16; 4]> {
         let process_zero = u.len() == 4 && u[..3] == [0, 0, 0];
         match model {

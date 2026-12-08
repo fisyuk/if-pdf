@@ -1,6 +1,6 @@
-//! S1-52 П1г: плашки в процесс шагом `run` (`Plan::inks`) — без цвета как `ifpdf_inks`
-//! с `touch_contents`, с цветом — одна транзакция, правило «ICC в файле = P», отказы видов
-//! П1е, сочетания, атомарность, детерминизм.
+//! S1-52 P1g: spot colourants to process by the `run` step (`Plan::inks`) — without colour as
+//! `ifpdf_inks` with `touch_contents`, with colour — one transaction, the rule 'ICC in the file =
+//! P', refusals of the P1e kinds, combinations, atomicity, determinism.
 use std::sync::Arc;
 
 use ifpdf_content::edit::resolve;
@@ -56,8 +56,8 @@ fn icc(rel: &str, n: u8) -> Vec<u8> {
     stream(&format!("/N {n}"), &profile(rel))
 }
 
-/// Объекты 1…: 1 — каталог, 2 — страницы, 3 — страница (`page` — лишние ключи),
-/// 4 — содержимое, далее `rest` с номера 5.
+/// Objects 1…: 1 — catalog, 2 — pages, 3 — page (`page` — extra keys),
+/// 4 — content, then `rest` from number 5.
 fn doc(page: &str, content: &[u8], rest: Vec<Vec<u8>>) -> Document {
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -84,7 +84,7 @@ fn object(doc: &Document, num: u32) -> Object {
         .expect("object")
 }
 
-/// Распакованное содержимое страницы (поток `/Contents` после правки).
+/// The decompressed page content (the `/Contents` stream after the edit).
 fn content(doc: &Document) -> String {
     let page = object(doc, 3);
     let id = page
@@ -95,9 +95,9 @@ fn content(doc: &Document) -> String {
     stream_text(doc, id)
 }
 
-/// Запись `/ColorSpace` `name` в документе из байт `bytes`: ресурсы объекта `num` —
-/// его `/Resources` (прямые или ссылкой), без них — сам объект; `/ColorSpace` — прямой
-/// или ссылкой; нет записи — `None`.
+/// The `/ColorSpace` entry `name` in the document from the bytes `bytes`: the resources of the
+/// object `num` — its `/Resources` (direct or by reference), without them — the object itself;
+/// `/ColorSpace` — direct or by reference; no entry — `None`.
 fn space_entry(bytes: &[u8], num: u32, name: &str) -> Option<Object> {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &OpenLimits::default()).expect("open");
     let deref = |o: &Object| resolve(&doc, o).expect("resolve").expect("object");
@@ -114,7 +114,7 @@ fn cmyk() -> Option<Object> {
     Some(Object::Name(ifpdf_model::Name::new("DeviceCMYK")))
 }
 
-/// Распакованный поток `id`.
+/// The decompressed stream `id`.
 fn stream_text(doc: &Document, id: ObjId) -> String {
     let parsed = doc.get(id).expect("get").expect("object");
     let ifpdf_model::Body::Stream(s) = &parsed.body else {
@@ -129,7 +129,8 @@ fn stream_text(doc: &Document, id: ObjId) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// Separation `/SpotA` с запасным `alternate` (`C1` — по числу компонент запасного).
+/// A Separation `/SpotA` with the alternate `alternate` (`C1` — by the component count of the
+/// alternate).
 fn sep(alternate: &str, c1: &str) -> String {
     let n = c1.split_whitespace().count();
     let c0 = vec!["0"; n].join(" ");
@@ -141,7 +142,7 @@ fn sep(alternate: &str, c1: &str) -> String {
 
 const SPOT: &[u8] = b"/CS1 cs 0.5 scn 0 0 4 4 re f";
 
-/// Ответ `run` и байты документа после него.
+/// The `run` answer and the document bytes after it.
 fn ran(
     mut d: Document,
     plan: &Plan,
@@ -208,9 +209,9 @@ fn inks_alone_is_apply_untouched_with_one_touch() {
     expected.sort();
     got.sort();
     assert_eq!(got, expected);
-    // Правки потоков: начальный цвет после `cs` и `scn`.
+    // Stream edits: the initial colour after `cs` and `scn`.
     assert_eq!((inks.definitions, inks.streams), (1, 2));
-    // RGB без цвета не тронут, плашка — f(0,5) в DeviceCMYK.
+    // RGB without colour is not touched, the spot colourant — f(0.5) in DeviceCMYK.
     let text = content(&d);
     assert!(text.contains("0 1 0 rg"), "{text}");
 }
@@ -229,8 +230,9 @@ fn inks_with_colors_one_transaction() {
     let report = result.expect("run");
     let d = Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open");
     let text = content(&d);
-    assert!(!text.contains(" rg"), "RGB переведён: {text}");
-    // Плашка — f(t) в DeviceCMYK (запись `/CS1` → `/DeviceCMYK`), один поток на поток.
+    assert!(!text.contains(" rg"), "RGB is converted: {text}");
+    // The spot colourant — f(t) in DeviceCMYK (the entry `/CS1` → `/DeviceCMYK`), one stream per
+    // stream.
     assert!(text.contains("0.05 0.4 0 0.025 scn"), "{text}");
     let page = object(&d, 3);
     let cs1 = page
@@ -275,7 +277,8 @@ fn rgb_and_spot_in_one_colorspace_dict() {
         let report = result.unwrap_or_else(|e| panic!("indirect {indirect}: {e}"));
         assert_eq!(report.inks.as_ref().map(|i| i.definitions), Some(1));
         assert_eq!(report.resources, 1, "indirect {indirect}");
-        // Обе записи сделаны (цвета — `/CS0`, плашек — `/CS1`), поток переведён обоими.
+        // Both entries are made (colour — `/CS0`, spot colourants — `/CS1`), the stream is
+        // converted by both.
         for name in ["CS0", "CS1"] {
             assert_eq!(
                 space_entry(&bytes, 3, name),
@@ -326,7 +329,7 @@ fn icc_in_file_compared_with_destination() {
             vec![icc(rel, 4)],
         )
     };
-    // P = PSO: ICC в файле = PSO — DeviceCMYK; = профилю рендера — «not on destination».
+    // P = PSO: ICC in the file = PSO — DeviceCMYK; = the render's profile — 'not on destination'.
     let (result, bytes) = ran(spot(PSO), &plan(Some(target(PSO, P))));
     let report = result.expect("ICC = P");
     assert_eq!(report.inks.as_ref().map(|i| i.definitions), Some(1));
@@ -338,7 +341,7 @@ fn icc_in_file_compared_with_destination() {
     assert_eq!(space_entry(&bytes, 3, "CS1"), cmyk());
     let out = Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open");
     assert_eq!(content(&out), two_step(spot(P), &target(PSO, P)).1);
-    // `override_embedded`: решает `sources.cmyk`, поток ICC не читается.
+    // `override_embedded`: `sources.cmyk` decides, the ICC stream is not read.
     let mut over = target(PSO, PSO);
     over.override_embedded = true;
     let (result, bytes) = ran(spot(P), &plan(Some(over.clone())));
@@ -388,7 +391,7 @@ fn alternates_off_destination_composed() {
         assert_eq!(text, two_step(make(), &target(P, P)).1, "{alternate}");
         assert!(!text.contains("0.5 scn"), "{alternate}: {text}");
     }
-    // DeviceGray — на P: перевод.
+    // DeviceGray — on P: conversion.
     let d = doc(
         &format!(
             "/Resources << /ColorSpace << /CS1 {} >> >>",
@@ -431,12 +434,12 @@ fn combinations_with_black() {
                 profile(P),
             )),
         });
-        // Decision 5 (Т1): black paint with inks — both steps, the spot in DeviceCMYK.
+        // Decision 5 (T1): black paint with inks — both steps, the spot in DeviceCMYK.
         let (result, bytes) = ran(make(), &black);
         let report = result.expect("black and inks");
         assert_eq!(report.inks.as_ref().map(|i| i.definitions), Some(1));
         assert_eq!(space_entry(&bytes, 3, "CS1"), cmyk());
-        // Diff review П1д–П3, G3: the black step ran too. The near-black RGB fill beside
+        // Diff review P1d–P3, G3: the black step ran too. The near-black RGB fill beside
         // the spot is its one vector paint, with the black mark in the content.
         let with_colors = colors.is_some();
         assert_eq!(report.black.vector, (1, 0), "colors: {with_colors}");
@@ -446,11 +449,10 @@ fn combinations_with_black() {
     }
 }
 
-/// Diff review П1д–П3, G6: at a gray target the Separation over DeviceCMYK painted as `/CS1`
-/// is in the alternate map with g of one output, and the `/Colorants` entry of the NChannel
-/// is the same definition (alternate and tint record 6). The NChannel mix sums CMYK, so
-/// `ifpdf-inks` refuses the mix itself instead of adding a gray value into the cyan slot.
-/// Bytes unchanged.
+/// Diff review P1d–P3, G6: at a gray target the Separation over DeviceCMYK painted as `/CS1` is in
+/// the alternate map with g of one output, and the `/Colorants` entry of the NChannel is the same
+/// definition (alternate and tint record 6). The NChannel mix sums CMYK, so `ifpdf-inks` refuses
+/// the mix itself instead of adding a gray value into the cyan slot. Bytes unchanged.
 #[test]
 fn nchannel_colorant_mix_refused_off_cmyk() {
     let spot = "[/Separation /SpotA /DeviceCMYK 6 0 R]";
@@ -539,7 +541,7 @@ fn gray_and_rgb_targets_compose() {
             let report = result.expect(&what);
             assert_eq!(report.inks.as_ref().map(|i| i.definitions), Some(1));
             assert!(!bytes.windows(7).any(|w| w == b"DeviceN"), "{what}");
-            // DeviceGray is left as it is at every model (S1-72 В1 (А)).
+            // DeviceGray is left as it is at every model (S1-72 V1 (A)).
             let left = match alternate {
                 "/DeviceGray" => "DeviceGray",
                 _ => device,
@@ -561,15 +563,15 @@ fn gray_and_rgb_targets_compose() {
             result.expect("colors alone");
             let out = Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open");
             let want = paint_color(&content(&out));
-            assert_eq!(got.len(), want.len(), "{what}: {got:?} и {want:?}");
+            assert_eq!(got.len(), want.len(), "{what}: {got:?} and {want:?}");
             for (a, b) in got.iter().zip(&want) {
-                assert!((a - b).abs() <= 0.002, "{what}: {got:?} и {want:?}");
+                assert!((a - b).abs() <= 0.002, "{what}: {got:?} and {want:?}");
             }
         }
     }
 }
 
-/// Coordinator ruling 2026-12-06 (S1-52 П1д–П3, question 2, option (b)): a replaced
+/// Coordinator ruling 2026-12-06 (S1-52 P1d–P3, question 2, option (b)): a replaced
 /// definition the pass does not reach, with its alternate off the target, is converted in
 /// the context of uncalled streams (the default intent), not refused. Here: an unused
 /// resource entry (`/CS2`) and the entry of a form nobody calls (`/CS3`), both over Lab,
@@ -708,7 +710,7 @@ fn default_gray_by_area() {
     assert_eq!(space_entry(&bytes, 3, "CS1"), cmyk());
     let out = Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open");
     assert_eq!(content(&out), two_step(make(), &target(P, P)).1);
-    // `/DefaultGray` на стр. 1, плашка на стр. 2 — перевод без отказа.
+    // `/DefaultGray` on p. 1, the spot colourant on p. 2 — conversion without a refusal.
     let objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Count 2 /Kids [3 0 R 6 0 R] >>".to_vec(),
@@ -730,8 +732,9 @@ fn default_gray_by_area() {
     assert_eq!(report.inks.as_ref().map(|i| i.definitions), Some(1));
 }
 
-/// Пластины страницы 1 (72 dpi, 8 бит) на P репозитория: имя и отсчёты; `unavailable` —
-/// краски без своих пластин (композит через запасное, как стенд П1б).
+/// The plates of page 1 (72 dpi, 8 bits) on the repository's P: the name and the samples;
+/// `unavailable` — colourants without their own plates (the composite through the alternate, as the
+/// P1b stand).
 fn plates(doc: &Document, unavailable: &[&str]) -> Vec<(String, Vec<u8>)> {
     plates_bpc(doc, unavailable, true)
 }
@@ -768,8 +771,9 @@ fn plates_bpc(doc: &Document, unavailable: &[&str], bpc: bool) -> Vec<(String, V
         .collect()
 }
 
-/// Пластины выхода — те же краски, что у композита исходника с плашками `spots` без своих
-/// пластин, и в отсчётах вне правого нижнего квадранта 8×8 (там RGB) — ±1.
+/// The output plates — the same colourants as in the composite of the source with the spot
+/// colourants `spots` without their own plates, and in the samples outside the lower right 8×8
+/// quadrant (RGB there) — ±1.
 fn plates_close(source: &Document, out: &Document, spots: &[&str]) {
     let a = plates(source, spots);
     let b = plates(out, &[]);
@@ -781,12 +785,12 @@ fn plates_close(source: &Document, out: &Document, spots: &[&str]) {
             if i / 8 >= 4 && i % 8 >= 4 {
                 continue;
             }
-            assert!(u.abs_diff(*v) <= 1, "{name} [{i}]: {u} и {v}");
+            assert!(u.abs_diff(*v) <= 1, "{name} [{i}]: {u} and {v}");
         }
     }
 }
 
-/// Функция DeviceN `[/SpotA /SpotB]` → DeviceCMYK: (a, b) → (a, b/2, 0, 0,1).
+/// The DeviceN function `[/SpotA /SpotB]` → DeviceCMYK: (a, b) → (a, b/2, 0, 0.1).
 fn dn_function() -> Vec<u8> {
     stream(
         "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
@@ -812,7 +816,7 @@ fn separation_and_devicen_plates_close_to_composite() {
     let report = result.expect("run");
     let out = Document::open(Bytes::from(bytes), &OpenLimits::default()).expect("open");
     let text = content(&out);
-    assert!(!text.contains(" rg"), "RGB переведён: {text}");
+    assert!(!text.contains(" rg"), "RGB is converted: {text}");
     assert!(text.contains("0.05 0.4 0 0.025 scn"), "{text}");
     assert!(text.contains("0.3 0.3 0 0.1 scn"), "{text}");
     assert_eq!(report.inks.as_ref().map(|i| i.definitions), Some(2));
@@ -889,7 +893,7 @@ fn devicen_with_colorants_has_no_color_entry() {
     );
 }
 
-/// Предупреждения `inks.convert_overprint_zero` в итоге `run`.
+/// The warnings `inks.convert_overprint_zero` in the `run` result.
 fn overprint_zero(report: &ifpdf_transform::Report) -> usize {
     report.inks.as_ref().map_or(0, |inks| {
         inks.warnings
@@ -912,7 +916,7 @@ fn overprint_zero_not_wrapped() {
             vec![icc(PSO, 4)],
         )
     };
-    // Предупреждения — как у `apply_untouched`; обёрток DeviceN нет.
+    // The warnings — as for `apply_untouched`; there are no DeviceN wrappers.
     let mut reference = make("/DeviceCMYK");
     let ticket = ifpdf_inks::Ticket {
         convert: Some(all()),
@@ -937,7 +941,7 @@ fn overprint_zero_not_wrapped() {
     // Decision 5: a composed definition (alternate DeviceRGB, white at tint 0, so every
     // channel of g is zero there) under `OP` + `OPM 1`: the S1-43 rule on g — the page is
     // that of the colors step alone (alternate DeviceCMYK with g) and then S1-43 alone —
-    // and no Т5 DeviceN.
+    // and no T5 DeviceN.
     let composed = || {
         doc(
             "/Resources << /ExtGState << /GS1 << /OP true /op true /OPM 1 >> >> \
@@ -955,9 +959,9 @@ fn overprint_zero_not_wrapped() {
     let text = content(&out);
     assert_eq!(text, two_step(composed(), &target(P, P)).1);
     assert!(!text.contains("DeviceN"));
-    // ICC в файле = P = PSO: счёт и выход потока — как у DeviceCMYK при той же цели (правило
-    // «= P» несёт и предварительный обход `ifpdf-inks`: иначе след краски и обёртки
-    // наложения расходятся с записью — ревью брифа, А6).
+    // ICC in the file = P = PSO: the count and the stream output — as for DeviceCMYK at the same
+    // target (the rule '= P' is also carried by the preliminary walk of `ifpdf-inks`: otherwise the
+    // colourant trace and the overprint wrappers diverge from the write — brief review, A6).
     let pso = target(PSO, PSO);
     let (device, device_bytes) = ran(make("/DeviceCMYK"), &plan(Some(pso.clone())));
     let device = device.expect("DeviceCMYK");
@@ -968,9 +972,9 @@ fn overprint_zero_not_wrapped() {
     };
     assert_eq!(page(icc_bytes), page(device_bytes));
     assert_eq!(overprint_zero(&icc_p), overprint_zero(&device));
-    // Та же краска вторым определением с запасным DeviceCMYK, `erase` (нуль стирает весь
-    // след): след краски — объединение следов определений (обзор `ifpdf-inks`); у ICC = P —
-    // тот же, что у DeviceCMYK.
+    // The same colourant as a second definition with a DeviceCMYK alternate, `erase` (a zero erases
+    // the whole trace): the colourant trace is the union of the traces of the definitions (the
+    // `ifpdf-inks` survey); with ICC = P — the same as with DeviceCMYK.
     let two = |alternate: &str| {
         doc(
             &format!(
@@ -1054,7 +1058,8 @@ fn flatten_and_annotations_with_inks() {
         );
         assert_eq!(after, before);
         let mut annotations = plan(colors);
-        // Без `-dPreserveAnnots`: аннотация снимается — шаг не пуст; с плашками — оба шага.
+        // Without `-dPreserveAnnots`: the annotation is removed — the step is non-empty; with spot
+        // colourants — both steps.
         annotations.annotations = Some(Annotations::gs(&GsKeys {
             preserve: false,
             ..GsKeys::default()
@@ -1068,7 +1073,7 @@ fn flatten_and_annotations_with_inks() {
 
 #[test]
 fn atomic_when_inks_fail() {
-    // Шаблон с битой записью имени — `ticket.invalid`.
+    // A template with a broken name entry — `ticket.invalid`.
     let d = doc(
         &format!(
             "/Resources << /ColorSpace << /CS1 {} >> >>",
@@ -1086,7 +1091,7 @@ fn atomic_when_inks_fail() {
     let (result, after) = ran(d, &bad);
     assert_eq!(result.expect_err("ticket").code, "ticket.invalid");
     assert_eq!(after, before);
-    // Общий поток двух страниц переводится по-разному — `inks.convert_context`.
+    // A stream shared by two pages is converted differently — `inks.convert_context`.
     let objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Count 2 /Kids [3 0 R 5 0 R] >>".to_vec(),
@@ -1134,8 +1139,8 @@ fn small_inks_limits_refused() {
 
 #[test]
 fn non_printing_annotation_under_default() {
-    // Непечатная аннотация (обход без вызовов): плашка с выходом DeviceGray под своим
-    // `/DefaultGray` — отказ; без `/DefaultGray` — перевод.
+    // A non-printing annotation (a walk without calls): a spot colourant with a DeviceGray output
+    // under its own `/DefaultGray` — a refusal; without `/DefaultGray` — conversion.
     let make = |defaults: &str| {
         doc(
             "/Annots [5 0 R]",
@@ -1195,11 +1200,11 @@ fn inks_deterministic_child() {
     }
 }
 
-/// `inks` и `colors`: одинаковые вход и план — одинаковые байты и `Report` в двух
-/// процессах (принцип 5).
+/// `inks` and `colors`: the same input and plan — the same bytes and `Report` in two
+/// processes (principle 5).
 #[test]
 fn inks_deterministic_in_two_processes() {
-    let exe = std::env::current_exe().expect("тест");
+    let exe = std::env::current_exe().expect("test");
     let out = std::process::Command::new(exe)
         .args([
             "inks_deterministic_child",
@@ -1209,19 +1214,19 @@ fn inks_deterministic_in_two_processes() {
         ])
         .env("S152_P1G_CHILD", "1")
         .output()
-        .expect("второй процесс");
+        .expect("the second process");
     let text = String::from_utf8_lossy(&out.stdout);
     let theirs = text
         .split("ИТОГ<<")
         .nth(1)
         .and_then(|t| t.split(">>ИТОГ").next())
-        .expect("итог второго процесса");
+        .expect("the result of the second process");
     assert_eq!(theirs, inks_outcome());
 }
 
 #[test]
 fn annotation_entries_with_inks() {
-    // Запись цвета аннотаций S1-72 с `inks` разрешена: обе записи сделаны.
+    // The S1-72 annotation colour write with `inks` is allowed: both writes are made.
     let spot = sep("/DeviceCMYK", "[0.1 0.8 0 0.05]");
     let shading = format!(
         "/ShadingType 2 /ColorSpace {spot} /Coords [0 0 8 0] /Function << /FunctionType 2 \
@@ -1238,7 +1243,8 @@ fn annotation_entries_with_inks() {
     let report = ran(d, &plan(Some(colors.clone()))).0.expect("run");
     assert_eq!(report.annotation_entries.written_c, 1);
     assert_eq!(report.inks.as_ref().map(|i| i.definitions), Some(1));
-    // Словарь — и аннотация с `/C`, и шейдинг, который заменяют плашки: пути пересекаются.
+    // A dictionary — both an annotation with `/C` and a shading that the spot colourants replace:
+    // the paths intersect.
     let d = doc(
         "/Resources << /Shading << /Sh1 5 0 R >> >> /Annots [5 0 R]",
         b"q 0 0 8 8 re W n /Sh1 sh Q",
@@ -1257,8 +1263,8 @@ fn annotation_entries_with_inks() {
 
 #[test]
 fn spot_in_soft_mask() {
-    // Плашка в мягкой маске (кадр маски) с переводимыми `/Colorants`: перевод без ложного
-    // отказа цвета, записи цвета у неё нет.
+    // A spot colourant in a soft mask (the mask frame) with convertible `/Colorants`: conversion
+    // with no false colour refusal, it has no colour entry.
     let d = doc(
         "/Resources << /ExtGState << /GS1 << /SMask << /S /Luminosity /G 5 0 R >> >> >> >>",
         b"/GS1 gs 0 0 0 1 k 0 0 8 8 re f",
@@ -1278,9 +1284,9 @@ fn spot_in_soft_mask() {
     assert_eq!(report.operators, 0);
 }
 
-/// NChannel `[/Cyan /SpotA]`: процессные компоненты толкуются в `/Process /ColorSpace`
-/// (ISO 32000-2, таблица 71). Не на P (ICC PSO) — отказ «not on destination» с местом,
-/// байты прежние; `/DeviceCMYK` — DeviceCMYK (ревью диффа П1г, Д1).
+/// NChannel `[/Cyan /SpotA]`: the process components are interpreted in `/Process /ColorSpace`
+/// (ISO 32000-2, Table 71). Not on P (ICC PSO) — the refusal 'not on destination' with a place,
+/// bytes are the old ones; `/DeviceCMYK` — DeviceCMYK (diff review P1g, D1).
 #[test]
 fn nchannel_process_space_on_destination() {
     let make = |process: &str| {
@@ -1310,9 +1316,9 @@ fn nchannel_process_space_on_destination() {
     assert_eq!(space_entry(&bytes, 3, "CS2"), cmyk());
 }
 
-/// Мягкая маска с `/DefaultGray` в своих ресурсах и плашкой с запасным DeviceGray: цвет
-/// оставляет `/DefaultGray` маски байт в байт, область не меняется — перевод без отказа
-/// (ревью диффа П1г, Д3; ISO 32000-2 §8.6.5.6).
+/// A soft mask with `/DefaultGray` in its own resources and a spot colourant with a DeviceGray
+/// alternate: the colour leaves the mask's `/DefaultGray` byte for byte, the region does not change
+/// — conversion with no refusal (diff review P1g, D3; ISO 32000-2 §8.6.5.6).
 #[test]
 fn mask_default_gray_kept() {
     let d = doc(
@@ -1346,9 +1352,10 @@ fn mask_default_gray_kept() {
     assert!(text.contains("0.3 scn"), "{text}");
 }
 
-/// Запасное ICC = P под `/DefaultCMYK` PSO в той же области: отказ — по запасному после
-/// подстановки, не по области (`result-P1g.md`, «Отклонения»): перевод без отказа,
-/// `/DefaultCMYK` снят цветом, плашка — f(t) в DeviceCMYK (ревью диффа П1г, Д5).
+/// An ICC alternate = P under a PSO `/DefaultCMYK` in the same region: a refusal — by the alternate
+/// after substitution, not by the region (`result-P1g.md`, 'Deviations'): conversion with no
+/// refusal, `/DefaultCMYK` is removed by the colour step, the spot colourant — f(t) in DeviceCMYK
+/// (diff review P1g, D5).
 #[test]
 fn icc_p_alternate_under_default_cmyk() {
     let d = doc(
@@ -1370,7 +1377,7 @@ fn icc_p_alternate_under_default_cmyk() {
 
 #[test]
 fn inks_scope_filters_definitions() {
-    // Decision 6: a definition the scope rejects is left to colors (П1б): the spot stays,
+    // Decision 6: a definition the scope rejects is left to colors (P1b): the spot stays,
     // its alternate converted; an admitted one goes to process.
     let make = || {
         doc(
@@ -1845,7 +1852,7 @@ fn composed_ink_in_kept_frame_of_another_space_refused() {
     }
     assert!(failed.is_empty(), "{failed:#?}");
     // An alternate on the target is not composed: rewritten inside the frame as since
-    // П1г, the numbers of the tint function, no refusal.
+    // P1g, the numbers of the tint function, no refusal.
     let on_target = sep("/DeviceCMYK", "[0.1 0.8 0 0.05]");
     let d = framed(
         MASK_PAGE,
@@ -1997,7 +2004,7 @@ type Inside = fn(usize, usize) -> bool;
 
 /// Coordinator ruling 2026-12-07 on question 6 (diff review G4): an image and a type 2
 /// shading of a composed spot over Lab against the source composite (the ink without a
-/// plate), by Т13 in the box of each object, as written for sampled data.
+/// plate), by T13 in the box of each object, as written for sampled data.
 #[test]
 fn image_and_shading_of_composed_lab_spot() {
     for c1 in ["[55 60 20]", "[70 -40 50]", "[30 20 -60]", "[90 0 0]"] {

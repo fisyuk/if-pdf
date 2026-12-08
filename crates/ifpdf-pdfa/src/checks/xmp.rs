@@ -1,11 +1,11 @@
-//! Метаданные (бриф S1-60 П2а): потоки метаданных и пакет (строка 44: ISO 19005-2,
-//! 6.6.2.1; ч.1 — 6.7.2, 6.7.5, 6.7.9), `/Info` ↔ XMP (строка 46: ч.1 — 6.7.3; ч.2/3 —
-//! заметка по 6.6.3) и `pdfaid` (строка 47: 6.6.4; ч.1 — 6.7.11).
+//! The metadata (brief S1-60 P2a): the metadata streams and the packet (row 44: ISO 19005-2,
+//! 6.6.2.1; part 1 — 6.7.2, 6.7.5, 6.7.9), `/Info` ↔ XMP (row 46: part 1 — 6.7.3; parts 2/3 — a
+//! note on 6.6.3) and `pdfaid` (row 47: 6.6.4; part 1 — 6.7.11).
 //!
-//! Пакет каталога разбирается один раз на проверку ([`Catalog`]); остальные потоки
-//! метаданных (только ч.2/3, Т31) — из обхода достижимого. Распаковка — общий бюджет
-//! проверки ([`Ctx::unpack`]), поток — не больше `XMP_BUDGET`. Правильность — вид RDF
-//! (`ifpdf_xmp::shape`, Т32), не грамматика RDF/XML: правило без нарушения даёт заметку
+//! The catalog packet is parsed once per check ([`Catalog`]); the other metadata streams (parts 2/3
+//! only, T31) come from the traversal of the reachable. The decompression is the common budget of
+//! the check ([`Ctx::unpack`]), a stream is at most `XMP_BUDGET`. The correctness is the RDF shape
+//! (`ifpdf_xmp::shape`, T32), not the RDF/XML grammar: a rule without a violation gives the note
 //! `pdfa.rdf_shape`.
 use std::sync::Arc;
 
@@ -19,28 +19,28 @@ use super::{encoding, properties};
 use crate::claim::PDFAID;
 use crate::parts::Conformance;
 
-/// URI пространств свойств табл. 7 ISO 19005-2 (ч.1 — табл. 2 Cor.2).
+/// The URIs of the property namespaces of Table 7 of ISO 19005-2 (part 1 — Table 2 of Cor.2).
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const XMP: &str = "http://ns.adobe.com/xap/1.0/";
 const PDF: &str = "http://ns.adobe.com/pdf/1.3/";
 
-/// Заметка ч.2/3: ключ `/Info` не равен свойству XMP (6.6.3, «should»).
+/// The note of parts 2/3: an `/Info` key is not equal to the XMP property (6.6.3, 'should').
 const INFO_MISMATCH: &str = "pdfa.info_mismatch";
-/// Заметка: правильность пакета проверена по виду RDF, не по грамматике (Т32).
+/// The note: the correctness of the packet is checked by the RDF shape, not by the grammar (T32).
 const RDF_SHAPE: &str = "pdfa.rdf_shape";
 
-/// Пакет потока метаданных.
+/// The packet of a metadata stream.
 pub(crate) enum State {
-    /// Пакет не вышел: распаковка, бюджет, предел разбора, UTF-32, DTD.
+    /// The packet did not come out: decompression, budget, parse limit, UTF-32, DTD.
     Stopped(Stop),
-    /// Не XML или не в своей кодировке (`Malformed`).
+    /// Not XML or not in its own encoding (`Malformed`).
     Malformed(String),
     Parsed(Shape),
 }
 
-/// Пакет каталога: номер и словарь потока `/Metadata` (нет или не поток — `None`), его
-/// пакет, байты распаковки (для отката 1 П2б-1) и индекс описаний расширений (Т40) — один
-/// раз на проверку.
+/// The catalog packet: the number and the dictionary of the `/Metadata` stream (absent or not a
+/// stream — `None`), its packet, the decompressed bytes (for rollback 1 of P2b-1) and the index of
+/// the extension descriptions (T40) — once per check.
 pub(crate) struct Catalog {
     pub stream: Option<(ObjId, Dict)>,
     pub state: Option<State>,
@@ -48,7 +48,7 @@ pub(crate) struct Catalog {
     pub index: Index,
 }
 
-/// Правила строки 44 к пакету: `bytes`, `encoding`, правильность.
+/// The row 44 rules for a packet: `bytes`, `encoding`, the correctness.
 fn packet_rules(one: bool) -> [&'static str; 3] {
     if one {
         ["6.7.5-1", "6.7.5-2", "6.7.9-1"]
@@ -57,10 +57,10 @@ fn packet_rules(one: bool) -> [&'static str; 3] {
     }
 }
 
-/// Правило «пакет в UTF-8» (ч.2/3; Т38). Ч.1 правила нет — `Ctx` его не находит.
+/// The rule 'packet in UTF-8' (parts 2/3; T38). Part 1 has no such rule — `Ctx` does not find it.
 const ENCODING: &str = "6.6.2.1-5";
 
-/// Правила строк 46 (только ч.1) и 47.
+/// The rules of rows 46 (part 1 only) and 47.
 fn document_rules(one: bool) -> Vec<&'static str> {
     if one {
         vec![
@@ -74,17 +74,18 @@ fn document_rules(one: bool) -> Vec<&'static str> {
     }
 }
 
-/// Пакет потока `stream` (объект `id`) и байты распаковки (нет — распаковка не удалась).
+/// The packet of stream `stream` (object `id`) and the decompressed bytes (none — the decompression
+/// failed).
 fn read(cx: &mut Ctx<'_>, id: ObjId, stream: &Stream) -> (State, Option<Vec<u8>>) {
     let bytes = match cx.unpack(id, stream, ifpdf_xmp::XMP_BUDGET) {
         Ok(bytes) => bytes,
         Err(stop) => {
-            // Распаковка не удалась: ошибка фильтра — `File`, бюджет — `Engine` (Т38).
+            // The decompression failed: a filter error — `File`, the budget — `Engine` (T38).
             cx.unchecked(ENCODING, stop.reason.clone(), stop.cause);
             return (State::Stopped(stop), None);
         }
     };
-    // 6.6.2.1-5 — по байтам при любом исходе разбора (Т38); в ч.1 правила нет.
+    // 6.6.2.1-5 — by bytes with any outcome of the parse (T38); part 1 has no such rule.
     if let Some(why) = encoding::not_utf8(&bytes) {
         cx.fail(
             ENCODING,
@@ -103,7 +104,7 @@ fn read(cx: &mut Ctx<'_>, id: ObjId, stream: &Stream) -> (State, Option<Vec<u8>>
     (state, Some(bytes))
 }
 
-/// Пакет каталога — один раз на проверку.
+/// The catalog packet — once per check.
 fn catalog(cx: &mut Ctx<'_>) -> Arc<Catalog> {
     if let Some(catalog) = &cx.catalog {
         return Arc::clone(catalog);
@@ -158,7 +159,7 @@ fn catalog(cx: &mut Ctx<'_>) -> Arc<Catalog> {
     found
 }
 
-/// Правила пакета строки 44 к одному потоку.
+/// The row 44 packet rules for one stream.
 fn check_packet(cx: &mut Ctx<'_>, id: ObjId, state: &State) {
     let [bytes_rule, encoding_rule, shape_rule] = packet_rules(cx.number == 1);
     match state {
@@ -220,14 +221,14 @@ fn check_packet(cx: &mut Ctx<'_>, id: ObjId, state: &State) {
     }
 }
 
-/// Строка 44: поток метаданных каталога (по словарю), пакет каталога, ч.2/3 — пакеты
-/// прочих потоков метаданных из обхода достижимого.
+/// Row 44: the catalog metadata stream (by the dictionary), the catalog packet, parts 2/3 — the
+/// packets of the other metadata streams from the traversal of the reachable.
 pub(super) fn objects(cx: &mut Ctx<'_>) {
     let one = cx.number == 1;
     let catalog = catalog(cx);
     let stream_rule = if one { "6.7.2-1" } else { "6.6.2.1-1" };
     match &catalog.stream {
-        // Битый объект `/Metadata` — не «потока нет»: правило не решилось (`File`).
+        // A broken `/Metadata` object is not 'no stream': the rule was not decided (`File`).
         None if let Some(State::Stopped(stop)) = &catalog.state => {
             cx.unchecked(stream_rule, stop.reason.clone(), stop.cause);
         }
@@ -284,7 +285,7 @@ pub(super) fn objects(cx: &mut Ctx<'_>) {
         _ => {}
     }
     if one {
-        // ч.1: пункты 6.7.2–6.7.11 — о метаданных уровня документа (Cor.2, 6.7.1; Т31).
+        // Part 1: clauses 6.7.2–6.7.11 are about document-level metadata (Cor.2, 6.7.1; T31).
         return;
     }
     let rules: Vec<&str> = packet_rules(one).into_iter().chain([ENCODING]).collect();
@@ -304,7 +305,7 @@ pub(super) fn objects(cx: &mut Ctx<'_>) {
         };
         let (state, bytes) = read(cx, id, stream);
         check_packet(cx, id, &state);
-        // Индекс потока поверх каталожного (Т40).
+        // The stream index over the catalog one (T40).
         let index = schemas::Layered::new(&catalog.index, Index::of(Some(&state)));
         schemas::check(cx, id, &state, bytes.as_deref(), &index);
         properties::check(cx, id, &state, bytes.as_deref(), &index);
@@ -318,7 +319,7 @@ pub(super) fn objects(cx: &mut Ctx<'_>) {
     }
 }
 
-/// Строки 46 и 47 по пакету каталога (таблица «Пакет каталога» брифа).
+/// Rows 46 and 47 by the catalog packet (the 'Catalog packet' table of the brief).
 pub(super) fn document(cx: &mut Ctx<'_>) {
     let one = cx.number == 1;
     let catalog = catalog(cx);
@@ -350,7 +351,7 @@ pub(super) fn document(cx: &mut Ctx<'_>) {
     info(cx, packet);
 }
 
-/// Целое по ISO 16684-1, 8.2.1.3: десятичные цифры с необязательным знаком.
+/// An integer per ISO 16684-1, 8.2.1.3: decimal digits with an optional sign.
 pub(crate) fn integer(text: &str) -> Option<i64> {
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -359,7 +360,7 @@ pub(crate) fn integer(text: &str) -> Option<i64> {
     text.strip_prefix('+').unwrap_or(text).parse().ok()
 }
 
-/// Строка 47 (Т35).
+/// Row 47 (T35).
 fn pdfaid(cx: &mut Ctx<'_>, id: Option<ObjId>, packet: Option<&Packet>) {
     let one = cx.number == 1;
     let (any_rule, part_rule, level_rule) = if one {
@@ -462,9 +463,8 @@ fn pdfaid(cx: &mut Ctx<'_>, id: Option<ObjId>, packet: Option<&Packet>) {
     }
 }
 
-/// Текстовая строка `/Info` для ISO 19005 (ISO 32000-1, 7.9.2.2): `FE FF` — UTF-16BE,
-/// иначе побайтно PDFDocEncoding; метка `EF BB BF` (UTF-8 — только ISO 32000-2) — тоже
-/// PDFDocEncoding.
+/// The `/Info` text string for ISO 19005 (ISO 32000-1, 7.9.2.2): `FE FF` — UTF-16BE, otherwise
+/// bytewise PDFDocEncoding; the mark `EF BB BF` (UTF-8 — only ISO 32000-2) — PDFDocEncoding too.
 fn info_text(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xFE, 0xFF]) {
         return ifpdf_info::text(bytes);
@@ -475,7 +475,8 @@ fn info_text(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// Ключи `/Info`, свойства XMP и правило ч.1 (ISO 19005-2, табл. 7; ч.1 — табл. 2 Cor.2).
+/// The `/Info` keys, the XMP properties and the part 1 rule (ISO 19005-2, Table 7; part 1 — Table 2
+/// of Cor.2).
 const INFO: [(&str, &str, &str, &str); 8] = [
     ("CreationDate", XMP, "CreateDate", "6.7.3-1"),
     ("Title", DC, "title", "6.7.3-2"),
@@ -487,9 +488,9 @@ const INFO: [(&str, &str, &str, &str); 8] = [
     ("ModDate", XMP, "ModifyDate", "6.7.3-8"),
 ];
 
-/// Значение свойства как текст по ключу `/Info`: `dc:title`, `dc:description` —
-/// x-default; `dc:creator` — ч.1 `rdf:Seq` ровно из одного элемента, ч.2/3 — первый
-/// элемент `rdf:Seq`.
+/// The value of a property as text by the `/Info` key: `dc:title`, `dc:description` — x-default;
+/// `dc:creator` — part 1: an `rdf:Seq` of exactly one element, parts 2/3: the first element of
+/// `rdf:Seq`.
 fn property_text<'p>(value: &'p Value, key: &str, one: bool) -> Result<&'p str, String> {
     match (key, value) {
         ("Title" | "Subject", Value::Alt(items)) => items
@@ -514,7 +515,7 @@ fn property_text<'p>(value: &'p Value, key: &str, one: bool) -> Result<&'p str, 
     }
 }
 
-/// Сравнение ключа `/Info` с пакетом; расхождение — текст.
+/// The comparison of an `/Info` key with the packet; a divergence — the text.
 fn compare(key: &str, value: &Got<'_>, packet: Option<&Packet>, one: bool) -> Result<(), String> {
     let Some(bytes) = value.string() else {
         return Err("/Info value is not a string".into());
@@ -536,7 +537,7 @@ fn compare(key: &str, value: &Got<'_>, packet: Option<&Packet>, one: bool) -> Re
         let date =
             Date::parse_xmp(xmp).map_err(|_| format!("XMP date '{xmp}' cannot be parsed"))?;
         if !one && pdf.zone.is_none() {
-            // ISO 32000-1, 7.9.4: без пояса — GMT.
+            // ISO 32000-1, 7.9.4: without a zone — GMT.
             pdf.zone = Some(0);
         }
         return if pdf.same(&date) {
@@ -552,7 +553,7 @@ fn compare(key: &str, value: &Got<'_>, packet: Option<&Packet>, one: bool) -> Re
     }
 }
 
-/// Строка 46 (Т34): ч.1 — нарушения 6.7.3; ч.2/3 — заметка на ключ.
+/// Row 46 (T34): part 1 — the violations of 6.7.3; parts 2/3 — a note on the key.
 fn info(cx: &mut Ctx<'_>, packet: Option<&Packet>) {
     let one = cx.number == 1;
     let Some(info) = cx.doc.info().cloned() else {
@@ -580,8 +581,8 @@ fn info(cx: &mut Ctx<'_>, packet: Option<&Packet>) {
     }
 }
 
-/// Заметка `pdfa.rdf_shape`: правильность пакета проверена и нарушений нет — одна на
-/// проверку.
+/// The note `pdfa.rdf_shape`: the correctness of the packet is checked and there are no violations
+/// — one per check.
 pub(super) fn shape_note(cx: &mut Ctx<'_>) {
     if cx.shape.checked && !cx.shape.violated {
         cx.out.note(

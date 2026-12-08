@@ -1,6 +1,6 @@
-//! Для тестов (feature `testing`): обвязка veraPDF ([`verapdf`], бриф S1-53, Р7) и
-//! игрушечный набор правил ([`toy`], П1а шаг 4) — их берут тесты `ifpdf-conform`,
-//! `ifpdf-pdfx` и `ifpdf-pdfa`.
+//! For tests (feature `testing`): the veraPDF wrapper ([`verapdf`], brief S1-53, R7) and the toy
+//! rule set ([`toy`], P1a step 4) — used by the tests of `ifpdf-conform`, `ifpdf-pdfx` and
+//! `ifpdf-pdfa`.
 #![allow(
     clippy::panic,
     clippy::expect_used,

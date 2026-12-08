@@ -1,5 +1,5 @@
-//! Страница как форма (Р6–Р10): бокс и матрица, содержимое, группа по решению
-//! вызывающего, данные страницы, впечатанные печатные аннотации.
+//! A page as a form XObject (R6–R10): the box and matrix, the content, the group by the caller's
+//! decision, the page data, the flattened printable annotations.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::write::content::{Operand, Ops};
@@ -17,12 +17,12 @@ use crate::document::Document;
 use crate::edit::{Batch, free_pdfe, largest_pdfe, number_object, rect_object};
 use crate::page::{BoxKind, Page, Rect};
 
-/// Изменённая копия вида: дописаны `/Type` и `/Subtype` (Р9).
+/// A modified copy of an appearance: `/Type` and `/Subtype` are added (R9).
 pub(crate) const SUBTYPE_ADDED: u8 = 1;
-/// Изменённая копия вида: снята `/Group` (Р9).
+/// A modified copy of an appearance: `/Group` is removed (R9).
 pub(crate) const GROUP_DROPPED: u8 = 2;
 
-/// Отказ формы на уровне источника (Р20): портфолио и XFA — как старый перенос.
+/// A form XObject refusal at the source level (R20): portfolio and XFA — as the old transfer.
 pub(crate) fn source_check(source: &Document) -> Result<(), Error> {
     let catalog = source.catalog();
     if catalog
@@ -43,7 +43,7 @@ pub(crate) fn source_check(source: &Document) -> Result<(), Error> {
     Ok(())
 }
 
-/// Словарь по ссылке или прямой; нет — `None`; не словарь — отказ.
+/// A dictionary by reference or direct; none — `None`; not a dictionary — a refusal.
 fn dict_at(source: &Document, object: Option<&Object>, what: &str) -> Result<Option<Dict>, Error> {
     match resolve(source, object)? {
         None => Ok(None),
@@ -52,7 +52,7 @@ fn dict_at(source: &Document, object: Option<&Object>, what: &str) -> Result<Opt
     }
 }
 
-/// `/Matrix` формы (Р6) по `/UserUnit` u, боксу и повороту r.
+/// The form XObject `/Matrix` (R6) by `/UserUnit` u, the box and the rotation r.
 fn page_matrix(u: f64, bbox: &Rect, rotate: u16) -> [f64; 6] {
     let (x0, y0, x1, y1) = (bbox.left, bbox.bottom, bbox.right, bbox.top);
     match rotate {
@@ -63,40 +63,41 @@ fn page_matrix(u: f64, bbox: &Rect, rotate: u16) -> [f64; 6] {
     }
 }
 
-/// Ресурсы страницы в форме (Р7).
+/// The page resources in the form XObject (R7).
 #[derive(Clone)]
 enum Resources {
-    /// Косвенный словарь: ссылка на копию.
+    /// An indirect dictionary: a reference to the copy.
     Ref(ObjId),
-    /// Прямой или унаследованный прямой: прямая копия.
+    /// Direct or inherited direct: a direct copy.
     Direct(Dict),
-    /// Нет: `<< >>`.
+    /// None: `<< >>`.
     Empty,
 }
 
-/// Данные формы (Р7).
+/// The form XObject data (R7).
 #[derive(Clone)]
 enum Content {
-    /// Сырой срез одного потока и его ключи кодека.
+    /// A raw slice of one stream and its codec keys.
     Raw {
         keys: Vec<(Name, Object)>,
         data: Slice,
     },
-    /// Склейка частей через LF (пустая — без `/Contents`).
+    /// A join of parts by LF (an empty one — no `/Contents`).
     Plain(Vec<u8>),
 }
 
-/// Группа формы (Р8).
+/// The form XObject group (R8).
 #[derive(Clone)]
 enum Group {
     None,
-    /// Прямой словарь в терминах источника.
+    /// A direct dictionary in source terms.
     Direct(Dict),
-    /// Косвенный `/Group` источника (`AsIs`).
+    /// An indirect `/Group` of the source (`AsIs`).
     Ref(ObjId),
 }
 
-/// Куда ссылается `/Ai`: копия вида через карту, изменённая копия вызова или реестра.
+/// What `/Ai` refers to: a copy of the appearance through the map, a modified copy of the call or
+/// of the registry.
 #[derive(Clone, Copy)]
 enum Target {
     Source(ObjId),
@@ -104,7 +105,7 @@ enum Target {
     Fixed(ObjId),
 }
 
-/// Впечатываемая аннотация.
+/// An annotation being flattened.
 struct Stamped {
     appearance: ObjId,
     edits: u8,
@@ -112,12 +113,12 @@ struct Stamped {
     oc: Option<Object>,
 }
 
-/// Чтение страницы для формы.
+/// Reading a page for the form XObject.
 struct PagePlan {
     bbox: Rect,
     matrix: Option<[f64; 6]>,
     resources: Resources,
-    /// Словарь ресурсов страницы (для ресурсов внешней формы).
+    /// The page resource dictionary (for the resources of an outer form XObject).
     resource_dict: Dict,
     content: Content,
     group: Group,
@@ -125,10 +126,10 @@ struct PagePlan {
     stamps: Vec<Stamped>,
 }
 
-/// Распаковка одного вызова `forms`: части `/Contents` всех страниц — один бюджет
-/// `file_bytes` цели; профили групп — один бюджет `file_bytes` источника (вход и выход
-/// чтений [`profile_header`]). Заголовок каждого профиля читается один раз на реестр:
-/// `known` — прочитанные прежними вызовами, `headers` — этим.
+/// The decompression of one `forms` call: the `/Contents` parts of all pages — one `file_bytes`
+/// budget of the target; the group profiles — one `file_bytes` budget of the source (the input and
+/// output of the [`profile_header`] reads). The header of each profile is read once per registry:
+/// `known` — read by earlier calls, `headers` — by this one.
 struct Decoding<'t> {
     content: Budget,
     profiles: Budget,
@@ -136,7 +137,7 @@ struct Decoding<'t> {
     headers: BTreeMap<ObjId, Vec<u8>>,
 }
 
-/// Причины не перенесённых аннотаций вызова.
+/// The reasons of the annotations not transferred by the call.
 
 #[derive(Default)]
 struct Dropped {
@@ -144,8 +145,8 @@ struct Dropped {
     page_intents: usize,
 }
 
-/// Формы страниц `pages` (Р6–Р10): места внешних форм — по порядку списка, затем на
-/// каждую новую страницу `/C`, изменённые копии видов и замыкание (Р3).
+/// The form XObjects of the pages `pages` (R6–R10): the places of the outer form XObjects — in list
+/// order, then for each new page `/C`, the modified copies of appearances and the closure (R3).
 pub(crate) fn plan(
     session: &mut Session<'_, '_>,
     batch: &Batch<'_>,
@@ -195,7 +196,7 @@ pub(crate) fn plan(
     Ok(forms)
 }
 
-/// Предупреждения вызова о не перенесённом.
+/// The call warnings about what was not transferred.
 fn finish_warnings(session: &mut Session<'_, '_>, dropped: &Dropped) {
     let report = &session.report;
     if !report.dropped.is_empty() {
@@ -228,7 +229,7 @@ fn finish_warnings(session: &mut Session<'_, '_>, dropped: &Dropped) {
     }
 }
 
-/// Прочитать страницу: бокс, матрица, ресурсы, содержимое, группа, данные, аннотации.
+/// Read a page: box, matrix, resources, content, group, data, annotations.
 fn read(
     session: &mut Session<'_, '_>,
     page: &Page<'_>,
@@ -309,7 +310,7 @@ fn read(
     ))
 }
 
-/// Содержимое (Р7): один поток — сырой срез; две и более частей — склейка через LF.
+/// The content (R7): one stream — a raw slice; two or more parts — a join by LF.
 fn content(source: &Document, page: &Page<'_>, budget: &mut Budget) -> Result<Content, Error> {
     let parts = page.contents()?.value;
     let streams: Vec<(&Stream, ObjId)> = parts
@@ -344,7 +345,7 @@ fn content(source: &Document, page: &Page<'_>, budget: &mut Budget) -> Result<Co
     Ok(Content::Plain(joined))
 }
 
-/// Группа формы (Р8) и `Form::isolated`.
+/// The form XObject group (R8) and `Form::isolated`.
 fn group(
     session: &mut Session<'_, '_>,
     page: &Page<'_>,
@@ -410,8 +411,8 @@ fn group(
     })
 }
 
-/// `/CS` изолированной группы (Р8): Lab, Pattern, Indexed, Separation, DeviceN и
-/// ICCBased яркость-цветность — `Unsupported` (табл. 147, §11.3.4).
+/// `/CS` of an isolated group (R8): Lab, Pattern, Indexed, Separation, DeviceN and
+/// luminance-chrominance ICCBased — `Unsupported` (Table 147, §11.3.4).
 fn group_space(
     source: &Document,
     space: &Object,
@@ -456,31 +457,31 @@ fn group_space(
     }
 }
 
-/// Наименьший предел быстрого чтения заголовка профиля группы: выход звеньев
-/// распаковки.
+/// The smallest limit of the fast read of a group profile header: the output of the decompression
+/// links.
 const HEAD: usize = 64 * 1024;
 
 #[cfg(test)]
 thread_local! {
-    /// Чтения потоков профилей групп (тест кеша заголовков в реестре).
+    /// The reads of group profile streams (a test of the header cache in the registry).
     pub(crate) static PROFILE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Первые 20 байтов распакованного профиля ICC (ICC.1, заголовок; Р8), один раз на
-/// профиль и реестр:
-/// - данные во внешнем файле — `Unsupported`, как у прочих потоков;
-/// - поток без фильтров — первые 20 сырых байтов;
-/// - иначе распаковка с пределом выхода звена не меньше [`HEAD`] и сырых байтов потока
-///   (цепочки `ASCII85Decode`/`ASCIIHexDecode` перед Flate укладываются); `Limit` при
-///   набранных 20 — успех;
-/// - не набралось (строка предиктора или звено цепочки больше предела) — распаковка
-///   целиком.
+/// The first 20 bytes of a decompressed ICC profile (ICC.1, header; R8), once per profile and
+/// registry:
+/// - data in an external file — `Unsupported`, as for other streams;
+/// - a stream without filters — the first 20 raw bytes;
+/// - otherwise decompression with a link output limit not less than [`HEAD`] and the raw bytes of
+///   the stream (chains `ASCII85Decode`/`ASCIIHexDecode` before Flate fit); `Limit` with 20
+///   collected — success;
+/// - not collected (a predictor row or a chain link larger than the limit) — decompression in full.
 ///
-/// Каждая распаковка списывает с бюджета профилей вызова (`file_bytes` источника) и
-/// вход — сырые байты потока, — и выход звеньев: поток, долго не дающий выхода, и
-/// потоки с общими байтами не обходят предел суммой профилей.
+/// Each decompression charges the profile budget of the call (the source's `file_bytes`) for both
+/// the input — the raw bytes of the stream — and the output of the links: a stream that gives
+/// output only after a long time, and streams with shared bytes do not get around the limit by the
+/// sum of the profiles.
 ///
-/// Не распаковывается или короче — `Malformed`.
+/// Does not decompress or is shorter — `Malformed`.
 fn profile_header(
     source: &Document,
     profile: Option<&Object>,
@@ -523,7 +524,7 @@ fn profile_header(
         let result = budget
             .decode(source, stream, |chunk| take(&mut header, chunk))
             .map(|_| ());
-        // Отказ по пределу — выход какого-то звена дошёл до `cap`: списывается весь.
+        // A refusal by the limit — the output of some link reached `cap`: all of it is charged.
         let spent = match &result {
             Err(error) if error.kind == ErrorKind::Limit => cap,
             _ => cap.saturating_sub(budget.left()),
@@ -555,7 +556,7 @@ fn profile_header(
     Ok(header)
 }
 
-/// Аннотации страницы (Р9): что впечатывается, что не переносится, что — отказ.
+/// The page annotations (R9): what is flattened, what is not transferred, what is a refusal.
 fn stamps(
     session: &mut Session<'_, '_>,
     page: &Page<'_>,
@@ -589,8 +590,8 @@ fn stamps(
                 ),
             )
         };
-        // Отбор — общая функция места (бриф S1-57, П2 шаг 1); `TrapNet` — отказ переноса
-        // своей проверкой, после вида и `Synth`, как прежде.
+        // The selection is a shared place function (brief S1-57, P2 step 1); `TrapNet` is a
+        // transfer refusal by its own check, after the appearance and `Synth`, as before.
         let placed = annotation.placement(source)?;
         match placed {
             Place::Own => {
@@ -618,7 +619,7 @@ fn stamps(
                 subtype_missing,
                 oc,
             } => (appearance, matrix, type_missing || subtype_missing, oc),
-            // Причина из `repair()` — с прежней приставкой отказа S1-33.
+            // The reason from `repair()` — with the former S1-33 refusal prefix.
             Place::Refuse(what) if annotation.repair() == Some(what) => {
                 return Err(refuse(&format!("gs repair ({what})")));
             }
@@ -650,7 +651,7 @@ fn stamps(
     Ok(stamps)
 }
 
-/// Изменённая копия вида (Р9): словарь источника с правкой.
+/// A modified copy of an appearance (R9): the source dictionary with an edit.
 fn edited_dict(dict: &Dict, edits: u8) -> Result<Dict, Error> {
     let mut pairs = Vec::with_capacity(dict.len() + 2);
     if edits & SUBTYPE_ADDED != 0 {
@@ -667,12 +668,12 @@ fn edited_dict(dict: &Dict, edits: u8) -> Result<Dict, Error> {
     Dict::from_pairs(pairs)
 }
 
-/// Подсловарь категории ресурсов в терминах источника.
+/// A resource category subdictionary in source terms.
 fn category(source: &Document, resources: &Dict, key: &[u8]) -> Result<Dict, Error> {
     Ok(dict_at(source, resources.get(key), "resource subdictionary")?.unwrap_or_default())
 }
 
-/// Имена `pdfeN` подряд от наибольшего занятого + 1 (Р9).
+/// The names `pdfeN` in a row from the greatest used + 1 (R9).
 fn names(taken: &BTreeSet<Name>, count: usize) -> Result<Vec<Name>, Error> {
     let largest = largest_pdfe(taken.iter());
     let mut out = Vec::with_capacity(count);
@@ -693,7 +694,7 @@ fn names(taken: &BTreeSet<Name>, count: usize) -> Result<Vec<Name>, Error> {
     Ok(out)
 }
 
-/// Места и обход одной страницы (Р3) и значения её объектов (Р6–Р10).
+/// The places and walk of one page (R3) and the values of its objects (R6–R10).
 fn place(
     session: &mut Session<'_, '_>,
     batch: &Batch<'_>,
@@ -706,7 +707,7 @@ fn place(
     } else {
         Some(session.reserve()?)
     };
-    // Изменённые копии видов: реестр, вызов или новое место.
+    // Modified copies of appearances: of the registry, of the call or a new place.
     let mut targets = Vec::with_capacity(plan.stamps.len());
     let mut fresh: BTreeMap<u32, (ObjId, u8)> = BTreeMap::new();
     for stamp in &plan.stamps {
@@ -733,9 +734,9 @@ fn place(
             session.report.appearance_groups_dropped += 1;
         }
     }
-    // Замыкание: ресурсы, ключи кодека, группа, данные страницы, виды, `/OC`. В замыкании
-    // ресурсов и впечатанных видов форма без своих `/Resources` — отказ (посадка Ц6
-    // S1-50, Т5).
+    // The closure: resources, codec keys, group, page data, appearances, `/OC`. In the closure of
+    // resources and flattened appearances a form XObject without its own `/Resources` is a refusal
+    // (part Ts6 of S1-50, T5).
     session.refuse_bare_forms = true;
     match &plan.resources {
         Resources::Ref(id) => session.walk(batch, vec![*id])?,
@@ -830,7 +831,7 @@ fn place(
         }
         Some(inner) => {
             let inner_id = session.id_of(inner)?;
-            // Ресурсы внешней формы: ресурсы страницы и свои имена `pdfeN`.
+            // The resources of an outer form XObject: the page resources and the own names `pdfeN`.
             let xobjects = category(source, &plan.resource_dict, b"XObject")?;
             let properties = category(source, &plan.resource_dict, b"Properties")?;
             let mut taken_x: BTreeSet<Name> = xobjects.iter().map(|(k, _)| k.clone()).collect();
@@ -946,14 +947,14 @@ fn place(
     Ok(())
 }
 
-/// Своя запись ресурсов внешней формы: копия объекта источника или номер цели.
+/// The own resource entry of an outer form XObject: a copy of the source object or a target number.
 #[derive(Clone)]
 enum Own {
     Source(ObjId),
     Fixed(ObjId),
 }
 
-/// Ресурсы внешней формы (Р9) в терминах источника.
+/// The resources of an outer form XObject (R9) in source terms.
 struct OuterPlan {
     resource_dict: Dict,
     xobjects: Dict,
@@ -1056,7 +1057,7 @@ fn group_pairs(
     Ok(())
 }
 
-/// Поток формы: ключи кодека и данные (Р7).
+/// The form XObject stream: codec keys and data (R7).
 fn stream_put(
     rw: &mut Rewriter<'_>,
     mut pairs: Vec<(Name, Object)>,

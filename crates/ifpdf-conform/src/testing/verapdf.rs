@@ -1,8 +1,10 @@
-//! Обвязка veraPDF для тестов (бриф S1-53, Р7; бриф S1-60, «Сверка с veraPDF», пп. 1–3, 6).
+//! veraPDF wrapper for tests (brief S1-53, R7; brief S1-60, 'Comparison with veraPDF', items 1–3,
+//! 6).
 //!
-//! veraPDF — внешняя программа сверки (решение 2026-12-03), в зависимости движка не входит.
-//! Сценарий — из `PDFE_VERAPDF`, Java даёт окружение. Сборка закреплена манифестом
-//! `verapdf-manifest.txt`; смена — только решением Ильи. Вердикт — только из XML отчёта.
+//! veraPDF is an external comparison program (decision 2026-12-03), not part of the engine's
+//! dependencies. The script is from `PDFE_VERAPDF`, Java comes from the environment. The build is
+//! pinned by the manifest `verapdf-manifest.txt`; a change — only by Ilya's decision. The verdict —
+//! only from the XML of the report.
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
@@ -12,14 +14,14 @@ use std::sync::OnceLock;
 
 use sha2::{Digest, Sha256};
 
-/// Переменная с абсолютным путём сценария veraPDF.
+/// Variable with the absolute path of the veraPDF script.
 pub const VAR: &str = "PDFE_VERAPDF";
-/// `1` — отсутствие veraPDF не пропуск, а паника (CI и полный прогон посадки).
+/// `1` — the absence of veraPDF is not a skip but a panic (CI and the full run of a landing).
 pub const REQUIRED_VAR: &str = "PDFE_VERAPDF_REQUIRED";
-/// Манифест закреплённой сборки: `version`, `archive`, хеши jar относительно папки сценария.
+/// Manifest of the pinned build: `version`, `archive`, jar hashes relative to the script's folder.
 pub const MANIFEST: &str = include_str!("verapdf-manifest.txt");
 
-/// Профиль проверки — значение `--flavour`.
+/// Validation profile — the value of `--flavour`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Flavour {
     A1b,
@@ -47,7 +49,8 @@ impl Flavour {
     }
 }
 
-/// Правило отчёта veraPDF: пункт, номер теста, статус. Порядок `<rule>` в отчёте не важен.
+/// A veraPDF report rule: clause, test number, status. The order of `<rule>` in the report does not
+/// matter.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct Rule {
     pub clause: String,
@@ -55,25 +58,25 @@ pub struct Rule {
     pub status: String,
 }
 
-/// Итог по файлу.
+/// Result per file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Outcome {
-    /// Файл разобран: `isCompliant` и правила отчёта (по умолчанию — только нарушенные).
+    /// File parsed: `isCompliant` and the report's rules (by default — only violated ones).
     Validated {
         compliant: bool,
         rules: BTreeSet<Rule>,
     },
-    /// `taskException type="PARSE"` — ошибка разбора.
+    /// `taskException type="PARSE"` — a parse error.
     ParseError,
-    /// `PARSE` в папке, где зашифрованы все файлы (`batchSummary@encrypted`).
+    /// `PARSE` in a folder where all files are encrypted (`batchSummary@encrypted`).
     Encrypted,
-    /// `taskException` другого типа — значение `type` (нет атрибута — пустая строка):
-    /// исключение veraPDF на одном файле не обрывает сверку папки.
+    /// `taskException` of another type — the value of `type` (no attribute — an empty string): a
+    /// veraPDF exception on one file does not abort the comparison of the folder.
     Exception(String),
 }
 
 impl Outcome {
-    /// Нарушено ли правило `clause`-`test` (`status="failed"`).
+    /// Whether rule `clause`-`test` is violated (`status="failed"`).
     pub fn failed(&self, clause: &str, test: &str) -> bool {
         match self {
             Outcome::Validated { rules, .. } => rules
@@ -84,16 +87,16 @@ impl Outcome {
     }
 }
 
-/// Итог вызова на папку.
+/// Result of a call on a folder.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Run {
-    /// Код выхода veraPDF: 0, 1, 7 или 8.
+    /// veraPDF exit code: 0, 1, 7 or 8.
     pub code: i32,
-    /// Итог по имени файла папки.
+    /// Result by the name of a folder file.
     pub files: BTreeMap<String, Outcome>,
 }
 
-/// Проверенный сценарий veraPDF.
+/// A checked veraPDF script.
 #[derive(Clone, Debug)]
 pub struct VeraPdf {
     script: PathBuf,
@@ -113,55 +116,56 @@ const ETXTBSY: i32 = 26;
 const BUSY_RETRIES: u32 = 20;
 
 impl VeraPdf {
-    /// Сценарий из окружения. Нет `PDFE_VERAPDF` — `None` и строка в stderr (тест
-    /// пропускается); при `PDFE_VERAPDF_REQUIRED=1` — паника. Сборка проверяется один раз на
-    /// процесс.
+    /// The script from the environment. No `PDFE_VERAPDF` — `None` and a line on stderr (the test
+    /// is skipped); with `PDFE_VERAPDF_REQUIRED=1` — a panic. The build is checked once per
+    /// process.
     pub fn find() -> Option<VeraPdf> {
         VeraPdf::locate(std::env::var_os(VAR), std::env::var_os(REQUIRED_VAR))
     }
 
-    /// [`VeraPdf::find`] по значениям переменных `PDFE_VERAPDF` и `PDFE_VERAPDF_REQUIRED`.
+    /// [`VeraPdf::find`] by the values of the variables `PDFE_VERAPDF` and `PDFE_VERAPDF_REQUIRED`.
     pub fn locate(script: Option<OsString>, required: Option<OsString>) -> Option<VeraPdf> {
         let required = required.is_some_and(|value| value == "1");
         let Some(script) = script.filter(|script| !script.is_empty()) else {
             if required {
-                panic!("veraPDF: {REQUIRED_VAR}=1, а {VAR} не задана");
+                panic!("veraPDF: {REQUIRED_VAR}=1, but {VAR} is not set");
             }
-            eprintln!("veraPDF: {VAR} не задана — сверка пропущена");
+            eprintln!("veraPDF: {VAR} is not set — comparison skipped");
             return None;
         };
         let script = PathBuf::from(script);
         assert!(
             script.is_absolute(),
-            "veraPDF: {VAR} — не абсолютный путь: {}",
+            "veraPDF: {VAR} is not an absolute path: {}",
             script.display()
         );
         VERIFIED.get_or_init(|| verify(&script));
         Some(VeraPdf { script })
     }
 
-    /// Проверить папку `dir` профилем `flavour`: один вызов `--format xml -r <dir>`.
+    /// Check folder `dir` with profile `flavour`: one call `--format xml -r <dir>`.
     ///
-    /// В папке — только файлы `*.pdf` с именами без пробелов и `%^&|<>"`; зашифрованные —
-    /// своей папкой. Код выхода не 0, 1, 7, 8 — паника. Печатает `veraPDF: сверено <n> файлов`.
+    /// The folder holds only `*.pdf` files with names without spaces and `%^&|<>"`; encrypted ones
+    /// — in a folder of their own. An exit code other than 0, 1, 7, 8 — a panic. Prints `veraPDF:
+    /// compared <n> files`.
     pub fn validate(&self, dir: &Path, flavour: Flavour) -> Run {
         let names = inputs(dir);
         let output = self
             .spawn(dir, flavour)
-            .unwrap_or_else(|e| panic!("veraPDF: не запускается {}: {e}", self.script.display()));
+            .unwrap_or_else(|e| panic!("veraPDF: cannot start {}: {e}", self.script.display()));
         let stderr = String::from_utf8_lossy(&output.stderr);
         let Some(code) = output.status.code() else {
-            panic!("veraPDF: прерван сигналом; stderr: {stderr}");
+            panic!("veraPDF: interrupted by a signal; stderr: {stderr}");
         };
         assert!(
             matches!(code, 0 | 1 | 7 | 8),
-            "veraPDF: код выхода {code} на {}; stderr: {stderr}",
+            "veraPDF: exit code {code} on {}; stderr: {stderr}",
             dir.display()
         );
         let xml = String::from_utf8(output.stdout)
-            .unwrap_or_else(|e| panic!("veraPDF: отчёт не UTF-8: {e}"));
+            .unwrap_or_else(|e| panic!("veraPDF: the report is not UTF-8: {e}"));
         let files = report(&xml, &names);
-        println!("veraPDF: сверено {} файлов", files.len());
+        println!("veraPDF: compared {} files", files.len());
         Run { code, files }
     }
 
@@ -187,16 +191,16 @@ impl VeraPdf {
     }
 }
 
-/// Имена файлов папки сверки: только `*.pdf` (`-r` берёт только их), без вложенных папок,
-/// пробелов и `%^&|<>"` (на Windows сценарий — `.bat`).
+/// Names of the files of the comparison folder: only `*.pdf` (`-r` takes only those), no
+/// subfolders, spaces or `%^&|<>"` (on Windows the script is a `.bat`).
 fn inputs(dir: &Path) -> Vec<String> {
     let entries =
-        fs::read_dir(dir).unwrap_or_else(|e| panic!("veraPDF: папка {}: {e}", dir.display()));
+        fs::read_dir(dir).unwrap_or_else(|e| panic!("veraPDF: folder {}: {e}", dir.display()));
     let mut names = Vec::new();
     for entry in entries {
-        let entry = entry.unwrap_or_else(|e| panic!("veraPDF: папка {}: {e}", dir.display()));
+        let entry = entry.unwrap_or_else(|e| panic!("veraPDF: folder {}: {e}", dir.display()));
         let name = entry.file_name().into_string().unwrap_or_else(|name| {
-            panic!("veraPDF: имя не UTF-8: {name:?}");
+            panic!("veraPDF: the name is not UTF-8: {name:?}");
         });
         let is_file = entry
             .file_type()
@@ -206,32 +210,32 @@ fn inputs(dir: &Path) -> Vec<String> {
             is_file
                 && name.ends_with(".pdf")
                 && !name.contains([' ', '%', '^', '&', '|', '<', '>', '"']),
-            "veraPDF: в папке сверки — только файлы *.pdf без пробелов и %^&|<>\": {name:?}"
+            "veraPDF: the comparison folder takes only *.pdf files without spaces and %^&|<>\": {name:?}"
         );
         names.push(name);
     }
     assert!(
         !names.is_empty(),
-        "veraPDF: в папке {} нет PDF",
+        "veraPDF: no PDF in folder {}",
         dir.display()
     );
     names.sort();
     names
 }
 
-/// Разобрать XML отчёта veraPDF о папке с файлами `names`.
+/// Parse the veraPDF XML report on a folder with the files `names`.
 ///
-/// `<job>` сопоставляется файлу по имени; входной файл без своего `<job>`, `<job>` чужого
-/// файла — паника; исключение не `PARSE` — [`Outcome::Exception`]. Все файлы с `PARSE` и
-/// `batchSummary@encrypted`, равным числу файлов, — `Encrypted`; иное число зашифрованных
-/// — паника (своей папкой).
+/// `<job>` is matched to a file by name; an input file without its own `<job>`, a `<job>` of a
+/// foreign file — a panic; an exception other than `PARSE` — [`Outcome::Exception`]. All files with
+/// `PARSE` and `batchSummary@encrypted` equal to the number of files — `Encrypted`; any other
+/// number of encrypted ones — a panic (a folder of their own).
 pub fn report(xml: &str, names: &[String]) -> BTreeMap<String, Outcome> {
-    let document =
-        roxmltree::Document::parse(xml).unwrap_or_else(|e| panic!("veraPDF: отчёт не XML: {e}"));
+    let document = roxmltree::Document::parse(xml)
+        .unwrap_or_else(|e| panic!("veraPDF: the report is not XML: {e}"));
     let root = document.root_element();
     assert!(
         root.has_tag_name("report"),
-        "veraPDF: корень отчёта — {:?}",
+        "veraPDF: the root of the report is {:?}",
         root.tag_name().name()
     );
     let mut files = BTreeMap::new();
@@ -242,17 +246,17 @@ pub fn report(xml: &str, names: &[String]) -> BTreeMap<String, Outcome> {
         let path = child(job, "item")
             .and_then(|item| child(item, "name"))
             .and_then(|name| name.text())
-            .unwrap_or_else(|| panic!("veraPDF: <job> без имени файла"));
+            .unwrap_or_else(|| panic!("veraPDF: <job> without a file name"));
         let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
         assert!(
             names.contains(&name),
-            "veraPDF: <job> чужого файла {path:?}"
+            "veraPDF: <job> of a foreign file {path:?}"
         );
         let outcome = if let Some(validation) = child(job, "validationReport") {
             let compliant = match validation.attribute("isCompliant") {
                 Some("true") => true,
                 Some("false") => false,
-                other => panic!("veraPDF: isCompliant = {other:?} у {name}"),
+                other => panic!("veraPDF: isCompliant = {other:?} for {name}"),
             };
             let rules = validation
                 .descendants()
@@ -260,7 +264,7 @@ pub fn report(xml: &str, names: &[String]) -> BTreeMap<String, Outcome> {
                 .map(|rule| {
                     let attribute = |key: &str| {
                         rule.attribute(key)
-                            .unwrap_or_else(|| panic!("veraPDF: <rule> без {key} у {name}"))
+                            .unwrap_or_else(|| panic!("veraPDF: <rule> without {key} for {name}"))
                             .to_owned()
                     };
                     Rule {
@@ -277,15 +281,18 @@ pub fn report(xml: &str, names: &[String]) -> BTreeMap<String, Outcome> {
                 other => Outcome::Exception(other.unwrap_or_default().to_owned()),
             }
         } else {
-            panic!("veraPDF: <job> {name} без validationReport и taskException");
+            panic!("veraPDF: <job> {name} without validationReport and taskException");
         };
         assert!(
             files.insert(name.clone(), outcome).is_none(),
-            "veraPDF: два <job> файла {name}"
+            "veraPDF: two <job> of the file {name}"
         );
     }
     for name in names {
-        assert!(files.contains_key(name), "veraPDF: нет <job> файла {name}");
+        assert!(
+            files.contains_key(name),
+            "veraPDF: no <job> of the file {name}"
+        );
     }
     let encrypted: usize = child(root, "batchSummary")
         .and_then(|summary| summary.attribute("encrypted"))
@@ -294,14 +301,14 @@ pub fn report(xml: &str, names: &[String]) -> BTreeMap<String, Outcome> {
                 .parse()
                 .unwrap_or_else(|e| panic!("veraPDF: encrypted = {count:?}: {e}"))
         })
-        .unwrap_or_else(|| panic!("veraPDF: нет batchSummary@encrypted"));
+        .unwrap_or_else(|| panic!("veraPDF: no batchSummary@encrypted"));
     if encrypted > 0 {
         assert!(
             encrypted == names.len()
                 && files
                     .values()
                     .all(|outcome| *outcome == Outcome::ParseError),
-            "veraPDF: зашифровано {encrypted} из {} файлов — зашифрованные кладутся своей папкой",
+            "veraPDF: {encrypted} of {} files are encrypted — encrypted ones go into a folder of their own",
             names.len()
         );
         for outcome in files.values_mut() {
@@ -318,17 +325,17 @@ fn child<'a, 'input>(
     node.children().find(|child| child.has_tag_name(name))
 }
 
-/// Проверка сборки: первая строка `--version` и хеши jar из манифеста.
+/// Check of the build: the first line of `--version` and the jar hashes from the manifest.
 fn verify(script: &Path) {
     let output = Command::new(script)
         .arg("--version")
         .output()
-        .unwrap_or_else(|e| panic!("veraPDF: не запускается {}: {e}", script.display()));
+        .unwrap_or_else(|e| panic!("veraPDF: cannot start {}: {e}", script.display()));
     let stdout = String::from_utf8_lossy(&output.stdout);
     let first = stdout.lines().next().unwrap_or("").trim_end_matches('\r');
     assert!(
         first.starts_with("veraPDF "),
-        "veraPDF: нет Java — первая строка `--version`: {first:?}; stderr: {}",
+        "veraPDF: no Java — the first line of `--version`: {first:?}; stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
     let mut version = None;
@@ -342,18 +349,18 @@ fn verify(script: &Path) {
             Some(("version", value)) => version = Some(value),
             Some(("archive", _)) => {}
             Some((jar, hash)) if jar.ends_with(".jar") => jars.push((jar, hash)),
-            _ => panic!("veraPDF: строка манифеста {line:?}"),
+            _ => panic!("veraPDF: manifest line {line:?}"),
         }
     }
-    let version = version.unwrap_or_else(|| panic!("veraPDF: в манифесте нет version"));
+    let version = version.unwrap_or_else(|| panic!("veraPDF: no version in the manifest"));
     assert!(
         first == format!("veraPDF {version}"),
-        "veraPDF не той сборки; смена — решением Ильи: `--version` даёт {first:?}, манифест — {version}"
+        "veraPDF is not of that build; changing it is a decision of Ilya: `--version` gives {first:?}, the manifest {version}"
     );
-    assert!(!jars.is_empty(), "veraPDF: в манифесте нет jar");
+    assert!(!jars.is_empty(), "veraPDF: no jar in the manifest");
     let dir = script
         .parent()
-        .unwrap_or_else(|| panic!("veraPDF: у {} нет папки", script.display()));
+        .unwrap_or_else(|| panic!("veraPDF: {} has no folder", script.display()));
     for (jar, hash) in jars {
         let path = jar
             .split('/')
@@ -365,7 +372,7 @@ fn verify(script: &Path) {
             .collect();
         assert!(
             actual == hash,
-            "veraPDF не той сборки; смена — решением Ильи: SHA-256 {jar} = {actual}, манифест — {hash}"
+            "veraPDF is not of that build; changing it is a decision of Ilya: SHA-256 {jar} = {actual}, the manifest {hash}"
         );
     }
 }

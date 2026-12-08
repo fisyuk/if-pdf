@@ -1,15 +1,14 @@
-//! Профили движка и связи умолчания (бриф Р7, Р13).
+//! The engine profiles and the default links (brief R7, R13).
 //!
-//! Четыре профиля — байтами: `gray` (DeviceGray и ICCBased, равный ему, — только K,
-//! §4.4), `rgb` (DeviceRGB), `cmyk` (DeviceCMYK и исходный профиль связи §2.4), `output`
-//! (выход). Тождество — побайтно равные профили (§4.1).
+//! Four profiles as bytes: `gray` (DeviceGray and ICCBased equal to it — only K, §4.4), `rgb`
+//! (DeviceRGB), `cmyk` (DeviceCMYK and the source profile of the link §2.4), `output` (the output).
+//! Identity — byte-for-byte equal profiles (§4.1).
 //!
-//! Связи умолчания (`rgb`, `cmyk`, Lab, `gray` → `output` по намерению; `gray` — только
-//! для эквивалента серого запасного при намерении не Relative, промежуточное ревью диффа
-//! S1-15, п. 3) неизменяемы и строятся
-//! раз на набор профилей (`OnceLock`) с `ifpdf_icc::Limits::default()`, а не с пределами
-//! страницы: итог не зависит от того, какой поток построил связь первым. В счёт работы и
-//! памяти страницы они не входят.
+//! The default links (`rgb`, `cmyk`, Lab, `gray` → `output` by intent; `gray` — only for the
+//! equivalent of a gray alternate with an intent other than Relative, interim diff review of S1-15,
+//! item 3) are immutable and built once per profile set (`OnceLock`) with
+//! `ifpdf_icc::Limits::default()`, not with the limits of the page: the result does not depend on
+//! which thread built the link first. They do not enter the work and memory count of the page.
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ifpdf_icc::BpcMode;
@@ -19,7 +18,7 @@ use ifpdf_icc::{Model, Options as IccOptions, Precalc, Profile, Transform};
 use crate::Intent;
 use crate::keep::KeepCmyk;
 
-/// Встроенные профили (`crates/ifpdf-color/profiles/`, README — источник и суммы).
+/// The built-in profiles (`crates/ifpdf-color/profiles/`, README — the source and sums).
 const GRAY: &[u8] = include_bytes!("../profiles/sGrey-v4.icc");
 const RGB: &[u8] = include_bytes!("../profiles/sRGB.icc");
 const CMYK: &[u8] = include_bytes!("../profiles/ISOcoated_v2_bas.ICC");
@@ -30,7 +29,7 @@ pub fn builtin_cmyk_profile() -> &'static [u8] {
     CMYK
 }
 
-/// Вид связи умолчания.
+/// The kind of a default link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum LinkKind {
     Rgb,
@@ -39,11 +38,11 @@ pub(crate) enum LinkKind {
     Gray,
 }
 
-/// Итог сборки связи: связь или текст ошибки фасада (без строк файла).
+/// The result of building a link: the link or the text of a facade error (without file strings).
 type Built = Result<Arc<Transform>, &'static str>;
 
-/// Байты профиля: встроенные — из образа программы без копии в куче (ISOcoated — около
-/// 1 МБ), прочие — общие `Arc`.
+/// The profile bytes: built-in ones — from the program image without a copy on the heap (ISOcoated
+/// — about 1 MB), others — shared `Arc`s.
 #[derive(Clone)]
 enum Bytes {
     Static(&'static [u8]),
@@ -118,16 +117,17 @@ fn intent_index(intent: Intent) -> usize {
     }
 }
 
-/// Видов связи умолчания ([`LinkKind`]).
+/// The kinds of default link ([`LinkKind`]).
 const LINK_KINDS: usize = 4;
 
-/// Пар профилей набора для целей групп: источник (5) × приёмник (4).
+/// The pairs of profiles of the set for group targets: source (5) × destination (4).
 const GROUP_PAIRS: usize = 20;
 
-/// Индекс кешей связей `Profiles` (`links`, `group_links`) — одна функция на оба
-/// (бриф S1-54 Ч1а): `code` — вид связи умолчания или пара профилей набора из `codes`,
-/// затем намерение, компенсация чёрной точки и режим чёрного. Режим — старшее измерение:
-/// при `Off` индексы прежние. Код вне `codes` — `None`.
+/// The index of the `Profiles` link caches (`links`, `group_links`) — one function for both (brief
+/// S1-54 Ch1a): `code` — the kind of the default link or the pair of profiles of the set from
+/// `codes`, then the intent, the black point compensation and the black mode. The mode is the most
+/// significant dimension: with `Off` the indices are the earlier ones. A code outside `codes` —
+/// `None`.
 pub(crate) fn cache_index(
     code: usize,
     codes: usize,
@@ -148,9 +148,9 @@ pub(crate) fn bpc_index(bpc: BpcMode) -> usize {
     }
 }
 
-/// Параметры связи gs (§4.1): намерение, BPC, `HIGHRESPRECALC`. Компенсация чёрной точки —
-/// опция `bpc` перевода (бриф S1-50, посадка 1; ISO 32000-2 §8.6.5.9: без ключа
-/// `/UseBlackPtComp` выбор за обработчиком).
+/// The parameters of the gs link (§4.1): the intent, BPC, `HIGHRESPRECALC`. The black point
+/// compensation is the `bpc` option of the conversion (brief S1-50, part 1; ISO 32000-2 §8.6.5.9:
+/// without the key `/UseBlackPtComp` the choice is up to the processor).
 pub(crate) fn icc_options(intent: Intent, bpc: bool) -> IccOptions {
     IccOptions {
         intent: match intent {
@@ -367,7 +367,7 @@ impl Profiles {
             .get_or_init(|| {
                 let profile = Profile::from_bytes(&self.output, &ifpdf_icc::Limits::default())
                     .map_err(|_| "output profile is unreadable")?;
-                // Устройство CMYK (пластины), RGB или серого (бриф S1-71, Р1).
+                // A CMYK device (plates), RGB or gray (brief S1-71, R1).
                 if !matches!(
                     profile.color_space(),
                     ifpdf_icc::ColorSpace::Cmyk
@@ -481,14 +481,14 @@ impl Profiles {
     }
 }
 
-/// Профиль набора для целей групп (бриф S1-20, Р9).
+/// The profile of the set for group targets (brief S1-20, R9).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Own {
     Gray,
     Rgb,
     Cmyk,
     Output,
-    /// Встроенный Lab D50 (только источник).
+    /// The built-in Lab D50 (a source only).
     Lab,
 }
 
@@ -514,7 +514,7 @@ impl Own {
 }
 
 impl Profiles {
-    /// Байты профиля набора; у Lab — `None`.
+    /// The bytes of a profile of the set; for Lab — `None`.
     pub(crate) fn own_bytes(&self, own: Own) -> Option<&[u8]> {
         match own {
             Own::Gray => Some(&self.gray),
@@ -525,7 +525,7 @@ impl Profiles {
         }
     }
 
-    /// Разобранный профиль набора (бриф S1-20, Р9).
+    /// The parsed profile of the set (brief S1-20, R9).
     pub(crate) fn own_profile(&self, own: Own) -> Result<Profile, &'static str> {
         let index = match own {
             Own::Gray => 0,
@@ -545,9 +545,9 @@ impl Profiles {
         .clone()
     }
 
-    /// Связь между профилями набора `src` → `dst` с намерением, компенсацией `bpc` (16 бит,
-    /// HIGHRES) и режимом чёрного `keep` (S1-54 Ч1а; у пары не CMYK → CMYK — `Off`):
-    /// константа набора, вне счёта страницы (бриф S1-20, Р9).
+    /// The link between the profiles of the set `src` → `dst` with the intent, the compensation
+    /// `bpc` (16 bits, HIGHRES) and the black mode `keep` (S1-54 Ch1a; for a non-CMYK → CMYK pair —
+    /// `Off`): a constant of the set, outside the page count (brief S1-20, R9).
     pub(crate) fn group_link(
         &self,
         src: Own,
@@ -602,9 +602,9 @@ mod tests {
     use crate::Intent;
     use crate::keep::KeepCmyk;
 
-    /// Функция индекса кешей `Profiles` (бриф S1-54 Ч1а): все сочетания вида или пары,
-    /// намерения, BPC и режима дают разные индексы в пределах массивов; при `Off` — прежние
-    /// индексы `((code·4 + намерение)·2 + bpc)`.
+    /// The index function of the `Profiles` caches (brief S1-54 Ch1a): all combinations of the kind
+    /// or pair, the intent, BPC and the mode give different indices within the arrays; with `Off` —
+    /// the earlier indices `((code·4 + intent)·2 + bpc)`.
     #[test]
     fn cache_index_is_injective() {
         let intents = [
@@ -623,7 +623,7 @@ mod tests {
                         for keep in keeps {
                             let index = cache_index(code, codes, intent, bpc, keep).unwrap();
                             assert!(index < len, "{codes}: {index}");
-                            assert!(!seen[index], "{codes}: {index} дважды");
+                            assert!(!seen[index], "{codes}: {index} twice");
                             seen[index] = true;
                             if keep == KeepCmyk::Off {
                                 assert_eq!(index, (code * 4 + i) * 3 + bpc_index(bpc));
@@ -640,7 +640,7 @@ mod tests {
         }
     }
 
-    /// Встроенные байты — те файлы, суммы которых записаны в `profiles/README` (Р13).
+    /// The built-in bytes are the files whose sums are written in `profiles/README` (R13).
     #[test]
     fn profiles_match_readme() {
         let readme = include_str!("../profiles/README");
@@ -652,14 +652,14 @@ mod tests {
             let line = readme
                 .lines()
                 .find(|line| line.split_whitespace().nth(1) == Some(name))
-                .unwrap_or_else(|| panic!("{name} нет в README"));
-            let expected = line.split_whitespace().nth(4).expect("сумма");
+                .unwrap_or_else(|| panic!("{name} is not in README"));
+            let expected = line.split_whitespace().nth(4).expect("sum");
             let size: usize = line
                 .split_whitespace()
                 .nth(3)
-                .expect("байт")
+                .expect("byte")
                 .parse()
-                .expect("число");
+                .expect("number");
             let digest: String = Sha256::digest(bytes)
                 .iter()
                 .map(|b| format!("{b:02x}"))

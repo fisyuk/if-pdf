@@ -1,5 +1,5 @@
-//! Общее для тестов `ifpdf-info`: сборка PDF на `ifpdf_cos::testing::Builder`, прогон
-//! `info`, выборки из данных.
+//! Common to the `ifpdf-info` tests: building a PDF on `ifpdf_cos::testing::Builder`, running
+//! `info`, selections from the data.
 #![allow(dead_code)]
 
 pub mod schema;
@@ -10,7 +10,7 @@ use ifpdf_cos::testing::{Builder, Row};
 use ifpdf_info::{BoxName, Data, InkData, InkKind, Limits, Pages, Report, ValueKind, info};
 use ifpdf_model::{Bytes, Document};
 
-/// Поток: словарь `dict` и данные.
+/// Stream: the dictionary `dict` and the data.
 pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut out = format!("<<{dict} /Length {}>>\nstream\n", data.len()).into_bytes();
     out.extend_from_slice(data);
@@ -18,14 +18,14 @@ pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Separation с функцией типа 2 в DeviceCMYK.
+/// Separation with a type 2 function in DeviceCMYK.
 pub fn sep(name: &str) -> String {
     format!(
         "[/Separation /{name} /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1>>]"
     )
 }
 
-/// Форма `/BBox [0 0 100 100]` с ресурсами `resources` (без ключа, если пусто).
+/// Form `/BBox [0 0 100 100]` with resources `resources` (no key if empty).
 pub fn form(body: &[u8], resources: &str, extra: &str) -> Vec<u8> {
     let resources = if resources.is_empty() {
         String::new()
@@ -38,7 +38,7 @@ pub fn form(body: &[u8], resources: &str, extra: &str) -> Vec<u8> {
     )
 }
 
-/// Страница: содержимое, ресурсы и прочие ключи словаря страницы.
+/// Page: content, resources and the other keys of the page dictionary.
 #[derive(Clone, Default)]
 pub struct Page {
     pub content: Vec<u8>,
@@ -61,8 +61,8 @@ impl Page {
     }
 }
 
-/// Документ: каталог 1, узел 2, страницы с 3 по две записи (словарь, содержимое),
-/// прочие объекты с 100.
+/// Document: catalog 1, node 2, pages from 3 with two entries each (dictionary, content), the other
+/// objects from 100.
 #[derive(Clone)]
 pub struct Doc {
     pub header: String,
@@ -114,12 +114,12 @@ impl Doc {
         self
     }
 
-    /// Номер словаря страницы `index` (с 0).
+    /// Number of the page dictionary `index` (from 0).
     pub fn page_object(index: usize) -> u32 {
         3 + 2 * index as u32
     }
 
-    /// Тела объектов по номерам.
+    /// Object bodies by number.
     pub fn bodies(&self) -> BTreeMap<u32, Vec<u8>> {
         let mut bodies = BTreeMap::new();
         let kids: Vec<String> = (0..self.pages.len())
@@ -163,7 +163,7 @@ impl Doc {
         bodies
     }
 
-    /// Классическая таблица xref.
+    /// Classic xref table.
     pub fn bytes(&self) -> Vec<u8> {
         let mut builder = Builder::new(&self.header);
         let mut rows = vec![(0, Row::Free(65535))];
@@ -183,7 +183,7 @@ impl Doc {
         builder.0
     }
 
-    /// Поток xref вместо таблицы; трейлер — словарь потока.
+    /// An xref stream instead of a table; the trailer is the stream dictionary.
     pub fn stream_bytes(&self) -> Vec<u8> {
         let mut builder = Builder::new(&self.header);
         let mut rows = vec![(0, Row::Free(65535))];
@@ -209,8 +209,8 @@ impl Doc {
     }
 }
 
-/// Заголовок профиля ICC (ICC.1:2022 §7.2): версия (байты 8–9), класс, пространство, PCS,
-/// `acsp`, байты 84–99.
+/// ICC profile header (ICC.1:2022 §7.2): version (bytes 8–9), class, space, PCS, `acsp`, bytes
+/// 84–99.
 pub struct Icc {
     pub version: [u8; 2],
     pub class: [u8; 4],
@@ -220,7 +220,7 @@ pub struct Icc {
 }
 
 impl Icc {
-    /// Профиль v4.4 `prtr`/`CMYK`/`Lab` с ненулевыми байтами 84–99.
+    /// Profile v4.4 `prtr`/`CMYK`/`Lab` with nonzero bytes 84–99.
     pub fn v4() -> Icc {
         Icc {
             version: [4, 0x40],
@@ -231,7 +231,7 @@ impl Icc {
         }
     }
 
-    /// Профиль v2.1 `mntr`/`RGB`/`XYZ`, байты 84–99 — нули.
+    /// Profile v2.1 `mntr`/`RGB`/`XYZ`, bytes 84–99 are zeros.
     pub fn v2() -> Icc {
         Icc {
             version: [2, 0x10],
@@ -242,8 +242,8 @@ impl Icc {
         }
     }
 
-    /// Байты профиля: заголовок, таблица тегов по порядку, данные тегов подряд; поле
-    /// размера (байты 0–3) — длина.
+    /// Profile bytes: header, tag table in order, tag data one after another; the size field (bytes
+    /// 0–3) is the length.
     pub fn bytes(&self, tags: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
         let mut out = vec![0u8; 128];
         out[8..10].copy_from_slice(&self.version);
@@ -269,7 +269,7 @@ impl Icc {
     }
 }
 
-/// Тег `textDescriptionType` (ICC.1:2001-04, табл. 68): ASCII с нулём, пустые Unicode и
+/// Tag `textDescriptionType` (ICC.1:2001-04, Table 68): ASCII with a zero, empty Unicode and
 /// ScriptCode.
 pub fn desc_tag(text: &[u8]) -> Vec<u8> {
     let mut out = b"desc\0\0\0\0".to_vec();
@@ -282,8 +282,8 @@ pub fn desc_tag(text: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Тег `multiLocalizedUnicodeType` (ICC.1:2022 §10.15): записи `(язык, страна, текст)`,
-/// строки UTF-16BE подряд после записей.
+/// Tag `multiLocalizedUnicodeType` (ICC.1:2022 §10.15): entries `(language, country, text)`,
+/// UTF-16BE strings one after another after the entries.
 pub fn mluc_tag(records: &[(&[u8; 2], &[u8; 2], &str)]) -> Vec<u8> {
     let mut out = b"mluc\0\0\0\0".to_vec();
     out.extend_from_slice(&(records.len() as u32).to_be_bytes());
@@ -303,15 +303,15 @@ pub fn mluc_tag(records: &[(&[u8; 2], &[u8; 2], &str)]) -> Vec<u8> {
     out
 }
 
-/// XMP `rich()`: `pdfxid:GTS_PDFXVersion` элементом, `pdf:Trapped` атрибутом.
+/// XMP `rich()`: `pdfxid:GTS_PDFXVersion` as an element, `pdf:Trapped` as an attribute.
 pub const RICH_XMP: &str = r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:pdfxid="http://www.npes.org/pdfx/ns/id/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/" pdf:Trapped="False"><pdfxid:GTS_PDFXVersion>PDF/X-4</pdfxid:GTS_PDFXVersion></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>"#;
 
-/// Профиль output intent `rich()`: ICC v4.4 `prtr`/`CMYK`/`Lab`, `mluc` с одной записью.
+/// Output intent profile `rich()`: ICC v4.4 `prtr`/`CMYK`/`Lab`, `mluc` with one entry.
 pub fn rich_profile() -> Vec<u8> {
     Icc::v4().bytes(&[(b"desc", mluc_tag(&[(b"en", b"US", "PDF-E CMYK v4")]))])
 }
 
-/// Синтетика со всеми разделами `data`.
+/// Synthetic data with all `data` sections.
 pub fn rich() -> Vec<u8> {
     let spot = sep("Spot");
     let resources = format!(
@@ -349,9 +349,9 @@ pub fn rich() -> Vec<u8> {
     .bytes()
 }
 
-/// A2 брифа S1-38: у стр. 2 из 3 — RGB-заливка, затем форма `/Fm` с битым потоком Flate;
-/// у стр. 1 и 3 RGB нет. Форма распаковывается во время исполнения, после заливки: битая
-/// часть `/Contents` уронила бы страницу ещё до первого оператора (ревью диффа, Ж1).
+/// A2 of brief S1-38: page 2 of 3 has an RGB fill, then a form `/Fm` with a broken Flate stream;
+/// pages 1 and 3 have no RGB. The form is decompressed at run time, after the fill: a broken part
+/// of `/Contents` would have dropped the page before the first operator (diff review, Zh1).
 pub fn broken_second_page() -> Vec<u8> {
     let mut pages = vec![Page::new(b"0 0 10 10 re f", "<<>>"); 3];
     pages[1] = Page::new(
@@ -369,16 +369,16 @@ pub fn broken_second_page() -> Vec<u8> {
         .bytes()
 }
 
-/// `/Title` файла [`raw_strings`]: `a`, ESC, `b`, DEL, `c`, CSI U+009B, `d`, U+202E, `e`,
-/// U+2028, `f` (A4 брифа S1-38).
+/// `/Title` of the file [`raw_strings`]: `a`, ESC, `b`, DEL, `c`, CSI U+009B, `d`, U+202E, `e`,
+/// U+2028, `f` (A4 of brief S1-38).
 pub const RAW_TITLE: &str = "a\u{1b}b\u{7f}c\u{9b}d\u{202e}e\u{2028}f";
 
-/// Имя плашки файла [`raw_strings`]: `/A#c2#9bB`.
+/// Spot ink name of the file [`raw_strings`]: `/A#c2#9bB`.
 pub const RAW_INK: &str = "A\u{9b}B";
 
-/// Строки с управляющими символами и знаком направления (A4 брифа S1-38): `/Info /Title`
-/// в UTF-8 с BOM (ESC доживает только так: в PDFDocEncoding 0x1B — U+02D9, в UTF-16BE
-/// U+001B — метка языка) и плашка `/A#c2#9bB`.
+/// Strings with control characters and a direction mark (A4 of brief S1-38): `/Info /Title` in
+/// UTF-8 with a BOM (ESC survives only this way: in PDFDocEncoding 0x1B is U+02D9, in UTF-16BE
+/// U+001B is a language tag) and the spot ink `/A#c2#9bB`.
 pub fn raw_strings() -> Vec<u8> {
     Doc::one(
         b"/S cs 1 scn 0 0 10 10 re f",
@@ -389,7 +389,7 @@ pub fn raw_strings() -> Vec<u8> {
     .bytes()
 }
 
-/// Шифрованный файл: `/Encrypt` в трейлере.
+/// Encrypted file: `/Encrypt` in the trailer.
 pub fn encrypted() -> Vec<u8> {
     Doc::one(b"", "<<>>")
         .obj(
@@ -400,7 +400,7 @@ pub fn encrypted() -> Vec<u8> {
         .bytes()
 }
 
-/// Битая таблица xref, которую разбор не чинит.
+/// A broken xref table that the parser does not repair.
 pub fn broken_xref() -> Vec<u8> {
     let mut broken = Doc::one(b"", "<<>>").bytes();
     let at = ifpdf_cos::testing::position(&broken, b"xref\n").expect("xref");
@@ -411,13 +411,13 @@ pub fn broken_xref() -> Vec<u8> {
 
 pub fn open(bytes: &[u8]) -> Document {
     Document::open(Bytes::from(bytes.to_vec()), &ifpdf_model::Limits::default())
-        .expect("файл открывается")
+        .expect("the file opens")
 }
 
-/// Отчёт; данные каждого отчёта тестов проходят схему (A4).
+/// Report; the data of every test report passes the schema (A4).
 pub fn report_with(bytes: &[u8], limits: &Limits) -> Report {
     let doc = open(bytes);
-    let report = info(&doc, limits).expect("info без отказа");
+    let report = info(&doc, limits).expect("info without a refusal");
     schema::check(&report.data);
     report
 }
@@ -430,8 +430,9 @@ pub fn data(bytes: &[u8]) -> Data {
     report(bytes).data
 }
 
-/// Инварианты `page_count` и `unread` (A2 брифа S1-38): `page_count` — сумма длин групп
-/// `pages[].numbers`; `unread` — объединение групп записей с `error`, по возрастанию.
+/// Invariants of `page_count` and `unread` (A2 of brief S1-38): `page_count` is the sum of the
+/// lengths of the groups `pages[].numbers`; `unread` is the union of the groups of records with
+/// `error`, ascending.
 pub fn invariants(data: &Data) {
     let length = |groups: &Pages| -> u64 {
         groups
@@ -443,7 +444,7 @@ pub fn invariants(data: &Data) {
     assert_eq!(
         u64::from(data.page_count),
         total,
-        "page_count = сумма групп"
+        "page_count = the sum of groups"
     );
     let mut numbers: Vec<u32> = data
         .pages
@@ -459,8 +460,9 @@ pub fn invariants(data: &Data) {
             _ => expected.push([number, number]),
         }
     }
-    assert_eq!(data.unread, expected, "unread = записи с error");
-    // S1-42: `declared` — MediaBox и непустые поля `declared_boxes` по порядку видов.
+    assert_eq!(data.unread, expected, "unread = entries with error");
+    // S1-42: `declared` — MediaBox and the non-empty fields of `declared_boxes` in the order of
+    // kinds.
     for page in &data.pages {
         match (&page.declared, &page.declared_boxes) {
             (Some(declared), Some(own)) => {
@@ -478,7 +480,7 @@ pub fn invariants(data: &Data) {
                 assert_eq!(declared, &expected, "declared = declared_boxes");
             }
             (None, None) => {}
-            other => panic!("declared и declared_boxes — вместе: {other:?}"),
+            other => panic!("declared and declared_boxes — together: {other:?}"),
         }
     }
     for key in data.document_info.keys() {
@@ -492,18 +494,18 @@ pub fn invariants(data: &Data) {
     assert!(!metadata.read || data.xmp, "metadata.read ⇒ xmp");
     assert!(
         metadata.read || (metadata.gts_pdfx_version.is_none() && metadata.trapped.is_none()),
-        "не прочитан — значений нет"
+        "not read — no values"
     );
 }
 
-/// Запись краски по виду и имени.
+/// Ink record by kind and name.
 pub fn ink<'a>(data: &'a Data, kind: InkKind, name: &str) -> Option<&'a InkData> {
     data.inks
         .iter()
         .find(|ink| ink.kind == kind && ink.name == name)
 }
 
-/// Пространства рисования строками «семейство компоненты [контексты]».
+/// Drawing spaces as the strings 'family components [contexts]'.
 pub fn spaces(data: &Data) -> Vec<String> {
     data.color_spaces
         .iter()
@@ -523,7 +525,7 @@ pub fn spaces(data: &Data) -> Vec<String> {
         .collect()
 }
 
-/// Коды заметок.
+/// Note codes.
 pub fn codes(report: &Report) -> Vec<String> {
     report
         .notes
@@ -532,7 +534,7 @@ pub fn codes(report: &Report) -> Vec<String> {
         .collect()
 }
 
-/// Признаки первой записи страницы.
+/// Flags of the first record of a page.
 pub fn features(data: &Data) -> Vec<String> {
     data.pages
         .first()
@@ -540,13 +542,13 @@ pub fn features(data: &Data) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `inks` первой страницы интерпретатором: пластины, сброс.
+/// `inks` of the first page by the interpreter: plates, dropped.
 pub fn interpreter_inks(bytes: &[u8], number: usize) -> (Vec<String>, Vec<String>, bool) {
     let doc = open(bytes);
     let it = ifpdf_content::Interpreter::new(&doc, ifpdf_content::Options::default())
-        .expect("слои")
+        .expect("layers")
         .value;
-    let page = doc.page(number).expect("страница").expect("страница");
+    let page = doc.page(number).expect("page").expect("page");
     let outcome = it.inks(&page).expect("inks");
     let names = |list: &[ifpdf_model::Name]| {
         list.iter()
@@ -560,8 +562,8 @@ pub fn interpreter_inks(bytes: &[u8], number: usize) -> (Vec<String>, Vec<String
     )
 }
 
-/// Проверка связи красок с пластинами на одностраничном файле: `plates` и `dropped`
-/// равны `inks` интерпретатора, `painted` ⊆ `plates` ∪ `dropped` у `spot` и `all`.
+/// Check of the link between inks and plates on a one-page file: `plates` and `dropped` equal
+/// `inks` of the interpreter, `painted` ⊆ `plates` ∪ `dropped` for `spot` and `all`.
 pub fn check_plates(bytes: &[u8]) {
     let data = data(bytes);
     let (spots, dropped, all) = interpreter_inks(bytes, 1);
@@ -574,7 +576,7 @@ pub fn check_plates(bytes: &[u8]) {
     let mut expected = spots.clone();
     plates.sort();
     expected.sort();
-    assert_eq!(plates, expected, "plates = пластины inks");
+    assert_eq!(plates, expected, "plates = the plates of inks");
     let mut found_dropped: Vec<String> = data
         .inks
         .iter()
@@ -584,7 +586,10 @@ pub fn check_plates(bytes: &[u8]) {
     let mut expected_dropped = dropped.clone();
     found_dropped.sort();
     expected_dropped.sort();
-    assert_eq!(found_dropped, expected_dropped, "dropped = сброс inks");
+    assert_eq!(
+        found_dropped, expected_dropped,
+        "dropped = the drop of inks"
+    );
     assert_eq!(
         ink(&data, InkKind::All, "All").is_some_and(|ink| ink.plates.is_some()),
         all,

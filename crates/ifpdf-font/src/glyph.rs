@@ -1,4 +1,4 @@
-//! Загрузка глифа по FAPI (research/25 §5), битмап (§6.3, §7) и контур (§8).
+//! Glyph loading by FAPI (research/25 §5), the bitmap (§6.3, §7) and the outline (§8).
 
 use ifpdf_freetype::{ErrorKind, Face, LoadFlags, Loaded, Segment};
 
@@ -6,9 +6,9 @@ use crate::program::Format;
 use crate::scale::{self, Scaled};
 use crate::{Refusal, Seg};
 
-/// Флаги §5.1; у простого TrueType ещё `NO_AUTOHINT` (бриф, З1: incremental-подача
-/// gs не читает `loca`). У CIDFontType2 gs автохинтит TrueType без байткода, как
-/// грань из памяти (замер 2026-11-28, `measurements.md`): флаги §5.1 как есть.
+/// Flags of §5.1; a simple TrueType also gets `NO_AUTOHINT` (brief, Z1: gs's incremental feed does
+/// not read `loca`). For CIDFontType2, gs autohints TrueType without bytecode, like a face from
+/// memory (measurement 2026-11-28, `measurements.md`): the §5.1 flags as they are.
 pub(crate) fn flags(format: Format, cid: bool) -> LoadFlags {
     match format {
         Format::TrueType if cid => {
@@ -33,7 +33,7 @@ pub(crate) fn flags(format: Format, cid: bool) -> LoadFlags {
     }
 }
 
-/// `x_ppem = y_ppem` на время `FT_Render_Glyph` (§6.3).
+/// `x_ppem = y_ppem` for the duration of `FT_Render_Glyph` (§6.3).
 pub(crate) fn ppem(format: Format) -> u16 {
     match format {
         Format::TrueType => 2048,
@@ -41,9 +41,9 @@ pub(crate) fn ppem(format: Format) -> u16 {
     }
 }
 
-/// Ошибки, после которых gs повторяет загрузку без хинтинга (§5.2):
-/// `Invalid_Argument`, `Invalid_Glyph_Index`, `DEF_In_Glyf_Bytecode`,
-/// `Invalid_Opcode`…`Too_Many_Instruction_Defs` (в том числе `Invalid_Reference`).
+/// Errors after which gs retries the load without hinting (§5.2): `Invalid_Argument`,
+/// `Invalid_Glyph_Index`, `DEF_In_Glyf_Bytecode`, `Invalid_Opcode`…`Too_Many_Instruction_Defs`
+/// (`Invalid_Reference` included).
 pub(crate) fn retries(code: i32) -> bool {
     matches!(code, 0x06 | 0x10 | 0x9C | 0x80..=0x8D)
 }
@@ -55,8 +55,8 @@ fn limit(e: &ifpdf_freetype::Error) -> Option<Refusal> {
     })
 }
 
-/// Отказ на LLP64 (`FT_Long` 32 бита, Windows): FreeType разошёлся бы с 64-битным
-/// (ревью диффа S1-18; страница не рисуется молча иначе, чем на Linux и macOS).
+/// A refusal on LLP64 (`FT_Long` is 32 bits, Windows): FreeType would diverge from the 64-bit one
+/// (diff review S1-18; a page is never silently drawn differently from Linux and macOS).
 pub(crate) fn llp64_refusal() -> Refusal {
     Refusal::Limit {
         what: "llp64",
@@ -64,26 +64,26 @@ pub(crate) fn llp64_refusal() -> Refusal {
     }
 }
 
-/// Проверка глифа на LLP64 перед загрузкой при размере `scaled` грани с `upem`
-/// ([`scale::llp64_overflow`]). Рамка глифа — из загрузки `NO_SCALE`, а не `FontBBox`
-/// грани (ревью S1-18, Н2: рамка бывает нулевой, контур за 2³¹ при молчащей оценке).
-/// При `bits` ≠ 32 FreeType не зовётся.
+/// A glyph check on LLP64 before loading, at the face's `scaled` size with `upem`
+/// ([`scale::llp64_overflow`]). The glyph box comes from a `NO_SCALE` load, not from the face's
+/// `FontBBox` (review S1-18, N2: the box can be zero, with an outline beyond 2³¹ while the estimate
+/// is silent). With `bits` ≠ 32 FreeType is not called.
 pub(crate) struct Llp64 {
     pub bits: u32,
     pub scaled: Scaled,
     pub upem: u16,
 }
 
-/// Проба рамки: единицы программы без масштаба и матрицы `FT_Set_Transform`, без
-/// хинтинга и байткода. У «хитрого» TrueType хинтинг снимает только пара
-/// `NO_HINTING` и `NO_AUTOHINT` (`tt_glyph_load`, `src/truetype/ttdriver.c` 2.15.0).
+/// Box probe: program units without scale and without the `FT_Set_Transform` matrix, without
+/// hinting and bytecode. For a 'tricky' TrueType hinting is turned off only by the pair
+/// `NO_HINTING` and `NO_AUTOHINT` (`tt_glyph_load`, `src/truetype/ttdriver.c` 2.15.0).
 const PROBE: LoadFlags = LoadFlags::NO_SCALE
     .union(LoadFlags::IGNORE_TRANSFORM)
     .union(LoadFlags::NO_HINTING)
     .union(LoadFlags::NO_AUTOHINT)
     .union(LoadFlags::NO_BITMAP);
 
-/// Наибольший модуль рамки, сдвига и метрик загрузки.
+/// The largest absolute value of the box, the offset and the load metrics.
 fn extent(l: &Loaded) -> i64 {
     let m = &l.metrics;
     l.cbox
@@ -105,8 +105,8 @@ fn extent(l: &Loaded) -> i64 {
 }
 
 impl Llp64 {
-    /// `true` — глиф `gid` проверен (или `FT_Long` 64 бита); `false` — проба не
-    /// загрузилась, глиф не проверен: его настоящая загрузка — отказ ([`accept`]).
+    /// `true` — glyph `gid` was checked (or `FT_Long` is 64 bits); `false` — the probe did not
+    /// load, the glyph was not checked: its real load is a refusal ([`accept`]).
     fn check(&self, face: &mut Face<'_>, gid: u32) -> Result<bool, Refusal> {
         if self.bits != 32 {
             return Ok(true);
@@ -125,7 +125,7 @@ fn check(llp64: Option<&Llp64>, face: &mut Face<'_>, gid: u32) -> Result<bool, R
     llp64.map_or(Ok(true), |g| g.check(face, gid))
 }
 
-/// Загрузка удалась: глиф без проверенной рамки на LLP64 — отказ.
+/// The load succeeded: a glyph without a checked box on LLP64 is a refusal.
 fn accept(checked: bool, loaded: Loaded) -> Result<Option<Loaded>, Refusal> {
     if checked {
         Ok(Some(loaded))
@@ -134,9 +134,9 @@ fn accept(checked: bool, loaded: Loaded) -> Result<Option<Loaded>, Refusal> {
     }
 }
 
-/// Загрузка §5.2: ошибка из списка — снять tricky (`untricked`), повтор без
-/// хинтинга; прочие — глиф 0. `None` — не загрузился и глиф 0 (рисовать нечего).
-/// `llp64` — проверка каждого загружаемого глифа на LLP64 ([`Llp64`]).
+/// Load of §5.2: an error from the list — clear tricky (`untricked`), retry without hinting; any
+/// other — glyph 0. `None` — it did not load, nor did glyph 0 (nothing to draw). `llp64` — the
+/// LLP64 check of every loaded glyph ([`Llp64`]).
 pub(crate) fn load(
     face: &mut Face<'_>,
     gid: u32,
@@ -179,9 +179,9 @@ pub(crate) fn load(
     }
 }
 
-/// Контур §8 от целого начала: 26.6 → 24.8 (× 4), ось y вниз; квадратичная
-/// кривая → кубическая с ошибкой gs ⌊P0⌋ (п. 4); кривая и отрезок в текущую
-/// точку пропускаются.
+/// Outline of §8 from an integer origin: 26.6 → 24.8 (× 4), y axis down; a quadratic curve → a
+/// cubic one with gs's error ⌊P0⌋ (item 4); a curve and a segment into the current point are
+/// skipped.
 pub(crate) fn outline(segments: &[Segment]) -> Vec<Seg> {
     let fix = |p: [i64; 2]| [4 * p[0], -4 * p[1]];
     let mut out = Vec::with_capacity(segments.len());
@@ -202,7 +202,7 @@ pub(crate) fn outline(segments: &[Segment]) -> Vec<Seg> {
                 if c == cur && p3 == cur {
                     continue;
                 }
-                // Ось y вверх: C1 = trunc(256·(⌊P0⌋ + 2C)/3), C2 = trunc(256·(P3 + 2C)/3).
+                // The y axis up: C1 = trunc(256·(⌊P0⌋ + 2C)/3), C2 = trunc(256·(P3 + 2C)/3).
                 let one = |p0: i64, c: i64| (256 * p0.div_euclid(64) + 8 * c) / 3;
                 let two = |p3: i64, c: i64| (4 * p3 + 8 * c) / 3;
                 let c1 = [one(cur[0], c[0]), one(cur[1], c[1])];

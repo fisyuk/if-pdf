@@ -1,10 +1,10 @@
-//! A3: читатели без gs. Файлы собираются в тесте.
+//! A3: readers without gs. The files are assembled in the test.
 use super::*;
 use crate::Plane;
 
 const MAX: u64 = 1 << 30;
 
-/// Устройство TIFF одной пластины.
+/// Layout of the TIFF of one plate.
 #[derive(Clone, Copy)]
 pub(crate) struct TiffSpec {
     pub big: bool,
@@ -16,7 +16,7 @@ pub(crate) struct TiffSpec {
     pub rows_per_strip: u32,
 }
 
-/// TIFF одной пластины: `values` — сырые отсчёты файла (не краска).
+/// TIFF of one plate: `values` are the raw samples of the file (not colourant).
 pub(crate) fn write_tiff(spec: TiffSpec, values: &[u16]) -> Vec<u8> {
     let TiffSpec {
         big,
@@ -70,7 +70,7 @@ pub(crate) fn write_tiff(spec: TiffSpec, values: &[u16]) -> Vec<u8> {
             out.push(0);
         }
     }
-    // Массивы смещений и длин полос — после данных.
+    // Arrays of strip offsets and lengths — after the data.
     let offsets_at = out.len() as u32;
     for &o in &offsets {
         out.extend_from_slice(&u32b(o));
@@ -110,7 +110,7 @@ pub(crate) fn write_tiff(spec: TiffSpec, values: &[u16]) -> Vec<u8> {
     out
 }
 
-/// 8 бит, `min-is-black`.
+/// 8 bit, `min-is-black`.
 pub(crate) fn spec(big: bool, width: u32, height: u32, lzw: bool, rows_per_strip: u32) -> TiffSpec {
     TiffSpec {
         big,
@@ -127,7 +127,7 @@ fn pad(two: [u8; 2]) -> [u8; 4] {
     [two[0], two[1], 0, 0]
 }
 
-/// PSD CMYK: `channels` — сырые отсчёты каналов (65535 или 255 − краска).
+/// PSD CMYK: `channels` are the raw samples of the channels (65535 or 255 − colourant).
 pub(crate) fn write_psd(
     width: u32,
     height: u32,
@@ -146,7 +146,7 @@ pub(crate) fn write_psd(
     out.extend_from_slice(&4u16.to_be_bytes());
     out.extend_from_slice(&0u32.to_be_bytes());
     let mut resources = Vec::new();
-    // Посторонний ресурс с нечётной длиной — проверка выравнивания.
+    // A foreign resource with an odd length — a check of the padding.
     resources.extend_from_slice(b"8BIM");
     resources.extend_from_slice(&1005u16.to_be_bytes());
     resources.extend_from_slice(&[0, 0]);
@@ -197,7 +197,7 @@ pub(crate) fn write_png(
     out
 }
 
-/// Краска 3×2: разные значения во всех пикселях.
+/// Colourant 3×2: different values in all pixels.
 fn ink8() -> Vec<u16> {
     vec![0, 1, 127, 128, 254, 255]
 }
@@ -214,7 +214,7 @@ fn tiff_variants() {
                 let max: u16 = if bits == 8 { 255 } else { 65535 };
                 for photometric in [0u16, 1] {
                     for rows in [1u32, 2] {
-                        // min-is-black: в файле макс − краска; min-is-white: краска.
+                        // min-is-black: the file holds max − colourant; min-is-white: colourant.
                         let file_values: Vec<u16> = ink
                             .iter()
                             .map(|&v| if photometric == 1 { max - v } else { v })
@@ -251,13 +251,14 @@ fn tiff_refusals() {
     let values = vec![0u16; 6];
     let base = write_tiff(spec(false, 3, 2, false, 2), &values);
     assert!(tiff(&base, MAX).is_ok());
-    // Предел пикселей.
+    // Pixel limit.
     assert_eq!(tiff(&base, 5).unwrap_err().kind, ReadErrorKind::Limit);
-    // Predictor 2 — не поддержано.
+    // Predictor 2 — not supported.
     let mut predicted = base.clone();
     let ifd = u32::from_le_bytes(predicted[4..8].try_into().unwrap()) as usize;
     let count = u16::from_le_bytes([predicted[ifd], predicted[ifd + 1]]) as usize;
-    // Заменить тег 277 (SamplesPerPixel) на 317 (Predictor) = 2 — порядок тегов не важен читателю.
+    // Replace tag 277 (SamplesPerPixel) with 317 (Predictor) = 2 — the order of tags does not
+    // matter to the reader.
     for k in 0..count {
         let at = ifd + 2 + 12 * k;
         if u16::from_le_bytes([predicted[at], predicted[at + 1]]) == 277 {
@@ -288,7 +289,7 @@ fn psd_names_and_values() {
     for bits in [8u16, 16] {
         let max: u16 = if bits == 8 { 255 } else { 65535 };
         let channels = cmyk_channels(bits, &[vec![0, max, max, max], vec![max; 4]]);
-        // `Die` и пустое имя — `03 44 69 65 00 00` при размере 6 (байт выравнивания, З3).
+        // `Die` and an empty name — `03 44 69 65 00 00` at size 6 (a padding byte, Z3).
         let data = write_psd(2, 2, bits, &channels, Some(&[3, b'D', b'i', b'e', 0, 0]));
         let image = psd(&data, MAX).unwrap();
         assert_eq!((image.width, image.height), (2, 2));
@@ -333,9 +334,9 @@ fn psd_names_and_values() {
     }
 }
 
-/// Безымянный канал с краской — свободное место с пластиной `All` (`research/23` §1.4):
-/// плоскость с пустым именем по порядку каналов (бриф S1-15, Р13; ожидание сменено —
-/// было «ошибка чтения»).
+/// An unnamed channel with colourant is free space with the plate `All` (`research/23` §1.4): a
+/// plane with an empty name in channel order (brief S1-15, R13; the expectation was changed — it
+/// was 'read error').
 #[test]
 fn psd_empty_name_with_ink_is_a_plane() {
     let channels = cmyk_channels(
@@ -363,22 +364,22 @@ fn psd_empty_name_with_ink_is_a_plane() {
 #[test]
 fn psd_name_count_must_match_channels() {
     let channels = cmyk_channels(16, &[vec![65535; 4]]);
-    // Имён два при одном канале плашки.
+    // Two names for one spot colourant channel.
     let two = write_psd(2, 2, 16, &channels, Some(&[3, b'D', b'i', b'e', 1, b'X']));
     assert_eq!(psd(&two, MAX).unwrap_err().kind, ReadErrorKind::Unreadable);
-    // Остаток больше одного нулевого байта.
+    // The remainder is more than one zero byte.
     let tail = write_psd(2, 2, 16, &channels, Some(&[3, b'D', b'i', b'e', 0, 0]));
     assert_eq!(psd(&tail, MAX).unwrap_err().kind, ReadErrorKind::Unreadable);
-    // Имени нет вовсе.
+    // No name at all.
     let none = write_psd(2, 2, 16, &channels, None);
     assert_eq!(psd(&none, MAX).unwrap_err().kind, ReadErrorKind::Unreadable);
-    // Имя длиннее остатка ресурса.
+    // The name is longer than the remainder of the resource.
     let short = write_psd(2, 2, 16, &channels, Some(&[9, b'D']));
     assert_eq!(
         psd(&short, MAX).unwrap_err().kind,
         ReadErrorKind::Unreadable
     );
-    // Ровно одно имя с байтом выравнивания — верно.
+    // Exactly one name with a padding byte — correct.
     let ok = write_psd(2, 2, 16, &channels, Some(&[3, b'D', b'i', b'e', 0]));
     assert!(psd(&ok, MAX).is_ok());
 }
@@ -446,8 +447,8 @@ fn png_variants() {
     );
 }
 
-/// Каждое усечение — ошибка; каждая замена байта на 0x00 и 0xFF — ошибка или растр,
-/// но не паника.
+/// Every truncation is an error; every replacement of a byte by 0x00 and 0xFF is an error or a
+/// raster, but not a panic.
 #[test]
 fn damaged_files_do_not_panic() {
     let tiff_file = write_tiff(
@@ -471,9 +472,12 @@ fn damaged_files_do_not_panic() {
         ("png", &png_file, &|d| png(d, MAX).is_ok()),
     ];
     for (name, file, read) in readers {
-        assert!(read(file), "{name}: целый файл читается");
+        assert!(read(file), "{name}: the whole file reads");
         for len in 0..file.len() {
-            assert!(!read(&file[..len]), "{name}: усечение до {len} прочитано");
+            assert!(
+                !read(&file[..len]),
+                "{name}: a truncation to {len} was read"
+            );
         }
         for at in 0..file.len() {
             for byte in [0x00, 0xff] {
@@ -521,8 +525,8 @@ fn rgb_png_limit_counts_three_planes() {
     assert!(png(&gray, 2).is_ok());
 }
 
-/// Заголовок 30000 × 30000 при полосе в несколько байт — ошибка по полосам, а не
-/// попытка занять память под весь растр.
+/// A header of 30000 × 30000 with a strip of a few bytes — an error by strips, not an attempt to
+/// take memory for the whole raster.
 #[test]
 fn huge_header_with_tiny_strip() {
     for lzw in [false, true] {
@@ -545,8 +549,8 @@ fn huge_header_with_tiny_strip() {
     }
 }
 
-/// Композит Separated 4 × 8 бит (`p<N>.tif` `tiffsep`): `cmyk` — C, M, Y, K по пикселям;
-/// `patch` — замены значений тегов (номер, тип, число, значение в записи).
+/// Separated composite 4 × 8 bit (`p<N>.tif` of `tiffsep`): `cmyk` — C, M, Y, K per pixel; `patch`
+/// — replacements of tag values (number, type, count, the value in the entry).
 pub(crate) fn write_composite(
     big: bool,
     width: u32,
@@ -683,7 +687,7 @@ fn composite_variants() {
             }
         }
     }
-    // InkSet 1 (CMYK) — как пишет `ifpdf_plates`: читается так же.
+    // InkSet 1 (CMYK) — as `ifpdf_plates` writes it: it is read the same way.
     let file = write_composite(false, w, h, true, 4, &cmyk, &[(332, 3, 1, [1, 0, 0, 0])]);
     assert_eq!(tiff_composite(&file, MAX).unwrap().2, cmyk);
 }
@@ -701,9 +705,13 @@ fn composite_refusals() {
     assert_eq!(
         kind(&[(262, 3, 1, [1, 0, 0, 0])]),
         Unsupported,
-        "не Separated"
+        "not Separated"
     );
-    assert_eq!(kind(&[(277, 3, 1, [3, 0, 0, 0])]), Unsupported, "3 канала");
+    assert_eq!(
+        kind(&[(277, 3, 1, [3, 0, 0, 0])]),
+        Unsupported,
+        "3 channels"
+    );
     assert_eq!(kind(&[(332, 3, 1, [2, 0, 0, 0])]), Unsupported, "InkSet 2");
     assert_eq!(kind(&[(284, 3, 1, [2, 0, 0, 0])]), Unsupported, "Planar 2");
     assert_eq!(kind(&[(259, 3, 1, [8, 0, 0, 0])]), Unsupported, "Deflate");
@@ -719,17 +727,17 @@ fn composite_refusals() {
             .kind,
         Limit
     );
-    // Обрезанный файл — ошибка, а не падение.
+    // A truncated file is an error, not a crash.
     for cut in 0..file.len() {
         let _ = tiff_composite(&file[..cut], MAX);
     }
-    // Пластина (1 канал) — не композит.
+    // A plate (1 channel) is not a composite.
     let plate = write_tiff(spec(false, w, h, false, h), &vec![0; (w * h) as usize]);
     assert_eq!(tiff_composite(&plate, MAX).unwrap_err().kind, Unsupported);
 }
 
-/// BigTIFF (версия 43, бриф S1-36, Р8 (з)) с теми же полосами, что `write_tiff`: смещения
-/// полос — LONG8 (тип 16), IFD — 8-байтовые счётчики и значения.
+/// BigTIFF (version 43, brief S1-36, R8 (z)) with the same strips as `write_tiff`: the strip
+/// offsets are LONG8 (type 16), the IFD has 8-byte counts and values.
 pub(crate) fn write_bigtiff(spec: TiffSpec, values: &[u16]) -> Vec<u8> {
     let classic = write_tiff(spec, values);
     let rd = |at: usize| u32::from_le_bytes(classic[at..at + 4].try_into().unwrap());
@@ -743,7 +751,7 @@ pub(crate) fn write_bigtiff(spec: TiffSpec, values: &[u16]) -> Vec<u8> {
         let count = rd(at + 4);
         entries.push((tag, kind, count, rd(at + 8)));
     }
-    // Данные полос — как есть, со сдвигом на 8 байт заголовка.
+    // Strip data as they are, shifted by the 8 bytes of the header.
     let mut out = b"II\x2b\0\x08\0\0\0".to_vec();
     out.extend_from_slice(&0u64.to_le_bytes());
     out.extend_from_slice(&classic[8..ifd]);
@@ -791,8 +799,8 @@ pub(crate) fn write_bigtiff(spec: TiffSpec, values: &[u16]) -> Vec<u8> {
     out
 }
 
-/// Бриф S1-36, Р8 (з): BigTIFF читается в то же, что классический TIFF (одна и несколько
-/// полос, с LZW и без); обрезанный BigTIFF — отказ, не паника.
+/// Brief S1-36, R8 (z): BigTIFF is read into the same as classic TIFF (one and several strips, with
+/// LZW and without); a truncated BigTIFF is a refusal, not a panic.
 #[test]
 fn bigtiff_equals_classic() {
     for lzw in [false, true] {
@@ -814,8 +822,9 @@ fn bigtiff_equals_classic() {
     }
 }
 
-/// Смещения BigTIFF у края `u64` (IFD и список смещений полос) — отказ, не паника (ревью
-/// диффа посадки 1 S1-36, принцип 7: сумма смещения с длиной переполнялась).
+/// BigTIFF offsets at the edge of `u64` (the IFD and the list of strip offsets) — a refusal, not a
+/// panic (diff review of part 1 of S1-36, principle 7: the sum of the offset and the length
+/// overflowed).
 #[test]
 fn bigtiff_offsets_near_u64_max() {
     let s = spec(false, 3, 2, false, 1);
@@ -828,7 +837,8 @@ fn bigtiff_offsets_near_u64_max() {
         assert!(tiff(&bad, 1_000).is_err(), "{ifd}");
     }
     let ifd = u64::from_le_bytes(big[8..16].try_into().unwrap()) as usize;
-    // Число записей IFD: × 20 байт ещё помещается в u64, а с началом IFD — уже нет.
+    // Number of IFD entries: × 20 bytes still fits in u64, but with the start of the IFD it no
+    // longer does.
     let mut bad = big.clone();
     bad[ifd..ifd + 8].copy_from_slice(&(u64::MAX / 20).to_le_bytes());
     assert!(tiff(&bad, 1_000).is_err());
@@ -837,7 +847,7 @@ fn bigtiff_offsets_near_u64_max() {
         .map(|k| ifd + 8 + 20 * k)
         .find(|&at| u16::from_le_bytes([big[at], big[at + 1]]) == 273)
         .unwrap();
-    // Две полосы: смещения — списком вне записи, значение записи — его смещение.
+    // Two strips: the offsets are a list outside the entry, the value of the entry is its offset.
     assert_eq!(
         u64::from_le_bytes(big[strips + 4..strips + 12].try_into().unwrap()),
         2

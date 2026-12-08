@@ -9,5 +9,5 @@ description = "XMP (ISO 16684-1): packet decoding, linear pre-check, parsing, pr
 
 [dependencies]
 ifpdf-cos = { path = "../ifpdf-cos" }
-# Бриф S1-42, Р3: не "0.21" — 0.21.0–0.21.1 переполняют стек на глубокой вложенности.
+# Brief S1-42, R3: not "0.21" — 0.21.0–0.21.1 overflow the stack on deep nesting.
 roxmltree = "0.21.2"

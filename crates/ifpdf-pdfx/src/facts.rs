@@ -1,6 +1,6 @@
-//! Факты файла для правил П1б: XMP каталога, `/Info`, output intents, аннотации TrapNet.
-//! Битый объект — причина в факте (правило даёт `unchecked`, причина `File`), а не отказ
-//! проверки (принцип 7).
+//! Facts of the file for the P1b rules: the catalog XMP, `/Info`, output intents, TrapNet
+//! annotations. A broken object — the cause is in the fact (the rule gives `unchecked`, cause
+//! `File`), not a refusal of the check (principle 7).
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 
@@ -9,25 +9,25 @@ use ifpdf_model::filter::Work;
 use ifpdf_model::{Annotation, Dict, Document, ErrorKind, ObjId, Object, Stream, Value};
 use ifpdf_xmp::{Packet, Violation};
 
-/// URI пространства `pdfxid` (15930-7 табл. 2).
+/// The URI of the `pdfxid` namespace (15930-7 Table 2).
 pub(crate) const PDFXID: &str = "http://www.npes.org/pdfx/ns/id/";
 pub(crate) const DC: &str = "http://purl.org/dc/elements/1.1/";
 pub(crate) const PDF: &str = "http://ns.adobe.com/pdf/1.3/";
 pub(crate) const XMP: &str = "http://ns.adobe.com/xap/1.0/";
 pub(crate) const XMP_MM: &str = "http://ns.adobe.com/xap/1.0/mm/";
-/// `xmpRights` — предопределённая схема ISO 16684-1 §8.5 (Т10).
+/// `xmpRights` is a predefined schema of ISO 16684-1 §8.5 (T10).
 pub(crate) const XMP_RIGHTS: &str = "http://ns.adobe.com/xap/1.0/rights/";
 
-/// Потолок распаковки одного профиля намерения. Правилам нужен только заголовок
-/// ([`HEADER`]), но распаковка потока по колбэку не останавливается: поток распаковывается
-/// целиком, один раз на объект ([`Facts::profile`]), и в счёт общего счётчика прохода.
+/// The decompression ceiling of one intent profile. The rules need only the header ([`HEADER`]),
+/// but decompression of a stream by a callback does not stop: the stream is decompressed whole,
+/// once per object ([`Facts::profile`]), and counts in the common counter of the pass.
 const PROFILE_BUDGET: usize = 64 << 20;
 
-/// Заголовок профиля ICC — первые 128 байт (ICC.1:2022 §7.2).
+/// The header of an ICC profile is the first 128 bytes (ICC.1:2022 §7.2).
 const HEADER: usize = 128;
 
-/// Значение по ключу: нет (или `null`, или ссылка на отсутствующий объект — §7.3.10),
-/// прямое, косвенное или нечитаемое.
+/// The value by key: none (or `null`, or a reference to a missing object — §7.3.10), direct,
+/// indirect or unreadable.
 pub(crate) enum Got {
     Missing,
     Direct(Object),
@@ -71,7 +71,7 @@ impl Got {
     }
 }
 
-/// Разыменовать значение ключа (одна ссылка).
+/// Dereference a key value (one reference).
 pub(crate) fn got(doc: &Document, object: Option<&Object>) -> Got {
     match object {
         None | Some(Object::Null) => Got::Missing,
@@ -85,7 +85,7 @@ pub(crate) fn got(doc: &Document, object: Option<&Object>) -> Got {
     }
 }
 
-/// Строка PDF как текст (§7.9.2.2) или имя как текст; иное — `None`.
+/// A PDF string as text (§7.9.2.2) or a name as text; anything else is `None`.
 pub(crate) fn text_of(object: Option<&Object>) -> Option<String> {
     match object? {
         Object::Str(bytes) => Some(ifpdf_info::text(bytes)),
@@ -97,7 +97,7 @@ pub(crate) fn text_of(object: Option<&Object>) -> Option<String> {
 /// Longest name shown whole in a finding text: 127 bytes (PDF Reference 1.6, table C.1).
 const NAME_SHOWN: usize = 127;
 
-/// A name in a finding text: cut to [`NAME_SHOWN`] bytes plus `…` (brief П3в–П6, A6 (c)).
+/// A name in a finding text: cut to [`NAME_SHOWN`] bytes plus `…` (brief P3v–P6, A6 (c)).
 pub(crate) fn named(bytes: &[u8]) -> String {
     match bytes.get(..NAME_SHOWN) {
         Some(head) if bytes.len() > NAME_SHOWN => {
@@ -107,13 +107,13 @@ pub(crate) fn named(bytes: &[u8]) -> String {
     }
 }
 
-/// Значение ключа `/Info` текстом (строка или имя); нет или иной тип — `None`.
+/// The value of an `/Info` key as text (a string or a name); absent or another type is `None`.
 pub(crate) fn info_text(doc: &Document, key: &[u8]) -> Option<String> {
     let found = got(doc, doc.info()?.get(key));
     text_of(found.object())
 }
 
-/// Значение `pdfxid:GTS_PDFXVersion` пакета каталога, если оно — простой текст.
+/// The value of `pdfxid:GTS_PDFXVersion` of the catalog packet, if it is plain text.
 pub(crate) fn xmp_version(doc: &Document, limits: &Limits) -> Option<String> {
     match metadata(doc, limits) {
         Xmp::Read(read) => match &read.packet.get(PDFXID, "GTS_PDFXVersion")?.value {
@@ -124,25 +124,25 @@ pub(crate) fn xmp_version(doc: &Document, limits: &Limits) -> Option<String> {
     }
 }
 
-/// Прочитанный пакет XMP каталога.
+/// The read XMP packet of the catalog.
 pub(crate) struct XmpRead {
     pub object: Option<ObjId>,
     pub packet: Packet,
     pub violations: Vec<Violation>,
 }
 
-/// XMP каталога (`/Metadata`).
+/// The XMP of the catalog (`/Metadata`).
 pub(crate) enum Xmp {
-    /// Ключа нет (или `null`).
+    /// No key (or `null`).
     Absent,
-    /// Значение — не поток.
+    /// The value is not a stream.
     NotStream(Option<ObjId>),
-    /// Не прочитан: ошибка объекта, распаковки, предел или ограничение движка.
+    /// Not read: an object error, a decompression error, a limit or an engine restriction.
     Unread {
         reason: String,
         cause: Cause,
     },
-    /// Не XML (ISO 16684-1 §7; XML 1.0) или неверная кодировка.
+    /// Not XML (ISO 16684-1 §7; XML 1.0) or a wrong encoding.
     Malformed {
         object: Option<ObjId>,
         reason: String,
@@ -150,14 +150,14 @@ pub(crate) enum Xmp {
     Read(Box<XmpRead>),
 }
 
-/// Прочитать XMP каталога: распаковка в пределах `ifpdf-xmp` и потолка вызывающего
-/// `Limits::ceiling.decoded` (свой счётчик на вызов), разбор с видом RDF.
+/// Read the catalog XMP: decompression within the `ifpdf-xmp` limits and the caller's ceiling
+/// `Limits::ceiling.decoded` (its own counter per call), parsing with the RDF kind.
 pub(crate) fn metadata(doc: &Document, limits: &Limits) -> Xmp {
     let ceiling = usize::try_from(limits.ceiling.decoded).unwrap_or(usize::MAX);
     read_metadata(doc, &mut Work::new(ifpdf_xmp::XMP_BUDGET.min(ceiling)))
 }
 
-/// [`metadata`] в счёт счётчика распаковки `work`.
+/// [`metadata`] counting in the decompression counter `work`.
 fn read_metadata(doc: &Document, work: &mut Work) -> Xmp {
     let found = got(doc, doc.catalog().get(b"Metadata"));
     let object = found.id();
@@ -219,7 +219,7 @@ fn read_metadata(doc: &Document, work: &mut Work) -> Xmp {
     }
 }
 
-/// Словарь output intent.
+/// An output intent dictionary.
 pub(crate) struct Intent {
     pub object: Option<ObjId>,
     pub dict: Dict,
@@ -231,11 +231,11 @@ impl Intent {
     }
 }
 
-/// `/OutputIntents` каталога.
+/// The `/OutputIntents` of the catalog.
 pub(crate) enum Intents {
     Absent,
     Broken(String),
-    /// Словари по порядку и причины нечитаемых элементов.
+    /// The dictionaries in order and the causes of the unreadable elements.
     List(Vec<Intent>, Vec<String>),
 }
 
@@ -263,8 +263,8 @@ fn intents(doc: &Document) -> Intents {
     Intents::List(list, broken)
 }
 
-/// Профиль намерения: нет ключа, нечитаем или заголовок — первые до [`HEADER`] байт
-/// распакованного потока.
+/// The intent profile: no key, unreadable, or the header — the first up to [`HEADER`] bytes of the
+/// decompressed stream.
 #[derive(Clone)]
 pub(crate) enum Profile {
     Missing,
@@ -272,7 +272,7 @@ pub(crate) enum Profile {
     Header(Vec<u8>),
 }
 
-/// Аннотации TrapNet всех страниц по порядку (повтор страницы — повтор аннотаций).
+/// The TrapNet annotations of all pages in order (a repeated page is a repeat of annotations).
 fn trapnets(doc: &Document) -> Result<Vec<Annotation>, String> {
     let mut list = Vec::new();
     for number in 1..=doc.page_count() {
@@ -291,28 +291,29 @@ fn trapnets(doc: &Document) -> Result<Vec<Annotation>, String> {
     Ok(list)
 }
 
-/// Факты файла, общие для правил.
+/// The file facts common to the rules.
 pub struct Facts<'a> {
     pub(crate) doc: &'a Document,
     pub(crate) part: &'static Part,
     pub(crate) xmp: Xmp,
     pub(crate) intents: Intents,
-    /// Аннотации TrapNet всех страниц; ошибка чтения аннотаций — причина.
+    /// The TrapNet annotations of all pages; an annotation read error is a cause.
     pub(crate) trapnets: Result<Vec<Annotation>, String>,
-    /// Остаток общего счётчика распаковки прохода: потолок `Limits::ceiling.decoded`.
+    /// The rest of the common decompression counter of the pass: the ceiling
+    /// `Limits::ceiling.decoded`.
     work: Cell<Work>,
-    /// Профили намерений по объекту потока: распаковка — одна на объект, сколько бы
-    /// правил, намерений и аннотаций его ни спрашивали.
+    /// The intent profiles by stream object: decompression is one per object, however many rules,
+    /// intents and annotations ask for it.
     profiles: RefCell<BTreeMap<ObjId, Profile>>,
-    /// Потолок элементов прочитанных объектов обхода: `Limits::ceiling.items`.
+    /// The ceiling of elements of the read objects of the walk: `Limits::ceiling.items`.
     items: u64,
-    /// Обход объектов с классами Т41 ([`Facts::objects`]): один раз за проверку и только
-    /// если идёт правило, которому он нужен.
+    /// The object walk with the T41 classes ([`Facts::objects`]): once per check and only if a rule
+    /// that needs it runs.
     objects: OnceCell<crate::walk::Objects>,
     /// Leaves of the page tree with their boxes ([`Facts::pages`]).
     pages: OnceCell<Vec<crate::boxes::Page>>,
-    /// Census of the content of all pages ([`Facts::content`]): once per check, only if a
-    /// `Content` or `Fonts` rule runs (brief П3в–П6, decision B1).
+    /// Census of the content of all pages ([`Facts::content`]): once per check, only if a `Content`
+    /// or `Fonts` rule runs (brief P3v–P6, decision B1).
     content: OnceCell<crate::content::Content>,
     /// Operator pass over the streams of the census ([`Facts::ops`]).
     ops: OnceCell<crate::ops::Ops>,
@@ -344,8 +345,9 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// `/DestOutputProfile` намерения: поток распаковывается один раз на объект, в счёт
-    /// общего счётчика прохода; исчерпан счётчик — `Broken`, и этот ответ тоже один.
+    /// The intent's `/DestOutputProfile`: the stream is decompressed once per object, counted in
+    /// the common counter of the pass; when the counter is exhausted — `Broken`, and this answer is
+    /// likewise given once.
     pub(crate) fn profile(&self, intent: &Intent) -> Profile {
         let found = got(self.doc, intent.dict.get(b"DestOutputProfile"));
         let stream = match &found {
@@ -400,9 +402,9 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// Data of a `JPXDecode` image: the stream decoded up to that filter, in the pass budget
-    /// (brief П3в–П6, C2). A decode cut by a limit is the engine's (`Cause::Engine`), not a
-    /// broken file (diff review П5+П6, D7).
+    /// Data of a `JPXDecode` image: the stream decoded up to that filter, in the pass budget (brief
+    /// P3v–P6, C2). A decode cut by a limit is the engine's (`Cause::Engine`), not a broken file
+    /// (diff review P5+P6, D7).
     pub(crate) fn jpx_data(&self, stream: &Stream) -> Result<Vec<u8>, (Cause, String)> {
         match self.decode(stream) {
             (out, Ok(decoded))
@@ -425,7 +427,7 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// The JPX header of the image object `id`, read once per object (design "П5", step 5).
+    /// The JPX header of the image object `id`, read once per object (design "P5", step 5).
     pub(crate) fn jpx(&self, id: ObjId) -> crate::jpx::Read {
         if let Some(read) = self.jpx.borrow().get(&id) {
             return read.clone();
@@ -472,11 +474,11 @@ impl<'a> Facts<'a> {
         Ok((found.id(), self.bytes(stream)?))
     }
 
-    /// Распаковать поток профиля в счёт общего счётчика; хранится только заголовок.
+    /// Decompress a profile stream counted in the common counter; only the header is kept.
     ///
-    /// `decode` списывает выход звена только при успехе звена: звено, на котором
-    /// распаковка оборвалась, списывается здесь. Предел (`Limit`) — звено дошло до
-    /// потолка `min(PROFILE_BUDGET, остаток)`; иная ошибка — байты, отданные до обрыва.
+    /// `decode` charges the output of a link only on the success of the link: the link where
+    /// decompression broke off is charged here. The limit (`Limit`) — the link reached the ceiling
+    /// `min(PROFILE_BUDGET, remainder)`; any other error — the bytes given before the break.
     fn header(&self, stream: &Stream) -> Profile {
         let mut header = Vec::with_capacity(HEADER);
         let mut given = 0usize;
@@ -504,14 +506,14 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// Обход объектов с классами Т41 (бриф П3а, п. 1–5): строится при первом вызове.
+    /// The object walk with the T41 classes (brief P3a, items 1–5): built at the first call.
     pub(crate) fn objects(&self) -> &crate::walk::Objects {
         self.objects.get_or_init(|| {
             crate::walk::Objects::read(self.doc, self.part, self.items, self.colorant_space())
         })
     }
 
-    /// Census of the content of all pages (brief П3в–П6, decision B1): run once per check.
+    /// Census of the content of all pages (brief P3v–P6, decision B1): run once per check.
     pub(crate) fn content(&self) -> &crate::content::Content {
         self.content
             .get_or_init(|| crate::content::read(self.doc, crate::old(self.part)))
@@ -528,15 +530,15 @@ impl<'a> Facts<'a> {
         self.ops.get_or_init(|| crate::ops::read(self))
     }
 
-    /// Leaves of the page tree with their boxes (brief П3в–П6, A1): read once per check.
+    /// Leaves of the page tree with their boxes (brief P3v–P6, A1): read once per check.
     pub(crate) fn pages(&self) -> &[crate::boxes::Page] {
         self.pages.get_or_init(|| crate::boxes::read(self))
     }
 
-    /// Пространство красок для `/TransferFunction` полутонов (Т12, бриф П3б, п. 2): у X-4p —
-    /// строка `/ProfileCS` в `/DestOutputProfileRef` единственного намерения `GTS_PDFX`
-    /// (15930-7 прил. A.2; чтение — как `pdfx.x4p.profile_ref`), иначе — заголовок профиля
-    /// ([`Facts::condition_space`]). Код вне GRAY, RGB, CMYK — как «нет пространства» (Т43).
+    /// The colourant space for the `/TransferFunction` of halftones (T12, brief P3b, item 2): for
+    /// X-4p — the `/ProfileCS` string in the `/DestOutputProfileRef` of the only `GTS_PDFX` intent
+    /// (15930-7 Annex A.2; read as in `pdfx.x4p.profile_ref`), otherwise — the profile header
+    /// ([`Facts::condition_space`]). A code outside GRAY, RGB, CMYK — as 'no space' (T43).
     pub(crate) fn colorant_space(&self) -> Result<[u8; 4], String> {
         let space = if *self.part == crate::X4p {
             let gts = self.gts();
@@ -564,7 +566,7 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// Намерения `GTS_PDFX` по порядку.
+    /// The `GTS_PDFX` intents in order.
     pub(crate) fn gts(&self) -> Vec<&Intent> {
         match &self.intents {
             Intents::List(list, _) => list.iter().filter(|intent| intent.gts()).collect(),
@@ -572,8 +574,8 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// Пространство условия печати по заголовку профиля единственного намерения `GTS_PDFX`
-    /// (ICC.1:2022 §7.2.6: байты 16–19); нет — причина.
+    /// The printing condition space by the header of the profile of the only `GTS_PDFX` intent
+    /// (ICC.1:2022 §7.2.6: bytes 16–19); none — a cause.
     pub(crate) fn condition_space(&self) -> Result<[u8; 4], String> {
         let gts = self.gts();
         let [intent] = gts.as_slice() else {

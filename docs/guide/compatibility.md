@@ -47,6 +47,18 @@ for PDF and ICC.1 v4 (ISO 15076-1) for colour profiles. Where the engine meets s
 case in a file, it can report the warning `pdf.by_standard`, which names the clause and
 what Ghostscript does.
 
+- 1-bit devices, the halftone and transfer of the file (ISO 32000-2, 10.5, 10.6.5.1,
+  3.15):
+  - `/HT` in an ExtGState is ignored: the device's default screen stays. Ghostscript
+    takes halftones of type 1 and 6 on `tiffsep1` and `pbmraw`.
+  - `/TR /Identity` and `/TR2 /Default` are ignored, as deprecated in PDF 2.0, so the
+    default transfer stays; Ghostscript's `/TR /Identity` removes its lightening at 150
+    to 799 dpi. A transfer function stops the run with `render.not_ready`, as on every
+    device; Ghostscript applies it.
+  - The default transfer is applied once (10.5). On a page whose resources hold an
+    ExtGState with `/ca` below 1, Ghostscript screens opaque objects as if it were applied
+    twice, so at 150 to 799 dpi on `pbmraw`, `pngmono` and `tiffsep1` such pages come out
+    darker than in Ghostscript.
 - DeviceGray on CMYK plates: Ghostscript passes the gray level through a tone curve
   before it becomes K; the engine writes K = 1 − gray and leaves C, M and Y empty,
   whatever the rendering intent (ISO 32000-2, 10.4.2.3).
@@ -54,6 +66,26 @@ what Ghostscript does.
   first byte of the file and rebuilds the table when they count from the header; the
   engine counts them from the `%` of the header (ISO 32000-2, 7.5.2), also with
   `-dPDFSTOPONERROR`.
+- `txtwrite`, the Unicode of a glyph (ISO 32000-2, 9.10.2 and 9.10.3; Unicode 3.9). The
+  engine writes Unicode scalar values where Ghostscript writes UTF-16 units:
+  - a `/ToUnicode` surrogate pair such as `<D83DDE00>` is one character, U+1F600;
+    Ghostscript writes the two surrogates, in format 3 as two three-byte sequences;
+  - a destination of three or more units, such as `<0041004200430044>`, gives those
+    characters, `ABCD`; Ghostscript adds the bytes in groups of four into one 32-bit
+    number (U+0084 U+0086); `<00000041>` gives U+0000 `A`, where Ghostscript gives `A`;
+  - a lone surrogate in a destination, or a character code in D800–DFFF with no other
+    source, is U+FFFD with the warning `pdf.content`; Ghostscript writes the surrogate;
+  - a string with a glyph that the drawing font has no metrics for is written; Ghostscript
+    drops the whole string;
+  - a CJK collection value above U+FFFF is one character; Ghostscript writes its high and
+    low 16 bits as two characters.
+- `txtwrite`, the advance of a glyph (ISO 32000-2, 9.7.4.3): every glyph advances by its
+  width; Ghostscript gives a glyph of a Type0 font no advance when its text comes from a
+  character code of D7FF or above.
+- `txtwrite`, a font that is not embedded, is not symbolic and has no `/Encoding` (ISO
+  32000-2, 9.6.5.1, table 112, and annex D.1): its codes are read by StandardEncoding;
+  Ghostscript reads them by WinAnsiEncoding, so codes such as 80, 8A, A4, D0 and E9 give
+  other text and other widths.
 - Indexed colour: Ghostscript drops the fractional part of an index that is not a whole
   number, for example one that an image sample gives through `/Decode`; the engine
   rounds it to the nearest whole number (ISO 32000-2, 8.6.6.3).
@@ -113,8 +145,17 @@ what Ghostscript does.
   through the Rust API. For example, Ghostscript treats a file whose `%PDF-` header
   starts after byte 1018 as PostScript; the engine looks for the header in the first
   1024 bytes.
-- 1-bit devices (`tiffsep1`, `pbmraw`, `pngmono`, `pngmonod`) and `txtwrite` are not
-  available: they are refused with `device.unsupported`.
+- 1-bit devices (`tiffsep1`, `pbmraw`, `pngmono`, `pngmonod`, `tiffscaled`,
+  `tiffscaled4`) screen or diffuse the 8-bit image of their family. Ghostscript works
+  from the colour before it is stored in 8 bits: on fills whose colour is not a multiple
+  of 1/255, up to 0.2 % of the pixels differ. On `tiffsep1` a spot (Separation) plate
+  differs at 800 dpi too: on an image of every 8-bit level the 8-bit `tiffsep` plates are
+  equal, yet 25 of 80 000 pixels of the 1-bit spot plate differ, on six levels; the
+  process plates are equal, and so is the spot plate at 72 and 300 dpi. The cause is not
+  measured yet, nor are other resolutions.
+- `tiffscaled4` refuses `-sCompression=g3` and `g4` (TIFF 6.0 defines CCITT compression
+  for bilevel images, sections 10 and 11); Ghostscript writes them with four samples per
+  pixel. `crle` is refused on every 1-bit TIFF device: the engine has no encoder for it.
 - RGB and gray devices (`png16m`, `jpeg`, `pnggray` and the others marked `*` in the
   help) without `-difPDFProof` follow the standard where Ghostscript departs from it:
   - anti-aliasing averages k × k samples of everything, images, shadings and clip edges

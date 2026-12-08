@@ -1,20 +1,19 @@
-//! Игрушечный набор правил (бриф S1-53, П1а шаг 4): механизм [`check`](crate::check) на
-//! правилах всех статусов и сил без стандарта. Его берут тесты `ifpdf-conform` и тест П2
-//! «две заявки».
+//! A toy rule set (brief S1-53, P1a step 4): the mechanism [`check`](crate::check) on rules of all
+//! statuses and strengths without a standard. It is used by the tests of `ifpdf-conform` and the P2
+//! test 'two claims'.
 //!
-//! Заявка — строка `/Info /ToyPart`, равная имени части. Обходы читают `/Info`:
-//! - `/ToyError [n …]` — находка `toy.error` (`Shall`, `Document`) на каждой странице `n`;
-//! - `/ToyWarn` — находка `toy.warn` (`Should`, `Document`), поданная уровнем `Error`:
-//!   уровень правила `Should` понижает [`Collector`];
-//! - `/ToyUnread` — `unchecked` `toy.unread` (`Should`, `Objects`), причина — файл;
-//! - `/ToyMissing` — `unchecked` `toy.missing` (`Shall`, `Objects`), причина — файл;
-//! - `/ToyTypo` — находка `toy.eror` и `unchecked` `toy.mising` (`Objects`): id не из
-//!   набора (опечатки), их ловит [`Collector`]; и находка `toy.skip` — правило набора,
-//!   которое не идёт (`NotChecked`), её [`Collector`] отбрасывает.
+//! A claim is the line `/Info /ToyPart` equal to the part name. The traversals read `/Info`:
+//! - `/ToyError [n …]` — finding `toy.error` (`Shall`, `Document`) on every page `n`;
+//! - `/ToyWarn` — finding `toy.warn` (`Should`, `Document`), given at level `Error`: the level of a
+//!   `Should` rule is lowered by [`Collector`];
+//! - `/ToyUnread` — `unchecked` `toy.unread` (`Should`, `Objects`), the reason — the file;
+//! - `/ToyMissing` — `unchecked` `toy.missing` (`Shall`, `Objects`), the reason — the file;
+//! - `/ToyTypo` — finding `toy.eror` and `unchecked` `toy.mising` (`Objects`): ids not from the set
+//!   (typos), caught by [`Collector`]; and finding `toy.skip` — a rule of the set that does not run
+//!   (`NotChecked`), discarded by [`Collector`].
 //!
-//! `toy.pending` (`Shall`, `Content`, `NotImplemented`) есть только в [`FULL`];
-//! `toy.skip` (`Fonts`, `NotChecked`) — в обоих наборах. Каждый обход `Document` пишет
-//! заметку `toy.part`.
+//! `toy.pending` (`Shall`, `Content`, `NotImplemented`) is only in [`FULL`]; `toy.skip` (`Fonts`,
+//! `NotChecked`) — in both sets. Every `Document` traversal writes the note `toy.part`.
 use ifpdf_model::{Batch, Body, Document, Name, ObjId, Object, Put};
 
 use crate::{
@@ -22,7 +21,7 @@ use crate::{
     Scope, Status, Strength,
 };
 
-/// Поддерживаемая часть.
+/// Supported part.
 pub static TOY: Part = Part {
     set: "toy",
     name: "Toy-1",
@@ -30,7 +29,7 @@ pub static TOY: Part = Part {
     supported: true,
 };
 
-/// Часть, которая узнаётся, но не поддерживается.
+/// A part that is recognized but not supported.
 pub static TOY_OLD: Part = Part {
     set: "toy",
     name: "Toy-0",
@@ -90,20 +89,20 @@ pub static SKIP: Rule = Rule {
     },
 };
 
-/// Игрушечный набор; `pending` — есть ли правило [`PENDING`].
+/// A toy set; `pending` — whether the rule [`PENDING`] is present.
 #[derive(Debug)]
 pub struct Toy {
     pending: bool,
 }
 
-/// Все правила, с `NotImplemented`.
+/// All rules, with `NotImplemented`.
 pub static FULL: Toy = Toy { pending: true };
-/// Без `NotImplemented`.
+/// Without `NotImplemented`.
 pub static DONE: Toy = Toy { pending: false };
 
 const INFO: &str = "toy.info";
 
-/// Номер объекта `/Info` в транзакции.
+/// Object number of `/Info` in a transaction.
 fn info_id(batch: &Batch<'_>) -> Result<ObjId, Error> {
     batch
         .store()
@@ -113,7 +112,7 @@ fn info_id(batch: &Batch<'_>) -> Result<ObjId, Error> {
         .ok_or_else(|| Error::new(INFO, "/Info — не ссылка"))
 }
 
-/// Правка словаря `/Info` в транзакции.
+/// Edit of the `/Info` dictionary in a transaction.
 fn edit_info(batch: &mut Batch<'_>, f: impl FnOnce(&mut ifpdf_model::Dict)) -> Result<(), Error> {
     let id = info_id(batch)?;
     let is_dict = matches!(
@@ -217,7 +216,7 @@ impl RuleSet for Toy {
         Ok(())
     }
 
-    /// `/Info /ModDate` — дата `date`; у правки содержимого ещё `/ToyEdit /Content`.
+    /// `/Info /ModDate` — date `date`; a content edit also gets `/ToyEdit /Content`.
     fn maintain(
         &self,
         batch: &mut Batch<'_>,
@@ -234,7 +233,7 @@ impl RuleSet for Toy {
         })
     }
 
-    /// Убрать `/Info /ToyPart`.
+    /// Remove `/Info /ToyPart`.
     fn drop_claim(&self, batch: &mut Batch<'_>, _claim: &Claim) -> Result<(), Error> {
         edit_info(batch, |dict| {
             dict.remove(b"ToyPart");

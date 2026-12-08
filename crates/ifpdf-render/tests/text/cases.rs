@@ -1,6 +1,7 @@
-//! Случаи синтетики текста (бриф S1-18, A5): генератор по столбцам таблицы §19
-//! `research/25` и свои семейства П, Р, Ш, К, О, Т, Н. Зёрна и число случаев каждого
-//! семейства — здесь; смена генератора после первой сверки — строкой `result.md`.
+//! The cases of the text synthetics (brief S1-18, A5): a generator by the columns of the table §19
+//! of `research/25` and own families P, R, Sh, K, O, T, N. The seeds and the number of cases of
+//! each family are here; a change of the generator after the first comparison is a row of
+//! `result.md`.
 #![allow(dead_code)]
 
 use std::sync::Arc;
@@ -8,26 +9,26 @@ use std::sync::Arc;
 use crate::build::{FontDef, Page, Program, fixture, fmt, ls, pdf_string, stream};
 use crate::common::Lcg;
 
-/// Метки неготового (бриф Р11, A5).
+/// The labels of the not-ready (brief R11, A5).
 pub const ILYA: &str = "Ilya";
 pub const LATER: &str = "R8+";
-/// До S1-24 — у случаев 118 и 119; с S1-24 обводка готова (бриф S1-24, Р12).
+/// Before S1-24 for cases 118 and 119; since S1-24 the stroke is ready (brief S1-24, R12).
 pub const STROKE_T3: &str = "R4 обводка (S1-24)";
 pub const GS_ONLY: &str = "gs draws, we do not";
 
-/// Ожидание случая.
+/// The expectation of a case.
 #[derive(Clone, Debug)]
 pub enum Expect {
-    /// «Совпал» с gs, `missing() == []`.
+    /// 'Matched' with gs, `missing() == []`.
     Match,
-    /// Отказ `NotReady`, в списке — метка задачи.
+    /// The refusal `NotReady`, the list holds the label of the task.
     NotReady(&'static str),
-    /// Отказ `NotReady` с меткой; в «черновике» — «совпал» с gs.
+    /// The refusal `NotReady` with a label; in the 'draft' it is 'matched' with gs.
     Draft(&'static str),
 }
 
-/// Итог gs из таблицы §19 (ещё одна проверка, бриф A5): число закрашенных пикселей
-/// пластины и рамка K (столбцы и строки включительно) при `dpi`.
+/// The gs result from the table §19 (one more check, brief A5): the number of painted pixels of the
+/// plate and the box of K (columns and rows inclusive) at `dpi`.
 #[derive(Clone, Debug, Default)]
 pub struct Check {
     pub dpi: u32,
@@ -45,39 +46,40 @@ pub struct Case {
     pub dpis: Vec<u32>,
     pub expect: Expect,
     pub check: Option<Check>,
-    /// Есть невстроенный шрифт: эталон зависит от карты в рецепте.
+    /// There is a non-embedded font: the reference depends on the map in the recipe.
     pub unembedded: bool,
-    /// Имя случая с теми же пикселями (метод e12: невстроенный = встроенный Liberation).
+    /// The name of a case with the same pixels (method e12: non-embedded = the embedded
+    /// Liberation).
     pub same: Option<String>,
-    /// MediaBox, pt: кадр gs при dpi — [`Case::frame`].
+    /// MediaBox, pt: the gs frame at dpi is [`Case::frame`].
     pub size: (f64, f64),
-    /// Известное расхождение gs со стандартом (решение Ильи 2026-11-29 «стандарт
-    /// сильнее gs»): эталон — gs на равносильном входе, где поведение по стандарту
-    /// записано явно, и пункт стандарта.
+    /// A known difference of gs from the standard (Ilya's decision of 2026-11-29 'the standard wins
+    /// over gs'): the reference is gs on an equivalent input where the behaviour by the standard is
+    /// written explicitly, and the clause of the standard.
     pub standard: Option<(Equivalent, &'static str)>,
-    /// Символьные шрифты движка в рецепте эталона (бриф S1-74, Р6): строки карты
-    /// `/Symbol`, `/ZapfDingbats` на программы Type 1 подстановки. Только у этих случаев:
-    /// у прочих ключ кеша прежний.
+    /// The symbolic fonts of the engine in the reference recipe (brief S1-74, R6): the map rows
+    /// `/Symbol`, `/ZapfDingbats` to the Type 1 programs of the substitution. Only for these cases:
+    /// for the others the cache key is as before.
     pub symbolic: bool,
-    /// Чтение gs без режима gs выбора глифа (бриф S1-74, A3): страница, которую свой рендер
-    /// по стандарту рисует так, как gs — исходный файл (у подстановки Type 1 имя
-    /// кодировки gs не применяет — та же страница без `/Encoding`).
+    /// The gs reading without a gs mode of glyph choice (brief S1-74, A3): the page that the own
+    /// render draws by the standard as gs does is the original file (for a Type 1 substitution gs
+    /// does not apply the encoding name: the same page without `/Encoding`).
     pub gs_reading: Option<Vec<u8>>,
 }
 
-/// Равносильный вход gs у известного расхождения со стандартом.
+/// The gs equivalent input of a known difference from the standard.
 #[derive(Clone, Debug)]
 pub enum Equivalent {
-    /// Свой файл.
+    /// The own file.
     Page(Vec<u8>),
-    /// Контур кусков своей обводки заливкой при 72 dpi (`stroke/contour.rs`, S1-24):
-    /// страница в пикселях устройства — у gs та же сетка при любом разрешении случая.
-    /// Случай — только обводка текста одной краской K без обтравки; равносильность
-    /// проверяет `hashes` (свой рендер контура = свой рендер случая).
+    /// The contour of the pieces of its own stroke as a fill at 72 dpi (`stroke/contour.rs`,
+    /// S1-24): a page in device pixels has in gs the same grid at any resolution of the case. The
+    /// case is only a text stroke in one colourant K without a clip; the equivalence is checked by
+    /// `hashes` (the own render of the contour = the own render of the case).
     Contour,
 }
 
-/// Четыре разрешения — у страниц не больше 100 × 100 pt (бриф A5).
+/// Four resolutions for pages of at most 100 × 100 pt (brief A5).
 pub const DPIS: [u32; 4] = [72, 150, 300, 600];
 
 pub fn dpis(own: &[u32], page: &Page) -> Vec<u32> {
@@ -106,22 +108,22 @@ pub fn case(name: impl Into<String>, page: &Page, own: &[u32], expect: Expect) -
     }
 }
 
-/// Байт на пиксель кадра страницы: 4 канала × 2 байта (`psdcmyk16`; у `tiffsep` меньше).
+/// Bytes per pixel of the page frame: 4 channels × 2 bytes (`psdcmyk16`; `tiffsep` has fewer).
 pub const FRAME_BYTES: u64 = 8;
-/// Наибольший кадр gs, байт (правило нагрузки координатора 2026-11-29: не больше 4 ГБ).
+/// The largest gs frame, bytes (the coordinator's load rule of 2026-11-29: at most 4 GB).
 pub const FRAME_LIMIT: u64 = 4_000_000_000;
-/// Компонент кадра gs у рецепта пластин: 4 + `-dMaxSpots=60`.
+/// The components of the gs frame of the plate recipe: 4 + `-dMaxSpots=60`.
 pub const GS_COMPONENTS: u64 = 64;
 
-/// `-dMaxBitmap` рецепта пластин, байт ([`gsref::recipe::MAX_BITMAP`]).
+/// `-dMaxBitmap` of the plate recipe, bytes ([`gsref::recipe::MAX_BITMAP`]).
 pub fn gs_max_bitmap() -> u64 {
     gsref::recipe::MAX_BITMAP
         .strip_prefix("-dMaxBitmap=")
         .and_then(|v| v.parse().ok())
-        .expect("MAX_BITMAP — «-dMaxBitmap=<байт>»")
+        .expect("MAX_BITMAP is '-dMaxBitmap=<bytes>'")
 }
 
-/// Пикселей кадра `w × h` pt при `dpi`.
+/// The pixels of the frame `w × h` pt at `dpi`.
 fn pixels(w: f64, h: f64, dpi: u32) -> u64 {
     let px = |pt: f64| (pt * f64::from(dpi) / 72.0).ceil() as u64;
     px(w) * px(h)
@@ -146,7 +148,7 @@ impl Case {
         self
     }
 
-    /// Невстроенный Symbol или ZapfDingbats: эталон — с символьными шрифтами в рецепте
+    /// A non-embedded Symbol or ZapfDingbats: the reference has the symbolic fonts in the recipe
     /// ([`Case::symbolic`]).
     pub fn symbolic(mut self) -> Case {
         self.unembedded = true;
@@ -154,41 +156,44 @@ impl Case {
         self
     }
 
-    /// Кадр страницы при `dpi`, байт: ⌈w·dpi/72⌉ × ⌈h·dpi/72⌉ × [`FRAME_BYTES`].
+    /// The page frame at `dpi`, bytes: ⌈w·dpi/72⌉ × ⌈h·dpi/72⌉ × [`FRAME_BYTES`].
     pub fn frame(&self, dpi: u32) -> u64 {
         pixels(self.size.0, self.size.1, dpi) * FRAME_BYTES
     }
 
-    /// Кадр страницы у gs, байт: [`GS_COMPONENTS`] компонент × `bytes` (1 — `tiffsep`,
-    /// 2 — `psdcmyk16`).
+    /// The page frame in gs, bytes: [`GS_COMPONENTS`] components × `bytes` (1 is `tiffsep`, 2 is
+    /// `psdcmyk16`).
     pub fn gs_page(&self, dpi: u32, bytes: u64) -> u64 {
         pixels(self.size.0, self.size.1, dpi) * GS_COMPONENTS * bytes
     }
 
-    /// Память кадров gs по рецепту пластин, байт (замер `measurements.md`, «Память gs» и
-    /// «Рецепт gsref: вариант 3 — полная сверка»): gs открывает устройство на Letter
-    /// (612 × 792 pt), затем — на странице; кадр не больше [`gs_max_bitmap`] держит
-    /// целым, больший режет на полосы (их память — десятки МБ, здесь 0). Сумма — верхняя
-    /// граница: замеренный пик ближе к большему из двух.
+    /// The memory of the gs frames by the plate recipe, bytes (the measurement of
+    /// `measurements.md`, 'gs memory' and 'The gsref recipe: variant 3, the full comparison'): gs
+    /// opens the device on Letter (612 × 792 pt), then on the page; a frame of at most
+    /// [`gs_max_bitmap`] it keeps whole, a larger one it cuts into bands (their memory is tens of
+    /// MB, here 0). The sum is an upper bound: the measured peak is closer to the larger of the
+    /// two.
     pub fn gs_frame(&self, dpi: u32, bytes: u64) -> u64 {
         let whole = |frame: u64| if frame <= gs_max_bitmap() { frame } else { 0 };
         whole(pixels(612.0, 792.0, dpi) * GS_COMPONENTS * bytes) + whole(self.gs_page(dpi, bytes))
     }
 
-    /// Эталон gs — на равносильном файле `page` (поведение по стандарту, пункт `clause`).
+    /// The gs reference is on the equivalent file `page` (the behaviour by the standard, the clause
+    /// `clause`).
     pub fn standard(mut self, page: &Page, clause: &'static str) -> Case {
         self.standard = Some((Equivalent::Page(page.bytes()), clause));
         self
     }
 
-    /// Эталон gs — на контуре кусков своей обводки ([`Equivalent::Contour`]).
+    /// The gs reference is on the contour of the pieces of its own stroke
+    /// ([`Equivalent::Contour`]).
     pub fn contour(mut self, clause: &'static str) -> Case {
         self.standard = Some((Equivalent::Contour, clause));
         self
     }
 
-    /// Вход gs, если он не зависит от своего рендера: равносильный файл у известного
-    /// расхождения со стандартом, иначе свой; у контура — `None`.
+    /// The gs input if it does not depend on the own render: the equivalent file of a known
+    /// difference from the standard, otherwise the own one; for the contour `None`.
     pub fn gs_pdf(&self) -> Option<&[u8]> {
         match &self.standard {
             None => Some(&self.pdf),
@@ -197,9 +202,9 @@ impl Case {
         }
     }
 
-    /// sha256 входа для строки `text.tsv`: свой файл, у известного расхождения со
-    /// стандартом — свой и равносильный подряд (правка любого делает строку устаревшей);
-    /// у контура — свой и метка `contour`.
+    /// The sha256 of the input for a row of `text.tsv`: the own file, for a known difference from
+    /// the standard the own and the equivalent one in a row (a change of either makes the row
+    /// stale); for the contour the own and the label `contour`.
     pub fn input_sha(&self) -> String {
         match &self.standard {
             None => gsref::hex(&gsref::sha256(&self.pdf)),
@@ -212,7 +217,7 @@ impl Case {
         }
     }
 
-    /// Чтение gs исходного — свой рендер страницы `page` ([`Case::gs_reading`]).
+    /// The gs reading of the original is the own render of the page `page` ([`Case::gs_reading`]).
     pub fn gs_reading(mut self, page: &Page) -> Case {
         self.gs_reading = Some(page.bytes());
         self
@@ -224,7 +229,7 @@ impl Case {
     }
 }
 
-/// Все случаи: §19, затем семейства.
+/// All cases: §19, then the families.
 pub fn all() -> Vec<Case> {
     let mut cases = research25();
     cases.extend(families());
@@ -232,17 +237,18 @@ pub fn all() -> Vec<Case> {
     cases
 }
 
-// ---------- шрифты ----------
+// ---------- fonts ----------
 
-/// LS: Liberation Sans, встроен в `FontFile2`, WinAnsi, флаг 32, `/Widths` из `hmtx`.
+/// LS: Liberation Sans, embedded in `FontFile2`, WinAnsi, flag 32, `/Widths` from `hmtx`.
 pub fn ls_font() -> FontDef {
     FontDef::tt(ls())
 }
 
-/// Пункты стандарта у известных расхождений gs (решение Ильи 2026-11-29 «стандарт
-/// сильнее gs», `result.draft.md`, таблица сверки правил).
+/// The standard's clauses for the known differences of gs (Ilya's decision of 2026-11-29 'the
+/// standard wins over gs', `result.draft.md`, the table of the comparison of rules).
 pub const CLIP_NO_GLYPHS: &str = "ISO 32000-1 §9.3.6";
-/// CID без глифа в CIDFont — notdef-запись кода, иначе CID 0 (бриф S1-41, Р2).
+/// A CID without a glyph in the CIDFont is the notdef record of the code, otherwise CID 0 (brief
+/// S1-41, R2).
 pub const CID_NOTDEF: &str = "ISO 32000-1 §9.7.6.3";
 pub const TT_ENCODING: &str = "ISO 32000-1 §9.6.6.4";
 pub const MAC_OS_ROMAN: &str = "ISO 32000-1 §9.6.6.4, Table 115";
@@ -251,35 +257,35 @@ pub const T1_NAMED: &str = "ISO 32000-1 Table 111";
 pub const T1_NOTDEF: &str = "ISO 32000-1 §9.6.6.2";
 pub const T1_BUILTIN: &str = "ISO 32000-1 Table 111, Annex D";
 pub const T3_NO_PROC: &str = "ISO 32000-1 §9.6.5";
-/// Скрытый показ сдвигает позицию, его глифы входят в обтравку (ревью диффа шага 4, Н2).
+/// A hidden show shifts the position, its glyphs enter the clip (diff review of step 4, N2).
 pub const OC_HIDDEN: &str = "ISO 32000-1 §8.11.3.1";
-/// Код вне FirstChar…LastChar у Type 3 — ширина 0 (ревью диффа шага 4, Н12).
+/// A code outside FirstChar…LastChar in a Type 3 has width 0 (diff review of step 4, N12).
 pub const T3_WIDTH: &str = "ISO 32000-1 Table 112";
-/// Обводка текста: параметры линии в пространстве пользователя, заливка и обводка по
-/// глифу (бриф S1-18, шаг 5). Пункт — тот же, что у обтравки без глифов: слова
-/// «обводка текста» отличают случай (режим gs — только у обводки).
+/// The text stroke: the line parameters in user space, fill and stroke along the glyph (brief
+/// S1-18, step 5). The clause is the same as for the clip without glyphs: the words 'text stroke'
+/// tell the case apart (the gs mode is only for the stroke).
 pub const TEXT_STROKE: &str = "ISO 32000-1 §9.3.6, text stroke";
 
-/// Пункт стандарта: показ в режиме 3 сдвигает положение на ширины глифов, `Tc` и `Tw`
-/// (решение Ильи 2026-11-29; gs 10.08.0 не сдвигает, `measurements.md`, «Режим 3»).
+/// The clause of the standard: a show in mode 3 shifts the position by the glyph widths, `Tc` and
+/// `Tw` (Ilya's decision of 2026-11-29; gs 10.08.0 does not shift, `measurements.md`, 'Mode 3').
 pub const TR3_ADVANCE: &str = "ISO 32000-1 §9.4.4";
 
-/// Сдвиг показа `text` шрифтом `font` кеглем `size` без `Tc`, `Tw` и `Tz` — число для
-/// `Td` равносильного файла (ширины из `/Widths`, ISO 32000-1 §9.4.4).
+/// The shift of the show `text` in the font `font` of size `size` without `Tc`, `Tw` and `Tz`: the
+/// number for `Td` of the equivalent file (the widths from `/Widths`, ISO 32000-1 §9.4.4).
 pub fn advance(font: &FontDef, text: &[u8], size: f64) -> String {
     let sum: f64 = text
         .iter()
-        .map(|&c| font.width(c).expect("ширина кода в /Widths"))
+        .map(|&c| font.width(c).expect("code width in /Widths"))
         .sum();
     format!("{}", sum * size / 1000.0)
 }
 
-/// Строка показа `Tj` из ASCII.
+/// The `Tj` show string of ASCII.
 pub fn tj(text: &str) -> String {
     format!("{} Tj", pdf_string(text.as_bytes()))
 }
 
-/// Ширина строки в тысячных у LS (оценка места на странице).
+/// The width of a string in thousandths for LS (an estimate of the room on the page).
 pub fn ls_extent(text: &str) -> f64 {
     text.chars()
         .map(|c| if c == ' ' { 278.0 } else { 610.0 })
@@ -311,7 +317,7 @@ fn research25() -> Vec<Case> {
 
 const HAMBURG: &str = "Hamburgefonstiv 0123";
 
-/// Строка `text` шрифтом `font` кеглем `size` с `Td x y`; страница по месту.
+/// The string `text` in the font `font` of size `size` with `Td x y`; the page by the room.
 pub fn line(font: FontDef, text: &str, size: f64, x: f64, y: f64) -> Page {
     let width = (x + ls_extent(text) * size / 1000.0 + 10.0)
         .ceil()
@@ -331,15 +337,15 @@ pub fn line(font: FontDef, text: &str, size: f64, x: f64, y: f64) -> Page {
     )
 }
 
-/// e1: размеры и разрешения TrueType (1–17).
+/// e1: TrueType sizes and resolutions (1–17).
 fn e1() -> Vec<Case> {
     let rows: [(u32, f64, u32, Option<u64>); 17] = [
         (1, 4.0, 72, Some(70)),
         (2, 7.0, 72, Some(164)),
         (3, 12.0, 72, Some(329)),
         (4, 33.0, 72, Some(2354)),
-        // 5, 9, 80: K на нашей странице — строка в ней целиком; таблица §19 — на 600 и
-        // 500 pt (`research/25` §23 п. 7: правило то же, gs на наших страницах — эти числа).
+        // 5, 9, 80: K on our page is the string in it whole; the §19 table is at 600 and 500 pt
+        // (`research/25` §23 item 7: the rule is the same, gs on our pages gives these numbers).
         (5, 72.0, 72, Some(11_181)),
         (6, 4.0, 150, Some(180)),
         (7, 9.0, 150, Some(828)),
@@ -366,10 +372,10 @@ fn e1() -> Vec<Case> {
         .collect()
 }
 
-/// e2: начало, матрицы, `Tz`/`Ts`/`Tc`/`Tw`, контурные размеры (18–61).
+/// e2: the start, matrices, `Tz`/`Ts`/`Tc`/`Tw`, contour sizes (18–61).
 fn e2() -> Vec<Case> {
     let mut v = Vec::new();
-    // 18–34: начало §3 на странице 200 × 120 pt при 72 dpi.
+    // 18–34: the start of §3 on a 200 × 120 pt page at 72 dpi.
     let origin: [(u32, &str, &str, &str); 17] = [
         (18, "Hil", "10", "50"),
         (19, "Hil", "10.4375", "50"),
@@ -399,7 +405,7 @@ fn e2() -> Vec<Case> {
         let c = case(format!("§19-{n}"), &page, &[72], Expect::Match);
         v.push(if n == 18 { c.k(72, 40) } else { c });
     }
-    // 35, 36: левый край обрезан.
+    // 35, 36: the left edge is cut.
     let page = Page::new(
         100.0,
         100.0,
@@ -414,7 +420,7 @@ fn e2() -> Vec<Case> {
         format!("BT /F0 24 Tf 0.3 50 Td {} ET", tj("HH")),
     );
     v.push(case("§19-36", &page, &[150], Expect::Match).k(150, 824));
-    // 37–48: повороты, зеркала, наклон, анизотропия при 150 dpi.
+    // 37–48: rotations, mirrors, slant, anisotropy at 150 dpi.
     let rotations: [(u32, f64, u64); 8] = [
         (37, 5.0, 784),
         (38, 30.0, 789),
@@ -482,7 +488,7 @@ fn e2() -> Vec<Case> {
             None => c,
         });
     }
-    // 58–61: «W» контуром при 300 dpi.
+    // 58–61: 'W' as a contour at 300 dpi.
     for (n, size) in [(58, 130.0), (59, 136.0), (60, 160.0), (61, 300.0)] {
         let page = line(ls_font(), "W", size, 5.0, 20.0);
         v.push(case(format!("§19-{n}"), &page, &[300], Expect::Match));
@@ -494,7 +500,7 @@ pub fn round6(v: f64) -> f64 {
     (v * 1e6).round() / 1e6
 }
 
-/// e3, e3b: порог «битмап/контур» (62–78).
+/// e3, e3b: the 'bitmap/contour' threshold (62–78).
 fn e3() -> Vec<Case> {
     let rows: [(u32, &str, f64, u32); 17] = [
         (62, "o", 162.25, 300),
@@ -523,7 +529,7 @@ fn e3() -> Vec<Case> {
         .collect()
 }
 
-/// Простой Type 1 (`t1.pfb`), CFF и OpenType-CFF из контуров LS с WinAnsi.
+/// A simple Type 1 (`t1.pfb`), CFF and OpenType-CFF from the contours of LS with WinAnsi.
 pub fn t1_font() -> FontDef {
     FontDef::simple(
         "Type1",
@@ -587,7 +593,7 @@ fn e4_e5() -> Vec<Case> {
         .collect()
 }
 
-/// e6, e6b: режимы `Tr` (91–111). Страница 300 × 100 pt.
+/// e6, e6b: the `Tr` modes (91–111). A page of 300 × 100 pt.
 fn e6() -> Vec<Case> {
     let mut v = Vec::new();
     let hob = |x: &str, y: &str, pre: &str, tr: u8, after: &str| {
@@ -714,7 +720,7 @@ fn e6() -> Vec<Case> {
         let c = case(format!("§19-{n}"), &page, &[dpi], expect);
         v.push(if check.dpi == 0 { c } else { c.check(check) });
     }
-    // 100: невидимый «Hob», затем «H».
+    // 100: an invisible 'Hob', then 'H'.
     let shown = |explicit: &str| {
         Page::new(
             300.0,
@@ -727,14 +733,14 @@ fn e6() -> Vec<Case> {
             ),
         )
     };
-    // Равносильный файл: «H» — явным `Td` туда, куда его ставит стандарт.
+    // The equivalent file: 'H' by an explicit `Td` to where the standard puts it.
     let equivalent = shown(&format!("{} 0 Td ", advance(&ls_font(), b"Hob", 40.0)));
     v.push(
         case("§19-100", &shown(""), &[72], Expect::Match)
             .k(72, 269)
             .standard(&equivalent, TR3_ADVANCE),
     );
-    // 101: смена 7 → 0 после глифа — жалоба gs (класс Г): «Илья», в «черновике» — gs.
+    // 101: a change 7 → 0 after a glyph is a gs complaint (class G): 'Ilya'; in the 'draft' gs.
     let page = Page::new(
         300.0,
         100.0,
@@ -752,22 +758,22 @@ fn e6() -> Vec<Case> {
             ..Check::default()
         }),
     );
-    // 102: пустая текстовая обтравка.
+    // 102: an empty text clip.
     let page = Page::new(
         300.0,
         100.0,
         vec![ls_font()],
         format!("BT 7 Tr ET {k_rect}"),
     );
-    // Обтравки нет (ISO 32000-1 §9.3.6; gs — обрезано всё): K — весь прямоугольник,
-    // 300 × 100 pt при 72 dpi. Равносильный файл — без текстового объекта.
+    // There is no clip (ISO 32000-1 §9.3.6; gs clips everything): K is the whole rectangle, 300 ×
+    // 100 pt at 72 dpi. The equivalent file has no text object.
     let equivalent = Page::new(300.0, 100.0, vec![ls_font()], k_rect.to_string());
     v.push(
         case("§19-102", &page, &[72], Expect::Match)
             .k(72, 30_000)
             .standard(&equivalent, CLIP_NO_GLYPHS),
     );
-    // 109: «o» у (0, 0) после неявных ET/BT.
+    // 109: 'o' at (0, 0) after implicit ET/BT.
     let page = Page::new(
         100.0,
         100.0,
@@ -801,7 +807,7 @@ pub fn none() -> Check {
     Check::default()
 }
 
-/// Type 3: FontMatrix 0,001, `/Widths` 1000; глифы — процедуры по кодам `A`, `B`, ….
+/// Type 3: FontMatrix 0.001, `/Widths` 1000; the glyphs are procedures by the codes `A`, `B`, ….
 pub fn type3(procs: &[(u8, &str)]) -> FontDef {
     let mut extra = Vec::new();
     let mut entries = Vec::new();
@@ -828,7 +834,7 @@ pub fn type3(procs: &[(u8, &str)]) -> FontDef {
     }
 }
 
-/// e7: Type 3 (112–127). Страница 100 × 100 pt.
+/// e7: Type 3 (112–127). A page of 100 × 100 pt.
 fn e7() -> Vec<Case> {
     let square = "1000 0 0 0 1000 1000 d1 100 100 600 600 re f";
     let font = || {
@@ -930,16 +936,16 @@ fn e7() -> Vec<Case> {
         },
         {
             let (n, p) = show(118, "40", "10", "20", "1 w", "(D) Tj", "");
-            // Обводка готова с S1-24 (бриф S1-24, Р12): «совпал» с gs; `1 w` в глифе —
-            // тоньше пикселя, в глифе — тонким путём, как у gs (ISO 32000-1 §10.6.4,
-            // последний абзац).
+            // The stroke has been ready since S1-24 (brief S1-24, R12): 'matched' with gs; `1 w` in
+            // a glyph is thinner than a pixel, in a glyph by a thin path, as in gs (ISO 32000-1
+            // §10.6.4, the last paragraph).
             (n, p, Expect::Match, none())
         },
         {
             let (n, p) = show(119, "40", "10", "20", "1 w", "(E) Tj", "");
-            // Обводка готова с S1-24 (бриф S1-24, Р12): «совпал» с gs; `1 w` в глифе —
-            // тоньше пикселя, в глифе — тонким путём, как у gs (ISO 32000-1 §10.6.4,
-            // последний абзац).
+            // The stroke has been ready since S1-24 (brief S1-24, R12): 'matched' with gs; `1 w` in
+            // a glyph is thinner than a pixel, in a glyph by a thin path, as in gs (ISO 32000-1
+            // §10.6.4, the last paragraph).
             (n, p, Expect::Match, none())
         },
         {
@@ -984,8 +990,8 @@ fn e7() -> Vec<Case> {
             let (n, p) = show(124, "40", "10", "20", "1 0 0 0 K", "1 Tr (A) Tj", "");
             (n, p, Expect::Match, kc(72, 576))
         },
-        // 125 — ниже: у Type 3 действует только режим 3, обтравки нет (ISO 32000-1 §9.3.6).
-        // 126 — ниже: эталон на равносильном файле (режим 3 по стандарту).
+        // 125 below: in a Type 3 only mode 3 applies, there is no clip (ISO 32000-1 §9.3.6). 126
+        // below: the reference is on the equivalent file (mode 3 by the standard).
         {
             let (n, p) = show(127, "140", "10", "-20", "", "(F) Tj", "");
             (
@@ -1005,9 +1011,9 @@ fn e7() -> Vec<Case> {
         let c = case(format!("§19-{n}"), &page, &[72], expect);
         v.push(if check.dpi == 0 { c } else { c.check(check) });
     }
-    // 125: `7 Tr` у Type 3 — глиф рисуется, обтравки нет (ISO 32000-1 §9.3.6; gs —
-    // обтравка пустая, C 0): C-прямоугольник после `ET` — вся страница 100 × 100 pt и
-    // выбивает K глифа. Равносильный файл — `0 Tr`.
+    // 125: `7 Tr` in a Type 3: the glyph is drawn, there is no clip (ISO 32000-1 §9.3.6; gs has an
+    // empty clip, C 0): the C rectangle after `ET` is the whole 100 × 100 pt page and knocks out
+    // the K of the glyph. The equivalent file is `0 Tr`.
     let c_rect = "1 0 0 0 k 0 0 100 100 re f";
     let (n, original) = show(125, "40", "10", "20", "", "7 Tr (A) Tj", c_rect);
     let (_, equivalent) = show(n, "40", "10", "20", "", "0 Tr (A) Tj", c_rect);
@@ -1021,8 +1027,8 @@ fn e7() -> Vec<Case> {
             })
             .standard(&equivalent, CLIP_NO_GLYPHS),
     );
-    // 126: режим 3 сдвигает положение (ISO 32000-1 §9.4.4); равносильный файл — второй «A»
-    // явным `Td` на ширину первого.
+    // 126: mode 3 shifts the position (ISO 32000-1 §9.4.4); the equivalent file is a second 'A' by
+    // an explicit `Td` by the width of the first.
     let (n, original) = show(126, "40", "10", "20", "", "3 Tr (A) Tj 0 Tr (A) Tj", "");
     let step = advance(&font(), b"A", 40.0);
     let explicit = format!("3 Tr (A) Tj 0 Tr {step} 0 Td (A) Tj");
@@ -1032,20 +1038,20 @@ fn e7() -> Vec<Case> {
             .check(kc(72, 576))
             .standard(&equivalent, TR3_ADVANCE),
     );
-    // 115: путь для сравнения.
+    // 115: the path for comparison.
     let page = Page::new(100.0, 100.0, vec![], "14.3 24 24 24 re f");
     v.push(case("§19-115", &page, &[72], Expect::Match).k(72, 600));
     v
 }
 
-/// Простой TrueType из `data` с флагами, `/BaseFont` и ключами (`/Encoding` …);
-/// `/Widths` из программы.
+/// A simple TrueType from `data` with flags, `/BaseFont` and keys (`/Encoding` …); `/Widths` from
+/// the program.
 pub fn tt_with(data: Arc<[u8]>, base: &str, flags: u32, keys: &str) -> FontDef {
     FontDef::simple("TrueType", base, keys, flags, Some(Program::truetype(data)))
         .with_widths(32, 255)
 }
 
-/// Один код `code` кеглем 40 pt в `Td 10 15` на странице 60 × 60 pt.
+/// One code `code` of size 40 pt in `Td 10 15` on a 60 × 60 pt page.
 pub fn one_code(font: FontDef, code: u8, size: &str, x: &str, y: &str) -> Page {
     Page::new(
         60.0,
@@ -1055,7 +1061,7 @@ pub fn one_code(font: FontDef, code: u8, size: &str, x: &str, y: &str) -> Page {
     )
 }
 
-/// e8: кодировки TrueType (128–152).
+/// e8: TrueType encodings (128–152).
 fn e8() -> Vec<Case> {
     let win = "/Encoding /WinAnsiEncoding";
     let diff = |d: &str| format!("/Encoding << /Type /Encoding /Differences [{d}] >>");
@@ -1128,14 +1134,14 @@ fn e8() -> Vec<Case> {
             let page = one_code(font, code, "40", "10", "15");
             let c = case(format!("§19-{n}"), &page, &[72], Expect::Match);
             match n {
-                // Флаг Nonsymbolic — таблица имён, имя `/BaseFont` не в счёт (gs — A):
-                // равносильный файл — то же с `/BaseFont /PdfeTest`.
+                // The flag Nonsymbolic: the name table, the name `/BaseFont` does not count (gs:
+                // A): the equivalent file is the same with `/BaseFont /PdfeTest`.
                 150 => {
                     let font = tt_with(ls(), "PdfeTest", 32, &diff("65 /B"));
                     c.standard(&one_code(font, code, "40", "10", "15"), TT_ENCODING)
                 }
-                // `.notdef` из `post` рисуется (gs — пусто): равносильный файл — глиф 0
-                // того же LS через CIDFontType2 с `/CIDToGIDMap /Identity`.
+                // The `.notdef` from `post` is drawn (gs: empty): the equivalent file is glyph 0 of
+                // the same LS through CIDFontType2 with `/CIDToGIDMap /Identity`.
                 151 => {
                     let page = Page::new(
                         60.0,
@@ -1151,7 +1157,7 @@ fn e8() -> Vec<Case> {
         .collect()
 }
 
-/// e9: ширины простых шрифтов (153–161): LS «AHII» 20 pt в `Td 10,3 15`.
+/// e9: widths of simple fonts (153–161): LS 'AHII' 20 pt in `Td 10.3 15`.
 fn e9() -> Vec<Case> {
     let base = |keys: &str| {
         FontDef::simple(
@@ -1208,7 +1214,7 @@ fn e9() -> Vec<Case> {
         .collect()
 }
 
-/// CIDFontType2 из LS (GID как у §19): Identity-H или -V, ключи потомка.
+/// A CIDFontType2 from LS (GIDs as in §19): Identity-H or -V, the keys of the descendant.
 pub fn cid2(encoding: &str, keys: &str) -> FontDef {
     FontDef::Type0 {
         encoding: format!("/{encoding}"),
@@ -1217,7 +1223,7 @@ pub fn cid2(encoding: &str, keys: &str) -> FontDef {
     }
 }
 
-/// Двухбайтовые коды строкой PDF.
+/// Two-byte codes as a PDF string.
 pub fn codes(cids: &[u16]) -> String {
     let bytes: Vec<u8> = cids.iter().flat_map(|c| c.to_be_bytes()).collect();
     pdf_string(&bytes)
@@ -1281,7 +1287,7 @@ fn e10() -> Vec<Case> {
             Expect::Match,
         ));
     }
-    // 166: CIDToGIDMap меняет A и B; 167: карта 20 байт.
+    // 166: CIDToGIDMap swaps A and B; 167: a map of 20 bytes.
     let mut swap = Vec::new();
     for cid in 0u16..=B {
         let gid = match cid {
@@ -1319,7 +1325,7 @@ fn e10() -> Vec<Case> {
             Expect::Match,
         ));
     }
-    // 169: свой CMap-поток (бриф S1-41, посадка 2).
+    // 169: an own CMap stream (brief S1-41, landing 2).
     let cmap = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
 /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> def \
 /CMapName /PdfeTest def /CMapType 1 def 2 begincodespacerange <00> <7F> <8000> <FFFF> \
@@ -1343,7 +1349,7 @@ CMapName currentdict /CMap defineresource pop end end";
     v
 }
 
-/// Type0 с CMap-потоком `cmap` вместо имени `/Encoding`.
+/// A Type0 with the CMap stream `cmap` instead of the name `/Encoding`.
 fn with_cmap_stream(font: FontDef, cmap: &[u8]) -> FontDef {
     let FontDef::Type0 {
         descendant,
@@ -1379,12 +1385,12 @@ fn with_cmap_stream(font: FontDef, cmap: &[u8]) -> FontDef {
     }
 }
 
-/// e11, e12: невстроенные и битые (172–189); рецепт с картой (Р13).
+/// e11, e12: non-embedded and broken (172–189); the recipe with the map (R13).
 fn e11_e12() -> Vec<Case> {
     let mut v = Vec::new();
     let text = "Hamburgefonstiv";
     let widths = || {
-        // Ширины Liberation Sans — те же, что даст карта.
+        // The widths of Liberation Sans are the same as the map will give.
         let FontDef::Simple { keys, .. } = ls_font() else {
             unreachable!()
         };
@@ -1500,7 +1506,7 @@ fn e11_e12() -> Vec<Case> {
     for (n, font, dpi, expect) in rows {
         v.push(case(format!("§19-{n}"), &show(font), &[dpi], expect).unembedded());
     }
-    // 181–183: битые программы — «Илья: битая программа»; 184 — TrueType в FontFile.
+    // 181–183: broken programs are 'Ilya: a broken program'; 184 is a TrueType in FontFile.
     let data = ls();
     let broken: Vec<(u32, Program, Expect)> = vec![
         (
@@ -1541,7 +1547,7 @@ fn e11_e12() -> Vec<Case> {
     v
 }
 
-/// e13: некэшированный глиф у края (190–194); страница 200 × 150 pt.
+/// e13: an uncached glyph at the edge (190–194); a page of 200 × 150 pt.
 fn e13() -> Vec<Case> {
     let rows: [(u32, u32, &str, &str); 5] = [
         (190, 180, "-20", "20"),
@@ -1563,7 +1569,7 @@ fn e13() -> Vec<Case> {
         .collect()
 }
 
-/// e14: кодировки Type 1 (195–206): `t1.pfb`, встроенная 65 → B.
+/// e14: Type 1 encodings (195–206): `t1.pfb`, built-in 65 → B.
 fn e14() -> Vec<Case> {
     let font = |base: &str, flags: u32, keys: &str| {
         FontDef::simple(
@@ -1594,9 +1600,9 @@ fn e14() -> Vec<Case> {
         (205, font("PdfeTest", 32, &diff("65 (x) /H")), 0x41),
         (206, font("PdfeTest", 32, &diff("-1 /H /H")), 0x41),
     ];
-    // Равносильные файлы (стандарт сильнее gs): 197 — `/Differences` с именем встроенной
-    // кодировки; 200 — без имени Symbol; 203, 204 — `/.notdef` явно; 206 — без
-    // `/Encoding` (код 0x41 — встроенная).
+    // Equivalent files (the standard wins over gs): 197 is `/Differences` with the name of the
+    // built-in encoding; 200 without the name Symbol; 203, 204 with `/.notdef` explicit; 206
+    // without `/Encoding` (code 0x41 is the built-in one).
     let equivalent = |n: u32| -> Option<(FontDef, &'static str)> {
         Some(match n {
             197 => (font("PdfeTest", 32, &diff("65 /H 66 /C")), T1_BASE),
@@ -1618,7 +1624,7 @@ fn e14() -> Vec<Case> {
         .collect()
 }
 
-/// e15: ошибки байткода (207–212).
+/// e15: bytecode errors (207–212).
 fn e15() -> Vec<Case> {
     let rows: [(u32, &str, f64); 6] = [
         (207, "e15-glyph-0x28", 9.0),
@@ -1637,7 +1643,7 @@ fn e15() -> Vec<Case> {
         .collect()
 }
 
-/// e17: вертикальное письмо (221–229). Страница 100 × 170 pt.
+/// e17: vertical writing (221–229). A page of 100 × 170 pt.
 fn e17() -> Vec<Case> {
     let mut v = Vec::new();
     let abh = codes(&[36, 37, 43]);
@@ -1664,7 +1670,7 @@ fn e17() -> Vec<Case> {
         );
         v.push(case(format!("§19-{n}"), &page, &[72, 300], Expect::Match));
     }
-    // 228, 229: случайные кегли, положения и повороты.
+    // 228, 229: random sizes, positions and rotations.
     let ahbo = codes(&[36, 43, 37, 82]);
     let mut rng = Lcg(228);
     for k in 0..24 {
@@ -1711,7 +1717,7 @@ fn e17() -> Vec<Case> {
     v
 }
 
-/// e18: `TJ` и цепочки `Tj` (230–231): 10 случайных строк каждая.
+/// e18: `TJ` and chains of `Tj` (230–231): 10 random strings each.
 fn e18() -> Vec<Case> {
     let mut v = Vec::new();
     let mut rng = Lcg(230);
@@ -1768,23 +1774,23 @@ fn e18() -> Vec<Case> {
     v
 }
 
-// ---------- семейства ----------
+// ---------- families ----------
 
 fn families() -> Vec<Case> {
     crate::families::all()
 }
 
-/// Подстановка невстроенных простых шрифтов вне карты (бриф S1-41, Р6, А4): файл карты по
-/// флагам, псевдоним `Helv`, префикс подмножества — по флагам, подгонка ширины при узких
-/// `/Widths` (ширины Liberation Sans × f), без `/Widths`; сумма ширин подгонки 0 — без
-/// подгонки (ревью диффа посадки 1, М1); `Symbol` — подстановка Type 1 S1-74 (эталон с
-/// символьными шрифтами в рецепте; имя кодировки gs не применяет — равносильный файл со
-/// словарём `/BaseEncoding`), `ABCDEF+ZapfDingbats` — по флагам (бриф S1-74, Р5).
+/// Substitution of non-embedded simple fonts outside the map (brief S1-41, R6, A4): the map file by
+/// flags, the alias `Helv`, the subset prefix by flags, width fitting with narrow `/Widths` (the
+/// Liberation Sans widths × f), without `/Widths`; a fitting width sum of 0 means no fitting (diff
+/// review of landing 1, M1); `Symbol` is the S1-74 Type 1 substitution (the reference with the
+/// symbolic fonts in the recipe; gs does not apply the encoding name: an equivalent file with a
+/// `/BaseEncoding` dictionary), `ABCDEF+ZapfDingbats` by flags (brief S1-74, R5).
 fn s141_substitute() -> Vec<Case> {
     let FontDef::Simple { keys, .. } = ls_font() else {
         unreachable!()
     };
-    // Ширины Liberation Sans × f, округлённые до целого (`/Encoding` — как у `ls_font`).
+    // The Liberation Sans widths × f, rounded to an integer (`/Encoding` as in `ls_font`).
     let scaled = |f: f64| -> String {
         let (head, tail) = keys.split_once("/Widths [").unwrap();
         let (list, rest) = tail.split_once(']').unwrap();
@@ -1794,9 +1800,10 @@ fn s141_substitute() -> Vec<Case> {
             .collect();
         format!("{head}/Widths [{}]{rest}", list.join(" "))
     };
-    // Ширины подгонки в сумме 0 (ревью диффа посадки 1, М1): у кодов 97…122 — 500, у кода
-    // 96 (в показе его нет) — −13 000, прочие — Liberation Sans. Ширины кратны 1/8 кегля:
-    // сумма 0 точна и в долях кегля (`measurements.md`, «Ревью диффа посадки 1»).
+    // Fitting widths with the sum 0 (diff review of landing 1, M1): codes 97…122 have 500, code 96
+    // (it is not in the show) has −13 000, the others are Liberation Sans. The widths are multiples
+    // of 1/8 of the size: the sum 0 is exact in fractions of the size too (`measurements.md`, 'Diff
+    // review of landing 1').
     let zero_sum = || -> String {
         let (head, tail) = keys.split_once("/Widths [").unwrap();
         let (list, rest) = tail.split_once(']').unwrap();
@@ -1895,14 +1902,15 @@ fn s141_substitute() -> Vec<Case> {
             Expect::Match,
         ),
     ];
-    // Symbol (бриф S1-74, шаг 6): `/Encoding /WinAnsiEncoding` gs у подстановки Type 1 не
-    // применяет (`measurements.md` S1-74, §1.1), словарь с `/BaseEncoding` — применяет.
+    // Symbol (brief S1-74, step 6): gs does not apply `/Encoding /WinAnsiEncoding` for a Type 1
+    // substitution (`measurements.md` S1-74, §1.1), and a dictionary with `/BaseEncoding` it does
+    // apply.
     let base = scaled(1.0).replace(
         "/Encoding /WinAnsiEncoding",
         "/Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding >>",
     );
     let symbol = show(font("Type1", "Symbol", base, None));
-    // Чтение gs (S1-74, A3 (б)): та же страница без `/Encoding`.
+    // The gs reading (S1-74, A3 (b)): the same page without `/Encoding`.
     let no_encoding = scaled(1.0).replace("/Encoding /WinAnsiEncoding", "");
     let reading = show(font("Type1", "Symbol", no_encoding, None));
     rows.into_iter()
@@ -1925,10 +1933,10 @@ fn s141_substitute() -> Vec<Case> {
         .collect()
 }
 
-// ---------- S1-41, посадка 2: CMap (А2, А3) ----------
+// ---------- S1-41, landing 2: CMap (A2, A3) ----------
 
-/// CMap случая: имя `/X` или поток (ключи словаря сверх обязательных, тело; `{5}` в
-/// ключах — второй поток `base`, основа `/UseCMap`).
+/// The CMap of a case: the name `/X` or a stream (the dictionary keys beyond the mandatory ones,
+/// the body; `{5}` in the keys is the second stream `base`, the base of `/UseCMap`).
 enum CMapSrc {
     Name(&'static str),
     Stream {
@@ -1938,7 +1946,7 @@ enum CMapSrc {
     },
 }
 
-/// Тело CMap-потока вокруг записей.
+/// The body of a CMap stream around the entries.
 fn cmap_body(records: &str) -> String {
     format!(
         "/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
@@ -1948,9 +1956,9 @@ fn cmap_body(records: &str) -> String {
     )
 }
 
-/// Type0 с CMap `src`; потомок — Liberation Sans CIDFontType2 с ROS `ros`,
-/// `CIDToGIDMap`: CID c → GID 3 + c mod 2600 (глиф есть у любого CID до 65 535); ключи
-/// потомка `keys` (`/W`, `/DW`, `/W2`, `/DW2`).
+/// A Type0 with the CMap `src`; the descendant is a Liberation Sans CIDFontType2 with the ROS
+/// `ros`, `CIDToGIDMap`: CID c → GID 3 + c mod 2600 (any CID up to 65 535 has a glyph); the
+/// descendant keys `keys` (`/W`, `/DW`, `/W2`, `/DW2`).
 fn cmap_font(src: CMapSrc, ros: Ros, keys: &str) -> FontDef {
     let mut map = Vec::with_capacity(2 * 65_536);
     for cid in 0..65_536u32 {
@@ -2001,24 +2009,25 @@ fn cmap_font(src: CMapSrc, ros: Ros, keys: &str) -> FontDef {
     }
 }
 
-/// Регистр, порядок и дополнение `/CIDSystemInfo` потомка.
+/// The registry, ordering and supplement of the `/CIDSystemInfo` of the descendant.
 type Ros = (&'static str, &'static str, u32);
-/// Случай: имя, CMap, ROS потомка, ключи потомка, коды строки (hex через пробел).
+/// A case: the name, the CMap, the ROS of the descendant, the keys of the descendant, the codes of
+/// the string (hex separated by spaces).
 type CMapRow = (&'static str, CMapSrc, Ros, &'static str, &'static str);
 
 const IDENTITY: (&str, &str, u32) = ("Adobe", "Identity", 0);
 const JAPAN1: (&str, &str, u32) = ("Adobe", "Japan1", 6);
 const GB1: (&str, &str, u32) = ("Adobe", "GB1", 5);
-/// Текст `pdf.by_standard` неверного кода CMap — пункт стандарта.
+/// The text of `pdf.by_standard` for a wrong CMap code is the clause of the standard.
 pub const CMAP_CODE: &str = "ISO 32000-1 §9.7.6.2–9.7.6.3";
 
 fn hexs(codes: &str) -> String {
     format!("<{}>", codes.replace(' ', ""))
 }
 
-/// А2, А3 брифа S1-41: деление строки, потоки, `usecmap`, `Tw`, WMode, ширины по CID —
-/// побайтно как gs (замеры 2.1); неверные коды — по стандарту, эталон gs — тот же
-/// текст CID в `Identity-H`.
+/// A2, A3 of the S1-41 brief: splitting of the string, streams, `usecmap`, `Tw`, WMode, widths by
+/// CID are byte for byte as gs (the measurements 2.1); wrong codes are by the standard, the gs
+/// reference is the same CID text in `Identity-H`.
 fn cmaps() -> Vec<Case> {
     let mixed = "2 begincodespacerange <00> <7F> <8040> <9FFC> endcodespacerange \
                  3 begincidrange <00> <7F> 1 <8040> <80FC> 200 <8140> <81FC> 400 endcidrange";
@@ -2079,8 +2088,8 @@ fn cmaps() -> Vec<Case> {
             )),
             IDENTITY,
             "",
-            // Замер 2.1 `05 41 80` (80 — верный код без записи, gs = стандарт, без
-            // `pdf.by_standard`) и `notdefchar` 7F.
+            // The measurement 2.1 `05 41 80` (80 is a right code without an entry, gs = the
+            // standard, without `pdf.by_standard`) and `notdefchar` 7F.
             "05 41 7F 80",
         ),
         (
@@ -2129,8 +2138,8 @@ fn cmaps() -> Vec<Case> {
             "",
             "41 824F 8140",
         ),
-        // Основа `Identity-H` (ISO 32000-1, табл. 118, 120; ревью диффа посадки 2, Ж1):
-        // gs берёт её и перекрывает записью потока.
+        // The base `Identity-H` (ISO 32000-1, tables 118, 120; diff review of landing 2, Zh1): gs
+        // takes it and overrides it with a stream entry.
         (
             "use-identity",
             stream_of("/Identity-H usecmap 1 begincidchar <0025> 40 endcidchar"),
@@ -2216,7 +2225,7 @@ fn cmaps() -> Vec<Case> {
             Expect::Match,
         );
     }
-    // `Tw` — у однобайтового кода 32 (90ms-RKSJ-H: 1 и 2 байта).
+    // `Tw` applies to the single-byte code 32 (90ms-RKSJ-H: 1 and 2 bytes).
     let font = cmap_font(CMapSrc::Name("90ms-RKSJ-H"), JAPAN1, "");
     push(
         &mut v,
@@ -2224,7 +2233,7 @@ fn cmaps() -> Vec<Case> {
         horizontal(font, format!("9 Tw {} Tj", hexs("41 20 42 8140"))),
         Expect::Match,
     );
-    // Вертикаль: `/WMode 1` тела, `-V` с `/W2`, `/DW2` и без.
+    // Vertical: `/WMode 1` of the body, `-V` with `/W2`, `/DW2` and without.
     let verticals: Vec<CMapRow> = vec![
         (
             "wmode-body",
@@ -2256,7 +2265,7 @@ fn cmaps() -> Vec<Case> {
             "/DW 900",
             "8141 41 8142",
         ),
-        // Контроль: те же CID, что у `v`, через `Identity-V`.
+        // The control: the same CIDs as `v`, through `Identity-V`.
         (
             "v-identity",
             CMapSrc::Name("Identity-V"),
@@ -2273,15 +2282,16 @@ fn cmaps() -> Vec<Case> {
             vertical(font, format!("{} Tj", hexs(codes))),
             Expect::Match,
         );
-        // При 150 dpi вертикаль `/DW2` по умолчанию расходится с gs на краевых пикселях
-        // («с допуском») и у `Identity-V` тех же CID — до S1-41 этот путь при 150 dpi не
-        // сверялся (строка очереди 2026-12-02); здесь — 72, 300, 600.
+        // At 150 dpi the vertical with the default `/DW2` differs from gs on edge pixels ('with a
+        // tolerance'), and so does `Identity-V` of the same CIDs: before S1-41 this path was not
+        // compared at 150 dpi (the queue row of 2026-12-02); here it is 72, 300, 600.
         if let Some(last) = v.last_mut() {
             last.dpis.retain(|&dpi| dpi != 150);
         }
     }
-    // Неизвестная CMap и битый поток — отказ шрифта (Р5): gs подменяет шрифт. Отказ видит
-    // перепись до прохода (ревью диффа посадки 2, М3) — «gs рисует, мы нет» (там же, п. 6).
+    // An unknown CMap and a broken stream give a font refusal (R5): gs substitutes the font. The
+    // census sees the refusal before the pass (diff review of landing 2, M3): 'gs draws, we do not'
+    // (the same, item 6).
     let unknown = cmap_font(CMapSrc::Name("UniAKR-UTF16-H"), IDENTITY, "");
     push(
         &mut v,
@@ -2304,8 +2314,8 @@ fn cmaps() -> Vec<Case> {
         horizontal(broken, "<4142> Tj".into()),
         Expect::NotReady(GS_ONLY),
     );
-    // Неверные и неотображённые коды — по стандарту; эталон gs — CID по стандарту в
-    // `Identity-H` (тот же потомок, `/DW` — те же позиции).
+    // Wrong and unmapped codes are by the standard; the gs reference is the CID by the standard in
+    // `Identity-H` (the same descendant, `/DW` gives the same positions).
     let standard: Vec<(&str, String, &str, &[u16])> = vec![
         (
             "std-tie",

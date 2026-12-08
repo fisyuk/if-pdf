@@ -1,5 +1,5 @@
-//! Перенос страницей (бриф S1-35, A2): словарь, дерево, аннотации, множество Р4, ссылки,
-//! назначения, структура, детерминизм.
+//! Page transfer (brief S1-35, A2): dictionary, tree, annotations, the R4 set, references,
+//! destinations, structure, determinism.
 use ifpdf_cos::testing::flat;
 use ifpdf_model::{
     Body, Bytes, Dict, Document, ErrorKind, Limits, Name, ObjId, Object, SaveOptions, Transfer,
@@ -31,7 +31,7 @@ fn get(doc: &Document, id: ObjId) -> Object {
 fn dict(doc: &Document, id: ObjId) -> Dict {
     match get(doc, id) {
         Object::Dict(dict) => dict,
-        other => panic!("не словарь: {other:?}"),
+        other => panic!("not a dictionary: {other:?}"),
     }
 }
 
@@ -44,7 +44,7 @@ fn keys(dict: &Dict) -> Vec<String> {
 fn reference(dict: &Dict, key: &str) -> ObjId {
     dict.get(key.as_bytes())
         .and_then(Object::as_ref_id)
-        .unwrap_or_else(|| panic!("нет ссылки /{key}: {dict:?}"))
+        .unwrap_or_else(|| panic!("no reference /{key}: {dict:?}"))
 }
 
 fn page_id(doc: &Document, number: usize) -> ObjId {
@@ -54,7 +54,7 @@ fn page_id(doc: &Document, number: usize) -> ObjId {
 fn annots(doc: &Document, page: ObjId) -> Vec<Object> {
     match dict(doc, page).get(b"Annots") {
         Some(Object::Array(items)) => items.clone(),
-        other => panic!("нет /Annots: {other:?}"),
+        other => panic!("no /Annots: {other:?}"),
     }
 }
 
@@ -66,7 +66,7 @@ fn saved(doc: &Document) -> Vec<u8> {
     doc.save(&SaveOptions::default()).unwrap().bytes.to_vec()
 }
 
-/// A2 «словарь»: унаследованные атрибуты, общий объект прямых `/Resources`, снятые ключи.
+/// A2 'dictionary': inherited attributes, a shared object of direct `/Resources`, removed keys.
 #[test]
 fn page_dict_and_inherited_attributes() {
     let source = doc(&[
@@ -114,7 +114,7 @@ fn page_dict_and_inherited_attributes() {
     assert_eq!(
         reference(&second, "Resources"),
         resources,
-        "один объект на держателя"
+        "one object per holder"
     );
     assert_eq!(
         reference(&first, "Contents"),
@@ -122,7 +122,7 @@ fn page_dict_and_inherited_attributes() {
     );
     assert_eq!(target.page_count(), 2);
     assert_eq!(page_id(&target, 1), moved.value[0]);
-    // Второй вызов — свой объект прямых `/Resources`.
+    // A second call — its own object of direct `/Resources`.
     let again = transfer.pages(&mut target, &[2], 3).unwrap();
     assert_ne!(
         reference(&dict(&target, again.value[0]), "Resources"),
@@ -130,8 +130,8 @@ fn page_dict_and_inherited_attributes() {
     );
 }
 
-/// A2 «словарь»: цепочка узла цели с `/CropBox` и `/Rotate` не действует; без ресурсов —
-/// `<< >>`.
+/// A2 'dictionary': a target node chain with `/CropBox` and `/Rotate` does not apply; without
+/// resources — `<< >>`.
 #[test]
 fn target_chain_does_not_leak() {
     let source = doc(&[
@@ -171,7 +171,7 @@ fn target_chain_does_not_leak() {
     );
 }
 
-/// A2 «дерево»: место вставки, прямой словарь страницы и страница-повтор в `/Kids`.
+/// A2 'tree': the insertion place, a direct page dictionary and a page repeat in `/Kids`.
 #[test]
 fn tree_places_and_odd_sources() {
     let source = doc(&[
@@ -199,7 +199,7 @@ fn tree_places_and_odd_sources() {
         }
         assert_ne!(
             moved.value[0], moved.value[1],
-            "страница-повтор — две страницы"
+            "a repeated page — two pages"
         );
         let direct = target.page(at + 2).unwrap().unwrap();
         assert_eq!(direct.media_box().right, 7.0);
@@ -224,8 +224,8 @@ fn tree_places_and_odd_sources() {
     ));
 }
 
-/// Источник аннотаций: страница 3 — `Text` с `Popup`, прямой `Square`, `/IRT`, `TrapNet`
-/// последним; страница 4 — тот же `Text` 10 (§12.5.2 нарушен).
+/// The annotation source: page 3 — `Text` with `Popup`, a direct `Square`, `/IRT`, `TrapNet` last;
+/// page 4 — the same `Text` 10 (§12.5.2 violated).
 fn annotated() -> Document {
     doc(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
@@ -259,7 +259,7 @@ fn annotated() -> Document {
     ])
 }
 
-/// A2 «аннотации» и «повтор».
+/// A2 'annotations' and 'repeat'.
 #[test]
 fn annotations_stay_annotations() {
     let source = annotated();
@@ -267,7 +267,7 @@ fn annotations_stay_annotations() {
     let mut transfer = Transfer::new(&source);
     let first = transfer.pages(&mut target, &[1], 1).unwrap();
     let second = transfer.pages(&mut target, &[1], 2).unwrap();
-    // Р13: страница и четыре косвенные аннотации.
+    // R13: a page and four indirect annotations.
     assert_eq!(second.report.copied, 1 + 4);
     assert_eq!(second.report.carried.get(&Name::new("Text")), Some(&2));
     for (moved, page) in [(&first, first.value[0]), (&second, second.value[0])] {
@@ -275,7 +275,7 @@ fn annotations_stay_annotations() {
         let items = annots(&target, page);
         assert_eq!(items.len(), 5);
         let text = dict(&target, items[0].as_ref_id().unwrap());
-        assert_eq!(reference(&text, "P"), page, "/P — новая страница");
+        assert_eq!(reference(&text, "P"), page, "/P is the new page");
         assert!(text.get(b"StructParent").is_none());
         let popup = reference(&text, "Popup");
         assert_eq!(popup, items[1].as_ref_id().unwrap());
@@ -284,7 +284,7 @@ fn annotations_stay_annotations() {
             items[0].as_ref_id().unwrap()
         );
         let Object::Dict(square) = &items[2] else {
-            panic!("прямой словарь остаётся прямым");
+            panic!("a direct dictionary stays direct");
         };
         assert_eq!(reference(square, "P"), page);
         let irt = dict(&target, items[3].as_ref_id().unwrap());
@@ -299,13 +299,13 @@ fn annotations_stay_annotations() {
     let b = annots(&target, second.value[0]);
     assert!(
         a.iter().zip(&b).all(|(x, y)| x != y),
-        "у копий свои словари аннотаций"
+        "the copies have their own annotation dictionaries"
     );
     assert_eq!(
         reference(&dict(&target, first.value[0]), "Contents"),
         reference(&dict(&target, second.value[0]), "Contents")
     );
-    // Аннотация на двух страницах — две копии.
+    // An annotation on two pages — two copies.
     let mut other = empty();
     let both = Transfer::new(&source)
         .pages(&mut other, &[1, 2], 1)
@@ -319,7 +319,7 @@ fn annotations_stay_annotations() {
     );
 }
 
-/// A2: висячая ссылка в `/Annots` — `Malformed`, цель побайтно прежняя.
+/// A2: a dangling reference in `/Annots` — `Malformed`, the target byte-for-byte as before.
 #[test]
 fn dangling_annotation_refuses() {
     let source = doc(&[
@@ -343,10 +343,10 @@ fn dangling_annotation_refuses() {
     assert_eq!(saved(&target), before);
 }
 
-/// Источник множества Р4: поле 30 с виджетами 31 (стр. 1) и 32 (стр. 3); на стр. 1 —
-/// кнопка 33 с `Hide` на 32, `Link` 34 с `GoTo3DView /TA` на 3D 35 (стр. 3), `Link` 36 с
-/// `Movie /Annotation` на 37 (стр. 3), `Screen` 38 с `Rendition /AN` на себя, кнопка 39 с
-/// `Hide /T [31 32]`.
+/// The R4 set source: field 30 with widgets 31 (p. 1) and 32 (p. 3); on p. 1 — button 33 with
+/// `Hide` on 32, `Link` 34 with `GoTo3DView /TA` on 3D 35 (p. 3), `Link` 36 with `Movie
+/// /Annotation` on 37 (p. 3), `Screen` 38 with `Rendition /AN` on itself, button 39 with `Hide /T
+/// [31 32]`.
 fn members_source() -> Document {
     doc(&[
         (
@@ -428,11 +428,11 @@ fn action(target: &Document, annot: &Object) -> Option<Object> {
     dict(target, annot.as_ref_id().unwrap()).get(b"A").cloned()
 }
 
-/// Поля при переносе страниц движком (S1-63, П-ТМ; как у gs `strict-fields-merge`):
-/// виджеты не переносятся, `/AcroForm` цели нет; прочие аннотации — по порядку источника;
-/// виджетов не перенесено — столько, сколько их на странице. Новых объектов — страница и
-/// три не-виджета (`Link` 34, `Link` 36, `Screen` 38); действия `Link` на аннотации без
-/// копии (`3D` 35, `Movie` 37 — на странице 3) сняты (Р4).
+/// Fields in a page transfer by the engine (S1-63, P-TM; as in gs `strict-fields-merge`): widgets
+/// are not transferred, the target has no `/AcroForm`; other annotations — in source order; widgets
+/// not transferred — as many as there are on the page. New objects — the page and three non-widgets
+/// (`Link` 34, `Link` 36, `Screen` 38); the `Link` actions on annotations without a copy (`3D` 35,
+/// `Movie` 37 — on page 3) are removed (R4).
 #[test]
 fn widgets_and_acroform_are_not_carried() {
     let source = members_source();
@@ -461,12 +461,12 @@ fn widgets_and_acroform_are_not_carried() {
     }
     assert_eq!(moved.report.carried.get(&Name::new("Widget")), None);
     assert_eq!(moved.report.copied, 1 + others.len());
-    assert_eq!(moved.report.annot_refs, 2, "3D 35 и Movie 37");
+    assert_eq!(moved.report.annot_refs, 2, "3D 35 and Movie 37");
 }
 
-/// Источник назначений: `Link` 10 (стр. 1) с прямым `/Dest` на стр. 2, `Link` 11 с
-/// косвенным `/A` 12 на стр. 2; `Link` 13 с `/A` на стр. 3 и цепочкой `/Next`; страница
-/// 1 с `/AA`; `Link` 14 с именованными; `Link` 15 с `/SD` и `Thread`.
+/// The destination source: `Link` 10 (p. 1) with a direct `/Dest` to p. 2, `Link` 11 with an
+/// indirect `/A` 12 to p. 2; `Link` 13 with `/A` to p. 3 and a `/Next` chain; page 1 with `/AA`;
+/// `Link` 14 with named ones; `Link` 15 with `/SD` and `Thread`.
 fn dests_source() -> Document {
     doc(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
@@ -515,7 +515,7 @@ fn dests_source() -> Document {
     ])
 }
 
-/// A2 «назначения» (решения 5, 6, 7; Р5).
+/// A2 'destinations' (decisions 5, 6, 7; R5).
 #[test]
 fn destinations_follow_copies() {
     let source = dests_source();
@@ -524,7 +524,7 @@ fn destinations_follow_copies() {
         .pages(&mut target, &[1, 2, 1, 2], 1)
         .unwrap();
     let [p1, p2, q1, q2] = moved.value[..] else {
-        panic!("четыре страницы");
+        panic!("four pages");
     };
     let dest = |page: ObjId, index: usize| -> Object {
         let items = annots(&target, page);
@@ -537,10 +537,10 @@ fn destinations_follow_copies() {
         Object::Array(items) => items[0].clone(),
         other => panic!("{other:?}"),
     };
-    // Правило k: прямой `/Dest` второй копии — на вторую копию стр. 2.
+    // The rule k: the direct `/Dest` of the second copy — to the second copy of p. 2.
     assert_eq!(first_item(dest(p1, 0)), Object::Ref(p2));
     assert_eq!(first_item(dest(q1, 0)), Object::Ref(q2));
-    // Косвенное `/A` — общее, на первую копию.
+    // An indirect `/A` is shared, to the first copy.
     let a1 = reference(
         &dict(&target, annots(&target, p1)[1].as_ref_id().unwrap()),
         "A",
@@ -554,11 +554,11 @@ fn destinations_follow_copies() {
         first_item(dict(&target, a1).get(b"D").cloned().unwrap()),
         Object::Ref(p2)
     );
-    // `GoTo` на не перенесённую стр. 3: элементы `/Next` сняты, `/AA /O` снят, косвенное
-    // действие 21 не скопировано, `/A` снят.
+    // `GoTo` to the untransferred p. 3: the `/Next` items are removed, `/AA /O` is removed, the
+    // indirect action 21 is not copied, `/A` is removed.
     let link = dict(&target, annots(&target, p1)[2].as_ref_id().unwrap());
     let Some(Object::Dict(uri)) = link.get(b"A") else {
-        panic!("URI на месте");
+        panic!("URI in place");
     };
     let Some(Object::Array(next)) = uri.get(b"Next") else {
         panic!("/Next");
@@ -571,7 +571,7 @@ fn destinations_follow_copies() {
     assert_eq!(keys(&aa), ["C"]);
     let link16 = dict(&target, annots(&target, p1)[5].as_ref_id().unwrap());
     assert!(link16.get(b"A").is_none());
-    // Именованные — как есть.
+    // Named ones — as is.
     let named = dict(&target, annots(&target, p1)[3].as_ref_id().unwrap());
     assert_eq!(
         named.get(b"Dest"),
@@ -579,7 +579,7 @@ fn destinations_follow_copies() {
     );
     assert!(moved.report.named_dests >= 2);
     assert!(codes(&moved.warnings).contains(&"transfer.named_dest"));
-    // `/SD` снят, `/D` на месте; `Thread` со ссылкой снят.
+    // `/SD` is removed, `/D` in place; `Thread` with a reference is removed.
     let sd = dict(&target, annots(&target, p1)[4].as_ref_id().unwrap());
     let Some(Object::Dict(goto)) = sd.get(b"A") else {
         panic!("GoTo");
@@ -587,9 +587,9 @@ fn destinations_follow_copies() {
     assert!(goto.get(b"SD").is_none() && goto.get(b"D").is_some());
     assert!(goto.get(b"Next").is_none());
     assert!(moved.report.document_refs >= 2 * 2);
-    // Снятых `GoTo` (на стр. 3): по копии стр. 1 — два в `/Next`, `/AA /O`, действие 21.
+    // Removed `GoTo` (to p. 3): per copy of p. 1 — two in `/Next`, `/AA /O`, action 21.
     assert_eq!(moved.report.page_refs, 2 * 2 + 1);
-    // Ссылки между вызовами: на прежний — первая копия, на следующий — снято.
+    // References between calls: to a former one — the first copy, to the next — removed.
     let mut target = empty();
     let mut transfer = Transfer::new(&source);
     let two = transfer.pages(&mut target, &[2], 1).unwrap();
@@ -603,8 +603,8 @@ fn destinations_follow_copies() {
     let one = transfer.pages(&mut target, &[1], 1).unwrap();
     assert_eq!(dest_of(&target, one.value[0]), Object::Null);
     assert!(codes(&one.warnings).contains(&"transfer.page_ref"));
-    // Прямой снятый `GoTo` в `/A` снимается со своим `/Next` (Р5) и не обходится (Р12):
-    // ни `URI` 9, ни снимаемый `GoTo` 10 цепочки не в цели и не в счёте.
+    // A direct removed `GoTo` in `/A` is removed with its `/Next` (R5) and is not walked (R12):
+    // neither `URI` 9 nor the removable `GoTo` 10 of the chain are in the target or in the count.
     let source = doc(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
         (
@@ -631,8 +631,8 @@ fn destinations_follow_copies() {
         .get(b"A")
         .is_none()
     );
-    assert_eq!(moved.report.copied, 2, "страница и Link, без 9");
-    assert_eq!(moved.report.page_refs, 1, "одно снятое действие");
+    assert_eq!(moved.report.copied, 2, "page and Link, without 9");
+    assert_eq!(moved.report.page_refs, 1, "one removed action");
 }
 
 fn dest_of(target: &Document, page: ObjId) -> Object {
@@ -643,11 +643,12 @@ fn dest_of(target: &Document, page: ObjId) -> Object {
         .unwrap_or(Object::Null)
 }
 
-/// A2 «структура» и «детерминизм».
+/// A2 'structure' and 'determinism'.
 #[test]
 fn structure_and_determinism() {
-    // Шесть виджетов полей: движок их не переносит и `/AcroForm` цели не пишет (S1-63);
-    // порядок `/Fields` слитых полей (A8) — `pdfe-assembly`, `fields_merge_is_deterministic`.
+    // Six field widgets: the engine does not transfer them and does not write the target's
+    // `/AcroForm` (S1-63); the `/Fields` order of merged fields (A8) — `pdfe-assembly`,
+    // `fields_merge_is_deterministic`.
     let widgets: Vec<String> = (20..26)
         .map(|n| format!("<< /Type /Annot /Subtype /Widget /Rect [0 0 1 1] /FT /Tx /T (f{n}) >>"))
         .collect();
@@ -680,7 +681,7 @@ fn structure_and_determinism() {
         (moved, saved(&target))
     };
     let (moved, bytes) = run();
-    assert_eq!(run().1, bytes, "побайтно одинаково");
+    assert_eq!(run().1, bytes, "byte for byte the same");
     assert_eq!(
         codes(&moved.warnings)
             .iter()
@@ -694,9 +695,9 @@ fn structure_and_determinism() {
     assert!(target.catalog().get(b"StructTreeRoot").is_none());
 }
 
-/// Р4, табл. 210 (ревью диффа, М5): `Hide /T` массивом, у которого сняты все элементы, —
-/// действие снимается целиком, как при одиночной ссылке; прямое — ключ снят, косвенное —
-/// не копируется. Строка в массиве остаётся, и действие с ней — тоже.
+/// R4, Table 210 (diff review, M5): `Hide /T` as an array all of whose items were removed — the
+/// action is removed whole, as for a single reference; a direct one — the key is removed, an
+/// indirect one — is not copied. A string in the array stays, and so does the action with it.
 #[test]
 fn hide_without_targets_is_dropped() {
     let source = doc(&[
@@ -738,10 +739,18 @@ fn hide_without_targets_is_dropped() {
     let mut target = empty();
     let moved = Transfer::new(&source).pages(&mut target, &[1], 1).unwrap();
     let items = annots(&target, moved.value[0]);
-    assert_eq!(action(&target, &items[0]), None, "прямое действие снято");
-    assert_eq!(action(&target, &items[2]), None, "ссылка на снятое снята");
+    assert_eq!(
+        action(&target, &items[0]),
+        None,
+        "the direct action is removed"
+    );
+    assert_eq!(
+        action(&target, &items[2]),
+        None,
+        "the reference to the removed action is removed"
+    );
     let Some(Object::Dict(hide)) = action(&target, &items[1]) else {
-        panic!("Hide со строкой на месте");
+        panic!("Hide with a string in place");
     };
     assert_eq!(
         hide.get(b"T"),
@@ -750,14 +759,14 @@ fn hide_without_targets_is_dropped() {
     assert_eq!(
         moved.report.copied,
         1 + 3,
-        "страница и три Link, без действия 20"
+        "page and three Links, without action 20"
     );
-    assert_eq!(moved.report.annot_refs, 3, "два действия и элемент");
+    assert_eq!(moved.report.annot_refs, 3, "two actions and an element");
 }
 
-/// Р12 «освобождённая копия» (ревью диффа, М7): `objects` и `forms` после `pages` того же
-/// реестра ведут ссылку на страницу к её копии; копия освобождена в цели — `Argument`,
-/// цель прежняя.
+/// R12 'freed copy' (diff review, M7): `objects` and `forms` after `pages` of the same registry
+/// lead a page reference to its copy; the copy is freed in the target — `Argument`, the target as
+/// before.
 #[test]
 fn freed_page_copy_refuses_objects_and_forms() {
     let source = doc(&[
@@ -778,7 +787,7 @@ fn freed_page_copy_refuses_objects_and_forms() {
     let mut target = empty();
     let mut transfer = Transfer::new(&source);
     let copies = transfer.pages(&mut target, &[2, 3], 1).unwrap().value;
-    // Копия живая — ссылка на неё.
+    // The copy is in use — a reference to it.
     let mut alive = empty();
     let mut probe = Transfer::new(&source);
     let copy = probe.pages(&mut alive, &[2], 1).unwrap().value[0];
@@ -790,7 +799,7 @@ fn freed_page_copy_refuses_objects_and_forms() {
             Object::Name(Name::new("Fit"))
         ]))
     );
-    // Цель сняла копию стр. 2 со своего дерева и освободила её.
+    // The target removed the copy of p. 2 from its tree and freed it.
     target
         .batch(|batch| {
             let catalog = batch.store().root().unwrap();

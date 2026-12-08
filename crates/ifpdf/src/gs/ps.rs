@@ -59,7 +59,7 @@ pub fn tokens(text: &str) -> Result<Vec<Token>, CliError> {
                 i += 2;
                 out.push(Token::Delim);
             }
-            // ASCII85 `<~…~>`: конец — первая пара `~>` после открывающей `<~`.
+            // ASCII85 `<~…~>`: the end is the first `~>` pair after the opening `<~`.
             b'<' if b.get(i + 1) == Some(&b'~') => {
                 i += 2;
                 while i < b.len() && !(b[i] == b'~' && b.get(i + 1) == Some(&b'>')) {
@@ -94,8 +94,8 @@ pub fn tokens(text: &str) -> Result<Vec<Token>, CliError> {
                 while b.get(i).is_some_and(|&c| !delim(c)) {
                     i += 1;
                 }
-                // Границы слова — байты-разделители ASCII, так что срез по символам; без
-                // паники и на чужом байте (принцип 7).
+                // Word boundaries are ASCII separator bytes, so the slice is by characters; no
+                // panic even on a foreign byte (principle 7).
                 let word = String::from_utf8_lossy(&b[start..i]);
                 out.push(if literal {
                     Token::Literal
@@ -123,7 +123,7 @@ fn is_number(word: &str) -> bool {
         })
 }
 
-/// Операторы преобразования типа: строят операнд и состояния не меняют.
+/// Type conversion operators: they build an operand and change no state.
 const OPERAND: [&str; 5] = ["cvn", "cvx", "cvlit", "cvi", "cvr"];
 
 /// The class of the `-c` text (R6): `Ok` — no action; otherwise a refusal with the code by the
@@ -138,7 +138,7 @@ pub fn classify(args: &[String]) -> Result<(), CliError> {
             Some(Token::Name(n)) => n.as_str(),
             _ => "",
         };
-        // `quit` в конце; `N setvmthreshold`; `save pop` (§2 C).
+        // `quit` at the end; `N setvmthreshold`; `save pop` (§2 C).
         if name(i) == "quit" && i + 1 == tokens.len() {
             i += 1;
         } else if (tokens.get(i) == Some(&Token::Number) && name(i + 1) == "setvmthreshold")
@@ -146,8 +146,8 @@ pub fn classify(args: &[String]) -> Result<(), CliError> {
         {
             i += 2;
         } else {
-            // Преобразования типа операнда (`cvn` и др., PLRM 3-е изд., гл. 8) только строят
-            // значения: код — по следующему имени (бриф П6а, п. 5; К11, строка 11).
+            // Operand type conversions (`cvn` etc., PLRM 3rd ed., ch. 8) only build
+            // values: the code is by the next name (brief P6a, item 5; K11, row 11).
             let op = tokens[i..]
                 .iter()
                 .find_map(|t| match t {

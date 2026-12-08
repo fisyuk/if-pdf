@@ -1,14 +1,14 @@
-//! A7 S1-34 (бриф): устойчивость и детерминизм на случайных входах — `/DefaultRGB` со
-//! случайными значениями, свободные записи xref со случайным поколением, Widget без
-//! `/AP`, MMType1 со случайными байтами программы. Итог каждого входа — `Ok` или `Err`,
-//! без паники; два рендера — равные хеши; каждый сотый вход в четырёх потоках — те же
-//! хеши. По 100 000 входов каждого вида — `#[ignore]`, release:
+//! A7 S1-34 (brief): robustness and determinism on random inputs — `/DefaultRGB` with random
+//! values, free xref entries with a random generation, a Widget without `/AP`, an MMType1 with
+//! random program bytes. The outcome of each input is `Ok` or `Err`, no panic; two renders — equal
+//! hashes; every hundredth input in four threads — the same hashes. 100,000 inputs of each kind —
+//! `#[ignore]`, release:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test default_rgb_robust -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! По 200 входов каждого вида — в каждом прогоне.
+//! 200 inputs of each kind — in every run.
 
 mod common;
 
@@ -18,7 +18,7 @@ use common::*;
 use ifpdf_model::{Bytes, Document, Limits};
 use ifpdf_render::{Options, render};
 
-/// Рендер первой страницы: открытие и рендер могут отказать, но не упасть.
+/// A render of the first page: opening and render may refuse but not crash.
 fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).ok()?;
     let page = doc.page(1)?.ok()?;
@@ -29,7 +29,7 @@ fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
     )
 }
 
-/// Объект с номером `5 + objects.len()`.
+/// An object numbered `5 + objects.len()`.
 fn add(pdf: &mut Pdf, body: Vec<u8>) -> usize {
     pdf.objects.push(body);
     4 + pdf.objects.len()
@@ -39,7 +39,7 @@ fn pick<'a>(rng: &mut Lcg, list: &[&'a str]) -> &'a str {
     list[rng.below(list.len() as u64) as usize]
 }
 
-/// Число: обычно в [0, 1], иногда вне области, отрицательное или огромное.
+/// A number: usually in [0, 1], sometimes out of range, negative or huge.
 fn value(rng: &mut Lcg) -> String {
     match rng.below(10) {
         0 => rng.decimal(-2.0, 0.0),
@@ -59,7 +59,7 @@ fn values(rng: &mut Lcg, n: usize) -> String {
 
 // ---------------------------------------------------------------- /DefaultRGB
 
-/// Функция с `m` входами и `n` выходами (иногда — не того размера или битая).
+/// A function with `m` inputs and `n` outputs (sometimes of the wrong size or broken).
 fn function(pdf: &mut Pdf, rng: &mut Lcg, m: usize, n: usize) -> String {
     let domain = vec!["0 1"; m].join(" ");
     let range = vec!["0 1"; n].join(" ");
@@ -118,7 +118,7 @@ fn function(pdf: &mut Pdf, rng: &mut Lcg, m: usize, n: usize) -> String {
     }
 }
 
-/// Профиль ICC: sRGB, серый или мусор, `/N` — верное или случайное.
+/// An ICC profile: sRGB, gray or garbage, `/N` right or random.
 fn icc(pdf: &mut Pdf, rng: &mut Lcg) -> String {
     let (data, n): (Vec<u8>, u32) = match rng.below(5) {
         0 | 1 => (SRGB.to_vec(), 3),
@@ -162,7 +162,7 @@ const INKS: [&str; 9] = [
     "/DA", "/DB", "/DC", "/Cyan", "/Black", "/None", "/All", "/Magenta", "/DA",
 ];
 
-/// Пространство цвета: всё, что может стоять в `/DefaultRGB`, годное и негодное.
+/// A colour space: everything that can stand in `/DefaultRGB`, valid and invalid.
 fn space(pdf: &mut Pdf, rng: &mut Lcg, depth: u32) -> String {
     let alternate = |pdf: &mut Pdf, rng: &mut Lcg| -> String {
         if depth < 2 && rng.below(4) == 0 {
@@ -268,8 +268,8 @@ fn space(pdf: &mut Pdf, rng: &mut Lcg, depth: u32) -> String {
     }
 }
 
-/// `/ColorSpace` ресурсов: `/DefaultRGB` случайный, отсутствует или вместе с
-/// `/DefaultGray`, `/DefaultCMYK`.
+/// The resources `/ColorSpace`: `/DefaultRGB` random, absent, or together with `/DefaultGray`,
+/// `/DefaultCMYK`.
 fn color_spaces(pdf: &mut Pdf, rng: &mut Lcg) -> String {
     let mut out = String::new();
     if rng.below(5) != 0 {
@@ -284,7 +284,7 @@ fn color_spaces(pdf: &mut Pdf, rng: &mut Lcg) -> String {
     format!("/ColorSpace << {out}>>")
 }
 
-/// Ресурсы покрасок: записи `/XObject`, `/Shading`, `/ExtGState`.
+/// Painting resources: `/XObject`, `/Shading`, `/ExtGState` entries.
 #[derive(Default)]
 struct Res {
     xobjects: String,
@@ -301,7 +301,7 @@ impl Res {
     }
 }
 
-/// Покраски DeviceRGB во всех местах замены.
+/// DeviceRGB paintings in all replacement places.
 fn paints(pdf: &mut Pdf, rng: &mut Lcg, depth: u32) -> (String, Res) {
     let mut content = String::new();
     let mut resources = Res::default();
@@ -365,8 +365,9 @@ fn paints(pdf: &mut Pdf, rng: &mut Lcg, depth: u32) -> (String, Res) {
             7 if depth < 2 => {
                 let (inner, inner_res) = paints(pdf, rng, depth + 1);
                 let own = match rng.below(3) {
-                    // Без `/Resources`: имена — из вызывающего (решение 2026-11-28); свои
-                    // ресурсы формы тогда не видны, итог — любой, кроме паники.
+                    // Without `/Resources`: the names are from the caller (the decision of
+                    // 2026-11-28); the form's own resources are then not visible, the outcome is
+                    // any except a panic.
                     0 => String::new(),
                     1 => format!(
                         "/Resources << {} {} >>",
@@ -423,7 +424,7 @@ fn paints(pdf: &mut Pdf, rng: &mut Lcg, depth: u32) -> (String, Res) {
     (content, resources)
 }
 
-/// Страница 50 × 50 pt со случайным `/DefaultRGB` и покрасками DeviceRGB.
+/// A 50 × 50 pt page with a random `/DefaultRGB` and DeviceRGB paintings.
 fn default_rgb_page(rng: &mut Lcg) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 50 50", "");
     let spaces = color_spaces(&mut pdf, rng);
@@ -448,8 +449,8 @@ const XREF_BODY: [&str; 4] = [
     "<< /Length 26 >>\nstream\n0 0 1 0 k 10 10 20 20 re f\nendstream",
 ];
 
-/// Классическая таблица: у свободных записей 0 и 5 — случайное поколение из пяти цифр,
-/// номер следующего свободного — случайный.
+/// A classic table: free entries 0 and 5 have a random five-digit generation, the number of the
+/// next free one is random.
 fn xref_classic(rng: &mut Lcg) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
@@ -482,8 +483,8 @@ fn xref_classic(rng: &mut Lcg) -> Vec<u8> {
     out
 }
 
-/// Поток xref `/W [1 4 w]`, w = 1…8: у свободных записей 0 и 5 — случайное поколение
-/// во всё поле.
+/// An xref stream `/W [1 4 w]`, w = 1…8: free entries 0 and 5 have a random generation filling the
+/// whole field.
 fn xref_stream(rng: &mut Lcg) -> Vec<u8> {
     let width = 1 + rng.below(8) as usize;
     let mut out = b"%PDF-1.7\n".to_vec();
@@ -536,7 +537,7 @@ fn xref_page(rng: &mut Lcg) -> Vec<u8> {
 
 // ---------------------------------------------------------------- Widget
 
-/// Словарь Widget без `/AP`: случайные `/FT`, `/F`, `/Rect`, `/MK`, `/V`, `/AS`, родитель.
+/// A Widget dictionary without `/AP`: random `/FT`, `/F`, `/Rect`, `/MK`, `/V`, `/AS`, parent.
 fn widget(rng: &mut Lcg, parent: Option<usize>) -> String {
     let mut out = String::from("<< /Type /Annot /Subtype /Widget");
     if rng.below(6) != 0 {
@@ -614,13 +615,13 @@ fn widget(rng: &mut Lcg, parent: Option<usize>) -> String {
     out
 }
 
-/// Страница 100 × 100 pt с 1–4 Widget без `/AP` (иногда с родителем-полем).
+/// A 100 × 100 pt page with 1–4 Widgets without `/AP` (sometimes with a parent field).
 fn widget_page(rng: &mut Lcg) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 100 100", "0 0 1 0 k 10 10 30 30 re f");
     let parent = if rng.below(3) == 0 {
         let ft = pick(rng, &["Sig", "Btn", "Tx"]);
         let v = pick(rng, &["", "/V /Yes", "/V (x)"]);
-        // Дети — объекты 6…; `/Kids` заполняется ниже.
+        // The children are objects 6…; `/Kids` is filled in below.
         Some((5, format!("<< /T (p) /FT /{ft} {v} /Kids [KIDS] >>")))
     } else {
         None
@@ -660,7 +661,7 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// Части PFB: открытая, зашифрованная, хвост.
+/// PFB parts: clear, encrypted, tail.
 fn pfb(data: &[u8]) -> Vec<Vec<u8>> {
     let mut parts = Vec::new();
     let mut at = 0;
@@ -672,7 +673,7 @@ fn pfb(data: &[u8]) -> Vec<Vec<u8>> {
     parts
 }
 
-/// Программы-основы: Type 1 (`t1.pfb`, части и их длины) и CFF (`cff-nomatrix.cff`).
+/// The base programs: Type 1 (`t1.pfb`, parts and their lengths) and CFF (`cff-nomatrix.cff`).
 struct Fonts {
     type1: Vec<u8>,
     lengths: [usize; 3],
@@ -694,7 +695,7 @@ impl Fonts {
     }
 }
 
-/// Байты программы: основа с заменёнными байтами, обрезанная или случайная.
+/// Program bytes: the base with replaced bytes, truncated or random.
 fn mangle(rng: &mut Lcg, base: &[u8]) -> Vec<u8> {
     match rng.below(4) {
         0 => (0..rng.below(4096)).map(|_| rng.below(256) as u8).collect(),
@@ -710,7 +711,7 @@ fn mangle(rng: &mut Lcg, base: &[u8]) -> Vec<u8> {
     }
 }
 
-/// Страница с MMType1 (встроенная программа — случайные байты) и текстом.
+/// A page with an MMType1 (the embedded program is random bytes) and text.
 fn mm_page(rng: &mut Lcg, fonts: &Fonts) -> Vec<u8> {
     let mut pdf = Pdf::new(
         "0 0 100 40",
@@ -767,11 +768,11 @@ fn mm_page(rng: &mut Lcg, fonts: &Fonts) -> Vec<u8> {
     pdf.bytes()
 }
 
-// ---------------------------------------------------------------- прогон
+// ---------------------------------------------------------------- run
 
-/// `n` входов от `make`: без паники; два рендера — равные хеши; каждый сотый — в
-/// четырёх потоках те же хеши. Параметры рендера чередуются: «черновик» у каждого
-/// четвёртого, режим gs — у каждого третьего.
+/// `n` inputs from `make`: no panic; two renders — equal hashes; every hundredth — the same hashes
+/// in four threads. The render parameters alternate: 'draft' at every fourth, the gs mode at every
+/// third.
 fn inputs(name: &str, n: usize, seed: u64, mut make: impl FnMut(&mut Lcg) -> Vec<u8>) {
     let mut rng = Lcg(seed);
     let mut counts = [0usize; 3];
@@ -782,7 +783,7 @@ fn inputs(name: &str, n: usize, seed: u64, mut make: impl FnMut(&mut Lcg) -> Vec
         options.gs_mode = k % 3 == 0;
         let first = exercise(&pdf, &options);
         let second = exercise(&pdf, &options);
-        assert_eq!(first, second, "{name}, вход {k}: два рендера");
+        assert_eq!(first, second, "{name}, input {k}: two renders");
         if k % 100 == 0 {
             let threads: Vec<_> = (0..4)
                 .map(|_| {
@@ -792,7 +793,7 @@ fn inputs(name: &str, n: usize, seed: u64, mut make: impl FnMut(&mut Lcg) -> Vec
                 })
                 .collect();
             for t in threads {
-                assert_eq!(t.join().unwrap(), first, "{name}, вход {k}: четыре потока");
+                assert_eq!(t.join().unwrap(), first, "{name}, input {k}: four threads");
             }
         }
         match first {
@@ -802,7 +803,7 @@ fn inputs(name: &str, n: usize, seed: u64, mut make: impl FnMut(&mut Lcg) -> Vec
         }
     }
     eprintln!(
-        "{name}: {n} входов — Ok {}, Err {}, не открылись {}",
+        "{name}: {n} inputs — Ok {}, Err {}, did not open {}",
         counts[0], counts[1], counts[2]
     );
 }
@@ -815,13 +816,13 @@ fn all(n: usize, seed: u64) {
     inputs("MMType1", n, seed ^ 0x3, |rng| mm_page(rng, &fonts));
 }
 
-/// По 200 входов каждого вида — в каждом прогоне.
+/// 200 inputs of each kind — in every run.
 #[test]
 fn random_inputs() {
     all(200, 0x5134_a7a7);
 }
 
-/// По 100 000 входов каждого вида (бриф A7) — release.
+/// 100,000 inputs of each kind (brief A7) — release.
 #[test]
 #[ignore]
 fn random_inputs_100k() {

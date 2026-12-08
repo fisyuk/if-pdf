@@ -1,8 +1,9 @@
-//! Правка частей по явному условию (бриф S1-68, шаг 5): `parts <rules.json> <вход> <выход>`.
-//! Печатает JSON отчёта (без имён; с П2 — и `new_spaces`, с П3 — и `images`, новые объекты пространств
-//! Separation), число записанных объектов `objects` (`Applied::objects`)
-//! и время плана, правки и записи в мс (`ms`); при отказе — `{"error": "<код>"}` и код
-//! выхода 1. Правок нет — выход равен входу байт в байт.
+//! Edit of parts by an explicit condition (brief S1-68, step 5): `parts <rules.json> <input>
+//! <output>`.
+//! Prints the JSON of the report (without names; with P2 — also `new_spaces`, with P3 — also
+//! `images`, new objects of Separation spaces), the number of written objects `objects`
+//! (`Applied::objects`) and the time of the plan, the edit and the write in ms (`ms`); on a refusal
+//! — `{"error": "<code>"}` and exit code 1. No edits — the output equals the input byte for byte.
 use std::process::ExitCode;
 
 use ifpdf_inks::Limits;
@@ -14,8 +15,8 @@ fn refuse(code: &str) -> ExitCode {
     ExitCode::from(1)
 }
 
-/// `parts --defs <rules.json> <вход>`: замер Т17 и Т19 (бриф П2, Проверка 5) — числа
-/// `definitions_probe`, без имён.
+/// `parts --defs <rules.json> <input>`: measurement T17 and T19 (brief P2, Check 5) — the numbers
+/// of `definitions_probe`, without names.
 fn defs(rules: &str, input: &str) -> ExitCode {
     let Ok(text) = std::fs::read(rules) else {
         return refuse("io");
@@ -48,7 +49,7 @@ fn main() -> ExitCode {
         return defs(rules, input);
     }
     let [rules, input, output] = args.as_slice() else {
-        eprintln!("parts <rules.json> <вход> <выход>");
+        eprintln!("parts <rules.json> <input> <output>");
         return ExitCode::from(2);
     };
     let Ok(text) = std::fs::read(rules) else {

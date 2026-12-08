@@ -1,4 +1,5 @@
-//! S1-52 П1а, шаг 1: API `run` — пустой план, профиль назначения, атомарность отказа (Т14).
+//! S1-52 P1a, step 1: the `run` API — an empty plan, the destination profile, atomicity of a
+//! refusal (T14).
 use std::sync::Arc;
 
 use ifpdf_model::{Bytes, Document, Limits as OpenLimits, SaveOptions};
@@ -56,7 +57,8 @@ fn empty_plan_changes_nothing() {
     assert_eq!(saved(&doc), before);
 }
 
-/// Профиль назначения не CMYK или класс не `prtr` — `transform.destination`, документ прежний.
+/// A destination profile that is not CMYK or of a class other than `prtr` —
+/// `transform.destination`, the document is the old one.
 #[test]
 fn destination_must_be_cmyk_output() {
     let mut scnr = p().to_vec();
@@ -82,7 +84,7 @@ fn destination_must_be_cmyk_output() {
     }
 }
 
-/// `ColorTarget::new` ставит значения по стандарту (`design.md`, «API»).
+/// `ColorTarget::new` sets the values by the standard (`design.md`, 'API').
 #[test]
 fn color_target_defaults() {
     let target = ColorTarget::new(p(), sources());

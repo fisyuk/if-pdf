@@ -1,16 +1,17 @@
-//! Враждебный вход при `open` (ревью диффа S1-10): время и память не растут
-//! произведением размеров частей файла (принцип 7).
+//! A hostile input at `open` (diff review of S1-10): time and memory do not grow as the product of
+//! the sizes of the parts of the file (principle 7).
 use std::time::{Duration, Instant};
 
 use super::*;
 
-/// Потоков на один косвенный `/Length` и пробельных в его теле. В `--release` замер
-/// ревью — 20 000 потоков × 1 МиБ; здесь меньше, чтобы обычный `cargo test` не ждал.
+/// Streams per one indirect `/Length` and the white space in its body. In `--release` the review
+/// measurement is 20 000 streams × 1 MiB; here it is less, so that an ordinary `cargo test` does
+/// not wait.
 const STREAMS: u32 = 4_000;
 const PAD: usize = 256 * 1024;
 
-/// `STREAMS` потоков с `/Length 3 0 R`; тело 3 — целое и `PAD` пробелов, прямое или
-/// членом `/ObjStm` 4.
+/// `STREAMS` streams with `/Length 3 0 R`; body 3 is an integer and `PAD` white-space characters,
+/// direct or a compressed object of the `/ObjStm` 4.
 fn shared_length(packed: bool) -> Vec<u8> {
     let mut file = Builder::new("1.7");
     let catalog = file.obj(1, 0, CATALOG);
@@ -53,20 +54,20 @@ fn indirect_length_shared_by_many_streams_is_parsed_once() {
         let elapsed = started.elapsed();
         assert!(
             elapsed < Duration::from_secs(1),
-            "сжатая цель {packed}: {elapsed:?}"
+            "compressed target {packed}: {elapsed:?}"
         );
         assert!(file.warnings().is_empty(), "{:?}", file.warnings());
         for number in [5, 4 + STREAMS] {
             let Body::Stream(stream) = &get(&file, number, 0).body else {
-                panic!("{number} не поток");
+                panic!("{number} is not a stream");
             };
             assert_eq!(&stream.data[..], b"abc");
         }
     }
 }
 
-/// `count` таблиц: таблица k+1 лежит внутри строки `/Pad (…)` трейлера таблицы k, на
-/// неё ведёт `/Prev`. Возвращает файл и начала таблиц, от самой новой.
+/// `count` tables: table k+1 lies inside the string `/Pad (…)` of the trailer of table k, and
+/// `/Prev` leads to it. Returns the file and the starts of the tables, from the newest.
 fn nested(count: usize) -> (Vec<u8>, Vec<usize>) {
     let mut file = Builder::new("1.4");
     let rows = file.base(RED);
@@ -101,8 +102,8 @@ fn nested(count: usize) -> (Vec<u8>, Vec<usize>) {
 
 #[test]
 fn nested_sections_are_refused_at_the_first_nested_one() {
-    // Секций больше предела `Limits::sections`: прежде разбор читал 256 вложенных секций
-    // и упирался в предел; теперь отказ — на первой вложенной.
+    // Sections beyond the limit `Limits::sections`: before, the parse read 256 nested sections and
+    // hit the limit; now the refusal is at the first nested one.
     let (pdf, starts) = nested(300);
     let error = refused(
         &pdf,
@@ -111,8 +112,8 @@ fn nested_sections_are_refused_at_the_first_nested_one() {
     );
     assert_eq!(error.offset, Some(starts[1]));
 
-    // Обратный порядок: самая новая таблица внутри трейлера более старой — отказ на
-    // старой, когда её трейлер накрывает уже прочитанную.
+    // Reverse order: the newest table inside the trailer of an older one — a refusal at the older
+    // one, when its trailer covers one already read.
     let mut file = Builder::new("1.4");
     let rows = file.base(RED);
     let older = file.0.len();
@@ -132,7 +133,7 @@ fn nested_sections_are_refused_at_the_first_nested_one() {
     assert_eq!(error.offset, Some(older));
 }
 
-/// Мусор и `count` заголовков `N 0 obj` между телами и таблицей.
+/// Garbage and `count` headers `N 0 obj` between the bodies and the table.
 fn orphans(count: u32) -> Vec<u8> {
     let mut file = Builder::new("1.4");
     let rows = file.base(RED);
@@ -161,7 +162,7 @@ fn bodies_outside_sections_are_limited_and_reported_once_per_gap() {
         assert_eq!(file.index().orphans.len(), count as usize);
     }
     let Err(error) = open_with(orphans(1_001)) else {
-        panic!("принят файл сверх предела тел вне секций");
+        panic!("a file beyond the limit of bodies outside the sections was accepted");
     };
     assert_eq!(error.kind, ErrorKind::Limit, "{error}");
     assert!(
@@ -188,7 +189,7 @@ fn structural_warnings_carry_object_and_offset() {
         .find(|warning| warning.code == "pdf.flate_truncated")
         .unwrap();
     assert_eq!(warning.object, Some(id));
-    // Смещение — начало данных потока xref: сразу за `stream` и EOL.
+    // The offset is the start of the xref stream data: right after `stream` and the EOL.
     let data = warning.offset.unwrap();
     assert!(data > revision.offset);
     let before = &case.bytes[..data];
@@ -205,9 +206,9 @@ fn extreme_limits_do_not_overflow() {
     assert!(File::open(Bytes::from(pdf), &limits).is_ok());
 }
 
-/// Значение `[[0 0 …×500 000] ×20]` (вход ревью S1-10, находка 4): каждый массив в
-/// пределе `items`, но всё значение — 10 000 000 элементов. `get` — `Limit` с объектом и
-/// смещением, кеш его не держит (S1-11, п. 12).
+/// The value `[[0 0 …×500 000] ×20]` (an input of the S1-10 review, finding 4): each array is
+/// within the `items` limit, but the whole value is 10 000 000 items. `get` gives `Limit` with the
+/// object and the offset, the cache does not hold it (S1-11, item 12).
 #[test]
 fn a_value_of_many_large_arrays_is_a_limit() {
     let mut value = b"[".to_vec();
@@ -236,13 +237,13 @@ fn a_value_of_many_large_arrays_is_a_limit() {
     );
     assert_eq!(error.object, Some(ObjId::new(5, 0)));
     let Some(Entry::Direct { span, .. }) = file.index().entries.get(&5) else {
-        panic!("объект 5 не прямой");
+        panic!("object 5 is not direct");
     };
     assert!(error.offset.is_some_and(|at| span.contains(&at)), "{error}");
     assert_eq!(file.cached_items(), 1);
 }
 
-/// Трейлер с вложенными массивами на 2 000 000 элементов — `Limit` при `open`.
+/// A trailer with nested arrays of 2 000 000 items — `Limit` at `open`.
 #[test]
 fn a_trailer_beyond_value_items_is_a_limit() {
     let mut file = Builder::new("1.7");
@@ -264,8 +265,8 @@ fn a_trailer_beyond_value_items_is_a_limit() {
     assert!(error.offset.is_some(), "{error}");
 }
 
-/// Счётчик открытия общий: два трейлера по 60 элементов в пределе 100 по отдельности
-/// проходят, вместе — `Limit`.
+/// The open counter is shared: two trailers of 60 items each pass separately within the limit 100,
+/// together — `Limit`.
 #[test]
 fn value_items_at_open_are_shared_by_all_trailers() {
     let limits = Limits {

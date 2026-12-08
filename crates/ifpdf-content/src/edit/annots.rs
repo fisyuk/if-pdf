@@ -197,18 +197,18 @@ pub struct Prepared {
     report: Report,
 }
 
-/// Впечатывание страницы: план изоляции, занятые имена, вызовы видов.
+/// Flattening of a page: the isolation plan, the taken names, the calls of appearances.
 #[derive(Debug)]
 struct PageStamps {
     number: usize,
     prefix: bool,
     tail: Vec<u8>,
-    /// Занятые имена `/XObject` (план) и `/Properties` (`taken_names`).
+    /// The taken `/XObject` names (the plan) and `/Properties` names (`taken_names`).
     avoid: BTreeSet<Name>,
     calls: Vec<Call>,
 }
 
-/// Вызов вида: форма, матрица A (§12.5.5), `/OC` аннотации.
+/// An appearance call: the form, the matrix A (§12.5.5), the `/OC` of the annotation.
 #[derive(Debug)]
 struct Call {
     appearance: ObjId,
@@ -267,7 +267,7 @@ impl Prepared {
                 Ok(())
             })?;
         }
-        // Т8: `Do` требует `/Subtype /Form` (§8.10.1, табл. 93).
+        // T8: `Do` requires `/Subtype /Form` (§8.10.1, Table 93).
         for id in &self.subtype {
             edit.batch().edit(*id, |put| {
                 if let Put::Stream { dict, .. } = put {
@@ -291,9 +291,10 @@ impl Prepared {
                 tail.extend_from_slice(&page.tail);
                 list.push(part(edit, &mut parts, tail)?);
             }
-            // Новые ресурсы страницы копятся по порядку вызовов и пишутся одной правкой
-            // (`add_resources`: те же имена, что по одной, без квадратичного роста). Вид и
-            // слой по ссылке — по номеру объекта; прямой словарь `/OC` — перебором.
+            // The new page resources accumulate in the order of the calls and are written by one
+            // edit (`add_resources`: the same names as one by one, without quadratic growth). An
+            // appearance and a layer by reference go by object number; a direct `/OC` dictionary by
+            // linear search.
             let mut wanted: Vec<(Category, Object, Option<Name>)> = Vec::new();
             let mut forms: BTreeMap<ObjId, usize> = BTreeMap::new();
             let mut layers: BTreeMap<ObjId, usize> = BTreeMap::new();
@@ -323,7 +324,7 @@ impl Prepared {
             }
             let names = edit.add_resources(page.number, wanted, &page.avoid)?;
             let named = |slot: usize| {
-                // `add_resources` даёт имя каждому элементу: ветка недостижима.
+                // `add_resources` gives a name to every element: the branch is unreachable.
                 names.get(slot).ok_or_else(|| {
                     Error::new(
                         ErrorKind::Unsupported,
@@ -372,7 +373,7 @@ pub fn apply(
     doc.edit_pages(|edit| prepared.commit(edit, options))
 }
 
-/// Ошибка с кодом операции в начале текста.
+/// An error with the operation code at the start of the text.
 fn error(kind: ErrorKind, code: &str, object: Option<ObjId>, message: impl AsRef<str>) -> Error {
     Error {
         kind,
@@ -391,47 +392,47 @@ fn warning(code: &'static str, object: Option<ObjId>, text: String) -> Warning {
     }
 }
 
-/// Сколько строк перечня отказа показывать.
+/// How many lines of the refusal list to show.
 const LISTED: usize = 50;
 
-/// Элемент `/Annots`, прочитанный сырым.
+/// An element of `/Annots`, read raw.
 struct Item {
-    /// Элемент как в массиве.
+    /// The element as in the array.
     object: Object,
-    /// Номер объекта аннотации (элемент — ссылка).
+    /// The object number of the annotation (the element is a reference).
     id: Option<ObjId>,
-    /// `None` — не словарь аннотации: остаётся как был.
+    /// `None` is not an annotation dictionary: it stays as it was.
     entry: Option<Entry>,
 }
 
-/// Словарь аннотации: что нужно отбору.
+/// An annotation dictionary: what the selection needs.
 struct Entry {
     subtype: Name,
-    /// `/Parent` — ссылка на словарь.
+    /// `/Parent` is a reference to a dictionary.
     parent: Option<ObjId>,
-    /// `/Popup` — ссылка.
+    /// `/Popup` is a reference.
     popup: Option<ObjId>,
 }
 
-/// Судьба элемента.
+/// The fate of an element.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Fate {
-    /// Не аннотация — остаётся.
+    /// Not an annotation: it stays.
     Other,
     Keep,
-    /// Кандидат во впечатывание (видимость — по модели страницы).
+    /// A candidate for flattening (visibility is by the page model).
     Candidate,
-    /// Вид впечатан.
+    /// The appearance is flattened.
     Stamp,
-    /// Впечатывать нечего (Т6): уходит из `/Annots`.
+    /// Nothing to flatten (T6): it leaves `/Annots`.
     Empty,
     Drop,
 }
 
-/// Страница: элементы `/Annots` и их судьбы.
+/// A page: the elements of `/Annots` and their fates.
 struct PageItems {
     number: usize,
-    /// Номер объекта страницы; `None` — прямой словарь в `/Kids`.
+    /// The object number of the page; `None` is a direct dictionary in `/Kids`.
     id: Option<ObjId>,
     items: Vec<Item>,
 }
@@ -449,11 +450,11 @@ pub fn prepare(
 ) -> Result<Prepared, Error> {
     let _ = options;
     if plan.keep == Types::All {
-        // Всё остаётся, `Widget` ∈ keep — `/AcroForm` не трогается.
+        // Everything stays, `Widget` ∈ keep: `/AcroForm` is not touched.
         return Ok(Prepared::default());
     }
     let popup = Name::new("Popup");
-    // Проход 1: сырые элементы всех страниц; подтипы аннотаций по номеру (родители Т9).
+    // Pass 1: the raw elements of all pages; the annotation subtypes by number (the T9 parents).
     let mut pages = Vec::with_capacity(doc.page_count());
     let mut subtypes: BTreeMap<ObjId, Name> = BTreeMap::new();
     let mut occurrences: BTreeMap<ObjId, usize> = BTreeMap::new();
@@ -476,7 +477,7 @@ pub fn prepare(
         }
         pages.push(PageItems { number, id, items });
     }
-    // Проход 2: судьбы по Т1 с Т9; кандидаты — по модели своей страницы.
+    // Pass 2: the fates by T1 with T9; the candidates are by the model of their own page.
     let mut fates: Vec<Vec<Fate>> = Vec::with_capacity(pages.len());
     let mut refusals: Vec<(&'static str, String)> = Vec::new();
     let mut report = Report::default();
@@ -497,8 +498,8 @@ pub fn prepare(
             };
             let mut kept = plan.keep.contains(&entry.subtype);
             if kept && entry.subtype == popup {
-                // Родитель — по `/Parent`, без него — аннотация страницы, чей `/Popup`
-                // на неё указывает; родитель вне `/Annots` операцией не уходит.
+                // The parent is by `/Parent`; without it, the page annotation whose `/Popup` points
+                // at it; a parent outside `/Annots` does not leave by the operation.
                 let parent = match entry.parent {
                     Some(parent) => subtypes.get(&parent),
                     None => item
@@ -528,7 +529,7 @@ pub fn prepare(
         }
         fates.push(row);
     }
-    // План изоляции и занятые имена страниц с впечатыванием (Т7).
+    // The isolation plan and the taken names of the pages with flattening (T7).
     let mut stamps = Vec::with_capacity(stamping.len());
     for (number, calls) in stamping {
         let isolation = match plan_pages(doc, &[number], true, true) {
@@ -591,8 +592,8 @@ pub fn prepare(
     if !stamps.is_empty() {
         touch_ready(doc, &stamps)?;
     }
-    // Уходящие и оставленные номера: `/Popup` оставленного родителя снимается, если его
-    // всплывающая ушла и нигде не осталась (Т9).
+    // The leaving and the kept numbers: the `/Popup` of a kept parent is removed if its popup
+    // annotation left and stayed nowhere (T9).
     let mut leaving: BTreeSet<ObjId> = BTreeSet::new();
     let mut staying: BTreeSet<ObjId> = BTreeSet::new();
     for (page, row) in pages.iter().zip(&fates) {
@@ -672,7 +673,7 @@ pub fn prepare(
             prepared.annots.push((page.number, items));
         }
     }
-    // `/AcroForm` (Т3): снимается целиком ⇔ `Widget` ∉ keep.
+    // `/AcroForm` (T3): removed entirely ⇔ `Widget` ∉ keep.
     let catalog = doc.catalog();
     let acro = present(doc, catalog.get(b"AcroForm"))?;
     if let Some(acro) = acro
@@ -715,7 +716,7 @@ pub fn prepare(
     Ok(prepared)
 }
 
-/// Предупреждения снятия `/AcroForm` (Т3).
+/// The warnings of removing `/AcroForm` (T3).
 fn acroform_warnings(doc: &Document, acro: &Dict, report: &Report) -> Vec<Warning> {
     let mut out = removal_warnings(doc, acro);
     let widgets = report
@@ -751,7 +752,7 @@ fn acro_value(doc: &Document, acro: &Dict, key: &[u8]) -> Option<Object> {
     }
 }
 
-/// Warnings of a removed `/AcroForm` shared by the S1-57 edit (Т3) and [`unlink`]:
+/// Warnings of a removed `/AcroForm` shared by the S1-57 edit (T3) and [`unlink`]:
 /// `annots.signature`, `annots.xfa`.
 fn removal_warnings(doc: &Document, acro: &Dict) -> Vec<Warning> {
     let mut out = Vec::new();
@@ -774,7 +775,7 @@ fn removal_warnings(doc: &Document, acro: &Dict) -> Vec<Warning> {
     out
 }
 
-/// Страница `number` модели; ошибка — с номером страницы.
+/// The page `number` of the model; an error carries the page number.
 fn page_of(doc: &Document, number: usize) -> Result<Page<'_>, Error> {
     match doc.page(number) {
         Some(Ok(page)) => Ok(page),
@@ -788,7 +789,7 @@ fn page_of(doc: &Document, number: usize) -> Result<Page<'_>, Error> {
     }
 }
 
-/// Ошибка модели — того же рода, с номером страницы.
+/// A model error of the same kind, with the page number.
 fn on_page(failure: Error, number: usize) -> Error {
     Error {
         kind: failure.kind,
@@ -798,8 +799,8 @@ fn on_page(failure: Error, number: usize) -> Error {
     }
 }
 
-/// Значение: ссылка разыменовывается на уровень; `null`, ссылка на отсутствующий —
-/// `None` (§7.3.10); поток — его словарь.
+/// A value: a reference is dereferenced one level; `null` and a reference to a missing object give
+/// `None` (§7.3.10); a stream gives its dictionary.
 fn present(doc: &Document, object: Option<&Object>) -> Result<Option<Object>, Error> {
     Ok(match object {
         None | Some(Object::Null) => None,
@@ -815,9 +816,9 @@ fn present(doc: &Document, object: Option<&Object>) -> Result<Option<Object>, Er
     })
 }
 
-/// Элементы `/Annots` страницы сырыми: подтип — имя (нет или не имя — `annots.subtype`);
-/// не словарь — элемент без записи. `/Annots` не массив, `null` или ссылка на
-/// отсутствующий — `annots.malformed`.
+/// The `/Annots` elements of a page, raw: the subtype is a name (missing or not a name gives
+/// `annots.subtype`); a non-dictionary is an element without an entry. `/Annots` that is not an
+/// array, `null` or a reference to a missing object gives `annots.malformed`.
 fn raw_items(
     doc: &Document,
     annots: Option<&Object>,
@@ -866,7 +867,7 @@ fn raw_items(
     Ok(out)
 }
 
-/// Запись словаря аннотации: `/Subtype`, `/Parent`, `/Popup`.
+/// An entry of an annotation dictionary: `/Subtype`, `/Parent`, `/Popup`.
 fn entry(doc: &Document, dict: &Dict, place: Option<ObjId>, number: usize) -> Result<Entry, Error> {
     let subtype = match present(doc, dict.get(b"Subtype"))? {
         Some(Object::Name(name)) => name,
@@ -896,24 +897,24 @@ fn entry(doc: &Document, dict: &Dict, place: Option<ObjId>, number: usize) -> Re
     })
 }
 
-/// Общее для страниц: интерпретатор и слои (по требованию), счётчики предупреждений Т7,
-/// Т8, Т10, виды без `/Subtype`.
+/// Common to the pages: the interpreter and the layers (on demand), the counters of the warnings
+/// T7, T8, T10, appearances without `/Subtype`.
 struct Context<'d> {
     doc: &'d Document,
     interpreter: Option<Interpreter<'d>>,
     layers: Option<Layers<'d>>,
-    /// PDF 2.0 и выше.
+    /// PDF 2.0 and above.
     v2: bool,
     opacity_1x: usize,
     order: usize,
-    /// `annots.order` хотя бы на одной странице — оценка сверху ([`Overlap`]).
+    /// `annots.order` on at least one page: an upper estimate ([`Overlap`]).
     order_estimated: bool,
     redact: usize,
     trapnet: usize,
     subtype: BTreeSet<ObjId>,
-    /// `/AcroForm /DR` (Т5): `None` — не читали.
+    /// `/AcroForm /DR` (T5): `None` means not read.
     dr: Option<Option<Dict>>,
-    /// Виды, уже проверенные на имена только из `/DR`: общий вид — один разбор.
+    /// Appearances already checked for names only from `/DR`: a shared appearance is parsed once.
     dr_seen: BTreeMap<ObjId, bool>,
     dr_count: usize,
     budget: super::Budget,
@@ -939,10 +940,10 @@ impl<'d> Context<'d> {
         }
     }
 
-    /// Т5: вид ссылается на имя ресурса, которого нет в его `/Resources`, но есть в
-    /// `/AcroForm /DR` (рендер и gs его оттуда не берут, §1 п. 9). Только для
-    /// предупреждения: что не прочесть (поток, `/DR`, `/Resources`, подсловарь), не
-    /// считается и операцию не обрывает.
+    /// T5: an appearance refers to a resource name that is not in its `/Resources` but is in
+    /// `/AcroForm /DR` (the render and gs do not take it from there, §1 item 9). Only for the
+    /// warning: what cannot be read (a stream, `/DR`, `/Resources`, a subdictionary) does not count
+    /// and does not abort the operation.
     fn dr_only(&mut self, appearance: ObjId) -> Result<bool, Error> {
         Ok(match self.dr_only_read(appearance) {
             Ok(found) => found,
@@ -1007,7 +1008,8 @@ impl<'d> Context<'d> {
         Ok(found)
     }
 
-    /// Прогон `census` страницы (`annotations: true`): так рендер узнаёт свой вид (Т6).
+    /// A `census` run of the page (`annotations: true`): this is how the render learns its
+    /// appearance (T6).
     fn census(&mut self, page: &Page<'d>) -> Result<Outcome, Error> {
         let interpreter = match self.interpreter.take() {
             Some(interpreter) => interpreter,
@@ -1018,7 +1020,7 @@ impl<'d> Context<'d> {
         outcome
     }
 
-    /// Выключен ли слой `/OC` при печати — тем же путём, что у интерпретатора.
+    /// Whether the `/OC` layer is off for printing, by the same path as in the interpreter.
     fn off(&mut self, oc: &Object) -> Result<bool, Error> {
         let layers = match self.layers.take() {
             Some(layers) => layers,
@@ -1071,12 +1073,12 @@ impl<'d> Context<'d> {
     }
 }
 
-/// Сводная заметка `pdf.gs_repair`: места остальных случаев потеряны (`memo.rs`).
+/// The summary note `pdf.gs_repair`: the places of the other cases are lost (`memo.rs`).
 fn summary(note: &Warning) -> bool {
     note.object.is_none() || note.text.contains("more such cases")
 }
 
-/// `/CA` или `/ca` — число не 1.
+/// `/CA` or `/ca` is a number other than 1.
 fn translucent(doc: &Document, dict: &Dict) -> Result<bool, Error> {
     for key in [&b"CA"[..], b"ca"] {
         let value = match present(doc, dict.get(key))? {
@@ -1095,26 +1097,26 @@ fn intersects(a: &ifpdf_model::Rect, b: &ifpdf_model::Rect) -> bool {
     a.left < b.right && b.left < a.right && a.bottom < b.top && b.bottom < a.top
 }
 
-/// Предел работы [`Overlap`] на странице: постоянная часть и доля на аннотацию — время
-/// страницы линейно по числу её аннотаций (ревью диффа П2, Р1).
+/// The work limit of [`Overlap`] per page: a constant part and a share per annotation, so the page
+/// time is linear in the number of its annotations (diff review P2, R1).
 const ORDER_WORK: usize = 1 << 20;
 const ORDER_WORK_PER_ANNOT: usize = 64;
 
-/// Наибольшее число клеток [`Overlap`] на странице.
+/// The largest number of cells of [`Overlap`] per page.
 const ORDER_CELLS: usize = 1 << 18;
 
-/// Т7, `annots.order`: пересекает ли впечатываемая оставленную, что шла в `/Annots`
-/// раньше. Сетка по объемлющему прямоугольнику `/Rect` страницы (клеток — около числа
-/// `/Rect`, столбцов к строкам — как ширина к высоте): у пересекающихся `/Rect`
-/// общая точка лежит в клетке обоих (номер клетки не убывает по координате), поэтому счёт
-/// точный, а пары в разных клетках не перебираются. Работа (клетки и пары) ограничена
-/// пределом страницы: сверх него впечатываемая сверяется с объемлющим прямоугольником
-/// оставленных — пересечение с оставленной даёт и пересечение с ним, число — оценка сверху
-/// (`estimated`).
+/// T7, `annots.order`: whether a flattened annotation intersects a kept one that was earlier in
+/// `/Annots`. A grid over the enclosing rectangle of the page's `/Rect` values (the number of cells
+/// is about the number of `/Rect` values, the columns to rows as the width to the height): for
+/// intersecting `/Rect` values a common point lies in a cell of both (the cell number does not
+/// decrease along the coordinate), so the count is exact, and pairs in different cells are not
+/// enumerated. The work (cells and pairs) is bounded by the page limit: beyond it the flattened
+/// annotation is checked against the enclosing rectangle of the kept ones: an intersection with a
+/// kept one also gives an intersection with it, the number is an upper estimate (`estimated`).
 struct Overlap {
     origin: (f64, f64),
     cell: (f64, f64),
-    /// Столбцы и строки.
+    /// Columns and rows.
     size: (usize, usize),
     cells: Vec<Vec<usize>>,
     kept: Vec<ifpdf_model::Rect>,
@@ -1125,7 +1127,8 @@ struct Overlap {
 }
 
 impl Overlap {
-    /// `rects` — все `/Rect` страницы (`normalized`): по ним — границы сетки и предел.
+    /// `rects` are all `/Rect` values of the page (`normalized`): the grid bounds and the limit
+    /// come from them.
     fn new(rects: impl Iterator<Item = ifpdf_model::Rect>) -> Self {
         let mut bound: Option<ifpdf_model::Rect> = None;
         let mut count = 0usize;
@@ -1164,8 +1167,8 @@ impl Overlap {
         self.work > self.limit
     }
 
-    /// Номер клетки по оси из `count` клеток: не убывает по `value`; вырожденная ось —
-    /// одна клетка.
+    /// The cell number along an axis of `count` cells: it does not decrease with `value`; a
+    /// degenerate axis is one cell.
     fn index(value: f64, origin: f64, cell: f64, count: usize) -> usize {
         if cell.is_nan() || cell <= 0.0 {
             return 0;
@@ -1178,7 +1181,7 @@ impl Overlap {
         }
     }
 
-    /// Клетки `rect`: столбцы и строки включительно.
+    /// The cells of `rect`: columns and rows, inclusive.
     fn span(&self, rect: &ifpdf_model::Rect) -> (usize, usize, usize, usize) {
         let (cols, rows) = self.size;
         (
@@ -1189,7 +1192,7 @@ impl Overlap {
         )
     }
 
-    /// Оставленная.
+    /// A kept one.
     fn keep(&mut self, rect: ifpdf_model::Rect) {
         self.bound = Some(join(self.bound, rect));
         if self.over() {
@@ -1211,7 +1214,7 @@ impl Overlap {
         }
     }
 
-    /// Впечатываемая: пересекает ли оставленную раньше.
+    /// A flattened one: whether it intersects a kept one that was earlier.
     fn hits(&mut self, rect: &ifpdf_model::Rect) -> bool {
         if !self.over() {
             let (x0, x1, y0, y1) = self.span(rect);
@@ -1242,7 +1245,7 @@ impl Overlap {
     }
 }
 
-/// Объемлющий прямоугольник.
+/// The enclosing rectangle.
 fn join(bound: Option<ifpdf_model::Rect>, rect: ifpdf_model::Rect) -> ifpdf_model::Rect {
     match bound {
         None => rect,
@@ -1255,9 +1258,9 @@ fn join(bound: Option<ifpdf_model::Rect>, rect: ifpdf_model::Rect) -> ifpdf_mode
     }
 }
 
-/// Кандидаты страницы по модели в режиме `purpose` (Т4, Т6): невидимый — снять;
-/// видимый — по месту вида: впечатать, нечего впечатывать или отказ (в перечень).
-/// Ошибка модели — ошибка операции того же рода с номером страницы.
+/// The candidates of a page by the model in mode `purpose` (T4, T6): an invisible one is removed; a
+/// visible one goes by the place of its appearance: flatten, nothing to flatten or a refusal (into
+/// the list). A model error is an operation error of the same kind with the page number.
 fn choose<'d>(
     doc: &'d Document,
     page: &PageItems,
@@ -1404,8 +1407,9 @@ fn choose<'d>(
     Ok(calls)
 }
 
-/// `/PieceInfo` годен для `touch_contents`: прямой словарь, `null`, ссылка на словарь,
-/// на `null` или на отсутствующий; поток и прочее — нет (`dict_value` модели).
+/// `/PieceInfo` is fit for `touch_contents`: a direct dictionary, `null`, a reference to a
+/// dictionary, to `null` or to a missing object; a stream and anything else is not (`dict_value` of
+/// the model).
 fn piece_ready(doc: &Document, piece: &Object) -> Result<bool, Error> {
     Ok(match piece {
         Object::Null | Object::Dict(_) => true,
@@ -1417,10 +1421,10 @@ fn piece_ready(doc: &Document, piece: &Object) -> Result<bool, Error> {
     })
 }
 
-/// Отказы `touch_contents` (`handle.rs`) до транзакции: `/PieceInfo` страницы с
-/// впечатыванием или каталога — не словарь (поток тоже); при `/PieceInfo` каталога
-/// трейлерный `/Info` — не ссылка или ссылка не на словарь (на отсутствующий и `null` тоже)
-/// (Т14).
+/// The refusals of `touch_contents` (`handle.rs`) before the transaction: the `/PieceInfo` of a
+/// page with flattening or of the catalog is not a dictionary (a stream too); with the catalog's
+/// `/PieceInfo`, the trailer `/Info` is not a reference or a reference not to a dictionary (a
+/// missing object and `null` too) (T14).
 fn touch_ready(doc: &Document, stamps: &[PageStamps]) -> Result<(), Error> {
     let bad = |object: Option<ObjId>, what: String| {
         error(ErrorKind::Malformed, "annots.piece_info", object, what)
@@ -1465,8 +1469,8 @@ mod tests {
     use super::{Overlap, intersects};
     use ifpdf_model::Rect;
 
-    /// Р1 ревью диффа П2: сетка `annots.order` отвечает так же, как перебор всех пар
-    /// оставленных раньше (в пределе работы — без оценки).
+    /// R1 of the diff review P2: the `annots.order` grid answers as the enumeration of all pairs
+    /// with the kept ones earlier (within the work limit, without an estimate).
     #[test]
     fn overlap_equals_all_pairs() {
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
@@ -1501,10 +1505,10 @@ mod tests {
                     kept.push(*rect);
                 } else {
                     let all = kept.iter().any(|each| intersects(each, rect));
-                    assert_eq!(overlap.hits(rect), all, "раунд {round}, {rect:?}");
+                    assert_eq!(overlap.hits(rect), all, "round {round}, {rect:?}");
                 }
             }
-            assert!(!overlap.estimated, "раунд {round}");
+            assert!(!overlap.estimated, "round {round}");
         }
     }
 }

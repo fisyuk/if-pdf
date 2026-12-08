@@ -1,9 +1,9 @@
-//! Входы устойчивости рендера (бриф S1-14, A6): случайные пути и пространства. Общие у
-//! `robust.rs` и `device_rgb.rs` (бриф S1-71, К6).
+//! Render robustness inputs (brief S1-14, A6): random paths and spaces. Shared by `robust.rs` and
+//! `device_rgb.rs` (brief S1-71, K6).
 
 use super::*;
 
-/// Число десятичной записью, |v| до 10³⁰ (экспоненту лексер не читает).
+/// A number in decimal notation, |v| up to 10³⁰ (the lexer does not read an exponent).
 pub fn number(rng: &mut Lcg) -> String {
     match rng.below(6) {
         0 => format!("{}", rng.below(200) as i64 - 50),
@@ -18,8 +18,8 @@ pub fn number(rng: &mut Lcg) -> String {
 pub const PAINT: [&str; 7] = ["f", "f*", "F", "n", "W n", "W* n", "h f"];
 pub const STROKE: [&str; 6] = ["S", "s", "B", "B*", "b", "b*"];
 
-/// Случайный путь: операторы пути и рисования, `cm` (в том числе дающие ∞ и NaN во
-/// `f32`), `i`, цвет.
+/// A random path: path and painting operators, `cm` (including ones giving ∞ and NaN in `f32`),
+/// `i`, colour.
 pub fn random_path(rng: &mut Lcg) -> String {
     let mut s = String::new();
     if rng.below(4) == 0 {
@@ -96,7 +96,8 @@ pub const INK_NAMES: [&str; 12] = [
     "/Green",
 ];
 
-/// Случайный тон записью PDF: обычно [0, 1], иногда за краями, целые и большие.
+/// A random tint in PDF notation: usually [0, 1], sometimes beyond the edges, integers and large
+/// ones.
 pub fn tone_of(rng: &mut Lcg) -> String {
     match rng.below(10) {
         0 => "-0.5".into(),
@@ -108,8 +109,8 @@ pub fn tone_of(rng: &mut Lcg) -> String {
     }
 }
 
-/// Функция оттенка из `inputs` входов в `outputs` выходов: прямая или объект в
-/// `objects` (номер — 5 + индекс); иногда неверная.
+/// A tint transform from `inputs` inputs into `outputs` outputs: direct or an object in `objects`
+/// (the number is 5 + the index); sometimes wrong.
 pub fn tint(rng: &mut Lcg, objects: &mut Vec<Vec<u8>>, inputs: usize, outputs: usize) -> String {
     let outputs = if rng.below(12) == 0 {
         outputs + 1
@@ -156,7 +157,7 @@ pub fn tint(rng: &mut Lcg, objects: &mut Vec<Vec<u8>>, inputs: usize, outputs: u
     }
 }
 
-/// Случайное пространство и число его компонент (для неверных — предположение).
+/// A random space and the number of its components (for invalid ones — a guess).
 pub fn random_space(rng: &mut Lcg, objects: &mut Vec<Vec<u8>>, depth: u32) -> (String, usize) {
     let deep = depth < 3;
     match rng.below(if deep { 14 } else { 7 }) {
@@ -235,10 +236,10 @@ pub fn random_space(rng: &mut Lcg, objects: &mut Vec<Vec<u8>>, depth: u32) -> (S
     }
 }
 
-/// Байты замены (как A4 S1-12).
+/// Replacement bytes (as A4 of S1-12).
 pub const REPLACEMENTS: [u8; 6] = [0x00, b'(', b'[', b'<', b'9', b'/'];
 
-/// Пять файлов синтетики для замен байта и их ресурсы.
+/// Five synthetics files for byte replacements and their resources.
 pub const BYTE_FILES: [&str; 5] = [
     "0 0 0 1 k 50 10 m 72.09 10 90 27.91 90 50 c 90 72.09 72.09 90 50 90 c h W n \
      10 10 80 80 re f 0.5 g 20 20 m 120 80 -20 80 80 20 c h f*",
@@ -252,8 +253,8 @@ pub const BYTE_FILES: [&str; 5] = [
 
 pub const BYTE_RESOURCES: &str = "/ExtGState << /G0 << /FL 5 >> /RP << /RI /Perceptual >> >>";
 
-/// Параметры `base` на устройстве `process` (бриф S1-71, К6): профили sGrey, sRGB,
-/// ISOcoated; профиль вывода — sGrey у `Gray`, sRGB у `Rgb`, у `Cmyk` — прежний.
+/// Parameters `base` on the device `process` (brief S1-71, K6): profiles sGrey, sRGB, ISOcoated;
+/// the output profile is sGrey for `Gray`, sRGB for `Rgb`, for `Cmyk` the old one.
 pub fn on_device(
     base: &ifpdf_render::Options,
     process: ifpdf_render::Process,

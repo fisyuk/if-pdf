@@ -1,23 +1,24 @@
-//! Строки К4 стенда (бриф S1-47 П6б, пп. 4, 5): числа `inkcov`, `ink_cov` сторон против
-//! композита `tiff32nc` той же стороны и допуск разности по классам пары. Общий для примера
-//! `compat_stand` и теста `compat_stand` (`#[path]`); нужен соседний модуль `check`.
+//! K4 lines of the stand (brief S1-47 P6b, items 4, 5): the `inkcov`, `ink_cov` numbers of the
+//! sides against the `tiff32nc` composite of the same side, and the tolerance of the difference by
+//! pair classes. Shared by the example `compat_stand` and the test `compat_stand` (`#[path]`);
+//! needs the sibling module `check`.
 #![allow(dead_code)]
 
 use gsref::classes::{Thresholds, compare};
 use gsref::{Bits, Plane, Rendered, Samples};
 
-/// Страница больше этого числа пикселей идёт без классов (бриф П6б, п. 4).
+/// A page larger than this number of pixels goes without classes (brief P6b, item 4).
 pub const BIG: u64 = 50_000_000;
 
-/// Пластины композита по порядку каналов.
+/// Plates of the composite in channel order.
 pub const PLATES: [&str; 4] = ["Cyan", "Magenta", "Yellow", "Black"];
 
-/// Устройство покрытия.
+/// The coverage device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Dev {
-    /// `inkcov`: доля пикселей с ненулевым каналом.
+    /// `inkcov`: the share of pixels with a non-zero channel.
     Share,
-    /// `ink_cov`: средний тон канала × 100.
+    /// `ink_cov`: the mean tone of the channel × 100.
     Tone,
 }
 
@@ -32,8 +33,8 @@ impl Dev {
     }
 }
 
-/// Число ненулевых пикселей и сумма 8-битных значений по каналу C, M, Y, K композита
-/// (пиксели по четыре байта).
+/// The number of non-zero pixels and the sum of 8-bit values per channel C, M, Y, K of the
+/// composite (pixels of four bytes).
 pub fn stats(cmyk: &[u8]) -> ([u64; 4], [u64; 4]) {
     let (mut nonzero, mut sum) = ([0u64; 4], [0u64; 4]);
     for px in cmyk.as_chunks::<4>().0 {
@@ -45,7 +46,7 @@ pub fn stats(cmyk: &[u8]) -> ([u64; 4], [u64; 4]) {
     (nonzero, sum)
 }
 
-/// `z` по каналу (бриф П6б, п. 4): пиксели, где у одной стороны 0, а у другой 1.
+/// `z` per channel (brief P6b, item 4): pixels where one side has 0 and the other 1.
 pub fn zero_one(a: &[u8], b: &[u8]) -> [u64; 4] {
     let mut z = [0u64; 4];
     for (pa, pb) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
@@ -56,8 +57,8 @@ pub fn zero_one(a: &[u8], b: &[u8]) -> [u64; 4] {
     z
 }
 
-/// Число устройства по композиту в единицах 10⁻⁵ (сверка формулы, бриф П6б, п. 5): то же
-/// f64 и тот же `{:8.5}`, что `coverage` (`src/gs/raster.rs`); `None` — `n` = 0.
+/// The device number from the composite in units of 10⁻⁵ (check of the formula, brief P6b, item 5):
+/// the same f64 and the same `{:8.5}` as `coverage` (`src/gs/raster.rs`); `None`: `n` = 0.
 pub fn formula(dev: Dev, nonzero: u64, sum: u64, n: u64) -> Option<i64> {
     if n == 0 {
         return None;
@@ -70,8 +71,9 @@ pub fn formula(dev: Dev, nonzero: u64, sum: u64, n: u64) -> Option<i64> {
     crate::check::fixed5(format!("{v:8.5}").trim())
 }
 
-/// Допуск К4 (бриф П6б, п. 5) в целых: `delta` — наше минус gs в 10⁻⁵, `shift` (k) и `z` —
-/// по каналу, `n` = W × H. `slack` — с членом `z` у `inkcov` и 1/255 у `ink_cov`.
+/// K4 tolerance (brief P6b, item 5) in integers: `delta` is ours minus gs in 10⁻⁵, `shift` (k) and
+/// `z` are per channel, `n` = W × H. `slack`: with the `z` term for `inkcov` and 1/255 for
+/// `ink_cov`.
 /// `inkcov`: |Δ| ≤ (shift + z) / N + 10⁻⁵ ⇔ |Δ| · N ≤ (shift + z) · 10⁵ + N.
 /// `ink_cov`: |Δ| ≤ 100 · (shift / N + 1/255) + 10⁻⁵ ⇔
 /// |Δ| · 255 · N ≤ 255 · 10⁷ · shift + 10⁷ · N + 255 · N.
@@ -85,8 +87,8 @@ pub fn bound(dev: Dev, delta: i64, shift: u64, z: u64, n: u64, slack: bool) -> b
     }
 }
 
-/// Сторона страницы в записи пары: W × H и, если страница прочитана и не велика, число
-/// ненулевых и сумма по каналу.
+/// The page side in the pair record: W × H and, if the page was read and is not large, the number
+/// of non-zero pixels and the sum per channel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Side {
     pub w: u32,
@@ -94,25 +96,25 @@ pub struct Side {
     pub stats: Option<([u64; 4], [u64; 4])>,
 }
 
-/// Классы пары по каналу: `rounding`, `shift`, `real`.
+/// Classes of the pair per channel: `rounding`, `shift`, `real`.
 pub type Classes = [[u64; 3]; 4];
 
-/// Итог страницы К4 (бриф П6б, п. 5).
+/// Verdict of a K4 page (brief P6b, item 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Page {
-    /// В допуске; `slack` — только благодаря `z` (`inkcov`) или 1/255 (`ink_cov`).
+    /// Within tolerance; `slack` only thanks to `z` (`inkcov`) or 1/255 (`ink_cov`).
     Within { slack: bool },
-    /// Вне допуска.
+    /// Outside tolerance.
     Outside,
-    /// W × H разный.
+    /// W × H differs.
     Size,
-    /// Больше [`BIG`] пикселей.
+    /// More than [`BIG`] pixels.
     Big,
-    /// Число gs ≠ формула по его композиту.
+    /// The gs number ≠ the formula on its composite.
     GsFormula,
-    /// Наше число ≠ формула по нашему композиту (ворота 1 П3).
+    /// Our number ≠ the formula on our composite (gate 1 P3).
     OurFormula,
-    /// Сторона страницы не прочитана.
+    /// The page side was not read.
     NoPair,
 }
 
@@ -130,8 +132,8 @@ impl Page {
     }
 }
 
-/// Итог страницы по каналам: `gs_cov`, `our_cov` — числа устройства сторон (10⁻⁵).
-/// Порядок: размер, велика, не прочитана, наша сверка, сверка gs, допуск.
+/// Verdict of the page per channel: `gs_cov`, `our_cov` are the device numbers of the sides (10⁻⁵).
+/// Order: size, large, not read, our check, gs check, tolerance.
 pub fn page(
     dev: Dev,
     gs: &Side,
@@ -171,8 +173,8 @@ pub fn page(
     Page::Within { slack }
 }
 
-/// Файл «страницы» (бриф П6б, п. 5): у стороны строк устройства не столько, сколько кадров
-/// композита, или у сторон разное число страниц.
+/// The 'pages' file (brief P6b, item 5): a side has not as many device lines as frames of the
+/// composite, or the sides have a different number of pages.
 pub fn pages_differ(
     gs_frames: usize,
     our_frames: usize,
@@ -182,7 +184,7 @@ pub fn pages_differ(
     gs_frames != gs_lines || our_frames != our_lines || gs_frames != our_frames
 }
 
-/// Растр композита для `gsref::classes::compare`: пластины [`PLATES`], 8 бит.
+/// Composite raster for `gsref::classes::compare`: plates [`PLATES`], 8 bit.
 fn rendered(w: u32, h: u32, cmyk: &[u8]) -> Rendered {
     let plates = PLATES
         .iter()
@@ -202,7 +204,7 @@ fn rendered(w: u32, h: u32, cmyk: &[u8]) -> Rendered {
     }
 }
 
-/// Классы пары (наша сторона против gs) с `Thresholds::default()` по пластинам [`PLATES`].
+/// Classes of the pair (our side against gs) with `Thresholds::default()` per plates [`PLATES`].
 pub fn classes(w: u32, h: u32, ours: &[u8], gs: &[u8]) -> Classes {
     let r = compare(
         &rendered(w, h, ours),

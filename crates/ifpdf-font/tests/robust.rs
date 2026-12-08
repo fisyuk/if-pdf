@@ -1,7 +1,7 @@
-//! A9 (бриф S1-18): устойчивость программ шрифтов. Пять программ Р15 — TrueType,
-//! Type 1, CFF, OpenType-CFF, CID-CFF: все префиксы до 4 КиБ и дальше с шагом 509 байт,
-//! 5 000 замен байта — через `Fonts` до растра глифа. Итог любой (`Ok` или отказ), но
-//! без паники и падения процесса.
+//! A9 (brief S1-18): robustness of font programs. Five R15 programs — TrueType, Type 1, CFF,
+//! OpenType-CFF, CID-CFF: all prefixes up to 4 KiB and beyond with a step of 509 bytes, 5 000 byte
+//! replacements — through `Fonts` up to the glyph raster. Any outcome (`Ok` or a refusal), but
+//! without a panic or a process crash.
 //!
 //!     cargo test --release -p ifpdf-font --test robust -- --ignored
 
@@ -10,7 +10,7 @@ mod common;
 use common::*;
 use ifpdf_font::{Fonts, Library, Limits};
 
-/// Программа: имя, байты, сборка шрифта страницы и показ.
+/// A program: name, bytes, building a page font and the show.
 struct Subject {
     name: &'static str,
     data: Vec<u8>,
@@ -85,8 +85,8 @@ fn subjects() -> Vec<Subject> {
     ]
 }
 
-/// Программа `data` через `Fonts`: сведения, программа, растр глифов показа. Итог —
-/// число растров без отказа.
+/// The program `data` through `Fonts`: data, program, the raster of the show's glyphs. The result
+/// is the number of rasters without a refusal.
 fn exercise(subject: &Subject, data: Vec<u8>) -> usize {
     let bytes = pdf(
         &(subject.spec)(data),
@@ -113,7 +113,7 @@ fn exercise(subject: &Subject, data: Vec<u8>) -> usize {
     drawn
 }
 
-/// Детерминированный генератор (LCG Кнута).
+/// A deterministic generator (Knuth's LCG).
 struct Lcg(u64);
 
 impl Lcg {
@@ -132,7 +132,7 @@ fn prefixes_and_byte_replacements() {
     let mut rng = Lcg(0x5118_00a9);
     for subject in subjects() {
         let n = subject.data.len();
-        // Целая программа рисуется: иначе проверка ничего не трогает.
+        // The whole program is drawn: otherwise the check touches nothing.
         assert!(
             exercise(&subject, subject.data.clone()) > 0,
             "{}",
@@ -150,7 +150,7 @@ fn prefixes_and_byte_replacements() {
             let _ = exercise(&subject, data);
         }
         eprintln!(
-            "{}: {} байт, префиксов {}, замен 5 000 — без паники",
+            "{}: {} bytes, prefixes {}, replacements 5,000 — no panic",
             subject.name,
             n,
             cuts.len()

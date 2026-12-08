@@ -1,9 +1,9 @@
-//! Быстрый путь нанесения (В5 ревью диффа шага 4): невыбивающий буфер без оверпринта.
-//! Альфа источника на отрезке одна, поэтому доли §4 считаются один раз на пиксель, а
-//! цвет — циклом по плоскости, с режимом, выбранным до цикла; значение неразделимого
-//! режима (§5.3) — заранее по пикселю, из всех каналов. Побайтно
-//! равен пиксельному пути (`Ctx::mark` → `Ctx::composite`): тест `span_equals_pixel` и
-//! хеши A3.
+//! Fast path of application (V5 of the diff review of step 4): a non-knockout buffer without
+//! overprint. The source alpha is one per span, so the §4 shares are computed once per pixel, and
+//! the colour by a loop over the plane, with the mode chosen before the loop; the value of the
+//! non-separable mode (§5.3) is computed in advance per pixel, from all channels. Byte for byte
+//! equal to the pixel path (`Ctx::mark` → `Ctx::composite`): test `span_equals_pixel` and the A3
+//! hashes.
 
 use std::cell::Cell;
 
@@ -13,33 +13,34 @@ use crate::pixel::Set;
 use crate::rules::Rules;
 use crate::stack::Ink;
 
-/// Правила с округлением §3.1 — постоянная: разделимые режимы и формулы отрезка читают
-/// из правил только его и правило SoftLight 16 бит (О13): при нём — эта постоянная, без
-/// него SoftLight 16 бит идёт [`softlight13`].
+/// Rules with the §3.1 rounding — a constant: the separable modes and the span formulas read from
+/// the rules only it and the 16-bit SoftLight rule (O13): with it — this constant, without it
+/// 16-bit SoftLight goes by [`softlight13`].
 const ROUNDED: Rules = Rules::GS;
 
-/// Черновые векторы отрезка: живут в `Stack`, растут до самого длинного отрезка.
-/// Пиксель — одна формула без ветвлений: «копия источника» — `a_b = 0`, `r = 65536`;
-/// «цвет не меняется» — `a_b = 0`, `r = 0` (`L(b, m, 0) = b`); иначе `a_b` фона и доля
-/// `R(aₛ, aᵣ)`. Так же считает и `Ctx::composite`, поэтому результат побайтно тот же.
+/// Scratch vectors of the span: live in `Stack`, grow to the longest span. A pixel is one formula
+/// without branches: 'copy of the source' — `a_b = 0`, `r = 65536`; 'colour does not change' — `a_b
+/// = 0`, `r = 0` (`L(b, m, 0) = b`); otherwise the backdrop `a_b` and the share `R(aₛ, aᵣ)`.
+/// `Ctx::composite` computes the same way, so the result is byte for byte the same.
 #[derive(Debug, Default)]
 pub(crate) struct Scratch<S> {
     ab: Vec<S>,
     r: Vec<i32>,
-    /// Значения неразделимого режима: по `n` на пиксель.
+    /// Values of the non-separable mode: `n` per pixel.
     beta: Vec<S>,
     bh: Vec<S>,
     sh: Vec<S>,
-    /// Пиксели отрезка, где β SoftLight по стандарту и по правилу gs §16.4 различаются (О13).
+    /// Pixels of the span where β of SoftLight per the standard and per the gs §16.4 rule differ
+    /// (O13).
     diff: Vec<Cell<bool>>,
 }
 
-/// Подходит ли объект быстрому пути.
+/// Whether the object suits the fast path.
 pub(crate) fn fits(knockout: bool, overprint: bool) -> bool {
     !knockout && !overprint
 }
 
-/// Маска дополнения канала `p` (§2.1): `MAX` у вычитательных, 0 у аддитивных.
+/// Complement mask of channel `p` (§2.1): `MAX` for subtractive, 0 for additive.
 pub(crate) fn complement<S: Sample>(process: u8, p: usize, rules: &Rules) -> S {
     let subtractive = process == 4 || p >= usize::from(process);
     if subtractive && rules.complement {
@@ -49,31 +50,31 @@ pub(crate) fn complement<S: Sample>(process: u8, p: usize, rules: &Rules) -> S {
     }
 }
 
-/// Объект на отрезке строки.
+/// The object on a row span.
 pub(crate) struct Span<'a, D: Depth> {
-    /// Цветовых каналов.
+    /// Colour channels.
     pub n: usize,
-    /// Процессных каналов.
+    /// Process channels.
     pub process: u8,
-    /// Начало отрезка в строке буфера.
+    /// Start of the span in the buffer row.
     pub fx: usize,
-    /// Длина отрезка.
+    /// Length of the span.
     pub len: usize,
-    /// Начало отрезка в `Ink::Row`.
+    /// Start of the span in `Ink::Row`.
     pub lo: usize,
     pub ink: Ink<'a, D>,
     pub alpha: D::S,
     pub shape: D::S,
     pub mode: Mode,
     pub set: Set,
-    /// Плоскость формы и альфы группы, если они есть.
+    /// The shape and group-alpha plane, if present.
     pub shape_plane: Option<usize>,
     pub ag_plane: Option<usize>,
 }
 
-/// Нанести `span` на плоскости строки `planes` (цвет, альфа, форма, альфа группы).
-/// Возвращает число точек ошибки gs О13 (SoftLight 16 бит в работе, [`softlight13`]) и
-/// число точек Ц8 (неразделимые режимы по ISO, [`joint_beta`]).
+/// Apply `span` to the planes of row `planes` (colour, alpha, shape, group alpha). Returns the
+/// number of gs error O13 points (SoftLight 16 bits in normal operation, [`softlight13`]) and the
+/// number of Ts8 points (non-separable modes per ISO, [`joint_beta`]).
 pub(crate) fn mark<D: Depth>(
     planes: &mut [&mut [D::S]],
     span: &Span<'_, D>,
@@ -141,13 +142,13 @@ pub(crate) fn mark<D: Depth>(
                 lo: span.lo,
                 p,
             };
-            // С правилом округления §3.1 (всегда, кроме откатов) — целые формулы без
-            // ветвлений: режим и округление известны до цикла, цикл векторизуется.
-            // Разделимые режимы читают из правил округление, а SoftLight 16 бит — ещё и
-            // правило §16.4 (`gs_softlight16`): у `ROUNDED` оно включено, поэтому SoftLight
-            // 16 бит по стандарту (`count13`) обязан уйти в `softlight13` раньше ветви с
-            // `ROUNDED` — порядок ветвей держит работу по ISO.
-            // Откат `mstep_stretch` (16 бит) — тоже формулами с правилами.
+            // With the §3.1 rounding rule (always, except rollbacks) — integer formulas without
+            // branches: the mode and the rounding are known before the loop, the loop vectorises.
+            // The separable modes read the rounding from the rules, and 16-bit SoftLight also the
+            // §16.4 rule (`gs_softlight16`): in `ROUNDED` it is on, so 16-bit SoftLight per the
+            // standard (`count13`) must go to `softlight13` before the `ROUNDED` branch — the order
+            // of the branches keeps operation per ISO.
+            // The `mstep_stretch` rollback (16 bits) — also formulas with the rules.
             if count13 && beta {
                 if rules.rounding && rules.mstep_stretch {
                     softlight13::<D, true>(plane, &s, k, scratch, rules);
@@ -189,9 +190,9 @@ pub(crate) fn mark<D: Depth>(
     (differs13, lum_differs)
 }
 
-/// SoftLight 16 бит в работе (О13): канал `src.p` отрезка — β по стандарту; пиксель с альфой
-/// фона > 0, где β по правилу gs §16.4 другая, отмечается в `scratch.diff` (его обнуляет
-/// [`mark`]) — как `pixel::differs13` пиксельного пути.
+/// 16-bit SoftLight in normal operation (O13): channel `src.p` of the span — β per the standard; a
+/// pixel with backdrop alpha > 0 where β per the gs §16.4 rule is different is marked in
+/// `scratch.diff` (zeroed by [`mark`]) — like `pixel::differs13` of the pixel path.
 fn softlight13<D: Depth, const ROUND: bool>(
     plane: &mut [D::S],
     src: &Source<'_, D>,
@@ -216,10 +217,10 @@ fn softlight13<D: Depth, const ROUND: bool>(
     });
 }
 
-/// Значения неразделимого режима у смешиваемых пикселей (`a_b > 0`, §5.3): по `n` на пиксель, на
-/// дополненных значениях фона и источника — как `Ctx::composite`. Возвращает счёт Ц8 —
-/// пиксели, где β по ISO и по правилу gs различаются ([`nonsep_differs`]), как у пиксельного
-/// пути.
+/// Values of the non-separable mode for blended pixels (`a_b > 0`, §5.3): `n` per pixel, on the
+/// complemented values of the backdrop and the source — like `Ctx::composite`. Returns the Ts8
+/// count — pixels where β per ISO and per the gs rule differ ([`nonsep_differs`]), as in the pixel
+/// path.
 fn joint_beta<D: Depth>(
     planes: &[&mut [D::S]],
     span: &Span<'_, D>,
@@ -279,7 +280,7 @@ fn joint_beta<D: Depth>(
     differs
 }
 
-/// Канал `src.p` отрезка: режим выбирается до цикла.
+/// Channel `src.p` of the span: the mode is chosen before the loop.
 #[allow(clippy::too_many_arguments)]
 fn by_plane<D: Depth, const ROUND: bool>(
     plane: &mut [D::S],
@@ -319,7 +320,7 @@ fn by_plane<D: Depth, const ROUND: bool>(
     );
 }
 
-/// Значения источника канала `p`.
+/// Source values of channel `p`.
 struct Source<'a, D: Depth> {
     ink: Ink<'a, D>,
     n: usize,
@@ -327,8 +328,8 @@ struct Source<'a, D: Depth> {
     p: usize,
 }
 
-/// Один канал отрезка: `blend(i, b, s)` — значение режима пикселя `i` на дополненных
-/// значениях; для каналов вне набора смешения — `s` (тогда `m = s`, §4).
+/// One channel of the span: `blend(i, b, s)` — the mode value of pixel `i` on complemented values;
+/// for channels outside the blend set — `s` (then `m = s`, §4).
 #[inline(always)]
 fn channel<D: Depth, const ROUND: bool>(
     plane: &mut [D::S],
@@ -388,7 +389,7 @@ mod tests {
         }
 
         fn byte(&mut self) -> u8 {
-            // Края чаще: 0 и 255 — особые случаи правила.
+            // Edges are more frequent: 0 and 255 are special cases of the rule.
             match self.next() % 8 {
                 0 => 0,
                 1 => 255,
@@ -397,18 +398,18 @@ mod tests {
         }
     }
 
-    /// Два пути к одному ответу: быстрый путь отрезка и пиксельное правило `Ctx::mark`
-    /// (с формой и альфой группы, как в `Stack::mark`) на случайных фонах, источниках,
-    /// режимах, наборах смешения, раскладках и правилах — побайтно равны.
+    /// Two paths to one answer: the span fast path and the pixel rule `Ctx::mark` (with shape and
+    /// group alpha, as in `Stack::mark`) on random backdrops, sources, modes, blend sets, layouts
+    /// and rules — byte for byte equal.
     #[test]
     fn span_equals_pixel() {
         span_vs_pixel::<D8>(0x5120_0b55, 4_000, |rng| rng.byte());
     }
 
-    /// То же на 16 битах (бриф S1-30, Р2): `mark_round` отрезка задаёт округление жёстко,
-    /// пиксельный путь — по правилам. Серый буфер без плашек, где возможна ветка О1
-    /// (режим не Normal или плоскости), `Stack::mark` ведёт пиксельным путём — здесь
-    /// такие случаи пропускаются.
+    /// The same at 16 bits (brief S1-30, R2): `mark_round` of the span sets the rounding rigidly,
+    /// the pixel path — by the rules. A grey buffer without spot colourants where the O1 branch is
+    /// possible (mode not Normal or planes), `Stack::mark` takes the pixel path — such cases are
+    /// skipped here.
     #[test]
     fn span_equals_pixel16() {
         span_vs_pixel::<D16>(0x5130_0b16, 4_000, |rng| match rng.next() % 8 {
@@ -466,7 +467,7 @@ mod tests {
             if case % 19 == 6 {
                 rules = Rules::ENGINE;
             }
-            // SoftLight 16 бит по стандарту — со счётом О13 на обоих путях.
+            // 16-bit SoftLight per the standard — with the O13 count on both paths.
             if case % 4 == 3 {
                 rules.gs_softlight16 = false;
             }
@@ -550,21 +551,21 @@ mod tests {
             }
             assert_eq!(
                 fast, slow,
-                "случай {case}: {mode:?} {set:?} n {n} a {alpha:?}"
+                "case {case}: {mode:?} {set:?} n {n} a {alpha:?}"
             );
-            assert_eq!(n13, ctx.differs[12], "случай {case}: счёт О13");
+            assert_eq!(n13, ctx.differs[12], "case {case}: O13 count");
             counted13 += n13;
-            // Ц8 (S1-50): неразделимые режимы по ISO — отбор по итоговым правилам (случай
-            // `case % 19 == 6` возвращает `ENGINE` с правилом gs).
+            // Ts8 (S1-50): non-separable modes per ISO — chosen by the final rules (case `case % 19
+            // == 6` returns `ENGINE` with the gs rule).
             if !rules.luminosity_int {
-                assert_eq!(nc8, ctx.lum_differs, "случай {case}: счёт Ц8");
+                assert_eq!(nc8, ctx.lum_differs, "case {case}: Ts8 count");
                 counted_c8 += nc8;
             }
         }
-        assert!(checked > cases / 2, "проверено {checked}");
-        // На 16 битах SoftLight по стандарту встречается и где-то расходится с gs.
-        assert_eq!(counted13 > 0, D::SIXTEEN, "точек О13 {counted13}");
-        // Неразделимые режимы по ISO встречаются и где-то расходятся с правилом gs.
-        assert!(counted_c8 > 0, "точек Ц8 {counted_c8}");
+        assert!(checked > cases / 2, "checked {checked}");
+        // At 16 bits SoftLight per the standard occurs and somewhere differs from gs.
+        assert_eq!(counted13 > 0, D::SIXTEEN, "O13 points {counted13}");
+        // Non-separable modes per ISO occur and somewhere differ from the gs rule.
+        assert!(counted_c8 > 0, "Ts8 points {counted_c8}");
     }
 }

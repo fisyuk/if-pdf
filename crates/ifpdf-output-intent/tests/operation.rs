@@ -1,5 +1,5 @@
-//! Правка API `edit` (бриф S1-45, А1, А7, А8, А10–А15; S1-46, Р3 — поля явные): `/Info`
-//! из описания профиля, ошибки профиля и входа, выход, предупреждения, детерминизм.
+//! The `edit` API (brief S1-45, A1, A7, A8, A10–A15; S1-46, R3 — explicit fields): `/Info` from the
+//! profile description, profile and input errors, the output, warnings, determinism.
 mod common;
 
 use common::run as go;
@@ -16,7 +16,7 @@ fn open(bytes: &[u8]) -> Document {
     Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).unwrap()
 }
 
-/// А10: условие из реестра без профиля.
+/// A10: a condition from the registry without a profile.
 #[test]
 fn registered_condition_without_profile() {
     let input = pdf("", &[]);
@@ -42,8 +42,8 @@ fn registered_condition_without_profile() {
     assert_eq!(read[0].profile, None);
 }
 
-/// sRGB с тегом `desc` типа `textDescriptionType` (ICC.1:2001-04, табл. 68) — строка
-/// `text` как есть: запись таблицы тегов указывает на новый тег в конце профиля.
+/// sRGB with a `desc` tag of type `textDescriptionType` (ICC.1:2001-04, Table 68) — the `text`
+/// string as is: the tag table entry points to a new tag at the end of the profile.
 fn with_description(text: &[u8]) -> Vec<u8> {
     let mut bytes = srgb();
     while !bytes.len().is_multiple_of(4) {
@@ -68,8 +68,8 @@ fn with_description(text: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// Ревью диффа М6: пустое описание — как отсутствующее; заметки разбора описания —
-/// предупреждениями, когда `/Info` взят из него.
+/// Diff review M6: an empty description — as absent; the notes of parsing the description — as
+/// warnings when `/Info` is taken from it.
 #[test]
 fn profile_description_for_info() {
     let input = pdf("", &[]);
@@ -93,7 +93,7 @@ fn profile_description_for_info() {
     assert!(warnings(&run).contains(&"intents.profile_header".to_string()));
 }
 
-/// А7: ошибка профиля — код ядра (выхода нет: отказ — `Err`).
+/// A7: a profile error — a kernel code (there is no output: a refusal is `Err`).
 #[test]
 fn profile_errors_are_reported() {
     let input = pdf("", &[]);
@@ -111,16 +111,16 @@ fn profile_errors_are_reported() {
     }
 }
 
-/// Р3 (S1-46): предел профиля проверяет API до копии байтов — на байт больше
-/// `profile_limit()` — `draw.icc` своим текстом, не текстом разбора `Draw::icc` (ревью
-/// диффа П0б, мелкое 3).
+/// R3 (S1-46): the profile limit is checked by the API before the copy of the bytes — one byte more
+/// than `profile_limit()` — `draw.icc` with its own text, not the parsing text of `Draw::icc` (diff
+/// review of P0b, minor 3).
 #[test]
 fn profile_over_the_limit() {
     let input = pdf("", &[]);
     let limit = ifpdf_output_intent::profile_limit();
     let profile = vec![0; limit + 1];
     let Err(error) = go(replace(described(&profile)), &input) else {
-        panic!("нет отказа");
+        panic!("no refusal");
     };
     assert_eq!(error.code, "draw.icc");
     assert!(error.text.starts_with("ICC profile is"), "{}", error.text);
@@ -131,7 +131,7 @@ fn profile_over_the_limit() {
     );
 }
 
-/// А8: битый набор — `pdf.malformed`; элемент без `/S` — предупреждение модели.
+/// A8: a broken set — `pdf.malformed`; an element without `/S` — a model warning.
 #[test]
 fn malformed_input() {
     let input = pdf("/OutputIntents [5] ", &[]);
@@ -146,10 +146,10 @@ fn malformed_input() {
     assert_eq!(data(&run)["output_intents"].as_array().unwrap().len(), 2);
 }
 
-/// А11: «ничего не изменилось» — байты входа; правка — полная запись.
+/// A11: 'nothing changed' — the input bytes; an edit — a full write.
 #[test]
 fn output_bytes() {
-    // Вход собран не нашей записью: полная запись его байты не повторила бы.
+    // The input was not assembled by our write: a full write would not repeat its bytes.
     let input = pdf("", &[]);
     let custom = pdf(
         "/OutputIntents [4 0 R] ",
@@ -163,8 +163,8 @@ fn output_bytes() {
     assert_eq!(data(&none)["action"], "no_match");
     assert_eq!(warnings(&none), ["intents.no_match"]);
     assert_eq!(edited(&none), custom);
-    // Правка — полная запись: вход не префикс, набор читается (дописывание — продукт, тест
-    // крейта `pdfe-engine-ops`; бриф S1-51, Т1).
+    // An edit is a full write: the input is not a prefix, the set is read (appending is the
+    // product's, a test of the `pdfe-engine-ops` crate; brief S1-51, T1).
     let written = edited(&go(replace(described(&profile)), &input));
     assert!(!written.starts_with(&input));
     let doc = open(&written);
@@ -173,14 +173,14 @@ fn output_bytes() {
     assert!(read[0].profile.is_some());
 }
 
-/// XMP с `pdfxid:GTS_PDFXVersion` в `rdf:Description` или схема расширения PDF/A.
+/// XMP with `pdfxid:GTS_PDFXVersion` in an `rdf:Description` or a PDF/A extension schema.
 fn packet(inner: &str) -> String {
     format!(
         r#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:pdfxid="http://www.npes.org/pdfx/ns/id/">{inner}</rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>"#
     )
 }
 
-/// Файл `[X]` с XMP `xmp` (объект 6).
+/// A file `[X]` with XMP `xmp` (object 6).
 fn with_xmp(xmp: &[u8]) -> Vec<u8> {
     pdf(
         "/OutputIntents [4 0 R] /Metadata 6 0 R ",
@@ -192,7 +192,7 @@ fn with_xmp(xmp: &[u8]) -> Vec<u8> {
     )
 }
 
-/// А12: заявка PDF/X — по `/Info` и разбору XMP, не поиском байтов.
+/// A12: a PDF/X claim — by `/Info` and the XMP parse, not by a byte search.
 #[test]
 fn pdfx_claim_without_pdfx_intent() {
     let profile = pso();
@@ -229,7 +229,7 @@ fn pdfx_claim_without_pdfx_intent() {
     );
 }
 
-/// А13: намерения страницы (PDF 2.0) — предупреждение, словарь страницы — те же байты.
+/// A13: page intents (PDF 2.0) — a warning, the page dictionary — the same bytes.
 #[test]
 fn page_level_intents_are_left() {
     let input = pdf_with(
@@ -244,7 +244,7 @@ fn page_level_intents_are_left() {
     assert_eq!(raw(&input, 3), raw(&edited(&run), 3));
 }
 
-/// Байты тела объекта `number` в файле.
+/// Bytes of the body of object `number` in the file.
 fn raw(bytes: &[u8], number: u32) -> Vec<u8> {
     let file = File::open(Bytes::from(bytes.to_vec()), &Limits::default()).unwrap();
     match file.index().entries.get(&number) {
@@ -253,7 +253,7 @@ fn raw(bytes: &[u8], number: u32) -> Vec<u8> {
     }
 }
 
-/// А14: класс профиля и разные профили.
+/// A14: the profile class and different profiles.
 #[test]
 fn class_and_profiles_warnings() {
     let input = pdf("", &[]);
@@ -289,7 +289,7 @@ fn run_subtype(subtype: &str) -> Vec<String> {
     ))
 }
 
-/// А6 у правки: файл 1.3 без намерений — `intents.version`.
+/// A6 for the edit: a 1.3 file without intents — `intents.version`.
 #[test]
 fn old_header_is_reported() {
     let input = pdf_with("1.3", "", "", &[], "");
@@ -297,7 +297,7 @@ fn old_header_is_reported() {
     assert_eq!(warnings(&run), ["intents.version"]);
 }
 
-/// А15: два вызова — равные байты выхода, данные и предупреждения.
+/// A15: two calls — equal output bytes, data and warnings.
 #[test]
 fn runs_are_deterministic() {
     let input = pdf(

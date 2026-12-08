@@ -1,7 +1,8 @@
-//! Выход буфера страницы устройства RGB или серого (бриф S1-71, П1, шаг 2; ISO 32000-2
-//! §11.4.7): каналы на белом без перевода, буфер `/CS` группы страницы — на белом в своём
-//! пространстве, затем перевод; при альфе — неумноженный цвет и альфа отдельно. Ожидания —
-//! замеры gs `design.md` S1-71 (М10, М11, М17) и порядок «на белое, затем перевод» (М12).
+//! Output of a device RGB or grey page buffer (brief S1-71, P1, step 2; ISO 32000-2 §11.4.7):
+//! channels on white without conversion, the buffer of the page group `/CS` — on white in its own
+//! space, then conversion; with alpha — the unmultiplied colour and the alpha separately.
+//! Expectations — gs measurements `design.md` S1-71 (M10, M11, M17) and the order 'on white, then
+//! conversion' (M12).
 
 use ifpdf_blend::{Convert, Ink, Layout, Mode, Rect, Source, Stack, Work};
 
@@ -20,8 +21,8 @@ const CMYK: Layout = Layout {
     spots: 0,
 };
 
-/// Нелинейный перевод CMYK → RGB: v → 255 − min(255, 2·c) по первым трём каналам; при
-/// нём порядок «на белое, затем перевод» и обратный дают разное.
+/// Non-linear conversion CMYK → RGB: v → 255 − min(255, 2·c) over the first three channels; with it
+/// the orders 'on white, then conversion' and the reverse give different results.
 struct Clamp;
 
 impl Convert for Clamp {
@@ -36,8 +37,8 @@ impl Convert for Clamp {
     }
 }
 
-/// Перевод «среднее входа в каждый канал выхода»: 1 → 3 — серый в три канала, 3 → 1 —
-/// среднее; отношение для переводов между аддитивными буферами.
+/// Conversion 'the mean of the input into every output channel': 1 → 3 — grey into three channels,
+/// 3 → 1 — the mean; a relation for conversions between additive buffers.
 struct Mean;
 
 impl Convert for Mean {
@@ -54,7 +55,7 @@ fn work() -> Work {
     Work::new(1 << 30, 1 << 40)
 }
 
-/// Страница 2 × 1: левый пиксель залит `ink` с альфой `alpha`, правый пуст.
+/// A 2 × 1 page: the left pixel is filled with `ink` with alpha `alpha`, the right one is empty.
 fn page(layout: Layout, ink: &[u8], alpha: u8, w: &mut Work) -> Stack {
     let mut stack = Stack::new(Rect::new(0, 0, 2, 1), layout, None, w).unwrap();
     let src = Source {
@@ -72,7 +73,7 @@ fn pixel(planes: &[Vec<u8>], x: usize) -> Vec<u8> {
     planes.iter().map(|p| p[x]).collect()
 }
 
-/// М10, М17: буфер устройства — на белом без перевода; пустой пиксель — белый.
+/// M10, M17: a device buffer — on white without conversion; an empty pixel is white.
 #[test]
 fn device_buffer_on_white() {
     let mut w = work();
@@ -80,11 +81,11 @@ fn device_buffer_on_white() {
         .finish_device(3, None, false, &mut w)
         .unwrap();
     assert_eq!(planes.len(), 3);
-    assert_eq!(pixel(&planes, 0), [255, 127, 127], "М10");
-    assert_eq!(pixel(&planes, 1), [255, 255, 255], "М17");
+    assert_eq!(pixel(&planes, 0), [255, 127, 127], "M10");
+    assert_eq!(pixel(&planes, 1), [255, 255, 255], "M17");
 }
 
-/// М11, М17: с альфой каналы не кладутся на белое; пустой пиксель — (255, 255, 255, 0).
+/// M11, M17: with alpha the channels are not laid on white; an empty pixel is (255, 255, 255, 0).
 #[test]
 fn device_buffer_with_alpha() {
     let mut w = work();
@@ -92,12 +93,13 @@ fn device_buffer_with_alpha() {
         .finish_device(3, None, true, &mut w)
         .unwrap();
     assert_eq!(planes.len(), 4);
-    assert_eq!(pixel(&planes, 0), [255, 0, 0, 128], "М11");
-    assert_eq!(pixel(&planes, 1), [255, 255, 255, 0], "М17");
+    assert_eq!(pixel(&planes, 0), [255, 0, 0, 128], "M11");
+    assert_eq!(pixel(&planes, 1), [255, 255, 255, 0], "M17");
 }
 
-/// М12, М13: буфер CMYK группы страницы — на белом в CMYK, затем перевод (обратный
-/// порядок дал бы 127 в R); с альфой — перевод неумноженного цвета, пустой — белый.
+/// M12, M13: the CMYK buffer of the page group — on white in CMYK, then conversion (the reverse
+/// order would give 127 in R); with alpha — conversion of the unmultiplied colour, an empty one —
+/// white.
 #[test]
 fn page_group_buffer_white_then_convert() {
     let mut w = work();
@@ -107,7 +109,7 @@ fn page_group_buffer_white_then_convert() {
     let px = pixel(&planes, 0);
     assert!(
         (54..=56).contains(&px[0]),
-        "на белое, затем перевод: {px:?}"
+        "on white, then the conversion: {px:?}"
     );
     assert_eq!(px[1..], [255, 255]);
     assert_eq!(pixel(&planes, 1), [255, 255, 255]);
@@ -119,7 +121,7 @@ fn page_group_buffer_white_then_convert() {
     assert_eq!(pixel(&planes, 1), [255, 255, 255, 0]);
 }
 
-/// Буфер не устройства без перевода — ошибка, не паника.
+/// A non-device buffer without conversion — an error, not a panic.
 #[test]
 fn page_group_buffer_without_convert_is_error() {
     let mut w = work();
@@ -130,7 +132,8 @@ fn page_group_buffer_without_convert_is_error() {
     );
 }
 
-/// Шаг 2 п. 2: 1 → 1 без перевода — на белом, как канал RGB с тем же значением (М10).
+/// Step 2 item 2: 1 → 1 without conversion — on white, like an RGB channel with the same value
+/// (M10).
 #[test]
 fn gray_device_buffer_on_white() {
     let mut w = work();
@@ -146,8 +149,8 @@ fn gray_device_buffer_on_white() {
     assert_eq!(pixel(&gray, 1), [255]);
 }
 
-/// Шаг 2 п. 2: 3 → 1 и 1 → 3 — на белом в своём пространстве, затем перевод: выход равен
-/// переводу буфера, положенного на белое без перевода; пустой пиксель — белый.
+/// Step 2 item 2: 3 → 1 and 1 → 3 — on white in its own space, then conversion: the output equals
+/// the conversion of a buffer laid on white without conversion; an empty pixel is white.
 #[test]
 fn additive_buffers_white_then_convert() {
     for (layout, ink, to) in [(RGB, &[200u8, 40, 90][..], 1u8), (GRAY, &[60u8][..], 3)] {
@@ -168,7 +171,8 @@ fn additive_buffers_white_then_convert() {
     }
 }
 
-/// Шаг 2 п. 2: 4 → 1 — на белом в CMYK, затем перевод: как канал R перевода 4 → 3 (М12).
+/// Step 2 item 2: 4 → 1 — on white in CMYK, then conversion: like channel R of conversion 4 → 3
+/// (M12).
 #[test]
 fn cmyk_page_group_to_gray() {
     let mut w = work();

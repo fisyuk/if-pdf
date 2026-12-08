@@ -1,4 +1,4 @@
-//! Правила отчёта без PDF: список неготового (Р11) и предупреждения (Р15).
+//! Report rules without a PDF: the not-ready list (R11) and the warnings (R15).
 
 use ifpdf_content::Feature;
 
@@ -13,7 +13,7 @@ fn warning(code: &'static str, text: &str) -> Warning {
     }
 }
 
-/// Р11: страницы по возрастанию, задачи через «;», не больше 100 страниц, затем «и ещё N».
+/// R11: pages in ascending order, tasks through ';', at most 100 pages, then 'and N more'.
 #[test]
 fn not_ready_list_is_by_pages_and_capped() {
     let r8 = [Missing {
@@ -49,8 +49,8 @@ fn not_ready_list_is_by_pages_and_capped() {
     assert!(!not_ready_list(&exact).contains(" more"));
 }
 
-/// Р15: «стр. N:», повтор кода и текста на странице — один раз, на другой странице —
-/// снова; сверх 100 — одно `separate.messages` с числом.
+/// R15: 'page N:', a repeat of the code and text on a page — once, on another page — again; beyond
+/// 100 — one `separate.messages` with the count.
 #[test]
 fn notes_dedup_by_page_and_cap() {
     let mut notes = Notes::default();
@@ -77,7 +77,7 @@ fn notes_dedup_by_page_and_cap() {
     assert_eq!(notes.more, 204 - MESSAGES_MAX);
 }
 
-/// Приёмник в память с именами файлов в порядке создания.
+/// A sink into memory with file names in the order of creation.
 #[derive(Default)]
 struct Recorder {
     sink: ifpdf_host::MemorySink,
@@ -99,7 +99,7 @@ impl OutputSink for Recorder {
     }
 }
 
-/// Файлы сепарации страницы 72 × 36 pt (заливки, обводка на дробных местах) по `options`.
+/// The separation files of a page 72 × 36 pt (fills, a stroke at fractional places) by `options`.
 fn files(options: &Options) -> Result<Vec<(String, Vec<u8>)>, Error> {
     let content = b"0 0 0 1 k 0 0 72 36 re f 1 0 0 0 k 0 30 6 6 re f \
                     0 1 0 0 K 1.7 w 5.13 2 m 5.13 34 l 2 3.21 m 70 3.21 l S";
@@ -152,7 +152,7 @@ fn files(options: &Options) -> Result<Vec<(String, Vec<u8>)>, Error> {
         .collect())
 }
 
-/// Бриф S1-78 П2а, К5: `resolution: Some([300, 300])` и `dpi = 300` — одни байты (`tiffsep`,
+/// Brief S1-78 P2a, K5: `resolution: Some([300, 300])` and `dpi = 300` — the same bytes (`tiffsep`,
 /// `psdcmyk16`, `tiff32nc`).
 #[test]
 fn integer_pair_equals_dpi() {
@@ -180,7 +180,7 @@ fn integer_pair_equals_dpi() {
     }
 }
 
-/// Оси вне 1…65 535 — `separate.ticket`.
+/// Axes outside 1…65,535 — `separate.ticket`.
 #[test]
 fn axes_out_of_range_are_ticket() {
     for pair in [

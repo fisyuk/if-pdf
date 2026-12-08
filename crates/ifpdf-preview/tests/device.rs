@@ -1,6 +1,6 @@
-//! Страница устройства RGB или серого (бриф S1-71 П2б, шаг 2): `device_max_k` — рендер в
-//! пространстве устройства при k × dpi и усреднение k × k по сетке и сдвигу превью.
-//! Растр k × dpi — по ISO 32000-2 §10.7.4: закрашен подпиксель, который фигура задевает.
+//! An RGB or grey device page (brief S1-71 P2b, step 2): `device_max_k` — a render in the device
+//! space at k × dpi and k × k averaging by the grid and shift of the preview. The k × dpi raster —
+//! by ISO 32000-2 §10.7.4: a subpixel that the shape touches is painted.
 
 #[path = "../../ifpdf-render/tests/common/mod.rs"]
 mod common;
@@ -15,7 +15,7 @@ const GREY: &[u8] = include_bytes!("../../ifpdf-color/profiles/sGrey-v4.icc");
 const SRGB: &[u8] = include_bytes!("../../ifpdf-color/profiles/sRGB.icc");
 const COATED: &[u8] = include_bytes!("../../ifpdf-color/profiles/ISOcoated_v2_bas.ICC");
 
-/// Опции при 72 dpi: профили sGrey, sRGB, ISO Coated, вывод — sRGB или sGrey.
+/// Options at 72 dpi: profiles sGrey, sRGB, ISO Coated, output — sRGB or sGrey.
 fn options(process: Process, transparent: bool) -> PreviewOptions {
     let mut render = Options::new(72);
     let output = if process == Process::Gray { GREY } else { SRGB };
@@ -35,19 +35,19 @@ fn options(process: Process, transparent: bool) -> PreviewOptions {
 
 fn device(pdf: &[u8], o: &PreviewOptions, max_k: u8) -> Result<DevicePage, Error> {
     let doc = open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page reads");
     device_max_k(&doc, &page, o, max_k)
 }
 
-/// Плоскости рендера `ifpdf_render::render` при `dpi` с опциями страницы устройства —
-/// по пикселю подряд; ширина и высота.
+/// The planes of the render `ifpdf_render::render` at `dpi` with the device page options — pixel
+/// after pixel; width and height.
 fn planes(pdf: &[u8], o: &PreviewOptions, dpi: u32) -> (usize, usize, Vec<u8>) {
     let doc = open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page reads");
     let mut render_options = o.render.clone();
     render_options.dpi = dpi;
     render_options.alpha = o.transparent;
-    let plates = render(&doc, &page, &render_options).expect("рендер").plates;
+    let plates = render(&doc, &page, &render_options).expect("render").plates;
     let (w, h) = (plates.width as usize, plates.height as usize);
     let mut out = Vec::with_capacity(w * h * plates.planes.len());
     for i in 0..w * h {
@@ -61,13 +61,13 @@ fn planes(pdf: &[u8], o: &PreviewOptions, dpi: u32) -> (usize, usize, Vec<u8>) {
     (w, h, out)
 }
 
-/// Высота страницы в пикселях при `dpi`.
+/// The page height in pixels at `dpi`.
 fn height(pdf: &[u8], dpi: u32) -> i64 {
     let doc = open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page reads");
     let mut o = Options::new(dpi);
     o.process = Process::Gray;
-    i64::from(geometry(&page, &o).expect("геометрия").value.height)
+    i64::from(geometry(&page, &o).expect("geometry").value.height)
 }
 
 fn page(media: &str, content: &str, resources: &str) -> Vec<u8> {
@@ -76,8 +76,8 @@ fn page(media: &str, content: &str, resources: &str) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// k = 1: изображение — плоскости `ifpdf_render::render` с теми же опциями, переставленные
-/// по пикселю, побайтно — `Rgb`, `Rgba`, `Gray`.
+/// k = 1: the image is the planes of `ifpdf_render::render` with the same options, rearranged pixel
+/// by pixel, byte for byte — `Rgb`, `Rgba`, `Gray`.
 #[test]
 fn k1_is_the_render_planes() {
     let pdf = page(
@@ -92,7 +92,7 @@ fn k1_is_the_render_planes() {
         (Process::Gray, false, Samples::Gray),
     ] {
         let o = options(process, transparent);
-        let got = device(&pdf, &o, 1).expect("страница устройства");
+        let got = device(&pdf, &o, 1).expect("device page");
         assert_eq!(got.k, 1);
         assert_eq!(got.image.samples, samples);
         let (w, h, want) = planes(&pdf, &o, 72);
@@ -108,19 +108,19 @@ fn k1_is_the_render_planes() {
             .filter(|(a, b)| a != b)
             .count();
         assert_eq!(got.image.data.len(), want.len(), "{samples:?}");
-        assert_eq!(differ, 0, "{samples:?}: байтов отличается");
-        assert!(want.iter().any(|&v| v != 255), "{samples:?}: нарисовано");
+        assert_eq!(differ, 0, "{samples:?}: bytes differ");
+        assert!(want.iter().any(|&v| v != 255), "{samples:?}: drawn");
     }
 }
 
-/// Г1 `research/29` §3.7: DeviceGray 0, x 10,3…20,6, y 5,4…14,6, страница 40 × 20 pt,
-/// k = 4. Строка 10 — усреднение растра k × dpi, посчитанное здесь; края x = 10 и 20 — от
-/// уровня gs 67 не дальше 17 (шаг уровня при bits 4), внутри 0, как у gs.
+/// G1 `research/29` §3.7: DeviceGray 0, x 10.3…20.6, y 5.4…14.6, page 40 × 20 pt, k = 4. Row 10 —
+/// the averaging of the k × dpi raster computed here; the edges x = 10 and 20 — not further than 17
+/// from the gs level 67 (the level step at bits 4), inside 0, as in gs.
 #[test]
 fn g1_row_is_the_average_of_the_raster() {
     let pdf = page("0 0 40 20", "0 g 10.3 5.4 10.3 9.2 re f", "");
     let o = options(Process::Gray, false);
-    let got = device(&pdf, &o, 4).expect("страница устройства");
+    let got = device(&pdf, &o, 4).expect("device page");
     assert_eq!(got.k, 4);
     let (w, h) = (got.image.width as usize, got.image.height as usize);
     assert_eq!((w, h), (40, 20));
@@ -145,21 +145,21 @@ fn g1_row_is_the_average_of_the_raster() {
     assert_eq!(&got.image.data[10 * w..11 * w], &row[..]);
     for x in [10, 20] {
         let v = i32::from(row[x]);
-        assert!((v - 67).abs() <= 17, "x = {x}: {v} против 67 у gs");
+        assert!((v - 67).abs() <= 17, "x = {x}: {v} against 67 in gs");
     }
-    assert!(row[11..20].iter().all(|&v| v == 0), "внутри 0: {row:?}");
+    assert!(row[11..20].iter().all(|&v| v == 0), "inside 0: {row:?}");
 }
 
-/// Сдвиг: высота страницы, у которой H_k ≠ k·H. Строки прямоугольника — на тех же местах,
-/// что при k = 1; верхняя строка выхода частью вне растра — белая.
+/// The shift: a page height where H_k ≠ k·H. The rows of the rectangle are in the same places as at
+/// k = 1; the top output row partly outside the raster is white.
 #[test]
 fn shift_keeps_rows_in_place() {
     let pdf = page("0 0 20 19.6", "0 g 4 5 12 10 re f", "");
     let (h, hk) = (height(&pdf, 72), height(&pdf, 288));
-    assert!(hk < 4 * h, "H_k = {hk}, H = {h}: нужно H_k < k·H");
+    assert!(hk < 4 * h, "H_k = {hk}, H = {h}: H_k < k·H is required");
     let o = options(Process::Gray, false);
     let rows = |k: u8| {
-        let got = device(&pdf, &o, k).expect("страница устройства");
+        let got = device(&pdf, &o, k).expect("device page");
         assert_eq!(got.k, k);
         let w = got.image.width as usize;
         let painted: Vec<bool> = got
@@ -172,21 +172,18 @@ fn shift_keeps_rows_in_place() {
     };
     let (one, _) = rows(1);
     let (four, data) = rows(4);
-    assert!(one.iter().filter(|&&p| p).count() >= 8, "нарисовано");
-    assert_eq!(four, one, "строки прямоугольника при k = 4 и k = 1");
-    assert!(
-        data[..20].iter().all(|&v| v == 255),
-        "верхняя строка — белая"
-    );
+    assert!(one.iter().filter(|&&p| p).count() >= 8, "drawn");
+    assert_eq!(four, one, "the rectangle rows at k = 4 and k = 1");
+    assert!(data[..20].iter().all(|&v| v == 255), "the top row is white");
 }
 
-/// Альфа: красный прямоугольник на пустой странице, левый край x = 10,6 (закрыты два
-/// столбца подпикселей из четырёх), k = 4: пиксель края — A = 128, цвет 255, 0, 0; вне
-/// прямоугольника — (255, 255, 255, 0).
+/// Alpha: a red rectangle on an empty page, the left edge x = 10.6 (two of four subpixel columns
+/// are covered), k = 4: the edge pixel — A = 128, colour 255, 0, 0; outside the rectangle — (255,
+/// 255, 255, 0).
 #[test]
 fn alpha_edge_keeps_unassociated_color() {
     let pdf = page("0 0 40 20", "1 0 0 rg 10.6 5 19.4 10 re f", "");
-    let got = device(&pdf, &options(Process::Rgb, true), 4).expect("страница устройства");
+    let got = device(&pdf, &options(Process::Rgb, true), 4).expect("device page");
     assert_eq!(got.k, 4);
     assert_eq!(got.image.samples, Samples::Rgba);
     let px = |x: usize, y: usize| {
@@ -199,14 +196,14 @@ fn alpha_edge_keeps_unassociated_color() {
     assert_eq!(px(1, 1), [255, 255, 255, 0]);
 }
 
-/// Пределы: при малом `pixels` k = 4 и 2 не проходят — k = 1 и [`NO_AA`], изображение —
-/// как при k = 1; память меньше своей — отказ `memory` до рендера.
+/// Limits: at a small `pixels` k = 4 and 2 do not pass — k = 1 and [`NO_AA`], the image is as at k
+/// = 1; memory below its own — the refusal `memory` before the render.
 #[test]
 fn limits_fall_back_and_memory_refuses() {
     let pdf = page("0 0 40 20", "1 0 0 rg 10.6 5 19.4 10 re f", "");
     let mut o = options(Process::Rgb, false);
     o.render.limits.pixels = 20_000;
-    let got = device(&pdf, &o, 4).expect("страница устройства");
+    let got = device(&pdf, &o, 4).expect("device page");
     assert_eq!(got.k, 1);
     assert!(got.warnings.iter().any(|w| w.code == NO_AA));
     let plain = device(&pdf, &options(Process::Rgb, false), 1).expect("k = 1");
@@ -222,11 +219,11 @@ fn limits_fall_back_and_memory_refuses() {
             need,
             limit,
         }) => assert_eq!((need, limit), (own, own - 1)),
-        other => panic!("ожидался отказ memory: {other:?}"),
+        other => panic!("a memory refusal was expected: {other:?}"),
     }
 }
 
-/// `Cmyk` и прозрачный фон при `Gray` — ошибка опций, не паника.
+/// `Cmyk` and a transparent background with `Gray` — an options error, not a panic.
 #[test]
 fn cmyk_and_gray_alpha_are_option_errors() {
     let pdf = page("0 0 40 20", "0 g 1 1 5 5 re f", "");
@@ -235,7 +232,7 @@ fn cmyk_and_gray_alpha_are_option_errors() {
     for o in [cmyk, options(Process::Gray, true)] {
         match device(&pdf, &o, 4) {
             Err(Error::Options(_)) => {}
-            other => panic!("ожидалась ошибка опций: {other:?}"),
+            other => panic!("an options error was expected: {other:?}"),
         }
     }
 }

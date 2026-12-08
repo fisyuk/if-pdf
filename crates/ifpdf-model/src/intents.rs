@@ -1,4 +1,4 @@
-//! Output intents каталога (§14.11.5, табл. 365).
+//! Output intents of the catalog (§14.11.5, Table 365).
 use std::collections::BTreeMap;
 
 use ifpdf_cos::filter::Work;
@@ -26,7 +26,7 @@ pub struct OutputIntent {
     pub value: Value,
 }
 
-/// Байты, которые элемент копирует из файла: имя `/S` и `/OutputConditionIdentifier`.
+/// The bytes an item copies from the file: the name `/S` and `/OutputConditionIdentifier`.
 fn copied(intent: &OutputIntent) -> usize {
     intent
         .subtype
@@ -66,8 +66,8 @@ impl Document {
             }
         };
         let mut intents: Vec<OutputIntent> = Vec::with_capacity(len);
-        // Повтор одной косвенной записи — копия уже разобранной: общий объект читается
-        // один раз за вызов, даже если кеш его вытеснил (ревью диффа S1-11, п. 3).
+        // A repeat of one indirect entry is a copy of the one already parsed: a shared object is
+        // read once per call, even if the cache evicted it (diff review of S1-11, item 3).
         let mut known: BTreeMap<ObjId, usize> = BTreeMap::new();
         let mut copies = Copies::new(self.limits.file_bytes);
         for index in 0..len {
@@ -168,8 +168,8 @@ impl Document {
                 profile,
                 value,
             };
-            // Свои копии `/S` и `/OutputConditionIdentifier` у каждого элемента: по
-            // ссылке на общую строку они повторяются (ревью диффа S1-11, перепроверка).
+            // Own copies of `/S` and `/OutputConditionIdentifier` in each item: by a reference to a
+            // shared string they repeat (diff review of S1-11, recheck).
             copies.spend(file, at, copied(&intent), "/OutputIntents items")?;
             intents.push(intent);
         }
@@ -177,8 +177,8 @@ impl Document {
     }
 }
 
-/// Звеньев фильтров на распаковку в [`Document::profile_key`]: счётчик работы — `max`
-/// на каждое, промежуточные звенья цепочки тоже списывают выход.
+/// Filter links to decompress in [`Document::profile_key`]: the work counter is `max` for each, the
+/// intermediate links of the chain also deduct their output.
 const KEY_STAGES: usize = 4;
 
 impl Document {

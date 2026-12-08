@@ -1,12 +1,12 @@
-//! Построитель страниц A3 S1-29 (бриф Р8): процессные имена в Separation и DeviceN,
-//! `/All`, профили sRGB, WideGamut, sGrey, PSO, ISOcoated в `/CS` групп и масок, Cal в
-//! маске. Нотация пространств и контекстов — как у `docs/tasks/S1-29/method/m_brief.py`:
-//! плитка 20 × 20 pt с шагом 30 pt, плашка `SpotA` зарегистрирована в углу страницы
-//! (2 × 2 pt, тон 0,3), компоновщик включён неиспользуемым `ca` в ресурсах.
+//! The A3 page builder of S1-29 (brief R8): process names in Separation and DeviceN, `/All`, the
+//! profiles sRGB, WideGamut, sGrey, PSO, ISOcoated in the `/CS` of groups and masks, Cal in a mask.
+//! The notation of spaces and contexts is as in `docs/tasks/S1-29/method/m_brief.py`: a 20 × 20 pt
+//! tile at a 30 pt step, the spot colourant `SpotA` registered in the corner of the page (2 × 2 pt,
+//! tone 0.3), the compositor is switched on by an unused `ca` in the resources.
 //!
-//! Устройство файла: 1 — каталог, 2 — страницы, 3 — страница, 4 — содержимое, 5 — общий
-//! словарь ресурсов (страница и все формы ссылаются на него; одно пространство — одна
-//! запись), с 6 — профили, функции, формы, изображения — по мере надобности.
+//! The file layout: 1 — the catalog, 2 — the pages, 3 — the page, 4 — the content, 5 — the shared
+//! resource dictionary (the page and all forms refer to it; one space — one entry), from 6 —
+//! profiles, functions, forms, images — as needed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,10 +16,10 @@ const WIDE: &[u8] = include_bytes!("../../../ifpdf-color/src/group/WideGamutComp
 
 pub const TILE: u32 = 20;
 pub const STEP: u32 = 30;
-/// Регистрация плашки `SpotA` (`m_brief.py`, `SPOT_REG`).
+/// Registration of the spot colourant `SpotA` (`m_brief.py`, `SPOT_REG`).
 pub const SPOT_REG: &str = "q /SpA cs 0.3 scn 0 0 2 2 re f Q";
 
-/// Функция типа 2, N 1.
+/// A type 2 function, N 1.
 pub fn f2(c0: &str, c1: &str) -> String {
     format!("<< /FunctionType 2 /Domain [0 1] /C0 [{c0}] /C1 [{c1}] /N 1 >>")
 }
@@ -29,14 +29,14 @@ const CAL_RGB: &str = "[/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [2.2 2.2 
 const CAL_GRAY: &str = "[/CalGray << /WhitePoint [0.9505 1 1.089] /Gamma 2.2 >>]";
 const LAB: &str = "[/Lab << /WhitePoint [0.9642 1 0.8249] /Range [-100 100 -100 100] >>]";
 
-/// Документ одной страницы.
+/// A one-page document.
 #[derive(Default)]
 pub struct Doc {
-    /// Объекты с номера 6.
+    /// Objects from number 6.
     objects: Vec<Vec<u8>>,
     named: BTreeMap<&'static str, u32>,
     spaces: BTreeSet<&'static str>,
-    /// Пространства вне каталога: имя ресурса → массив (бомбы A5).
+    /// Spaces outside the catalog: the resource name → an array (bombs A5).
     custom: BTreeMap<String, String>,
     xobjects: BTreeMap<String, u32>,
     extg: BTreeMap<String, String>,
@@ -48,7 +48,7 @@ impl Doc {
         Doc::default()
     }
 
-    /// Новый объект; номер.
+    /// A new object; its number.
     pub fn obj(&mut self, body: Vec<u8>) -> u32 {
         self.objects.push(body);
         5 + self.objects.len() as u32
@@ -63,8 +63,8 @@ impl Doc {
         id
     }
 
-    /// `[/ICCBased N 0 R]` профиля фикстуры: S — sRGB, W — WideGamut, P — PSO, G — sGrey,
-    /// I — ISOcoated (выходной).
+    /// `[/ICCBased N 0 R]` of a fixture profile: S — sRGB, W — WideGamut, P — PSO, G — sGrey, I —
+    /// ISOcoated (the output).
     pub fn icc(&mut self, key: &'static str) -> String {
         let (n, data): (u8, &[u8]) = match key {
             "S" => (3, SRGB),
@@ -72,7 +72,7 @@ impl Doc {
             "P" => (4, PSO),
             "G" => (1, GREY),
             "I" => (4, ISOCOATED),
-            other => panic!("профиль {other}"),
+            other => panic!("profile {other}"),
         };
         let id = self.once(key, || stream(&format!("/N {n}"), data));
         format!("[/ICCBased {id} 0 R]")
@@ -83,7 +83,7 @@ impl Doc {
         self.once(key, || stream(&dict, body.as_bytes()))
     }
 
-    /// Массив пространства по имени ресурса (`m_brief.py`, `SPACES`, и свои).
+    /// The space array by resource name (`m_brief.py`, `SPACES`, and own ones).
     pub fn array(&mut self, name: &str) -> String {
         match name {
             "SepCm" => format!(
@@ -141,25 +141,25 @@ impl Doc {
             "CalRGB" => CAL_RGB.into(),
             "CalGray" => CAL_GRAY.into(),
             "Lab" => LAB.into(),
-            other => panic!("пространство {other}"),
+            other => panic!("space {other}"),
         }
     }
 
-    /// `/name cs` с записью пространства в ресурсы.
+    /// `/name cs` with a space entry in the resources.
     pub fn cs(&mut self, name: &'static str) -> String {
         self.spaces.insert(name);
         format!("/{name} cs")
     }
 
-    /// Пространство вне каталога под именем `name` (бомбы A5); `/name cs`.
-    #[allow(dead_code)] // только `group_color_robust.rs`
+    /// A space outside the catalog under the name `name` (bombs A5); `/name cs`.
+    #[allow(dead_code)] // only `group_color_robust.rs`
     pub fn custom(&mut self, name: &str, array: String) -> String {
         self.custom.insert(name.to_string(), array);
         format!("/{name} cs")
     }
 
-    /// `/CS` группы: Device-семейство — именем, прочее — массивом (имя ресурса в `/CS`
-    /// стандарт не допускает).
+    /// The `/CS` of a group: a Device family — by name, the rest — by array (a resource name in
+    /// `/CS` is not allowed by the standard).
     pub fn group_cs(&mut self, cs: &str) -> String {
         if cs.starts_with("/Device") {
             cs.to_string()
@@ -168,7 +168,7 @@ impl Doc {
         }
     }
 
-    /// Словарь группы прозрачности.
+    /// A transparency group dictionary.
     pub fn group(&mut self, cs: Option<&str>, isolated: bool, knockout: bool) -> String {
         let cs = cs.map(|cs| format!(" /CS {}", self.group_cs(cs)));
         format!(
@@ -178,7 +178,7 @@ impl Doc {
         )
     }
 
-    /// Форма с общими ресурсами; имя в `/XObject`.
+    /// A form with shared resources; the name in `/XObject`.
     pub fn form(&mut self, content: &str, w: u32, h: u32, group: Option<&str>) -> String {
         let g = group.map(|g| format!(" /Group {g}")).unwrap_or_default();
         let id = self.obj(stream(
@@ -190,7 +190,7 @@ impl Doc {
         name
     }
 
-    /// Изображение 8 бит `w × h` в пространстве `space` (массив или имя); имя в `/XObject`.
+    /// An 8-bit `w × h` image in the space `space` (array or name); the name in `/XObject`.
     pub fn image(&mut self, space: &str, w: u32, h: u32, data: &[u8]) -> String {
         let id = self.obj(stream(
             &format!(
@@ -204,7 +204,7 @@ impl Doc {
         name
     }
 
-    /// Осевой шейдинг; имя в `/Shading`.
+    /// An axial shading; the name in `/Shading`.
     pub fn shading(&mut self, dict: &str) -> String {
         let id = self.obj(dict.as_bytes().to_vec());
         let name = format!("Sh{id}");
@@ -212,13 +212,13 @@ impl Doc {
         name
     }
 
-    /// Запись `ExtGState`; имя.
+    /// An `ExtGState` entry; its name.
     pub fn extg(&mut self, name: &str, body: &str) -> String {
         self.extg.insert(name.to_string(), body.to_string());
         name.to_string()
     }
 
-    /// Файл: страница `w × h` pt, ключи страницы `page` (группа и прочее), содержимое.
+    /// A file: a `w × h` pt page, page keys `page` (group and the rest), content.
     pub fn finish(mut self, page: &str, content: &str, w: u32, h: u32) -> Vec<u8> {
         let mut spaces = String::new();
         for name in std::mem::take(&mut self.spaces) {
@@ -287,7 +287,7 @@ impl Doc {
     }
 }
 
-/// Плитки в ряд: закраска `paint` каждой — `q <paint> x 5 20 20 re f Q`.
+/// Tiles in a row: the painting `paint` of each — `q <paint> x 5 20 20 re f Q`.
 pub fn tiles(paints: &[String]) -> String {
     paints
         .iter()
@@ -296,12 +296,12 @@ pub fn tiles(paints: &[String]) -> String {
         .collect()
 }
 
-/// Ширина страницы ряда из `n` плиток.
+/// The page width of a row of `n` tiles.
 pub fn width(n: usize) -> u32 {
     10 + STEP * n as u32
 }
 
-/// Сетка 16 × 16 ячеек 5 × 5 pt (рампы `m_ramp.py`).
+/// A 16 × 16 grid of 5 × 5 pt cells (ramps of `m_ramp.py`).
 pub fn grid(paints: &[String]) -> String {
     paints
         .iter()
@@ -313,22 +313,22 @@ pub fn grid(paints: &[String]) -> String {
         .collect()
 }
 
-/// Число PDF для тона i/255: 6 знаков (как `lib.byte_value`).
+/// A PDF number for tone i/255: 6 decimal places (as `lib.byte_value`).
 pub fn byte_tone(i: u32) -> String {
     let s = format!("{:.6}", f64::from(i) / 255.0);
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s.is_empty() { "0".into() } else { s.into() }
 }
 
-/// Контексты видов П и А (`m_brief.py`, `CONTEXTS`) и свои: `koRGB` — выбивающая
-/// изолированная группа RGB, `niRGB` — неизолированная группа без `/CS` внутри
-/// изолированной RGB.
+/// The contexts of kinds P and A (`m_brief.py`, `CONTEXTS`) and own ones: `koRGB` — an isolated RGB
+/// knockout group, `niRGB` — a non-isolated group without `/CS` inside an isolated RGB one.
 pub const CONTEXTS: [&str; 12] = [
     "page", "pgRGB", "fRGB", "fGray", "ficcS", "ficcW", "ficcG", "ficcI", "fCMYK", "fRGBni",
     "fnone", "nest",
 ];
 
-/// Страница: тело `body` (`w × h` pt) в контексте `ctx`; плашка `SpotA` — в углу.
+/// A page: the body `body` (`w × h` pt) in the context `ctx`; the spot colourant `SpotA` — in the
+/// corner.
 pub fn in_context(mut doc: Doc, ctx: &str, body: &str, w: u32, h: u32) -> Vec<u8> {
     doc.cs("SpA");
     let page_group = |cs: &str| format!("/Group << /S /Transparency /CS {cs} >>");
@@ -353,7 +353,7 @@ pub fn in_context(mut doc: Doc, ctx: &str, body: &str, w: u32, h: u32) -> Vec<u8
     }
 }
 
-/// Форма контекста `ctx` с телом `body`; имя формы.
+/// A form of the context `ctx` with the body `body`; the form's name.
 pub fn wrap(doc: &mut Doc, ctx: &str, body: &str, w: u32, h: u32) -> String {
     let (cs, isolated, knockout): (Option<&str>, bool, bool) = match ctx {
         "fRGB" => (Some("/DeviceRGB"), true, false),
@@ -378,23 +378,24 @@ pub fn wrap(doc: &mut Doc, ctx: &str, body: &str, w: u32, h: u32) -> String {
             let outer = doc.group(Some("/DeviceRGB"), true, false);
             return doc.form(&format!("/{inner} Do"), w, h, Some(&outer));
         }
-        other => panic!("контекст {other}"),
+        other => panic!("context {other}"),
     };
     let group = doc.group(cs, isolated, knockout);
     doc.form(body, w, h, Some(&group))
 }
 
-/// Мягкая маска над K 100 % во всю страницу.
+/// A soft mask over K 100 % over the whole page.
 #[derive(Clone, Debug)]
 pub struct MaskSpec {
-    /// `/CS` группы маски (имя Device-семейства или ресурса); `None` — без `/CS`.
+    /// The `/CS` of a mask group (a Device family name or a resource name); `None` — no `/CS`.
     pub cs: Option<&'static str>,
-    /// Ключ пространства: `CS` или `ColorSpace`.
+    /// The space key: `CS` or `ColorSpace`.
     pub key: &'static str,
     pub bc: Option<&'static str>,
-    /// `/S` маски.
+    /// The `/S` of a mask.
     pub subtype: &'static str,
-    /// `/S` словаря `/Group` маски: `Some("Transparency")`, `Some("Foo")`, `None` — без `/S`.
+    /// The `/S` of the mask's `/Group` dictionary: `Some("Transparency")`, `Some("Foo")`, `None` —
+    /// no `/S`.
     pub group_s: Option<&'static str>,
 }
 
@@ -410,7 +411,7 @@ impl MaskSpec {
     }
 }
 
-/// Страница с мягкой маской `mask` над K 100 %; содержимое маски — `body`.
+/// A page with a soft mask `mask` over K 100 %; the mask content — `body`.
 pub fn mask_page(mut doc: Doc, mask: &MaskSpec, body: &str, w: u32, h: u32) -> Vec<u8> {
     let s = mask
         .group_s

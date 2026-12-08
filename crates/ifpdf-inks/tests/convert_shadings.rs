@@ -1,11 +1,11 @@
-//! Замена плашки процессом: шейдинги и функции (бриф S1-43, Р14, В7; ответ Ильи (Б),
-//! решения координатора 2026-12-02). Два отношения без наложения: (1) значения новой
-//! функции = g(f(t)) входа — композиция ±1 уровень из 255 по 4 097 точкам t (выборка —
-//! ±2); (2) пластины выхода = вход на устройстве без краски (`unavailable`) — класс
-//! «плавный цвет» S1-19 (порог 13): рендер нарезает шейдинг по виду функции (тип 2/3 —
-//! не так, как тип 4), до 3 уровней при равных значениях функции (отклонение, `result.md`).
-//! Под наложением — каналы, не равные нулю тождественно, = эталону, прочие — страница без
-//! шейдинга.
+//! Replacing a spot ink with process: shadings and functions (brief S1-43, R14, V7; Ilya's answer
+//! (B), decisions of the coordinator 2026-12-02). Two relations without overprint: (1) the values
+//! of the new function = g(f(t)) of the input — a composition ±1 level of 255 at 4,097 points t (a
+//! sampled function — ±2); (2) the output plates = the input on a device without the ink
+//! (`unavailable`) — the 'smooth colour' class of S1-19 (threshold 13): the renderer cuts a shading
+//! by the kind of the function (type 2/3 — not as type 4), up to 3 levels at equal function values
+//! (a deviation, `result.md`). Under overprint — the channels not identically zero = the reference,
+//! the others — a page without the shading.
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
 mod support;
@@ -20,9 +20,9 @@ const G2: &str = "<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0.8 0 0.4 0
 const GS: &str = "/ExtGState <</OP <</OP true /op true /OPM 1>>>>";
 const F2: &str = "<</FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1>>";
 type Plates = Vec<Vec<(String, Vec<u8>)>>;
-/// Порог пластин у шейдингов — наш рендер против нашего (ревью диффа посадки 2, Б-М5: замер
-/// ревьюера — до 3–4 уровней); порог класса «плавный цвет» 13 (S1-19, решение 2026-11-28) — для
-/// сверки с gs, здесь он пропустил бы ошибку выборки.
+/// The plate threshold for shadings — our renderer against ours (diff review of part 2, B-M5: the
+/// reviewer's measurement — up to 3–4 levels); the threshold 13 of the 'smooth colour' class
+/// (S1-19, decision of 2026-11-28) is for comparison with gs, here it would miss a sampling error.
 const SMOOTH: u8 = 4;
 
 fn convert(inks: &[&str]) -> Ticket {
@@ -36,7 +36,7 @@ fn convert(inks: &[&str]) -> Ticket {
     }
 }
 
-/// Наибольшая разница и число точек выше `tol` по всем пластинам.
+/// The largest difference and the number of points above `tol` over all plates.
 fn worst(got: &Plates, want: &Plates, tol: u8) -> (u8, usize) {
     assert_eq!(got.len(), want.len());
     let mut most = 0;
@@ -66,8 +66,8 @@ fn ink_names(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Страница: фон Magenta 100 %, затем `draw` (под наложением, если `op`); шейдинг —
-/// объект 30, узор — 32; прочие объекты.
+/// Page: a Magenta 100 % background, then `draw` (under overprint if `op`); the shading — object
+/// 30, the pattern — 32; other objects.
 fn page_doc(op: bool, draw: &str, extra: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let gs = if op { "/OP gs " } else { "" };
     let page = Page::new(
@@ -97,7 +97,7 @@ fn sep(g: &str) -> String {
     format!("[/Separation /X /DeviceCMYK {g}]")
 }
 
-/// Выгрузка для сверки с gs (`method/gs_convert.py`): `S143_DUMP=<папка>`.
+/// Dump for comparison with gs (`method/gs_convert.py`): `S143_DUMP=<directory>`.
 fn dump(input: &[u8], output: &[u8]) {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let Ok(dir) = std::env::var("S143_DUMP") else {
@@ -106,11 +106,12 @@ fn dump(input: &[u8], output: &[u8]) {
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     for (side, bytes) in [("in", input), ("out", output)] {
         let path = std::path::Path::new(&dir).join(format!("c_sh{n}_{side}.pdf"));
-        std::fs::write(path, bytes).expect("запись");
+        std::fs::write(path, bytes).expect("entry");
     }
 }
 
-/// Выход = эталон `unavailable` с допуском `tol`; X нет в `inks`; выход и правка.
+/// Output = the reference `unavailable` with tolerance `tol`; X is not in `inks`; the output and
+/// the edit.
 fn like_unavailable(input: &[u8], unavailable: &[&str], tol: u8) -> Edited {
     let edited = edit(input, &convert(&["X"])).unwrap();
     dump(input, &edited.bytes);
@@ -119,12 +120,12 @@ fn like_unavailable(input: &[u8], unavailable: &[&str], tol: u8) -> Edited {
         &plates_device(input, unavailable),
         tol,
     );
-    assert_eq!(over, 0, "разница до {most}");
+    assert_eq!(over, 0, "difference up to {most}");
     assert!(!ink_names(&edited.bytes).contains(&"X".to_string()));
     edited
 }
 
-/// Функция по значению файла.
+/// Function by the file value.
 fn parse_fn(doc: &ifpdf_model::Document, object: &Object) -> ifpdf_color::function::Function {
     use ifpdf_color::function::{Function, Node, Reader};
     let node = match object {
@@ -150,9 +151,9 @@ fn run(function: &ifpdf_color::function::Function, inputs: &[f32]) -> Vec<f32> {
     out
 }
 
-/// Значения функции выхода = g(f(t)) входа (два пути к одному ответу): наибольшая
-/// разница в уровнях 1/255 по 4 097 точкам t. Шейдинг — объект 30, f — одна функция,
-/// g — функция оттенка Separation (объект 31 или прямая).
+/// Values of the output function = g(f(t)) of the input (two paths to one answer): the largest
+/// difference in levels of 1/255 over 4,097 points t. The shading — object 30, f — one function, g
+/// — the tint transform of the Separation (object 31 or direct).
 fn function_diff(input: &[u8], output: &[u8]) -> f32 {
     let (din, dout) = (open(input), open(output));
     let shading_in = dict(input, 30);
@@ -182,12 +183,12 @@ fn function_diff(input: &[u8], output: &[u8]) -> f32 {
 fn dict(bytes: &[u8], number: u32) -> ifpdf_model::Dict {
     match object(bytes, number) {
         Object::Dict(dict) => dict,
-        other => panic!("не словарь: {other:?}"),
+        other => panic!("not a dictionary: {other:?}"),
     }
 }
 
-/// `/ColorSpace` шейдинга `number` выхода; ссылка разыменована (переведённое пространство —
-/// один объект, повторное ревью диффа посадки 2, В-Ж2).
+/// `/ColorSpace` of the shading `number` of the output; the reference is dereferenced (the
+/// converted space is one object, re-review of the diff of part 2, V-Zh2).
 fn shading_space(bytes: &[u8], number: u32) -> Option<Object> {
     match dict(bytes, number).get(b"ColorSpace").cloned() {
         Some(Object::Ref(id)) => Some(object(bytes, id.num)),
@@ -195,20 +196,20 @@ fn shading_space(bytes: &[u8], number: u32) -> Option<Object> {
     }
 }
 
-/// Номер объекта новой функции шейдинга 30.
+/// Object number of the new function of shading 30.
 fn function_ref(bytes: &[u8]) -> u32 {
     match dict(bytes, 30).get(b"Function") {
         Some(Object::Ref(id)) => id.num,
-        other => panic!("функция: {other:?}"),
+        other => panic!("function: {other:?}"),
     }
 }
 
-/// Сырые данные потока объекта (программа типа 4).
+/// Raw data of the stream of the object (a type 4 program).
 fn data(bytes: &[u8], number: u32) -> Vec<u8> {
-    raws(bytes).remove(&number).expect("объект")
+    raws(bytes).remove(&number).expect("object")
 }
 
-/// Глубина скобок программы (внешние — 1).
+/// Bracket depth of the program (the outer ones — 1).
 fn depth(program: &[u8]) -> usize {
     let (mut level, mut most) = (0usize, 0usize);
     for byte in program {
@@ -227,11 +228,11 @@ fn depth(program: &[u8]) -> usize {
 fn function_type(bytes: &[u8], number: u32) -> i64 {
     match dict(bytes, number).get(b"FunctionType") {
         Some(Object::Int(t)) => *t,
-        other => panic!("тип: {other:?}"),
+        other => panic!("type: {other:?}"),
     }
 }
 
-/// В7: f типа 2, g типа 2 — композиция одной функцией типа 4, ±1.
+/// V7: f of type 2, g of type 2 — the composition by one type 4 function, ±1.
 #[test]
 fn b7_axial_composed() {
     let input = page_doc(false, "/Sh sh", &[(30, axial(&sep(G2), F2, ""))]);
@@ -245,7 +246,7 @@ fn b7_axial_composed() {
     );
 }
 
-/// Стыковка с жёстким стопом на 0,5 — ±1 (на стопе нет пятен).
+/// A stitching with a hard stop at 0.5 — ±1 (there are no spots at the stop).
 #[test]
 fn b7_hard_stop() {
     let f = "<</FunctionType 3 /Domain [0 1] /Bounds [0.5] /Encode [0 1 0 1] /Functions [\
@@ -257,9 +258,10 @@ fn b7_hard_stop() {
     assert_eq!(function_type(&edited.bytes, function_ref(&edited.bytes)), 4);
 }
 
-/// Ревью диффа посадки 2, Б-М2: последняя часть верхней стыковки — стыковка, до последней
-/// части которой обрезанный вход не доходит (вход [0 0,5], граница 0,75): композиция —
-/// программа (тип 4) без пустого куска (+∞, +∞), выход = эталону, функции равны ±1.
+/// Diff review of part 2, B-M2: the last part of the upper stitching is a stitching, to whose last
+/// part the clipped input does not reach (input [0 0.5], boundary 0.75): the composition — a
+/// program (type 4) without an empty piece (+∞, +∞), output = the reference, the functions equal
+/// ±1.
 #[test]
 fn nested_last_part_unreached() {
     let inner = "<</FunctionType 3 /Domain [0 1] /Bounds [0.75] /Encode [0 1 0 1] /Functions [\
@@ -275,7 +277,7 @@ fn nested_last_part_unreached() {
     assert_eq!(function_type(&edited.bytes, function_ref(&edited.bytes)), 4);
 }
 
-/// Стыковка из 12 кусков и вложенная стыковка: композиция, глубина скобок ≤ 10, ±1.
+/// A stitching of 12 pieces and a nested stitching: the composition, bracket depth ≤ 10, ±1.
 #[test]
 fn b7_twelve_and_nested() {
     let pieces: Vec<String> = (0..12)
@@ -309,11 +311,12 @@ fn b7_twelve_and_nested() {
         let number = function_ref(&edited.bytes);
         assert_eq!(function_type(&edited.bytes, number), 4);
         let program = data(&edited.bytes, number);
-        assert!(depth(&program) <= 10, "глубина {}", depth(&program));
+        assert!(depth(&program) <= 10, "depth {}", depth(&program));
     }
 }
 
-/// g типа 4 — композиция; `/Domain [0.2 0.8]`; `/Function` — массив n функций (DeviceN).
+/// g of type 4 — the composition; `/Domain [0.2 0.8]`; `/Function` — an array of n functions
+/// (DeviceN).
 #[test]
 fn b7_type4_domain_array() {
     let g4 = stream(
@@ -355,11 +358,12 @@ fn b7_type4_domain_array() {
         &plates_device(&input, &["X", "Y"]),
         SMOOTH,
     );
-    assert_eq!(over, 0, "разница до {most}");
+    assert_eq!(over, 0, "difference up to {most}");
 }
 
-/// g типа 0 — выборка по кускам стыковки f (`inks.convert_sampled`), стоп сохранён:
-/// функция — стыковка типа 3 с прежними `/Bounds`; класс «плавный цвет» (порог 13).
+/// g of type 0 — a sampled function by the pieces of the stitching f (`inks.convert_sampled`), the
+/// stop is kept: the function — a type 3 stitching with the former `/Bounds`; the 'smooth colour'
+/// class (threshold 13).
 #[test]
 fn b7_sampled() {
     let g0 = stream(
@@ -377,7 +381,7 @@ fn b7_sampled() {
     let edited = like_unavailable(&input, &["X"], SMOOTH);
     assert!(codes(&edited.applied).contains(&"inks.convert_sampled"));
     let diff = function_diff(&input, &edited.bytes);
-    assert!(diff <= 2.0, "выборка: {diff}");
+    assert!(diff <= 2.0, "sampled function: {diff}");
     match dict(&edited.bytes, 30).get(b"Function") {
         Some(Object::Dict(stitch)) => {
             assert_eq!(stitch.get(b"FunctionType"), Some(&Object::Int(3)));
@@ -388,11 +392,12 @@ fn b7_sampled() {
                 )]))
             );
         }
-        other => panic!("функция: {other:?}"),
+        other => panic!("function: {other:?}"),
     }
 }
 
-/// `/Background` переведён (закраска узором-шейдингом, вне `/Coords` без `/Extend`).
+/// `/Background` is converted (painting with a shading pattern, outside `/Coords` without
+/// `/Extend`).
 #[test]
 fn b7_background() {
     let shading = format!(
@@ -414,7 +419,7 @@ fn b7_background() {
                 _ => f64::NAN,
             })
             .collect(),
-        other => panic!("фон: {other:?}"),
+        other => panic!("background: {other:?}"),
     };
     let want = [0.4, 0.0, 0.2, 0.1];
     assert_eq!(background.len(), 4);
@@ -423,7 +428,7 @@ fn b7_background() {
     }
 }
 
-/// Сетка типа 4 без `/Function` в Separation — `/Function` = g (тот же объект), ±1.
+/// A type 4 mesh without `/Function` in a Separation — `/Function` = g (the same object), ±1.
 #[test]
 fn b7_mesh_without_function() {
     let mesh = stream(
@@ -462,11 +467,12 @@ fn b7_mesh_without_function() {
     );
 }
 
-/// Ревью диффа посадки 2, ч. 4, решение 3: сетка типа 4, у которой область f уже интервала t
-/// `/Decode` [0 1] (ISO 32000-1 табл. 84: область — надмножество интервала; вход битый,
-/// строка очереди), — рендер её рисует, зажимая t вершин областью первой f; перевод ведёт
-/// себя так же (домен новой функции — интервал, зажатый в эту область): выход = эталону
-/// `unavailable` (порог плавного цвета). f линейная и нет, область внутри и с краю.
+/// Diff review of part 2, item 4, decision 3: a type 4 mesh whose f domain is narrower than the
+/// interval t of `/Decode` [0 1] (ISO 32000-1 Table 84: the domain is a superset of the interval;
+/// the input is broken, a queue line) — the renderer paints it, clamping the t of the vertices by
+/// the domain of the first f; the conversion behaves the same (the domain of the new function is
+/// the interval clamped to that domain): output = the reference `unavailable` (the smooth colour
+/// threshold). f linear and not, the domain inside and at the edge.
 #[test]
 fn mesh_function_domain_narrower_than_decode() {
     for (domain, n) in [("0 0.5", 1), ("0 0.5", 2), ("0.2 0.7", 1), ("0.3 2", 2)] {
@@ -484,7 +490,7 @@ fn mesh_function_domain_narrower_than_decode() {
     }
 }
 
-/// Каналы с номерами из маски = эталону ±1, прочие = страница без шейдинга.
+/// Channels with numbers from the mask = the reference ±1, the others = a page without the shading.
 fn split_close(got: &Plates, reference: &Plates, without: &Plates, keep: &[&str]) {
     for ((page, want), bare) in got.iter().zip(reference).zip(without) {
         for (((name, x), (_, y)), (_, z)) in page.iter().zip(want).zip(bare) {
@@ -495,12 +501,13 @@ fn split_close(got: &Plates, reference: &Plates, without: &Plates, keep: &[&str]
                 .map(|(p, q)| p.abs_diff(*q))
                 .max()
                 .unwrap_or(0);
-            assert!(most <= SMOOTH, "{name}: разница {most}");
+            assert!(most <= SMOOTH, "{name}: difference {most}");
         }
     }
 }
 
-/// Под наложением (ответ (Б)): DeviceN из ненулевых процессных, Magenta фона не выбита.
+/// Under overprint (answer (B)): a DeviceN of the nonzero process inks, the Magenta of the
+/// background is not knocked out.
 #[test]
 fn b7_overprint_devicen_of_nonzero() {
     let input = page_doc(true, "/Sh sh", &[(30, axial(&sep(G2), F2, ""))]);
@@ -513,11 +520,11 @@ fn b7_overprint_devicen_of_nonzero() {
                     .iter()
                     .filter_map(|o| o.as_name().map(|n| String::from_utf8_lossy(n).into_owned()))
                     .collect(),
-                other => panic!("имена: {other:?}"),
+                other => panic!("names: {other:?}"),
             };
             assert_eq!(names, ["Cyan", "Yellow", "Black"]);
         }
-        other => panic!("пространство: {other:?}"),
+        other => panic!("space: {other:?}"),
     }
     let without = page_doc(true, "", &[(30, axial(&sep(G2), F2, ""))]);
     split_close(
@@ -526,9 +533,10 @@ fn b7_overprint_devicen_of_nonzero() {
         &plates_device(&without, &["X"]),
         &["Cyan", "Yellow", "Black"],
     );
-    // Канал типа 4 по разбору не доказуем нулевым, но след — по вычислению (ревью диффа
-    // посадки 2, ч. 7, решения 2 и 4): Magenta нулевой во всех пробах — не в следе, DeviceN
-    // [Cyan Yellow Black], как у функции типа 2; предупреждения «не доказан» нет.
+    // A type 4 channel is not provable zero by parsing, but the trace is — by evaluation (diff
+    // review of part 2, item 7, decisions 2 and 4): Magenta is zero in all probes — not in the
+    // trace, DeviceN [Cyan Yellow Black], as for a type 2 function; there is no 'not proven'
+    // warning.
     let g4 = stream(
         "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1]",
         b"{ dup 0.8 mul exch dup 0 mul exch dup 0.4 mul exch 0.2 mul }",
@@ -547,15 +555,15 @@ fn b7_overprint_devicen_of_nonzero() {
                     .iter()
                     .filter_map(|o| o.as_name().map(|n| String::from_utf8_lossy(n).into_owned()))
                     .collect(),
-                other => panic!("имена: {other:?}"),
+                other => panic!("names: {other:?}"),
             };
             assert_eq!(names, ["Cyan", "Yellow", "Black"]);
         }
-        other => panic!("пространство: {other:?}"),
+        other => panic!("space: {other:?}"),
     }
 }
 
-/// NChannel `[/X /Cyan]` с записью X в `/Colorants`, f — массив (1 − t, t).
+/// NChannel `[/X /Cyan]` with a record of X in `/Colorants`, f — an array (1 − t, t).
 fn nchannel_axial(x: &str) -> Vec<u8> {
     axial(
         &format!(
@@ -569,7 +577,7 @@ fn nchannel_axial(x: &str) -> Vec<u8> {
     )
 }
 
-/// Тинт DeviceN `[/X /Cyan]`: C = 0,5·x + c (обрезка — `/Range`), Y = x.
+/// Tint of DeviceN `[/X /Cyan]`: C = 0.5·x + c (clipping — `/Range`), Y = x.
 fn nchannel_tint() -> Vec<u8> {
     stream(
         "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
@@ -577,9 +585,9 @@ fn nchannel_tint() -> Vec<u8> {
     )
 }
 
-/// Ревью диффа посадки 2, Б-Ж2: шейдинг в NChannel `[/X /Cyan]` без наложения — смешение
-/// (X — по `/Colorants`, Cyan — своим каналом; ISO 32000-1 §8.6.6.5) против эталона
-/// `unavailable` с порогом пластин 4 (замер ревьюера — 3; Б-М5).
+/// Diff review of part 2, B-Zh2: a shading in NChannel `[/X /Cyan]` without overprint — mixing (X —
+/// by `/Colorants`, Cyan — by its own channel; ISO 32000-1 §8.6.6.5) against the reference
+/// `unavailable` with plate threshold 4 (the reviewer's measurement — 3; B-M5).
 #[test]
 fn nchannel_shading_mix() {
     let input = page_doc(
@@ -590,15 +598,16 @@ fn nchannel_shading_mix() {
     let edited = edit(&input, &convert(&["X"])).unwrap();
     dump(&input, &edited.bytes);
     let (most, over) = worst(&plates(&edited.bytes), &plates_device(&input, &["X"]), 4);
-    assert_eq!(over, 0, "разница до {most}");
+    assert_eq!(over, 0, "difference up to {most}");
     assert!(!ink_names(&edited.bytes).contains(&"X".to_string()));
 }
 
-/// Ревью диффа посадки 2, ч. 4, решение 3: NChannel с негодной функцией оттенка (оператор
-/// `min`, которого в ISO 32000-1 §7.10.5 нет) рендер и gs не рисуют, а смешение по
-/// `/Colorants` её не вычисляет — перевод её не «чинит»: `inks.malformed` с объектом
-/// (прямое пространство шейдинга — шейдинг; пространство ресурсов по ссылке — оно само),
-/// документ прежний. С годной функцией тот же вход переводится (`nchannel_shading_mix`).
+/// Diff review of part 2, item 4, decision 3: an NChannel with an invalid tint transform (the
+/// operator `min`, which is not in ISO 32000-1 §7.10.5) is not painted by the renderer or gs, and
+/// the mixing by `/Colorants` does not evaluate it — the conversion does not 'fix' it:
+/// `inks.malformed` with the object (a direct shading space — the shading; a resource space by
+/// reference — itself), the document as before. With a valid function the same input is converted
+/// (`nchannel_shading_mix`).
 #[test]
 fn nchannel_broken_tint_malformed() {
     let broken = stream(
@@ -613,8 +622,8 @@ fn nchannel_broken_tint_malformed() {
     assert_eq!(refused(&input, &convert(&["X"])), "inks.malformed");
     let error = ifpdf_inks::plan(&open(&input), &convert(&["X"])).unwrap_err();
     assert_eq!(error.object.map(|id| id.num), Some(30));
-    // Без наложения в документе обзора следов нет (с ним объект называет обзор, ч. 10, М3):
-    // объект — от самого перевода.
+    // Without overprint the survey document has no traces (with it the object names the survey,
+    // item 10, M3): the object is from the conversion itself.
     let plain = Doc::new(vec![
         Page::new(
             format!("{BACK}q 0 20 100 60 re W n /Sh sh Q").as_bytes(),
@@ -648,9 +657,9 @@ fn nchannel_broken_tint_malformed() {
     assert!(edit(&doc(&nchannel_tint()), &convert(&["X"])).is_ok());
 }
 
-/// Ревью диффа посадки 2, Б-Ж2: тот же NChannel под наложением (`OPM 1`), у X —
-/// `C1 [0 0 1 0]`: процессная Cyan смешения не нулевая тождественно — DeviceN
-/// `[/Cyan /Yellow]`, оба канала = эталону, прочие — страница без шейдинга.
+/// Diff review of part 2, B-Zh2: the same NChannel under overprint (`OPM 1`), X has `C1 [0 0 1 0]`:
+/// the process Cyan of the mixing is not identically zero — DeviceN `[/Cyan /Yellow]`, both
+/// channels = the reference, the others — a page without the shading.
 #[test]
 fn nchannel_shading_overprint() {
     let input = page_doc(
@@ -667,11 +676,11 @@ fn nchannel_shading_overprint() {
                     .iter()
                     .filter_map(|o| o.as_name().map(|n| String::from_utf8_lossy(n).into_owned()))
                     .collect(),
-                other => panic!("имена: {other:?}"),
+                other => panic!("names: {other:?}"),
             };
             assert_eq!(names, ["Cyan", "Yellow"]);
         }
-        other => panic!("пространство: {other:?}"),
+        other => panic!("space: {other:?}"),
     }
     let without = page_doc(
         true,
@@ -686,8 +695,8 @@ fn nchannel_shading_overprint() {
     );
 }
 
-/// Все каналы нулевые под наложением — `sh` убран (`inks.convert_paints_nothing`);
-/// закраска таким узором-шейдингом под наложением — `inks.convert_unsupported`.
+/// All channels zero under overprint — `sh` is removed (`inks.convert_paints_nothing`); painting
+/// with such a shading pattern under overprint — `inks.convert_unsupported`.
 #[test]
 fn b7_overprint_paints_nothing() {
     let zero = "<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 0] /N 1>>";
@@ -707,7 +716,7 @@ fn b7_overprint_paints_nothing() {
     );
 }
 
-/// Бомба: стыковка из 10⁵ функций — программа типа 4 больше 1 МБ, `pdf.limit`.
+/// Bomb: a stitching of 10⁵ functions — a type 4 program larger than 1 MB, `pdf.limit`.
 #[test]
 fn bomb_stitching_program_limit() {
     let count = 100_000;
@@ -729,15 +738,15 @@ fn bomb_stitching_program_limit() {
             (41, F2.as_bytes().to_vec()),
         ],
     );
-    // Причина — предел программы, а не выборка (глубина 17 > 10 вела бы в неё).
-    let error = edit(&input, &convert(&["X"])).err().expect("отказ");
+    // The cause is the program limit, not sampling (depth 17 > 10 would lead to it).
+    let error = edit(&input, &convert(&["X"])).err().expect("refusal");
     assert!(error.text.contains("1 MB"), "{}", error.text);
     assert_eq!(refused(&input, &convert(&["X"])), "pdf.limit");
 }
 
-/// Бомба: выборка с дорогой f (тип 4, 10⁵ операторов в неисполняемой ветви) у 50
-/// шейдингов — вычисления f из бюджета `function_ops`, `pdf.limit`. У каждого шейдинга
-/// свой объект f (та же программа): общая f выбирается один раз (Б-С1), здесь — 50 раз.
+/// Bomb: a sampled function with an expensive f (type 4, 10⁵ operators in a non-executed branch) at
+/// 50 shadings — the evaluations of f from the `function_ops` budget, `pdf.limit`. Each shading has
+/// its own object f (the same program): a shared f is sampled once (B-S1), here — 50 times.
 #[test]
 fn bomb_sampling_budget() {
     let mut program = String::from("{ dup 2 gt { ");
@@ -770,8 +779,8 @@ fn bomb_sampling_budget() {
     assert_eq!(refused(&doc.bytes(), &convert(&["X"])), "pdf.limit");
 }
 
-/// Общий DAG стыковок: 30 уровней (объекты 40–69), каждый трижды ссылается на следующий
-/// (3^30 путей); низ — объект 70. `encode` — `/Encode` каждого уровня.
+/// A shared DAG of stitchings: 30 levels (objects 40–69), each references the next one three times
+/// (3^30 paths); the bottom — object 70. `encode` — the `/Encode` of each level.
 fn dag(encode: &str, bottom: &str) -> Vec<(u32, Vec<u8>)> {
     let mut objects = Vec::new();
     for level in 0..30u32 {
@@ -789,10 +798,10 @@ fn dag(encode: &str, bottom: &str) -> Vec<(u32, Vec<u8>)> {
     objects
 }
 
-/// Бомба (ревью безопасности шага 2.5, пп. 1 и 2): f — общий DAG из 30 уровней стыковок,
-/// 3^30 кусков при развёртке. «Есть выборка» считается при построении (не обходом DAG),
-/// путь куска — общими звеньями, оценка программы — до развёртки: `pdf.limit` по оценке,
-/// за ограниченное время.
+/// Bomb (security review of step 2.5, items 1 and 2): f — a shared DAG of 30 levels of stitchings,
+/// 3^30 pieces on expansion. 'There is a sampled function' is computed at construction (not by
+/// walking the DAG), the path of a piece — by shared links, the estimate of the program — before
+/// expansion: `pdf.limit` by the estimate, in bounded time.
 #[test]
 fn bomb_shared_stitching_dag() {
     let mut extra = dag("0 1 0 1 0 1", F2);
@@ -806,11 +815,11 @@ fn bomb_shared_stitching_dag() {
     assert!(text.contains("estimate"), "{text}");
 }
 
-/// Общий DAG у g под наложением (ревью безопасности шага 2.5, п. 2): `/Encode` нулями —
-/// развёртка в три куска, а «тождественно ноль» по виду обходит все части. Ответ — за
-/// ограниченное время. След — по вычислению (ревью диффа посадки 2, ч. 7, решения 2 и 4):
-/// g(t) = низ(0) = 0 при всех t — X не переводится ни во что, шейдинг под наложением ничего
-/// не красит и убирается (было: каналы по виду низа, Cyan и Black, нулём).
+/// A shared DAG at g under overprint (security review of step 2.5, item 2): `/Encode` with zeros —
+/// the expansion into three pieces, and 'identically zero' by form walks all parts. The answer — in
+/// bounded time. The trace — by evaluation (diff review of part 2, item 7, decisions 2 and 4): g(t)
+/// = bottom(0) = 0 for all t — X is converted into nothing, a shading under overprint paints
+/// nothing and is removed (was: the channels by the form of the bottom, Cyan and Black, with zero).
 #[test]
 fn shared_dag_zero_channels() {
     let mut extra = dag(
@@ -826,8 +835,8 @@ fn shared_dag_zero_channels() {
     assert!(codes.contains(&"inks.convert_paints_nothing"), "{codes:?}");
 }
 
-/// `/Range` стыковки длиннее 2 × выходов (ревью безопасности шага 2.5, п. 1) — не путь
-/// развёртки, а `inks.malformed`.
+/// `/Range` of a stitching longer than 2 × the outputs (security review of step 2.5, item 1) — not
+/// an expansion path but `inks.malformed`.
 #[test]
 fn stitching_range_longer_than_outputs() {
     let range = "0 1 ".repeat(10_000);
@@ -839,9 +848,9 @@ fn stitching_range_longer_than_outputs() {
     assert_eq!(refused(&input, &convert(&["X"])), "inks.malformed");
 }
 
-/// Ревью диффа посадки 2, Б-С1: три шейдинга с одной f и одним пространством X — одна
-/// новая функция (принцип 3: повторы — ссылкой): у всех `/Function` — та же ссылка;
-/// выход = эталону.
+/// Diff review of part 2, B-S1: three shadings with one f and one space X — one new function
+/// (principle 3: repeats by reference): all have `/Function` — the same reference; output = the
+/// reference.
 #[test]
 fn shared_composition_one_object() {
     let space = sep(G2);
@@ -864,9 +873,9 @@ fn shared_composition_one_object() {
     assert!(refs.iter().all(|r| *r == refs[0]), "{refs:?}");
 }
 
-/// Ревью диффа посадки 2, Б-С2: 50 шейдингов с одной дорогой f (тип 4, 10⁵ операторов в
-/// неисполняемой ветви) и g типа 0 — выборка одна на (f, g, домен): бюджет `function_ops`
-/// не исчерпан, у всех — одна новая функция.
+/// Diff review of part 2, B-S2: 50 shadings with one expensive f (type 4, 10⁵ operators in a
+/// non-executed branch) and g of type 0 — one sampled function per (f, g, domain): the
+/// `function_ops` budget is not exhausted, all have one new function.
 #[test]
 fn shared_f_sampled_once() {
     let mut program = String::from("{ dup 2 gt { ");
@@ -903,10 +912,10 @@ fn shared_f_sampled_once() {
     }
 }
 
-/// Ревью диффа посадки 2, Б-С3 (проба ревьюера): шейдинг типа 2 с `/Domain [0 2]`, f — тип
-/// 0 с `/Domain [0 2]`, g — тип 0 (выборка): домен новой функции — t шейдинга, выход =
-/// эталону (класс «плавный цвет»). То же с типом 2 у f (программа). Массив f с разными
-/// доменами — `function_array_own_domains`.
+/// Diff review of part 2, B-S3 (reviewer's probe): a type 2 shading with `/Domain [0 2]`, f — type
+/// 0 with `/Domain [0 2]`, g — type 0 (sampled): the domain of the new function is the t of the
+/// shading, output = the reference ('smooth colour' class). The same with type 2 for f (a program).
+/// An array f with different domains — `function_array_own_domains`.
 #[test]
 fn sampled_f_domain_from_shading() {
     let f0 = stream(
@@ -937,11 +946,12 @@ fn sampled_f_domain_from_shading() {
     }
 }
 
-/// Область f не накрывает `/Domain` шейдинга (решения координатора, ревью диффа посадки
-/// 2, часть 3, п. 1; ISO 32000-1 §8.7.4.5.3: «Each function's domain shall be a superset
-/// of that of the shading dictionary»): вход битый, наш рендер и gs его не рисуют (замер
-/// gs 2026-12-03, `measurements.md`). Перевод — `inks.malformed` с объектом шейдинга,
-/// документ прежний; и одна f, и f массива, и функция типа 2, и выборка.
+/// The domain of f does not cover the `/Domain` of the shading (decisions of the coordinator, diff
+/// review of part 2, part 3, item 1; ISO 32000-1 §8.7.4.5.3: 'Each function's domain shall be a
+/// superset of that of the shading dictionary'): the input is broken, our renderer and gs do not
+/// paint it (gs measurement 2026-12-03, `measurements.md`). The conversion — `inks.malformed` with
+/// the shading object, the document as before; for one f, an f of an array, a type 2 function and a
+/// sampled function.
 #[test]
 fn function_domain_not_covering_malformed() {
     let devicen = "[/DeviceN [/X /Y] /DeviceCMYK 31 0 R]";
@@ -988,11 +998,12 @@ fn function_domain_not_covering_malformed() {
     }
 }
 
-/// Массив f с разными доменами, каждый накрывает `/Domain` шейдинга (ревью диффа посадки
-/// 2, Б-М3; ISO 32000-1 §7.10.1, §8.7.4.5.3): t зажимается по `/Domain` шейдинга, каждая f
-/// вычисляется по своей области; выход = эталону (класс «плавный цвет»). Первая f — с
-/// широкой областью [0 1000] и N 2: домен новой функции — t шейдинга, а не область первой
-/// f (иначе выборка по [0 1000] теряет изгиб); выборка (вторая f) — по своей [0 1].
+/// An array f with different domains, each covers the `/Domain` of the shading (diff review of part
+/// 2, B-M3; ISO 32000-1 §7.10.1, §8.7.4.5.3): t is clamped by the `/Domain` of the shading, each f
+/// is evaluated by its own domain; output = the reference ('smooth colour' class). The first f —
+/// with a wide domain [0 1000] and N 2: the domain of the new function is the t of the shading, not
+/// the domain of the first f (otherwise sampling over [0 1000] loses the bend); the sampled
+/// function (the second f) — over its own [0 1].
 #[test]
 fn function_array_own_domains() {
     let devicen = "[/DeviceN [/X /Y] /DeviceCMYK 31 0 R]";
@@ -1028,12 +1039,12 @@ fn function_array_own_domains() {
             &plates_device(&input, &["X", "Y"]),
             SMOOTH,
         );
-        assert_eq!(over, 0, "{other}: разница до {most}");
+        assert_eq!(over, 0, "{other}: difference up to {most}");
     }
 }
 
-/// Функция оттенка типа 2 зажимает вход своим `/Domain` (ISO 32000-1 §7.10.1): g с
-/// областью [0 0.5] над f(t) ∈ [0 1] — у t > 0.5 цвет g(0.5); выход = эталону.
+/// A tint function of type 2 clamps the input by its `/Domain` (ISO 32000-1 §7.10.1): g with the
+/// domain [0 0.5] over f(t) ∈ [0 1] — for t > 0.5 the colour is g(0.5); output = the reference.
 #[test]
 fn tint_type2_clips_to_own_domain() {
     let g = "<</FunctionType 2 /Domain [0 0.5] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1>>";

@@ -111,6 +111,7 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
         Family::Gray => Kind::GrayDevice,
         Family::Null => Kind::Null,
         Family::Pdfwrite => Kind::Pdfwrite,
+        Family::Text => Kind::Text,
     };
     let own = |name: &str| {
         items.iter().any(|i| {
@@ -143,16 +144,16 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
     let mut ignored: Vec<String> = Vec::new();
     let mut raw_output = None;
     let mut canvas = Canvas::default();
-    // Ключ не входа после первого входа не действует, как у gs (замер А, «П6, автор брифа»;
-    // бриф П6а, п. 4): последнее значение ищется до первого входа.
+    // A non-input key after the first input has no effect, as in gs (measurement A, 'P6, brief
+    // author'; brief P6a, item 4): the last value is looked up before the first input.
     let first_input = items
         .iter()
         .position(|i| matches!(i, Item::Input(_)))
         .unwrap_or(items.len());
     let before = &items[..first_input];
-    // `-dNOSAFER` или `-dDELAYSAFER` с любым значением до первого входа снимают отказ на
-    // `**` в имени выхода, после входа — нет, `-dSAFER` его не возвращает (замер Д3,
-    // `measurements.md`, «П6б, исполнитель»).
+    // `-dNOSAFER` or `-dDELAYSAFER` with any value before the first input lift the refusal of `**`
+    // in the output name, after an input they do not, `-dSAFER` does not bring it back (measurement
+    // D3, `measurements.md`, 'P6b, executor').
     let safer = !before.iter().any(|i| {
         matches!(i, Item::Switch(s) if s.form == Form::D
             && matches!(s.name.as_str(), "NOSAFER" | "DELAYSAFER"))
@@ -179,18 +180,17 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
         let input_key = INPUT_KEYS.contains(&switch.name.as_str());
         let acts =
             matches!(decision.class, Class::Supported | Class::Refused) || decision.cond.is_some();
-        // `--repair` действует на все входы, где бы ни стоял (S1-61 П4).
+        // `--repair` applies to all inputs, wherever it stands (S1-61 P4).
         let anywhere = input_key || switch.form == Form::Repair;
-        // Свои ключи — как прежде, кроме `-d<PREFIX>Proof`: устройство цветопробы после входа
-        // не включается, как `-sDEVICE` (бриф П5а, Р1).
+        // Own keys as before, except `-d<PREFIX>Proof`: the proof device is not turned on after an
+        // input, like `-sDEVICE` (brief P5a, R1).
         let own = switch
             .name
             .strip_prefix(PREFIX)
             .is_some_and(|name| name != "Proof");
-        // Ключ устройства после первого входа не применяется, как у gs (замер А; бриф П6б,
-        // п. 1 (а)): предупреждение `switch.ignored` раз на имя, с `-d<PREFIX>Strict` —
-        // ошибка; в параметры записи не попадает. Ключи входа, `--repair` и свои — как
-        // прежде.
+        // A device key after the first input is not applied, as in gs (measurement A; brief P6b,
+        // item 1 (a)): a `switch.ignored` warning once per name, with `-d<PREFIX>Strict` an error;
+        // it does not reach the write parameters. Input keys, `--repair` and own keys as before.
         if !plan.inputs.is_empty() && !anywhere && !own {
             if acts || decision.class != Class::NoAction {
                 if plan.strict {
@@ -218,7 +218,7 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
                     format!("{}: {}", switch.raw, decision.hint),
                 ));
             }
-            // «Не готово» `pdfwrite` — по владельцу строки («Стык с S1-52», п. 6).
+            // 'Not ready' of `pdfwrite` — by the owner of the row ('Seam with S1-52', item 6).
             Class::NotReady if kind == Kind::Pdfwrite => {
                 crate::pdfwrite::plan::check(std::slice::from_ref(switch))?;
             }
@@ -246,8 +246,8 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
             }
             Class::Supported | Class::NoAction => {}
         }
-        // Действует последнее значение названного ключа до первого входа, как у gs (ревью
-        // диффа П2, п. 9; бриф П6а, п. 4).
+        // The last value of the named key before the first input applies, as in gs (diff review
+        // P2, item 9; brief P6a, item 4).
         if let Some((name, value)) = decision.with
             && before
                 .iter()
@@ -280,8 +280,8 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
             }
         }
         match (switch.name.as_str(), &switch.value) {
-            // Шаблон вывода и stdout у файла с перемоткой — на месте `-o` (Р10; ревью диффа
-            // П1, п. 6).
+            // The output template and stdout for a rewinding file are at the place of `-o` (R10;
+            // diff review P1, item 6).
             ("OutputFile", v) => {
                 raw_output = v.text().map(str::to_owned);
                 if kind != Kind::Null
@@ -307,11 +307,13 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
                     plan.resolution = Some([*x, *y]);
                 }
             }
-            _ if kind == Kind::Cmyk && plan.inputs.is_empty() => canvas.take(switch),
+            _ if matches!(kind, Kind::Cmyk | Kind::Text) && plan.inputs.is_empty() => {
+                canvas.take(switch)
+            }
             _ => {}
         }
     }
-    if kind == Kind::Cmyk {
+    if matches!(kind, Kind::Cmyk | Kind::Text) {
         let axes = plan.resolution.unwrap_or([f64::from(plan.dpi); 2]);
         plan.media = canvas.media(axes);
     }
@@ -327,7 +329,7 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
         })?;
         plan.output = Some(output_of(&raw, device, kind, safer)?);
     }
-    // `pdfwrite` без входов — `pages.none` при исполнении (Р8).
+    // `pdfwrite` without inputs is `pages.none` at execution (R8).
     if plan.inputs.is_empty() && kind != Kind::Pdfwrite {
         plan.warnings
             .push("Warning: input.none: no input files".into());
@@ -335,26 +337,26 @@ pub fn plan(items: &[Item], gs_device: Option<&str>) -> Result<Plan, CliError> {
     Ok(plan)
 }
 
-/// Ключи холста по порядку строки (бриф S1-78 П2а, п. 5; постановление координатора по
-/// `stop.md` — `docs/tasks/S1-78/review.md`; замер — `measurements.md`, «П2а, шаг 0»).
+/// Canvas keys in line order (brief S1-78 P2a, item 5; ruling of the coordinator on
+/// `stop.md` — `docs/tasks/S1-78/review.md`; measurement — `measurements.md`, 'P2a, step 0').
 #[derive(Clone, Copy, Debug, Default)]
 struct Canvas {
-    /// `-dFIXEDMEDIA` или `-g` — любое значение.
+    /// `-dFIXEDMEDIA` or `-g` — any value.
     fixed: bool,
-    /// `-dPDFFitPage`, `-dFitPage` — любое значение; старше `fixed`.
+    /// `-dPDFFitPage`, `-dFitPage` — any value; takes precedence over `fixed`.
     fit: bool,
-    /// Ключ размера есть: без закрепления — `Paper`.
+    /// A size key is present: without pinning — `Paper`.
     sized: bool,
-    /// По оси: `-g` и `-dDEVICEWIDTH` (`-dDEVICEHEIGHT`) в пикселях — последний в строке.
+    /// Per axis: `-g` and `-dDEVICEWIDTH` (`-dDEVICEHEIGHT`) in pixels — the last in the line.
     pixels: [Option<f64>; 2],
-    /// По оси: `-dDEVICEWIDTHPOINTS` (`-dDEVICEHEIGHTPOINTS`) в pt — старше пикселей в любом
-    /// порядке.
+    /// Per axis: `-dDEVICEWIDTHPOINTS` (`-dDEVICEHEIGHTPOINTS`) in pt — takes precedence over
+    /// pixels in any order.
     points: [Option<f64>; 2],
-    /// `-sPAPERSIZE`, последний; неизвестное имя — Letter (`switch.ignored`).
+    /// `-sPAPERSIZE`, the last; an unknown name is Letter (`switch.ignored`).
     paper: Option<[f64; 2]>,
 }
 
-/// Носитель gs по умолчанию — Letter (замер; FACTS, «CLI gs»).
+/// The default gs medium is Letter (measurement; FACTS, 'gs CLI').
 const LETTER: [f64; 2] = [612.0, 792.0];
 
 impl Canvas {
@@ -388,8 +390,8 @@ impl Canvas {
         }
     }
 
-    /// Холст при разрешении `axes`: по оси POINTS, затем пиксели · 72 / r, затем
-    /// `-sPAPERSIZE`, затем Letter.
+    /// The canvas at resolution `axes`: by the POINTS axis, then pixels · 72 / r, then
+    /// `-sPAPERSIZE`, then Letter.
     fn media(&self, axes: [f64; 2]) -> ifpdf_separate::Media {
         use ifpdf_separate::Media;
         let side = |i: usize| {
@@ -411,8 +413,8 @@ impl Canvas {
     }
 }
 
-/// Вывод по имени: шаблон (`output::parse`), stdout у устройства с перемоткой и `**` при
-/// `-dSAFER` (`output::stars`; бриф П6б, п. 1 (в)).
+/// Output by name: template (`output::parse`), stdout of a rewinding device and `**` at
+/// `-dSAFER` (`output::stars`; brief P6b, item 1 (v)).
 fn output_of(raw: &str, device: &Device, kind: Kind, safer: bool) -> Result<Output, CliError> {
     let out = output::parse(raw)?;
     if let Output::File(t) = &out
@@ -438,10 +440,10 @@ fn output_of(raw: &str, device: &Device, kind: Kind, safer: bool) -> Result<Outp
     Ok(out)
 }
 
-/// Устройство (Р2, Р3): `-dNODISPLAY` сильнее `-sDEVICE` (`Use.html`; замер П1, табл. E);
-/// из нескольких `-sDEVICE` до первого входа — последний (§1, §2 E); иначе `GS_DEVICE`.
-/// Цветопроба — с `-d<PREFIX>Proof` до первого входа; после входа ключ её не включает, как
-/// `-sDEVICE` (бриф П5а, Р1). Also whether the proof is on.
+/// The device (R2, R3): `-dNODISPLAY` is stronger than `-sDEVICE` (`Use.html`; measurement P1,
+/// Table E); of several `-sDEVICE` before the first input the last (§1, §2 E); else `GS_DEVICE`.
+/// The proof — with `-d<PREFIX>Proof` before the first input; after an input the key does not turn
+/// it on, like `-sDEVICE` (brief P5a, R1). Also whether the proof is on.
 fn device(items: &[Item], gs_device: Option<&str>) -> Result<(&'static Device, bool), CliError> {
     let mut name = None;
     let mut null = false;
@@ -490,9 +492,9 @@ fn device(items: &[Item], gs_device: Option<&str>) -> Result<(&'static Device, b
     Ok((device, proof && device.proof))
 }
 
-/// Записать ключ входа. `FirstPage` меньше 1 — с первой страницы, `LastPage` меньше 1 —
-/// страниц нет (`pages::select`): как gs, когда `FirstPage` стоит после `LastPage`
-/// (`measurements.md`, посадка П1, табл. G; справка о номерах меньше 1 молчит).
+/// Record an input key. `FirstPage` below 1 — from the first page, `LastPage` below 1 — no
+/// pages (`pages::select`): as gs when `FirstPage` comes after `LastPage`
+/// (`measurements.md`, part P1, Table G; the help is silent on numbers below 1).
 fn input_keys(keys: &mut InputKeys, switch: &Switch) -> Result<(), CliError> {
     let bad = || {
         CliError::new(
@@ -519,7 +521,7 @@ fn input_keys(keys: &mut InputKeys, switch: &Switch) -> Result<(), CliError> {
         "ShowAnnots" => keys.hide_annots = !on,
         "Printed" => keys.screen = !on,
         "PreserveAnnots" => keys.flatten_annots = !on,
-        // Ключ входа ради позиции (Р6): значения у него нет.
+        // An input key for the sake of position (R6): it has no value.
         "ShowAcroForm" => {}
         "NoUserUnit" => keys.no_user_unit = on,
         "PDFSTOPONERROR" => keys.stop = true,

@@ -1,8 +1,9 @@
-//! S1-52 П1а, «Константы» («Принцип» (б)): записанные числа против независимого счёта lcms —
-//! `tests/data/s152_consts.txt` — выход `docs/tasks/S1-52/method/s152_consts.py` (lcms 2 через
-//! ctypes, плавающая точка, без оптимизации). Пластина движка — путь K от выхода связи
-//! (`quant::path_k`); допуск — 2/65535 («Принцип» (б)). Намерения 0–3 и BPC — полем плана,
-//! намерение объекта — `ri`; `override_embedded` — профиль `sources` того же N.
+//! S1-52 P1a, 'Constants' ('Principle' (b)): the written numbers against an independent lcms count
+//! — `tests/data/s152_consts.txt` — the output of `docs/tasks/S1-52/method/s152_consts.py` (lcms 2
+//! through ctypes, floating point, no optimization). The engine's plate — the K path from the link
+//! output (`quant::path_k`); the tolerance — 2/65535 ('Principle' (b)). Intents 0–3 and BPC — a
+//! plan field, the object's intent — `ri`; `override_embedded` — the `sources` profile of the same
+//! N.
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -30,14 +31,14 @@ const PSO: &str = "ifpdf-icc/tests/fixtures/icc/PSO_Uncoated_ISO12647_bas.ICC";
 
 type Row = (Vec<f64>, [u16; 4]);
 
-/// Режим → строки «вход, CMYK 16 бит».
+/// Mode → rows 'input, CMYK 16 bits'.
 fn constants() -> BTreeMap<String, Vec<Row>> {
     let mut map: BTreeMap<String, Vec<Row>> = BTreeMap::new();
     for line in include_str!("data/s152_consts.txt").lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         let numbers = |s: &str| -> Vec<f64> {
             s.split(' ')
-                .map(|t| t.parse::<f64>().expect("число"))
+                .map(|t| t.parse::<f64>().expect("number"))
                 .collect()
         };
         let out = numbers(fields[2]);
@@ -67,7 +68,7 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     .concat()
 }
 
-/// Страница с `/CS0` = `space` (объекты 5… — `rest`) и заливками всех входов.
+/// A page with `/CS0` = `space` (objects 5… — `rest`) and fills of all the inputs.
 fn page(
     space: &str,
     set: &dyn Fn(&str) -> String,
@@ -104,7 +105,7 @@ fn icc(rel: &str, n: u8) -> Vec<u8> {
     .concat()
 }
 
-/// Записанные пластины: операнды последних `count` операторов цвета с четырьмя числами.
+/// The written plates: the operands of the last `count` colour operators with four numbers.
 fn written(doc: &Document, count: usize) -> Vec<[u16; 4]> {
     let page = doc.page(1).expect("page").expect("page");
     let lines: Vec<[u16; 4]> = operators(doc, OpTarget::Page(&page))
@@ -118,7 +119,7 @@ fn written(doc: &Document, count: usize) -> Vec<[u16; 4]> {
                 .map(|o| match o {
                     Object::Int(i) => *i as f32,
                     Object::Real(r) => r.value() as f32,
-                    other => panic!("операнд {other:?}"),
+                    other => panic!("operand {other:?}"),
                 })
                 .collect();
             [cmyk(v[0]), cmyk(v[1]), cmyk(v[2]), cmyk(v[3])]
@@ -128,12 +129,10 @@ fn written(doc: &Document, count: usize) -> Vec<[u16; 4]> {
     lines[lines.len() - count..].to_vec()
 }
 
-/// Перевод всех входов режима `mode` и сравнение с lcms.
+/// Conversion of all the inputs of the mode `mode` and comparison with lcms.
 fn check(mode: &str, space: &str, set: &dyn Fn(&str) -> String, rest: Vec<Vec<u8>>, plan: &Plan) {
     let table = constants();
-    let rows = table
-        .get(mode)
-        .unwrap_or_else(|| panic!("нет режима {mode}"));
+    let rows = table.get(mode).unwrap_or_else(|| panic!("no mode {mode}"));
     let inputs: Vec<Vec<f64>> = rows.iter().map(|r| r.0.clone()).collect();
     let mut doc = page(space, set, &inputs, rest);
     run(&mut doc, plan, &Limits::default()).unwrap_or_else(|e| panic!("{mode}: {e:?}"));
@@ -148,17 +147,18 @@ fn check(mode: &str, space: &str, set: &dyn Fn(&str) -> String, rest: Vec<Vec<u8
         let de = de00(lab(plates), lab(want));
         if !close && de > DE_TOLERANCE {
             far.push(format!(
-                "{input:?}: движок {plates:?}, lcms {want:?}, ΔE00 {de:.3}"
+                "{input:?}: engine {plates:?}, lcms {want:?}, ΔE00 {de:.3}"
             ));
         }
     }
     assert!(far.is_empty(), "{mode}: {far:#?}");
 }
 
-/// Lab D50 пластин через P (Relative, без BPC): мера расстояния «Принципа» (б), не счёт констант.
+/// Lab D50 of the plates through P (Relative, no BPC): the distance measure of 'Principle' (b), not
+/// the constants count.
 fn lab(plates: [u16; 4]) -> [f64; 3] {
     thread_local! {
-        // Связь строится один раз на поток (константы П1б — десятки тысяч строк).
+        // The link is built once per stream (the P1b constants are tens of thousands of rows).
         static TO_LAB: ifpdf_icc::Transform = {
             let limits = ifpdf_icc::Limits::default();
             let p = ifpdf_icc::Profile::from_bytes(&profile(P), &limits).expect("P");
@@ -179,7 +179,8 @@ fn lab(plates: [u16; 4]) -> [f64; 3] {
     }
     let mut out = [0u16; 3];
     TO_LAB.with(|to_lab| to_lab.apply(&plates, &mut out).expect("apply"));
-    // Lab 16 бит ICC v4 (ICC.1:2022 §6.3.4.2, таблица 12): L = u·100/65535, a, b = u·255/65535 − 128.
+    // Lab 16 bits of ICC v4 (ICC.1:2022 §6.3.4.2, Table 12): L = u·100/65535, a, b = u·255/65535 −
+    // 128.
     let [l, a, b] = out.map(f64::from);
     [
         l * 100.0 / 65535.0,
@@ -188,7 +189,7 @@ fn lab(plates: [u16; 4]) -> [f64; 3] {
     ]
 }
 
-/// CIEDE2000 (CIE 142-2001; формулы — Sharma, Wu, Dalal 2005), kL = kC = kH = 1.
+/// CIEDE2000 (CIE 142-2001; formulas — Sharma, Wu, Dalal 2005), kL = kC = kH = 1.
 fn de00(x: [f64; 3], y: [f64; 3]) -> f64 {
     let [l1, a1, b1] = x;
     let [l2, a2, b2] = y;
@@ -243,7 +244,7 @@ fn de00(x: [f64; 3], y: [f64; 3]) -> f64 {
 
 #[test]
 fn de00_reference_pair() {
-    // Пара 1 таблицы проверочных данных Sharma, Wu, Dalal (2005): ΔE00 = 2,0425.
+    // Pair 1 of the Sharma, Wu, Dalal (2005) test data table: ΔE00 = 2.0425.
     let de = de00([50.0, 2.6772, -79.7751], [50.0, 0.0, -82.7485]);
     assert!((de - 2.0425).abs() < 1e-4, "{de}");
 }
@@ -289,7 +290,7 @@ fn intent_of_object_by_ri() {
 
 #[test]
 fn icc_sources_and_override_embedded() {
-    // Встроенный профиль ≠ P (Т3) и серое в четыре краски (Т11).
+    // An embedded profile ≠ P (T3) and gray into four colourants (T11).
     check(
         "wide_i1",
         "[/ICCBased 5 0 R]",
@@ -311,7 +312,7 @@ fn icc_sources_and_override_embedded() {
         vec![icc(SGREY, 1)],
         &plan(|_| {}),
     );
-    // `override_embedded`: профиль `sources` того же N вместо встроенного.
+    // `override_embedded`: the `sources` profile of the same N instead of the embedded one.
     let over = |t: &mut ColorTarget| {
         t.override_embedded = true;
         t.sources.cmyk = profile(PSO);
@@ -358,9 +359,9 @@ fn lab_and_cal_d50() {
     check("calgray_d50_i1", &gray, &sc, vec![], &plan(|_| {}));
 }
 
-/// Функция запасного `/CS0` (или записи `/Colorants` `colorant` его атрибутов), разобранная
-/// `ifpdf_color::function`, как её читает рендер; после `run` (`converted`) запасное —
-/// `/DeviceCMYK`, функция — ссылка на новую.
+/// The function of the alternate of `/CS0` (or of the `/Colorants` entry `colorant` of its
+/// attributes), parsed by `ifpdf_color::function` as the render reads it; after `run` (`converted`)
+/// the alternate is `/DeviceCMYK`, the function — a reference to the new one.
 fn tint_of(
     doc: &Document,
     converted: bool,
@@ -383,7 +384,7 @@ fn tint_of(
         .cloned()
         .expect("/CS0");
     let Object::Array(mut items) = resolve(&entry) else {
-        panic!("/CS0 не массив");
+        panic!("/CS0 is not an array");
     };
     if let Some(name) = colorant {
         let entry = resolve(&items[4])
@@ -393,7 +394,7 @@ fn tint_of(
             .and_then(|c| c.as_dict().and_then(|d| d.get(name).cloned()))
             .expect("/Colorants");
         let Object::Array(entry) = resolve(&entry) else {
-            panic!("запись не массив");
+            panic!("the entry is not an array");
         };
         items = entry;
     }
@@ -416,7 +417,7 @@ fn tint_of(
     .expect("function")
 }
 
-/// Уровни чтения рендера путём C: `path_c(u)` по всем 65 536 входам, без повторов.
+/// The render's reading levels through path C: `path_c(u)` over all 65 536 inputs, without repeats.
 fn reading_levels() -> Vec<u16> {
     let mut levels: Vec<u16> = (0..=65535u16).map(ifpdf_color::quant::path_c).collect();
     levels.sort_unstable();
@@ -424,7 +425,7 @@ fn reading_levels() -> Vec<u16> {
     levels
 }
 
-/// Ближайший к пластине `cv` уровень пути C (ничья — меньший).
+/// The path C level nearest to the plate `cv` (a tie — the smaller).
 fn nearest_reading(levels: &[u16], cv: u16) -> u16 {
     let at = levels.partition_point(|level| *level < cv);
     let up = levels.get(at).copied();
@@ -446,31 +447,33 @@ fn eval(function: &ifpdf_color::function::Function, input: &[f64], outputs: usiz
     out
 }
 
-/// Сводка по случаю для `measurements.md`.
+/// A per-case summary for `measurements.md`.
 #[derive(Default)]
 struct Stats {
     nodes: usize,
     mids: usize,
-    /// Наибольшее отличие пластины середины от прямого перевода (порог 128).
+    /// The largest difference of a midpoint plate from the direct conversion (threshold 128).
     mid_worst: u16,
-    /// Середины выше порога 128 (допустимы только на потолке).
+    /// Midpoints above the threshold 128 (allowed only at the ceiling).
     mid_over: usize,
-    /// ΔE00 середин против lcms: наибольшее, число > 0,5 и наибольшее ΔE00 прямого перевода
-    /// против lcms в этих точках.
+    /// ΔE00 of midpoints against lcms: the largest, the number > 0.5 and the largest ΔE00 of the
+    /// direct conversion against lcms at these points.
     mid_de: f64,
     mid_de_over: usize,
     mid_de_direct: f64,
-    /// ΔE00 прямого перевода против lcms в узлах (свойство связи П1а, опора).
+    /// ΔE00 of the direct conversion against lcms at the nodes (a property of the P1a link, a
+    /// support).
     node_de_direct: f64,
 }
 
-/// Константы П1б («Принцип» (б), бриф П1б, «Проверки»; критерий — решение координатора
-/// 2026-12-06, `stop.md` S1-52): запасное Separation или DeviceN `space` переведено; новая
-/// функция в узлах (`p1b_<case>[_m<m>]_node`) — ±1 уровень пути C от ближайшего уровня к
-/// прямому переводу движка того же цвета (П1а: `alternate … sc`, пластины записанных чисел,
-/// как рендер); в серединах ячеек (`_mid`) — ≤ 128 на пластину от прямого перевода (порог
-/// ряда m), выше — только на потолке с `transform.sampled`; ΔE00 против lcms — в сводке
-/// (опора, не ворота). m — выбранное движком (`Report::functions`).
+/// P1b constants ('Principle' (b), brief P1b, 'Checks'; the criterion — the coordinator's decision
+/// 2026-12-06, `stop.md` of S1-52): the Separation or DeviceN alternate `space` is converted; the
+/// new function at the nodes (`p1b_<case>[_m<m>]_node`) — ±1 level of path C from the level nearest
+/// to the engine's direct conversion of the same colour (P1a: `alternate … sc`, the plates of the
+/// written numbers, as the render); at the cell midpoints (`_mid`) — ≤ 128 per plate from the
+/// direct conversion (the threshold of the series m), above it — only at the ceiling with
+/// `transform.sampled`; ΔE00 against lcms — in the summary (a support, not a gate). m — the one
+/// chosen by the engine (`Report::functions`).
 fn tint_constants(
     case: &str,
     space: &str,
@@ -482,7 +485,8 @@ fn tint_constants(
     tint_constants_at(case, space, None, alternate, inputs, rest, plan)
 }
 
-/// [`tint_constants`] для функции записи `/Colorants` `colorant` (вход — тон краски записи).
+/// [`tint_constants`] for the function of the `/Colorants` entry `colorant` (the input — the tint
+/// of the entry's colourant).
 fn tint_constants_at(
     case: &str,
     space: &str,
@@ -525,26 +529,27 @@ fn tint_constants_at(
         .flat_map(|suffix| {
             table
                 .get(&format!("{mode}_{suffix}"))
-                .unwrap_or_else(|| panic!("нет режима {mode}_{suffix}"))
+                .unwrap_or_else(|| panic!("no mode {mode}_{suffix}"))
                 .iter()
                 .map(move |row| (suffix, row))
         })
         .collect();
-    // Прямой перевод движка: цвет прежней функции в запасном — оператором `sc` (П1а).
+    // The engine's direct conversion: the colour of the old function in the alternate — by the `sc`
+    // operator (P1a).
     let lab_alternate = alternate.starts_with("[/Lab");
     let colors: Vec<Vec<f64>> = rows
         .iter()
         .map(|(_, (input, _))| {
-            // Вход связи — 16 бит u = ⌊c·65535⌋ (`quant::unit`); операнд — середина его
-            // промежутка (u + ½)/65535, чтобы чтение числа из потока (десятичная запись) дало
-            // тот же u, что выход функции у выборки: на границе промежутка (c = 0,4 —
-            // u = 26 214 ровно) запись f32 читается в соседний u (замер, `measurements.md`).
-            // Lab — кратчайшей записью f32.
+            // The link input — 16 bits u = ⌊c·65535⌋ (`quant::unit`); the operand — the middle of
+            // its interval (u + ½)/65535, so that reading the number from the stream (decimal
+            // notation) gives the same u as the function output of the sample: at an interval
+            // boundary (c = 0.4 — u = 26 214 exactly) the f32 write reads into the neighbouring u
+            // (measured, `measurements.md`). Lab — by the shortest f32 notation.
             eval(&old, input, outputs)
                 .into_iter()
                 .map(|v| {
                     if lab_alternate {
-                        v.to_string().parse::<f64>().expect("число")
+                        v.to_string().parse::<f64>().expect("number")
                     } else {
                         let u = ifpdf_color::quant::unit(v);
                         if u == 65535 {
@@ -576,7 +581,7 @@ fn tint_constants_at(
                 .any(|(b, g)| level(*b).abs_diff(level(g)) > 1)
             {
                 far.push(format!(
-                    "node {input:?}: движок {plates:?}, прямой {cv:?}, лучшее {best:?}"
+                    "node {input:?}: engine {plates:?}, direct {cv:?}, best {best:?}"
                 ));
             }
         } else {
@@ -592,7 +597,7 @@ fn tint_constants_at(
                 stats.mid_over += 1;
                 if !ceiling {
                     far.push(format!(
-                        "mid {input:?}: движок {plates:?}, прямой {cv:?}, отличие {worst}"
+                        "mid {input:?}: engine {plates:?}, direct {cv:?}, difference {worst}"
                     ));
                 }
             }
@@ -605,9 +610,7 @@ fn tint_constants_at(
         }
     }
     eprintln!(
-        "{mode}: m {ms:?}, потолок {ceiling}, узлов {}, середин {}; середины: наибольшее отличие \
-         от прямого {} (> 128: {}), ΔE00 против lcms наибольшее {:.3}, > 0,5: {} (прямой против \
-         lcms в них до {:.3}); узлы: прямой против lcms до ΔE00 {:.3}; вне допуска {}",
+        "{mode}: m {ms:?}, ceiling {ceiling}, nodes {}, midpoints {}; midpoints: the largest difference from the direct {} (> 128: {}), ΔE00 against lcms the largest {:.3}, > 0.5: {} (direct against lcms in them up to {:.3}); nodes: direct against lcms up to ΔE00 {:.3}; out of tolerance {}",
         stats.nodes,
         stats.mids,
         stats.mid_worst,
@@ -621,7 +624,7 @@ fn tint_constants_at(
     far.into_iter().map(|f| format!("{mode} {f}")).collect()
 }
 
-/// Пластины чтения рендера компонент DeviceCMYK: путь C.
+/// The render's reading plates of a DeviceCMYK component: path C.
 fn reading(out: &[f32]) -> [u16; 4] {
     [0, 1, 2, 3].map(|i| ifpdf_color::quant::path_c(ifpdf_color::quant::unit(out[i])))
 }
@@ -692,8 +695,8 @@ fn p1b_tint_functions() {
         )],
         &plan,
     ));
-    // Запись `/Colorants` NChannel (бриф П1б, п. 4: каждая как Separation); своё запасное
-    // DeviceCMYK — не трогается.
+    // An NChannel `/Colorants` entry (brief P1b, item 4: each as a Separation); its own
+    // DeviceCMYK alternate is not touched.
     far.extend(tint_constants_at(
         "col_srgb",
         "[/DeviceN [/Spot] /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
@@ -709,8 +712,9 @@ fn p1b_tint_functions() {
     assert!(far.is_empty(), "{far:#?}");
 }
 
-/// Запасное DeviceRGB под `/DefaultRGB` (§8.6.5.6; бриф П1б, п. 5): те же константы, что у
-/// запасного `[/ICCBased]` того же профиля (`sep_wide` в [`p1b_tint_functions`]) — откат 6.
+/// A DeviceRGB alternate under `/DefaultRGB` (§8.6.5.6; brief P1b, item 5): the same constants as
+/// for the `[/ICCBased]` alternate of the same profile (`sep_wide` in [`p1b_tint_functions`]) —
+/// rollback 6.
 #[test]
 fn p1b_tint_default_rgb() {
     let plan = plan(|_| {});

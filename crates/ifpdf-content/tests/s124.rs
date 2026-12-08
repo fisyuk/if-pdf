@@ -1,15 +1,15 @@
-//! Правки интерпретатора по брифу S1-24, Р10: числа линии по чтению gs, коды концов и
-//! стыков gs, целое вещественным, ExtGState — порядок gs и остановка на первом неверном
-//! ключе (`research/22` §16; замер З3 `measurements.md`), признак `stroke_pattern`.
-//! Ожидания — отношения: то же, что `Real::gs`, то же, что другой путь к тому же
-//! состоянию (другой порядок записи, словарь из одних действующих ключей).
+//! The interpreter edits by brief S1-24, R10: line numbers by the gs reading, gs cap and join
+//! codes, an integer as a real, ExtGState: the gs order and a stop at the first wrong key
+//! (`research/22` §16; the measurement Z3 of `measurements.md`), the feature `stroke_pattern`. The
+//! expectations are relations: the same as `Real::gs`, the same as another path to the same state
+//! (another writing order, a dictionary of only the acting keys).
 mod common;
 
 use common::*;
 use ifpdf_content::{Feature, Flow, Interpreter, Options, Outcome, Paint, PaintKind, Sink};
 use ifpdf_model::{Object, Real};
 
-/// Состояние линии и связанных ключей при рисовании пути.
+/// The state of the line and related keys at path drawing.
 #[derive(Clone, Debug, PartialEq)]
 struct Line {
     width: f64,
@@ -57,7 +57,7 @@ fn run_page(page: Page) -> (Outcome, Vec<Line>, Outcome) {
     (outcome, sink.0, inks)
 }
 
-/// Состояние первой обводки после `content` со словарём `/G0`.
+/// The state of the first stroke after `content` with the dictionary `/G0`.
 fn with_ext(content: &[u8], g0: &str) -> (Outcome, Line) {
     let resources = format!("<</ExtGState <</G0 {g0}>>>>");
     let (outcome, mut lines, _) = run_page(Page::new(content, resources.as_bytes()));
@@ -68,7 +68,7 @@ fn line(content: &[u8]) -> (Outcome, Line) {
     with_ext(content, "<<>>")
 }
 
-/// Вещественное лексемы по чтению gs через `ifpdf-cos`.
+/// The real of a token by the gs reading through `ifpdf-cos`.
 fn gs(lexeme: &str) -> f64 {
     let bytes = Page::new(b"", b"<<>>")
         .page_extra(format!("/X {lexeme}").as_bytes())
@@ -88,7 +88,7 @@ fn cat(parts: &[&[u8]]) -> Vec<u8> {
     parts.concat()
 }
 
-// ---- Р10 п. 1: числа по чтению gs ----
+// ---- R10 item 1: numbers by the gs reading ----
 
 #[test]
 fn line_numbers_read_like_gs() {
@@ -103,20 +103,20 @@ fn line_numbers_read_like_gs() {
         (vec![gs("0.33333333"), gs("0.1")], gs("0.70000001"))
     );
     assert!(outcome.repairs.is_empty());
-    // Те же числа ключами ExtGState.
+    // The same numbers as ExtGState keys.
     let (_, e) = with_ext(
         &cat(&[b"/G0 gs", PATH]),
         "<</LW 0.070588235 /ML 1.000000001 /D [[0.33333333 0.1] 0.70000001]>>",
     );
     assert_eq!((e.width, e.miter, &e.dash), (l.width, l.miter, &l.dash));
-    // `/LW` по модулю, молча, как `w` по модулю.
+    // `/LW` by modulus, silently, as `w` by modulus.
     let (outcome, e) = with_ext(&cat(&[b"/G0 gs", PATH]), "<</LW -6>>");
     let (_, w) = line(&cat(&[b"-6 w", PATH]));
     assert_eq!(e.width, w.width);
     assert!(outcome.warnings.is_empty() && outcome.repairs.is_empty());
 }
 
-// ---- Р10 пп. 2–4: коды концов и стыков ----
+// ---- R10 items 2–4: cap and join codes ----
 
 #[test]
 fn gs_cap_and_join_codes() {
@@ -136,7 +136,7 @@ fn gs_cap_and_join_codes() {
         assert!(has(&outcome, "pdf.content", "gs extension"), "{g0}");
         assert!(outcome.repairs.is_empty(), "{g0}");
     }
-    // Вне диапазона, дробное — оператор пропущен (прежнее значение).
+    // Outside the range, fractional: the operator is skipped (the previous value).
     for content in [&b"2 J 4 J"[..], b"2 J 1.5 J", b"2 J -1 J"] {
         let (outcome, l) = line(&cat(&[content, PATH]));
         assert_eq!(l.cap, 2, "{}", String::from_utf8_lossy(content));
@@ -149,7 +149,7 @@ fn gs_cap_and_join_codes() {
     }
 }
 
-/// Целое, записанное вещественным, — как целое, с предупреждением (класс А).
+/// An integer written as a real is as an integer, with a warning (class A).
 #[test]
 fn integral_real_is_integer() {
     for (real, int) in [(&b"1.0 J"[..], &b"1 J"[..]), (b"2.0 j", b"2 j")] {
@@ -166,7 +166,7 @@ fn integral_real_is_integer() {
         assert!(has(&outcome, "pdf.content", "an integer written as a real"));
         assert!(outcome.repairs.is_empty());
     }
-    // Младшие 32 бита целого словаря (`research/22` §16.2).
+    // The low 32 bits of a dictionary integer (`research/22` §16.2).
     let (_, a) = with_ext(
         &cat(&[b"/G0 gs", PATH]),
         "<</LC 4294967297 /LJ 4294967298>>",
@@ -175,7 +175,7 @@ fn integral_real_is_integer() {
     assert_eq!(a, b);
 }
 
-// ---- Р10 п. 5: пунктир ----
+// ---- R10 item 5: the dash ----
 
 #[test]
 fn negative_dash_phase_is_accepted() {
@@ -185,13 +185,13 @@ fn negative_dash_phase_is_accepted() {
     let (outcome, e) = with_ext(&cat(&[b"/G0 gs", PATH]), "<</D [[4 2] -1]>>");
     assert_eq!(e.dash, l.dash);
     assert!(outcome.repairs.is_empty());
-    // Отрицательный элемент, все нули — пропуск, прежний пунктир.
+    // A negative element, all zeros: skipped, the previous dash.
     for content in [&b"[1 1] 0 d [3 -1] 0 d"[..], b"[1 1] 0 d [0 0] 0 d"] {
         let (outcome, l) = line(&cat(&[content, PATH]));
         assert_eq!(l.dash, (vec![1.0, 1.0], 0.0));
         assert!(has_repair(&outcome, "dash"));
     }
-    // Лишние элементы `/D` не читаются (§16.2).
+    // Extra elements of `/D` are not read (§16.2).
     let (_, a) = with_ext(&cat(&[b"/G0 gs", PATH]), "<</D [[6 3] 0 7]>>");
     let (_, b) = with_ext(&cat(&[b"/G0 gs", PATH]), "<</D [[6 3] 0]>>");
     assert_eq!(a, b);
@@ -201,9 +201,9 @@ fn has_repair(outcome: &Outcome, text: &str) -> bool {
     outcome.repairs.iter().any(|w| w.text.contains(text))
 }
 
-// ---- Р10 п. 6: порядок gs и остановка ----
+// ---- R10 item 6: the gs order and the stop ----
 
-/// Ключи по порядку gs с верным и неверным значением; видимые в состоянии.
+/// Keys in the gs order with a right and a wrong value; visible in the state.
 const KEYS: [(&str, &str, &str); 9] = [
     ("LW", "2", "/Foo"),
     ("LC", "1", "5"),
@@ -221,8 +221,8 @@ fn dict(items: &[(&str, &str)]) -> String {
     format!("<<{}>>", body.join(" "))
 }
 
-/// Неверный ключ среди верных: действуют ключи до него в порядке gs — то же
-/// состояние, что словарь только из них, при любом порядке записи; разбор — починка.
+/// A wrong key among right ones: the keys before it in the gs order act: the same state as a
+/// dictionary of only them, in any writing order; the parse is a repair.
 #[test]
 fn ext_state_stops_at_first_invalid_in_gs_order() {
     let content = cat(&[b"/G0 gs", PATH]);
@@ -244,11 +244,11 @@ fn ext_state_stops_at_first_invalid_in_gs_order() {
             );
         }
     }
-    // Пример `research/22` §16.1: действует только `LW 4`.
+    // The `research/22` §16.1 example: only `LW 4` acts.
     let (_, a) = with_ext(&content, "<</CA 0.5 /SA false /LC 5 /LW 4>>");
     let (_, b) = with_ext(&content, "<</LW 4>>");
     assert_eq!(a, b);
-    // Все верные — действуют все, без починки.
+    // All right: all act, without a repair.
     let all: Vec<(&str, &str)> = KEYS.iter().map(|(k, g, _)| (*k, *g)).collect();
     let (outcome, l) = with_ext(&content, &dict(&all));
     assert!(outcome.repairs.is_empty());
@@ -259,8 +259,8 @@ fn ext_state_stops_at_first_invalid_in_gs_order() {
     );
 }
 
-/// Связи ключей (`research/22` §16.1): `/OP` без ключа `/op` задаёт и `op`; ключ `/op`
-/// в словаре, даже неверный, — нет. При `BG2` ключ `BG` не читается (не останавливает).
+/// The key links (`research/22` §16.1): `/OP` without a `/op` key sets `op` too; a `/op` key in the
+/// dictionary, even a wrong one, does not. With `BG2` the `BG` key is not read (it does not stop).
 #[test]
 fn ext_state_key_links() {
     let content = cat(&[b"/G0 gs", PATH]);
@@ -275,9 +275,9 @@ fn ext_state_key_links() {
     assert!(!has_repair(&outcome, "stops parsing ExtGState"));
 }
 
-/// Вводная координатора 2026-11-28 (замер ревьюера S1-20): `/LC 3`, `/LJ 4` и `/D` с
-/// лишним элементом у gs действуют, `/ML 0.5` и пунктир из нулей останавливают разбор —
-/// ключ прозрачности после них не действует.
+/// The coordinator's note of 2026-11-28 (the measurement of the S1-20 reviewer): `/LC 3`, `/LJ 4`
+/// and `/D` with an extra element act in gs, `/ML 0.5` and a dash of zeros stop the parse: a
+/// transparency key after them does not act.
 #[test]
 fn line_keys_against_transparency_keys() {
     let content = cat(&[b"/G0 gs", PATH]);
@@ -296,7 +296,7 @@ fn line_keys_against_transparency_keys() {
     }
 }
 
-// ---- Р10 п. 8: обводка паттерном ----
+// ---- R10 item 8: a stroke by a pattern ----
 
 #[test]
 fn stroke_pattern_feature() {
@@ -325,6 +325,6 @@ fn stroke_pattern_feature() {
     }
     assert_eq!(Feature::StrokePattern.task(), "S1-19");
     assert_eq!(Feature::StrokePattern.name(), "stroke_pattern");
-    // Р10 п. 7: с шага 4 — «R4».
+    // R10 item 7: since step 4 'R4'.
     assert_eq!(Feature::Stroke.task(), "R4");
 }

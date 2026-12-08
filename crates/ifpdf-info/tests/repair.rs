@@ -1,5 +1,5 @@
-//! S1-61 П2: `file.repairs` — коды починки, которые получил `info` (бриф П2, проверки
-//! (в) и (г), Р6, Р7).
+//! S1-61 P2: `file.repairs` — the repair codes that `info` received (brief P2, checks (v) and (g),
+//! R6, R7).
 use ifpdf_cos::testing::broken::cases;
 use ifpdf_info::info;
 use ifpdf_model::{Bytes, Document, Limits, Repair};
@@ -24,7 +24,7 @@ fn repairs(doc: &Document) -> Vec<String> {
 fn repairs_of_cases() {
     let doc = open("xref_zero_off", Repair::gs()).expect("xref_zero_off");
     assert_eq!(repairs(&doc), ["pdf.repair_xref_zero"]);
-    // Код приходит только чтением страницы: при открытии его нет.
+    // The code comes only from reading a page: it is not there at open.
     assert!(
         doc.warnings()
             .iter()
@@ -34,9 +34,9 @@ fn repairs_of_cases() {
     assert_eq!(repairs(&doc), ["pdf.repair_length", "pdf.repair_xref_zero"]);
     let doc = open("gen_mismatch", Repair::gs()).expect("gen_mismatch");
     assert_eq!(repairs(&doc), ["pdf.repair_generation"]);
-    // При `off()` открываются `ok` и `xref_zero_off`; `gen_mismatch` — отказ (таблица П1).
+    // With `off()` `ok` and `xref_zero_off` open; `gen_mismatch` — a refusal (table P1).
     for name in ["ok", "xref_zero_off"] {
-        let doc = open(name, Repair::off()).unwrap_or_else(|| panic!("{name} off: не открылся"));
+        let doc = open(name, Repair::off()).unwrap_or_else(|| panic!("{name} off: did not open"));
         assert!(repairs(&doc).is_empty(), "{name} off");
     }
     assert!(
@@ -45,8 +45,8 @@ fn repairs_of_cases() {
     );
 }
 
-/// Все случаи при `gs()`: без паники, коды по возрастанию без повторов; JSON двух
-/// вызовов на заново открытых документах равен (Р7).
+/// All cases with `gs()`: no panic, codes ascending without repeats; the JSON of two calls on
+/// freshly opened documents is equal (R7).
 #[test]
 fn repairs_sorted_and_deterministic() {
     for (name, data) in cases::all() {

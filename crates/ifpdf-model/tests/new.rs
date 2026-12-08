@@ -1,5 +1,5 @@
-//! Новый документ без исходника (бриф S1-27, Р5, A3): `Document::new`, пустое дерево
-//! только у документа без исходника, отказ записи без страниц, номер экземпляра.
+//! A new document without an original (brief S1-27, R5, A3): `Document::new`, an empty tree only
+//! for a document without an original, a refusal to write without pages, the instance number.
 mod common;
 
 use common::{build, objects, pdf};
@@ -23,7 +23,7 @@ fn name(value: &str) -> Object {
     Object::Name(Name::new(value))
 }
 
-/// Корень дерева нового документа: `/Pages` каталога.
+/// The root of a new document's tree: the catalog's `/Pages`.
 fn root(doc: &Document) -> ObjId {
     doc.catalog()
         .get(b"Pages")
@@ -31,7 +31,7 @@ fn root(doc: &Document) -> ObjId {
         .unwrap()
 }
 
-/// Страница в конец `/Kids` корня одной транзакцией.
+/// A page to the end of the root's `/Kids` in one transaction.
 fn add_page(doc: &mut Document) -> ObjId {
     let root = root(doc);
     doc.batch(|batch| {
@@ -51,7 +51,7 @@ fn add_page(doc: &mut Document) -> ObjId {
         ]))))?;
         batch.edit(root, |put| {
             let Put::Object(Object::Dict(node)) = put else {
-                panic!("корень не словарь");
+                panic!("root is not a dictionary");
             };
             let mut kids = match node.get(b"Kids") {
                 Some(Object::Array(kids)) => kids.clone(),
@@ -78,7 +78,7 @@ fn new_document_is_empty_and_clean() {
     assert_eq!(doc.catalog().get(b"Type"), Some(&name("Catalog")));
     let tree = doc.get(root(&doc)).unwrap().unwrap();
     let ifpdf_model::Body::Object(Object::Dict(node)) = &tree.body else {
-        panic!("корень не словарь");
+        panic!("root is not a dictionary");
     };
     assert_eq!(node.get(b"Type"), Some(&name("Pages")));
     assert_eq!(node.get(b"Count"), Some(&Object::Int(0)));
@@ -91,7 +91,7 @@ fn catalog_and_trailer_edits_before_first_page() {
     let catalog = doc.store().root().unwrap();
     doc.edit(catalog, |put| {
         let Put::Object(Object::Dict(catalog)) = put else {
-            panic!("каталог не словарь");
+            panic!("the catalog is not a dictionary");
         };
         catalog.insert(Name::new("PageLayout"), name("SinglePage"));
         Ok(())
@@ -171,7 +171,7 @@ fn removing_all_pages_of_opened_refused() {
     let before = doc.save(&SaveOptions::default()).unwrap().bytes;
     let result = doc.edit(ObjId::new(2, 0), |put| {
         let Put::Object(Object::Dict(node)) = put else {
-            panic!("корень не словарь");
+            panic!("root is not a dictionary");
         };
         node.insert(Name::new("Kids"), Object::Array(Vec::new()));
         node.insert(Name::new("Count"), Object::Int(0));
@@ -201,7 +201,7 @@ fn instances_differ() {
             assert_ne!(a, b);
         }
     }
-    // Правка не меняет номер.
+    // An edit does not change the number.
     let before = third.instance();
     add_page(&mut third);
     assert_eq!(third.instance(), before);

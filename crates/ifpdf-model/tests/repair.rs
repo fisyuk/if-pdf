@@ -1,5 +1,5 @@
-//! S1-61 П2: модель и полная запись починенного входа (бриф П2, проверки (а) и (б)).
-//! Случаи — `ifpdf_cos::testing::broken::cases`: `all()` и `save_p2()`.
+//! S1-61 P2: the model and the full write of a repaired input (brief P2, checks (a) and (b)). The
+//! cases are `ifpdf_cos::testing::broken::cases`: `all()` and `save_p2()`.
 use std::collections::BTreeSet;
 
 use ifpdf_cos::testing::broken::{cases, ink, inks};
@@ -10,7 +10,7 @@ use ifpdf_model::{
     SaveOptions, Saved,
 };
 
-/// Отказ модели по дереву страниц при любом наборе (Р9): дерево не чинится.
+/// A model refusal by the page tree under any set (R9): the tree is not repaired.
 const M: &[&str] = &[
     "kids_cycle",
     "catalog_no_pages",
@@ -24,12 +24,12 @@ const M: &[&str] = &[
     "kids_missing_ref",
 ];
 
-/// Отказ модели по дереву только при `off()`: файл открывается, а каталог — страница
-/// (`root_not_catalog`) или лист дерева нечитаем без `xref_zero` (`dupok_zero3`, Р9:
-/// элемент `/Kids` на нечитаемый объект). Строка в `measurements.md`, «Посадка 2».
+/// A model refusal by the tree only under `off()`: the file opens, while the catalog is a page
+/// (`root_not_catalog`) or a tree leaf is unreadable without `xref_zero` (`dupok_zero3`, R9: a
+/// `/Kids` item to an unreadable object). A row in `measurements.md`, 'Part 2'.
 const M_OFF: &[&str] = &["root_not_catalog", "dupok_zero3"];
 
-/// Коды видов починки тела (Р5).
+/// The kind codes of a body repair (R5).
 const BODY: [RepairKind; 5] = [
     RepairKind::Length,
     RepairKind::Truncated,
@@ -54,8 +54,8 @@ fn doc(data: &[u8], repair: Repair) -> Result<Document, Error> {
     Document::open_with(bytes(data), &Limits::default(), repair)
 }
 
-/// Краски распакованного `/Contents` каждой страницы через `Page`. Ошибка чтения —
-/// «ошибка»; ссылка на отсутствующий объект — «нет объекта» (модель её отвергает).
+/// The colourants of the decompressed `/Contents` of each page through `Page`. A read error —
+/// 'oshibka'; a reference to a missing object — 'no object' (the model rejects it).
 fn model_inks(doc: &Document) -> Vec<String> {
     (1..=doc.page_count())
         .map(|number| {
@@ -95,7 +95,7 @@ fn model_inks(doc: &Document) -> Vec<String> {
         .collect()
 }
 
-/// Краски уровня файла в словаре `model_inks`.
+/// The file-level colourants in the dictionary `model_inks`.
 fn file_inks(file: &File) -> Vec<String> {
     inks(file)
         .into_iter()
@@ -107,8 +107,8 @@ fn file_inks(file: &File) -> Vec<String> {
         .collect()
 }
 
-/// Проверка (а): `Document::open_with` открывает тогда и только тогда, когда открывает
-/// `File::open_with` (кроме М); краски страниц и набор — как у файла.
+/// Check (a): `Document::open_with` opens if and only if `File::open_with` opens (except M); the
+/// page colourants and the set are as for the file.
 #[test]
 fn model_opens_like_file() {
     let sets = [
@@ -122,7 +122,7 @@ fn model_opens_like_file() {
             let (f, d) = (file(&data, repair), doc(&data, repair));
             if M.contains(&name) || (set == "off" && M_OFF.contains(&name)) {
                 if d.is_ok() {
-                    failures.push(format!("{name} {set}: модель открыла случай М"));
+                    failures.push(format!("{name} {set}: the model opened case M"));
                 }
                 continue;
             }
@@ -130,15 +130,15 @@ fn model_opens_like_file() {
                 (Ok(f), Ok(d)) => {
                     let (left, right) = (file_inks(&f), model_inks(&d));
                     if left != right {
-                        failures.push(format!("{name} {set}: файл {left:?}, модель {right:?}"));
+                        failures.push(format!("{name} {set}: file {left:?}, model {right:?}"));
                     }
                     if d.repair() != f.repair() || d.repaired() != f.repaired() {
-                        failures.push(format!("{name} {set}: набор или repaired"));
+                        failures.push(format!("{name} {set}: set or repaired"));
                     }
                 }
                 (Err(_), Err(_)) => {}
                 (f, d) => failures.push(format!(
-                    "{name} {set}: файл {:?}, модель {:?}",
+                    "{name} {set}: file {:?}, model {:?}",
                     f.err().map(|e| e.message),
                     d.err().map(|e| e.message)
                 )),
@@ -164,7 +164,8 @@ fn refused(result: &Result<Saved, Error>, text: &str) -> bool {
 const REPAIRED: &str = "save.repaired";
 const DEFECTIVE: &str = "reference to object";
 
-/// Номера с починкой тела во входе: предупреждения открытия и чтения номера.
+/// The numbers with a body repair in the input: the open warnings and the read warnings of the
+/// number.
 fn body_fixed(file: &File) -> BTreeSet<u32> {
     let codes: Vec<&str> = BODY.iter().map(|kind| kind.code()).collect();
     let mut warnings = file.warnings().to_vec();
@@ -175,8 +176,9 @@ fn body_fixed(file: &File) -> BTreeSet<u32> {
             warnings.extend(parsed.warnings.iter().cloned());
         }
     }
-    // Только предупреждения живого тела: смещение в границах тела записи (замкнутый
-    // отрезок); мёртвое тело того же номера номер не метит (ревью диффа П2, п. 1).
+    // Only the warnings of a body in use: the offset within the bounds of the entry's body (a
+    // closed segment); a body not in use of the same number does not mark the number (diff review
+    // of P2, item 1).
     let in_live = |num: u32, at: Option<usize>| match (file.index().entries.get(&num), at) {
         (Some(Entry::Direct { span, .. }), Some(at)) => span.start <= at && at <= span.end,
         _ => true,
@@ -190,25 +192,30 @@ fn body_fixed(file: &File) -> BTreeSet<u32> {
         .collect()
 }
 
-/// Выход открывают `File::open` и `Document::open`: те же страницы и краски, что у входа
-/// при наборе; байты номеров без починки тела — исходные.
+/// The output is opened by `File::open` and `Document::open`: the same pages and colourants as the
+/// input for the set; the bytes of numbers without a body repair are the original.
 fn check_output(name: &str, input: &File, before: &[String], saved: &Saved) -> Vec<String> {
     let mut failures = Vec::new();
     let out = match File::open(saved.bytes.clone(), &Limits::default()) {
         Ok(out) => out,
-        Err(error) => return vec![format!("{name}: выход не открывается: {error}")],
+        Err(error) => return vec![format!("{name}: the output does not open: {error}")],
     };
     match Document::open(saved.bytes.clone(), &Limits::default()) {
         Ok(out_doc) => {
             let after = model_inks(&out_doc);
             if after != before {
-                failures.push(format!("{name}: краски входа {before:?}, выхода {after:?}"));
+                failures.push(format!(
+                    "{name}: colourants of the input {before:?}, of the output {after:?}"
+                ));
             }
         }
-        Err(error) => failures.push(format!("{name}: модель выхода: {error}")),
+        Err(error) => failures.push(format!("{name}: model of the output: {error}")),
     }
     if file_inks(&out) != before {
-        failures.push(format!("{name}: краски файла выхода {:?}", file_inks(&out)));
+        failures.push(format!(
+            "{name}: colourants of the output file {:?}",
+            file_inks(&out)
+        ));
     }
     let fixed = body_fixed(input);
     let classic = saved.summary.layout == Layout::Classic;
@@ -240,13 +247,15 @@ fn check_output(name: &str, input: &File, before: &[String], saved: &Saved) -> V
             input.raw_value(id).ok().flatten() == out.raw_value(id).ok().flatten()
         };
         if !same {
-            failures.push(format!("{name}: байты объекта {num} в выходе не исходные"));
+            failures.push(format!(
+                "{name}: bytes of object {num} in the output are not the original"
+            ));
         }
     }
     failures
 }
 
-/// Отказы записи при наборе (бриф П2, (б)); `None` — запись удаётся.
+/// Write refusals for a set (brief P2, (b)); `None` — the write succeeds.
 fn expected_refusal(name: &str, repair: Repair, strip: bool) -> Option<&'static str> {
     match name {
         "unterm_then_dup6_shift" if !strip => Some(REPAIRED),
@@ -258,8 +267,8 @@ fn expected_refusal(name: &str, repair: Repair, strip: bool) -> Option<&'static 
     }
 }
 
-/// Проверка (б): запись каждого случая, который модель открывает при `gs()` и при `gs()`
-/// без «Выбор», в `Auto` и `Compact`, без чистки и с ней.
+/// Check (b): the write of every case that the model opens under `gs()` and under `gs()` without
+/// 'Choice', in `Auto` and `Compact`, without cleaning and with it.
 #[test]
 fn repaired_documents_save() {
     let mut failures = Vec::new();
@@ -276,7 +285,7 @@ fn repaired_documents_save() {
                     match (expected_refusal(name, repair, strip), &result) {
                         (Some(text), _) if refused(&result, text) => {}
                         (Some(text), _) => failures.push(format!(
-                            "{label}: ждали отказ «{text}», итог {:?}",
+                            "{label}: expected the refusal '{text}', result {:?}",
                             result.as_ref().err().map(|e| &e.message)
                         )),
                         (None, Ok(saved)) => {
@@ -297,13 +306,13 @@ fn case(name: &str) -> Vec<u8> {
         .into_iter()
         .find(|(case, _)| *case == name)
         .map(|(_, data)| data)
-        .unwrap_or_else(|| panic!("нет случая {name}"))
+        .unwrap_or_else(|| panic!("no case {name}"))
 }
 
 fn saved_file(name: &str, repair: Repair, layout: Layout, strip: bool) -> File {
-    let document = doc(&case(name), repair).expect("открытие");
-    let saved = save(&document, layout, strip).expect("запись");
-    File::open(saved.bytes, &Limits::default()).expect("выход")
+    let document = doc(&case(name), repair).expect("open");
+    let saved = save(&document, layout, strip).expect("write");
+    File::open(saved.bytes, &Limits::default()).expect("output")
 }
 
 fn generation(file: &File, num: u32) -> Option<u16> {
@@ -313,7 +322,8 @@ fn generation(file: &File, num: u32) -> Option<u16> {
     }
 }
 
-/// Т10: поколение выхода — поколение ссылок до чистки; без ссылок — записи.
+/// T10: the output generation is the generation of the references before cleaning; without
+/// references — the entries'.
 #[test]
 fn generation_of_output() {
     for name in ["gen_mismatch", "gen_entry1_body0"] {
@@ -329,24 +339,27 @@ fn generation_of_output() {
     assert_eq!(generation(&out, 6), Some(0));
 }
 
-/// Словарь линеаризации с починкой тела выбрасывается так же, как без неё (бриф П2, п. 3:
-/// линеаризация — как до П2; ревью диффа П2, п. 2).
+/// A linearization parameter dictionary with a body repair is dropped the same way as without it
+/// (brief P2, item 3: linearization as before P2; diff review of P2, item 2).
 #[test]
 fn repaired_linearization_dropped() {
     let dropped = |name: &str| {
-        let document = doc(&case(name), Repair::gs()).expect("открытие");
+        let document = doc(&case(name), Repair::gs()).expect("open");
         save(&document, Layout::Auto, false)
-            .expect("запись")
+            .expect("write")
             .summary
             .dropped
             .linearization
     };
     let clean = dropped("lin_endobj");
-    assert!(!clean.is_empty(), "lin_endobj: словарь не выброшен");
+    assert!(
+        !clean.is_empty(),
+        "lin_endobj: the dictionary was not dropped"
+    );
     assert_eq!(dropped("lin_noendobj"), clean);
 }
 
-/// Т11: у потока без `length`/`truncated` словарь — байтами входа.
+/// T11: for a stream without `length`/`truncated` the dictionary is the input bytes.
 #[test]
 fn stream_dict_bytes_kept() {
     for (name, num) in [
@@ -355,7 +368,7 @@ fn stream_dict_bytes_kept() {
         ("no_endobj_stream", 5),
         ("gen_mismatch", 6),
     ] {
-        let input = file(&case(name), Repair::gs()).expect("вход");
+        let input = file(&case(name), Repair::gs()).expect("input");
         let out = saved_file(name, Repair::gs(), Layout::Auto, false);
         let id = ObjId::new(num, 0);
         let entry_id = match input.index().entries.get(&num) {
@@ -363,21 +376,21 @@ fn stream_dict_bytes_kept() {
             _ => id,
         };
         assert_eq!(
-            input.raw_value(entry_id).expect("вход").as_deref(),
-            out.raw_value(id).expect("выход").as_deref(),
+            input.raw_value(entry_id).expect("input").as_deref(),
+            out.raw_value(id).expect("output").as_deref(),
             "{name}"
         );
     }
 }
 
-/// Р3а: найденное тело пишется, стр. 2 — M; без ссылок не пишется.
+/// R3a: a found body is written, p. 2 — M; without references it is not written.
 #[test]
 fn zero_offset_bodies() {
     for name in ["xref_zero_off", "dupok_zero5", "dupok_zero3", "zero_lenbad"] {
-        let document = doc(&case(name), Repair::gs()).expect("открытие");
+        let document = doc(&case(name), Repair::gs()).expect("open");
         let saved = save(&document, Layout::Auto, false).expect(name);
         assert_eq!(saved.summary.dropped.not_live, 0, "{name}");
-        let out = File::open(saved.bytes, &Limits::default()).expect("выход");
+        let out = File::open(saved.bytes, &Limits::default()).expect("output");
         assert_eq!(inks(&out).get(1).map(String::as_str), Some("M"), "{name}");
     }
     let data = case("xref_zero_unref");
@@ -400,41 +413,41 @@ fn zero_offset_bodies() {
         Some(&b"<< /X 1 >>"[..])
     );
 
-    let mut document = doc(&case("zero_lenref"), Repair::gs()).expect("открытие");
+    let mut document = doc(&case("zero_lenref"), Repair::gs()).expect("open");
     document.free(ObjId::new(9, 0)).expect("free");
-    let saved = save(&document, Layout::Auto, false).expect("запись");
-    let out = File::open(saved.bytes, &Limits::default()).expect("выход");
+    let saved = save(&document, Layout::Auto, false).expect("write");
+    let out = File::open(saved.bytes, &Limits::default()).expect("output");
     let parsed = out.get(ObjId::new(6, 0)).expect("6").expect("6");
     let Body::Stream(stream) = &parsed.body else {
-        panic!("6 — не поток");
+        panic!("6 is not a stream");
     };
     assert!(matches!(stream.dict.get(b"Length"), Some(Object::Int(_))));
 
     let gs = doc(&case("zero_dup6"), Repair::gs()).expect("gs");
     let out = save(&gs, Layout::Auto, false).expect("zero_dup6");
-    let out = File::open(out.bytes, &Limits::default()).expect("выход");
+    let out = File::open(out.bytes, &Limits::default()).expect("output");
     assert_eq!(inks(&out).get(1).map(String::as_str), Some("K"));
     let only = Repair::only([RepairKind::XrefZero]);
     let document = doc(&case("zero_dup6"), only).expect("only");
     assert!(refused(&save(&document, Layout::Auto, false), DEFECTIVE));
 }
 
-/// Нечитаемое тело: отказ `save.repaired`; недостижимое при чистке выбрасывается;
-/// `put` снимает отказ.
+/// An unreadable body: the refusal `save.repaired`; an unreachable one is dropped at cleaning;
+/// `put` lifts the refusal.
 #[test]
 fn unreadable_bodies() {
-    let mut document = doc(&case("unterm_then_dup6_shift"), Repair::gs()).expect("открытие");
+    let mut document = doc(&case("unterm_then_dup6_shift"), Repair::gs()).expect("open");
     assert!(refused(&save(&document, Layout::Auto, false), REPAIRED));
     assert!(save(&document, Layout::Auto, true).is_ok());
     document
         .put(ObjId::new(7, 0), ifpdf_model::Put::Object(Object::Int(1)))
         .expect("put");
     assert!(save(&document, Layout::Auto, false).is_ok());
-    let document = doc(&case("unterm_ref7"), Repair::gs()).expect("открытие");
+    let document = doc(&case("unterm_ref7"), Repair::gs()).expect("open");
     assert!(refused(&save(&document, Layout::Auto, true), REPAIRED));
 }
 
-/// Коды [`Document::repair_warnings`].
+/// The codes of [`Document::repair_warnings`].
 fn repair_codes(doc: &Document) -> Vec<&'static str> {
     doc.repair_warnings()
         .iter()
@@ -442,36 +455,36 @@ fn repair_codes(doc: &Document) -> Vec<&'static str> {
         .collect()
 }
 
-/// Прочитать страницу и её `/Contents`.
+/// Read a page and its `/Contents`.
 fn read_page(doc: &Document, number: usize) {
     let page = doc
         .page(number)
-        .expect("страница есть")
-        .expect("страница читается");
-    page.contents().expect("содержимое читается");
+        .expect("the page exists")
+        .expect("the page is readable");
+    page.contents().expect("the content is readable");
 }
 
-/// S1-61 П4, шаг 1: предупреждения починки — открытия, затем тел со смещением 0,
-/// прочитанных к этому часу; при `off()` — пусто.
+/// S1-61 P4, step 1: the repair warnings — of the open, then of the bodies with offset 0 read by
+/// that point; under `off()` — empty.
 #[test]
 fn repair_warnings_follow_reads() {
-    let len_short = doc(&case("len_short"), Repair::gs()).expect("открытие");
+    let len_short = doc(&case("len_short"), Repair::gs()).expect("open");
     assert_eq!(repair_codes(&len_short), ["pdf.repair_length"]);
 
-    let zero = doc(&case("xref_zero_off"), Repair::gs()).expect("открытие");
+    let zero = doc(&case("xref_zero_off"), Repair::gs()).expect("open");
     assert!(
         !repair_codes(&zero).contains(&"pdf.repair_xref_zero"),
-        "до чтения стр. 2: {:?}",
+        "before reading page 2: {:?}",
         repair_codes(&zero)
     );
     read_page(&zero, 2);
     assert!(
         repair_codes(&zero).contains(&"pdf.repair_xref_zero"),
-        "после чтения стр. 2: {:?}",
+        "after reading page 2: {:?}",
         repair_codes(&zero)
     );
 
-    let lenbad = doc(&case("zero_lenbad"), Repair::gs()).expect("открытие");
+    let lenbad = doc(&case("zero_lenbad"), Repair::gs()).expect("open");
     read_page(&lenbad, 2);
     assert_eq!(
         repair_codes(&lenbad),

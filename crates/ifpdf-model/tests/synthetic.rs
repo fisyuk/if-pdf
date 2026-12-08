@@ -1,4 +1,4 @@
-//! A3: каждая строка таблиц брифа — файл набора и ожидание столбца «Модель».
+//! A3: each row of the brief tables — a set file and the expectation of the 'Model' column.
 mod common;
 
 use common::cases::cases;
@@ -10,7 +10,7 @@ fn every_row_matches_the_model_column() {
     let all = cases();
     let mut names = std::collections::BTreeSet::new();
     for case in &all {
-        assert!(names.insert(case.name), "имя {} повторяется", case.name);
+        assert!(names.insert(case.name), "name {} is repeated", case.name);
         let (outcome, document) = run(&case.bytes);
         if let Err(problem) = verify(&outcome, &case.expect) {
             failures.push(format!("{} ({}): {problem}", case.name, case.table));
@@ -24,7 +24,7 @@ fn every_row_matches_the_model_column() {
     }
     assert!(
         failures.is_empty(),
-        "{} из {}:\n{}",
+        "{} of {}:\n{}",
         failures.len(),
         all.len(),
         failures.join("\n")

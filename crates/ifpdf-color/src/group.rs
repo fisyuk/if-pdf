@@ -37,12 +37,12 @@ pub fn gray_in_cmyk(g: f32, intent: Intent) -> [u16; 4] {
     [0, 0, 0, gray_k(g, intent)]
 }
 
-/// 8 бит → вход 16-битной связи: ×257 (форматы lcms).
+/// 8 bits → the input of a 16-bit link: ×257 (lcms formats).
 pub(crate) fn widen(v: u8) -> u16 {
     u16::from(v) * 257
 }
 
-/// Выход 16-битной связи → 8 бит: ⌊(o·65281 + 2²³) / 2²⁴⌋ (форматы lcms).
+/// The output of a 16-bit link → 8 bits: ⌊(o·65281 + 2²³) / 2²⁴⌋ (lcms formats).
 pub(crate) fn narrow(o: u16) -> u8 {
     ((u32::from(o) * 65281 + (1 << 23)) >> 24) as u8
 }

@@ -1,15 +1,15 @@
-//! `PageEdit::add_resources` (бриф S1-57, постановление по Д3 ревью диффа П2): пакет
-//! ресурсов страницы одной правкой даёт те же имена и те же байты записи, что
-//! `add_resource` на каждый элемент по порядку, — на ресурсах унаследованных и своих, с
-//! косвенной категорией, `avoid`, подсказками имён, повторами и прямыми значениями.
-//! Впечатывание аннотаций (`annots.rs`) пишет новые ресурсы страницы этим пакетом.
+//! `PageEdit::add_resources` (brief S1-57, the ruling on D3 of the diff review of P2): a batch of
+//! page resources in one edit gives the same names and the same write bytes as `add_resource` for
+//! each element in order, on inherited and own resources, with an indirect category, `avoid`, name
+//! hints, repeats and direct values. The flattening of annotations (`annots.rs`) writes the new
+//! page resources with this batch.
 use std::collections::BTreeSet;
 
 use ifpdf_model::{
     Bytes, Category, Dict, Document, Error, Layout, Limits, Name, ObjId, Object, SaveOptions,
 };
 
-/// PDF 1.7 из тел объектов 1…n по порядку (номер = место + 1).
+/// A PDF 1.7 from the bodies of objects 1…n in order (the number = the place + 1).
 fn file(bodies: &[&str]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::with_capacity(bodies.len());
@@ -29,10 +29,10 @@ fn file(bodies: &[&str]) -> Vec<u8> {
     out
 }
 
-/// Страница 1 (объект 3) наследует `/Resources` 5 от дерева: `/XObject` с `pdfe3` → 9,
-/// `Im1` → 10, `X` (в `avoid`) → 11, `pdfe007` → 12; `/Font` `F1` → 13; нет
-/// `/ExtGState` и `/Properties`. Страница 2 (объект 4) — свои `/Resources`: `/XObject`
-/// косвенный 6 (`pdfe2` → 9, `A` → 10), `/Properties` прямой (`MC0` — прямой словарь).
+/// Page 1 (object 3) inherits `/Resources` 5 from the tree: `/XObject` with `pdfe3` → 9, `Im1` →
+/// 10, `X` (in `avoid`) → 11, `pdfe007` → 12; `/Font` `F1` → 13; no `/ExtGState` and `/Properties`.
+/// Page 2 (object 4) has its own `/Resources`: `/XObject` indirect 6 (`pdfe2` → 9, `A` → 10),
+/// `/Properties` direct (`MC0` is a direct dictionary).
 fn input() -> Vec<u8> {
     let mut bodies = vec![
         "<< /Type /Catalog /Pages 2 0 R >>",
@@ -47,7 +47,7 @@ fn input() -> Vec<u8> {
         "<< /Type /OCG /Name (b) >>",
         "<< /Type /OCG /Name (c) >>",
     ];
-    // 9…30 — словари-заглушки значений.
+    // 9…30 are stub dictionaries of the values.
     bodies.extend(std::iter::repeat_n("<< /Type /XObject >>", 22));
     file(&bodies)
 }
@@ -64,7 +64,7 @@ fn avoid() -> BTreeSet<Name> {
     [name("X"), name("pdfe9"), name("Q")].into_iter().collect()
 }
 
-/// Прямой словарь `/OC` (не ссылка: равное ищется перебором).
+/// A direct `/OC` dictionary (not a reference: an equal one is found by enumeration).
 fn layer(text: &str) -> Object {
     let mut dict = Dict::default();
     dict.insert(name("Type"), Object::Name(name("OCG")));
@@ -74,10 +74,10 @@ fn layer(text: &str) -> Object {
 
 type Item = (Category, Object, Option<Name>);
 
-/// Пакет страницы: найденное равное, равное под именем из `avoid`, повторы новых
-/// значений (ссылка и прямой словарь), подсказки свободная, занятая, из `avoid`, `pdfeN`
-/// выше наибольшего, длиннее 127 байт и ровно 127 байт; новая категория раньше другой
-/// новой с меньшим порядком в перечне (`Properties` до `ExtGState`).
+/// A page batch: a found equal one, an equal one under a name from `avoid`, repeats of new values
+/// (a reference and a direct dictionary), the hints free, taken, from `avoid`, `pdfeN` above the
+/// largest, longer than 127 bytes and exactly 127 bytes; a new category earlier than another new
+/// one with a lower order in the list (`Properties` before `ExtGState`).
 fn items() -> Vec<Item> {
     vec![
         (Category::XObject, reference(9), None),
@@ -114,7 +114,7 @@ fn items() -> Vec<Item> {
 }
 
 fn open() -> Document {
-    Document::open(Bytes::from(input()), &Limits::default()).expect("вход открывается")
+    Document::open(Bytes::from(input()), &Limits::default()).expect("the input opens")
 }
 
 fn classic() -> SaveOptions {
@@ -125,7 +125,7 @@ fn classic() -> SaveOptions {
     }
 }
 
-/// Имена и байты записи: пакетом или по одной.
+/// The names and the write bytes: by batch or one at a time.
 fn run(batch: bool, items: &dyn Fn() -> Vec<Item>) -> (Result<Vec<Vec<Name>>, Error>, Vec<u8>) {
     let mut doc = open();
     let avoid = avoid();
@@ -145,7 +145,7 @@ fn run(batch: bool, items: &dyn Fn() -> Vec<Item>) -> (Result<Vec<Vec<Name>>, Er
         }
         Ok(all)
     });
-    let bytes = doc.save(&classic()).expect("запись").bytes.to_vec();
+    let bytes = doc.save(&classic()).expect("writing").bytes.to_vec();
     (names, bytes)
 }
 
@@ -153,13 +153,16 @@ fn run(batch: bool, items: &dyn Fn() -> Vec<Item>) -> (Result<Vec<Vec<Name>>, Er
 fn batch_equals_one_by_one() {
     let (batch, batch_bytes) = run(true, &items);
     let (single, single_bytes) = run(false, &items);
-    let batch = batch.expect("пакет");
-    assert_eq!(batch, single.expect("по одной"));
-    assert_eq!(batch_bytes, single_bytes, "байты записи пакетом и по одной");
-    // Случай не пустой: правка есть, повторы получили одно имя.
+    let batch = batch.expect("batch");
+    assert_eq!(batch, single.expect("one by one"));
+    assert_eq!(
+        batch_bytes, single_bytes,
+        "the bytes of writing as a batch and one by one"
+    );
+    // The case is not empty: there is an edit, the repeats got one name.
     let untouched = open()
         .save(&classic())
-        .expect("запись входа")
+        .expect("writing the input")
         .bytes
         .to_vec();
     assert_ne!(batch_bytes, untouched);
@@ -171,13 +174,13 @@ fn batch_equals_one_by_one() {
     }
 }
 
-/// Подсказка пустая или с байтом 0 в середине пакета: та же ошибка, что по одной, и
-/// документ прежний (пакет проверяет подсказки до чтения страницы).
+/// A hint that is empty or has a byte 0 in the middle of a batch: the same error as one at a time,
+/// and the document unchanged (the batch checks the hints before reading the page).
 #[test]
 fn bad_hint_same_error_document_unchanged() {
     let untouched = open()
         .save(&classic())
-        .expect("запись входа")
+        .expect("writing the input")
         .bytes
         .to_vec();
     for bad in [name(""), Name::new(b"a\0b".to_vec())] {
@@ -188,7 +191,7 @@ fn bad_hint_same_error_document_unchanged() {
         };
         let (batch, batch_bytes) = run(true, &list);
         let (single, single_bytes) = run(false, &list);
-        let (batch, single) = (batch.expect_err("пакет"), single.expect_err("по одной"));
+        let (batch, single) = (batch.expect_err("batch"), single.expect_err("one by one"));
         assert_eq!((batch.kind, &batch.message), (single.kind, &single.message));
         assert_eq!(batch_bytes, untouched);
         assert_eq!(single_bytes, untouched);

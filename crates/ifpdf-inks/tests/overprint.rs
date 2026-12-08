@@ -1,8 +1,9 @@
-//! Наложение без `/OPM 1` (решения координатора по ревью диффа посадки 2, п. 10; ответ Ильи
-//! (Б), `docs/DECISIONS.md` 2026-12-02): закраска вектором плашки X под `op`/`OP` при
-//! `/OPM` ≠ 1 — запись X в DeviceN из процессных, не равных нулю тождественно (ISO 32000-1
-//! §8.6.7: DeviceN под наложением не трогает краски вне своих имён). Отношение — пластина
-//! Magenta (фон) выхода равна пластине Magenta входа на устройстве с X: наложение сохранено.
+//! Overprint without `/OPM 1` (decisions of the coordinator on the diff review of part 2, item 10;
+//! Ilya's answer (B), `docs/DECISIONS.md` 2026-12-02): painting with a vector of the spot ink X
+//! under `op`/`OP` at `/OPM` ≠ 1 — the record of X in a DeviceN of the process inks that are not
+//! identically zero (ISO 32000-1 §8.6.7: a DeviceN under overprint does not touch inks outside its
+//! names). The relation — the Magenta (background) plate of the output equals the Magenta plate of
+//! the input on a device with X: the overprint is kept.
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
 mod support;
@@ -29,7 +30,7 @@ fn convert() -> Ticket {
     }
 }
 
-/// Страница 100 × 100 с фоном Magenta; `/ColorSpace` — объект 20 (`/X`).
+/// A 100 × 100 page with a Magenta background; `/ColorSpace` — object 20 (`/X`).
 fn doc(body: &str, resources: &str, extra: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let page = Page::new(
         format!("{BACK}{body}").as_bytes(),
@@ -48,24 +49,24 @@ fn plate<'p>(plates: &'p [Vec<(String, Vec<u8>)>], name: &str) -> &'p [u8] {
         .iter()
         .find(|(n, _)| n == name)
         .map(|(_, p)| p.as_slice())
-        .expect("пластина")
+        .expect("plate")
 }
 
-/// Отсчёт пластины в точке (x, y) от левого нижнего угла.
+/// A plate sample at the point (x, y) from the lower left corner.
 fn at(plates: &[Vec<(String, Vec<u8>)>], name: &str, x: usize, y: usize) -> u8 {
     plate(plates, name)[(99 - y) * 100 + x]
 }
 
-/// Значение `/X` словаря объекта `number` выхода.
+/// The value of `/X` of the dictionary of object `number` of the output.
 fn entry(bytes: &[u8], number: u32) -> Object {
     match object(bytes, number) {
         Object::Dict(dict) => deref(bytes, dict.get(b"X")).expect("/X"),
-        other => panic!("не словарь: {other:?}"),
+        other => panic!("not a dictionary: {other:?}"),
     }
 }
 
-/// Значение выхода со ссылкой разыменованной (переведённое пространство — один объект,
-/// повторное ревью диффа посадки 2, В-Ж2).
+/// The output value with the reference dereferenced (the converted space is one object, re-review
+/// of the diff of part 2, V-Zh2).
 fn deref(bytes: &[u8], value: Option<&Object>) -> Option<Object> {
     match value {
         Some(Object::Ref(id)) => Some(object(bytes, id.num)),
@@ -90,8 +91,8 @@ fn is_process_devicen(space: &Object, names: &[&str]) -> bool {
     matches!(items.first(), Some(Object::Name(n)) if n.as_bytes() == b"DeviceN") && got == names
 }
 
-/// Проба ra11 ревьюера А: квадрат X и изображение X под `OP` без `/OPM` — Magenta фона под
-/// обоими сохраняется (255), запись X — DeviceN [Cyan Yellow Black].
+/// Reviewer A's probe ra11: a square X and an image X under `OP` without `/OPM` — the Magenta of
+/// the background under both is kept (255), the record of X — DeviceN [Cyan Yellow Black].
 #[test]
 fn ra11_vector_and_image_keep_overprint() {
     let image = stream(
@@ -115,11 +116,12 @@ fn ra11_vector_and_image_keep_overprint() {
         &entry(&edited.bytes, 20),
         &["Cyan", "Yellow", "Black"]
     ));
-    // Изображение — Indexed с таблицей всех тонов: тон 0 — возможный нуль следа (М1).
+    // The image is an Indexed with a table of all tints: tint 0 — a possible zero of the trace
+    // (M1).
     assert_eq!(only_images(&edited), Some(1));
 }
 
-/// Число изображений в `inks.convert_overprint_zero`, если в счёте только они.
+/// The number of images in `inks.convert_overprint_zero`, if only they are in the count.
 fn only_images(edited: &Edited) -> Option<usize> {
     let text = &edited
         .applied
@@ -136,14 +138,14 @@ fn only_images(edited: &Edited) -> Option<usize> {
         .flatten()
 }
 
-/// Тот же вход с `/OPM 1`: единица — в классе `/OPM 1` переписи (проход наложения идёт и
-/// при `/OPM 1`: нуль следа, ревью диффа посадки 2, ч. 6), нулей следа нет — запись
-/// `/DeviceCMYK`, операнды — четыре числа (выход как до правки п. 10).
+/// The same input with `/OPM 1`: the one is in the `/OPM 1` class of the census (the overprint pass
+/// goes also at `/OPM 1`: trace zero, diff review of part 2, item 6), there are no trace zeros —
+/// the record `/DeviceCMYK`, the operands — four numbers (the output as before the fix of item 10).
 #[test]
 fn opm1_device_cmyk_as_before() {
     let input = doc("/OP gs /X cs 1 scn 10 10 30 30 re f", OPM1, &[]);
     let planned = ifpdf_inks::plan(&open(&input), &convert()).unwrap();
-    let census = planned.overprint_census().expect("перепись");
+    let census = planned.overprint_census().expect("census");
     assert_eq!((census.opm1, census.other, census.mixed), (1, 0, 0));
     let edited = edit(&input, &convert()).unwrap();
     assert_eq!(
@@ -151,13 +153,14 @@ fn opm1_device_cmyk_as_before() {
         Object::Name(ifpdf_model::Name::new("DeviceCMYK"))
     );
     let text = String::from_utf8_lossy(&edited.bytes).into_owned();
-    assert!(text.contains("0.8 0 0.4 0.2 scn"), "операнды CMYK");
+    assert!(text.contains("0.8 0 0.4 0.2 scn"), "CMYK operands");
     let (before, after) = (plates(&input), plates(&edited.bytes));
     assert_eq!(plate(&after, "Magenta"), plate(&before, "Magenta"));
 }
 
-/// Форма со своим `/X`, вызванная под наложением и без: запись формы — DeviceN; Magenta
-/// выхода равна Magenta входа (под наложением — фон, без — выбивание).
+/// A form with its own `/X`, called under overprint and without: the form record — DeviceN; the
+/// Magenta of the output equals the Magenta of the input (under overprint — the background, without
+/// — knockout).
 #[test]
 fn form_under_overprint_and_not() {
     let form = stream(
@@ -180,8 +183,8 @@ fn form_under_overprint_and_not() {
     ));
 }
 
-/// Унаследованный цвет: форма без ресурсов ставит `/X` вызывающего (`Need`) под наложением —
-/// запись страницы DeviceN, операнды формы — три значения.
+/// Inherited colour: a form without resources sets the caller's `/X` (`Need`) under overprint — the
+/// page record is a DeviceN, the form operands — three values.
 #[test]
 fn inherited_name_under_overprint() {
     let form = stream(
@@ -202,10 +205,10 @@ fn inherited_name_under_overprint() {
         &["Cyan", "Yellow", "Black"]
     ));
     let text = String::from_utf8_lossy(&edited.bytes).into_owned();
-    assert!(text.contains("0.4 0.2 0.1 scn"), "операнды DeviceN");
+    assert!(text.contains("0.4 0.2 0.1 scn"), "DeviceN operands");
 }
 
-/// Тон 0 под наложением без `/OPM 1`: компоненты маски дают ноль — предупреждение.
+/// Tint 0 under overprint without `/OPM 1`: the mask components give zero — a warning.
 #[test]
 fn zero_under_overprint_warns() {
     let input = doc("/OP gs /X cs 0 scn 10 10 30 30 re f", OP, &[]);
@@ -216,11 +219,11 @@ fn zero_under_overprint_warns() {
     assert!(!codes(&edited.applied).contains(&"inks.convert_overprint_zero"));
 }
 
-/// Indexed над X под наложением без `/OPM 1` (ревью диффа посадки 2, ч. 7, решение 3;
-/// прежде — отказ): Indexed над DeviceN следа [Cyan Yellow Black], таблица — переведённые
-/// значения в каналах следа (ISO 32000-1 §8.6.6.3). Выход = эталону с такой записью руками
-/// (X 1 → 0,8 0,4 0,2 → CC 66 33); Magenta фона = входу, каналы следа = входу через
-/// запасное — наш рендер и gs.
+/// Indexed over X under overprint without `/OPM 1` (diff review of part 2, item 7, decision 3;
+/// before — refusal): Indexed over the DeviceN of the trace [Cyan Yellow Black], the table — the
+/// converted values in the trace channels (ISO 32000-1 §8.6.6.3). Output = the reference with such
+/// a record by hand (X 1 → 0.8 0.4 0.2 → CC 66 33); the Magenta of the background = the input, the
+/// trace channels = the input through the alternate — our renderer and gs.
 #[test]
 fn indexed_under_overprint_trace() {
     let doc = |space: &str| {
@@ -257,9 +260,9 @@ fn indexed_under_overprint_trace() {
     trace_relation(&input, &edited.bytes, &["Cyan", "Yellow", "Black"]);
 }
 
-/// Шейдинг-сетка (тип 4) с Indexed над X, след которой — все четыре процессные (Indexed
-/// над DeviceCMYK): тот же файл без наложения переводится, под `OP` — отказ
-/// `inks.convert_unsupported` (ограничение ч. 7; строка очереди ч. 8, решение 6).
+/// A type 4 shading mesh with Indexed over X whose trace is all four process inks (Indexed over
+/// DeviceCMYK): the same file without overprint is converted, under `OP` — the refusal
+/// `inks.convert_unsupported` (a restriction of item 7; queue line of item 8, decision 6).
 #[test]
 fn mesh_indexed_cmyk_under_overprint_refused() {
     let x4 = "[/Separation /X /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
@@ -279,15 +282,15 @@ fn mesh_indexed_cmyk_under_overprint_refused() {
         .extra(" /MediaBox [0 0 100 100]");
         Doc::new(vec![page]).obj(30, &mesh).bytes()
     };
-    edit(&input("/Sh sh"), &convert()).expect("без наложения — перевод");
+    edit(&input("/Sh sh"), &convert()).expect("without overprint — conversion");
     assert_eq!(
         refused(&input("/OP gs /Sh sh"), &convert()),
         "inks.convert_unsupported"
     );
 }
 
-/// DeviceN `[/X /Yellow]` (C = 0,8 · X, Y = Yellow) под Indexed `/I`, таблица `lookup`, с
-/// `OP`+`OPM 1` (ревью диффа посадки 2, ч. 6, решение 1).
+/// DeviceN `[/X /Yellow]` (C = 0.8 · X, Y = Yellow) under Indexed `/I`, table `lookup`, with
+/// `OP`+`OPM 1` (diff review of part 2, item 6, decision 1).
 fn indexed_named(body: &str, lookup: &str, extra: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let page = Page::new(
         format!("{BACK}/OP gs /I cs {body} 10 10 30 30 re f").as_bytes(),
@@ -310,11 +313,11 @@ fn indexed_named(body: &str, lookup: &str, extra: &[(u32, Vec<u8>)]) -> Vec<u8> 
     doc.bytes()
 }
 
-/// Indexed над DeviceN с названной процессной под `OP`+`OPM 1` — как при `/OPM` ≠ 1
-/// (повторное ревью диффа посадки 2, решение 2): база — DeviceN следа [Cyan Yellow] при любой
-/// записи (1 — X 0,5, Yellow 1; 0 — Yellow 0) и при таблице-потоке, Indexed над ней пишется
-/// (ч. 7, решение 3). Выход против входа: Magenta фона и Black = входу с X, Cyan и Yellow =
-/// входу через запасное — наш рендер и gs.
+/// Indexed over a DeviceN with a named process ink under `OP`+`OPM 1` — as at `/OPM` ≠ 1 (re-review
+/// of the diff of part 2, decision 2): the base — the DeviceN of the trace [Cyan Yellow] at any
+/// record (1 — X 0.5, Yellow 1; 0 — Yellow 0) and with a stream table, the Indexed over it is
+/// written (item 7, decision 3). Output against input: the Magenta of the background and Black =
+/// the input with X, Cyan and Yellow = the input through the alternate — our renderer and gs.
 #[test]
 fn indexed_opm1_named_zero_by_value() {
     let input = indexed_named("1 sc", "<80008 0ff>", &[]);
@@ -337,8 +340,9 @@ fn indexed_opm1_named_zero_by_value() {
     trace_relation(&input, &edited.bytes, &["Cyan", "Yellow"]);
 }
 
-/// Три случая пояснения `docs/board/q/s143-zero-tint.pdf` (ревью диффа посадки 2, ч. 6,
-/// решение 2, «след плашки»): X → C 1, M 0,5 (C0 = 0); объект X тоном 0 под `OP`+`OPM 1`.
+/// Three cases of the explanation `docs/board/q/s143-zero-tint.pdf` (diff review of part 2, item 6,
+/// decision 2, 'spot ink trace'): X → C 1, M 0.5 (C0 = 0); the object X at tint 0 under `OP`+`OPM
+/// 1`.
 const ZERO_TINT: &str = "/CS0 cs 1 scn 40 60 150 150 re f\n\
     q /GS0 gs /CS0 cs 0 scn 85 105 60 60 re f Q\n\
     0.6 0.4 0.2 0 k 230 60 150 150 re f\n\
@@ -366,29 +370,29 @@ fn zero_tint(body: &str, c1: &str) -> Vec<u8> {
         .bytes()
 }
 
-/// Запись `/CS0` ресурсов страницы выхода.
+/// The record `/CS0` of the resources of the output page.
 fn cs0(bytes: &[u8]) -> Object {
     let Object::Dict(page) = object(bytes, 3) else {
-        panic!("страница");
+        panic!("page");
     };
     let lookup = |dict: &ifpdf_model::Dict, key: &[u8]| match dict.get(key) {
         Some(Object::Dict(inner)) => inner.clone(),
         Some(Object::Ref(id)) => match object(bytes, id.num) {
             Object::Dict(inner) => inner,
-            other => panic!("не словарь: {other:?}"),
+            other => panic!("not a dictionary: {other:?}"),
         },
-        other => panic!("нет словаря: {other:?}"),
+        other => panic!("no dictionary: {other:?}"),
     };
     let spaces = lookup(&lookup(&page, b"Resources"), b"ColorSpace");
     deref(bytes, spaces.get(b"CS0")).expect("/CS0")
 }
 
-/// C, M, Y, K страницы 610 × 270 в точке (x, y) от левого нижнего угла.
+/// C, M, Y, K of the 610 × 270 page at the point (x, y) from the lower left corner.
 fn cmyk(plates: &[Vec<(String, Vec<u8>)>], x: usize, y: usize) -> [u8; 4] {
     ["Cyan", "Magenta", "Yellow", "Black"].map(|name| plate(plates, name)[(269 - y) * 610 + x])
 }
 
-/// Тикет: X, нуль следа под наложением — `mode`.
+/// Ticket: X, trace zero under overprint — `mode`.
 fn convert_mode(mode: OverprintZero) -> Ticket {
     let mut ticket = convert();
     if let Some(convert) = ticket.convert.as_mut() {
@@ -397,10 +401,11 @@ fn convert_mode(mode: OverprintZero) -> Ticket {
     ticket
 }
 
-/// Точки трёх случаев (x, y) и C, M, Y, K выхода руками из функции перевода (C = t,
-/// M = 0,5 · t → 255, 128; заливка 0,6 0,4 0,2 0 → 153 102 51 0): `erase` — окно случая 1
-/// бумага, 2 — заливка без каналов следа (C, M), 3 — то же в окне; `keep` — нуль не красит:
-/// в окне 1 — X 100 %, в 2 — заливка, в окне 3 — X 100 % над заливкой.
+/// Points of the three cases (x, y) and C, M, Y, K of the output by hand from the conversion
+/// function (C = t, M = 0.5 · t → 255, 128; fill 0.6 0.4 0.2 0 → 153 102 51 0): `erase` — the
+/// window of case 1 is paper, 2 — a fill without trace channels (C, M), 3 — the same in the window;
+/// `keep` — zero does not paint: in window 1 — X 100 %, in 2 — the fill, in window 3 — X 100 % over
+/// the fill.
 fn zero_tint_points(erase: bool) -> Vec<(usize, usize, [u8; 4])> {
     let x = [255, 128, 0, 0];
     let fill = [153, 102, 51, 0];
@@ -416,7 +421,7 @@ fn zero_tint_points(erase: bool) -> Vec<(usize, usize, [u8; 4])> {
     ]
 }
 
-/// Значения пластин в точках — ±1 (M = 0,5 · 255).
+/// Plate values at the points — ±1 (M = 0.5 · 255).
 fn assert_points(
     plates: &[Vec<(String, Vec<u8>)>],
     width: usize,
@@ -427,30 +432,30 @@ fn assert_points(
         let got = ["Cyan", "Magenta", "Yellow", "Black"]
             .map(|name| plate(plates, name)[(height - 1 - y) * width + x]);
         let close = got.iter().zip(want).all(|(a, b)| a.abs_diff(*b) <= 1);
-        assert!(close, "({x}, {y}): {got:?} против {want:?}");
+        assert!(close, "({x}, {y}): {got:?} against {want:?}");
     }
 }
 
-/// Выгрузка для сверки с gs (`method/gs_convert.py`, режим точек): вход, выход и точки
-/// с ожиданием руками (`c_<случай>_points.txt`: x y C M Y K).
+/// Dump for comparison with gs (`method/gs_convert.py`, points mode): the input, the output and the
+/// points with the expectation by hand (`c_<case>_points.txt`: x y C M Y K).
 fn dump_points(name: &str, input: &[u8], output: &[u8], points: &[(usize, usize, [u8; 4])]) {
     let Ok(dir) = std::env::var("S143_DUMP") else {
         return;
     };
     let dir = std::path::Path::new(&dir);
     for (kind, bytes) in [("in", input), ("out", output)] {
-        std::fs::write(dir.join(format!("c_{name}_{kind}.pdf")), bytes).expect("запись");
+        std::fs::write(dir.join(format!("c_{name}_{kind}.pdf")), bytes).expect("entry");
     }
     let lines: Vec<String> = points
         .iter()
         .map(|(x, y, v)| format!("{x} {y} {} {} {} {}", v[0], v[1], v[2], v[3]))
         .collect();
-    std::fs::write(dir.join(format!("c_{name}_points.txt")), lines.join("\n")).expect("запись");
+    std::fs::write(dir.join(format!("c_{name}_points.txt")), lines.join("\n")).expect("entry");
 }
 
-/// Три случая пояснения при значении `mode` (ревью диффа посадки 2, ч. 8, решение 2):
-/// точки руками (наш рендер; gs — выгрузка), запись `/CS0`, предупреждение — три закраски
-/// вектором при любом значении.
+/// Three cases of the explanation at the value of `mode` (diff review of part 2, item 8, decision
+/// 2): points by hand (our renderer; gs — the dump), the `/CS0` record, the warning — three
+/// paintings by a vector at any value.
 fn zero_tint_cases(mode: OverprintZero, name: &str) {
     let input = zero_tint(ZERO_TINT, "1 0.5 0 0");
     let edited = edit(&input, &convert_mode(mode)).unwrap();
@@ -469,7 +474,7 @@ fn zero_tint_cases(mode: OverprintZero, name: &str) {
         .warnings
         .iter()
         .find(|w| w.code == "inks.convert_overprint_zero")
-        .expect("предупреждение");
+        .expect("warning");
     assert!(
         warning
             .text
@@ -479,10 +484,10 @@ fn zero_tint_cases(mode: OverprintZero, name: &str) {
     );
 }
 
-/// Жёлтый фон (процессная вне следа X, в следе Z), под `OP` изображение и осевой шейдинг
-/// `[/X /Z]` (C = x, M = 0,5 · x, Y = z) с пустой Z (x = 1, z = 0): изображение — 10–40,
-/// шейдинг — 60–90 по x, оба 10–40 по y. Во входе пустая Z стирает только свою пластину,
-/// Yellow фона цел.
+/// A yellow background (a process ink outside the trace of X, in the trace of Z), under `OP` an
+/// image and an axial shading `[/X /Z]` (C = x, M = 0.5 · x, Y = z) with an empty Z (x = 1, z = 0):
+/// the image — 10–40, the shading — 60–90 in x, both 10–40 in y. In the input an empty Z erases
+/// only its own plate, the Yellow of the background is intact.
 fn empty_ink_objects() -> Vec<u8> {
     let image = stream(
         "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
@@ -512,9 +517,10 @@ fn empty_ink_objects() -> Vec<u8> {
         .bytes()
 }
 
-/// Изображение и шейдинг с пустой краской над процессным фоном при значении `mode`: точки
-/// руками (C 255, M 128; Yellow — 0 у `erase`, иначе фон 255; вне объектов — фон), наш
-/// рендер; gs — выгрузка. В счёте — изображение 1, шейдинг 1 при любом значении.
+/// An image and a shading with an empty ink over a process background at the value of `mode`:
+/// points by hand (C 255, M 128; Yellow — 0 at `erase`, otherwise the background 255; outside the
+/// objects — the background), our renderer; gs — the dump. In the count — image 1, shading 1 at any
+/// value.
 fn empty_ink_cases(mode: OverprintZero, name: &str) {
     let input = empty_ink_objects();
     let mut ticket = convert_xz();
@@ -535,7 +541,7 @@ fn empty_ink_cases(mode: OverprintZero, name: &str) {
         .warnings
         .iter()
         .find(|w| w.code == "inks.convert_overprint_zero")
-        .expect("предупреждение");
+        .expect("warning");
     assert!(
         warning
             .text
@@ -545,33 +551,34 @@ fn empty_ink_cases(mode: OverprintZero, name: &str) {
     );
 }
 
-/// `keep` — (А): нуль следа ничего не красит ни у вектора, ни у изображения и шейдинга.
+/// `keep` — (A): the trace zero paints nothing, neither for a vector nor for an image and a
+/// shading.
 #[test]
 fn overprint_zero_keep() {
     zero_tint_cases(OverprintZero::Keep, "zero_keep");
     empty_ink_cases(OverprintZero::Keep, "empty_keep");
 }
 
-/// `erase` — (Б): нуль следа стирает канал у всех.
+/// `erase` — (B): the trace zero erases the channel for all.
 #[test]
 fn overprint_zero_erase() {
     zero_tint_cases(OverprintZero::Erase, "zero_erase");
     empty_ink_cases(OverprintZero::Erase, "empty_erase");
 }
 
-/// `erase_vector` — (В): вектор — как `erase`, изображение и шейдинг — как `keep`.
+/// `erase_vector` — (V): a vector — as `erase`, an image and a shading — as `keep`.
 #[test]
 fn overprint_zero_erase_vector() {
     zero_tint_cases(OverprintZero::EraseVector, "zero_erase_vector");
     empty_ink_cases(OverprintZero::EraseVector, "empty_erase_vector");
 }
 
-/// Жёлтый фон; под `OP`+`OPM 1` (`opm1`, иначе `OP` без `/OPM`): вектор `/X` тоном `x`
-/// (10–20), изображение `[/X /Z]`
-/// отсчётом (`ix`, `iz`), осевой шейдинг `[/X /Z]` f ≡ (`sx`, `sz`), неокрашенный узор над X
-/// (своя функция оттенка — своя единица) тоном `px`. X → C = x, M = 0,5 · x; Z → Y = z.
-/// `xz` — есть ли пространство `[/X /Z]` (без него след X — C, M; с ним след по краске X —
-/// C, M, Y: X тоном 1 даёт нуль следа в Y).
+/// A yellow background; under `OP`+`OPM 1` (`opm1`, otherwise `OP` without `/OPM`): a vector `/X`
+/// at tint `x` (10–20), an image `[/X /Z]` with the sample (`ix`, `iz`), an axial shading `[/X /Z]`
+/// f ≡ (`sx`, `sz`), an uncoloured pattern over X (its own tint transform — its own unit) at tint
+/// `px`. X → C = x, M = 0.5 · x; Z → Y = z. `xz` — whether the space `[/X /Z]` exists (without it
+/// the trace of X — C, M; with it the trace by the ink of X — C, M, Y: X at tint 1 gives a trace
+/// zero in Y).
 fn kinds(x: &str, image: [u8; 2], shading: [&str; 2], px: &str, xz: bool, opm1: bool) -> Vec<u8> {
     let cell = stream(
         "/Type /Pattern /PatternType 1 /PaintType 2 /TilingType 1 /BBox [0 0 10 10] \
@@ -630,7 +637,7 @@ fn kinds(x: &str, image: [u8; 2], shading: [&str; 2], px: &str, xz: bool, opm1: 
         .bytes()
 }
 
-/// Тикет X и Z с нулём следа `mode`.
+/// Ticket of X and Z with the trace zero `mode`.
 fn convert_xz_mode(mode: OverprintZero) -> Ticket {
     let mut ticket = convert_xz();
     if let Some(convert) = ticket.convert.as_mut() {
@@ -645,16 +652,17 @@ const MODES: [OverprintZero; 3] = [
     OverprintZero::EraseVector,
 ];
 
-/// Предупреждение по родам (ревью диффа посадки 2, ч. 8, решение 2): нуль следа у
-/// вектора, изображения (пустая Z), шейдинга (пустая Z) и узора — по одной закраске при
-/// любом значении, под `OPM 1` и без него. Узор под `OPM 1` — как без него (повторное ревью
-/// диффа посадки 2, решение 2: `/OPM 1` к текущему пространству Pattern не применяется,
-/// ISO 32000-2 §8.6.7): база — DeviceN следа при любом значении. Состав следа здесь не
-/// проверяется (след по краске — `trace_by_ink_*`).
+/// The warning by kinds (diff review of part 2, item 8, decision 2): the trace zero of a vector, an
+/// image (empty Z), a shading (empty Z) and a pattern — one painting each at any value, under `OPM
+/// 1` and without it. A pattern under `OPM 1` — as without it (re-review of the diff of part 2,
+/// decision 2: `/OPM 1` does not apply to the current space Pattern, ISO 32000-2 §8.6.7): the base
+/// — the DeviceN of the trace at any value. The composition of the trace is not checked here (the
+/// trace by ink — `trace_by_ink_*`).
 #[test]
 fn overprint_zero_counts_by_kind() {
     let input = kinds("0", [255, 0], ["1", "0"], "0", true, true);
-    // Без `/OPM 1` вектор и узор — DeviceN следа при любом значении: в счёте по роду.
+    // Without `/OPM 1` a vector and a pattern — the DeviceN of the trace at any value: in the count
+    // by kind.
     let other = kinds("0", [255, 0], ["1", "0"], "0", true, false);
     for mode in MODES {
         let edited = edit(&other, &convert_xz_mode(mode)).unwrap();
@@ -677,7 +685,7 @@ fn overprint_zero_counts_by_kind() {
             .warnings
             .iter()
             .find(|w| w.code == "inks.convert_overprint_zero")
-            .expect("предупреждение");
+            .expect("warning");
         assert!(
             warning
                 .text
@@ -686,18 +694,18 @@ fn overprint_zero_counts_by_kind() {
             warning.text
         );
         let Object::Dict(page) = object(&edited.bytes, 3) else {
-            panic!("страница");
+            panic!("page");
         };
         let Some(Object::Dict(resources)) = page.get(b"Resources") else {
-            panic!("ресурсы");
+            panic!("resources");
         };
         let Some(Object::Dict(spaces)) = resources.get(b"ColorSpace") else {
-            panic!("пространства");
+            panic!("spaces");
         };
         let Some(Object::Array(items)) = deref(&edited.bytes, spaces.get(b"P")) else {
             panic!("/P");
         };
-        let base = items.get(1).expect("база");
+        let base = items.get(1).expect("base");
         let devicen = Object::Name(ifpdf_model::Name::new("DeviceN"));
         assert!(
             matches!(base, Object::Array(items) if items.first() == Some(&devicen)),
@@ -706,11 +714,11 @@ fn overprint_zero_counts_by_kind() {
     }
 }
 
-/// Страховка (ч. 8, решение 2): без нулей следа под наложением (только X, след C и M; все
-/// значения не нулевые; под `OPM 1` и без него) выход побайтно один при любом значении,
-/// предупреждения нет. Кроме изображения: Separation-изображение — Indexed с таблицей всех
-/// тонов, запись тона 0 — нуль следа; возможный нулевой отсчёт — в счёте (повторное ревью
-/// диффа посадки 2, М1; точность по отсчётам — строка очереди).
+/// Safeguard (item 8, decision 2): without trace zeros under overprint (only X, trace C and M; all
+/// values nonzero; under `OPM 1` and without it) the output is byte for byte one at any value,
+/// there is no warning. Except the image: a Separation image — an Indexed with a table of all
+/// tints, the record of tint 0 — a trace zero; a possible zero sample — in the count (re-review of
+/// the diff of part 2, M1; precision by samples — a queue line).
 #[test]
 fn overprint_zero_no_zeros_same_bytes() {
     for opm1 in [true, false] {
@@ -727,8 +735,8 @@ fn overprint_zero_no_zeros_same_bytes() {
     }
 }
 
-/// След из всех четырёх (C1 = [0,8 0,1 0,4 0,2]): нуль под `OPM 1` — запись DeviceN всех
-/// четырёх (DeviceCMYK при `/OPM 1` нуль не красит), окно случая 1 — бумага.
+/// A trace of all four (C1 = [0.8 0.1 0.4 0.2]): a zero under `OPM 1` — the record of a DeviceN of
+/// all four (DeviceCMYK does not paint zero at `/OPM 1`), the window of case 1 — paper.
 #[test]
 fn zero_tint_full_trace() {
     let input = zero_tint(ZERO_TINT, "0.8 0.1 0.4 0.2");
@@ -742,9 +750,9 @@ fn zero_tint_full_trace() {
     ));
 }
 
-/// Без нулей следа под `OPM 1` выход прежний побайтно: тот же вход с наложением выключенным
-/// (`/OP false` в отдельном объекте `ExtGState`) даёт те же объекты выхода, кроме этого
-/// (он переносится как во входе); запись — `/DeviceCMYK`.
+/// Without trace zeros under `OPM 1` the output is as before byte for byte: the same input with
+/// overprint switched off (`/OP false` in a separate `ExtGState` object) gives the same output
+/// objects, except this one (it is carried over as in the input); the record — `/DeviceCMYK`.
 #[test]
 fn zero_tint_no_zero_bytes_as_before() {
     let body = "/CS0 cs 1 scn 40 60 150 150 re f\n\
@@ -767,7 +775,7 @@ fn zero_tint_no_zero_bytes_as_before() {
     );
     let (mut ra, mut rb) = (raws(&a.bytes), raws(&b.bytes));
     assert!(ra.remove(&6) != rb.remove(&6));
-    assert!(ra == rb, "объекты выхода, кроме ExtGState, различаются");
+    assert!(ra == rb, "the output objects, except ExtGState, differ");
     assert_eq!(
         cs0(&a.bytes),
         Object::Name(ifpdf_model::Name::new("DeviceCMYK"))
@@ -775,16 +783,17 @@ fn zero_tint_no_zero_bytes_as_before() {
     assert!(!codes(&a.applied).contains(&"inks.convert_overprint_zero"));
 }
 
-/// Сырые байты объекта `number` входа.
+/// Raw bytes of the input object `number`.
 fn object_bytes(bytes: &[u8], number: u32) -> Vec<u8> {
-    raws(bytes).remove(&number).expect("объект")
+    raws(bytes).remove(&number).expect("object")
 }
 
 fn convert_x() -> Ticket {
     convert_mode(OverprintZero::EraseVector)
 }
 
-/// X функцией типа 4 `fn` (`/ColorSpace` — `/X`), фон — Yellow, наложение `OP`+`OPM 1`.
+/// X by a type 4 function `fn` (`/ColorSpace` — `/X`), the background — Yellow, overprint `OP`+`OPM
+/// 1`.
 fn calc_x(body: &str, program: &[u8]) -> Vec<u8> {
     let page = Page::new(
         format!("0 0 1 0 k 0 0 100 100 re f {body}").as_bytes(),
@@ -802,10 +811,10 @@ fn calc_x(body: &str, program: &[u8]) -> Vec<u8> {
         .bytes()
 }
 
-/// След под `OPM 1` — по вычислению (ревью диффа посадки 2, ч. 6, решение 2): у функции
-/// типа 4 разбор вида «неизвестно» по всем каналам, а X → (t, 0,5 t, 0, 0) — Y и K нулевые
-/// тождественно. X тоном 1 под наложением — нулей следа (C, M) нет: запись DeviceCMYK,
-/// жёлтый фон под X сохранён, как во входе с X.
+/// The trace under `OPM 1` — by evaluation (diff review of part 2, item 6, decision 2): for a type
+/// 4 function parsing by form gives 'unknown' for all channels, and X → (t, 0.5 t, 0, 0) — Y and K
+/// are identically zero. X at tint 1 under overprint — there are no trace zeros (C, M): the record
+/// is DeviceCMYK, the yellow background under X is kept, as in the input with X.
 #[test]
 fn opm1_trace_by_evaluation() {
     let input = calc_x(
@@ -819,9 +828,9 @@ fn opm1_trace_by_evaluation() {
     assert!(!codes(&edited.applied).contains(&"inks.convert_overprint_zero"));
 }
 
-/// Канал, не застигнутый пробой (K = 1 только при 0,9700 < t < 0,9705 — уже шага сетки
-/// 1/1024, ревью диффа посадки 2, ч. 7, решение 4), у записи со следом по вычислению:
-/// значение вне следа потерялось бы — отказ, не тихая порча.
+/// A channel not caught by the probe (K = 1 only at 0.9700 < t < 0.9705 — narrower than the grid
+/// step 1/1024, diff review of part 2, item 7, decision 4), for a record with a trace by
+/// evaluation: a value outside the trace would be lost — a refusal, not a silent corruption.
 #[test]
 fn opm1_value_outside_probed_trace_refused() {
     let input = calc_x(
@@ -834,31 +843,31 @@ fn opm1_value_outside_probed_trace_refused() {
     );
 }
 
-/// Выгрузка для сверки с gs (`method/gs_convert.py`, режим следа): вход, выход и каналы
-/// следа (`c_<случай>_trace.txt`).
+/// Dump for comparison with gs (`method/gs_convert.py`, trace mode): the input, the output and the
+/// trace channels (`c_<case>_trace.txt`).
 fn dump_trace(name: &str, input: &[u8], output: &[u8], trace: &[&str]) {
     let Ok(dir) = std::env::var("S143_DUMP") else {
         return;
     };
     let dir = std::path::Path::new(&dir);
     for (kind, bytes) in [("in", input), ("out", output)] {
-        std::fs::write(dir.join(format!("c_{name}_{kind}.pdf")), bytes).expect("запись");
+        std::fs::write(dir.join(format!("c_{name}_{kind}.pdf")), bytes).expect("entry");
     }
-    std::fs::write(dir.join(format!("c_{name}_trace.txt")), trace.join(" ")).expect("запись");
+    std::fs::write(dir.join(format!("c_{name}_trace.txt")), trace.join(" ")).expect("entry");
 }
 
-/// C, M, Y, K страницы 100 × 100 в точке (x, y) от левого нижнего угла.
+/// C, M, Y, K of the 100 × 100 page at the point (x, y) from the lower left corner.
 fn cmyk100(plates: &[Vec<(String, Vec<u8>)>], x: usize, y: usize) -> [u8; 4] {
     ["Cyan", "Magenta", "Yellow", "Black"].map(|name| at(plates, name, x, y))
 }
 
-/// След — по краске (ревью диффа посадки 2, ч. 7, решение 1): X определён двумя
-/// пространствами — `/CS0` (X → Magenta) и `/CS1` (X → Cyan). Нижний квадрат `/CS0` тоном 1,
-/// верхний `/CS1` тоном 0 под `OP`+`OPM 1` на жёлтом фоне. Во входе оба красят пластину X:
-/// верхний стирает нижний, Yellow не трогает. След X — Cyan и Magenta: верхний после
-/// перевода стирает и Magenta нижнего (по своей записи — только Cyan), Yellow — как во входе.
-/// Пространства — прямыми массивами ресурсов и косвенными объектами (ч. 8: косвенные в обзор
-/// следов не попадали).
+/// The trace — by ink (diff review of part 2, item 7, decision 1): X is defined by two spaces —
+/// `/CS0` (X → Magenta) and `/CS1` (X → Cyan). The lower square of `/CS0` at tint 1, the upper of
+/// `/CS1` at tint 0 under `OP`+`OPM 1` on a yellow background. In the input both paint the X plate:
+/// the upper erases the lower, does not touch Yellow. The trace of X — Cyan and Magenta: the upper
+/// after conversion erases also the Magenta of the lower (by its own record — only Cyan), Yellow —
+/// as in the input. The spaces — as direct resource arrays and as indirect objects (item 8:
+/// indirect ones did not get into the trace survey).
 #[test]
 fn trace_by_ink_two_alternates() {
     let fun = |c1: &str| {
@@ -896,18 +905,26 @@ fn trace_by_ink_two_alternates() {
             );
         }
         let (before, after) = (plates(&input), plates(&edited.bytes));
-        assert_eq!(cmyk100(&after, 40, 40), [0, 0, 0, 0], "верхний над нижним");
-        assert_eq!(cmyk100(&after, 70, 70), [0, 0, 255, 0], "верхний над фоном");
-        assert_eq!(cmyk100(&after, 20, 20), [0, 255, 0, 0], "нижний");
+        assert_eq!(
+            cmyk100(&after, 40, 40),
+            [0, 0, 0, 0],
+            "the top over the bottom"
+        );
+        assert_eq!(
+            cmyk100(&after, 70, 70),
+            [0, 0, 255, 0],
+            "the top over the background"
+        );
+        assert_eq!(cmyk100(&after, 20, 20), [0, 255, 0, 0], "the bottom");
         assert_eq!(plate(&after, "Yellow"), plate(&before, "Yellow"));
         let Object::Dict(page) = object(&edited.bytes, 3) else {
-            panic!("страница");
+            panic!("page");
         };
         let Some(Object::Dict(resources)) = page.get(b"Resources") else {
-            panic!("ресурсы");
+            panic!("resources");
         };
         let Some(Object::Dict(spaces)) = resources.get(b"ColorSpace") else {
-            panic!("пространства");
+            panic!("spaces");
         };
         let cs1 = match spaces.get(b"CS1") {
             Some(Object::Ref(id)) => object(&edited.bytes, id.num),
@@ -921,8 +938,9 @@ fn trace_by_ink_two_alternates() {
     }
 }
 
-/// Пластины следа выхода = входу через запасное (объект красит все каналы, нулём тоже),
-/// прочие процессные = входу с X (наложение сохранено) — наш рендер, ±1.
+/// The trace plates of the output = the input through the alternate (the object paints all
+/// channels, with zero too), the other process plates = the input with X (overprint is kept) — our
+/// renderer, ±1.
 fn trace_relation(input: &[u8], output: &[u8], trace: &[&str]) {
     let (out, with_x) = (plates(output), plates(input));
     let alternate = plates_device(input, &["X", "Z"]);
@@ -934,15 +952,16 @@ fn trace_relation(input: &[u8], output: &[u8], trace: &[&str]) {
         };
         let (a, b) = (plate(&out, name), plate(reference, name));
         let worst = a.iter().zip(b).map(|(p, q)| p.abs_diff(*q)).max();
-        // ±1 — округление M = 0,5 · 255 (таблица изображения против вычисления рендера).
+        // ±1 — the rounding of M = 0.5 · 255 (the image table against the renderer's evaluation).
         assert!(a.len() == b.len() && worst <= Some(1), "{name}: {worst:?}");
     }
 }
 
-/// Чёрный фон, нижний квадрат X тоном 1 (10–60, без наложения), под `OP` (без `/OPM`):
-/// `under` — над нижним (30–50), `over` — над фоном вне следа (65–85). X → C = t,
-/// M = 0,5 · t (объект 20); DeviceN `[/X /Z]` → (x, 0,5 · x, z, 0) функцией типа 4 (объект
-/// 21, `/XZ`): след X и Z — Cyan, Magenta, Yellow (группа через общий DeviceN).
+/// A black background, the lower square X at tint 1 (10–60, without overprint), under `OP` (without
+/// `/OPM`): `under` — over the lower one (30–50), `over` — over the background outside the trace
+/// (65–85). X → C = t, M = 0.5 · t (object 20); DeviceN `[/X /Z]` → (x, 0.5 · x, z, 0) by a type 4
+/// function (object 21, `/XZ`): the trace of X and Z — Cyan, Magenta, Yellow (a group through the
+/// common DeviceN).
 fn op_objects(under: &str, over: &str, resources: &str, extra: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let page = Page::new(
         format!(
@@ -984,7 +1003,8 @@ fn convert_xz() -> Ticket {
     }
 }
 
-/// X и Z, `erase` — весь след у изображений и шейдингов (ч. 7, решение 2; ч. 8, решение 2).
+/// X and Z, `erase` — the whole trace for images and shadings (item 7, decision 2; item 8, decision
+/// 2).
 fn convert_xz_erase() -> Ticket {
     let mut ticket = convert_xz();
     if let Some(convert) = ticket.convert.as_mut() {
@@ -993,11 +1013,12 @@ fn convert_xz_erase() -> Ticket {
     ticket
 }
 
-/// Изображения под наложением при `erase` — весь след, нулём тоже (ревью диффа посадки 2,
-/// ч. 7, решение 2; ч. 8 — значение параметра): изображение `[/X /Z]` с отсчётом (0, 0) над нижним квадратом X стирает
-/// каналы следа (во входе стирает пластины X и Z; прежде — по ненулевым отсчётам — убиралось
-/// как «без красящих каналов»); с отсчётом (255, 0) над чёрным фоном Black не трогает,
-/// Yellow (канал Z) красит нулём. Выход против входа — наш рендер и gs.
+/// Images under overprint at `erase` — the whole trace, with zero too (diff review of part 2, item
+/// 7, decision 2; item 8 — the parameter value): an image `[/X /Z]` with the sample (0, 0) over the
+/// lower square X erases the trace channels (in the input it erases the X and Z plates; before — by
+/// nonzero samples — it was removed as 'without painting channels'); with the sample (255, 0) over
+/// a black background it does not touch Black, paints Yellow (channel Z) with zero. Output against
+/// input — our renderer and gs.
 #[test]
 fn image_under_overprint_paints_trace() {
     let image = |x: u8| {
@@ -1017,16 +1038,16 @@ fn image_under_overprint_paints_trace() {
     let trace = ["Cyan", "Magenta", "Yellow"];
     dump_trace("image_trace", &input, &edited.bytes, &trace);
     let out = plates(&edited.bytes);
-    assert_eq!(cmyk100(&out, 40, 40), [0, 0, 0, 0], "стирает нижний");
+    assert_eq!(cmyk100(&out, 40, 40), [0, 0, 0, 0], "erases the bottom");
     let over = cmyk100(&out, 75, 75);
     assert!(over[0] == 255 && matches!(over[1], 127 | 128) && over[2..] == [0, 255]);
     trace_relation(&input, &edited.bytes, &trace);
 }
 
-/// Шейдинги под наложением при `erase` — то же (решение 2): осевой шейдинг `[/X /Z]` с f ≡ (0, 0) над
-/// нижним квадратом стирает каналы следа, с f ≡ (1, 0) над чёрным фоном Black не трогает
-/// (прежде — по разбору g типа 4 «неизвестно» — DeviceCMYK, Black выбивался). Выход против
-/// входа — наш рендер и gs.
+/// Shadings under overprint at `erase` — the same (decision 2): an axial shading `[/X /Z]` with f ≡
+/// (0, 0) over the lower square erases the trace channels, with f ≡ (1, 0) over a black background
+/// it does not touch Black (before — by parsing a type 4 g 'unknown' — DeviceCMYK, Black was
+/// knocked out). Output against input — our renderer and gs.
 #[test]
 fn shading_under_overprint_paints_trace() {
     let shading = |x: &str| {
@@ -1047,17 +1068,18 @@ fn shading_under_overprint_paints_trace() {
     let trace = ["Cyan", "Magenta", "Yellow"];
     dump_trace("shading_trace", &input, &edited.bytes, &trace);
     let out = plates(&edited.bytes);
-    assert_eq!(cmyk100(&out, 40, 40), [0, 0, 0, 0], "стирает нижний");
+    assert_eq!(cmyk100(&out, 40, 40), [0, 0, 0, 0], "erases the bottom");
     let over = cmyk100(&out, 75, 75);
     assert!(over[0] == 255 && matches!(over[1], 127 | 128) && over[2..] == [0, 255]);
     trace_relation(&input, &edited.bytes, &trace);
 }
 
-/// Неокрашенный узор над X под наложением без `/OPM 1` (ревью диффа посадки 2, ч. 7,
-/// решение 3; прежде — отказ): `[/Pattern <DeviceN следа>]`, операнды `scn` — значения в
-/// каналах следа (X 1 → Cyan 0,8, Yellow 0,4, Black 0,2). Наш рендер узоры `PaintType 2` не
-/// рисует (ни во входе, ни в выходе) — выход против входа только у gs (режим следа
-/// `gs_convert.py`: Magenta фона = входу с X, каналы следа = входу через запасное).
+/// An uncoloured pattern over X under overprint without `/OPM 1` (diff review of part 2, item 7,
+/// decision 3; before — refusal): `[/Pattern <DeviceN of the trace>]`, the `scn` operands — the
+/// values in the trace channels (X 1 → Cyan 0.8, Yellow 0.4, Black 0.2). Our renderer does not
+/// paint `PaintType 2` patterns (neither in the input nor in the output) — output against input
+/// only with gs (the trace mode of `gs_convert.py`: the Magenta of the background = the input with
+/// X, the trace channels = the input through the alternate).
 #[test]
 fn uncolored_pattern_under_overprint_trace() {
     let cell = stream(
@@ -1079,13 +1101,13 @@ fn uncolored_pattern_under_overprint_trace() {
         &["Cyan", "Yellow", "Black"],
     );
     let Object::Dict(page) = object(&edited.bytes, 3) else {
-        panic!("страница");
+        panic!("page");
     };
     let Some(Object::Dict(resources)) = page.get(b"Resources") else {
-        panic!("ресурсы");
+        panic!("resources");
     };
     let Some(Object::Dict(spaces)) = resources.get(b"ColorSpace") else {
-        panic!("пространства");
+        panic!("spaces");
     };
     match deref(&edited.bytes, spaces.get(b"P")) {
         Some(Object::Array(items)) => {
@@ -1094,20 +1116,20 @@ fn uncolored_pattern_under_overprint_trace() {
                 Some(&Object::Name(ifpdf_model::Name::new("Pattern")))
             );
             assert!(is_process_devicen(
-                items.get(1).expect("база"),
+                items.get(1).expect("base"),
                 &["Cyan", "Yellow", "Black"]
             ));
         }
         other => panic!("/P: {other:?}"),
     }
     let text = String::from_utf8_lossy(&edited.bytes).into_owned();
-    assert!(text.contains("/P cs 0.8 0.4 0.2 /T scn"), "операнды");
+    assert!(text.contains("/P cs 0.8 0.4 0.2 /T scn"), "operands");
 }
 
-/// Значение вне следа в отсчётах изображения (ревью диффа посадки 2, ч. 7, решение 4):
-/// DeviceN `[/X /Z]` → (x, 0, z, k), k = 1 только при 0,9700 < x < 0,9705 (уже шага сетки
-/// проб); изображение под наложением с `/Decode [0.9702 0.9702 0 1]` даёт K вне следа —
-/// отказ с объектом, не тихая потеря канала.
+/// A value outside the trace in image samples (diff review of part 2, item 7, decision 4): DeviceN
+/// `[/X /Z]` → (x, 0, z, k), k = 1 only at 0.9700 < x < 0.9705 (narrower than the probe grid step);
+/// an image under overprint with `/Decode [0.9702 0.9702 0 1]` gives K outside the trace — a
+/// refusal with the object, not a silent loss of a channel.
 #[test]
 fn image_value_outside_trace_refused() {
     let image = stream(
@@ -1133,13 +1155,13 @@ fn image_value_outside_trace_refused() {
     assert_eq!(refused(&input, &convert_xz()), "inks.convert_unsupported");
 }
 
-/// X функцией типа 4: (t, 0, 0, k), k = 1 только при 0,9725 < t < 0,9726 — между точками
-/// сетки проб (995/1024 и 996/1024), но 248/255 и 0,97 + 0,01 · 257/1024 попадают.
+/// X by a type 4 function: (t, 0, 0, k), k = 1 only at 0.9725 < t < 0.9726 — between the points of
+/// the probe grid (995/1024 and 996/1024), but 248/255 and 0.97 + 0.01 · 257/1024 fall in.
 const NARROW: &[u8] = b"{ dup dup 0.9725 gt exch 0.9726 lt and { 1 } { 0 } ifelse 0 0 3 -1 roll }";
 
-/// Значение вне следа в таблице Indexed (решение 4): Indexed над X, запись 0 (t = 0) под
-/// `OP`+`OPM 1` — нуль следа, база — DeviceN следа [Cyan]; запись 1 (байт F8, t = 248/255)
-/// переводится с K = 1 вне следа — отказ, не тихая потеря.
+/// A value outside the trace in an Indexed table (decision 4): Indexed over X, record 0 (t = 0)
+/// under `OP`+`OPM 1` — a trace zero, the base — the DeviceN of the trace [Cyan]; record 1 (byte
+/// F8, t = 248/255) is converted with K = 1 outside the trace — a refusal, not a silent loss.
 #[test]
 fn indexed_value_outside_trace_refused() {
     let page = Page::new(
@@ -1158,8 +1180,9 @@ fn indexed_value_outside_trace_refused() {
     assert_eq!(refused(&input, &convert()), "inks.convert_unsupported");
 }
 
-/// Значение вне следа в функции шейдинга (решение 4): осевой шейдинг X под наложением,
-/// f(t) = 0,97 + 0,01 · t; g ∘ f на сетке области шейдинга даёт K вне следа — отказ.
+/// A value outside the trace in a shading function (decision 4): an axial shading X under
+/// overprint, f(t) = 0.97 + 0.01 · t; g ∘ f on the grid of the shading domain gives K outside the
+/// trace — a refusal.
 #[test]
 fn shading_value_outside_trace_refused() {
     let page = Page::new(
@@ -1185,9 +1208,9 @@ fn shading_value_outside_trace_refused() {
     assert_eq!(refused(&input, &convert()), "inks.convert_unsupported");
 }
 
-/// Страница 100 × 100: фон Cyan 60 %, квадрат и обводка X тоном 0,5 под `OP` без `/OPM`;
-/// X → (0, t, 0, 0) функцией `tint` (объект 5). Проба `p1_f4_opm0_vec` повторного ревью
-/// диффа посадки 2 (С1).
+/// A 100 × 100 page: a Cyan 60 % background, a square and a stroke of X at tint 0.5 under `OP`
+/// without `/OPM`; X → (0, t, 0, 0) by the function `tint` (object 5). Probe `p1_f4_opm0_vec` of
+/// the re-review of the diff of part 2 (S1).
 fn cyan_back(tint: &[u8]) -> Vec<u8> {
     let page = Page::new(
         b"0.6 0 0 0 k 0 0 100 100 re f /OP gs /CS0 cs 0.5 scn 25 25 50 50 re f \
@@ -1198,11 +1221,11 @@ fn cyan_back(tint: &[u8]) -> Vec<u8> {
     Doc::new(vec![page]).obj(5, tint).bytes()
 }
 
-/// Вектор под `OP` без `/OPM 1` с функцией оттенка типов 4 и 0, след которой — только
-/// Magenta (повторное ревью диффа посадки 2, С1, решение 1): маска — сетка проб, а не разбор
-/// вида функции (тип 4 — «неизвестно», тип 0 — «не нуль» по всем четырём). Cyan фона под
-/// объектом = входу с X (153), Magenta = входу через запасное — при всех трёх значениях;
-/// наш рендер (gs — выгрузка `S143_DUMP`, `gs_convert.py`).
+/// A vector under `OP` without `/OPM 1` with a tint function of types 4 and 0 whose trace is only
+/// Magenta (re-review of the diff of part 2, S1, decision 1): the mask — a probe grid, not parsing
+/// of the kind of the function (type 4 — 'unknown', type 0 — 'nonzero' for all four). The Cyan of
+/// the background under the object = the input with X (153), Magenta = the input through the
+/// alternate — at all three values; our renderer (gs — the dump `S143_DUMP`, `gs_convert.py`).
 #[test]
 fn opm0_trace_by_probes_type4_and_type0() {
     let type4 = stream(
@@ -1215,7 +1238,7 @@ fn opm0_trace_by_probes_type4_and_type0() {
     );
     for (name, tint) in [("type4", type4), ("type0", type0)] {
         let input = cyan_back(&tint);
-        assert_eq!(cmyk100(&plates(&input), 50, 50)[0], 153, "{name}: вход");
+        assert_eq!(cmyk100(&plates(&input), 50, 50)[0], 153, "{name}: input");
         for mode in MODES {
             let edited = edit(&input, &convert_mode(mode)).unwrap();
             if mode == OverprintZero::default() {
@@ -1226,8 +1249,8 @@ fn opm0_trace_by_probes_type4_and_type0() {
     }
 }
 
-/// X → (0, t, 0, 0): Indexed `/I` над X (записи 0 и 1 — тон 0 и 1) и неокрашенный узор `/P`
-/// над X; `/G1` — `OP` с `/OPM 1`.
+/// X → (0, t, 0, 0): Indexed `/I` over X (records 0 and 1 — tint 0 and 1) and an uncoloured pattern
+/// `/P` over X; `/G1` — `OP` with `/OPM 1`.
 fn opm1_wrapped(body: &str) -> Vec<u8> {
     let x = "[/Separation /X /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
              /C1 [0 1 0 0] /N 1>>]";
@@ -1247,12 +1270,12 @@ fn opm1_wrapped(body: &str) -> Vec<u8> {
     Doc::new(vec![page]).obj(41, &cell).bytes()
 }
 
-/// Indexed (вектор) над X под `OP` с `/OPM 1` (повторное ревью диффа посадки 2, С2, решение
-/// 2; пробы `p3_idxvec`, `p2_idxvec_opm1`): текущее пространство — Indexed, `/OPM 1` не
-/// действует (ISO 32000-2 §8.6.7) — запись в DeviceN следа [Magenta] при любом значении
-/// параметра. Запись 1 над Cyan 60 %: Cyan = входу с X (153). Запись 0 над левой половиной
-/// (X 100 % под `OPM 1`) и правой (Cyan 60 %): Magenta слева стирается, Cyan справа цел.
-/// Наш рендер (gs — выгрузка `S143_DUMP`, `gs_convert.py`).
+/// Indexed (vector) over X under `OP` with `/OPM 1` (re-review of the diff of part 2, S2, decision
+/// 2; probes `p3_idxvec`, `p2_idxvec_opm1`): the current space is Indexed, `/OPM 1` does not apply
+/// (ISO 32000-2 §8.6.7) — the record in the DeviceN of the trace [Magenta] at any value of the
+/// parameter. Record 1 over Cyan 60 %: Cyan = the input with X (153). Record 0 over the left half
+/// (X 100 % under `OPM 1`) and the right (Cyan 60 %): Magenta on the left is erased, Cyan on the
+/// right is intact. Our renderer (gs — the dump `S143_DUMP`, `gs_convert.py`).
 #[test]
 fn indexed_opm1_trace_any_mode() {
     let cases = [
@@ -1269,7 +1292,7 @@ fn indexed_opm1_trace_any_mode() {
     for (name, body) in cases {
         let input = opm1_wrapped(body);
         let before = plates(&input);
-        assert_eq!(cmyk100(&before, 60, 50)[0], 153, "{name}: вход");
+        assert_eq!(cmyk100(&before, 60, 50)[0], 153, "{name}: input");
         for mode in MODES {
             let edited = edit(&input, &convert_mode(mode)).unwrap();
             if mode == OverprintZero::default() {
@@ -1280,10 +1303,11 @@ fn indexed_opm1_trace_any_mode() {
     }
 }
 
-/// Неокрашенный узор над X под `OP` с `/OPM 1` (С2, решение 2; проба `p3_tile`): база — DeviceN
-/// следа [Magenta] при любом значении параметра, операнды — значение в канале следа. Наш
-/// рендер узоры `PaintType 2` не рисует — выход против входа у gs (выгрузка `S143_DUMP`,
-/// `gs_convert.py`: Cyan фона = входу с X, Magenta = входу через запасное).
+/// An uncoloured pattern over X under `OP` with `/OPM 1` (S2, decision 2; probe `p3_tile`): the
+/// base — the DeviceN of the trace [Magenta] at any value of the parameter, the operands — the
+/// value in the trace channel. Our renderer does not paint `PaintType 2` patterns — output against
+/// input with gs (the dump `S143_DUMP`, `gs_convert.py`: the Cyan of the background = the input
+/// with X, Magenta = the input through the alternate).
 #[test]
 fn uncolored_pattern_opm1_trace_any_mode() {
     let input = opm1_wrapped("0.6 0 0 0 k 0 0 100 100 re f /G1 gs /P cs 1 /T scn 25 25 50 50 re f");
@@ -1293,29 +1317,29 @@ fn uncolored_pattern_opm1_trace_any_mode() {
             dump_trace("pattern_opm1", &input, &edited.bytes, &["Magenta"]);
         }
         let Object::Dict(page) = object(&edited.bytes, 3) else {
-            panic!("страница");
+            panic!("page");
         };
         let Some(Object::Dict(resources)) = page.get(b"Resources") else {
-            panic!("ресурсы");
+            panic!("resources");
         };
         let Some(Object::Dict(spaces)) = resources.get(b"ColorSpace") else {
-            panic!("пространства");
+            panic!("spaces");
         };
         let Some(Object::Array(items)) = deref(&edited.bytes, spaces.get(b"P")) else {
             panic!("/P");
         };
         assert!(
-            is_process_devicen(items.get(1).expect("база"), &["Magenta"]),
+            is_process_devicen(items.get(1).expect("base"), &["Magenta"]),
             "{mode:?}: {items:?}"
         );
         let text = String::from_utf8_lossy(&edited.bytes).into_owned();
-        assert!(text.contains("/P cs 1 /T scn"), "{mode:?}: операнды");
+        assert!(text.contains("/P cs 1 /T scn"), "{mode:?}: operands");
     }
 }
 
-/// X → (0, t, 0, 0) (`/CS0`); `/G1` — `OP`, с `/OPM 1` при `opm1`; `/St` — трафарет 1 × 1
-/// (`/ImageMask true`), `/F3` — шрифт Type 3 с глифом `a` на `d1` (квадрат во всё поле;
-/// цвет — текущий цвет заливки, ISO 32000-2 §9.6.4).
+/// X → (0, t, 0, 0) (`/CS0`); `/G1` — `OP`, with `/OPM 1` at `opm1`; `/St` — a 1 × 1 stencil
+/// (`/ImageMask true`), `/F3` — a Type 3 font with the glyph `a` on `d1` (a square over the whole
+/// field; the colour — the current fill colour, ISO 32000-2 §9.6.4).
 fn stencil_doc(body: &str, opm1: bool) -> Vec<u8> {
     let opm = if opm1 { " /OPM 1" } else { "" };
     let page = Page::new(
@@ -1355,14 +1379,14 @@ const GLYPH: &str = "BT /F3 50 Tf 25 25 Td (a) Tj ET";
 const INLINE: &str =
     "q 50 0 0 50 25 25 cm BI /W 1 /H 1 /BPC 1 /IM true /D [1 0] /F /AHx ID FF> EI Q";
 
-/// Трафарет (XObject и `BI /IM true`) и глиф Type 3 на `d1` цветом X под наложением (повторное ревью диффа посадки 2,
-/// С3, решение 3; пробы `p1_f2_opm0_stencil`, `p2_stencil_opm1`) — как контур: (а) тоном 0,5
-/// под `OP` без `/OPM` над Cyan 60 % — Cyan = входу с X (153), Magenta = входу через
-/// запасное при всех значениях; (б) тоном 0 под `OP` с `/OPM 1` над X 100 % (левая
-/// половина): `erase` и `erase_vector` стирают Magenta (как вход через запасное), `keep` — нет
-/// (прежнее X 100 % слева, 255); нуль — в счёте предупреждения родом «вектор» (у глифа — показ
-/// и контур глифа, две закраски). Наш рендер
-/// (gs — выгрузка `S143_DUMP`, `gs_convert.py`).
+/// A stencil (XObject and `BI /IM true`) and a Type 3 glyph on `d1` in the colour of X under
+/// overprint (re-review of the diff of part 2, S3, decision 3; probes `p1_f2_opm0_stencil`,
+/// `p2_stencil_opm1`) — as an outline: (a) at tint 0.5 under `OP` without `/OPM` over Cyan 60 % —
+/// Cyan = the input with X (153), Magenta = the input through the alternate at all values; (b) at
+/// tint 0 under `OP` with `/OPM 1` over X 100 % (the left half): `erase` and `erase_vector` erase
+/// Magenta (as the input through the alternate), `keep` — no (the former X 100 % on the left, 255);
+/// the zero — in the count of the warning of the kind 'vector' (for a glyph — the show and the
+/// outline of the glyph, two paintings). Our renderer (gs — the dump `S143_DUMP`, `gs_convert.py`).
 #[test]
 fn stencil_and_type3_d1_under_overprint() {
     for (name, paint) in [("stencil", STENCIL), ("inline", INLINE), ("glyph", GLYPH)] {
@@ -1370,7 +1394,7 @@ fn stencil_and_type3_d1_under_overprint() {
             &format!("0.6 0 0 0 k 0 0 100 100 re f /G1 gs /CS0 cs 0.5 scn {paint}"),
             false,
         );
-        assert_eq!(cmyk100(&plates(&input), 50, 50)[0], 153, "{name}: вход");
+        assert_eq!(cmyk100(&plates(&input), 50, 50)[0], 153, "{name}: input");
         for mode in MODES {
             let edited = edit(&input, &convert_mode(mode)).unwrap();
             if mode == OverprintZero::default() {
@@ -1386,7 +1410,7 @@ fn stencil_and_type3_d1_under_overprint() {
             true,
         );
         let before = plates(&input);
-        assert_eq!(at(&before, "X", 35, 50), 0, "{name}: вход стирает X");
+        assert_eq!(at(&before, "X", 35, 50), 0, "{name}: the input erases X");
         for mode in MODES {
             let edited = edit(&input, &convert_mode(mode)).unwrap();
             let warning = edited
@@ -1396,7 +1420,7 @@ fn stencil_and_type3_d1_under_overprint() {
                 .find(|w| w.code == "inks.convert_overprint_zero")
                 .map(|w| w.text.clone())
                 .unwrap_or_default();
-            // Глиф `d1` — две закраски: показ (`Tj`) и контур глифа.
+            // A `d1` glyph — two paintings: the show (`Tj`) and the outline of the glyph.
             let count = if name == "glyph" {
                 ": 2: vector 2,"
             } else {
@@ -1425,12 +1449,13 @@ fn stencil_and_type3_d1_under_overprint() {
     }
 }
 
-/// Наложение ссылкой на логическое значение (`/OP 30 0 R`, ISO 32000-2 §7.3.10: любой объект
-/// может быть косвенным; ревью диффа посадки 2, ч. 11, решение 1 — значение читается):
-/// вектор, шейдинг и изображение X под `OP` ссылкой на `true` — как под прямым: Cyan фона =
-/// входу с X, Magenta = входу через запасное, при всех значениях параметра. Ссылкой на `false`
-/// наложения нет: во входе X выбивает Cyan, выход на всех пластинах = входу через запасное,
-/// прохода наложения нет (переписи нет). Объект, который не читается, — ошибка битого входа.
+/// Overprint by a reference to a boolean (`/OP 30 0 R`, ISO 32000-2 §7.3.10: any object can be
+/// indirect; diff review of part 2, item 11, decision 1 — the value is read): a vector, a shading
+/// and an image X under `OP` by a reference to `true` — as under a direct one: the Cyan of the
+/// background = the input with X, Magenta = the input through the alternate, at all values of the
+/// parameter. By a reference to `false` there is no overprint: in the input X knocks out Cyan, the
+/// output on all plates = the input through the alternate, there is no overprint pass (no census).
+/// An object that is not read — an error of a broken input.
 #[test]
 fn indirect_overprint_flag() {
     let f4 = "/FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1 0 1]";
@@ -1468,7 +1493,7 @@ fn indirect_overprint_flag() {
         ] {
             let input = input(flag);
             let what = format!("{name}, {}", String::from_utf8_lossy(flag));
-            assert_eq!(cmyk100(&plates(&input), 50, 50)[0], cyan, "{what}: вход");
+            assert_eq!(cmyk100(&plates(&input), 50, 50)[0], cyan, "{what}: input");
             let planned = ifpdf_inks::plan(&open(&input), &convert()).unwrap();
             assert_eq!(planned.overprint_census().is_some(), cyan != 0, "{what}");
             for mode in MODES {
@@ -1484,9 +1509,9 @@ fn indirect_overprint_flag() {
     }
 }
 
-/// `/OPM` ссылкой (ревью диффа посадки 2, ч. 11, решение 1): значение читается — ссылка на 1
-/// прохода наложения не включает (`/OPM 1` без `OP`), на 0 — включает (перепись есть), как
-/// прямое значение.
+/// `/OPM` by a reference (diff review of part 2, item 11, decision 1): the value is read — a
+/// reference to 1 does not switch on the overprint pass (`/OPM 1` without `OP`), to 0 — it does
+/// (the census exists), as a direct value.
 #[test]
 fn indirect_overprint_mode() {
     let input = |opm: &str, value: &[u8]| {
@@ -1505,15 +1530,20 @@ fn indirect_overprint_mode() {
                 .is_some()
         };
         let what = String::from_utf8_lossy(value);
-        assert_eq!(census_of(&input(&what, b"null")), census, "прямое {what}");
-        assert_eq!(census_of(&input("30 0 R", value)), census, "ссылкой {what}");
+        assert_eq!(census_of(&input(&what, b"null")), census, "direct {what}");
+        assert_eq!(
+            census_of(&input("30 0 R", value)),
+            census,
+            "by reference {what}"
+        );
     }
 }
 
-/// Ошибка обзора следов — ошибка операции (повторное ревью диффа посадки 2, М3): X с негодной
-/// функцией оттенка (`min`, ISO 32000-1 §7.10.5 — нет такого оператора) в объекте 40, который
-/// страница не использует, при наложении в документе — тот же отказ с тем же объектом, что
-/// и у страницы, рисующей им (прежде обзор молча пропускал, следы выходили неполными).
+/// An error of the trace survey is an error of the operation (re-review of the diff of part 2, M3):
+/// X with an invalid tint transform (`min`, ISO 32000-1 §7.10.5 — there is no such operator) in
+/// object 40, which the page does not use, with overprint in the document — the same refusal with
+/// the same object as for a page that paints with it (before, the survey silently skipped it, the
+/// traces came out incomplete).
 #[test]
 fn survey_error_is_operation_error() {
     let broken = "[/Separation /X /DeviceCMYK 41 0 R]";
@@ -1547,13 +1577,13 @@ fn survey_error_is_operation_error() {
     assert_eq!(object(&orphan), object(&used));
 }
 
-/// Повторное ревью диффа посадки 2, решение 6 второй половины (проба `q7b` ревьюера): место
-/// `Do` в глифе Type 3 без своих `/Resources` (у шрифта их нет — имя ищется в ресурсах
-/// страницы, ISO 32000-2 §9.6.4) рисует на стр. 1 изображение X тоном 0 (`/Decode [0 0]`:
-/// любой отсчёт — 0), на стр. 2 —
-/// DeviceCMYK K 100 %; `sh` в форме-глифе — так же с шейдингом. Под наложением изображение
-/// X не красит ничего, но место убирать нельзя: на стр. 2 оно рисует другое. Выход — отказ
-/// `inks.convert_context` либо Cyan, Magenta, Yellow, Black обеих страниц = входу с X.
+/// Re-review of the diff of part 2, decision 6 of the second half (reviewer's probe `q7b`): a `Do`
+/// place in a Type 3 glyph without its own `/Resources` (the font has none — the name is looked up
+/// in the page resources, ISO 32000-2 §9.6.4) paints on p. 1 an image X at tint 0 (`/Decode [0 0]`:
+/// any sample — 0), on p. 2 — DeviceCMYK K 100 %; `sh` in a glyph form — the same with a shading.
+/// Under overprint the image X paints nothing, but the place must not be removed: on p. 2 it paints
+/// something else. The output — the refusal `inks.convert_context` or Cyan, Magenta, Yellow, Black
+/// of both pages = the input with X.
 #[test]
 fn removal_site_draws_other_object() {
     let cases: [(&str, &str, &[u8], &[u8]); 2] = [
@@ -1603,11 +1633,15 @@ fn removal_site_draws_other_object() {
             .obj(11, second)
             .bytes();
         let with_x = plates(&input);
-        assert_eq!(cmyk100(&with_x, 50, 50), [153, 0, 0, 0], "{category}: вход");
+        assert_eq!(
+            cmyk100(&with_x, 50, 50),
+            [153, 0, 0, 0],
+            "{category}: input"
+        );
         assert_eq!(
             cmyk100(&with_x[1..], 50, 50),
             [0, 0, 0, 255],
-            "{category}: вход"
+            "{category}: input"
         );
         for mode in MODES {
             match edit(&input, &convert_mode(mode)) {
@@ -1619,7 +1653,7 @@ fn removal_site_draws_other_object() {
                             let worst = a.iter().zip(b).map(|(p, q)| p.abs_diff(*q)).max();
                             assert!(
                                 worst <= Some(1),
-                                "{category}, {mode:?}, стр. {}, {name}: {worst:?}",
+                                "{category}, {mode:?}, page {}, {name}: {worst:?}",
                                 page + 1
                             );
                         }
@@ -1631,13 +1665,13 @@ fn removal_site_draws_other_object() {
     }
 }
 
-/// Умолчание `convert.overprint_zero` — `keep` (решение Ильи 2026-12-03: нулевой тон под
-/// наложением ничего не рисует; основание — журнал продукта): тикет без поля
-/// читается как `keep`, и правка без поля даёт те же байты, что с `keep`, а не с
-/// `erase_vector` (на этом входе они различаются).
+/// The default `convert.overprint_zero` — `keep` (Ilya's decision 2026-12-03: a zero tint under
+/// overprint paints nothing; the ground — the product journal): a ticket without the field is read
+/// as `keep`, and an edit without the field gives the same bytes as with `keep`, not with
+/// `erase_vector` (on this input they differ).
 #[test]
 fn overprint_zero_default_keep() {
-    let parsed: Ticket = serde_json::from_str(r#"{"convert": {"inks": ["X"]}}"#).expect("тикет");
+    let parsed: Ticket = serde_json::from_str(r#"{"convert": {"inks": ["X"]}}"#).expect("ticket");
     assert_eq!(
         parsed.convert.map(|c| c.overprint_zero),
         Some(OverprintZero::Keep)

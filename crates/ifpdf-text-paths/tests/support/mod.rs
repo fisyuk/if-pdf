@@ -1,5 +1,5 @@
-//! Общее тестов `ifpdf-text-paths` (бриф S1-55, Р10): синтетика `cases.txt`, страницы
-//! случая, пластины `ifpdf-render` и отношение «сдвиг края» E(r).
+//! Shared part of the `ifpdf-text-paths` tests (brief S1-55, R10): the `cases.txt` synthetics, the
+//! pages of a case, the `ifpdf-render` plates and the 'edge shift' relation E(r).
 #![allow(dead_code)]
 
 use std::path::PathBuf;
@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use ifpdf_model::{Body, Bytes, Dict, Document, Limits, Name, ObjId, Object, Put};
 use ifpdf_render::{Options, Samples, render};
 
-/// Пластина: имя, отсчёты 8 бит, ширина, высота.
+/// Plate: name, 8-bit samples, width, height.
 pub type Plate = (String, Vec<u8>, usize, usize);
 
 pub fn fixture(name: &str) -> PathBuf {
@@ -16,7 +16,7 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// Случай `cases.txt`: имя, первая страница (с 1), число страниц.
+/// Case of `cases.txt`: name, first page (from 1), number of pages.
 #[derive(Clone, Debug)]
 pub struct Case {
     pub name: String,
@@ -24,7 +24,7 @@ pub struct Case {
     pub pages: usize,
 }
 
-/// Случаи по порядку строк `cases.txt` (страницы — подряд, как пишет скрипт фикстуры).
+/// Cases in the order of lines of `cases.txt` (pages in a row, as the fixture script writes them).
 pub fn cases() -> Vec<Case> {
     let text = std::fs::read_to_string(fixture("cases.txt")).unwrap();
     let mut first = 1;
@@ -50,16 +50,16 @@ pub fn open(bytes: &[u8]) -> Document {
     Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).unwrap()
 }
 
-/// Документ `file` только со страницами случая `name` (`Document::remove_pages`: объекты
-/// прочих страниц остаются недостижимыми во входе). `/AcroForm` каталога держит виджет
-/// случая `annot-shared` (вид `/D` с текстом — неисполненный держатель, Р7): у прочих
-/// случаев он снимается, иначе шрифт этого виджета остался бы достижимым в их выходе
-/// (решение 5 координатора, `review.md`, остановка П1 на шаге 6).
+/// Document `file` with only the pages of the case `name` (`Document::remove_pages`: the objects of
+/// the other pages stay unreachable in the input). The catalog `/AcroForm` holds the widget of the
+/// case `annot-shared` (the `/D` appearance with text is an unexecuted holder, R7): in the other
+/// cases it is removed, otherwise the font of this widget would stay reachable in their output
+/// (decision 5 of the coordinator, `review.md`, the stop of P1 at step 6).
 pub fn only(file: &str, name: &str) -> Document {
     only_many(file, &[name])
 }
 
-/// Как [`only`], страницы нескольких случаев (по порядку страниц входа).
+/// As [`only`], the pages of several cases (in the order of the pages of the input).
 pub fn only_many(file: &str, names: &[&str]) -> Document {
     let bytes = std::fs::read(fixture(file)).unwrap();
     let mut doc = open(&bytes);
@@ -84,7 +84,7 @@ pub fn only_many(file: &str, names: &[&str]) -> Document {
     doc
 }
 
-/// Номер каталога.
+/// Catalog number.
 pub fn root(doc: &Document) -> ObjId {
     doc.store()
         .trailer()
@@ -94,7 +94,7 @@ pub fn root(doc: &Document) -> ObjId {
         .unwrap()
 }
 
-/// Правка словаря каталога одной транзакцией.
+/// Edit of the catalog dictionary in one transaction.
 pub fn edit_catalog(doc: &mut Document, f: impl FnOnce(&mut Dict)) {
     let root = root(doc);
     doc.batch(|batch| {
@@ -108,15 +108,15 @@ pub fn edit_catalog(doc: &mut Document, f: impl FnOnce(&mut Dict)) {
     .unwrap();
 }
 
-/// Слой `L1` синтетики включается: `/OCProperties /D /OFF` — пустой массив.
+/// The synthetics layer `L1` is switched on: `/OCProperties /D /OFF` is an empty array.
 pub fn layer_on(doc: &mut Document) {
     edit_catalog(doc, |d| {
         let Some(Object::Dict(oc)) = d.get(b"OCProperties") else {
-            panic!("нет /OCProperties");
+            panic!("no /OCProperties");
         };
         let mut oc = oc.clone();
         let Some(Object::Dict(dd)) = oc.get(b"D") else {
-            panic!("нет /D");
+            panic!("no /D");
         };
         let mut dd = dd.clone();
         dd.insert(Name::new("OFF"), Object::Array(Vec::new()));
@@ -125,7 +125,8 @@ pub fn layer_on(doc: &mut Document) {
     });
 }
 
-/// Живые объекты документа: номера индекса файла (`Direct`, `Packed`) и новые.
+/// Live objects of the document: the numbers of the file index (`Direct`, `Packed`) and the new
+/// ones.
 pub fn live(doc: &Document) -> Vec<ObjId> {
     let mut out = std::collections::BTreeSet::new();
     if let Some(file) = doc.store().file() {
@@ -146,7 +147,7 @@ pub fn live(doc: &Document) -> Vec<ObjId> {
         .collect()
 }
 
-/// Ссылки значения.
+/// References of a value.
 pub fn refs(o: &Object, out: &mut Vec<ObjId>) {
     match o {
         Object::Ref(r) => out.push(*r),
@@ -156,7 +157,7 @@ pub fn refs(o: &Object, out: &mut Vec<ObjId>) {
     }
 }
 
-/// Достижимое от трейлера (`/Root`, `/Info`).
+/// Reachable from the trailer (`/Root`, `/Info`).
 pub fn reachable(doc: &Document) -> std::collections::BTreeSet<ObjId> {
     let mut seen = std::collections::BTreeSet::new();
     let mut stack = Vec::new();
@@ -178,17 +179,17 @@ pub fn reachable(doc: &Document) -> std::collections::BTreeSet<ObjId> {
     seen
 }
 
-/// Словарь объекта (словарь или словарь потока).
+/// Dictionary of an object (a dictionary or a stream dictionary).
 pub fn dict(doc: &Document, id: ObjId) -> Dict {
     match &doc.get(id).unwrap().unwrap().body {
         Body::Object(Object::Dict(d)) => d.clone(),
         Body::Stream(s) => s.dict.clone(),
-        Body::Object(o) => panic!("не словарь: {o:?}"),
+        Body::Object(o) => panic!("not a dictionary: {o:?}"),
     }
 }
 
-/// Объекты шрифтов: словари `/Type /Font`, `/FontDescriptor`, потоки программ
-/// (`/FontFile*` в дескрипторах).
+/// Font objects: `/Type /Font` dictionaries, `/FontDescriptor`, program streams (`/FontFile*` in
+/// the descriptors).
 pub fn font_objects(doc: &Document) -> usize {
     live(doc)
         .into_iter()
@@ -209,7 +210,7 @@ pub fn font_objects(doc: &Document) -> usize {
         .count()
 }
 
-/// Операторы потока (имена).
+/// Operators of a stream (names).
 pub fn ops(doc: &Document, id: ObjId) -> Vec<Vec<u8>> {
     ifpdf_content::edit::operators(doc, ifpdf_content::edit::OpTarget::Stream(id))
         .unwrap()
@@ -218,10 +219,10 @@ pub fn ops(doc: &Document, id: ObjId) -> Vec<Vec<u8>> {
         .collect()
 }
 
-/// Распакованные данные потока.
+/// Decompressed data of a stream.
 pub fn data(doc: &Document, id: ObjId) -> Vec<u8> {
     let Body::Stream(s) = &doc.get(id).unwrap().unwrap().body else {
-        panic!("не поток");
+        panic!("not a stream");
     };
     let mut out = Vec::new();
     let mut work = ifpdf_model::filter::Work::new(1 << 28);
@@ -230,7 +231,7 @@ pub fn data(doc: &Document, id: ObjId) -> Vec<u8> {
     out
 }
 
-/// Потоки содержимого: части `/Contents` страниц и потоки форм и ячеек узоров.
+/// Content streams: the `/Contents` parts of the pages and the streams of forms and pattern cells.
 pub fn content_streams(doc: &Document) -> Vec<ObjId> {
     let mut out = Vec::new();
     for id in live(doc) {
@@ -254,12 +255,12 @@ pub fn content_streams(doc: &Document) -> Vec<ObjId> {
     out
 }
 
-/// Пластины страницы `page`: имя, отсчёты 8 бит, ширина, высота.
+/// Plates of the page `page`: name, 8-bit samples, width, height.
 pub fn plates(doc: &Document, page: usize, dpi: u32) -> Vec<Plate> {
     try_plates(doc, page, dpi).unwrap()
 }
 
-/// Как [`plates`]; отказ рендера (`NotReady` — например, плитки R9) — текстом.
+/// As [`plates`]; a render refusal (`NotReady`, for example R9 tiles) is given as text.
 pub fn try_plates(doc: &Document, page: usize, dpi: u32) -> Result<Vec<Plate>, String> {
     let page = doc.page(page).unwrap().unwrap();
     let mut options = Options::default();
@@ -275,7 +276,7 @@ pub fn try_plates(doc: &Document, page: usize, dpi: u32) -> Result<Vec<Plate>, S
         .iter()
         .map(|plane| {
             let Samples::U8(samples) = &plane.samples else {
-                panic!("не 8 бит");
+                panic!("not 8 bit");
             };
             (
                 String::from_utf8_lossy(plane.name.as_bytes()).into_owned(),
@@ -287,9 +288,9 @@ pub fn try_plates(doc: &Document, page: usize, dpi: u32) -> Result<Vec<Plate>, S
         .collect())
 }
 
-/// «Сдвиг края» (S1-27 A7, `crates/ifpdf-draw/tests/text_plates.rs`, `shift`): число
-/// отличных отсчётов и наибольшее расстояние Чебышёва до отсчёта того же значения в
-/// другом растре (0 — равны; не нашлось в пределах 8 — 99).
+/// 'Edge shift' (S1-27 A7, `crates/ifpdf-draw/tests/text_plates.rs`, `shift`): the number of
+/// differing samples and the largest Chebyshev distance to a sample of the same value in the other
+/// raster (0 means equal; not found within 8 gives 99).
 pub fn shift(a: &[u8], b: &[u8], w: usize, h: usize) -> (usize, u32) {
     let (w, h) = (w as i64, h as i64);
     let at = |x: i64, y: i64| (y * w + x) as usize;
@@ -320,13 +321,13 @@ pub fn shift(a: &[u8], b: &[u8], w: usize, h: usize) -> (usize, u32) {
     (count, far)
 }
 
-/// E по всем пластинам двух страниц: наибольшее расстояние и число отличных отсчётов;
-/// наборы пластин должны совпасть.
+/// E over all plates of two pages: the largest distance and the number of differing samples; the
+/// sets of plates must agree.
 pub fn edge(a: &Document, pa: usize, b: &Document, pb: usize, dpi: u32) -> (u32, usize) {
     try_edge(a, pa, b, pb, dpi).unwrap()
 }
 
-/// Как [`edge`]; отказ рендера — текстом.
+/// As [`edge`]; a render refusal is given as text.
 pub fn try_edge(
     a: &Document,
     pa: usize,
@@ -337,7 +338,7 @@ pub fn try_edge(
     let x = try_plates(a, pa, dpi)?;
     let y = try_plates(b, pb, dpi)?;
     let names = |p: &[Plate]| p.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>();
-    assert_eq!(names(&x), names(&y), "наборы пластин");
+    assert_eq!(names(&x), names(&y), "plate sets");
     let mut far = 0;
     let mut count = 0;
     for ((_, sa, w, h), (_, sb, ..)) in x.iter().zip(&y) {
@@ -348,7 +349,7 @@ pub fn try_edge(
     Ok((far, count))
 }
 
-/// Закрашенных отсчётов на всех пластинах (не 0).
+/// Painted samples on all plates (not 0).
 pub fn ink(doc: &Document, page: usize, dpi: u32) -> usize {
     plates(doc, page, dpi)
         .iter()

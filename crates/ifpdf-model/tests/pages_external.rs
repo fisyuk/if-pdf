@@ -1,7 +1,6 @@
-//! Внешние читатели правленого документа (бриф S1-26, A3): `pdfinfo -box` — боксы и
-//! поворот, Ghostscript `pgmraw -r72` — размеры растра страниц с учётом поворота.
-//! Пропуск, если нет `/opt/homebrew/bin/pdfinfo` или `gs`. Внешние программы — по одной
-//! за раз.
+//! External readers of an edited document (brief S1-26, A3): `pdfinfo -box` — boxes and rotation,
+//! Ghostscript `pgmraw -r72` — the raster sizes of the pages with rotation taken into account.
+//! Skipped if there is no `/opt/homebrew/bin/pdfinfo` or `gs`. External programs — one at a time.
 mod common;
 
 use std::path::{Path, PathBuf};
@@ -30,8 +29,8 @@ impl Drop for Scratch {
     }
 }
 
-/// Боксы и поворот страниц по `pdfinfo -box`: (MediaBox, CropBox, BleedBox, TrimBox,
-/// ArtBox, rot) по страницам.
+/// The boxes and rotation of pages by `pdfinfo -box`: (MediaBox, CropBox, BleedBox, TrimBox,
+/// ArtBox, rot) per page.
 fn pdfinfo(path: &Path, pages: usize) -> Vec<(Vec<[f64; 4]>, u16)> {
     let out = Command::new(PDFINFO)
         .args(["-box", "-f", "1", "-l", &pages.to_string()])
@@ -66,7 +65,7 @@ fn pdfinfo(path: &Path, pages: usize) -> Vec<(Vec<[f64; 4]>, u16)> {
     result
 }
 
-/// Ширина и высота растров страниц `gs -sDEVICE=pgmraw -r72`.
+/// The width and height of the page rasters of `gs -sDEVICE=pgmraw -r72`.
 fn gs_sizes(path: &Path, dir: &Path) -> Vec<(usize, usize)> {
     let pattern = dir.join("p%d.pgm");
     let out = Command::new(GS)
@@ -92,7 +91,7 @@ fn gs_sizes(path: &Path, dir: &Path) -> Vec<(usize, usize)> {
         let Ok(bytes) = std::fs::read(dir.join(format!("p{number}.pgm"))) else {
             break;
         };
-        // Заголовок PGM: `P5`, строки-комментарии `#…`, ширина и высота.
+        // The PGM header: `P5`, comment lines `#…`, width and height.
         let header = String::from_utf8_lossy(&bytes[..bytes.len().min(256)]).to_string();
         let mut fields = header
             .lines()
@@ -109,7 +108,7 @@ fn gs_sizes(path: &Path, dir: &Path) -> Vec<(usize, usize)> {
 #[test]
 fn external_readers_see_the_edits() {
     if !Path::new(PDFINFO).exists() || !Path::new(GS).exists() {
-        eprintln!("пропуск: нет {PDFINFO} или {GS}");
+        eprintln!("skipped: no {PDFINFO} or {GS}");
         return;
     }
     let mut list = objects(&[
@@ -159,9 +158,9 @@ fn external_readers_see_the_edits() {
     let info = pdfinfo(&path, count);
     let sizes = gs_sizes(&path, &dir);
     assert_eq!(sizes.len(), count);
-    // Независимое ожидание (ревью диффа посадки 1, п. 9): вставленная страница — третья
-    // после перестановки; 60 × 40 pt, BleedBox свой, Trim и Art — по CropBox (табл. 30),
-    // поворота нет.
+    // An independent expectation (diff review of part 1, item 9): the inserted page is the third
+    // after the reorder; 60 × 40 pt, its own BleedBox, Trim and Art by the CropBox (Table 30), no
+    // rotation.
     let full = [0.0, 0.0, 60.0, 40.0];
     assert_eq!(
         info[2],
@@ -184,8 +183,8 @@ fn external_readers_see_the_edits() {
         })
         .collect();
         let (boxes, rot) = &info[number - 1];
-        assert_eq!(boxes, &expected, "страница {number}");
-        assert_eq!(*rot, page.rotate(), "страница {number}");
+        assert_eq!(boxes, &expected, "page {number}");
+        assert_eq!(*rot, page.rotate(), "page {number}");
         let media = page.media_box();
         let (w, h) = (
             (media.right - media.left) as usize,
@@ -196,6 +195,6 @@ fn external_readers_see_the_edits() {
         } else {
             (h, w)
         };
-        assert_eq!(sizes[number - 1], expected, "страница {number}");
+        assert_eq!(sizes[number - 1], expected, "page {number}");
     }
 }

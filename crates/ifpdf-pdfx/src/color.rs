@@ -1,9 +1,8 @@
-//! Colour rules of П4 (brief П3в–П6, decision B3; design "П4", step 2): 15930-7 §6.4.3.2–
-//! 6.4.3.4 and §6.20 over the colour uses of printing content ([`Facts::content`]). The space
-//! of a use is the one after `/Default*` (the interpreter substitutes it, B0); bases of
-//! Indexed and Pattern and alternates of Separation and DeviceN count (6.4.3.1, 6.4.3.4).
-//! Without a single `GTS_PDFX` intent the rules comparing with the printing condition are
-//! `unchecked` `File` (T43).
+//! Colour rules of P4 (brief P3v–P6, decision B3; design "P4", step 2): 15930-7 §6.4.3.2–6.4.3.4
+//! and §6.20 over the colour uses of printing content ([`Facts::content`]). The space of a use is
+//! the one after `/Default*` (the interpreter substitutes it, B0); bases of Indexed and Pattern and
+//! alternates of Separation and DeviceN count (6.4.3.1, 6.4.3.4). Without a single `GTS_PDFX`
+//! intent the rules comparing with the printing condition are `unchecked` `File` (T43).
 use std::collections::BTreeMap;
 
 use ifpdf_conform::{Cause, Collector, Level, Place};
@@ -431,8 +430,8 @@ pub(crate) fn device_space(facts: &Facts<'_>, out: &mut Collector) {
             }
         });
     }
-    // A JPX image without `/ColorSpace` with CMYK data and no profile is DeviceCMYK
-    // (15930-7 §6.27; design "П5", step 5).
+    // A JPX image without `/ColorSpace` with CMYK data and no profile is DeviceCMYK (15930-7 §6.27;
+    // design "P5", step 5).
     for (&id, &page) in &content.jpx {
         match facts.jpx(id) {
             Ok(summary) if crate::jpx::bare_cmyk(&summary) => {
@@ -618,8 +617,8 @@ pub(crate) fn icc_same_as_oi(facts: &Facts<'_>, out: &mut Collector) {
             }
         })
     };
-    // Decided once per profile object, whatever the number of pages using it: every
-    // decode spends the shared ceiling (diff review П3в–П6, DD3).
+    // Decided once per profile object, whatever the number of pages using it: every decode spends
+    // the shared ceiling (diff review P3v–P6, DD3).
     let mut decided: BTreeMap<_, Result<bool, String>> = BTreeMap::new();
     let mut done = std::collections::BTreeSet::new();
     for (page, value, _) in list {
@@ -727,8 +726,8 @@ pub(crate) fn devicen_colorants(facts: &Facts<'_>, out: &mut Collector) {
 }
 
 /// `pdfx.color.spot_name_confusing` (6.4.3.4, should): spots named Red, Green, Blue, Gray.
-/// X-1:2001, X-1a:2001 (15930-1 §6.3.3 NOTE) and X-1a:2003 (15930-4 §6.2.3 NOTE) name only
-/// Red, Green and Blue (brief П3в–П6, D1).
+/// X-1:2001, X-1a:2001 (15930-1 §6.3.3 NOTE) and X-1a:2003 (15930-4 §6.2.3 NOTE) name only Red,
+/// Green and Blue (brief P3v–P6, D1).
 pub(crate) fn spot_name_confusing(facts: &Facts<'_>, out: &mut Collector) {
     let confusing = if crate::old(facts.part) {
         CONFUSING.get(..3).unwrap_or_default()
@@ -840,8 +839,8 @@ fn alternate_form(facts: &Facts<'_>, space: &ColorSpace) -> Result<Vec<u8>, Stri
 }
 
 /// `pdfx.color.separation_consistent` (6.4.3.4): Separations of one name have the same
-/// `tintTransform` and `alternateSpace`. X-3:2002 asks it in a NOTE (15930-3 §6.2.7 NOTE 2):
-/// a `warning` there (brief П3в–П6, D1).
+/// `tintTransform` and `alternateSpace`. X-3:2002 asks it in a NOTE (15930-3 §6.2.7 NOTE 2): a
+/// `warning` there (brief P3v–P6, D1).
 pub(crate) fn separation_consistent(facts: &Facts<'_>, out: &mut Collector) {
     let level = if *facts.part == crate::X3_2002 {
         Level::Warning

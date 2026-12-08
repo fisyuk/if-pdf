@@ -1,5 +1,5 @@
-//! ΔE00 of Т13 (S1-52 `design.md`) shared by the image and shading tests: page pixels on the
-//! plan's profiles, Lab D50 through P, CIEDE2000 and the Т13 thresholds.
+//! ΔE00 of T13 (S1-52 `design.md`) shared by the image and shading tests: page pixels on the
+//! plan's profiles, Lab D50 through P, CIEDE2000 and the T13 thresholds.
 
 use ifpdf_model::Document;
 use ifpdf_transform::Plan;
@@ -145,7 +145,7 @@ pub fn stats(a: &[[u16; 4]], b: &[[u16; 4]]) -> (f64, f64, f64) {
     (mean, p99, over)
 }
 
-/// Т13 over paired pixels: ΔE00 mean ≤ 0.5, p99 ≤ 2.0, share over 5 ≤ 0.1 %; `Err` names
+/// T13 over paired pixels: ΔE00 mean ≤ 0.5, p99 ≤ 2.0, share over 5 ≤ 0.1 %; `Err` names
 /// the numbers.
 pub fn t13(a: &[[u16; 4]], b: &[[u16; 4]]) -> Result<(), String> {
     let (mean, p99, over) = stats(a, b);

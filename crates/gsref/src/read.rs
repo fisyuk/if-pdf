@@ -1,7 +1,7 @@
-//! Свои читатели растров (бриф, Р6): TIFF (пластина), PSD (`psdcmyk16`), PNG.
+//! Own raster readers (brief, R6): TIFF (a plate), PSD (`psdcmyk16`), PNG.
 //!
-//! Значение пикселя приводится к краске: 0 — нет, 255 или 65535 — 100 %. Чужой файл
-//! не роняет читатель: каждое смещение и длина проверяются, итог — ошибка.
+//! A pixel value is converted to colourant: 0 — none, 255 or 65535 — 100 %. A foreign file does not
+//! crash the reader: every offset and length is checked, the result is an error.
 use std::borrow::Cow;
 use std::io::Cursor;
 
@@ -12,16 +12,16 @@ use crate::{Bits, Plane, Rendered, Samples};
 
 pub mod rows;
 
-/// Вид ошибки чтения.
+/// Kind of a read error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReadErrorKind {
-    /// Файл битый или устроен не так, как пишет gs.
+    /// The file is broken or built not as gs writes it.
     Unreadable,
-    /// Допустимый, но не поддержанный стендом вид файла.
+    /// A valid kind of file that the stand does not support.
     Unsupported,
-    /// PNG с альфой меньше 255 (`side.alpha`).
+    /// A PNG with alpha below 255 (`side.alpha`).
     Alpha,
-    /// Растр больше разрешённого числа пикселей (`stand.limit`).
+    /// A raster larger than the allowed number of pixels (`stand.limit`).
     Limit,
 }
 
@@ -50,13 +50,13 @@ fn over_limit(width: u32, height: u32, max_pixels: u64) -> Result<usize, ReadErr
     if area > max_pixels {
         return Err(ReadError {
             kind: ReadErrorKind::Limit,
-            message: format!("{width}×{height} больше предела {max_pixels} пикселей"),
+            message: format!("{width}×{height} is above the limit of {max_pixels} pixels"),
         });
     }
-    usize::try_from(area).map_err(|_| unreadable("растр слишком велик"))
+    usize::try_from(area).map_err(|_| unreadable("the raster is too large"))
 }
 
-/// Одна пластина: краска по строкам сверху вниз.
+/// One plate: colourant by rows from top to bottom.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Gray {
     pub width: u32,
@@ -64,7 +64,7 @@ pub struct Gray {
     pub ink: Samples,
 }
 
-/// Сырые отсчёты `bytes` (8 или 16 бит в порядке `big`) → краска.
+/// Raw samples `bytes` (8 or 16 bit in `big` order) → colourant.
 fn samples(raw: &[u8], bits: Bits, big: bool, invert: bool) -> Samples {
     let mut out = match bits {
         Bits::Eight => Samples::U8(Vec::with_capacity(raw.len())),
@@ -136,18 +136,18 @@ struct Entry {
     tag: u16,
     kind: u16,
     count: u64,
-    /// Значение или смещение: 4 байта классического TIFF или 8 байт BigTIFF.
+    /// A value or offset: 4 bytes of classic TIFF or 8 bytes of BigTIFF.
     value: [u8; 8],
 }
 
 impl<S: At + ?Sized> Tiff<'_, S> {
-    /// Байты `at..at + len`; смещение BigTIFF 64-битное — сумма без переполнения (ревью
-    /// диффа посадки 1 S1-36, принцип 7).
+    /// Bytes `at..at + len`; a BigTIFF offset is 64-bit — the sum without overflow (diff review of
+    /// part 1 of S1-36, principle 7).
     fn bytes(&self, at: usize, len: usize) -> Result<Cow<'_, [u8]>, ReadError> {
         at.checked_add(len)
             .and_then(|end| u64::try_from(end).ok())
             .filter(|&end| end <= self.src.size())
-            .ok_or_else(|| unreadable("TIFF обрезан"))?;
+            .ok_or_else(|| unreadable("TIFF is truncated"))?;
         self.src.fetch(at as u64, len)
     }
 
@@ -159,12 +159,12 @@ impl<S: At + ?Sized> Tiff<'_, S> {
         Ok(number(&self.bytes(at, 8)?, self.big))
     }
 
-    /// BigTIFF (версия 43, смещения по 8 байт; бриф S1-36, Р8 (з)).
+    /// BigTIFF (version 43, offsets of 8 bytes; brief S1-36, R8 (z)).
     fn wide(&self) -> Result<bool, ReadError> {
         match self.u16_at(2)? {
             42 => Ok(false),
             43 if self.u16_at(4)? == 8 && self.u16_at(6)? == 0 => Ok(true),
-            _ => Err(unreadable("не TIFF")),
+            _ => Err(unreadable("not a TIFF")),
         }
     }
 
@@ -176,10 +176,11 @@ impl<S: At + ?Sized> Tiff<'_, S> {
     fn entries(&self) -> Result<Vec<Entry>, ReadError> {
         let order = self.bytes(0, 4)?;
         if !matches!(*order, [b'I', b'I', _, 0] | [b'M', b'M', 0, _]) {
-            return Err(unreadable("не TIFF"));
+            return Err(unreadable("not a TIFF"));
         }
         let wide = self.wide()?;
-        let to_usize = |v: u64| usize::try_from(v).map_err(|_| unreadable("смещение вне файла"));
+        let to_usize =
+            |v: u64| usize::try_from(v).map_err(|_| unreadable("offset outside the file"));
         let (ifd, count, head, size) = if wide {
             let ifd = to_usize(self.u64_at(8)?)?;
             (ifd, to_usize(self.u64_at(ifd)?)?, 8, 20)
@@ -187,12 +188,12 @@ impl<S: At + ?Sized> Tiff<'_, S> {
             let ifd = self.u32_at(4)? as usize;
             (ifd, usize::from(self.u16_at(ifd)?), 2, 12)
         };
-        // IFD целиком, со смещением следующего IFD в конце.
+        // The whole IFD, with the offset of the next IFD at the end.
         let end = count
             .checked_mul(size)
             .and_then(|n| n.checked_add(ifd.checked_add(head)?))
             .filter(|&end| end as u64 <= self.src.size())
-            .ok_or_else(|| unreadable("IFD обрезан"))?;
+            .ok_or_else(|| unreadable("IFD is truncated"))?;
         match wide {
             true => self.u64_at(end).map(drop)?,
             false => self.u32_at(end).map(drop)?,
@@ -204,7 +205,7 @@ impl<S: At + ?Sized> Tiff<'_, S> {
             let field = |at: usize, len: usize| {
                 record
                     .get(at..at + len)
-                    .ok_or_else(|| unreadable("IFD обрезан"))
+                    .ok_or_else(|| unreadable("IFD is truncated"))
             };
             let mut value = [0u8; 8];
             for (slot, b) in value.iter_mut().zip(field(value_at, size - value_at)?) {
@@ -220,7 +221,7 @@ impl<S: At + ?Sized> Tiff<'_, S> {
         Ok(entries)
     }
 
-    /// Значения тега SHORT или LONG; массив вне записи читается одним куском.
+    /// Values of a SHORT or LONG tag; an array outside the entry is read in one piece.
     fn values(&self, entry: &Entry) -> Result<Vec<u64>, ReadError> {
         let wide = self.src.size() >= 4 && self.wide()?;
         let size = match entry.kind {
@@ -235,11 +236,11 @@ impl<S: At + ?Sized> Tiff<'_, S> {
             }
         };
         let count = usize::try_from(entry.count)
-            .map_err(|_| unreadable(format!("тег {}: длина вне файла", entry.tag)))?;
+            .map_err(|_| unreadable(format!("tag {}: length outside the file", entry.tag)))?;
         let total = count
             .checked_mul(size)
             .filter(|&t| t as u64 <= self.src.size().max(8))
-            .ok_or_else(|| unreadable(format!("тег {}: длина вне файла", entry.tag)))?;
+            .ok_or_else(|| unreadable(format!("tag {}: length outside the file", entry.tag)))?;
         let inline_len = if wide { 8 } else { 4 };
         let raw: Cow<'_, [u8]> = if total <= inline_len {
             Cow::Borrowed(entry.value.get(..total).unwrap_or_default())
@@ -248,7 +249,7 @@ impl<S: At + ?Sized> Tiff<'_, S> {
             let offset = usize::try_from(offset)
                 .ok()
                 .filter(|o| o.checked_add(total).is_some())
-                .ok_or_else(|| unreadable("смещение вне файла"))?;
+                .ok_or_else(|| unreadable("offset outside the file"))?;
             self.bytes(offset, total)?
         };
         let mut out = Vec::with_capacity(count);
@@ -258,12 +259,12 @@ impl<S: At + ?Sized> Tiff<'_, S> {
 
     fn single(&self, entries: &[Entry], tag: u16, default: Option<u64>) -> Result<u64, ReadError> {
         match entries.iter().find(|e| e.tag == tag) {
-            None => default.ok_or_else(|| unreadable(format!("нет тега {tag}"))),
+            None => default.ok_or_else(|| unreadable(format!("no tag {tag}"))),
             Some(entry) => {
                 let values = self.values(entry)?;
                 match values.as_slice() {
                     [value] => Ok(*value),
-                    _ => Err(unsupported(format!("тег {tag}: {} значений", values.len()))),
+                    _ => Err(unsupported(format!("tag {tag}: {} values", values.len()))),
                 }
             }
         }
@@ -273,12 +274,12 @@ impl<S: At + ?Sized> Tiff<'_, S> {
         let entry = entries
             .iter()
             .find(|e| e.tag == tag)
-            .ok_or_else(|| unreadable(format!("нет тега {tag}")))?;
+            .ok_or_else(|| unreadable(format!("no tag {tag}")))?;
         self.values(entry)
     }
 }
 
-/// Номера тегов первого IFD по порядку файла.
+/// Tag numbers of the first IFD in file order.
 pub fn tiff_tag_ids(data: &[u8]) -> Result<Vec<u16>, ReadError> {
     let big = data.first() == Some(&b'M');
     Ok(Tiff { src: data, big }
@@ -313,11 +314,11 @@ fn size_tags<S: At + ?Sized>(
     entries: &[Entry],
 ) -> Result<(u32, u32), ReadError> {
     let width = u32::try_from(file.single(entries, 256, None)?)
-        .map_err(|_| unreadable("ширина вне u32"))?;
+        .map_err(|_| unreadable("width outside u32"))?;
     let height = u32::try_from(file.single(entries, 257, None)?)
-        .map_err(|_| unreadable("высота вне u32"))?;
+        .map_err(|_| unreadable("height outside u32"))?;
     if width == 0 || height == 0 {
-        return Err(unreadable("пустой растр"));
+        return Err(unreadable("empty raster"));
     }
     Ok((width, height))
 }
@@ -326,7 +327,7 @@ fn size_tags<S: At + ?Sized>(
 fn plate_head<S: At + ?Sized>(file: &Tiff<'_, S>, entries: &[Entry]) -> Result<Head, ReadError> {
     let (width, height) = size_tags(file, entries)?;
     if file.single(entries, 277, Some(1))? != 1 {
-        return Err(unsupported("больше одного канала"));
+        return Err(unsupported("more than one channel"));
     }
     let bits = match file.single(entries, 258, Some(1))? {
         8 => Bits::Eight,
@@ -335,7 +336,7 @@ fn plate_head<S: At + ?Sized>(file: &Tiff<'_, S>, entries: &[Entry]) -> Result<H
     };
     let compression = file.single(entries, 259, Some(1))?;
     if compression != 1 && compression != 5 {
-        return Err(unsupported(format!("сжатие {compression}")));
+        return Err(unsupported(format!("compression {compression}")));
     }
     if file.single(entries, 317, Some(1))? != 1 {
         return Err(unsupported("Predictor ≠ 1"));
@@ -371,13 +372,13 @@ fn composite_head<S: At + ?Sized>(
 ) -> Result<Head, ReadError> {
     let (width, height) = size_tags(file, entries)?;
     if file.single(entries, 277, None)? != 4 {
-        return Err(unsupported("композит не 4 канала"));
+        return Err(unsupported("the composite is not 4 channels"));
     }
     if file.list(entries, 258)?.iter().any(|&b| b != 8) {
-        return Err(unsupported("композит не 8 бит"));
+        return Err(unsupported("the composite is not 8 bit"));
     }
     if file.single(entries, 262, None)? != 5 {
-        return Err(unsupported("композит не Separated"));
+        return Err(unsupported("the composite is not Separated"));
     }
     if file.single(entries, 332, Some(1))? != 1 {
         return Err(unsupported("InkSet ≠ 1"));
@@ -395,7 +396,7 @@ fn composite_head<S: At + ?Sized>(
     }
     let compression = file.single(entries, 259, Some(1))?;
     if compression != 1 && compression != 5 {
-        return Err(unsupported(format!("сжатие {compression}")));
+        return Err(unsupported(format!("compression {compression}")));
     }
     Ok(Head {
         width,
@@ -436,12 +437,12 @@ impl Strips {
         let counts = file.list(entries, 279)?;
         let strips = (u64::from(height)).div_ceil(rows_per_strip);
         if offsets.len() as u64 != strips || counts.len() != offsets.len() {
-            return Err(unreadable("число полос не сходится"));
+            return Err(unreadable("the number of strips does not match"));
         }
-        // Память — по объявленным полосам, а не по заголовку: файл в килобайт с заголовком
-        // 30000 × 30000 не должен занимать 900 МБ (ревью диффа, решение координатора 9).
+        // Memory is by the declared strips, not by the header: a one-kilobyte file with a header of
+        // 30000 × 30000 must not take 900 MB (diff review, coordinator's decision 9).
         if compression == 1 && Self::declared(&counts) < total {
-            return Err(unreadable("полосы короче растра"));
+            return Err(unreadable("the strips are shorter than the raster"));
         }
         Ok(Self {
             rows_per_strip,
@@ -470,20 +471,20 @@ impl Strips {
         let expected = usize::try_from(rows)
             .ok()
             .and_then(|r| r.checked_mul(row))
-            .ok_or_else(|| unreadable("полоса слишком велика"))?;
+            .ok_or_else(|| unreadable("the strip is too large"))?;
         let (offset, count) = (
             self.offsets.get(k).copied().unwrap_or(u64::MAX),
             self.counts.get(k).copied().unwrap_or(u64::MAX),
         );
-        let start = usize::try_from(offset).map_err(|_| unreadable("смещение полосы"))?;
-        let len = usize::try_from(count).map_err(|_| unreadable("длина полосы"))?;
+        let start = usize::try_from(offset).map_err(|_| unreadable("strip offset"))?;
+        let len = usize::try_from(count).map_err(|_| unreadable("strip length"))?;
         start
             .checked_add(len)
             .and_then(|end| u64::try_from(end).ok())
             .filter(|&end| end <= size)
-            .ok_or_else(|| unreadable("полоса вне файла"))?;
+            .ok_or_else(|| unreadable("strip outside the file"))?;
         if compression == 1 && len < expected {
-            return Err(unreadable("полоса короче строки"));
+            return Err(unreadable("strip shorter than the row"));
         }
         Ok(Span {
             start,
@@ -507,7 +508,7 @@ fn lzw_strip(packed: &[u8], expected: usize, out: &mut Vec<u8>) -> Result<(), Re
     )
     .map_err(|e| unreadable(format!("LZW: {e}")))?;
     if out.len() - before != expected {
-        return Err(unreadable("LZW: полоса короче ожидаемого"));
+        return Err(unreadable("LZW: the strip is shorter than expected"));
     }
     Ok(())
 }
@@ -531,8 +532,8 @@ fn whole_tiff(data: &[u8], max_pixels: u64, composite: bool) -> Result<(Head, Ve
     Ok((head, raw))
 }
 
-/// Байты полос по порядку: без сжатия или LZW (`EarlyChange 1`); `row` — байт строки,
-/// `total` — байт растра.
+/// Bytes of the strips in order: uncompressed or LZW (`EarlyChange 1`); `row` is the bytes of a
+/// row, `total` — the bytes of the raster.
 fn strip_bytes(
     data: &[u8],
     strips: &Strips,
@@ -544,16 +545,16 @@ fn strip_bytes(
     let declared = Strips::declared(&strips.counts);
     let mut raw = Vec::new();
     raw.try_reserve(usize::try_from(declared).map_or(total, |d| d.min(total)))
-        .map_err(|_| unreadable("нет памяти под растр"))?;
+        .map_err(|_| unreadable("no memory for the raster"))?;
     for k in 0..strips.offsets.len() {
         let span = strips.span(k, height, row, data.len() as u64, compression)?;
         let bytes = data
             .get(span.start..span.start + span.len)
-            .ok_or_else(|| unreadable("полоса вне файла"))?;
+            .ok_or_else(|| unreadable("strip outside the file"))?;
         if compression == 1 {
             let strip = bytes
                 .get(..span.expected)
-                .ok_or_else(|| unreadable("полоса короче строки"))?;
+                .ok_or_else(|| unreadable("strip shorter than the row"))?;
             raw.extend_from_slice(strip);
         } else {
             lzw_strip(bytes, span.expected, &mut raw)?;
@@ -562,8 +563,8 @@ fn strip_bytes(
     Ok(raw)
 }
 
-/// Пластина TIFF: II и MM, первый IFD, полосы; сжатие 1 или 5 (LZW с EarlyChange 1, З2);
-/// 1 канал 8 или 16 бит; `min-is-black` → макс − v, `min-is-white` → v.
+/// TIFF plate: II and MM, the first IFD, strips; compression 1 or 5 (LZW with EarlyChange 1, Z2); 1
+/// channel of 8 or 16 bit; `min-is-black` → max − v, `min-is-white` → v.
 pub fn tiff(data: &[u8], max_pixels: u64) -> Result<Gray, ReadError> {
     let (head, raw) = whole_tiff(data, max_pixels, false)?;
     let big = data.first() == Some(&b'M');
@@ -574,9 +575,9 @@ pub fn tiff(data: &[u8], max_pixels: u64) -> Result<Gray, ReadError> {
     })
 }
 
-/// Композит `tiffsep` (`p<N>.tif`, бриф S1-16, Р14): `PhotometricInterpretation` 5,
-/// 4 канала по 8 бит, `PlanarConfiguration` 1, `InkSet` нет или 1; сжатие 1 или 5.
-/// Возвращает ширину, высоту и C, M, Y, K по пикселям — краску как есть.
+/// `tiffsep` composite (`p<N>.tif`, brief S1-16, R14): `PhotometricInterpretation` 5, 4 channels of
+/// 8 bit, `PlanarConfiguration` 1, `InkSet` absent or 1; compression 1 or 5. Returns the width, the
+/// height and C, M, Y, K per pixel — colourant as it is.
 pub fn tiff_composite(data: &[u8], max_pixels: u64) -> Result<(u32, u32, Vec<u8>), ReadError> {
     let (head, raw) = whole_tiff(data, max_pixels, true)?;
     Ok((head.width, head.height, raw))
@@ -584,8 +585,8 @@ pub fn tiff_composite(data: &[u8], max_pixels: u64) -> Result<(u32, u32, Vec<u8>
 
 // ---------- PSD ----------
 
-/// Растр `psdcmyk16`: процессные каналы и каналы плашек с именами из ресурса 1006.
-/// Пустое имя — объявленная, но не нарисованная плашка.
+/// Raster `psdcmyk16`: process channels and spot colourant channels with names from resource 1006.
+/// An empty name is a declared but undrawn spot colourant.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Psd {
     pub width: u32,
@@ -606,7 +607,7 @@ impl<'a, S: At + ?Sized> Reader<'a, S> {
             .at
             .checked_add(n)
             .filter(|&end| end as u64 <= self.src.size())
-            .ok_or_else(|| unreadable("PSD обрезан"))?;
+            .ok_or_else(|| unreadable("PSD is truncated"))?;
         Ok(std::mem::replace(&mut self.at, end))
     }
 
@@ -624,8 +625,8 @@ impl<'a, S: At + ?Sized> Reader<'a, S> {
     }
 }
 
-/// Имена каналов плашек из ресурса 1006: строки Паскаля. Их ровно `expected`, остаток —
-/// не больше одного нулевого байта выравнивания (З3), иначе ошибка.
+/// Names of the spot colourant channels from resource 1006: Pascal strings. There are exactly
+/// `expected` of them, the remainder is at most one zero padding byte (Z3), otherwise an error.
 fn alpha_names(data: &[u8], expected: usize) -> Result<Vec<Vec<u8>>, ReadError> {
     let mut names = Vec::with_capacity(expected);
     let mut at = 0;
@@ -633,17 +634,17 @@ fn alpha_names(data: &[u8], expected: usize) -> Result<Vec<Vec<u8>>, ReadError> 
         let len = usize::from(
             *data
                 .get(at)
-                .ok_or_else(|| unreadable("ресурс 1006: имён меньше каналов"))?,
+                .ok_or_else(|| unreadable("resource 1006: fewer names than channels"))?,
         );
         let name = data
             .get(at + 1..at + 1 + len)
-            .ok_or_else(|| unreadable("ресурс 1006 обрезан"))?;
+            .ok_or_else(|| unreadable("resource 1006 is truncated"))?;
         names.push(name.to_vec());
         at += 1 + len;
     }
     match data.get(at..).unwrap_or_default() {
         [] | [0] => Ok(names),
-        _ => Err(unreadable("ресурс 1006: имён больше каналов")),
+        _ => Err(unreadable("resource 1006: more names than channels")),
     }
 }
 
@@ -662,10 +663,10 @@ struct PsdHead {
 fn psd_head<S: At + ?Sized>(src: &S) -> Result<PsdHead, ReadError> {
     let mut r = Reader { src, at: 0 };
     if *r.take(4)? != *b"8BPS" {
-        return Err(unreadable("не PSD"));
+        return Err(unreadable("not a PSD"));
     }
     if r.u16()? != 1 {
-        return Err(unsupported("версия PSD ≠ 1"));
+        return Err(unsupported("PSD version ≠ 1"));
     }
     r.skip(6)?;
     let channels = usize::from(r.u16()?);
@@ -677,13 +678,13 @@ fn psd_head<S: At + ?Sized>(src: &S) -> Result<PsdHead, ReadError> {
         other => return Err(unsupported(format!("{other} бит"))),
     };
     if r.u16()? != 4 {
-        return Err(unsupported("режим PSD не CMYK"));
+        return Err(unsupported("PSD mode is not CMYK"));
     }
     if channels < 4 {
-        return Err(unreadable("каналов меньше четырёх"));
+        return Err(unreadable("fewer than four channels"));
     }
     if width == 0 || height == 0 {
-        return Err(unreadable("пустой растр"));
+        return Err(unreadable("empty raster"));
     }
     let color_mode = r.u32()? as usize;
     r.skip(color_mode)?;
@@ -696,11 +697,11 @@ fn psd_head<S: At + ?Sized>(src: &S) -> Result<PsdHead, ReadError> {
     };
     while res.at < resources.len() {
         if *res.take(4)? != *b"8BIM" {
-            return Err(unreadable("ресурс без 8BIM"));
+            return Err(unreadable("resource without 8BIM"));
         }
         let id = res.u16()?;
         let name_len = usize::from(res.take(1)?.first().copied().unwrap_or(0));
-        // Имя ресурса с байтом длины выравнивается до чётного.
+        // The name of a resource with a length byte is padded to even.
         res.skip(name_len + usize::from(name_len % 2 == 0))?;
         let size = res.u32()? as usize;
         let body = res.take(size)?;
@@ -709,7 +710,7 @@ fn psd_head<S: At + ?Sized>(src: &S) -> Result<PsdHead, ReadError> {
         }
         if id == 1006 {
             if names.is_some() {
-                return Err(unreadable("ресурс 1006 дважды"));
+                return Err(unreadable("resource 1006 twice"));
             }
             names = Some(alpha_names(&body, channels - 4)?);
         }
@@ -717,12 +718,12 @@ fn psd_head<S: At + ?Sized>(src: &S) -> Result<PsdHead, ReadError> {
     let names = match names {
         Some(names) => names,
         None if channels == 4 => Vec::new(),
-        None => return Err(unreadable("нет ресурса 1006 при каналах плашек")),
+        None => return Err(unreadable("no resource 1006 with spot colourant channels")),
     };
     let layers = r.u32()? as usize;
     r.skip(layers)?;
     if r.u16()? != 0 {
-        return Err(unsupported("сжатие PSD ≠ 0"));
+        return Err(unsupported("PSD compression ≠ 0"));
     }
     Ok(PsdHead {
         width,
@@ -734,14 +735,14 @@ fn psd_head<S: At + ?Sized>(src: &S) -> Result<PsdHead, ReadError> {
     })
 }
 
-/// PSD: `8BPS`, версия 1, режим 4 (CMYK), 8 или 16 бит, только сжатие 0; краска = макс − v.
+/// PSD: `8BPS`, version 1, mode 4 (CMYK), 8 or 16 bit, only compression 0; colourant = max − v.
 pub fn psd(data: &[u8], max_pixels: u64) -> Result<Psd, ReadError> {
     let head = psd_head(data)?;
     let (width, height, bits, channels) = (head.width, head.height, head.bits, head.channels);
     let area = over_limit(width, height, max_pixels.saturating_div(channels as u64))?;
     let plane_bytes = area
         .checked_mul(usize::from(bits.depth() / 8))
-        .ok_or_else(|| unreadable("растр слишком велик"))?;
+        .ok_or_else(|| unreadable("the raster is too large"))?;
     let mut r = Reader {
         src: data,
         at: head.data_start,
@@ -753,7 +754,7 @@ pub fn psd(data: &[u8], max_pixels: u64) -> Result<Psd, ReadError> {
         out.push((name, samples(&raw, bits, true, true)));
     }
     if r.at != data.len() {
-        return Err(unreadable("лишние байты после каналов"));
+        return Err(unreadable("extra bytes after the channels"));
     }
     Ok(Psd {
         width,
@@ -763,10 +764,10 @@ pub fn psd(data: &[u8], max_pixels: u64) -> Result<Psd, ReadError> {
     })
 }
 
-/// Растр эталона `psdcmyk16`: процессные пластины и плашки по порядку каналов. Канал с
-/// пустым именем — свободное место ёмкости (`research/23` §1.4): без краски
-/// пропускается, с краской (пластина `All`) — плоскость с пустым именем (бриф S1-15,
-/// Р13; было — ошибка, бриф S1-13, Р6).
+/// Raster of the reference `psdcmyk16`: process plates and spot plates in channel order. A channel
+/// with an empty name is free capacity (`research/23` §1.4): without colourant it is skipped, with
+/// colourant (the plate `All`) — a plane with an empty name (brief S1-15, R13; it was an error,
+/// brief S1-13, R6).
 pub fn psd_rendered(psd: Psd) -> Result<Rendered, ReadError> {
     let mut plates = Vec::with_capacity(psd.channels.len());
     for (name, ink) in psd.channels {
@@ -787,7 +788,7 @@ pub fn psd_rendered(psd: Psd) -> Result<Rendered, ReadError> {
 
 // ---------- PNG ----------
 
-/// Растр PNG: серый — пластина, RGB — три канала краски (255 − v).
+/// PNG raster: grey is a plate, RGB is three colourant channels (255 − v).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PngImage {
     Gray(Gray),
@@ -799,7 +800,7 @@ pub enum PngImage {
 }
 
 impl PngImage {
-    /// Растр RGB (`R`, `G`, `B`); серый — `None`.
+    /// RGB raster (`R`, `G`, `B`); grey — `None`.
     pub fn into_rgb(self) -> Option<Rendered> {
         let PngImage::Rgb {
             width,
@@ -828,8 +829,8 @@ impl PngImage {
     }
 }
 
-/// PNG через `png`: серый 8 или 16 бит — пластина (макс − v); RGB 8 бит — каналы;
-/// RGBA — только при альфе 255 везде, иначе `Alpha`; прочее — `Unsupported`.
+/// PNG through `png`: grey of 8 or 16 bit — a plate (max − v); RGB of 8 bit — channels; RGBA — only
+/// with alpha 255 everywhere, otherwise `Alpha`; the rest — `Unsupported`.
 pub fn png(data: &[u8], max_pixels: u64) -> Result<PngImage, ReadError> {
     let limits = png::Limits {
         bytes: usize::try_from(max_pixels.saturating_mul(8)).unwrap_or(usize::MAX),
@@ -846,11 +847,11 @@ pub fn png(data: &[u8], max_pixels: u64) -> Result<PngImage, ReadError> {
         };
         (info.width, info.height, planes)
     };
-    // RGB — три плоскости: предел считается как 3·w·h (ревью диффа, решение 7).
+    // RGB is three planes: the limit is counted as 3·w·h (diff review, decision 7).
     let area = over_limit(width, height, max_pixels / planes)?;
     let size = reader
         .output_buffer_size()
-        .ok_or_else(|| unreadable("PNG слишком велик"))?;
+        .ok_or_else(|| unreadable("PNG is too large"))?;
     let mut buffer = vec![0; size];
     let frame = reader
         .next_frame(&mut buffer)
@@ -860,7 +861,7 @@ pub fn png(data: &[u8], max_pixels: u64) -> Result<PngImage, ReadError> {
         .map_err(|e| unreadable(format!("PNG: {e}")))?;
     let pixels = buffer
         .get(..frame.buffer_size())
-        .ok_or_else(|| unreadable("PNG обрезан"))?;
+        .ok_or_else(|| unreadable("PNG is truncated"))?;
     use png::{BitDepth, ColorType};
     match (frame.color_type, frame.bit_depth) {
         (ColorType::Grayscale, BitDepth::Eight) => Ok(PngImage::Gray(Gray {
@@ -880,7 +881,7 @@ pub fn png(data: &[u8], max_pixels: u64) -> Result<PngImage, ReadError> {
                 4
             };
             if pixels.len() != area * step {
-                return Err(unreadable("PNG: размер буфера"));
+                return Err(unreadable("PNG: buffer size"));
             }
             let mut channels = [
                 Vec::with_capacity(area),
@@ -892,7 +893,7 @@ pub fn png(data: &[u8], max_pixels: u64) -> Result<PngImage, ReadError> {
                     if rest.iter().any(|&alpha| alpha != 255) {
                         return Err(ReadError {
                             kind: ReadErrorKind::Alpha,
-                            message: "PNG с альфой меньше 255".into(),
+                            message: "PNG with alpha below 255".into(),
                         });
                     }
                     let [cr, cg, cb] = &mut channels;

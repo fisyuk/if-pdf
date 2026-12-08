@@ -1,10 +1,10 @@
-//! Правила П3а-1б (словари графики, намерения, ключи встроенного изображения; бриф S1-60
-//! П3а-1б, проверка 1) на синтетике частей 1–3.
+//! The P3a-1b rules (graphics dictionaries, intents, inline image keys; brief S1-60 P3a-1b, check
+//! 1) on synthetics of parts 1–3.
 //!
-//! Отношение 1: нарушенные правила П3а-1а и П3а-1б = цели случая (сравниваются правила со
-//! статусом `Checked`; правила вне `DONE` пропускаются). Отношение 2: то же, что у veraPDF
-//! 1.30.4 (`PDFE_VERAPDF`), кроме пар Т-строк (`exceptions`); «не проверено» не
-//! сравнивается. Итог veraPDF по пунктам графики печатается для `measurements.md`.
+//! Relation 1: the violated P3a-1a and P3a-1b rules = the targets of the case (the rules with
+//! status `Checked` are compared; the rules outside `DONE` are skipped). Relation 2: the same as
+//! for veraPDF 1.30.4 (`PDFE_VERAPDF`), except the pairs of T rows (`exceptions`); 'unchecked' is
+//! not compared. The veraPDF total by the graphics items is printed for `measurements.md`.
 mod common;
 
 use std::collections::BTreeSet;
@@ -22,11 +22,11 @@ const PARTS: [&Part; 3] = [&A1B, &A2B, &A3B];
 struct Case {
     name: &'static str,
     file: Vec<u8>,
-    /// Хвосты нарушенных правил по частям 1, 2, 3.
+    /// Tails of the violated rules by parts 1, 2, 3.
     targets: [Vec<&'static str>; 3],
 }
 
-/// Цели: ч.1 и ч.2/3.
+/// Targets: part 1 and parts 2/3.
 fn t(one: &[&'static str], two: &[&'static str]) -> [Vec<&'static str>; 3] {
     [one.to_vec(), two.to_vec(), two.to_vec()]
 }
@@ -39,8 +39,8 @@ fn case(name: &'static str, file: Vec<u8>, targets: [Vec<&'static str>; 3]) -> C
     }
 }
 
-/// Страница с `ExtGState` `/G0` (прямой словарь с добавкой `state`) и рисунком после `gs`;
-/// `extras` — с объекта 5.
+/// A page with `ExtGState` `/G0` (a direct dictionary with addition `state`) and a drawing after
+/// `gs`; `extras` are from object 5.
 fn gs(state: &str, extras: Vec<Vec<u8>>) -> Vec<u8> {
     page(
         &format!("/ExtGState << /G0 << /Type /ExtGState {state} >> >>"),
@@ -51,15 +51,15 @@ fn gs(state: &str, extras: Vec<Vec<u8>>) -> Vec<u8> {
 
 const GROUP: &str = "/Group << /S /Transparency >>";
 
-/// OPI 2.0 (словарь, ISO 32000-1, 14.11.7).
+/// OPI 2.0 (a dictionary, ISO 32000-1, 14.11.7).
 const OPI: &str = "/OPI << /2.0 << /Type /OPI /Version 2.0 /F (x.tif) /Inks /full_color >> >>";
 
-/// Форма `/G` мягкой маски: группа прозрачности с добавкой `dict`.
+/// A soft mask form `/G`: a transparency group with addition `dict`.
 fn g_form(dict: &str) -> Vec<u8> {
     form(&format!("{GROUP} {dict}"), b"0 0 1 1 re f")
 }
 
-/// Изображение 1×1 DeviceGray с битами `bits` и добавкой `dict`.
+/// A 1×1 DeviceGray image with bits `bits` and addition `dict`.
 fn image(bits: u8, dict: &str) -> Vec<u8> {
     let data: &[u8] = if bits == 16 { b"\0\0" } else { b"\0" };
     stream(
@@ -71,7 +71,7 @@ fn image(bits: u8, dict: &str) -> Vec<u8> {
     )
 }
 
-/// Маска 1×1 с битами `bits`.
+/// A 1×1 mask with bits `bits`.
 fn mask(bits: u8) -> Vec<u8> {
     stream(
         &format!(
@@ -82,7 +82,7 @@ fn mask(bits: u8) -> Vec<u8> {
     )
 }
 
-/// Страница рисует XObject 5 (`/X0 Do`); `extras` — с объекта 5.
+/// The page draws XObject 5 (`/X0 Do`); `extras` are from object 5.
 fn drawn(extras: Vec<Vec<u8>>) -> Vec<u8> {
     page(
         "/XObject << /X0 5 0 R >>",
@@ -91,19 +91,19 @@ fn drawn(extras: Vec<Vec<u8>>) -> Vec<u8> {
     )
 }
 
-/// XObject 5 в ресурсах страницы без `Do`.
+/// XObject 5 in the page resources without `Do`.
 fn unused(extras: Vec<Vec<u8>>) -> Vec<u8> {
     page("/XObject << /X0 5 0 R >>", b"0 0 10 10 re f", extras)
 }
 
-/// Страница со встроенным изображением 1×1 со словарём `dict`.
+/// A page with a 1×1 inline image with dictionary `dict`.
 fn inline(dict: &str) -> Vec<u8> {
     let mut content = format!("q 10 0 0 10 0 0 cm BI /W 1 /H 1 {dict} ID ").into_bytes();
     content.extend_from_slice(b"\0\nEI Q");
     page("", &content, vec![])
 }
 
-/// Полутон типа 1 с добавкой `extra`.
+/// A type 1 halftone with addition `extra`.
 fn screen(extra: &str) -> String {
     format!(
         "<< /Type /Halftone /HalftoneType 1 /Frequency 60 /Angle 45 /SpotFunction /Round \
@@ -111,12 +111,13 @@ fn screen(extra: &str) -> String {
     )
 }
 
-/// Полутон типа 5: `/Default` типа 1 и составляющие `parts`.
+/// A type 5 halftone: `/Default` of type 1 and components `parts`.
 fn type5(parts: &str) -> String {
     type5_default(false, parts)
 }
 
-/// Полутон типа 5: `/Default` типа 1 с функцией переноса или без и составляющие `parts`.
+/// A type 5 halftone: `/Default` of type 1 with or without a transfer function and components
+/// `parts`.
 fn type5_default(function: bool, parts: &str) -> String {
     format!(
         "<< /Type /Halftone /HalftoneType 5 /Default {} {parts} >>",
@@ -124,7 +125,7 @@ fn type5_default(function: bool, parts: &str) -> String {
     )
 }
 
-/// Ключ функции переноса `/Identity` или ничего.
+/// The transfer function key `/Identity` or nothing.
 fn identity(function: bool) -> &'static str {
     if function {
         "/TransferFunction /Identity"
@@ -133,7 +134,7 @@ fn identity(function: bool) -> &'static str {
     }
 }
 
-/// Составляющая `colorant` типа 5 с функцией переноса или без; `default` — функция у
+/// A type 5 component `colorant` with or without a transfer function; `default` is the function at
 /// `/Default`.
 fn transfer(default: bool, colorant: &str, function: bool) -> Vec<u8> {
     gs(
@@ -148,7 +149,7 @@ fn transfer(default: bool, colorant: &str, function: bool) -> Vec<u8> {
     )
 }
 
-/// Узор-заливка `/P0` (объект 5) с `/ExtGState` `state`; `extras` — с объекта 6.
+/// A shading pattern `/P0` (object 5) with `/ExtGState` `state`; `extras` are from object 6.
 fn shading_pattern(state: &str, extras: Vec<Vec<u8>>) -> Vec<u8> {
     let mut objects = vec![
         format!(
@@ -166,9 +167,9 @@ fn shading_pattern(state: &str, extras: Vec<Vec<u8>>) -> Vec<u8> {
     )
 }
 
-/// Слой 5 выключен; ресурсы 9: `ExtGState` `/T` с `/TR`, изображение `/Im` (7) с
-/// `/Interpolate true`, форма `/F2` (8) с `/OPI`, скрытая форма `/H` (6); `content` —
-/// страницы, `page` — добавка её словаря, `extras` — с объекта 10.
+/// Layer 5 is off; resources 9: `ExtGState` `/T` with `/TR`, image `/Im` (7) with `/Interpolate
+/// true`, form `/F2` (8) with `/OPI`, hidden form `/H` (6); `content` is the page's, `page` is an
+/// addition to its dictionary, `extras` are from object 10.
 fn hidden(content: &[u8], page: &str, extras: Vec<Vec<u8>>) -> Vec<u8> {
     let mut objects = vec![
         b"<< /Type /OCG /Name (L) >>".to_vec(),
@@ -189,7 +190,7 @@ fn hidden(content: &[u8], page: &str, extras: Vec<Vec<u8>>) -> Vec<u8> {
     )
 }
 
-/// Цели скрытого: `/TR`, `/Interpolate`, `/OPI` формы, неизвестный оператор.
+/// Targets of the hidden: `/TR`, `/Interpolate`, `/OPI` of the form, an unknown operator.
 fn hidden_targets() -> [Vec<&'static str>; 3] {
     t(
         &["6.2.8-1", "6.2.4-3", "6.2.4-2", "6.2.10-1"],
@@ -263,7 +264,7 @@ fn cases() -> Vec<Case> {
             ),
             t(&["6.4-1", "6.4-3"], &[]),
         ),
-        // Полутона.
+        // Halftones.
         case(
             "ht_type1",
             gs(&format!("/HT {}", screen("")), vec![]),
@@ -327,8 +328,8 @@ fn cases() -> Vec<Case> {
             ),
             tf(),
         ),
-        // Употребления `TransferFunction` (Т44): у первичной — запрещена, у непервичной —
-        // требуется, у `/Default` — требуется только при непервичной составляющей.
+        // Uses of `TransferFunction` (T44): forbidden on a primary one, required on a non-primary
+        // one, on `/Default` required only with a non-primary component.
         case("ht_tf_cyan", transfer(false, "Cyan", true), tf()),
         case("ht_tf_cyan_none", transfer(false, "Cyan", false), none()),
         case("ht_tf_gray", transfer(false, "Gray", true), tf()),
@@ -343,8 +344,8 @@ fn cases() -> Vec<Case> {
             transfer(false, "Spot1", true),
             tf(),
         ),
-        // Одна составляющая с функцией (объект 5) под непервичным и первичным именем —
-        // замер корпуса П3а-1б (Т44).
+        // One component with a function (object 5) under a non-primary and a primary name — a
+        // measurement of the P3a-1b corpus (T44).
         case(
             "ht_tf_shared",
             gs(
@@ -379,7 +380,7 @@ fn cases() -> Vec<Case> {
             gs(&format!("/HT {}", type5("")), vec![]),
             none(),
         ),
-        // Намерения.
+        // Intents.
         case("ri_foo", gs("/RI /Foo", vec![]), intent()),
         case(
             "image_intent_foo",
@@ -412,7 +413,7 @@ fn cases() -> Vec<Case> {
             ),
             none(),
         ),
-        // Изображения.
+        // Images.
         case(
             "image_alternates",
             drawn(vec![
@@ -461,7 +462,7 @@ fn cases() -> Vec<Case> {
             inline("/IM true /BPC 2"),
             t(&["6.2.4-5"], &["6.2.8-5"]),
         ),
-        // Лексика встроенного изображения: биты не маски, JPX (ревью диффа П3а-1б, п. 2).
+        // Inline image lexis: the bits are not a mask, JPX (diff review of P3a-1b, item 2).
         case(
             "inline_bpc3",
             inline("/CS /G /BPC 3"),
@@ -496,7 +497,7 @@ fn cases() -> Vec<Case> {
             none(),
         ),
         case("unused_image_opi", unused(vec![image(8, OPI)]), none()),
-        // Формы, `/Ref`, PostScript XObject.
+        // Forms, `/Ref`, PostScript XObjects.
         case(
             "form_opi",
             drawn(vec![form(OPI, b"0 0 1 1 re f")]),
@@ -528,7 +529,7 @@ fn cases() -> Vec<Case> {
             drawn(vec![stream("/Type /XObject /Subtype /PS", b"0 0 moveto")]),
             t(&["6.2.7-1"], &["6.2.9-3"]),
         ),
-        // Неиспользуемые PostScript XObject и `/Ref` — замер Т50 (ревью диффа П3а-1б, п. 3).
+        // Unused PostScript XObjects and `/Ref` — measurement T50 (diff review of P3a-1b, item 3).
         case(
             "unused_ps_xobject",
             unused(vec![stream("/Type /XObject /Subtype /PS", b"0 0 moveto")]),
@@ -561,7 +562,7 @@ fn cases() -> Vec<Case> {
             shading_pattern("/SMask << /S /Luminosity /G 6 0 R >>", vec![g_form(OPI)]),
             t(&["6.2.4-2", "6.4-1", "6.4-3"], &["6.2.9-1"]),
         ),
-        // Прозрачность.
+        // Transparency.
         case(
             "bm_foo",
             gs("/BM /Foo", vec![]),
@@ -623,7 +624,7 @@ fn cases() -> Vec<Case> {
             ),
             t(&["6.4-3"], &[]),
         ),
-        // JPXDecode (ч.1).
+        // JPXDecode (part 1).
         case(
             "jpx_image",
             drawn(vec![image(8, "/Filter /JPXDecode")]),
@@ -639,7 +640,7 @@ fn cases() -> Vec<Case> {
             unused(vec![image(8, "/Filter /JPXDecode")]),
             none(),
         ),
-        // Скрытое (Т53).
+        // Hidden (T53).
         case(
             "hidden_form",
             hidden(b"/H Do", "", vec![]),
@@ -664,7 +665,7 @@ fn cases() -> Vec<Case> {
             ),
             none(),
         ),
-        // Т25: непечатная аннотация.
+        // T25: a non-printed annotation.
         case(
             "nonprinting_annotation_opi",
             annotated(
@@ -677,7 +678,7 @@ fn cases() -> Vec<Case> {
     ]
 }
 
-/// Сравниваемые правила части: П3а-1а и П3а-1б со статусом `Checked` (хвосты).
+/// The compared rules of the part: P3a-1a and P3a-1b with status `Checked` (tails).
 fn compared(part: &'static Part) -> Vec<&'static str> {
     RULES
         .iter()
@@ -688,7 +689,7 @@ fn compared(part: &'static Part) -> Vec<&'static str> {
         .collect()
 }
 
-/// Наши нарушенные сравниваемые правила (хвосты), без «не проверено».
+/// Our violated compared rules (tails), without 'unchecked'.
 fn ours(report: &Report, part: &'static Part) -> BTreeSet<String> {
     let rules = compared(part);
     report
@@ -724,7 +725,7 @@ fn each_case_violates_exactly_its_rules() {
                 .collect();
             if mine != want || !unchecked.is_empty() {
                 wrong.push(format!(
-                    "{} {}: наши {mine:?}, цель {want:?}, не проверено {unchecked:?}",
+                    "{} {}: ours {mine:?}, target {want:?}, unchecked {unchecked:?}",
                     case.name, part.name
                 ));
             }
@@ -733,7 +734,7 @@ fn each_case_violates_exactly_its_rules() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Пары «случай, часть, правило», где veraPDF расходится по Т-строке.
+/// Pairs 'case, part, rule' where veraPDF diverges by a T row.
 fn exceptions() -> Vec<(&'static str, u8, &'static str, &'static str)> {
     let mut out = Vec::new();
     let mut add = |name: &'static str, one: &[&'static str], two: &[&'static str], line| {
@@ -746,12 +747,12 @@ fn exceptions() -> Vec<(&'static str, u8, &'static str, &'static str)> {
             }
         }
     };
-    // Т54: форму `/G` мягкой маски (словарь и содержимое) veraPDF 1.30.4 не судит.
+    // T54: veraPDF 1.30.4 does not judge the soft mask form `/G` (dictionary and content).
     add("tr_in_g_form", &["6.2.8-1", "6.4-3"], &["6.2.5-1"], "Т54");
     add("smask_tr", &["6.4-3"], &[], "Т54");
     add("smask_dict", &["6.4-3"], &[], "Т54");
     add("g_form_opi", &["6.2.4-2", "6.4-3"], &["6.2.9-1"], "Т54");
-    // Т55: `/ExtGState` узора-заливки veraPDF 1.30.4 не судит.
+    // T55: veraPDF 1.30.4 does not judge the `/ExtGState` of a shading pattern.
     add("tr_in_shading_pattern", &["6.2.8-1"], &["6.2.5-1"], "Т55");
     add(
         "shading_pattern_g_opi",
@@ -759,10 +760,11 @@ fn exceptions() -> Vec<(&'static str, u8, &'static str, &'static str)> {
         &["6.2.9-1"],
         "Т55",
     );
-    // Т56: маска у veraPDF 1.30.4 — только поток `/Mask`.
+    // T56: a mask for veraPDF 1.30.4 is only the `/Mask` stream.
     add("mask_bpc2", &["6.2.4-5"], &["6.2.8-5"], "Т56");
     add("inline_mask_bpc2", &["6.2.4-5"], &["6.2.8-5"], "Т56");
-    // Т44: первичные краски — и Gray, Red, Green, Blue; `/Default` судится по составляющим.
+    // T44: the primary colourants are also Gray, Red, Green, Blue; `/Default` is judged by the
+    // components.
     for name in [
         "ht_tf_gray",
         "ht_tf_red",
@@ -774,24 +776,23 @@ fn exceptions() -> Vec<(&'static str, u8, &'static str, &'static str)> {
     ] {
         add(name, &[], &["6.2.5-6"], "Т44");
     }
-    // Т58: составляющая — тот же объект, что `/Default`: veraPDF 1.30.4 судит его как
-    // `/Default`.
+    // T58: the component is the same object as `/Default`: veraPDF 1.30.4 judges it as `/Default`.
     add("ht_tf_shared_default", &[], &["6.2.5-6"], "Т58");
-    // Т57: `/CA`, `/ca` ч.1 — ровно 1; veraPDF 1.30.4 допускает |CA − 1| < 10⁻⁶.
+    // T57: `/CA`, `/ca` of part 1 — exactly 1; veraPDF 1.30.4 allows |CA − 1| < 10⁻⁶.
     add("ca_almost_one", &["6.4-5"], &[], "Т57");
-    // Т51: пустой `/BM []` режима не называет; veraPDF 1.30.4 в ч.1 даёт 6.4-4.
+    // T51: an empty `/BM []` names no mode; veraPDF 1.30.4 gives 6.4-4 in part 1.
     add("bm_empty_array", &["6.4-4"], &[], "Т51");
-    // Т59: JPXDecode встроенного изображения — нарушение ISO 32000-1 вне 6.1.10;
-    // veraPDF 1.30.4 даёт 6.1.10-1.
+    // T59: JPXDecode of an inline image is a violation of ISO 32000-1 outside 6.1.10; veraPDF
+    // 1.30.4 gives 6.1.10-1.
     add("inline_jpx", &[], &["6.1.10-1"], "Т59");
-    // Т53: вид скрытой аннотации перепись не исполняет.
+    // T53: the appearance of a hidden annotation is not executed by the census.
     add(
         "hidden_annotation",
         &["6.2.10-1", "6.2.8-1", "6.2.4-3", "6.2.4-2"],
         &["6.2.2-1", "6.2.5-1", "6.2.8-3", "6.2.9-1"],
         "Т53",
     );
-    // Т25: виды непечатных аннотаций.
+    // T25: appearances of non-printed annotations.
     add(
         "nonprinting_annotation_opi",
         &["6.2.4-2"],
@@ -801,14 +802,14 @@ fn exceptions() -> Vec<(&'static str, u8, &'static str, &'static str)> {
     out
 }
 
-/// Своё правило (`own`): у veraPDF пары нет (Т6, Т52).
+/// Our own rule (`own`): veraPDF has no pair (T6, T52).
 fn own(part: &'static Part, tail: &str) -> bool {
     RULES.iter().any(|entry| {
         entry.own && entry.rule.clause(part).is_some() && tail_of(entry.rule.id) == tail
     })
 }
 
-/// Пункты, итог veraPDF по которым печатается для `measurements.md`.
+/// Items whose veraPDF total is printed for `measurements.md`.
 const MEASURED: [&str; 9] = [
     "6.2.2", "6.2.4", "6.2.5", "6.2.6", "6.2.7", "6.2.8", "6.2.9", "6.2.10", "6.4",
 ];
@@ -830,13 +831,16 @@ fn verapdf_agrees_on_p3a1b_rules() {
     ] {
         let n = part_number(part);
         let dir = root.join(format!("part{n}"));
-        std::fs::create_dir_all(&dir).expect("папка");
+        std::fs::create_dir_all(&dir).expect("folder");
         for (number, case) in cases.iter().enumerate() {
-            std::fs::write(dir.join(format!("{number}.pdf")), &case.file).expect("файл");
+            std::fs::write(dir.join(format!("{number}.pdf")), &case.file).expect("file");
         }
         let run = vera.validate(&dir, flavour);
         for (number, case) in cases.iter().enumerate() {
-            let outcome = run.files.get(&format!("{number}.pdf")).expect("итог файла");
+            let outcome = run
+                .files
+                .get(&format!("{number}.pdf"))
+                .expect("outcome of the file");
             let measured: Vec<String> = match outcome {
                 Outcome::Validated { rules, .. } => rules
                     .iter()
@@ -862,7 +866,7 @@ fn verapdf_agrees_on_p3a1b_rules() {
                 {
                     continue;
                 }
-                let (clause, test) = rule.rsplit_once('-').expect("пункт и номер");
+                let (clause, test) = rule.rsplit_once('-').expect("clause and number");
                 let theirs = outcome.failed(clause, test);
                 let mine = mine_all.contains(rule);
                 pairs += 1;
@@ -871,13 +875,13 @@ fn verapdf_agrees_on_p3a1b_rules() {
                     .any(|(name, part, r, _)| *name == case.name && *part == n && *r == rule);
                 if mine != theirs && !excused {
                     mismatches.push(format!(
-                        "{} {} {rule}: мы {mine}, veraPDF {theirs}",
+                        "{} {} {rule}: ours {mine}, veraPDF {theirs}",
                         case.name, part.name
                     ));
                 }
                 if mine == theirs && excused {
                     mismatches.push(format!(
-                        "{} {} {rule}: исключение не нужно",
+                        "{} {} {rule}: the exception is not needed",
                         case.name, part.name
                     ));
                 }
@@ -886,17 +890,17 @@ fn verapdf_agrees_on_p3a1b_rules() {
     }
     std::fs::remove_dir_all(&root).ok();
     println!(
-        "П3а-1б: пар «файл, правило» {pairs}, расхождений {}",
+        "P3a-1b: 'file, rule' pairs {pairs}, divergences {}",
         mismatches.len()
     );
     assert!(
         mismatches.is_empty(),
-        "расхождения с veraPDF:\n{}",
+        "divergences from veraPDF:\n{}",
         mismatches.join("\n")
     );
 }
 
-/// Нарушенные правила П3а-1б части 2 (хвосты) и «не проверено».
+/// Violated P3a-1b rules of part 2 (tails) and 'unchecked'.
 fn graphics_findings(bytes: &[u8]) -> (BTreeSet<String>, usize) {
     let report = report(bytes, &A2B);
     let rules = compared(&A2B);
@@ -914,9 +918,9 @@ fn graphics_findings(bytes: &[u8]) -> (BTreeSet<String>, usize) {
     (found, unchecked)
 }
 
-/// Отбор `graphics` (шаг 3в; проверка 6): `/SMask` и поток `/Mask` изображения судятся на
-/// один уровень. Нарушение на первом уровне — находка; на втором и в цепочке из 10⁴
-/// `/SMask` — нет.
+/// The `graphics` selection (step 3v; check 6): `/SMask` and the `/Mask` stream of an image are
+/// judged one level deep. A violation on the first level is a finding; on the second and in a chain
+/// of 10⁴ `/SMask` it is not.
 #[test]
 fn image_masks_are_judged_one_level() {
     let first = drawn(vec![
@@ -943,8 +947,8 @@ fn image_masks_are_judged_one_level() {
         mask(2),
     ]);
     assert_eq!(graphics_findings(&mask), (BTreeSet::new(), 0));
-    // Изображение 6 рисуется и служит `/SMask` изображения 5 с меньшим номером: его
-    // `/Mask` судится, как у рисуемого одного (ревью диффа П3а-1б, п. 1).
+    // Image 6 is drawn and serves as `/SMask` of image 5 with a smaller number: its `/Mask` is
+    // judged as for a drawn image alone (diff review of P3a-1b, item 1).
     let alone = page(
         "/XObject << /X1 6 0 R >>",
         b"q 10 0 0 10 0 0 cm /X1 Do Q",
@@ -966,7 +970,7 @@ fn image_masks_are_judged_one_level() {
     let expected = (BTreeSet::from(["6.2.8-5".to_owned()]), 0);
     assert_eq!(graphics_findings(&alone), expected);
     assert_eq!(graphics_findings(&both), expected);
-    // Цепочка из 10⁴ `/SMask`: последнее звено с `/Interpolate true`.
+    // A chain of 10⁴ `/SMask`: the last link with `/Interpolate true`.
     let count = 10_000;
     let mut extras: Vec<Vec<u8>> = (0..count - 1)
         .map(|index| image(8, &format!("/SMask {} 0 R", index + 6)))
@@ -974,11 +978,11 @@ fn image_masks_are_judged_one_level() {
     extras.push(image(8, "/Interpolate true"));
     let start = std::time::Instant::now();
     assert_eq!(graphics_findings(&drawn(extras)), (BTreeSet::new(), 0));
-    println!("цепочка /SMask 10⁴: {:.3} с", start.elapsed().as_secs_f64());
+    println!("chain /SMask 10⁴: {:.3} s", start.elapsed().as_secs_f64());
 }
 
-/// Отбор `graphics` (шаг 3г): форма `/G` мягкой маски судится у используемого
-/// `ExtGState`, у неиспользуемого — нет (Т50).
+/// The `graphics` selection (step 3g): the soft mask form `/G` is judged for a used `ExtGState`,
+/// not for an unused one (T50).
 #[test]
 fn soft_mask_form_is_judged_when_used() {
     let used = gs("/SMask << /S /Luminosity /G 5 0 R >>", vec![g_form(OPI)]);
@@ -994,7 +998,7 @@ fn soft_mask_form_is_judged_when_used() {
     assert_eq!(graphics_findings(&unused), (BTreeSet::new(), 0));
 }
 
-/// Находки и «не проверено» правил П3а-1б части `part` (хвосты; у «не проверено» — вид).
+/// Findings and 'unchecked' of the P3a-1b rules of part `part` (tails; for 'unchecked', the kind).
 fn graphics_outcome(
     report: &Report,
     part: &'static Part,
@@ -1019,8 +1023,8 @@ fn graphics_outcome(
     (found, unchecked)
 }
 
-/// Проверка 2: находки правил П3а-1б на `full.pdf` — ч.1 {6.2.4-3, 6.4-6}, ч.2/3 {6.2.8-3};
-/// «не проверено» — 0.
+/// Check 2: findings of the P3a-1b rules on `full.pdf` — part 1 {6.2.4-3, 6.4-6}, parts 2/3
+/// {6.2.8-3}; 'unchecked' — 0.
 #[test]
 fn full_pdf_p3a1b_findings() {
     for (part, want) in [
@@ -1035,11 +1039,11 @@ fn full_pdf_p3a1b_findings() {
     }
 }
 
-/// Проверка 6: `/BM` массивом (`ExtGState` — объект 5). Нарушение первым или последним —
-/// находка или «не проверено» (`Engine`/`File`); без нарушения — нет находки, «не
-/// проверено» только `Engine`; прочие правила решены или `Engine`; без паники. 10⁶ имён —
-/// сверх предела элементов значения `ifpdf-cos` (10⁶): объект не читается, перепись
-/// страницы отказывает (`Engine`); 10⁵ — обход массива.
+/// Check 6: `/BM` as an array (`ExtGState` is object 5). A violation first or last — a finding or
+/// 'unchecked' (`Engine`/`File`); without a violation — no finding, 'unchecked' only `Engine`; the
+/// other rules are decided or `Engine`; no panic. 10⁶ names — beyond the `ifpdf-cos` limit of value
+/// elements (10⁶): the object is not read, the page census refuses (`Engine`); 10⁵ — an array
+/// traversal.
 #[test]
 fn blend_array_bombs_are_bounded() {
     use ifpdf_conform::Cause;
@@ -1065,7 +1069,7 @@ fn blend_array_bombs_are_bounded() {
             let start = std::time::Instant::now();
             let (found, unchecked) = graphics_outcome(&report(&bytes, &A2B), &A2B);
             println!(
-                "/BM {n} {name}: {:.3} с, находки {found:?}, не проверено {} ({:?})",
+                "/BM {n} {name}: {:.3} s, findings {found:?}, unchecked {} ({:?})",
                 start.elapsed().as_secs_f64(),
                 unchecked.len(),
                 unchecked.first()
@@ -1099,7 +1103,7 @@ fn blend_array_bombs_are_bounded() {
     }
 }
 
-/// Проверка 6: полутон типа 5 с 10⁵ составляющих; составляющая — сам этот тип 5 (цикл).
+/// Check 6: a type 5 halftone with 10⁵ components; a component is this very type 5 (a cycle).
 #[test]
 fn halftone_bombs_are_bounded() {
     use ifpdf_conform::Cause;
@@ -1110,7 +1114,7 @@ fn halftone_bombs_are_bounded() {
     let start = std::time::Instant::now();
     let (found, unchecked) = graphics_outcome(&report(&wide, &A2B), &A2B);
     println!(
-        "тип 5 × 10⁵: {:.3} с, находки {found:?}, не проверено {unchecked:?}",
+        "type 5 × 10⁵: {:.3} s, findings {found:?}, unchecked {unchecked:?}",
         start.elapsed().as_secs_f64()
     );
     assert!(found.contains("6.2.5-5") || !unchecked.is_empty());
@@ -1132,7 +1136,7 @@ fn halftone_bombs_are_bounded() {
     );
 }
 
-/// Проверка 6: 10⁴ страниц с одним `ExtGState` с `/TR` — одна находка.
+/// Check 6: 10⁴ pages with one `ExtGState` with `/TR` — one finding.
 #[test]
 fn one_state_on_many_pages_gives_one_finding() {
     let pages = 10_000usize;
@@ -1162,8 +1166,8 @@ fn one_state_on_many_pages_gives_one_finding() {
     assert_eq!(count, 1);
 }
 
-/// Проверка 6: бюджет кончился — правила П3а-1б «не проверено» (`Engine`), находок не
-/// больше списанных шагов.
+/// Check 6: the budget ran out — the P3a-1b rules are 'unchecked' (`Engine`), the findings are no
+/// more than the steps spent.
 #[test]
 fn exhausted_budget_is_engine() {
     use ifpdf_conform::{Cause, Options};
@@ -1179,7 +1183,7 @@ fn exhausted_budget_is_engine() {
             limits,
         };
         let report = ifpdf_pdfa::check_bytes(ifpdf_model::Bytes::from(bytes.clone()), &options)
-            .expect("проверка");
+            .expect("check");
         let (found, unchecked) = graphics_outcome(&report, &A2B);
         assert!(
             unchecked.iter().all(|(_, cause)| *cause == Cause::Engine),
@@ -1195,8 +1199,8 @@ fn exhausted_budget_is_engine() {
     }
 }
 
-/// Проверка 7: проверка не меняет документ; отчёты одинаковы в процессе и в двух
-/// дочерних процессах.
+/// Check 7: the check does not change the document; the reports are the same in the process and in
+/// two child processes.
 #[test]
 fn check_does_not_change_the_document() {
     use ifpdf_conform::Options;
@@ -1210,15 +1214,15 @@ fn check_does_not_change_the_document() {
         )
     };
     for case in cases() {
-        let doc = Document::open(Bytes::from(case.file.clone()), &Limits::default())
-            .expect("открывается");
+        let doc =
+            Document::open(Bytes::from(case.file.clone()), &Limits::default()).expect("opens");
         let before = fingerprint(&doc);
         for part in PARTS {
             let options = Options {
                 part: Some(part),
                 ..Options::default()
             };
-            ifpdf_pdfa::check(&doc, &options).expect("проверка");
+            ifpdf_pdfa::check(&doc, &options).expect("check");
             assert_eq!(fingerprint(&doc), before, "{} {}", case.name, part.name);
         }
     }
@@ -1250,13 +1254,13 @@ fn reports_are_deterministic() {
     }
     let here = reports();
     assert_eq!(here, reports());
-    let exe = std::env::current_exe().expect("тест");
+    let exe = std::env::current_exe().expect("test");
     let run = || {
         let output = std::process::Command::new(&exe)
             .args(["--exact", "reports_are_deterministic", "--nocapture"])
             .env(CHILD, "1")
             .output()
-            .expect("дочерний процесс");
+            .expect("child process");
         assert!(output.status.success());
         let stdout = String::from_utf8(output.stdout).expect("UTF-8");
         stdout

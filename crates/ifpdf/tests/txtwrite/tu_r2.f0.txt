@@ -1,0 +1,51 @@
+<page>
+<span bbox="72 52 94 52" font="T0-Identity-H" size="12.0000">
+<char bbox="72 52 79 52" c="A"/>
+<char bbox="79 52 86 52" c="&#x416;"/>
+<char bbox="86 52 94 52" c="B"/>
+</span>
+<span bbox="72 72 94 72" font="T1-Identity-H" size="12.0000">
+<char bbox="72 72 79 72" c="A"/>
+<char bbox="79 72 86 72" c="f"/>
+<char bbox="86 72 86 72" c="i"/>
+<char bbox="86 72 94 72" c="B"/>
+</span>
+<span bbox="72 92 94 92" font="T2-Identity-H" size="12.0000">
+<char bbox="72 92 79 92" c="A"/>
+<char bbox="79 92 86 92" c="&#x1f600;"/>
+<char bbox="86 92 94 92" c="B"/>
+</span>
+<span bbox="72 112 94 112" font="T3-Identity-H" size="12.0000">
+<char bbox="72 112 79 112" c="A"/>
+<char bbox="79 112 86 112" c="&#x1;"/>
+<char bbox="86 112 94 112" c="B"/>
+</span>
+<span bbox="72 132 94 132" font="T4-Identity-H" size="12.0000">
+<char bbox="72 132 79 132" c="A"/>
+<char bbox="79 132 86 132" c="&#x0;"/>
+<char bbox="86 132 94 132" c="B"/>
+</span>
+<span bbox="72 152 94 152" font="T5-Identity-H" size="12.0000">
+<char bbox="72 152 79 152" c="A"/>
+<char bbox="79 152 86 152" c="&#xfffd;"/>
+<char bbox="86 152 94 152" c="B"/>
+</span>
+<span bbox="72 172 94 172" font="T6-Identity-H" size="12.0000">
+<char bbox="72 172 79 172" c="A"/>
+<char bbox="79 172 86 172" c=" "/>
+<char bbox="86 172 94 172" c="B"/>
+</span>
+<span bbox="72 192 94 192" font="T7-Identity-H" size="12.0000">
+<char bbox="72 192 79 192" c="A"/>
+<char bbox="79 192 86 192" c="&#x0;"/>
+<char bbox="86 192 94 192" c="B"/>
+</span>
+<span bbox="72 212 94 212" font="T8-Identity-H" size="12.0000">
+<char bbox="72 212 79 212" c="A"/>
+<char bbox="79 212 86 212" c="A"/>
+<char bbox="86 212 86 212" c="B"/>
+<char bbox="86 212 86 212" c="C"/>
+<char bbox="86 212 86 212" c="D"/>
+<char bbox="86 212 94 212" c="B"/>
+</span>
+</page>

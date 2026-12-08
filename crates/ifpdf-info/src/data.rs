@@ -1,6 +1,5 @@
-//! Данные сведений (бриф S1-9, Р13, «Контракт»): одна иерархия типов с `Serialize` и
-//! `JsonSchema`, `deny_unknown_fields` на каждой структуре; doc-комментарии — описания
-//! полей схемы.
+//! Info data (brief S1-9, R13, 'Contract'): one type hierarchy with `Serialize` and `JsonSchema`,
+//! `deny_unknown_fields` on every struct; doc comments are the descriptions of the schema fields.
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;

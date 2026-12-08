@@ -1,7 +1,7 @@
-//! A5 (сжатие, разжатие своих файлов, CMYK и YCCK, явный цвет) и A6 одним
-//! тестом. Выход фасада по каждому случаю сверяется с `cjpeg`/`djpeg` Homebrew
-//! (macOS) и с эталонным хешем `tests/golden.txt` (все ОС). Файл пишется только
-//! из прогона со сверкой: `PDFE_GOLDEN_WRITE=1 cargo test -p ifpdf-jpeg golden`.
+//! A5 (compression, decompression of own files, CMYK and YCCK, explicit colour) and A6 in one test.
+//! The facade output of each case is compared with Homebrew `cjpeg`/`djpeg` (macOS) and with the
+//! reference hash `tests/golden.txt` (all OSes). The file is written only from a run with a
+//! comparison: `PDFE_GOLDEN_WRITE=1 cargo test -p ifpdf-jpeg golden`.
 
 use std::fs;
 use std::path::Path;
@@ -19,13 +19,13 @@ fn golden_path() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden.txt")
 }
 
-/// Части JPEG: маркер и байты сегмента; у SOS — вместе с энтропийными данными.
+/// The JPEG parts: a marker and the segment bytes; for SOS, together with the entropy data.
 pub(crate) fn chunks(jpeg: &[u8]) -> Vec<(u8, Vec<u8>)> {
     assert_eq!(&jpeg[..2], &[0xFF, 0xD8], "SOI");
     let mut out = vec![(0xD8, jpeg[..2].to_vec())];
     let mut pos = 2;
     while pos < jpeg.len() {
-        assert_eq!(jpeg[pos], 0xFF, "маркер на {pos}");
+        assert_eq!(jpeg[pos], 0xFF, "marker at {pos}");
         let marker = jpeg[pos + 1];
         if marker == 0xD9 {
             out.push((marker, jpeg[pos..pos + 2].to_vec()));
@@ -34,7 +34,7 @@ pub(crate) fn chunks(jpeg: &[u8]) -> Vec<(u8, Vec<u8>)> {
         let len = usize::from(u16::from_be_bytes([jpeg[pos + 2], jpeg[pos + 3]]));
         let mut end = pos + 2 + len;
         if marker == 0xDA {
-            // Энтропийные данные — до маркера, который не FF00 и не RSTn.
+            // The entropy data goes up to a marker that is neither FF00 nor RSTn.
             while !(jpeg[end] == 0xFF
                 && jpeg[end + 1] != 0
                 && !(0xD0..=0xD7).contains(&jpeg[end + 1]))
@@ -56,7 +56,7 @@ fn is_sof(marker: u8) -> bool {
     (0xC0..=0xCF).contains(&marker) && ![0xC4, 0xC8, 0xCC].contains(&marker)
 }
 
-/// Копия без APP0 JFIF, с номерами компонент 'R', 'G', 'B' в SOF и во всех SOS.
+/// A copy without APP0 JFIF, with the component numbers 'R', 'G', 'B' in SOF and in all SOS.
 pub(crate) fn without_jfif_rgb_ids(jpeg: &[u8]) -> Vec<u8> {
     let mut parts = chunks(jpeg);
     parts.retain(|(m, b)| !(*m == 0xE0 && b.get(4..9) == Some(b"JFIF\0")));
@@ -76,7 +76,7 @@ pub(crate) fn without_jfif_rgb_ids(jpeg: &[u8]) -> Vec<u8> {
                 let k = ids
                     .iter()
                     .position(|&id| id == bytes[slot])
-                    .expect("номер из SOF");
+                    .expect("number from SOF");
                 bytes[slot] = b"RGB"[k];
             }
         }
@@ -84,15 +84,15 @@ pub(crate) fn without_jfif_rgb_ids(jpeg: &[u8]) -> Vec<u8> {
     join(&parts)
 }
 
-/// Без APP0 JFIF, остальное как есть.
+/// Without APP0 JFIF, the rest as is.
 fn without_jfif(jpeg: &[u8]) -> Vec<u8> {
     let mut parts = chunks(jpeg);
     parts.retain(|(m, b)| !(*m == 0xE0 && b.get(4..9) == Some(b"JFIF\0")));
     join(&parts)
 }
 
-/// APP14 Adobe (как пишет `jcmarker.c`: длина 14, «Adobe», версия 100,
-/// флаги 0 и 0, transform) сразу после APP0 (или после SOI).
+/// APP14 Adobe (as `jcmarker.c` writes it: length 14, 'Adobe', version 100, flags 0 and 0,
+/// transform) right after APP0 (or after SOI).
 fn with_adobe(jpeg: &[u8], transform: u8) -> Vec<u8> {
     let mut parts = chunks(jpeg);
     let at = if parts.get(1).is_some_and(|(m, _)| *m == 0xE0) {
@@ -107,8 +107,8 @@ fn with_adobe(jpeg: &[u8], transform: u8) -> Vec<u8> {
     join(&parts)
 }
 
-/// RGB из CMYK, как `djpeg` пишет PPM: `cmyk_to_rgb` в `src/cmyk.h`
-/// libjpeg-turbo 3.2.1 — `r = c·k/255 + 0,5` в `double`.
+/// RGB from CMYK, as `djpeg` writes PPM: `cmyk_to_rgb` in `src/cmyk.h` of libjpeg-turbo 3.2.1 is `r
+/// = c·k/255 + 0.5` in `double`.
 fn cmyk_to_rgb(cmyk: &[u8]) -> Vec<u8> {
     cmyk.chunks(4)
         .flat_map(|p| {
@@ -135,14 +135,15 @@ impl Run {
         if ours != theirs {
             let n = ours.iter().zip(theirs).filter(|(a, b)| a != b).count();
             self.differences.push(format!(
-                "{case}: {what} — длины {} и {}, {n} байт отличаются",
+                "{case}: {what} — lengths {} and {}, {n} bytes differ",
                 ours.len(),
                 theirs.len()
             ));
         }
     }
 
-    /// Разжатие фасадом; на macOS — сверка с телом PNM `djpeg` того же файла.
+    /// Decompression by the facade; on macOS, a comparison with the PNM body of `djpeg` of the same
+    /// file.
     fn decode_checked(&mut self, case: &str, jpeg: &[u8]) -> Decoded {
         let decoded = decode(jpeg, &Limits::default(), None).unwrap();
         if let Some(tools) = &self.tools {
@@ -153,7 +154,7 @@ impl Run {
                 _ => decoded.data.clone(),
             };
             assert_eq!(ours.len(), body.len() / n * n, "{case}");
-            self.differ(case, "разжатие против djpeg", &ours, &body);
+            self.differ(case, "decompression against djpeg", &ours, &body);
         }
         decoded
     }
@@ -173,7 +174,7 @@ fn encode_case(run: &mut Run, img: &Img, q: u8, ss: Subsampling, prefix: &str) {
                 sample_arg(ss),
             ],
         );
-        run.differ(&case, "сжатие против cjpeg", &jpeg, &theirs);
+        run.differ(&case, "compression against cjpeg", &jpeg, &theirs);
     }
     run.record(format!("{case}-enc"), &jpeg);
     let decoded = run.decode_checked(&case, &jpeg);
@@ -186,7 +187,7 @@ fn golden() {
     let homebrew = homebrew_ready("golden");
     assert!(
         !write || homebrew,
-        "PDFE_GOLDEN_WRITE=1 — только из прогона со сверкой с Homebrew на macOS"
+        "PDFE_GOLDEN_WRITE=1 only from a run with a Homebrew comparison on macOS"
     );
     let mut run = Run {
         tools: homebrew.then(|| Tools::open("golden")),
@@ -195,7 +196,7 @@ fn golden() {
         checked: 0,
     };
 
-    // Сжатие RGB и серого против `cjpeg -quality q -baseline -sample …`.
+    // Compression of RGB and gray against `cjpeg -quality q -baseline -sample …`.
     for img in images(Pixels::Rgb) {
         for q in QUALITIES {
             for ss in SUBSAMPLINGS {
@@ -209,7 +210,8 @@ fn golden() {
         }
     }
 
-    // CMYK и YCCK: сжатие фасадом, разжатие против PPM `djpeg` через cmyk_to_rgb.
+    // CMYK and YCCK: compression by the facade, decompression against the `djpeg` PPM through
+    // cmyk_to_rgb.
     for img in images(Pixels::Cmyk) {
         for ycc in [false, true] {
             let case = format!("cmyk-{}-ycc{}", img.name, u8::from(ycc));
@@ -232,14 +234,14 @@ fn golden() {
         }
     }
 
-    // Явный цвет (повторное ревью, п. 1).
+    // Explicit colour (re-review, item 1).
     for img in images(Pixels::Rgb) {
         let case = format!("color-{}", img.name);
         let original = encode(&img.image(), &EncodeOptions::default()).unwrap();
         let limits = Limits::default();
         let reference = run.decode_checked(&format!("{case}-original"), &original);
 
-        // Без JFIF, номера 'R', 'G', 'B': libjpeg сам решил бы «RGB».
+        // Without JFIF, numbers 'R', 'G', 'B': libjpeg itself would decide 'RGB'.
         let copy = without_jfif_rgb_ids(&original);
         assert_eq!(
             crate::read_header(&copy, &limits).unwrap().color,
@@ -249,17 +251,17 @@ fn golden() {
         let forced = decode(&copy, &limits, Some(JpegColor::YCbCr)).unwrap();
         assert_eq!(
             forced.data, reference.data,
-            "{case}: Some(YCbCr) против исходного файла"
+            "{case}: Some(YCbCr) against the source file"
         );
         let guessed = decode(&copy, &limits, None).unwrap();
         assert_ne!(
             guessed.data, reference.data,
-            "{case}: догадка libjpeg — RGB"
+            "{case}: the libjpeg guess is RGB"
         );
         run.record(format!("{case}-ycbcr"), &forced.data);
         run.record(format!("{case}-guess-rgb"), &guessed.data);
 
-        // JFIF вместе с Adobe transform 0: libjpeg выбирает YCbCr по JFIF.
+        // JFIF together with Adobe transform 0: libjpeg picks YCbCr by JFIF.
         let adobe = with_adobe(&original, 0);
         assert_eq!(
             crate::read_header(&adobe, &limits).unwrap().color,
@@ -276,20 +278,20 @@ fn golden() {
         let by_libjpeg = run.decode_checked(&format!("{case}-adobe0"), &plain_adobe);
         assert_eq!(
             forced_rgb.data, by_libjpeg.data,
-            "{case}: Some(Rgb) против Adobe без JFIF"
+            "{case}: Some(Rgb) against Adobe without JFIF"
         );
         run.record(format!("{case}-rgb"), &forced_rgb.data);
     }
 
     if run.tools.is_some() {
         eprintln!(
-            "golden: сверено с cjpeg/djpeg Homebrew — {} сравнений",
+            "golden: compared with Homebrew cjpeg/djpeg — {} comparisons",
             run.checked
         );
     }
     assert!(
         run.differences.is_empty(),
-        "фасад и Homebrew расходятся:\n{}",
+        "the facade and Homebrew differ:\n{}",
         run.differences.join("\n")
     );
 
@@ -305,7 +307,7 @@ fn golden() {
         fs::create_dir_all(golden_path().parent().unwrap()).unwrap();
         fs::write(golden_path(), text).unwrap();
         eprintln!(
-            "golden: записано {} случаев в {}",
+            "golden: {} cases written to {}",
             run.lines.len(),
             golden_path().display()
         );
@@ -326,17 +328,17 @@ fn golden() {
         .zip(&expected)
         .filter(|(a, b)| a != b)
         .map(|((case, sum), (exp_case, exp_sum))| {
-            format!("{case} {sum} — в golden.txt {exp_case} {exp_sum}")
+            format!("{case} {sum} — in golden.txt {exp_case} {exp_sum}")
         })
         .collect();
     assert_eq!(
         run.lines.len(),
         expected.len(),
-        "число случаев против golden.txt"
+        "number of cases against golden.txt"
     );
     assert!(
         mismatched.is_empty(),
-        "хеши не равны эталонным:\n{}",
+        "the hashes differ from the reference:\n{}",
         mismatched.join("\n")
     );
 }

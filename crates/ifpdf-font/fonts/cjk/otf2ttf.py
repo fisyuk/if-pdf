@@ -1,7 +1,7 @@
-"""OTF (CFF) → TTF (glyf) для варианта «TrueType» поставки (бриф S1-41): gs принимает
-подстановку CID-шрифта (-sCIDFSubstFont) только TrueType — двойник эталона.
-Кривые третьего порядка → второго (fontTools.cu2qu, погрешность MAX_ERR единиц em).
-Запуск: <venv>/bin/python -I otf2ttf.py IN.otf OUT.ttf [MAX_ERR]
+"""OTF (CFF) → TTF (glyf) for the 'TrueType' variant of the delivery (brief S1-41): gs accepts
+a CID font substitution (-sCIDFSubstFont) only as TrueType — the twin of the reference.
+Third-order curves → second-order (fontTools.cu2qu, error of MAX_ERR em units).
+Run: <venv>/bin/python -I otf2ttf.py IN.otf OUT.ttf [MAX_ERR]
 """
 import sys
 

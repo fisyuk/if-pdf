@@ -1,12 +1,14 @@
-//! Правила П2б-1 (описания расширений XMP, строка 45) на синтетике (бриф S1-60 П2б-1,
-//! проверки 1, 5, 7). Пакеты — без свойств схем XMP: только `pdfaid:*`,
-//! `pdfaExtension:schemas` и описания своих схем, чтобы П2б-2 не менял итогов. Отношения:
-//! - наш набор нарушенных правил П2б-1 = набору, ради которого случай построен (части 1–3);
-//!   правила вне `DONE` скрипта таблицы не сравниваются (их находки механизм отбрасывает);
-//! - «не проверено» по правилам П2б-1 — ровно у случаев с причиной, и по всем правилам;
-//! - с veraPDF (`PDFE_VERAPDF`): наш вердикт по каждой паре «файл, правило П2б-1» = вердикту
-//!   veraPDF, кроме пар Т-строк (`EXCEPTIONS`); «не проверено» не сравнивается. Итоги
-//!   veraPDF по случаям-замерам печатаются (`--nocapture`) для `measurements.md`.
+//! The P2b-1 rules (descriptions of XMP extensions, row 45) on synthetics (brief S1-60 P2b-1,
+//! checks 1, 5, 7). The packets have no properties of XMP schemas: only `pdfaid:*`,
+//! `pdfaExtension:schemas` and the descriptions of their own schemas, so that P2b-2 does not change
+//! the totals. Relations:
+//! - our set of violated P2b-1 rules = the set the case is built for (parts 1–3);
+//!   rules outside `DONE` of the table script are not compared (the mechanism discards their
+//!   findings);
+//! - 'unchecked' by the P2b-1 rules — exactly on the cases with a cause, and on all the rules;
+//! - with veraPDF (`PDFE_VERAPDF`): our verdict on each pair 'file, P2b-1 rule' = the veraPDF
+//!   verdict, except the pairs of the T rows (`EXCEPTIONS`); 'unchecked' is not compared. The
+//!   veraPDF totals on the measurement cases are printed (`--nocapture`) for `measurements.md`.
 mod common;
 #[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
 mod cpu_time;
@@ -23,24 +25,23 @@ use ifpdf_pdfa::{A1B, A2B, A3B, RULES, check_bytes};
 
 const PARTS: [&Part; 3] = [&A1B, &A2B, &A3B];
 
-/// Нарушенные правила частей 1, 2, 3 (хвосты id).
+/// Violated rules of parts 1, 2, 3 (id tails).
 type Rules = [Vec<String>; 3];
 
-/// Случай: имя, файл под каждую часть, нарушенные правила П2б-1 и причина «не проверено»
-/// по частям.
+/// A case: name, a file for each part, the violated P2b-1 rules and the 'unchecked' cause, by part.
 struct Case {
     name: &'static str,
     files: [Vec<u8>; 3],
     rules: Rules,
     cause: [Option<Cause>; 3],
-    /// «Не проверено» — только правила описаний (6.6.2.3.2, 6.6.2.3.3; ч.1 — 6.7.8): вид
-    /// контейнера вне модели (откат 1), свойства решаются.
+    /// 'Unchecked' only for the description rules (6.6.2.3.2, 6.6.2.3.3; part 1 — 6.7.8): the
+    /// container shape is outside the model (rollback 1), the properties are decided.
     descriptions_only: bool,
-    /// «Не проверено» отдельных правил (хвост id, причина) по частям — сверх `cause`.
+    /// 'Unchecked' of individual rules (id tail, cause) by part — beyond `cause`.
     unchecked: [Vec<(String, Cause)>; 3],
 }
 
-/// Правило описаний расширений (не правило свойств).
+/// A rule of the extension descriptions (not a property rule).
 fn is_description(rule: &str) -> bool {
     let tail = tail(rule);
     ["6.6.2.3.2-", "6.6.2.3.3-", "6.7.8-"]
@@ -59,7 +60,7 @@ fn case(name: &'static str, build: impl Fn(u8) -> Vec<u8>, rules: Rules) -> Case
     }
 }
 
-/// «Не проверено» правил `rules` по причине `Engine` (откат 1 брифа).
+/// 'Unchecked' of rules `rules` with cause `Engine` (rollback 1 of the brief).
 fn engine(rules: Rules) -> [Vec<(String, Cause)>; 3] {
     rules.map(|part| part.into_iter().map(|rule| (rule, Cause::Engine)).collect())
 }
@@ -68,25 +69,25 @@ fn none() -> Rules {
     [Vec::new(), Vec::new(), Vec::new()]
 }
 
-/// Правило поля с номером проверки `check` (ч.2/3 — 6.6.2.3.3; ч.1 — на 1 больше в 6.7.8).
+/// A field rule with check number `check` (parts 2/3 — 6.6.2.3.3; part 1 — 1 more in 6.7.8).
 fn field(check: u8) -> Rules {
     let two = vec![format!("6.6.2.3.3-{check}")];
     [vec![format!("6.7.8-{}", check + 1)], two.clone(), two]
 }
 
-/// Лишнее поле.
+/// An extra field.
 fn extra() -> Rules {
     let two = vec!["6.6.2.3.2-1".to_owned()];
     [vec!["6.7.8-1".to_owned()], two.clone(), two]
 }
 
-/// Контейнер.
+/// A container.
 fn container() -> Rules {
     let two = vec!["6.6.2.3.3-1".to_owned()];
     [vec!["6.7.8-2".to_owned()], two.clone(), two]
 }
 
-/// Объединение наборов правил.
+/// A union of rule sets.
 fn join(sets: &[Rules]) -> Rules {
     let mut out = none();
     for set in sets {
@@ -97,25 +98,25 @@ fn join(sets: &[Rules]) -> Rules {
     out
 }
 
-/// «Свойство описано»: 6.6.2.3.1-1 (ч.1 — 6.7.9-2).
+/// 'Property described': 6.6.2.3.1-1 (part 1 — 6.7.9-2).
 fn described() -> Rules {
     let two = vec!["6.6.2.3.1-1".to_owned()];
     [vec!["6.7.9-2".to_owned()], two.clone(), two]
 }
 
-/// Пакет в UTF-8: 6.6.2.1-5 (ч.1 правила нет; Т38).
+/// A UTF-8 packet: 6.6.2.1-5 (part 1 has no rule; T38).
 fn utf8() -> Rules {
     let two = vec!["6.6.2.1-5".to_owned()];
     [Vec::new(), two.clone(), two]
 }
 
-/// Правильность пакета (П2а): 6.6.2.1-4; ч.1 — 6.7.9-1.
+/// Correctness of the packet (P2a): 6.6.2.1-4; part 1 — 6.7.9-1.
 fn shape_rule() -> Rules {
     let two = vec!["6.6.2.1-4".to_owned()];
     [vec!["6.7.9-1".to_owned()], two.clone(), two]
 }
 
-/// Тип значения: 6.6.2.3.1-2 (ч.1 — 6.7.9-3).
+/// Value type: 6.6.2.3.1-2 (part 1 — 6.7.9-3).
 fn typed() -> Rules {
     let two = vec!["6.6.2.3.1-2".to_owned()];
     [vec!["6.7.9-3".to_owned()], two.clone(), two]
@@ -128,7 +129,7 @@ const MM: (&str, &str) = ("xmpMM", "http://ns.adobe.com/xap/1.0/mm/");
 const TPG: (&str, &str) = ("xmpTPg", "http://ns.adobe.com/xap/1.0/t/pg/");
 const EVENT: &str = "http://ns.adobe.com/xap/1.0/sType/ResourceEvent#";
 
-/// `xmpTPg:MaxPageSize` (Dimensions) с пространством полей `uri`.
+/// `xmpTPg:MaxPageSize` (Dimensions) with field namespace `uri`.
 fn dimensions(uri: &str) -> String {
     format!(
         "<xmpTPg:MaxPageSize rdf:parseType=\"Resource\" xmlns:stDim=\"{uri}\">\
@@ -137,7 +138,7 @@ fn dimensions(uri: &str) -> String {
     )
 }
 
-/// `xmpTPg:Fonts` (Bag Font) с пространством полей `uri`.
+/// `xmpTPg:Fonts` (Bag Font) with field namespace `uri`.
 fn fonts(uri: &str) -> String {
     format!(
         "<xmpTPg:Fonts xmlns:stFnt=\"{uri}\"><rdf:Bag><rdf:li rdf:parseType=\"Resource\">\
@@ -146,31 +147,32 @@ fn fonts(uri: &str) -> String {
     )
 }
 
-/// Случай с предопределённым свойством `body` пространства `ns`: `wrong` — -2 во всех частях.
+/// A case with a predefined property `body` of namespace `ns`: `wrong` — -2 in all parts.
 fn value_case(name: &'static str, ns: (&str, &str), body: &str, wrong: bool) -> Case {
     whole(name, props(ns, body), if wrong { typed() } else { none() })
 }
 
-/// Только ч.1.
+/// Part 1 only.
 fn only_one(rules: Rules) -> Rules {
     let [one, _, _] = rules;
     [one, Vec::new(), Vec::new()]
 }
 
-/// Пространство Dublin Core и описанное пространство `ex` годного описания.
+/// The Dublin Core namespace and the described namespace `ex` of a satisfying description.
 const DC: (&str, &str) = ("dc", "http://purl.org/dc/elements/1.1/");
 const EX: (&str, &str) = ("ex", "http://example.com/ns/ex/");
 
-/// Свойство `ex:where` годного типа `Point` (поле `x` — `Text`).
+/// Property `ex:where` of a satisfying type `Point` (field `x` — `Text`).
 const WHERE: &str = "<ex:where rdf:parseType=\"Resource\">\
     <point:x xmlns:point=\"http://example.com/ns/point#\">1</point:x></ex:where>";
 
-/// `rdf:Description` со свойствами `body` пространства (префикс, URI).
+/// An `rdf:Description` with properties `body` of a namespace (prefix, URI).
 fn props((prefix, uri): (&str, &str), body: &str) -> String {
     format!("<rdf:Description rdf:about=\"\" xmlns:{prefix}=\"{uri}\">{body}</rdf:Description>")
 }
 
-/// Только ч.2/3: описание вне пакета каталога (ч.1 — только пакет каталога, Т31).
+/// Parts 2/3 only: a description outside the catalog packet (part 1 — the catalog packet only,
+/// T31).
 fn pages(rules: Rules) -> Rules {
     let [_, two, three] = rules;
     [Vec::new(), two, three]
@@ -192,18 +194,18 @@ const PROPERTY: &str = "<rdf:li rdf:parseType=\"Resource\">\
     <pdfaProperty:category>external</pdfaProperty:category>\
     <pdfaProperty:description>Property where</pdfaProperty:description></rdf:li>";
 
-/// Блок `pdfaType:field` типа `Point`.
+/// A `pdfaType:field` block of type `Point`.
 fn type_fields() -> String {
     format!("<pdfaType:field><rdf:Seq>{FIELD}</rdf:Seq></pdfaType:field>")
 }
 
-/// Правка: свойство `where` описано типом `Dimensions` (предопределённым).
+/// An edit: property `where` is described by type `Dimensions` (a predefined one).
 const DESCRIBED_DIMENSIONS: (&str, &str) = (
     "<pdfaProperty:valueType>Point</pdfaProperty:valueType>",
     "<pdfaProperty:valueType>Dimensions</pdfaProperty:valueType>",
 );
 
-/// Годное описание своего типа `Point`.
+/// A satisfying description of an own type `Point`.
 fn value_type() -> String {
     format!(
         "<rdf:li rdf:parseType=\"Resource\"><pdfaType:type>Point</pdfaType:type>\
@@ -215,12 +217,12 @@ fn value_type() -> String {
     )
 }
 
-/// Блок `pdfaSchema:property`.
+/// A `pdfaSchema:property` block.
 fn property_block() -> String {
     format!("<pdfaSchema:property><rdf:Seq>{PROPERTY}</rdf:Seq></pdfaSchema:property>")
 }
 
-/// Блок `pdfaSchema:valueType`.
+/// A `pdfaSchema:valueType` block.
 fn value_type_block() -> String {
     format!(
         "<pdfaSchema:valueType><rdf:Seq>{}</rdf:Seq></pdfaSchema:valueType>",
@@ -228,7 +230,7 @@ fn value_type_block() -> String {
     )
 }
 
-/// Годное описание схемы `http://example.com/ns/ex/`.
+/// A satisfying description of schema `http://example.com/ns/ex/`.
 fn schema() -> String {
     format!(
         "<rdf:li rdf:parseType=\"Resource\"><pdfaSchema:schema>Example</pdfaSchema:schema>\
@@ -239,7 +241,7 @@ fn schema() -> String {
     )
 }
 
-/// `rdf:Description` с контейнером `pdfaExtension:schemas`, значение — `value`.
+/// An `rdf:Description` with container `pdfaExtension:schemas`, the value is `value`.
 fn holder(value: &str) -> String {
     format!(
         "<rdf:Description rdf:about=\"\" {NS}>\
@@ -247,12 +249,12 @@ fn holder(value: &str) -> String {
     )
 }
 
-/// Годный контейнер с одним описанием.
+/// A satisfying container with one description.
 fn extension() -> String {
     holder(&format!("<rdf:Bag>{}</rdf:Bag>", schema()))
 }
 
-/// Случай: `pdfaProperty:valueType` свойства `where` — `written`.
+/// A case: `pdfaProperty:valueType` of property `where` is `written`.
 fn property_type(name: &'static str, written: &str, rules: Rules) -> Case {
     ext(
         name,
@@ -264,7 +266,7 @@ fn property_type(name: &'static str, written: &str, rules: Rules) -> Case {
     )
 }
 
-/// Случай: `pdfaField:valueType` поля `x` типа `Point` — `written`.
+/// A case: `pdfaField:valueType` of field `x` of type `Point` is `written`.
 fn field_type(name: &'static str, written: &str, rules: Rules) -> Case {
     ext(
         name,
@@ -276,7 +278,7 @@ fn field_type(name: &'static str, written: &str, rules: Rules) -> Case {
     )
 }
 
-/// Годное описание схемы `http://example.com/ns/other/` со своим типом `Other`.
+/// A satisfying description of schema `http://example.com/ns/other/` with its own type `Other`.
 fn other_schema() -> String {
     format!(
         "<rdf:li rdf:parseType=\"Resource\"><pdfaSchema:schema>Other</pdfaSchema:schema>\
@@ -293,8 +295,8 @@ fn other_schema() -> String {
     )
 }
 
-/// Контейнер страницы: схема `ex` (или `page`, если `other`) со свойством типа `Point`, без
-/// своих типов.
+/// A page container: schema `ex` (or `page`, if `other`) with a property of type `Point`, without
+/// own types.
 fn page_schema(other: bool) -> String {
     let mut schema = schema().replace(&value_type_block(), "");
     if other {
@@ -303,7 +305,7 @@ fn page_schema(other: bool) -> String {
     format!("<rdf:Bag>{schema}</rdf:Bag>")
 }
 
-/// Годный контейнер с правками «подстрока → замена» (каждая подстрока — ровно один раз).
+/// A satisfying container with 'substring → replacement' edits (each substring exactly once).
 fn edited(edits: &[(&str, &str)]) -> String {
     let mut text = extension();
     for (from, to) in edits {
@@ -313,7 +315,7 @@ fn edited(edits: &[(&str, &str)]) -> String {
     text
 }
 
-/// Заявка части `n` элементами, без `dc:format`.
+/// A claim of part `n` by elements, without `dc:format`.
 fn claim(n: u8) -> String {
     format!(
         "<rdf:Description rdf:about=\"\" xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\">\
@@ -322,13 +324,13 @@ fn claim(n: u8) -> String {
     )
 }
 
-/// Пакет каталога части `n`: заявка и `body`.
+/// The catalog packet of part `n`: the claim and `body`.
 fn catalog_packet(n: u8, body: &str) -> Vec<u8> {
     packet(&format!("{}\n{body}", claim(n)))
 }
 
-/// Каталог (1) с `/Metadata` 4 (поток `catalog`), `/Pages` (2), страница (3) с `/Metadata`
-/// 5 (поток `page`, если есть).
+/// Catalog (1) with `/Metadata` 4 (stream `catalog`), `/Pages` (2), page (3) with `/Metadata` 5
+/// (stream `page`, if there is one).
 fn build(catalog: Vec<u8>, page: Option<Vec<u8>>) -> Vec<u8> {
     let link = if page.is_some() {
         "/Metadata 5 0 R"
@@ -345,8 +347,8 @@ fn build(catalog: Vec<u8>, page: Option<Vec<u8>>) -> Vec<u8> {
     pdf(&objects, ID)
 }
 
-/// Каталог (1) с `/Metadata` 4 (поток `catalog`), `/Pages` (2) с двумя страницами (3 и 6),
-/// у страниц — `/Metadata` 5 (`first`) и 7 (`second`).
+/// Catalog (1) with `/Metadata` 4 (stream `catalog`), `/Pages` (2) with two pages (3 and 6), the
+/// pages have `/Metadata` 5 (`first`) and 7 (`second`).
 fn build_two(catalog: Vec<u8>, first: Vec<u8>, second: Vec<u8>) -> Vec<u8> {
     let objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R >>".to_vec(),
@@ -360,7 +362,7 @@ fn build_two(catalog: Vec<u8>, first: Vec<u8>, second: Vec<u8>) -> Vec<u8> {
     pdf(&objects, ID)
 }
 
-/// Файл части `n`: пакет каталога — заявка и `catalog`; пакет страницы — `page`.
+/// A file of part `n`: the catalog packet is the claim and `catalog`; the page packet is `page`.
 fn file(n: u8, catalog: &str, page: Option<&str>) -> Vec<u8> {
     build(
         metadata(&catalog_packet(n, catalog)),
@@ -368,18 +370,18 @@ fn file(n: u8, catalog: &str, page: Option<&str>) -> Vec<u8> {
     )
 }
 
-/// Случай с правленым контейнером в пакете каталога.
+/// A case with an edited container in the catalog packet.
 fn ext(name: &'static str, edits: &[(&str, &str)], rules: Rules) -> Case {
     let body = edited(edits);
     case(name, move |n| file(n, &body, None), rules)
 }
 
-/// Случай с контейнером `body` в пакете каталога.
+/// A case with container `body` in the catalog packet.
 fn whole(name: &'static str, body: String, rules: Rules) -> Case {
     case(name, move |n| file(n, &body, None), rules)
 }
 
-/// Поток `/Metadata` с данными `data` и `/Filter /FlateDecode`, которые не распаковываются.
+/// A `/Metadata` stream with data `data` and `/Filter /FlateDecode` that do not decompress.
 fn broken_flate() -> Vec<u8> {
     let data = b"not a zlib stream";
     let mut body = format!(
@@ -392,11 +394,11 @@ fn broken_flate() -> Vec<u8> {
     body
 }
 
-/// Преобразование байтов пакета UTF-8.
+/// A conversion of the bytes of a UTF-8 packet.
 type Encode = fn(&[u8]) -> Vec<u8>;
 
-/// Кодировки Т38 (распознавание без правила; вердикт veraPDF по 6.6.2.1-5 — замер для
-/// П2б-2): имя и преобразование байтов пакета UTF-8.
+/// T38 encodings (recognition without a rule; the veraPDF verdict on 6.6.2.1-5 is a measurement for
+/// P2b-2): the name and the conversion of the bytes of a UTF-8 packet.
 fn encodings() -> Vec<(&'static str, Encode)> {
     fn utf16(bytes: &[u8], big: bool, mark: bool) -> Vec<u8> {
         let text = std::str::from_utf8(bytes).expect("UTF-8");
@@ -413,7 +415,7 @@ fn encodings() -> Vec<(&'static str, Encode)> {
         }
         out
     }
-    /// UCS-4 с порядком байтов `order` (индексы байтов big-endian; XML 1.0, прил. F.1).
+    /// UCS-4 with byte order `order` (byte indices big-endian; XML 1.0, Annex F.1).
     fn ucs4(bytes: &[u8], order: [usize; 4]) -> Vec<u8> {
         let text = std::str::from_utf8(bytes).expect("UTF-8");
         text.chars()
@@ -433,7 +435,7 @@ fn encodings() -> Vec<(&'static str, Encode)> {
         ("utf8_declared", |b| declared(b, "utf-8")),
         ("declared_after_xpacket", |b| {
             let text = std::str::from_utf8(b).expect("UTF-8");
-            let (head, tail) = text.split_once("?>").expect("заголовок пакета");
+            let (head, tail) = text.split_once("?>").expect("packet header");
             format!("{head}?><?xml version=\"1.0\" encoding=\"UTF-16\"?>{tail}").into_bytes()
         }),
         ("utf16be_bare", |b| utf16(b, true, false)),
@@ -450,8 +452,8 @@ fn encodings() -> Vec<(&'static str, Encode)> {
             let mut out = Vec::new();
             let marked = text.replacen("Type Point", "Type Point \u{e9}", 1);
             for symbol in marked.chars() {
-                // Latin-1: U+00E9 — один байт E9; прочее в пакете — ASCII или U+FEFF
-                // заголовка, который остаётся UTF-8.
+                // Latin-1: U+00E9 is one byte E9; the rest of the packet is ASCII or the U+FEFF of
+                // the header, which stays UTF-8.
                 if symbol == '\u{e9}' {
                     out.push(0xE9);
                 } else {
@@ -466,7 +468,7 @@ fn encodings() -> Vec<(&'static str, Encode)> {
 
 fn cases() -> Vec<Case> {
     let mut cases = vec![
-        // Строка «описания, контейнер»: 6.6.2.3.2-1, 6.6.2.3.3-1; ч.1 — 6.7.8-1, -2.
+        // Row 'descriptions, container': 6.6.2.3.2-1, 6.6.2.3.3-1; part 1 — 6.7.8-1, -2.
         ext("good", &[], none()),
         ext(
             "container_prefix",
@@ -499,7 +501,8 @@ fn cases() -> Vec<Case> {
                 "<pdfaExtension:schemas><rdf:Bag>",
                 "<pdfaExtension:schemas><rdf:Bag><rdf:li>schema</rdf:li>",
             )],
-            // Элемент не структура — контейнер и все поля таблицы схемы.
+            // An element that is not a structure — the container and all the fields of the schema
+            // table.
             join(&[container(), field(2), field(3), field(4), field(5)]),
         ),
         whole("container_simple", holder("schemas"), container()),
@@ -542,9 +545,9 @@ fn cases() -> Vec<Case> {
             format!("{}\n{}", extension(), extension()),
             none(),
         ),
-        // Ч.1: описание по редакции ISO 19005-1 2005 года — `pdfaSchema` на верхнем уровне,
-        // URI без `#`, без контейнера (Т39): не описание, правил П2б-1 нет; его свойства не
-        // предопределены и не описаны — -1 (Т40) во всех частях.
+        // Part 1: a description by the 2005 edition of ISO 19005-1 — `pdfaSchema` at the top level,
+        // a URI without `#`, no container (T39): not a description, there are no P2b-1 rules; its
+        // properties are neither predefined nor described — -1 (T40) in all parts.
         whole(
             "edition_2005",
             "<rdf:Description rdf:about=\"\" \
@@ -562,7 +565,7 @@ fn cases() -> Vec<Case> {
                 .to_owned(),
             described(),
         ),
-        // «Свойство описано» (6.6.2.3.1-1; ч.1 — 6.7.9-2; Т40).
+        // 'Property described' (6.6.2.3.1-1; part 1 — 6.7.9-2; T40).
         whole(
             "property_dc_foo",
             props(DC, "<dc:foo>x</dc:foo>"),
@@ -597,7 +600,7 @@ fn cases() -> Vec<Case> {
             },
             pages(described()),
         ),
-        // Тип значения (6.6.2.3.1-2; ч.1 — 6.7.9-3; Т41, A020).
+        // Value type (6.6.2.3.1-2; part 1 — 6.7.9-3; T41, A020).
         value_case(
             "value_boolean_lower",
             RIGHTS,
@@ -647,7 +650,7 @@ fn cases() -> Vec<Case> {
             "<dc:title><rdf:Alt xml:lang=\"x-default\"><rdf:li>x</rdf:li></rdf:Alt></dc:title>",
             true,
         ),
-        // Квалифицированный массив: `bag Text` по `rdf:value` (ISO 16684-1, 7.8).
+        // A qualified array: `bag Text` by `rdf:value` (ISO 16684-1, 7.8).
         value_case(
             "value_qualified_bag",
             DC,
@@ -663,7 +666,8 @@ fn cases() -> Vec<Case> {
              <q:note xmlns:q=\"http://example.com/ns/q/\">n</q:note></dc:format>",
             false,
         ),
-        // Свой тип `Point` — структура: простое значение и поле чужого пространства — -2.
+        // An own type `Point` is a structure: a simple value and a field of a foreign namespace —
+        // -2.
         whole(
             "value_own_type_simple",
             format!("{}\n{}", extension(), props(EX, "<ex:where>1</ex:where>")),
@@ -682,8 +686,8 @@ fn cases() -> Vec<Case> {
             ),
             typed(),
         ),
-        // Т41, откат 1: `xml:lang` только на элементе свойства — модель его не видит, -2 по
-        // свойству «не проверено» (`Engine`).
+        // T41, rollback 1: `xml:lang` only on the property element — the model does not see it, -2
+        // for the property is 'unchecked' (`Engine`).
         Case {
             unchecked: engine(typed()),
             ..value_case(
@@ -694,7 +698,7 @@ fn cases() -> Vec<Case> {
                 false,
             )
         },
-        // `stEvt:changed` — поле вне ResourceEvent (XMP 2004, с. 65; 2005, с. 79).
+        // `stEvt:changed` is a field outside ResourceEvent (XMP 2004, p. 65; 2005, p. 79).
         value_case(
             "value_event_changed",
             MM,
@@ -705,8 +709,8 @@ fn cases() -> Vec<Case> {
             ),
             true,
         ),
-        // URI Dimensions (Т17): напечатанный `http:ns.` — ч.1 по тексту 2004 и TN 0008; ч.2/3
-        // — только `http://`.
+        // The Dimensions URI (T17): the printed `http:ns.` — part 1 by the 2004 text and TN 0008;
+        // parts 2/3 — only `http://`.
         whole(
             "value_dimensions_printed_uri",
             props(
@@ -723,7 +727,8 @@ fn cases() -> Vec<Case> {
             ),
             none(),
         ),
-        // URI Font (Т17, только 2005): оба написания; ч.1 — свойства `xmpTPg:Fonts` нет (-1).
+        // The Font URI (T17, 2005 only): both spellings; part 1 has no property `xmpTPg:Fonts`
+        // (-1).
         whole(
             "value_font_printed_uri",
             props(TPG, &fonts("http:ns.adobe.com/xap/1.0/sType/Font#")),
@@ -734,7 +739,8 @@ fn cases() -> Vec<Case> {
             props(TPG, &fonts("http://ns.adobe.com/xap/1.0/sType/Font#")),
             only_one(described()),
         ),
-        // Поля Flash не в `exif`: ч.1 — пространство полей текст 2004 не называет (Т17).
+        // The Flash fields are not in `exif`: part 1 — the 2004 text does not name the field
+        // namespace (T17).
         whole(
             "value_flash_foreign_field",
             props(
@@ -744,7 +750,7 @@ fn cases() -> Vec<Case> {
             ),
             pages(typed()),
         ),
-        // Свой тип без полей — простое значение (Т41).
+        // An own type without fields is a simple value (T41).
         whole(
             "value_own_type_no_fields_simple",
             format!(
@@ -759,7 +765,7 @@ fn cases() -> Vec<Case> {
             format!("{}\n{}", edited(&[(&type_fields(), "")]), props(EX, WHERE)),
             typed(),
         ),
-        // Описанное свойство с предопределённым типом: тип — из текста (Dimensions).
+        // A described property with a predefined type: the type is from the text (Dimensions).
         whole(
             "value_described_dimensions",
             format!(
@@ -779,7 +785,8 @@ fn cases() -> Vec<Case> {
             format!("{}\n{}", edited(&[DESCRIBED_DIMENSIONS]), props(EX, WHERE)),
             typed(),
         ),
-        // Цикл своих типов: поле `x` типа `Point` — типа `Point`; рекурсия — по значению.
+        // A cycle of own types: field `x` of type `Point` is of type `Point`; recursion is by
+        // value.
         whole(
             "value_own_type_cycle",
             format!(
@@ -797,8 +804,8 @@ fn cases() -> Vec<Case> {
             ),
             typed(),
         ),
-        // `rdf:datatype` у одного свойства (откат 1): по нему -2 «не проверено», соседнее
-        // неверное — нарушение.
+        // `rdf:datatype` on one property (rollback 1): -2 for it is 'unchecked', the adjacent wrong
+        // one is a violation.
         Case {
             unchecked: engine(typed()),
             ..value_case(
@@ -809,8 +816,8 @@ fn cases() -> Vec<Case> {
                 true,
             )
         },
-        // «Ложные друзья» TN 0008: `pdf:Trapped` нет ни в одном тексте; `xmp:Label` — только
-        // 2005; `xmpMM:InstanceID` — ISO 19005 (ч.1 — Cor.2, 6.7.2) и 2005.
+        // TN 0008 'false friends': `pdf:Trapped` is in no text; `xmp:Label` only in 2005;
+        // `xmpMM:InstanceID` — ISO 19005 (part 1 — Cor.2, 6.7.2) and 2005.
         whole(
             "property_pdf_trapped",
             props(
@@ -843,7 +850,7 @@ fn cases() -> Vec<Case> {
             ),
             only_one(described()),
         ),
-        // `exif:MakerNote` — в 2004 (с. 51), в 2005 его нет.
+        // `exif:MakerNote` is in 2004 (p. 51), not in 2005.
         whole(
             "property_exif_maker_note",
             props(
@@ -852,7 +859,7 @@ fn cases() -> Vec<Case> {
             ),
             pages(described()),
         ),
-        // Строка «поля pdfaSchema»: 6.6.2.3.3-2…-6; ч.1 — 6.7.8-3…-7.
+        // Row 'pdfaSchema fields': 6.6.2.3.3-2…-6; part 1 — 6.7.8-3…-7.
         ext(
             "no_schema",
             &[("<pdfaSchema:schema>Example</pdfaSchema:schema>", "")],
@@ -872,8 +879,8 @@ fn cases() -> Vec<Case> {
             field(4),
         ),
         ext("no_schema_property", &[(&property_block(), "")], field(5)),
-        // Нет `pdfaSchema:valueType` — не нарушение до П2б-2 (Т39).
-        // Своих типов нет — `Point` свойства `where` не определён (-8).
+        // No `pdfaSchema:valueType` is not a violation before P2b-2 (T39). No own types — `Point`
+        // of property `where` is not defined (-8).
         ext(
             "no_schema_value_type",
             &[(&value_type_block(), "")],
@@ -887,7 +894,7 @@ fn cases() -> Vec<Case> {
             )],
             field(2),
         ),
-        // `rdf:resource` — простое значение (ISO 16684-1, 7.5; Т39).
+        // `rdf:resource` is a simple value (ISO 16684-1, 7.5; T39).
         ext(
             "schema_resource",
             &[(
@@ -896,7 +903,7 @@ fn cases() -> Vec<Case> {
             )],
             none(),
         ),
-        // Квалифицированное простое значение — `rdf:value` (ISO 16684-1, 7.8).
+        // A qualified simple value is `rdf:value` (ISO 16684-1, 7.8).
         ext(
             "schema_qualified",
             &[(
@@ -959,7 +966,7 @@ fn cases() -> Vec<Case> {
             ],
             field(6),
         ),
-        // Описания — из всех повторов `pdfaExtension:schemas` (Т39).
+        // The descriptions are from all repeats of `pdfaExtension:schemas` (T39).
         whole(
             "second_container_no_schema",
             format!(
@@ -969,7 +976,7 @@ fn cases() -> Vec<Case> {
             ),
             field(2),
         ),
-        // Строка «поля pdfaProperty»: 6.6.2.3.3-7, -9, -10; ч.1 — 6.7.8-8, -10, -11.
+        // Row 'pdfaProperty fields': 6.6.2.3.3-7, -9, -10; part 1 — 6.7.8-8, -10, -11.
         ext(
             "no_property_name",
             &[("<pdfaProperty:name>where</pdfaProperty:name>", "")],
@@ -1015,7 +1022,7 @@ fn cases() -> Vec<Case> {
             )],
             field(10),
         ),
-        // Строка «поля pdfaType»: 6.6.2.3.3-11…-15; ч.1 — 6.7.8-12…-16.
+        // Row 'pdfaType fields': 6.6.2.3.3-11…-15; part 1 — 6.7.8-12…-16.
         ext(
             "no_type",
             &[("<pdfaType:type>Point</pdfaType:type>", "")],
@@ -1048,11 +1055,11 @@ fn cases() -> Vec<Case> {
                 &format!("<pdfaType:field><rdf:Seq>{FIELD}</rdf:Seq></pdfaType:field>"),
                 "",
             )],
-            // A029 (TN 0010; Т39): нет `pdfaType:field` — пустой массив, не нарушение.
+            // A029 (TN 0010; T39): no `pdfaType:field` is an empty array, not a violation.
             none(),
         ),
-        // «`valueType` определён» (6.6.2.3.3-8, -17; ч.1 — 6.7.8-9, -18; Т39): запись
-        // без учёта регистра, слова через один пробел, рекурсивно.
+        // '`valueType` defined' (6.6.2.3.3-8, -17; part 1 — 6.7.8-9, -18; T39): the notation is
+        // case-insensitive, the words are separated by one space, recursively.
         property_type("property_type_bag_text", "bag Text", none()),
         property_type("property_type_bag_text_upper", "Bag Text", none()),
         property_type("property_type_two_spaces", "bag  Text", field(8)),
@@ -1062,9 +1069,9 @@ fn cases() -> Vec<Case> {
             none(),
         ),
         property_type("property_type_bare_seq", "Seq", none()),
-        // `String` — имя вида `undefined` текста 2005 (Т17), в 2004 его нет.
+        // `String` is a name of the kind `undefined` of the 2005 text (T17), absent in 2004.
         property_type("property_type_string", "String", field(8)),
-        // `Thumbnail` — структура и 2004, и 2005; `Colorant` — только 2005.
+        // `Thumbnail` is a structure in both 2004 and 2005; `Colorant` — in 2005 only.
         property_type("property_type_thumbnail", "Thumbnail", none()),
         property_type(
             "property_type_colorant",
@@ -1075,7 +1082,7 @@ fn cases() -> Vec<Case> {
         field_type("field_type_unknown", "Nonesuch", field(17)),
         field_type("field_type_own", "Point", none()),
         field_type("field_type_empty", "", field(17)),
-        // Тип другой схемы (другого `pdfaSchema:namespaceURI`) — не определён.
+        // A type of another schema (another `pdfaSchema:namespaceURI`) is not defined.
         ext(
             "property_type_other_schema",
             &[
@@ -1090,7 +1097,8 @@ fn cases() -> Vec<Case> {
             ],
             field(8),
         ),
-        // Свой тип из каталожного описания той же схемы — для свойства страницы (ч.2/3).
+        // An own type from the catalog description of the same schema — for a page property (parts
+        // 2/3).
         case(
             "page_type_from_catalog",
             |n| file(n, &extension(), Some(&holder(&page_schema(false)))),
@@ -1101,7 +1109,8 @@ fn cases() -> Vec<Case> {
             |n| file(n, &extension(), Some(&holder(&page_schema(true)))),
             pages(field(8)),
         ),
-        // A029: поля экземпляров ValueType и Field не пусты — нарушение правила поля.
+        // A029: the fields of ValueType and Field instances are not empty — a violation of the
+        // field rule.
         ext(
             "empty_type_namespace",
             &[(
@@ -1150,7 +1159,7 @@ fn cases() -> Vec<Case> {
             ],
             field(15),
         ),
-        // Строка «поля pdfaField»: 6.6.2.3.3-16, -18; ч.1 — 6.7.8-17, -19.
+        // Row 'pdfaField fields': 6.6.2.3.3-16, -18; part 1 — 6.7.8-17, -19.
         ext(
             "no_field_name",
             &[("<pdfaField:name>x</pdfaField:name>", "")],
@@ -1180,7 +1189,7 @@ fn cases() -> Vec<Case> {
             field(18),
         ),
     ];
-    // Место (Т31): ч.2/3 — каждый поток метаданных, ч.1 — только пакет каталога.
+    // Place (T31): parts 2/3 — every metadata stream, part 1 — only the catalog packet.
     let broken = edited(&[(
         "<pdfaSchema:prefix>ex</pdfaSchema:prefix>",
         "<pdfaSchema:prefix>ex</pdfaSchema:prefix><pdfaSchema:extra>e</pdfaSchema:extra>",
@@ -1229,8 +1238,8 @@ fn cases() -> Vec<Case> {
             )
         });
     }
-    // Т40: описание из другого потока страницы не действует — ч.2/3 -1; ч.1 — только пакет
-    // каталога (Т31).
+    // T40: a description from another page stream does not apply — parts 2/3 -1; part 1 — only the
+    // catalog packet (T31).
     {
         let good = good.clone();
         cases.push(case(
@@ -1245,8 +1254,8 @@ fn cases() -> Vec<Case> {
             pages(described()),
         ));
     }
-    // Т40: пакет каталога не прочитан (ошибка фильтра) — свойство страницы без описания не
-    // решается (`File`, как все правила П2б при битом каталоге).
+    // T40: the catalog packet is not read (a filter error) — a page property without a description
+    // is not decided (`File`, like all the P2b rules with a broken catalog).
     cases.push(Case {
         cause: [Some(Cause::File); 3],
         ..case(
@@ -1255,8 +1264,9 @@ fn cases() -> Vec<Case> {
             none(),
         )
     });
-    // Т39, бриф п. 4: каталог не прочитан, своё описание страницы называет тип `Point`, которого
-    // в пакете страницы нет — -8 не нарушено, «не проверено» (`File`): тип мог быть в каталоге.
+    // T39, brief item 4: the catalog is not read, the page's own description names type `Point`,
+    // which is not in the page packet — -8 is not violated, 'unchecked' (`File`): the type could
+    // have been in the catalog.
     cases.push(Case {
         cause: [Some(Cause::File); 3],
         ..case(
@@ -1270,8 +1280,8 @@ fn cases() -> Vec<Case> {
             none(),
         )
     });
-    // Откат 1 брифа: вид значения вне модели `ifpdf-xmp` — правила описаний «не проверено»;
-    // признак — `parseType` не `Resource` или `datatype` (бриф, откат 1).
+    // Rollback 1 of the brief: a value shape outside the `ifpdf-xmp` model — the description rules
+    // are 'unchecked'; the flag is `parseType` not `Resource`, or `datatype` (brief, rollback 1).
     for (name, attribute) in [
         ("unmodelled_literal", "rdf:parseType=\"Literal\""),
         (
@@ -1292,15 +1302,15 @@ fn cases() -> Vec<Case> {
             )
         });
     }
-    // Т38: кодировка пакета (6.6.2.1-5, только ч.2/3) в потоке каталога и страницы. Пакет,
-    // который `shape` не читает (UTF-16 и UTF-32 без метки), — прочие правила П2б «не
-    // проверено» (`Engine`), -5 решается по байтам.
+    // T38: the encoding of the packet (6.6.2.1-5, parts 2/3 only) in the catalog and page stream. A
+    // packet that `shape` does not read (UTF-16 and UTF-32 without a label) — the other P2b rules
+    // are 'unchecked' (`Engine`), -5 is decided by bytes.
     for (name, encode) in encodings() {
         let unread = matches!(name, "utf16be_bare" | "utf32be_bare");
         let rules = match name {
             "utf16be_mark" | "utf16le_mark" | "latin1_declared" | "utf16be_bare"
             | "utf32be_bare" => utf8(),
-            // `shape` читает их как UTF-8: ещё и -4 (правило П2а, здесь не сравнивается).
+            // `shape` reads them as UTF-8: also -4 (a P2a rule, not compared here).
             "ucs4_2143" | "ucs4_3412" => join(&[utf8(), pages(shape_rule())]),
             _ => none(),
         };
@@ -1349,7 +1359,7 @@ fn cases() -> Vec<Case> {
     cases
 }
 
-/// Правила П2б-1 и П2б-2 части со статусом `Checked` (id в `DONE` скрипта таблицы).
+/// P2b-1 and P2b-2 rules of the part with status `Checked` (id in `DONE` of the table script).
 fn p2b_rules(part: &'static Part) -> Vec<&'static str> {
     RULES
         .iter()
@@ -1366,14 +1376,14 @@ fn report(bytes: &[u8], part: &'static Part) -> Report {
         part: Some(part),
         ..Options::default()
     };
-    check_bytes(Bytes::from(bytes.to_vec()), &options).expect("проверка")
+    check_bytes(Bytes::from(bytes.to_vec()), &options).expect("check")
 }
 
 fn tail(rule: &str) -> &str {
     rule.split_once(':').map_or(rule, |(_, tail)| tail)
 }
 
-/// Наши нарушенные правила П2б-1 (хвосты id).
+/// Our violated P2b-1 rules (id tails).
 fn ours(report: &Report, part: &'static Part) -> BTreeSet<String> {
     let rules = p2b_rules(part);
     report
@@ -1384,7 +1394,7 @@ fn ours(report: &Report, part: &'static Part) -> BTreeSet<String> {
         .collect()
 }
 
-/// Объявленные правила случая среди проверяемых (`Checked`).
+/// The declared rules of the case are among the checked ones (`Checked`).
 fn declared(case: &Case, index: usize) -> BTreeSet<String> {
     let rules: Vec<&str> = p2b_rules(PARTS[index]).into_iter().map(tail).collect();
     case.rules[index]
@@ -1431,7 +1441,7 @@ fn each_case_violates_exactly_its_rules() {
             }));
             if unchecked != expected {
                 wrong.push(format!(
-                    "{} по {}: не проверено {unchecked:?} вместо {expected:?}",
+                    "{} for {}: unchecked {unchecked:?} instead of {expected:?}",
                     case.name, part.name
                 ));
             }
@@ -1440,8 +1450,8 @@ fn each_case_violates_exactly_its_rules() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Порядки UCS-4 2143 и 3412 (Т38): нарушены -5 и правильность пакета П2а (-4; ч.1 — 6.7.9-1
-/// у пакета каталога) — все правила цели, не только П2б.
+/// UCS-4 orders 2143 and 3412 (T38): -5 and the correctness of the P2a packet are violated (-4;
+/// part 1 — 6.7.9-1 for the catalog packet) — all the rules of the target, not only P2b.
 #[test]
 fn ucs4_orders_violate_encoding_and_shape() {
     let cases = cases();
@@ -1462,7 +1472,7 @@ fn ucs4_orders_violate_encoding_and_shape() {
             for rule in &case.rules[index] {
                 assert!(
                     found.contains(rule.as_str()),
-                    "{} {}: нет {rule}",
+                    "{} {}: no {rule}",
                     case.name,
                     part.name
                 );
@@ -1475,8 +1485,8 @@ fn ucs4_orders_violate_encoding_and_shape() {
 fn every_p2b_rule_has_a_violating_case() {
     let cases = cases();
     for (index, part) in PARTS.into_iter().enumerate() {
-        // 51 правило П2б-1 — по 17 на часть (`design.md`, «П2б-1 — без внешних текстов»);
-        // П2б-2 — по мере `DONE`.
+        // 51 P2b-1 rules — 17 per part (`design.md`, 'P2b-1 — without external texts'); P2b-2 — as
+        // `DONE` grows.
         let p2b1 = RULES
             .iter()
             .filter(|entry| entry.landing == "P2b-1" && entry.rule.clause(part).is_some())
@@ -1486,136 +1496,166 @@ fn every_p2b_rule_has_a_violating_case() {
             let covered = cases
                 .iter()
                 .any(|case| case.rules[index].iter().any(|item| item == tail(rule)));
-            assert!(covered, "у {rule} нет случая");
+            assert!(covered, "{rule} has no case");
         }
     }
 }
 
-/// Пары Т-строк «строже, по стандарту»: (случай, часть, правило, основание).
+/// Pairs of T rows 'stricter, by the standard': (case, part, rule, ground).
 fn exceptions() -> Vec<(&'static str, u8, String, &'static str)> {
     let list: Vec<(&str, Rules, &str)> = vec![
-        // Все поля таблиц обязательны: ISO 19005-2, 6.6.2.3.2; ч.1 — ISO 19005-1 Cor.2, 6.7.8
-        // (вопреки «Optional» Cor.1, табл. 3, 5 — Т39), кроме `pdfaSchema:valueType` и
-        // `pdfaType:field` (A029). veraPDF 1.30.4 не требует `pdfaSchema:property`.
-        ("no_schema_property", field(5), "Т39, обязательность"),
-        // Поля экземпляров ValueType и Field «present and not empty» (TN 0010, A029; Т39);
-        // veraPDF 1.30.4 пустое значение не отвергает.
-        ("empty_type_namespace", field(12), "Т39, A029 непустота"),
-        ("empty_type_prefix", field(13), "Т39, A029 непустота"),
-        ("empty_type_description", field(14), "Т39, A029 непустота"),
-        ("empty_field_name", field(16), "Т39, A029 непустота"),
-        ("empty_field_description", field(18), "Т39, A029 непустота"),
-        // Пустой `pdfaField:valueType` — A029 и «тип не определён»; veraPDF 1.30.4 -17 не даёт.
-        ("field_type_empty", field(17), "Т39, A029 непустота"),
-        // «Та же схема» — по `pdfaSchema:namespaceURI` (Т39); он не простое значение — своих
-        // типов у схемы нет, -8. veraPDF 1.30.4 -8 не даёт.
+        // All table fields are mandatory: ISO 19005-2, 6.6.2.3.2; part 1 — ISO 19005-1 Cor.2, 6.7.8
+        // (contrary to the 'Optional' of Cor.1, Tables 3, 5 — T39), except `pdfaSchema:valueType`
+        // and `pdfaType:field` (A029). veraPDF 1.30.4 does not require `pdfaSchema:property`.
+        ("no_schema_property", field(5), "T39, mandatory"),
+        // The fields of ValueType and Field instances are 'present and not empty' (TN 0010, A029;
+        // T39); veraPDF 1.30.4 does not reject an empty value.
+        ("empty_type_namespace", field(12), "T39, A029 non-emptiness"),
+        ("empty_type_prefix", field(13), "T39, A029 non-emptiness"),
+        (
+            "empty_type_description",
+            field(14),
+            "T39, A029 non-emptiness",
+        ),
+        ("empty_field_name", field(16), "T39, A029 non-emptiness"),
+        (
+            "empty_field_description",
+            field(18),
+            "T39, A029 non-emptiness",
+        ),
+        // An empty `pdfaField:valueType` — A029 and 'type not defined'; veraPDF 1.30.4 does not
+        // give -17.
+        ("field_type_empty", field(17), "T39, A029 non-emptiness"),
+        // 'The same schema' is by `pdfaSchema:namespaceURI` (T39); it is not a simple value — the
+        // schema has no own types, -8. veraPDF 1.30.4 does not give -8.
         (
             "schema_namespace_struct",
             field(8),
-            "Т39, та же схема — по namespaceURI",
+            "T39, the same schema is by namespaceURI",
         ),
-        // Тип без `pdfaType:namespaceURI` определён: дефект описания — своё правило (-12;
-        // Т39, Т40). veraPDF 1.30.4 даёт ещё и -8 — «мягче, по стандарту».
+        // A type without `pdfaType:namespaceURI` is defined: a defect of the description — its own
+        // rule (-12; T39, T40). veraPDF 1.30.4 also gives -8 — 'more lenient, by the standard'.
         (
             "no_type_namespace",
             field(8),
-            "Т39, тип с дефектом определён",
+            "T39, a type with a defect is defined",
         ),
-        // Т41: у непредопределённого и неописанного свойства -2 нет (только -1); veraPDF
-        // 1.30.4 к каждому -1 даёт и -2.
-        ("edition_2005", typed(), "Т41, -2 без типа"),
-        ("property_dc_foo", typed(), "Т41, -2 без типа"),
-        ("property_unknown_namespace", typed(), "Т41, -2 без типа"),
-        ("property_pdf_trapped", typed(), "Т41, -2 без типа"),
-        ("property_xmp_label", only_one(typed()), "Т41, -2 без типа"),
-        ("property_dm_album", only_one(typed()), "Т41, -2 без типа"),
+        // T41: a property that is neither predefined nor described has no -2 (only -1); veraPDF
+        // 1.30.4 gives -2 along with every -1.
+        ("edition_2005", typed(), "T41, -2 without a type"),
+        ("property_dc_foo", typed(), "T41, -2 without a type"),
+        (
+            "property_unknown_namespace",
+            typed(),
+            "T41, -2 without a type",
+        ),
+        ("property_pdf_trapped", typed(), "T41, -2 without a type"),
+        (
+            "property_xmp_label",
+            only_one(typed()),
+            "T41, -2 without a type",
+        ),
+        (
+            "property_dm_album",
+            only_one(typed()),
+            "T41, -2 without a type",
+        ),
         (
             "page_property_other_namespace",
             pages(typed()),
-            "Т41, -2 без типа",
+            "T41, -2 without a type",
         ),
         (
             "property_exif_maker_note",
             pages(typed()),
-            "Т41, -2 без типа",
+            "T41, -2 without a type",
         ),
         (
             "page_property_described_in_other_page",
             pages(typed()),
-            "Т41, -2 без типа",
+            "T41, -2 without a type",
         ),
         (
             "value_font_printed_uri",
             only_one(typed()),
-            "Т41, -2 без типа",
+            "T41, -2 without a type",
         ),
-        ("value_font_uri", only_one(typed()), "Т41, -2 без типа"),
-        // Т17: ч.1 — напечатанный URI Dimensions (TN 0008) и поля EXIF без пространства;
-        // ч.2/3 — оба написания URI Font. veraPDF 1.30.4 отвергает все три.
+        (
+            "value_font_uri",
+            only_one(typed()),
+            "T41, -2 without a type",
+        ),
+        // T17: part 1 — the printed Dimensions URI (TN 0008) and the EXIF fields without a
+        // namespace; parts 2/3 — both spellings of the Font URI. veraPDF 1.30.4 rejects all three.
         (
             "value_dimensions_printed_uri",
             only_one(typed()),
-            "Т17, URI Dimensions ч.1",
+            "T17, URI Dimensions part 1",
         ),
         (
             "value_flash_foreign_field",
             only_one(typed()),
-            "Т17, поля EXIF ч.1",
+            "T17, EXIF fields part 1",
         ),
-        ("value_font_printed_uri", pages(typed()), "Т17, URI Font"),
-        // Т38: объявленная `ISO-8859-1` при байтах ASCII — -5 у нас, не у veraPDF 1.30.4;
-        // `<?xml … encoding="UTF-16"?>` после `<?xpacket` — не объявление, -5 только у veraPDF.
+        ("value_font_printed_uri", pages(typed()), "T17, URI Font"),
+        // T38: `ISO-8859-1` declared with ASCII bytes — -5 for us, not for veraPDF 1.30.4; `<?xml …
+        // encoding="UTF-16"?>` after `<?xpacket` is not a declaration, -5 only for veraPDF.
         (
             "encoding_catalog_latin1_declared",
             utf8(),
-            "Т38, объявлена не UTF-8",
+            "T38, declared as not UTF-8",
         ),
         (
             "encoding_page_latin1_declared",
             utf8(),
-            "Т38, объявлена не UTF-8",
+            "T38, declared as not UTF-8",
         ),
         (
             "encoding_catalog_declared_after_xpacket",
             utf8(),
-            "Т38, объявление не с начала",
+            "T38, the declaration is not at the start",
         ),
         (
             "encoding_page_declared_after_xpacket",
             utf8(),
-            "Т38, объявление не с начала",
+            "T38, the declaration is not at the start",
         ),
-        // Т38: пакет в UTF-8, который veraPDF 1.30.4 не разбирает (повтор свойства или поля,
-        // `rdf:parseType="Literal"`), он отвергает и по -5.
-        ("two_containers", utf8(), "Т38, -5 по байтам"),
-        ("schema_prefix_repeated", utf8(), "Т38, -5 по байтам"),
-        ("second_container_no_schema", utf8(), "Т38, -5 по байтам"),
-        ("unmodelled_literal", utf8(), "Т38, -5 по байтам"),
-        // Т41: `Boolean` без учёта регистра (XMP: «should be spelled exactly»), хвост
-        // `MIMEType` после `;` не проверяется (RFC 2046); veraPDF 1.30.4 отвергает оба.
+        // T38: a UTF-8 packet that veraPDF 1.30.4 does not parse (a repeated property or field,
+        // `rdf:parseType="Literal"`) — it rejects it by -5 too.
+        ("two_containers", utf8(), "T38, -5 by bytes"),
+        ("schema_prefix_repeated", utf8(), "T38, -5 by bytes"),
+        ("second_container_no_schema", utf8(), "T38, -5 by bytes"),
+        ("unmodelled_literal", utf8(), "T38, -5 by bytes"),
+        // T41: `Boolean` case-insensitive (XMP: 'should be spelled exactly'), the tail of
+        // `MIMEType` after `;` is not checked (RFC 2046); veraPDF 1.30.4 rejects both.
         (
             "value_boolean_lower",
             typed(),
-            "Т41, Boolean без учёта регистра",
+            "T41, Boolean is case-insensitive",
         ),
-        ("value_mime_params", typed(), "Т41, MIMEType с параметрами"),
-        // Т41, «Date: месяц и день veraPDF 1.30.4 не проверяет»: и `20040101` проходит.
-        ("value_date_compact", typed(), "Т41, запись Date"),
+        (
+            "value_mime_params",
+            typed(),
+            "T41, MIMEType with parameters",
+        ),
+        // T41, 'Date: veraPDF 1.30.4 does not check month and day': `20040101` passes too.
+        ("value_date_compact", typed(), "T41, Date notation"),
         (
             "container_text_item",
             join(&[container(), field(5)]),
-            "Т39, контейнер и обязательность",
+            "T39, container and mandatory",
         ),
-        // `Seq Property` — `rdf:Seq` из структур; veraPDF проверяет только вид массива.
-        ("property_text_item", field(5), "Т39, Seq из структур"),
-        // Повтор поля структуры — нарушение правила поля; veraPDF пакет с повтором не разбирает
-        // (6.6.2.1-4, ч.1 — 6.7.9-1) и описаний не проверяет.
-        ("schema_prefix_repeated", field(4), "Т39, повтор поля"),
-        // Описания — из всех повторов контейнера; veraPDF такой пакет не разбирает (как выше).
+        // `Seq Property` — an `rdf:Seq` of structures; veraPDF checks only the array kind.
+        ("property_text_item", field(5), "T39, Seq of structures"),
+        // A repeated structure field is a violation of the field rule; veraPDF does not parse a
+        // packet with a repeat (6.6.2.1-4, part 1 — 6.7.9-1) and does not check descriptions.
+        ("schema_prefix_repeated", field(4), "T39, field repeat"),
+        // The descriptions are from all repeats of the container; veraPDF does not parse such a
+        // packet (as above).
         (
             "second_container_no_schema",
             field(2),
-            "Т39, повтор контейнера",
+            "T39, container repeat",
         ),
     ];
     let mut out = Vec::new();
@@ -1629,7 +1669,7 @@ fn exceptions() -> Vec<(&'static str, u8, String, &'static str)> {
     out
 }
 
-/// Пункты, итог veraPDF по которым печатается для `measurements.md`.
+/// Items whose veraPDF total is printed for `measurements.md`.
 const MEASURED: [&str; 6] = [
     "6.6.2.1",
     "6.6.2.3.1",
@@ -1658,13 +1698,16 @@ fn verapdf_agrees_on_p2b_rules() {
     .enumerate()
     {
         let dir = root.join(format!("part{}", index + 1));
-        std::fs::create_dir_all(&dir).expect("папка");
+        std::fs::create_dir_all(&dir).expect("folder");
         for (number, case) in cases.iter().enumerate() {
-            std::fs::write(dir.join(format!("{number}.pdf")), &case.files[index]).expect("файл");
+            std::fs::write(dir.join(format!("{number}.pdf")), &case.files[index]).expect("file");
         }
         let run = vera.validate(&dir, flavour);
         for (number, case) in cases.iter().enumerate() {
-            let outcome = run.files.get(&format!("{number}.pdf")).expect("итог файла");
+            let outcome = run
+                .files
+                .get(&format!("{number}.pdf"))
+                .expect("outcome of the file");
             let measured: Vec<String> = match outcome {
                 Outcome::Validated { rules, .. } => rules
                     .iter()
@@ -1686,7 +1729,7 @@ fn verapdf_agrees_on_p2b_rules() {
                     continue;
                 }
                 let tail = tail(rule);
-                let (clause, test) = tail.rsplit_once('-').expect("пункт и номер");
+                let (clause, test) = tail.rsplit_once('-').expect("clause and number");
                 let theirs = outcome.failed(clause, test);
                 let mine = mine_all.contains(tail);
                 pairs += 1;
@@ -1696,13 +1739,13 @@ fn verapdf_agrees_on_p2b_rules() {
                     .any(|(name, part, r, _)| *name == case.name && *part == n && *r == tail);
                 if mine != theirs && !excused {
                     mismatches.push(format!(
-                        "{} {} {tail}: мы {mine}, veraPDF {theirs}",
+                        "{} {} {tail}: ours {mine}, veraPDF {theirs}",
                         case.name, part.name
                     ));
                 }
                 if mine == theirs && excused {
                     mismatches.push(format!(
-                        "{} {} {tail}: исключение не нужно",
+                        "{} {} {tail}: the exception is not needed",
                         case.name, part.name
                     ));
                 }
@@ -1711,18 +1754,18 @@ fn verapdf_agrees_on_p2b_rules() {
     }
     std::fs::remove_dir_all(&root).ok();
     println!(
-        "П2б-1: пар «файл, правило» {pairs}, расхождений {}",
+        "P2b-1: 'file, rule' pairs {pairs}, divergences {}",
         mismatches.len()
     );
     assert!(
         mismatches.is_empty(),
-        "расхождения с veraPDF:\n{}",
+        "divergences from veraPDF:\n{}",
         mismatches.join("\n")
     );
 }
 
-/// Каталог (1) с `/Metadata` 3 (пакет `catalog`), `/Pages` (2), `count` страниц, у каждой —
-/// свой поток `/Metadata` с годным описанием.
+/// Catalog (1) with `/Metadata` 3 (packet `catalog`), `/Pages` (2), `count` pages, each with its
+/// own `/Metadata` stream with a satisfying description.
 fn many_pages(catalog: &[u8], count: usize) -> Vec<u8> {
     let page = packet(&extension());
     let kids: String = (0..count)
@@ -1797,8 +1840,8 @@ fn catalog_index_is_built_once() {
     let (one, one_alone) = (time(&small, PAGES), time(&small, 1));
     let (many, many_alone) = (time(&big, PAGES), time(&big, 1));
     println!(
-        "проверка 5: одно описание {one:?} (одна страница {one_alone:?}), {count} описаний \
-         ({} байт) {many:?} (одна страница {many_alone:?})",
+        "check 5: one description {one:?} (one page {one_alone:?}), {count} descriptions \
+         ({} bytes) {many:?} (one page {many_alone:?})",
         big.len()
     );
     let (one, many) = (
@@ -1811,7 +1854,7 @@ fn catalog_index_is_built_once() {
     );
 }
 
-/// Невмешательство и детерминизм (проверка 7): две проверки одного файла — один отчёт.
+/// Non-interference and determinism (check 7): two checks of one file — one report.
 #[test]
 fn reports_are_deterministic() {
     for case in cases() {
@@ -1823,8 +1866,8 @@ fn reports_are_deterministic() {
     }
 }
 
-/// Пакет каталога ч.2: `count` разных свойств `ex:p<i>` (`Text`), описана первая половина —
-/// одно описание схемы `ex` со свойствами `p0`…`p<count/2 - 1>`.
+/// A part 2 catalog packet: `count` different properties `ex:p<i>` (`Text`), the first half is
+/// described — one description of schema `ex` with properties `p0`…`p<count/2 - 1>`.
 fn half_described(count: usize) -> Vec<u8> {
     let items: String = (0..count / 2)
         .map(|index| {
@@ -1848,20 +1891,20 @@ fn half_described(count: usize) -> Vec<u8> {
     catalog_packet(2, &format!("{container}\n{}", props(EX, &values)))
 }
 
-/// Проверка 5: пакет из N и 2N разных свойств, половина описана; 2N — у первого из пределов
-/// `ifpdf-xmp` (`XMP_BUDGET`: на пару свойств ≈ 275 байт, `=` — одно на описание, узлов ≈ 7 —
-/// `XMP_EQ` и `XMP_NODES` дальше). Оба пакета разобраны без `truncated`, -1 и -2 решены, у
-/// каждого — ровно N/2 находок -1; время `check` 2N к N — не больше ×2,5 (лучшее из пяти;
-/// замеры N и 2N чередуются, чтобы всплеск нагрузки задел оба): перебор описаний на свойство
-/// или пересборка индекса дали бы ×4.
-/// The time is the CPU time of the test thread (`cpu_time`), not the wall clock (brief
-/// S1-81-P3); a sample repeats the check up to `cpu_time::FLOOR`, so a coarse clock cannot
-/// read 0.
+/// Check 5: a packet of N and of 2N different properties, half of them described; 2N is at the
+/// first of the `ifpdf-xmp` limits (`XMP_BUDGET`: ≈ 275 bytes per property pair, `=` — one per
+/// description, nodes ≈ 7 — `XMP_EQ` and `XMP_NODES` are further). Both packets are parsed without
+/// `truncated`, -1 and -2 are decided, each has exactly N/2 findings of -1; the `check` time of 2N
+/// to N is at most ×2.5 (the best of five; the measurements of N and 2N alternate so that a load
+/// spike hits both): a scan of the descriptions per property or a rebuild of the index would give
+/// ×4. The time is the CPU time of the test thread (`cpu_time`), not the wall clock (brief
+/// S1-81-P3); a sample repeats the check up to `cpu_time::FLOOR`, so a coarse clock cannot read 0.
 #[test]
 fn properties_scale_linearly() {
     let base = half_described(2).len();
     let unit = (half_described(2_002).len() - base) / 1_000;
-    // Пар свойств — до 90 % `XMP_BUDGET`; свойств — кратно 4 (N и N/2 чётны).
+    // Property pairs — up to 90 % of `XMP_BUDGET`; properties — a multiple of 4 (N and N/2 are
+    // even).
     let double = (ifpdf_xmp::XMP_BUDGET * 9 / 10 - base) / unit / 2 * 4;
     let run = |count: usize, bytes: &[u8]| {
         let (time, report) = cpu_time::per_run(|| (), |()| report(bytes, &A2B));
@@ -1894,15 +1937,15 @@ fn properties_scale_linearly() {
         long = long.min(run(double, &full));
     }
     println!(
-        "свойства XMP: {} — {short:.3} с, {double} — {long:.3} с (байт {})",
+        "XMP properties: {} — {short:.3} s, {double} — {long:.3} s (bytes {})",
         double / 2,
         half_described(double).len()
     );
     assert!(long <= short * 2.5, "{short} → {long}");
 }
 
-/// Проверка 5: потоки страниц с неописанными свойствами, пока не кончится потолок шагов: -1 и
-/// -2 «не проверено» (`Engine`), находок -1 не больше списанных шагов.
+/// Check 5: page streams with undescribed properties until the step ceiling runs out: -1 and -2
+/// 'unchecked' (`Engine`), the -1 findings are no more than the steps spent.
 #[test]
 fn page_properties_stop_at_the_step_ceiling() {
     let values: String = (0..50)
@@ -1935,7 +1978,7 @@ fn page_properties_stop_at_the_step_ceiling() {
         ..Options::default()
     };
     options.limits.ceiling.items = items;
-    let report = check_bytes(Bytes::from(bytes.clone()), &options).expect("проверка");
+    let report = check_bytes(Bytes::from(bytes.clone()), &options).expect("check");
     for rule in ["pdfa2:6.6.2.3.1-1", "pdfa2:6.6.2.3.1-2"] {
         assert!(
             report
@@ -1952,21 +1995,21 @@ fn page_properties_stop_at_the_step_ceiling() {
         .filter(|finding| finding.rule == "pdfa2:6.6.2.3.1-1")
         .count();
     assert!(found as u64 <= items, "{found}");
-    // Без потолка — все 10 000 свойств решены.
+    // Without a ceiling all 10,000 properties are decided.
     let free = report_of(&bytes);
     let all = free
         .findings
         .iter()
         .filter(|finding| finding.rule == "pdfa2:6.6.2.3.1-1")
         .count();
-    println!("потолок {items}: находок -1 {found}; без потолка {all}");
+    println!("ceiling {items}: findings -1 {found}; without a ceiling {all}");
     assert_eq!(all, 50 * count);
 }
 
-/// Проверка 5: потолок шагов кончается на значении предопределённого свойства (`dc:subject` —
-/// Bag из 400), за ним — неописанное `q:foo`. При каждом потолке, где -2 «не проверено»
-/// (`Engine`), -1 тоже «не проверено» или нарушено: исчерпание не засчитывает -1 (Т41, бриф
-/// п. 7). Потолков с -2 «не проверено» не меньше 400: шаг на каждый узел значения.
+/// Check 5: the step ceiling runs out on the value of a predefined property (`dc:subject` — a Bag
+/// of 400), after it comes an undescribed `q:foo`. At every ceiling where -2 is 'unchecked'
+/// (`Engine`), -1 is 'unchecked' or violated too: exhaustion does not count -1 as met (T41, brief
+/// item 7). There are at least 400 ceilings with -2 'unchecked': a step per value node.
 #[test]
 fn value_exhaustion_leaves_both_rules_undecided() {
     let items: String = (0..400)
@@ -2001,7 +2044,7 @@ fn value_exhaustion_leaves_both_rules_undecided() {
                 ..Options::default()
             };
             options.limits.ceiling.items = ceiling;
-            let report = check_bytes(Bytes::from(bytes.clone()), &options).expect("проверка");
+            let report = check_bytes(Bytes::from(bytes.clone()), &options).expect("check");
             let engine = |rule: &str| {
                 report
                     .unchecked
@@ -2012,7 +2055,7 @@ fn value_exhaustion_leaves_both_rules_undecided() {
                 undecided += 1;
                 assert!(
                     engine(described) || count(&report, described) > 0,
-                    "{}: потолок {ceiling} — -2 не проверено, -1 засчитано",
+                    "{}: ceiling {ceiling} — -2 unchecked, -1 counted",
                     part.name
                 );
             } else if !engine(described) {
@@ -2020,7 +2063,7 @@ fn value_exhaustion_leaves_both_rules_undecided() {
             }
             assert!(ceiling < 100_000, "{}", part.name);
         }
-        println!("{}: потолков с -2 «не проверено» {undecided}", part.name);
+        println!("{}: ceilings with -2 'unchecked' {undecided}", part.name);
         assert!(undecided >= 400, "{}: {undecided}", part.name);
     }
 }
@@ -2029,8 +2072,8 @@ fn report_of(bytes: &[u8]) -> Report {
     report(bytes, &A2B)
 }
 
-/// Проверка 5: значение своего типа с циклом (`Point.x` — `Point`) вложено у предела глубины
-/// модели `XMP_DEPTH` и за ним — без паник и зависаний; -2 решено или «не проверено».
+/// Check 5: a value of an own type with a cycle (`Point.x` — `Point`) nested at the depth limit of
+/// the model `XMP_DEPTH` and beyond — no panics and no hangs; -2 is decided or 'unchecked'.
 #[test]
 fn own_type_cycle_at_depth_limit() {
     let cyclic = edited(&[(
@@ -2055,7 +2098,7 @@ fn own_type_cycle_at_depth_limit() {
                 .unchecked
                 .iter()
                 .any(|item| item.rule == "pdfa2:6.6.2.3.1-2");
-        println!("цикл типов, глубина {depth}: {:?}", start.elapsed());
+        println!("type cycle, depth {depth}: {:?}", start.elapsed());
         assert!(decided, "{depth}");
     }
 }

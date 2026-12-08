@@ -1,18 +1,19 @@
-//! Синтетика прозрачности S1-20 (бриф A3): случаи §15 `research/27` (S, O, MK, KN, KS,
-//! Q, Z, F, H — в нотации Р15, `crates/ifpdf-blend/tests/scenes.tsv`), V, P, G, L и свои
-//! семейства ВК, Р, Гр, М, ОП, ВГ — пути и заливки; рендер против хешей
-//! `transparency.tsv` и эталона gs (`tiffsep`, рецепт `gsref` с профилями S1-15).
-//! Пересчёт файла — `PDFE_RENDER_REGEN=1`, только из эталонов gs.
+//! Transparency synthetics of S1-20 (brief A3): the cases of §15 `research/27` (S, O, MK, KN, KS,
+//! Q, Z, F, H in the notation of R15, `crates/ifpdf-blend/tests/scenes.tsv`), V, P, G, L and the
+//! own families VK, R, Gr, M, OP, VG: paths and fills; the render against the hashes of
+//! `transparency.tsv` and the gs reference (`tiffsep`, the `gsref` recipe with the S1-15 profiles).
+//! The file is recomputed with `PDFE_RENDER_REGEN=1`, only from gs references.
 //!
-//! 16 бит (бриф S1-30, шаг 6, A5): те же случаи на `psdcmyk16` при 72 dpi (охват от
-//! разрядности не зависит, §19.15) с ожиданием по устройству ([`Case::on_psd`]) и новые
-//! случаи шага 0 (`sixteen`).
+//! 16 bits (brief S1-30, step 6, A5): the same cases on `psdcmyk16` at 72 dpi (the coverage does not
+//! depend on the bit depth, §19.15) with an expectation per device ([`Case::on_psd`]) and the new
+//! cases of step 0 (`sixteen`).
 //!
-//! Зёрна и число случаев семейств заданы здесь коммитом до первой сверки с gs.
+//! The seeds and the number of cases of the families are fixed here by a commit before the first
+//! comparison with gs.
 //!
-//! Catches: a blend, group or soft-mask raster of the own render ≠ gs; axes: 72 and 300 dpi
-//! for every case; 150/300/600 for families Ш, ШМ, Из and the `TIFFSEP_WITHIN`/`KIND_ROWS`
-//! rows — mask scale and image interpolation; `psdcmyk16` — 16-bit samples (S1-81-P6).
+//! Catches: a blend, group or soft-mask raster of the own render ≠ gs; axes: 72 and 300 dpi for
+//! every case; 150/300/600 for families Sh, ShM, Iz and the `TIFFSEP_WITHIN`/`KIND_ROWS` rows —
+//! mask scale and image interpolation; `psdcmyk16` — 16-bit samples (S1-81-P6).
 
 mod common;
 #[path = "transparency/scene.rs"]
@@ -35,30 +36,31 @@ use scene::{
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/transparency.tsv");
 const SCENES: &str = include_str!("../../ifpdf-blend/tests/scenes.tsv");
 const HINT: &str =
-    "пересчёт: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test transparency";
+    "recompute: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test transparency";
 
-/// Ожидание.
+/// The expectation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Expect {
-    /// «Совпал» с gs.
+    /// 'Matched' with gs.
     Match,
-    /// `NotReady`, в списке — метка задачи.
+    /// `NotReady`, the list gives the task label.
     NotReady(&'static str),
-    /// По стандарту там, где gs ему противоречит (решение 2026-11-29): свой хеш и
-    /// `pdf.by_standard`; эталон gs страницы отличается, эталон gs двойника — совпадает.
+    /// By the standard where gs contradicts it (the decision of 2026-11-29): the own hash and
+    /// `pdf.by_standard`; the gs reference of the page differs, the gs reference of the twin
+    /// matches.
     StandardAs(&'static str),
-    /// По стандарту без двойника (бриф S1-30, Р11): прежний случай, который на `psdcmyk16`
-    /// попал в ошибку gs вида О(k + 1), а двойник преобразованием не строится. Свой ≠ gs,
-    /// режим gs = gs, счёт вида > 0 и не меньше числа отличных пикселей пластин;
-    /// `pdf.by_standard` есть. Второе — причина.
+    /// By the standard without a twin (brief S1-30, R11): a former case that fell into a gs error
+    /// of kind O(k + 1) on `psdcmyk16`, and a twin cannot be built by a transformation. Own ≠ gs,
+    /// the gs mode = gs, the kind count > 0 and not less than the number of differing pixels of the
+    /// plates; `pdf.by_standard` is present. The second is the reason.
     StandardBy(usize, &'static str),
-    /// По стандарту записью вида режима gs (бриф S1-40, Р7: [`ifpdf_render::GS_MODE_RECORDS`],
-    /// код — здесь): свой ≠ gs, режим gs = gs, `pdf.by_standard` есть; текст записи
-    /// сверяет [`case1_rules`].
+    /// By the standard by a record of the gs-mode kind (brief S1-40, R7:
+    /// [`ifpdf_render::GS_MODE_RECORDS`], the code is here): own ≠ gs, the gs mode = gs,
+    /// `pdf.by_standard` is present; the text of the record is checked by [`case1_rules`].
     StandardRec(&'static str),
-    /// Совпадение с допуском (бриф S1-30, решение 4 по итогу описателя): свой ≠ gs, но
-    /// отличие каждого отсчёта пластин не больше первого числа; правила нет — второе
-    /// (причина, строка очереди). Режим gs не сверяется.
+    /// A match with a tolerance (brief S1-30, decision 4 on the describer's result): own ≠ gs, but
+    /// the difference of each sample of the plates is not more than the first number; there is no
+    /// rule: the second is the reason (a queue line). The gs mode is not compared.
     Within(u32, &'static str),
 }
 
@@ -66,29 +68,29 @@ struct Case {
     name: String,
     pdf: Vec<u8>,
     expect: Expect,
-    /// Флаг жалобы gs.
+    /// The gs complaint flag.
     complaint: bool,
     twin: Option<Vec<u8>>,
-    /// Двойник на `psdcmyk16`, если двойник `tiffsep` там не годится (бриф S1-30, шаг 6:
-    /// выбивающая группа на 16 битах округляет иначе, чем одно нанесение).
+    /// A twin on `psdcmyk16` if the `tiffsep` twin does not fit there (brief S1-30, step 6: a
+    /// knockout group at 16 bits rounds differently from a single application).
     twin16: Option<Vec<u8>>,
-    /// Печатные аннотации (`Options::annotations`, `-dShowAnnots`).
+    /// Printable annotations (`Options::annotations`, `-dShowAnnots`).
     annotations: bool,
-    /// «Черновик» (`Options::draft`): неготовое пропускается, итог сверяется с gs.
+    /// 'Draft' (`Options::draft`): the not-ready is skipped, the result is compared with gs.
     draft: bool,
-    /// Случай «по стандарту», у которого режим gs (`Options::gs_mode`) повторяет gs: его
-    /// итог сверяется с эталоном самой страницы.
+    /// A 'by the standard' case whose gs mode (`Options::gs_mode`) repeats gs: its result is
+    /// compared with the reference of the page itself.
     gs_mode: bool,
-    /// Ожидание у `psdcmyk16`, если отличается от `tiffsep` (бриф S1-30, шаг 6).
+    /// The expectation on `psdcmyk16` if it differs from `tiffsep` (brief S1-30, step 6).
     psd: Option<Expect>,
-    /// Без строк `psdcmyk16` (случаи, которые 16 бит не касаются: `sixteen` уже даёт их
-    /// 16-битный двойник).
+    /// Without `psdcmyk16` rows (the cases that 16 bits do not touch: `sixteen` already gives their
+    /// 16-bit twin).
     eight_only: bool,
-    /// Без строк `tiffsep` (бриф S1-30, шаг 6: изображения RGB, CMYK и DeviceN 16 бит в
-    /// маске — на 8 битах расходятся с gs, это пробел 8-битного движка, строка очереди).
+    /// Without `tiffsep` rows (brief S1-30, step 6: RGB, CMYK and DeviceN images of 16 bits in a
+    /// mask differ from gs at 8 bits, a gap of the 8-bit engine, a queue line).
     sixteen_only: bool,
-    /// Только 72 dpi (бриф S1-40, А1: строки синтетики шага 0 — `tiffsep` и `psdcmyk16`
-    /// при 72).
+    /// Only 72 dpi (brief S1-40, A1: the rows of the step 0 synthetics are `tiffsep` and
+    /// `psdcmyk16` at 72).
     only72: bool,
 }
 
@@ -96,7 +98,7 @@ fn case(name: impl Into<String>, sc: &Scene) -> Case {
     case_pdf(name, scene::pdf(sc))
 }
 
-/// Случай готовым PDF (бриф S1-40: синтетика шага 0 — не сцена).
+/// A case as a ready PDF (brief S1-40: the step 0 synthetics are not a scene).
 fn case_pdf(name: impl Into<String>, pdf: Vec<u8>) -> Case {
     Case {
         name: name.into(),
@@ -154,20 +156,20 @@ impl Case {
         self
     }
 
-    /// Двойник на `psdcmyk16` ([`Case::twin16`]).
+    /// A twin on `psdcmyk16` ([`Case::twin16`]).
     fn twin_psd(mut self, twin: &Scene) -> Case {
         self.twin16 = Some(scene::pdf(twin));
         self
     }
 
-    /// Ожидание у `psdcmyk16` (бриф S1-30, шаг 6; как `on_psd` харнеса `r11`).
+    /// The expectation on `psdcmyk16` (brief S1-30, step 6; as `on_psd` of the `r11` harness).
     fn on_psd(mut self, expect: Expect) -> Case {
         self.psd = Some(expect);
         self
     }
 
-    /// По стандарту только на `psdcmyk16` (ошибки gs 16 бит О1–О4, Р4): двойник и режим gs
-    /// = gs; на `tiffsep` — «совпал».
+    /// By the standard only on `psdcmyk16` (the gs 16-bit errors O1–O4, R4): the twin and the gs
+    /// mode = gs; on `tiffsep` 'matched'.
     fn standard_psd(mut self, clause: &'static str, twin: &Scene) -> Case {
         self.psd = Some(Expect::StandardAs(clause));
         self.twin = Some(scene::pdf(twin));
@@ -176,8 +178,8 @@ impl Case {
     }
 }
 
-/// Устройство эталона (бриф S1-30, шаг 6): `tiffsep` — 8 бит при всех [`DPIS`];
-/// `psdcmyk16` — 16 бит только при 72 dpi (решение 17, §19.15).
+/// The reference device (brief S1-30, step 6): `tiffsep` is 8 bits at all [`DPIS`]; `psdcmyk16` is
+/// 16 bits only at 72 dpi (decision 17, §19.15).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Device {
     Tiffsep,
@@ -207,7 +209,7 @@ impl Device {
     }
 }
 
-/// Разрешения: 72 dpi у всех; страницы 10 × 20 pt — ещё 150, 300, 600 (A3).
+/// Resolutions: 72 dpi for all; 10 × 20 pt pages also 150, 300, 600 (A3).
 const DPIS: [u32; 4] = [72, 150, 300, 600];
 
 struct Job<'a> {
@@ -233,7 +235,7 @@ impl Job<'_> {
         self.device == Device::Psd16
     }
 
-    /// Двойник этой работы: на `psdcmyk16` — [`Case::twin16`], если он есть.
+    /// The twin of this job: on `psdcmyk16` it is [`Case::twin16`], if there is one.
     fn twin(&self) -> Option<&Vec<u8>> {
         match (self.psd(), &self.case.twin16) {
             (true, Some(twin)) => Some(twin),
@@ -241,7 +243,7 @@ impl Job<'_> {
         }
     }
 
-    /// Ожидание этой работы.
+    /// The expectation of this job.
     fn expect(&self) -> Expect {
         if self.device == Device::Tiffsep
             && let Some((.., most, why)) = TIFFSEP_WITHIN
@@ -256,9 +258,9 @@ impl Job<'_> {
         }
     }
 
-    /// Сверять ли режим gs с эталоном страницы: случаи [`Case::gs_mode_as_gs`], а на
-    /// `psdcmyk16` — и всякий «совпал» и [`Expect::StandardBy`] (бриф S1-30: режим gs
-    /// отличается от работы только ошибками gs О1–О11).
+    /// Whether to compare the gs mode with the reference of the page: the cases
+    /// [`Case::gs_mode_as_gs`], and on `psdcmyk16` also every 'matched' and [`Expect::StandardBy`]
+    /// (brief S1-30: the gs mode differs from the job only by the gs errors O1–O11).
     fn gs_mode(&self) -> bool {
         self.case.gs_mode
             || (self.psd() && matches!(self.expect(), Expect::Match | Expect::StandardBy(..)))
@@ -274,15 +276,15 @@ impl Job<'_> {
     }
 }
 
-/// Families at every resolution of [`DPIS`] (S1-81-P6, audit A): shadings in masks (Ш, ШМ)
-/// and images (Из, interpolation and resampling read the scale).
+/// Families at every resolution of [`DPIS`] (S1-81-P6, audit A): shadings in masks (Sh, ShM) and
+/// images (Iz, interpolation and resampling read the scale).
 const ALL_DPIS: [&str; 3] = ["Ш", "ШМ", "Из"];
 
-/// Whether a case runs at every resolution of [`DPIS`] (S1-81-P6, audit A; a job's cost is
-/// mostly fixed, so the cut drops whole jobs): the families of [`ALL_DPIS`] and the cases of
-/// [`TIFFSEP_WITHIN`] and [`KIND_ROWS`], and the cases of [`pattern_b_parts`] (prefix
-/// `Б-узор-`: `pattern_b_rollback` reads their file rows at every dpi); the others at 72 and
-/// 300 dpi — their compositing reads no scale beyond the matrix.
+/// Whether a case runs at every resolution of [`DPIS`] (S1-81-P6, audit A; a job's cost is mostly
+/// fixed, so the cut drops whole jobs): the families of [`ALL_DPIS`] and the cases of
+/// [`TIFFSEP_WITHIN`] and [`KIND_ROWS`], and the cases of [`pattern_b_parts`] (prefix `B-uzor-`:
+/// `pattern_b_rollback` reads their file rows at every dpi); the others at 72 and 300 dpi — their
+/// compositing reads no scale beyond the matrix.
 fn all_dpis(case: &Case) -> bool {
     ALL_DPIS.contains(&case.name.split('-').next().unwrap_or(""))
         || case.name.starts_with("Б-узор-")
@@ -318,7 +320,7 @@ fn ours(pdf: &[u8], options: &Options) -> Result<(gsref::Rendered, Vec<&'static 
     ours_spent(pdf, options).map(|(r, codes, _)| (r, codes))
 }
 
-/// Счёт ошибок gs О1–О13 (`Spent::compose_gs_differs`).
+/// The count of the gs errors O1–O13 (`Spent::compose_gs_differs`).
 type Counts = [u64; ifpdf_blend::GS_ERRORS];
 
 /// Plate names of a raster, in its order.
@@ -360,8 +362,8 @@ fn own_seen(pdf: &[u8], options: &Options) -> Result<Seen, Error> {
     })
 }
 
-/// Свой рендер: растр `gsref` (при 16 битах — как сторона `pdfe` у `psdcmyk16`, со
-/// свободными местами общего буфера), коды предупреждений и счёт ошибок gs 16 бит.
+/// The own render: the `gsref` raster (at 16 bits as the `pdfe` side of `psdcmyk16`, with the free
+/// places of the shared buffer), the warning codes and the count of the 16-bit gs errors.
 fn ours_spent(
     pdf: &[u8],
     options: &Options,
@@ -369,8 +371,8 @@ fn ours_spent(
     ours_full(pdf, options).map(|(r, codes, counts, _, _)| (r, codes, counts))
 }
 
-/// [`ours_spent`], работа рендера (счёт видов S1-50) и есть ли запись `pdf.by_standard`
-/// сверх «первого события» Ц1 и сверх обеих записей Ц1.
+/// [`ours_spent`], the render's work (the count of the S1-50 kinds) and whether there is a
+/// `pdf.by_standard` record beyond the 'first event' of Ts1 and beyond both records of Ts1.
 #[allow(clippy::type_complexity)]
 fn ours_full(
     pdf: &[u8],
@@ -386,7 +388,7 @@ fn ours_full(
     Error,
 > {
     let doc = open(pdf);
-    let page = doc.page(1).expect("страница 1").map_err(Error::Pdf)?;
+    let page = doc.page(1).expect("page 1").map_err(Error::Pdf)?;
     render(&doc, &page, options).map(|r| {
         let codes = r.warnings.iter().map(|w| w.code).collect();
         let beyond = (
@@ -401,9 +403,9 @@ fn ours_full(
     })
 }
 
-/// Строки, ушедшие из «совпал» по виду S1-50 (бриф S1-50, «Наборы с эталонами gs»;
-/// вариант по строке, [`common::KindRow`]): в файле — хеш gs; свой ≠ ему, счёт вида > 0,
-/// рендер с видом в наборе = ему.
+/// The rows that left 'matched' by the S1-50 kind (brief S1-50, 'Sets with gs references'; a
+/// variant per row, [`common::KindRow`]): the file holds the gs hash; own ≠ it, the kind count > 0,
+/// the render with the kind in the set = it.
 const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "ОП-calrgb-плашка",
@@ -1055,23 +1057,17 @@ const KIND_ROWS: &[KindRow] = &[
     },
 ];
 
-/// Причина строк `tiffsep` (вид Ц1): DeviceGray — лист, изображение, шейдинг, запасное.
-const WHY8: &str = "DeviceGray (лист, изображение, шейдинг) — K = 1 − g без кривой и без \
-     намерения (ISO 32000-2 §10.3.2 → §10.4.2.3; намерение — только для CIE, §8.6.5.8); gs — \
-     кривая K по намерению: в 8 битах расходится при намерении не Relative и на отдельных \
-     тонах при Relative";
-/// Причина строк `psdcmyk16` (вид Ц1).
-const WHY16: &str = "DeviceGray (лист, изображение, шейдинг) — K = 1 − g без кривой и без \
-     намерения (ISO 32000-2 §10.3.2 → §10.4.2.3; намерение — только для CIE, §8.6.5.8); gs — \
-     кривая K по намерению: в 16 битах расходится со светлого края и при намерении не \
-     Relative";
-/// Причина строк с группой `/CS /DeviceGray` (вид Ц1).
+/// The reason of the `tiffsep` rows (kind Ts1): DeviceGray: sheet, image, shading, fallback.
+const WHY8: &str = "DeviceGray (a sheet, an image, a shading): K = 1 − g without a curve and without an intent (ISO 32000-2 §10.3.2 → §10.4.2.3; the intent is only for CIE, §8.6.5.8); gs has the curve K by the intent: at 8 bits it differs for an intent other than Relative and at individual tones for Relative";
+/// The reason of the `psdcmyk16` rows (kind Ts1).
+const WHY16: &str = "DeviceGray (a sheet, an image, a shading): K = 1 − g without a curve and without an intent (ISO 32000-2 §10.3.2 → §10.4.2.3; the intent is only for CIE, §8.6.5.8); gs has the curve K by the intent: at 16 bits it differs from the light edge and for an intent other than Relative";
+/// The reason of the rows with a group `/CS /DeviceGray` (kind Ts1).
 const WHY_GROUP: &str = "группа /CS /DeviceGray (страницы или формы): буфер в CMYK — K = 1 − b, \
      C = M = Y = 0 (ISO 32000-2 §11.7.2, §10.3.2 → §10.4.2.3), DeviceCMYK в группе — серое по \
      §10.4.2.3 (толкование 10 брифа S1-50); gs — связь sGrey → выход и выход → sGrey";
-/// Причина строк с ICCBased, побайтно равным профилю серого набора (вид Ц1).
-const WHY_ICC: &str = "ICCBased с байтами профиля серого набора — своим профилем (ISO 32000-2 \
-     §8.6.5.5, §10.3.1), без Device-вида по байтам; gs — как DeviceGray (кривая K)";
+/// The reason of the rows with an ICCBased byte for byte equal to the gray profile of the set (kind
+/// Ts1).
+const WHY_ICC: &str = "ICCBased with the bytes of the gray profile of the set: by its own profile (ISO 32000-2 §8.6.5.5, §10.3.1), without the Device kind by the bytes; gs treats it as DeviceGray (the curve K)";
 
 /// S1-50 C8b: rows that leave "match" by kind `luminosity` (C8 §3, step 4.3 (i) of the part
 /// brief): the non-separable modes by ISO 32000-2 §11.3.5.3 in real numbers; gs takes the
@@ -1212,10 +1208,10 @@ const C9_ROW: KindRow = KindRow {
           the page is composed in it (S1-50 C9); gs uses it only with transparency",
 };
 
-/// Строки «совпал» с точным под-счётом Ц1 (бриф S1-50, «Наборы с эталонами gs»: счёт — по
-/// событию цвета, не по пикселю; решение координатора 4 третьей остановки посадки 1):
-/// значения события по стандарту и по кривой gs различны на глубине рендера, а пиксели
-/// строки равны gs.
+/// 'Matched' rows with an exact Ts1 sub-count (brief S1-50, 'Sets with gs references': the count is
+/// per colour event, not per pixel; the coordinator's decision 4 of the third stop of landing 1):
+/// the event values by the standard and by the gs curve differ at the render depth, while the
+/// pixels of the row equal gs.
 const GRAY_SAME: &[SameRow] = &[
     SameRow {
         case: "Из-интерполяция",
@@ -1229,38 +1225,37 @@ const GRAY_SAME: &[SameRow] = &[
         case: "Из-р-20",
         device: "psdcmyk16",
         dpi: 72,
-        why: "изображение DeviceGray 8 бит: счёт Ц1 — по таблице 2^bpc тонов (бриф S1-50, «Счёт \
-              Ц1»), а 16 видимых отсчётов по кривой gs и по K = 1 − g равны",
+        why: "DeviceGray image at 8 bits: the count Ts1 is by the table of 2^bpc tones (brief S1-50, 'Count Ts1'), and the 16 visible samples are equal by the gs curve and by K = 1 − g",
     },
     SameRow {
         case: "ОП-15",
         device: "psdcmyk16",
         dpi: 72,
-        why: "заливка `0.956863 g` с op под своим ExtGState: K по кривой gs и по 1 − g различны в \
-              16 битах (светлый край), а после составления с фоном пиксели равны",
+        why: "fill `0.956863 g` with op under its own ExtGState: K by the gs curve and by 1 − g differs at 16 bits (the light edge), but after composition with the background the pixels are equal",
     },
 ];
 
-/// Строка работы в [`GRAY_SAME`].
+/// A job row in [`GRAY_SAME`].
 fn same_of(job: &Job<'_>) -> Option<&'static SameRow> {
     same_row(GRAY_SAME, &job.case.name, job.device.name(), job.dpi)
 }
 
-/// Рендер с видом строки в наборе: хеш.
+/// A render with the row's kind in the set: the hash.
 fn kind_hash(job: &Job<'_>, row: &KindRow) -> Result<String, String> {
     own_seen(&job.case.pdf, &with_kind(&job.options(), row))
         .map(|(r, ..)| r.hash)
-        .map_err(|e| format!("рендер с видом: {e}"))
+        .map_err(|e| format!("render with the kind: {e}"))
 }
 
-/// Проверка строки варианта против хеша gs `file`.
+/// A check of a variant row against the gs hash `file`.
 fn kind_result(job: &Job<'_>, row: &KindRow, file: &str) -> Result<(), String> {
     let (own, _, _, spent, _) =
         own_seen(&job.case.pdf, &job.options()).map_err(|e| format!("рендер: {e}"))?;
     kind_row_check(row, &own.hash, &spent, &kind_hash(job, row)?, file)
 }
 
-/// Порядок плашек эталона `psdcmyk16` — как у своего рендера (как в харнесе `r11`).
+/// The order of the spot colourants of the `psdcmyk16` reference is as in the own render (as in the
+/// `r11` harness).
 fn in_order_of(reference: &gsref::Rendered, own: &[Vec<u8>]) -> gsref::Rendered {
     let names: Vec<&[u8]> = own
         .iter()
@@ -1281,7 +1276,7 @@ fn in_order_of(reference: &gsref::Rendered, own: &[Vec<u8>]) -> gsref::Rendered 
     ordered
 }
 
-/// Пиксели, где хоть одна пластина отличается (`None` — разный состав пластин).
+/// Pixels where at least one plate differs (`None` means a different set of plates).
 fn pixels_differ(a: &gsref::Rendered, b: &gsref::Rendered) -> Option<u64> {
     if (a.width, a.height) != (b.width, b.height) || a.plates.len() != b.plates.len() {
         return None;
@@ -1396,9 +1391,12 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     if let (Expect::StandardBy(kind, _), Ok((_, _, counts, _, _))) = (job.expect(), &result)
         && counts[kind] == 0
     {
-        return Err(format!("по стандарту О{} без счёта: {counts:?}", kind + 1));
+        return Err(format!(
+            "by the standard O{} without a count: {counts:?}",
+            kind + 1
+        ));
     }
-    // «Совпал» — без счёта видов S1-50, кроме «первого события» Ц1 (бриф S1-50).
+    // 'Matched' without a count of the S1-50 kinds, except the 'first event' of Ts1 (brief S1-50).
     let same = BY_STANDARD_SAME
         .iter()
         .any(|(name, _)| job.case.name == *name)
@@ -1406,16 +1404,16 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
             && BY_STANDARD_SAME16
                 .iter()
                 .any(|(name, _)| job.case.name == *name));
-    // У строки [`GRAY_SAME`] точный под-счёт Ц1 обязателен, запись его законна.
+    // For a [`GRAY_SAME`] row the exact Ts1 sub-count is mandatory, a record of it is legal.
     let gray_same = same_of(job).is_some();
-    // Строка «совпал» с записью ([`BY_STANDARD_SAME`], [`BY_STANDARD_SAME16`]) — без
-    // точного под-счёта Ц1, кроме строк [`GRAY_SAME`].
+    // A 'matched' row with a record ([`BY_STANDARD_SAME`], [`BY_STANDARD_SAME16`]) has no exact Ts1
+    // sub-count, except the [`GRAY_SAME`] rows.
     if let (Expect::Match | Expect::Within(..), Ok((_, _, _, spent, _)), None, true, false) =
         (job.expect(), &result, kind_of(job), same, gray_same)
         && spent.color.gray_exact > 0
     {
         return Err(format!(
-            "строка BY_STANDARD_SAME, а точный счёт Ц1 {}",
+            "row BY_STANDARD_SAME, but the exact Ts1 count {}",
             spent.color.gray_exact
         ));
     }
@@ -1430,7 +1428,7 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
         return Err(e);
     }
     let result = result.map(|(r, codes, _, _, (beyond_first, beyond_gray))| {
-        // Запись «первого события» Ц1 на строке «совпал» законна (бриф S1-50).
+        // A record of the 'first event' of Ts1 on a 'matched' row is legal (brief S1-50).
         let beyond = if gray_same { beyond_gray } else { beyond_first };
         let codes = if (beyond && kind_of(job).is_none()) || job.expect() != Expect::Match {
             codes
@@ -1461,7 +1459,9 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
             if codes.contains(&ifpdf_color::BY_STANDARD) {
                 Ok((r.hash.clone(), format!("{}x{}", r.width, r.height)))
             } else {
-                Err(format!("по стандарту без pdf.by_standard: {codes:?}"))
+                Err(format!(
+                    "by the standard without pdf.by_standard: {codes:?}"
+                ))
             }
         }
         (Expect::Match | Expect::Within(..), Ok((_, codes)))
@@ -1475,8 +1475,7 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
                         .any(|(name, _)| job.case.name == *name)) =>
         {
             Err(format!(
-                "совпадение с gs, а pdf.by_standard (выход не отличается от gs — записи не \
-                 нужно): {codes:?}"
+                "match with gs, but pdf.by_standard (the output does not differ from gs, so no record is needed): {codes:?}"
             ))
         }
         (_, Ok((r, _))) => Ok((r.hash.clone(), format!("{}x{}", r.width, r.height))),
@@ -1484,14 +1483,12 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     }
 }
 
-/// Случаи «совпал», у которых запись `pdf.by_standard` всё же есть, и почему (ревью
-/// диффа шагов 5а и 5б, п. 6: у остальных «совпал» записи быть не должно).
+/// The 'matched' cases that still have a `pdf.by_standard` record, and why (diff review of steps 5a
+/// and 5b, item 6: the other 'matched' cases must have no record).
 const BY_STANDARD_SAME: &[(&str, &str)] = &[
     (
         "Из-р-22",
-        "Р3 S1-40: изображение с op под маской состояния при плашках — запись \
-         image_state_mask_op (gs теряет op; запись — по объекту), а на этом входе выход по \
-         стандарту совпал с gs",
+        "R3 S1-40: an image with op under a state mask with spot colourants: the record image_state_mask_op (gs loses op; the record is per object), but on this input the output by the standard matched gs",
     ),
     (
         "С1-nospot-own-K-op-lum",
@@ -1511,32 +1508,27 @@ const BY_STANDARD_SAME: &[(&str, &str)] = &[
     ),
     (
         "Из-оп-режим-плашка-icc-Luminosity",
-        "М4 при плашках, неразделимый режим: путь стандарта (временная группа) расходится с \
-         путём gs только округлением; на этом входе оно совпало (у Lab и изображений — нет)",
+        "M4 with spot colourants, a non-separable mode: the path of the standard (a temporary group) differs from the gs path only by rounding; on this input it matched (for Lab and images it did not)",
     ),
     (
         "Из-оп-режим-плашка-rgb-Luminosity",
-        "то же, что у Из-оп-режим-плашка-icc-Luminosity",
+        "the same as for Iz-op-rezhim-plashka-icc-Luminosity",
     ),
     (
         "21-О9-tk-07",
-        "О9 считается площадью пути (оценка сверху); на 8 битах на этом входе вложенная \
-         группа глифа даёт то же, что прямое нанесение",
+        "O9 is counted by the area of the path (an upper estimate); at 8 bits on this input a nested glyph group gives the same as a direct application",
     ),
     (
         "О-глиф-текст-d0-1-op",
-        "О9 считается площадью пути (оценка сверху); при ca 1 над непрозрачным фоном \
-         вложенная группа глифа даёт то же, что прямое нанесение",
+        "O9 is counted by the area of the path (an upper estimate); at ca 1 over an opaque background a nested glyph group gives the same as a direct application",
     ),
     (
         "Т-t3-признак-d0-op",
-        "О9 считается площадью пути (оценка сверху); при ca 1 над непрозрачным фоном \
-         вложенная группа глифа даёт то же, что прямое нанесение",
+        "O9 is counted by the area of the path (an upper estimate); at ca 1 over an opaque background a nested glyph group gives the same as a direct application",
     ),
     (
         "21-О10-op-OP-false",
-        "О10 считается площадью обводки (оценка сверху); на 8 битах на этом входе \
-         оверпринт по op дал те же пластины",
+        "O10 is counted by the area of the stroke (an upper estimate); at 8 bits on this input the overprint by op gave the same plates",
     ),
     (
         "Ш-узор-B-ca",
@@ -1546,22 +1538,20 @@ const BY_STANDARD_SAME: &[(&str, &str)] = &[
     ),
 ];
 
-/// То же на `psdcmyk16` (бриф S1-30, Р4 «Счёт», A5): запись ошибки gs О1–О13 есть,
-/// а пластины совпали с gs.
+/// The same on `psdcmyk16` (brief S1-30, R4 'Count', A5): the record of a gs error O1–O13 is
+/// present, while the plates matched gs.
 const BY_STANDARD_SAME16: &[(&str, &str)] = &[
     (
         "Из-оп-режим-плашка-lab-Luminosity",
-        "М4 при плашках, Luminosity (как Из-оп-режим-плашка-icc-Luminosity на 8 битах): путь \
-         стандарта и путь gs на 16 битах расходятся только округлением; на этом входе оно \
-         совпало",
+        "M4 with spot colourants, Luminosity (as Iz-op-rezhim-plashka-icc-Luminosity at 8 bits): the path of the standard and the gs path at 16 bits differ only by rounding; on this input it matched",
     ),
     (
         "Из-оп-режим-изобр-плашка-icc-Luminosity",
-        "то же, что у Из-оп-режим-плашка-lab-Luminosity",
+        "the same as for Iz-op-rezhim-plashka-lab-Luminosity",
     ),
     (
         "Из-оп-режим-изобр-плашка-rgb-Luminosity",
-        "то же, что у Из-оп-режим-плашка-lab-Luminosity",
+        "the same as for Iz-op-rezhim-plashka-lab-Luminosity",
     ),
     (
         "М-02",
@@ -1569,17 +1559,15 @@ const BY_STANDARD_SAME16: &[(&str, &str)] = &[
          попал на границу, а пластины совпали с gs — подфункции слева и справа дают там \
          одно значение",
     ),
-    ("М-17", "то же, что у М-02"),
-    ("М-36", "то же, что у М-02"),
+    ("М-17", "the same as for M-02"),
+    ("М-36", "the same as for M-02"),
     (
         "16-после-маска-normal",
-        "О6: после маски a_g выбивающей группы копится (счёт > 0), но до пластин отличие \
-         не доходит — выход совпал с gs",
+        "O6: after the mask a_g of a knockout group accumulates (count > 0), but the difference does not reach the plates: the output matched gs",
     ),
     (
         "SL-О13-равен-gs",
-        "счёт О13 — оценка сверху (по β, решение 4 по остановке посадки 1 S1-49): β по ISO и по \
-         §16.4 различаются в каждом пикселе, но при ca 0.01 итог тот же — выход совпал с gs",
+        "the count O13 is an upper estimate (by β, decision 4 on the stop of landing 1 of S1-49): β by ISO and by §16.4 differ in every pixel, but at ca 0.01 the result is the same: the output matched gs",
     ),
 ];
 
@@ -1592,7 +1580,7 @@ fn read_file() -> BTreeMap<String, (String, String, String)> {
     {
         let cols: Vec<&str> = line.split('\t').collect();
         let [name, device, dpi, sha, size, value] = cols[..] else {
-            panic!("строка transparency.tsv: {line}")
+            panic!("row of transparency.tsv: {line}")
         };
         rows.insert(
             format!("{name}\t{device}\t{dpi}"),
@@ -1607,7 +1595,7 @@ static GS: Mutex<()> = Mutex::new(());
 fn parallel<T: Send>(jobs: &[Job<'_>], f: impl Fn(&Job<'_>) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<T>>> = Mutex::new((0..jobs.len()).map(|_| None).collect());
-    // Не больше 4 потоков, gs — по одному процессу ([`GS`]; решение 2026-11-29).
+    // No more than 4 threads, gs one process each ([`GS`]; the decision of 2026-11-29).
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
@@ -1634,17 +1622,17 @@ fn parallel<T: Send>(jobs: &[Job<'_>], f: impl Fn(&Job<'_>) -> T + Sync) -> Vec<
 #[test]
 fn hashes() {
     if std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1") {
-        eprintln!("hashes: пропуск — идёт пересчёт файла");
+        eprintln!("hashes: skipped, the file is being regenerated");
         return;
     }
     let cases = all();
-    let jobs = jobs(&cases);
+    let (jobs, _) = common::shared::sample("transparency hashes", jobs(&cases), false);
     let file = read_file();
     let errors: Vec<String> = parallel(&jobs, |job| {
         let key = job.key();
         let sha = gsref::hex(&gsref::sha256(&job.case.pdf));
         let Some((file_sha, size, value)) = file.get(&key) else {
-            return Some(format!("{key}: нет строки в файле; {HINT}"));
+            return Some(format!("{key}: no row in the file; {HINT}"));
         };
         if *file_sha != sha {
             return Some(format!("{key}: вход изменился; {HINT}"));
@@ -1667,37 +1655,39 @@ fn hashes() {
     .into_iter()
     .flatten()
     .collect();
-    // Р1–Р5 (ревью диффа шага 6, Ж1): свой рендер рамки группы шейдинга — по файлу хешей.
+    // R1–R5 (diff review of step 6, Zh1): the own render of the frame of the shading group is by
+    // the hash file.
     let mut errors = errors;
     errors.extend(frame_errors());
     let total = jobs.len();
     assert!(
         errors.is_empty(),
-        "синтетика прозрачности: {} из {total} не так:\n{}",
+        "transparency synthetics: {} of {total} are wrong:\n{}",
         errors.len(),
         errors.join("\n")
     );
-    eprintln!("синтетика прозрачности: {total} из {total} по файлу");
+    eprintln!("transparency synthetics: {total} of {total} by the file");
 }
 
 #[test]
 fn with_gs() {
     let regen = std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1");
     if !gs_ready("with_gs") {
-        assert!(!regen, "пересчёт файла — только с gs на macOS");
+        assert!(!regen, "regenerating the file: only with gs on macOS");
         return;
     }
-    // Отбор по началу имени для отладки (`PDFE_A3_ONLY=Из-`): без сверки с файлом.
+    // Selection by the start of the name for debugging (`PDFE_A3_ONLY=Iz-`): without a comparison
+    // with the file.
     let only = std::env::var("PDFE_A3_ONLY").ok();
     assert!(
         !(regen && only.is_some()),
-        "пересчёт файла — по всем случаям"
+        "regenerating the file: for all cases"
     );
     let mut cases = all();
     if let Some(prefix) = &only {
         cases.retain(|c| c.name.starts_with(prefix.as_str()));
     }
-    // Входы отобранных случаев — в папку для разбора (`PDFE_A3_DUMP=<папка>`).
+    // The inputs of the selected cases go to a folder for analysis (`PDFE_A3_DUMP=<folder>`).
     if let (Some(dir), Some(_)) = (std::env::var_os("PDFE_A3_DUMP"), &only) {
         let dir = std::path::PathBuf::from(dir);
         for c in &cases {
@@ -1707,7 +1697,7 @@ fn with_gs() {
             }
         }
     }
-    let jobs = jobs(&cases);
+    let (jobs, _) = common::shared::sample("transparency with_gs", jobs(&cases), only.is_some());
     let cache = cache();
     let inputs = Temp::new("transparency-inputs");
     let file = read_file();
@@ -1715,7 +1705,7 @@ fn with_gs() {
     let reference = |name: &str, pdf: &[u8], job: &Job<'_>| {
         let input = input(&inputs.0, name, pdf);
         let found = common::shared::reference(&cache, &input, &job.recipe(), &GS);
-        // Плашки `psdcmyk16` — в порядке своего рендера страницы.
+        // The `psdcmyk16` spot colourants are in the order of the own render of the page.
         found.map(|(r, complaint)| {
             if job.psd() {
                 let own = own_seen(&job.case.pdf, &job.options())
@@ -1763,8 +1753,8 @@ fn with_gs() {
                 Err(e) => errors.push(format!("режим gs: {e}")),
             }
         }
-        // Р11: свой ≠ gs, отличных пикселей не больше счёта вида (режим gs и счёт > 0 —
-        // выше и в `own_result`).
+        // R11: own ≠ gs, the differing pixels are not more than the kind count (the gs mode and the
+        // count > 0 are above and in `own_result`).
         if let (Expect::StandardBy(kind, why), Some((reference, hash)), Ok((own_hash, _))) =
             (job.expect(), &gs, &own)
         {
@@ -1778,14 +1768,14 @@ fn with_gs() {
                 Ok((side, _, counts)) => match pixels_differ(&side, reference) {
                     Some(n) if n <= counts[kind] => {}
                     other => errors.push(format!(
-                        "по стандарту О{}: отличных пикселей {other:?}, счёт {counts:?}",
+                        "by the standard O{}: differing pixels {other:?}, count {counts:?}",
                         kind + 1
                     )),
                 },
                 Err(e) => errors.push(format!("рендер: {e}")),
             }
         }
-        // Р7 S1-40: свой ≠ gs (режим gs = gs — выше, запись — в `own_result`).
+        // R7 S1-40: own ≠ gs (the gs mode = gs is above, the record is in `own_result`).
         if let (Expect::StandardRec(code), Some((_, hash)), Ok((own_hash, _))) =
             (job.expect(), &gs, &own)
             && own_hash == hash
@@ -1794,7 +1784,7 @@ fn with_gs() {
                 "по стандарту записью {code}, а свой совпал с gs: строка устарела"
             ));
         }
-        // Допуск: свой ≠ gs, отличие отсчёта не больше заданного.
+        // Tolerance: own ≠ gs, the sample difference is not more than the given one.
         if let (Expect::Within(most, why), Some((reference, hash)), Ok((own_hash, _))) =
             (job.expect(), &gs, &own)
         {
@@ -1824,8 +1814,8 @@ fn with_gs() {
                 {
                     Ok((r, _)) => {
                         let twin_hash = plates_hash(&r);
-                        // Строка варианта (бриф S1-50): с двойником gs сверяется рендер с
-                        // видом в наборе.
+                        // A variant row (brief S1-50): the render with the kind in the set is
+                        // compared with the gs twin.
                         let own_hash = match kind_of(job).map(|row| kind_hash(job, row)) {
                             Some(Ok(hash)) => hash,
                             Some(Err(e)) => e,
@@ -1842,8 +1832,8 @@ fn with_gs() {
                 None => errors.push(format!("по стандарту ({clause}) без двойника")),
             }
         }
-        // Строка варианта (бриф S1-50): с gs сверяется рендер с видом в наборе, а свой
-        // обязан отличаться.
+        // A variant row (brief S1-50): the render with the kind in the set is compared with gs, and
+        // the own one must differ.
         let kind = kind_of(job);
         let options = match kind {
             Some(row) => with_kind(&job.options(), row),
@@ -1854,7 +1844,7 @@ fn with_gs() {
                 if let (Ok((own_hash, _)), Some((_, hash))) = (&own, &gs)
                     && own_hash == hash
                 {
-                    errors.push("по стандарту = gs, а строка в KIND_ROWS".into());
+                    errors.push("by the standard = gs, but the row is in KIND_ROWS".into());
                 }
                 kind_hash(job, row).map(|hash| (hash, String::new()))
             }
@@ -1884,7 +1874,7 @@ fn with_gs() {
                                     .collect();
                                 format!("{:?}; {}", results.verdict(), units.join(", "))
                             });
-                            errors.push(format!("свой ≠ gs: {diff}"));
+                            errors.push(format!("own ≠ gs: {diff}"));
                         }
                         Err(e) => errors.push(e.clone()),
                     }
@@ -1896,8 +1886,8 @@ fn with_gs() {
                 None => None,
             }
         } else {
-            // Строка варианта (бриф S1-50): в файле — хеш по правилу gs вида (рендер с видом
-            // в наборе), не свой.
+            // A variant row (brief S1-50): the file holds the hash by the gs rule of the kind (the
+            // render with the kind in the set), not the own.
             match (&own, kind.map(|_| &compared)) {
                 (Ok((_, size)), Some(Ok((hash, _)))) => Some((hash.clone(), size.clone())),
                 (Ok(_), Some(Err(e))) | (Err(e), _) => {
@@ -1919,7 +1909,7 @@ fn with_gs() {
                 (Some((_, _, value)), Some((want, _))) if value != want => {
                     errors.push(format!("файл {value} ≠ {want}; {HINT}"))
                 }
-                (None, _) => errors.push(format!("нет строки в файле; {HINT}")),
+                (None, _) => errors.push(format!("no row in the file; {HINT}")),
                 _ => {}
             }
         }
@@ -1936,32 +1926,32 @@ fn with_gs() {
             text.push('\n');
         }
         fs::write(FILE, text).unwrap();
-        eprintln!("transparency.tsv пересчитан");
+        eprintln!("transparency.tsv regenerated");
     }
     let errors: Vec<String> = results.into_iter().filter_map(|(_, e)| e).collect();
     let total = jobs.len();
     let kept = if errors.is_empty() {
         String::new()
     } else {
-        format!(" (входы — {})", inputs.keep().display())
+        format!(" (inputs — {})", inputs.keep().display())
     };
     assert!(
         errors.is_empty(),
-        "синтетика прозрачности с gs{kept}: {} из {total} не так:\n{}",
+        "transparency synthetics with gs{kept}: {} of {total} are wrong:\n{}",
         errors.len(),
         errors.join("\n")
     );
-    eprintln!("синтетика прозрачности с gs: {total} из {total}");
+    eprintln!("transparency synthetics with gs: {total} of {total}");
 }
 
-/// Сцены §15 при 72 dpi без gs: пиксель отсчёта рендера равен значению gs из замера
-/// шага 0 (`scenes.tsv`, столбец 4: gs 10.08.0, рецепт `gsref` `tiffsep`). PDF сцены
-/// строится этим тестом, а не `scene.py`, — эквивалентный по содержимому (байты красок
-/// — b/255, как у `scene.py`).
+/// Scenes of §15 at 72 dpi without gs: a sample pixel of the render equals the gs value from the
+/// measurement of step 0 (`scenes.tsv`, column 4: gs 10.08.0, the `gsref` recipe `tiffsep`). The
+/// scene PDF is built by this test, not by `scene.py`; it is equivalent in content (the colourant
+/// bytes are b/255, as in `scene.py`).
 ///
-/// S1-50 C8b: a scene with a C8 count > 0 equals gs with kind `luminosity` in the set, and
-/// its own render equals the ISO 32000-2 §11.3.5.3 oracle ([`iso_scene`]); a scene the
-/// oracle covers where the oracle and gs differ must have a C8 count.
+/// S1-50 C8b: a scene with a C8 count > 0 equals gs with kind `luminosity` in the set, and its own
+/// render equals the ISO 32000-2 §11.3.5.3 oracle ([`iso_scene`]); a scene the oracle covers where
+/// the oracle and gs differ must have a C8 count.
 #[test]
 fn scenes_match_measured() {
     let mut bad = Vec::new();
@@ -1980,8 +1970,8 @@ fn scenes_match_measured() {
                 continue;
             }
         };
-        // Плашки, которых на странице одной сцены нет (у замера страница общая на много
-        // сцен, `scene.py`), не сравниваются.
+        // The spot colourants that are not on the page of one scene (in the measurement one page is
+        // shared by many scenes, `scene.py`) are not compared.
         let same = |got: &[u8]| {
             want.iter()
                 .enumerate()
@@ -2019,7 +2009,7 @@ fn scenes_match_measured() {
         }
     }
     assert!(counted > 0, "no scene with a C8 count");
-    assert!(bad.is_empty(), "{} из {n}:\n{}", bad.len(), bad.join("\n"));
+    assert!(bad.is_empty(), "{} of {n}:\n{}", bad.len(), bad.join("\n"));
 }
 
 /// S1-50 C8b: ISO 32000-2 §11.3.5.3 in `f64` — own writing of Lum, SetLum, ClipColor, Sat,
@@ -2077,7 +2067,7 @@ fn iso_table135(mode: &str, cb: [f64; 3], cs: [f64; 3]) -> Option<[f64; 3]> {
 /// The ISO expectation of a scene `f(P); f(Q, [ca α,] Mode)` with P, Q DeviceCMYK and a
 /// non-separable mode (§11.3.5.3: C, M, Y blend as the complementary R, G, B; K of Cb for
 /// Hue, Saturation, Color, of Cs for Luminosity), composited over the opaque backdrop by
-/// §11.3.6 with αb = 1: `Cr = (1 − α)·Cb + α·B(Cb, Cs)`. The bytes of the inks are those of
+/// §11.3.6 with αb = 1: `Cr = (1 − α)·Cb + α·B(Cb, Cs)`. The bytes of the colourants are those of
 /// the scene model (`ifpdf_blend::scene`). Tolerance: ½ for α = 1 (one rounding); 1 for
 /// α < 1, where the alpha and the compositing are the gs integer rules outside C8
 /// (`research/27` §3.1, §3.2).
@@ -2117,7 +2107,7 @@ fn iso_near(got: &[u8], iso: &[f64], tol: f64) -> bool {
         .all(|(w, g)| (f64::from(*g) - w).abs() <= tol + 1e-9)
 }
 
-/// Пластины в пикселе отсчёта: C, M, Y, K, плашки.
+/// The plates at the sample pixel: C, M, Y, K, spot colourants.
 fn sample(r: &gsref::Rendered) -> Vec<u8> {
     let (x, y) = scene::SAMPLE;
     r.plates
@@ -2129,7 +2119,7 @@ fn sample(r: &gsref::Rendered) -> Vec<u8> {
         .collect()
 }
 
-/// Строки замера: id, сцена, значения gs.
+/// The rows of the measurement: id, scene, gs values.
 fn measured() -> Vec<(String, String, Vec<u8>)> {
     SCENES
         .lines()
@@ -2146,22 +2136,26 @@ fn softlight(text: &str) -> bool {
     text.contains("SoftLight")
 }
 
-/// SoftLight (бриф S1-49, посадка 1): 8 бит — gs (целая арифметика §5.1, «совпал»); 16 бит —
-/// ISO 32000-1 §11.3.5 там, где правило gs §16.4 иначе (ошибка gs О13, «по стандарту»).
-const SOFTLIGHT16: &str = "SoftLight 16 бит по ISO 32000-1 §11.3.5, gs — §16.4";
+/// SoftLight (brief S1-49, landing 1): 8 bits is gs (the integer arithmetic of §5.1, 'matched'); 16
+/// bits is ISO 32000-1 §11.3.5 where the gs rule of §16.4 differs (gs error O13, 'by the
+/// standard').
+const SOFTLIGHT16: &str = "SoftLight 16 bits by ISO 32000-1 §11.3.5, gs: §16.4";
 
-/// Сцены §15 с SoftLight, где на 16 битах формулы gs и ISO дают одно (О13 = 0): краска 0 или
-/// 100 % (S61), плашка ½ над ½ (S105). Модель — `ifpdf-blend/tests/model16.rs`.
+/// Scenes of §15 with SoftLight where at 16 bits the gs and ISO formulas give the same (O13 = 0):
+/// the colourant 0 or 100 % (S61), a spot colourant ½ over ½ (S105). The model is
+/// `ifpdf-blend/tests/model16.rs`.
 const SOFTLIGHT16_SAME: [&str; 2] = ["S61", "S105"];
 
-/// Новые сцены SoftLight (бриф S1-49, A1; те же записи — `ifpdf-blend/tests/model16.rs`,
-/// `SOFTLIGHT_NEW`) и их ожидание на 16 битах: группа изолированная (SoftLight группы и внутри),
-/// выбивающая неизолированная и изолированная, плашка с процессными, `ca 0.5` группы.
+/// The new SoftLight scenes (brief S1-49, A1; the same records are in
+/// `ifpdf-blend/tests/model16.rs`, `SOFTLIGHT_NEW`) and their expectation at 16 bits: an isolated
+/// group (SoftLight of the group and inside), a knockout non-isolated and an isolated one, a spot
+/// colourant with the process ones, `ca 0.5` of the group.
 const SOFTLIGHT_NEW: [(&str, bool); 6] = [
     ("f(X); g[f(Z); I SoftLight]", true),
     ("f(X); g[f(K½); f(Z, SoftLight); I]", true),
     ("f(X); g[f(Z, ca 0.6); f(M, SoftLight); ¬I K]", true),
-    // В изолированной выбивающей группе фон каждого объекта прозрачен: смешения нет.
+    // In an isolated knockout group the background of each object is transparent: there is no
+    // blending.
     ("f(X); g[f(Z, ca 0.6); f(M, ca 0.5, SoftLight); I K]", false),
     (
         "f(n[51 102 153 25 128 0]); f(n[230 60 90 30 204 0], SoftLight)",
@@ -2170,20 +2164,21 @@ const SOFTLIGHT_NEW: [(&str, bool); 6] = [
     ("f(X); g[f(Z); I ca 0.5 SoftLight]", true),
 ];
 
-/// Пары C фона и источника (числа в PDF, DeviceCMYK), где правило gs §16.4 и ISO расходятся
-/// (`measurements.md` §8.6, пары (849, 19), (40000, 50000), (1000, 60000) в аддитивных; две
-/// первые цепочкой цвета недостижимы — взяты ближайшие (848, 18) и (39999, 50000)).
+/// Pairs of C of the background and the source (numbers in the PDF, DeviceCMYK) where the gs rule
+/// of §16.4 and ISO diverge (`measurements.md` §8.6, the pairs (849, 19), (40000, 50000), (1000,
+/// 60000) in the additive ones; the first two are unreachable by the colour chain, so the nearest
+/// (848, 18) and (39999, 50000) are taken).
 const PAIRS_O13: [(&str, &str); 3] = [
     ("0.98705", "0.99972"),
     ("0.38966", "0.23704"),
     ("0.98473", "0.08445"),
 ];
 
-/// Пары, где правило gs §16.4 и ISO дают одно (обе ветки s), — счёт О13 0.
+/// Pairs where the gs rule of §16.4 and ISO give the same (both branches s): the count O13 is 0.
 const PAIRS_SAME: [(&str, &str); 3] = [("0.13", "0.15"), ("0.08", "0.39"), ("0.10", "0.60")];
 
-/// Страница 10k × 10 pt: в полосе k — фон C = `pairs[k].0`, поверх — C = `pairs[k].1` в
-/// режиме SoftLight (`source`), иначе только фон или только источник (Normal).
+/// A 10k × 10 pt page: in the strip k the background is C = `pairs[k].0`, over it C = `pairs[k].1`
+/// in SoftLight mode (`source`), otherwise only the background or only the source (Normal).
 fn softlight_pairs_pdf(pairs: &[(&str, &str)], background: bool, source: bool) -> Vec<u8> {
     let mut content = String::new();
     for (k, (b, s)) in pairs.iter().enumerate() {
@@ -2201,10 +2196,10 @@ fn softlight_pairs_pdf(pairs: &[(&str, &str)], background: bool, source: bool) -
     pdf.bytes()
 }
 
-/// SoftLight `ca 0.01` поверх плоского фона во всю страницу 10 × 20 pt (ревью диффа посадки 1
-/// S1-49, М1; сцена ревьюера `s149r_o13_equal`): на 16 битах β по ISO и по §16.4 различаются в
-/// каждом пикселе (счёт О13 > 0, запись `pdf.by_standard`), а при такой альфе итог тот же —
-/// выход побайтно равен gs ([`BY_STANDARD_SAME16`]).
+/// SoftLight `ca 0.01` over a flat background across the whole 10 × 20 pt page (diff review of
+/// landing 1 of S1-49, M1; the reviewer's scene `s149r_o13_equal`): at 16 bits β by ISO and by
+/// §16.4 differ in every pixel (the O13 count > 0, a `pdf.by_standard` record), yet at such an
+/// alpha the result is the same: the output equals gs byte for byte ([`BY_STANDARD_SAME16`]).
 fn softlight_small_alpha_pdf() -> Vec<u8> {
     let mut pdf = Pdf::new(
         "0 0 10 20",
@@ -2214,7 +2209,7 @@ fn softlight_small_alpha_pdf() -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Семейство SL (бриф S1-49, посадка 1): новые сцены и полосы пар.
+/// Family SL (brief S1-49, landing 1): the new scenes and the pair strips.
 fn family_softlight() -> Vec<Case> {
     let mut cases: Vec<Case> = SOFTLIGHT_NEW
         .iter()
@@ -2240,16 +2235,16 @@ fn family_softlight() -> Vec<Case> {
     cases
 }
 
-/// C (краска 16 бит) в середине полосы k страницы [`softlight_pairs_pdf`] при 72 dpi.
+/// C (a 16-bit colourant) in the middle of strip k of the page [`softlight_pairs_pdf`] at 72 dpi.
 fn c_in_strip(r: &gsref::Rendered, k: usize) -> i64 {
     let (x, y) = (10 * k + 5, 5);
     match &r.plates[0].ink {
         gsref::Samples::U16(v) => i64::from(v[y * r.width as usize + x]),
-        gsref::Samples::U8(_) => panic!("ждали 16 бит"),
+        gsref::Samples::U8(_) => panic!("expected 16 bits"),
     }
 }
 
-/// B(b, s) ISO 32000-1 §11.3.5, табл. 136 — 65535·B для аддитивных 16 бит.
+/// B(b, s) of ISO 32000-1 §11.3.5, table 136: 65535·B for additive 16 bits.
 fn iso_softlight(b: i64, s: i64) -> f64 {
     let (b, s) = (b as f64 / 65535.0, s as f64 / 65535.0);
     let d = if b <= 0.25 {
@@ -2265,8 +2260,8 @@ fn iso_softlight(b: i64, s: i64) -> f64 {
     65535.0 * v
 }
 
-/// Правило gs (`research/27` §16.4) для аддитивных 16 бит; T(i) = round(255·(D(i/255) −
-/// i/255)) — формулой ISO.
+/// The gs rule (`research/27` §16.4) for additive 16 bits; T(i) = round(255·(D(i/255) − i/255)) by
+/// the ISO formula.
 fn gs_softlight(b: i64, s: i64) -> i64 {
     let e = |x: i64| x + (x >> 15);
     if s < 32768 {
@@ -2283,10 +2278,11 @@ fn gs_softlight(b: i64, s: i64) -> i64 {
     }
 }
 
-/// Запись О13 (бриф S1-49, A1): 16 бит, полосы пар — свой рендер = ⌊65535·B_ISO + ½⌋ от
-/// значений, которые получило смешение (фон и источник — отдельными страницами), режим gs =
-/// правило §16.4; у пар [`PAIRS_O13`] они разные, счёт О13 > 0 и запись `pdf.by_standard`,
-/// у [`PAIRS_SAME`] — одно, счёт 0 и записи нет.
+/// Record O13 (brief S1-49, A1): 16 bits, the pair strips: own render = ⌊65535·B_ISO + ½⌋ of the
+/// values that the blending received (background and source as separate pages), the gs mode = the
+/// §16.4 rule; for the pairs [`PAIRS_O13`] they differ, the O13 count is > 0 and there is a
+/// `pdf.by_standard` record, for [`PAIRS_SAME`] they are the same, the count is 0 and there is no
+/// record.
 #[test]
 fn softlight_o13_pixels() {
     let mut o = common::gs_options(72);
@@ -2296,49 +2292,46 @@ fn softlight_o13_pixels() {
     for (pairs, differs) in [(&PAIRS_O13, true), (&PAIRS_SAME, false)] {
         let only = |background, source| {
             let pdf = softlight_pairs_pdf(pairs, background, source);
-            ours(&pdf, &o).expect("рендер").0
+            ours(&pdf, &o).expect("render").0
         };
         let (bg, src) = (only(true, false), only(false, true));
         let pdf = softlight_pairs_pdf(pairs, true, true);
-        let (own, codes, counts) = ours_spent(&pdf, &o).expect("рендер");
-        let (gs_side, _, gs_counts) = ours_spent(&pdf, &gs).expect("режим gs");
+        let (own, codes, counts) = ours_spent(&pdf, &o).expect("render");
+        let (gs_side, _, gs_counts) = ours_spent(&pdf, &gs).expect("gs mode");
         assert_eq!(gs_counts, [0; ifpdf_blend::GS_ERRORS]);
         for k in 0..pairs.len() {
             let (b, s) = (65535 - c_in_strip(&bg, k), 65535 - c_in_strip(&src, k));
             let iso = iso_softlight(b, s);
             let (got, got_gs) = (65535 - c_in_strip(&own, k), 65535 - c_in_strip(&gs_side, k));
-            assert_eq!(got, (iso + 0.5).floor() as i64, "полоса {k}: b {b}, s {s}");
+            assert_eq!(got, (iso + 0.5).floor() as i64, "band {k}: b {b}, s {s}");
             assert_eq!(
                 got_gs,
                 gs_softlight(b, s),
-                "режим gs, полоса {k}: b {b}, s {s}"
+                "gs mode, band {k}: b {b}, s {s}"
             );
-            assert_eq!(
-                got != got_gs,
-                differs,
-                "полоса {k}: b {b}, s {s}, ISO {iso}"
-            );
+            assert_eq!(got != got_gs, differs, "band {k}: b {b}, s {s}, ISO {iso}");
             if differs {
-                assert!((got_gs as f64 - iso).abs() > 0.5, "полоса {k}: ISO {iso}");
+                assert!((got_gs as f64 - iso).abs() > 0.5, "band {k}: ISO {iso}");
             }
         }
-        assert_eq!(counts[12] > 0, differs, "счёт {counts:?}");
-        assert_eq!(counts.iter().take(12).sum::<u64>(), 0, "счёт {counts:?}");
+        assert_eq!(counts[12] > 0, differs, "count {counts:?}");
+        assert_eq!(counts.iter().take(12).sum::<u64>(), 0, "count {counts:?}");
         assert_eq!(
             codes.contains(&ifpdf_color::BY_STANDARD),
             differs,
             "{codes:?}"
         );
-        // Откат `softlight16_iso`: правило §16.4 и в работе — выход режима gs, счёта нет.
+        // The rollback `softlight16_iso`: the §16.4 rule in the job as well: the output of the gs
+        // mode, no count.
         let mut rolled = o.clone();
         rolled.rollback.softlight16_iso = true;
-        let (back, _, back_counts) = ours_spent(&pdf, &rolled).expect("откат");
+        let (back, _, back_counts) = ours_spent(&pdf, &rolled).expect("rollback");
         assert_eq!(plates_hash(&back), plates_hash(&gs_side));
         assert_eq!(back_counts, [0; ifpdf_blend::GS_ERRORS]);
     }
 }
 
-// ---------------------------------------------------------------- случаи
+// ---------------------------------------------------------------- cases
 
 /// t5 (brief S1-73-P3, D1 and D2; scenes in `transparency/t5.rs`): `TK` set by `gs` inside a
 /// text object is ignored (ISO 32000-2 §9.3.8), gs applies it at once. t5_def and t5_out match
@@ -2403,15 +2396,15 @@ fn all() -> Vec<Case> {
     cases
 }
 
-/// Ошибки gs О8–О11 (`research/27` §21.2, §21.7; бриф S1-30, решения по итогу
-/// описателя): двойник — та же сцена, где gs поступает по стандарту.
-/// - О8: группа `TK` текста с `op` — двойник: явная неизолированная выбивающая группа с
-///   тем же текстом при `TK` false (gs составляет её Normal, копией).
-/// - О9: глиф Type 3 без кэша (`c`, `d0`) с `op` — двойник: тот же квадрат глифом с кэшем
-///   (`a`, `d1`); при `TK` true — ещё и в явной выбивающей группе (как О8).
-/// - О10: обводка текста в группе `TK` при `op` ≠ `OP` — двойник: явная выбивающая
-///   группа с текстом при `TK` false (без группы `TK` оверпринт обводки — по `OP`).
-/// - О11: обводка под маской состояния при `ca` ≠ `CA` — двойник: `ca` = `CA`.
+/// gs errors O8–O11 (`research/27` §21.2, §21.7; brief S1-30, decisions on the describer's result):
+/// the twin is the same scene where gs acts by the standard.
+/// - O8: the `TK` group of text with `op`: the twin is an explicit non-isolated knockout group with
+///   the same text at `TK` false (gs composes it as Normal, by copying).
+/// - O9: a Type 3 glyph without a cache (`c`, `d0`) with `op`: the twin is the same square as a
+///   glyph with a cache (`a`, `d1`); at `TK` true also in an explicit knockout group (as O8).
+/// - O10: a text stroke in a `TK` group at `op` ≠ `OP`: the twin is an explicit knockout group with
+///   the text at `TK` false (without a `TK` group the stroke overprint is by `OP`).
+/// - O11: a stroke under a state mask at `ca` ≠ `CA`: the twin is `ca` = `CA`.
 fn section21() -> Vec<Case> {
     let mut cases = Vec::new();
     let page_box = || Some("[0 0 10 20]".to_string());
@@ -2430,7 +2423,7 @@ fn section21() -> Vec<Case> {
         tk,
         ..Text::default()
     };
-    // О8.
+    // O8.
     let backs = |k: usize| -> Vec<Item> {
         match k {
             0 => vec![fill(Col::SepA(180))],
@@ -2442,19 +2435,18 @@ fn section21() -> Vec<Case> {
             ],
         }
     };
-    // На `tiffsep`: `Twin` — по стандарту с двойником на обеих разрядностях; `Match` — на
-    // этом входе ветки стандарта и gs на 8 битах совпали; `By` — двойник на 8 битах не
-    // годится (замер S1-30: явная выбивающая группа с `op` над фоном с альфой < 1 и сама
-    // расходится с gs в пределах допуска — Cyan, 48 точек при 72 dpi, real 0; строка
-    // очереди), по стандарту без двойника (Р11).
+    // On `tiffsep`: `Twin` is by the standard with a twin at both bit depths; `Match`: on this
+    // input the standard and gs branches matched at 8 bits; `By`: the twin does not fit at 8 bits
+    // (measurement S1-30: an explicit knockout group with `op` over a background with alpha < 1
+    // itself differs from gs within the tolerance: Cyan, 48 points at 72 dpi, real 0; a queue
+    // line), by the standard without a twin (R11).
     #[derive(Clone, Copy, PartialEq)]
     enum Eight {
         Match,
         Twin,
         By,
     }
-    const BY8: &str = "двойник (явная выбивающая группа с op над фоном с альфой < 1) на 8 \
-         битах и сам расходится с gs в пределах допуска (строка очереди)";
+    const BY8: &str = "the twin (an explicit knockout group with op over a background with alpha < 1) at 8 bits also differs from gs within the tolerance (a queue line)";
     let o8 = [
         (
             "m-opm1-05",
@@ -2518,13 +2510,13 @@ fn section21() -> Vec<Case> {
         twin.push(explicit(vec![text(square(shows, Some(false)), col, ink)]));
         cases.push(expect(
             case(format!("21-О8-{name}"), &on(items)),
-            "§9.3.8 (О8: группа TK — Normal, альфа 1)",
+            "§9.3.8 (O8: the TK group is Normal, alpha 1)",
             &on(twin),
             eight,
             7,
         ));
     }
-    // О9.
+    // O9.
     for (name, tk, back, ca, eight) in [
         ("tk-false-05", Some(false), 1, "0.5", Eight::Twin),
         ("tk-false-03", Some(false), 1, "0.3", Eight::Twin),
@@ -2554,7 +2546,7 @@ fn section21() -> Vec<Case> {
             8,
         ));
     }
-    // О10: обводка текста (`Tr` 1) в группе `TK` (`CA` ≠ 1).
+    // O10: a text stroke (`Tr` 1) in a `TK` group (`CA` ≠ 1).
     let bg = || stroke("0 0 200 40 re", "f", K, Some(C), "", "");
     let sans = |tk: Option<bool>| Text {
         face: Face::Sans,
@@ -2571,9 +2563,9 @@ fn section21() -> Vec<Case> {
         sc.size = Some((200, 40));
         sc
     };
-    // Двойник — `op` = `OP`: в явной выбивающей группе без группы `TK` gs тоже берёт
-    // оверпринт обводки текста по `op` (замер S1-30: двойник с `op` ≠ `OP` разошёлся со
-    // стандартом; `measurements.md`, строка очереди).
+    // The twin is `op` = `OP`: in an explicit knockout group without a `TK` group gs also takes the
+    // text stroke overprint by `op` (measurement S1-30: a twin with `op` ≠ `OP` diverged from the
+    // standard; `measurements.md`, a queue line).
     for (name, keys, twin_keys, eight) in [
         (
             "OP-op-false",
@@ -2604,16 +2596,17 @@ fn section21() -> Vec<Case> {
         ]);
         cases.push(expect(
             case(format!("21-О10-{name}"), &one),
-            "табл. 58 (О10: оверпринт обводки — OP)",
+            "Table 58 (O10: the stroke overprint is OP)",
             &twin,
             eight,
             9,
         ));
     }
-    // Условия О7 (§21.4; откаты R3, R4 `measurements.md`): группа под маской в выбивающем
-    // родителе. Неизолированный родитель, треугольник группы (охват — его описанный квадрат)
-    // внутри заливки родителя — gs π в альфу не пишет (О7 нет, «совпал» без записи); изолированный родитель, у группы
-    // α_G = 0 (`ca 0`) при форме 1 — пропуск без записи π.
+    // Conditions of O7 (§21.4; the rollbacks R3, R4 of `measurements.md`): a group under a mask in
+    // a knockout parent. A non-isolated parent, the group triangle (its extent is its circumscribed
+    // square) inside the parent fill: gs does not write π into the alpha (no O7, 'matched' without
+    // a record); an isolated parent, the group has α_G = 0 (`ca 0`) at shape 1: a skip without a π
+    // record.
     for (name, isolated, small) in [
         ("неизол-родитель", false, true),
         ("пропуск-ca0", true, false),
@@ -2648,7 +2641,7 @@ fn section21() -> Vec<Case> {
             ]),
         ));
     }
-    // О11: обводка под маской состояния (Luminosity 200).
+    // O11: a stroke under a state mask (Luminosity 200).
     for (name, keys, twin_keys) in [
         ("CA-05-ca-1", "/CA 0.5 /ca 1", "/CA 0.5 /ca 0.5"),
         ("CA-1-ca-05", "/CA 1 /ca 0.5", "/CA 1 /ca 1"),
@@ -2664,7 +2657,7 @@ fn section21() -> Vec<Case> {
         cases.push(
             case(format!("21-О11-{name}"), &scene(keys))
                 .standard_as(
-                    "табл. 58, §11.6.4.4 (О11: альфа обводки — CA)",
+                    "Table 58, §11.6.4.4 (O11: the stroke alpha is CA)",
                     &scene(twin_keys),
                 )
                 .gs_mode_as_gs(),
@@ -2673,8 +2666,8 @@ fn section21() -> Vec<Case> {
     cases
 }
 
-/// Случаи `psdcmyk16` с допуском ([`Expect::Within`]): имя, наибольшее отличие отсчёта,
-/// причина.
+/// `psdcmyk16` cases with a tolerance ([`Expect::Within`]): name, the largest sample difference,
+/// reason.
 const PSD_WITHIN: &[(&str, u32, &str)] = &[
     (
         "ШМ-5-rgb-серые-полосы",
@@ -2718,13 +2711,13 @@ const PSD_WITHIN: &[(&str, u32, &str)] = &[
     ("16-М2-в-маске-devicen16", 2, MASK_CMYK),
 ];
 
-/// Узлы профиля CMYK маски без поправок (S1-70, бриф Р8): Y узла — формула PostScript, отличие
-/// от gs — замеренный наибольший сдвиг строки (`docs/tasks/S1-70/measurements.md`).
-const MASK_CMYK: &str = "S1-70: Δ маски убраны — Y узла профиля CMYK маски по формуле \
-     PostScript без поправок (бриф Р8); допуск — замер, `docs/tasks/S1-70/measurements.md`";
+/// The nodes of the CMYK profile of the mask without corrections (S1-70, brief R8): the node's Y is
+/// the PostScript formula, the difference from gs is the measured largest row shift
+/// (`docs/tasks/S1-70/measurements.md`).
+const MASK_CMYK: &str = "S1-70: the Δ of the mask are removed: Y of the node of the mask CMYK profile by the PostScript formula without corrections (brief R8); the tolerance is a measurement, `docs/tasks/S1-70/measurements.md`";
 
-/// Случаи `tiffsep` с допуском при одном разрешении ([`Expect::Within`]): имя, dpi,
-/// наибольшее отличие отсчёта, причина. При остальных dpi — ожидание случая.
+/// `tiffsep` cases with a tolerance at one resolution ([`Expect::Within`]): name, dpi, the largest
+/// sample difference, reason. At the other dpi, the expectation of the case.
 const TIFFSEP_WITHIN: &[(&str, u32, u32, &str)] = &[
     ("Ш-в-маске-ca", 300, 1, MASK_CMYK),
     ("Ш-в-маске-ca", 600, 1, MASK_CMYK),
@@ -2732,7 +2725,7 @@ const TIFFSEP_WITHIN: &[(&str, u32, u32, &str)] = &[
     ("ШМ-8-плашка-только-в-маске", 600, 1, MASK_CMYK),
 ];
 
-/// Наибольшее отличие отсчёта пластин (`None` — разный состав пластин).
+/// The largest sample difference of the plates (`None` means a different set of plates).
 fn max_differ(a: &gsref::Rendered, b: &gsref::Rendered) -> Option<u32> {
     if (a.width, a.height) != (b.width, b.height) || a.plates.len() != b.plates.len() {
         return None;
@@ -2755,8 +2748,8 @@ fn max_differ(a: &gsref::Rendered, b: &gsref::Rendered) -> Option<u32> {
     Some(most)
 }
 
-/// Прежние случаи, которые на `psdcmyk16` попали в ошибку gs 16 бит без двойника
-/// преобразованием (бриф S1-30, Р11): имя, вид (О1 — 0 … О7 — 6), причина.
+/// Former cases that fell into a gs 16-bit error on `psdcmyk16` without a twin by a transformation
+/// (brief S1-30, R11): name, kind (O1 is 0 … O7 is 6), reason.
 const PSD_BY: &[(&str, usize, &str)] = &[
     ("§15-MK10b", 1, MASK_OUTSIDE),
     ("§15-MK16c", 1, MASK_OUTSIDE),
@@ -2782,8 +2775,7 @@ const PSD_BY: &[(&str, usize, &str)] = &[
     ("ТО-1-OP-CA", 7, TEXT_CO),
 ];
 
-const TEXT_CO: &str = "О8: группа TK текста с op — gs составляет её в CompatibleOverprint \
-     (`research/27` §21.2); на 8 битах на этом входе ветки совпали, двойники — случаи 21-О8-*";
+const TEXT_CO: &str = "O8: the TK group of a text with op: gs composes it in CompatibleOverprint (`research/27` §21.2); at 8 bits on this input the branches matched, the twins are the cases 21-O8-*";
 
 const MASK_OUTSIDE: &str = "О2: маска с /BC вне рамки группы маски; двойник с фоном маски \
      внутри рамки меняет рамку и содержимое сцены";
@@ -2795,9 +2787,9 @@ const MASK_SKIP: &str = "О7: изображение со своей /SMask и �
      группе — gs пишет π на всём охвате (`research/27` §21.4); двойник без маски или сдвига \
      меняет охват";
 
-/// Ревью диффа шага 4, п. 7: группа маски с `/S /Foo`, без `/S`, с `/ColorSpace`; группа
-/// страницы без `/S`; З7 — непечатная и скрытая слоем `/Highlight`, битые записи ресурсов;
-/// DeviceRGB, CalRGB и Lab с `op` над плашкой.
+/// Diff review of step 4, item 7: a mask group with `/S /Foo`, without `/S`, with `/ColorSpace`; a
+/// page group without `/S`; Z7: non-printable and hidden by the `/Highlight` layer, broken resource
+/// entries; DeviceRGB, CalRGB and Lab with `op` over a spot colourant.
 fn review() -> Vec<Case> {
     let mut cases = Vec::new();
     let masked = |mask: Mask, content: Col| Scene {
@@ -2847,7 +2839,7 @@ fn review() -> Vec<Case> {
         ..Scene::default()
     };
     cases.push(case("ВК-page-no-s", &page("-")));
-    // З7: признак только в аннотации — непечатной (`/F 0`) и скрытой слоем.
+    // Z7: the feature only in an annotation: non-printable (`/F 0`) and hidden by a layer.
     let rgb = Some("/DeviceRGB");
     let highlight = |flags: u8, oc: &str| {
         format!(
@@ -2868,8 +2860,8 @@ fn review() -> Vec<Case> {
     sc.extra_page = "/Annots [{0} 0 R]".into();
     sc.extra_catalog = "/OCProperties << /OCGs [{1} 0 R] /D << /OFF [{1} 0 R] >> >>".into();
     cases.push(case("З7-highlight-hidden", &sc).draft());
-    // З7: битые записи ресурсов при просмотре §1. gs жалуется на отсутствующие объекты, а
-    // рисует как без них: битая запись — не признак и просмотр не останавливает.
+    // Z7: broken resource entries during the §1 scan. gs complains about the missing objects but
+    // draws as without them: a broken entry is not a feature and does not stop the scan.
     cases.push(
         case(
             "З7-broken-alone",
@@ -2887,7 +2879,7 @@ fn review() -> Vec<Case> {
     let mut sc = page_scene(rgb, "/B << /CA 0.5 >>", vec![fill(K)]);
     sc.extra_resources = "/Pattern << /P 999 0 R >> /Font 999 0 R".into();
     cases.push(case("З7-broken-categories", &sc).complaint());
-    // DeviceRGB, CalRGB, Lab с `op` над плашкой в компоновщике.
+    // DeviceRGB, CalRGB, Lab with `op` over a spot colourant in the compositor.
     for (name, col) in [
         ("ОП-rgb-плашка", Col::Rgb([200, 40, 90])),
         ("ОП-calrgb-плашка", Col::CalRgb([200, 40, 90])),
@@ -2903,12 +2895,13 @@ fn review() -> Vec<Case> {
     cases
 }
 
-/// Постоянные случаи вне семейств: Indexed и ICCBased под оверпринтом в компоновщике,
-/// маски, которых gs не строит (жалоба gs — «Илья»).
+/// Fixed cases outside the families: Indexed and ICCBased under overprint in the compositor, masks
+/// that gs does not build (the gs complaint is 'Ilya').
 fn fixed() -> Vec<Case> {
     let mut cases = Vec::new();
-    // ICCBased с `op` в компоновщике: процессные из источника, плашка сохраняется
-    // (табл. 149; gs так же — замер S1-20, «Стандарт против gs», строка 1).
+    // ICCBased with `op` in the compositor: the process colourants from the source, the spot
+    // colourant is kept (table 149; gs does the same: measurement S1-20, 'Standard against gs', row
+    // 1).
     let icc = Col::Icc([200, 40, 90]);
     let sc = Scene {
         items: vec![
@@ -2925,14 +2918,15 @@ fn fixed() -> Vec<Case> {
         ..Scene::default()
     };
     cases.push(case("ОП-icc-без-плашек", &sc));
-    // ICCBased без `op` над плашкой: плашка выбивается (§4).
+    // ICCBased without `op` over a spot colourant: the spot colourant is knocked out (§4).
     let sc = Scene {
         items: vec![fill(Col::SepA(255)), fill(Col::Icc([200, 40, 90]))],
         enabler: true,
         ..Scene::default()
     };
     cases.push(case("ОП-icc-плашка-без-op", &sc));
-    // Indexed над DeviceCMYK с `op` и OPM 0: все процессные краски базы, как у gs.
+    // Indexed over DeviceCMYK with `op` and OPM 0: all the process colourants of the base, as in
+    // gs.
     let sc = Scene {
         items: vec![
             fill(C),
@@ -2953,14 +2947,15 @@ fn fixed() -> Vec<Case> {
                     .complaint(),
             );
         } else {
-            // Маска с `/CS` CIE: до S1-40 — `R10+`; с S1-40 (бриф Р4) строится, как gs.
+            // A mask with a CIE `/CS`: before S1-40 it is `R10+`; since S1-40 (brief R4) it is
+            // built, as in gs.
             cases.push(case(format!("М-{name}"), &with));
         }
     }
     cases
 }
 
-/// §15 в нотации Р15: S1–S155, O, MK, KN, KS, Q, Z, F, H (`scenes.tsv`).
+/// §15 in the notation of R15: S1–S155, O, MK, KN, KS, Q, Z, F, H (`scenes.tsv`).
 fn section15() -> Vec<Case> {
     measured()
         .into_iter()
@@ -2991,7 +2986,7 @@ const M: Col = Col::Cmyk([0, 255, 0, 0]);
 const X: Col = Col::Cmyk([51, 102, 153, 25]);
 const K50: Col = Col::Cmyk([0, 0, 0, 127]);
 
-/// Страница с группой `/CS cs` и признаком `extra` в ресурсах, содержимое — `items`.
+/// A page with a group `/CS cs` and the feature `extra` in the resources, the content is `items`.
 fn page_scene(cs: Option<&str>, gstates: &str, items: Vec<Item>) -> Scene {
     Scene {
         page: Some(Page {
@@ -3005,7 +3000,7 @@ fn page_scene(cs: Option<&str>, gstates: &str, items: Vec<Item>) -> Scene {
     }
 }
 
-/// Поток со словарём `dict` и содержимым `content`.
+/// A stream with the dictionary `dict` and the content `content`.
 fn form_like(dict: &str, content: &str) -> Vec<u8> {
     let mut s = format!("<< {dict} /Length {} >>\nstream\n", content.len()).into_bytes();
     s.extend_from_slice(content.as_bytes());
@@ -3013,7 +3008,7 @@ fn form_like(dict: &str, content: &str) -> Vec<u8> {
     s
 }
 
-/// V1–V19 (§1) и семейство ВК: включение по ресурсам.
+/// V1–V19 (§1) and the family VK: switching on by the resources.
 fn enabling() -> Vec<Case> {
     let rgb = Some("/DeviceRGB");
     let v = |name: &str, gstates: &str| case(name, &page_scene(rgb, gstates, vec![fill(K)]));
@@ -3036,7 +3031,7 @@ fn enabling() -> Vec<Case> {
         v("V11c", "/A << /OP true >>"),
         v("V17", "/A << >>"),
     ];
-    // V12–V16: изображение с `/SMask`, `/SMaskInData`, формы, узоры, Type 3.
+    // V12–V16: an image with `/SMask`, `/SMaskInData`, forms, patterns, Type 3.
     let with_xobject = |name: &str, body: &[u8]| {
         let mut sc = page_scene(rgb, "", vec![fill(K)]);
         sc.extra_xobjects = vec![("Q".into(), body.to_vec())];
@@ -3075,7 +3070,8 @@ fn enabling() -> Vec<Case> {
         &form("/Resources << /ExtGState << /G << /ca 0.5 >> >> >>", ""),
     ));
     cases.push(v("V10b", "/A << /SMask << /S /Luminosity /G 4 0 R >> >>"));
-    // V16: узор с `ca` в ресурсах ячейки; узор-шейдинг с `/ExtGState`; Type 3 с `ca`.
+    // V16: a pattern with `ca` in the cell resources; a shading pattern with `/ExtGState`; Type 3
+    // with `ca`.
     let with_resources = |name: &str, objects: Vec<Vec<u8>>, resources: &str, page: &str| {
         let mut sc = page_scene(rgb, "", vec![fill(K)]);
         sc.extra_objects = objects;
@@ -3115,10 +3111,10 @@ fn enabling() -> Vec<Case> {
         "/Font << /T3 {0} 0 R >>",
         "",
     ));
-    // V18: аннотация Square с `/CA 0.5`, с `/BM /Multiply`; Highlight. `/CA`, `/BM`
-    // словаря к виду не применяются, но включают компоновщик (`research/29` §1.5, §1.9);
-    // вид — с части 2 S1-21.
-    // V19: V18 без печати аннотаций — признака нет.
+    // V18: a Square annotation with `/CA 0.5`, with `/BM /Multiply`; Highlight. The `/CA`, `/BM` of
+    // the dictionary do not apply to the appearance but switch on the compositor (`research/29`
+    // §1.5, §1.9); the appearance is from part 2 of S1-21.
+    // V19: V18 without printing the annotations: there is no feature.
     let annotation = |extra: &str| {
         format!(
             "<< /Type /Annot /Subtype /Square /Rect [1 1 9 9] /F 4 {extra} \
@@ -3154,7 +3150,7 @@ fn enabling() -> Vec<Case> {
         )
         .without_annotations(),
     );
-    // ВК: группа страницы и маски с `/S /Foo`, без `/S`, `/ColorSpace`; признак глубже.
+    // VK: a page group and a mask with `/S /Foo`, without `/S`, `/ColorSpace`; the feature deeper.
     let pg = |name: &str, page: Page, gstates: &str| {
         let sc = Scene {
             page: Some(page),
@@ -3205,7 +3201,7 @@ fn enabling() -> Vec<Case> {
         },
         "",
     ));
-    // Форма с группой `/S /Foo` — R10+ (`group_subtype`).
+    // A form with a group `/S /Foo` is R10+ (`group_subtype`).
     let foreign = Scene {
         items: vec![
             fill(C),
@@ -3223,7 +3219,7 @@ fn enabling() -> Vec<Case> {
         ..Scene::default()
     };
     cases.push(case("ВК-form-foo", &foreign).expect(Expect::NotReady("R10+ (S1-20)")));
-    // Признак в ресурсах формы без группы.
+    // The feature in the resources of a form without a group.
     for (i, gstate) in ["/ca 0.25", "/CA 0.4", "/BM /Screen", "/SMask /X"]
         .iter()
         .enumerate()
@@ -3288,7 +3284,7 @@ fn page_groups() -> Vec<Case> {
     cases
 }
 
-/// L1–L8 (§8.3): рампы в маске заливками, объект K 100 %.
+/// L1–L8 (§8.3): ramps in a mask by fills, an object K 100 %.
 fn luminosity() -> Vec<Case> {
     let mut cases = Vec::new();
     let steps = [0u8, 31, 64, 100, 127, 128, 170, 200, 230, 255];
@@ -3338,7 +3334,7 @@ fn luminosity() -> Vec<Case> {
     cases
 }
 
-/// Генератор семейств (зёрна — в именах функций семейств).
+/// The family generator (the seeds are in the names of the family functions).
 struct Lcg2(u64);
 
 impl Lcg2 {
@@ -3405,8 +3401,8 @@ const MODES: [&str; 15] = [
     "Luminosity",
 ];
 
-/// Р — режимы: 15 режимов на CMYK и плашках, `ca`, `AIS`; неразделимые у порогов;
-/// `/BM` массивом. Зерно 4001.
+/// R: modes: 15 modes on CMYK and spot colourants, `ca`, `AIS`; non-separable ones at the
+/// thresholds; `/BM` as an array. Seed 4001.
 fn family_modes() -> Vec<Case> {
     let mut rng = Lcg2(4001);
     let mut cases = Vec::new();
@@ -3435,7 +3431,7 @@ fn family_modes() -> Vec<Case> {
             cases.push(case(format!("Р-{i:02}-{}", u8::from(spots)), &sc));
         }
     }
-    // Неразделимые у порогов SetLum/SetSat: серые и почти серые.
+    // Non-separable at the SetLum/SetSat thresholds: grays and near grays.
     for (i, mode) in ["Hue", "Saturation", "Color", "Luminosity"]
         .iter()
         .enumerate()
@@ -3455,7 +3451,7 @@ fn family_modes() -> Vec<Case> {
             cases.push(case(format!("Р-sep-{i}-{k}"), &sc));
         }
     }
-    // `/BM` массивом при включённом компоновщике.
+    // `/BM` as an array with the compositor switched on.
     for (i, array) in ["[/Multiply]", "[/Foo /Screen]", "[/Foo]", "[]"]
         .iter()
         .enumerate()
@@ -3473,7 +3469,7 @@ fn family_modes() -> Vec<Case> {
     cases
 }
 
-/// Случайная группа глубины до `depth`.
+/// A random group of depth up to `depth`.
 fn random_group(rng: &mut Lcg2, depth: u32, spots: bool) -> Item {
     let mut items = Vec::new();
     for _ in 0..1 + rng.below(2) {
@@ -3519,8 +3515,8 @@ fn random_group(rng: &mut Lcg2, depth: u32, spots: bool) -> Item {
     )
 }
 
-/// Гр — группы: вложенность до 4, `I`/`K`, `ca`, режимы, плашки, `/CS` по З3, группа
-/// страницы с `/K`. Зерно 4002 и зерно ревьюера диффа шага 4 (0x5120_D1FF, «Гр-р»).
+/// Gr: groups: nesting up to 4, `I`/`K`, `ca`, modes, spot colourants, `/CS` by Z3, a page group
+/// with `/K`. Seed 4002 and the seed of the diff reviewer of step 4 (0x5120_D1FF, 'Gr-r').
 fn family_groups() -> Vec<Case> {
     let mut cases = groups_seeded(4002, "Гр");
     cases.extend(groups_seeded(0x5120_D1FF, "Гр-р"));
@@ -3549,7 +3545,7 @@ fn groups_seeded(seed: u64, prefix: &str) -> Vec<Case> {
         };
         cases.push(case(format!("{prefix}-{i:02}"), &sc));
     }
-    // `/CS` групп по З3: RGB, Gray, CMYK изолированные с `ca` и режимами.
+    // The `/CS` of groups by Z3: RGB, Gray, CMYK isolated with `ca` and modes.
     for (i, cs) in ["/DeviceRGB", "/DeviceGray", "/DeviceCMYK"]
         .iter()
         .enumerate()
@@ -3584,8 +3580,8 @@ fn groups_seeded(seed: u64, prefix: &str) -> Vec<Case> {
     cases
 }
 
-/// М — маски: Alpha и Luminosity, `/BC`, `/TR` (типы 0, 2, 3, 4), рамка, маска на группе
-/// формы, вложенные, содержимое CMYK, RGB, Gray, Separation. Зерно 4003.
+/// M: masks: Alpha and Luminosity, `/BC`, `/TR` (types 0, 2, 3, 4), a frame, a mask on a form
+/// group, nested, content CMYK, RGB, Gray, Separation. Seed 4003.
 fn family_masks() -> Vec<Case> {
     let mut rng = Lcg2(4003);
     let mut cases = Vec::new();
@@ -3639,7 +3635,7 @@ fn family_masks() -> Vec<Case> {
         };
         let mut mask_items = vec![fill_with(content, |p| p.ca = inner_ca)];
         if i % 9 == 0 {
-            // Вложенная маска в группе маски.
+            // A nested mask in a mask group.
             mask_items.insert(
                 0,
                 Item::Mask(vec![fill(Col::Gray(rng.byte()))], Mask::default()),
@@ -3674,8 +3670,8 @@ fn family_masks() -> Vec<Case> {
     cases
 }
 
-/// ОП — оверпринт: §9 × OPM × режимы × плашки (DeviceCMYK, DeviceGray, Separation,
-/// DeviceN). Зерно 4004.
+/// OP: overprint: §9 × OPM × modes × spot colourants (DeviceCMYK, DeviceGray, Separation, DeviceN).
+/// Seed 4004.
 fn family_overprint() -> Vec<Case> {
     let mut rng = Lcg2(4004);
     let mut cases = Vec::new();
@@ -3717,8 +3713,8 @@ fn family_overprint() -> Vec<Case> {
     cases
 }
 
-/// ВГ — временные группы: объект под маской (пути и заливки; `B`, шейдинг, текст,
-/// изображение — шаг 5). Зерно 4005.
+/// VG: temporary groups: an object under a mask (paths and fills; `B`, shading, text, image: step
+/// 5). Seed 4005.
 fn family_temp() -> Vec<Case> {
     let mut rng = Lcg2(4005);
     let mut cases = Vec::new();
@@ -3740,7 +3736,8 @@ fn family_temp() -> Vec<Case> {
                     p.op = op;
                     p.opm = op.then_some(1);
                 }),
-                // Маска взята глубже уровня `gs`: после `Q` объект без маски (правило 2).
+                // A mask taken deeper than the `gs` level: after `Q` the object is without the mask
+                // (rule 2).
                 fill_with(rng.cmyk(), |p| p.ca = Some("0.5".into())),
             ],
             enabler: true,
@@ -3751,14 +3748,14 @@ fn family_temp() -> Vec<Case> {
     cases
 }
 
-/// По стандарту против gs (решение 2026-11-29; `measurements.md`, «Стандарт против
-/// gs»): каждому — двойник, который gs рисует по стандарту.
+/// By the standard against gs (the decision of 2026-11-29; `measurements.md`, 'Standard against
+/// gs'): each has a twin that gs draws by the standard.
 fn standard() -> Vec<Case> {
     let mut cases = Vec::new();
-    // 1. Indexed над DeviceCMYK с `op` и OPM 1 в компоновщике: по табл. 148–149 — все
-    //    процессные краски базы, OPM 1 не действует (С8 S1-15, его `pdf.by_standard`);
-    //    gs 10.08.0 рисует иначе. Двойник — тот же цвет в DeviceCMYK с OPM 0: gs рисует все
-    //    процессные (O3). С OPM 0 gs совпадает со стандартом — `ОП-indexed-opm0`.
+    // 1. Indexed over DeviceCMYK with `op` and OPM 1 in the compositor: by tables 148–149, all the
+    //    process colourants of the base, OPM 1 has no effect (S8 of S1-15, its `pdf.by_standard`);
+    //    gs 10.08.0 draws otherwise. The twin is the same colour in DeviceCMYK with OPM 0: gs draws
+    //    all the process ones (O3). With OPM 0 gs matches the standard: `OP-indexed-opm0`.
     for (name, opm, ca) in [
         ("СТ-indexed-opm1", 1, None),
         ("СТ-indexed-opm1-ca", 1, Some("0.5")),
@@ -3787,10 +3784,10 @@ fn standard() -> Vec<Case> {
             enabler: true,
             ..Scene::default()
         };
-        cases.push(case(name, &sc).standard_as("§11.7.4.3, табл. 148–149", &twin));
+        cases.push(case(name, &sc).standard_as("§11.7.4.3, Table 148–149", &twin));
     }
-    // 2. `/BM` массивом без иных признаков: по стандарту — смешение (§11.3.5); gs
-    //    компоновщик не включает. Двойник — тот же режим именем.
+    // 2. `/BM` as an array without other features: by the standard, blending (§11.3.5); gs does not
+    //    switch on the compositor. The twin is the same mode by name.
     let array = Scene {
         items: vec![
             fill(C),
@@ -3808,12 +3805,12 @@ fn standard() -> Vec<Case> {
     cases
 }
 
-/// Бриф S1-30, шаг 6 (A5): новые случаи 16 бит — двойники ошибок gs О1–О4 (Р4; шаг 0,
-/// `method/s130_twins.py`), порог OPM 1 (Р6), изображения M1, M2 и в сером маски (решение
-/// 2 по `stop.md`), `AIS` в выбивающих группах (M3), состояние «после маски» в выбивающей
-/// группе с `/SMask /None` и без (решение 2 по ревью диффа `ifpdf-blend`, решение 1 по
-/// `stop.md`). Случаи О1–О4 — «совпал» на `tiffsep` (ошибки только 16 бит), на
-/// `psdcmyk16` — по стандарту с двойником и режимом gs = gs.
+/// Brief S1-30, step 6 (A5): the new 16-bit cases: twins of the gs errors O1–O4 (R4; step 0,
+/// `method/s130_twins.py`), the OPM 1 threshold (R6), images M1, M2 and in the gray of the mask
+/// (decision 2 by `stop.md`), `AIS` in knockout groups (M3), the state 'after the mask' in a
+/// knockout group with `/SMask /None` and without (decision 2 by the diff review of `ifpdf-blend`,
+/// decision 1 by `stop.md`). The cases O1–O4 are 'matched' on `tiffsep` (16-bit errors only), on
+/// `psdcmyk16` by the standard with a twin and the gs mode = gs.
 fn sixteen() -> Vec<Case> {
     let mut cases = Vec::new();
     let with = |items: Vec<Item>, f: &dyn Fn(&mut Scene)| {
@@ -3821,7 +3818,8 @@ fn sixteen() -> Vec<Case> {
         f(&mut sc);
         sc
     };
-    // О1м: серый буфер маски (`/BC [1]`, без плашек) при режиме не Normal; двойник — Normal.
+    // O1m: a gray mask buffer (`/BC [1]`, no spot colourants) with a mode other than Normal; the
+    // twin is Normal.
     for (mode, ca, v) in [
         ("Multiply", "0.5", 115),
         ("Multiply", "0.3", 179),
@@ -3845,12 +3843,14 @@ fn sixteen() -> Vec<Case> {
             ])
         };
         cases.push(
-            case(format!("16-О1м-{mode}-{ca}-{v}"), &masked(mode))
-                .standard_psd("§11.3.6 (О1: серый буфер маски)", &masked("Normal")),
+            case(format!("16-О1м-{mode}-{ca}-{v}"), &masked(mode)).standard_psd(
+                "§11.3.6 (O1: the gray buffer of the mask)",
+                &masked("Normal"),
+            ),
         );
     }
-    // О1п: неизолированная группа в маске (Normal с плоскостью альфы группы); двойник — та
-    // же заливка без обёртки.
+    // O1p: a non-isolated group in a mask (Normal with the plane of the group alpha); the twin is
+    // the same fill without a wrapper.
     for (ca, v) in [("0.5", 115), ("0.3", 179), ("0.8", 51)] {
         let content = || fill_with(Col::Gray(v), |p| p.ca = Some(ca.into()));
         let masked = |wrap: bool| {
@@ -3872,13 +3872,13 @@ fn sixteen() -> Vec<Case> {
         };
         cases.push(
             case(format!("16-О1п-{ca}-{v}"), &masked(true)).standard_psd(
-                "§11.3.6 (О1: серый буфер маски, группа в маске)",
+                "§11.3.6 (O1: the gray buffer of the mask, a group in the mask)",
                 &masked(false),
             ),
         );
     }
-    // О1г: изолированная группа `/CS /DeviceGray` на странице без плашек (M5); двойник —
-    // неиспользованное `/Separation` в ресурсах страницы.
+    // O1g: an isolated group `/CS /DeviceGray` on a page without spot colourants (M5); the twin is
+    // an unused `/Separation` in the page resources.
     for (mode, ca) in [
         ("Multiply", "0.5"),
         ("Screen", "0.3"),
@@ -3909,11 +3909,11 @@ fn sixteen() -> Vec<Case> {
         });
         cases.push(
             case(format!("16-О1г-{mode}-{ca}"), &on(items()))
-                .standard_psd("§11.3.6 (О1: серая группа без плашек)", &twin),
+                .standard_psd("§11.3.6 (O1: a gray group without spot colourants)", &twin),
         );
     }
-    // О2: маска на левой части плитки, точка отсчёта вне рамки; двойник — рамка на всю
-    // плитку с тем же содержимым (GB, при которых ⌊·⌋ = ⌊·+½⌋).
+    // O2: a mask on the left part of a tile, the sample point outside the frame; the twin is a
+    // frame over the whole tile with the same content (GB at which ⌊·⌋ = ⌊·+½⌋).
     let trs = [("id", Tr::None), ("x2", Tr::Square), ("inv", Tr::Invert)];
     let mut o2 = Vec::new();
     for gb in [None, Some("0.2"), Some("0.75"), Some("1")] {
@@ -3947,11 +3947,11 @@ fn sixteen() -> Vec<Case> {
                 format!("16-О2-{kind}-bc{}-{tr_name}", gb.unwrap_or("-")),
                 &masked(true),
             )
-            .standard_psd("§11.6.5.2 (О2: маска вне рамки)", &masked(false)),
+            .standard_psd("§11.6.5.2 (O2: the mask outside the frame)", &masked(false)),
         );
     }
-    // О3: изображение K 128 с `/SMask` и `/Matte [0 0 0 1]` (c′ < m → по стандарту 0) на
-    // странице с группой; двойник — K 0 без `/Matte`.
+    // O3: an image K 128 with `/SMask` and `/Matte [0 0 0 1]` (c′ < m → 0 by the standard) on a
+    // page with a group; the twin is K 0 without `/Matte`.
     let matted = |k: u8, matte: Option<&str>| Scene {
         page: Some(Page::default()),
         items: vec![image(Img {
@@ -3977,8 +3977,8 @@ fn sixteen() -> Vec<Case> {
         case("16-О3-matte", &matted(128, Some("[0 0 0 1]")))
             .standard_psd("§11.6.5.3 (О3: /Matte при c′ < m)", &matted(0, None)),
     );
-    // О4: CMYK OPM 1 (t, 0, 0, 0) над полупрозрачной подложкой; двойник — DeviceN
-    // `[/Cyan /SpotX]` (t, 0). `SpotX` на обеих страницах — заливка тоном 0 вне точки.
+    // O4: CMYK OPM 1 (t, 0, 0, 0) over a semi-transparent backing; the twin is DeviceN `[/Cyan
+    // /SpotX]` (t, 0). `SpotX` on both pages is a fill with tone 0 outside the point.
     let spaces = "/CSY [/Separation /SpotX /DeviceCMYK << /FunctionType 2 /Domain [0 1] \
                   /C0 [0 0 0 0] /C1 [0 0.5 1 0] /N 1 >>] \
                   /CSZ [/DeviceN [/Cyan /SpotX] /DeviceCMYK {0} 0 R]";
@@ -4015,12 +4015,12 @@ fn sixteen() -> Vec<Case> {
         };
         cases.push(
             case(format!("16-О4-{t}-{ca}-{bca}"), &page(false))
-                .standard_psd("§11.7.4.2–3 (О4: нерисуемые каналы)", &page(true)),
+                .standard_psd("§11.7.4.2–3 (O4: undrawn channels)", &page(true)),
         );
     }
-    // Порог OPM 1 (Р6): подложка C 100 %, объект OPM 1 C = t под компоновщиком. При
-    // t ≤ 0,5/255 gs компоненту не рисует — по стандарту (§8.6.7, §11.7.4.3) рисуется, на
-    // обеих разрядностях, без режима gs; двойник — OPM 0. Выше порога — «совпал».
+    // The OPM 1 threshold (R6): a backing C 100 %, an OPM 1 object C = t under the compositor. At t
+    // ≤ 0.5/255 gs does not draw the component; by the standard (§8.6.7, §11.7.4.3) it is drawn, at
+    // both bit depths, without the gs mode; the twin is OPM 0. Above the threshold, 'matched'.
     for t in ["0.001", "0.0019", "0.00196", "0.002", "0.003"] {
         let page = |opm: u8| Scene {
             items: vec![
@@ -4035,10 +4035,10 @@ fn sixteen() -> Vec<Case> {
         cases.push(if ["0.002", "0.003"].contains(&t) {
             c
         } else {
-            c.standard_as("§8.6.7, §11.7.4.3 (порог OPM 1)", &page(0))
+            c.standard_as("§8.6.7, §11.7.4.3 (the OPM 1 threshold)", &page(0))
         });
     }
-    // M1: 16-битные изображения под компоновщиком (`ca` 0,5).
+    // M1: 16-bit images under the compositor (`ca` 0.5).
     for (name, space) in [
         ("gray", ImgSpace::Gray),
         ("rgb", ImgSpace::Rgb),
@@ -4063,9 +4063,9 @@ fn sixteen() -> Vec<Case> {
             ]),
         ));
     }
-    // M2: `/SMask` с 16-битными отсчётами; изображения в группе маски Luminosity — серое 8 и
-    // 16 бит (M2), RGB и CMYK 8 и 16 бит (M2г), Indexed, Lab, Separation, DeviceN (решение
-    // 2 по `stop.md`: правило — перевод цвета, как у заливки; сверка с gs).
+    // M2: `/SMask` with 16-bit samples; images in a Luminosity mask group: gray 8 and 16 bits (M2),
+    // RGB and CMYK 8 and 16 bits (M2g), Indexed, Lab, Separation, DeviceN (decision 2 by `stop.md`:
+    // the rule is a colour conversion, as for a fill; the comparison with gs).
     cases.push(case(
         "16-М2-smask16",
         &on(vec![
@@ -4116,13 +4116,13 @@ fn sixteen() -> Vec<Case> {
                 fill(K),
             ]),
         );
-        // RGB, CMYK и DeviceN 16 бит в маске на 8 битах расходятся с gs (пробел 8-битного
-        // движка, строка очереди) — только `psdcmyk16`. Lab в маске расходится на обеих
-        // разрядностях — случаев нет (`measurements.md`, шаг 6).
+        // RGB, CMYK and DeviceN 16 bits in a mask at 8 bits differ from gs (a gap of the 8-bit
+        // engine, a queue line): only `psdcmyk16`. Lab in a mask differs at both bit depths: no
+        // cases (`measurements.md`, step 6).
         c.sixteen_only = matches!(name, "rgb8" | "rgb16" | "cmyk8" | "cmyk16" | "devicen16");
         cases.push(c);
     }
-    // M3: дробная форма (`AIS`) в выбивающих группах.
+    // M3: a fractional shape (`AIS`) in knockout groups.
     for (name, text) in [
         ("стр-K-0.5", "page[K]; f(C); g[g[f(M); I AIS ca 0.5]; I K]"),
         ("стр-K-0.3", "page[K]; f(C); g[g[f(M); I AIS ca 0.3]; ¬I K]"),
@@ -4139,9 +4139,9 @@ fn sixteen() -> Vec<Case> {
     ] {
         cases.push(case(format!("16-М3-{name}"), &scene::parse(text)));
     }
-    // Состояние «после маски» (Н3, правило `after_mask`): маска, затем объекты в выбивающей
-    // группе — без `/SMask /None`, с ним, и маска под `q … Q` с `/SMask /None` после `Q`
-    // и без него (gs снимает состояние только `/SMask /None`).
+    // The state 'after the mask' (N3, the rule `after_mask`): a mask, then objects in a knockout
+    // group: without `/SMask /None`, with it, and a mask under `q … Q` with `/SMask /None` after
+    // `Q` and without it (gs clears the state only by `/SMask /None`).
     let mask = || {
         Item::Mask(
             vec![fill_with(Col::Gray(215), |p| p.ca = Some("0.9".into()))],
@@ -4210,8 +4210,8 @@ fn sixteen() -> Vec<Case> {
     cases
 }
 
-/// A3, отношение: неиспользуемый `/ca 0.99` на странице без группы с CMYK-заливками без
-/// оверпринта — те же пластины, что без него (компоновщик в краске = прямой путь).
+/// A3, a relation: an unused `/ca 0.99` on a page without a group with CMYK fills without
+/// overprint: the same plates as without it (a compositor in colourant = the direct path).
 #[test]
 fn unused_alpha_is_invisible() {
     for dpi in [72, 300] {
@@ -4236,7 +4236,7 @@ fn unused_alpha_is_invisible() {
     }
 }
 
-/// A7: два рендера и рендер в четырёх потоках — одни хеши и одна работа.
+/// A7: two renders and a render in four threads give the same hashes and the same work.
 #[test]
 fn deterministic() {
     let cases: Vec<Case> = section15().into_iter().take(40).collect();
@@ -4261,9 +4261,9 @@ fn deterministic() {
     assert_eq!(first, second);
 }
 
-/// A10 (бриф S1-30, Р12): 16-битный рендер 20 случаев A5 (семейства шага 6 с масками,
-/// выбиванием, оверпринтом, `/Matte`) — три повтора подряд и параллельный прогон в 8
-/// потоках дают одни хеши пластин и один `Spent` (со счётом О1–О11).
+/// A10 (brief S1-30, R12): a 16-bit render of 20 cases of A5 (the families of step 6 with masks,
+/// knockout, overprint, `/Matte`): three repeats in a row and a parallel run in 8 threads give the
+/// same plate hashes and the same `Spent` (with the count of O1–O11).
 #[test]
 fn deterministic16() {
     let cases: Vec<Case> = sixteen().into_iter().step_by(3).take(20).collect();
@@ -4280,7 +4280,7 @@ fn deterministic16() {
     let first: Vec<_> = cases.iter().map(run).collect();
     for _ in 0..2 {
         let again: Vec<_> = cases.iter().map(run).collect();
-        assert_eq!(first, again, "повтор");
+        assert_eq!(first, again, "repeat");
     }
     let parallel: Vec<_> = std::thread::scope(|s| {
         let handles: Vec<_> = cases
@@ -4292,11 +4292,11 @@ fn deterministic16() {
             .flat_map(|h| h.join().unwrap())
             .collect()
     });
-    assert_eq!(first, parallel, "параллельный прогон");
+    assert_eq!(first, parallel, "parallel run");
     assert!(first.iter().all(Result::is_ok), "{first:?}");
 }
 
-/// Пластины выдаются 8-битными плоскостями буфера (вывод на месте, Р4).
+/// The plates are given as 8-bit planes of the buffer (output in place, R4).
 #[test]
 fn plates_are_eight_bit() {
     let doc = open(&scene::pdf(&scene::parse("f(C); f(M, ca 0.5)")));
@@ -4310,18 +4310,18 @@ fn plates_are_eight_bit() {
     );
 }
 
-/// Откат: правило, флаг, случай.
+/// A rollback: a rule, a flag, a case.
 type Row = (&'static str, fn(&mut ifpdf_render::Rollback), &'static str);
 
-/// Откаты рендера (бриф A3): правило выключено — хеш случая при 72 dpi не равен хешу
-/// файла (эталону gs или своему по стандарту), без gs.
+/// Render rollbacks (brief A3): with the rule switched off the case hash at 72 dpi is not equal to
+/// the file hash (the gs reference or the own by the standard), without gs.
 #[test]
 fn rollbacks() {
     let file = read_file();
     let cases = all();
     let rows: [Row; 6] = [
         (
-            "включение по ресурсам → по нарисованному",
+            "switching on by resources → by what is drawn",
             |r| r.by_drawn = true,
             "V2",
         ),
@@ -4336,17 +4336,17 @@ fn rollbacks() {
             "G2",
         ),
         (
-            "под маской — альфа группы → альфа объекта",
+            "under a mask: the group alpha → the object alpha",
             |r| r.mask_object_alpha = true,
             "§15-MK12",
         ),
         (
-            "ICCBased с op — плашка сохраняется → выбивается",
+            "ICCBased with op: the spot colourant is kept → knocked out",
             |r| r.process_no_overprint = true,
             "ОП-icc-плашка",
         ),
         (
-            "текст TK — выбивающая группа → без неё",
+            "TK text: a knockout group → without it",
             |r| r.no_text_group = true,
             "Т-tk-перекрытие",
         ),
@@ -4357,7 +4357,7 @@ fn rollbacks() {
         let key = format!("{name}\ttiffsep\t72");
         let (_, _, want) = file
             .get(&key)
-            .unwrap_or_else(|| panic!("{key}: нет строки; {HINT}"));
+            .unwrap_or_else(|| panic!("{key}: no row; {HINT}"));
         let mut options = common::gs_options(72);
         // S1-50 C9: the gs rule of the page group `/CS` (only with transparency in the
         // resources), else a page group turns the compositor on by itself and hides the
@@ -4367,14 +4367,16 @@ fn rollbacks() {
         let got = ours(&case.pdf, &options).map(|(r, _)| plates_hash(&r));
         match got {
             Ok(hash) if hash != *want => {}
-            other => bad.push(format!("{rule} ({name}): откат не ловится: {other:?}")),
+            other => bad.push(format!(
+                "{rule} ({name}): rollback is not caught: {other:?}"
+            )),
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Откат стенда по именам (бриф S1-39, Р6; `PDFE_STAND_ROLLBACK`): пустая строка и пустые
-/// имена — без отката; неизвестное имя — ошибка с ним; имя флага задачи ставит его.
+/// A stand rollback by names (brief S1-39, R6; `PDFE_STAND_ROLLBACK`): an empty string and empty
+/// names mean no rollback; an unknown name is an error with it; the name of a task flag sets it.
 #[test]
 fn stand_rollback_names() {
     for empty in ["", " ", ",", " , "] {
@@ -4387,7 +4389,7 @@ fn stand_rollback_names() {
     let error =
         ifpdf_render::Rollback::from_stand("pattern_b_stroke_alone,нет_такого").unwrap_err();
     assert!(error.contains("'нет_такого'"), "{error}");
-    // Р1: имя поля ставит его флаг.
+    // R1: a field name sets its flag.
     let rollback = ifpdf_render::Rollback::from_stand(" pattern_b_stroke_alone ,").unwrap();
     assert_eq!(
         rollback,
@@ -4397,7 +4399,7 @@ fn stand_rollback_names() {
         }
     );
     assert_eq!(rollback.stand_names(), ["pattern_b_stroke_alone"]);
-    // Р2: флаг режима gs.
+    // R2: the gs mode flag.
     let rollback = ifpdf_render::Rollback::from_stand("gs_pattern_keeps_op").unwrap();
     assert_eq!(
         rollback,
@@ -4407,7 +4409,7 @@ fn stand_rollback_names() {
         }
     );
     assert_eq!(rollback.stand_names(), ["gs_pattern_keeps_op"]);
-    // Р3.
+    // R3.
     let rollback = ifpdf_render::Rollback::from_stand("gs_pattern_uncut").unwrap();
     assert_eq!(
         rollback,
@@ -4417,7 +4419,7 @@ fn stand_rollback_names() {
         }
     );
     assert_eq!(rollback.stand_names(), ["gs_pattern_uncut"]);
-    // Р4.
+    // R4.
     let rollback = ifpdf_render::Rollback::from_stand("gs_single_paint").unwrap();
     assert_eq!(
         rollback,
@@ -4429,10 +4431,11 @@ fn stand_rollback_names() {
     assert_eq!(rollback.stand_names(), ["gs_single_paint"]);
 }
 
-/// Ворота стенда (бриф S1-39, Р6; ревью диффа посадки 1, Ж1) — [`ifpdf_render::gs_mode_gate`]
-/// в режиме стандарта: запись `pdf.by_standard` вида вне [`ifpdf_render::GS_MODE_RECORDS`]
-/// ворот не открывает; тонкая обводка по стандарту — вид `stroke`; каждая запись списка
-/// выдаётся рендером на своём случае (и список случаев покрывает весь список видов).
+/// The stand gate (brief S1-39, R6; diff review of landing 1, Zh1): [`ifpdf_render::gs_mode_gate`]
+/// in the standard mode: a `pdf.by_standard` record of a kind outside
+/// [`ifpdf_render::GS_MODE_RECORDS`] does not open the gate; a thin stroke by the standard is the
+/// kind `stroke`; each record of the list is given by the render on its own case (and the list of
+/// cases covers the whole list of kinds).
 #[test]
 fn gs_mode_gate_kinds() {
     let cases = all();
@@ -4446,8 +4449,8 @@ fn gs_mode_gate_kinds() {
     };
     let gate = |pdf: &[u8], dpi: u32| {
         let doc = open(pdf);
-        let page = doc.page(1).expect("страница 1").expect("страница");
-        let r = render(&doc, &page, &common::gs_options(dpi)).expect("рендер");
+        let page = doc.page(1).expect("page 1").expect("page");
+        let r = render(&doc, &page, &common::gs_options(dpi)).expect("render");
         let records = r
             .warnings
             .iter()
@@ -4455,16 +4458,16 @@ fn gs_mode_gate_kinds() {
             .count();
         (ifpdf_render::gs_mode_gate(&r), records)
     };
-    // Запись вида без правила режима gs (М4 при плашках) — ворот нет.
+    // A record of a kind without a gs-mode rule (M4 with spot colourants): no gate.
     let (open_gate, records) = gate(&named("Из-оп-режим-плашка-icc-Luminosity"), 72);
-    assert!(records > 0, "ждали запись pdf.by_standard");
+    assert!(records > 0, "expected a pdf.by_standard record");
     assert_eq!(open_gate, (0, vec![]));
-    // Тонкая обводка по стандарту (S1-24) без записей списка.
+    // A thin stroke by the standard (S1-24) without records of the list.
     let ((count, kinds), _) = gate(&thin_pattern_b(true), 72);
-    assert!(count > 0, "ждали счёт обводок");
+    assert!(count > 0, "expected a stroke count");
     assert_eq!(kinds, ["stroke"]);
-    // Каждая запись списка — на своём случае (виды S1-40 — на его случаях
-    // `IMAGES_OP_MASK` и `case1`).
+    // Each record of the list on its own case (the S1-40 kinds on its cases `IMAGES_OP_MASK` and
+    // `case1`).
     let own: &[(&str, &str)] = &[
         ("image_smask_op_space", "Из-р-31"),
         ("image_smask_op_mode", "С1-main-own-A-op-mul"),
@@ -4478,8 +4481,8 @@ fn gs_mode_gate_kinds() {
         .map(|r| r.code)
         .collect();
     let mut covered: Vec<&str> = own.iter().map(|(code, _)| *code).collect();
-    // Узоры-плитки (бриф S1-49, посадка 3): TT 1 вне режима постоянного шага при дробном
-    // шаге (`BBox` 5,3 × 10,3, шаг 10,3, 72 dpi; сцены — `tests/tiling.rs`).
+    // Tiling patterns (brief S1-49, landing 3): TT 1 outside the constant-step mode at a fractional
+    // step (`BBox` 5.3 × 10.3, step 10.3, 72 dpi; the scenes are in `tests/tiling.rs`).
     covered.push("tiling_tt1_spacing");
     let mut tiling = Pdf::new("0 0 200 100", "/Pattern cs /P scn 0 0 200 100 re f");
     tiling.resources = "/Pattern << /P 5 0 R >>".into();
@@ -4491,11 +4494,11 @@ fn gs_mode_gate_kinds() {
     let ((count, kinds), _) = gate(&tiling.bytes(), 72);
     assert!(
         count > 0 && kinds.contains(&"tiling_tt1_spacing"),
-        "узор-плитка: ждали вид tiling_tt1_spacing, вышло {count} {kinds:?}"
+        "tiling pattern: expected the kind tiling_tt1_spacing, got {count} {kinds:?}"
     );
-    // Узоры-плитки под компоновщиком (бриф S1-49, посадка 3): перекрытие плиток при `ca
-    // 0.5` у заливки, ресурсы узора пусты (`tiling_overlap_alpha`) и с `ca 0.5`
-    // (`tiling_inherit_alpha`); сцены — `tests/tiling.rs`, `ALPHA_RECORDS`.
+    // Tiling patterns under the compositor (brief S1-49, landing 3): the tile overlap at `ca 0.5`
+    // of the fill, the pattern resources empty (`tiling_overlap_alpha`) and with `ca 0.5`
+    // (`tiling_inherit_alpha`); the scenes are in `tests/tiling.rs`, `ALPHA_RECORDS`.
     for (code, res) in [
         ("tiling_overlap_alpha", ""),
         ("tiling_inherit_alpha", "/ExtGState << /U << /ca 0.5 >> >>"),
@@ -4513,12 +4516,12 @@ fn gs_mode_gate_kinds() {
         let ((count, kinds), _) = gate(&alpha.bytes(), 72);
         assert!(
             count > 0 && kinds.contains(&code),
-            "узор-плитка: ждали вид {code}, вышло {count} {kinds:?}"
+            "tiling pattern: expected the kind {code}, got {count} {kinds:?}"
         );
     }
-    // Цвет-узор в начале ячейки того же объекта (бриф S1-73 П1, Т6; сцена t6s —
-    // `tests/tiling.rs`): вид `pattern_nested` — по счёту `Spent::pattern_nested`, запись с
-    // числом в список не входит.
+    // A pattern colour at the start of a cell of the same object (brief S1-73 P1, T6; scene t6s in
+    // `tests/tiling.rs`): the kind `pattern_nested` is by the count `Spent::pattern_nested`, a
+    // record with a number is not in the list.
     let mut nested = Pdf::new("0 0 100 100", "1 0 0 0 k /F0 Do");
     nested.resources = "/XObject << /F0 5 0 R >>".into();
     let form = |res: &str, content: &[u8]| {
@@ -4541,9 +4544,9 @@ fn gs_mode_gate_kinds() {
         b"0 0 5 5 re f",
     ));
     let doc = open(&nested.bytes());
-    let page = doc.page(1).expect("страница 1").expect("страница");
-    let r = render(&doc, &page, &common::gs_options(72)).expect("рендер");
-    assert!(r.spent.pattern_nested > 0, "ждали счёт Т6");
+    let page = doc.page(1).expect("page 1").expect("page");
+    let r = render(&doc, &page, &common::gs_options(72)).expect("render");
+    assert!(r.spent.pattern_nested > 0, "expected the count T6");
     assert_eq!(
         ifpdf_render::gs_mode_gate(&r),
         (r.spent.pattern_nested, vec!["pattern_nested"])
@@ -4558,21 +4561,21 @@ fn gs_mode_gate_kinds() {
         ifpdf_render::gs_mode_gate(&r),
         (r.spent.tk_in_text, vec!["tk_in_text"])
     );
-    assert_eq!(listed, covered, "у каждого вида списка — свой случай");
+    assert_eq!(listed, covered, "each kind of the list has its own case");
     for (code, name) in own {
         let ((count, kinds), _) = gate(&named(name), 72);
         assert!(
             count > 0 && kinds.contains(code),
-            "{name}: ждали вид {code}, вышло {count} {kinds:?}"
+            "{name}: expected the kind {code}, got {count} {kinds:?}"
         );
     }
 }
 
-/// Мягкие маски, которых компоновщик не строит: форма маски без `/Group` (жалоба gs: маска
-/// игнорируется); и белая маска с `/CS` группы маски CIE — до S1-40 не строилась (`R10+`),
-/// с S1-40 (бриф Р4: профиль `/CS` маски не применяется, как gs) строится и равна двойнику.
-/// Каждая — внутри группы с `ca` и `/BM` и внутри группы другой маски; двойник — та же
-/// сцена без этой маски.
+/// Soft masks that the compositor does not build: a mask form without `/Group` (a gs complaint: the
+/// mask is ignored); and a white mask with `/CS` of a CIE mask group: before S1-40 it was not built
+/// (`R10+`), since S1-40 (brief R4: the profile of the mask `/CS` is not applied, as in gs) it is
+/// built and equals the twin. Each is inside a group with `ca` and `/BM` and inside a group of
+/// another mask; the twin is the same scene without this mask.
 fn skipped_masks() -> Vec<(String, bool, Scene, Scene)> {
     let white = || vec![fill(Col::Gray(255))];
     let broken = [
@@ -4641,9 +4644,9 @@ fn skipped_masks() -> Vec<(String, bool, Scene, Scene)> {
     out
 }
 
-/// Пропущенная маска не трогает внешнюю область: «черновик» сцены с ней равен рендеру
-/// двойника без неё (поправка координатора к WIP 8afbf420: выход из пропущенной области
-/// маски снимал запись внешней группы или маски).
+/// A skipped mask does not touch the outer area: the 'draft' of a scene with it equals the render
+/// of the twin without it (the coordinator's correction to WIP 8afbf420: leaving the skipped mask
+/// area dropped the record of the outer group or mask).
 #[test]
 fn skipped_mask_keeps_outer_region() {
     let mut bad = Vec::new();
@@ -4656,16 +4659,17 @@ fn skipped_mask_keeps_outer_region() {
                 ours(&scene::pdf(&without), &common::gs_options(dpi)).map(|(r, _)| plates_hash(&r));
             match (got, want) {
                 (Ok(got), Ok(want)) if got == want => {}
-                (got, want) => {
-                    bad.push(format!("{name} {dpi} dpi: с маской {got:?}, без {want:?}"))
-                }
+                (got, want) => bad.push(format!(
+                    "{name} {dpi} dpi: with the mask {got:?}, without {want:?}"
+                )),
             }
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// То же против gs: маску без `/Group` gs игнорирует с жалобой — «черновик» равен эталону.
+/// The same against gs: gs ignores a mask without `/Group` with a complaint: the 'draft' equals the
+/// reference.
 #[test]
 fn skipped_mask_matches_gs() {
     if !gs_ready("skipped_mask_matches_gs") {
@@ -4692,7 +4696,7 @@ fn skipped_mask_matches_gs() {
         match (own, reference) {
             (Ok(own), Ok((r, complaint))) => {
                 if !complaint {
-                    bad.push(format!("{name}: gs без жалобы"));
+                    bad.push(format!("{name}: gs without a complaint"));
                 }
                 if own != plates_hash(&r) {
                     bad.push(format!("{name}: свой {own}, gs {}", plates_hash(&r)));
@@ -4707,15 +4711,15 @@ fn skipped_mask_matches_gs() {
     let kept = if bad.is_empty() {
         String::new()
     } else {
-        format!(" (входы — {})", inputs.keep().display())
+        format!(" (inputs — {})", inputs.keep().display())
     };
     assert!(bad.is_empty(), "{kept}{}", bad.join("\n"));
 }
 
-/// Ревью диффа шага 4, п. 5: связь буфера группы не строится (профиль ICC группы без
-/// тегов) — группа остаётся в пространстве родителя, вид `R10+`; «черновик» — `Ok`, а не
-/// ошибка страницы (без правки — `Limit` `links`: каждая заливка в группе строила связь
-/// к битому профилю).
+/// Diff review of step 4, item 5: the link of the group buffer is not built (an ICC profile of the
+/// group without tags): the group stays in the parent's space, kind `R10+`; the 'draft' is `Ok`,
+/// not a page error (without the fix: `Limit` `links`: every fill in the group built a link to the
+/// broken profile).
 #[test]
 fn unlinked_group_space_is_unmodeled() {
     let mut icc = vec![0u8; 132];
@@ -4746,13 +4750,13 @@ fn unlinked_group_space_is_unmodeled() {
                 "{missing:?}"
             )
         }
-        other => panic!("ждали NotReady R10+, вышло {:?}", other.map(|_| "Ok")),
+        other => panic!("expected NotReady R10+, got {:?}", other.map(|_| "Ok")),
     }
     let mut draft = common::gs_options(72);
     draft.draft = true;
     let doc = open(&bytes);
     let page = doc.page(1).unwrap().unwrap();
-    let r = render(&doc, &page, &draft).expect("«черновик» — Ok");
+    let r = render(&doc, &page, &draft).expect("'draft' is Ok");
     assert!(
         r.skipped.iter().any(|m| m.task == "R10+ (S1-20)"),
         "{:?}",
@@ -4760,10 +4764,10 @@ fn unlinked_group_space_is_unmodeled() {
     );
 }
 
-/// Бриф S1-30, Р8 (было — ревью диффа шага 4 S1-20, п. 1: при 16 битах `NotReady`): при
-/// 16 битах мягкая маска рисуется компоновщиком и без «черновика»; «черновик» ничего не
-/// пропускает и даёт тот же рендер; маска действует — рендер не равен сцене без неё.
-/// Совпадение с gs — строки `psdcmyk16` в `transparency.tsv`.
+/// Brief S1-30, R8 (before: diff review of step 4 of S1-20, item 1: at 16 bits `NotReady`): at 16
+/// bits a soft mask is drawn by the compositor without a 'draft' too; the 'draft' skips nothing and
+/// gives the same render; the mask works: the render is not equal to the scene without it. The
+/// match with gs is the `psdcmyk16` rows in `transparency.tsv`.
 #[test]
 fn sixteen_bit_soft_mask() {
     let with = scene::pdf(&scene::parse("f(C); s[f(G[0])]; f(M, out)"));
@@ -4774,7 +4778,7 @@ fn sixteen_bit_soft_mask() {
         let run = |pdf: &[u8], o: &Options| {
             let doc = open(pdf);
             let page = doc.page(1).unwrap().unwrap();
-            render(&doc, &page, o).expect("16 бит — Ok")
+            render(&doc, &page, o).expect("16 bits is Ok")
         };
         let a = run(&with, &o);
         assert!(a.skipped.is_empty(), "{:?}", a.skipped);
@@ -4783,7 +4787,7 @@ fn sixteen_bit_soft_mask() {
         assert_ne!(
             hash,
             plates_hash(&to_gsref(&c.plates)),
-            "{dpi} dpi: маска действует"
+            "{dpi} dpi: the mask works"
         );
         o.draft = true;
         let b = run(&with, &o);
@@ -4791,15 +4795,15 @@ fn sixteen_bit_soft_mask() {
         assert_eq!(
             hash,
             plates_hash(&to_gsref(&b.plates)),
-            "{dpi} dpi: «черновик»"
+            "{dpi} dpi: 'draft'"
         );
     }
 }
 
-/// Таблицы `/TR` (бриф S1-30, решение 7 по ревью диффа `ifpdf-blend`): `ifpdf-color` на
-/// функциях PDF id, x², 1 − x и без ключа = модель `ifpdf-blend` на тех же функциях в
-/// замкнутом виде — 8 бит, 256 узлов (прежняя таблица, `research/27` §8.4), и 16 бит,
-/// 257 узлов (§19.9).
+/// `/TR` tables (brief S1-30, decision 7 by the diff review of `ifpdf-blend`): `ifpdf-color` on the
+/// PDF functions id, x², 1 − x and without a key = the `ifpdf-blend` model on the same functions in
+/// closed form: 8 bits, 256 nodes (the former table, `research/27` §8.4), and 16 bits, 257 nodes
+/// (§19.9).
 #[test]
 fn transfer_tables_match_model() {
     use ifpdf_blend::{D8, D16, Depth};
@@ -4842,10 +4846,10 @@ fn transfer_tables_match_model() {
         &ifpdf_content::Inks::default(),
         &ifpdf_color::Limits::default(),
     )
-    .expect("плоскости");
+    .expect("planes");
     let mut converter =
         ifpdf_color::Converter::new(&doc, &planes, &ifpdf_color::Options::default())
-            .expect("переводчик");
+            .expect("translator");
     assert_eq!(converter.transfer(None).unwrap(), Some(D8::identity()));
     assert_eq!(converter.transfer16(None).unwrap(), Some(D16::identity()));
     for (i, (body, f)) in functions.iter().enumerate() {
@@ -4853,22 +4857,22 @@ fn transfer_tables_match_model() {
             num: 4 + i as u32,
             r#gen: 0,
         };
-        let value = doc.value(id).unwrap().expect("функция");
+        let value = doc.value(id).unwrap().expect("function");
         assert_eq!(
             converter.transfer(Some(&value)).unwrap(),
             Some(D8::transfer_table(f)),
-            "8 бит, {body}"
+            "8 bits, {body}"
         );
         assert_eq!(
             converter.transfer16(Some(&value)).unwrap(),
             Some(D16::transfer_table(f)),
-            "16 бит, {body}"
+            "16 bits, {body}"
         );
     }
 }
 
-/// Ревью диффа шага 4, п. 6: «черновик» с жалобой gs компоновщика (группа мягкой маски
-/// без `/Group`) пишет её в `repairs` кодом `pdf.gs_repair`.
+/// Diff review of step 4, item 6: a 'draft' with a gs compositor complaint (a soft-mask group
+/// without `/Group`) writes it to `repairs` with the code `pdf.gs_repair`.
 #[test]
 fn draft_reports_compositor_repair() {
     for (name, gs, with, _) in skipped_masks() {
@@ -4879,7 +4883,7 @@ fn draft_reports_compositor_repair() {
         let page = doc.page(1).unwrap().unwrap();
         let mut o = common::gs_options(72);
         o.draft = true;
-        let r = render(&doc, &page, &o).expect("«черновик» — Ok");
+        let r = render(&doc, &page, &o).expect("'draft' is Ok");
         assert!(
             r.repairs.iter().any(|w| w.code == "pdf.gs_repair"
                 && w.text
@@ -4890,8 +4894,8 @@ fn draft_reports_compositor_repair() {
     }
 }
 
-/// Страница 10 × 10 pt: плашка `SpotA` (Separation, запасное DeviceCMYK, тип 2), признаки
-/// прозрачности в `ExtGState`, изолированная выбивающая форма `F` и маска `SM`.
+/// A 10 × 10 pt page: the spot colourant `SpotA` (Separation, alternate DeviceCMYK, type 2), the
+/// transparency features in `ExtGState`, an isolated knockout form `F` and a mask `SM`.
 fn spot_page(content: &str) -> Vec<u8> {
     let mut pdf = Pdf::new("0 0 10 10", content);
     pdf.resources = "/ExtGState << /H << /ca 0.5 >> /M << /ca 0.5 /BM /Multiply >> \
@@ -4917,12 +4921,13 @@ fn spot_page(content: &str) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Прозрачность и плашка → эквиваленты и композит (поручение координатора при rebase на
-/// S1-16): при включённом компоновщике пластины идут из его буфера (вывод на месте, Р4) и
-/// доходят до `Plane::equivalent` и композита. На macOS с gs: эквиваленты = числам
-/// `%%SeparationColor` `tiffsep`, пластины = эталону, композит — `tiff_composite` от
-/// пластин и их `Plane::equivalent`, как в операции `separate` (её файл = этой функции —
-/// A4 S1-16, `ifpdf-separate/tests/files.rs`), — = композиту gs побайтно.
+/// Transparency and a spot colourant → equivalents and composite (the coordinator's assignment at
+/// the rebase onto S1-16): with the compositor switched on the plates come from its buffer (output
+/// in place, R4) and reach `Plane::equivalent` and the composite. On macOS with gs: the equivalents
+/// = the numbers of `%%SeparationColor` of `tiffsep`, the plates = the reference, the composite is
+/// `tiff_composite` of the plates and their `Plane::equivalent`, as in the operation `separate`
+/// (its file = this function: A4 S1-16, `ifpdf-separate/tests/files.rs`) = the gs composite byte
+/// for byte.
 #[test]
 fn spots_reach_equivalents_and_composite() {
     if !gs_ready("spots_reach_equivalents_and_composite") {
@@ -4954,7 +4959,7 @@ fn spots_reach_equivalents_and_composite() {
         let page = doc.page(1).unwrap().unwrap();
         let enabled = ifpdf_render::compositor_enabled(&doc, &page, true, &Default::default());
         if !matches!(enabled, Ok(true)) {
-            bad.push(format!("{name}: компоновщик не включён: {enabled:?}"));
+            bad.push(format!("{name}: the compositor is not on: {enabled:?}"));
             continue;
         }
         let rendered = match render(&doc, &page, &common::gs_options(72)) {
@@ -4989,12 +4994,12 @@ fn spots_reach_equivalents_and_composite() {
         let theirs: Vec<Option<[u16; 4]>> = composite.colors.iter().map(|c| Some(*c)).collect();
         if ours.is_empty() || ours != theirs {
             bad.push(format!(
-                "{name}: эквиваленты {ours:?}, %%SeparationColor {theirs:?}"
+                "{name}: equivalents {ours:?}, %%SeparationColor {theirs:?}"
             ));
             continue;
         }
         if plates_hash(&to_gsref(&rendered.plates)) != plates_hash(&reference) {
-            bad.push(format!("{name}: пластины ≠ gs"));
+            bad.push(format!("{name}: plates ≠ gs"));
             continue;
         }
         let mut inks = Vec::new();
@@ -5004,7 +5009,10 @@ fn spots_reach_equivalents_and_composite() {
                     ifpdf_plates::Ink::U8(values),
                     ifpdf_plates::Equivalent(equivalent),
                 )),
-                _ => bad.push(format!("{name}: пластина {:?} без эквивалента", plane.name)),
+                _ => bad.push(format!(
+                    "{name}: plate {:?} without an equivalent",
+                    plane.name
+                )),
             }
         }
         let (w, h) = (rendered.plates.width, rendered.plates.height);
@@ -5016,34 +5024,35 @@ fn spots_reach_equivalents_and_composite() {
             ifpdf_plates::TiffCompression::Lzw,
             1 << 32,
         )
-        .expect("композит");
-        let (w, h, cmyk) = gsref::read::tiff_composite(&tiff, 1 << 32).expect("TIFF композита");
+        .expect("composite");
+        let (w, h, cmyk) =
+            gsref::read::tiff_composite(&tiff, 1 << 32).expect("TIFF of the composite");
         if (w, h) != (composite.width, composite.height) || cmyk != composite.cmyk {
             let diff = cmyk
                 .iter()
                 .zip(&composite.cmyk)
                 .filter(|(a, b)| a != b)
                 .count();
-            bad.push(format!("{name}: композит ≠ gs, байтов {diff}"));
+            bad.push(format!("{name}: composite ≠ gs, bytes {diff}"));
         }
     }
     let kept = if bad.is_empty() {
         String::new()
     } else {
-        format!(" (входы — {})", inputs.keep().display())
+        format!(" (inputs — {})", inputs.keep().display())
     };
     assert!(bad.is_empty(), "{kept}{}", bad.join("\n"));
 }
 
-// ---------- изображения в компоновщике (шаг 5а) ----------
+// ---------- images in the compositor (step 5a) ----------
 
-/// Отсчёты: `n` байт узором зерна `seed`.
+/// Samples: `n` bytes in a pattern of the seed `seed`.
 fn pattern(n: usize, seed: u32) -> Vec<u8> {
     let mut rng = Lcg2(u64::from(seed) * 7919 + 17);
     (0..n).map(|_| rng.byte()).collect()
 }
 
-/// Изображение `w` × `h`, 8 бит, отсчёты узором.
+/// An image `w` × `h`, 8 bits, samples as a pattern.
 fn img(space: ImgSpace, w: u32, h: u32, seed: u32) -> Img {
     Img {
         space: Some(space),
@@ -5055,7 +5064,7 @@ fn img(space: ImgSpace, w: u32, h: u32, seed: u32) -> Img {
     }
 }
 
-/// Рампа маски `w` × `h`, 8 бит: по строкам от 0 до 255.
+/// A mask ramp `w` × `h`, 8 bits: by rows from 0 to 255.
 fn ramp(w: u32, h: u32) -> Smask {
     let n = (w * h) as usize;
     Smask {
@@ -5085,10 +5094,10 @@ fn on(items: Vec<Item>) -> Scene {
     }
 }
 
-/// Из — изображения в компоновщике по правилам `research/27` (§7.2, §7.3, §8.6, §9.4) и
-/// брифа (Р7, Р8): альфа и режим на каждый пиксель, маска состояния — изолированная
-/// группа, своя `/SMask` и `/Matte`, `/Mask` потоком и ключом, трафарет, оверпринт,
-/// изображение в группе маски (подгонка мягкой маски), отказы `R10+`.
+/// Iz: images in the compositor by the rules of `research/27` (§7.2, §7.3, §8.6, §9.4) and of the
+/// brief (R7, R8): alpha and mode per pixel, a state mask is an isolated group, an own `/SMask` and
+/// `/Matte`, `/Mask` by stream and by key, a stencil, overprint, an image in a mask group (fitting
+/// of the soft mask), `R10+` failures.
 fn images() -> Vec<Case> {
     let mut cases = Vec::new();
     let half = |p: &mut Fill| p.ca = Some("0.5".into());
@@ -5220,8 +5229,8 @@ fn images() -> Vec<Case> {
             image_with(cmyk.clone(), |p| p.mode = Some("Multiply".into())),
         ]),
     );
-    // Изолированная группа под маской состояния (§7.2): фон во всех каналах, `ca` и
-    // Multiply — без изоляции расходится с gs.
+    // An isolated group under a state mask (§7.2): the background in all channels, `ca` and
+    // Multiply: without isolation it differs from gs.
     add(
         "маска-состояния-ca-multiply",
         on(vec![
@@ -5316,8 +5325,8 @@ fn images() -> Vec<Case> {
         "matte-cmyk",
         on(vec![image(with_smask(k128.clone(), matte("[0 0 0 0]")))]),
     );
-    // Ревью диффа шага 5а, пп. 5–6, 8: `/Matte` в содержимом маски — `R10+`; 16-битное
-    // серое в группе маски; `/ImageMask false` в словаре `/SMask`.
+    // Diff review of step 5a, items 5–6, 8: `/Matte` in the mask content is `R10+`; 16-bit gray in
+    // a mask group; `/ImageMask false` in the `/SMask` dictionary.
     add(
         "smask-imagemask-false",
         on(vec![
@@ -5580,9 +5589,9 @@ fn images() -> Vec<Case> {
             ])
         },
     );
-    // Отказы `R10+`: своя маска под маской состояния (Р8), трафарет с покрытием фильтра.
-    // Своя `/SMask` отменяет `/Mask` и маску состояния (ISO 32000-1, табл. 89): двойник
-    // — то же без `/Mask`; изображение до маски состояния.
+    // `R10+` failures: an own mask under a state mask (R8), a stencil with filter coverage. An own
+    // `/SMask` cancels `/Mask` and the state mask (ISO 32000-1, table 89): the twin is the same
+    // without `/Mask`; an image before the state mask.
     let own = with_smask(cmyk.clone(), ramp(4, 4));
     let with_mask = Img {
         mask: Some((4, 4, vec![0x90, 0x60, 0xf0, 0x00])),
@@ -5619,7 +5628,7 @@ fn images() -> Vec<Case> {
             ]),
         )
         .standard_as(
-            "ISO 32000-1, табл. 89, SMask: маска состояния у следующих объектов",
+            "ISO 32000-1, Table 89, SMask: the state mask of the following objects",
             &on(vec![
                 fill(C),
                 image(own.clone()),
@@ -5648,7 +5657,7 @@ fn images() -> Vec<Case> {
         )
         .expect(Expect::NotReady("R10+ (S1-20)")),
     );
-    // `/Mask` (потоком или ключом) отменяет маску состояния (ISO 32000-1 §11.6.4.3).
+    // `/Mask` (by stream or by key) cancels the state mask (ISO 32000-1 §11.6.4.3).
     let stream_mask = Img {
         mask: Some((4, 4, vec![0x90, 0x60, 0xf0, 0x00])),
         ..cmyk.clone()
@@ -5673,8 +5682,8 @@ fn images() -> Vec<Case> {
             ),
         );
     }
-    // М1 для `/Mask` и ландшафта (ревью диффа шага 5а, п. 2): `/Mask` в группе под маской
-    // с дробной `cm` и поворотом; своя `/SMask` с поворотом.
+    // M1 for `/Mask` and landscape (diff review of step 5a, item 2): `/Mask` in a group under a
+    // mask with a fractional `cm` and a rotation; an own `/SMask` with a rotation.
     let in_masked_group = |inner: Item| {
         on(vec![
             fill(C),
@@ -5704,9 +5713,9 @@ fn images() -> Vec<Case> {
             }),
         ]),
     ));
-    // `op` и режим не Normal вне пространств оверпринта §9.1 — заливки и изображение
-    // (М4). Фон во всех четырёх каналах и `ca` 0,778 — откат «без М4» расходится с gs
-    // (`measurements.md`, шаг 5а).
+    // `op` and a mode other than Normal outside the overprint spaces of §9.1: fills and an image
+    // (M4). The background in all four channels and `ca` 0.778: the rollback 'without M4' differs
+    // from gs (`measurements.md`, step 5a).
     let back = Col::Cmyk([129, 71, 120, 56]);
     for (name, col, space) in [
         ("icc", Col::Icc([200, 40, 90]), Some(ImgSpace::Icc)),
@@ -5738,9 +5747,9 @@ fn images() -> Vec<Case> {
                 format!("Из-оп-режим-плашка-{name}-{mode}"),
                 &on(vec![fill(Col::SepA(180)), fill_with(X, half), top()]),
             );
-            // При плашках вне пространств оверпринта — по стандарту (§11.7.4.3, табл.
-            // 149): временная неизолированная группа; двойник — явная группа формы с тем
-            // же `/BM` и `ca`, внутри — объект с `op`.
+            // With spot colourants outside the overprint spaces: by the standard (§11.7.4.3, table
+            // 149): a temporary non-isolated group; the twin is an explicit form group with the
+            // same `/BM` and `ca`, with the object with `op` inside.
             let explicit = |inner: Item| {
                 Item::Group(
                     vec![inner],
@@ -5751,15 +5760,15 @@ fn images() -> Vec<Case> {
                     },
                 )
             };
-            // Luminosity заливки над этим фоном у gs и по стандарту совпадает; на 16 битах —
-            // и у Lab (`BY_STANDARD_SAME16`).
+            // A Luminosity fill over this background is the same in gs and by the standard; at 16
+            // bits also for Lab (`BY_STANDARD_SAME16`).
             let luminosity16 = mode == "Luminosity";
             cases.push(
                 if name == "cmyk" || (mode == "Luminosity" && name != "lab") {
                     spots
                 } else {
                     let spots = spots.standard_as(
-                        "ISO 32000-1 §11.7.4.3, табл. 149: временная группа при плашках",
+                        "ISO 32000-1 §11.7.4.3, Table 149: a temporary group with spot colourants",
                         &on(vec![
                             fill(Col::SepA(180)),
                             fill_with(X, half),
@@ -5782,7 +5791,7 @@ fn images() -> Vec<Case> {
                     ]),
                 )
                 .standard_as(
-                    "ISO 32000-1 §11.7.4.3, табл. 149: временная группа при плашках",
+                    "ISO 32000-1 §11.7.4.3, Table 149: a temporary group with spot colourants",
                     &on(vec![
                         fill(Col::SepA(180)),
                         explicit(image_with(img(space, 5, 6, 38), |p| p.op = true)),
@@ -5827,11 +5836,11 @@ fn images() -> Vec<Case> {
     cases
 }
 
-/// Из-р — изображения случайно (зерно 4006): пространство, размер, своя маска и
-/// `/Matte`, `ca`, режим, оверпринт, группа, маска состояния.
-/// А4 брифа S1-40: случаи семейства изображений с `op` под маской, где стандарт
-/// расходится с gs, — вид записи режима gs (Р1а, Р3); у прочих с `op` под маской стандарт
-/// = gs (замер с gs 10.08.0, `measurements.md`).
+/// Iz-r: images at random (seed 4006): space, size, own mask and `/Matte`, `ca`, mode, overprint,
+/// group, state mask.
+/// A4 of the S1-40 brief: the cases of the image family with `op` under a mask where the standard
+/// diverges from gs are a kind of gs-mode record (R1a, R3); for the others with `op` under a mask
+/// the standard = gs (measured with gs 10.08.0, `measurements.md`).
 const IMAGES_OP_MASK: &[(&str, &str)] = &[
     ("Из-р-09", "image_state_mask_op"),
     ("Из-р-14", "image_state_mask_op"),
@@ -5840,7 +5849,8 @@ const IMAGES_OP_MASK: &[(&str, &str)] = &[
 
 fn family_images() -> Vec<Case> {
     let mut rng = Lcg2(4006);
-    // Бриф S1-40, А4: `op` у изображения под маской — своим зерном (поток `rng` прежний).
+    // Brief S1-40, A4: `op` of an image under a mask by its own seed (the `rng` stream is as
+    // before).
     let mut op_rng = Lcg2(4040);
     let spaces = [
         ImgSpace::Gray,
@@ -5888,8 +5898,8 @@ fn family_images() -> Vec<Case> {
         }
         let ca = (rng.below(2) == 0).then(|| rng.ca());
         let mode = (rng.below(2) == 0).then(|| rng.pick(&MODES).to_string());
-        // `op` без маски — из прежнего потока `rng`; под своей `/SMask` или маской состояния
-        // — своим зерном `op_rng` (бриф S1-40, А4: отказ `R10+` снят).
+        // `op` without a mask comes from the former `rng` stream; under an own `/SMask` or a state
+        // mask by its own seed `op_rng` (brief S1-40, A4: the `R10+` failure is removed).
         let op = !smask && !state && rng.below(4) == 0;
         let back = rng.color(!op || space != ImgSpace::SepA);
         let op = op || ((smask || state) && op_rng.below(2) == 0);
@@ -5925,7 +5935,7 @@ fn family_images() -> Vec<Case> {
             items.push(picture);
         }
         let mut c = case(format!("Из-р-{i:02}"), &on(items));
-        // А4: режим gs = gs и у изображения с `op` под маской.
+        // A4: the gs mode = gs for an image with `op` under a mask too.
         if op && (smask || state) {
             c = c.gs_mode_as_gs();
         }
@@ -5937,12 +5947,12 @@ fn family_images() -> Vec<Case> {
     cases
 }
 
-// ---------- Бриф S1-40: изображение и трафарет с `op` под маской (А1–А3) ----------
+// ---------- Brief S1-40: an image and a stencil with `op` under a mask (A1–A3) ----------
 
-/// Строка синтетики S1-40: пространство изображения, маска (`own` — своя `/SMask`,
-/// `state` — мягкая маска состояния, `""` — нет), запись `ExtGState`, вид (`img` —
-/// изображение, `stencil` — трафарет, `fill` — заливки, `form` — изображение в форме без
-/// `/Group`, `formgrp` — с `/Group`).
+/// A row of the S1-40 synthetics: the image space, the mask (`own` is an own `/SMask`, `state` is a
+/// soft state mask, `""` is none), the `ExtGState` entry, the kind (`img` is an image, `stencil` is
+/// a stencil, `fill` is fills, `form` is an image in a form without `/Group`, `formgrp` is with
+/// `/Group`).
 struct S140Row {
     space: String,
     mask: &'static str,
@@ -5953,7 +5963,7 @@ struct S140Row {
 const S140_GS: &str = "/OP true /op true /OPM 1";
 const S140_NOOP: &str = "/OP false /op false";
 
-/// Разбор имени строки, как `ROWS` у `docs/tasks/S1-40/method/case1_syn.py`.
+/// Parsing of the row name, as `ROWS` of `docs/tasks/S1-40/method/case1_syn.py`.
 fn s140_row(name: &str) -> S140Row {
     let row = |space: &str, mask, gs: &str, what| S140Row {
         space: space.into(),
@@ -5983,14 +5993,14 @@ fn s140_row(name: &str) -> S140Row {
         "sm-formgrp-A-op" => return row("A", "state", S140_GS, "formgrp"),
         _ => {}
     }
-    // own|sm|nomask - пространство - op|noop [- режим]
+    // own|sm|nomask - space - op|noop [- mode]
     let mut parts = base.split('-');
     let mask = match parts.next() {
         Some("own") => "own",
         Some("sm") => "state",
         _ => "",
     };
-    let space = parts.next().expect("пространство");
+    let space = parts.next().expect("space");
     let op = if parts.next() == Some("op") {
         S140_GS
     } else {
@@ -6009,7 +6019,7 @@ fn s140_row(name: &str) -> S140Row {
 const S140_TINT: [u8; 7] = [0, 128, 255, 0, 128, 255, 255];
 const S140_MASK: [u8; 7] = [255, 255, 255, 128, 128, 128, 0];
 
-/// Профиль ICC Gray γ 1,0 (как `gray_icc()` замера; не профиль рецепта).
+/// An ICC Gray profile γ 1.0 (as `gray_icc()` of the measurement; not the recipe profile).
 fn s140_gray_icc() -> Vec<u8> {
     let be = |v: u32| v.to_be_bytes();
     let fixed = |v: f64| ((v * 65536.0).round() as i32).to_be_bytes();
@@ -6078,7 +6088,8 @@ fn s140_gray_icc() -> Vec<u8> {
     head
 }
 
-/// Объекты страницы S1-40 (номер → тело) и запись PDF (как `mk.py`: свободные номера — `f`).
+/// The objects of an S1-40 page (number → body) and the PDF writing (as `mk.py`: free numbers are
+/// `f`).
 fn s140_write(
     objects: &BTreeMap<u32, Vec<u8>>,
     size: (u32, u32),
@@ -6124,8 +6135,8 @@ fn s140_write(
     out
 }
 
-/// Пространство изображения строки (`space_objects` замера): ссылка или имя и 7 отсчётов;
-/// нужные объекты — в `extra`.
+/// The image space of a row (`space_objects` of the measurement): a reference or a name and 7
+/// samples; the needed objects go to `extra`.
 fn s140_space(sp: &str, extra: &mut BTreeMap<u32, Vec<u8>>) -> (String, Vec<u8>) {
     let t1 = S140_TINT.to_vec();
     let cmyk: Vec<u8> = S140_TINT.iter().flat_map(|&t| [0, 0, 0, t]).collect();
@@ -6147,7 +6158,7 @@ fn s140_space(sp: &str, extra: &mut BTreeMap<u32, Vec<u8>>) -> (String, Vec<u8>)
         })
     };
     let put_icc = |extra: &mut BTreeMap<u32, Vec<u8>>, sp: &str| -> (u32, u8) {
-        let (num, data, n) = icc(sp).expect("профиль");
+        let (num, data, n) = icc(sp).expect("profile");
         let alt = match n {
             1 => "/DeviceGray",
             3 => "/DeviceRGB",
@@ -6224,15 +6235,15 @@ fn s140_space(sp: &str, extra: &mut BTreeMap<u32, Vec<u8>>) -> (String, Vec<u8>)
                 .flat_map(|&t| [255 - t, 128, 128])
                 .collect(),
         ),
-        _ => panic!("пространство {sp}"),
+        _ => panic!("space {sp}"),
     }
 }
 
-/// Страница синтетики S1-40 (`build` замера) со строками `names`; `kind` — набор (`main`,
-/// `nospot`, `spaces`, `trans`: фон); `matte` — `/Matte` своей маски (`[…]` как есть).
-/// Отличие от замера: выбивающая форма строки `-ko` берёт ресурсы без форм (у замера — с
-/// собой самой: gs на странице из одной этой строки жалуется на круговую ссылку и
-/// изображение не рисует).
+/// An S1-40 synthetics page (`build` of the measurement) with the rows `names`; `kind` is the set
+/// (`main`, `nospot`, `spaces`, `trans`: the background); `matte` is the `/Matte` of the own mask
+/// (`[…]` as is). The difference from the measurement: the knockout form of the row `-ko` takes
+/// resources without forms (in the measurement, with itself: gs on a page of this one row alone
+/// complains about a circular reference and does not draw the image).
 fn s140_pdf(kind: &str, names: &[&str], matte: Option<&str>) -> Vec<u8> {
     const H: u32 = 24;
     let n = names.len() as u32;
@@ -6453,12 +6464,12 @@ fn s140_pdf(kind: &str, names: &[&str], matte: Option<&str>) -> Vec<u8> {
     s140_write(&extra, (200, height), &content, "9 0 R")
 }
 
-/// Строки случая 1 по наборам `case1_syn.py`: (набор, имена строк).
+/// The rows of case 1 by the sets of `case1_syn.py`: (set, row names).
 type Case1Rows = &'static [(&'static str, &'static [&'static str])];
 
-/// Строки случая 1 (бриф S1-40, А1–А3) по классам итога. Строки Lab (`own-L-*`,
-/// `nomask-L-op`) не входят: Lab-изображение и без маски расходится с gs (строка очереди
-/// S1-40, `measurements.md`).
+/// The rows of case 1 (brief S1-40, A1–A3) by the result classes. The Lab rows (`own-L-*`,
+/// `nomask-L-op`) are not included: a Lab image differs from gs even without a mask (a queue line
+/// of S1-40, `measurements.md`).
 const CASE1_MATCH: Case1Rows = &[
     (
         "main",
@@ -6549,7 +6560,7 @@ const CASE1_MATCH: Case1Rows = &[
     ),
 ];
 
-/// Р1а: своя `/SMask` + `op` вне пространства оверпринта gs.
+/// R1a: an own `/SMask` + `op` outside the gs overprint space.
 const CASE1_SPACE: Case1Rows = &[
     (
         "spaces",
@@ -6574,7 +6585,7 @@ const CASE1_SPACE: Case1Rows = &[
     ("trans", &["tr-own-R-op"]),
 ];
 
-/// Р2: своя `/SMask` + `op` + режим не Normal в пространстве оверпринта gs.
+/// R2: an own `/SMask` + `op` + a mode other than Normal in the gs overprint space.
 const CASE1_MODE: Case1Rows = &[
     (
         "main",
@@ -6599,7 +6610,7 @@ const CASE1_MODE: Case1Rows = &[
     ),
 ];
 
-/// Р3: изображение или трафарет с `op` под маской состояния.
+/// R3: an image or a stencil with `op` under a state mask.
 const CASE1_STATE: Case1Rows = &[
     (
         "main",
@@ -6617,10 +6628,10 @@ const CASE1_STATE: Case1Rows = &[
     ("trans", &["tr-sm-A-op"]),
 ];
 
-/// О12: группа изображения с `op` и своей `/SMask` над прозрачным фоном. Строки `trp-`
-/// (здесь и в [`CASE1_MATCH`]) — фон и изображение прямо на странице без плашек и без группы
-/// страницы: единственное место, где прежний путь (до S1-40) шёл через U′ на 16 битах
-/// (ревью диффа посадки 1, М5).
+/// O12: an image group with `op` and an own `/SMask` over a transparent background. The rows `trp-`
+/// (here and in [`CASE1_MATCH`]) are a background and an image directly on a page without spot
+/// colourants and without a page group: the only place where the former path (before S1-40) went
+/// through U′ at 16 bits (diff review of landing 1, M5).
 const CASE1_O12: Case1Rows = &[(
     "trans",
     &[
@@ -6635,18 +6646,19 @@ const CASE1_O12: Case1Rows = &[(
 const O12_WHY: &str = "О12: группа изображения с op и своей /SMask над прозрачным фоном — gs \
                        не меняет цвет нерисуемых каналов (§11.3.6, §11.7.4.2)";
 
-/// PDF строки случая 1: одна строка на странице; `-matte` — `/Matte` своей маски (S1-20 §5а; у Separation `/Matte` — `R10+`, поэтому DeviceCMYK;
-/// нулевой — краска не меньше `/Matte`, без О3 на 16 битах).
+/// The PDF of a case 1 row: one row per page; `-matte` is the `/Matte` of the own mask (S1-20 §5a;
+/// for Separation `/Matte` is `R10+`, hence DeviceCMYK; a zero one: the colourant is not less than
+/// `/Matte`, no O3 at 16 bits).
 fn case1_pdf(set: &str, name: &str) -> Vec<u8> {
     let matte = name.ends_with("-matte").then_some("[0 0 0 0]");
     s140_pdf(set, &[name], matte)
 }
 
-/// А1–А3 брифа S1-40: строки синтетики шага 0 (`docs/tasks/S1-40/method/case1_syn.py`),
-/// `tiffsep` и `psdcmyk16` при 72 dpi; режим gs = gs у каждой. Классы:
-/// стандарт = gs ([`CASE1_MATCH`]); запись вида режима gs ([`CASE1_SPACE`], [`CASE1_MODE`],
-/// [`CASE1_STATE`]); О12 ([`CASE1_O12`]). `own-K-op-lum` = gs при записи Р2
-/// ([`BY_STANDARD_SAME`]): набора `main` — на 8 битах, `nospot` — на обеих разрядностях.
+/// A1–A3 of the S1-40 brief: the rows of the step 0 synthetics
+/// (`docs/tasks/S1-40/method/case1_syn.py`), `tiffsep` and `psdcmyk16` at 72 dpi; the gs mode = gs
+/// for each. Classes: standard = gs ([`CASE1_MATCH`]); a gs-mode kind record ([`CASE1_SPACE`],
+/// [`CASE1_MODE`], [`CASE1_STATE`]); O12 ([`CASE1_O12`]). `own-K-op-lum` = gs with the R2 record
+/// ([`BY_STANDARD_SAME`]): of the set `main` at 8 bits, of `nospot` at both bit depths.
 fn case1() -> Vec<Case> {
     let classes: [(Case1Rows, Expect); 5] = [
         (CASE1_MATCH, Expect::Match),
@@ -6675,9 +6687,9 @@ fn case1() -> Vec<Case> {
     cases
 }
 
-/// Свой рендер строки случая 1: пластины, коды записей [`ifpdf_render::GS_MODE_RECORDS`],
-/// счёт О12 и закрытий группы изображения по набору рисуемых
-/// (`Spent::image_drawn_close`, решение 4).
+/// The own render of a case 1 row: the plates, the codes of the records
+/// [`ifpdf_render::GS_MODE_RECORDS`], the count of O12 and of the image group closings by the set
+/// of the drawn ones (`Spent::image_drawn_close`, decision 4).
 fn case1_run(
     pdf: &[u8],
     bits: Bits,
@@ -6685,12 +6697,12 @@ fn case1_run(
     rollback: ifpdf_render::Rollback,
 ) -> (gsref::Rendered, Vec<&'static str>, u64, u64) {
     let doc = open(pdf);
-    let page = doc.page(1).expect("страница 1").expect("страница 1");
+    let page = doc.page(1).expect("page 1").expect("page 1");
     let mut options = common::gs_options(72);
     options.bits = bits;
     common::gs_rules(&mut options, gs_mode);
     options.rollback = rollback;
-    let r = render(&doc, &page, &options).expect("рендер");
+    let r = render(&doc, &page, &options).expect("render");
     let records = ifpdf_render::GS_MODE_RECORDS
         .iter()
         .filter(|g| {
@@ -6712,15 +6724,15 @@ fn case1_run(
     )
 }
 
-/// Счёт видов S1-50 своего рендера строки случая 1 и рендер со всеми видами со счётом > 0
-/// в наборе (бриф S1-50, посадки 1 и 2).
+/// The count of the S1-50 kinds of the own render of a case 1 row, and a render with all kinds with
+/// a count > 0 in the set (brief S1-50, landings 1 and 2).
 fn case1_kinds(pdf: &[u8], bits: Bits) -> ([u64; ifpdf_render::COLOR_KINDS], gsref::Rendered) {
     let doc = open(pdf);
-    let page = doc.page(1).expect("страница 1").expect("страница 1");
+    let page = doc.page(1).expect("page 1").expect("page 1");
     let mut options = common::gs_options(72);
     options.bits = bits;
     let counts = render(&doc, &page, &options)
-        .expect("рендер")
+        .expect("render")
         .spent
         .color_gs_differs;
     for kind in ColorKind::ALL {
@@ -6728,7 +6740,7 @@ fn case1_kinds(pdf: &[u8], bits: Bits) -> ([u64; ifpdf_render::COLOR_KINDS], gsr
             options.color_gs = options.color_gs.with(kind);
         }
     }
-    let r = render(&doc, &page, &options).expect("рендер с видами");
+    let r = render(&doc, &page, &options).expect("render with the kinds");
     let plates = match bits {
         Bits::Eight => to_gsref(&r.plates),
         Bits::Sixteen => to_gsref_psd(&r.plates),
@@ -6736,14 +6748,14 @@ fn case1_kinds(pdf: &[u8], bits: Bits) -> ([u64; ifpdf_render::COLOR_KINDS], gsr
     (counts, plates)
 }
 
-/// Отсчёт пластины `plate` в столбце `col` строки случая 1 (72 dpi: столбцы по 20 px с
-/// x 20, середина строки — y 26).
+/// The sample of the plate `plate` in the column `col` of a case 1 row (72 dpi: columns of 20 px
+/// from x 20, the middle of the row is y 26).
 fn case1_at(r: &gsref::Rendered, plate: &str, col: u32) -> u32 {
     let p = r
         .plates
         .iter()
         .find(|p| p.name == plate.as_bytes())
-        .unwrap_or_else(|| panic!("нет пластины {plate}"));
+        .unwrap_or_else(|| panic!("no plate {plate}"));
     let i = (26 * r.width + 30 + 20 * col) as usize;
     match &p.ink {
         gsref::Samples::U8(v) => u32::from(v[i]),
@@ -6751,9 +6763,10 @@ fn case1_at(r: &gsref::Rendered, plate: &str, col: u32) -> u32 {
     }
 }
 
-/// А1–А3, B6 брифа S1-40 без gs: записи и счёт О12 по классам строк [`case1`], значения
-/// стандарта из брифа (А1а, А2, А3: расчёт по §11.7.4.3 и замер gs шага 0,
-/// `docs/tasks/S1-40/method/case1_*_gs_*.txt`), откаты режима gs, повтор рендера.
+/// A1–A3, B6 of the S1-40 brief without gs: the records and the O12 count by the row classes of
+/// [`case1`], the standard values from the brief (A1a, A2, A3: a calculation by §11.7.4.3 and the
+/// gs measurement of step 0, `docs/tasks/S1-40/method/case1_*_gs_*.txt`), the gs mode rollbacks, a
+/// render repeat.
 #[test]
 fn case1_rules() {
     let none = ifpdf_render::Rollback::default;
@@ -6777,7 +6790,7 @@ fn case1_rules() {
                             "{set}/{name} {bits:?}: записи {records:?}, ждали {want:?}; О12 {n}"
                         ));
                     }
-                    // B6: повтор — те же пластины; режим gs без счёта.
+                    // B6: a repeat gives the same plates; the gs mode without a count.
                     let (again, ..) = case1_run(&pdf, bits, false, none());
                     let (gs, _, gs_n, _) = case1_run(&pdf, bits, true, none());
                     let (gs_again, ..) = case1_run(&pdf, bits, true, none());
@@ -6785,19 +6798,20 @@ fn case1_rules() {
                         || plates_hash(&gs) != plates_hash(&gs_again)
                         || gs_n != 0
                     {
-                        bad.push(format!("{set}/{name} {bits:?}: повтор или счёт режима gs"));
+                        bad.push(format!(
+                            "{set}/{name} {bits:?}: repeat or count of the gs mode"
+                        ));
                     }
-                    // Виды S1-50 (Ц1 — посадка 1, Ц2 и Ц3 — посадка 2): стандарт ≠ режиму gs
-                    // законно, только если счёт вида > 0 и стандарт со всеми видами со
-                    // счётом в наборе = режиму gs.
+                    // The S1-50 kinds (Ts1 is landing 1, Ts2 and Ts3 are landing 2): standard ≠ the
+                    // gs mode is legal only if the kind count > 0 and the standard with all kinds
+                    // with a count in the set = the gs mode.
                     if code.is_none() && !o12 && plates_hash(&r) != plates_hash(&gs) {
                         let (counts, with_kinds) = case1_kinds(&pdf, bits);
                         if counts.iter().all(|&n| n == 0)
                             || plates_hash(&with_kinds) != plates_hash(&gs)
                         {
                             bad.push(format!(
-                                "{set}/{name} {bits:?}: стандарт ≠ режим gs (счёт видов \
-                                 {counts:?})"
+                                "{set}/{name} {bits:?}: standard ≠ gs mode (count of kinds {counts:?})"
                             ));
                         }
                     }
@@ -6805,8 +6819,7 @@ fn case1_rules() {
             }
         }
     }
-    // Значения стандарта, ст. 0 (непрозрачная маска), 8 бит: (набор, строка, режим gs,
-    // [(пластина, отсчёт)]).
+    // The standard values, step 0 (an opaque mask), 8 bits: (set, row, gs mode, [(plate, sample)]).
     type Value = (
         &'static str,
         &'static str,
@@ -6814,21 +6827,21 @@ fn case1_rules() {
         &'static [(&'static str, u32)],
     );
     let values: [Value; 7] = [
-        // А2: §11.7.4.3, Multiply у SpotA 0,7 под рисуемыми Cyan — C191 A179 B163.
+        // A2: §11.7.4.3, Multiply at SpotA 0.7 under the drawn Cyan: C191 A179 B163.
         (
             "main",
             "own-A-op-mul",
             false,
             &[("Cyan", 191), ("SpotA", 179), ("SpotB", 163)],
         ),
-        // А1а: плашки сохранены.
+        // A1a: the spot colourants are kept.
         (
             "spaces",
             "own-R-op",
             false,
             &[("Cyan", 0), ("SpotA", 179), ("SpotB", 102)],
         ),
-        // А3: = Р1.
+        // A3: = R1.
         (
             "main",
             "sm-A-op",
@@ -6841,7 +6854,7 @@ fn case1_rules() {
             false,
             &[("Cyan", 0), ("Black", 0), ("SpotA", 179), ("SpotB", 102)],
         ),
-        // А2 без плашек: стандарт и режим gs.
+        // A2 without spot colourants: the standard and the gs mode.
         ("nospot", "own-K-op-mul", false, &[("Cyan", 127)]),
         ("nospot", "own-Bk-op-mul", false, &[("Cyan", 191)]),
         ("nospot", "own-Bk-op-mul", true, &[("Cyan", 127)]),
@@ -6857,8 +6870,8 @@ fn case1_rules() {
             }
         }
     }
-    // А1, набор `trans`: стандарт — формула §11.3.6 при прозрачном фоне (C 0,5 × ½: 64,
-    // 16 бит 16384) ± 1 в каждом столбце.
+    // A1, the set `trans`: the standard is the formula of §11.3.6 over a transparent background (C
+    // 0.5 × ½: 64, 16 bits 16384) ± 1 in each column.
     for (bits, want) in [(Bits::Eight, 64), (Bits::Sixteen, 16384)] {
         for name in ["tr-own-A-op", "tr-own-A-op-niso", "tr-own-A-op-ko"] {
             let (r, ..) = case1_run(&case1_pdf("trans", name), bits, false, none());
@@ -6872,7 +6885,7 @@ fn case1_rules() {
             }
         }
     }
-    // Откаты: флаг меняет режим gs (иначе он ≠ gs) и не трогает стандарт.
+    // Rollbacks: the flag changes the gs mode (otherwise it ≠ gs) and does not touch the standard.
     type Flag = (&'static str, &'static str, fn(&mut ifpdf_render::Rollback));
     let flags: [Flag; 3] = [
         ("spaces", "own-R-op", |r| r.image_smask_op_space_kept = true),
@@ -6888,21 +6901,25 @@ fn case1_rules() {
             set_flag(&mut rollback);
             let hash = |gs, rb| plates_hash(&case1_run(&pdf, bits, gs, rb).0);
             if hash(true, rollback) == hash(true, none()) {
-                bad.push(format!("{set}/{name} {bits:?}: откат не меняет режим gs"));
+                bad.push(format!(
+                    "{set}/{name} {bits:?}: the rollback does not change the gs mode"
+                ));
             }
             if hash(false, rollback) != hash(false, none()) {
-                bad.push(format!("{set}/{name} {bits:?}: откат меняет стандарт"));
+                bad.push(format!(
+                    "{set}/{name} {bits:?}: the rollback changes the standard"
+                ));
             }
         }
     }
-    // А1а: тот же объект на странице без плашек — записи нет.
+    // A1a: the same object on a page without spot colourants: no record.
     let (_, records, ..) = case1_run(&case1_pdf("nospot", "own-R-op"), Bits::Eight, false, none());
     if !records.is_empty() {
-        bad.push(format!("nospot/own-R-op: записи {records:?}"));
+        bad.push(format!("nospot/own-R-op: records {records:?}"));
     }
-    // Решение 4 (ревью диффа посадки 1, Ж1): группа изображения закрывается по набору
-    // рисуемых (`Spent::image_drawn_close` > 0), только когда он не все каналы слоя; у
-    // процессного объекта на странице без плашек рисуются все — закрытий нет.
+    // Decision 4 (diff review of landing 1, Zh1): the image group is closed by the set of the drawn
+    // ones (`Spent::image_drawn_close` > 0) only when it is not all the channels of the layer; for
+    // a process object on a page without spot colourants all are drawn: no closings.
     let drawn_close: [(&str, &str, bool); 5] = [
         ("nospot", "own-Bk-op", true),
         ("nospot", "own-NMK-op", true),
@@ -6916,16 +6933,16 @@ fn case1_rules() {
             let (.., n) = case1_run(&pdf, bits, false, none());
             if (n > 0) != closes {
                 bad.push(format!(
-                    "{set}/{name} {bits:?}: закрытий по набору рисуемых {n}, ждали {}",
+                    "{set}/{name} {bits:?}: closes by the set of drawn ones {n}, expected {}",
                     if closes { "> 0" } else { "0" }
                 ));
             }
         }
     }
-    // А3 (ревью диффа посадки 1, Ж3): стандарт Р3 = Р1 при той же форме маски — пары
-    // (маска состояния, своя `/SMask`), 8 бит, допуск 1: середина маски состояния (форма с
-    // `0.5 g`) — 127, своей (`S140_MASK`) — 128, по ревью; на 16 битах разница больше — для
-    // сверки не годится.
+    // A3 (diff review of landing 1, Zh3): the standard R3 = R1 at the same mask shape: the pairs
+    // (state mask, own `/SMask`), 8 bits, tolerance 1: the middle of the state mask (a form with
+    // `0.5 g`) is 127, of the own one (`S140_MASK`) is 128, by the review; at 16 bits the
+    // difference is larger: it does not fit for the comparison.
     let pairs: [(&str, &str, &str); 7] = [
         ("main", "sm-A-op", "own-A-op"),
         ("main", "sm-K-op", "own-K-op"),
@@ -6941,126 +6958,18 @@ fn case1_rules() {
         match max_differ(&a, &b) {
             Some(d) if d <= 1 => {}
             other => bad.push(format!(
-                "{set}: {state} ≠ {own} (Р3 = Р1, допуск 1): отличие {other:?}"
+                "{set}: {state} ≠ {own} (R3 = R1, tolerance 1): difference {other:?}"
             )),
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Отладка: пластины случая `PDFE_A3_DUMP=<имя>` при `PDFE_A3_DPI` (72) — свои и gs,
-/// по строкам; различия помечены `*`.
-#[test]
-#[ignore]
-fn dump_case() {
-    let Ok(name) = std::env::var("PDFE_A3_DUMP") else {
-        return;
-    };
-    let dpi: u32 = std::env::var("PDFE_A3_DPI")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(72);
-    let cases = all();
-    let case = cases.iter().find(|c| c.name == name).expect("случай");
-    // `PDFE_A3_DEVICE=psdcmyk16` — 16 бит (бриф S1-30).
-    let device = match std::env::var("PDFE_A3_DEVICE").as_deref() {
-        Ok("psdcmyk16") => Device::Psd16,
-        _ => Device::Tiffsep,
-    };
-    let job = Job { case, dpi, device };
-    // `PDFE_A3_GS=1` — свой рендер в режиме gs (`Options::gs_mode`).
-    let gs_mode = std::env::var_os("PDFE_A3_GS").is_some_and(|v| v == "1");
-    if let Ok(path) = std::env::var("PDFE_A3_SAVE") {
-        fs::write(path, &case.pdf).expect("PDFE_A3_SAVE");
-    }
-    for line in String::from_utf8_lossy(&case.pdf).lines() {
-        if line.len() < 300 && line.chars().all(|c| !c.is_control() && c != '\u{fffd}') {
-            eprintln!("| {line}");
-        }
-    }
-    let mut options = job.options();
-    common::gs_rules(&mut options, gs_mode);
-    let (own, _) = ours(&case.pdf, &options).expect("свой рендер");
-    {
-        let doc = open(&case.pdf);
-        let page = doc.page(1).expect("страница 1").expect("страница");
-        if let Ok(r) = render(&doc, &page, &options) {
-            for w in &r.warnings {
-                eprintln!("предупреждение {}: {}", w.code, w.text);
-            }
-            eprintln!("счёт О1–О11: {:?}", r.spent.compose_gs_differs);
-        }
-    }
-    let inputs = Temp::new("transparency-dump");
-    let input = input(&inputs.0, &name, &case.pdf);
-    let (gs, _) = gsref::reference(&cache(), &input, 1, &job.recipe()).expect("gs");
-    let gs = if job.psd() {
-        in_order_of(&gs, &names_of(&own))
-    } else {
-        gs
-    };
-    let names = |r: &gsref::Rendered| -> Vec<String> {
-        r.plates
-            .iter()
-            .map(|p| String::from_utf8_lossy(&p.name).into_owned())
-            .collect()
-    };
-    eprintln!("пластины: свой {:?}, gs {:?}", names(&own), names(&gs));
-    for extra in gs.plates.iter().skip(own.plates.len()) {
-        let v: Vec<u32> = match &extra.ink {
-            gsref::Samples::U8(v) => v.iter().map(|&x| u32::from(x)).collect(),
-            gsref::Samples::U16(v) => v.iter().map(|&x| u32::from(x)).collect(),
-        };
-        let mut distinct: Vec<u32> = v.clone();
-        distinct.sort_unstable();
-        distinct.dedup();
-        eprintln!(
-            "лишняя пластина gs «{}»: значения {distinct:?}",
-            String::from_utf8_lossy(&extra.name)
-        );
-    }
-    let w = own.width as usize;
-    let values = |s: &gsref::Samples| -> Vec<u32> {
-        match s {
-            gsref::Samples::U8(v) => v.iter().map(|&x| u32::from(x)).collect(),
-            gsref::Samples::U16(v) => v.iter().map(|&x| u32::from(x)).collect(),
-        }
-    };
-    for (a, b) in own.plates.iter().zip(&gs.plates) {
-        let (x, y) = (values(&a.ink), values(&b.ink));
-        let (x, y) = (x.as_slice(), y.as_slice());
-        let sum = |v: &[u32]| v.iter().map(|&p| u64::from(p)).sum::<u64>();
-        eprintln!(
-            "{}: сумма свой {}, gs {}",
-            String::from_utf8_lossy(&a.name),
-            sum(x),
-            sum(y)
-        );
-        if x == y {
-            continue;
-        }
-        eprintln!("{} (свой / gs):", String::from_utf8_lossy(&a.name));
-        for (rx, ry) in x.chunks(w).zip(y.chunks(w)) {
-            let line: Vec<String> = rx
-                .iter()
-                .zip(ry)
-                .map(|(p, q)| {
-                    if p == q {
-                        format!("{p:5}      ")
-                    } else {
-                        format!("{p:5}*{q:<5}")
-                    }
-                })
-                .collect();
-            eprintln!("{}", line.join(""));
-        }
-    }
-}
+// ---------------------------------------------------------------- case 3 (S1-40, landing 2)
 
-// ---------------------------------------------------------------- случай 3 (S1-40, посадка 2)
-
-/// Профиль ICC с данными Lab (как `lab_icc()` замера `docs/tasks/S1-40/method/case3_syn.py`):
-/// v2.1, класс `spac`, данные и PCS — Lab, `A2B0` и `B2A0` — тождество lut16 (сетка 2).
+/// An ICC profile with Lab data (as `lab_icc()` of the measurement
+/// `docs/tasks/S1-40/method/case3_syn.py`): v2.1, class `spac`, the data and PCS are Lab, `A2B0`
+/// and `B2A0` are an identity lut16 (grid 2).
 fn s140_lab_icc() -> Vec<u8> {
     let be = |v: u32| v.to_be_bytes();
     let s15 = |v: f64| ((v * 65536.0).round() as i32).to_be_bytes();
@@ -7145,8 +7054,8 @@ fn s140_lab_icc() -> Vec<u8> {
     head
 }
 
-/// Пространство `/CS` группы маски случая 3: значение `/CS` (Device — именем, CIE —
-/// объектом страницы) и число компонент; `none` — без `/CS`.
+/// The `/CS` space of the mask group of case 3: the value of `/CS` (Device by name, CIE by a page
+/// object) and the number of components; `none` is without `/CS`.
 fn case3_space(cs: &str) -> (Option<&'static str>, usize) {
     match cs {
         "none" => (None, 0),
@@ -7161,12 +7070,12 @@ fn case3_space(cs: &str) -> (Option<&'static str>, usize) {
         "CalRGB" => (Some("15 0 R"), 3),
         "CalGray" => (Some("16 0 R"), 1),
         "Lab" => (Some("17 0 R"), 3),
-        other => panic!("нет пространства {other}"),
+        other => panic!("no space {other}"),
     }
 }
 
-/// Device-двойник CIE-пространства `/CS` с тем же числом компонент (Р4: профиль `/CS` маски
-/// не применяется — маска та же); у Device-пространства и без `/CS` — `None`.
+/// The Device twin of a CIE `/CS` space with the same number of components (R4: the mask `/CS`
+/// profile is not applied: the mask is the same); for a Device space and without `/CS`: `None`.
 fn case3_twin(cs: &str) -> Option<&'static str> {
     match cs {
         "none" | "gray" | "rgb" | "cmyk" => None,
@@ -7178,14 +7087,14 @@ fn case3_twin(cs: &str) -> Option<&'static str> {
     }
 }
 
-/// `/CS` группы маски — Lab или ICCBased с данными Lab (Р5: предупреждение).
+/// The `/CS` of the mask group is Lab or ICCBased with Lab data (R5: a warning).
 fn case3_lab(cs: &str) -> bool {
     matches!(cs, "Lab" | "iccL")
 }
 
-/// Содержимое маски: плитки 20 × 20 pt. `dev` — S1-29 §5 (`m_brief.py`, `cie`); `lab`,
-/// `iccl` — `case3_syn.py`; `mk2` — сцена координатора (`case3_mk2.py`: цвет в
-/// пространстве `/CS`, ресурс `/C`).
+/// The mask content: tiles of 20 × 20 pt. `dev` is S1-29 §5 (`m_brief.py`, `cie`); `lab`, `iccl`
+/// are `case3_syn.py`; `mk2` is the coordinator's scene (`case3_mk2.py`: a colour in the `/CS`
+/// space, resource `/C`).
 fn case3_content(kind: &str) -> Vec<String> {
     let lab = [
         "50 0 0",
@@ -7223,13 +7132,14 @@ fn case3_content(kind: &str) -> Vec<String> {
         .iter()
         .map(|v| format!("/C cs {v} sc"))
         .collect(),
-        other => panic!("нет содержимого {other}"),
+        other => panic!("no content {other}"),
     }
 }
 
-/// Страница случая 3: K 100 % под маской состояния (`/S /Luminosity`, при `alpha` —
-/// `/Alpha` и плитки с `ca` 0,5), группа маски с `/CS cs` и `/BC bc`, содержимое `kind`;
-/// последний столбец рамки маски пуст — фон `/BC`. Значение K в центре плитки — маска.
+/// The page of case 3: K 100 % under a state mask (`/S /Luminosity`, with `alpha` `/Alpha` and
+/// tiles with `ca` 0.5), a mask group with `/CS cs` and `/BC bc`, the content `kind`; the last
+/// column of the mask frame is empty: the background `/BC`. The K value at the tile centre is the
+/// mask.
 fn case3_pdf(cs: &str, bc: Option<&str>, kind: &str, alpha: bool) -> Vec<u8> {
     const CAL_RGB: &str = "[/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [2.2 2.2 2.2] \
                            /Matrix [0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722 \
@@ -7240,7 +7150,7 @@ fn case3_pdf(cs: &str, bc: Option<&str>, kind: &str, alpha: bool) -> Vec<u8> {
     let paints = case3_content(kind);
     let (space, _) = case3_space(cs);
     let mut objects: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
-    // Пространства и профили: те, что названы в `/CS` или в содержимом.
+    // Spaces and profiles: those named in `/CS` or in the content.
     let mut used = Vec::new();
     if let Some(space) = space.filter(|s| s.ends_with(" R")) {
         used.push(space.split(' ').next().unwrap().parse::<u32>().unwrap());
@@ -7324,9 +7234,9 @@ fn case3_pdf(cs: &str, bc: Option<&str>, kind: &str, alpha: bool) -> Vec<u8> {
     )
 }
 
-/// Случаи А5–А6 брифа S1-40: имя, `/CS` группы маски, `/BC`, содержимое, `/S /Alpha`.
-/// S1-29 §5 (`m-…`, `PSO` с `/BC [0 0 0 1]` — «призрак»), сцена координатора (`mk2-…`),
-/// Lab и ICCBased Lab (`case3_syn.py`), маски `/Alpha`.
+/// The cases A5–A6 of the S1-40 brief: name, the mask group `/CS`, `/BC`, the content, `/S /Alpha`.
+/// S1-29 §5 (`m-…`, `PSO` with `/BC [0 0 0 1]`: a 'ghost'), the coordinator's scene (`mk2-…`), Lab
+/// and ICCBased Lab (`case3_syn.py`), `/Alpha` masks.
 const CASE3: &[(&str, &str, Option<&str>, &str, bool)] = &[
     ("m-none", "none", None, "dev", false),
     ("m-gray-0", "gray", Some("[0]"), "dev", false),
@@ -7365,9 +7275,9 @@ const CASE3: &[(&str, &str, Option<&str>, &str, bool)] = &[
     ("alpha-iccL", "iccL", None, "iccl", true),
 ];
 
-/// А5–А6 брифа S1-40 с эталонами gs: маски случая 3 ([`CASE3`]), `tiffsep` и `psdcmyk16`
-/// при 72 dpi — свой = gs, режим gs = gs (решение Ильи 2026-12-01: маска без управления
-/// цветом, как gs, записи нет).
+/// A5–A6 of the S1-40 brief with gs references: the masks of case 3 ([`CASE3`]), `tiffsep` and
+/// `psdcmyk16` at 72 dpi: own = gs, the gs mode = gs (the decision of Ilya 2026-12-01: a mask
+/// without colour management, as gs, no record).
 fn case3() -> Vec<Case> {
     CASE3
         .iter()
@@ -7380,20 +7290,21 @@ fn case3() -> Vec<Case> {
         .collect()
 }
 
-/// А5–А6, B6 брифа S1-40 без gs: у маски с CIE-пространством `/CS` (ICCBased, CalRGB,
-/// CalGray, Lab) пластины те же, что у Device-двойника с тем же числом компонент (Р4:
-/// профиль `/CS` не применяется), на 8 и 16 битах, в обоих режимах; режим gs = режиму
-/// стандарта; записи `pdf.by_standard` нет; у Lab и ICCBased Lab — предупреждение
-/// `pdf.gs_reading` маски (Р5), у прочих — нет; повтор рендера — те же пластины.
+/// A5–A6, B6 of the S1-40 brief without gs: for a mask with a CIE `/CS` space (ICCBased, CalRGB,
+/// CalGray, Lab) the plates are the same as for the Device twin with the same number of components
+/// (R4: the `/CS` profile is not applied), at 8 and 16 bits, in both modes; the gs mode = the
+/// standard mode; there is no `pdf.by_standard` record; for Lab and ICCBased Lab there is a mask
+/// warning `pdf.gs_reading` (R5), for the others there is none; a render repeat gives the same
+/// plates.
 #[test]
 fn case3_rules() {
     let run = |pdf: &[u8], bits: Bits, gs_mode: bool| {
         let doc = open(pdf);
-        let page = doc.page(1).expect("страница 1").expect("страница 1");
+        let page = doc.page(1).expect("page 1").expect("page 1");
         let mut options = common::gs_options(72);
         options.bits = bits;
         common::gs_rules(&mut options, gs_mode);
-        let r = render(&doc, &page, &options).expect("рендер");
+        let r = render(&doc, &page, &options).expect("render");
         let plates = match bits {
             Bits::Eight => to_gsref(&r.plates),
             Bits::Sixteen => to_gsref_psd(&r.plates),
@@ -7409,21 +7320,23 @@ fn case3_rules() {
             let (gs_hash, _) = run(&pdf, bits, true);
             let (again, _) = run(&pdf, bits, false);
             if gs_hash != hash {
-                bad.push(format!("{name} {bits:?}: режим gs ≠ режиму стандарта"));
+                bad.push(format!("{name} {bits:?}: gs mode ≠ standard mode"));
             }
             if again != hash {
-                bad.push(format!("{name} {bits:?}: повтор рендера — другие пластины"));
+                bad.push(format!(
+                    "{name} {bits:?}: a repeated render gives other plates"
+                ));
             }
             if let Some(twin) = &twin
                 && run(twin, bits, false).0 != hash
             {
                 bad.push(format!(
-                    "{name} {bits:?}: ≠ Device-двойнику ({:?})",
+                    "{name} {bits:?}: ≠ the Device twin ({:?})",
                     case3_twin(cs)
                 ));
             }
             if warnings.iter().any(|w| w.code == ifpdf_color::BY_STANDARD) {
-                bad.push(format!("{name} {bits:?}: есть pdf.by_standard"));
+                bad.push(format!("{name} {bits:?}: there is pdf.by_standard"));
             }
             let reading = warnings.iter().any(|w| {
                 w.code == "pdf.gs_reading"
@@ -7431,7 +7344,7 @@ fn case3_rules() {
             });
             if reading != case3_lab(cs) {
                 bad.push(format!(
-                    "{name} {bits:?}: предупреждение маски Lab {reading}, ждали {}",
+                    "{name} {bits:?}: Lab mask warning {reading}, expected {}",
                     case3_lab(cs)
                 ));
             }
@@ -7446,9 +7359,9 @@ fn text(t: Text, col: Col, f: impl FnOnce(&mut Fill)) -> Item {
     Item::Text(Box::new(t), col, p)
 }
 
-/// Т — текст в компоновщике (шаг 5б): глиф — объект, как заливка; выбивание `TK` (§10,
-/// T1–T5 §15); показ под маской состояния (§7.2, З5); оверпринт; текстовая обтравка;
-/// глифы Type 3 с `d1` и `d0` и TrueType.
+/// T: text in the compositor (step 5b): a glyph is an object, like a fill; `TK` knockout (§10,
+/// T1–T5 §15); a show under a state mask (§7.2, Z5); overprint; a text clip; Type 3 glyphs with
+/// `d1` and `d0` and TrueType.
 fn texts() -> Vec<Case> {
     let mut cases = Vec::new();
     let m = Col::Cmyk([0, 255, 0, 0]);
@@ -7461,7 +7374,7 @@ fn texts() -> Vec<Case> {
     let state_mask = |content: Vec<Item>| Item::Mask(content, Mask::default());
     let mut standard = Vec::new();
     let mut add = |name: &str, sc: Scene| cases.push(case(format!("Т-{name}"), &sc));
-    // T1–T5 §15: два квадрата с перекрытием на голубом.
+    // T1–T5 §15: two squares with an overlap on cyan.
     for (name, tk) in [
         ("tk", None),
         ("tk-false", Some(false)),
@@ -7515,16 +7428,16 @@ fn texts() -> Vec<Case> {
             ])
         };
         if tk == Some(false) {
-            // `TK` false под маской: по стандарту (ISO 32000-1 §9.3.8, §11.6.4.3 NOTE)
-            // глифы — свои объекты под маской, перекрытие маскируется дважды; gs кладёт
-            // показ в одну группу. Двойник — те же глифы отдельными показами.
+            // `TK` false under a mask: by the standard (ISO 32000-1 §9.3.8, §11.6.4.3 NOTE) the
+            // glyphs are separate objects under the mask, the overlap is masked twice; gs puts a
+            // show into one group. The twin is the same glyphs as separate shows.
             standard.push(
                 case(
                     format!("Т-{name}-под-маской-multiply"),
                     &masked_multiply(&["aa"]),
                 )
                 .standard_as(
-                    "ISO 32000-1 §9.3.8: TK false — глифы свои объекты под маской",
+                    "ISO 32000-1 §9.3.8: TK false: the glyphs are their own objects under a mask",
                     &masked_multiply(&["a", "a"]),
                 ),
             );
@@ -7558,9 +7471,9 @@ fn texts() -> Vec<Case> {
             text(square(&["aa"], None), m.clone(), |_| {}),
         ]),
     );
-    // `TK` true под маской состояния: по стандарту (ISO 32000-1 §9.3.8) глифы маскируются
-    // каждый, позднее выбивает раннее; gs у перекрытия показов рисует поздний без маски.
-    // Двойник — `TK` false, один показ: глифы одного показа — одна группа (§7.2).
+    // `TK` true under a state mask: by the standard (ISO 32000-1 §9.3.8) each glyph is masked, a
+    // later one knocks out an earlier one; where shows overlap, gs draws the later one without the
+    // mask. The twin is `TK` false, one show: the glyphs of one show are one group (§7.2).
     for tk in [None, Some(true)] {
         let name = if tk.is_some() { "tk-true" } else { "tk" };
         standard.push(
@@ -7573,7 +7486,7 @@ fn texts() -> Vec<Case> {
                 ]),
             )
             .standard_as(
-                "ISO 32000-1 §9.3.8: TK true — глифы маскируются каждый",
+                "ISO 32000-1 §9.3.8: TK true: the glyphs are masked each",
                 &on(vec![
                     fill(C),
                     state_mask(vec![fill(Col::Gray(150))]),
@@ -7582,9 +7495,9 @@ fn texts() -> Vec<Case> {
             ),
         );
     }
-    // `TK` true, `ca` 1 под маской: по стандарту — группа `TK`, глифы под маской каждый,
-    // поздний показ выбивает ранний; gs маскирует поздний показ поверх раннего. Двойник —
-    // `TK` false, один показ.
+    // `TK` true, `ca` 1 under a mask: by the standard a `TK` group, each glyph under the mask, a
+    // later show knocks out an earlier one; gs masks the later show over the earlier one. The twin
+    // is `TK` false, one show.
     standard.push(
         case(
             "Т-ca1-под-маской",
@@ -7595,7 +7508,7 @@ fn texts() -> Vec<Case> {
             ]),
         )
         .standard_as(
-            "ISO 32000-1 §9.3.8: TK true — группа TK и при ca 1",
+            "ISO 32000-1 §9.3.8: TK true: the TK group also at ca 1",
             &on(vec![
                 fill(C),
                 state_mask(vec![fill(Col::Gray(150))]),
@@ -7618,8 +7531,8 @@ fn texts() -> Vec<Case> {
             ),
         ]),
     );
-    // Глиф в компоновщике — контур в целом начале с заливкой «центр» (Т1): кегли,
-    // поворот, глиф больше порога битмапа (`research/25` §6.2).
+    // A glyph in the compositor is an outline in an integer origin with a 'centre' fill (T1):
+    // sizes, rotation, a glyph larger than the bitmap threshold (`research/25` §6.2).
     for (name, size, tm) in [
         ("sans-5", 5, None),
         ("sans-13", 13, None),
@@ -7644,10 +7557,10 @@ fn texts() -> Vec<Case> {
             ]),
         );
     }
-    // Признак «прозрачная покраска» у глифа FreeType (`research/27` §17.11 п. 1, §17.1;
-    // замер шага 5г, `method/m_text17.py`, `m_text17b.py`): его дают альфы (`ca`, `CA`) и
-    // режим вне Normal, Darken, Lighten; `op` — только вместе с Darken или Lighten. Строка
-    // из косых краёв, кегль 24, на странице 200 × 40 pt.
+    // The feature 'transparent painting' of a FreeType glyph (`research/27` §17.11 item 1, §17.1;
+    // measurement of step 5g, `method/m_text17.py`, `m_text17b.py`): it is given by alphas (`ca`,
+    // `CA`) and a mode outside Normal, Darken, Lighten; `op` only together with Darken or Lighten.
+    // A row of slanted edges, size 24, on a 200 × 40 pt page.
     type Set = fn(&mut Fill);
     let flags: [(&str, Set); 6] = [
         ("ca", |p| p.ca = Some("0.9999999".into())),
@@ -7679,9 +7592,10 @@ fn texts() -> Vec<Case> {
         sc.size = Some((200, 40));
         add(&format!("sans-признак-{name}"), sc);
     }
-    // Type 3 (`research/27` §17.11 пп. 2–3; ревью диффа шага 5в, п. 7): `d0` — процедура
-    // рисует прямо на устройство компоновщика, признак у её заливки и обводки (как у пути,
-    // с `op`); `d1` с кэшем — без признака; `d1` с отказом кэша (300 pt) — с признаком.
+    // Type 3 (`research/27` §17.11 items 2–3; diff review of step 5v, item 7): `d0`: the procedure
+    // draws directly on the compositor device, the feature is at its fill and stroke (as for a
+    // path, with `op`); `d1` with a cache: without the feature; `d1` with a cache refusal (300 pt):
+    // with the feature.
     let ca: Set = |p| p.ca = Some("0.9999999".into());
     let op: Set = |p| {
         p.op = true;
@@ -7716,12 +7630,12 @@ fn texts() -> Vec<Case> {
         sc.size = Some((200, 40));
         add(&format!("t3-признак-{name}"), sc);
     }
-    // Вложенный `BT…ET` (ревью диффа шагов 5а и 5б, п. 2): глиф Type 3 вызывает форму с
-    // `/Group`, внутри — свой текст. Записи `BT…ET` — по уровням: `ET` формы группу `TK`
-    // внешнего текста не закрывает (ISO 32000-1 §9.3.8: группа — весь внешний текстовый
-    // объект). gs жалуется («Text group pushed but no ET found»): `ET` формы снимает его
-    // группу текста. Двойник — `TK` false, один глиф: группы `TK` нет, выход по стандарту
-    // тот же.
+    // A nested `BT…ET` (diff review of steps 5a and 5b, item 2): a Type 3 glyph calls a form with
+    // `/Group`, with its own text inside. The `BT…ET` records are by levels: the `ET` of the form
+    // does not close the `TK` group of the outer text (ISO 32000-1 §9.3.8: the group is the whole
+    // outer text object). gs complains ('Text group pushed but no ET found'): the `ET` of the form
+    // removes its text group. The twin is `TK` false, one glyph: there is no `TK` group, the
+    // standard output is the same.
     let nested = |tk: Option<bool>, shows: &[&str], ca: Option<&str>| {
         on(vec![
             fill(C),
@@ -7747,8 +7661,8 @@ fn texts() -> Vec<Case> {
             .complaint(),
     );
     add("вложенный-bt-ca1", nested(None, &["dd"], None));
-    // Глиф `d0` с перекрытием заливок и изображение в глифе `d0` (п. 5): без маски и под
-    // маской состояния, `TK` true и false.
+    // A `d0` glyph with overlapping fills and an image in a `d0` glyph (item 5): without a mask and
+    // under a state mask, `TK` true and false.
     let nested_masked = |tk: Option<bool>, shows: &[&str]| {
         on(vec![
             fill(C),
@@ -7766,9 +7680,9 @@ fn texts() -> Vec<Case> {
             ),
         ])
     };
-    // Замер: глиф `d0` под маской при `TK` true и изображение без маски совпали с gs.
-    // Изображение в глифе при показе под маской (gs: группа показа) и перекрытие заливок
-    // одного глифа `d0` под маской при `TK` false (по стандарту глиф — один объект) —
+    // Measurement: a `d0` glyph under a mask at `TK` true and an image without a mask matched gs.
+    // An image in a glyph when shown under a mask (gs: the show group) and the overlap of the fills
+    // of one `d0` glyph under a mask at `TK` false (by the standard a glyph is one object) are
     // `R10+`.
     for (name, glyph) in [("d0-полосы", "e"), ("изобр-в-глифе", "i")] {
         add(name, nested(None, &[glyph], Some("0.5")));
@@ -7793,9 +7707,10 @@ fn texts() -> Vec<Case> {
             .expect(Expect::NotReady("R10+ (S1-20)")),
         );
     }
-    // Группа и мягкая маска внутри глифа `d1` с кэшем (п. 9). Замер: свой ≠ gs (форму с
-    // `/Group` gs не рисует и жалуется; маска — иначе) — `R10+` до модели. Копятся только
-    // заливки уровня `d1`: в «черновике» заливки группы и маски — свои объекты.
+    // A group and a soft mask inside a `d1` glyph with a cache (item 9). Measurement: own ≠ gs (gs
+    // does not draw a form with `/Group` and complains; the mask is different): `R10+` until a
+    // model. Only the fills of the `d1` level accumulate: in the 'draft' the fills of the group and
+    // of the mask are objects of their own.
     for (name, glyph) in [("группа-в-глифе-d1", "g"), ("маска-в-глифе-d1", "m")]
     {
         for (suffix, ca) in [("", Some("0.5")), ("-ca1", None)] {
@@ -7804,16 +7719,16 @@ fn texts() -> Vec<Case> {
             standard.push(if glyph == "g" { c.complaint() } else { c });
         }
     }
-    // Маска в глифе и одна полоса: `d1` с кэшем — `R10+` (как выше); `d0` — тоже `R10+`:
-    // маску, заданную в процедуре глифа, gs рисует цветом, зависящим от устройства (замер
-    // ревью диффа шага 6, С1). Тест `glyph_collects_own_level`: в «черновике» оба рисуют
-    // одно и то же.
+    // A mask in a glyph and one strip: `d1` with a cache is `R10+` (as above); `d0` too is `R10+`:
+    // a mask defined in the glyph procedure is drawn by gs in a device-dependent colour
+    // (measurement of the diff review of step 6, S1). The test `glyph_collects_own_level`: in the
+    // 'draft' both draw the same.
     standard.push(
         case("Т-маска-полоса-d1", &nested(None, &["n"], Some("0.5")))
             .expect(Expect::NotReady("R10+ (S1-20)")),
     );
     add("маска-полоса-d0", nested(None, &["o"], Some("0.5")));
-    // Type 1 (`/FontFile`): тот же путь FreeType.
+    // Type 1 (`/FontFile`): the same FreeType path.
     for (name, size, ca) in [("type1", 9, None), ("type1-ca", 13, Some("0.5"))] {
         add(
             name,
@@ -7832,7 +7747,7 @@ fn texts() -> Vec<Case> {
             ]),
         );
     }
-    // Оверпринт: над плашкой; с `ca` 0,5 — группа `TK` при оверпринте (§10).
+    // Overprint: over a spot colourant; with `ca` 0.5, a `TK` group at overprint (§10).
     for (name, ca) in [("оп", None), ("оп-ca", Some("0.5"))] {
         add(
             name,
@@ -7845,9 +7760,9 @@ fn texts() -> Vec<Case> {
             ]),
         );
     }
-    // Ревью диффа шагов 5а и 5б, п. 10–11. Строка показа вставлена в `(…) Tj` как есть:
-    // `a) Tj <операторы> (a` — второй показ после операторов.
-    // `TK` с `op` и разными цветами показов (над плашкой, `ca` 0,5).
+    // Diff review of steps 5a and 5b, items 10–11. The show string is inserted into `(…) Tj` as is:
+    // `a) Tj <operators> (a` is a second show after the operators. `TK` with `op` and different
+    // show colours (over a spot colourant, `ca` 0.5).
     add(
         "tk-оп-цвета",
         on(vec![
@@ -7858,7 +7773,7 @@ fn texts() -> Vec<Case> {
             }),
         ]),
     );
-    // Смена `Tr` 4 → 0 внутри `BT…ET` (`ca` 0,5, `TK` true).
+    // A `Tr` 4 → 0 change inside `BT…ET` (`ca` 0.5, `TK` true).
     add(
         "tk-tr4-tr0",
         on(vec![
@@ -7874,8 +7789,8 @@ fn texts() -> Vec<Case> {
             ),
         ]),
     );
-    // `ca` вне [0, 1] у группы `TK` (`unit()`): gs жалуется и чинит — страница «Илья»,
-    // в «черновике» 1,5 — как 1.
+    // `ca` outside [0, 1] at a `TK` group (`unit()`): gs complains and repairs: the page is 'Ilya',
+    // in the 'draft' 1.5 is as 1.
     standard.push(
         case(
             "Т-tk-ca-1.5",
@@ -7889,8 +7804,8 @@ fn texts() -> Vec<Case> {
         .expect(Expect::NotReady("Ilya"))
         .complaint(),
     );
-    // Текстовая обтравка: `Tr` 7 и 4 с заливкой под ней (TrueType: обтравка Type 3 —
-    // строка очереди S1-18).
+    // A text clip: `Tr` 7 and 4 with a fill under it (TrueType: the Type 3 clip is a queue line of
+    // S1-18).
     for (name, render, ca) in [("tr7", 7, None), ("tr4-ca", 4, Some("0.5"))] {
         add(
             name,
@@ -7925,7 +7840,7 @@ fn texts() -> Vec<Case> {
             ),
         ]),
     );
-    // В группах и в маске.
+    // In groups and in a mask.
     add(
         "в-выбивающей-группе",
         on(vec![
@@ -7950,7 +7865,7 @@ fn texts() -> Vec<Case> {
             fill(K),
         ]),
     );
-    // `Т-маска-полоса-d0` — `R10+` (выше); строки файла — на прежнем месте.
+    // `T-maska-polosa-d0` is `R10+` (above); the file rows stay in their former place.
     for c in cases.iter_mut().filter(|c| c.name == "Т-маска-полоса-d0") {
         c.expect = Expect::NotReady("R10+ (S1-20)");
     }
@@ -7958,20 +7873,21 @@ fn texts() -> Vec<Case> {
     cases
 }
 
-/// `pdf.by_standard` о маске состояния у своей `/SMask` — только если после изображения
-/// под той же маской что-то рисуется (иначе разницы с gs нет; ревью диффа шага 5а, п. 9).
+/// `pdf.by_standard` about a state mask at an own `/SMask` only if something is drawn after the
+/// image under the same mask (otherwise there is no difference from gs; diff review of step 5a,
+/// item 9).
 #[test]
 fn glyph_collects_own_level() {
-    // Ревью диффа шагов 5а и 5б, п. 9: глиф `d1` с кэшем копит только заливки уровня
-    // своего `d1`; заливка содержимого маски, построенной внутри глифа, — объект маски.
-    // Одна полоса без перекрытия: объединение `d1` равно заливке `d0`, «черновик» даёт
-    // одни пластины.
+    // Diff review of steps 5a and 5b, item 9: a `d1` glyph with a cache accumulates only the fills
+    // of the level of its own `d1`; a fill of the content of a mask built inside a glyph is a mask
+    // object. One strip without overlap: the union of `d1` equals the `d0` fill, the 'draft' gives
+    // the same plates.
     let cases = all();
     let plates = |name: &str, dpi: u32| {
-        let case = cases.iter().find(|c| c.name == name).expect("случай");
+        let case = cases.iter().find(|c| c.name == name).expect("case");
         let mut options = common::gs_options(dpi);
         options.draft = true;
-        ours(&case.pdf, &options).expect("рендер").0
+        ours(&case.pdf, &options).expect("render").0
     };
     for dpi in [72, 300] {
         let (d1, d0) = (
@@ -7992,19 +7908,19 @@ fn glyph_collects_own_level() {
 fn smask_state_note_only_with_later_object() {
     let cases = all();
     let codes = |name: &str| {
-        let case = cases.iter().find(|c| c.name == name).expect("случай");
-        ours(&case.pdf, &common::gs_options(72)).expect("рендер").1
+        let case = cases.iter().find(|c| c.name == name).expect("case");
+        ours(&case.pdf, &common::gs_options(72)).expect("render").1
     };
     assert!(!codes("Из-smask-под-маской").contains(&ifpdf_color::BY_STANDARD));
     assert!(codes("Из-smask-под-маской-и-заливка").contains(&ifpdf_color::BY_STANDARD));
 }
 
-/// Обводка: путь от угла плитки, оператор, цвет обводки, заливки (`B`, `b`), линия,
-/// тело `ExtGState`.
-/// `/SA` не задан — явный `false`: иначе ниже 150 dpi gs подгоняет сам, а свой рендер — нет
-/// (S1-24: запись `pdf.by_standard` счёта обводки, табл. 52).
-/// Шейдинг `shade` операцией: `sh` под обтравкой `path` (по умолчанию `1 1 8 8 re`) или
-/// заливка пути узором (`pattern`) с состоянием `f`.
+/// A stroke: a path from the tile corner, the operator, the stroke colour, fills (`B`, `b`), a
+/// line, the `ExtGState` body.
+/// `/SA` is not set: an explicit `false`: otherwise below 150 dpi gs adjusts by itself, and the own
+/// render does not (S1-24: the `pdf.by_standard` record of the stroke count, table 52).
+/// A shading `shade` by an operation: `sh` under a clip `path` (`1 1 8 8 re` by default) or a path
+/// fill with a pattern (`pattern`) with the state `f`.
 fn shade(shade: Shade, pattern: bool, path: Option<&str>, f: impl FnOnce(&mut Fill)) -> Item {
     let mut p = Fill::default();
     f(&mut p);
@@ -8019,20 +7935,20 @@ fn shade(shade: Shade, pattern: bool, path: Option<&str>, f: impl FnOnce(&mut Fi
     )
 }
 
-/// Треугольник с дробными вершинами внутри операции: край не на сетке ни при одном dpi.
+/// A triangle with fractional vertices inside the operation: the edge is off the grid at every dpi.
 const TRIANGLE: &str = "1.3 1.2 m 8.7 2.1 l 4.4 8.6 l h";
 
-/// Прямоугольник с краями x = 1,88 и 8,2: при 72, 150, 300 и 600 dpi край задевает
-/// столбец меньше чем на половину — у узора в группе шейдинга gs его теряет (замер `pat`:
-/// пиксели вне рамки пути, округлённой до ближайших целых).
+/// A rectangle with edges x = 1.88 and 8.2: at 72, 150, 300 and 600 dpi the edge touches a column
+/// by less than a half; with a pattern in a shading group gs loses it (measurement `pat`: pixels
+/// outside the path frame rounded to the nearest integers).
 const QUAD: &str = "1.88 1.2 m 8.2 1.2 l 8.2 8.7 l 1.88 8.7 l h";
 
-/// Ш — шейдинги в компоновщике (шаг 5г; `research/27` §7.2, §7.4, §9.1; `research/26`
-/// §10.3; замер `method/m_shade.py`): H1–H5 и SP4 §15, осевой и радиальный с альфой и
-/// режимами (идемпотентными и нет), оверпринт (OPM у шейдинга — 0), под мягкой маской, в
-/// группах и в содержимом маски; узор-шейдинг — как gs без временной группы шейдинга, в
-/// ней — по стандарту (gs урезает край и теряет оверпринт; двойник — `sh` под обтравкой
-/// тем же путём); `B` с узором-шейдингом без неявной группы и в ней (`R10+`).
+/// Sh: shadings in the compositor (step 5g; `research/27` §7.2, §7.4, §9.1; `research/26` §10.3;
+/// measurement `method/m_shade.py`): H1–H5 and SP4 of §15, axial and radial with alpha and modes
+/// (idempotent and not), overprint (OPM of a shading is 0), under a soft mask, in groups and in the
+/// mask content; a shading pattern as in gs without a temporary shading group, in it by the
+/// standard (gs trims the edge and loses overprint; the twin is `sh` under a clip by the same
+/// path); `B` with a shading pattern without an implicit group and in it (`R10+`).
 fn shadings() -> Vec<Case> {
     let mut cases = Vec::new();
     let ca = |v: &'static str| move |p: &mut Fill| p.ca = Some(v.into());
@@ -8054,7 +7970,7 @@ fn shadings() -> Vec<Case> {
     };
     let none = |_: &mut Fill| {};
     let mut add = |name: &str, items: Vec<Item>| cases.push(case(format!("Ш-{name}"), &on(items)));
-    // §15: H1–H3, H5 — `sh` сплошным K; H4 — узором (в группе шейдинга, ниже).
+    // §15: H1–H3, H5 are `sh` with solid K; H4 is a pattern (in a shading group, below).
     add(
         "H1",
         vec![fill(C), shade(Shade::FlatK, false, None, ca("0.5"))],
@@ -8083,7 +7999,7 @@ fn shadings() -> Vec<Case> {
             vec![shade(Shade::FlatK, false, None, ca(v))],
         );
     }
-    // Осевой и радиальный: альфа, режимы идемпотентные (прямо) и нет (выбивающая группа).
+    // Axial and radial: alpha, modes idempotent (directly) and not (a knockout group).
     add("рампа-K", vec![shade(Shade::RampK, false, None, none)]);
     add(
         "рампа-K-ca",
@@ -8146,7 +8062,7 @@ fn shadings() -> Vec<Case> {
             shade(Shade::RampK, false, Some(TRIANGLE), ca("0.5")),
         ],
     );
-    // Оверпринт: плашка сохраняет C; CMYK — OPM 0 и при OPM 1 (все процессные).
+    // Overprint: a spot colourant keeps C; CMYK is OPM 0, and at OPM 1 too (all process ones).
     add(
         "рампа-B-op",
         vec![fill(C), shade(Shade::RampB, false, None, op(1, None))],
@@ -8165,7 +8081,7 @@ fn shadings() -> Vec<Case> {
             shade(Shade::RampB, false, None, op(1, Some("/BM /Multiply"))),
         ],
     );
-    // Идемпотентный режим с `op` — временная группа §9.1 (иначе режим потерян).
+    // An idempotent mode with `op` is a temporary group of §9.1 (otherwise the mode is lost).
     add(
         "рампа-B-op-darken",
         vec![
@@ -8196,9 +8112,9 @@ fn shadings() -> Vec<Case> {
             shade(Shade::RampC, false, None, op(0, Some("/ca 0.5"))),
         ],
     );
-    // SP4: плашка B только в шейдинге — пластина B (`sh`).
+    // SP4: the spot colourant B only in the shading: plate B (`sh`).
     add("SP4-sh", vec![shade(Shade::FlatB, false, None, ca("0.5"))]);
-    // Под мягкой маской (§7.2): группа маски, внутри альфа 1.
+    // Under a soft mask (§7.2): a mask group, alpha 1 inside.
     let half = || {
         Item::Mask(
             vec![
@@ -8248,7 +8164,7 @@ fn shadings() -> Vec<Case> {
             shade(Shade::RampK, true, Some(TRIANGLE), ca("0.5")),
         ],
     );
-    // В группах и в содержимом маски.
+    // In groups and in the mask content.
     let group = |items: Vec<Item>, isolated: bool, knockout: bool, ca: Option<&str>| {
         Item::Group(
             items,
@@ -8312,7 +8228,8 @@ fn shadings() -> Vec<Case> {
             fill(K),
         ],
     );
-    // Узор-шейдинг без группы шейдинга — как gs (охват как у заливки, оверпринт есть).
+    // A shading pattern without a shading group is as in gs (the extent as for a fill, overprint is
+    // present).
     add(
         "узор-рампа-K",
         vec![fill(C), shade(Shade::RampK, true, Some(TRIANGLE), none)],
@@ -8335,7 +8252,7 @@ fn shadings() -> Vec<Case> {
             shade(Shade::RampC, true, Some(TRIANGLE), mode("Darken")),
         ],
     );
-    // `B` с узором-шейдингом без неявной группы: шейдинг, затем обводка.
+    // `B` with a shading pattern without an implicit group: the shading, then the stroke.
     let fill_stroke = |shade: Shade, extra: Option<&'static str>| {
         let p = Fill {
             extra: extra.map(str::to_string),
@@ -8363,8 +8280,8 @@ fn shadings() -> Vec<Case> {
             fill_stroke(Shade::RampC, Some("/SA false /ca 0.5")),
         ]),
     ));
-    // Узор-шейдинг в группе шейдинга (§7.4): по стандарту, двойник — `sh` под обтравкой
-    // тем же путём с тем же состоянием (gs рисует его как по стандарту).
+    // A shading pattern in a shading group (§7.4): by the standard, the twin is `sh` under a clip
+    // by the same path with the same state (gs draws it as by the standard).
     let twin_pair = |name: &str, under: Option<Col>, kind: Shade, f: &dyn Fn(&mut Fill)| {
         let items = |pattern: bool| {
             let mut v = Vec::new();
@@ -8396,8 +8313,8 @@ fn shadings() -> Vec<Case> {
         Shade::RampC,
         &|p| p.mode = Some("Multiply".into()),
     ));
-    // Ревью диффа шага 5г, пп. 4–5: `B` узором с `OP` без неявной группы; узор с
-    // `/Background` и `sh` с `/BBox` меньше обтравки при `ca 0.5`.
+    // Diff review of step 5g, items 4–5: `B` with a pattern with `OP` without an implicit group; a
+    // pattern with `/Background` and `sh` with a `/BBox` smaller than the clip at `ca 0.5`.
     cases.push(case(
         "Ш-узор-B-OP",
         &on(vec![
@@ -8405,10 +8322,10 @@ fn shadings() -> Vec<Case> {
             fill_stroke(Shade::RampC, Some("/SA false /OP true /op true /OPM 1")),
         ]),
     ));
-    // Узор с фоном при `ca 0.5` — путь `QUAD` (край задет меньше чем наполовину при всех
-    // dpi): gs режет рамкой группы шейдинга и фон (§18.5) — по стандарту; двойник — та же
-    // заливка при `ca` 1 в неизолированной выбивающей группе формы с `ca 0.5` (рамка
-    // группы формы не режет, группы шейдинга нет).
+    // A pattern with a background at `ca 0.5` is the `QUAD` path (the edge is touched by less than
+    // a half at all dpi): gs cuts the background too with the frame of the shading group (§18.5):
+    // by the standard; the twin is the same fill at `ca` 1 in a non-isolated knockout group of a
+    // form with `ca 0.5` (the frame of the form group does not cut, there is no shading group).
     let background = |group: bool| {
         let paint = |p: &mut Fill| p.ca = (!group).then(|| "0.5".into());
         let item = shade(Shade::RampCBackground, true, Some(QUAD), paint);
@@ -8469,9 +8386,9 @@ fn shadings() -> Vec<Case> {
             p.mode = Some("Screen".into());
         },
     ));
-    // Шейдинг в ICCBased sRGB под группой страницы со своим пространством: цвета идут
-    // связью в пространство группы, ею же — проверка линейности (`research/26` §6.9,
-    // `research/27` §6.7; A4 шага 5г). У RGB-группы связь тождественна.
+    // A shading in ICCBased sRGB under a page group with its own space: the colours go by a link to
+    // the group space, and by it also the linearity check (`research/26` §6.9, `research/27` §6.7;
+    // A4 of step 5g). For an RGB group the link is the identity.
     for cs in ["/DeviceGray", "/DeviceRGB"] {
         cases.push(case(
             format!("Ш-sRGB-в-группе-{}", &cs[7..]),
@@ -8486,9 +8403,9 @@ fn shadings() -> Vec<Case> {
             },
         ));
     }
-    // Ревью диффа шага 5г, п. 2; `research/27` §18.2, §18.6 Г1–Г5, Г7: проверка
-    // линейности под группой со своим пространством — связью «пространство шейдинга →
-    // группа»; тождество — только у равных профилей; серый в CMYK — кривая K.
+    // Diff review of step 5g, item 2; `research/27` §18.2, §18.6 G1–G5, G7: the linearity check
+    // under a group with its own space is by the link 'shading space → group'; the identity is only
+    // for equal profiles; gray into CMYK is the K curve.
     let page_cs = |name: &str, kind: Shade, cs: &str| {
         case(
             format!("Ш-{name}-в-группе-{}", &cs[7..]),
@@ -8513,15 +8430,15 @@ fn shadings() -> Vec<Case> {
         }
     }
     cases.push(page_cs("B2", Shade::RampB2, "/DeviceRGB"));
-    // Без группы страницы: серый — кривая K, CMYK — тождество.
+    // Without a page group: gray is the K curve, CMYK is the identity.
     for (name, kind) in [("CMYK", Shade::RampCmyk), ("Gray", Shade::RampGray)] {
         cases.push(case(
             format!("Ш-{name}-без-группы"),
             &on(vec![shade(kind, false, None, none)]),
         ));
     }
-    // Группа формы `/CS /DeviceRGB`: изолированная — связью группы, неизолированная —
-    // `/CS` не действует (Г5).
+    // A form group `/CS /DeviceRGB`: an isolated one is by the group link, for a non-isolated one
+    // `/CS` has no effect (G5).
     for isolated in [true, false] {
         cases.push(case(
             format!("Ш-CMYK-в-форме-RGB-{}", if isolated { "I" } else { "не-I" }),
@@ -8538,14 +8455,15 @@ fn shadings() -> Vec<Case> {
     cases
 }
 
-/// ШМ — шейдинг в мягкой маске и под ней (шаг 6; `research/27` §18.3, §18.6 М1–М8):
-/// маска Luminosity, в `/G` — осевой шейдинг на всю операцию, под маской — K 100 % над C
-/// (пластина K — маска, §8.3). Случаи и их число — коммитом до первой сверки с gs.
+/// ShM: a shading in a soft mask and under it (step 6; `research/27` §18.3, §18.6 M1–M8): a
+/// Luminosity mask, `/G` holds an axial shading over the whole operation, under the mask is K 100 %
+/// over C (the K plate is the mask, §8.3). The cases and their number are fixed by a commit before
+/// the first comparison with gs.
 fn mask_shadings() -> Vec<Case> {
     let mut cases = Vec::new();
     let none = |_: &mut Fill| {};
     let sm = |v: &'static str| move |p: &mut Fill| p.extra = Some(format!("/SM {v}"));
-    // `before` — до `gs` с маской, `after` — между ним и объектом под маской.
+    // `before` is before `gs` with the mask, `after` is between it and the object under the mask.
     let scene = |inner: Vec<Item>, mask: Mask, before: Vec<Item>, after: Vec<Item>| {
         let mut items = vec![fill(C)];
         items.extend(before);
@@ -8566,7 +8484,7 @@ fn mask_shadings() -> Vec<Case> {
         )
     };
     let mut add = |name: &str, sc: Scene| cases.push(case(format!("ШМ-{name}"), &sc));
-    // М1: `/CS` группы маски на проверку не влияет.
+    // M1: the `/CS` of the mask group does not affect the check.
     for (name, cs) in [
         ("gray", Some("/DeviceGray")),
         ("rgb", Some("/DeviceRGB")),
@@ -8582,7 +8500,7 @@ fn mask_shadings() -> Vec<Case> {
             scene(vec![knee()], mask, vec![], vec![]),
         );
     }
-    // М2: RGB — практически линейно; `/SM` внутри маски.
+    // M2: RGB is practically linear; `/SM` inside the mask.
     for v in ["0.02", "0.001"] {
         add(
             &format!("2-rgb-sm{v}"),
@@ -8594,7 +8512,7 @@ fn mask_shadings() -> Vec<Case> {
             ),
         );
     }
-    // М3: ICCBased — служебный профиль по числу компонент.
+    // M3: ICCBased is a service profile by the number of components.
     add(
         "3-icc-wide",
         scene(
@@ -8613,7 +8531,7 @@ fn mask_shadings() -> Vec<Case> {
             vec![],
         ),
     );
-    // М4: серый — тождество; сшитая функция делится только на своей границе.
+    // M4: gray is the identity; a stitching function is divided only at its own boundary.
     add(
         "4-gray-sm0.2",
         scene(
@@ -8632,10 +8550,10 @@ fn mask_shadings() -> Vec<Case> {
             vec![],
         ),
     );
-    // М5: изолированная группа с `/CS` в маске — служебный профиль её пространства.
-    // CMYK в служебный RGB: у профилей маски описан только Y (`research/27` §8.3), а
-    // проверка §6.9 идёт по трём каналам RGB — граница кусков у излома у gs другая (замер
-    // шага 6: столбцы 7–8 при 72 dpi), модели нет.
+    // M5: an isolated group with `/CS` in a mask: the service profile of its space. CMYK into the
+    // service RGB: for the mask profiles only Y is described (`research/27` §8.3), while the §6.9
+    // check goes over the three RGB channels: the boundary of the pieces at the kink is different
+    // in gs (measurement of step 6: columns 7–8 at 72 dpi), there is no model.
     let mut nested = |name: &str, sc: Scene, label: &'static str| {
         cases.push(case(format!("ШМ-{name}"), &sc).expect(Expect::NotReady(label)));
     };
@@ -8649,7 +8567,7 @@ fn mask_shadings() -> Vec<Case> {
         ),
         "R5+",
     );
-    // Буфер RGB в служебный CMYK: обратной таблицы CMYK маски нет в описании.
+    // An RGB buffer into the service CMYK: the description has no inverse CMYK table of the mask.
     nested(
         "5-cmyk-rgb-вложенная",
         scene(
@@ -8706,8 +8624,8 @@ fn mask_shadings() -> Vec<Case> {
             vec![],
         ),
     );
-    // Серый во вложенной CMYK-группе маски: связь служебных профилей или только K, как
-    // у серого в CMYK-группе вне маски (`research/23` §4.4) — §18.3 не говорит.
+    // Gray in a nested CMYK mask group: a link of the service profiles or only K, as for gray in a
+    // CMYK group outside a mask (`research/23` §4.4): §18.3 does not say.
     add(
         "5-cmyk-gray",
         scene(
@@ -8762,8 +8680,8 @@ fn mask_shadings() -> Vec<Case> {
             vec![],
         ),
     );
-    // М6: состояние маски — снятое при `gs`: (а) `/SM` после `gs` с маской, (б) до него,
-    // (в) в том же `ExtGState`; то же с `/RI`.
+    // M6: the mask state is the one captured at `gs`: (a) `/SM` after `gs` with the mask, (b)
+    // before it, (v) in the same `ExtGState`; the same with `/RI`.
     for (name, keys) in [("sm", "/SM 0.2"), ("ri", "/RI /Perceptual")] {
         add(
             &format!("6а-{name}"),
@@ -8796,8 +8714,8 @@ fn mask_shadings() -> Vec<Case> {
             ),
         );
     }
-    // Цвет заливки до `gs` с маской и заливка без цвета в маске: что ещё берётся из
-    // снятого состояния (§18.3 п. 6 — «копия состояния»).
+    // The fill colour before `gs` with the mask and a fill without a colour in the mask: what else
+    // is taken from the captured state (§18.3 item 6: 'a copy of the state').
     add(
         "6-цвет",
         scene(
@@ -8807,7 +8725,7 @@ fn mask_shadings() -> Vec<Case> {
             vec![],
         ),
     );
-    // Цвет вызывающего при `/CS` группы маски и в группе формы с `/CS`.
+    // The caller's colour at `/CS` of the mask group and in a form group with `/CS`.
     for (name, cs, color) in [
         ("6-цвет-cs-gray", Some("/DeviceGray"), "0.6 g"),
         ("6-цвет-cs-rgb", Some("/DeviceRGB"), "0.6 g"),
@@ -8847,10 +8765,10 @@ fn mask_shadings() -> Vec<Case> {
             ]),
         );
     }
-    // Обтравка при `gs` — тоже из снятого состояния: шейдинг маски рисуется под ней, и
-    // разбиение шейдинга на трапеции идёт по её рамке (страница корпуса `78c88a21512e`
-    // стр. 1176: без обтравки вызывающего — разница в 1 уровень). Шейдинг маски повёрнут;
-    // `RampGray` вне страницы — только ради ресурса `/SRampGray`.
+    // A clip at `gs` is also from the captured state: the mask shading is drawn under it, and the
+    // split of the shading into trapezoids goes by its frame (corpus page `78c88a21512e` p. 1176:
+    // without the caller's clip, a difference of 1 level). The mask shading is rotated; `RampGray`
+    // outside the page is only for the sake of the resource `/SRampGray`.
     for (name, cm) in [
         ("6-обтравка-повёрнутый", "0.6 0.8 -0.8 0.6 3.3 -0.7"),
         ("6-обтравка-прямой", "1 0 0 1 0 0"),
@@ -8870,7 +8788,7 @@ fn mask_shadings() -> Vec<Case> {
             ),
         );
     }
-    // М7: `/BC` и `/TR` в проверке не участвуют.
+    // M7: `/BC` and `/TR` do not take part in the check.
     add(
         "7-bc",
         scene(
@@ -8895,8 +8813,8 @@ fn mask_shadings() -> Vec<Case> {
             vec![],
         ),
     );
-    // М8: плашка страницы в маске — через запасное в уровнях серого маски; та же плашка
-    // на странице (над плиткой) — «линейно всегда».
+    // M8: a page spot colourant in a mask goes through the alternate in the gray levels of the
+    // mask; the same spot colourant on the page (over a tile) is 'always linear'.
     let mut spot = scene(
         vec![shade(Shade::RampB3, false, None, none)],
         Mask::default(),
@@ -8906,7 +8824,8 @@ fn mask_shadings() -> Vec<Case> {
     add("8-плашка", spot.clone());
     spot.items.remove(1);
     add("8-плашка-только-в-маске", spot);
-    // Объект под маской — цель проверки — буфер родителя (§18.3): группа страницы RGB.
+    // The object under the mask, the target of the check, is the parent buffer (§18.3): an RGB page
+    // group.
     let rgb_page = |items: Vec<Item>| Scene {
         page: Some(Page {
             cs: Some("/DeviceRGB".into()),
@@ -8928,9 +8847,9 @@ fn mask_shadings() -> Vec<Case> {
             rgb_page(vec![fill(C), gray_mask(), shade(kind, false, None, none)]),
         );
     }
-    // Как в корпусе (`measurements.md`, шаг 6): группа страницы RGB; (1) в маске — серый
-    // сшитый, под ней — RGB; (2) маска `/BC [0]` `/CS /DeviceGray`, в ней — изолированная
-    // группа RGB с RGB-шейдингом, под маской — неизолированная группа.
+    // As in the corpus (`measurements.md`, step 6): an RGB page group; (1) in the mask a stitched
+    // gray, under it RGB; (2) a mask `/BC [0]` `/CS /DeviceGray`, in it an isolated RGB group with
+    // an RGB shading, under the mask a non-isolated group.
     add(
         "как-корпус-1",
         rgb_page(vec![
@@ -8962,10 +8881,10 @@ fn mask_shadings() -> Vec<Case> {
             Item::Group(vec![fill(Col::Rgb([200, 60, 30]))], Group::default()),
         ]),
     );
-    // Ревью диффа шага 6 (`review.md`, решения координатора). С1а: сброс группы маски по
-    // ISO 32000-1 §11.6.6 — при `gs` с маской уже действуют `/ca 0.5 /BM /Multiply` и
-    // прежняя маска состояния; в новой маске две заливки с перекрытием — режим Normal,
-    // альфа 1, маски нет.
+    // Diff review of step 6 (`review.md`, the coordinator's decisions). S1a: a reset of the mask
+    // group by ISO 32000-1 §11.6.6: at `gs` with the mask `/ca 0.5 /BM /Multiply` and the former
+    // state mask are already in effect; in the new mask two overlapping fills are Normal mode,
+    // alpha 1, no mask.
     add(
         "6-сброс",
         scene(
@@ -8981,8 +8900,8 @@ fn mask_shadings() -> Vec<Case> {
             vec![],
         ),
     );
-    // С2: оверпринт во вложенной CMYK-группе маски действует (буфер вычитательный): C на
-    // всю операцию, затем `op` OPM 1 и M полосой — в полосе яркость C + M.
+    // S2: overprint in a nested CMYK mask group works (the buffer is subtractive): C over the whole
+    // operation, then `op` OPM 1 and M as a strip: in the strip the luminosity is C + M.
     add(
         "5-cmyk-op",
         scene(
@@ -8999,8 +8918,8 @@ fn mask_shadings() -> Vec<Case> {
             vec![],
         ),
     );
-    // Ж2: серый объект в группе маски со служебным RGB (Gray → Rgb) и изолированная серая
-    // группа внутри такой группы (буфер Gray → Rgb).
+    // Zh2: a gray object in a mask group with the service RGB (Gray → Rgb) and an isolated gray
+    // group inside such a group (buffer Gray → Rgb).
     add(
         "5-rgb-серые-полосы",
         scene(
@@ -9030,15 +8949,16 @@ fn mask_shadings() -> Vec<Case> {
             vec![],
         ),
     );
-    // Ж3: `AIS` и `TK` того же `ExtGState`, что `/SMask`, — после `/SMask` по порядку
-    // ключей gs (`research/27` §18.3 п. 6), в снимок маски не входят. `AIS` различим
-    // только плоскостью формы в выбивании (§6.5): в маске — выбивающая группа, в ней
-    // белая заливка, затем под своей маской (серый 128) изолированная группа с заливкой
-    // `ca 0.5` в углу. С `AIS` форма группы 128 — пропуск (белое остаётся), без `AIS` —
-    // форма 255, группа выбивает белое. `ШМ-6-ais-в-маске` — `AIS` задан в потоке маски.
-    // Прежние входы (замер gs после коммита ожиданий): выбивание заливок одной группы
-    // форму не смотрит — `AIS` не различим; группа из одной заливки `ca 0` в выбивающем
-    // родителе у gs не выбивает и без `AIS` (строка очереди) — заменены до пересчёта.
+    // Zh3: `AIS` and `TK` of the same `ExtGState` as `/SMask` come after `/SMask` by the gs key
+    // order (`research/27` §18.3 item 6) and do not enter the mask snapshot. `AIS` is
+    // distinguishable only by the shape plane in knockout (§6.5): a knockout group in the mask, in
+    // it a white fill, then under its own mask (gray 128) an isolated group with a `ca 0.5` fill in
+    // the corner. With `AIS` the group shape 128 is a skip (the white stays), without `AIS` the
+    // shape is 255 and the group knocks out the white. `ShM-6-ais-v-maske`: `AIS` is set in the
+    // mask stream. The former inputs (a gs measurement after the commit of the expectations): the
+    // knockout of the fills of one group does not look at the shape, so `AIS` is not
+    // distinguishable; a group of one `ca 0` fill in a knockout parent does not knock out in gs
+    // even without `AIS` (a queue line): replaced before the recompute.
     let ais = |state: Option<&str>| {
         let mut inner: Vec<Item> = state.map(|s| Item::State(s.into())).into_iter().collect();
         inner.push(Item::Group(
@@ -9079,7 +8999,7 @@ fn mask_shadings() -> Vec<Case> {
         "6-ais-в-маске",
         scene(ais(Some("/AIS true")), Mask::default(), vec![], vec![]),
     );
-    // `TK`: два перекрытых квадрата `ca 0.5` в маске.
+    // `TK`: two overlapping `ca 0.5` squares in a mask.
     add(
         "6-tk",
         scene(
@@ -9099,8 +9019,8 @@ fn mask_shadings() -> Vec<Case> {
             vec![],
         ),
     );
-    // `/CS` ICCBased группы маски: до S1-40 — `R10+`; с S1-40 (бриф Р4, решение Ильи
-    // 2026-12-01) профиль `/CS` маски не применяется, как gs.
+    // The `/CS` ICCBased of the mask group: before S1-40 it is `R10+`; since S1-40 (brief R4, the
+    // decision of Ilya 2026-12-01) the mask `/CS` profile is not applied, as in gs.
     cases.push(case(
         "ШМ-1-icc",
         &scene(
@@ -9116,12 +9036,12 @@ fn mask_shadings() -> Vec<Case> {
     cases
 }
 
-/// Р1–Р6 (`research/27` §18.5, §18.6): рамка группы шейдинга у заливки узором. Прямоугольник
-/// узором K (`FlatK`) над C; стороны — в пикселях устройства при своём dpi, дробь `d` у
-/// одной стороны, прочие — на целых. Двойник — та же заливка при `ca` 1 в неизолированной
-/// выбивающей группе формы с `ca 0.5` (или `/BM`), где gs не режет. Свой рендер — по
-/// стандарту и равен gs двойника; запись `pdf.by_standard` — ровно тогда, когда gs режет
-/// (его эталон страницы ≠ эталону двойника).
+/// R1–R6 (`research/27` §18.5, §18.6): the frame of the shading group for a pattern fill. A
+/// rectangle with a K pattern (`FlatK`) over C; the sides are in device pixels at the case's own
+/// dpi, the fraction `d` at one side, the others on integers. The twin is the same fill at `ca` 1
+/// in a non-isolated knockout group of a form with `ca 0.5` (or `/BM`) where gs does not cut. The
+/// own render is by the standard and equals the gs of the twin; the `pdf.by_standard` record is
+/// present exactly when gs cuts (its page reference ≠ the twin reference).
 struct Frame {
     name: String,
     dpi: u32,
@@ -9131,8 +9051,8 @@ struct Frame {
 
 fn frame_cases() -> Vec<Frame> {
     let mut out = Vec::new();
-    // Страница 24 × 72 pt — целое число пикселей при 72, 150 и 300 dpi. Пиксели
-    // устройства → pt: x = px·72/dpi; y — от верха страницы.
+    // A 24 × 72 pt page is a whole number of pixels at 72, 150 and 300 dpi. Device pixels → pt: x =
+    // px·72/dpi; y is from the top of the page.
     let pt = |px: f64, dpi: u32| px * 72.0 / f64::from(dpi);
     let ypt = |px: f64, dpi: u32| 72.0 - px * 72.0 / f64::from(dpi);
     let sized = |mut sc: Scene| {
@@ -9152,8 +9072,8 @@ fn frame_cases() -> Vec<Frame> {
             ypt(t, dpi)
         )
     };
-    // Целые стороны при dpi: левая ≈ 2 pt, правая ≈ 7 pt, верх ≈ 65 pt от верха
-    // страницы (y 7 pt), низ ≈ 70 (y 2 pt) — внутри заливки C плитки.
+    // The integer sides at dpi: the left ≈ 2 pt, the right ≈ 7 pt, the top ≈ 65 pt from the top of
+    // the page (y 7 pt), the bottom ≈ 70 (y 2 pt): inside the C fill of the tile.
     let sides = |dpi: u32| {
         let k = f64::from(dpi) / 72.0;
         (
@@ -9188,7 +9108,7 @@ fn frame_cases() -> Vec<Frame> {
         v
     };
     const SIDE: [&str; 4] = ["лев", "прав", "верх", "низ"];
-    // Р1: 72 dpi, d ∈ {¼, ½, ½ + 1/256, ¾}; Р2: 150 и 300 dpi, d ∈ {¼, ¾}.
+    // R1: 72 dpi, d ∈ {¼, ½, ½ + 1/256, ¾}; R2: 150 and 300 dpi, d ∈ {¼, ¾}.
     for (dpi, ds) in [
         (72, &[0.25, 0.5, 0.5 + 1.0 / 256.0, 0.75][..]),
         (150, &[0.25, 0.75][..]),
@@ -9207,7 +9127,7 @@ fn frame_cases() -> Vec<Frame> {
             }
         }
     }
-    // Р3: `sh` под обтравкой тем же прямоугольником — потерь нет ни при каком d.
+    // R3: `sh` under a clip by the same rectangle: there is no loss at any d.
     for (side, side_name) in SIDE.iter().enumerate().take(2) {
         for d in [0.25, 0.75] {
             let [l, r, t, b] = one_side(side, d, 72);
@@ -9223,11 +9143,11 @@ fn frame_cases() -> Vec<Frame> {
             });
         }
     }
-    // Р4: левая сторона — кривая (x0, t) → (x0, b) с контрольными (x0 − a, t), (x0, b):
-    // видимый край — x0 − 4a/9 (s = ⅓), дробь ¾ (потерялся бы без контрольных точек);
-    // первая контрольная точка на 2 px левее видимого края (a = 3,6). Путь — внутри
-    // плитки: у двойника `/BBox` формы — плитка (замер шага 6: вторая контрольная точка
-    // далеко справа выводила заливку за `/BBox` двойника).
+    // R4: the left side is a curve (x0, t) → (x0, b) with the control points (x0 − a, t), (x0, b):
+    // the visible edge is x0 − 4a/9 (s = ⅓), the fraction ¾ (it would be lost without the control
+    // points); the first control point is 2 px left of the visible edge (a = 3.6). The path is
+    // inside the tile: in the twin the `/BBox` of the form is the tile (measurement of step 6: a
+    // second control point far to the right took the fill beyond the `/BBox` of the twin).
     {
         let (l, r, t, b) = sides(72);
         let a = 3.6;
@@ -9254,7 +9174,7 @@ fn frame_cases() -> Vec<Frame> {
             twin: twin_page(path, ca_group()),
         });
     }
-    // Р5: `ca` 1 — при Normal группы шейдинга нет, потерь нет; при Multiply — есть.
+    // R5: `ca` 1: with Normal there is no shading group, no loss; with Multiply there is.
     for dpi in [72, 300] {
         let [l, r, t, b] = one_side(1, 0.25, dpi);
         let path = rect(l, r, t, b, dpi);
@@ -9284,9 +9204,10 @@ fn frame_cases() -> Vec<Frame> {
             ),
         });
     }
-    // Р6: обводка узором с `CA 0.5` (`2 w`, отрезок по оси) — объект шейдинга (бриф S1-73
-    // П2, Т4; до П2 — «R10 (S1-20, шаг 5)»); замер gs: страница = двойник (обводка при `CA`
-    // 1 в группе с `ca 0.5`), рамка группы у обводки — по точкам с выносом, не режет.
+    // R6: a stroke with a pattern with `CA 0.5` (`2 w`, an axis-aligned segment) is a shading
+    // object (brief S1-73 P2, T4; before P2: 'R10 (S1-20, step 5)'); gs measurement: the page = the
+    // twin (a stroke at `CA` 1 in a group with `ca 0.5`), the group frame of a stroke is by the
+    // points with an extension, it does not cut.
     for d in [0.25, 0.75] {
         let stroke = |head: &str| {
             format!(
@@ -9298,7 +9219,8 @@ fn frame_cases() -> Vec<Frame> {
             )
         };
         let base = |items: Vec<Item>| {
-            // Узоры — в ресурсах сцены, если в ней есть шейдинг: точка вне плитки.
+            // The patterns are in the scene resources if it has a shading: a point outside the
+            // tile.
             let mut v = vec![
                 fill(C),
                 shade(Shade::FlatK, false, Some("0 0 0 0 re"), |_| {}),
@@ -9318,11 +9240,11 @@ fn frame_cases() -> Vec<Frame> {
     out
 }
 
-/// Есть ли у своего рендера страницы запись `pdf.by_standard` о рамке группы шейдинга
-/// (охват узора-шейдинга урезан у gs).
+/// Whether the own render of the page has a `pdf.by_standard` record about the shading group frame
+/// (the extent of the shading pattern is trimmed in gs).
 fn frame_noted(page: &[u8], dpi: u32) -> bool {
     let doc = common::open(page);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page can be read");
     ifpdf_render::render(&doc, &page, &common::gs_options(dpi)).is_ok_and(|r| {
         r.warnings.iter().any(|w| {
             w.code == ifpdf_color::BY_STANDARD && w.text.contains("with a shading pattern")
@@ -9330,13 +9252,14 @@ fn frame_noted(page: &[u8], dpi: u32) -> bool {
     })
 }
 
-/// Хеши Р1–Р5 (ревью диффа шага 6, Ж1): свой рендер страницы — хеш пластин gs двойника и
-/// запись `pdf.by_standard` ⇔ gs режет; пишет и сверяет `pattern_frame_against_gs`,
-/// без gs сверяет `hashes`. Режим gs (бриф S1-39, А5) сверяется с gs страницы там же.
+/// The hashes R1–R5 (diff review of step 6, Zh1): the own render of the page: the gs plate hash of
+/// the twin and a `pdf.by_standard` record ⇔ gs cuts; `pattern_frame_against_gs` writes and
+/// compares, without gs `hashes` compares. The gs mode (brief S1-39, A5) is compared with the gs of
+/// the page there too.
 const FRAME_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/pattern_frame.tsv");
 
-/// Строка файла хешей Р1–Р5: имя, dpi, sha256 входа страницы, хеш пластин, запись
-/// `pdf.by_standard` (`да`/`нет`).
+/// A row of the hash file R1–R5: name, dpi, the sha256 of the page input, the plate hash, the
+/// `pdf.by_standard` record (the Russian words for yes and no).
 fn frame_line(f: &Frame, page: &[u8], hash: &str, noted: bool) -> String {
     format!(
         "{}\t{}\t{}\t{hash}\t{}",
@@ -9358,7 +9281,7 @@ fn read_frame_file() -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Р1–Р5 без gs (Ж1): свой рендер и запись `pdf.by_standard` — по файлу хешей.
+/// R1–R5 without gs (Zh1): the own render and the `pdf.by_standard` record are by the hash file.
 fn frame_errors() -> Vec<String> {
     let file = read_frame_file();
     let mut errors = Vec::new();
@@ -9367,10 +9290,7 @@ fn frame_errors() -> Vec<String> {
         seen += 1;
         let page = scene::pdf(&f.page);
         let Some(want) = file.get(&f.name) else {
-            errors.push(format!(
-                "{}: нет строки в pattern_frame.tsv; {HINT}",
-                f.name
-            ));
+            errors.push(format!("{}: no row in pattern_frame.tsv; {HINT}", f.name));
             continue;
         };
         match ours(&page, &common::gs_options(f.dpi)) {
@@ -9386,21 +9306,21 @@ fn frame_errors() -> Vec<String> {
     }
     if file.len() != seen {
         errors.push(format!(
-            "pattern_frame.tsv: строк {}, случаев {seen}; {HINT}",
+            "pattern_frame.tsv: rows {}, cases {seen}; {HINT}",
             file.len()
         ));
     }
     errors
 }
 
-/// Р1–Р6 против gs: свой рендер = gs двойника; `pdf.by_standard` ⇔ gs страницы ≠ gs
-/// двойника (gs режет рамкой группы шейдинга, `research/27` §18.5). Строки файла хешей —
-/// из эталонов gs (хеш двойника и «режет»); пересчёт — `PDFE_RENDER_REGEN=1`.
+/// R1–R6 against gs: the own render = gs of the twin; `pdf.by_standard` ⇔ gs of the page ≠ gs of
+/// the twin (gs cuts by the shading group frame, `research/27` §18.5). The rows of the hash file
+/// are from the gs references (the twin hash and 'cuts'); the recompute is `PDFE_RENDER_REGEN=1`.
 #[test]
 fn pattern_frame_against_gs() {
     let regen = std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1");
     if !gs_ready("pattern_frame_against_gs") {
-        assert!(!regen, "пересчёт файла — только с gs на macOS");
+        assert!(!regen, "regenerating the file: only with gs on macOS");
         return;
     }
     let cache = cache();
@@ -9431,7 +9351,7 @@ fn pattern_frame_against_gs() {
         cut += usize::from(differs);
         let line = frame_line(f, &page, &gs_twin, differs);
         if !regen && file.get(&f.name) != Some(&line) {
-            bad.push(format!("{}: файл ≠ gs ({line}); {HINT}", f.name));
+            bad.push(format!("{}: file ≠ gs ({line}); {HINT}", f.name));
         }
         lines.push(line);
         match ours(&page, &common::gs_options(f.dpi)) {
@@ -9440,20 +9360,21 @@ fn pattern_frame_against_gs() {
                 if own != gs_twin {
                     bad.push(format!("{}: свой {own} ≠ gs двойника {gs_twin}", f.name));
                 }
-                // Запись о рамке группы шейдинга — заливки (или обводки, бриф S1-73 П2)
-                // узором-шейдингом; прочие записи `pdf.by_standard` не о ней (у обводки Р6
-                // при 72 dpi — правило обводки S1-24, табл. 52 `/SA`).
+                // The record about the shading group frame is for fills (or strokes, brief S1-73
+                // P2) with a shading pattern; the other `pdf.by_standard` records are not about it
+                // (for the R6 stroke at 72 dpi it is the stroke rule of S1-24, table 52 `/SA`).
                 let noted = frame_noted(&page, f.dpi);
                 if noted != differs {
                     bad.push(format!(
-                        "{}: запись pdf.by_standard {noted}, а gs режет {differs}",
+                        "{}: pdf.by_standard record {noted}, but gs cuts {differs}",
                         f.name
                     ));
                 }
             }
             Err(e) => bad.push(format!("{}: рендер {e}", f.name)),
         }
-        // Режим gs (бриф S1-39, Р3, А5): рамка группы шейдинга режет, как gs страницы.
+        // The gs mode (brief S1-39, R3, A5): the shading group frame cuts, as in the gs of the
+        // page.
         let mut options = common::gs_options(f.dpi);
         common::gs_rules(&mut options, true);
         match ours(&page, &options) {
@@ -9477,10 +9398,10 @@ fn pattern_frame_against_gs() {
             text.push('\n');
         }
         fs::write(FRAME_FILE, text).unwrap();
-        eprintln!("pattern_frame.tsv пересчитан");
+        eprintln!("pattern_frame.tsv regenerated");
     } else if file.len() != lines.len() {
         bad.push(format!(
-            "pattern_frame.tsv: строк {}, случаев {}; {HINT}",
+            "pattern_frame.tsv: rows {}, cases {}; {HINT}",
             file.len(),
             lines.len()
         ));
@@ -9488,16 +9409,16 @@ fn pattern_frame_against_gs() {
     let kept = if bad.is_empty() {
         String::new()
     } else {
-        format!(" (входы — {})", inputs.keep().display())
+        format!(" (inputs — {})", inputs.keep().display())
     };
     assert!(
         bad.is_empty(),
-        "Р1–Р6{kept}: {} из {}:\n{}",
+        "R1–R6{kept}: {} of {}:\n{}",
         bad.len(),
         cases.len(),
         bad.join("\n")
     );
-    eprintln!("Р1–Р6: {} случаев, gs режет в {cut}", cases.len());
+    eprintln!("R1–R6: {} cases, gs cuts in {cut}", cases.len());
 }
 
 fn stroke(path: &str, op: &str, color: Col, fill: Option<Col>, line: &str, gs: &str) -> Item {
@@ -9516,14 +9437,14 @@ fn stroke(path: &str, op: &str, color: Col, fill: Option<Col>, line: &str, gs: &
     }))
 }
 
-/// ТО — обводка текста в компоновщике (шаг 5г; `research/27` §17.11 п. 4; замер
-/// `method/m_tstroke.py`): режимы 1, 2, 5, 6, Liberation Sans 30 pt на странице 200 × 40 pt
-/// над голубым фоном. Глифы без перекрытия («HIH») — как gs: альфы, режим, оверпринт,
-/// маска, неявная группа режимов 2 и 6, обтравка 5 и 6. С перекрытием («HH», `-14 Tc`) —
-/// по стандарту там, где gs (весь показ — один путь) иначе: при `TK` false глифы
-/// составляются друг с другом (ISO 32000-1 §9.3.8), заливка и обводка — по глифу (§9.3.6);
-/// двойник — те же глифы отдельными показами. Признак у пути глифа — правило глифа (`op`,
-/// `OP` при Normal его не дают).
+/// TO: text stroke in the compositor (step 5g; `research/27` §17.11 item 4; measurement
+/// `method/m_tstroke.py`): modes 1, 2, 5, 6, Liberation Sans 30 pt on a 200 × 40 pt page over a
+/// cyan background. Glyphs without overlap ('HIH') are as in gs: alphas, mode, overprint, mask, the
+/// implicit group of modes 2 and 6, clip of 5 and 6. With overlap ('HH', `-14 Tc`) by the standard
+/// where gs (the whole show is one path) does otherwise: at `TK` false the glyphs are composed with
+/// each other (ISO 32000-1 §9.3.8), the fill and the stroke are per glyph (§9.3.6); the twin is the
+/// same glyphs as separate shows. The feature of a glyph path is the glyph rule (`op`, `OP` at
+/// Normal do not give it).
 fn text_strokes() -> Vec<Case> {
     let mut cases = Vec::new();
     let bg = || stroke("0 0 200 40 re", "f", K, Some(C), "", "");
@@ -9547,11 +9468,11 @@ fn text_strokes() -> Vec<Case> {
         sc.size = Some((200, 40));
         sc
     };
-    // Толщина 2: тоньше — при 72 dpi подгонка gs (S1-24, `pdf.by_standard`).
+    // Width 2: thinner ones at 72 dpi get the gs adjustment (S1-24, `pdf.by_standard`).
     let k_stroke = "2 w 0 0 0 1 K";
     let m_fill = M.clone();
     let mut add = |name: &str, sc: Scene| cases.push(case(format!("ТО-{name}"), &sc));
-    // Без перекрытия — как gs.
+    // Without overlap: as gs.
     for (name, render, keys, tk) in [
         ("1", 1, "", None),
         ("1-CA", 1, "/CA 0.5", None),
@@ -9580,10 +9501,10 @@ fn text_strokes() -> Vec<Case> {
             ]),
         );
     }
-    // Режим 2 с `op`, `OP` и `ca` = `CA` (§11.7.4.4: невыбивающая группа с
-    // `CompatibleOverprint`): над закрашенным фоном gs обводку теряет (замер
-    // `method/m_tstroke_op.py`). Двойник — та же группа формой с `/ca 0.5`: заливка режимом
-    // 2 с невидимой обводкой и `op`, затем обводка режимом 1 с `OP`.
+    // Mode 2 with `op`, `OP` and `ca` = `CA` (§11.7.4.4: a non-knockout group with
+    // `CompatibleOverprint`): over a painted background gs loses the stroke (measurement
+    // `method/m_tstroke_op.py`). The twin is the same group as a form with `/ca 0.5`: a fill by
+    // mode 2 with an invisible stroke and `op`, then a stroke by mode 1 with `OP`.
     let op_keys = "/op true /OP true /OPM 1";
     let one = scene(vec![
         bg(),
@@ -9616,10 +9537,10 @@ fn text_strokes() -> Vec<Case> {
         ),
     ]);
     let mut extra = vec![case("ТО-2-op-OP-ca-CA", &one).standard_as(
-        "ISO 32000-1 §11.7.4.4: op, OP, ca = CA — группа с CompatibleOverprint",
+        "ISO 32000-1 §11.7.4.4: op, OP, ca = CA: a group with CompatibleOverprint",
         &twin,
     )];
-    // Под мягкой маской состояния.
+    // Under a soft state mask.
     for (name, render) in [("1-маска", 1), ("2-маска", 2)] {
         add(
             name,
@@ -9634,7 +9555,7 @@ fn text_strokes() -> Vec<Case> {
             ]),
         );
     }
-    // Обтравка 5 и 6.
+    // Clip of 5 and 6.
     for (name, render) in [("5-CA", 5), ("6-ca-CA", 6)] {
         let mut t = sans(&["HIH"], render, k_stroke, None);
         t.clip_fill = Some(Col::Cmyk([0, 0, 255, 0]));
@@ -9646,8 +9567,9 @@ fn text_strokes() -> Vec<Case> {
             ]),
         );
     }
-    // Признак у пути глифа: альфа даёт, `OP` при Normal — нет, с Darken — да; у частей
-    // режима 2 — правило `B` (`ca` при `CA` 1 обводке его не даёт, `ca` с `OP` — даёт).
+    // The feature of a glyph path: alpha gives it, `OP` at Normal does not, with Darken it does;
+    // for the parts of mode 2 the rule is `B` (`ca` at `CA` 1 does not give it to the stroke, `ca`
+    // with `OP` does).
     let tilted = "0.99 0.12 -0.12 0.99 3 6 Tm";
     for (name, render, keys) in [
         ("признак-1-CA", 1, "/CA 0.9999999"),
@@ -9665,10 +9587,10 @@ fn text_strokes() -> Vec<Case> {
         };
         add(name, scene(vec![text(t, fill_col, gs_of(keys))]));
     }
-    // Перекрытие глифов показа: при `TK` true (выбивающая группа) и одной краске — как
-    // gs; при `TK` false или разных красках заливки и обводки — по стандарту.
-    // Прямые края: у косых gs ещё и составляет дважды пиксели узких вырезов (§17.2 п. 3).
-    // Кегль 48 на странице 200 × 60 pt: внутри штрихов заливка видна и при 72 dpi.
+    // Overlap of the glyphs of a show: at `TK` true (a knockout group) and one colourant the same
+    // as gs; at `TK` false or different colourants of the fill and the stroke by the standard.
+    // Straight edges: for slanted ones gs also composes the pixels of narrow notches twice (§17.2
+    // item 3). Size 48 on a 200 × 60 pt page: inside the strokes the fill is visible at 72 dpi too.
     let overlap = "2 w 0 0 0 1 K -20 Tc";
     let big = |shows: &[&str], render: u8, tk: Option<bool>| Text {
         size: 48,
@@ -9700,7 +9622,7 @@ fn text_strokes() -> Vec<Case> {
             "/CA 0.5",
             Some(false),
             m_fill.clone(),
-            "ISO 32000-1 §9.3.8: TK false — глифы составляются друг с другом",
+            "ISO 32000-1 §9.3.8: TK false: the glyphs are composed with each other",
         ),
         (
             "2-внахлёст",
@@ -9708,7 +9630,7 @@ fn text_strokes() -> Vec<Case> {
             "",
             None,
             m_fill.clone(),
-            "ISO 32000-1 §9.3.6: заливка и обводка по глифу",
+            "ISO 32000-1 §9.3.6: fill and stroke per glyph",
         ),
         (
             "2-ca-CA-внахлёст",
@@ -9716,7 +9638,7 @@ fn text_strokes() -> Vec<Case> {
             "/ca 0.5 /CA 0.5",
             None,
             m_fill.clone(),
-            "ISO 32000-1 §9.3.6, §11.7.4.4: глиф — свой объект заливки и обводки",
+            "ISO 32000-1 §9.3.6, §11.7.4.4: a glyph is its own object of fill and stroke",
         ),
         (
             "2-ca-CA-внахлёст-tk-false",
@@ -9724,7 +9646,7 @@ fn text_strokes() -> Vec<Case> {
             "/ca 0.5 /CA 0.5",
             Some(false),
             K,
-            "ISO 32000-1 §9.3.8, §11.7.4.4: TK false — глифы составляются друг с другом",
+            "ISO 32000-1 §9.3.8, §11.7.4.4: TK false: the glyphs are composed with each other",
         ),
     ];
     for (name, render, keys, tk, col, clause) in standard {
@@ -9736,7 +9658,7 @@ fn text_strokes() -> Vec<Case> {
             bg(),
             text(big(&["H", "H"], render, tk), col, gs_of(keys)),
         ]);
-        // Режим gs — весь показ одним объектом, как gs.
+        // The gs mode is the whole show as one object, as gs.
         extra.push(
             case(format!("ТО-{name}"), &one)
                 .standard_as(clause, &twin)
@@ -9747,11 +9669,12 @@ fn text_strokes() -> Vec<Case> {
     cases
 }
 
-/// О — обводка в компоновщике (шаг 5в, `measurements.md` «Шаг 5в»): обводка — один объект
-/// (ISO 32000-1 §11.6.2), `CA`, `OP`, режим, маска, плашки, группы; `B` и `b` — неявная
-/// группа §11.7.4.4 и рамка её у gs; обводка в глифе Type 3 с `d1`; память распознавателя
-/// «градиента из штрихов» под компоновщиком. Пути осевые: построчный вариант закраски gs
-/// под прозрачностью (вопрос координатору) их не меняет.
+/// O: a stroke in the compositor (step 5v, `measurements.md` 'Step 5v'): a stroke is one object
+/// (ISO 32000-1 §11.6.2), `CA`, `OP`, mode, mask, spot colourants, groups; `B` and `b` are the
+/// implicit group of §11.7.4.4 and its frame in gs; a stroke in a Type 3 glyph with `d1`; the
+/// memory of the recognizer 'gradient from strokes' under the compositor. The paths are
+/// axis-aligned: the row-by-row painting variant of gs under transparency (a question to the
+/// coordinator) does not change them.
 fn strokes() -> Vec<Case> {
     let mut cases = Vec::new();
     let y = Col::Cmyk([0, 0, 255, 0]);
@@ -9761,7 +9684,7 @@ fn strokes() -> Vec<Case> {
     let b = |color: Col, gs: &str| stroke(square, "B", color, Some(M), "2 w", gs);
     let half_mask = || Item::Mask(vec![fill(Col::Gray(127))], Mask::default());
     let mut add = |name: &str, items: Vec<Item>| cases.push(case(format!("О-{name}"), &on(items)));
-    // Один объект, альфа, режим (А, Б).
+    // One object, alpha, mode (A, B).
     add("CA", vec![fill(C), s(K, "/CA 0.5")]);
     add(
         "крест",
@@ -9778,7 +9701,7 @@ fn strokes() -> Vec<Case> {
     add("AIS", vec![fill(C), s(K, "/AIS true /CA 0.5")]);
     add("multiply", vec![fill(C), s(M, "/BM /Multiply /CA 0.7")]);
     add("luminosity", vec![fill(C), s(M, "/BM /Luminosity")]);
-    // Оверпринт (В).
+    // Overprint (V).
     add("OP", vec![fill(C), s(M, "/OP true /op false /OPM 1")]);
     add(
         "OP-CA",
@@ -9812,7 +9735,7 @@ fn strokes() -> Vec<Case> {
             s(Col::N([0, 0, 0, 0, 255, 0]), "/OP true /OPM 1 /CA 0.5"),
         ],
     );
-    // `/BM /CompatibleOverprint` — правило 4 (К1–К12).
+    // `/BM /CompatibleOverprint`: rule 4 (K1–K12).
     add("CO-без-OP", vec![fill(C), s(M, "/BM /CompatibleOverprint")]);
     add(
         "CO-после-op",
@@ -9834,13 +9757,13 @@ fn strokes() -> Vec<Case> {
             ),
         ],
     );
-    // Маска состояния (Г).
+    // A state mask (G).
     add("маска", vec![fill(C), half_mask(), s(K, "/ca 0.5 /CA 0.5")]);
     add(
         "маска-multiply",
         vec![fill(C), half_mask(), s(M, "/BM /Multiply")],
     );
-    // Группы (Е).
+    // Groups (E).
     add(
         "в-выбивающей",
         vec![
@@ -9885,10 +9808,10 @@ fn strokes() -> Vec<Case> {
             fill(K),
         ],
     );
-    // Тонкая линия: непрозрачная под компоновщиком — как без него.
+    // A thin line: opaque under the compositor, as without it.
     add("0w", vec![fill(C), stroke(square, "S", K, None, "0 w", "")]);
-    // Память распознавателя «градиента из штрихов» (`research/22` §5.4): под
-    // компоновщиком заливка между обводками её стирает (S1-24, З4).
+    // The memory of the recognizer 'gradient from strokes' (`research/22` §5.4): under the
+    // compositor a fill between strokes erases it (S1-24, Z4).
     let comb = |x: &str| {
         stroke(
             &format!("{x} 9 m {x} 3 l"),
@@ -9908,7 +9831,7 @@ fn strokes() -> Vec<Case> {
             comb("7.95"),
         ],
     );
-    // `B`, `b` (Д, Ж).
+    // `B`, `b` (D, Zh).
     add("B-ca-CA", vec![fill(C), b(K, "/ca 0.5 /CA 0.5")]);
     add("B-ca.3-CA.7", vec![fill(C), b(K, "/ca 0.3 /CA 0.7")]);
     add("B-AIS", vec![fill(C), b(K, "/AIS true /ca 0.3 /CA 0.7")]);
@@ -9981,9 +9904,10 @@ fn strokes() -> Vec<Case> {
             ),
         ],
     );
-    // Рамка неявной группы `B` у gs режет пиксель «потолка» обводки с целой границей: он
-    // есть при подгонке (`/SA true`; gs ниже 150 dpi подгоняет и без неё, замер Д1 против
-    // Д15). Под маской при Normal группы `B` нет — рамка временной группы маски не режет.
+    // The frame of the implicit group of `B` in gs cuts the 'ceiling' pixel of a stroke with an
+    // integer boundary: it is present with adjustment (`/SA true`; below 150 dpi gs adjusts even
+    // without it, measurement D1 against D15). Under a mask at Normal there is no `B` group: the
+    // frame of the temporary mask group does not cut.
     for (name, gs, masked) in [
         ("ca-CA", "/SA true /ca 0.5 /CA 0.5", false),
         ("multiply", "/SA true /BM /Multiply", false),
@@ -10002,9 +9926,9 @@ fn strokes() -> Vec<Case> {
         items.push(b(K, gs));
         add(&format!("B-SA-{name}"), items);
     }
-    // Расширение рамки по правилу З7 S1-24 без запаса: острый стык открытой ломаной — на
-    // `M · hw`, квадратный конец отрезка — на `√2 · hw` (не режут), плоский — на `hw`
-    // (режет строку «потолка»).
+    // The frame extension by rule Z7 of S1-24 without a margin: a sharp join of an open polyline by
+    // `M · hw`, a square end of a segment by `√2 · hw` (they do not cut), a flat one by `hw` (it
+    // cuts the 'ceiling' row).
     for (name, path, line) in [
         ("угол", "2 2 m 2 8 l 8 8 l", "2 w 0 j 4 M"),
         ("квадратный-конец", "2 5 m 8 5 l", "2 w 2 J"),
@@ -10034,7 +9958,8 @@ fn strokes() -> Vec<Case> {
             b(y.clone(), "/op true /OP true /OPM 1 /ca 0.5 /CA 0.5"),
         ],
     );
-    // Глиф Type 3: обводка в `d1` — часть глифа (цвет заливки текста), в `d0` — своя.
+    // A Type 3 glyph: a stroke in `d1` is part of the glyph (the text fill colour), in `d0` it is
+    // its own.
     for (name, show) in [("d1", "a"), ("d0", "b")] {
         add(
             &format!("глиф-{name}"),
@@ -10055,10 +9980,10 @@ fn strokes() -> Vec<Case> {
             ],
         );
     }
-    // Обводка текста (`Tr` 1, 2) внутри глифа Type 3 (ревью диффа шага 5г, п. 3): в `d1`
-    // с кэшем — часть глифа (маска кэша, цвет заливки внешнего текста), в `d0` — свой
-    // объект с цветом и `CA` состояния. Внешний текст — `TK` false: вложенный `ET` при
-    // группе `TK` gs снимает с жалобой (`Т-вложенный-*`).
+    // A text stroke (`Tr` 1, 2) inside a Type 3 glyph (diff review of step 5g, item 3): in `d1`
+    // with a cache it is part of the glyph (the cache mask, the fill colour of the outer text), in
+    // `d0` an own object with the colour and `CA` of the state. The outer text is `TK` false: a
+    // nested `ET` at a `TK` group is removed by gs with a complaint (`T-vlozhennyy-*`).
     for (name, show) in [("d1-1", "a"), ("d1-2", "b"), ("d0-1", "c")] {
         for (alpha, gs) in [
             ("ca", "/SA false /ca 0.5 /CA 0.5"),
@@ -10082,7 +10007,7 @@ fn strokes() -> Vec<Case> {
             );
         }
     }
-    // Тонкая линия в прозрачном состоянии — многоугольником (`research/27` §17.4).
+    // A thin line in a transparent state is a polygon (`research/27` §17.4).
     add(
         "0w-CA",
         vec![fill(C), stroke(square, "S", K, None, "0 w", "/CA 0.5")],
@@ -10094,7 +10019,7 @@ fn strokes() -> Vec<Case> {
             stroke(square, "B", K, Some(M), "0 w", "/ca 0.5 /CA 0.5"),
         ],
     );
-    // Без модели (`R10+`): `B` с `/BM /CompatibleOverprint`.
+    // No model (`R10+`): `B` with `/BM /CompatibleOverprint`.
     cases.push(
         case(
             "О-B-CO",
@@ -10108,8 +10033,8 @@ fn strokes() -> Vec<Case> {
         )
         .expect(Expect::NotReady("R10+ (S1-20)")),
     );
-    // По стандарту: альфа обводки — `CA` и во временной группе объекта (ISO 32000-1
-    // §11.6.4.4, табл. 58), gs берёт `ca`; двойник — то же с `ca` = `CA`.
+    // By the standard: the stroke alpha is `CA` in the temporary object group too (ISO 32000-1
+    // §11.6.4.4, table 58), gs takes `ca`; the twin is the same with `ca` = `CA`.
     let ca = "ISO 32000-1 §11.6.4.4";
     for (name, before, gs, twin) in [
         ("маска-CA", true, "/CA 0.5", "/CA 0.5 /ca 0.5"),
@@ -10136,8 +10061,9 @@ fn strokes() -> Vec<Case> {
         };
         cases.push(case(format!("О-{name}"), &on(items(gs))).standard_as(ca, &on(items(twin))));
     }
-    // `B` под маской при `ca` ≠ `CA` — выбивающая группа §11.7.4.4 с маской; gs кладёт обе
-    // части во временную группу маски с `ca`. Двойник — форма `/K true` под той же маской.
+    // `B` under a mask at `ca` ≠ `CA`: a knockout group of §11.7.4.4 with the mask; gs puts both
+    // parts into the temporary mask group with `ca`. The twin is a form `/K true` under the same
+    // mask.
     let knockout = Group {
         knockout: true,
         ..Group::default()
@@ -10163,8 +10089,8 @@ fn strokes() -> Vec<Case> {
         ),
     );
     cases.extend(paint_variants());
-    // Обводка без заливки в глифе `d1` — без модели (`R10+`): gs рисует иначе, чем
-    // объединение обводки глифа (ревью диффа шага 5г, п. 3).
+    // A stroke without a fill in a `d1` glyph has no model (`R10+`): gs draws otherwise than the
+    // union of the glyph stroke (diff review of step 5g, item 3).
     for c in cases.iter_mut() {
         if c.name.starts_with("О-глиф-текст-d1-1-") {
             c.expect = Expect::NotReady("R10+ (S1-20)");
@@ -10173,20 +10099,22 @@ fn strokes() -> Vec<Case> {
     cases
 }
 
-/// Б — обводка `B` с заливкой узором-шейдингом без неявной группы (бриф S1-39, Р1, А1;
-/// `research/27` §17.1): обводка — часть `B`, без признака «прозрачная покраска» и при `OP`
-/// в Separation или DeviceN (одиночная `S` с `OP` в том же состоянии — с признаком; так
-/// рисует откат Р1). Пути с острыми вершинами и стыками `0 j`, где варианты закраски
-/// различаются (как у `О-закраска-*`); режим gs — тот же рендер. Контроли — тот же `B` с
-/// `OP` false и «`f`, затем `S`» с `OP`: Р1 их не трогает ([`pattern_b_rollback`]).
+/// B: the `B` stroke with a shading pattern fill without an implicit group (brief S1-39, R1, A1;
+/// `research/27` §17.1): the stroke is part of `B`, without the 'transparent painting' feature and
+/// with `OP` in Separation or DeviceN (a single `S` with `OP` in the same state has the feature;
+/// that is what the R1 rollback draws). Paths with sharp vertices and `0 j` joins, where the
+/// painting variants differ (as in `O-zakraska-*`); the gs mode is the same render. The controls
+/// are the same `B` with `OP` false and '`f`, then `S`' with `OP`: R1 does not touch them
+/// ([`pattern_b_rollback`]).
 fn pattern_b_parts() -> Vec<Case> {
     let tri = "1.3 1.7 m 8.6 2.2 l 4.1 8.9 l h";
     let zig4 = "1.1 8.3 m 4.7 1.6 l 6.2 7.9 l 9.1 2.2 l";
     let sep = "/CSB CS 1 SCN";
     let devn = "/CSN CS 0 0 0 0 0 1 SCN";
-    // Плашка SpotA под узором; с ней же в ресурсах плашки. Обводка Separation SpotB с `OP`
-    // её сохраняет; DeviceN `/CSN` называет все краски страницы (C M Y K SpotA SpotB) — с ней
-    // `OP` не сохраняет ничего, случай ловит только смену варианта закраски.
+    // The spot colourant SpotA under the pattern; with it also in the spot colourant resources. A
+    // SpotB Separation stroke with `OP` keeps it; the DeviceN `/CSN` names all the page colourants
+    // (C M Y K SpotA SpotB): with it `OP` keeps nothing, and the case only catches a change of the
+    // painting variant.
     let under = || fill(Col::SepA(153));
     let b = |path: &str, line: &str, color: &str, gs: &str| {
         Item::Shade(
@@ -10203,9 +10131,9 @@ fn pattern_b_parts() -> Vec<Case> {
         )
     };
     let mut cases = Vec::new();
-    // Подбор замером (до Р1, `tiffsep`, режим стандарта): `B` с `OP` у треугольника с 1,1
-    // pt расходится с gs при 72 dpi, у ломаной с 1,9 pt — при 600 (по 1 пикселю
-    // SpotB); 0,7 pt и тоньше при 72 dpi — тонкие линии S1-24 (запись обводки).
+    // A pick by measurement (before R1, `tiffsep`, the standard mode): `B` with `OP` of a triangle
+    // with 1.1 pt differs from gs at 72 dpi, of a polyline with 1.9 pt at 600 (by 1 pixel of
+    // SpotB); 0.7 pt and thinner at 72 dpi are the thin lines of S1-24 (the stroke record).
     for (geometry, path, line) in [
         ("вершины", tri, "1.1 w 0 j 10 M"),
         ("стык", zig4, "1.9 w 0 j 4 M"),
@@ -10238,10 +10166,10 @@ fn pattern_b_parts() -> Vec<Case> {
             .gs_mode_as_gs(),
         );
     }
-    // Ревью диффа посадки 1, Ж3: после `B` с узором — отдельная `S` SpotB с `OP` тем же
-    // треугольником, сдвинутым на плитку вверх (не под обводкой `B`): флаг части `B`,
-    // не снятый после неё, дал бы этой `S` вариант части `B` — при 72 dpi на 1 пиксель
-    // SpotB иначе, чем у gs.
+    // Diff review of landing 1, Zh3: after `B` with a pattern a separate `S` of SpotB with `OP` by
+    // the same triangle shifted up by a tile (not under the `B` stroke): the flag of the `B` part,
+    // not cleared after it, would give this `S` the variant of the `B` part, which at 72 dpi
+    // differs by 1 pixel of SpotB from gs.
     let up = "1.3 11.7 m 8.6 12.2 l 4.1 18.9 l h";
     cases.push(
         case(
@@ -10257,11 +10185,11 @@ fn pattern_b_parts() -> Vec<Case> {
     cases
 }
 
-/// Путь шире страницы (бриф S1-39, А2): рамка группы шейдинга gs (`research/27` §18.5) —
-/// рамка обтравки, целая, срезов нет ни при каком dpi.
+/// A path wider than the page (brief S1-39, A2): the gs shading group frame (`research/27` §18.5)
+/// is the clip frame, an integer one; there are no cuts at any dpi.
 const WIDE: &str = "-5 -5 20 30 re";
 
-/// Нейтральная мягкая маска: белая Luminosity на всю плитку (`method/brief_mask.py`).
+/// A neutral soft mask: white Luminosity over the whole tile (`method/brief_mask.py`).
 fn neutral_mask() -> Item {
     Item::Mask(
         vec![Item::Raw("q 1 g 0 0 10 10 re f Q".into())],
@@ -10269,16 +10197,17 @@ fn neutral_mask() -> Item {
     )
 }
 
-/// Б-op — режим gs, `op` узора-шейдинга в группе шейдинга (бриф S1-39, Р2, А2;
-/// `method/divg_syn_b404.py`): плашка SpotA под осевым узором SpotB с `op`, путь [`WIDE`].
-/// В группе шейдинга (`ca` ≠ 1 или режим, не идемпотентный для шейдинга) gs теряет `op` —
-/// по стандарту, двойник — `sh` под обтравкой тем же путём с тем же состоянием (gs рисует
-/// его по стандарту); режим gs = gs. Контроли «совпал» без записи: Normal и Lighten при
-/// `ca 1` (группы нет; Lighten различает ошибочную потерю `op`: SpotA стала бы 0) и под
-/// нейтральной маской (там gs `op` не теряет, `method/brief_mask.py`). У Lighten — узор
-/// SpotB 100 % → 100 %: у осевого SpotB 0 → 100 % перекрытие кусков шейдинга с `op` при
-/// Lighten gs составляет иначе (строка очереди S1-39). Под маской страница — одна плитка:
-/// маска покрывает всю страницу (иначе на 16 битах — ошибка gs О2).
+/// B-op: the gs mode, `op` of a shading pattern in a shading group (brief S1-39, R2, A2;
+/// `method/divg_syn_b404.py`): the spot colourant SpotA under an axial SpotB pattern with `op`,
+/// path [`WIDE`]. In a shading group (`ca` ≠ 1 or a mode that is not idempotent for a shading) gs
+/// loses `op`: by the standard, the twin is `sh` under a clip by the same path with the same state
+/// (gs draws it by the standard); the gs mode = gs. The 'matched' controls without a record: Normal
+/// and Lighten at `ca 1` (there is no group; Lighten tells apart a wrong loss of `op`: SpotA would
+/// become 0) and under a neutral mask (there gs does not lose `op`, `method/brief_mask.py`). For
+/// Lighten the pattern is SpotB 100 % → 100 %: for an axial SpotB 0 → 100 % gs composes the overlap
+/// of the shading pieces with `op` at Lighten otherwise (a queue line of S1-39). Under a mask the
+/// page is one tile: the mask covers the whole page (otherwise at 16 bits there is the gs error
+/// O2).
 fn gs_pattern_op() -> Vec<Case> {
     let state = |mode: Option<&'static str>, ca: Option<&'static str>| {
         move |p: &mut Fill| {
@@ -10337,14 +10266,15 @@ fn gs_pattern_op() -> Vec<Case> {
     cases
 }
 
-/// Б-срез — режим gs, рамка группы шейдинга gs у заливки узором (бриф S1-39, Р3, А3;
-/// `research/27` §18.5; замеры `method/brief_mask.py`, `brief_mask2.py`): путь [`QUAD`] —
-/// края 1,88 и 8,2 gs срезает при всех dpi. Под нейтральной маской при режиме, не
-/// идемпотентном для шейдинга (Multiply, Screen, Multiply `ca 0.5`), — по стандарту с новой
-/// записью; при Normal `ca 0.5` под маской gs не режет — «совпал» без записи. Под маской —
-/// узор K 100 % → 100 % над C: срез виден у обоих краёв при любом режиме. Осевой узор
-/// без маски (`ca 0.5`) — строка цвета по пикселю, срез слева сдвигает её начало. Двойник
-/// — `sh` под обтравкой тем же путём с тем же состоянием (рамка `sh` — обтравка, целая).
+/// B-srez: the gs mode, the gs shading group frame for a pattern fill (brief S1-39, R3, A3;
+/// `research/27` §18.5; measurements `method/brief_mask.py`, `brief_mask2.py`): the path [`QUAD`]:
+/// gs cuts the edges 1.88 and 8.2 at all dpi. Under a neutral mask with a mode that is not
+/// idempotent for a shading (Multiply, Screen, Multiply `ca 0.5`): by the standard with a new
+/// record; with Normal `ca 0.5` under a mask gs does not cut: 'matched' without a record. Under a
+/// mask a K 100 % → 100 % pattern over C: the cut is visible at both edges in any mode. An axial
+/// pattern without a mask (`ca 0.5`): a colour row per pixel, a cut on the left shifts its start.
+/// The twin is `sh` under a clip by the same path with the same state (the `sh` frame is the clip,
+/// an integer one).
 fn gs_pattern_cut() -> Vec<Case> {
     let state = |mode: Option<&'static str>, ca: Option<&'static str>| {
         move |p: &mut Fill| {
@@ -10403,20 +10333,20 @@ fn gs_pattern_cut() -> Vec<Case> {
     cases
 }
 
-/// Две части заливки со щелью 5,07…5,13 pt внутри окна 5,04…5,16 pt (при 72, 150, 300 и
-/// 600 dpi — внутри столбцов 5, 10, 21, 42): строку задевают два отрезка.
+/// Two fill parts with a gap 5.07…5.13 pt inside the window 5.04…5.16 pt (at 72, 150, 300 and 600
+/// dpi: inside the columns 5, 10, 21, 42): two segments touch the row.
 const TWO_PARTS: &str = "1 1 m 5.07 1 l 5.07 9 l 1 9 l h 5.13 1 m 9 1 l 9 9 l 5.13 9 l h";
-/// Три части, щели 5,06…5,08 и 5,12…5,14 pt в том же окне (`method/brief_triple.py`).
+/// Three parts, gaps 5.06…5.08 and 5.12…5.14 pt in the same window (`method/brief_triple.py`).
 const THREE_PARTS: &str = "1 1 m 5.06 1 l 5.06 9 l 1 9 l h 5.08 1 m 5.12 1 l 5.12 9 l 5.08 9 l \
      h 5.14 1 m 9 1 l 9 9 l 5.14 9 l h";
 
-/// Б-двойной — режим gs, пиксель k отрезков строки — k нанесений (бриф S1-39, Р4, А4;
-/// `research/27` §17.2 п. 3, §17.3; `method/divg_syn_b429.py`, `brief_triple.py`): одна `f`
-/// из двух или трёх частей, Multiply, K 0,6 — gs составляет общий столбец два или три раза
-/// (при 72 dpi — 214 и 239 вместо 153); так же во временной группе маски. По стандарту
-/// пиксель составляется один раз; двойник — та же заливка в неизолированной выбивающей
-/// группе формы (повтор там — на тот же фон). С `ca 0.5` в выбивающей группе повтор итога
-/// не меняет — «совпал» без записи.
+/// B-dvoynoy: the gs mode, a pixel of k segments of a row is k applications (brief S1-39, R4, A4;
+/// `research/27` §17.2 item 3, §17.3; `method/divg_syn_b429.py`, `brief_triple.py`): one `f` of two
+/// or three parts, Multiply, K 0.6: gs composes the common column two or three times (at 72 dpi 214
+/// and 239 instead of 153); the same in the temporary mask group. By the standard a pixel is
+/// composed once; the twin is the same fill in a non-isolated knockout form group (the repeat there
+/// is onto the same background). With `ca 0.5` in a knockout group a repeat does not change the
+/// result: 'matched' without a record.
 fn gs_double_paint() -> Vec<Case> {
     let part = |path: &str, gs: &str| {
         stroke(
@@ -10471,9 +10401,9 @@ fn gs_double_paint() -> Vec<Case> {
     cases
 }
 
-/// Откаты правил режима gs Р2–Р4 (бриф S1-39, А6), без gs, на dpi случая: рендер в режиме
-/// gs с откатом ≠ без отката (а без отката режим gs = gs — `with_gs`); в режиме стандарта
-/// флаг ничего не меняет.
+/// Rollbacks of the gs-mode rules R2–R4 (brief S1-39, A6), without gs, at the dpi of the case: the
+/// render in the gs mode with the rollback ≠ without it (and without the rollback the gs mode = gs:
+/// `with_gs`); in the standard mode the flag changes nothing.
 #[test]
 fn gs_rule_rollbacks() {
     let cases = all();
@@ -10506,7 +10436,7 @@ fn gs_rule_rollbacks() {
     ];
     let mut bad = Vec::new();
     for &(flag, names, dpi) in rows {
-        let rollback = ifpdf_render::Rollback::from_stand(flag).expect("флаг");
+        let rollback = ifpdf_render::Rollback::from_stand(flag).expect("flag");
         for name in names {
             let case = cases.iter().find(|c| c.name == *name).expect(name);
             let hash = |gs_mode: bool, rolled: bool| {
@@ -10522,14 +10452,13 @@ fn gs_rule_rollbacks() {
             let (gs, gs_rolled) = (hash(true, false), hash(true, true));
             if gs.is_err() || gs == gs_rolled {
                 bad.push(format!(
-                    "{flag} ({name}, {dpi} dpi): откат не ловится: {gs:?}"
+                    "{flag} ({name}, {dpi} dpi): the rollback is not caught: {gs:?}"
                 ));
             }
             let (standard, standard_rolled) = (hash(false, false), hash(false, true));
             if standard.is_err() || standard != standard_rolled {
                 bad.push(format!(
-                    "{flag} ({name}, {dpi} dpi): откат меняет режим стандарта: \
-                     {standard:?} → {standard_rolled:?}"
+                    "{flag} ({name}, {dpi} dpi): the rollback changes the standard mode: {standard:?} → {standard_rolled:?}"
                 ));
             }
         }
@@ -10537,10 +10466,10 @@ fn gs_rule_rollbacks() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Откат Р1 (бриф S1-39, А6): обводка `B` с узором — как одиночная `S` с признаком. Без gs,
-/// против хешей файла (из эталона gs): у каждого случая `B` с `OP` хеш с откатом ≠ хешу
-/// файла хотя бы при одном dpi (там, где варианты закраски различаются); у контролей (`OP`
-/// false, «`f`, затем `S`») откат хеша не меняет ни при одном dpi.
+/// The R1 rollback (brief S1-39, A6): a `B` stroke with a pattern as a single `S` with the feature.
+/// Without gs, against the file hashes (from the gs reference): for each `B` case with `OP` the
+/// hash with the rollback ≠ the file hash at at least one dpi (where the painting variants differ);
+/// for the controls (`OP` false, '`f`, then `S`') the rollback changes the hash at no dpi.
 #[test]
 fn pattern_b_rollback() {
     let file = read_file();
@@ -10552,10 +10481,10 @@ fn pattern_b_rollback() {
             let key = format!("{}\ttiffsep\t{dpi}", case.name);
             let (_, _, want) = file
                 .get(&key)
-                .unwrap_or_else(|| panic!("{key}: нет строки; {HINT}"));
+                .unwrap_or_else(|| panic!("{key}: no row; {HINT}"));
             let mut options = common::gs_options(dpi);
             options.rollback =
-                ifpdf_render::Rollback::from_stand("pattern_b_stroke_alone").expect("флаг Р1");
+                ifpdf_render::Rollback::from_stand("pattern_b_stroke_alone").expect("flag R1");
             match ours(&case.pdf, &options).map(|(r, _)| plates_hash(&r)) {
                 Ok(hash) if hash == *want => {}
                 Ok(_) if !control => caught.push(dpi),
@@ -10564,7 +10493,7 @@ fn pattern_b_rollback() {
         }
         if !control && caught.is_empty() {
             bad.push(format!(
-                "{}: откат Р1 не ловится ни при одном dpi",
+                "{}: the R1 rollback is not caught at any dpi",
                 case.name
             ));
         }
@@ -10572,9 +10501,10 @@ fn pattern_b_rollback() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// Страница `method/divg_syn_b410.py` (бриф S1-39, А1): плашка SpotB под `B` с заливкой
-/// осевым узором и тонкой обводкой SpotB 0,213 pt, `OP` true, `op` false, `ca` = `CA` = 1,
-/// Normal; компоновщик включён объектом с `ca 0.5`. `b` = false — «`f`, затем `S`».
+/// The page `method/divg_syn_b410.py` (brief S1-39, A1): the spot colourant SpotB under `B` with an
+/// axial pattern fill and a thin SpotB stroke of 0.213 pt, `OP` true, `op` false, `ca` = `CA` = 1,
+/// Normal; the compositor is switched on by an object with `ca 0.5`. `b` = false is '`f`, then
+/// `S`'.
 fn thin_pattern_b(b: bool) -> Vec<u8> {
     let path = "95.32418 151.3707 m 81.37008 155.1075 68.19388 152.503 65.89358 145.5523 c \
                 63.59378 138.6016 73.04148 129.9371 86.99508 126.2002 c \
@@ -10608,10 +10538,10 @@ fn thin_pattern_b(b: bool) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Тонкая обводка `B` с узором-шейдингом (бриф S1-39, Р1, А1; [`thin_pattern_b`]): обводка
-/// — часть `B` без признака; режим gs = gs при 72, 300 и 600 dpi (до Р1 при 300 dpi
-/// расходилось 4 пикселя SpotB), «`f`, затем `S`» — тоже. Режим стандарта не сверяется:
-/// тонкие линии там по правилам S1-24 (запись обводки).
+/// A thin `B` stroke with a shading pattern (brief S1-39, R1, A1; [`thin_pattern_b`]): the stroke
+/// is part of `B` without the feature; the gs mode = gs at 72, 300 and 600 dpi (before R1, at 300
+/// dpi 4 pixels of SpotB differed), '`f`, then `S`' too. The standard mode is not compared: the
+/// thin lines there follow the rules of S1-24 (the stroke record).
 #[test]
 fn thin_pattern_b_against_gs() {
     if !gs_ready("thin_pattern_b_against_gs") {
@@ -10650,24 +10580,24 @@ fn thin_pattern_b_against_gs() {
     let kept = if bad.is_empty() {
         String::new()
     } else {
-        format!(" (входы — {})", inputs.keep().display())
+        format!(" (inputs — {})", inputs.keep().display())
     };
-    assert!(bad.is_empty(), "тонкий B{kept}:\n{}", bad.join("\n"));
+    assert!(bad.is_empty(), "thin B{kept}:\n{}", bad.join("\n"));
 }
 
-/// О-закраска — вариант закраски `ifpdf-raster` под прозрачностью (`measurements.md` «Охват
-/// под прозрачностью», таблица «Когда»; решение координатора по `stop.md` a0670793):
-/// площадь — построчно, тонкая линия — без добавочных пикселей и без сдвига 1/256, у
-/// объекта, которого повторное нанесение изменило бы (`ca` или `CA` ≠ 1, режим не Normal,
-/// Darken, Lighten, флаг оверпринта своей операции); мягкая маска и `AIS` при альфе 1 — как
-/// без прозрачности, тонкая линия под маской — в рамке точек пути. Пиксель, который
-/// построчная закраска задевает дважды (узкий вырез), gs составляет дважды — по стандарту
-/// один раз, двойник — та же заливка непрозрачно построчно в группе с альфой.
+/// O-zakraska: the painting variant of `ifpdf-raster` under transparency (`measurements.md`
+/// 'Coverage under transparency', the table 'When'; the coordinator's decision by `stop.md`
+/// a0670793): an area row by row, a thin line without extra pixels and without the 1/256 shift, for
+/// an object that a repeated application would change (`ca` or `CA` ≠ 1, a mode other than Normal,
+/// Darken, Lighten, the overprint flag of its own operation); a soft mask and `AIS` at alpha 1 as
+/// without transparency, a thin line under a mask in the frame of the path points. A pixel that
+/// row-by-row painting touches twice (a narrow notch) gs composes twice; by the standard once; the
+/// twin is the same fill opaque row by row in a group with alpha.
 fn paint_variants() -> Vec<Case> {
     let mut cases = Vec::new();
     let mut add =
         |name: &str, items: Vec<Item>| cases.push(case(format!("О-закраска-{name}"), &on(items)));
-    // Пути с острыми вершинами: варианты различаются (72–600 dpi).
+    // Paths with sharp vertices: the variants differ (72–600 dpi).
     let tri = "1.3 1.7 m 8.6 2.2 l 4.1 8.9 l h";
     let quad = "0.7 9.3 m 9.1 5.2 l 2.4 0.8 l 6.6 4.9 l h";
     let zig = "1.5 1.5 m 5.3 8.2 l 8.7 1.9 l";
@@ -10686,20 +10616,20 @@ fn paint_variants() -> Vec<Case> {
         vec![fill(C), f(tri, "/OP true /OPM 1")],
     );
     add("вершины-маска", vec![fill(C), half_mask(), f(tri, "")]);
-    // Под маской альфы уходят во временную группу (`research/27` §17.1): признака нет.
+    // Under a mask the alphas go to a temporary group (`research/27` §17.1): no feature.
     add(
         "вершины-маска-ca",
         vec![fill(C), half_mask(), f(tri, "/ca 0.5")],
     );
-    // Сравнение — в `f32`: 0,99999999 — это 1, признака нет.
+    // The comparison is in `f32`: 0.99999999 is 1, no feature.
     add(
         "вершины-ca-0.99999999",
         vec![fill(C), f(tri, "/ca 0.99999999")],
     );
     add("вершины-AIS", vec![fill(C), f(tri, "/AIS true")]);
-    // Оверпринт в содержимом маски (ревью диффа шага 5в, п. 9; замер `m_mask_op.py`): gs
-    // ставит признак по `op` и там — построчно; значения — как без `op` (составление
-    // оверпринт в маске не учитывает).
+    // Overprint in the mask content (diff review of step 5v, item 9; measurement `m_mask_op.py`):
+    // gs sets the feature by `op` there too, row by row; the values are as without `op` (the
+    // composition does not account for overprint in a mask).
     for (name, color) in [
         ("маска-op-внутри-серый", Col::Gray(153)),
         ("маска-op-внутри-cmyk", Col::Cmyk([0, 0, 0, 102])),
@@ -10727,9 +10657,9 @@ fn paint_variants() -> Vec<Case> {
             stroke(zig4, "B", K, Some(M), "2.3 w 0 j 10 M", "/ca 0.5 /CA 0.5"),
         ],
     );
-    // Тонкая линия с признаком (`research/27` §17.4): многоугольник 1 px поперёк главной
-    // оси, концы по `J` у начала и конца открытого подпутя, без стыков, по центру пикселя;
-    // с подгонкой — поперёк на середину пикселя.
+    // A thin line with the feature (`research/27` §17.4): a 1 px polygon across the main axis, the
+    // ends by `J` at the start and end of an open subpath, no joins, at the pixel centre; with
+    // adjustment across to the pixel middle.
     let one = "1.3 2.7 m 8.6 7.1 l";
     let slant = "1.3 2.7 m 8.6 7.1 l 2.2 8.8 l";
     let flat = "2 5.3 m 8 5.3 l";
@@ -10782,7 +10712,7 @@ fn paint_variants() -> Vec<Case> {
     for (name, path, line, gs) in thin {
         add(&format!("тонкая-{name}"), vec![fill(C), st(path, line, gs)]);
     }
-    // `op` при RGB признака не даёт: тонкая линия — как без прозрачности.
+    // `op` with RGB does not give the feature: a thin line is as without transparency.
     add(
         "тонкая-op-RGB",
         vec![
@@ -10797,9 +10727,9 @@ fn paint_variants() -> Vec<Case> {
             ),
         ],
     );
-    // Под маской признака нет (`research/27` §17.5): непрозрачная тонкая линия в рамке
-    // своих многоугольников — конец на целой границе (72 dpi) теряет добавочный пиксель, на
-    // дробной и при круглом конце — нет; точка другого подпутя рамку расширяет.
+    // Under a mask there is no feature (`research/27` §17.5): an opaque thin line in the frame of
+    // its polygons: an end on an integer boundary (72 dpi) loses an extra pixel, on a fractional
+    // one and with a round end it does not; a point of another subpath extends the frame.
     let masked = [
         ("целый", "2 5.5 m 8 5.5 l", "0 w"),
         ("дробный", "2.3 5.5 m 8.3 5.5 l", "0 w"),
@@ -10813,7 +10743,7 @@ fn paint_variants() -> Vec<Case> {
             vec![fill(C), half_mask(), st(path, line, "")],
         );
     }
-    // Под маской память распознавателя «градиента из штрихов» стирается перед обводкой.
+    // Under a mask the memory of the recognizer 'gradient from strokes' is erased before a stroke.
     add(
         "распознаватель-маска",
         vec![
@@ -10823,9 +10753,9 @@ fn paint_variants() -> Vec<Case> {
             st("7.95 9 m 7.95 3 l", "2.4 w 0 J", "/SA true"),
         ],
     );
-    // `B` (`research/27` §17.1): без группы (альфы 1, Normal, `op` и `OP`) обводка без
-    // признака; в выбивающей группе — по `CA`, режиму и `OP`. Заливка с `op` при RGB и
-    // Darken — без признака.
+    // `B` (`research/27` §17.1): without a group (alphas 1, Normal, `op` and `OP`) the stroke has
+    // no feature; in a knockout group by `CA`, the mode and `OP`. A fill with `op` at RGB and
+    // Darken has no feature.
     let open = "1.6 2.3 m 8.4 2.9 l 4.6 8.2 l";
     let b_thin = [
         ("op-OP", "/op true /OP true /OPM 1"),
@@ -10852,21 +10782,21 @@ fn paint_variants() -> Vec<Case> {
             ),
         ],
     );
-    // Узкий вырез: два отрезка строки задевают один пиксель. С оверпринтом при альфе 1
-    // повтор ничего не меняет — «совпал» без записи.
+    // A narrow notch: two segments of a row touch one pixel. With overprint at alpha 1 a repeat
+    // changes nothing: 'matched' without a record.
     let notch = "1 1 m 9 1 l 9 9 l 5.7 9 l 5.5 3 l 5.3 9 l 1 9 l h";
     add("вырез-op", vec![fill(C), f(notch, "/op true /OPM 1")]);
     let mut out = cases;
-    // Двойное нанесение (`research/27` §17.2 п. 3, §17.3): щель уже пикселя между отрезками
-    // строки одной обводки — gs наносит столбец дважды; по стандарту (§11.6.2) — один раз.
-    // Двойник — та же обводка в неизолированной выбивающей группе: повтор там не виден
-    // (§17.2 п. 4).
+    // Double application (`research/27` §17.2 item 3, §17.3): a gap narrower than a pixel between
+    // the segments of a row of one stroke: gs applies the column twice; by the standard (§11.6.2)
+    // once. The twin is the same stroke in a non-isolated knockout group: the repeat is not visible
+    // there (§17.2 item 4).
     let u = "4.46 9 m 4.46 1 l 6.49 1 l 6.49 9 l";
-    // На 16 битах составление группы округляет иначе, чем одно нанесение объекта (§19.8,
-    // §16.5): двойник `psdcmyk16` без выбивающей группы. `CA`: заливка с той же альфой на
-    // тех же пикселях (прямоугольник с признаком — столбцы 3…7, строки 0…8, §17.2 п. 1, как
-    // пиксели обводки при 72 dpi); Multiply: обводка Normal с альфой 1 (повтор не виден)
-    // в изолированной группе с режимом.
+    // At 16 bits the composition of a group rounds differently from a single application of an
+    // object (§19.8, §16.5): the `psdcmyk16` twin is without a knockout group. `CA`: a fill with
+    // the same alpha on the same pixels (a rectangle with the feature: columns 3…7, rows 0…8, §17.2
+    // item 1, as the stroke pixels at 72 dpi); Multiply: a Normal stroke with alpha 1 (the repeat
+    // is not visible) in an isolated group with the mode.
     for (name, color, gs) in [
         ("CA", K, "/CA 0.5"),
         ("multiply", Col::Cmyk([0, 0, 0, 128]), "/BM /Multiply"),
@@ -10933,21 +10863,21 @@ fn paint_variants() -> Vec<Case> {
                 ),
             ]),
         )
-        // Режим gs (бриф S1-39, Р4, А5): пиксель выреза — два нанесения, как у gs.
+        // The gs mode (brief S1-39, R4, A5): a notch pixel is two applications, as in gs.
         .gs_mode_as_gs(),
     );
     out
 }
 
-/// A3 S1-29 «перепись ⇔ рендер» (бриф S1-29, A3): по всем случаям этого файла перепись
-/// готова (`ifpdf_render::missing` по признакам `inks` и компоновщику по ресурсам) ⇔ рендер
-/// без «черновика» (`tiffsep`, 8 бит, 72 dpi) не `NotReady`. Без gs. Расхождения вне
-/// видов S1-29 — поимённо, с причиной.
+/// A3 S1-29 'census ⇔ render' (brief S1-29, A3): for all cases of this file the census is ready
+/// (`ifpdf_render::missing` by the `inks` features and the compositor by the resources) ⇔ a render
+/// without a 'draft' (`tiffsep`, 8 bits, 72 dpi) is not `NotReady`. Without gs. Differences outside
+/// the S1-29 kinds are by name, with a reason.
 #[test]
 fn census_matches_render_s129() {
     use std::collections::BTreeSet;
-    // Неготовое после прохода, которого перепись не видит: виды S1-20, не S1-29 (строка
-    // очереди «перепись не видит отказов рендера после прохода»).
+    // Not ready after a pass that the census does not see: S1-20 kinds, not S1-29 (a queue line
+    // 'the census does not see render failures after a pass').
     const KNOWN: &[(&str, &str)] = &[
         (
             "М-группа-без-group",
@@ -10975,47 +10905,47 @@ fn census_matches_render_s129() {
         ),
         (
             "Т-маска-полоса-d0",
-            "R10+ S1-20: маска, группа, изображение или обводка в глифе Type 3",
+            "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
         ),
         (
             "Т-d0-полосы-под-маской-tk-false",
-            "R10+ S1-20: маска, группа, изображение или обводка в глифе Type 3",
+            "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
         ),
         (
             "Т-изобр-в-глифе-под-маской",
-            "R10+ S1-20: маска, группа, изображение или обводка в глифе Type 3",
+            "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
         ),
         (
             "Т-изобр-в-глифе-под-маской-tk-false",
-            "R10+ S1-20: маска, группа, изображение или обводка в глифе Type 3",
+            "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
         ),
         (
             "Т-группа-в-глифе-d1",
-            "R10+ S1-20: маска, группа, изображение или обводка в глифе Type 3",
+            "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
         ),
         (
             "Т-группа-в-глифе-d1-ca1",
-            "R10+ S1-20: маска, группа, изображение или обводка в глифе Type 3",
+            "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
         ),
         (
             "Т-маска-в-глифе-d1",
-            "R10+ S1-20: маска, группа, изображение или обводка в глифе Type 3",
+            "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
         ),
         (
             "Т-маска-в-глифе-d1-ca1",
-            "R10+ S1-20: маска, группа, изображение или обводка в глифе Type 3",
+            "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
         ),
         (
             "Т-маска-полоса-d1",
-            "R10+ S1-20: маска, группа, изображение или обводка в глифе Type 3",
+            "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
         ),
         (
             "О-глиф-текст-d1-1-ca",
-            "R10+ S1-20: маска, группа, изображение или обводка в глифе Type 3",
+            "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
         ),
         (
             "О-глиф-текст-d1-1-op",
-            "R10+ S1-20: маска, группа, изображение или обводка в глифе Type 3",
+            "R10+ S1-20: a mask, a group, an image or a stroke in a Type 3 glyph",
         ),
         (
             "О-B-CO",
@@ -11023,11 +10953,11 @@ fn census_matches_render_s129() {
         ),
         (
             "ШМ-5-rgb-cmyk",
-            "R5+ S1-20: цвет без модели во вложенной группе маски со служебным RGB или CMYK (mask_described)",
+            "R5+ S1-20: a colour without a model in a nested mask group with the service RGB or CMYK (mask_described)",
         ),
         (
             "ШМ-5-cmyk-rgb-вложенная",
-            "R5+ S1-20: цвет без модели во вложенной группе маски со служебным RGB или CMYK (mask_described)",
+            "R5+ S1-20: a colour without a model in a nested mask group with the service RGB or CMYK (mask_described)",
         ),
     ];
     let cases = all();
@@ -11064,11 +10994,11 @@ fn census_matches_render_s129() {
                     if known {
                         seen.lock().unwrap().insert(case.name.clone());
                     }
-                    // Ревью диффа S1-29, Ж3: исключение без расхождения — тоже ошибка.
+                    // Diff review of S1-29, Zh3: an exception without a difference is an error too.
                     let differ = ready == not_ready;
                     if differ && !known {
                         errors.lock().unwrap().push(format!(
-                            "{}: перепись {}, рендер {:?}",
+                            "{}: census {}, render {:?}",
                             case.name,
                             if ready {
                                 "готова"
@@ -11079,7 +11009,7 @@ fn census_matches_render_s129() {
                         ));
                     } else if known && !differ {
                         errors.lock().unwrap().push(format!(
-                            "{}: расхождения нет — исключение больше не нужно",
+                            "{}: no difference — the exception is no longer needed",
                             case.name
                         ));
                     }
@@ -11090,13 +11020,13 @@ fn census_matches_render_s129() {
     let errors = errors.into_inner().unwrap();
     assert!(
         errors.is_empty(),
-        "перепись ⇔ рендер: {} из {}:\n{}",
+        "census ⇔ render: {} of {}:\n{}",
         errors.len(),
         cases.len(),
         errors.join("\n")
     );
     let seen = seen.into_inner().unwrap();
     for (name, _) in KNOWN {
-        assert!(seen.contains(*name), "исключение {name}: случая нет");
+        assert!(seen.contains(*name), "exception {name}: no such case");
     }
 }

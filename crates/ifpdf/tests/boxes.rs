@@ -1,7 +1,7 @@
-//! Несколько `-dUse*Box` (бриф S1-47, П7, п. 1): бокс выбирается на каждой странице —
-//! первый по старшинству Bleed, Trim, Art, Crop из названных, который есть и имеет
-//! объявленную площадь; дальше — путь одного ключа. Ожидания W × H — замеры gs 10.08.0
-//! Б, Е, Ж, З (`docs/tasks/S1-47/measurements.md`; входы — как у `method/s147_p7_boxes.py`,
+//! Several `-dUse*Box` (brief S1-47, P7, item 1): the box is chosen on each page —
+//! the first by precedence Bleed, Trim, Art, Crop of those named that exists and has a
+//! declared area; further — the path of one key. The W × H expectations are gs 10.08.0 measurements
+//! B, E, Zh, Z (`docs/tasks/S1-47/measurements.md`; inputs as in `method/s147_p7_boxes.py`,
 //! `s147_p7_two.py`, `s147_p6b_zbox.py`).
 
 mod common;
@@ -18,7 +18,7 @@ const CR: &str = "-dUseCropBox";
 const BL: &str = "-dUseBleedBox";
 const A: &str = "-dUseArtBox";
 
-/// Страницы MediaBox 400 × 200 с боксами `pages[i]`, заливка во всю страницу.
+/// MediaBox 400 × 200 pages with boxes `pages[i]`, a fill over the whole page.
 fn doc(pages: &[String]) -> Vec<u8> {
     let n = pages.len();
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 3 + i)).collect();
@@ -39,7 +39,7 @@ fn doc(pages: &[String]) -> Vec<u8> {
     raw_pdf(&objs)
 }
 
-/// Папка теста со входами замеров Б, Е, Ж, З.
+/// The test folder with the inputs of measurements B, E, Zh, Z.
 fn inputs(name: &str) -> PathBuf {
     let d = dir(name);
     let trim = |b: &str| format!("{CROP} /TrimBox [{b}]");
@@ -74,16 +74,16 @@ fn inputs(name: &str) -> PathBuf {
         ("owt.pdf", vec![CROP.to_owned(), trim("0 0 200 100")]),
     ];
     for (file, pages) in files {
-        std::fs::write(d.join(file), doc(&pages)).expect("вход");
+        std::fs::write(d.join(file), doc(&pages)).expect("input");
     }
     d
 }
 
-/// Запуск в папке `d` с выводом в пустую `d/out`.
+/// Run in the folder `d` with output into an empty `d/out`.
 fn run(d: &Path, args: &[&str]) -> Output {
     let out = d.join("out");
     let _ = std::fs::remove_dir_all(&out);
-    std::fs::create_dir_all(&out).expect("папка вывода");
+    std::fs::create_dir_all(&out).expect("output folder");
     call(&bin(), args, d)
 }
 
@@ -95,17 +95,17 @@ fn stderr(o: &Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-/// Файлы `d/out`.
+/// Files of `d/out`.
 fn written(d: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(d.join("out"))
-        .expect("папка вывода")
-        .map(|e| e.expect("файл").file_name().to_string_lossy().into_owned())
+        .expect("output folder")
+        .map(|e| e.expect("file").file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
     names
 }
 
-/// W × H страниц `png16m -difPDFProof -r72` по порядку (IHDR, ISO/IEC 15948, 11.2.2).
+/// W × H of the pages of `png16m -difPDFProof -r72` in order (IHDR, ISO/IEC 15948, 11.2.2).
 fn proof(d: &Path, args: &[&str]) -> Vec<(u32, u32)> {
     let mut all = vec![
         "-q",
@@ -127,7 +127,7 @@ fn proof(d: &Path, args: &[&str]) -> Vec<(u32, u32)> {
         .collect()
 }
 
-/// W × H пластины Black `tiffsep -r72` по страницам (теги 256, 257 первого IFD).
+/// W × H of the Black plate of `tiffsep -r72` by page (tags 256, 257 of the first IFD).
 fn tiffsep(d: &Path, args: &[&str]) -> Vec<(u32, u32)> {
     let mut all = vec!["-q", "-sDEVICE=tiffsep", "-r72", "-o", "out/o%d.tif"];
     all.extend_from_slice(args);
@@ -159,7 +159,7 @@ fn tiffsep(d: &Path, args: &[&str]) -> Vec<(u32, u32)> {
         .collect()
 }
 
-/// Ключи `keys` в прямом и обратном порядке перед входом `file`.
+/// The keys `keys` in forward and reverse order before the input `file`.
 fn both(keys: &[&'static str], file: &'static str) -> [Vec<&'static str>; 2] {
     let mut forward = keys.to_vec();
     forward.push(file);
@@ -168,8 +168,8 @@ fn both(keys: &[&'static str], file: &'static str) -> [Vec<&'static str>; 2] {
     [forward, back]
 }
 
-/// Цветопроба: выбор по старшинству (Б), нулевая площадь пропускается (Е), выбранный не
-/// уступает (Ж), набор ключей (Ж), выбор на каждой странице входа (З).
+/// Colour proof: choice by precedence (B), zero area is skipped (E), the selected one does not
+/// yield (Zh), a set of keys (Zh), a choice on each page of an input (Z).
 #[test]
 fn proof_choice() {
     let d = inputs("p7-proof");
@@ -178,7 +178,7 @@ fn proof_choice() {
             assert_eq!(proof(&d, &args), [want], "{args:?}");
         }
     };
-    // Б: `all.pdf`, `crop.pdf`.
+    // B: `all.pdf`, `crop.pdf`.
     one(&[CR, T], "all.pdf", (200, 100));
     one(&[A, BL], "all.pdf", (280, 150));
     one(&[T, A], "all.pdf", (200, 100));
@@ -188,16 +188,16 @@ fn proof_choice() {
     one(&[BL, T], "crop.pdf", (400, 200));
     one(&[BL, A], "crop.pdf", (400, 200));
     one(&[T, A], "crop.pdf", (400, 200));
-    // Е: нулевая площадь.
+    // E: zero area.
     one(&[BL, T], "z1.pdf", (200, 100));
     one(&[T, CR], "z2.pdf", (300, 160));
     one(&[BL, T], "z3.pdf", (280, 150));
-    // Ж: выбранный не уступает; битый младший не читается.
+    // Zh: the selected one does not yield; a broken lower one is not read.
     one(&[T, CR], "far.pdf", (100, 100));
     one(&[T, CR], "part.pdf", (100, 50));
     one(&[T, CR], "rev.pdf", (200, 100));
     one(&[T, A], "art3.pdf", (200, 100));
-    // Ж: набор ключей — снятие, между входами копятся.
+    // Zh: a set of keys — removal, between inputs they accumulate.
     assert_eq!(
         proof(&d, &[T, CR, "-dUseTrimBox=false", "all.pdf"]),
         [(300, 160)]
@@ -210,7 +210,7 @@ fn proof_choice() {
         proof(&d, &[T, CR, "all.pdf", "crop.pdf"]),
         [(200, 100), (300, 160)]
     );
-    // З: на каждой странице одного входа.
+    // Z: on each page of one input.
     for args in both(&[T, CR], "two.pdf") {
         assert_eq!(proof(&d, &args), [(200, 100), (300, 160)], "{args:?}");
     }
@@ -221,9 +221,9 @@ fn proof_choice() {
     );
 }
 
-/// Сторона 0 (`edge` — нет площади в MediaBox, `thin` — уже пикселя) — `switch.unsupported`
-/// с именем выбранного ключа до рендера, файлов нет, на цветопробе, `tiffsep`, `inkcov`;
-/// битый выбранный бокс (`bad`) — та же ошибка, что при одном ключе.
+/// Side 0 (`edge` — no area in MediaBox, `thin` — narrower than a pixel) — `switch.unsupported`
+/// with the name of the selected key before the render, no files, on the colour proof, `tiffsep`,
+/// `inkcov`; a broken selected box (`bad`) — the same error as with one key.
 #[test]
 fn side_zero_and_broken() {
     let d = inputs("p7-side");
@@ -267,8 +267,8 @@ fn side_zero_and_broken() {
     }
 }
 
-/// CMYK-растр: `tiffsep` — по старшинству и на каждой странице; `inkcov` — строка на
-/// страницу `two.pdf`.
+/// CMYK raster: `tiffsep` — by precedence and on each page; `inkcov` — a line per
+/// page of `two.pdf`.
 #[test]
 fn raster_choice() {
     let d = inputs("p7-raster");
@@ -300,28 +300,28 @@ fn side_with_fixed_media() {
     );
 }
 
-/// `/MediaBox` страниц выхода `pdfwrite` (W × H) и оставшиеся боксы.
+/// `/MediaBox` of the pages of the `pdfwrite` output (W × H) and the remaining boxes.
 fn pdfwrite(d: &Path, args: &[&str]) -> Vec<((f64, f64), Vec<BoxKind>)> {
     let mut all = vec!["-q", "-sDEVICE=pdfwrite", "-o", "out/o.pdf"];
     all.extend_from_slice(args);
     let o = run(d, &all);
     assert_eq!(code(&o), 0, "{args:?}: {}", stderr(&o));
-    let doc = open(&std::fs::read(d.join("out/o.pdf")).expect("выход"));
+    let doc = open(&std::fs::read(d.join("out/o.pdf")).expect("output"));
     (1..=doc.page_count())
         .map(|n| {
-            let page = doc.page(n).expect("стр.").expect("читается");
+            let page = doc.page(n).expect("page").expect("readable");
             let m = page.media_box();
             let kept = [BoxKind::Crop, BoxKind::Bleed, BoxKind::Trim, BoxKind::Art]
                 .into_iter()
-                .filter(|&k| page.declared(k).expect("бокс").value.is_some())
+                .filter(|&k| page.declared(k).expect("box").value.is_some())
                 .collect();
             ((m.right - m.left, m.top - m.bottom), kept)
         })
         .collect()
 }
 
-/// `pdfwrite`: выбор как на растре, на каждой странице; выбранный — MediaBox, прочие сняты;
-/// не выбран ни один — CropBox остаётся (отличие от gs из справки и FACTS).
+/// `pdfwrite`: the choice as on the raster, on each page; the selected one is MediaBox, the others
+/// are removed; none selected — CropBox stays (a difference from gs per the help and FACTS).
 #[test]
 fn pdfwrite_choice() {
     let d = inputs("p7-pdfwrite");
@@ -346,12 +346,12 @@ fn pdfwrite_choice() {
             "{args:?}"
         );
     }
-    // Принципы 1 и 5: нетронутые объекты входа — байт в байт, второй запуск — те же байты.
-    let first = std::fs::read(d.join("out/o.pdf")).expect("выход");
+    // Principles 1 and 5: untouched input objects byte for byte, a second run the same bytes.
+    let first = std::fs::read(d.join("out/o.pdf")).expect("output");
     pdfwrite(&d, &[CR, T, "two.pdf"]);
-    let again = std::fs::read(d.join("out/o.pdf")).expect("выход");
-    assert!(first == again, "два запуска — разные байты");
-    let input = std::fs::read(d.join("two.pdf")).expect("вход");
+    let again = std::fs::read(d.join("out/o.pdf")).expect("output");
+    assert!(first == again, "two runs — different bytes");
+    let input = std::fs::read(d.join("two.pdf")).expect("input");
     assert!(untouched(&input, &again, &[]) > 0);
     let o = run(
         &d,

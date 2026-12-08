@@ -1,7 +1,7 @@
-//! Запас пределов (бриф S1-14, «пределы, наибольшее на корпусе и синтетике при 600 dpi и
-//! запас»; бриф S1-15, Р14 — счёт цвета и плашки) и `pdf.gs_limit` на готовых страницах
-//! корпуса (A4). `#[ignore]`: нужен список `corpus-private/s115/ready.tsv` основной копии
-//! (пример `census` после S1-15; до неё — `s114/ready.tsv`).
+//! The limits margin (brief S1-14, 'limits, the largest on the corpus and synthetics at 600 dpi and
+//! the margin'; brief S1-15, R14 — the colour count and spot colourants) and `pdf.gs_limit` on the
+//! ready pages of the corpus (A4). `#[ignore]`: needs the list `corpus-private/s115/ready.tsv` of
+//! the main copy (the example `census` after S1-15; before it — `s114/ready.tsv`).
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test corpus -- --ignored --nocapture
@@ -19,7 +19,7 @@ use cases::Expect;
 use common::*;
 use ifpdf_render::{ColorLimits, Error, Limits, Rendered, render};
 
-/// Наибольшее по каждому счёту и где оно.
+/// The largest by each count and where it is.
 #[derive(Default)]
 struct Max {
     pixels: (u64, String),
@@ -51,7 +51,8 @@ impl Max {
         put(&mut self.links, spent.color.links as u64);
         put(&mut self.decoded, spent.color.decoded);
         put(&mut self.color_memory, spent.color.memory);
-        // Плоскости плашек со своим буфером (предел `spots`): именованные и общий буфер.
+        // Spot colourant planes with their own buffer (the `spots` limit): named ones and the
+        // shared buffer.
         let shared = rendered.plates.shared.is_some() as u64;
         put(
             &mut self.spots,
@@ -59,14 +60,14 @@ impl Max {
         );
     }
 
-    /// Таблица и проверка запаса: предел по умолчанию ≥ 100 × наибольшего, кроме
-    /// `pixels` и `memory` (их задаёт размер страницы, запас — сколько раз страница
-    /// перекрашена). Счёт цвета (S1-15, Р14; ответ координатора в `review.md` S1-15):
-    /// `function_ops` — ≥ 1000×; `decoded` и `cache` — ≥ 16× (их задаёт один профиль
-    /// CMYK и его связь); `links` и `spots` — только в таблице (обоснование числом).
+    /// The table and the margin check: the default limit ≥ 100 × the largest, except `pixels` and
+    /// `memory` (the page size sets them, the margin is how many times the page is repainted). The
+    /// colour count (S1-15, R14; the coordinator's answer in `review.md` of S1-15): `function_ops`
+    /// — ≥ 1000×; `decoded` and `cache` — ≥ 16× (one CMYK profile and its link set them); `links`
+    /// and `spots` — only in the table (the justification by number).
     fn report(&self, title: &str) {
         let limits = Limits::default();
-        eprintln!("{title}: счёт\tнаибольшее\tпредел\tзапас\tгде");
+        eprintln!("{title}: count\tmaximum\tlimit\tmargin\twhere");
         let rows = [
             ("pixels", &self.pixels, limits.pixels),
             ("edges", &self.edges, limits.edges as u64),
@@ -78,7 +79,7 @@ impl Max {
             let margin = limit / (*max).max(1);
             eprintln!("{title}: {what}\t{max}\t{limit}\t{margin}×\t{at}");
             if !matches!(what, "pixels" | "memory") {
-                assert!(margin >= 100, "{title}: запас {what} {margin}× < 100×");
+                assert!(margin >= 100, "{title}: margin {what} {margin}× < 100×");
             }
         }
         let color = ColorLimits::default();
@@ -106,13 +107,13 @@ impl Max {
         }
         assert!(
             short.is_empty(),
-            "{title}: запас меньше порога: {}",
+            "{title}: the margin is below the threshold: {}",
             short.join(", ")
         );
     }
 }
 
-/// Синтетика при 600 dpi (страницы не больше 100 × 100 pt) или при своём разрешении.
+/// Synthetics at 600 dpi (pages no larger than 100 × 100 pt) or at their own resolution.
 #[test]
 #[ignore]
 fn synthetic_spent_at_600() {
@@ -132,12 +133,12 @@ fn synthetic_spent_at_600() {
     max.report("синтетика");
 }
 
-/// Готовые страницы корпуса при 600 dpi: `Ok`, без `pdf.gs_limit`; наибольшие счёты.
-/// `NotReady` только «Илья» (жалоба gs перевода цвета) — счётом, без ошибки.
+/// The ready pages of the corpus at 600 dpi: `Ok`, without `pdf.gs_limit`; the largest counts.
+/// `NotReady` only 'Ilya' (a gs colour conversion complaint) — by a count, without an error.
 #[test]
 #[ignore]
 fn ready_corpus_at_600() {
-    let root = gsref::cli::main_checkout().expect("основная копия");
+    let root = gsref::cli::main_checkout().expect("main copy");
     let list = root.join("corpus-private/s115/ready.tsv");
     let text = std::fs::read_to_string(&list).expect("corpus-private/s115/ready.tsv");
     let rows: Vec<(String, String, usize)> = text
@@ -174,8 +175,8 @@ fn ready_corpus_at_600() {
                             }
                             max.lock().unwrap().add(&r, &name);
                         }
-                        // Жалоба gs перевода цвета (S1-15, Р11: «Илья: gs_repair …») —
-                        // «не умеем» A4, не ошибка предела.
+                        // A gs colour conversion complaint (S1-15, R11: 'Ilya: gs_repair …') — an
+                        // A4 'we cannot', not a limit error.
                         Err(Error::NotReady(missing))
                             if missing.iter().all(|m| m.task == "Ilya") =>
                         {
@@ -190,7 +191,7 @@ fn ready_corpus_at_600() {
     let errors = errors.into_inner().unwrap();
     assert!(errors.is_empty(), "{}", errors.join("\n"));
     eprintln!(
-        "корпус: страниц {}, «не умеем» с жалобой gs {}",
+        "corpus: pages {}, 'we cannot' with a gs complaint {}",
         rows.len(),
         complaints.into_inner()
     );

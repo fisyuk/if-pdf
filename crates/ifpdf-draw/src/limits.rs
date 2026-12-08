@@ -1,5 +1,5 @@
-//! Пределы создания (бриф S1-27, Р21). Все включительные: значение — `Ok`, на единицу
-//! больше — `Limit`. Умолчания — стартовые, замеры A12.
+//! Creation limits (brief S1-27, R21). All inclusive: the value is `Ok`, one more is `Limit`. The
+//! defaults are starting ones, A12 measurements.
 
 /// Limits of the registry [`crate::Draw`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

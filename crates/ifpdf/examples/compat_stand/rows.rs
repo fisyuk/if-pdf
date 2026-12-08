@@ -1,24 +1,24 @@
-//! Строки реальных вызывающих gs (бриф S1-47 П6а, п. 6; `design.md`, таблица «П6»):
-//! дословно из источников, места файлов — `{in}`, `{in2}`, `{in3}`, `{ps}` (файл из одного
-//! пробела), `{x3}` (пустышка `PDFX_def.ps`). Общие для теста `callers` и стенда.
+//! Rows of real gs callers (brief S1-47 P6a, item 6; `design.md`, table 'P6'):
+//! verbatim from the sources, file places are `{in}`, `{in2}`, `{in3}`, `{ps}` (a file of one
+//! space), `{x3}` (the dummy `PDFX_def.ps`). Shared by the `callers` test and the stand.
 
-/// Строка вызывающего: номер таблицы, устройство, аргументы с местами файлов `{in}`,
+/// A caller row: table number, device, arguments with the file places `{in}`,
 /// `{in2}`, `{in3}`, `{ps}`, `{x3}`.
 pub struct Row {
     pub n: &'static str,
     pub device: &'static str,
-    /// Коды колонки «Ожидание» (`design.md`, «П6»): наш код 1 допустим только с ними, пусто —
-    /// только исход (а) (бриф п. 6, А-6). Строка 1 — `switch.unsupported` на странице с
-    /// аннотацией, которую режимы рисуют по-разному; строка 14 — `pages.none` на входе
-    /// короче 5 страниц.
+    /// Codes of the 'Expectation' column (`design.md`, 'P6'): our code 1 is allowed only with them,
+    /// empty: only outcome (a) (brief item 6, A-6). Row 1 is `switch.unsupported` on a page with an
+    /// annotation that the modes paint differently; row 14 is `pages.none` on an input shorter than
+    /// 5 pages.
     pub codes: &'static [&'static str],
     pub args: &'static [&'static str],
 }
 
-// ImageMagick c9b80a95e9ade05a7f7211643ea12e5cbe08dd28: `config/delegates.xml.in`, строка
-// 108 (`ps:cmyk`), 107 (`ps:alpha`), 113 (`ps:mono`); `%u` — 4 (сглаживание), `-r%s` —
-// `72x72`; опции — `coders/pdf.c`, строки 600–643; `-sOutputFile=%s` — временное имя с
-// `%d` (здесь `magick-o%d`); `-f%s` — файл из одного пробела, затем вход.
+// ImageMagick c9b80a95e9ade05a7f7211643ea12e5cbe08dd28: `config/delegates.xml.in`, line 108
+// (`ps:cmyk`), 107 (`ps:alpha`), 113 (`ps:mono`); `%u` is 4 (smoothing), `-r%s` is `72x72`; the
+// options are in `coders/pdf.c`, lines 600–643; `-sOutputFile=%s` is a temporary name with `%d`
+// (here `magick-o%d`); `-f%s` is a file of one space, then the input.
 const IM: [&str; 13] = [
     "-sstdout=%stderr",
     "-dQUIET",
@@ -88,8 +88,8 @@ pub const ROWS: &[Row] = &[
         args: im!("pbmraw", ["-dPrinted=false"]),
     },
     // OCRmyPDF e3c7cb869365dc61882f104cf7a9951c2b8471c9: `src/ocrmypdf/_exec/ghostscript.py`,
-    // `rasterize_pdf`, строки 288–311 (страница 1, 300 dpi; `-dUseCropBox`,
-    // `-dFILTERVECTOR`, `-dPDFSTOPONERROR` — по флагам).
+    // `rasterize_pdf`, lines 288–311 (page 1, 300 dpi; `-dUseCropBox`, `-dFILTERVECTOR`,
+    // `-dPDFSTOPONERROR` by flags).
     Row {
         n: "6",
         device: "png16m",
@@ -136,7 +136,7 @@ pub const ROWS: &[Row] = &[
             "{in}",
         ],
     },
-    // `pngmono` — без AlphaBits (строки 281–286 того же файла).
+    // `pngmono` is without AlphaBits (lines 281–286 of the same file).
     Row {
         n: "7 pngmono",
         device: "pngmono",
@@ -183,11 +183,11 @@ pub const ROWS: &[Row] = &[
             "{in}",
         ],
     },
-    // Тот же файл, `generate_pdfa`, строки 510–534: `pdf_version` по умолчанию `1.5`,
-    // сжатие — ветка `else` (строки 451–454), `jpeg_quality` по умолчанию — 95, `pdfa_part`
-    // — `2`, `stop_on_error`, `jpeg_maxdpi`, `subset_fonts=False` — не заданы.
-    // S1-88: the level 1.5 lowers the 1.7 input; the code comes from the PDF/A-2 rules on its
-    // DeviceRGB (pdfa2:6.2.4.3-2) under policy 1, the same at level 1.7.
+    // The same file, `generate_pdfa`, lines 510–534: `pdf_version` is `1.5` by default, compression
+    // is the `else` branch (lines 451–454), `jpeg_quality` is 95 by default, `pdfa_part` is `2`,
+    // `stop_on_error`, `jpeg_maxdpi`, `subset_fonts=False` are not set. S1-88: the level 1.5 lowers
+    // the 1.7 input; the code comes from the PDF/A-2 rules on its DeviceRGB (pdfa2:6.2.4.3-2) under
+    // policy 1, the same at level 1.7.
     Row {
         n: "9",
         device: "pdfwrite",
@@ -213,7 +213,7 @@ pub const ROWS: &[Row] = &[
         ],
     },
     // https://ghostscript.readthedocs.io/en/gs10.08.0/VectorDevices.html (PDF/X-3):
-    // `PDFX_def.ps` — пустышка `x3def.ps`, `input.ps` — вход.
+    // `PDFX_def.ps` is the dummy `x3def.ps`, `input.ps` is the input.
     // S1-88: `-dPDFX=3` is accepted; the dummy `{x3}` (`%!PS` alone, no `pdfmark`) is not
     // a definition file the engine reads, so the run stops on it.
     Row {
@@ -231,7 +231,7 @@ pub const ROWS: &[Row] = &[
             "{in}",
         ],
     },
-    // Там же, `AlwaysOutline`.
+    // The same place, `AlwaysOutline`.
     Row {
         n: "11",
         device: "pdfwrite",
@@ -246,9 +246,9 @@ pub const ROWS: &[Row] = &[
             "{in}",
         ],
     },
-    // https://computing.stat.berkeley.edu/kb/pdf-manipulations/ (копия
-    // https://web.archive.org/web/20260322191026/…): Merge, Subsetting (5–10), Compress,
-    // Convert to Grayscale, Rotate Pages.
+    // https://computing.stat.berkeley.edu/kb/pdf-manipulations/ (copy
+    // https://web.archive.org/web/20260322191026/…): Merge, Subsetting (5–10), Compress, Convert to
+    // Grayscale, Rotate Pages.
     Row {
         n: "12",
         device: "pdfwrite",
@@ -296,8 +296,8 @@ pub const ROWS: &[Row] = &[
     Row {
         n: "15",
         device: "pdfwrite",
-        // Перевод в серый (S1-72 П4): изображения и шейдинги — до S1-52 П2, П3; группа и
-        // контекст — отказы `run`.
+        // Conversion to gray (S1-72 P4): images and shadings until S1-52 P2, P3; a group and
+        // a context are `run` refusals.
         codes: &[
             "transform.not_ready",
             "transform.context",
@@ -344,7 +344,7 @@ pub const ROWS: &[Row] = &[
             "{in}",
         ],
     },
-    // Своя строка: командной строки `tiffsep` в `Devices.html` нет (замер §1, §2 E).
+    // Own row: there is no `tiffsep` command line in `Devices.html` (measurement §1, §2 E).
     Row {
         n: "18",
         device: "tiffsep",

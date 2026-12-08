@@ -1,25 +1,25 @@
-//! Атрибуты DeviceN (§8.6.6.5, табл. 70–71): записи `/Colorants` и `/Process /ColorSpace`
-//! (бриф П1б, п. 4). `ifpdf_content::ColorSpace` записи не разбирает (`colorants` — только
-//! имена, `attributes` — `Src`), поэтому сырые значения разбираются здесь: запись
-//! `/Colorants` — Separation с запасным Device*, ICCBased, Lab, CalGray, CalRGB; `/Process
-//! /ColorSpace` — то же без Separation. Значения — разыменованные, как у `ifpdf-content`
-//! (`Src::Value` разыменованного элемента), чтобы `Src` функции записи сравнивалась с той, что
-//! у того же массива ресурсом.
+//! DeviceN attributes (§8.6.6.5, Tables 70–71): `/Colorants` entries and `/Process /ColorSpace`
+//! (brief P1b, item 4). `ifpdf_content::ColorSpace` does not parse the entries (`colorants` is only
+//! names, `attributes` is `Src`), so the raw values are parsed here: a `/Colorants` entry is a
+//! Separation with a Device* alternate, ICCBased, Lab, CalGray, CalRGB; `/Process /ColorSpace` —
+//! the same without Separation. The values are dereferenced, as in `ifpdf-content` (`Src::Value` of
+//! the dereferenced element), so that the `Src` of an entry's function compares with the one that
+//! the same array has as a resource.
 use std::sync::Arc;
 
 use ifpdf_content::{ColorSpace, Src};
 use ifpdf_model::{Document, Name, Object, Value};
 
-/// Запись `/Colorants`: имя краски и Separation.
+/// A `/Colorants` entry: a colourant name and a Separation.
 #[derive(Clone, Debug)]
 pub(crate) struct Colorant {
     pub space: Arc<ColorSpace>,
-    /// Семейство Device-запасного записи (`/Default*` области ему не подставляются — место в
-    /// `Collected::colorant_devices`).
+    /// The family of the entry's Device alternate (the scope's `/Default*` are not substituted for
+    /// it — the place is `Collected::colorant_devices`).
     pub device: Option<&'static str>,
 }
 
-/// Разобранные атрибуты DeviceN.
+/// Parsed DeviceN attributes.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Attributes {
     pub colorants: Vec<Colorant>,
@@ -27,7 +27,7 @@ pub(crate) struct Attributes {
     pub process: Option<Arc<ColorSpace>>,
 }
 
-/// Разыменование значения (ссылка — косвенный объект).
+/// Dereferencing a value (a reference is an indirect object).
 pub(crate) fn resolved(doc: &Document, value: Value) -> Option<Value> {
     match value.object() {
         Some(Object::Ref(id)) => doc.value(*id).ok().flatten(),
@@ -35,7 +35,7 @@ pub(crate) fn resolved(doc: &Document, value: Value) -> Option<Value> {
     }
 }
 
-/// Атрибуты DeviceN `src`. `Err` — вид отказа `transform.not_ready`.
+/// The DeviceN attributes of `src`. `Err` — a `transform.not_ready` kind of refusal.
 pub(crate) fn parse(doc: &Document, src: &Src) -> Result<Attributes, &'static str> {
     let Src::Value(value) = src else {
         return Err("DeviceN attributes inline");
@@ -64,7 +64,7 @@ pub(crate) fn parse(doc: &Document, src: &Src) -> Result<Attributes, &'static st
     Ok(out)
 }
 
-/// Запись `/Colorants` — массив Separation.
+/// A `/Colorants` entry — an array of Separations.
 pub(crate) fn separation(
     doc: &Document,
     entry: &Value,
@@ -96,8 +96,8 @@ pub(crate) fn separation(
     })
 }
 
-/// Запасное записи или `/Process /ColorSpace`: Device* (и семейство), ICCBased (`/N` 1, 3,
-/// 4; `/Alternate` не читается), Lab, CalGray, CalRGB.
+/// The alternate of an entry or `/Process /ColorSpace`: Device* (and the family), ICCBased (`/N` 1,
+/// 3, 4; `/Alternate` is not read), Lab, CalGray, CalRGB.
 pub(crate) fn simple(
     doc: &Document,
     value: &Value,

@@ -1,17 +1,19 @@
-//! Синтетика S1-29 (бриф A3): цвет в группах прозрачности — процессные Separation и
-//! DeviceN в группе со своим пространством (П), `/All` в группе (А) и в маске (МА), группа
-//! мягкой маски с `/CS` CIE (МС, путь «без `/CS`», как gs — S1-40 Р4), Cal в маске; рендер
-//! против хешей `group_color.tsv` и эталона gs (`tiffsep`, рецепт `gsref`: эталонный или с
-//! CMYK PSO, `Recipe::Pso`). Пересчёт файла — `PDFE_RENDER_REGEN=1`, только из эталонов gs:
+//! S1-29 synthetics (brief A3): colour in transparency groups — process Separations and DeviceN in
+//! a group with its own space (P), `/All` in a group (A) and in a mask (MA), a soft mask group with
+//! a CIE `/CS` (MS, the 'without `/CS`' path, as gs — S1-40 R4), Cal in a mask; the render against
+//! the hashes of `group_color.tsv` and the gs reference (`tiffsep`, the `gsref` recipe: the
+//! reference one or with the PSO CMYK, `Recipe::Pso`). Regenerating the file —
+//! `PDFE_RENDER_REGEN=1`, only from the gs references:
 //!
 //! ```sh
 //! PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test group_color
 //! ```
 //!
-//! Семейства и зёрна заданы коммитом до первой сверки с gs (бриф, шаг 0).
+//! The families and seeds are set by a commit before the first comparison with gs (the brief, step
+//! 0).
 //!
-//! Catches: a colour of a transparency group with its own space ≠ gs; axes: 72 and 300 dpi;
-//! 600 dpi for families МС and МА; `psdcmyk16` at 72 dpi — 16-bit samples (S1-81-P6).
+//! Catches: a colour of a transparency group with its own space ≠ gs; axes: 72 and 300 dpi; 600 dpi
+//! for families MS and MA; `psdcmyk16` at 72 dpi — 16-bit samples (S1-81-P6).
 
 mod common;
 #[path = "group_color/scene.rs"]
@@ -31,17 +33,18 @@ use scene::{
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/group_color.tsv");
 const HINT: &str =
-    "пересчёт: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test group_color";
+    "recompute: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test group_color";
 
-/// Ожидание.
+/// The expectation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Expect {
-    /// «Совпал» с gs.
+    /// 'Matched' with gs.
     Match,
-    /// `NotReady`, в списке — метка задачи.
+    /// `NotReady`, the task label in the list.
     NotReady(&'static str),
-    /// По стандарту там, где gs ему противоречит (решение 2026-11-29): свой хеш и
-    /// `pdf.by_standard`; эталон gs страницы отличается, эталон gs двойника — совпадает.
+    /// By the standard where gs contradicts it (the decision of 2026-11-29): the own hash and
+    /// `pdf.by_standard`; the gs reference of the page differs, the gs reference of the twin
+    /// matches.
     StandardAs(&'static str),
 }
 
@@ -49,13 +52,13 @@ struct Case {
     name: String,
     pdf: Vec<u8>,
     expect: Expect,
-    /// Флаг жалобы gs.
+    /// The gs complaint flag.
     complaint: bool,
     twin: Option<Vec<u8>>,
-    /// Двойник `psdcmyk16`, если двойник `tiffsep` на 16 битах не равен случаю по построению
-    /// ([`non_paint`]); `None` — тот же [`Case::twin`].
+    /// The `psdcmyk16` twin, if the `tiffsep` twin at 16 bit is not equal to the case by
+    /// construction ([`non_paint`]); `None` — the same [`Case::twin`].
     twin16: Option<Vec<u8>>,
-    /// Набор профилей рецепта и рендера.
+    /// The profile set of the recipe and the render.
     set: Recipe,
 }
 
@@ -98,7 +101,7 @@ impl Case {
         self
     }
 
-    /// Двойник для устройства `device`.
+    /// The twin for the device `device`.
     fn twin_for(&self, device: Device) -> Option<&Vec<u8>> {
         match device {
             Device::Psd16 => self.twin16.as_ref().or(self.twin.as_ref()),
@@ -107,10 +110,10 @@ impl Case {
     }
 }
 
-/// Набор профилей рецепта и рендера: эталонный (`Set::Gsref`) или CMYK рецепта ≠
-/// выходному — PSO Uncoated (набор `m_pso.py`). `Set::Foreign` (CGATS micro) группой
-/// `/CS /DeviceCMYK` не годится: gs не рисует в неё DeviceCMYK («error executing PDF
-/// token»), связь sRGB → CGATS не строится (`measurements.md` §8).
+/// The profile set of the recipe and the render: the reference one (`Set::Gsref`) or the recipe
+/// CMYK ≠ the output — PSO Uncoated (the set `m_pso.py`). `Set::Foreign` (CGATS micro) does not fit
+/// the group `/CS /DeviceCMYK`: gs does not draw DeviceCMYK into it ('error executing PDF token'),
+/// the link sRGB → CGATS is not built (`measurements.md` §8).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Recipe {
     Gsref,
@@ -159,7 +162,7 @@ impl Recipe {
     }
 }
 
-/// §11.7.3: процессная краска в группе со своим пространством — через запасное.
+/// §11.7.3: a process colourant in a group with its own space — through the alternate.
 const P_CLAUSE: &str = "ISO 32000-1 §11.7.3";
 
 /// Resolutions: 72 dpi for every case; pages up to 100 × 100 pt also 300 and, in the
@@ -167,16 +170,16 @@ const P_CLAUSE: &str = "ISO 32000-1 §11.7.3";
 /// 600 dpi kept only for these families).
 const DPIS: [u32; 3] = [72, 300, 600];
 
-/// Families kept at 600 dpi by the audit A rule: МС and МА.
+/// Families kept at 600 dpi by the audit A rule: MS and MA.
 const ALL_DPIS: [&str; 2] = ["МС", "МА"];
 
-/// Family of a case: its name up to the first `-` (`П-SepCm-page` — П).
+/// Family of a case: its name up to the first `-` (`P-SepCm-page` — P).
 fn family(name: &str) -> &str {
     name.split('-').next().unwrap_or(name)
 }
 
-/// Устройство эталона (бриф S1-30, Р8): `tiffsep` — 8 бит при [`DPIS`], `psdcmyk16` —
-/// 16 бит только при 72 dpi (как в харнесе `transparency`).
+/// The reference device (brief S1-30, R8): `tiffsep` — 8 bit at [`DPIS`], `psdcmyk16` — 16 bit only
+/// at 72 dpi (as in the `transparency` harness).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Device {
     Tiffsep,
@@ -236,7 +239,8 @@ fn options(case: &Case, dpi: u32) -> Options {
     o
 }
 
-/// Порядок плашек эталона `psdcmyk16` — как у своего рендера (как в харнесе `transparency`).
+/// The spot colourant order of the `psdcmyk16` reference — as for the own render (as in the
+/// `transparency` harness).
 fn in_order_of(reference: &gsref::Rendered, own: &[Vec<u8>]) -> gsref::Rendered {
     let names: Vec<&[u8]> = own
         .iter()
@@ -257,7 +261,7 @@ fn in_order_of(reference: &gsref::Rendered, own: &[Vec<u8>]) -> gsref::Rendered 
     ordered
 }
 
-/// Размер страницы, pt: из `/MediaBox [0 0 w h]` файла построителя.
+/// The page size, pt: from `/MediaBox [0 0 w h]` of the builder's file.
 fn media(pdf: &[u8]) -> (u32, u32) {
     let text = String::from_utf8_lossy(pdf);
     let k = text.find("/MediaBox [0 0 ").expect("MediaBox") + 15;
@@ -272,10 +276,10 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     for case in cases {
         let (w, h) = media(&case.pdf);
         for dpi in DPIS {
-            // Рецепт PSO — до 300 dpi: на 600 dpi эталон gs по ключам рецепта `gsref`
-            // (`-dMaxBitmap=2000000000` и `-dFirstPage`) даёт DeviceCMYK в группе
-            // `/CS /DeviceCMYK` иной цвет, чем gs без любого из этих ключей и чем gs на
-            // 72–550 dpi (замер шага 4, `measurements.md` §9; строка очереди).
+            // The PSO recipe — up to 300 dpi: at 600 dpi the gs reference by the keys of the
+            // `gsref` recipe (`-dMaxBitmap=2000000000` and `-dFirstPage`) gives DeviceCMYK in a
+            // `/CS /DeviceCMYK` group a different colour than gs without either of these keys and
+            // than gs at 72–550 dpi (the step 4 measurement, `measurements.md` §9; a queue line).
             if case.set == Recipe::Pso && dpi > 300 {
                 continue;
             }
@@ -291,8 +295,8 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
             }
         }
     }
-    // `psdcmyk16` — 72 dpi, строки после всех строк `tiffsep` (прежние строки файла — на
-    // своих местах).
+    // `psdcmyk16` — 72 dpi, rows after all `tiffsep` rows (the former rows of the file stay in
+    // their places).
     for case in cases {
         jobs.push(Job {
             case,
@@ -335,8 +339,8 @@ fn own_seen(pdf: &[u8], options: &Options) -> Result<Seen, Error> {
     })
 }
 
-/// [`ours`], работа рендера (счёт видов S1-50) и есть ли запись `pdf.by_standard` сверх
-/// «первого события» Ц1.
+/// [`ours`], the render's work (the S1-50 kind count) and whether there is a `pdf.by_standard`
+/// entry beyond the 'first event' Ts1.
 fn ours_spent(
     pdf: &[u8],
     options: &Options,
@@ -350,7 +354,7 @@ fn ours_spent(
     Error,
 > {
     let doc = open(pdf);
-    let page = doc.page(1).expect("страница 1").map_err(Error::Pdf)?;
+    let page = doc.page(1).expect("page 1").map_err(Error::Pdf)?;
     render(&doc, &page, options).map(|r| {
         let codes = r.warnings.iter().map(|w| w.code).collect();
         let beyond = by_standard_beyond_first(&r.warnings);
@@ -362,9 +366,9 @@ fn ours_spent(
     })
 }
 
-/// Строки, ушедшие из «совпал» по виду S1-50 (бриф S1-50, «Наборы с эталонами gs»;
-/// вариант по строке, [`common::KindRow`]): в файле — хеш gs; свой ≠ ему, счёт вида > 0,
-/// рендер с видом в наборе = ему.
+/// Rows that left 'matched' by the S1-50 kind (brief S1-50, 'Sets with gs references'; the variant
+/// by row, [`common::KindRow`]): the file holds the gs hash; own ≠ it, the kind count > 0, the
+/// render with the kind in the set = it.
 const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "А-AllM-fGray",
@@ -776,7 +780,7 @@ const KIND_ROWS: &[KindRow] = &[
     },
 ];
 
-/// Причина строк форм `/CS /DeviceGray` (вид Ц1): буфер не белый.
+/// Reason for the rows of the `/CS /DeviceGray` forms (kind Ts1): the buffer is not white.
 /// Kind C10 rows (S1-50 C10, variant V3: no gs code, "by the standard without gs
 /// reproduction"): a DeviceRGB paint (a Separation alternate too) in the isolated form group
 /// `/CS [/ICCBased WideGamut]` is in the group's space (ISO 32000-2 §11.7.2 (b)); gs links it
@@ -788,19 +792,19 @@ const GRAY_BUFFER: &str = "буфер изолированной группы ф
      C = M = Y = 0 (ISO 32000-2 §11.7.2: результат группы — в её пространстве; DeviceGray → \
      CMYK — §10.3.2 → §10.4.2.3); gs — связь sGrey → выход, четыре краски";
 
-/// Строка работы в [`KIND_ROWS`].
+/// The work row in [`KIND_ROWS`].
 fn kind_of(job: &Job<'_>) -> Option<&'static KindRow> {
     kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.dpi)
 }
 
-/// Рендер с видом строки в наборе: хеш.
+/// The render with the row's kind in the set: the hash.
 fn kind_hash(job: &Job<'_>, row: &KindRow) -> Result<String, String> {
     own_seen(&job.case.pdf, &with_kind(&job.options(), row))
         .map(|(r, ..)| r.hash)
-        .map_err(|e| format!("рендер с видом: {e}"))
+        .map_err(|e| format!("render with the kind: {e}"))
 }
 
-/// Проверка строки варианта против хеша gs `file`.
+/// Check of the variant row against the gs hash of `file`.
 fn kind_result(job: &Job<'_>, row: &KindRow, file: &str) -> Result<(), String> {
     let (own, _, spent, _) =
         own_seen(&job.case.pdf, &job.options()).map_err(|e| format!("рендер: {e}"))?;
@@ -809,7 +813,7 @@ fn kind_result(job: &Job<'_>, row: &KindRow, file: &str) -> Result<(), String> {
 
 fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     let result = own_seen(&job.case.pdf, &job.options());
-    // «Совпал» — без счёта видов S1-50, кроме «первого события» Ц1 (бриф S1-50).
+    // 'Matched' — without the S1-50 kind count, except the 'first event' of Ts1 (brief S1-50).
     if let (Expect::Match, Ok((_, _, spent, _)), None) = (job.case.expect, &result, kind_of(job))
         && !BY_STANDARD_SAME
             .iter()
@@ -818,8 +822,8 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     {
         return Err(e);
     }
-    // Строка «совпал» с записью ([`BY_STANDARD_SAME`]) — без точного под-счёта Ц1, кроме
-    // белого буфера DeviceGray ([`WHITE_GRAY`]: событие на `Do` по правилу).
+    // A 'matched' row with an entry ([`BY_STANDARD_SAME`]) — without the exact Ts1 sub-count,
+    // except the white DeviceGray buffer ([`WHITE_GRAY`]: the event on `Do` by the rule).
     if let (Expect::Match, Ok((_, _, spent, _)), None) = (job.case.expect, &result, kind_of(job))
         && BY_STANDARD_SAME
             .iter()
@@ -827,12 +831,12 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
         && spent.color.gray_exact > 0
     {
         return Err(format!(
-            "строка BY_STANDARD_SAME, а точный счёт Ц1 {}",
+            "row BY_STANDARD_SAME, but the exact Ts1 count {}",
             spent.color.gray_exact
         ));
     }
     let result = result.map(|(r, codes, _, beyond)| {
-        // Запись «первого события» Ц1 на строке «совпал» законна (бриф S1-50).
+        // An entry of the Ts1 'first event' on a 'matched' row is lawful (brief S1-50).
         let codes = if beyond && kind_of(job).is_none() {
             codes
         } else {
@@ -859,7 +863,9 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
             if codes.contains(&ifpdf_color::BY_STANDARD) {
                 Ok((r.hash.clone(), format!("{}x{}", r.width, r.height)))
             } else {
-                Err(format!("по стандарту без pdf.by_standard: {codes:?}"))
+                Err(format!(
+                    "by the standard without pdf.by_standard: {codes:?}"
+                ))
             }
         }
         (Expect::Match, Ok((_, codes)))
@@ -869,8 +875,7 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
                     .any(|(name, _)| job.case.name == *name) =>
         {
             Err(format!(
-                "совпадение с gs, а pdf.by_standard (выход не отличается от gs — записи не \
-                 нужно): {codes:?}"
+                "a match with gs, but pdf.by_standard (the output does not differ from gs — an entry is not needed): {codes:?}"
             ))
         }
         (_, Ok((r, _))) => Ok((r.hash.clone(), format!("{}x{}", r.width, r.height))),
@@ -878,25 +883,24 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     }
 }
 
-/// Форма `/CS /DeviceGray` только с плашками (бриф S1-50, посадка 1): буфер серого белый,
-/// связь sGrey → выход и K = 1 − b на нём совпадают; событие Ц1 перевода буфера — одно на
-/// `Do` по правилу (фаза А буфера не видит), запись точного под-счёта есть.
+/// A `/CS /DeviceGray` form with spot colourants only (brief S1-50, part 1): the gray buffer is
+/// white, the link sGrey → output and K = 1 − b on it match; the Ts1 event of the buffer conversion
+/// is one per `Do` by the rule (phase A of the buffer does not see it), the entry of the exact
+/// sub-count exists.
 const WHITE_GRAY: &str = "буфер группы DeviceGray белый (в форме только плашки): связь sGrey и \
      K = 1 − b совпадают, событие Ц1 на Do — по правилу (бриф S1-50, посадка 1)";
 
-/// Случаи «совпал», у которых запись `pdf.by_standard` всё же есть, и почему (бриф A3:
-/// где запасное даёт те же тоны, что прямая запись gs).
+/// The 'matched' cases that do have a `pdf.by_standard` entry after all, and why (brief A3: where
+/// the alternate gives the same tones as the direct gs write).
 const BY_STANDARD_SAME: &[(&str, &str)] = &[
     ("П-SpA-fGray", WHITE_GRAY),
     (
         "П-cmyk-SepKg-fCMYK-pso",
-        "серый 1 − t в CMYK-группе — только K по кривой серого: при тонах 1,0 и 0,5 те же \
-         значения, что путь T gs (повторное ревью, п. 1)",
+        "gray 1 − t in a CMYK group — only K by the gray curve: at tints 1.0 and 0.5 the same values as the T path of gs (repeated review, item 1)",
     ),
     (
         "П-cmyk-SepKk-fCMYK-pso",
-        "запасное DeviceCMYK (0, 0, 0, t) в группе DeviceCMYK — тождество; путь C на 8 битах \
-         совпадает с путём T gs (повторное ревью, п. 1)",
+        "alternate DeviceCMYK (0, 0, 0, t) in a DeviceCMYK group — the identity; the C path at 8 bits matches the T path of gs (repeated review, item 1)",
     ),
 ];
 
@@ -909,7 +913,7 @@ fn read_file() -> BTreeMap<String, (String, String, String)> {
     {
         let cols: Vec<&str> = line.split('\t').collect();
         let [name, device, dpi, sha, size, value] = cols[..] else {
-            panic!("строка group_color.tsv: {line}")
+            panic!("line of group_color.tsv: {line}")
         };
         rows.insert(
             format!("{name}\t{device}\t{dpi}"),
@@ -924,7 +928,7 @@ static GS: Mutex<()> = Mutex::new(());
 fn parallel<T: Send, J: Sync>(jobs: &[J], f: impl Fn(&J) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<Option<T>>> = Mutex::new((0..jobs.len()).map(|_| None).collect());
-    // Не больше 4 потоков, gs — по одному процессу ([`GS`]; решение 2026-11-29).
+    // At most 4 threads, gs one process each ([`GS`]; decision 2026-11-29).
     let threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
@@ -951,17 +955,17 @@ fn parallel<T: Send, J: Sync>(jobs: &[J], f: impl Fn(&J) -> T + Sync) -> Vec<T> 
 #[test]
 fn hashes() {
     if std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1") {
-        eprintln!("hashes: пропуск — идёт пересчёт файла");
+        eprintln!("hashes: skipped — the file is being regenerated");
         return;
     }
     let cases = all();
-    let jobs = jobs(&cases);
+    let (jobs, _) = common::shared::sample("group_color hashes", jobs(&cases), false);
     let file = read_file();
     let errors: Vec<String> = parallel(&jobs, |job| {
         let key = job.key();
         let sha = gsref::hex(&gsref::sha256(&job.case.pdf));
         let Some((file_sha, size, value)) = file.get(&key) else {
-            return Some(format!("{key}: нет строки в файле; {HINT}"));
+            return Some(format!("{key}: no row in the file; {HINT}"));
         };
         if *file_sha != sha {
             return Some(format!("{key}: вход изменился; {HINT}"));
@@ -987,31 +991,31 @@ fn hashes() {
     let total = jobs.len();
     assert!(
         errors.is_empty(),
-        "синтетика S1-29: {} из {total} не так:\n{}",
+        "synthetics S1-29: {} of {total} wrong:\n{}",
         errors.len(),
         errors.join("\n")
     );
-    eprintln!("синтетика S1-29: {total} из {total} по файлу");
+    eprintln!("synthetics S1-29: {total} of {total} by the file");
 }
 
 #[test]
 fn with_gs() {
     let regen = std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1");
     if !gs_ready("with_gs") {
-        assert!(!regen, "пересчёт файла — только с gs на macOS");
+        assert!(!regen, "regeneration of the file — only with gs on macOS");
         return;
     }
-    // Отбор по началу имени для отладки (`PDFE_A3_ONLY=П-`): без сверки с файлом.
+    // Selection by name prefix for debugging (`PDFE_A3_ONLY=P-`): without comparison with the file.
     let only = std::env::var("PDFE_A3_ONLY").ok();
     assert!(
         !(regen && only.is_some()),
-        "пересчёт файла — по всем случаям"
+        "regeneration of the file — for all cases"
     );
     let mut cases = all();
     if let Some(prefix) = &only {
         cases.retain(|c| c.name.starts_with(prefix.as_str()));
     }
-    // Входы отобранных случаев — в папку для разбора (`PDFE_A3_DUMP=<папка>`).
+    // The inputs of the selected cases go to a folder for analysis (`PDFE_A3_DUMP=<folder>`).
     if let (Some(dir), Some(_)) = (std::env::var_os("PDFE_A3_DUMP"), &only) {
         let dir = std::path::PathBuf::from(dir);
         for c in &cases {
@@ -1024,7 +1028,7 @@ fn with_gs() {
             }
         }
     }
-    let jobs = jobs(&cases);
+    let (jobs, _) = common::shared::sample("group_color with_gs", jobs(&cases), only.is_some());
     let cache = cache();
     let inputs = Temp::new("group-color-inputs");
     let file = read_file();
@@ -1080,8 +1084,7 @@ fn with_gs() {
                                 units(&gsref::compare(&side, &r, &thresholds))
                             });
                             errors.push(format!(
-                                "по стандарту ({clause}): свой {own_hash} ≠ gs двойника \
-                                 {twin_hash}: {diff}"
+                                "by the standard ({clause}): the own {own_hash} ≠ gs of the twin {twin_hash}: {diff}"
                             ));
                         }
                     }
@@ -1090,8 +1093,8 @@ fn with_gs() {
                 None => errors.push(format!("по стандарту ({clause}) без двойника")),
             }
         }
-        // Строка варианта (бриф S1-50): с gs сверяется рендер с видом в наборе, а свой
-        // обязан отличаться.
+        // A variant row (brief S1-50): the render with the kind in the set is compared with gs,
+        // while the own one must differ.
         let kind = kind_of(job);
         let options = match kind {
             Some(row) => with_kind(&job.options(), row),
@@ -1102,7 +1105,7 @@ fn with_gs() {
                 if let (Ok((own_hash, _)), Some((_, hash))) = (&own, &gs)
                     && own_hash == hash
                 {
-                    errors.push("по стандарту = gs, а строка в KIND_ROWS".into());
+                    errors.push("by the standard = gs, but the row is in KIND_ROWS".into());
                 }
                 match &gs {
                     // A kind without gs code (S1-50 C10, V3): no render reproduces gs; own ≠
@@ -1123,7 +1126,7 @@ fn with_gs() {
                             let diff = side.map_or(String::new(), |(side, _)| {
                                 units(&gsref::compare(&side, reference, &thresholds))
                             });
-                            errors.push(format!("свой ≠ gs: {diff}"));
+                            errors.push(format!("own ≠ gs: {diff}"));
                         }
                         Err(e) => errors.push(e.clone()),
                     }
@@ -1155,7 +1158,7 @@ fn with_gs() {
                 (Some((_, _, value)), Some((want, _))) if value != want => {
                     errors.push(format!("файл {value} ≠ {want}; {HINT}"))
                 }
-                (None, _) => errors.push(format!("нет строки в файле; {HINT}")),
+                (None, _) => errors.push(format!("no row in the file; {HINT}")),
                 _ => {}
             }
         }
@@ -1172,25 +1175,25 @@ fn with_gs() {
             text.push('\n');
         }
         fs::write(FILE, text).unwrap();
-        eprintln!("group_color.tsv пересчитан");
+        eprintln!("group_color.tsv regenerated");
     }
     let errors: Vec<String> = results.into_iter().filter_map(|(_, e)| e).collect();
     let total = jobs.len();
     let kept = if errors.is_empty() {
         String::new()
     } else {
-        format!(" (входы — {})", inputs.keep().display())
+        format!(" (inputs — {})", inputs.keep().display())
     };
     assert!(
         errors.is_empty(),
-        "синтетика S1-29 с gs{kept}: {} из {total} не так:\n{}",
+        "synthetics S1-29 with gs{kept}: {} of {total} wrong:\n{}",
         errors.len(),
         errors.join("\n")
     );
-    eprintln!("синтетика S1-29 с gs: {total} из {total}");
+    eprintln!("synthetics S1-29 with gs: {total} of {total}");
 }
 
-/// Пластины с разницей: имя, наибольшая разница, число точек.
+/// Plates with a difference: name, largest difference, number of points.
 fn units(results: &gsref::UnitResults) -> String {
     let units: Vec<String> = results
         .units
@@ -1208,49 +1211,46 @@ fn units(results: &gsref::UnitResults) -> String {
     format!("{:?}; {}", results.verdict(), units.join(", "))
 }
 
-// ---------------------------------------------------------------- перепись ⇔ рендер
+// ---------------------------------------------------------------- census ⇔ render
 
-/// Неготовое переписи страницы — как у рендера: признаки `inks` и компоновщик по
-/// ресурсам (`ifpdf_render::compositor_enabled`).
+/// The not-ready state of the page census is the render's: the `inks` flags and the compositor by
+/// resources (`ifpdf_render::compositor_enabled`).
 pub fn census_missing(pdf: &[u8]) -> Vec<ifpdf_render::Missing> {
     let doc = open(pdf);
-    let page = doc.page(1).expect("страница 1").expect("страница читается");
+    let page = doc.page(1).expect("page 1").expect("the page is readable");
     let interpreter = Interpreter::new(&doc, ifpdf_content::Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
-    let outcome = interpreter.inks(&page).expect("перепись");
+    let outcome = interpreter.inks(&page).expect("census");
     let mut features: BTreeSet<Feature> = outcome.features.clone();
-    if ifpdf_render::compositor_enabled(&doc, &page, true, &features).expect("компоновщик")
-    {
+    if ifpdf_render::compositor_enabled(&doc, &page, true, &features).expect("compositor") {
         features.insert(Feature::GsCompositor);
     }
     ifpdf_render::missing(&features)
 }
 
-/// A3 «перепись ⇔ рендер» (бриф): перепись готова ⇔ рендер без «черновика» (`tiffsep`,
-/// 8 бит, 72 dpi) не `NotReady`. Без gs.
+/// A3 'census ⇔ render' (brief): the census is ready ⇔ the render without a 'draft' (`tiffsep`, 8
+/// bit, 72 dpi) is not `NotReady`. No gs.
 #[test]
 fn census_matches_render() {
-    // Неготовое после прохода, которого перепись не видит, — вид S1-20, не S1-29: запасное
-    // CMYK во вложенной группе маски со служебным RGB (`mask_prepared_described`; бриф Р2,
-    // подслучай; строка очереди).
+    // Not-ready after a pass that the census does not see — kind S1-20, not S1-29: the alternate
+    // CMYK in a nested mask group with a service RGB (`mask_prepared_described`; brief R2,
+    // sub-case; queue line).
     const KNOWN: &[(&str, &str)] = &[
         (
             "МА-вложенная-AllM-RGB",
-            "вид S1-20, не S1-29: цвет CMYK во вложенной группе маски со служебным RGB \
-             (`mask_prepared_described`, R5+) — отказ после прохода, перепись его не видит, \
-             как у `ШМ-5-rgb-cmyk` в `transparency.rs`; строка очереди",
+            "kind S1-20, not S1-29: the CMYK colour in a nested mask group with a service RGB (`mask_prepared_described`, R5+) — a refusal after the pass, the census does not see it, as for `ShM-5-rgb-cmyk` in `transparency.rs`; a queue line",
         ),
         (
             "МА-вложенная-AllKi-RGB",
-            "то же, что у МА-вложенная-AllM-RGB",
+            "the same as for MA-vlozhennaya-AllM-RGB",
         ),
     ];
     let cases = all();
     for (name, _) in KNOWN {
         assert!(
             cases.iter().any(|c| c.name == *name),
-            "исключение {name}: случая нет"
+            "exception {name}: no such case"
         );
     }
     let errors: Vec<String> = parallel(&cases, |case| {
@@ -1258,17 +1258,17 @@ fn census_matches_render() {
         let rendered = ours(&case.pdf, &options(case, 72));
         let not_ready = matches!(rendered, Err(Error::NotReady(_)));
         let known = KNOWN.iter().any(|(name, _)| *name == case.name);
-        // Ревью диффа, Ж3: исключение без расхождения — тоже ошибка.
+        // Diff review, Zh3: an exception without a discrepancy is an error too.
         let differ = ready == not_ready;
         if known && !differ {
             return Some(format!(
-                "{}: расхождения нет — исключение больше не нужно",
+                "{}: no difference — the exception is no longer needed",
                 case.name
             ));
         }
         (differ && !known).then(|| {
             format!(
-                "{}: перепись {}, рендер {:?}",
+                "{}: census {}, render {:?}",
                 case.name,
                 if ready {
                     "готова"
@@ -1284,14 +1284,14 @@ fn census_matches_render() {
     .collect();
     assert!(
         errors.is_empty(),
-        "перепись ⇔ рендер: {} из {}:\n{}",
+        "census ⇔ render: {} of {}:\n{}",
         errors.len(),
         cases.len(),
         errors.join("\n")
     );
 }
 
-// ---------------------------------------------------------------- случаи
+// ---------------------------------------------------------------- cases
 
 fn all() -> Vec<Case> {
     let mut cases = Vec::new();
@@ -1310,20 +1310,20 @@ fn all() -> Vec<Case> {
     cases
 }
 
-/// Тоны строки операндов.
+/// Tones of the operand row.
 fn tones(text: &str) -> Vec<f64> {
     text.split(' ').map(|t| t.parse().unwrap()).collect()
 }
 
-/// Объект видов П и А: пространство ресурса, два набора тонов, двойник «запасное» (цвет
-/// запасного пространства = выход функции оттенка; `None` — двойника нет).
+/// An object of kinds P and A: the resource space, two sets of tones, the 'alternate' twin (the
+/// colour of the alternate space = the output of the tint transform; `None` — no twin).
 struct Obj {
     space: &'static str,
     tones: [&'static str; 2],
     twin: Option<fn(&[f64]) -> String>,
 }
 
-/// Объекты вида П (`m_brief.py`, `OBJECTS`).
+/// Objects of kind P (`m_brief.py`, `OBJECTS`).
 fn process_objects() -> Vec<Obj> {
     vec![
         Obj {
@@ -1369,7 +1369,7 @@ fn process_objects() -> Vec<Obj> {
     ]
 }
 
-/// Две плитки объекта (тоны 1 и 2) или его двойника.
+/// Two tiles of the object (tones 1 and 2) or of its twin.
 fn obj_paints(doc: &mut Doc, obj: &Obj, twin: bool) -> Vec<String> {
     obj.tones
         .iter()
@@ -1380,15 +1380,15 @@ fn obj_paints(doc: &mut Doc, obj: &Obj, twin: bool) -> Vec<String> {
         .collect()
 }
 
-/// Закраска двойника `psdcmyk16`: тот же цвет запасного через Separation `/Non`.
+/// Painting of the `psdcmyk16` twin: the same alternate colour through Separation `/Non`.
 ///
-/// Двойник `tiffsep` пишет цвет запасного напрямую (`k`, `rg`, `g` — путь K), а случай идёт
-/// через запасное (путь C, `research/23` §2.3 п. 4, §5.3). На 8 битах у тонов случаев пути
-/// совпадают после `≫ 8`, на 16 — нет (`research/23` §5.6: 732 из 2 268 тонов). Имя-префикс
-/// `None` gs рисует через запасное в любом контексте, и в CMYK-группе (`research/23` §1.3,
-/// §2.1) — путём C, как случай по стандарту. Separation — то же запасное и та же функция
-/// с теми же тонами; DeviceN (функции `DnCMY`, `DnCA` только переставляют тоны и дописывают
-/// нули) — постоянная функция с теми же числами выхода, тон 1.
+/// The `tiffsep` twin writes the alternate colour directly (`k`, `rg`, `g` — path K), while the
+/// case goes through the alternate (path C, `research/23` §2.3 item 4, §5.3). At 8 bits the paths
+/// of the case tones match after `≫ 8`, at 16 they do not (`research/23` §5.6: 732 of 2,268 tones).
+/// The name prefix `None` is painted by gs through the alternate in any context, in a CMYK group
+/// too (`research/23` §1.3, §2.1) — by path C, like the case by the standard. Separation — the same
+/// alternate and the same function with the same tones; DeviceN (the functions `DnCMY`, `DnCA` only
+/// permute the tones and append zeros) — a constant function with the same output numbers, tone 1.
 fn non_paint(doc: &mut Doc, space: &'static str, tones: &str) -> String {
     let t: Vec<&str> = tones.split(' ').collect();
     let (name, array) = match space {
@@ -1409,8 +1409,8 @@ fn non_paint(doc: &mut Doc, space: &'static str, tones: &str) -> String {
             let array = doc.array(space);
             let rest = array
                 .strip_prefix("[/Separation /")
-                .unwrap_or_else(|| panic!("{space}: не Separation"));
-            let k = rest.find(' ').expect("имя краски");
+                .unwrap_or_else(|| panic!("{space}: not a Separation"));
+            let k = rest.find(' ').expect("colourant name");
             (
                 format!("Non{space}"),
                 format!("[/Separation /Non{}", &rest[k..]),
@@ -1420,7 +1420,7 @@ fn non_paint(doc: &mut Doc, space: &'static str, tones: &str) -> String {
     format!("{} {tones} scn", doc.custom(&name, array))
 }
 
-/// Страница двойника `psdcmyk16` ([`non_paint`]): плитки объекта в контексте.
+/// A page of the `psdcmyk16` twin ([`non_paint`]): the object's tiles in context.
 fn obj_page_non(obj: &Obj, ctx: &str) -> Vec<u8> {
     let mut doc = Doc::new();
     let paints: Vec<String> = obj
@@ -1432,7 +1432,7 @@ fn obj_page_non(obj: &Obj, ctx: &str) -> Vec<u8> {
     in_context(doc, ctx, &tiles(&paints), w, 30)
 }
 
-/// Страница: плитки объекта в контексте.
+/// A page: the object's tiles in context.
 fn obj_page(obj: &Obj, ctx: &str, twin: bool) -> Vec<u8> {
     let mut doc = Doc::new();
     let paints = obj_paints(&mut doc, obj, twin);
@@ -1440,7 +1440,7 @@ fn obj_page(obj: &Obj, ctx: &str, twin: bool) -> Vec<u8> {
     in_context(doc, ctx, &tiles(&paints), w, 30)
 }
 
-/// П: объекты × контексты (рецепт `gsref`; `ficcP` — своим семейством).
+/// P: objects × contexts (recipe `gsref`; `ficcP` — its own family).
 fn process() -> Vec<Case> {
     let mut cases = Vec::new();
     for obj in process_objects() {
@@ -1454,11 +1454,11 @@ fn process() -> Vec<Case> {
     cases
 }
 
-/// П у изображения 2 × 1 (тоны 1,0 и 0,5) и осевого шейдинга (`m_paths.py`): Separation
-/// `/Cyan` с запасным DeviceCMYK (0, t, 0, 0); двойник — то же запасным. Двойник
-/// изображения — Indexed с базой DeviceCMYK (одна компонента, как у Separation): у
-/// изображения DeviceCMYK gs закрашивает на 300 dpi лишний столбец правого края (замер
-/// шага 4, `measurements.md` §9); цвет записей — выход функции оттенка.
+/// P of a 2 × 1 image (tones 1.0 and 0.5) and an axial shading (`m_paths.py`): Separation `/Cyan`
+/// with the alternate DeviceCMYK (0, t, 0, 0); the twin — the same through the alternate. The twin
+/// of the image — Indexed with base DeviceCMYK (one component, as for Separation): for a DeviceCMYK
+/// image gs paints an extra column of the right edge at 300 dpi (measurement of step 4,
+/// `measurements.md` §9); the colour of the entries — the output of the tint transform.
 fn image_page(ctx: &str, twin: bool) -> Vec<u8> {
     let mut doc = Doc::new();
     let image = if twin {
@@ -1495,11 +1495,11 @@ fn shading_page(ctx: &str, twin: bool) -> Vec<u8> {
     )
 }
 
-/// Шейдинг ровного тона (1,0 и 0,5 — две полосы) для не родной CMYK-группы: градиент тона
-/// Separation через запасное gs интерполирует иначе, чем четыре компоненты двойника
-/// DeviceCMYK (±1–3 на 72–300 dpi; свой двойник = gs двойника, свой градиент = gs в группах
-/// RGB — замер шага 4, `measurements.md` §9), поэтому двойником проверяется путь «шейдинг
-/// через запасное», не интерполяция.
+/// A shading of an even tone (1.0 and 0.5 — two bands) for a non-native CMYK group: the tint
+/// gradient of Separation through the alternate is interpolated by gs differently from the four
+/// components of the DeviceCMYK twin (±1–3 at 72–300 dpi; own twin = gs of the twin, own gradient =
+/// gs in RGB groups — measurement of step 4, `measurements.md` §9), so the twin checks the 'shading
+/// through the alternate' path, not the interpolation.
 fn flat_shading_page(ctx: &str, twin: bool) -> Vec<u8> {
     let mut doc = Doc::new();
     let space = if twin {
@@ -1554,10 +1554,10 @@ fn process_paths() -> Vec<Case> {
     cases
 }
 
-/// Закраска ячейки рампы тона i/255.
+/// Painting of a ramp cell of tone i/255.
 type Paint = fn(&mut Doc, u32) -> String;
 
-/// Рампа 256 тонов (`m_ramp.py`): сетка 16 × 16 ячеек 5 pt; `paint(i)` — закраска тона
+/// A 256-tone ramp (`m_ramp.py`): a 16 × 16 grid of 5 pt cells; `paint(i)` — painting of tone
 /// i/255.
 fn ramp_page(ctx: &str, paint: impl Fn(&mut Doc, u32) -> String) -> Vec<u8> {
     let mut doc = Doc::new();
@@ -1565,9 +1565,9 @@ fn ramp_page(ctx: &str, paint: impl Fn(&mut Doc, u32) -> String) -> Vec<u8> {
     in_context(doc, ctx, &grid(&paints), 80, 80)
 }
 
-/// Рампы шага 1: П (`SepKg`, `SepCm`, `DnCMY`) в группах RGB, Gray, ICCBased sRGB,
-/// WideGamut, sGrey; П (`SepCm`, `DnCMY`, `DnCA`) в `/CS /DeviceCMYK` на `Recipe::Pso`
-/// (по стандарту — запасное, двойник — запасным цветом).
+/// Ramps of step 1: P (`SepKg`, `SepCm`, `DnCMY`) in RGB, Gray, ICCBased sRGB, WideGamut, sGrey
+/// groups; P (`SepCm`, `DnCMY`, `DnCA`) in `/CS /DeviceCMYK` on `Recipe::Pso` (by the standard —
+/// the alternate, the twin — the alternate colour).
 fn process_ramps() -> Vec<Case> {
     let t = byte_tone;
     let u = |i: u32| byte_tone(255 - i);
@@ -1645,8 +1645,9 @@ fn process_ramps() -> Vec<Case> {
     cases
 }
 
-/// П с `ca 0.5`, режимами Multiply и Difference поверх фона, с `op`/`OPM 1` поверх плашки,
-/// в выбивающей группе RGB и в неизолированной группе внутри изолированной RGB.
+/// P with `ca 0.5`, the blend modes Multiply and Difference over a background, with `op`/`OPM 1`
+/// over a spot colourant, in an RGB knockout group and in a non-isolated group inside an isolated
+/// RGB one.
 fn process_state() -> Vec<Case> {
     let background = "q 0.3 0.6 0.9 rg 0 0 70 30 re f Q\n";
     let mut cases = Vec::new();
@@ -1688,15 +1689,16 @@ fn process_state() -> Vec<Case> {
     cases
 }
 
-/// С10 (S1-15): Separation и DeviceN через запасное под OP — рисуются процессные краски
-/// запасного, плашки сохранены (§8.6.7; в группе — CompatibleOverprint, §11.7.4.3); gs
-/// выбивает все плоскости, в группе RGB — и у DeviceCMYK (замер шага 1, `state`).
-const OP_CLAUSE: &str = "ISO 32000-1 §8.6.7, С10";
+/// S10 (S1-15): Separation and DeviceN through the alternate under OP — the process colourants of
+/// the alternate are painted, the spot colourants are kept (§8.6.7; in a group —
+/// CompatibleOverprint, §11.7.4.3); gs knocks out all planes, in an RGB group — for DeviceCMYK too
+/// (measurement of step 1, `state`).
+const OP_CLAUSE: &str = "ISO 32000-1 §8.6.7, S10";
 
-/// Двойник `op`: плитки — запасным цветом в режиме Multiply над той же подложкой SpotA.
-/// Подложка SpotA стирает процессные каналы группы RGB до белого (§11.7.4.2), поэтому
-/// процессные каналы плитки — цвет запасного (B = cₛ), а несказанная плашка (cₛ = 1,0) —
-/// подложка (B = c_b): то, что даёт С10.
+/// The `op` twin: tiles — with the alternate colour in Multiply mode over the same SpotA backdrop.
+/// The SpotA backdrop erases the process channels of the RGB group to white (§11.7.4.2), so the
+/// process channels of the tile are the alternate's colour (B = cₛ), and an unmentioned spot
+/// colourant (cₛ = 1.0) is the backdrop (B = c_b): what S10 gives.
 fn op_twin(obj: &Obj, ctx: &str) -> Vec<u8> {
     let mut doc = Doc::new();
     let paints: Vec<String> = obj_paints(&mut doc, obj, true)
@@ -1709,7 +1711,7 @@ fn op_twin(obj: &Obj, ctx: &str) -> Vec<u8> {
     in_context(doc, ctx, &body, 70, 30)
 }
 
-/// Двойник `op` для `psdcmyk16`: как [`op_twin`], плитки — [`non_paint`].
+/// The `op` twin for `psdcmyk16`: as [`op_twin`], tiles — [`non_paint`].
 fn op_twin_non(obj: &Obj, ctx: &str) -> Vec<u8> {
     let mut doc = Doc::new();
     let paints: Vec<String> = obj
@@ -1723,7 +1725,7 @@ fn op_twin_non(obj: &Obj, ctx: &str) -> Vec<u8> {
     in_context(doc, ctx, &body, 70, 30)
 }
 
-/// П и А, случайные сцены (≥ 20): контекст, объекты, тоны, `ca` и режимы — зерно здесь.
+/// P and A, random scenes (≥ 20): the context, objects, tones, `ca` and modes — the seed is here.
 fn process_random() -> Vec<Case> {
     const SEED: u64 = 0x5129_0001;
     const CTX: [&str; 13] = [
@@ -1775,10 +1777,10 @@ fn process_random() -> Vec<Case> {
     cases
 }
 
-/// П in a CMYK group that is not the output: ICCBased PSO (`ficcP`, the `gsref` recipe) gives the
-/// group's components (ISO 32000-2 §11.7.2 (a), S1-50 C10), as gs: "match"; `/CS /DeviceCMYK`
-/// with the recipe's CMYK not equal to the output (`fCMYK`, `Recipe::Pso`) goes through the
-/// alternate by the standard.
+/// P in a CMYK group that is not the output: ICCBased PSO (`ficcP`, the `gsref` recipe) gives the
+/// group's components (ISO 32000-2 §11.7.2 (a), S1-50 C10), as gs: "match"; `/CS /DeviceCMYK` with
+/// the recipe's CMYK not equal to the output (`fCMYK`, `Recipe::Pso`) goes through the alternate by
+/// the standard.
 fn process_cmyk() -> Vec<Case> {
     let mut cases = Vec::new();
     for obj in process_objects() {
@@ -1799,10 +1801,10 @@ fn process_cmyk() -> Vec<Case> {
     cases
 }
 
-/// Один объект Separation `/Cyan` (`SepCm`, одна запись ресурсов) на странице, в родной и
-/// в не родной группе одной страницы; двойник — объект только в не родной группе заменён
-/// запасным (бриф Р1, «Кеш»). `parts` — какие из трёх частей (страница, родная, не
-/// родная) рисуют плитки; группы есть всегда.
+/// One Separation `/Cyan` object (`SepCm`, one resource entry) on a page, in the native and in a
+/// non-native group of one page; the twin — the object only in the non-native group replaced by the
+/// alternate (brief R1, 'Cache'). `parts` — which of the three parts (page, native, non-native)
+/// paint tiles; the groups are always there.
 fn one_object_parts(native: &str, foreign: &str, twin: bool, parts: [bool; 3]) -> Vec<u8> {
     let mut doc = Doc::new();
     doc.cs("SpA");
@@ -1830,11 +1832,11 @@ fn one_object_page(native: &str, foreign: &str, twin: bool) -> Vec<u8> {
     one_object_parts(native, foreign, twin, [true; 3])
 }
 
-/// С gs — только на рецепте `gsref` (страница, родная `/CS /DeviceCMYK`, не родная
-/// ICCBased PSO). На CMYK рецепта ≠ выходному (`Recipe::Pso`: родная ICCBased выходного,
-/// не родная `/CS /DeviceCMYK`) страница и родная группа упираются в правило §2.4 под
-/// компоновщиком — вне S1-29 (замер шага 4, `measurements.md` §9; строка очереди); там
-/// закреплено отношение без gs — [`one_object_parts_as_single_pages`].
+/// With gs — only on the `gsref` recipe (page, native `/CS /DeviceCMYK`, non-native ICCBased PSO).
+/// On a CMYK of the recipe ≠ the output (`Recipe::Pso`: native ICCBased of the output, non-native
+/// `/CS /DeviceCMYK`) the page and the native group run into the §2.4 rule under the compositor —
+/// outside S1-29 (measurement of step 4, `measurements.md` §9; queue line); the relation without gs
+/// is pinned there — [`one_object_parts_as_single_pages`].
 fn one_object() -> Vec<Case> {
     vec![
         // The ICCBased PSO part paints Cyan into its component (S1-50 C10), as gs: "match".
@@ -1845,16 +1847,16 @@ fn one_object() -> Vec<Case> {
     ]
 }
 
-/// Бриф Р1, «Кеш»: один объект `/Cyan` одной ссылкой на странице, в родной и в не родной
-/// группе — каждая часть как у страницы, где плитки рисует только она (решение готовится
-/// на цель, общая запись кеша верна). Оба рецепта; без gs.
+/// Brief R1, 'Cache': one `/Cyan` object by one reference on a page, in the native and in a
+/// non-native group — each part as for a page where only it paints tiles (the decision is prepared
+/// for the target, the shared cache entry is right). Both recipes; without gs.
 #[test]
 fn one_object_parts_as_single_pages() {
     for (native, foreign, set) in [
         ("fCMYK", "ficcP", Recipe::Gsref),
         ("ficcI", "fCMYK", Recipe::Pso),
     ] {
-        let mut c = case("один объект", one_object_page(native, foreign, false)).set(set);
+        let mut c = case("one object", one_object_page(native, foreign, false)).set(set);
         let (all, _) = ours(&c.pdf, &options(&c, 72)).unwrap();
         for part in 0..3 {
             let mut parts = [false; 3];
@@ -1866,7 +1868,7 @@ fn one_object_parts_as_single_pages() {
             for (a, b) in all.plates.iter().zip(&single.plates) {
                 assert_eq!(a.name, b.name);
                 let (gsref::Samples::U8(x), gsref::Samples::U8(y)) = (&a.ink, &b.ink) else {
-                    panic!("8 бит")
+                    panic!("8 bits")
                 };
                 let differ = x
                     .iter()
@@ -1877,7 +1879,7 @@ fn one_object_parts_as_single_pages() {
                 assert_eq!(
                     differ,
                     0,
-                    "{native}+{foreign}: часть {part}, {}",
+                    "{native}+{foreign}: part {part}, {}",
                     String::from_utf8_lossy(&a.name)
                 );
             }
@@ -1885,9 +1887,9 @@ fn one_object_parts_as_single_pages() {
     }
 }
 
-/// А: `AllM` и `DnAll` × контексты П (DeviceN `[/All]` — Г, как сейчас); `ca 0.5`; плашка,
-/// зарегистрированная после `/All`; рампы шага 1 в группе RGB, ICCBased PSO и `/CS
-/// /DeviceCMYK` на `Recipe::Pso`; CMYK не выходной — как gs.
+/// A: `AllM` and `DnAll` × the P contexts (DeviceN `[/All]` — G, as now); `ca 0.5`; a spot
+/// colourant registered after `/All`; the ramps of step 1 in an RGB group, ICCBased PSO and `/CS
+/// /DeviceCMYK` on `Recipe::Pso`; a non-output CMYK — as gs.
 fn all_group() -> Vec<Case> {
     let all_m = Obj {
         space: "AllM",
@@ -1920,7 +1922,8 @@ fn all_group() -> Vec<Case> {
             in_context(doc, ctx, &body, 70, 30),
         ));
     }
-    // Плашка после `/All`: регистрация `SpotA` — после рисования `/All` в группе RGB.
+    // A spot colourant after `/All`: the registration of `SpotA` — after painting `/All` in an RGB
+    // group.
     {
         let mut doc = Doc::new();
         let paints = obj_paints(&mut doc, &all_m, false);
@@ -1951,15 +1954,15 @@ fn all_group() -> Vec<Case> {
             .set(set),
         );
     }
-    // Путь T значения `/All` (ревью диффа, Ж1; замер `allpath`, `measurements.md` §9):
-    // тоны k/256 различают путь T и путь K от 1 − t (на i/255 они совпадают).
+    // Path T of the `/All` value (diff review, Zh1; measurement `allpath`, `measurements.md` §9):
+    // tones k/256 tell path T from path K of 1 − t (at i/255 they coincide).
     for ctx in ["fRGB", "fGray", "ficcP"] {
         cases.push(case(
             format!("А-рампа-k256-{ctx}"),
             ramp_page(ctx, |d, k| format!("{} {} scn", d.cs("AllM"), k256(k))),
         ));
     }
-    // `/All` под `op true /OPM 1` над подложкой SpotA в группе RGB (ревью диффа, Ж2).
+    // `/All` under `op true /OPM 1` over a SpotA backdrop in an RGB group (diff review, Zh2).
     {
         let mut doc = Doc::new();
         let paints: Vec<String> = obj_paints(&mut doc, &all_m, false)
@@ -1974,12 +1977,12 @@ fn all_group() -> Vec<Case> {
     cases
 }
 
-/// Тон k/256 (замер `allpath`).
+/// Tone k/256 (measurement `allpath`).
 fn k256(k: u32) -> String {
     format!("{}", f64::from(k) / 256.0)
 }
 
-/// Три плитки `/All` (тоны 0; 0,5; 1) пространства `space` в маске.
+/// Three `/All` tiles (tones 0; 0.5; 1) of the space `space` in a mask.
 fn mask_tiles(doc: &mut Doc, space: &'static str) -> String {
     let cs = doc.cs(space);
     tiles(&[
@@ -1989,8 +1992,8 @@ fn mask_tiles(doc: &mut Doc, space: &'static str) -> String {
     ])
 }
 
-/// МА: `/All` (`AllM`, `AllKi`, `AllG`) в маске `/CS /DeviceGray` с `/BC [0]` и `[1]`, без
-/// `/CS`; рампа `AllM` в маске без `/CS` и `/CS /DeviceGray`.
+/// MA: `/All` (`AllM`, `AllKi`, `AllG`) in a `/CS /DeviceGray` mask with `/BC [0]` and `[1]`,
+/// without `/CS`; the `AllM` ramp in a mask without `/CS` and with `/CS /DeviceGray`.
 fn all_mask() -> Vec<Case> {
     let mut cases = Vec::new();
     for space in ["AllM", "AllKi", "AllG"] {
@@ -2017,7 +2020,7 @@ fn all_mask() -> Vec<Case> {
             mask_page(doc, &MaskSpec::luminosity(cs, None), &grid(&paints), 80, 80),
         ));
     }
-    // Путь T в маске (ревью диффа, Ж1): тоны k/256, маска `/CS /DeviceGray`.
+    // Path T in a mask (diff review, Zh1): tones k/256, the mask `/CS /DeviceGray`.
     let mut doc = Doc::new();
     let paints: Vec<String> = (0..256)
         .map(|k| format!("{} {} scn", doc.cs("AllM"), k256(k)))
@@ -2030,9 +2033,8 @@ fn all_mask() -> Vec<Case> {
     cases
 }
 
-/// А во вложенной изолированной группе `/CS /DeviceGray`, `/DeviceRGB`, `/DeviceCMYK`
-/// внутри маски `/CS /DeviceGray` (Р2, подслучай шага 6 S1-20). Ожидание — по замеру
-/// шага 1.
+/// A in a nested isolated group `/CS /DeviceGray`, `/DeviceRGB`, `/DeviceCMYK` inside a mask `/CS
+/// /DeviceGray` (R2, sub-case of step 6 of S1-20). The expectation — by the measurement of step 1.
 fn all_nested_mask() -> Vec<Case> {
     let mut cases = Vec::new();
     for space in ["AllM", "AllKi", "AllG"] {
@@ -2050,8 +2052,8 @@ fn all_nested_mask() -> Vec<Case> {
                 format!("МА-вложенная-{space}-{name}"),
                 mask_page(doc, &mask, &format!("/{inner} Do"), width(3), 40),
             );
-            // Запасное CMYK (`AllM`, `AllKi`) во вложенной группе со служебным RGB:
-            // `mask_prepared_described` S1-20 (бриф A3, «А во вложенной группе маски»).
+            // The alternate CMYK (`AllM`, `AllKi`) in a nested group with a service RGB:
+            // `mask_prepared_described` of S1-20 (brief A3, 'A in a nested mask group').
             cases.push(if name == "RGB" && space != "AllG" {
                 c.expect(Expect::NotReady("R5+"))
             } else {
@@ -2062,9 +2064,10 @@ fn all_nested_mask() -> Vec<Case> {
     cases
 }
 
-/// МС: `/CS` маски ICCBased, CalRGB, CalGray, Lab × `/S` маски Luminosity, Alpha; словарь
-/// `/Group` маски с `/S /Foo` и без `/S`; `/ColorSpace` вместо `/CS`. Маска с `/CS` CIE
-/// строится путём «без `/CS`», как gs (S1-40 Р4, решение 2026-12-01): ждём совпадения с gs.
+/// MS: the mask `/CS` ICCBased, CalRGB, CalGray, Lab × the mask `/S` Luminosity, Alpha; a mask
+/// `/Group` dictionary with `/S /Foo` and without `/S`; `/ColorSpace` instead of `/CS`. A mask with
+/// a CIE `/CS` is built by the 'without `/CS`' path, as gs (S1-40 R4, decision 2026-12-01): we
+/// expect a match with gs.
 fn mask_cie() -> Vec<Case> {
     let body = |_: &mut Doc| tiles(&["0.5 g".to_string(), "0.2 0.4 0.6 rg".to_string()]);
     let mut cases = Vec::new();
@@ -2102,9 +2105,9 @@ fn mask_cie() -> Vec<Case> {
     cases
 }
 
-/// Cal в маске: CalRGB, CalGray — заливкой, базой Indexed, запасным Separation, запасным
-/// Separation `/All`, изображением — в маске `/CS /DeviceGray` (`R5+`) и вне маски в
-/// группе RGB («совпал»).
+/// Cal in a mask: CalRGB, CalGray — as a fill, as an Indexed base, as a Separation alternate, as a
+/// Separation `/All` alternate, as an image — in a `/CS /DeviceGray` mask (`R5+`) and outside a
+/// mask in an RGB group ('matched').
 fn cal_mask() -> Vec<Case> {
     let mut cases = Vec::new();
     for kind in ["CalRGB", "CalGray", "IdxCal", "SepCal", "AllCal", "image"] {

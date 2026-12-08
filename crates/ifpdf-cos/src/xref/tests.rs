@@ -1,4 +1,4 @@
-//! Секции xref: классическая таблица по §7.5.4 и записи потока xref по §7.5.8.
+//! Xref sections: a classic table by §7.5.4 and xref stream entries by §7.5.8.
 use super::*;
 
 fn table(rows: &[&str], trailer: &str) -> Vec<u8> {
@@ -62,11 +62,11 @@ fn table_entries_are_exactly_twenty_bytes() {
 #[test]
 fn malformed_rows_are_refused() {
     for rows in [
-        // 19 байт: EOL из одного LF (Ghostscript: «xref entry not exactly 20 bytes»).
+        // 19 bytes: an EOL of one LF (Ghostscript: 'xref entry not exactly 20 bytes').
         &["0 2\n", "0000000000 65535 f\n", "0000000017 00000 n\n"][..],
         &["0 1\n", "000000000 65535 f \n"],
         &["0 1\n", "0000000000 65535 x \n"],
-        // Поколение больше 65535 у занятой записи (бриф S1-34, Р6): отказ остаётся.
+        // A generation above 65535 in an in-use entry (brief S1-34, R6): the refusal stays.
         &["0 2\n", "0000000000 65535 f \n", "0000000017 65536 n \n"],
         &["0 1\n", "0000000000 65535 f\n\n"],
         &["0 2\n", "0000000000 65535 f \n"],
@@ -88,10 +88,10 @@ fn malformed_rows_are_refused() {
     }
 }
 
-/// Свободная запись с поколением больше 65535 (бриф S1-34, Р6; ISO 32000-1 §7.5.4: «The
-/// maximum generation number is 65,535», gs молчит — замер Ш0.5): поколение 65535 и
-/// предупреждение по значению из файла — у объекта 0 прежнее `pdf.xref_free0`, у прочих
-/// `pdf.xref_free_gen`. Было: `0000000000 99999 f` — отказ (S1-10).
+/// A free entry with a generation above 65535 (brief S1-34, R6; ISO 32000-1 §7.5.4: 'The maximum
+/// generation number is 65,535', gs is silent — measurement Sh0.5): generation 65535 and a warning
+/// by the value from the file — for object 0 the former `pdf.xref_free0`, for the others
+/// `pdf.xref_free_gen`. Was: `0000000000 99999 f` — a refusal (S1-10).
 #[test]
 fn free_generation_above_limit_is_clamped() {
     for row in ["0000000000 65536 f \n", "0000000000 99999 f \n"] {
@@ -110,13 +110,13 @@ fn free_generation_above_limit_is_clamped() {
         Some(&Raw::Free { r#gen: u16::MAX })
     );
     assert!(read_back.warnings[0].text.contains("65536"));
-    // Ровно 65535 — без предупреждения.
+    // Exactly 65535 — without a warning.
     let rows = ["0 2\n", "0000000000 65535 f \n", "0000000000 65535 f \n"];
     assert!(codes(&read(&table(&rows, "<< /Size 2 >>")).unwrap()).is_empty());
 }
 
-/// Поток xref (§7.5.8): свободная запись с поколением больше 65535 — 65535 и
-/// `pdf.xref_free_gen` у любого номера (и у 0); занятая — отказ (Р6).
+/// An xref stream (§7.5.8): a free entry with a generation above 65535 — 65535 and
+/// `pdf.xref_free_gen` for any number (and for 0); an in-use one — a refusal (R6).
 #[test]
 fn stream_free_generation_above_limit_is_clamped() {
     let layout = |width: usize| StreamLayout {
@@ -148,10 +148,10 @@ fn stream_free_generation_above_limit_is_clamped() {
 
 #[test]
 fn object_zero_and_zero_offsets() {
-    // `n` у объекта 0 (`Bears.pdf`, Ghostscript: «not a free entry») — случай 3.
+    // `n` for object 0 (`Bears.pdf`, Ghostscript: 'not a free entry') — case 3.
     let error = read(&table(&["0 1\n", "0000000000 65535 n \n"], "<< /Size 1 >>")).unwrap_err();
     assert!(error.message.contains("object 0"), "{error}");
-    // Объект 0 с поколением 0 и запись `n` со смещением 0 — случай 2.
+    // Object 0 with generation 0 and an entry `n` at offset 0 — case 2.
     let read_back = read(&table(
         &["0 2\n", "0000000000 00000 f \n", "0000000000 00000 n \n"],
         "<< /Size 2 >>",

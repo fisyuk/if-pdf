@@ -1,11 +1,11 @@
-//! A4: замена каждого байта входа на `0x00`, `0x20`, `(`, `9` — `open` и все вызовы
-//! модели завершаются без паники (принцип 7).
+//! A4: replacing each byte of the input with `0x00`, `0x20`, `(`, `9` — `open` and all model calls
+//! finish without a panic (principle 7).
 mod common;
 
 use common::cases::cases;
 use common::{MARK, build, objects, run, stream};
 
-/// Аннотации с `/AP` и состояниями: флажок `/AP /N << /On /Off >>` с `/AS`.
+/// Annotations with `/AP` and states: a checkbox `/AP /N << /On /Off >>` with `/AS`.
 fn appearance_states() -> Vec<u8> {
     let on = stream(
         "/Type /XObject /Subtype /Form /BBox [0 0 20 20]",
@@ -40,7 +40,7 @@ fn appearance_states() -> Vec<u8> {
     build("1.7", &list, "", &[])
 }
 
-/// Прямые словари в `/Kids` и повтор страницы с равными атрибутами.
+/// Direct dictionaries in `/Kids` and a page repeat with equal attributes.
 fn direct_and_repeated() -> Vec<u8> {
     let mut list = objects(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
@@ -72,7 +72,7 @@ fn every_byte_replaced_does_not_panic() {
         ("appearance_states", appearance_states()),
         ("direct_and_repeated", direct_and_repeated()),
     ];
-    // Входы открываются целыми: иначе замены проверяли бы только `File::open`.
+    // The inputs open whole: otherwise the replacements would test only `File::open`.
     for (name, bytes) in &inputs {
         let (outcome, document) = run(bytes);
         assert!(document.is_some(), "{name}: {}", outcome.summary());
@@ -84,11 +84,11 @@ fn every_byte_replaced_does_not_panic() {
                 let mut mutated = bytes.clone();
                 mutated[at] = byte;
                 let result = std::panic::catch_unwind(|| run(&mutated));
-                assert!(result.is_ok(), "{name}: байт {at} → {byte:#04x}");
+                assert!(result.is_ok(), "{name}: byte {at} → {byte:#04x}");
                 runs += 1;
             }
         }
     }
-    eprintln!("A4: {runs} прогонов без паники");
+    eprintln!("A4: {runs} runs without a panic");
     assert!(runs > 10_000, "{runs}");
 }

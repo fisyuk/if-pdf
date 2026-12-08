@@ -1,29 +1,29 @@
-//! Режим чтения аннотаций (бриф S1-57, П1 шаг 1, Т4): `Annotation::shown()` при печати и
-//! на экране против замера gs 10.08.0 `pdfwrite` (`measurements.md` S1-57 §1 пп. 3–4,
-//! §3 п. 1); путь печати — `annotations()` = `annotations_for(Print)`.
+//! The annotation read mode (brief S1-57, P1 step 1, T4): `Annotation::shown()` in print and on
+//! screen against the gs 10.08.0 `pdfwrite` measurement (`measurements.md` S1-57 §1 items 3–4, §3
+//! item 1); the print path — `annotations()` = `annotations_for(Print)`.
 #[path = "../../ifpdf-content/tests/edit_annots_inputs/mod.rs"]
 mod inputs;
 
 use ifpdf_model::{Bytes, Document, ErrorKind, Limits, Purpose};
 
 fn open(bytes: &[u8]) -> Document {
-    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("вход открывается")
+    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("the input opens")
 }
 
-/// `shown()` аннотаций страницы 1 по порядку `/Annots`.
+/// `shown()` of the annotations of page 1 in `/Annots` order.
 fn shown(doc: &Document, purpose: Purpose) -> Vec<bool> {
-    let page = doc.page(1).expect("страница").expect("читается");
+    let page = doc.page(1).expect("page").expect("readable");
     page.annotations_for(purpose)
-        .expect("аннотации")
+        .expect("annotations")
         .value
         .iter()
         .map(|a| a.shown())
         .collect()
 }
 
-/// Видимость по замеру gs для `/F` входа `flags` (`/F 4`, `0`, `6`, `36`, нет, `5`, `260`):
-/// печать — §1 п. 3 (впечатаны `/F 4`, `36`, `5`, `260`), экран — §1 п. 4 (`/F 0`, нет,
-/// `4`, `5`, `260`).
+/// Visibility by the gs measurement for the input `/F` of `flags` (`/F 4`, `0`, `6`, `36`, none,
+/// `5`, `260`): print — §1 item 3 (flattened `/F 4`, `36`, `5`, `260`), screen — §1 item 4 (`/F 0`,
+/// none, `4`, `5`, `260`).
 const GS_PRINT: [bool; 7] = [true, false, false, true, false, true, true];
 const GS_VIEW: [bool; 7] = [true, true, false, false, true, true, true];
 
@@ -33,11 +33,11 @@ fn flags_matrix_matches_gs() {
     let doc = open(&input.bytes);
     for (purpose, gs) in [(Purpose::Print, GS_PRINT), (Purpose::View, GS_VIEW)] {
         let got = shown(&doc, purpose);
-        // `Square` 1–7, затем `Widget` 8–14 — одна и та же матрица.
+        // `Square` 1–7, then `Widget` 8–14 — the same matrix.
         let expected: Vec<bool> = gs.iter().chain(gs.iter()).copied().collect();
         assert_eq!(got, expected, "{purpose:?}");
     }
-    // `annotations()` — режим печати.
+    // `annotations()` is the print mode.
     let page = doc.page(1).unwrap().unwrap();
     let plain: Vec<bool> = page
         .annotations()
@@ -50,25 +50,25 @@ fn flags_matrix_matches_gs() {
     assert_eq!(plain, expected, "annotations()");
 }
 
-/// §3 п. 1: всплывающие без родителя — 1 без `/Open`, 2 `/Open false`, 3 `/Open true`,
-/// 4 `/F 0 /Open true`. Печать — только 3; экран — 3 и 4.
+/// §3 item 1: popups without a parent — 1 without `/Open`, 2 `/Open false`, 3 `/Open true`, 4 `/F 0
+/// /Open true`. Print — only 3; screen — 3 and 4.
 #[test]
 fn popups_match_gs() {
     let doc = open(&inputs::popup().bytes);
     assert_eq!(
         shown(&doc, Purpose::Print),
         [false, false, true, false],
-        "печать"
+        "print"
     );
     assert_eq!(
         shown(&doc, Purpose::View),
         [false, false, true, true],
-        "экран"
+        "screen"
     );
 }
 
-/// Путь печати: `annotations()` и `annotations_for(Print)` — те же поля и предупреждения;
-/// `shown()` при печати = `printed()`. Экран `printed()` не меняет.
+/// The print path: `annotations()` and `annotations_for(Print)` — the same fields and warnings;
+/// `shown()` in print = `printed()`. The screen does not change `printed()`.
 #[test]
 fn print_path_is_annotations() {
     for input in [
@@ -93,8 +93,9 @@ fn print_path_is_annotations() {
     }
 }
 
-/// Проверка виджета без `/FT` или `/T` — у видимых в своём режиме: `/F 36` (NoView +
-/// Print) — отказ при печати, на экране невидим и читается; `/F 0` — наоборот.
+/// The widget check without `/FT` or `/T` is for the visible ones in their own mode: `/F 36`
+/// (NoView + Print) — a refusal in print, on screen it is invisible and read; `/F 0` — the other
+/// way round.
 #[test]
 fn widget_check_follows_purpose() {
     let widget = |flags: u32| {

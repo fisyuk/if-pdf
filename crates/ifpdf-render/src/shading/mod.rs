@@ -1,7 +1,7 @@
-//! Шейдинги (бриф S1-19; `docs/research/26_gs_shading_rules.md`): разбор словаря (§2),
-//! область и прямоугольник заливки (§3), цвет (§4.1, Р5), деление патча (§6), осевой
-//! (§7) и радиальный (§8) шейдинг; `sh` и заливка паттерном-шейдингом; жалобы gs —
-//! отказ (Р8), ветки без правила — «R9 приближённо» (Р11).
+//! Shadings (brief S1-19; `docs/research/26_gs_shading_rules.md`): dictionary parsing (§2), the
+//! region and the fill rectangle (§3), the colour (§4.1, R5), patch division (§6), axial (§7) and
+//! radial (§8) shading; `sh` and a fill with a shading pattern; gs complaints — a refusal (R8),
+//! branches without a rule — 'R9 approximately' (R11).
 
 mod axial;
 mod color;
@@ -31,33 +31,34 @@ use color::{Colors, Funcs};
 use fill::Canvas;
 use patch::Filler;
 
-/// Шейдинги страницы: пространства `sh` по адресу, отказы и предупреждения.
+/// The shadings of the page: the `sh` spaces by address, refusals and warnings.
 #[derive(Default)]
 pub(crate) struct Page {
-    /// Пространство события `sh` — по адресу его `ColorSpace` в кеше прогона (живёт
-    /// весь прогон): у перевода цвета кеш по адресу `Arc`.
+    /// The space of an `sh` event — by the address of its `ColorSpace` in the run cache (lives the
+    /// whole run): the colour conversion cache by the `Arc` address.
     spaces: BTreeMap<usize, Arc<ColorSpace>>,
-    /// Жалобы gs (Р8): виды для отказа и `pdf.gs_repair`.
+    /// The gs complaints (R8): kinds for the refusal and `pdf.gs_repair`.
     pub(crate) repairs: Vec<String>,
-    /// Ветки Р11 в обычном режиме.
+    /// The R11 branches in the ordinary mode.
     pub(crate) refused: Vec<Refused>,
-    /// Предупреждения: код и текст.
+    /// Warnings: code and text.
     pub(crate) warnings: Vec<(&'static str, String)>,
-    /// Кусков за страницу (`shade_pieces`).
+    /// Pieces per page (`shade_pieces`).
     pub(crate) pieces: u64,
-    /// Ветки Р11, нарисованные «черновиком»: вид и счёт.
+    /// The R11 branches drawn by a 'draft': kind and count.
     approx: BTreeMap<String, u64>,
-    /// Распакованные сетки страницы (Р13).
+    /// The decompressed meshes of the page (R13).
     meshes: Meshes,
 }
 
-/// Записей кеша сеток страницы и их байтов (Р13; запись больше бюджета не кешируется).
+/// The records of the page mesh cache and their bytes (R13; a record larger than the budget is not
+/// cached).
 const MESH_ENTRIES: usize = 16;
 const MESH_BYTES: u64 = 64 << 20;
 
-/// Кеш распакованных потоков сеток страницы (Р13): ключ — диапазон данных потока в
-/// файле (у каждого потока свой), вытеснение — давно не нужных по счётчику обращений
-/// (детерминировано), память — в оценке страницы ([`Page::memory`]).
+/// The cache of decompressed mesh streams of the page (R13): the key — the range of the stream data
+/// in the file (each stream has its own), the eviction — of the long unneeded ones by the access
+/// counter (deterministic), the memory — in the page estimate ([`Page::memory`]).
 #[derive(Default)]
 struct Meshes {
     entries: Vec<(std::ops::Range<usize>, Arc<Vec<u8>>, u64)>,
@@ -99,7 +100,7 @@ impl Meshes {
 }
 
 impl Page {
-    /// Память шейдингов страницы: кеш распакованных сеток (Р13).
+    /// The memory of the page shadings: the cache of decompressed meshes (R13).
     pub(crate) fn memory(&self) -> u64 {
         self.meshes.memory
     }
@@ -125,7 +126,7 @@ impl Page {
         }
     }
 
-    /// Предупреждения к выдаче (с ветками Р11 «черновика»).
+    /// The warnings to issue (with the R11 branches of a 'draft').
     pub(crate) fn take_warnings(&mut self) -> Vec<(&'static str, String)> {
         let mut out = std::mem::take(&mut self.warnings);
         for (kind, count) in std::mem::take(&mut self.approx) {
@@ -138,54 +139,57 @@ impl Page {
     }
 }
 
-/// Что и где рисуется.
+/// What is drawn and where.
 struct Target<'s> {
     region: Arc<Area>,
-    /// Пространство шейдинга → устройство (`f32`, цепочка gs).
+    /// The shading space → the device (`f32`, the gs chain).
     matrix: [f32; 6],
-    /// Та же матрица целиком: тип 1 приставляет к ней свою `/Matrix` (§9 п. 1).
+    /// The same matrix as a whole: type 1 prepends its own `/Matrix` to it (§9 item 1).
     full: ifpdf_content::Matrix,
     background: bool,
     smoothness: Option<f64>,
     flatness: f64,
     overprint: bool,
     state: &'s GState<'s>,
-    /// Основа состояния шейдинга — источник намерения: у `sh` — текущее состояние
-    /// (постановление 2 S1-73), у узора-шейдинга — начало кадра, где узор поставлен цветом
-    /// ([`PatternRef::start`]; ISO 32000-2 §8.7.4.1 табл. 75, §11.6.7; бриф S1-73 П1, Т3).
+    /// The basis of the shading state — the source of the intent: for `sh` — the current state
+    /// (ruling 2 of S1-73), for a shading pattern — the start of the frame where the pattern is set
+    /// as a colour ([`PatternRef::start`]; ISO 32000-2 §8.7.4.1 Table 75, §11.6.7; brief S1-73 P1,
+    /// T3).
     base: &'s GState<'s>,
-    /// Заливка узором-шейдингом (у `sh` — нет): запись «по стандарту» в группе шейдинга
-    /// компоновщика, если gs там рисует иначе — теряет оверпринт или режет рамкой группы
-    /// `frame` то, что рисует сам шейдинг (`research/27` §18.4 п. 2, §18.5).
+    /// A fill with a shading pattern (for `sh` — no): a 'by the standard' record in the compositor
+    /// shading group, if gs draws differently there — loses overprint or clips by the group frame
+    /// `frame` what the shading itself draws (`research/27` §18.4 item 2, §18.5).
     pattern: bool,
     frame: Option<PixelRect>,
-    /// `sh` в ячейке узора-плитки осевой решётки — растр ячейки (С3 ревью диффа посадки 3).
+    /// `sh` in a cell of a tiling pattern of an axis-aligned lattice — the cell raster (S3 of the
+    /// diff review of part 3).
     cell: Option<Cell>,
-    /// Рамка раскладки `R` (§3.2) вместо внешней рамки области: у обводки текста
-    /// узором-шейдингом — область всего показа, хотя красится она по глифу (бриф S1-73
-    /// П2, замер `measurements.md`, «П2, шаг 1»).
+    /// The layout frame `R` (§3.2) instead of the outer frame of the region: for a text stroke with
+    /// a shading pattern — the region of the whole showing, although it is painted per glyph (brief
+    /// S1-73 P2, measurement `measurements.md`, 'P2, step 1').
     layout: Option<PixelRect>,
-    /// Узор красит обводку: под компоновщиком альфа `CA` и флаг `OP` (бриф S1-73 П2, Т4).
+    /// The pattern paints a stroke: under the compositor alpha `CA` and the flag `OP` (brief S1-73
+    /// P2, T4).
     stroke: bool,
 }
 
-/// Растр ячейки узора-плитки для `sh` (бриф S1-49, посадка 3, правило 3; С3 ревью диффа):
-/// gs рисует ячейку один раз в своём растре и кладёт его плитками — шейдинг в ячейке
-/// строится в координатах растра (матрица без сдвига, `R` — обтравка ячейки ∩ рамка
-/// плитки, а не область рисования узором), пиксели пишутся целым сдвигом плитки с маской
-/// области. Так у всех плиток одна раскладка шейдинга, и обрезанная краем области плитка
-/// не строит его заново по своему остатку.
+/// The tiling pattern cell raster for `sh` (brief S1-49, part 3, rule 3; S3 of the diff review): gs
+/// draws the cell once in its raster and lays it out by tiles — a shading in a cell is built in the
+/// raster coordinates (a matrix without a shift, `R` — the cell clip ∩ the tile frame, not the
+/// pattern drawing region), the pixels are written by a whole-tile shift with the region mask. So
+/// all tiles have one shading layout, and a tile cut by the edge of the region does not build it
+/// anew by its remainder.
 struct Cell {
-    /// Обтравка ячейки ∩ рамка плитки — на устройстве.
+    /// The cell clip ∩ the tile frame — on the device.
     area: Arc<Area>,
-    /// Начало растра ячейки на устройстве ([`Device::offset`]).
+    /// The origin of the cell raster on the device ([`Device::offset`]).
     shift: (i32, i32),
 }
 
-/// Матрица шейдинга со сдвигом плитки узора на целое число пикселей (бриф S1-49, посадка
-/// 3, правило 3): прибавка к переносу — точная в `f64`, во `f32` — с округлением при
-/// |X| ≥ 2¹⁵ px. Так — заливка узором-шейдингом в ячейке и `sh` в ячейке неосевой
-/// решётки; `sh` в ячейке осевой — растром ячейки ([`Cell`]).
+/// The shading matrix with the pattern tile shift by a whole number of pixels (brief S1-49, part 3,
+/// rule 3): the addition to the translation — exact in `f64`, in `f32` — with rounding at |X| ≥ 2¹⁵
+/// px. So — a fill with a shading pattern in a cell and `sh` in a cell of a non-axis-aligned
+/// lattice; `sh` in a cell of an axis-aligned one — by the cell raster ([`Cell`]).
 fn shifted(matrix: &ifpdf_content::Matrix, offset: (i32, i32)) -> ifpdf_content::Matrix {
     if offset == (0, 0) {
         return *matrix;
@@ -199,7 +203,7 @@ fn shifted(matrix: &ifpdf_content::Matrix, offset: (i32, i32)) -> ifpdf_content:
     out
 }
 
-/// `sh` (§3.1): область — текущая обтравка, матрица — CTM, `Background` не рисуется.
+/// `sh` (§3.1): the region — the current clip, the matrix — CTM, `Background` is not drawn.
 pub(crate) fn sh(
     dev: &mut Device<'_>,
     paint: &Paint<'_>,
@@ -247,8 +251,8 @@ pub(crate) fn sh(
     draw(dev, &target, shading, space)
 }
 
-/// Заливка путём цветом-паттерном типа 2 (§3.4): область — путь (покрытие как у
-/// сплошной заливки) ∩ обтравка; матрица — `/Matrix` паттерна × `base`.
+/// A fill of a path with a type 2 pattern colour (§3.4): the region — the path (coverage as for a
+/// solid fill) ∩ the clip; the matrix — the pattern `/Matrix` × `base`.
 pub(crate) fn pattern_fill(
     dev: &mut Device<'_>,
     path: &ifpdf_content::Path,
@@ -301,7 +305,8 @@ pub(crate) fn pattern_fill_area(
     if runs.is_empty() {
         return Ok(None);
     }
-    // Рамка группы шейдинга gs у заливки узором (S1-20, шаг 5г) — по пути и обтравке.
+    // The frame of the gs shading group for a pattern fill (S1-20, step 5g) — by the path and the
+    // clip.
     let frame = gs_frame(&path.segments, state.ctm.gs, dev.offset(), &area);
     Ok(Some((runs, frame)))
 }
@@ -318,9 +323,9 @@ pub(crate) fn pattern_fill_on(
     pattern_framed(dev, runs, state, pattern, false, frame, None)
 }
 
-/// Паттерн-шейдинг на готовой области `runs` (пиксели заливки или обводки, уже ∩
-/// обтравка): §3.4 — матрица паттерна, его `/ExtGState`, `Background`; `overprint` —
-/// флаг рисования (`op` у заливки, `OP` у обводки; OPM 0, §10.3).
+/// A shading pattern over the ready region `runs` (the pixels of a fill or stroke, already ∩ the
+/// clip): §3.4 — the pattern matrix, its `/ExtGState`, `Background`; `overprint` — the drawing flag
+/// (`op` for a fill, `OP` for a stroke; OPM 0, §10.3).
 pub(crate) fn pattern_area(
     dev: &mut Device<'_>,
     runs: ifpdf_raster::Runs,
@@ -331,8 +336,8 @@ pub(crate) fn pattern_area(
     pattern_framed(dev, runs, state, pattern, stroke, None, None)
 }
 
-/// [`pattern_area`] с рамкой раскладки `layout` (`R`, §3.2) вместо внешней рамки `runs`:
-/// обводка текста узором-шейдингом — `R` всего показа (бриф S1-73 П2).
+/// [`pattern_area`] with the layout frame `layout` (`R`, §3.2) instead of the outer frame of
+/// `runs`: a text stroke with a shading pattern — the `R` of the whole showing (brief S1-73 P2).
 pub(crate) fn pattern_area_laid(
     dev: &mut Device<'_>,
     runs: ifpdf_raster::Runs,
@@ -344,10 +349,10 @@ pub(crate) fn pattern_area_laid(
     pattern_framed(dev, runs, state, pattern, stroke, None, Some(layout))
 }
 
-/// [`pattern_area`] с рамкой группы шейдинга gs `frame` у заливки узором под
-/// компоновщиком (`research/27` §18.5; S1-20, шаг 5г); у обводки рамка — по точкам с
-/// выносом, отрезков не режет (бриф S1-73 П2, Т4): `None`. `stroke` — узор красит
-/// обводку: флаг `OP` вместо `op`, под компоновщиком альфа `CA`.
+/// [`pattern_area`] with the frame of the gs shading group `frame` for a fill with a pattern under
+/// the compositor (`research/27` §18.5; S1-20, step 5g); for a stroke the frame is by the points
+/// with an overhang, it does not clip segments (brief S1-73 P2, T4): `None`. `stroke` — the pattern
+/// paints a stroke: the flag `OP` instead of `op`, under the compositor alpha `CA`.
 fn pattern_framed(
     dev: &mut Device<'_>,
     runs: ifpdf_raster::Runs,
@@ -385,14 +390,15 @@ fn pattern_framed(
         _ => ifpdf_content::Matrix::IDENTITY,
     };
     let matrix = shifted(&matrix.then(&pattern.base), dev.offset());
-    // Основа — начало кадра, где узор поставлен цветом; поверх неё — `/ExtGState` узора
-    // (ISO 32000-2 §8.7.4.1 табл. 75, §11.6.7; бриф S1-73 П1, Т3): `/SM`, `/FL` из него,
-    // иначе — из начала (до П1 — «нет» и 1,0); намерение — из начала (`/RI` вне белого
-    // списка). `/FL` §11.6.7 исключает (параметр рисования пути); прежним осталось только
-    // чтение `/FL` из `/ExtGState` узора, значение по умолчанию — из начала кадра.
+    // The basis — the start of the frame where the pattern is set as a colour; on top of it — the
+    // `/ExtGState` of the pattern (ISO 32000-2 §8.7.4.1 Table 75, §11.6.7; brief S1-73 P1, T3):
+    // `/SM`, `/FL` from it, otherwise — from the start (before P1 — 'none' and 1.0); the intent —
+    // from the start (`/RI` is outside the white list). `/FL` is excluded by §11.6.7 (a path
+    // drawing parameter); what remained as before is only reading `/FL` from the `/ExtGState` of
+    // the pattern, the default value — from the start of the frame.
     let base: &GState<'_> = &pattern.start;
     let ext = resolve(doc, value.key(b"ExtGState"))?;
-    // Белый список ключей (бриф S1-28 Р5): прочие — `NotReady`, в «черновике» не действуют.
+    // The key white list (brief S1-28 R5): the others — `NotReady`, in a 'draft' they do not apply.
     if let Some(ext) = &ext {
         let (bad, tr_default) = pattern_ext_keys(doc, ext)?;
         if tr_default {
@@ -420,7 +426,8 @@ fn pattern_framed(
         None => None,
     }
     .or(base.smoothness);
-    // Как `/SM` в `gs` (Р7): вне [0, 1] стандарт нарушен, gs молчит — число как есть.
+    // As `/SM` in `gs` (R7): outside [0, 1] the standard is violated, gs is silent — the number as
+    // is.
     if smoothness.is_some_and(|v| !(0.0..=1.0).contains(&v)) {
         dev.shading.warn(
             "pdf.content",
@@ -452,10 +459,11 @@ fn pattern_framed(
     draw(dev, &target, &shading, space)
 }
 
-/// Рамка группы шейдинга gs у заливки узором (`research/27` §18.5): (рамка обтравки
-/// `area`, целая) ∩ (рамка всех точек пути, с контрольными, в 1/256 пикселя после CTM),
-/// каждая сторона — к ближайшему целому, половина вниз (`⌊(X + 127)/256⌋`); что шейдинг
-/// (и фон `/Background`) рисует вне неё, gs не рисует. Стандарт рамки не знает.
+/// The frame of the gs shading group for a fill with a pattern (`research/27` §18.5): (the clip
+/// frame `area`, whole) ∩ (the frame of all path points, with the control ones, in 1/256 pixel
+/// after CTM), each side — to the nearest whole, a half down (`⌊(X + 127)/256⌋`); what the shading
+/// (and the `/Background` background) draws outside it, gs does not draw. The standard does not
+/// know the frame.
 fn gs_frame(
     segments: &[Segment],
     ctm: [f32; 6],
@@ -509,16 +517,16 @@ fn gs_frame(
     })
 }
 
-/// Метка отказа: ключ `/ExtGState` паттерна вне белого списка (бриф S1-28 Р5).
+/// The refusal label: a `/ExtGState` key of the pattern outside the white list (brief S1-28 R5).
 const PATTERN_EXT: &str = "R9 ExtGState of a pattern";
 
-/// Текст `pdf.content`: `/TR /Default` в `/ExtGState` паттерна.
+/// The `pdf.content` text: `/TR /Default` in the `/ExtGState` of the pattern.
 const TR_DEFAULT: &str = "/TR /Default in the /ExtGState of a pattern: Default is allowed only for /TR2 (ISO 32000-1 Table 58); as gs does, as without the key";
 
-/// Ключи `/ExtGState` паттерна-шейдинга вне белого списка (бриф S1-28 Р5) по порядку
-/// словаря и признак `/TR /Default`. Белый список: `/Type`; `/SM`, `/FL`; `/BM`, `/CA`,
-/// `/ca`, `/SMask` (их разбирает компоновщик); `/TR /Identity`, `/TR /Default`,
-/// `/TR2 /Identity`, `/TR2 /Default` (замер gs: как без ключа, `measurements.md` §4, §5).
+/// The `/ExtGState` keys of a shading pattern outside the white list (brief S1-28 R5) in dictionary
+/// order and the `/TR /Default` flag. The white list: `/Type`; `/SM`, `/FL`; `/BM`, `/CA`, `/ca`,
+/// `/SMask` (parsed by the compositor); `/TR /Identity`, `/TR /Default`, `/TR2 /Identity`, `/TR2
+/// /Default` (gs measurement: as without the key, `measurements.md` §4, §5).
 fn pattern_ext_keys(doc: &Document, ext: &Value) -> Result<(Vec<String>, bool), Error> {
     let Some(dict) = ext.dict() else {
         return Ok((Vec::new(), false));
@@ -551,7 +559,7 @@ fn pattern_ext_keys(doc: &Document, ext: &Value) -> Result<(Vec<String>, bool), 
     Ok((bad, tr_default))
 }
 
-/// Признак типа шейдинга.
+/// The shading type flag.
 fn feature(kind: u8) -> Feature {
     match kind {
         1 => Feature::ShadingFunction,
@@ -564,9 +572,9 @@ fn feature(kind: u8) -> Feature {
     }
 }
 
-/// Что рисует шейдинг: тип и его разобранные числа.
+/// What a shading draws: the type and its parsed numbers.
 enum Geometry {
-    /// Ничего не рисуется (как gs; `pdf.content` уже записано).
+    /// Nothing is drawn (as gs; `pdf.content` is already recorded).
     Nothing,
     Functional(func::Functional),
     Axial(axial::Axial),
@@ -574,13 +582,13 @@ enum Geometry {
     Mesh(mesh::Mesh),
 }
 
-/// Разобранный словарь (§2).
+/// The parsed dictionary (§2).
 struct Parsed {
     kind: u8,
     geometry: Geometry,
     funcs: Funcs,
     bbox: Option<[f64; 4]>,
-    /// `Background` (у Indexed — индекс); `Err` — неверный: шейдинг не рисуется
+    /// `Background` (for Indexed — the index); `Err` — invalid: the shading is not drawn
     /// ([`background`]).
     background: Result<Option<Vec<f32>>, ()>,
 }
@@ -601,10 +609,11 @@ fn draw(
     if dev.converter.is_none() {
         return Ok(());
     }
-    // Indexed у типов 1–3 (ISO 32000-1 §8.7.4.5.2–8.7.4.5.4: «shall not be used») —
-    // битый вход; gs рисует его молча (`measurements.md` §16, замер Indexed): жалоба,
-    // как Р8 (решение координатора по ревью диффа части 2, п. 2). У сеток 4–7 — индекс
-    // в данных, цвет вершины — из таблицы базы (§10.2); дальше шейдинг идёт в базе.
+    // Indexed for types 1–3 (ISO 32000-1 §8.7.4.5.2–8.7.4.5.4: 'shall not be used') — broken input;
+    // gs draws it silently (`measurements.md` §16, the Indexed measurement): a complaint, as R8
+    // (coordinator decision on the diff review of part 2, item 2). For meshes 4–7 — the index in
+    // the data, the vertex colour — from the base table (§10.2); further the shading goes in the
+    // base.
     let mut palette = None;
     let mut space = space;
     if let ColorSpace::Indexed {
@@ -622,7 +631,7 @@ fn draw(
         let Some(conv) = dev.converter.as_mut() else {
             return Ok(());
         };
-        // Короткая таблица — жалоба gs перевода цвета (отказ; «черновик» — нули).
+        // A short table — a gs complaint of the colour conversion (a refusal; a 'draft' — zeros).
         let Some(table) = conv.indexed_table(base, *hival, lookup)? else {
             return Ok(());
         };
@@ -643,7 +652,7 @@ fn draw(
             return Ok(());
         }
     };
-    // Неверный `Background` — шейдинг не рисуется, как gs (молча; Р7: неправильный файл —
+    // An invalid `Background` — the shading is not drawn, as gs (silently; R7: an invalid file —
     // `pdf.content`).
     let Ok(background) = parsed.background.clone() else {
         dev.shading.warn(
@@ -654,12 +663,11 @@ fn draw(
         return Ok(());
     };
 
-    // Область ∩ `BBox` (§3.3, §19.5): углы — в `fixed` правилом точек шейдинга §1.1
-    // (усечение каждого слагаемого, не округление точек пути), путь из них — в
-    // единичной матрице устройства; обтравка «любая часть»; переполнение `fixed` — без
-    // `BBox`.
-    // В ячейке узора-плитки ([`Cell`]) матрица — в растре ячейки, область — на
-    // устройстве: путь `BBox` — со сдвигом растра (целым, точно в `fixed`).
+    // The region ∩ `BBox` (§3.3, §19.5): the corners — in `fixed` by the shading point rule of §1.1
+    // (truncation of each term, not rounding of path points), the path from them — in the identity
+    // device matrix; the 'any part' clip; a `fixed` overflow — without `BBox`.
+    // In a tiling pattern cell ([`Cell`]) the matrix is in the cell raster, the region — on the
+    // device: the `BBox` path — with the raster shift (whole, exact in `fixed`).
     let shift = t.cell.as_ref().map_or((0, 0), |c| c.shift);
     let mut region = Arc::clone(&t.region);
     let mut cell = t.cell.as_ref().map(|c| Arc::clone(&c.area));
@@ -689,9 +697,9 @@ fn draw(
     if region.is_empty() {
         return Ok(());
     }
-    // `R` (§3.2): внешняя рамка области ∩ страница. В ячейке узора-плитки раскладка
-    // шейдинга — по `R` растра ячейки (рамка обтравки ячейки ∩ рамка плитки, без
-    // страницы), рисуются строки области — оба в координатах растра.
+    // `R` (§3.2): the outer frame of the region ∩ the page. In a tiling pattern cell the shading
+    // layout — by the `R` of the cell raster (the cell clip frame ∩ the tile frame, without the
+    // page), the rows of the region are drawn — both in raster coordinates.
     let outer = t.layout.unwrap_or_else(|| region.outer());
     let page = PixelRect {
         x0: outer.x0.max(0),
@@ -727,7 +735,7 @@ fn draw(
     let Some(conv) = dev.converter.as_mut() else {
         return Ok(());
     };
-    // Маска рисуемых пластин (OPM 0, §10.3; флаг `op`).
+    // The mask of drawn plates (OPM 0, §10.3; the flag `op`).
     let first = vec![0f32; n];
     let painted = conv.image(&space, &first, intent, t.overprint, 0, &mut dev.ink)?;
     match painted {
@@ -742,13 +750,13 @@ fn draw(
     let shade = conv.shade_space(&space)?;
     let in_mask = matches!(conv.target(), ifpdf_color::Target::MaskGray);
     let limits = limits(doc, &space, n, shade.lab_profile())?;
-    // Не готовы (ревью диффа S1-28, пп. 1–3): Lab с `/Range` не из 4 чисел (вход битый,
-    // ISO 32000-1 §8.6.5.4; gs жалуется и шейдинг не рисует); ICCBased не на Lab с `/Range`
-    // за [0, 1] в мягкой маске (свой ≠ gs двойника, `measurements.md` §14); у сетки
-    // Indexed — база ICCBased на Lab (как у сплошной заливки S1-15) и база ICCBased с
-    // `/Range`, не накрывающим [0, 1] (запись b/255 у gs не ограничивается, а перевод
-    // вершины S1-15 зажимает её в `/Range`). «Черновик» — `/Range` по умолчанию, запись —
-    // по области базы, с `render.shade_approx`.
+    // Not ready (diff review of S1-28, items 1–3): Lab with a `/Range` not of 4 numbers (the input
+    // is broken, ISO 32000-1 §8.6.5.4; gs complains and does not draw the shading); ICCBased not on
+    // Lab with a `/Range` beyond [0, 1] in a soft mask (ours ≠ the gs of the twin,
+    // `measurements.md` §14); for an Indexed mesh — an ICCBased base on Lab (as for a solid fill of
+    // S1-15) and an ICCBased base with a `/Range` that does not cover [0, 1] (the record b/255 is
+    // not clamped in gs, and the S1-15 vertex conversion clamps it into `/Range`). A 'draft' — the
+    // default `/Range`, the record — by the base domain, with `render.shade_approx`.
     let icc = matches!(*space, ColorSpace::IccBased { .. }) && !shade.lab_profile();
     let icc_range = icc && limits.standard.iter().any(|&r| r != (0.0, 1.0));
     let icc_wide = icc && limits.standard.iter().any(|&(lo, hi)| lo < 0.0 || hi > 1.0);
@@ -775,11 +783,11 @@ fn draw(
         }
         *dev.shading.approx.entry(kind.into()).or_insert(0) += 1;
     }
-    // Indexed у сеток (ревью диффа S1-28, п. 1; `docs/tasks/S1-28/measurements.md` §14):
-    // gs берёт байт таблицы как значение компоненты базы, b/255, при любой базе. Lab — по
-    // стандарту (ISO 32000-1 §8.6.6.3: байт — в `/Range` базы), `pdf.by_standard`; ICCBased
-    // не на Lab с `/Range` шире [0, 1] (вход битый, §8.6.5.5) — как gs и как сплошная
-    // заливка S1-15: запись b/255, `pdf.content`.
+    // Indexed for meshes (diff review of S1-28, item 1; `docs/tasks/S1-28/measurements.md` §14): gs
+    // takes a table byte as the value of a base component, b/255, for any base. Lab — by the
+    // standard (ISO 32000-1 §8.6.6.3: the byte — into the `/Range` of the base), `pdf.by_standard`;
+    // ICCBased not on Lab with a `/Range` wider than [0, 1] (the input is broken, §8.6.5.5) — as gs
+    // and as the solid fill of S1-15: the record b/255, `pdf.content`.
     if let Some(p) = palette.as_mut()
         && unready.is_none()
     {
@@ -791,8 +799,8 @@ fn draw(
             dev.shading.warn("pdf.content", INDEXED_ICC.into());
         }
     }
-    // Indexed: фон — цвет таблицы по индексу; индекс — `trunc` первого числа, зажатый в
-    // [0, hival] (замер, ревью диффа части 3, п. 7).
+    // Indexed: the background — the table colour by index; the index — the `trunc` of the first
+    // number, clamped to [0, hival] (measurement, diff review of part 3, item 7).
     let background = match (background, &palette) {
         (Some(b), Some(p)) => Some(mesh::palette_entry(
             p,
@@ -801,7 +809,7 @@ fn draw(
         )),
         (b, _) => b,
     };
-    // Ветка Р11 (б): «решётка» по видам (бриф S1-28 Р2).
+    // The R11 branch (b): the 'lattice' by kinds (brief S1-28 R2).
     if let Some(kind) = parsed.funcs.not_ready(parsed.kind, t.background) {
         if !draft {
             dev.shading.refused.push(Refused {
@@ -813,13 +821,13 @@ fn draw(
         }
         *dev.shading.approx.entry(kind.into()).or_insert(0) += 1;
     }
-    // Компоновщик (бриф S1-20, шаг 5г; `research/27` §7.2, §7.4, §9.1): шейдинг —
-    // объект верхнего буфера; группа (если нужна) — на `R`.
+    // Compositor (brief S1-20, step 5g; `research/27` §7.2, §7.4, §9.1): a shading — an object of
+    // the top buffer; the group (if needed) — on `R`.
     let composed = dev.composing();
     if composed {
         if dev.glyph_collecting() {
-            // Глиф Type 3 с кэшем копит форму без цвета (`d1`): шейдинга в ней gs не
-            // рисует по-нашему — модели нет.
+            // A Type 3 glyph with a cache accumulates a shape without colour (`d1`): gs does not
+            // draw a shading in it the way we do — there is no model.
             dev.compose_unmodeled("shading in a Type 3 glyph with a cache (d1)");
             return Ok(());
         }
@@ -830,9 +838,9 @@ fn draw(
             return Ok(());
         }
     }
-    // Ряды решётки типа 5 (§11.4) — в пик памяти до чтения (с временной группой
-    // компоновщика, если она открыта), сверх остатка — `Limit` (S1-19, Р13; ревью диффа
-    // части 3, п. 1).
+    // The rows of a type 5 lattice (§11.4) — into the memory peak before reading (with the
+    // compositor temporary group, if it is open), beyond the remainder — `Limit` (S1-19, R13; diff
+    // review of part 3, item 1).
     if let Geometry::Mesh(m) = &parsed.geometry {
         let rows = mesh::lattice_memory(m);
         if rows > 0 {
@@ -855,8 +863,8 @@ fn draw(
         return close(dev, composed, Ok(()));
     };
     let s = t.smoothness.unwrap_or(0.02).max(1.0 / 255.0);
-    // §6.8: у осевого немонотонность единственного аргумента делит по v; у радиального
-    // сдвиг ставит сам рисующий (вложенные окружности); у 1, 6, 7 — 0.
+    // §6.8: for axial the non-monotonicity of the single argument divides by v; for radial the
+    // shift is set by the drawing itself (nested circles); for 1, 6, 7 — 0.
     let mono_shift = if parsed.kind == 2 { 1 } else { 0 };
     let funcs = parsed.funcs.clone();
     let colors = Colors::new(
@@ -888,7 +896,7 @@ fn draw(
         pixels: 0,
         left,
         smooth,
-        // Источник «плавного цвета» (Р12): типы 1, 4, 5 — шейдинг, 6, 7 — патчи.
+        // The 'smooth colour' source (R12): types 1, 4, 5 — the shading, 6, 7 — the patches.
         source: match parsed.kind {
             1 | 4 | 5 => Some(crate::Smooth::Shade),
             6 | 7 => Some(crate::Smooth::Patch),
@@ -931,9 +939,11 @@ fn draw(
         },
         overlap: matches!(parsed.kind, 6 | 7),
     };
-    // Рамка группы шейдинга gs у узора режет и фон (A3 `Ш-узор-фон-ca`).
+    // The frame of the gs shading group for a pattern also clips the background (A3
+    // `Sh-uzor-fon-ca`).
     filler.canvas.frame = t.frame;
-    // `Background` паттерна (§3.4): вся область цветом фона до шейдинга.
+    // The pattern `Background` (§3.4): the whole region with the background colour before the
+    // shading.
     if t.background
         && let Some(background) = &background
     {
@@ -992,7 +1002,8 @@ fn draw(
     if let Some(error) = canvas_error.or(error).or(color_error) {
         return Err(error);
     }
-    // Поток сетки нарушен (Р8): жалоба gs; нарисованное до нарушения — как gs.
+    // The mesh stream is violated (R8): a gs complaint; what was drawn before the violation — as
+    // gs.
     if let Some(kind) = broken {
         dev.shading.repair(format!("shading: {kind}"));
     }
@@ -1006,8 +1017,8 @@ fn draw(
     Ok(())
 }
 
-/// Конец шейдинга в компоновщике: закрыть его временную группу; итог — `result`, если
-/// закрытие прошло.
+/// The end of a shading in the compositor: close its temporary group; the result — `result`, if the
+/// closing went through.
 fn close(dev: &mut Device<'_>, composed: bool, result: Result<(), Error>) -> Result<(), Error> {
     if composed {
         dev.compose_image_end()?;
@@ -1015,48 +1026,48 @@ fn close(dev: &mut Device<'_>, composed: bool, result: Result<(), Error>) -> Res
     result
 }
 
-/// Вид отказа: Lab с `/Range` не из 4 чисел (ревью диффа S1-28, п. 2).
+/// A refusal kind: Lab with a `/Range` not of 4 numbers (diff review of S1-28, item 2).
 const LAB_BROKEN_RANGE: &str = "Lab with a broken /Range";
 
-/// Вид отказа: ICCBased не на Lab с `/Range` за [0, 1] в мягкой маске (ревью диффа
-/// S1-28, п. 3; `docs/tasks/S1-28/measurements.md` §14).
+/// A refusal kind: ICCBased not on Lab with a `/Range` beyond [0, 1] in a soft mask (diff review of
+/// S1-28, item 3; `docs/tasks/S1-28/measurements.md` §14).
 const ICC_WIDE_MASK: &str = "ICC with a Range outside [0, 1] in a soft mask";
 
-/// Вид отказа: Indexed с базой ICCBased на Lab у сетки (ревью диффа S1-28, п. 1).
+/// A refusal kind: Indexed with an ICCBased base on Lab for a mesh (diff review of S1-28, item 1).
 const INDEXED_LAB_PROFILE: &str = "Indexed with an ICCBased Lab base";
 
-/// Вид отказа: Indexed с базой ICCBased, `/Range` которой не накрывает [0, 1], у сетки
-/// (ревью диффа S1-28, п. 1).
+/// A refusal kind: Indexed with an ICCBased base whose `/Range` does not cover [0, 1], for a mesh
+/// (diff review of S1-28, item 1).
 const INDEXED_ICC_NARROW: &str = "Indexed with an ICCBased base: /Range is narrower than [0, 1]";
 
-/// Текст `pdf.by_standard`: Indexed с базой Lab у сетки (ревью диффа S1-28, п. 1).
+/// The `pdf.by_standard` text: Indexed with a Lab base for a mesh (diff review of S1-28, item 1).
 const INDEXED_LAB: &str = "by the standard (ISO 32000-1 §8.6.6.3), gs differs: Indexed with a Lab base for a mesh: the table byte goes into the /Range of the base; gs takes b/255 as the value of the Lab component";
 
-/// Текст `pdf.content`: Indexed с базой ICCBased с `/Range` не [0, 1] у сетки (ревью диффа
-/// S1-28, п. 1) — как у сплошной заливки S1-15.
+/// The `pdf.content` text: Indexed with an ICCBased base with a `/Range` other than [0, 1] for a
+/// mesh (diff review of S1-28, item 1) — as for the solid fill of S1-15.
 const INDEXED_ICC: &str = "Indexed with an ICCBased base for a mesh: /Range is not by the profile (the standard requires them to match, ISO 32000-1 §8.6.5.5): as gs does, the entry b/255";
 
-/// Текст `pdf.gs_limit`: Lab с `Range` a или b шире [−128, 127] (бриф S1-28 Р4).
+/// The `pdf.gs_limit` text: Lab with a `Range` of a or b wider than [−128, 127] (brief S1-28 R4).
 const LAB_LIMIT: &str = "shading: Lab: a or b outside [−128, 127] are clamped to [−128, 127] (as the solid colour of S1-15; for a `Range` wider than ±128 gs wraps the 16-bit code, `research/26` §22.2 item 4)";
 
-/// Текст `pdf.gs_limit`: ICCBased не на Lab с `Range` шире [0, 1] (бриф S1-28 Р4).
+/// The `pdf.gs_limit` text: ICCBased not on Lab with a `Range` wider than [0, 1] (brief S1-28 R4).
 const ICC_LIMIT: &str = "shading: ICCBased: a value outside [0, 1] is clamped to [0, 1] (as the solid colour of S1-15; a `Range` wider than [0, 1] contradicts the profile, ISO 32000-1 §8.6.5.5; gs wraps the 16-bit code, `research/26` §22.2 item 4)";
 
-/// Области компонент шейдинга (`research/26` §22.2 п. 1, бриф S1-28 Р4).
+/// The shading component domains (`research/26` §22.2 item 1, brief S1-28 R4).
 pub(crate) struct Limits {
-    /// Ограничение (§4.1 п. 1): `Range` пространства; у Lab — в пересечении с
-    /// [−128, 127], у ICCBased не на Lab — с [0, 1] (как зажим S1-15).
+    /// The clamp (§4.1 item 1): the `Range` of the space; for Lab — in the intersection with [−128,
+    /// 127], for ICCBased not on Lab — with [0, 1] (as the S1-15 clamp).
     pub(crate) clamp: Vec<(f32, f32)>,
-    /// Нормировка (§6.2): `Range` словаря, как у gs.
+    /// Normalization (§6.2): the `Range` of the dictionary, as gs.
     pub(crate) norm: Vec<(f32, f32)>,
-    /// `Range` по стандарту (ISO 32000-1 §8.6.5.4, §8.6.5.5).
+    /// The `Range` by the standard (ISO 32000-1 §8.6.5.4, §8.6.5.5).
     pub(crate) standard: Vec<(f32, f32)>,
-    /// Текст `pdf.gs_limit`, если ограничение уже стандарта сработало.
+    /// The `pdf.gs_limit` text, if the clamp of the standard has already acted.
     pub(crate) text: &'static str,
 }
 
-/// Области компонент: ICCBased с профилем на Lab — всегда [0, 100], [−128, 127],
-/// [−128, 127] (`Range` словаря не действует, молча — повторное ревью, решение 9).
+/// The component domains: ICCBased with a profile on Lab — always [0, 100], [−128, 127], [−128,
+/// 127] (the `Range` of the dictionary does not apply, silently — the repeat review, decision 9).
 fn limits(
     doc: &Document,
     space: &ColorSpace,
@@ -1090,7 +1101,7 @@ fn limits(
         .iter()
         .enumerate()
         .map(|(k, &(lo, hi))| {
-            // L у Lab — всегда [0, 100].
+            // L of Lab — always [0, 100].
             if matches!(space, ColorSpace::Lab(_)) && k == 0 {
                 (lo, hi)
             } else {
@@ -1106,7 +1117,7 @@ fn limits(
     })
 }
 
-/// Область компонент по `Range` пространства (§4.1 п. 1).
+/// The component domain by the `Range` of the space (§4.1 item 1).
 fn ranges(doc: &Document, space: &ColorSpace, n: usize) -> Result<Vec<(f32, f32)>, Error> {
     let from = |src: &Src, key: &[u8]| -> Result<Option<Vec<f64>>, Error> {
         let Src::Value(value) = src else {
@@ -1127,8 +1138,9 @@ fn ranges(doc: &Document, space: &ColorSpace, n: usize) -> Result<Vec<(f32, f32)
     let mut out = vec![(0f32, 1f32); n];
     match space {
         ColorSpace::Lab(src) => {
-            // Одно прочтение со сплошной заливкой S1-15 (ревью диффа S1-28, п. 2): ровно 4
-            // числа — `/Range`, иначе умолчание [−100, 100] (битый — отказ, [`lab_range_broken`]).
+            // One reading with the solid fill of S1-15 (diff review of S1-28, item 2): exactly 4
+            // numbers — `/Range`, otherwise the default [−100, 100] (a broken one — a refusal,
+            // [`lab_range_broken`]).
             let r = match from(src, b"Range")? {
                 Some(r) if r.len() == 4 => r,
                 _ => vec![-100.0, 100.0, -100.0, 100.0],
@@ -1158,8 +1170,9 @@ fn ranges(doc: &Document, space: &ColorSpace, n: usize) -> Result<Vec<(f32, f32)
     Ok(out)
 }
 
-/// Lab с `/Range` не из 4 чисел (ISO 32000-1 §8.6.5.4: массив из четырёх чисел) — вход
-/// битый; gs жалуется и шейдинг не рисует (замер `docs/tasks/S1-28/measurements.md` §14).
+/// Lab with a `/Range` not of 4 numbers (ISO 32000-1 §8.6.5.4: an array of four numbers) — broken
+/// input; gs complains and does not draw the shading (measurement
+/// `docs/tasks/S1-28/measurements.md` §14).
 fn lab_range_broken(doc: &Document, space: &ColorSpace) -> Result<bool, Error> {
     let ColorSpace::Lab(Src::Value(value)) = space else {
         return Ok(false);
@@ -1178,7 +1191,7 @@ fn lab_range_broken(doc: &Document, space: &ColorSpace) -> Result<bool, Error> {
     })
 }
 
-/// Разыменование значения (цепочка ссылок не длиннее 32).
+/// Dereferencing a value (a reference chain no longer than 32).
 fn resolve(doc: &Document, value: Option<Value>) -> Result<Option<Value>, Error> {
     let mut value = value;
     for _ in 0..32 {
@@ -1190,7 +1203,7 @@ fn resolve(doc: &Document, value: Option<Value>) -> Result<Option<Value>, Error>
     Ok(None)
 }
 
-/// Число по чтению gs: `(точное, gs)`.
+/// A number by the gs reading: `(exact, gs)`.
 fn gs_number(object: &Object) -> Option<(f64, f64)> {
     match object {
         Object::Int(v) => Some((*v as f64, *v as f64)),
@@ -1211,7 +1224,7 @@ fn number_key(doc: &Document, value: &Value, key: &[u8]) -> Result<Option<f64>, 
         .map(|n| n.1))
 }
 
-/// Массив чисел ключа: нет ключа — `None`, не массив чисел — `Some(Err)`.
+/// A number array of a key: no key — `None`, not a number array — `Some(Err)`.
 #[allow(clippy::type_complexity)]
 fn numbers(
     doc: &Document,
@@ -1238,9 +1251,10 @@ fn numbers(
     Ok(Some(Ok(out)))
 }
 
-/// `/Background` (ISO 32000-1 табл. 78) — первые `n` чисел массива, дальше — что угодно
-/// (замер, `measurements.md` «Ревью диффа части 3», пп. 7, 8); не массив, короче `n` или
-/// не число среди первых `n` — `Err`: gs шейдинг не рисует (ни `sh`, ни паттерн) и молчит.
+/// `/Background` (ISO 32000-1 Table 78) — the first `n` numbers of the array, anything after
+/// (measurement, `measurements.md` 'Diff review of part 3', items 7, 8); not an array, shorter than
+/// `n` or a non-number among the first `n` — `Err`: gs does not draw the shading (neither `sh` nor
+/// a pattern) and is silent.
 fn background(
     doc: &Document,
     value: &Value,
@@ -1269,8 +1283,8 @@ fn background(
     Ok(Ok(Some(out)))
 }
 
-/// Разбор словаря (§2); `Err` — вид жалобы gs (Р8). `index` — пространство Indexed
-/// (у сеток компонента вершины одна — индекс, §10.2).
+/// Dictionary parsing (§2); `Err` — a gs complaint kind (R8). `index` — an Indexed space (for
+/// meshes a vertex has one component — the index, §10.2).
 fn parse(
     dev: &mut Device<'_>,
     value: &Value,
@@ -1301,8 +1315,8 @@ fn parse(
         }
         Some(_) => return Ok(Err("invalid /BBox".into())),
     };
-    // `Background` (ISO 32000-1 табл. 78): компоненты пространства шейдинга, у Indexed —
-    // одна, индекс (ревью диффа части 3, п. 7).
+    // `Background` (ISO 32000-1 Table 78): the components of the shading space, for Indexed — one,
+    // the index (diff review of part 3, item 7).
     let background = background(doc, value, if index { 1 } else { n })?;
     let common = |geometry: Geometry, funcs: Funcs| Parsed {
         kind,
@@ -1394,7 +1408,7 @@ fn parse(
             None,
         )
     } else {
-        // Тип 3: [x0 y0 r0 x1 y1 r1].
+        // Type 3: [x0 y0 r0 x1 y1 r1].
         let (r0, r1) = (f64::from(num(2)), f64::from(num(5)));
         if r0 < 0.0 || r1 < 0.0 {
             return Ok(Err("negative radius".into()));
@@ -1419,8 +1433,8 @@ fn parse(
     Ok(Ok(common(geometry, funcs)))
 }
 
-/// Тип 1 (§2, §9): `/Domain` из 4 чисел (по умолчанию `[0 1 0 1]`), `/Matrix` из 6 (по
-/// умолчанию единичная), функция с двумя входами, её область накрывает `/Domain`.
+/// Type 1 (§2, §9): `/Domain` of 4 numbers (default `[0 1 0 1]`), `/Matrix` of 6 (default
+/// identity), a function with two inputs, its domain covers `/Domain`.
 fn parse_functional(
     dev: &mut Device<'_>,
     value: &Value,
@@ -1454,7 +1468,7 @@ fn parse_functional(
     )))
 }
 
-/// Целое число ключа: нет — `None`, не целое — `Some(Err)`.
+/// An integer of a key: no — `None`, not an integer — `Some(Err)`.
 fn integer_key(
     doc: &Document,
     value: &Value,
@@ -1472,10 +1486,10 @@ fn integer_key(
     )
 }
 
-/// Сетки 4–7 (§2, §11.1–11.2, §12.1): разрядности, `VerticesPerRow`, `Decode` ровно из
-/// 4 + 2·n чисел (n = 1 при `Function` и у Indexed), функция с одним входом (область не
-/// проверяется: `t` зажимается в неё при чтении); поток — распаковкой под
-/// `Limits::shade_bytes` (Р13).
+/// Meshes 4–7 (§2, §11.1–11.2, §12.1): bit depths, `VerticesPerRow`, `Decode` of exactly 4 + 2·n
+/// numbers (n = 1 with `Function` and for Indexed), a function with one input (the domain is not
+/// checked: `t` is clamped into it at reading); the stream — by decompression under
+/// `Limits::shade_bytes` (R13).
 fn parse_mesh(
     dev: &mut Device<'_>,
     value: &Value,
@@ -1517,8 +1531,8 @@ fn parse_mesh(
     let has_function = resolve(doc, value.key(b"Function"))?.is_some();
     let funcs = if has_function {
         if index {
-            // ISO 32000-1 §8.7.4.5.5: «shall not be used with an Indexed colour space»;
-            // gs — «error executing PDF token», ничего (`measurements.md`, «Часть 3»).
+            // ISO 32000-1 §8.7.4.5.5: 'shall not be used with an Indexed colour space'; gs — 'error
+            // executing PDF token', nothing (`measurements.md`, 'Part 3').
             return Ok(Err("Function of a mesh with Indexed".into()));
         }
         match functions(dev, value, n, &[], &[])? {
@@ -1529,11 +1543,11 @@ fn parse_mesh(
         Funcs::None
     };
     let comps = if has_function || index { 1 } else { n };
-    // `Decode` (§2; замер З2, `measurements.md` §1): ровно 4 + 2·n; длиннее — ошибка gs
-    // (М36, Ж28); короче на целые пары — gs молчит, компонента без пары — 0 (М35), у
-    // сетки с функцией без пары `t` — ничего (М39): стандарт нарушен (ISO 32000-1
-    // §8.7.4.5.5, табл. 83), правило (2) — как gs с `pdf.content`; только координаты без
-    // функции — у gs невоспроизводимо (М37) — отказ, как и нечётная длина (не замерено).
+    // `Decode` (§2; measurement Z2, `measurements.md` §1): exactly 4 + 2·n; longer — a gs error
+    // (M36, Zh28); shorter by whole pairs — gs is silent, a component without a pair — 0 (M35), for
+    // a mesh with a function without a pair `t` — nothing (M39): the standard is violated (ISO
+    // 32000-1 §8.7.4.5.5, Table 83), rule (2) — as gs with `pdf.content`; only coordinates without
+    // a function — not reproducible in gs (M37) — a refusal, as an odd length (not measured).
     let decode: Vec<f64> = match numbers(doc, value, b"Decode")? {
         Some(Ok(d)) if d.len() == 4 + 2 * comps => d.iter().map(|x| x.1).collect(),
         Some(Ok(d)) if d.len() < 4 + 2 * comps && d.len() % 2 == 0 && d.len() >= 4 => {
@@ -1546,7 +1560,7 @@ fn parse_mesh(
                     .into(),
             );
             if d.len() == 4 {
-                // С функцией без пары `t` gs не рисует ничего (М39).
+                // With a function without a pair `t` gs draws nothing (M39).
                 return Ok(Ok((Geometry::Nothing, Funcs::None)));
             }
             d.iter().map(|x| x.1).collect()
@@ -1578,9 +1592,10 @@ fn parse_mesh(
     )))
 }
 
-/// Распаковка потока сетки под остатком `Limits::shade_bytes` страницы (Р13), через кеш
-/// сеток страницы; байты считаются и при повторе из кеша (с повторами). Сверх —
-/// `render.limit` `shade_bytes`; распаковано не больше предела + 1 байт.
+/// Decompression of a mesh stream under the remainder of the page `Limits::shade_bytes` (R13),
+/// through the page mesh cache; the bytes are counted on a repeat from the cache too (with
+/// repeats). Beyond — `render.limit` `shade_bytes`; no more than the limit + 1 byte is
+/// decompressed.
 fn mesh_data(
     dev: &mut Device<'_>,
     stream: &ifpdf_model::Stream,
@@ -1606,8 +1621,8 @@ fn mesh_data(
         let room = budget.saturating_sub(data.len());
         data.extend_from_slice(block.get(..room.min(block.len())).unwrap_or_default());
     });
-    // Пик памяти страницы: распакованная сетка (по ёмкости буфера) живёт, пока рисуется
-    // или до отказа (Р13).
+    // The page memory peak: a decompressed mesh (by the buffer capacity) lives while it is drawn or
+    // until a refusal (R13).
     let now = dev.memory_now().saturating_add(data.capacity() as u64);
     dev.spent.memory = dev.spent.memory.max(now);
     dev.spent.shade_bytes = dev.spent.shade_bytes.saturating_add(data.len() as u64);
@@ -1634,9 +1649,9 @@ fn mesh_data(
     }
 }
 
-/// `/Function` (§2): одна с n выходами или n с одним; входов — по длине `lo` (пусто —
-/// один вход, область не проверяется: сетки); область функции накрывает `/Domain`
-/// шейдинга (`lo`, `hi`), у сшитой — подфункции свои пары `Encode`.
+/// `/Function` (§2): one with n outputs or n with one; the inputs — by the length of `lo` (empty —
+/// one input, the domain is not checked: meshes); the function domain covers the shading `/Domain`
+/// (`lo`, `hi`), for a stitching one — the subfunctions have their own `Encode` pairs.
 fn functions(
     dev: &mut Device<'_>,
     value: &Value,

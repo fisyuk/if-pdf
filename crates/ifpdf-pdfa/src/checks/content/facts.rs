@@ -1,15 +1,15 @@
-//! Факты цвета прохода П3а-2 (бриф П3а-2, «Как», п. 2; `design.md`, Т60–Т63, Т66).
+//! The colour facts of the P3a-2 pass (brief P3a-2, 'How', item 2; `design.md`, T60–T63, T66).
 //!
-//! - Device-цвет потока (Т60 (а), (б)): Device-операторы лексики и пространство при
-//!   рисовании переписи, объявленное до подмены `/Default*`; в факт идут только семейства
-//!   без независимого `/Default*` в ресурсах потока (Т61), иначе запись `/Default*`
-//!   употреблена.
-//! - Употребление объекта цвета (пространство, шейдинг, изображение, узор) в потоке: на
-//!   объект копятся семейства без независимого `/Default*` потоков, где он употреблён, и
-//!   первый такой поток на семейство; пар «объект × поток» нет.
-//! - `/CS` групп прозрачности (Т60 (в)), OPM (6.2.4.2), прозрачность страниц (Т66).
+//! - The Device colour of a stream (T60 (a), (b)): the Device operators of the lexis and the space
+//!   at painting of the census, declared before the `/Default*` substitution; only the families
+//!   without an independent `/Default*` in the resources of the stream go into the fact (T61),
+//!   otherwise the `/Default*` entry is used.
+//! - The use of a colour object (space, shading, image, pattern) in a stream: per object, the
+//!   families without an independent `/Default*` of the streams where it is used are accumulated,
+//!   and the first such stream per family; there are no 'object × stream' pairs.
+//! - The `/CS` of transparency groups (T60 (v)), OPM (6.2.4.2), page transparency (T66).
 //!
-//! Судьи — после прохода (`checks/color.rs`).
+//! The judges — after the pass (`checks/color.rs`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,7 +19,7 @@ use ifpdf_model::{Category, Document, Resources, Value};
 
 use super::{Hit, Key, Target, Used};
 
-/// Семейство Device.
+/// A Device family.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum Family {
     Gray,
@@ -27,13 +27,13 @@ pub(crate) enum Family {
     Cmyk,
 }
 
-/// Все три семейства — маска.
+/// All three families — the mask.
 const ALL: u8 = 7;
 
 impl Family {
     pub const ALL: [Family; 3] = [Family::Gray, Family::Rgb, Family::Cmyk];
 
-    /// Бит маски семейств.
+    /// A bit of the family mask.
     pub fn bit(self) -> u8 {
         match self {
             Family::Gray => 1,
@@ -42,7 +42,7 @@ impl Family {
         }
     }
 
-    /// Запись `/Default*` семейства.
+    /// The `/Default*` entry of a family.
     pub fn default_name(self) -> &'static [u8] {
         match self {
             Family::Gray => b"DefaultGray",
@@ -51,7 +51,7 @@ impl Family {
         }
     }
 
-    /// Число компонент.
+    /// The number of components.
     fn components(self) -> usize {
         match self {
             Family::Gray => 1,
@@ -60,7 +60,8 @@ impl Family {
         }
     }
 
-    /// Семейство по числу компонент (замена `/Default*` — того же числа, 8.6.5.6).
+    /// The family by the number of components (a `/Default*` replacement has the same number,
+    /// 8.6.5.6).
     fn of_components(components: usize) -> Option<Family> {
         Family::ALL
             .into_iter()
@@ -68,7 +69,7 @@ impl Family {
     }
 }
 
-/// Значения по семействам Device.
+/// Values by Device family.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Families<T> {
     pub gray: T,
@@ -94,11 +95,11 @@ impl<T> Families<T> {
     }
 }
 
-/// Имена записей `/Default*` — поиск при подмене не считается употреблением (Т61).
+/// The names of `/Default*` entries — a lookup at substitution does not count as a use (T61).
 pub(crate) const DEFAULTS: [&[u8]; 3] = [b"DefaultGray", b"DefaultRGB", b"DefaultCMYK"];
 
-/// Семейство Device по имени: полные имена; у встроенного изображения (`inline`) — и
-/// сокращения табл. 94 ISO 32000-1.
+/// The Device family by name: the full names; for an inline image (`inline`) — also the
+/// abbreviations of Table 94 of ISO 32000-1.
 pub(crate) fn device_family(name: &[u8], inline: bool) -> Option<Family> {
     match name {
         b"DeviceGray" => Some(Family::Gray),
@@ -111,14 +112,16 @@ pub(crate) fn device_family(name: &[u8], inline: bool) -> Option<Family> {
     }
 }
 
-/// Ключ словаря ресурсов: держатель и номер (`Resources::holder`, `Resources::id`).
+/// The key of a resource dictionary: the holder and the number (`Resources::holder`,
+/// `Resources::id`).
 pub(crate) type ResKey = (Option<ObjId>, Option<ObjId>);
 
 fn res_key(resources: &Resources<'_>) -> ResKey {
     (resources.holder(), resources.id())
 }
 
-/// Поток перечня по месту оператора: части `/Contents` — один поток страницы.
+/// The stream of the list by the place of an operator: the parts of `/Contents` — one stream of the
+/// page.
 pub(crate) fn target_of(stream: StreamRef, page: usize) -> Target {
     match stream {
         StreamRef::Contents { .. } => Target::Contents(page),
@@ -126,46 +129,46 @@ pub(crate) fn target_of(stream: StreamRef, page: usize) -> Target {
     }
 }
 
-/// `/Default*` словаря ресурсов (Т61): записи по семействам — ключ употреблённого и
-/// значение со снятой ссылкой — и маска семейств с независимой записью.
+/// The `/Default*` of a resource dictionary (T61): the entries by family — the key of the used one
+/// and the dereferenced value — and the mask of the families with an independent entry.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Defaults {
     pub entries: Families<Option<(Key, Value)>>,
     pub independent: u8,
 }
 
-/// Употребление объекта цвета: семейства без независимого `/Default*` хоть в одном
-/// потоке употребления и первый такой поток на семейство.
+/// The use of a colour object: the families without an independent `/Default*` in at least one
+/// stream of use, and the first such stream per family.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Spread {
     pub mask: u8,
     pub first: Families<Option<Target>>,
-    /// Словари ресурсов потоков употребления с независимым `/Default*`: запись семейства,
-    /// чьё Device-пространство есть внутри объекта, подменяет его и употреблена (8.6.5.6:
-    /// база Indexed, запасное, пространство узора; Т61). Раз на словарь.
+    /// The resource dictionaries of the streams of use with an independent `/Default*`: the entry
+    /// of a family whose Device space is inside the object substitutes it and is used (8.6.5.6: the
+    /// Indexed base, the alternate, the pattern space; T61). Once per dictionary.
     pub covered: BTreeSet<ResKey>,
 }
 
-/// Факты цвета прохода.
+/// The colour facts of the pass.
 #[derive(Debug, Default)]
 pub(crate) struct Colors {
-    /// `/Default*` словарей ресурсов — раз на словарь.
+    /// The `/Default*` of resource dictionaries — once per dictionary.
     pub defaults: BTreeMap<ResKey, Defaults>,
-    /// Разборов `/Default*` (модульный тест проверки 6 брифа П3а-2).
+    /// The `/Default*` parses (a unit test of check 6 of brief P3a-2).
     pub default_reads: u64,
-    /// Device-цвет потока семейств без независимого `/Default*`: первое место и число
-    /// мест по семейству (у `/CS` группы места нет).
+    /// The Device colour of a stream for families without an independent `/Default*`: the first
+    /// place and the number of places per family (the `/CS` of a group has no place).
     pub device: BTreeMap<Target, Families<Hit>>,
-    /// Употребления объектов цвета (категория и ключ набора используемого).
+    /// The uses of colour objects (the category and the key of the set of used).
     pub spread: BTreeMap<(Category, Key), Spread>,
-    /// OPM 1 при наложении и рисовании ICCBased с 4 компонентами (6.2.4.2-2).
+    /// OPM 1 with overprint and painting of ICCBased with 4 components (6.2.4.2-2).
     pub opm: BTreeMap<Target, Hit>,
-    /// Страницы с прозрачностью (Т66).
+    /// Pages with transparency (T66).
     pub transparent: BTreeSet<usize>,
 }
 
 impl Colors {
-    /// `/Default*` словаря `resources`: разбор — раз на словарь.
+    /// The `/Default*` of dictionary `resources`: the parse — once per dictionary.
     pub(crate) fn defaults_of(
         &mut self,
         doc: &Document,
@@ -180,8 +183,8 @@ impl Colors {
         })
     }
 
-    /// Device-цвет семейства `family` в потоке `target` с ресурсами `resources` (Т61):
-    /// при независимом `/Default*` употреблена запись, иначе — факт потока.
+    /// The Device colour of family `family` in stream `target` with resources `resources` (T61):
+    /// with an independent `/Default*` the entry is used, otherwise it is a fact of the stream.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn device_color(
         &mut self,
@@ -198,8 +201,8 @@ impl Colors {
         self.device_in(used, page, target, res_key(resources), family, hit);
     }
 
-    /// Восстановленный Device-цвет (бриф П3а-2, «Как», п. 2): словарь ресурсов потока
-    /// рисования уже разобран.
+    /// A restored Device colour (brief P3a-2, 'How', item 2): the resource dictionary of the
+    /// painting stream is already parsed.
     pub(crate) fn restored(
         &mut self,
         used: &mut BTreeMap<(Category, Key), Used>,
@@ -212,7 +215,7 @@ impl Colors {
         self.device_in(used, page, target, resources, family, hit);
     }
 
-    /// [`Colors::device_color`] по ключу уже разобранного словаря.
+    /// [`Colors::device_color`] by the key of an already parsed dictionary.
     fn device_in(
         &mut self,
         used: &mut BTreeMap<(Category, Key), Used>,
@@ -237,9 +240,9 @@ impl Colors {
         }
     }
 
-    /// Объект цвета `key` употреблён в потоке `target` с ресурсами `resources`: семейства
-    /// без независимого `/Default*` — в [`Spread::mask`], словарь с независимым — в
-    /// [`Spread::covered`].
+    /// The colour object `key` is used in stream `target` with resources `resources`: the families
+    /// without an independent `/Default*` — into [`Spread::mask`], a dictionary with an independent
+    /// one — into [`Spread::covered`].
     pub(crate) fn use_object(
         &mut self,
         doc: &Document,
@@ -257,7 +260,7 @@ impl Colors {
         }
     }
 
-    /// Объект `key` употреблён в потоке, где семейства `open` без независимого
+    /// Object `key` is used in a stream where the families `open` are without an independent
     /// `/Default*`.
     pub(crate) fn spread(&mut self, key: (Category, Key), open: u8, target: Target) {
         let spread = self.spread.entry(key).or_default();
@@ -271,7 +274,7 @@ impl Colors {
     }
 }
 
-/// Слить место `other` в `hit`: первое место — прежнее, если было.
+/// Merge place `other` into `hit`: the first place is the former one, if there was one.
 pub(crate) fn merge(hit: &mut Hit, other: Hit) {
     if hit.first.is_none() {
         hit.first = other.first;
@@ -279,7 +282,7 @@ pub(crate) fn merge(hit: &mut Hit, other: Hit) {
     hit.count = hit.count.saturating_add(other.count);
 }
 
-/// Одно место.
+/// One place.
 pub(crate) fn one(span: Option<Span>) -> Hit {
     Hit {
         first: span,
@@ -287,7 +290,7 @@ pub(crate) fn one(span: Option<Span>) -> Hit {
     }
 }
 
-/// Значение со снятой ссылкой.
+/// A dereferenced value.
 fn resolved(doc: &Document, value: Value) -> Option<Value> {
     match value.object() {
         Some(Object::Ref(id)) => doc.value(*id).ok().flatten(),
@@ -295,7 +298,7 @@ fn resolved(doc: &Document, value: Value) -> Option<Value> {
     }
 }
 
-/// Имя семейства массива пространства (первый элемент).
+/// The family name of a space array (the first element).
 fn family_name(value: &Value) -> Option<Vec<u8>> {
     value
         .item(0)?
@@ -326,9 +329,9 @@ fn read_defaults(doc: &Document, number: u8, resources: &Resources<'_>) -> Defau
     out
 }
 
-/// Независимый `/Default*` семейства `family` (Т61): ICCBased с тем же числом компонент,
-/// CalGray вместо DeviceGray, CalRGB вместо DeviceRGB; ч.2/3 — DeviceN на 4 краски вместо
-/// DeviceCMYK (NOTE 2 к 6.2.4.3). Битое значение — не независимое.
+/// An independent `/Default*` of family `family` (T61): ICCBased with the same number of
+/// components, CalGray instead of DeviceGray, CalRGB instead of DeviceRGB; parts 2/3 — DeviceN with
+/// 4 colourants instead of DeviceCMYK (NOTE 2 to 6.2.4.3). A broken value is not independent.
 fn independent(doc: &Document, number: u8, value: &Value, family: Family) -> bool {
     let Some(name) = family_name(value) else {
         return false;
@@ -353,8 +356,9 @@ fn independent(doc: &Document, number: u8, value: &Value, family: Family) -> boo
     }
 }
 
-/// Узел места Device-пространства дерева (как подмена `/Default*` в `ifpdf-content`):
-/// само пространство, база Indexed и узора, запасное Separation и DeviceN.
+/// A node of the place of a Device space of the tree (like the `/Default*` substitution in
+/// `ifpdf-content`): the space itself, the Indexed and pattern base, the Separation and DeviceN
+/// alternate.
 fn slot(space: &ColorSpace) -> Option<&ColorSpace> {
     match space {
         ColorSpace::Indexed { base, .. }
@@ -369,7 +373,7 @@ fn slot(space: &ColorSpace) -> Option<&ColorSpace> {
     }
 }
 
-/// Семейство Device-узла.
+/// The family of a Device node.
 fn device_of(space: &ColorSpace) -> Option<Family> {
     match space {
         ColorSpace::DeviceGray => Some(Family::Gray),
@@ -379,8 +383,9 @@ fn device_of(space: &ColorSpace) -> Option<Family> {
     }
 }
 
-/// Равен ли узел записи `/Default*` `entry` (`Src::same` источника): ICC — профиль,
-/// Cal*/Lab — словарь, Separation и DeviceN — `tintTransform`; семейство — то же.
+/// Whether the node equals the `/Default*` entry `entry` (`Src::same` of the source): ICC — the
+/// profile, Cal*/Lab — the dictionary, Separation and DeviceN — the `tintTransform`; the family —
+/// the same.
 pub(crate) fn same_as(space: &ColorSpace, entry: &Value) -> bool {
     let (name, index, src): (&[u8], usize, _) = match space {
         ColorSpace::IccBased { profile, .. } => (b"ICCBased", 1, profile),
@@ -407,9 +412,9 @@ pub(crate) fn same_as(space: &ColorSpace, entry: &Value) -> bool {
     }
 }
 
-/// Цвет выбран в другом потоке (`set_by`): восстанавливается после лексики страницы, если
-/// в лексике того потока есть Device-оператор семейства и узел равен записи `/Default*`
-/// потока рисования или потока выбора (бриф П3а-2, «Как», п. 2).
+/// A colour selected in another stream (`set_by`): restored after the page lexis if the lexis of
+/// that stream has a Device operator of the family and the node equals the `/Default*` entry of the
+/// painting stream or of the selecting stream (brief P3a-2, 'How', item 2).
 #[derive(Clone, Debug)]
 pub(crate) struct Pending {
     pub target: Target,
@@ -420,7 +425,7 @@ pub(crate) struct Pending {
     pub hit: Hit,
 }
 
-/// Приёмник фактов цвета одной страницы — часть `Collect`.
+/// The sink of the colour facts of one page — a part of `Collect`.
 pub(crate) struct Painter<'s> {
     pub doc: &'s Document,
     pub number: u8,
@@ -428,16 +433,16 @@ pub(crate) struct Painter<'s> {
     pub page_resources: &'s Resources<'s>,
     pub colors: &'s mut Colors,
     pub pending: Vec<Pending>,
-    /// Device colour painted after a setter in the painting stream, by stream, resource
-    /// dictionary and family (Т60 (б), Т85): judged after the page lexis.
+    /// Device colour painted after a setter in the painting stream, by stream, resource dictionary
+    /// and family (T60 (b), T85): judged after the page lexis.
     pub unselected: BTreeMap<(Target, ResKey, Family), Hit>,
-    /// Глубина групп мягкой маски: внутри них прозрачность страницы не ищется (маска
-    /// считается у рисования, к которому применена).
+    /// The depth of soft mask groups: inside them page transparency is not looked for (the mask
+    /// counts at the painting it is applied to).
     pub mask_depth: usize,
 }
 
 impl Painter<'_> {
-    /// Рисование (Т60 (б), Т66, 6.2.4.2-2). Скрытое не рисуется — пропуск.
+    /// Painting (T60 (b), T66, 6.2.4.2-2). Hidden content is not painted — skipped.
     pub(crate) fn paint(&mut self, paint: &Paint<'_>, used: &mut BTreeMap<(Category, Key), Used>) {
         if !paint.visible {
             return;
@@ -477,7 +482,7 @@ impl Painter<'_> {
                 self.colors.opm.entry(target).or_default().add(span);
             }
         }
-        // Пространство изображения и шейдинга — употребление объекта (лексика, Т60 (а)).
+        // The space of an image and of a shading is a use of the object (lexis, T60 (a)).
         if fill {
             self.color(&state.fill, target, span, paint.resources, used);
         }
@@ -486,7 +491,7 @@ impl Painter<'_> {
         }
     }
 
-    /// Объявленное пространство места цвета `color` (бриф П3а-2, «Как», п. 2).
+    /// The declared space of colour place `color` (brief P3a-2, 'How', item 2).
     fn color(
         &mut self,
         color: &Color<'_>,
@@ -497,7 +502,7 @@ impl Painter<'_> {
     ) {
         let (doc, number, page) = (self.doc, self.number, self.page);
         let Some(set_by) = color.set_by else {
-            // Начальный цвет — DeviceGray (ISO 32000-1, табл. 52).
+            // The initial colour is DeviceGray (ISO 32000-1, Table 52).
             self.colors.device_color(
                 doc,
                 number,
@@ -512,10 +517,10 @@ impl Painter<'_> {
         };
         let chosen = target_of(set_by.from.stream, page);
         if chosen == target {
-            // A selection in the painting stream is judged by the lexis. `SC`, `sc`,
-            // `SCN`, `scn` select no space (Т85): a Device space they set came from the initial DeviceGray or
-            // another stream unless the lexis of this stream has a Device operator of the
-            // family; that is decided after the lexis, so no place is counted twice.
+            // A selection in the painting stream is judged by the lexis. `SC`, `sc`, `SCN`, `scn`
+            // select no space (T85): a Device space they set came from the initial DeviceGray or
+            // another stream unless the lexis of this stream has a Device operator of the family;
+            // that is decided after the lexis, so no place is counted twice.
             if let Some(family) = device_of(&color.space) {
                 self.colors.defaults_of(doc, number, resources);
                 let key = (target, res_key(resources), family);
@@ -553,8 +558,8 @@ impl Painter<'_> {
         });
     }
 
-    /// `/CS` группы прозрачности (Т60 (в)): Device-имя — Device-цвет потока группы,
-    /// иначе пространство употреблено; ресурсы — потока группы (Т61).
+    /// The `/CS` of a transparency group (T60 (v)): a Device name — a Device colour of the group's
+    /// stream, otherwise the space is used; the resources — of the group's stream (T61).
     pub(crate) fn group(
         &mut self,
         group: &Value,
@@ -601,7 +606,7 @@ impl Painter<'_> {
         self.colors.use_object(doc, number, resources, key, target);
     }
 
-    /// Группа формы: прозрачность страницы (Т66, A.3) и `/CS` группы.
+    /// A form group: page transparency (T66, A.3) and the `/CS` of the group.
     pub(crate) fn form(
         &mut self,
         form: &Value,
@@ -617,7 +622,8 @@ impl Painter<'_> {
         self.form_group(form, &group.value, used);
     }
 
-    /// `/CS` группы формы или `/G` мягкой маски в ресурсах формы (без своих — страницы).
+    /// The `/CS` of a form group or the `/G` of a soft mask in the form's resources (without its
+    /// own — the page's).
     pub(crate) fn form_group(
         &mut self,
         form: &Value,
@@ -636,8 +642,8 @@ impl Painter<'_> {
     }
 }
 
-/// Прозрачность рисуемого элемента (Т66): мягкая маска, `ca` или `CA` < 1, `/BM` не
-/// `Normal`, изображение с `/SMask`-потоком или `/SMaskInData` > 0.
+/// The transparency of a painted element (T66): a soft mask, `ca` or `CA` < 1, a `/BM` other than
+/// `Normal`, an image with an `/SMask` stream or `/SMaskInData` > 0.
 fn transparent(doc: &Document, state: &GState<'_>, kind: &PaintKind<'_>) -> bool {
     let normal = match &*state.blend {
         Object::Name(name) => name.as_bytes() == b"Normal",
@@ -654,7 +660,7 @@ fn transparent(doc: &Document, state: &GState<'_>, kind: &PaintKind<'_>) -> bool
         || matches!(kind, PaintKind::Image(image) if soft_image(doc, image))
 }
 
-/// Изображение с `/SMask`-потоком или `/SMaskInData` > 0 (A.4).
+/// An image with an `/SMask` stream or `/SMaskInData` > 0 (A.4).
 fn soft_image(doc: &Document, image: &Image) -> bool {
     if !image.masks.soft {
         return false;

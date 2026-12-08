@@ -1,14 +1,14 @@
-//! A10 (бриф S1-16): скорость, release. Три тяжёлые синтетические страницы S1-14 A8 при
-//! 300 dpi: операция (`tiff`, `png`, `jpeg`, весь `Registry::run`) против gs с рецептом
-//! `tiffsep` (весь процесс, с записью файлов). Доли: перепись операции (третий проход
-//! интерпретатора, Р11), рендер, кодирование (пластины и композит). `#[ignore]`:
+//! A10 (brief S1-16): speed, release. Three heavy synthetic pages of S1-14 A8 at 300 dpi: the
+//! operation (`tiff`, `png`, `jpeg`, the whole `Registry::run`) against gs with the `tiffsep`
+//! recipe (the whole process, with writing the files). Shares: the operation census (the third
+//! interpreter pass, R11), the render, the encoding (plates and composite). `#[ignore]`:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-separate --test speed -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! Время — лучшее из трёх. Медленнее gs втрое — остановка; кодирование дольше рендера —
-//! строка очереди.
+//! The time is the best of three. Slower than gs three times — a stop; encoding longer than the
+//! render — a queue line.
 
 #[path = "../../ifpdf-render/tests/common/mod.rs"]
 mod common;
@@ -78,7 +78,7 @@ fn heavy_pages_against_gs() {
                 .unwrap();
             assert!(status.success());
         });
-        // Доли: перепись операции и рендер — отдельно.
+        // Shares: the operation census and the render — separately.
         let census = best(|| {
             let doc = open(&bytes);
             let page = doc.page(1).unwrap().unwrap();
@@ -114,7 +114,7 @@ fn heavy_pages_against_gs() {
             .collect();
         let (w, h) = (plates.width, plates.height);
         for format in ["tiff", "png", "jpeg"] {
-            // Кодирование тех же пластин и композита функциями `ifpdf-plates`.
+            // Encoding the same plates and composite with the `ifpdf-plates` functions.
             let encoding = best(|| {
                 for ink in &inks {
                     let ink = Ink::U8(ink);
@@ -150,8 +150,7 @@ fn heavy_pages_against_gs() {
             let ratio = total.as_secs_f64() / gs.as_secs_f64();
             let share = |d: Duration| 100.0 * d.as_secs_f64() / total.as_secs_f64();
             eprintln!(
-                "{name}, {format}: операция {:.3} с — перепись {:.3} ({:.1} %), рендер {:.3} \
-                 ({:.1} %), кодирование {:.3} ({:.1} %); gs {:.3} с; операция / gs {ratio:.2}",
+                "{name}, {format}: operation {:.3} s — census {:.3} ({:.1} %), render {:.3} ({:.1} %), encoding {:.3} ({:.1} %); gs {:.3} s; operation / gs {ratio:.2}",
                 total.as_secs_f64(),
                 census.as_secs_f64(),
                 share(census),
@@ -169,6 +168,6 @@ fn heavy_pages_against_gs() {
             }
         }
     }
-    eprintln!("кодирование дольше рендера: {encoding_over_render:?}");
-    assert!(slow.is_empty(), "медленнее gs втрое: {slow:?}");
+    eprintln!("encoding longer than the render: {encoding_over_render:?}");
+    assert!(slow.is_empty(), "slower than gs three times: {slow:?}");
 }

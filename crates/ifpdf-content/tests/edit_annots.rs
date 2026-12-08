@@ -1,7 +1,7 @@
-//! Операция «аннотации документа» (бриф S1-57, «Проверки П1»): отбор против замера gs
-//! 10.08.0 `pdfwrite` (ожидания (б) — константы `measurements.md` S1-57 §1, §3 и
-//! «Посадка 1», шаг 0), всплывающие (Т9), ошибка модели, строение, недостижимое,
-//! детерминизм (два процесса).
+//! The operation 'annotations of the document' (brief S1-57, 'Checks P1'): the selection against
+//! the gs 10.08.0 `pdfwrite` measurement (the expectations (b) are the constants of
+//! `measurements.md` of S1-57 §1, §3 and 'Part 1', step 0), popups (T9), a model error, structure,
+//! the unreachable, determinism (two processes).
 #[path = "edit_annots_inputs/mod.rs"]
 mod inputs;
 
@@ -15,7 +15,8 @@ use ifpdf_model::{
 };
 use inputs::{Doc, Input, TYPES};
 
-/// Набор D — `measurements.md` S1-57 §1 п. 1 (копия замера, не из кода операции).
+/// Set D: `measurements.md` of S1-57 §1 item 1 (a copy of the measurement, not from the code of the
+/// operation).
 const D: [&str; 18] = [
     "Text",
     "Link",
@@ -38,7 +39,7 @@ const D: [&str; 18] = [
 ];
 
 fn open(bytes: &[u8]) -> Document {
-    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("вход открывается")
+    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("the input opens")
 }
 
 fn names(list: &[&str]) -> BTreeSet<Name> {
@@ -57,7 +58,7 @@ fn plan(keep: Types, stamp: Types) -> Annotations {
     }
 }
 
-/// Элементы `/Annots` страницы `number` (после правок).
+/// The elements of the `/Annots` of the page `number` (after the edits).
 fn annots(doc: &Document, number: usize) -> Vec<Object> {
     let page = doc.page(number).unwrap().unwrap();
     match page.dict().get(b"Annots") {
@@ -71,7 +72,7 @@ fn annots(doc: &Document, number: usize) -> Vec<Object> {
     }
 }
 
-/// Номера ссылок `/Annots` страницы 1.
+/// The reference numbers of the `/Annots` of page 1.
 fn listed(doc: &Document) -> Vec<u32> {
     annots(doc, 1)
         .iter()
@@ -107,9 +108,9 @@ fn classic() -> SaveOptions {
     }
 }
 
-/// Итог случая gs: оставлены (номера по порядку `/Annots`) и снят ли `/AcroForm`;
-/// тройка (оставлены, впечатаны — номера аннотаций, чей вид вызван содержимым страницы;
-/// прочие сняты); или отказ с кодом и номерами в перечне.
+/// The outcome of a gs case: kept (numbers in `/Annots` order) and whether `/AcroForm` was removed;
+/// the triple (kept, flattened: the numbers of the annotations whose appearance the page content
+/// calls; the others removed); or a refusal with the code and the numbers in the list.
 #[derive(Debug)]
 enum Expect {
     Done { kept: Vec<u32>, acroform: bool },
@@ -117,7 +118,8 @@ enum Expect {
     Refused(&'static str, Vec<u32>),
 }
 
-/// Номера потоков вида аннотации `id`: `/AP /N` — ссылка или словарь состояний.
+/// The numbers of the streams of the appearance of the annotation `id`: `/AP /N` is a reference or
+/// a dictionary of states.
 fn views_of(doc: &Document, id: u32) -> BTreeSet<u32> {
     match dict(doc, id).get(b"AP") {
         Some(Object::Dict(ap)) => match ap.get(b"N") {
@@ -132,7 +134,7 @@ fn views_of(doc: &Document, id: u32) -> BTreeSet<u32> {
     }
 }
 
-/// Потоки в `/Resources /XObject` страницы 1 (у входов синтетики он пуст).
+/// The streams in the `/Resources /XObject` of page 1 (for the synthetic inputs it is empty).
 fn page_xobjects(doc: &Document) -> BTreeSet<u32> {
     let page = doc.page(1).unwrap().unwrap();
     let resources = match page.dict().get(b"Resources") {
@@ -149,7 +151,7 @@ fn page_xobjects(doc: &Document) -> BTreeSet<u32> {
     }
 }
 
-/// Номера аннотаций входа, чей подтип в `kept`, по порядку `/Annots`.
+/// The numbers of the input annotations whose subtype is in `kept`, in `/Annots` order.
 fn kept_of(input: &Input, kept: &[&str]) -> Vec<u32> {
     input
         .annots
@@ -170,7 +172,7 @@ fn run_case(label: &str, input: &Input, keys: &GsKeys, expect: &Expect) {
             acroform: removed,
         } => {
             let report = result.unwrap_or_else(|e| panic!("{label}: {e:?}"));
-            assert_eq!(&listed(&doc), kept, "{label}: оставлены");
+            assert_eq!(&listed(&doc), kept, "{label}: kept");
             assert_eq!(
                 acroform(&doc),
                 had_acroform && !removed,
@@ -181,7 +183,7 @@ fn run_case(label: &str, input: &Input, keys: &GsKeys, expect: &Expect) {
             assert_eq!(
                 report.dropped.values().sum::<usize>(),
                 dropped,
-                "{label}: снято"
+                "{label}: removed"
             );
             assert_eq!(report.kept.values().sum::<usize>(), kept.len(), "{label}");
             assert!(report.stamped.is_empty() && report.stamped_empty.is_empty());
@@ -191,11 +193,12 @@ fn run_case(label: &str, input: &Input, keys: &GsKeys, expect: &Expect) {
                 "{label}: content_removed"
             );
         }
-        // Тройка (б): оставлены, впечатаны (вид вызван содержимым), прочие сняты.
+        // The triple (b): kept, flattened (the appearance is called by the content), the others
+        // removed.
         Expect::Stamped(kept, stamped) => {
             let source = open(&input.bytes);
             let report = result.unwrap_or_else(|e| panic!("{label}: {e:?}"));
-            assert_eq!(&listed(&doc), kept, "{label}: оставлены");
+            assert_eq!(&listed(&doc), kept, "{label}: kept");
             let drawn = page_xobjects(&doc);
             let got: BTreeSet<u32> = before_listed
                 .iter()
@@ -203,7 +206,7 @@ fn run_case(label: &str, input: &Input, keys: &GsKeys, expect: &Expect) {
                 .filter(|id| !views_of(&source, *id).is_disjoint(&drawn))
                 .collect();
             let want: BTreeSet<u32> = stamped.iter().copied().collect();
-            assert_eq!(got, want, "{label}: впечатаны");
+            assert_eq!(got, want, "{label}: flattened");
             assert_eq!(
                 report.stamped.values().sum::<usize>(),
                 stamped.len(),
@@ -213,7 +216,7 @@ fn run_case(label: &str, input: &Input, keys: &GsKeys, expect: &Expect) {
                 report.dropped.values().sum::<usize>()
                     + report.stamped_empty.values().sum::<usize>(),
                 before_listed.len() - kept.len() - stamped.len(),
-                "{label}: сняты"
+                "{label}: removed"
             );
             assert!(report.content_removed, "{label}");
         }
@@ -232,7 +235,10 @@ fn run_case(label: &str, input: &Input, keys: &GsKeys, expect: &Expect) {
                     error.message
                 );
             }
-            assert!(changed(&doc).is_empty(), "{label}: документ прежний");
+            assert!(
+                changed(&doc).is_empty(),
+                "{label}: the document is as it was"
+            );
             assert_eq!(listed(&doc), before_listed);
         }
     }
@@ -260,9 +266,9 @@ fn types_list(list: &[&str]) -> Option<Vec<Name>> {
     Some(list.iter().map(|name| Name::new(*name)).collect())
 }
 
-/// Отбор против gs (б): случаи без впечатывания — как замер; с впечатыванием — тройки
-/// (оставлена, впечатана, снята) по номерам видов, кроме классов «Правила» (`/OC`,
-/// `Popup`, связи); на исходных `flags`, `widgets`, `zero` — отказ.
+/// The selection against gs (b): the cases without flattening as the measurement; with flattening
+/// the triples (kept, flattened, removed) by appearance numbers, except the classes of the 'Rules'
+/// (`/OC`, `Popup`, links); on the originals `flags`, `widgets`, `zero` a refusal.
 #[test]
 fn selection_matches_gs() {
     let all_inputs: Vec<(&str, Input)> = vec![
@@ -276,7 +282,7 @@ fn selection_matches_gs() {
         ("hidden", inputs::hidden()),
         ("preshid", inputs::preshid()),
     ];
-    // §1 п. 5, §3 п. 6, «Посадка 1» шаг 0 п. 3: `-dShowAnnots=false` — ни аннотаций, ни
+    // §1 item 5, §3 item 6, 'Part 1' step 0 item 3: `-dShowAnnots=false`: neither annotations nor
     // `/AcroForm`.
     for (name, input) in &all_inputs {
         run_case(
@@ -318,9 +324,9 @@ fn selection_matches_gs() {
     let hidden = get("hidden");
     let preshid = get("preshid");
     let cases: Vec<(&str, Input, GsKeys, Expect)> = vec![
-        // §1 п. 1: D остаются; `order` — `Square` и `Stamp` ∈ D.
+        // §1 item 1: D stay; `order`: `Square` and `Stamp` ∈ D.
         (
-            "order без ключей",
+            "order without keys",
             get("order"),
             keys(),
             Expect::Done {
@@ -328,9 +334,9 @@ fn selection_matches_gs() {
                 acroform: true,
             },
         ),
-        // §3 п. 1: все всплывающие ∈ D остаются.
+        // §3 item 1: all popups ∈ D stay.
         (
-            "popup без ключей",
+            "popup without keys",
             popup.clone(),
             keys(),
             Expect::Done {
@@ -338,9 +344,9 @@ fn selection_matches_gs() {
                 acroform: true,
             },
         ),
-        // §3 п. 6: `/AcroForm` без виджетов снимается и без ключей.
+        // §3 item 6: an `/AcroForm` without widgets is removed even without keys.
         (
-            "acro без ключей",
+            "acro without keys",
             get("acro"),
             keys(),
             Expect::Done {
@@ -357,10 +363,11 @@ fn selection_matches_gs() {
                 acroform: true,
             },
         ),
-        // «Посадка 1», шаг 0, п. 1: D остаются, вне D (невидимые) сняты; у gs `3D` с
-        // `/F 0` впечатан — класс «по стандарту: `3D`» (у нас по ISO 32000-2 табл. 167 не печатается).
+        // 'Part 1', step 0, item 1: D stay, those outside D (invisible) are removed; gs flattens a
+        // `3D` with `/F 0`: the class 'by the standard: `3D`' (in ours it is not printed, by ISO
+        // 32000-2 Table 167).
         (
-            "hidden без ключей",
+            "hidden without keys",
             hidden.clone(),
             keys(),
             Expect::Done {
@@ -368,7 +375,7 @@ fn selection_matches_gs() {
                 acroform: true,
             },
         ),
-        // Шаг 0, п. 2: остаются `Text`, `Link`, `Square`; виджет из списка — нет.
+        // Step 0, item 2: `Text`, `Link`, `Square` stay; the widget from the list does not.
         (
             "preshid /PreserveAnnotTypes",
             preshid.clone(),
@@ -378,9 +385,9 @@ fn selection_matches_gs() {
                 acroform: true,
             },
         ),
-        // Шаг 0, п. 2: без ключей остаются все 18 D (и невидимые).
+        // Step 0, item 2: without keys all 18 D stay (the invisible ones too).
         (
-            "preshid без ключей",
+            "preshid without keys",
             preshid.clone(),
             keys(),
             Expect::Done {
@@ -388,7 +395,8 @@ fn selection_matches_gs() {
                 acroform: true,
             },
         ),
-        // `-show` прогона шага 0: D остаются, прочие вне списка сняты, впечатанных нет.
+        // `-show` of the step 0 run: D stay, the others outside the list are removed, none
+        // flattened.
         (
             "hidden /ShowAnnotTypes",
             hidden.clone(),
@@ -407,9 +415,9 @@ fn selection_matches_gs() {
                 acroform: true,
             },
         ),
-        // Видимые кандидаты (gs их впечатывает) — отказ посадки 1.
+        // Visible candidates (gs flattens them): a refusal of part 1.
         (
-            "types без ключей",
+            "types without keys",
             get("types"),
             keys(),
             Expect::Stamped(
@@ -422,10 +430,10 @@ fn selection_matches_gs() {
                     .collect(),
             ),
         ),
-        // §1 п. 3: `Widget` с `/F 4`, `36`, `5`, `260` (виды 8, 11, 13, 14) —
-        // впечатываются; `Square` и `Link` ∈ D остаются.
+        // §1 item 3: a `Widget` with `/F 4`, `36`, `5`, `260` (appearances 8, 11, 13, 14) is
+        // flattened; `Square` and `Link` ∈ D stay.
         (
-            "flags без ключей",
+            "flags without keys",
             get("flags"),
             keys(),
             Expect::Stamped(
@@ -436,25 +444,25 @@ fn selection_matches_gs() {
                     .collect(),
             ),
         ),
-        // §3 п. 1: при `-dPreserveAnnots=false` впечатана только 3.
+        // §3 item 1: at `-dPreserveAnnots=false` only 3 is flattened.
         (
             "popup -dPreserveAnnots=false",
             popup.clone(),
             flat(),
             Expect::Stamped(Vec::new(), vec![popup.by_view(3)]),
         ),
-        // §3 п. 1: и экран — 3 и 4.
+        // §3 item 1: and on screen, 3 and 4.
         (
             "popup -dPreserveAnnots=false -dPrinted=false",
             popup.clone(),
             flat_screen,
             Expect::Stamped(Vec::new(), vec![popup.by_view(3), popup.by_view(4)]),
         ),
-        // §3 пп. 2, 5: без ключей `Polygon` 5 и `Unknown1` 9 (`/F 5`) впечатаны; у нас
-        // и всплывающая 6 ушедшего `Polygon` — кандидат (Т9; gs оставляет её одну — класс
-        // «по стандарту: `Popup`»).
+        // §3 items 2, 5: without keys `Polygon` 5 and `Unknown1` 9 (`/F 5`) are flattened; in ours
+        // the popup 6 of the departed `Polygon` is a candidate too (T9; gs keeps it alone: the
+        // class 'by the standard: `Popup`').
         (
-            "pairs без ключей",
+            "pairs without keys",
             pairs.clone(),
             keys(),
             Expect::Stamped(
@@ -465,7 +473,8 @@ fn selection_matches_gs() {
                 vec![pairs.by_view(5), pairs.by_view(6), pairs.by_view(9)],
             ),
         ),
-        // Шаг 0, п. 4: `-dPrinted=false` — `/F 0` видна на экране, вне D впечатаны все.
+        // Step 0, item 4: `-dPrinted=false`: `/F 0` is visible on screen, everything outside D is
+        // flattened.
         (
             "hidden -dPrinted=false",
             hidden.clone(),
@@ -480,11 +489,11 @@ fn selection_matches_gs() {
                     .collect(),
             ),
         ),
-        // §1 пп. 1, 9: без ключей впечатаны все виджеты `/Annots` (флажок `/AS /Off`,
-        // `Tx` без вида — свой вид gs, два ребёнка поля, шрифт из `/DR`); сирота вне
-        // `/Annots` не рисуется (п. 6).
+        // §1 items 1, 9: without keys all widgets of `/Annots` are flattened (a checkbox `/AS
+        // /Off`, a `Tx` without an appearance gets gs's own appearance, two children of a field, a
+        // font from `/DR`); an orphan outside `/Annots` is not drawn (item 6).
         (
-            "widgets без ключей",
+            "widgets without keys",
             get("widgets"),
             keys(),
             Expect::Refused(
@@ -497,9 +506,10 @@ fn selection_matches_gs() {
                     .collect(),
             ),
         ),
-        // Вариант без `Tx` без вида: gs впечатывает виды 2, 5, 6, 7 (шаг 0 посадки 2).
+        // A variant without a `Tx` without an appearance: gs flattens appearances 2, 5, 6, 7 (step
+        // 0 of part 2).
         (
-            "widgets без Tx без вида, без ключей",
+            "widgets without Tx without an appearance, without keys",
             inputs::widgets_with(false),
             keys(),
             Expect::Stamped(
@@ -510,8 +520,8 @@ fn selection_matches_gs() {
                     .collect(),
             ),
         ),
-        // §3 п. 7: вид 12 (`/Rect` нулевой ширины) gs рисует без масштаба — у нас отказ
-        // `annots.zero_rect`; вид 13 (`/BBox` нулевой ширины) не впечатан.
+        // §3 item 7: appearance 12 (`/Rect` of zero width) gs draws without scaling: ours refuses
+        // with `annots.zero_rect`; appearance 13 (`/BBox` of zero width) is not flattened.
         (
             "zero -dPreserveAnnots=false",
             inputs::zero(),
@@ -519,13 +529,14 @@ fn selection_matches_gs() {
             Expect::Refused("annots.zero_rect", vec![inputs::zero().by_view(12)]),
         ),
         (
-            "zero без 12 -dPreserveAnnots=false",
+            "zero without 12 -dPreserveAnnots=false",
             inputs::zero_without(&[12]),
             flat(),
             Expect::Stamped(Vec::new(), Vec::new()),
         ),
-        // Шаг 0 «Посадки 2»: `flags` при `-dPreserveAnnots=false` — `Link` без вида рисует
-        // свой вид gs: у нас отказ; без неё впечатаны 1, 4, 6, 7 и 8, 11, 13, 14.
+        // Step 0 of 'Part 2': `flags` at `-dPreserveAnnots=false`: a `Link` without an appearance
+        // gets its own appearance drawn by gs: ours refuses; without it 1, 4, 6, 7 and 8, 11, 13,
+        // 14 are flattened.
         (
             "flags -dPreserveAnnots=false",
             get("flags"),
@@ -533,7 +544,7 @@ fn selection_matches_gs() {
             Expect::Refused("annots.own_view", vec![get("flags").by_subtype("Link")]),
         ),
         (
-            "flags без Link -dPreserveAnnots=false",
+            "flags without Link -dPreserveAnnots=false",
             inputs::flags_with(false),
             flat(),
             Expect::Stamped(
@@ -544,7 +555,7 @@ fn selection_matches_gs() {
                     .collect(),
             ),
         ),
-        // `oc`, `-dPreserveAnnots=false`: впечатаны 1, 2, 3 (у нас 1 — под `BDC /OC`).
+        // `oc`, `-dPreserveAnnots=false`: 1, 2, 3 are flattened (in ours 1 is under `BDC /OC`).
         (
             "oc -dPreserveAnnots=false",
             inputs::oc(),
@@ -557,8 +568,8 @@ fn selection_matches_gs() {
                     .collect(),
             ),
         ),
-        // §1 п. 4: `-dPrinted=false` — `Widget` с `/F 4`, `0`, без `/F`, `5`, `260` (виды
-        // 8, 9, 12, 13, 14) впечатаны; `Square` и `Link` ∈ D остаются.
+        // §1 item 4: `-dPrinted=false`: a `Widget` with `/F 4`, `0`, without `/F`, `5`, `260`
+        // (appearances 8, 9, 12, 13, 14) is flattened; `Square` and `Link` ∈ D stay.
         (
             "flags -dPrinted=false",
             get("flags"),
@@ -571,8 +582,7 @@ fn selection_matches_gs() {
                     .collect(),
             ),
         ),
-        // §3 п. 3: `[/Square]` — `Square` 7 осталась, прочие (и её всплывающая 8)
-        // впечатаны.
+        // §3 item 3: `[/Square]`: `Square` 7 stayed, the others (and its popup 8) are flattened.
         (
             "pairs /PreserveAnnotTypes [/Square]",
             pairs.clone(),
@@ -588,7 +598,7 @@ fn selection_matches_gs() {
                     .collect(),
             ),
         ),
-        // §3 п. 3: `[/Text]` — `Text` 10 осталась, прочие (и её всплывающая 11) впечатаны.
+        // §3 item 3: `[/Text]`: `Text` 10 stayed, the others (and its popup 11) are flattened.
         (
             "pairs /PreserveAnnotTypes [/Text]",
             pairs.clone(),
@@ -604,9 +614,9 @@ fn selection_matches_gs() {
                     .collect(),
             ),
         ),
-        // §3 п. 2: `[/Popup]` — родители 5, 7, 10 и `Unknown1` 9 впечатаны; всплывающие
-        // 6, 8, 11 у gs остаются одни, у нас по Т9 теряют `keep` и тоже кандидаты — класс
-        // «по стандарту: `Popup`».
+        // §3 item 2: `[/Popup]`: the parents 5, 7, 10 and `Unknown1` 9 are flattened; the popups 6,
+        // 8, 11 stay alone in gs, in ours by T9 they lose `keep` and are candidates too: the class
+        // 'by the standard: `Popup`'.
         (
             "pairs /PreserveAnnotTypes [/Popup]",
             pairs.clone(),
@@ -625,9 +635,10 @@ fn selection_matches_gs() {
     }
 }
 
-/// Т9 (§3, вход `pairs`): `stamp: None`, `keep: {Square, Popup}` — `Polygon` и `Text`
-/// сняты, их всплывающие сняты, хотя `Popup` ∈ keep; `Square` и её всплывающая остались
-/// байт в байт (связи на месте; gs их снимает, §3 п. 4 — класс «по стандарту: связи»).
+/// T9 (§3, input `pairs`): `stamp: None`, `keep: {Square, Popup}`: `Polygon` and `Text` are
+/// removed, their popups are removed, although `Popup` ∈ keep; `Square` and its popup stayed byte
+/// for byte (the links are in place; gs removes them, §3 item 4: the class 'by the standard:
+/// links').
 #[test]
 fn popups_of_gone_parents_go() {
     let input = inputs::pairs();
@@ -648,7 +659,7 @@ fn popups_of_gone_parents_go() {
     assert_eq!(count(&report.kept, "Popup"), Some(1));
 }
 
-/// Т9: `keep: {Square}` — всплывающая `Square` снята, у `Square` снят только `/Popup`.
+/// T9: `keep: {Square}`: the popup of `Square` is removed, of `Square` only `/Popup` is removed.
 #[test]
 fn kept_parent_loses_popup_key_only() {
     let input = inputs::pairs();
@@ -664,17 +675,17 @@ fn kept_parent_loses_popup_key_only() {
     .unwrap();
     assert_eq!(listed(&doc), [square]);
     assert_eq!(dict(&doc, square), expected);
-    // Изменены: страница и родитель (Т9).
+    // Changed: the page and the parent (T9).
     assert_eq!(changed(&doc), BTreeSet::from([3, square]));
 }
 
-/// `popup` при `keep: None, stamp: All, Print`: в перечне отказа только открытая
-/// печатная (вид 3); без неё три прочие сняты (невидимы при печати, §3 п. 1).
+/// `popup` at `keep: None, stamp: All, Print`: in the refusal list only the open printed one
+/// (appearance 3); without it the three others are removed (invisible at print, §3 item 1).
 #[test]
 fn closed_popups_are_dropped() {
     let input = inputs::popup();
     let mut doc = open(&input.bytes);
-    // Посадка 2: открытая печатная (вид 3) впечатана, три прочие сняты.
+    // Part 2: the open printed one (appearance 3) is flattened, the three others are removed.
     let report = annots::apply(
         &mut doc,
         &plan(Types::None, Types::All),
@@ -697,8 +708,8 @@ fn closed_popups_are_dropped() {
     assert_eq!(report.dropped.get(&Name::new("Popup")), Some(&3));
 }
 
-/// Ошибка модели: страница с кандидатом и `null` в `/Annots` — ошибка операции с номером
-/// страницы, документ прежний; тот же `null` на странице без кандидатов — остаётся,
+/// A model error: a page with a candidate and a `null` in `/Annots` is an operation error with the
+/// page number, the document unchanged; the same `null` on a page without candidates stays,
 /// `annots.not_annotation`.
 #[test]
 fn model_error_only_on_candidate_pages() {
@@ -747,18 +758,18 @@ fn model_error_only_on_candidate_pages() {
     );
 }
 
-/// Вход `d` с заменой текста `from` на `to` (`from` должен быть).
+/// The input `d` with the text `from` replaced by `to` (`from` must be present).
 fn patched(d: Doc, from: &str, to: &str) -> Document {
     let built = d.build("");
     let text = String::from_utf8_lossy(&built.bytes).into_owned();
     let changed = text.replace(from, to);
-    assert_ne!(text, changed, "нет «{from}»");
+    assert_ne!(text, changed, "no '{from}'");
     open(&inputs::pdf(&split_objects(&changed), "1.7"))
 }
 
-/// Т9: у всплывающей без `/Parent` родитель — аннотация страницы, чей `/Popup` на неё
-/// указывает. `keep: {Square, Popup}`: всплывающая снятого `Polygon` снята, всплывающая
-/// оставленного `Square` осталась.
+/// T9: for a popup without `/Parent` the parent is the page annotation whose `/Popup` points to it.
+/// `keep: {Square, Popup}`: the popup of the removed `Polygon` is removed, the popup of the kept
+/// `Square` stayed.
 #[test]
 fn popup_parent_by_neighbour() {
     let mut d = Doc::new();
@@ -799,8 +810,8 @@ fn popup_parent_by_neighbour() {
     assert_eq!(report.kept.get(&Name::new("Popup")), Some(&1));
 }
 
-/// Т9: прямой словарь-родитель в `/Annots`, чья всплывающая ушла, остаётся на месте без
-/// `/Popup`; правится только страница.
+/// T9: a direct parent dictionary in `/Annots` whose popup left stays in place without `/Popup`;
+/// only the page is edited.
 #[test]
 fn direct_parent_loses_popup_key() {
     let mut d = Doc::new();
@@ -818,7 +829,7 @@ fn direct_parent_loses_popup_key() {
         &format!("/Annots [{direct} {popup} 0 R]"),
     );
     let Object::Dict(mut expected) = annots(&doc, 1)[0].clone() else {
-        panic!("прямой словарь");
+        panic!("direct dictionary");
     };
     assert!(expected.remove(b"Popup").is_some());
     annots::apply(
@@ -831,8 +842,8 @@ fn direct_parent_loses_popup_key() {
     assert_eq!(changed(&doc), BTreeSet::from([3]));
 }
 
-/// Страница, которая стоит в `/Kids` дважды: её `/Annots` не правится — отказ
-/// `annots.page`, документ прежний.
+/// A page that stands in `/Kids` twice: its `/Annots` is not edited: refusal `annots.page`, the
+/// document unchanged.
 #[test]
 fn repeated_page_is_refused() {
     let mut d = Doc::new();
@@ -860,8 +871,8 @@ fn repeated_page_is_refused() {
     assert_eq!(listed(&doc), [square]);
 }
 
-/// Перечень отказа `annots.zero_rect`: 52 видимых кандидата — заголовок с числом, 50
-/// строк и «… и ещё 2».
+/// The refusal list `annots.zero_rect`: 52 visible candidates: a heading with the number, 50 lines
+/// and '… and 2 more'.
 #[test]
 fn refusal_list_is_cut() {
     let mut d = Doc::new();
@@ -891,7 +902,7 @@ fn refusal_list_is_cut() {
     assert!(changed(&doc).is_empty());
 }
 
-/// Битый `/Annots` и подтип: ошибка `Malformed` с кодом, документ прежний.
+/// A broken `/Annots` and subtype: a `Malformed` error with a code, the document unchanged.
 #[test]
 fn broken_annots_are_errors() {
     let annot = |body: &str| {
@@ -962,7 +973,7 @@ fn broken_annots_are_errors() {
     }
 }
 
-/// Тела объектов файла по порядку номеров (для правки входа текстом).
+/// The object bodies of the file in number order (for editing the input by text).
 fn split_objects(text: &str) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     let mut rest = text;
@@ -977,12 +988,12 @@ fn split_objects(text: &str) -> Vec<Vec<u8>> {
     out
 }
 
-/// Строение: `/Annots` — ровно оставленные в прежнем порядке, прямые словари на месте;
-/// `/AcroForm` остаётся ⇔ `Widget` ∈ keep; `Store::changed` ⊆ {страницы, каталог,
-/// родители Т9}; оставленные — байт в байт.
+/// Structure: `/Annots` is exactly the kept ones in the former order, direct dictionaries in place;
+/// `/AcroForm` stays ⇔ `Widget` ∈ keep; `Store::changed` ⊆ {pages, catalog, T9 parents}; the kept
+/// ones are byte for byte.
 #[test]
 fn structure_of_output() {
-    // `types`, `keep: {Widget}` — прочие сняты, виджет и `/AcroForm` остались.
+    // `types`, `keep: {Widget}`: the others are removed, the widget and `/AcroForm` stayed.
     let input = inputs::types();
     let mut doc = open(&input.bytes);
     let widget = input.by_subtype("Widget");
@@ -997,7 +1008,7 @@ fn structure_of_output() {
     assert!(acroform(&doc) && !report.acroform_removed);
     assert_eq!(body(&doc, widget), before);
     assert_eq!(changed(&doc), BTreeSet::from([3]));
-    // Тот же вход, `keep: {Square, Text}` — `/AcroForm` снят, каталог изменён.
+    // The same input, `keep: {Square, Text}`: `/AcroForm` is removed, the catalog is changed.
     let mut doc = open(&input.bytes);
     annots::apply(
         &mut doc,
@@ -1011,7 +1022,7 @@ fn structure_of_output() {
     );
     assert!(!acroform(&doc));
     assert_eq!(changed(&doc), BTreeSet::from([1, 3]));
-    // Прямой словарь в `/Annots` остаётся на своём месте.
+    // A direct dictionary in `/Annots` stays in its place.
     let mut d = Doc::new();
     let text = d.annot(
         String::from("<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /F 4 >>"),
@@ -1048,7 +1059,7 @@ fn structure_of_output() {
     );
 }
 
-/// Номер вида `/AP /N` аннотации `id` (ссылка).
+/// The number of the `/AP /N` appearance of the annotation `id` (a reference).
 fn view_of(doc: &Document, id: u32) -> Option<u32> {
     match dict(doc, id).get(b"AP") {
         Some(Object::Dict(ap)) => ap.get(b"N").and_then(Object::as_ref_id).map(|v| v.num),
@@ -1056,11 +1067,12 @@ fn view_of(doc: &Document, id: u32) -> Option<u32> {
     }
 }
 
-/// Невмешательство после записи («Общие проверки», сверка как у S1-25): `Store::changed`
-/// — ровно страница, каталог и родители Т9; выход полной записи и записи без
-/// недостижимого (Т11) сверен с правленым документом `ifpdf_cos::testing::compare` —
-/// нетронутые объекты с прежними номерами, байт в байт; без недостижимого уходят ровно
-/// снятые аннотации и их виды (по ожиданию случая, не по выходу).
+/// Non-interference after writing ('Common checks', the check as in S1-25): `Store::changed` is
+/// exactly the page, the catalog and the T9 parents; the output of the full write and of the write
+/// without the unreachable (T11) is compared with the edited document by
+/// `ifpdf_cos::testing::compare`: the untouched objects with the former numbers, byte for byte;
+/// without the unreachable exactly the removed annotations and their appearances leave (by the case
+/// expectation, not by the output).
 #[test]
 fn untouched_objects_survive_write() {
     let pairs = inputs::pairs();
@@ -1085,7 +1097,7 @@ fn untouched_objects_survive_write() {
         let mut doc = open(&input.bytes);
         let report = annots::apply(&mut doc, &plan, &EditOptions::default()).unwrap();
         assert!(report.content_removed, "{label}");
-        assert_eq!(changed(&doc), touched, "{label}: правлены");
+        assert_eq!(changed(&doc), touched, "{label}: edited");
         let gone: BTreeSet<u32> = input
             .listed()
             .into_iter()
@@ -1108,13 +1120,14 @@ fn untouched_objects_survive_write() {
             assert_eq!(
                 saved.summary.dropped.unreachable,
                 if strip { gone.len() } else { 0 },
-                "{label}, strip_unreachable {strip}: недостижимых"
+                "{label}, strip_unreachable {strip}: unreachable"
             );
         }
     }
 }
 
-/// Пустая операция: `Store::changed` пуст, байты записи — как без операции.
+/// An empty operation: `Store::changed` is empty, the bytes of the write are as without the
+/// operation.
 #[test]
 fn empty_operation_changes_nothing() {
     for (input, plan) in [
@@ -1133,8 +1146,8 @@ fn empty_operation_changes_nothing() {
     }
 }
 
-/// Недостижимое (Т11): снятая аннотация с `/Contents (S157-GONE)` уходит из записи с
-/// `strip_unreachable`, оставленная (`S157-KEPT`) — на месте.
+/// The unreachable (T11): a removed annotation with `/Contents (S157-GONE)` leaves the write with
+/// `strip_unreachable`, a kept one (`S157-KEPT`) stays in place.
 #[test]
 fn removed_annotations_are_not_written() {
     let mut d = Doc::new();
@@ -1169,8 +1182,8 @@ fn removed_annotations_are_not_written() {
     assert!(!has(b"S157-GONE"));
 }
 
-/// Детерминизм: та же операция в двух процессах — одни байты записи. Дочерний процесс —
-/// этот же тест-бинарник с фильтром `child_bytes` и переменной `S157_CHILD_OUT`.
+/// Determinism: the same operation in two processes gives the same write bytes. The child process
+/// is this same test binary with the filter `child_bytes` and the variable `S157_CHILD_OUT`.
 #[test]
 fn two_processes_same_bytes() {
     let exe = std::env::current_exe().unwrap();
@@ -1189,10 +1202,10 @@ fn two_processes_same_bytes() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!outs[0].is_empty());
-    assert_eq!(outs[0], outs[1], "два процесса — одни байты");
+    assert_eq!(outs[0], outs[1], "two processes — the same bytes");
 }
 
-/// Дочерний процесс [`two_processes_same_bytes`]: без `S157_CHILD_OUT` ничего не делает.
+/// The child process of [`two_processes_same_bytes`]: without `S157_CHILD_OUT` it does nothing.
 #[test]
 fn child_bytes() {
     let Some(out) = std::env::var_os("S157_CHILD_OUT") else {
@@ -1213,7 +1226,7 @@ fn child_bytes() {
         &EditOptions::default(),
     )
     .unwrap();
-    // Посадка 2: впечатывание (`-dPreserveAnnots=false`) с общим видом и `/OC`.
+    // Part 2: flattening (`-dPreserveAnnots=false`) with a shared appearance and `/OC`.
     let mut third = open(&inputs::flags_with(false).bytes);
     annots::apply(
         &mut third,
@@ -1235,7 +1248,7 @@ fn child_bytes() {
     std::fs::write(out, bytes).unwrap();
 }
 
-/// Режим gs (Т12): поля по ключам.
+/// The gs mode (T12): the fields by keys.
 #[test]
 fn gs_mode_fields() {
     let d: BTreeSet<Name> = names(&D);
@@ -1263,12 +1276,12 @@ fn gs_mode_fields() {
     assert_eq!(Annotations::gs(&flat()).keep, Types::None);
     let none = Annotations::gs(&noshow());
     assert_eq!((none.keep, none.stamp), (Types::None, Types::None));
-    // Все подтипы `types` вне D — кандидаты при `-dPreserveAnnots=true`.
+    // All subtypes of `types` outside D are candidates at `-dPreserveAnnots=true`.
     let outside: Vec<&str> = TYPES.iter().copied().filter(|t| !D.contains(t)).collect();
     assert_eq!(outside.len(), 11);
 }
 
-/// Отчёт пустой операции на документе без аннотаций.
+/// The report of an empty operation on a document without annotations.
 #[test]
 fn report_of_plain_document() {
     let input = Doc::new().build("");

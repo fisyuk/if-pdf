@@ -1,5 +1,6 @@
-//! A6 брифа S1-17 (часть `ifpdf-image`): замены байта данных кодеков (10 000 позиций на
-//! фикстуру), случайные байты и случайные словари. Итог — `Ok` или `Err`, без паники.
+//! A6 of the brief S1-17 (the `ifpdf-image` part): replacements of a codec data byte (10,000
+//! positions per fixture), random bytes and random dictionaries. The result is `Ok` or `Err`, no
+//! panic.
 mod common;
 
 use common::*;
@@ -26,7 +27,7 @@ fn small() -> Limits {
     }
 }
 
-/// Прогон файла: интерпретатор, открытие и строки каждого изображения.
+/// A file run: the interpreter, opening and the rows of every image.
 fn run(bytes: &[u8]) {
     let Ok(doc) = ifpdf_model::Document::open(
         ifpdf_model::Bytes::from(bytes.to_vec()),
@@ -39,7 +40,7 @@ fn run(bytes: &[u8]) {
     }
 }
 
-/// Файл с XObject и место его данных в байтах файла.
+/// A file with an XObject and the place of its data in the file bytes.
 fn with_data(dict: &str, data: &[u8], objects: &[(u32, Vec<u8>)]) -> (Vec<u8>, usize) {
     let mut all = vec![(
         11,
@@ -61,8 +62,8 @@ fn with_data(dict: &str, data: &[u8], objects: &[(u32, Vec<u8>)]) -> (Vec<u8>, u
     (bytes, at)
 }
 
-/// Замен на фикстуру: 10 000 в `--release`; в отладочной сборке — 1 000 (`hayro-jbig2`
-/// разбирает поток дважды, и 10 000 замен шли бы минуты).
+/// Replacements per fixture: 10,000 in `--release`; in a debug build 1,000 (`hayro-jbig2` parses
+/// the stream twice, and 10,000 replacements would take minutes).
 const REPLACEMENTS: usize = if cfg!(debug_assertions) {
     1_000
 } else {
@@ -119,7 +120,7 @@ fn jbig2_byte_replacements() {
     }
 }
 
-/// JPEG `width` × `height` из шума `ifpdf-jpeg::encode`.
+/// A JPEG `width` × `height` of `ifpdf-jpeg::encode` noise.
 fn noise_jpeg(
     pixels: ifpdf_jpeg::Pixels,
     ycc: Option<bool>,
@@ -152,8 +153,8 @@ fn noise_jpeg(
     .unwrap()
 }
 
-/// A6 для DCT (ревью диффа шагов 4–5, п. 5): замены байта у серого, YCbCr 4:2:0, YCCK
-/// 4:2:2, CMYK без преобразования и прогрессивного с 606 сканами (`dct_scans600.jpg`).
+/// A6 for DCT (diff review of steps 4–5, item 5): byte replacements for gray, YCbCr 4:2:0, YCCK
+/// 4:2:2, CMYK without a transform and a progressive one with 606 scans (`dct_scans600.jpg`).
 #[test]
 fn dct_byte_replacements() {
     use ifpdf_jpeg::{Pixels, Subsampling};
@@ -192,8 +193,8 @@ fn dct_byte_replacements() {
     }
 }
 
-/// Случайные потоки DCT с SOI: SOI и случайные байты; SOI, случайный маркер и случайная
-/// длина; заголовок настоящего JPEG и случайный хвост.
+/// Random DCT streams with SOI: SOI and random bytes; SOI, a random marker and a random length; the
+/// header of a real JPEG and a random tail.
 #[test]
 fn random_dct_streams() {
     let mut rng = Rng(0x50_1D8);
@@ -259,8 +260,8 @@ fn random_codec_bytes() {
     }
 }
 
-/// Случайные словари: числа до 10^30 десятичной записью, отрицательные, `/Decode` и
-/// `/Mask` любой длины, любые пространства.
+/// Random dictionaries: numbers up to 10^30 in decimal notation, negative ones, `/Decode` and
+/// `/Mask` of any length, any colour spaces.
 #[test]
 fn random_dictionaries() {
     let mut rng = Rng(0x5EED);

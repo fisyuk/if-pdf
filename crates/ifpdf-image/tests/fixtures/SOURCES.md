@@ -10,7 +10,7 @@ outside programs that only wrote or measured the files.
 | `ccitt.tsv` | rows of Ghostscript 10.08.0 output (`tiffsep`, 72 dpi) for the CCITT streams |
 | `K22.jb2`–`K26.jb2`, `K26.globals` | JBIG2 segments (page information, immediate generic region with MMR) written by the project's scripts; the MMR data by `tiffcp -c g4` |
 | `jbig2k.tsv` | rows of Ghostscript 10.08.0 output for `K22`–`K26` |
-| `generic_*.jb2` | the test streams of hayro-jbig2 at https://github.com/LaurenzV/hayro/tree/3f3825c3e50bb41ed6ec6c3f4b6007978bd13def/hayro-jbig2/tests/streams, without the file header and the segments of types 49–51 (the embedded organisation of a PDF stream) |
+| `generic_*.jb2` | the test streams of hayro-jbig2 at https://github.com/LaurenzV/hayro/tree/3f3825c3e50bb41ed6ec6c3f4b6007978bd13def/hayro-jbig2/tests/streams, without the file header and the segments of types 49–51 (the embedded organization of a PDF stream) |
 | `jbig2.tsv` | Ghostscript 10.08.0 rasters of those streams |
 | `m11.tsv` | Ghostscript 10.08.0 rasters of synthetic images with `/Interpolate` (seed 1717) |
 | `rev.tsv` | Ghostscript 10.08.0 rasters of synthetic review cases |

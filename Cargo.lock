@@ -485,6 +485,7 @@ name = "ifpdf-content"
 version = "0.2.0"
 dependencies = [
  "brotli-decompressor",
+ "gsref",
  "ifpdf-cos",
  "ifpdf-model",
  "libc",

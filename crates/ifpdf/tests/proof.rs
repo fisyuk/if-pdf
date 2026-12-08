@@ -1,6 +1,6 @@
-//! П5а: цветопроба `-difPDFProof` на `png16m`, `pngalpha`, `png16malpha` (бриф S1-47, П5а:
-//! К5, сглаживание, классы Р5 и их действие). Выход сверяется с API `ifpdf_preview` в том же
-//! запуске; К8 со стороной `gsref` — `tests/proof_k8.rs`.
+//! P5a: the `-difPDFProof` colour proof on `png16m`, `pngalpha`, `png16malpha` (brief S1-47, P5a:
+//! K5, antialiasing, R5 classes and their action). The output is checked against the
+//! `ifpdf_preview` API in the same run; K8 with the `gsref` side — `tests/proof_k8.rs`.
 mod common;
 
 use std::path::Path;
@@ -26,7 +26,7 @@ const GREY: &str = concat!(
     "/../ifpdf-color/profiles/sGrey-v4.icc"
 );
 
-/// Одна страница 72 × 36 pt: наклонная кромка CMYK и прямоугольник.
+/// One page 72 × 36 pt: a slanted CMYK edge and a rectangle.
 fn slant(page: &str) -> Vec<u8> {
     raw_pdf(&[
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
@@ -41,7 +41,7 @@ fn slant(page: &str) -> Vec<u8> {
     ])
 }
 
-/// Две плашки на странице 72 × 36 pt.
+/// Two spot inks on a 72 × 36 pt page.
 fn two_spots() -> Vec<u8> {
     let sep = |name: &str, c1: &str| {
         format!(
@@ -63,7 +63,7 @@ fn two_spots() -> Vec<u8> {
     ])
 }
 
-/// Две страницы: вторая — аннотация без вида (неготовое у рендера).
+/// Two pages: the second is an annotation without an appearance (not ready at the render).
 fn second_not_ready() -> Vec<u8> {
     let page = |content: u32, annots: &str| {
         format!(
@@ -94,14 +94,14 @@ fn stderr(o: &std::process::Output) -> String {
     String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
-/// Ширина, высота и тип цвета PNG по IHDR (ISO/IEC 15948, 11.2.2).
+/// PNG width, height and colour type by IHDR (ISO/IEC 15948, 11.2.2).
 fn ihdr(png: &[u8]) -> (u32, u32, u8) {
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     let be = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
     (be(16), be(20), png[25])
 }
 
-/// PNG API цветопробы с параметрами CLI (бриф П5а, Р3): страница 1, бокс `media`; profile in
+/// The proof API PNG with the CLI parameters (brief P5a, R3): page 1, box `media`; profile in
 /// the file — built-in sRGB (brief S1-71 P2b, item 5).
 fn api(pdf: &[u8], dpi: u32, k: u8, transparent: bool, profiles: Profiles) -> Vec<u8> {
     let rgb = profiles.bytes().rgb.to_vec();
@@ -136,8 +136,8 @@ fn api_preview(
     preview_max_k(&doc, &page, &o, k).unwrap()
 }
 
-/// К5: без ключа и с ключом после входа — output in the device space (S1-71 P2b); `%d`, PNG подряд,
-/// stdout; «не готово» на второй странице; ключ на `tiffsep`.
+/// K5: without a key and with a key after an input — output in the device space (S1-71 P2b); `%d`,
+/// PNGs in a row, stdout; 'not ready' on the second page; a key on `tiffsep`.
 #[test]
 fn k5_codes_and_streams() {
     let d = dir("p5a_k5");
@@ -176,7 +176,7 @@ fn k5_codes_and_streams() {
         &["-q", "-sDEVICE=png16m", PROOF, "-o", "-", "three.pdf"],
     );
     assert_eq!((code(&o), &o.stdout, o.stderr.is_empty()), (0, &all, true));
-    // Без `-q` с `-o -` — строки хода как у `pamcmyk32`.
+    // Without `-q` with `-o -` — progress lines as for `pamcmyk32`.
     let png = run(&d, &["-sDEVICE=png16m", PROOF, "-o", "-", "three.pdf"]);
     let pam = run(&d, &["-sDEVICE=pamcmyk32", "-o", "-", "three.pdf"]);
     let pam_q = run(&d, &["-q", "-sDEVICE=pamcmyk32", "-o", "-", "three.pdf"]);
@@ -184,7 +184,7 @@ fn k5_codes_and_streams() {
     assert!(png.stdout.ends_with(&all) && pam.stdout.ends_with(&pam_q.stdout));
     assert_eq!(head(&png.stdout, &all), head(&pam.stdout, &pam_q.stdout));
     assert_eq!(png.stderr, pam.stderr);
-    // «Не готово» на стр. 2: код 1, файл стр. 1 удалён; «черновик» — код 0 и предупреждения.
+    // 'Not ready' on page 2: code 1, the page 1 file is deleted; 'draft' — code 0 and warnings.
     std::fs::write(d.join("nr.pdf"), second_not_ready()).unwrap();
     let o = run(
         &d,
@@ -212,7 +212,7 @@ fn k5_codes_and_streams() {
     assert_eq!(code(&o), 0, "{}", stderr(&o));
     assert!(stderr(&o).contains("Warning: render.draft: nr.pdf: page 2: "));
     assert!(d.join("n1.png").exists() && d.join("n2.png").exists());
-    // Ключ на `tiffsep` — прежнее «не применяется».
+    // A key on `tiffsep` — the earlier 'not applied'.
     let o = run(
         &d,
         &["-q", "-sDEVICE=tiffsep", PROOF, "-o", "t.tif", "one.pdf"],
@@ -221,8 +221,8 @@ fn k5_codes_and_streams() {
     assert!(stderr(&o).contains("Warning: switch.ignored: -difPDFProof"));
 }
 
-/// К5: `pngalpha`, `png16malpha` — RGBA, фон прозрачный (альфа 0), заливка — 255; байты —
-/// API с `transparent`.
+/// K5: `pngalpha`, `png16malpha` — RGBA, the background is transparent (alpha 0), the fill — 255;
+/// the bytes are the API with `transparent`.
 #[test]
 fn alpha_devices_are_transparent() {
     let d = dir("p5a_alpha");
@@ -246,13 +246,13 @@ fn alpha_devices_are_transparent() {
         assert_eq!(png, api(&one, 72, k, true, Profiles::default()), "{device}");
         let p = api_preview(&one, 72, k, true, Profiles::default());
         let alpha = p.alpha.unwrap();
-        // Фон (0, 0) и середина прямоугольника 10 10 30 10 (x 25, строка 36 − 15).
+        // The background (0, 0) and the middle of the rectangle 10 10 30 10 (x 25, row 36 − 15).
         assert_eq!((alpha[0], alpha[21 * 72 + 25]), (0, 255), "{device}");
     }
 }
 
-/// Предупреждение страницы (нет `/Resources`) печатается столько раз, сколько у
-/// `pamcmyk32`, — один (бриф П5а, Р7; ревью диффа П5а, п. 1).
+/// The page warning (no `/Resources`) is printed as many times as for
+/// `pamcmyk32` — once (brief P5a, R7; diff review P5a, item 1).
 #[test]
 fn page_warning_once_as_cmyk() {
     let d = dir("p5a_warn_once");
@@ -280,7 +280,7 @@ fn page_warning_once_as_cmyk() {
     }
 }
 
-/// Сглаживание (бриф П5а, Р4): умолчания устройств, k = 2, одно `switch.alpha`.
+/// Antialiasing (brief P5a, R4): device defaults, k = 2, one `switch.alpha`.
 #[test]
 fn antialias_by_alpha_bits() {
     let d = dir("p5a_aa");
@@ -324,8 +324,8 @@ fn antialias_by_alpha_bits() {
     assert_eq!(err.matches("Warning: switch.alpha: ").count(), 1, "{err}");
 }
 
-/// Классы Р5 на RGB-устройствах: код и `switch.unsupported` на `png16m` с ключом, прежний
-/// класс на `tiffsep`.
+/// R5 classes on RGB devices: code and `switch.unsupported` on `png16m` with a key, the earlier
+/// class on `tiffsep`.
 #[test]
 fn rgb_classes_by_row() {
     let d = dir("p5a_classes");
@@ -337,7 +337,7 @@ fn rgb_classes_by_row() {
         format!("-sDefaultRGBProfile={SRGB}"),
     );
     let output = format!("-sOutputICCProfile={PSO}");
-    // (ключ, вход, код на png16m, код на tiffsep)
+    // (key, input, code on png16m, code on tiffsep)
     let rows: [(&str, &str, i32, i32); 10] = [
         ("-dNoUserUnit", "one.pdf", 0, 0),
         (&gray, "one.pdf", 0, 0),
@@ -347,7 +347,7 @@ fn rgb_classes_by_row() {
         ("-dBlackPtComp=1", "one.pdf", 0, 0),
         ("-dBlackPtComp=0", "one.pdf", 1, 0),
         ("-dMaxSpots=1", "spots.pdf", 0, 1),
-        // Без намерения вывода — без действия (П5б, п. 6: на цветопробе — как на CMYK).
+        // Without an output intent — no action (P5b, item 6: on the proof — as on CMYK).
         ("-dUsePDFX3Profile", "one.pdf", 0, 0),
         ("-dMaxSpots=10", "spots.pdf", 0, 0),
     ];
@@ -368,12 +368,12 @@ fn rgb_classes_by_row() {
             &d,
             &["-q", "-sDEVICE=tiffsep", switch, "-o", "c%d.tif", input],
         );
-        assert_eq!(code(&o), on_cmyk, "{switch} на tiffsep: {}", stderr(&o));
+        assert_eq!(code(&o), on_cmyk, "{switch} on tiffsep: {}", stderr(&o));
     }
 }
 
-/// Действие ключей Р5 на RGB: профиль DeviceCMYK доходит до `render.profiles`,
-/// `-dNoUserUnit` снимает `/UserUnit`, профиль другого пространства — `profile.space`.
+/// The action of R5 keys on RGB: a DeviceCMYK profile reaches `render.profiles`,
+/// `-dNoUserUnit` removes `/UserUnit`, a profile of another space — `profile.space`.
 #[test]
 fn rgb_switches_act() {
     let d = dir("p5a_act");
@@ -409,7 +409,7 @@ fn rgb_switches_act() {
     );
     assert_eq!(code(&o), 0);
     assert_ne!(with, std::fs::read(d.join("p.png")).unwrap());
-    // `/UserUnit 2`: с ключом — размер как у той же страницы без `/UserUnit`.
+    // `/UserUnit 2`: with the key — the size as of the same page without `/UserUnit`.
     std::fs::write(d.join("u.pdf"), slant("/UserUnit 2")).unwrap();
     let size = |args: &[&str]| {
         let o = run(&d, args);
@@ -430,7 +430,7 @@ fn rgb_switches_act() {
     let kept = size(&["-q", "-sDEVICE=png16m", PROOF, "-o", "u.png", "u.pdf"]);
     assert_eq!(removed, plain);
     assert_ne!(kept, plain);
-    // RGB-профиль в ключе DeviceCMYK — `profile.space` до рендера.
+    // An RGB profile in the DeviceCMYK key — `profile.space` before the render.
     let wrong = format!("-sDefaultCMYKProfile={SRGB}");
     let o = run(
         &d,

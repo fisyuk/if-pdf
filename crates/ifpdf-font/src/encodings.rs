@@ -1,12 +1,11 @@
-//! Кодировки ISO 32000-1, приложение D (бриф S1-18, Р6; S1-34, Р2). Пишет
-//! `docs/tasks/S1-34/method/encodings.py` из текста PDF32000_2008.pdf
-//! (`pdftotext -layout`; SHA-256 PDF 9de0ca9e…17ff) через `rustfmt`; не править руками.
-//! Генератор S1-18 (`docs/tasks/S1-18/method/encodings.py`) больше не запускать: он не
-//! вносит примечание 3. WinAnsi: дубли `space` 240 и `hyphen` 255, MacRoman: `space` 312
-//! (примечания 5, 6 к D.2); неиспользуемые коды WinAnsi больше 40 (восьм.) — `bullet`
-//! (примечание 3 к D.2: 177, 201, 215, 217, 220, 235).
+//! ISO 32000-1 encodings, Annex D (brief S1-18, R6; S1-34, R2). Written by
+//! `docs/tasks/S1-34/method/encodings.py` from the text of PDF32000_2008.pdf (`pdftotext -layout`;
+//! SHA-256 of the PDF 9de0ca9e…17ff) through `rustfmt`; do not edit by hand. The S1-18 generator
+//! (`docs/tasks/S1-18/method/encodings.py`) must not be run any more: it does not bring in note 3.
+//! WinAnsi: duplicates `space` 240 and `hyphen` 255, MacRoman: `space` 312 (notes 5, 6 to D.2);
+//! unused WinAnsi codes above 40 (octal) — `bullet` (note 3 to D.2: 177, 201, 215, 217, 220, 235).
 
-/// StandardEncoding (D.2, STD): 149 кодов.
+/// StandardEncoding (D.2, STD): 149 codes.
 pub(crate) const STANDARD: [&str; 256] = [
     "",
     "",
@@ -266,7 +265,7 @@ pub(crate) const STANDARD: [&str; 256] = [
     "",
 ];
 
-/// MacRomanEncoding (D.2, MAC): 208 кодов.
+/// MacRomanEncoding (D.2, MAC): 208 codes.
 pub(crate) const MAC_ROMAN: [&str; 256] = [
     "",
     "",
@@ -526,7 +525,7 @@ pub(crate) const MAC_ROMAN: [&str; 256] = [
     "caron",
 ];
 
-/// WinAnsiEncoding (D.2, WIN): 224 кодов.
+/// WinAnsiEncoding (D.2, WIN): 224 codes.
 pub(crate) const WIN_ANSI: [&str; 256] = [
     "",
     "",
@@ -786,7 +785,7 @@ pub(crate) const WIN_ANSI: [&str; 256] = [
     "ydieresis",
 ];
 
-/// MacExpertEncoding (D.4): 165 кодов.
+/// MacExpertEncoding (D.4): 165 codes.
 pub(crate) const MAC_EXPERT: [&str; 256] = [
     "",
     "",
@@ -1046,8 +1045,8 @@ pub(crate) const MAC_EXPERT: [&str; 256] = [
     "",
 ];
 
-/// Встроенная кодировка Symbol (D.5): 189 кодов.
-#[cfg_attr(not(test), allow(dead_code))] // шрифты вне карты (Р5): сверка приложения D
+/// The built-in Symbol encoding (D.5): 189 codes.
+#[cfg_attr(not(test), allow(dead_code))] // fonts outside the map (R5): a check against Annex D
 pub(crate) const SYMBOL: [&str; 256] = [
     "",
     "",
@@ -1307,8 +1306,8 @@ pub(crate) const SYMBOL: [&str; 256] = [
     "",
 ];
 
-/// Встроенная кодировка ZapfDingbats (D.6): 188 кодов.
-#[cfg_attr(not(test), allow(dead_code))] // шрифты вне карты (Р5): сверка приложения D
+/// The built-in ZapfDingbats encoding (D.6): 188 codes.
+#[cfg_attr(not(test), allow(dead_code))] // fonts outside the map (R5): a check against Annex D
 pub(crate) const ZAPF_DINGBATS: [&str; 256] = [
     "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
     "", "", "", "", "", "", "", "", "space", "a1", "a2", "a202", "a3", "a4", "a5", "a119", "a118",

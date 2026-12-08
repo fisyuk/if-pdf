@@ -1,5 +1,5 @@
-//! Отчёт и вердикт (бриф S1-53, Р3): выбор части, статусы правил, сбор находок,
-//! порядок, вердикт.
+//! Report and verdict (brief S1-53, R3): choice of part, rule statuses, collecting findings, order,
+//! verdict.
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -268,7 +268,7 @@ pub fn check(doc: &Document, set: &dyn RuleSet, options: &Options) -> Result<Rep
     check_scopes(doc, set, options.part, &Scope::ALL, &options.limits)
 }
 
-/// [`check`] по обходам `scopes`: часть — `part`, иначе первая заявка файла.
+/// [`check`] by the traversals `scopes`: the part — `part`, otherwise the file's first claim.
 pub(crate) fn check_scopes(
     doc: &Document,
     set: &dyn RuleSet,
@@ -290,7 +290,7 @@ pub(crate) fn check_scopes(
     evaluate(doc, set, identified, part, scopes, limits)
 }
 
-/// Проверка части `part` по обходам `scopes` (у [`check`] — все).
+/// Check of part `part` by the traversals `scopes` ([`check`] takes all).
 fn evaluate(
     doc: &Document,
     set: &dyn RuleSet,
@@ -371,7 +371,7 @@ fn evaluate(
     Ok(report)
 }
 
-/// Сила правила `id` среди `rules`; id не из правил — `Shall`.
+/// Strength of rule `id` among `rules`; an id not from the rules — `Shall`.
 pub(crate) fn strength(rules: &[&'static Rule], id: &str) -> Strength {
     rules
         .iter()
@@ -379,7 +379,7 @@ pub(crate) fn strength(rules: &[&'static Rule], id: &str) -> Strength {
         .map_or(Strength::Shall, |known| known.strength)
 }
 
-/// Порядок находок и `unchecked` и вердикт (Р3) по правилам набора `rules`.
+/// Order of findings and `unchecked` and the verdict (R3) by the rules of the set `rules`.
 fn finish(report: &mut Report, rules: &[&'static Rule]) {
     report.findings.sort_by(|a, b| {
         let key = |f: &Finding| {
@@ -413,9 +413,9 @@ fn finish(report: &mut Report, rules: &[&'static Rule]) {
     };
 }
 
-/// Перенос в отчёт `report` результатов правил набора, чей обход не в `scopes`, из
-/// отчёта `from` той же части — находки и `unchecked`, затем порядок и вердикт заново
-/// (Р3). Части разные или нет — ничего не переносится.
+/// Transfer into report `report` the results of the set's rules whose traversal is not in `scopes`,
+/// from report `from` of the same part — findings and `unchecked`, then the order and the verdict
+/// anew (R3). If the parts differ or there is none, nothing is transferred.
 pub(crate) fn carry(report: &mut Report, from: &Report, set: &dyn RuleSet, scopes: &[Scope]) {
     if report.part.is_none() || report.part != from.part {
         return;

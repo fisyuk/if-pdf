@@ -66,7 +66,7 @@ mod image;
 mod keys;
 mod list;
 mod shading;
-// Решётка узоров-плиток (бриф S1-49, посадка 3): модель осей gs; плитки на устройстве —
+// The tiling pattern lattice (brief S1-49, part 3): the gs axis model; tiles on the device —
 // `device/tiles.rs`.
 mod tiling;
 
@@ -378,17 +378,17 @@ pub struct ProfileBytes<'a> {
     pub output: &'a [u8],
 }
 
-/// Встроенный набор (`crates/ifpdf-color/profiles/`, как `ifpdf_color::Profiles::builtin`):
-/// `cmyk` и `output` — один файл.
+/// The built-in set (`crates/ifpdf-color/profiles/`, as `ifpdf_color::Profiles::builtin`): `cmyk`
+/// and `output` — one file.
 const BUILTIN_GRAY: &[u8] = include_bytes!("../../ifpdf-color/profiles/sGrey-v4.icc");
 
-/// Какие профили набора — профили рецепта S1-15 (бриф S1-17, Р11): JPX `colr` 16 и 17
-/// повторяются только при них.
+/// Which profiles of the set are the profiles of the S1-15 recipe (brief S1-17, R11): JPX `colr` 16
+/// and 17 are repeated only with them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Recipe {
-    /// RGB — `sRGB.icc` рецепта.
+    /// RGB — the recipe `sRGB.icc`.
     pub(crate) rgb: bool,
-    /// Вывод — `ISOcoated_v2_bas.ICC` рецепта.
+    /// Output — the recipe `ISOcoated_v2_bas.ICC`.
     pub(crate) output: bool,
 }
 
@@ -569,72 +569,74 @@ pub struct Options {
     pub keys: Keys,
 }
 
-/// Откаты правил прозрачности (бриф S1-20, A3 «Откаты рендера»): каждый флаг меняет
-/// одно правило на «наивное»; рендер с откатом обязан дать другой хеш.
+/// Rollbacks of the transparency rules (brief S1-20, A3 'Render rollbacks'): each flag changes one
+/// rule to the 'naive' one; a render with a rollback must give a different hash.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rollback {
-    /// Включение по нарисованному, а не по ресурсам (V2).
+    /// Enabling by what was drawn, not by the resources (V2).
     pub by_drawn: bool,
-    /// `/BM` массивом в ресурсах — признак (V8).
+    /// `/BM` as an array in the resources — a flag (V8).
     pub array_sign: bool,
-    /// `/CS` неизолированной группы действует (G2).
+    /// The `/CS` of a non-isolated group takes effect (G2).
     pub nonisolated_space: bool,
-    /// Под маской — альфа объекта, а не группы (MK12).
+    /// Under a mask — the alpha of the object, not of the group (MK12).
     pub mask_object_alpha: bool,
-    /// Объект «любого процессного» пространства с `op` — без оверпринта, как gs (ОП).
+    /// An object of an 'any process' space with `op` — without overprint, as gs (OP).
     pub process_no_overprint: bool,
-    /// Текст без группы `TK` (§10; ISO 32000-1 §9.3.8): каждый глиф — объект родителя.
+    /// Text without a `TK` group (§10; ISO 32000-1 §9.3.8): each glyph is an object of the parent.
     pub no_text_group: bool,
-    /// Обводка `B` с заливкой узором-шейдингом без неявной группы — одиночная `S` (признак
-    /// «прозрачная покраска» по `OP`), а не часть `B` (бриф S1-39, Р1).
+    /// A `B` stroke with a shading pattern fill without an implicit group — a single `S` (the
+    /// 'transparent painting' flag by `OP`), not part of `B` (brief S1-39, R1).
     pub pattern_b_stroke_alone: bool,
-    /// Изображение с `op` и своей `/SMask` вне пространства оверпринта gs (бриф S1-40,
-    /// Р1а): в режиме gs `op` сохраняется (правило gs — снять `op`).
+    /// An image with `op` and its own `/SMask` outside the gs overprint space (brief S1-40, R1a):
+    /// in the gs mode `op` is kept (the gs rule — drop `op`).
     pub image_smask_op_space_kept: bool,
-    /// Изображение с `op` и своей `/SMask` при режиме не Normal (бриф S1-40, Р2): в режиме
-    /// gs режим сохраняется (правило gs — Normal).
+    /// An image with `op` and its own `/SMask` in a mode other than Normal (brief S1-40, R2): in
+    /// the gs mode the mode is kept (the gs rule — Normal).
     pub image_smask_op_mode_kept: bool,
-    /// Изображение или трафарет с `op` под маской состояния (бриф S1-40, Р3): в режиме gs
-    /// `op` сохраняется (правило gs — снять `op`).
+    /// An image or stencil mask with `op` under a state mask (brief S1-40, R3): in the gs mode `op`
+    /// is kept (the gs rule — drop `op`).
     pub image_state_mask_op_kept: bool,
-    /// Режим gs: заливка узором-шейдингом в группе шейдинга сохраняет `op`, как по
-    /// стандарту (бриф S1-39, Р2; вне режима gs флаг не действует).
+    /// The gs mode: a fill with a shading pattern in a shading group keeps `op`, as by the standard
+    /// (brief S1-39, R2; outside the gs mode the flag has no effect).
     pub gs_pattern_keeps_op: bool,
-    /// Режим gs: рамка группы шейдинга не режет заливку узором-шейдингом, как по стандарту
-    /// (бриф S1-39, Р3; вне режима gs флаг не действует).
+    /// The gs mode: the shading group frame does not clip a fill with a shading pattern, as by the
+    /// standard (brief S1-39, R3; outside the gs mode the flag has no effect).
     pub gs_pattern_uncut: bool,
-    /// Режим gs: пиксель, который задевают k отрезков строки заливки, наносится один раз,
-    /// как по стандарту (бриф S1-39, Р4; вне режима gs флаг не действует).
+    /// The gs mode: a pixel touched by k segments of a fill row is painted once, as by the standard
+    /// (brief S1-39, R4; outside the gs mode the flag has no effect).
     pub gs_single_paint: bool,
-    /// SoftLight на 16 битах — формула gs (`research/27` §16.4) и в работе, а не ISO 32000-1
-    /// §11.3.5 (бриф S1-49, посадка 1; ошибка gs О13 тогда не считается).
+    /// SoftLight at 16 bits — the gs formula (`research/27` §16.4) in the work too, not ISO 32000-1
+    /// §11.3.5 (brief S1-49, part 1; the gs error O13 is then not counted).
     pub softlight16_iso: bool,
-    /// Узоры-плитки TT 1/3 вне режима постоянного шага — по ⌊k·s⌋, как gs, а не постоянным
-    /// шагом табл. 75 ISO 32000-1 (бриф S1-49, посадка 3, запись `tiling_tt1_spacing`).
+    /// TT 1/3 tiling patterns outside the constant spacing mode — by ⌊k·s⌋, as gs, not by the
+    /// constant step of Table 75 of ISO 32000-1 (brief S1-49, part 3, the record
+    /// `tiling_tt1_spacing`).
     pub tiling_tt1_spacing: bool,
-    /// Узоры-плитки под компоновщиком, ресурсы узора без `ca`, `CA`, `/SMask` — правило gs
-    /// (группа на плитку, и при режиме наложения рисования не Normal; при `/BM` в ресурсах —
-    /// ячейка с `ca` первого рисования без группы), а не одна группа ISO 32000-2 §11.6.7
-    /// (бриф S1-49, посадка 3, запись `tiling_overlap_alpha`).
+    /// Tiling patterns under the compositor, the pattern resources without `ca`, `CA`, `/SMask` —
+    /// the gs rule (a group per tile, also when the blend mode of the painting is not Normal; with
+    /// `/BM` in the resources — a cell with the `ca` of the first drawing without a group), not one
+    /// group of ISO 32000-2 §11.6.7 (brief S1-49, part 3, the record `tiling_overlap_alpha`).
     pub tiling_overlap_alpha: bool,
-    /// Узоры-плитки под компоновщиком, в ресурсах узора прозрачность — ячейка с `ca`, `CA`
-    /// первого рисования, а группа плиток при режиме рисования не Normal — в режиме Normal,
-    /// как gs, а не с 1 и режимом рисования (бриф S1-49, посадка 3, запись
-    /// `tiling_inherit_alpha`).
+    /// Tiling patterns under the compositor, with transparency in the pattern resources — a cell
+    /// with the `ca`, `CA` of the first drawing, and the tile group, when the painting mode is not
+    /// Normal, in the Normal mode, as gs, not with 1 and the painting mode (brief S1-49, part 3,
+    /// the record `tiling_inherit_alpha`).
     pub tiling_inherit_alpha: bool,
-    /// Группа на каждую плитку вместо одной на область (бриф S1-49, посадка 3, правило 2).
+    /// A group per tile instead of one per region (brief S1-49, part 3, rule 2).
     pub tiling_group_per_tile: bool,
-    /// Без ускорения растром образца ячейки — плитки по одной (бриф S1-49, посадка 3,
-    /// правило 7).
+    /// Without acceleration by the cell sample raster — tiles one by one (brief S1-49, part 3, rule
+    /// 7).
     pub tiling_raster_off: bool,
-    /// Виды S1-50 с правилом gs по имени отката стенда (бриф S1-50, «Переключатель вида —
-    /// один, он же откат»): ставятся в набор каждого рендера ([`Options::color_gs`]).
+    /// The S1-50 kinds with a gs rule by the stand rollback name (brief S1-50, 'One kind switch,
+    /// which is also the rollback'): they are put into the set of every render
+    /// ([`Options::color_gs`]).
     pub color_gs: ifpdf_color::ColorGs,
 }
 
-/// Флаги отката брифов S1-39, S1-40 и S1-49, доступные стенду по имени поля
-/// (`PDFE_STAND_ROLLBACK`, Р6 S1-39; Р7 S1-40; посадка 1 S1-49).
+/// The rollback flags of the briefs S1-39, S1-40 and S1-49 available to the stand by field name
+/// (`PDFE_STAND_ROLLBACK`, R6 of S1-39; R7 of S1-40; part 1 of S1-49).
 type StandFlag = fn(&mut Rollback) -> &mut bool;
 const STAND_ROLLBACKS: &[(&str, StandFlag)] = &[
     ("pattern_b_stroke_alone", |r| &mut r.pattern_b_stroke_alone),
@@ -659,13 +661,13 @@ const STAND_ROLLBACKS: &[(&str, StandFlag)] = &[
 ];
 
 impl Rollback {
-    /// Откат стенда (бриф S1-39, Р6): имена флагов этой задачи через запятую, как
-    /// `PDFE_STAND_ROLLBACK`; пустые имена пропускаются, неизвестное — ошибка с ним.
+    /// A stand rollback (brief S1-39, R6): the names of this task's flags separated by commas, as
+    /// `PDFE_STAND_ROLLBACK`; empty names are skipped, an unknown one — an error with it.
     #[doc(hidden)]
     pub fn from_stand(names: &str) -> Result<Rollback, String> {
         let mut rollback = Rollback::default();
         for name in names.split(',').map(str::trim).filter(|n| !n.is_empty()) {
-            // Вид S1-50 с правилом gs (бриф S1-50, посадка 1, «Инфраструктура» (в)).
+            // An S1-50 kind with a gs rule (brief S1-50, part 1, 'Infrastructure' (v)).
             if let Some(kind) = ifpdf_color::ColorKind::from_name(name)
                 && kind.has_gs_code()
             {
@@ -696,7 +698,7 @@ impl Rollback {
         Ok(rollback)
     }
 
-    /// Имена действующих флагов отката стенда ([`Rollback::from_stand`]).
+    /// The names of the stand rollback flags in effect ([`Rollback::from_stand`]).
     #[doc(hidden)]
     pub fn stand_names(&self) -> Vec<&'static str> {
         let mut rollback = *self;
@@ -716,41 +718,42 @@ pub const PROOF_TASK: &str = "S1-78";
 /// ([`ifpdf_color::Overrides::proof`]): refused, not rendered (brief S1-78-P3, item 6).
 pub const PROOF_WITH_TRANSPARENCY: &str = "proof profile with transparency";
 
-/// Подстановка невстроенного простого шрифта вне карты в заметке шрифта (класс 2; бриф
-/// S1-41, Р6): по флагам дескриптора. Стенд считает такие заметки строкой «текст
-/// подстановкой».
+/// A substitution of a non-embedded simple font outside the map in a font note (class 2; brief
+/// S1-41, R6): by the descriptor flags. The stand counts such notes as the line 'text by
+/// substitution'.
 #[doc(hidden)]
 pub const SUBSTITUTE_FLAGS: &str = " by flags";
-/// То же — псевдоним gs (`Helv` → `Helvetica`).
+/// The same — a gs alias (`Helv` → `Helvetica`).
 #[doc(hidden)]
 pub const SUBSTITUTE_ALIAS: &str = " by a gs alias";
-/// Невстроенный CID-шрифт (бриф S1-41, Р7, Р8): заметка шрифта кончается этим текстом; стенд
-/// по ней ставит класс «по решению» (двойник — gs с тем же TTF).
+/// A non-embedded CID font (brief S1-41, R7, R8): the font note ends with this text; the stand puts
+/// the class 'by decision' by it (the twin — gs with the same TTF).
 #[doc(hidden)]
 pub const SUBSTITUTE_CJK: &str = "substituted with PDFE CJK Sans (by decision)";
-/// Счёт знаков подстановки CID, нарисованных пусто (нет глифа в наборе), — отдельной записью.
+/// The count of substituted CID characters drawn empty (no glyph in the set) — as a separate
+/// record.
 #[doc(hidden)]
 pub const SUBSTITUTE_CJK_BLANK: &str =
     "glyphs drawn blank: no glyph in PDFE CJK Sans (by decision)";
 
-/// Вид записи `pdf.by_standard`, у которого есть правило режима gs ([`Options::gs_mode`];
-/// бриф S1-39, Р6).
+/// The kind of a `pdf.by_standard` record that has a gs mode rule ([`Options::gs_mode`]; brief
+/// S1-39, R6).
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GsModeRecord {
-    /// Короткий код вида для отчёта стенда.
+    /// A short kind code for the stand report.
     pub code: &'static str,
-    /// Текст записи `pdf.by_standard` (`Warning::text`), побайтно.
+    /// The text of a `pdf.by_standard` record (`Warning::text`), byte for byte.
     pub text: &'static str,
 }
 
-/// Виды записей `pdf.by_standard` с правилом режима gs (бриф S1-39, Р6): только они и
-/// счёт обводок [`Spent::stroke_gs_differs`] открывают стенду ворота сверки в режиме gs.
-/// Запись вида без правила режима gs ворот не открывает: иначе ошибка ветки стандарта
-/// спряталась бы за чужой записью на той же странице. Вид входит сюда в том шаге, где
-/// готово его правило. Бриф S1-40 (Р7): изображение и трафарет с `op` под маской. Бриф
-/// S1-39: заливка узором-шейдингом в группе шейдинга (Р2, Р3), срез под маской (Р3), пиксель
-/// k отрезков строки — k нанесений (Р4).
+/// The kinds of `pdf.by_standard` records with a gs mode rule (brief S1-39, R6): only they and the
+/// stroke count [`Spent::stroke_gs_differs`] open the comparison gate for the stand in the gs mode.
+/// A record of a kind without a gs mode rule does not open the gate: otherwise an error of the
+/// standard branch would hide behind another record on the same page. A kind enters here at the
+/// step where its rule is ready. Brief S1-40 (R7): an image and stencil mask with `op` under a
+/// mask. Brief S1-39: a fill with a shading pattern in a shading group (R2, R3), a cut under a mask
+/// (R3), a pixel of k row segments — k paintings (R4).
 #[doc(hidden)]
 pub const GS_MODE_RECORDS: &[GsModeRecord] = &[
     GsModeRecord {
@@ -791,36 +794,37 @@ pub const GS_MODE_RECORDS: &[GsModeRecord] = &[
     },
 ];
 
-/// Запись `pdf.by_standard` точного под-счёта вида Ц1 (бриф S1-50, посадка 1): начало
-/// текста; за ним — число событий.
+/// A `pdf.by_standard` record of the exact sub-count of kind Ts1 (brief S1-50, part 1): the start
+/// of the text; after it — the number of events.
 #[doc(hidden)]
 pub const GRAY_BY_STANDARD: &str = "by the standard (ISO 32000-2 §10.3.2 → §10.4.2.3: DeviceGray → K = 1 − g; §11.7.2), gs differs: the K curve follows the intent, the buffer of a DeviceGray group and DeviceCMYK in it use the sGrey link; colour events: ";
-/// Запись `pdf.by_standard` под-счёта «первого события» Ц1 — оценка сверху (бриф S1-50,
-/// посадка 1): строка набора «совпал» с ней законна.
+/// A `pdf.by_standard` record of the 'first event' sub-count of Ts1 — an upper estimate (brief
+/// S1-50, part 1): a set row 'matched' with it is legitimate.
 #[doc(hidden)]
 pub const GRAY_FIRST_BY_STANDARD: &str = "by the standard (ISO 32000-2 §10.3.2 → §10.4.2.3: DeviceGray → K = 1 − g), gs differs only if the first gray event of the page under an intent other than Relative built the sGrey link (an upper estimate); colour events: ";
 
-/// Запись `pdf.by_standard` вида Ц2 (бриф S1-50, посадка 2): начало текста; за ним — число
-/// событий.
+/// A `pdf.by_standard` record of kind Ts2 (brief S1-50, part 2): the start of the text; after it —
+/// the number of events.
 #[doc(hidden)]
 pub const LAB_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.5.4; ICC.1:2022 §6.2.1: Lab relative to /WhitePoint, linear Bradford to D50), gs differs: Lab always relative to D50; colour events: ";
-/// Запись `pdf.by_standard` вида Ц3 (бриф S1-50, посадка 2): начало текста; за ним — число
-/// событий.
+/// A `pdf.by_standard` record of kind Ts3 (brief S1-50, part 2): the start of the text; after it —
+/// the number of events.
 #[doc(hidden)]
 pub const CAL_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.5.2–§8.6.5.3; ICC.1:2022 §6.2.1: CalRGB and CalGray use the exact gamma, linear Bradford to D50), gs differs: CAT02 and gamma ⌊γ·256⌋/256; colour events: ";
-/// Запись `pdf.by_standard` вида Ц4 (бриф S1-50, посадка 3): начало текста; за ним — число
-/// событий.
+/// A `pdf.by_standard` record of kind Ts4 (brief S1-50, part 3): the start of the text; after it —
+/// the number of events.
 #[doc(hidden)]
 pub const INTENT_DO_BY_STANDARD: &str = "by the standard (ISO 32000-2 §11.6.6: the group buffer is converted to the parent by the intent of the state at Do, an image group with /Matte uses its /Intent), gs differs: always RelativeColorimetric; buffer conversions: ";
 
-/// Запись `pdf.by_standard` вида Т6 (бриф S1-73 П1): начало текста; за ним — число
-/// исполнений ячейки узора внутри ячейки того же объекта с другим началом
-/// ([`Spent::pattern_nested`]). Ворота режима gs открывает счёт, а не текст записи.
+/// A `pdf.by_standard` record of kind T6 (brief S1-73 P1): the start of the text; after it — the
+/// number of executions of a pattern cell inside a cell of the same object with a different origin
+/// ([`Spent::pattern_nested`]). The gs mode gate is opened by the count, not by the text of the
+/// record.
 #[doc(hidden)]
 pub const PATTERN_NESTED_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.7.3.1, step b: a pattern cell starts from the state at the start of its parent stream, a pattern colour in it paints also inside the cell of the same pattern), gs differs: such a cell is empty, gs counts it as a cycle and reports a file repair; cells: ";
 
-/// Запись `pdf.by_standard` вида Ц5 (бриф S1-50, Ц5а): начало текста; за ним — число
-/// событий.
+/// A `pdf.by_standard` record of kind Ts5 (brief S1-50, Ts5a): the start of the text; after it —
+/// the number of events.
 #[doc(hidden)]
 pub const NAMES_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.6.4: the special colourant names are only All and None; an empty name, N, No, Non are colourants with their own plate), gs differs: a Separation with such a name goes through the alternate, a DeviceN component is not drawn; colour events: ";
 
@@ -831,8 +835,8 @@ pub const NAMES_BY_STANDARD: &str = "by the standard (ISO 32000-2 §8.6.6.4: the
 pub const TK_IN_TEXT_BY_STANDARD: &str = "by standard (ISO 32000-2 §9.3.8: TK set by gs between \
      BT and ET is ignored), gs otherwise applies it at once; gs operators: ";
 
-/// Запись `pdf.by_standard` вида Ц6 (бриф S1-50, посадка Ц6): начало текста; за ним — число
-/// поисков ресурса.
+/// A `pdf.by_standard` record of kind Ts6 (brief S1-50, part Ts6): the start of the text; after it
+/// — the number of resource lookups.
 #[doc(hidden)]
 pub const FORM_RESOURCES_BY_STANDARD: &str = "by the standard (ISO 32000-2 §7.8.3: a form without /Resources takes the resources of the page, wherever it is called from), gs differs: the resources of the calling stream; resource lookups with a different result: ";
 
@@ -888,8 +892,8 @@ pub const GROUP_CIE_BY_STANDARD: &str = "by the standard (ISO 32000-2 §11.7.2: 
      S1-50 step 5.0: a Device object linked from its default profile, OPM 1 on the linked \
      values); events: ";
 
-/// Коды ошибок gs О1–О13 по месту в [`Spent::compose_gs_differs`] (бриф S1-30, Р4; О12 —
-/// бриф S1-40; О13 — бриф S1-49).
+/// The gs error codes O1–O13 by place in [`Spent::compose_gs_differs`] (brief S1-30, R4; O12 —
+/// brief S1-40; O13 — brief S1-49).
 const GS_ERROR_CODES: [&str; ifpdf_blend::GS_ERRORS] = [
     "O1", "O2", "O3", "O4", "O5", "O6", "O7", "O8", "O9", "O10", "O11", "O12", "O13",
 ];
@@ -912,11 +916,11 @@ pub fn default_applied_text(key: ifpdf_content::DefaultKey) -> &'static str {
     }
 }
 
-/// Заметки [`DEFAULT_APPLIED`] страницы, раз на ключ (Gray, затем CMYK): `/DefaultGray`
-/// ICCBased или CalGray — всегда, `/DefaultCMYK` ICCBased — если байты профиля не равны
-/// байтам выходного (как `Profiles::cmyk_identity`; сверка — тем же путём, что у `/CS`
-/// группы). Список интерпретатора (`Outcome::default_applied`) и `/DefaultCMYK` у JPX
-/// `colr` 12 (рендер изображений). В обоих режимах; ворот режима gs не открывает.
+/// The [`DEFAULT_APPLIED`] notes of the page, once per key (Gray, then CMYK): `/DefaultGray`
+/// ICCBased or CalGray — always, `/DefaultCMYK` ICCBased — if the profile bytes are not equal to
+/// the bytes of the output one (as `Profiles::cmyk_identity`; the comparison — by the same path as
+/// the `/CS` of a group). The interpreter's list (`Outcome::default_applied`) and `/DefaultCMYK` of
+/// JPX `colr` 12 (image render). In both modes; it does not open the gs mode gate.
 fn default_applied(
     device: &mut device::Device<'_>,
     applied: &[(ifpdf_content::DefaultKey, Arc<ifpdf_content::ColorSpace>)],
@@ -949,18 +953,17 @@ fn default_applied(
         .collect())
 }
 
-/// Ворота сверки в режиме gs (S1-24; бриф S1-39, Р6; ревью диффа посадки 1, Ж1): счёт «по
-/// стандарту» страницы и виды, которые его дали, по порядку — обводки по стандарту
-/// ([`Spent::stroke_gs_differs`], вид `stroke`), ошибки gs О1–О12
-/// ([`Spent::compose_gs_differs`], вид — код ошибки), `/DefaultGray`, `/DefaultRGB`,
-/// `/DefaultCMYK` по стандарту ([`Spent::default_gs_differs`], вид `default_rgb` — имя с
-/// S1-34, ключи все три с посадки 2 S1-49), цвет-узор в начале ячейки того же объекта
-/// ([`Spent::pattern_nested`], вид `pattern_nested`; бриф S1-73 П1) и записи
-/// `pdf.by_standard` видов
-/// [`GS_MODE_RECORDS`] (текст побайтно, вид — его код). Записи прочих видов ворот не
-/// открывают. `TK` set by `gs` inside a text object opens the gate by its count
-/// [`Spent::tk_in_text`], kind `tk_in_text`, right after `pattern_nested` (brief S1-73-P3, D2);
-/// its record [`TK_IN_TEXT_BY_STANDARD`] is not in [`GS_MODE_RECORDS`].
+/// The comparison gate in the gs mode (S1-24; brief S1-39, R6; diff review of part 1, Zh1): the 'by
+/// the standard' count of the page and the kinds that gave it, in order — strokes by the standard
+/// ([`Spent::stroke_gs_differs`], kind `stroke`), gs errors O1–O12 ([`Spent::compose_gs_differs`],
+/// the kind — the error code), `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` by the standard
+/// ([`Spent::default_gs_differs`], kind `default_rgb` — the name from S1-34, all three keys since
+/// part 2 of S1-49), a pattern colour at the start of a cell of the same object
+/// ([`Spent::pattern_nested`], kind `pattern_nested`; brief S1-73 P1) and `pdf.by_standard` records
+/// of the kinds [`GS_MODE_RECORDS`] (the text byte for byte, the kind — its code). Records of other
+/// kinds do not open the gate. `TK` set by `gs` inside a text object opens the gate by its count
+/// [`Spent::tk_in_text`], kind `tk_in_text`, right after `pattern_nested` (brief S1-73-P3, D2); its
+/// record [`TK_IN_TEXT_BY_STANDARD`] is not in [`GS_MODE_RECORDS`].
 #[doc(hidden)]
 pub fn gs_mode_gate(rendered: &Rendered) -> (u64, Vec<&'static str>) {
     let mut count = 0u64;
@@ -976,14 +979,15 @@ pub fn gs_mode_gate(rendered: &Rendered) -> (u64, Vec<&'static str>) {
             kinds.push(code);
         }
     }
-    // `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` по стандарту (бриф S1-34, Р10; бриф
-    // S1-49, посадка 2): вид `default_rgb` (имя с S1-34).
+    // `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` by the standard (brief S1-34, R10; brief S1-49,
+    // part 2): the kind `default_rgb` (the name from S1-34).
     if rendered.spent.default_gs_differs > 0 {
         count = count.saturating_add(rendered.spent.default_gs_differs);
         kinds.push("default_rgb");
     }
-    // Цвет-узор в начале ячейки того же объекта (бриф S1-73 П1, Т6): вид `pattern_nested`
-    // по счёту, как `default_rgb`; запись с числом в [`GS_MODE_RECORDS`] не входит.
+    // A pattern colour at the start of a cell of the same object (brief S1-73 P1, T6): the kind
+    // `pattern_nested` by the count, as `default_rgb`; a record with a number is not in
+    // [`GS_MODE_RECORDS`].
     if rendered.spent.pattern_nested > 0 {
         count = count.saturating_add(rendered.spent.pattern_nested);
         kinds.push("pattern_nested");
@@ -994,8 +998,8 @@ pub fn gs_mode_gate(rendered: &Rendered) -> (u64, Vec<&'static str>) {
         count = count.saturating_add(rendered.spent.tk_in_text);
         kinds.push("tk_in_text");
     }
-    // Виды S1-50 с правилом gs (бриф S1-50, «Повторный рендер стенда»): виды без кода gs
-    // ворот не открывают.
+    // The S1-50 kinds with a gs rule (brief S1-50, 'The repeat render of the stand'): kinds without
+    // a gs code do not open the gate.
     for (kind, &n) in ifpdf_color::ColorKind::ALL
         .into_iter()
         .zip(&rendered.spent.color_gs_differs)
@@ -1019,7 +1023,7 @@ pub fn gs_mode_gate(rendered: &Rendered) -> (u64, Vec<&'static str>) {
     (count, kinds)
 }
 
-/// Поэлементно `f` двух счётов видов S1-50 ([`Spent::color_gs_differs`]).
+/// Element-wise `f` of two counts of the S1-50 kinds ([`Spent::color_gs_differs`]).
 fn kinds_with(
     a: &[u64; ifpdf_color::COLOR_KINDS],
     b: &[u64; ifpdf_color::COLOR_KINDS],
@@ -1161,7 +1165,7 @@ pub struct Plates {
 }
 
 impl Plates {
-    /// Те же пластины без отсчётов (`empty` — пустой буфер той же разрядности).
+    /// The same plates without samples (`empty` — an empty buffer of the same bit depth).
     fn clone_head(&self, empty: &dyn Fn(&Samples) -> Samples) -> Plates {
         Plates {
             width: self.width,
@@ -1212,7 +1216,7 @@ pub struct Spent {
     pub stroke_edges: u64,
     /// The pixels of thin stroke segments of the page ([`Limits::stroke_thin_pixels`]).
     pub stroke_thin_pixels: u64,
-    /// The hits of the 'gradient from strokes' recogniser by the memory written before a fill,
+    /// The hits of the 'gradient from strokes' recognizer by the memory written before a fill,
     /// an image or text (brief S1-24, R8): on a page with transparency in the resources the gs
     /// compositor would have
     /// erased this memory.
@@ -1309,7 +1313,7 @@ impl FontSpent {
             programs: spent.programs,
             opcodes: spent.opcodes,
             runs: spent.runs,
-            // Пик распаковки программы — временная память шрифтов (бомба Flate, A8).
+            // The peak of program decompression — the temporary memory of fonts (a Flate bomb, A8).
             memory: spent.memory.saturating_add(spent.decode) as u64,
             cache: spent.cache as u64,
         }
@@ -1453,8 +1457,8 @@ impl From<ifpdf_color::Error> for Error {
         match error {
             ifpdf_color::Error::Limit { what, need, limit } => Error::Limit { what, need, limit },
             ifpdf_color::Error::Pdf(error) => Error::Pdf(error),
-            // Профиль движка (вызывающего), а не файла: коды ошибок прежние (Контракт
-            // п. 3) — `pdf.unsupported` с текстом о профиле.
+            // The profile of the engine (the caller), not of the file: the error codes are the same
+            // (Contract item 3) — `pdf.unsupported` with a text about the profile.
             ifpdf_color::Error::Profile(text) => Error::Pdf(ifpdf_model::Error::new(
                 ifpdf_model::ErrorKind::Unsupported,
                 format!("engine profile: {text}"),
@@ -1463,9 +1467,9 @@ impl From<ifpdf_color::Error> for Error {
     }
 }
 
-/// Текст `pdf.by_standard` обводки (S1-24; ответ координатора 2026-11-29): раз на
-/// страницу, с числом обводок, нарисованных по ISO 32000-1 там, где gs иначе
-/// ([`Spent::stroke_gs_differs`]); без таких обводок — `None`.
+/// The `pdf.by_standard` text of a stroke (S1-24; coordinator's answer of 2026-11-29): once per
+/// page, with the number of strokes drawn by ISO 32000-1 where gs differs
+/// ([`Spent::stroke_gs_differs`]); without such strokes — `None`.
 fn stroke_by_standard(count: u64, text: u64) -> Option<String> {
     if count == 0 {
         return None;
@@ -1475,10 +1479,10 @@ fn stroke_by_standard(count: u64, text: u64) -> Option<String> {
         (2..=4, n) if !(12..=14).contains(&n) => "strokes",
         _ => "strokes",
     };
-    // Обводка пути глифа (бриф S1-18, шаг 5): перо и пунктир в пространстве
-    // пользователя, заливка и обводка по глифу — свой пункт.
+    // A stroke of a glyph path (brief S1-18, step 5): the pen and dash in user space, fill and
+    // stroke per glyph — its own item.
     let glyphs = if text > 0 {
-        // Оценка сверху (`Spent::text_stroke_gs_differs`): «до N».
+        // An upper estimate (`Spent::text_stroke_gs_differs`): 'up to N'.
         format!("; §9.3.6 text stroke in user space and by glyph, up to {text}")
     } else {
         String::new()
@@ -1488,8 +1492,8 @@ fn stroke_by_standard(count: u64, text: u64) -> Option<String> {
     ))
 }
 
-/// Тексты `pdf.by_standard` компоновщика (бриф S1-30, Р4): по записи на вид ошибки gs
-/// О1–О13 со счётом > 0 ([`Spent::compose_gs_differs`]), раз на страницу.
+/// The `pdf.by_standard` texts of the compositor (brief S1-30, R4): one record per gs error kind
+/// O1–O13 with a count > 0 ([`Spent::compose_gs_differs`]), once per page.
 fn compose_by_standard(
     differs: &[u64; ifpdf_blend::GS_ERRORS],
 ) -> impl Iterator<Item = String> + '_ {
@@ -1557,7 +1561,7 @@ fn compose_by_standard(
         })
 }
 
-/// Предупреждение рендера: без строк файла — признаки и числа.
+/// A render warning: without file lines — flags and numbers.
 pub(crate) fn warning(code: &'static str, text: String) -> Warning {
     Warning {
         code,
@@ -1567,7 +1571,7 @@ pub(crate) fn warning(code: &'static str, text: String) -> Warning {
     }
 }
 
-/// `Document` и `Options` делятся между потоками: страницы рендерятся независимо.
+/// `Document` and `Options` are shared between threads: pages are rendered independently.
 const _: fn() = || {
     fn shared<T: Send + Sync>() {}
     shared::<Options>();
@@ -1657,8 +1661,8 @@ fn color_options(options: &Options) -> ifpdf_color::Options {
     }
 }
 
-/// Плоскостей устройства RGB или серого (бриф S1-71, шаг 3 п. 4): `Red`, `Green`, `Blue`
-/// и при `alpha` `Alpha`, или `Gray`; `None` — пластины CMYK.
+/// The planes of an RGB or gray device (brief S1-71, step 3 item 4): `Red`, `Green`, `Blue` and
+/// with `alpha` `Alpha`, or `Gray`; `None` — CMYK plates.
 fn device_planes(options: &Options) -> Option<usize> {
     match options.process {
         Process::Cmyk => None,
@@ -1667,10 +1671,10 @@ fn device_planes(options: &Options) -> Option<usize> {
     }
 }
 
-/// Геометрия опций (бриф S1-78 П2а, п. 1–2): оси разрешения конечны и не меньше 1;
-/// пространство страницы — только с целым `dpi` и без холста; стороны холста конечны и
-/// больше 0, у `Fixed` и `Fit` сторона в пикселях — не больше `MAX_SIDE`. Иначе
-/// `render.options`.
+/// The geometry of the options (brief S1-78 P2a, items 1–2): the resolution axes are finite and at
+/// least 1; the page space — only with an integer `dpi` and without a canvas; the canvas sides are
+/// finite and greater than 0, for `Fixed` and `Fit` a side in pixels — no more than `MAX_SIDE`.
+/// Otherwise `render.options`.
 pub(crate) fn check_geometry(options: &Options) -> Result<(), Error> {
     if let Some(pair) = options.resolution {
         if !pair.iter().all(|r| r.is_finite() && *r >= 1.0) {
@@ -1711,11 +1715,11 @@ pub(crate) fn check_geometry(options: &Options) -> Result<(), Error> {
     Ok(())
 }
 
-/// Опции совместимы (бриф S1-71, шаг 3 п. 1): модель профиля вывода — [`Options::process`]
-/// (профиль, который не читается, отказывает прежним путём), `alpha` — только при `Rgb`,
-/// 16 бит — только при `Cmyk`. При `Cmyk` вывод не CMYK — прежний отказ `pdf.unsupported`
-/// (S1-15, Р13; тест `rules.rs` `engine_profiles_are_checked`), при `Rgb` и `Gray` —
-/// `render.options`.
+/// The options are compatible (brief S1-71, step 3 item 1): the model of the output profile —
+/// [`Options::process`] (a profile that cannot be read refuses by the former path), `alpha` — only
+/// with `Rgb`, 16 bit — only with `Cmyk`. With `Cmyk` a non-CMYK output — the former refusal
+/// `pdf.unsupported` (S1-15, R13; test `rules.rs` `engine_profiles_are_checked`), with `Rgb` and
+/// `Gray` — `render.options`.
 fn check_options(options: &Options) -> Result<(), Error> {
     use ifpdf_color::link::Model;
     check_geometry(options)?;
@@ -1758,8 +1762,8 @@ pub fn render(doc: &Document, page: &Page<'_>, options: &Options) -> Result<Rend
     render_measured(doc, page, options).0
 }
 
-/// Работа полос (аддитивные счётчики фазы Б, Р4): `pixels` и `touched` компоновщика,
-/// счётчики «gs иначе» компоновщика.
+/// The band work (additive counters of phase B, R4): `pixels` and `touched` of the compositor, the
+/// 'gs differently' counters of the compositor.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BandWork {
     pub(crate) pixels: u64,
@@ -1783,29 +1787,29 @@ impl BandWork {
     }
 }
 
-/// Проход рендера (бриф S1-36, Р2, Р3): строки страницы и работа полос прошлых
-/// проходов; итог прохода — его план и работа его полос.
+/// A render pass (brief S1-36, R2, R3): the rows of the page and the band work of the past passes;
+/// the result of a pass — its plan and the work of its bands.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Pass {
-    /// Строки прохода; `None` — у [`render`] вся страница, у [`render_rows`] — первый
-    /// проход по плану.
+    /// The rows of a pass; `None` — for [`render`] the whole page, for [`render_rows`] — the first
+    /// pass by the plan.
     pub(crate) rows: Option<std::ops::Range<u32>>,
-    /// Потоковый рендер: проходы по плану памяти.
+    /// A streaming render: passes by the memory plan.
     streaming: bool,
-    /// Работа полос прошлых проходов.
+    /// The band work of the past passes.
     pub(crate) carry: BandWork,
-    /// Итог: высота страницы и строк в проходе по плану.
+    /// The result: the height of the page and of the rows in a pass by the plan.
     plan: Option<(u32, u32)>,
-    /// Итог: работа полос этого прохода.
+    /// The result: the band work of this pass.
     bands: BandWork,
-    /// Кеш распаковки изображений между проходами страницы (S1-75 П3, Р2).
+    /// The image decompression cache between the passes of a page (S1-75 P3, R2).
     pub(crate) cache: image::Cache,
 }
 
-/// Оценка памяти фазы А (бриф S1-36, Р3, решение 8): потолки кешей и буферов по
-/// пределам — обтравка, глифы, FreeType, кеш цвета изображения, кеш цвета, данные и
-/// кодек изображения. Рабочая память заливки в оценку не входит: её предел — живой
-/// (повтор прохода с R / 2).
+/// The memory estimate of phase A (brief S1-36, R3, decision 8): the ceilings of the caches and
+/// buffers by the limits — the clip, glyphs, FreeType, the image colour cache, the colour cache,
+/// the image data and codec. The working memory of a fill is not in the estimate: its limit is live
+/// (a repeat of the pass with R / 2).
 fn a_memory(options: &Options) -> u64 {
     let l = &options.limits;
     [
@@ -1861,9 +1865,9 @@ fn plan_rows(
         Bits::Eight => 1u64,
         Bits::Sixteen => 2,
     };
-    // Строка прохода: пластины с запасом вдвое и буфер компоновщика без запаса (S1-75 П3,
-    // Р3: с запасом и на компоновщике проходов у ворот стало больше чем в 1,5 раза —
-    // `docs/tasks/S1-75/measurements.md`, «П3, шаг 5»).
+    // A pass row: the plates with a double reserve and the compositor buffer without a reserve
+    // (S1-75 P3, R3: with a reserve and on the compositor of passes at the gate there became more
+    // than 1.5 times as many — `docs/tasks/S1-75/measurements.md`, 'P3, step 5').
     let row = u64::from(geometry.width)
         .saturating_mul(
             (planes as u64)
@@ -1957,18 +1961,18 @@ pub fn render_rows_masked_measured(
 ) -> (Result<Rendered, Error>, Spent, ifpdf_content::Spent) {
     let mut total = Spent::default();
     let mut total_content = ifpdf_content::Spent::default();
-    // Наибольшая работа одного прохода по каждой величине — для проверки до прохода.
+    // The largest work of one pass per quantity — for the check before a pass.
     let mut each: Option<(Spent, ifpdf_content::Spent)> = None;
     let mut pass = Pass {
         streaming: true,
         ..Pass::default()
     };
-    // Высота страницы и строк в проходе — после первого прохода (план).
+    // The height of the page and of the rows in a pass — after the first pass (the plan).
     let mut plan: Option<(u32, u32)> = None;
     let mut y0 = 0u32;
     let mut memory = 0u64;
-    // Счёт `image_work`, прочитанный из кеша (S1-75 П3, Р2): в сумме проходов — только
-    // фактическая распаковка.
+    // The `image_work` count read from the cache (S1-75 P3, R2): in the sum over passes — only the
+    // actual decompression.
     let mut replayed = 0u64;
     let actual = |total: &Spent, replayed: u64| Spent {
         image_work: total.image_work.saturating_sub(replayed),
@@ -2004,7 +2008,7 @@ pub fn render_rows_masked_measured(
         }
         let rendered = match result {
             Ok(rendered) => rendered,
-            // Кеш держал память (S1-75 П3, Р2): сброс до конца страницы, тот же R.
+            // The cache held memory (S1-75 P3, R2): a reset until the end of the page, the same R.
             Err(Error::Limit { what: "memory", .. }) if pass.cache.used() => {
                 pass.cache.close();
                 continue;
@@ -2026,7 +2030,7 @@ pub fn render_rows_masked_measured(
             Samples::U8(_) => Samples::U8(Vec::new()),
             Samples::U16(_) => Samples::U16(Vec::new()),
         };
-        // Строки — приёмнику; у итога — имена и эквиваленты без отсчётов.
+        // The rows — to the receiver; in the result — names and equivalents without samples.
         let mut head = rendered.plates.clone_head(&empty);
         std::mem::swap(&mut head, &mut rendered.plates);
         // The mask of the pass goes with its rows; the outcome keeps none.
@@ -2105,8 +2109,8 @@ pub fn passes(
 ) -> Result<u32, Error> {
     check_options(options)?;
     let layout = geometry::layout(page, options)?.value;
-    // `unavailable` план не учитывает, рендер ([`run`]) — учитывает (строка очереди
-    // S1-51, П-У). Устройство RGB или серого (бриф S1-71): плоскостей плашек нет.
+    // The plan does not account for `unavailable`, the render ([`run`]) does (queue line S1-51,
+    // P-U). An RGB or gray device (brief S1-71): no spot colourant planes.
     let planes = match device_planes(options) {
         Some(_) => ifpdf_color::Planes::default(),
         None => ifpdf_color::planes(&census.inks, &options.color.color())?,
@@ -2114,11 +2118,11 @@ pub fn passes(
     let count = device_planes(options).unwrap_or_else(|| planes.count());
     let channels = compose_channels(options, page, &planes);
     let height = layout.geometry.height;
-    // Страница в памяти и с буфером компоновщика — один проход без обхода ресурсов (S1-75
-    // П3, Р3: иначе компоновщик решает, один ли проход). One pass only when the plan
-    // without the compositor is one pass too: below phase A and two compositor rows the
-    // plan with it falls back to one pass while the plan without it may have R ≥ 2 (S1-75
-    // P3, second diff review, 1).
+    // A page in memory and with a compositor buffer — one pass without a resource walk (S1-75 P3,
+    // R3: otherwise the compositor decides whether it is one pass). One pass only when the plan
+    // without the compositor is one pass too: below phase A and two compositor rows the plan with
+    // it falls back to one pass while the plan without it may have R ≥ 2 (S1-75 P3, second diff
+    // review, 1).
     let one_pass = |compose: Option<usize>| {
         plan_rows(options, &layout.geometry, count, compose).is_ok_and(|rows| rows >= height)
     };
@@ -2162,9 +2166,9 @@ pub fn passes(
     Ok(height.div_ceil(rows.max(1)).max(1))
 }
 
-/// Работа после ещё одного прохода: величины фазы А и интерпретатора — суммой, наибольшие
-/// — наибольшим, работа полос (`pixels`, `touched`, «gs иначе» компоновщика) — итогом
-/// прохода: она уже накоплена по строкам прошлых проходов (`Pass::carry`).
+/// The work after one more pass: the phase A and interpreter quantities — by sum, the largest — by
+/// maximum, the band work (`pixels`, `touched`, the compositor 'gs differently') — the result of
+/// the pass: it is already accumulated by the rows of past passes (`Pass::carry`).
 fn pass_sum(a: &Spent, b: &Spent) -> Spent {
     Spent {
         pixels: b.pixels,
@@ -2221,7 +2225,7 @@ fn pass_sum(a: &Spent, b: &Spent) -> Spent {
     }
 }
 
-/// Наибольшее по каждой величине у двух проходов (работа одного прохода).
+/// The largest per quantity of two passes (the work of one pass).
 fn pass_max(a: &Spent, b: &Spent) -> Spent {
     let max = |x: u64, y: u64| x.max(y);
     Spent {
@@ -2273,8 +2277,7 @@ fn pass_max(a: &Spent, b: &Spent) -> Spent {
     }
 }
 
-/// Работа интерпретатора после ещё одного прохода: счётчики работы — суммой, наибольшие
-/// — наибольшим.
+/// The interpreter work after one more pass: the work counters — by sum, the largest — by maximum.
 fn content_sum(a: &ifpdf_content::Spent, b: &ifpdf_content::Spent) -> ifpdf_content::Spent {
     ifpdf_content::Spent {
         operators: a.operators.saturating_add(b.operators),
@@ -2288,7 +2291,7 @@ fn content_sum(a: &ifpdf_content::Spent, b: &ifpdf_content::Spent) -> ifpdf_cont
     }
 }
 
-/// Первая величина работы всех проходов сверх предела страницы: имя, сумма, предел.
+/// The first quantity of the work of all passes beyond the page limit: name, sum, limit.
 fn pass_work_over(
     options: &Options,
     spent: &Spent,
@@ -2362,10 +2365,10 @@ fn run(
     pass: &mut Pass,
 ) -> Result<Rendered, Error> {
     check_options(options)?;
-    // Устройство RGB или серого (бриф S1-71, шаг 3): плоскостей устройства.
+    // An RGB or gray device (brief S1-71, step 3): the device planes.
     let device_planes = device_planes(options);
-    // Геометрия до интерпретатора: его цепочке gs нужна начальная CTM. Её отказ
-    // (`size`) — после переписи: неготовая страница отказывает списком.
+    // The geometry before the interpreter: its gs chain needs the initial CTM. Its refusal (`size`)
+    // — after the census: a not-ready page refuses with a list.
     let layout = geometry::layout(page, options);
     let device = match &layout {
         Ok(read) => read.value.geometry.device,
@@ -2384,24 +2387,25 @@ fn run(
     )?;
     let mut warnings = interpreter.warnings;
     let mut interpreter = interpreter.value;
-    // Режим gs: `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` по цепочке gs (бриф S1-34,
-    // Р10; бриф S1-49, посадка 2).
+    // The gs mode: `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` by the gs chain (brief S1-34, R10;
+    // brief S1-49, part 2).
     interpreter.set_gs_mode(options.gs_mode);
-    // Ц6 (бриф S1-50, посадка Ц6): форма без своих `/Resources` по стандарту берёт словарь
-    // страницы (ISO 32000-2 §7.8.3); вид в наборе (и в откате) — словарь вызывающего, как gs.
+    // Ts6 (brief S1-50, part Ts6): a form without its own `/Resources` takes the page dictionary by
+    // the standard (ISO 32000-2 §7.8.3); the kind in the set (and in the rollback) — the caller's
+    // dictionary, as gs.
     interpreter.set_form_resources_gs(
         options
             .color_gs
             .union(options.rollback.color_gs)
             .has(ifpdf_color::ColorKind::FormResources),
     );
-    // Printer's keys (brief S1-78-P3, п. 9): the census below takes `opaque` and
-    // `overprint_off` by itself and drops nothing.
+    // Printer's keys (brief S1-78-P3, item 9): the census below takes `opaque` and `overprint_off`
+    // by itself and drops nothing.
     interpreter.set_force(options.keys.force);
     let color = color_options(options);
-    // 1. Перепись: неготовое — отказ до выделения. An ICCBased whose `/Alternate` has
-    //    plates asks the converter whether its profile is processed (S1-50 C7, ruling
-    //    2026-12-06): one check with the painting; a converter only if asked.
+    // 1. The census: not-ready — a refusal before allocation. An ICCBased whose `/Alternate` has
+    //    plates asks the converter whether its profile is processed (S1-50 C7, ruling 2026-12-06):
+    //    one check with the painting; a converter only if asked.
     let mut checker: Option<ifpdf_color::Converter<'_>> = None;
     let no_planes = ifpdf_color::Planes::default();
     let mut icc = |space: &ifpdf_content::ColorSpace| {
@@ -2415,7 +2419,7 @@ fn run(
     let (census, census_spent) = interpreter.inks_measured_icc(page, &mut icc);
     *content = census_spent;
     let mut census = census?;
-    // Компоновщик (бриф S1-20, Р2): по ресурсам страницы, как gs (`research/27` §1).
+    // The compositor (brief S1-20, R2): by the page resources, as gs (`research/27` §1).
     let walked = gs_compositor::enabled(
         doc,
         page,
@@ -2434,10 +2438,10 @@ fn run(
     };
     content.items = content.items.max(walked.items);
     content.held = content.held.max(walked.held);
-    // По стандарту (ISO 32000-1 §11.3.5, §11.6.3): `/BM` массивом в содержимом смешивает,
-    // хотя gs по нему компоновщик не включает (`research/27` §1; замер R2). Без признака
-    // в ресурсах иной прозрачности на странице нет: `/AIS`, `/TK`, `/I` и `/K` групп без
-    // альфы и режима по стандарту ничего не меняют (V1, V11, P6).
+    // By the standard (ISO 32000-1 §11.3.5, §11.6.3): `/BM` as an array in the content blends,
+    // although gs does not enable the compositor for it (`research/27` §1; measurement R2). Without
+    // a flag in the resources there is no other transparency on the page: `/AIS`, `/TK`, `/I` and
+    // `/K` of groups without alpha and mode change nothing by the standard (V1, V11, P6).
     let by_standard = !walked.found && census.features.contains(&Feature::BlendMode);
     // S1-50 C9: the page group colour space acts by itself ([`page_cs_composes`]); kind
     // `page_cs` in the set — the gs rule, only with transparency in the resources.
@@ -2449,14 +2453,14 @@ fn run(
     if composing {
         census.features.insert(Feature::GsCompositor);
     }
-    // Устройство RGB или серого (бриф S1-71, шаг 3 п. 2): компоновщик на каждой странице;
-    // признак переписи не ставится (своего неготового у компоновщика нет, бриф S1-73 П2).
+    // An RGB or gray device (brief S1-71, step 3 item 2): the compositor on every page; the census
+    // flag is not set (the compositor has no not-ready of its own, brief S1-73 P2).
     let gs_composing = composing;
     let composing = composing || device_planes.is_some();
     let mut missing = census::missing(&census.features);
     census::default_space_kinds(&mut missing, &census.repairs);
-    // A proof profile on a page that goes to the compositor is refused in this part
-    // (brief S1-78-P3, п. 6); under `opaque` the page does not go there.
+    // A proof profile on a page that goes to the compositor is refused in this part (brief
+    // S1-78-P3, item 6); under `opaque` the page does not go there.
     let proof = options
         .keys
         .color
@@ -2479,16 +2483,16 @@ fn run(
                 .into(),
         ));
     }
-    // 2. Геометрия.
+    // 2. Geometry.
     let Read {
         value: layout,
         warnings: geometry_warnings,
     } = layout?;
     warnings.extend(geometry_warnings);
-    // 3. Плоскости по краскам переписи (бриф S1-15, Р3): предел `spots` и оценка памяти
-    //    плоскостей — до прогона.
-    //    Устройство RGB или серого (бриф S1-71, шаг 3 п. 3): плоскостей плашек нет,
-    //    `unavailable` не читается.
+    // 3. Planes by the colourants of the census (brief S1-15, R3): the `spots` limit and the memory
+    //    estimate of the planes — before the run.
+    //    An RGB or gray device (brief S1-71, step 3 item 3): no spot colourant planes,
+    //    `unavailable` is not read.
     let color_limits = options.color.color();
     let planes = match device_planes {
         Some(_) => ifpdf_color::Planes::default(),
@@ -2505,15 +2509,15 @@ fn run(
             limit: options.limits.plate_samples,
         });
     }
-    // Проходы (Р2, Р3): потоковый рендер — строки прохода по плану памяти.
+    // Passes (R2, R3): a streaming render — the rows of a pass by the memory plan.
     if pass.streaming && pass.rows.is_none() {
         let compose = composing.then(|| compose_channels(options, page, &planes));
         let rows = plan_rows(options, &layout.geometry, count, compose)?;
         pass.plan = Some((layout.geometry.height, rows));
         pass.rows = Some(0..rows);
     }
-    // Кеш распаковки (S1-75 П3, Р2): наполняется, только если по плану проходов больше
-    // одного, и не на последнем.
+    // The decompression cache (S1-75 P3, R2): filled only if the pass plan has more than one pass,
+    // and not on the last.
     let filling = pass.streaming
         && pass
             .rows
@@ -2536,9 +2540,9 @@ fn run(
             limit: options.limits.memory,
         });
     }
-    // 4. Прогон с приёмником-устройством (`color` — before the census).
-    // Шрифты (бриф S1-18, Р14): библиотеку FreeType создаёт рендер страницы, если
-    // перепись дала текст; между страницами она не живёт.
+    // 4. The run with the device receiver (`color` — before the census).
+    // Fonts (brief S1-18, R14): the FreeType library is created by the page render if the census
+    // gave text; it does not live between pages.
     let library = match census.features.iter().any(|f| is_text(*f)) {
         true => Some(
             ifpdf_font::Library::new(&options.fonts.limits().freetype).map_err(|e| {
@@ -2562,8 +2566,8 @@ fn run(
         pass,
     )?;
     device.images.cache = Some(&mut pass.cache);
-    // Список закраски (бриф S1-36, Р2, устройство II): фаза А — этот поток, фаза Б —
-    // `threads − 1` потоков и этот после А; полосы — по порядку строк.
+    // The fill list (brief S1-36, R2, device II): phase A — this thread, phase B — `threads − 1`
+    // threads and this one after A; the bands — in row order.
     let (outcome, run_spent, list_error) = match device.pipe() {
         None => {
             let (outcome, run_spent) = interpreter.run_measured(page, &mut device);
@@ -2608,20 +2612,21 @@ fn run(
                 .into(),
         ));
     }
-    // 5. CMYK-эквиваленты пластин (бриф S1-16, Р10) — до снятия записей перевода цвета:
-    //    их отказ и неготовый вид запасного идут в те же записи.
-    //    Устройство RGB или серого (бриф S1-71, шаг 3 п. 4): эквивалентов нет.
+    // 5. CMYK equivalents of the plates (brief S1-16, R10) — before taking off the colour
+    //    conversion records: their refusal and the not-ready kind of the alternate go into the same
+    //    records.
+    //    An RGB or gray device (brief S1-71, step 3 item 4): no equivalents.
     let equivalents = match device_planes {
         Some(_) => Ok(()),
         None => device.equivalents(&planes),
     };
     *spent = device.spent();
     equivalents?;
-    // Заметка `/Default*` файла (бриф S1-49, посадка 2) — до снятия переводчика: профиль
-    // CMYK сверяется с выходным.
+    // The `/Default*` note of the file (brief S1-49, part 2) — before taking off the converter: the
+    // CMYK profile is compared with the output one.
     let applied = default_applied(&mut device, &outcome.default_applied)?;
-    // 6. Жалобы gs и неготовые виды перевода цвета — отказ после прохода, плоскости
-    //    отбрасываются (бриф S1-15, Р11; «черновик» — как gs).
+    // 6. The gs complaints and not-ready kinds of the colour conversion — a refusal after the pass,
+    //    the planes are discarded (brief S1-15, R11; 'draft' — as gs).
     let color_notes = device.take_notes();
     let unready = device.unready();
     let unexpected = device.unexpected();
@@ -2629,7 +2634,7 @@ fn run(
     let text_warnings = device.take_text_warnings();
     let mut unready_kinds = kinds(&color_notes.skipped);
     let mut repair_kinds = kinds(&color_notes.repairs);
-    // Краски без эквивалента — после причины (ревью диффа шага 4 S1-16, п. 1).
+    // Colourants without an equivalent — after the cause (diff review of step 4 of S1-16, item 1).
     for (unready, kind) in std::mem::take(&mut device.equivalent_kinds) {
         if unready {
             unready_kinds.push(kind);
@@ -2637,15 +2642,15 @@ fn run(
             repair_kinds.push(kind);
         }
     }
-    // Виды изображений по ходу (бриф S1-17, Р3, Р16): Г — к жалобам gs с приставкой
-    // «изображение: » (перепись видов корпуса отличает их от жалоб содержимого и цвета),
-    // R7+ — своей группой.
+    // The image kinds along the way (brief S1-17, R3, R16): G — to the gs complaints with the
+    // prefix 'image: ' (the census of the corpus kinds tells them from the complaints of content
+    // and colour), R7+ — its own group.
     let mut images = device.images.take_notes();
     for text in &mut images.repairs {
         text.insert_str(0, "image: ");
     }
     repair_kinds.extend(images.repairs.iter().cloned());
-    // Компоновщик (бриф S1-20, Р13): жалобы gs — «Илья», виды без модели — `R10+`.
+    // The compositor (brief S1-20, R13): gs complaints — 'Ilya', kinds without a model — `R10+`.
     let mut refused = refused;
     if let Some(compose) = &device.compose {
         repair_kinds.extend(compose.repairs.iter().cloned());
@@ -2655,7 +2660,7 @@ fn run(
             kind: kind.clone(),
         }));
     }
-    // Жалобы gs шейдингов (бриф S1-19, Р8) — к жалобам gs.
+    // The gs complaints of shadings (brief S1-19, R8) — to the gs complaints.
     let shade_repairs = std::mem::take(&mut device.shading.repairs);
     repair_kinds.extend(shade_repairs.iter().cloned());
     let shade_warnings = device.shading.take_warnings();
@@ -2673,8 +2678,8 @@ fn run(
         }
     }
     let smooth = device.take_smooth();
-    // Жалобы gs компоновщика (Р13): в «черновике» рисование идёт как у gs, жалоба — в
-    // `repairs` (ревью диффа шага 4, п. 6).
+    // The gs complaints of the compositor (R13): in a 'draft' drawing goes as in gs, the complaint
+    // — into `repairs` (diff review of step 4, item 6).
     let compose_repairs: Vec<String> = device
         .compose
         .as_ref()
@@ -2685,15 +2690,15 @@ fn run(
         .as_ref()
         .map(|compose| compose.standard.clone())
         .unwrap_or_default();
-    // Узоры-плитки (бриф S1-49, посадка 3): записи «по стандарту, gs иначе».
+    // Tiling patterns (brief S1-49, part 3): 'by the standard, gs differently' records.
     compose_standard.extend(device.tiling_standard.iter().cloned());
-    // Бриф S1-40, Р5: читаем как gs там, где стандарт запрещает (маска с `/CS` Lab).
+    // Brief S1-40, R5: we read as gs where the standard forbids (a mask with `/CS` Lab).
     let compose_reading: Vec<String> = device
         .compose
         .as_ref()
         .map(|compose| compose.reading.clone())
         .unwrap_or_default();
-    // 7. Пластины.
+    // 7. Plates.
     pass.bands = device.bands();
     let plates = device.finish()?;
     *spent = plates.1;
@@ -2738,8 +2743,8 @@ fn run(
     if let Some(text) = stroke_by_standard(spent.stroke_gs_differs, spent.text_stroke_gs_differs) {
         warnings.push(warning(ifpdf_content::BY_STANDARD, text));
     }
-    // Виды Ц1 (бриф S1-50, посадка 1), Ц2, Ц3 (посадка 2), Ц4 (посадка 3), Ц5 (Ц5а), Ц6
-    // (посадка Ц6), Т6 (бриф S1-73 П1): запись на каждый под-счёт > 0, с числом.
+    // The kinds Ts1 (brief S1-50, part 1), Ts2, Ts3 (part 2), Ts4 (part 3), Ts5 (Ts5a), Ts6 (part
+    // Ts6), T6 (brief S1-73 P1): a record for each sub-count > 0, with the number.
     for (text, n) in [
         (GRAY_BY_STANDARD, spent.color.gray_exact),
         (GRAY_FIRST_BY_STANDARD, spent.color.gray_first),
@@ -2826,8 +2831,8 @@ fn run(
             .into_iter()
             .map(|(code, text)| warning(code, text)),
     );
-    // `pdf.by_standard` — раз на страницу каждый текст: чтение и рендер могут сказать
-    // одно и то же (обтравка без глифов и из глифов без контура).
+    // `pdf.by_standard` — once per page for each text: reading and render can say the same (a clip
+    // without glyphs and from glyphs without an outline).
     let mut said = std::collections::BTreeSet::new();
     warnings.retain(|w| w.code != ifpdf_content::BY_STANDARD || said.insert(w.text.clone()));
     let mut repairs = outcome.repairs;
@@ -2884,8 +2889,8 @@ fn run(
     })
 }
 
-/// Нарисованная прозрачность — для отката A3 (V2) «включение по нарисованному»: альфа,
-/// режим, мягкая маска, группа формы, маска изображения.
+/// The drawn transparency — for the rollback A3 (V2) 'enabling by what was drawn': alpha, mode,
+/// soft mask, form group, image mask.
 fn drawn_transparency(feature: Feature) -> bool {
     matches!(
         feature,
@@ -2898,7 +2903,7 @@ fn drawn_transparency(feature: Feature) -> bool {
     )
 }
 
-/// Признак текста: странице нужны шрифты.
+/// The text flag: the page needs fonts.
 pub(crate) fn is_text(feature: Feature) -> bool {
     matches!(
         feature,
@@ -2918,7 +2923,7 @@ pub(crate) fn is_text(feature: Feature) -> bool {
     )
 }
 
-/// Виды записей перевода цвета: текст без кода и без метки `R5+: `.
+/// The kinds of colour conversion records: the text without a code and without the label `R5+: `.
 fn kinds(notes: &[Warning]) -> Vec<String> {
     notes
         .iter()
@@ -2931,7 +2936,7 @@ fn kinds(notes: &[Warning]) -> Vec<String> {
         .collect()
 }
 
-/// Наибольшее по каждому полю: перепись и прогон.
+/// The largest per field: the census and the run.
 fn max_content(a: ifpdf_content::Spent, b: ifpdf_content::Spent) -> ifpdf_content::Spent {
     ifpdf_content::Spent {
         operators: a.operators.max(b.operators),
@@ -2945,11 +2950,11 @@ fn max_content(a: ifpdf_content::Spent, b: ifpdf_content::Spent) -> ifpdf_conten
     }
 }
 
-/// Без повторов, в порядке появления.
+/// Without repeats, in order of appearance.
 fn dedup(warnings: &mut Vec<Warning>) {
     let mut seen = BTreeSet::new();
     warnings.retain(|w| seen.insert((w.code, w.text.clone(), w.object, w.offset)));
 }
 
-/// Признаки, которые устройство встретило без переписи (защита: перепись их не дала).
+/// The flags that the device met without a census (guard: the census did not give them).
 pub(crate) type Features = BTreeSet<Feature>;

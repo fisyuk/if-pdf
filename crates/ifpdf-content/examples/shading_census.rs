@@ -1,16 +1,16 @@
-//! Перепись шейдингов корпуса (бриф S1-19, шаг 0; S1-28, Р1 и Р5: `Order 3` вне
-//! шейдингов и ключи `/ExtGState` паттерна — таблицы отчёта и `pattern_keys.tsv`).
+//! Census of the corpus shadings (brief S1-19, step 0; S1-28, R1 and R5: `Order 3` outside shadings
+//! and the `/ExtGState` keys of a pattern; the report tables and `pattern_keys.tsv`).
 //!
-//! Запуск: `cargo run --release -p ifpdf-content --example shading_census -- <список>
-//! [<папка>]`. Список — строки «путь» или «путь<TAB>метка». В stdout — только счёт (без
-//! путей, имён и `/Info`); в `<папка>` (вне git) — `pages.tsv` (страница: шейдинги,
-//! ветки и виды) и `exceptions.tsv` (страницы с ветками Р11 и видами Р8 — исключения
-//! для A4), где вход назван меткой или путём.
+//! Run: `cargo run --release -p ifpdf-content --example shading_census -- <list> [<folder>]`. The
+//! list holds lines 'path' or 'path<TAB>label'. Stdout gets only counts (no paths, names or
+//! `/Info`); `<folder>` (outside git) gets `pages.tsv` (page: shadings, branches and kinds) and
+//! `exceptions.tsv` (pages with R11 branches and R8 kinds: the exceptions for A4), where the input
+//! is named by label or path.
 //!
-//! Только чтение через публичный API: прогон страницы интерпретатором, события `sh` и
-//! заливки паттерном-шейдингом, словари — `ifpdf_model::Value`, потоки сеток —
-//! `Document::decode`. Правила видов — замеры шага 0 (`docs/tasks/S1-19/measurements.md`)
-//! и `research/26` §2, §6.8, §6.9, §11.1, §12.1.
+//! Read-only through the public API: a run of the interpreter over a page, `sh` events and fills
+//! with a shading pattern, dictionaries as `ifpdf_model::Value`, mesh streams through
+//! `Document::decode`. The rules of the kinds are the measurements of step 0
+//! (`docs/tasks/S1-19/measurements.md`) and `research/26` §2, §6.8, §6.9, §11.1, §12.1.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -19,28 +19,28 @@ use ifpdf_content::{ColorSpace, Feature, Flow, Interpreter, Options, Paint, Pain
 use ifpdf_model::filter::Work;
 use ifpdf_model::{Bytes, Document, Limits, ObjId, Object, Value};
 
-/// Распакованных байт одного потока сетки не больше.
+/// At most this many decompressed bytes of one mesh stream.
 const MESH_BUDGET: usize = 256 * 1024 * 1024;
 
-/// Откуда шейдинг.
+/// Where the shading comes from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Via {
     Sh,
     Pattern,
 }
 
-/// Одно рисование шейдинга.
+/// One drawing of a shading.
 struct Use {
     via: Via,
     shading: Value,
     space: Arc<ColorSpace>,
-    /// `/SM` состояния у `sh`; у паттерна — `/SM` его `/ExtGState` (замер шага 0:
-    /// `/SM` состояния у паттерна не действует).
+    /// `/SM` of the state for `sh`; for a pattern, the `/SM` of its `/ExtGState` (step 0
+    /// measurement: the `/SM` of the state does not apply to a pattern).
     smoothness: Option<f64>,
     transfer: bool,
-    /// Ключи `/ExtGState` паттерна со значениями (S1-28, Р5); у `sh` — пусто.
+    /// The `/ExtGState` keys of a pattern with their values (S1-28, R5); empty for `sh`.
     ext: Vec<String>,
-    /// Ключ повтора на странице.
+    /// Repeat key on the page.
     key: (Via, Option<ObjId>, Option<ObjId>),
 }
 
@@ -51,7 +51,7 @@ struct Collector<'d> {
     repeats: usize,
 }
 
-/// Разыменовать ссылку (не глубже 8 шагов).
+/// Resolve a reference (at most 8 steps deep).
 fn deref(doc: &Document, value: Value) -> Option<Value> {
     let mut value = value;
     for _ in 0..8 {
@@ -75,7 +75,7 @@ fn number(object: &Object) -> Option<f64> {
     }
 }
 
-/// Массив чисел (элементы могут быть ссылками); `None` — не массив чисел.
+/// Array of numbers (the elements may be references); `None` means not an array of numbers.
 fn numbers(doc: &Document, value: &Value) -> Option<Vec<f64>> {
     let Some(Object::Array(items)) = value.object() else {
         return None;
@@ -172,7 +172,7 @@ impl Sink for Collector<'_> {
             return Flow::Continue;
         }
         let state = paint.state;
-        // `/TR`, `/TR2` не тождественны: имена `/Identity` и `/Default` — тождество.
+        // `/TR`, `/TR2` are not identity: the names `/Identity` and `/Default` are identity.
         let identity = |v: &Option<Value>| {
             v.as_ref().is_none_or(|v| matches!(v.object(), Some(Object::Name(n)) if matches!(n.as_bytes(), b"Identity" | b"Default")))
         };
@@ -213,8 +213,8 @@ impl Sink for Collector<'_> {
     }
 }
 
-/// Значение ключа `/ExtGState` коротко: имя, число, булево; прочее — вид (без
-/// содержимого строк).
+/// A value of an `/ExtGState` key in short form: name, number, boolean; anything else is a kind
+/// (without the string content).
 fn short(doc: &Document, object: &Object) -> String {
     match object {
         Object::Null => "null".into(),
@@ -244,10 +244,10 @@ fn short(doc: &Document, object: &Object) -> String {
     }
 }
 
-// ---------- `Order 3` вне шейдингов (S1-28, Р1) ----------
+// ---------- `Order 3` outside shadings (S1-28, R1) ----------
 
-/// Табличные функции `/Order 3` на странице: в шейдингах, вне их, вне их с `Decode`
-/// шире `Range` (по словарю).
+/// `/Order 3` table functions on the page: in shadings, outside them, outside them with `Decode`
+/// wider than `Range` (by dictionary).
 #[derive(Default)]
 struct Order3 {
     inside: usize,
@@ -255,10 +255,10 @@ struct Order3 {
     outside_wide: usize,
 }
 
-/// Узлов обхода ресурсов одной страницы не больше.
+/// At most this many walk nodes of the resources of one page.
 const WALK_BUDGET: usize = 1 << 20;
 
-/// Число, в том числе по ссылке.
+/// Number, also through a reference.
 fn direct_number(doc: &Document, object: &Object) -> Option<f64> {
     match object {
         Object::Ref(id) => doc.value(*id).ok()??.object().and_then(number),
@@ -266,7 +266,7 @@ fn direct_number(doc: &Document, object: &Object) -> Option<f64> {
     }
 }
 
-/// Массив чисел, в том числе по ссылке.
+/// Array of numbers, also through a reference.
 fn direct_numbers(doc: &Document, object: &Object) -> Option<Vec<f64>> {
     let items = match object {
         Object::Array(items) => items.clone(),
@@ -343,7 +343,7 @@ impl Walk<'_> {
             }
         }
         for (name, value) in dict.iter() {
-            // Обратные и соседние ссылки дерева страниц, аннотаций и структуры.
+            // Back and neighbour references of the page tree, annotations and structure.
             if matches!(
                 name.as_bytes(),
                 b"Parent" | b"P" | b"Dest" | b"Prev" | b"Next" | b"First" | b"Last" | b"Popup"
@@ -355,7 +355,7 @@ impl Walk<'_> {
     }
 }
 
-/// Обход ресурсов страницы и её аннотаций.
+/// Walk of the page resources and of its annotations.
 fn order3(doc: &Document, page: &ifpdf_model::Page<'_>) -> Order3 {
     let mut walk = Walk {
         doc,
@@ -370,9 +370,9 @@ fn order3(doc: &Document, page: &ifpdf_model::Page<'_>) -> Order3 {
     walk.out
 }
 
-// ---------- разбор одного шейдинга ----------
+// ---------- parse of one shading ----------
 
-/// Что видно по словарю и потоку.
+/// What is visible from the dictionary and the stream.
 #[derive(Default)]
 struct Facts {
     kind: i64,
@@ -381,12 +381,12 @@ struct Facts {
     extend: String,
     bbox: bool,
     background: bool,
-    /// Ветки Р11: «a» — Lab, ICC с `Range` вне [0, 1]; «b» — табличная `Order 3`, со
-    /// входами больше 1 или выходами больше 8; «c» — `/TR`.
+    /// R11 branches: 'a' is Lab, ICC with `Range` outside [0, 1]; 'b' is a table `Order 3` with
+    /// more than 1 input or more than 8 outputs; 'c' is `/TR`.
     branches: BTreeSet<&'static str>,
-    /// Виды Р8 (жалоба gs по замеру шага 0).
+    /// R8 kinds (a gs complaint, by the step 0 measurement).
     complaints: BTreeSet<&'static str>,
-    /// Молчаливые странности (gs молчит, замер шага 0).
+    /// Silent oddities (gs says nothing, step 0 measurement).
     quirks: BTreeSet<&'static str>,
 }
 
@@ -415,7 +415,7 @@ fn family(space: &ColorSpace) -> String {
     }
 }
 
-/// Ветка (а): Lab или ICC с `Range` вне [0, 1] (у Indexed — по базе).
+/// Branch (a): Lab or ICC with `Range` outside [0, 1] (for Indexed, by the base).
 fn branch_a(doc: &Document, space: &ColorSpace) -> bool {
     match space {
         ColorSpace::Lab(_) => true,
@@ -435,7 +435,7 @@ fn branch_a(doc: &Document, space: &ColorSpace) -> bool {
     }
 }
 
-/// Функция: (входов, выходов); описание — в `out`, ветка (б) — в `facts`.
+/// Function: (inputs, outputs); the description goes to `out`, branch (b) to `facts`.
 fn function(
     doc: &Document,
     value: &Value,
@@ -484,7 +484,7 @@ fn function(
                 let sub = deref(doc, list.item(k)?)?;
                 let (_, out) = function(doc, &sub, depth + 1, facts)?;
                 outputs = Some(out);
-                // У подфункции `Domain` накрывает свою пару `Encode` (замер: случай 165).
+                // In a subfunction `Domain` covers its `Encode` pair (measurement: case 165).
                 if let (Some(d), Some(pair)) = (
                     key(doc, &sub, b"Domain").and_then(|d| numbers(doc, &d)),
                     encode.get(2 * k..2 * k + 2),
@@ -504,7 +504,7 @@ fn function(
     }
 }
 
-/// `Function` шейдинга: одна или массив по компоненте.
+/// `Function` of a shading: one, or an array with one per component.
 fn functions(
     doc: &Document,
     shading: &Value,
@@ -659,7 +659,7 @@ fn facts(doc: &Document, item: &Use) -> Facts {
     f
 }
 
-/// `Domain` функции накрывает `Domain` шейдинга (замер: случаи 164, 165).
+/// `Domain` of a function covers `Domain` of the shading (measurement: cases 164, 165).
 fn cover(f: &mut Facts, domain_f: Option<&[f64]>, domain_s: &[f64]) {
     let Some(df) = domain_f else { return };
     for (pair_f, pair_s) in df.chunks(2).zip(domain_s.chunks(2)) {
@@ -671,7 +671,7 @@ fn cover(f: &mut Facts, domain_f: Option<&[f64]>, domain_s: &[f64]) {
     }
 }
 
-/// Чтение потока сетки: флаги, обрывы (`research/26` §11.1, §12.1; замер шага 0).
+/// Reading of the mesh stream: flags, truncations (`research/26` §11.1, §12.1; step 0 measurement).
 fn mesh(doc: &Document, shading: &Value, kind: i64, components: usize, f: &mut Facts) {
     let bpc = int_key(doc, shading, b"BitsPerCoordinate").unwrap_or(-1);
     let bpcm = int_key(doc, shading, b"BitsPerComponent").unwrap_or(-1);
@@ -792,7 +792,7 @@ fn mesh(doc: &Document, shading: &Value, kind: i64, components: usize, f: &mut F
     }
 }
 
-// ---------- страницы ----------
+// ---------- pages ----------
 
 #[derive(Default)]
 struct Totals {
@@ -811,8 +811,8 @@ struct Totals {
     unique: BTreeSet<(usize, ObjId)>,
     by: BTreeMap<String, BTreeMap<String, usize>>,
     blockers: BTreeMap<String, usize>,
-    /// Страницы без R10, но не готовые: по задаче — страниц и страниц, которые ждут
-    /// только её.
+    /// Pages without R10 that are still not ready: by task, the pages and the pages that wait only
+    /// for it.
     tasks: BTreeMap<String, (usize, usize)>,
     repeats: usize,
     repairs: BTreeMap<String, usize>,
@@ -829,11 +829,12 @@ impl Totals {
     }
 }
 
-/// Признак готов — как `ifpdf_render::missing` после части 3 (`crates/ifpdf-render/src/
-/// census.rs`: задачи R4, R5, R7, R8, R11 — слои с части 1 S1-21, вид аннотаций — с
-/// части 2; из R9 — все типы шейдинга 1–7 и паттерн-шейдинг; обводка паттерном).
-/// Сверка: страницы «готовы» здесь — те же, что с тегом `ready` у примера `census`
-/// (`measurements.md` §14).
+/// A feature is ready as in `ifpdf_render::missing` after part 3
+/// (`crates/ifpdf-render/src/census.rs`: tasks R4, R5, R7, R8, R11 (layers since part 1 of S1-21,
+/// annotation appearance since part 2); of R9 all shading types 1–7 and the shading pattern;
+/// stroking with a pattern).
+/// Cross-check: the pages that are 'ready' here are the same as those tagged `ready` in the
+/// `census` example (`measurements.md` §14).
 fn ready_task(feature: Feature) -> bool {
     matches!(
         feature.task(),
@@ -855,7 +856,7 @@ fn ready_task(feature: Feature) -> bool {
 fn main() {
     let mut args = std::env::args().skip(1);
     let Some(list) = args.next() else {
-        eprintln!("нужен список: путь или путь<TAB>метка");
+        eprintln!("a list is needed: a path or path<TAB>label");
         std::process::exit(2);
     };
     let out_dir = args.next();
@@ -1011,7 +1012,7 @@ fn main() {
                     t.count("BBox", if f.bbox { "есть" } else { "нет" });
                     t.count("Background", if f.background { "есть" } else { "нет" });
                     let sm_text = match (via, sm) {
-                        (Via::Sh, Some(v)) => format!("sh {v}"), // 0 — не ставился или 0
+                        (Via::Sh, Some(v)) => format!("sh {v}"), // 0: not set, or 0
                         (Via::Pattern, Some(v)) => format!("паттерн {v}"),
                         (Via::Pattern, None) => "паттерн без /SM".into(),
                         (Via::Sh, None) => "sh ?".into(),
@@ -1122,11 +1123,11 @@ fn main() {
             || std::fs::write(dir.join("exceptions.tsv"), &exceptions).is_err()
             || std::fs::write(dir.join("pattern_keys.tsv"), &pattern_keys).is_err()
         {
-            eprintln!("{}: не записать", dir.display());
+            eprintln!("{}: cannot write", dir.display());
             std::process::exit(2);
         }
     }
-    print!("{}", report("Корпус (список целиком)", &totals));
+    print!("{}", report("Corpus (the whole list)", &totals));
     print!("{}", report("prod-1…3", &prod));
 }
 
@@ -1135,12 +1136,12 @@ fn report(title: &str, t: &Totals) -> String {
     let _ = writeln!(out, "## {title}\n");
     let _ = writeln!(
         out,
-        "- Файлов: {}; не открылись: {}; страниц: {}; страниц с отказом прогона: {}.",
+        "- Files: {}; not opened: {}; pages: {}; pages with a run refusal: {}.",
         t.files, t.open_errors, t.pages, t.page_errors
     );
     let _ = writeln!(
         out,
-        "- Страниц с шейдингами: {} (файлов: {}); без признаков R10: {}; из них без признаков других неготовых задач (готовы R4, R5, R7, R8; из R9 — типы 1–7, паттерн-шейдинг и обводка паттерном): {}; из них без веток Р11 и видов Р8: {}.",
+        "- Pages with shadings: {} (files: {}); without R10 features: {}; of them without the features of other not-ready tasks (R4, R5, R7, R8 are ready; of R9 types 1–7, pattern shading and stroke with a pattern): {}; of them without the R11 branches and R8 kinds: {}.",
         t.pages_shading,
         t.files_shading.len(),
         t.pages_no_r10,
@@ -1149,12 +1150,12 @@ fn report(title: &str, t: &Totals) -> String {
     );
     let _ = writeln!(
         out,
-        "- Страниц с ветками Р11: {}; с видами Р8: {}.",
+        "- Pages with R11 branches: {}; with R8 kinds: {}.",
         t.pages_branch, t.pages_complaint
     );
     let _ = writeln!(
         out,
-        "- Рисований шейдинга (без повторов на странице): {}; повторов на странице: {}; разных объектов шейдинга и паттерна: {}.",
+        "- Shading draws (without repeats on a page): {}; repeats on a page: {}; distinct shading and pattern objects: {}.",
         t.uses.values().sum::<usize>(),
         t.repeats,
         t.unique.len()
@@ -1165,14 +1166,14 @@ fn report(title: &str, t: &Totals) -> String {
     if !t.repairs.is_empty() {
         let _ = writeln!(
             out,
-            "- Отказы интерпретатора по шейдингу (`pdf.gs_repair`): {:?}",
+            "- Interpreter refusals on a shading (`pdf.gs_repair`): {:?}",
             t.repairs
         );
     }
     if !t.tasks.is_empty() {
         let _ = writeln!(
             out,
-            "- Чем заняты страницы без R10, но не готовые (задача — страниц / ждут только её): {}",
+            "- What the pages without R10 but not ready are busy with (task — pages / waiting only for it): {}",
             t.tasks
                 .iter()
                 .map(|(k, (n, only))| format!("{k} {n} / {only}"))
@@ -1183,7 +1184,7 @@ fn report(title: &str, t: &Totals) -> String {
     if !t.blockers.is_empty() {
         let _ = writeln!(
             out,
-            "- Чем заняты страницы без R10, но не готовые (признак — страниц): {}",
+            "- What the pages without R10 but not ready are busy with (feature — pages): {}",
             t.blockers
                 .iter()
                 .map(|(k, v)| format!("{k} {v}"))

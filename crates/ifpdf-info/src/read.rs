@@ -1,18 +1,18 @@
-//! Чтение значений, которые `info` читает сам (бриф S1-9, Р11): ссылка на отсутствующий
-//! объект, не тот тип или ошибка `get` дают пропуск и запись в заметки — `info.value` или
-//! код ядра ошибки `get`.
+//! Reading of the values that `info` reads itself (brief S1-9, R11): a reference to a missing
+//! object, a wrong type or a `get` error give a skip and a note — `info.value` or the core code of
+//! the `get` error.
 use ifpdf_model::{Document, Object, Value};
 
-/// Код значения не того типа там, где `info` читает словарь сам.
+/// Code of a value of the wrong type where `info` reads a dictionary itself.
 pub const VALUE: &str = "info.value";
 
-/// Цепочка ссылок длиннее — значение не найдено.
+/// A longer reference chain — the value is not found.
 const CHAIN: usize = 8;
 
-/// Заметка без страницы: код и текст.
+/// A note without a page: code and text.
 pub type Raw = (&'static str, String);
 
-/// Читатель значений документа: ошибки — в `notes`.
+/// Reader of document values: errors — into `notes`.
 pub struct Reader<'d> {
     pub doc: &'d Document,
     pub notes: Vec<Raw>,
@@ -30,8 +30,8 @@ impl<'d> Reader<'d> {
         self.notes.push((code, text));
     }
 
-    /// Значение с разыменованной цепочкой ссылок; отсутствующий объект — `None` и
-    /// `info.value`, ошибка чтения — `None` и код ядра.
+    /// A value with the reference chain dereferenced; a missing object — `None` and `info.value`, a
+    /// read error — `None` and the core code.
     pub fn deref(&mut self, value: Value, what: &str) -> Option<Value> {
         let mut current = value;
         for _ in 0..CHAIN {
@@ -64,13 +64,14 @@ impl<'d> Reader<'d> {
         None
     }
 
-    /// Значение ключа словаря `holder` с разыменованием; нет ключа — `None` без заметки.
+    /// Value of a key of the dictionary `holder` with dereferencing; no key — `None` without a
+    /// note.
     pub fn get(&mut self, holder: &Value, key: &[u8], what: &str) -> Option<Value> {
         let found = holder.key(key)?;
         self.deref(found, what)
     }
 
-    /// Целое ключа; другой тип — `None` и `info.value`.
+    /// Integer of a key; another type — `None` and `info.value`.
     pub fn integer(&mut self, holder: &Value, key: &[u8], what: &str) -> Option<i64> {
         let found = self.get(holder, key, what)?;
         match found.object() {
@@ -83,7 +84,7 @@ impl<'d> Reader<'d> {
         }
     }
 
-    /// Имя ключа; другой тип — `None` и `info.value`.
+    /// Name of a key; another type — `None` and `info.value`.
     pub fn name(&mut self, holder: &Value, key: &[u8], what: &str) -> Option<Vec<u8>> {
         let found = self.get(holder, key, what)?;
         match found.object() {
@@ -96,7 +97,7 @@ impl<'d> Reader<'d> {
         }
     }
 
-    /// Строка ключа (байты); другой тип — `None` и `info.value`.
+    /// String of a key (bytes); another type — `None` and `info.value`.
     pub fn string(&mut self, holder: &Value, key: &[u8], what: &str) -> Option<Vec<u8>> {
         let found = self.get(holder, key, what)?;
         match found.object() {
@@ -110,8 +111,8 @@ impl<'d> Reader<'d> {
     }
 }
 
-/// Значение словаря, который `info` держит как `Dict` (каталог, трейлер, `/Info`):
-/// прямое или найденное по ссылке.
+/// Value of a dictionary that `info` holds as `Dict` (catalog, trailer, `/Info`): direct or found
+/// by reference.
 pub enum Found<'a> {
     Direct(&'a Object),
     Value(Value),
@@ -127,7 +128,7 @@ impl Found<'_> {
 }
 
 impl<'d> Reader<'d> {
-    /// Прямое значение или найденное по ссылке.
+    /// A direct value or one found by reference.
     pub fn found<'a>(&mut self, object: &'a Object, what: &str) -> Option<Found<'a>> {
         match object {
             Object::Ref(id) => match self.doc.value(*id) {
@@ -152,7 +153,7 @@ impl<'d> Reader<'d> {
     }
 }
 
-/// Номер объекта строкой `"N G"`.
+/// Object number as the string `"N G"`.
 pub fn object(id: ifpdf_model::ObjId) -> String {
     format!("{} {}", id.num, id.r#gen)
 }

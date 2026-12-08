@@ -1,34 +1,32 @@
-//! Removals of class `Remove` that take a key out of one dictionary (S1-60 design, П4а/П4б
-//! step 3; rows 9, 40, 43, 49, 50, 51), under `Remove` only, a `pdfa.removed` warning per
-//! object:
+//! Removals of class `Remove` that take a key out of one dictionary (S1-60 design, P4a/P4b step 3;
+//! rows 9, 40, 43, 49, 50, 51), under `Remove` only, a `pdfa.removed` warning per object:
 //!
 //! - catalog `/AA` (part 1 6.6.2-3; parts 2/3 6.5.2-1), page `/AA` (6.5.2-2);
-//! - widget `/A`, `/AA` (part 1 6.6.1-3, 6.6.2-1; parts 2/3 6.4.1-1), field `/AA` (part 1
-//!   6.6.2-2; 6.4.1-2), `NeedAppearances` (part 1 6.9-1; 6.4.1-3), `/XFA` (6.4.2-1);
-//! - catalog `/NeedsRendering` (6.4.2-2), `/Requirements` (6.11-1),
-//!   `/AlternatePresentations` of `/Names` (6.10-1), page `/PresSteps` (6.10-2);
+//! - widget `/A`, `/AA` (part 1 6.6.1-3, 6.6.2-1; parts 2/3 6.4.1-1), field `/AA` (part 1 6.6.2-2;
+//!   6.4.1-2), `NeedAppearances` (part 1 6.9-1; 6.4.1-3), `/XFA` (6.4.2-1);
+//! - catalog `/NeedsRendering` (6.4.2-2), `/Requirements` (6.11-1), `/AlternatePresentations` of
+//!   `/Names` (6.10-1), page `/PresSteps` (6.10-2);
 //! - `/Perms` keys other than `UR3`, `DocMDP` (6.1.12-1); `/AS` of an optional content
 //!   configuration (6.9-4);
 //! - part 1 row 48: `/EF` of the file specification the finding names (6.1.11-1; a direct
 //!   specification inside a `FileAttachment` annotation leaves with the annotation,
-//!   `annotations.rs`; inside another object it is class `Cannot`), `/EmbeddedFiles` of
-//!   the catalog `/Names` (6.1.11-2);
-//! - rows 20, 23, 25: `ExtGState` `/TR`, `/TR2` other than `/Default`, `/HTP`; image
-//!   `/Alternates`, `/OPI`, `/Interpolate` other than `false`; form `/OPI`, `/PS`,
-//!   `/Subtype2 /PS`, `/Ref` (the form's own content stays). The key is fixed by the rule;
-//!   the dictionary is the object the finding names, or for a direct `ExtGState` the entry
-//!   it names in the `/ExtGState` of that object (or of its direct `/Resources`). An
-//!   inline image (a finding with a span) is class `Cannot`.
-//! - row 21 (parts 2/3, 6.2.5-4, -5, -6): the `/HT` of every `ExtGState` that reaches the
-//!   halftone the finding names, as its `/HT` or as a component of a type 5 halftone there.
-//!   An `ExtGState` is an object with `/HT`, or a direct entry of the `/ExtGState` of an
-//!   object or of its direct `/Resources`; the document is scanned once. A direct halftone
-//!   (the finding names its holder and the key `HT`) is cut where it is the one direct `/HT`
-//!   of that object; else class `Cannot`.
+//!   `annotations.rs`; inside another object it is class `Cannot`), `/EmbeddedFiles` of the catalog
+//!   `/Names` (6.1.11-2);
+//! - rows 20, 23, 25: `ExtGState` `/TR`, `/TR2` other than `/Default`, `/HTP`; image `/Alternates`,
+//!   `/OPI`, `/Interpolate` other than `false`; form `/OPI`, `/PS`, `/Subtype2 /PS`, `/Ref` (the
+//!   form's own content stays). The key is fixed by the rule; the dictionary is the object the
+//!   finding names, or for a direct `ExtGState` the entry it names in the `/ExtGState` of that
+//!   object (or of its direct `/Resources`). An inline image (a finding with a span) is class
+//!   `Cannot`.
+//! - row 21 (parts 2/3, 6.2.5-4, -5, -6): the `/HT` of every `ExtGState` that reaches the halftone
+//!   the finding names, as its `/HT` or as a component of a type 5 halftone there. An `ExtGState`
+//!   is an object with `/HT`, or a direct entry of the `/ExtGState` of an object or of its direct
+//!   `/Resources`; the document is scanned once. A direct halftone (the finding names its holder
+//!   and the key `HT`) is cut where it is the one direct `/HT` of that object; else class `Cannot`.
 //!
-//! The key is the one the R0 finding names, in the object it names; a dictionary held
-//! directly by the catalog (`/Names`, `/Perms`, `/AcroForm`) is reached through it. A key
-//! that is not where the finding says, or a direct dictionary elsewhere, is class `Cannot`.
+//! The key is the one the R0 finding names, in the object it names; a dictionary held directly by
+//! the catalog (`/Names`, `/Perms`, `/AcroForm`) is reached through it. A key that is not where the
+//! finding says, or a direct dictionary elsewhere, is class `Cannot`.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_conform::{Error, Place};

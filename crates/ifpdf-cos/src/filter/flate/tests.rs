@@ -1,13 +1,13 @@
-//! adler32 `zlib-rs` = побайтный счёт RFC 1950 (бриф S1-37, Р12, B3).
+//! adler32 of `zlib-rs` = the byte-by-byte count of RFC 1950 (brief S1-37, R12, B3).
 
 use super::Adler;
 
-/// Модуль adler32 (RFC 1950, §9).
+/// The adler32 module (RFC 1950, §9).
 const ADLER_MOD: u32 = 65_521;
-/// Наибольшая порция, после которой суммы adler32 ещё не переполняют `u32`.
+/// The largest portion after which the adler32 sums still do not overflow `u32`.
 const ADLER_RUN: usize = 5_552;
 
-/// Счёт до S1-37: побайтно, остаток — раз в [`ADLER_RUN`] байт.
+/// The count before S1-37: byte by byte, the remainder once per [`ADLER_RUN`] bytes.
 fn reference(start: u32, bytes: &[u8]) -> u32 {
     let (mut low, mut high) = (start & 0xFFFF, start >> 16);
     for run in bytes.chunks(ADLER_RUN) {
@@ -38,14 +38,14 @@ impl Rng {
 fn adler_equals_bytewise_on_every_length_and_split() {
     let mut rng = Rng(0x5137_0012);
     let most = 3 * ADLER_RUN;
-    // случайные байты и одни 0xFF (наибольшие суммы перед остатком)
+    // random bytes and all 0xFF (the largest sums before the remainder)
     let noise: Vec<u8> = (0..most).map(|_| rng.next() as u8).collect();
     let full = vec![0xFFu8; most];
     for data in [&noise, &full] {
         for len in 0..=most {
             let bytes = &data[..len];
             let mut adler = Adler::default();
-            // кусками случайной длины, как блоки распаковщика
+            // in pieces of random length, like the blocks of a decompressor
             let mut rest = bytes;
             while !rest.is_empty() {
                 let n = (rng.next() as usize % 9000).min(rest.len());
@@ -53,7 +53,7 @@ fn adler_equals_bytewise_on_every_length_and_split() {
                 adler.update(head);
                 rest = tail;
             }
-            assert_eq!(adler.value(), reference(1, bytes), "длина {len}");
+            assert_eq!(adler.value(), reference(1, bytes), "length {len}");
         }
     }
 }

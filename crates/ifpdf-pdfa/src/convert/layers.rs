@@ -1,11 +1,11 @@
-//! `Fix` step of optional content configurations (row 49; S1-60 design, П4а/П4б step 2;
-//! S1-60-P3b T111): a configuration without `/Name`, with an empty one or with the name of
-//! an earlier configuration gets `Default` (`/D`) or `Config <n>`; an `/Order` array gets the
-//! OCGs of `/OCGs` it lacks, at its end in `/OCGs` order. `/ON`, `/OFF`, `/Locked`,
-//! `/BaseState` stay, so the page renders the same.
+//! `Fix` step of optional content configurations (row 49; S1-60 design, P4a/P4b step 2; S1-60-P3b
+//! T111): a configuration without `/Name`, with an empty one or with the name of an earlier
+//! configuration gets `Default` (`/D`) or `Config <n>`; an `/Order` array gets the OCGs of `/OCGs`
+//! it lacks, at its end in `/OCGs` order. `/ON`, `/OFF`, `/Locked`, `/BaseState` stay, so the page
+//! renders the same.
 //!
-//! The same walk removes `/AS` of a direct configuration (6.9-4, class `Remove`, under
-//! `Remove` only); a configuration by reference loses it through `removals`.
+//! The same walk removes `/AS` of a direct configuration (6.9-4, class `Remove`, under `Remove`
+//! only); a configuration by reference loses it through `removals`.
 use std::collections::BTreeSet;
 
 use ifpdf_conform::{Error, Limits};

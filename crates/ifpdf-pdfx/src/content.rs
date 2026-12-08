@@ -1,11 +1,11 @@
-//! Content receiver of П4 (brief П3в–П6, decision B1; design "П4", step 1): one
-//! `Interpreter::census` per page, with annotations, feeds every `Content` rule. Built
-//! lazily ([`Facts::content`](crate::facts::Facts::content)) when the first such rule runs.
+//! Content receiver of P4 (brief P3v–P6, decision B1; design "P4", step 1): one
+//! `Interpreter::census` per page, with annotations, feeds every `Content` rule. Built lazily
+//! ([`Facts::content`](crate::facts::Facts::content)) when the first such rule runs.
 //!
-//! Printing class by scope (T2, decision B2): the page and what hangs from it (forms,
-//! patterns, Type 3 glyphs, soft-mask groups) and the appearances of `/TrapNet` and
-//! `/PrinterMark`; other appearances are non-printing and skipped (15930-7 §6.2). Content
-//! under hidden optional content is printing (§6.1.3): `visible` is ignored.
+//! Printing class by scope (T2, decision B2): the page and what hangs from it (forms, patterns,
+//! Type 3 glyphs, soft-mask groups) and the appearances of `/TrapNet` and `/PrinterMark`; other
+//! appearances are non-printing and skipped (15930-7 §6.2). Content under hidden optional content
+//! is printing (§6.1.3): `visible` is ignored.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -58,7 +58,7 @@ pub(crate) struct DefaultSpace {
 /// Most distinct codes kept per font: a Type0 font has at most 65 536 (two-byte CIDs).
 const CODES: usize = 1 << 16;
 
-/// A font of printing text (brief П3в–П6, decision C2; design "П5", step 1).
+/// A font of printing text (brief P3v–P6, decision C2; design "P5", step 1).
 #[derive(Clone, Debug)]
 pub(crate) struct TextFont {
     pub(crate) font: Arc<Font>,
@@ -103,8 +103,8 @@ pub(crate) struct Content {
     /// `wx` of the first `d0` or `d1` of a Type 3 glyph procedure, by font object and code
     /// (T8).
     pub(crate) type3: BTreeMap<(ObjId, u32), f64>,
-    /// Image XObjects with `JPXDecode` and no `/ColorSpace` drawn by printing content, with
-    /// the first page that draws each (design "П5", step 5: their `colr` decides the space).
+    /// Image XObjects with `JPXDecode` and no `/ColorSpace` drawn by printing content, with the
+    /// first page that draws each (design "P5", step 5: their `colr` decides the space).
     pub(crate) jpx: BTreeMap<ObjId, u32>,
     /// Pages whose printing streams run `rg` or `RG` (15930-1 §6.3.1, 15930-4 §6.2.1).
     pub(crate) rgb_operators: BTreeSet<u32>,

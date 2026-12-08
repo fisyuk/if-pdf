@@ -1,8 +1,8 @@
-//! Бриф S1-31, A1, A3, A4: работа прогона страницы не зависит от устройства дерева
-//! страниц. Одна и та же страница в разных деревьях: прямое значение страницы в чужом
-//! держателе (узел `/Pages`) списывается своим поддеревом, а не всем узлом (Р1).
+//! Brief S1-31, A1, A3, A4: the work of a page run does not depend on the structure of the page
+//! tree. The same page in different trees: a direct value of a page in a foreign holder (a `/Pages`
+//! node) is written off by its own subtree, not by the whole node (R1).
 //!
-//! Откаты R1–R8 и что они роняют — в `docs/tasks/S1-31/result.md`.
+//! The rollbacks R1–R8 and what they break are in `docs/tasks/S1-31/result.md`.
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,23 +11,23 @@ use common::{build, form, stream};
 use ifpdf_content::{ColorSpace, Feature, Inks, Interpreter, NoSink, Options, Outcome, Spent};
 use ifpdf_model::{Bytes, Document, Limits, Name, ObjId, Page, Warning};
 
-/// Содержимое страницы: пространство, ExtGState и форма из ресурсов по имени.
+/// The page content: a space, an ExtGState and a form from the resources by name.
 const CONTENT: &[u8] = b"/CS0 cs 1 sc 0 0 10 10 re f /G gs /F Do";
 
-/// Ресурсы D: прямые подсловари категорий, форма 9 по ссылке.
+/// The resources D: direct subdictionaries of the categories, the form 9 by reference.
 const D: &str = "<</ColorSpace <</CS0 [/Separation /SpotA /DeviceCMYK <</FunctionType 2 \
                  /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1>>]>> /ExtGState <</G \
                  <</CA 1>>>> /XObject <</F 9 0 R>>>>";
 
-/// Прямые `/Group` и `/Annots` в словаре страницы всех вариантов: пути `/Group`
-/// (`run.rs`) и аннотаций (`memo.rs`) при чужом держателе.
+/// The direct `/Group` and `/Annots` in the page dictionary of all variants: the `/Group` paths
+/// (`run.rs`) and the annotation paths (`memo.rs`) with a foreign holder.
 const EXTRA: &str = "/Group <</S /Transparency>> /Annots [<</Type /Annot /Subtype /Square \
                      /Rect [0 0 1 1] /F 4 /AP <</N 9 0 R>>>>]";
 
-/// Первая косвенная страница.
+/// The first indirect page.
 const FIRST: u32 = 1000;
 
-/// Словарь страницы: `/Parent`, свой `/Resources` (или нет ключа) и `extra`.
+/// The page dictionary: `/Parent`, its own `/Resources` (or no key) and `extra`.
 fn page(parent: &str, resources: Option<&str>, extra: &str) -> String {
     let own = resources.map_or(String::new(), |found| format!(" /Resources {found}"));
     format!(
@@ -35,7 +35,7 @@ fn page(parent: &str, resources: Option<&str>, extra: &str) -> String {
     )
 }
 
-/// Каталог 1, содержимое 4, форма 9 со своим `/Resources <<>>`.
+/// The catalog 1, the content 4, the form 9 with its own `/Resources <<>>`.
 fn base() -> BTreeMap<u32, Vec<u8>> {
     let mut objects = BTreeMap::new();
     objects.insert(1, b"<</Type /Catalog /Pages 2 0 R>>".to_vec());
@@ -44,7 +44,7 @@ fn base() -> BTreeMap<u32, Vec<u8>> {
     objects
 }
 
-/// Узел 2 с `count` косвенными страницами с `FIRST`; `node` — прочие ключи узла.
+/// The node 2 with `count` indirect pages with `FIRST`; `node` are the other keys of the node.
 fn indirect(count: u32, node: &str, resources: Option<&str>) -> BTreeMap<u32, Vec<u8>> {
     let mut objects = base();
     let kids: String = (0..count)
@@ -60,7 +60,8 @@ fn indirect(count: u32, node: &str, resources: Option<&str>) -> BTreeMap<u32, Ve
     objects
 }
 
-/// Узел 2 с `count` прямыми словарями страниц в `/Kids`; `node` — прочие ключи узла.
+/// The node 2 with `count` direct page dictionaries in `/Kids`; `node` are the other keys of the
+/// node.
 fn direct(count: u32, node: &str, resources: Option<&str>, extra: &str) -> BTreeMap<u32, Vec<u8>> {
     let mut objects = base();
     let kids: String = (0..count)
@@ -73,7 +74,7 @@ fn direct(count: u32, node: &str, resources: Option<&str>, extra: &str) -> BTree
     objects
 }
 
-/// Варианты A1: имя, файл, число страниц.
+/// The variants A1: the name, the file, the number of pages.
 fn variants() -> Vec<(&'static str, Vec<u8>, u32)> {
     let resources = format!("/Resources {D}");
     let mut v2 = indirect(1, "", Some("30 0 R"));
@@ -118,7 +119,7 @@ fn variants() -> Vec<(&'static str, Vec<u8>, u32)> {
     ]
 }
 
-/// Варианты со своим `/Resources` у словаря страницы и с унаследованным.
+/// The variants with its own `/Resources` in the page dictionary and with an inherited one.
 const OWN: [&str; 4] = ["V1", "V2", "V6(1)", "V6(2000)"];
 const INHERITED: [&str; 6] = ["V3(1)", "V3(2000)", "V4", "V5", "V7", "V8"];
 
@@ -131,10 +132,10 @@ fn open(bytes: &[u8], cached: bool) -> Document {
             ..Limits::default()
         }
     };
-    Document::open(Bytes::from(bytes.to_vec()), &limits).expect("файл открывается")
+    Document::open(Bytes::from(bytes.to_vec()), &limits).expect("the file opens")
 }
 
-/// Прогоны, которые сравниваются.
+/// The runs that are compared.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 enum Mode {
     Inks,
@@ -150,23 +151,23 @@ fn measured(interpreter: &Interpreter<'_>, page: &Page<'_>, mode: Mode) -> (Outc
         Mode::Census => interpreter.census_measured(page, &mut NoSink),
         Mode::Run => interpreter.run_measured(page, &mut NoSink),
     };
-    let outcome = result.expect("прогон без отказа");
+    let outcome = result.expect("a run without a refusal");
     assert_eq!(outcome.spent, spent);
     (outcome, spent)
 }
 
-/// Предупреждения без места: место у вариантов разное (`pdf.annots` — держатель
-/// страницы и смещение его в файле), правка его не меняет.
+/// Warnings without the place: the place differs among the variants (`pdf.annots` is the page
+/// holder and its offset in the file), the edit does not change it.
 fn texts(list: &[Warning]) -> Vec<(&'static str, String)> {
     list.iter()
         .map(|warning| (warning.code, warning.text.clone()))
         .collect()
 }
 
-/// Краски без места значений: `First` сравнивает и место тинт-функции
-/// (`Src::same`: держатель и номер), а оно у вариантов разное по устройству — объект
-/// 30, страница, узел. Сравнивается содержание: имена, ёмкость, компонента, намерение,
-/// семейство, альтернативное пространство и значение функции.
+/// The colourants without the place of the values: `First` compares also the place of the tint
+/// function (`Src::same`: the holder and the number), and it differs among the variants by the
+/// structure: object 30, the page, the node. The content is compared: the names, the capacity, the
+/// component, the rendering intent, the family, the alternate space and the function value.
 type InksKey = (
     Vec<Name>,
     Vec<Name>,
@@ -202,7 +203,7 @@ fn inks_key(inks: &Inks) -> InksKey {
     )
 }
 
-/// Итог прогона страницы `number` без места предупреждений и значений красок.
+/// The outcome of the run of page `number` without the place of warnings and of colourant values.
 #[derive(Clone, Debug, PartialEq)]
 struct Got {
     spent: Spent,
@@ -215,14 +216,14 @@ struct Got {
 fn got(bytes: &[u8], number: usize, mode: Mode, cached: bool) -> Got {
     let doc = open(bytes, cached);
     let interpreter = Interpreter::new(&doc, Options::default())
-        .expect("слои")
+        .expect("layers")
         .value;
     let page = doc
         .page(number)
-        .expect("страница")
-        .expect("страница читается");
+        .expect("page")
+        .expect("the page is readable");
     let (outcome, spent) = measured(&interpreter, &page, mode);
-    // `pdf.annots` о прямой аннотации — в держателе страницы.
+    // `pdf.annots` about a direct annotation: in the page holder.
     for warning in outcome.warnings.iter().filter(|w| w.code == "pdf.annots") {
         assert_eq!(warning.object, Some(page.holder()), "{warning:?}");
     }
@@ -235,7 +236,7 @@ fn got(bytes: &[u8], number: usize, mode: Mode, cached: bool) -> Got {
     }
 }
 
-/// Итоги всех вариантов (страница 1) по прогонам, с кешем и без.
+/// The outcomes of all variants (page 1) by runs, with the cache and without.
 fn table() -> BTreeMap<(&'static str, Mode, bool), Got> {
     let mut table = BTreeMap::new();
     for (name, bytes, _) in variants() {
@@ -248,21 +249,21 @@ fn table() -> BTreeMap<(&'static str, Mode, bool), Got> {
     table
 }
 
-/// A1: `items` по группам, `held`, `memory`, без кеша, итог прогона.
+/// A1: `items` by groups, `held`, `memory`, without the cache, the run outcome.
 #[test]
 fn a1_tree_shape_does_not_change_page_work() {
     let table = table();
     for ((name, mode, cached), found) in &table {
         let spent = found.spent;
         eprintln!(
-            "{name:9} {mode:?} кеш {cached:5}: items {} held {} memory {}",
+            "{name:9} {mode:?} cache {cached:5}: items {} held {} memory {}",
             spent.items, spent.held, spent.memory
         );
     }
     for mode in MODES {
         let get = |name: &'static str| &table[&(name, mode, true)];
-        // Группы: прямое = по ссылке, прямая страница = косвенная, ширина и глубина
-        // дерева ни при чём (Р4).
+        // Groups: direct = by reference, a direct page = an indirect one, the width and depth of
+        // the tree are irrelevant (R4).
         let own = get(OWN[0]).spent.items;
         for name in OWN {
             assert_eq!(get(name).spent.items, own, "{name} {mode:?}");
@@ -271,14 +272,14 @@ fn a1_tree_shape_does_not_change_page_work() {
         for name in INHERITED {
             assert_eq!(get(name).spent.items, inherited, "{name} {mode:?}");
         }
-        // Между группами — ровно пара `/Resources` словаря страницы.
+        // Between groups, exactly the pair of `/Resources` of the page dictionary.
         assert_eq!(own, inherited + 1, "{mode:?}");
-        // `held` равен во всех вариантах: множество чужих держателей в него не входит.
+        // `held` is equal in all variants: the set of foreign holders does not enter it.
         let held = get("V1").spent.held;
         for (name, _, _) in variants() {
             assert_eq!(get(name).spent.held, held, "held {name} {mode:?}");
         }
-        // Память не зависит от ширины узла.
+        // The memory does not depend on the node width.
         assert_eq!(
             get("V3(1)").spent.memory,
             get("V3(2000)").spent.memory,
@@ -289,8 +290,8 @@ fn a1_tree_shape_does_not_change_page_work() {
             get("V6(2000)").spent.memory,
             "{mode:?}"
         );
-        // Итог прогона: краски — по содержанию, признаки — равны; предупреждения и
-        // починки — по коду и тексту.
+        // The run outcome: the colourants by content, the features equal; the warnings and repairs
+        // by code and text.
         let first = get("V1");
         for (name, _, _) in variants() {
             let other = get(name);
@@ -301,27 +302,27 @@ fn a1_tree_shape_does_not_change_page_work() {
         }
         assert_eq!(first.inks.0.len(), 1, "{:?}", first.inks);
         assert!(first.inks.4[0].is_some(), "{:?}", first.inks);
-        // Путь аннотаций пройден: прямая аннотация в `/Annots` даёт `pdf.annots`.
+        // The annotation path is passed: a direct annotation in `/Annots` gives `pdf.annots`.
         assert!(
             first.warnings.iter().any(|(code, _)| *code == "pdf.annots"),
             "{:?}",
             first.warnings
         );
     }
-    // Без кеша — тот же итог и та же работа.
+    // Without the cache: the same outcome and the same work.
     for ((name, mode, cached), found) in &table {
         if !cached {
             assert_eq!(
                 found,
                 &table[&(*name, *mode, true)],
-                "{name} {mode:?} без кеша"
+                "{name} {mode:?} without cache"
             );
         }
     }
 }
 
-/// A1, порядок: страницы K, 1, K одного интерпретатора подряд и в двух потоках дают
-/// ту же работу, что страница 1 отдельно.
+/// A1, order: pages K, 1, K of one interpreter in a row and in two threads give the same work as
+/// page 1 alone.
 #[test]
 fn a1_order_and_threads_do_not_change_page_work() {
     for (name, bytes, count) in variants() {
@@ -332,15 +333,15 @@ fn a1_order_and_threads_do_not_change_page_work() {
             let alone = got(&bytes, 1, mode, true).spent;
             let doc = open(&bytes, true);
             let interpreter = Interpreter::new(&doc, Options::default())
-                .expect("слои")
+                .expect("layers")
                 .value;
             let last = count as usize;
             let run = |number: usize| {
-                let page = doc.page(number).expect("страница").expect("страница");
+                let page = doc.page(number).expect("page").expect("page");
                 measured(&interpreter, &page, mode).1
             };
             for number in [last, 1, last] {
-                assert_eq!(run(number), alone, "{name} {mode:?} стр. {number}");
+                assert_eq!(run(number), alone, "{name} {mode:?} page {number}");
             }
             std::thread::scope(|scope| {
                 let handles = [last, 1].map(|first| {
@@ -348,8 +349,8 @@ fn a1_order_and_threads_do_not_change_page_work() {
                     scope.spawn(move || [first, 1 + last - first].map(run))
                 });
                 for handle in handles {
-                    for spent in handle.join().expect("поток") {
-                        assert_eq!(spent, alone, "{name} {mode:?} потоки");
+                    for spent in handle.join().expect("stream") {
+                        assert_eq!(spent, alone, "{name} {mode:?} streams");
                     }
                 }
             });
@@ -357,13 +358,12 @@ fn a1_order_and_threads_do_not_change_page_work() {
     }
 }
 
-/// A3: форма с `/Resources 2 0 R` на сам узел — узел списывается целиком (Р1 (в)),
-/// ровно как его байтовая копия отдельным объектом 41.
+/// A3: a form with `/Resources 2 0 R` pointing at the node itself: the node is written off whole
+/// (R1 (v)), exactly as its byte copy as a separate object 41.
 ///
-/// Расчёт: страница + поддерево D (по правилу (б)) + весь объект ресурсов формы 40.
-/// `Parsed::items(2)` = `Parsed::items(41)`: тела побайтно равны. Поэтому
-/// `items(A3) = items(A3′)`. Пропуск узла (R3) даёт A3 < A3′, двойное списание —
-/// A3 > A3′.
+/// The calculation: the page + the subtree D (by rule (b)) + the whole resources object of the form
+/// 40. `Parsed::items(2)` = `Parsed::items(41)`: the bodies are byte-equal. So `items(A3) =
+/// items(A3′)`. Skipping the node (R3) gives A3 < A3′, a double write-off gives A3 > A3′.
 #[test]
 fn a3_reference_to_foreign_holder_reads_it_whole() {
     let content = [CONTENT, b" /H Do".as_slice()].concat();
@@ -380,33 +380,33 @@ fn a3_reference_to_foreign_holder_reads_it_whole() {
         for cached in [true, false] {
             let self_ref = got(&build(&a3, b""), 1, mode, cached).spent.items;
             let copied = got(&build(&copy, b""), 1, mode, cached).spent.items;
-            eprintln!("A3 {mode:?} кеш {cached}: A3 {self_ref}, A3′ {copied}");
-            assert_eq!(self_ref, copied, "{mode:?} кеш {cached}");
-            // Узел с 2 000 ссылок в `/Kids` здесь действительно читается целиком.
+            eprintln!("A3 {mode:?} cache {cached}: A3 {self_ref}, A3′ {copied}");
+            assert_eq!(self_ref, copied, "{mode:?} cache {cached}");
+            // A node with 2,000 references in `/Kids` is really read whole here.
             assert!(self_ref > 2000, "{self_ref}");
         }
     }
 }
 
-/// Работа страницы 1 без сверки места предупреждений: у копии держателя `pdf.annots`
-/// стоит в копии, а не в `page.holder()`.
+/// The work of page 1 without checking the place of the warnings: in a holder copy `pdf.annots`
+/// stands in the copy, not in `page.holder()`.
 fn spent(bytes: &[u8], mode: Mode, cached: bool) -> Spent {
     let doc = open(bytes, cached);
     let interpreter = Interpreter::new(&doc, Options::default())
-        .expect("слои")
+        .expect("layers")
         .value;
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page is readable");
     measured(&interpreter, &page, mode).1
 }
 
-/// Ревью диффа, С1: `/Kids 7 0 R` — прямые страницы в косвенном массиве 7, и у каждой
-/// `/Annots 7 0 R` — тот же массив; словари страниц заодно аннотации Square с видом 9.
-/// Модель разыменует `/Annots` сама, и прогон видит только прямые значения массива 7.
-/// Массив читается целиком (Р1 (в)), ровно как его байтовая копия 8 в `/Annots 8 0 R`.
+/// Diff review, S1: `/Kids 7 0 R` are direct pages in the indirect array 7, and each has `/Annots 7
+/// 0 R`, the same array; the page dictionaries are at the same time Square annotations with the
+/// appearance 9. The model dereferences `/Annots` itself, and the run sees only the direct values
+/// of the array 7. The array is read whole (R1 (v)), exactly as its byte copy 8 in `/Annots 8 0 R`.
 ///
-/// Расчёт: поддерево словаря страницы (б) + весь массив, `Parsed::items(7)` =
-/// `Parsed::items(8)`: тела побайтно равны. Пропуск массива даёт меньше, двойное
-/// списание — больше; аннотации исполняются в обоих файлах все.
+/// The calculation: the subtree of the page dictionary (b) + the whole array, `Parsed::items(7)` =
+/// `Parsed::items(8)`: the bodies are byte-equal. Skipping the array gives less, a double write-off
+/// gives more; the annotations are all executed in both files.
 #[test]
 fn c1_page_reference_to_foreign_holder_reads_it_whole() {
     let file = |count: usize, annots: u32| {
@@ -434,21 +434,21 @@ fn c1_page_reference_to_foreign_holder_reads_it_whole() {
                 let found = spent(&shared, mode, cached);
                 let copy = spent(&copied, mode, cached);
                 eprintln!(
-                    "С1 K {count} {mode:?} кеш {cached}: items {} / {}, memory {} / {}",
+                    "S1 K {count} {mode:?} cache {cached}: items {} / {}, memory {} / {}",
                     found.items, copy.items, found.memory, copy.memory
                 );
-                assert_eq!(found, copy, "K {count} {mode:?} кеш {cached}");
-                // Массив из K словарей по 45 элементов здесь действительно прочитан.
+                assert_eq!(found, copy, "K {count} {mode:?} cache {cached}");
+                // An array of K dictionaries of 45 elements is really read here.
                 assert!(found.items > 20 * count, "{}", found.items);
             }
         }
     }
 }
 
-/// Ревью диффа, Ж1: запись категории `/N 2 0 R` на сам узел и `/N gs` — узел
-/// списывается целиком через `hold` (Р1 (в)), ровно как его байтовая копия 41 в
-/// `/N 41 0 R`. Расчёт — как у A3, без формы 40: страница + поддерево D′ + весь
-/// объект `/N`.
+/// Diff review, Zh1: a category entry `/N 2 0 R` pointing at the node itself and `/N gs`: the node
+/// is written off whole through `hold` (R1 (v)), exactly as its byte copy 41 in `/N 41 0 R`. The
+/// calculation is as for A3, without the form 40: the page + the subtree D′ + the whole `/N`
+/// object.
 #[test]
 fn a3_category_entry_to_foreign_holder_reads_it_whole() {
     let content = [CONTENT, b" /N gs".as_slice()].concat();
@@ -468,15 +468,15 @@ fn a3_category_entry_to_foreign_holder_reads_it_whole() {
             let found = spent(&self_ref, mode, cached);
             let copied = spent(&copy, mode, cached);
             eprintln!(
-                "Ж1 {mode:?} кеш {cached}: items {} / {}, memory {} / {}",
+                "Zh1 {mode:?} cache {cached}: items {} / {}, memory {} / {}",
                 found.items, copied.items, found.memory, copied.memory
             );
             assert_eq!(
                 (found.items, found.memory),
                 (copied.items, copied.memory),
-                "{mode:?} кеш {cached}"
+                "{mode:?} cache {cached}"
             );
-            // Узел с 2 000 ссылок в `/Kids` здесь действительно читается целиком.
+            // A node with 2,000 references in `/Kids` is really read whole here.
             assert!(found.items > 2000, "{}", found.items);
         }
     }
@@ -489,10 +489,10 @@ fn duplicate(warnings: &[Warning]) -> Vec<&Warning> {
         .collect()
 }
 
-/// A4: предупреждения разбора держателя прогон не повторяет (Р4).
+/// A4: the parse warnings of a holder are not repeated by a run (R4).
 #[test]
 fn a4_holder_parse_warnings_stay_in_document() {
-    // Повтор ключа в узле `/Pages`: прямой D у узла (как V3) и D по ссылке (как V4).
+    // A repeated key in a `/Pages` node: a direct D at the node (as V3) and D by reference (as V4).
     let resources = format!("/Count 2 /Resources {D}");
     let mut by_ref = indirect(1, "/Count 2 /Resources 30 0 R", None);
     by_ref.insert(30, D.as_bytes().to_vec());
@@ -515,8 +515,8 @@ fn a4_holder_parse_warnings_stay_in_document() {
         }
         assert_eq!(seen[0], seen[1], "{mode:?}");
     }
-    // Повтор ключа в словаре страницы: у косвенной страницы предупреждение разбора её
-    // объекта есть в итоге прогона; у прямой — только в предупреждениях документа.
+    // A repeated key in a page dictionary: for an indirect page the parse warning of its object is
+    // in the run outcome; for a direct one only in the document warnings.
     let mut indirect_page = indirect(1, "", Some(D));
     indirect_page.insert(FIRST, page("2 0 R", Some(D), " /X 1 /X 2").into_bytes());
     let direct_page = direct(1, "", Some(D), " /X 1 /X 2");
@@ -524,9 +524,9 @@ fn a4_holder_parse_warnings_stay_in_document() {
         let bytes = build(&indirect_page, b"");
         let doc = open(&bytes, true);
         let interpreter = Interpreter::new(&doc, Options::default())
-            .expect("слои")
+            .expect("layers")
             .value;
-        let page = doc.page(1).expect("страница").expect("страница");
+        let page = doc.page(1).expect("page").expect("page");
         let (outcome, _) = measured(&interpreter, &page, mode);
         let found = duplicate(&outcome.warnings);
         assert_eq!(found.len(), 1, "{mode:?}: {:?}", outcome.warnings);

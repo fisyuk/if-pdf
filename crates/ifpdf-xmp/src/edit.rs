@@ -1,11 +1,11 @@
-//! Правка пакета на месте (бриф S1-53, Т33, Т35): меняются только байты `span` (значение)
-//! или `whole` (свойство целиком); пакет заново не сериализуется, заполнитель перед
-//! `<?xpacket end` не трогается.
+//! In-place edit of a packet (brief S1-53, T33, T35): only the bytes of `span` (a value) or `whole`
+//! (a whole property) change; the packet is not serialized again, the padding before `<?xpacket
+//! end` is not touched.
 use ifpdf_cos::{Error, ErrorKind};
 
 use crate::{Encoding, Packet, Property, Value};
 
-/// Где стоит значение: в содержимом элемента или в значении атрибута.
+/// Where the value stands: in the content of an element or in an attribute value.
 #[derive(Clone, Copy)]
 enum Place {
     Content,
@@ -20,7 +20,7 @@ fn unsupported(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Unsupported, message)
 }
 
-/// Знак входа, который начинается с байта `at`, в кодировке пакета.
+/// The input character that starts at byte `at`, in the encoding of the packet.
 fn char_at(bytes: &[u8], at: usize, encoding: Encoding) -> Option<char> {
     let unit = match encoding {
         Encoding::Utf8 => return bytes.get(at).map(|&byte| char::from(byte)),
@@ -30,8 +30,8 @@ fn char_at(bytes: &[u8], at: usize, encoding: Encoding) -> Option<char> {
     char::from_u32(u32::from(unit))
 }
 
-/// Место значения по знаку сразу за `span`: `<` — конечный тег (содержимое), кавычка —
-/// конец значения атрибута; `/` — пустой тег `<p/>`, текста в него не вписать.
+/// The place of a value by the character right after `span`: `<` is an end tag (content), a quote
+/// is the end of an attribute value; `/` is an empty tag `<p/>`, no text can be written into it.
 fn place(bytes: &[u8], packet: &Packet, property: &Property) -> Result<Place, Error> {
     let span = &property.span;
     if span.start > span.end || span.end > bytes.len() || property.whole.end > bytes.len() {
@@ -48,8 +48,8 @@ fn place(bytes: &[u8], packet: &Packet, property: &Property) -> Result<Place, Er
     }
 }
 
-/// Текст с экранированием XML 1.0 для места `place`. Знаки вне `Char` XML 1.0 (§2.2) —
-/// `Unsupported`.
+/// Text with XML 1.0 escaping for the place `place`. Characters outside `Char` of XML 1.0 (§2.2)
+/// are `Unsupported`.
 fn escape(text: &str, place: Place) -> Result<String, Error> {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -86,7 +86,7 @@ fn encode(text: &str, encoding: Encoding) -> Vec<u8> {
     }
 }
 
-/// Байты `bytes`, где `range` заменён на `with`.
+/// The bytes `bytes` with `range` replaced by `with`.
 fn splice(bytes: &[u8], range: std::ops::Range<usize>, with: &[u8]) -> Result<Vec<u8>, Error> {
     let (Some(head), Some(tail)) = (bytes.get(..range.start), bytes.get(range.end..)) else {
         return Err(argument("property place is outside the packet"));

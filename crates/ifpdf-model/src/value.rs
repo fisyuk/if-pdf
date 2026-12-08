@@ -1,11 +1,11 @@
-//! Значение PDF без копии: разобранный косвенный объект и путь до значения в нём.
+//! A PDF value without a copy: a parsed indirect object and the path to the value in it.
 use std::sync::Arc;
 
 use ifpdf_cos::{Body, Dict, ObjId, Object, Parsed, Stream};
 
-/// Шаг пути внутри косвенного объекта: ключ словаря (у потока — его словаря) или
-/// индекс массива. Ключ — `Arc`: клон значения не копирует байты ключа, сколько бы раз
-/// его ни отдавали (ревью диффа S1-11, перепроверка).
+/// A path step inside an indirect object: a dictionary key (for a stream — its dictionary) or an
+/// array index. The key is an `Arc`: a clone of the value does not copy the key bytes, however many
+/// times it is handed out (diff review of S1-11, recheck).
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Step {
     Key(Arc<[u8]>),
@@ -27,13 +27,13 @@ pub struct Value {
     path: Vec<Step>,
 }
 
-/// Что лежит по пути: значение или поток целиком.
+/// What lies on the path: a value or a whole stream.
 pub(crate) enum Target<'p> {
     Object(&'p Object),
     Stream(&'p Stream),
 }
 
-/// Пройти путь от тела объекта; `None` — пути нет.
+/// Walk the path from the object body; `None` — no path.
 pub(crate) fn navigate<'p>(parsed: &'p Parsed, path: &[Step]) -> Option<Target<'p>> {
     let mut steps = path.iter();
     let mut current = match &parsed.body {
@@ -54,7 +54,7 @@ pub(crate) fn navigate<'p>(parsed: &'p Parsed, path: &[Step]) -> Option<Target<'
     Some(Target::Object(current))
 }
 
-/// Пустой словарь для мест, где словаря нет.
+/// An empty dictionary for places where there is no dictionary.
 pub(crate) fn empty() -> &'static Dict {
     static EMPTY: std::sync::OnceLock<Dict> = std::sync::OnceLock::new();
     EMPTY.get_or_init(Dict::default)

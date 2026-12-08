@@ -1,25 +1,25 @@
-//! 16 бит (`psdcmyk16`): числа и режимы `research/27` §19 (§19.3–§19.14, режимы — §16.4).
+//! 16 bits (`psdcmyk16`): numbers and modes of `research/27` §19 (§19.3–§19.14, modes — §16.4).
 //!
-//! Произведения — в `i64`; деление «⌊·⌋» — вниз и для отрицательных (сдвиг `i64`).
-//! Откат `rounding` (Р10 брифа S1-30) — без добавок `+32768` и `+16384`.
+//! Products are in `i64`; the division '⌊·⌋' rounds down, for negative values too (`i64` shift).
+//! The `rounding` rollback (R10 of brief S1-30) — without the `+32768` and `+16384` additions.
 
 use crate::depth::{D16, Depth};
 use crate::mode::Mode;
 use crate::rules::Rules;
 
-/// `e(x) = x + ⌊x/32768⌋` — растяжение 0…65535 на 0…65536 (§19.3).
+/// `e(x) = x + ⌊x/32768⌋` — stretches 0…65535 to 0…65536 (§19.3).
 #[inline(always)]
 pub(crate) fn e(x: i64) -> i64 {
     x + (x >> 15)
 }
 
-/// Добавка округления `+32768` (откат `rounding` — 0).
+/// Rounding addition `+32768` (the `rounding` rollback — 0).
 #[inline(always)]
 pub(crate) fn half16(rules: &Rules) -> i64 {
     if rules.rounding { 32768 } else { 0 }
 }
 
-/// Добавка округления `+16384` (откат `rounding` — 0).
+/// Rounding addition `+16384` (the `rounding` rollback — 0).
 #[inline(always)]
 fn half15(rules: &Rules) -> i64 {
     if rules.rounding { 16384 } else { 0 }
@@ -30,7 +30,7 @@ fn narrow(v: i64) -> i32 {
     v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
-/// Зажим [0, 1]; NaN — 0.
+/// Clamp to [0, 1]; NaN — 0.
 fn unit(v: f32) -> f32 {
     if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) }
 }
@@ -123,7 +123,7 @@ impl Depth for D16 {
 
     #[inline(always)]
     fn decompose_k(alpha_p: i32, x: i32) -> i64 {
-        // При x = 1 и α_P > 32769 k больше i32 (до 4,29·10⁹): считается в i64.
+        // At x = 1 and α_P > 32769 k exceeds i32 (up to 4.29·10⁹): computed in i64.
         let (ap, x) = (i64::from(alpha_p), i64::from(x).max(1));
         (65535 * ap + x / 2) / x - ap
     }
@@ -191,7 +191,8 @@ impl Depth for D16 {
     }
 
     fn group_alpha(opacity: f32, shape: f32, _rules: &Rules) -> u16 {
-        // §19.4: у альфы объекта и альфы группы одна формула (`group_alpha` не действует).
+        // §19.4: the object alpha and the group alpha have one formula (`group_alpha` has no
+        // effect).
         alpha16(unit(opacity) * unit(shape))
     }
 
@@ -222,8 +223,8 @@ impl Depth for D16 {
     }
 }
 
-/// Таблица `/TR` на 257 узлах (§19.9): `T[i] = ⌊f32(65535·f32(f(f32(i/256)))) + ½⌋`,
-/// `T[256]` — от f(1).
+/// The `/TR` table on 257 nodes (§19.9): `T[i] = ⌊f32(65535·f32(f(f32(i/256)))) + ½⌋`, `T[256]` is
+/// from f(1).
 fn transfer_table16(f: impl Fn(f32) -> f32) -> [u16; 257] {
     std::array::from_fn(|i| {
         let x = if i == 256 { 1.0 } else { i as f32 / 256.0 };
@@ -233,7 +234,7 @@ fn transfer_table16(f: impl Fn(f32) -> f32) -> [u16; 257] {
     })
 }
 
-/// Разделимый режим 16 бит (§16.4) на дополненных значениях.
+/// Separable mode, 16 bits (§16.4), on complemented values.
 #[inline(always)]
 fn separable16(mode: Mode, b: i64, s: i64, rules: &Rules) -> i32 {
     let h = half16(rules);
@@ -273,7 +274,7 @@ fn separable16(mode: Mode, b: i64, s: i64, rules: &Rules) -> i32 {
     v.clamp(0, 65535) as i32
 }
 
-/// Overlay и HardLight (§16.4): `low` — ветка умножения.
+/// Overlay and HardLight (§16.4): `low` is the multiply branch.
 #[inline(always)]
 fn hard16(low: bool, b: i64, s: i64, h: i64) -> i64 {
     if low {
@@ -283,12 +284,12 @@ fn hard16(low: bool, b: i64, s: i64, h: i64) -> i64 {
     }
 }
 
-/// Яркость `⌊(77r + 151g + 28b + 128)/256⌋` (§16.4).
+/// Luminosity `⌊(77r + 151g + 28b + 128)/256⌋` (§16.4).
 fn lum(c: [i64; 3]) -> i64 {
     (77 * c[0] + 151 * c[1] + 28 * c[2] + 128) >> 8
 }
 
-/// SetLum(C, from) 16 бит (§16.4).
+/// SetLum(C, from), 16 bits (§16.4).
 fn set_lum(c: [i64; 3], from: [i64; 3]) -> [i64; 3] {
     let delta = (77 * (from[0] - c[0]) + 151 * (from[1] - c[1]) + 28 * (from[2] - c[2]) + 128) >> 8;
     let mut r = [c[0] + delta, c[1] + delta, c[2] + delta];
@@ -308,7 +309,7 @@ fn set_lum(c: [i64; 3], from: [i64; 3]) -> [i64; 3] {
     r
 }
 
-/// SetSat(Cb, Cs) 16 бит (§16.4).
+/// SetSat(Cb, Cs), 16 bits (§16.4).
 fn set_sat(cb: [i64; 3], cs: [i64; 3]) -> [i64; 3] {
     if cb[0] == cb[1] && cb[1] == cb[2] {
         return cb;

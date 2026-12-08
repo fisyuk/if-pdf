@@ -1,4 +1,4 @@
-//! Имена и текстовые строки PDF строками (бриф S1-9, Р10).
+//! PDF names and text strings as strings (brief S1-9, R10).
 
 /// A name: UTF-8 if the bytes are valid UTF-8; otherwise every byte ≥ 0x80 is lower-case `#xx`. `#`
 /// itself is always `#23`: the spelling is reversible, `/A#23C4` (bytes `A#C4`) and `/A#C4` (bytes
@@ -53,7 +53,7 @@ pub fn name_bytes(text: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Неверное и неопределённое.
+/// Invalid and undefined.
 const REPLACEMENT: char = '\u{FFFD}';
 
 /// A text string (ISO 32000-1 §7.9.2.2; ISO 32000-2 §7.9.2.2): `FE FF` is UTF-16BE with the
@@ -69,11 +69,11 @@ pub fn text(bytes: &[u8]) -> String {
     bytes.iter().map(|&byte| doc_encoding(byte)).collect()
 }
 
-/// UTF-16BE: пары байтов, суррогаты, метки языка `ESC … ESC` вырезаются; нечётный
-/// последний байт — U+FFFD.
+/// UTF-16BE: byte pairs, surrogates; language tags `ESC … ESC` are cut out; an odd last byte —
+/// U+FFFD.
 fn utf16(bytes: &[u8]) -> String {
     let (pairs, rest) = bytes.as_chunks::<2>();
-    // Метка языка (§7.9.2.2): U+001B, код языка (и страны), U+001B.
+    // Language tag (§7.9.2.2): U+001B, language code (and country), U+001B.
     let mut kept = Vec::with_capacity(pairs.len());
     let mut escape = false;
     for pair in pairs {
@@ -95,9 +95,8 @@ fn utf16(bytes: &[u8]) -> String {
     out
 }
 
-/// PDFDocEncoding, ISO 32000-1 приложение D, табл. D.2: 0x18–0x1F и 0x80–0xA0 — свои
-/// знаки, 0xA1–0xFF — Latin-1; не определены 0x00–0x08, 0x0B, 0x0C, 0x0E–0x17, 0x7F,
-/// 0x9F, 0xAD.
+/// PDFDocEncoding, ISO 32000-1 Annex D, Table D.2: 0x18–0x1F and 0x80–0xA0 — own characters,
+/// 0xA1–0xFF — Latin-1; undefined are 0x00–0x08, 0x0B, 0x0C, 0x0E–0x17, 0x7F, 0x9F, 0xAD.
 fn doc_encoding(byte: u8) -> char {
     match byte {
         0x09 | 0x0A | 0x0D | 0x20..=0x7E => char::from(byte),
@@ -147,7 +146,7 @@ fn doc_encoding(byte: u8) -> char {
     }
 }
 
-/// Байты строкой hex строчными.
+/// Bytes as a lower-case hex string.
 pub fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(2 * bytes.len());
     for byte in bytes {
@@ -156,7 +155,7 @@ pub fn hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Тег подмножества (§9.6.4): шесть заглавных латинских букв и `+` в начале имени.
+/// Subset tag (§9.6.4): six upper-case Latin letters and `+` at the start of the name.
 pub fn subset(name: &str) -> bool {
     let bytes = name.as_bytes();
     bytes.len() > 7

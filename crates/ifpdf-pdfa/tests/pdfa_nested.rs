@@ -1,10 +1,10 @@
-//! Nested PDF (part 2, 6.8-5; S1-60 design Т19, S1-60-P3b T104; brief S1-60-P3b, steps 5
-//! and 6, the nested parts of K1, K6, K7). Relations:
-//! - the verdict of the outer file follows the verdict of the nested one checked alone
-//!   (`Conforms` — 6.8-5 holds, `Fails` — violated, the rules of the nested file named);
+//! Nested PDF (part 2, 6.8-5; S1-60 design T19, S1-60-P3b T104; brief S1-60-P3b, steps 5 and 6, the
+//! nested parts of K1, K6, K7). Relations:
+//! - the verdict of the outer file follows the verdict of the nested one checked alone (`Conforms`
+//!   — 6.8-5 holds, `Fails` — violated, the rules of the nested file named);
 //! - depth: a chain of depth 3 is judged as its leaf, deeper is "unchecked" (`Engine`);
-//! - limits: the 64 openings are one count for all depths; a decoding bomb inside a
-//!   nested document leaves 6.8-5 "unchecked" (`Engine`), never a violation or a panic;
+//! - limits: the 64 openings are one count for all depths; a decoding bomb inside a nested document
+//!   leaves 6.8-5 "unchecked" (`Engine`), never a violation or a panic;
 //! - the same nested files in another object order give the same report;
 //! - with veraPDF (`PDFE_VERAPDF`): the same verdict on 6.8-5 for the judged cases.
 mod common;

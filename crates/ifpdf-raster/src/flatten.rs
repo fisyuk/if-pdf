@@ -1,12 +1,12 @@
-//! Спрямление кривых (§3): допуск, число отрезков 2^k, точная выборка с поправкой
-//! концов по касательной и деление пополам.
+//! Curve flattening (§3): the tolerance, the segment count 2^k, exact sampling with an end
+//! correction along the tangent, and halving.
 
-/// Точка в `fixed` для счёта: 32-битные значения в 64 битах; в памяти — 32 бита
+/// A point in `fixed` for counting: 32-bit values in 64 bits; in memory — 32 bits
 /// (`outline::Stored`).
 pub(crate) type FPoint = (i64, i64);
 
-/// Допуск в `fixed` по §3.1: flatness во `f32`, зажим 0,2…100, F = trunc₀(flatness·256)
-/// во `f32`. `i` больше 1 уже приведён к 1 интерпретатором.
+/// The tolerance in `fixed` by §3.1: flatness in `f32`, clamp 0.2…100, F = trunc₀(flatness·256) in
+/// `f32`. An `i` above 1 has already been brought to 1 by the interpreter.
 pub(crate) fn tolerance(flatness: f64) -> i64 {
     let mut v = flatness as f32;
     if v.is_nan() || v <= 0.2 {
@@ -18,7 +18,7 @@ pub(crate) fn tolerance(flatness: f64) -> i64 {
     (v * 256.0).trunc() as i64
 }
 
-/// flatness после зажима §3.1 — для выбора варианта закраски (§4.1).
+/// flatness after the §3.1 clamp — for choosing the painting variant (§4.1).
 pub(crate) fn clamped(flatness: f64) -> f32 {
     let v = flatness as f32;
     if v.is_nan() || v <= 0.2 {
@@ -30,7 +30,7 @@ pub(crate) fn clamped(flatness: f64) -> f32 {
     }
 }
 
-/// |a − 2b + c| в 32-битной арифметике `fixed`.
+/// |a − 2b + c| in the 32-bit arithmetic of `fixed`.
 fn second(a: i64, b: i64, c: i64) -> u32 {
     let (a, b, c) = (a as i32, b as i32, c as i32);
     a.wrapping_sub(b.wrapping_mul(2))
@@ -38,7 +38,7 @@ fn second(a: i64, b: i64, c: i64) -> u32 {
         .unsigned_abs()
 }
 
-/// k по §3.2: кривой P₀…P₃ в `fixed` хватает 2^k отрезков.
+/// k by §3.2: 2^k segments are enough for the curve P₀…P₃ in `fixed`.
 pub(crate) fn split_depth(p: &[FPoint; 4], f: i64) -> u32 {
     let [(x0, y0), (x1, y1), (x2, y2), (x3, y3)] = *p;
     let mut f = f.clamp(0, i64::from(u32::MAX)) as u32;
@@ -66,20 +66,20 @@ pub(crate) fn split_depth(p: &[FPoint; 4], f: i64) -> u32 {
     k
 }
 
-/// Порог коэффициентов точной выборки: ⌊(2³¹ − 1)/6⌋ (§3.4 п. 1).
+/// The threshold of the exact-sampling coefficients: ⌊(2³¹ − 1)/6⌋ (§3.4 item 1).
 const BIG: i64 = 357_913_941;
 
-/// Середина двух целых для точной выборки: ⌈(u + v)/2⌉ (§3.4 п. 1).
+/// The midpoint of two integers for exact sampling: ⌈(u + v)/2⌉ (§3.4 item 1).
 fn mid_ceil(u: FPoint, v: FPoint) -> FPoint {
     ((u.0 + v.0 + 1) >> 1, (u.1 + v.1 + 1) >> 1)
 }
 
-/// Середина для деления пополам: ⌊(u + v)/2⌋ (§3.5).
+/// The midpoint for halving: ⌊(u + v)/2⌋ (§3.5).
 fn mid_floor(u: FPoint, v: FPoint) -> FPoint {
     ((u.0 + v.0) >> 1, (u.1 + v.1) >> 1)
 }
 
-/// Деление де Кастельжо в середине параметра с серединой `mid`.
+/// De Casteljau subdivision at the middle of the parameter with the midpoint `mid`.
 fn halves(p: &[FPoint; 4], mid: fn(FPoint, FPoint) -> FPoint) -> ([FPoint; 4], [FPoint; 4]) {
     let [p0, p1, p2, p3] = *p;
     let p01 = mid(p0, p1);
@@ -91,7 +91,7 @@ fn halves(p: &[FPoint; 4], mid: fn(FPoint, FPoint) -> FPoint) -> ([FPoint; 4], [
     ([p0, p01, p012, m], [m, p123, p23, p3])
 }
 
-/// Коэффициенты по оси: c = 3(x₁ − x₀), b = 3(x₂ − x₁) − c, a = x₃ − x₀ − b − c.
+/// Coefficients per axis: c = 3(x₁ − x₀), b = 3(x₂ − x₁) − c, a = x₃ − x₀ − b − c.
 fn coefficients(v0: i64, v1: i64, v2: i64, v3: i64) -> (i64, i64, i64) {
     let c = 3 * (v1 - v0);
     let b = 3 * (v2 - v1) - c;
@@ -99,9 +99,9 @@ fn coefficients(v0: i64, v1: i64, v2: i64, v3: i64) -> (i64, i64, i64) {
     (a, b, c)
 }
 
-/// Точная выборка (§3.4) кривой `p` с 2^k отрезками: точки ломаной после P₀ — в `out`.
-/// Длинные кривые делятся пополам (п. 1); кусок, у которого k стало меньше 0, — отрезок
-/// к его концу (своё правило: у gs он остаётся кривой, `research/21` §10).
+/// Exact sampling (§3.4) of the curve `p` with 2^k segments: the polyline points after P₀ go to
+/// `out`. Long curves are halved (item 1); a piece whose k became less than 0 is a segment to its
+/// end (our own rule: in gs it stays a curve, `research/21` §10).
 pub(crate) fn exact(p: &[FPoint; 4], k: i32, out: &mut impl FnMut(FPoint)) {
     if k < 0 {
         out(p[3]);
@@ -126,7 +126,7 @@ pub(crate) fn exact(p: &[FPoint; 4], k: i32, out: &mut impl FnMut(FPoint)) {
         (at(ax, bx, cx, x0), at(ay, by, cy, y0))
     };
     let (p0, p1, p2, p3) = (p[0], p[1], p[2], p[3]);
-    // F₁ и F_{n−1}; при k = 0 ломаная P₀ → A → B → P₃.
+    // F₁ and F_{n−1}; at k = 0 the polyline P₀ → A → B → P₃.
     let first = if n == 1 { p3 } else { sample(1) };
     let last = if n == 1 { p0 } else { sample(n - 1) };
     let toward = if first != p1 {
@@ -154,8 +154,8 @@ pub(crate) fn exact(p: &[FPoint; 4], k: i32, out: &mut impl FnMut(FPoint)) {
     out(p3);
 }
 
-/// Конец `p`, сдвинутый вдоль касательной к `toward` (§3.4 п. 3); `next` — соседняя
-/// точка ломаной.
+/// The end of `p`, shifted along the tangent towards `toward` (§3.4 item 3); `next` — the
+/// neighbouring polyline point.
 fn tangent(p: FPoint, toward: FPoint, next: FPoint) -> FPoint {
     let (c, d) = (toward.0 - p.0, toward.1 - p.1);
     let (u, v) = (next.0 - p.0, next.1 - p.1);
@@ -182,8 +182,8 @@ fn tangent(p: FPoint, toward: FPoint, next: FPoint) -> FPoint {
     }
 }
 
-/// Число точек точной выборки после P₀ — те же решения о делении, что у [`exact`], в
-/// замкнутой форме: 2^k + 2 на кусок, 1 на кусок с k < 0. Для счёта до выделения (Р11).
+/// The number of exact-sampling points after P₀ — the same subdivision decisions as in [`exact`],
+/// in closed form: 2^k + 2 per piece, 1 per piece with k < 0. For counting before allocation (R11).
 pub(crate) fn exact_count(p: &[FPoint; 4], k: i32) -> u64 {
     if k < 0 {
         return 1;
@@ -199,7 +199,7 @@ pub(crate) fn exact_count(p: &[FPoint; 4], k: i32) -> u64 {
     (1u64 << k) + 2
 }
 
-/// Деление пополам с полом (§3.5): 2^k отрезков, точки после P₀ — в `out`.
+/// Halving with a floor (§3.5): 2^k segments, the points after P₀ go to `out`.
 pub(crate) fn bisect(p: &[FPoint; 4], k: u32, out: &mut impl FnMut(FPoint)) {
     if k == 0 {
         out(p[3]);
@@ -210,10 +210,10 @@ pub(crate) fn bisect(p: &[FPoint; 4], k: u32, out: &mut impl FnMut(FPoint)) {
     bisect(&right, k - 1, out);
 }
 
-/// Наибольшее k кривой вне диапазона `fixed`, которую спрямляет `f64` (своё правило Р4).
+/// The largest k of a curve outside the `fixed` range that `f64` flattens (our own rule R4).
 pub(crate) const FAR_K: u32 = 12;
 
-/// k кривой вне диапазона: формула §3.2 в `f64` по пикселям × 256, не больше [`FAR_K`].
+/// k of a curve outside the range: the §3.2 formula in `f64` by pixels × 256, at most [`FAR_K`].
 pub(crate) fn far_samples(p: &[(f64, f64); 4], f: i64) -> u32 {
     let [(x0, y0), (x1, y1), (x2, y2), (x3, y3)] = *p;
     let second = |a: f64, b: f64, c: f64| ((a - 2.0 * b + c) * 256.0).abs();
@@ -228,7 +228,7 @@ pub(crate) fn far_samples(p: &[(f64, f64); 4], f: i64) -> u32 {
     k
 }
 
-/// Точка кривой в `f64` при параметре t.
+/// A point of the curve in `f64` at parameter t.
 pub(crate) fn far_point(p: &[(f64, f64); 4], t: f64) -> (f64, f64) {
     let [(x0, y0), (x1, y1), (x2, y2), (x3, y3)] = *p;
     let s = 1.0 - t;
@@ -249,14 +249,14 @@ mod tests {
             .map(|(x, y)| (i64::from(x), i64::from(y)))
     }
 
-    /// Кривая E15–E22 при 72 dpi: y устройства = 100 − y.
+    /// The curve E15–E22 at 72 dpi: device y = 100 − y.
     fn e(x1: f64, h1: f64, x2: f64, h2: f64, x3: f64) -> [FPoint; 4] {
         fixed(&[(10.0, 70.0), (x1, 100.0 - h1), (x2, 100.0 - h2), (x3, 70.0)])
     }
 
-    /// §3.2: сдвиг опорной точки на 1/256 меняет k (E15/E16 — 0 и 1, E17/E18 — 1 и 2,
-    /// E19/E20 — 2 и 3); хорда 16 пикселей против 15,996 — допуск вдвое меньше (E21 —
-    /// k = 2, E22 — k = 1).
+    /// §3.2: moving a control point by 1/256 changes k (E15/E16 — 0 and 1, E17/E18 — 1 and 2,
+    /// E19/E20 — 2 and 3); a chord of 16 pixels against 15.996 — the tolerance is half as large
+    /// (E21 — k = 2, E22 — k = 1).
     #[test]
     fn k_follows_thresholds() {
         let f = tolerance(1.0);
@@ -286,7 +286,7 @@ mod tests {
         assert_eq!(split_depth(&e22, f), 1);
     }
 
-    /// §3.1: `0 i` и `0.2 i` — 0,2; `/FL 5` не зажимается единицей; больше 100 — 100.
+    /// §3.1: `0 i` and `0.2 i` — 0.2; `/FL 5` is not clamped to one; above 100 — 100.
     #[test]
     fn tolerance_clamps() {
         assert_eq!(tolerance(0.0), tolerance(0.2));
@@ -296,8 +296,8 @@ mod tests {
         assert_eq!(clamped(0.0), 0.2);
     }
 
-    /// §3.4 п. 2: точки выборки — x₀ + ⌊(a·i³ + b·i²·n + c·i·n²)/n³⌋, последняя — P₃;
-    /// на прямой с равными шагами выборка точна.
+    /// §3.4 item 2: the sample points are x₀ + ⌊(a·i³ + b·i²·n + c·i·n²)/n³⌋, the last one is P₃;
+    /// on a straight line with equal steps the sampling is exact.
     #[test]
     fn exact_samples_straight_curve() {
         let p = [(0, 0), (256, 256), (512, 512), (768, 768)];
@@ -307,25 +307,25 @@ mod tests {
         assert_eq!(points.len(), 6);
         assert_eq!(&points[1..4], &[(192, 192), (384, 384), (576, 576)]);
         assert_eq!(points[5], (768, 768));
-        // A и B — на касательной, ¼ проекции соседней точки.
+        // A and B are on the tangent, ¼ of the projection of the neighbouring point.
         assert_eq!(points[0], (48, 48));
         assert_eq!(points[4], (768 - 48, 768 - 48));
         assert_eq!(exact_count(&p, 2), points.len() as u64);
     }
 
-    /// §3.4 п. 3 при C = 0: s = D — сдвига нет (так в gs); иначе сдвиг на ⌊V/4⌋.
+    /// §3.4 item 3 at C = 0: s = D — no shift (as in gs); otherwise a shift by ⌊V/4⌋.
     #[test]
     fn tangent_vertical() {
         assert_eq!(tangent((0, 0), (0, 400), (10, 400)), (0, 100));
         assert_eq!(tangent((0, 0), (0, 100), (5, 400)), (0, 0));
         assert_eq!(tangent((0, 0), (0, -400), (3, 400)), (0, 0));
         assert_eq!(tangent((0, 0), (0, 0), (3, 400)), (0, 0));
-        // Общий случай: τ = (C·U + D·V)/(C² + D²), не больше 1.
+        // The general case: τ = (C·U + D·V)/(C² + D²), at most 1.
         assert_eq!(tangent((0, 0), (100, 100), (400, 400)), (25, 25));
         assert_eq!(tangent((0, 0), (100, 100), (-4, -4)), (0, 0));
     }
 
-    /// §3.5: 2^k отрезков, середины с полом.
+    /// §3.5: 2^k segments, midpoints with a floor.
     #[test]
     fn bisect_floors() {
         let p = [(0, 0), (1, 1), (2, 3), (5, 5)];
@@ -335,7 +335,7 @@ mod tests {
         assert_eq!(points, vec![(1, 2), (5, 5)]);
     }
 
-    /// §3.4 п. 1: k > 10 — деление пополам, число отрезков сохраняется по кускам.
+    /// §3.4 item 1: k > 10 — halving, the segment count is preserved over the pieces.
     #[test]
     fn long_curve_splits() {
         let p = [(0, 0), (0, 1 << 20), (1 << 20, 1 << 20), (1 << 20, 0)];

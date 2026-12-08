@@ -1,7 +1,7 @@
-//! Сборка программы встраиваемой подстановки (бриф S1-58, П1, шаг 3; Т1, Т2, Т4, Т17):
-//! подмножество `subsetter` 0.2.6 по возрастанию исходных номеров, копии глифов при
-//! конфликте ширин, пустой глиф кодов без рисования, `hmtx` по ширинам рендера, своя
-//! `cmap` (3,0) формата 4 (0xF000 + код), `OS/2` и `gasp` исходника, суммы таблиц.
+//! Assembly of the program of an embedded substitution (brief S1-58, P1, step 3; T1, T2, T4, T17):
+//! a `subsetter` 0.2.6 subset in ascending source numbers, glyph copies on a width conflict, an
+//! empty glyph for codes without drawing, `hmtx` by render widths, an own `cmap` (3,0) of format 4
+//! (0xF000 + code), the `OS/2` and `gasp` of the source, table sums.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -10,13 +10,14 @@ use std::sync::Arc;
 use ifpdf_freetype::{Face, Library, LoadFlags};
 use subsetter::GlyphRemapper;
 
-/// `USE_MY_METRICS` компонента составного глифа (OpenType `glyf`).
+/// `USE_MY_METRICS` of a composite glyph's component (OpenType `glyf`).
 const USE_MY_METRICS: u16 = 0x0200;
-/// Имя пустого глифа в `post` (повторное ревью, М6).
+/// The name of the empty glyph in `post` (re-review, M6).
 const EMPTY_NAME: &[u8] = b"pdfe.empty";
 
-/// Что пишется для кода (Т2): глиф подстановки с шириной в единицах программы, пустой
-/// глиф (`draw == false`) или ничего (видимый `.notdef` рендера — код вне `cmap`).
+/// What is written for a code (T2): a substitution glyph with its width in program units, an empty
+/// glyph (`draw == false`), or nothing (the render's visible `.notdef` — a code outside the
+/// `cmap`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Slot {
     Glyph { gid: u16, aw: u16 },
@@ -24,14 +25,14 @@ pub(crate) enum Slot {
     Notdef,
 }
 
-/// Собранная программа.
+/// The assembled program.
 #[derive(Clone, Debug)]
 pub(crate) struct Built {
     pub bytes: Vec<u8>,
     pub glyphs: usize,
 }
 
-/// Сведения исходника для дескриптора (формулы S1-27, `ifpdf-draw` `write_descriptor`).
+/// Source data for the descriptor (S1-27 formulas, `write_descriptor` of `ifpdf-draw`).
 #[derive(Clone, Debug)]
 pub(crate) struct Facts {
     pub upem: u16,
@@ -42,7 +43,7 @@ pub(crate) struct Facts {
     pub weight: Option<u16>,
     pub italic: f64,
     pub fixed: bool,
-    /// Имя PostScript (`name` ID 6).
+    /// The PostScript name (`name` ID 6).
     pub postscript: Option<Vec<u8>>,
 }
 
@@ -73,7 +74,7 @@ fn put32(d: &mut [u8], at: usize, v: u32) -> Option<()> {
     Some(())
 }
 
-/// Таблицы sfnt: тег → байты.
+/// sfnt tables: tag → bytes.
 pub(crate) fn tables(data: &[u8]) -> Option<BTreeMap<[u8; 4], &[u8]>> {
     let n = usize::from(u16_at(data, 4)?);
     let mut out = BTreeMap::new();
@@ -87,7 +88,7 @@ pub(crate) fn tables(data: &[u8]) -> Option<BTreeMap<[u8; 4], &[u8]>> {
     Some(out)
 }
 
-/// Компоненты составного глифа: (смещение флагов в данных глифа, флаги, глиф).
+/// Components of a composite glyph: (offset of the flags in the glyph data, flags, glyph).
 pub(crate) fn components(glyph: &[u8]) -> Option<Vec<(usize, u16, u16)>> {
     if glyph.is_empty() || i16_at(glyph, 0)? >= 0 {
         return Some(Vec::new());
@@ -113,7 +114,7 @@ pub(crate) fn components(glyph: &[u8]) -> Option<Vec<(usize, u16, u16)>> {
     }
 }
 
-/// Глифы `glyf` по `loca`.
+/// `glyf` glyphs by `loca`.
 fn glyphs<'a>(t: &BTreeMap<[u8; 4], &'a [u8]>) -> Option<Vec<&'a [u8]>> {
     let head = t.get(b"head")?;
     let long = i16_at(head, 50)? == 1;
@@ -137,7 +138,7 @@ fn glyphs<'a>(t: &BTreeMap<[u8; 4], &'a [u8]>) -> Option<Vec<&'a [u8]>> {
         .collect()
 }
 
-/// `hmtx`: (aw, lsb) каждого глифа (за `numberOfHMetrics` — последняя ширина).
+/// `hmtx`: (aw, lsb) of each glyph (past `numberOfHMetrics`, the last width).
 fn metrics(t: &BTreeMap<[u8; 4], &[u8]>, n: usize) -> Option<Vec<(u16, i16)>> {
     let long = usize::from(u16_at(t.get(b"hhea")?, 34)?);
     let hmtx = t.get(b"hmtx")?;
@@ -154,7 +155,7 @@ fn metrics(t: &BTreeMap<[u8; 4], &[u8]>, n: usize) -> Option<Vec<(u16, i16)>> {
         .collect()
 }
 
-/// Имя PostScript (`name` ID 6): платформа 3 (UTF-16BE, ASCII) или 1 (байты).
+/// The PostScript name (`name` ID 6): platform 3 (UTF-16BE, ASCII) or 1 (bytes).
 fn postscript(name: &[u8]) -> Option<Vec<u8>> {
     let count = usize::from(u16_at(name, 2)?);
     let strings = usize::from(u16_at(name, 4)?);
@@ -189,7 +190,7 @@ fn postscript(name: &[u8]) -> Option<Vec<u8>> {
     best
 }
 
-/// Сведения исходника для дескриптора.
+/// Source data for the descriptor.
 pub(crate) fn facts(data: &[u8]) -> Option<Facts> {
     let t = tables(data)?;
     let head = t.get(b"head")?;
@@ -225,7 +226,7 @@ pub(crate) fn facts(data: &[u8]) -> Option<Facts> {
     })
 }
 
-/// Имя глифа выхода в `post`: индекс исходного имени или своя строка.
+/// The output glyph name in `post`: the index of the source name or an own string.
 #[derive(Clone, Debug)]
 enum PostName {
     Index(u16),
@@ -239,7 +240,7 @@ struct OutGlyph {
     name: PostName,
 }
 
-/// Таблица `post` версии 2: индексы имён и строки (`None` — не версия 2).
+/// A `post` table of version 2: name indices and strings (`None` — not version 2).
 fn post_names(post: &[u8]) -> Option<(Vec<u16>, Vec<Vec<u8>>)> {
     if u32_at(post, 0)? != 0x0002_0000 {
         return None;
@@ -258,7 +259,7 @@ fn post_names(post: &[u8]) -> Option<(Vec<u16>, Vec<Vec<u8>>)> {
     Some((indices, strings))
 }
 
-/// `cmap` с одной подтаблицей (3,0) формата 4: сегмент на код, конечный 0xFFFF.
+/// A `cmap` with one (3,0) subtable of format 4: a segment per code, ending at 0xFFFF.
 fn cmap30(map: &BTreeMap<u16, u16>) -> Vec<u8> {
     let mut segs: Vec<(u16, Option<u16>)> = map.iter().map(|(&c, &g)| (c, Some(g))).collect();
     segs.push((0xFFFF, None));
@@ -307,7 +308,7 @@ fn checksum(data: &[u8]) -> u32 {
     })
 }
 
-/// Файл sfnt из таблиц (теги по возрастанию), суммы таблиц и `checkSumAdjustment`.
+/// An sfnt file from tables (tags ascending), table sums and `checkSumAdjustment`.
 fn assemble(tables: &BTreeMap<[u8; 4], Vec<u8>>) -> Option<Vec<u8>> {
     let n = tables.len() as u16;
     let mut p = 1u16;
@@ -341,8 +342,9 @@ fn assemble(tables: &BTreeMap<[u8; 4], Vec<u8>>) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Программа простого шрифта: подмножество исходника `source` по кодам `slots` (Т1, Т2, Т4,
-/// Т17). `keep_hmtx` — рычаг теста (а) «`hmtx` исходный» (`measurements.md`, «Посадка 1, шаг 0»).
+/// The program of a simple font: the subset of the `source` by the codes of `slots` (T1, T2, T4,
+/// T17). `keep_hmtx` is the lever of test (a) '`hmtx` of the source' (`measurements.md`, 'Part 1,
+/// step 0').
 pub(crate) fn build(
     source: &[u8],
     slots: &[Slot; 256],
@@ -353,9 +355,9 @@ pub(crate) fn build(
     build_with(source, &entries, keep_hmtx, library, true).map(|(built, _)| built)
 }
 
-/// Программа CID-шрифта (П2, шаг 2): подмножество по CID `entries` (по возрастанию), без
-/// `cmap` — CIDFontType2 выбирает глиф через `CIDToGIDMap` (§9.7.4); `OS/2` и `gasp` — из
-/// исходника. Итог — программа и карта CID → глиф выхода.
+/// The program of a CID font (P2, step 2): a subset by the CID `entries` (ascending), no `cmap` —
+/// CIDFontType2 picks a glyph through `CIDToGIDMap` (§9.7.4); `OS/2` and `gasp` from the source.
+/// The result: the program and the map CID → output glyph.
 pub(crate) fn build_cid(
     source: &[u8],
     entries: &[(u32, Slot)],
@@ -365,7 +367,7 @@ pub(crate) fn build_cid(
     build_with(source, entries, keep_hmtx, library, false)
 }
 
-/// Общая сборка: `simple` — `cmap` (3,0) по кодам 0xF000 + c и правка `OS/2` (Т1, Т17).
+/// The common assembly: `simple` — a `cmap` (3,0) by codes 0xF000 + c and an `OS/2` fix (T1, T17).
 fn build_with(
     source: &[u8],
     entries: &[(u32, Slot)],
@@ -377,7 +379,8 @@ fn build_with(
     let t = tables(source).ok_or_else(bad)?;
     let src_glyphs = glyphs(&t).ok_or_else(bad)?;
     let src_metrics = metrics(&t, src_glyphs.len()).ok_or_else(bad)?;
-    // Замыкание по составным — до `subsetter`, чтобы номера шли по возрастанию исходных.
+    // The closure over composites comes before `subsetter`, so that the numbers go in ascending
+    // source order.
     let mut set: BTreeSet<u16> = BTreeSet::from([0]);
     let mut stack: Vec<u16> = entries
         .iter()
@@ -432,7 +435,8 @@ fn build_with(
         })
         .collect();
     let new_of = |old: u16| remapper.get(old);
-    // Коды → глифы выхода: первый код глифа — сам глиф, другая ширина — копия (Т4).
+    // Codes → output glyphs: the first code of a glyph is the glyph itself, another width is a copy
+    // (T4).
     let mut owners: BTreeMap<u16, Vec<(u16, u16)>> = BTreeMap::new();
     let mut empties: Vec<(u16, u16)> = Vec::new();
     let mut cmap: BTreeMap<u32, u16> = BTreeMap::new();
@@ -491,7 +495,8 @@ fn build_with(
         };
         cmap.insert(code, target);
     }
-    // `USE_MY_METRICS`: ширина составного — ширина компонента; разная — флаг снят (Т4).
+    // `USE_MY_METRICS`: the composite's width is the component's width; if they differ, the flag is
+    // cleared (T4).
     for i in 0..out.len() {
         let Some(glyph) = out.get(i) else { continue };
         let comps = components(&glyph.data).ok_or("broken composite glyph")?;
@@ -523,7 +528,7 @@ fn build_with(
             tables_out.insert(*tag, d.to_vec());
         }
     }
-    // glyf и loca (длинная).
+    // glyf and loca (long).
     let (mut glyf, mut loca) = (Vec::new(), Vec::new());
     for g in &out {
         loca.extend((glyf.len() as u32).to_be_bytes());
@@ -583,7 +588,7 @@ fn build_with(
             }
         }
     }
-    // Коды простого шрифта — 0xF000 + c (Т1).
+    // Codes of a simple font are 0xF000 + c (T1).
     let codes: BTreeMap<u16, u16> = cmap
         .iter()
         .filter_map(|(&c, &g)| Some((0xF000 + u16::try_from(c).ok().filter(|c| *c < 256)?, g)))
@@ -608,7 +613,7 @@ fn build_with(
     tables_out.insert(*b"hmtx", hmtx);
     tables_out.insert(*b"maxp", maxp);
     let bytes = assemble(&tables_out).ok_or("sfnt assembly")?;
-    // Загрузка FreeType до записи: каждый глиф (шаг 3).
+    // Loading through FreeType before writing: every glyph (step 3).
     let shared: Arc<[u8]> = Arc::from(bytes.as_slice());
     let mut face = Face::new(library, shared).map_err(|e| format!("FreeType: {e}"))?;
     if face.num_glyphs() != u32::from(n) {

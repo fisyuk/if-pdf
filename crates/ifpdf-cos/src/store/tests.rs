@@ -1,5 +1,5 @@
-//! Слой изменений (бриф S1-25, Р2, Р3, Р13; A2): копия при записи, номера, служебные
-//! потоки, трейлер, журнал отката, пределы правок.
+//! The layer of changes (brief S1-25, R2, R3, R13; A2): copy on write, numbers, service streams,
+//! trailer, rollback log, edit limits.
 use super::*;
 use crate::ErrorKind;
 use crate::testing::{Builder, CATALOG, PAGES, RED, Row, flat, object_stream, page, paint};
@@ -12,7 +12,7 @@ fn open_with(bytes: Vec<u8>, limits: &Limits) -> File {
     File::open(Bytes::from(bytes), limits).unwrap()
 }
 
-/// Каталог 1, дерево 2, страница 3, содержимое 4 (поток), словарь 5.
+/// Catalog 1, tree 2, page 3, content 4 (a stream), dictionary 5.
 fn simple() -> Vec<u8> {
     flat(
         "1.7",
@@ -26,7 +26,8 @@ fn simple() -> Vec<u8> {
     )
 }
 
-/// Каталог 1 и словарь 5 — члены `/ObjStm` 6; секция — поток xref 7.
+/// Catalog 1 and dictionary 5 are compressed objects of the `/ObjStm` 6; the section is the xref
+/// stream 7.
 fn packed() -> Vec<u8> {
     let mut builder = Builder::new("1.5");
     let pages = builder.obj(2, 0, PAGES);
@@ -57,7 +58,7 @@ fn object(store: &Store, number: u32) -> Option<Object> {
         .unwrap()
         .map(|parsed| match &parsed.body {
             Body::Object(object) => object.clone(),
-            Body::Stream(_) => panic!("поток"),
+            Body::Stream(_) => panic!("stream"),
         })
 }
 
@@ -87,7 +88,7 @@ fn edit_is_copy_on_write() {
     };
     assert_eq!(after.get(b"B"), Some(&Object::Int(2)));
     assert_eq!(store.changed().collect::<Vec<_>>(), [id(5)]);
-    // Повторный get не копирует.
+    // A repeated get does not copy.
     let first = store.get(id(5)).unwrap().unwrap();
     let second = store.get(id(5)).unwrap().unwrap();
     assert!(Arc::ptr_eq(&first, &second));
@@ -96,7 +97,7 @@ fn edit_is_copy_on_write() {
 #[test]
 fn put_free_and_liveness() {
     let mut store = Store::from_file(open(simple()));
-    // Не живой номер, чужое поколение, номер 0.
+    // A number not live, a foreign generation, number 0.
     assert_eq!(
         kind(store.put(id(9), Put::Object(Object::Null))),
         ErrorKind::Unsupported
@@ -117,7 +118,7 @@ fn put_free_and_liveness() {
     );
     assert_eq!(kind(store.free(id(5))), ErrorKind::Unsupported);
     assert_eq!(kind(store.edit(id(5), |_| Ok(()))), ErrorKind::Unsupported);
-    // Свободный в исходнике номер.
+    // A number free in the source.
     let mut builder = Builder::new("1.7");
     let mut rows = builder.base(RED);
     rows.push((5, Row::Free(3)));
@@ -170,7 +171,7 @@ fn service_streams_are_not_editable() {
         );
         assert_eq!(kind(store.free(id(number))), ErrorKind::Unsupported);
     }
-    // Члены — живые и правятся.
+    // Compressed objects are live and are edited.
     store.put(id(5), Put::Object(Object::Int(5))).unwrap();
     assert_eq!(object(&store, 5), Some(Object::Int(5)));
     assert_eq!(store.offset_of(id(5)), None);
@@ -204,7 +205,7 @@ fn stream_rules() {
         })),
         ErrorKind::Malformed
     );
-    // `/Length` — длина данных в памяти, прямым числом.
+    // `/Length` is the length of the data in memory, as a direct number.
     let stale = Dict::from_pairs(vec![(Name::new("Length"), Object::Ref(id(9)))]).unwrap();
     let added = store
         .add(Put::Stream {
@@ -218,7 +219,8 @@ fn stream_rules() {
     };
     assert_eq!(stream.dict.get(b"Length"), Some(&Object::Int(5)));
     assert_eq!(&*stream.data, b"0 0 m");
-    // Правка словаря потока исходника хранит срез исходника; смена /Filter — отказ.
+    // An edit of the source stream dictionary keeps a slice of the source; a change of /Filter is a
+    // refusal.
     store
         .edit(id(4), |put| {
             let Put::Stream { dict, data } = put else {
@@ -247,7 +249,7 @@ fn stream_rules() {
         Some(&Object::Int(stream.data.len() as i64))
     );
     assert!(store.file().unwrap().owns(&stream.data));
-    // Смена данных на распакованные без /Filter — допустима.
+    // A change of the data to decoded ones without /Filter is allowed.
     store
         .edit(id(4), |put| {
             let Put::Stream { data, .. } = put else {
@@ -340,7 +342,7 @@ fn trailer_keys() {
 
 #[test]
 fn next_number_comes_from_the_sections() {
-    // Таблица 0 51 при /Size 1000000.
+    // A table 0 51 with /Size 1000000.
     let mut builder = Builder::new("1.7");
     let mut rows = builder.base(RED);
     for number in 5..51 {
@@ -352,7 +354,7 @@ fn next_number_comes_from_the_sections() {
     let mut store = Store::from_file(open(builder.0));
     assert_eq!(store.add(Put::Object(Object::Null)).unwrap(), id(51));
     assert_eq!(store.add(Put::Object(Object::Null)).unwrap(), id(52));
-    // Номер 2³² − 2 в таблице: следующий не уместился бы.
+    // Number 2³² − 2 in the table: the next one would not fit.
     let mut builder = Builder::new("1.7");
     let mut rows = builder.base(RED);
     let at = builder.obj(u32::MAX - 1, 0, b"null");
@@ -362,7 +364,7 @@ fn next_number_comes_from_the_sections() {
     let mut store = Store::from_file(open(builder.0));
     assert_eq!(kind(store.add(Put::Object(Object::Null))), ErrorKind::Limit);
     assert_eq!(store.changed().count(), 0);
-    // Без исходника — с 1.
+    // Without a source — from 1.
     let mut new = Store::new(Version { major: 1, minor: 7 }, &Limits::default());
     assert_eq!(new.add(Put::Object(Object::Null)).unwrap(), id(1));
     assert_eq!(new.offset_of(id(1)), None);
@@ -405,9 +407,9 @@ fn journal_rolls_back_and_reports_touched() {
     assert_eq!(store.trailer().get(b"Custom"), None);
     assert_eq!(store.next, before_next);
     assert_eq!(store.required(), None);
-    // Номер после отката выдаётся снова: одинаковые вызовы — одинаковые номера.
+    // A number after a rollback is issued again: the same calls give the same numbers.
     assert_eq!(store.add(Put::Object(Object::Null)).unwrap(), added);
-    // Commit сбрасывает журнал.
+    // Commit resets the log.
     let txn = store.begin().unwrap();
     store.free(id(3)).unwrap();
     store.commit(txn);
@@ -473,7 +475,7 @@ fn value_limits() {
         )),
         ErrorKind::Limit
     );
-    // Имя с байтом 0 — ошибка вызова.
+    // A name with the byte 0 is a call error.
     assert_eq!(
         kind(store.put(id(5), Put::Object(Object::Name(Name::new(&b"a\0"[..]))))),
         ErrorKind::Malformed
@@ -483,7 +485,7 @@ fn value_limits() {
         kind(store.put(id(5), Put::Object(Object::Dict(zero_key)))),
         ErrorKind::Malformed
     );
-    // Живых не больше `entries`.
+    // At most `entries` live ones.
     let limits = Limits {
         entries: 7,
         ..Limits::default()
@@ -504,7 +506,7 @@ fn edit_memory_budget() {
         ..Limits::default()
     };
     let mut store = Store::from_file(open_with(bytes.clone(), &limits));
-    // Срез исходника памяти не занимает: правка словаря потока проходит.
+    // A slice of the source takes no memory: an edit of the stream dictionary passes.
     for round in 0..50 {
         store
             .edit(id(4), |put| {
@@ -516,14 +518,14 @@ fn edit_memory_budget() {
             })
             .unwrap();
     }
-    // Распакованные данные — в счёт.
+    // Decoded data counts.
     let plain = |length: usize| Put::Stream {
         dict: Dict::default(),
         data: StreamData::Plain(Bytes::from(vec![b' '; length])),
     };
     assert_eq!(kind(store.add(plain(bytes.len() + 600))), ErrorKind::Limit);
     let added = store.add(plain(bytes.len())).unwrap();
-    // Замена той же правки считает вес один раз.
+    // A replacement of the same edit counts the weight once.
     store.put(added, plain(bytes.len())).unwrap();
     store.free(added).unwrap();
     store.add(plain(bytes.len())).unwrap();
@@ -579,7 +581,7 @@ fn file_value_bytes_and_length_holders() {
     assert_eq!(raw_value(6), length.as_bytes());
     assert_eq!(raw_value(5), b"<< /Length 6 0 R /X 1 >>");
     assert_eq!(file.raw_value(id(9)).unwrap(), None);
-    // Член /ObjStm — его байты, как raw.
+    // A compressed object of an /ObjStm — its bytes, as raw.
     let file = open(packed());
     assert_eq!(file.raw_value(id(5)).unwrap(), file.raw(id(5)).unwrap());
     assert_eq!(
@@ -588,8 +590,8 @@ fn file_value_bytes_and_length_holders() {
     );
 }
 
-/// `next_id` — номер следующего `add`, `live` — живые объекты (бриф S1-33, Р3, Р5):
-/// оба идут за `add` и `free`, откат транзакции возвращает их.
+/// `next_id` is the number of the next `add`, `live` — the live objects (brief S1-33, R3, R5): both
+/// follow `add` and `free`, a transaction rollback returns them.
 #[test]
 fn next_id_and_live_follow_add_free_and_rollback() {
     let mut store = Store::from_file(open(simple()));

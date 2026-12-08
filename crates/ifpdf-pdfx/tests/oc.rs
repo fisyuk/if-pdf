@@ -1,6 +1,6 @@
-//! Optional content configurations and the П3б queue items (brief S1-53 П3в–П6, A5–A6,
-//! checks "A. Pairs" and "A. veraPDF"): 15930-7 §6.24. Pairs follow Principle (a): `error`
-//! rules of the mutation minus those of the base = E_r.
+//! Optional content configurations and the P3b queue items (brief S1-53 P3v–P6, A5–A6, checks "A.
+//! Pairs" and "A. veraPDF"): 15930-7 §6.24. Pairs follow Principle (a): `error` rules of the
+//! mutation minus those of the base = E_r.
 use std::collections::BTreeSet;
 
 use ifpdf_conform::{Level, Report};
@@ -90,7 +90,7 @@ fn base_has_no_oc_findings() {
 fn name() {
     let b = layered();
     pair(&b, &[NAME], |m| props(m, "/Name (Default) ", ""));
-    // Rollback 6 of design П3: a `/Configs` element without `/Name`.
+    // Rollback 6 of design P3: a `/Configs` element without `/Name`.
     pair(&b, &[NAME], |m| configs(m, "<< /Order [] >>"));
     pair(&b, &[NAME], |m| configs(m, "<< /Name (Default) >>"));
     // The same text in UTF-16BE is the same name.
@@ -200,7 +200,7 @@ fn verapdf_agrees_on_oc_pairs() {
     verapdf_agrees("p3v-oc", &layered(), &VERA_CASES);
 }
 
-/// Queue item (a) of П3б: the value of `/Sort` is not an action.
+/// Queue item (a) of P3b: the value of `/Sort` is not an action.
 #[test]
 fn collection_sort_is_not_an_action() {
     let b = Base::x4();
@@ -229,8 +229,8 @@ fn collection_sort_is_not_an_action() {
     });
 }
 
-/// Queue item (b) of П3б: a broken number reached, a direct ExtGState with `/TR` in the leaf's
-/// own `/Resources` keeps its `gs.transfer` (rollback 14).
+/// Queue item (b) of P3b: a broken number reached, a direct ExtGState with `/TR` in the leaf's own
+/// `/Resources` keeps its `gs.transfer` (rollback 14).
 #[test]
 fn leaf_resources_keep_findings_on_broken_number() {
     let mut b = Base::x4();
@@ -257,7 +257,7 @@ fn leaf_resources_keep_findings_on_broken_number() {
     assert_eq!(found, vec![Some(3)], "{:#?}", report.findings);
 }
 
-/// Queue item (c) of П3б: a name in a finding text is cut to 127 bytes plus `…`.
+/// Queue item (c) of P3b: a name in a finding text is cut to 127 bytes plus `…`.
 #[test]
 fn long_name_is_cut() {
     let mut b = Base::x4();

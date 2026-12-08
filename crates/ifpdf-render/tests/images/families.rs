@@ -1,19 +1,19 @@
-//! Семейства A3 S1-17 с зерном (бриф A3) и кодировщики данных теста: zlib без сжатия,
-//! предикторы TIFF 2 и PNG, LZW.
+//! The A3 families of S1-17 with a seed (brief A3) and the test's data encoders: zlib without
+//! compression, the predictors TIFF 2 and PNG, LZW.
 
 use super::{Case, DEVICEN, DPIS, Expect, Page, SPOT1, page, rot};
 use crate::common::{Lcg, fmt, stream};
 
-/// Зерно семейства Г — постоянное; `PDFE_RENDER_SEED` (зерно ревьюера) добавляет случаи
-/// «Г-seed<зерно>-…» того же построения, которые сверяются только с gs (ревью диффа
-/// части 3, п. 8).
+/// The seed of family G is constant; `PDFE_RENDER_SEED` (the reviewer's seed) adds cases
+/// 'G-seed<seed>-…' of the same construction, which are compared only with gs (diff review of part
+/// 3, item 8).
 const SEED: u64 = 0x5117_0006;
 
-/// Неразборчивое `PDFE_RENDER_SEED` — `panic`, а не молчаливый пропуск случаев зерна.
+/// An unparseable `PDFE_RENDER_SEED` is a `panic`, not a silent skip of the seed cases.
 fn extra_seed() -> Option<u64> {
     std::env::var("PDFE_RENDER_SEED").ok().map(|s| {
         s.parse()
-            .unwrap_or_else(|e| panic!("PDFE_RENDER_SEED «{s}» — не u64: {e}"))
+            .unwrap_or_else(|e| panic!("PDFE_RENDER_SEED '{s}' — not a u64: {e}"))
     })
 }
 
@@ -31,7 +31,7 @@ pub fn case(name: String, page: &Page, dpis: Vec<u32>) -> Case {
     }
 }
 
-/// Отсчёты `w × h × comps` по `bpc` бит, строки с выравниванием по байту.
+/// The samples `w × h × comps` by `bpc` bits, rows aligned to a byte.
 fn samples(rng: &mut Lcg, w: u32, h: u32, comps: u32, bpc: u32) -> Vec<u8> {
     let max = if bpc >= 32 {
         u32::MAX
@@ -48,7 +48,7 @@ fn pick<T: Copy>(rng: &mut Lcg, items: &[T]) -> T {
     items[rng.below(items.len() as u64) as usize]
 }
 
-/// Сдвиг: целое плюс 0, ½, ¼, 1/256 или сетка 1/256.
+/// The shift: an integer plus 0, ½, ¼, 1/256 or a 1/256 grid.
 fn offset(rng: &mut Lcg) -> f64 {
     let base = rng.below(4) as f64;
     base + match rng.below(5) {
@@ -60,13 +60,13 @@ fn offset(rng: &mut Lcg) -> f64 {
     }
 }
 
-/// Число с шагом 1/256.
+/// A number with a step of 1/256.
 fn r256(v: f64) -> String {
     fmt((v * 256.0).round() / 256.0)
 }
 
-/// Матрица семейства Г: портрет, ландшафт, поворот на любой угол, сдвиг; отражения;
-/// стороны — от 0,3 до 6 pt.
+/// The matrix of family G: portrait, landscape, a rotation by any angle, a shift; reflections; the
+/// sides — from 0.3 to 6 pt.
 fn matrix(rng: &mut Lcg) -> String {
     let sx = 0.3 + 5.7 * rng.unit();
     let sy = 0.3 + 5.7 * rng.unit();
@@ -103,8 +103,8 @@ fn matrix(rng: &mut Lcg) -> String {
     }
 }
 
-/// Г — геометрия (бриф A3: не меньше 600): серое и CMYK 1–16 бит, `ImageMask`, `/Mask`
-/// другого разрешения; w или h = 1; на случай — одно разрешение из 72/150/300/600.
+/// G — geometry (brief A3: at least 600): gray and CMYK 1–16 bit, `ImageMask`, `/Mask` of another
+/// resolution; w or h = 1; one resolution of 72/150/300/600 per case.
 fn geometry(rng: &mut Lcg) -> Vec<Case> {
     let mut out = Vec::new();
     for n in 0..640 {
@@ -174,7 +174,7 @@ fn geometry(rng: &mut Lcg) -> Vec<Case> {
     out
 }
 
-/// Пары `/Decode` семейства З: обычные, вне [0, 1], огромные (|f·65535| ≥ 2³¹).
+/// The `/Decode` pairs of family Z: ordinary, outside [0, 1], huge (|f·65535| ≥ 2³¹).
 fn decode_pair(rng: &mut Lcg) -> (String, String) {
     match rng.below(6) {
         0 => ("0".into(), "1".into()),
@@ -189,12 +189,12 @@ fn decode_pair(rng: &mut Lcg) -> (String, String) {
     }
 }
 
-/// Двойник `Indexed` 8×2 с `/Decode` (ISO 32000-1 §8.6.6.3: индекс — ближайшее целое к
-/// D0 + s·(D1 − D0)/(2^bpc − 1), середина — вверх, вне 0…hival — край): те же индексы
-/// 8 бит без `/Decode` (у 16 бит gs читает индекс через `frac`, X6). Индекс по стандарту —
-/// здесь в double от пары, как записана; индекс gs — моделью `ifpdf-image` (§3.7, как
-/// `data.rs`: у `Indexed` без `frac`). Разошлись — `Expect::StandardAs`, иначе у 16 бит —
-/// «совпал» с двойником (X6), у прочих двойник не нужен.
+/// The `Indexed` 8×2 twin with `/Decode` (ISO 32000-1 §8.6.6.3: the index is the integer nearest to
+/// D0 + s·(D1 − D0)/(2^bpc − 1), the midpoint — up, outside 0…hival — the edge): the same indices
+/// of 8 bits without `/Decode` (for 16 bits gs reads the index through `frac`, X6). The index by
+/// the standard is here in double from the pair as written; the gs index — by the `ifpdf-image`
+/// model (§3.7, as `data.rs`: for `Indexed` without `frac`). Diverged — `Expect::StandardAs`,
+/// otherwise for 16 bits — 'matched' with the twin (X6), for the others a twin is not needed.
 fn indexed_twin(
     c: &mut Case,
     cs: &str,
@@ -254,8 +254,8 @@ fn indexed_twin(
     }
 }
 
-/// З — значения (бриф A3: не меньше 80): случайный `/Decode` при 1–16 битах, рампы 8 и
-/// 16 бит, `Indexed` 1–16 бит, Separation, DeviceN (и вне [0, 1]), RGB, Lab, ICCBased.
+/// Z — values (brief A3: at least 80): a random `/Decode` at 1–16 bits, ramps of 8 and 16 bits,
+/// `Indexed` 1–16 bits, Separation, DeviceN (and outside [0, 1]), RGB, Lab, ICCBased.
 fn values(rng: &mut Lcg) -> Vec<Case> {
     let mut out = Vec::new();
     let ramp8: Vec<u8> = (0..=255).collect();
@@ -280,7 +280,7 @@ fn values(rng: &mut Lcg) -> Vec<Case> {
         ),
         vec![72],
     ));
-    // 16 бит: 4096 значений с шагом 16 и сдвигом (все 65 536 — A2 `ifpdf-image`).
+    // 16 bits: 4096 values with a step of 16 and a shift (all 65,536 — A2 of `ifpdf-image`).
     for (name, shift) in [("a", 0u32), ("b", 7), ("c", 15)] {
         let v: Vec<u8> = (0..4096u32)
             .flat_map(|i| ((i * 16 + shift).min(65535) as u16).to_be_bytes())
@@ -314,9 +314,9 @@ fn values(rng: &mut Lcg) -> Vec<Case> {
             ("/DeviceGray", 1)
         };
         let pairs: Vec<(String, String)> = (0..comps).map(|_| decode_pair(rng)).collect();
-        // Где стандарт и gs расходятся (решение 2026-11-29): число вне [0, 1] — ближайшее
-        // допустимое, у gs — заворот (§8.9.5.2); 1–2 бит CMYK с разными парами — у каждой
-        // компоненты своя, у gs — таблица по номеру полубайта.
+        // Where the standard and gs diverge (decision of 2026-11-29): a number outside [0, 1] — the
+        // nearest allowed, gs — wrap-around (§8.9.5.2); 1–2 bit CMYK with different pairs — each
+        // component has its own, gs — a table by the nibble number.
         let outside = pairs.iter().any(|(a, b)| {
             [a, b]
                 .iter()
@@ -423,8 +423,8 @@ fn values(rng: &mut Lcg) -> Vec<Case> {
     out
 }
 
-/// М — маски (бриф A3: не меньше 40): `ImageMask` цветом Gray, CMYK, Separation, DeviceN;
-/// OP и OPM; `/Mask` на фоне; ключ 8 и 16 бит.
+/// M — masks (brief A3: at least 40): `ImageMask` with colour Gray, CMYK, Separation, DeviceN; OP
+/// and OPM; `/Mask` on a background; a key of 8 and 16 bits.
 fn masks(rng: &mut Lcg) -> Vec<Case> {
     let mut out = Vec::new();
     let fills = [
@@ -531,9 +531,9 @@ fn masks(rng: &mut Lcg) -> Vec<Case> {
             vec![72],
         );
         if bpc == 16 {
-            // 16 бит: ключ сравнивается с отсчётом (ISO 32000-1 §8.9.6.4), у gs — через
-            // `frac` (`research/24` §5.3). Равносильно — явная маска (§8.9.6.3) тех же
-            // пикселей.
+            // 16 bits: the key is compared with the sample (ISO 32000-1 §8.9.6.4), gs — through
+            // `frac` (`research/24` §5.3). Equivalent — an explicit mask (§8.9.6.3) of the same
+            // pixels.
             let hidden = |i: usize| {
                 pairs.iter().enumerate().all(|(k, &(a, b))| {
                     let at = (i * comps as usize + k) * 2;
@@ -556,11 +556,11 @@ fn masks(rng: &mut Lcg) -> Vec<Case> {
     out
 }
 
-/// И — интерполяция (бриф A3: не меньше 60).
+/// I — interpolation (brief A3: at least 60).
 fn interpolation(rng: &mut Lcg) -> Vec<Case> {
     let mut out = Vec::new();
-    // Увеличение, уменьшение, 1:1 по оси, смешанные; портрет и ландшафт, отражения, за
-    // краем; серое и CMYK 1–16 бит.
+    // Enlargement, reduction, 1:1 by an axis, mixed; portrait and landscape, reflections, beyond
+    // the edge; gray and CMYK 1–16 bit.
     for n in 0..34 {
         let (w, h) = (1 + rng.below(12) as u32, 1 + rng.below(12) as u32);
         let bpc = pick(rng, &[1u32, 2, 4, 8, 8, 16]);
@@ -617,7 +617,7 @@ fn interpolation(rng: &mut Lcg) -> Vec<Case> {
             vec![72],
         ));
     }
-    // «Ничьи»: n кратно 4, двоичные s.
+    // 'Ties': n is a multiple of 4, binary s.
     for (n, (w, s)) in [
         (4u32, 2.0f64),
         (8, 4.0),
@@ -643,7 +643,7 @@ fn interpolation(rng: &mut Lcg) -> Vec<Case> {
             vec![72],
         ));
     }
-    // Одноцветные — точно.
+    // Single-colour — exactly.
     for n in 0..4u32 {
         let v = rng.below(256) as u8;
         out.push(case(
@@ -657,7 +657,7 @@ fn interpolation(rng: &mut Lcg) -> Vec<Case> {
             vec![72, 150],
         ));
     }
-    // Indexed и Separation.
+    // Indexed and Separation.
     for n in 0..6 {
         let (space, bpc) = match n % 3 {
             0 => (
@@ -685,8 +685,8 @@ fn interpolation(rng: &mut Lcg) -> Vec<Case> {
             vec![72],
         ));
     }
-    // ImageMask: s > 2 — выход 4w × 4h и наклон; s ≤ 2 — покрытие на фоне и цветом
-    // Separation (М7); увеличение маски при нулевом выходе по другой оси (М7).
+    // ImageMask: s > 2 — output 4w × 4h and slant; s ≤ 2 — coverage on a background and by
+    // Separation colour (M7); mask enlargement at a zero output along the other axis (M7).
     let skew = rot(25.0, 12.0, 6.0, 1.0);
     let stencils: [(&str, &str, u32, u32); 10] = [
         ("8 0 0 8 1 1", "0 0 0 1 k", 2, 2),
@@ -710,8 +710,8 @@ fn interpolation(rng: &mut Lcg) -> Vec<Case> {
         ("16 0 0 0.3 0 2.1", "0 0 0 1 k", 4, 1),
         ("0.3 0 0 16 2.1 0", "0 0 0 1 k", 1, 4),
     ];
-    // Уменьшение маски 4w × 4h при 2 < s < 4 — R7+ (§4.4 «Не проверено»): у маски 2 — при
-    // 72 dpi, у 8 и 9 — при 300.
+    // Mask reduction 4w × 4h at 2 < s < 4 — R7+ (§4.4 'Not checked'): for mask 2 — at 72 dpi, for 8
+    // and 9 — at 300.
     let shrink = |n: usize| match n {
         2 => Some(72),
         8 | 9 => Some(300),
@@ -739,21 +739,21 @@ fn interpolation(rng: &mut Lcg) -> Vec<Case> {
     out
 }
 
-/// Плашка с запасным DeviceGray: у первой регистрации при намерении не Relative —
-/// связь серого страницы (S1-15 В1).
+/// A spot colourant with an alternate DeviceGray: at the first registration with an intent other
+/// than Relative — the page gray link (S1-15 V1).
 const SPOTG: &str = "[/Separation /SpotG /DeviceGray << /FunctionType 2 /Domain [0 1] /C0 [1] \
                      /C1 [0.2] /N 1 >>]";
 
-/// Заливка серым после изображения (`Q` закрывает обтравку и `ri` пред-строки): связь
-/// серого страницы видна на ней.
+/// A gray fill after an image (`Q` closes the clip and the `ri` of the pre-string): the page gray
+/// link is visible on it.
 const GRAY_AFTER: &str = "Q /Perceptual ri 0.5 g 0 0 8 3 re f";
 
-/// Р — событие регистрации плашек у изображения (бриф S1-17, шаг 7; строка очереди S1-15,
-/// шаг 4): изображение в Separation, DeviceN, Indexed над плашкой с запасным серым, затем
-/// заливка DeviceGray при Perceptual. Видимое и срезанное обтравкой; намерение словаря
-/// против `ri`. Сверка — gs.
+/// R — the event of spot colourant registration at an image (brief S1-17, step 7; queue line of
+/// S1-15, step 4): an image in Separation, DeviceN, Indexed over a spot colourant with an alternate
+/// gray, then a DeviceGray fill at Perceptual. Visible and cut off by a clip; the dictionary's
+/// intent against `ri`. Compared with gs.
 fn registration(rng: &mut Lcg) -> Vec<Case> {
-    // Функция DeviceN — объект 8: два входа, один выход (запасное — серое).
+    // The DeviceN function — object 8: two inputs, one output (the alternate — gray).
     let devicen_g = "[/DeviceN [/SpotG /Cyan] /DeviceGray 8 0 R]";
     let spaces = [
         ("sep", SPOTG.to_string(), 1u32),
@@ -813,7 +813,7 @@ pub fn all() -> Vec<Case> {
     all
 }
 
-/// zlib без сжатия (RFC 1950, блоки «stored»).
+/// zlib without compression (RFC 1950, 'stored' blocks).
 pub fn zlib(data: &[u8]) -> Vec<u8> {
     let mut out = vec![0x78, 0x01];
     let chunks: Vec<&[u8]> = if data.is_empty() {
@@ -837,7 +837,7 @@ pub fn zlib(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Предиктор TIFF 2 у 8 бит, одна компонента: разности по строке ширины `w`.
+/// The TIFF 2 predictor at 8 bits, one component: differences along a row of width `w`.
 pub fn tiff2(data: &[u8], w: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
     for row in data.chunks(w) {
@@ -850,7 +850,7 @@ pub fn tiff2(data: &[u8], w: usize) -> Vec<u8> {
     out
 }
 
-/// PNG-предиктор у 8 бит, одна компонента, строки ширины `w` с тегами `tags` по кругу
+/// The PNG predictor at 8 bits, one component, rows of width `w` with the tags `tags` in rotation
 /// (0 — None, 1 — Sub, 2 — Up, 3 — Average, 4 — Paeth).
 pub fn png(data: &[u8], w: usize, tags: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
@@ -887,8 +887,8 @@ pub fn png(data: &[u8], w: usize, tags: &[u8]) -> Vec<u8> {
     out
 }
 
-/// LZW (PDF 32000-1 §7.4.4): коды 9–12 бит, 256 — сброс, 257 — конец; `early` —
-/// `/EarlyChange 1` (ширина растёт на код раньше).
+/// LZW (PDF 32000-1 §7.4.4): codes of 9–12 bits, 256 — clear, 257 — end; `early` — `/EarlyChange 1`
+/// (the width grows one code earlier).
 pub fn lzw(data: &[u8], early: bool) -> Vec<u8> {
     use std::collections::HashMap;
     let mut out = Vec::new();
@@ -907,8 +907,8 @@ pub fn lzw(data: &[u8], early: bool) -> Vec<u8> {
     let mut width = 9u32;
     put(256, width, &mut out);
     let mut current: Vec<u8> = Vec::new();
-    // Ширина кода — по таблице читателя: он отстаёт на одну запись (первый код после
-    // Clear записи не даёт), поэтому 10 бит — с размера 2^9 + 1 − EarlyChange.
+    // The code width — by the reader's table: it lags by one entry (the first code after Clear adds
+    // no entry), so 10 bits — from the size 2^9 + 1 − EarlyChange.
     let grow = |next: u32| -> u32 {
         let limit = |w: u32| (1u32 << w) + 1 - u32::from(early);
         let mut w = 9;

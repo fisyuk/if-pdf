@@ -1,6 +1,6 @@
-//! Shadings in translatable spaces (П3, decision 2, `design.md` «П3»): they stay shadings.
+//! Shadings in translatable spaces (P3, decision 2, `design.md` 'P3'): they stay shadings.
 //!
-//! - Separation, DeviceN and Indexed shadings: only the space object changes (П1б rules);
+//! - Separation, DeviceN and Indexed shadings: only the space object changes (P1b rules);
 //!   a translatable space whose result is the model's Device space: only the name.
 //! - Translated shadings with `/Function` (types 2, 3 and meshes with a parametric
 //!   `/Function`): the function becomes a type-0 piece per stitching interval (1 input,
@@ -12,7 +12,7 @@
 //! - Type 1: one 2-input type-0 function, [`GRID`] nodes per input over the former
 //!   `/Domain` (step 2.2).
 //! - Meshes without `/Function` (types 4–7): vertex colours converted in the stream, cells
-//!   split by Т8 (`mesh`); new data Flate.
+//!   split by T8 (`mesh`); new data Flate.
 //!
 //! Piece numbers are given after the image masks (`Shadings::number`), so new objects are
 //! added in number order.
@@ -34,10 +34,10 @@ use crate::pass::{Collected, Colors, EntryDict, Kind, ShadingAt, ShadingEntry, c
 use crate::plan::Model;
 use crate::spaces::{Rewrite, Sampled};
 
-/// Samples of a 1-input piece (decision 2, as Т4).
+/// Samples of a 1-input piece (decision 2, as T4).
 pub(crate) const PIECE: u32 = 1024;
 
-/// Nodes per input of the type 1 grid (decision 2): the smallest power of 2 meeting Т13 on
+/// Nodes per input of the type 1 grid (decision 2): the smallest power of 2 meeting T13 on
 /// the step 0.3 shadings. Step 0.3 probes gave 256; the render check of step 2.2 gives
 /// p99 2.010 at 256 on the sharp diagonal synthetic, so 512 (`measurements.md`).
 pub(crate) const GRID: u32 = 512;
@@ -58,7 +58,7 @@ pub(crate) struct Shadings {
     pub converted: usize,
     /// Shadings whose space alone changed.
     pub spaces: usize,
-    /// Mesh cells split into four (Т8).
+    /// Mesh cells split into four (T8).
     pub splits: usize,
     pub removed_refs: usize,
     /// New sample bytes (in `Limits::memory`).

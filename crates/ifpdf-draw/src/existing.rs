@@ -1,16 +1,16 @@
-//! Краски существующего документа (бриф S1-27, Р8; решение 5 `review.md`).
+//! The colourants of an existing document (brief S1-27, R8; decision 5 of `review.md`).
 //!
-//! При первой фиксации в документ с исходником реестр один раз читает `/ColorSpace`
-//! действующих ресурсов всех страниц по порядку: Separation сами и члены `/Colorants`
-//! у DeviceN. Первое определение имени по порядку страниц — то, с которым сверяется
-//! своя краска; другое определение того же имени дальше — признак расхождения.
-//! Ресурсы, которые не читаются, — страница пропускается с `draw.ink_scan`.
+//! At the first commit into a document with an original the registry reads once the `/ColorSpace`
+//! of the effective resources of all pages in order: the Separation spaces themselves and the
+//! `/Colorants` members of DeviceN. The first definition of a name in page order is the one the own
+//! colourant is compared with; another definition of the same name later is a sign of divergence.
+//! Resources that cannot be read — the page is skipped with `draw.ink_scan`.
 //!
-//! Объект по ссылке разбирается один раз за сверку (повторное ревью правок посадки 2,
-//! п. 5, и вопрос к нему): общий подсловарь `/ColorSpace`, пространство, атрибуты
-//! DeviceN, `/Colorants` и их члены, альтернатива, словарь Lab, функция оттенка и
-//! профиль ICC — по номеру объекта, ошибка тоже. Краски общего объекта идут в сверку
-//! один раз: повтор не добавляет работы и не даёт ложного «другого определения».
+//! An object by reference is parsed once per check (re-review of the edits of part 2, item 5, and
+//! the question to it): a shared `/ColorSpace` subdictionary, a space, the DeviceN attributes,
+//! `/Colorants` and their members, an alternate colour space, a Lab dictionary, a tint transform
+//! and an ICC profile — by object number, an error too. The colourants of a shared object go into
+//! the check once: a repeat adds no work and gives no false 'other definition'.
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -22,19 +22,19 @@ use crate::error::warning;
 use crate::ink::{Alt, Def};
 use crate::pdf::{number_of, numbers_of};
 
-/// Найденное определение краски.
+/// A found colourant definition.
 #[derive(Clone, Debug)]
 pub(crate) struct Found {
-    /// Определение; `None` — пространство не сводится к типу 2 с `/N 1` и известной
-    /// альтернативе: такая краска всегда «другая».
+    /// The definition; `None` — the space does not reduce to type 2 with `/N 1` and a known
+    /// alternate colour space: such a colourant is always 'other'.
     pub(crate) def: Option<Def>,
-    /// Пространство — косвенный объект: на него может сослаться ресурс чертежа.
+    /// The space is an indirect object: a drawing resource may refer to it.
     pub(crate) id: Option<ObjId>,
-    /// В документе есть другое определение того же имени.
+    /// The document has another definition of the same name.
     pub(crate) conflict: bool,
 }
 
-/// Краски документа по имени.
+/// The document colourants by name.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Inks {
     by_name: BTreeMap<Vec<u8>, Found>,
@@ -64,22 +64,21 @@ impl Inks {
     }
 }
 
-/// Ошибка разбора пространства: код и текст.
+/// A space parse error: the code and the text.
 struct Broken(String);
 
-/// Запомненное за один `scan`.
+/// What is remembered during one `scan`.
 ///
-/// Профили ICCBased альтернатив (ревью безопасности посадки 2): отпечаток — по номеру
-/// потока, каждый поток распаковывается не больше одного раза; распаковка всех потоков
-/// — в счёт одного счётчика `work` на весь `scan` (предел документа `file_bytes`),
-/// каждого — не больше `icc_bytes`. Неудачная распаковка списывает весь бюджет потока
-/// (повторное ревью, п. 2): иначе потоки, упёртые в `icc_bytes`, обходят потолок.
-/// Профиль, которому не хватило остатка счётчика, — без отпечатка: краска «другая»
-/// (`None`), одно предупреждение `draw.ink_scan` на `scan`.
+/// ICCBased profiles of alternates (security review of part 2): the fingerprint is by stream
+/// number, each stream is decompressed at most once; the decompression of all streams counts
+/// against one `work` counter for the whole `scan` (the document limit `file_bytes`), of each — at
+/// most `icc_bytes`. A failed decompression uses up the whole stream budget (re-review, item 2):
+/// otherwise streams that hit `icc_bytes` get around the ceiling. A profile for which the rest of
+/// the counter was not enough has no fingerprint: the colourant is 'other' (`None`), one warning
+/// `draw.ink_scan` per `scan`.
 ///
-/// Прочие объекты по ссылке — по номеру (повторное ревью, п. 5, и вопрос к нему):
-/// тысячи мест, ссылающихся на один большой объект, разбирают его один раз; ошибка
-/// разбора запоминается так же.
+/// Other objects by reference — by number (re-review, item 5, and the question to it): thousands of
+/// places referring to one large object parse it once; a parse error is remembered the same way.
 struct Memo {
     icc_bytes: usize,
     total: usize,
@@ -92,31 +91,31 @@ struct Memo {
     units: BTreeMap<(Role, ObjId), Result<Pieces, String>>,
 }
 
-/// Краски общего объекта.
+/// The colourants of a shared object.
 type Pieces = Rc<[Piece]>;
 
-/// Чем служит объект в пространстве: от этого зависит разбор, поэтому ключ запоминания
-/// — роль и номер.
+/// What the object serves as in a space: the parse depends on it, so the key of remembering is the
+/// role and the number.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Role {
-    /// Значение подсловаря `/ColorSpace`.
+    /// A value of the `/ColorSpace` subdictionary.
     Space,
-    /// Атрибуты DeviceN — пятый элемент массива.
+    /// The DeviceN attributes — the fifth element of the array.
     Attributes,
-    /// Значение `/Colorants` атрибутов.
+    /// The `/Colorants` value of the attributes.
     Colorants,
-    /// Член `/Colorants`.
+    /// A member of `/Colorants`.
     Member,
 }
 
-/// Краски объекта по порядку: своя или общий объект по ссылке — его краски идут в
-/// сверку один раз (`commit`).
+/// The colourants of an object in order: its own, or a shared object by reference — its colourants
+/// go into the check once (`commit`).
 enum Piece {
     Ink(Vec<u8>, Found),
     Shared(Role, ObjId, Pieces),
 }
 
-/// Добавить краски `pieces` в `inks`; общий объект — только первый раз за `scan`.
+/// Add the colourants `pieces` to `inks`; a shared object — only the first time per `scan`.
 fn commit(inks: &mut Inks, added: &mut BTreeSet<(Role, ObjId)>, pieces: &[Piece]) {
     for piece in pieces {
         match piece {
@@ -131,8 +130,8 @@ fn commit(inks: &mut Inks, added: &mut BTreeSet<(Role, ObjId)>, pieces: &[Piece]
 }
 
 impl Memo {
-    /// Значение по ключу `key` из таблицы `table` или прочитанное `read` и запомненное:
-    /// один разбор за `scan`, ошибка тоже.
+    /// The value by the key `key` from the table `table` or read by `read` and remembered: one
+    /// parse per `scan`, an error too.
     fn once<K: Ord, T: Clone>(
         &mut self,
         table: fn(&mut Memo) -> &mut BTreeMap<K, Result<T, String>>,
@@ -151,7 +150,8 @@ impl Memo {
         read
     }
 
-    /// Краски `object` в роли `role` — в `pieces`: по ссылке — один разбор за `scan`.
+    /// The colourants of `object` in the role `role` — into `pieces`: by reference — one parse per
+    /// `scan`.
     fn piece(
         &mut self,
         doc: &Document,
@@ -198,8 +198,8 @@ impl Memo {
             Ok(_) => Some(crate::image::icc_digest(&bytes)),
             Err(error) => {
                 self.work = Work::new(self.work.left().saturating_sub(budget));
-                // Предел, а остаток счётчика был меньше `icc_bytes`: профилю не хватило
-                // общего счётчика (нечитаемый поток — просто «другая»).
+                // A limit, while the rest of the counter was less than `icc_bytes`: the profile did
+                // not get enough of the shared counter (an unreadable stream is simply 'other').
                 if error.kind == ErrorKind::Limit && budget < self.icc_bytes {
                     self.exhausted = true;
                 }
@@ -208,7 +208,7 @@ impl Memo {
         }
     }
 
-    /// Альтернатива `object` по номеру, если это ссылка.
+    /// The alternate colour space `object` by number, if it is a reference.
     fn alt(&mut self, doc: &Document, object: &Object) -> Result<Option<Alt>, Broken> {
         let Object::Ref(id) = object else {
             return alt(doc, object, self);
@@ -216,7 +216,7 @@ impl Memo {
         self.once(|memo| &mut memo.alts, *id, |memo| alt(doc, object, memo))
     }
 
-    /// Функция оттенка `object` по номеру, если это ссылка.
+    /// The tint transform `object` by number, if it is a reference.
     fn tint(&mut self, doc: &Document, object: &Object) -> Result<Option<Ends>, Broken> {
         let Object::Ref(id) = object else {
             return tint(doc, object);
@@ -225,7 +225,7 @@ impl Memo {
     }
 }
 
-/// Прочитать краски всех страниц документа.
+/// Read the colourants of all pages of the document.
 pub(crate) fn scan(doc: &Document, icc_bytes: usize) -> (Inks, Vec<Warning>) {
     let mut inks = Inks::default();
     let mut warnings = Vec::new();
@@ -241,16 +241,16 @@ pub(crate) fn scan(doc: &Document, icc_bytes: usize) -> (Inks, Vec<Warning>) {
         tints: BTreeMap::new(),
         units: BTreeMap::new(),
     };
-    // Повтор ресурсов (повторное ревью правок посадки 2, п. 1, и ревью безопасности):
-    // ключ — держатель словаря `/Resources` и место в нём (`keyed`). Словарь по ссылке
-    // и значение `/Resources` верхнего уровня косвенной страницы или узла — одно на
-    // держатель, читаются один раз. Иной прямой словарь — собственный у прямой
-    // страницы или прямого промежуточного узла из `/Kids` (табл. 29 велит косвенные
-    // ссылки) — делит держатель с другими: читается всегда, а его пространства — в счёт
-    // `direct` с потолком `entries` документа (повтор узла в дереве умножает чтения);
-    // сверх — `draw.ink_scan`.
+    // A repeat of resources (re-review of the edits of part 2, item 1, and the security review):
+    // the key is the holder of the `/Resources` dictionary and the place in it (`keyed`). A
+    // dictionary by reference and the top-level `/Resources` value of an indirect page or node are
+    // one per holder, read once. Another direct dictionary — the own one of a direct page or of a
+    // direct intermediate node from `/Kids` (Table 29 requires indirect references) — shares the
+    // holder with others: it is always read, and its spaces count against `direct` with the
+    // `entries` ceiling of the document (a repeat of a node in the tree multiplies the reads);
+    // beyond that — `draw.ink_scan`.
     let mut seen: BTreeSet<(ObjId, Place)> = BTreeSet::new();
-    // Общий подсловарь `/ColorSpace` по ссылке — один раз за `scan`, как держатель.
+    // A shared `/ColorSpace` subdictionary by reference — once per `scan`, as the holder.
     let mut categories: BTreeSet<ObjId> = BTreeSet::new();
     let mut added: BTreeSet<(Role, ObjId)> = BTreeSet::new();
     let ceiling = doc.store().limits().entries;
@@ -309,7 +309,8 @@ pub(crate) fn scan(doc: &Document, icc_bytes: usize) -> (Inks, Vec<Warning>) {
         let mut pieces = Vec::new();
         let mut broken = None;
         for (_, value) in &entries {
-            // Значение по ссылке подсловарь уже разыменовал: его номер — `id()`.
+            // The value by reference was already dereferenced by the subdictionary: its number is
+            // `id()`.
             let read = match (value.id(), value.object()) {
                 (Some(id), _) => memo.piece(doc, Role::Space, &Object::Ref(id), &mut pieces),
                 (None, Some(object)) => memo.piece(doc, Role::Space, object, &mut pieces),
@@ -338,19 +339,19 @@ pub(crate) fn scan(doc: &Document, icc_bytes: usize) -> (Inks, Vec<Warning>) {
     (inks, warnings)
 }
 
-/// Место словаря ресурсов в держателе: сам держатель (пришёл по ссылке) или значение
-/// `/Resources` верхнего уровня.
+/// The place of the resource dictionary in the holder: the holder itself (came by reference) or the
+/// top-level `/Resources` value.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Place {
     Whole,
     Top,
 }
 
-/// Ключ повтора ресурсов страницы: держатель и место, если словарь — сам держатель или
-/// его `/Resources` верхнего уровня; иначе (или ресурсов нет) — `None`. Словарь
-/// сверяется по указателю, а при другом разборе держателя (кеш файла вытеснил его или
-/// `cache_items: 0`) — по значению: равные по значению словари одного держателя дают
-/// одни и те же краски, так что пропуск верен и тогда.
+/// The key of a repeat of the page resources: the holder and the place, if the dictionary is the
+/// holder itself or its top-level `/Resources`; otherwise (or no resources) — `None`. The
+/// dictionary is compared by pointer, and with another parse of the holder (the file cache evicted
+/// it or `cache_items: 0`) — by value: dictionaries of one holder equal by value give the same
+/// colourants, so the skip is right then too.
 fn keyed(doc: &Document, resources: &Resources<'_>) -> Option<(ObjId, Place)> {
     let holder = resources.holder()?;
     let parsed = doc.get(holder).ok()??;
@@ -368,7 +369,7 @@ fn keyed(doc: &Document, resources: &Resources<'_>) -> Option<(ObjId, Place)> {
     }
 }
 
-/// Значение по ссылке или как есть.
+/// The value by reference or as is.
 fn resolve(doc: &Document, object: &Object) -> Result<Resolved, Broken> {
     match object {
         Object::Ref(id) => match doc.get(*id) {
@@ -391,10 +392,9 @@ enum Resolved {
     Stream,
 }
 
-/// Краски объекта `object` (ссылка или значение) в роли `role`. Пространство:
-/// Separation или члены `/Colorants` атрибутов DeviceN (§8.6.6.5, табл. 71); прочие
-/// пространства красок не дают. Атрибуты, `/Colorants` и члены — по ссылке через
-/// `Memo::piece`.
+/// The colourants of `object` (a reference or a value) in the role `role`. A space: Separation or
+/// the `/Colorants` members of the DeviceN attributes (§8.6.6.5, Table 71); other spaces give no
+/// colourants. The attributes, `/Colorants` and the members — by reference through `Memo::piece`.
 fn read(
     doc: &Document,
     role: Role,
@@ -445,7 +445,7 @@ fn read(
     Ok(pieces)
 }
 
-/// `[/Separation /имя alt f]`.
+/// `[/Separation /name alt f]`.
 fn separation(
     doc: &Document,
     items: &[Object],
@@ -473,9 +473,9 @@ fn separation(
     ))
 }
 
-/// Альтернатива: имя устройства, Lab или ICCBased (отпечаток распакованного профиля, не
-/// больше `icc_bytes`, `Memo`); иное и нечитаемый профиль — `None` (сравнение даст
-/// «другая»).
+/// An alternate colour space: a device name, Lab or ICCBased (the fingerprint of the decompressed
+/// profile, at most `icc_bytes`, `Memo`); anything else and an unreadable profile — `None` (the
+/// comparison gives 'other').
 fn alt(doc: &Document, object: &Object, memo: &mut Memo) -> Result<Option<Alt>, Broken> {
     let object = match resolve(doc, object)? {
         Resolved::Object(object, _) => object,
@@ -507,7 +507,7 @@ fn alt(doc: &Document, object: &Object, memo: &mut Memo) -> Result<Option<Alt>, 
     }
 }
 
-/// Альтернатива `[/Lab params]` по словарю `params` (ссылка или значение).
+/// The alternate `[/Lab params]` from the dictionary `params` (a reference or a value).
 fn lab(doc: &Document, params: &Object) -> Result<Option<Alt>, Broken> {
     let params = match resolve(doc, params)? {
         Resolved::Object(Object::Dict(dict), _) => dict,
@@ -516,7 +516,7 @@ fn lab(doc: &Document, params: &Object) -> Result<Option<Alt>, Broken> {
     let Some(white) = params.get(b"WhitePoint").and_then(numbers_of) else {
         return Err(Broken("Lab has no /WhitePoint".into()));
     };
-    // Умолчание /Range — [-100 100 -100 100] (§8.6.5.4, табл. 65).
+    // The default /Range is [-100 100 -100 100] (§8.6.5.4, Table 65).
     let range = params
         .get(b"Range")
         .and_then(numbers_of)
@@ -524,10 +524,11 @@ fn lab(doc: &Document, params: &Object) -> Result<Option<Alt>, Broken> {
     Ok(Some(Alt::Lab { white, range }))
 }
 
-/// `C0` и `C1` функции типа 2.
+/// `C0` and `C1` of a type 2 function.
 type Ends = (Vec<f64>, Vec<f64>);
 
-/// Функция оттенка: тип 2, `/N 1`, `/C0` и `/C1` (умолчания табл. 40); иное — `None`.
+/// A tint transform: type 2, `/N 1`, `/C0` and `/C1` (the defaults of Table 40); anything else —
+/// `None`.
 fn tint(doc: &Document, object: &Object) -> Result<Option<Ends>, Broken> {
     let dict = match resolve(doc, object)? {
         Resolved::Object(Object::Dict(dict), _) => dict,

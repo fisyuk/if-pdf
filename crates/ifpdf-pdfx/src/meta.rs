@@ -1,5 +1,5 @@
-//! Правила опознания, метаданных, треппинга и трейлера X-4/X-4p (15930-7 §6.9–6.11, 6.15,
-//! прил. A.3; бриф, П1б).
+//! The rules of recognition, metadata, trapping and trailer of X-4/X-4p (15930-7 §6.9–6.11, 6.15,
+//! Annex A.3; brief, P1b).
 use ifpdf_conform::date::Date;
 use ifpdf_conform::{Cause, Collector, Level, Place};
 use ifpdf_model::{Body, ObjId, Object};
@@ -7,17 +7,17 @@ use ifpdf_xmp::{Property, Value};
 
 use crate::facts::{DC, Facts, Got, PDF, PDFXID, XMP, XMP_MM, XMP_RIGHTS, Xmp, XmpRead, got};
 
-/// Пары `/Info` ↔ XMP (15930-7 табл. 3): ключ, URI, свойство, вид значения.
+/// `/Info` ↔ XMP pairs (15930-7 Table 3): key, URI, property, value kind.
 #[derive(Clone, Copy)]
 enum Kind {
-    /// Простой текст.
+    /// Plain text.
     Text,
-    /// `x-default` из `rdf:Alt`.
+    /// `x-default` of an `rdf:Alt`.
     Alt,
-    /// Первый элемент массива.
+    /// The first element of the array.
     First,
     Date,
-    /// Имя `/Info` ↔ текст.
+    /// An `/Info` name ↔ text.
     Name,
 }
 
@@ -34,7 +34,7 @@ const TABLE3: [(&str, &str, &str, Kind); 10] = [
     ("GTS_PDFXVersion", PDFXID, "GTS_PDFXVersion", Kind::Text),
 ];
 
-/// Префиксы табл. 2 (15930-7 §6.10.1).
+/// The prefixes of Table 2 (15930-7 §6.10.1).
 const TABLE2: [(&str, &str); 5] = [
     (DC, "dc"),
     (PDF, "pdf"),
@@ -43,8 +43,8 @@ const TABLE2: [(&str, &str); 5] = [
     (PDFXID, "pdfxid"),
 ];
 
-/// Пакет для правила: `Some(Some)` — прочитан, `Some(None)` — пакета нет (свойств нет),
-/// `None` — не прочитан, `unchecked` уже записан.
+/// A packet for a rule: `Some(Some)` — read, `Some(None)` — no packet (no properties), `None` — not
+/// read, `unchecked` already recorded.
 fn packet<'f>(
     facts: &'f Facts<'_>,
     out: &mut Collector,
@@ -195,7 +195,7 @@ pub(crate) fn info_recommended(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.11, A.3: `pdfxid:GTS_PDFXVersion` — простой текст, равный имени части.
+/// 6.11, A.3: `pdfxid:GTS_PDFXVersion` is plain text equal to the name of the part.
 pub(crate) fn id_version(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.id.version";
     if crate::old(facts.part) {
@@ -223,7 +223,7 @@ pub(crate) fn id_version(facts: &Facts<'_>, out: &mut Collector) {
     );
 }
 
-/// 6.11: других свойств `pdfxid` нет.
+/// 6.11: there are no other `pdfxid` properties.
 pub(crate) fn other_pdfxid(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.id.other_pdfxid";
     let Some(Some(read)) = packet(facts, out, RULE) else {
@@ -242,8 +242,8 @@ pub(crate) fn other_pdfxid(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.11: `GTS_PDFXConformance` в `/Info` нет. 15930-1 §6.13 (X-1 and X-1a:2001, T1): X-1a
-/// needs the string `PDF/X-1a:2001`; X-1 may have the key, then `PDF/X-1:2001`.
+/// 6.11: no `GTS_PDFXConformance` in `/Info`. 15930-1 §6.13 (X-1 and X-1a:2001, T1): X-1a needs the
+/// string `PDF/X-1a:2001`; X-1 may have the key, then `PDF/X-1:2001`.
 pub(crate) fn conformance_key(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.id.conformance_key";
     if crate::old(facts.part) {
@@ -286,7 +286,7 @@ pub(crate) fn conformance_key(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.10.1: `/Metadata` в каталоге — поток.
+/// 6.10.1: the catalog `/Metadata` is a stream.
 pub(crate) fn present(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.meta.present";
     let (object, problem) = match &facts.xmp {
@@ -331,7 +331,7 @@ fn walk_prefixes(read: &XmpRead, properties: &[Property], out: &mut Collector, r
     }
 }
 
-/// 6.10.1: префиксы табл. 2.
+/// 6.10.1: the prefixes of Table 2.
 pub(crate) fn prefixes(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.meta.prefixes";
     if let Some(Some(read)) = packet(facts, out, RULE) {
@@ -339,7 +339,7 @@ pub(crate) fn prefixes(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.10.1: у потоков `/Type /Metadata` нет `/Filter` — по всем живым объектам
+/// 6.10.1: the `/Type /Metadata` streams have no `/Filter` — over all live objects
 /// ([`crate::walk::live`]).
 pub(crate) fn unfiltered(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.meta.unfiltered";
@@ -402,7 +402,7 @@ fn first_item(property: &Property) -> Option<&str> {
     }
 }
 
-/// Сравнить значение `/Info` с XMP по виду; `Err` — почему не равны.
+/// Compare an `/Info` value with XMP by kind; `Err` — why they are not equal.
 fn equivalent(info: &Object, property: &Property, kind: Kind) -> Result<(), String> {
     let xmp = match kind {
         Kind::Alt => alt_default(property).ok_or("no x-default value in XMP")?,
@@ -443,8 +443,8 @@ fn equivalent(info: &Object, property: &Property, kind: Kind) -> Result<(), Stri
     }
 }
 
-/// 6.10.2: ключи табл. 3 — и в XMP с равными значениями; прочие ключи — не в
-/// предопределённых схемах (Т10).
+/// 6.10.2: the keys of Table 3 are also in XMP with equal values; the other keys are not in the
+/// predefined schemas (T10).
 pub(crate) fn info_xmp(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.meta.info_xmp";
     let Some(info) = facts.doc.info() else { return };
@@ -508,7 +508,7 @@ pub(crate) fn info_xmp(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.10.2: `GTS_PDFXVersion` в `/Info` — PDFDocEncoding, не Unicode.
+/// 6.10.2: `GTS_PDFXVersion` in `/Info` is PDFDocEncoding, not Unicode.
 pub(crate) fn version_encoding(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.meta.version_encoding";
     let Some(info) = facts.doc.info() else { return };
@@ -525,7 +525,7 @@ pub(crate) fn version_encoding(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.10.2: `/Author` и `dc:creator` вместе — `dc:creator` — `rdf:Seq` из одного элемента.
+/// 6.10.2: `/Author` and `dc:creator` together — `dc:creator` is an `rdf:Seq` of one element.
 pub(crate) fn creator_single(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.meta.creator_single";
     let Some(info) = facts.doc.info() else { return };
@@ -548,7 +548,7 @@ pub(crate) fn creator_single(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.10.3: в заголовке `xpacket` нет `bytes` и `encoding`.
+/// 6.10.3: the `xpacket` header has no `bytes` and `encoding`.
 pub(crate) fn packet_header(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.meta.packet_header";
     let Some(Some(read)) = packet(facts, out, RULE) else {
@@ -604,7 +604,7 @@ fn require(
     }
 }
 
-/// 6.10.4: `xmpMM:DocumentID`, `VersionID`, `RenditionClass` есть.
+/// 6.10.4: `xmpMM:DocumentID`, `VersionID`, `RenditionClass` are present.
 pub(crate) fn file_ids(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.meta.file_ids";
     let Some(read) = packet(facts, out, RULE) else {
@@ -644,7 +644,7 @@ pub(crate) fn document_uuid(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.10.4: `xmp:CreateDate`, `ModifyDate`, `MetadataDate`, `dc:title` есть и не пусты.
+/// 6.10.4: `xmp:CreateDate`, `ModifyDate`, `MetadataDate`, `dc:title` are present and not empty.
 pub(crate) fn required(facts: &Facts<'_>, out: &mut Collector) {
     require(
         facts,
@@ -660,7 +660,7 @@ pub(crate) fn required(facts: &Facts<'_>, out: &mut Collector) {
     );
 }
 
-/// 6.10.4: `xmp:CreatorTool`, `pdf:Producer` следует давать.
+/// 6.10.4: `xmp:CreatorTool`, `pdf:Producer` should be given.
 pub(crate) fn recommended(facts: &Facts<'_>, out: &mut Collector) {
     require(
         facts,
@@ -674,7 +674,7 @@ pub(crate) fn recommended(facts: &Facts<'_>, out: &mut Collector) {
     );
 }
 
-/// 6.10.4: `/ID` трейлера — массив двух строк (PDF Reference 1.6 табл. 3.13).
+/// 6.10.4: the trailer `/ID` is an array of two strings (PDF Reference 1.6 Table 3.13).
 pub(crate) fn trailer_id(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.trailer.id";
     let found = got(facts.doc, facts.doc.store().trailer().get(b"ID"));
@@ -702,7 +702,7 @@ pub(crate) fn trailer_id(facts: &Facts<'_>, out: &mut Collector) {
     );
 }
 
-/// 6.10.6: XMP — правильный XML 1.0 и вид RDF (Т10).
+/// 6.10.6: XMP is correct XML 1.0 and of the RDF kind (T10).
 pub(crate) fn wellformed(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.meta.wellformed";
     match &facts.xmp {
@@ -768,8 +768,8 @@ fn info_trapped(
     })
 }
 
-/// 6.9: `pdf:Trapped` — `True` или `False`. The old parts: `/Info /Trapped` is the name
-/// `/True` or `/False` (15930-1 §6.9 and its analogues, T26).
+/// 6.9: `pdf:Trapped` is `True` or `False`. The old parts: `/Info /Trapped` is the name `/True` or
+/// `/False` (15930-1 §6.9 and its analogues, T26).
 pub(crate) fn trapped_value(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.trapped.value";
     if crate::old(facts.part) {
@@ -796,7 +796,7 @@ pub(crate) fn trapped_value(facts: &Facts<'_>, out: &mut Collector) {
     );
 }
 
-/// 6.9: есть TrapNet — `pdf:Trapped` = `True`.
+/// 6.9: there is a TrapNet — `pdf:Trapped` = `True`.
 pub(crate) fn trapped_trapnet(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.trapped.trapnet";
     let trapnets = match &facts.trapnets {
@@ -835,7 +835,8 @@ pub(crate) fn trapped_trapnet(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.9: `/FontFauxing` TrapNet — нет или пустой; `/PCM` вида — пространство условия печати.
+/// 6.9: the `/FontFauxing` of a TrapNet is absent or empty; the `/PCM` of the appearance is the
+/// printing condition space.
 pub(crate) fn trapnet_keys(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.trapped.trapnet_keys";
     let trapnets = match &facts.trapnets {
@@ -897,8 +898,8 @@ pub(crate) fn trapnet_keys(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.15: нет `/Encrypt`. The X-1 level allows encryption under its own rules, which are
-/// queued (T13): there an `/Encrypt` gives `unchecked`, as in `check_bytes`.
+/// 6.15: no `/Encrypt`. The X-1 level allows encryption under its own rules, which are queued
+/// (T13): there an `/Encrypt` gives `unchecked`, as in `check_bytes`.
 pub(crate) fn encrypt(facts: &Facts<'_>, out: &mut Collector) {
     let present = !got(facts.doc, facts.doc.store().trailer().get(b"Encrypt")).missing();
     if present && *facts.part == crate::X1_2001 {
@@ -922,7 +923,7 @@ pub(crate) fn encrypt(facts: &Facts<'_>, out: &mut Collector) {
     }
 }
 
-/// 6.15: в `/Perms` — только `UR`, `UR3`.
+/// 6.15: in `/Perms` only `UR`, `UR3`.
 pub(crate) fn perms(facts: &Facts<'_>, out: &mut Collector) {
     const RULE: &str = "pdfx.perms";
     let found = got(facts.doc, facts.doc.catalog().get(b"Perms"));

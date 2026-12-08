@@ -1,10 +1,10 @@
-//! Links of removed annotations (brief S1-59 П4, D2–D6): a widget that leaves the
-//! document leaves the form field tree, a popup that leaves the document leaves the
-//! `/Popup` key of its staying parent.
+//! Links of removed annotations (brief S1-59 P4, D2–D6): a widget that leaves the document leaves
+//! the form field tree, a popup that leaves the document leaves the `/Popup` key of its staying
+//! parent.
 //!
-//! Verbs as [`super::prepare`] and [`super::Prepared::commit`]: [`unlink`] reads, decides
-//! and refuses on `&Document`; [`Unlink::commit`] applies exactly its decisions in the
-//! caller's transaction and refuses nothing but memory and limits.
+//! Verbs as [`super::prepare`] and [`super::Prepared::commit`]: [`unlink`] reads, decides and
+//! refuses on `&Document`; [`Unlink::commit`] applies exactly its decisions in the caller's
+//! transaction and refuses nothing but memory and limits.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_model::{

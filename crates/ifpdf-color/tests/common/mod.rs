@@ -1,5 +1,5 @@
-//! Общее для тестов `ifpdf-color`: построитель PDF (как `docs/tasks/S1-15/method/lib.py`),
-//! чтение функций, разбор числа по правилу gs (§5.1).
+//! Common to the `ifpdf-color` tests: a PDF builder (like `docs/tasks/S1-15/method/lib.py`),
+//! reading of functions, number parsing by the gs rule (§5.1).
 #![allow(dead_code)]
 
 pub mod cells;
@@ -12,7 +12,7 @@ use ifpdf_color::{Error, Limits, Reading};
 use ifpdf_model::filter::Work;
 use ifpdf_model::{Bytes, Document, ObjId};
 
-/// Вещественное из потока по §5.1 (как его читает gs; одно округление в 10·n + c).
+/// A real from a stream by §5.1 (as gs reads it; one rounding in 10·n + c).
 pub fn gs(token: &str) -> f32 {
     let (negative, token) = match token.strip_prefix('-') {
         Some(rest) => (true, rest),
@@ -34,7 +34,7 @@ pub fn gs(token: &str) -> f32 {
     if negative { -value } else { value }
 }
 
-/// Поток: словарь `dict` и данные.
+/// A stream: the dictionary `dict` and the data.
 pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut out = format!("<<{dict} /Length {}>>stream\n", data.len()).into_bytes();
     out.extend_from_slice(data);
@@ -42,13 +42,13 @@ pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Файл из тел объектов: 1 — каталог, 2 — дерево, 3 — страница с ресурсами
-/// `resources`, 4 — содержимое `content`; прочие — `objects` (номера от 10).
+/// A file from object bodies: 1 — catalog, 2 — tree, 3 — page with resources `resources`, 4 —
+/// content `content`; the others — `objects` (numbers from 10).
 pub fn file(content: &[u8], resources: &str, objects: &BTreeMap<u32, Vec<u8>>) -> Vec<u8> {
     file_with(content, resources, objects, "0 0 16 16")
 }
 
-/// Как [`file`], с `/MediaBox [media]`.
+/// Like [`file`], with `/MediaBox [media]`.
 pub fn file_with(
     content: &[u8],
     resources: &str,
@@ -90,19 +90,19 @@ pub fn file_with(
     out
 }
 
-/// Документ из файла.
+/// A document from a file.
 pub fn open(bytes: Vec<u8>) -> Document {
-    Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("документ")
+    Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("document")
 }
 
-/// Документ с одним объектом 10 — телом `body`.
+/// A document with one object 10 — the body `body`.
 pub fn with_object(body: Vec<u8>) -> Document {
     let mut objects = BTreeMap::new();
     objects.insert(10, body);
     open(file(b"", "<<>>", &objects))
 }
 
-/// Разбор функции — объекта 10 документа — с пределами `limits`.
+/// Parsing a function — the object 10 of the document — with limits `limits`.
 pub fn parse_in(
     doc: &Document,
     limits: &Limits,
@@ -110,8 +110,8 @@ pub fn parse_in(
 ) -> Result<Result<Function, Broken>, Error> {
     let value = doc
         .value(ObjId::new(10, 0))
-        .expect("чтение")
-        .expect("объект 10");
+        .expect("read")
+        .expect("object 10");
     let mut work = Work::new(limits.decoded);
     let mut reader = Reader {
         doc,
@@ -122,13 +122,13 @@ pub fn parse_in(
     Function::parse(&mut reader, Node::Value(value))
 }
 
-/// Разбор функции из тела объекта.
+/// Parsing a function from an object body.
 pub fn parse(body: Vec<u8>, reading: Reading) -> Result<Function, Broken> {
     let doc = with_object(body);
-    parse_in(&doc, &Limits::default(), reading).expect("без ошибки чтения")
+    parse_in(&doc, &Limits::default(), reading).expect("without a read error")
 }
 
-/// Функция типа 4 с одним входом, `/Domain [0 1]`, выходами по `range`.
+/// A type 4 function with one input, `/Domain [0 1]`, outputs by `range`.
 pub fn calc(program: &str, range: &str) -> Vec<u8> {
     stream(
         &format!("/FunctionType 4 /Domain [0 1] /Range [{range}]"),
@@ -136,7 +136,7 @@ pub fn calc(program: &str, range: &str) -> Vec<u8> {
     )
 }
 
-/// Функция типа 0 с одним входом, 8 бит, отсчёты по узлам (n = длина строки отсчётов).
+/// A type 0 function with one input, 8 bit, samples by nodes (n = the length of the sample string).
 pub fn sampled(size: &[u32], bits: u8, samples: &[u32], outputs: usize, extra: &str) -> Vec<u8> {
     let mut data = Vec::new();
     let mut acc: u64 = 0;
@@ -165,7 +165,8 @@ pub fn sampled(size: &[u32], bits: u8, samples: &[u32], outputs: usize, extra: &
     )
 }
 
-/// Выход C запасного DeviceCMYK при эталонных профилях: зажим в [0, 1], путь C (§2.3).
+/// The C output of the DeviceCMYK alternate with the reference profiles: clamp to [0, 1], path C
+/// (§2.3).
 pub fn alternate_c(value: f32) -> u16 {
     ifpdf_color::quant::path_c(ifpdf_color::quant::unit(value.clamp(0.0, 1.0)))
 }

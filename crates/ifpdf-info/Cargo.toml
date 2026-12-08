@@ -10,7 +10,7 @@ description = "PDF information without rendering: pages and boxes, inks, drawing
 [dependencies]
 ifpdf-content = { path = "../ifpdf-content" }
 ifpdf-model = { path = "../ifpdf-model" }
-# XMP (бриф S1-42, Р3): разбор — `ifpdf-xmp` (бриф S1-53, Р6).
+# XMP (brief S1-42, R3): parsing — `ifpdf-xmp` (brief S1-53, R6).
 ifpdf-xmp = { path = "../ifpdf-xmp" }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }

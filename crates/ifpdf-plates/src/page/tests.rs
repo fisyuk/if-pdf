@@ -1,13 +1,13 @@
-//! Окно записи `PageWriter` (ревью диффа посадки 2 S1-36, С1).
+//! The write window of `PageWriter` (diff review of part 2 of S1-36, S1).
 
 use super::*;
 
-/// Окно без верхней границы (`threads` библиотеки не ограничен): ни одна полоса не ждёт,
-/// сколько бы полос ни было записано, — без переполнения суммы. Окно конечное — ждёт
-/// ровно та полоса, что за окном.
+/// A window without an upper bound (the library's `threads` is unbounded): no strip waits, however
+/// many strips are written — without overflow of the sum. A finite window — exactly the strip
+/// beyond the window waits.
 #[test]
 fn unbounded_window_never_waits() {
-    // Номер задачи меньше числа полос, то есть меньше `usize::MAX`.
+    // The task number is less than the number of strips, that is, less than `usize::MAX`.
     let tasks = [0, 1, 8, 1000, usize::MAX / 2, usize::MAX - 1];
     for written in [0, 1, 7, usize::MAX / 2, usize::MAX - 1] {
         for task in tasks.into_iter().filter(|&task| task >= written) {

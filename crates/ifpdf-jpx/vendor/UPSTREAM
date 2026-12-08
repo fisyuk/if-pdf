@@ -1,10 +1,10 @@
-# Источник среза vendor/openjpeg-2.5.4 (бриф S1-17, Р1). Срез = файлы архива из
-# OPENJPEG_SRCS (src/lib/openjp2/CMakeLists.txt, первый set) без opj_malloc.c,
-# заголовки, которые они включают, шаблоны opj_config*.h.cmake.in и LICENSE, —
-# с двумя заплатками Homebrew (формула openjpeg, revision 1), наложенными заранее
-# `patch -p1` при заведении среза. Исключение из п. 2 S1-23: срез не равен архиву,
-# SHA256SUMS — по исправленному срезу; восстановление «архив + заплатки = срез» —
-# тест `vendor_slice_restores_from_archive` (#[ignore], нужна сеть).
+# Source of the slice vendor/openjpeg-2.5.4 (brief S1-17, R1). The slice = the archive files from
+# OPENJPEG_SRCS (src/lib/openjp2/CMakeLists.txt, the first set) without opj_malloc.c,
+# the headers they include, the templates opj_config*.h.cmake.in and LICENSE —
+# with two Homebrew patches (formula openjpeg, revision 1), applied beforehand
+# by `patch -p1` when the slice was set up. An exception to item 2 of S1-23: the slice is not equal to the archive,
+# SHA256SUMS is over the patched slice; the restoration 'archive + patches = slice' is
+# the test `vendor_slice_restores_from_archive` (#[ignore], needs the network).
 formula openjpeg
 version 2.5.4
 revision 1
@@ -13,9 +13,9 @@ sha256 a695fbe19c0165f295a8531b1e4e855cd94d0875d2f88ec4b61080677e27188a
 size 2157028
 dir openjpeg-2.5.4
 date 2026-11-28
-# Заплатки в порядке наложения: «patch <sha256> <имя в vendor/patches> <url>».
+# Patches in the order of application: 'patch <sha256> <name in vendor/patches> <url>'.
 patch 40648d63bfbb0f6c3a41cb9425ac48c396772c3527fff4b2979b07f42aaea6b8 0001-91d08b11a72764f6d199f32fa0c1b1abd4edc2ad.patch https://github.com/uclouvain/openjpeg/commit/91d08b11a72764f6d199f32fa0c1b1abd4edc2ad.patch?full_index=1
 patch d06af7a5e1681bb602e71bc1724718ff07f49aace9d841164658d72b1cfe7d5d 0002-839936aa33eb8899bbbd80fda02796bb65068951.patch https://github.com/uclouvain/openjpeg/commit/839936aa33eb8899bbbd80fda02796bb65068951.patch?full_index=1
-# Исправленные заплатками файлы среза.
+# The slice files fixed by the patches.
 patched src/lib/openjp2/j2k.c
 patched src/lib/openjp2/pi.c

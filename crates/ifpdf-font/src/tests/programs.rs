@@ -1,5 +1,5 @@
-//! Программы шрифтов (Р5; A3 «Программы»): границы, единичная FontMatrix в CFF
-//! и Type 1, голый CFF из OpenType, Reserved Font Name фикстур (Р15).
+//! Font programs (R5; A3 'Programs'): bounds, an identity FontMatrix in CFF and Type 1, a bare CFF
+//! from OpenType, the Reserved Font Name of the fixtures (R15).
 
 use super::{face, fixture, library};
 use crate::cff::{self, build_index, parse_dict, read_index};
@@ -8,7 +8,7 @@ use crate::{sfnt, type1};
 
 const CFF_FIXTURES: [&str; 3] = ["cff-nomatrix.cff", "type1c-2048.cff", "cid-fdarray.cff"];
 
-/// Записи Top DICT: оператор → значения операндов.
+/// Top DICT entries: operator → operand values.
 fn top(data: &[u8]) -> Vec<(u16, Vec<f64>)> {
     let p = cff::parse(data).unwrap();
     p.entries
@@ -24,7 +24,7 @@ fn value(entries: &[(u16, Vec<f64>)], op: u16) -> Option<Vec<f64>> {
         .map(|(_, v)| v.clone())
 }
 
-/// Байты структуры по смещению: INDEX целиком или `len` байт.
+/// The bytes of a structure at an offset: a whole INDEX or `len` bytes.
 fn at(data: &[u8], off: usize, len: Option<usize>) -> Vec<u8> {
     match len {
         Some(len) => data[off..off + len].to_vec(),
@@ -32,9 +32,9 @@ fn at(data: &[u8], off: usize, len: Option<usize>) -> Vec<u8> {
     }
 }
 
-/// Каждое сдвинутое смещение нового Top DICT и FDArray указывает на те же байты,
-/// что старое; прочие записи и FontMatrix подшрифтов те же; FontMatrix Top DICT —
-/// единичная; FreeType видит upem 1 и те же глифы.
+/// Every shifted offset of the new Top DICT and FDArray points to the same bytes as the old one;
+/// other entries and the FontMatrix of the sub-fonts are the same; the Top DICT's FontMatrix is
+/// identity; FreeType sees upem 1 and the same glyphs.
 fn check_normalized(orig: &[u8]) {
     let n = cff::normalize(orig).unwrap();
     let (old, new) = (top(orig), top(&n.bytes));
@@ -43,11 +43,11 @@ fn check_normalized(orig: &[u8]) {
         if *op == 1207 {
             continue;
         }
-        let now = value(&new, *op).unwrap_or_else(|| panic!("нет оператора {op}"));
+        let now = value(&new, *op).unwrap_or_else(|| panic!("no operator {op}"));
         let off = |v: &[f64]| *v.last().unwrap() as usize;
         match op {
-            15 if values[0] <= 2.0 => assert_eq!(&now, values, "charset 0–2 не сдвигается"),
-            16 if values[0] <= 1.0 => assert_eq!(&now, values, "Encoding 0–1 не сдвигается"),
+            15 if values[0] <= 2.0 => assert_eq!(&now, values, "charset 0–2 does not shift"),
+            16 if values[0] <= 1.0 => assert_eq!(&now, values, "Encoding 0–1 does not shift"),
             15 | 16 | 1237 => assert_eq!(
                 at(orig, off(values), Some(16)),
                 at(&n.bytes, off(&now), Some(16))
@@ -79,15 +79,18 @@ fn check_normalized(orig: &[u8]) {
                             assert_eq!(
                                 at(orig, v0[1] as usize, Some(size)),
                                 at(&n.bytes, v1[1] as usize, Some(size)),
-                                "Private подшрифта сдвинут"
+                                "the subfont's Private is shifted"
                             );
                         } else {
-                            assert_eq!(v0, v1, "FontMatrix и прочее подшрифта не меняются");
+                            assert_eq!(
+                                v0, v1,
+                                "the subfont's FontMatrix and the rest do not change"
+                            );
                         }
                     }
                 }
             }
-            _ => assert_eq!(&now, values, "оператор {op}"),
+            _ => assert_eq!(&now, values, "operator {op}"),
         }
     }
     let lib = library();
@@ -108,7 +111,7 @@ fn cff_fontmatrix_rules() {
     assert!(cff::normalize(&fixture("cid-fdarray.cff")).unwrap().cid);
 }
 
-/// Минимальный CFF: `charset` и `Encoding` встроенные, два глифа.
+/// A minimal CFF: built-in `charset` and `Encoding`, two glyphs.
 fn tiny_cff(charset: u8, encoding: u8, names: usize, charstrings_at: Option<i32>) -> Vec<u8> {
     let name_index = build_index(&vec![b"T".to_vec(); names]);
     let top_len = 2 + 2 + 6 + 7;
@@ -157,14 +160,14 @@ fn cff_builtin_tables_and_refusals() {
             cff::normalize(&tiny_cff(0, 0, 2, None)),
             Err(Fault::Later(_))
         ),
-        "несколько шрифтов"
+        "several fonts"
     );
     assert!(
         matches!(
             cff::normalize(&tiny_cff(0, 0, 1, Some(1))),
             Err(Fault::Broken(_))
         ),
-        "смещение в заголовок"
+        "offset into the header"
     );
     let data = tiny_cff(0, 0, 1, None);
     assert!(
@@ -172,17 +175,17 @@ fn cff_builtin_tables_and_refusals() {
             cff::normalize(&data[..data.len() - 3]),
             Err(Fault::Broken(_))
         ),
-        "обрезанный"
+        "truncated"
     );
     let mut bad = data.clone();
     bad[3] = 5;
     assert!(
         matches!(cff::normalize(&bad), Err(Fault::Broken(_))),
-        "offSize заголовка"
+        "offSize of the header"
     );
 }
 
-/// Голый CFF из OpenType: FreeType видит upem 1 (Р5, З7); CID-keyed — тоже.
+/// A bare CFF from OpenType: FreeType sees upem 1 (R5, Z7); CID-keyed too.
 #[test]
 fn opentype_cff_is_extracted() {
     let lib = library();
@@ -193,7 +196,7 @@ fn opentype_cff_is_extracted() {
         assert_eq!(face(&lib, &p.bytes).units_per_em(), 1, "{name}");
         assert!(
             face(&lib, &fixture(name)).units_per_em() > 1,
-            "обёртка дала бы upem head"
+            "the wrapper would give the head upem"
         );
     }
     assert!(
@@ -228,7 +231,7 @@ fn pfb(clear: &[u8], cipher: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Открытая и зашифрованная части PFB фикстуры.
+/// The clear-text and encrypted parts of the fixture PFB.
 fn parts(data: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let len = |at: usize| u32::from_le_bytes(data[at + 2..at + 6].try_into().unwrap()) as usize;
     let l1 = len(0);
@@ -245,13 +248,13 @@ fn type1_fontmatrix_rules() {
     assert_eq!(n.matrix, DEFAULT_MATRIX);
     assert_eq!(face(&lib, &t1).units_per_em(), 1000);
     let f = face(&lib, &n.bytes);
-    assert_eq!(f.units_per_em(), 1, "единичная FontMatrix");
+    assert_eq!(f.units_per_em(), 1, "identity FontMatrix");
     assert_eq!(f.num_glyphs(), face(&lib, &t1).num_glyphs());
     let n = type1::normalize(&fixture("t1-matrix.pfb")).unwrap();
     assert_eq!(n.matrix, [0.0005, 0.0, 0.0001, 0.0005, 0.0, 0.0]);
     assert_eq!(face(&lib, &n.bytes).units_per_em(), 1);
 
-    // Без ключа — вставка; тот же итог для FreeType.
+    // Without the key — an insertion; the same result for FreeType.
     let (clear, cipher) = parts(&t1);
     let text = String::from_utf8(clear.clone()).unwrap();
     let start = text.find("/FontMatrix").unwrap();
@@ -261,7 +264,7 @@ fn type1_fontmatrix_rules() {
     assert_eq!(n.matrix, DEFAULT_MATRIX);
     assert_eq!(face(&lib, &n.bytes).units_per_em(), 1);
 
-    // FontMatrix в зашифрованной части — Later; битые — Broken.
+    // A FontMatrix in the encrypted part — Later; broken ones — Broken.
     let mut plain =
         b"\0\0\0\0dup /Private 8 dict dup begin /FontMatrix [0.001 0 0 0.001 0 0] def".to_vec();
     plain.extend_from_slice(b" end");
@@ -274,18 +277,18 @@ fn type1_fontmatrix_rules() {
             type1::normalize(&pfb(b"%!PS-AdobeFont-1.0: T\n/FontName /T def\n", &cipher)),
             Err(Fault::Broken(_))
         ),
-        "нет eexec"
+        "no eexec"
     );
     assert!(
         matches!(
             type1::normalize(&pfb(&clear, &cipher[..3])),
             Err(Fault::Broken(_))
         ),
-        "короче 4 байт"
+        "shorter than 4 bytes"
     );
     assert!(
         matches!(type1::normalize(&t1[..t1.len() / 2]), Err(Fault::Broken(_))),
-        "сегмент за концом"
+        "a segment past the end"
     );
     let mut paint = text.replace("/FontName", "/PaintType 2 def\n/FontName");
     paint.push('\n');
@@ -295,8 +298,8 @@ fn type1_fontmatrix_rules() {
     );
 }
 
-/// Битые TrueType (181–183) — `Broken`; обрезанные `hmtx` — нет; TrueType под
-/// `FontFile` — TrueType с расхождением (184).
+/// Broken TrueTypes (181–183) — `Broken`; truncated `hmtx` — not; a TrueType under `FontFile` — a
+/// TrueType with a mismatch (184).
 #[test]
 fn truetype_bounds() {
     let ls = fixture("pdfetest-sans.ttf");
@@ -306,20 +309,20 @@ fn truetype_bounds() {
             prepare(&ls[..ls.len() / 3], Key::FontFile2),
             Err(Fault::Broken(_))
         ),
-        "обрезанный до трети"
+        "truncated to a third"
     );
     assert!(
         matches!(
             prepare(&vec![b'x'; 4096], Key::FontFile2),
             Err(Fault::Broken(_))
         ),
-        "мусор"
+        "garbage"
     );
     assert!(
         matches!(prepare(&[], Key::FontFile2), Err(Fault::Broken(_))),
-        "пустой"
+        "empty"
     );
-    // Запись hmtx длиннее файла — FreeType её терпит, мы тоже.
+    // An hmtx record longer than the file — FreeType tolerates it, and so do we.
     let mut long = ls.clone();
     let (off, _) = sfnt::table(&ls, b"hmtx").unwrap().unwrap();
     let num = u16::from_be_bytes([ls[4], ls[5]]) as usize;
@@ -333,8 +336,8 @@ fn truetype_bounds() {
     assert_eq!((p.format, p.mismatch), (Format::TrueType, true));
 }
 
-/// Reserved Font Name: в производных нет «Liberation», «Arimo», «Tinos»,
-/// «Cousine» (таблица `name` кроме ID 0, 7, 13, 14; имена Type 1 и CFF).
+/// Reserved Font Name: the derivatives have no 'Liberation', 'Arimo', 'Tinos', 'Cousine' (the
+/// `name` table except ID 0, 7, 13, 14; Type 1 and CFF names).
 #[test]
 fn fixtures_have_no_reserved_names() {
     let sums = String::from_utf8(fixture("SHA256SUMS")).unwrap();

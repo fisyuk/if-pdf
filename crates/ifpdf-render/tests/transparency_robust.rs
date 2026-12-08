@@ -1,13 +1,13 @@
-//! A6 прозрачности (бриф S1-20): без паники, итог — `Ok` или `Err`. Случайные сцены Р15
-//! (режимы, `ca` вне диапазона, вырожденные матрицы, пустые рамки, вложенность, маски) и
-//! замены байтов синтетики A3. 100 000 сцен — `#[ignore]`, release:
+//! A6 of transparency (brief S1-20): no panic, the outcome is `Ok` or `Err`. Random scenes R15
+//! (modes, `ca` out of range, degenerate matrices, empty frames, nesting, masks) and byte
+//! replacements of the A3 synthetics. 100 000 scenes: `#[ignore]`, release:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test transparency_robust -- --ignored
 //! ```
 
 mod common;
-// Общий построитель сцен: часть его нужна только тесту A3.
+// The common scene builder: part of it is needed only by test A3.
 #[allow(dead_code)]
 #[path = "transparency/scene.rs"]
 mod scene;
@@ -17,7 +17,7 @@ use ifpdf_model::{Bytes, Document, Limits};
 use ifpdf_render::{Options, render};
 use scene::{Col, Face, Fill, Group, Item, Mask, Page, Scene, Shade, Shading, Text, Tr};
 
-/// Рендер первой страницы: открытие и рендер могут отказать, но не упасть.
+/// The render of the first page: opening and rendering may fail, but must not crash.
 fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).ok()?;
     let page = doc.page(1)?.ok()?;
@@ -28,7 +28,7 @@ fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
     )
 }
 
-/// `ca` и `/BC`: в диапазоне, на краях и вне его.
+/// `ca` and `/BC`: in range, at the edges and outside it.
 fn alpha(rng: &mut Lcg) -> String {
     match rng.below(8) {
         0 => "0".into(),
@@ -116,7 +116,7 @@ fn bbox(rng: &mut Lcg) -> Option<String> {
     }
 }
 
-/// Записи состояния для маски (шаг 6, `research/27` §18.3 п. 6): `/SM` (и вне [0, 1]),
+/// The state entries for a mask (step 6, `research/27` §18.3 item 6): `/SM` (also outside [0, 1]),
 /// `/RI`.
 fn state_keys(rng: &mut Lcg) -> String {
     match rng.below(5) {
@@ -154,7 +154,7 @@ fn items(rng: &mut Lcg, depth: u32) -> Vec<Item> {
                     out.push(Item::Fill(col, p));
                 }
             }
-            // Шаг 6: `gs` без `q` (`/SM`, `/RI` до и после маски — состояние маски).
+            // Step 6: `gs` without `q` (`/SM`, `/RI` before and after the mask: the mask state).
             5 => out.push(if maybe(rng, 2) {
                 Item::NoMask
             } else {
@@ -215,9 +215,10 @@ fn items(rng: &mut Lcg, depth: u32) -> Vec<Item> {
     out
 }
 
-/// Шейдинг сцены (ревью диффа шага 5г, п. 7): `sh` или узор любого вида сцены, путь —
-/// по умолчанию, косой треугольник или пустой; у узора — иногда `B` с обводкой. Режимы,
-/// `ca`, `op`, маска и группа — от состояния и места в сцене.
+/// The shading of a scene (diff review of step 5g, item 7): `sh` or a pattern of any kind of the
+/// scene, the path is the default one, a skewed triangle or an empty one; for a pattern sometimes
+/// `B` with a stroke. The modes, `ca`, `op`, the mask and the group depend on the state and the
+/// place in the scene.
 fn shading(rng: &mut Lcg) -> Shading {
     let kinds: Vec<Shade> = Shade::ALL.into_iter().chain(Shade::OWN).collect();
     let shade = kinds[rng.below(kinds.len() as u64) as usize];
@@ -234,10 +235,10 @@ fn shading(rng: &mut Lcg) -> Shading {
     }
 }
 
-/// Текст сцены (ревью диффа шагов 5а и 5б, пп. 2, 5, 9): Type 3 с перекрытием, вложенный
-/// `BT…ET`, изображение, группа и маска в глифе Type 3, TrueType; обводка в глифе Type 3 и
-/// текст с обводкой в нём (шаг 5г); `TK`, `Tr`, цвет и толщина обводки, обтравка —
-/// случайно.
+/// The text of a scene (diff review of steps 5a and 5b, items 2, 5, 9): Type 3 with an overlap, a
+/// nested `BT…ET`, an image, a group and a mask in a Type 3 glyph, TrueType; a stroke in a Type 3
+/// glyph and a text with a stroke in it (step 5g); `TK`, `Tr`, the stroke colour and width, the
+/// clip are random.
 fn text(rng: &mut Lcg) -> Text {
     let (face, glyphs): (Face, &[&str]) = match rng.below(11) {
         0 => (
@@ -311,18 +312,18 @@ fn scenes(n: usize, seed: u64) {
         }
     }
     eprintln!(
-        "случайные сцены: {n}, Ok {}, Err {}, не открылись {}",
+        "random scenes: {n}, Ok {}, Err {}, not opened {}",
         results[0], results[1], results[2]
     );
 }
 
-/// 5 000 случайных сцен — в каждом прогоне.
+/// 5 000 random scenes in every run.
 #[test]
 fn random_scenes() {
     scenes(5_000, 0x5120_a6a6);
 }
 
-/// 100 000 случайных сцен (бриф A6) — release.
+/// 100 000 random scenes (brief A6): release.
 #[test]
 #[ignore]
 fn random_scenes_100k() {
@@ -331,8 +332,8 @@ fn random_scenes_100k() {
 
 const REPLACEMENTS: [u8; 6] = [0x00, b'(', b'[', b'<', b'9', b'/'];
 
-/// Замены байта файла (словари групп, масок, функций `/TR`, содержимое): 10 000 позиций
-/// на файл у пяти сцен синтетики A3.
+/// Byte replacements of the file (the dictionaries of groups, masks, `/TR` functions, the content):
+/// 10 000 positions per file for five scenes of the A3 synthetics.
 #[test]
 fn byte_replacements() {
     let texts = [

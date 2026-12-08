@@ -1,14 +1,14 @@
-//! A7 (бриф S1-16): пределы, бомбы, память. `#[ignore]`, release, по одному:
+//! A7 (brief S1-16): limits, bombs, memory. `#[ignore]`, release, one at a time:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-separate --test bombs --no-run
-//! /usr/bin/time -l <бинарник> --ignored --exact <тест> --nocapture
+//! /usr/bin/time -l <binary> --ignored --exact <test> --nocapture
 //! ```
 //!
-//! Счётный `#[global_allocator]`, как S1-14 A5: `realloc` — `alloc(new)`, затем
-//! `dealloc(old)`. Пик ≤ K × (наибольшая `Spent::memory` рендера + память и распакованное
-//! интерпретатора + 2 × наибольшая пластина + выходы) + C. Память C кодера JPEG этот
-//! распределитель не видит — её проверяет RSS снаружи.
+//! The counting `#[global_allocator]`, as S1-14 A5: `realloc` — `alloc(new)`, then `dealloc(old)`.
+//! The peak ≤ K × (the largest `Spent::memory` of the render + the memory and decompressed data of
+//! the interpreter + 2 × the largest plate + outputs) + C. The C memory of the JPEG encoder is not
+//! seen by this allocator — it is checked by RSS from outside.
 #![allow(unsafe_code)]
 
 mod util;
@@ -21,7 +21,7 @@ use std::time::Instant;
 use ifpdf_separate::Limits;
 use util::*;
 
-/// Множитель и запас формулы пика (бриф A7; начальные).
+/// The factor and reserve of the peak formula (brief A7; initial).
 const K: u64 = 3;
 const C: u64 = 16 << 20;
 
@@ -35,10 +35,10 @@ fn grow(size: usize) {
     PEAK.fetch_max(now, Ordering::Relaxed);
 }
 
-// SAFETY: каждый вызов передаётся системному распределителю как есть; счётчики — атомарные.
+// SAFETY: every call is passed to the system allocator as is; the counters are atomic.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -47,7 +47,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc_zeroed(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -56,13 +56,13 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` выделен этим же распределителем с этим `layout`.
+        // SAFETY: `ptr` was allocated by this same allocator with this `layout`.
         unsafe { System.dealloc(ptr, layout) };
         CURRENT.fetch_sub(layout.size(), Ordering::Relaxed);
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        // SAFETY: `ptr` и `layout` — от этого распределителя; новый размер не 0.
+        // SAFETY: `ptr` and `layout` are from this allocator; the new size is not 0.
         let p = unsafe { System.realloc(ptr, layout, new_size) };
         if !p.is_null() {
             grow(new_size);
@@ -75,10 +75,10 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// Бомбы — по одной: счётчик пика общий.
+/// Bombs one at a time: the peak counter is shared.
 static SERIAL: Mutex<()> = Mutex::new(());
 
-/// Прогон с пиком сверх памяти до него и временем.
+/// A run with a peak beyond the memory before it, and the time.
 fn measured(limits: Limits, options: sep::Options, pdf: &[u8]) -> (Run, u64, f64) {
     let engine = engine_with(limits);
     let base = CURRENT.load(Ordering::Relaxed);
@@ -90,15 +90,15 @@ fn measured(limits: Limits, options: sep::Options, pdf: &[u8]) -> (Run, u64, f64
     (run, peak, seconds)
 }
 
-/// Слагаемые формулы пика одной страницы: оценка рендера, интерпретатор, пластина.
+/// The terms of the peak formula of one page: the render estimate, the interpreter, the plate.
 struct Bound {
     render: u64,
     content: u64,
     plate: u64,
 }
 
-/// Рендер страницы `number` вне замера: его `Spent::memory`, память и распакованное
-/// интерпретатора, наибольшая пластина.
+/// The render of page `number` outside the measurement: its `Spent::memory`, the memory and
+/// decompressed data of the interpreter, the largest plate.
 fn bound_of(pdf: &[u8], number: usize, dpi: u32, bits16: bool) -> Bound {
     let doc =
         ifpdf_model::Document::open(ifpdf_model::Bytes::from(pdf.to_vec()), &Default::default())
@@ -121,8 +121,7 @@ fn bound_of(pdf: &[u8], number: usize, dpi: u32, bits16: bool) -> Bound {
 fn check_peak(name: &str, peak: u64, bound: &Bound, outputs: u64) -> u64 {
     let limit = K * (bound.render + bound.content + 2 * bound.plate + outputs) + C;
     eprintln!(
-        "{name}: пик {} МиБ; рендер {} МиБ, интерпретатор {} МиБ, пластина {} МиБ, выходы {} \
-         МиБ; граница {} МиБ",
+        "{name}: peak {} MiB; render {} MiB, interpreter {} MiB, plate {} MiB, outputs {} MiB; bound {} MiB",
         peak >> 20,
         bound.render >> 20,
         bound.content >> 20,
@@ -130,7 +129,7 @@ fn check_peak(name: &str, peak: u64, bound: &Bound, outputs: u64) -> u64 {
         outputs >> 20,
         limit >> 20
     );
-    assert!(peak <= limit, "{name}: пик {peak} > {limit}");
+    assert!(peak <= limit, "{name}: peak {peak} > {limit}");
     limit
 }
 
@@ -140,8 +139,7 @@ fn outputs_bytes(run: &Run) -> u64 {
 
 const A4: &str = "0 0 595 842";
 
-/// `output_bytes` = 1 МиБ, 50 страниц A4 при 300 dpi, `tiff` — `separate.limit` по факту,
-/// выходов нет.
+/// `output_bytes` = 1 MiB, 50 A4 pages at 300 dpi, `tiff` — `separate.limit` by fact, no outputs.
 #[test]
 #[ignore]
 fn output_limit_one_mib_fifty_a4_pages() {
@@ -165,23 +163,23 @@ fn output_limit_one_mib_fifty_a4_pages() {
     );
     assert_eq!(error_code(&run).as_deref(), Some("separate.limit"));
     assert!(error_text(&run).contains("pages"), "{}", error_text(&run));
-    eprintln!("{}; {seconds:.2} с", error_text(&run));
-    check_peak("1 МиБ, 50 × A4", peak, &bound, 1 << 20);
+    eprintln!("{}; {seconds:.2} s", error_text(&run));
+    check_peak("1 MiB, 50 × A4", peak, &bound, 1 << 20);
 }
 
-/// PDF около 1 КБ: одна пустая A4 повторена в `/Kids` 10 000 раз, 300 dpi; то же с общим
-/// потоком Flate 256 МиБ — `separate.limit` (`samples`) без прогона интерпретатора:
-/// пик много меньше распакованного потока.
+/// A PDF of about 1 KB: one empty A4 repeated in `/Kids` 10,000 times, 300 dpi; the same with a
+/// common Flate stream of 256 MiB — `separate.limit` (`samples`) without running the interpreter:
+/// the peak is much less than the decompressed stream.
 #[test]
 #[ignore]
 fn kids_repeats_are_samples_limit_before_census() {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let empty = kids(4, A4, "", b"");
-    eprintln!("файл: {} байт", empty.len());
+    eprintln!("file: {} bytes", empty.len());
     assert!(empty.len() < 2_000, "{}", empty.len());
     let flate = kids(4, A4, "/Filter /FlateDecode", &deflated_spaces(256 << 20));
-    eprintln!("файл с Flate 256 МиБ: {} байт", flate.len());
-    for (name, pdf) in [("пустая", &empty), ("Flate 256 МиБ", &flate)] {
+    eprintln!("file with Flate 256 MiB: {} bytes", flate.len());
+    for (name, pdf) in [("пустая", &empty), ("Flate 256 MiB", &flate)] {
         let (run, peak, seconds) = measured(
             Limits::default(),
             sep::Options {
@@ -201,19 +199,19 @@ fn kids_repeats_are_samples_limit_before_census() {
             error_text(&run)
         );
         eprintln!(
-            "{name}: {}; пик {} КиБ, {seconds:.2} с",
+            "{name}: {}; peak {} KiB, {seconds:.2} s",
             error_text(&run),
             peak >> 10
         );
-        // Без интерпретатора: пик — модель и геометрия, не поток 256 МиБ.
-        assert!(peak < 16 << 20, "{name}: пик {peak}");
+        // Without the interpreter: the peak is the model and the geometry, not the 256 MiB stream.
+        assert!(peak < 16 << 20, "{name}: peak {peak}");
     }
 }
 
-/// Ревью диффа шага 3, п. 1: 100 страниц 10 × 10 pt — повторы в `/Kids` с общим потоком
-/// Flate 64 МиБ пробелов, 72 dpi. `samples` их не держит; предел работы интерпретатора за
-/// вызов — `separate.limit` на переписи быстрее 5 с (без него — около 20 с: каждая
-/// страница трижды распаковывает и читает 64 МиБ).
+/// Diff review of step 3, item 1: 100 pages of 10 × 10 pt — repeats in `/Kids` with a common Flate
+/// stream of 64 MiB of spaces, 72 dpi. `samples` does not hold them; the interpreter work limit per
+/// call — `separate.limit` at the census faster than 5 s (without it — about 20 s: every page
+/// decompresses and reads 64 MiB three times).
 #[test]
 #[ignore]
 fn kids_repeats_of_heavy_stream_are_work_limit() {
@@ -224,7 +222,7 @@ fn kids_repeats_of_heavy_stream_are_work_limit() {
         "/Filter /FlateDecode",
         &deflated_spaces(64 << 20),
     );
-    eprintln!("файл: {} байт", pdf.len());
+    eprintln!("file: {} bytes", pdf.len());
     let (run, peak, seconds) = measured(
         Limits::default(),
         sep::Options {
@@ -234,7 +232,7 @@ fn kids_repeats_of_heavy_stream_are_work_limit() {
         &pdf,
     );
     let text = error_text(&run);
-    eprintln!("{text}; пик {} МиБ, {seconds:.2} с", peak >> 20);
+    eprintln!("{text}; peak {} MiB, {seconds:.2} s", peak >> 20);
     assert_eq!(
         error_code(&run).as_deref(),
         Some("separate.limit"),
@@ -244,10 +242,10 @@ fn kids_repeats_of_heavy_stream_are_work_limit() {
         text.starts_with("page ") && text.contains(", census: ") && text.contains("pages"),
         "{text}"
     );
-    assert!(seconds < 5.0, "{seconds:.2} с");
+    assert!(seconds < 5.0, "{seconds:.2} s");
 }
 
-/// 1 100 × 10 pt, 6 000 dpi, `jpeg` — `separate.size` до рендера.
+/// 1,100 × 10 pt, 6,000 dpi, `jpeg` — `separate.size` before the render.
 #[test]
 #[ignore]
 fn jpeg_side_is_size_before_render() {
@@ -268,15 +266,15 @@ fn jpeg_side_is_size_before_render() {
         "{}",
         error_text(&run)
     );
-    eprintln!("{}; пик {} КиБ", error_text(&run), peak >> 10);
-    // Ни пластины (91 667 × 833 байт), ни буфера кодера.
-    assert!(peak < 4 << 20, "пик {peak}");
+    eprintln!("{}; peak {} KiB", error_text(&run), peak >> 10);
+    // Neither a plate (91,667 × 833 bytes) nor an encoder buffer.
+    assert!(peak < 4 << 20, "peak {peak}");
 }
 
-/// 10 000 пустых страниц 10 × 10 pt, `png` — `Ok`; пик не растёт с числом страниц сверх
-/// выходов: растр и буферы кодеров страницы не копятся. Выходы здесь — байты файлов и
-/// отчёт (JSON): запись о файле в `Ctx`, страница `Data` и её JSON растут со страницами;
-/// их прирост на страницу — постоянный, не больше 8 КиБ при 5 файлах на страницу.
+/// 10,000 empty pages of 10 × 10 pt, `png` — `Ok`; the peak does not grow with the number of pages
+/// beyond the outputs: the raster and encoder buffers of a page do not accumulate. The outputs here
+/// are the file bytes and the report (JSON): the file record in `Ctx`, the page `Data` and its JSON
+/// grow with the pages; their growth per page is constant, not more than 8 KiB at 5 files per page.
 #[test]
 #[ignore]
 fn ten_thousand_small_pages_png() {
@@ -306,8 +304,7 @@ fn ten_thousand_small_pages_png() {
         );
         let rest = peak.saturating_sub(files + report + 2 * input);
         eprintln!(
-            "{count} страниц: {seconds:.2} с; файлы {} КиБ, отчёт {} КиБ, вход {} КиБ, \
-             пик − файлы − отчёт − 2 × вход {} КиБ",
+            "{count} pages: {seconds:.2} s; files {} KiB, report {} KiB, input {} KiB, peak − files − report − 2 × input {} KiB",
             files >> 10,
             report >> 10,
             input >> 10,
@@ -316,13 +313,13 @@ fn ten_thousand_small_pages_png() {
         over.push(rest);
     }
     let per_page = over[1].saturating_sub(over[0]) / 9_000;
-    eprintln!("прирост на страницу сверх файлов и отчёта: {per_page} байт");
+    eprintln!("growth per page beyond files and report: {per_page} bytes");
     assert!(per_page <= 8 << 10, "{per_page}");
 }
 
-/// 60 плашек с общим началом имени в 252 байта, A4 при 300 dpi, `tiff` (шаг 4): `Ok`,
-/// 65 файлов с разными именами — 64 пластины и композит; имена плашек обрезаны (`~`) и
-/// различаются номером `s<k>` (Р5).
+/// 60 spot inks with a common name start of 252 bytes, A4 at 300 dpi, `tiff` (step 4): `Ok`, 65
+/// files with different names — 64 plates and the composite; the spot ink names are truncated (`~`)
+/// and differ by the number `s<k>` (R5).
 #[test]
 #[ignore]
 fn sixty_spots_with_common_prefix() {
@@ -359,21 +356,21 @@ fn sixty_spots_with_common_prefix() {
     assert_eq!(files.len(), 65);
     let unique: std::collections::BTreeSet<String> =
         files.iter().map(|f| f.to_lowercase()).collect();
-    assert_eq!(unique.len(), 65, "имена без учёта регистра повторяются");
+    assert_eq!(unique.len(), 65, "names repeat without regard to case");
     assert!(files.iter().all(|f| f.len() <= 255));
     let spots: Vec<&String> = files.iter().filter(|f| f.starts_with("p1s")).collect();
     assert_eq!(spots.len(), 60);
     assert!(spots.iter().all(|f| f.ends_with("~).tif")), "{spots:?}");
     assert_eq!(files.last().map(String::as_str), Some("p1.tif"));
-    eprintln!("60 плашек: {seconds:.2} с, файлов {}", files.len());
-    check_peak("60 плашек", peak, &bound, outputs_bytes(&run));
+    eprintln!("60 spot inks: {seconds:.2} s, files {}", files.len());
+    check_peak("60 spot inks", peak, &bound, outputs_bytes(&run));
 }
 
-/// Бриф S1-36, A7 (решение координатора 2026-12-02, посадка 3, шаг 13): страница
-/// 60 000² px при `memory` 4 ГиБ, все потоки, TIFF на диск через фабрику хоста — пик
-/// живых байт процесса (счётный распределитель поверх системного) не больше `memory`.
-/// Пик RSS — снаружи (`/usr/bin/time -l`; с `MallocLargeCache=0` и без); ход живых байт —
-/// отсчёты раз в 100 мс.
+/// Brief S1-36, A7 (coordinator's decision 2026-12-02, part 3, step 13): a page 60,000² px at
+/// `memory` 4 GiB, all threads, TIFF to disk through the host factory — the peak of live bytes of
+/// the process (a counting allocator over the system one) is not more than `memory`. The RSS peak —
+/// from outside (`/usr/bin/time -l`; with `MallocLargeCache=0` and without); the course of live
+/// bytes — samples every 100 ms.
 #[test]
 #[ignore]
 fn sixty_thousand_square_live_bytes() {
@@ -423,20 +420,20 @@ fn sixty_thousand_square_live_bytes() {
     assert_eq!(done.outcome.status, Status::Ok, "{}", error_text(&done));
     let kept: u64 = done.outputs.iter().map(|o| o.bytes.len() as u64).sum();
     eprintln!(
-        "A7 живые байты: 60 000² px, memory {memory}, {seconds:.1} с; пик живых {peak} Б \
-         ({:.3} × memory); байт выходов в памяти {kept}",
+        "A7 live bytes: 60,000² px, memory {memory}, {seconds:.1} s; live peak {peak} B ({:.3} × memory); output bytes in memory {kept}",
         peak as f64 / memory as f64
     );
     let step = (samples.len() / 40).max(1);
     for (t, now) in samples.iter().step_by(step) {
-        eprintln!("  {t:7.1} с  {:>6} МиБ", now.saturating_sub(base) >> 20);
+        eprintln!("  {t:7.1} s  {:>6} MiB", now.saturating_sub(base) >> 20);
     }
     for name in sink.names() {
         let path = dir.join(name);
-        eprintln!("  файл: {} Б", std::fs::metadata(&path).unwrap().len());
+        eprintln!("  file: {} B", std::fs::metadata(&path).unwrap().len());
     }
     std::fs::remove_dir_all(&dir).unwrap();
-    // Предел `memory` держит учёт рендера и записи, а не распределитель: живых байт не
-    // больше предела (RSS сверх него — удержание освобождённого распределителем).
-    assert!(peak <= memory, "пик живых {peak} > memory {memory}");
+    // The `memory` limit is held by the accounting of the render and the write, not by the
+    // allocator: live bytes are not more than the limit (RSS beyond it is retention of freed memory
+    // by the allocator).
+    assert!(peak <= memory, "live peak {peak} > memory {memory}");
 }

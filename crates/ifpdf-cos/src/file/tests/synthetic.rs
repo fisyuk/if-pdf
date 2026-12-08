@@ -1,4 +1,5 @@
-//! Проверка A3: каждая строка таблиц синтетики брифа — исход `ifpdf-cos` на своём шаге.
+//! Check A3: each row of the synthetic tables of the brief is the outcome of `ifpdf-cos` at its
+//! step.
 use super::*;
 
 fn check(case: &Case) {
@@ -11,8 +12,8 @@ fn check(case: &Case) {
             assert!(error.offset.is_some(), "{name}: {error}");
             return;
         }
-        (_, _, Err(error)) => panic!("{name}: отказ при открытии: {error}"),
-        (Step::Open, Outcome::Refuse(..), Ok(_)) => panic!("{name}: открыт"),
+        (_, _, Err(error)) => panic!("{name}: refusal at open: {error}"),
+        (Step::Open, Outcome::Refuse(..), Ok(_)) => panic!("{name}: opened"),
         (_, _, Ok(file)) => file,
     };
     let opening = codes(file.warnings());
@@ -45,13 +46,13 @@ fn check(case: &Case) {
                     assert!(error.offset.is_some(), "{name}: {error}");
                 }
                 (Outcome::Absent, Ok(None)) => {}
-                (outcome, result) => panic!("{name}: {outcome:?} против {result:?}"),
+                (outcome, result) => panic!("{name}: {outcome:?} against {result:?}"),
             }
         }
         (Step::Decode(number), outcome) => {
             let parsed = get(&file, number, 0);
             let Body::Stream(stream) = &parsed.body else {
-                panic!("{name}: не поток")
+                panic!("{name}: not a stream")
             };
             let result = file.decode(stream, 1 << 20, &mut Work::new(usize::MAX), |_| {});
             match (outcome, result) {
@@ -74,14 +75,14 @@ fn check(case: &Case) {
                     assert_eq!(error.object, Some(ObjId::new(number, 0)), "{name}: {error}");
                     assert!(error.offset.is_some(), "{name}: {error}");
                 }
-                (outcome, result) => panic!("{name}: {outcome:?} против {result:?}"),
+                (outcome, result) => panic!("{name}: {outcome:?} against {result:?}"),
             }
         }
         (step, outcome) => panic!("{name}: {step:?} {outcome:?}"),
     }
 }
 
-/// Каждая живая запись читается, каждый поток распаковывается без предупреждений.
+/// Every live entry is read, every stream is decoded without warnings.
 fn read_everything(file: &File, name: &str) {
     for (&number, entry) in &file.index().entries {
         let id = match entry {

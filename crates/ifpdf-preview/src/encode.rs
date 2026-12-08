@@ -1,6 +1,5 @@
-//! Файлы превью (бриф S1-21, Р5 п. 7): PNG RGB или RGBA 8 бит (`png` 0.18,
-//! `Compression::Fast`, без `tIME` и текста, `pHYs`) и JPEG RGB (`ifpdf_jpeg::encode`,
-//! выборка `S420`).
+//! Preview files (brief S1-21, R5 item 7): PNG RGB or RGBA 8 bit (`png` 0.18, `Compression::Fast`,
+//! without `tIME` and text, `pHYs`) and JPEG RGB (`ifpdf_jpeg::encode`, subsampling `S420`).
 
 use std::fmt;
 
@@ -28,7 +27,7 @@ pub fn pixels_per_meter(dpi: u32) -> u32 {
     u32::try_from(ppm).unwrap_or(u32::MAX)
 }
 
-/// Отсчёты PNG: RGB или, при альфе, RGBA по пикселям.
+/// PNG samples: RGB or, with alpha, RGBA per pixel.
 fn png_samples(preview: &Preview) -> Vec<u8> {
     match &preview.alpha {
         None => preview.rgb.clone(),
@@ -43,11 +42,11 @@ fn png_samples(preview: &Preview) -> Vec<u8> {
     }
 }
 
-/// PNG RGB или RGBA 8 бит (Р5 п. 7): `Compression::Fast`, `pHYs` по `dpi`, без `tIME` и
-/// текста. Colour chunks by `profile` (brief S1-71 P2b, item 5): none — no colour chunk;
-/// [`FileProfile::Srgb`] — `sRGB` with intent 1 and `gAMA` 45455 (PNG 3rd ed. §11.3.2.5),
-/// no `iCCP` and `cHRM`; [`FileProfile::Icc`] — `iCCP` written by hand before the image data
-/// (`png` 0.18 names the profile `_`), no `gAMA` and `cHRM`.
+/// PNG RGB or RGBA 8 bit (R5 item 7): `Compression::Fast`, `pHYs` by `dpi`, without `tIME` and
+/// text. Colour chunks by `profile` (brief S1-71 P2b, item 5): none — no colour chunk;
+/// [`FileProfile::Srgb`] — `sRGB` with intent 1 and `gAMA` 45455 (PNG 3rd ed. §11.3.2.5), no `iCCP`
+/// and `cHRM`; [`FileProfile::Icc`] — `iCCP` written by hand before the image data (`png` 0.18
+/// names the profile `_`), no `gAMA` and `cHRM`.
 pub(crate) fn png_color(
     width: u32,
     height: u32,
@@ -97,8 +96,8 @@ pub(crate) fn png_color(
     Ok(out)
 }
 
-/// JPEG RGB: `ifpdf_jpeg::encode_with_icc`, выборка `S420`, плотность JFIF — `dpi`; profile
-/// `icc` — APP2 `ICC_PROFILE` markers (ICC.1:2010, B.4), `None` — none.
+/// JPEG RGB: `ifpdf_jpeg::encode_with_icc`, subsampling `S420`, JFIF density — `dpi`; profile `icc`
+/// — APP2 `ICC_PROFILE` markers (ICC.1:2010, B.4), `None` — none.
 pub(crate) fn jpeg_rgb(
     width: u32,
     height: u32,
@@ -159,7 +158,7 @@ impl Preview {
     }
 }
 
-/// Параметры JPEG превью.
+/// The preview JPEG parameters.
 fn jpeg_options(dpi: u32, quality: u8) -> ifpdf_jpeg::EncodeOptions {
     ifpdf_jpeg::EncodeOptions {
         quality,

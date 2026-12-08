@@ -1,13 +1,13 @@
-//! Приёмник строк страницы (бриф S1-36, Р5): строки всех пластин по порядку — сразу все или
-//! полосами — пишутся в файлы пластин и композита (`Write + Seek` вызывающего).
+//! The page row sink (brief S1-36, R5): the rows of all plates in order — all at once or by bands —
+//! are written to the plate files and the composite file (the caller's `Write + Seek`).
 //!
-//! Полосы TIFF всех файлов сжимаются параллельно: задача — «файл × полоса TIFF», у каждого
-//! потока свой кодер LZW, запись в файл — по порядку полос одним потоком; байты те же, что
-//! у одного потока (каждая полоса TIFF — независимый LZW: `begin` сбрасывает таблицу).
-//! PNG и JPEG — последовательные кодеры: задача — «файл × вызов», файлы — параллельно.
-//! Полоса TIFF, которую вызов не дописал, ждёт следующего в буфере строк файла.
+//! TIFF strips of all files are compressed in parallel: a task is 'file × TIFF strip', every thread
+//! has its own LZW encoder, the write to a file is in the order of strips by one thread; the bytes
+//! are the same as with one thread (each TIFF strip is an independent LZW: `begin` resets the
+//! table). PNG and JPEG are sequential encoders: a task is 'file × call', files go in parallel. A
+//! TIFF strip that the call did not finish waits for the next one in the file's row buffer.
 //!
-//! Потолок байтов — общий на страницу ([`crate::out`]).
+//! The byte ceiling is shared by the page ([`crate::out`]).
 
 use std::io::{Seek, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -128,7 +128,7 @@ impl<W> FileSpec<W> {
     }
 }
 
-/// Последовательный кодер (PNG, JPEG).
+/// A sequential encoder (PNG, JPEG).
 enum Serial<W: Write + Seek + 'static> {
     Png(Box<PngFile<W>>),
     Jpeg(JpegFile<W>),
@@ -146,7 +146,7 @@ impl<W: Write + Seek + 'static> Serial<W> {
         }
     }
 
-    /// Конец вызова: PSD пишет строки вызова по каналам.
+    /// The end of a call: PSD writes the call's rows by channels.
     fn end_call(&mut self) -> Result<(), Error> {
         match self {
             Serial::Psd(file) => file.flush(),
@@ -164,16 +164,16 @@ impl<W: Write + Seek + 'static> Serial<W> {
     }
 }
 
-/// Как строка файла собирается из пластин.
+/// How a file row is assembled from plates.
 #[derive(Clone, Debug)]
 enum Fill {
-    /// Серая пластина: 255 − v (65535 − v).
+    /// A grey plate: 255 − v (65535 − v).
     Plate(usize),
-    /// Композит 8 бит по эквивалентам (`tiffsep`); `invert` — 255 − значение (JPEG CMYK).
+    /// An 8-bit composite by equivalents (`tiffsep`); `invert` — 255 − value (JPEG CMYK).
     Composite8 { invert: bool },
-    /// Композит 16 бит: процессные пластины C, M, Y, K чередованием, значение — краска.
+    /// A 16-bit composite: process plates C, M, Y, K interleaved, the value is the ink.
     Composite16([Option<usize>; 4]),
-    /// Каналы PSD: пластины по порядку каналов, каждая — как `Plate`.
+    /// PSD channels: plates in channel order, each as `Plate`.
     Channels(Arc<[usize]>),
 }
 
@@ -181,8 +181,8 @@ enum State<W: Write + Seek + 'static> {
     Tiff {
         file: TiffFile,
         out: Out<W>,
-        /// Строки недописанной полосы TIFF в значениях файла: с `done × rps` до начала
-        /// следующего вызова.
+        /// Rows of an unfinished TIFF strip in file values: from `done × rps` to the start of the
+        /// next call.
         pending: Vec<u8>,
     },
     Serial(Mutex<Option<Serial<W>>>),
@@ -190,7 +190,7 @@ enum State<W: Write + Seek + 'static> {
 
 struct File<W: Write + Seek + 'static> {
     fill: Fill,
-    /// Значения строки: 16 бит PNG — big-endian, TIFF — little-endian.
+    /// Row values: 16-bit PNG is big-endian, TIFF is little-endian.
     big_endian: bool,
     row_bytes: usize,
     state: State<W>,
@@ -206,19 +206,19 @@ pub struct PageWriter<W: Write + Seek + 'static> {
     next_row: u32,
 }
 
-/// Что видят задачи о файле: только чтение.
+/// What the tasks of a file see: read only.
 struct View<'a> {
     fill: &'a Fill,
     big_endian: bool,
     row_bytes: usize,
-    /// TIFF: строк в полосе, сжатие, первая строка `pending` и сам `pending`.
+    /// TIFF: rows per strip, compression, the first row of `pending` and `pending` itself.
     rps: usize,
     compression: TiffCompression,
     pending_from: usize,
     pending: &'a [u8],
 }
 
-/// Строки вызова: пластины и их разрядности.
+/// The call's rows: plates and their bit depths.
 struct Rows<'a, 'b> {
     width: usize,
     y0: usize,
@@ -227,7 +227,7 @@ struct Rows<'a, 'b> {
 }
 
 impl Rows<'_, '_> {
-    /// Строка `r` (внутри вызова) пластины `i` в значениях файла: 255 − v, 65535 − v.
+    /// Row `r` (within the call) of plate `i` in file values: 255 − v, 65535 − v.
     fn plate(&self, i: usize, r: usize, big_endian: bool, out: &mut [u8]) {
         let w = self.width;
         match self.inks.get(i) {
@@ -250,7 +250,7 @@ impl Rows<'_, '_> {
         }
     }
 
-    /// Строка `y` (абсолютная, внутри вызова) файла `view` в значениях файла.
+    /// Row `y` (absolute, within the call) of file `view` in file values.
     fn fill(&self, view: &View<'_>, y: usize, out: &mut [u8]) {
         let r = y - self.y0;
         let w = self.width;
@@ -307,7 +307,7 @@ impl Rows<'_, '_> {
     }
 }
 
-/// Разрешение по осям годно: каждая ось конечна и не меньше 1.
+/// The resolution by axes is valid: each axis is finite and not less than 1.
 pub(crate) fn check_resolution(res: [f64; 2]) -> Result<(), Error> {
     if res.iter().all(|r| r.is_finite() && *r >= 1.0) {
         Ok(())
@@ -434,6 +434,7 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
                         compression,
                         dpi,
                         inkset: composite,
+                        one_bit: None,
                     };
                     let mut out = out;
                     let file = TiffFile::start(layout, spec.icc, spec.force_big, &mut out)?;
@@ -576,7 +577,7 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
             inks,
         };
 
-        // Виды файлов, приёмники TIFF (пишет только этот поток) и последовательные кодеры.
+        // File kinds, TIFF sinks (written by this thread only) and sequential encoders.
         let mut views = Vec::with_capacity(self.files.len());
         let mut sinks: Vec<Option<(&mut TiffFile, &mut Out<W>)>> = Vec::new();
         let mut serial: Vec<&Mutex<Option<Serial<W>>>> = Vec::new();
@@ -593,7 +594,7 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
                 State::Tiff { file, out, pending } => {
                     let rps = file.rps();
                     let done = file.done();
-                    // Полосы, которые этот вызов дописывает.
+                    // Strips that this call finishes.
                     let mut last = done;
                     while last < file.strips() && ((last + 1) * rps).min(height) <= y1 {
                         last += 1;
@@ -626,7 +627,7 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
                 }
             }
         }
-        // Порядок задач: полоса за полосой по всем файлам — файлы идут вровень.
+        // Task order: strip after strip over all files — the files go level.
         let deepest = per_file.iter().map(|(a, b)| b - a).max().unwrap_or(0);
         for k in 0..deepest {
             for (index, (done, last)) in per_file.iter().enumerate() {
@@ -712,7 +713,7 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
         )?;
         drop(views);
 
-        // Строки недописанных полос TIFF — в буфер файла.
+        // Rows of unfinished TIFF strips — into the file's buffer.
         let mut row = Vec::new();
         for f in &mut self.files {
             let File {
@@ -789,9 +790,9 @@ impl<W: Write + Seek + Send + 'static> PageWriter<W> {
     }
 }
 
-/// Композит по эквивалентам пластин: 8 бит — по правилу `tiffsep` (JPEG — обращённый);
-/// пластины с эквивалентом 16 бит — только процессные C, M, Y, K и только TIFF (бриф S1-78,
-/// П1: формулы композита с плашками в 16 битах нет).
+/// The composite by plate equivalents: 8 bit — by the `tiffsep` rule (JPEG — inverted); plates with
+/// a 16-bit equivalent — only process C, M, Y, K and only TIFF (brief S1-78, P1: there is no
+/// composite formula with spot inks in 16 bits).
 fn composite_fill(plates: &[PlateSpec], format: FileFormat) -> Result<(Bits, u16, Fill), Error> {
     let sixteen = plates
         .iter()
@@ -850,8 +851,8 @@ fn chunk_edges(raw: &[usize], chunk: usize) -> Vec<usize> {
     edges
 }
 
-/// Полоса `task` ждёт: окно `window` полос сверх записанных `written` занято. Сумма — с
-/// насыщением: при огромном `threads` окно — `usize::MAX` (ревью диффа посадки 2, С1).
+/// Strip `task` waits: the window `window` of strips above the written `written` is occupied. The
+/// sum is saturating: with a huge `threads` the window is `usize::MAX` (diff review of part 2, S1).
 fn waits(task: usize, written: usize, window: usize) -> bool {
     task >= written.saturating_add(window)
 }
@@ -935,7 +936,7 @@ where
     let abort = AtomicBool::new(false);
     let serial_results: Vec<Mutex<Option<Result<(), Error>>>> =
         (0..serials).map(|_| Mutex::new(None)).collect();
-    // Насыщение: `threads` библиотеки не ограничен сверху (ревью диффа посадки 2, С1).
+    // Saturation: the library's `threads` has no upper limit (diff review of part 2, S1).
     let window = WINDOW_PER_THREAD
         .saturating_mul(threads)
         .saturating_add(WINDOW_PER_THREAD);
@@ -1008,7 +1009,7 @@ where
             }
         }
         if handles.is_empty() {
-            // Потоки не созданы — всё по порядку здесь.
+            // Threads are not created — everything in order here.
             failed = sequential(&mut write).err();
             return;
         }
@@ -1062,7 +1063,7 @@ where
         return Err(err);
     }
     if !serial_done {
-        // Всё сделано по порядку без пула.
+        // Everything is done in order without a pool.
         return Ok(());
     }
     for slot in serial_results {
@@ -1081,8 +1082,8 @@ mod tests;
 #[cfg(test)]
 mod jpeg_tests;
 
-/// Разрешение по осям (бриф S1-78 П2а, п. 4, К5, К7): у целого r байты `with_resolution`
-/// и `new` одни; теги по осям.
+/// Resolution by axes (brief S1-78 P2a, item 4, K5, K7): for an integer r the bytes of
+/// `with_resolution` and `new` are the same; tags by axes.
 #[cfg(test)]
 mod resolution_tests {
     use std::io::Cursor;
@@ -1155,21 +1156,22 @@ mod resolution_tests {
         })
     }
 
-    /// Значение тега `tag` первого IFD TIFF (II): RATIONAL — числитель и знаменатель.
+    /// The value of tag `tag` of the first IFD of a TIFF (II): RATIONAL — numerator and
+    /// denominator.
     fn rational_tag(tiff: &[u8], tag: u16) -> (u32, u32) {
         let u16_at = |i: usize| u16::from_le_bytes([tiff[i], tiff[i + 1]]);
         let u32_at = |i: usize| u32::from_le_bytes(tiff[i..i + 4].try_into().unwrap());
-        assert_eq!(&tiff[..4], b"II*\0", "классический TIFF");
+        assert_eq!(&tiff[..4], b"II*\0", "classic TIFF");
         let ifd = u32_at(4) as usize;
         let at = (0..usize::from(u16_at(ifd)))
             .map(|k| ifd + 2 + 12 * k)
             .find(|&e| u16_at(e) == tag)
-            .expect("тег");
+            .expect("tag");
         let value = u32_at(at + 8) as usize;
         (u32_at(value), u32_at(value + 4))
     }
 
-    /// Ресурс PSD `id`: данные.
+    /// PSD resource `id`: data.
     fn psd_resource(psd: &[u8], id: u16) -> &[u8] {
         let be32 = |i: usize| u32::from_be_bytes(psd[i..i + 4].try_into().unwrap()) as usize;
         let mut q = 26 + 4 + be32(26) + 4;
@@ -1185,7 +1187,7 @@ mod resolution_tests {
         }
     }
 
-    /// `pHYs` PNG: точек на метр по x и по y.
+    /// `pHYs` of a PNG: dots per metre by x and by y.
     fn phys(png: &[u8]) -> (u32, u32) {
         let at = png.windows(4).position(|w| w == b"pHYs").expect("pHYs") + 4;
         let be = |i: usize| u32::from_be_bytes(png[i..i + 4].try_into().unwrap());
@@ -1206,13 +1208,13 @@ mod resolution_tests {
     fn tags_by_axes() {
         let files = with([100.7, 50.2]);
         let [tiff, psd, png, jpeg, plate] = &files[..] else {
-            panic!("пять файлов");
+            panic!("five files");
         };
         for t in [tiff, plate] {
             assert_eq!(rational_tag(t, 282), (1007, 10));
             assert_eq!(rational_tag(t, 283), (251, 5));
         }
-        // 16.16: round(r·65 536) — 100,7 → 0x0064B333, 50,2 → 0x00323333 (замер gs, П2).
+        // 16.16: round(r·65,536) — 100.7 → 0x0064B333, 50.2 → 0x00323333 (gs measurement, P2).
         assert_eq!(
             psd_resource(psd, 1005),
             [
@@ -1243,8 +1245,8 @@ mod resolution_tests {
         assert_eq!(crate::tiff::ratio(150.125).unwrap(), (1201, 8));
     }
 
-    /// PSD 1005 is rounded to nearest, as gs (brief S1-78 П2б, decision 3; values measured,
-    /// `measurements.md`, "П2б, brief review fix"): trunc gives `…C0`, `…0C`.
+    /// PSD 1005 is rounded to nearest, as gs (brief S1-78 P2b, decision 3; values measured,
+    /// `measurements.md`, "P2b, brief review fix"): trunc gives `…C0`, `…0C`.
     #[test]
     fn psd_1005_is_rounded() {
         let files = with([10.000_194_55; 2]);

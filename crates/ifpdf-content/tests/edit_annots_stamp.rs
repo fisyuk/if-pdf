@@ -1,5 +1,5 @@
-//! Впечатывание аннотаций (бриф S1-57, «Проверки П2»): отказы (документ прежний), место
-//! `GsRepair`, вид нулевой площади, `annots.dr` (Т5), строение выхода.
+//! Flattening annotations (brief S1-57, 'Checks P2'): refusals (the document unchanged), the
+//! `GsRepair` place, an appearance of zero area, `annots.dr` (T5), the output structure.
 #[path = "edit_annots_inputs/mod.rs"]
 mod inputs;
 
@@ -11,14 +11,14 @@ use ifpdf_model::{Body, Bytes, Document, EditOptions, ErrorKind, Limits, Name, O
 use inputs::{Doc, Input, stream};
 
 fn open(bytes: &[u8]) -> Document {
-    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("вход открывается")
+    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("the input opens")
 }
 
 fn changed(doc: &Document) -> BTreeSet<u32> {
     doc.store().changed().map(|id| id.num).collect()
 }
 
-/// Режим gs `-dPreserveAnnots=false` (`purpose` — печать или экран).
+/// The gs mode `-dPreserveAnnots=false` (`purpose` is print or screen).
 fn gs(purpose: Purpose) -> Annotations {
     let mut plan = Annotations::gs(&GsKeys {
         preserve: false,
@@ -34,8 +34,8 @@ fn run(bytes: &[u8], plan: &Annotations) -> (Document, Result<Report, ifpdf_mode
     (doc, result)
 }
 
-/// Отказ: `Unsupported`, первая строка — `code`, документ прежний; перечень называет
-/// объекты `ids`.
+/// A refusal: `Unsupported`, the first line is `code`, the document unchanged; the list names the
+/// objects `ids`.
 fn refused(name: &str, bytes: &[u8], plan: &Annotations, code: &str, ids: &[u32]) -> String {
     let (doc, result) = run(bytes, plan);
     let error = result.expect_err(name);
@@ -48,15 +48,15 @@ fn refused(name: &str, bytes: &[u8], plan: &Annotations, code: &str, ids: &[u32]
     for id in ids {
         assert!(
             error.message.contains(&format!("object {id} 0")),
-            "{name}: объект {id} не в перечне: {}",
+            "{name}: object {id} is not in the list: {}",
             error.message
         );
     }
-    assert!(changed(&doc).is_empty(), "{name}: документ менялся");
+    assert!(changed(&doc).is_empty(), "{name}: the document was changed");
     error.message
 }
 
-/// Одна аннотация `body` (подтип `subtype`) с видом; `page_extra`, `version`.
+/// One annotation `body` (the subtype `subtype`) with an appearance; `page_extra`, `version`.
 fn one(subtype: &str, extra: &str, page_extra: &str, version: &str) -> Input {
     let mut d = Doc::new();
     d.page_extra = page_extra.to_string();
@@ -74,13 +74,13 @@ fn one(subtype: &str, extra: &str, page_extra: &str, version: &str) -> Input {
     d.build("")
 }
 
-/// «Отказы» П2: ошибка, `Store::changed` пуст.
+/// 'Refusals' of P2: an error, `Store::changed` is empty.
 #[test]
 fn refusals_leave_document_unchanged() {
     let print = gs(Purpose::Print);
     let flags = inputs::flags();
     refused(
-        "flags: Link без вида с рамкой",
+        "flags: Link without an appearance with a frame",
         &flags.bytes,
         &print,
         "annots.own_view",
@@ -92,7 +92,7 @@ fn refusals_leave_document_unchanged() {
         .iter()
         .find(|a| a.subtype == "Widget" && a.view.is_none())
         .map(|a| a.id)
-        .expect("поле без вида");
+        .expect("a field without an appearance");
     refused(
         "widgets: Tx без вида с /V",
         &widgets.bytes,
@@ -134,7 +134,7 @@ fn refusals_leave_document_unchanged() {
         "annots.zero_rect",
         &[zero.by_view(12)],
     );
-    // Экран: `Link` без `/AP`, `/F` и `/Border` — рендер её при печати не исполняет.
+    // Screen: a `Link` without `/AP`, `/F` and `/Border`: the render does not execute it at print.
     let mut d = Doc::new();
     let link = d.annot(
         String::from(
@@ -151,7 +151,7 @@ fn refusals_leave_document_unchanged() {
         "annots.own_view",
         &[link],
     );
-    // `BDC` без `EMC` на странице — план изоляции отказывает.
+    // A `BDC` without `EMC` on the page: the isolation plan refuses.
     let mut d = Doc::with_content(b"/OC /x BDC 0 g 0 190 200 2 re f\n");
     let ap = d.ap(1, "");
     d.annot(
@@ -163,7 +163,7 @@ fn refusals_leave_document_unchanged() {
         true,
     );
     let message = refused(
-        "BDC без EMC",
+        "BDC without EMC",
         &d.build("").bytes,
         &print,
         "annots.isolate",
@@ -172,28 +172,30 @@ fn refusals_leave_document_unchanged() {
     assert!(message.contains("page 1"), "{message}");
 }
 
-/// Вид с `/BBox` нулевой ширины (`zero` только с видом 13) — `stamped_empty`, не отказ.
+/// An appearance with a `/BBox` of zero width (`zero` with appearance 13 only): `stamped_empty`,
+/// not a refusal.
 #[test]
 fn flat_bbox_is_stamped_empty() {
     let input = inputs::zero_without(&[12]);
     let (doc, result) = run(&input.bytes, &gs(Purpose::Print));
-    let report = result.expect("операция");
+    let report = result.expect("operation");
     assert_eq!(
         report.stamped_empty.values().sum::<usize>(),
         1,
         "{report:?}"
     );
     assert_eq!(report.stamped.values().sum::<usize>(), 0, "{report:?}");
-    assert!(report.pages.is_empty(), "содержимое не менялось");
+    assert!(report.pages.is_empty(), "the content did not change");
     assert!(!changed(&doc).is_empty());
 }
 
-/// Т5: вид поля берёт шрифт только из `/AcroForm /DR` — впечатан, `annots.dr` с числом.
+/// T5: the field appearance takes the font only from `/AcroForm /DR`: it is flattened, `annots.dr`
+/// with a number.
 #[test]
 fn dr_only_view_warns() {
     let input = inputs::widgets_with(false);
     let (_, result) = run(&input.bytes, &gs(Purpose::Print));
-    let report = result.expect("операция");
+    let report = result.expect("operation");
     let dr: Vec<_> = report
         .warnings
         .iter()
@@ -201,14 +203,14 @@ fn dr_only_view_warns() {
         .collect();
     assert_eq!(dr.len(), 1, "{report:?}");
     assert!(dr[0].text.ends_with(": 1"), "{}", dr[0].text);
-    // Без `/DR` того же имени — предупреждения нет.
+    // Without a `/DR` of the same name there is no warning.
     let (_, result) = run(&inputs::flags_with(false).bytes, &gs(Purpose::Print));
-    let report = result.expect("операция");
+    let report = result.expect("operation");
     assert!(report.warnings.iter().all(|w| w.code != "annots.dr"));
 }
 
-/// Поле со своим видом `Empty`: свой `/FT /Tx`, без `/AP`, `/Parent` и `/V`, `/MK` без
-/// `/BG` и `/BC`; шрифт `/DA` — `font`.
+/// A field with its own appearance `Empty`: its own `/FT /Tx`, without `/AP`, `/Parent` and `/V`,
+/// `/MK` without `/BG` and `/BC`; the `/DA` font is `font`.
 fn empty_widget(d: &mut Doc, rect: &str, font: &str) -> u32 {
     let n = d.annot(
         format!(
@@ -224,22 +226,23 @@ fn empty_widget(d: &mut Doc, rect: &str, font: &str) -> u32 {
     n
 }
 
-/// Страница с `pdf.gs_repair` содержимого (`Do` отсутствующего ресурса) и `/DR` со
-/// шрифтом `/Helv`.
+/// A page with a `pdf.gs_repair` of its content (a `Do` of a missing resource) and a `/DR` with the
+/// font `/Helv`.
 fn repair_page() -> Doc {
     let mut d = Doc::with_content(b"0 g 0 190 200 2 re f /Missing Do\n");
     d.cat_extra = String::new();
     d
 }
 
-/// Места заметок `pdf.gs_repair` прогона страницы 1 (`annotations: true`, как у операции).
+/// The places of the `pdf.gs_repair` notes of the run of page 1 (`annotations: true`, as in the
+/// operation).
 fn repairs(bytes: &[u8]) -> Vec<(Option<u32>, String)> {
     let doc = open(bytes);
-    let page = doc.page(1).expect("страница").expect("читается");
+    let page = doc.page(1).expect("page").expect("is readable");
     let interpreter = Interpreter::new(&doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
-    let outcome = interpreter.census(&page, &mut NoSink).expect("прогон");
+    let outcome = interpreter.census(&page, &mut NoSink).expect("run");
     outcome
         .repairs
         .iter()
@@ -256,29 +259,33 @@ fn build_dr(mut d: Doc) -> Vec<u8> {
         .bytes
 }
 
-/// «Место `GsRepair`» (Т6): починка содержимого страницы — не повод отказать виду
-/// `Empty`; починка своего вида с местом виджета и сводная запись страницы — отказ.
+/// The '`GsRepair` place' (T6): a repair of the page content is no reason to refuse the `Empty`
+/// appearance; a repair of its own appearance with the widget place and the page summary entry is a
+/// refusal.
 #[test]
 fn gs_repair_by_place() {
     let print = gs(Purpose::Print);
-    // Шрифт `/DA` находится, починка — только содержимого страницы.
+    // The `/DA` font is found, the repair is of the page content only.
     let mut d = repair_page();
     let widget = empty_widget(&mut d, "[40 50 100 70]", "Helv");
     let bytes = build_dr(d);
     let notes = repairs(&bytes);
-    assert!(!notes.is_empty(), "контроль: содержимое даёт pdf.gs_repair");
+    assert!(
+        !notes.is_empty(),
+        "control: the content gives pdf.gs_repair"
+    );
     assert!(
         notes.iter().all(|(place, _)| *place != Some(widget)),
         "{notes:?}"
     );
     let (_, result) = run(&bytes, &print);
-    let report = result.expect("починка содержимого не отказ");
+    let report = result.expect("a repair of the content is not a refusal");
     assert_eq!(
         report.stamped_empty.values().sum::<usize>(),
         1,
         "{report:?}"
     );
-    // Шрифт `/DA` не найден — починка своего вида с местом виджета.
+    // The `/DA` font is not found: a repair of its own appearance with the widget place.
     let mut d = repair_page();
     let widget = empty_widget(&mut d, "[40 50 100 70]", "Nope");
     let bytes = build_dr(d);
@@ -286,7 +293,7 @@ fn gs_repair_by_place() {
         repairs(&bytes)
             .iter()
             .any(|(place, _)| *place == Some(widget)),
-        "контроль: починка с местом виджета"
+        "control: a repair with the place of the widget"
     );
     refused(
         "font of /DA not found",
@@ -295,7 +302,7 @@ fn gs_repair_by_place() {
         "annots.own_view",
         &[widget],
     );
-    // 18 виджетов с ненайденным шрифтом — сводная запись; виджет `Empty` — в перечне.
+    // 18 widgets with a font not found: a summary entry; the `Empty` widget is in the list.
     let mut d = repair_page();
     for i in 0..18 {
         empty_widget(&mut d, &inputs::rect(i), "Nope");
@@ -307,14 +314,14 @@ fn gs_repair_by_place() {
         notes
             .iter()
             .any(|(place, text)| place.is_none() || text.contains("more such cases")),
-        "контроль: сводная запись: {notes:?}"
+        "control: the summary entry: {notes:?}"
     );
     assert!(
         notes.iter().all(|(place, _)| *place != Some(widget)),
         "{notes:?}"
     );
     refused(
-        "18 починок и виджет Empty",
+        "18 repairs and a widget Empty",
         &bytes,
         &print,
         "annots.own_view",
@@ -322,7 +329,7 @@ fn gs_repair_by_place() {
     );
 }
 
-/// Две страницы с одним видом и незакрытым `q`: приставка и хвост — общие объекты.
+/// Two pages with one appearance and an unclosed `q`: the prefix and the tail are shared objects.
 fn two_pages() -> (Vec<u8>, u32) {
     let objs = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -354,13 +361,13 @@ fn contents(doc: &Document, page: u32) -> Vec<Object> {
     }
 }
 
-/// «Строение»: приставка и хвост — общие объекты страниц; поток вида — прежний объект;
-/// `Store::changed` ⊆ {страницы} ∪ новые части.
+/// 'Structure': the prefix and the tail are shared objects of the pages; the appearance stream is
+/// the former object; `Store::changed` ⊆ {pages} ∪ the new parts.
 #[test]
 fn structure_of_stamped_output() {
     let (bytes, view) = two_pages();
     let (doc, result) = run(&bytes, &gs(Purpose::Print));
-    let report = result.expect("операция");
+    let report = result.expect("operation");
     assert_eq!(report.pages, vec![1, 2]);
     let (one, two) = (contents(&doc, 3), contents(&doc, 4));
     assert_eq!(one.len(), two.len(), "{one:?} {two:?}");
@@ -368,35 +375,35 @@ fn structure_of_stamped_output() {
     let at = one
         .iter()
         .position(|part| *part == original)
-        .expect("прежняя часть");
+        .expect("the previous part");
     assert_eq!(two.iter().position(|part| *part == original), Some(at));
-    // Все части, кроме последней (впечатывание страницы), — общие.
+    // All parts except the last (the flattening of the page) are shared.
     let last = one.len() - 1;
-    assert!(last > at, "часть впечатывания после прежнего содержимого");
+    assert!(last > at, "the flattening part after the previous content");
     assert_eq!(
         one[..last],
         two[..last],
-        "приставка и хвост — общие объекты"
+        "the prefix and the tail are shared objects"
     );
-    assert_ne!(one[last], two[last], "части впечатывания — свои");
+    assert_ne!(one[last], two[last], "the flattening parts are their own");
     let fresh: BTreeSet<u32> = changed(&doc).into_iter().filter(|n| *n > 8).collect();
     let old: BTreeSet<u32> = changed(&doc).into_iter().filter(|n| *n <= 8).collect();
     assert_eq!(
         old,
         BTreeSet::from([3, 4]),
-        "из прежних меняются только страницы"
+        "of the previous ones only the pages change"
     );
     assert!(!fresh.is_empty());
     assert!(
         !changed(&doc).contains(&view),
-        "поток вида — прежний объект"
+        "the appearance stream is the previous object"
     );
-    // Вид — по ссылке на прежний объект в `/XObject` страницы.
+    // The appearance is by a reference to the former object in the `/XObject` of the page.
     for page in [3, 4] {
         let Body::Object(Object::Dict(dict)) =
             doc.get(ObjId::new(page, 0)).unwrap().unwrap().body.clone()
         else {
-            panic!("страница");
+            panic!("page");
         };
         let Some(Object::Dict(resources)) = dict.get(b"Resources") else {
             panic!("/Resources");
@@ -413,10 +420,9 @@ fn structure_of_stamped_output() {
     }
 }
 
-/// Неразборчивая `options.modified` (API, Т14): разбор — в `touch_contents` внутри
-/// `commit` (отклонение посадки 2: в `prepare` разбора нет), у `apply` транзакция
-/// откатывается — ошибка `Argument`, документ прежний. Та же операция с разборчивой
-/// датой впечатывает.
+/// An unparsable `options.modified` (API, T14): the parse is in `touch_contents` inside `commit` (a
+/// deviation of part 2: there is no parse in `prepare`), at `apply` the transaction is rolled back:
+/// an `Argument` error, the document unchanged. The same operation with a parsable date flattens.
 #[test]
 fn unreadable_modified_leaves_document_unchanged() {
     let input = one("Square", "/F 4", "", "1.7");
@@ -430,16 +436,17 @@ fn unreadable_modified_leaves_document_unchanged() {
         (doc, result)
     };
     let (doc, result) = with(b"D:20261205120000Z");
-    assert_eq!(result.expect("разборчивая дата").pages, vec![1]);
+    assert_eq!(result.expect("a legible date").pages, vec![1]);
     assert!(!changed(&doc).is_empty());
     let (doc, result) = with(b"not a date");
-    let error = result.expect_err("неразборчивая дата");
+    let error = result.expect_err("an illegible date");
     assert_eq!(error.kind, ErrorKind::Argument, "{error:?}");
-    assert!(changed(&doc).is_empty(), "документ менялся");
+    assert!(changed(&doc).is_empty(), "the document was changed");
 }
 
-/// Одна страница со `Square` (вид — объект 5): `catalog`, `page` — ключи каталога и
-/// страницы; 7 — поток, 8 — `null`, 9 — словарь; `info` — трейлерный `/Info`.
+/// One page with a `Square` (the appearance is object 5): `catalog`, `page` are the keys of the
+/// catalog and the page; 7 is a stream, 8 is `null`, 9 is a dictionary; `info` is the trailer
+/// `/Info`.
 fn piece(catalog: &str, page: &str, info: &str) -> Vec<u8> {
     let objs = vec![
         format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>").into_bytes(),
@@ -463,21 +470,22 @@ fn piece(catalog: &str, page: &str, info: &str) -> Vec<u8> {
     if info.is_empty() {
         return bytes;
     }
-    // Трейлер — после таблицы ссылок: смещения объектов прежние.
+    // The trailer is after the reference table: the object offsets are the former.
     let at = bytes
         .windows(11)
         .rposition(|w| w == b"/Root 1 0 R")
-        .expect("трейлер");
+        .expect("trailer");
     let mut out = bytes[..at + 11].to_vec();
     out.extend_from_slice(format!(" /Info {info}").as_bytes());
     out.extend_from_slice(&bytes[at + 11..]);
     out
 }
 
-/// Т14, ревью диффа П2 (Д2): на чём откажет `touch_contents`, отказывает уже `prepare` —
-/// `Malformed annots.piece_info`; `apply` — та же ошибка, документ прежний. Годный
-/// `/PieceInfo` и `/Info` — впечатывание идёт. Трейлерный `/Info` не ссылкой, ссылкой
-/// на отсутствующий или на `null` отвергает уже `Document::open` (замер этого теста).
+/// T14, diff review of P2 (D2): what `touch_contents` would refuse on is refused already by
+/// `prepare`: `Malformed annots.piece_info`; `apply`: the same error, the document unchanged. A
+/// valid `/PieceInfo` and `/Info`: the flattening goes. A trailer `/Info` that is not a reference,
+/// a reference to a missing object or to `null` is rejected already by `Document::open` (the
+/// measurement of this test).
 #[test]
 fn touch_contents_refusals_come_from_prepare() {
     let plan = gs(Purpose::Print);
@@ -496,7 +504,7 @@ fn touch_contents_refusals_come_from_prepare() {
         let doc = open(bytes);
         let error = annots::prepare(&doc, &plan, &EditOptions::default())
             .err()
-            .unwrap_or_else(|| panic!("{name}: prepare без отказа"));
+            .unwrap_or_else(|| panic!("{name}: prepare without a refusal"));
         assert_eq!(error.kind, ErrorKind::Malformed, "{name}: {error:?}");
         assert!(
             error.message.starts_with("annots.piece_info"),
@@ -505,7 +513,7 @@ fn touch_contents_refusals_come_from_prepare() {
         );
         let (doc, result) = run(bytes, &plan);
         assert_eq!(result.expect_err(name).kind, ErrorKind::Malformed, "{name}");
-        assert!(changed(&doc).is_empty(), "{name}: документ менялся");
+        assert!(changed(&doc).is_empty(), "{name}: the document was changed");
     }
     for (name, bytes) in [
         (
@@ -522,9 +530,10 @@ fn touch_contents_refusals_come_from_prepare() {
     }
 }
 
-/// Т7, Т8, Т10, ревью диффа П2 (Д8): вид без `/Subtype` правится на месте (номер прежний,
-/// `/Subtype /Form`, `/Type` прежний), вид без одного `/Type` не правится; `Redact` —
-/// `annots.redact`; `TrapNet` оставлена на странице с впечатыванием — `annots.trapnet_stale`.
+/// T7, T8, T10, diff review of P2 (D8): an appearance without `/Subtype` is edited in place (the
+/// number is the former, `/Subtype /Form`, `/Type` the former), an appearance missing only `/Type`
+/// is not edited; `Redact`: `annots.redact`; a `TrapNet` left on a page with flattening:
+/// `annots.trapnet_stale`.
 #[test]
 fn subtype_redact_trapnet() {
     let objs = vec![
@@ -560,7 +569,7 @@ fn subtype_redact_trapnet() {
         purpose: Purpose::Print,
     };
     let (doc, result) = run(&bytes, &plan);
-    let report = result.expect("операция");
+    let report = result.expect("operation");
     assert_eq!(report.pages, vec![1]);
     assert_eq!(report.stamped.values().sum::<usize>(), 3, "{report:?}");
     let codes: BTreeSet<&str> = report.warnings.iter().map(|w| w.code).collect();
@@ -577,22 +586,22 @@ fn subtype_redact_trapnet() {
     };
     assert!(
         changed(&doc).contains(&5),
-        "вид без /Subtype правится на месте"
+        "an appearance without /Subtype is edited in place"
     );
     let dict = view(5);
     assert_eq!(dict.get(b"Subtype"), Some(&Object::Name(Name::new("Form"))));
     assert_eq!(dict.get(b"Type"), Some(&Object::Name(Name::new("XObject"))));
     assert!(
         !changed(&doc).contains(&6),
-        "вид без одного /Type не правится"
+        "an appearance without one /Type is not edited"
     );
     assert!(view(6).get(b"Type").is_none());
     assert!(!changed(&doc).contains(&7));
 }
 
-/// Страница: две крошечные `Square` по углам (объемлющий прямоугольник — 10⁴ × 10⁴) и
-/// `strips` пар тонких полос по всей ширине в одной полосе высоты: `Square`, затем
-/// `Stamp` выше неё; `/Rect` не пересекаются.
+/// A page: two tiny `Square`s at the corners (the bounding rectangle is 10⁴ × 10⁴) and `strips`
+/// pairs of thin strips across the whole width in one height band: a `Square`, then a `Stamp` above
+/// it; the `/Rect`s do not intersect.
 fn strips(strips: u32) -> Vec<u8> {
     let mut d = Doc::new();
     let ap = d.ap(1, "");
@@ -625,23 +634,23 @@ fn strips(strips: u32) -> Vec<u8> {
     d.build("").bytes
 }
 
-/// Т7, ревью диффа П2 (Р1): `annots.order` в пределе работы страницы — точный (тонкие
-/// полосы не пересекаются — предупреждения нет); сверх предела число — оценка сверху по
-/// объемлющему прямоугольнику оставленных, и текст это говорит.
+/// T7, diff review of P2 (R1): `annots.order` within the page work limit is exact (the thin strips
+/// do not intersect: no warning); beyond the limit the number is an upper estimate by the bounding
+/// rectangle of the kept ones, and the text says so.
 #[test]
 fn order_estimate_is_marked() {
     let mut plan = gs(Purpose::Print);
     plan.keep = Types::Only(BTreeSet::from([Name::new("Square")]));
     plan.stamp = Types::All;
     let (_, result) = run(&strips(20), &plan);
-    let report = result.expect("операция");
+    let report = result.expect("operation");
     assert!(
         report.warnings.iter().all(|w| w.code != "annots.order"),
         "{:?}",
         report.warnings
     );
     let (_, result) = run(&strips(500), &plan);
-    let report = result.expect("операция");
+    let report = result.expect("operation");
     let order: Vec<_> = report
         .warnings
         .iter()
@@ -658,14 +667,14 @@ fn order_estimate_is_marked() {
         .rsplit(": ")
         .next()
         .and_then(|n| n.parse().ok())
-        .expect("число");
+        .expect("number");
     assert!((1..=500).contains(&n), "{n}");
 }
 
-/// Ревью диффа П2 (Р2): вид обращается к `/pdfe1` (`XObject`) и `/pdfe2` (`Properties`),
-/// которых нет в его `/Resources`, — их ищут в ресурсах страницы и до, и после
-/// впечатывания; новые имена страницы их не занимают (такие имена уже среди занятых
-/// `taken_names`: вид — привязанный кадр).
+/// Diff review of P2 (R2): the appearance refers to `/pdfe1` (`XObject`) and `/pdfe2`
+/// (`Properties`), which are not in its `/Resources`: they are looked up in the page resources both
+/// before and after the flattening; the new page names do not take them (such names are already
+/// among the taken `taken_names`: the appearance is a bound frame).
 #[test]
 fn missing_view_names_stay_free() {
     let mut d = Doc::new();
@@ -683,11 +692,11 @@ fn missing_view_names_stay_free() {
     );
     let bytes = d.build("").bytes;
     let (doc, result) = run(&bytes, &gs(Purpose::Print));
-    let report = result.expect("операция");
+    let report = result.expect("operation");
     assert_eq!(report.pages, vec![1], "{report:?}");
     let Body::Object(Object::Dict(page)) = doc.get(ObjId::new(3, 0)).unwrap().unwrap().body.clone()
     else {
-        panic!("страница");
+        panic!("page");
     };
     let Some(Object::Dict(resources)) = page.get(b"Resources") else {
         panic!("/Resources");

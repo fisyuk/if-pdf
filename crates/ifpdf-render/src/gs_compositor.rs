@@ -1,6 +1,6 @@
-//! Whether the gs compositor is on (brief S1-20, Р2; `research/27` §1): the walk over the
-//! page resources lives in [`ifpdf_content::compositor`], shared with `ifpdf-transform`
-//! (S1-54 Ч3а, ruling on Д2-А). Here: the limit of the walk as the render's error.
+//! Whether the gs compositor is on (brief S1-20, R2; `research/27` §1): the walk over the page
+//! resources lives in [`ifpdf_content::compositor`], shared with `ifpdf-transform` (S1-54 Ch3a,
+//! ruling on D2-A). Here: the limit of the walk as the render's error.
 
 use ifpdf_model::{Document, Page};
 
@@ -17,9 +17,9 @@ pub(crate) fn enabled(
     opaque: bool,
     limits: &ifpdf_content::Limits,
 ) -> Result<Walked, Error> {
-    // `opaque` (brief S1-78-P3, п. 4): `/BM`, `/SMask`, `/CA`, `/ca` of ExtGState and of
-    // annotations, form `/Group`, image `/SMask` and `/SMaskInData` are not applied, so
-    // none of them is a sign; the resources are not walked.
+    // `opaque` (brief S1-78-P3, item 4): `/BM`, `/SMask`, `/CA`, `/ca` of ExtGState and of
+    // annotations, form `/Group`, image `/SMask` and `/SMaskInData` are not applied, so none of
+    // them is a sign; the resources are not walked.
     if opaque {
         return Ok(Walked::default());
     }

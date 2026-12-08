@@ -1,4 +1,4 @@
-//! Даты (бриф S1-53, П1а, «Проверки», Т31, Т42).
+//! Dates (brief S1-53, P1a, 'Checks', T31, T42).
 use ifpdf_conform::date::{CODE, Date, after_data};
 use ifpdf_cos::testing::{document, page, paint, stream_object};
 use ifpdf_model::{Bytes, Dict, Document, Limits, Name, Object, Put};
@@ -13,7 +13,7 @@ fn xmp(text: &str) -> Date {
 
 #[test]
 fn example_2_of_15930_7_6_10_2() {
-    // ISO 15930-7:2010 §6.10.2, пример 2: даты `/Info` равны свойствам XMP.
+    // ISO 15930-7:2010 §6.10.2, example 2: the `/Info` dates equal the XMP properties.
     assert!(pdf("D:20040402").same(&xmp("2004-04-02")));
     assert!(pdf("D:20040408091132-05'00'").same(&xmp("2004-04-08T14:11:32Z")));
     assert!(!pdf("D:20040408091132-05'00'").same(&xmp("2004-04-08T09:11:32Z")));
@@ -28,7 +28,7 @@ fn one_moment_in_two_zones() {
 
 #[test]
 fn zone_at_one_side_only_compares_components() {
-    // Пояс неизвестен (ISO 16684-1 §8.2.1.2; PDF Reference 1.6 §3.8.3): без сдвига.
+    // Time zone unknown (ISO 16684-1 §8.2.1.2; PDF Reference 1.6 §3.8.3): no offset.
     assert!(pdf("D:20200101120000").same(&xmp("2020-01-01T12:00:00+05:00")));
     assert!(xmp("2020-01-01T12:00:00").same(&pdf("D:20200101120000-03'00'")));
     assert!(!pdf("D:20200101120000").same(&xmp("2020-01-01T07:00:00Z")));
@@ -107,7 +107,11 @@ fn writing_round_trips() {
     for zone in [Some(0), Some(330), Some(-480)] {
         let date = Date::new(1999, 12, 31, 23, 59, 58, zone).unwrap();
         let written = date.pdf().unwrap();
-        assert_eq!(*written.last().unwrap(), b'\'', "апостроф в конце (Т31)");
+        assert_eq!(
+            *written.last().unwrap(),
+            b'\'',
+            "apostrophe at the end (T31)"
+        );
         assert_eq!(Date::parse_pdf(&written).unwrap(), date);
         assert_eq!(Date::parse_xmp(&date.xmp().unwrap()).unwrap(), date);
     }
@@ -128,11 +132,11 @@ fn writing_round_trips() {
 
 #[test]
 fn extreme_zone_is_refused_not_panic() {
-    // `i16::MIN` по модулю не помещается в `i16`: проверка диапазона — без переполнения.
+    // `i16::MIN` by absolute value does not fit in `i16`: the range check — without overflow.
     for zone in [i16::MIN, i16::MAX, 24 * 60, -24 * 60] {
         let error = Date::new(2026, 12, 4, 0, 0, 0, Some(zone)).unwrap_err();
         assert_eq!(error.code, CODE, "{zone}");
-        // Поля `pub`: дата в обход `Date::new` — тот же отказ при записи.
+        // `pub` fields: a date bypassing `Date::new` — the same refusal at write.
         let raw = Date {
             zone: Some(zone),
             ..Date::new(2026, 12, 4, 0, 0, 0, Some(0)).unwrap()
@@ -148,8 +152,8 @@ fn extreme_zone_is_refused_not_panic() {
     }
 }
 
-/// Документ с `/Info` из строк `info` (новый объект, ссылка в трейлере) и пакетом XMP
-/// `packet`.
+/// A document with `/Info` from the strings `info` (a new object, a reference in the trailer) and
+/// the XMP packet `packet`.
 fn doc(info: &[(&str, &str)], packet: Option<&str>) -> Document {
     let info: Vec<(&str, Object)> = info
         .iter()
@@ -158,7 +162,7 @@ fn doc(info: &[(&str, &str)], packet: Option<&str>) -> Document {
     doc_with(&info, packet)
 }
 
-/// [`doc`] со значениями `/Info` любого вида.
+/// [`doc`] with `/Info` values of any kind.
 fn doc_with(info: &[(&str, Object)], packet: Option<&str>) -> Document {
     let catalog = if packet.is_some() {
         "<< /Type /Catalog /Pages 2 0 R /Metadata 5 0 R >>"
@@ -245,7 +249,7 @@ fn after_data_is_one_second_after_latest() {
 
 #[test]
 fn present_unreadable_date_is_refused() {
-    // Рядом с читаемой датой неразборчивая не пропускается: она могла быть позже.
+    // Next to a readable date an unreadable one is not skipped: it could be later.
     let good = ("CreationDate", "D:20200101000000Z");
     let base = after_data(&doc(&[good], None)).unwrap();
     for info in [
@@ -263,10 +267,10 @@ fn present_unreadable_date_is_refused() {
         let error = after_data(&doc(&[good], Some(&packet(body)))).unwrap_err();
         assert_eq!(error.code, CODE, "{body}");
     }
-    // Свойство `xmp:` не из дат данных — не дата, даже неразборчивое.
+    // A `xmp:` property that is not among the data dates is not a date, even an unreadable one.
     let other = packet("<xmp:Label>bad</xmp:Label>");
     assert_eq!(after_data(&doc(&[good], Some(&other))).unwrap(), base);
-    // `/Info`: не строка — отказ; `null` — значения нет (ISO 32000-2 §7.3.9).
+    // `/Info`: not a string — a refusal; `null` — no value (ISO 32000-2 §7.3.9).
     let creation = ("CreationDate", Object::Str(good.1.as_bytes().to_vec()));
     let name = doc_with(
         &[creation.clone(), ("ModDate", Object::Name(Name::new("D")))],

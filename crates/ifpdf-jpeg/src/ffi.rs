@@ -1,5 +1,5 @@
-//! Вызовы прослойки `csrc/shim.c`. Единственное место крейта с `unsafe`;
-//! наружу — безопасные обёртки.
+//! Calls of the `csrc/shim.c` shim. The only place of the crate with `unsafe`; the outside gets
+//! safe wrappers.
 
 use std::ffi::{c_char, c_long, c_uint, c_ulong};
 use std::ptr::NonNull;
@@ -17,7 +17,7 @@ pub(crate) const COLOR_RGB: i32 = 3;
 pub(crate) const COLOR_CMYK: i32 = 4;
 pub(crate) const COLOR_YCCK: i32 = 5;
 
-/// `JMSG_LENGTH_MAX` в `jpeglib.h` 3.2.1.
+/// `JMSG_LENGTH_MAX` in `jpeglib.h` 3.2.1.
 const MSG: usize = 200;
 const WARNINGS: usize = 16;
 
@@ -66,7 +66,7 @@ impl Report {
         self.warning_count
     }
 
-    /// Коды всех предупреждений (`msg_code` libjpeg) без повторов, по возрастанию.
+    /// The codes of all warnings (`msg_code` of libjpeg) without repeats, ascending.
     pub(crate) fn warning_codes(&self) -> Vec<i32> {
         (0..256)
             .filter(|code| {
@@ -86,7 +86,7 @@ impl Report {
     }
 }
 
-/// Заголовок и размеры выхода, как их видит libjpeg.
+/// The header and the output sizes, as libjpeg sees them.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RawHeader {
@@ -193,22 +193,22 @@ struct RawStream {
     _private: [u8; 0],
 }
 
-/// Сжатие строками (бриф S1-36, Р5): объект прослойки, выход — в её накопителе до
-/// [`Stream::clear`].
+/// Row-by-row compression (brief S1-36, R5): the shim object, the output is in its accumulator
+/// until [`Stream::clear`].
 pub(crate) struct Stream {
     raw: NonNull<RawStream>,
     report: Box<Report>,
-    /// Байт строки: ширина × компоненты.
+    /// The row byte count: width × components.
     stride: usize,
 }
 
-// SAFETY: объект прослойки принадлежит только этой обёртке и не держит ссылок на
-// данные вызывающего между вызовами; у libjpeg нет привязки объекта к потоку.
+// SAFETY: the shim object belongs only to this wrapper and holds no references to the caller's data
+// between calls; libjpeg has no binding of an object to a thread.
 unsafe impl Send for Stream {}
 
 impl Stream {
-    /// Начать сжатие с профилем ICC в APP2 (пусто — без маркеров; бриф S1-78, П1);
-    /// аргументы проверены в Rust так же, как у [`encode`].
+    /// Start compression with an ICC profile in APP2 (empty: no markers; brief S1-78, P1); the
+    /// arguments are checked in Rust as in [`encode`].
     pub(crate) fn start_icc(args: &EncodeArgs, icc: &[u8]) -> Result<Stream, Box<Report>> {
         let mut report = Report::new();
         let components: usize = match args.pixels {
@@ -217,7 +217,7 @@ impl Stream {
             2 => 4,
             _ => 0,
         };
-        // SAFETY: функция без аргументов; итог проверяется на NULL.
+        // SAFETY: a function without arguments; the result is checked for NULL.
         let Some(raw) = NonNull::new(unsafe { pdfe_jpeg_stream_new() }) else {
             report.kind = KIND_LIMIT;
             return Err(report);
@@ -227,8 +227,8 @@ impl Stream {
             report,
             stride: (args.width as usize).saturating_mul(components),
         };
-        // SAFETY: `raw` — живой объект прослойки; `icc` — живой срез, прослойка его только
-        // читает до возврата; `report` — свой буфер.
+        // SAFETY: `raw` is a live shim object; `icc` is a live slice that the shim only reads until
+        // it returns; `report` is its own buffer.
         let kind = unsafe {
             pdfe_jpeg_stream_start(
                 stream.raw.as_ptr(),
@@ -252,12 +252,12 @@ impl Stream {
         Ok(stream)
     }
 
-    /// Строки подряд: длина `data` — целое число строк (проверено в Rust).
+    /// Consecutive rows: the length of `data` is a whole number of rows (checked in Rust).
     pub(crate) fn write(&mut self, data: &[u8]) -> Result<(), &Report> {
         let rows = data.len().checked_div(self.stride).unwrap_or(0);
         let rows = u32::try_from(rows).unwrap_or(u32::MAX);
-        // SAFETY: `data` живёт весь вызов и содержит `rows × stride` байт; прослойка
-        // читает не больше строк, чем осталось у кодера.
+        // SAFETY: `data` lives for the whole call and holds `rows × stride` bytes; the shim reads
+        // no more rows than the encoder has left.
         let kind = unsafe {
             pdfe_jpeg_stream_write(self.raw.as_ptr(), data.as_ptr(), rows, &mut *self.report)
         };
@@ -269,7 +269,7 @@ impl Stream {
     }
 
     pub(crate) fn finish(&mut self) -> Result<(), &Report> {
-        // SAFETY: `raw` — живой объект прослойки.
+        // SAFETY: `raw` is a live shim object.
         let kind = unsafe { pdfe_jpeg_stream_finish(self.raw.as_ptr(), &mut *self.report) };
         if kind == KIND_OK {
             Ok(())
@@ -278,28 +278,28 @@ impl Stream {
         }
     }
 
-    /// Накопленные байты; живут до следующего вызова, меняющего кодер.
+    /// The accumulated bytes; they live until the next call that changes the encoder.
     pub(crate) fn output(&self) -> &[u8] {
         let mut out: *const u8 = std::ptr::null();
         let mut len = 0usize;
-        // SAFETY: прослойка отдаёт указатель на свой накопитель и его длину.
+        // SAFETY: the shim returns a pointer to its accumulator and its length.
         unsafe { pdfe_jpeg_stream_take(self.raw.as_ptr(), &mut out, &mut len) };
         if out.is_null() || len == 0 {
             return &[];
         }
-        // SAFETY: `out` указывает на `len` байт накопителя, который не меняется, пока
-        // жив заём `&self` (менять его могут только методы с `&mut self`).
+        // SAFETY: `out` points to `len` bytes of the accumulator, which does not change while the
+        // `&self` borrow lives (only methods with `&mut self` can change it).
         unsafe { std::slice::from_raw_parts(out, len) }
     }
 
-    /// Забыть накопленные байты (память накопителя остаётся).
+    /// Forget the accumulated bytes (the accumulator memory stays).
     pub(crate) fn clear(&mut self) {
-        // SAFETY: `raw` — живой объект прослойки.
+        // SAFETY: `raw` is a live shim object.
         unsafe { pdfe_jpeg_stream_clear(self.raw.as_ptr()) }
     }
 }
 
-/// Аргументы сжатия с масштабом таблиц (бриф S1-56, Т7); проверены в Rust.
+/// Compression arguments with table scaling (brief S1-56, T7); checked in Rust.
 pub(crate) struct ScaledArgs {
     pub width: u32,
     pub height: u32,
@@ -310,7 +310,7 @@ pub(crate) struct ScaledArgs {
 }
 
 impl Stream {
-    /// Начать сжатие с масштабом таблиц (`pdfe_jpeg_stream_start_scaled`).
+    /// Start compression with table scaling (`pdfe_jpeg_stream_start_scaled`).
     pub(crate) fn start_scaled(args: &ScaledArgs) -> Result<Stream, Box<Report>> {
         let mut report = Report::new();
         let components: usize = match args.pixels {
@@ -319,7 +319,7 @@ impl Stream {
             2 => 4,
             _ => 0,
         };
-        // SAFETY: функция без аргументов; итог проверяется на NULL.
+        // SAFETY: a function without arguments; the result is checked for NULL.
         let Some(raw) = NonNull::new(unsafe { pdfe_jpeg_stream_new() }) else {
             report.kind = KIND_LIMIT;
             return Err(report);
@@ -329,7 +329,7 @@ impl Stream {
             report,
             stride: (args.width as usize).saturating_mul(components),
         };
-        // SAFETY: `raw` — живой объект прослойки; `report` — свой буфер.
+        // SAFETY: `raw` is a live shim object; `report` is its own buffer.
         let kind = unsafe {
             pdfe_jpeg_stream_start_scaled(
                 stream.raw.as_ptr(),
@@ -353,18 +353,19 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        // SAFETY: объект создан `pdfe_jpeg_stream_new` и освобождается один раз.
+        // SAFETY: the object was created by `pdfe_jpeg_stream_new` and is freed once.
         unsafe { pdfe_jpeg_stream_free(self.raw.as_ptr()) }
     }
 }
 
-/// Код `JWRN_JPEG_EOF` сборки.
+/// The `JWRN_JPEG_EOF` code of the build.
 pub(crate) fn warning_eof() -> i32 {
-    // SAFETY: функция без аргументов возвращает константу перечисления.
+    // SAFETY: a function without arguments returns an enumeration constant.
     unsafe { pdfe_jpeg_warning_eof() }
 }
 
-/// Разжатие по шагам. Держит заём `data`: libjpeg читает его до конца разжатия.
+/// Step-by-step decompression. Holds the `data` borrow: libjpeg reads it until the end of
+/// decompression.
 pub(crate) struct Decoder<'a> {
     raw: NonNull<RawDecoder>,
     data: &'a [u8],
@@ -372,9 +373,9 @@ pub(crate) struct Decoder<'a> {
 }
 
 impl<'a> Decoder<'a> {
-    /// `None` — не хватило памяти на структуру прослойки.
+    /// `None` means there was not enough memory for the shim structure.
     pub(crate) fn new(data: &'a [u8]) -> Option<Decoder<'a>> {
-        // SAFETY: функция прослойки без аргументов; NULL — отказ calloc.
+        // SAFETY: a shim function without arguments; NULL is a calloc refusal.
         let raw = NonNull::new(unsafe { pdfe_jpeg_decoder_new() })?;
         Some(Decoder {
             raw,
@@ -387,7 +388,7 @@ impl<'a> Decoder<'a> {
         &self.report
     }
 
-    /// Заголовок и размеры выхода; `color` — номер `COLOR_*` или −1.
+    /// The header and the output sizes; `color` is the `COLOR_*` number or −1.
     pub(crate) fn header(
         &mut self,
         max_memory: c_long,
@@ -396,9 +397,9 @@ impl<'a> Decoder<'a> {
     ) -> Result<RawHeader, ()> {
         let len = c_ulong::try_from(self.data.len()).map_err(|_| ())?;
         let mut header = RawHeader::default();
-        // SAFETY: `raw` живо; `data` заимствован на всё время жизни декодера,
-        // libjpeg читает из него `len` байт и в него не пишет; `header` и
-        // `report` — свои структуры раскладки C.
+        // SAFETY: `raw` is live; `data` is borrowed for the whole lifetime of the decoder, libjpeg
+        // reads `len` bytes from it and does not write to it; `header` and `report` are its own
+        // structures of the C layout.
         let kind = unsafe {
             pdfe_jpeg_decoder_header(
                 self.raw.as_ptr(),
@@ -415,16 +416,16 @@ impl<'a> Decoder<'a> {
     }
 
     pub(crate) fn start(&mut self) -> Result<(), ()> {
-        // SAFETY: `raw` живо, `data` всё ещё заимствован; прослойка сама
-        // отказывает, если заголовок не прочитан.
+        // SAFETY: `raw` is live, `data` is still borrowed; the shim itself refuses if the header
+        // has not been read.
         let kind = unsafe { pdfe_jpeg_decoder_start(self.raw.as_ptr(), &mut *self.report) };
         if kind == KIND_OK { Ok(()) } else { Err(()) }
     }
 
-    /// Строки в `out`; прослойка проверяет, что длина ровно равна размеру выхода.
+    /// Rows into `out`; the shim checks that the length is exactly the output size.
     pub(crate) fn read(&mut self, out: &mut [u8]) -> Result<(), ()> {
-        // SAFETY: `out` — живой буфер длины `out.len()`; прослойка пишет в
-        // него не больше, сверив длину с размером выхода.
+        // SAFETY: `out` is a live buffer of length `out.len()`; the shim writes no more than that
+        // into it, having checked the length against the output size.
         let kind = unsafe {
             pdfe_jpeg_decoder_read(
                 self.raw.as_ptr(),
@@ -439,13 +440,12 @@ impl<'a> Decoder<'a> {
 
 impl Drop for Decoder<'_> {
     fn drop(&mut self) {
-        // SAFETY: указатель получен от `pdfe_jpeg_decoder_new` и
-        // освобождается один раз.
+        // SAFETY: the pointer was obtained from `pdfe_jpeg_decoder_new` and is freed once.
         unsafe { pdfe_jpeg_decoder_free(self.raw.as_ptr()) }
     }
 }
 
-/// Параметры сжатия в числах прослойки.
+/// The compression parameters as the shim's numbers.
 pub(crate) struct EncodeArgs {
     pub width: u32,
     pub height: u32,
@@ -454,21 +454,20 @@ pub(crate) struct EncodeArgs {
     pub subsampling: i32,
     pub ycc: i32,
     pub dpi: u32,
-    /// Только для тестов: `jpeg_simple_progression`, как `cjpeg -progressive`.
+    /// Tests only: `jpeg_simple_progression`, as `cjpeg -progressive`.
     pub progressive: bool,
-    /// Только для тестов: `jpeg_enable_lossless(1, 0)`, как `cjpeg -lossless 1`.
+    /// Tests only: `jpeg_enable_lossless(1, 0)`, as `cjpeg -lossless 1`.
     pub lossless: bool,
-    /// Только для тестов: предел размера выхода ниже предела прослойки
-    /// (`ULONG_MAX`); 0 — предел прослойки.
+    /// Tests only: an output size limit below the shim limit (`ULONG_MAX`); 0 is the shim limit.
     pub out_cap: usize,
 }
 
-/// Сжатие; `data` — ровно `width × height × компоненты` байт (проверено в Rust).
+/// Compression; `data` is exactly `width × height × components` bytes (checked in Rust).
 pub(crate) fn encode(data: &[u8], args: &EncodeArgs) -> Result<Vec<u8>, Box<Report>> {
     encode_icc(data, args, &[])
 }
 
-/// Сжатие с профилем ICC в APP2 (пусто — без маркеров; бриф S1-78, П1).
+/// Compression with an ICC profile in APP2 (empty: no markers; brief S1-78, P1).
 pub(crate) fn encode_icc(
     data: &[u8],
     args: &EncodeArgs,
@@ -490,9 +489,9 @@ pub(crate) fn encode_icc(
     }
     let mut out: *mut u8 = std::ptr::null_mut();
     let mut out_len = 0usize;
-    // SAFETY: `data` — живой буфер ровно на `width × height × компоненты`
-    // байт (проверено выше), `icc` — живой срез; прослойка их только читает; `out`,
-    // `out_len`, `report` — свои переменные.
+    // SAFETY: `data` is a live buffer of exactly `width × height × components` bytes (checked
+    // above), `icc` is a live slice; the shim only reads them; `out`, `out_len`, `report` are its
+    // own variables.
     let kind = unsafe {
         pdfe_jpeg_encode(
             data.as_ptr(),
@@ -516,10 +515,10 @@ pub(crate) fn encode_icc(
     if kind != KIND_OK || out.is_null() {
         return Err(report);
     }
-    // SAFETY: при успехе `out` указывает на `out_len` байт, выделенных
-    // libjpeg (`jpeg_mem_dest`); копируем и освобождаем один раз.
+    // SAFETY: on success `out` points to `out_len` bytes allocated by libjpeg (`jpeg_mem_dest`); we
+    // copy and free once.
     let bytes = unsafe { std::slice::from_raw_parts(out, out_len) }.to_vec();
-    // SAFETY: см. выше.
+    // SAFETY: see above.
     unsafe { pdfe_jpeg_buffer_free(out) };
     Ok(bytes)
 }

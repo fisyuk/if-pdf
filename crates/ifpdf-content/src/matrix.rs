@@ -1,13 +1,12 @@
-//! Матрицы (§8.3.4): точная в `f64` и по правилу Ghostscript, где каждый элемент
-//! записывается как `f32` (бриф S1-12, п. 3; замер О1, «Матрица»).
+//! Matrices (§8.3.4): exact in `f64` and by the Ghostscript rule, where each element is written as
+//! `f32` (brief S1-12, item 3; measurement O1, 'Matrix').
 //!
-//! Сцепления идут через [`Matrix::then`]: `cm`, `/Matrix` формы, паттерна и вида
-//! аннотации, `FontMatrix`, `Tm`, `Trm`. Цепочка gs — по
-//! `docs/research/21_gs_fill_rules.md` §1.4 (бриф S1-14, Р3): операнды во `f32`,
-//! произведение в `f64`, каждый элемент результата — `f32`, у диагональной матрицы
-//! операндов свой порядок. Перенос вида аннотации на `/Rect` (`research/29` §1.5;
-//! бриф S1-21, Р4) — сдвигами [`translate32`] (`research/21` §1.3) и масштабом
-//! [`scale32`].
+//! Concatenations go through [`Matrix::then`]: `cm`, `/Matrix` of a form, pattern and annotation
+//! appearance, `FontMatrix`, `Tm`, `Trm`. The gs chain is by `docs/research/21_gs_fill_rules.md`
+//! §1.4 (brief S1-14, R3): operands in `f32`, the product in `f64`, each element of the result is
+//! `f32`, the operands of a diagonal matrix have their own order. The transfer of an annotation
+//! appearance to `/Rect` (`research/29` §1.5; brief S1-21, R4) is by the shifts [`translate32`]
+//! (`research/21` §1.3) and the scale [`scale32`].
 
 /// A pair of matrices `[a b c d e f]`. `exact` is in the user coordinates of the page; `gs` is the
 /// same chain in `f32`, started from the device matrix `Options::device`.
@@ -100,9 +99,9 @@ fn product64(m: &[f64; 6], n: &[f64; 6]) -> [f64; 6] {
     ]
 }
 
-/// `m × ctm` по правилу gs (`research/21` §1.4): произведение в `f64`, каждый элемент
-/// записывается как `f32`. У `m` с b = c = 0 сдвиг считается раньше, а слагаемые с
-/// нулевыми xy, yx старой матрицы не добавляются; xy и yx входят вторым округлением.
+/// `m × ctm` by the gs rule (`research/21` §1.4): the product in `f64`, each element is written as
+/// `f32`. For an `m` with b = c = 0 the shift is computed earlier, and the terms with zero xy, yx
+/// of the old matrix are not added; xy and yx enter by the second rounding.
 fn product32(m: &[f32; 6], ctm: &[f32; 6]) -> [f32; 6] {
     let [a, b, c, d, e, f] = m.map(f64::from);
     let [xx, xy, yx, yy, tx, ty] = ctm.map(f64::from);
@@ -134,8 +133,8 @@ fn product32(m: &[f32; 6], ctm: &[f32; 6]) -> [f32; 6] {
     }
 }
 
-/// Сдвиг цепочки gs на (dx, dy) (`research/21` §1.3): dx·xx + dy·yx и dx·xy + dy·yy —
-/// в `f64` без слагаемых с нулевым коэффициентом; tx = f32(f32(…) + tx), так же ty.
+/// The shift of a gs chain by (dx, dy) (`research/21` §1.3): dx·xx + dy·yx and dx·xy + dy·yy in
+/// `f64` without the terms with a zero coefficient; tx = f32(f32(…) + tx), likewise ty.
 pub(crate) fn translate32(m: [f32; 6], dx: f64, dy: f64) -> [f32; 6] {
     let [xx, xy, yx, yy, tx, ty] = m.map(f64::from);
     let term = |d: f64, k: f64| if k == 0.0 { 0.0 } else { d * k };
@@ -147,10 +146,10 @@ pub(crate) fn translate32(m: [f32; 6], dx: f64, dy: f64) -> [f32; 6] {
     out
 }
 
-/// Масштаб цепочки gs на (sx, sy): xx, xy — на sx, yx, yy — на sy, произведения в
-/// `f64` с `sx`, `sy` в `f64`, запись во `f32`; сдвиг не меняется. В `research/21` и
-/// `research/29` правила нет (строка описателю); замер S1-21 (`z2_scale.py`, 600 dpi):
-/// так — 5 случаев из 5, по правилу `cm` (сначала `f32(sx)`) — 0.
+/// The scale of a gs chain by (sx, sy): xx, xy by sx, yx, yy by sy, the products in `f64` with
+/// `sx`, `sy` in `f64`, written to `f32`; the shift does not change. `research/21` and
+/// `research/29` have no rule (a line for the describer); the S1-21 measurement (`z2_scale.py`, 600
+/// dpi): so, 5 cases of 5, by the `cm` rule (`f32(sx)` first), 0.
 pub(crate) fn scale32(m: [f32; 6], sx: f64, sy: f64) -> [f32; 6] {
     let [xx, xy, yx, yy, tx, ty] = m;
     let scale = |value: f32, k: f64| (f64::from(value) * k) as f32;
@@ -164,7 +163,7 @@ pub(crate) fn scale32(m: [f32; 6], sx: f64, sy: f64) -> [f32; 6] {
     ]
 }
 
-/// Точка `(x, y)` через матрицу `[a b c d e f]`.
+/// The point `(x, y)` through the matrix `[a b c d e f]`.
 pub fn apply(m: &[f64; 6], x: f64, y: f64) -> (f64, f64) {
     let [a, b, c, d, e, f] = *m;
     (a * x + c * y + e, b * x + d * y + f)

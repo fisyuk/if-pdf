@@ -1,16 +1,16 @@
-//! Лексический проход по телу объекта, как оно лежит в файле (бриф S1-60, Т3): факты
-//! байтовых правил (шестнадцатеричные строки, 6.1.6) и пределов объектов (6.1.13;
-//! ч.1 — 6.1.12), ключи и `/Length` словаря потока. Данные потока не читаются: проход
-//! кончается на `stream` или `endobj`. Ссылка `N G R` — одно значение, не два целых.
+//! The lexical pass over an object body as it lies in the file (brief S1-60, T3): the facts of the
+//! byte rules (hexadecimal strings, 6.1.6) and of the object limits (6.1.13; part 1 — 6.1.12), the
+//! keys and the `/Length` of a stream dictionary. The stream data are not read: the pass ends at
+//! `stream` or `endobj`. A reference `N G R` is one value, not two integers.
 //!
-//! Тот же лексер читает и распакованный поток содержимого ([`content`], Т27): там стоп-слов
-//! уровня объекта нет (`stream`, `endobj`, `R` — слова, как все), хвосты `ID…EI` встроенных
-//! изображений пропускаются.
+//! The same lexer reads a decompressed content stream too ([`content`], T27): there are no
+//! object-level stop words there (`stream`, `endobj`, `R` are words like any other), the `ID…EI`
+//! tails of inline images are skipped.
 use std::ops::Range;
 
 use ifpdf_cos::ObjId;
 
-/// Значение ключа верхнего словаря тела.
+/// The value of a top dictionary key of a body.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Top {
     Int(i64),
@@ -18,33 +18,32 @@ pub(crate) enum Top {
     Other,
 }
 
-/// Итог прохода; смещения — от начала тела.
+/// The result of the pass; the offsets are from the start of the body.
 #[derive(Debug, Default)]
 pub(crate) struct Scan {
-    /// Шестнадцатеричная строка с нечётным числом цифр.
+    /// A hexadecimal string with an odd number of digits.
     pub hex_odd: Vec<usize>,
-    /// Шестнадцатеричная строка с символом вне 0–9, A–F, a–f.
+    /// A hexadecimal string with a character outside 0–9, A–F, a–f.
     pub hex_bad: Vec<usize>,
-    /// Целое вне [-2³¹, 2³¹ − 1].
+    /// An integer outside [-2³¹, 2³¹ − 1].
     pub int_bad: Vec<usize>,
-    /// Вещественные с |x| > 32 767 или 0 < |x| < 1,175·10⁻³⁸ (кандидаты обеих частей).
+    /// Reals with |x| > 32,767 or 0 < |x| < 1.175·10⁻³⁸ (candidates of both parts).
     pub reals: Vec<(usize, f64)>,
-    /// Строки длиннее 32 767 байт (после раскрытия экранов).
+    /// Strings longer than 32,767 bytes (after the escapes are expanded).
     pub strings: Vec<(usize, usize)>,
-    /// Имена длиннее 127 байт (после `#xx`).
+    /// Names longer than 127 bytes (after `#xx`).
     pub names: Vec<(usize, usize)>,
-    /// Массивы больше 8 191 элемента.
+    /// Arrays of more than 8,191 elements.
     pub arrays: Vec<(usize, usize)>,
-    /// Словари больше 4 095 пар.
+    /// Dictionaries of more than 4,095 pairs.
     pub dicts: Vec<(usize, usize)>,
-    /// Ключи верхнего словаря и значения-числа и ссылки.
+    /// The keys of the top dictionary and the number and reference values.
     pub top: Vec<(Vec<u8>, Top)>,
-    /// Конец ключевого слова `stream` (смещение байта за ним).
+    /// The end of the keyword `stream` (the offset of the byte after it).
     pub stream: Option<usize>,
-    /// Поток содержимого: смещение контейнера сверх предела вложенности; проход на нём
-    /// кончился.
+    /// A content stream: the offset of a container beyond the nesting limit; the pass ended there.
     pub deep: Option<usize>,
-    /// Байт пройдено.
+    /// Bytes passed.
     pub bytes: usize,
 }
 
@@ -72,7 +71,7 @@ fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
-/// Лексема верхнего словаря (для ключей и `/Length`).
+/// A token of the top dictionary (for the keys and `/Length`).
 #[derive(Clone, Debug)]
 enum Token {
     Name(Vec<u8>),
@@ -81,8 +80,8 @@ enum Token {
     Other,
 }
 
-/// Число лексемы: `Some(Ok(целое))`, `Some(Err(вещественное))`; не число — `None`.
-/// Целое шире `i64` — `Ok(i64::MAX)` (вне пределов всех частей).
+/// The number of a token: `Some(Ok(integer))`, `Some(Err(real))`; not a number — `None`. An integer
+/// wider than `i64` — `Ok(i64::MAX)` (outside the limits of all parts).
 fn number(lexeme: &[u8]) -> Option<Result<i64, f64>> {
     let text = std::str::from_utf8(lexeme).ok()?;
     let digits = text.trim_start_matches(['+', '-']);
@@ -117,20 +116,20 @@ struct Lexer<'a> {
     body: &'a [u8],
     at: usize,
     scan: Scan,
-    /// Открытые контейнеры: словарь ли, число значений, начало.
+    /// The open containers: whether a dictionary, the number of values, the start.
     stack: Vec<(bool, usize, usize)>,
-    /// Последние целые: два перед `R` — ссылка.
+    /// The last integers: the two before `R` are a reference.
     pending: Vec<(usize, i64)>,
-    /// Лексемы верхнего словаря.
+    /// The tokens of the top dictionary.
     top: Vec<Token>,
-    /// Поток содержимого: без стоп-слов уровня объекта и без ключей верхнего словаря.
+    /// A content stream: without object-level stop words and without top dictionary keys.
     content: bool,
-    /// Пропускаемые отрезки (хвосты `ID…EI`) по возрастанию и номер следующего.
+    /// The spans to skip (the `ID…EI` tails) in ascending order, and the number of the next one.
     skips: &'a [Range<usize>],
     skip: usize,
-    /// С этого смещения первое слово `BI` кончает проход.
+    /// From this offset the first word `BI` ends the pass.
     bi_after: Option<usize>,
-    /// Предел открытых контейнеров: сверх него проход кончается (`Scan::deep`).
+    /// The limit of open containers: beyond it the pass ends (`Scan::deep`).
     depth: usize,
 }
 
@@ -151,7 +150,7 @@ impl Lexer<'_> {
         }
     }
 
-    /// Значение в текущем контейнере.
+    /// A value in the current container.
     fn value(&mut self) {
         if let Some(top) = self.stack.last_mut() {
             top.1 += 1;
@@ -306,7 +305,7 @@ impl Lexer<'_> {
         }
     }
 
-    /// Ключевое слово или число; `true` — конец прохода (`stream`, `endobj`).
+    /// A keyword or a number; `true` — the end of the pass (`stream`, `endobj`).
     fn word(&mut self) -> bool {
         let start = self.at;
         while self.byte(self.at).is_some_and(regular) {
@@ -368,7 +367,7 @@ impl Lexer<'_> {
         false
     }
 
-    /// Перешагнуть пропускаемый отрезок, если проход дошёл до него.
+    /// Step over a span to skip, if the pass has reached it.
     fn skip(&mut self) {
         while let Some(range) = self.skips.get(self.skip) {
             if self.at < range.start {
@@ -435,7 +434,7 @@ impl Lexer<'_> {
     }
 }
 
-/// Пары «ключ — значение» верхнего словаря: число, ссылка или прочее.
+/// The 'key — value' pairs of the top dictionary: a number, a reference or other.
 fn pairs(tokens: &[Token]) -> Vec<(Vec<u8>, Top)> {
     let mut out = Vec::new();
     let mut index = 0;
@@ -470,7 +469,7 @@ fn pairs(tokens: &[Token]) -> Vec<(Vec<u8>, Top)> {
     out
 }
 
-/// Пройти тело `body` с байта `start` (за `obj`; у члена `/ObjStm` — 0).
+/// Pass body `body` from byte `start` (after `obj`; for a member of `/ObjStm` — 0).
 pub(crate) fn scan(body: &[u8], start: usize) -> Scan {
     Lexer {
         body,
@@ -488,12 +487,12 @@ pub(crate) fn scan(body: &[u8], start: usize) -> Scan {
     .run()
 }
 
-/// Пройти распакованный поток содержимого `bytes` (Т27; части `/Contents` склеены через LF).
-/// `skips` — хвосты `ID…EI` встроенных изображений по возрастанию: их байты не лексемы.
-/// `bi_after` — поток с оборванной лексемой: с этого смещения (конец последней записи)
-/// проход кончается на первом слове `BI`, хвост без записи не найти.
-/// `depth` — предел открытых контейнеров: стек не растёт с распакованным потоком
-/// (ревью диффа П3а-1а, п. 1); сверх предела — `Scan::deep` и конец прохода.
+/// Pass the decompressed content stream `bytes` (T27; the `/Contents` parts are joined with an LF).
+/// `skips` — the `ID…EI` tails of inline images in ascending order: their bytes are not tokens.
+/// `bi_after` — a stream with a broken token: from this offset (the end of the last record) the
+/// pass ends at the first word `BI`, a tail without a record cannot be found. `depth` — the limit
+/// of open containers: the stack does not grow with the decompressed stream (diff review of P3a-1a,
+/// item 1); beyond the limit — `Scan::deep` and the end of the pass.
 pub(crate) fn content(
     bytes: &[u8],
     skips: &[Range<usize>],
@@ -523,7 +522,7 @@ mod tests {
     #[test]
     fn references_are_one_value_and_not_integers() {
         let scan = scan(b"<< /A [1 0 R 2 0 R 3000000000] /Length 5 0 R >>", 0);
-        assert_eq!(scan.int_bad.len(), 1, "только 3000000000");
+        assert_eq!(scan.int_bad.len(), 1, "only 3000000000");
         assert_eq!(scan.top.len(), 2);
         assert_eq!(
             scan.top.get(1),

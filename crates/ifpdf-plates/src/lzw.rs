@@ -1,31 +1,31 @@
-//! LZW полосы TIFF (TIFF 6.0, с. 57–61): коды от старшего бита, ширина 9…12 бит с ранней
-//! сменой (как LZWDecode PDF с `/EarlyChange 1`). Полоса начинается с Clear (256) и
-//! кончается EOI (257), дописанным до границы байта. Clear пишется сразу после записи
-//! 4093 в таблицу: записей ≥ 4094 нет (с. 60).
+//! LZW of a TIFF strip (TIFF 6.0, p. 57–61): codes from the high bit, width 9…12 bits with early
+//! change (as LZWDecode of PDF with `/EarlyChange 1`). A strip starts with Clear (256) and ends
+//! with EOI (257), padded to a byte boundary. Clear is written right after entry 4093 is written to
+//! the table: there are no entries ≥ 4094 (p. 60).
 //!
-//! Ширина кода считается по числу записей кодера `next`: 10 бит — когда `next` дошёл до
-//! 512, и так далее. Декодер добавляет запись на код позже, а меняет ширину на код раньше
-//! (`EarlyChange`), — моменты совпадают. После последнего кода данных декодер ещё добавит
-//! запись, поэтому ширина EOI считается с ней.
+//! The code width is counted by the encoder's entry count `next`: 10 bits when `next` has reached
+//! 512, and so on. The decoder adds an entry one code later and changes the width one code earlier
+//! (`EarlyChange`), so the moments coincide. After the last data code the decoder will still add an
+//! entry, so the width of EOI is counted with it.
 //!
-//! Путь серий (бриф S1-37, Р5). Кодер жадный: префикс растёт, пока строка «префикс + байт»
-//! есть в таблице. Словарь LZW замкнут по префиксам, поэтому если в нём есть `b^m` (байт `b`
-//! m раз), то есть и `b^1…b^(m−1)`: длины чистых серий байта в словаре идут подряд от 1 до
-//! наибольшей. Серия длины `r` впереди префикса `b` поэтому проходится без поиска на каждый
-//! байт: префикс становится `b^min(1 + r, m)`, а если серия длиннее `m` — код `b^m`,
-//! запись `b^(m+1)`, и снова от `b`. Это тот же поток кодов, что даёт побайтный проход.
-//! Учёт серий — по коду, не по байту. Запись `b^(k+1)` появляется только на промахе, когда
-//! префикс — `b^k`, а байт — `b`; раз `b^(k+1)` в таблице нет, `k` — наибольшая длина серии
-//! `b` в ней. Поэтому серией новая запись бывает, только если префикс — код наибольшей серии
-//! этого байта (`top`): одно сравнение на промах, без таблицы по кодам. Путь серий
-//! включается только в точке выдачи кода, когда выданный код — серия байта длиной не меньше
-//! [`RUN_MIN`], а новый префикс — тот же байт. Побайтный путь серий не видит и лишней
-//! работы на байт не делает.
+//! Run path (brief S1-37, R5). The encoder is greedy: the prefix grows while the string 'prefix +
+//! byte' is in the table. The LZW dictionary is closed under prefixes, so if it holds `b^m` (byte
+//! `b` m times), it also holds `b^1…b^(m−1)`: the lengths of pure runs of a byte in the dictionary
+//! go in a row from 1 to the longest. A run of length `r` ahead of the prefix `b` is therefore
+//! passed without a search per byte: the prefix becomes `b^min(1 + r, m)`, and if the run is longer
+//! than `m` — code `b^m`, entry `b^(m+1)`, and again from `b`. This is the same stream of codes
+//! that the byte-by-byte pass gives. Run accounting is by code, not by byte. The entry `b^(k+1)`
+//! appears only on a miss, when the prefix is `b^k` and the byte is `b`; since `b^(k+1)` is not in
+//! the table, `k` is the longest run length of `b` in it. So a new entry is a run only if the
+//! prefix is the code of the longest run of this byte (`top`): one comparison per miss, no table by
+//! codes. The run path is switched on only at the point where a code is emitted, when the emitted
+//! code is a run of a byte of length not less than [`RUN_MIN`] and the new prefix is the same byte.
+//! The byte-by-byte path does not see runs and does no extra work per byte.
 //!
-//! Таблица — хеш на 8192 места, слот упакован в `u64`: поколение, ключ «префикс + байт» и
-//! код (выбор замером: хеш со структурой слота, упакованный слот и прямая таблица
-//! `[код][байт]` на почти пустом листе, изображении под обрез, листе с полями и плашке —
-//! бриф S1-37, шаг 2, `measurements.md` §11).
+//! The table is a hash of 8192 places, the slot is packed into a `u64`: generation, key 'prefix +
+//! byte' and code (chosen by measurement: a hash with a slot structure, a packed slot and a direct
+//! table `[code][byte]` on an almost empty sheet, a full-bleed image, a sheet with margins and a
+//! spot ink — brief S1-37, step 2, `measurements.md` §11).
 
 use crate::buf::Capped;
 use crate::error::Error;
@@ -33,17 +33,17 @@ use crate::error::Error;
 const CLEAR: u16 = 256;
 const EOI: u16 = 257;
 const FIRST: u16 = 258;
-/// Число записей, при котором пишется Clear (после записи 4093).
+/// The number of entries at which Clear is written (after entry 4093).
 const LIMIT: u16 = 4094;
 const SLOTS: usize = 8192;
 const MASK: usize = SLOTS - 1;
-/// Кодов не больше 4096 (12 бит); коды записей — меньше [`LIMIT`].
+/// No more than 4096 codes (12 bits); entry codes are less than [`LIMIT`].
 const CODES: usize = 4096;
-/// Наименьшая длина серии выданного кода, с которой включается путь серий (замер 2, 8, 32 —
-/// бриф S1-37, шаг 2: 8 — наименьшая сумма кодирования).
+/// The smallest run length of the emitted code at which the run path is switched on (measured 2, 8,
+/// 32 — brief S1-37, step 2: 8 gives the smallest encoding total).
 const RUN_MIN: u32 = 8;
 
-/// Кодер одной полосы за другой; таблица переиспользуется.
+/// The encoder of one strip after another; the table is reused.
 pub(crate) struct Lzw {
     slots: Box<[u64; SLOTS]>,
     generation: u32,
@@ -52,14 +52,15 @@ pub(crate) struct Lzw {
     acc: u32,
     bits: u32,
     prefix: Option<u16>,
-    /// Наибольшая серия байта `b` в таблице: `(длина << 16) | код` строки `b^длина`; после
-    /// `reset` — `(1 << 16) | b`.
+    /// The longest run of byte `b` in the table: `(length << 16) | code` of the string `b^length`;
+    /// after `reset` — `(1 << 16) | b`.
     top: [u32; 256],
-    /// Коды серий: `runs[b · CODES + k]` — код строки `b^k`; верны для 2 ≤ k ≤ длины `top[b]`.
+    /// Run codes: `runs[b · CODES + k]` — the code of the string `b^k`; valid for 2 ≤ k ≤ the
+    /// length `top[b]`.
     runs: Vec<u16>,
 }
 
-/// `top` после `reset`: у каждого байта — серия длины 1, сам байт.
+/// `top` after `reset`: every byte has a run of length 1, the byte itself.
 fn top_reset(top: &mut [u32; 256]) {
     for (byte, top) in (0u32..).zip(top.iter_mut()) {
         *top = (1 << 16) | byte;
@@ -83,7 +84,7 @@ impl Lzw {
         }
     }
 
-    /// Начать полосу: Clear 9 битами.
+    /// Begin a strip: Clear in 9 bits.
     pub(crate) fn begin(&mut self, out: &mut Capped) -> Result<(), Error> {
         self.reset();
         self.prefix = None;
@@ -113,7 +114,8 @@ impl Lzw {
                 Err(at) => {
                     let run = self.add(out, at, key, *prefix, byte)?;
                     *prefix = u16::from(byte);
-                    // выданный код — серия `byte` длины run − 1, новый префикс — тот же байт
+                    // the emitted code is a run of `byte` of length run − 1, the new prefix is the
+                    // same byte
                     if run > RUN_MIN {
                         rest = self.absorb(out, prefix, byte, rest)?;
                     }
@@ -123,8 +125,8 @@ impl Lzw {
         Ok(())
     }
 
-    /// Путь серий: префикс — `byte`, впереди в `rest` — серия того же байта. Префикс
-    /// поглощает серию по кодам `byte^k`; возвращает остаток входа после серии.
+    /// The run path: the prefix is `byte`, ahead in `rest` is a run of the same byte. The prefix
+    /// absorbs the run by the codes `byte^k`; returns the rest of the input after the run.
     fn absorb<'a>(
         &mut self,
         out: &mut Capped,
@@ -134,7 +136,7 @@ impl Lzw {
     ) -> Result<&'a [u8], Error> {
         let ahead = rest.iter().position(|&b| b != byte).unwrap_or(rest.len());
         let tail = rest.get(ahead..).unwrap_or_default();
-        // длина серии префикса и сколько её байт впереди ещё не поглощено
+        // the run length of the prefix and how many of its bytes ahead are not yet absorbed
         let mut have = 1usize;
         let mut left = ahead;
         loop {
@@ -145,7 +147,7 @@ impl Lzw {
             }
             left -= most - have;
             let code = self.run_code(byte, most)?;
-            // `byte^(most+1)` в таблице нет: длины серий в словаре идут подряд
+            // `byte^(most+1)` is not in the table: run lengths in the dictionary go in a row
             let key = (u32::from(code) << 8) | u32::from(byte);
             let Err(at) = self.find(key) else {
                 return Err(Error::Codec(format!(
@@ -160,8 +162,8 @@ impl Lzw {
         }
     }
 
-    /// Промах: код префикса, запись «префикс + байт» под кодом `next`, затем Clear или рост
-    /// ширины. Возвращает длину серии новой записи (0 — не серия).
+    /// A miss: the code of the prefix, the entry 'prefix + byte' under the code `next`, then Clear
+    /// or width growth. Returns the run length of the new entry (0 — not a run).
     fn add(
         &mut self,
         out: &mut Capped,
@@ -188,12 +190,12 @@ impl Lzw {
         Ok(len)
     }
 
-    /// Наибольшая длина серии `byte` в таблице, не меньше 1.
+    /// The longest run length of `byte` in the table, at least 1.
     fn longest(&self, byte: u8) -> u16 {
         (self.top.get(usize::from(byte)).copied().unwrap_or(1 << 16) >> 16) as u16
     }
 
-    /// Код строки `byte^len` (1 ≤ len ≤ `longest(byte)`).
+    /// The code of the string `byte^len` (1 ≤ len ≤ `longest(byte)`).
     fn run_code(&self, byte: u8, len: usize) -> Result<u16, Error> {
         if len == 1 {
             return Ok(u16::from(byte));
@@ -204,11 +206,11 @@ impl Lzw {
             .ok_or_else(|| Error::Codec(format!("LZW: no string of length {len}")))
     }
 
-    /// Закончить полосу: последний код, EOI, добивка нулями до байта.
+    /// Finish a strip: the last code, EOI, padding with zeros to a byte.
     pub(crate) fn finish(&mut self, out: &mut Capped) -> Result<(), Error> {
         if let Some(prefix) = self.prefix.take() {
             self.emit(out, prefix)?;
-            // запись, которую декодер добавит, прочитав этот код
+            // the entry the decoder will add after reading this code
             self.next += 1;
             self.advance(out)?;
         }
@@ -222,7 +224,7 @@ impl Lzw {
         Ok(())
     }
 
-    /// После новой записи: Clear при 4094 записях, иначе рост ширины.
+    /// After a new entry: Clear at 4094 entries, otherwise width growth.
     fn advance(&mut self, out: &mut Capped) -> Result<(), Error> {
         if self.next == LIMIT {
             self.emit(out, CLEAR)?;
@@ -244,7 +246,8 @@ impl Lzw {
         top_reset(&mut self.top);
     }
 
-    /// Код записи `key` или место для неё: слот — `(поколение << 32) | (key << 12) | код`.
+    /// The code of entry `key` or a place for it: the slot is `(generation << 32) | (key << 12) |
+    /// code`.
     fn find(&self, key: u32) -> Result<u16, usize> {
         let tag = u64::from(self.generation) << 32;
         let want = u64::from(key) << 12;
@@ -262,7 +265,7 @@ impl Lzw {
         }
     }
 
-    /// Запись `key` с кодом `code` на место `at` из [`Self::find`].
+    /// Entry `key` with code `code` at place `at` from [`Self::find`].
     fn put(&mut self, at: usize, key: u32, code: u16) {
         let tag = u64::from(self.generation) << 32;
         if let Some(slot) = self.slots.get_mut(at) {

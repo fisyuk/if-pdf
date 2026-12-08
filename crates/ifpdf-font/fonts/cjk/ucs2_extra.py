@@ -1,14 +1,14 @@
-"""Набор знаков шрифта CJK по решению 5 ревью S1-41: union3 ∪ Big5 ур. 1 ∪ все юникоды
-Adobe-*-UCS2 у CID базовых дополнений (Japan1-2, GB1-2, CNS1-0, Korea1-1), кроме ханьцзы
-и хангыля; отдельно — тот же набор с хангылем UHC целиком (11 172 слога).
+"""Character set of the CJK font by decision 5 of the S1-41 review: union3 ∪ Big5 level 1 ∪ all the Unicode values
+of Adobe-*-UCS2 for the CIDs of the base supplements (Japan1-2, GB1-2, CNS1-0, Korea1-1), except hanzi
+and hangul; separately — the same set with the whole UHC hangul (11,172 syllables).
 
-Наибольший CID дополнения — по файлу cmap-resources `Adobe-<ROS>-<N>/CMap/Adobe-<ROS>-<N>`
-(последний cidrange). У назначения из нескольких скаляров берётся первый; CID 0 (U+FFFD) —
-не берётся. Стандартная библиотека, cmap шрифта читается вручную (формат 4 и 12).
+The largest CID of a supplement — from the file cmap-resources `Adobe-<ROS>-<N>/CMap/Adobe-<ROS>-<N>`
+(the last cidrange). For a mapping to several scalars the first is taken; CID 0 (U+FFFD) is
+not taken. Standard library only, the font's cmap is read by hand (format 4 and 12).
 
-Запуск: python3 -I ucs2_extra.py PDF2UNICODE_DIR CMAP_RESOURCES_ROOT SETS_DIR FONT OUT_DIR
-SETS_DIR — выход charsets.py (нужны union3.txt, union3_big5l1.txt); FONT — исходный OTF
-(покрытие); OUT_DIR — пишет ucs2base.txt, set5.txt, set5_uhc.txt (по `U+XXXX` в строке).
+Run: python3 -I ucs2_extra.py PDF2UNICODE_DIR CMAP_RESOURCES_ROOT SETS_DIR FONT OUT_DIR
+SETS_DIR — the output of charsets.py (union3.txt, union3_big5l1.txt are needed); FONT — the source OTF
+(coverage); OUT_DIR — writes ucs2base.txt, set5.txt, set5_uhc.txt (one `U+XXXX` per line).
 """
 import pathlib
 import re

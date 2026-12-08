@@ -1,19 +1,19 @@
-//! Сборка libjpeg-turbo 3.2.1 из среза `vendor/` и прослойки `csrc/shim.c`
-//! (бриф S1-23, пп. 4 и 5). Настройки — как у CMake Homebrew с `-DWITH_JPEG8=1`,
-//! кроме SIMD: заголовки `jconfig.h`, `jconfigint.h`, `jversion.h` генерируются
-//! в `OUT_DIR` из вложенных шаблонов `.in`. `-O2` в любом профиле cargo; флаги
-//! точности не передаются, флаги из `RUSTFLAGS` не наследуются.
+//! Building libjpeg-turbo 3.2.1 from the `vendor/` slice and the `csrc/shim.c` shim (brief S1-23,
+//! items 4 and 5). The settings are as in the Homebrew CMake with `-DWITH_JPEG8=1`, except SIMD:
+//! the headers `jconfig.h`, `jconfigint.h`, `jversion.h` are generated in `OUT_DIR` from the
+//! bundled `.in` templates. `-O2` in any cargo profile; no precision flags are passed, flags from
+//! `RUSTFLAGS` are not inherited.
 
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Переменные, через которые `cc` или сам компилятор берут флаги из окружения.
+/// The variables through which `cc` or the compiler itself takes flags from the environment.
 const FLAG_VARS: [&str; 3] = ["CC", "CFLAGS", "CRATE_CC_NO_DEFAULTS"];
 const COMPILER_VARS: [&str; 2] = ["CL", "_CL_"];
 
-/// Год в строке авторских прав — как `COPYRIGHT_YEAR` в `CMakeLists.txt` 3.2.1.
+/// The year in the copyright string is as `COPYRIGHT_YEAR` in the 3.2.1 `CMakeLists.txt`.
 const COPYRIGHT_YEAR: &str = "1991-2026";
 
 struct Upstream {
@@ -53,7 +53,7 @@ fn read_upstream(vendor: &Path) -> Upstream {
     }
 }
 
-/// Предупреждение о флагах из окружения: они могут изменить пиксели.
+/// A warning about flags from the environment: they can change pixels.
 fn warn_env_flags() {
     let target = env::var("TARGET").unwrap_or_default();
     let target_us = target.replace(['-', '.'], "_");
@@ -76,9 +76,8 @@ fn warn_env_flags() {
     }
 }
 
-/// Подстановка шаблона CMake: `@VAR@` — из `vars` (нет значения — `panic!`);
-/// `#cmakedefine X [v]` — `#define X [v]`, если X в `defined`, иначе
-/// `/* #undef X */`.
+/// CMake template substitution: `@VAR@` is from `vars` (no value: `panic!`); `#cmakedefine X [v]`
+/// is `#define X [v]` if X is in `defined`, otherwise `/* #undef X */`.
 fn configure(
     name: &str,
     template: &str,
@@ -141,7 +140,7 @@ fn main() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     let vendor = root.join("vendor");
     let upstream = read_upstream(&vendor);
-    // Механизм заплаток (бриф, п. 3) пишется вместе с первой заплаткой.
+    // The patch mechanism (brief, item 3) is written together with the first patch.
     assert!(
         upstream.patches == 0,
         "vendor/UPSTREAM has patches, but build.rs does not apply them yet (brief S1-23, item 3)"
@@ -235,9 +234,9 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 }
 
-/// Компилируемые файлы: `JPEG_SOURCES` цели `jpeg-static` в `CMakeLists.txt`
-/// 3.2.1 (обёртки 8/12/16 бит из `src/wrapper/`) плюс арифметика
-/// (`jaricom.c`, `jcarith.c`, `jdarith.c`). Прочие `.c` среза включаются этими.
+/// Compiled files: `JPEG_SOURCES` of the `jpeg-static` target in the 3.2.1 `CMakeLists.txt` (the
+/// 8/12/16-bit wrappers from `src/wrapper/`) plus arithmetic coding (`jaricom.c`, `jcarith.c`,
+/// `jdarith.c`). The other `.c` files of the slice are included by these.
 fn jpeg_sources(src: &Path) -> Vec<PathBuf> {
     const TOP: [&str; 30] = [
         "jcapimin.c",

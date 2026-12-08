@@ -1,6 +1,6 @@
-//! Подписи при записи (бриф S1-25, Р11): когда документ подписан и какие предупреждения
-//! `pdf.signature` даёт `Document::save` (полная запись). Дописывание и его правила
-//! подписей — у продукта (бриф S1-51, Т1): `pdfe-incremental/tests/sign.rs`.
+//! Signatures at write (brief S1-25, R11): when a document is signed and which `pdf.signature`
+//! warnings `Document::save` (the full write) gives. Appending and its signature rules belong to
+//! the product (brief S1-51, T1): `pdfe-incremental/tests/sign.rs`.
 mod common;
 
 use common::{MARK, build, objects, stream};
@@ -10,7 +10,7 @@ const FULL: &str = "full save makes digital signatures invalid";
 const UNCHECKED: &str = "signature fields are not checked: ";
 const FINAL: &str = "certifying signature forbids any edit (DocMDP P = 1, ISO 32000-1 Table 254)";
 
-/// Страница 3 и каталог с ключами `catalog`; `extra` — прочие тела.
+/// Page 3 and a catalog with the keys `catalog`; `extra` — the other bodies.
 fn file(catalog: &str, extra: &[(u32, &str)]) -> Vec<u8> {
     let catalog = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
     let mut list = objects(&[
@@ -30,7 +30,7 @@ fn open(bytes: &[u8]) -> Document {
     Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).unwrap()
 }
 
-/// Тексты `pdf.signature` записи.
+/// The `pdf.signature` texts of the write.
 fn signature(doc: &Document, options: &SaveOptions) -> Vec<String> {
     doc.save(options)
         .unwrap()
@@ -45,7 +45,7 @@ fn full(catalog: &str, extra: &[(u32, &str)]) -> Vec<String> {
     signature(&open(&file(catalog, extra)), &SaveOptions::default())
 }
 
-/// Правка: ключ в словаре страницы.
+/// An edit: a key in the page dictionary.
 fn touch(doc: &mut Document) {
     doc.edit(ObjId::new(3, 0), |put| {
         if let ifpdf_model::Put::Object(Object::Dict(dict)) = put {
@@ -77,7 +77,7 @@ fn append_only_flag_means_signed() {
         ),
         [FULL]
     );
-    // Бит 1 SignaturesExist — пустое поле подписи, не подпись.
+    // Bit 1 SignaturesExist — an empty signature field, not a signature.
     assert!(full("/AcroForm << /Fields [] /SigFlags 1 >>", &[]).is_empty());
 }
 
@@ -94,20 +94,21 @@ fn signature_field_with_value_means_signed() {
         ),
         [FULL]
     );
-    // Поле подписи без /V — пустое.
+    // A signature field without /V — empty.
     assert!(full(form, &[(5, "<< /FT /Sig /T (s) >>")]).is_empty());
-    // /V не словарь (ссылка на отсутствующий, строка, массив по ссылке) — не подпись.
+    // /V not a dictionary (a reference to a missing one, a string, an array by reference) — not a
+    // signature.
     assert!(full(form, &[(5, "<< /FT /Sig /T (s) /V 9 0 R >>")]).is_empty());
     assert!(full(form, &[(5, "<< /FT /Sig /T (s) /V (v) >>")]).is_empty());
     assert!(full(form, &[(5, "<< /FT /Sig /T (s) /V 6 0 R >>"), (6, "[1 2]")]).is_empty());
-    // Иное поле со словарём /V — не подпись.
+    // Another field with a dictionary /V — not a signature.
     assert!(full(form, &[(5, "<< /FT /Tx /T (s) /V << >> >>")]).is_empty());
 }
 
 #[test]
 fn field_type_and_value_are_inherited() {
     let form = "/AcroForm << /Fields [5 0 R] >>";
-    // /FT у родителя, /V у ребёнка.
+    // /FT at the parent, /V at the child.
     assert_eq!(
         full(
             form,
@@ -118,7 +119,7 @@ fn field_type_and_value_are_inherited() {
         ),
         [FULL]
     );
-    // /V у родителя, /FT у ребёнка (табл. 220: /V тоже наследуется).
+    // /V at the parent, /FT at the child (Table 220: /V is inherited too).
     assert_eq!(
         full(
             form,
@@ -133,7 +134,7 @@ fn field_type_and_value_are_inherited() {
 
 #[test]
 fn repeated_field_is_walked_once() {
-    // Цикл в /Kids: обход кончается, подписи нет.
+    // A cycle in /Kids: the walk ends, no signature.
     assert!(
         full(
             "/AcroForm << /Fields [5 0 R] >>",
@@ -154,9 +155,9 @@ fn unreadable_fields_are_a_warning() {
     };
     unchecked(full("/AcroForm 5 0 R", &[(5, "7")]));
     unchecked(full("/AcroForm << /Fields 5 0 R >>", &[(5, "<< >>")]));
-    // Ошибка чтения поля (словарь с нечётным числом элементов).
+    // A field read error (a dictionary with an odd number of items).
     unchecked(full("/AcroForm << /Fields [5 0 R] >>", &[(5, "<< /FT >>")]));
-    // Вложенность /Kids больше предела.
+    // /Kids nesting beyond the limit.
     let mut extra = Vec::new();
     let depth = Limits::default().depth as u32 + 2;
     for number in 0..depth {
@@ -173,8 +174,8 @@ fn unreadable_fields_are_a_warning() {
     unchecked(full("/AcroForm << /Fields [10 0 R] >>", &extra));
 }
 
-/// Полная запись с правками подписанного документа — то же предупреждение, что без правок:
-/// при `/Perms` и при одной подписи одобрения (её сохраняет только дописывание продукта).
+/// A full write with edits of a signed document — the same warning as without edits: with `/Perms`
+/// and with a single approval signature (only the product's appending keeps it).
 #[test]
 fn full_write_warns_about_signatures_with_edits() {
     let signed = file(
@@ -193,8 +194,8 @@ fn full_write_warns_about_signatures_with_edits() {
     assert_eq!(signature(&doc, &SaveOptions::default()), [FULL]);
 }
 
-/// Сертифицирующая подпись: `/Perms /DocMDP 5 0 R`, словарь подписи 5 с `/Reference`
-/// `references`; `extra` — прочие тела.
+/// A certifying signature: `/Perms /DocMDP 5 0 R`, the signature dictionary 5 with `/Reference`
+/// `references`; `extra` — the other bodies.
 fn certified(references: &str, extra: &[(u32, &str)]) -> Vec<u8> {
     let signature = format!("<< /Type /Sig /Reference {references} >>");
     let mut bodies = vec![(5, signature.as_str())];
@@ -202,14 +203,14 @@ fn certified(references: &str, extra: &[(u32, &str)]) -> Vec<u8> {
     file("/Perms << /DocMDP 5 0 R >>", &bodies)
 }
 
-/// Ссылка DocMDP с параметрами `params`.
+/// A DocMDP reference with the parameters `params`.
 fn docmdp(params: &str) -> String {
     format!("[<< /Type /SigRef /TransformMethod /DocMDP {params} >>]")
 }
 
-/// DocMDP P = 1 (ISO 32000-1 табл. 254: «No changes to the document shall be permitted»):
-/// полная запись — прежнее предупреждение и текст про P = 1. Отказ дописывания —
-/// у продукта.
+/// DocMDP P = 1 (ISO 32000-1 Table 254: 'No changes to the document shall be permitted'): the full
+/// write — the former warning and the text about P = 1. The appending refusal belongs to the
+/// product.
 #[test]
 fn docmdp_p1_is_named_in_the_full_write_warning() {
     let bytes = certified(
@@ -222,8 +223,8 @@ fn docmdp_p1_is_named_in_the_full_write_warning() {
     );
 }
 
-/// `null` — то же, что нет ключа (ISO 32000-1 §7.3.7), и ссылка на объект `null` или на
-/// отсутствующий — тоже (§7.3.10): `/Perms null` не подпись (ревью диффа части 4, п. 6).
+/// `null` is the same as no key (ISO 32000-1 §7.3.7), and a reference to a `null` object or to a
+/// missing one is too (§7.3.10): `/Perms null` is not a signature (diff review of part 4, item 6).
 #[test]
 fn null_is_an_absent_key() {
     assert!(full("/Perms null", &[]).is_empty());
@@ -245,7 +246,7 @@ fn null_is_an_absent_key() {
         )
         .is_empty()
     );
-    // /FT null у ребёнка — /FT /Sig родителя наследуется.
+    // /FT null at the child — the parent's /FT /Sig is inherited.
     assert_eq!(
         full(
             "/AcroForm << /Fields [5 0 R] >>",
@@ -274,10 +275,10 @@ fn dict(pairs: Vec<(&str, Object)>) -> Object {
     )
 }
 
-/// Правило подписей читает исходную ревизию (находка ревью безопасности части 4): правка,
-/// убравшая `/Perms`, поменявшая P или подменившая каталог, текста P = 1 полной записи не
-/// снимает; признак «подписан» — тоже по исходнику, и правка, добавившая `/Perms`, подписи
-/// не создаёт. Запрет дописывания при тех же правках — у продукта.
+/// The signature rule reads the original revision (a finding of the security review of part 4): an
+/// edit that removed `/Perms`, changed P or replaced the catalog does not lift the P = 1 text of
+/// the full write; the 'signed' sign is also by the original, and an edit that added `/Perms` does
+/// not create a signature. The appending ban under the same edits belongs to the product.
 #[test]
 fn signatures_are_read_from_the_source() {
     let bytes = certified(&docmdp("/TransformParams << /P 1 >>"), &[]);
@@ -287,7 +288,7 @@ fn signatures_are_read_from_the_source() {
             [format!("{FULL}; {FINAL}")]
         );
     };
-    // /Perms убран из каталога.
+    // /Perms removed from the catalog.
     let mut doc = open(&bytes);
     doc.edit(ObjId::new(1, 0), |put| {
         if let Put::Object(Object::Dict(catalog)) = put {
@@ -298,7 +299,7 @@ fn signatures_are_read_from_the_source() {
     .unwrap();
     assert!(doc.catalog().get(b"Perms").is_none());
     refused(&doc);
-    // P = 2 вместо 1.
+    // P = 2 instead of 1.
     let mut doc = open(&bytes);
     let reference = dict(vec![
         ("TransformMethod", name("DocMDP")),
@@ -310,7 +311,7 @@ fn signatures_are_read_from_the_source() {
     )
     .unwrap();
     refused(&doc);
-    // Новый каталог без /Perms.
+    // A new catalog without /Perms.
     let mut doc = open(&bytes);
     let catalog = doc
         .add(Put::Object(dict(vec![
@@ -322,7 +323,7 @@ fn signatures_are_read_from_the_source() {
         .unwrap();
     assert!(doc.catalog().get(b"Perms").is_none());
     refused(&doc);
-    // Неподписанный исходник: /Perms из правки — не подпись.
+    // An unsigned original: /Perms from an edit — not a signature.
     let mut doc = open(&file("", &[]));
     doc.edit(ObjId::new(1, 0), |put| {
         if let Put::Object(Object::Dict(catalog)) = put {
@@ -334,9 +335,9 @@ fn signatures_are_read_from_the_source() {
     assert!(signature(&doc, &SaveOptions::default()).is_empty());
 }
 
-/// Права, которые не прочитать (битые `/TransformParams`, `/Reference`, `/Perms`,
-/// словарь подписи): полная запись — прежнее предупреждение. Отказ дописывания с правками —
-/// у продукта.
+/// Rights that cannot be read (broken `/TransformParams`, `/Reference`, `/Perms`, the signature
+/// dictionary): the full write — the former warning. The appending refusal with edits belongs to
+/// the product.
 #[test]
 fn unreadable_docmdp_keeps_the_full_write_warning() {
     let cases = [

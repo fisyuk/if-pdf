@@ -1,6 +1,6 @@
-//! Кусок отрезка: многоугольник с началом и окончанием (§7.1), концы линий (§6), стыки и
-//! предел среза (§7.2, §7.4), контур «под стыком» (§7.3). Точки — `fixed` в `i64`,
-//! произведения — точно в `i128` или в `f64`, как в тексте (бриф Р3, Р13).
+//! A segment piece: a polygon with a start and an end (§7.1), line caps (§6), joins and the miter
+//! limit (§7.2, §7.4), the contour 'under the join' (§7.3). The points are `fixed` in `i64`, the
+//! products — exactly in `i128` or in `f64`, as in the text (brief R3, R13).
 
 use super::geom::{Matrix, P, add, fma, neg, sub, trunc};
 use super::{Cap, Join, STROKE_WIDTH};
@@ -8,11 +8,11 @@ use crate::fixed::FIXED_LIMIT;
 use crate::limits::Error;
 use crate::path::{Item, Subpath};
 
-/// κ четверти дуги (§6).
+/// κ of a quarter arc (§6).
 const KAPPA: f64 = 0.552_284_749_830_793_3;
 
-/// Отрезок обводки после подгонки (§3, §5): концы, векторы толщины, вектор (у
-/// «отрезка-штриха» — касательная), пометки.
+/// A stroke segment after adjustment (§3, §5): the ends, the width vectors, the vector (for a 'dash
+/// segment' — the tangent), the marks.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Seg {
     pub(crate) o: P,
@@ -21,42 +21,42 @@ pub(crate) struct Seg {
     pub(crate) p: P,
     pub(crate) u: P,
     pub(crate) thin: bool,
-    /// «Не первый» (§7.3, §9.2).
+    /// 'Not first' (§7.3, §9.2).
     pub(crate) nf: bool,
-    /// «Из кривой» (§11.1 п. 2).
+    /// 'From a curve' (§11.1 item 2).
     pub(crate) some: bool,
 }
 
-/// Начало куска (§2).
+/// The start of a piece (§2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Start {
     Cap,
     Butt,
 }
 
-/// Окончание куска — вершина (§2, §7.3).
+/// The end of a piece — a vertex (§2, §7.3).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum End {
-    /// Следующего отрезка нет: конец линии.
+    /// There is no next segment: the end of the line.
     Cap,
-    /// Вершина `3 j`: конец линии.
+    /// The vertex `3 j`: the end of the line.
     NoJoin,
-    /// Следующий тонкий: плоский торец.
+    /// The next one is thin: a flat butt end.
     Butt,
-    /// Стык заданного типа (у «не первого» следующего — «стык кривых»).
+    /// A join of the given type (for a 'not first' next one — a 'curve join').
     Join(Join),
-    /// Оба «не первые»: круглая дуга стыка (§7.3 п. 5).
+    /// Both 'not first': the round join arc (§7.3 item 5).
     Arc,
 }
 
-/// Элемент контура куска.
+/// A piece contour element.
 #[derive(Clone, Copy, Debug)]
 enum Elem {
     Line(P),
     Curve(P, P, P),
 }
 
-/// Контуры куска: не больше двух замкнутых подпутей.
+/// Piece contours: at most two closed subpaths.
 #[derive(Default)]
 pub(crate) struct Outline {
     subs: Vec<(P, Vec<Elem>)>,
@@ -79,7 +79,7 @@ impl Outline {
         }
     }
 
-    /// Точки контура.
+    /// Contour points.
     fn points(&self) -> impl Iterator<Item = P> + '_ {
         self.subs.iter().flat_map(|(start, items)| {
             std::iter::once(*start).chain(items.iter().flat_map(|item| {
@@ -93,8 +93,8 @@ impl Outline {
         })
     }
 
-    /// Рамка точек контура (с опорными точками кривых) в `fixed`: `[x0, y0, x1, y1]`;
-    /// пустой контур — `None`.
+    /// The box of the contour points (with the control points of curves) in `fixed`: `[x0, y0, x1,
+    /// y1]`; an empty contour — `None`.
     pub(crate) fn bounds(&self) -> Option<[i64; 4]> {
         self.points().fold(None, |f, (x, y)| {
             Some(match f {
@@ -104,15 +104,15 @@ impl Outline {
         })
     }
 
-    /// Угол куска за рабочим диапазоном gs ±2²³ px (бриф Р13).
+    /// A piece corner beyond the gs working range ±2²³ px (brief R13).
     pub(crate) fn beyond(&self) -> bool {
         let limit = (FIXED_LIMIT * 256.0) as i64;
         self.points()
             .any(|(x, y)| !(-limit..limit).contains(&x) || !(-limit..limit).contains(&y))
     }
 
-    /// Рёбер заливки куска до неё (Р14): точки подпутей с замыканием, дуги — по числу
-    /// делений `research/21` §3.2 точной выборкой.
+    /// The fill edges of a piece before it (R14): the subpath points with closing, arcs — by the
+    /// division count of `research/21` §3.2 by exact sampling.
     pub(crate) fn edges(&self, tolerance: i64) -> u64 {
         let limit = (FIXED_LIMIT * 256.0) as i64;
         let mut total: u64 = 0;
@@ -145,7 +145,7 @@ impl Outline {
         total
     }
 
-    /// Контур для записи ([`super::record`]): точки в `fixed` (1/256 пикселя), как есть.
+    /// The contour for recording ([`super::record`]): points in `fixed` (1/256 pixel), as is.
     pub(crate) fn snapshot(&self) -> Vec<super::record::Contour> {
         use super::record::{Contour, Element};
         self.subs
@@ -163,7 +163,7 @@ impl Outline {
             .collect()
     }
 
-    /// Подпути устройства: точка `v/256` пикселя, все замкнуты.
+    /// Device subpaths: the point `v/256` of a pixel, all closed.
     pub(crate) fn subpaths(self) -> Vec<Subpath> {
         let px = |p: P| (p.0 as f64 / 256.0, p.1 as f64 / 256.0);
         self.subs
@@ -183,7 +183,7 @@ impl Outline {
     }
 }
 
-/// Постоянные куска одной обводки.
+/// The constants of a piece of one stroke.
 pub(crate) struct Shape<'m> {
     pub(crate) matrix: &'m Matrix,
     pub(crate) cap: Cap,
@@ -191,7 +191,7 @@ pub(crate) struct Shape<'m> {
     pub(crate) r0: bool,
 }
 
-/// Поворот касательной на 90° (§7.2 п. 1).
+/// A tangent rotation by 90° (§7.2 item 1).
 fn rot90(t: P, r0: bool) -> P {
     if r0 { (t.1, -t.0) } else { (-t.1, t.0) }
 }
@@ -200,10 +200,10 @@ fn dot(a: P, b: P) -> i128 {
     i128::from(a.0) * i128::from(b.0) + i128::from(a.1) * i128::from(b.1)
 }
 
-/// Пересечение прямых `(x, d1)` и `(n, d2)` (§7.4): сдвиг от `x` вдоль `d1` в `f64` до
-/// отбрасывания; нет пересечения — `None`. Произведения `fixed` — точно в `i128`, затем
-/// одно округление в `f64`: то же, что произведение со слиянием у gs, пока множители
-/// точны (§0.1).
+/// The intersection of the lines `(x, d1)` and `(n, d2)` (§7.4): the shift from `x` along `d1` in
+/// `f64` before truncation; no intersection — `None`. The `fixed` products — exactly in `i128`,
+/// then one rounding in `f64`: the same as the fused product in gs while the factors are exact
+/// (§0.1).
 fn intersect(x: P, d1: P, n: P, d2: P) -> Option<(f64, f64)> {
     let w = i128::from;
     let den = w(d1.0) * w(d2.1) - w(d2.0) * w(d1.1);
@@ -213,7 +213,7 @@ fn intersect(x: P, d1: P, n: P, d2: P) -> Option<(f64, f64)> {
         return None;
     }
     let f = (w(d2.1) * dx - w(d2.0) * dy) as f64 / den as f64;
-    // NaN — тоже «нет пересечения».
+    // NaN is also 'no intersection'.
     if f.is_nan() || f < 0.0 {
         return None;
     }
@@ -229,9 +229,9 @@ fn shifted(x: P, off: (f64, f64)) -> P {
     add(x, (trunc(off.0), trunc(off.1)))
 }
 
-/// Р13 п. 3: сдвиг точки пересечения (вынос острого стыка, середина дуги, угол контура
-/// «под стыком») больше 2⁴⁰ px — предел `stroke_width` до заливки; так точки куска
-/// остаются в ±2⁴⁹ `fixed` и разности не переполняются.
+/// R13 item 3: a shift of the intersection point (the miter extension, an arc midpoint, a contour
+/// corner 'under the join') over 2⁴⁰ px — the `stroke_width` limit before the fill; so the piece
+/// points stay within ±2⁴⁹ `fixed` and the differences do not overflow.
 fn reach(off: (f64, f64)) -> Result<(), Error> {
     let reach = off.0.abs().max(off.1.abs()) / 256.0;
     if reach.is_nan() || reach > STROKE_WIDTH {
@@ -244,12 +244,12 @@ fn reach(off: (f64, f64)) -> Result<(), Error> {
     Ok(())
 }
 
-/// Разность `a − b` в `f64` без переполнения.
+/// The difference `a − b` in `f64` without overflow.
 fn diff(a: i64, b: i64) -> f64 {
     (i128::from(a) - i128::from(b)) as f64
 }
 
-/// Четверть дуги от текущей точки `a` к `b` с углом `k` (§6).
+/// A quarter arc from the current point `a` to `b` with the angle `k` (§6).
 fn quarter(o: &mut Outline, a: P, b: P, k: P) {
     let step = |from: P| {
         add(
@@ -263,11 +263,11 @@ fn quarter(o: &mut Outline, a: P, b: P, k: P) {
     o.curve_to(step(a), step(b), b);
 }
 
-/// Точка дуги стыка с касательной.
+/// A join arc point with the tangent.
 type Tangent = (P, P);
 
-/// Дуга стыка с центром `e` от `a` (касательная `ta`) к `b` (касательная `tb`),
-/// радиус-вектор `p` (§7.2). Текущая точка — `a`.
+/// A join arc with the centre `e` from `a` (tangent `ta`) to `b` (tangent `tb`), the radius vector
+/// `p` (§7.2). The current point is `a`.
 fn pie(
     o: &mut Outline,
     (mut a, mut ta): Tangent,
@@ -304,7 +304,7 @@ fn pie(
     Ok(())
 }
 
-/// Начало куска концом линии на `o` (вынос `−c`) (§6).
+/// The start of a piece as a line end at `o` (extension `−c`) (§6).
 fn cap_start(out: &mut Outline, o: P, p: P, c: P, cap: Cap) {
     let (oco, oce) = (add(o, p), sub(o, p));
     match cap {
@@ -330,7 +330,7 @@ fn cap_start(out: &mut Outline, o: P, p: P, c: P, cap: Cap) {
     }
 }
 
-/// Конец линии на `e` (вынос `+c`) (§6).
+/// A line end at `e` (extension `+c`) (§6).
 fn cap_end(out: &mut Outline, e: P, p: P, c: P, cap: Cap) {
     let (eco, ece) = (sub(e, p), add(e, p));
     match cap {
@@ -356,7 +356,7 @@ fn cap_end(out: &mut Outline, e: P, p: P, c: P, cap: Cap) {
     }
 }
 
-/// Проверка острого стыка (§7.4 пп. 1–5): `x` и `n` — внешние углы этого и следующего.
+/// The sharp join check (§7.4 items 1–5): `x` and `n` — the outer corners of this and the next one.
 fn miter_ok(s: &Seg, next: &Seg, shape: &Shape<'_>, x: P, n: P) -> bool {
     if x.0 >> 7 == n.0 >> 7 && x.1 >> 7 == n.1 >> 7 {
         return false;
@@ -394,8 +394,8 @@ fn miter_ok(s: &Seg, next: &Seg, shape: &Shape<'_>, x: P, n: P) -> bool {
     }
 }
 
-/// Направление кромки для точки среза (§7.4): короткое (`|d.x| + |d.y| < 16`) —
-/// вектор отрезка, умноженный во `f32` на `65536 / max(|u.x|, |u.y|)`.
+/// The edge direction for the bevel point (§7.4): a short one (`|d.x| + |d.y| < 16`) — the segment
+/// vector multiplied in `f32` by `65536 / max(|u.x|, |u.y|)`.
 fn direction(d: P, u: P, negate: bool) -> P {
     if d.0.unsigned_abs().saturating_add(d.1.unsigned_abs()) < 16 && u != (0, 0) {
         let k = 65_536.0f32 / (u.0.unsigned_abs().max(u.1.unsigned_abs()) as f32);
@@ -408,7 +408,7 @@ fn direction(d: P, u: P, negate: bool) -> P {
     d
 }
 
-/// Многоугольник куска `s` со следующим отрезком `next` (§7.1, §7.2).
+/// The polygon of the piece `s` with the next segment `next` (§7.1, §7.2).
 pub(crate) fn build(
     out: &mut Outline,
     s: &Seg,
@@ -489,7 +489,7 @@ pub(crate) fn build(
         let d1 = direction(c, s.u, false);
         let d2 = direction(neg(c2), next.u, true);
         if let Some(off) = intersect(x, d1, n, d2) {
-            // Р13 п. 3: вынос острого стыка больше 2⁴⁰ px — предел до заливки.
+            // R13 item 3: the miter extension over 2⁴⁰ px — the limit before the fill.
             reach(off)?;
             corner = shifted(x, off);
         }
@@ -505,7 +505,7 @@ pub(crate) fn build(
     Ok(())
 }
 
-/// Контур «под стыком» (§7.3): второй замкнутый подпуть куска.
+/// The contour 'under the join' (§7.3): the second closed subpath of the piece.
 pub(crate) fn under(out: &mut Outline, s: &Seg, next: &Seg, r0: bool) -> Result<(), Error> {
     let (o, e, c, p) = (s.o, s.e, s.c, s.p);
     let (ne, p2, c2) = (next.e, next.p, next.c);
@@ -539,8 +539,7 @@ pub(crate) fn under(out: &mut Outline, s: &Seg, next: &Seg, r0: bool) -> Result<
 mod tests {
     use super::*;
 
-    /// §7.4: при `2 M` `check` = 1,7320508; `tg φ` = 44340/25600 — срез, 44341/25600 —
-    /// острый.
+    /// §7.4: at `2 M` `check` = 1.7320508; `tg φ` = 44340/25600 — a bevel, 44341/25600 — sharp.
     #[test]
     fn miter_threshold_at_2m() {
         let check = super::super::geom::miter_bound(2.0);
@@ -552,7 +551,7 @@ mod tests {
             check,
             r0: true,
         };
-        // u1 вдоль x, u2 под углом φ к −u1: tg φ = y/x.
+        // u1 along x, u2 at an angle φ to −u1: tg φ = y/x.
         let seg = |u: P| {
             let (c, p, _) = m.vectors(1.0, u, true);
             Seg {
@@ -573,8 +572,8 @@ mod tests {
         }
     }
 
-    /// Ревью безопасности, п. 3: крайние точки и толщины (до ±2⁶³), почти параллельные
-    /// кромки — без паники и в debug; итог — кусок или предел `stroke_width`.
+    /// Security review, item 3: extreme points and widths (up to ±2⁶³), almost parallel edges — no
+    /// panic, also in debug; the result is a piece or the `stroke_width` limit.
     #[test]
     fn extreme_points_do_not_overflow() {
         let m = Matrix::new(&[1.0, 0.0, 0.0, -1.0, 0.0, 100.0]);
@@ -653,7 +652,7 @@ mod tests {
         assert!(limits > 0);
     }
 
-    /// Пересечение: перпендикулярные кромки сходятся в углу.
+    /// Intersection: perpendicular edges meet at a corner.
     #[test]
     fn intersect_meets_at_corner() {
         let off = intersect((0, 256), (256, 0), (1280, 1280), (0, -256)).unwrap();

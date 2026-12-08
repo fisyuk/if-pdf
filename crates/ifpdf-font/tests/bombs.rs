@@ -1,7 +1,6 @@
-//! Бомбы памяти и работы промежуточного ревью диффа S1-18 (пп. 1–2) и короткой
-//! проверки правок (Н1), `#[ignore]`:
-//! запуск — бинарь теста в release под `/usr/bin/time -l` (RSS), итог —
-//! `docs/tasks/S1-18/measurements.md`. Печатают счёт `Fonts` и время.
+//! Memory and work bombs of the interim diff review S1-18 (items 1–2) and of the short check of the
+//! fixes (N1), `#[ignore]`: run — the test binary in release under `/usr/bin/time -l` (RSS), the
+//! result — `docs/tasks/S1-18/measurements.md`. They print the `Fonts` count and the time.
 
 mod common;
 
@@ -28,7 +27,7 @@ fn run(bytes: &[u8]) {
         }
     }
     eprintln!(
-        "PDF {} байт, шрифтов {}, отказов {refused} ({first:?}), {:?}, {:?}",
+        "PDF {} bytes, fonts {}, refusals {refused} ({first:?}), {:?}, {:?}",
         bytes.len(),
         fonts_of_page.len(),
         start.elapsed(),
@@ -36,7 +35,7 @@ fn run(bytes: &[u8]) {
     );
 }
 
-/// П. 1: 256 простых TrueType с общим `/Encoding` из 10⁵ имён.
+/// Item 1: 256 simple TrueType fonts with a shared `/Encoding` of 10⁵ names.
 #[test]
 #[ignore]
 fn differences_bomb() {
@@ -56,8 +55,8 @@ fn differences_bomb() {
     run(&pdf_fonts(&fonts, "(A)", &extra));
 }
 
-/// П. 2: 64 Type0 (CIDFontType2) с общей картой `[/RunLengthDecode
-/// /RunLengthDecode]`, промежуточное звено 16 МиБ.
+/// Item 2: 64 Type0 (CIDFontType2) fonts with a shared map `[/RunLengthDecode /RunLengthDecode]`,
+/// an intermediate filter of 16 MiB.
 #[test]
 #[ignore]
 fn cid_to_gid_bomb() {
@@ -77,7 +76,7 @@ fn cid_to_gid_bomb() {
     run(&pdf_fonts(&fonts, "<0041>", &extra));
 }
 
-/// Н1: 256 простых TrueType с общим `/Encoding 9 0 R`, `/BaseEncoding` — имя на 4 МиБ.
+/// N1: 256 simple TrueType fonts with a shared `/Encoding 9 0 R`, `/BaseEncoding` a name of 4 MiB.
 #[test]
 #[ignore]
 fn base_encoding_bomb() {

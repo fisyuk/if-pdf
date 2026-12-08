@@ -1,8 +1,8 @@
-//! Открытый файл: заголовок, хвост, цепочка секций xref, индекс ревизий, тела и
-//! промежутки (§7.5). Один путь для всех файлов — правила цепочки S1-6 без пересборки.
+//! An opened file: header, tail, chain of xref sections, revision index, bodies and gaps (§7.5).
+//! One path for all files — the rules of the S1-6 chain without a rebuild.
 //!
-//! [`File::open`] проверяет границы и структуру; значения объектов разбирает
-//! [`File::get`]. Предупреждения открытия не зависят от того, что читали потом.
+//! [`File::open`] checks the bounds and the structure; the values of objects are parsed by
+//! [`File::get`]. The open warnings do not depend on what was read afterwards.
 use std::borrow::Cow;
 use std::collections::btree_map::Entry as Slot;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -95,11 +95,11 @@ pub struct Decoded {
     pub image: Option<ImageFilter>,
 }
 
-/// Разобранная цепочка `/Filter` потока.
+/// The parsed `/Filter` chain of a stream.
 struct Chain {
     filters: Vec<Filter>,
     params: Vec<Params>,
-    /// Предиктор последнего звена (бриф S1-17, Р4).
+    /// Predictor of the last link in the chain (brief S1-17, R4).
     predictor: Option<Predictor>,
     real_predictor: bool,
     image: Option<ImageFilter>,
@@ -112,19 +112,19 @@ pub struct ImageFilter {
     pub params: Option<Dict>,
 }
 
-/// Живое прямое тело: граница и рамка потока.
+/// A live direct body: the boundary and the stream frame.
 #[derive(Clone, Debug)]
 struct Located {
     head: Head,
     data: Option<Range<usize>>,
 }
 
-/// Кеш [`File::get`] с общим пределом `Limits::cache_items`: записи весят столько,
-/// сколько элементов в значении (не меньше 1), сверх предела вытесняются старейшие.
+/// Cache of [`File::get`] with the shared limit `Limits::cache_items`: an entry weighs as many
+/// items as the value has (at least 1), the oldest are evicted over the limit.
 #[derive(Debug, Default)]
 struct Cache {
     values: BTreeMap<ObjId, (Result<Arc<Parsed>, Error>, usize)>,
-    /// Порядок вставки.
+    /// Insertion order.
     order: VecDeque<ObjId>,
     items: usize,
 }
@@ -134,8 +134,8 @@ impl Cache {
         self.values.get(&id).map(|(result, _)| result.clone())
     }
 
-    /// Запомнить итог `get`. Повтор того же номера (два потока сразу) счёт не меняет;
-    /// значение тяжелее предела не кешируется.
+    /// Remember the result of `get`. A repeat of the same number (two streams at once) does not
+    /// change the count; a value heavier than the limit is not cached.
     fn insert(&mut self, id: ObjId, result: Result<Arc<Parsed>, Error>, weight: usize, cap: usize) {
         let weight = weight.max(1);
         if weight > cap || self.values.contains_key(&id) {
@@ -155,8 +155,8 @@ impl Cache {
     }
 }
 
-/// Тело со смещением 0, найденное сканом (Р3а): тело, его конец, предупреждения
-/// заголовка и рамки с `pdf.repair_xref_zero` последним и починка тела.
+/// A body at offset 0 found by scanning (R3a): the body, its end, the header and frame warnings
+/// with `pdf.repair_xref_zero` last, and the body repair.
 #[derive(Clone, Debug)]
 struct Zero {
     located: Located,
@@ -165,14 +165,14 @@ struct Zero {
     fix: Option<BodyFix>,
 }
 
-/// Почему тело со смещением 0 не взято (Р3а): итог поиска — значением, не текстом.
+/// Why the body at offset 0 was not taken (R3a): the result of the search, as a value, not text.
 #[derive(Clone, Debug)]
 enum Miss {
-    /// Сканом тела номера с этим поколением нет.
+    /// By scanning there is no body of the number with this generation.
     Absent(Error),
-    /// Тела номера различаются, а вида `duplicate` в наборе нет.
+    /// The bodies of the number differ, and the set has no `duplicate` kind.
     Duplicate(Error),
-    /// Прочая ошибка: скан, заголовок, рамка.
+    /// Another error: scan, header, frame.
     Failed(Error),
 }
 
@@ -184,15 +184,15 @@ impl Miss {
     }
 }
 
-/// Починка тела (Р5, «тело с починкой тела»): при открытии или при чтении тела Р3а
-/// сработал вид `length`, `truncated`, `endobj`, `stream_keyword` или `generation`.
+/// Body repair (R5, 'body with body repair'): on open or on reading the R3a body, the kind
+/// `length`, `truncated`, `endobj`, `stream_keyword` or `generation` fired.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct BodyFix {
-    /// Сработал `length` или `truncated`: рамка потока не по `/Length`.
+    /// `length` or `truncated` fired: the stream frame is not by `/Length`.
     pub(crate) frame: bool,
 }
 
-/// Виды починки тела (Р5).
+/// Kinds of body repair (R5).
 const BODY_KINDS: [RepairKind; 5] = [
     RepairKind::Length,
     RepairKind::Truncated,
@@ -201,7 +201,8 @@ const BODY_KINDS: [RepairKind; 5] = [
     RepairKind::Generation,
 ];
 
-/// Учесть в починке тела вид предупреждения: сравнение кода с кодом вида, без текста.
+/// Count the warning kind in the body repair: the code is compared with the code of the kind, not
+/// the text.
 fn fold_fix(fix: &mut Option<BodyFix>, code: &str) {
     if BODY_KINDS.iter().any(|kind| kind.code() == code) {
         let frame = code == RepairKind::Length.code() || code == RepairKind::Truncated.code();
@@ -209,10 +210,10 @@ fn fold_fix(fix: &mut Option<BodyFix>, code: &str) {
     }
 }
 
-/// Предупреждение тела лежит в границах тела `span`: вид `generation` — в начале тела
-/// (заголовок), прочие — после начала, не дальше конца (`endobj` — на конце). Так
-/// смежное мёртвое тело того же номера (`>>5 0 obj`, `endobj5 0 obj`) к живому не
-/// относится.
+/// The body warning lies within the bounds of the body `span`: the kind `generation` at the start
+/// of the body (the header), the others after the start, not past the end (`endobj` — at the end).
+/// So an adjacent dead body of the same number (`>>5 0 obj`, `endobj5 0 obj`) does not belong to
+/// the live one.
 fn in_body(span: &Range<usize>, warning: &Warning) -> bool {
     let Some(at) = warning.offset else {
         return false;
@@ -224,40 +225,40 @@ fn in_body(span: &Range<usize>, warning: &Warning) -> bool {
     }
 }
 
-/// Итог поиска тела со смещением 0 для записи (Р3а).
+/// Result of the search for the body at offset 0 for an entry (R3a).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ZeroFound {
     Found,
-    /// Не найдено или нужен вид `duplicate`: номер остаётся дефектом.
+    /// Not found or the `duplicate` kind is needed: the number stays a defect.
     Missing,
 }
 
-/// Итоги чтения после открытия: каждый считается один раз — на файл (скан) или на номер
-/// (тело со смещением 0, косвенный `/Length`), удачный или с ошибкой. Так одна цель,
-/// которую читают из многих мест, разбирается один раз (принцип 7).
+/// Results of reading after open: each is counted once — per file (scan) or per number (body at
+/// offset 0, indirect `/Length`), successful or with an error. So one target read from many places
+/// is parsed once (principle 7).
 #[derive(Debug, Default)]
 struct Lazy {
-    /// Лексический скан для точечной починки смещения 0 (Р3а).
+    /// Lexical scan for the point repair of offset 0 (R3a).
     scanned: std::sync::OnceLock<Result<Bodies, Error>>,
     zeros: Mutex<BTreeMap<ObjId, Result<Zero, Miss>>>,
-    /// Починка тела живых прямых тел по предупреждениям открытия (Р5).
+    /// Body repair of the live direct bodies by the open warnings (R5).
     fixes: std::sync::OnceLock<BTreeMap<u32, BodyFix>>,
-    /// Целое косвенного `/Length` по цели; ошибка без места владельца.
+    /// The integer of an indirect `/Length` by target; the error is without the place of the owner.
     lengths: Mutex<BTreeMap<ObjId, Result<usize, Error>>>,
 }
 
-/// Заголовки тел по скану и по номеру — последнее тело и различаются ли тела номера.
+/// Body headers by scan and by number — the last body and whether the bodies of the number differ.
 #[derive(Debug)]
 struct Bodies {
     headers: Vec<scan::Header>,
     last: BTreeMap<u32, (usize, bool)>,
-    /// Позиции `endstream` и `endobj`: граница потока тела со смещением 0 (Р4).
+    /// Positions of `endstream` and `endobj`: the stream boundary of the body at offset 0 (R4).
     keywords: scan::Keywords,
 }
 
 impl Bodies {
-    /// Линейно: каждое тело сравнивается только с последним телом своего номера, а тела
-    /// не пересекаются.
+    /// Linear: each body is compared only with the last body of its number, and the bodies do not
+    /// overlap.
     fn new(bytes: &[u8], scanned: scan::Scan) -> Self {
         let (headers, keywords) = (scanned.headers, scanned.keywords);
         let mut last = BTreeMap::new();
@@ -281,7 +282,8 @@ impl Bodies {
     }
 }
 
-/// Тело `i`-го заголовка: до конца `endobj` или до следующего заголовка (конца файла).
+/// The body of the `i`-th header: up to the end of `endobj` or up to the next header (the end of
+/// the file).
 fn span(headers: &[scan::Header], len: usize, i: usize) -> Range<usize> {
     let bound = headers.get(i + 1).map_or(len, |next| next.start);
     headers
@@ -289,8 +291,8 @@ fn span(headers: &[scan::Header], len: usize, i: usize) -> Range<usize> {
         .map_or(0..0, |head| head.start..head.end.unwrap_or(bound))
 }
 
-/// Ровно одна лексема `source[from..to]` — целое; иное — `None` после не больше двух
-/// лексем: контейнер не разбирается (принцип 7). Второе — число лексем.
+/// Exactly one token `source[from..to]` is an integer; otherwise `None` after at most two tokens:
+/// the container is not parsed (principle 7). The second is the token count.
 fn sole_integer(source: &[u8], from: usize, to: usize) -> (Option<i64>, usize) {
     let Some(source) = source.get(..to) else {
         return (None, 0);
@@ -342,14 +344,14 @@ pub struct File {
     parses: Parses,
 }
 
-/// Разборы [`File::get`]: проходы ветки разбора (удачные и с ошибкой разбора) и сумма
-/// `Parsed::items` удачных. Попадание в кеш и ранние выходы не считаются.
+/// Parses of [`File::get`]: passes of the parse branch (successful and with a parse error) and the
+/// sum of `Parsed::items` of the successful ones. A cache hit and early exits are not counted.
 #[cfg(any(test, feature = "testing"))]
 #[derive(Debug, Default)]
 struct Parses {
     count: std::sync::atomic::AtomicUsize,
     items: std::sync::atomic::AtomicUsize,
-    /// Разрешения косвенного `/Length` при чтении и лексемы, которые они прочли.
+    /// Resolutions of an indirect `/Length` on reading and the tokens they read.
     lengths: std::sync::atomic::AtomicUsize,
     length_tokens: std::sync::atomic::AtomicUsize,
 }
@@ -374,8 +376,8 @@ impl File {
                 Err(failure) => failure,
             }
         } else {
-            // Т7: сначала смещения от `%` (§7.5.2); не читается — запасная база от байта 0
-            // (случай 2, `pdf.offset_base`).
+            // T7: first offsets from `%` (§7.5.2); if unreadable — a fallback base from byte 0
+            // (case 2, `pdf.offset_base`).
             match attempt(Base::Percent(pct)) {
                 Ok(file) => return Ok(file),
                 Err(first) if first.error.kind() == ErrorKind::Malformed => {
@@ -387,8 +389,8 @@ impl File {
                 Err(first) => first,
             }
         };
-        // Р3, Т7: цепочка не читается ни от `%`, ни от байта 0 — с видом `xref`
-        // перестройка сканом, без него — прежняя ошибка.
+        // R3, T7: the chain is unreadable from `%` and from byte 0 — with the kind `xref` a rebuild
+        // by scanning, without it the former error.
         match failure.cause {
             Some(cause) if repair.contains(RepairKind::Xref) => {
                 rebuild::rebuild(bytes, limits, repair, pct, cause)
@@ -543,7 +545,7 @@ impl File {
                 None => return Ok(None),
             },
         };
-        // Ошибка и значение без элементов весят 1.
+        // An error and a value without items weigh 1.
         let weight = match &result {
             Ok(_) => (self.limits.value_items - items_left).max(1),
             Err(_) => 1,
@@ -666,8 +668,8 @@ impl File {
                         let Some(object) = warning.object else {
                             continue;
                         };
-                        // Только предупреждения живого тела: мёртвое тело того же номера
-                        // (прежняя ревизия, ранний дубль перестройки) признак не ставит.
+                        // Only the warnings of a live body: a dead body of the same number (an
+                        // earlier revision, an early duplicate of the rebuild) sets no flag.
                         if let Some(Entry::Direct { span, .. }) =
                             self.index.entries.get(&object.num)
                             && in_body(span, warning)
@@ -709,7 +711,8 @@ impl File {
     /// (principle 7).
     fn zero_head(&self, id: ObjId) -> Result<(Head, usize), Miss> {
         let bodies = self.lazy.scanned.get_or_init(|| {
-            // Скан — от `%PDF-` (Р3): при базе от байта 0 байты перед ним не читаются.
+            // The scan is from `%PDF-` (R3): with a base from byte 0 the bytes before it are not
+            // read.
             let from = if self.bytes.len() == self.input.len() {
                 signature(&self.bytes, self.limits.header_window).unwrap_or(0)
             } else {
@@ -1030,11 +1033,11 @@ impl File {
     }
 }
 
-/// Чтение объекта для разыменования `/Filter` и `/DecodeParms`.
+/// Reading an object to dereference `/Filter` and `/DecodeParms`.
 pub(crate) type Getter<'a> = dyn Fn(ObjId) -> Result<Option<Arc<Parsed>>, Error> + 'a;
 
-/// Распаковка потока (общая для [`File::decode`] и `Store::decode`): ссылки
-/// разыменовывает `get`, место ошибок — `object` и начало данных.
+/// Decoding a stream (shared by [`File::decode`] and `Store::decode`): `get` dereferences the
+/// references, the place of errors is `object` and the start of the data.
 pub(crate) fn decode_with(
     stream: &Stream,
     object: Option<ObjId>,
@@ -1077,7 +1080,7 @@ pub(crate) fn decode_with(
     })
 }
 
-/// Значение со ссылкой, разрешённой через `get`; отсутствующий — null.
+/// A value with a reference resolved through `get`; a missing one is null.
 fn resolve_with(value: &Object, get: &Getter<'_>) -> Result<Object, Error> {
     let Object::Ref(id) = value else {
         return Ok(value.clone());
@@ -1151,7 +1154,7 @@ fn codec(dict: &Dict, get: &Getter<'_>) -> Result<Chain, Error> {
         real |= is_real;
         filters.push(filter);
     }
-    // Предиктор — только у последнего звена перед кодеком или концом (Р4 S1-17).
+    // The predictor is only on the last link before the codec or the end (R4 of S1-17).
     let last = predictors.pop().flatten();
     if predictors.iter().any(Option::is_some) {
         return Err(unsupported(
@@ -1167,13 +1170,13 @@ fn codec(dict: &Dict, get: &Getter<'_>) -> Result<Chain, Error> {
     })
 }
 
-/// Параметры звена: у LZW — `/EarlyChange 0|1`; у Flate и LZW — предиктор
-/// (`/Predictor`, `/Colors`, `/BitsPerComponent`, `/Columns`; по умолчанию 1, 1, 8, 1).
-/// Неверные параметры предиктора — ошибка при создании (бриф S1-17, Р4); `/Colors`,
-/// `/BitsPerComponent` и `/Columns` читаются только при `/Predictor` ≠ 1: без
-/// предиктора gs их не смотрит (ревью диффа части 1 S1-17, п. 5). Итог — параметры,
-/// предиктор и признак `/Predictor` дробной записью (`15.0`: gs принимает с
-/// сообщением — предупреждение `pdf.predictor_real`, замер S1-17, М9).
+/// Parameters of a link: for LZW `/EarlyChange 0|1`; for Flate and LZW the predictor (`/Predictor`,
+/// `/Colors`, `/BitsPerComponent`, `/Columns`; defaults 1, 1, 8, 1). Invalid predictor parameters
+/// are an error at creation (brief S1-17, R4); `/Colors`, `/BitsPerComponent` and `/Columns` are
+/// read only when `/Predictor` ≠ 1: without a predictor gs does not look at them (diff review of
+/// part 1 of S1-17, item 5). The result is the parameters, the predictor and the flag of a
+/// `/Predictor` in fractional form (`15.0`: gs accepts it with a message — the warning
+/// `pdf.predictor_real`, measurement S1-17, M9).
 fn decode_params(
     filter: Filter,
     dict: Option<&Dict>,
@@ -1230,7 +1233,7 @@ fn decode_params(
     ))
 }
 
-/// Целое значение параметра; дробная запись целого — (число, да).
+/// An integer parameter value; a fractional spelling of an integer is (number, yes).
 fn integer(value: &Object, what: &'static str, get: &Getter<'_>) -> Result<(i64, bool), Error> {
     match resolve_with(value, get)? {
         Object::Int(number) => Ok((number, false)),
@@ -1244,7 +1247,7 @@ fn integer(value: &Object, what: &'static str, get: &Getter<'_>) -> Result<(i64,
     }
 }
 
-/// Кодеки изображений и их сокращения (§7.4, табл. 6; §8.9.7, табл. 94).
+/// Image codecs and their abbreviations (§7.4, Table 6; §8.9.7, Table 94).
 fn image_codec(name: &[u8]) -> bool {
     matches!(
         name,
@@ -1252,14 +1255,14 @@ fn image_codec(name: &[u8]) -> bool {
     )
 }
 
-/// Классическая таблица или поток xref и их место в файле.
+/// A classic table or an xref stream and their place in the file.
 struct Part {
     start: usize,
     end: usize,
     entries: BTreeMap<u32, Raw>,
 }
 
-/// Секция цепочки. Гибридная — таблица с потоком `/XRefStm`.
+/// A section of the chain. A hybrid one is a table with an `/XRefStm` stream.
 struct Section {
     dict: Dict,
     table: Option<Part>,
@@ -1290,7 +1293,7 @@ impl Section {
     }
 }
 
-/// Запись после разбора секции. Служебная закрывает номер, как `f`, но тела не задаёт.
+/// An entry after parsing a section. A service one closes the number like `f` but defines no body.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind {
     Free(u16),
@@ -1299,49 +1302,49 @@ enum Kind {
     Live(Raw),
 }
 
-/// Записи номера по секциям, от самой новой.
+/// Entries of a number by sections, from the newest.
 type History = BTreeMap<u32, Vec<(usize, Kind)>>;
 
-/// Тело, которое индексирует несслужебная запись цепочки.
+/// A body indexed by a non-service entry of the chain.
 struct Found {
     head: Head,
     offset: usize,
-    /// Самая новая секция, где тело индексирует запись.
+    /// The newest section where an entry indexes the body.
     section: usize,
     live: bool,
-    /// Конец объекта и данные потока.
+    /// The end of the object and the stream data.
     end: Option<usize>,
     data: Option<Range<usize>>,
-    /// Байты до следующей границы.
+    /// Bytes up to the next boundary.
     limit: usize,
 }
 
-/// База смещений файла с байтами перед `%PDF-` (Т7).
+/// The base of the file offsets for a file with bytes before `%PDF-` (T7).
 #[derive(Clone, Copy, Debug)]
 enum Base {
-    /// `%PDF-` в байте 0.
+    /// `%PDF-` at byte 0.
     Start,
-    /// Байты читаются с `%` (`pct` байт перед ним): смещения — от `%` (§7.5.2).
+    /// The bytes are read from `%` (`pct` bytes before it): offsets are from `%` (§7.5.2).
     Percent(usize),
-    /// Весь файл, смещения — от байта 0; `%PDF-` на `pct`.
+    /// The whole file, offsets from byte 0; `%PDF-` at `pct`.
     Zero(usize),
 }
 
-/// Причина перестройки xref — закрытый список (бриф S1-61, Р3, «Когда запускается»).
-/// Ставится в месте обнаружения; ошибка без причины перестройку не запускает.
+/// The xref rebuild reason is a closed list (brief S1-61, R3, 'When it starts'). Set at the place
+/// of detection; an error without a reason does not start a rebuild.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Cause {
-    /// 1: нет `startxref` или числа за ним.
+    /// 1: no `startxref` or no number after it.
     NoStartxref,
-    /// 2: `startxref` или `/Prev` не на начале секции или за концом файла.
+    /// 2: `startxref` or `/Prev` is not at the start of a section or is past the end of the file.
     NotSection,
-    /// 3: секция не читается.
+    /// 3: the section is unreadable.
     BadSection,
-    /// 4: запись живого номера не на заголовке `N G obj` этого номера.
+    /// 4: the entry of a live number is not at the `N G obj` header of this number.
     BadEntry,
-    /// 5: у `/Root` трейлера нет живой записи.
+    /// 5: the `/Root` of the trailer has no live entry.
     RootMissing,
-    /// 6: `/Root` — не каталог.
+    /// 6: `/Root` is not a catalog.
     RootNotCatalog,
 }
 
@@ -1358,7 +1361,7 @@ impl Cause {
     }
 }
 
-/// Отказ открытия по цепочке и причина перестройки, если она есть.
+/// An open refusal along the chain and the rebuild reason, if there is one.
 struct Failure {
     error: Error,
     cause: Option<Cause>,
@@ -1375,33 +1378,34 @@ struct Opener {
     input: Bytes,
     limits: Limits,
     repair: Repair,
-    /// Начало `%PDF-` в `bytes`: байты до него — не PDF, промежутком не считаются.
+    /// The start of `%PDF-` in `bytes`: the bytes before it are not PDF and do not count as a gap.
     start: usize,
     warnings: Vec<Warning>,
     structural_left: usize,
-    /// Общий счётчик элементов значений, разобранных целиком при открытии.
+    /// The shared counter of items of values parsed in full on open.
     items_left: usize,
     header: Version,
-    /// Позиция последнего `startxref`: тела и секции лежат до неё.
+    /// The position of the last `startxref`: bodies and sections lie before it.
     marker: usize,
     xref: usize,
-    /// Итоги косвенного `/Length`: на одно тело ссылаются многие потоки, а разбор тела
-    /// длится столько, сколько в нём байтов. По смещению прямого тела цели.
+    /// Results of an indirect `/Length`: many streams refer to one body, and parsing the body takes
+    /// as long as it has bytes. By the offset of the direct body of the target.
     lengths: BTreeMap<usize, Result<usize, Error>>,
-    /// То же для сжатой цели: смещение `/ObjStm`, индекс и номер члена.
+    /// The same for a compressed target: the `/ObjStm` offset, the index and the number of the
+    /// compressed object.
     packed_lengths: BTreeMap<(usize, u32, u32), Result<usize, Error>>,
-    /// Причина перестройки, найденная при отказе (Р3).
+    /// The rebuild reason found at a refusal (R3).
     cause: Option<Cause>,
-    /// Перестройка: ошибка тела не отказ открытия, а нечитаемое тело (Р3, «Индекс», п. 2).
+    /// Rebuild: a body error is not an open refusal but an unreadable body (R3, 'Index', item 2).
     tolerant: bool,
-    /// Нечитаемые тела перестройки по номеру.
+    /// Unreadable bodies of the rebuild by number.
     unreadable: BTreeMap<u32, Error>,
-    /// Позиции `endstream` и `endobj` для починки рамки (Р4): один поиск на открытие.
+    /// Positions of `endstream` and `endobj` for the frame repair (R4): one search per open.
     keywords: Option<scan::Keywords>,
 }
 
 impl Opener {
-    /// Причина перестройки у ошибки `Malformed`; первая найденная остаётся.
+    /// The rebuild reason of a `Malformed` error; the first one found stays.
     fn tag(&mut self, error: Error, cause: Cause) -> Error {
         if error.kind == ErrorKind::Malformed && self.cause.is_none() {
             self.cause = Some(cause);
@@ -1497,8 +1501,8 @@ impl Opener {
             .map_err(|error| self.tag(error.offset(at), Cause::BadSection))?;
         let size = u32::try_from(size)
             .map_err(|_| self.tag(malformed("invalid /Size").offset(at), Cause::BadSection))?;
-        // Т3, табл. 15: номер больше /Size отсутствует (тело остаётся частью раскладки
-        // файла, но объектом не служит); номер, равный /Size, — вид `size`.
+        // T3, Table 15: a number greater than /Size is absent (the body stays part of the file
+        // layout but does not serve as an object); a number equal to /Size is the kind `size`.
         let beyond = history
             .range(size..)
             .filter(|(_, versions)| matches!(versions.first(), Some((_, Kind::Live(_)))))
@@ -1572,7 +1576,7 @@ impl Opener {
         self.frame_streams(&mut found, &history, &containers)?;
         let orphans = self.check_layout(&sections, &found)?;
 
-        // Индекс: записи по секциям и слитый вид.
+        // Index: entries by sections and the merged view.
         let entry = |kind: Kind| -> Result<Entry, Error> {
             Ok(match kind {
                 Kind::Free(r#gen) => Entry::Free { r#gen },
@@ -1620,8 +1624,8 @@ impl Opener {
             let error = malformed("/Root is missing from the verified objects").offset(at);
             return Err(self.tag(error, Cause::RootMissing));
         }
-        // Причина 6 (Р3): `/Root` не каталог. Проверяется, только если перестройка
-        // возможна: без вида `xref` итог открытия прежний.
+        // Reason 6 (R3): `/Root` is not a catalog. Checked only if a rebuild is possible: without
+        // the kind `xref` the open result is the former one.
         if self.repair.contains(RepairKind::Xref) {
             let mut items = self.limits.value_items;
             let parsed = match entries.get(&root.num) {
@@ -1711,14 +1715,14 @@ impl Opener {
         })
     }
 
-    /// Секции от последнего `startxref` по `/Prev`, самая новая первой.
+    /// Sections from the last `startxref` along `/Prev`, the newest first.
     fn read_chain(&mut self) -> Result<Vec<Section>, Error> {
         let mut sections = Vec::new();
         let mut read = BTreeSet::new();
         let mut streams = BTreeSet::new();
-        // Прочитанные части цепочки, начало → конец. Секция внутри прочитанной части или
-        // поверх неё — отказ сразу, а не в `check_layout`: иначе вложенные секции копируют
-        // друг друга в трейлерах, и память растёт в число секций раз.
+        // Read parts of the chain, start → end. A section inside a read part or over it is a
+        // refusal at once, not in `check_layout`: otherwise nested sections copy each other in the
+        // trailers and memory grows by the number of sections times.
         let mut extents = BTreeMap::new();
         let mut parts = 0;
         let mut remaining = self.limits.chain_entries;
@@ -1769,7 +1773,7 @@ impl Opener {
                 let stream = match optional_int(&table.trailer, b"XRefStm")
                     .map_err(|e| e.offset(table.start))?
                 {
-                    // Тот же поток уже учтён в более новой секции.
+                    // The same stream is already counted in a newer section.
                     Some(position) if streams.contains(&position) => None,
                     Some(position) => {
                         const NOT_STREAM: &str = "/XRefStm does not point to an xref stream";
@@ -1781,7 +1785,7 @@ impl Opener {
                         }
                         self.count_section(&mut parts)?;
                         inside(&extents, position)?;
-                        // `/XRefStm` мимо — не замерено, отказ без перестройки (Р3).
+                        // `/XRefStm` off the mark — not measured, a refusal without a rebuild (R3).
                         let (id, dict, part) = self
                             .stream_section(position, NOT_STREAM, &mut remaining)
                             .inspect_err(|_| self.cause = None)?;
@@ -1797,7 +1801,8 @@ impl Opener {
                         }
                         read.insert(position);
                         streams.insert(position);
-                        // `/Prev` словаря потока в гибридном файле не используется (табл. 17).
+                        // The `/Prev` of the stream dictionary in a hybrid file is not used (Table
+                        // 17).
                         Some((id, part))
                     }
                     None => None,
@@ -1822,7 +1827,8 @@ impl Opener {
                     .stream_section(offset, message, &mut remaining)
                     .map_err(|error| self.tag(error, Cause::BadSection))?;
                 cover(&mut extents, part.start, part.end)?;
-                // Секция-поток с PDF 1.5 (§7.5.8.1); `/XRefStm` гибрида допустим при любом 1.x.
+                // A stream section is from PDF 1.5 (§7.5.8.1); the `/XRefStm` of a hybrid is
+                // allowed at any 1.x.
                 if !matches!(
                     self.header,
                     Version {
@@ -1866,7 +1872,7 @@ impl Opener {
         Ok(())
     }
 
-    /// Секция-поток xref на `offset`; иначе ошибка с текстом `message`.
+    /// An xref stream section at `offset`; otherwise an error with the text `message`.
     fn stream_section(
         &mut self,
         offset: usize,
@@ -1935,7 +1941,7 @@ impl Opener {
             .structural(data, filter.flate, Some(expected), id, frame.data.start)
             .map_err(|error| error.at(id, frame.data.start))?;
         let (entries, warnings) = xref::stream_entries(&decoded, &layout, size).map_err(place)?;
-        // Предупреждения записей (бриф S1-34, Р6) — у начала потока xref.
+        // Entry warnings (brief S1-34, R6) are at the start of the xref stream.
         self.warnings
             .extend(warnings.into_iter().map(|w| w.at(id, frame.data.start)));
         *remaining = remaining.saturating_sub(entries.len());
@@ -1950,8 +1956,8 @@ impl Opener {
         ))
     }
 
-    /// Структурная распаковка в счёт бюджета `Limits::structural`. Предупреждения
-    /// получают объект `id` и смещение данных `at`.
+    /// Structural decoding counted in the budget `Limits::structural`. The warnings get the object
+    /// `id` and the data offset `at`.
     fn structural(
         &mut self,
         data: &[u8],
@@ -1991,8 +1997,8 @@ impl Opener {
         Ok(decoded)
     }
 
-    /// Все тела, которые индексируют несслужебные записи цепочки: живые, заменённые
-    /// и удалённые. Здесь — граница значения; рамки потоков — позже.
+    /// All bodies indexed by non-service entries of the chain: live, replaced and deleted. Here —
+    /// the boundary of the value; the stream frames come later.
     fn read_bodies(
         &mut self,
         sections: &[Section],
@@ -2026,7 +2032,8 @@ impl Opener {
                 .flat_map(Section::parts)
                 .map(|part| part.start),
         );
-        // Тело записи — до следующего смещения таблицы, начала секции или `startxref`.
+        // The body of an entry runs to the next table offset, the start of a section or
+        // `startxref`.
         let marker = self.marker;
         let next_boundary = |offset: usize| {
             boundaries
@@ -2034,11 +2041,12 @@ impl Opener {
                 .next()
                 .map_or(marker, |next| (*next).min(marker))
         };
-        // Причина 4 Р3 — раньше ошибок тел: запись мимо заголовка делит чужое тело границей,
-        // и его ошибка («нет endobj») скрыла бы причину (`inc_upd_bad`). Только с видом
-        // `xref`: без него отказ и его текст — прежние. Лексер и заголовок — до следующей
-        // границы, как у разбора тела ниже (Р8): без неё записи разных секций внутри одного
-        // длинного участка пробельных или комментария проходили бы его каждая заново.
+        // Reason 4 of R3 comes before the body errors: an entry off the header splits a foreign
+        // body at the boundary, and its error ('no endobj') would hide the reason (`inc_upd_bad`).
+        // Only with the kind `xref`: without it the refusal and its text are the former ones. The
+        // lexer and the header go to the next boundary, as in the body parse below (R8): without it
+        // the entries of different sections inside one long run of white space or a comment would
+        // each pass through it anew.
         if self.repair.contains(RepairKind::Xref) {
             for (&offset, &(id, _)) in &indexed {
                 if offset >= marker {
@@ -2069,9 +2077,9 @@ impl Opener {
             let head = match indirect::scan_with(&self.bytes, offset, next, Some(id), true, fix) {
                 Ok(head) => head,
                 Err(error) => {
-                    // Причина 4 — только заголовок не того номера или не заголовок; ошибка
-                    // внутри тела и поколение (Т2) перестройку не запускают. Проход без
-                    // границы здесь один на открытие: за ним — возврат.
+                    // Reason 4 is only a header of another number or not a header; an error inside
+                    // the body and the generation (T2) do not start a rebuild. The pass without a
+                    // boundary here is one per open: a return follows it.
                     let at = {
                         let mut lexer = Lexer::new(&self.bytes, offset);
                         lexer.skip_trivia();
@@ -2109,8 +2117,8 @@ impl Opener {
         Ok(found)
     }
 
-    /// Распаковываются только `/ObjStm` с живыми членами; члены сверяются с `/Size`
-    /// последней секции. Мёртвые `/ObjStm` проверяются только как тела.
+    /// Only `/ObjStm` with live compressed objects are decoded; they are checked against the
+    /// `/Size` of the last section. Dead `/ObjStm` are checked only as bodies.
     fn read_containers(
         &mut self,
         found: &mut BTreeMap<usize, Found>,
@@ -2177,7 +2185,7 @@ impl Opener {
         let count = required_int(&dict, b"N").map_err(place)?;
         objstm::count_members(members, count, &self.limits).map_err(place)?;
         let first = required_int(&dict, b"First").map_err(place)?;
-        // `/Length` — прямое целое или ссылка на прямую, не сжатую запись целого.
+        // `/Length` is a direct integer or a reference to a direct, not compressed, integer entry.
         let length = match length {
             Length::Direct(length) => length,
             Length::Ref(target) => self.direct_integer(found, history, 0, target)?,
@@ -2203,7 +2211,7 @@ impl Opener {
         objstm::read(id, offset, decoded, count, first, size).map_err(place)
     }
 
-    /// Целое прямого, не сжатого объекта `target`, каким его видит секция `view`.
+    /// The integer of a direct, not compressed, object `target` as the section `view` sees it.
     fn direct_integer(
         &mut self,
         found: &BTreeMap<usize, Found>,
@@ -2244,8 +2252,8 @@ impl Opener {
         result
     }
 
-    /// Рамки потоков. Косвенный `/Length` живого тела разрешается по итоговому набору,
-    /// мёртвого — по самой новой индексирующей секции и более старым.
+    /// Stream frames. The indirect `/Length` of a live body is resolved by the final set, of a dead
+    /// one — by the newest indexing section and the older ones.
     fn frame_streams(
         &mut self,
         found: &mut BTreeMap<usize, Found>,
@@ -2278,7 +2286,7 @@ impl Opener {
             };
             let fix = Fix::of(self.repair);
             let (bytes, limits, keywords) = (&self.bytes, &self.limits, &mut self.keywords);
-            // Позиции `endstream` — один поиск на открытие, только если рамка не сошлась (Р8).
+            // Positions of `endstream` — one search per open, only if the frame did not match (R8).
             let mut find = |word: Word, at: usize| -> Result<Option<usize>, Error> {
                 if keywords.is_none() {
                     *keywords = Some(scan::Keywords::find(bytes, 0, limits)?);
@@ -2287,13 +2295,13 @@ impl Opener {
                     .as_ref()
                     .and_then(|keywords| keywords.from(word, at)))
             };
-            // При читаемой таблице тело не выходит за следующее смещение таблицы (Т9).
+            // With a readable table the body does not go past the next table offset (T9).
             let table = !self.tolerant;
             let frame =
                 indirect::frame_fixed(bytes, &head, keyword, length, limit, table, fix, &mut find);
             let frame = match frame {
                 Ok(frame) => frame,
-                // Перестройка: нечитаемое тело, а не отказ открытия (Р3, «Индекс», п. 2).
+                // Rebuild: an unreadable body, not an open refusal (R3, 'Index', item 2).
                 Err(error) if self.tolerant && error.kind == ErrorKind::Malformed => {
                     self.unreadable.insert(head.id.num, error);
                     found.remove(&offset);
@@ -2349,8 +2357,9 @@ impl Opener {
         }
     }
 
-    /// Между заголовком, телами и секциями — пробельные, комментарии и `startxref` с
-    /// числом. Иное — `pdf.gap`: мусор пропускается, тела в нём — `orphans`.
+    /// Between the header, the bodies and the sections there is white space, comments and
+    /// `startxref` with a number. Anything else is `pdf.gap`: the garbage is skipped, the bodies in
+    /// it are `orphans`.
     fn check_layout(
         &mut self,
         sections: &[Section],
@@ -2385,8 +2394,7 @@ impl Opener {
         Ok(orphans)
     }
 
-    /// Одно предупреждение на промежуток; число тел вне секций — не больше
-    /// `Limits::entries`.
+    /// One warning per gap; the number of bodies outside sections is at most `Limits::entries`.
     fn gap(
         &mut self,
         start: usize,
@@ -2419,7 +2427,7 @@ impl Opener {
     }
 }
 
-/// Значение — словарь с `/Type /Catalog` (§7.7.2).
+/// The value is a dictionary with `/Type /Catalog` (§7.7.2).
 fn is_catalog(body: &Body) -> bool {
     matches!(body, Body::Object(Object::Dict(dict)) if direct_name(dict, b"Type", b"Catalog"))
 }
@@ -2428,7 +2436,7 @@ fn overlap() -> Error {
     malformed("bodies and xref sections overlap")
 }
 
-/// Новая секция цепочки не может начинаться внутри уже прочитанной части.
+/// A new section of the chain cannot start inside an already read part.
 fn inside(extents: &BTreeMap<usize, usize>, offset: usize) -> Result<(), Error> {
     match extents.range(..=offset).next_back() {
         Some((_, &end)) if offset < end => Err(overlap().offset(offset)),
@@ -2436,7 +2444,8 @@ fn inside(extents: &BTreeMap<usize, usize>, offset: usize) -> Result<(), Error> 
     }
 }
 
-/// Часть `start..end` не накрывает прочитанные; иначе — отказ, а часть запоминается.
+/// The part `start..end` does not cover the read ones; otherwise a refusal, and the part is
+/// remembered.
 fn cover(extents: &mut BTreeMap<usize, usize>, start: usize, end: usize) -> Result<(), Error> {
     inside(extents, start)?;
     if extents.range(start..end.max(start)).next().is_some() {
@@ -2450,7 +2459,7 @@ fn encrypted() -> Error {
     Error::new(ErrorKind::Encrypted, "encrypted PDF is not supported")
 }
 
-/// Внешний структурный поток — отказ.
+/// An external structural stream is a refusal.
 fn external(dict: &Dict) -> Result<(), Error> {
     if [&b"F"[..], b"FFilter", b"FDecodeParms"]
         .into_iter()
@@ -2461,8 +2470,8 @@ fn external(dict: &Dict) -> Result<(), Error> {
     Ok(())
 }
 
-/// Заголовок `%PDF-M.m` с байта 0. Вне списка 1.0…1.7, 2.0 — `pdf.header`.
-/// Начало `%PDF-`: в первых `window` байтах файла (Т4), иначе файл — не PDF.
+/// The header `%PDF-M.m` from byte 0. Outside the list 1.0…1.7, 2.0 — `pdf.header`. The start of
+/// `%PDF-`: in the first `window` bytes of the file (T4), otherwise the file is not PDF.
 fn signature(bytes: &[u8], window: usize) -> Result<usize, Error> {
     const MAGIC: &[u8] = b"%PDF-";
     let end = window.saturating_add(MAGIC.len() - 1).min(bytes.len());
@@ -2509,8 +2518,8 @@ fn header(bytes: &[u8], warnings: &mut Vec<Warning>) -> Result<Version, Error> {
     Ok(version)
 }
 
-/// Последний `startxref` с числом и смещение xref. Нет `%%EOF` после него или мусор
-/// после `%%EOF` — `pdf.eof`.
+/// The last `startxref` with a number and the xref offset. No `%%EOF` after it or garbage after
+/// `%%EOF` — `pdf.eof`.
 fn tail(bytes: &[u8], warnings: &mut Vec<Warning>) -> Result<(usize, usize), Error> {
     const WORD: &[u8] = b"startxref";
     let mut search = bytes.len();
@@ -2555,8 +2564,9 @@ fn tail(bytes: &[u8], warnings: &mut Vec<Warning>) -> Result<(usize, usize), Err
     }
 }
 
-/// Записи одной секции. Номер потока секции и запись на начало любой секции цепочки —
-/// служебные. В гибридной секции `f` не скрывает живую запись другой части (§7.5.8.4).
+/// Entries of one section. The stream number of a section and an entry at the start of any section
+/// of the chain are service ones. In a hybrid section `f` does not hide a live entry of the other
+/// part (§7.5.8.4).
 fn combine(section: &Section, starts: &BTreeSet<usize>) -> Result<BTreeMap<u32, Kind>, Error> {
     let own = section.stream.as_ref().map(|(id, _)| id.num);
     let classify = |number: u32, raw: Raw| match raw {
@@ -2596,7 +2606,7 @@ fn combine(section: &Section, starts: &BTreeSet<usize>) -> Result<BTreeMap<u32, 
     Ok(kinds)
 }
 
-/// Запись номера, какой её видит секция `view` вместе с более старыми.
+/// The entry of a number as the section `view` sees it together with the older ones.
 fn lookup(history: &History, view: usize, number: u32) -> Option<Kind> {
     let versions = history.get(&number)?;
     let at = versions.partition_point(|(section, _)| *section < view);
@@ -2610,8 +2620,8 @@ fn container_offset(history: &History, view: usize, stream: u32) -> Option<usize
     }
 }
 
-/// Начало мусора в промежутке: всё, кроме пробельных, комментариев и `startxref` с
-/// числом.
+/// The start of garbage in a gap: everything except white space, comments and `startxref` with a
+/// number.
 fn garbage(gap: &[u8]) -> Option<usize> {
     let mut at = 0;
     loop {
@@ -2649,7 +2659,7 @@ fn garbage(gap: &[u8]) -> Option<usize> {
     }
 }
 
-/// Заголовки `N G obj` в мусоре начиная с `from`: тела без записи.
+/// `N G obj` headers in the garbage from `from`: bodies without an entry.
 fn headers(gap: &[u8], from: usize) -> impl Iterator<Item = (usize, ObjId)> + '_ {
     (from..gap.len()).filter_map(move |at| {
         let starts = gap.get(at).is_some_and(u8::is_ascii_digit)

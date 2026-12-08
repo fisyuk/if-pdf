@@ -1,5 +1,5 @@
-//! Отсчёты против Homebrew libopenjp2 arm64 (`jp2h.tsv`): на arm64 — З1, на
-//! прочих целях CI — З2 (флаги FMA `build.rs`, бриф S1-17, Р15).
+//! Samples against Homebrew libopenjp2 arm64 (`jp2h.tsv`): on arm64 Z1, on the other CI targets Z2
+//! (the FMA flags of `build.rs`, brief S1-17, R15).
 
 use super::boxes::reference;
 use super::{decode_fixture, describe, fixture_files};
@@ -11,7 +11,7 @@ fn planes_match_homebrew_arm64() {
     for (raw, name, expected) in reference() {
         let data = &files.iter().find(|(n, _)| *n == name).unwrap().1;
         let decoded = decode_fixture(data, raw).unwrap();
-        // Поля цвета сверяет boxes.rs; здесь — только компоненты и отсчёты.
+        // The colour fields are compared by boxes.rs; here only the components and samples.
         let ours: Vec<String> = describe(&name, &decoded, 0, &[])
             .split('\t')
             .skip(4)
@@ -24,7 +24,7 @@ fn planes_match_homebrew_arm64() {
     }
     assert!(
         mismatched.is_empty(),
-        "флаги FMA {:?}:\n{}",
+        "FMA flags {:?}:\n{}",
         crate::fma_flags(),
         mismatched.join("\n")
     );

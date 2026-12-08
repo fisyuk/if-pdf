@@ -1,8 +1,8 @@
-//! Решение по изображению и новые байты (бриф S1-56, П2, шаг 3; Т2, Т4–Т9, Т16, Т17).
+//! Decision on an image and the new bytes (brief S1-56, P2, step 3; T2, T4–T9, T16, T17).
 //!
-//! Всё — на `&Document`, до записи: распаковка (`ifpdf_image::open`) → понижение
-//! (`Resampler`) → сжатие (`encode`); отказы изображения — в `Report::kept`, отказ всего
-//! документа — только предел (`transform.limit`).
+//! All on `&Document`, before writing: decompression (`ifpdf_image::open`) → downsampling
+//! (`Resampler`) → compression (`encode`); image refusals go to `Report::kept`, a refusal of the
+//! whole document — only the limit (`transform.limit`).
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -22,7 +22,7 @@ use crate::{
     Recompress, Reencode, Report, Target, codes,
 };
 
-/// Класс изображения (Т4).
+/// Image class (T4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Class {
     Color,
@@ -30,14 +30,14 @@ pub(crate) enum Class {
     Mono,
 }
 
-/// Новые словарь и данные изображения-XObject (пишутся на тот же номер).
+/// The new dictionary and data of an image XObject (written to the same number).
 pub(crate) struct Change {
     pub id: ObjId,
     pub dict: Dict,
     pub data: Vec<u8>,
 }
 
-/// Что делать с изображением.
+/// What to do with the image.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
     Resample(Size),
@@ -45,14 +45,14 @@ enum Action {
     Below,
 }
 
-/// Сведения об открытом изображении.
+/// Information about the opened image.
 struct Facts {
     layout: Layout,
     class: Class,
     indexed: bool,
     color_key: bool,
     rgb: bool,
-    /// Пространство выхода (перевода цвета задача не делает): класс DCT у 3 компонент.
+    /// Output colour space (the task does not do colour conversion): the DCT class of 3 components.
     space: Option<Arc<ColorSpace>>,
     smask: bool,
 }
@@ -61,8 +61,8 @@ fn facts(image: &Image, opened: &Opened<'_>, dict: &Dict, soft: bool) -> Facts {
     let layout = opened.layout();
     let space = image.space.as_deref();
     let indexed = matches!(space, Some(ColorSpace::Indexed { .. }));
-    // `/SMask` — класс G при любой битности (Т4, `research/24` §10.2); выбор отсчёта у
-    // 1 бита — как у прочих (`action`).
+    // `/SMask` — class G at any bit depth (T4, `research/24` §10.2); the sample choice at 1 bit —
+    // as for the others (`action`).
     let class = if soft && layout.components == 1 {
         Class::Gray
     } else if layout.stencil || (layout.components == 1 && layout.bits == 1 && !indexed) {
@@ -103,7 +103,7 @@ fn limit_error(target: Target, e: impl std::fmt::Display) -> Error {
     Error::at(codes::LIMIT, e.to_string(), Place::Image(target))
 }
 
-/// Счёт байт против предела; `what` — что считается (для текста ошибки).
+/// Count of bytes against the limit; `what` — what is counted (for the error text).
 fn charge(sum: &mut u64, n: usize, limit: u64, what: &str, target: Target) -> Result<(), Error> {
     match sum.checked_add(n as u64).filter(|s| *s <= limit) {
         Some(s) => {
@@ -117,8 +117,8 @@ fn charge(sum: &mut u64, n: usize, limit: u64, what: &str, target: Target) -> Re
     }
 }
 
-/// Новые данные документа, которые держатся в памяти до записи (`Limits::document`):
-/// каждая подготовленная правка — XObject, маска, встроенное — в счёт до транзакции.
+/// New document data kept in memory until writing (`Limits::document`): every prepared edit — an
+/// XObject, a mask, an inline image — counts before the transaction.
 pub(crate) struct Held {
     sum: u64,
     limit: u64,
@@ -133,7 +133,7 @@ impl Held {
     }
 }
 
-/// Отказ изображения: предел — ошибка документа, прочее — «оставлено» (Т17).
+/// An image refusal: a limit — a document error, anything else — 'kept' (T17).
 fn refused(target: Target, e: ifpdf_image::Error) -> Result<Reason, Error> {
     match e {
         ifpdf_image::Error::Limit { .. } => Err(limit_error(target, format!("{e:?}"))),
@@ -141,7 +141,7 @@ fn refused(target: Target, e: ifpdf_image::Error) -> Result<Reason, Error> {
     }
 }
 
-/// Решение без распаковки: понижать, пересжать или оставить (Т2, Т4, Т8, Т9).
+/// Decision without decompression: downsample, recompress or keep (T2, T4, T8, T9).
 fn action(
     plan: &ImagePlan,
     f: &Facts,
@@ -223,7 +223,7 @@ fn action(
     })
 }
 
-/// Отсчёты выхода: распаковка всех строк и понижение; `Err(Reason)` — повреждено (Т17).
+/// Output samples: decompression of all rows and downsampling; `Err(Reason)` — damaged (T17).
 fn samples(
     opened: &mut Opened<'_>,
     f: &Facts,
@@ -321,22 +321,21 @@ fn samples(
     Ok(Ok((shape, out)))
 }
 
-/// Класс трёхкомпонентного пространства выхода для DCT (`research/24` §10.10.2): от него
-/// выборка и байт Adobe.
+/// Class of a three-component output space for DCT (`research/24` §10.10.2): the subsampling and
+/// the Adobe byte follow from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tri {
-    /// Основные цвета в RGB «чистые»: выборка по плану, YCbCr при любом `transform`.
+    /// Primary colours in RGB are 'pure': subsampling by the plan, YCbCr at any `transform`.
     Rgb,
-    /// Первая компонента — светлота: выборка по плану, без преобразования при любом
-    /// `transform`.
+    /// The first component is lightness: subsampling by the plan, no conversion at any `transform`.
     Lab,
-    /// Прочие: 1×1 у всех компонент (выборка плана не действует); `transform` плана, без
-    /// него — YCbCr.
+    /// Others: 1×1 for all components (the plan's subsampling does not apply); the plan's
+    /// `transform`, without it — YCbCr.
     Other,
 }
 
-/// Параметры DCT изображения (`research/24` §10.10.2): у 3 компонент — по классу
-/// пространства выхода ([`Tri`]); у 1 и 4 — план как есть (у 1 `transform` не действует, у 4
+/// DCT parameters of an image (`research/24` §10.10.2): for 3 components — by the output space
+/// class ([`Tri`]); for 1 and 4 — the plan as is (for 1 `transform` does not apply, for 4
 /// `Some(true)` — YCCK).
 fn dct_for(doc: &Document, f: &Facts, shape: &Shape, d: Dct) -> Dct {
     if shape.components != 3 {
@@ -359,8 +358,8 @@ fn dct_for(doc: &Document, f: &Facts, shape: &Shape, d: Dct) -> Dct {
     }
 }
 
-/// Класс пространства (`research/24` §10.10.2). JPX без `/ColorSpace` пишется
-/// `/DeviceRGB` (Т9) — «RGB»; перевод цвета не удался — «иное».
+/// Space class (`research/24` §10.10.2). A JPX without `/ColorSpace` is written `/DeviceRGB` (T9) —
+/// 'RGB'; colour conversion failed — 'other'.
 fn tri(doc: &Document, space: Option<&Arc<ColorSpace>>) -> Tri {
     match space {
         None => Tri::Rgb,
@@ -369,12 +368,12 @@ fn tri(doc: &Document, space: Option<&Arc<ColorSpace>>) -> Tri {
     }
 }
 
-/// Семь цветов пространства — в 8-битный RGB рецепта (намерение Relative): K — все
-/// компоненты на нижней границе, P_j — компонента j на верхней, прочие на нижней; d_j —
-/// модули разностей RGB(P_j) − RGB(K). «RGB» — у каждого j канал j в d_j больше
-/// учетверённого каждого из двух других (строго); иначе «Lab» — первая компонента на верхней
-/// границе, на её половине и на четверти при двух других, равных 0, даёт почти серое
-/// (¼·R > |G − R| и ¼·R > |B − R|, строго); иначе «иное».
+/// Seven colours of the space — into the 8-bit RGB of the recipe (rendering intent Relative): K —
+/// all components at the lower bound, P_j — component j at the upper, the rest at the lower; d_j —
+/// the absolute values of the differences RGB(P_j) − RGB(K). 'RGB' — for each j the channel j in
+/// d_j is more than four times each of the other two (strictly); otherwise 'Lab' — the first
+/// component at the upper bound, at its half and at its quarter with the other two equal to 0 gives
+/// almost grey (¼·R > |G − R| and ¼·R > |B − R|, strictly); otherwise 'other'.
 fn classify(doc: &Document, space: &Arc<ColorSpace>) -> Option<Tri> {
     let planes = ifpdf_color::planes(&Inks::default(), &ifpdf_color::Limits::default()).ok()?;
     let mut conv = Converter::new(doc, &planes, &ifpdf_color::Options::default()).ok()?;
@@ -421,8 +420,8 @@ fn classify(doc: &Document, space: &Arc<ColorSpace>) -> Option<Tri> {
     Some(Tri::Lab)
 }
 
-/// Границы компонент: Lab — L [0, 100], a и b по `/Range` (умолчание [−100, 100]);
-/// ICCBased — `/Range` потока (умолчание [0, 1]); прочие — [0, 1].
+/// Component bounds: Lab — L [0, 100], a and b by `/Range` (default [−100, 100]); ICCBased — the
+/// stream's `/Range` (default [0, 1]); others — [0, 1].
 fn bounds(space: &ColorSpace) -> [(f32, f32); 3] {
     let range = |src: &Src| -> Option<Vec<f32>> {
         let dict = match src.value() {
@@ -455,8 +454,8 @@ fn bounds(space: &ColorSpace) -> [(f32, f32); 3] {
     }
 }
 
-/// Старшие байты 16-битных отсчётов (длина Flate для `Auto` — по ним; П1, «Итог»);
-/// 8-битные данные — заимствованием, без копии.
+/// High bytes of 16-bit samples (the Flate length for `Auto` is by them; P1, 'Result'); 8-bit data
+/// — borrowed, without a copy.
 fn high_bytes<'a>(shape: &Shape, data: &'a [u8]) -> (Shape, Cow<'a, [u8]>) {
     if shape.bits != 16 {
         return (*shape, Cow::Borrowed(data));
@@ -466,8 +465,9 @@ fn high_bytes<'a>(shape: &Shape, data: &'a [u8]) -> (Shape, Cow<'a, [u8]>) {
     (s, Cow::Owned(data.iter().step_by(2).copied().collect()))
 }
 
-/// Фильтр и сжатие (Т7). `auto_size` — стороны входа до понижения (правило `Auto`);
-/// `only_dct` — пересжатие `recompress: Auto`: решило Flate — `None` (не трогать).
+/// Filter and compression (T7). `auto_size` — the sides of the input before downsampling (the
+/// `Auto` rule); `only_dct` — recompression `recompress: Auto`: Flate decided — `None` (do not
+/// touch).
 #[allow(clippy::too_many_arguments)]
 fn compress(
     doc: &Document,
@@ -549,7 +549,8 @@ fn compress(
                 };
             }
             let (s8, d8) = high_bytes(shape, data);
-            // Копия старших байт и пробные выходы Flate и DCT — в счёт предела изображения.
+            // The copy of the high bytes and the trial Flate and DCT outputs — counted against the
+            // image limit.
             let cap = limits.image.image_bytes;
             let mut trial = 0u64;
             if let Cow::Owned(v) = &d8 {
@@ -585,7 +586,7 @@ fn compress(
     }
 }
 
-/// Новый словарь (П2, шаг 4): размеры, битность выхода, фильтр; `/DL` снят; JPX — Т9.
+/// The new dictionary (P2, step 4): dimensions, output bit depth, filter; `/DL` removed; JPX — T9.
 fn new_dict(dict: &Dict, f: &Facts, shape: &Shape, enc: &Encoded, report: &mut Report) -> Dict {
     let mut d = dict.clone();
     d.insert(Name::new("Width"), Object::Int(i64::from(shape.width)));
@@ -625,11 +626,11 @@ fn stream_dict(doc: &Document, id: ObjId) -> Option<(Dict, u64)> {
     }
 }
 
-/// Итог одного изображения: изменение с действием, «не менять» или причина оставить.
+/// Result of one image: a change with an action, 'do not change' or a reason to keep.
 type Prepared = Result<Option<(Action, Change)>, Reason>;
 
-/// Одно изображение: открыть, решить, подготовить. `forced` — размер маски с `/Matte`
-/// (Т5): действие задано родителем; `soft` — изображение — `/SMask` (класс G, Т4).
+/// One image: open, decide, prepare. `forced` — the size of a mask with `/Matte` (T5): the action
+/// is set by the parent; `soft` — the image is an `/SMask` (class G, T4).
 #[allow(clippy::too_many_arguments)]
 fn one(
     doc: &Document,
@@ -711,7 +712,7 @@ fn one(
     let dict = match inline {
         Some(src) => {
             if inline::false_ei(&enc.data, enc.filter.is_some()) {
-                // Изображение не меняется: счёт замены фильтра — тоже (Т10).
+                // The image is not changed: counting a filter replacement too (T10).
                 report.replaced.truncate(marks.0);
                 class_report(report, f.class).flate_instead = marks.1;
                 return Ok(Err(Reason::FalseEi));
@@ -745,7 +746,7 @@ fn one(
     ))))
 }
 
-/// Маска родителей: матрицы их рисований, события родителей, `/Matte`.
+/// Parents' mask: the matrices of their drawings, the parents' events, `/Matte`.
 struct MaskUse {
     soft: bool,
     matte: bool,
@@ -754,15 +755,16 @@ struct MaskUse {
     kept: Option<Reason>,
 }
 
-/// Изменение родителя, ждущее маски с `/Matte` (номер маски и размер родителя), и его
-/// счёт до и после `one`.
+/// A parent change waiting for a mask with `/Matte` (the mask number and the parent's size), and
+/// its counts before and after `one`.
 type Pending = (Target, Change, Option<(ObjId, Size)>, Option<Undo>);
 
-/// Счёт до и после `one` и прирост `jpx_new_space`: откат, если родитель оставлен (Т5).
+/// Counts before and after `one` and the growth of `jpx_new_space`: a rollback if the parent is
+/// kept (T5).
 type Undo = ((Counts, u64, u64), (Counts, u64, u64), u64);
 
-/// Родитель маски с `/Matte` всё же оставлен (Т5): его счёт, байты, замена фильтра и
-/// новые данные — назад, как у встроенных.
+/// The parent of a mask with `/Matte` is kept after all (T5): its count, bytes, filter replacement
+/// and new data — back, as for inline images.
 fn undo(report: &mut Report, held: &mut Held, target: Target, change: &Change, u: Option<&Undo>) {
     if let Some(((b, bb, ba), (a, ab, aa), jpx)) = u {
         back(&mut report.color, &b[0], &a[0]);
@@ -776,7 +778,7 @@ fn undo(report: &mut Report, held: &mut Held, target: Target, change: &Change, u
     held.sum -= change.data.len() as u64;
 }
 
-/// Счёт классов и байт до одного изображения: откат, если его запись не принята.
+/// Class and byte counts before one image: a rollback if its write is not accepted.
 type Counts = [ClassReport; 3];
 
 fn counts(r: &Report) -> (Counts, u64, u64) {
@@ -794,7 +796,7 @@ fn back(c: &mut ClassReport, before: &ClassReport, after: &ClassReport) {
     c.depth_skipped -= after.depth_skipped - before.depth_skipped;
 }
 
-/// Встроенные (Т10): решение по своим рисованиям, ключ — (поток, место `BI`).
+/// Inline images (T10): a decision by their own drawings, the key — (stream, place of `BI`).
 fn inline_images(
     doc: &Document,
     plan: &ImagePlan,
@@ -891,9 +893,9 @@ fn inline_images(
     Ok(batch)
 }
 
-/// Класс нерисуемого изображения по словарю (Т4, Т13): без события интерпретатора
-/// пространство не разбирается; `/ImageMask` или 1 бит не Indexed — M, пространство из
-/// одной компоненты (имя или `/ICCBased` с `/N 1`) — G, прочее — C.
+/// Class of an undrawable image by its dictionary (T4, T13): without an interpreter event the space
+/// is not parsed; `/ImageMask` or 1 bit not Indexed — M, a one-component space (a name or
+/// `/ICCBased` with `/N 1`) — G, other — C.
 fn dict_class(doc: &Document, d: &Dict) -> Class {
     let deref = |o: &Object| match o {
         Object::Ref(r) => doc.get(*r).ok().flatten().map(|p| match &p.body {
@@ -936,9 +938,10 @@ fn dict_class(doc: &Document, d: &Dict) -> Class {
     }
 }
 
-/// Нерисуемые (Т13): изображения-XObject, достижимые от трейлера, без рисований и не
-/// маски рисуемых. Такие же в «скрытом слое» и «неполном прогоне» (их рисований нет: форма
-/// за скрытым `Do`, аннотация с выключенным `/OC`) — в `kept` с причиной прохода (Т1).
+/// Undrawable (T13): image XObjects reachable from the trailer, without drawings and not masks of
+/// drawable ones. The same in the 'hidden layer' and the 'incomplete run' (they have no drawings: a
+/// form behind a hidden `Do`, an annotation with `/OC` off) — into `kept` with the pass reason
+/// (T1).
 fn unpainted(
     doc: &Document,
     scan: &Scan,
@@ -968,7 +971,7 @@ fn unpainted(
     Ok(())
 }
 
-/// Все решения: изображения-XObject (Т1: одно на объект) и встроенные (Т10).
+/// All decisions: image XObjects (T1: one per object) and inline ones (T10).
 pub(crate) fn decide(
     doc: &Document,
     plan: &ImagePlan,
@@ -979,7 +982,7 @@ pub(crate) fn decide(
     let mut changes = Vec::new();
     let mut held = Held::new(limits);
     let mut masks: BTreeMap<ObjId, MaskUse> = BTreeMap::new();
-    // Родители с маской `/Matte`: решение маски ждёт решения родителя.
+    // Parents with a `/Matte` mask: the mask decision waits for the parent decision.
     let mut matte_parents: BTreeMap<ObjId, ObjId> = BTreeMap::new();
     let mut kept: BTreeMap<Target, Reason> = BTreeMap::new();
     for (target, painted) in &scan.painted {
@@ -987,7 +990,7 @@ pub(crate) fn decide(
             continue;
         };
         let Some(image) = &painted.image else {
-            // Только скрытый `Do`: события изображения нет — открыть нечем (Т1).
+            // Only a hidden `Do`: there is no image event — nothing to open with (T1).
             kept.insert(*target, Reason::HiddenLayer);
             continue;
         };
@@ -1036,8 +1039,8 @@ pub(crate) fn decide(
             u.kept = Some(r);
         }
     }
-    // Держатели маски с `/Matte` вне родителей (скрытый `Do`, не рисуются): их размер не
-    // меняется — маска и все родители остаются (табл. 143, Т5).
+    // Holders of a `/Matte` mask outside the parents (hidden `Do`, not drawn): their size does not
+    // change — the mask and all parents stay (Table 143, T5).
     let reached = crate::write::reachable(doc.store(), limits.reachable)
         .map_err(crate::write::limit_error)?;
     if masks.values().any(|u| u.matte) {
@@ -1065,7 +1068,7 @@ pub(crate) fn decide(
             });
         }
     }
-    // Родители по порядку номеров; маска с `/Matte` — вместе с родителем.
+    // Parents in number order; a mask with `/Matte` — together with the parent.
     let mut matte_sizes: BTreeMap<ObjId, BTreeSet<String>> = BTreeMap::new();
     let mut pending: Vec<Pending> = Vec::new();
     for (target, painted) in &scan.painted {
@@ -1140,8 +1143,7 @@ pub(crate) fn decide(
             }
         }
     }
-    // Маски с `/Matte`: тем же размером, что родитель; разные f у родителей — все
-    // оставлены (Т5).
+    // Masks with `/Matte`: the same size as the parent; different f at parents — all kept (T5).
     let mut matte_done: BTreeMap<ObjId, bool> = BTreeMap::new();
     for (target, change, pair, counted) in pending {
         let Some((mid, size)) = pair else {
@@ -1223,8 +1225,8 @@ pub(crate) fn decide(
             }
         }
     }
-    // Маски без `/Matte` и `/Mask`-потоки: своё решение по своему ppi на рисованиях
-    // родителей (Т5).
+    // Masks without `/Matte` and `/Mask` streams: their own decision by their own ppi on the
+    // parents' drawings (T5).
     for (mid, u) in &masks {
         let target = Target::Object(*mid);
         if u.matte {
@@ -1273,7 +1275,7 @@ pub(crate) fn decide(
                 ifpdf_image::open_mask(doc, src, &limits.image, &mut work),
             ) {
                 (Some(parent), Ok(mut opened)) => {
-                    // Поток `/Mask` — класс M (Т4): маска трафарета, событие — родителя.
+                    // A `/Mask` stream — class M (T4): a stencil mask, the event is the parent's.
                     let f_image = parent.clone();
                     one(
                         doc,

@@ -1,7 +1,7 @@
-//! Предопределённое для строк 44–45 (бриф S1-60 П2б-1, П2б-2; Т17, Т39): свойства, которые
-//! предопределяет сама ISO 19005, типы-структуры описаний расширений и доступ к перечням
-//! XMP Specification 2004 (ч.1) и 2005 (ч.2/3) — `xmp_lists.rs`, сгенерированным из
-//! `docs/tasks/S1-60/data/xmp-*.tsv` (Т37). Источник — на строку.
+//! What is predefined for rows 44–45 (brief S1-60 P2b-1, P2b-2; T17, T39): the properties that ISO
+//! 19005 itself predefines, the structure types of the extension descriptions and access to the
+//! lists of the XMP Specification 2004 (part 1) and 2005 (parts 2/3) — `xmp_lists.rs`, generated
+//! from `docs/tasks/S1-60/data/xmp-*.tsv` (T37). The source — per row.
 use std::cmp::Ordering;
 
 use crate::claim::PDFAID;
@@ -9,23 +9,23 @@ use crate::xmp_lists::{
     FIELDS_2004, FIELDS_2005, PROPERTIES_2004, PROPERTIES_2005, TYPES_2004, TYPES_2005,
 };
 
-/// Контейнер описаний (ISO 19005-2, 6.6.2.3.3, табл. 2; ч.1 — Cor.1, 6.7.8, табл. 2).
+/// The description container (ISO 19005-2, 6.6.2.3.3, Table 2; part 1 — Cor.1, 6.7.8, Table 2).
 pub(crate) const EXTENSION: &str = "http://www.aiim.org/pdfa/ns/extension/";
-/// Префикс контейнера: «The required schema namespace prefix is pdfaExtension».
+/// The container prefix: 'The required schema namespace prefix is pdfaExtension'.
 pub(crate) const EXTENSION_PREFIX: &str = "pdfaExtension";
-/// Свойство контейнера.
+/// A container property.
 pub(crate) const SCHEMAS: &str = "schemas";
-/// Пространство XMP Media Management (ISO 19005-1 Cor.2, 6.7.2).
+/// The XMP Media Management namespace (ISO 19005-1 Cor.2, 6.7.2).
 const MM: &str = "http://ns.adobe.com/xap/1.0/mm/";
 
-/// Свойство, предопределённое ISO 19005: пространство, локальное имя, тип по тексту и
-/// источник.
+/// A property predefined by ISO 19005: the namespace, the local name, the type by text and the
+/// source.
 #[derive(Debug)]
 pub(crate) struct Defined {
     pub uri: &'static str,
     pub name: &'static str,
     pub kind: &'static str,
-    #[allow(dead_code)] // Источник строки данных — для читателя.
+    #[allow(dead_code)] // The source of a data row — for the reader.
     pub source: &'static str,
 }
 
@@ -43,7 +43,7 @@ const fn defined(
     }
 }
 
-/// Ч.1: «the extension schemas defined in this part» (Cor.2, 6.7.2) и `xmpMM:InstanceID`.
+/// Part 1: 'the extension schemas defined in this part' (Cor.2, 6.7.2) and `xmpMM:InstanceID`.
 const PART1: &[Defined] = &[
     defined(
         PDFAID,
@@ -72,8 +72,8 @@ const PART1: &[Defined] = &[
     defined(MM, "InstanceID", "URI", "ISO 19005-1 Cor.2, 6.7.2, Table 1"),
 ];
 
-/// Ч.2: схемы своей части и ISO 19005-1 (6.6.2.3.1: «the XMP Specification, ISO 19005-1 or
-/// this part of ISO 19005»).
+/// Part 2: the schemas of its own part and of ISO 19005-1 (6.6.2.3.1: 'the XMP Specification, ISO
+/// 19005-1 or this part of ISO 19005').
 const PART2: &[Defined] = &[
     defined(
         PDFAID,
@@ -113,7 +113,8 @@ const PART2: &[Defined] = &[
     ),
 ];
 
-/// Ч.3: то же по тексту ISO 19005-3 (своих схем, кроме этих, часть не вводит).
+/// Part 3: the same by the text of ISO 19005-3 (the part introduces no schemas of its own besides
+/// these).
 const PART3: &[Defined] = &[
     defined(
         PDFAID,
@@ -153,7 +154,7 @@ const PART3: &[Defined] = &[
     ),
 ];
 
-/// Свойства, предопределённые ISO 19005 для части `number`.
+/// The properties predefined by ISO 19005 for part `number`.
 pub(crate) fn predefined(number: u8) -> &'static [Defined] {
     match number {
         1 => PART1,
@@ -162,26 +163,26 @@ pub(crate) fn predefined(number: u8) -> &'static [Defined] {
     }
 }
 
-/// Вид типа текста XMP (`data/xmp-types-*.tsv`, столбец `kind`).
+/// The kind of an XMP text type (`data/xmp-types-*.tsv`, column `kind`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Listed {
-    /// Простой тип (`Text`, `Integer`, `Date`, …).
+    /// A simple type (`Text`, `Integer`, `Date`, …).
     Simple,
     /// `Lang Alt`.
     Array,
-    /// Тип-структура с полями.
+    /// A structure type with fields.
     Structure,
-    /// Имя употреблено в тексте, но не определено (Т17): `String`, `Choice Text`, …
+    /// The name is used in the text but not defined (T17): `String`, `Choice Text`, …
     Undefined,
 }
 
-/// Свойство текста XMP: пространство, локальное имя, тип дословно, источник.
+/// An XMP text property: the namespace, the local name, the type verbatim, the source.
 #[derive(Debug)]
 pub(crate) struct XmpProperty {
     pub uri: &'static str,
     pub name: &'static str,
     pub written: &'static str,
-    #[allow(dead_code)] // Источник строки данных — для читателя.
+    #[allow(dead_code)] // The source of a data row — for the reader.
     pub source: &'static str,
 }
 
@@ -199,7 +200,8 @@ pub(crate) const fn xmp_property(
     }
 }
 
-/// Тип текста XMP: имя, вид, URI полей (у структуры; синонимы — по Т17), источник.
+/// An XMP text type: the name, the kind, the field URIs (for a structure; synonyms — by T17), the
+/// source.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct XmpType {
     pub name: &'static str,
@@ -222,13 +224,14 @@ pub(crate) const fn xmp_type(
     }
 }
 
-/// Поле типа-структуры текста XMP: тип, имя поля, тип поля дословно, источник.
+/// A field of an XMP text structure type: the type, the field name, the field type verbatim, the
+/// source.
 #[derive(Debug)]
 pub(crate) struct XmpField {
     pub owner: &'static str,
     pub name: &'static str,
     pub written: &'static str,
-    #[allow(dead_code)] // Источник строки данных — для читателя.
+    #[allow(dead_code)] // The source of a data row — for the reader.
     pub source: &'static str,
 }
 
@@ -246,10 +249,10 @@ pub(crate) const fn xmp_field(
     }
 }
 
-/// Перечни одной редакции текста XMP.
+/// The lists of one edition of the XMP text.
 #[derive(Debug)]
 pub(crate) struct Edition {
-    #[allow(dead_code)] // Год редакции — для читателя и отладки.
+    #[allow(dead_code)] // The edition year — for the reader and for debugging.
     pub year: u16,
     pub properties: &'static [XmpProperty],
     pub types: &'static [XmpType],
@@ -270,8 +273,8 @@ const EDITION_2005: Edition = Edition {
     fields: FIELDS_2005,
 };
 
-/// Редакция текста XMP части `number`: ч.1 — 2004 (ISO 19005-1, разд. 2), ч.2/3 — 2005
-/// (ISO 19005-3, разд. 2; Т17).
+/// The edition of the XMP text of part `number`: part 1 — 2004 (ISO 19005-1, clause 2), parts 2/3 —
+/// 2005 (ISO 19005-3, clause 2; T17).
 pub(crate) fn edition(number: u8) -> &'static Edition {
     if number == 1 {
         &EDITION_2004
@@ -280,7 +283,7 @@ pub(crate) fn edition(number: u8) -> &'static Edition {
     }
 }
 
-/// Сравнение имён без учёта регистра ASCII — порядок срезов типов.
+/// The comparison of names without regard to ASCII case — the order of the type slices.
 pub(crate) fn cmp_ignore_case(left: &str, right: &str) -> Ordering {
     left.bytes()
         .map(|byte| byte.to_ascii_lowercase())
@@ -288,7 +291,7 @@ pub(crate) fn cmp_ignore_case(left: &str, right: &str) -> Ordering {
 }
 
 impl Edition {
-    /// Свойство (URI, имя) текста.
+    /// A text property (URI, name).
     pub(crate) fn property(&self, uri: &str, name: &str) -> Option<&'static XmpProperty> {
         let properties = self.properties;
         properties
@@ -297,7 +300,7 @@ impl Edition {
             .and_then(|at| properties.get(at))
     }
 
-    /// Тип текста по имени без учёта регистра ASCII.
+    /// A text type by name without regard to ASCII case.
     pub(crate) fn xmp_type(&self, name: &str) -> Option<&'static XmpType> {
         let types = self.types;
         types
@@ -306,7 +309,7 @@ impl Edition {
             .and_then(|at| types.get(at))
     }
 
-    /// Поля типа-структуры `owner` (имя — как в перечне).
+    /// The fields of structure type `owner` (the name — as in the list).
     pub(crate) fn fields(&self, owner: &str) -> &'static [XmpField] {
         let fields = self.fields;
         let start = fields.partition_point(|item| item.owner < owner);
@@ -315,8 +318,8 @@ impl Edition {
     }
 }
 
-/// Тип записи предопределённого свойства части `number`: ISO 19005 (`predefined`) или текст
-/// XMP редакции части (Т17). Не предопределено — `None`.
+/// The type record of a predefined property of part `number`: ISO 19005 (`predefined`) or the XMP
+/// text of the edition of the part (T17). Not predefined — `None`.
 pub(crate) fn predefined_type(number: u8, uri: &str, name: &str) -> Option<&'static str> {
     predefined(number)
         .iter()
@@ -325,7 +328,7 @@ pub(crate) fn predefined_type(number: u8, uri: &str, name: &str) -> Option<&'sta
         .or_else(|| edition(number).property(uri, name).map(|item| item.written))
 }
 
-/// Структура описания расширения.
+/// The structure of an extension description.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Struct {
     Schema,
@@ -334,22 +337,22 @@ pub(crate) enum Struct {
     Field,
 }
 
-/// Вид значения поля.
+/// The kind of a field value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Kind {
-    /// `Text`, `Open Choice of Text` — простое значение.
+    /// `Text`, `Open Choice of Text` — a simple value.
     Text,
-    /// `URI` — простое значение.
+    /// `URI` — a simple value.
     Uri,
-    /// `Closed Choice of Text` поля `pdfaProperty:category`: `internal` или `external`
-    /// (ISO 19005-2, табл. 4: «Property category: internal or external»).
+    /// `Closed Choice of Text` of the field `pdfaProperty:category`: `internal` or `external` (ISO
+    /// 19005-2, Table 4: 'Property category: internal or external').
     Category,
-    /// `Seq <структура>` — `rdf:Seq` из структур.
+    /// `Seq <structure>` — an `rdf:Seq` of structures.
     Seq(Struct),
 }
 
-/// Поле структуры: локальное имя, вид, тип по тексту ISO 19005-2 и номер проверки профиля
-/// в 6.6.2.3.3 (ч.1 — номер на 1 больше в 6.7.8).
+/// A structure field: the local name, the kind, the type by the text of ISO 19005-2 and the profile
+/// check number in 6.6.2.3.3 (part 1 — the number is one more in 6.7.8).
 #[derive(Debug)]
 pub(crate) struct FieldDef {
     pub name: &'static str,
@@ -367,13 +370,13 @@ const fn field(name: &'static str, kind: Kind, written: &'static str, check: u8)
     }
 }
 
-/// Тип-структура описания: пространство полей, обязательный префикс, поля, источник.
+/// A description structure type: the field namespace, the required prefix, the fields, the source.
 #[derive(Debug)]
 pub(crate) struct StructDef {
     pub uri: &'static str,
     pub prefix: &'static str,
     pub fields: &'static [FieldDef],
-    #[allow(dead_code)] // Источник строки данных — для читателя.
+    #[allow(dead_code)] // The source of a data row — for the reader.
     pub source: &'static str,
 }
 
@@ -431,7 +434,7 @@ const FIELD: StructDef = StructDef {
     source: "ISO 19005-2, Table 6; ISO 19005-1 Cor.1, 6.7.8, Table 6 (Cor.2 — Table 7)",
 };
 
-/// Тип-структура `which`.
+/// The structure type `which`.
 pub(crate) fn structure(which: Struct) -> &'static StructDef {
     match which {
         Struct::Schema => &SCHEMA,
@@ -445,8 +448,8 @@ pub(crate) fn structure(which: Struct) -> &'static StructDef {
 mod tests {
     use super::*;
 
-    /// Номера проверок полей — 2…18 без пропусков и повторов (6.6.2.3.3-2…-18), у каждой
-    /// строки данных есть источник.
+    /// The field check numbers are 2…18 without gaps and repeats (6.6.2.3.3-2…-18), each data row
+    /// has a source.
     #[test]
     fn field_checks_cover_the_clause() {
         let mut checks: Vec<u8> = [

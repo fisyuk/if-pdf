@@ -1,16 +1,16 @@
-//! Сверка синтетики S1-21 с gs (бриф A2, A3): общий стенд `tests/layers.rs` и
-//! `tests/annots.rs`. Строка файла `.tsv` — случай × режим × устройство при 72 dpi (или
-//! dpi случая, [`Case::at_dpi`]): имя, режим (`normal`, `draft`), устройство, dpi,
-//! sha256 входа, размер, хеш набора пластин (как `tests/color.rs`) или ожидание
-//! (`not_ready`, `error:<код>`).
+//! Check of the S1-21 synthetics against gs (brief A2, A3): the shared stand `tests/layers.rs` and
+//! `tests/annots.rs`. A line of the `.tsv` file — case × mode × device at 72 dpi (or the case's
+//! dpi, [`Case::at_dpi`]): name, mode (`normal`, `draft`), device, dpi, sha256 of the input, size,
+//! hash of the plate set (as `tests/color.rs`) or an expectation (`not_ready`, `error:<code>`).
 //!
-//! - `hashes` — везде, без gs: свой рендер против файла.
-//! - `with_gs` — на macOS: эталон gs (рецепт `gsref` с профилями `gsref.txt`, кеш основной
-//!   копии или `PDFE_GSREF_CACHE`) против файла и своего рендера; флаг жалобы — как у
-//!   случая. «По стандарту» — свой ≠ gs, свой = gs двойника. Вне macOS — пропуск.
-//! - Пересчёт файла — только из эталонов gs: `PDFE_RENDER_REGEN=1`.
-//! - Композит превью (бриф S1-21, A4): у работ `tiffsep`, где пластины совпали с gs,
-//!   композит `ifpdf-preview` (модуль `composite.rs` как есть) равен композиту `tiffsep`.
+//! - `hashes` — everywhere, without gs: the own render against the file.
+//! - `with_gs` — on macOS: the gs reference (the `gsref` recipe with the profiles of `gsref.txt`,
+//!   the cache of the main copy or `PDFE_GSREF_CACHE`) against the file and the own render; the
+//!   complaint flag — as for the case. 'By the standard' — own ≠ gs, own = gs of the twin. Outside
+//!   macOS — skipped.
+//! - Regeneration of the file — only from the gs references: `PDFE_RENDER_REGEN=1`.
+//! - Preview composite (brief S1-21, A4): for `tiffsep` works where the plates matched gs, the
+//!   `ifpdf-preview` composite (the module `composite.rs` as is) equals the `tiffsep` composite.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -21,38 +21,38 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::common::*;
 use ifpdf_render::{Bits, ColorKind, Error, Options, render};
 
-/// Композит превью (бриф S1-21, Р5 п. 2): модуль `ifpdf-preview` как есть.
+/// Preview composite (brief S1-21, R5 item 2): the `ifpdf-preview` module as is.
 #[path = "../../../ifpdf-preview/src/composite.rs"]
 mod preview_composite;
 
-/// Ожидание обычного режима.
+/// Expectation of the normal mode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Expect {
-    /// «Совпал» с gs.
+    /// 'Matched' with gs.
     Match,
-    /// `NotReady`, в списке — метка задачи.
+    /// `NotReady`, in the list — the label of the task.
     NotReady(&'static str),
-    /// По стандарту, где gs ему противоречит (Р1, Р2): свой хеш и `pdf.by_standard`; gs
-    /// на входе — иначе, gs на двойнике — как свой. Строка — пункт стандарта.
+    /// By the standard, where gs contradicts it (R1, R2): its own hash and `pdf.by_standard`; gs on
+    /// the input — differently, gs on the twin — as its own. The line — an item of the standard.
     StandardAs(&'static str),
-    /// Вне эталона (gs падает): свой хеш и `pdf.gs_limit`.
+    /// Outside the reference (gs fails): its own hash and `pdf.gs_limit`.
     Own,
-    /// Отказ модели или интерпретатора с кодом.
+    /// A refusal of the model or the interpreter with a code.
     Error,
-    /// «Квантование 16 бит» (S1-49, решение координатора на шаге 6, п. 2): только у
-    /// `psdcmyk16` ([`Case::on_psd`]). В файле — свой хеш; с gs — |Δ| не больше допуска по
-    /// каждой пластине в каждом пикселе (не хешем); побайтно равный gs — строка устарела.
+    /// '16-bit quantization' (S1-49, coordinator decision at step 6, item 2): only for `psdcmyk16`
+    /// ([`Case::on_psd`]). The file holds its own hash; with gs — |Δ| not above the tolerance per
+    /// plate at every pixel (not by hash); byte-equal to gs — the line is stale.
     Quant16(u16),
 }
 
-/// Ожидание «черновика».
+/// Expectation of the 'draft'.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Draft {
     No,
-    /// «Совпал» с gs.
+    /// 'Matched' with gs.
     Match,
-    /// По стандарту в «черновике», пока обычный режим ждёт задачу (Р2: аннотации до
-    /// части 2): как `Expect::StandardAs`, но в «черновике».
+    /// By the standard in the 'draft', while the normal mode waits for a task (R2: annotations
+    /// before part 2): like `Expect::StandardAs`, but in the 'draft'.
     StandardAs(&'static str),
 }
 
@@ -61,22 +61,22 @@ pub struct Case {
     pub pdf: Vec<u8>,
     pub expect: Expect,
     pub draft: Draft,
-    /// Флаг жалобы `gsref` у эталона: `tiffsep`, `psdcmyk16`.
+    /// The `gsref` complaint flag of the reference: `tiffsep`, `psdcmyk16`.
     pub complaint: [bool; 2],
     pub twin: Option<Vec<u8>>,
-    /// Коды предупреждений, которые обязан дать свой рендер (обычный режим или, если его
-    /// нет, «черновик»).
+    /// Warning codes that the own render must give (the normal mode or, if there is none, the
+    /// 'draft').
     pub codes: Vec<&'static str>,
-    /// У `NotReady` нет этих признаков ни в одной задаче списка неготового.
+    /// `NotReady` has none of these flags in any task of the not-ready list.
     pub forbid: Vec<ifpdf_content::Feature>,
-    /// Ожидание обычного режима у `psdcmyk16`, если отличается (неготовое соседа только
-    /// в 16 битах).
+    /// Expectation of the normal mode for `psdcmyk16`, if it differs (the neighbour's not-ready
+    /// only at 16 bits).
     pub psd: Option<Expect>,
-    /// Печатные аннотации: `Options::annotations` и `-dShowAnnots` (`gsref` `annots`).
+    /// Printable annotations: `Options::annotations` and `-dShowAnnots` (`gsref` `annots`).
     pub annotations: bool,
-    /// Разрешение работ случая: [`DPI`] или [`Case::at_dpi`].
+    /// Resolution of the case's works: [`DPI`] or [`Case::at_dpi`].
     pub dpi: u32,
-    /// Объявленное `pdf.by_standard` у «совпал» ([`Case::match_counted`]): часть его текста.
+    /// A declared `pdf.by_standard` for 'matched' ([`Case::match_counted`]): a part of its text.
     pub counted: Option<&'static str>,
     /// A `psdcmyk16` job besides the `tiffsep` one (S1-81-P6: a suite may keep one per
     /// family).
@@ -107,7 +107,7 @@ impl Case {
         self
     }
 
-    /// `NotReady` с меткой и «совпал» в «черновике».
+    /// `NotReady` with a label and 'matched' in the 'draft'.
     pub fn draft(mut self, label: &'static str) -> Case {
         self.expect = Expect::NotReady(label);
         self.draft = Draft::Match;
@@ -120,7 +120,7 @@ impl Case {
         self
     }
 
-    /// `NotReady` с меткой и «по стандарту» в «черновике» с двойником.
+    /// `NotReady` with a label and 'by the standard' in the 'draft' with a twin.
     pub fn draft_standard(
         mut self,
         label: &'static str,
@@ -138,13 +138,13 @@ impl Case {
         self
     }
 
-    /// Признака `feature` нет в списке неготового.
+    /// The `feature` flag is not in the not-ready list.
     pub fn forbid(mut self, feature: ifpdf_content::Feature) -> Case {
         self.forbid.push(feature);
         self
     }
 
-    /// Ожидание обычного режима у `psdcmyk16`.
+    /// Expectation of the normal mode for `psdcmyk16`.
     pub fn on_psd(mut self, expect: Expect) -> Case {
         self.psd = Some(expect);
         self
@@ -155,23 +155,23 @@ impl Case {
         self
     }
 
-    /// Без аннотаций: `Options::annotations` = false, у gs `-dShowAnnots=false`.
+    /// Without annotations: `Options::annotations` = false, for gs `-dShowAnnots=false`.
     pub fn without_annotations(mut self) -> Case {
         self.annotations = false;
         self
     }
 
-    /// Работы случая при `dpi` вместо [`DPI`] (правила, которые при 72 dpi не видны).
+    /// The case's works at `dpi` instead of [`DPI`] (rules that are not visible at 72 dpi).
     pub fn at_dpi(mut self, dpi: u32) -> Case {
         self.dpi = dpi;
         self
     }
 
-    /// «Совпал» с gs при объявленном `pdf.by_standard`: по правилу стандарт и gs различны,
-    /// а пиксели совпали (как «со счётом, совпал» у случайных страниц A3 S1-24). Свой хеш
-    /// обязан равняться gs; `pdf.by_standard` ровно одно и содержит `fragment` (решение
-    /// координатора S1-24 по `stop.md` 410c38ba). Другое, лишнее или невыданное — ошибка
-    /// ([`standard_warnings`]).
+    /// 'Matched' with gs with a declared `pdf.by_standard`: by the rule the standard and gs differ,
+    /// but the pixels matched (like 'with a count, matched' for the random pages of A3 S1-24). The
+    /// own hash must equal gs; `pdf.by_standard` is exactly one and contains `fragment`
+    /// (coordinator decision S1-24 on `stop.md` 410c38ba). Anything else, extra or not issued — an
+    /// error ([`standard_warnings`]).
     pub fn match_counted(mut self, fragment: &'static str) -> Case {
         self.expect = Expect::Match;
         self.counted = Some(fragment);
@@ -179,13 +179,14 @@ impl Case {
     }
 }
 
-/// Строки «совпал» с записью точного под-счёта Ц1 (бриф S1-50, «Наборы с эталонами gs»):
-/// счёт по правилу, а пиксели совпали; имя случая, устройство, причина.
+/// Lines 'matched' with an entry of the exact sub-count Ts1 (brief S1-50, 'Sets with gs
+/// references'): the count by the rule, but the pixels matched; the case name, the device, the
+/// reason.
 const GRAY_SAME: &[(&str, &str, &str)] = &[];
 
-/// Строки, ушедшие из «совпал» по виду S1-50 (бриф S1-50, «Наборы с эталонами gs»;
-/// вариант по строке, [`KindRow`]): в файле — хеш gs; свой ≠ ему, счёт вида > 0, рендер с
-/// видом в наборе = ему.
+/// Lines that left 'matched' by kind S1-50 (brief S1-50, 'Sets with gs references'; a variant per
+/// line, [`KindRow`]): the file holds the gs hash; the own ≠ it, the kind count > 0, the render
+/// with the kind in the set = it.
 const KIND_ROWS: &[KindRow] = &[
     KindRow {
         case: "dgc-page-g-dev",
@@ -252,22 +253,6 @@ const KIND_ROWS: &[KindRow] = &[
         why: CAL_WHY,
     },
     KindRow {
-        case: "dr-cal-rg@300",
-        device: "tiffsep",
-        dpi: 300,
-        kind: ColorKind::Cal,
-        also: &[],
-        why: CAL_WHY,
-    },
-    KindRow {
-        case: "dr-cal-rg@300",
-        device: "psdcmyk16",
-        dpi: 300,
-        kind: ColorKind::Cal,
-        also: &[],
-        why: CAL_WHY,
-    },
-    KindRow {
         case: "dr-cal-image",
         device: "tiffsep",
         dpi: 72,
@@ -284,22 +269,6 @@ const KIND_ROWS: &[KindRow] = &[
         why: CAL_WHY,
     },
     KindRow {
-        case: "dr-cal-image@300",
-        device: "tiffsep",
-        dpi: 300,
-        kind: ColorKind::Cal,
-        also: &[],
-        why: CAL_WHY,
-    },
-    KindRow {
-        case: "dr-cal-image@300",
-        device: "psdcmyk16",
-        dpi: 300,
-        kind: ColorKind::Cal,
-        also: &[],
-        why: CAL_WHY,
-    },
-    KindRow {
         case: "dr-cal-indexed",
         device: "tiffsep",
         dpi: 72,
@@ -311,22 +280,6 @@ const KIND_ROWS: &[KindRow] = &[
         case: "dr-cal-indexed",
         device: "psdcmyk16",
         dpi: 72,
-        kind: ColorKind::Cal,
-        also: &[],
-        why: CAL_WHY,
-    },
-    KindRow {
-        case: "dr-cal-indexed@300",
-        device: "tiffsep",
-        dpi: 300,
-        kind: ColorKind::Cal,
-        also: &[],
-        why: CAL_WHY,
-    },
-    KindRow {
-        case: "dr-cal-indexed@300",
-        device: "psdcmyk16",
-        dpi: 300,
         kind: ColorKind::Cal,
         also: &[],
         why: CAL_WHY,
@@ -387,28 +340,27 @@ const KIND_ROWS: &[KindRow] = &[
 const PAGE_CS_WHY: &str = "page group /CS /DeviceRGB without transparency in the resources: \
      by the standard the page is composed in RGB (S1-50 C9)";
 
-/// `/DefaultGray /DeviceGray` страницы: DeviceGray (ISO 32000-2 §8.6.5.6 — замена тем же
-/// пространством) — K = 1 − g (§10.3.2 → §10.4.2.3). Расходится только Black в 16 битах, у
-/// заливки и изображения Indexed с базой DeviceGray, запись 0x80 (`measurements.md` S1-50,
-/// «Шаг 3, окончание»): точное K = 127/255 — 32639 (его дают gs и кривая при R, 65535 − u),
-/// а u = ⌊f32(1 − g)·65535⌋ = 32638, и путь C базы Indexed даёт 32637 — квантование, а не
-/// другое правило.
-const GRAY16: &str = "Indexed с базой DeviceGray, запись 0x80: K = 1 − g без кривой (ISO \
-     32000-2 §10.3.2 → §10.4.2.3), u = ⌊f32(1 − g)·65535⌋ = 32638, путь C — K 32637; gs и \
-     кривая при R — 32639 (= 127/255): единица теряется на ⌊f32⌋ перед путём C, в 16 битах";
-/// Изолированная группа формы `/CS /DeviceGray` (свой `/DefaultGray` формы `/CS` группы не
-/// меняет — так рисует движок до посадки 7, толкования 13–14 брифа S1-50).
+/// `/DefaultGray /DeviceGray` of the page: DeviceGray (ISO 32000-2 §8.6.5.6 — replacement by the
+/// same space) — K = 1 − g (§10.3.2 → §10.4.2.3). Only Black at 16 bits differs, for the fill and
+/// for an Indexed image with a DeviceGray base, entry 0x80 (`measurements.md` S1-50, 'Step 3,
+/// ending'): the exact K = 127/255 — 32639 (given by gs and by the curve at R, 65535 − u), while u
+/// = ⌊f32(1 − g)·65535⌋ = 32638, and the path C of the Indexed base gives 32637 — quantization, not
+/// another rule.
+const GRAY16: &str = "Indexed with a DeviceGray base, entry 0x80: K = 1 − g without the curve (ISO 32000-2 §10.3.2 → §10.4.2.3), u = ⌊f32(1 − g)·65535⌋ = 32638, path C — K 32637; gs and the curve at R — 32639 (= 127/255): the unit is lost on ⌊f32⌋ before path C, at 16 bits";
+/// The isolated group of a form `/CS /DeviceGray` (the form's own `/DefaultGray` does not change
+/// the `/CS` of the group — this is how the engine draws before part 7, interpretations 13–14 of
+/// the brief S1-50).
 const GRAY_GROUP: &str = "буфер изолированной группы формы /CS /DeviceGray — K = 1 − b, \
      C = M = Y = 0 (ISO 32000-2 §11.7.2; §10.3.2 → §10.4.2.3); gs — связь sGrey → выход";
 
-/// Строка работы в [`KIND_ROWS`]: только обычный режим со сверкой с gs.
+/// A work line in [`KIND_ROWS`]: the normal mode only, checked against gs.
 fn kind_of(job: &Job<'_>) -> Option<&'static KindRow> {
     (!job.draft && job.by_gs())
         .then(|| kind_row(KIND_ROWS, &job.case.name, job.device.name(), job.case.dpi))
         .flatten()
 }
 
-/// Рендер с видом строки в наборе: хеш и размер.
+/// A render with the kind of the line in the set: the hash and the size.
 fn kind_hash(job: &Job<'_>, row: &KindRow) -> Result<(String, String), String> {
     own_seen(
         &job.case.pdf,
@@ -416,33 +368,35 @@ fn kind_hash(job: &Job<'_>, row: &KindRow) -> Result<(String, String), String> {
         job.device == Device::Psd16,
     )
     .map(|(r, ..)| (r.hash, format!("{}x{}", r.width, r.height)))
-    .map_err(|e| format!("рендер с видом: {e}"))
+    .map_err(|e| format!("render with the kind: {e}"))
 }
 
-/// Свой рендер по стандарту: хеш пластин и работа рендера.
+/// The own render by the standard: the hash of the plates and the work of the render.
 fn own_spent(job: &Job<'_>) -> Result<(String, ifpdf_render::Spent), String> {
     own_seen(&job.case.pdf, &job.options(), job.device == Device::Psd16)
         .map(|(r, ..)| (r.hash, r.spent))
         .map_err(|e| format!("рендер: {e}"))
 }
 
-/// Проверка строки варианта против хеша gs `file`.
+/// Check of a variant line against the gs hash `file`.
 fn kind_result(job: &Job<'_>, row: &KindRow, file: &str) -> Result<(), String> {
     let (own, spent) = own_spent(job)?;
     kind_row_check(row, &own, &spent, &kind_hash(job, row)?.0, file)
 }
 
-/// Проверка `pdf.by_standard` у строки «совпал»: без объявления — ни одного; с объявлением
-/// ([`Case::match_counted`]) — ровно одно, с частью текста `fragment`.
+/// Check of `pdf.by_standard` of a 'matched' line: without a declaration — none; with a declaration
+/// ([`Case::match_counted`]) — exactly one, with a part of the text `fragment`.
 pub fn standard_warnings(counted: Option<&str>, texts: &[String]) -> Result<(), String> {
     match (counted, texts) {
         (None, []) => Ok(()),
-        // «По стандарту» — только там, где рисунок расходится с gs (ревью диффа части 1,
-        // п. 7): у «совпал» `pdf.by_standard` нет.
-        (None, _) => Err(format!("pdf.by_standard у строки «совпал с gs»: {texts:?}")),
+        // 'By the standard' — only where the picture differs from gs (diff review of part 1, item
+        // 7): a 'matched' one has no `pdf.by_standard`.
+        (None, _) => Err(format!(
+            "pdf.by_standard on a row 'matched with gs': {texts:?}"
+        )),
         (Some(fragment), [one]) if one.contains(fragment) => Ok(()),
         (Some(fragment), _) => Err(format!(
-            "ждали одно pdf.by_standard с «{fragment}», вышло {texts:?}"
+            "expected one pdf.by_standard with '{fragment}', got {texts:?}"
         )),
     }
 }
@@ -523,7 +477,7 @@ impl Job<'_> {
         }
     }
 
-    /// Ожидание обычного режима этой работы.
+    /// Expectation of the normal mode of this work.
     fn expect(&self) -> Expect {
         match (self.device, self.case.psd) {
             (Device::Psd16, Some(expect)) => expect,
@@ -531,7 +485,7 @@ impl Job<'_> {
         }
     }
 
-    /// Пункт стандарта, если эта работа — «по стандарту».
+    /// The item of the standard, if this work is 'by the standard'.
     fn standard(&self) -> Option<&'static str> {
         match (self.draft, self.expect(), self.case.draft) {
             (false, Expect::StandardAs(clause), _) | (true, _, Draft::StandardAs(clause)) => {
@@ -541,8 +495,8 @@ impl Job<'_> {
         }
     }
 
-    /// Проверять ли обязательные коды в этой работе: в обычном режиме, если он рисует,
-    /// иначе в «черновике».
+    /// Whether to check the mandatory codes in this work: in the normal mode, if it draws,
+    /// otherwise in the 'draft'.
     fn checks_codes(&self) -> bool {
         let normal_draws = !matches!(self.expect(), Expect::NotReady(_) | Expect::Error);
         if self.draft {
@@ -577,8 +531,7 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     jobs
 }
 
-/// Свой рендер: растр `gsref` (у `psdcmyk16` — со свободными местами) и коды
-/// предупреждений.
+/// The own render: the `gsref` raster (for `psdcmyk16` — with free slots) and the warning codes.
 pub fn ours(
     pdf: &[u8],
     options: &Options,
@@ -587,7 +540,7 @@ pub fn ours(
     ours_standard(pdf, options, psd).map(|(rendered, codes, _)| (rendered, codes))
 }
 
-/// Свой рендер: пластины, коды предупреждений и тексты `pdf.by_standard`.
+/// The own render: the plates, the warning codes and the texts of `pdf.by_standard`.
 type Own = (gsref::Rendered, Vec<&'static str>, Vec<String>);
 
 /// The raster of the own render as the checks take it (S1-81-P6, pattern 1): plate hash,
@@ -612,7 +565,7 @@ fn reduced(pdf: &[u8], options: &Options, psd: bool) -> Result<OwnSeen, Error> {
         &ifpdf_model::Limits::default(),
     )
     .map_err(Error::Pdf)?;
-    let page = doc.page(1).expect("страница 1").map_err(Error::Pdf)?;
+    let page = doc.page(1).expect("page 1").map_err(Error::Pdf)?;
     render(&doc, &page, options).map(|r| {
         let codes = r.warnings.iter().map(|w| w.code).collect();
         let standard = r
@@ -669,7 +622,7 @@ fn ours_standard(pdf: &[u8], options: &Options, psd: bool) -> Result<Own, Error>
         &ifpdf_model::Limits::default(),
     )
     .map_err(Error::Pdf)?;
-    let page = doc.page(1).expect("страница 1").map_err(Error::Pdf)?;
+    let page = doc.page(1).expect("page 1").map_err(Error::Pdf)?;
     render(&doc, &page, options).map(|r| {
         let codes = r.warnings.iter().map(|w| w.code).collect();
         let standard = r
@@ -695,7 +648,7 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     {
         for code in &job.case.codes {
             if !codes.contains(code) {
-                return Err(format!("нет предупреждения {code}: {codes:?}"));
+                return Err(format!("no warning {code}: {codes:?}"));
             }
         }
     }
@@ -704,7 +657,7 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
             Ok((format!("error:{}", error.kind.code()), "-".into()))
         }
         (false, Expect::Error, other) => Err(format!(
-            "ждали ошибку модели, вышло {:?}",
+            "expected a model error, got {:?}",
             other.map(|_| "Ok")
         )),
         (false, Expect::NotReady(label), Err(Error::NotReady(missing))) => {
@@ -713,7 +666,7 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
                 .any(|m| m.features.iter().any(|f| job.case.forbid.contains(f)));
             if forbidden {
                 Err(format!(
-                    "в неготовом признаки {:?}: {missing:?}",
+                    "in the not-ready one the flags {:?}: {missing:?}",
                     job.case.forbid
                 ))
             } else if missing.iter().any(|m| m.task == label) {
@@ -730,7 +683,9 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
             if codes.contains(&"pdf.gs_limit") {
                 Ok((r.hash.clone(), format!("{}x{}", r.width, r.height)))
             } else {
-                Err(format!("вне эталона без pdf.gs_limit: {codes:?}"))
+                Err(format!(
+                    "outside the reference without pdf.gs_limit: {codes:?}"
+                ))
             }
         }
         (false, Expect::StandardAs(_), Ok((r, codes, _)))
@@ -740,14 +695,17 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
             if codes.contains(&"pdf.by_standard") {
                 Ok((r.hash.clone(), format!("{}x{}", r.width, r.height)))
             } else {
-                Err(format!("по стандарту без pdf.by_standard: {codes:?}"))
+                Err(format!(
+                    "by the standard without pdf.by_standard: {codes:?}"
+                ))
             }
         }
-        // `pdf.by_standard` у «совпал» — только объявленное (`standard_warnings`); хеш
-        // против gs и файла сверяют `with_gs` и `hashes`.
+        // `pdf.by_standard` of a 'matched' one — only the declared one (`standard_warnings`); the
+        // hash against gs and the file is checked by `with_gs` and `hashes`.
         (false, Expect::Match | Expect::Quant16(_), Ok((r, _, texts))) => {
-            // Записи вида Ц1 (бриф S1-50, «Наборы с эталонами gs»): «первого события» на
-            // строке «совпал» законна; точного под-счёта — только у строк [`GRAY_SAME`].
+            // Entries of kind Ts1 (brief S1-50, 'Sets with gs references'): 'of the first event' on
+            // a 'matched' line is legitimate; of the exact sub-count — only for the lines of
+            // [`GRAY_SAME`].
             let same = GRAY_SAME
                 .iter()
                 .any(|(name, device, _)| job.case.name == *name && job.device.name() == *device);
@@ -766,7 +724,8 @@ fn own_result(job: &Job<'_>) -> Result<(String, String), String> {
     }
 }
 
-/// Порядок плашек эталона `psdcmyk16` — как у своего рендера (см. `tests/color.rs`).
+/// The order of the spot colourants of the `psdcmyk16` reference — as in the own render (see
+/// `tests/color.rs`).
 fn in_order_of(reference: &gsref::Rendered, own: &[Vec<u8>]) -> gsref::Rendered {
     let names: Vec<&[u8]> = own
         .iter()
@@ -796,7 +755,7 @@ fn read_file(path: &str) -> BTreeMap<String, (String, String, String)> {
     {
         let cols: Vec<&str> = line.split('\t').collect();
         let [name, mode, device, dpi, sha, size, value] = cols[..] else {
-            panic!("строка {path}: {line}")
+            panic!("row {path}: {line}")
         };
         rows.insert(
             format!("{name}\t{mode}\t{device}\t{dpi}"),
@@ -806,7 +765,7 @@ fn read_file(path: &str) -> BTreeMap<String, (String, String, String)> {
     rows
 }
 
-/// gs — одним процессом разом (решение о нагрузке 2026-11-29).
+/// gs — one process at a time (load decision 2026-11-29).
 static GS: Mutex<()> = Mutex::new(());
 
 fn parallel<T: Send>(jobs: &[Job<'_>], f: impl Fn(&Job<'_>) -> T + Sync) -> Vec<T> {
@@ -835,28 +794,29 @@ fn parallel<T: Send>(jobs: &[Job<'_>], f: impl Fn(&Job<'_>) -> T + Sync) -> Vec<
         .collect()
 }
 
-/// Повторов имён случаев нет.
+/// No repeated case names.
 pub fn unique(cases: &[Case]) {
     let mut seen = std::collections::BTreeSet::new();
     for case in cases {
-        assert!(seen.insert(&case.name), "повтор имени {}", case.name);
+        assert!(seen.insert(&case.name), "repeat of the name {}", case.name);
     }
 }
 
-/// Свой рендер против файла (без gs).
+/// The own render against the file (without gs).
 pub fn hashes(cases: &[Case], path: &str, title: &str, hint: &str) {
     if std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1") {
-        eprintln!("{title}: пропуск — идёт пересчёт файла");
+        eprintln!("{title}: skipped — the file is being regenerated");
         return;
     }
     unique(cases);
-    let jobs = jobs(cases);
+    let suite = format!("{title} hashes");
+    let (jobs, _) = crate::common::shared::sample(&suite, jobs(cases), false);
     let file = read_file(path);
     let errors: Vec<String> = parallel(&jobs, |job| {
         let key = job.key();
         let sha = gsref::hex(&gsref::sha256(&job.case.pdf));
         let Some((file_sha, size, value)) = file.get(&key) else {
-            return Some(format!("{key}: нет строки в файле; {hint}"));
+            return Some(format!("{key}: no row in the file; {hint}"));
         };
         if *file_sha != sha {
             return Some(format!("{key}: вход изменился; {hint}"));
@@ -882,36 +842,38 @@ pub fn hashes(cases: &[Case], path: &str, title: &str, hint: &str) {
     let total = jobs.len();
     assert!(
         errors.is_empty(),
-        "{title}: {} из {total} не так:\n{}",
+        "{title}: {} of {total} wrong:\n{}",
         errors.len(),
         errors.join("\n")
     );
-    eprintln!("{title}: {total} из {total} по файлу");
+    eprintln!("{title}: {total} of {total} by the file");
 }
 
-/// Эталон gs против файла и своего рендера; пересчёт файла при `PDFE_RENDER_REGEN=1`.
+/// The gs reference against the file and the own render; regeneration of the file with
+/// `PDFE_RENDER_REGEN=1`.
 pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
     let regen = std::env::var_os("PDFE_RENDER_REGEN").is_some_and(|v| v == "1");
     if !gs_ready(title) {
-        assert!(!regen, "пересчёт файла — только с gs на macOS");
+        assert!(!regen, "regeneration of the file — only with gs on macOS");
         return;
     }
     unique(cases);
-    let jobs = jobs(cases);
+    let suite = format!("{title} with_gs");
+    let (jobs, _) = crate::common::shared::sample(&suite, jobs(cases), false);
     let cache = cache();
     let inputs = Temp::new("r11-inputs");
     let file = read_file(path);
     let thresholds = gsref::Thresholds::default();
     let reference_of = |job: &Job<'_>, name: &str, pdf: &[u8]| {
         let input = input(&inputs.0, name, pdf);
-        // У `tiffsep` — и композит `p1.tif` (A4).
+        // For `tiffsep` — also the composite `p1.tif` (A4).
         crate::common::shared::reference_full(&cache, &input, &job.recipe(), &GS)
     };
     let composites = AtomicUsize::new(0);
     let results = parallel(&jobs, |job| -> (String, Option<String>) {
         let key = job.key();
         let sha = gsref::hex(&gsref::sha256(&job.case.pdf));
-        // Строка варианта (бриф S1-50): с gs сверяется рендер с видом в наборе.
+        // A variant line (brief S1-50): the render with the kind in the set is checked against gs.
         let kind = kind_of(job);
         let own = match kind {
             Some(row) => kind_hash(job, row),
@@ -977,7 +939,8 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
             (job.draft, job.expect(), &gs, &own)
         {
             if own_hash == hash {
-                errors.push("квантование 16 бит, а свой совпал с gs: строка устарела".into());
+                errors
+                    .push("16-bit quantization, but the own matched gs: the line is stale".into());
             } else {
                 match ours(&job.case.pdf, &job.options(), psd) {
                     Ok((side, _)) => {
@@ -989,12 +952,12 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
                 }
             }
         }
-        // Строка варианта: свой по стандарту обязан отличаться от gs.
+        // A variant line: the own one by the standard must differ from gs.
         if kind.is_some()
             && let Some((_, hash)) = &gs
             && own_spent(job).is_ok_and(|(own, _)| own == *hash)
         {
-            errors.push("по стандарту = gs, а строка в KIND_ROWS".into());
+            errors.push("by the standard = gs, but the row is in KIND_ROWS".into());
         }
         let line_value = if job.by_gs() {
             match &gs {
@@ -1043,14 +1006,14 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
                                     })
                                     .collect();
                                 format!(
-                                    "{:?}; плоскостей {} / {}; {}",
+                                    "{:?}; planes {} / {}; {}",
                                     results.verdict(),
                                     side.plates.len(),
                                     reference.plates.len(),
                                     units.join(", ")
                                 )
                             });
-                            errors.push(format!("свой ≠ gs: {diff}"));
+                            errors.push(format!("own ≠ gs: {diff}"));
                         }
                         Err(e) => errors.push(e.clone()),
                     }
@@ -1079,7 +1042,7 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
                 (Some((_, _, value)), Some((want, _))) if value != want => {
                     errors.push(format!("файл {value} ≠ {want}; {hint}"))
                 }
-                (None, _) => errors.push(format!("нет строки в файле; {hint}")),
+                (None, _) => errors.push(format!("no row in the file; {hint}")),
                 _ => {}
             }
         }
@@ -1096,29 +1059,29 @@ pub fn with_gs(cases: &[Case], path: &str, title: &str, hint: &str) {
             text.push('\n');
         }
         fs::write(path, text).unwrap();
-        eprintln!("{path} пересчитан");
+        eprintln!("{path} regenerated");
     }
     let errors: Vec<String> = results.into_iter().filter_map(|(_, e)| e).collect();
     let total = jobs.len();
     let kept = if errors.is_empty() {
         String::new()
     } else {
-        format!(" (входы — {})", inputs.keep().display())
+        format!(" (inputs — {})", inputs.keep().display())
     };
     assert!(
         errors.is_empty(),
-        "{title} с gs{kept}: {} из {total} не так:\n{}",
+        "{title} with gs{kept}: {} of {total} wrong:\n{}",
         errors.len(),
         errors.join("\n")
     );
     eprintln!(
-        "{title} с gs: {total} из {total}; композит превью = tiffsep: {}",
+        "{title} with gs: {total} of {total}; the preview composite = tiffsep: {}",
         composites.into_inner()
     );
 }
 
-/// Свой растр против эталона с допуском `tolerance` отсчётов по каждой пластине в каждом
-/// пикселе: `None` — в допуске (те же пластины, тот же размер).
+/// The own raster against the reference with a tolerance of `tolerance` samples per plate at every
+/// pixel: `None` — within tolerance (the same plates, the same size).
 pub fn beyond(
     own: &gsref::Rendered,
     reference: &gsref::Rendered,
@@ -1136,7 +1099,7 @@ pub fn beyond(
         n
     };
     if names(own) != names(reference) {
-        return Some("пластины не те, что у gs".into());
+        return Some("the plates are not those of gs".into());
     }
     let samples = |p: &gsref::Plane| -> Vec<u32> {
         match &p.ink {
@@ -1147,12 +1110,12 @@ pub fn beyond(
     let mut worst = Vec::new();
     for theirs in &reference.plates {
         let Some(mine) = own.plates.iter().find(|p| p.name == theirs.name) else {
-            return Some("пластины не те, что у gs".into());
+            return Some("the plates are not those of gs".into());
         };
         let (a, b) = (samples(mine), samples(theirs));
         if a.len() != b.len() {
             return Some(format!(
-                "{}: отсчётов {} ≠ {}",
+                "{}: samples {} ≠ {}",
                 String::from_utf8_lossy(&theirs.name),
                 a.len(),
                 b.len()
@@ -1173,38 +1136,38 @@ pub fn beyond(
     }
     (!worst.is_empty()).then(|| {
         format!(
-            "квантование 16 бит: |Δ| > {tolerance}: {}",
+            "16-bit quantization: |Δ| > {tolerance}: {}",
             worst.join(", ")
         )
     })
 }
 
-/// Композит превью против композита `tiffsep` (A4): `None` — побайтно равны.
+/// The preview composite against the `tiffsep` composite (A4): `None` — byte-equal.
 fn composite_differs(
     job: &Job<'_>,
     options: &Options,
     reference: &gsref::Rendered,
 ) -> Option<String> {
     let Some(theirs) = &reference.composite else {
-        return Some("у эталона tiffsep нет композита".into());
+        return Some("the tiffsep reference has no composite".into());
     };
-    // Отказ открыть файл или страницу — расхождение, а не «композит равен» (ревью диффа
-    // части 3 S1-21, Н1).
+    // Failing to open a file or a page is a divergence, not 'the composite is equal' (diff review
+    // of part 3 of S1-21, N1).
     let doc = match ifpdf_model::Document::open(
         ifpdf_model::Bytes::from(job.case.pdf.clone()),
         &ifpdf_model::Limits::default(),
     ) {
         Ok(doc) => doc,
-        Err(e) => return Some(format!("композит: файл не открылся: {e}")),
+        Err(e) => return Some(format!("composite: the file did not open: {e}")),
     };
     let page = match doc.page(1) {
         Some(Ok(page)) => page,
-        Some(Err(e)) => return Some(format!("композит: страница 1 не открылась: {e}")),
-        None => return Some("композит: нет страницы 1".into()),
+        Some(Err(e)) => return Some(format!("composite: page 1 did not open: {e}")),
+        None => return Some("composite: no page 1".into()),
     };
     let rendered = match render(&doc, &page, options) {
         Ok(r) => r,
-        Err(e) => return Some(format!("композит: рендер {e}")),
+        Err(e) => return Some(format!("composite: render {e}")),
     };
     let plates = &rendered.plates;
     let own = preview_composite::compose(plates, 1, plates.width, plates.height, false);
@@ -1224,13 +1187,13 @@ fn composite_differs(
         .count();
     (diff > 0).then(|| {
         format!(
-            "композит превью ≠ tiffsep в {diff} пикселях; предупреждения {:?}",
+            "the preview composite ≠ tiffsep in {diff} pixels; warnings {:?}",
             own.warnings.iter().map(|w| w.code).collect::<Vec<_>>()
         )
     })
 }
 
-/// Свой рендер страницы с коды предупреждений (для откатов и точечных проверок).
+/// The own render of a page with the warning codes (for rollbacks and spot checks).
 pub fn render_codes(pdf: &[u8], draft: bool) -> Result<(String, Vec<&'static str>), Error> {
     let mut o = gs_options(DPI);
     o.draft = draft;

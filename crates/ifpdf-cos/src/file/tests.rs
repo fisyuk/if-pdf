@@ -1,4 +1,4 @@
-//! `File`: открытие, индекс ревизий, чтение и распаковка.
+//! `File`: open, revision index, reading and decoding.
 use super::*;
 use crate::testing::*;
 
@@ -16,10 +16,10 @@ pub(super) fn codes(warnings: &[Warning]) -> Vec<&'static str> {
     warnings.iter().map(|warning| warning.code).collect()
 }
 
-/// Отказ при открытии с видом `kind` и подстрокой `text`.
+/// An open refusal with the kind `kind` and the substring `text`.
 pub(super) fn refused(bytes: &[u8], kind: ErrorKind, text: &str) -> Error {
     let error = match open(bytes) {
-        Ok(_) => panic!("принят файл, где ожидалось «{text}»"),
+        Ok(_) => panic!("a file was accepted where '{text}' was expected"),
         Err(error) => error,
     };
     assert_eq!(error.kind, kind, "{error}");
@@ -27,14 +27,16 @@ pub(super) fn refused(bytes: &[u8], kind: ErrorKind, text: &str) -> Error {
     error
 }
 
-/// Значение живого объекта без места в файле: у потока — словарь и данные.
+/// The value of a live object without a place in the file: for a stream — the dictionary and the
+/// data.
 #[derive(Debug, PartialEq)]
 pub(super) enum Snap {
     Object(Object),
     Stream(Dict, Vec<u8>),
 }
 
-/// Живые записи и их тела; потоки объектов не входят — их члены видны сами.
+/// Live entries and their bodies; object streams are not included — their compressed objects are
+/// visible themselves.
 pub(super) fn snapshot(file: &File) -> BTreeMap<ObjId, Snap> {
     let mut out = BTreeMap::new();
     for (&number, entry) in &file.index().entries {
@@ -54,7 +56,7 @@ pub(super) fn snapshot(file: &File) -> BTreeMap<ObjId, Snap> {
     out
 }
 
-/// Живые записи и тела `pdf` совпадают с плоским PDF `expected`.
+/// The live entries and bodies of `pdf` match the flat PDF `expected`.
 pub(super) fn assert_latest(pdf: &[u8], expected: &[u8]) -> File {
     let file = open(pdf).unwrap();
     assert_eq!(snapshot(&file), snapshot(&open(expected).unwrap()));

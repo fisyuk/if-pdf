@@ -1,5 +1,5 @@
-//! Закреплённый держатель записи (бриф S1-32, Р3, A2): у всех записей одного держателя
-//! — один `Arc` из памяти сборки вида, при любом `cache_items`.
+//! The pinned holder of an entry (brief S1-32, R3, A2): all entries of one holder have one `Arc`
+//! from the open view build memory, at any `cache_items`.
 use std::sync::Arc;
 
 use ifpdf_cos::testing::{Builder, Row};
@@ -7,8 +7,7 @@ use ifpdf_cos::{Bytes, Limits, ObjId};
 
 use crate::Document;
 
-/// Общий `/Kids`: N узлов 10…, у каждого `/Kids 6 0 R`, в объекте 6 — одна прямая
-/// страница.
+/// A shared `/Kids`: N nodes 10…, each with `/Kids 6 0 R`, object 6 has one direct page.
 fn shared_kids(n: u32) -> Vec<u8> {
     let kids = (10..10 + n)
         .map(|number| format!("{number} 0 R"))
@@ -43,8 +42,8 @@ fn shared_kids(n: u32) -> Vec<u8> {
     builder.0
 }
 
-/// Без кеша каждый `File::get` — новый `Arc`; у N записей с держателем 6 закреплён
-/// один и тот же — из памяти сборки.
+/// Without a cache each `File::get` is a new `Arc`; the N entries with holder 6 are pinned to the
+/// same one — from the build memory.
 #[test]
 fn records_of_one_holder_share_one_arc() {
     const N: u32 = 50;

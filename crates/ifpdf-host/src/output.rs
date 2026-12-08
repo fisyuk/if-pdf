@@ -1,6 +1,6 @@
-//! Приёмник выходов механизма (бриф S1-46, Р3): файлы по имени пишутся потоком и
-//! фиксируются пачкой. Порта здесь нет: порт — понятие продукта, его приставку к текстам
-//! ошибок ставит переходник продукта.
+//! The engine's output sink (brief S1-46, R3): files by name are written as a stream and committed
+//! as a batch. There is no port here: the port is a product notion, the product adapter puts its
+//! prefix on the error texts.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -67,7 +67,7 @@ pub trait OutputSink: Send + Sync {
     fn kind(&self) -> SinkKind;
 }
 
-/// Зафиксированные файлы приёмника в память: имя → байты.
+/// The committed files of the sink in memory: name → bytes.
 type Stored = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
 /// An in-memory sink: a file is a buffer; on commit the buffer becomes the bytes of the file, taken
@@ -117,7 +117,7 @@ impl OutputSink for MemorySink {
     }
 }
 
-/// Файл приёмника в память.
+/// A sink file in memory.
 struct MemoryFile {
     name: String,
     cursor: Cursor<Vec<u8>>,
@@ -151,7 +151,7 @@ impl HostFile for MemoryFile {
             cursor,
             files,
         } = *self;
-        // Без запаса роста: выходы держатся до записи, удвоение держало бы 2×.
+        // Without growth reserve: the outputs are held until the write, doubling would hold 2×.
         let mut bytes = cursor.into_inner();
         bytes.shrink_to_fit();
         files
@@ -228,8 +228,8 @@ pub fn commit_all<L: Send>(
 mod tests {
     use super::*;
 
-    /// Файл в память: записанное потоком — байты файла после фиксации; повтор `take` —
-    /// `None`.
+    /// A file in memory: what was written by the stream is the bytes of the file after the commit;
+    /// a repeated `take` is `None`.
     #[test]
     fn memory_sink_keeps_committed_bytes() {
         let sink = MemorySink::new();
@@ -241,14 +241,14 @@ mod tests {
         b.write_all(b"beta").unwrap();
         a.seek(SeekFrom::Start(0)).unwrap();
         a.write_all(b"A").unwrap();
-        assert_eq!(sink.take("a.tif"), None, "до фиксации байтов нет");
+        assert_eq!(sink.take("a.tif"), None, "no bytes before the commit");
         commit_all(vec![("a", a), ("b", b)], 4).unwrap();
         assert_eq!(sink.take("a.tif").as_deref(), Some(&b"Alpha"[..]));
         assert_eq!(sink.take("b.tif").as_deref(), Some(&b"beta"[..]));
         assert_eq!(sink.take("a.tif"), None);
     }
 
-    /// Файл, который не фиксируется.
+    /// A file that is not committed.
     struct Broken(Cursor<Vec<u8>>, std::io::ErrorKind);
 
     impl Write for Broken {
@@ -272,8 +272,8 @@ mod tests {
         }
     }
 
-    /// Ошибка пачки — первая по порядку файлов, при любом числе потоков; остальные файлы
-    /// пачки фиксируются.
+    /// The batch error is the first in file order, at any number of threads; the other files of the
+    /// batch are committed.
     #[test]
     fn first_failure_by_file_order() {
         for threads in [0, 1, 2, 8] {
@@ -292,10 +292,10 @@ mod tests {
             ];
             match commit_all(files, threads) {
                 Err(CommitError::Write(label, err)) => {
-                    assert_eq!(label, 1, "потоков {threads}");
+                    assert_eq!(label, 1, "threads {threads}");
                     assert_eq!(err.kind(), std::io::ErrorKind::StorageFull);
                 }
-                other => panic!("потоков {threads}: {other:?}"),
+                other => panic!("threads {threads}: {other:?}"),
             }
             assert_eq!(sink.take("2").as_deref(), Some(&b""[..]));
         }

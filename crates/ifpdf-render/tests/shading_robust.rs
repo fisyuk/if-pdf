@@ -1,7 +1,7 @@
-//! A6 и A7 S1-19 (часть 2: типы 2 и 3). Устойчивость: без паники, итог — `Ok` или `Err`.
-//! Детерминизм: два рендера и рендер в четырёх потоках дают те же хеши пластин.
-//! Часть 3: типы 1, 4–7 — случайные словари и сетки, замены байта потока сетки,
-//! детерминизм с маской «плавного цвета»; «черновик» `prod-1…3` — `corpus.rs`.
+//! A6 and A7 S1-19 (part 2: types 2 and 3). Robustness: no panic, the result is `Ok` or `Err`.
+//! Determinism: two renders and a render in four threads give the same plate hashes. Part 3: types
+//! 1, 4–7: random dictionaries and meshes, byte replacements in the mesh stream, determinism with
+//! the 'smooth colour' mask; the 'draft' `prod-1…3` is in `corpus.rs`.
 
 #[allow(dead_code)]
 #[path = "shading/cases.rs"]
@@ -21,7 +21,7 @@ use common::*;
 use ifpdf_model::{Bytes, Document, Limits};
 use ifpdf_render::{Options, render};
 
-/// Рендер первой страницы: открытие и рендер могут отказать, но не упасть.
+/// A render of the first page: opening and rendering may refuse, but not fall.
 fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).ok()?;
     let page = doc.page(1)?.ok()?;
@@ -32,7 +32,7 @@ fn exercise(bytes: &[u8], options: &Options) -> Option<Result<String, String>> {
     )
 }
 
-/// Число десятичной записью, |v| до 10³⁰ (экспоненту лексер не читает).
+/// A number in decimal notation, |v| up to 10³⁰ (the lexer does not read an exponent).
 fn number(rng: &mut Lcg) -> String {
     match rng.below(7) {
         0 => format!("{}", rng.below(60) as i64 - 10),
@@ -49,7 +49,7 @@ fn numbers(rng: &mut Lcg, n: u64) -> String {
     (0..n).map(|_| number(rng)).collect::<Vec<_>>().join(" ")
 }
 
-/// Значение ключа: верного или неверного типа и длины.
+/// A key value: of the right or wrong type and length.
 fn value(rng: &mut Lcg, want: u64) -> String {
     match rng.below(10) {
         0 => "/Name".into(),
@@ -88,7 +88,7 @@ fn function(rng: &mut Lcg) -> String {
     }
 }
 
-/// Случайный словарь типа 2 или 3.
+/// A random dictionary of type 2 or 3.
 fn shading(rng: &mut Lcg) -> String {
     let kind = 2 + rng.below(2);
     let want = if kind == 2 { 4 } else { 6 };
@@ -118,13 +118,13 @@ fn shading(rng: &mut Lcg) -> String {
     out
 }
 
-/// Случайные словари типов 2 и 3 (зерно в тесте): 3 000 — в обычном прогоне.
+/// Random dictionaries of types 2 and 3 (the seed is in the test): 3 000 in the normal run.
 #[test]
 fn random_dictionaries() {
     random_dictionaries_n(3_000);
 }
 
-/// 100 000 случайных словарей (бриф A6) — release:
+/// 100 000 random dictionaries (brief A6) in release:
 /// `cargo test --release -p ifpdf-render --test shading_robust -- --ignored`.
 #[test]
 #[ignore]
@@ -132,8 +132,8 @@ fn random_dictionaries_100k() {
     random_dictionaries_n(100_000);
 }
 
-/// Страница 20 × 20 pt при 72 dpi, CTM и обтравка — случайные; паттерн — у каждой
-/// пятой; «черновик» — у каждой четвёртой.
+/// A page of 20 × 20 pt at 72 dpi, CTM and clip are random; a pattern on every fifth; the 'draft'
+/// on every fourth.
 fn random_dictionaries_n(count: u32) {
     let mut rng = Lcg(0x5119_a6a6);
     let (mut ok, mut err) = (0u32, 0u32);
@@ -178,11 +178,12 @@ fn random_dictionaries_n(count: u32) {
     }
     assert!(
         ok > count / 10 && err > count / 100,
-        "отрисовано {ok}, отказов {err}"
+        "rendered {ok}, refusals {err}"
     );
 }
 
-/// A7: два рендера — те же хеши; рендер одной страницы в четырёх потоках сразу — те же.
+/// A7: two renders give the same hashes; a render of one page in four threads at once gives the
+/// same.
 #[test]
 fn deterministic_and_thread_safe() {
     let picked: Vec<cases::Case> = cases::all()
@@ -194,24 +195,25 @@ fn deterministic_and_thread_safe() {
     assert!(picked.len() > 30);
     for case in &picked {
         let options = common::gs_options(150);
-        let first = exercise(&case.pdf, &options).expect("файл открывается");
-        let second = exercise(&case.pdf, &options).expect("файл открывается");
+        let first = exercise(&case.pdf, &options).expect("the file opens");
+        let second = exercise(&case.pdf, &options).expect("the file opens");
         assert_eq!(first, second, "{}", case.name);
         let threads: Vec<_> = std::thread::scope(|s| {
             let handles: Vec<_> = (0..4)
-                .map(|_| s.spawn(|| exercise(&case.pdf, &options).expect("файл открывается")))
+                .map(|_| s.spawn(|| exercise(&case.pdf, &options).expect("the file opens")))
                 .collect();
             handles.into_iter().map(|h| h.join().unwrap()).collect()
         });
         for got in threads {
-            assert_eq!(got, first, "{} в потоке", case.name);
+            assert_eq!(got, first, "{} in a thread", case.name);
         }
     }
 }
 
-// ---------- часть 3: типы 1, 4–7 ----------
+// ---------- part 3: types 1, 4–7 ----------
 
-/// Рендер первой страницы с маской «плавного цвета»: хеш пластин и маски.
+/// A render of the first page with the 'smooth colour' mask: the hash of the plates and of the
+/// mask.
 fn exercise_mask(bytes: &[u8], options: &Options) -> Option<Result<(String, String), String>> {
     let doc = Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).ok()?;
     let page = doc.page(1)?.ok()?;
@@ -244,8 +246,8 @@ fn exercise_mask(bytes: &[u8], options: &Options) -> Option<Result<(String, Stri
     )
 }
 
-/// Случайный словарь сетки (типы 4–7) и её данные: ключи верного и неверного типа и
-/// длины, данные 0…4 КБ; у трети — данные из правильных вершин.
+/// A random mesh dictionary (types 4–7) and its data: keys of the right and wrong type and length,
+/// data 0…4 KB; a third have data of valid vertices.
 fn mesh_shading(rng: &mut Lcg) -> (String, Vec<u8>) {
     let kind = 4 + rng.below(4);
     let space = [
@@ -287,7 +289,7 @@ fn mesh_shading(rng: &mut Lcg) -> (String, Vec<u8>) {
     (d, data)
 }
 
-/// Случайный словарь типа 1.
+/// A random type 1 dictionary.
 fn functional(rng: &mut Lcg) -> String {
     let f = match rng.below(4) {
         0 => "6 0 R".to_string(),
@@ -304,13 +306,13 @@ fn functional(rng: &mut Lcg) -> String {
     out
 }
 
-/// Случайные словари типов 1, 4–7 и сетки 0…4 КБ: 3 000 — в обычном прогоне.
+/// Random dictionaries of types 1, 4–7 and meshes of 0…4 KB: 3 000 in the normal run.
 #[test]
 fn random_meshes() {
     random_meshes_n(3_000);
 }
 
-/// 100 000 случайных словарей типов 1, 4–7 (бриф A6) — release:
+/// 100 000 random dictionaries of types 1, 4–7 (brief A6) in release:
 /// `cargo test --release -p ifpdf-render --test shading_robust -- --ignored`.
 #[test]
 #[ignore]
@@ -318,8 +320,8 @@ fn random_meshes_100k() {
     random_meshes_n(100_000);
 }
 
-/// Страница 20 × 20 pt при 72 dpi, CTM — случайная у трети; паттерн — у каждой пятой;
-/// «черновик» — у каждой четвёртой.
+/// A page of 20 × 20 pt at 72 dpi, the CTM is random on a third; a pattern on every fifth; the
+/// 'draft' on every fourth.
 fn random_meshes_n(count: u32) {
     let mut rng = Lcg(0x5119_a6a7);
     let (mut ok, mut err) = (0u32, 0u32);
@@ -369,12 +371,12 @@ fn random_meshes_n(count: u32) {
     }
     assert!(
         ok > count / 10 && err > count / 100,
-        "отрисовано {ok}, отказов {err}"
+        "rendered {ok}, refusals {err}"
     );
 }
 
-/// Замены байта потока сетки у пяти файлов синтетики (§17: 74 — тип 1, словарь; 80 —
-/// тип 4; 97 — тип 5; 99 — тип 6; 100 — тип 7): `per_file` позиций на файл.
+/// Byte replacements in the mesh stream of five synthetic files (§17: 74 is type 1, the dictionary;
+/// 80 is type 4; 97 is type 5; 99 is type 6; 100 is type 7): `per_file` positions per file.
 fn byte_replacements(per_file: u32) {
     let picked = ["r26-080", "r26-097", "r26-099", "r26-100", "r26-074"];
     let cases: Vec<cases::Case> = meshes::research26()
@@ -386,11 +388,12 @@ fn byte_replacements(per_file: u32) {
     for case in &cases {
         let pdf = &case.pdf;
         let find = |needle: &[u8]| pdf.windows(needle.len()).position(|w| w == needle);
-        // Поток объекта 5 — первый `stream` файла; у типа 1 — словарь объекта 5.
+        // The stream of object 5 is the first `stream` of the file; for type 1 it is the dictionary
+        // of object 5.
         let (from, to) = match (find(b"stream\n"), find(b"\nendstream")) {
             (Some(a), Some(b)) => (a + 7, b),
             _ => {
-                let a = find(b"5 0 obj").expect("объект 5");
+                let a = find(b"5 0 obj").expect("object 5");
                 (a, (a + 200).min(pdf.len()))
             }
         };
@@ -405,21 +408,21 @@ fn byte_replacements(per_file: u32) {
     }
 }
 
-/// Замены байта: по 500 позиций — в обычном прогоне.
+/// Byte replacements: 500 positions each in the normal run.
 #[test]
 fn mesh_byte_replacements() {
     byte_replacements(500);
 }
 
-/// Замены байта: по 10 000 позиций (бриф A6) — release.
+/// Byte replacements: 10 000 positions each (brief A6) in release.
 #[test]
 #[ignore]
 fn mesh_byte_replacements_10k() {
     byte_replacements(10_000);
 }
 
-/// A7, часть 3: случаи «плавного цвета» (§17 типов 1, 4–7 и семейства) — два рендера и
-/// четыре потока дают те же пластины и ту же маску.
+/// A7, part 3: the 'smooth colour' cases (§17 of types 1, 4–7 and the families): two renders and
+/// four threads give the same plates and the same mask.
 #[test]
 fn smooth_deterministic_and_thread_safe() {
     let picked: Vec<cases::Case> = meshes::research26()
@@ -431,29 +434,30 @@ fn smooth_deterministic_and_thread_safe() {
     assert!(picked.len() > 20);
     for case in &picked {
         let options = common::gs_options(150);
-        let first = exercise_mask(&case.pdf, &options).expect("файл открывается");
+        let first = exercise_mask(&case.pdf, &options).expect("the file opens");
         assert!(
             first.as_ref().is_ok_and(|(_, m)| !m.is_empty()),
             "{}: {first:?}",
             case.name
         );
-        let second = exercise_mask(&case.pdf, &options).expect("файл открывается");
+        let second = exercise_mask(&case.pdf, &options).expect("the file opens");
         assert_eq!(first, second, "{}", case.name);
         let threads: Vec<_> = std::thread::scope(|s| {
             let handles: Vec<_> = (0..4)
-                .map(|_| s.spawn(|| exercise_mask(&case.pdf, &options).expect("файл открывается")))
+                .map(|_| s.spawn(|| exercise_mask(&case.pdf, &options).expect("the file opens")))
                 .collect();
             handles.into_iter().map(|h| h.join().unwrap()).collect()
         });
         for got in threads {
-            assert_eq!(got, first, "{} в потоке", case.name);
+            assert_eq!(got, first, "{} in a thread", case.name);
         }
     }
 }
 
-// ---------- S1-28: решётка, Lab и ICC с `Range` вне [0, 1], `/ExtGState` паттерна ----------
+// ---------- S1-28: grid, Lab and ICC with `Range` outside [0, 1], the pattern's `/ExtGState`
+// ----------
 
-/// Пара чисел области: обычная, обратная или до 10³⁰.
+/// A pair of domain numbers: ordinary, reversed or up to 10³⁰.
 fn pair(rng: &mut Lcg) -> String {
     match rng.below(8) {
         0 => "1 0".into(),
@@ -463,9 +467,8 @@ fn pair(rng: &mut Lcg) -> String {
     }
 }
 
-/// Табличная функция: m входов 1–3, n выходов 1–64, `Size` 1–64 (отсчётов не больше 2¹²),
-/// `Order` 1 или 3, случайные `Encode`, `Decode`, `Range`; данные — случайные, иногда
-/// короче нужного.
+/// A table function: m inputs 1–3, n outputs 1–64, `Size` 1–64 (at most 2¹² samples), `Order` 1 or
+/// 3, random `Encode`, `Decode`, `Range`; the data are random, sometimes shorter than needed.
 fn r11_table(rng: &mut Lcg, m: u64, n: u64) -> Vec<u8> {
     let mut sizes = Vec::new();
     let mut total = 1u64;
@@ -503,8 +506,8 @@ fn r11_table(rng: &mut Lcg, m: u64, n: u64) -> Vec<u8> {
     stream(&dict, &data)
 }
 
-/// Пространство на n компонент: Lab и ICC со случайным `Range`, DeviceN (объект 8 —
-/// запасная функция на 64 входа), прочие — устройства.
+/// A space of n components: Lab and ICC with a random `Range`, DeviceN (object 8 is an alternate
+/// function of 64 inputs), the others are device spaces.
 fn r11_space(rng: &mut Lcg, n: u64) -> (String, Option<Vec<u8>>) {
     match n {
         1 => ("/DeviceGray".into(), None),
@@ -543,7 +546,7 @@ fn r11_space(rng: &mut Lcg, n: u64) -> (String, Option<Vec<u8>>) {
     }
 }
 
-/// `/ExtGState` паттерна: случайные ключи белого списка и вне его со случайными значениями.
+/// The pattern's `/ExtGState`: random keys from the allow-list and outside it with random values.
 fn r11_ext(rng: &mut Lcg) -> String {
     const KEYS: [&str; 16] = [
         "Type", "SM", "FL", "BM", "CA", "ca", "SMask", "TR", "TR2", "OP", "op", "OPM", "HT", "LW",
@@ -564,8 +567,8 @@ fn r11_ext(rng: &mut Lcg) -> String {
     format!(" /ExtGState <<{out} >>")
 }
 
-/// Случайная страница S1-28: шейдинг (тип 1 при m = 2, иначе 2 или 3) с табличной
-/// функцией (объект 6), иногда паттерном со случайным `/ExtGState`.
+/// A random S1-28 page: a shading (type 1 at m = 2, otherwise 2 or 3) with a table function (object
+/// 6), sometimes a pattern with a random `/ExtGState`.
 fn r11_page(rng: &mut Lcg) -> Vec<u8> {
     let m = [1u64, 1, 1, 2, 2, 2, 3][rng.below(7) as usize];
     let n = [1u64, 3, 3, 4, 4, 9, 32, 64][rng.below(8) as usize];
@@ -599,7 +602,7 @@ fn random_r11() {
     random_r11_n(2_000);
 }
 
-/// 100 000 случайных входов S1-28 (бриф A6) — release:
+/// 100 000 random inputs of S1-28 (brief A6) in release:
 /// `cargo test --release -p ifpdf-render --test shading_robust -- --ignored random_r11_100k`.
 #[test]
 #[ignore]
@@ -607,8 +610,8 @@ fn random_r11_100k() {
     random_r11_n(100_000);
 }
 
-/// Без паники, итог — `Ok` или `Err`; у каждого 50-го — два рендера и четыре потока с теми
-/// же хешами; «черновик» — у каждой третьей.
+/// No panic, the result is `Ok` or `Err`; on every 50th, two renders and four threads with the same
+/// hashes; the 'draft' on every third.
 fn random_r11_n(count: u32) {
     let mut rng = Lcg(0x5128_a6a6);
     let (mut ok, mut err) = (0u32, 0u32);
@@ -622,7 +625,7 @@ fn random_r11_n(count: u32) {
             Some(Err(_)) | None => err += 1,
         }
         if k % 50 == 0 {
-            assert_eq!(exercise(&bytes, &options), first, "вход {k}");
+            assert_eq!(exercise(&bytes, &options), first, "input {k}");
             let threads: Vec<_> = std::thread::scope(|s| {
                 let handles: Vec<_> = (0..4)
                     .map(|_| s.spawn(|| exercise(&bytes, &options)))
@@ -630,13 +633,13 @@ fn random_r11_n(count: u32) {
                 handles.into_iter().map(|h| h.join().unwrap()).collect()
             });
             for got in threads {
-                assert_eq!(got, first, "вход {k} в потоке");
+                assert_eq!(got, first, "input {k} in a thread");
             }
         }
     }
-    eprintln!("S1-28 A6: отрисовано {ok}, отказов {err}");
+    eprintln!("S1-28 A6: rendered {ok}, refusals {err}");
     assert!(
         ok > count / 10 && err > count / 100,
-        "отрисовано {ok}, отказов {err}"
+        "rendered {ok}, refusals {err}"
     );
 }

@@ -1,4 +1,4 @@
-//! Images in translatable spaces (S1-52 П2, brief П1д–П3, decision 1, step 1.1: image
+//! Images in translatable spaces (S1-52 P2, brief P1d–P3, decision 1, step 1.1: image
 //! XObjects): plates ±1 against the source render with `Flate`, `/Decode` folded, 1–16
 //! bits, `/Intent`, Gray and RGB targets, masks untouched, refusals and bombs; step 1.2:
 //! inline images.
@@ -143,7 +143,7 @@ fn converted(name: &str, make: &dyn Fn() -> Document, plan: &Plan) -> (Report, D
     let mut after = make();
     let report =
         run(&mut after, plan, &Limits::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
-    // Design «Принцип» (а): ±1 at 8 bits.
+    // Design 'Principle' (a): ±1 at 8 bits.
     for bits in [ifpdf_render::Bits::Eight] {
         let a = plates(&make(), plan, bits);
         let b = plates(&after, plan, bits);
@@ -253,7 +253,7 @@ fn converted_plates() {
     }
 }
 
-/// Т7: the image's `/Intent` decides, not the current intent; the same intent set by `ri`
+/// T7: the image's `/Intent` decides, not the current intent; the same intent set by `ri`
 /// gives the same data, another intent other data.
 #[test]
 fn image_intent() {
@@ -283,7 +283,7 @@ fn image_intent() {
     assert_ne!(own, relative);
 }
 
-/// Gray and RGB targets (S1-72 Р11): a 16-bit image sample reads as the group value the
+/// Gray and RGB targets (S1-72 R11): a 16-bit image sample reads as the group value the
 /// vector path writes for the same colour (`g`, `rg` operands).
 #[test]
 fn gray_and_rgb_targets() {
@@ -439,7 +439,7 @@ fn refusals() {
         code::CONTEXT,
         "image in different contexts",
     );
-    // An image the page and a soft mask both paint (П1д, decision 3): copy 7 converted for
+    // An image the page and a soft mask both paint (P1d, decision 3): copy 7 converted for
     // the page, the image 5 and the mask form 6 untouched.
     let make_shared = || {
         doc(
@@ -582,7 +582,7 @@ fn refusals() {
     }
 }
 
-/// Т16, step 1.3: a colour key on a converted image becomes a 1-bit `/Mask` image mask,
+/// T16, step 1.3: a colour key on a converted image becomes a 1-bit `/Mask` image mask,
 /// 1 where every source sample before `/Decode` lies in its key range (§8.9.6.4, 8.9.6.2);
 /// plates ±1 at 8 bits.
 #[test]
@@ -635,7 +635,7 @@ fn color_key_mask() {
     assert_eq!(rows, expected);
 }
 
-/// Т12, step 1.3: an image pre-blended with the soft mask's `/Matte` (§11.6.5.2,
+/// T12, step 1.3: an image pre-blended with the soft mask's `/Matte` (§11.6.5.2,
 /// c′ = m + α(c − m)): plates ±1 at 8 bits against the source render, the mask data and
 /// other keys byte for byte, `/Matte` the converted m (4 numbers in [0, 1]).
 #[test]
@@ -885,8 +885,8 @@ fn jpx_own_color() {
     );
 }
 
-/// `Dct` (brief, checks: «`Dct`: ΔE (Т13)»): an RGB XObject and an inline RGB image convert
-/// to 8-bit DeviceCMYK DCT data, ΔE00 within Т13 against the source render; the XObject gets
+/// `Dct` (brief, checks: '`Dct`: ΔE (T13)'): an RGB XObject and an inline RGB image convert
+/// to 8-bit DeviceCMYK DCT data, ΔE00 within T13 against the source render; the XObject gets
 /// `/Filter /DCTDecode`, the inline image `/F /DCT` and `/CS /CMYK`.
 #[test]
 fn dct_delta_e() {
@@ -947,7 +947,7 @@ fn dct_delta_e() {
     }
 }
 
-/// Т12 `/Matte` beyond 8-bit Flate masks: a soft mask written with `DCTDecode` (its decoded
+/// T12 `/Matte` beyond 8-bit Flate masks: a soft mask written with `DCTDecode` (its decoded
 /// samples drive the premultiplication) and a 16-bit parent (written at 16 bits with
 /// `Flate`): plates ±1 against the source render, the mask's data and keys unchanged except
 /// `/Matte`, which gets the four components of the target.
@@ -1146,12 +1146,12 @@ fn lab_of(model: Model, values: &[u16]) -> [f64; 3] {
     ]
 }
 
-/// Brief «Checks», images: lcms constants (`tests/data/s152_image_consts.txt`, made by
-/// `docs/tasks/S1-52/method/s152_image_consts_p2.py`: lcms 2 in floating point, no
-/// optimisation, no BPC) against the written samples, not a render. Intents 0–3 by the
-/// image's `/Intent` (Т7), 1/2/4/8/16 bits, `/Decode [1 0 1 0 1 0]`; CMYK on P, Gray (sGrey)
-/// and RGB (sRGB, an `ICCBased` sGrey source) targets. Tolerance: ±1 at 8 bits (principle (a)); at 16 bits 2/65535 or
-/// ΔE00 ≤ 0.1 through the target's P (principle (b), as `consts.rs`).
+/// Brief 'Checks', images: lcms constants (`tests/data/s152_image_consts.txt`, made by
+/// `docs/tasks/S1-52/method/s152_image_consts_p2.py`: lcms 2 in floating point, no optimization, no
+/// BPC) against the written samples, not a render. Intents 0–3 by the image's `/Intent` (T7),
+/// 1/2/4/8/16 bits, `/Decode [1 0 1 0 1 0]`; CMYK on P, Gray (sGrey) and RGB (sRGB, an `ICCBased`
+/// sGrey source) targets. Tolerance: ±1 at 8 bits (principle (a)); at 16 bits 2/65535 or ΔE00 ≤ 0.1
+/// through the target's P (principle (b), as `consts.rs`).
 #[test]
 fn image_constants() {
     type Pixel = (Vec<u32>, Vec<f64>);

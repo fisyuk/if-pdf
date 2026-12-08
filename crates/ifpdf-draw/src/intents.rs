@@ -1,6 +1,6 @@
-//! Output intents каталога: задать, заменить, убрать (бриф S1-45, Р2, Р3; ISO 32000-1,
-//! §14.11.5, табл. 365). Ядро пишет только ключ `/OutputIntents` каталога и новый поток
-//! профиля; ошибки — `draw.*`, предупреждений не пишет, а отдаёт [`IntentFacts`].
+//! Output intents of the catalog: set, replace, remove (brief S1-45, R2, R3; ISO 32000-1, §14.11.5,
+//! Table 365). The core writes only the catalog's `/OutputIntents` key and a new profile stream;
+//! errors are `draw.*`, it writes no warnings, but hands over [`IntentFacts`].
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::{Body, Bytes, Dict, Name, ObjId, Object, Put, StreamData, Version};
@@ -13,17 +13,17 @@ use crate::image::IccId;
 use crate::pdf::{decode_text, dict, name, text};
 use crate::version;
 
-/// Различных потоков профиля, сравниваемых с новым (Р3, Р7).
+/// Distinct profile streams compared with the new one (R3, R7).
 const REUSE: usize = 16;
 
-/// Предел строки намерения после кодирования, байт: свой (стандарт строки вне потоков
-/// содержимого не ограничивает, прил. C).
+/// The limit of an intent string after encoding, bytes: its own (the standard does not limit a
+/// string outside content streams, Annex C).
 const MAX_TEXT: usize = 32_767;
 
-/// Предел имени `/S`, байт (прил. C, табл. C.1).
+/// The limit of the `/S` name, bytes (Annex C, Table C.1).
 const MAX_NAME: usize = 127;
 
-/// `/OutputIntents` — PDF 1.4 (табл. 28).
+/// `/OutputIntents` is PDF 1.4 (Table 28).
 const INTENTS_VERSION: Version = Version { major: 1, minor: 4 };
 
 /// New intent (ISO 32000-1, Table 365).
@@ -110,7 +110,7 @@ pub struct IntentsEdited {
     pub facts: IntentFacts,
 }
 
-/// Значение текстового ключа для сравнения: нет, текст, не строка.
+/// The value of a text key for comparison: none, text, not a string.
 #[derive(Debug, Eq, PartialEq)]
 enum Text {
     Absent,
@@ -118,14 +118,14 @@ enum Text {
     Other,
 }
 
-/// Новый профиль: байты, каналы, ключ «длина, SHA-256».
+/// The new profile: bytes, channels, the key 'length, SHA-256'.
 struct NewProfile {
     bytes: std::sync::Arc<[u8]>,
     channels: u8,
     key: (usize, [u8; 32]),
 }
 
-/// Ключи распакованных профилей файла одного вызова (каждый поток — не больше раза).
+/// The keys of the decompressed profiles of the file for one call (each stream at most once).
 struct Keys<'d> {
     doc: &'d Document,
     max: usize,
@@ -133,8 +133,8 @@ struct Keys<'d> {
 }
 
 impl Keys<'_> {
-    /// Поток `id` — тот же профиль, что новый: `/N` = числу каналов, равны длина и
-    /// SHA-256 распакованных байтов (Р3).
+    /// Stream `id` is the same profile as the new one: `/N` equals the number of channels, the
+    /// length and the SHA-256 of the decompressed bytes are equal (R3).
     fn same(&mut self, id: ObjId, new: &NewProfile) -> Result<bool, Error> {
         if let Some(known) = self.known.get(&id) {
             return Ok(*known == Some(new.key));
@@ -186,7 +186,7 @@ fn check_text(key: &str, value: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Строки, `/S` и обязательность профиля и `/Info` (табл. 365, Р2).
+/// The strings, `/S` and the requirement of the profile and `/Info` (Table 365, R2).
 fn check_spec(spec: &OutputIntentSpec) -> Result<(), Error> {
     check_name(&spec.subtype)?;
     if spec.condition_identifier.is_empty() {
@@ -202,8 +202,8 @@ fn check_spec(spec: &OutputIntentSpec) -> Result<(), Error> {
             check_text(key, value)?;
         }
     }
-    // `Custom` — по определению не стандартное условие; иначе признак стандартного —
-    // указанный реестр (NPES PDF/X Application Notes v4 §2.16.4–2.16.5 по S1-42).
+    // `Custom` is by definition not a standard condition; otherwise the sign of a standard one is
+    // the specified registry (NPES PDF/X Application Notes v4 §2.16.4–2.16.5 per S1-42).
     let custom = spec.condition_identifier == "Custom";
     if (custom || spec.registry_name.is_none()) && (spec.profile.is_none() || spec.info.is_none()) {
         return Err(usage(
@@ -214,7 +214,7 @@ fn check_spec(spec: &OutputIntentSpec) -> Result<(), Error> {
     Ok(())
 }
 
-/// Текстовый ключ элемента: строка — декодированная, ссылка на строку — тоже.
+/// A text key of an item: a string is decoded, a reference to a string as well.
 fn text_of(doc: &Document, dict: &Dict, key: &[u8]) -> Result<Text, Error> {
     let object = match dict.get(key) {
         None => return Ok(Text::Absent),
@@ -238,9 +238,9 @@ fn text_spec(value: Option<&String>) -> Text {
     value.map_or(Text::Absent, |value| Text::Str(value.clone()))
 }
 
-/// Элемент равен новому (Р3): тот же `/S`, равные декодированные строки четырёх
-/// текстовых ключей табл. 365 (нет = нет), профиль — тот же поток или оба без
-/// профиля. `/Type` и ключи вне табл. 365 не сравниваются.
+/// An item equals the new one (R3): the same `/S`, equal decoded strings of the four text keys of
+/// Table 365 (none = none), the profile is the same stream or both have no profile. `/Type` and
+/// keys outside Table 365 are not compared.
 fn equal(
     doc: &Document,
     intent: &OutputIntent,
@@ -271,7 +271,8 @@ fn equal(
     }
 }
 
-/// Элементы прежнего массива как в файле: ссылка — ссылкой, прямой словарь — значением.
+/// The items of the previous array as in the file: a reference by reference, a direct dictionary by
+/// value.
 fn raw_items(doc: &Document) -> Result<Vec<Object>, Error> {
     let items = match doc.catalog().get(b"OutputIntents") {
         None => return Ok(Vec::new()),
@@ -288,7 +289,7 @@ fn raw_items(doc: &Document) -> Result<Vec<Object>, Error> {
     Ok(items)
 }
 
-/// Новый элемент: прямой словарь, ключи в порядке табл. 365 (ISO 32000-1, §14.11.5).
+/// A new item: a direct dictionary, keys in the order of Table 365 (ISO 32000-1, §14.11.5).
 fn element(spec: &OutputIntentSpec, profile: Option<ObjId>) -> Result<Object, Error> {
     let mut pairs = vec![
         ("Type", name("OutputIntent")),
@@ -313,25 +314,25 @@ fn element(spec: &OutputIntentSpec, profile: Option<ObjId>) -> Result<Object, Er
     Ok(Object::Dict(dict(pairs)?))
 }
 
-/// Место в новом массиве: прежний элемент с номером или новый.
+/// A place in the new array: the previous item with a number, or a new one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Slot {
     Old(usize),
     New,
 }
 
-/// Решение до фиксации.
+/// The decision before the commit.
 struct Outcome {
     action: IntentAction,
     removed: usize,
-    /// Новый массив; `None` — ничего не меняется.
+    /// The new array; `None` — nothing changes.
     slots: Option<Vec<Slot>>,
-    /// Равный поток файла для нового элемента или профиль оставленного (`Kept`).
+    /// An equal file stream for the new item, or the profile of the kept one (`Kept`).
     existing: Option<ObjId>,
 }
 
-/// Первый равный новому среди первых [`REUSE`] различных потоков `/DestOutputProfile`
-/// набора по порядку массива (в том числе убираемых).
+/// The first one equal to the new among the first [`REUSE`] distinct `/DestOutputProfile` streams
+/// of the set in array order (including those being removed).
 fn reuse(
     intents: &[OutputIntent],
     new: &NewProfile,
@@ -352,7 +353,7 @@ fn reuse(
     Ok(None)
 }
 
-/// `/S` элемента; нет — `None`.
+/// The `/S` of an item; none — `None`.
 fn subtype_of(intent: &OutputIntent) -> Option<&[u8]> {
     intent.subtype.as_ref().map(Name::as_bytes)
 }
@@ -394,7 +395,7 @@ fn decide(
             });
         }
     };
-    // Элемент без `/S` тем же не считается.
+    // An item without `/S` is not considered the same.
     let same: Vec<usize> = (0..intents.len())
         .filter(|&index| {
             intents
@@ -428,8 +429,8 @@ fn decide(
         }
     }
     let action = if same.is_empty() {
-        // Первое намерение берут gs (`-dUsePDFX3Profile`) и Mako: новый `GTS_PDFX` —
-        // в начало, иной `/S` — в конец.
+        // The first intent is taken by gs (`-dUsePDFX3Profile`) and Mako: a new `GTS_PDFX` goes to
+        // the front, another `/S` to the end.
         if spec.subtype == b"GTS_PDFX" {
             slots.insert(0, Slot::New);
         } else {
@@ -447,7 +448,7 @@ fn decide(
     })
 }
 
-/// Класс и поле размера нового профиля.
+/// The class and the size field of the new profile.
 fn describe(facts: &mut IntentFacts, new: &NewProfile) {
     facts.class = new
         .bytes
@@ -462,7 +463,7 @@ fn describe(facts: &mut IntentFacts, new: &NewProfile) {
         size.is_none_or(|size| usize::try_from(size).ok() != Some(new.bytes.len()));
 }
 
-/// Каталог — копия с новым `/OutputIntents` (прямой массив) или без ключа.
+/// The catalog is a copy with a new `/OutputIntents` (a direct array) or without the key.
 fn write_catalog(c: &mut Commit<'_, '_>, array: Vec<Object>) -> Result<(), Error> {
     let root = c
         .batch
@@ -561,7 +562,7 @@ impl Draw {
                 facts.version_low = Some(need);
             }
         }
-        // Профили набора после правки; `None` — новый поток.
+        // The profiles of the set after the edit; `None` — a new stream.
         let mut profiles: BTreeSet<Option<ObjId>> = BTreeSet::new();
         let old = |index: usize| intents.get(index).and_then(|intent| intent.profile);
         match &outcome.slots {

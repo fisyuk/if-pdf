@@ -85,7 +85,7 @@ impl Error {
             ffi::KIND_LIMIT => ErrorKind::Limit,
             ffi::KIND_USAGE => ErrorKind::Usage,
             ffi::KIND_MALFORMED => ErrorKind::Malformed,
-            // Неизвестный итог прослойки.
+            // An unknown shim result.
             _ => ErrorKind::Malformed,
         };
         let text = report.message();
@@ -185,7 +185,7 @@ impl JpegColor {
         }
     }
 
-    /// Число компонент, с которым цвет согласен; `None` у `Unknown`.
+    /// The number of components the colour agrees with; `None` for `Unknown`.
     fn components(self) -> Option<u8> {
         match self {
             JpegColor::Gray => Some(1),
@@ -313,7 +313,7 @@ pub fn decode(data: &[u8], limits: &Limits, color: Option<JpegColor>) -> Result<
         .header(memory, scans, color.map_or(-1, JpegColor::code))
         .map_err(|()| Error::from_report(decoder.report()))?;
 
-    // Оценка до выделения (урок S1-12).
+    // An estimate before allocation (the lesson of S1-12).
     if raw.precision != 8 {
         return Err(Error::new(
             ErrorKind::Unsupported,
@@ -476,7 +476,7 @@ pub fn icc_markers_size(len: usize) -> u64 {
     (len as u64).saturating_add(18 * chunks)
 }
 
-/// Профиль ICC для APP2: не пустой, не больше [`ICC_CHUNKS_MAX`] кусков.
+/// An ICC profile for APP2: not empty, at most [`ICC_CHUNKS_MAX`] chunks.
 fn check_icc(icc: Option<&[u8]>) -> Result<&[u8], Error> {
     match icc {
         None => Ok(&[]),
@@ -525,7 +525,7 @@ pub fn encode_with_icc(
     ffi::encode_icc(image.data, &args, icc).map_err(|report| Error::from_report(&report))
 }
 
-/// Проверка параметров сжатия и числа прослойки — общие у [`encode`] и [`Encoder`].
+/// Checking the compression parameters and the shim numbers, shared by [`encode`] and [`Encoder`].
 fn encode_args(
     width: u32,
     height: u32,

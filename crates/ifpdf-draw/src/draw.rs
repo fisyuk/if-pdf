@@ -1,6 +1,6 @@
-//! Реестр документа `Draw` (бриф S1-27, Р4, Р23): краски и их пространства, формы;
-//! фиксация — одна транзакция `Document::batch`, ошибка откатывает и документ, и
-//! привязки реестра, заведённые этой фиксацией.
+//! The document registry `Draw` (brief S1-27, R4, R23): colourants and their spaces, form XObjects;
+//! a commit is one `Document::batch` transaction, an error rolls back both the document and the
+//! registry bindings made by this commit.
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -17,7 +17,7 @@ use crate::limits::DrawLimits;
 use crate::pdf::{dict, name};
 use crate::version::{self, Feature};
 
-/// Счётчик реестров в процессе: `Drawing` помнит номер своего `Draw` (Р4).
+/// The process-wide registry counter: a `Drawing` remembers the number of its `Draw` (R4).
 static DRAWS: AtomicU64 = AtomicU64::new(0);
 
 /// A registry colourant.
@@ -85,7 +85,7 @@ pub struct Realized {
 #[derive(Clone, Debug)]
 pub(crate) struct InkEntry {
     pub(crate) ink: Ink,
-    /// Пространство в документе: своё или чужое того же определения (Р8).
+    /// A space in the document: its own or a foreign one of the same definition (R8).
     space: Option<ObjId>,
 }
 
@@ -95,7 +95,8 @@ pub(crate) struct SetEntry {
     space: Option<ObjId>,
 }
 
-/// ExtGState реестра (Р10): словарь, средства для версии и объект после фиксации.
+/// The registry's ExtGState (R10): the dictionary, the features for the version and the object
+/// after the commit.
 #[derive(Clone, Debug)]
 pub(crate) struct StateEntry {
     dict: Dict,
@@ -103,15 +104,16 @@ pub(crate) struct StateEntry {
     id: Option<ObjId>,
 }
 
-/// Форма реестра: объект и группа прозрачности (`Some(cs)` — форма с `/Group`).
+/// The registry's form XObject: the object and the transparency group (`Some(cs)` — a form XObject
+/// with `/Group`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FormEntry {
     pub(crate) id: ObjId,
     pub(crate) group: Option<Option<GroupSpace>>,
 }
 
-/// Привязка «значение → номер объекта», заведённая фиксацией: при ошибке забывается;
-/// у шрифта — снимок состояния до фиксации (Р17, Р23).
+/// A binding 'value → object number' made by a commit: forgotten on an error; for a font, a
+/// snapshot of the state before the commit (R17, R23).
 #[derive(Clone, Debug)]
 pub(crate) enum Bound {
     Ink(u32),
@@ -163,25 +165,25 @@ pub struct Draw {
     pub(crate) image_keys: BTreeMap<[u8; 32], u32>,
 }
 
-/// Открытая фиксация: ручка транзакции, предупреждения, привязки и версия.
+/// An open commit: the transaction handle, warnings, bindings and the version.
 pub(crate) struct Commit<'c, 'b> {
     pub(crate) batch: &'c mut Batch<'b>,
     pub(crate) warnings: Vec<Warning>,
     pub(crate) bound: Vec<Bound>,
     version: Option<Version>,
-    /// Шрифты, задетые фиксацией.
+    /// The fonts touched by the commit.
     pub(crate) fonts: std::collections::BTreeSet<u32>,
-    /// Шрифты, о запрете встраивания которых фиксация уже предупредила.
+    /// The fonts for whose embedding ban the commit has already warned.
     pub(crate) licensed: std::collections::BTreeSet<u32>,
 }
 
 impl Commit<'_, '_> {
-    /// Средство употреблено: версия не ниже его строки таблицы Р5.
+    /// A feature is used: the version is not below its row of the R5 table.
     pub(crate) fn need(&mut self, feature: Feature) {
         self.need_version(version::of(feature));
     }
 
-    /// Версия не ниже `version` (профиль ICC по табл. 67, Р5).
+    /// The version is not below `version` (the ICC profile per Table 67, R5).
     pub(crate) fn need_version(&mut self, version: Version) {
         self.version = Some(self.version.map_or(version, |current| current.max(version)));
     }
@@ -686,7 +688,8 @@ impl Draw {
             return Ok(id);
         }
         let ink = entry.ink.clone();
-        // Альтернатива ICC: профиль реестра — его число каналов и отпечаток.
+        // The ICC alternate colour space: the registry's profile — its number of channels and the
+        // fingerprint.
         let icc = match &ink {
             Ink::Spot {
                 alternate: Alternate::Icc(id, _),

@@ -1,72 +1,74 @@
-//! Стенд S1-52 П1а (бриф, п. 12; `design.md` Т13): строка на страницу.
+//! S1-52 P1a stand (brief, item 12; `design.md` T13): a line per page.
 //!
-//! `cargo run --release -p ifpdf-transform --example transform_stand -- <список>` — список
-//! строк `метка\tпуть[\tот-до]` (как у `transform_census`; `от-до` — страницы части файла); прогон с таймаутом и параллельно —
-//! `docs/tasks/S1-52/method/s152_census_run.py` с этим бинарником, сводка с воротами —
-//! `s152_stand_agg.py`.
+//! `cargo run --release -p ifpdf-transform --example transform_stand -- <list>` — a list of lines
+//! `label\tpath[\tfrom-to]` (as for `transform_census`; `from-to` — the pages of a part of the
+//! file); a run with a timeout and in parallel — `docs/tasks/S1-52/method/s152_census_run.py` with
+//! this binary, the summary with the gates — `s152_stand_agg.py`.
 //!
-//! Страница — отдельный документ: прочие страницы сняты `Document::remove_pages`, `run` с
-//! `Plan` — `ColorTarget::new(P, встроенные)`, `output_intent: Some(Keep)`,
-//! `blend: Some(Keep)`, `image_encode: Some(Flate)`; запись с `strip_unreachable`, выход
-//! открыт заново. Рендер исходника и выхода — 8 бит, `DPI`, профили `sources` и P
-//! («Принцип» (а): DeviceCMYK на P без связи).
+//! A page is a separate document: the other pages are removed by `Document::remove_pages`, `run`
+//! with a `Plan` — `ColorTarget::new(P, built-in)`, `output_intent: Some(Keep)`, `blend:
+//! Some(Keep)`, `image_encode: Some(Flate)`; written with `strip_unreachable`, the output opened
+//! anew. The source and the output are rendered at 8 bits, `DPI`, the profiles `sources` and P
+//! ('Principle' (a): DeviceCMYK on P without a link).
 //!
-//! Столбцы TSV: метка, страница (с 1), `class=`:
-//! - `match` — пластины совпали (±1 на 8 битах); `diff` — нет: `max=` (наибольшая
-//!   разница), `n=` (отсчётов с разницей > 1), `plane=` (первая такая пластина);
-//!   у обоих — `left=` (не в CMYK на выходе: перепись выхода, столбцы `rgb`, `icc1`,
-//!   `icc3`, `icc4`, `iccp`, `lab`, `cal` — покраски вне масок, без `d1` и `PaintType 2`;
-//!   `unprgb`, `downrgb`, `rollrgb`, `asrgb`, `unusedrgb` — потоки без вызовов с
-//!   переводимым цветом видов П1а);
-//! - `refused` — `run` отказал: `code=`, `kind=` (текст отказа);
-//! - `error` — отказ открытия, рендера или записи: `error=` (код; рендер — `source.render.…`
-//!   исходника, `output.render.…` выхода).
+//! TSV columns: label, page (from 1), `class=`:
+//! - `match` — the plates matched (±1 at 8 bits); `diff` — they did not: `max=` (the greatest
+//!   difference), `n=` (samples with a difference > 1), `plane=` (the first such plate); for both —
+//!   `left=` (not in CMYK on the output: the output census, columns `rgb`, `icc1`, `icc3`, `icc4`,
+//!   `iccp`, `lab`, `cal` — paintings outside masks, without `d1` and `PaintType 2`; `unprgb`,
+//!   `downrgb`, `rollrgb`, `asrgb`, `unusedrgb` — streams without calls with a convertible colour
+//!   of the P1a kinds);
+//! - `refused` — `run` refused: `code=`, `kind=` (the refusal text);
+//! - `error` — an open, render or write refusal: `error=` (the code; render — `source.render.…`
+//!   of the source, `output.render.…` of the output).
 //!
-//! Модель (S1-72 П1, бриф п. 12): `transform_stand [--model cmyk|gray|rgb] [--p <профиль>]
-//! <список>` — ключи и P как у `transform_census`; по умолчанию `cmyk`, прежний стенд. У `gray`
-//! и `rgb`: `Plan` с моделью и P (`sGrey-v4.icc`, `sRGB.icc`), `sources.cmyk` — встроенный CMYK;
-//! странице до рендера и `run` в памяти добавлены группа `/S /Transparency /CS` цели (`/Group`
-//! без `/CS` — дописан `/CS`; с `/CS` ≠ цели — отказ П1а) и неиспользуемая форма с `/Group` в её
-//! ресурсах (иначе рендер группу страницы не применяет: S1-72 `measurements.md`, шаг 4). Рендер
-//! обеих сторон — `Profiles` п. 6: слот модели — P, выход — O (`sources.cmyk` с нулевым байтом в
-//! конце), пластины O сравниваются на 8 битах. `left=` — «осталось не <модель>» (перепись выхода
-//! той же модели, `design.md` (в)); ошибка правки — `error=group.…`.
+//! Model (S1-72 P1, brief item 12): `transform_stand [--model cmyk|gray|rgb] [--p <profile>]
+//! <list>` — the keys and P as for `transform_census`; `cmyk` by default, the former stand. For
+//! `gray` and `rgb`: a `Plan` with the model and P (`sGrey-v4.icc`, `sRGB.icc`), `sources.cmyk` is
+//! the built-in CMYK; to the page before rendering and `run`, in memory, are added the target's `/S
+//! /Transparency /CS` group (a `/Group` without `/CS` — `/CS` is appended; with `/CS` ≠ the target
+//! — a P1a refusal) and an unused form with a `/Group` in its resources (otherwise the render does
+//! not apply the page group: S1-72 `measurements.md`, step 4). The render of both sides is
+//! `Profiles` item 6: the model's slot is P, the output's is O (`sources.cmyk` with a zero byte at
+//! the end), the plates of O are compared at 8 bits. `left=` — 'remained not <model>' (the output
+//! census of the same model, `design.md` (v)); an edit error — `error=group.…`.
 //!
-//! Группы (S1-52 П1в, бриф «Шаги», 3): `--blend keep|replace|keep-content` — `Plan::blend`
-//! (по умолчанию `keep`). Столбцы после `left=` у страниц, где `run` прошёл: `kept=`,
-//! `replaced=`, `kc=`, `kcp=`, `grpopm=`, `grpdev=` (`Report::groups`), `dn=` (обёртки и
-//! правленые установки DeviceN); `grpleft=` — группы вне масок на выходе с пространством не
-//! DeviceCMYK по имени (перепись выхода, `grp.*` без `dcmyk`, `dcmykd`; GWG R0030), `gwg=` —
-//! группы масок выхода против GWG 2015 §4.25 (`grpmaskgwg`). У `kept` или `replaced` > 0: `gbox=` — боксы
-//! покрасок в действующих группах не DeviceCMYK по имени (страница — при любом `/I`, форма — с
-//! `/I true`, вне масок), `gde=` — файл композита для `method/s152_de.py` (как `de=`, суффикс
-//! `g`): класс «ΔE» группы при `Keep` (Т13), ΔE в отчёт при `Replace`.
+//! Groups (S1-52 P1v, brief 'Steps', 3): `--blend keep|replace|keep-content` — `Plan::blend`
+//! (`keep` by default). Columns after `left=` for the pages where `run` passed: `kept=`,
+//! `replaced=`, `kc=`, `kcp=`, `grpopm=`, `grpdev=` (`Report::groups`), `dn=` (wrappers and edited
+//! DeviceN settings); `grpleft=` — groups outside masks on the output with a space not DeviceCMYK
+//! by name (the output census, `grp.*` without `dcmyk`, `dcmykd`; GWG R0030), `gwg=` — the output's
+//! mask groups against GWG 2015 §4.25 (`grpmaskgwg`). For `kept` or `replaced` > 0: `gbox=` — boxes
+//! of paintings in effective groups not DeviceCMYK by name (a page — at any `/I`, a form — with `/I
+//! true`, outside masks), `gde=` — the composite file for `method/s152_de.py` (as `de=`, suffix
+//! `g`): the 'ΔE' class of the group at `Keep` (T13), ΔE into the report at `Replace`.
 //!
-//! Плашки (S1-52 П1г, бриф «Шаги», 3): `--inks <шаблоны>` — `Plan::inks` (`all` — `["*"]`, как
-//! у переписи 2а). Страница с красками переписи (`unavailable` П1б) сравнивается с композитом
-//! исходника (краски без своих пластин), столбец `inks=` — `Report::inks`: определения, правки
-//! потоков, изображения, шейдинги, предупреждения. `bytes=` — FNV-1a 64 записи (сверка «с
-//! `inks` и без» на страницах без плашек). Ворота Д3 (бриф п. 6): у `kept` > 0 `gobox=` — боксы
-//! покрасок групп без `ca`/`CA` < 1, `/BM` ≠ Normal и мягкой маски ни у покраски, ни у групп над
-//! ней (`Paint` и состояние вызывающего у `Do` формы с группой), `gode=` — их композит (суффикс
-//! `o`); суд — `method/s152_d3_p1g.py`. Разбор «расхождения» с `inks`: `S152_INKS_REF=1` —
-//! столбец `s143=` — пластины выхода против пластин той же страницы после одного S1-43
-//! (`ifpdf_inks::plan_with` и `apply_untouched` с тем же `Convert`, запись и открытие заново):
-//! `match` (±1), `diff:<наибольшая разница>:<отсчётов > 1>` или код ошибки.
+//! Spot colourants (S1-52 P1g, brief 'Steps', 3): `--inks <patterns>` — `Plan::inks` (`all` —
+//! `["*"]`, as for census 2a). A page with the colourants of the census (`unavailable` of P1b) is
+//! compared with the composite of the source (colourants without plates of their own), the column
+//! `inks=` — `Report::inks`: definitions, stream edits, images, shadings, warnings. `bytes=` —
+//! FNV-1a 64 of the write (the 'with and without `inks`' cross-check on pages without spot
+//! colourants). Gate D3 (brief item 6): for `kept` > 0 `gobox=` — boxes of paintings of groups with
+//! no `ca`/`CA` < 1, `/BM` ≠ Normal and soft mask on the painting or on the groups above it
+//! (`Paint` and the caller's state at the `Do` of a form with a group), `gode=` — their composite
+//! (suffix `o`); the judgement is `method/s152_d3_p1g.py`. Analysis of a 'divergence' with `inks`:
+//! `S152_INKS_REF=1` — the column `s143=` — the output plates against the plates of the same page
+//! after one S1-43 (`ifpdf_inks::plan_with` and `apply_untouched` with the same `Convert`, written
+//! and opened anew): `match` (±1), `diff:<the greatest difference>:<samples > 1>` or an error code.
 //!
-//! Shadings (S1-52 П3): at `Report::shadings` > 0, `sbox=` — boxes of shading paints outside
-//! masks (`sh` over its clip, a type 2 pattern paint over its own box), `sde=` — their
-//! composite file for `method/s152_de.py` (suffix `s`): the «ΔE» class of Т13 on the shading
-//! field. Images with `/Interpolate true` outside masks join these boxes (coordinator ruling
-//! 2026-12-06, question 1), `ibox=` — their count. `ileft=` (after `gwg=`) — images and
-//! shadings of the output census still in a translatable space (`image`, `shading`).
+//! Shadings (S1-52 P3): at `Report::shadings` > 0, `sbox=` — boxes of shading paints outside masks
+//! (`sh` over its clip, a type 2 pattern paint over its own box), `sde=` — their composite file for
+//! `method/s152_de.py` (suffix `s`): the 'ΔE' class of T13 on the shading field. Images with
+//! `/Interpolate true` outside masks join these boxes (coordinator ruling 2026-12-06, question 1),
+//! `ibox=` — their count. `ileft=` (after `gwg=`) — images and shadings of the output census still
+//! in a translatable space (`image`, `shading`).
 //!
-//! Keep black (brief S1-54 Ч3а, step 7): `PDFE_STAND_KEEP_BLACK=<field>:<mode>` — the key of
+//! Keep black (brief S1-54 Ch3a, step 7): `PDFE_STAND_KEEP_BLACK=<field>:<mode>` — the key of
 //! `render_stand`, one of `cmyk:Pure`, `cmyk:KOnly`, `cmyk:LcmsKOnly`, `cmyk:LcmsKPlane`,
 //! `gray:Pure`, `gray:KOnly`, `rgb:Pure`; without the key — `KeepBlack::OFF`. The value goes to
-//! `ColorTarget::keep_black` and to stderr; the source is rendered in the mode, the output at
-//! `OFF` (method (a): `render(transform(doc, X), OFF)` against `render(doc, X)`). `gray:KOnly`
-//! is refused by `run` (part Ч3б): every page is `class=refused`.
+//! `ColorTarget::keep_black` and to stderr; the source is rendered in the mode, the output at `OFF`
+//! (method (a): `render(transform(doc, X), OFF)` against `render(doc, X)`). `gray:KOnly` is refused
+//! by `run` (part Ch3b): every page is `class=refused`.
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -82,15 +84,16 @@ use ifpdf_transform::{
 #[allow(dead_code)]
 mod census;
 
-/// Разрешение стенда: синтетика П1а (`tests/vector.rs`, `plates_equal_after_conversion`)
-/// рендерится при нём; самый узкий её объект — обводка 2 pt — даёт 2 отсчёта
-/// (`measurements.md`, «Посадка П1а», стенд).
+/// The stand resolution: the synthetic file of P1a (`tests/vector.rs`,
+/// `plates_equal_after_conversion`) is rendered at it; its narrowest object — a 2 pt stroke — gives
+/// 2 samples (`measurements.md`, 'Part P1a', the stand).
 const DPI: u32 = 72;
 
-/// Столбцы переписи выхода — переводимые пространства П1а основным пространством: покраски
-/// печатного содержимого и потоки без вызовов (`review-Ch2.md`, решение 4 ревью диффа); виды П1б
-/// с непереведённой базой или запасным (у DeviceCMYK перепись вида не даёт), `/Process` не
-/// DeviceCMYK и не P, записи `/Colorants` с переводимым запасным (ревью диффа П1б, рд8).
+/// Output census columns — the convertible spaces of P1a as the main space: paintings of the
+/// printing content and streams without calls (`review-Ch2.md`, decision 4 of the diff review); P1b
+/// kinds with an unconverted base or alternate (DeviceCMYK gives the census no kind), `/Process`
+/// not DeviceCMYK and not P, `/Colorants` entries with a convertible alternate (diff review of P1b,
+/// rd8).
 const LEFT: [&str; 21] = [
     "rgb",
     "cmyk",
@@ -120,7 +123,7 @@ fn main() -> ExitCode {
         Ok(parsed) => parsed,
         Err(e) => {
             eprintln!(
-                "transform_stand [--model cmyk|gray|rgb] [--p <профиль>] <список метка\\tпуть>: {e}"
+                "transform_stand [--model cmyk|gray|rgb] [--p <profile>] <list label\\tpath>: {e}"
             );
             return ExitCode::from(2);
         }
@@ -140,11 +143,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    // S1-54 Ч2, шаг 0: перепись объектов класса `BlackPaint` (модуль `black` ниже).
+    // S1-54 Ch2, step 0: a census of objects of the `BlackPaint` class (the `black` module below).
     if std::env::var("PDFE_STAND_BLACK").as_deref() == Ok("census") {
         return black::census(&text);
     }
-    // S1-54 Ч2, шаг 4: прогон `BlackPaint` (модуль `black_run` ниже).
+    // S1-54 Ch2, step 4: a `BlackPaint` run (the `black_run` module below).
     if std::env::var("PDFE_STAND_BLACK").as_deref() == Ok("run") {
         return black_run::stand(&text);
     }
@@ -175,7 +178,7 @@ fn main() -> ExitCode {
         let Some((label, rest)) = line.split_once('\t') else {
             continue;
         };
-        // Третий столбец `от-до` (страницы с 1, включительно) — часть большого файла.
+        // The third column `from-to` (pages from 1, inclusive) is a part of a large file.
         let (path, range) = match rest.split_once('\t') {
             Some((path, range)) => (path, range.split_once('-')),
             None => (rest, None),
@@ -188,7 +191,7 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Modes of `PDFE_STAND_KEEP_BLACK` (brief S1-54 Ч3а, step 7): the values of `render_stand`.
+/// Modes of `PDFE_STAND_KEEP_BLACK` (brief S1-54 Ch3a, step 7): the values of `render_stand`.
 const KEEP_BLACK_MODES: [(&str, KeepBlack); 7] = [
     ("cmyk:Pure", keep_cmyk(KeepCmyk::Pure)),
     ("cmyk:KOnly", keep_cmyk(KeepCmyk::KOnly)),
@@ -242,7 +245,7 @@ fn keep_black_arg() -> Result<KeepBlack, String> {
     }
 }
 
-/// `--blend` (П1в): `keep` (по умолчанию), `replace`, `keep-content`.
+/// `--blend` (P1v): `keep` (default), `replace`, `keep-content`.
 fn blend_arg() -> Result<Blend, String> {
     let mut args = std::env::args().skip(1);
     let mut blend = Blend::Keep;
@@ -278,7 +281,7 @@ fn plan(model: census::Model, p: Option<Vec<u8>>, blend: Blend) -> Plan {
     target.image_encode = Some(ImageEncode::Flate);
     let mut plan = Plan::default();
     plan.colors = Some(target);
-    // П1г: `--inks <шаблоны>` переписи (`census::args`).
+    // P1g: `--inks <patterns>` of the census (`census::args`).
     plan.inks = census::inks().map(|patterns| ifpdf_inks::Convert {
         inks: patterns.to_vec(),
         ..Default::default()
@@ -305,7 +308,8 @@ fn file(plan: &Plan, label: &str, path: &str, range: Option<(usize, usize)>) -> 
         .collect()
 }
 
-/// Класс страницы `number` из `count`; `Err` — код отказа открытия, рендера или записи.
+/// The class of the page `number` from `count`; `Err` — the code of an open, render or write
+/// refusal.
 fn page(
     plan: &Plan,
     label: &str,
@@ -337,10 +341,11 @@ fn page(
     with_group(&mut doc, plan)?;
     let source_full = source_plates(&doc, plan, &[]).map_err(|e| format!("source.{e}"))?;
     let source = &source_full.planes;
-    // П1б (бриф, п. 10 (б)): плашки и боксы — по исходнику, до `run`; П1в — и боксы групп.
+    // P1b (brief, item 10 (b)): spot colourants and boxes — by the source, before `run`; P1v — and
+    // the group boxes.
     let tints = tints(&doc);
-    // П1г: с `inks` краски переписи переводятся — композит исходника и у страниц без боксов
-    // запасных (изображения, шейдинги в Separation).
+    // P1g: with `inks` the census colourants are converted — the composite of the source also for
+    // pages without alternates' boxes (images, shadings in Separation).
     let inks = plan.inks.is_some() && tints.as_ref().is_ok_and(|t| !t.unavailable.is_empty());
     let composite_source = match &tints {
         Ok(t) if inks || !t.boxes.is_empty() || !t.groups.is_empty() => {
@@ -387,7 +392,7 @@ fn page(
     let hash = saved.bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
     });
-    // Отладка: `S152_DUMP=<файл>` — записать выход (последней страницы списка).
+    // Debugging: `S152_DUMP=<file>` — write the output (of the last page of the list).
     if let Some(dump) = std::env::var_os("S152_DUMP") {
         let _ = std::fs::write(dump, &saved.bytes[..]);
     }
@@ -395,7 +400,7 @@ fn page(
     let out_full = plates(&out, plan, &[]).map_err(|e| format!("output.{e}"))?;
     let converted = &out_full.planes;
     let mut left = left(&out);
-    // П1в: числа групп и DeviceN из `Report`; композит групп при `Keep`.
+    // P1v: the numbers of groups and DeviceN from `Report`; the composite of groups at `Keep`.
     let g = &report.groups;
     left = format!(
         "{left}\tkept={}\treplaced={}\tkc={}\tkcp={}\tgrpopm={}\tgrpdev={}\tdn={}",
@@ -455,7 +460,7 @@ fn page(
         };
         let gbox = tints.as_ref().map_or(0, |t| t.groups.len());
         left = format!("{left}\tgbox={gbox}\tgde={gde}");
-        // Ворота Д3 (П1г, бриф п. 6): непрозрачные боксы Normal без мягкой маски.
+        // Gate D3 (P1g, brief item 6): opaque Normal boxes without a soft mask.
         if g.kept > 0 {
             let gode = match (&tints, &composite_source, &composite_out) {
                 (Ok(t), _, _) if t.opaque.is_empty() => "none".to_string(),
@@ -466,7 +471,7 @@ fn page(
             left = format!("{left}\tgobox={gobox}\tgode={gode}");
         }
     }
-    // П3 (stop.md item 2): converted shadings — `sbox=` (boxes of shading paints outside
+    // P3 (stop.md item 2): converted shadings — `sbox=` (boxes of shading paints outside
     // masks), `sde=` (composite of both sides for `method/s152_de.py`, suffix `s`).
     let interpolated = tints.as_ref().map_or(0, |t| t.interpolated);
     if report.shadings > 0 || interpolated > 0 {
@@ -478,8 +483,8 @@ fn page(
         let sbox = tints.as_ref().map_or(0, |t| t.shadings.len());
         left = format!("{left}\tsbox={sbox}\tsde={sde}\tibox={interpolated}");
     }
-    // Переведённые запасные: столбцы `tint=` (боксов), `nch=` (из них NChannel), `de=` (файл
-    // композита для `method/s152_de.py` или код отказа).
+    // Converted alternates: the columns `tint=` (boxes), `nch=` (of them NChannel), `de=` (the
+    // composite file for `method/s152_de.py` or a refusal code).
     if !report.functions.is_empty() || report.colorants > 0 {
         let de = match (&tints, &composite_source, &composite_out) {
             (Err(e), ..) => format!("error.census.{e}"),
@@ -492,8 +497,8 @@ fn page(
         let (boxes, nch) = tints
             .as_ref()
             .map_or((0, 0), |t| (t.boxes.len(), t.nchannel));
-        // Рд4 ревью диффа: прирост записи страницы (та же запись исходника) и время
-        // `run` и записи — для замера сжатия новых функций.
+        // Rd4 of the diff review: the growth of the page write (the same write of the source) and
+        // the time of `run` and the write — to measure the compression of the new functions.
         let before = Document::open(bytes.clone(), &Limits::default())
             .and_then(|mut d| {
                 d.remove_pages(&others)?;
@@ -511,7 +516,7 @@ fn page(
              \trun_ms={run_ms}\tsave_ms={save_ms}"
         );
     }
-    // П1г: краски переписи переведены — сравнение с композитом исходника.
+    // P1g: the census colourants are converted — a comparison with the composite of the source.
     let source = match &composite_source {
         Some(Ok(c)) if inks => &c.planes,
         Some(Err(e)) if inks => return Err(format!("source.{e}")),
@@ -556,7 +561,8 @@ fn page(
     })
 }
 
-/// Пластины страницы после одного S1-43 (`plan_with`, `apply_untouched`) — разбор «расхождения».
+/// The plates of a page after one S1-43 (`plan_with`, `apply_untouched`) — the analysis of a
+/// 'divergence'.
 fn s143(
     bytes: &Bytes,
     others: &[usize],
@@ -580,7 +586,7 @@ fn s143(
     plates(&reopened, plan, &[])
 }
 
-/// Пластины страницы 1 (8 бит) с именами и размером.
+/// The plates of page 1 (8 bits) with names and size.
 struct Planes {
     width: u32,
     height: u32,
@@ -588,15 +594,15 @@ struct Planes {
     planes: Vec<Vec<u8>>,
 }
 
-/// Пластины страницы 1 (8 бит): рендер на P с профилями `sources`; `unavailable` — краски
-/// без своих пластин (композит П1б, бриф, п. 10 (б)). Keep black off: the side of the output
-/// (S1-54 Ч3а, step 7).
+/// The plates of page 1 (8 bits): a render on P with the `sources` profiles; `unavailable` —
+/// colourants without plates of their own (the P1b composite, brief, item 10 (b)). Keep black off:
+/// the side of the output (S1-54 Ch3a, step 7).
 fn plates(doc: &Document, plan: &Plan, unavailable: &[Vec<u8>]) -> Result<Planes, String> {
     plates_keep(doc, plan, unavailable, KeepBlack::OFF)
 }
 
 /// [`plates`] of the source: rendered in the mode of the plan (`ColorTarget::keep_black`,
-/// S1-54 Ч3а, step 7).
+/// S1-54 Ch3a, step 7).
 fn source_plates(doc: &Document, plan: &Plan, unavailable: &[Vec<u8>]) -> Result<Planes, String> {
     let keep_black = plan.colors.as_ref().ok_or("plan")?.keep_black;
     plates_keep(doc, plan, unavailable, keep_black)
@@ -654,30 +660,31 @@ fn plates_keep(
     })
 }
 
-/// Объекты исходника, нарисованные Separation или DeviceN (и базой Indexed и узора с ними), —
-/// боксы в координатах страницы (бриф П1б, п. 10): путь — описанный прямоугольник точек под
-/// CTM (обводка — плюс половина ширины линии), текст — квадрат 1 em под `Trm` каждого глифа
-/// (`/FontBBox` проход не даёт), трафарет — единичный квадрат под CTM; пересечение с боксом
-/// обтравки. `unavailable` — краски переписи страницы, кроме процессных, `/All`, `/None`.
+/// Source objects painted with Separation or DeviceN (and the base of Indexed and of a pattern with
+/// them) — boxes in page coordinates (brief P1b, item 10): a path is the bounding rectangle of the
+/// points under the CTM (a stroke — plus half the line width), text is a 1 em square under the
+/// `Trm` of each glyph (the pass does not give `/FontBBox`), a stencil is the unit square under the
+/// CTM; intersected with the clip box. `unavailable` — the colourants of the page census, except
+/// process ones, `/All`, `/None`.
 #[derive(Default)]
 struct Tints {
     boxes: Vec<[f64; 4]>,
-    /// П1в: боксы покрасок в действующих группах не DeviceCMYK по имени, вне масок.
+    /// P1v: boxes of paintings in effective groups not DeviceCMYK by name, outside masks.
     groups: Vec<[f64; 4]>,
-    /// П1г, ворота Д3: из `groups` — покраски без `ca`/`CA` < 1, `/BM` ≠ Normal и мягкой маски,
-    /// и так же у групп над ними.
+    /// P1g, gate D3: from `groups` — paintings without `ca`/`CA` < 1, `/BM` ≠ Normal and a soft
+    /// mask, and likewise on the groups above them.
     opaque: Vec<[f64; 4]>,
-    /// П3: boxes of shading paints outside masks: `sh` over its clip (the crop box without
-    /// one), a path or text painted with a type 2 pattern over its own box and clip; and
-    /// images with `/Interpolate true` over their unit square and clip (coordinator ruling
-    /// 2026-12-06, question 1: interpolation before or after conversion are both valid, so
-    /// these images are judged by Т13 like shadings).
+    /// P3: boxes of shading paints outside masks: `sh` over its clip (the crop box without one), a
+    /// path or text painted with a type 2 pattern over its own box and clip; and images with
+    /// `/Interpolate true` over their unit square and clip (coordinator ruling 2026-12-06, question
+    /// 1: interpolation before or after conversion are both valid, so these images are judged by
+    /// T13 like shadings).
     shadings: Vec<[f64; 4]>,
     /// Of `shadings`: the `/Interpolate true` image boxes.
     interpolated: usize,
-    /// Области вызовов: (в такой группе, в маске, над областью группа с `ca`/`CA` < 1, `/BM` ≠
-    /// Normal или мягкой маской); `page` — у группы страницы (виды аннотаций рисуются в её
-    /// пространстве).
+    /// Call scopes: (in such a group, in a mask, above the scope a group with `ca`/`CA` < 1, `/BM`
+    /// ≠ Normal or a soft mask); `page` — on the page group (annotation appearances are drawn in
+    /// its space).
     scopes: Vec<(bool, bool, bool)>,
     page: bool,
     nchannel: usize,
@@ -700,7 +707,7 @@ fn tints(doc: &Document) -> Result<Tints, String> {
         _ => return Err("page".to_string()),
     };
     // The renderer's page box is the MediaBox (as gs by default), clipped by the CropBox:
-    // boxes map by the MediaBox (S1-52 П3, pub:178: CropBox ≠ MediaBox shifted the boxes).
+    // boxes map by the MediaBox (S1-52 P3, pub:178: CropBox ≠ MediaBox shifted the boxes).
     let crop = page.media_box();
     let mut tints = Tints {
         crop: (crop.left, crop.bottom, crop.right, crop.top),
@@ -725,7 +732,8 @@ fn tints(doc: &Document) -> Result<Tints, String> {
     Ok(tints)
 }
 
-/// Пространство с запасным (Separation, DeviceN; база Indexed и узора): `Some(nchannel)`.
+/// A space with an alternate (Separation, DeviceN; the base of Indexed and of a pattern):
+/// `Some(nchannel)`.
 fn tint_kind(space: &ifpdf_content::ColorSpace) -> Option<bool> {
     use ifpdf_content::ColorSpace as Cs;
     match space {
@@ -805,8 +813,8 @@ impl ifpdf_content::Sink for Tints {
             }
             K::Text { glyphs, .. } => {
                 let mode = state.text.render;
-                // Матрицы глифов одинаковы (`Trm` начала показа) — квадрат вытягивается на
-                // число глифов (em); разные — квадрат 1 em под каждой.
+                // The glyph matrices are identical (the `Trm` of the show start) — the square is
+                // stretched by the number of glyphs (em); different — a 1 em square under each.
                 let same = glyphs.windows(2).all(|w| {
                     w[0].matrix.as_ref().map(|m| m.exact) == w[1].matrix.as_ref().map(|m| m.exact)
                 });
@@ -920,8 +928,8 @@ impl ifpdf_content::Sink for Tints {
                 self.page = foreign(g, true);
                 (self.page, mask, above)
             }
-            // Группа формы смешивается с фоном непрозрачностью, режимом и маской у `Do`
-            // (§11.6.6); без группы они уже в состоянии покрасок формы.
+            // A form's group is blended with the backdrop by the opacity, mode and mask at `Do`
+            // (§11.6.6); without a group they are already in the state of the form's paintings.
             S::Form {
                 group: Some(g),
                 caller,
@@ -946,7 +954,8 @@ impl ifpdf_content::Sink for Tints {
     }
 }
 
-/// `/BM` — Normal: имя `/Normal` или `/Compatible` (ISO 32000-2 §11.3.5), у массива — первое имя.
+/// `/BM` is Normal: the name `/Normal` or `/Compatible` (ISO 32000-2 §11.3.5), for an array the
+/// first name.
 fn normal(blend: &Object) -> bool {
     let name = match blend {
         Object::Array(items) => items.first().and_then(Object::as_name),
@@ -955,9 +964,9 @@ fn normal(blend: &Object) -> bool {
     matches!(name, Some(b"Normal" | b"Compatible"))
 }
 
-/// Действующая группа (страница — при любом `/I`, форма — с `/I true`; бриф П1в, п. 1) с
-/// пространством не DeviceCMYK по имени в словаре (ICC = P — тоже: лишний бокс у совпавшей
-/// страницы проходит пороги).
+/// An effective group (a page — at any `/I`, a form — with `/I true`; brief P1v, item 1) with a
+/// space not DeviceCMYK by name in the dictionary (ICC = P too: an extra box on a matching page
+/// passes the thresholds).
 fn foreign(group: &ifpdf_content::Group, page: bool) -> bool {
     if !page && !group.isolated {
         return false;
@@ -981,11 +990,11 @@ fn foreign(group: &ifpdf_content::Group, page: bool) -> bool {
     }
 }
 
-/// Композит обеих сторон для `method/s152_de.py`: `S152_DE_DIR/<метка>-<страница>.de` —
-/// строка `ширина высота боксов`, строки боксов в пикселях `x0 y0 x1 y1` (запас 1 пиксель,
-/// пересечение со страницей), затем C, M, Y, K исходника и выхода по `ширина·высота` байт.
-/// Вернуть имя файла; без `S152_DE_DIR` — `off`. `boxes` — боксы (запасные или группы, П1в),
-/// `suffix` — к имени файла (`<метка>-<страница><suffix>.de`).
+/// The composite of both sides for `method/s152_de.py`: `S152_DE_DIR/<label>-<page>.de` — a line
+/// `width height boxes`, box lines in pixels `x0 y0 x1 y1` (a margin of 1 pixel, intersected with
+/// the page), then C, M, Y, K of the source and of the output by `width·height` bytes. Return the
+/// file name; without `S152_DE_DIR` — `off`. `boxes` — the boxes (alternates or groups, P1v),
+/// `suffix` — appended to the file name (`<label>-<page><suffix>.de`).
 fn dump(
     label: &str,
     number: usize,
@@ -1021,7 +1030,8 @@ fn dump(
     let mut text = String::new();
     let mut boxes = Vec::new();
     for [x0, y0, x1, y1] in boxes_in {
-        // Пиксели — по `/CropBox` и `/Rotate` страницы 1 исходника (рендер — так же).
+        // Pixels — by the `/CropBox` and `/Rotate` of page 1 of the source (the render does the
+        // same).
         let px = |x: f64, y: f64| -> (f64, f64) {
             let (l, bt, r, t) = tints.crop;
             match tints.rotate {
@@ -1058,9 +1068,9 @@ fn dump(
     }
 }
 
-/// Группа страницы `/S /Transparency /CS` цели и неиспользуемая форма с `/Group` в ресурсах
-/// страницы 1 — в памяти (модели `Gray` и `Rgb`; у `Cmyk` документ не трогается). `/Group` с
-/// `/CS` остаётся как есть: `/CS` ≠ цели — отказ П1а у `run`.
+/// The page group `/S /Transparency /CS` of the target and an unused form with a `/Group` in the
+/// resources of page 1 — in memory (the models `Gray` and `Rgb`; for `Cmyk` the document is not
+/// touched). A `/Group` with `/CS` stays as is: `/CS` ≠ the target — a P1a refusal of `run`.
 fn with_group(doc: &mut Document, plan: &Plan) -> Result<(), String> {
     let code = |e: ifpdf_model::Error| format!("group.{}", e.kind.code());
     let space = match plan.colors.as_ref().map(|t| t.model) {
@@ -1120,14 +1130,14 @@ fn with_group(doc: &mut Document, plan: &Plan) -> Result<(), String> {
     doc.put(id, Put::Object(Object::Dict(dict))).map_err(code)
 }
 
-/// Покраски не в CMYK на выходе — перепись выхода; отказ переписи — `err`.
+/// Paintings not in CMYK on the output — the output census; a census refusal — `err`.
 fn left(doc: &Document) -> String {
     let rows = census::rows("out", doc);
     let mut total = 0usize;
-    // П1в: группы вне масок не DeviceCMYK по имени (GWG R0030) и группы масок против GWG 2015
-    // §4.25 — столбцы `grpleft=`, `gwg=`.
+    // P1v: groups outside masks not DeviceCMYK by name (GWG R0030) and mask groups against GWG 2015
+    // §4.25 — the columns `grpleft=`, `gwg=`.
     let (mut groups, mut gwg) = (0usize, 0usize);
-    // S1-52 П1д–П3: images and shadings still in a translatable space (`image`, `shading`
+    // S1-52 P1d–P3: images and shadings still in a translatable space (`image`, `shading`
     // of the output census) — column `ileft=`.
     let mut painted = 0usize;
     for row in &rows {
@@ -1156,7 +1166,7 @@ fn left(doc: &Document) -> String {
     format!("{total}\tgrpleft={groups}\tgwg={gwg}\tileft={painted}")
 }
 
-/// Текст отказа одной строкой TSV.
+/// A refusal text as one TSV line.
 fn clean(text: &str) -> String {
     let flat: String = text
         .chars()
@@ -1165,34 +1175,37 @@ fn clean(text: &str) -> String {
     flat.chars().take(300).collect()
 }
 
-/// S1-54 Ч2, шаг 0 (бриф, «Ч2», «Шаги», 0): перепись объектов класса `BlackPaint` —
-/// `PDFE_STAND_BLACK=census transform_stand <список>`, строка на страницу.
+/// S1-54 Ch2, step 0 (brief, 'Ch2', 'Steps', 0): a census of objects of the `BlackPaint` class —
+/// `PDFE_STAND_BLACK=census transform_stand <list>`, a line per page.
 ///
-/// Класс (Т7): текст шрифтом не Type 3 в режиме `Tr` с рисованием и путь с заливкой или
-/// обводкой в DeviceGray, DeviceRGB, DeviceCMYK, ICCBased N = 1, 3, 4, CalGray, CalRGB,
-/// CalCMYK, Lab (пространство — после замены `/Default*`). Проход — `Interpreter::run` с
-/// печатными аннотациями. Столбцы (ненулевые; числа — покраски, места — span):
-/// - `t_<вид>`, `v_<вид>` — текст и пути класса вне масок, глифов Type 3 и `PaintType 2` по
-///   виду пространства (`gray`, `rgb`, `cmyk`, `icc1`, `icc3`, `icc4`, `iccp` — ICCBased =
-///   встроенному P, `cal`, `lab`); `t3` — текст шрифтом Type 3 в пространстве класса;
-///   `tnon`, `vnon` — текст и пути в прочих пространствах; `tr` — текст класса в режиме
-///   `Tr` 4–6;
-/// - где: `inform`, `inannot`, `inpat` — покраски класса в формах, видах аннотаций, ячейках
-///   узоров с цветом (по внутренней области); `inglyph`, `inmask` — покраски, которые были
-///   бы классом, в глифах Type 3 и группах мягких масок (не трогаются, Т11);
-/// - возврат цвета (Т10): `inh_dev`, `inh_named` — покраски класса в форме, ячейке или виде
-///   с цветом, заданным вне её потока (Device — синтез, прочее — кандидат
-///   `transform.context`); `init` — покраска класса начальным цветом страницы;
-/// - `ctx` — места рисования класса, которые по вызовам документа видят разные цвета или
-///   источники (верхняя граница `transform.context`; страница первого вызова);
-/// - Т9: `dg`, `dc` — покраски класса в области с `/DefaultGray`, `/DefaultCMYK`; `dgdc` —
-///   с обоими, `/DefaultCMYK` ≠ встроенного P (кандидат `transform.context`); `opm_cmyk`,
-///   `opm_iccp`, `opm_other` — покраски класса под действующим `op`/`OP` с OPM 1 в
-///   DeviceCMYK, в ICCBased = P и в прочих пространствах класса; `dgop` — из `opm_other`
-///   под `/DefaultGray` (кандидат `transform.context`, Т9 п. 2);
-/// - потоки без вызовов — столбцы переписи S1-52 (`unp`, `down`, `roll`, `as`, `unused`):
-///   корни, верхняя граница потоков без вызовов с объектами класса;
-/// - `error` — отказ открытия или прохода (код).
+/// The class (T7): text with a font that is not Type 3 in a `Tr` mode with painting, and a path
+/// with a fill or stroke in DeviceGray, DeviceRGB, DeviceCMYK, ICCBased N = 1, 3, 4, CalGray,
+/// CalRGB, CalCMYK, Lab (the space is after the `/Default*` replacement). The pass is
+/// `Interpreter::run` with printing annotations. Columns (non-zero; numbers are paintings, places
+/// are spans):
+/// - `t_<kind>`, `v_<kind>` — text and paths of the class outside masks, Type 3 glyphs and
+///   `PaintType 2` by the kind of space (`gray`, `rgb`, `cmyk`, `icc1`, `icc3`, `icc4`, `iccp` —
+///   ICCBased = the built-in P, `cal`, `lab`); `t3` — text with a Type 3 font in a space of the
+///   class; `tnon`, `vnon` — text and paths in other spaces; `tr` — text of the class in a `Tr`
+///   mode 4–6;
+/// - where: `inform`, `inannot`, `inpat` — paintings of the class in forms, annotation appearances,
+///   cells of patterns with colour (by the innermost scope); `inglyph`, `inmask` — paintings that
+///   would be of the class, in Type 3 glyphs and soft mask groups (not touched, T11);
+/// - return of the colour (T10): `inh_dev`, `inh_named` — paintings of the class in a form, a cell
+///   or an appearance with a colour set outside its stream (Device — synthesis, the rest — a
+///   candidate of `transform.context`); `init` — a painting of the class with the initial colour of
+///   the page;
+/// - `ctx` — drawing places of the class that see different colours or
+///   sources across the calls of the document (an upper bound of `transform.context`; the page of
+///   the first call);
+/// - T9: `dg`, `dc` — paintings of the class in a scope with `/DefaultGray`, `/DefaultCMYK`; `dgdc`
+///   — with both, `/DefaultCMYK` ≠ the built-in P (a candidate of `transform.context`); `opm_cmyk`,
+///   `opm_iccp`, `opm_other` — paintings of the class under an effective `op`/`OP` with OPM 1 in
+///   DeviceCMYK, in ICCBased = P and in other spaces of the class; `dgop` — of `opm_other` those
+///   under `/DefaultGray` (a candidate of `transform.context`, T9 item 2);
+/// - streams without calls — the census columns of S1-52 (`unp`, `down`, `roll`, `as`, `unused`):
+///   roots, an upper bound of the streams without calls with objects of the class;
+/// - `error` — an open or pass refusal (the code).
 mod black {
     use std::collections::{BTreeMap, BTreeSet};
     use std::io::Write;
@@ -1206,7 +1219,7 @@ mod black {
     use ifpdf_model::{Body, Bytes, Category, Document, Limits, ObjId, Object, Resources};
 
     const DECODE: usize = 64 << 20;
-    /// Столбец → число покрасок страницы.
+    /// Column → the number of paintings of the page.
     type Counts = BTreeMap<&'static str, usize>;
     const UNCALLED: [&str; 5] = ["unp", "down", "roll", "as", "unused"];
 
@@ -1254,7 +1267,7 @@ mod black {
             Ok(read) => read.value,
             Err(e) => return vec![format!("{label}\t0\terror={}", e.kind.code())],
         };
-        // Корни потоков без вызовов — из переписи S1-52 (те же правила обхода).
+        // Roots of streams without calls — from the S1-52 census (the same traversal rules).
         let mut uncalled: BTreeMap<usize, Vec<String>> = BTreeMap::new();
         for row in super::census::rows(label, &doc) {
             let mut fields = row.split('\t').skip(1);
@@ -1327,8 +1340,8 @@ mod black {
         frames: Vec<Frame>,
         same_p: BTreeMap<ObjId, bool>,
         counts: BTreeMap<&'static str, usize>,
-        /// Место рисования класса (span, заливка) → подписи цвета по вызовам и страница
-        /// первого вызова.
+        /// A drawing place of the class (span, fill) → colour signatures per call and the page
+        /// of the first call.
         places: BTreeMap<(Span, bool), (BTreeSet<String>, usize)>,
     }
 
@@ -1381,7 +1394,7 @@ mod black {
                 .is_some_and(|id| self.is_p_id(id))
         }
 
-        /// Вид пространства класса (Т7); `None` — не класс.
+        /// The space kind of the class (T7); `None` — not the class.
         fn kind(&mut self, space: &ColorSpace) -> Option<&'static str> {
             Some(match space {
                 ColorSpace::DeviceGray => "gray",
@@ -1400,7 +1413,7 @@ mod black {
             })
         }
 
-        /// `/DefaultGray` и `/DefaultCMYK` ≠ P в ресурсах покраски.
+        /// `/DefaultGray` and `/DefaultCMYK` ≠ P in the painting resources.
         fn defaults(&mut self, resources: &Resources<'_>) -> (bool, bool, bool) {
             let found = |name: &[u8]| {
                 resources
@@ -1430,7 +1443,7 @@ mod black {
             self.frames.last().copied().unwrap_or(Frame::Page)
         }
 
-        /// Покраска цветом `color`: текст (`text`) или путь, заливка (`fill`) или обводка.
+        /// A painting with the colour `color`: text (`text`) or a path, fill (`fill`) or stroke.
         fn used(&mut self, paint: &Paint<'_>, color: &Color<'_>, text: bool, fill: bool) {
             let state: &GState<'_> = paint.state;
             let Some(kind) = self.kind(&color.space) else {
@@ -1524,7 +1537,7 @@ mod black {
         }
     }
 
-    /// Части `/Contents` — один поток (ISO 32000-2 §7.7.3.3, табл. 31).
+    /// The parts of `/Contents` are one stream (ISO 32000-2 §7.7.3.3, Table 31).
     fn same_stream(a: StreamRef, b: StreamRef) -> bool {
         matches!(
             (a, b),
@@ -1594,14 +1607,14 @@ mod black {
     }
 }
 
-/// `PDFE_STAND_BLACK=run transform_stand <список>` (S1-54 Ч2, шаг 4): строка на файл —
-/// метка, `0`, `class=` `ok` | `refused` (`code=`, `kind=`) | `error` (`error=`); у `ok` —
-/// `text=чёрных/белых`, `vector=…`, `streams=`, `bytes=` (вставлено), `same=` (второй
-/// прогон в другом документе дал те же байты: 1/0), `reparse=` (страниц выхода, которые
-/// интерпретатор не прошёл), `ms=` (время первого прогона: открытие, шаг, запись),
-/// `hash=` (SipHash байтов выхода с нулевыми ключами — сверка двух процессов). План — `black: text, vector`, пороги gs 90 и 3, профили
-/// встроенные (`sources`, P — встроенный CMYK), без перевода; `PDFE_STAND_BLACK_VECTOR=0` —
-/// без `vector`.
+/// `PDFE_STAND_BLACK=run transform_stand <list>` (S1-54 Ch2, step 4): a line per file — label, `0`,
+/// `class=` `ok` | `refused` (`code=`, `kind=`) | `error` (`error=`); for `ok` —
+/// `text=black/white`, `vector=…`, `streams=`, `bytes=` (inserted), `same=` (a second run in
+/// another document gave the same bytes: 1/0), `reparse=` (output pages that the interpreter did
+/// not pass), `ms=` (the time of the first run: open, step, write), `hash=` (SipHash of the output
+/// bytes with zero keys — a cross-check of two processes). The plan is `black: text, vector`, the
+/// gs thresholds 90 and 3, the profiles built-in (`sources`, P is the built-in CMYK), without
+/// conversion; `PDFE_STAND_BLACK_VECTOR=0` — without `vector`.
 mod black_run {
     use std::io::Write;
     use std::process::ExitCode;
@@ -1621,8 +1634,8 @@ mod black_run {
             p,
         ));
         let mut plan = Plan::default();
-        // `PDFE_STAND_BLACK_VECTOR=0` — режим `-dBlackText` без `-dBlackVector`: пути вне
-        // класса, возврат цвета после текста (ревью диффа Ч2, 1).
+        // `PDFE_STAND_BLACK_VECTOR=0` — the `-dBlackText` mode without `-dBlackVector`: paths
+        // outside the class, return of the colour after text (diff review Ch2, 1).
         let vector = std::env::var("PDFE_STAND_BLACK_VECTOR").as_deref() != Ok("0");
         plan.black = Some(BlackPaint {
             text: true,
@@ -1688,10 +1701,10 @@ mod black_run {
             .collect()
     }
 
-    /// `PDFE_STAND_BLACK=compare transform_stand <список метка\tнаш.pdf\tgs.pdf>` (сверка с
-    /// gs, шаг 4, отчёт): оба рендерятся `ifpdf-render` (72 dpi, 8 бит, P — встроенный CMYK);
-    /// строка — метка, `diff=` пикселей с разницей > 2 хоть на одной пластине, `max=`,
-    /// `box=x0,y0,x1,y1` расхождения (или `-`).
+    /// `PDFE_STAND_BLACK=compare transform_stand <list label\tours.pdf\tgs.pdf>` (a cross-check
+    /// with gs, step 4, report): both are rendered by `ifpdf-render` (72 dpi, 8 bits, P is the
+    /// built-in CMYK); the line — label, `diff=` pixels with a difference > 2 on at least one
+    /// plate, `max=`, `box=x0,y0,x1,y1` of the divergence (or `-`).
     pub(super) fn compare(text: &str) -> ExitCode {
         let p: Arc<[u8]> = Arc::from(ifpdf_color::builtin_cmyk_profile());
         let mut options = ifpdf_render::Options::new(72);
@@ -1784,7 +1797,7 @@ mod black_run {
             h.finish()
         };
         let same = once(plan, &bytes).is_ok_and(|(second, _)| second == first);
-        // Страницы, которые интерпретатор прошёл во входе и не прошёл в выходе.
+        // Pages that the interpreter passed in the input and did not pass in the output.
         let before = failing(&bytes);
         let after = failing(&Bytes::from(first));
         let reparse = after.iter().filter(|n| !before.contains(n)).count();

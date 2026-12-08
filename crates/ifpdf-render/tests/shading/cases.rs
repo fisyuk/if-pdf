@@ -1,45 +1,45 @@
-//! Случаи A3 S1-19: `research/26` §17 (типы 2 и 3) — по легенде §17, `sha` строки §17 —
-//! проверка постройки (Р15); свои семейства — ниже.
+//! The A3 cases of S1-19: `research/26` §17 (types 2 and 3) follow the legend of §17, the `sha` of
+//! the §17 row is a check of the build (R15); own families are below.
 
 use crate::common::{Pdf, stream};
 
-/// Ожидание случая.
+/// The expectation of a case.
 #[derive(Clone, Debug)]
 pub enum Expect {
-    /// «Совпал» с gs.
+    /// 'Matched' with gs.
     Match,
-    /// Отказ `NotReady`, в списке — метка задачи.
+    /// A `NotReady` refusal, the task label is in the list.
     NotReady(&'static str),
-    /// По стандарту вопреки gs (решение 2026-11-29): внутри `window` (пиксели
-    /// `[x0, y0, x1, y1)`) — как gs на `equivalent`, где gs рисует по стандарту; вне —
-    /// как gs на самом случае.
+    /// By the standard against gs (decision of 2026-11-29): inside `window` (pixels `[x0, y0, x1,
+    /// y1)`) as gs on `equivalent`, where gs draws by the standard; outside, as gs on the case
+    /// itself.
     Standard {
         equivalent: Vec<u8>,
         window: [u32; 4],
     },
-    /// Семейства: «совпал»; если свой рендер пишет `pdf.by_standard` — по стандарту, без
-    /// сверки с gs (в файле — свой хеш с размером `std`).
+    /// Families: 'matched'; if the own render writes `pdf.by_standard`, by the standard, without a
+    /// comparison with gs (the file holds the own hash with the size `std`).
     MatchOrStandard,
-    /// Типы 1, 4–7 (бриф Р12, A3): «совпал» или «совпал с допуском» классом «плавный
-    /// цвет» с маской стороны M; `twin` — та же геометрия сплошными цветами (против gs —
-    /// «совпал»), `blank` — та же страница без шейдинга (M у gs — пиксели, где страница
-    /// двойника у gs от неё отличается; M стороны должна быть равна ей). В файле — свой
-    /// хеш пластин, маски и двойника: `smooth:<пластины>:<маска>:<двойник>`.
+    /// Types 1, 4–7 (brief R12, A3): 'matched' or 'matched within tolerance' in the 'smooth colour'
+    /// class with the side's mask M; `twin` is the same geometry with solid colours (against gs:
+    /// 'matched'), `blank` is the same page without shading (M in gs is the pixels where the gs
+    /// page of the twin differs from it; the side's M must equal it). The file holds the own hash
+    /// of the plates, the mask and the twin: `smooth:<plates>:<mask>:<twin>`.
     Smooth { twin: Vec<u8>, blank: Vec<u8> },
-    /// Типы 1, 4–7 «по стандарту» (бриф S1-28, Р4: Lab и ICC шире кодирования): как
-    /// [`Expect::Smooth`], но эталон — gs на `equivalent` (двойник, где выход ограничен
-    /// и gs не заворачивает); в файле — как у [`Expect::Smooth`].
+    /// Types 1, 4–7 'by the standard' (brief S1-28, R4: Lab and ICC wider than the encoding): like
+    /// [`Expect::Smooth`], but the reference is gs on `equivalent` (a twin where the output is
+    /// limited and gs does not wrap); in the file, as for [`Expect::Smooth`].
     SmoothStandard {
         equivalent: Vec<u8>,
         twin: Vec<u8>,
         blank: Vec<u8>,
     },
-    /// Типы 1, 4–7: как [`Expect::Smooth`], но там, где свой рендер пишет
-    /// `pdf.by_standard` (ошибки цвета gs в концах списков, `research/26` §20.4 п. 4, не
-    /// повторяем), размер в файле — `std`, а расхождение с gs допускается только в
-    /// заданиях `allowed` (устройство, dpi) из замера; в прочих — ошибка стенда (бриф
-    /// S1-28: случаи, где пробный повтор ошибки gs даёт «совпал», `measurements.md` §8, §9;
-    /// ревью диффа, п. 4).
+    /// Types 1, 4–7: like [`Expect::Smooth`], but where the own render writes `pdf.by_standard` (gs
+    /// colour errors at the ends of the lists, `research/26` §20.4 item 4, we do not repeat them),
+    /// the size in the file is `std`, and a difference from gs is allowed only in the jobs
+    /// `allowed` (device, dpi) from the measurement; in the others it is a stand error (brief
+    /// S1-28: cases where a trial repeat of the gs error gives 'matched', `measurements.md` §8, §9;
+    /// diff review, item 4).
     SmoothOrStandard {
         twin: Vec<u8>,
         blank: Vec<u8>,
@@ -48,7 +48,7 @@ pub enum Expect {
 }
 
 impl Expect {
-    /// Метка отказа обычного режима.
+    /// The label of a refusal of the normal mode.
     pub fn not_ready(&self) -> Option<&'static str> {
         match self {
             Expect::NotReady(label) => Some(label),
@@ -56,7 +56,7 @@ impl Expect {
         }
     }
 
-    /// Двойник и страница без шейдинга, если задание сверяется «плавным цветом».
+    /// The twin and the page without shading, if the job is compared by 'smooth colour'.
     pub fn smooth(&self, draft: bool) -> Option<(&[u8], &[u8])> {
         match self {
             Expect::Smooth { twin, blank }
@@ -71,7 +71,7 @@ impl Expect {
     }
 }
 
-/// Окно `Expect::Standard` на всю страницу при любом разрешении.
+/// The `Expect::Standard` window over the whole page at any resolution.
 pub const WHOLE: [u32; 4] = [0, 0, u32::MAX, u32::MAX];
 
 #[derive(Clone, Debug)]
@@ -80,20 +80,21 @@ pub struct Case {
     pub pdf: Vec<u8>,
     pub dpis: Vec<u32>,
     pub expect: Expect,
-    /// Предупреждение, которое должно быть у своего рендера (код).
+    /// The warning that the own render must have (a code).
     pub warning: Option<&'static str>,
-    /// Проверка постройки (§17): пластина и первые 12 знаков sha256 краски по строкам.
+    /// Check of the build (§17): the plate and the first 12 characters of the sha256 of the
+    /// colourant by rows.
     pub built: Option<(&'static str, &'static str)>,
-    /// «Черновик» сверяется с gs (бриф A3: виды Р8 и ветка Р11 (б)) — отдельными
-    /// заданиями `<имя>:draft`.
+    /// The 'draft' is compared with gs (brief A3: the R8 kinds and the R11 branch (b)) by separate
+    /// jobs `<name>:draft`.
     pub draft: bool,
-    /// При 16 битах (`psdcmyk16`) — `NotReady` с этой меткой вместо ожидания `expect`.
-    /// Сейчас не задано ни у одного случая: метку 16 бит компоновщика S1-20 сняла S1-30 (Р8) —
-    /// компоновщик рисует и при 16 битах.
+    /// At 16 bits (`psdcmyk16`): `NotReady` with this label instead of the expectation `expect`.
+    /// Now it is set for no case: S1-30 removed the 16-bit label of the compositor of S1-20 (R8);
+    /// the compositor draws at 16 bits too.
     pub sixteen: Option<&'static str>,
 }
 
-// ---------- легенда §17 ----------
+// ---------- legend §17 ----------
 
 pub const F01: &str = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >>";
 pub const FN2: &str = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 2 >>";
@@ -109,7 +110,7 @@ pub const FM: &str = "<< /FunctionType 2 /Domain [0 1] /C0 [0 .2 0 0] /C1 [0 .8 
 pub const SEP: &str = "[/Separation /Spot1 /DeviceCMYK << /FunctionType 2 /Domain [0 1] \
     /C0 [0 0 0 0] /C1 [0 .5 1 0] /N 1 >>]";
 
-/// Тип 0 случаев 8, 15: один выход при четырёх компонентах.
+/// Type 0 of cases 8, 15: one output with four components.
 fn sampled_one() -> Vec<u8> {
     stream(
         "/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [5] /BitsPerSample 8",
@@ -140,7 +141,7 @@ const ST3: &str = "<< /FunctionType 3 /Domain [0 1] /Bounds [0.5] /Encode [0 1 0
 const P3: &str = "{ dup 0.5 lt { 2 mul 0.196078 mul } { 0.5 sub 2 mul 0.803922 mul 0.196078 add } ifelse 0 0 0 }";
 const PSQ: &str = "{ dup mul 0 0 0 }";
 
-/// Осевой: `Т2 [coords] E[extend] F=…` и прочие ключи.
+/// Axial: `T2 [coords] E[extend] F=…` and the other keys.
 pub fn t2(space: &str, coords: &str, extend: &str, function: &str, extra: &str) -> String {
     format!(
         "<< /ShadingType 2 /ColorSpace {space} /Coords [{coords}] /Extend [{extend}] \
@@ -148,7 +149,7 @@ pub fn t2(space: &str, coords: &str, extend: &str, function: &str, extra: &str) 
     )
 }
 
-/// Радиальный.
+/// Radial.
 pub fn t3(space: &str, coords: &str, extend: &str, function: &str, extra: &str) -> String {
     format!(
         "<< /ShadingType 3 /ColorSpace {space} /Coords [{coords}] /Extend [{extend}] \
@@ -156,8 +157,8 @@ pub fn t3(space: &str, coords: &str, extend: &str, function: &str, extra: &str) 
     )
 }
 
-/// Страница §17: `MediaBox`, окружение + `/Sh0 sh` (если в окружении нет своего
-/// рисования), шейдинг — объект 5, затем `objects`.
+/// A §17 page: `MediaBox`, the environment + `/Sh0 sh` (if the environment has no drawing of its
+/// own), the shading is object 5, then `objects`.
 pub fn sh_page(media: &str, env: &str, shading: &str, objects: Vec<Vec<u8>>, ext: &str) -> Vec<u8> {
     let content = if env.contains(" f") || env.contains(" S") || env.ends_with("sh") {
         env.to_string()
@@ -173,7 +174,7 @@ pub fn sh_page(media: &str, env: &str, shading: &str, objects: Vec<Vec<u8>>, ext
     pdf.bytes()
 }
 
-/// Паттерн §17: паттерн — объект 5, шейдинг — 6.
+/// A §17 pattern: the pattern is object 5, the shading is 6.
 pub fn pattern_page(media: &str, content: &str, pattern_extra: &str, shading: &str) -> Vec<u8> {
     let mut pdf = Pdf::new(media, content);
     pdf.resources = "/Pattern << /P0 5 0 R >>".into();
@@ -199,14 +200,14 @@ fn case(n: u32, dpi: u32, pdf: Vec<u8>, plate: &'static str, sha: &'static str) 
     }
 }
 
-/// Отказ; у жалобы gs (Р8, «Илья») «черновик» сверяется с gs.
+/// A refusal; for a gs complaint (R8, 'Ilya') the 'draft' is compared with gs.
 fn not_ready(mut c: Case, label: &'static str) -> Case {
     c.expect = Expect::NotReady(label);
     c.draft = label == "Ilya";
     c
 }
 
-/// Случаи §17 типов 2 и 3 (бриф A3): 1–73, 113–121, 123, 125–133, 135–165.
+/// The §17 cases of types 2 and 3 (brief A3): 1–73, 113–121, 123, 125–133, 135–165.
 pub fn research26() -> Vec<Case> {
     let mut out = Vec::new();
     let s2 = |coords: &str, ext: &str, f: &str| t2(CMYK, coords, ext, f, "");
@@ -247,7 +248,7 @@ pub fn research26() -> Vec<Case> {
     ] {
         out.push(case(n, dpi, page(s2(coords, ff, f)), "Cyan", sha));
     }
-    // 8, 15: табличная с одним выходом — жалоба gs (Р8).
+    // 8, 15: a table function with one output is a gs complaint (R8).
     for (n, dpi, sha) in [(8, 72, "e7e2dcff542d"), (15, 300, "90a7ff19515b")] {
         let pdf = sh_page(
             MB,
@@ -389,7 +390,7 @@ pub fn research26() -> Vec<Case> {
         "Cyan",
         "5a18562d0a1f",
     ));
-    // Тип 3.
+    // Type 3.
     for (n, dpi, sha, coords, e, f) in [
         (47, 72, "765924298911", "100 100 0 100 100 90", ff, F01),
         (48, 72, "2bacafa45e83", "100 100 20 100 100 90", ff, FN2),
@@ -537,7 +538,7 @@ pub fn research26() -> Vec<Case> {
         "Spot1",
         "765924298911",
     ));
-    // Паттерны.
+    // Patterns.
     out.push(case(
         113,
         72,
@@ -622,8 +623,8 @@ pub fn research26() -> Vec<Case> {
         "Cyan",
         "b009ebf090db",
     ));
-    // Обводка паттерном-шейдингом: область обводки S1-24 (`stroke_area`) — область
-    // паттерна (§3.4; дополнение координатора 2026-11-28).
+    // Stroking with a shading pattern: the stroke area of S1-24 (`stroke_area`) is the area of the
+    // pattern (§3.4; the coordinator's addition of 2026-11-28).
     out.push(case(
         120,
         72,
@@ -750,7 +751,7 @@ pub fn research26() -> Vec<Case> {
     ));
     let lab = "[/Lab << /WhitePoint [0.9505 1 1.089] /Range [-100 100 -100 100] >>]";
     let labf = "<< /FunctionType 2 /Domain [0 1] /C0 [90 -60 40] /C1 [30 60 -40] /N 1 >>";
-    // Ветка Р11 (а) снята (S1-28 Р4): Л-р1.
+    // The R11 branch (a) is lifted (S1-28 R4): L-r1.
     out.push(case(
         132,
         72,
@@ -766,7 +767,7 @@ pub fn research26() -> Vec<Case> {
         "Black",
         "993287d03081",
     ));
-    // Второй проход.
+    // Second pass.
     let six = |f: Vec<u8>, sm: Option<&str>, dpi: u32| {
         let (e, x) = match sm {
             Some(sm) => ("/S1 gs", s1(sm)),
@@ -852,8 +853,8 @@ pub fn research26() -> Vec<Case> {
         "Cyan",
         "d46c48e4791c",
     ));
-    // 146–148: `/No` вместо `/Spot1` (A3): краска не на устройстве (`unavailable` набора,
-    // S1-50 Ц5а) идёт через запасное.
+    // 146–148: `/No` instead of `/Spot1` (A3): a colourant not on the device (`unavailable` of the
+    // set, S1-50 Ts5a) goes through the alternate.
     let tt = |n: u32| {
         format!(
             "[/Separation /No /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N {n} >>]"
@@ -1030,7 +1031,7 @@ pub fn research26() -> Vec<Case> {
         ),
         "Ilya",
     ));
-    // Р7 и решение 2026-11-29 «Стандарт сильнее gs» (`measurements.md` §9).
+    // R7 and the decision of 2026-11-29 'The standard is stronger than gs' (`measurements.md` §9).
     for c in &mut out {
         match c.name.as_str() {
             "r26-032" | "r26-033" | "r26-064" => c.warning = Some("pdf.gs_reading"),
@@ -1067,15 +1068,16 @@ pub fn research26() -> Vec<Case> {
     out
 }
 
-/// Случаи 146–148 сняты описателем с `-dMaxSpots=0`: проверка постройки — не здесь.
+/// Cases 146–148 were removed by the describer with `-dMaxSpots=0`: the check of the build is not
+/// here.
 fn nobuild(mut c: Case) -> Case {
     c.built = None;
     c
 }
 
-/// §7.6 (огромные координаты; замер — `research/26` §7.6): CTM с большими
-/// взаимно гасящими членами — слагаемые §1.1 вне `fixed`, сумма — на странице. Вне
-/// стенда A3, пока описатель не разберёт замер (`measurements.md` §11).
+/// §7.6 (huge coordinates; measurement in `research/26` §7.6): a CTM with large mutually cancelling
+/// terms; the summands of §1.1 are outside `fixed`, the sum is on the page. Outside the A3 stand
+/// until the describer has analysed the measurement (`measurements.md` §11).
 #[allow(dead_code)]
 pub fn far() -> Vec<Case> {
     let list: [(&str, &str, &str, &str); 4] = [
@@ -1120,11 +1122,12 @@ pub fn far() -> Vec<Case> {
         .collect()
 }
 
-/// Случаи третьего круга описателя (`research/26` §20; решения координатора по нему):
-/// - `fl-001` — §19.2 п. 2 (клинья строк v = 0, 3), вход §20.7 п. 1: вложенные окружности
-///   с `/FL 10`;
-/// - `rot-004`, `rot-010` — поворот CTM с делением до пикселя (§19.9, §20.2), сокращённые
-///   повторы страниц 556–559 корпуса (`method/a4_rotated.py` v4 и v10, 300 dpi).
+/// Cases of the third round of the describer (`research/26` §20; the coordinator's decisions on
+/// it):
+/// - `fl-001`: §19.2 item 2 (row wedges v = 0, 3), the input of §20.7 item 1: nested circles with
+///   `/FL 10`;
+/// - `rot-004`, `rot-010`: a CTM rotation with division down to the pixel (§19.9, §20.2), shortened
+///   repeats of pages 556–559 of the corpus (`method/a4_rotated.py` v4 and v10, 300 dpi).
 pub fn third_round() -> Vec<Case> {
     let plain = |name: &str, pdf: Vec<u8>, dpi: u32| Case {
         name: name.into(),
@@ -1149,8 +1152,8 @@ pub fn third_round() -> Vec<Case> {
         Vec::new(),
         " /ExtGState << /S1 << /FL 10 >> >>",
     );
-    // Скруглённый прямоугольник 242 × 48 pt, залитый паттерном типа 2 с повёрнутой
-    // `/Matrix`; функция типа 4 — деление до пикселя.
+    // A rounded rectangle 242 × 48 pt filled with a type 2 pattern with a rotated `/Matrix`; the
+    // function is type 4: division down to the pixel.
     let rounded = "q /Pattern cs /P1 scn\n\
         10.956997 48 m 231.042999 48 l \
         237.094391 48 242 43.094383 242 37.043003 c 242 10.956997 l \
@@ -1189,9 +1192,9 @@ pub fn third_round() -> Vec<Case> {
     ]
 }
 
-/// `/Order 3` при `/Size [3]` (повторное ревью диффа части 2, п. 4): по стандарту
-/// (ISO 32000-1 §7.10.2) не действует — линейно; gs считает кубику. Двойник — та же
-/// функция с `/Order 1`.
+/// `/Order 3` with `/Size [3]` (repeated diff review of part 2, item 4): by the standard (ISO
+/// 32000-1 §7.10.2) it does not apply, the function is linear; gs computes a cubic. The twin is the
+/// same function with `/Order 1`.
 fn order3_small() -> Case {
     let function = |order: &str| {
         stream(
@@ -1225,9 +1228,10 @@ pub fn all() -> Vec<Case> {
     out
 }
 
-/// Начало узора-шейдинга (бриф S1-73 П1, Т3; сцены s1–s3 — `docs/tasks/S1-73/method/s173_syn.py`,
-/// страница 100 × 100 pt, 72 dpi): намерение узора — из начала кадра, где он поставлен
-/// цветом (ISO 32000-2 §8.7.4.1, табл. 75); у `sh` — текущее состояние. «Совпал» с gs.
+/// The start of a shading pattern (brief S1-73 P1, T3; scenes s1–s3 are
+/// `docs/tasks/S1-73/method/s173_syn.py`, a page of 100 × 100 pt, 72 dpi): the intent of the
+/// pattern is taken from the start of the frame where it is set as a colour (ISO 32000-2 §8.7.4.1,
+/// Table 75); for `sh` it is the current state. 'Matched' with gs.
 pub fn starts() -> Vec<Case> {
     const MEDIA: &str = "0 0 100 100";
     let sh = "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] /Function << \
@@ -1275,12 +1279,13 @@ pub fn starts() -> Vec<Case> {
         .collect()
 }
 
-/// Текст узором-шейдингом (бриф S1-73 П2, шаг 1; сцены `docs/tasks/S1-73/method/s173_p2.py`,
-/// `tests/fixtures/s173_p2/`; Helvetica 60 pt, «HH», `3 w`, Ph — осевой C 0 → 1). Область —
-/// как у сплошного цвета (Т1), рамка раскладки шейдинга — по замеру gs (`measurements.md`,
-/// «П2, шаг 1»): a5, h1, c2, e3 — «совпал» при 72 и 300 dpi. b3, b5 (`Tr` 2): заливка и
-/// обводка по глифу (ISO 32000-2 §9.3.6, Т2) — по стандарту, свой рендер пишет
-/// `pdf.by_standard`; режим gs = gs — `text_pattern.rs::fill_stroke_gs_mode_is_gs`.
+/// Text with a shading pattern (brief S1-73 P2, step 1; scenes
+/// `docs/tasks/S1-73/method/s173_p2.py`, `tests/fixtures/s173_p2/`; Helvetica 60 pt, 'HH', `3 w`,
+/// Ph is an axial C 0 → 1). The area is as for a solid colour (T1), the layout box of the shading
+/// is by the gs measurement (`measurements.md`, 'P2, step 1'): a5, h1, c2, e3 are 'matched' at 72
+/// and 300 dpi. b3, b5 (`Tr` 2): fill and stroke by glyph (ISO 32000-2 §9.3.6, T2) are by the
+/// standard, the own render writes `pdf.by_standard`; the gs mode = gs is
+/// `text_pattern.rs::fill_stroke_gs_mode_is_gs`.
 pub fn text_patterns() -> Vec<Case> {
     let scene = |name: &str| {
         let path = format!(
@@ -1296,14 +1301,15 @@ pub fn text_patterns() -> Vec<Case> {
         ("e3_op_shade", Expect::Match),
         ("b3_shade", Expect::MatchOrStandard),
         ("b5_shfill", Expect::MatchOrStandard),
-        // Компоновщик (шаг 2, Т4): путь `S` при `CA` 0,5 и 1, путь `B` с заливкой K.
+        // The compositor (step 2, T4): the `S` path with `CA` 0.5 and 1, the `B` path with a K
+        // fill.
         ("p2_path_shade_ca", Expect::Match),
         ("p3_path_shade_cmp", Expect::Match),
-        // 72 dpi — по стандарту правилом обводки S1-24 (табл. 52 `/SA`), 300 — «совпал».
+        // 72 dpi is by the standard by the stroke rule of S1-24 (Table 52 `/SA`), 300 is 'matched'.
         ("p4_path_B_shade", Expect::MatchOrStandard),
-        // Текст (Т4): `CA` 0,5 у `Tr` 1; `Tr` 0 с `ca` 0,5; `TK` true с перекрытием; b3 в
-        // компоновщике (как b3 — по глифу, Т2). f6 (`TK` false, перекрытие) — по стандарту:
-        // глифы составляются друг с другом (§9.3.8, Т6).
+        // Text (T4): `CA` 0.5 with `Tr` 1; `Tr` 0 with `ca` 0.5; `TK` true with overlap; b3 in the
+        // compositor (as b3 is by glyph, T2). f6 (`TK` false, overlap) is by the standard: the
+        // glyphs are composited with each other (§9.3.8, T6).
         ("d3_shade_ca", Expect::Match),
         ("d5_fill_shade_ca", Expect::Match),
         ("f3_shade_tk", Expect::Match),

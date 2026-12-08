@@ -192,7 +192,7 @@ pub fn number_syntax(word: &[u8]) -> bool {
     count > 0 && dots <= 1
 }
 
-/// Длина литеральной строки со скобками; `\` экранирует следующий байт (§7.3.4.2).
+/// The length of a literal string with parentheses; `\` escapes the next byte (§7.3.4.2).
 fn literal_length(rest: &[u8], start: usize) -> Result<usize, Error> {
     let mut depth = 0usize;
     let mut escaped = false;
@@ -216,7 +216,7 @@ fn literal_length(rest: &[u8], start: usize) -> Result<usize, Error> {
     Err(malformed("unclosed literal string").offset(start))
 }
 
-/// Длина шестнадцатеричной строки до `>` (§7.3.4.3).
+/// The length of a hexadecimal string up to `>` (§7.3.4.3).
 fn hex_length(rest: &[u8], start: usize) -> Result<usize, Error> {
     rest.iter()
         .position(|byte| *byte == b'>')
@@ -246,12 +246,13 @@ pub fn real(lexeme: &[u8]) -> Result<f64, Error> {
         .ok_or_else(|| malformed("real number out of range"))
 }
 
-/// Быстрый путь Клингера (бриф S1-37, Р8): лексема `[+-]?цифры[.цифры]`, `[+-]?.цифры` или
-/// `[+-]?цифры.` с мантиссой (все цифры подряд) меньше 2⁵³ и не больше 22 цифр после точки.
-/// Мантисса и 10^k (k ≤ 22) в `f64` точны, а частное двух точных чисел округляется один раз
-/// — это то же `f64`, что даёт `str::parse` (верно округлённое десятичное). Иначе `None`.
+/// Clinger's fast path (brief S1-37, R8): a token `[+-]?digits[.digits]`, `[+-]?.digits` or
+/// `[+-]?digits.` with a mantissa (all digits in a row) less than 2⁵³ and at most 22 digits after
+/// the point. The mantissa and 10^k (k ≤ 22) are exact in `f64`, and the quotient of two exact
+/// numbers is rounded once — this is the same `f64` that `str::parse` gives (the correctly rounded
+/// decimal). Otherwise `None`.
 pub(crate) fn exact_real(lexeme: &[u8]) -> Option<f64> {
-    /// Степени 10 до 10²², точные в `f64`.
+    /// Powers of 10 up to 10²², exact in `f64`.
     const POWERS: [f64; 23] = [
         1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
         1e17, 1e18, 1e19, 1e20, 1e21, 1e22,

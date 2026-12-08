@@ -1,12 +1,12 @@
-//! Серый мягкой маски против замера gs 10.08.0 (З1 брифа S1-20): `z1.tsv`
-//! (`method/m_z1.py`, 15 042 плитки), `z1b.tsv` (`method/m_z1b.py`, 2 560 случайных
-//! изображений) и `z1c.tsv` (`method/m_z1c.py`, 28 точек серого у порогов пути K).
-//! Значение маски — K объекта K 100 % под маской (`research/27` §8.3).
-//! gs в тестах не запускается.
+//! The gray of a soft mask against the measurement of gs 10.08.0 (Z1 of brief S1-20): `z1.tsv`
+//! (`method/m_z1.py`, 15 042 tiles), `z1b.tsv` (`method/m_z1b.py`, 2 560 random images) and
+//! `z1c.tsv` (`method/m_z1c.py`, 28 gray points near the thresholds of path K). The mask value is K
+//! of an object K 100 % under the mask (`research/27` §8.3). gs is not run in the tests.
 //!
-//! Узлы профиля CMYK маски — формула PostScript без поправок (бриф S1-70, Р8): строки,
-//! идущие через этот профиль, совпадают с gs ±1, прочие — точно. Откаты — правило шага 3
-//! выключено, и строк замера ломается больше, чем у профилей по правилам.
+//! The nodes of the mask CMYK profile — the PostScript formula without corrections (brief S1-70,
+//! R8): the rows going through this profile match gs ±1, the others — exactly. Rollbacks — the rule
+//! of step 3 is turned off, and more rows of the measurement break than with the profiles by the
+//! rules.
 
 use std::collections::BTreeMap;
 
@@ -17,8 +17,8 @@ use crate::testing::{self, gs_f32};
 const Z1: &str = include_str!("z1.tsv");
 const Z1B: &str = include_str!("z1b.tsv");
 const Z1C: &str = include_str!("z1c.tsv");
-/// Тона Separation и DeviceN, где пути C и K расходятся на 8 битах (S1-70, решение
-/// координатора 3): без них откат AlternateC на замере неразличим.
+/// Separation and DeviceN tones where the paths C and K diverge at 8 bits (S1-70, coordinator's
+/// decision 3): without them the AlternateC rollback is indistinguishable on the measurement.
 const Z1D: &str = include_str!("z1d.tsv");
 
 fn intent(name: &str) -> Intent {
@@ -30,25 +30,25 @@ fn intent(name: &str) -> Intent {
     }
 }
 
-/// `/Range` a и b пространства Lab генератора (`method/m_z1.py`); вход связи —
+/// `/Range` of a and b of the Lab space of the generator (`method/m_z1.py`); the link input —
 /// [`crate::icc::lab_input`] (`research/23` §4.3).
 const LAB_RANGE: (f32, f32) = (-100.0, 100.0);
 
-/// Что выключено (откаты); `Gs` — всё по правилам.
+/// What is turned off (rollbacks); `Gs` — everything by the rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Off {
     Gs,
-    /// Выход связи — v ≫ 8 вместо пути K.
+    /// The link output — v ≫ 8 instead of path K.
     PathK,
-    /// Намерение — всегда Relative, а не из состояния группы маски.
+    /// The intent is always Relative, not from the state of the mask group.
     Intent,
-    /// Связь без BPC.
+    /// A link without BPC.
     Bpc,
-    /// Запасное пространство — путь K вместо C.
+    /// The alternate space — path K instead of C.
     AlternateC,
-    /// ICCBased — своим профилем, а не Device-профилем маски.
+    /// ICCBased — by its own profile, not by the Device profile of the mask.
     IccByCount,
-    /// Изображение — путь K вместо сведения к 8 битам.
+    /// An image — path K instead of reduction to 8 bits.
     ImageNarrow,
 }
 
@@ -80,7 +80,7 @@ impl Ctx {
         )
     }
 
-    /// Значение маски 8 бит для строки замера.
+    /// The 8-bit mask value for a measurement row.
     fn value(&self, off: Off, kind: &str, ri: Intent, comps: &[&str], links: &mut Links) -> u8 {
         let ri = if off == Off::Intent {
             Intent::RelativeColorimetric
@@ -145,7 +145,7 @@ impl Ctx {
                 };
                 (model, units(&f), Path::K)
             }
-            other => panic!("вид {other}"),
+            other => panic!("kind {other}"),
         };
         out8(links.device(self, model, ri, off), &u, path, off)
     }
@@ -160,7 +160,7 @@ fn out8(link: &Link, u: &[u16], path: Path, off: Off) -> u8 {
     (value(link, u, path).unwrap() >> 8) as u8
 }
 
-/// Связи без BPC (откат) и связи профилей потоков — по ключу.
+/// Links without BPC (a rollback) and links of stream profiles — by key.
 #[derive(Default)]
 struct Links {
     built: BTreeMap<(String, String), Link>,
@@ -188,7 +188,7 @@ impl Links {
     }
 }
 
-/// Строки замера: (вид, намерение, компоненты, K).
+/// Measurement rows: (kind, intent, components, K).
 fn measured() -> Vec<(String, Intent, Vec<String>, u8)> {
     let mut rows = testing::rows(Z1);
     rows.extend(testing::rows(Z1B));
@@ -208,10 +208,10 @@ fn measured() -> Vec<(String, Intent, Vec<String>, u8)> {
 
 type Stats = BTreeMap<String, (usize, usize, Vec<String>)>;
 
-/// Какие виды или контейнеры проверять.
+/// Which kinds or containers to check.
 type Only = dyn Fn(&str) -> bool;
 
-/// Совпадения по видам: вид и намерение → (совпало, всего, первые расхождения).
+/// Matches by kinds: kind and intent → (matched, total, first divergences).
 fn check(ctx: &Ctx, off: Off, only: &Only) -> Stats {
     let mut links = Links::default();
     let mut stats = Stats::new();
@@ -226,7 +226,7 @@ fn check(ctx: &Ctx, off: Off, only: &Only) -> Stats {
         if got == k {
             e.0 += 1;
         } else if e.2.len() < 3 {
-            e.2.push(format!("{comps:?}: gs {k}, модель {got}"));
+            e.2.push(format!("{comps:?}: gs {k}, model {got}"));
         }
     }
     stats
@@ -236,9 +236,9 @@ fn broken(stats: &Stats) -> usize {
     stats.values().map(|(ok, n, _)| n - ok).sum()
 }
 
-/// Строка замера идёт через профиль CMYK маски: CMYK, Separation и DeviceN с запасным
-/// CMYK, ICCBased с четырьмя компонентами (Device-профиль по числу компонент),
-/// изображения CMYK.
+/// A measurement row goes through the CMYK profile of the mask: CMYK, Separation and DeviceN with
+/// an alternate CMYK, ICCBased with four components (the Device profile by the number of
+/// components), CMYK images.
 fn through_cmyk(kind: &str, comps: usize) -> bool {
     matches!(
         kind,
@@ -246,10 +246,10 @@ fn through_cmyk(kind: &str, comps: usize) -> bool {
     ) || (kind.starts_with("icc") && comps == 4)
 }
 
-/// Все виды заливок и изображений совпали с gs: CMYK (узлы, случайные, излом, четыре
-/// намерения), RGB, серый, Separation и DeviceN через запасное, ICCBased, Lab,
-/// изображения (рампы и случайные). Строки через профиль CMYK маски — ±1 (узлы без
-/// поправок, бриф S1-70, Р8), прочие — точно; число неточных равно замеру.
+/// All kinds of fills and images matched gs: CMYK (nodes, random, kink, four intents), RGB, gray,
+/// Separation and DeviceN through the alternate, ICCBased, Lab, images (ramps and random). The rows
+/// through the CMYK profile of the mask — ±1 (nodes without corrections, brief S1-70, R8), the
+/// others — exactly; the number of inexact ones equals the measurement.
 #[test]
 fn mask_gray_matches_gs() {
     let ctx = Ctx::gs();
@@ -264,16 +264,16 @@ fn mask_gray_matches_gs() {
         }
         assert!(
             through_cmyk(&kind, comps.len()) && got.abs_diff(k) == 1,
-            "{kind} {ri:?} {comps:?}: gs {k}, модель {got}"
+            "{kind} {ri:?} {comps:?}: gs {k}, model {got}"
         );
         inexact += 1;
     }
-    // Число неточных строк — замер S1-70 (`docs/tasks/S1-70/measurements.md`).
-    assert_eq!(inexact, 20, "неточных строк (±1, через CMYK)");
+    // The number of inexact rows — the measurement of S1-70 (`docs/tasks/S1-70/measurements.md`).
+    assert_eq!(inexact, 20, "inexact rows (±1, via CMYK)");
     assert_eq!(total, 15_042 + 2_560 + 28 + 85);
 }
 
-/// Профили процесса — те же, что собирает тест.
+/// The process profiles — the same as the test builds.
 #[test]
 fn process_profiles_are_the_built_ones() {
     let p = profiles().unwrap();
@@ -296,7 +296,7 @@ fn cmyk_only(kind: &str) -> bool {
     kind == "cmyk"
 }
 
-/// Откат: без B2A0 (точки чёрного) и с выходом B2A0 65307.
+/// Rollback: without B2A0 (the black point) and with the B2A0 output 65307.
 #[test]
 fn rollback_black_point() {
     let base = broken(&check(&Ctx::gs(), Off::Gs, &cmyk_only));
@@ -305,12 +305,12 @@ fn rollback_black_point() {
             MaskProfiles::build(gray_bytes(), rgb_bytes(Y_ROW), cmyk_bytes(black)).unwrap(),
         );
         let n = broken(&check(&ctx, Off::Gs, &cmyk_only));
-        println!("B2A0 {black:?}: {n} строк CMYK, по правилам {base}");
+        println!("B2A0 {black:?}: {n} CMYK rows, by the rules {base}");
         assert!(n > base);
     }
 }
 
-/// Откат: Y-строка RGB — 0,299 / 0,587 / 0,114.
+/// Rollback: the Y row of RGB — 0.299 / 0.587 / 0.114.
 #[test]
 fn rollback_rgb_row() {
     let base = broken(&check(&Ctx::gs(), Off::Gs, &|k| k == "rgb"));
@@ -323,12 +323,12 @@ fn rollback_rgb_row() {
         .unwrap(),
     );
     let n = broken(&check(&ctx, Off::Gs, &|k| k == "rgb"));
-    println!("Y-строка 0,299/0,587/0,114: {n} строк RGB, по правилам {base}");
+    println!("Y-row 0.299/0.587/0.114: {n} RGB rows, by the rules {base}");
     assert!(n > base);
 }
 
-/// Р9 (бриф S1-70): [`Y_ROW`] — замер. С ним все строки RGB З1 точны, а каждый сосед
-/// ±1/65536 любой из трёх компонент ломает хотя бы одну.
+/// R9 (brief S1-70): [`Y_ROW`] — the measurement. With it all RGB rows of Z1 are exact, and each
+/// neighbour ±1/65536 of any of the three components breaks at least one.
 #[test]
 fn y_row_neighbours_break_rgb() {
     let rgb_broken = |y: [f64; 3]| {
@@ -343,13 +343,13 @@ fn y_row_neighbours_break_rgb() {
             let mut y = Y_ROW;
             y[i] += step / 65536.0;
             let n = rgb_broken(y);
-            println!("Y_ROW[{i}] {step:+}/65536: {n} строк RGB");
+            println!("Y_ROW[{i}] {step:+}/65536: {n} RGB rows");
             assert!(n > 0, "Y_ROW[{i}] {step:+}/65536");
         }
     }
 }
 
-/// Откаты правил пути и связи: каждый ломает больше строк своих видов, чем правила.
+/// Rollbacks of the path and link rules: each breaks more rows of its kinds than the rules do.
 #[test]
 fn rollback_paths_and_links() {
     let ctx = Ctx::gs();
@@ -364,26 +364,15 @@ fn rollback_paths_and_links() {
     for (off, only) in cases {
         let base = broken(&check(&ctx, Off::Gs, only));
         let n = broken(&check(&ctx, off, only));
-        println!("{off:?}: {n} строк, по правилам {base}");
+        println!("{off:?}: {n} rows, by the rules {base}");
         assert!(n > base, "{off:?}");
     }
 }
 
-/// Выгрузка профилей маски для расчётов lcms (`docs/tasks/S1-20/method/m_lcms8.py`):
-/// `PDFE_DUMP=<папка> cargo test -p ifpdf-color --lib mask::tests::dump_profiles -- --ignored`.
-#[test]
-#[ignore]
-fn dump_profiles() {
-    let dir = std::path::PathBuf::from(std::env::var("PDFE_DUMP").expect("PDFE_DUMP"));
-    std::fs::write(dir.join("mask-gray.icc"), gray_bytes()).unwrap();
-    std::fs::write(dir.join("mask-rgb.icc"), rgb_bytes(Y_ROW)).unwrap();
-    std::fs::write(dir.join("mask-cmyk.icc"), cmyk_bytes(Some(BLACK_K))).unwrap();
-}
-
-/// 16-битный компоновщик (бриф S1-30, Р3; замер M2г): значение маски от 16-битного
-/// цветного отсчёта — та же связь, что у 8-битного, без сведения. На отсчётах s = b·257
-/// сведённый выход [`image_value16`] равен [`image_value`] от b — два пути к одному ответу;
-/// у RGB и CMYK по всем намерениям, отсчёты — края и случайные.
+/// The 16-bit compositor (brief S1-30, R3; measurement M2g): the mask value from a 16-bit colour
+/// sample — the same link as for 8-bit, without reduction. On the samples s = b·257 the reduced
+/// output [`image_value16`] equals [`image_value`] of b — two paths to one answer; for RGB and CMYK
+/// over all intents, the samples — edges and random.
 #[test]
 fn image_value16_widens_image_value() {
     let p = profiles().unwrap();

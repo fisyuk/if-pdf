@@ -1,7 +1,7 @@
-//! Кодеры переписанного изображения (бриф S1-56, П1, шаг 3; Т7): круг «сжатие →
-//! распаковка `ifpdf-image`», таблицы DCT по ITU-T T.81 Annex K, EOFB CCITT G4 по
-//! ITU-T T.6, сверка DCT и выбора фильтра с gs 10.08.0 (фикстуры
-//! `tests/fixtures/downsample/`, пример `examples/gs_fixtures.rs`).
+//! The encoders of the rewritten image (brief S1-56, P1, step 3; T7): the round 'compression →
+//! `ifpdf-image` decompression', the DCT tables by ITU-T T.81 Annex K, the CCITT G4 EOFB by ITU-T
+//! T.6, the comparison of the DCT and of the filter choice with gs 10.08.0 (the fixtures
+//! `tests/fixtures/downsample/`, the example `examples/gs_fixtures.rs`).
 
 mod common;
 
@@ -18,7 +18,8 @@ use ifpdf_image::resample::{Kind, Resampler, plan, ppi};
 use ifpdf_image::{Limits, Notes};
 use sha2::{Digest, Sha256};
 
-/// Счётчик кучи своего потока: тесты идут в разных потоках и друг другу не мешают.
+/// The heap counter of the own thread: tests run in different threads and do not disturb each
+/// other.
 mod heap {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
@@ -67,7 +68,8 @@ mod heap {
         }
     }
 
-    /// Итог `f` и пик кучи потока за время `f` сверх кучи до него, байт.
+    /// The result of `f` and the heap peak of the thread during `f` above the heap before it,
+    /// bytes.
     pub fn peak<T>(f: impl FnOnce() -> T) -> (T, u64) {
         NOW.set(0);
         PEAK.set(0);
@@ -81,7 +83,7 @@ mod heap {
 #[global_allocator]
 static HEAP: heap::Count = heap::Count;
 
-/// xorshift64 с зерном в тесте.
+/// xorshift64 with a seed in the test.
 struct Rng(u64);
 
 impl Rng {
@@ -103,7 +105,7 @@ fn space(components: u8) -> &'static str {
     }
 }
 
-/// `/Filter …` и `/DecodeParms << … >>` итога.
+/// The `/Filter …` and `/DecodeParms << … >>` of the result.
 fn filter_text(encoded: &Encoded) -> String {
     let mut out = String::new();
     if let Some(filter) = &encoded.filter {
@@ -115,7 +117,7 @@ fn filter_text(encoded: &Encoded) -> String {
     if let Some(parms) = &encoded.parms {
         out.push_str(" /DecodeParms <<");
         for (key, value) in parms.iter() {
-            let value = value.as_int().expect("целое");
+            let value = value.as_int().expect("whole");
             out.push_str(&format!(
                 " /{} {value}",
                 String::from_utf8_lossy(key.as_bytes())
@@ -126,7 +128,7 @@ fn filter_text(encoded: &Encoded) -> String {
     out
 }
 
-/// Распаковка итога `ifpdf-image` как XObject пространства `space`.
+/// The decompression of an `ifpdf-image` result as an XObject of the space `space`.
 fn unpack(shape: &Shape, space: &str, encoded: &Encoded) -> Got {
     let dict = format!(
         "/Width {} /Height {} /ColorSpace {space} /BitsPerComponent {}{}",
@@ -135,10 +137,10 @@ fn unpack(shape: &Shape, space: &str, encoded: &Encoded) -> Got {
         encoded.bits,
         filter_text(encoded)
     );
-    xobject(dict.as_bytes(), &encoded.data).expect("распаковка")
+    xobject(dict.as_bytes(), &encoded.data).expect("decompression")
 }
 
-/// Строки изображения: шум или рампа; биты за концом строки — нули.
+/// The image rows: noise or a ramp; the bits past the end of a row are zeros.
 fn rows(shape: &Shape, noise: bool, rng: &mut Rng) -> Vec<Vec<u8>> {
     let samples = shape.width as usize * usize::from(shape.components);
     let bits = usize::from(shape.bits);
@@ -173,8 +175,8 @@ fn encode_rows(how: &Encode, shape: &Shape, rows: &[Vec<u8>]) -> Result<Encoded,
     encoder.finish()
 }
 
-/// Flate и без фильтра: распаковка `ifpdf-image` возвращает вход без замечаний — шум и
-/// рампы, 1×1, ширина не кратная 8, высота 1, 1–16 бит, 1, 3, 4 компоненты.
+/// Flate and no filter: the `ifpdf-image` decompression returns the input without notes: noise and
+/// ramps, 1×1, a width not a multiple of 8, a height of 1, 1–16 bits, 1, 3, 4 components.
 #[test]
 fn flate_and_plain_round_trip() {
     let mut rng = Rng(0x5156_0003);
@@ -207,8 +209,8 @@ fn flate_and_plain_round_trip() {
     assert_eq!(cases, 300);
 }
 
-/// CCITT G4: круг равен входу, замечаний нет; поток кончается EOFB
-/// `000000000001 000000000001` (ITU-T T.6 §2.4.4) и добивкой нулями до байта.
+/// CCITT G4: the round equals the input, no notes; the stream ends with the EOFB `000000000001
+/// 000000000001` (ITU-T T.6 §2.4.4) and zero padding to a byte.
 #[test]
 fn ccitt_round_trip_and_eofb() {
     let mut rng = Rng(0x5156_0004);
@@ -238,7 +240,8 @@ fn ccitt_round_trip_and_eofb() {
                 let what = format!("{width}×{height} {pattern}");
                 let encoded = encode_rows(&Encode::Ccitt, &shape, &input).expect(&what);
                 let got = unpack(&shape, "/DeviceGray", &encoded);
-                // Биты за концом строки распаковка CCITT заполняет белым — не смотрим.
+                // The CCITT decompression fills the bits past the end of a row with white; we do
+                // not look at them.
                 let pad = if width % 8 == 0 {
                     0xFF
                 } else {
@@ -257,17 +260,17 @@ fn ccitt_round_trip_and_eofb() {
                     .collect();
                 assert_eq!(masked, input, "{what}");
                 assert_eq!(got.notes, Notes::default(), "{what}");
-                assert!(ends_with_eofb(&encoded.data), "{what}: нет EOFB в конце");
+                assert!(ends_with_eofb(&encoded.data), "{what}: no EOFB at the end");
             }
         }
     }
 }
 
-/// Предел выхода у CCITT действует внутри строки, как у Flate и без фильтра: G4
-/// раздувает чередование «полоски 0x55, белая строка» в 4 раза (проба ревью диффа П1,
-/// С1). При пределе, равном сырому размеру, отказ приходит из `push`, а куча за весь прогон
-/// не больше предела и рабочей памяти строки — двух списков переходов `fax` (по ≤ W
-/// чисел u32, с запасом удвоения ёмкости — 2·W): 16·(W + 1) байт.
+/// The CCITT output limit acts inside a row, as for Flate and no filter: G4 inflates the
+/// alternation '0x55 stripes, a white row' 4 times (a probe of the diff review of P1, S1). With
+/// a limit equal to the raw size, the refusal comes from `push`, and the heap over the whole run is
+/// at most the limit plus the working memory of a row, two `fax` transition lists (at most W u32
+/// numbers each, with room for capacity doubling: 2·W): 16·(W + 1) bytes.
 #[test]
 fn ccitt_limit_per_row() {
     let shape = Shape {
@@ -289,10 +292,10 @@ fn ccitt_limit_per_row() {
         })
         .collect();
     let raw = shape.row_bytes() as u64 * u64::from(shape.height);
-    let full = encode_rows(&Encode::Ccitt, &shape, &input).expect("без предела");
+    let full = encode_rows(&Encode::Ccitt, &shape, &input).expect("without a limit");
     assert!(
         full.data.len() as u64 > raw,
-        "выход {} ≤ сырого {raw}",
+        "output {} ≤ raw {raw}",
         full.data.len()
     );
     let limits = Limits {
@@ -300,7 +303,7 @@ fn ccitt_limit_per_row() {
         codec_memory: 1 << 30,
     };
     let (refused, peak) = heap::peak(|| {
-        let mut encoder = Encoder::new(&Encode::Ccitt, &shape, &limits).expect("кодер");
+        let mut encoder = Encoder::new(&Encode::Ccitt, &shape, &limits).expect("encoder");
         for (y, row) in input.iter().enumerate() {
             if let Err(error) = encoder.push(row) {
                 return Some((y, error));
@@ -309,25 +312,25 @@ fn ccitt_limit_per_row() {
         None
     });
     let Some((y, error)) = refused else {
-        panic!("push ни разу не отказал; пик кучи {peak}");
+        panic!("push never refused; heap peak {peak}");
     };
     assert!(
         matches!(error, Error::Limit { need, limit } if limit == raw && need > raw),
-        "строка {y}: {error:?}"
+        "row {y}: {error:?}"
     );
     let slack = 16 * (u64::from(shape.width) + 1);
     assert!(
         peak <= raw + slack,
-        "пик кучи {peak} > предел {raw} + строка {slack}"
+        "heap peak {peak} > limit {raw} + row {slack}"
     );
     println!(
-        "отказ на строке {y}, пик кучи {peak}, предел {raw}, выход без предела {}",
+        "refusal at row {y}, heap peak {peak}, limit {raw}, output without a limit {}",
         full.data.len()
     );
 }
 
-/// Последний бит 1 — в последнем байте (добивка нулями не больше 7 бит), и 24 бита,
-/// которые им кончаются, — EOFB.
+/// The last 1 bit is in the last byte (zero padding of at most 7 bits), and the 24 bits that end
+/// with it are the EOFB.
 fn ends_with_eofb(data: &[u8]) -> bool {
     let Some(last) = data.last().copied() else {
         return false;
@@ -342,7 +345,7 @@ fn ends_with_eofb(data: &[u8]) -> bool {
     code == 0b0000_0000_0001_0000_0000_0001
 }
 
-/// ITU-T T.81 Annex K, табл. K.1 (яркость) и K.2 (цветность), по строкам.
+/// ITU-T T.81 Annex K, Tables K.1 (luminance) and K.2 (chrominance), by rows.
 const K1: [u16; 64] = [
     16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56,
     14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113,
@@ -354,14 +357,14 @@ const K2: [u16; 64] = [
     99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
 ];
 
-/// Порядок зигзага: номер по строкам элемента зигзага k (ITU-T T.81, рис. A.6).
+/// The zigzag order: the row-major number of the zigzag element k (ITU-T T.81, Figure A.6).
 const ZIGZAG: [usize; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
     13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
     52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
 
-/// Сегменты JPEG до SOS: (маркер, тело без длины).
+/// The JPEG segments before SOS: (marker, body without the length).
 fn segments(jpeg: &[u8]) -> Vec<(u8, &[u8])> {
     let mut out = Vec::new();
     let mut pos = 2;
@@ -377,7 +380,7 @@ fn segments(jpeg: &[u8]) -> Vec<(u8, &[u8])> {
     out
 }
 
-/// Таблицы DQT: (номер, 64 значения в порядке зигзага), 8 бит.
+/// The DQT tables: (number, 64 values in zigzag order), 8 bits.
 fn dqt(jpeg: &[u8]) -> Vec<(u8, Vec<u16>)> {
     let mut out = Vec::new();
     for (marker, body) in segments(jpeg) {
@@ -385,7 +388,7 @@ fn dqt(jpeg: &[u8]) -> Vec<(u8, Vec<u16>)> {
             continue;
         }
         for table in body.chunks(65) {
-            assert_eq!(table[0] >> 4, 0, "точность 8 бит");
+            assert_eq!(table[0] >> 4, 0, "precision 8 bits");
             out.push((
                 table[0] & 15,
                 table[1..].iter().map(|&v| u16::from(v)).collect(),
@@ -395,7 +398,7 @@ fn dqt(jpeg: &[u8]) -> Vec<(u8, Vec<u16>)> {
     out
 }
 
-/// (h, v) компонент SOF0.
+/// (h, v) of the SOF0 components.
 fn sampling(jpeg: &[u8]) -> Vec<(u8, u8)> {
     let (_, sof) = segments(jpeg)
         .into_iter()
@@ -419,8 +422,8 @@ fn photo(width: u32, height: u32) -> (Shape, Vec<u8>) {
     (shape, data)
 }
 
-/// Таблицы DCT — ⌊(Kᵢ·s + 50)/100⌋ в [1, 255] по Annex K (`jpeg_set_linear_quality`,
-/// `force_baseline`); выборка компонент — по полю `sampling`.
+/// The DCT tables are ⌊(Kᵢ·s + 50)/100⌋ in [1, 255] by Annex K (`jpeg_set_linear_quality`,
+/// `force_baseline`); the component sampling follows the `sampling` field.
 #[test]
 fn dct_tables_follow_annex_k() {
     let (shape, data) = photo(40, 24);
@@ -441,7 +444,7 @@ fn dct_tables_follow_annex_k() {
                     ((u32::from(annex[n]) * u32::from(scale) + 50) / 100).clamp(1, 255) as u16
                 })
                 .collect();
-            assert_eq!(table, expected, "s = {scale}, таблица {id}");
+            assert_eq!(table, expected, "s = {scale}, table {id}");
         }
     }
     for (sampling_kind, expected) in [
@@ -458,7 +461,7 @@ fn dct_tables_follow_annex_k() {
     }
 }
 
-/// PSNR, дБ, двух наборов отсчётов 8 бит.
+/// PSNR, dB, of two sets of 8-bit samples.
 fn psnr(a: &[u8], b: &[u8]) -> f64 {
     assert_eq!(a.len(), b.len());
     let mse = a
@@ -470,11 +473,11 @@ fn psnr(a: &[u8], b: &[u8]) -> f64 {
     10.0 * (255.0f64 * 255.0 / mse).log10()
 }
 
-/// DCT-фикстура gs и вход: (вход, отсчёты gs после распаковки, поток gs).
+/// The gs DCT fixture and the input: (input, gs samples after decompression, gs stream).
 fn gs_dct(name: &str) -> (synth::Input, Vec<u8>, Vec<u8>) {
-    let input = synth::input(name).expect("вход");
-    let bytes = std::fs::read(synth::folder().join(format!("dct_{name}.fix"))).expect("фикстура");
-    let fixture = Fixture::parse(&bytes).expect("шапка");
+    let input = synth::input(name).expect("input");
+    let bytes = std::fs::read(synth::folder().join(format!("dct_{name}.fix"))).expect("fixture");
+    let fixture = Fixture::parse(&bytes).expect("header");
     assert_eq!(fixture.field("вход sha256"), Some(input.sha256().as_str()));
     let shape = shape_of(&input);
     let encoded = Encoded {
@@ -497,7 +500,7 @@ fn shape_of(input: &synth::Input) -> Shape {
     }
 }
 
-/// Наш DCT (s = 90, `[2 1 1 2]`, как DCT gs без ключей) после распаковки.
+/// Our DCT (s = 90, `[2 1 1 2]`, as the gs DCT without keys) after decompression.
 fn ours_dct(input: &synth::Input, transform: Option<bool>) -> (Vec<u8>, Vec<u8>) {
     let shape = shape_of(input);
     let how = Encode::Dct(Dct {
@@ -511,10 +514,11 @@ fn ours_dct(input: &synth::Input, transform: Option<bool>) -> (Vec<u8>, Vec<u8>)
     (got.rows.concat(), encoded.data)
 }
 
-/// Круг «наш DCT → распаковка» — PSNR против входа не ниже, чем у DCT gs той же s на
-/// той же синтетике (Gray, RGB в YCbCr, CMYK, Lab без преобразования; YCCK — против
-/// CMYK gs: YCCK gs не пишет). δ_dct — наибольшая разница распакованных отсчётов с gs:
-/// 0 (замер шага 3 — поток побайтно равен потоку gs).
+/// The round 'our DCT → decompression': PSNR against the input is not lower than for the gs DCT of
+/// the same s on the same synthetic data (Gray, RGB in YCbCr, CMYK, Lab without a transform; YCCK
+/// against the gs CMYK: gs does not write YCCK). δ_dct is the largest difference of the
+/// decompressed samples with gs: 0 (the step 3 measurement: the stream equals the gs stream byte
+/// for byte).
 #[test]
 fn dct_quality_not_below_gs() {
     for name in synth::DCT {
@@ -529,14 +533,15 @@ fn dct_quality_not_below_gs() {
             .max()
             .unwrap();
         println!(
-            "{name}: PSNR наш {got:.3}, gs {floor:.3}; δ_dct {delta}; поток = gs: {}",
+            "{name}: PSNR ours {got:.3}, gs {floor:.3}; δ_dct {delta}; stream = gs: {}",
             stream == gs_stream
         );
         assert!(got >= floor, "{name}: PSNR {got:.3} < gs {floor:.3}");
         assert_eq!(delta, 0, "{name}: δ_dct");
         if input.space == Space::Cmyk {
-            // YCCK gs не пишет. C, M, Y синтетики — отсчёты R, G, B `photo300`, у gs они
-            // же — в YCbCr (`dct_photo300.fix`); K — против K у CMYK gs.
+            // gs does not write YCCK. C, M, Y of the synthetic data are the R, G, B samples of
+            // `photo300`, and gs has the same in YCbCr (`dct_photo300.fix`); K is compared with K
+            // of the gs CMYK.
             let (ycck, _) = ours_dct(&input, Some(true));
             let (rgb, rgb_gs, _) = gs_dct("photo300");
             let cmy =
@@ -563,7 +568,7 @@ fn dct_quality_not_below_gs() {
     }
 }
 
-/// Строки источника для оценщика.
+/// The source rows for the estimator.
 fn estimate(input: &synth::Input) -> Verdict {
     let mut estimator = Estimator::new(input.width, input.space.components());
     let row = input.width as usize * usize::from(input.space.components());
@@ -573,16 +578,16 @@ fn estimate(input: &synth::Input) -> Verdict {
     estimator.verdict()
 }
 
-/// Выбор фильтра без ключей — как у gs на синтетике `auto.txt` (DCT s = 90).
+/// The filter choice without keys is as in gs on the synthetic `auto.txt` (DCT s = 90).
 #[test]
 fn auto_matches_gs() {
     let text = std::fs::read_to_string(synth::folder().join("auto.txt")).expect("auto.txt");
     let mut seen = 0;
     for line in text.lines().filter(|l| !l.starts_with('#')) {
         let [name, sha, filter] = line.split(' ').collect::<Vec<_>>()[..] else {
-            panic!("строка auto.txt: {line}");
+            panic!("row of auto.txt: {line}");
         };
-        let input = synth::input(name).expect("вход");
+        let input = synth::input(name).expect("input");
         assert_eq!(input.sha256(), sha, "{name}");
         let shape = shape_of(&input);
         let limits = Limits::default();
@@ -602,7 +607,7 @@ fn auto_matches_gs() {
             );
         let ours = if choose { "DCTDecode" } else { "FlateDecode" };
         println!(
-            "{name}: оценка {verdict:?}, Flate {}, DCT {:?} → {ours} (gs {filter})",
+            "{name}: estimate {verdict:?}, Flate {}, DCT {:?} → {ours} (gs {filter})",
             flate.data.len(),
             dct.as_ref().map(|d| d.data.len())
         );
@@ -612,9 +617,9 @@ fn auto_matches_gs() {
     assert_eq!(seen, synth::AUTO.len());
 }
 
-/// Выбор фильтра у серого 2 и 4 бит с понижением ×2 и `-dGrayImageDepth=8` — как у gs
-/// (`auto_low.txt`): оценщик видит строки источника 4 бит (пропуск между строками — по
-/// упакованной строке, М2), длины Flate и DCT — у пониженного 8-битного.
+/// The filter choice for 2- and 4-bit gray with ×2 downsampling and `-dGrayImageDepth=8` is as in
+/// gs (`auto_low.txt`): the estimator sees the 4-bit source rows (the gap between rows is by the
+/// packed row, M2), the Flate and DCT lengths are those of the downsampled 8-bit image.
 #[test]
 fn low_bits_auto_matches_gs() {
     let text = std::fs::read_to_string(synth::folder().join("auto_low.txt")).expect("auto_low.txt");
@@ -622,14 +627,15 @@ fn low_bits_auto_matches_gs() {
     let mut seen = 0;
     for line in text.lines().filter(|l| !l.starts_with('#')) {
         let [name, sha, filter] = line.split(' ').collect::<Vec<_>>()[..] else {
-            panic!("строка auto_low.txt: {line}");
+            panic!("row of auto_low.txt: {line}");
         };
-        let input = synth::input(name).expect("вход");
+        let input = synth::input(name).expect("input");
         assert_eq!(input.sha256(), sha, "{name}");
         let (w, h, bits) = (input.width, input.height, input.bits);
         let matrix = synth::matrix(synth::low_side(&input));
-        let size = plan(w, h, ppi(matrix, w, h), 72.0, 1.5, Kind::Subsample).expect("понижается");
-        let mut resampler = Resampler::new(w, h, 1, bits, &size, Some(8), &limits).expect("фильтр");
+        let size =
+            plan(w, h, ppi(matrix, w, h), 72.0, 1.5, Kind::Subsample).expect("is downsampled");
+        let mut resampler = Resampler::new(w, h, 1, bits, &size, Some(8), &limits).expect("filter");
         let mut estimator = Estimator::new(w, 1);
         let mut down = Vec::new();
         let row = (w as usize * usize::from(bits)).div_ceil(8);
@@ -637,9 +643,9 @@ fn low_bits_auto_matches_gs() {
             estimator.push(line, bits);
             resampler
                 .push(line, &mut |_, r| down.extend_from_slice(r))
-                .expect("строка");
+                .expect("row");
         }
-        resampler.finish().expect("все строки");
+        resampler.finish().expect("all rows");
         let (ow, oh, _) = resampler.output();
         let shape = Shape {
             width: ow,
@@ -664,7 +670,7 @@ fn low_bits_auto_matches_gs() {
             );
         let ours = if choose { "DCTDecode" } else { "FlateDecode" };
         println!(
-            "{name}: {bits} бит {w}×{h}, оценка {verdict:?}, Flate {}, DCT {:?} → {ours} (gs {filter})",
+            "{name}: {bits} bits {w}×{h}, estimate {verdict:?}, Flate {}, DCT {:?} → {ours} (gs {filter})",
             flate.data.len(),
             dct.as_ref().map(|d| d.data.len())
         );
@@ -674,15 +680,15 @@ fn low_bits_auto_matches_gs() {
     assert_eq!(seen, synth::AUTO_LOW.len());
 }
 
-/// Решение §10.10.4 по оценке и длинам.
+/// The §10.10.4 decision by the estimate and the lengths.
 #[test]
 fn auto_rule() {
-    // DCT невозможен — Flate; Fl ≤ Dc — Flate при любой оценке.
+    // DCT impossible: Flate; Fl ≤ Dc: Flate for any estimate.
     assert!(!encode::auto(Verdict::Photo, 1000, None));
     assert!(!encode::auto(Verdict::Photo, 1000, Some(1000)));
     assert!(encode::auto(Verdict::Photo, 1000, Some(999)));
     assert!(!encode::auto(Verdict::Graphics, 1000, Some(10)));
-    // «Не решено»: DCT, если Fl > 1 МиБ и Dc < ⌊Fl/3⌋.
+    // 'Undecided': DCT if Fl > 1 MiB and Dc < ⌊Fl/3⌋.
     let mib = 1_048_576;
     assert!(!encode::auto(Verdict::Undecided, mib, Some(10)));
     assert!(encode::auto(Verdict::Undecided, mib + 3, Some(mib / 3)));
@@ -693,7 +699,7 @@ fn auto_rule() {
     ));
 }
 
-/// Кто выбирает и кто без фильтра — замеры `research/24` §10.10.1.
+/// Who chooses and who has no filter: the measurements of `research/24` §10.10.1.
 #[test]
 fn which_images_choose() {
     assert!(!encode::choosable(64, 64, false));
@@ -712,7 +718,7 @@ fn which_images_choose() {
     assert!(encode::unfiltered(&shape(5, 2, 2, 8)));
     assert!(encode::unfiltered(&shape(13, 12, 1, 1)));
     assert!(!encode::unfiltered(&shape(12, 13, 1, 8)));
-    // DCT невозможен: 4 бита, 2 и 5 компонент; CCITT — только 1 компонента 1 бит.
+    // DCT impossible: 4 bits, 2 and 5 components; CCITT only for 1 component of 1 bit.
     assert!(encode::dct_fits(&shape(8, 8, 1, 4)).is_err());
     assert!(encode::dct_fits(&shape(8, 8, 2, 8)).is_err());
     assert!(encode::dct_fits(&shape(8, 8, 5, 8)).is_err());
@@ -738,7 +744,7 @@ fn which_images_choose() {
     assert!(matches!(encoder.finish(), Err(Error::Rows(_))));
 }
 
-/// DCT из 16 бит — 8 бит старшим байтом: тот же поток, что из старших байтов.
+/// DCT from 16 bits takes 8 bits by the high byte: the same stream as from the high bytes.
 #[test]
 fn dct_from_16_bits_takes_high_bytes() {
     let (shape, data) = photo(24, 16);
@@ -756,7 +762,7 @@ fn dct_from_16_bits_takes_high_bytes() {
     assert_eq!(from16, from8);
 }
 
-/// Хеши выходов всех кодеров на постоянных входах.
+/// The hashes of the outputs of all encoders on constant inputs.
 fn hashes() -> String {
     let limits = Limits::default();
     let (shape, data) = photo(50, 30);
@@ -785,7 +791,7 @@ fn hashes() -> String {
     synth::hex(&all.finalize())
 }
 
-/// Ребёнок `deterministic_in_two_processes`: печатает хеши, если его позвали.
+/// The child `deterministic_in_two_processes`: prints the hashes if called.
 #[test]
 fn deterministic_child() {
     if std::env::var_os("S156_ENCODE_CHILD").is_some() {
@@ -793,10 +799,10 @@ fn deterministic_child() {
     }
 }
 
-/// Одинаковый вход — одинаковые байты в двух процессах (принцип 5).
+/// The same input gives the same bytes in two processes (principle 5).
 #[test]
 fn deterministic_in_two_processes() {
-    let exe = std::env::current_exe().expect("тест");
+    let exe = std::env::current_exe().expect("test");
     let out = std::process::Command::new(exe)
         .args([
             "deterministic_child",
@@ -806,12 +812,12 @@ fn deterministic_in_two_processes() {
         ])
         .env("S156_ENCODE_CHILD", "1")
         .output()
-        .expect("второй процесс");
+        .expect("second process");
     let text = String::from_utf8_lossy(&out.stdout);
     let theirs = text
         .split("ХЕШ ")
         .nth(1)
         .and_then(|t| t.split_whitespace().next())
-        .expect("хеш второго процесса");
+        .expect("hash of the second process");
     assert_eq!(theirs, hashes());
 }

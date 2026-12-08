@@ -1,9 +1,9 @@
-//! Битые входы S1-61 (починка входа): построители случаев `measurements.md` §1 и §5 —
-//! перенос `docs/tasks/S1-61/method/s161_probe.py` по байтам (бриф, П1, шаг 8).
+//! Broken inputs of S1-61 (input repair): builders of the cases of `measurements.md` §1 and §5 — a
+//! byte-for-byte port of `docs/tasks/S1-61/method/s161_probe.py` (brief, P1, step 8).
 //!
-//! Опорный файл — две страницы 100 × 100: стр. 1 — голубой и жёлтый квадраты одного потока
-//! (объект 5), стр. 2 — пурпурный (объект 6); замена обновлением — чёрный. «+7» — все
-//! смещения таблицы сдвинуты внутрь тел; «обрезан» — файл кончается после последнего тела.
+//! The base file is two pages of 100 × 100: page 1 — cyan and yellow squares of one stream (object
+//! 5), page 2 — magenta (object 6); the replacement by an update — black. '+7' — all the table
+//! offsets are shifted into the bodies; 'truncated' — the file ends after the last body.
 use std::collections::BTreeMap;
 
 use super::zlib;
@@ -12,21 +12,21 @@ use crate::{Body, File, ObjId, Object};
 pub mod cases;
 
 pub const HEAD: &[u8] = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n";
-/// Стр. 1: голубой и жёлтый.
+/// Page 1: cyan and yellow.
 pub const C1: &[u8] = b"1 0 0 0 k 10 10 40 40 re f\n0 0 1 0 k 50 50 40 40 re f\n";
-/// Стр. 2: пурпурный.
+/// Page 2: magenta.
 pub const C2: &[u8] = b"0 1 0 0 k 10 10 80 80 re f\n";
-/// Замена: чёрный.
+/// Replacement: black.
 pub const CK: &[u8] = b"0 0 0 1 k 10 10 80 80 re f\n";
-/// Страница третьего каталога: голубой 80 × 80.
+/// The page of the third catalog: cyan 80 × 80.
 pub const CC: &[u8] = b"1 0 0 0 k 10 10 80 80 re f\n";
 pub const ID: &[u8] =
     b"/ID [<00112233445566778899AABBCCDDEEFF> <00112233445566778899AABBCCDDEEFF>]";
 
-/// Тело: номер, поколение, значение.
+/// A body: number, generation, value.
 pub type Obj = (u32, u16, Vec<u8>);
 
-/// Страница опорного дерева с содержимым `contents`.
+/// A page of the base tree with the content `contents`.
 pub fn page(contents: u32) -> Vec<u8> {
     format!(
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents \
@@ -35,7 +35,8 @@ pub fn page(contents: u32) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Поток с `/Length` = длине данных (или `length`) и добавкой словаря `extra`.
+/// A stream with `/Length` = the length of the data (or `length`) and the addition of the
+/// dictionary `extra`.
 pub fn stream(data: &[u8], extra: &[u8], length: Option<&[u8]>) -> Vec<u8> {
     let length = length.map_or_else(|| data.len().to_string().into_bytes(), <[u8]>::to_vec);
     [
@@ -49,7 +50,7 @@ pub fn stream(data: &[u8], extra: &[u8], length: Option<&[u8]>) -> Vec<u8> {
     .concat()
 }
 
-/// Тела опорного файла.
+/// The bodies of the base file.
 pub fn base() -> Vec<Obj> {
     vec![
         (1, 0, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
@@ -65,7 +66,7 @@ pub fn base() -> Vec<Obj> {
     ]
 }
 
-/// Второй каталог 8 с одной страницей K (`SECOND` скрипта).
+/// The second catalog 8 with one page K (`SECOND` of the script).
 pub fn second() -> Vec<Obj> {
     vec![
         (8, 0, b"<< /Type /Catalog /Pages 9 0 R >>".to_vec()),
@@ -80,16 +81,16 @@ pub fn second() -> Vec<Obj> {
     ]
 }
 
-/// Смещения тел: номер → (смещение, поколение).
+/// Body offsets: number → (offset, generation).
 pub type Offsets = BTreeMap<u32, (usize, u16)>;
 
-/// Заголовок и тела; смещения — от начала `head`.
+/// The header and bodies; offsets are from the start of `head`.
 pub fn body(objs: &[Obj]) -> (Vec<u8>, Offsets) {
     body_with(objs, HEAD, 0, &BTreeMap::new())
 }
 
-/// Заголовок `head` и тела; смещения — от `start` (позиция `%` в итоговом файле);
-/// `endobjs` — свой хвост тела номера вместо `\nendobj\n` (`body` скрипта).
+/// The header `head` and bodies; offsets are from `start` (the position of `%` in the final file);
+/// `endobjs` — its own tail of the body of a number instead of `\nendobj\n` (`body` of the script).
 pub fn body_with(
     objs: &[Obj],
     head: &[u8],
@@ -111,13 +112,13 @@ pub fn body_with(
     (data, offsets)
 }
 
-/// Таблица `0 rows`: живые записи по `offsets`, прочие — свободные.
+/// The table `0 rows`: live entries by `offsets`, the others free.
 pub fn table(offsets: &Offsets, rows: u32) -> Vec<u8> {
     table_with(offsets, rows, b" \n", None, b"0000000000 65535 f")
 }
 
-/// Таблица `0 count` (по умолчанию `rows`) из `rows` записей с концом записи `eol` и
-/// записью объекта 0 `obj0` (`table` скрипта).
+/// The table `0 count` (by default `rows`) of `rows` entries with the entry end `eol` and the entry
+/// of object 0 `obj0` (`table` of the script).
 pub fn table_with(
     offsets: &Offsets,
     rows: u32,
@@ -138,42 +139,42 @@ pub fn table_with(
     out
 }
 
-/// `startxref` файла `Classic`.
+/// `startxref` of the `Classic` file.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Start {
-    /// На таблицу.
+    /// At the table.
     Table,
-    /// Это число.
+    /// This number.
     At(usize),
-    /// Ни слова, ни числа.
+    /// Neither a word nor a number.
     Absent,
 }
 
-/// Правка смещений таблицы по уже сдвинутым смещениям: номер → (смещение, поколение).
+/// Editing the table offsets by the already shifted offsets: number → (offset, generation).
 pub type Fix = fn(&Offsets) -> Vec<(u32, (usize, u16))>;
 
-/// Параметры `classic` скрипта: файл с классической таблицей.
+/// Parameters of `classic` of the script: a file with a classic table.
 #[derive(Clone, Debug)]
 pub struct Classic {
     pub objs: Vec<Obj>,
     pub head: Vec<u8>,
-    /// Байты перед `%PDF-`.
+    /// Bytes before `%PDF-`.
     pub prefix: Vec<u8>,
-    /// Смещения от `%` (§7.5.2); иначе — от байта 0.
+    /// Offsets from `%` (§7.5.2); otherwise from byte 0.
     pub rel: bool,
-    /// Словарь трейлера; пустой — нет `trailer`; `None` — `/Size`, `/Root 1 0 R`, `/ID`.
+    /// The trailer dictionary; empty — no `trailer`; `None` — `/Size`, `/Root 1 0 R`, `/ID`.
     pub trailer: Option<Vec<u8>>,
-    /// Сдвиг всех смещений таблицы.
+    /// The shift of all table offsets.
     pub shift: usize,
     pub fix: Option<Fix>,
-    /// Номера без записи.
+    /// Numbers without an entry.
     pub drop: Vec<u32>,
     pub entry_eol: &'static [u8],
-    /// Число записей в заголовке подсекции.
+    /// The number of entries in the subsection header.
     pub count: Option<u32>,
     pub obj0: &'static [u8],
     pub startxref: Start,
-    /// Свой хвост тела номера вместо `\nendobj\n`.
+    /// Its own tail of the body of a number instead of `\nendobj\n`.
     pub endobjs: BTreeMap<u32, Vec<u8>>,
 }
 
@@ -198,7 +199,7 @@ impl Default for Classic {
 }
 
 impl Classic {
-    /// Опорный файл с телами `objs`.
+    /// The base file with the bodies `objs`.
     pub fn of(objs: Vec<Obj>) -> Self {
         Self {
             objs,
@@ -247,7 +248,7 @@ impl Classic {
     }
 }
 
-/// Трейлер по умолчанию: `/Size rows /Root 1 0 R /ID …`.
+/// The default trailer: `/Size rows /Root 1 0 R /ID …`.
 fn default_trailer(rows: u32) -> Vec<u8> {
     [
         format!("<< /Size {rows} /Root 1 0 R ").as_bytes(),
@@ -257,8 +258,8 @@ fn default_trailer(rows: u32) -> Vec<u8> {
     .concat()
 }
 
-/// Файл с классической таблицей (`classic` скрипта): смещения `+shift`, свой трейлер,
-/// `startxref: false` — без `startxref` и числа.
+/// A file with a classic table (`classic` of the script): offsets `+shift`, its own trailer,
+/// `startxref: false` — without `startxref` and the number.
 pub fn classic(objs: &[Obj], shift: usize, trailer: Option<&[u8]>, startxref: bool) -> Vec<u8> {
     Classic {
         shift,
@@ -273,7 +274,7 @@ pub fn classic(objs: &[Obj], shift: usize, trailer: Option<&[u8]>, startxref: bo
     .build()
 }
 
-/// Обрезать после последнего `endobj\n`.
+/// Cut after the last `endobj\n`.
 pub fn cut_after_last_obj(data: &[u8]) -> Vec<u8> {
     let end = data
         .windows(7)
@@ -282,8 +283,8 @@ pub fn cut_after_last_obj(data: &[u8]) -> Vec<u8> {
     data.get(..end).unwrap_or_default().to_vec()
 }
 
-/// `dup_broken` и `dup_ok_xref`: два тела 6 (M, затем K), таблица указывает на первое;
-/// `broken` — все смещения +7.
+/// `dup_broken` and `dup_ok_xref`: two bodies 6 (M, then K), the table points to the first;
+/// `broken` — all offsets +7.
 pub fn dup_bodies(broken: bool) -> Vec<u8> {
     let mut objs = base();
     objs.push((6, 0, stream(CK, b"", None)));
@@ -306,13 +307,13 @@ pub fn dup_bodies(broken: bool) -> Vec<u8> {
     data
 }
 
-/// `dup_ok_xref` с записью номера `zero` — `n` со смещением 0 (`dupok_zero*`).
+/// `dup_ok_xref` with an entry of the number `zero` — `n` at offset 0 (`dupok_zero*`).
 pub fn dup_with_zero(zero: u32) -> Vec<u8> {
     dup_with(Some(zero), false)
 }
 
-/// `dup_with` скрипта: `dup_ok_xref`; `zero` — запись номера `n` со смещением 0; `lenbad` —
-/// у тела 5 `/Length` короче данных.
+/// `dup_with` of the script: `dup_ok_xref`; `zero` — an entry of the number `n` at offset 0;
+/// `lenbad` — body 5 has `/Length` shorter than the data.
 pub fn dup_with(zero: Option<u32>, lenbad: bool) -> Vec<u8> {
     let mut objs = base();
     if lenbad {
@@ -336,8 +337,8 @@ pub fn dup_with(zero: Option<u32>, lenbad: bool) -> Vec<u8> {
     data
 }
 
-/// Как линеаризованный (прил. F): объект 7 `/Linearized`, секция `7 1` с трейлером
-/// `/Root 1 … /Prev`, в конце основная таблица и трейлер без `/Root`; смещения `+shift`.
+/// As linearized (Annex F): object 7 `/Linearized`, the section `7 1` with the trailer `/Root 1 …
+/// /Prev`, at the end the main table and a trailer without `/Root`; offsets `+shift`.
 pub fn linearized_like(shift: usize) -> Vec<u8> {
     let mut pre = HEAD.to_vec();
     let o7 = pre.len();
@@ -381,20 +382,21 @@ pub fn linearized_like(shift: usize) -> Vec<u8> {
     .concat()
 }
 
-/// PDF 1.5: 1–4 — члены `/ObjStm` 7, 5 и 6 — прямые, поток xref — 8 (`xref_stream_file`).
+/// PDF 1.5: 1–4 are compressed objects of the `/ObjStm` 7, 5 and 6 are direct, the xref stream is 8
+/// (`xref_stream_file`).
 pub fn xref_stream_file() -> Vec<u8> {
     xref_stream_with("", false, None)
 }
 
-/// Порча байтов `range` сжатых данных (`b ^ 0x5A`).
+/// Corrupting the bytes `range` of the compressed data (`b ^ 0x5A`).
 fn spoil(data: &mut [u8], range: std::ops::Range<usize>) {
     for byte in data.get_mut(range).unwrap_or_default() {
         *byte ^= 0x5A;
     }
 }
 
-/// `xref_stream_file` скрипта с порчей: `objstm` — `bad_offset`, `bad_flate`, `bad_n`,
-/// `bad_first`; `xs_bad_flate` — данные потока xref; `startxref` — своё число.
+/// `xref_stream_file` of the script with corruption: `objstm` — `bad_offset`, `bad_flate`, `bad_n`,
+/// `bad_first`; `xs_bad_flate` — the xref stream data; `startxref` — its own number.
 pub fn xref_stream_with(objstm: &str, xs_bad_flate: bool, startxref: Option<usize>) -> Vec<u8> {
     let members: [(u32, Vec<u8>); 4] = [
         (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
@@ -482,7 +484,7 @@ pub fn xref_stream_with(objstm: &str, xs_bad_flate: bool, startxref: Option<usiz
     data
 }
 
-/// Тела `objs` с заменой значения номера `num` (`replace_obj` скрипта).
+/// The bodies `objs` with the value of the number `num` replaced (`replace_obj` of the script).
 pub fn replace_obj(objs: &[Obj], num: u32, value: Vec<u8>) -> Vec<Obj> {
     objs.iter()
         .map(|(n, r#gen, old)| {
@@ -496,7 +498,7 @@ pub fn replace_obj(objs: &[Obj], num: u32, value: Vec<u8>) -> Vec<Obj> {
         .collect()
 }
 
-/// Первое вхождение `needle` не раньше `from`.
+/// The first occurrence of `needle` not earlier than `from`.
 pub fn find(data: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     data.get(from..)?
         .windows(needle.len())
@@ -504,7 +506,7 @@ pub fn find(data: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|at| at + from)
 }
 
-/// Замена первого вхождения `from` на `to` (`bytes.replace(from, to, 1)`).
+/// Replacing the first occurrence of `from` with `to` (`bytes.replace(from, to, 1)`).
 pub fn replace1(data: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     match find(data, from, 0) {
         Some(at) => [
@@ -517,7 +519,7 @@ pub fn replace1(data: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     }
 }
 
-/// Случаи перестройки (Р3) по имени `measurements.md`.
+/// Rebuild cases (R3) by the name of `measurements.md`.
 pub fn rebuild_cases() -> Vec<(&'static str, Vec<u8>)> {
     let objs = base();
     let with = |extra: Vec<Obj>| [objs.clone(), extra].concat();
@@ -641,9 +643,9 @@ pub fn rebuild_cases() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-// Краски страниц уровня файла (S1-61): общие для тестов чтения П1 и записи П2.
+// Page colourants at the file level (S1-61): shared by the P1 read tests and the P2 write tests.
 
-/// Значение ключа словаря `id`; ошибка — что не так.
+/// The value of the dictionary key `id`; an error says what is wrong.
 pub fn entry(file: &File, id: ObjId, key: &[u8]) -> Result<Option<Object>, &'static str> {
     match file.get(id) {
         Err(_) => Err("нечитаемо"),
@@ -655,7 +657,8 @@ pub fn entry(file: &File, id: ObjId, key: &[u8]) -> Result<Option<Object>, &'sta
     }
 }
 
-/// Краски данных: C, Y, M, K по первому появлению команды в начале строки; «пусто».
+/// The colourants of the data: C, Y, M, K by the first appearance of a command at the line start;
+/// 'pusto'.
 pub fn ink(data: &[u8]) -> String {
     let marks: [(&[u8], &str); 4] = [
         (b"1 0 0 0 k", "C"),
@@ -678,7 +681,7 @@ pub fn ink(data: &[u8]) -> String {
     }
 }
 
-/// Краски распакованного содержимого страницы-листа `leaf`.
+/// The colourants of the decoded content of the leaf page `leaf`.
 pub fn page_ink(file: &File, leaf: ObjId) -> String {
     let contents = match entry(file, leaf, b"Contents") {
         Err(what) => return String::from(what),
@@ -707,7 +710,7 @@ pub fn page_ink(file: &File, leaf: ObjId) -> String {
     }
 }
 
-/// Краски страниц по `/Kids` корня дерева от `/Root`.
+/// The colourants of the pages by `/Kids` of the tree root from `/Root`.
 pub fn inks(file: &File) -> Vec<String> {
     let pages = match entry(file, file.root(), b"Pages") {
         Ok(Some(Object::Ref(pages))) => pages,

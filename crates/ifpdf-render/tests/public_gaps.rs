@@ -1,15 +1,15 @@
-//! A3 S1-34: синтетика пробелов публичных наборов против gs (бриф S1-34, A3). Хеши —
-//! `tests/public_gaps.tsv` (стенд `tests/r11/harness.rs`). Случаи — как замеры шага 0
-//! (`docs/tasks/S1-34/method/step0.py`, `measurements.md` Ш0.1–Ш0.6): WinAnsi, примечание 3
-//! (Р2), обводка в глифе `d1` (Р3), MMType1 (Р4), Widget без `/AP` (Р5), xref (Р6),
-//! `/DefaultRGB` (Р10); S1-49, посадка 2 — `/DefaultGray`, `/DefaultCMYK` (`dgc-*`, шаг 0
-//! `docs/tasks/S1-49/measurements.md`). Шрифты Type 1 и CFF собираются здесь; TrueType — Liberation Sans
-//! 2.1.5 карты движка.
+//! A3 S1-34: synthetics of the gaps of public sets against gs (brief S1-34, A3). The hashes —
+//! `tests/public_gaps.tsv` (stand `tests/r11/harness.rs`). The cases — as the measurements of step
+//! 0 (`docs/tasks/S1-34/method/step0.py`, `measurements.md` Sh0.1–Sh0.6): WinAnsi, note 3 (R2), a
+//! stroke in a `d1` glyph (R3), MMType1 (R4), Widget without `/AP` (R5), xref (R6), `/DefaultRGB`
+//! (R10); S1-49, part 2 — `/DefaultGray`, `/DefaultCMYK` (`dgc-*`, step 0
+//! `docs/tasks/S1-49/measurements.md`). The Type 1 and CFF fonts are built here; TrueType —
+//! Liberation Sans 2.1.5 of the engine's map.
 //!
-//! Catches: a raster ≠ gs on the gaps of the public sets (WinAnsi, Type 1/MM, d1, widgets,
-//! xref, `/DefaultRGB`, `/DefaultGray`/`/DefaultCMYK`); axes: 72 and 300 dpi on `tiffsep`;
-//! `psdcmyk16` — one case per family of wa, x, w, mm, d1, all cases of dr and dgc; dr and dgc
-//! at 300 dpi only with an image or a shading — sampled paths (S1-81-P6).
+//! Catches: a raster ≠ gs on the gaps of the public sets (WinAnsi, Type 1/MM, d1, widgets, xref,
+//! `/DefaultRGB`, `/DefaultGray`/`/DefaultCMYK`); axes: 72 and 300 dpi on `tiffsep`; `psdcmyk16` —
+//! one case per family of wa, x, w, mm, d1, all cases of dr and dgc; dgc at 300 dpi only with an
+//! image or a shading — sampled paths (S1-81-P6); dr at 72 dpi only (S1-81-P7).
 
 mod common;
 #[path = "r11/harness.rs"]
@@ -19,19 +19,20 @@ use harness::{Case, Expect, case};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/public_gaps.tsv");
 const HINT: &str =
-    "пересчёт: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test public_gaps";
+    "recompute: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test public_gaps";
 const TITLE: &str = "пробелы публичных наборов S1-34";
 
 const R8_PLUS: &str = "R8+";
 const R11_PLUS: &str = "R11+ (S1-21)";
-/// Метка `group_space` (S1-20).
+/// The label `group_space` (S1-20).
 const R10_PLUS: &str = "R10+ (S1-20)";
-/// Метка неготовых видов изображений (S1-17).
+/// The label of the not-ready image kinds (S1-17).
 const R7_PLUS: &str = "R7+ (S1-17)";
-/// Метка жалоб gs («Илья»): негодный `/DefaultRGB` (бриф S1-34, Р10, правило четырёх случаев).
+/// The label of gs complaints ('Ilya'): an invalid `/DefaultRGB` (brief S1-34, R10, the four-case
+/// rule).
 const ILYA: &str = "Ilya";
-/// Часть текста `pdf.by_standard` счёта обводки S1-24: при 72 dpi gs подгоняет обводку сам
-/// (`/SA` по умолчанию — `false`, табл. 52), пиксели этих случаев совпадают.
+/// A part of the `pdf.by_standard` text of the S1-24 stroke count: at 72 dpi gs adjusts the stroke
+/// itself (`/SA` is `false` by default, Table 52), the pixels of these cases match.
 const STROKE_SA: &str = "Table 52 /SA";
 
 // ---------------------------------------------------------------- PDF
@@ -77,8 +78,8 @@ impl Doc {
         out
     }
 
-    /// Страница `media` с содержимым `content`, ресурсами `res`, ключами страницы `page` и
-    /// каталога `cat`.
+    /// A `media` page with the content `content`, the resources `res`, the page keys `page` and the
+    /// catalog keys `cat`.
     fn finish(
         mut self,
         content: &[u8],
@@ -109,9 +110,9 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-// ---------------------------------------------------------------- шрифты
+// ---------------------------------------------------------------- fonts
 
-/// Число charstring Type 1 и Type 2 (−1131…1131).
+/// The number of a Type 1 and Type 2 charstring (−1131…1131).
 fn num(v: i32) -> Vec<u8> {
     match v {
         -107..=107 => vec![(v + 139) as u8],
@@ -160,9 +161,9 @@ const RLINETO: u8 = 5;
 const CLOSEPATH: u8 = 9;
 const ENDCHAR: u8 = 14;
 
-/// Type 1 (`FontFile`): глифы `.notdef`, `bullet` (квадрат), `A` (треугольник); с
-/// `blend` — `/WeightVector` и `/Blend` в открытой части (мастера). Итог — программа и
-/// длины Length1–3.
+/// Type 1 (`FontFile`): the glyphs `.notdef`, `bullet` (a square), `A` (a triangle); with `blend` —
+/// `/WeightVector` and `/Blend` in the clear-text portion (masters). The result — the program and
+/// the lengths Length1–3.
 fn type1_font(blend: bool) -> (Vec<u8>, [usize; 3]) {
     use Cs::{N, Op};
     let glyphs: [(&str, Vec<u8>); 3] = [
@@ -287,7 +288,7 @@ fn int5(v: usize) -> Vec<u8> {
     out
 }
 
-/// Голый CFF (Type1C): `.notdef`, `bullet` (SID 116), `A` (SID 34); с `masters` — оператор
+/// A bare CFF (Type1C): `.notdef`, `bullet` (SID 116), `A` (SID 34); with `masters` — the operator
 /// Top DICT (12, 24) MultipleMaster.
 fn cff_font(masters: bool) -> Vec<u8> {
     use Cs::{N, Op};
@@ -361,7 +362,7 @@ fn liberation() -> Vec<u8> {
     std::fs::read(path).expect("Liberation Sans")
 }
 
-/// Liberation Sans с одной подтаблицей cmap (3,1): symbolic без (3,0).
+/// Liberation Sans with one cmap subtable (3,1): symbolic without (3,0).
 fn tt_only31(data: &[u8]) -> Vec<u8> {
     let be16 = |at: usize| u16::from_be_bytes([data[at], data[at + 1]]) as usize;
     let be32 = |at: usize| u32::from_be_bytes(data[at..at + 4].try_into().unwrap()) as usize;
@@ -497,7 +498,7 @@ fn font(d: &mut Doc, kind: Kind, enc: &str) -> usize {
     }
 }
 
-// ---------------------------------------------------------------- Р2: WinAnsi
+// ---------------------------------------------------------------- R2: WinAnsi
 
 const ENC_BASE: &str = "<< /Type /Encoding /BaseEncoding /WinAnsiEncoding >>";
 const ENC_DIFF: &str = "<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [65 /A] >>";
@@ -516,7 +517,7 @@ fn text_page(kind: Kind, enc: &str, code: u8) -> Vec<u8> {
     )
 }
 
-/// Варианты `/Encoding` вида шрифта: подпись и значение.
+/// The `/Encoding` variants of the font kind: the label and the value.
 type Encodings = &'static [(&'static str, &'static str)];
 
 fn winansi() -> Vec<Case> {
@@ -562,7 +563,7 @@ fn winansi() -> Vec<Case> {
     out
 }
 
-// ---------------------------------------------------------------- Р3: обводка в глифе `d1`
+// ---------------------------------------------------------------- R3: stroke in a `d1` glyph
 
 #[derive(Clone, Copy)]
 struct D1<'a> {
@@ -601,7 +602,7 @@ fn d1_page(p: D1<'_>) -> Vec<u8> {
     let res = format!(
         "/Font << /F3 {f} 0 R >> /ExtGState << /G1 << {} >>{} >>",
         p.gs,
-        // Прозрачность в ресурсах включает компоновщик и у gs, и у движка: только у
+        // Transparency in the resources turns the compositor on in both gs and the engine: only for
         // `compose`.
         if p.compose { " /G9 << /ca 0.5 >>" } else { "" }
     );
@@ -688,7 +689,7 @@ fn d1() -> Vec<Case> {
             }),
         ));
     }
-    // Обводка нарисована (кроме `Tr 3`) — при 72 dpi счёт обводки S1-24.
+    // The stroke is drawn (except `Tr 3`) — at 72 dpi the S1-24 stroke count.
     out.into_iter()
         .map(|c| {
             if c.name.ends_with("tr3") || c.counted.is_some() {
@@ -700,7 +701,7 @@ fn d1() -> Vec<Case> {
         .collect()
 }
 
-// ---------------------------------------------------------------- Р4: MMType1
+// ---------------------------------------------------------------- R4: MMType1
 
 fn mm_page(subtype: &str, cff: bool, masters: bool) -> Vec<u8> {
     let mut d = Doc::default();
@@ -747,7 +748,7 @@ fn mmtype1() -> Vec<Case> {
     ]
 }
 
-// ---------------------------------------------------------------- Р5: Widget
+// ---------------------------------------------------------------- R5: Widget
 
 fn widget_page(annots: &[String], fields: &str, extra: &[String]) -> Vec<u8> {
     let mut d = Doc::default();
@@ -861,7 +862,7 @@ fn widgets() -> Vec<Case> {
     out
 }
 
-// ---------------------------------------------------------------- Р6: xref
+// ---------------------------------------------------------------- R6: xref
 
 const XREF_BODY: [&str; 4] = [
     "<< /Type /Catalog /Pages 2 0 R >>",
@@ -870,8 +871,8 @@ const XREF_BODY: [&str; 4] = [
     "<< /Length 26 >>\nstream\n0 0 1 0 k 10 10 50 50 re f\nendstream",
 ];
 
-/// Классическая таблица: поколение объекта 0, свободный объект 5, у объекта 4 — поколения
-/// записи, ссылки и заголовка.
+/// A classic table: the generation of object 0, free object 5, object 4 — the generations of the
+/// entry, the reference and the header.
 pub fn xref_classic(gen0: u32, free5: Option<u32>, occupied: (u32, u32, u32)) -> Vec<u8> {
     let (eg, rg, hg) = occupied;
     let mut out = b"%PDF-1.7\n".to_vec();
@@ -904,7 +905,7 @@ pub fn xref_classic(gen0: u32, free5: Option<u32>, occupied: (u32, u32, u32)) ->
     out
 }
 
-/// Поток xref (`/W [1 4 width]`): поколение объекта 0, свободный объект 5.
+/// An xref stream (`/W [1 4 width]`): the generation of object 0, free object 5.
 pub fn xref_stream(gen0: u64, free5: Option<u64>, width: usize) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut offs = Vec::new();
@@ -942,8 +943,8 @@ pub fn xref_stream(gen0: u64, free5: Option<u64>, width: usize) -> Vec<u8> {
 }
 
 fn xref() -> Vec<Case> {
-    // Предупреждения открытия (`pdf.xref_free0`, `pdf.xref_free_gen`) — у документа, не у
-    // рендера страницы: их проверяют тесты `ifpdf-cos` (`xref/tests.rs`).
+    // The open warnings (`pdf.xref_free0`, `pdf.xref_free_gen`) belong to the document, not to the
+    // page render: they are checked by the `ifpdf-cos` tests (`xref/tests.rs`).
     vec![
         case("x-c0-65536", xref_classic(65536, None, (0, 0, 0))),
         case("x-c0-99999", xref_classic(99999, None, (0, 0, 0))),
@@ -969,23 +970,23 @@ fn xref() -> Vec<Case> {
     ]
 }
 
-// ---------------------------------------------------------------- Р10: `/DefaultRGB`
+// ---------------------------------------------------------------- R10: `/DefaultRGB`
 
-/// Цвет `1 0.5 0.25`: у DeviceN на 3 краски — суммы краски 4 : 2 : 1 (Ш0.6).
+/// The colour `1 0.5 0.25`: for a DeviceN of 3 colourants — the colourant sums 4 : 2 : 1 (Sh0.6).
 const DR_C: &str = "1 0.5 0.25";
 const DR_RECT: &str = " 10 10 50 50 re f";
 const SRGB_ICC: &[u8] = include_bytes!("../../ifpdf-color/profiles/sRGB.icc");
 const WIDE_ICC: &[u8] = include_bytes!("../../ifpdf-color/src/group/WideGamutCompat-v4.icc");
 const JPX18: &[u8] = include_bytes!("../../ifpdf-jpx/tests/fixtures/sub420.jp2");
-/// Пункт `pdf.by_standard` `/DefaultRGB`.
+/// The `pdf.by_standard` entry of `/DefaultRGB`.
 const DR_CLAUSE: &str = "§8.6.5.6";
-/// Краски пространств по умолчанию: страница, форма, глиф, вид аннотации (Ш0.6).
+/// The colourants of the default spaces: page, form, glyph, annotation appearance (Sh0.6).
 const PG: [&str; 3] = ["PA", "PB", "PC"];
 const FM: [&str; 3] = ["FA", "FB", "FC"];
 const GL: [&str; 3] = ["GA", "GB", "GC"];
 const AN: [&str; 3] = ["AA", "AB", "AC"];
 
-/// Функция типа 4: `n_in` входов → `n_out` нулей.
+/// A type 4 function: `n_in` inputs → `n_out` zeros.
 fn fn_zero(d: &mut Doc, n_in: usize, n_out: usize) -> usize {
     let dict = format!(
         "/FunctionType 4 /Domain [{}] /Range [{}]",
@@ -996,7 +997,7 @@ fn fn_zero(d: &mut Doc, n_in: usize, n_out: usize) -> usize {
     d.add(stream(&dict, prog.as_bytes()))
 }
 
-/// DeviceN на краски `names` с запасным `alt` и функцией-нулём.
+/// A DeviceN on the colourants `names` with the alternate `alt` and a zero function.
 fn dr_dn(d: &mut Doc, names: &[&str], alt: &str) -> String {
     let n_out = if alt == "/DeviceRGB" { 3 } else { 4 };
     let f = fn_zero(d, names.len(), n_out);
@@ -1011,8 +1012,8 @@ fn dr_icc(d: &mut Doc, data: &[u8], n: u32, extra: &str) -> String {
     )
 }
 
-/// CalRGB: столбцы матрицы sRGB D65 в порядке `perm` (0 — красный, 1 — зелёный, 2 — синий),
-/// гамма `gamma`.
+/// CalRGB: the columns of the sRGB D65 matrix in the order `perm` (0 — red, 1 — green, 2 — blue),
+/// gamma `gamma`.
 fn dr_cal(perm: [usize; 3], gamma: &str) -> String {
     let cols = [
         "0.4124 0.2126 0.0193",
@@ -1026,8 +1027,8 @@ fn dr_cal(perm: [usize; 3], gamma: &str) -> String {
     )
 }
 
-/// Вид `/DefaultRGB` (бриф A3: ICCBased рецепта и другой, CalRGB, DeviceN на 3 краски с
-/// запасным DeviceCMYK и DeviceRGB, `/DeviceRGB`).
+/// The kind of `/DefaultRGB` (brief A3: the recipe's ICCBased and another, CalRGB, a DeviceN of 3
+/// colourants with the alternate DeviceCMYK and DeviceRGB, `/DeviceRGB`).
 #[derive(Clone, Copy)]
 enum Dflt {
     DnCmyk,
@@ -1044,13 +1045,13 @@ fn dr_space(d: &mut Doc, kind: Dflt, inks: [&str; 3]) -> String {
         Dflt::DnRgb => dr_dn(d, &inks, "/DeviceRGB"),
         Dflt::IccSrgb => dr_icc(d, SRGB_ICC, 3, ""),
         Dflt::IccWide => dr_icc(d, WIDE_ICC, 3, ""),
-        // Красный ↔ зелёный.
+        // Red ↔ green.
         Dflt::Cal => dr_cal([1, 0, 2], "2.2"),
         Dflt::Dev => "/DeviceRGB".into(),
     }
 }
 
-/// Ресурсы `res` и `/ColorSpace << cs >>` (слияние с готовым словарём `/ColorSpace`).
+/// The resources `res` and `/ColorSpace << cs >>` (merging with a ready `/ColorSpace` dictionary).
 fn with_cs(res: &str, cs: &str) -> String {
     if res.contains("/ColorSpace << ") {
         res.replacen("/ColorSpace << ", &format!("/ColorSpace << {cs} "), 1)
@@ -1074,7 +1075,7 @@ fn dr_shading(space: &str) -> String {
     )
 }
 
-/// Изображение 1×1 `FF 80 40` в пространстве `space`; `extra` — ключи словаря.
+/// A 1×1 image `FF 80 40` in the space `space`; `extra` — the dictionary keys.
 fn dr_image(d: &mut Doc, space: &str, extra: &str) -> usize {
     d.add(stream(
         &format!(
@@ -1085,7 +1086,7 @@ fn dr_image(d: &mut Doc, space: &str, extra: &str) -> usize {
     ))
 }
 
-/// Места таблицы Р10.
+/// The places of the R10 table.
 #[derive(Clone, Copy)]
 enum Place {
     Rg,
@@ -1133,7 +1134,7 @@ impl Place {
     }
 }
 
-/// Содержимое и ресурсы места `place` (без `/DefaultRGB`).
+/// The content and resources of the place `place` (without `/DefaultRGB`).
 fn dr_place(d: &mut Doc, place: Place) -> (Vec<u8>, String) {
     match place {
         Place::Rg => (format!("{DR_C} rg{DR_RECT}").into_bytes(), String::new()),
@@ -1141,7 +1142,7 @@ fn dr_place(d: &mut Doc, place: Place) -> (Vec<u8>, String) {
             format!("/DeviceRGB cs {DR_C} sc{DR_RECT}").into_bytes(),
             String::new(),
         ),
-        // Явное `/SA false`: gs при 72 dpi иначе подгоняет обводку сам (S1-24).
+        // An explicit `/SA false`: at 72 dpi gs otherwise adjusts the stroke itself (S1-24).
         Place::Stroke => (
             format!("/SA0 gs {DR_C} RG 8 w 10 10 50 50 re S").into_bytes(),
             "/ExtGState << /SA0 << /SA false >> >>".into(),
@@ -1196,7 +1197,7 @@ fn dr_place(d: &mut Doc, place: Place) -> (Vec<u8>, String) {
     }
 }
 
-/// Страница 100×100: место `place`, `/DefaultRGB` страницы — `kind` (или нет).
+/// A 100×100 page: the place `place`, the page `/DefaultRGB` — `kind` (or none).
 fn dr_page(place: Place, kind: Option<Dflt>) -> Vec<u8> {
     let mut d = Doc::default();
     let (content, mut res) = dr_place(&mut d, place);
@@ -1207,19 +1208,20 @@ fn dr_page(place: Place, kind: Option<Dflt>) -> Vec<u8> {
     d.finish(&content, &res, (100, 100), "", "")
 }
 
-/// `/DefaultRGB` страницы (и вызывающей формы) — DeviceN PA…PC (FA…FC у формы).
+/// The `/DefaultRGB` of the page (and of the calling form) — DeviceN PA…PC (FA…FC for the form).
 #[derive(Clone, Copy, PartialEq)]
 enum Dfl {
-    /// Есть.
+    /// Present.
     On,
-    /// Нет, а краски те же регистрирует `cs` с тем же DeviceN под другим именем в начале
-    /// потока: двойник по стандарту, где пространство по умолчанию не берётся, а его
-    /// краски gs и свой рендер регистрируют при входе (замер Ш0.9).
+    /// Absent, while the same colourants are registered by `cs` with the same DeviceN under another
+    /// name at the start of the stream: a twin by the standard, where the default space is not
+    /// taken, and its colourants are registered by gs and the own render on entry (measurement
+    /// Sh0.9).
     Registered,
 }
 
-/// Ресурсы потока с `/DefaultRGB` вида `dfl` (краски `inks`, имя для `Registered` — `name`)
-/// и приставка содержимого.
+/// The stream resources with a `/DefaultRGB` of the kind `dfl` (colourants `inks`, the name for
+/// `Registered` — `name`) and the content prefix.
 fn dr_dfl(d: &mut Doc, res: &str, dfl: Dfl, inks: [&str; 3], name: &str) -> (String, String) {
     match dfl {
         Dfl::On => {
@@ -1236,23 +1238,23 @@ fn dr_dfl(d: &mut Doc, res: &str, dfl: Dfl, inks: [&str; 3], name: &str) -> (Str
     }
 }
 
-/// Ресурсы формы.
+/// The form resources.
 #[derive(Clone, Copy, PartialEq)]
 enum FormRes {
-    /// Свой `/DefaultRGB` (FA…FC).
+    /// An own `/DefaultRGB` (FA…FC).
     Own,
-    /// Свои `/Resources` без `/DefaultRGB`.
+    /// Own `/Resources` without `/DefaultRGB`.
     OwnNone,
-    /// Свой `/DefaultRGB /DeviceRGB`.
+    /// An own `/DefaultRGB /DeviceRGB`.
     OwnDev,
-    /// Свой битый `/DefaultRGB` (Lab).
+    /// An own broken `/DefaultRGB` (Lab).
     OwnLab,
-    /// Без `/Resources`: имена — в ресурсах страницы.
+    /// Without `/Resources`: the names are in the page resources.
     NoRes,
 }
 
-/// Страница с формой `/Fx`: место `place` в форме с ресурсами `fres`; `/DefaultRGB`
-/// страницы — `page`.
+/// A page with a form `/Fx`: the place `place` in a form with the resources `fres`; the page
+/// `/DefaultRGB` — `page`.
 fn dr_form_page(place: Place, fres: FormRes, page: Dfl) -> Vec<u8> {
     let mut d = Doc::default();
     let (inner, ires) = dr_place(&mut d, place);
@@ -1304,8 +1306,8 @@ fn dr_form_page(place: Place, fres: FormRes, page: Dfl) -> Vec<u8> {
     )
 }
 
-/// Вложенные формы: F1 со своим `/DefaultRGB` FA…FC (`f1`), F2 с `rg` — без `/Resources`
-/// или со своими без `/DefaultRGB`; страница — PA…PC (`page`).
+/// Nested forms: F1 with its own `/DefaultRGB` FA…FC (`f1`), F2 with `rg` — without `/Resources` or
+/// with its own without `/DefaultRGB`; the page — PA…PC (`page`).
 fn dr_nested(f2_res: bool, f1: Dfl, page: Dfl) -> Vec<u8> {
     let mut d = Doc::default();
     let content = format!("{DR_C} rg{DR_RECT}");
@@ -1344,8 +1346,8 @@ fn dr_nested(f2_res: bool, f1: Dfl, page: Dfl) -> Vec<u8> {
     )
 }
 
-/// Двойник `dr-nested-nores` по стандарту (бриф S1-50, посадка Ц6, Т3): F2 со своими
-/// `/Resources` с `/DefaultRGB` страницы (PA…PC); F1 и страница — как у `dr_nested(false,
+/// The twin `dr-nested-nores` by the standard (brief S1-50, part Ts6, T3): F2 with its own
+/// `/Resources` with the page's `/DefaultRGB` (PA…PC); F1 and the page — as in `dr_nested(false,
 /// Dfl::On, Dfl::On)`.
 fn dr_nested_page_twin() -> Vec<u8> {
     let mut d = Doc::default();
@@ -1370,24 +1372,25 @@ fn dr_nested_page_twin() -> Vec<u8> {
     d.finish(b"/F1 Do", &page_res, (100, 100), "", "")
 }
 
-/// Ресурсы шрифта Type 3.
+/// The Type 3 font resources.
 #[derive(Clone, Copy, PartialEq)]
 enum GlyphRes {
-    /// Свой `/DefaultRGB` (GA…GC).
+    /// An own `/DefaultRGB` (GA…GC).
     Own,
-    /// Свои `/Resources` без `/DefaultRGB`.
+    /// Own `/Resources` without `/DefaultRGB`.
     OwnNone,
-    /// Без `/Resources`.
+    /// Without `/Resources`.
     NoRes,
-    /// Двойник по стандарту для `Own`: `/Y` = GA…GC в ресурсах шрифта, глиф — `/Y cs … scn`.
+    /// A twin by the standard for `Own`: `/Y` = GA…GC in the font resources, the glyph — `/Y cs …
+    /// scn`.
     TwinOwn,
-    /// Двойник по стандарту для `NoRes` в форме: `/Y` = DeviceN PA…PC (страницы) в
-    /// ресурсах шрифта, глиф — `/Y cs … scn`.
+    /// A twin by the standard for `NoRes` in a form: `/Y` = the page's DeviceN PA…PC in the font
+    /// resources, the glyph — `/Y cs … scn`.
     TwinPage,
 }
 
-/// Глиф Type 3 (`d0`, цвет в глифе): текст на странице или в форме со своим `/DefaultRGB`
-/// FA…FC (`in_form`); страница — PA…PC (`page`).
+/// A Type 3 glyph (`d0`, the colour in the glyph): text on the page or in a form with its own
+/// `/DefaultRGB` FA…FC (`in_form`); the page — PA…PC (`page`).
 fn dr_glyph(gres: GlyphRes, in_form: bool, page: Dfl) -> Vec<u8> {
     let mut d = Doc::default();
     let glyph = match gres {
@@ -1440,8 +1443,9 @@ fn dr_glyph(gres: GlyphRes, in_form: bool, page: Dfl) -> Vec<u8> {
     d.finish(&bytes, &page_res, (100, 100), "", "")
 }
 
-/// Вид аннотации `/Square` с `rg`: свои ресурсы с `/DefaultRGB` AA…AC (`Some(true)`), свои
-/// без него (`Some(false)`), без `/Resources` (`None`); страница — PA…PC (`page`).
+/// An annotation appearance `/Square` with `rg`: own resources with `/DefaultRGB` AA…AC
+/// (`Some(true)`), own without it (`Some(false)`), without `/Resources` (`None`); the page — PA…PC
+/// (`page`).
 fn dr_annot(own: Option<bool>, page: Dfl) -> Vec<u8> {
     let mut d = Doc::default();
     let ares = match own {
@@ -1469,8 +1473,9 @@ fn dr_annot(own: Option<bool>, page: Dfl) -> Vec<u8> {
     )
 }
 
-/// DeviceN на краски `inks` с запасным DeviceRGB и перестановкой компонент `prog`
-/// (функция типа 4): в группе мягкой маски краски не регистрируются, яркость — по запасному.
+/// A DeviceN on the colourants `inks` with the alternate DeviceRGB and a component permutation
+/// `prog` (a type 4 function): in a soft mask group the colourants are not registered, the
+/// luminosity — by the alternate.
 fn dr_dn_perm(d: &mut Doc, inks: [&str; 3], prog: &str) -> String {
     let f = d.add(stream(
         "/FunctionType 4 /Domain [0 1 0 1 0 1] /Range [0 1 0 1 0 1]",
@@ -1482,9 +1487,9 @@ fn dr_dn_perm(d: &mut Doc, inks: [&str; 3], prog: &str) -> String {
     )
 }
 
-/// Мягкая маска (яркость) с `1 0 0 rg` в группе маски `/CS /DeviceRGB`: свои ресурсы маски
-/// с `/DefaultRGB` — DeviceN MA…MC, красный → синий (`Some(true)`), свои без (`Some(false)`),
-/// без `/Resources` (`None`); страница — DeviceN PA…PC, красный → зелёный (`page`).
+/// A soft mask (luminosity) with `1 0 0 rg` in the mask group `/CS /DeviceRGB`: the mask's own
+/// resources with `/DefaultRGB` — DeviceN MA…MC, red → blue (`Some(true)`), own without
+/// (`Some(false)`), without `/Resources` (`None`); the page — DeviceN PA…PC, red → green (`page`).
 fn dr_smask(own: Option<bool>, page: Dfl) -> Vec<u8> {
     let mut d = Doc::default();
     let mres = match own {
@@ -1527,19 +1532,19 @@ fn dr_smask(own: Option<bool>, page: Dfl) -> Vec<u8> {
     )
 }
 
-/// Два объекта с `ca` 0,5 (голубой и жёлтый DeviceCMYK): смешение идёт в значениях
-/// пространства группы.
+/// Two objects with `ca` 0.5 (cyan and yellow DeviceCMYK): the blending goes in the values of the
+/// group space.
 const DR_GROUP_OBJ: &[u8] = b"/H gs 1 0 0 0 k 20 20 100 60 re f 0 0 1 0 k 60 40 100 50 re f";
 const DR_GROUP_GS: &str = "/ExtGState << /H << /ca 0.5 >> >>";
 
-/// Пространство по умолчанию у `/CS` групп.
+/// The default space for the `/CS` of groups.
 #[derive(Clone, Copy)]
 enum GroupDflt {
-    /// CalRGB: компоновщик его как пространство смешения не знает — `group_space`.
+    /// CalRGB: the compositor does not know it as a blending space — `group_space`.
     Cal,
     /// ICCBased WideGamutCompat.
     Icc,
-    /// DeviceN PA…PC: не пространство смешения (§11.3.4).
+    /// DeviceN PA…PC: not a blending space (§11.3.4).
     Dn,
 }
 
@@ -1551,7 +1556,7 @@ fn dr_group_space(d: &mut Doc, kind: GroupDflt, gamma: &str) -> String {
     }
 }
 
-/// `/CS /DeviceRGB` группы страницы; `/DefaultRGB` страницы — `kind` (CalRGB γ 1).
+/// The page group `/CS /DeviceRGB`; the page `/DefaultRGB` — `kind` (CalRGB γ 1).
 fn dr_group_page(kind: GroupDflt) -> Vec<u8> {
     let mut d = Doc::default();
     let s = dr_group_space(&mut d, kind, "1");
@@ -1564,8 +1569,8 @@ fn dr_group_page(kind: GroupDflt) -> Vec<u8> {
     )
 }
 
-/// `/CS /DeviceRGB` группы формы: свой `/DefaultRGB` формы — CalRGB γ 1 (если `own`),
-/// страницы — `kind` (CalRGB γ 3).
+/// The form group `/CS /DeviceRGB`: the form's own `/DefaultRGB` — CalRGB γ 1 (if `own`), the
+/// page's — `kind` (CalRGB γ 3).
 fn dr_group_form(own: bool, kind: GroupDflt) -> Vec<u8> {
     let mut d = Doc::default();
     let mut fres = DR_GROUP_GS.to_string();
@@ -1588,7 +1593,8 @@ fn dr_group_form(own: bool, kind: GroupDflt) -> Vec<u8> {
     )
 }
 
-/// `/CS /DeviceRGB` группы вложенной формы F2 в F1 со своим `/DefaultRGB` γ 1; страница — γ 3.
+/// The group `/CS /DeviceRGB` of a nested form F2 in F1 with its own `/DefaultRGB` γ 1; the page —
+/// γ 3.
 fn dr_group_nested() -> Vec<u8> {
     let mut d = Doc::default();
     let f2 = dr_form(
@@ -1618,8 +1624,8 @@ fn dr_group_nested() -> Vec<u8> {
     )
 }
 
-/// `/CS /DeviceRGB` группы мягкой маски: свой `/DefaultRGB` маски — γ 1 (если `own`),
-/// страницы — γ 3; `blend` — два объекта с `ca` 0,5 в группе маски.
+/// The soft mask group `/CS /DeviceRGB`: the mask's own `/DefaultRGB` — γ 1 (if `own`), the page's
+/// — γ 3; `blend` — two objects with `ca` 0.5 in the mask group.
 fn dr_mask_group(own: bool, blend: bool) -> Vec<u8> {
     let mut d = Doc::default();
     let mut mres = if blend {
@@ -1654,7 +1660,8 @@ fn dr_mask_group(own: bool, blend: bool) -> Vec<u8> {
     )
 }
 
-/// Общий Indexed (по ссылке) на странице (PA…PC) и в форме со своим `/DefaultRGB` (FA…FC).
+/// A shared Indexed (by reference) on the page (PA…PC) and in a form with its own `/DefaultRGB`
+/// (FA…FC).
 fn dr_shared_indexed() -> Vec<u8> {
     let mut d = Doc::default();
     let ind = d.add("[/Indexed /DeviceRGB 0 <ff8040>]");
@@ -1677,7 +1684,7 @@ fn dr_shared_indexed() -> Vec<u8> {
     )
 }
 
-/// Плашка `/Spot` с запасным `alt` на странице с `/DefaultRGB` PA…PC.
+/// A `/Spot` spot colourant with the alternate `alt` on a page with `/DefaultRGB` PA…PC.
 fn dr_spot(alt_rgb: bool) -> Vec<u8> {
     let mut d = Doc::default();
     let (alt, c1) = if alt_rgb {
@@ -1699,7 +1706,7 @@ fn dr_spot(alt_rgb: bool) -> Vec<u8> {
     )
 }
 
-/// Битые `/DefaultRGB` (Ш0.6): gs рисует как без него, молча.
+/// Broken `/DefaultRGB` (Sh0.6): gs draws as without it, silently.
 fn dr_broken(label: &str) -> Vec<u8> {
     let mut d = Doc::default();
     let value = match label {
@@ -1732,16 +1739,16 @@ fn dr_broken(label: &str) -> Vec<u8> {
     )
 }
 
-/// A3 `/DefaultRGB` (бриф A3, Р10; замеры Ш0.6): места таблицы Р10 на странице, виды
-/// пространства по умолчанию, формы, глиф Type 3, вид аннотации, мягкая маска, `/CS`
-/// группы, общий Indexed, плашка, битые виды, `/DefaultGray` и `/DefaultCMYK`. Где gs
-/// берёт страничный (или вызывающего), — «по стандарту» с двойником по стандарту; режим
-/// gs сверяет [`gs_mode_is_gs`].
+/// A3 `/DefaultRGB` (brief A3, R10; measurements Sh0.6): the places of the R10 table on a page, the
+/// kinds of the default space, forms, a Type 3 glyph, an annotation appearance, a soft mask, the
+/// `/CS` of a group, a shared Indexed, a spot colourant, broken kinds, `/DefaultGray` and
+/// `/DefaultCMYK`. Where gs takes the page's (or the caller's) — 'by the standard' with a twin by
+/// the standard; the gs mode is checked by [`gs_mode_is_gs`].
 fn default_rgb() -> Vec<Case> {
     let mut out = Vec::new();
-    // Места на странице: DeviceN PA…PC с запасным DeviceCMYK. JPX `colr` 18 (sYCC) не
-    // готов (S1-17); `colr` 16 — в A2 (`tests/default_rgb.rs`): разжатие 9/7 расходится с
-    // gs и без `/DefaultRGB`.
+    // The places on a page: DeviceN PA…PC with the alternate DeviceCMYK. JPX `colr` 18 (sYCC) is
+    // not ready (S1-17); `colr` 16 — in A2 (`tests/default_rgb.rs`): the 9/7 decompression diverges
+    // from gs even without `/DefaultRGB`.
     for place in Place::ALL {
         let c = case(
             format!("dr-page-{}", place.name()),
@@ -1752,7 +1759,7 @@ fn default_rgb() -> Vec<Case> {
             _ => c,
         });
     }
-    // Виды пространства по умолчанию на `rg` и изображении (и Indexed, `sh`).
+    // The kinds of the default space at `rg` and an image (and Indexed, `sh`).
     for (label, kind) in [
         ("dn-rgb", Dflt::DnRgb),
         ("icc-srgb", Dflt::IccSrgb),
@@ -1765,7 +1772,7 @@ fn default_rgb() -> Vec<Case> {
                 format!("dr-{label}-{}", place.name()),
                 dr_page(place, Some(kind)),
             );
-            // `/DefaultRGB /DeviceRGB` не битый (Р10), а gs жалуется (замер Ш0.9).
+            // `/DefaultRGB /DeviceRGB` is not broken (R10), but gs complains (measurement Sh0.9).
             out.push(if matches!(kind, Dflt::Dev) {
                 c.complaint()
             } else {
@@ -1785,7 +1792,7 @@ fn default_rgb() -> Vec<Case> {
         "dr-icc-wide-inline",
         dr_page(Place::Inline, Some(Dflt::IccWide)),
     ));
-    // Формы: свой `/DefaultRGB` и без `/Resources` — как gs.
+    // Forms: an own `/DefaultRGB` and without `/Resources` — as gs.
     for place in [
         Place::Rg,
         Place::Image,
@@ -1804,15 +1811,15 @@ fn default_rgb() -> Vec<Case> {
             format!("dr-form-nores-{}", place.name()),
             dr_form_page(place, FormRes::NoRes, Dfl::On),
         );
-        // Имя из ресурсов вызывающего: gs жалуется «stream inherited a resource».
+        // A name from the caller's resources: gs complains 'stream inherited a resource'.
         out.push(if matches!(place, Place::Sh | Place::Indexed) {
             c.complaint()
         } else {
             c
         });
     }
-    // Формы со своими `/Resources` без `/DefaultRGB` или с `/DefaultRGB /DeviceRGB`: по
-    // стандарту — DeviceRGB (двойник — страница без `/DefaultRGB`), gs — страничный.
+    // Forms with their own `/Resources` without `/DefaultRGB` or with `/DefaultRGB /DeviceRGB`: by
+    // the standard — DeviceRGB (the twin — the page without `/DefaultRGB`), gs — the page's.
     for (label, fres, places) in [
         (
             "none",
@@ -1837,7 +1844,7 @@ fn default_rgb() -> Vec<Case> {
             });
         }
     }
-    // Свой негодный `/DefaultRGB` формы: gs жалуется — «Илья».
+    // An own invalid `/DefaultRGB` of a form: gs complains — 'Ilya'.
     out.push(
         case(
             "dr-form-lab-rg",
@@ -1846,9 +1853,9 @@ fn default_rgb() -> Vec<Case> {
         .expect(Expect::NotReady(ILYA))
         .complaint(),
     );
-    // Вложенная форма: F2 без `/Resources` по стандарту — словарь страницы (ISO 32000-2
-    // §7.8.3, §8.6.5.6; бриф S1-50, посадка Ц6, Т3: двойник — F2 со своими `/Resources` с
-    // `/DefaultRGB` страницы), gs — F1; F2 со своими без `/DefaultRGB` — по стандарту
+    // A nested form: F2 without `/Resources` by the standard — the page's dictionary (ISO 32000-2
+    // §7.8.3, §8.6.5.6; brief S1-50, part Ts6, T3: the twin — F2 with its own `/Resources` with the
+    // page's `/DefaultRGB`), gs — F1; F2 with its own without `/DefaultRGB` — by the standard
     // DeviceRGB, gs — F1.
     out.push(
         case("dr-nested-nores", dr_nested(false, Dfl::On, Dfl::On))
@@ -1858,7 +1865,7 @@ fn default_rgb() -> Vec<Case> {
         case("dr-nested-own-none", dr_nested(true, Dfl::On, Dfl::On))
             .standard_as(DR_CLAUSE, dr_nested(true, Dfl::Registered, Dfl::Registered)),
     );
-    // Глиф Type 3.
+    // A Type 3 glyph.
     out.push(case(
         "dr-glyph-nores",
         dr_glyph(GlyphRes::NoRes, false, Dfl::On),
@@ -1884,8 +1891,8 @@ fn default_rgb() -> Vec<Case> {
         )
         .standard_as(DR_CLAUSE, dr_glyph(GlyphRes::TwinOwn, true, Dfl::On)),
     );
-    // Глиф без `/Resources` шрифта в форме: по стандарту — ресурсы страницы (табл. 112),
-    // gs — формы.
+    // A glyph without the font's `/Resources` in a form: by the standard — the page's resources
+    // (Table 112), gs — the form's.
     out.push(
         case(
             "dr-glyph-inform-nores",
@@ -1893,24 +1900,24 @@ fn default_rgb() -> Vec<Case> {
         )
         .standard_as(DR_CLAUSE, dr_glyph(GlyphRes::TwinPage, true, Dfl::On)),
     );
-    // Вид аннотации.
+    // Kind of annotation.
     out.push(case("dr-annot-own", dr_annot(Some(true), Dfl::On)));
     out.push(
         case("dr-annot-own-none", dr_annot(Some(false), Dfl::On))
             .standard_as(DR_CLAUSE, dr_annot(Some(false), Dfl::Registered)),
     );
     out.push(case("dr-annot-nores", dr_annot(None, Dfl::On)));
-    // Мягкая маска (цвет в группе маски).
+    // Soft mask (colour in the mask group).
     out.push(case("dr-smask-own", dr_smask(Some(true), Dfl::On)));
     out.push(
         case("dr-smask-own-none", dr_smask(Some(false), Dfl::On))
             .standard_as(DR_CLAUSE, dr_smask(Some(false), Dfl::Registered)),
     );
-    // DeviceN страницы в группе мягкой маски: яркость у gs иная, чем у того же
-    // пространства, заданного явно (замер Ш0.9) — «Илья».
+    // Page DeviceN in a soft mask group: the luminosity in gs differs from that of the same space
+    // given explicitly (measurement Sh0.9) — 'Ilya'.
     out.push(case("dr-smask-nores", dr_smask(None, Dfl::On)).expect(Expect::NotReady(ILYA)));
-    // `/CS /DeviceRGB` групп.
-    // CalRGB как пространство смешения компоновщик не знает: неготово `group_space`.
+    // `/CS /DeviceRGB` of the groups. The compositor does not know CalRGB as a blending space: not
+    // ready `group_space`.
     let group_space = Expect::NotReady(R10_PLUS);
     out.push(case("dr-group-page-cal", dr_group_page(GroupDflt::Cal)).expect(group_space));
     out.push(case("dr-group-page-icc", dr_group_page(GroupDflt::Icc)));
@@ -1942,18 +1949,19 @@ fn default_rgb() -> Vec<Case> {
     out.push(
         case("dr-mgroup2-none", dr_mask_group(false, true)).on_psd(Expect::Quant16(MASK_CMYK_16)),
     );
-    // Общий Indexed, плашки.
+    // Shared Indexed, spot colourants.
     out.push(case("dr-shared-indexed", dr_shared_indexed()));
-    // Запасное DeviceRGB плашки → DeviceN: §8.6.6.4 не допускает, gs жалуется — «Илья».
+    // An alternate DeviceRGB of a spot colourant → DeviceN: §8.6.6.4 does not allow it, gs
+    // complains — 'Ilya'.
     out.push(
         case("dr-spot-alt-rgb", dr_spot(true))
             .expect(Expect::NotReady(ILYA))
             .complaint(),
     );
     out.push(case("dr-spot-alt-cmyk", dr_spot(false)));
-    // Битые: gs рисует как без него и жалуется (замер Ш0.9) — «Илья» (правило четырёх
-    // случаев, п. 3). Неразрешимая ссылка в `/ColorSpace` — отказ модели, как у любого
-    // ресурса.
+    // Invalid ones: gs draws as without it and complains (measurement Sh0.9) — 'Ilya' (the
+    // four-case rule, item 3). An unresolvable reference in `/ColorSpace` — a model refusal, like
+    // any resource.
     for label in [
         "lab", "indexed", "pattern", "icc4", "cmyk", "gray", "sep", "dn4", "number", "dict",
     ] {
@@ -1971,14 +1979,14 @@ fn default_rgb() -> Vec<Case> {
     out
 }
 
-// ------------------------------------- S1-49, посадка 2: `/DefaultGray`, `/DefaultCMYK`
+// ------------------------------------- S1-49, part 2: `/DefaultGray`, `/DefaultCMYK`
 
-/// Случаи «по стандарту», где режим gs цепочкой gs не повторяет (строка очереди «S1-49,
-/// посадка 2: режим gs в мягкой маске»): Separation или DeviceN вызывающего потока в группе
-/// мягкой маски — в режиме gs неготово «Илья», как `dr-smask-nores` (шаг 0, `m_g_sep_page`,
-/// `m_k_dn_page`); ICCBased вызывающего — цепочка заменяет, но яркость маски у движка без
-/// управления цветом (решение 2026-12-01): K 127 и C84 … K98, у gs — K 55 и C49 … K57
-/// (§8.3, шаг 0 `m_k_none`).
+/// Cases 'by the standard' where the gs mode does not repeat the gs chain (queue line 'S1-49, part
+/// 2: gs mode in a soft mask'): Separation or DeviceN of the calling stream in a soft mask group —
+/// in the gs mode not ready 'Ilya', like `dr-smask-nores` (step 0, `m_g_sep_page`, `m_k_dn_page`);
+/// ICCBased of the caller — the chain replaces, but the luminosity of the mask in the engine is
+/// without colour management (decision 2026-12-01): K 127 and C84 … K98, in gs — K 55 and C49 … K57
+/// (§8.3, step 0 `m_k_none`).
 const GS_MODE_ILYA: [&str; 6] = [
     "dgc-mask-g-sep-page",
     "dgc-mask-k-dn-page",
@@ -1988,24 +1996,25 @@ const GS_MODE_ILYA: [&str; 6] = [
     "dgc-mask-k-own",
 ];
 
-/// Часть текста записи `/Default*` (`ifpdf_content::DEFAULT_RGB_BY_STANDARD`).
+/// Part of the text of the `/Default*` entry (`ifpdf_content::DEFAULT_RGB_BY_STANDARD`).
 const DGC_CLAUSE: &str = "§8.6.5.6: /DefaultGray";
 
-/// Вид `/DefaultGray` или `/DefaultCMYK` (шаг 0 посадки 2).
+/// Kind of `/DefaultGray` or `/DefaultCMYK` (step 0 of part 2).
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Dg {
     None,
-    /// ICCBased не выходного профиля: γ 2,2 у Gray, PSO Uncoated у CMYK.
+    /// ICCBased that is not the output profile: gamma 2.2 for Gray, PSO Uncoated for CMYK.
     Icc,
-    /// ICCBased выходного профиля (ISOcoated v2) — только CMYK.
+    /// ICCBased of the output profile (ISOcoated v2) — CMYK only.
     Out,
-    /// CalGray γ 2,2 — только Gray.
+    /// CalGray gamma 2.2 — Gray only.
     Cal,
-    /// Separation SpotA — только Gray.
+    /// Separation SpotA — Gray only.
     Sep,
-    /// DeviceN [PA PB PC PD] с запасным DeviceCMYK, функция — тождество — только CMYK.
+    /// DeviceN [PA PB PC PD] with an alternate DeviceCMYK, the function is the identity — CMYK
+    /// only.
     Dn4,
-    /// То же Device-пространство.
+    /// The same Device space.
     Dev,
 }
 
@@ -2032,7 +2041,7 @@ fn dg_value(d: &mut Doc, cmyk: bool, kind: Dg) -> Option<String> {
     })
 }
 
-/// Ключ и Device-пространство.
+/// Key and Device space.
 fn dg_key(cmyk: bool) -> (&'static str, &'static str) {
     if cmyk {
         ("DefaultCMYK", "/DeviceCMYK")
@@ -2041,7 +2050,7 @@ fn dg_key(cmyk: bool) -> (&'static str, &'static str) {
     }
 }
 
-/// Чёрный и средний тон: компоненты.
+/// Black and mid-tone: components.
 fn dg_tones(cmyk: bool) -> (&'static str, &'static str) {
     if cmyk {
         ("0 0 0 1", "0.2 0.4 0.6 0.1")
@@ -2050,7 +2059,7 @@ fn dg_tones(cmyk: bool) -> (&'static str, &'static str) {
     }
 }
 
-/// Заливка (`stroke` — обводка) цветом `c`: оператором устройства или явным `/X`.
+/// Fill (`stroke` — stroke) with colour `c`: by a device operator or an explicit `/X`.
 fn dg_paint(cmyk: bool, twin: bool, stroke: bool, c: &str) -> String {
     match (twin, stroke, cmyk) {
         (true, false, _) => format!("/X cs {c} scn"),
@@ -2062,11 +2071,11 @@ fn dg_paint(cmyk: bool, twin: bool, stroke: bool, c: &str) -> String {
     }
 }
 
-/// Места на странице 200×100 (шаг 0 посадки 2): верхний ряд — заливка чёрным и средним,
-/// обводка, изображение XObject, встроенное; нижний — Indexed с базой Device*, `sh`,
-/// узор-шейдинг, изображение Indexed, изображение чёрным. `twin` — двойник: без
-/// `/Default*`, пространство по умолчанию записано явно везде. Обводка (`stroke`) — только
-/// без gs: при 72 dpi у неё своя запись S1-24 (`STROKE_SA`), а 300 dpi её нет.
+/// Places on a 200×100 page (step 0 of part 2): the top row — fill with black and mid-tone, stroke,
+/// an XObject image, an inline one; the bottom — Indexed with a Device* base, `sh`, a shading
+/// pattern, an Indexed image, an image in black. `twin` — the twin: without `/Default*`, the
+/// default space written explicitly everywhere. Stroke (`stroke`) — without gs only: at 72 dpi it
+/// has its own S1-24 entry (`STROKE_SA`), and at 300 dpi it has none.
 fn dgc_page(cmyk: bool, kind: Dg, twin: bool, stroke: bool) -> Vec<u8> {
     let mut d = Doc::default();
     let value = dg_value(&mut d, cmyk, kind);
@@ -2138,9 +2147,9 @@ fn dgc_page(cmyk: bool, kind: Dg, twin: bool, stroke: bool) -> Vec<u8> {
     )
 }
 
-/// JPX без `/ColorSpace` (`colr` 17 — серый, `colr` 12 — CMYK) при `/Default*` вида
-/// `kind`; `twin` — то же изображение с `/ColorSpace` пространства по умолчанию, без
-/// `/Default*` (`kind` `None` — `/ColorSpace` Device*).
+/// JPX without `/ColorSpace` (`colr` 17 — gray, `colr` 12 — CMYK) with `/Default*` of kind `kind`;
+/// `twin` — the same image with `/ColorSpace` of the default space, without `/Default*` (`kind`
+/// `None` — `/ColorSpace` Device*).
 fn dgc_jpx(cmyk: bool, kind: Dg, twin: bool) -> Vec<u8> {
     let mut d = Doc::default();
     let value = dg_value(&mut d, cmyk, kind);
@@ -2175,8 +2184,8 @@ fn dgc_jpx(cmyk: bool, kind: Dg, twin: bool) -> Vec<u8> {
 const JPX17: &[u8] = include_bytes!("../../ifpdf-jpx/tests/fixtures/gray8_53.jp2");
 const JPX12: &[u8] = include_bytes!("../../ifpdf-jpx/tests/fixtures/cmyk8_53.jp2");
 
-/// Ресурсы формы и аннотации: свой `/Default*` (`Some(true)`), свои без (`Some(false)`),
-/// без `/Resources` (`None`).
+/// Resources of a form and an annotation: its own `/Default*` (`Some(true)`), its own without
+/// (`Some(false)`), without `/Resources` (`None`).
 fn dg_own(d: &mut Doc, cmyk: bool, own: Option<bool>) -> String {
     let (key, _) = dg_key(cmyk);
     match own {
@@ -2189,8 +2198,9 @@ fn dg_own(d: &mut Doc, cmyk: bool, own: Option<bool>) -> String {
     }
 }
 
-/// Страница с `/Default*` ICCBased не выходного (`page`; иначе — без): A — чёрный
-/// страницы (явным `/X`, если `twin`), D — форма со своими ресурсами `own` и чёрным.
+/// A page with `/Default*` ICCBased that is not the output one (`page`; otherwise — without): A —
+/// the black of the page (by an explicit `/X` if `twin`), D — a form with its own resources `own`
+/// and black.
 fn dgc_form(cmyk: bool, page: bool, own: Option<bool>, twin: bool) -> Vec<u8> {
     let mut d = Doc::default();
     let (key, dev) = dg_key(cmyk);
@@ -2223,8 +2233,9 @@ fn dgc_form(cmyk: bool, page: bool, own: Option<bool>, twin: bool) -> Vec<u8> {
     )
 }
 
-/// Вид аннотации `/Square` с чёрным и средним; страница — с `/Default*` ICCBased не
-/// выходного (`page`) или без; ресурсы вида — `own`.
+/// An appearance of a `/Square` annotation with black and mid-tone; the page — with `/Default*`
+/// ICCBased that is not the output one (`page`) or without; the resources of the appearance —
+/// `own`.
 fn dgc_annot(cmyk: bool, page: bool, own: Option<bool>) -> Vec<u8> {
     let mut d = Doc::default();
     let (key, _) = dg_key(cmyk);
@@ -2251,8 +2262,8 @@ fn dgc_annot(cmyk: bool, page: bool, own: Option<bool>) -> Vec<u8> {
     d.finish(b"", &res, (100, 100), &format!("/Annots [{annot} 0 R]"), "")
 }
 
-/// Глиф Type 3 (`d0`, чёрный и средний в глифе) со своими ресурсами `own`; страница — с
-/// `/Default*` ICCBased не выходного (`page`) или без.
+/// A Type 3 glyph (`d0`, black and mid-tone in the glyph) with its own resources `own`; the page —
+/// with `/Default*` ICCBased that is not the output one (`page`) or without.
 fn dgc_glyph(cmyk: bool, page: bool, own: Option<bool>) -> Vec<u8> {
     let mut d = Doc::default();
     let (key, _) = dg_key(cmyk);
@@ -2294,10 +2305,10 @@ fn dgc_glyph(cmyk: bool, page: bool, own: Option<bool>) -> Vec<u8> {
     )
 }
 
-/// Мягкая маска `/Luminosity`: группа маски `/CS Device*`, во всю форму `fill`; под маской
-/// — чёрный CMYK `under` (оператором или явным `/X`). `page` — значение `/Default*`
-/// страницы, `mres` — `/Resources` формы маски (`None` — без), `more` — ещё ресурсы
-/// страницы (двойник).
+/// A `/Luminosity` soft mask: the mask group `/CS Device*`, `fill` over the whole form; under the
+/// mask — CMYK black `under` (by an operator or an explicit `/X`). `page` — the value of the page's
+/// `/Default*`, `mres` — `/Resources` of the mask form (`None` — without), `more` — more resources
+/// of the page (the twin).
 fn dgc_mask(
     d: &mut Doc,
     cmyk: bool,
@@ -2331,11 +2342,11 @@ fn dgc_mask(
     )
 }
 
-/// Сцены мягкой маски шага 0 (`m_*`): (имя, страница, двойник по стандарту — без замены
-/// в маске; `None` — «совпал»).
+/// Soft mask scenes of step 0 (`m_*`): (name, page, the twin by the standard — without replacement
+/// in the mask; `None` — 'matched').
 fn dgc_masks() -> Vec<(String, Vec<u8>, Option<Vec<u8>>)> {
     let mut out = Vec::new();
-    // Gray: страница γ 2,2; маска `0.5 g`; под маской `0 0 0 1 k`.
+    // Gray: the page gamma 2.2; the mask `0.5 g`; under the mask `0 0 0 1 k`.
     for (label, mres, standard) in [
         ("none", None, true),
         ("own", Some(""), true),
@@ -2359,7 +2370,8 @@ fn dgc_masks() -> Vec<(String, Vec<u8>, Option<Vec<u8>>)> {
         });
         out.push((format!("dgc-mask-g-{label}"), pdf, twin));
     }
-    // CMYK: страница PSO; маска `0 0 0 0.5 k`; под маской — чёрный страницы (заменён).
+    // CMYK: the page PSO; the mask `0 0 0 0.5 k`; under the mask — the black of the page
+    // (replaced).
     for (label, page, mres, standard) in [
         ("none", true, None, true),
         ("own", true, Some(""), true),
@@ -2394,7 +2406,7 @@ fn dgc_masks() -> Vec<(String, Vec<u8>, Option<Vec<u8>>)> {
         });
         out.push((format!("dgc-mask-k-{label}"), pdf, twin));
     }
-    // Separation как `/DefaultGray` маски (своя) и страницы.
+    // Separation as `/DefaultGray` of the mask (its own) and of the page.
     let own = format!("/ColorSpace << /DefaultGray {SEP_A} >>");
     let plain = |d: &mut Doc| dgc_mask(d, false, None, None, "0.5 g", "0 0 0 1 k", "");
     out.push((
@@ -2410,7 +2422,7 @@ fn dgc_masks() -> Vec<(String, Vec<u8>, Option<Vec<u8>>)> {
         ),
         Some(plain(&mut Doc::default())),
     ));
-    // Страничный: краска SpotA регистрируется при входе — у двойника `cs` в начале.
+    // Page-level: the colourant SpotA is registered on entry — the twin has `cs` at the start.
     out.push((
         "dgc-mask-g-sep-page".into(),
         dgc_mask(
@@ -2432,7 +2444,8 @@ fn dgc_masks() -> Vec<(String, Vec<u8>, Option<Vec<u8>>)> {
             &format!("/R {SEP_A}"),
         )),
     ));
-    // DeviceN как `/DefaultCMYK` маски (своя: запасное — тождество, «совпал») и страницы.
+    // DeviceN as `/DefaultCMYK` of the mask (its own: the alternate is the identity, 'matched') and
+    // of the page.
     let mut d = Doc::default();
     let v = dg_value(&mut d, true, Dg::Dn4).unwrap_or_default();
     let own = format!("/ColorSpace << /DefaultCMYK {v} >>");
@@ -2475,11 +2488,11 @@ fn dgc_masks() -> Vec<(String, Vec<u8>, Option<Vec<u8>>)> {
     out
 }
 
-/// Группа `/CS Device*` страницы (`form` — формы во всю страницу с `/I true`) при
-/// `/Default*` ICCBased не выходного у страницы (`page`) и формы (`own`): A — чёрный,
-/// B — средний, C — `1 0 0 rg`, D — B и поверх A с `ca` 0,5, E — `1 0 0 rg` с `ca` 0,5. В
-/// форме — только RGB (A, B — `0 0 1 rg`, `0 1 0 rg`): видно пространство смешения, а
-/// замена содержимого формы со своими `/Resources` — случай `dgc-form-*-own`.
+/// A page group `/CS Device*` (`form` — full-page forms with `/I true`) with `/Default*` ICCBased
+/// that is not the output one on the page (`page`) and on the form (`own`): A — black, B —
+/// mid-tone, C — `1 0 0 rg`, D — B and A over it with `ca` 0.5, E — `1 0 0 rg` with `ca` 0.5. The
+/// form has RGB only (A, B — `0 0 1 rg`, `0 1 0 rg`): the blending space is visible, while the
+/// replacement of the content of a form with its own `/Resources` is the case `dgc-form-*-own`.
 fn dgc_group(cmyk: bool, form: bool, page: bool, own: bool) -> Vec<u8> {
     let mut d = Doc::default();
     let (key, dev) = dg_key(cmyk);
@@ -2534,10 +2547,10 @@ fn dgc_group(cmyk: bool, form: bool, page: bool, own: bool) -> Vec<u8> {
     }
 }
 
-/// Наложение (решение координатора п. 3, шаг 0 `op_*`): фон `0.3 0.3 0.3 0.3 k` и поверх
-/// под `/OP true` плашка SpotB 0,5; затем под `/OP true /OPM opm`: A — чёрный, B —
-/// `0.2 0 0 0.5 k` (у Gray — `0.5 g`). `twin` — без `/Default*`, всё явным `/X`; `op`
-/// `false` — то же без наложения у A и B (опора правила).
+/// Overprint (coordinator decision item 3, step 0 `op_*`): the background `0.3 0.3 0.3 0.3 k` and
+/// over it, under `/OP true`, a spot colourant SpotB 0.5; then under `/OP true /OPM opm`: A —
+/// black, B — `0.2 0 0 0.5 k` (for Gray — `0.5 g`). `twin` — without `/Default*`, everything by an
+/// explicit `/X`; `op` `false` — the same without overprint for A and B (the baseline of the rule).
 fn dgc_op(cmyk: bool, kind: Dg, opm: u8, twin: bool, op: bool) -> Vec<u8> {
     let mut d = Doc::default();
     let value = dg_value(&mut d, cmyk, kind);
@@ -2564,7 +2577,7 @@ fn dgc_op(cmyk: bool, kind: Dg, opm: u8, twin: bool, op: bool) -> Vec<u8> {
     } else {
         ("0", "0.5")
     };
-    // У двойника краски пространства регистрируются первыми, как у `/Default*` при входе.
+    // In the twin the colourants of the spaces are registered first, as with `/Default*` on entry.
     let first = if twin { "q /X cs Q " } else { "" };
     let content = format!(
         "{first}{bg} 0 0 100 100 re f q /On gs /SB cs 0.5 scn 0 0 100 100 re f Q q /O gs {} 0 40 20 20 \
@@ -2585,7 +2598,7 @@ fn dgc_op(cmyk: bool, kind: Dg, opm: u8, twin: bool, op: bool) -> Vec<u8> {
     )
 }
 
-/// Негодный `/Default*` (`label`) на странице с чёрным и средним; `extra` — ещё ресурсы.
+/// An invalid `/Default*` (`label`) on a page with black and mid-tone; `extra` — more resources.
 fn dgc_bad(cmyk: bool, value: &str, content: &str, extra: &str) -> Vec<u8> {
     let mut d = Doc::default();
     let (key, _) = dg_key(cmyk);
@@ -2604,7 +2617,7 @@ fn dgc_bad(cmyk: bool, value: &str, content: &str, extra: &str) -> Vec<u8> {
     )
 }
 
-/// Виды заливки негодных: чёрный и средний.
+/// Fill kinds of the invalid ones: black and mid-tone.
 fn dg_fill(cmyk: bool) -> String {
     let (black, mid) = dg_tones(cmyk);
     format!(
@@ -2614,9 +2627,9 @@ fn dg_fill(cmyk: bool) -> String {
     )
 }
 
-/// A3 `/DefaultGray`, `/DefaultCMYK` (бриф S1-49, посадка 2, проверки A2; шаг 0 —
-/// `measurements.md`): места, виды, JPX, формы, вид аннотации, глиф Type 3, мягкая маска,
-/// группы, наложение, негодные.
+/// A3 `/DefaultGray`, `/DefaultCMYK` (brief S1-49, part 2, checks A2; step 0 — `measurements.md`):
+/// places, kinds, JPX, forms, appearance of an annotation, Type 3 glyph, soft mask, groups,
+/// overprint, invalid ones.
 fn default_gray_cmyk() -> Vec<Case> {
     let mut out = Vec::new();
     for (cmyk, kinds) in [
@@ -2629,7 +2642,7 @@ fn default_gray_cmyk() -> Vec<Case> {
                 format!("dgc-page-{k}-{kind:?}").to_lowercase(),
                 dgc_page(cmyk, kind, false, false),
             );
-            // `/DefaultCMYK /DeviceCMYK`: годен, gs жалуется (как `/DefaultRGB /DeviceRGB`).
+            // `/DefaultCMYK /DeviceCMYK`: valid, gs complains (like `/DefaultRGB /DeviceRGB`).
             out.push(if cmyk && kind == Dg::Dev {
                 c.complaint()
             } else {
@@ -2647,8 +2660,8 @@ fn default_gray_cmyk() -> Vec<Case> {
                 dgc_jpx(cmyk, kind, false),
             ));
         }
-        // Формы: свои `/Resources` без `/Default*` — по стандарту без замены, gs —
-        // страничный; без `/Resources` и со своим — «совпал».
+        // Forms: their own `/Resources` without `/Default*` — by the standard without replacement,
+        // gs — the page one; without `/Resources` and with their own — 'matched'.
         out.push(
             case(
                 format!("dgc-form-{k}-own"),
@@ -2679,7 +2692,7 @@ fn default_gray_cmyk() -> Vec<Case> {
             format!("dgc-annot-{k}-nores"),
             dgc_annot(cmyk, true, None),
         ));
-        // Глиф Type 3: своих ресурсов gs не смотрит.
+        // A Type 3 glyph: gs does not look at its own resources.
         out.push(
             case(
                 format!("dgc-glyph-{k}-own-none"),
@@ -2691,7 +2704,7 @@ fn default_gray_cmyk() -> Vec<Case> {
             format!("dgc-glyph-{k}-nores"),
             dgc_glyph(cmyk, true, None),
         ));
-        // Группы.
+        // Groups.
         for (label, form, page, own) in [
             ("page", false, true, false),
             ("form-callers", true, true, false),
@@ -2702,7 +2715,7 @@ fn default_gray_cmyk() -> Vec<Case> {
                 dgc_group(cmyk, form, page, own),
             ));
         }
-        // Наложение: gs = правилу п. 2.
+        // Overprint: gs = the rule of item 2.
         let op: &[Dg] = if cmyk {
             &[Dg::None, Dg::Icc, Dg::Out, Dg::Dn4]
         } else {
@@ -2718,8 +2731,8 @@ fn default_gray_cmyk() -> Vec<Case> {
         }
     }
     for (name, pdf, twin) in dgc_masks() {
-        // Свой DeviceN маски: по стандарту без замены, gs заменяет; запасное — тождество,
-        // пиксели совпали (запись — объявлена).
+        // The own DeviceN of the mask: by the standard without replacement, gs replaces; the
+        // alternate is the identity, the pixels matched (the entry is declared).
         let counted = name == "dgc-mask-k-dn-own";
         let c = case(name, pdf);
         out.push(match twin {
@@ -2728,12 +2741,12 @@ fn default_gray_cmyk() -> Vec<Case> {
             None => c,
         });
     }
-    // `/DefaultGray /DeviceGray` — gs молчит; Separation без серого — пустая пластина.
+    // `/DefaultGray /DeviceGray` — gs is silent; Separation without gray — an empty plate.
     out.push(case(
         "dgc-sep-unused",
         dgc_bad(false, SEP_A, "0 0 0 1 k 0 40 20 20 re f", ""),
     ));
-    // Негодные: gs рисует как без них и жалуется — «Илья».
+    // Invalid ones: gs draws as without them and complains — 'Ilya'.
     for (cmyk, label, value) in [
         (
             false,
@@ -2758,8 +2771,8 @@ fn default_gray_cmyk() -> Vec<Case> {
             .complaint(),
         );
     }
-    // Двойник DeviceN явно на странице с тем же DeviceN в `/DefaultCMYK`: запасное
-    // заменилось бы на DeviceN — gs отказывает `cs` с жалобой (шаг 0, `k_dn4`) — «Илья».
+    // The explicit DeviceN twin on a page with the same DeviceN in `/DefaultCMYK`: the alternate
+    // would be replaced by DeviceN — gs refuses `cs` with a complaint (step 0, `k_dn4`) — 'Ilya'.
     out.push(
         case(
             "dgc-dn4-explicit",
@@ -2773,8 +2786,8 @@ fn default_gray_cmyk() -> Vec<Case> {
         .expect(Expect::NotReady(ILYA))
         .complaint(),
     );
-    // Плашка с запасным DeviceCMYK при `/DefaultCMYK` PSO (запасное заменяется) и DeviceN
-    // («Илья», §8.6.6.4).
+    // A spot colourant with an alternate DeviceCMYK under a PSO `/DefaultCMYK` (the alternate is
+    // replaced) and DeviceN ('Ilya', §8.6.6.4).
     let spot = "/S [/Separation /Spot /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 \
                 0] /C1 [0 0.5 0.75 0] /N 1 >>]";
     let mut d = Doc::default();
@@ -2800,9 +2813,9 @@ fn default_gray_cmyk() -> Vec<Case> {
     out
 }
 
-// ---------------------------------------------------------------- A2 без gs (посадка 2)
+// ---------------------------------------------------------------- A2 without gs (part 2)
 
-/// Свой рендер (профили рецепта): пластины, счёт расхождения с gs, тексты
+/// The own render (recipe profiles): plates, the count of divergences from gs, the texts
 /// `render.default_applied`, `pdf.by_standard` `/Default*`.
 struct Own {
     hash: String,
@@ -2814,11 +2827,11 @@ struct Own {
 
 fn own_render(pdf: &[u8], gs_mode: bool) -> Own {
     let doc = common::open(pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page is readable");
     let mut options = common::gs_options(72);
     options.profiles = common::Set::Gsref.render();
     common::gs_rules(&mut options, gs_mode);
-    let r = ifpdf_render::render(&doc, &page, &options).expect("свой рендер");
+    let r = ifpdf_render::render(&doc, &page, &options).expect("own render");
     let plates = common::to_gsref(&r.plates);
     Own {
         hash: common::plates_hash(&plates),
@@ -2836,7 +2849,7 @@ fn own_render(pdf: &[u8], gs_mode: bool) -> Own {
     }
 }
 
-/// Отсчёт пластины `name` в точке (x, y) пикселей сверху; нет пластины — 0.
+/// Sample of the plate `name` at the point (x, y) of pixels from the top; no such plate — 0.
 fn px(r: &gsref::Rendered, name: &[u8], x: u32, y: u32) -> u32 {
     let at = (y * r.width + x) as usize;
     r.plates
@@ -2850,22 +2863,22 @@ fn px(r: &gsref::Rendered, name: &[u8], x: u32, y: u32) -> u32 {
 
 const PROCESS: [&[u8]; 4] = [b"Cyan", b"Magenta", b"Yellow", b"Black"];
 
-/// Хеш процессных пластин.
+/// Hash of the process plates.
 fn process_hash(r: &gsref::Rendered) -> String {
     let mut r = r.clone();
     r.plates.retain(|p| PROCESS.contains(&p.name.as_slice()));
     common::plates_hash(&r)
 }
 
-/// Заметка ждётся у ICCBased и CalGray, кроме ICCBased выходного профиля.
+/// A note is expected for ICCBased and CalGray, except for an ICCBased of the output profile.
 fn noted(kind: Dg) -> bool {
     matches!(kind, Dg::Icc | Dg::Cal)
 }
 
 #[test]
 fn gray_cmyk_places_equal_twin() {
-    // Движок = своему рендеру двойника `/X cs` (бриф S1-49, посадка 2, A2): места страницы
-    // и JPX, оба режима; заметка — раз на страницу и ключ, текст побайтно.
+    // The engine = the own render of the twin `/X cs` (brief S1-49, part 2, A2): the places of the
+    // page and JPX, both modes; the note — once per page and key, the text byte for byte.
     for (cmyk, kinds) in [
         (false, &[Dg::Icc, Dg::Cal, Dg::Sep, Dg::Dev][..]),
         (true, &[Dg::Icc, Dg::Out, Dg::Dn4, Dg::Dev][..]),
@@ -2880,25 +2893,25 @@ fn gray_cmyk_places_equal_twin() {
             let name = format!("{kind:?} cmyk={cmyk}");
             let own = own_render(&dgc_page(cmyk, kind, false, true), false);
             let twin = own_render(&dgc_page(cmyk, kind, true, true), false);
-            assert_eq!(own.hash, twin.hash, "{name}: ≠ двойнику");
-            // Режим gs — против режима gs двойника: обводка в нём по правилу gs.
+            assert_eq!(own.hash, twin.hash, "{name}: ≠ the twin");
+            // The gs mode — against the gs mode of the twin: the stroke in it by the gs rule.
             assert_eq!(
                 own_render(&dgc_page(cmyk, kind, false, true), true).hash,
                 own_render(&dgc_page(cmyk, kind, true, true), true).hash,
-                "{name}: режим gs"
+                "{name}: gs mode"
             );
-            assert_eq!((own.differs, own.standard), (0, false), "{name}: счёт");
+            assert_eq!((own.differs, own.standard), (0, false), "{name}: count");
             if matches!(kind, Dg::Icc | Dg::Cal | Dg::Sep | Dg::Dn4) {
-                assert_ne!(own.hash, none, "{name}: замены нет");
+                assert_ne!(own.hash, none, "{name}: no replacement");
             }
             let want: Vec<String> = if noted(kind) {
                 vec![ifpdf_render::default_applied_text(key).into()]
             } else {
                 Vec::new()
             };
-            assert_eq!(own.applied, want, "{name}: заметка");
+            assert_eq!(own.applied, want, "{name}: note");
         }
-        // JPX: `colr` 12 заменяется, `colr` 17 — нет (шаг 0, `jpx_*`).
+        // JPX: `colr` 12 is replaced, `colr` 17 is not (step 0, `jpx_*`).
         let jpx: &[Dg] = if cmyk {
             &[Dg::Icc, Dg::Out, Dg::Dn4]
         } else {
@@ -2907,8 +2920,8 @@ fn gray_cmyk_places_equal_twin() {
         let plain = process_hash(&own_render(&dgc_jpx(cmyk, Dg::None, false), false).plates);
         for &kind in jpx {
             let own = own_render(&dgc_jpx(cmyk, kind, false), false);
-            // Краски `/DefaultGray` Separation регистрируются при входе (пустая пластина) —
-            // у серого сравниваются процессные.
+            // The colourants of a Separation `/DefaultGray` are registered on entry (an empty
+            // plate) — for gray the process ones are compared.
             let (got, want) = if cmyk {
                 (own.hash, own_render(&dgc_jpx(cmyk, kind, true), false).hash)
             } else {
@@ -2916,20 +2929,16 @@ fn gray_cmyk_places_equal_twin() {
             };
             assert_eq!(got, want, "JPX {kind:?} cmyk={cmyk}");
             let note = cmyk && kind == Dg::Icc;
-            assert_eq!(
-                own.applied.len(),
-                usize::from(note),
-                "JPX {kind:?}: заметка"
-            );
+            assert_eq!(own.applied.len(), usize::from(note), "JPX {kind:?}: note");
         }
     }
 }
 
 #[test]
 fn default_applied_once_per_page_and_key() {
-    // Заметка `render.default_applied` — раз на страницу и ключ (бриф S1-49, посадка 2):
-    // `/Default*` ICCBased страницы и свой ICCBased формы — два разных пространства одного
-    // ключа на одной странице, заметка одна; оба режима.
+    // The note `render.default_applied` — once per page and key (brief S1-49, part 2): `/Default*`
+    // ICCBased of the page and an own ICCBased of a form — two different spaces of one key on one
+    // page, one note; both modes.
     for cmyk in [false, true] {
         let key = if cmyk {
             ifpdf_content::DefaultKey::Cmyk
@@ -2941,15 +2950,16 @@ fn default_applied_once_per_page_and_key() {
             assert_eq!(
                 own_render(&pdf, gs_mode).applied,
                 [ifpdf_render::default_applied_text(key)],
-                "cmyk={cmyk}, режим gs {gs_mode}"
+                "cmyk={cmyk}, gs mode {gs_mode}"
             );
         }
     }
 }
 
-/// Группа страницы `/CS Device*`, `/Default*` ICCBased не выходного у страницы (`page`);
-/// на странице — только `1 0 0 rg` с `ca` 0,5: Device-пространство ключа не выбирается,
-/// замена — только у `/CS` группы (ревью диффа посадки 2, Ж1; сцена `s149r2_grp_note`).
+/// A page group `/CS Device*`, `/Default*` ICCBased that is not the output one on the page
+/// (`page`); on the page only `1 0 0 rg` with `ca` 0.5: the Device space of the key is not
+/// selected, the replacement is only at the `/CS` of the group (diff review of part 2, Zh1; scene
+/// `s149r2_grp_note`).
 fn dgc_group_rgb(cmyk: bool, page: bool) -> Vec<u8> {
     let mut d = Doc::default();
     let (key, dev) = dg_key(cmyk);
@@ -2970,10 +2980,11 @@ fn dgc_group_rgb(cmyk: bool, page: bool) -> Vec<u8> {
 
 #[test]
 fn default_applied_on_group_space() {
-    // Замена `/CS` группы — применение `/Default*` (ISO 32000-2, табл. 145, `CS`; ревью
-    // диффа посадки 2, Ж1): заметка `render.default_applied` раз на ключ, оба режима — у
-    // группы страницы (`/Default*` страницы) и у группы формы (`/Default*` вызывающего,
-    // шаг 0 посадки 2). Свой `/Default*` формы её `/CS` не заменяет — заметки нет.
+    // The replacement of the group's `/CS` is an application of `/Default*` (ISO 32000-2, Table
+    // 145, `CS`; diff review of part 2, Zh1): the note `render.default_applied` once per key, both
+    // modes — for the page group (`/Default*` of the page) and for the form group (`/Default*` of
+    // the caller, step 0 of part 2). The own `/Default*` of a form does not replace its `/CS` — no
+    // note.
     for cmyk in [false, true] {
         let key = if cmyk {
             ifpdf_content::DefaultKey::Cmyk
@@ -2986,32 +2997,34 @@ fn default_applied_on_group_space() {
             assert_eq!(
                 own_render(&page, gs_mode).applied,
                 note,
-                "cmyk={cmyk}, режим gs {gs_mode}: группа страницы"
+                "cmyk={cmyk}, gs mode {gs_mode}: page group"
             );
             assert_eq!(
                 own_render(&dgc_group(cmyk, true, true, false), gs_mode).applied,
                 note,
-                "cmyk={cmyk}, режим gs {gs_mode}: группа формы"
+                "cmyk={cmyk}, gs mode {gs_mode}: form group"
             );
             assert!(
                 own_render(&dgc_group(cmyk, true, false, true), gs_mode)
                     .applied
                     .is_empty(),
-                "cmyk={cmyk}, режим gs {gs_mode}: свой /Default* формы"
+                "cmyk={cmyk}, gs mode {gs_mode}: own /Default* of the form"
             );
         }
-        // Замена видна: смешение `ca` 0,5 в профиле `/Default*` (шаг 0, сцены `grp_page_*`).
+        // The replacement is visible: blending `ca` 0.5 in the `/Default*` profile (step 0, scenes
+        // `grp_page_*`).
         assert_ne!(
             own_render(&page, false).hash,
             own_render(&dgc_group_rgb(cmyk, false), false).hash,
-            "cmyk={cmyk}: замены /CS нет"
+            "cmyk={cmyk}: no /CS replacement"
         );
     }
 }
 
-/// Плашка SpotB с запасным DeviceCMYK, `1 sc` в (0…20, 40…60), при `/DefaultCMYK`
-/// страницы вида `page`: на странице или (`form`) в форме со своими `/Resources` без
-/// `/Default*` (сцены `s149r2_note_spot`, `s149r2_note_spot_form`, `s149p2f_spotdn_form`).
+/// A spot colourant SpotB with an alternate DeviceCMYK, `1 sc` in (0…20, 40…60), under a
+/// `/DefaultCMYK` of the page of kind `page`: on the page or (`form`) in a form with its own
+/// `/Resources` without `/Default*` (scenes `s149r2_note_spot`, `s149r2_note_spot_form`,
+/// `s149p2f_spotdn_form`).
 fn dgc_spot(page: Dg, form: bool) -> Vec<u8> {
     let mut d = Doc::default();
     let dflt = dg_value(&mut d, true, page)
@@ -3048,43 +3061,49 @@ fn dgc_spot(page: Dg, form: bool) -> Vec<u8> {
 
 #[test]
 fn spot_alternate_not_selected() {
-    // Запасное плашки заменяется, только если выбрано (ISO 32000-2 §8.6.5.6); краска есть —
-    // не выбрано (ревью диффа посадки 2, М1): при `/DefaultCMYK` PSO плашка — как без него,
-    // заметки нет, счёта и записи нет — и на странице, и в форме со своими `/Resources` без
-    // `/Default*` (цепочка gs дала бы PSO, но запасное и у gs не выбрано: SpotB 255).
+    // The alternate of a spot colourant is replaced only if it is selected (ISO 32000-2 §8.6.5.6);
+    // a colourant exists — not selected (diff review of part 2, M1): under a PSO `/DefaultCMYK` the
+    // spot colourant is as without it, no note, no count and no entry — both on the page and in a
+    // form with its own `/Resources` without `/Default*` (the gs chain would give PSO, but the
+    // alternate is not selected in gs either: SpotB 255).
     for form in [false, true] {
         let none = own_render(&dgc_spot(Dg::None, form), false);
         let pso = own_render(&dgc_spot(Dg::Icc, form), false);
-        assert_eq!(pso.hash, none.hash, "form={form}: ≠ без /DefaultCMYK");
+        assert_eq!(pso.hash, none.hash, "form={form}: ≠ without /DefaultCMYK");
         assert_eq!(px(&pso.plates, b"SpotB", 10, 50), 255, "form={form}: SpotB");
-        assert!(pso.applied.is_empty(), "form={form}: заметка");
-        assert_eq!((pso.differs, pso.standard), (0, false), "form={form}: счёт");
+        assert!(pso.applied.is_empty(), "form={form}: note");
+        assert_eq!(
+            (pso.differs, pso.standard),
+            (0, false),
+            "form={form}: count"
+        );
     }
-    // Счёт остаётся, где gs видно иной: `/DefaultCMYK` DeviceN страницы по цепочке gs в
-    // форме — gs отказывает `cs` с жалобой «error executing PDF token», плашки нет (замер
-    // `s149p2f_spotdn_form_dn`: A — 0, без `/DefaultCMYK` — SpotB 255); по стандарту
-    // замены нет — SpotB 255, «по стандарту».
+    // The count stays where gs sees otherwise: the `/DefaultCMYK` DeviceN of a page by the gs chain
+    // in a form — gs refuses `cs` with the complaint 'error executing PDF token', no spot colourant
+    // (measurement `s149p2f_spotdn_form_dn`: A — 0, without `/DefaultCMYK` — SpotB 255); by the
+    // standard there is no replacement — SpotB 255, 'by the standard'.
     let dn = own_render(&dgc_spot(Dg::Dn4, true), false);
     assert_eq!(px(&dn.plates, b"SpotB", 10, 50), 255, "DeviceN: SpotB");
     assert!(
         dn.differs > 0 && dn.standard,
-        "DeviceN: счёт {}",
+        "DeviceN: count {}",
         dn.differs
     );
 }
 
 #[test]
 fn gs_mode_of_mask_cases() {
-    // Шесть случаев `GS_MODE_ILYA` в режиме gs (ревью диффа посадки 2, М7): итог закреплён.
-    // ICCBased вызывающего в группе маски цепочка gs подставляет, но яркость маски у движка —
-    // без управления цветом (решение 2026-12-01), и подстановка её не меняет: режим gs =
-    // обычному режиму побайтно (у gs иначе: K55, C49 M49 Y52 K57 — строка очереди Н9),
-    // счёта и записи нет. Separation и DeviceN вызывающего в группе маски — неготово «Илья»
-    // с видом `default_space` (как `dr-smask-nores`; бриф, случай 4).
+    // Six `GS_MODE_ILYA` cases in the gs mode (diff review of part 2, M7): the outcome is fixed.
+    // For an ICCBased of the caller in a mask group the gs chain substitutes, but the luminosity of
+    // the mask in the engine is without colour management (decision 2026-12-01), and the
+    // substitution does not change it: the gs mode = the normal mode byte for byte (gs differs:
+    // K55, C49 M49 Y52 K57 — queue line N9), no count and no entry. Separation and DeviceN of the
+    // caller in a mask group — not ready 'Ilya' with kind `default_space` (like `dr-smask-nores`;
+    // brief, case 4).
     let masks = dgc_masks();
     for name in GS_MODE_ILYA {
         let Some((_, pdf, _)) = masks.iter().find(|(n, ..)| n == name) else {
-            panic!("{name}: нет случая");
+            panic!("{name}: no such case");
         };
         if name.ends_with("-page") {
             let key = if name.contains("-k-") {
@@ -3093,7 +3112,7 @@ fn gs_mode_of_mask_cases() {
                 "DefaultGray"
             };
             let doc = common::open(pdf);
-            let page = doc.page(1).expect("страница").expect("страница читается");
+            let page = doc.page(1).expect("page").expect("the page is readable");
             let mut options = common::gs_options(72);
             options.profiles = common::Set::Gsref.render();
             common::gs_rules(&mut options, true);
@@ -3105,24 +3124,25 @@ fn gs_mode_of_mask_cases() {
                         .any(|m| m.task == ILYA && m.kinds.iter().any(|k| k.starts_with(&kind))),
                     "{name}: {missing:?}"
                 ),
-                other => panic!("{name}: не «Илья»: {:?}", other.map(|r| r.spent)),
+                other => panic!("{name}: not 'Ilya': {:?}", other.map(|r| r.spent)),
             }
         } else {
             let standard = own_render(pdf, false);
             let gs = own_render(pdf, true);
-            assert_eq!(gs.hash, standard.hash, "{name}: режим gs ≠ обычному");
-            assert!(standard.differs > 0 && standard.standard, "{name}: обычный");
-            assert_eq!((gs.differs, gs.standard), (0, false), "{name}: режим gs");
+            assert_eq!(gs.hash, standard.hash, "{name}: gs mode ≠ normal");
+            assert!(standard.differs > 0 && standard.standard, "{name}: normal");
+            assert_eq!((gs.differs, gs.standard), (0, false), "{name}: gs mode");
         }
     }
 }
 
 #[test]
 fn gray_cmyk_overprint_equals_twin_and_rule() {
-    // Под наложением замена — как явное пространство (решение координатора п. 2, 3):
-    // движок = двойнику; числа пластин — по правилу: ICCBased не выходного и Gray красят
-    // все четыре процессных (как без наложения), выходной при OPM 1 — нулевые не трогает,
-    // DeviceN и Separation — свои краски; плашка фона SpotB — всегда фон.
+    // Under overprint the replacement is like an explicit space (coordinator decision items 2, 3):
+    // the engine = the twin; the plate numbers — by the rule: an ICCBased that is not the output
+    // one and Gray paint all four process plates (as without overprint), the output one at OPM 1
+    // leaves the zero ones alone, DeviceN and Separation — their own colourants; the spot colourant
+    // of the background SpotB is always the background.
     let (ax, bx, y) = (10, 50, 50);
     for (cmyk, kinds) in [
         (false, &[Dg::None, Dg::Icc, Dg::Sep][..]),
@@ -3133,12 +3153,16 @@ fn gray_cmyk_overprint_equals_twin_and_rule() {
                 let name = format!("{kind:?} cmyk={cmyk} OPM {opm}");
                 let own = own_render(&dgc_op(cmyk, kind, opm, false, true), false);
                 let twin = own_render(&dgc_op(cmyk, kind, opm, true, true), false);
-                assert_eq!(own.hash, twin.hash, "{name}: ≠ двойнику");
+                assert_eq!(own.hash, twin.hash, "{name}: ≠ the twin");
                 let plain = own_render(&dgc_op(cmyk, kind, opm, false, false), false).plates;
                 let p = &own.plates;
                 let bg = |n: &[u8]| px(p, n, 90, y);
                 for x in [ax, bx] {
-                    assert_eq!(px(p, b"SpotB", x, y), bg(b"SpotB"), "{name}: плашка фона");
+                    assert_eq!(
+                        px(p, b"SpotB", x, y),
+                        bg(b"SpotB"),
+                        "{name}: background spot colourant"
+                    );
                     let inks: Vec<&[u8]> = match kind {
                         Dg::Dn4 => vec![b"PA", b"PB", b"PC", b"PD"],
                         Dg::Sep => vec![b"SpotA"],
@@ -3155,13 +3179,17 @@ fn gray_cmyk_overprint_equals_twin_and_rule() {
                         assert_eq!(
                             px(p, ink, x, y),
                             want,
-                            "{name}: {} в x {x}",
+                            "{name}: {} at x {x}",
                             String::from_utf8_lossy(ink)
                         );
                     }
                     if matches!(kind, Dg::Sep) {
                         for ink in PROCESS {
-                            assert_eq!(px(p, ink, x, y), bg(ink), "{name}: процессные не тронуты");
+                            assert_eq!(
+                                px(p, ink, x, y),
+                                bg(ink),
+                                "{name}: the process ones are untouched"
+                            );
                         }
                     }
                 }
@@ -3172,23 +3200,24 @@ fn gray_cmyk_overprint_equals_twin_and_rule() {
 
 #[test]
 fn gray_cmyk_by_standard_counts() {
-    // Форма со своими `/Resources` без `/Default*`: по стандарту замены нет — квадрат D
-    // (60…80) — DeviceGray 0 → K 255 (или DeviceCMYK K 1 → K 255), счёт > 0, запись.
+    // A form with its own `/Resources` without `/Default*`: by the standard there is no replacement
+    // — the square D (60…80) — DeviceGray 0 → K 255 (or DeviceCMYK K 1 → K 255), count > 0, an
+    // entry.
     for cmyk in [false, true] {
         let own = own_render(&dgc_form(cmyk, true, Some(false), false), false);
-        assert!(own.differs > 0 && own.standard, "cmyk={cmyk}: счёт");
+        assert!(own.differs > 0 && own.standard, "cmyk={cmyk}: count");
         for (x, y) in [(62, 42), (77, 42), (62, 57), (77, 57)] {
             let at = |n: &[u8]| px(&own.plates, n, x, 99 - y);
             assert_eq!(
                 [at(b"Cyan"), at(b"Magenta"), at(b"Yellow"), at(b"Black")],
                 [0, 0, 0, 255],
-                "cmyk={cmyk}: D в ({x}, {y})"
+                "cmyk={cmyk}: D at ({x}, {y})"
             );
         }
         let gs = own_render(&dgc_form(cmyk, true, Some(false), false), true);
-        assert_eq!((gs.differs, gs.standard), (0, false), "режим gs: счёт");
+        assert_eq!((gs.differs, gs.standard), (0, false), "gs mode: count");
     }
-    // Группа мягкой маски: замены нет — под маской K 127 во всех четырёх случаях §8.3.
+    // A soft mask group: no replacement — under the mask K 127 in all four cases of §8.3.
     for (label, pdf) in dgc_masks().into_iter().map(|(n, p, _)| (n, p)) {
         if !label.starts_with("dgc-mask-g-") || label.contains("sep") {
             continue;
@@ -3200,7 +3229,7 @@ fn gray_cmyk_by_standard_counts() {
         assert_eq!(
             own.differs > 0,
             !label.ends_with("-def"),
-            "{label}: счёт {}",
+            "{label}: count {}",
             own.differs
         );
     }
@@ -3216,11 +3245,12 @@ fn gray_cmyk_by_standard_counts() {
     assert_eq!(px(&own_render(&nodef, false).plates, b"Black", 50, 50), 127);
 }
 
-// ---------------------------------------------------------------- сборка
+// ---------------------------------------------------------------- assembly
 
-/// Группа мягкой маски с CMYK внутри (`dr-mgroup*`), `psdcmyk16`: узлы профиля CMYK маски —
-/// без поправок (S1-70: Δ маски убраны, бриф Р8); сверка с gs — |Δ| ≤ 2 по пластине
-/// (замер S1-70, `docs/tasks/S1-70/measurements.md`), в файле — свой хеш.
+/// A soft mask group with CMYK inside (`dr-mgroup*`), `psdcmyk16`: the nodes of the mask's CMYK
+/// profile — without corrections (S1-70: the mask deltas removed, brief R8); the check against gs —
+/// |Δ| ≤ 2 per plate (measurement S1-70, `docs/tasks/S1-70/measurements.md`), the file holds its
+/// own hash.
 const MASK_CMYK_16: u16 = 2;
 
 /// Families on `tiffsep` at 72 and 300 dpi, `psdcmyk16` only for the first case of the family
@@ -3229,7 +3259,11 @@ const TIFFSEP_FAMILIES: [&str; 5] = ["wa", "x", "w", "mm", "d1"];
 
 /// Families at 72 dpi only, except the cases with an image or a shading ([`samples`]) — also
 /// at 300 dpi (S1-81-P6, audit A rule).
-const LOW_FAMILIES: [&str; 2] = ["dr", "dgc"];
+const LOW_FAMILIES: [&str; 1] = ["dgc"];
+
+/// Families at 72 dpi only, the sampled cases too (S1-81-P7, decision 1): under the image and
+/// the shading rollbacks of S1-81-P6 no dr row turned red at 300 dpi, dgc 300 did.
+const LOW_ONLY_FAMILIES: [&str; 1] = ["dr"];
 
 /// Family of a case: its name up to the first `-` (`dr-page-rg` — dr).
 fn family(name: &str) -> &str {
@@ -3243,7 +3277,7 @@ fn samples(pdf: &[u8]) -> bool {
         .any(|m| pdf.windows(m.len()).any(|w| w == *m))
 }
 
-/// Все случаи при 72 dpi и те же при 300 dpi (A3), by the axis rules of [`TIFFSEP_FAMILIES`]
+/// All cases at 72 dpi and the same ones at 300 dpi (A3), by the axis rules of [`TIFFSEP_FAMILIES`]
 /// and [`LOW_FAMILIES`].
 fn all() -> Vec<Case> {
     let mut base: Vec<Case> = Vec::new();
@@ -3263,7 +3297,9 @@ fn all() -> Vec<Case> {
         if tiffsep_only && !first {
             c.psd_job = false;
         }
-        if LOW_FAMILIES.contains(&fam.as_str()) && !samples(&c.pdf) {
+        if LOW_ONLY_FAMILIES.contains(&fam.as_str())
+            || (LOW_FAMILIES.contains(&fam.as_str()) && !samples(&c.pdf))
+        {
             out.push(c);
             continue;
         }
@@ -3274,7 +3310,7 @@ fn all() -> Vec<Case> {
         hi.codes = c.codes.clone();
         hi.complaint = c.complaint;
         hi.twin = c.twin.clone();
-        // Объявленная запись S1-34 — только при 72 dpi (обводка); у `dgc-*` — при обоих.
+        // The declared S1-34 entry — at 72 dpi only (stroke); for `dgc-*` — at both.
         if c.name.starts_with("dgc-") {
             hi.counted = c.counted;
         }
@@ -3292,13 +3328,13 @@ fn hashes() {
 #[test]
 fn with_gs() {
     harness::with_gs(&all(), FILE, TITLE, HINT);
-    // После стенда, в том же тесте: gs — одним процессом разом.
+    // After the stand, in the same test: gs — one process at a time.
     gs_mode_is_gs();
 }
 
-/// Случаи `/DefaultRGB` «по стандарту»: gs берёт другое пространство. Кроме
-/// `dr-smask-own-none`: режим gs берёт там DeviceN страницы в группе мягкой маски —
-/// неготово «Илья» (`dr-smask-nores`, замер Ш0.9).
+/// Cases `/DefaultRGB` 'by the standard': gs takes another space. Except `dr-smask-own-none`: there
+/// the gs mode takes the page DeviceN in a soft mask group — not ready 'Ilya' (`dr-smask-nores`,
+/// measurement Sh0.9).
 fn gs_differs_cases() -> Vec<Case> {
     all()
         .into_iter()
@@ -3311,15 +3347,15 @@ fn gs_differs_cases() -> Vec<Case> {
         .collect()
 }
 
-/// Свой рендер случая в режиме gs (`Options::gs_mode`, профили рецепта): хеш пластин,
-/// счёт расхождения и `pdf.by_standard`.
+/// The own render of a case in the gs mode (`Options::gs_mode`, recipe profiles): the hash of the
+/// plates, the divergence count and `pdf.by_standard`.
 fn own_gs_mode(c: &Case) -> (String, u64, usize) {
     let doc = common::open(&c.pdf);
-    let page = doc.page(1).expect("страница").expect("страница читается");
+    let page = doc.page(1).expect("page").expect("the page is readable");
     let mut options = common::gs_options(c.dpi);
     options.profiles = common::Set::Gsref.render();
     common::gs_rules(&mut options, true);
-    let r = ifpdf_render::render(&doc, &page, &options).expect("рендер в режиме gs");
+    let r = ifpdf_render::render(&doc, &page, &options).expect("render in the gs mode");
     let standard = r
         .warnings
         .iter()
@@ -3332,14 +3368,15 @@ fn own_gs_mode(c: &Case) -> (String, u64, usize) {
     )
 }
 
-/// Режим gs = gs (бриф A3, `/DefaultRGB`): у случаев «по стандарту» свой рендер в режиме
-/// gs равен эталону gs `tiffsep` (72 и 300 dpi), без счёта и без `pdf.by_standard`.
+/// The gs mode = gs (brief A3, `/DefaultRGB`): for the cases 'by the standard' the own render in
+/// the gs mode equals the gs reference `tiffsep` (72 and 300 dpi), without a count and without
+/// `pdf.by_standard`.
 fn gs_mode_is_gs() {
     if !common::gs_ready(TITLE) {
         return;
     }
     let cases = gs_differs_cases();
-    assert!(!cases.is_empty(), "нет случаев «по стандарту» /DefaultRGB");
+    assert!(!cases.is_empty(), "no cases 'by the standard' /DefaultRGB");
     let cache = common::cache();
     let dir = common::Temp::new("s134-gs-mode");
     let mut errors = Vec::new();
@@ -3365,13 +3402,13 @@ fn gs_mode_is_gs() {
     }
     assert!(
         errors.is_empty(),
-        "режим gs /DefaultRGB: {} из {} не так:\n{}",
+        "gs mode /DefaultRGB: {} of {} wrong:\n{}",
         errors.len(),
         cases.len(),
         errors.join("\n")
     );
     eprintln!(
-        "режим gs /DefaultRGB = gs: {} из {}",
+        "gs mode /DefaultRGB = gs: {} of {}",
         cases.len(),
         cases.len()
     );

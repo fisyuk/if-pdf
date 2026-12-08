@@ -1,6 +1,11 @@
-//! A7 `ifpdf-icc`: устойчивость и бюджеты. Без паники и без падения процесса;
-//! итог — `Ok` или `Err`. Тест с пиком RSS — `#[ignore]`: его гоняют по одному
-//! на бинарнике `--release` под `/usr/bin/time -l` (бриф S1-23, A7).
+//! A7 `ifpdf-icc`: robustness and budgets. No panic and no process crash; the result — `Ok` or
+//! `Err`. The test with an RSS peak is `#[ignore]`: it is run one at a time on the `--release`
+//! binary under `/usr/bin/time -l` (brief S1-23, A7).
+//!
+//! Catches: a panic, a process crash or a wrong error kind on hostile profiles, inputs and memory
+//! budgets; axes: the budget (1…64 KiB) — the shim reserve and the refusal path of profile
+//! reading and transform creation; profile bytes (prefixes, replacements) — the reader; buffer
+//! lengths — the usage checks of `apply`.
 
 use super::{FLAG_SETS, FOGRA39, PAIRS, SRGB, XorShift, fixture, input, profile, run};
 use crate::{ErrorKind, Intent, Limits, Model, Options, Precalc, Profile, Transform};
@@ -11,7 +16,7 @@ const DEFAULT_NO_BPC: Options = Options {
     precalc: Precalc::Default,
 };
 
-/// Профиль (если открылся) → преобразование → `apply` на малом входе.
+/// A profile (if it opened) → a transform → `apply` on a small input.
 fn exercise(bytes: &[u8], model: Model, dst: &Profile, dst_model: Model) -> bool {
     let limits = Limits::default();
     let Ok(p) = Profile::from_bytes(bytes, &limits) else {
@@ -38,7 +43,7 @@ fn every_prefix_is_ok_or_err() {
             built += usize::from(exercise(&bytes[..len], model, &lab, Model::Lab));
         }
         eprintln!(
-            "every_prefix_is_ok_or_err: {name} — {built} из {} префиксов дали преобразование",
+            "every_prefix_is_ok_or_err: {name} — {built} of {} prefixes gave a transform",
             bytes.len()
         );
     }
@@ -70,13 +75,13 @@ fn byte_replacements_do_not_crash() {
         }
     });
     eprintln!(
-        "byte_replacements_do_not_crash: 2000 замен, преобразований {}",
+        "byte_replacements_do_not_crash: 2000 replacements, transforms {}",
         built.into_inner()
     );
 }
 
-/// Профили удаляются сразу после `Transform::new`, до `apply` и `drop`:
-/// выходы равны выходам с живыми профилями (Р1; откат — прежняя схема).
+/// The profiles are dropped right after `Transform::new`, before `apply` and `drop`: the outputs
+/// equal the outputs with live profiles (R1; the rollback — the old scheme).
 #[test]
 fn profiles_dropped_after_new() {
     for pair in &PAIRS {
@@ -115,8 +120,8 @@ fn profiles_dropped_after_new() {
     }
 }
 
-/// FOGRA39→Lab D50 при 1 МиБ: копия профиля (1 052 608 байт) лежит в
-/// контексте преобразования — `Limit`.
+/// FOGRA39→Lab D50 at 1 MiB: the profile copy (1,052,608 bytes) lies in the transform context —
+/// `Limit`.
 #[test]
 fn profile_copy_counts_in_transform_budget() {
     let limits = Limits {
@@ -141,9 +146,9 @@ fn profile_copy_counts_in_transform_budget() {
     assert_eq!(err.kind, ErrorKind::Limit, "{err}");
 }
 
-/// Профиль ICC v2 `prtr` CMYK→Lab с одним тегом A2B0 типа `mft2` (lut16):
-/// 4 входа, 3 выхода, сетка `grid`; входные таблицы (по 2 значения) есть,
-/// CLUT и выходных таблиц нет (З6).
+/// An ICC v2 profile `prtr` CMYK→Lab with one tag A2B0 of type `mft2` (lut16): 4 inputs, 3 outputs,
+/// the grid `grid`; the input tables (2 values each) are present, the CLUT and the output tables
+/// are not (Z6).
 fn empty_lut16_profile(grid: u8) -> Vec<u8> {
     let mut tag = Vec::new();
     tag.extend_from_slice(b"mft2");
@@ -167,7 +172,7 @@ fn empty_lut16_profile(grid: u8) -> Vec<u8> {
     p[16..20].copy_from_slice(b"CMYK");
     p[20..24].copy_from_slice(b"Lab ");
     p[36..40].copy_from_slice(b"acsp");
-    // Освещение D50 в s15Fixed16: 0,9642; 1,0; 0,8249.
+    // The D50 illuminant in s15Fixed16: 0.9642; 1.0; 0.8249.
     p[68..72].copy_from_slice(&0x0000_F6D6u32.to_be_bytes());
     p[72..76].copy_from_slice(&0x0001_0000u32.to_be_bytes());
     p[76..80].copy_from_slice(&0x0000_D32Du32.to_be_bytes());
@@ -179,9 +184,9 @@ fn empty_lut16_profile(grid: u8) -> Vec<u8> {
     p
 }
 
-/// `lut16` с сеткой 85 без данных (CLUT заявлен на 313 МБ): `Err`, пик RSS < 64 МБ.
+/// `lut16` with grid 85 without data (the CLUT is declared as 313 MB): `Err`, the RSS peak < 64 MB.
 #[test]
-#[ignore = "пик RSS: бинарник --release под /usr/bin/time -l"]
+#[ignore = "RSS peak: the --release binary under /usr/bin/time -l"]
 fn bomb_lut16_without_data_is_err() {
     let bytes = empty_lut16_profile(85);
     let lab = Profile::lab_d50();
@@ -199,7 +204,7 @@ fn bomb_lut16_without_data_is_err() {
     eprintln!("bomb_lut16_without_data_is_err: {err}");
 }
 
-/// FOGRA39→FOGRA39 `High`: при 1 МиБ — `Limit`, при бюджете по умолчанию — `Ok`.
+/// FOGRA39→FOGRA39 `High`: at 1 MiB — `Limit`, at the default budget — `Ok`.
 #[test]
 fn transform_budget_limits_creation() {
     let fogra = profile(FOGRA39);
@@ -225,8 +230,8 @@ fn transform_budget_limits_creation() {
     .unwrap();
 }
 
-/// FOGRA39→FOGRA39 `High`+BPC при 4 МиБ: плагин отказал, а lcms2 собрал
-/// преобразование с другим выходом (З9) — фасад отвечает `Limit`.
+/// FOGRA39→FOGRA39 `High`+BPC at 4 MiB: the plugin refused, while lcms2 built a transform with
+/// another output (Z9) — the facade answers `Limit`.
 #[test]
 fn refused_allocation_is_limit_even_if_built() {
     let fogra = profile(FOGRA39);
@@ -244,19 +249,19 @@ fn refused_allocation_is_limit_even_if_built() {
             t.apply(&data, &mut out).unwrap();
             let full = run(pair, &options, &Limits::default(), &data);
             panic!(
-                "Ok вместо Limit; выход {} выходу при бюджете по умолчанию",
+                "Ok instead of Limit; the output {} the output at the default budget",
                 if out == full {
-                    "равен"
+                    "equals"
                 } else {
-                    "не равен"
+                    "does not equal"
                 }
             );
         }
     }
 }
 
-/// `Transform::memory()` = m: m ≤ бюджета; у FOGRA39→FOGRA39 `High` m не
-/// меньше CLUT 23⁴·4·2 = 2 238 728 байт (З9); с бюджетом m − 1 — `Limit`.
+/// `Transform::memory()` = m: m ≤ the budget; for FOGRA39→FOGRA39 `High` m is no less than the CLUT
+/// 23⁴·4·2 = 2,238,728 bytes (Z9); with the budget m − 1 — `Limit`.
 #[test]
 fn transform_memory_is_live_pool() {
     let limits = Limits::default();
@@ -285,7 +290,7 @@ fn transform_memory_is_live_pool() {
         let err = Transform::new(&src, pair.src_model, &dst, pair.dst_model, &options, &tight)
             .unwrap_err();
         assert_eq!(err.kind, ErrorKind::Limit, "{}: {err}", pair.name);
-        eprintln!("transform_memory_is_live_pool: {} — {m} байт", pair.name);
+        eprintln!("transform_memory_is_live_pool: {} — {m} bytes", pair.name);
     }
 }
 
@@ -316,7 +321,7 @@ fn bad_calls_are_usage() {
     let options = Options::default();
     let err = Transform::new(&p, Model::Rgb, &lab, Model::Lab, &options, &zero).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Usage);
-    // Модель не согласна с профилем: cmsERROR_COLORSPACE_CHECK.
+    // The model disagrees with the profile: cmsERROR_COLORSPACE_CHECK.
     let err = Transform::new(
         &p,
         Model::Cmyk,
@@ -327,7 +332,7 @@ fn bad_calls_are_usage() {
     )
     .unwrap_err();
     assert_eq!(err.kind, ErrorKind::Usage, "{err}");
-    // Длины буферов.
+    // The buffer lengths.
     let t = Transform::new(
         &p,
         Model::Rgb,
@@ -349,14 +354,38 @@ fn bad_calls_are_usage() {
     t.apply(&[0; 6], &mut out).unwrap();
 }
 
-/// Ревью диффа, п. 2: при малом бюджете lcms2 2.19.1 получает `NULL` в
-/// выделениях без проверки (`cmserr.c:592`, `cmslut.c:352`) и падал (SIGSEGV
-/// при 3 979 и 38 362 байт). Резерв плагина для мелких запросов закрывает эти
-/// места: на каждом бюджете 1…64 КиБ итог — `Ok` или `Limit`.
+/// Diff review, item 2: at a small budget lcms2 2.19.1 gets `NULL` in allocations without a check
+/// (`cmserr.c:592`, `cmslut.c:352`) and crashed (SIGSEGV at 3,979 and 38,362 bytes). The plugin
+/// reserve for small requests closes these places: at each budget of the set the result is `Ok` or
+/// `Limit`.
+///
+/// The set (S1-81-P7, decision 4; replaces S1-23 diff review item 2(b), every budget of 1…64 KiB
+/// in the test run, under audit B item B6 of the S1-81-P5 brief and the decision 2026-12-07
+/// "Every test earns its place"). The shim serves a request up to 4 KiB from a 1 MiB reserve
+/// after the budget is spent (`csrc/shim.c`), so only a large request or one past the reserve
+/// can come back `NULL`. In a debug build — the count of every test run (`full.sh` and CI test in
+/// debug): every 8th budget of 1…64 KiB (a refusal whose budget interval is at least 8 wide is
+/// met; a wrong error kind on a wide window), the two crash budgets ±1 (the reserve) and 500
+/// budgets from a fixed seed. In release — every budget, run only by hand: `cargo test --release
+/// -p ifpdf-icc --lib -- --exact tests::robust::small_budgets_are_ok_or_limit`.
+fn small_budgets() -> Vec<usize> {
+    const TOP: usize = 64 << 10;
+    if !cfg!(debug_assertions) {
+        return (1..=TOP).collect();
+    }
+    let mut set: std::collections::BTreeSet<usize> = (1..=TOP).step_by(8).collect();
+    set.extend((3_978..=3_980).chain(38_361..=38_363));
+    let mut rng = XorShift(0x5181_0b60);
+    for _ in 0..500 {
+        set.insert(1 + (rng.next() % TOP as u64) as usize);
+    }
+    set.into_iter().collect()
+}
+
 #[test]
 fn small_budgets_are_ok_or_limit() {
-    const TOP: usize = 64 << 10;
     const WORKERS: usize = 8;
+    let budgets = small_budgets();
     let srgb = fixture("sRGB.icc");
     let src = profile(SRGB);
     let lab = Profile::lab_d50();
@@ -364,10 +393,11 @@ fn small_budgets_are_ok_or_limit() {
     let counts = std::sync::Mutex::new([0usize; 3]);
     std::thread::scope(|s| {
         for worker in 0..WORKERS {
-            let (srgb, src, lab, option_sets, counts) = (&srgb, &src, &lab, &option_sets, &counts);
+            let (srgb, src, lab, option_sets, counts, budgets) =
+                (&srgb, &src, &lab, &option_sets, &counts, &budgets);
             s.spawn(move || {
                 let mut local = [0usize; 3];
-                for budget in (1 + worker..=TOP).step_by(WORKERS) {
+                for &budget in budgets.iter().skip(worker).step_by(WORKERS) {
                     let limits = Limits {
                         max_memory: budget,
                         ..Limits::default()
@@ -399,7 +429,7 @@ fn small_budgets_are_ok_or_limit() {
     });
     let [profiles, built, refused] = *counts.lock().unwrap();
     eprintln!(
-        "small_budgets_are_ok_or_limit: профиль открылся при {profiles} бюджетах из {TOP}; \
-         преобразований {built}, отказов Limit {refused}"
+        "small_budgets_are_ok_or_limit: the profile opened at {profiles} budgets of {}; transforms {built}, Limit refusals {refused}",
+        budgets.len()
     );
 }

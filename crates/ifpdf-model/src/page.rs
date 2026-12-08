@@ -1,5 +1,5 @@
-//! Страница: наследуемые атрибуты (§7.7.3.3, табл. 30), боксы (§14.11.2), поворот,
-//! `/UserUnit`, ресурсы.
+//! A page: inheritable attributes (§7.7.3.3, Table 30), boxes (§14.11.2), rotation, `/UserUnit`,
+//! resources.
 use std::collections::BTreeMap;
 
 use ifpdf_cos::{Body, Dict, Error, ObjId, Object, Warning};
@@ -11,15 +11,15 @@ use crate::resources::Resources;
 use crate::tree::{CROP, Deref, MEDIA, PageEntry, RESOURCES, ROTATE, Raw, Record};
 use crate::value::{Step, Value, empty};
 
-/// Наибольшая сторона страницы, которую Ghostscript 10.08.0 ещё рисует: 524 292 pt
-/// с `/UserUnit` во `float`, как у gs (замер S1-11, таблица «Атрибуты» брифа):
-/// 524 292,03 во `float` — 524 292, gs чист; 524 292,05 — уже нет.
+/// The greatest page side that Ghostscript 10.08.0 still draws: 524,292 pt with `/UserUnit` in a
+/// `float`, as in gs (measurement S1-11, the 'Attributes' table of the brief): 524,292.03 in a
+/// `float` is 524,292, gs is clean; 524,292.05 — no longer.
 const GS_PAGE_LIMIT: f32 = 524_292.0;
 
-/// Сторона страницы вне эталона gs. Как у gs, во `float`: углы, их разность и
-/// умножение на `/UserUnit` (ревью диффа S1-11, п. 5: `[0.03 0 524292.06 100]` — в
-/// `f64` 524 292,03, во `float` 524 292,0625, gs не рисует). Порядок умножения на
-/// `/UserUnit` у gs не замерен. Переполнение `float` — тоже вне эталона.
+/// A page side outside the gs reference. As in gs, in a `float`: the corners, their difference and
+/// the multiplication by `/UserUnit` (diff review of S1-11, item 5: `[0.03 0 524292.06 100]` — in
+/// `f64` 524,292.03, in a `float` 524,292.0625, gs does not draw). The order of the multiplication
+/// by `/UserUnit` in gs is not measured. A `float` overflow is also outside the reference.
 fn beyond_gs(first: f64, second: f64, user_unit: f64) -> bool {
     let side = (second as f32 - first as f32).abs() * user_unit as f32;
     side.is_nan() || side > GS_PAGE_LIMIT
@@ -82,8 +82,8 @@ impl Corners {
     }
 }
 
-/// Каждая координата — в пределы MediaBox по своей оси: для непустого пересечения это
-/// пересечение, для пустого — прямоугольник нулевой площади на краю (§14.11.2).
+/// Each coordinate into the MediaBox limits along its axis: for a non-empty intersection that is
+/// the intersection, for an empty one — a rectangle of zero area at the edge (§14.11.2).
 fn clip(corners: Corners, media: Rect) -> Rect {
     let rect = corners.normalized();
     let x = |value: f64| value.max(media.left).min(media.right);
@@ -128,14 +128,14 @@ impl Document {
     }
 }
 
-/// Число бокса: точное (`f64` по стандарту) и по чтению Ghostscript (бриф S1-14, Р15).
+/// A box number: exact (`f64` by the standard) and as Ghostscript reads it (brief S1-14, R15).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Num {
     exact: f64,
-    /// Вещественное — `float32` по `research/21` §1.1, целое — точно; за пределом
-    /// чтения gs — точное.
+    /// A real — `float32` by `research/21` §1.1, an integer — exact; beyond the gs reading limit —
+    /// exact.
     gs: f64,
-    /// За пределом чтения gs: у вещественного |целая часть| ≥ 2³¹, у целого |n| > 2³² − 1.
+    /// Beyond the gs reading limit: for a real |integer part| ≥ 2³¹, for an integer |n| > 2³² − 1.
     beyond: bool,
 }
 
@@ -158,8 +158,8 @@ fn num_of(object: &Object) -> Option<Num> {
     }
 }
 
-/// Прямоугольник: массив ровно из 4 чисел, элементы могут быть ссылками. `derefs` —
-/// объекты, прочитанные при открытии; ссылку вне них читает `reader`.
+/// A rectangle: an array of exactly 4 numbers, the items may be references. `derefs` — the objects
+/// read at open; a reference outside them is read by `reader`.
 pub(crate) fn rect_of(
     reader: &mut Reader<'_>,
     object: Option<&Object>,
@@ -170,7 +170,7 @@ pub(crate) fn rect_of(
     rect_nums(reader, object, key, place, derefs).map(|nums| Corners(nums.map(|n| n.exact)))
 }
 
-/// То же с числами по чтению gs.
+/// The same with the numbers as gs reads them.
 fn rect_nums(
     reader: &mut Reader<'_>,
     object: Option<&Object>,
@@ -248,8 +248,8 @@ pub struct GsBox {
     pub user_unit: f64,
 }
 
-/// Поворот по правилу Ghostscript в рабочем диапазоне: целая часть к нулю, кратное 90
-/// к нулю, по модулю 360. Точно на всём `i64` и в `f64`.
+/// The rotation by the Ghostscript rule in the working range: the integer part toward zero, a
+/// multiple of 90 toward zero, modulo 360. Exact on the whole `i64` and in `f64`.
 fn rotate_int(value: i64) -> u16 {
     let rest = (value % 360).abs();
     let quarter = rest / 90 * 90;
@@ -259,7 +259,7 @@ fn rotate_int(value: i64) -> u16 {
 
 fn rotate_real(value: f64) -> u16 {
     let whole = value.trunc();
-    // `%` у `f64` — fmod: точен для целых значений любой величины.
+    // `%` on `f64` is fmod: exact for integer values of any size.
     let rest = whole.abs() % 360.0;
     let quarter = (rest / 90.0).floor() as i64 * 90;
     let signed = if whole < 0.0 { -quarter } else { quarter };
@@ -275,9 +275,8 @@ impl<'a> Page<'a> {
             .records
             .get(entry.record)
             .ok_or_else(|| malformed(file, None, "no page entry"))?;
-        // Прямая страница — из держателя, закреплённого при открытии: узел не
-        // разбирается заново на каждой странице (бриф S1-32, Р3). Косвенная — свой
-        // объект, его разбор оплачивает прогон.
+        // A direct page — from the holder pinned at open: the node is not parsed anew on each page
+        // (brief S1-32, R3). An indirect one — its own object, its parse is paid for by the run.
         let parsed = match &record.pinned {
             Some(pinned) => pinned.0.clone(),
             None => reader
@@ -534,7 +533,7 @@ impl<'a> Page<'a> {
                 "empty /Contents array (Table 30): no streams",
             ));
         }
-        // Поток по номеру — один раз за вызов (бриф S1-32, Р1, место 4): повтор — клон.
+        // A stream by number — once per call (brief S1-32, R1, place 4): a repeat is a clone.
         let mut known: BTreeMap<ObjId, usize> = BTreeMap::new();
         for index in 0..len {
             let raw = match found.object() {
@@ -612,7 +611,7 @@ impl<'a> Page<'a> {
     }
 }
 
-/// Наследуемые атрибуты одной страницы из записей узлов-источников.
+/// The inheritable attributes of one page from the entries of the source nodes.
 struct Attributes<'r, 'd> {
     doc: &'d Document,
     entry: &'d PageEntry,
@@ -620,12 +619,12 @@ struct Attributes<'r, 'd> {
     reader: &'r mut Reader<'d>,
 }
 
-/// `null` для значения по ссылке без копии.
+/// `null` for a value by reference without a copy.
 static NULL: Object = Object::Null;
 
-/// Значение атрибута после разыменования ссылки из записи. Ссылается на запись
-/// документа, а не копирует её: огромное имя в атрибуте не копируется на каждой
-/// странице (ревью диффа S1-11, перепроверка, п. 2).
+/// The attribute value after dereferencing a reference from an entry. It refers to the document's
+/// entry, not copies it: a huge name in an attribute is not copied on each page (diff review of
+/// S1-11, recheck, item 2).
 enum Resolved<'d> {
     Null,
     Object(&'d Object),
@@ -636,7 +635,7 @@ enum Resolved<'d> {
 }
 
 impl<'d> Resolved<'d> {
-    /// Значение вида сырого: прямое из записи или прочитанное по ссылке при открытии.
+    /// A value of the raw kind: direct from the entry or read by reference at open.
     fn of(raw: &'d Raw) -> Resolved<'d> {
         match raw {
             Raw::Absent | Raw::Value(Object::Null) => Resolved::Null,
@@ -648,14 +647,14 @@ impl<'d> Resolved<'d> {
 }
 
 impl<'d> Attributes<'_, 'd> {
-    /// Запись-источник атрибута `key` и было ли выше неё значение.
+    /// The source entry of the attribute `key` and whether there was a value above it.
     fn source(&self, key: usize) -> Option<(&'d Record, bool)> {
         let source = self.entry.sources.get(key)?;
         let record = self.doc.tree.records.get(source.record?)?;
         Some((record, source.above))
     }
 
-    /// Сырое значение источника; ссылка разыменовывается, отсутствующий — отказ.
+    /// The raw value of the source; a reference is dereferenced, a missing one — a refusal.
     fn resolve(
         &mut self,
         record: &'d Record,
@@ -668,8 +667,8 @@ impl<'d> Attributes<'_, 'd> {
         }
     }
 
-    /// Сырое значение; ссылка — по объектам, прочитанным при открытии, а вне них
-    /// (`/Resources`) — через `reader`.
+    /// The raw value; a reference — by the objects read at open, and outside them (`/Resources`) —
+    /// through `reader`.
     fn resolve_raw(
         &mut self,
         raw: &'d Raw,
@@ -708,7 +707,7 @@ impl<'d> Attributes<'_, 'd> {
         })
     }
 
-    /// Прямоугольник из разрешённого значения.
+    /// A rectangle from a resolved value.
     fn rect(
         &mut self,
         resolved: &Resolved<'_>,
@@ -746,8 +745,8 @@ impl<'d> Attributes<'_, 'd> {
         }
     }
 
-    /// MediaBox: обязателен; `null` — отказ, как жалоба Ghostscript; нулевая ширина
-    /// или высота — отказ.
+    /// MediaBox: required; `null` — a refusal, as a Ghostscript complaint; a zero width or height —
+    /// a refusal.
     fn media(&mut self) -> Result<[Num; 4], Error> {
         let file = &self.doc.store;
         let Some((record, _)) = self.source(MEDIA) else {
@@ -774,7 +773,7 @@ impl<'d> Attributes<'_, 'd> {
         Ok(corners)
     }
 
-    /// CropBox: `null` прерывает наследование, как у Ghostscript.
+    /// CropBox: `null` interrupts the inheritance, as in Ghostscript.
     fn crop(&mut self) -> Result<Option<[Num; 4]>, Error> {
         let file = &self.doc.store;
         let Some((record, above)) = self.source(CROP) else {
@@ -796,9 +795,9 @@ impl<'d> Attributes<'_, 'd> {
         self.rect(&resolved, "CropBox", place).map(Some)
     }
 
-    /// `/Rotate` по правилу Ghostscript: имя и иные типы — 0; не кратное 90 или
-    /// вещественное — `pdf.rotate`; вне рабочего диапазона Ghostscript — ещё
-    /// `pdf.gs_limit`, значение точно по формуле.
+    /// `/Rotate` by the Ghostscript rule: a name and other types — 0; not a multiple of 90 or real
+    /// — `pdf.rotate`; outside the Ghostscript working range — also `pdf.gs_limit`, the value exact
+    /// by the formula.
     fn rotate(&mut self) -> Result<u16, Error> {
         let file = &self.doc.store;
         let Some((record, above)) = self.source(ROTATE) else {
@@ -884,9 +883,9 @@ impl<'d> Attributes<'_, 'd> {
         Ok(rotate)
     }
 
-    /// `/UserUnit` — только у страницы (табл. 30): нет или `null` — 1.0; ≤ 0 — отказ;
-    /// иной тип — `pdf.user_unit` и 1.0, как у Ghostscript. Сырое значение — из записи
-    /// страницы, ссылка прочитана при открытии.
+    /// `/UserUnit` — only on a page (Table 30): none or `null` — 1.0; ≤ 0 — a refusal; another type
+    /// — `pdf.user_unit` and 1.0, as in Ghostscript. The raw value is from the page entry, the
+    /// reference was read at open.
     fn user_unit(&mut self) -> Result<Num, Error> {
         const ONE: Num = Num {
             exact: 1.0,
@@ -939,8 +938,8 @@ impl<'d> Attributes<'_, 'd> {
         }
     }
 
-    /// `/Resources`: нет нигде — `pdf.resources` и пустые ресурсы; `null`, не словарь
-    /// и ссылка на отсутствующий — отказ.
+    /// `/Resources`: nowhere — `pdf.resources` and empty resources; `null`, a non-dictionary and a
+    /// reference to a missing one — a refusal.
     fn resources(&mut self, page: &Value) -> Result<Resources<'d>, Error> {
         let doc = self.doc;
         let file = &doc.store;
@@ -981,8 +980,8 @@ impl<'d> Attributes<'_, 'd> {
                 Ok(Resources::new(doc, page.child(Step::key(b"Resources"))))
             }
             Resolved::Holder => {
-                // Унаследованный прямой `/Resources` — из закреплённого держателя узла
-                // (бриф S1-32, Р3).
+                // An inherited direct `/Resources` — from the node's pinned holder (brief S1-32,
+                // R3).
                 let parsed = match &record.pinned {
                     Some(pinned) => pinned.0.clone(),
                     None => self.reader.get(record.holder)?.ok_or_else(|| {

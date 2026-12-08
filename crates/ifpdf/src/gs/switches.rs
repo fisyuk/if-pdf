@@ -379,7 +379,28 @@ pub enum Kind {
     Null,
     /// `pdfwrite`: its own table `crate::pdfwrite::keys` ('Junction with S1-52').
     Pdfwrite,
+    /// `txtwrite` (brief S1-77, decision 12): as [`Kind::Null`], except the keys of page geometry
+    /// ([`GEOMETRY_KEYS`]), which act as on the CMYK devices.
+    Text,
 }
+
+/// The keys of page geometry: on `txtwrite` they place the text as on the raster devices.
+pub const GEOMETRY_KEYS: [&str; 14] = [
+    "r",
+    "g",
+    "FIXEDMEDIA",
+    "PDFFitPage",
+    "FitPage",
+    "PAPERSIZE",
+    "DEVICEWIDTH",
+    "DEVICEHEIGHT",
+    "DEVICEWIDTHPOINTS",
+    "DEVICEHEIGHTPOINTS",
+    "UseCropBox",
+    "UseTrimBox",
+    "UseBleedBox",
+    "UseArtBox",
+];
 
 /// A condition on the file: the class is decided by the selected pages of the inputs (R5).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -527,7 +548,7 @@ const fn split(row: Row, cmyk: Class, rgb: Class) -> Row {
     Row { cmyk, rgb, ..row }
 }
 
-/// Класс на серых устройствах, иной, чем на RGB (бриф П5б, п. 6).
+/// A class on gray devices different from that on RGB (brief P5b, item 6).
 const fn gray(row: Row, gray: Class) -> Row {
     Row {
         gray: Some(gray),
@@ -544,7 +565,7 @@ const fn device(row: Row, class: Class, hint: &'static str) -> Row {
     }
 }
 
-/// Строка только для устройств `devices` (бриф П5б, п. 5).
+/// A row only for the devices `devices` (brief P5b, item 5).
 const fn on(row: Row, devices: &'static [&'static str]) -> Row {
     Row { devices, ..row }
 }
@@ -558,7 +579,14 @@ pub const JPEG_DEVICES: &[&str] = &["jpeg", "jpeggray", "jpegcmyk"];
 /// files).
 pub const NO_COMPRESSION_DEVICES: &[&str] = &["psdcmyk", "psdcmyk16", "jpegcmyk"];
 
-/// Условие только на CMYK: на RGB-устройствах — класс `rgb` без условия (бриф П5а, Р5).
+/// The error diffusion devices (brief S1-78 P5b, decision 6).
+pub const ONEBIT_DIFFUSED: &[&str] = &["tiffscaled", "pngmonod", "tiffscaled4"];
+
+/// The screened devices (brief S1-78 P5b, decision 5).
+pub const ONEBIT_SCREENED: &[&str] = &["pbmraw", "pngmono", "tiffsep1"];
+
+/// A condition only on CMYK: on RGB devices the class is `rgb` without the condition (brief P5a,
+/// R5).
 const fn cmyk_cond(row: Row, rgb: Class) -> Row {
     Row {
         rgb,
@@ -641,7 +669,7 @@ pub const PDFWRITE_KEYS: &[&str] = &[
     "MaxShadingBitmapSize",
     "DoNumCopies",
     "DetectDuplicateImages",
-    // Таблица «Distiller Parameters» `VectorDevices.html`.
+    // The 'Distiller Parameters' table of `VectorDevices.html`.
     "ASCII85EncodePages",
     "AlwaysEmbed",
     "AntiAliasColorImages",
@@ -760,7 +788,7 @@ pub const ROWS: &[Row] = &[
         When::Whole,
         Supported,
         true,
-        "resolution; without -r: 72, inkcov and ink_cov 75",
+        "resolution; without -r: 72, inkcov and ink_cov 75, tiffscaled, tiffscaled4, tiffscaled8, tiffscaled24 and tiffscaled32 600",
     ),
     split(
         all(
@@ -774,8 +802,8 @@ pub const ROWS: &[Row] = &[
         Refused,
     ),
     all(&["r"], When::Any, Refused, true, "resolution above 1000000"),
-    // Холст (бриф S1-78 П2а, п. 5): на CMYK — поддержан, у RGB и серых класс прежний (их
-    // цветопроба берёт размер страницы).
+    // Canvas (brief S1-78 P2a, item 5): on CMYK supported, for RGB and gray the class is as before
+    // (their colour proof takes the page size).
     split(
         all(
             &["g"],
@@ -827,7 +855,7 @@ pub const ROWS: &[Row] = &[
         true,
         "a canvas side is a whole number of pixels",
     ),
-    // Coordinator's ruling on К1j (S1-78 П2б, `review.md`), outcome (b): gs `jpegcmyk` at
+    // Coordinator's ruling on K1j (S1-78 P2b, `review.md`), outcome (b): gs `jpegcmyk` at
     // N = 2 does not write the JPEG of the `tiffscaled32` raster (probe13 measurement), so
     // N 2…8 is refused there; other values are checked in `raster.rs` (`switch.value`).
     on(
@@ -840,14 +868,81 @@ pub const ROWS: &[Row] = &[
         ),
         &["jpegcmyk"],
     ),
-    // Brief S1-78 П2б, item 4: on CMYK the device decides the class (`raster.rs`).
+    // `txtwrite` (brief S1-77, decision 12): formats 0–4; for another value gs reports a page
+    // drawing error and writes nothing for the page (research/34 §7).
+    on(
+        all(
+            &["TextFormat"],
+            When::IntIn(0, 4),
+            Supported,
+            false,
+            "txtwrite output: 0 and 1 XML with positions (1 in blocks), 2 UTF-16LE text, 3 UTF-8 text (default), 4 XML with per-character attributes",
+        ),
+        &["txtwrite"],
+    ),
+    on(
+        all(
+            &["TextFormat"],
+            When::Any,
+            Refused,
+            false,
+            "txtwrite formats are 0 to 4; gs writes no page for another value",
+        ),
+        &["txtwrite"],
+    ),
+    // Brief S1-78 P5b, decisions 6 and 8: the error diffusion devices sum the N x N blocks
+    // (the value is checked in `raster.rs`); the screened devices write full size, as gs
+    // (`p5_dev`).
+    on(
+        all(
+            &["DownScaleFactor"],
+            When::Any,
+            Supported,
+            true,
+            "N x N pixel blocks summed before the error diffusion on tiffscaled, pngmonod and tiffscaled4, a whole number 1 to 8, -r at least N",
+        ),
+        ONEBIT_DIFFUSED,
+    ),
+    on(
+        all(
+            &["DownScaleFactor"],
+            When::Any,
+            NoAction,
+            true,
+            "no effect on pbmraw, pngmono and tiffsep1: gs writes them full size",
+        ),
+        ONEBIT_SCREENED,
+    ),
+    on(
+        all(
+            &["MinFeatureSize"],
+            When::Any,
+            Supported,
+            true,
+            "error diffusion on tiffscaled, pngmonod and tiffscaled4: 0 and 1 plain, 2 to 4 keep lone pixels in 2 x 2 groups (one output for 2, 3 and 4); another value is refused; not measured on the other devices",
+        ),
+        ONEBIT_DIFFUSED,
+    ),
+    // Brief S1-78 P5a, decision 2: the gray and RGB devices that apply the switch; the value
+    // is checked in `raster.rs` (`switch.value`), as on CMYK.
+    on(
+        all(
+            &["DownScaleFactor"],
+            When::Any,
+            Supported,
+            true,
+            "N x N pixel blocks averaged into one on tiffscaled8 and tiffscaled24, a whole number 1 to 8, -r at least N",
+        ),
+        &["tiffscaled8", "tiffscaled24"],
+    ),
+    // Brief S1-78 P2b, item 4: on CMYK the device decides the class (`raster.rs`).
     split(
         all(
             &["DownScaleFactor"],
             When::Any,
             Supported,
             true,
-            "N x N pixel blocks averaged into one on tiffsep, tiffscaled32, psdcmyk and psdcmyk16, a whole number 1 to 8, -r at least N; jpegcmyk takes 1 only; no effect on the other CMYK devices, as gs; device geometry on RGB and gray devices is not supported",
+            "N x N pixel blocks averaged into one on tiffsep, tiffscaled32, psdcmyk and psdcmyk16, a whole number 1 to 8, -r at least N; jpegcmyk takes 1 only; tiffscaled4 sums them before the error diffusion; no effect on the other CMYK devices, as gs; of the RGB and gray devices only tiffscaled8, tiffscaled24, tiffscaled and pngmonod take it (no effect on pbmraw and pngmono), device geometry on the others is not supported",
         ),
         Supported,
         Refused,
@@ -1046,10 +1141,21 @@ pub const ROWS: &[Row] = &[
         Supported,
         "",
     ),
-    // `=1`: на CMYK — умолчание (measurements.md, П1 шаг 0); на RGB — поддержан: у `pngalpha`
-    // умолчание 4 (Devices.html, PNG), у `png16m`, `png16malpha` — 1 (замер автора брифа П5а).
-    // Одного умолчания на RGB нет, поэтому поля `default` (С-4) у строки нет, умолчания — в
-    // подсказке (ревью диффа П5а, п. 3).
+    // `=1`: on CMYK the default (measurements.md, P1 step 0); on RGB supported: `pngalpha` has
+    // default 4 (Devices.html, PNG), `png16m`, `png16malpha` 1 (measurement of the brief author
+    // P5a). There is no single default on RGB, so the row has no `default` field (S-4), the
+    // defaults are in the hint (diff review P5a, item 3).
+    // Brief S1-78 P5b, decision 8: gs output on pbmraw and pngmono does not change (`p5b_src`).
+    on(
+        all(
+            ALPHA,
+            When::Ints(&[1, 2, 4]),
+            NoAction,
+            true,
+            "no effect on pbmraw and pngmono: gs screens them without anti-aliasing",
+        ),
+        &["pbmraw", "pngmono"],
+    ),
     split(
         all(
             ALPHA,
@@ -1090,7 +1196,7 @@ pub const ROWS: &[Row] = &[
         true,
         "plates overprint by themselves; the proof always simulates",
     ),
-    // Brief S1-78-P3, п. 3, п. 10: on the CMYK devices `/OP`, `/op`, `/OPM` of ExtGState
+    // Brief S1-78-P3, items 3, 10: on the CMYK devices `/OP`, `/op`, `/OPM` of ExtGState
     // are not applied; RGB and gray keep their classes: the refusal with the print proof, no
     // action without it (S1-71 P2b).
     device(
@@ -1108,7 +1214,7 @@ pub const ROWS: &[Row] = &[
         NoAction,
         "RGB and gray devices without the print proof do not overprint anyway (ISO 32000-2 8.6.7)",
     ),
-    // Brief S1-78-P3, п. 2, п. 4, п. 10: printer's options, CMYK devices; `false` — the
+    // Brief S1-78-P3, items 2, 4, 10: printer's options, CMYK devices; `false` — the
     // gs default.
     split(
         all(
@@ -1149,7 +1255,7 @@ pub const ROWS: &[Row] = &[
         NoAction,
         Refused,
     ),
-    // Brief S1-78-P3, п. 8, п. 10: the black step of the `pdfwrite` path runs on the
+    // Brief S1-78-P3, items 8, 10: the black step of the `pdfwrite` path runs on the
     // document before the render (`black.rs`). No `default` field: on RGB and gray the
     // rows keep the refusal of the family.
     split(
@@ -1213,6 +1319,47 @@ pub const ROWS: &[Row] = &[
         true,
         "threads",
     ),
+    // Brief S1-78 P5b, decisions 7 and 8: the 1-bit TIFF devices.
+    on(
+        all(
+            &["Compression"],
+            When::Names(&["none", "lzw", "pack", "g3", "g4"]),
+            Supported,
+            true,
+            "1-bit TIFF compression: none, lzw, pack, g3, g4; default g4 on tiffsep1, none on tiffscaled",
+        ),
+        &["tiffsep1", "tiffscaled"],
+    ),
+    on(
+        all(
+            &["Compression"],
+            When::Names(&["none", "lzw", "pack"]),
+            Supported,
+            true,
+            "1-bit CMYK TIFF compression: none (default), lzw, pack",
+        ),
+        &["tiffscaled4"],
+    ),
+    on(
+        all(
+            &["Compression"],
+            When::Names(&["g3", "g4"]),
+            Refused,
+            true,
+            "CCITT compression is defined for bilevel images (TIFF 6.0 sections 10 and 11); tiffscaled4 takes none, lzw, pack",
+        ),
+        &["tiffscaled4"],
+    ),
+    on(
+        all(
+            &["Compression"],
+            When::Any,
+            Refused,
+            true,
+            "1-bit TIFF compression: none, lzw, pack, g3, g4 (not g3, g4 on tiffscaled4); crle is not supported",
+        ),
+        &["tiffsep1", "tiffscaled", "tiffscaled4"],
+    ),
     on(
         all(
             &["Compression"],
@@ -1237,8 +1384,8 @@ pub const ROWS: &[Row] = &[
         true,
         "TIFF compression: lzw or none",
     ),
-    // Бриф П5б, п. 5: на JPEG-устройствах — 1…100, 0 — как без ключа (75); прочее — отказ
-    // (gs — код 255, замер А). На прочих устройствах — прежняя строка.
+    // Brief P5b, item 5: on JPEG devices 1…100, 0 as without the key (75); anything else is a
+    // refusal (gs — code 255, measurement A). On other devices the row is as before.
     on(
         all(
             &["JPEGQ"],
@@ -1287,7 +1434,7 @@ pub const ROWS: &[Row] = &[
         false,
         "service switch",
     ),
-    // S1-61 П4 (Г15, Г16): любое значение и форма `-s`; действует на входы после него.
+    // S1-61 P4 (G15, G16): any value and the `-s` form; applies to the inputs after it.
     all(
         &["PDFSTOPONERROR"],
         When::Any,
@@ -1334,8 +1481,8 @@ pub const ROWS: &[Row] = &[
         false,
         "memory: the output does not depend on it",
     ),
-    // Размер бумаги (бриф S1-78 П2а, п. 5): на CMYK — холст при `-dFIXEDMEDIA`, `-g` и
-    // вписывании, без них растр — по странице. У RGB и серых класс прежний.
+    // Paper size (brief S1-78 P2a, item 5): on CMYK the canvas at `-dFIXEDMEDIA`, `-g` and
+    // fitting, without them the raster follows the page. For RGB and gray the class is as before.
     split(
         all(
             &["PAPERSIZE"],
@@ -1434,7 +1581,7 @@ pub const ROWS: &[Row] = &[
         true,
         "changes objects or plate colour: not supported",
     ),
-    // Brief S1-78-P3, п. 5, п. 6, п. 10: colour keys of the render on the CMYK devices.
+    // Brief S1-78-P3, items 5, 6, 10: colour keys of the render on the CMYK devices.
     // Every value comes here; one outside the list is `switch.value` in `keys.rs`, a wrong
     // profile file is `profile.*` in `exec.rs`. No `default` field: on RGB and gray the
     // rows keep the refusal of the family.
@@ -1493,7 +1640,7 @@ pub const ROWS: &[Row] = &[
         Supported,
         Refused,
     ),
-    // Brief S1-78-P3, п. 7: the device link of the finished process plates.
+    // Brief S1-78-P3, item 7: the device link of the finished process plates.
     split(
         all(
             &["DeviceLinkProfile"],
@@ -1505,9 +1652,10 @@ pub const ROWS: &[Row] = &[
         Supported,
         Refused,
     ),
-    // `-dKPreserve=1|2` (S1-54 Ч1а): на CMYK — режимы lcms K only и K plane в связях CMYK →
-    // CMYK цвета объекта, как gs (замер Ч1а, `docs/tasks/S1-54/measurements.md` §3); на RGB и
-    // сером — отказ. Прочие значения у gs не замерены — отказ строкой «value».
+    // `-dKPreserve=1|2` (S1-54 Ch1a): on CMYK the lcms modes K only and K plane in CMYK → CMYK
+    // links of the object colour, as gs (measurement Ch1a, `docs/tasks/S1-54/measurements.md` §3);
+    // on RGB and gray a refusal. Other values are not measured in gs — a refusal with a 'value'
+    // line.
     split(
         all(
             &["KPreserve"],
@@ -1537,10 +1685,10 @@ pub const ROWS: &[Row] = &[
         true,
         "hiding form fields is not supported",
     ),
-    // Умолчание gs (`Use.html`): выход gs с ключом равен выходу без ключа, наш выход без
-    // ключа — выходу gs без ключа (поле с видом — совпал на стенде; поле без вида — «не
-    // готово» рендера при любом ключе): класс отсутствия ключа (С-4; `measurements.md`,
-    // посадка П1, табл. G).
+    // The gs default (`Use.html`): the gs output with the key equals the output without the key,
+    // our output without the key equals the gs output without the key (a field with a kind —
+    // matched on the stand; a field without a kind — render 'not ready' at any key): the class of a
+    // missing key (S-4; `measurements.md`, part P1, Table G).
     by_default(
         all(
             &["ShowAcroForm"],
@@ -1592,7 +1740,7 @@ pub const OWN_ROWS: &[Row] = &[
             When::Bool(true),
             Supported,
             true,
-            "print proof on png16m, pngalpha, png16malpha, jpeg, tiff24nc: plates through the print profile (ISO Coated v2, or the CMYK output intent with -dUsePDFX3Profile; -sOutputICCProfile is refused) to sRGB; on pnggray, jpeggray, tiffgray: the composite through the print profile to sGrey, so DeviceGray goes through print too; spot colours by their equivalents, overprint simulated; not the output of gs devices",
+            "print proof on png16m, pngalpha, png16malpha, jpeg, tiff24nc, tiffscaled24: plates through the print profile (ISO Coated v2, or the CMYK output intent with -dUsePDFX3Profile; -sOutputICCProfile is refused) to sRGB; on pnggray, jpeggray, tiffgray, tiffscaled8: the composite through the print profile to sGrey, so DeviceGray goes through print too; spot colours by their equivalents, overprint simulated; not the output of gs devices",
         ),
         Ignored,
         Supported,
@@ -1658,14 +1806,16 @@ pub fn classify(switch: &Switch, kind: Kind, device: &str) -> Decision {
         if !row.when.matches(&switch.value) {
             continue;
         }
-        if kind == Kind::Null && row.look {
+        let geometry = GEOMETRY_KEYS.contains(&name);
+        if (kind == Kind::Null || (kind == Kind::Text && !geometry)) && row.look {
             return decide(NoAction, row.hint);
         }
-        // Свои ключи на `pdfwrite` — по столбцу CMYK: цветопробы нет.
+        // Own keys on `pdfwrite` follow the CMYK column: there is no colour proof.
         let proof = match kind {
             Kind::Cmyk | Kind::Pdfwrite => row.cmyk,
+            Kind::Text if geometry => row.cmyk,
             Kind::Gray | Kind::GrayDevice => row.gray.unwrap_or(row.rgb),
-            Kind::Rgb | Kind::RgbDevice | Kind::Null => row.rgb,
+            Kind::Rgb | Kind::RgbDevice | Kind::Null | Kind::Text => row.rgb,
         };
         let (class, hint) = match (kind, row.device) {
             (Kind::RgbDevice | Kind::GrayDevice, Some((class, hint))) if !hint.is_empty() => {

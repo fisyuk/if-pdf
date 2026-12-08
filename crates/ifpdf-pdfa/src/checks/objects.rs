@@ -1,12 +1,13 @@
-//! Словарные правила П1 по достижимому от каталога и трейлера (бриф S1-60, Т3):
-//! фильтры (6.1.7.2; ч.1 — 6.1.10), имена UTF-8 (6.1.8), `/Perms` (6.1.12), боксы
-//! (6.1.13-11), output intent (6.2.3; ч.1 — 6.2.2), аннотации (6.3; ч.1 — 6.5), формы и
-//! подпись (6.4; ч.1 — 6.6, 6.9), действия (6.5; ч.1 — 6.6; Т21, Т23), слои (6.9; ч.1 —
+//! The P1 dictionary rules over what is reachable from the catalog and the trailer (brief S1-60,
+//! T3): filters (6.1.7.2; part 1 — 6.1.10), UTF-8 names (6.1.8), `/Perms` (6.1.12), boxes
+//! (6.1.13-11), output intent (6.2.3; part 1 — 6.2.2), annotations (6.3; part 1 — 6.5), forms and
+//! signature (6.4; part 1 — 6.6, 6.9), actions (6.5; part 1 — 6.6; T21, T23), layers (6.9; part 1 —
 //! 6.1.13-1), `AlternatePresentations` (6.10), `Requirements` (6.11).
 //!
-//! Чтение значений — через [`Ctx::read`], [`Ctx::value`] и [`Ctx::numbers`]: ссылка
-//! снимается, объект за ссылкой не копируется. Полный проход значения за ссылкой (массив,
-//! общий для многих владельцев) оплачивается из общего бюджета — [`Ctx::charge`].
+//! Values are read through [`Ctx::read`], [`Ctx::value`] and [`Ctx::numbers`]: a reference is
+//! dereferenced, the object behind a reference is not copied. The full traversal of a value behind
+//! a reference (an array shared by many owners) is paid for from the common budget —
+//! [`Ctx::charge`].
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_conform::Cause;
@@ -14,10 +15,10 @@ use ifpdf_cos::{Body, Dict, ErrorKind, ObjId, Object};
 
 use super::{Ctx, Found, Got, Intent, Spec, at, at_key};
 
-/// Потолок шагов обходов деревьев (поля, закладки, действия).
+/// The step ceiling of the tree traversals (fields, bookmarks, actions).
 const STEPS: usize = 1_000_000;
 
-/// Предел длины имени и строки в тексте находки, байт.
+/// The limit of the length of a name and a string in a finding text, in bytes.
 const TEXT: usize = 256;
 
 fn text(bytes: &[u8]) -> String {
@@ -37,7 +38,7 @@ fn number(object: &Object) -> Option<f64> {
     }
 }
 
-/// Действия к проверке: значение и владелец.
+/// Actions to check: the value and the owner.
 type Actions = Vec<(Object, Option<ObjId>)>;
 
 pub(super) fn run(cx: &mut Ctx<'_>) {
@@ -63,7 +64,7 @@ pub(super) fn run(cx: &mut Ctx<'_>) {
     reachable(cx);
 }
 
-/// Каталог: `/AA`, `/NeedsRendering`, `/Requirements`, `/AlternatePresentations`,
+/// The catalog: `/AA`, `/NeedsRendering`, `/Requirements`, `/AlternatePresentations`,
 /// `/OCProperties`, `/Perms`, `/OpenAction`.
 fn catalog_rules(cx: &mut Ctx<'_>, catalog: &Dict, root: Option<ObjId>, actions: &mut Actions) {
     let one = cx.number == 1;
@@ -119,7 +120,8 @@ fn catalog_rules(cx: &mut Ctx<'_>, catalog: &Dict, root: Option<ObjId>, actions:
     }
 }
 
-/// Значения словаря `/AA` — действия. Битый словарь — правила действий «не проверено».
+/// The values of an `/AA` dictionary are actions. A broken dictionary — the action rules are
+/// 'unchecked'.
 fn additional(cx: &mut Ctx<'_>, aa: &Object, owner: Option<ObjId>, actions: &mut Actions) {
     let rules = action_rules(cx.number == 1);
     let Some(got) = cx.read(aa, &rules) else {
@@ -136,10 +138,10 @@ fn additional(cx: &mut Ctx<'_>, aa: &Object, owner: Option<ObjId>, actions: &mut
     }
 }
 
-/// Слои ч.2/3: `/Name` у каждой конфигурации, без повторов; `/Order` содержит все OCG;
-/// нет `/AS`. Конфигурация с одним ObjId читается один раз, итог сравнения с `/Order` по
-/// ссылке запоминается по ObjId массива; все шаги — из общего бюджета, кончился — 6.9-x
-/// «не проверено».
+/// Layers of parts 2/3: a `/Name` in each configuration, without repeats; `/Order` contains all
+/// OCGs; no `/AS`. A configuration with one ObjId is read once, the result of the comparison with
+/// `/Order` by reference is remembered by the ObjId of the array; all steps come from the common
+/// budget, when it ran out — 6.9-x 'unchecked'.
 fn layers(cx: &mut Ctx<'_>, ocp: &Object) {
     const RULES: [&str; 4] = ["6.9-1", "6.9-2", "6.9-3", "6.9-4"];
     let Some(ocp) = cx.read(ocp, &RULES) else {
@@ -148,8 +150,8 @@ fn layers(cx: &mut Ctx<'_>, ocp: &Object) {
     let Some(ocp) = ocp.dict() else {
         return;
     };
-    // OCG файла — раз на вызов. Ссылка `/OCGs` на отсутствующий объект или на `null` — не
-    // OCG (ISO 32000-1, 7.3.10): в `/Order` её не ждём.
+    // The OCGs of the file — once per call. An `/OCGs` reference to a missing object or to `null`
+    // is not an OCG (ISO 32000-1, 7.3.10): it is not expected in `/Order`.
     let mut ocgs: Groups = BTreeMap::new();
     let list = cx.value(ocp, b"OCGs", &RULES);
     for item in list.as_ref().and_then(Got::array).unwrap_or_default() {
@@ -168,7 +170,8 @@ fn layers(cx: &mut Ctx<'_>, ocp: &Object) {
     if let Some(items) = configs_list.as_ref().and_then(Got::array) {
         entries.extend(items);
     }
-    // Словари конфигураций — по одному на ObjId; вхождение — номер словаря и «первое ли».
+    // The configuration dictionaries — one per ObjId; an occurrence is the dictionary number and
+    // 'whether the first'.
     let mut slots: BTreeMap<ObjId, Option<usize>> = BTreeMap::new();
     let mut dicts: Vec<Got<'_>> = Vec::new();
     let mut configs: Vec<(Option<ObjId>, usize, bool)> = Vec::new();
@@ -198,8 +201,8 @@ fn layers(cx: &mut Ctx<'_>, ocp: &Object) {
             configs.push((id, slot, first));
         }
     }
-    // `/Name` — со снятой ссылкой, раз на словарь; имена — по всем вхождениям (повтор одной
-    // конфигурации — повтор имени), сравнение строк — раз на словарь.
+    // The `/Name` is dereferenced, once per dictionary; the names — over all occurrences (a repeat
+    // of one configuration is a repeat of the name), the string comparison — once per dictionary.
     let mut names: Vec<Option<Got<'_>>> = Vec::with_capacity(dicts.len());
     for got in &dicts {
         let name = match got.dict() {
@@ -238,10 +241,11 @@ fn layers(cx: &mut Ctx<'_>, ocp: &Object) {
             name_of(slot).is_some_and(|name| counts.get(name).is_some_and(|count| *count > 1))
         })
         .collect();
-    // Итог сравнения `/OCGs` с `/Order` по ссылке: текст находки 6.9-3 или её нет.
+    // The result of comparing `/OCGs` with `/Order` by reference: the text of the 6.9-3 finding or
+    // none.
     let mut orders: BTreeMap<ObjId, Option<String>> = BTreeMap::new();
-    // Бюджет кончился на `/Order`: 6.9-3 уже «не проверено», сравнение `/Order` у прочих
-    // конфигураций пропускается, а 6.9-1, -2, -4 бюджета не тратят и идут до конца.
+    // The budget ran out on `/Order`: 6.9-3 is already 'unchecked', the `/Order` comparison of the
+    // other configurations is skipped, while 6.9-1, -2, -4 spend no budget and run to the end.
     let mut order_out = false;
     for (id, slot, first) in &configs {
         let Some(config) = dicts.get(*slot).and_then(Got::dict) else {
@@ -297,12 +301,12 @@ fn layers(cx: &mut Ctx<'_>, ocp: &Object) {
     }
 }
 
-/// OCG из `/OCGs` и их имена ([`ocg_name`]).
+/// The OCGs of `/OCGs` and their names ([`ocg_name`]).
 type Groups = BTreeMap<ObjId, Option<Vec<u8>>>;
 
-/// Сравнение `/OCGs` с `/Order`: текст находки 6.9-3, если в `/Order` есть не все OCG.
-/// Цена сравнения — число OCG и членов `/Order` — из общего бюджета; кончился — `None` и
-/// 6.9-3 «не проверено».
+/// The comparison of `/OCGs` with `/Order`: the text of the 6.9-3 finding if `/Order` does not hold
+/// all OCGs. The cost of the comparison — the number of OCGs and of `/Order` members — comes from
+/// the common budget; when it ran out — `None` and 6.9-3 'unchecked'.
 fn order_gap(cx: &mut Ctx<'_>, order: &Object, ocgs: &Groups) -> Option<Option<String>> {
     let listed = order_members(cx, order)?;
     if !cx.spend((ocgs.len() + listed.len()) as u64) {
@@ -317,8 +321,8 @@ fn order_gap(cx: &mut Ctx<'_>, order: &Object, ocgs: &Groups) -> Option<Option<S
     if missing.is_empty() {
         return Some(None);
     }
-    // Для разбора: сколько пропущенных одноимённы OCG из `/Order` и сколько — не словари
-    // OCG.
+    // For parsing: how many skipped OCGs of `/Order` have the same name and how many are not OCG
+    // dictionaries.
     let names: BTreeSet<Vec<u8>> = listed
         .iter()
         .filter_map(|member| match ocgs.get(member) {
@@ -331,8 +335,8 @@ fn order_gap(cx: &mut Ctx<'_>, order: &Object, ocgs: &Groups) -> Option<Option<S
         .filter(|name| name.as_ref().is_some_and(|name| names.contains(name)))
         .count();
     let alien = missing.iter().filter(|name| name.is_none()).count();
-    // Толкование ISO 19005-2, 6.9 (бриф, Т29): «все OCG» — по объектам; veraPDF сравнивает
-    // по `/Name` и одноимённый пропущенный OCG нарушением не считает.
+    // The reading of ISO 19005-2, 6.9 (brief, T29): 'all OCGs' — by objects; veraPDF compares by
+    // `/Name` and does not count a skipped same-name OCG as a violation.
     let note = if same == missing.len() {
         "; veraPDF 1.30.4 does not count it as a violation (compares by /Name)"
     } else {
@@ -344,7 +348,7 @@ fn order_gap(cx: &mut Ctx<'_>, order: &Object, ocgs: &Groups) -> Option<Option<S
     )))
 }
 
-/// Объекта `id` нет в файле, или это `null`. Битый объект — не `null`.
+/// Object `id` is not in the file, or it is `null`. A broken object is not `null`.
 fn is_null(cx: &Ctx<'_>, id: ObjId) -> bool {
     match cx.doc.get(id) {
         Ok(None) => true,
@@ -353,7 +357,7 @@ fn is_null(cx: &Ctx<'_>, id: ObjId) -> bool {
     }
 }
 
-/// `/Name` словаря OCG; не словарь `/Type /OCG` со строкой `/Name` — `None`.
+/// The `/Name` of an OCG dictionary; not a `/Type /OCG` dictionary with a string `/Name` — `None`.
 fn ocg_name(cx: &Ctx<'_>, id: ObjId) -> Option<Vec<u8>> {
     let Ok(Some(parsed)) = cx.doc.get(id) else {
         return None;
@@ -370,8 +374,8 @@ fn ocg_name(cx: &Ctx<'_>, id: ObjId) -> Option<Vec<u8>> {
     }
 }
 
-/// Ссылки на OCG в `/Order` (вложенные массивы); бюджет кончился — `None` и 6.9-3
-/// «не проверено».
+/// The OCG references in `/Order` (nested arrays); the budget ran out — `None` and 6.9-3
+/// 'unchecked'.
 fn order_members(cx: &mut Ctx<'_>, order: &Object) -> Option<BTreeSet<ObjId>> {
     let mut members = BTreeSet::new();
     let mut seen = BTreeSet::new();
@@ -402,8 +406,8 @@ fn order_members(cx: &mut Ctx<'_>, order: &Object) -> Option<BTreeSet<ObjId>> {
     Some(members)
 }
 
-/// `/Perms`: только `UR3` и `DocMDP` (6.1.12-1); при `DocMDP` в ссылках подписи нет
-/// `Digest*` (6.1.12-2): подписи `/Perms` и полей подписи.
+/// `/Perms`: only `UR3` and `DocMDP` (6.1.12-1); with `DocMDP` the signature references have no
+/// `Digest*` (6.1.12-2): the signatures of `/Perms` and of the signature fields.
 fn permissions(cx: &mut Ctx<'_>, perms: &Object, root: Option<ObjId>, fields: &Signatures) {
     let Some(perms) = cx.read(perms, &["6.1.12-1", "6.1.12-2"]) else {
         return;
@@ -465,9 +469,9 @@ fn permissions(cx: &mut Ctx<'_>, perms: &Object, root: Option<ObjId>, fields: &S
     }
 }
 
-/// Output intents: профиль GTS_PDFA1 (класс, пространство, версия), один косвенный поток
-/// профиля у всех намерений, нет `DestOutputProfileRef` у GTS_PDFX. Итог — пространство
-/// профиля GTS_PDFA1 (для ч.1, 6.5.3-3); намерение для правил цвета (Т62) — в `cx.intent`.
+/// Output intents: the GTS_PDFA1 profile (class, space, version), one indirect profile stream for
+/// all intents, no `DestOutputProfileRef` in GTS_PDFX. The result — the space of the GTS_PDFA1
+/// profile (for part 1, 6.5.3-3); the intent for the colour rules (T62) — in `cx.intent`.
 pub(super) fn intents(cx: &mut Ctx<'_>, catalog: &Dict) -> Option<[u8; 4]> {
     let mut unreadable = None;
     let output = intents_of(cx, catalog, &mut unreadable);
@@ -479,7 +483,7 @@ pub(super) fn intents(cx: &mut Ctx<'_>, catalog: &Dict) -> Option<[u8; 4]> {
     output
 }
 
-/// [`intents`]; `unreadable` — профиль GTS_PDFA1, чьё пространство не прочитано.
+/// [`intents`]; `unreadable` — a GTS_PDFA1 profile whose space is not read.
 fn intents_of(
     cx: &mut Ctx<'_>,
     catalog: &Dict,
@@ -494,8 +498,8 @@ fn intents_of(
     let rules = [header_rule, same_rule, "6.2.3-3"];
     let list = cx.value(catalog, b"OutputIntents", &rules)?;
     let items = list.array()?;
-    // Бюджет распаковки — общий бюджет проверки (`Ctx::work`); заголовок — раз на ObjId
-    // профиля.
+    // The decompression budget is the common budget of the check (`Ctx::work`); the header — once
+    // per profile ObjId.
     let mut headers: BTreeSet<Option<ObjId>> = BTreeSet::new();
     let mut profiles = BTreeSet::new();
     // Profiles whose `/N` is judged (part 1, T130): once each.
@@ -623,8 +627,9 @@ fn intent_channels(cx: &mut Ctx<'_>, profile: &Object, header: &[u8]) {
     }
 }
 
-/// Первые 128 байт профиля ICC: без фильтра — байты файла; с фильтром — распаковка из
-/// общего бюджета проверки, `pdf.limit` при уже набранных 128 байтах — успех.
+/// The first 128 bytes of an ICC profile: without a filter — the file bytes; with a filter —
+/// decompression from the common budget of the check, `pdf.limit` with 128 bytes already gathered —
+/// a success.
 fn icc_header(cx: &mut Ctx<'_>, profile: &Object, rule: &str) -> Option<Vec<u8>> {
     let got = cx.read(profile, &[rule]);
     let Some(stream) = got.as_ref().and_then(Got::stream) else {
@@ -637,16 +642,17 @@ fn icc_header(cx: &mut Ctx<'_>, profile: &Object, rule: &str) -> Option<Vec<u8>>
     };
     const HEADER: usize = 128;
     if !stream.dict.contains_key(b"Filter") {
-        // Без фильтра — байты файла: распаковки нет, бюджет не тратится.
+        // Without a filter — the file bytes: no decompression, no budget spent.
         let range = stream.data.range();
         let end = range.end.min(range.start.saturating_add(HEADER));
         let raw: &[u8] = stream.data.bytes();
         return Some(raw.get(range.start..end).unwrap_or_default().to_vec());
     }
     let mut header = Vec::new();
-    // Бюджет вызова — остаток общего: распаковка `ifpdf-cos` может отказать раньше, чем
-    // отдаст первые байты, если выход больше бюджета вызова (замер: поток 132 байта при
-    // бюджете 128 — `pdf.limit` без байтов), поэтому меньше остатка его не задаём.
+    // The call budget is the rest of the common one: the `ifpdf-cos` decompression may refuse
+    // before it gives the first bytes if the output is larger than the call budget (measurement: a
+    // 132-byte stream with a budget of 128 — `pdf.limit` without bytes), so we never set it below
+    // the rest.
     let budget = cx.work.left();
     let doc = cx.doc;
     let decoded = doc.decode(stream, budget, &mut cx.work, |chunk| {
@@ -673,11 +679,11 @@ fn icc_header(cx: &mut Ctx<'_>, profile: &Object, rule: &str) -> Option<Vec<u8>>
     Some(header)
 }
 
-/// Подпись: значения полей `/FT /Sig`, по одному на ObjId словаря подписи.
+/// A signature: the values of the `/FT /Sig` fields, one per ObjId of the signature dictionary.
 type Signatures = Vec<(Option<ObjId>, Dict)>;
 
-/// `/AcroForm`: `NeedAppearances`, `/XFA`, `/AA` полей, подписи (6.4.3-1). Битая форма
-/// или поле — правила формы «не проверено».
+/// `/AcroForm`: `NeedAppearances`, `/XFA`, the `/AA` of fields, signatures (6.4.3-1). A broken form
+/// or field — the form rules are 'unchecked'.
 fn forms(cx: &mut Ctx<'_>, catalog: &Dict, actions: &mut Actions) -> Signatures {
     let one = cx.number == 1;
     let Some(form) = catalog.get(b"AcroForm") else {
@@ -686,7 +692,7 @@ fn forms(cx: &mut Ctx<'_>, catalog: &Dict, actions: &mut Actions) -> Signatures 
     let owner = form.as_ref_id();
     let need = if one { "6.9-1" } else { "6.4.1-3" };
     let field_aa = if one { "6.6.2-2" } else { "6.4.1-2" };
-    // Правила полей: их /AA, действия и подписи (6.4.3-1, 6.1.12-2 ч.2/3).
+    // The field rules: their /AA, actions and signatures (6.4.3-1, 6.1.12-2 of parts 2/3).
     let mut field_rules = vec![field_aa];
     field_rules.extend(action_rules(one));
     if !one {
@@ -748,10 +754,10 @@ fn forms(cx: &mut Ctx<'_>, catalog: &Dict, actions: &mut Actions) -> Signatures 
             cx.fail(field_aa, at_key(id, "AA"), "/AA of a form field");
             additional(cx, aa, id, actions);
         }
-        // Подписи нужны правилам ч.2/3; `/FT` — с наследованием по `/Parent`. Потомок без
-        // своих `/FT` и `/T` — виджет поля-родителя, а не поле (ISO 32000-1, 12.7.3.1,
-        // табл. 220, `Kids`): его `/V` — не значение поля; так же читает veraPDF 1.30.4
-        // (замер: `measurements.md`, «Ревью диффа»).
+        // Signatures are needed by the rules of parts 2/3; `/FT` — with inheritance by `/Parent`. A
+        // child without its own `/FT` and `/T` is a widget of the parent field, not a field (ISO
+        // 32000-1, 12.7.3.1, Table 220, `Kids`): its `/V` is not a field value; veraPDF 1.30.4
+        // reads it the same way (measurement: `measurements.md`, 'Diff review').
         if !one
             && let Some(value) = dict.get(b"V")
             && (dict.contains_key(b"FT") || dict.contains_key(b"T"))
@@ -779,7 +785,7 @@ fn forms(cx: &mut Ctx<'_>, catalog: &Dict, actions: &mut Actions) -> Signatures 
     signatures
 }
 
-/// 6.4.3-1: `/ByteRange` покрывает весь файл, кроме строки `/Contents`.
+/// 6.4.3-1: `/ByteRange` covers the whole file except the `/Contents` string.
 fn byte_ranges(cx: &mut Ctx<'_>, signatures: &Signatures) {
     let Some(file) = cx.doc.store().file() else {
         return;
@@ -812,8 +818,8 @@ fn byte_ranges(cx: &mut Ctx<'_>, signatures: &Signatures) {
     }
 }
 
-/// Правила страниц и аннотаций (для «не проверено» при исчерпании бюджета); правила
-/// действий — `action_rules`.
+/// The page and annotation rules (for 'unchecked' when the budget is exhausted); the action rules —
+/// `action_rules`.
 const PAGE_RULES: [&str; 21] = [
     "6.5.2-2",
     "6.10-2",
@@ -838,15 +844,15 @@ const PAGE_RULES: [&str; 21] = [
     "6.9-2",
 ];
 
-/// Правила страниц, аннотаций и действий части — для «не проверено» при битом объекте.
+/// The page, annotation and action rules of the part — for 'unchecked' on a broken object.
 fn page_rules(one: bool) -> Vec<&'static str> {
     let mut rules = PAGE_RULES.to_vec();
     rules.extend(action_rules(one));
     rules
 }
 
-/// Страницы: `/AA`, `/PresSteps`, боксы, аннотации. Массив `/Annots` и аннотация с одним
-/// ObjId проверяются один раз; шаги — из общего бюджета, кончился — «не проверено».
+/// Pages: `/AA`, `/PresSteps`, boxes, annotations. An `/Annots` array and an annotation with one
+/// ObjId are checked once; the steps come from the common budget, when it ran out — 'unchecked'.
 fn pages(cx: &mut Ctx<'_>, output: Option<[u8; 4]>, actions: &mut Actions) {
     let one = cx.number == 1;
     let rules = page_rules(one);
@@ -928,9 +934,9 @@ fn pages(cx: &mut Ctx<'_>, output: Option<[u8; 4]>, actions: &mut Actions) {
     }
 }
 
-/// Первый ответ `find` у словаря `dict` или его предков по `/Parent` (до 64 уровней).
-/// Словари предков не копируются: плоское дерево из N страниц с общим `/Pages` стоит N
-/// шагов, а не N². Битый предок — правила `rules` «не проверено».
+/// The first answer of `find` for dictionary `dict` or its ancestors by `/Parent` (up to 64
+/// levels). The ancestor dictionaries are not copied: a flat tree of N pages with a shared `/Pages`
+/// costs N steps, not N². A broken ancestor — the rules `rules` 'unchecked'.
 fn up<T>(
     cx: &mut Ctx<'_>,
     dict: &Dict,
@@ -956,7 +962,7 @@ fn up<T>(
     None
 }
 
-/// 6.1.13-11: размер боксов страницы — от 3 до 14 400 по каждой оси (Т7).
+/// 6.1.13-11: the size of the page boxes — from 3 to 14,400 on each axis (T7).
 fn boxes(cx: &mut Ctx<'_>, id: ObjId, page: &Dict) {
     const RULE: [&str; 1] = ["6.1.13-11"];
     for (key, inherit) in [
@@ -990,7 +996,7 @@ fn boxes(cx: &mut Ctx<'_>, id: ObjId, page: &Dict) {
     }
 }
 
-/// Типы аннотаций ISO 32000-1 без 3D, Sound, Screen, Movie (ч.2/3, 6.3.1).
+/// The annotation types of ISO 32000-1 without 3D, Sound, Screen, Movie (parts 2/3, 6.3.1).
 const ANNOTS_2: [&[u8]; 22] = [
     b"Text",
     b"Link",
@@ -1016,7 +1022,7 @@ const ANNOTS_2: [&[u8]; 22] = [
     b"Redact",
 ];
 
-/// Типы аннотаций PDF Reference 1.4 без FileAttachment, Sound, Movie (ч.1, 6.5.2).
+/// The annotation types of PDF Reference 1.4 without FileAttachment, Sound, Movie (part 1, 6.5.2).
 const ANNOTS_1: [&[u8]; 16] = [
     b"Text",
     b"Link",
@@ -1036,7 +1042,7 @@ const ANNOTS_1: [&[u8]; 16] = [
     b"TrapNet",
 ];
 
-/// `/FT` поля — `kind`; с наследованием по `/Parent`, значение — со снятой ссылкой.
+/// The `/FT` of a field is `kind`; with inheritance by `/Parent`, the value is dereferenced.
 fn field_is(cx: &mut Ctx<'_>, dict: &Dict, kind: &[u8], rules: &[&str]) -> bool {
     up(cx, dict, rules, |cx, dict| {
         cx.value(dict, b"FT", rules)
@@ -1045,7 +1051,8 @@ fn field_is(cx: &mut Ctx<'_>, dict: &Dict, kind: &[u8], rules: &[&str]) -> bool 
     .unwrap_or(false)
 }
 
-/// Правила аннотации: тип, флаги, вид, `/CA`, `/C`, `/IC`, `/A`, `/AA` виджета.
+/// The annotation rules: the type, the flags, the appearance, `/CA`, `/C`, `/IC`, `/A`, the widget
+/// `/AA`.
 fn annotation(
     cx: &mut Ctx<'_>,
     id: Option<ObjId>,
@@ -1054,7 +1061,7 @@ fn annotation(
     actions: &mut Actions,
 ) {
     let one = cx.number == 1;
-    // От типа зависят все правила аннотации: битый `/Subtype` — они «не проверено».
+    // All annotation rules depend on the type: a broken `/Subtype` makes them 'unchecked'.
     let subtype = cx.value(dict, b"Subtype", &PAGE_RULES);
     let subtype: &[u8] = subtype.as_ref().and_then(Got::name).unwrap_or_default();
     let allowed: &[&[u8]] = if one { &ANNOTS_1 } else { &ANNOTS_2 };
@@ -1128,8 +1135,9 @@ fn annotation(
     }
 }
 
-/// Вид аннотации: есть (ч.2/3 — кроме Popup, Link, нулевого `/Rect`; ч.1 — у виджетов),
-/// в `/AP` только `/N`; `/N` у виджета `Btn` — словарь видов, у прочих — поток.
+/// The annotation appearance: present (parts 2/3 — except Popup, Link, a zero `/Rect`; part 1 — for
+/// widgets), only `/N` in `/AP`; the `/N` of a `Btn` widget is a dictionary of appearances, of the
+/// others — a stream.
 fn appearance(cx: &mut Ctx<'_>, id: Option<ObjId>, dict: &Dict, subtype: &[u8], widget: bool) {
     let one = cx.number == 1;
     let (present, only_n, button, stream) = if one {
@@ -1158,7 +1166,7 @@ fn appearance(cx: &mut Ctx<'_>, id: Option<ObjId>, dict: &Dict, subtype: &[u8], 
         }
         return;
     };
-    // Не словарь — как пустой словарь: в нём не «только /N».
+    // Not a dictionary — as an empty dictionary: it is not 'only /N'.
     let Some(ap) = ap
         .dict()
         .filter(|ap| ap.len() == 1 && ap.contains_key(b"N"))
@@ -1190,7 +1198,7 @@ fn appearance(cx: &mut Ctx<'_>, id: Option<ObjId>, dict: &Dict, subtype: &[u8], 
     }
 }
 
-/// Закладки: `/A` каждого пункта. Битый пункт — правила действий «не проверено».
+/// Bookmarks: the `/A` of each item. A broken item — the action rules are 'unchecked'.
 fn outlines(cx: &mut Ctx<'_>, catalog: &Dict, actions: &mut Actions) {
     let rules = action_rules(cx.number == 1);
     let Some(root) = catalog.get(b"Outlines") else {
@@ -1213,7 +1221,7 @@ fn outlines(cx: &mut Ctx<'_>, catalog: &Dict, actions: &mut Actions) {
             continue;
         }
         if seen.len() > STEPS {
-            // Действия непройденных закладок не собраны.
+            // The actions of bookmarks not passed are not gathered.
             for rule in rules {
                 cx.unchecked(rule, "bookmarks over the step cap", Cause::Engine);
             }
@@ -1236,8 +1244,8 @@ fn outlines(cx: &mut Ctx<'_>, catalog: &Dict, actions: &mut Actions) {
     }
 }
 
-/// Действия, запрещённые ISO (Т23): ч.2/3 — 6.5.1; ч.1 — 6.6.1 с поправкой 2 (Hide).
-/// `SetState`, `NOP` — устаревшие «set-state» и «no-op».
+/// The actions forbidden by ISO (T23): parts 2/3 — 6.5.1; part 1 — 6.6.1 with Cor.2 (Hide).
+/// `SetState`, `NOP` — the obsolete 'set-state' and 'no-op'.
 pub(crate) const BANNED_2: [&[u8]; 13] = [
     b"Launch",
     b"Sound",
@@ -1266,8 +1274,8 @@ pub(crate) const BANNED_1: [&[u8]; 9] = [
 ];
 pub(crate) const NAMED: [&[u8]; 4] = [b"NextPage", b"PrevPage", b"FirstPage", b"LastPage"];
 
-/// Действия и их цепочки `/Next` (Т21: только в местах действия).
-/// Правила действий части: тип и именованное действие.
+/// The actions and their `/Next` chains (T21: only at action places). The action rules of the part:
+/// the type and the named action.
 fn action_rules(one: bool) -> [&'static str; 2] {
     if one {
         ["6.6.1-1", "6.6.1-2"]
@@ -1323,7 +1331,7 @@ fn run_actions(cx: &mut Ctx<'_>, mut stack: Actions) {
                 );
             }
         }
-        // `/Next` — действие или массив действий; массив — и по ссылке.
+        // `/Next` is an action or an array of actions; the array may be by reference too.
         let Some(next) = dict.get(b"Next") else {
             continue;
         };
@@ -1341,7 +1349,7 @@ fn run_actions(cx: &mut Ctx<'_>, mut stack: Actions) {
     }
 }
 
-/// Фильтры ч.2/3 (табл. 6 ISO 32000-1 без LZW; `Crypt` — только `Identity`).
+/// The filters of parts 2/3 (Table 6 of ISO 32000-1 without LZW; `Crypt` — only `Identity`).
 const FILTERS: [&[u8]; 8] = [
     b"ASCIIHexDecode",
     b"ASCII85Decode",
@@ -1353,8 +1361,9 @@ const FILTERS: [&[u8]; 8] = [
     b"JPXDecode",
 ];
 
-/// Обход достижимого от трейлера: фильтры потоков и имена UTF-8; для правил П2а —
-/// потоки `/Metadata`, словари с `/EF` и массивы `/AF` ([`Found`]).
+/// The traversal of what is reachable from the trailer: the stream filters and the UTF-8 names; for
+/// the P2a rules — the `/Metadata` streams, the dictionaries with `/EF` and the `/AF` arrays
+/// ([`Found`]).
 fn reachable(cx: &mut Ctx<'_>) {
     let one = cx.number == 1;
     let filter_rule = if one { "6.1.10-1" } else { "6.1.7.2-1" };
@@ -1406,12 +1415,13 @@ fn reachable(cx: &mut Ctx<'_>) {
     placed(cx);
 }
 
-/// Ссылки значения `root` объекта `id` и находки для П2а: потоки `/Metadata`, словари
-/// с `/EF` (верхний словарь объекта — со своим номером), элементы массивов `/AF`.
+/// The references of value `root` of object `id` and the findings for P2a: the `/Metadata` streams,
+/// the dictionaries with `/EF` (the top dictionary of an object — with its own number), the
+/// elements of `/AF` arrays.
 fn scan(root: &Object, id: ObjId, queue: &mut Vec<ObjId>, found: &mut Found) {
-    // Значение, верхнее ли оно, прямой элемент прямого массива `/AF`, прямое значение `/FS`
-    // аннотации `FileAttachment`, прямое значение `/FS` словаря с `/Subtype` по ссылке —
-    // номер `/Subtype` (Т33).
+    // The value, whether it is the top one, a direct element of a direct `/AF` array, a direct
+    // `/FS` value of a `FileAttachment` annotation, a direct `/FS` value of a dictionary with a
+    // `/Subtype` by reference — the number of the `/Subtype` (T33).
     let mut stack = vec![(root, true, false, false, None)];
     while let Some((item, top, in_af, placed, placed_if)) = stack.pop() {
         match item {
@@ -1435,8 +1445,8 @@ fn scan(root: &Object, id: ObjId, queue: &mut Vec<ObjId>, found: &mut Found) {
                 }
                 let attachment = dict.get(b"Subtype").and_then(Object::as_name)
                     == Some(b"FileAttachment".as_slice());
-                // `/Subtype` по ссылке: тип узнаётся после обхода (`attachments`); копится
-                // только номер, без копии значения.
+                // A `/Subtype` by reference: the type is learnt after the traversal
+                // (`attachments`); only the number is accumulated, without a copy of the value.
                 let by_ref = dict.get(b"Subtype").and_then(Object::as_ref_id);
                 for (key, value) in dict.iter() {
                     match (key.as_bytes(), value) {
@@ -1483,9 +1493,9 @@ fn scan(root: &Object, id: ObjId, queue: &mut Vec<ObjId>, found: &mut Found) {
     }
 }
 
-/// Ключ прямого словаря для сверки со спецификациями — его запись. Оценка длины записи
-/// ([`size`]) — в счёт бюджета шагов до её построения (цена записи и сверки). Бюджет
-/// кончился — `None`, записи нет.
+/// The key of a direct dictionary for comparison with the specifications is its record. The
+/// estimate of the record length ([`size`]) is charged to the step budget before the record is
+/// built (the cost of the record and of the comparison). The budget ran out — `None`, no record.
 fn keyed(cx: &mut Ctx<'_>, dict: &Dict) -> Option<String> {
     let mut steps = 1u64;
     for (key, value) in dict.iter() {
@@ -1494,8 +1504,8 @@ fn keyed(cx: &mut Ctx<'_>, dict: &Dict) -> Option<String> {
     cx.spend(steps).then(|| format!("{dict:?}"))
 }
 
-/// Оценка длины записи значения без её построения: байты строк и имён, по шагу на прочее
-/// значение и на элемент; проход без выделения памяти.
+/// The estimate of the length of a value's record without building it: the bytes of strings and
+/// names, a step per other value and per element; a pass without allocating memory.
 fn size(object: &Object) -> u64 {
     let mut total = 0u64;
     let mut stack = vec![object];
@@ -1521,12 +1531,12 @@ fn size(object: &Object) -> u64 {
     total
 }
 
-/// Массивы `/AF` по ссылке: их элементы-ссылки — связанные спецификации, прямые словари
-/// с `/EF` в них — тоже.
+/// The `/AF` arrays by reference: their reference elements are linked specifications, the direct
+/// dictionaries with `/EF` in them too.
 fn associate(cx: &mut Ctx<'_>) {
     let arrays = std::mem::take(&mut cx.found.af_arrays);
-    // Прямые словари — по ключу (массив, словарь): сверка со спецификациями линейна, а не
-    // «каждая с каждой»; каждый ключ — в счёт бюджета шагов.
+    // The direct dictionaries by key (an array, a dictionary): the comparison with the
+    // specifications is linear, not 'each with each'; each key is charged to the step budget.
     let mut direct: BTreeSet<(ObjId, String)> = BTreeSet::new();
     let mut cut = false;
     'arrays: for array in &arrays {
@@ -1572,11 +1582,12 @@ fn associate(cx: &mut Ctx<'_>) {
     cx.found.af_arrays = arrays;
 }
 
-/// Места спецификаций файла (Т33): `/FS` словарей с `/Subtype` по ссылке на
-/// `FileAttachment` (прямое имя — в `scan`) и значения дерева `/EmbeddedFiles`. Косвенные —
-/// в `Found::placed`, прямые словари — признак `Spec::placed`; значения дерева — по ключу
-/// (владелец, словарь): сверка линейна, а не «каждая с каждой». Бюджет шагов кончился или
-/// дерево глубже [`TREE_DEPTH`] — `Found::cut` (правила строки 48 «не проверено»).
+/// The places of file specifications (T33): the `/FS` of dictionaries with a `/Subtype` by
+/// reference to `FileAttachment` (a direct name — in `scan`) and the values of the `/EmbeddedFiles`
+/// tree. Indirect ones — in `Found::placed`, direct dictionaries — the flag `Spec::placed`; the
+/// values of the tree — by key (owner, dictionary): the comparison is linear, not 'each with each'.
+/// The step budget ran out or the tree is deeper than [`TREE_DEPTH`] — `Found::cut` (the row 48
+/// rules 'unchecked').
 fn placed(cx: &mut Ctx<'_>) {
     let mut direct: BTreeSet<(ObjId, String)> = BTreeSet::new();
     if !attachments(cx) || !embedded_tree(cx, &mut direct) || direct.is_empty() {
@@ -1602,10 +1613,10 @@ fn placed(cx: &mut Ctx<'_>) {
     cx.found.specs = specs;
 }
 
-/// `/FS` словарей с `/Subtype` по ссылке (`Found::fs_by_ref`, `Spec::placed_if`): ссылка
-/// ведёт на имя `FileAttachment` (ISO 32000-1, табл. 184) — `/FS` на месте спецификации.
-/// Разыменование — в счёт бюджета шагов, итог по номеру `/Subtype` — один раз. Бюджет
-/// кончился — `false` (`Found::cut`).
+/// The `/FS` of dictionaries with a `/Subtype` by reference (`Found::fs_by_ref`,
+/// `Spec::placed_if`): the reference leads to the name `FileAttachment` (ISO 32000-1, Table 184) —
+/// the `/FS` is at the place of a specification. The dereferencing is charged to the step budget,
+/// the result by the number of the `/Subtype` — once. The budget ran out — `false` (`Found::cut`).
 fn attachments(cx: &mut Ctx<'_>) -> bool {
     let mut kinds: BTreeMap<ObjId, bool> = BTreeMap::new();
     let mut attachment = |cx: &mut Ctx<'_>, subtype: ObjId| -> Option<bool> {
@@ -1653,14 +1664,15 @@ fn attachments(cx: &mut Ctx<'_>) -> bool {
     whole
 }
 
-/// Глубина дерева имён `/EmbeddedFiles` — не больше: узел глубже — `Found::cut`.
+/// The depth of the `/EmbeddedFiles` name tree is at most this: a deeper node — `Found::cut`.
 const TREE_DEPTH: usize = 64;
 
-/// Значения дерева имён `/EmbeddedFiles` каталога (ISO 32000-1, 7.9.6, табл. 31, 36) — места
-/// спецификаций файла (Т33): косвенные — в `Found::placed`, прямые словари — ключом
-/// (владелец, словарь) в `direct`. `/Kids` и `/Names` узла — прямые или по ссылке (7.3.10);
-/// узел и массив по ссылке — один раз; обход в счёт бюджета шагов. Бюджет кончился или
-/// узел глубже [`TREE_DEPTH`] — `false` (`Found::cut`).
+/// The values of the `/EmbeddedFiles` name tree of the catalog (ISO 32000-1, 7.9.6, Tables 31, 36)
+/// are the places of file specifications (T33): indirect ones — in `Found::placed`, direct
+/// dictionaries — by key (owner, dictionary) in `direct`. The `/Kids` and `/Names` of a node are
+/// direct or by reference (7.3.10); a node and an array by reference — once; the traversal is
+/// charged to the step budget. The budget ran out or a node is deeper than [`TREE_DEPTH`] — `false`
+/// (`Found::cut`).
 fn embedded_tree(cx: &mut Ctx<'_>, direct: &mut BTreeSet<(ObjId, String)>) -> bool {
     let over = |cx: &mut Ctx<'_>| {
         cx.found.cut = Some((
@@ -1678,7 +1690,7 @@ fn embedded_tree(cx: &mut Ctx<'_>, direct: &mut BTreeSet<(ObjId, String)>) -> bo
     let Some(names) = catalog.get(b"Names") else {
         return true;
     };
-    // Владелец прямого значения — косвенный объект, где оно лежит.
+    // The owner of a direct value is the indirect object where it lies.
     let (names, owner) = match names {
         Object::Ref(id) => match cx.load(*id, &[]) {
             Some(got) => match got.dict() {
@@ -1724,7 +1736,7 @@ fn embedded_tree(cx: &mut Ctx<'_>, direct: &mut BTreeSet<(ObjId, String)>) -> bo
             _ => continue,
         };
         for key in [b"Kids".as_slice(), b"Names"] {
-            // Владелец прямых элементов массива по ссылке — сам массив.
+            // The owner of the direct elements of an array by reference is the array itself.
             let owner = match node.get(key) {
                 Some(Object::Ref(id)) => {
                     if !seen.insert(*id) {
@@ -1768,7 +1780,7 @@ fn embedded_tree(cx: &mut Ctx<'_>, direct: &mut BTreeSet<(ObjId, String)>) -> bo
     true
 }
 
-/// Ссылки значения.
+/// The references of a value.
 fn refs(object: &Object, queue: &mut Vec<ObjId>) {
     let mut stack = vec![object];
     while let Some(item) = stack.pop() {
@@ -1781,7 +1793,7 @@ fn refs(object: &Object, queue: &mut Vec<ObjId>) {
     }
 }
 
-/// Значение ключа или элемента как список: массив — его элементы, иное — одно значение.
+/// The value of a key or an element as a list: an array — its elements, anything else — one value.
 fn listed<'a>(got: Option<&'a Got<'_>>) -> &'a [Object] {
     match got.and_then(Got::object) {
         Some(Object::Array(items)) => items,
@@ -1790,8 +1802,8 @@ fn listed<'a>(got: Option<&'a Got<'_>>) -> &'a [Object] {
     }
 }
 
-/// `/Filter` потока: ч.2/3 — из табл. 6 без LZW, `Crypt` только `Identity`; ч.1 — не LZW.
-/// `/Filter`, `/DecodeParms` и их элементы — со снятой ссылкой.
+/// The `/Filter` of a stream: parts 2/3 — from Table 6 without LZW, `Crypt` only `Identity`; part 1
+/// — not LZW. `/Filter`, `/DecodeParms` and their elements are dereferenced.
 fn filters(cx: &mut Ctx<'_>, id: ObjId, dict: &Dict) {
     let one = cx.number == 1;
     let rule = if one { "6.1.10-1" } else { "6.1.7.2-1" };
@@ -1848,8 +1860,8 @@ fn filters(cx: &mut Ctx<'_>, id: ObjId, dict: &Dict) {
     }
 }
 
-/// Имя `value` (со снятой ссылкой) — не UTF-8: его текст — в `bad`. Вес имени за ссылкой —
-/// из бюджета; кончился — `false` и 6.1.8-1 «не проверено».
+/// The name `value` (dereferenced) is not UTF-8: its text goes into `bad`. The weight of a name
+/// behind a reference comes from the budget; when it ran out — `false` and 6.1.8-1 'unchecked'.
 fn utf8(cx: &mut Ctx<'_>, value: &Object, bad: &mut Vec<String>) -> bool {
     let Some(got) = cx.read(value, &["6.1.8-1"]) else {
         return true;
@@ -1866,8 +1878,8 @@ fn utf8(cx: &mut Ctx<'_>, value: &Object, bad: &mut Vec<String>) -> bool {
     true
 }
 
-/// 6.1.8-1: имена шрифтов, красок Separation и DeviceN, типов структуры — UTF-8. Имена и
-/// признаки (`/Type`, семейство пространства) — со снятой ссылкой.
+/// 6.1.8-1: the names of fonts, of Separation and DeviceN colourants, of structure types are UTF-8.
+/// The names and the flags (`/Type`, the space family) are dereferenced.
 fn unicode_names(cx: &mut Ctx<'_>, id: ObjId, root: &Object) {
     const RULE: [&str; 1] = ["6.1.8-1"];
     let mut bad: Vec<String> = Vec::new();

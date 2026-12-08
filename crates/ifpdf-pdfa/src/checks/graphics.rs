@@ -1,12 +1,12 @@
-//! Словари графики П3а-1б по итогу прохода (бриф П3а-1б, «Как», пп. 3–5; `design.md`,
-//! Т12, Т44, Т50–Т53).
+//! The P3a-1b graphics dictionaries by the result of the pass (brief P3a-1b, 'How', items 3–5;
+//! `design.md`, T12, T44, T50–T53).
 //!
-//! Судится только используемое (Т50): `ExtGState` набора (с `/ExtGState` узора-заливки) и
-//! его полутон — один уровень; изображения набора, их `/SMask` и поток `/Mask` — один
-//! уровень; формы перечня (виды «форма», «`/G` мягкой маски», «вид аннотации»);
-//! PostScript XObject набора; группа каждой страницы (ч.1). Встроенные изображения и
-//! операнд `ri` — по фактам лексики. Каждый объект — раз; шаг бюджета — на объект, на имя
-//! массива `/BM` и на составляющую полутона типа 5.
+//! Only what is used is judged (T50): the `ExtGState` of the set (with the `/ExtGState` of a
+//! shading pattern) and its halftone — one level; the images of the set, their `/SMask` and the
+//! `/Mask` stream — one level; the forms of the list (the kinds 'form', 'soft mask `/G`',
+//! 'annotation appearance'); the PostScript XObjects of the set; the group of each page (part 1).
+//! Inline images and the `ri` operand — by the facts of the lexis. Each object — once; a budget
+//! step — per object, per name of a `/BM` array and per component of a type 5 halftone.
 use std::collections::BTreeSet;
 
 use ifpdf_conform::{Cause, Place};
@@ -19,7 +19,7 @@ use super::content::{
 };
 use super::{Ctx, Got};
 
-/// Хвосты правил П3а-1б части; `None` — правила в части нет.
+/// The tails of the P3a-1b rules of the part; `None` — the part has no such rule.
 pub(crate) struct Tails {
     pub tr: &'static str,
     pub tr2: &'static str,
@@ -46,7 +46,7 @@ pub(crate) struct Tails {
     pub jpx: Option<&'static str>,
 }
 
-/// Хвосты части `number` (таблица «Что» брифа П3а-1б).
+/// The tails of part `number` (the 'What' table of brief P3a-1b).
 pub(crate) fn tails(number: u8) -> Tails {
     if number == 1 {
         Tails {
@@ -103,7 +103,7 @@ pub(crate) fn tails(number: u8) -> Tails {
     }
 }
 
-/// Режимы смешения ISO 32000-1, табл. 136, 137 (Т51).
+/// The blend modes of ISO 32000-1, Tables 136, 137 (T51).
 const BLEND: [&[u8]; 17] = [
     b"Normal",
     b"Compatible",
@@ -124,31 +124,31 @@ const BLEND: [&[u8]; 17] = [
     b"Luminosity",
 ];
 
-/// Первичные краски полутона (ISO 32000-1, 10.5.5.6; Т44).
+/// The primary colourants of a halftone (ISO 32000-1, 10.5.5.6; T44).
 const PRIMARY: [&[u8]; 8] = [
     b"Gray", b"Red", b"Green", b"Blue", b"Cyan", b"Magenta", b"Yellow", b"Black",
 ];
 
-/// Ключи полутона типа 5, которые не составляющие (ISO 32000-1, табл. 134).
+/// The keys of a type 5 halftone that are not components (ISO 32000-1, Table 134).
 const NOT_COMPONENT: [&[u8]; 3] = [b"Type", b"HalftoneType", b"HalftoneName"];
 
-/// Намерение — одно из четырёх имён (не имя — нарушение).
+/// The intent is one of four names (not a name — a violation).
 pub(crate) fn intent_ok(object: &Object) -> bool {
     object.as_name().is_some_and(|name| INTENTS.contains(&name))
 }
 
-/// `/Interpolate` — только `false`.
+/// `/Interpolate` — only `false`.
 pub(crate) fn interpolate_ok(object: &Object) -> bool {
     matches!(object, Object::Bool(false))
 }
 
-/// `/TR2` — только имя `/Default`.
+/// `/TR2` — only the name `/Default`.
 pub(crate) fn tr2_ok(object: &Object) -> bool {
     object.as_name() == Some(b"Default".as_slice())
 }
 
-/// Имя режима смешения части `number`: ч.1 — `Normal`, `Compatible` (6.4); ч.2/3 —
-/// табл. 136, 137 ISO 32000-1 (Т51).
+/// The blend mode name of part `number`: part 1 — `Normal`, `Compatible` (6.4); parts 2/3 — Tables
+/// 136, 137 of ISO 32000-1 (T51).
 pub(crate) fn blend_ok(number: u8, name: &[u8]) -> bool {
     if number == 1 {
         name == b"Normal" || name == b"Compatible"
@@ -157,7 +157,7 @@ pub(crate) fn blend_ok(number: u8, name: &[u8]) -> bool {
     }
 }
 
-/// `/CA`, `/ca` ч.1 — число, равное 1.
+/// `/CA`, `/ca` of part 1 — a number equal to 1.
 pub(crate) fn alpha_ok(object: &Object) -> bool {
     match object {
         Object::Int(value) => *value == 1,
@@ -166,10 +166,10 @@ pub(crate) fn alpha_ok(object: &Object) -> bool {
     }
 }
 
-/// Употребление полутона требует `TransferFunction` (ISO 32000-1, табл. 130–134; Т44):
-/// `colorant` — имя составляющей типа 5 (`None` — полутон вне типа 5), `nonprimary` — в этом
-/// типе 5 есть непервичная составляющая. Нарушение 6.2.5-6 — функция есть там, где не
-/// требуется, или её нет там, где требуется; судится каждое употребление, а не объект.
+/// A use of a halftone requires `TransferFunction` (ISO 32000-1, Tables 130–134; T44): `colorant` —
+/// the name of a type 5 component (`None` — a halftone outside type 5), `nonprimary` — this type 5
+/// has a non-primary component. The violation of 6.2.5-6 — a function is present where it is not
+/// required, or absent where it is required; each use is judged, not the object.
 pub(crate) fn transfer_required(colorant: Option<&[u8]>, nonprimary: bool) -> bool {
     match colorant {
         None => false,
@@ -178,12 +178,12 @@ pub(crate) fn transfer_required(colorant: Option<&[u8]>, nonprimary: bool) -> bo
     }
 }
 
-/// Тип полутона — 1 или 5.
+/// The halftone type is 1 or 5.
 pub(crate) fn halftone_type_ok(object: Option<&Object>) -> bool {
     matches!(object.and_then(Object::as_int), Some(1 | 5))
 }
 
-/// `/Filter` (у встроенного — `/F`) называет JPXDecode: имя или элемент массива (Т52).
+/// `/Filter` (for an inline image — `/F`) names JPXDecode: a name or an array element (T52).
 pub(crate) fn names_jpx(object: &Object) -> bool {
     match object {
         Object::Array(items) => items
@@ -193,7 +193,7 @@ pub(crate) fn names_jpx(object: &Object) -> bool {
     }
 }
 
-/// Группа `/S /Transparency` (ч.1, 6.4-3).
+/// A `/S /Transparency` group (part 1, 6.4-3).
 fn transparency_group(cx: &mut Ctx<'_>, dict: &Dict, rules: &[&str]) -> bool {
     let Some(group) = cx.value(dict, b"Group", rules) else {
         return false;
@@ -206,28 +206,28 @@ fn transparency_group(cx: &mut Ctx<'_>, dict: &Dict, rules: &[&str]) -> bool {
         .is_some_and(|kind| kind.name() == Some(b"Transparency".as_slice()))
 }
 
-/// Состояние суда: правила части, их хвосты, суженный учёт «не проверено».
+/// The judgement state: the rules of the part, their tails, the narrowed 'unchecked' accounting.
 struct Judge<'p> {
     pass: &'p Pass,
     tails: Tails,
     rules: &'static [&'static str],
     skipped: Skipped,
-    /// Объекты, уже судимые (полутона, изображения, формы): каждый — раз.
+    /// Objects already judged (halftones, images, forms): each once.
     seen: BTreeSet<ObjId>,
-    /// Полутоны `/HT` вне типа 5: каждый — раз.
+    /// The `/HT` halftones outside type 5: each once.
     top: BTreeSet<ObjId>,
-    /// `TransferFunction` полутона судится по употреблению (Т44): объект и требуется ли
-    /// функция — каждая пара раз.
+    /// The `TransferFunction` of a halftone is judged by use (T44): the object and whether a
+    /// function is required — each pair once.
     transfer: BTreeSet<(ObjId, bool)>,
-    /// Объекты, оказавшиеся полутоном (словарь или поток): составляющая, судимая раньше,
-    /// идёт в счёт непервичных без повторного чтения.
+    /// Objects that turned out to be a halftone (a dictionary or a stream): a component judged
+    /// earlier is counted among the non-primary ones without a repeated read.
     halftones: BTreeSet<ObjId>,
-    /// Бюджет кончился.
+    /// The budget ran out.
     out: bool,
 }
 
 impl Judge<'_> {
-    /// Шаг бюджета; кончился — все правила `unchecked` (`Engine`) один раз.
+    /// A budget step; it ran out — all rules are `unchecked` (`Engine`), once.
     fn spend(&mut self, cx: &mut Ctx<'_>, steps: u64) -> bool {
         if self.out {
             return false;
@@ -247,7 +247,7 @@ impl Judge<'_> {
     }
 }
 
-/// Место объекта: косвенный — номер; прямое значение — держатель и имя.
+/// The place of an object: an indirect one — the number; a direct value — the holder and the name.
 fn at(key: &Key, page: usize) -> Place {
     let (object, key) = match key {
         Key::Object(id) => (Some(*id), None),
@@ -264,7 +264,7 @@ fn at(key: &Key, page: usize) -> Place {
     }
 }
 
-/// Правила П3а-1б по итогу прохода `pass`.
+/// The P3a-1b rules by the result of pass `pass`.
 pub(crate) fn run(cx: &mut Ctx<'_>, pass: &Pass) {
     let number = cx.number;
     let rules = graphics_rules(number);
@@ -312,8 +312,8 @@ pub(crate) fn run(cx: &mut Ctx<'_>, pass: &Pass) {
     skipped.emit(cx);
 }
 
-/// Отказы прохода (бриф П3а-1б, «Как», п. 4): перепись страницы, остановка лексики
-/// потока, отказ разрешения имён Т53 — все правила П3а-1б «не проверено».
+/// Pass refusals (brief P3a-1b, 'How', item 4): a page census, a stream lexing stop, a name
+/// resolution refusal T53 — all P3a-1b rules are 'unchecked'.
 fn refusals(judge: &mut Judge<'_>, pass: &Pass) {
     let rules = judge.rules;
     for (page, reason, cause) in &pass.cut {
@@ -354,7 +354,7 @@ fn refusals(judge: &mut Judge<'_>, pass: &Pass) {
     }
 }
 
-/// Факты лексики: одна находка на (правило, поток), первое место и число мест.
+/// The lexis facts: one finding per (rule, stream), the first place and the number of places.
 fn lexis(cx: &mut Ctx<'_>, judge: &Judge<'_>) {
     let doc = cx.doc;
     let tails = &judge.tails;
@@ -397,8 +397,8 @@ fn lexis(cx: &mut Ctx<'_>, judge: &Judge<'_>) {
     }
 }
 
-/// `ExtGState` (Т50): `/TR`, `/TR2`, `/HTP`, `/RI`, `/BM`, ч.1 — `/SMask`, `/CA`, `/ca`;
-/// полутон `/HT`.
+/// `ExtGState` (T50): `/TR`, `/TR2`, `/HTP`, `/RI`, `/BM`, part 1 — `/SMask`, `/CA`, `/ca`; the
+/// halftone `/HT`.
 fn state(
     cx: &mut Ctx<'_>,
     judge: &mut Judge<'_>,
@@ -460,8 +460,8 @@ fn state(
     }
 }
 
-/// `/BM` (Т51): имя или массив имён; пустой массив — не нарушение; обход — до первого
-/// нарушения, шаг на имя.
+/// `/BM` (T51): a name or an array of names; an empty array is not a violation; the traversal goes
+/// up to the first violation, a step per name.
 fn blend(cx: &mut Ctx<'_>, judge: &mut Judge<'_>, dict: &Dict, place: &Place, rule: &str) {
     let number = cx.number;
     let Some(got) = cx.value(dict, b"BM", &[rule]) else {
@@ -497,8 +497,8 @@ fn blend(cx: &mut Ctx<'_>, judge: &mut Judge<'_>, dict: &Dict, place: &Place, ru
     }
 }
 
-/// Полутон `/HT` (ч.2/3; Т44, Т50): тип, `HalftoneName`, `TransferFunction`; у типа 5 —
-/// составляющие одного уровня, `Default` — последней (его функция зависит от прочих).
+/// The `/HT` halftone (parts 2/3; T44, T50): the type, `HalftoneName`, `TransferFunction`; for type
+/// 5 — the components of one level, `Default` last (its function depends on the others).
 fn halftone(cx: &mut Ctx<'_>, judge: &mut Judge<'_>, object: &Object, owner: &Place) {
     let Some(rules) = halftone_rules(judge) else {
         return;
@@ -531,7 +531,8 @@ fn halftone(cx: &mut Ctx<'_>, judge: &mut Judge<'_>, object: &Object, owner: &Pl
             None,
         ),
     };
-    // Имя `/Default` или иное имя вместо словаря — не полутон (ISO 32000-1, табл. 58).
+    // The name `/Default` or another name instead of a dictionary is not a halftone (ISO 32000-1,
+    // Table 58).
     let Some(dict) = got.any_dict() else {
         return;
     };
@@ -576,7 +577,7 @@ fn halftone(cx: &mut Ctx<'_>, judge: &mut Judge<'_>, object: &Object, owner: &Pl
     }
 }
 
-/// Правила полутона части: тип, `HalftoneName`, `TransferFunction` (у ч.1 их нет).
+/// The halftone rules of the part: the type, `HalftoneName`, `TransferFunction` (part 1 has none).
 fn halftone_rules(judge: &Judge<'_>) -> Option<[&'static str; 3]> {
     Some([
         judge.tails.ht_type?,
@@ -585,8 +586,8 @@ fn halftone_rules(judge: &Judge<'_>) -> Option<[&'static str; 3]> {
     ])
 }
 
-/// Одно употребление составляющей `colorant` типа 5 (`required` — требуется ли функция).
-/// Итог — составляющая есть полутон (словарь или поток); `None` — бюджет кончился.
+/// One use of component `colorant` of type 5 (`required` — whether a function is required). The
+/// result — the component is a halftone (a dictionary or a stream); `None` — the budget ran out.
 fn component_use(
     cx: &mut Ctx<'_>,
     judge: &mut Judge<'_>,
@@ -649,10 +650,10 @@ fn component_use(
     Some(true)
 }
 
-/// Один полутон: тип 1 или 5, без `HalftoneName` (`whole: false` — объект уже судим под
-/// другим именем, только функция); `transfer` — требуется ли `TransferFunction` в этом
-/// употреблении (Т44; `None` — употребление уже судимо). Итог — тип 5 (спуск в
-/// составляющие — только у полутона вне типа 5).
+/// One halftone: type 1 or 5, without `HalftoneName` (`whole: false` — the object is already judged
+/// under another name, only the function); `transfer` — whether `TransferFunction` is required in
+/// this use (T44; `None` — the use is already judged). The result — type 5 (the descent into the
+/// components — only for a halftone outside type 5).
 fn one_halftone(
     cx: &mut Ctx<'_>,
     judge: &Judge<'_>,
@@ -705,8 +706,8 @@ fn one_halftone(
     type_object.and_then(|object| object.as_int()) == Some(5)
 }
 
-/// XObject набора: изображение — с `/SMask` и потоком `/Mask` (один уровень);
-/// PostScript XObject. Формы судит [`form`] по перечню.
+/// The XObjects of the set: an image — with its `/SMask` and the `/Mask` stream (one level); a
+/// PostScript XObject. Forms are judged by [`form`] over the list.
 fn xobject(
     cx: &mut Ctx<'_>,
     judge: &mut Judge<'_>,
@@ -722,8 +723,8 @@ fn xobject(
     match subtype {
         Some(b"Image") => {
             let dict = dict.clone();
-            // Словарь изображения судится раз, маски — у каждого рисуемого: оно могло
-            // попасть в `seen` раньше, маской изображения с меньшим номером.
+            // The image dictionary is judged once, the masks — at each painted one: it could have
+            // got into `seen` earlier, as a mask of an image with a smaller number.
             if value.id().is_none_or(|id| judge.seen.insert(id)) {
                 if !judge.spend(cx, 1) {
                     return;
@@ -772,7 +773,7 @@ fn xobject(
     }
 }
 
-/// Правила словаря изображения ([`image`]): битый объект маски — «не проверено» им одним.
+/// The image dictionary rules ([`image`]): a broken mask object is 'unchecked' for them alone.
 fn image_rules(tails: &Tails) -> Vec<&'static str> {
     let mut rules = vec![
         tails.alternates,
@@ -789,8 +790,8 @@ fn image_rules(tails: &Tails) -> Vec<&'static str> {
     rules
 }
 
-/// Словарь изображения: `/Alternates`, `/OPI`, `/Interpolate`, `/Intent`, биты (маска —
-/// `/ImageMask true`); ч.1 — `/SMask`, JPXDecode.
+/// The image dictionary: `/Alternates`, `/OPI`, `/Interpolate`, `/Intent`, the bits (a mask —
+/// `/ImageMask true`); part 1 — `/SMask`, JPXDecode.
 fn image(cx: &mut Ctx<'_>, judge: &Judge<'_>, dict: &Dict, place: &Place) {
     let number = cx.number;
     let tails = &judge.tails;
@@ -851,8 +852,8 @@ fn image(cx: &mut Ctx<'_>, judge: &Judge<'_>, dict: &Dict, place: &Place) {
     }
 }
 
-/// Форма перечня (форма XObject, `/G` мягкой маски, вид аннотации): `/OPI`, `/PS`,
-/// `/Subtype2 /PS`, `/Ref`; ч.1 — `/SMask`, группа `/S /Transparency` (Т12).
+/// A form of the list (a form XObject, the `/G` of a soft mask, an annotation appearance): `/OPI`,
+/// `/PS`, `/Subtype2 /PS`, `/Ref`; part 1 — `/SMask`, a `/S /Transparency` group (T12).
 fn form(cx: &mut Ctx<'_>, judge: &mut Judge<'_>, id: ObjId, page: usize) {
     if !judge.seen.insert(id) || !judge.spend(cx, 1) {
         return;
@@ -905,7 +906,7 @@ fn form(cx: &mut Ctx<'_>, judge: &mut Judge<'_>, id: ObjId, page: usize) {
     }
 }
 
-/// Ч.1: группа `/S /Transparency` у каждой страницы дерева (Т12, Т50).
+/// Part 1: a `/S /Transparency` group on each page of the tree (T12, T50).
 fn pages(cx: &mut Ctx<'_>, judge: &mut Judge<'_>) {
     let Some(rule) = judge.tails.group else {
         return;

@@ -1,10 +1,10 @@
-//! Растр сводимой страницы (бриф S1-59, П1б, шаги 2–5; Т3, Т5, Т6, Т8, Т13, Т16, Т18).
+//! Raster of a page to flatten (brief S1-59, P1b, steps 2–5; T3, T5, T6, T8, T13, T16, T18).
 //!
-//! Подготовка — на `&Document`: перепись красок страницы с теми же аннотациями, что у
-//! рендера (плашка сверх ёмкости — `flatten.spots` до рендера, Т13), рендер `render_rows` в
-//! пространстве страницы (`Options::page_space`, Т3), отсчёты построчно сверху вниз с
-//! предиктором PNG Up и Flate полосами (Т6). Растр страницы целиком в памяти не держится:
-//! в памяти — проход рендера и сжатый поток.
+//! Preparation — on `&Document`: the colourant census of the page with the same annotations as the
+//! render (a spot colourant beyond the capacity — `flatten.spots` before the render, T13), the
+//! `render_rows` render in page space (`Options::page_space`, T3), samples row by row from top to
+//! bottom with the PNG Up predictor and Flate by bands (T6). The page raster is not held whole in
+//! memory: in memory is the render pass and the compressed stream.
 use std::collections::BTreeSet;
 use std::io::Write as _;
 
@@ -17,53 +17,53 @@ use ifpdf_render::{Bits, Plates, Samples};
 use crate::error::{Error, LIMIT, RENDER, SPOTS};
 use crate::{Flatten, Limits};
 
-/// Доля `limits.memory` рендера на растр одного прохода (постановление координатора по
-/// шагу 0 П1б): пик памяти рендера одним проходом ≈ 2,4 × растра прохода (замер шага 0
-/// П1б, `measurements.md`: b2-05, 22 485 × 12 519 × 9 при 300 dpi — растр 2,53 ГБ, пик
-/// 6,10 ГБ), поэтому растр прохода — не больше четверти предела.
+/// The share of the render's `limits.memory` for the raster of one pass (the coordinator's ruling
+/// on step 0 of P1b): the render's memory peak with one pass ≈ 2.4 × the pass raster (measurement
+/// of step 0 of P1b, `measurements.md`: b2-05, 22,485 × 12,519 × 9 at 300 dpi — raster 2.53 GB,
+/// peak 6.10 GB), so the pass raster is at most a quarter of the limit.
 const PASS_SHARE: u64 = 4;
 
-/// Имена и CMYK-эквиваленты каналов растра.
+/// Names and CMYK equivalents of the raster channels.
 type Head = (Vec<Name>, Vec<[u16; 4]>);
 
-/// Строк в проходе рендера (постановление координатора по шагу 0 П1б): наибольшее число,
-/// при котором растр прохода (W × `max_channels` байт на строку) не больше
-/// `memory / PASS_SHARE`, но не меньше 1.
+/// Rows per render pass (the coordinator's ruling on step 0 of P1b): the largest number at which
+/// the pass raster (W × `max_channels` bytes per row) is at most `memory / PASS_SHARE`, but at
+/// least 1.
 fn per_pass(memory: u64, width: u32, flatten: &Flatten) -> u32 {
     let row = u64::from(width).saturating_mul(u64::from(flatten.max_channels));
     let rows = (memory / PASS_SHARE) / row.max(1);
     u32::try_from(rows.max(1)).unwrap_or(u32::MAX)
 }
 
-/// Процессные краски растра (зарезервированные имена DeviceN, ISO 32000-2 §8.6.6.5).
+/// Process colourants of the raster (reserved DeviceN names, ISO 32000-2 §8.6.6.5).
 const PROCESS: [&str; 4] = ["Cyan", "Magenta", "Yellow", "Black"];
 
-/// Сжатый растр страницы и всё, что нужно записи.
+/// The compressed page raster and everything the write needs.
 pub(crate) struct Raster {
-    /// Страница (с 0).
+    /// Page (from 0).
     pub(crate) page: u32,
     pub(crate) width: u32,
     pub(crate) height: u32,
-    /// Каналы: Cyan, Magenta, Yellow, Black, плашки по регистрации (Т5).
+    /// Channels: Cyan, Magenta, Yellow, Black, spot colourants in order of registration (T5).
     pub(crate) names: Vec<Name>,
-    /// CMYK-эквиваленты каналов во frac 0…32760 (тем же порядком).
+    /// CMYK equivalents of the channels in frac 0…32760 (in the same order).
     pub(crate) equivalents: Vec<[u16; 4]>,
-    /// Поток Flate с предиктором PNG Up.
+    /// A Flate stream with the PNG Up predictor.
     pub(crate) data: Vec<u8>,
-    /// Матрица `cm` формы `A` (Т18): `W·72/(dpi·U) 0 0 H·72/(dpi·U) x0 y0`.
+    /// The `cm` matrix of form `A` (T18): `W·72/(dpi·U) 0 0 H·72/(dpi·U) x0 y0`.
     pub(crate) matrix: [f64; 6],
-    /// Краски `unavailable`, которые были на странице (по переписи; П2, Р5).
+    /// The `unavailable` colourants that were on the page (by the census; P2, R5).
     pub(crate) unavailable: Vec<Name>,
 }
 
 impl Raster {
-    /// Плашки растра (каналы после процессных).
+    /// Spot colourants of the raster (channels after the process ones).
     pub(crate) fn spots(&self) -> Vec<Name> {
         self.names.iter().skip(PROCESS.len()).cloned().collect()
     }
 
-    /// Пространство изображения: DeviceCMYK без плашек, иначе DeviceN с запасным
-    /// DeviceCMYK через функцию `function` (Т5); словаря атрибутов нет.
+    /// Image space: DeviceCMYK without spot colourants, otherwise DeviceN with alternate DeviceCMYK
+    /// through the function `function` (T5); there is no attributes dictionary.
     pub(crate) fn space(&self, function: Option<ifpdf_model::ObjId>) -> Object {
         match function {
             None => Object::Name(Name::new("DeviceCMYK")),
@@ -76,8 +76,8 @@ impl Raster {
         }
     }
 
-    /// Функция типа 4 запасного DeviceN (Т5), если плашки есть: для k ∈ {C, M, Y, K}
-    /// выход_k = min(1, p_k + Σⱼ sⱼ·eⱼ,k), eⱼ,k = эквивалент / 32760 с 5 знаками.
+    /// A type 4 function of the DeviceN alternate (T5), if there are spot colourants: for k ∈ {C,
+    /// M, Y, K} output_k = min(1, p_k + Σⱼ sⱼ·eⱼ,k), eⱼ,k = equivalent / 32760 with 5 digits.
     pub(crate) fn function(&self) -> Option<Put> {
         let n = self.names.len();
         if n <= PROCESS.len() {
@@ -85,15 +85,14 @@ impl Raster {
         }
         let mut program = String::from("{");
         for k in 0..PROCESS.len() {
-            // Над входами лежат k готовых выходов: процессная компонента k — на глубине
-            // n − 1.
+            // Above the inputs lie k ready outputs: the process component k — at depth n − 1.
             program.push_str(&format!(" {} index", n - 1));
             for (j, equivalent) in self.equivalents.iter().enumerate().skip(PROCESS.len()) {
                 let e = fraction(equivalent.get(k).copied().unwrap_or(0));
                 if e == "0" {
                     continue;
                 }
-                // Вход j — на глубине (n − 1 − j) + k + 1 (сумма на вершине).
+                // Input j — at depth (n − 1 − j) + k + 1 (the sum on top).
                 program.push_str(&format!(" {} index {e} mul add", n - j + k));
             }
             program.push_str(" dup 1 gt { pop 1 } if");
@@ -113,8 +112,8 @@ impl Raster {
         })
     }
 
-    /// Изображение растра: 8 бит, Flate с `/Predictor 15`, без `/Interpolate` и `/Decode`
-    /// (Т6).
+    /// The raster image: 8 bits, Flate with `/Predictor 15`, without `/Interpolate` and `/Decode`
+    /// (T6).
     pub(crate) fn image(&mut self, space: Object) -> Put {
         let colors = i64::try_from(self.names.len()).unwrap_or(i64::MAX);
         let mut parms = Dict::default();
@@ -139,7 +138,7 @@ impl Raster {
         }
     }
 
-    /// Содержимое страницы: `q a 0 0 d e f cm /<name> Do Q` (Т18).
+    /// Page content: `q a 0 0 d e f cm /<name> Do Q` (T18).
     pub(crate) fn content(&self, name: &Name) -> Put {
         let [a, b, c, d, e, f] = self.matrix;
         let text = format!(
@@ -153,7 +152,7 @@ impl Raster {
     }
 }
 
-/// `[0 1 0 1 …]` из `n` пар.
+/// `[0 1 0 1 …]` of `n` pairs.
 fn unit_ranges(n: usize) -> Object {
     Object::Array(
         (0..n)
@@ -162,7 +161,7 @@ fn unit_ranges(n: usize) -> Object {
     )
 }
 
-/// Доля frac 0…32760 с 5 знаками, без хвостовых нулей.
+/// A frac share 0…32760 with 5 digits, without trailing zeros.
 fn fraction(value: u16) -> String {
     let text = format!("{:.5}", f64::from(value) / 32760.0);
     let text = text.trim_end_matches('0').trim_end_matches('.');
@@ -173,8 +172,8 @@ fn fraction(value: u16) -> String {
     }
 }
 
-/// Растр страницы `number` (с 0): перепись красок, рендер, сжатие. `spent` — байтов
-/// сжатых растров документа до этой страницы (предел `Limits::bytes`, Т16).
+/// Raster of page `number` (from 0): colourant census, render, compression. `spent` — bytes of the
+/// document's compressed rasters before this page (limit `Limits::bytes`, T16).
 pub(crate) fn render(
     doc: &Document,
     page: &Page<'_>,
@@ -186,8 +185,9 @@ pub(crate) fn render(
     render_in_passes(doc, page, (number, None), flatten, limits, spent)
 }
 
-/// [`render`]; `rows` — строк в проходе рендера вместо расчёта от предела памяти (тест
-/// равенства выхода при разном числе проходов, постановление координатора по шагу 0 П1б).
+/// [`render`]; `rows` — rows per render pass instead of the calculation from the memory limit (a
+/// test of output equality at different numbers of passes, the coordinator's ruling on step 0 of
+/// P1b).
 fn render_in_passes(
     doc: &Document,
     page: &Page<'_>,
@@ -200,11 +200,11 @@ fn render_in_passes(
     let mut options = ifpdf_render::Options::new(flatten.dpi);
     options.page_space = true;
     options.bits = Bits::Eight;
-    // П2, Р1: при `Render` нарисованные аннотации впечатываются; перепись — с ними же.
+    // P2, R1: with `Render` drawn annotations are stamped in; the census — with them too.
     options.annotations = flatten.annotations == crate::Annotations::Render;
-    // П2, Р5: плашки плана — через запасное (эталон S1-43, Р10).
+    // P2, R5: the plan's spot colourants — through the alternate (reference S1-43, R10).
     options.unavailable = crate::unavailable(flatten);
-    // Т8: CMYK источников — сам P, DeviceCMYK уходит в пластины без перевода.
+    // T8: the sources' CMYK is P itself, DeviceCMYK goes into the plates without conversion.
     options.profiles = ifpdf_render::Profiles::new(
         flatten.color.gray.clone(),
         flatten.color.rgb.clone(),
@@ -227,8 +227,8 @@ fn render_in_passes(
         .on_page(number));
     }
 
-    // Шаг 2: перепись красок с теми же аннотациями и пределами, что у рендера — плашка
-    // сверх ёмкости (`InkDrop`) отказывает до рендера (Т13).
+    // Step 2: the colourant census with the same annotations and limits as the render — a spot
+    // colourant beyond the capacity (`InkDrop`) refuses before the render (T13).
     let interpreter = Interpreter::new(
         doc,
         ifpdf_content::Options {
@@ -252,7 +252,8 @@ fn render_in_passes(
         )
         .on_page(number));
     }
-    // П2, Р5: плоскостей красок `unavailable` у растра нет — в счёт каналов не идут.
+    // P2, R5: the raster has no planes for `unavailable` colourants — they do not count in the
+    // channel count.
     let (unavailable, spots): (Vec<Name>, Vec<Name>) = census
         .inks
         .spots
@@ -269,8 +270,8 @@ fn render_in_passes(
         .into_iter()
         .collect();
 
-    // Постановление координатора по шагу 0 П1б: строк в проходе — чтобы растр прохода
-    // (W × max_channels байт на строку) был не больше `limits.memory / PASS_SHARE`.
+    // The coordinator's ruling on step 0 of P1b: rows per pass — so that the pass raster (W ×
+    // max_channels bytes per row) is at most `limits.memory / PASS_SHARE`.
     options.pass_rows = rows.unwrap_or_else(|| per_pass(options.limits.memory, width, flatten));
 
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
@@ -306,7 +307,7 @@ fn render_in_passes(
     }
     let (names, equivalents) = match head {
         Some(head) => head,
-        // Страница без строк (рендер не звал приёмник): имена — из итога.
+        // A page without rows (the render did not call the sink): the names — from the result.
         None => heads(&rendered.plates, flatten)?,
     };
     if rendered.plates.width != width || rendered.plates.height != height {
@@ -337,8 +338,7 @@ fn render_in_passes(
     })
 }
 
-/// Один проход рендера: имена и эквиваленты — при первом (шаг 3), строки — в поток
-/// (шаг 4).
+/// One render pass: names and equivalents — at the first (step 3), rows — into the stream (step 4).
 fn pass(
     plates: &Plates,
     (head, previous, encoder): (&mut Option<Head>, &mut Vec<u8>, &mut ZlibEncoder<Vec<u8>>),
@@ -364,8 +364,8 @@ fn pass(
     let rows = planes.first().map_or(0, |plane| plane.len()) / width.max(1);
     let mut line = vec![0u8; stride.saturating_add(1)];
     for y in 0..rows {
-        // Байт фильтра PNG 2 (Up), затем разности со строкой выше (первая — с нулевой;
-        // предыдущая переходит через границу прохода).
+        // PNG filter byte 2 (Up), then differences with the row above (the first — with a zero one;
+        // the previous crosses the pass boundary).
         if let Some(first) = line.first_mut() {
             *first = 2;
         }
@@ -386,7 +386,7 @@ fn pass(
             .write_all(&line)
             .map_err(|error| Error::new(RENDER, format!("compression: {error}")))?;
     }
-    // Предел сжатого растра (Т16) — по ходу, не дожидаясь конца страницы.
+    // The compressed raster limit (T16) — on the way, not waiting for the end of the page.
     if (encoder.get_ref().len() as u64) > room {
         return Err(Error::new(
             LIMIT,
@@ -396,8 +396,8 @@ fn pass(
     Ok(())
 }
 
-/// Имена и эквиваленты каналов (шаг 3): все плоскости, нулевые тоже; сверх
-/// `max_channels` — `flatten.spots`; эквивалента нет — `flatten.render`.
+/// Names and equivalents of the channels (step 3): all planes, zero ones too; beyond `max_channels`
+/// — `flatten.spots`; no equivalent — `flatten.render`.
 fn heads(plates: &Plates, flatten: &Flatten) -> Result<Head, Error> {
     let names: Vec<Name> = plates.planes.iter().map(|p| p.name.clone()).collect();
     if names.len() > usize::from(flatten.max_channels) {
@@ -500,23 +500,26 @@ mod tests {
         }
     }
 
-    /// Сжатый растр одной страницы при `rows` строк в проходе и при расчёте.
+    /// The compressed raster of one page at `rows` rows per pass and at the calculation.
     fn raster(doc: &Document, number: usize, flatten: &Flatten, rows: Option<u32>) -> Raster {
-        let page = doc.page(number).expect("страница").expect("читается");
-        render_in_passes(doc, &page, (0, rows), flatten, &limits(), 0).expect("растр")
+        let page = doc.page(number).expect("page").expect("is readable");
+        render_in_passes(doc, &page, (0, rows), flatten, &limits(), 0).expect("raster")
     }
 
     fn same(a: &Raster, b: &Raster) {
         assert_eq!((a.width, a.height), (b.width, b.height));
         assert_eq!(a.names, b.names);
         assert_eq!(a.equivalents, b.equivalents);
-        assert!(a.data == b.data, "сжатый растр побайтно тот же");
+        assert!(
+            a.data == b.data,
+            "the compressed raster is the same byte for byte"
+        );
     }
 
     #[test]
     fn output_does_not_depend_on_passes() {
-        // Постановление координатора по шагу 0 П1б, проверка (а): один проход (все строки)
-        // и не меньше трёх проходов дают те же байты; синтетика с плашками.
+        // The coordinator's ruling on step 0 of P1b, check (a): one pass (all rows) and at least
+        // three passes give the same bytes; synthetic data with spot colourants.
         let objects = vec![
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
@@ -535,7 +538,7 @@ mod tests {
             Bytes::from(document(&objects)),
             &ifpdf_model::Limits::default(),
         )
-        .expect("синтетика");
+        .expect("synthetic");
         let flatten = params();
         let all = raster(&doc, 1, &flatten, Some(u32::MAX));
         let third = all.height.div_ceil(3);
@@ -546,18 +549,18 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "боевой файл: S159_PAGE=<файл>:<страница с 1>:<dpi>"]
+    #[ignore = "real file: S159_PAGE=<file>:<page from 1>:<dpi>"]
     fn corpus_page_does_not_depend_on_passes() {
         let spec = std::env::var("S159_PAGE").expect("S159_PAGE");
         let parts: Vec<&str> = spec.rsplitn(3, ':').collect();
         let (dpi, number, path) = (parts[0], parts[1], parts[2]);
-        let bytes = std::fs::read(path).expect("файл");
+        let bytes = std::fs::read(path).expect("file");
         let doc =
-            Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("открытие");
+            Document::open(Bytes::from(bytes), &ifpdf_model::Limits::default()).expect("opening");
         let mut flatten = params();
         flatten.dpi = dpi.parse().expect("dpi");
         flatten.max_channels = 32;
-        let number: usize = number.parse().expect("страница");
+        let number: usize = number.parse().expect("page");
         let all = raster(&doc, number, &flatten, Some(u32::MAX));
         let third = all.height.div_ceil(3);
         same(&all, &raster(&doc, number, &flatten, Some(third)));
@@ -566,14 +569,10 @@ mod tests {
     #[test]
     fn rows_per_pass_follow_memory_share() {
         let flatten = params();
-        // Растр прохода ≤ memory / 4: 4 ГиБ, W 22 485, 8 компонент — 5 969 строк.
+        // Pass raster ≤ memory / 4: 4 GiB, W 22,485, 8 components — 5,969 rows.
         let rows = per_pass(4 << 30, 22_485, &flatten);
         assert!(u64::from(rows) * 22_485 * 8 <= (4u64 << 30) / PASS_SHARE);
         assert!(u64::from(rows + 1) * 22_485 * 8 > (4u64 << 30) / PASS_SHARE);
-        assert_eq!(
-            per_pass(10, 1_000_000, &flatten),
-            1,
-            "не меньше одной строки"
-        );
+        assert_eq!(per_pass(10, 1_000_000, &flatten), 1, "at least one row");
     }
 }

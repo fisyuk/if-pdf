@@ -1,5 +1,5 @@
-//! A2 S1-19 (часть 2): правила шейдингов типов 2 и 3 без gs — отношения, а не числа.
-//! Откаты правил по хешам — `docs/tasks/S1-19/method/rollbacks.py`.
+//! A2 S1-19 (part 2): the rules of shadings of types 2 and 3 without gs: relations, not numbers.
+//! The rollbacks of the rules by hashes are `docs/tasks/S1-19/method/rollbacks.py`.
 
 #[allow(dead_code)]
 #[path = "shading/cases.rs"]
@@ -19,7 +19,7 @@ fn draw(pdf: &[u8], draft: bool) -> Result<Rendered, Error> {
     draw_kind(pdf, draft, None)
 }
 
-/// [`draw`] с видом S1-50 `kind` в наборе (правило gs вида).
+/// [`draw`] with the S1-50 kind `kind` in the set (the gs rule of the kind).
 fn draw_kind(pdf: &[u8], draft: bool, kind: Option<ColorKind>) -> Result<Rendered, Error> {
     let doc = open(pdf);
     let page = doc.page(1).unwrap().unwrap();
@@ -31,22 +31,22 @@ fn draw_kind(pdf: &[u8], draft: bool, kind: Option<ColorKind>) -> Result<Rendere
     render(&doc, &page, &o)
 }
 
-/// Пиксели с краской на пластине `name`.
+/// Pixels with colourant on the plate `name`.
 fn covered(r: &Rendered, name: &[u8]) -> Vec<bool> {
     let plate = r
         .plates
         .planes
         .iter()
         .find(|p| p.name.as_bytes() == name)
-        .unwrap_or_else(|| panic!("нет пластины {}", String::from_utf8_lossy(name)));
+        .unwrap_or_else(|| panic!("no plate {}", String::from_utf8_lossy(name)));
     match &plate.samples {
         Samples::U8(v) => v.iter().map(|&x| x != 0).collect(),
         Samples::U16(v) => v.iter().map(|&x| x != 0).collect(),
     }
 }
 
-/// §3.4: паттерн-шейдинг с `Extend` в обе стороны и ненулевыми цветами, заливка путём —
-/// то же множество пикселей, что сплошная заливка тем же путём.
+/// §3.4: a shading pattern with `Extend` both ways and non-zero colours, a path fill: the same set
+/// of pixels as a solid fill by the same path.
 #[test]
 fn pattern_covers_like_solid_fill() {
     let paths = [
@@ -64,16 +64,16 @@ fn pattern_covers_like_solid_fill() {
             let solid = Pdf::new(MB, &format!("1 0 0 0 k {path}")).bytes();
             let a = covered(&draw(&pattern, false).unwrap(), b"Cyan");
             let b = covered(&draw(&solid, false).unwrap(), b"Cyan");
-            assert!(b.iter().any(|&x| x), "путь {i} пуст");
-            assert_eq!(a, b, "путь {i}: покрытие паттерна ≠ сплошной заливки");
+            assert!(b.iter().any(|&x| x), "path {i} is empty");
+            assert_eq!(a, b, "path {i}: the pattern coverage ≠ the solid fill");
         }
     }
 }
 
-/// «Черновик» (Р9) готовую плитку не выбрасывает (S1-49, посадка 3: отказа «R9 плитки» у
-/// заливки пути больше нет): страница «шейдинг + плитка» рисуется без «черновика» и в нём
-/// одинаково, а плитка — те же 16 квадратов 5 × 5, что сплошная заливка `re f` поверх
-/// того же шейдинга (ячейки 10 × 10 от начала страницы, область 20…60).
+/// The 'draft' (R9) does not discard a ready tile (S1-49, landing 3: the 'R9 tile' refusal for a
+/// path fill is gone): a 'shading + tile' page is drawn without the 'draft' and in it identically,
+/// and the tile is the same 16 squares 5 × 5 as a solid `re f` fill over the same shading (10 × 10
+/// cells from the page origin, the area 20…60).
 #[test]
 fn draft_keeps_ready_tiling() {
     let shading = t2("/DeviceCMYK", "10 0 90 0", "false false", FL, "");
@@ -97,22 +97,23 @@ fn draft_keeps_ready_tiling() {
     ));
     let with_tile = with_tile.bytes();
     let hash = |r: &Rendered| plates_hash(&to_gsref(&r.plates));
-    let plain = draw(&with_tile, false).expect("плитка рисуется без «черновика»");
+    let plain = draw(&with_tile, false).expect("the tile is drawn without the 'draft'");
     let draft = draw(&with_tile, true).unwrap();
     let squares = draw(&solid, false).unwrap();
-    assert_eq!(hash(&plain), hash(&squares), "плитка = 16 квадратов `re f`");
+    assert_eq!(hash(&plain), hash(&squares), "the tile = 16 squares `re f`");
     assert_eq!(
         hash(&plain),
         hash(&draft),
-        "«черновик» плитку не выбрасывает"
+        "the 'draft' does not discard the tile"
     );
 }
 
-/// Р8: жалоба gs на словарь — отказ до выдачи плоскостей, вид — в отказе; Р11 —
-/// `NotReady` «R9 приближённо», в «черновике» нарисовано с `render.shade_approx`.
+/// R8: a gs complaint about a dictionary is a refusal before the planes are issued, the kind is in
+/// the refusal; R11 is `NotReady` 'R9 approximate', in the 'draft' it is drawn with
+/// `render.shade_approx`.
 #[test]
 fn refusals_and_approximate_branch() {
-    // Функция с 1 выходом на CMYK (случай 8).
+    // A function with 1 output on CMYK (case 8).
     let broken = t2(
         "/DeviceCMYK",
         "10 0 90 0",
@@ -122,13 +123,13 @@ fn refusals_and_approximate_branch() {
     );
     match draw(&sh_page(MB, "", &broken, Vec::new(), ""), false) {
         Err(Error::NotReady(missing)) => {
-            let m = missing.iter().find(|m| m.task == "Ilya").expect("«Илья»");
+            let m = missing.iter().find(|m| m.task == "Ilya").expect("'Ilya'");
             assert!(m.kinds.iter().any(|k| k.contains("shading")), "{m:?}");
         }
-        other => panic!("ждали NotReady «Илья», вышло {:?}", other.map(|_| ())),
+        other => panic!("expected NotReady 'Ilya', got {:?}", other.map(|_| ())),
     }
-    // Кубическая табличная — ветка Р11 (б), вид «Ос3» (Lab с `Range` по умолчанию готов
-    // с S1-28, Р4).
+    // A cubic table function: the R11 branch (b), kind 'Os3' (Lab with the default `Range` has been
+    // ready since S1-28, R4).
     let cubic = t2("/DeviceCMYK", "10 0 90 0", "false false", "6 0 R", "");
     let page = sh_page(
         MB,
@@ -145,7 +146,7 @@ fn refusals_and_approximate_branch() {
             )
         }
         other => panic!(
-            "ждали NotReady «R9 приближённо», вышло {:?}",
+            "expected NotReady 'R9 approximate', got {:?}",
             other.map(|_| ())
         ),
     }
@@ -164,9 +165,10 @@ fn refusals_and_approximate_branch() {
     }));
 }
 
-/// §7.6: слагаемые §1.1 вне `fixed` (CTM с большими гасящими членами), сумма — на
-/// странице. Осевой без `Extend` закрашивает те же пиксели, что тот же шейдинг без
-/// такой CTM (ось в устройстве — та же), и без `pdf.gs_limit` (деление не глубже 32).
+/// §7.6: the summands of §1.1 outside `fixed` (a CTM with large cancelling terms), the sum is on
+/// the page. An axial without `Extend` paints the same pixels as the same shading without such a
+/// CTM (the axis in the device is the same), and without `pdf.gs_limit` (division no deeper than
+/// 32).
 #[test]
 fn huge_terms_cover_like_plain_axis() {
     let shading = t2("/DeviceCMYK", "0 50 0 150", "false false", FL, "");
@@ -190,11 +192,11 @@ fn huge_terms_cover_like_plain_axis() {
     assert_eq!(ca, cb);
 }
 
-/// §19.7 п. 2–3 (s76-002), решение координатора по второму кругу (`review.md`): под
-/// обтравкой, у которой нижний край рамки `R` выше 0, gs сравнивает рамку в fixed с углами
-/// в пикселях и не рисует ничего. Свой рендер рисует по стандарту — те же пиксели, что тот
-/// же шейдинг без огромной CTM под той же обтравкой, — и пишет `pdf.by_standard`; без
-/// обтравки (рамка от 0, gs рисует) — без него.
+/// §19.7 items 2–3 (s76-002), the coordinator's decision on the second round (`review.md`): under a
+/// clip whose lower box edge `R` is above 0, gs compares the box in fixed with the corners in
+/// pixels and draws nothing. The own render draws by the standard: the same pixels as the same
+/// shading without the huge CTM under the same clip, and writes `pdf.by_standard`; without a clip
+/// (the box from 0, gs draws) it does not.
 #[test]
 fn huge_terms_under_clip_by_standard() {
     let shading = t2("/DeviceCMYK", "0 50 0 150", "false false", FL, "");
@@ -215,7 +217,7 @@ fn huge_terms_under_clip_by_standard() {
     assert_eq!(ca, cb);
 }
 
-/// Пластина `name` как уровни 0…255 (пустая — нули).
+/// The plate `name` as levels 0…255 (an empty one is zeros).
 fn levels(r: &Rendered, name: &[u8]) -> Vec<u8> {
     let n = (r.plates.width * r.plates.height) as usize;
     let plate = r.plates.planes.iter().find(|p| p.name.as_bytes() == name);
@@ -226,16 +228,18 @@ fn levels(r: &Rendered, name: &[u8]) -> Vec<u8> {
     }
 }
 
-/// Решение координатора по третьему кругу, п. 7 (`research/26` §20.6): s76 — осевой с
-/// огромной CTM под запасным путём §7.6. Рендер сверяется с точной формулой ISO 32000-1
-/// §8.7.4.5.3 (t — проекция точки на ось, `Extend` — зажим, Cyan = 0,2 + 0,6·t) до ±1
-/// уровня во всех пикселях, центр которых дальше пикселя от края обтравки и от
-/// незажатого конца оси; там, где шейдинга нет, — 0. s76-003 и s76-004, где gs рисует
-/// вопреки стандарту, — с `pdf.by_standard`; s76-001 (gs = формула ±1) — без него.
+/// The coordinator's decision on the third round, item 7 (`research/26` §20.6): s76 is an axial
+/// with a huge CTM under the fallback path of §7.6. The render is compared with the exact formula
+/// of ISO 32000-1 §8.7.4.5.3 (t is the projection of the point on the axis, `Extend` is a clamp,
+/// Cyan = 0.2 + 0.6·t) to ±1 level in all pixels whose centre is farther than a pixel from the clip
+/// edge and from the unclamped end of the axis; where there is no shading, 0. s76-003 and s76-004,
+/// where gs draws against the standard, are with `pdf.by_standard`; s76-001 (gs = the formula ±1)
+/// is without it.
 ///
-/// Полный набор в debug идёт минуты (запасной путь делит до тысяч частей): здесь он
-/// `#[ignore]` и идёт в release в A-проверках, а в `cargo test` — выборка
-/// [`far_terms_by_standard_formula_sample`] (ответ координатора на `stop.md` c90860ac, п. 3).
+/// The full set in debug takes minutes (the fallback path divides into thousands of parts): here it
+/// is `#[ignore]` and runs in release in the A checks, while `cargo test` runs the sample
+/// [`far_terms_by_standard_formula_sample`] (the coordinator's answer to `stop.md` c90860ac, item
+/// 3).
 #[test]
 #[ignore]
 fn far_terms_by_standard_formula() {
@@ -243,24 +247,25 @@ fn far_terms_by_standard_formula() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Выборка [`far_terms_by_standard_formula`] для `cargo test` (≈ 6 с в debug): s76-001
-/// (без `pdf.by_standard`) и s76-004 (с ним, под обтравкой) при 9 dpi; пиксель — 8 pt, и
-/// цвет сверяется с формулой по всему пикселю ±1. Подрезка частей запасного пути как у gs
-/// (откат §20.6) даёт у s76-004 10 пикселей не по формуле (`measurements.md` §18).
+/// The sample [`far_terms_by_standard_formula`] for `cargo test` (≈ 6 s in debug): s76-001 (without
+/// `pdf.by_standard`) and s76-004 (with it, under a clip) at 9 dpi; a pixel is 8 pt, and the colour
+/// is compared with the formula over the whole pixel ±1. Trimming the parts of the fallback path as
+/// gs does (the §20.6 rollback) gives 10 pixels off the formula for s76-004 (`measurements.md`
+/// §18).
 #[test]
 fn far_terms_by_standard_formula_sample() {
     let failures = far_formula(&["s76-001", "s76-004"], 9, true);
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Сверка случаев s76 `names` при `dpi` с формулой (`whole_pixel` — допуск по всему
-/// пикселю, а не по центру); итог — список расхождений.
+/// A comparison of the s76 cases `names` at `dpi` with the formula (`whole_pixel` is a tolerance
+/// over the whole pixel, not at the centre); the result is a list of differences.
 fn far_formula(names: &[&str], dpi: u32, whole_pixel: bool) -> Vec<String> {
     let mut failures = Vec::new();
     for case in cases::far() {
         let k = case.name.as_str();
         if !names.contains(&k) {
-            continue; // s76-002 под обтравкой с рамкой выше 0 — `huge_terms_under_clip_by_standard`.
+            continue; // s76-002 under a clip with a box above 0: `huge_terms_under_clip_by_standard`.
         }
         let (cm, axis, extend, clip): ([f64; 6], [f64; 4], [bool; 2], Option<[f64; 4]>) = match k {
             "s76-001" => (
@@ -288,14 +293,14 @@ fn far_formula(names: &[&str], dpi: u32, whole_pixel: bool) -> Vec<String> {
             render(&doc, &page, &Options::new(dpi)).unwrap()
         };
         let cyan = levels(&r, b"Cyan");
-        // Пиксель в единицах страницы.
+        // A pixel in page units.
         let px = 72.0 / f64::from(dpi);
         let (w, h) = (r.plates.width as usize, r.plates.height as usize);
         let [a, b, c, d, e, f] = cm;
         let det = a * d - b * c;
         let [x0, y0, x1, y1] = axis;
         let len2 = (x1 - x0).powi(2) + (y1 - y0).powi(2);
-        // t в точке страницы и его изменение на пиксель (по x и y страницы).
+        // t at a page point and its change per pixel (along the page x and y).
         let t_at = |x: f64, y: f64| {
             let u = (d * (x - e) - c * (y - f)) / det;
             let v = (-b * (x - e) + a * (y - f)) / det;
@@ -306,8 +311,9 @@ fn far_formula(names: &[&str], dpi: u32, whole_pixel: bool) -> Vec<String> {
             t_at(0.0, px) - t_at(0.0, 0.0),
         );
         let step = gx.abs().max(gy.abs());
-        // Разброс t по пикселю вокруг центра: при `whole_pixel` цвет пикселя — формула в
-        // любой его точке (крупный пиксель меняет уровень больше чем на 1), иначе — в центре.
+        // The spread of t over a pixel around the centre: with `whole_pixel` the colour of the
+        // pixel is the formula at any of its points (a large pixel changes the level by more than
+        // 1), otherwise at the centre.
         let half = if whole_pixel {
             (gx.abs() + gy.abs()) / 2.0
         } else {
@@ -348,13 +354,13 @@ fn far_formula(names: &[&str], dpi: u32, whole_pixel: bool) -> Vec<String> {
                 }
             }
         }
-        // Не меньше 1 000 проверенных пикселей при 72 dpi — в пересчёте на `dpi`.
+        // At least 1 000 checked pixels at 72 dpi, converted to `dpi`.
         if checked * 72 * 72 <= 1000 * (dpi * dpi) as usize {
-            failures.push(format!("{k}: проверено {checked}"));
+            failures.push(format!("{k}: checked {checked}"));
         }
         if !bad.is_empty() {
             failures.push(format!(
-                "{k}: {} пикселей не по формуле, первые: {:?}",
+                "{k}: {} pixels not by the formula, the first: {:?}",
                 bad.len(),
                 &bad[..bad.len().min(8)]
             ));
@@ -370,15 +376,15 @@ fn far_formula(names: &[&str], dpi: u32, whole_pixel: bool) -> Vec<String> {
     failures
 }
 
-/// Шейдинг при включённом компоновщике прозрачности (S1-20, шаг 5г): `sh` и заливка
-/// паттерн-шейдингом идут в буфер компоновщика. Без своей прозрачности (`ca` в ресурсах
-/// включает компоновщик, рисунок его не берёт) — те же пластины, что без компоновщика; с
-/// `ca 0.5` — рисуется (`Ok`, не «шаг 5»).
+/// A shading with the transparency compositor on (S1-20, step 5g): `sh` and a fill with a shading
+/// pattern go to the compositor's buffer. Without transparency of its own (`ca` in the resources
+/// turns the compositor on, the drawing does not take it) the plates are the same as without the
+/// compositor; with `ca 0.5` it is drawn (`Ok`, not 'step 5').
 #[test]
 fn shading_in_compositor_equals_plain() {
     let shading = t2("/DeviceCMYK", "0 0 200 0", "true true", FL, "");
     let gs = " /ExtGState << /G0 << /ca 0.5 >> >>";
-    // Заливка путём паттерн-шейдингом: паттерн — объект 5, шейдинг — 6.
+    // A path fill with a shading pattern: the pattern is object 5, the shading is 6.
     let pattern = |content: &str, ext: &str| {
         let mut pdf = Pdf::new("0 0 200 200", content);
         pdf.resources = format!("/Pattern << /P0 5 0 R >>{ext}");
@@ -412,7 +418,7 @@ fn shading_in_compositor_equals_plain() {
     }
 }
 
-/// Пластины рендера по именам, 8 бит; невыделенная плоскость — нули.
+/// The plates of a render by names, 8 bits; an unallocated plane is zeros.
 fn planes8(r: &Rendered) -> Vec<(Vec<u8>, Vec<u8>)> {
     let area = r.plates.width as usize * r.plates.height as usize;
     r.plates
@@ -422,19 +428,19 @@ fn planes8(r: &Rendered) -> Vec<(Vec<u8>, Vec<u8>)> {
             let samples = match &p.samples {
                 Samples::U8(v) if v.len() == area => v.clone(),
                 Samples::U8(_) => vec![0; area],
-                Samples::U16(_) => panic!("ждали 8 бит"),
+                Samples::U16(_) => panic!("expected 8 bits"),
             };
             (p.name.as_bytes().to_vec(), samples)
         })
         .collect()
 }
 
-/// Шейдинги типов 1, 4–7 (S1-19, часть 3) при включённом компоновщике (S1-20, шаг 5г;
-/// сведение с частью 3): отрезки всех типов идут в его буфер. Без своей прозрачности
-/// (`ca` в ресурсах включает компоновщик, рисунок его не берёт) — те же пластины, что без
-/// компоновщика; с `ca 0.5` в белом — половина отсчёта без компоновщика (±1 на
-/// округление, Normal: B·(1 − α) + S·α при B = 0), в том числе там, где треугольники и
-/// патчи перекрываются: выбивающая группа шейдинга не копит альфу (`research/27` §7.4).
+/// Shadings of types 1, 4–7 (S1-19, part 3) with the compositor on (S1-20, step 5g; flattening with
+/// part 3): the segments of all types go to its buffer. Without transparency of its own (`ca` in
+/// the resources turns the compositor on, the drawing does not take it) the plates are the same as
+/// without the compositor; with `ca 0.5` on white, half the sample without the compositor (±1 for
+/// rounding, Normal: B·(1 − α) + S·α at B = 0), including where triangles and patches overlap: the
+/// knockout group of the shading does not accumulate alpha (`research/27` §7.4).
 #[test]
 fn mesh_in_compositor_equals_plain() {
     let page = |shading: &[u8], objects: &[Vec<u8>], content: &str, ext: &str| {
@@ -445,7 +451,7 @@ fn mesh_in_compositor_equals_plain() {
         pdf.bytes()
     };
     let cm = meshes::cm;
-    // Тип 1: функция двух входов (§17, 74).
+    // Type 1: a function of two inputs (§17, 74).
     let function = stream(
         "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1 0 1]",
         b"{ 2 copy mul 3 1 roll pop 0 0 }",
@@ -453,7 +459,7 @@ fn mesh_in_compositor_equals_plain() {
     let t1 = b"<< /ShadingType 1 /ColorSpace /DeviceCMYK /Domain [0 1 0 1] \
                /Matrix [180 0 0 180 10 10] /Function 6 0 R >>"
         .to_vec();
-    // Тип 4: два перекрытых треугольника с разными цветами вершин (§17, 80, 88).
+    // Type 4: two overlapping triangles with different vertex colours (§17, 80, 88).
     let t4 = meshes::Mesh::cmyk(4).stream(&meshes::triangles(&[
         [
             ((20.0, 20.0), cm(0.0, 1.0)),
@@ -466,7 +472,7 @@ fn mesh_in_compositor_equals_plain() {
             ((100.0, 20.0), cm(0.4, 0.4)),
         ],
     ]));
-    // Тип 5: решётка 3 × 3 (§17, 97).
+    // Type 5: a 3 × 3 grid (§17, 97).
     let lattice: Vec<meshes::Record> = (0..3)
         .map(|j| meshes::Record {
             flag: None,
@@ -488,7 +494,7 @@ fn mesh_in_compositor_equals_plain() {
         ..meshes::Mesh::cmyk(5)
     }
     .stream(&lattice);
-    // Типы 6, 7: два перекрытых патча, второй — сверху (§17, 99, 109).
+    // Types 6, 7: two overlapping patches, the second on top (§17, 99, 109).
     let patches = |kind: u8| {
         let patch = |x0: f64, y0: f64, x1: f64, y1: f64, colors: Vec<Vec<f64>>| {
             let mut points = meshes::rect_points(x0, y0, x1, y1);
@@ -529,40 +535,40 @@ fn mesh_in_compositor_equals_plain() {
     for (kind, shading, objects) in &shadings {
         let render = |content: &str, ext: &str| {
             draw(&page(shading, objects, content, ext), false)
-                .unwrap_or_else(|e| panic!("тип {kind}: {e}"))
+                .unwrap_or_else(|e| panic!("type {kind}: {e}"))
         };
         let plain = render("/Sh0 sh", "");
         let composed = render("/Sh0 sh", gs);
         assert_eq!(
             plates_hash(&to_gsref(&composed.plates)),
             plates_hash(&to_gsref(&plain.plates)),
-            "тип {kind}"
+            "type {kind}"
         );
         let half = render("/G0 gs /Sh0 sh", gs);
         let (plain, half) = (planes8(&plain), planes8(&half));
-        assert_eq!(plain.len(), half.len(), "тип {kind}");
+        assert_eq!(plain.len(), half.len(), "type {kind}");
         let mut inked = 0usize;
         for ((name, full), (_, part)) in plain.iter().zip(&half) {
             for (i, (&f, &p)) in full.iter().zip(part).enumerate() {
                 inked += usize::from(f != 0);
                 assert!(
                     (i32::from(p) - i32::from(f) / 2).abs() <= 1,
-                    "тип {kind}, {}, отсчёт {i}: без компоновщика {f}, при ca 0.5 {p}",
+                    "type {kind}, {}, sample {i}: without a compositor {f}, at ca 0.5 {p}",
                     String::from_utf8_lossy(name)
                 );
             }
         }
-        assert!(inked > 1000, "тип {kind}: краски почти нет ({inked})");
+        assert!(inked > 1000, "type {kind}: almost no colourant ({inked})");
     }
 }
 
-/// Обводка текста паттерном-шейдингом под компоновщиком (бриф S1-73 П2, Т4, Т5): рисуется
-/// объектом шейдинга без отказа (до П2 — «R10 (S1-20, шаг 5)»), как сплошной цвет; `Tr` 2
-/// in the implicit group §11.7.4.4 (`ca` 0.5) draws too (brief S1-85, R4).
+/// A text stroke with a shading pattern under the compositor (brief S1-73 P2, T4, T5): it is drawn
+/// by the shading object without a refusal (before P2: 'R10 (S1-20, step 5)'), as a solid colour;
+/// `Tr` 2 in the implicit group §11.7.4.4 (`ca` 0.5) draws too (brief S1-85, R4).
 #[test]
 fn text_stroke_by_shading_in_compositor_draws() {
     let shading = t2("/DeviceCMYK", "0 0 200 0", "true true", FL, "");
-    // Шрифт — объекты 5, 6 (`dots_pdf`); паттерн — 7, его шейдинг — 8.
+    // The font is objects 5, 6 (`dots_pdf`); the pattern is 7, its shading is 8.
     let page = |content: &str| {
         let mut pdf = dots_pdf("0 0 200 200", content);
         pdf.resources
@@ -577,8 +583,8 @@ fn text_stroke_by_shading_in_compositor_draws() {
             "{pre} {stroke} 2 w BT /F1 100 Tf {mode} Tr 20 50 Td (A) Tj ET"
         ))
     };
-    // Охват — как у сплошного цвета: сцены d3 = d1 (`text_pattern.rs`); здесь — без
-    // отказа (глиф `dots.ttf` при `Tr` 1 не отмечает пикселей и сплошным цветом).
+    // Coverage is as for a solid colour: scenes d3 = d1 (`text_pattern.rs`); here without a refusal
+    // (the glyph of `dots.ttf` at `Tr` 1 marks no pixels with a solid colour either).
     for mode in [1, 2] {
         if let Err(e) = draw(&text("", "/Pattern CS /P0 SCN", mode), false) {
             panic!("Tr {mode}: {e}");
@@ -595,8 +601,8 @@ fn text_stroke_by_shading_in_compositor_draws() {
     }
 }
 
-/// `/SM` в `/ExtGState` паттерна вне [0, 1] — `pdf.content`, как у `/SM` в операторе
-/// `gs` (ревью диффа части 2, п. 13); в [0, 1] — без него.
+/// `/SM` in the pattern's `/ExtGState` outside [0, 1] gives `pdf.content`, as `/SM` in the `gs`
+/// operator (diff review of part 2, item 13); within [0, 1] it does not.
 #[test]
 fn pattern_smoothness_outside_unit_warns() {
     let shading = t2("/DeviceCMYK", "0 0 200 0", "true true", FL, "");
@@ -620,13 +626,14 @@ fn pattern_smoothness_outside_unit_warns() {
     assert!(!content("0.5"));
 }
 
-/// Шейдинг в профиле файла под группой со своим пространством (S1-20, шаг 5г): цвета идут
-/// связью группы, связь в пластины берёт только проверка линейности (`research/26` §6.9).
-/// Связей на странице столько же при 200 `sh`, сколько при двух (до правки — новая связь
-/// на каждый `sh` и `Limit` `links` после 128).
+/// A shading in the file profile under a group with its own space (S1-20, step 5g): the colours go
+/// through the group's link, only the linearity check takes a link into the plates (`research/26`
+/// §6.9). The number of links on the page is the same with 200 `sh` as with two (before the fix, a
+/// new link for every `sh` and `Limit` `links` after 128).
 #[test]
 fn shading_file_link_once_under_group() {
-    // sRGB фикстуры с другим байтом даты создания: профиль файла, не «свой» профиль набора.
+    // The sRGB of the fixture with another creation-date byte: the file's profile, not the set's
+    // 'own' profile.
     let mut icc = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../ifpdf-color/profiles/sRGB.icc"
@@ -663,20 +670,20 @@ fn shading_file_link_once_under_group() {
     assert_eq!(few.spent.color.links, many.spent.color.links);
 }
 
-/// Хеш пластин рендера страницы сетки (обычный режим, 72 dpi).
+/// The hash of the plates of a render of a mesh page (normal mode, 72 dpi).
 fn mesh_hash(pdf: &[u8]) -> String {
-    let r = draw(pdf, false).expect("рендер сетки");
+    let r = draw(pdf, false).expect("render of the mesh");
     plates_hash(&to_gsref(&r.plates))
 }
 
-/// Треугольник типа 4 (§17, 80) с цветами вершин `colors`.
+/// A type 4 triangle (§17, 80) with the vertex colours `colors`.
 fn tri(colors: [Vec<f64>; 3]) -> Vec<meshes::Record> {
     let [a, b, c] = colors;
     meshes::triangles(&[[((20.0, 20.0), a), ((180.0, 30.0), b), ((100.0, 180.0), c)]])
 }
 
-/// Indexed у сеток (§10.2): индекс — `trunc` декодированного числа. Код 217 при
-/// `Decode [0 2]` и 8 битах — 1,70…: рисуется как индекс 1, не 2.
+/// Indexed in meshes (§10.2): the index is the `trunc` of the decoded number. The code 217 at
+/// `Decode [0 2]` and 8 bits is 1.70…: drawn as index 1, not 2.
 #[test]
 fn mesh_indexed_index_is_truncated() {
     let space = "[/Indexed /DeviceCMYK 2 <00000000 FF000000 00FF0000>]";
@@ -698,8 +705,9 @@ fn mesh_indexed_index_is_truncated() {
     assert_ne!(fraction, mesh_hash(&page(255.0, 2.0)));
 }
 
-/// `Decode` сетки короче на пару (замер З2, `measurements.md` §1 и «Часть 3»): компонента
-/// без пары — 0, как gs; данные K ≠ 0 при `Decode` без пары K рисуются как K = 0.
+/// A mesh `Decode` shorter by a pair (measurement Z2, `measurements.md` §1 and 'Part 3'): a
+/// component without a pair is 0, as in gs; data K ≠ 0 with a `Decode` without a pair for K are
+/// drawn as K = 0.
 #[test]
 fn mesh_decode_without_pair_is_zero() {
     let m = meshes::Mesh::cmyk(4);
@@ -725,13 +733,13 @@ fn mesh_decode_without_pair_is_zero() {
     );
 }
 
-/// Обводка текста паттерном-шейдингом (`Tr` 1 и 2) рисуется (бриф S1-73 П2, Т1; до П2 —
-/// отказ «R9 обводка текста»): та же область, что у сплошного цвета обводки; обводка
-/// пути тем же паттерном — тоже.
+/// A text stroke with a shading pattern (`Tr` 1 and 2) is drawn (brief S1-73 P2, T1; before P2 a
+/// refusal 'R9 text stroke'): the same area as for a solid stroke colour; a path stroke with the
+/// same pattern too.
 #[test]
 fn text_stroke_by_shading_draws() {
     let shading = t2("/DeviceCMYK", "0 0 200 0", "true true", FL, "");
-    // Шрифт — объекты 5, 6 (`dots_pdf`); паттерн — 7, его шейдинг — 8.
+    // The font is objects 5, 6 (`dots_pdf`); the pattern is 7, its shading is 8.
     let page = |content: &str| {
         let mut pdf = dots_pdf("0 0 200 200", content);
         pdf.resources.push_str(" /Pattern << /P0 7 0 R >>");
@@ -748,20 +756,20 @@ fn text_stroke_by_shading_draws() {
     for mode in [1, 2] {
         let shaded = draw(&text("/Pattern CS /P0 SCN", mode), false)
             .unwrap_or_else(|e| panic!("Tr {mode}: {e}"));
-        let solid = draw(&text("1 0 0 0 K", mode), false).expect("сплошной");
-        // Глиф `dots.ttf` — одноточечные контуры: охват сверяется на сценах
-        // `tests/text_pattern.rs`, здесь — рисование и равенство областей.
+        let solid = draw(&text("1 0 0 0 K", mode), false).expect("solid");
+        // The glyph of `dots.ttf` has one-point contours: coverage is compared on the scenes of
+        // `tests/text_pattern.rs`, here the drawing and the equality of the areas.
         let cyan = covered(&shaded, b"Cyan");
         assert!(
             cyan == covered(&solid, b"Cyan"),
-            "Tr {mode}: область ≠ сплошной"
+            "Tr {mode}: the area ≠ solid"
         );
     }
     assert!(draw(&page("/Pattern CS /P0 SCN 10 w 20 20 m 180 180 l S"), false).is_ok());
 }
 
-/// Табличная функция `size`, отсчёты `samples` (8 бит), `outputs` выходов, `/Range [0 1 …]`,
-/// прочие ключи — `extra`.
+/// A table function `size`, samples `samples` (8 bits), `outputs` outputs, `/Range [0 1 …]`, the
+/// other keys are `extra`.
 fn table(size: &[u32], outputs: usize, samples: &[u8], extra: &str) -> Vec<u8> {
     let domain = vec!["0 1"; size.len()].join(" ");
     let range = vec!["0 1"; outputs].join(" ");
@@ -775,7 +783,7 @@ fn table(size: &[u32], outputs: usize, samples: &[u8], extra: &str) -> Vec<u8> {
     )
 }
 
-/// Отсчёты `n` узлов × `outputs`: горб по первому выходу.
+/// The samples of `n` nodes × `outputs`: a hump on the first output.
 fn bump(n: usize, outputs: usize) -> Vec<u8> {
     (0..n)
         .flat_map(|k| {
@@ -790,7 +798,8 @@ fn bump(n: usize, outputs: usize) -> Vec<u8> {
         .collect()
 }
 
-/// Итог обычного рендера: `None` — готово, иначе вид отказа «R9 приближённо».
+/// The result of a normal render: `None` is ready, otherwise the kind of the 'R9 approximate'
+/// refusal.
 fn approx_kind(pdf: &[u8]) -> Option<String> {
     match draw(pdf, false) {
         Ok(_) => None,
@@ -798,16 +807,16 @@ fn approx_kind(pdf: &[u8]) -> Option<String> {
             let m = missing
                 .iter()
                 .find(|m| m.task == "R9 approximate")
-                .unwrap_or_else(|| panic!("нет «R9 приближённо»: {missing:?}"));
+                .unwrap_or_else(|| panic!("no 'R9 approximate': {missing:?}"));
             Some(m.kinds.join(","))
         }
-        Err(e) => panic!("рендер: {e}"),
+        Err(e) => panic!("render: {e}"),
     }
 }
 
-/// S1-28, Р2: кубическая табличная (после правила `Size` < 4) — `NotReady` «R9
-/// приближённо» с видом, в том числе внутри сшитой и массива; Ц9 (`Order 1`, 9 выходов)
-/// и Ф1 (два входа `Order 1`) готовы.
+/// S1-28, R2: a cubic table function (after the `Size` < 4 rule) is `NotReady` 'R9 approximate'
+/// with a kind, also inside a stitched one and an array; Ts9 (`Order 1`, 9 outputs) and F1 (two
+/// inputs `Order 1`) are ready.
 #[test]
 fn lattice_kinds() {
     let axial = |function: &str, objects: Vec<Vec<u8>>| {
@@ -824,7 +833,7 @@ fn lattice_kinds() {
         approx_kind(&axial("6 0 R", vec![cubic.clone()])).as_deref(),
         Some("Os3")
     );
-    // Внутри сшитой.
+    // Inside a stitched one.
     let stitched = "<< /FunctionType 3 /Domain [0 1] /Functions [6 0 R << /FunctionType 2 \
                     /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >>] /Bounds [0.5] \
                     /Encode [0 1 0 1] >>";
@@ -832,7 +841,7 @@ fn lattice_kinds() {
         approx_kind(&axial(stitched, vec![cubic.clone()])).as_deref(),
         Some("Os3")
     );
-    // В массиве: одна из четырёх.
+    // In an array: one of four.
     let one = table(&[5], 1, &bump(5, 1), " /Order 3");
     let flat = table(&[2], 1, &[0, 0], "");
     assert_eq!(
@@ -843,13 +852,13 @@ fn lattice_kinds() {
         .as_deref(),
         Some("Os3")
     );
-    // `Encode` не по умолчанию.
+    // A non-default `Encode`.
     let encoded = table(&[5], 4, &bump(5, 4), " /Order 3 /Encode [0 3]");
     assert_eq!(
         approx_kind(&axial("6 0 R", vec![encoded])).as_deref(),
         Some("Order 3 with Encode")
     );
-    // Паттерн.
+    // A pattern.
     let mut pdf = Pdf::new(MB, "/Pattern cs /P0 scn 0 0 100 100 re f");
     pdf.resources = "/Pattern << /P0 5 0 R >>".into();
     pdf.objects
@@ -861,7 +870,7 @@ fn lattice_kinds() {
         approx_kind(&pdf.bytes()).as_deref(),
         Some("pattern with Order 3")
     );
-    // Тип 1: два входа `Order 3` — Ф3; `Order 1` — готов (Ф1).
+    // Type 1: two inputs `Order 3` is F3; `Order 1` is ready (F1).
     let type1 = |f: Vec<u8>| {
         let shading = "<< /ShadingType 1 /ColorSpace /DeviceCMYK /Domain [0 1 0 1] \
                        /Matrix [100 0 0 100 0 0] /Function 6 0 R >>";
@@ -873,12 +882,12 @@ fn lattice_kinds() {
         Some("F3")
     );
     assert_eq!(approx_kind(&type1(table(&[4, 4], 4, &grid, ""))), None);
-    // Кубика по одному входу из двух (`Size [5 2]`, у второго входа `Size` < 4) — тоже Ф3.
+    // A cubic on one input of two (`Size [5 2]`, the second input has `Size` < 4) is also F3.
     assert_eq!(
         approx_kind(&type1(table(&[5, 2], 4, &bump(10, 4), " /Order 3"))).as_deref(),
         Some("F3")
     );
-    // Сетка 4 с функцией `Order 3` — С3.
+    // Mesh 4 with a function `Order 3` is S3.
     let mesh = meshes::Mesh::with_function(4, "6 0 R");
     let records = meshes::triangles(&[[
         ((10.0, 10.0), vec![0.0]),
@@ -890,7 +899,7 @@ fn lattice_kinds() {
     pdf.objects.push(mesh.stream(&records));
     pdf.objects.push(cubic.clone());
     assert_eq!(approx_kind(&pdf.bytes()).as_deref(), Some("C3"));
-    // Сетка 6 с функцией `Order 3` — тоже С3.
+    // Mesh 6 with a function `Order 3` is also S3.
     let patch = [meshes::Record {
         flag: Some(0),
         points: meshes::rect_points(10.0, 10.0, 90.0, 90.0),
@@ -902,7 +911,7 @@ fn lattice_kinds() {
         .push(meshes::Mesh::with_function(6, "6 0 R").stream(&patch));
     pdf.objects.push(cubic.clone());
     assert_eq!(approx_kind(&pdf.bytes()).as_deref(), Some("C3"));
-    // DeviceN на 9 красок: `Order 3` — Ц9-3; `Order 1` — готов (Ц9).
+    // DeviceN with 9 colourants: `Order 3` is Ts9-3; `Order 1` is ready (Ts9).
     let names: Vec<String> = (0..9).map(|j| format!("/N9x{j}")).collect();
     let alternate = stream(
         "/FunctionType 4 /Domain [0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1] \
@@ -928,13 +937,13 @@ fn lattice_kinds() {
     assert_eq!(approx_kind(&devicen("")), None);
 }
 
-/// Свой рендер страницы с осевым шейдингом `space` и функцией типа 2 с концами `c0`, `c1`
-/// и ключами `extra`.
+/// The own render of a page with an axial shading `space` and a type 2 function with the ends `c0`,
+/// `c1` and the keys `extra`.
 fn axial_in(space: &str, c0: &str, c1: &str, extra: &str, objects: Vec<Vec<u8>>) -> Rendered {
     axial_kind(space, c0, c1, extra, objects, None)
 }
 
-/// [`axial_in`] с видом S1-50 `kind` в наборе.
+/// [`axial_in`] with the S1-50 kind `kind` in the set.
 fn axial_kind(
     space: &str,
     c0: &str,
@@ -952,15 +961,16 @@ fn gs_limit(r: &Rendered) -> bool {
     r.warnings.iter().any(|w| w.code == "pdf.gs_limit")
 }
 
-/// S1-28 Р4: Lab с `Range` a, b шире [−128, 127] — ограничение в [−128, 127] с
-/// `pdf.gs_limit`, нормировка — по `Range` словаря. Рендер = рендер страницы, где функция
-/// сама ограничена `/Range` в [−128, 127] (двойник, у gs он не заворачивает), у двойника
-/// предупреждения нет; с `Range` словаря [−100, 100] ограничение — по нему, молча.
+/// S1-28 R4: Lab with `Range` of a, b wider than [−128, 127]: a limit to [−128, 127] with
+/// `pdf.gs_limit`, the normalization is by the dictionary's `Range`. The render = the render of a
+/// page where the function itself is limited by `/Range` to [−128, 127] (the twin, gs does not wrap
+/// it), the twin has no warning; with the dictionary's `Range` [−100, 100] the limit is by it,
+/// silently.
 ///
-/// S1-50, посадка 2: белая D65 — с видом Ц2 в наборе (Lab как D50, правило gs) всё как
-/// прежде; по стандарту (Bradford к D50 после зажима к `Range`) у своего рендера и двойника
-/// ещё общий зажим после адаптации к кодированию lcms, а ограничение по `Range` словаря —
-/// по-прежнему лишнее предупреждение своего рендера, рендеры равны.
+/// S1-50, landing 2: white D65 with the kind Ts2 in the set (Lab as D50, the gs rule) is as before;
+/// by the standard (Bradford to D50 after clamping to `Range`) the own render and the twin still
+/// share a clamp after the adaptation to the lcms encoding, and the limit by the dictionary's
+/// `Range` is still an extra warning of the own render, the renders are equal.
 #[test]
 fn lab_wide_range_clamps_like_twin() {
     let lab = |range: &str| format!("[/Lab << /WhitePoint [0.9505 1 1.089] /Range [{range}] >>]");
@@ -1013,9 +1023,10 @@ fn lab_wide_range_clamps_like_twin() {
     }
 }
 
-/// S1-28 Р4: ICCBased не на Lab с `Range` шире [0, 1] — ограничение в [0, 1] с
-/// `pdf.gs_limit` (`Range` ≠ профиля — молча), нормировка — по `Range` словаря: рендер =
-/// рендер двойника с `/Range [0 1 …]` у функции; без выхода за [0, 1] — без предупреждения.
+/// S1-28 R4: ICCBased not on Lab with `Range` wider than [0, 1]: a limit to [0, 1] with
+/// `pdf.gs_limit` (`Range` ≠ the profile's: silently), the normalization is by the dictionary's
+/// `Range`: the render = the render of the twin with `/Range [0 1 …]` on the function; without
+/// going beyond [0, 1], without a warning.
 #[test]
 fn icc_wide_range_clamps_like_twin() {
     let profile = || vec![stream("/N 3 /Range [0 2 0 2 0 2]", SRGB)];
@@ -1030,12 +1041,12 @@ fn icc_wide_range_clamps_like_twin() {
     assert!(!gs_limit(&inside), "{:?}", inside.warnings);
 }
 
-/// S1-28 Р4, ICC шире: ограничение в [0, 1] действует не только на цвет вершин (его
-/// перевод S1-15 зажимает и сам), но и на деление. При `/SM 0.2` кусок через v = 1 с
-/// ограничением — излом функции в пределах допуска, как у двойника с `/Range [0 1 …]` у
-/// функции; без ограничения проверка пространства видит 16-битный код за 65535
-/// (`research/26` §22.2 п. 2) и делит иначе. Рендер = рендер двойника при 72 и 300 dpi,
-/// `Range` словаря [0 2] и [−0.5 1.5].
+/// S1-28 R4, ICC wider: the limit to [0, 1] acts not only on the colour of the vertices (its
+/// conversion in S1-15 clamps by itself) but also on the division. At `/SM 0.2` a piece through v =
+/// 1 with the limit is a kink of the function within the tolerance, as with the twin that has
+/// `/Range [0 1 …]` on the function; without the limit the space check sees a 16-bit code beyond
+/// 65535 (`research/26` §22.2 item 2) and divides differently. The render = the render of the twin
+/// at 72 and 300 dpi, the dictionary's `Range` [0 2] and [−0.5 1.5].
 #[test]
 fn icc_wide_range_clamp_drives_division() {
     let at = |range: &str, c0: &str, c1: &str, extra: &str, dpi: u32| {
@@ -1071,7 +1082,7 @@ fn icc_wide_range_clamp_drives_division() {
             assert_eq!(
                 hash_of(&own),
                 hash_of(&tw),
-                "Range [{range}], {dpi} dpi: рендер ≠ двойнику"
+                "Range [{range}], {dpi} dpi: render ≠ twin"
             );
             assert!(gs_limit(&own), "{:?}", own.warnings);
             assert!(!gs_limit(&tw), "{:?}", tw.warnings);
@@ -1079,9 +1090,9 @@ fn icc_wide_range_clamp_drives_division() {
     }
 }
 
-/// Страница: паттерн-шейдинг (осевой CMYK, функция с `N 3` — нелинейно) с ключами `ext` в
-/// `/ExtGState` паттерна (пусто — без него); `before` и `after` — операторы до и после
-/// `scn` (`/S1` — `/SM 0.2` состояния).
+/// A page: a shading pattern (an axial CMYK, a function with `N 3`, non-linear) with the keys `ext`
+/// in the pattern's `/ExtGState` (empty: without it); `before` and `after` are the operators before
+/// and after `scn` (`/S1` is the state's `/SM 0.2`).
 fn pattern_with(ext: &str, before: &str, after: &str) -> Vec<u8> {
     let mut pdf = Pdf::new(
         MB,
@@ -1112,10 +1123,10 @@ fn hash_of(r: &Rendered) -> String {
     plates_hash(&to_gsref(&r.plates))
 }
 
-/// S1-28 Р5: белый список `/ExtGState` паттерна. Разрешённые ключи (нейтральные значения
-/// ключей компоновщика) — как без `/ExtGState`; `/TR /Default` — так же, с `pdf.content`;
-/// любой другой ключ или значение — `NotReady` «R9 ExtGState паттерна» с ключом, в
-/// «черновике» ключ не действует (`render.shade_approx`).
+/// S1-28 R5: the allow-list of the pattern's `/ExtGState`. The allowed keys (neutral values of the
+/// compositor keys) are as without `/ExtGState`; `/TR /Default` is the same, with `pdf.content`;
+/// any other key or value is `NotReady` 'R9 ExtGState of a pattern' with the key, in the 'draft'
+/// the key does not act (`render.shade_approx`).
 #[test]
 fn pattern_ext_gstate_whitelist() {
     let plain = hash_of(&draw(&pattern_with("", "", ""), false).unwrap());
@@ -1183,7 +1194,7 @@ fn pattern_ext_gstate_whitelist() {
                 assert_eq!(m.kinds, [key], "{ext}");
             }
             other => panic!(
-                "{ext}: ждали NotReady, вышло {:?}",
+                "{ext}: expected NotReady, got {:?}",
                 other.map(|r| r.warnings)
             ),
         }
@@ -1200,23 +1211,24 @@ fn pattern_ext_gstate_whitelist() {
     }
 }
 
-/// З5 S1-19 (С11–С14): у паттерна-шейдинга действует только `/SM` его `/ExtGState`
-/// (С11 — отличается от умолчания); `/SM 0.2` состояния страницы — ни до `scn` (С12), ни
-/// после него (С14) — не действует.
+/// Z5 S1-19 (S11–S14): for a shading pattern only the `/SM` of its `/ExtGState` acts (S11 differs
+/// from the default); the page state's `/SM 0.2` does not act, neither before `scn` (S12) nor after
+/// it (S14).
 #[test]
 fn pattern_ignores_state_smoothness() {
     let hash = |pdf: Vec<u8>| hash_of(&draw(&pdf, false).unwrap());
     let plain = hash(pattern_with("", "", ""));
-    assert_ne!(hash(pattern_with("/SM 0.2", "", "")), plain, "С11");
-    assert_eq!(hash(pattern_with("", "/S1 gs", "")), plain, "С12");
-    assert_eq!(hash(pattern_with("", "", "/S1 gs")), plain, "С14");
+    assert_ne!(hash(pattern_with("/SM 0.2", "", "")), plain, "S11");
+    assert_eq!(hash(pattern_with("", "/S1 gs", "")), plain, "S12");
+    assert_eq!(hash(pattern_with("", "", "/S1 gs")), plain, "S14");
 }
 
-/// Ревью диффа S1-28, п. 2: Lab с `/Range` не из 4 чисел (и не массивом чисел) — вход
-/// битый (ISO 32000-1 §8.6.5.4; gs жалуется и не рисует, `measurements.md` §14): `NotReady`
-/// «R9 приближённо», вид «Lab с битым /Range». «Черновик» читает `/Range` так же, как
-/// сплошная заливка S1-15 (`Converter::lab_range`: не 4 числа — умолчание [−100, 100]):
-/// рендер = рендер того же шейдинга без `/Range`, с `render.shade_approx`.
+/// Diff review of S1-28, item 2: Lab with a `/Range` that is not 4 numbers (and not an array of
+/// numbers): the input is broken (ISO 32000-1 §8.6.5.4; gs complains and does not draw,
+/// `measurements.md` §14): `NotReady` 'R9 approximate', the kind 'Lab with a broken /Range'. The
+/// 'draft' reads `/Range` the same way as the solid fill of S1-15 (`Converter::lab_range`: not 4
+/// numbers gives the default [−100, 100]): the render = the render of the same shading without
+/// `/Range`, with `render.shade_approx`.
 #[test]
 fn lab_broken_range_refused() {
     let page = |range: &str| {
@@ -1256,16 +1268,18 @@ fn lab_broken_range_refused() {
     }
 }
 
-/// Ревью диффа S1-28, п. 1 (`measurements.md` §14): Indexed у сетки (тип 4, два сплошных
-/// треугольника, таблица ревьюера). База Lab — по стандарту (ISO 32000-1 §8.6.6.3: байт в
-/// `/Range` базы): рендер = рендер тех же цветов прямо в Lab, с `pdf.by_standard` (у
-/// двойника — без). База ICCBased не на Lab с `/Range` шире [0, 1] — как gs и сплошная
-/// заливка S1-15: запись b/255 (= прямые цвета b/255 в sRGB без `/Range`), с
-/// `pdf.content`; с `/Range` [0, 1] — без предупреждения. `/Range`, не накрывающий [0, 1]
-/// (gs запись не ограничивает, перевод вершины S1-15 зажимает), — `NotReady` с видом.
+/// Diff review of S1-28, item 1 (`measurements.md` §14): Indexed in a mesh (type 4, two solid
+/// triangles, the reviewer's table). A Lab base is by the standard (ISO 32000-1 §8.6.6.3: the byte
+/// in the base's `/Range`): the render = the render of the same colours directly in Lab, with
+/// `pdf.by_standard` (the twin without). An ICCBased base not on Lab with `/Range` wider than [0,
+/// 1] is as in gs and the solid fill of S1-15: the record b/255 (= direct colours b/255 in sRGB
+/// without `/Range`), with `pdf.content`; with `/Range` [0, 1] without a warning. A `/Range` that
+/// does not cover [0, 1] (gs does not limit the record, the vertex conversion of S1-15 clamps) is
+/// `NotReady` with a kind.
 ///
-/// S1-50, посадка 2: база Lab D65 — с видом Ц2 в наборе как прежде; по стандарту у обоих
-/// рендеров ещё запись Ц2 (счёт > 0), а запись правила Indexed — только у своего.
+/// S1-50, landing 2: a Lab D65 base with the kind Ts2 in the set as before; by the standard both
+/// renders also have the Ts2 record (count > 0), while the record of the Indexed rule is only in
+/// the own one.
 #[test]
 fn mesh_indexed_bases() {
     let warned = |r: &Rendered, code: &str| r.warnings.iter().any(|w| w.code == code);
@@ -1334,10 +1348,10 @@ fn mesh_indexed_bases() {
     assert!(own.warnings.is_empty(), "{:?}", own.warnings);
 }
 
-/// Ревью диффа S1-28, п. 3 (`measurements.md` §14): в мягкой маске (`/S /Luminosity`,
-/// группа `/CS /DeviceGray`) Lab — готов (в том числе `/Range` шире ±128), ICCBased не на
-/// Lab с `/Range` за [0, 1] — `NotReady` «R9 приближённо» с видом (свой ≠ gs двойника);
-/// с `/Range` внутри [0, 1] — готов.
+/// Diff review of S1-28, item 3 (`measurements.md` §14): in a soft mask (`/S /Luminosity`, group
+/// `/CS /DeviceGray`) Lab is ready (including `/Range` wider than ±128), ICCBased not on Lab with
+/// `/Range` beyond [0, 1] is `NotReady` 'R9 approximate' with a kind (own ≠ the gs of the twin);
+/// with `/Range` inside [0, 1] it is ready.
 #[test]
 fn shading_in_soft_mask_kinds() {
     let masked = |space: &str, c0: &str, c1: &str, profile: Option<Vec<u8>>| {
@@ -1399,10 +1413,10 @@ fn shading_in_soft_mask_kinds() {
     );
 }
 
-/// Ревью диффа S1-28, п. 8 (`measurements.md` §9): значение функции в вершине сетки типа 5
-/// вне [0, 1] — ограничение по стандарту (ISO 32000-1 табл. 83); `pdf.by_standard` — у
-/// DeviceCMYK (gs значение не ограничивает и заворачивает), у DeviceGray и DeviceRGB — нет
-/// (перевод в устройство зажимает сам, разницы с gs нет).
+/// Diff review of S1-28, item 8 (`measurements.md` §9): the value of the function at a vertex of a
+/// type 5 mesh outside [0, 1] is limited by the standard (ISO 32000-1 Table 83); `pdf.by_standard`
+/// is for DeviceCMYK (gs does not limit the value and wraps it), not for DeviceGray and DeviceRGB
+/// (the conversion to the device clamps by itself, no difference from gs).
 #[test]
 fn mesh_vertex_limit_warns_where_visible() {
     for (space, c1, warn) in [
@@ -1425,8 +1439,8 @@ fn mesh_vertex_limit_warns_where_visible() {
             Vec::new(),
         );
         let r = draw(&pdf, false).unwrap();
-        // Записи вида Ц1 (бриф S1-50, посадка 1: DeviceGray шейдинга — K = 1 − g, событие
-        // по таблице функции) — не о пределе вершин: здесь не считаются.
+        // The records of kind Ts1 (brief S1-50, landing 1: the DeviceGray of a shading is K = 1 −
+        // g, an event by the function table) are not about the vertex limit: not counted here.
         let gray = |t: &str| {
             t.starts_with(ifpdf_render::GRAY_BY_STANDARD)
                 || t.starts_with(ifpdf_render::GRAY_FIRST_BY_STANDARD)
@@ -1439,690 +1453,5 @@ fn mesh_vertex_limit_warns_where_visible() {
             "{space}: {:?}",
             r.warnings
         );
-    }
-}
-
-// S1-70, снимок страниц (`docs/tasks/S1-70/design.md` §3): 2 000 случайных страниц
-// шейдингов типов 2, 3, 4–7 с поворотом CTM и обтравкой, 8 и 16 бит, малое разрешение, и
-// 200 страниц дальнего пути (§7.6); рендер по стандарту и в режиме gs, выход — пластины и
-// записи. Сверка двух выходов — классы отличий (решение 2026-11-27 об эталоне: краевой
-// пиксель или ±1 уровень). Пути — из переменных окружения, тесты `#[ignore]`.
-
-/// Splitmix64 снимка: закреплённое зерно — те же входы.
-struct SnapRng(u64);
-
-impl SnapRng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: u64) -> usize {
-        (self.next() % n) as usize
-    }
-
-    /// Равномерно в [a, b).
-    fn f(&mut self, a: f64, b: f64) -> f64 {
-        a + (b - a) * ((self.next() >> 11) as f64 / (1u64 << 53) as f64)
-    }
-}
-
-fn snap_dir(var: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var(var).unwrap_or_else(|_| panic!("нет {var}")))
-}
-
-fn snap_num(v: f64) -> String {
-    format!("{v:.4}")
-}
-
-/// Функция типа 2 CMYK со случайными концами и показателем.
-fn snap_function(g: &mut SnapRng) -> String {
-    let c: Vec<String> = (0..8).map(|_| snap_num(g.f(0.0, 1.0))).collect();
-    let n = ["1", "2", "0.5"][g.below(3)];
-    format!(
-        "<< /FunctionType 2 /Domain [0 1] /C0 [{}] /C1 [{}] /N {n} >>",
-        c[..4].join(" "),
-        c[4..].join(" ")
-    )
-}
-
-fn snap_color(g: &mut SnapRng, func: bool) -> Vec<f64> {
-    if func {
-        vec![g.f(0.0, 1.0)]
-    } else {
-        (0..4).map(|_| g.f(0.0, 1.0)).collect()
-    }
-}
-
-/// Сетка типа 4–7: случайные треугольники, решётка с дрожью, патчи-прямоугольники с дрожью
-/// контрольных точек; цвета CMYK или параметр функции.
-fn snap_mesh(g: &mut SnapRng, kind: u8) -> Vec<u8> {
-    let func = g.below(3) == 0;
-    let mut mesh = if func {
-        meshes::Mesh::with_function(kind, &snap_function(g))
-    } else {
-        meshes::Mesh::cmyk(kind)
-    };
-    let mut records = Vec::new();
-    match kind {
-        4 => {
-            for _ in 0..3 * (1 + g.below(4)) {
-                records.push(meshes::Record {
-                    flag: Some(0),
-                    points: vec![(g.f(0.0, 255.0), g.f(0.0, 255.0))],
-                    colors: vec![snap_color(g, func)],
-                });
-            }
-        }
-        5 => {
-            let (cols, rows) = (2 + g.below(3), 2 + g.below(3));
-            mesh.extra = format!(" /VerticesPerRow {cols}");
-            let (mut points, mut colors) = (Vec::new(), Vec::new());
-            for r in 0..rows {
-                for c in 0..cols {
-                    let x = 10.0 + 180.0 * c as f64 / (cols - 1) as f64 + g.f(-15.0, 15.0);
-                    let y = 10.0 + 180.0 * r as f64 / (rows - 1) as f64 + g.f(-15.0, 15.0);
-                    points.push((x.clamp(0.0, 255.0), y.clamp(0.0, 255.0)));
-                    colors.push(snap_color(g, func));
-                }
-            }
-            records.push(meshes::Record {
-                flag: None,
-                points,
-                colors,
-            });
-        }
-        _ => {
-            for _ in 0..1 + g.below(3) {
-                let (x0, y0) = (g.f(0.0, 150.0), g.f(0.0, 150.0));
-                let (x1, y1) = (x0 + g.f(10.0, 100.0), y0 + g.f(10.0, 100.0));
-                let mut points = meshes::rect_points(x0, y0, x1, y1);
-                if kind == 7 {
-                    points.extend(meshes::rect_inner(x0, y0, x1, y1));
-                }
-                let j = g.f(0.0, 30.0);
-                for p in &mut points {
-                    p.0 = (p.0 + g.f(-j, j)).clamp(0.0, 255.0);
-                    p.1 = (p.1 + g.f(-j, j)).clamp(0.0, 255.0);
-                }
-                let colors = (0..4).map(|_| snap_color(g, func)).collect();
-                records.push(meshes::Record {
-                    flag: Some(0),
-                    points,
-                    colors,
-                });
-            }
-        }
-    }
-    mesh.stream(&records)
-}
-
-fn snap_shading(g: &mut SnapRng, kind: u8) -> Vec<u8> {
-    let ext = ["false false", "true false", "false true", "true true"][g.below(4)];
-    match kind {
-        2 => {
-            let c: Vec<String> = (0..4).map(|_| snap_num(g.f(-50.0, 250.0))).collect();
-            t2("/DeviceCMYK", &c.join(" "), ext, &snap_function(g), "").into_bytes()
-        }
-        3 => {
-            let c: Vec<String> = [
-                (-20.0, 220.0),
-                (-20.0, 220.0),
-                (0.0, 60.0),
-                (-20.0, 220.0),
-                (-20.0, 220.0),
-                (0.0, 150.0),
-            ]
-            .iter()
-            .map(|&(a, b)| snap_num(g.f(a, b)))
-            .collect();
-            t3("/DeviceCMYK", &c.join(" "), ext, &snap_function(g), "").into_bytes()
-        }
-        _ => snap_mesh(g, kind),
-    }
-}
-
-fn snap_clip(g: &mut SnapRng) -> String {
-    let c: Vec<String> = [(-20.0, 150.0), (-20.0, 150.0), (5.0, 150.0), (5.0, 150.0)]
-        .iter()
-        .map(|&(a, b)| snap_num(g.f(a, b)))
-        .collect();
-    format!("{} re W n ", c.join(" "))
-}
-
-/// Обтравка до CTM, поворот с масштабом вокруг центра страницы, обтравка после.
-fn snap_env(g: &mut SnapRng) -> String {
-    let mut env = String::new();
-    if g.below(2) == 0 {
-        env += &snap_clip(g);
-    }
-    if g.below(3) != 0 {
-        let a = if g.below(3) == 0 {
-            g.below(4) as f64 * std::f64::consts::FRAC_PI_2
-        } else {
-            g.f(0.0, std::f64::consts::TAU)
-        };
-        let s = g.f(0.5, 2.0);
-        let (c, sn) = (s * a.cos(), s * a.sin());
-        let (tx, ty) = (
-            100.0 - 100.0 * c + 100.0 * sn,
-            100.0 - 100.0 * sn - 100.0 * c,
-        );
-        let m = [c, sn, -sn, c, tx, ty].map(snap_num);
-        env += &format!("{} cm ", m.join(" "));
-    }
-    if g.below(3) == 0 {
-        env += &snap_clip(g);
-    }
-    env
-}
-
-fn snap_pdf(content: &str, shading: Vec<u8>) -> Vec<u8> {
-    let mut pdf = Pdf::new("0 0 200 200", content);
-    pdf.resources = "/Shading << /Sh0 5 0 R >>".into();
-    pdf.objects.push(shading);
-    pdf.bytes()
-}
-
-/// Дальний путь: осевой при CTM `[s b −s d 0 0]` (как s76 и `huge_terms_*`), s от 10⁴ до
-/// 2·10⁷ (прежний код при больших s идёт минуты на страницу), с обтравкой и без.
-fn snap_far(g: &mut SnapRng) -> Vec<u8> {
-    let s = 10f64.powf(g.f(4.0, 7.3)).round();
-    snap_far_at(g, s)
-}
-
-/// Страница дальнего пути при масштабе `s`.
-fn snap_far_at(g: &mut SnapRng, s: f64) -> Vec<u8> {
-    let cm = match g.below(3) {
-        0 => [s, 0.0, -s, 1.0],
-        1 => [s, s, -s, -(s - 1.0)],
-        _ => [s, g.below(2) as f64, -s, 1.0 + g.below(2) as f64],
-    };
-    let x = |g: &mut SnapRng| snap_num(g.f(-2.0, 2.0));
-    let y = |g: &mut SnapRng| snap_num(g.f(-20.0, 220.0));
-    let axis = format!("{} {} {} {}", x(g), y(g), x(g), y(g));
-    let ext = ["false false", "true false", "false true", "true true"][g.below(4)];
-    let function = if g.below(2) == 0 {
-        cases::FL.to_string()
-    } else {
-        snap_function(g)
-    };
-    let clip = if g.below(2) == 0 {
-        snap_clip(g)
-    } else {
-        String::new()
-    };
-    let content = format!(
-        "{clip}{} {} {} {} 0 0 cm /Sh0 sh",
-        cm[0], cm[1], cm[2], cm[3]
-    );
-    snap_pdf(
-        &content,
-        t2("/DeviceCMYK", &axis, ext, &function, "").into_bytes(),
-    )
-}
-
-/// Генератор входов: `pages/p<n>_t<тип>_d<dpi>_b<бит>.pdf` (2 000) и
-/// `far/f<n>_d<dpi>_b<бит>.pdf` (200).
-#[test]
-#[ignore]
-fn snap_pages_inputs() {
-    let root = snap_dir("SNAP_IN");
-    let (pages, far) = (root.join("pages"), root.join("far"));
-    std::fs::create_dir_all(&pages).unwrap();
-    std::fs::create_dir_all(&far).unwrap();
-    let mut g = SnapRng(0x5170_0003);
-    for i in 0..2000 {
-        let kind = [2u8, 3, 4, 5, 6, 7][g.below(6)];
-        let env = snap_env(&mut g);
-        let pdf = snap_pdf(&format!("q {env}/Sh0 sh Q"), snap_shading(&mut g, kind));
-        let dpi = [9, 18, 24, 36, 50][g.below(5)];
-        let bits = [8, 16][g.below(2)];
-        let name = format!("p{i:04}_t{kind}_d{dpi}_b{bits}.pdf");
-        std::fs::write(pages.join(name), pdf).unwrap();
-    }
-    for i in 0..200 {
-        let pdf = snap_far(&mut g);
-        let dpi = [9, 18, 36][g.below(3)];
-        let bits = [8, 16][g.below(2)];
-        std::fs::write(far.join(format!("f{i:03}_d{dpi}_b{bits}.pdf")), pdf).unwrap();
-    }
-}
-
-/// Выход страницы: `err …`, или `ok W H`, пластины (`plane имя байт-на-отсчёт длина` и
-/// отсчёты LE) и записи (`warn …`).
-fn snap_render(pdf: &[u8], dpi: u32, sixteen: bool, gs: bool) -> Vec<u8> {
-    let mut o = Options::new(dpi);
-    if sixteen {
-        o.bits = ifpdf_render::Bits::Sixteen;
-    }
-    o.gs_mode = gs;
-    o.threads = 1;
-    let doc = open(pdf);
-    let page = doc.page(1).unwrap().unwrap();
-    let mut out = Vec::new();
-    match render(&doc, &page, &o) {
-        Err(e) => out.extend_from_slice(format!("err {e:?}\n").as_bytes()),
-        Ok(r) => {
-            out.extend_from_slice(
-                format!("ok {} {}\n", r.plates.width, r.plates.height).as_bytes(),
-            );
-            for p in &r.plates.planes {
-                let (wide, bytes): (u8, Vec<u8>) = match &p.samples {
-                    Samples::U8(v) => (1, v.clone()),
-                    Samples::U16(v) => (2, v.iter().flat_map(|x| x.to_le_bytes()).collect()),
-                };
-                let name = String::from_utf8_lossy(p.name.as_bytes()).into_owned();
-                out.extend_from_slice(format!("plane {name} {wide} {}\n", bytes.len()).as_bytes());
-                out.extend_from_slice(&bytes);
-                out.push(b'\n');
-            }
-            for w in &r.warnings {
-                out.extend_from_slice(format!("warn {w:?}\n").as_bytes());
-            }
-        }
-    }
-    out
-}
-
-/// Рендер всех входов `$SNAP_IN` в `$SNAP_OUT` (`<имя>.std.bin`, `<имя>.gs.bin`);
-/// `$SNAP_SET` — только `pages` или `far`, `$SNAP_THREADS` — потоков (4).
-#[test]
-#[ignore]
-fn snap_pages() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let (input, output) = (snap_dir("SNAP_IN"), snap_dir("SNAP_OUT"));
-    let only = std::env::var("SNAP_SET").ok();
-    let mut jobs = Vec::new();
-    for set in ["pages", "far"] {
-        if only.as_deref().is_some_and(|o| o != set) {
-            continue;
-        }
-        let Ok(list) = std::fs::read_dir(input.join(set)) else {
-            continue;
-        };
-        std::fs::create_dir_all(output.join(set)).unwrap();
-        let mut names: Vec<_> = list.map(|e| e.unwrap().path()).collect();
-        names.sort();
-        jobs.extend(names.into_iter().map(|p| (set, p)));
-    }
-    let threads = std::env::var("SNAP_THREADS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(4);
-    let next = AtomicUsize::new(0);
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
-                while let Some((set, path)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let stem = path.file_stem().unwrap().to_str().unwrap();
-                    let field = |c: char| {
-                        stem.split('_')
-                            .find_map(|f| f.strip_prefix(c)?.parse::<u32>().ok())
-                            .unwrap()
-                    };
-                    let (dpi, bits) = (field('d'), field('b'));
-                    let pdf = std::fs::read(path).unwrap();
-                    for (mode, gs) in [("std", false), ("gs", true)] {
-                        let t = std::time::Instant::now();
-                        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            snap_render(&pdf, dpi, bits == 16, gs)
-                        }))
-                        .unwrap_or_else(|_| b"panic\n".to_vec());
-                        let file = output.join(set).join(format!("{stem}.{mode}.bin"));
-                        std::fs::write(file, out).unwrap();
-                        let ms = t.elapsed().as_millis();
-                        if ms > 5000 {
-                            eprintln!("{stem}.{mode}: {ms} мс");
-                        }
-                    }
-                }
-            });
-        }
-    });
-    std::panic::set_hook(hook);
-}
-
-/// Разобранный выход страницы.
-struct SnapOut {
-    head: String,
-    planes: Vec<(String, usize, Vec<u8>)>,
-    warns: Vec<String>,
-}
-
-fn snap_parse(b: &[u8]) -> SnapOut {
-    let mut i = 0;
-    let line = |i: &mut usize| {
-        let e = b[*i..]
-            .iter()
-            .position(|&c| c == b'\n')
-            .map_or(b.len(), |p| *i + p);
-        let s = String::from_utf8_lossy(&b[*i..e]).into_owned();
-        *i = (e + 1).min(b.len());
-        s
-    };
-    let head = line(&mut i);
-    let (mut planes, mut warns) = (Vec::new(), Vec::new());
-    while i < b.len() {
-        let l = line(&mut i);
-        if let Some(rest) = l.strip_prefix("plane ") {
-            let mut it = rest.rsplitn(3, ' ');
-            let len: usize = it.next().unwrap().parse().unwrap();
-            let wide: usize = it.next().unwrap().parse().unwrap();
-            let name = it.next().unwrap().to_string();
-            planes.push((name, wide, b[i..i + len].to_vec()));
-            i += len + 1;
-        } else {
-            warns.push(l);
-        }
-    }
-    SnapOut {
-        head,
-        planes,
-        warns,
-    }
-}
-
-/// Отсчёт `k` пластины в единицах 8 бит ×257 (16 бит — как есть).
-fn snap_sample(p: &(String, usize, Vec<u8>), k: usize) -> i64 {
-    if p.1 == 2 {
-        i64::from(u16::from_le_bytes([p.2[2 * k], p.2[2 * k + 1]]))
-    } else {
-        i64::from(p.2[k]) * 257
-    }
-}
-
-/// Сверка `$SNAP_BEFORE` с `$SNAP_OUT` по каждому выходу: пиксели равные, отличные на
-/// ±1 уровень (≤ 257 в 16 битах), краевые (у края закрашенного в одном из выходов) и
-/// прочие; наибольшая разница; отличие записей. Итог — `$SNAP_OUT/compare.txt`.
-#[test]
-#[ignore]
-fn snap_pages_compare() {
-    let (before, after) = (snap_dir("SNAP_BEFORE"), snap_dir("SNAP_OUT"));
-    let mut report = String::new();
-    // Выходов, равных побайтно, с отличием, пикселей ±1, краевых, прочих; записей.
-    let mut total = [0u64; 7];
-    for set in ["pages", "far"] {
-        let Ok(list) = std::fs::read_dir(before.join(set)) else {
-            continue;
-        };
-        let mut names: Vec<_> = list.map(|e| e.unwrap().file_name()).collect();
-        names.sort();
-        for name in names {
-            let a = std::fs::read(before.join(set).join(&name)).unwrap();
-            let b = std::fs::read(after.join(set).join(&name)).unwrap_or_default();
-            total[0] += 1;
-            if a == b {
-                total[1] += 1;
-                continue;
-            }
-            total[2] += 1;
-            let (pa, pb) = (snap_parse(&a), snap_parse(&b));
-            let label = format!("{set}/{}", name.to_string_lossy());
-            if pa.head != pb.head || !pa.head.starts_with("ok ") {
-                report += &format!("{label}: голова «{}» → «{}»\n", pa.head, pb.head);
-                total[5] += 1;
-                continue;
-            }
-            let dims: Vec<usize> = pa.head[3..]
-                .split(' ')
-                .map(|v| v.parse().unwrap())
-                .collect();
-            let (w, h) = (dims[0], dims[1]);
-            let mut names: Vec<&String> =
-                pa.planes.iter().chain(&pb.planes).map(|p| &p.0).collect();
-            names.sort();
-            names.dedup();
-            let get = |o: &SnapOut, n: &String, k: usize| {
-                o.planes
-                    .iter()
-                    .find(|p| &p.0 == n)
-                    .map_or(0, |p| snap_sample(p, k))
-            };
-            let cov = |o: &SnapOut, k: usize| names.iter().any(|n| get(o, n, k) != 0);
-            let (ca, cb): (Vec<bool>, Vec<bool>) =
-                (0..w * h).map(|k| (cov(&pa, k), cov(&pb, k))).unzip();
-            let edge = |k: usize| {
-                let (x, y) = ((k % w) as i64, (k / w) as i64);
-                ca[k] != cb[k]
-                    || (-1..=1).any(|dy| {
-                        (-1..=1).any(|dx| {
-                            let (nx, ny) = (x + dx, y + dy);
-                            if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
-                                return false;
-                            }
-                            let q = ny as usize * w + nx as usize;
-                            ca[q] != ca[k] || cb[q] != cb[k]
-                        })
-                    })
-            };
-            let (mut one, mut edges, mut other, mut max) = (0u64, 0u64, 0u64, 0i64);
-            for k in 0..w * h {
-                let d = names
-                    .iter()
-                    .map(|n| (get(&pa, n, k) - get(&pb, n, k)).abs())
-                    .max()
-                    .unwrap_or(0);
-                if d == 0 {
-                    continue;
-                }
-                max = max.max(d);
-                if d <= 257 {
-                    one += 1;
-                } else if edge(k) {
-                    edges += 1;
-                } else {
-                    other += 1;
-                }
-            }
-            let warns = pa.warns != pb.warns;
-            total[3] += one;
-            total[4] += edges;
-            total[5] += other;
-            total[6] += u64::from(warns);
-            report += &format!(
-                "{label}: ±1 {one}, краевых {edges}, прочих {other}, наиб. {max}{}\n",
-                if warns {
-                    ", записи отличны"
-                } else {
-                    ""
-                }
-            );
-        }
-    }
-    let head = format!(
-        "выходов {}, равных {}, отличных {}; пикселей ±1 {}, краевых {}, прочих {}; \
-         выходов с другими записями {}\n",
-        total[0], total[1], total[2], total[3], total[4], total[5], total[6]
-    );
-    print!("{head}");
-    std::fs::write(after.join("compare.txt"), head + &report).unwrap();
-}
-
-/// Решения координатора (`review.md`, вопросы `stop.md` третьего и четвёртого заходов):
-/// дальний путь при s от 2·10⁷ до 10¹² — только новым кодом, без сверки с «до». Пять страниц
-/// `far5/w<n>_d<dpi>_b<бит>.pdf`, s = 2·10⁷, 10⁸, 10⁹, 10¹⁰, 10¹².
-#[test]
-#[ignore]
-fn snap_far_wide_inputs() {
-    let dir = snap_dir("SNAP_IN").join("far5");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mut g = SnapRng(0x5170_0005);
-    for (i, s) in [2e7, 1e8, 1e9, 1e10, 1e12].into_iter().enumerate() {
-        let pdf = snap_far_at(&mut g, s);
-        let dpi = [9, 18, 36][g.below(3)];
-        let bits = [8, 16][g.below(2)];
-        std::fs::write(dir.join(format!("w{i:02}_d{dpi}_b{bits}.pdf")), pdf).unwrap();
-    }
-}
-
-/// Исход страниц `$SNAP_IN/far5/` в режимах `$SNAP_MODE` (`std`, `gs`; нет — оба): время,
-/// `panic`, `err …`, `drawn` или `empty`, записи `pdf.gs_limit` и `pdf.by_standard`; сторож —
-/// `$SNAP_WATCH` секунд на рендер (нет — 60; дольше — `hang`). Итог — `$SNAP_OUT/far5.txt` и
-/// счёт исходов.
-#[test]
-#[ignore]
-fn snap_far_wide() {
-    let (input, output) = (snap_dir("SNAP_IN").join("far5"), snap_dir("SNAP_OUT"));
-    let only = std::env::var("SNAP_MODE").ok();
-    let watch = std::env::var("SNAP_WATCH")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(60);
-    std::fs::create_dir_all(&output).unwrap();
-    let mut names: Vec<_> = std::fs::read_dir(&input)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    names.sort();
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let mut report = String::new();
-    let mut count = std::collections::BTreeMap::<String, u32>::new();
-    let mut slowest = 0u128;
-    for path in names {
-        let stem = path.file_stem().unwrap().to_str().unwrap().to_string();
-        let field = |c: char| {
-            stem.split('_')
-                .find_map(|f| f.strip_prefix(c)?.parse::<u32>().ok())
-                .unwrap()
-        };
-        let (dpi, bits) = (field('d'), field('b'));
-        let pdf = std::fs::read(&path).unwrap();
-        for (mode, gs) in [("std", false), ("gs", true)] {
-            if only.as_deref().is_some_and(|m| m != mode) {
-                continue;
-            }
-            let (tx, rx) = std::sync::mpsc::channel();
-            let pdf = pdf.clone();
-            let t = std::time::Instant::now();
-            std::thread::spawn(move || {
-                let out = std::panic::catch_unwind(|| {
-                    let mut o = Options::new(dpi);
-                    if bits == 16 {
-                        o.bits = ifpdf_render::Bits::Sixteen;
-                    }
-                    o.gs_mode = gs;
-                    o.threads = 1;
-                    let doc = open(&pdf);
-                    let page = doc.page(1).unwrap().unwrap();
-                    match render(&doc, &page, &o) {
-                        Err(Error::Limit { what, .. }) => format!("err Limit({what})"),
-                        Err(e) => format!("err {e:?}"),
-                        Ok(r) => {
-                            let drawn = r.plates.planes.iter().any(|p| match &p.samples {
-                                Samples::U8(v) => v.iter().any(|&x| x != 0),
-                                Samples::U16(v) => v.iter().any(|&x| x != 0),
-                            });
-                            let mut s = if drawn { "drawn" } else { "empty" }.to_string();
-                            for code in ["pdf.gs_limit", "pdf.by_standard"] {
-                                if r.warnings.iter().any(|w| w.code == code) {
-                                    s += &format!(" {code}");
-                                }
-                            }
-                            s
-                        }
-                    }
-                })
-                .unwrap_or_else(|_| "panic".to_string());
-                let _ = tx.send(out);
-            });
-            let out = rx
-                .recv_timeout(std::time::Duration::from_secs(watch))
-                .unwrap_or_else(|_| "hang".to_string());
-            let ms = t.elapsed().as_millis();
-            slowest = slowest.max(ms);
-            *count.entry(format!("{mode} {out}")).or_default() += 1;
-            report += &format!("{stem}.{mode} {ms} мс {out}\n");
-        }
-    }
-    std::panic::set_hook(hook);
-    let mut head = format!("наибольшее время {slowest} мс\n");
-    for (k, v) in &count {
-        head += &format!("{v} × {k}\n");
-    }
-    print!("{head}");
-    std::fs::write(output.join("far5.txt"), head + &report).unwrap();
-}
-
-/// Ревью диффа S1-70, п. 3: страницы для исключения зон подрезки сплошного куска рамкой
-/// (`research/26` §20.2 п. 5), редкого на случайных страницах снимка: оба ребра полосы
-/// уходят влево, левое пересекает левую вертикаль рамки и положе 1 : 128. Осевой (тип 2)
-/// с осью поперёк почти горизонтальных полос и радиальный (тип 3) с низом или верхом
-/// окружностей у левого края страницы; CTM — поворот на 0° или 180° с наклоном
-/// tg θ = ±1/k (k от 130 до 4 000) и масштабом вокруг центра страницы; края страницы
-/// (иногда обтравки) пересекают куски. Входы — `$SNAP_IN/pages/q<n>_t<тип>_d<dpi>_b<бит>.pdf`;
-/// рендер и сверка — [`snap_pages`], [`snap_pages_compare`].
-#[test]
-#[ignore]
-fn snap_frame_inputs() {
-    let pages = snap_dir("SNAP_IN").join("pages");
-    std::fs::create_dir_all(&pages).unwrap();
-    let mut g = SnapRng(0x5170_0008);
-    for i in 0..1500 {
-        let kind = [2u8, 3][g.below(2)];
-        let flip = g.below(2) == 1;
-        let k = 10f64.powf(g.f(130f64.log10(), 4000f64.log10()));
-        let sign = if g.below(2) == 0 { 1.0 } else { -1.0 };
-        let a = if flip { std::f64::consts::PI } else { 0.0 } + sign * (1.0 / k).atan();
-        let s = g.f(0.8, 1.6);
-        let (c, sn) = (s * a.cos(), s * a.sin());
-        let (tx, ty) = (
-            100.0 - 100.0 * c + 100.0 * sn,
-            100.0 - 100.0 * sn - 100.0 * c,
-        );
-        let m = [c, sn, -sn, c, tx, ty].map(snap_num).join(" ");
-        // Левый край страницы до CTM.
-        let edge = if flip {
-            100.0 + 100.0 / s
-        } else {
-            100.0 - 100.0 / s
-        };
-        let ext = ["false false", "true false", "false true", "true true"][g.below(4)];
-        let function = snap_function(&mut g);
-        let shading = if kind == 2 {
-            let x = snap_num(g.f(0.0, 200.0));
-            let y0 = g.f(-20.0, 220.0);
-            let y1 = y0 + sign * g.f(2.0, 60.0);
-            t2(
-                "/DeviceCMYK",
-                &format!("{x} {} {x} {}", snap_num(y0), snap_num(y1)),
-                ext,
-                &function,
-                "",
-            )
-        } else {
-            let r1 = g.f(40.0, 400.0);
-            let low = g.f(100.0 - 100.0 / s, 100.0 + 100.0 / s);
-            let cy = if g.below(2) == 0 { low + r1 } else { low - r1 };
-            let cx = edge + g.f(-15.0, 15.0);
-            let c: Vec<String> = [
-                cx + g.f(-3.0, 3.0),
-                cy + g.f(-3.0, 3.0),
-                r1 * g.f(0.0, 0.95),
-                cx,
-                cy,
-                r1,
-            ]
-            .map(snap_num)
-            .to_vec();
-            t3("/DeviceCMYK", &c.join(" "), ext, &function, "")
-        };
-        let clip = if g.below(4) == 0 {
-            snap_clip(&mut g)
-        } else {
-            String::new()
-        };
-        let content = format!("q {clip}{m} cm /Sh0 sh Q");
-        let pdf = snap_pdf(&content, shading.into_bytes());
-        let dpi = [72, 100, 150][g.below(3)];
-        let bits = [8, 16][g.below(2)];
-        let name = format!("q{i:04}_t{kind}_d{dpi}_b{bits}.pdf");
-        std::fs::write(pages.join(name), pdf).unwrap();
     }
 }

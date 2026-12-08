@@ -1,5 +1,5 @@
-//! Заявка PDF/A: `pdfaid:part` и `pdfaid:conformance` в XMP каталога (ISO 19005-2, 6.6.4;
-//! ч.1 — 6.7.11) — чтение и снятие (бриф S1-60, раздел API).
+//! The PDF/A claim: `pdfaid:part` and `pdfaid:conformance` in the catalog XMP (ISO 19005-2, 6.6.4;
+//! part 1 — 6.7.11) — reading and removal (brief S1-60, the API section).
 use ifpdf_conform::{Carrier, Claim, Error};
 use ifpdf_cos::filter::Work;
 use ifpdf_cos::{Body, Bytes, Dict, ObjId, Object, Put, Store, Stream, StreamData};
@@ -9,13 +9,13 @@ use ifpdf_xmp::{Packet, Value};
 /// URI of the `pdfaid` namespace (ISO 19005-1, 6.7.11).
 pub const PDFAID: &str = "http://www.aiim.org/pdfa/ns/id/";
 
-/// Свойства `pdfaid`, которые снимает [`drop_pdfaid`].
+/// The `pdfaid` properties that [`drop_pdfaid`] removes.
 const PROPERTIES: [&str; 4] = ["part", "conformance", "amd", "corr"];
 
-/// Отказ снятия заявки.
+/// A refusal to remove the claim.
 const XMP: &str = "pdfa.xmp";
 
-/// Поток `/Metadata` каталога: номер (если косвенный) и поток.
+/// The catalog `/Metadata` stream: the number (if indirect) and the stream.
 pub(crate) fn metadata_stream(
     catalog: &Dict,
     get: impl Fn(ObjId) -> Option<Body>,
@@ -29,7 +29,7 @@ pub(crate) fn metadata_stream(
     }
 }
 
-/// Распакованный пакет потока; фильтр изображения или ошибка распаковки — `None`.
+/// The decompressed packet of a stream; an image filter or a decompression error — `None`.
 fn packet_bytes(store: &Store, stream: &Stream) -> Option<Vec<u8>> {
     let budget = ifpdf_xmp::XMP_BUDGET;
     let mut bytes = Vec::new();
@@ -41,7 +41,7 @@ fn packet_bytes(store: &Store, stream: &Stream) -> Option<Vec<u8>> {
     decoded.image.is_none().then_some(bytes)
 }
 
-/// Простое текстовое значение верхнего свойства `pdfaid:<name>`.
+/// The simple text value of the top property `pdfaid:<name>`.
 fn text<'p>(packet: &'p Packet, name: &str) -> Option<&'p str> {
     match &packet.get(PDFAID, name)?.value {
         Value::Text(text) => Some(text.as_str()),
@@ -49,8 +49,9 @@ fn text<'p>(packet: &'p Packet, name: &str) -> Option<&'p str> {
     }
 }
 
-/// Заявки файла: одна или ни одной. Пакет не читается, не разбирается или значения не
-/// образуют часть набора — заявки нет (нарушения идентификации ищут правила 6.6.4).
+/// The claims of a file: one or none. The packet is not read, not parsed or the values do not form
+/// a part of the set — there is no claim (the identification violations are sought by the 6.6.4
+/// rules).
 pub(crate) fn claims(doc: &Document) -> Vec<Claim> {
     let get = |id| doc.get(id).ok().flatten().map(|parsed| parsed.body.clone());
     let Some((_, stream)) = metadata_stream(doc.catalog(), get) else {
@@ -76,9 +77,10 @@ pub(crate) fn claims(doc: &Document) -> Vec<Claim> {
     }]
 }
 
-/// Снять заявку: свойства `pdfaid` (`part`, `conformance`, `amd`, `corr`) удаляются на
-/// месте (`ifpdf_xmp::remove`, остальные байты пакета — как были), поток `/Metadata`
-/// кладётся заново без `/Filter` (`StreamData::Encoded`). Свойств нет — ничего не меняется.
+/// Remove the claim: the `pdfaid` properties (`part`, `conformance`, `amd`, `corr`) are deleted in
+/// place (`ifpdf_xmp::remove`, the other bytes of the packet — as they were), the `/Metadata`
+/// stream is laid down anew without `/Filter` (`StreamData::Encoded`). No properties — nothing
+/// changes.
 pub(crate) fn drop_pdfaid(batch: &mut Batch<'_>, _claim: &Claim) -> Result<(), Error> {
     let store = batch.store();
     let root = store.root().ok_or_else(|| Error::new(XMP, "no catalog"))?;
@@ -109,7 +111,7 @@ pub(crate) fn drop_pdfaid(batch: &mut Batch<'_>, _claim: &Claim) -> Result<(), E
     if doomed.is_empty() {
         return Ok(());
     }
-    // С конца: удаление не сдвигает места свойств, которые лежат раньше.
+    // From the end: a deletion does not shift the places of the properties that lie earlier.
     doomed.sort_by_key(|property| std::cmp::Reverse(property.whole.start));
     for property in doomed {
         bytes = ifpdf_xmp::remove(&bytes, &packet, property)

@@ -1,14 +1,14 @@
-//! Чтение объектов прогоном: только через `Document::get`, `value` и API модели, с
-//! памятью прогона по `ObjId` (бриф S1-12, п. 9).
+//! Reading objects by the run: only through `Document::get`, `value` and the model API, with the
+//! run memory by `ObjId` (brief S1-12, item 9).
 use ifpdf_model::{Error, ObjId, Object, Value};
 
-/// Разыменование через память прогона.
+/// Dereferencing through the run memory.
 pub(crate) trait Reads {
-    /// Косвенный объект как значение; `None` — объект отсутствует (§7.3.10).
+    /// An indirect object as a value; `None` means the object is missing (§7.3.10).
     fn fetch(&mut self, id: ObjId) -> Result<Option<Value>, Error>;
 }
 
-/// Значение после разыменования ссылки; ссылка на отсутствующий — `None`.
+/// The value after dereferencing a reference; a reference to a missing object gives `None`.
 pub(crate) fn resolve(reads: &mut dyn Reads, value: Value) -> Result<Option<Value>, Error> {
     match value.object() {
         Some(Object::Ref(id)) => reads.fetch(*id),
@@ -16,7 +16,7 @@ pub(crate) fn resolve(reads: &mut dyn Reads, value: Value) -> Result<Option<Valu
     }
 }
 
-/// Число: целое или вещественное.
+/// A number: an integer or a real.
 pub(crate) fn number(object: &Object) -> Option<f64> {
     match object {
         Object::Int(value) => Some(*value as f64),
@@ -25,10 +25,10 @@ pub(crate) fn number(object: &Object) -> Option<f64> {
     }
 }
 
-/// Число по чтению Ghostscript (`docs/research/21_gs_fill_rules.md` §1.1; бриф S1-14,
-/// Р15): вещественное — значение `float32` разбора gs, целое — точно. Второе — предел
-/// чтения gs (у вещественного |целая часть| ≥ 2³¹, у целого |n| > 2³² − 1): тогда
-/// значение точное, по стандарту.
+/// A number as Ghostscript reads it (`docs/research/21_gs_fill_rules.md` §1.1; brief S1-14, R15): a
+/// real is the `float32` value of the gs parse, an integer is exact. The second is the gs read
+/// limit (for a real |integer part| ≥ 2³¹, for an integer |n| > 2³² − 1): then the value is exact,
+/// by the standard.
 pub(crate) fn gs_number(object: &Object) -> Option<(f64, bool)> {
     match object {
         Object::Int(value) => Some((*value as f64, value.unsigned_abs() > u64::from(u32::MAX))),
@@ -47,18 +47,19 @@ pub(crate) fn gs_number(object: &Object) -> Option<(f64, bool)> {
     }
 }
 
-/// Элементов значения: само значение и всё вложенное — вес операнда на стеке и копии
-/// значения в памяти прогона.
+/// The elements of a value: the value itself and everything nested: the weight of an operand on the
+/// stack and of a copy of the value in the run memory.
 pub(crate) fn items(object: &Object) -> usize {
     measure(object).0
 }
 
-/// Элементы значения и оценка его памяти в байтах: узлы `Object`, буферы массивов и
-/// словарей, байты имён и строк (без общих частей — потока данных файла).
+/// The elements of a value and an estimate of its memory in bytes: the `Object` nodes, the buffers
+/// of arrays and dictionaries, the bytes of names and strings (without the shared parts, the file's
+/// stream data).
 pub(crate) fn measure(object: &Object) -> (usize, usize) {
     const NODE: usize = std::mem::size_of::<Object>();
     const PAIR: usize = std::mem::size_of::<(ifpdf_model::Name, Object)>() + 4;
-    /// Ребёнок узла: массив и словарь — в стек обхода, скаляр — сразу.
+    /// A child of a node: an array and a dictionary go to the walk stack, a scalar at once.
     fn child<'a>(
         child: &'a Object,
         stack: &mut Vec<&'a Object>,
@@ -73,7 +74,7 @@ pub(crate) fn measure(object: &Object) -> (usize, usize) {
             }
         }
     }
-    // Скаляр — без стека обхода (бриф S1-37, Р8: без выделения на каждый операнд).
+    // A scalar without the walk stack (brief S1-37, R8: no allocation per operand).
     if !matches!(object, Object::Array(_) | Object::Dict(_)) {
         return (1, NODE + heap(object));
     }
@@ -104,25 +105,26 @@ pub(crate) fn measure(object: &Object) -> (usize, usize) {
     (count, bytes)
 }
 
-/// Мера поддерева прямого словаря `dict` (бриф S1-31, Р4): элементы и оценка памяти в
-/// байтах. Так прогон считает прямое значение страницы в чужом держателе — словарь
-/// прямой страницы в `/Kids` или унаследованный прямой `/Resources` (Р1 (б)).
+/// The measure of the subtree of a direct dictionary `dict` (brief S1-31, R4): the elements and a
+/// memory estimate in bytes. This is how the run counts a direct value of a page in a foreign
+/// holder: the dictionary of a direct page in `/Kids` or an inherited direct `/Resources` (R1 (b)).
 ///
-/// Элементы — по правилу `Parsed::items` парсера: пары словарей и элементы массивов на
-/// всех уровнях, ссылки не разворачиваются, не меньше 1. Это узлы [`measure`] без
-/// самого словаря. Без повторов ключей мера равна `Parsed::items` того же словаря как
-/// косвенного объекта. При повторе ключа она меньше на всю отброшенную пару вместе с
-/// элементами её значения: парсер разбирает и считает отброшенное, а в словаре остаётся
-/// только первое значение (у `<</A 5 /A [1 2 3]>>` — на 4).
+/// The elements are by the rule `Parsed::items` of the parser: the dictionary pairs and the array
+/// elements at all levels, references are not expanded, at least 1. These are the nodes of
+/// [`measure`] without the dictionary itself. Without repeated keys the measure equals
+/// `Parsed::items` of the same dictionary as an indirect object. With a repeated key it is smaller
+/// by the whole dropped pair together with the elements of its value: the parser parses and counts
+/// the dropped one, and the dictionary keeps only the first value (for `<</A 5 /A [1 2 3]>>`, by
+/// 4).
 ///
-/// Память — как у [`measure`] того же словаря как значения.
+/// The memory is as for [`measure`] of the same dictionary as a value.
 pub(crate) fn subtree(dict: &ifpdf_model::Dict) -> (usize, usize) {
     const NODE: usize = std::mem::size_of::<Object>();
     const PAIR: usize = std::mem::size_of::<(ifpdf_model::Name, Object)>() + 4;
     let mut items = 0usize;
     let mut bytes = NODE;
     for (name, value) in dict.iter() {
-        // Узлы значения: сама пара и всё вложенное в её значение.
+        // The nodes of a value: the pair itself and everything nested in its value.
         let (nodes, size) = measure(value);
         items = items.saturating_add(nodes);
         bytes = bytes.saturating_add(PAIR + round(16 + name.as_bytes().len()) + size - NODE);
@@ -130,16 +132,16 @@ pub(crate) fn subtree(dict: &ifpdf_model::Dict) -> (usize, usize) {
     (items.max(1), bytes)
 }
 
-/// Оценка временной памяти разбора значения не больше чем из `items` элементов:
-/// узел или пара словаря на элемент с запасом на удвоение буфера при росте. Нужна,
-/// когда разбор отказал и готового значения для [`measure`] нет.
+/// An estimate of the temporary memory of parsing a value of at most `items` elements: a node or a
+/// dictionary pair per element with headroom for doubling the buffer on growth. It is needed when
+/// the parse refused and there is no finished value for [`measure`].
 pub(crate) fn bound(items: usize) -> usize {
     const NODE: usize = std::mem::size_of::<Object>();
     const PAIR: usize = std::mem::size_of::<(ifpdf_model::Name, Object)>() + 4;
     items.saturating_mul(2 * NODE.max(PAIR))
 }
 
-/// Байты в куче у скалярного значения: имя — `Arc<[u8]>`, строка — буфер.
+/// The heap bytes of a scalar value: a name is `Arc<[u8]>`, a string is a buffer.
 fn heap(object: &Object) -> usize {
     match object {
         Object::Name(name) => round(16 + name.as_bytes().len()),
@@ -148,13 +150,13 @@ fn heap(object: &Object) -> usize {
     }
 }
 
-/// Размер блока кучи: кратно 16.
+/// The size of a heap block: a multiple of 16.
 fn round(bytes: usize) -> usize {
     bytes.div_ceil(16) * 16
 }
 
-/// Оценка памяти разобранного объекта в байтах (как [`measure`]); данные потока —
-/// срез файла, их нет.
+/// An estimate of the memory of a parsed object in bytes (as [`measure`]); the stream data is a
+/// slice of the file, so it is not counted.
 pub(crate) fn parsed_bytes(parsed: &ifpdf_model::Parsed) -> usize {
     let body = match &parsed.body {
         ifpdf_model::Body::Object(object) => measure(object).1,
@@ -177,8 +179,8 @@ mod tests {
     use super::*;
     use ifpdf_model::{Bytes, Document, Limits};
 
-    /// Файл: каталог 1, узел 2, страница 3, содержимое 4; тело `body` — объект 5 и
-    /// прямое значение `/V` объекта 6.
+    /// A file: the catalog 1, the node 2, the page 3, the content 4; the body `body` is object 5
+    /// and the direct value `/V` of object 6.
     fn file(body: &str) -> Vec<u8> {
         let objects = [
             "<</Type /Catalog /Pages 2 0 R>>".to_string(),
@@ -206,30 +208,28 @@ mod tests {
         out
     }
 
-    /// `Parsed::items` тела как косвенного объекта 5 и мера того же тела прямым
-    /// значением в объекте 6; ещё — память меры против [`measure`] словаря.
+    /// `Parsed::items` of the body as indirect object 5 and the measure of the same body as a
+    /// direct value in object 6; also the memory of the measure against [`measure`] of the
+    /// dictionary.
     fn both(body: &str) -> (usize, usize) {
-        let doc = Document::open(Bytes::from(file(body)), &Limits::default()).expect("файл");
-        let parsed = doc
-            .get(ObjId::new(5, 0))
-            .expect("разбор")
-            .expect("объект 5");
+        let doc = Document::open(Bytes::from(file(body)), &Limits::default()).expect("file");
+        let parsed = doc.get(ObjId::new(5, 0)).expect("parse").expect("object 5");
         let holder = doc
             .value(ObjId::new(6, 0))
-            .expect("разбор")
-            .expect("объект 6");
+            .expect("parse")
+            .expect("object 6");
         let direct = holder.key(b"V").expect("/V");
-        let dict = direct.dict().expect("словарь");
+        let dict = direct.dict().expect("dictionary");
         let (items, bytes) = subtree(dict);
         assert_eq!(
             bytes,
             measure(&Object::Dict(dict.clone())).1,
-            "память меры — как у measure: {body}"
+            "the memory of the measure is as in measure: {body}"
         );
         (parsed.items, items)
     }
 
-    /// A2 брифа S1-31: мера прямого значения равна `Parsed::items` того же тела.
+    /// A2 of brief S1-31: the measure of a direct value equals `Parsed::items` of the same body.
     #[test]
     fn subtree_matches_parsed_items() {
         for body in [
@@ -245,7 +245,7 @@ mod tests {
         }
     }
 
-    /// Повтор ключа: парсер считает и отброшенную пару со значением, мера — нет.
+    /// A repeated key: the parser counts the dropped pair with its value too, the measure does not.
     #[test]
     fn subtree_skips_dropped_duplicate() {
         let (parsed, direct) = both("<</A 5 /A [1 2 3]>>");

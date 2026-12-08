@@ -1,8 +1,9 @@
-//! Шаг «плашки в процесс» `run` (бриф S1-52 П1г): механизм S1-43 (`ifpdf-inks`) шагом до
-//! перевода цвета (Т1). Подготовка — на исходном `&Document` ([`prepare`]); запись — в
-//! транзакции `run`: объекты и записи [`ifpdf_inks::write`] после записей цвета, правки
-//! потоков — в общей `Rewrite` после правок цвета (Т14). Запасное ICCBased N = 4
-//! сравнивается с P (Т3), без цвета — с профилем рендера, как S1-43.
+//! The 'spot colourants into process' step of `run` (brief S1-52 P1g): the S1-43 mechanism
+//! (`ifpdf-inks`) as a step before colour conversion (T1). Preparation is on the source `&Document`
+//! ([`prepare`]); the write is in the `run` transaction: the objects and entries of
+//! [`ifpdf_inks::write`] after the colour writes, the stream edits in the shared `Rewrite` after
+//! the colour edits (T14). An ICCBased N = 4 alternate is compared with P (T3), without colour —
+//! with the render profile, as in S1-43.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_content::{ColorSpace, Span, Src};
@@ -32,8 +33,8 @@ pub struct Inks {
     pub shadings: usize,
 }
 
-/// Подготовленный шаг: план `ifpdf-inks` и итог; тикет, пределы и фильтр — для плана с
-/// картой запасных (decision 5).
+/// The prepared step: the `ifpdf-inks` plan and the result; the ticket, limits and filter — for the
+/// plan with the alternates map (decision 5).
 pub(crate) struct Prepared {
     pub plan: ifpdf_inks::Plan,
     pub report: Inks,
@@ -42,12 +43,12 @@ pub(crate) struct Prepared {
     filter: ifpdf_inks::Filter,
 }
 
-/// Место объекта в тексте отказа.
+/// An object's place in a refusal text.
 fn obj(id: ObjId) -> String {
     format!("obj {} {}", id.num, id.r#gen)
 }
 
-/// Путь записи в тексте отказа: `/Resources/ColorSpace/CS1`, индекс — `[2]`.
+/// An entry path in a refusal text: `/Resources/ColorSpace/CS1`, an index — `[2]`.
 fn path_text(path: &[Step]) -> String {
     path.iter()
         .map(|step| match step {
@@ -57,7 +58,7 @@ fn path_text(path: &[Step]) -> String {
         .collect()
 }
 
-/// Место записи `ifpdf-inks` в тексте отказа.
+/// An `ifpdf-inks` entry place in a refusal text.
 pub(crate) fn place_text(place: &Place) -> String {
     match place {
         Place::Entry { holder, path } | Place::Shading { holder, path } => {
@@ -111,9 +112,10 @@ fn report_of(plan: &ifpdf_inks::Plan) -> Inks {
     report
 }
 
-/// План `ifpdf-inks` на исходном документе (п. 1–3): тикет — умолчание S1-43 с `convert`;
-/// правило «ICC в файле = P» — `same_profile(·, destination)`, при `override_embedded` —
-/// известный ответ `same_profile(sources.cmyk, destination)`; без цвета — профиль рендера.
+/// The `ifpdf-inks` plan on the source document (items 1–3): the ticket is the S1-43 default with
+/// `convert`; the rule 'ICC in the file = P' is `same_profile(·, destination)`, with
+/// `override_embedded` the known answer `same_profile(sources.cmyk, destination)`; without colour —
+/// the render profile.
 pub(crate) fn prepare(
     doc: &Document,
     convert: &ifpdf_inks::Convert,
@@ -170,7 +172,7 @@ fn plan(
 /// Decision 5: the alternate map from the colors pass's compositions (one written result
 /// per definition, else `transform.context`), then the plan with it. A composition is
 /// a function into the model's Device space: DeviceCMYK plates, at gray and RGB the target
-/// group's values (S1-72 Р5). Definitions the pass did not reach join the map by
+/// group's values (S1-72 R5). Definitions the pass did not reach join the map by
 /// [`unreached`]. `bytes`: the new bytes counted against `Limits::memory` so far.
 pub(crate) fn compose(
     doc: &Document,
@@ -462,8 +464,9 @@ pub(crate) fn key_of(
 /// reach (no painting in a converted context) keeps its alternate, `transform.not_ready`
 /// with places. At CMYK the output must be DeviceCMYK (or its DeviceN); at gray also
 /// DeviceGray; at RGB DeviceGray and the file's alternates are left to the reader as the
-/// colors step leaves them («as is», S1-72 Р7). NChannel with its process space off P —
-/// too (ревью диффа П1г); его держатели, не попавшие в записи, — местами-объектами.
+/// colors step leaves them ('as is', S1-72 R7). NChannel with its process space off P —
+/// too (diff review of P1g); its holders that did not get into the writes are places as whole
+/// objects.
 fn alternates(
     doc: &Document,
     prepared: &Prepared,
@@ -522,16 +525,16 @@ fn off(
     }
 }
 
-/// Запись одного шага для сверки конфликтов (п. 4).
+/// A write of one step for the conflict cross-check (item 4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Write {
-    /// Правка потока: отрезок (вставка — пустой отрезок).
+    /// A stream edit: a segment (an insertion is an empty segment).
     Stream(Span),
-    /// Запись объекта: держатель и путь (пустой — объект целиком).
+    /// An object write: the holder and the path (an empty one — the whole object).
     Path(ObjId, Vec<Step>),
 }
 
-/// Записи `ifpdf-inks`: правки потоков и места [`ifpdf_inks::Plan::replaced`].
+/// The `ifpdf-inks` writes: stream edits and the places of [`ifpdf_inks::Plan::replaced`].
 pub(crate) fn writes(plan: &ifpdf_inks::Plan) -> Vec<Write> {
     let streams = plan.stream_edits().map(|(_, span, _)| Write::Stream(span));
     let objects = plan.replaced().into_iter().map(|r| match r.place {
@@ -543,15 +546,15 @@ pub(crate) fn writes(plan: &ifpdf_inks::Plan) -> Vec<Write> {
     streams.chain(objects).collect()
 }
 
-/// Поток (номер объекта) и смещения отрезка, если оба конца в одном потоке.
+/// The stream (an object number) and the segment offsets, if both ends are in one stream.
 fn bounds(span: &Span) -> Option<(ObjId, u64, u64)> {
     let (a, b) = (span.from.stream.id(), span.to.stream.id());
     (a == b).then_some((a, span.from.offset, span.to.offset))
 }
 
-/// Две правки потоков конфликтуют: пересечение отрезков или вставка строго внутри чужого;
-/// вставка на границе — нет. Отрезок через границу частей `/Contents` — конфликт с любой
-/// правкой тех же потоков (осторожно).
+/// Two stream edits conflict: the segments intersect or an insertion lies strictly inside
+/// another's; an insertion on a boundary does not. A segment across the boundary of `/Contents`
+/// parts conflicts with any edit of the same streams (to be safe).
 #[cfg(test)]
 fn streams_conflict(a: &Span, b: &Span) -> bool {
     match (bounds(a), bounds(b)) {
@@ -660,10 +663,10 @@ impl<'a> Index<'a> {
     }
 }
 
-/// Сверка двух списков до транзакции (п. 4): первая запись `colors` в конфликте — место;
-/// один держатель и путь одного — префикс пути другого (пустой путь — объект целиком);
-/// разные ключи одного словаря — не конфликт. The check is charged to `work` (one unit per
-/// write of either list); past `limit`: `pdf.limit`.
+/// The cross-check of two lists before the transaction (item 4): the first `colors` write in
+/// conflict — a place; one holder and the path of one is a prefix of the other's (an empty path —
+/// the whole object); different keys of one dictionary — no conflict. The check is charged to
+/// `work` (one unit per write of either list); past `limit`: `pdf.limit`.
 pub(crate) fn conflict(
     colors: &[Write],
     inks: &[Write],
@@ -693,7 +696,7 @@ pub(crate) fn conflict(
     Ok(None)
 }
 
-/// The three-list check (decision 5; Т1): black paint against inks, then colors against
+/// The three-list check (decision 5; T1): black paint against inks, then colors against
 /// inks; the first shared place is refused. Charged to `work` as [`conflict`].
 pub(crate) fn check_three(
     colors: &[Write],
@@ -715,9 +718,10 @@ pub(crate) fn check_three(
     }
 }
 
-/// Запись `/ColorSpace` цвета → держатель и путь до ключа, как у `ifpdf-inks`: косвенный
-/// словарь `/ColorSpace` — он сам и `[имя]`; прямой — держатель словаря ресурсов и путь
-/// через `/Resources` (если словарь ресурсов прямой) и `/ColorSpace`.
+/// A colour `/ColorSpace` write → the holder and the path to the key, as in `ifpdf-inks`: an
+/// indirect `/ColorSpace` dictionary is itself plus `[name]`; a direct one — the holder of the
+/// resource dictionary and the path through `/Resources` (if the resource dictionary is direct) and
+/// `/ColorSpace`.
 pub(crate) fn entry_path(doc: &Document, entry: &ResEntry) -> Option<(ObjId, Vec<Step>)> {
     let (dict, name) = entry;
     let value = doc.value(dict.holder).ok()??;
@@ -775,21 +779,21 @@ mod tests {
             super::conflict(a, b, &mut 0, u64::MAX).expect("within the limit")
         };
         let s = |id, a, b| Write::Stream(span(id, a, b));
-        // Пересечение отрезков и вставка строго внутри — конфликт.
+        // Intersecting segments and an insertion strictly inside — a conflict.
         assert!(conflict(&[s(5, 10, 20)], &[s(5, 15, 25)]).is_some());
         assert!(conflict(&[s(5, 10, 20)], &[s(5, 12, 12)]).is_some());
         assert!(conflict(&[s(5, 12, 12)], &[s(5, 10, 20)]).is_some());
-        // Вставка на границе, соседние отрезки, другой поток — нет.
+        // An insertion on a boundary, adjacent segments, another stream — none.
         assert_eq!(conflict(&[s(5, 10, 20)], &[s(5, 20, 20)]), None);
         assert_eq!(conflict(&[s(5, 10, 20)], &[s(5, 10, 10)]), None);
         assert_eq!(conflict(&[s(5, 10, 20)], &[s(5, 20, 30)]), None);
         assert_eq!(conflict(&[s(5, 10, 20)], &[s(6, 10, 20)]), None);
-        // Путь — префикс другого, и пустой (объект целиком) — конфликт.
+        // A path is a prefix of another, and an empty one (the whole object) — a conflict.
         let cs = |k: &[u8]| path(7, &[b"Resources", b"ColorSpace", k]);
         assert!(conflict(&[cs(b"CS1")], &[cs(b"CS1")]).is_some());
         assert!(conflict(&[path(7, &[b"Resources"])], &[cs(b"CS1")]).is_some());
         assert!(conflict(&[cs(b"CS1")], &[path(7, &[])]).is_some());
-        // Разные ключи одного словаря `/ColorSpace`, другой держатель — нет.
+        // Different keys of one `/ColorSpace` dictionary, another holder — none.
         assert_eq!(conflict(&[cs(b"CS0")], &[cs(b"CS1")]), None);
         assert_eq!(conflict(&[path(8, &[])], &[cs(b"CS1")]), None);
         assert_eq!(

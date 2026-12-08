@@ -1,16 +1,16 @@
-//! A5 брифа S1-17 (часть `ifpdf-render`): бомбы изображений через рендер при
-//! `image_bytes` = `codec_memory` = 256 МиБ и калибровка веса работы у строки наклона
-//! (ответ координатора (А), `review.md`). `#[ignore]`, release, по одному:
+//! A5 of the S1-17 brief (the `ifpdf-render` part): image bombs through the render with
+//! `image_bytes` = `codec_memory` = 256 MiB and a calibration of the work weight of the slope row
+//! (coordinator's answer (A), `review.md`). `#[ignore]`, release, one at a time:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test image_bombs -- --ignored --test-threads=1
 //! ```
 //!
-//! Пик кучи — счётным распределителем по потоку (как `ifpdf-image/tests/bombs.rs`): не
-//! больше K × (`Spent::memory` + `content.memory` + `content.decoded`) + C; у отказа
-//! `Spent::memory` — занятое до него. Память кодеков на C (OpenJPEG, libjpeg) идёт мимо
-//! распределителя: пик RSS — снаружи, `/usr/bin/time -l <бинарник> --ignored --exact
-//! <тест>`.
+//! The heap peak — by a counting allocator per thread (as `ifpdf-image/tests/bombs.rs`): at most K
+//! × (`Spent::memory` + `content.memory` + `content.decoded`) + C; for a refusal, `Spent::memory`
+//! is what was occupied before it. The memory of the C codecs (OpenJPEG, libjpeg) bypasses the
+//! allocator: the RSS peak is measured outside, `/usr/bin/time -l <binary> --ignored --exact
+//! <test>`.
 
 #![allow(unsafe_code)]
 
@@ -56,11 +56,11 @@ fn shrink(size: usize) {
     });
 }
 
-// SAFETY: все вызовы передаются `System` без изменений; счётчики — свои у потока, без
-// выделений (`const` thread_local).
+// SAFETY: all calls are passed to `System` unchanged; the counters are the thread's own, without
+// allocations (`const` thread_local).
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
-        // SAFETY: контракт `GlobalAlloc::alloc` передаётся `System` как есть.
+        // SAFETY: the contract of `GlobalAlloc::alloc` is passed to `System` as is.
         let pointer = unsafe { System.alloc(layout) };
         if !pointer.is_null() {
             grow(layout.size());
@@ -69,7 +69,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: AllocLayout) {
-        // SAFETY: блок выделен этим же распределителем с тем же `layout`.
+        // SAFETY: the block was allocated by this same allocator with the same `layout`.
         unsafe { System.dealloc(pointer, layout) };
         shrink(layout.size());
     }
@@ -105,7 +105,7 @@ fn run(bytes: &[u8], options: &Options) -> Run {
     }
 }
 
-/// Умолчания рендера при `image_bytes` = `codec_memory` = 256 МиБ (бриф A5).
+/// The render defaults with `image_bytes` = `codec_memory` = 256 MiB (brief A5).
 fn options(dpi: u32) -> Options {
     let mut o = Options::new(dpi);
     o.limits.image_bytes = 256 * MIB;
@@ -115,11 +115,11 @@ fn options(dpi: u32) -> Options {
 
 fn check_peak(name: &str, run: &Run) {
     let content = run.content.memory as u64 + run.content.decoded as u64;
-    // `Spent::memory` — занятое и при отказе (плоскости, фильтр, выход кодека до отказа).
+    // `Spent::memory` is what was occupied on a refusal too (planes, filter, the codec output
+    // before the refusal).
     let bound = K * (run.spent.memory + content) + C;
     eprintln!(
-        "{name}: {:?}, пик {} КиБ, оценка рендера {} КиБ, интерпретатор {} КиБ, граница {} \
-         КиБ, работа {}, распаковано {}",
+        "{name}: {:?}, peak {} KiB, render estimate {} KiB, interpreter {} KiB, bound {} KiB, work {}, decoded {}",
         run.elapsed,
         run.peak >> 10,
         run.spent.memory >> 10,
@@ -128,30 +128,30 @@ fn check_peak(name: &str, run: &Run) {
         run.spent.work,
         run.spent.image_work,
     );
-    assert!(run.peak <= bound, "{name}: пик {} > {bound}", run.peak);
+    assert!(run.peak <= bound, "{name}: peak {} > {bound}", run.peak);
 }
 
 fn limit(name: &str, run: &Run) -> (&'static str, u64, u64) {
     match &run.result {
         Err(Error::Limit { what, need, limit }) => (what, *need, *limit),
-        Err(e) => panic!("{name}: ждали render.limit, вышло {e}"),
-        Ok(_) => panic!("{name}: ждали render.limit, вышло Ok"),
+        Err(e) => panic!("{name}: expected render.limit, got {e}"),
+        Ok(_) => panic!("{name}: expected render.limit, got Ok"),
     }
 }
 
-/// Отказ «неготово»: метка задачи и текст вида.
+/// A 'not ready' refusal: the task label and the kind text.
 fn not_ready(name: &str, run: &Run) -> Vec<(String, String)> {
     match &run.result {
         Err(Error::NotReady(missing)) => missing
             .iter()
             .flat_map(|m| m.kinds.iter().map(|k| (m.task.to_string(), k.clone())))
             .collect(),
-        Err(e) => panic!("{name}: ждали render.not_ready, вышло {e}"),
-        Ok(_) => panic!("{name}: ждали render.not_ready, вышло Ok"),
+        Err(e) => panic!("{name}: expected render.not_ready, got {e}"),
+        Ok(_) => panic!("{name}: expected render.not_ready, got Ok"),
     }
 }
 
-/// Страница `media` с изображением 5 0 R: `content` рисует `/Im0`.
+/// A page `media` with an image 5 0 R: `content` draws `/Im0`.
 fn image_page(media: &str, content: &str, dict: &str, data: &[u8]) -> Vec<u8> {
     let mut pdf = Pdf::new(media, content);
     pdf.resources = "/XObject << /Im0 5 0 R >>".into();
@@ -162,8 +162,8 @@ fn image_page(media: &str, content: &str, dict: &str, data: &[u8]) -> Vec<u8> {
     pdf.bytes()
 }
 
-/// Поток zlib из `n` нулей: фиксированный Хаффман, литерал 0 и копии 258 байт на
-/// расстоянии 1 (RFC 1951, §3.2.6); adler32 нулей — (n mod 65521) << 16 | 1.
+/// A zlib stream of `n` zeros: fixed Huffman, literal 0 and copies of 258 bytes at distance 1 (RFC
+/// 1951, §3.2.6); adler32 of zeros — (n mod 65521) << 16 | 1.
 fn zeros_zlib(n: u64) -> Vec<u8> {
     struct Bits(Vec<u8>, u64, u32);
     impl Bits {
@@ -210,8 +210,8 @@ fn zeros_zlib(n: u64) -> Vec<u8> {
 const PAGE: &str = "0 0 10 10";
 const FULL: &str = "q 10 0 0 10 0 0 cm /Im0 Do Q";
 
-/// XObject 2^31 × 1 без фильтра, 10 байт: Г «данных меньше» (вид «Илья»), W·H не
-/// выделяется; «черновик» — `Ok`, как gs.
+/// An XObject 2^31 × 1 without a filter, 10 bytes: G 'less data' (kind 'Ilya'), W·H is not
+/// allocated; the 'draft' — `Ok`, as gs.
 #[test]
 #[ignore]
 fn short_data_of_huge_width_is_repair() {
@@ -229,11 +229,11 @@ fn short_data_of_huge_width_is_repair() {
     draft.draft = true;
     let r = run(&bytes, &draft);
     assert!(r.result.is_ok(), "{:?}", r.result.err());
-    check_peak("2^31 × 1, черновик", &r);
+    check_peak("2^31 × 1, 'draft'", &r);
 }
 
-/// Flate-серое 32 769 × 32 768 при 256 МиБ — `Limit image_bytes` до распаковки; при
-/// 2 ГиБ — `Ok` потоком.
+/// A Flate gray 32,769 × 32,768 at 256 MiB — `Limit image_bytes` before unpacking; at 2 GiB — `Ok`
+/// by streaming.
 #[test]
 #[ignore]
 fn flate_gray_over_image_bytes() {
@@ -253,16 +253,16 @@ fn flate_gray_over_image_bytes() {
         ("image_bytes", w * h, 256 * MIB)
     );
     assert!(r.elapsed < Duration::from_millis(100), "{:?}", r.elapsed);
-    check_peak("32 769 × 32 768 при 256 МиБ", &r);
+    check_peak("32 769 × 32 768 at 256 MiB", &r);
     let mut o = options(72);
     o.limits.image_bytes = 2 << 30;
     let r = run(&bytes, &o);
     assert!(r.result.is_ok(), "{:?}", r.result.err());
-    assert!(r.peak < 100 * MIB, "пик {}", r.peak);
-    check_peak("32 769 × 32 768 при 2 ГиБ", &r);
+    assert!(r.peak < 100 * MIB, "peak {}", r.peak);
+    check_peak("32 769 × 32 768 at 2 GiB", &r);
 }
 
-/// Flate с PNG-предиктором 16 000 × 16 000 (теги 0 и нули) — `Ok` потоком.
+/// A Flate with a PNG predictor 16,000 × 16,000 (tags 0 and zeros) — `Ok` by streaming.
 #[test]
 #[ignore]
 fn png_predictor_streams() {
@@ -278,11 +278,11 @@ fn png_predictor_streams() {
     );
     let r = run(&bytes, &options(72));
     assert!(r.result.is_ok(), "{:?}", r.result.err());
-    assert!(r.peak < 100 * MIB, "пик {}", r.peak);
+    assert!(r.peak < 100 * MIB, "peak {}", r.peak);
     check_peak("PNG 16 000²", &r);
 }
 
-/// Кодовый поток `gray8_raw.j2k` с подменёнными полями SIZ (T.800, A.5.1).
+/// The code stream `gray8_raw.j2k` with substituted SIZ fields (T.800, A.5.1).
 fn with_siz(width: u32, height: u32, tile: (u32, u32), components: u16) -> Vec<u8> {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -307,8 +307,8 @@ fn with_siz(width: u32, height: u32, tile: (u32, u32), components: u16) -> Vec<u
     out
 }
 
-/// Кодовый поток в коробках JP2 (T.800, приложение I): сигнатура, `ftyp`, `jp2h` с
-/// `ihdr` и `colr` 17, `jp2c` — сырой J2K с `/ColorSpace` у gs не повторён (R7+, М4).
+/// A code stream in JP2 boxes (T.800, Annex I): the signature, `ftyp`, `jp2h` with `ihdr` and
+/// `colr` 17, `jp2c` — a raw J2K with `/ColorSpace` is not reproduced by gs (R7+, M4).
 fn jp2(codestream: &[u8], width: u32, height: u32, components: u16) -> Vec<u8> {
     let boxed = |kind: &[u8; 4], payload: &[u8]| {
         let mut out = ((payload.len() + 8) as u32).to_be_bytes().to_vec();
@@ -329,8 +329,8 @@ fn jp2(codestream: &[u8], width: u32, height: u32, components: u16) -> Vec<u8> {
     out
 }
 
-/// JPX: SIZ 2^30 × 2^30; 1 × 1 с 16 384 компонентами; 65 535 плиток — `Limit` до
-/// разжатия или Г битого потока; изображение не рисуется.
+/// JPX: SIZ 2^30 × 2^30; 1 × 1 with 16,384 components; 65,535 tiles — `Limit` before unpacking or G
+/// of a broken stream; the image is not drawn.
 #[test]
 #[ignore]
 fn jpx_header_bombs() {
@@ -345,11 +345,11 @@ fn jpx_header_bombs() {
             ),
         ),
         (
-            "16 384 компоненты",
+            "16 384 components",
             jp2(&with_siz(1, 1, (1, 1), 16_384), 1, 1, 16_384),
         ),
         (
-            "65 535 плиток",
+            "65 535 tiles",
             jp2(&with_siz(65_535, 1, (1, 1), 1), 65_535, 1, 1),
         ),
     ] {
@@ -392,8 +392,8 @@ fn jpx_header_bombs() {
     }
 }
 
-/// JPEG из одних заголовков: DQT из единиц, SOF `sof` с серой компонентой, DHT, SOS
-/// первого скана DC у прогрессивного, EOI (как `ifpdf-image/tests/bombs.rs`).
+/// A JPEG of headers only: DQT of ones, SOF `sof` with a gray component, DHT, SOS of the first DC
+/// scan of a progressive one, EOI (as `ifpdf-image/tests/bombs.rs`).
 fn bare_jpeg(sof: u8, width: u16, height: u16) -> Vec<u8> {
     let mut j = vec![0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x43, 0x00];
     j.extend_from_slice(&[1u8; 64]);
@@ -412,7 +412,7 @@ fn bare_jpeg(sof: u8, width: u16, height: u16) -> Vec<u8> {
     j
 }
 
-/// JPEG 65 500 × 65 500 прогрессивный — `Limit image_bytes` фасада (словарь 16 × 16).
+/// A 65,500 × 65,500 progressive JPEG — `Limit image_bytes` of the facade (a 16 × 16 dictionary).
 #[test]
 #[ignore]
 fn dct_progressive_is_facade_limit() {
@@ -431,7 +431,7 @@ fn dct_progressive_is_facade_limit() {
     check_peak("JPEG 65 500²", &r);
 }
 
-/// JBIG2: страница 2^32 − 1 по сторонам — R7+ по просмотру сегментов.
+/// JBIG2: a page of 2^32 − 1 on both sides — R7+ by inspecting the segments.
 #[test]
 #[ignore]
 fn jbig2_huge_page_is_r7_plus() {
@@ -467,9 +467,9 @@ fn jbig2_segment(number: u32, kind: u8, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Поток JBIG2: страница n × n и область generic n × n — тело области фикстуры
-/// `ifpdf-image` с TPGDON и подменённым размером (проба ревьюера p4): декодер дочитывает
-/// поток единицами и отдаёт страницу целиком.
+/// A JBIG2 stream: an n × n page and a generic n × n region — the region body of the `ifpdf-image`
+/// fixture with TPGDON and a substituted size (reviewer's probe p4): the decoder reads the stream
+/// to the end by ones and returns the whole page.
 fn jbig2_generic(n: u32) -> Vec<u8> {
     let mut info = n.to_be_bytes().to_vec();
     info.extend_from_slice(&n.to_be_bytes());
@@ -489,9 +489,10 @@ fn jbig2_generic(n: u32) -> Vec<u8> {
     data
 }
 
-/// Выход кодека — в `Spent::memory` и под `memory` до строк (ревью диффа части 3, п. 2):
-/// JBIG2 4096² (2 МиБ) и JPX 8192 × 4096 серое (32 МиБ, `method/jpx_big.py`) —
-/// `Limit memory` при `memory` 1 МиБ и 16 МиБ, в умолчаниях — `Ok` с пиком под оценкой.
+/// The codec output is in `Spent::memory` and under `memory` before the rows (diff review of part
+/// 3, item 2): JBIG2 4096² (2 MiB) and a JPX 8192 × 4096 gray (32 MiB, `method/jpx_big.py`) —
+/// `Limit memory` at `memory` 1 MiB and 16 MiB, at the defaults — `Ok` with a peak under the
+/// estimate.
 #[test]
 #[ignore]
 fn codec_output_counts_in_memory() {
@@ -517,7 +518,11 @@ fn codec_output_counts_in_memory() {
         let (what, need, _) = limit(name, &r);
         assert_eq!(what, "memory", "{name}");
         assert!(need >= output, "{name}: {need}");
-        assert!(r.peak < output, "{name}: выход выделен, пик {}", r.peak);
+        assert!(
+            r.peak < output,
+            "{name}: the output is allocated, peak {}",
+            r.peak
+        );
         check_peak(name, &r);
         let r = run(bytes, &options(72));
         assert!(r.result.is_ok(), "{name}: {:?}", r.result.err());
@@ -526,11 +531,11 @@ fn codec_output_counts_in_memory() {
     }
 }
 
-/// Строка входа фильтра `/Interpolate` (ревью диффа части 3, п. 1). Indexed с базой
-/// DeviceN из 32 красок, W = 2^20 в 1 000 пикселях целиком: вход 64 МиБ сверх весов
-/// 32 МиБ при `memory` 64 МиБ — `Limit memory` до выделения строки. Серое 1 бит,
-/// W = 2^24 в 1 000 пикселях, видно 10: строка — только отсчёты весов видимых столбцов,
-/// `Ok` с пиком меньше `memory` 16 МиБ (строкой целиком было бы 32 МиБ).
+/// The input row of the `/Interpolate` filter (diff review of part 3, item 1). Indexed with a
+/// DeviceN base of 32 colourants, W = 2^20 in 1,000 pixels in full: an input of 64 MiB on top of
+/// the weights of 32 MiB at `memory` 64 MiB — `Limit memory` before the row allocation. Gray 1 bit,
+/// W = 2^24 in 1,000 pixels, 10 visible: the row is only the samples of the weights of the visible
+/// columns, `Ok` with a peak below `memory` 16 MiB (the whole row would be 32 MiB).
 #[test]
 #[ignore]
 fn interpolate_input_row_counts_in_memory() {
@@ -560,7 +565,7 @@ fn interpolate_input_row_counts_in_memory() {
     assert_eq!(what, "memory");
     let row = u64::from(w) * 32 * 2;
     assert!(need > row, "{need}");
-    assert!(r.peak < row, "строка выделена: пик {}", r.peak);
+    assert!(r.peak < row, "the row is allocated: peak {}", r.peak);
     check_peak("Indexed DeviceN-32", &r);
 
     let w = 1u32 << 24;
@@ -577,15 +582,15 @@ fn interpolate_input_row_counts_in_memory() {
     let r = run(&bytes, &o);
     assert!(r.result.is_ok(), "{:?}", r.result.err());
     assert!(r.spent.memory <= 16 * MIB, "{}", r.spent.memory);
-    assert!(r.peak < 16 * MIB, "пик {}", r.peak);
-    check_peak("1 бит W = 2^24", &r);
+    assert!(r.peak < 16 * MIB, "peak {}", r.peak);
+    check_peak("1 bit W = 2^24", &r);
 }
 
-/// Работа кодеков и увеличения маски (ревью диффа части 3, п. 3). JBIG2 4096² (страница и
-/// регион) и CCITT G4 4096² белых строк списывают в `image_work` пиксели, а не байты
-/// выхода, до разжатия: предел на единицу меньше итога — `Limit image_work` без
-/// разжатия. Увеличение маски 64² при s = 5 — 16·w·h в `work` до строк. Печать — нс на
-/// единицу у JBIG2, CCITT и Flate (калибровка, `measurements.md`).
+/// The work of the codecs and of the mask enlargement (diff review of part 3, item 3). JBIG2 4096²
+/// (page and region) and CCITT G4 4096² white rows charge `image_work` with pixels, not output
+/// bytes, before unpacking: a limit one unit below the total — `Limit image_work` without
+/// unpacking. A mask enlargement 64² at s = 5 — 16·w·h in `work` before the rows. Printed — ns per
+/// unit for JBIG2, CCITT and Flate (calibration, `measurements.md`).
 #[test]
 #[ignore]
 fn codec_work_is_pixels() {
@@ -622,7 +627,7 @@ fn codec_work_is_pixels() {
             ok.spent.image_work
         );
         eprintln!(
-            "{name}: {:?}, {:.2} нс на единицу image_work",
+            "{name}: {:?}, {:.2} ns per image_work unit",
             ok.elapsed,
             ok.elapsed.as_nanos() as f64 / ok.spent.image_work as f64
         );
@@ -649,12 +654,15 @@ fn codec_work_is_pixels() {
     o.limits.work = 16 * 64 * 64 - 1;
     let r = run(&bytes, &o);
     assert_eq!(limit("увеличение маски 64²", &r).0, "work");
-    assert_eq!(r.spent.image_work, 0, "строки прочитаны до отказа");
+    assert_eq!(
+        r.spent.image_work, 0,
+        "the rows are read before the refusal"
+    );
 }
 
-/// Спуск полос (ревью диффа части 3, п. 3; случай A8): N повторов одного JPX на листе
-/// разжимаются N раз — кеша разжатого нет (строка очереди), `image_work` растёт в N раз.
-/// Печать — время на N = 1 и 4.
+/// Descent of the bands (diff review of part 3, item 3; case A8): N repeats of one JPX on a sheet
+/// are decompressed N times — there is no cache of the decompressed ones (queue line), `image_work`
+/// grows N times. Printed — the time at N = 1 and 4.
 #[test]
 #[ignore]
 fn jpx_repeats_decode_each_time() {
@@ -676,12 +684,11 @@ fn jpx_repeats_decode_each_time() {
     assert_eq!(works[1].1, works[0].1 * works[1].0, "{works:?}");
 }
 
-/// Обтравка гребёнкой (ревью диффа части 3, п. 4): изображение 1 600 × 1 000 в 1:1 под
-/// гребёнками из 4, 100, 400 и 800 полос той же площади — отрезок строки ищется поиском.
-/// Время изображения — за вычетом того же листа с изображением в 1 pt (разбор и
-/// обтравка): у 800 полос не больше 2 × у 100 (перебором полос строки оно растёт с их
-/// числом). Серое ближайшим соседом (`span`) и `ImageMask` с `/Interpolate` при s = 1,6
-/// (`inside`). Печать — время.
+/// Clip by a comb (diff review of part 3, item 4): an image 1,600 × 1,000 at 1:1 under combs of 4,
+/// 100, 400 and 800 bands of the same area — a row segment is found by search. The image time is
+/// net of the same sheet with a 1 pt image (parsing and clip): for 800 bands at most 2 × that of
+/// 100 (by scanning the bands of the row it grows with their number). Gray by nearest neighbour
+/// (`span`) and an `ImageMask` with `/Interpolate` at s = 1.6 (`inside`). Printed — the time.
 #[test]
 #[ignore]
 fn comb_clip_is_searched() {
@@ -697,7 +704,7 @@ fn comb_clip_is_searched() {
     let mask: Vec<u8> = (0..125 * 625).map(|_| rng.below(256) as u8).collect();
     for (name, dict, data, pre) in [
         (
-            "серое 1 600 × 1 000",
+            "gray 1 600 × 1 000",
             "/Width 1600 /Height 1000 /ColorSpace /DeviceGray /BitsPerComponent 8",
             &gray,
             "",
@@ -721,15 +728,15 @@ fn comb_clip_is_searched() {
                 r.elapsed
             };
             let (full, base) = (time("1600 0 0 1000 0 0"), time("1 0 0 1 0 0"));
-            eprintln!("{name}, {bands} полос: {full:?}, без изображения {base:?}");
+            eprintln!("{name}, {bands} bands: {full:?}, without the image {base:?}");
             times.push(full.saturating_sub(base));
         }
         assert!(times[3] < times[1] * 2, "{name}: {times:?}");
     }
 }
 
-/// CCITT `/Columns` 2^31 — `Limit codec_memory`; предиктор `/Columns` 2^31 — `Limit` до
-/// выделения.
+/// CCITT `/Columns` 2^31 — `Limit codec_memory`; predictor `/Columns` 2^31 — `Limit` before
+/// allocation.
 #[test]
 #[ignore]
 fn ccitt_and_predictor_columns_are_limits() {
@@ -751,12 +758,12 @@ fn ccitt_and_predictor_columns_are_limits() {
         &zeros_zlib(16),
     );
     let r = run(&bytes, &options(72));
-    limit("предиктор 2^31", &r);
-    check_peak("предиктор 2^31", &r);
+    limit("predictor 2^31", &r);
+    check_peak("predictor 2^31", &r);
 }
 
-/// `ImageMask` 2^14 × 2^14, `/Interpolate`, s = 2,5 — `Limit` до увеличения ×16 (4w × 4h
-/// = 2^32 отсчётов маски).
+/// An `ImageMask` 2^14 × 2^14, `/Interpolate`, s = 2.5 — `Limit` before the ×16 enlargement (4w ×
+/// 4h = 2^32 mask samples).
 #[test]
 #[ignore]
 fn huge_interpolated_stencil_is_limit_before_upscale() {
@@ -769,13 +776,13 @@ fn huge_interpolated_stencil_is_limit_before_upscale() {
     );
     let r = run(&bytes, &options(72));
     let (what, need, _) = limit("ImageMask 2^14²", &r);
-    eprintln!("ImageMask 2^14², /Interpolate: {what}, нужно {need}");
+    eprintln!("ImageMask 2^14², /Interpolate: {what}, need {need}");
     assert!(r.elapsed < Duration::from_millis(100), "{:?}", r.elapsed);
     check_peak("ImageMask 2^14²", &r);
 }
 
-/// Изображение 1 × 1, `Do` × 10^6 — память рендера та же, что у одного `Do`; `Ok` или
-/// `Limit` операторов.
+/// A 1 × 1 image, `Do` × 10^6 — the render memory is the same as for one `Do`; `Ok` or the
+/// operators' `Limit`.
 #[test]
 #[ignore]
 fn million_draws_keep_memory() {
@@ -801,7 +808,7 @@ fn million_draws_keep_memory() {
     check_peak("1 × 1, Do × 10^6", &r);
 }
 
-/// 16 000 × 16 000 Flate-серое на 1 pt — `Ok` или `Limit image_work`; время — в отчёте.
+/// A 16,000 × 16,000 Flate gray at 1 pt — `Ok` or `Limit image_work`; the time — in the report.
 #[test]
 #[ignore]
 fn big_image_on_one_point() {
@@ -820,10 +827,10 @@ fn big_image_on_one_point() {
         Err(Error::Limit { what, .. }) => assert_eq!(*what, "image_work"),
         Err(e) => panic!("{e}"),
     }
-    check_peak("16 000² на 1 pt", &r);
+    check_peak("16 000² on 1 pt", &r);
 }
 
-/// 1 × 1 на всю страницу A0 при 600 dpi, `Do` × 10^4 — `Limit pixels`.
+/// 1 × 1 over the whole A0 page at 600 dpi, `Do` × 10^4 — `Limit pixels`.
 #[test]
 #[ignore]
 fn full_page_draws_hit_pixel_limit() {
@@ -839,7 +846,7 @@ fn full_page_draws_hit_pixel_limit() {
     check_peak("A0 × 10^4", &r);
 }
 
-/// Матрица `cm`: поворот на `deg` и масштаб `s` вокруг (tx, ty).
+/// The `cm` matrix: a rotation by `deg` and a scale `s` about (tx, ty).
 fn rot(deg: f64, sx: f64, sy: f64, tx: f64, ty: f64) -> String {
     let (s, c) = deg.to_radians().sin_cos();
     format!(
@@ -851,9 +858,9 @@ fn rot(deg: f64, sx: f64, sy: f64, tx: f64, ty: f64) -> String {
     )
 }
 
-/// Время на единицу работы страницы, нс: наклонная строка `ImageMask` против заливок с
-/// кривыми (A8 S1-14: тяжёлая синтетика — заливки). Вес единицы у наклона (ответ
-/// координатора (А)) подобран так, чтобы предел `work` = 2^34 значил одно время у обоих.
+/// Time per unit of page work, ns: a slanted `ImageMask` row against fills with curves (A8 of
+/// S1-14: heavy synthetic — fills). The weight of a unit at the slope (coordinator's answer (A)) is
+/// chosen so that the `work` limit = 2^34 means the same time for both.
 fn ns_per_unit(r: &Run) -> f64 {
     r.elapsed.as_nanos() as f64 / r.spent.work.max(1) as f64
 }
@@ -869,7 +876,7 @@ fn skew_run(width: u64) -> Run {
 }
 
 fn fills_run() -> Run {
-    // 2 000 кругов из 4 кривых радиусом 150 pt на A4 при 600 dpi.
+    // 2,000 circles of 4 curves of radius 150 pt on A4 at 600 dpi.
     let mut content = String::from("0 0 0 1 k ");
     for i in 0..2_000 {
         let (x, y, r) = (
@@ -894,8 +901,8 @@ fn page_of(media: &str, content: &str) -> Vec<u8> {
     Pdf::new(media, content).bytes()
 }
 
-/// Заливки почти без пикселей: 200 зигзагов по 4 000 вершин на 10 × 10 pt при 72 dpi —
-/// работа (рёбра и записи строк) без покраски, как у наклона вне страницы.
+/// Fills with almost no pixels: 200 zigzags of 4,000 vertices on 10 × 10 pt at 72 dpi — work (edges
+/// and row records) without painting, as for a slope outside the page.
 fn zigzag_run() -> Run {
     let mut content = String::from("0 0 0 1 k ");
     for i in 0..200 {
@@ -911,10 +918,11 @@ fn zigzag_run() -> Run {
     run(&page_of("0 0 10 10", &content), &options(72))
 }
 
-/// Калибровка веса работы у наклона (ответ координатора (А)): нс на единицу у наклонной
-/// строки `ImageMask` (отсчёты мельче пикселя — работа почти без пикселей) против заливок
-/// почти без пикселей (зигзаги) и тяжёлых заливок с кривыми (A8 S1-14). Вес 1 верен,
-/// если наклон не дороже заливок без пикселей больше чем вчетверо. Числа — в отчёт.
+/// Calibration of the work weight at the slope (coordinator's answer (A)): ns per unit of the
+/// slanted `ImageMask` row (samples smaller than a pixel — work with almost no pixels) against
+/// fills with almost no pixels (zigzags) and heavy fills with curves (A8 of S1-14). A weight of 1
+/// is right if the slope costs no more than four times the fills without pixels. The numbers go in
+/// the report.
 #[test]
 #[ignore]
 fn skew_work_weight_matches_fills() {
@@ -927,8 +935,7 @@ fn skew_work_weight_matches_fills() {
     let (s, l, h) = (ns_per_unit(&skew), ns_per_unit(&light), ns_per_unit(&heavy));
     let full = |ns: f64| ns * (1u64 << 34) as f64 / 1e9;
     eprintln!(
-        "наклон: {:?}, работа {}, {s:.2} нс/ед. (2^34 — {:.0} с); зигзаги: {:?}, работа {}, \
-         {l:.2} нс/ед. ({:.0} с); кривые A4 600 dpi: {:?}, работа {}, {h:.2} нс/ед. ({:.0} с)",
+        "slope: {:?}, work {}, {s:.2} ns/unit (2^34 — {:.0} s); zigzags: {:?}, work {}, {l:.2} ns/unit ({:.0} s); curves A4 600 dpi: {:?}, work {}, {h:.2} ns/unit ({:.0} s)",
         skew.elapsed,
         skew.spent.work,
         full(s),
@@ -941,6 +948,6 @@ fn skew_work_weight_matches_fills() {
     );
     assert!(
         s <= 4.0 * l,
-        "наклон {s:.2} нс/ед. > 4 × заливки без пикселей {l:.2}"
+        "slope {s:.2} ns/unit > 4 × fills without pixels {l:.2}"
     );
 }

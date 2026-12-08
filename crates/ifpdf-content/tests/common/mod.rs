@@ -1,5 +1,5 @@
-//! Общее для тестов интерпретатора: построитель PDF (как `method/mk.py`), приёмник с
-//! записью событий, прогон Ghostscript `tiffsep`.
+//! Common to the interpreter tests: the PDF builder (as `method/mk.py`), a sink with event
+//! recording, a Ghostscript `tiffsep` run.
 #![allow(dead_code)]
 
 pub mod cases;
@@ -14,7 +14,7 @@ use ifpdf_content::{
 };
 use ifpdf_model::{Bytes, Document, Error, Limits};
 
-/// Поток: словарь `dict` и данные.
+/// A stream: the dictionary `dict` and the data.
 pub fn stream(dict: &[u8], data: &[u8]) -> Vec<u8> {
     let mut out = b"<<".to_vec();
     out.extend_from_slice(dict);
@@ -24,7 +24,7 @@ pub fn stream(dict: &[u8], data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Файл из тел: каталог `root`, таблица xref, трейлер.
+/// A file from bodies: the catalog `root`, the xref table, the trailer.
 pub fn build(objects: &BTreeMap<u32, Vec<u8>>, trailer_extra: &[u8]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let size = objects.keys().max().map_or(1, |max| max + 1);
@@ -50,7 +50,7 @@ pub fn build(objects: &BTreeMap<u32, Vec<u8>>, trailer_extra: &[u8]) -> Vec<u8> 
     out
 }
 
-/// Separation с функцией типа 2 в DeviceCMYK.
+/// A Separation with a type 2 function into DeviceCMYK.
 pub fn sep(name: &str, c1: &str) -> Vec<u8> {
     format!(
         "[/Separation /{name} /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [{c1}] /N 1>>]"
@@ -58,8 +58,8 @@ pub fn sep(name: &str, c1: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Одна страница, как `mk.page`: 1 каталог, 2 узел, 3 страница, 4 содержимое (или
-/// части 40, 41, …), дальше `objs`.
+/// One page, as `mk.page`: 1 the catalog, 2 the node, 3 the page, 4 the content (or the parts 40,
+/// 41, …), then `objs`.
 #[derive(Clone)]
 pub struct Page {
     pub content: Vec<Vec<u8>>,
@@ -152,7 +152,7 @@ impl Page {
     }
 }
 
-/// Форма с ресурсами `resources` (без ключа, если `None`) и содержимым `body`.
+/// A form with the resources `resources` (without the key if `None`) and the content `body`.
 pub fn form(body: &[u8], resources: Option<&[u8]>, extra: &[u8]) -> Vec<u8> {
     let mut dict = b"/Type /XObject /Subtype /Form /BBox [0 0 100 100]".to_vec();
     if let Some(resources) = resources {
@@ -164,10 +164,10 @@ pub fn form(body: &[u8], resources: Option<&[u8]>, extra: &[u8]) -> Vec<u8> {
 }
 
 pub fn open(bytes: &[u8]) -> Document {
-    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("файл открывается")
+    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("the file opens")
 }
 
-/// Событие приёмника.
+/// A sink event.
 #[derive(Clone, Debug)]
 pub enum Event {
     Operator {
@@ -189,25 +189,25 @@ pub enum Event {
 pub type PaintCheck = Box<dyn FnMut(&Paint<'_>)>;
 pub type OperatorCheck = Box<dyn FnMut(&Operator<'_>)>;
 
-/// Приёмник, который пишет события и проверяет парность областей.
+/// A sink that records the events and checks that the regions are paired.
 #[derive(Default)]
 pub struct Recorder {
     pub events: Vec<Event>,
     pub depth: usize,
-    /// Записывать ли события (иначе только считать).
+    /// Whether to record the events (otherwise only count).
     pub quiet: bool,
     pub operators: u64,
     pub paints: u64,
-    /// Наибольшая пачка глифов.
+    /// The largest glyph batch.
     pub batch: usize,
-    /// Своя проверка: `Paint` пути с последними координатами и CTM.
+    /// Its own check: the `Paint` of a path with the last coordinates and the CTM.
     pub check: Option<PaintCheck>,
     pub op_check: Option<OperatorCheck>,
-    /// Видимые глифы: код, ширина, `Trm` точной цепочки, цепочка gs.
+    /// The visible glyphs: the code, the width, the `Trm` of the exact chain, the gs chain.
     pub glyphs: Vec<GlyphShot>,
 }
 
-/// Видимый глиф показа.
+/// A visible glyph of a show.
 pub type GlyphShot = (u32, Option<f64>, Option<[f64; 6]>, Option<GlyphGs>);
 
 fn scope_name(scope: &Scope<'_>) -> &'static str {
@@ -289,32 +289,32 @@ impl Sink for Recorder {
     }
 }
 
-/// Прогон первой страницы с приёмником; `options` — параметры.
+/// A run of the first page with a sink; `options` are the parameters.
 pub fn run_with(bytes: &[u8], options: Options, sink: &mut Recorder) -> Result<Outcome, Error> {
     let doc = open(bytes);
     let read = Interpreter::new(&doc, options)?;
     let interpreter = read.value;
-    let page = doc.page(1).expect("страница 1")?;
+    let page = doc.page(1).expect("page 1")?;
     let outcome = interpreter.run(&page, sink)?;
-    assert_eq!(sink.depth, 0, "каждый enter закрыт leave");
+    assert_eq!(sink.depth, 0, "each enter is closed by leave");
     Ok(outcome)
 }
 
 pub fn run(bytes: &[u8]) -> (Outcome, Recorder) {
     let mut sink = Recorder::default();
-    let outcome = run_with(bytes, Options::default(), &mut sink).expect("прогон без отказа");
+    let outcome = run_with(bytes, Options::default(), &mut sink).expect("a run without a refusal");
     (outcome, sink)
 }
 
-/// `inks` первой страницы.
+/// `inks` of the first page.
 pub fn inks(bytes: &[u8]) -> Result<Outcome, Error> {
     let doc = open(bytes);
     let interpreter = Interpreter::new(&doc, Options::default())?.value;
-    let page = doc.page(1).expect("страница 1")?;
+    let page = doc.page(1).expect("page 1")?;
     interpreter.inks(&page)
 }
 
-/// Имена плашек строками.
+/// The spot colourant names as strings.
 pub fn spots(outcome: &Outcome) -> Vec<String> {
     outcome
         .inks
@@ -324,7 +324,7 @@ pub fn spots(outcome: &Outcome) -> Vec<String> {
         .collect()
 }
 
-/// Коды предупреждений и починок.
+/// The codes of warnings and repairs.
 pub fn codes(outcome: &Outcome) -> Vec<&'static str> {
     let mut codes: Vec<_> = outcome
         .warnings
@@ -337,7 +337,7 @@ pub fn codes(outcome: &Outcome) -> Vec<&'static str> {
     codes
 }
 
-/// Есть ли предупреждение с кодом и подстрокой текста.
+/// Whether there is a warning with the code and the text substring.
 pub fn has(outcome: &Outcome, code: &str, text: &str) -> bool {
     outcome
         .warnings
@@ -350,7 +350,7 @@ pub fn has(outcome: &Outcome, code: &str, text: &str) -> bool {
 
 pub const GS: &str = "/opt/homebrew/bin/gs";
 
-/// Служебные строки вывода gs (`method/mk.py`, `corpus_gs.py`).
+/// The service lines of the gs output (`method/mk.py`, `corpus_gs.py`).
 const SERVICE: [&str; 12] = [
     "GPL Ghostscript",
     "Copyright (C)",
@@ -366,21 +366,22 @@ const SERVICE: [&str; 12] = [
     "   **** >>>>",
 ];
 
-/// Идёт ли тест с gs: вне macOS и при `PDFE_GSREF_SKIP=1` — пропуск со строкой в stderr.
+/// Whether the test runs with gs: not on macOS and with `PDFE_GSREF_SKIP=1` it is skipped with a
+/// line in stderr.
 pub fn gs_ready(test: &str) -> bool {
     if !cfg!(target_os = "macos") {
-        eprintln!("{test}: пропуск — эталон gs считается только на macOS");
+        eprintln!("{test}: skipped — the gs reference is computed only on macOS");
         return false;
     }
     if std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|value| value == "1") {
-        eprintln!("{test}: пропуск — PDFE_GSREF_SKIP=1");
+        eprintln!("{test}: skipped — PDFE_GSREF_SKIP=1");
         return false;
     }
     true
 }
 
-/// Итог `tiffsep`: код, плашки `%%SeparationColor` по порядку (сырые байты), строки
-/// сообщений без служебных.
+/// The outcome of `tiffsep`: the code, the `%%SeparationColor` spot colourants in order (raw
+/// bytes), the message lines without the service ones.
 #[derive(Clone, Debug)]
 pub struct Gs {
     pub code: i32,
@@ -395,15 +396,16 @@ impl Gs {
             .any(|line| line.contains("skipping one or more colour separations"))
     }
 
-    /// Жалобы gs: строки сверх служебных и сброса.
+    /// The gs complaints: the lines beyond the service ones and the drop.
     pub fn complains(&self) -> bool {
         self.messages
             .iter()
             .any(|line| !line.contains("skipping one or more colour separations"))
     }
 
-    /// Разделы сводки gs, где стоит `stream inherited a resource`: раздел строки — по
-    /// ближайшему выше заголовку `The following warnings…` или `The following errors…`.
+    /// The sections of the gs summary where `stream inherited a resource` stands: the section of a
+    /// line is by the nearest heading above it, `The following warnings…` or `The following
+    /// errors…`.
     pub fn inherited(&self) -> Sections {
         let mut found = Sections::default();
         let mut section = None;
@@ -424,15 +426,15 @@ impl Gs {
     }
 }
 
-/// Где gs печатает `stream inherited a resource` (бриф S1-22, столбец W/E): в разделе
-/// warnings, в разделе errors.
+/// Where gs prints `stream inherited a resource` (brief S1-22, column W/E): in the warnings
+/// section, in the errors section.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Sections {
     pub warnings: bool,
     pub errors: bool,
 }
 
-/// Временная папка, удаляется в конце.
+/// A temporary folder, removed at the end.
 pub struct Temp(pub PathBuf);
 
 impl Temp {
@@ -442,7 +444,7 @@ impl Temp {
         let dir =
             std::env::temp_dir().join(format!("pdfe-content-{name}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("временная папка");
+        std::fs::create_dir_all(&dir).expect("temporary folder");
         Temp(dir)
     }
 }
@@ -453,29 +455,57 @@ impl Drop for Temp {
     }
 }
 
-/// `tiffsep -r9` с флагами `method/mk.py` на одном файле; код возврата и оба потока.
+/// The flags of `method/mk.py` for `tiffsep -r9`, without the output file and the input.
+pub const TIFFSEP: [&str; 9] = [
+    "-dSAFER",
+    "-dBATCH",
+    "-dNOPAUSE",
+    "-sDEVICE=tiffsep",
+    "-dTIFFDateTime=false",
+    "-dPrintSpotCMYK=true",
+    "-dMaxSpots=60",
+    "-sCompression=none",
+    "-r9",
+];
+
+/// `tiffsep -r9` with the flags of `method/mk.py` on one file; the return code and both streams.
 pub fn tiffsep(pdf: &[u8], dir: &Path, name: &str) -> Gs {
     let path = dir.join(format!("{name}.pdf"));
-    std::fs::write(&path, pdf).expect("запись PDF");
+    std::fs::write(&path, pdf).expect("writing the PDF");
     let out = dir.join(format!("{name}-p%d.tif"));
     let output = Command::new(GS)
-        .args([
-            "-dSAFER",
-            "-dBATCH",
-            "-dNOPAUSE",
-            "-sDEVICE=tiffsep",
-            "-dTIFFDateTime=false",
-            "-dPrintSpotCMYK=true",
-            "-dMaxSpots=60",
-            "-sCompression=none",
-            "-r9",
-        ])
+        .args(TIFFSEP)
         .arg(format!("-sOutputFile={}", out.display()))
         .arg(&path)
         .output()
-        .expect("gs запускается");
-    let mut text = output.stdout.clone();
-    text.extend_from_slice(&output.stderr);
+        .expect("gs starts");
+    gs_text(
+        output.status.code().unwrap_or(-1),
+        &output.stdout,
+        &output.stderr,
+    )
+}
+
+/// [`tiffsep`] through the cache of gs text runs (`gsref::Cache::text_run`, S1-81-P7, decision
+/// 2): gs runs only on a miss; the plate files are not kept.
+pub fn tiffsep_cached(cache: &gsref::Cache, pdf: &[u8]) -> Gs {
+    let run = cache
+        .text_run(pdf, &TIFFSEP, "p%d.tif")
+        .unwrap_or_else(|e| panic!("gs text run: {e:?}"));
+    gs_text(run.code, &run.stdout, &run.stderr)
+}
+
+/// The cache of gs runs: `PDFE_GSREF_CACHE` or `corpus-private/gsref` of the main copy.
+pub fn cache() -> gsref::Cache {
+    let root = gsref::cli::cache_root(None).expect("cache root");
+    gsref::Cache::open(&root, Path::new(GS), gsref::Options::default()).expect("gsref cache")
+}
+
+/// What a gs run printed: the colourants of `%%SeparationColor` without the process ones and the
+/// lines without the service ones (stdout, then stderr).
+fn gs_text(code: i32, stdout: &[u8], stderr: &[u8]) -> Gs {
+    let mut text = stdout.to_vec();
+    text.extend_from_slice(stderr);
     let spots = separation_colors(&text)
         .into_iter()
         .filter(|name| !matches!(name.as_slice(), b"Cyan" | b"Magenta" | b"Yellow" | b"Black"))
@@ -486,14 +516,14 @@ pub fn tiffsep(pdf: &[u8], dir: &Path, name: &str) -> Gs {
         .map(str::to_string)
         .collect();
     Gs {
-        code: output.status.code().unwrap_or(-1),
+        code,
         spots,
         messages,
     }
 }
 
-/// Краска пластины `tiffsep` — сумма `255 − v` по пикселям (как `method/mk.py`). TIFF
-/// без сжатия, 8 бит на канал; полосы — теги 273 (`StripOffsets`) и 279
+/// The ink amount of a `tiffsep` plate is the sum of `255 − v` over the pixels (as `method/mk.py`).
+/// TIFF without compression, 8 bits per channel; the strips are tags 273 (`StripOffsets`) and 279
 /// (`StripByteCounts`).
 pub fn plate_ink(path: &Path) -> u64 {
     let data = std::fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
@@ -537,8 +567,13 @@ pub fn plate_ink(path: &Path) -> u64 {
         tags.insert(tag, values);
     }
     let one = |tag: usize| tags.get(&tag).and_then(|values| values.first().copied());
-    assert_eq!(one(259), Some(1), "{}: TIFF со сжатием", path.display());
-    assert_eq!(one(258), Some(8), "{}: не 8 бит", path.display());
+    assert_eq!(
+        one(259),
+        Some(1),
+        "{}: TIFF with compression",
+        path.display()
+    );
+    assert_eq!(one(258), Some(8), "{}: not 8 bit", path.display());
     let offsets = tags.get(&273).expect("StripOffsets");
     let counts = tags.get(&279).expect("StripByteCounts");
     offsets
@@ -549,7 +584,7 @@ pub fn plate_ink(path: &Path) -> u64 {
         .sum()
 }
 
-/// Имена строк `%%SeparationColor: "<имя>" 100% ink = …` по порядку, сырыми байтами.
+/// The names of the lines `%%SeparationColor: "<name>" 100% ink = …` in order, as raw bytes.
 fn separation_colors(text: &[u8]) -> Vec<Vec<u8>> {
     let marker = b"%%SeparationColor: \"";
     let tail = b"\" 100% ink";

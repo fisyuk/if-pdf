@@ -1,19 +1,24 @@
-//! Починка входа (бриф S1-61): чтение по стандарту при любом наборе (П1, шаг 2) и
-//! запись входов шага 2 (шаг 6, проверка (ж)).
+//! Input repair (brief S1-61): reading by the standard with any set (P1, step 2) and writing the
+//! inputs of step 2 (step 6, check (zh)).
+//!
+//! Catches: a repaired file whose objects or kinds ≠ gs, and repair work that grows faster than
+//! the input; axes: the repair set (standard, gs) — the reading path; the damage kind (header
+//! offset, zero offsets, startxref, truncated bodies) — the repair branch; input size ×2–×4 — the
+//! work of that branch, by the CPU time of the test thread (S1-81-P7).
 mod cpu_time;
 
 use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ifpdf_cos::testing::compare::roundtrip;
 use ifpdf_cos::{
     Body, Bytes, Error, ErrorKind, File, Limits, ObjId, Repair, RepairKind, SaveOptions,
 };
 
-/// Классический PDF: `prefix`, `%PDF-1.7`, тела `objects` (номер, тело) по порядку,
-/// таблица по подсекциям подряд идущих номеров, трейлер с `/Size size`. Смещения — от
-/// `%` (`from_zero = false`, §7.5.2) или от байта 0.
+/// A classic PDF: `prefix`, `%PDF-1.7`, the bodies `objects` (number, body) in order, the table by
+/// subsections of consecutive numbers, a trailer with `/Size size`. The offsets are from `%`
+/// (`from_zero = false`, §7.5.2) or from byte 0.
 fn pdf(prefix: &[u8], from_zero: bool, objects: &[(u32, &str)], size: u32) -> Vec<u8> {
     let base = if from_zero { 0 } else { prefix.len() };
     let mut out = prefix.to_vec();
@@ -66,7 +71,7 @@ fn codes(file: &File) -> BTreeSet<&'static str> {
     file.warnings().iter().map(|warning| warning.code).collect()
 }
 
-/// Значения всех живых объектов: равенство двух файлов по содержанию.
+/// The values of all live objects: equality of two files by content.
 fn values(file: &File) -> Vec<(u32, String)> {
     file.index()
         .entries
@@ -86,8 +91,8 @@ fn sets() -> [Repair; 2] {
     [Repair::off(), Repair::gs()]
 }
 
-/// Мусор перед `%PDF-`: смещения от `%` — по стандарту (Т1), от байта 0 — случай 2
-/// (Т7); при любом наборе файл читается как тот же без мусора.
+/// Garbage before `%PDF-`: offsets from `%` — by the standard (T1), from byte 0 — case 2 (T7); with
+/// any set the file is read as the same one without the garbage.
 #[test]
 fn bytes_before_header_keep_the_objects() {
     let clean = open(&pdf(b"", false, &four(), 5), Repair::off()).unwrap();
@@ -107,8 +112,8 @@ fn bytes_before_header_keep_the_objects() {
     }
 }
 
-/// Окно заголовка — `Limits::header_window` (Т4): `%` на `window − 1` читается, на
-/// `window` — нет; окно шире — читается.
+/// The header window is `Limits::header_window` (T4): `%` at `window − 1` is read, at `window` —
+/// not; a wider window — read.
 #[test]
 fn header_window_is_the_limit() {
     let limits = Limits::default();
@@ -125,8 +130,8 @@ fn header_window_is_the_limit() {
     assert!(open(at(limits.header_window), &wider).is_ok());
 }
 
-/// Номер больше `/Size` — объекта нет (табл. 15, Т3) при любом наборе: чтение даёт
-/// `None`, как у номера без записи; раскладка файла без промежутков.
+/// A number greater than `/Size` — no such object (Table 15, T3) with any set: reading gives
+/// `None`, as for a number without an entry; the file layout without gaps.
 #[test]
 fn number_above_size_is_absent() {
     let mut objects = four();
@@ -144,7 +149,8 @@ fn number_above_size_is_absent() {
     }
 }
 
-/// Номер, равный `/Size`, — вид `size` (Т3): без вида отказ, с видом — объект читается.
+/// A number equal to `/Size` is the kind `size` (T3): without the kind a refusal, with the kind the
+/// object is read.
 #[test]
 fn number_equal_to_size_is_a_kind() {
     let mut objects = four();
@@ -168,9 +174,9 @@ fn number_equal_to_size_is_a_kind() {
     }
 }
 
-/// Запись входов шага 2 (Р5, проверка (ж)): полная — с `%PDF-` в байте 0, без
-/// предупреждений о заголовке. Половина о дописывании (байты входа целиком и новая
-/// секция в той же базе) — тест крейта дописывания: он вне этого репозитория.
+/// Writing the inputs of step 2 (R5, check (zh)): a full one — with `%PDF-` at byte 0, without
+/// header warnings. The half about appending (the input bytes whole and the new section in the same
+/// base) is a test of the appending crate: it is outside this repository.
 #[test]
 fn writes_of_bytes_before_header() {
     for from_zero in [false, true] {
@@ -191,7 +197,7 @@ fn writes_of_bytes_before_header() {
     }
 }
 
-// --- Перестройка xref (Р3, шаг 3) ---
+// --- Xref rebuild (R3, step 3) ---
 
 use ifpdf_cos::testing::broken;
 use ifpdf_cos::{Object, Parsed};
@@ -215,8 +221,8 @@ fn dict_ref(file: &File, id: ObjId, key: &[u8]) -> Option<Object> {
     }
 }
 
-/// Краски содержимого страницы `page` (с 1) по дереву от `/Root`: «C+Y», «C», «M», «K»,
-/// «пусто»; «ошибка» — чтение содержимого не удалось.
+/// The colourants of the content of page `page` (from 1) by the tree from `/Root`: 'C+Y', 'C', 'M',
+/// 'K', 'pusto'; 'oshibka' — reading the content failed.
 fn ink(file: &File, page: usize) -> String {
     let Some(Object::Ref(pages)) = dict_ref(file, file.root(), b"Pages") else {
         return String::from("нет /Pages");
@@ -249,8 +255,8 @@ fn ink(file: &File, page: usize) -> String {
     })
 }
 
-/// Ожидание `Repair::gs()` (как у gs в §1 и §5): корень, коды `pdf.repair_*`, краски
-/// стр. 1 и 2; `None` — отказ.
+/// The expectation of `Repair::gs()` (as gs does in §1 and §5): the root, the `pdf.repair_*` codes,
+/// the colourants of pages 1 and 2; `None` — a refusal.
 type Expected = Option<(u32, &'static [&'static str], &'static [&'static str])>;
 
 fn rebuild_expectations() -> Vec<(&'static str, Expected)> {
@@ -300,9 +306,9 @@ fn rebuild_reads_like_gs() {
     assert_eq!(cases.len(), rebuild_expectations().len());
     for (name, expected) in rebuild_expectations() {
         let bytes = case(name);
-        assert!(!bytes.is_empty(), "{name}: нет построителя");
-        // Р3: в `off()` перестройки нет — цепочка не читается. `root_not_catalog` в `off()`
-        // открывается на уровне файла, как сейчас (каталог проверяет модель).
+        assert!(!bytes.is_empty(), "{name}: no builder");
+        // R3: in `off()` there is no rebuild — the chain is unreadable. `root_not_catalog` in
+        // `off()` opens at the file level, as now (the model checks the catalog).
         let off = open(&bytes, Repair::off());
         if name == "root_not_catalog" {
             assert_eq!(
@@ -311,31 +317,31 @@ fn rebuild_reads_like_gs() {
                 "{name}: off()"
             );
         } else {
-            assert!(off.is_err(), "{name}: off() открылся");
+            assert!(off.is_err(), "{name}: off() opened");
         }
         let opened = open(&bytes, Repair::gs());
         let Some((root, want, pages)) = expected else {
-            assert!(opened.is_err(), "{name}: ждали отказ");
+            assert!(opened.is_err(), "{name}: expected a refusal");
             continue;
         };
         let file = opened.unwrap_or_else(|error| panic!("{name}: {error}"));
         assert_eq!(file.root().num, root, "{name}: /Root");
         let want = want.iter().copied().collect::<BTreeSet<_>>();
-        assert_eq!(repair_codes(&file), want, "{name}: коды");
+        assert_eq!(repair_codes(&file), want, "{name}: codes");
         assert!(file.repaired(), "{name}: repaired()");
         let inks = (1..=pages.len())
             .map(|page| ink(&file, page))
             .collect::<Vec<_>>();
-        assert_eq!(inks, pages, "{name}: краски");
+        assert_eq!(inks, pages, "{name}: colourants");
         let revision = &file.index().revisions;
-        assert_eq!(revision.len(), 1, "{name}: одна ревизия");
+        assert_eq!(revision.len(), 1, "{name}: one revision");
         assert_eq!(revision[0].kind, ifpdf_cos::SectionKind::Rebuilt);
         assert_eq!(revision[0].offset, 0);
     }
 }
 
-/// Р2: набор CLI по умолчанию — `gs()` без видов «Выбор»; нужен вид выбора — отказ с
-/// именем вида (Р1).
+/// R2: the default CLI set is `gs()` without the 'Choice' kinds; a choice kind is needed — a
+/// refusal with the name of the kind (R1).
 #[test]
 fn rebuild_without_choice_kinds() {
     let no_choice = Repair::only(Repair::gs().kinds().filter(|kind| !kind.choice()));
@@ -352,14 +358,14 @@ fn rebuild_without_choice_kinds() {
         assert_eq!(
             opened.is_ok(),
             expected.is_some() && !needs_choice,
-            "{name}: набор без видов выбора"
+            "{name}: set without Choice kinds"
         );
         if needs_choice {
             let error = opened.err().map(|error| error.message).unwrap_or_default();
             assert!(error.contains("needs kind"), "{name}: {error}");
         }
     }
-    // Откат 22: `Repair::only` без `duplicate` не читает `dup_broken`.
+    // Rollback 22: `Repair::only` without `duplicate` does not read `dup_broken`.
     let error = open(&case("dup_broken"), Repair::only([RepairKind::Xref]))
         .err()
         .map(|error| error.to_string())
@@ -367,8 +373,8 @@ fn rebuild_without_choice_kinds() {
     assert!(error.contains("duplicate"), "{error}");
 }
 
-/// Нечитаемое тело перестройки (Р3, «Индекс», п. 2): номер в индексе, чтение — ошибка,
-/// открытие не отказывает.
+/// An unreadable rebuild body (R3, 'Index', item 2): the number is in the index, reading is an
+/// error, open does not refuse.
 #[test]
 fn rebuild_keeps_unreadable_bodies() {
     let file =
@@ -380,12 +386,12 @@ fn rebuild_keeps_unreadable_bodies() {
     assert_eq!(file.unreadable().collect::<Vec<_>>(), vec![seven]);
 }
 
-/// Р3а: смещение 0 — при открытии как в `off()`, чтение номера с видом `xref_zero` — тело
-/// по скану, предупреждение в `Parsed::warnings`; без вида — `Malformed`.
+/// R3a: offset 0 — on open as in `off()`, reading the number with the kind `xref_zero` — the body
+/// by the scan, a warning in `Parsed::warnings`; without the kind — `Malformed`.
 #[test]
 fn zero_offset_is_read_by_scan() {
     let mut fixed = broken::classic(&broken::base(), 0, None, true);
-    // `xref_zero_off`: запись 6 — `n` со смещением 0.
+    // `xref_zero_off`: entry 6 is `n` at offset 0.
     let (_, offsets) = broken::body(&broken::base());
     let row = format!("{:010} 00000 n \n", offsets.get(&6).map_or(0, |o| o.0));
     let at = fixed
@@ -399,14 +405,14 @@ fn zero_offset_is_read_by_scan() {
     ] {
         let off = open(&bytes, Repair::off()).unwrap_or_else(|e| panic!("{name}: {e}"));
         let gs = open(&bytes, Repair::gs()).unwrap_or_else(|e| panic!("{name}: {e}"));
-        assert_eq!(off.index(), gs.index(), "{name}: индекс");
-        assert_eq!(codes(&off), codes(&gs), "{name}: предупреждения открытия");
+        assert_eq!(off.index(), gs.index(), "{name}: index");
+        assert_eq!(codes(&off), codes(&gs), "{name}: open warnings");
         assert!(
             codes(&gs).contains("pdf.xref_zero") && !gs.repaired(),
             "{name}"
         );
-        assert_eq!(ink(&gs, 2), page2, "{name}: стр. 2");
-        assert_eq!(ink(&gs, 1), "C+Y", "{name}: стр. 1");
+        assert_eq!(ink(&gs, 2), page2, "{name}: page 2");
+        assert_eq!(ink(&gs, 1), "C+Y", "{name}: page 1");
         let zero = if name == "dupok_zero5" { 5 } else { 6 };
         let id = ObjId::new(zero, 0);
         assert!(
@@ -433,9 +439,10 @@ fn zero_offset_is_read_by_scan() {
     }
 }
 
-/// Бомба перестройки: один поток `/XRef` со словарём из `n` пар и `n` строк `startxref` на
-/// него. Словарь разбирается один раз в общем бюджете открытия, время линейно: размер ×4 —
-/// время не больше ×6 (минимум из 3 прогонов; М7). Итог тот же — корень 1.
+/// A rebuild bomb: one `/XRef` stream with a dictionary of `n` pairs and `n` lines `startxref` to
+/// it. The dictionary is parsed once in the shared open budget, the time is linear: size ×4 — time
+/// at most ×6 (the minimum of 3 runs; M7). The time is the CPU time of the test thread
+/// (`cpu_time::per_run`, S1-81-P7). The result is the same — root 1.
 #[test]
 fn startxref_bomb_is_linear() {
     let bomb = |n: usize| -> Vec<u8> {
@@ -456,21 +463,22 @@ fn startxref_bomb_is_linear() {
     };
     let _timing = timing();
     let time = |n: usize, bytes: &[u8]| {
-        let start = Instant::now();
-        let root = open(bytes, Repair::gs()).map(|file| file.root().num);
-        let spent = start.elapsed();
-        assert_eq!(root.ok(), Some(1), "{n}: итог");
+        let (spent, root) = cpu_time::per_run(
+            || (),
+            |()| open(bytes, Repair::gs()).map(|file| file.root().num),
+        );
+        assert_eq!(root.ok(), Some(1), "{n}: result");
         spent
     };
     let (small, large) = (bomb(2_500), bomb(10_000));
     let (small, large) = alternate(|| time(2_500, &small), || time(10_000, &large));
     assert!(
         large <= small * 6,
-        "startxref ×4 и словарь ×4: {small:?} → {large:?}"
+        "startxref ×4 and dictionary ×4: {small:?} → {large:?}"
     );
 }
 
-/// Тела 1–4 опорного файла и `streams`; записи номеров `zero` — `n` со смещением 0.
+/// Bodies 1–4 of the base file and `streams`; entries of the numbers `zero` — `n` at offset 0.
 fn zero_file(streams: &[(u32, String)], zero: &[u32]) -> Vec<u8> {
     let mut objs = broken::base();
     objs.truncate(4);
@@ -492,9 +500,9 @@ fn zero_file(streams: &[(u32, String)], zero: &[u32]) -> Vec<u8> {
     data
 }
 
-/// Р3а, принцип 7: косвенный `/Length` тела со смещением 0 на такое же тело не уходит в
-/// рекурсию — самоссылка, цикл из двух потоков, цепочка из 10 000 потоков дают
-/// `Malformed` с местом, а не переполнение стека.
+/// R3a, principle 7: the indirect `/Length` of a body at offset 0 pointing to a similar body does
+/// not go into recursion — a self-reference, a cycle of two streams, a chain of 10 000 streams give
+/// `Malformed` with a place, not a stack overflow.
 #[test]
 fn zero_offset_length_does_not_recurse() {
     let stream = |length: String| format!("<< /Length {length} >>\nstream\nX\nendstream");
@@ -524,7 +532,7 @@ fn zero_offset_length_does_not_recurse() {
         ),
     ];
     for (name, bytes) in cases {
-        // С видом `length` неразрешённый `/Length` — граница по `endstream` (Р4).
+        // With the kind `length` an unresolved `/Length` — the boundary is by `endstream` (R4).
         let gs = open(&bytes, Repair::gs()).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(
             gs.get(ObjId::new(5, 0))
@@ -537,19 +545,19 @@ fn zero_offset_length_does_not_recurse() {
         for result in [file.get(id).map(|_| ()), file.raw(id).map(|_| ())] {
             let error = result
                 .err()
-                .unwrap_or_else(|| panic!("{name}: ждали ошибку"));
+                .unwrap_or_else(|| panic!("{name}: expected an error"));
             assert_eq!(error.kind, ErrorKind::Malformed, "{name}: {error}");
             assert!(
                 error.object.is_some() && error.offset.is_some(),
-                "{name}: место"
+                "{name}: place"
             );
         }
     }
 }
 
-/// Принцип 7: цель косвенного `/Length` у многих тел со смещением 0 разбирается один раз,
-/// а цель не целое отвергается по первой лексеме, без разбора контейнера. 10 000 потоков:
-/// половина — `/Length` на массив из 100 000 элементов, половина — на целое.
+/// Principle 7: the target of an indirect `/Length` of many bodies at offset 0 is parsed once, and
+/// a target that is not an integer is rejected by the first token, without parsing the container.
+/// 10 000 streams: half — `/Length` to an array of 100 000 items, half — to an integer.
 #[test]
 fn zero_offset_length_target_is_parsed_once() {
     let streams = 10_000u32;
@@ -567,9 +575,9 @@ fn zero_offset_length_target_is_parsed_once() {
     }));
     let zero = (7..7 + streams).collect::<Vec<_>>();
     let bytes = zero_file(&objs, &zero);
-    // С видом `length` цель не целое — граница по `endstream` (Р4): чтения удачны, а
-    // разрешений — так же одно на цель.
-    let gs = open(&bytes, Repair::gs()).expect("открытие");
+    // With the kind `length` a target that is not an integer — the boundary is by `endstream` (R4):
+    // the reads succeed, and there is likewise one resolution per target.
+    let gs = open(&bytes, Repair::gs()).expect("open");
     for k in 0..streams {
         let id = ObjId::new(7 + k, 0);
         assert!(gs.get(id).is_ok_and(|parsed| parsed.is_some()), "{k}");
@@ -577,16 +585,16 @@ fn zero_offset_length_target_is_parsed_once() {
     assert_eq!(
         gs.length_resolutions().0,
         2,
-        "gs(): одно разрешение на цель"
+        "gs(): one resolution per target"
     );
-    let file = open(&bytes, Repair::only([RepairKind::XrefZero])).expect("открытие");
+    let file = open(&bytes, Repair::only([RepairKind::XrefZero])).expect("open");
     for k in 0..streams {
         let id = ObjId::new(7 + k, 0);
         let (got, raw) = (file.get(id), file.raw(id));
         if k % 2 == 0 {
-            let error = got.expect_err("цель — массив");
+            let error = got.expect_err("the target is an array");
             assert_eq!(error.kind, ErrorKind::Malformed, "{error}");
-            assert_eq!(error.object, Some(id), "место — владелец");
+            assert_eq!(error.object, Some(id), "the place is the owner");
             assert!(raw.is_err());
         } else {
             assert!(got.is_ok_and(|parsed| parsed.is_some()), "{k}");
@@ -594,14 +602,14 @@ fn zero_offset_length_target_is_parsed_once() {
         }
     }
     let (resolutions, tokens) = file.length_resolutions();
-    assert_eq!(resolutions, 2, "одно разрешение на цель");
-    assert!(tokens <= 4, "лексем {tokens}: цель-массив разобрана");
+    assert_eq!(resolutions, 2, "one resolution per target");
+    assert!(tokens <= 4, "{tokens} tokens: the array target is parsed");
 }
 
-/// Принцип 7: чтение `n` тел со смещением 0 линейно — тело номера ищется в индексе скана,
-/// а не перебором всех заголовков: тел ×4 — время не больше ×6 (минимум из 3 прогонов).
-/// The time is the CPU time of the test thread (`cpu_time`, brief S1-81-P3), one run on a
-/// freshly opened file, repeated up to `cpu_time::FLOOR`.
+/// Principle 7: reading `n` bodies at offset 0 is linear — the body of a number is looked up in the
+/// scan index, not by walking all the headers: bodies ×4 — time at most ×6 (the minimum of 3 runs).
+/// The time is the CPU time of the test thread (`cpu_time`, brief S1-81-P3), one run on a freshly
+/// opened file, repeated up to `cpu_time::FLOOR`.
 #[test]
 fn zero_offset_reads_are_linear() {
     let _timing = timing();
@@ -613,7 +621,7 @@ fn zero_offset_reads_are_linear() {
     };
     let time = |n: u32, bytes: &[u8]| {
         let (spent, _file) = cpu_time::per_run(
-            || open(bytes, Repair::gs()).expect("открытие"),
+            || open(bytes, Repair::gs()).expect("open"),
             // The file is returned: it is dropped outside the measurement.
             |file| {
                 for k in 0..n {
@@ -628,10 +636,10 @@ fn zero_offset_reads_are_linear() {
     let (small, large) = (build(2_500), build(10_000));
     let (small, large) = alternate(|| time(2_500, &small), || time(10_000, &large));
     eprintln!("zero offset reads, bodies ×4: {small:?} → {large:?}");
-    assert!(large <= small * 6, "тел ×4: {small:?} → {large:?}");
+    assert!(large <= small * 6, "bodies ×4: {small:?} → {large:?}");
 }
 
-/// Данные потока 4 или вид ошибки чтения.
+/// The data of stream 4 or the kind of the read error.
 fn data4(file: &File, id: ObjId) -> Result<Option<Vec<u8>>, ErrorKind> {
     match file.get(id) {
         Err(error) => Err(error.kind),
@@ -643,18 +651,18 @@ fn data4(file: &File, id: ObjId) -> Result<Option<Vec<u8>>, ErrorKind> {
     }
 }
 
-/// Заменить первое вхождение `from` на `to` той же длины: смещения не меняются.
+/// Replace the first occurrence of `from` with `to` of the same length: the offsets do not change.
 fn patch(bytes: &mut [u8], from: &[u8], to: &[u8]) {
     assert_eq!(from.len(), to.len());
     let at = bytes
         .windows(from.len())
         .position(|window| window == from)
-        .unwrap_or_else(|| panic!("нет {}", String::from_utf8_lossy(from)));
+        .unwrap_or_else(|| panic!("no {}", String::from_utf8_lossy(from)));
     bytes[at..at + to.len()].copy_from_slice(to);
 }
 
-/// П1, шаг 5 (Р4, Т2, Г6, Г7): виды уровня тела и записи. `off()` — отказ, `gs()` — данные
-/// потока 4 и код вида; верный `/Length` берётся при любом наборе.
+/// P1, step 5 (R4, T2, G6, G7): the kinds of the body level and of writing. `off()` — a refusal,
+/// `gs()` — the data of stream 4 and the kind code; a correct `/Length` is taken with any set.
 #[test]
 fn body_kinds_read_like_gs() {
     const DATA: &[u8] = b"0 0 1 1 re";
@@ -734,12 +742,9 @@ fn body_kinds_read_like_gs() {
         assert!(open(&bytes, Repair::off()).is_err(), "{name}: off()");
         let gs = open(&bytes, Repair::gs()).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(codes(&gs).contains(code), "{name}: {:?}", codes(&gs));
-        assert!(
-            !codes(&gs).contains("pdf.repair_xref"),
-            "{name}: перестройка"
-        );
+        assert!(!codes(&gs).contains("pdf.repair_xref"), "{name}: rebuild");
         assert_eq!(data4(&gs, id), Ok(Some(DATA.to_vec())), "{name}");
-        // Вид вне набора — отказ, как в `off()`.
+        // A kind outside the set — a refusal, as in `off()`.
         let kind = RepairKind::ALL
             .into_iter()
             .find(|kind| kind.code() == code)
@@ -749,15 +754,15 @@ fn body_kinds_read_like_gs() {
                 .into_iter()
                 .filter(|other| *other != kind && *other != RepairKind::Xref),
         );
-        assert!(open(&bytes, without).is_err(), "{name}: без вида");
+        assert!(open(&bytes, without).is_err(), "{name}: without a kind");
     }
-    // Верный `/Length` берётся при любом наборе, даже если в данных есть `endstream`.
+    // A correct `/Length` is taken with any set, even if there is `endstream` in the data.
     let body = stream(
         &format!("/Length {}", in_data.len()),
         &format!("\n{in_data}\nendstream"),
     );
     for repair in [Repair::off(), Repair::gs()] {
-        let file = open(&with4(&body), repair).expect("верный /Length");
+        let file = open(&with4(&body), repair).expect("correct /Length");
         assert_eq!(
             data4(&file, ObjId::new(4, 0)),
             Ok(Some(in_data.clone().into_bytes()))
@@ -765,7 +770,7 @@ fn body_kinds_read_like_gs() {
     }
 }
 
-/// Т2: вид `generation` — `open` принимает расхождение, `get` различает три случая.
+/// T2: the kind `generation` — `open` accepts the mismatch, `get` tells the three cases apart.
 #[test]
 fn generation_kind_three_cases() {
     let base = pdf(b"", false, &four(), 5);
@@ -819,8 +824,8 @@ fn generation_kind_three_cases() {
     }
 }
 
-/// Р4: граница — первый `endstream` (`endstream_in_data_badlen`); поток, оборванный концом
-/// файла, — пустые данные с видом `truncated`, без него — нечитаемое тело (Р3).
+/// R4: the boundary is the first `endstream` (`endstream_in_data_badlen`); a stream cut by the end
+/// of the file — empty data with the kind `truncated`, without it — an unreadable body (R3).
 #[test]
 fn first_endstream_and_truncated() {
     let mut objects = four();
@@ -852,15 +857,16 @@ fn first_endstream_and_truncated() {
             .into_iter()
             .filter(|kind| *kind != RepairKind::Truncated),
     );
-    let file = open(cut, without).expect("без truncated: тело нечитаемо");
+    let file = open(cut, without).expect("without truncated: the body is unreadable");
     assert!(file.get(ObjId::new(4, 0)).is_err());
     assert_eq!(file.unreadable().collect::<Vec<_>>(), [ObjId::new(4, 0)]);
 }
 
-/// Поток без `endstream` при читаемой таблице (решение координатора 2026-12-04, Т9; замер
-/// gs `tt_*`): тело ограничено следующим смещением таблицы, остальное читается. Есть
-/// `endobj` — данные до него; нет — до границы; целый `/Length` и ни `endstream`, ни
-/// `endobj` до конца файла — данные пусты. Один EOL перед границей в данные не входит.
+/// A stream without `endstream` with a readable table (the coordinator's decision of 2026-12-04,
+/// T9; the gs measurement `tt_*`): the body is limited by the next table offset, the rest is read.
+/// If there is `endobj` — the data up to it; if not — up to the boundary; a whole `/Length` and
+/// neither `endstream` nor `endobj` to the end of the file — the data is empty. One EOL before the
+/// boundary is not part of the data.
 #[test]
 fn truncated_with_table_is_bounded() {
     const NEXT: &str = "<< /Length 9 >>\nstream\n1 0 0 0 k\nendstream";
@@ -871,14 +877,14 @@ fn truncated_with_table_is_bounded() {
         }
         pdf(b"", false, &objects, 6)
     };
-    // Данные по байтам файла: от `stream\n` тела 4 до `to`, без одного EOL перед ним.
+    // The data by the file bytes: from `stream\n` of body 4 to `to`, without one EOL before it.
     let between = |bytes: &[u8], to: &[u8]| {
         let find = |needle: &[u8], from: usize| {
             bytes[from..]
                 .windows(needle.len())
                 .position(|window| window == needle)
                 .map(|at| at + from)
-                .unwrap_or_else(|| panic!("нет {}", String::from_utf8_lossy(needle)))
+                .unwrap_or_else(|| panic!("no {}", String::from_utf8_lossy(needle)))
         };
         let start = find(b"stream\n", find(b"4 0 obj", 0)) + 7;
         bytes[start..find(to, start) - 1].to_vec()
@@ -887,15 +893,15 @@ fn truncated_with_table_is_bounded() {
         let at = bytes
             .windows(13)
             .position(|window| window == b"4 0 obj\n<< /L" || window == b"4 0 obj\n<< >>")
-            .expect("тело 4");
+            .expect("body 4");
         let end = bytes[at..]
             .windows(6)
             .position(|window| window == b"endobj")
-            .expect("endobj тела 4");
+            .expect("endobj of body 4");
         bytes[at + end..at + end + 6].copy_from_slice(b"      ");
     };
     let four_id = ObjId::new(4, 0);
-    // Есть `endobj`: данные до него при любом `/Length`, который не сходится с `endstream`.
+    // There is `endobj`: the data up to it with any `/Length` that does not match `endstream`.
     for content in [
         "<< >>\nstream\n0 0 1 1 re",
         "<< /Length 3 >>\nstream\n0 0 1 1 re",
@@ -910,7 +916,7 @@ fn truncated_with_table_is_bounded() {
         );
         assert_eq!(data4(&gs, four_id), Ok(Some(between(&bytes, b"endobj"))));
         assert_eq!(data4(&gs, four_id), Ok(Some(b"0 0 1 1 re".to_vec())));
-        // Остальное читается: и словарь, и поток за границей.
+        // The rest is read: both the dictionary and the stream beyond the boundary.
         assert!(matches!(gs.get(ObjId::new(3, 0)), Ok(Some(_))), "{content}");
         assert_eq!(
             data4(&gs, ObjId::new(5, 0)),
@@ -921,9 +927,12 @@ fn truncated_with_table_is_bounded() {
                 .into_iter()
                 .filter(|kind| *kind != RepairKind::Truncated),
         );
-        assert!(open(&bytes, without).is_err(), "{content}: без truncated");
+        assert!(
+            open(&bytes, without).is_err(),
+            "{content}: without truncated"
+        );
     }
-    // Нет `endobj`: данные до следующего смещения таблицы, `endstream` тела 5 — чужой.
+    // No `endobj`: the data up to the next table offset, the `endstream` of body 5 is foreign.
     for content in [
         "<< >>\nstream\n0 0 1 1 re",
         "<< /Length 3 >>\nstream\n0 0 1 1 re",
@@ -938,18 +947,19 @@ fn truncated_with_table_is_bounded() {
             Ok(Some(b"1 0 0 0 k".to_vec()))
         );
     }
-    // Последнее тело без `endobj`, дальше нет ни `endstream`, ни `endobj`: без `/Length` —
-    // до секции xref, с целым `/Length` — пусто (gs: `tt_last_noendobj_*`).
+    // The last body without `endobj`, and after it neither `endstream` nor `endobj`: without
+    // `/Length` — up to the xref section, with a whole `/Length` — empty (gs:
+    // `tt_last_noendobj_*`).
     let mut bytes = build("<< >>\nstream\n0 0 1 1 re", true);
     no_endobj(&mut bytes);
-    let gs = open(&bytes, Repair::gs()).expect("последнее тело без /Length");
+    let gs = open(&bytes, Repair::gs()).expect("the last body without /Length");
     assert_eq!(data4(&gs, four_id), Ok(Some(between(&bytes, b"xref"))));
     for length in [3, 10] {
         let content: &'static str =
             Box::leak(format!("<< /Length {length} >>\nstream\n0 0 1 1 re").into_boxed_str());
         let mut bytes = build(content, true);
         no_endobj(&mut bytes);
-        let gs = open(&bytes, Repair::gs()).expect("последнее тело с /Length");
+        let gs = open(&bytes, Repair::gs()).expect("the last body with /Length");
         assert_eq!(repair_codes(&gs), BTreeSet::from(["pdf.repair_truncated"]));
         assert_eq!(
             data4(&gs, four_id),
@@ -960,16 +970,16 @@ fn truncated_with_table_is_bounded() {
     }
 }
 
-/// Тесты времени идут по одному: параллельно в одном процессе они мерили бы и соседей.
-/// Первая строка каждого — `let _timing = timing();`.
+/// The timing tests run one at a time: in parallel in one process they would measure the neighbours
+/// too. The first line of each is `let _timing = timing();`.
 static TIMING: Mutex<()> = Mutex::new(());
 
 fn timing() -> MutexGuard<'static, ()> {
     TIMING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Малый и большой прогоны по очереди, у каждого — минимум из 3 (М7): нагрузка соседних
-/// процессов ложится на оба размера, а не на один.
+/// The small and the large runs in turn, each the minimum of 3 (M7): the load of neighbouring
+/// processes falls on both sizes, not on one.
 fn alternate(
     mut small: impl FnMut() -> Duration,
     mut large: impl FnMut() -> Duration,
@@ -982,18 +992,11 @@ fn alternate(
     (t1, t2)
 }
 
-/// Время открытия и итог.
+/// The open time and the result.
 type Timed = (Duration, Result<(), ErrorKind>);
 
-/// How long one run takes: [`wall`] or [`cpu`].
+/// How long one run takes.
 type Clock = fn(&mut dyn FnMut()) -> Duration;
-
-/// Wall-clock time of `run`.
-fn wall(run: &mut dyn FnMut()) -> Duration {
-    let start = Instant::now();
-    run();
-    start.elapsed()
-}
 
 /// CPU time of the test thread in one `run` (`cpu_time`): other processes loading the
 /// machine do not count (brief S1-81-P3); `run` repeats until the sample reaches
@@ -1002,7 +1005,8 @@ fn cpu(run: &mut dyn FnMut()) -> Duration {
     cpu_time::per_run(|| (), |()| run()).0
 }
 
-/// Время открытия малого и большого входов (`alternate`) и итог каждого; время — по `clock`.
+/// The open time of the small and the large input (`alternate`) and the result of each; the time is
+/// by `clock`.
 fn open_time(small: &[u8], large: &[u8], limits: &Limits, clock: Clock) -> (Timed, Timed) {
     let open = |bytes: &[u8], result: &mut Result<(), ErrorKind>| {
         // Every run's file is kept, so none is dropped inside the next run's measurement.
@@ -1023,7 +1027,7 @@ fn open_time(small: &[u8], large: &[u8], limits: &Limits, clock: Clock) -> (Time
     ((t1, r1), (t2, r2))
 }
 
-/// Опорные тела 1–4 без таблицы и трейлера и `n` тел, которые даёт `body(k)`.
+/// The base bodies 1–4 without a table and trailer and the `n` bodies that `body(k)` gives.
 fn noxref(n: usize, body: impl Fn(usize) -> String) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     for (num, value) in four() {
@@ -1035,14 +1039,14 @@ fn noxref(n: usize, body: impl Fn(usize) -> String) -> Vec<u8> {
     out
 }
 
-/// Каталог 1 и поток 2, после `stream` которого — `body`.
+/// Catalog 1 and stream 2, after whose `stream` comes `body`.
 fn after_stream(body: &[u8]) -> Vec<u8> {
     let head = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n2 0 obj\n<< >>\nstream\n";
     [&head[..], body].concat()
 }
 
-/// П1, шаг 7 (Р8, проверка (д)): размер ×4 — время не больше ×6; итог при обоих размерах
-/// тот же. Бомбы — `pdf.limit` или чтение, не зависание.
+/// P1, step 7 (R8, check (d)): size ×4 — time at most ×6; the result at both sizes is the same. The
+/// bombs give `pdf.limit` or a read, not a hang.
 /// The time is the CPU time of the test thread ([`cpu`], brief S1-81-P3).
 #[test]
 fn rebuild_bombs_are_linear() {
@@ -1086,9 +1090,9 @@ fn rebuild_bombs_are_linear() {
             &defaults,
             Ok(()),
         ),
-        // За `endstream` — длинная строка или комментарий с `endobj` и `stream` внутри:
-        // взгляд вперёд скана — только до первого `endobj` по байтам, иначе хвост
-        // читался бы у каждого `stream` заново (ревью диффа посадки 1, п. 1).
+        // After `endstream` — a long string or a comment with `endobj` and `stream` inside: the
+        // look-ahead of the scan goes only to the first `endobj` by bytes, otherwise the tail would
+        // be read again at every `stream` (diff review of part 1, item 1).
         (
             "endstream_hex",
             16_000,
@@ -1121,24 +1125,24 @@ fn rebuild_bombs_are_linear() {
             Ok(()),
         ),
     ];
-    // Таблица на `n` потоков без `/Length` и без `endstream`: граница каждого — поиск
-    // `endstream` в собранных позициях, а не вперёд от `stream` (откат 14).
+    // A table of `n` streams without `/Length` and without `endstream`: the boundary of each is a
+    // search for `endstream` in the collected positions, not forward from `stream` (rollback 14).
     let streams: Build = Box::new(|n| {
         let mut objects = four();
         objects.extend((0..n).map(|k| (5 + k as u32, "<< >>\nstream\nxxxx")));
         pdf(b"", false, &objects, 5 + n as u32)
     });
     let mut cases = cases;
-    // При читаемой таблице тело потока без `endstream` ограничено следующим смещением
-    // таблицы (Т9): файл открывается; важно, что итог тот же и не дольше ×6.
+    // With a readable table a stream body without `endstream` is limited by the next table offset
+    // (T9): the file opens; what matters is that the result is the same and no longer than ×6.
     cases.push(("streams_no_endstream", 2_500, streams, &defaults, Ok(())));
     for (name, small, build, limits, expected) in cases {
         let ((t1, r1), (t4, r4)) = open_time(&build(small), &build(small * 4), limits, cpu);
-        assert_eq!((r1, r4), (expected, expected), "{name}: итог");
+        assert_eq!((r1, r4), (expected, expected), "{name}: result");
         eprintln!("{name}: ×4 — {t1:?} → {t4:?}");
         assert!(t4 <= t1 * 6, "{name}: ×4 — {t1:?} → {t4:?}");
     }
-    // `pdf.limit` по `entries`: 2 000 тел при пределе 1 000.
+    // `pdf.limit` by `entries`: 2 000 bodies with a limit of 1 000.
     let limits = Limits {
         entries: 1_000,
         ..Limits::default()
@@ -1148,12 +1152,12 @@ fn rebuild_bombs_are_linear() {
     assert_eq!(error.map_err(|e| e.kind), Err(ErrorKind::Limit));
 }
 
-/// Опорные тела 1–4, участок из `m` байтов `filler` и перевода строки, тело 5 и `n`
-/// секций xref по `/Prev`: в каждой — запись номера 5 на своё место участка, от которого
-/// до заголовка `5 0 obj` только пробельные или комментарий. С `endobj_entry` запись 6
-/// первой секции указывает на `endobj` тела 5 — не на заголовок (причина 4 Р3 у последней
-/// по смещению записи); без неё причина 4 — только у записей, которым заголовок закрывает
-/// следующая граница участка.
+/// The base bodies 1–4, a stretch of `m` bytes of `filler` and a line break, body 5 and `n` xref
+/// sections along `/Prev`: in each an entry of number 5 at its own place of the stretch, from which
+/// to the header `5 0 obj` there is only white space or a comment. With `endobj_entry` the entry 6
+/// of the first section points at the `endobj` of body 5 — not at the header (reason 4 of R3 for
+/// the last entry by offset); without it reason 4 is only for the entries whose header is closed by
+/// the next boundary of the stretch.
 fn entries_in_trivia(n: usize, m: usize, filler: u8, endobj_entry: bool) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut rows = vec![String::from("0000000000 65535 f \n")];
@@ -1194,11 +1198,11 @@ fn entries_in_trivia(n: usize, m: usize, filler: u8, endobj_entry: bool) -> Vec<
     out
 }
 
-/// Р8, до посадки 1 (находка проверки безопасности коммитов): проверка причины 4 Р3
-/// перед разбором тел ведёт лексер от каждой записи только до следующей границы, как
-/// разбор тела. Иначе `n` записей внутри одного участка пробельных или комментария длиной
-/// `m` дают n·m; в одной секции такие записи — один номер, `n` — до `Limits::sections`.
-/// Вход ×2 — время меньше ×3; итог при обоих размерах — перестройка.
+/// R8, before part 1 (a finding of the commit security check): the check of reason 4 of R3 before
+/// the body parse leads the lexer from each entry only to the next boundary, like the body parse.
+/// Otherwise `n` entries inside one stretch of white space or a comment of length `m` give n·m; in
+/// one section such entries are one number, `n` — up to `Limits::sections`. Input ×2 — CPU time
+/// of the test thread less than ×3 (S1-81-P7); the result at both sizes is a rebuild.
 #[test]
 fn entry_checks_are_linear() {
     let _timing = timing();
@@ -1206,18 +1210,18 @@ fn entry_checks_are_linear() {
     for (name, filler) in [("пробельные", b' '), ("комментарий", b'%')] {
         let small = entries_in_trivia(120, 1_000_000, filler, true);
         let large = entries_in_trivia(240, 2_000_000, filler, true);
-        let ((t1, r1), (t2, r2)) = open_time(&small, &large, &limits, wall);
+        let ((t1, r1), (t2, r2)) = open_time(&small, &large, &limits, cpu);
         assert!(t2 < t1 * 3, "{name}: ×2 — {t1:?} → {t2:?}");
-        assert_eq!((r1, r2), (Ok(()), Ok(())), "{name}: итог");
-        let file = open(&small, Repair::gs()).expect("перестройка");
-        assert!(codes(&file).contains("pdf.repair_xref"), "{name}: вид");
+        assert_eq!((r1, r2), (Ok(()), Ok(())), "{name}: result");
+        let file = open(&small, Repair::gs()).expect("rebuild");
+        assert!(codes(&file).contains("pdf.repair_xref"), "{name}: kind");
     }
 }
 
-/// Отклонение 10 (заход 7): без записи 6 причину 4 даёт только граница. Запись номера 5
-/// первой секции стоит в начале участка, запись второй — в его середине: заголовок
-/// `5 0 obj` от первой закрывает граница второй. С видом `xref` — перестройка; без него
-/// отказ, как раньше (ошибка тела в границе записи).
+/// Deviation 10 (pass 7): without entry 6 reason 4 is given only by the boundary. The entry of
+/// number 5 of the first section stands at the start of the stretch, the entry of the second in its
+/// middle: the header `5 0 obj` of the first is closed by the boundary of the second. With the kind
+/// `xref` — a rebuild; without it a refusal, as before (a body error at the entry boundary).
 #[test]
 fn entry_check_stops_at_boundary() {
     let without = Repair::only(
@@ -1227,12 +1231,12 @@ fn entry_check_stops_at_boundary() {
     );
     for (name, filler) in [("пробельные", b' '), ("комментарий", b'%')] {
         let bytes = entries_in_trivia(2, 1_000, filler, false);
-        let file = open(&bytes, Repair::gs()).expect("перестройка");
-        assert!(codes(&file).contains("pdf.repair_xref"), "{name}: вид");
-        assert_eq!(file.root().num, 1, "{name}: каталог");
+        let file = open(&bytes, Repair::gs()).expect("rebuild");
+        assert!(codes(&file).contains("pdf.repair_xref"), "{name}: kind");
+        assert_eq!(file.root().num, 1, "{name}: catalog");
         assert!(
             matches!(file.get(ObjId::new(5, 0)), Ok(Some(_))),
-            "{name}: тело 5"
+            "{name}: body 5"
         );
         for repair in [Repair::off(), without] {
             assert!(open(&bytes, repair).is_err(), "{name}: {repair:?}");
@@ -1240,9 +1244,9 @@ fn entry_check_stops_at_boundary() {
     }
 }
 
-/// Опорные тела 1–4 без таблицы, участок из `m` байтов `filler` и перевода строки и `n`
-/// слов `startxref` с разными числами — местами участка, от которых до следующей лексемы
-/// только пробельные или комментарий: цепочка не читается, перестройка.
+/// The base bodies 1–4 without a table, a stretch of `m` bytes of `filler` and a line break, and
+/// `n` words `startxref` with different numbers — places of the stretch from which to the next
+/// token there is only white space or a comment: the chain is unreadable, a rebuild.
 fn startxrefs_in_trivia(n: usize, m: usize, filler: u8) -> Vec<u8> {
     let mut out = noxref(0, |_| String::new());
     let start = out.len();
@@ -1255,10 +1259,11 @@ fn startxrefs_in_trivia(n: usize, m: usize, filler: u8) -> Vec<u8> {
     out
 }
 
-/// Р8, до посадки 1: перестройка ищет поток xref после пробельных и комментариев от числа
-/// каждого `startxref` — одним проходом вперёд, а не лексером от каждого числа заново:
-/// `n` чисел внутри одного участка длиной `m` дали бы n·m (`n` — до
-/// `Limits::chain_entries`). Вход ×2 — время меньше ×3; итог при обоих размерах тот же.
+/// R8, before part 1: the rebuild looks for the xref stream after white space and comments from the
+/// number of each `startxref` — in one pass forward, not by a lexer from each number anew: `n`
+/// numbers inside one stretch of length `m` would give n·m (`n` — up to `Limits::chain_entries`).
+/// Input ×2 — CPU time of the test thread less than ×3 (S1-81-P7); the result at both sizes is
+/// the same.
 #[test]
 fn rebuild_startxrefs_are_linear() {
     let _timing = timing();
@@ -1266,15 +1271,16 @@ fn rebuild_startxrefs_are_linear() {
     for (name, filler) in [("пробельные", b' '), ("комментарий", b'%')] {
         let small = startxrefs_in_trivia(1_000, 200_000, filler);
         let large = startxrefs_in_trivia(2_000, 400_000, filler);
-        let ((t1, r1), (t2, r2)) = open_time(&small, &large, &limits, wall);
+        let ((t1, r1), (t2, r2)) = open_time(&small, &large, &limits, cpu);
         assert!(t2 < t1 * 3, "{name}: ×2 — {t1:?} → {t2:?}");
-        assert_eq!((r1, r2), (Ok(()), Ok(())), "{name}: итог");
+        assert_eq!((r1, r2), (Ok(()), Ok(())), "{name}: result");
     }
 }
 
-/// Повторное ревью диффа посадки 1, п. 2: входы `scan::tests::comment_after_endstream_is_whitespace`
-/// при открытии. Комментарий за `endstream` — пробельное и в скане, и в разборе тел
-/// перестройки (`skip_gap`): каталог — 3 по трейлеру, тела 7 из комментария нет.
+/// Repeated diff review of part 1, item 2: the inputs of
+/// `scan::tests::comment_after_endstream_is_whitespace` on open. A comment after `endstream` is
+/// white space both in the scan and in the parse of the rebuild bodies (`skip_gap`): the catalog is
+/// 3 by the trailer, there is no body 7 from the comment.
 #[test]
 fn comment_after_endstream_on_open() {
     for tail in [

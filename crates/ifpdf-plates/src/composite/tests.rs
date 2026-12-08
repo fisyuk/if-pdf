@@ -1,8 +1,8 @@
-//! Р6 S1-37: строка композита с быстрым путём «без краски» = счёт по пикселям до S1-37.
+//! R6 S1-37: a composite row with the fast 'no ink' path = counting by pixels before S1-37.
 
 use super::*;
 
-/// Строка композита до S1-37 (оракул): счёт по каждому пикселю.
+/// A composite row before S1-37 (oracle): counting by each pixel.
 fn reference(rows: &[(&[u8], Equivalent)], out: &mut [u8]) {
     for (x, pixel) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let mut sum = [0u64; 4];
@@ -33,7 +33,7 @@ fn blank_rows_fast_path_equals_reference() {
     for case in 0..20_000 {
         let width = next(70) as usize;
         let plates = next(6) as usize;
-        // пластины: пустые, пустые с одним байтом краски, короче и длиннее строки
+        // plates: empty, empty with one ink byte, shorter and longer than the row
         let data: Vec<Vec<u8>> = (0..plates)
             .map(|_| {
                 let len = (width as i64 + next(5) as i64 - 2).max(0) as usize;
@@ -49,12 +49,13 @@ fn blank_rows_fast_path_equals_reference() {
             .map(|_| Equivalent([0, 1, 2, 3].map(|_| next(u64::from(FULL) + 1) as u16)))
             .collect();
         let rows: Vec<(&[u8], Equivalent)> = data.iter().map(Vec::as_slice).zip(eqs).collect();
-        // выход с остатком не кратным 4 и с мусором: остаток не трогается
+        // output with a remainder not a multiple of 4 and with garbage: the remainder is not
+        // touched
         let len = 4 * width + next(4) as usize;
         let junk = next(256) as u8;
         let (mut want, mut got) = (vec![junk; len], vec![junk; len]);
         reference(&rows, &mut want);
         composite_row8(&rows, &mut got);
-        assert_eq!(got, want, "случай {case}");
+        assert_eq!(got, want, "case {case}");
     }
 }

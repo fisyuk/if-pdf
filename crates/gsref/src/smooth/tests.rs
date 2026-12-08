@@ -1,6 +1,6 @@
-//! A2 S1-19: класс «плавный цвет» без gs. Растры собираются в тесте. «Без маски — как
-//! `compare`» на прежних тестовых растрах проверяют тесты `classes`: `compare` идёт
-//! через тот же путь, что `compare_smooth(.., None, ..)`.
+//! A2 S1-19: the class 'smooth colour' without gs. The rasters are built in the test. 'Without a
+//! mask — as `compare`' is checked on the earlier test rasters by the tests of `classes`: `compare`
+//! goes through the same path as `compare_smooth(.., None, ..)`.
 use super::*;
 use crate::classes::{Verdict, compare};
 use crate::{Plane, Samples};
@@ -45,8 +45,9 @@ fn only(results: &UnitResults) -> &crate::UnitResult {
     &results.units[0]
 }
 
-/// Порог и порог + 1 внутри M: «плавный цвет» и «настоящее»; у 8 и 16 бит — каждое своим
-/// числом пары (пара здесь нарочно не (T, 257·T), чтобы числа не совпали случайно).
+/// Threshold and threshold + 1 inside M: 'smooth colour' and 'real'; at 8 and 16 bits — each with
+/// its own number of the pair (the pair here is deliberately not (T, 257·T), so that the numbers do
+/// not coincide by chance).
 #[test]
 fn threshold_and_one_more_eight_and_sixteen() {
     let t = Thresholds {
@@ -78,14 +79,14 @@ fn threshold_and_one_more_eight_and_sixteen() {
     }
 }
 
-/// Пара по умолчанию — (T, 257·T) с T шага 0: у 16 бит та же граница, что у 8 бит.
+/// The default pair is (T, 257·T) with T of step 0: at 16 bits the same boundary as at 8 bits.
 #[test]
 fn default_pair_is_t_and_257_t() {
     let t = Thresholds::default();
     assert_eq!(t.smooth(Source::Shade), t.smooth_shade);
     assert_eq!(t.smooth_shade, Levels::of_eight(SMOOTH_SHADE));
     assert_eq!(t.smooth_shade.sixteen, 257 * t.smooth_shade.eight);
-    // Ступень 8 бит в 16 битах — 257: T уровней 8 бит = 257·T уровней 16 бит.
+    // A step of 8 bits in 16 bits is 257: T levels of 8 bits = 257·T levels of 16 bits.
     for (bits, step) in [(Bits::Eight, 1), (Bits::Sixteen, 257)] {
         let limit = t.smooth_shade.at(bits);
         for (levels, smooth) in [(SMOOTH_SHADE, 1), (SMOOTH_SHADE + 1, 0)] {
@@ -99,7 +100,7 @@ fn default_pair_is_t_and_257_t() {
     }
 }
 
-/// Пара (0, 0): любая |Δ| ≥ 1 внутри M — «настоящее».
+/// Pair (0, 0): any |Δ| ≥ 1 inside M is 'real'.
 #[test]
 fn zero_pair_makes_any_difference_real() {
     let t = Thresholds {
@@ -113,13 +114,13 @@ fn zero_pair_makes_any_difference_real() {
         let unit = only(&results);
         assert_eq!((unit.real, unit.rounding, unit.smooth[0].smooth), (4, 0, 0));
         assert_eq!(results.verdict(), Verdict::Divergence);
-        // Та же разница без маски — округление.
+        // The same difference without a mask is rounding.
         assert_eq!(only(&compare(&side, &reference, &t)).rounding, 4);
     }
 }
 
-/// Прямоугольник со сдвигом на 1 пиксель и полосой +1 — снаружи M; M — там, где растры
-/// равны. Классы вне M те же, что у `compare` без маски.
+/// A rectangle with a shift of 1 pixel and a stripe of +1 are outside M; M is where the rasters are
+/// equal. The classes outside M are the same as those of `compare` without a mask.
 #[test]
 fn outside_mask_keeps_old_classes() {
     let reference = plate(Bits::Eight, 30, 20, |x, y| {
@@ -169,7 +170,7 @@ fn outside_mask_keeps_old_classes() {
         (&b.biased_groups, b.page_bias, &b.marks, &b.regions)
     );
     assert_eq!(masked.verdict(), plain.verdict());
-    // У маски — только счёт M: разницы в ней нет.
+    // The mask only counts M: there is no difference in it.
     let stats = &b.smooth[0];
     assert_eq!(
         (stats.mask, stats.smooth, stats.max_delta, stats.at_max),
@@ -177,9 +178,9 @@ fn outside_mask_keeps_old_classes() {
     );
 }
 
-/// Систематический +1 внутри M: «плавный цвет», без пометки «систематическое округление»;
-/// сдвиг края внутри M (|Δ| не больше порога) — без перекоса групп. Без маски — то и другое
-/// есть.
+/// Systematic +1 inside M: 'smooth colour', without the mark 'systematic rounding'; an edge shift
+/// inside M (|Δ| not more than the threshold) — without a skew of the groups. Without a mask — both
+/// are present.
 #[test]
 fn systematic_difference_inside_mask() {
     let t = Thresholds::default();
@@ -193,8 +194,8 @@ fn systematic_difference_inside_mask() {
     assert_eq!((unit.rounding, unit.smooth[0].smooth), (0, 400));
     assert_eq!(masked.verdict(), Verdict::Tolerance);
 
-    // Край со ступенью 10 (не больше T = 13) сдвинут на 1 пиксель вправо по всей высоте:
-    // группа одного знака.
+    // An edge with a step of 10 (not more than T = 13) is shifted by 1 pixel to the right over the
+    // whole height: a group of one sign.
     let edge = |shift: u32| move |x: u32, _: u32| if x >= 10 + shift { 10 } else { 0 };
     let reference = plate(Bits::Eight, 20, 20, edge(0));
     let side = plate(Bits::Eight, 20, 20, edge(1));
@@ -207,7 +208,8 @@ fn systematic_difference_inside_mask() {
     assert_eq!(masked.verdict(), Verdict::Tolerance);
 }
 
-/// Маска другого размера, чем растр стороны, — `side.format`; маска — в координатах стороны.
+/// A mask of a size other than the raster of the side — `side.format`; the mask is in the
+/// coordinates of the side.
 #[test]
 fn mask_size_and_coordinates() {
     let t = Thresholds::default();
@@ -229,8 +231,8 @@ fn mask_size_and_coordinates() {
         compare_smooth(&side, &reference, Some(&short), &t).refusal,
         Some("side.format")
     );
-    // Сторона шире эталона: пиксель (4, 2) в M стороны — «плавный цвет»; M только в
-    // столбце 5 (вне общей части) — как без маски.
+    // The side is wider than the reference: pixel (4, 2) in M of the side — 'smooth colour'; M only
+    // in column 5 (outside the common part) — as without a mask.
     let at = mask(6, 5, |x, y| (x, y) == (4, 2));
     let unit = only(&compare_smooth(&side, &reference, Some(&at), &t)).clone();
     assert_eq!((unit.smooth[0].smooth, unit.real), (1, 0));
@@ -241,8 +243,8 @@ fn mask_size_and_coordinates() {
     );
 }
 
-/// Пустая маска (ни одного пикселя M) — итог как без маски: 8 и 16 бит, RGB, разные
-/// размеры и состав пластин.
+/// An empty mask (not a single M pixel) — the result is as without a mask: 8 and 16 bits, RGB,
+/// different sizes and sets of plates.
 #[test]
 fn empty_mask_equals_no_mask() {
     let t = Thresholds::default();
@@ -285,8 +287,9 @@ fn empty_mask_equals_no_mask() {
     }
 }
 
-/// Поля отчёта: пикселей M, «плавного цвета», наибольшая |Δ| в M с «настоящими» и число
-/// пикселей на ней, гистограмма от 1 до порога; у RGB |Δ| — наибольшая по каналам.
+/// Report fields: M pixels, 'smooth colour', the largest |Δ| in M with the 'real' ones and the
+/// number of pixels at it, histogram from 1 to the threshold; for RGB |Δ| is the largest over
+/// channels.
 #[test]
 fn stats_fields() {
     let t = Thresholds {
@@ -302,7 +305,7 @@ fn stats_fields() {
     assert_eq!(stats.source, Source::Shade);
     assert_eq!((stats.threshold, stats.mask, stats.smooth), (5, 7, 4));
     assert_eq!((stats.max_delta, stats.at_max), (9, 2));
-    // Выше порога 2 из 7 пикселей M — сверх допуска: оба «настоящие».
+    // Above the threshold 2 of 7 M pixels — over the tolerance: both are 'real'.
     assert_eq!((stats.above, stats.over, stats.edge_shift), (2, true, 0));
     assert_eq!(
         stats
@@ -345,7 +348,7 @@ fn stats_fields() {
     assert_eq!(stats.histogram.get(&4), Some(&1));
 }
 
-/// У стороны без своей маски `render_smooth` = `render` без маски.
+/// For a side without its own mask `render_smooth` = `render` without a mask.
 #[test]
 fn side_without_mask_by_default() {
     use crate::side::{Refusal, Side};
@@ -371,8 +374,8 @@ fn side_without_mask_by_default() {
     assert_eq!(side.render_smooth(&input, 1, &recipe), Ok((raster, None)));
 }
 
-/// Квадрат 100 × 100 в M (10 000 пикселей), фон 100; `hits` одиночных пикселей — +`delta`
-/// (через пиксель по строке и по столбцу: соседей-кандидатов нет, решение (А)).
+/// A 100 × 100 square in M (10 000 pixels), background 100; `hits` single pixels — +`delta` (every
+/// other pixel along the row and along the column: no neighbour candidates, decision (A)).
 fn scattered(hits: u32, delta: u32) -> (Rendered, Rendered) {
     let reference = plate(Bits::Eight, 100, 100, |_, _| 100);
     let side = plate(Bits::Eight, 100, 100, move |x, y| {
@@ -382,8 +385,8 @@ fn scattered(hits: u32, delta: u32) -> (Rendered, Rendered) {
     (side, reference)
 }
 
-/// Допуск (Б): одиночных выше порога не больше 1 пикселя на 10 000 пикселей M — «плавный
-/// цвет», больше (`count · 10 000 > N_M`) — все такие пиксели «настоящие».
+/// Tolerance (B): single pixels above the threshold, not more than 1 pixel per 10 000 pixels of M —
+/// 'smooth colour'; more (`count · 10 000 > N_M`) — all such pixels are 'real'.
 #[test]
 fn tolerance_one_per_ten_thousand() {
     let t = Thresholds::default();
@@ -402,7 +405,7 @@ fn tolerance_one_per_ten_thousand() {
         assert_eq!(unit.real, if hits == 2 { 2 } else { 0 });
         assert_eq!(results.verdict(), verdict, "{hits}");
     }
-    // M на пиксель меньше 10 000: один пиксель выше порога — уже сверх допуска.
+    // M one pixel less than 10 000: one pixel above the threshold is already over the tolerance.
     let (side, reference) = scattered(1, delta);
     let m = mask(100, 100, |x, y| (x, y) != (99, 99));
     let results = compare_smooth(&side, &reference, Some(&m), &t);
@@ -411,7 +414,7 @@ fn tolerance_one_per_ten_thousand() {
         (9_999, 1)
     );
     assert_eq!(results.verdict(), Verdict::Divergence);
-    // Без допуска (0) — любой пиксель выше порога «настоящий».
+    // Without a tolerance (0) any pixel above the threshold is 'real'.
     let strict = Thresholds {
         smooth_shade_per: 0,
         ..Thresholds::default()
@@ -420,8 +423,9 @@ fn tolerance_one_per_ten_thousand() {
     assert_eq!(results.verdict(), Verdict::Divergence);
 }
 
-/// Порог и допуск — решение Ильи 2026-11-28, вариант (Б): «порог 13 … и допуск: не больше
-/// 1 пикселя выше порога на 10 000 пикселей шейдинга, иначе ошибка».
+/// The threshold and the tolerance are Ilya's decision 2026-11-28, variant (B): 'threshold 13 … and
+/// tolerance: not more than 1 pixel above the threshold per 10 000 shading pixels, otherwise an
+/// error'.
 #[test]
 fn decision_b_numbers() {
     let t = Thresholds::default();
@@ -430,8 +434,8 @@ fn decision_b_numbers() {
     assert_eq!(t.smooth_per(Source::Patch), t.smooth_per(Source::Shade));
 }
 
-/// Ошибка цвета 20 уровней на 1 % пикселей M — «расхождение»; при прежнем пороге 188 без
-/// допуска она не ловилась бы.
+/// A colour error of 20 levels on 1 % of the M pixels — 'divergence'; with the earlier threshold
+/// 188 without a tolerance it would not have been caught.
 #[test]
 fn color_error_on_one_percent_is_caught() {
     let (side, reference) = scattered(100, 20);
@@ -451,7 +455,8 @@ fn color_error_on_one_percent_is_caught() {
     assert_eq!(results.verdict(), Verdict::Tolerance);
 }
 
-/// Квадрат 20 × 20 краски `ink(x, y)` в растре 40 × 40 с левого края `x0`, сверху `y = 10`.
+/// A 20 × 20 square of the colourant `ink(x, y)` in a 40 × 40 raster from the left edge `x0`, from
+/// the top `y = 10`.
 fn square(x0: u32, ink: impl Fn(u32, u32) -> u32) -> Rendered {
     plate(Bits::Eight, 40, 40, move |x, y| {
         if (x0..x0 + 20).contains(&x) && (10..30).contains(&y) {
@@ -472,15 +477,15 @@ fn square_mask(x0: u32, source: Source) -> Smooth {
     m
 }
 
-/// Край M патчей (решение 2026-11-28, (1)): покрытие сдвинуто на 1 пиксель — «сдвиг на
-/// краю», без знакового теста; у шейдинга без края (типы 1, 4, 5) — прежняя проверка.
+/// The edge of M of patches (decision 2026-11-28, (1)): the coverage is shifted by 1 pixel — 'edge
+/// shift', without a sign test; for a shading without an edge (types 1, 4, 5) — the earlier check.
 #[test]
 fn patch_edge_is_shift_without_sign_test() {
     let t = Thresholds::default();
     let (side, reference) = (square(10, |_, _| 200), square(11, |_, _| 200));
     let patch = compare_smooth(&side, &reference, Some(&square_mask(10, Source::Patch)), &t);
     let unit = only(&patch);
-    // Столбец x = 10 — только у стороны (в M), x = 30 — только у эталона (рядом с M).
+    // Column x = 10 is only at the side (in M), x = 30 is only at the reference (next to M).
     assert_eq!(unit.smooth[0].edge_shift, 40);
     assert_eq!((unit.shift, unit.real, unit.smooth[0].above), (0, 0, 0));
     assert!(unit.biased_groups.is_empty() && !unit.page_bias);
@@ -492,12 +497,12 @@ fn patch_edge_is_shift_without_sign_test() {
     assert_eq!(shade.verdict(), Verdict::Divergence);
 }
 
-/// Сдвиг всей сетки на 1 пиксель внутри M патчей — «расхождение»: край M — «сдвиг», а
-/// границы патчей в глубине M — выше порога сверх допуска.
+/// A shift of the whole grid by 1 pixel inside M of patches — 'divergence': the edge of M is a
+/// 'shift', and the patch boundaries deep in M are above the threshold, over the tolerance.
 #[test]
 fn deep_shift_inside_patch_mask_is_error() {
     let t = Thresholds::default();
-    // Четыре патча сплошного цвета 10 × 10.
+    // Four patches of solid colour 10 × 10.
     let mesh = |x: u32, y: u32| [[40, 120], [200, 80]][(y / 10) as usize][(x / 10) as usize];
     let (side, reference) = (square(10, mesh), square(11, mesh));
     let results = compare_smooth(&side, &reference, Some(&square_mask(10, Source::Patch)), &t);
@@ -509,13 +514,14 @@ fn deep_shift_inside_patch_mask_is_error() {
     assert_eq!(results.verdict(), Verdict::Divergence);
 }
 
-/// «Плавный сдвиг» на краю M патчей: сторона закрасила лишний столбец цветом, который
-/// отличается от соседа эталона на 10 (не больше T = 13), — объяснён, «совпал с
-/// допуском»; на 40 (больше T, близкого соседа нет) — «расхождение».
+/// 'Smooth shift' on the edge of M of patches: the side painted an extra column with a colour that
+/// differs from the neighbour of the reference by 10 (not more than T = 13) — explained, 'match
+/// within tolerance'; by 40 (more than T, no close neighbour) — 'divergence'.
 #[test]
 fn patch_edge_smooth_shift_needs_close_neighbour() {
     let t = Thresholds::default();
-    // Эталон — квадрат с x = 11 до 29: у стороны (с x = 10) лишний столбец слева.
+    // The reference is a square from x = 11 to 29: the side (from x = 10) has an extra column on
+    // the left.
     let reference = plate(Bits::Eight, 40, 40, |x, y| {
         if (11..30).contains(&x) && (10..30).contains(&y) {
             200
@@ -538,8 +544,8 @@ fn patch_edge_smooth_shift_needs_close_neighbour() {
     }
 }
 
-/// Растр `n × n`, квадрат с отступом 2: пиксели с `Some(краска)` закрашены и входят в M
-/// источника `source`, остальные — 0 и вне M.
+/// An `n × n` raster, a square with an inset of 2: pixels with `Some(colourant)` are painted and
+/// belong to M of the source `source`, the others are 0 and outside M.
 fn drawn(n: u32, source: Source, ink: impl Fn(u32, u32) -> Option<u32>) -> (Rendered, Smooth) {
     let inside = |x: u32, y: u32| (2..n - 2).contains(&x) && (2..n - 2).contains(&y);
     let value = |x: u32, y: u32| if inside(x, y) { ink(x, y) } else { None };
@@ -555,15 +561,14 @@ fn drawn(n: u32, source: Source, ink: impl Fn(u32, u32) -> Option<u32>) -> (Rend
     (raster, m)
 }
 
-/// Квадрат цвета 200 целиком.
+/// A whole square of colour 200.
 fn full_square(n: u32) -> Rendered {
     drawn(n, Source::Patch, |_, _| Some(200)).0
 }
 
-/// «Трещина» стороны (решения координатора 2026-11-28): одна трещина в 1 пиксель на M от
-/// 10 000 пикселей — «совпал с допуском» со счётом; две одиночные трещины на M 10 199 —
-/// сверх доли, «расхождение»; у `Shade` трещины нет — «расхождение»; щель в 2 пикселя —
-/// «расхождение».
+/// 'Crack' of the side (coordinator's decisions 2026-11-28): one crack of 1 pixel per M of 10 000
+/// pixels — 'match within tolerance' with a count; two single cracks per M of 10 199 — over the
+/// share, 'divergence'; `Shade` has no cracks — 'divergence'; a gap of 2 pixels — 'divergence'.
 #[test]
 fn crack_one_pixel_only() {
     let t = Thresholds::default();
@@ -578,7 +583,8 @@ fn crack_one_pixel_only() {
         (10_200, 1, false, 0)
     );
     assert_eq!(results.verdict(), Verdict::Tolerance);
-    // Вторая трещина в 2 пикселях от первой: не соседи, но трещины — в доле.
+    // The second crack is 2 pixels from the first: not neighbours, but the cracks are within the
+    // share.
     let holes = |x: u32, y: u32| (x, y) == (50, 50) || (x, y) == (52, 50);
     let (two, m2) = drawn(105, Source::Patch, |x, y| (!holes(x, y)).then_some(200));
     let results = compare_smooth(&two, &whole, Some(&m2), &t);
@@ -602,7 +608,7 @@ fn crack_one_pixel_only() {
         (0, 1)
     );
     assert_eq!(results.verdict(), Verdict::Divergence);
-    // Щель в 2 пикселя (столбцы 50 и 51, строки 40…59).
+    // A gap of 2 pixels (columns 50 and 51, rows 40…59).
     let gap = |x: u32, y: u32| (50..52).contains(&x) && (40..60).contains(&y);
     let (side, m) = drawn(105, Source::Patch, |x, y| (!gap(x, y)).then_some(200));
     let results = compare_smooth(&side, &whole, Some(&m), &t);
@@ -610,8 +616,8 @@ fn crack_one_pixel_only() {
     assert_eq!(results.verdict(), Verdict::Divergence);
 }
 
-/// Шахматка у стороны: каждый второй пиксель не закрашен — по виду «трещины», но их больше
-/// допуска: «расхождение».
+/// A checkerboard at the side: every other pixel is not painted — by appearance 'cracks', but there
+/// are more of them than the tolerance: 'divergence'.
 #[test]
 fn checkerboard_on_side_is_error() {
     let (side, m) = drawn(44, Source::Patch, |x, y| ((x + y) % 2 == 0).then_some(200));
@@ -621,8 +627,8 @@ fn checkerboard_on_side_is_error() {
     assert_eq!(results.verdict(), Verdict::Divergence);
 }
 
-/// Волосяная линия эталона в 1 пиксель через патч, которую сторона не нарисовала, — «выше
-/// порога», не «трещина»: «расхождение».
+/// A hairline of the reference of 1 pixel across a patch, which the side did not draw, is 'above
+/// the threshold', not a 'crack': 'divergence'.
 #[test]
 fn reference_hairline_missed_by_side_is_error() {
     let (side, m) = drawn(44, Source::Patch, |_, _| Some(200));
@@ -637,8 +643,8 @@ fn reference_hairline_missed_by_side_is_error() {
     assert_eq!(results.verdict(), Verdict::Divergence);
 }
 
-/// Пропущенный стороной узкий патч шириной 1 пиксель (у эталона — столбец цвета 205 через
-/// весь квадрат): «трещины» сверх допуска — «расхождение».
+/// A narrow patch of 1 pixel width skipped by the side (the reference has a column of colour 205
+/// across the whole square): 'cracks' over the tolerance — 'divergence'.
 #[test]
 fn missed_narrow_patch_is_error() {
     let (side, m) = drawn(44, Source::Patch, |x, _| (x != 22).then_some(200));
@@ -652,14 +658,15 @@ fn missed_narrow_patch_is_error() {
     assert_eq!(results.verdict(), Verdict::Divergence);
 }
 
-// ---------- пятна: до 2 пикселей в допуске (решения Ильи 2026-11-29, (А) и (1)) ----------
+// ---------- blobs: up to 2 pixels in the tolerance (Ilya's decisions 2026-11-29, (A) and (1))
+// ----------
 
-/// Сторона растра [`speckled`].
+/// The side of the raster [`speckled`].
 const SPECKLED: u32 = 204;
 
-/// Сторона и M для правила пятен: растр 204 × 204, M источника `source` — квадрат 200 × 200
-/// (40 000 пикселей: до 4 кандидатов — в пределах доли), цвет 100; пиксели `hit` — 160
-/// (выше порога), пиксели `hole` не закрашены и вне M.
+/// The side and M for the blob rule: a 204 × 204 raster, M of the source `source` is a 200 × 200
+/// square (40 000 pixels: up to 4 candidates are within the share), colour 100; pixels `hit` are
+/// 160 (above the threshold), pixels `hole` are not painted and are outside M.
 fn speckled(
     source: Source,
     hit: impl Fn(u32, u32) -> bool,
@@ -670,12 +677,12 @@ fn speckled(
     })
 }
 
-/// Эталон для [`speckled`]: квадрат цвета 100 целиком.
+/// The reference for [`speckled`]: a whole square of colour 100.
 fn plain_square() -> Rendered {
     drawn(SPECKLED, Source::Shade, |_, _| Some(100)).0
 }
 
-/// Шейдинг с пикселями выше порога в `points` против [`plain_square`].
+/// A shading with pixels above the threshold in `points` against [`plain_square`].
 fn hits(points: &[(u32, u32)]) -> UnitResults {
     let points = points.to_vec();
     let (side, m) = speckled(
@@ -686,7 +693,7 @@ fn hits(points: &[(u32, u32)]) -> UnitResults {
     compare_smooth(&side, &plain_square(), Some(&m), &Thresholds::default())
 }
 
-/// Граница пятна — решение Ильи 2026-11-29, вариант (1): до 2 пикселей в допуске.
+/// The blob bound is Ilya's decision 2026-11-29, variant (1): up to 2 pixels in the tolerance.
 #[test]
 fn decision_spot_numbers() {
     let t = Thresholds::default();
@@ -695,9 +702,9 @@ fn decision_spot_numbers() {
     assert_eq!(t.smooth_spot(Source::Patch), SMOOTH_SHADE_SPOT);
 }
 
-/// Одиночные пиксели выше порога в пределах доли — «совпал с допуском»: три кандидата через
-/// пиксель друг от друга (расстояние Чебышёва 2) — не соседи, пятен нет (наибольшее
-/// связное множество — 1 пиксель).
+/// Single pixels above the threshold within the share — 'match within tolerance': three candidates
+/// one pixel apart (Chebyshev distance 2) are not neighbours, there are no blobs (the largest
+/// connected set is 1 pixel).
 #[test]
 fn single_pixels_within_share_are_tolerance() {
     for points in [
@@ -724,8 +731,8 @@ fn single_pixels_within_share_are_tolerance() {
     }
 }
 
-/// Пятно из 2 пикселей выше порога — по стороне и по диагонали — в допуске: «совпал с
-/// допуском» (решение (1)).
+/// A blob of 2 pixels above the threshold — by side and by diagonal — is in the tolerance: 'match
+/// within tolerance' (decision (1)).
 #[test]
 fn spot_of_two_is_tolerance() {
     for other in [(51, 50), (50, 51), (51, 51), (49, 51)] {
@@ -742,8 +749,8 @@ fn spot_of_two_is_tolerance() {
     }
 }
 
-/// Пятно из 3 пикселей выше порога — линией, углом «Г», по диагонали — «расхождение», хотя
-/// по доле три пикселя на 40 000 прошли бы.
+/// A blob of 3 pixels above the threshold — a line, an L-shaped corner, a diagonal — 'divergence',
+/// although by the share three pixels per 40 000 would have passed.
 #[test]
 fn spot_of_three_is_error() {
     for points in [
@@ -764,8 +771,8 @@ fn spot_of_three_is_error() {
     }
 }
 
-/// Доля — по всем кандидатам в допуске, одиночным и парам: две пары на 40 000 (4 пикселя)
-/// — «совпал с допуском», две пары и одиночный (5 пикселей) — «расхождение».
+/// The share is over all candidates in the tolerance, single ones and pairs: two pairs per 40 000
+/// (4 pixels) — 'match within tolerance', two pairs and a single one (5 pixels) — 'divergence'.
 #[test]
 fn pairs_count_in_share() {
     let pairs = [(50, 50), (51, 50), (60, 60), (60, 61)];
@@ -781,7 +788,8 @@ fn pairs_count_in_share() {
     let results = hits(&more);
     let unit = only(&results);
     let stats = &unit.smooth[0];
-    // Доля превышена до поиска пятен: итог решён, пятна не искались (0).
+    // The share is exceeded before the blob search: the result is decided, blobs were not searched
+    // (0).
     assert_eq!(
         (stats.above, stats.spots, stats.spot_max, stats.over),
         (5, 0, 0, true)
@@ -790,8 +798,8 @@ fn pairs_count_in_share() {
     assert_eq!(results.verdict(), Verdict::Divergence);
 }
 
-/// Трещина (щель в 1 пиксель) длиной 1 и 2 пикселя — «совпал с допуском»; длиной 3 —
-/// пятно больше границы: «расхождение».
+/// A crack (a gap of 1 pixel) of length 1 and 2 pixels — 'match within tolerance'; of length 3 — a
+/// blob larger than the bound: 'divergence'.
 #[test]
 fn crack_two_pixels_long_is_tolerance() {
     let reference = plain_square();
@@ -823,8 +831,8 @@ fn crack_two_pixels_long_is_tolerance() {
     }
 }
 
-/// «Трещина» и касающийся её пиксель выше порога — одно пятно: из 2 пикселей — «совпал с
-/// допуском», с ещё одним пикселем выше порога рядом (3) — «расхождение».
+/// A 'crack' and a pixel above the threshold touching it are one blob: of 2 pixels — 'match within
+/// tolerance', with one more pixel above the threshold next to it (3) — 'divergence'.
 #[test]
 fn above_touching_crack_is_one_spot() {
     let hole = |x, y| (x, y) == (50, 50);
@@ -857,14 +865,14 @@ fn above_touching_crack_is_one_spot() {
     }
 }
 
-/// Кандидат у края M с соседями вне M — одиночный: соседи вне маски («настоящие» своим
-/// классом) и сосед-кандидат другого источника кандидата в пятно больше границы не
-/// превращают.
+/// A candidate at the edge of M with neighbours outside M is single: neighbours outside the mask
+/// ('real' by their own class) and a neighbour candidate of another source do not turn the
+/// candidate into a blob larger than the bound.
 #[test]
 fn candidate_at_mask_edge_with_outside_neighbour_is_single() {
     let t = Thresholds::default();
-    // Кандидат (2, 50) на левом краю M; слева от него (1, 50) и (1, 51) вне M: у эталона
-    // там 90, у стороны 0 — «настоящие» вне M.
+    // Candidate (2, 50) on the left edge of M; to the left of it (1, 50) and (1, 51) are outside M:
+    // the reference has 90 there, the side 0 — 'real' outside M.
     let (side, m) = speckled(Source::Shade, |x, y| (x, y) == (2, 50), |_, _| false);
     let mut reference = plain_square();
     if let Samples::U8(v) = &mut reference.plates[0].ink {
@@ -879,11 +887,12 @@ fn candidate_at_mask_edge_with_outside_neighbour_is_single() {
         (stats.above, stats.spots, stats.spot_max, stats.over),
         (1, 0, 1, false)
     );
-    assert_eq!(unit.real, 2, "настоящие — только пиксели вне M");
+    assert_eq!(unit.real, 2, "the real ones are only the pixels outside M");
 
-    // Левая половина M — шейдинг, правая — патчи (по 20 000 пикселей); пара шейдинга
-    // (100, 50), (101, 50) и кандидат патчей (102, 50) — соседи, но разных источников:
-    // пара в допуске, кандидат патчей одиночный, «совпал с допуском».
+    // The left half of M is a shading, the right half is patches (20 000 pixels each); the shading
+    // pair (100, 50), (101, 50) and the patch candidate (102, 50) are neighbours, but of different
+    // sources: the pair is in the tolerance, the patch candidate is single, 'match within
+    // tolerance'.
     let (side, _) = speckled(
         Source::Shade,
         |x, y| y == 50 && (100..103).contains(&x),
@@ -920,8 +929,8 @@ fn candidate_at_mask_edge_with_outside_neighbour_is_single() {
     assert_eq!(results.verdict(), Verdict::Tolerance);
 }
 
-/// Граница пятна 0 — ни одного кандидата: одиночный пиксель выше порога в пределах доли —
-/// «расхождение»; при границе 1 — «совпал с допуском».
+/// Blob bound 0 — no candidates: a single pixel above the threshold within the share —
+/// 'divergence'; at bound 1 — 'match within tolerance'.
 #[test]
 fn spot_limit_zero_rejects_any_candidate() {
     let (side, m) = speckled(Source::Shade, |x, y| (x, y) == (50, 50), |_, _| false);
@@ -940,8 +949,8 @@ fn spot_limit_zero_rejects_any_candidate() {
     }
 }
 
-/// Пятна при 16 битах — то же правило: диагональная пара — «совпал с допуском»,
-/// диагональная тройка — «расхождение».
+/// Blobs at 16 bits — the same rule: a diagonal pair — 'match within tolerance', a diagonal triple
+/// — 'divergence'.
 #[test]
 fn diagonal_spots_sixteen_bits() {
     let n = SPECKLED;
@@ -966,12 +975,12 @@ fn diagonal_spots_sixteen_bits() {
     }
 }
 
-/// Пиксели на конце строки (x = W − 1) и в начале следующей (x = 0) — не соседи: пара через
-/// перенос строки — не пятно; с соседом слева у первого — пара и одиночный, «совпал с
-/// допуском».
+/// Pixels at the end of a row (x = W − 1) and at the start of the next one (x = 0) are not
+/// neighbours: a pair across the row wrap is not a blob; with a neighbour on the left of the first
+/// one — a pair and a single one, 'match within tolerance'.
 #[test]
 fn pair_across_row_wrap_is_not_a_spot() {
-    // M 30 000 пикселей: до 3 кандидатов — в пределах доли.
+    // M of 30 000 pixels: up to 3 candidates are within the share.
     let (w, h) = (300, 100);
     let reference = plate(Bits::Eight, w, h, |_, _| 100);
     for (points, spot_max) in [
@@ -993,10 +1002,10 @@ fn pair_across_row_wrap_is_not_a_spot() {
     }
 }
 
-/// Источник «интерполяция» (бриф S1-17, Р14): свой порог пары [`INTERPOLATE`] — у 8 бит
-/// 0, у 16 бит 2; |Δ| = T — «плавный цвет», T + 1 — «настоящее»; допуска нет: один
-/// пиксель выше порога на 10 000 пикселей M — уже «настоящее». Порог шейдингов не
-/// меняется.
+/// Source 'interpolation' (brief S1-17, R14): its own pair threshold [`INTERPOLATE`] — 0 at 8 bits,
+/// 2 at 16 bits; |Δ| = T is 'smooth colour', T + 1 is 'real'; there is no tolerance: one pixel
+/// above the threshold per 10 000 pixels of M is already 'real'. The threshold of shadings does not
+/// change.
 #[test]
 fn interpolate_threshold_without_tolerance() {
     let t = Thresholds::default();
@@ -1036,7 +1045,7 @@ fn interpolate_threshold_without_tolerance() {
                 "{bits:?}"
             );
         }
-        // Допуска нет: 1 пиксель выше порога на 10 000 пикселей M — «настоящее».
+        // No tolerance: 1 pixel above the threshold per 10 000 pixels of M is 'real'.
         let side = plate(bits, 100, 100, |x, y| {
             20 + if (x, y) == (50, 50) { limit + 1 } else { 0 }
         });
@@ -1044,7 +1053,7 @@ fn interpolate_threshold_without_tolerance() {
         let results = compare_smooth(&side, &reference, Some(&interpolated(100, 100)), &t);
         assert_eq!(only(&results).real, 1, "{bits:?}");
         assert_eq!(results.verdict(), Verdict::Divergence);
-        // У шейдинга тот же пиксель (выше его порога) в допуске (Б).
+        // For a shading the same pixel (above its threshold) is in the tolerance (B).
         let side = plate(bits, 100, 100, |x, y| {
             20 + if (x, y) == (50, 50) {
                 t.smooth_shade.at(bits) + 1
@@ -1057,8 +1066,8 @@ fn interpolate_threshold_without_tolerance() {
     }
 }
 
-/// Композит (S1-16) получает ту же маску, что пластины (промежуточное ревью диффа,
-/// п. 6): разница на T внутри M у композита — «плавный цвет», вне M — «настоящее».
+/// The composite (S1-16) gets the same mask as the plates (interim diff review, item 6): a
+/// difference of T inside M for the composite is 'smooth colour', outside M it is 'real'.
 #[test]
 fn composite_uses_side_mask() {
     let (w, h) = (8u32, 4u32);
@@ -1081,7 +1090,7 @@ fn composite_uses_side_mask() {
             .units
             .into_iter()
             .find(|u| u.name == b"CMYK")
-            .expect("единица композита")
+            .expect("the composite unit")
     };
     let inside = unit(&full(w, h));
     assert_eq!(inside.real, 0, "{inside:?}");

@@ -1,16 +1,15 @@
-//! Регионы JBIG2 корпуса против площади страницы (повторное ревью правок части 1,
-//! находка 1; правило — сумма площадей generic region не больше 4 площадей страницы):
-//! каждый поток `/JBIG2Decode` файлов списка стенда и PDF из `corpus-private/` — свой
-//! разбор заголовков сегментов (T.88 §7.2) и итог `ifpdf_image::scan`. Корпус без потоков
-//! JBIG2 — не отказ: счёт в stderr. The corpus is `corpus-private` of the main checkout
-//! (S1-82), its `s117` is not walked. Streams are written under the first 16 hex digits
-//! of their SHA-256 into `PDFE_JBIG2_OUT`, else `<copy>/target/tmp/corpus_jbig2`
-//! (`CARGO_TARGET_TMPDIR`); the output path goes to stderr, run with `-- --no-capture` to
-//! see it. `cargo clean` and removing the worktree erase `target/`: for long runs set
-//! `PDFE_JBIG2_OUT` outside it. The former layout —
-//! `PDFE_JBIG2_OUT=<main checkout>/corpus-private/s117/jbig2`. Corpus file names are
-//! written nowhere. `#[ignore]`: нужен корпус. `cargo test --release -p ifpdf-image --test
-//! corpus_jbig2 -- --ignored --nocapture`.
+//! The JBIG2 regions of the corpus against the page area (re-review of the part 1 fixes, finding 1;
+//! the rule is that the sum of the generic region areas is at most 4 page areas): every
+//! `/JBIG2Decode` stream of the files of the stand list and the PDFs of `corpus-private/` gets its
+//! own parse of the segment headers (T.88 §7.2) and the `ifpdf_image::scan` result. A corpus
+//! without JBIG2 streams is not a failure: the count goes to stderr. The corpus is `corpus-private`
+//! of the main checkout (S1-82), its `s117` is not walked. Streams are written under the first 16
+//! hex digits of their SHA-256 into `PDFE_JBIG2_OUT`, else `<copy>/target/tmp/corpus_jbig2`
+//! (`CARGO_TARGET_TMPDIR`); the output path goes to stderr, run with `-- --no-capture` to see it.
+//! `cargo clean` and removing the worktree erase `target/`: for long runs set `PDFE_JBIG2_OUT`
+//! outside it. The former layout — `PDFE_JBIG2_OUT=<main checkout>/corpus-private/s117/jbig2`.
+//! Corpus file names are written nowhere. `#[ignore]`: needs the corpus. `cargo test --release -p
+//! ifpdf-image --test corpus_jbig2 -- --ignored --nocapture`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -39,15 +38,15 @@ fn out_dir() -> PathBuf {
         PathBuf::from,
     )
 }
-/// Правило `jbig2::scan`: сумма площадей generic region — не больше 4 площадей страницы
-/// (решение координатора, k = 4).
+/// The `jbig2::scan` rule: the sum of the generic region areas is at most 4 page areas (coordinator
+/// decision, k = 4).
 const PAGES: u64 = 4;
-/// Свои выгрузки задачи — не корпус: `s117` of [`corpus`] (a walk boundary, not output).
+/// The task's own dumps are not the corpus: `s117` of [`corpus`] (a walk boundary, not output).
 fn out_root() -> PathBuf {
     corpus().join("s117")
 }
 
-/// Слова путей, которые сессии проекта не открывают (`CLAUDE.md`, «Чистый чёрный ящик»).
+/// Path words that project sessions do not open (`CLAUDE.md`, 'Clean black box').
 const CLOSED: [&str; 5] = [
     "esko",
     "automation engine",
@@ -97,7 +96,7 @@ fn data_of(file: &File, object: &Object) -> Option<Vec<u8>> {
     Some(data)
 }
 
-/// Данные до кодека и `/JBIG2Globals` каждого потока `/JBIG2Decode` файла.
+/// The data before the codec and the `/JBIG2Globals` of every `/JBIG2Decode` stream of a file.
 fn jbig2_streams(bytes: Vec<u8>) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
     let Ok(file) = File::open(Bytes::from(bytes), &Limits::default()) else {
         return Vec::new();
@@ -142,8 +141,8 @@ fn be32(data: &[u8], at: usize) -> Option<u32> {
         .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
 }
 
-/// Виды сегментов и стороны у тех, что несут сведения о регионе или странице (T.88
-/// §7.2, §7.4.1, §7.4.8); разбор до неизвестной длины или обрыва.
+/// Segment kinds and the sides of those that carry region or page information (T.88 §7.2, §7.4.1,
+/// §7.4.8); parsing stops at an unknown length or a truncation.
 fn segments(data: &[u8]) -> Vec<(u8, Option<(u64, u64)>)> {
     let mut out = Vec::new();
     let mut pos = 0usize;
@@ -198,8 +197,8 @@ fn segments(data: &[u8]) -> Vec<(u8, Option<(u64, u64)>)> {
     out
 }
 
-/// Итог одного потока: площадь страницы, сумма площадей generic region (36, 38, 39) и
-/// всех регионов.
+/// The result of one stream: the page area, the sum of the generic region areas (36, 38, 39) and of
+/// all regions.
 #[derive(Default)]
 struct Areas {
     page: Option<u64>,
@@ -244,7 +243,7 @@ fn corpus_jbig2_regions_within_page_area() {
     eprintln!("corpus_jbig2: output {}", out.display());
     std::fs::create_dir_all(&out).unwrap();
 
-    // Потоки по сумме: данные, глобальные и число вхождений.
+    // Streams by sum: the data, the globals and the number of occurrences.
     type Found = (Vec<u8>, Option<Vec<u8>>, usize);
     let mut streams: BTreeMap<String, Found> = BTreeMap::new();
     let (mut named, mut files, mut total) = (0usize, 0usize, 0usize);
@@ -252,7 +251,7 @@ fn corpus_jbig2_regions_within_page_area() {
         let Ok(bytes) = std::fs::read(path) else {
             continue;
         };
-        // Имя кодека в байтах файла (не только в `/Filter` потока).
+        // The codec name in the bytes of the file (not only in the `/Filter` of the stream).
         named += usize::from(bytes.windows(12).any(|w| w == b"/JBIG2Decode"));
         let found = jbig2_streams(bytes);
         if found.is_empty() {
@@ -281,8 +280,7 @@ fn corpus_jbig2_regions_within_page_area() {
         }
     }
     eprintln!(
-        "corpus_jbig2: файлов {} просмотрено, с именем /JBIG2Decode {named}, с потоками \
-         JBIG2 {files}, потоков {total}, разных {}",
+        "corpus_jbig2: files {} scanned, with the name /JBIG2Decode {named}, with JBIG2 streams {files}, streams {total}, distinct {}",
         paths.len(),
         streams.len()
     );
@@ -311,7 +309,7 @@ fn corpus_jbig2_regions_within_page_area() {
             max_ratio = max_ratio.max(areas.all as f64 / page as f64);
             if areas.generic > page {
                 generic_over += count;
-                eprintln!("{name}: generic {} > страница {page}", areas.generic);
+                eprintln!("{name}: generic {} > page {page}", areas.generic);
             }
             if areas.generic > PAGES * page {
                 rule_over += count;
@@ -321,14 +319,12 @@ fn corpus_jbig2_regions_within_page_area() {
             }
         }
     }
-    eprintln!("corpus_jbig2: виды сегментов (вхождения) {kinds:?}");
+    eprintln!("corpus_jbig2: segment kinds (occurrences) {kinds:?}");
     eprintln!("corpus_jbig2: scan {verdicts:?}");
     eprintln!(
-        "corpus_jbig2: сумма generic region > страницы — {generic_over}, > {PAGES} страниц \
-         (правило) — {rule_over}, всех регионов > страницы — {all_over}; наибольшее \
-         отношение суммы всех регионов к странице {max_ratio:.3}"
+        "corpus_jbig2: generic region sum > page — {generic_over}, > {PAGES} pages (the rule) — {rule_over}, all regions > page — {all_over}; the largest ratio of the sum of all regions to the page {max_ratio:.3}"
     );
-    // Для сравнения — фикстуры `hayro-jbig2/tests` (М5): у них сумма бывает больше.
+    // For comparison: the `hayro-jbig2/tests` fixtures (M5), where the sum can be larger.
     let mut names: Vec<_> =
         std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"))
             .unwrap()
@@ -351,13 +347,13 @@ fn corpus_jbig2_regions_within_page_area() {
         }
     }
     eprintln!(
-        "фикстуры: {} из {} — сумма generic region больше страницы: {}",
+        "fixtures: {} of {} — generic region sum greater than the page: {}",
         over.len(),
         names.len(),
         over.join(", ")
     );
     assert_eq!(
         rule_over, 0,
-        "потоки, где сумма generic region больше {PAGES} площадей страницы"
+        "streams where the generic region sum is greater than {PAGES} page areas"
     );
 }

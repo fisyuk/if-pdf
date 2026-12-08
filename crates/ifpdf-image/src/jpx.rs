@@ -1,28 +1,28 @@
-//! JPX (`research/24` §6.2; бриф S1-17, Р11; замер М4): пространство, разрядность и
-//! выбор компонент по своему разбору коробок, разжатие `ifpdf-jpx` в строгом режиме.
+//! JPX (`research/24` §6.2; brief S1-17, R11; measurement M4): the space, the bit depth and the
+//! component choice by an own parse of the boxes, decompression by `ifpdf-jpx` in strict mode.
 
 use ifpdf_jpx::{Colr, Header};
 
 use crate::{Error, JpxColor, Limits, Notes, not_ready, repair};
 
-/// План разжатия: что отдаётся изображению.
+/// The decompression plan: what is given to the image.
 #[derive(Clone, Debug)]
 pub(crate) struct Plan {
-    /// Пространство без `/ColorSpace`.
+    /// The space without `/ColorSpace`.
     pub color: Option<JpxColor>,
-    /// Номера выходных компонент OpenJPEG, по порядку.
+    /// The OpenJPEG output component numbers, in order.
     pub keep: Vec<usize>,
-    /// Бит на отсчёт в потоке: 1, 2, 4, 8, 16.
+    /// Bits per sample in the stream: 1, 2, 4, 8, 16.
     pub bits: u8,
-    /// Точность каждой из `keep`; отсчёт к `bits` — [`sample`].
+    /// The precision of each of `keep`; a sample to `bits` — [`sample`].
     pub precisions: Vec<u8>,
-    /// Без `pclr`, `cmap`, `cdef` (`Indexed` в словаре).
+    /// Without `pclr`, `cmap`, `cdef` (`Indexed` in the dictionary).
     pub raw_palette: bool,
-    /// Виды, найденные по заголовку: Г, но изображение рисуется (М4).
+    /// Kinds found by the header: G, but the image is drawn (M4).
     pub notes: Notes,
 }
 
-/// Компонент пространства профиля ICC по полю пространства заголовка (ICC.1, 7.2.6).
+/// The component count of an ICC profile space by the header's space field (ICC.1, 7.2.6).
 fn icc_components(profile: &[u8]) -> Option<usize> {
     match profile.get(16..20)? {
         b"GRAY" => Some(1),
@@ -32,12 +32,12 @@ fn icc_components(profile: &[u8]) -> Option<usize> {
     }
 }
 
-/// Отсчёт JPX `v` точности `p` — в отсчёт изображения `bits` бит ([`Plan::bits`]). Индекс
-/// Indexed (`raw`) — как есть (ISO 32000-1 §8.6.6.3: «treat each sample value as an
-/// index»); при `bits` = p — как есть. К 16 битам: p = 12 — v << 4, как у gs (K10); прочие
-/// p — полная шкала round(v·65 535/(2^p − 1)): gs такие не рисует («recoverable image
-/// error», `method/m_jpx_prec.py`), §7.4.9 оставляет отображение читателю — по смыслу
-/// §8.9.5.2 NOTE 4 (решение координатора по повторному ревью, п. 2).
+/// A JPX sample `v` of precision `p` → an image sample of `bits` bits ([`Plan::bits`]). An Indexed
+/// index (`raw`) — as is (ISO 32000-1 §8.6.6.3: 'treat each sample value as an index'); at `bits` =
+/// p — as is. To 16 bits: p = 12 — v << 4, as in gs (K10); other p — the full scale round(v·65
+/// 535/(2^p − 1)): gs does not draw such ('recoverable image error', `method/m_jpx_prec.py`),
+/// §7.4.9 leaves the mapping to the reader — by the sense of §8.9.5.2 NOTE 4 (coordinator decision
+/// at the re-review, item 2).
 pub(crate) fn sample(v: u32, p: u8, bits: u8, raw: bool) -> u32 {
     if raw || bits != 16 || p == 16 {
         return v;
@@ -49,13 +49,14 @@ pub(crate) fn sample(v: u32, p: u8, bits: u8, raw: bool) -> u32 {
     ((u128::from(v) * 65_535 + max / 2) / max).min(65_535) as u32
 }
 
-/// Цветовой ключ JPX (ISO 32000-1 §8.9.6.4: числа — в единицах отсчёта до `/Decode`).
-/// Пара каждой компоненты готовится как у родного ключа той же разрядности p
-/// ([`crate::key::pair_of`]: правило 1 бита, `& (2^p − 1)`, у Indexed — тоже), затем
-/// переводится тем же отображением, что отсчёты ([`sample`]): при p ≤ 16 оно строго
-/// возрастает, и «отсчёт в [min, max]» сохраняется. gs эти точности не рисует — эталон
-/// битого ключа — родной путь той же разрядности. `Ok(None)` — ключ отменён; длину, знак и
-/// NaN проверяет [`crate::ColorKey::new`] (числа — как есть). p > 16 вне Indexed — R7+.
+/// The JPX colour key (ISO 32000-1 §8.9.6.4: the numbers are in sample units before `/Decode`).
+/// Each component's pair is prepared as for a native key of the same bit depth p
+/// ([`crate::key::pair_of`]: the 1-bit rule, `& (2^p − 1)`, for Indexed too), then converted by the
+/// same mapping as the samples ([`sample`]): for p ≤ 16 it is strictly increasing, and 'a sample in
+/// [min, max]' is preserved. gs does not draw these precisions — the reference of a broken key is
+/// the native path of the same bit depth. `Ok(None)` — the key is cancelled; the length, the sign
+/// and NaN are checked by [`crate::ColorKey::new`] (the numbers as is). p > 16 outside Indexed —
+/// R7+.
 pub(crate) fn key_numbers(numbers: &[f64], plan: &Plan) -> Result<Option<Vec<f64>>, Error> {
     if numbers.len() != 2 * plan.precisions.len() || numbers.iter().any(|v| v.is_nan() || *v < 0.0)
     {
@@ -84,14 +85,14 @@ pub(crate) fn key_numbers(numbers: &[f64], plan: &Plan) -> Result<Option<Vec<f64
     Ok(Some(out))
 }
 
-/// Компоненты после `cdef` в порядке выхода OpenJPEG 2.5.4 (`opj_jp2_apply_cdef`,
-/// `vendor/openjpeg-2.5.4/src/lib/openjp2/jp2.c`:1329–1385): строки по порядку; цветовой
-/// канал (тип 0) со связью не 0 и не 65 535 меняется местами с каналом «связь − 1»
-/// (номера следующих строк — вслед). Номера альфы — места каналов, которые `cdef`
-/// называет непрозрачностью (типы 1, 2): по стандарту (ISO 32000-1 §7.4.9, канал
-/// непрозрачности — не цвет; решение 2026-11-29 «стандарт сильнее gs»), а не по флагам
-/// OpenJPEG — у `cdef` с альфой первой OpenJPEG флаг стирает, и gs видит лишнюю
-/// компоненту («Ignoring extra components», замер шага 7, М4).
+/// The components after `cdef` in OpenJPEG 2.5.4's output order (`opj_jp2_apply_cdef`,
+/// `vendor/openjpeg-2.5.4/src/lib/openjp2/jp2.c`:1329–1385): rows in order; a colour channel (type
+/// 0) with an association other than 0 and 65 535 swaps places with the channel 'association − 1'
+/// (the numbers of the following rows follow). The alpha numbers are the places of the channels
+/// that `cdef` names opacity (types 1, 2): by the standard (ISO 32000-1 §7.4.9, an opacity channel
+/// is not colour; decision 2026-11-29 'the standard beats gs'), not by OpenJPEG's flags — with a
+/// `cdef` with alpha first OpenJPEG's flag erases it, and gs sees an extra component ('Ignoring
+/// extra components', measurement of step 7, M4).
 fn after_cdef(mut comps: Vec<Comp>, cdef: &[ifpdf_jpx::ChannelDef]) -> (Vec<Comp>, Vec<usize>) {
     let n = comps.len();
     let mut origin: Vec<usize> = (0..n).collect();
@@ -137,16 +138,17 @@ fn after_cdef(mut comps: Vec<Comp>, cdef: &[ifpdf_jpx::ChannelDef]) -> (Vec<Comp
     (comps, alpha)
 }
 
-/// Выходная компонента OpenJPEG: точность, знак, dx, dy.
+/// An OpenJPEG output component: precision, sign, dx, dy.
 type Comp = (u8, bool, u32, u32);
 
-/// План по заголовку. `space` — компонент `/ColorSpace` словаря, если он есть.
+/// The plan by the header. `space` — the component count of the dictionary's `/ColorSpace`, if
+/// there is one.
 pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Result<Plan, Error> {
     let mut notes = Notes::default();
     if header.codestream_only {
-        // Без /ColorSpace gs не рисует («error in image colour»). С /ColorSpace — по-разному
-        // (М4, шаг 7): 8 × 4 — K FF везде и «invalid JPX header», `gray8_raw.j2k` 37 × 23 —
-        // как тот же поток в JP2, только «unspec CS»; правило не найдено.
+        // Without /ColorSpace gs does not draw ('error in image colour'). With /ColorSpace —
+        // differently (M4, step 7): 8 × 4 — K FF everywhere and 'invalid JPX header',
+        // `gray8_raw.j2k` 37 × 23 — like the same stream in JP2, only 'unspec CS'; no rule found.
         return Err(match space {
             None => repair("JPX: raw J2K codestream, not drawn (M4, 'invalid JPX header')"),
             Some(_) => {
@@ -160,7 +162,7 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
         return Err(repair("JPX: ihdr size is not equal to the codestream (M2)"));
     }
     let raw_palette = indexed && space.is_some();
-    // Выходные компоненты OpenJPEG: (точность, знак, dx, dy).
+    // OpenJPEG output components: (precision, sign, dx, dy).
     let comps: Vec<Comp> = match &header.boxes.pclr {
         Some(palette) if !raw_palette && !palette.cmap.is_empty() => palette
             .cmap
@@ -192,9 +194,9 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
         after_cdef(comps, &header.boxes.cdef)
     };
     let (color, keep) = match space {
-        // С `/ColorSpace` `colr` файла не действует, каналы непрозрачности — не цвет (ISO
-        // 32000-1 §7.4.9; gs у 4 компонент с `colr` 16 и DeviceCMYK — мусор и «recoverable
-        // image error», М4: известное расхождение).
+        // With `/ColorSpace` the file's `colr` has no effect, opacity channels are not colour (ISO
+        // 32000-1 §7.4.9; for 4 components with `colr` 16 and DeviceCMYK gs gives garbage and a
+        // 'recoverable image error', M4: a known divergence).
         Some(_) => (
             None,
             (0..comps.len())
@@ -207,12 +209,12 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
                 Some(Colr::Enumerated(12)) => (JpxColor::Cmyk, 4),
                 Some(Colr::Enumerated(16)) => (JpxColor::SRgb, 3),
                 Some(Colr::Enumerated(17)) => (JpxColor::SGray, 1),
-                // sYCC (IEC 61966-2-1, прил. G): YCbCr → sRGB не сделан; gs переводит
-                // (`method/m_std_jpx.py`: Y 128, Cb 128, Cr 255 — как DeviceRGB (255, 37, 128)).
+                // sYCC (IEC 61966-2-1, Annex G): YCbCr → sRGB is not done; gs converts
+                // (`method/m_std_jpx.py`: Y 128, Cb 128, Cr 255 — like DeviceRGB (255, 37, 128)).
                 Some(Colr::Enumerated(18)) => {
                     return Err(not_ready("JPX colr 18 (sYCC): YCbCr → sRGB conversion"));
                 }
-                // CIEJab — разрешён в PDF (ISO 32000-1 §7.4.9), не сделан; gs не рисует.
+                // CIEJab — allowed in PDF (ISO 32000-1 §7.4.9), not done; gs does not draw.
                 Some(Colr::Enumerated(19)) => {
                     return Err(not_ready("JPX colr 19 (CIEJab)"));
                 }
@@ -264,16 +266,16 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
         .first()
         .copied()
         .filter(|&p| precisions.iter().all(|&q| q == p));
-    // Индекс Indexed — как есть (§8.6.6.3): в 8 бит, если влезает.
+    // An Indexed index — as is (§8.6.6.3): in 8 bits, if it fits.
     let bits = match uniform {
         Some(p @ (1 | 2 | 4 | 8 | 16)) => p,
         Some(p) if raw_palette && p < 8 => 8,
         _ => 16,
     };
-    // Точность, которую gs не рисует, — по стандарту (ISO 32000-1 §7.4.9: 1…38, у
-    // компонент — разная), известное расхождение (решение 2026-11-29): 12 бит с
-    // `/ColorSpace` (K11), иная, чем 1, 2, 4, 8, 12, 16, и разная — «recoverable image
-    // error» (М4, `method/m_jpx_prec.py`: p = 3, 5 и (1, 8, 8, 8)).
+    // A precision that gs does not draw — by the standard (ISO 32000-1 §7.4.9: 1…38, different per
+    // component), a known divergence (decision 2026-11-29): 12 bits with `/ColorSpace` (K11), one
+    // other than 1, 2, 4, 8, 12, 16, and a differing one — 'recoverable image error' (M4,
+    // `method/m_jpx_prec.py`: p = 3, 5 and (1, 8, 8, 8)).
     let gs_draws = match uniform {
         Some(1 | 2 | 4 | 8 | 16) => true,
         Some(12) => space.is_none(),
@@ -294,7 +296,7 @@ pub(crate) fn plan(header: &Header, space: Option<usize>, indexed: bool) -> Resu
     })
 }
 
-/// Разжатие по плану: строки кодового потока по ⌈W·n·bits/8⌉ байт одним потоком.
+/// Decompression by the plan: codestream rows of ⌈W·n·bits/8⌉ bytes as one stream.
 pub(crate) fn decode(
     data: &[u8],
     plan: &Plan,
@@ -333,8 +335,8 @@ pub(crate) fn decode(
                 not_ready(format!("JPX: {}", error.message))
             }
         })?;
-    // Предупреждения OpenJPEG — класс 2: gs на них молчит (TPsot==TNsot, «misplaced
-    // 'cmap' box»; ревью диффа части 1, п. 2). Г у JPX — только виды М4 из `plan`.
+    // OpenJPEG warnings are class 2: gs is silent about them (TPsot==TNsot, 'misplaced 'cmap' box';
+    // diff review of part 1, item 2). G for JPX — only the M4 kinds from `plan`.
     if decoded.warning_count > 0 {
         let first = decoded.warnings.first().cloned().unwrap_or_default();
         notes.warn(format!("JPX: OpenJPEG warning: {first}"));
@@ -364,8 +366,8 @@ pub(crate) fn decode(
             for (c, plane) in planes.iter().enumerate() {
                 let v = plane.get(y * w + x).copied().unwrap_or(0).max(0) as u32;
                 let p = plan.precisions.get(c).copied().unwrap_or(plan.bits);
-                // Значение больше точности компоненты (запись `pclr`, T.800 I.5.3.4) — битый
-                // вход; gs на таком файле жалуется (замер `m_std_jpx.py`): Г.
+                // A value larger than the component's precision (a `pclr` entry, T.800 I.5.3.4) — a
+                // broken input; gs complains about such a file (measurement `m_std_jpx.py`): G.
                 if p < 32 && v >> p != 0 {
                     return Err(repair(format!(
                         "JPX: value {v} is greater than the precision of {p} bits, not drawn"
@@ -418,8 +420,8 @@ mod tests {
         }
     }
 
-    /// Индекс Indexed (§8.6.6.3) — сам отсчёт при любой точности: p = 3 и 12 дают те же
-    /// номера, а не сдвинутые (иначе все ненулевые — последний цвет).
+    /// An Indexed index (§8.6.6.3) — the sample itself at any precision: p = 3 and 12 give the same
+    /// numbers, not shifted ones (otherwise all non-zero ones — the last colour).
     #[test]
     fn indexed_sample_is_the_index() {
         for (p, bits) in [(3u8, 8u8), (12, 16)] {
@@ -429,12 +431,12 @@ mod tests {
         }
     }
 
-    /// Шкала: p = 12 — v << 4 (K10); прочие — полная шкала, края 0 и 2^p − 1 → 0 и 65 535,
-    /// строго возрастает.
+    /// The scale: p = 12 — v << 4 (K10); others — the full scale, the edges 0 and 2^p − 1 → 0 and
+    /// 65 535, strictly increasing.
     #[test]
     fn precision_scale() {
         assert_eq!(sample(4095, 12, 16, false), 65_520);
-        // Внутренняя точка: round(4·65 535/7) = 37 449 (floor дал бы 37 448).
+        // An inner point: round(4·65 535/7) = 37 449 (floor would give 37 448).
         assert_eq!(sample(4, 3, 16, false), 37_449);
         for p in [1u8, 3, 5, 10, 17] {
             let max = (1u32 << p) - 1;
@@ -450,7 +452,7 @@ mod tests {
         assert_eq!(sample(7, 3, 8, false), 7);
     }
 
-    /// Ключ при p = 5 (§8.9.6.4): отсчёт v в [a, b] ⇔ отображённый в отображённом.
+    /// The key at p = 5 (§8.9.6.4): a sample v in [a, b] ⇔ the mapped sample in the mapped [a, b].
     #[test]
     fn key_at_five_bits_is_in_sample_units() {
         let five = plan(vec![5], 16, false);
@@ -467,19 +469,20 @@ mod tests {
                 );
             }
         }
-        // Индекс Indexed и 8 бит — числа как есть.
+        // An Indexed index and 8 bits — the numbers as is.
         let same = |numbers: &[f64], plan: &Plan| key_numbers(numbers, plan).unwrap().unwrap();
         assert_eq!(same(&[3.0, 9.0], &plan(vec![5], 8, true)), [3.0, 9.0]);
         assert_eq!(same(&[3.0, 9.0], &plan(vec![8], 8, false)), [3.0, 9.0]);
     }
 
-    /// Битый ключ JPX — как родной ключ той же разрядности p (короткое ревью, п. 2): JPX
-    /// ключ отменён ⇔ отменён родной; иначе совпадают пары (после перевода — у JPX).
+    /// A broken JPX key — as a native key of the same bit depth p (short review, item 2): the JPX
+    /// key is cancelled ⇔ the native one is cancelled; otherwise the pairs match (after conversion
+    /// — for JPX).
     #[test]
     fn broken_key_as_native_of_same_precision() {
         use crate::ColorKey;
-        // 1-битная компонента смешанной точности (1, 8): [2 3] и [300 400] — различные вне
-        // диапазона, ключ отменён (M19); [3 3] — [1 1] (M20).
+        // A 1-bit component of mixed precision (1, 8): [2 3] and [300 400] are different out of
+        // range, the key is cancelled (M19); [3 3] — [1 1] (M20).
         let mixed = plan(vec![1, 8], 16, false);
         for pair in [[2.0, 3.0], [300.0, 400.0], [3.0, 3.0], [0.0, 1.0]] {
             let native = ColorKey::new(&pair, 1, 1, false, false).unwrap();
@@ -491,8 +494,8 @@ mod tests {
                 assert_eq!(jpx[..2], [back(native.0), back(native.1)], "{pair:?}");
             }
         }
-        // Indexed p = 3: [5 200] → 200 & 7 = 0, min > max — ключа нет, как у родного 3 бит
-        // (прежде & 255 прятал индексы 5…200).
+        // Indexed p = 3: [5 200] → 200 & 7 = 0, min > max — no key, as with a native 3 bits
+        // (before, & 255 hid the indices 5…200).
         let indexed = plan(vec![3], 8, true);
         let jpx = key_numbers(&[5.0, 200.0], &indexed).unwrap().unwrap();
         assert_eq!(
@@ -510,22 +513,22 @@ mod tests {
         ChannelDef { index, kind, assoc }
     }
 
-    /// Порядок компонент — как у OpenJPEG (обмен цветового канала с «связь − 1»), номера
-    /// непрозрачности — по типу канала `cdef` (T.800 I.5.3.6), где бы он ни стоял:
-    /// серое + альфа и альфа + серое дают один цвет и одну непрозрачность.
+    /// The component order is as in OpenJPEG (a swap of the colour channel with 'association − 1'),
+    /// the opacity numbers — by the `cdef` channel type (T.800 I.5.3.6), wherever it stands: gray +
+    /// alpha and alpha + gray give one colour and one opacity.
     #[test]
     fn opacity_by_channel_type() {
         let comps = vec![(8u8, false, 1u32, 1u32), (7, false, 1, 1)];
         let (order, alpha) = after_cdef(comps.clone(), &[def(0, 0, 1), def(1, 1, 0)]);
         assert_eq!((order, alpha), (comps.clone(), vec![1]));
-        // Альфа первой: OpenJPEG меняет местами 0 и 1 — цвет (точность 7) на месте 0.
+        // Alpha first: OpenJPEG swaps 0 and 1 — the colour (precision 7) is in place 0.
         let (order, alpha) = after_cdef(comps.clone(), &[def(0, 1, 0), def(1, 0, 1)]);
         assert_eq!(order, vec![comps[1], comps[0]]);
         assert_eq!(alpha, vec![1]);
-        // Непрозрачность «с предумножением» (тип 2) — тоже не цвет.
+        // Opacity 'premultiplied' (type 2) — not colour either.
         let (_, alpha) = after_cdef(comps.clone(), &[def(0, 0, 1), def(1, 2, 0)]);
         assert_eq!(alpha, vec![1]);
-        // Без непрозрачности — пусто.
+        // Without opacity — empty.
         let (_, alpha) = after_cdef(comps, &[def(0, 0, 1), def(1, 0, 2)]);
         assert!(alpha.is_empty());
     }

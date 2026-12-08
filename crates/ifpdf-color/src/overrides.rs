@@ -1,13 +1,13 @@
-//! Colour keys of a run (brief S1-78-P3, п. 5, п. 9): an intent that replaces the intents
-//! of the page, and the output profile, intent, black point compensation and black mode
-//! of the objects of one kind. Printer's options: without them ([`Options::overrides`]
-//! `None`, or every field `None`) the conversion is the one of the standard.
+//! Colour keys of a run (brief S1-78-P3, item 5, item 9): an intent that replaces the intents of
+//! the page, and the output profile, intent, black point compensation and black mode of the objects
+//! of one kind. Printer's options: without them ([`Options::overrides`] `None`, or every field
+//! `None`) the conversion is the one of the standard.
 //!
-//! The rule of a kind: an object of the kind gets the values it would get in a run whose
-//! page-wide output profile, intent key, `bpc` and `keep_black.cmyk` are the values of the
-//! kind. It acts where the colour of an object is converted to the plates or to a group
-//! whose blending space is the output space; conversions into a group with its own colour
-//! space, of a group buffer and into a soft mask use the page-wide values.
+//! The rule of a kind: an object of the kind gets the values it would get in a run whose page-wide
+//! output profile, intent key, `bpc` and `keep_black.cmyk` are the values of the kind. It acts
+//! where the colour of an object is converted to the plates or to a group whose blending space is
+//! the output space; conversions into a group with its own colour space, of a group buffer and into
+//! a soft mask use the page-wide values.
 //!
 //! [`Options::overrides`]: crate::Options::overrides
 

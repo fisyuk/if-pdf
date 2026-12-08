@@ -1,6 +1,6 @@
-//! S1-61 П4: CLI читает битый вход, как режим gs (бриф П4, проверки (а)–(г)). Случаи —
-//! `ifpdf_cos::testing::broken::cases::all()`; вызов — `ifpdf::run` в процессе,
-//! файлы — во временной папке теста.
+//! S1-61 P4: the CLI reads a broken input as gs mode (brief P4, checks (a)–(g)). The cases are
+//! `ifpdf_cos::testing::broken::cases::all()`; the call is `ifpdf::run` in process, the files are
+//! in a temporary test folder.
 mod common;
 
 use std::ffi::OsString;
@@ -11,7 +11,7 @@ use ifpdf::GsEnv;
 use ifpdf_cos::testing::broken::cases;
 use ifpdf_model::{Bytes, Document, Layout, Limits, Repair, RepairKind, SaveOptions};
 
-/// Случаи без `%PDF-` в окне заголовка: `input.not_pdf` на любой строке `pdfwrite`.
+/// Cases without `%PDF-` in the header window: `input.not_pdf` on any `pdfwrite` line.
 const NOT_PDF: [&str; 5] = [
     "head_missing",
     "head_junk_2k_abs",
@@ -20,12 +20,12 @@ const NOT_PDF: [&str; 5] = [
     "head_tok_1025",
 ];
 
-/// Режим gs по умолчанию: все виды, кроме видов «Выбор».
+/// The default gs mode: all kinds except the 'Choice' kinds.
 fn safe() -> Repair {
     Repair::only(Repair::gs().kinds().filter(|kind| !kind.choice()))
 }
 
-/// `-dPDFSTOPONERROR`: виды столбца «STOP».
+/// `-dPDFSTOPONERROR`: the kinds of the 'STOP' column.
 fn stop() -> Repair {
     Repair::only(Repair::gs().kinds().filter(|kind| kind.stop()))
 }
@@ -52,17 +52,17 @@ fn run(args: &[&str]) -> Ran {
 }
 
 fn path(p: &Path) -> &str {
-    p.to_str().expect("путь UTF-8")
+    p.to_str().expect("UTF-8 path")
 }
 
-/// Строки `Warning: pdf.repair_*` stderr.
+/// The `Warning: pdf.repair_*` lines of stderr.
 fn repair_lines(err: &str) -> Vec<&str> {
     err.lines()
         .filter(|line| line.starts_with("Warning: pdf.repair_"))
         .collect()
 }
 
-/// Коды строк `Warning: pdf.repair_*` по порядку.
+/// The codes of the `Warning: pdf.repair_*` lines in order.
 fn repair_codes(err: &str) -> Vec<&str> {
     repair_lines(err)
         .iter()
@@ -70,7 +70,7 @@ fn repair_codes(err: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Коды `repair_warnings()` документа: по одному, по порядку `RepairKind`.
+/// The codes of `repair_warnings()` of the document: one each, in `RepairKind` order.
 fn kinds_of(doc: &Document) -> Vec<&'static str> {
     let warnings = doc.repair_warnings();
     RepairKind::ALL
@@ -80,8 +80,8 @@ fn kinds_of(doc: &Document) -> Vec<&'static str> {
         .collect()
 }
 
-/// Оракул (а): открыть набором, записать `Auto` без чистки. Итог — байты или код ошибки и
-/// коды починки документа после записи (открытие не удалось — пусто).
+/// Oracle (a): open with the set, write `Auto` without cleaning. The result is bytes or an error
+/// code and the repair codes of the document after the write (opening failed — empty).
 fn oracle(data: &[u8], repair: Repair) -> (Result<Vec<u8>, &'static str>, Vec<&'static str>) {
     let doc = match Document::open_with(Bytes::from(data.to_vec()), &Limits::default(), repair) {
         Ok(doc) => doc,
@@ -104,22 +104,22 @@ fn case(name: &str) -> Vec<u8> {
         .into_iter()
         .find(|(case, _)| *case == name)
         .map(|(_, data)| data)
-        .unwrap_or_else(|| panic!("нет случая {name}"))
+        .unwrap_or_else(|| panic!("no case {name}"))
 }
 
-/// Записать случаи в папку: `<имя>.pdf`.
+/// Write the cases into a folder: `<name>.pdf`.
 fn write_cases(d: &Path, names: &[&str]) -> Vec<PathBuf> {
     names
         .iter()
         .map(|name| {
             let p = d.join(format!("{name}.pdf"));
-            std::fs::write(&p, case(name)).expect("вход");
+            std::fs::write(&p, case(name)).expect("input");
             p
         })
         .collect()
 }
 
-/// `pdfwrite` с ключами перед входом: код, stderr, файл выхода.
+/// `pdfwrite` with keys before the input: code, stderr, the output file.
 fn pdfwrite(keys: &[&str], input: &Path, out: &Path) -> (Ran, Option<Vec<u8>>) {
     let _ = std::fs::remove_file(out);
     let mut args = vec!["-q", "-sDEVICE=pdfwrite", "-o", path(out)];
@@ -130,7 +130,7 @@ fn pdfwrite(keys: &[&str], input: &Path, out: &Path) -> (Ran, Option<Vec<u8>>) {
     (ran, file)
 }
 
-/// Проверка (а): каждый случай, четыре строки `pdfwrite` против оракула API.
+/// Check (a): each case, four `pdfwrite` lines against the API oracle.
 #[test]
 fn pdfwrite_against_api() {
     let d = dir("s161-a");
@@ -143,13 +143,13 @@ fn pdfwrite_against_api() {
     let mut failures = Vec::new();
     for (name, data) in cases::all() {
         let input = d.join("in.pdf");
-        std::fs::write(&input, &data).expect("вход");
+        std::fs::write(&input, &data).expect("input");
         for (keys, repair) in &lines {
             let (ran, file) = pdfwrite(keys, &input, &d.join("out.pdf"));
             let mut fail = |what: String| failures.push(format!("{name} {keys:?}: {what}"));
             if NOT_PDF.contains(&name) {
                 if ran.code != 1 || file.is_some() || !ran.err.contains("Error: input.not_pdf: ") {
-                    fail(format!("ждали input.not_pdf: {} {}", ran.code, ran.err));
+                    fail(format!("expected input.not_pdf: {} {}", ran.code, ran.err));
                 }
                 continue;
             }
@@ -158,7 +158,7 @@ fn pdfwrite_against_api() {
                 Ok(bytes) => {
                     if ran.code != 0 || file.as_deref() != Some(&bytes[..]) {
                         fail(format!(
-                            "ждали код 0 и байты оракула: {} {}",
+                            "expected code 0 and the oracle bytes: {} {}",
                             ran.code, ran.err
                         ));
                     }
@@ -172,7 +172,7 @@ fn pdfwrite_against_api() {
             }
             if repair_codes(&ran.err) != codes {
                 fail(format!(
-                    "строки {:?}, оракул {codes:?}",
+                    "lines {:?}, oracle {codes:?}",
                     repair_codes(&ran.err)
                 ));
             }
@@ -181,13 +181,13 @@ fn pdfwrite_against_api() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Строки покрытия `inkcov` на stdout.
+/// The `inkcov` coverage lines on stdout.
 fn inkcov(input: &Path) -> Ran {
     run(&["-q", "-sDEVICE=inkcov", "-o", "-", path(input)])
 }
 
-/// Проверка (б): без ключей, `--repair`, STOP по входам (Г15, Г16), Г17, заголовок,
-/// `nullpage`, два входа.
+/// Check (b): without keys, `--repair`, STOP by inputs (G15, G16), G17, the header,
+/// `nullpage`, two inputs.
 #[test]
 fn named_cases() {
     let d = dir("s161-b");
@@ -207,18 +207,18 @@ fn named_cases() {
         "xref_zero_off",
     ];
     let files = write_cases(&d, &names);
-    let file = |name: &str| &files[names.iter().position(|n| *n == name).expect("случай")];
+    let file = |name: &str| &files[names.iter().position(|n| *n == name).expect("case")];
     let out = d.join("out.pdf");
 
-    // Без ключей.
+    // Without keys.
     let (ran, written) = pdfwrite(&[], file("len_short"), &out);
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert!(written.is_some());
     assert_eq!(repair_codes(&ran.err), ["pdf.repair_length"]);
     let (short, ok) = (inkcov(file("len_short")), inkcov(file("ok")));
     assert_eq!((short.code, ok.code), (0, 0), "{} {}", short.err, ok.err);
-    assert_eq!(short.out, ok.out, "inkcov: len_short против ok");
-    // Растр: строки починки — только строкой конца (ревью диффа П4, п. 1).
+    assert_eq!(short.out, ok.out, "inkcov: len_short against ok");
+    // Raster: repair lines only by the end line (diff review P4, item 1).
     assert_eq!(
         repair_codes(&short.err),
         ["pdf.repair_length"],
@@ -236,8 +236,8 @@ fn named_cases() {
         .unwrap_or("");
     assert!(error.starts_with("Error: pdf.malformed: "), "{}", ran.err);
     assert!(error.contains("duplicate"), "{error}");
-    // Таблица `dup_broken` сдвинута (причина 4 Р3): перестройка, затем выбор тела —
-    // строки `xref` и `duplicate` (полное множество кодов — по правилам Р3, `design.md`).
+    // The `dup_broken` table is shifted (cause 4 of R3): rebuild, then the choice of the body —
+    // the lines `xref` and `duplicate` (the full set of codes — by the R3 rules, `design.md`).
     let (ran, _) = pdfwrite(&["--repair"], file("dup_broken"), &out);
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert_eq!(
@@ -245,9 +245,9 @@ fn named_cases() {
         ["pdf.repair_xref", "pdf.repair_duplicate"]
     );
 
-    // STOP. Отказ — с кодом ошибки оракула при наборе STOP (ревью диффа П4, п. 2).
+    // STOP. A refusal — with the oracle's error code at the STOP set (diff review P4, item 2).
     let stop_error = |name: &str| {
-        let code = oracle(&case(name), stop()).0.expect_err("STOP: отказ");
+        let code = oracle(&case(name), stop()).0.expect_err("STOP: refusal");
         format!("Error: {code}: ")
     };
     let stop_ok = [
@@ -278,7 +278,7 @@ fn named_cases() {
         );
     }
 
-    // Г15: любое значение и форма `-s`.
+    // G15: any value and the `-s` form.
     for key in [
         "-dPDFSTOPONERROR=false",
         "-dPDFSTOPONERROR=0",
@@ -294,7 +294,7 @@ fn named_cases() {
     let (ran, written) = pdfwrite(&["-sPDFSTOPONERROR=x"], file("ok"), &out);
     assert!(ran.code == 0 && written.is_some(), "-s…=x ok: {}", ran.err);
 
-    // Г16: ключ действует на входы после него.
+    // G16: the key applies to the inputs after it.
     let w = ["-q", "-sDEVICE=pdfwrite", "-o", path(&out)];
     let two = |first: &Path, second: &Path| {
         let _ = std::fs::remove_file(&out);
@@ -312,11 +312,11 @@ fn named_cases() {
     assert_eq!(ran.code, 0, "{}", ran.err);
     let pages = |bytes: Vec<u8>| {
         Document::open_with(Bytes::from(bytes), &Limits::default(), Repair::gs())
-            .expect("открытие")
+            .expect("opening")
             .page_count()
     };
     assert_eq!(
-        pages(written.expect("выход")),
+        pages(written.expect("output")),
         pages(case("len_short")) + pages(case("ok"))
     );
     let _ = std::fs::remove_file(&out);
@@ -346,7 +346,8 @@ fn named_cases() {
     let before = before.join("\n");
     assert_eq!(repair_codes(&before), ["pdf.repair_length"], "{}", ran.err);
     assert!(ran.err.contains("Error: "), "{}", ran.err);
-    // Вход открыт, выбор страниц не удался: его строки — перед `Error:` (ревью диффа П4, п. 3).
+    // The input is open, page selection failed: its lines are before `Error:` (diff review P4, item
+    // 3).
     let _ = std::fs::remove_file(&out);
     let mut args = w.to_vec();
     args.extend(["-sPageList=9", path(file("len_short"))]);
@@ -355,11 +356,11 @@ fn named_cases() {
     let (before, error) = ran
         .err
         .split_once("Error: ")
-        .unwrap_or_else(|| panic!("нет Error: {}", ran.err));
+        .unwrap_or_else(|| panic!("no Error: {}", ran.err));
     assert!(error.starts_with("pages."), "{}", ran.err);
     assert_eq!(repair_codes(before), ["pdf.repair_length"], "{}", ran.err);
 
-    // Г17: нет ресурса у `Do` — ошибка содержимого, ключ её не ищет.
+    // G17: a `Do` has no resource — a content error, the key does not look for it.
     let noxobj = raw_pdf(&[
         "<< /Type /Catalog /Pages 2 0 R >>".into(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
@@ -368,17 +369,17 @@ fn named_cases() {
         stream("", "/X1 Do"),
     ]);
     let noxobj_path = d.join("noxobj.pdf");
-    std::fs::write(&noxobj_path, noxobj).expect("вход");
+    std::fs::write(&noxobj_path, noxobj).expect("input");
     let (ran, written) = pdfwrite(&["-dPDFSTOPONERROR"], &noxobj_path, &out);
-    assert!(ran.code == 0 && written.is_some(), "Г17: {}", ran.err);
+    assert!(ran.code == 0 && written.is_some(), "G17: {}", ran.err);
 
-    // Заголовок: `%PDF-` начинается в окне 1 024 байт.
+    // The header: `%PDF-` begins in the window of 1,024 bytes.
     let head = |junk: usize| {
         let mut data = vec![b'x'; junk - 1];
         data.push(b'\n');
         data.extend(case("ok"));
         let p = d.join(format!("head{junk}.pdf"));
-        std::fs::write(&p, data).expect("вход");
+        std::fs::write(&p, data).expect("input");
         pdfwrite(&[], &p, &out).0
     };
     let ran = head(1023);
@@ -403,7 +404,7 @@ fn named_cases() {
         "{}",
         lines[0]
     );
-    // Растр: одна строка конца, без строк страниц (ревью диффа П4, п. 1).
+    // Raster: one end line, without page lines (diff review P4, item 1).
     let ran = inkcov(file("xref_zero_off"));
     assert_eq!(ran.code, 0, "{}", ran.err);
     let lines = repair_lines(&ran.err);
@@ -413,7 +414,7 @@ fn named_cases() {
         "{}",
         ran.err
     );
-    // Цветопроба (S1-47 П5а): те же строки починки, что у `nullpage`.
+    // Colour proof (S1-47 P5a): the same repair lines as `nullpage`.
     let png = d.join("proof.png");
     let proof = run(&[
         "-q",
@@ -444,7 +445,7 @@ fn named_cases() {
         ran.err
     );
 
-    // Два входа на `pdfwrite`.
+    // Two inputs on `pdfwrite`.
     let both = |first: &Path, second: &Path| {
         let _ = std::fs::remove_file(&out);
         let mut args = w.to_vec();
@@ -464,7 +465,7 @@ fn named_cases() {
         lines[0]
     );
 
-    // `--repair` где угодно и в `GS_OPTIONS`; не точное слово — `switch.unknown`.
+    // `--repair` anywhere and in `GS_OPTIONS`; not the exact word — `switch.unknown`.
     let mut args = w.to_vec();
     args.extend([path(file("dup_broken")), "--repair"]);
     assert_eq!(run(&args).code, 0);
@@ -485,7 +486,7 @@ fn named_cases() {
     }
 }
 
-/// `info` через API: код, JSON и заметки (п. 5 брифа).
+/// `info` via the API: code, JSON and notes (item 5 of the brief).
 fn info_api(data: &[u8], repair: Repair) -> (i32, String, String) {
     let doc = match Document::open_with(Bytes::from(data.to_vec()), &Limits::default(), repair) {
         Ok(doc) => doc,
@@ -511,7 +512,7 @@ fn file_repairs(out: &[u8]) -> Vec<String> {
     serde_json::from_value(json["file"]["repairs"].clone()).expect("file.repairs")
 }
 
-/// Проверка (в): `info` по каждому случаю против API; `--repair` до и после файла; разбор.
+/// Check (v): `info` on every case against the API; `--repair` before and after the file; parsing.
 #[test]
 fn info_against_api() {
     let d = dir("s161-v");
@@ -519,7 +520,7 @@ fn info_against_api() {
     let f = path(&input);
     let mut failures = Vec::new();
     for (name, data) in cases::all() {
-        std::fs::write(&input, &data).expect("вход");
+        std::fs::write(&input, &data).expect("input");
         let lines: [(Vec<&str>, Repair); 3] = [
             (vec!["info", f], safe()),
             (vec!["info", "--repair", f], Repair::gs()),
@@ -559,7 +560,7 @@ fn info_against_api() {
         "{}",
         ran.err
     );
-    // Как в (б): перестройка и выбор тела; порядок — `file.repairs` `ifpdf_info`.
+    // As in (b): rebuild and the choice of the body; the order is `file.repairs` of `ifpdf_info`.
     let ran = run(&["info", "--repair", path(&files[3])]);
     assert_eq!(ran.code, 0, "{}", ran.err);
     assert_eq!(
@@ -592,14 +593,14 @@ fn info_against_api() {
     }
 }
 
-/// Проверка (г): строка (а) без ключей и `info` дважды — те же код, stdout, stderr и байты.
+/// Check (g): the (a) line without keys and `info` twice — the same code, stdout, stderr and bytes.
 #[test]
 fn deterministic() {
     let d = dir("s161-g");
     let input = d.join("in.pdf");
     let mut failures = Vec::new();
     for (name, data) in cases::all() {
-        std::fs::write(&input, &data).expect("вход");
+        std::fs::write(&input, &data).expect("input");
         let once = || {
             let (ran, file) = pdfwrite(&[], &input, &d.join("out.pdf"));
             let info = run(&["info", path(&input)]);

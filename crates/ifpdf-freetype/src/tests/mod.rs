@@ -1,6 +1,5 @@
-//! Модульные тесты `ifpdf-freetype` (бриф S1-18, A2, A4, A9, Р4). Шрифты —
-//! Liberation 2.1.5 из `crates/ifpdf-font/fonts` и фикстуры
-//! `crates/ifpdf-font/tests/fixtures` (Р15).
+//! Unit tests of `ifpdf-freetype` (brief S1-18, A2, A4, A9, R4). The fonts are Liberation 2.1.5
+//! from `crates/ifpdf-font/fonts` and the fixtures `crates/ifpdf-font/tests/fixtures` (R15).
 
 mod config;
 mod golden;
@@ -14,7 +13,7 @@ use std::sync::Arc;
 
 use crate::{ErrorKind, Face, Library, Limits, LoadFlags};
 
-/// Двенадцать TTF Liberation в порядке имён.
+/// Twelve Liberation TTFs in name order.
 pub(crate) const LIBERATION: [&str; 12] = [
     "LiberationMono-Bold",
     "LiberationMono-BoldItalic",
@@ -45,19 +44,19 @@ pub(crate) fn liberation(name: &str) -> Arc<[u8]> {
         .into()
 }
 
-/// Флаги §5.1 для TrueType при GridFitTT = 1.
+/// The §5.1 flags for TrueType at GridFitTT = 1.
 pub(crate) const TT_FLAGS: LoadFlags = LoadFlags::MONOCHROME
     .union(LoadFlags::NO_BITMAP)
     .union(LoadFlags::LINEAR_DESIGN)
     .union(LoadFlags::PEDANTIC);
 
-/// Флаги §5.1 для Type 1, CFF и CIDFontType0.
+/// The §5.1 flags for Type 1, CFF and CIDFontType0.
 pub(crate) const PS_FLAGS: LoadFlags = LoadFlags::MONOCHROME
     .union(LoadFlags::NO_HINTING)
     .union(LoadFlags::NO_BITMAP)
     .union(LoadFlags::LINEAR_DESIGN);
 
-/// Генератор xorshift64 с зерном в тесте.
+/// An xorshift64 generator with a seed in the test.
 pub(crate) struct XorShift(pub u64);
 
 impl XorShift {
@@ -80,7 +79,7 @@ fn library_reports_upstream() {
     assert_eq!((info.name, info.version), ("freetype", "2.15.0"));
 }
 
-/// `FT_Library_Version` собранной библиотеки равна версии `UPSTREAM`.
+/// The `FT_Library_Version` of the built library equals the `UPSTREAM` version.
 #[test]
 fn library_version_matches_upstream() {
     let upstream = crate::vendor_check::read_upstream(&crate::vendor_check::vendor_dir()).unwrap();
@@ -89,8 +88,8 @@ fn library_version_matches_upstream() {
     assert_eq!(format!("{a}.{b}.{c}"), upstream.version);
 }
 
-/// В срезе нет текста GPL, кроме уведомления о двух лицензиях в
-/// `LICENSE.TXT` (бриф, A2); `docs/GPLv2.TXT` в срез не входит.
+/// The slice has no GPL text, except the notice of two licences in `LICENSE.TXT` (brief, A2);
+/// `docs/GPLv2.TXT` is not in the slice.
 #[test]
 fn vendor_has_no_gpl_text() {
     const ALLOWED: [&str; 1] = ["LICENSE.TXT"];
@@ -130,7 +129,7 @@ fn vendor_has_no_gpl_text() {
         }
     }
     hits.sort();
-    assert_eq!(hits, ALLOWED, "файлы среза с текстом GPL");
+    assert_eq!(hits, ALLOWED, "slice files with GPL text");
 }
 
 #[test]
@@ -189,17 +188,17 @@ fn usage_and_limits() {
     let bitmap = face.render_mono(2048).unwrap();
     assert!(bitmap.width > 0 && bitmap.rows > 0);
     assert_eq!(bitmap.bits.len(), (bitmap.pitch * bitmap.rows) as usize);
-    // После растра контура в слоте нет.
+    // After rasterizing, the slot has no outline.
     assert_eq!(face.outline().unwrap_err().kind, ErrorKind::Usage);
     let err = face.load(face.num_glyphs() + 5, TT_FLAGS).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Load);
     assert_eq!(err.code, 0x06, "Invalid_Argument");
 }
 
-/// LLP64 (ревью диффа S1-18): граница `request_overflows_long` — первый размер, где
-/// `размер·разрешение + 36` не влезает в 32 бита; там и выше FreeType с 64-битным
-/// `FT_Long` отвечает `Invalid_Pixel_Size` у всех Liberation и фикстур — тот же ответ
-/// фасад даёт на LLP64 без FreeType (CI windows: случай `big-size-600` `golden.txt`).
+/// LLP64 (diff review S1-18): the boundary of `request_overflows_long` is the first size where
+/// `size·resolution + 36` does not fit 32 bits; there and above, FreeType with a 64-bit `FT_Long`
+/// answers `Invalid_Pixel_Size` for all Liberation fonts and fixtures — the same answer the facade
+/// gives on LLP64 without FreeType (CI windows: the case `big-size-600` of `golden.txt`).
 #[test]
 fn llp64_size_request_boundary() {
     // 3 579 139·600 + 36 = 2 147 483 436 ≤ 2³¹ − 1; 3 579 140·600 + 36 > 2³¹ − 1.
@@ -214,7 +213,7 @@ fn llp64_size_request_boundary() {
     assert!(!crate::request_overflows_long(0, 29_826_161, 0, 0));
     assert!(
         crate::request_overflows_long(0, 29_826_162, 0, 0),
-        "разрешение 72"
+        "resolution 72"
     );
     let lib = Library::new(&Limits::default()).unwrap();
     let mut fonts: Vec<Arc<[u8]>> = LIBERATION.iter().map(|n| liberation(n)).collect();
@@ -244,9 +243,9 @@ fn llp64_size_request_boundary() {
     assert!(opened > 12);
 }
 
-/// Поиски по грани под бюджетом памяти (ревью диффа S1-18, п. 8): имена `post`
-/// TrueType FreeType грузит при первом поиске имени. Бюджет выше пика открытия
-/// грани, но ниже памяти после поиска — `Limit`, а не «нет глифа».
+/// Lookups on a face under a memory budget (diff review S1-18, item 8): FreeType loads the `post`
+/// names of a TrueType at the first name lookup. A budget above the peak of opening the face but
+/// below the memory after the lookup — `Limit`, not 'no glyph'.
 #[test]
 fn lookups_report_memory_limit() {
     let font = liberation("LiberationSans-Regular");
@@ -258,7 +257,7 @@ fn lookups_report_memory_limit() {
     let named = lib.memory();
     assert!(
         named > opened,
-        "имена post грузятся при поиске: {opened} → {named}"
+        "post names load on lookup: {opened} → {named}"
     );
     drop(face);
     drop(lib);
@@ -277,7 +276,8 @@ fn lookups_report_memory_limit() {
     }
 }
 
-/// Бюджет памяти: отказ хоть раз за вызов — `Limit`; счёт живых байт и пика.
+/// The memory budget: a refusal even once per call — `Limit`; the count of live bytes and of the
+/// peak.
 #[test]
 fn memory_budget() {
     let lib = Library::new(&Limits::default()).unwrap();
@@ -288,7 +288,7 @@ fn memory_budget() {
         assert!(lib.memory() > base);
         drop(face);
     }
-    assert_eq!(lib.memory(), base, "грань вернула всю память");
+    assert_eq!(lib.memory(), base, "the face returned all memory");
 
     for budget in [16 << 10, 64 << 10, 200 << 10] {
         let lib = match Library::new(&Limits {
@@ -310,11 +310,11 @@ fn memory_budget() {
             })
             .unwrap_err();
         assert_eq!(err.kind, ErrorKind::Limit, "{budget}: {err}");
-        assert!(lib.peak() <= budget, "{budget}: пик {}", lib.peak());
+        assert!(lib.peak() <= budget, "{budget}: peak {}", lib.peak());
     }
 }
 
-/// `matrix_multiply` и `mul_fix` — функции FreeType (research/25 §4.3).
+/// `matrix_multiply` and `mul_fix` are FreeType functions (research/25 §4.3).
 #[test]
 fn fixed_point_functions() {
     assert_eq!(crate::mul_fix(0x10000, 0x10000), 0x10000);

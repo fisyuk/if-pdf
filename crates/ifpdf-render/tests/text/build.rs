@@ -1,5 +1,6 @@
-//! Построитель PDF синтетики текста (бриф S1-18, A5): шрифты из фикстур `ifpdf-font`
-//! и Liberation карты, страница с ресурсами `/Font`, ширины `/Widths` из программы.
+//! The builder of the PDF of the text synthetics (brief S1-18, A5): fonts from the `ifpdf-font`
+//! fixtures and the map's Liberation, a page with the `/Font` resources, the `/Widths` widths from
+//! the program.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -9,12 +10,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use ifpdf_content::{Flow, Font, Interpreter, Options, Paint, PaintKind, Sink};
 use ifpdf_model::{Bytes, Document, Limits};
 
-/// Байты фикстуры `crates/ifpdf-font/tests/fixtures/<name>`.
+/// The bytes of the fixture `crates/ifpdf-font/tests/fixtures/<name>`.
 pub fn fixture(name: &str) -> Arc<[u8]> {
     load(&format!("tests/fixtures/{name}"))
 }
 
-/// Байты TTF карты `crates/ifpdf-font/fonts/liberation-2.1.5/<name>.ttf`.
+/// The TTF bytes of the map `crates/ifpdf-font/fonts/liberation-2.1.5/<name>.ttf`.
 pub fn liberation(name: &str) -> Arc<[u8]> {
     load(&format!("fonts/liberation-2.1.5/{name}.ttf"))
 }
@@ -34,14 +35,14 @@ fn load(rel: &str) -> Arc<[u8]> {
         .clone()
 }
 
-/// LS — Liberation Sans 2.1.5 целиком (GID как у §19).
+/// LS is the whole of Liberation Sans 2.1.5 (GIDs as in §19).
 pub fn ls() -> Arc<[u8]> {
     liberation("LiberationSans-Regular")
 }
 
-/// Копия TrueType, у которой сегменты подтаблицы cmap (3,0) формата 4 с кодами
-/// 0xF000–0xF0FF перенесены в 0x`high`00–0x`high`FF (ISO 32000-1 §9.6.6.4: у (3,0) —
-/// диапазоны 0xF000, 0xF100 и 0xF200). Глифы те же: `idDelta` уменьшен на сдвиг.
+/// A copy of a TrueType whose segments of the cmap subtable (3,0) of format 4 with codes
+/// 0xF000–0xF0FF are moved to 0x`high`00–0x`high`FF (ISO 32000-1 §9.6.6.4: for (3,0) the ranges are
+/// 0xF000, 0xF100 and 0xF200). The glyphs are the same: `idDelta` is reduced by the shift.
 pub fn cmap30_high(data: &[u8], high: u8) -> Arc<[u8]> {
     let u16_at = |d: &[u8], at: usize| u16::from_be_bytes([d[at], d[at + 1]]);
     let u32_at = |d: &[u8], at: usize| u32::from_be_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]);
@@ -60,7 +61,7 @@ pub fn cmap30_high(data: &[u8], high: u8) -> Arc<[u8]> {
             continue;
         }
         let t = cmap + u32_at(data, rec + 4) as usize;
-        assert_eq!(u16_at(data, t), 4, "формат 4");
+        assert_eq!(u16_at(data, t), 4, "format 4");
         let seg = usize::from(u16_at(data, t + 6)) / 2;
         let (ends, starts) = (t + 14, t + 16 + 2 * seg);
         let (deltas, ranges) = (starts + 2 * seg, starts + 4 * seg);
@@ -79,8 +80,8 @@ pub fn cmap30_high(data: &[u8], high: u8) -> Arc<[u8]> {
     Arc::from(out)
 }
 
-/// Копия TrueType с таблицей `post` версии 3.0: имён глифов нет (FreeType снимает
-/// `FT_FACE_FLAG_GLYPH_NAMES` при `FormatType` 3.0, `src/sfnt/sfobjs.c` 2.15.0).
+/// A copy of a TrueType with the `post` table of version 3.0: there are no glyph names (FreeType
+/// clears `FT_FACE_FLAG_GLYPH_NAMES` at `FormatType` 3.0, `src/sfnt/sfobjs.c` 2.15.0).
 pub fn post3(data: &[u8]) -> Arc<[u8]> {
     let mut out = data.to_vec();
     let tables = usize::from(u16::from_be_bytes([data[4], data[5]]));
@@ -92,10 +93,10 @@ pub fn post3(data: &[u8]) -> Arc<[u8]> {
             return Arc::from(out);
         }
     }
-    panic!("нет таблицы post");
+    panic!("no post table");
 }
 
-/// Объекты PDF: номер — место в списке + 1.
+/// The PDF objects: the number is the place in the list + 1.
 #[derive(Default)]
 pub struct Objects(Vec<Vec<u8>>);
 
@@ -114,7 +115,7 @@ impl Objects {
     }
 }
 
-/// Поток: ключи словаря и данные.
+/// A stream: the dictionary keys and the data.
 pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
     out.extend_from_slice(data);
@@ -122,7 +123,7 @@ pub fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Программа шрифта: ключ дескриптора, ключи потока и байты.
+/// A font program: the descriptor key, the stream keys and the bytes.
 #[derive(Clone)]
 pub struct Program {
     pub key: &'static str,
@@ -156,11 +157,11 @@ impl Program {
     }
 }
 
-/// Шрифт страницы.
+/// A page font.
 #[derive(Clone)]
 pub enum FontDef {
-    /// Простой: `/Subtype`, `/BaseFont`, ключи сверх них (`/Encoding`, `/Widths` …),
-    /// флаги дескриптора (`None` — без дескриптора), программа.
+    /// A simple one: `/Subtype`, `/BaseFont`, the keys beyond them (`/Encoding`, `/Widths` …), the
+    /// descriptor flags (`None` is no descriptor), the program.
     Simple {
         subtype: &'static str,
         base: String,
@@ -168,13 +169,14 @@ pub enum FontDef {
         flags: Option<u32>,
         program: Option<Program>,
     },
-    /// Type0 с одним потомком: `/Encoding` Type0, ключи потомка, программа.
+    /// A Type0 with one descendant: the Type0 `/Encoding`, the keys of the descendant, the program.
     Type0 {
         encoding: String,
         descendant: String,
         program: Option<Program>,
     },
-    /// Словарь целиком (Type 3 и прочее): тело с `{n}` — номера объектов `extra`.
+    /// A whole dictionary (Type 3 and others): the body with `{n}` is the numbers of the objects
+    /// `extra`.
     Raw { body: String, extra: Vec<Vec<u8>> },
 }
 
@@ -195,7 +197,7 @@ impl FontDef {
         }
     }
 
-    /// Простой TrueType из байтов `data`, флаг 32, WinAnsi, `/Widths` из программы.
+    /// A simple TrueType from the bytes `data`, flag 32, WinAnsi, `/Widths` from the program.
     pub fn tt(data: Arc<[u8]>) -> FontDef {
         FontDef::simple(
             "TrueType",
@@ -207,7 +209,7 @@ impl FontDef {
         .with_widths(32, 255)
     }
 
-    /// Ключи сверх прежних.
+    /// Keys beyond the former ones.
     pub fn keys(mut self, more: &str) -> FontDef {
         if let FontDef::Simple { keys, .. } = &mut self {
             keys.push(' ');
@@ -216,8 +218,8 @@ impl FontDef {
         self
     }
 
-    /// `/FirstChar`, `/LastChar`, `/Widths` из программы (округлённые ширины
-    /// `linearHoriAdvance`, ответ `ifpdf-font`): те же числа читают gs и мы.
+    /// `/FirstChar`, `/LastChar`, `/Widths` from the program (the rounded widths
+    /// `linearHoriAdvance`, the answer of `ifpdf-font`): gs and we read the same numbers.
     pub fn with_widths(self, first: u32, last: u32) -> FontDef {
         let widths = program_widths(&self, first, last);
         let list: Vec<String> = widths.iter().map(|w| w.to_string()).collect();
@@ -227,8 +229,9 @@ impl FontDef {
         ))
     }
 
-    /// Ширина кода по `/FirstChar` и `/Widths` словаря, в тысячных кегля (у Type 3 этих
-    /// тестов `FontMatrix` — 0,001); `None` — нет ключей или код вне `/Widths`.
+    /// The width of a code by `/FirstChar` and `/Widths` of the dictionary, in thousandths of the
+    /// size (the Type 3 of these tests has `FontMatrix` 0.001); `None` means no keys or a code
+    /// outside `/Widths`.
     pub fn width(&self, code: u8) -> Option<f64> {
         let text = match self {
             FontDef::Simple { keys, .. } => keys.as_str(),
@@ -249,7 +252,7 @@ impl FontDef {
             .ok()
     }
 
-    /// Объекты шрифта; номер словаря шрифта.
+    /// The font objects; the number of the font dictionary.
     pub fn build(&self, objects: &mut Objects) -> u32 {
         match self {
             FontDef::Simple {
@@ -284,8 +287,8 @@ impl FontDef {
                 ))
             }
             FontDef::Raw { body, extra } => {
-                // `{k}` — номер объекта `extra[k]`; подстановка — в словаре и в словаре
-                // потока (до `stream`), не в данных.
+                // `{k}` is the number of the object `extra[k]`; the substitution is in the
+                // dictionary and in the stream dictionary (up to `stream`), not in the data.
                 let numbers: Vec<u32> = extra.iter().map(|_| objects.reserve()).collect();
                 let subst = |bytes: &[u8]| -> Vec<u8> {
                     let end = bytes
@@ -322,17 +325,17 @@ fn descriptor(objects: &mut Objects, base: &str, flags: u32, program: &Option<Pr
     ))
 }
 
-/// Страница: MediaBox `w × h` pt, шрифты `/F0`, `/F1`, …, содержимое, прочие ресурсы.
+/// A page: MediaBox `w × h` pt, the fonts `/F0`, `/F1`, …, the content, the other resources.
 pub struct Page {
     pub width: f64,
     pub height: f64,
     pub fonts: Vec<FontDef>,
     pub content: String,
     pub resources: String,
-    /// Слой `/oc1` выключен (`/OCProperties /D /OFF`): содержимое `/OC /oc1 BDC … EMC`
-    /// скрыто (ISO 32000-1 §8.11.3.1).
+    /// The layer `/oc1` is off (`/OCProperties /D /OFF`): the content `/OC /oc1 BDC … EMC` is
+    /// hidden (ISO 32000-1 §8.11.3.1).
     pub hidden: bool,
-    /// Свои объекты (тела); в `resources` их номера — `{o0}`, `{o1}`, …
+    /// Own objects (bodies); in `resources` their numbers are `{o0}`, `{o1}`, …
     pub objects: Vec<Vec<u8>>,
 }
 
@@ -349,7 +352,7 @@ impl Page {
         }
     }
 
-    /// Та же страница со скрытым слоем `/oc1`.
+    /// The same page with the hidden layer `/oc1`.
     pub fn with_hidden(mut self) -> Page {
         self.hidden = true;
         self
@@ -422,7 +425,7 @@ impl Page {
     }
 }
 
-/// Число без экспоненты и лишних нулей.
+/// A number without an exponent and extra zeros.
 pub fn fmt(v: f64) -> String {
     let mut s = format!("{v:.10}");
     while s.ends_with('0') {
@@ -434,7 +437,7 @@ pub fn fmt(v: f64) -> String {
     if s == "-0" { "0".into() } else { s }
 }
 
-/// Строка PDF в скобках: `(`, `)`, `\` экранируются, байты не ASCII — `\ooo`.
+/// A PDF string in parentheses: `(`, `)`, `\` are escaped, non-ASCII bytes are `\ooo`.
 pub fn pdf_string(bytes: &[u8]) -> String {
     let mut out = String::from("(");
     for &b in bytes {
@@ -451,7 +454,8 @@ pub fn pdf_string(bytes: &[u8]) -> String {
     out
 }
 
-/// Ширины кодов `first..=last` шрифта `font` из программы (тысячные, округлённые).
+/// The widths of the codes `first..=last` of the font `font` from the program (thousandths,
+/// rounded).
 fn program_widths(font: &FontDef, first: u32, last: u32) -> Vec<i64> {
     let bytes = Page::new(10.0, 10.0, vec![font.clone()], "BT /F0 1 Tf (A) Tj ET").bytes();
     let doc = Document::open(Bytes::from(bytes), &Limits::default()).unwrap();
@@ -468,7 +472,7 @@ fn program_widths(font: &FontDef, first: u32, last: u32) -> Vec<i64> {
     }
     let mut sink = First(None);
     interpreter.run(&page, &mut sink).unwrap();
-    let font = sink.0.expect("шрифт показа");
+    let font = sink.0.expect("the show font");
     let library = ifpdf_font::Library::new(&ifpdf_font::Limits::default().freetype).unwrap();
     let mut fonts = ifpdf_font::Fonts::new(&doc, &library, &ifpdf_font::Limits::default()).unwrap();
     (first..=last)
@@ -481,9 +485,9 @@ fn program_widths(font: &FontDef, first: u32, last: u32) -> Vec<i64> {
         .collect()
 }
 
-/// Глиф первого кода показа `content` на странице `page` при `dpi` — контур (§6.2) по
-/// ответу `ifpdf-font`. Только для выбора кеглей у порога (семейство Р): проверку даёт
-/// сверка с gs.
+/// The glyph of the first code of the show `content` on the page `page` at `dpi`: the contour
+/// (§6.2) by the answer of `ifpdf-font`. Only for choosing sizes at the threshold (family R): the
+/// check is the comparison with gs.
 pub fn is_outline(page: &Page, dpi: u32) -> bool {
     let bytes = page.bytes();
     let doc = Document::open(Bytes::from(bytes), &Limits::default()).unwrap();
@@ -511,7 +515,7 @@ pub fn is_outline(page: &Page, dpi: u32) -> bool {
     }
     let mut sink = First(None);
     interpreter.run(&doc_page, &mut sink).unwrap();
-    let (font, code, matrix) = sink.0.expect("глиф показа");
+    let (font, code, matrix) = sink.0.expect("the show glyph");
     let library = ifpdf_font::Library::new(&ifpdf_font::Limits::default().freetype).unwrap();
     let mut fonts = ifpdf_font::Fonts::new(&doc, &library, &ifpdf_font::Limits::default()).unwrap();
     matches!(
@@ -520,8 +524,8 @@ pub fn is_outline(page: &Page, dpi: u32) -> bool {
     )
 }
 
-/// Число DICT CFF: целое — 5 байт (оператор 29), иначе — вещественное BCD (оператор 30,
-/// TN 5176 табл. 5) по десятичной записи `f64`.
+/// A CFF DICT number: an integer is 5 bytes (operator 29), otherwise a real BCD (operator 30, TN
+/// 5176 table 5) by the decimal notation of `f64`.
 fn dict_number(out: &mut Vec<u8>, v: f64) {
     if v.fract() == 0.0 && v.abs() < 2e9 {
         out.push(29);
@@ -535,7 +539,7 @@ fn dict_number(out: &mut Vec<u8>, v: f64) {
             b'0'..=b'9' => b - b'0',
             b'.' => 0xa,
             b'-' => 0xe,
-            _ => panic!("число {text}"),
+            _ => panic!("number {text}"),
         })
         .collect();
     nibbles.push(0xf);
@@ -546,7 +550,7 @@ fn dict_number(out: &mut Vec<u8>, v: f64) {
     out.extend(nibbles.chunks(2).map(|p| p[0] << 4 | p[1]));
 }
 
-/// INDEX CFF с `offSize` 4.
+/// A CFF INDEX with `offSize` 4.
 fn cff_index(items: &[Vec<u8>]) -> Vec<u8> {
     let mut out = (items.len() as u16).to_be_bytes().to_vec();
     if items.is_empty() {
@@ -565,10 +569,10 @@ fn cff_index(items: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// CID-keyed CFF (TN 5176) для ширины `/W` у CIDFontType0 (`research/25` §25): `glyphs`
-/// глифов (глиф 0 пуст, прочие — ножка 80 × 700 единиц с левым краем 100), CID = GID;
-/// FontMatrix верхнего словаря `top` (`None` — записи нет), у FD — `fds` (`None` — нет),
-/// FDSelect формата 3 — отрезки (первый GID, FD) по возрастанию.
+/// A CID-keyed CFF (TN 5176) for the width `/W` of CIDFontType0 (`research/25` §25): `glyphs`
+/// glyphs (glyph 0 is empty, the others are a stem of 80 × 700 units with the left edge 100), CID =
+/// GID; the FontMatrix of the top dictionary is `top` (`None` means no entry), of the FDs it is
+/// `fds` (`None` means none), FDSelect of format 3 is ranges (first GID, FD) in ascending order.
 pub fn cid_cff_fm(
     glyphs: u16,
     top: Option<[f64; 6]>,

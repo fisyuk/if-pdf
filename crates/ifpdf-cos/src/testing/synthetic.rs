@@ -1,46 +1,46 @@
-//! Набор синтетики проверки A3 брифа S1-10: в каждом файле испорчено одно место,
-//! остальное верно. У каждого файла — ожидание `ifpdf-cos` (шаг и исход) и строка
-//! таблицы брифа, к которой он относится.
+//! The synthetic set of check A3 of brief S1-10: in each file one place is spoiled, the rest is
+//! correct. Each file has an expectation of `ifpdf-cos` (the step and the outcome) and the row of
+//! the brief table it belongs to.
 //!
-//! Устройство файла: 1 — каталог, 2 — дерево страниц, 3 — страница с `/Contents 4 0 R`,
-//! 4 — содержимое (красный квадрат), 5 — объект, на который никто не ссылается
-//! («нечитаемый»). Ghostscript рисует страницу и читает 1–4, но не 5.
+//! The file layout: 1 — the catalog, 2 — the page tree, 3 — a page with `/Contents 4 0 R`, 4 — the
+//! content (a red square), 5 — an object that nobody refers to ('unreadable'). Ghostscript draws
+//! the page and reads 1–4, but not 5.
 use crate::ErrorKind;
 
 use super::{Builder, Row, page, paint, stream_object, zlib};
 
-/// Шаг, на котором проверяется исход.
+/// The step at which the outcome is checked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Step {
     /// `File::open`.
     Open,
-    /// `File::get` объекта с этим номером (поколение 0).
+    /// `File::get` of the object with this number (generation 0).
     Get(u32),
-    /// `File::decode` потока с этим номером.
+    /// `File::decode` of the stream with this number.
     Decode(u32),
 }
 
-/// Исход на шаге.
+/// The outcome at a step.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Outcome {
-    /// Без предупреждений и ошибок.
+    /// Without warnings and errors.
     Clean,
-    /// Предупреждение с этим кодом.
+    /// A warning with this code.
     Warn(&'static str),
-    /// Отказ этого вида; текст ошибки содержит подстроку.
+    /// A refusal of this kind; the error text contains the substring.
     Refuse(ErrorKind, &'static str),
-    /// `get` даёт `None`.
+    /// `get` gives `None`.
     Absent,
 }
 
-/// Синтетический файл и ожидание.
+/// A synthetic file and an expectation.
 #[derive(Clone, Debug)]
 pub struct Case {
-    /// Имя файла без `.pdf`.
+    /// The file name without `.pdf`.
     pub name: &'static str,
-    /// Строка таблицы брифа.
+    /// The row of the brief table.
     pub defect: &'static str,
-    /// Случай правила четырёх случаев по брифу.
+    /// A case of the four-case rule by the brief.
     pub case: &'static str,
     pub bytes: Vec<u8>,
     pub step: Step,
@@ -51,7 +51,7 @@ const CATALOG: &str = "<< /Type /Catalog /Pages 2 0 R >>";
 const PAGES: &str = "<< /Type /Pages /Count 1 /Kids [3 0 R] >>";
 const UNREAD: &str = "<< /Unread true >>";
 
-/// Тело `N G obj … endobj` с EOL.
+/// A body `N G obj … endobj` with an EOL.
 fn obj(number: u32, body: &[u8]) -> Vec<u8> {
     [format!("{number} 0 obj\n").as_bytes(), body, b"\nendobj\n"].concat()
 }
@@ -60,7 +60,7 @@ fn page3() -> Vec<u8> {
     page("4 0 R", "")
 }
 
-/// Объекты 1–5 по умолчанию; `replace` подменяет готовые куски.
+/// Objects 1–5 by default; `replace` substitutes ready pieces.
 fn chunks(replace: &[(u32, Vec<u8>)]) -> Vec<(u32, Vec<u8>)> {
     let defaults = [
         (1, obj(1, CATALOG.as_bytes())),
@@ -80,27 +80,27 @@ fn chunks(replace: &[(u32, Vec<u8>)]) -> Vec<(u32, Vec<u8>)> {
         .collect()
 }
 
-/// Настройки классической однсекционной сборки.
+/// Settings of a classic one-section build.
 struct Layout {
     version: &'static str,
-    /// Сдвиг смещения записи объекта.
+    /// The shift of the offset of an object entry.
     shift: Option<(u32, usize)>,
-    /// Поколение записи объекта вместо 0.
+    /// The generation of an object entry instead of 0.
     generation: Option<(u32, u16)>,
-    /// Строка записи вместо стандартной (номер, 20 байт).
+    /// An entry line instead of the standard one (number, 20 bytes).
     rows: Vec<(u32, String)>,
-    /// Конец строки записи.
+    /// The end of an entry line.
     eol: &'static str,
     trailer: String,
-    /// Байты между телами и таблицей.
+    /// Bytes between the bodies and the table.
     before_xref: Vec<u8>,
-    /// Хвост после `startxref`: число и далее.
+    /// The tail after `startxref`: a number and what follows.
     tail: Option<String>,
-    /// Сдвиг числа `startxref`.
+    /// The shift of the `startxref` number.
     startxref_shift: isize,
-    /// Номера без записи (тела остаются в файле).
+    /// Numbers without an entry (the bodies stay in the file).
     skip: Vec<u32>,
-    /// `/Size`, если не по числу записей.
+    /// `/Size`, if not by the number of entries.
     size: Option<u32>,
 }
 
@@ -122,7 +122,7 @@ impl Default for Layout {
     }
 }
 
-/// Однсекционный PDF с классической таблицей из кусков `chunks`.
+/// A one-section PDF with a classic table from the pieces `chunks`.
 fn classic(chunks: &[(u32, Vec<u8>)], layout: &Layout) -> Vec<u8> {
     let mut pdf = format!("%PDF-{}\n%\u{e2}\u{e3}\n", layout.version).into_bytes();
     let mut offsets = Vec::new();
@@ -186,12 +186,12 @@ fn plain(replace: &[(u32, Vec<u8>)]) -> Vec<u8> {
     classic(&chunks(replace), &Layout::default())
 }
 
-/// Тело потока с данными `data` и словарём `entries` (без `/Length`).
+/// A stream body with the data `data` and the dictionary `entries` (without `/Length`).
 fn stream_chunk(number: u32, entries: &str, data: &[u8]) -> Vec<u8> {
     obj(number, &stream_object(data, entries))
 }
 
-/// Тело потока с произвольными байтами между `>>` и `endobj`.
+/// A stream body with arbitrary bytes between `>>` and `endobj`.
 fn raw_stream(number: u32, dict: &str, framing: &[u8]) -> Vec<u8> {
     [
         format!("{number} 0 obj\n<< {dict} >>\n").as_bytes(),
@@ -203,19 +203,19 @@ fn raw_stream(number: u32, dict: &str, framing: &[u8]) -> Vec<u8> {
 
 const CONTENT: &[u8] = b"1 0 0 rg 0 0 40 40 re f";
 
-/// Содержимое страницы под Flate с подменой сжатых байтов.
+/// The page content under Flate with the compressed bytes substituted.
 fn flate_content(edit: impl Fn(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
     let packed = edit(zlib(CONTENT));
     stream_chunk(4, "/Filter /FlateDecode", &packed)
 }
 
-/// Страница с изображением 2×2 (объект 6) под Flate с подменой сжатых байтов.
+/// A page with a 2×2 image (object 6) under Flate with the compressed bytes substituted.
 fn flate_image(edit: impl Fn(Vec<u8>) -> Vec<u8>) -> Vec<u8> {
     image_file("/Filter /FlateDecode", |pixels| edit(zlib(pixels)), true)
 }
 
-/// Изображение 2×2 (объект 6) с фильтром `filter` и данными `encode(пиксели)`;
-/// `drawn` — страница рисует его, иначе на него никто не ссылается.
+/// A 2×2 image (object 6) with the filter `filter` and the data `encode(pixels)`; `drawn` — the
+/// page draws it, otherwise nobody refers to it.
 fn image_file(filter: &str, encode: impl Fn(&[u8]) -> Vec<u8>, drawn: bool) -> Vec<u8> {
     let pixels = [255u8, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0];
     let image = stream_chunk(
@@ -243,7 +243,7 @@ fn image_file(filter: &str, encode: impl Fn(&[u8]) -> Vec<u8>, drawn: bool) -> V
     classic(&parts, &Layout::default())
 }
 
-/// LZW содержимого страницы с кодом больше размера таблицы в середине.
+/// LZW page content with a code greater than the table size in the middle.
 fn lzw_bad_code() -> Vec<u8> {
     let mut bits = super::BitWriter::default();
     for byte in b"0 0 1 rg " {
@@ -262,18 +262,18 @@ fn cut(bytes: Vec<u8>, count: usize) -> Vec<u8> {
     bytes.into_iter().take(keep).collect()
 }
 
-/// Однсекционный PDF с потоком xref (`/W [1 4 2]`); `edit` правит словарь и строки.
+/// A one-section PDF with an xref stream (`/W [1 4 2]`); `edit` edits the dictionary and the rows.
 struct StreamLayout {
     version: &'static str,
     dict: String,
-    /// Строки записей вместо стандартных (номер → тип, поле, поколение).
+    /// Entry rows instead of the standard ones (number → type, field, generation).
     rows: Vec<(u32, (u8, u32, u16))>,
     endobj: bool,
-    /// Сжать данные xref без конца потока zlib.
+    /// Compress the xref data without the end of the zlib stream.
     unfinished: bool,
-    /// `/W` и упаковка записей.
+    /// `/W` and the packing of entries.
     widths: [usize; 3],
-    /// Первый номер записей.
+    /// The first number of the entries.
     first: u32,
 }
 
@@ -353,7 +353,7 @@ fn xref_stream(chunks: &[(u32, Vec<u8>)], layout: &StreamLayout) -> Vec<u8> {
     pdf
 }
 
-/// Поток объектов 7 с членами 5 и 6 и поток xref; страница ссылается на 6.
+/// An object stream 7 with the compressed objects 5 and 6 and an xref stream; the page refers to 6.
 fn object_stream_file(member5: &str, member6: &str, length: Option<&str>) -> Vec<u8> {
     let members: [(u32, &[u8]); 2] = [(5, member5.as_bytes()), (6, member6.as_bytes())];
     let mut directory = String::new();
@@ -396,7 +396,7 @@ fn object_stream_file(member5: &str, member6: &str, length: Option<&str>) -> Vec
     )
 }
 
-/// Обновление по `/Prev`: база из 1–5 и вторая секция с синим содержимым.
+/// An update along `/Prev`: a base of 1–5 and a second section with blue content.
 fn incremental(prev: Option<usize>) -> Vec<u8> {
     let mut file = Builder::new("1.4");
     let rows = file.base(super::RED);
@@ -424,7 +424,7 @@ fn replace_first(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     }
 }
 
-/// Весь набор синтетики.
+/// The whole synthetic set.
 #[allow(clippy::too_many_lines)]
 pub fn synthetic() -> Vec<Case> {
     use ErrorKind::{Malformed, Unsupported};
@@ -455,11 +455,11 @@ pub fn synthetic() -> Vec<Case> {
     let unread_frame = |framing: &[u8]| plain(&[(5, raw_stream(5, "/Length 23", framing))]);
     let framed = |inner: &[u8]| [&b"stream\n"[..], CONTENT, inner].concat();
     vec![
-        // Структура файла и xref.
-        case("ok", "верный файл", "1", plain(&[]), Open, Clean),
+        // File structure and xref.
+        case("ok", "valid file", "1", plain(&[]), Open, Clean),
         case(
             "off_plus2",
-            "смещение записи +2, внутрь объекта",
+            "entry offset +2, into the object",
             "3",
             classic(
                 &chunks(&[]),
@@ -495,7 +495,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "no_eof",
-            "нет %%EOF",
+            "no %%EOF",
             "2",
             classic(
                 &chunks(&[]),
@@ -509,7 +509,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "eof_garbage",
-            "мусор после %%EOF",
+            "garbage after %%EOF",
             "2",
             classic(
                 &chunks(&[]),
@@ -523,7 +523,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "startxref_mid",
-            "startxref мимо, в середину объекта",
+            "startxref misses, into the middle of an object",
             "3",
             classic(
                 &chunks(&[]),
@@ -537,7 +537,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "startxref_ws",
-            "startxref на пробел перед xref",
+            "startxref at the space before xref",
             "2",
             classic(
                 &chunks(&[]),
@@ -552,7 +552,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "gen_mismatch",
-            "поколение тела не равно записи",
+            "body generation differs from the entry",
             "3",
             classic(
                 &chunks(&[]),
@@ -566,7 +566,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "entry19",
-            "запись xref 19 байт",
+            "xref entry of 19 bytes",
             "3",
             classic(
                 &chunks(&[]),
@@ -580,7 +580,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "entry_crlf",
-            "записи с EOL CR LF без пробела",
+            "entries with the EOL CR LF without a space",
             "1",
             classic(
                 &chunks(&[]),
@@ -594,7 +594,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "nzero_unref",
-            "запись n со смещением 0, номер не разыменован",
+            "n entry with offset 0, number not dereferenced",
             "2",
             classic(
                 &chunks(&[]),
@@ -608,7 +608,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "nzero_get",
-            "запись n со смещением 0: get этого номера",
+            "n entry with offset 0: get of this number",
             "3",
             classic(
                 &chunks(&[]),
@@ -622,7 +622,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "nzero_ref",
-            "запись n со смещением 0, номер разыменован, тело есть",
+            "n entry with offset 0, number dereferenced, body present",
             "3",
             classic(
                 &chunks(&[]),
@@ -636,7 +636,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "obj0_gen0",
-            "объект 0 с поколением 0",
+            "object 0 with generation 0",
             "2",
             classic(
                 &chunks(&[]),
@@ -650,7 +650,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "obj0_n",
-            "n у объекта 0",
+            "n entry for object 0",
             "3",
             classic(
                 &chunks(&[]),
@@ -664,7 +664,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "subsection_not0",
-            "единственная секция: подсекция не с 0",
+            "only section: the subsection does not start at 0",
             "2",
             {
                 let mut file = Builder::new("1.7");
@@ -682,7 +682,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "two_subsections",
-            "единственная секция: две подсекции",
+            "only section: two subsections",
             "2",
             {
                 let mut file = Builder::new("1.7");
@@ -712,7 +712,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "xs_type3",
-            "запись типа 3 в потоке xref — ссылка на null (§7.5.8.3; S1-61, Т1)",
+            "type 3 entry in an xref stream — a reference to null (§7.5.8.3; S1-61, T1)",
             "1",
             xref_stream(
                 &chunks(&[]),
@@ -726,7 +726,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "xs_type9",
-            "запись типа 9 в потоке xref — ссылка на null (§7.5.8.3; S1-61, Т1)",
+            "type 9 entry in an xref stream — a reference to null (§7.5.8.3; S1-61, T1)",
             "1",
             xref_stream(
                 &chunks(&[]),
@@ -770,7 +770,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "xs_v14",
-            "поток xref при заголовке 1.4",
+            "xref stream with header 1.4",
             "2",
             xref_stream(
                 &chunks(&[]),
@@ -798,7 +798,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "xs_flate_truncated",
-            "поток xref оборван внутри данных Flate",
+            "xref stream cut off inside the Flate data",
             "2",
             xref_stream(
                 &chunks(&[]),
@@ -812,7 +812,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "header_18",
-            "заголовок 1.8",
+            "header 1.8",
             "2",
             classic(
                 &chunks(&[]),
@@ -826,7 +826,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "header_21",
-            "заголовок 2.1",
+            "header 2.1",
             "2",
             classic(
                 &chunks(&[]),
@@ -840,7 +840,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "header_30",
-            "заголовок 3.0",
+            "header 3.0",
             "2",
             classic(
                 &chunks(&[]),
@@ -854,7 +854,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "header_170",
-            "заголовок 1.70",
+            "header 1.70",
             "2",
             classic(
                 &chunks(&[]),
@@ -868,7 +868,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "garbage_header",
-            "мусор перед %PDF-, смещения от % (§7.5.2; S1-61, Т1)",
+            "garbage before %PDF-, offsets from % (§7.5.2; S1-61, T1)",
             "1",
             [&b"junk\n"[..], &plain(&[])].concat(),
             Open,
@@ -876,7 +876,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "gap_junk",
-            "мусор, не объект, между объектами",
+            "garbage, not an object, between objects",
             "2",
             classic(
                 &chunks(&[(
@@ -893,7 +893,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "body_noentry_unref",
-            "тело без записи, номер не разыменован",
+            "body without an entry, number not dereferenced",
             "2",
             classic(
                 &chunks(&[]),
@@ -907,7 +907,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "body_noentry_get",
-            "тело без записи: get этого номера",
+            "body without an entry: get of this number",
             "3",
             classic(
                 &chunks(&[]),
@@ -921,7 +921,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "body_noentry_ref",
-            "тело без записи, номер разыменован",
+            "body without an entry, number dereferenced",
             "3",
             classic(
                 &chunks(&[]),
@@ -941,7 +941,7 @@ pub fn synthetic() -> Vec<Case> {
             Open,
             Refuse(Malformed, "/Prev"),
         ),
-        // Границы тел.
+        // Body boundaries.
         case(
             "obj_no_space",
             "3 0 obj<< без пробела",
@@ -985,14 +985,14 @@ pub fn synthetic() -> Vec<Case> {
         case(
             "len_unref",
             "/Length неверен в нечитаемом объекте",
-            "2 (строже gs)",
+            "2 (stricter than gs)",
             plain(&[(5, raw_stream(5, "/Length 20", &framed(b"\nendstream")))]),
             Open,
             Refuse(Malformed, "/Length"),
         ),
         case(
             "stream_end_ws",
-            "лишние пробельные перед endstream",
+            "extra whitespace before endstream",
             "2",
             content_frame(&framed(b"\n\n  endstream")),
             Open,
@@ -1041,7 +1041,7 @@ pub fn synthetic() -> Vec<Case> {
         case(
             "noendobj_unref",
             "нет endobj в нечитаемом объекте",
-            "2 (строже gs)",
+            "2 (stricter than gs)",
             plain(&[(
                 5,
                 [&b"5 0 obj\n"[..], UNREAD.as_bytes(), b"\nendobx\n"].concat(),
@@ -1051,7 +1051,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "unterm_ref",
-            "незакрытая строка, объект читается",
+            "unclosed string, object is readable",
             "3",
             page_with("/X (abc"),
             Open,
@@ -1059,15 +1059,15 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "unterm_unref",
-            "незакрытая строка в нечитаемом объекте",
-            "2 (строже gs)",
+            "unclosed string in an unreadable object",
+            "2 (stricter than gs)",
             unread("<< /X (abc >>"),
             Open,
             Refuse(Malformed, "unclosed"),
         ),
         case(
             "cr_in_string",
-            "CR в строке",
+            "CR in a string",
             "1",
             page_with("/X (a\rb)"),
             Open,
@@ -1075,7 +1075,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "odd_hex",
-            "нечётная hex-строка",
+            "odd hex string",
             "1",
             page_with("/X <414>"),
             Open,
@@ -1083,7 +1083,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "no_eol_endstream",
-            "нет EOL перед endstream",
+            "no EOL before endstream",
             "1",
             content_frame(&framed(b"endstream")),
             Open,
@@ -1091,16 +1091,16 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "len_unref_endstream_ws",
-            "лишние пробельные перед endstream в нечитаемом объекте",
+            "extra whitespace before endstream in an unreadable object",
             "2",
             unread_frame(&framed(b"\r\n\r\nendstream")),
             Open,
             Warn("pdf.stream_end"),
         ),
-        // Значения.
+        // Values.
         case(
             "dup_mediabox",
-            "повтор ключа, разные значения, объект читается",
+            "repeated key, different values, object is readable",
             "2",
             page_with("/MediaBox [0 0 100 100]"),
             Get(3),
@@ -1108,7 +1108,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "dup_unref",
-            "повтор ключа в нечитаемом объекте",
+            "repeated key in an unreadable object",
             "2",
             unread("<< /A 1 /A 2 >>"),
             Get(5),
@@ -1125,14 +1125,14 @@ pub fn synthetic() -> Vec<Case> {
         case(
             "badname_unref",
             "/A#ZZ в нечитаемом объекте",
-            "3 при чтении",
+            "3 on reading",
             unread("<< /A#ZZ 1 >>"),
             Get(5),
             Refuse(Malformed, "#xx"),
         ),
         case(
             "exp_page",
-            "1e0, объект читается",
+            "1e0, object is readable",
             "3",
             page_with("/UserUnit 1e0"),
             Get(3),
@@ -1140,15 +1140,15 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "exp_unref",
-            "1e0 в нечитаемом объекте",
-            "3 при чтении",
+            "1e0 in an unreadable object",
+            "3 on reading",
             unread("<< /A 1e0 >>"),
             Get(5),
             Refuse(Malformed, "1e0"),
         ),
         case(
             "big_page",
-            "целое больше i64, объект читается",
+            "integer larger than i64, object is readable",
             "3",
             page_with("/Rotate 99999999999999999999"),
             Get(3),
@@ -1156,24 +1156,24 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "big_unref",
-            "целое больше i64 в нечитаемом объекте",
-            "3 при чтении",
+            "integer larger than i64 in an unreadable object",
+            "3 on reading",
             unread("<< /A 99999999999999999999 >>"),
             Get(5),
             Refuse(Malformed, "i64"),
         ),
         case(
             "bigref_unref",
-            "номер ссылки больше i64 в нечитаемом объекте",
-            "3 при чтении",
+            "reference number larger than i64 in an unreadable object",
+            "3 on reading",
             unread("<< /Pg 18446744073386459286 0 R >>"),
             Get(5),
             Refuse(Malformed, "invalid reference"),
         ),
         case(
             "big_struct",
-            "номер ссылки больше i64 в StructElem",
-            "3 при чтении",
+            "reference number larger than i64 in StructElem",
+            "3 on reading",
             {
                 let catalog = "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R >>";
                 plain(&[
@@ -1210,7 +1210,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "brace",
-            "{ в значении",
+            "{ in a value",
             "?",
             unread("<< /A { 1 } >>"),
             Get(5),
@@ -1218,7 +1218,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "word",
-            "незнакомое слово в значении",
+            "unknown word in a value",
             "?",
             unread("<< /A foo >>"),
             Get(5),
@@ -1226,16 +1226,16 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "stdict_exp_unref",
-            "1e0 в словаре нерисуемого потока",
-            "3 при чтении",
+            "1e0 in the dictionary of a non-drawn stream",
+            "3 on reading",
             plain(&[(5, stream_chunk(5, "/A 1e0", b"x"))]),
             Get(5),
             Refuse(Malformed, "1e0"),
         ),
         case(
             "stdict_big_unref",
-            "целое больше i64 в словаре нерисуемого потока",
-            "3 при чтении",
+            "integer larger than i64 in the dictionary of a non-drawn stream",
+            "3 on reading",
             plain(&[(5, stream_chunk(5, "/A 99999999999999999999", b"x"))]),
             Get(5),
             Refuse(Malformed, "i64"),
@@ -1243,14 +1243,14 @@ pub fn synthetic() -> Vec<Case> {
         case(
             "stdict_badname_unref",
             "/A#ZZ в словаре нерисуемого потока",
-            "3 при чтении",
+            "3 on reading",
             plain(&[(5, stream_chunk(5, "/A#ZZ 1", b"x"))]),
             Get(5),
             Refuse(Malformed, "#xx"),
         ),
         case(
             "stdict_big_ref",
-            "целое больше i64 в словаре рисуемого потока",
+            "integer larger than i64 in the dictionary of a drawn stream",
             "3",
             plain(&[(4, stream_chunk(4, "/A 99999999999999999999", CONTENT))]),
             Get(4),
@@ -1279,7 +1279,7 @@ pub fn synthetic() -> Vec<Case> {
         case(
             "objstm_big_member",
             "целое больше i64 в члене /ObjStm",
-            "3 при чтении",
+            "3 on reading",
             object_stream_file(
                 "<< /A 99999999999999999999 >>",
                 "<< /Type /ExtGState /ca 0.5 >>",
@@ -1291,7 +1291,7 @@ pub fn synthetic() -> Vec<Case> {
         case(
             "objstm_badname_sibling",
             "/A#ZZ в соседнем члене /ObjStm",
-            "3 при чтении",
+            "3 on reading",
             object_stream_file("<< /A#ZZ 1 >>", "<< /Type /ExtGState /ca 0.5 >>", None),
             Get(5),
             Refuse(Malformed, "#xx"),
@@ -1299,7 +1299,7 @@ pub fn synthetic() -> Vec<Case> {
         case(
             "objstm_word_sibling",
             "1e0 в соседнем члене /ObjStm",
-            "3 при чтении",
+            "3 on reading",
             object_stream_file("<< /A 1e0 >>", "<< /Type /ExtGState /ca 0.5 >>", None),
             Get(5),
             Refuse(Malformed, "1e0"),
@@ -1316,10 +1316,10 @@ pub fn synthetic() -> Vec<Case> {
             Open,
             Clean,
         ),
-        // Ссылки.
+        // References.
         case(
             "missing_ref",
-            "ссылка на отсутствующий номер, тела нет",
+            "reference to a missing number, no body",
             "1 / 4",
             replace_first(&plain(&[]), b"/Contents 4 0 R", b"/Contents 9 0 R"),
             Get(9),
@@ -1327,7 +1327,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "ref_free",
-            "ссылка на свободную запись, тела нет",
+            "reference to a free entry, no body",
             "1 / 4",
             {
                 let mut parts = chunks(&[]);
@@ -1346,7 +1346,7 @@ pub fn synthetic() -> Vec<Case> {
         // Flate.
         case(
             "flate_ok",
-            "Flate без дефекта",
+            "Flate without a defect",
             "1",
             plain(&[(4, flate_content(|packed| packed))]),
             Decode(4),
@@ -1354,7 +1354,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "flate_badsum",
-            "adler32 есть, но неверна",
+            "adler32 present but wrong",
             "3",
             plain(&[(
                 4,
@@ -1370,7 +1370,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "flate_nosum",
-            "adler32 нет совсем",
+            "adler32 missing entirely",
             "2",
             plain(&[(4, flate_content(|packed| cut(packed, 4)))]),
             Decode(4),
@@ -1378,7 +1378,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "flate_partsum",
-            "adler32 неполная, содержимое",
+            "adler32 incomplete, content",
             "2",
             plain(&[(4, flate_content(|packed| cut(packed, 2)))]),
             Decode(4),
@@ -1386,8 +1386,8 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "flate_partsum_image",
-            "adler32 неполная, изображение",
-            "3 (политика R7)",
+            "adler32 incomplete, image",
+            "3 (policy R7)",
             flate_image(|packed| cut(packed, 2)),
             Decode(6),
             Warn("pdf.flate_checksum"),
@@ -1406,7 +1406,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "flate_partsum_a85_unref",
-            "то же, изображение не рисуется",
+            "same, the image is not drawn",
             "2",
             image_file(
                 "/Filter [/ASCII85Decode /FlateDecode]",
@@ -1418,7 +1418,7 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "flate_truncated",
-            "оборван внутри данных, содержимое",
+            "cut off inside the data, content",
             "2",
             plain(&[(
                 4,
@@ -1460,10 +1460,10 @@ pub fn synthetic() -> Vec<Case> {
             Decode(4),
             Warn("pdf.flate_padding"),
         ),
-        // Классы причин Ghostscript вне разбора: файл устроен верно.
+        // Classes of Ghostscript reasons outside the parse: the file is well-formed.
         case(
             "form_cycle",
-            "две формы ссылаются друг на друга (hayro/xobject_cycle_two_forms.pdf)",
+            "two form XObjects refer to each other (hayro/xobject_cycle_two_forms.pdf)",
             "вне структуры",
             {
                 let form = |other: u32| {
@@ -1526,8 +1526,8 @@ pub fn synthetic() -> Vec<Case> {
         ),
         case(
             "lzw_bad_code_unref",
-            "неверный код LZWDecode в нерисуемом потоке",
-            "3 при чтении",
+            "invalid LZWDecode code in a non-drawn stream",
+            "3 on reading",
             plain(&[(5, stream_chunk(5, "/Filter /LZWDecode", &lzw_bad_code()))]),
             Decode(5),
             Refuse(Malformed, "invalid LZWDecode code"),

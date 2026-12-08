@@ -1,6 +1,6 @@
-//! XMP steps of `convert` and the claim of `write`: the packet is written anew from its
-//! model (S1-60-P3b T105), part 1 `/Info` and XMP are brought together (S1-60 Т18), the
-//! dates of the `date` field.
+//! XMP steps of `convert` and the claim of `write`: the packet is written anew from its model
+//! (S1-60-P3b T105), part 1 `/Info` and XMP are brought together (S1-60 T18), the dates of the
+//! `date` field.
 use ifpdf_conform::{Date, Error};
 use ifpdf_cos::filter::Work;
 use ifpdf_cos::{
@@ -221,8 +221,8 @@ fn set(
     done.map_err(|error| Error::new(XMP, format!("XMP: {}", error.message)))
 }
 
-/// One `/Info` key and its XMP property brought to one value: `xmp_first` — the XMP text
-/// wins where there is one (S1-60 Т18). Dates are compared and written as dates.
+/// One `/Info` key and its XMP property brought to one value: `xmp_first` — the XMP text wins where
+/// there is one (S1-60 T18). Dates are compared and written as dates.
 fn bring_together(
     packet: &mut Packet,
     dict: &mut Dict,
@@ -277,7 +277,7 @@ fn bring_together(
 /// What the XMP step does to the catalog packet.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Edits<'a> {
-    /// Part 1: `/Info` and XMP brought together (S1-60 Т18).
+    /// Part 1: `/Info` and XMP brought together (S1-60 T18).
     pub reconcile: bool,
     /// `/ModDate`, `xmp:ModifyDate`, `xmp:MetadataDate` set to one value.
     pub date: Option<&'a Date>,
@@ -359,8 +359,8 @@ pub(crate) fn rewrite_catalog(
     let (info_id, info) = info(batch);
     let mut dict = info.clone().unwrap_or_default();
     let mut info_changed = false;
-    // A new packet takes every key of /Info; part 1 brings the two together (Т18): XMP
-    // first unless /ModDate is later than xmp:MetadataDate.
+    // A new packet takes every key of /Info; part 1 brings the two together (T18): XMP first unless
+    // /ModDate is later than xmp:MetadataDate.
     if fresh || (one && edits.reconcile) {
         let xmp_first = !fresh && !info_later(&packet, &dict);
         for (key, uri, prefix, name) in INFO {
@@ -435,7 +435,7 @@ pub(crate) fn rewrite_catalog(
     Ok(info_changed)
 }
 
-/// `/ModDate` of `/Info` later than `xmp:MetadataDate` (S1-60 Т18): `/Info` is the source.
+/// `/ModDate` of `/Info` later than `xmp:MetadataDate` (S1-60 T18): `/Info` is the source.
 fn info_later(packet: &Packet, info: &Dict) -> bool {
     let Some(Object::Str(raw)) = info.get(b"ModDate") else {
         return false;

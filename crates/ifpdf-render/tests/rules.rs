@@ -1,6 +1,6 @@
-//! A2: правила без gs — отношения (бриф S1-14): «черновик», 8 и 16 бит, обтравка больше
-//! страницы, охранная рамка, отказ, детерминизм (A7). Откаты правил — по хешам
-//! синтетики (`tests/synthetic.rs`), таблица — в `result.md`.
+//! A2: rules without gs — relations (brief S1-14): 'draft', 8 and 16 bits, a clip larger than the
+//! page, the guard box, a refusal, determinism (A7). Rollbacks of the rules — by the hashes of the
+//! synthetics (`tests/synthetic.rs`), the table — in `result.md`.
 
 mod common;
 
@@ -28,12 +28,13 @@ fn draft(dpi: u32) -> Options {
 
 const RECT: &str = "0 0 0 1 k 10 10 30 20 re f 1 0 0 0 k 25 15 20 20 re f";
 
-/// «Черновик» страницы «прямоугольник + текст» = обычный рендер страницы «прямоугольник».
-/// Пропущенное — в `skipped` и предупреждении `render.draft`. Текст неготов шрифтом `/Type0` с
-/// неизвестной CMap (как `S1-41-cmap-unknown`, бриф S1-41, Р5; невстроенный ZapfDingbats с S1-74
-/// рисуется подстановкой Type 1, прочие невстроенные простые — с S1-41, бриф Р6); невстроенная
-/// Helvetica с S1-18 рисуется картой. Обводка готова (бриф S1-24, Р12; до неё — пропуск, у `B`, `b`
-/// — только заливка): «черновик» страницы с обводкой и `B`, `b` = обычный рендер, без пропущенного.
+/// The 'draft' of a 'rectangle + text' page = the normal render of a 'rectangle' page. What is
+/// skipped — in `skipped` and in the warning `render.draft`. Text is not ready for a `/Type0` font
+/// with an unknown CMap (like `S1-41-cmap-unknown`, brief S1-41, R5; a non-embedded ZapfDingbats
+/// since S1-74 is drawn by Type 1 substitution, other non-embedded simple ones — since S1-41, brief
+/// R6); a non-embedded Helvetica since S1-18 is drawn by the map. Stroke is ready (brief S1-24,
+/// R12; before it — skipped, for `B`, `b` — fill only): the 'draft' of a page with a stroke and
+/// `B`, `b` = the normal render, with nothing skipped.
 #[test]
 fn draft_skips_unready() {
     let plain = run(&Pdf::new("0 0 60 60", RECT), &Options::new(72)).unwrap();
@@ -48,7 +49,7 @@ fn draft_skips_unready() {
                       /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>] >> >>"
         .into();
     let Err(Error::NotReady(_)) = run(&text, &Options::new(72)) else {
-        panic!("текст: без «черновика» — NotReady")
+        panic!("text: without the 'draft' — NotReady")
     };
     let rendered = run(&text, &draft(72)).unwrap();
     assert_eq!(hash(&rendered), hash(&plain));
@@ -70,8 +71,8 @@ fn draft_skips_unready() {
     }
 }
 
-/// Множество закрашенных пикселей пути одного цвета без обтравки (краска 100 %)
-/// одинаково при 8 и 16 битах.
+/// The set of painted pixels of a path of one colour without a clip (colourant 100 %) is the same
+/// at 8 and 16 bits.
 #[test]
 fn eight_and_sixteen_paint_same_pixels() {
     let pdf = Pdf::new(
@@ -92,7 +93,7 @@ fn eight_and_sixteen_paint_same_pixels() {
     assert_eq!(eight, painted(Bits::Sixteen));
 }
 
-/// `W n` прямоугольником больше страницы = без обтравки.
+/// `W n` with a rectangle larger than the page = without a clip.
 #[test]
 fn page_sized_clip_changes_nothing() {
     let body = "0 0 0 1 k 3.3 4.7 m 55.1 12.9 l 40 58.25 l h f";
@@ -105,14 +106,14 @@ fn page_sized_clip_changes_nothing() {
     assert_eq!(hash(&a), hash(&b));
 }
 
-/// Охранная рамка (Р4): путь из отрезков с точками за ±2²³ px — те же пиксели, что
-/// путь, заранее обрезанный тестом внутри диапазона; кривые за пределом — без паники,
-/// два прогона равны.
+/// The guard box (R4): a path of segments with points beyond ±2²³ px — the same pixels as a path
+/// pre-clipped by the test inside the range; curves beyond the limit — no panic, two runs are
+/// equal.
 #[test]
 fn guard_frame_relations() {
-    // Страница 64 × 64 pt при 72 dpi: матрица [1 0 0 −1 0 64], точки устройства во
-    // `f32` точны. Вершина (32, 32), рёбра с наклонами ±½ уходят на 2²⁵ px (за 2²³) —
-    // и те же прямые до 2²⁰ px.
+    // A 64 × 64 pt page at 72 dpi: the matrix [1 0 0 −1 0 64], the device points are exact in
+    // `f32`. The vertex (32, 32), the edges with slopes ±½ go off to 2²⁵ px (beyond 2²³) — and the
+    // same lines up to 2²⁰ px.
     let far = Pdf::new(
         "0 0 64 64",
         "0 0 0 1 k -33554400 -16777184 m 32 32 l 33554464 -16777184 l h f",
@@ -135,13 +136,14 @@ fn guard_frame_relations() {
     assert_eq!(hash(&a), hash(&b));
 }
 
-/// Путь внутри диапазона ±2²³ px — в том числе кривая с опорой между охранной рамкой
-/// (страница ± 2¹⁶ px) и 2²³ — рамка не трогает: на странице 60 × 60 pt те же пиксели,
-/// что в первых 60 столбцах страницы шириной 200 000 pt, где те же точки внутри рамки.
+/// A path inside the range ±2²³ px — including a curve with a control point between the guard box
+/// (page ± 2¹⁶ px) and 2²³ — is not touched by the box: on a 60 × 60 pt page the same pixels as in
+/// the first 60 columns of a page 200 000 pt wide, where the same points are inside the box.
 #[test]
 fn guard_frame_leaves_in_range_paths() {
-    // Опоры и вершины с x = 100 000 px — за рамкой узкой страницы (60 + 2¹⁶) и внутри
-    // рамки широкой (200 000 + 2¹⁶); по y — внутри обеих. Кривая — в K, клин — в C.
+    // Control points and vertices at x = 100 000 px — beyond the box of the narrow page (60 + 2¹⁶)
+    // and inside the box of the wide one (200 000 + 2¹⁶); in y — inside both. The curve — in K, the
+    // wedge — in C.
     let body = "0 0 0 1 k 10 10 m 100000 -5 -60000 60000 50 50 c h f \
                 1 0 0 0 k 30 30 m 100000 65000 l 100000 0 l h f";
     let render_planes = |media: &str| -> (u32, Vec<Vec<u8>>) {
@@ -151,7 +153,7 @@ fn guard_frame_leaves_in_range_paths() {
             .iter()
             .map(|p| match &p.samples {
                 Samples::U8(v) => v.clone(),
-                Samples::U16(_) => panic!("8 бит"),
+                Samples::U16(_) => panic!("8 bits"),
             })
             .collect();
         (r.plates.width, planes)
@@ -164,15 +166,15 @@ fn guard_frame_leaves_in_range_paths() {
             .chunks(wide_w as usize)
             .flat_map(|row| row[..60].to_vec())
             .collect();
-        assert_eq!(*a, cropped, "пластина {k}");
+        assert_eq!(*a, cropped, "plate {k}");
     }
     assert!(narrow[0].iter().any(|&v| v != 0) && narrow[3].iter().any(|&v| v != 0));
 }
 
-/// Отказ `NotReady` — со списком по задачам, до выделения плоскостей: пустой растр не
-/// строится, работа рендера нулевая. DeviceRGB теперь готов (R5, S1-15); неготовый вид
-/// — функция переноса `/TR` (`R5+`; ожидание сменено по A1 брифа S1-15); обводка готова
-/// (S1-24; ожидание сменено по Р12 её брифа).
+/// The `NotReady` refusal — with a list by task, before the planes are allocated: an empty raster
+/// is not built, the render work is zero. DeviceRGB is now ready (R5, S1-15); the not-ready kind —
+/// the transfer function `/TR` (`R5+`; the expectation changed per A1 of the brief S1-15); stroke
+/// is ready (S1-24; the expectation changed per R12 of its brief).
 #[test]
 fn not_ready_before_planes() {
     let mut pdf = Pdf::new(
@@ -195,7 +197,7 @@ fn not_ready_before_planes() {
     assert!(content.operators > 0);
 }
 
-/// A7: два рендера — равные хеши; рендер одной страницы в четырёх потоках — те же.
+/// A7: two renders — equal hashes; the render of one page in four threads — the same.
 #[test]
 fn deterministic_across_threads() {
     let pdf = Pdf::new(
@@ -223,8 +225,8 @@ fn deterministic_across_threads() {
     assert_eq!(hashes, BTreeSet::from([one]));
 }
 
-/// Предел работы страницы (рёбра плюс записи): на единицу меньше работы страницы —
-/// отказ `work`; ровно она — `Ok` с тем же счётом.
+/// The page work limit (edges plus entries): one unit less than the work of the page — a `work`
+/// refusal; exactly it — `Ok` with the same count.
 #[test]
 fn page_work_limit() {
     let pdf = Pdf::new(
@@ -239,12 +241,12 @@ fn page_work_limit() {
     assert_eq!(run(&pdf, &o).unwrap().spent.work, work);
     o.limits.work = work - 1;
     let Err(Error::Limit { what, limit, .. }) = run(&pdf, &o) else {
-        panic!("предел work")
+        panic!("work limit")
     };
     assert_eq!((what, limit), ("work", work - 1));
 }
 
-// ---------- S1-15: устройство (Р2, Р3, Р9, Р13, Р14) ----------
+// ---------- S1-15: device (R2, R3, R9, R13, R14) ----------
 
 const K_FN: &str = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 1] /N 1 >>";
 
@@ -266,12 +268,12 @@ fn samples(s: &Samples) -> Vec<u16> {
     }
 }
 
-/// Р3: ёмкость S — плашки ресурсов, свободных мест min(S, 60) − плашек; общий буфер
-/// свободных мест есть только при `All` и пишется тоном `All` — тем же, что и прочие
-/// плоскости.
+/// R3: the capacity S — the colourants of the resources, free slots min(S, 60) − colourants; the
+/// shared buffer of free slots exists only with `All` and is written with the tone `All` — the same
+/// as the other planes.
 #[test]
 fn shared_buffer_only_with_all() {
-    // SpotA, SpotB, SpotC в ресурсах; регистрируется только SpotA.
+    // SpotA, SpotB, SpotC in the resources; only SpotA is registered.
     let names = ["SpotA", "SpotB", "SpotC", "All"];
     let plain = run(
         &spots("/SpotA cs 1 scn 0 0 10 10 re f", &names),
@@ -293,14 +295,14 @@ fn shared_buffer_only_with_all() {
         names,
         [&b"Cyan"[..], b"Magenta", b"Yellow", b"Black", b"SpotA"]
     );
-    let shared = all.shared.as_ref().expect("общий буфер при All");
+    let shared = all.shared.as_ref().expect("the shared buffer with All");
     assert_eq!(samples(shared), samples(&all.planes[4].samples));
     assert_eq!(samples(shared), samples(&all.planes[0].samples));
     assert!(samples(shared).iter().all(|&v| v == 127));
 }
 
-/// Р9: оверпринт на растре — под флагом с OPM 1 нулевая компонента DeviceCMYK не
-/// рисуется: K подложки остаётся, C — от второй заливки. Без флага — выбивает.
+/// R9: overprint on the raster — under the flag with OPM 1 a zero component of DeviceCMYK is not
+/// drawn: the K of the backdrop stays, C — from the second fill. Without the flag — it knocks out.
 #[test]
 fn overprint_keeps_unpainted_planes() {
     let under = "0 0 0 1 k 0 0 10 10 re f";
@@ -314,14 +316,18 @@ fn overprint_keeps_unpainted_planes() {
     let flagged = run(&flagged, &Options::new(72)).unwrap();
     let plain = run(&plain, &Options::new(72)).unwrap();
     let plane = |r: &Rendered, i: usize| samples(&r.plates.planes[i].samples);
-    assert_eq!(plane(&flagged, 3), plane(&base, 3), "K подложки сохранён");
+    assert_eq!(
+        plane(&flagged, 3),
+        plane(&base, 3),
+        "the K of the backdrop is kept"
+    );
     assert_eq!(plane(&flagged, 0), plane(&top, 0));
-    assert_eq!(hash(&plain), hash(&top), "без флага — выбивает");
+    assert_eq!(hash(&plain), hash(&top), "without the flag — it knocks out");
 }
 
-/// Р14, Р2: работа перевода цвета — в `Spent::color`, память кешей цвета — слагаемым
-/// `Spent::memory`; пределы `Options::color` действуют: на единицу меньше работы
-/// функций — `Limit`.
+/// R14, R2: the work of colour conversion — in `Spent::color`, the memory of the colour caches — a
+/// summand of `Spent::memory`; the limits of `Options::color` act: one unit less than the work of
+/// the functions — `Limit`.
 #[test]
 fn color_work_is_spent_and_limited() {
     let mut pdf = Pdf::new("0 0 10 10", "/X cs 0.5 scn 0 0 10 10 re f");
@@ -333,7 +339,8 @@ fn color_work_is_spent_and_limited() {
     let full = run(&pdf, &means(72)).unwrap();
     let color = full.spent.color;
     assert!(color.function_ops > 0);
-    // Та же заливка в DeviceGray: рендер без кешей цвета тот же, разница памяти — кеши.
+    // The same fill in DeviceGray: the render without colour caches is the same, the memory
+    // difference — the caches.
     let gray = run(&Pdf::new("0 0 10 10", "0 0 10 10 re f"), &means(72))
         .unwrap()
         .spent;
@@ -347,13 +354,13 @@ fn color_work_is_spent_and_limited() {
     assert!(run(&pdf, &o).is_ok());
     o.color.function_ops = color.function_ops - 1;
     let Err(Error::Limit { what, .. }) = run(&pdf, &o) else {
-        panic!("предел function_ops")
+        panic!("function_ops limit")
     };
     assert_eq!(what, "function_ops");
 }
 
-/// Р14: память плоскостей до выделения — W·H·(4 + плашки)·байт отсчёта: предел на
-/// единицу меньше — `Limit` до прогона.
+/// R14: the memory of the planes before allocation — W·H·(4 + colourants)·sample bytes: a limit one
+/// unit less — `Limit` before the run.
 #[test]
 fn planes_memory_counts_spots() {
     let pdf = spots(
@@ -366,20 +373,21 @@ fn planes_memory_counts_spots() {
     let rendered = run(&pdf, &o);
     assert!(
         !matches!(rendered, Err(Error::Limit { need: n, .. }) if n == need),
-        "ровно по пределу — без отказа по плоскостям"
+        "exactly at the limit — no refusal on the planes"
     );
     o.limits.memory = need - 1;
     let Err(Error::Limit { what, need: n, .. }) = run(&pdf, &o) else {
-        panic!("предел memory")
+        panic!("memory limit")
     };
     assert_eq!((what, n), ("memory", need));
 }
 
-/// Н1 (короткое повторное ревью S1-18): путь текстовой обтравки сверяется с остатком
-/// памяти по ходу, до растра. Цена глифа — сегменты × 112 байт и `Move` × 320 (подпуть и
-/// первый буфер элементов); у глифа «A» `dots.ttf` [`DOTS`] контуров по одному `Move`.
-/// Предел за первым глифом — `need` = память до текста (не меньше плоскостей) + цена
-/// одного; за вторым — та же память + цена двух; ровно по пределу — без этого отказа.
+/// N1 (short re-review S1-18): the path of a text clip is checked against the remaining memory
+/// along the way, before the raster. The price of a glyph — segments × 112 bytes and `Move` × 320
+/// (a subpath and the first element buffer); the glyph 'A' of `dots.ttf` [`DOTS`] has one `Move`
+/// per contour. The limit after the first glyph — `need` = the memory before the text (not less
+/// than the planes) + the price of one; after the second — the same memory + the price of two;
+/// exactly at the limit — without this refusal.
 #[test]
 fn text_clip_path_is_memory_limited() {
     const SEGMENT: u64 = 2 * (3 * 16 + 8);
@@ -397,32 +405,31 @@ fn text_clip_path_is_memory_limited() {
         let rendered = run(&pdf, &o);
         let Err(Error::Limit { what, need, limit }) = rendered else {
             panic!(
-                "предел memory за глифом {k}: {:?}",
+                "memory limit after the glyph {k}: {:?}",
                 rendered.map(|r| r.warnings)
             )
         };
         assert_eq!((what, limit), ("memory", o.limits.memory));
         needs.push(need);
     }
-    assert_eq!(needs[1] - needs[0], glyph, "цена одного глифа");
+    assert_eq!(needs[1] - needs[0], glyph, "the price of one glyph");
     let now = needs[0] - glyph;
     assert!(
         now >= planes,
-        "память до текста {now} < плоскостей {planes}"
+        "memory before the text {now} < planes {planes}"
     );
     o.limits.memory = now + 2 * glyph;
     let rendered = run(&pdf, &o);
     assert!(
         !matches!(rendered, Err(Error::Limit { need, .. }) if need == now + 2 * glyph),
-        "ровно по пределу — без отказа по пути обтравки"
+        "exactly at the limit — no refusal on the clip path"
     );
 }
 
-/// Н2 (короткое повторное ревью S1-18): отказ модели в программе шрифта при ширине
-/// скрытого глифа — не ошибка страницы, а `pdf.gs_reading` «ширина скрытого глифа
-/// неизвестна»; тот же глиф видимым — ошибка страницы. Программа — `/FontFile2` с битым
-/// FlateDecode, `/Widths` нет: ширина — из программы. Скрытое содержимое — R11, рендер
-/// «черновиком».
+/// N2 (short re-review S1-18): a model refusal in the font program at the width of a hidden glyph
+/// is not a page error but `pdf.gs_reading` 'the width of a hidden glyph is unknown'; the same
+/// glyph visible — a page error. The program — `/FontFile2` with a broken FlateDecode, no
+/// `/Widths`: the width — from the program. Hidden content — R11, rendering as a 'draft'.
 #[test]
 fn hidden_glyph_program_error_is_warning() {
     let page = |content: &str| {
@@ -447,7 +454,7 @@ fn hidden_glyph_program_error_is_warning() {
     );
     let warnings = match &hidden {
         Ok(rendered) => &rendered.warnings,
-        Err(e) => panic!("скрытый глиф: {e}"),
+        Err(e) => panic!("hidden glyph: {e}"),
     };
     assert!(
         warnings
@@ -463,7 +470,7 @@ fn hidden_glyph_program_error_is_warning() {
     );
 }
 
-/// Закрашенные пиксели плоскости `k`.
+/// Painted pixels of the plane `k`.
 fn painted_plane(rendered: &Rendered, k: usize) -> Vec<bool> {
     match &rendered.plates.planes[k].samples {
         Samples::U8(v) => v.iter().map(|&x| x != 0).collect(),
@@ -471,9 +478,9 @@ fn painted_plane(rendered: &Rendered, k: usize) -> Vec<bool> {
     }
 }
 
-/// Н3 (ревью диффа S1-18 шага 4, сведение с S1-17): текст поверх изображения с
-/// `/Interpolate` снимает «плавный цвет» (`Rendered::smooth`) ровно с пикселей глифа —
-/// тех, что закрашены на странице с одним текстом; остальные пиксели изображения в маске.
+/// N3 (diff review of S1-18 step 4, merge with S1-17): text over an image with `/Interpolate`
+/// removes the 'smooth colour' (`Rendered::smooth`) from exactly the pixels of the glyph — those
+/// painted on a page with the text alone; the other pixels of the image are in the mask.
 #[test]
 fn text_clears_smooth_mask() {
     let text = "0 0 0 1 k BT /F1 60 Tf 10 25 Td (H) Tj ET";
@@ -494,16 +501,16 @@ fn text_clears_smooth_mask() {
     let glyph = painted_plane(&run(&page(text), &o).unwrap(), 3);
     assert!(glyph.iter().any(|&p| p));
     let both = run(&page(&format!("q 100 0 0 100 0 0 cm /Im Do Q {text}")), &o).unwrap();
-    let mask = both.smooth.expect("маска ведётся");
+    let mask = both.smooth.expect("the mask is tracked");
     assert_eq!(mask.sources.len(), glyph.len());
     for (k, (source, &under)) in mask.sources.iter().zip(&glyph).enumerate() {
-        assert_eq!(source.is_none(), under, "пиксель {k}: {source:?}");
+        assert_eq!(source.is_none(), under, "pixel {k}: {source:?}");
     }
 }
 
-/// Н3 (сведение с S1-17): маска изображения внутри глифа Type 3 `d1` режется рамкой
-/// глифа, как заливка: глиф с маской 1 × 1 на 1 000 × 1 000 единиц и глиф с
-/// прямоугольником тех же размеров закрашивают одни пиксели (рамка `d1` — 500 × 500).
+/// N3 (merge with S1-17): an image mask inside a Type 3 `d1` glyph is cut by the glyph's box, like
+/// a fill: a glyph with a 1 × 1 mask over 1 000 × 1 000 units and a glyph with a rectangle of the
+/// same size paint the same pixels (the `d1` box — 500 × 500).
 #[test]
 fn image_in_type3_is_cut_by_glyph_frame() {
     let glyph = |proc: &[u8]| {
@@ -526,22 +533,22 @@ fn image_in_type3_is_cut_by_glyph_frame() {
     assert_eq!(image, rect);
 }
 
-/// Р13: профили — из `Options::profiles`; выходной профиль не CMYK — ошибка модели
-/// `pdf.unsupported` до прогона, а не паника.
+/// R13: profiles — from `Options::profiles`; a non-CMYK output profile — a model error
+/// `pdf.unsupported` before the run, not a panic.
 #[test]
 fn engine_profiles_are_checked() {
     let mut o = Options::new(72);
     o.profiles =
         ifpdf_render::Profiles::new(GREY.into(), SRGB.into(), ISOCOATED.into(), GREY.into());
     let Err(Error::Pdf(error)) = run(&Pdf::new("0 0 10 10", "0.5 g 0 0 10 10 re f"), &o) else {
-        panic!("отказ профиля")
+        panic!("profile refusal")
     };
     assert_eq!(error.kind.code(), "pdf.unsupported");
 }
 
-/// «Черновик» S1-15: пространства R5, оверпринт и параметры устройства рисуются, как в
-/// обычном режиме (у S1-14 «черновик» их пропускал; ожидание сменено по A1 брифа
-/// S1-15): хеш тот же, пропусков нет.
+/// The 'draft' of S1-15: the R5 spaces, overprint and device parameters are drawn as in the normal
+/// mode (in S1-14 the 'draft' skipped them; the expectation changed per A1 of the brief S1-15): the
+/// hash is the same, nothing is skipped.
 #[test]
 fn draft_draws_colour() {
     let mut pdf = spots(
@@ -559,7 +566,7 @@ fn draft_draws_colour() {
     assert!(!rough.warnings.iter().any(|w| w.code == "render.draft"));
 }
 
-/// Поток zlib из несжатых блоков deflate (RFC 1951, §3.2.4) с adler32 (RFC 1950).
+/// A zlib stream of uncompressed deflate blocks (RFC 1951, §3.2.4) with adler32 (RFC 1950).
 fn zlib_stored(data: &[u8]) -> Vec<u8> {
     let mut out = vec![0x78, 0x01];
     let chunks: Vec<&[u8]> = data.chunks(65_535).collect();
@@ -579,10 +586,10 @@ fn zlib_stored(data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Замер В5: поток таблицы Indexed и отсчётов типа 0 длиннее нужного — берутся первые
-/// нужные байты, лишнее не действует (у gs клетки равны клеткам потока точной длины,
-/// жалоб нет): страница с хвостом 100 000 байт — без фильтра и во FlateDecode — равна
-/// странице с потоками точной длины.
+/// Measurement V5: an Indexed table stream and type 0 samples longer than needed — the first needed
+/// bytes are taken, the surplus has no effect (in gs the cells equal the cells of an exact-length
+/// stream, no complaints): a page with a 100 000-byte tail — without a filter and in FlateDecode —
+/// equals the page with exact-length streams.
 #[test]
 fn longer_streams_take_first_bytes() {
     let mut lcg = Lcg(1505);
@@ -631,15 +638,15 @@ fn longer_streams_take_first_bytes() {
         hash(&rendered)
     };
     let exact = page(&[], false);
-    assert_eq!(page(&[], true), exact, "точная, Flate");
-    assert_eq!(page(&tail, false), exact, "хвост");
-    assert_eq!(page(&tail, true), exact, "хвост, Flate");
+    assert_eq!(page(&[], true), exact, "exact, Flate");
+    assert_eq!(page(&tail, false), exact, "tail");
+    assert_eq!(page(&tail, true), exact, "tail, Flate");
 }
 
-/// A7 (бриф S1-15): страница с цветом — Separation и DeviceN напрямую, Separation с
-/// именем-префиксом `None` (`/Non`) через запасное (тип 0), ICCBased PSO (связь файла) и sRGB,
-/// Lab, Indexed, оверпринт и намерение — в четырёх потоках с общими параметрами (связи
-/// умолчания общие): те же хеши и `Spent`, что у рендера в одном потоке.
+/// A7 (brief S1-15): a page with colour — Separation and DeviceN directly, a Separation with a name
+/// that is a prefix of `None` (`/Non`) via the alternate (type 0), ICCBased PSO (the file link) and
+/// sRGB, Lab, Indexed, overprint and intent — in four threads with shared parameters (the default
+/// links are shared): the same hashes and `Spent` as for the render in one thread.
 #[test]
 fn color_deterministic_across_threads() {
     let mut pdf = Pdf::new(
@@ -679,7 +686,7 @@ fn color_deterministic_across_threads() {
         (hash(&rendered), rendered.spent)
     };
     let one = once(&doc);
-    assert_eq!(one, once(&doc), "два рендера");
+    assert_eq!(one, once(&doc), "two renders");
     assert!(
         one.1.color.links > 0 && one.1.color.function_ops > 0,
         "{:?}",
@@ -689,19 +696,19 @@ fn color_deterministic_across_threads() {
         let handles: Vec<_> = (0..4).map(|_| scope.spawn(|| once(&doc))).collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    assert!(all.iter().all(|x| *x == one), "{all:?} против {one:?}");
+    assert!(all.iter().all(|x| *x == one), "{all:?} against {one:?}");
 }
 
-/// `research/25` §24 (бриф S1-18, шаг 6; решение координатора по §24): gs подгоняет
-/// страницу под формат своей таблицы, если f32((Pw − mw)² + (Ph − mh)²) ≤ f32(0,001), и
-/// сдвигает содержимое к центру формата; движок по ISO 32000-1 (табл. 30, §14.11.2) — нет:
-/// растр от MediaBox, содержимое на месте, запись `pdf.by_standard` с форматом. Случаи —
-/// границы замера e20 (§24.6): 0,01 pt от A4 по ширине и 595,02 × 842,02 (d = 0,0008) —
-/// в правиле; 0,04 pt и 595,02 × 842,025 (d = 0,001025), альбомная около A4 — вне.
-/// Отношение: рендер страницы в правиле равен рендеру той же страницы шире на 0,04 pt
-/// (вне правила) там, где растры одного размера, — подгонки нет. Левый край
-/// прямоугольника 10,0824 pt — 42,01 px при 300 dpi: сдвиг gs (595 − 595,01)/2 pt =
-/// −0,0208 px закрасил бы столбец 41 (ревью диффа шага 6, п. 5).
+/// `research/25` §24 (brief S1-18, step 6; coordinator decision on §24): gs fits the page to the
+/// format of its table if f32((Pw − mw)² + (Ph − mh)²) ≤ f32(0.001), and shifts the content to the
+/// centre of the format; the engine by ISO 32000-1 (Table 30, §14.11.2) does not: the raster from
+/// the MediaBox, the content in place, an entry `pdf.by_standard` with the format. The cases — the
+/// boundaries of measurement e20 (§24.6): 0.01 pt from A4 in width and 595.02 × 842.02 (d = 0.0008)
+/// — in the rule; 0.04 pt and 595.02 × 842.025 (d = 0.001025), landscape near A4 — outside.
+/// Relation: the render of a page in the rule equals the render of the same page wider by 0.04 pt
+/// (outside the rule) where the rasters are of one size — there is no fitting. The left edge of the
+/// rectangle 10.0824 pt — 42.01 px at 300 dpi: the gs shift (595 − 595.01)/2 pt = −0.0208 px would
+/// paint column 41 (diff review of step 6, item 5).
 #[test]
 fn gs_page_format_is_recognized_not_applied() {
     let content = "0 0 0 1 k 10.0824 20.004 30 20 re f";
@@ -735,16 +742,16 @@ fn gs_page_format_is_recognized_not_applied() {
             assert!(said[0].text.contains(name), "{}", said[0].text);
         }
     }
-    // Растр — от MediaBox: при 600 dpi 595,02 × 841,98 — 4959 × 7016 (формат A4 был бы
-    // 4958 × 7017, §24.6 e20).
+    // The raster — from the MediaBox: at 600 dpi 595.02 × 841.98 — 4959 × 7016 (the A4 format would
+    // be 4958 × 7017, §24.6 e20).
     let (geometry, _) = format("0 0 595.02 841.98", 600);
     assert_eq!((geometry.width, geometry.height), (4959, 7016));
-    // Содержимое на месте: при 300 dpi у 595,01 × 842 и 595,04 × 842 растр 2479 × 3508.
+    // The content in place: at 300 dpi for 595.01 × 842 and 595.04 × 842 the raster is 2479 × 3508.
     let near = run(&Pdf::new("0 0 595.01 842", content), &Options::new(300)).unwrap();
     let off = run(&Pdf::new("0 0 595.04 842", content), &Options::new(300)).unwrap();
     assert_eq!(hash(&near), hash(&off));
-    // Первый закрашенный столбец — 42; содержимое, сдвинутое, как сдвинул бы gs, — 41:
-    // проверка выше сдвиг ловит.
+    // The first painted column — 42; the content shifted as gs would shift it — 41: the check above
+    // catches the shift.
     let first = |r: &Rendered| {
         let width = r.plates.width as usize;
         painted_plane(r, 3)
@@ -767,8 +774,8 @@ fn gs_page_format_is_recognized_not_applied() {
     assert!(!off.warnings.iter().any(|w| w.code == "pdf.by_standard"));
 }
 
-/// Параметры рендера, где имена (а) S1-50 Ц5а (`/Non`) — средство пути запасного: краски
-/// нет на устройстве (`unavailable`), функция запасного вычисляется, как прежде.
+/// Render parameters where the names (a) S1-50 Ts5a (`/Non`) — a means of the alternate path: the
+/// colourant is not on the device (`unavailable`), the alternate function is computed as before.
 fn means(dpi: u32) -> Options {
     let mut options = Options::new(dpi);
     options.unavailable = common::names_means();

@@ -1,9 +1,9 @@
-//! К11 — реальные вызывающие (бриф S1-47 П6а, п. 6; `design.md`, таблица «П6»): 18 строк
-//! дословно из источников, подставлены только файлы. Ворота: наш код 0 — выход как у gs
-//! (имена, число файлов и кадров, W × H; у `pdfwrite` — страницы и боксы; у `inkcov` —
-//! число строк покрытия); наш код 1 — `Error: <код>:` из колонки «Ожидание»; падение —
-//! красное. Ожидания gs записаны из живого прогона gs 10.08.0 (манифест `gsref`); на macOS
-//! тест сверяет их с gs вживую.
+//! K11 — real callers (brief S1-47 P6a, item 6; `design.md`, table 'P6'): 18 rows verbatim from the
+//! sources, only files substituted. The gate: our code 0 — the output as gs (names, number of files
+//! and frames, W × H; for `pdfwrite` pages and boxes; for `inkcov` — the number of coverage lines);
+//! our code 1 — `Error: <code>:` from the 'Expectation' column; a crash — red. The gs expectations
+//! are recorded from a live run of gs 10.08.0 (the `gsref` manifest); on macOS the test checks them
+//! against gs live.
 
 mod common;
 
@@ -17,8 +17,8 @@ use common::{bin, call, dir, pdf, raw_pdf, stream};
 
 const GS: &str = gsref::manifest::DEFAULT_GS;
 
-/// Наш исход по колонке «Ожидание»: `Zero` — только (а); `Column` — один из кодов строки
-/// (`Row::codes`, общие со стендом) или (а).
+/// Our outcome by the 'Expectation' column: `Zero` — only (a); `Column` — one of the row codes
+/// (`Row::codes`, shared with the stand) or (a).
 #[derive(Clone, Copy, Debug)]
 enum Want {
     Zero,
@@ -30,7 +30,7 @@ mod rows;
 
 use rows::{ROWS, Row};
 
-/// Случай: строка × входы и наш исход по колонке «Ожидание».
+/// A case: row × inputs and our outcome by the 'Expectation' column.
 struct Case {
     row: &'static str,
     inputs: &'static [&'static str],
@@ -55,7 +55,7 @@ const CASES: &[Case] = &[
     case("13", &["cmyk.pdf"], Want::Column),
     case("14", &["p12.pdf"], Want::Zero),
     case("14", &["p3.pdf"], Want::Column),
-    // Только заливки `k`: перевод в серый — код 0, выход как у gs (S1-72 П4).
+    // Only `k` fills: conversion to gray — code 0, output as gs (S1-72 P4).
     case("15", &["cmyk.pdf"], Want::Zero),
     case("16", &["cmyk.pdf"], Want::Column),
     case("17", &["cmyk.pdf"], Want::Zero),
@@ -66,8 +66,8 @@ const fn case(row: &'static str, inputs: &'static [&'static str], want: Want) ->
     Case { row, inputs, want }
 }
 
-/// Синтетика (бриф П6а, п. 6): CMYK в две страницы с CropBox; `/Link` без `/AP`; RGB;
-/// 12 и 3 страницы; PS из одного пробела; пустышка `x3def.ps`.
+/// Synthetics (brief P6a, item 6): CMYK of two pages with a CropBox; `/Link` without `/AP`; RGB;
+/// 12 and 3 pages; a PS of one space; the dummy `x3def.ps`.
 fn inputs(d: &Path) {
     let page = |content: u32| {
         format!(
@@ -92,12 +92,12 @@ fn inputs(d: &Path) {
         ("x3def.ps", b"%!PS\n".to_vec()),
     ];
     for (name, bytes) in files {
-        std::fs::write(d.join(name), bytes).expect("вход");
+        std::fs::write(d.join(name), bytes).expect("input");
     }
 }
 
-/// Исход стороны: код, файлы выхода по имени (кадры; страницы `pdfwrite`), строки
-/// покрытия, код нашей ошибки.
+/// Outcome of a side: code, output files by name (frames; `pdfwrite` pages), coverage
+/// lines, the code of our error.
 #[derive(Clone, Debug, PartialEq)]
 struct Seen {
     code: i32,
@@ -108,7 +108,7 @@ struct Seen {
     error: Option<String>,
 }
 
-/// Строка покрытия: четыре числа в начале.
+/// A coverage line: four numbers at the start.
 fn coverage_lines(out: &[u8]) -> usize {
     String::from_utf8_lossy(out)
         .lines()
@@ -121,7 +121,7 @@ fn coverage_lines(out: &[u8]) -> usize {
 
 fn side(program: &Path, row: &Row, case: &Case, inp: &Path, work: &Path) -> Seen {
     let _ = std::fs::remove_dir_all(work);
-    std::fs::create_dir_all(work).expect("папка стороны");
+    std::fs::create_dir_all(work).expect("side folder");
     let file = |name: &str| inp.join(name).display().to_string();
     let args: Vec<String> = row
         .args
@@ -144,16 +144,16 @@ fn side(program: &Path, row: &Row, case: &Case, inp: &Path, work: &Path) -> Seen
     let o = call(program, &refs, work);
     let code = o.status.code().unwrap_or_else(|| {
         panic!(
-            "{} строка {}: процесс без кода выхода",
+            "{} row {}: the process has no exit code",
             program.display(),
             row.n
         )
     });
-    let (_, kind) = check::device_kind(row.device).expect("устройство в таблице");
+    let (_, kind) = check::device_kind(row.device).expect("the device is in the table");
     let mut names: Vec<String> = std::fs::read_dir(work)
-        .expect("папка стороны")
+        .expect("side folder")
         .map(|e| {
-            e.expect("запись")
+            e.expect("record")
                 .file_name()
                 .to_string_lossy()
                 .into_owned()
@@ -173,7 +173,7 @@ fn side(program: &Path, row: &Row, case: &Case, inp: &Path, work: &Path) -> Seen
             .map(|(c, _)| c.to_owned()),
     };
     for name in names {
-        let bytes = std::fs::read(work.join(&name)).expect("файл выхода");
+        let bytes = std::fs::read(work.join(&name)).expect("output file");
         if kind == Kind::Pdf {
             seen.sheets
                 .extend(check::sheets(&bytes).unwrap_or_default());
@@ -188,7 +188,7 @@ fn side(program: &Path, row: &Row, case: &Case, inp: &Path, work: &Path) -> Seen
     seen
 }
 
-/// «gs дал выход» (бриф П6а, п. 5).
+/// 'gs gave an output' (brief P6a, item 5).
 fn gave_output(s: &Seen, device: &str) -> bool {
     s.code == 0
         && match device {
@@ -198,7 +198,7 @@ fn gave_output(s: &Seen, device: &str) -> bool {
         }
 }
 
-/// Выходы равны по п. 5 брифа: имена, кадры, W × H; страницы и боксы; строки покрытия.
+/// Outputs are equal by item 5 of the brief: names, frames, W × H; pages and boxes; coverage lines.
 fn same_output(a: &Seen, b: &Seen) -> bool {
     a.files == b.files
         && a.lines == b.lines
@@ -206,13 +206,13 @@ fn same_output(a: &Seen, b: &Seen) -> bool {
         && a.sheets.iter().zip(&b.sheets).all(|(x, y)| x.near(y))
 }
 
-/// Ожидание gs (живой прогон gs 10.08.0): код, файлы с кадрами, число страниц
-/// `pdfwrite` и их Media, Crop от начала MediaBox, строки покрытия.
+/// gs expectation (live run of gs 10.08.0): code, files with frames, the number of `pdfwrite`
+/// pages and their Media, Crop from the MediaBox origin, coverage lines.
 struct Gs {
     code: i32,
     files: &'static [(&'static str, &'static [(u32, u32)])],
     pages: &'static [([f64; 4], [f64; 4])],
-    /// Страницы `pdfwrite` с рисованием (п. 5).
+    /// `pdfwrite` pages with drawing (item 5).
     drawn: bool,
     lines: usize,
 }
@@ -221,7 +221,7 @@ const M: [f64; 4] = [0.0, 0.0, 200.0, 100.0];
 const C: [f64; 4] = [10.0, 10.0, 110.0, 60.0];
 const S: [f64; 4] = [0.0, 0.0, 72.0, 36.0];
 
-/// По порядку `CASES`.
+/// In `CASES` order.
 const GS_SEEN: &[Gs] = &[
     raster(&[("magick-o1", &[(200, 100)]), ("magick-o2", &[(200, 100)])]),
     raster(&[("magick-o1", &[(72, 36)])]),
@@ -247,10 +247,10 @@ const GS_SEEN: &[Gs] = &[
         &[(S, S), (S, S), (S, S), (S, S), (S, S), (S, S)],
         true,
     ),
-    // Вход короче `FirstPage`: пустая страница без рисования — не выход (п. 5).
+    // An input shorter than `FirstPage`: an empty page without drawing is not an output (item 5).
     written("output.pdf", &[(LETTER, LETTER)], false),
     written("output.pdf", &[(M, C), (M, C)], true),
-    // `<</Orientation 1>> setpagedevice`: страница повёрнута.
+    // `<</Orientation 1>> setpagedevice`: the page is rotated.
     written("output.pdf", &[(R, RC), (R, RC)], true),
     Gs {
         code: 0,
@@ -333,19 +333,19 @@ fn with_gs() -> bool {
 fn k11_callers() {
     let d = dir("p6a_callers");
     let inp = d.join("in");
-    std::fs::create_dir_all(&inp).expect("папка входов");
+    std::fs::create_dir_all(&inp).expect("inputs folder");
     inputs(&inp);
     let live = with_gs();
     if live {
-        gsref::manifest::verify(Path::new(GS)).expect("манифест gs");
+        gsref::manifest::verify(Path::new(GS)).expect("gs manifest");
     } else {
-        eprintln!("k11_callers: сверка с gs пропущена — gs только на macOS");
+        eprintln!("k11_callers: the check against gs is skipped — gs only on macOS");
     }
-    assert_eq!(GS_SEEN.len(), CASES.len(), "запись gs на каждый случай");
+    assert_eq!(GS_SEEN.len(), CASES.len(), "a gs record for every case");
     let print = std::env::var_os("S147_CALLERS_PRINT").is_some();
     let mut red = Vec::new();
     for (k, case) in CASES.iter().enumerate() {
-        let row = ROWS.iter().find(|r| r.n == case.row).expect("строка");
+        let row = ROWS.iter().find(|r| r.n == case.row).expect("row");
         let label = format!("строка {} на {:?}", row.n, case.inputs);
         let gs = if live {
             let g = side(Path::new(GS), row, case, &inp, &d.join(format!("gs{k}")));
@@ -355,7 +355,7 @@ fn k11_callers() {
             {
                 let r = recorded(&GS_SEEN[k]);
                 if g.code != r.code || g.drawn != r.drawn || !same_output(&g, &r) {
-                    red.push(format!("{label}: gs {g:?} ≠ записи {r:?}"));
+                    red.push(format!("{label}: gs {g:?} ≠ record {r:?}"));
                 }
             }
             g
@@ -364,7 +364,7 @@ fn k11_callers() {
         };
         let ours = side(&bin(), row, case, &inp, &d.join(format!("o{k}")));
         if print {
-            eprintln!("{label}: мы {ours:?}");
+            eprintln!("{label}: ours {ours:?}");
         }
         let gave = gave_output(&gs, row.device);
         let matched = ours.code == 0 && gave && same_output(&ours, &gs);
@@ -379,8 +379,8 @@ fn k11_callers() {
             _ => false,
         };
         if !ok {
-            red.push(format!("{label}: мы {ours:?}; gs {gs:?}"));
+            red.push(format!("{label}: ours {ours:?}; gs {gs:?}"));
         }
     }
-    assert!(red.is_empty(), "К11:\n{}", red.join("\n"));
+    assert!(red.is_empty(), "K11:\n{}", red.join("\n"));
 }

@@ -1,4 +1,4 @@
-//! A3 брифа S1-9: «Слои», «Текст и имена», «Файл», «Отказы».
+//! A3 of brief S1-9: 'Layers', 'Text and names', 'File', 'Refusals'.
 mod common;
 
 use common::*;
@@ -74,7 +74,7 @@ fn info_text_strings() {
     let info = &report.data.document_info;
     assert_eq!(info.get("Title").map(String::as_str), Some("A"));
     assert_eq!(info.get("Author").map(String::as_str), Some("Ä"));
-    // ISO 32000-1, табл. D.2.
+    // ISO 32000-1, Table D.2.
     let expected: String = [
         0x02D8, 0x02C7, 0x02C6, 0x02D9, 0x02DD, 0x02DB, 0x02DA, 0x02DC, 0x2022, 0x2020, 0x2021,
         0x2026, 0x2014, 0x2013, 0x0192, 0x2044, 0x2039, 0x203A, 0x2212, 0x2030, 0x201E, 0x201C,
@@ -155,7 +155,7 @@ fn ids_and_hash() {
     let report = report(&Doc::one(b"", "<<>>").trailer("/ID [<0A0B>]").bytes());
     assert_eq!(report.data.file.id, None);
     assert!(codes(&report).iter().any(|code| code == "info.value"));
-    // Цепочка: обновление со своим /ID и /Prev.
+    // Chain: an update with its own /ID and /Prev.
     let base = Doc::one(b"", "<<>>").trailer("/ID [<AA> <BB>]");
     let mut builder = Builder(base.bytes());
     let previous = ifpdf_cos::testing::position(&builder.0, b"xref\n").expect("xref");
@@ -176,7 +176,7 @@ fn ids_and_hash() {
 fn refused(bytes: &[u8]) -> ErrorKind {
     match Document::open(Bytes::from(bytes.to_vec()), &ifpdf_model::Limits::default()) {
         Ok(doc) => match info(&doc, &Limits::default()) {
-            Ok(_) => panic!("ждали отказ"),
+            Ok(_) => panic!("a refusal was expected"),
             Err(error) => error.kind,
         },
         Err(error) => error.kind,
@@ -190,7 +190,7 @@ fn encrypted_and_broken() {
     let classic = Doc::one(b"", "<<>>").obj(100, filter).trailer(encrypt);
     assert_eq!(refused(&classic.bytes()), ErrorKind::Encrypted);
     assert_eq!(refused(&classic.stream_bytes()), ErrorKind::Encrypted);
-    // Цепочка: /Encrypt в трейлере обновления.
+    // Chain: /Encrypt in the trailer of an update.
     let base = Doc::one(b"", "<<>>").obj(100, filter);
     let mut builder = Builder(base.bytes());
     let previous = ifpdf_cos::testing::position(&builder.0, b"xref\n").expect("xref");
@@ -202,7 +202,7 @@ fn encrypted_and_broken() {
     );
     builder.startxref(xref);
     assert_eq!(refused(&builder.0), ErrorKind::Encrypted);
-    // Неточная запись xref: записи объектов на 3 байта раньше, `startxref` точен.
+    // Inexact xref: object entries 3 bytes earlier, `startxref` is exact.
     let plain = classic.bytes();
     let mut inexact = [
         b"%PDF-1.7\n\n\n\n".as_slice(),
@@ -225,7 +225,7 @@ fn encrypted_and_broken() {
 fn bad_layers_refuse() {
     let doc = Doc::one(b"", "<<>>").catalog(" /OCProperties <</OCGs 5>>");
     let doc = open(&doc.bytes());
-    let error = info(&doc, &Limits::default()).expect_err("слои — отказ");
+    let error = info(&doc, &Limits::default()).expect_err("layers — a refusal");
     assert_eq!(error.kind, ErrorKind::Malformed, "{error}");
 }
 
@@ -237,7 +237,7 @@ fn edited(edit: impl FnOnce(&mut Document)) -> ErrorKind {
     assert!(info(&doc, &Limits::default()).is_ok());
     edit(&mut doc);
     info(&doc, &Limits::default())
-        .expect_err("правленый — отказ")
+        .expect_err("edited — a refusal")
         .kind
 }
 
@@ -251,7 +251,7 @@ fn edited_documents_refuse() {
     );
     assert_eq!(
         edited(|doc| {
-            let page = doc.page(1).expect("страница").expect("страница");
+            let page = doc.page(1).expect("page").expect("page");
             let dict = page.dict().clone();
             doc.put(ObjId::new(3, 0), Put::Object(Object::Dict(dict)))
                 .expect("put");
@@ -290,26 +290,27 @@ fn broken_page_is_a_record() {
     let full = pages
         .iter()
         .find(|page| page.error.is_none())
-        .expect("полная");
+        .expect("full");
     assert_eq!(full.numbers, [[1, 1], [3, 3]]);
     assert!(full.features.is_some());
     assert!(report.notes.iter().any(|note| note.page == Some(2)));
 }
 
-/// A2 брифа S1-38: у стр. 2 из 3 RGB-заливка до формы с битым потоком Flate — номер в
-/// `unread`, RGB в списках нет, стр. 1 и 3 полны; файл без ошибок — `unread` пуст.
+/// A2 of brief S1-38: page 2 of 3 has an RGB fill before a form with a broken Flate stream — the
+/// number is in `unread`, there is no RGB in the lists, pages 1 and 3 are complete; a file without
+/// errors — `unread` is empty.
 #[test]
 fn broken_page_is_unread() {
     let data = report(&broken_second_page()).data;
     assert_eq!(data.page_count, 3);
     assert_eq!(data.unread, [[2, 2]]);
-    // RGB-заливка стр. 2 до ошибки в списки не идёт.
+    // The RGB fill of page 2 does not go into the lists before the error.
     assert_eq!(spaces(&data), ["DeviceGray 1 [page]"]);
     let full = data
         .pages
         .iter()
         .find(|page| page.error.is_none())
-        .expect("полная");
+        .expect("full");
     assert_eq!(full.numbers, [[1, 1], [3, 3]]);
     assert!(full.features.is_some());
     let whole = Doc::new(vec![Page::new(b"1 0 0 rg 0 0 5 5 re f", "<<>>"); 3]);
@@ -329,7 +330,7 @@ fn notes_are_capped() {
     );
 }
 
-/// Заметка предела вызова — и после 100 заметок страниц до него.
+/// The call limit note — also after 100 page notes before it.
 #[test]
 fn limit_note_survives_the_cap() {
     let content: String = (0..150).map(|index| format!("/CS{index} cs ")).collect();

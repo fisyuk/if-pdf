@@ -1,31 +1,31 @@
-//! Цель перевода цвета (бриф S1-20, Р9): пластины, пространство изолированной группы
-//! прозрачности или серый мягкой маски (`research/27` §6.7, §8.3, §11).
+//! The colour conversion target (brief S1-20, R9): plates, the space of an isolated transparency
+//! group or the gray of a soft mask (`research/27` §6.7, §8.3, §11).
 //!
-//! Цель — состояние [`crate::Converter`] ([`crate::Converter::set_target`]); прежние
-//! вызовы S1-15 работают с целью [`Target::Planes`] — поведение побайтно прежнее.
+//! The target is a state of [`crate::Converter`] ([`crate::Converter::set_target`]); the earlier
+//! S1-15 calls work with the target [`Target::Planes`] — the behaviour is byte-for-byte the earlier
+//! one.
 //!
-//! - **Группа** ([`Target::Process`]): цвет объекта — в пространство группы связью lcms
-//!   цепочки цвета (16 бит, `HIGHRESPRECALC | BLACKPOINTCOMPENSATION`, намерение
-//!   объекта), значение — тем же путём, что у пластин (K, C для запасного и базы
-//!   Indexed); 8 бит буфера — `cv ≫ 8`. Серый (DeviceGray и ICCBased, равный профилю
-//!   серого рецепта) в CMYK-группе — только K кривой серого; в группах RGB и Gray —
-//!   связью (замер шага 3, правило 11). Плашка — в свой канал путём T, процессные
-//!   каналы объекта-плашки — белое модели группы.
-//! - **Маска** ([`Target::MaskGray`]): Device-профили маски по числу компонент
-//!   (`crate::mask`), Separation и DeviceN — всегда через запасное, путём C.
-//! - **Вложенная изолированная группа с `/CS` в маске** ([`Target::Process`] со
-//!   служебным пространством, [`GroupSpace::mask`]): буфер — служебный профиль маски по
-//!   числу компонент `/CS`, цвет — связью служебных профилей, при закрытии буфер
-//!   переводится в серый маски (`research/27` §18.3 п. 5).
-//! - **Буфер группы** в пространство родителя и группа страницы в пластины —
-//!   [`BufferConvert`]: Relative + BPC, вход ×257, выход ⌊(o·65281 + 2²³) / 2²⁴⌋
-//!   (правило 10 `measurements.md`); 16-битный буфер (S1-30) — связь 16-битными
-//!   форматами как есть ([`BufferConvert::convert16`]).
+//! - **Group** ([`Target::Process`]): the colour of an object — into the group space by an lcms
+//!   link of the colour chain (16 bits, `HIGHRESPRECALC | BLACKPOINTCOMPENSATION`, the intent of
+//!   the object), the value — by the same path as for plates (K, C for the alternate and the
+//!   Indexed base); the 8 bits of the buffer — `cv ≫ 8`. Gray (DeviceGray and ICCBased equal to the
+//!   gray profile of the recipe) in a CMYK group — only K of the gray curve; in RGB and Gray groups
+//!   — by a link (measurement of step 3, rule 11). A spot colourant — into its own channel by the
+//!   path T, the process channels of the spot-colourant object — the white of the group model.
+//! - **Mask** ([`Target::MaskGray`]): the Device profiles of the mask by the number of components
+//!   (`crate::mask`), Separation and DeviceN — always through the alternate, by path C.
+//! - **A nested isolated group with `/CS` in a mask** ([`Target::Process`] with a service space,
+//!   [`GroupSpace::mask`]): the buffer — the service mask profile by the number of components of
+//!   `/CS`, the colour — by a link of the service profiles, on closing the buffer is converted to
+//!   the gray of the mask (`research/27` §18.3 item 5).
+//! - **A group buffer** into the parent space and the page group into plates — [`BufferConvert`]:
+//!   Relative + BPC, input ×257, output ⌊(o·65281 + 2²³) / 2²⁴⌋ (rule 10 of `measurements.md`); a
+//!   16-bit buffer (S1-30) — a link by 16-bit formats as is ([`BufferConvert::convert16`]).
 //!
-//! Связи между профилями рецепта — константы набора профилей (вне счёта страницы,
-//! как связи умолчания S1-15); связь с профилем из файла — в счёт `links` и кеш
-//! страницы с пределами S1-15 (решение координатора по промежуточному ревью шага 3,
-//! п. 1).
+//! Links between the profiles of the recipe are constants of the profile set (outside the page
+//! count, like the default links of S1-15); a link with a profile from a file — into the `links`
+//! count and the page cache with the limits of S1-15 (the coordinator's decision on the interim
+//! review of step 3, item 1).
 
 use std::sync::Arc;
 
@@ -74,19 +74,19 @@ pub struct GroupSpace {
 
 #[derive(Clone, Debug)]
 pub(crate) enum SpaceKind {
-    /// Профиль серого рецепта.
+    /// The gray profile of the recipe.
     Gray,
-    /// Профиль RGB рецепта.
+    /// The RGB profile of the recipe.
     Rgb,
-    /// Профиль CMYK рецепта (не равный выходному).
+    /// The CMYK profile of the recipe (not equal to the output one).
     Cmyk,
-    /// Профиль устройства: пластины (CMYK) или устройство RGB или серого (бриф S1-71,
-    /// Р1) — модель профиля устройства.
+    /// The device profile: plates (CMYK) or an RGB or gray device (brief S1-71, R1) — the model of
+    /// the device profile.
     Output(Model),
-    /// Профиль потока ICCBased: байты не равны ни одному профилю рецепта.
+    /// An ICCBased stream profile: the bytes are equal to no profile of the recipe.
     File(Arc<Loaded>),
-    /// Служебный профиль маски (серый, RGB, CMYK): буфер изолированной группы с `/CS`
-    /// внутри мягкой маски (`research/27` §18.3 п. 5).
+    /// A service mask profile (gray, RGB, CMYK): the buffer of an isolated group with `/CS` inside
+    /// a soft mask (`research/27` §18.3 item 5).
     Mask(Model),
 }
 
@@ -277,7 +277,7 @@ impl BufferConvert {
         out: &mut Vec<u16>,
     ) -> Result<(), &'static str> {
         if self.gray_k {
-            // 8 бит: K = 255 − b (путь K от f32(1 − b/255) даёт то же).
+            // 8 bits: K = 255 − b (path K from f32(1 − b/255) gives the same).
             if dst.len() != 4 * src.len() {
                 return Err("lengths of the gray and CMYK buffers differ");
             }
@@ -310,8 +310,8 @@ impl BufferConvert {
     /// output. `src` is by `from` values per point, `dst` is by `to`.
     pub fn convert16(&self, src: &[u16], dst: &mut [u16]) -> Result<(), &'static str> {
         if self.gray_k {
-            // 16 бит: K — путь K от f32(1 − b/65535), как у `0 0 0 (1−g) k` (не 65535 − b:
-            // путь K не тождествен; бриф S1-50, М5 ревьюера).
+            // 16 bits: K — path K from f32(1 − b/65535), as for `0 0 0 (1−g) k` (not 65535 − b:
+            // path K is not an identity; brief S1-50, reviewer's M5).
             if dst.len() != 4 * src.len() {
                 return Err("lengths of the gray and CMYK buffers differ");
             }

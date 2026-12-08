@@ -26,13 +26,13 @@ pub const INPUT: &str = "flatten.input";
 
 /// An undrawn annotation with a transparent appearance was removed (T10).
 pub const ANNOTATION_DROPPED: &str = "flatten.annotation_dropped";
-/// An appearance that is visible on screen was neutralised: the `/R`, `/D` streams and other
+/// An appearance that is visible on screen was neutralized: the `/R`, `/D` streams and other
 /// states, the appearance
 /// of undrawn Widget and Popup annotations, the keys `/CA`, `/ca`, `/BM` of an annotation without
 /// an appearance (T2, T10).
 pub const ANNOTATION_VIEW: &str = "flatten.annotation_view";
 /// The content of a hidden layer or the appearance of an annotation hidden by a layer was
-/// neutralised (T15).
+/// neutralized (T15).
 pub const LAYERS: &str = "flatten.layers";
 /// The flattened page loses structure marks (T15; P1b).
 pub const STRUCTURE: &str = "flatten.structure";
@@ -64,8 +64,8 @@ impl Error {
         }
     }
 
-    /// Адрес отказа — страница `page` (с 0), если страниц у него ещё нет (ревью диффа П1а,
-    /// М5).
+    /// Address of the refusal — page `page` (from 0), if it has no pages yet (diff review of P1a,
+    /// M5).
     pub(crate) fn on_page(mut self, page: u32) -> Error {
         if self.pages.is_empty() {
             self.pages.push((page, self.text.clone()));

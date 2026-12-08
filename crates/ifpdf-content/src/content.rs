@@ -1,26 +1,27 @@
-//! Распакованный поток содержимого и места в нём.
+//! The unpacked content stream and the places in it.
 //!
-//! Части `/Contents` — один поток (табл. 30, §7.7.3.3): части склеиваются через один
-//! байт LF, так что граница частей — разделитель лексем (О1: число, разорванное
-//! границей, — две лексемы, класс 2). Место переводится обратно в «часть, смещение».
+//! The `/Contents` parts are one stream (Table 30, §7.7.3.3): the parts are joined by one LF byte,
+//! so a part boundary is a token separator (O1: a number torn by a boundary is two tokens, class
+//! 2). A place is translated back into 'part, offset'.
 use std::sync::Arc;
 
 use ifpdf_cos::lexer::whitespace;
 
 use crate::events::{Pos, Span, StreamRef};
 
-/// Поток для исполнения: байты и начала частей.
+/// The stream for execution: the bytes and the starts of the parts.
 #[derive(Debug)]
 pub(crate) struct Content {
     pub(crate) bytes: Arc<[u8]>,
-    /// Начало каждой части в `bytes` и её поток; у формы и прочих — одна часть с 0.
+    /// The start of each part in `bytes` and its stream; for a form and the others, one part with
+    /// 0.
     parts: Vec<(usize, StreamRef)>,
-    /// Поток для мест, когда частей нет (пустой `/Contents`).
+    /// The stream for places when there are no parts (an empty `/Contents`).
     fallback: StreamRef,
 }
 
 impl Content {
-    /// Один поток объекта.
+    /// One stream of an object.
     pub(crate) fn single(bytes: Arc<[u8]>, stream: StreamRef) -> Content {
         Content {
             bytes,
@@ -29,7 +30,7 @@ impl Content {
         }
     }
 
-    /// Части `/Contents`, склеенные через LF.
+    /// The `/Contents` parts joined by LF.
     pub(crate) fn joined(parts: Vec<(Arc<[u8]>, StreamRef)>, fallback: StreamRef) -> Content {
         if parts.len() == 1 {
             let mut parts = parts;
@@ -62,13 +63,13 @@ impl Content {
         self.bytes.len()
     }
 
-    /// Номер части, где лежит `offset`.
+    /// The number of the part where `offset` lies.
     fn part(&self, offset: usize) -> Option<usize> {
         let at = self.parts.partition_point(|(start, _)| *start <= offset);
         at.checked_sub(1)
     }
 
-    /// Место байта `offset` склеенного потока.
+    /// The place of byte `offset` of the joined stream.
     pub(crate) fn pos(&self, offset: usize) -> Pos {
         match self.part(offset).and_then(|index| self.parts.get(index)) {
             Some((start, stream)) => Pos {
@@ -89,13 +90,13 @@ impl Content {
         }
     }
 
-    /// Лежат ли `from` и последний байт `to - 1` в разных частях: лексема разорвана
-    /// границей частей.
+    /// Whether `from` and the last byte `to - 1` lie in different parts: the token is torn by a
+    /// part boundary.
     pub(crate) fn crosses(&self, from: usize, to: usize) -> bool {
         to > from + 1 && self.part(from) != self.part(to - 1)
     }
 
-    /// Стоит ли `offset` в последней части (или частей нет).
+    /// Whether `offset` stands in the last part (or there are no parts).
     pub(crate) fn in_last_part(&self, offset: usize) -> bool {
         match self.part(offset) {
             Some(index) => index + 1 >= self.parts.len(),
@@ -104,19 +105,19 @@ impl Content {
     }
 }
 
-/// Где кончаются данные встроенного изображения.
+/// Where the data of an inline image ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum InlineEnd {
-    /// Данные `data_start..data_end`, за ними `EI`, лексер — на `next`.
+    /// The data `data_start..data_end`, followed by `EI`, the lexer at `next`.
     Found { data_end: usize, next: usize },
-    /// Длина без фильтра не совпала с `W·H`: конец по первому `EI` (класс Г).
+    /// The length without a filter did not match `W·H`: the end is at the first `EI` (class G).
     Mismatch { data_end: usize, next: usize },
-    /// `EI` нет до конца потока (класс 2 у полных данных).
+    /// No `EI` to the end of the stream (class 2 for full data).
     Missing,
 }
 
-/// `EI` как лексема с позиции `at`: пробельные, `EI`, затем пробельный, разделитель
-/// или конец.
+/// `EI` as a token from the position `at`: white-space, `EI`, then white-space, a delimiter or the
+/// end.
 fn ei_at(bytes: &[u8], at: usize) -> Option<usize> {
     let mut index = at;
     while bytes.get(index).copied().is_some_and(whitespace) {
@@ -132,8 +133,8 @@ fn ei_at(bytes: &[u8], at: usize) -> Option<usize> {
     }
 }
 
-/// Первое `EI` после `from`: пробельный, `EI`, пробельный, разделитель или конец.
-/// Возвращает (конец данных, позиция после `EI`).
+/// The first `EI` after `from`: white-space, `EI`, white-space, a delimiter or the end.
+/// Returns (the end of the data, the position after `EI`).
 fn search_ei(bytes: &[u8], from: usize) -> Option<(usize, usize)> {
     let mut index = from;
     while let Some(found) = bytes
@@ -154,9 +155,9 @@ fn search_ei(bytes: &[u8], from: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// Конец данных встроенного изображения с `data_start`. `expected` — длина без фильтра
-/// (`H · ⌈W · компоненты · BPC / 8⌉`), `None` — с фильтром или длина неизвестна:
-/// конец ищется по `EI` между пробельными.
+/// The end of the data of an inline image from `data_start`. `expected` is the length without a
+/// filter (`H · ⌈W · components · BPC / 8⌉`), `None` with a filter or an unknown length: the end is
+/// looked up by `EI` between white-space.
 pub(crate) fn inline_end(bytes: &[u8], data_start: usize, expected: Option<u128>) -> InlineEnd {
     if let Some(expected) = expected {
         let end = usize::try_from(expected)
@@ -224,7 +225,7 @@ mod tests {
     #[test]
     fn inline_end_by_length_and_by_search() {
         let bytes = b"ID \x00 EI\xff EI Q";
-        // Без фильтра длина 5: «\0 EI\xff» — данные, затем EI.
+        // Without a filter the length is 5: '\0 EI\xff' is data, then EI.
         assert_eq!(
             inline_end(bytes, 3, Some(5)),
             InlineEnd::Found {
@@ -232,7 +233,7 @@ mod tests {
                 next: 11
             }
         );
-        // С фильтром — первое EI между пробельными и перед границей лексемы.
+        // With a filter: the first EI between white-space and before a token boundary.
         assert_eq!(
             inline_end(bytes, 3, None),
             InlineEnd::Found {
@@ -240,7 +241,7 @@ mod tests {
                 next: 11
             }
         );
-        // Длина не совпала: конец по первому EI.
+        // The length did not match: the end is at the first EI.
         assert_eq!(
             inline_end(bytes, 3, Some(2)),
             InlineEnd::Mismatch {

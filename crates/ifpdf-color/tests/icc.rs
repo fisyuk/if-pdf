@@ -1,5 +1,5 @@
-//! ICC и пространства, кроме Separation и DeviceN (бриф Р7, Р8; `research/23` §4,
-//! замеры Л1–Л4, О6): отношения «два пути к одному ответу» на ресурсах §10.
+//! ICC and the spaces other than Separation and DeviceN (brief R7, R8; `research/23` §4,
+//! measurements L1–L4, O6): 'two paths to one answer' relations on the §10 resources.
 mod common;
 
 use common::cells::{BASE, Cell, cell, cell_of, gray_curve, options, resources};
@@ -15,8 +15,8 @@ fn run_in(content: &str, draft: bool) -> Cell {
     run_opts(content, options(Profiles::builtin(), draft, Reading::Gs))
 }
 
-/// Клетка по правилу gs вида Ц1 (`gray_curve`, бриф S1-50, посадка 1): кривая K по
-/// намерению, связь «первого события», ICCBased с байтами `gray` как DeviceGray.
+/// A cell by the gs rule of kind Ts1 (`gray_curve`, brief S1-50, part 1): the K curve by the
+/// intent, the link of the 'first event', ICCBased with `gray` bytes as DeviceGray.
 fn run_gs(content: &str) -> Cell {
     run_opts(
         content,
@@ -25,7 +25,7 @@ fn run_gs(content: &str) -> Cell {
 }
 
 fn run_opts(content: &str, options: ifpdf_color::Options) -> Cell {
-    let cell = cell(&format!("q {content} Q"), &options).expect("клетка без ошибки");
+    let cell = cell(&format!("q {content} Q"), &options).expect("cell without an error");
     assert!(
         cell.mismatches.is_empty(),
         "{content}: {:?}",
@@ -34,7 +34,7 @@ fn run_opts(content: &str, options: ifpdf_color::Options) -> Cell {
     cell
 }
 
-/// Закраска клетки.
+/// Painting the cell.
 const F: &str = " 0 0 1 1 re f";
 
 fn process(cell: &Cell) -> [u16; 4] {
@@ -48,12 +48,11 @@ const INTENTS: [&str; 4] = [
     "/AbsoluteColorimetric",
 ];
 
-/// Профиль ICCBased, побайтно равный умолчанию своего пространства, — это умолчание
-/// (§4.5): sRGB = `rg`, ISOcoated = `k` (тождество) при всех намерениях; sGrey = `g`
-/// (кривая K) при Relative, при прочих — связь серого страницы (замер В1,
-/// [`gray_link_is_built_by_first_event`]). Пара sGrey — правило gs вида Ц1
-/// (`gray_curve`); по стандарту sGrey — своим профилем (бриф S1-50, посадка 1;
-/// `color_standard.rs`, сцена 3).
+/// An ICCBased profile byte-equal to the default of its space is that default (§4.5): sRGB = `rg`,
+/// ISOcoated = `k` (identity) under all intents; sGrey = `g` (the K curve) under Relative, under
+/// the others — the link of the page gray (measurement V1, [`gray_link_is_built_by_first_event`]).
+/// The sGrey pair is the gs rule of kind Ts1 (`gray_curve`); by the standard sGrey goes by its own
+/// profile (brief S1-50, part 1; `color_standard.rs`, scene 3).
 #[test]
 fn default_profiles_are_device_spaces() {
     let values = [0.0, 0.003921569, 0.25, 0.5, 0.75, 0.999, 1.0];
@@ -81,13 +80,14 @@ fn default_profiles_are_device_spaces() {
     }
 }
 
-/// Связь серого страницы (замер В1 `measurements.md`, gs 10.08.0, `gsref.txt`): при
-/// намерении не Relative её строит первое событие — рисование DeviceGray (кривая K),
-/// рисование ICCBased, равного `gray`, или регистрация плашки с запасным серым (связь
-/// `gray` → `output`); дальше она общая у DeviceGray, базы Indexed и запасного, у
-/// ICCBased и у эквивалента плашки. Ожидания — отношения: рисование после первого
-/// события равно тому же рисованию, когда первое событие — оно само. Правило gs вида Ц1
-/// (`gray_curve`; бриф S1-50, посадка 1): по стандарту порядка событий нет.
+/// The link of the page gray (measurement V1 of `measurements.md`, gs 10.08.0, `gsref.txt`): with
+/// an intent other than Relative it is built by the first event — painting DeviceGray (the K
+/// curve), painting ICCBased equal to `gray`, or registering a spot colourant with a gray alternate
+/// (the link `gray` → `output`); further it is common to DeviceGray, the Indexed base and the
+/// alternate, ICCBased and the spot colourant equivalent. The expectations are relations: a
+/// painting after the first event equals the same painting when the first event is the painting
+/// itself. The gs rule of kind Ts1 (`gray_curve`; brief S1-50, part 1): by the standard there is no
+/// event order.
 #[test]
 fn gray_link_is_built_by_first_event() {
     let process = |content: &str| process(&run_gs(content));
@@ -96,31 +96,31 @@ fn gray_link_is_built_by_first_event() {
         let icc = format!("{intent} ri /ISG cs 0.5625 sc{F}");
         let curve = process(&dev);
         let link = process(&icc);
-        assert_eq!(curve[..3], [0, 0, 0], "{intent}: кривая — только K");
+        assert_eq!(curve[..3], [0, 0, 0], "{intent}: the curve — K only");
         assert!(
             link[..3].iter().all(|&v| v > 0),
-            "{intent}: связь — 4 краски"
+            "{intent}: the link — 4 colourants"
         );
-        // Рисование: первое решает за второе.
+        // Painting: the first decides for the second.
         assert_eq!(
             process(&format!("{dev} {icc}")),
             curve,
-            "{intent}: g, затем ICC"
+            "{intent}: g, then ICC"
         );
         assert_eq!(
             process(&format!("{icc} {dev}")),
             link,
-            "{intent}: ICC, затем g"
+            "{intent}: ICC, then g"
         );
-        // База Indexed DeviceGray и запасное DeviceGray (путь C) строят кривую.
+        // The DeviceGray Indexed base and the DeviceGray alternate (path C) build the curve.
         for first in [
             format!("{intent} ri /IG cs 143 sc{F}"),
             format!("{intent} ri /XG cs 0.5 scn{F}"),
         ] {
             assert_eq!(process(&format!("{first} {icc}")), curve, "{first}");
         }
-        // Регистрация плашки с запасным DeviceGray при намерении — связь, даже без
-        // рисования; после рисования DeviceGray — кривая.
+        // Registering a spot colourant with a DeviceGray alternate under an intent — a link, even
+        // without painting; after painting DeviceGray — the curve.
         assert_eq!(
             process(&format!("{intent} ri /EqZ cs {dev}")),
             link,
@@ -131,7 +131,8 @@ fn gray_link_is_built_by_first_event() {
             curve,
             "{intent}: g, cs"
         );
-        // Намерение регистрации — на момент `cs`: другое намерение не строит эту связь.
+        // The registration intent — at the moment of `cs`: a different intent does not build this
+        // link.
         let other = if intent == "/Perceptual" {
             "/Saturation"
         } else {
@@ -140,27 +141,27 @@ fn gray_link_is_built_by_first_event() {
         assert_eq!(
             process(&format!("{other} ri /EqZ cs {dev}")),
             curve,
-            "{intent}: cs при {other}"
+            "{intent}: cs at {other}"
         );
     }
-    // Relative — кривая у всех, регистрация ничего не строит.
+    // Relative — the curve everywhere, the registration builds nothing.
     let dev = "0.5625 g 0 0 1 1 re f";
     let curve = process(dev);
     assert_eq!(process(&format!("/ISG cs 0.5625 sc{F}")), curve);
     assert_eq!(process(&format!("/EqZ cs {dev}")), curve);
 }
 
-/// Эквивалент плашки с запасным DeviceGray — по связи серого на момент регистрации
-/// (замер В1, `%%SeparationColor`: `0 0 0 32646` после рисования `0.5625 g` при
-/// Perceptual, `27749 25496 23711 31089` без него). Правило gs вида Ц1 (`gray_curve`;
-/// бриф S1-50, посадка 1).
+/// The equivalent of a spot colourant with a DeviceGray alternate — by the link of the gray at the
+/// moment of registration (measurement V1, `%%SeparationColor`: `0 0 0 32646` after painting
+/// `0.5625 g` under Perceptual, `27749 25496 23711 31089` without it). The gs rule of kind Ts1
+/// (`gray_curve`; brief S1-50, part 1).
 #[test]
 fn gray_equivalent_follows_page_link() {
     use ifpdf_color::Equivalent;
     let options = gray_curve(options(Profiles::builtin(), false, Reading::Gs));
     let run = |content: &str| {
         common::cells::equivalents(&format!("q {content} Q"), &options, &["EqZ"])
-            .expect("клетка")
+            .expect("cell")
             .1
     };
     assert_eq!(
@@ -173,14 +174,15 @@ fn gray_equivalent_follows_page_link() {
     );
 }
 
-/// Кеш цвета (ревью диффа шага 4, п. 1): 130 раз ICCBased RGB со своим профилем и по
-/// 300 разных `rg` — без отказа, одна связь файла; память кешей меньше двух связей:
-/// связь файла считается один раз (у держателя), связь умолчания sRGB → ISOcoated не
-/// считается (Р7), `rg` — одна запись кеша по виду пространства, а не по адресу.
+/// The colour cache (diff review of step 4, item 1): 130 times ICCBased RGB with its own profile
+/// and 300 different `rg` each — without a refusal, one link of the file; the cache memory is less
+/// than two links: the file link is computed once (at the holder), the default link sRGB →
+/// ISOcoated is not computed (R7), `rg` — one cache entry by the kind of the space, not by the
+/// address.
 #[test]
 fn color_cache_counts_links_once() {
-    // sRGB с другой подписью создателя (байты 80–83 заголовка): тот же профиль, не
-    // равный `rgb` — связь файла.
+    // sRGB with another creator signature (header bytes 80–83): the same profile, not equal to
+    // `rgb` — the file link.
     let mut own = common::cells::SRGB.to_vec();
     own[80..84].copy_from_slice(b"PDFE");
     let mut content = String::new();
@@ -202,31 +204,31 @@ fn color_cache_counts_links_once() {
         &[(10, common::stream("/N 3", &own))].into_iter().collect(),
     );
     let options = options(Profiles::builtin(), false, Reading::Gs);
-    let spent = common::cells::spent_of(bytes, &options).expect("без отказа");
+    let spent = common::cells::spent_of(bytes, &options).expect("without a refusal");
     assert_eq!(spent.links, 1);
     let limits = ifpdf_icc::Limits::default();
     let link = ifpdf_icc::Transform::new(
-        &ifpdf_icc::Profile::from_bytes(&own, &limits).expect("профиль"),
+        &ifpdf_icc::Profile::from_bytes(&own, &limits).expect("profile"),
         ifpdf_icc::Model::Rgb,
-        &ifpdf_icc::Profile::from_bytes(common::cells::ISOCOATED, &limits).expect("выход"),
+        &ifpdf_icc::Profile::from_bytes(common::cells::ISOCOATED, &limits).expect("output"),
         ifpdf_icc::Model::Cmyk,
         &ifpdf_icc::Options::default(),
         &limits,
     )
-    .expect("связь");
+    .expect("link");
     let one = (link.memory() + std::mem::size_of::<ifpdf_icc::Transform>()) as u64;
     assert!(
         spent.memory >= one && spent.memory < 2 * one,
-        "память {} при связи {one}",
+        "memory {} at link {one}",
         spent.memory
     );
 }
 
-/// Lab и `/WhitePoint` (бриф S1-50, посадка 2; ISO 32000-2 §8.6.5.4). По правилу gs вида Ц2
-/// (вид в наборе) белая не учитывается — D65 и D50 дают одно, заметок и счёта нет. По
-/// стандарту белая D50 — прежний путь, а Lab D65 — относительно своей белой (Bradford к
-/// D50): клетка расходится с правилом gs на той глубине (8 или 16 бит), где счёт Ц2 > 0;
-/// заметки `pdf.gs_reading` больше нет — её место занял счёт.
+/// Lab and `/WhitePoint` (brief S1-50, part 2; ISO 32000-2 §8.6.5.4). By the gs rule of kind Ts2
+/// (the kind in the set) the white is not taken into account — D65 and D50 give the same, no notes
+/// and no count. By the standard the white D50 is the old path, and Lab D65 is relative to its own
+/// white (Bradford to D50): the cell diverges from the gs rule at the depth (8 or 16 bit) where the
+/// Ts2 count > 0; the `pdf.gs_reading` note is no more — the count took its place.
 #[test]
 fn lab_white_point_by_standard_and_gs_rule() {
     let gs = |content: &str| {
@@ -265,18 +267,18 @@ fn lab_white_point_by_standard_and_gs_rule() {
         assert_eq!(
             depths.map(u64::from),
             std65.spent.lab_white.map(|n| n.min(1)),
-            "{lab}: {a:?} против правила gs {b:?}"
+            "{lab}: {a:?} against the gs rule {b:?}"
         );
         moved += usize::from(a != b);
     }
     assert!(
         moved > 0,
-        "Lab D65 по стандарту нигде не отошёл от правила gs"
+        "Lab D65 by the standard nowhere departed from the gs rule"
     );
 }
 
-/// Lab: a и b зажимаются по `/Range` (§4.3); диапазон шире кодирования lcms
-/// [−128, 127] — зажим в него и `pdf.gs_limit` (вне эталона).
+/// Lab: a and b are clamped by `/Range` (§4.3); a range wider than the lcms encoding [−128, 127] —
+/// clamp into it and `pdf.gs_limit` (outside the reference).
 #[test]
 fn lab_range_clamps() {
     let narrow = run(&format!("/Lr cs 50 100 -100 sc{F}"));
@@ -289,10 +291,11 @@ fn lab_range_clamps() {
     assert!(encoded.codes().is_empty(), "{:?}", encoded.codes());
 }
 
-/// Lab с перевёрнутым `/Range` (§8.6.5.4 велит min ≤ max) — битый вход, gs молчит: как
-/// gs, `pdf.content`. Прямо — зажим по порядку: значение меньше минимума — минимум, иначе
-/// максимум (замер ревью диффа части 4: 12 клеток gs из 12 равны Lab с `/Range`
-/// кодирования в этих точках); база Indexed — b/255 прямо в кодирование (как gs, без С6).
+/// Lab with an inverted `/Range` (§8.6.5.4 requires min ≤ max) — broken input, gs is silent: as gs,
+/// `pdf.content`. Directly — a clamp by order: a value below the minimum — the minimum, otherwise
+/// the maximum (the measurement of the diff review of part 4: 12 gs cells of 12 equal Lab with the
+/// encoding `/Range` at these points); the Indexed base — b/255 straight into the encoding (as gs,
+/// without S6).
 #[test]
 fn lab_reversed_range_as_gs() {
     let spaces = "/Lrev [/Lab << /WhitePoint [0.9642 1 0.8249] /Range [50 -50 60 -60] >>] \
@@ -310,21 +313,21 @@ fn lab_reversed_range_as_gs() {
     for index in 0..2 {
         let reversed = run_with(spaces, &format!("/ILrev cs {index} sc{F}"));
         let full = run_with(spaces, &format!("/ILfull cs {index} sc{F}"));
-        assert_eq!(process(&reversed), process(&full), "индекс {index}");
-        assert_eq!(reversed.codes(), ["pdf.content"], "индекс {index}");
+        assert_eq!(process(&reversed), process(&full), "index {index}");
+        assert_eq!(reversed.codes(), ["pdf.content"], "index {index}");
     }
 }
 
-/// Клетка на ресурсах §10 и своих пространствах `spaces` (чтение gs).
+/// A cell on the §10 resources and own spaces `spaces` (the gs reading).
 fn run_with(spaces: &str, content: &str) -> Cell {
     let (resources, mut objects) = resources();
-    // Объект 60 — sRGB объекта 20 с `/Range [0.2 0.8 …]` (нижняя граница не 0).
+    // Object 60 — the sRGB of object 20 with `/Range [0.2 0.8 …]` (the lower bound not 0).
     let twenty = objects[&20].clone();
     let key: &[u8] = b"/Range [0 2 0 2 0 2]";
     let at = twenty
         .windows(key.len())
         .position(|window| window == key)
-        .expect("/Range объекта 20");
+        .expect("/Range of object 20");
     let mut sixty = twenty[..at].to_vec();
     sixty.extend_from_slice(b"/Range [0.2 0.8 0.2 0.8 0.2 0.8]");
     sixty.extend_from_slice(&twenty[at + key.len()..]);
@@ -332,7 +335,7 @@ fn run_with(spaces: &str, content: &str) -> Cell {
     let resources = resources.replacen("/ColorSpace << ", &format!("/ColorSpace << {spaces} "), 1);
     let options = options(Profiles::builtin(), false, Reading::Gs);
     let bytes = common::file(format!("q {content} Q").as_bytes(), &resources, &objects);
-    let cell = cell_of(bytes, &options).expect("клетка без ошибки");
+    let cell = cell_of(bytes, &options).expect("cell without an error");
     assert!(
         cell.mismatches.is_empty(),
         "{content}: {:?}",
@@ -341,13 +344,13 @@ fn run_with(spaces: &str, content: &str) -> Cell {
     cell
 }
 
-/// С6: записи с a, b из {0, 51, 102, 153, 204, 255} при `/Range` умолчания [−100, 100]
-/// по стандарту дают те же u, что байты {28, 68, 108, 148, 188, 228} при `/Range`
-/// кодирования [−128, 127] (расчёт f32: a = −100 + f32(b/255)·200 — те же ⌊·65535⌋);
-/// при `/Range [-50 50 -60 60]` (нижняя граница не −100): a из {0, 51, 204} — байты
-/// {78, 98, 158}, b из {0, 34, 238} — {68, 84, 180}. ICCBased sRGB с `/Range [0 2 …]`
-/// (объект 20) и `[0.2 0.8 …]` (объект 60) — не по профилю (§8.6.5.5): запись b/255, как
-/// у DeviceRGB с теми же байтами.
+/// S6: entries with a, b from {0, 51, 102, 153, 204, 255} with the default `/Range` [−100, 100]
+/// give by the standard the same u as bytes {28, 68, 108, 148, 188, 228} with the encoding `/Range`
+/// [−128, 127] (f32 calculation: a = −100 + f32(b/255)·200 — the same ⌊·65535⌋); with `/Range [-50
+/// 50 -60 60]` (the lower bound not −100): a from {0, 51, 204} — bytes {78, 98, 158}, b from {0,
+/// 34, 238} — {68, 84, 180}. ICCBased sRGB with `/Range [0 2 …]` (object 20) and `[0.2 0.8 …]`
+/// (object 60) — not by the profile (§8.6.5.5): the entry b/255, as with DeviceRGB with the same
+/// bytes.
 const INDEXED_RANGES: &str = "/ILs [/Indexed [/Lab << /WhitePoint [0.9642 1 0.8249] >>] 2 \
      <000000 8033cc ffff99>] /ILt [/Indexed [/Lab << /WhitePoint [0.9642 1 0.8249] /Range \
      [-128 127 -128 127] >>] 2 <001c1c 8044bc ffe494>] /ILn [/Indexed [/Lab << /WhitePoint \
@@ -356,24 +359,24 @@ const INDEXED_RANGES: &str = "/ILs [/Indexed [/Lab << /WhitePoint [0.9642 1 0.82
      ff9eb4>] /IIR [/Indexed [/ICCBased 20 0 R] 1 <000000 40ff20>] /IIL [/Indexed [/ICCBased \
      60 0 R] 1 <000000 40ff20>] /IRB [/Indexed /DeviceRGB 1 <000000 40ff20>]";
 
-/// С6, ISO 32000-1 §8.6.6.3: байт записи Indexed — в диапазон компоненты базы Lab (0 —
-/// минимум, 255 — максимум), с `pdf.by_standard`. Замер gs Л2: `/Range` базы не
-/// действует, b/255 идёт прямо в кодирование Lab. Два пути к одному значению: Lab с
-/// `/Range` умолчания и узким `/Range` против Lab с `/Range` кодирования [−128, 127] с
-/// пересчитанными байтами. ICCBased с `/Range` не по профилю — битый вход: как gs (b/255),
-/// `pdf.content`.
+/// S6, ISO 32000-1 §8.6.6.3: an Indexed entry byte — into the component range of the Lab base (0 —
+/// the minimum, 255 — the maximum), with `pdf.by_standard`. The gs measurement L2: the base
+/// `/Range` does not apply, b/255 goes straight into the Lab encoding. Two paths to one value: Lab
+/// with the default `/Range` and a narrow `/Range` against Lab with the encoding `/Range` [−128,
+/// 127] with recomputed bytes. ICCBased with a `/Range` not by the profile — broken input: as gs
+/// (b/255), `pdf.content`.
 #[test]
 fn indexed_entry_scales_to_base_range() {
     for (space, twin) in [("ILs", "ILt"), ("ILn", "ILnt")] {
         for index in 0..3 {
             let scaled = run_with(INDEXED_RANGES, &format!("/{space} cs {index} sc{F}"));
             let full = run_with(INDEXED_RANGES, &format!("/{twin} cs {index} sc{F}"));
-            assert_eq!(process(&scaled), process(&full), "{space}, индекс {index}");
+            assert_eq!(process(&scaled), process(&full), "{space}, index {index}");
             assert_eq!(scaled.codes(), ["pdf.by_standard"], "{space}");
             assert!(full.codes().is_empty(), "{:?}", full.codes());
         }
     }
-    // Прежнее чтение gs (b/255 прямо в кодирование) дало бы равенство ILd и ILf.
+    // The old gs reading (b/255 straight into the encoding) would give the equality of ILd and ILf.
     let default = run(&format!("/ILd cs 1 sc{F}"));
     let full = run(&format!("/ILf cs 1 sc{F}"));
     assert_ne!(process(&default), process(&full));
@@ -381,15 +384,14 @@ fn indexed_entry_scales_to_base_range() {
         for index in 0..2 {
             let icc = run_with(INDEXED_RANGES, &format!("/{space} cs {index} sc{F}"));
             let rgb = run_with(INDEXED_RANGES, &format!("/IRB cs {index} sc{F}"));
-            assert_eq!(process(&icc), process(&rgb), "{space}, индекс {index}");
-            assert_eq!(icc.codes(), ["pdf.content"], "{space}, индекс {index}");
+            assert_eq!(process(&icc), process(&rgb), "{space}, index {index}");
+            assert_eq!(icc.codes(), ["pdf.content"], "{space}, index {index}");
         }
     }
 }
 
-/// Запасное Lab (Л1): тон → Lab → f32(L/100), f32((a + 128)/255) → путь C через ту же
-/// связь Lab, что у пространства Lab (путь K): пластины отличаются не больше чем на
-/// шаг квантования.
+/// The Lab alternate (L1): tint → Lab → f32(L/100), f32((a + 128)/255) → path C through the same
+/// Lab link as for the Lab space (path K): the plates differ by no more than a quantization step.
 #[test]
 fn lab_alternate_follows_lab_link() {
     let alternate = run(&format!("/XL cs 0.5 scn{F}"));
@@ -397,7 +399,7 @@ fn lab_alternate_follows_lab_link() {
     for (a, b) in process(&alternate).iter().zip(process(&lab)) {
         assert!(
             a.abs_diff(b) <= 4,
-            "{:?} против {:?}",
+            "{:?} against {:?}",
             process(&alternate),
             process(&lab)
         );
@@ -405,8 +407,8 @@ fn lab_alternate_follows_lab_link() {
     assert!(process(&alternate).iter().all(|&v| v > 0));
 }
 
-/// ICCBased с `/Range [0 2 …]` (Р7, толкование (2)): значение больше 1 зажимается в
-/// область профиля — как 1 — с `pdf.gs_limit`; в [0, 1] — как DeviceRGB, без записей.
+/// ICCBased with `/Range [0 2 …]` (R7, interpretation (2)): a value above 1 is clamped into the
+/// profile range — as 1 — with `pdf.gs_limit`; in [0, 1] — as DeviceRGB, without entries.
 #[test]
 fn wide_range_clamps_to_profile() {
     let over = run(&format!("/IRg cs 1.5 0.25 2 sc{F}"));
@@ -421,8 +423,8 @@ fn wide_range_clamps_to_profile() {
     assert!(inside.codes().is_empty(), "{:?}", inside.codes());
 }
 
-/// Намерение (§4.1, О6): DeviceRGB 0,2 0,5 0,8 — Relative и Perceptual по замеру;
-/// `/RI` в ExtGState = `ri`.
+/// The intent (§4.1, O6): DeviceRGB 0.2 0.5 0.8 — Relative and Perceptual by the measurement; `/RI`
+/// in ExtGState = `ri`.
 #[test]
 fn intent_reaches_the_link() {
     let relative = run(&format!("0.2 0.5 0.8 rg{F}"));
@@ -433,9 +435,9 @@ fn intent_reaches_the_link() {
     assert_eq!(process(&extgstate), process(&perceptual));
 }
 
-/// Ключ кеша результата (Р7, Д9, О6): намерение и OPM берутся на момент закраски —
-/// вторая закраска тем же цветом после смены даёт новое значение. Серое зависит от
-/// намерения только по правилу gs вида Ц1 (`gray_curve`; бриф S1-50, посадка 1).
+/// The result cache key (R7, D9, O6): the intent and OPM are taken at the moment of painting — a
+/// second painting with the same colour after a change gives a new value. Gray depends on the
+/// intent only by the gs rule of kind Ts1 (`gray_curve`; brief S1-50, part 1).
 #[test]
 fn result_cache_keys_intent_and_mode() {
     let cell = run_gs(&format!("0.5625 g{F} /Perceptual ri{F}"));
@@ -446,7 +448,7 @@ fn result_cache_keys_intent_and_mode() {
     assert_eq!([cell.value(0, "K"), cell.value(1, "K")], [28572, 28672]);
     let cell = run(&format!("0.2 0.5 0.8 rg{F} /RP gs{F}"));
     assert_eq!(cell.value(1, "C"), 50318);
-    // Основа, `/OP0` 0 0 0 0 k — выбивает; затем `/OP1` тем же цветом — ничего.
+    // Base, `/OP0` 0 0 0 0 k — knocks out; then `/OP1` with the same colour — nothing.
     let cell = run(&format!("{BASE}/OP0 gs 0 0 0 0 k{F} /OP1 gs{F}"));
     assert_eq!(cell.painted, [Painted::Ink, Painted::Ink, Painted::Nothing]);
     let cell = run(&format!("{BASE}/OP1 gs 0 0 0 0 k{F} /OP0 gs{F}"));
@@ -455,11 +457,11 @@ fn result_cache_keys_intent_and_mode() {
     assert_eq!(cell.plate("SpotA"), 65535);
 }
 
-/// gs complaints (Р11). `/N` not matching the profile stays a refusal with its kind in
-/// `repairs` (S1-50 int. 3); the draft takes Device by `/N`. A profile the engine does not
-/// process (garbage bytes, a profile stream that does not decode) gives way to `/Alternate`,
-/// else Device by `/N`, in both modes: painted as that space directly, one `pdf.content`
-/// note (S1-50 C7; ISO 32000-2 §8.6.5.5, Table 65).
+/// gs complaints (R11). `/N` not matching the profile stays a refusal with its kind in `repairs`
+/// (S1-50 int. 3); the draft takes Device by `/N`. A profile the engine does not process (garbage
+/// bytes, a profile stream that does not decode) gives way to `/Alternate`, else Device by `/N`, in
+/// both modes: painted as that space directly, one `pdf.content` note (S1-50 C7; ISO 32000-2
+/// §8.6.5.5, Table 65).
 #[test]
 fn broken_profiles() {
     let case = "/INw cs 0.25 0.5 0.75 sc";
@@ -485,8 +487,8 @@ fn broken_profiles() {
     }
 }
 
-/// CalGray — построенный профиль и lcms в четыре краски, не кривая K (§4.6, G07);
-/// CalRGB с параметрами sRGB близок к sRGB (R09 против R04 — до 2 единиц 8 бит).
+/// CalGray — a built profile and lcms in four colourants, not the K curve (§4.6, G07); CalRGB with
+/// the sRGB parameters is close to sRGB (R09 against R04 — up to 2 units of 8 bit).
 #[test]
 fn cal_spaces_use_built_profiles() {
     let gray = run(&format!("/CG cs 0.5 sc{F}"));
@@ -500,17 +502,17 @@ fn cal_spaces_use_built_profiles() {
     for (a, b) in process(&cal).iter().zip(process(&srgb)) {
         assert!(
             (a >> 8).abs_diff(b >> 8) <= 2,
-            "{:?} против {:?}",
+            "{:?} against {:?}",
             process(&cal),
             process(&srgb)
         );
     }
 }
 
-/// Ревью безопасности шага 5: копия потока профиля без цепочки фильтров (`/Filter` нет,
-/// `null`, `[]`, `null` по ссылке) идёт в счёт `decoded`. Два разных профиля по 360 байт
-/// (sGrey-v4 и он же с другим байтом строки `desc`): при остатке 800 оба рисуют, при
-/// 500 второй — `Limit decoded`.
+/// Security review of step 5: a copy of the profile stream without a filter chain (no `/Filter`,
+/// `null`, `[]`, `null` by reference) counts into `decoded`. Two different profiles of 360 bytes
+/// each (sGrey-v4 and the same with another byte of the `desc` string): with a remainder of 800
+/// both paint, with 500 the second gives `Limit decoded`.
 #[test]
 fn raw_profile_streams_are_charged() {
     let mut other = common::cells::GREY.to_vec();
@@ -532,14 +534,14 @@ fn raw_profile_streams_are_charged() {
         o.limits.decoded = 800;
         assert!(
             common::cells::cell_of(bytes.clone(), &o).is_ok(),
-            "«{filter}»: остаток 800"
+            "'{filter}': remainder 800"
         );
         o.limits.decoded = 500;
         match common::cells::cell_of(bytes, &o) {
             Err(ifpdf_color::Error::Limit { what, .. }) => {
                 assert_eq!(what, "decoded", "«{filter}»")
             }
-            other => panic!("«{filter}»: остаток 500 — {:?}", other.err()),
+            other => panic!("'{filter}': remainder 500 — {:?}", other.err()),
         }
     }
 }

@@ -1,11 +1,11 @@
-//! Слои переноса (Р15): OCG, достигнутые копией, вносятся в `/OCProperties` цели с
-//! состоянием источника по `/D` без `/AS` (правило gs `Layers::base`); `/Order`,
-//! `/RBGroups`, `/Locked`, `/AS` отбираются по копиям. Одноимённые OCG остаются разными
-//! объектами; предупреждение — только при разных состояниях.
+//! Transfer layers (R15): the OCGs reached by the copy are entered into the target's
+//! `/OCProperties` with the source state by `/D` without `/AS` (the gs rule `Layers::base`);
+//! `/Order`, `/RBGroups`, `/Locked`, `/AS` are selected by the copies. OCGs with the same name stay
+//! different objects; a warning only with different states.
 //!
-//! Списки не зависят от того, как страницы разбиты по вызовам (Ж4 ревью диффа): отбор —
-//! по всем OCG источника, перенесённым реестром, и вклад источника в списки цели
-//! заменяется на месте, а не дописывается.
+//! The lists do not depend on how the pages are split into calls (Zh4 of the diff review): the
+//! selection is over all source OCGs transferred by the registry, and the source's contribution to
+//! the target lists is replaced in place, not appended.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::{Body, Dict, Error, Name, ObjId, Object, Put, Store};
@@ -15,22 +15,22 @@ use super::{malformed, warning};
 use crate::document::Document;
 use crate::edit::Batch;
 
-/// Списки `/D`, которые перенос дописывает.
+/// The `/D` lists that the transfer appends to.
 const LISTS: [&str; 6] = ["OFF", "ON", "Order", "RBGroups", "Locked", "AS"];
 
-/// Вклад реестра в слои цели (Р15): OCG источника, перенесённые реестром, и элементы
-/// списков цели, внесённые его последним вызовом со слоями.
+/// The registry's contribution to the target layers (R15): the source OCGs transferred by the
+/// registry and the items of the target lists entered by its last call with layers.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Contribution {
-    /// Все перенесённые OCG источника.
+    /// All transferred OCGs of the source.
     copied: BTreeSet<ObjId>,
-    /// Перенесённые OCG вне `/OCGs` источника — в порядке обхода.
+    /// The transferred OCGs outside the source `/OCGs` — in walk order.
     unlisted: Vec<ObjId>,
-    /// `OCGs` и списки `/D` → внесённые элементы в терминах цели.
+    /// `OCGs` and the `/D` lists → the entered items in target terms.
     lists: BTreeMap<&'static str, Vec<Object>>,
 }
 
-/// Значение по ссылке: номер (если была ссылка) и значение; поток — отказ.
+/// A value by reference: the number (if there was a reference) and the value; a stream — a refusal.
 fn deref(store: &Store, object: &Object) -> Result<Option<(Option<ObjId>, Object)>, Error> {
     match object {
         Object::Ref(id) => match store.get(*id)?.as_deref().map(|p| &p.body) {
@@ -50,7 +50,7 @@ fn deref_doc(doc: &Document, object: &Object) -> Result<Option<Object>, Error> {
     Ok(deref(&doc.store, object)?.map(|(_, value)| value))
 }
 
-/// Словарь или массив `/OCProperties` с местом: номер объекта или прямое значение.
+/// A dictionary or array of `/OCProperties` with a place: an object number or a direct value.
 #[derive(Clone)]
 struct At<T> {
     id: Option<ObjId>,
@@ -58,14 +58,14 @@ struct At<T> {
     changed: bool,
 }
 
-/// `/OCProperties` цели до вызова.
+/// The target's `/OCProperties` before the call.
 struct TargetProps {
     root: ObjId,
     props: At<Dict>,
     ocgs: At<Vec<Object>>,
     d: At<Dict>,
     lists: BTreeMap<&'static str, At<Vec<Object>>>,
-    /// OCG из `/ON` и `/OFF` `/D` цели: состояние без просмотра списков.
+    /// The OCGs of the target's `/D` `/ON` and `/OFF`: the state without looking through the lists.
     on: BTreeSet<ObjId>,
     off: BTreeSet<ObjId>,
 }
@@ -153,16 +153,16 @@ impl TargetProps {
         self.d.value.get(b"BaseState").and_then(Object::as_name) == Some(b"OFF")
     }
 
-    /// Состояние OCG цели по `/D` без `/AS` (правило gs `Layers::base`).
+    /// The state of a target OCG by `/D` without `/AS` (the gs rule `Layers::base`).
     fn base(&self, ocg: ObjId) -> bool {
         (!self.base_off() || self.on.contains(&ocg)) && !self.off.contains(&ocg)
     }
 }
 
-/// Что вызов вносит в слои цели: вклад источника целиком.
+/// What the call enters into the target layers: the whole source contribution.
 pub(crate) struct LayerPlan {
-    /// Перенесённые OCG (прежние и новые) по порядку `/OCGs` источника, затем не
-    /// перечисленные — по обходу.
+    /// The transferred OCGs (old and new) in the order of the source `/OCGs`, then the unlisted
+    /// ones — in walk order.
     copies: Vec<ObjId>,
     unlisted: Vec<ObjId>,
     off: Vec<ObjId>,
@@ -171,15 +171,15 @@ pub(crate) struct LayerPlan {
     rbgroups: Vec<Object>,
     locked: Vec<ObjId>,
     usage: Vec<Object>,
-    /// `/Name`, `/Creator`, `/ListMode` `/D` источника — для нового `/OCProperties`.
+    /// The source `/D` `/Name`, `/Creator`, `/ListMode` — for a new `/OCProperties`.
     meta: Vec<(Name, Object)>,
     target: Option<TargetProps>,
-    /// Место нового `/OCProperties` (последний индекс вызова, Р3).
+    /// The place of a new `/OCProperties` (the call's last index, R3).
     slot: Option<u32>,
 }
 
-/// Проход 1 слоёв (Р15): состояния, отбор списков, предупреждения; место нового
-/// `/OCProperties` — последним индексом.
+/// Layers pass 1 (R15): states, selection of lists, warnings; the place of a new `/OCProperties` —
+/// the last index.
 pub(crate) fn plan(
     session: &mut Session<'_, '_>,
     batch: &Batch<'_>,
@@ -230,7 +230,7 @@ pub(crate) fn plan(
     } else {
         Vec::new()
     };
-    // Списки `/D` и `/Configs` источника.
+    // The source `/D` and `/Configs` lists.
     let catalog = source.catalog();
     let props = match catalog.get(b"OCProperties") {
         Some(value) => match deref_doc(source, value)? {
@@ -298,7 +298,7 @@ pub(crate) fn plan(
         .iter()
         .filter_map(|key| d.get(key.as_bytes()).map(|v| (Name::new(*key), v.clone())))
         .collect();
-    // Предупреждения.
+    // Warnings.
     if props.as_ref().is_some_and(|p| p.contains_key(b"Configs")) {
         session.warnings.push(warning(
             "transfer.layer_configs",
@@ -329,16 +329,16 @@ pub(crate) fn plan(
         ));
     }
     if let Some(target) = &target {
-        // Свои прежние копии — не «слои цели»: одноимённые OCG одного источника
-        // сравниваются одинаково при любом разбиении вызовов.
+        // Its own former copies are not 'target layers': OCGs of one source with the same name are
+        // compared the same way under any split of calls.
         let own: BTreeSet<ObjId> = before
             .copied
             .iter()
             .filter_map(|id| session.tr.map.get(id).copied())
             .collect();
         let names = names_of(batch.store(), &target.ocgs.value, &own)?;
-        // Состояния одноимённых OCG цели — раз на имя: (есть включённая, есть
-        // выключенная).
+        // The states of target OCGs with the same name — once per name: (there is an on one, there
+        // is an off one).
         let mut states: BTreeMap<&[u8], (bool, bool)> = BTreeMap::new();
         let mut clashed: BTreeSet<&[u8]> = BTreeSet::new();
         let mut clashes = BTreeSet::new();
@@ -394,7 +394,7 @@ pub(crate) fn plan(
     }))
 }
 
-/// OCMD, который при всех включённых OCG скрывает: `/P /AllOff`, `/AnyOff`, `/VE` с `Not`.
+/// An OCMD that hides when all OCGs are on: `/P /AllOff`, `/AnyOff`, `/VE` with `Not`.
 fn hides(source: &Document, id: ObjId) -> Result<bool, Error> {
     let Some(parsed) = source.get(id)? else {
         return Ok(false);
@@ -439,7 +439,7 @@ fn ocg_name(store: &Store, id: ObjId) -> Result<Option<Vec<u8>>, Error> {
     })
 }
 
-/// Имена OCG цели, кроме `own`, → номера.
+/// The target OCG names, except `own`, → numbers.
 fn names_of(
     store: &Store,
     ocgs: &[Object],
@@ -458,19 +458,19 @@ fn names_of(
     Ok(names)
 }
 
-/// Кадр отбора `/Order`.
+/// The `/Order` selection frame.
 struct Frame {
     items: Vec<Object>,
     pos: usize,
     out: Vec<Object>,
-    /// Предыдущий элемент — OCG, которая ушла: массив подслоёв без метки за ней
-    /// раскрывается на уровень выше.
+    /// The previous item is an OCG that left: an array of sublayers without a label after it is
+    /// expanded one level up.
     parent_gone: bool,
 }
 
-/// Отбор `/Order` (Р15) без рекурсии: ссылка на копию остаётся, на не перенесённую OCG —
-/// уходит; вложенный массив отбирается сам, пустой уходит; массив подслоёв без метки,
-/// чья OCG ушла, раскрывается на уровень выше; метка остаётся первой.
+/// The `/Order` selection (R15) without recursion: a reference to a copy stays, to an untransferred
+/// OCG — leaves; a nested array is selected itself, an empty one leaves; an array of sublayers
+/// without a label whose OCG left is expanded one level up; the label stays first.
 fn filter_order(
     source: &Document,
     order: &[Object],
@@ -510,8 +510,8 @@ fn filter_order(
         }
         let index = frame.pos;
         frame.pos += 1;
-        // Элемент забирается из кадра, а не копируется: копия вложенного массива на
-        // каждом уровне дала бы квадрат от глубины.
+        // An item is taken from the frame, not copied: a copy of the nested array at each level
+        // would give a square of the depth.
         let Some(item) = frame
             .items
             .get_mut(index)
@@ -551,15 +551,16 @@ fn filter_order(
     }
 }
 
-/// Списки плана в терминах цели: `OCGs` и списки `/D`.
+/// The plan lists in target terms: `OCGs` and the `/D` lists.
 pub(crate) type Lists = BTreeMap<&'static str, Vec<Object>>;
 
-/// Заменить в `at` прежний вклад `old` (последнее вхождение подряд) на `new`; вклада
-/// нет — дописать.
+/// Replace in `at` the former contribution `old` (the last occurrence in a row) with `new`; no
+/// contribution — append.
 ///
-/// Окно сначала сверяется концами: элементы вклада ссылаются на копии этого реестра,
-/// вне его блока таких нет, поэтому полное сравнение достаётся только самому блоку, и
-/// поиск линеен и при повторах во вкладе (`/Locked`, `/Order` источника).
+/// The window is first compared by its ends: the items of the contribution refer to the copies of
+/// this registry, outside its block there are none, so the full comparison falls only to the block
+/// itself, and the search is linear even with repeats in the contribution (`/Locked`, the source
+/// `/Order`).
 fn replace(at: &mut At<Vec<Object>>, old: &[Object], new: Vec<Object>) {
     let found = match (old.first(), old.last()) {
         (Some(first), Some(last)) if old.len() <= at.value.len() => {
@@ -589,12 +590,12 @@ fn replace(at: &mut At<Vec<Object>>, old: &[Object], new: Vec<Object>) {
 }
 
 impl LayerPlan {
-    /// Место нового `/OCProperties`; `None` — у цели он уже есть.
+    /// The place of a new `/OCProperties`; `None` — the target already has one.
     pub(crate) fn slot(&self) -> Option<u32> {
         self.slot
     }
 
-    /// Вклад источника в терминах цели; считается один раз на вызов.
+    /// The source contribution in target terms; computed once per call.
     pub(crate) fn lists(&self, rw: &mut Rewriter<'_>) -> Result<Lists, Error> {
         let refs = |rw: &mut Rewriter<'_>, ids: &[ObjId]| -> Result<Vec<Object>, Error> {
             ids.iter().map(|id| rw.object(&Object::Ref(*id))).collect()
@@ -613,7 +614,7 @@ impl LayerPlan {
         ]))
     }
 
-    /// Вклад для реестра после вызова.
+    /// The contribution for the registry after the call.
     pub(crate) fn contribution(&self, lists: Lists) -> Contribution {
         Contribution {
             copied: self.copies.iter().copied().collect(),
@@ -622,8 +623,8 @@ impl LayerPlan {
         }
     }
 
-    /// Новый `/OCProperties` цели (Р15): `/OCGs` — копии, `/D` — `/Name`, `/Creator`,
-    /// `/ListMode` источника и отобранные списки.
+    /// The target's new `/OCProperties` (R15): `/OCGs` — copies, `/D` — the source `/Name`,
+    /// `/Creator`, `/ListMode` and the selected lists.
     pub(crate) fn create(&self, rw: &mut Rewriter<'_>, lists: &Lists) -> Result<Put, Error> {
         let mut d = Vec::new();
         for (key, value) in &self.meta {
@@ -641,8 +642,8 @@ impl LayerPlan {
         ])?)))
     }
 
-    /// Вклад источника в `/OCProperties` цели (Р15): прежний вклад `before` заменяется
-    /// на месте, новых списков — дописываются.
+    /// The source contribution to the target `/OCProperties` (R15): the former contribution
+    /// `before` is replaced in place, the new lists are appended.
     pub(crate) fn extend(
         self,
         lists: Lists,
@@ -667,7 +668,7 @@ impl LayerPlan {
     }
 }
 
-/// Ссылка каталога цели на новый `/OCProperties`.
+/// The target catalog's reference to the new `/OCProperties`.
 pub(crate) fn link(batch: &mut Batch<'_>, id: ObjId) -> Result<(), Error> {
     let root = batch
         .store()
@@ -681,7 +682,7 @@ pub(crate) fn link(batch: &mut Batch<'_>, id: ObjId) -> Result<(), Error> {
     })
 }
 
-/// Записать изменённые части `/OCProperties` цели туда, где они лежат.
+/// Write the changed parts of the target `/OCProperties` where they lie.
 fn write_back(batch: &mut Batch<'_>, mut target: TargetProps) -> Result<(), Error> {
     let array = |batch: &mut Batch<'_>, at: &At<Vec<Object>>| -> Result<Option<Object>, Error> {
         if !at.changed {

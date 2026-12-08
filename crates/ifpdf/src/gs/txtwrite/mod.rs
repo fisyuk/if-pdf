@@ -1,0 +1,169 @@
+//! The `txtwrite` device (brief S1-77): the text of the selected pages in the formats 0–4 of
+//! `-dTextFormat` (default 3), by research/34. Positions are device coordinates of the page
+//! geometry at the plan's resolution and box, as for the raster devices (decision 8).
+mod collect;
+mod layout;
+mod xml;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use ifpdf_content::{Interpreter, Options};
+use ifpdf_model::Warning;
+
+use super::exec::{Opened, Report, repair_code};
+use super::output::Output;
+use super::plan::Plan;
+use super::raster::{created, last, page_box, put, remove_user_units};
+use crate::CliError;
+
+/// `-dTextFormat`: 0–4, default 3 (the switch table refuses other values).
+fn format(plan: &Plan) -> i64 {
+    last(&plan.switches, "TextFormat")
+        .and_then(|s| s.value.int())
+        .unwrap_or(3)
+}
+
+pub fn run(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(), CliError> {
+    let output = plan
+        .output
+        .as_ref()
+        .ok_or_else(|| CliError::new("output.none", "the device needs an output file"))?;
+    remove_user_units(plan, opened)?;
+    created(|created| pages(plan, format(plan), output, opened, report, created))
+}
+
+/// A warning line with the page and the object (decision 14).
+fn line(w: &Warning, label: &str, number: u32) -> String {
+    match w.object {
+        Some(id) => format!(
+            "Warning: {}: {label}: page {number}: object {} {}: {}",
+            w.code, id.num, id.r#gen, w.text
+        ),
+        None => format!("Warning: {}: {label}: page {number}: {}", w.code, w.text),
+    }
+}
+
+fn pages(
+    plan: &Plan,
+    format: i64,
+    output: &Output,
+    opened: &[Opened],
+    report: &mut Report,
+    created: &Arc<Mutex<Vec<PathBuf>>>,
+) -> Result<(), CliError> {
+    let font_limits = ifpdf_font::Limits::default();
+    let library = ifpdf_font::Library::new(&font_limits.freetype)
+        .map_err(|e| CliError::new("pdf.limit", e.to_string()))?;
+    let resolution = plan
+        .resolution
+        .unwrap_or([f64::from(plan.dpi), f64::from(plan.dpi)]);
+    let mut n = 0u32;
+    let mut all = Vec::new();
+    for (source, o) in plan.inputs.iter().zip(opened) {
+        let Some(doc) = &o.doc else { continue };
+        let (Some(first), Some(last_page)) = (o.pages.first(), o.pages.last()) else {
+            continue;
+        };
+        report
+            .progress
+            .push(format!("Processing pages {first} through {last_page}."));
+        for &number in &o.pages {
+            n += 1;
+            report.progress.push(format!("Page {number}"));
+            let label = format!("{}: page {number}", o.label);
+            let model = |e: ifpdf_model::Error| {
+                CliError::new(e.kind.code(), format!("{label}: {}", e.message))
+            };
+            let page = doc
+                .page(number as usize)
+                .ok_or_else(|| CliError::new("pages.not_found", label.clone()))?
+                .map_err(model)?;
+            let mut options = ifpdf_render::Options::new(plan.dpi);
+            options.resolution = plan.resolution;
+            options.media = plan.media;
+            options.page_box = page_box(&source.keys, doc, number, plan, &label)?;
+            let geometry = ifpdf_render::geometry(&page, &options)
+                .map_err(|e| CliError::new(e.code(), format!("{label}: {e}")))?;
+            let read = Interpreter::new(
+                doc,
+                Options {
+                    annotations: false,
+                    device: geometry.value.device,
+                    ..Options::default()
+                },
+            )
+            .map_err(model)?;
+            let fonts = ifpdf_font::Fonts::new(doc, &library, &font_limits)
+                .map_err(|e| CliError::new("pdf.limit", format!("{label}: {e}")))?;
+            let mut sink =
+                collect::Collect::new(doc, fonts, resolution, geometry.value.device, &label);
+            let outcome = read.value.run(&page, &mut sink);
+            if let Some(e) = sink.error.take() {
+                return Err(e);
+            }
+            let outcome = outcome.map_err(model)?;
+            let mut warnings: Vec<Warning> = Vec::new();
+            let page_warnings = read
+                .warnings
+                .into_iter()
+                .chain(geometry.warnings)
+                .chain(outcome.warnings)
+                .chain(outcome.repairs)
+                .chain(sink.warnings());
+            for w in page_warnings {
+                if !repair_code(w.code) && !warnings.contains(&w) {
+                    warnings.push(w);
+                }
+            }
+            for w in &warnings {
+                report.warnings.push(line(w, &o.label, number));
+            }
+            let pieces = std::mem::take(&mut sink.pieces);
+            // A layout step past its bound on broken input (principle 7).
+            let limit = || {
+                CliError::new(
+                    "pdf.limit",
+                    format!(
+                        "{label}: the text layout passes {} steps on a page (txtwrite)",
+                        collect::LIMIT
+                    ),
+                )
+            };
+            let text = |lines: Option<Vec<layout::Line>>| {
+                lines
+                    .and_then(|l| layout::text(&l, geometry.value.width))
+                    .ok_or_else(limit)
+            };
+            let bytes = match format {
+                0 => xml::format0(&pieces),
+                1 => {
+                    let lines = layout::lines(&pieces).ok_or_else(limit)?;
+                    xml::format1(&layout::blocks(&lines).ok_or_else(limit)?)
+                }
+                2 => {
+                    let text = text(layout::lines(&pieces))?;
+                    let mut out = vec![0xFF, 0xFE];
+                    for u in text.encode_utf16() {
+                        out.extend_from_slice(&u.to_le_bytes());
+                    }
+                    out
+                }
+                4 => xml::format4(&pieces),
+                _ => text(layout::lines(&pieces))?.into_bytes(),
+            };
+            match output {
+                Output::File(t) if t.number.is_some() => put(&t.name(n), &bytes, created)?,
+                _ => all.extend_from_slice(&bytes),
+            }
+        }
+    }
+    if n > 0 {
+        match output {
+            Output::Stdout => report.data = all,
+            Output::File(t) if t.number.is_none() => put(&t.name(1), &all, created)?,
+            Output::File(_) => {}
+        }
+    }
+    Ok(())
+}

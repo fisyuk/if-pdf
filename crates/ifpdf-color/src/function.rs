@@ -27,7 +27,7 @@ mod sampled;
 
 pub use calc::Program;
 
-/// Наибольшее число входов и выходов функции (§3).
+/// The largest number of inputs and outputs of a function (§3).
 const MAX_DIMENSION: usize = 64;
 
 /// A function creation error: gs complains and does not set the space (§2.3 item 5). The kind is a
@@ -322,7 +322,7 @@ pub struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// Значение после разыменования; ссылка на отсутствующий — `None`.
+    /// The value after dereferencing; a reference to a missing one — `None`.
     pub(crate) fn resolve(&mut self, node: Node) -> Result<Option<Node>, Error> {
         match node.object() {
             Some(Object::Ref(id)) => Ok(self.doc.value(*id).map_err(Error::Pdf)?.map(Node::Value)),
@@ -364,8 +364,8 @@ impl Reader<'_> {
         }
     }
 
-    /// Массив чисел ключа во float (§5.1); `Ok(None)` — ключа нет; `Ok(Some(Err))` —
-    /// не массив чисел.
+    /// A numeric array of a key in float (§5.1); `Ok(None)` — no key; `Ok(Some(Err))` — not a
+    /// numeric array.
     fn numbers(&mut self, node: &Node, key: &[u8]) -> Result<Option<Option<Vec<f32>>>, Error> {
         let Some(array) = self.key(node, key)? else {
             return Ok(None);
@@ -394,18 +394,18 @@ impl Reader<'_> {
         }))
     }
 
-    /// Распаковка потока функции или таблицы с бюджетом `need` байт (бриф Р6, Р8, Р14):
-    /// `need` больше остатка `decoded` — предел до распаковки; поток длиннее `need` —
-    /// первые `need` байт, лишнее не действует (как у gs, замер В5). `ifpdf-cos`
-    /// останавливает распаковку только ошибкой бюджета и отдаёт выход порциями: бюджет —
-    /// `need` + [`DECODE_SLACK`] (не больше остатка `decoded`), сверх `need` не
-    /// копируется. Порций до ошибки меньше `need` (строка предиктора длиннее запаса) —
-    /// ошибка, а не обрезанные данные. Поток без цепочки фильтров ([`raw`]) не
-    /// распаковывается — копируется начало данных. Списание — по факту ([`owe`]): с
-    /// `decoded` уходит не меньше скопированного, в том числе у цепочки, которую
-    /// `ifpdf-cos` разрешил пустой (`/Filter null` через ссылку), и отданное до ошибки
-    /// бюджета (её `ifpdf-cos` не списывает) — как у изображений (S1-17, ревью диффа
-    /// части 1, п. 4).
+    /// Unpacking a function or table stream with a budget of `need` bytes (brief R6, R8, R14):
+    /// `need` greater than the remainder of `decoded` — the limit before unpacking; a stream longer
+    /// than `need` — the first `need` bytes, the excess has no effect (as in gs, measurement V5).
+    /// `ifpdf-cos` stops unpacking only with a budget error and gives the output in portions: the
+    /// budget is `need` + [`DECODE_SLACK`] (not more than the remainder of `decoded`), beyond
+    /// `need` nothing is copied. Portions before the error total less than `need` (a predictor row
+    /// longer than the slack) — an error, not truncated data. A stream without a filter chain
+    /// ([`raw`]) is not unpacked — the beginning of the data is copied. The debit is by fact
+    /// ([`owe`]): from `decoded` goes not less than the copied amount, including for a chain that
+    /// `ifpdf-cos` allowed to be empty (`/Filter null` through a reference), and what was given out
+    /// before a budget error (`ifpdf-cos` does not debit it) — as with images (S1-17, diff review
+    /// of part 1, item 4).
     pub(crate) fn decode(
         &mut self,
         node: &Node,
@@ -415,9 +415,9 @@ impl Reader<'_> {
         self.decode_measured(node, need, what).map(|(data, _)| data)
     }
 
-    /// [`Reader::decode`] и сколько байт отдала распаковка до конца потока или ошибки
-    /// бюджета: больше длины данных — поток длиннее `need` (или длиннее остатка
-    /// `decoded`).
+    /// [`Reader::decode`] and how many bytes the unpacking gave out until the end of the stream or
+    /// a budget error: more than the data length — the stream is longer than `need` (or longer than
+    /// the remainder of `decoded`).
     pub(crate) fn decode_measured(
         &mut self,
         node: &Node,
@@ -438,8 +438,8 @@ impl Reader<'_> {
             });
         }
         let raw = raw(stream);
-        // Бюджет урезан остатком `decoded`: ошибка бюджета до `need` байт — предел
-        // `decoded` страницы, а не порча потока.
+        // The budget is cut by the remainder of `decoded`: a budget error before `need` bytes is
+        // the `decoded` limit of the page, not a corrupted stream.
         let clipped = !raw && need.saturating_add(DECODE_SLACK) > self.work.left();
         let budget = if raw {
             stream.data.len()
@@ -463,7 +463,7 @@ impl Reader<'_> {
             Err(error) if error.kind == ifpdf_model::ErrorKind::Limit => {
                 owe(self.work, before, produced);
                 if data.len() == need {
-                    // Бюджет исчерпан сверх `need`: поток длиннее.
+                    // The budget is exhausted beyond `need`: the stream is longer.
                     Ok((data, produced.max(need + 1)))
                 } else if clipped {
                     Err(Error::Limit {
@@ -481,9 +481,9 @@ impl Reader<'_> {
     }
 }
 
-/// Поток без цепочки фильтров: ключа `/Filter` нет, он `null` или `[]` (прямо).
-/// Значение по ссылке не разрешается: такой поток считается с фильтром, а списание
-/// по факту ([`owe`]) закрывает и его.
+/// A stream without a filter chain: there is no `/Filter` key, it is `null` or `[]` (directly). A
+/// value by reference is not resolved: such a stream is counted as filtered, and the debit by fact
+/// ([`owe`]) covers it too.
 pub(crate) fn raw(stream: &ifpdf_model::Stream) -> bool {
     match stream.dict.get(b"Filter") {
         None | Some(Object::Null) => true,
@@ -492,21 +492,22 @@ pub(crate) fn raw(stream: &ifpdf_model::Stream) -> bool {
     }
 }
 
-/// Списать с остатка `decoded` то, что не списал `ifpdf-cos`: всего с `before` — не
-/// меньше `bytes` (копия потока без фильтра, отданное до ошибки бюджета). Остаток не
-/// уходит ниже 0: превышение проверяет вызывающий.
+/// Debit from the remainder of `decoded` what `ifpdf-cos` did not debit: in total from `before` not
+/// less than `bytes` (a copy of a stream without a filter, what was given out before a budget
+/// error). The remainder does not go below 0: the caller checks the excess.
 pub(crate) fn owe(work: &mut Work, before: usize, bytes: usize) {
     let charged = before.saturating_sub(work.left());
     let owed = bytes.saturating_sub(charged);
     *work = Work::new(work.left().saturating_sub(owed));
 }
 
-/// Запас бюджета распаковки сверх нужного: порция выхода `ifpdf-cos` — до 8 КиБ (буфер
-/// FlateDecode и звеньев, `crates/ifpdf-cos/src/filter.rs`, `filter/flate.rs`), у звена
-/// без Flate ещё неотданный буфер до 8 КиБ и запись LZW до 4 КиБ.
+/// The slack of the unpacking budget beyond the needed: a portion of the `ifpdf-cos` output is up
+/// to 8 KiB (the buffer of FlateDecode and of the stages, `crates/ifpdf-cos/src/filter.rs`,
+/// `filter/flate.rs`), a stage without Flate has also a not yet given out buffer of up to 8 KiB and
+/// an LZW record of up to 4 KiB.
 pub(crate) const DECODE_SLACK: usize = 64 << 10;
 
-/// Число словаря во float (§5.1): вещественное — чтение gs, целое — во float.
+/// A dictionary number in float (§5.1): a real is read as gs does, an integer — into float.
 pub(crate) fn float(object: &Object) -> Option<f32> {
     match object {
         Object::Int(value) => Some(*value as f32),
@@ -515,19 +516,18 @@ pub(crate) fn float(object: &Object) -> Option<f32> {
     }
 }
 
-/// Произведение с проверкой: переполнение — `None`.
+/// A checked product: overflow — `None`.
 pub(crate) fn product(values: impl IntoIterator<Item = u64>) -> Option<u64> {
     values
         .into_iter()
         .try_fold(1u64, |acc, value| acc.checked_mul(value))
 }
 
-/// Состояние одного разбора (ревью безопасности S1-15, находка 1): объекты функций на
-/// пути от корня (цикл ссылок — ошибка создания); разобранные подфункции-объекты —
-/// повтор ссылки берёт готовый `Arc`, а не разбирает поддерево заново (иначе k ссылок на
-/// уровень × d уровней — k^d узлов из файла в килобайты); оценка памяти уникальных узлов
-/// — не больше `Limits::cache`, проверка до разбора каждого нового узла (прямые
-/// вложения тоже растут).
+/// The state of one parse (security review of S1-15, finding 1): the function objects on the path
+/// from the root (a reference cycle — a creation error); parsed sub-function objects — a repeated
+/// reference takes the ready `Arc` and does not parse the subtree anew (otherwise k references per
+/// level × d levels — k^d nodes from a file of kilobytes); the memory estimate of unique nodes —
+/// not more than `Limits::cache`, checked before parsing each new node (direct nestings grow too).
 #[derive(Default)]
 struct Parse {
     chain: Vec<ObjId>,
@@ -536,7 +536,7 @@ struct Parse {
 }
 
 impl Parse {
-    /// Добавить `bytes` к оценке памяти разбора; сверх `cache` — `Limit`.
+    /// Add `bytes` to the parse memory estimate; beyond `cache` — `Limit`.
     fn charge(&mut self, bytes: usize, limits: &Limits) -> Result<(), Error> {
         self.memory = self.memory.saturating_add(bytes);
         if self.memory > limits.cache {
@@ -613,8 +613,8 @@ impl Function {
             }
             parse.chain.push(id);
         }
-        // Узел — в оценку до разбора; после разбора — его итоговая память (с новыми
-        // подфункциями, без повторов).
+        // A node goes into the estimate before parsing; after parsing — its final memory (with the
+        // new sub-functions, without repeats).
         let before = parse.memory;
         let parsed = match parse.charge(std::mem::size_of::<Function>(), reader.limits) {
             Ok(()) => Self::parse_node(reader, &node, depth, parse),
@@ -667,9 +667,9 @@ impl Function {
             Some(Some(range)) if !range.is_empty() && range.len() % 2 == 0 => Some(range),
             Some(_) => return Ok(Err(Broken("invalid /Range"))),
         };
-        // Табл. 38 велит min ≤ max; gs на перевёрнутой паре жалуется и не строит
-        // пространство (замер ревью диффа части 4, типы 0, 2, 3, 4) — правило (3): ошибка
-        // создания функции, как у `/Domain`.
+        // Table 38 requires min ≤ max; gs on an inverted pair complains and does not build the
+        // space (measurement of the diff review of part 4, types 0, 2, 3, 4) — rule (3): a function
+        // creation error, as for `/Domain`.
         if range.as_ref().is_some_and(|range| {
             range
                 .chunks(2)
@@ -807,7 +807,7 @@ impl Function {
         let mut cost = 0u64;
         let mut scan = 0u64;
         let mut height = 0usize;
-        // Свои массивы и указатели на подфункции; повтор подфункции памяти не добавляет.
+        // Own arrays and pointers to sub-functions; a repeated sub-function adds no memory.
         let mut memory = 4 * (bounds.len() + encode.len()) + 8 * count;
         for index in 0..count {
             let Some(child) = reader.item(&list, index)? else {
@@ -835,8 +835,8 @@ impl Function {
             height = height.max(function.height.saturating_add(1));
             if fresh {
                 memory = memory.saturating_add(function.memory);
-                // Проверка узлов общей подфункции идёт один раз (её `OnceLock`): работа —
-                // при первом появлении в разборе (находка ревью безопасности).
+                // The check of the nodes of a shared sub-function runs once (its `OnceLock`): the
+                // work — at the first appearance in the parse (a finding of the security review).
                 scan = scan.saturating_add(function.scan);
             }
             base.quirks |= function.quirks;
@@ -853,7 +853,7 @@ impl Function {
             )));
         }
         base.cost = cost.saturating_add(1);
-        // Обход подфункций при проверке — по одному шагу на элемент `/Functions`.
+        // The walk of sub-functions during the check — one step per element of `/Functions`.
         base.scan = if scan > 0 {
             scan.saturating_add(count as u64)
         } else {
@@ -1025,9 +1025,9 @@ impl Function {
             if left != right {
                 quirks |= Quirks::BOUNDARY;
             }
-            // ISO 32000-1 7.10.4: интервалы полуоткрытые, «closed on the left and open on
-            // the right» — вход ровно на границе идёт в правую подфункцию (С2; gs берёт
-            // левую, замер §10 F12–F13; часть 4, решение Ильи 2026-11-29).
+            // ISO 32000-1 7.10.4: intervals are half-open, 'closed on the left and open on the
+            // right' — an input exactly on a boundary goes to the right sub-function (S2; gs takes
+            // the left, measurement §10 F12–F13; part 4, Ilya's decision 2026-11-29).
             right
         };
         let b0 = if index == 0 {
@@ -1051,8 +1051,8 @@ impl Function {
             return Err(Fault::Range);
         };
         quirks |= function.eval(&[e], output, reading)?;
-        // С3, ISO 32000-1 §7.10.1, табл. 38: выход вне заданного `/Range` зажимается; gs
-        // свой `/Range` типа 3 не применяет (Ф1).
+        // S3, ISO 32000-1 §7.10.1, Table 38: an output outside the given `/Range` is clamped; gs
+        // does not apply its own `/Range` of type 3 (F1).
         if let Some(range) = &self.range {
             for (j, value) in output.iter_mut().take(self.outputs).enumerate() {
                 let (clipped, odd) = clip_output(*value, range, j);
@@ -1135,7 +1135,7 @@ impl Function {
             self.domain.first().copied().unwrap_or(0.0),
             self.domain.get(1).copied().unwrap_or(0.0),
         );
-        // Вне `Domain` — зажим, как у `eval` (§3).
+        // Outside `Domain` — clamping, as in `eval` (§3).
         a = a.clamp(d0.min(d1), d1.max(d0));
         b = b.clamp(d0.min(d1), d1.max(d0));
         let count = functions.len();
@@ -1257,9 +1257,9 @@ impl Function {
     }
 }
 
-/// С3: выход типа 3 или 4 своим `/Range` по стандарту — зажим конечного значения
-/// (`RANGE`, если значение изменилось; перевёрнутую пару отвергает разбор). Битый вход —
-/// как gs, без зажима: ±∞ (`INFINITE`; по §7.10.5.2 это ошибка).
+/// S3: the output of type 3 or 4 by its own `/Range` by the standard — clamping of the final value
+/// (`RANGE`, if the value changed; an inverted pair is rejected by the parse). A broken input — as
+/// gs, without clamping: ±∞ (`INFINITE`; by §7.10.5.2 this is an error).
 pub(crate) fn clip_output(value: f32, range: &[f32], j: usize) -> (f32, Quirks) {
     if range.len() < 2 * j + 2 {
         return (value, Quirks::NONE);
@@ -1275,12 +1275,12 @@ pub(crate) fn clip_output(value: f32, range: &[f32], j: usize) -> (f32, Quirks) 
     }
 }
 
-/// Первый вход (NaN, если входа нет).
+/// The first input (NaN if there is no input).
 fn first(input: &[f32]) -> f32 {
     input.first().copied().unwrap_or(f32::NAN)
 }
 
-/// Зажим `value` в пару `pairs[2j]`, `pairs[2j + 1]`; NaN остаётся NaN.
+/// Clamp `value` into the pair `pairs[2j]`, `pairs[2j + 1]`; NaN stays NaN.
 pub(crate) fn clamp(value: f32, pairs: &[f32], j: usize) -> f32 {
     match (pairs.get(2 * j), pairs.get(2 * j + 1)) {
         (Some(&lo), Some(&hi)) => {

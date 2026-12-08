@@ -1,7 +1,7 @@
-//! The render's compositor decision for placing a page as a form (brief S1-33, Р8), the same as
-//! in [`crate::render`]: the gs sign by the page resources (and by every `/Annots` entry with
-//! `annotations`), a `/BM` array in what is painted, or a page group colour space
-//! not equal to the output (S1-50 C9): a page placed on a sheet keeps its `/Group` then.
+//! The render's compositor decision for placing a page as a form (brief S1-33, R8), the same as in
+//! [`crate::render`]: the gs sign by the page resources (and by every `/Annots` entry with
+//! `annotations`), a `/BM` array in what is painted, or a page group colour space not equal to the
+//! output (S1-50 C9): a page placed on a sheet keeps its `/Group` then.
 use ifpdf_content::Interpreter;
 use ifpdf_model::{Document, Page};
 

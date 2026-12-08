@@ -1,5 +1,5 @@
-//! Деление тензорного патча (`research/26` §6): отсчёты кривых (§6.4), порядок заливки
-//! (§6.5), четырёхугольник (§6.6), треугольник, полосы краёв (§4.2) и клинья (§6.7).
+//! Tensor patch division (`research/26` §6): curve samples (§6.4), the fill order (§6.5), the
+//! quadrilateral (§6.6), the triangle, the edge bands (§4.2) and wedges (§6.7).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -12,20 +12,21 @@ use crate::Error;
 /// The nesting of shading recursions, one for all (brief S1-19, R13; diff review of part 2,
 /// item 14): splitting a band, a patch, a quadrilateral and a triangle, closing lists, an edge
 /// band and the §7.6 fallback path together. On A3, A2 and A6 at most 35; a frame is
-/// about 5 KB without optimisation and 1.3 KB in release (`measurements.md` §17).
+/// about 5 KB without optimization and 1.3 KB in release (`measurements.md` §17).
 pub const SHADE_DEPTH: u32 = 64;
 
-/// Пиксель в `fixed`.
+/// A pixel in `fixed`.
 const PX: i64 = 256;
 
-/// Патч: полюса `P[v][u]` в `fixed`, цвета углов `C[v][u]` (§6.1).
+/// A patch: the poles `P[v][u]` in `fixed`, the corner colours `C[v][u]` (§6.1).
 #[derive(Clone, Debug)]
 pub(crate) struct Patch {
     pub(crate) p: [[P; 4]; 4],
     pub(crate) c: [[Col; 2]; 2],
 }
 
-/// Контрольные точки прямого края на третях (§6.1): (2a + b)/3 и (a + 2b)/3, усечение.
+/// The control points of a straight edge at the thirds (§6.1): (2a + b)/3 and (a + 2b)/3,
+/// truncation.
 pub(crate) fn thirds(a: P, b: P) -> (P, P) {
     (
         P::new((2 * a.x + b.x) / 3, (2 * a.y + b.y) / 3),
@@ -33,11 +34,11 @@ pub(crate) fn thirds(a: P, b: P) -> (P, P) {
     )
 }
 
-/// Внутренние полюса по Кунсу (§6.1): в целых, деление на 9 с усечением.
+/// The interior poles by Coons (§6.1): in integers, division by 9 with truncation.
 pub(crate) fn coons(p: &mut [[P; 4]; 4]) {
     let l1 = |a: i64, b: i64| 2 * a + b;
     let l2 = |a: i64, b: i64| a + 2 * b;
-    // Четыре внутренних полюса по одной координате (`pick` — x или y полюса).
+    // The four interior poles by one coordinate (`pick` — the x or y of a pole).
     let inner = |pick: fn(&P) -> i64| {
         let g = p.map(|row| row.map(|q| pick(&q)));
         let [
@@ -61,9 +62,9 @@ pub(crate) fn coons(p: &mut [[P; 4]; 4]) {
     p[2][2] = P::new(x22, y22);
 }
 
-/// Края полосы (§4.2, полоса края): ±0,5 пикселя от отрезка q0–q1 (q0.y ≤ q1.y, в
-/// своих осях), продлённые на 0,5 пикселя за концы; при смене осей правый край
-/// сдвинут на 1/256.
+/// The band edges (§4.2, the edge band): ±0.5 pixel from the segment q0–q1 (q0.y ≤ q1.y, in its own
+/// axes), extended by 0.5 pixel beyond the ends; at an axis swap the right edge is shifted by
+/// 1/256.
 fn band_edges(q0: P, q1: P, swap: bool) -> (Edge, Edge) {
     let adj = i64::from(swap);
     (
@@ -78,18 +79,18 @@ fn band_edges(q0: P, q1: P, swap: bool) -> (Edge, Edge) {
     )
 }
 
-/// Столбец полюсов `P[*][u]` (u — 0…3).
+/// The pole column `P[*][u]` (u — 0…3).
 fn column(p: &[[P; 4]; 4], u: usize) -> [P; 4] {
     p.map(|row| row.get(u).copied().unwrap_or_default())
 }
 
-/// ⌊log₂ n⌋, 0 у 0.
+/// ⌊log₂ n⌋, 0 for 0.
 fn binary_exponent(n: i64) -> u32 {
     if n <= 0 { 0 } else { 63 - n.leading_zeros() }
 }
 
-/// Отсчётов кривой (§6.4): 2^max(k_flat, k_len); `k_len = binary_exponent(L / 256 / len_div)`,
-/// где `len_div` — 256, у типа 1 — 2^⌈30·S⌉ (§6.4, §9 п. 4).
+/// The curve samples (§6.4): 2^max(k_flat, k_len); `k_len = binary_exponent(L / 256 / len_div)`,
+/// where `len_div` is 256, for type 1 — 2^⌈30·S⌉ (§6.4, §9 item 4).
 pub(crate) fn samples(c: &[P; 4], fl: i64, len_div: i64) -> u64 {
     let pts = c.map(|p| (p.x, p.y));
     let k_flat = ifpdf_raster::curve_split_depth(&pts, fl);
@@ -104,17 +105,17 @@ pub(crate) fn samples(c: &[P; 4], fl: i64, len_div: i64) -> u64 {
     1u64 << k_flat.max(k_len).min(62)
 }
 
-/// Делитель `k_len` у типа 1 (§6.4): 2^⌈30·S⌉.
+/// The divisor of `k_len` for type 1 (§6.4): 2^⌈30·S⌉.
 pub(crate) fn len_div_function(s: f64) -> i64 {
     let k = (30.0 * s).ceil().clamp(0.0, 40.0) as u32;
     1i64 << k
 }
 
-/// Сторона треугольника сетки, после которой он делится на 4 до §6.6 п. 7 (§11.3 п. 2):
-/// 2²¹ `fixed` по манхэттену.
+/// The side of a mesh triangle after which it is divided by 4 before §6.6 item 7 (§11.3 item 2):
+/// 2²¹ `fixed` by Manhattan.
 const BIG_SIDE: i64 = 1 << 21;
 
-/// Деление кривой пополам де Кастельжо серединой §6.5.
+/// Halving a curve by de Casteljau with the midpoint of §6.5.
 pub(crate) fn split(c: &[P; 4]) -> ([P; 4], [P; 4]) {
     let p01 = mid_p(c[0], c[1]);
     let p12 = mid_p(c[1], c[2]);
@@ -125,8 +126,9 @@ pub(crate) fn split(c: &[P; 4]) -> ([P; 4], [P; 4]) {
     ([c[0], p01, p012, p], [p, p123, p23, c[3]])
 }
 
-/// Узел списка точек деления стороны (§19.4 п. 2): отрезок `a → b`; у делённого —
-/// середина, счётчик соседей, делившихся в ней (1 или 2), и узлы половин.
+/// A node of the list of side division points (§19.4 item 2): the segment `a → b`; for a divided
+/// one — the midpoint, the counter of neighbours that divided at it (1 or 2) and the nodes of the
+/// halves.
 #[derive(Clone, Copy, Debug)]
 struct Node {
     a: P,
@@ -134,17 +136,16 @@ struct Node {
     mid: Option<(P, u8, usize, usize)>,
 }
 
-/// Списки точек деления (§19.4 п. 2): узлы и свободные места (закрытые списки).
+/// The division point lists (§19.4 item 2): the nodes and the free slots (closed lists).
 #[derive(Debug, Default)]
 pub(crate) struct Lists {
     nodes: Vec<Node>,
     free: Vec<usize>,
 }
 
-/// Сторона куска: узел списка и направление (`rev` — кусок идёт по стороне от `b` к `a`;
-/// узел направлен, как его видит первый посетитель); `second` — кусок здесь второй
-/// посетитель (§20.4 п. 2): делясь поперёк стороны, он закрывает её сразу после своих
-/// половин.
+/// A piece side: the list node and the direction (`rev` — the piece goes along the side from `b` to
+/// `a`; the node is directed as the first visitor sees it); `second` — the piece here is the second
+/// visitor (§20.4 item 2): dividing across the side, it closes it right after its halves.
 #[derive(Clone, Copy, Debug)]
 struct Side {
     node: usize,
@@ -168,21 +169,20 @@ impl Side {
     }
 }
 
-/// Текст `pdf.by_standard`: цвета клиньев в концах списков (§20.4 п. 4).
+/// The `pdf.by_standard` text: the colours of the wedges at the ends of the lists (§20.4 item 4).
 const STANDARD_LIST_COLORS: &str = "shading: wedges at the joints of pieces use the colour of the shading at the point per ISO 32000-1 §8.7.4.5; gs closes the cut by v and the side u = 0 of a top-level piece with the colours of the neighbouring corner";
 
-/// Признаки куска (§6.6 пп. 2–3, §6.8): «монотонно» и «линейно» — поставленные на
-/// куске, действуют на его части и на клинья, которые он рисует при закрытии списков
-/// (§20.3 п. 2, §20.4 п. 3); у полосы патча оба сняты (у типов 2 и 3 всегда есть
-/// функция).
+/// The piece flags (§6.6 items 2–3, §6.8): 'monotonic' and 'linear' — set on the piece, apply to
+/// its parts and to the wedges it draws when closing the lists (§20.3 item 2, §20.4 item 3); for a
+/// patch band both are cleared (types 2 and 3 always have a function).
 #[derive(Clone, Copy, Debug, Default)]
 struct Flags {
     mono: bool,
     lin: bool,
 }
 
-/// Стороны четырёхугольника `Q[v][u]`: v = 0 (`Q00 → Q01`), u = 1 (`Q01 → Q11`), v = 1
-/// (`Q10 → Q11`), u = 0 (`Q00 → Q10`).
+/// The sides of a quadrilateral `Q[v][u]`: v = 0 (`Q00 → Q01`), u = 1 (`Q01 → Q11`), v = 1 (`Q10 →
+/// Q11`), u = 0 (`Q00 → Q10`).
 #[derive(Clone, Copy, Debug)]
 struct Sides {
     v0: Side,
@@ -191,42 +191,43 @@ struct Sides {
     u0: Side,
 }
 
-/// Заливка кусков шейдинга: устройство, цвет, `R` в `fixed`, допуск спрямления, счёт.
+/// The fill of shading pieces: the device, the colour, `R` in `fixed`, the flattening tolerance,
+/// the count.
 pub(crate) struct Filler<'c, 'a, 'd> {
     pub(crate) canvas: Canvas<'c>,
     pub(crate) colors: Colors<'a, 'd>,
-    /// `R` в `fixed`: x0, y0, x1, y1.
+    /// `R` in `fixed`: x0, y0, x1, y1.
     pub(crate) r: [i64; 4],
     pub(crate) fl: i64,
     pub(crate) pieces: u64,
     pub(crate) piece_limit: u64,
     pub(crate) pieces_before: u64,
     pub(crate) error: Option<Error>,
-    /// Точка за пределом `fixed` (§1.1, §7.6): вне эталона gs.
+    /// A point beyond the `fixed` limit (§1.1, §7.6): outside the gs reference.
     pub(crate) far: bool,
-    /// Нарисовано по чтению gs там, где стандарт молчит или вход вырожден (Р7):
-    /// `pdf.gs_reading` с этим текстом.
+    /// Drawn by the gs reading where the standard is silent or the input is degenerate (R7):
+    /// `pdf.gs_reading` with this text.
     pub(crate) gs_reading: Option<&'static str>,
-    /// Нарисовано по стандарту вопреки gs (решение 2026-11-29 «Стандарт сильнее gs»):
-    /// `pdf.by_standard` с этим текстом.
+    /// Drawn by the standard against gs (decision of 2026-11-29 'The standard is stronger than
+    /// gs'): `pdf.by_standard` with this text.
     pub(crate) by_standard: Option<&'static str>,
-    /// Списки точек деления сторон кусков (§19.4 п. 2).
+    /// The lists of side division points of the pieces (§19.4 item 2).
     pub(crate) lists: Lists,
-    /// Вложенность рекурсий шейдинга ([`Filler::enter`]).
+    /// The nesting of shading recursions ([`Filler::enter`]).
     pub(crate) nesting: Rc<Cell<u32>>,
-    /// Признак «кусок внутри `R`» (§20.2): ставится у полосы патча и у патча перед
-    /// делением по рамке контрольных точек, у делимого четырёхугольника — по рамке углов;
-    /// действует на части куска и снимается по выходу из него. Без него сплошной
-    /// четырёхугольник подрезается рамкой `R`.
+    /// The flag 'piece inside `R`' (§20.2): set for a patch band and for a patch before division by
+    /// the frame of the control points, for a divided quadrilateral — by the frame of the corners;
+    /// it applies to the parts of the piece and is cleared at exit from it. Without it a solid
+    /// quadrilateral is trimmed by the frame `R`.
     pub(crate) inside: bool,
-    /// Делитель `k_len` (§6.4): 256, у типа 1 — [`len_div_function`].
+    /// The divisor `k_len` (§6.4): 256, for type 1 — [`len_div_function`].
     pub(crate) len_div: i64,
-    /// Патч сетки 6, 7 «может перекрывать себя» (§12.2, §6.6 п. 6, §21.12 п. 3): лист
-    /// четырёхугольника — четыре треугольника вокруг центра с цветами углов ([`Self::leaf`]).
+    /// A mesh patch 6, 7 'may overlap itself' (§12.2, §6.6 item 6, §21.12 item 3): a quadrilateral
+    /// leaf — four triangles around the centre with the corner colours ([`Self::leaf`]).
     pub(crate) overlap: bool,
 }
 
-/// Кадр рекурсии шейдинга: при сбросе — выход из вложенности.
+/// A shading recursion frame: on drop — exit from the nesting.
 pub(crate) struct Nest(Rc<Cell<u32>>);
 
 impl Drop for Nest {
@@ -240,7 +241,7 @@ impl Filler<'_, '_, '_> {
         self.error.is_some() || self.canvas.error.is_some() || self.colors.stopped()
     }
 
-    /// Кусок в счёт `shade_pieces`.
+    /// A piece into the count `shade_pieces`.
     pub(crate) fn piece(&mut self) -> bool {
         if self.stopped() {
             return false;
@@ -257,10 +258,10 @@ impl Filler<'_, '_, '_> {
         true
     }
 
-    /// Вход в рекурсию шейдинга (ревью диффа части 2, п. 14): один счётчик вложенности
-    /// на все рекурсии куска (деление полосы, патча, четырёхугольника и треугольника,
-    /// закрытие списков, полоса края, запасной путь осевого), предел — [`SHADE_DEPTH`]
-    /// кадров. Сверх предела или после ошибки — `None`; выход — при сбросе [`Nest`].
+    /// Entry into a shading recursion (diff review of part 2, item 14): one nesting counter for all
+    /// recursions of a piece (band, patch, quadrilateral and triangle division, closing lists, edge
+    /// band, the fallback path of the axial), the limit — [`SHADE_DEPTH`] frames. Beyond the limit
+    /// or after an error — `None`; exit — on drop of [`Nest`].
     pub(crate) fn enter(&mut self) -> Option<Nest> {
         if self.stopped() {
             return None;
@@ -278,15 +279,15 @@ impl Filler<'_, '_, '_> {
         Some(Nest(Rc::clone(&self.nesting)))
     }
 
-    /// Рамка точек лежит в `R`, границы включительно (§20.2).
+    /// The point frame lies in `R`, the boundaries inclusive (§20.2).
     fn within(&self, pts: impl IntoIterator<Item = P>) -> bool {
         let [rx0, ry0, rx1, ry1] = self.r;
         pts.into_iter()
             .all(|p| p.x >= rx0 && p.x <= rx1 && p.y >= ry0 && p.y <= ry1)
     }
 
-    /// Признак «внутри» (§20.2) на время куска с точками `pts`: прежнее значение — для
-    /// возврата по выходу.
+    /// The flag 'inside' (§20.2) for the time of a piece with the points `pts`: the former value —
+    /// for return on exit.
     fn mark_inside(&mut self, pts: impl IntoIterator<Item = P>) -> bool {
         let saved = self.inside;
         if !saved && self.within(pts) {
@@ -295,7 +296,7 @@ impl Filler<'_, '_, '_> {
         saved
     }
 
-    /// Рамка точек, расширенная на `pad`, задевает `R`.
+    /// The point frame extended by `pad` touches `R`.
     fn touches(&self, pts: impl IntoIterator<Item = P>, pad: i64) -> bool {
         let (mut x0, mut y0, mut x1, mut y1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
         for p in pts {
@@ -310,7 +311,7 @@ impl Filler<'_, '_, '_> {
 
     // ---- §6.5 ----
 
-    /// Патч целиком (§6.5).
+    /// A whole patch (§6.5).
     pub(crate) fn patch(&mut self, patch: &Patch) {
         let p = &patch.p;
         let col = |u: usize| column(p, u);
@@ -328,8 +329,9 @@ impl Filler<'_, '_, '_> {
             .max(samples(&p[1], fl, ld))
             .max(samples(&p[2], fl, ld));
         let c = &patch.c;
-        // §19.2 п. 2: на каждом из `u_steps0` кусков строки v = 0 — полоса края и клинья куска
-        // до спрямления на `u_steps/u_steps0` частей; так же строка v = 3 после патча.
+        // §19.2 item 2: on each of the `u_steps0` pieces of the row v = 0 — the edge band and the
+        // wedges of the piece before flattening into `u_steps/u_steps0` parts; likewise the row v =
+        // 3 after the patch.
         self.curve_band(
             &p[0],
             &c[0][0],
@@ -347,9 +349,9 @@ impl Filler<'_, '_, '_> {
         );
     }
 
-    /// Полоса края по кривой: делится на `pieces` дихотомией, на каждом куске — полоса
-    /// по прямой между концами и, если `ratio ≥ 2`, клинья куска до спрямления на
-    /// `ratio` частей (§19.2 п. 2).
+    /// The edge band along a curve: divided into `pieces` by bisection, on each piece — a band
+    /// along the straight line between the ends and, if `ratio ≥ 2`, the wedges of the piece before
+    /// flattening into `ratio` parts (§19.2 item 2).
     fn curve_band(&mut self, c: &[P; 4], a: &Col, b: &Col, pieces: u64, ratio: u64) {
         let Some(_nest) = self.enter() else {
             return;
@@ -370,7 +372,7 @@ impl Filler<'_, '_, '_> {
         self.curve_band(&r, &m, b, pieces / 2, ratio);
     }
 
-    /// Деление по v (§6.5 п. 3).
+    /// Division by v (§6.5 item 3).
     fn fill_v(&mut self, patch: Patch, v_steps: u64, v_steps0: u64, v_steps3: u64) {
         let Some(_nest) = self.enter() else {
             return;
@@ -384,7 +386,8 @@ impl Filler<'_, '_, '_> {
         }
         let saved = self.mark_inside(patch.p.iter().flatten().copied());
         let (lo, hi) = self.split_v(&patch);
-        // §19.2 п. 1: клинья ставит делимый патч по своим `v_steps0`, `v_steps3` — до половин.
+        // §19.2 item 1: the wedges are put by the divided patch by its `v_steps0`, `v_steps3` —
+        // before the halves.
         if v_steps0 <= 1 {
             self.side_wedge(&patch, &lo, 0);
         }
@@ -397,8 +400,9 @@ impl Filler<'_, '_, '_> {
         self.inside = saved;
     }
 
-    /// Клин по стороне u = 0 или 3 делимого патча (§19.2 п. 1): начало стороны, её конец
-    /// и точка деления (конец стороны у нижней половины); цвета — углы патча и середина.
+    /// A wedge along the side u = 0 or 3 of a divided patch (§19.2 item 1): the start of the side,
+    /// its end and the division point (the end of the side for the lower half); the colours — the
+    /// patch corners and the midpoint.
     fn side_wedge(&mut self, patch: &Patch, lo: &Patch, u: usize) {
         let c = column(&patch.p, u);
         let m = column(&lo.p, u)[3];
@@ -407,7 +411,7 @@ impl Filler<'_, '_, '_> {
         self.wedge_triangle(c[0], m, c[3], a, cm, b, Flags::default());
     }
 
-    /// Половины патча по v.
+    /// The halves of a patch by v.
     fn split_v(&mut self, patch: &Patch) -> (Patch, Patch) {
         let mut lo = patch.clone();
         let mut hi = patch.clone();
@@ -432,8 +436,9 @@ impl Filler<'_, '_, '_> {
         (lo, hi)
     }
 
-    /// Полоса патча (§6.5 п. 4 [2026-11-29]): клинья строки v = 0, полосы краёв u = 0 и
-    /// u = 3, четырёхугольники, клинья строки v = 3; `u_steps0`, `u_steps3` — по строкам полосы.
+    /// A patch band (§6.5 item 4 [2026-11-29]): the wedges of the row v = 0, the edge bands u = 0
+    /// and u = 3, the quadrilaterals, the wedges of the row v = 3; `u_steps0`, `u_steps3` — by the
+    /// rows of the band.
     fn stripe(&mut self, patch: &Patch) {
         let p = &patch.p;
         let c = &patch.c;
@@ -457,9 +462,9 @@ impl Filler<'_, '_, '_> {
         self.inside = saved;
     }
 
-    /// Клинья строки полюсов (§6.5 п. 4, §6.7): треугольники (начало, конец, точка
-    /// деления) там, где деление на `fine` частей вводит точку, которой нет у деления на
-    /// `coarse`; сначала треугольник куска, затем его половины.
+    /// The wedges of a pole row (§6.5 item 4, §6.7): triangles (start, end, division point) where
+    /// division into `fine` parts introduces a point that division into `coarse` does not have;
+    /// first the triangle of the piece, then its halves.
     fn row_wedges(&mut self, c: &[P; 4], a: &Col, b: &Col, coarse: u64, fine: u64) {
         if fine <= coarse {
             return;
@@ -467,7 +472,7 @@ impl Filler<'_, '_, '_> {
         let Some(_nest) = self.enter() else {
             return;
         };
-        // Клинья куска лежат в рамке его полюсов.
+        // The wedges of a piece lie in the frame of its poles.
         if !self.touches(c.iter().copied(), PX) {
             return;
         }
@@ -481,9 +486,9 @@ impl Filler<'_, '_, '_> {
         self.row_wedges(&r, &m, b, coarse, fine / 2);
     }
 
-    /// Деление полосы по u на `n` частей дихотомией строк полюсов v = 0 и v = 3 (§6.5
-    /// п. 4), в порядке возрастания u; часть, рамка полюсов которой не задевает `R`,
-    /// пропускается; часть — четырёхугольник из угловых полюсов (§6.6).
+    /// Division of a band by u into `n` parts by bisection of the pole rows v = 0 and v = 3 (§6.5
+    /// item 4), in order of increasing u; a part whose pole frame does not touch `R` is skipped; a
+    /// part — a quadrilateral from the corner poles (§6.6).
     fn stripe_part(&mut self, r0: &[P; 4], r3: &[P; 4], c: [[Col; 2]; 2], n: u64) {
         let Some(_nest) = self.enter() else {
             return;
@@ -492,8 +497,8 @@ impl Filler<'_, '_, '_> {
             return;
         }
         if n <= 1 {
-            // Кусок верхнего уровня — единственный посетитель своих списков (§20.4
-            // п. 1); они направлены по кругу Q00 → Q01 → Q11 → Q10 → Q00.
+            // A top-level piece is the only visitor of its lists (§20.4 item 1); they are directed
+            // in circular order Q00 → Q01 → Q11 → Q10 → Q00.
             let q = [[r0[0], r0[3]], [r3[0], r3[3]]];
             let sides = Sides {
                 v0: self.list(q[0][0], q[0][1]),
@@ -503,13 +508,13 @@ impl Filler<'_, '_, '_> {
             };
             let stripe = Flags::default();
             self.quadrangle(q, c.clone(), sides, stripe);
-            // Списки сторон куска — по кругу Q00 → Q01 → Q11 → Q10 → Q00; клинья — с
-            // признаками полосы (§20.4 п. 3).
+            // The side lists of a piece — in circular order Q00 → Q01 → Q11 → Q10 → Q00; the wedges
+            // — with the band flags (§20.4 item 3).
             let [[c00, c01], [c10, c11]] = &c;
             self.close(sides.v0, c00, c01, stripe);
             self.close(sides.u1, c01, c11, stripe);
             self.close(sides.v1.rev(), c11, c10, stripe);
-            // §20.4 п. 4: gs закрывает эту сторону цветами (C10, C01).
+            // §20.4 item 4: gs closes this side with the colours (C10, C01).
             let before = self.canvas.pixels;
             self.close(sides.u0.rev(), c10, c00, stripe);
             self.list_colors_by_standard(before, c01, c00);
@@ -524,9 +529,9 @@ impl Filler<'_, '_, '_> {
         self.stripe_part(&h0, &h3, [[m0, b0], [m3, b3]], n / 2);
     }
 
-    // ---- §19.4 п. 2: списки точек деления и клинья ----
+    // ---- §19.4 item 2: division point lists and wedges ----
 
-    /// Новый пустой список стороны `a → b`.
+    /// A new empty list of the side `a → b`.
     fn list(&mut self, a: P, b: P) -> Side {
         let node = Node { a, b, mid: None };
         let index = match self.lists.free.pop() {
@@ -548,8 +553,8 @@ impl Filler<'_, '_, '_> {
         }
     }
 
-    /// Середина `m` стороны `s` — в её список (счётчик соседей +1); половины стороны в
-    /// направлении куска: от начала до `m` и от `m` до конца.
+    /// The midpoint `m` of the side `s` — into its list (the neighbour counter +1); the halves of
+    /// the side in the direction of the piece: from the start to `m` and from `m` to the end.
     fn halve(&mut self, s: Side, m: P) -> (Side, Side) {
         let Some(node) = self.lists.nodes.get(s.node).copied() else {
             return (s, s);
@@ -578,25 +583,26 @@ impl Filler<'_, '_, '_> {
         }
     }
 
-    /// Закрытие списка `s` тем, кто его завёл (§19.4 п. 2): клинья узла ([`Self::close_node`])
-    /// с цветами начала и конца стороны в направлении куска `ca`, `cb` и признаками `fl`
-    /// куска, который закрывает список (§20.4 п. 3); узел освобождается.
+    /// Closing the list `s` by the one that started it (§19.4 item 2): the wedges of the node
+    /// ([`Self::close_node`]) with the colours of the start and end of the side in the direction of
+    /// the piece `ca`, `cb` and the flags `fl` of the piece that closes the list (§20.4 item 3);
+    /// the node is freed.
     fn close(&mut self, s: Side, ca: &Col, cb: &Col, fl: Flags) {
         self.close_side(s, ca, cb, fl);
         self.lists.free.push(s.node);
     }
 
-    /// Закрытие стороны `s` куска без освобождения её узла: его держит список-родитель.
-    /// Так сторону закрывает второй посетитель (§20.4 п. 2).
+    /// Closing the side `s` of a piece without freeing its node: it is held by the parent list.
+    /// This is how the second visitor closes a side (§20.4 item 2).
     fn close_side(&mut self, s: Side, ca: &Col, cb: &Col, fl: Flags) {
         let (a, b) = if s.rev { (cb, ca) } else { (ca, cb) };
         self.close_node(s.node, a, b, fl);
     }
 
-    /// Клинья узла списка в его направлении (§19.4 п. 2, §20.4 п. 2), `ca`, `cb` — цвета
-    /// его начала и конца: половина у начала, затем у конца, затем, если в середине делил
-    /// только один сосед, — клин (начало, середина, конец). Внутренние точки
-    /// выбрасываются: закрытый раньше вторым посетителем отрезок больше ничего не рисует.
+    /// The wedges of a list node in its direction (§19.4 item 2, §20.4 item 2), `ca`, `cb` — the
+    /// colours of its start and end: a half at the start, then at the end, then, if only one
+    /// neighbour divided at the middle, — a wedge (start, middle, end). The interior points are
+    /// dropped: a segment closed earlier by the second visitor draws nothing more.
     fn close_node(&mut self, node: usize, ca: &Col, cb: &Col, fl: Flags) {
         let Some(_nest) = self.enter() else {
             return;
@@ -623,9 +629,9 @@ impl Filler<'_, '_, '_> {
         self.lists.free.push(hi);
     }
 
-    /// Клинья списка, закрытого с цветами по стандарту, что-то нарисовали, а у gs там
-    /// цвет `gs` вместо `own` (§20.4 п. 4; решение координатора по третьему кругу, п. 5:
-    /// не повторяем) — `pdf.by_standard`.
+    /// The wedges of a list closed with the colours by the standard drew something, and in gs the
+    /// colour there is `gs` instead of `own` (§20.4 item 4; coordinator decision of the third
+    /// round, item 5: we do not repeat) — `pdf.by_standard`.
     fn list_colors_by_standard(&mut self, before: u64, gs: &Col, own: &Col) {
         if self.canvas.pixels > before && gs.c != own.c && self.by_standard.is_none() {
             self.by_standard = Some(STANDARD_LIST_COLORS);
@@ -634,7 +640,7 @@ impl Filler<'_, '_, '_> {
 
     // ---- §6.6 ----
 
-    /// Четырёхугольник `Q[v][u]` с цветами `C[v][u]`.
+    /// A quadrilateral `Q[v][u]` with the colours `C[v][u]`.
     fn quadrangle(&mut self, q: [[P; 2]; 2], c: [[Col; 2]; 2], sides: Sides, fl: Flags) {
         let Some(_nest) = self.enter() else {
             return;
@@ -655,13 +661,13 @@ impl Filler<'_, '_, '_> {
             self.leaf(&q, &c, sides, fl);
             return;
         }
-        // §18.3, строки 3–7 таблицы: флаги деления; решает приоритет строк, а не порядок
-        // проверок.
+        // §18.3, rows 3–7 of the table: the division flags; the priority of the rows decides, not
+        // the order of the checks.
         let mut div_u = false;
         let mut div_v = false;
         let mut monotonic = fl.mono;
         if !monotonic {
-            // Один запрос по диагонали C00 → C11 (§6.8).
+            // One query along the diagonal C00 → C11 (§6.8).
             let mask = self.colors.monotonic(&c[0][0], &c[1][1]);
             div_u = mask & 1 != 0 && big_u;
             div_v = mask & 2 != 0 && big_v;
@@ -686,7 +692,7 @@ impl Filler<'_, '_, '_> {
                 && !(self.colors.linear(&c[0][0], &c[1][1])
                     && self.colors.linear(&c[0][1], &c[1][0]))
             {
-                // Нелинейные диагонали перекрывают оба флага.
+                // Non-linear diagonals override both flags.
                 div_u = sum_u > sum_v;
                 div_v = !div_u;
             }
@@ -694,13 +700,13 @@ impl Filler<'_, '_, '_> {
                 linear = true;
             }
         }
-        // Признаки куска после решений §6.6 пп. 2–3 — его частям и его клиньям.
+        // The flags of a piece after the decisions of §6.6 items 2–3 — to its parts and its wedges.
         let fl = Flags {
             mono: monotonic,
             lin: linear,
         };
         if !linear {
-            // §18.3: строки 3 и 6 (по v) выше строк 4 и 7 (по u) — при обоих флагах по v.
+            // §18.3: rows 3 and 6 (by v) are above rows 4 and 7 (by u) — with both flags, by v.
             if div_v {
                 self.halve_v(q, c, sides, fl);
             } else if div_u {
@@ -724,8 +730,8 @@ impl Filler<'_, '_, '_> {
             return;
         }
         if du <= limit || dv <= limit {
-            // Диагональ Q11 → Q00 — общий список двух треугольников; второй треугольник —
-            // её второй посетитель (§21.10 п. 4).
+            // The diagonal Q11 → Q00 is a shared list of two triangles; the second triangle is its
+            // second visitor (§21.10 item 4).
             let d = self.list(q[1][1], q[0][0]);
             self.triangle(
                 [q[0][0], q[0][1], q[1][1]],
@@ -772,15 +778,15 @@ impl Filler<'_, '_, '_> {
         }
     }
 
-    /// Середина `(a + b)/2` с усечением (§6.6 п. 5).
+    /// The midpoint `(a + b)/2` with truncation (§6.6 item 5).
     fn half(a: P, b: P) -> P {
         P::new((a.x + b.x) / 2, (a.y + b.y) / 2)
     }
 
-    /// Деление по u (§6.6 п. 5): середины сторон v = 0 и v = 1 — в их списки, линия
-    /// разреза — новый список (направлен от v = 0, первый посетитель — левая половина).
-    /// После обеих половин — стороны v = 0, затем v = 1, где кусок второй посетитель,
-    /// затем разрез (§20.4 п. 2).
+    /// Division by u (§6.6 item 5): the midpoints of the sides v = 0 and v = 1 — into their lists,
+    /// the cut line — a new list (directed from v = 0, the first visitor — the left half). After
+    /// both halves — the sides v = 0, then v = 1, where the piece is the second visitor, then the
+    /// cut (§20.4 item 2).
     fn halve_u(&mut self, q: [[P; 2]; 2], c: [[Col; 2]; 2], sides: Sides, fl: Flags) {
         let saved = self.mark_inside(q.iter().flatten().copied());
         let q0 = Self::half(q[0][0], q[0][1]);
@@ -828,11 +834,11 @@ impl Filler<'_, '_, '_> {
         self.inside = saved;
     }
 
-    /// Деление по v (§6.6 п. 5): середины сторон u = 0 и u = 1 — в их списки, линия
-    /// разреза — новый список (направлен от u = 1, первый посетитель — нижняя половина).
-    /// После обеих половин — стороны u = 1, затем u = 0, где кусок второй посетитель,
-    /// затем разрез (§20.4 п. 2); цвета разреза — по его направлению (стандарт; gs
-    /// переставляет их, §20.4 п. 4).
+    /// Division by v (§6.6 item 5): the midpoints of the sides u = 0 and u = 1 — into their lists,
+    /// the cut line — a new list (directed from u = 1, the first visitor — the lower half). After
+    /// both halves — the sides u = 1, then u = 0, where the piece is the second visitor, then the
+    /// cut (§20.4 item 2); the cut colours — by its direction (the standard; gs permutes them,
+    /// §20.4 item 4).
     fn halve_v(&mut self, q: [[P; 2]; 2], c: [[Col; 2]; 2], sides: Sides, fl: Flags) {
         let saved = self.mark_inside(q.iter().flatten().copied());
         let q0 = Self::half(q[0][0], q[1][0]);
@@ -876,14 +882,14 @@ impl Filler<'_, '_, '_> {
         if sides.u0.second {
             self.close_side(sides.u0, c00, c10, fl);
         }
-        // §20.4 п. 4: gs закрывает разрез по v цветами, переставленными по его направлению.
+        // §20.4 item 4: gs closes the cut by v with the colours permuted by its direction.
         let before = self.canvas.pixels;
         self.close(cut, &c0, &c1, fl);
         self.list_colors_by_standard(before, &c0, &c1);
         self.inside = saved;
     }
 
-    /// Четыре треугольника вокруг центра (§6.6 п. 4).
+    /// Four triangles around the centre (§6.6 item 4).
     fn four(&mut self, q: &[[P; 2]; 2], c: &[[Col; 2]; 2], sides: Sides, fl: Flags) {
         let mu0 = Self::half(q[0][0], q[0][1]);
         let mu1 = Self::half(q[1][0], q[1][1]);
@@ -891,10 +897,10 @@ impl Filler<'_, '_, '_> {
         let a = self.colors.mid(&c[0][0], &c[0][1]);
         let b = self.colors.mid(&c[1][0], &c[1][1]);
         let cc = self.colors.mid(&a, &b);
-        // Спицы к центру — общие списки соседних треугольников (§19.4 п. 2). Второй
-        // посетитель спицы (§21.11 п. 2): Q01 → c и c → Q00 — после первого треугольника,
-        // Q11 → c — после второго, Q10 → c — после третьего; делившийся второй закрывает
-        // её сам, остаток закрывается в конце (п. 3).
+        // The spokes to the centre are shared lists of adjacent triangles (§19.4 item 2). The
+        // second visitor of a spoke (§21.11 item 2): Q01 → c and c → Q00 — after the first
+        // triangle, Q11 → c — after the second, Q10 → c — after the third; a divided second one
+        // closes it itself, the remainder is closed at the end (item 3).
         let s00 = self.list(q[0][0], center);
         let s01 = self.list(q[0][1], center);
         let s11 = self.list(q[1][1], center);
@@ -929,10 +935,10 @@ impl Filler<'_, '_, '_> {
         self.close(s00, &c[0][0], &cc, fl);
     }
 
-    /// Лист четырёхугольника — «сплошной» исход §6.6 пп. 1, 4–6 (§18.3, строки 2 и 8). У патча
-    /// сетки, который может перекрывать себя (§12.2), — четыре треугольника вокруг центра
-    /// с цветами углов (§21.12 п. 3, §21.11): каждый — §6.6 п. 7, со сторонами куска и его
-    /// признаками `fl`. Иначе — сплошной четырёхугольник ([`Self::solid_quad`]).
+    /// A quadrilateral leaf — the 'solid' outcome of §6.6 items 1, 4–6 (§18.3, rows 2 and 8). For a
+    /// mesh patch that may overlap itself (§12.2) — four triangles around the centre with the
+    /// corner colours (§21.12 item 3, §21.11): each — §6.6 item 7, with the sides of the piece and
+    /// its flags `fl`. Otherwise — a solid quadrilateral ([`Self::solid_quad`]).
     fn leaf(&mut self, q: &[[P; 2]; 2], c: &[[Col; 2]; 2], sides: Sides, fl: Flags) {
         if self.overlap {
             self.four(q, c, sides, fl);
@@ -941,7 +947,7 @@ impl Filler<'_, '_, '_> {
         }
     }
 
-    /// Сплошной четырёхугольник (§6.6 п. 6): цвет — середина середин.
+    /// A solid quadrilateral (§6.6 item 6): the colour — the midpoint of the midpoints.
     fn solid_quad(&mut self, q: &[[P; 2]; 2], c: &[[Col; 2]; 2]) {
         let a = self.colors.mid(&c[0][0], &c[0][1]);
         let b = self.colors.mid(&c[1][0], &c[1][1]);
@@ -950,7 +956,7 @@ impl Filler<'_, '_, '_> {
         if self.stopped() {
             return;
         }
-        // §20.2: лист себя не проверяет — только наследует признак «внутри».
+        // §20.2: a leaf does not check itself — it only inherits the flag 'inside'.
         let clip = (!self.inside).then_some(self.r);
         fill::solid_quadrangle(
             &mut self.canvas,
@@ -960,18 +966,17 @@ impl Filler<'_, '_, '_> {
         );
     }
 
-    /// Треугольник (§6.6 п. 7) у вершин куска: наибольшая сторона `sd` — по ним; `fl` —
-    /// признаки куска, в котором он лежит (треугольник их не ставит).
+    /// A triangle (§6.6 item 7) at the vertices of the piece: the largest side `sd` — by them; `fl`
+    /// — the flags of the piece it lies in (the triangle does not set them).
     fn triangle(&mut self, p: [P; 3], c: [&Col; 3], e: [Side; 3], fl: Flags) {
         let side = |a: P, b: P| (a.x - b.x).abs().max((a.y - b.y).abs());
         let sd = side(p[0], p[1]).max(side(p[1], p[2])).max(side(p[2], p[0]));
         self.triangle_sd(p, c, e, sd, fl);
     }
 
-    /// Треугольник (§6.6 п. 7); `sd` — наибольшая сторона, у четвертей — половина
-    /// родительской целым делением, не по своим вершинам (§19.2 п. 5).
-    /// Стороны `e`: p0 → p1, p1 → p2, p2 → p0; деление на 4 ведёт их списки и три списка
-    /// линий разреза (§19.4 п. 2).
+    /// A triangle (§6.6 item 7); `sd` — the largest side, for the quarters — half of the parent's
+    /// by integer division, not by their own vertices (§19.2 item 5). The sides `e`: p0 → p1, p1 →
+    /// p2, p2 → p0; division by 4 keeps their lists and three lists of cut lines (§19.4 item 2).
     fn triangle_sd(&mut self, p: [P; 3], c: [&Col; 3], e: [Side; 3], sd: i64, fl: Flags) {
         let Some(_nest) = self.enter() else {
             return;
@@ -993,7 +998,7 @@ impl Filler<'_, '_, '_> {
             return;
         }
         if sd < PX {
-            // §6.6 п. 7 [2026-11-29]: середина(p1, середина(p2, p0)).
+            // §6.6 item 7 [2026-11-29]: midpoint(p1, midpoint(p2, p0)).
             let m20 = self.colors.mid(c[2], c[0]);
             let m = self.colors.mid(&m20, c[1]);
             let cv = self.colors.solid(&m);
@@ -1008,7 +1013,7 @@ impl Filler<'_, '_, '_> {
         let c01 = self.colors.mid(c[0], c[1]);
         let c12 = self.colors.mid(c[1], c[2]);
         let c20 = self.colors.mid(c[2], c[0]);
-        // Порядок вершин частей — §6.6 п. 7 [2026-11-29]: от него зависит цвет сплошного.
+        // The vertex order of the parts — §6.6 item 7 [2026-11-29]: the solid colour depends on it.
         let sd = sd / 2;
         let (e0a, e0b) = self.halve(e[0], p01);
         let (e1a, e1b) = self.halve(e[1], p12);
@@ -1037,7 +1042,7 @@ impl Filler<'_, '_, '_> {
             sd,
             fl,
         );
-        // Центр — второй посетитель разрезов (§21.10 п. 1).
+        // The centre is the second visitor of the cuts (§21.10 item 1).
         self.triangle_sd(
             [p01, p12, p20],
             [&c01, &c12, &c20],
@@ -1049,8 +1054,8 @@ impl Filler<'_, '_, '_> {
             sd,
             fl,
         );
-        // §21.10 п. 1.3 (§20.4 п. 2): делившийся треугольник после своих частей закрывает
-        // стороны p0 → p1, p1 → p2, p2 → p0, на которых он второй посетитель.
+        // §21.10 item 1.3 (§20.4 item 2): a divided triangle after its parts closes the sides p0 →
+        // p1, p1 → p2, p2 → p0 on which it is the second visitor.
         let [e0, e1, e2] = e;
         let [c0, c1, c2] = c;
         for (side, ca, cb) in [(e0, c0, c1), (e1, c1, c2), (e2, c2, c0)] {
@@ -1058,23 +1063,22 @@ impl Filler<'_, '_, '_> {
                 self.close_side(side, ca, cb, fl);
             }
         }
-        // Линии разреза — со стороны центрального треугольника (второго соседа).
+        // The cut lines — from the side of the central triangle (the second neighbour).
         self.close(cut_a.rev(), &c20, &c01, fl);
         self.close(cut_b.rev(), &c01, &c12, fl);
         self.close(cut_c.rev(), &c12, &c20, fl);
     }
 
-    // ---- §11.3: треугольник сетки 4, 5 ----
+    // ---- §11.3: a mesh 4, 5 triangle ----
 
-    /// Треугольник сетки (§11.3): полосы рёбер (a, b), (b, c), (c, a), затем сам
-    /// треугольник — со стороной длиннее 2²¹ `fixed` по манхэттену делится на 4, иначе
-    /// §6.6 п. 7. Верхний треугольник заводит три своих списка и закрывает их сам (§20.4
-    /// п. 1).
+    /// A mesh triangle (§11.3): the edge bands (a, b), (b, c), (c, a), then the triangle itself —
+    /// with a side longer than 2²¹ `fixed` by Manhattan it is divided by 4, otherwise §6.6 item 7.
+    /// The top triangle starts three lists of its own and closes them itself (§20.4 item 1).
     pub(crate) fn grid_triangle(&mut self, p: [P; 3], c: [&Col; 3]) {
         if self.stopped() {
             return;
         }
-        // Полосы и треугольник целиком вне `R` — ничего.
+        // The bands and the triangle entirely outside `R` — nothing.
         if !self.touches(p, PX) {
             return;
         }
@@ -1093,9 +1097,9 @@ impl Filler<'_, '_, '_> {
         }
     }
 
-    /// Треугольник сетки со стороной длиннее [`BIG_SIDE`] по манхэттену — на 4 по
-    /// серединам сторон с клиньями (§11.3 п. 2; порядок частей и списков — как §6.6 п. 7,
-    /// деление на 4 замером не проверено, §16 п. 5), иначе §6.6 п. 7.
+    /// A mesh triangle with a side longer than [`BIG_SIDE`] by Manhattan — into 4 by the midpoints
+    /// of the sides with wedges (§11.3 item 2; the order of the parts and lists — as §6.6 item 7,
+    /// division by 4 is not checked by measurement, §16 item 5), otherwise §6.6 item 7.
     fn big_triangle(&mut self, p: [P; 3], c: [&Col; 3], e: [Side; 3], fl: Flags) {
         let manhattan = |a: P, b: P| (a.x - b.x).abs() + (a.y - b.y).abs();
         let big = manhattan(p[0], p[1]) > BIG_SIDE
@@ -1150,7 +1154,7 @@ impl Filler<'_, '_, '_> {
 
     // ---- §4.2, §6.7 ----
 
-    /// Полоса края p0–p1 (§4.2, полоса края).
+    /// The edge band p0–p1 (§4.2, the edge band).
     pub(crate) fn band(&mut self, p0: P, p1: P, c0: &Col, c1: &Col) {
         if !self.piece() {
             return;
@@ -1165,7 +1169,7 @@ impl Filler<'_, '_, '_> {
         };
         let (left, right) = band_edges(q0, q1, swap);
         let (ca, cb) = (ca.clone(), cb.clone());
-        // Признаки полосы патча (§20.3 п. 2).
+        // The flags of a patch band (§20.3 item 2).
         self.band_piece(
             swap,
             left,
@@ -1193,11 +1197,11 @@ impl Filler<'_, '_, '_> {
         let Some(_nest) = self.enter() else {
             return;
         };
-        // §20.3 п. 2: кусок ниже пикселя — сплошной цвет середины; без признака
-        // «монотонно» — вопрос монотонности на отрезке цветов концов (§6.8), монотонно —
-        // признак; монотонный без признака «линейно» — проверка линейности (§6.3, §6.9),
-        // линейно — признак; с признаком «линейно» — линейная заливка (§5); иначе деление
-        // пополам по своей y, признаки — частям.
+        // §20.3 item 2: a piece below a pixel — the solid colour of the middle; without the flag
+        // 'monotonic' — a monotonicity query on the segment of the end colours (§6.8), monotonic —
+        // the flag; monotonic without the flag 'linear' — a linearity check (§6.3, §6.9), linear —
+        // the flag; with the flag 'linear' — a linear fill (§5); otherwise division in half by its
+        // own y, the flags — to the parts.
         if yb - ya < PX {
             let m = self.colors.mid(ca, cb);
             let cv = self.colors.solid(&m);
@@ -1230,16 +1234,16 @@ impl Filler<'_, '_, '_> {
             }
             return;
         }
-        // §21.2 Р1: середина узкой трапеции — (ya + yb)/2 делением с усечением к нулю, а не
-        // середина кривой §6.5 (та при нечётной сумме на 1 больше).
+        // §21.2 R1: the middle of a narrow trapezoid — (ya + yb)/2 by division with truncation
+        // toward zero, not the middle of the curve of §6.5 (that one is 1 larger at an odd sum).
         let ym = (ya + yb) / 2;
         let m = self.colors.mid(ca, cb);
         self.band_piece(swap, left, right, ya, ym, ca, &m, fl);
         self.band_piece(swap, left, right, ym, yb, &m, cb, fl);
     }
 
-    /// Клин (§6.7): треугольник (a, m, b) с цветом, линейным вдоль стороны a–b; нулевой
-    /// площади — не рисуется; `fl` — признаки куска, который его рисует (§20.4 п. 3).
+    /// A wedge (§6.7): the triangle (a, m, b) with a colour linear along the side a–b; of zero area
+    /// — not drawn; `fl` — the flags of the piece that draws it (§20.4 item 3).
     #[allow(clippy::too_many_arguments)]
     fn wedge_triangle(&mut self, a: P, m: P, b: P, ca: &Col, cm: &Col, cb: &Col, fl: Flags) {
         let cross = i128::from(m.x - a.x) * i128::from(b.y - a.y)
@@ -1247,7 +1251,7 @@ impl Filler<'_, '_, '_> {
         if cross == 0 || !self.piece() {
             return;
         }
-        // Две узкие трапеции: a–m и m–b против хорды a–b, цвет вдоль стороны.
+        // Two narrow trapezoids: a–m and m–b against the chord a–b, the colour along the side.
         let swap = (b.x - a.x).abs() > (b.y - a.y).abs();
         let own = |p: P| if swap { P::new(p.y, p.x) } else { p };
         let (a2, m2, b2) = (own(a), own(m), own(b));
@@ -1257,14 +1261,14 @@ impl Filler<'_, '_, '_> {
             ((b2, cb), (a2, ca))
         };
         let chord = Edge { a: a2, b: b2 };
-        // m слева от хорды (a2 ниже b2): точный знак векторного произведения, без
-        // деления с усечением.
+        // m to the left of the chord (a2 below b2): the exact sign of the cross product, without
+        // division with truncation.
         let m_left = i128::from(m2.x - a2.x) * i128::from(b2.y - a2.y)
             < i128::from(m2.y - a2.y) * i128::from(b2.x - a2.x);
         let (ca, cm, cb) = (ca.clone(), cm.clone(), cb.clone());
         for (lo, hi, clo, chi) in [(a2, m2, &ca, &cm), (m2, b2, &cm, &cb)] {
-            // §21.3 п. 4: m ниже a (или выше b) в своих осях — вырожденная трапеция
-            // [hi.y, lo.y) между той же стороной и хордой, цвет по y от `chi` к `clo`.
+            // §21.3 item 4: m below a (or above b) in its own axes — a degenerate trapezoid [hi.y,
+            // lo.y) between the same side and the chord, the colour by y from `chi` to `clo`.
             let (lo, hi, clo, chi) = if lo.y > hi.y {
                 (hi, lo, chi, clo)
             } else {
@@ -1275,14 +1279,14 @@ impl Filler<'_, '_, '_> {
             }
             let side = Edge { a: lo, b: hi };
             let (l, mut r) = if m_left { (side, chord) } else { (chord, side) };
-            // §21.2 Р2: в переставленных осях правый край — +1 fixed в обоих концах, как у
-            // полосы края (§4.2).
+            // §21.2 R2: in swapped axes the right edge is +1 fixed at both ends, as for the edge
+            // band (§4.2).
             if swap {
                 r.a.x += 1;
                 r.b.x += 1;
             }
-            // «Режим клина» (§5, §6.7, §20.3 п. 2) — тем же путём, что полоса края
-            // (§4.2), с признаками куска, который рисует клин.
+            // 'Wedge mode' (§5, §6.7, §20.3 item 2) — by the same path as the edge band (§4.2),
+            // with the flags of the piece that draws the wedge.
             self.band_piece(swap, l, r, lo.y, hi.y, clo, chi, fl);
         }
     }
@@ -1292,9 +1296,9 @@ fn cross(o: P, a: P, b: P) -> i128 {
     i128::from(a.x - o.x) * i128::from(b.y - o.y) - i128::from(a.y - o.y) * i128::from(b.x - o.x)
 }
 
-/// Патч «изогнут» (§19.2 п. 3): опорный знак — первая ненулевая из
-/// шестнадцати ориентаций троек полюсов `P[v][u]` в порядке gs; «изогнут», если есть
-/// ориентация с противоположным знаком.
+/// A patch is 'bent' (§19.2 item 3): the reference sign — the first non-zero of the sixteen
+/// orientations of the triples of the poles `P[v][u]` in the gs order; 'bent' if there is an
+/// orientation with the opposite sign.
 fn bent(patch: &Patch) -> bool {
     let p = &patch.p;
     let o = |a: (usize, usize), b: (usize, usize), c: (usize, usize)| -> i128 {
@@ -1330,8 +1334,8 @@ fn bent(patch: &Patch) -> bool {
     list.iter().any(|&b| s * b < 0)
 }
 
-/// Патч «узок» (§19.2 п. 4): **все** четыре столбца полюсов
-/// укладываются в 1 пиксель и по x, и по y.
+/// A patch is 'narrow' (§19.2 item 4): **all** four pole columns fit into 1 pixel both in x and in
+/// y.
 fn narrow(patch: &Patch) -> bool {
     (0..4).all(|u| {
         let c = column(&patch.p, u);
@@ -1347,7 +1351,7 @@ fn narrow(patch: &Patch) -> bool {
 mod tests {
     use super::*;
 
-    /// Кунс (§6.1) у параллелограмма с краями на третях даёт полюса на третях.
+    /// Coons (§6.1) for a parallelogram with edges at the thirds gives poles at the thirds.
     #[test]
     fn coons_of_parallelogram() {
         let mut p = [[P::default(); 4]; 4];
@@ -1371,7 +1375,7 @@ mod tests {
         assert_eq!(p[1][2], P::new(300, 600));
     }
 
-    /// §6.4: прямой край — по длине; 512 пикселей — 1 отсчёт, больше — 2.
+    /// §6.4: a straight edge — by length; 512 pixels — 1 sample, more — 2.
     #[test]
     fn length_samples() {
         let line = |len: i64| {
@@ -1385,8 +1389,8 @@ mod tests {
         assert_eq!(samples(&line(1024), 256, PX), 4);
     }
 
-    /// §4.2: полоса вертикального края на x закрашивает столбцы с центром в
-    /// [x − 0,5; x + 0,5) — края случаев 19–22 `research/26`.
+    /// §4.2: the band of a vertical edge at x paints the columns with the centre in [x − 0.5; x +
+    /// 0.5) — the edges of cases 19–22 of `research/26`.
     #[test]
     fn band_columns() {
         let columns = |x: f64| {
@@ -1399,13 +1403,14 @@ mod tests {
             )
         };
         for x in [50.0f64, 50.3, 49.9, 50.5, 150.0, 150.6, 150.1] {
-            // Столбец k с центром k + 0,5 ∈ [x − 0,5; x + 0,5) — единственный: k = ⌈x⌉ − 1.
+            // The column k with the centre k + 0.5 ∈ [x − 0.5; x + 0.5) is the only one: k = ⌈x⌉ −
+            // 1.
             let k = x.ceil() as i64 - 1;
-            assert_eq!(columns(x), (k, k), "край {x}");
+            assert_eq!(columns(x), (k, k), "edge {x}");
         }
     }
 
-    /// Сетка полюсов параллелограмма: `P[v][u] = (u·w, v·h)`.
+    /// The pole grid of a parallelogram: `P[v][u] = (u·w, v·h)`.
     fn grid(w: i64, h: i64) -> Patch {
         let col = Col {
             t: 0.0,
@@ -1424,24 +1429,24 @@ mod tests {
         }
     }
 
-    /// §19.2 п. 3: «изогнут» — по шестнадцати тройкам gs. Полюс `P[2][0]` в эти тройки не
-    /// входит: его перенос за соседей патч «изогнутым» не делает, а перенос `P[1][1]` —
-    /// делает (у треугольников ячеек сетки оба переноса дали бы «изогнут»).
+    /// §19.2 item 3: 'bent' — by the sixteen gs triples. The pole `P[2][0]` is not in these
+    /// triples: moving it past its neighbours does not make the patch 'bent', and moving `P[1][1]`
+    /// does (for the triangles of mesh cells both moves would give 'bent').
     #[test]
     fn bent_by_gs_triples() {
         let flat = grid(1000, 1000);
         assert!(!bent(&flat));
         let mut moved = flat.clone();
-        // Ячейка (1, 0) меняет знак, у троек gs его нет.
+        // The cell (1, 0) changes sign, the gs triples do not have it.
         moved.p[2][0] = P::new(0, 500);
         assert!(!bent(&moved));
         let mut folded = flat.clone();
-        // `o(P11, P12, P21)` меняет знак, `o(P01, P02, P11)` — нет.
+        // `o(P11, P12, P21)` changes sign, `o(P01, P02, P11)` does not.
         folded.p[1][1] = P::new(3000, 1000);
         assert!(bent(&folded));
     }
 
-    /// §19.2 п. 4: «узок», только если все четыре столбца не шире пикселя по x и по y.
+    /// §19.2 item 4: 'narrow' only if all four columns are no wider than a pixel in x and y.
     #[test]
     fn narrow_needs_all_columns() {
         assert!(narrow(&grid(60, 60)));
@@ -1451,7 +1456,7 @@ mod tests {
             row[3].y += 2 * PX * (row[3].y / 60);
         }
         assert!(!narrow(&one_wide));
-        // Хоть один узкий столбец (u = 0 стянут в точку) — ещё не «узок».
+        // Even one narrow column (u = 0 collapsed to a point) is not yet 'narrow'.
         let mut one_narrow = grid(1000, 1000);
         for row in &mut one_narrow.p {
             row[0] = P::new(0, 0);
@@ -1459,12 +1464,12 @@ mod tests {
         assert!(!narrow(&one_narrow));
     }
 
-    /// Де Кастельжо серединой §6.5: прямая делится в середине.
+    /// De Casteljau with the midpoint of §6.5: a straight line is divided at the middle.
     #[test]
     fn split_line() {
         let (l, r) = split(&[P::new(0, 0), P::new(1, 0), P::new(2, 0), P::new(3, 0)]);
         assert_eq!(l[3], r[0]);
-        // m(1, 2) = 2, m(2, 3) = 3; затем m(2, 3) = 3 — середина m смещена вверх.
+        // m(1, 2) = 2, m(2, 3) = 3; then m(2, 3) = 3 — the midpoint m is shifted up.
         assert_eq!(l[3], P::new(3, 0));
         assert_eq!(l[1], P::new(1, 0));
     }

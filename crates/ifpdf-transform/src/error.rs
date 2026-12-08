@@ -1,4 +1,5 @@
-//! Отказ `run` (`design.md`, «API»): код, текст, места; `Display` — `<code>: <message>`.
+//! A `run` refusal (`design.md`, 'API'): the code, the text, the places; `Display` is `<code>:
+//! <message>`.
 use std::fmt;
 
 /// Codes of refusals and warnings of `ifpdf-transform` (`design.md`, 'API').

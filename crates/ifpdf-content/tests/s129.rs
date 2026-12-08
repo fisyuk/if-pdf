@@ -1,7 +1,7 @@
-//! Признаки переписи S1-29 (бриф Р5): `soft_mask_cie` — группа мягкой маски с `/CS` CIE
-//! по тому же условию, что у `open_mask` рендера; `cal_in_soft_mask` — CalRGB и CalGray в
-//! дереве пространства рисования только внутри мягкой маски. Ожидания — отношения: признак
-//! есть ровно там, где условие рендера выполнено.
+//! The census features of S1-29 (brief R5): `soft_mask_cie` is a soft mask group with a CIE `/CS`
+//! by the same condition as the `open_mask` of the render; `cal_in_soft_mask` is CalRGB and CalGray
+//! in the drawing space tree only inside a soft mask. The expectations are relations: the feature
+//! is exactly where the render condition holds.
 mod common;
 
 use std::collections::BTreeSet;
@@ -22,8 +22,8 @@ const CAL_GRAY: &str = "[/CalGray << /WhitePoint [0.9505 1 1.089] /Gamma 2.2 >>]
 const LAB: &str = "[/Lab << /WhitePoint [0.9642 1 0.8249] >>]";
 const ICC: &str = "[/ICCBased 11 0 R]";
 
-/// Страница с мягкой маской: `/S` маски `subtype`, словарь `/Group` группы маски
-/// `group` (`None` — без `/Group`), содержимое маски `body`.
+/// A page with a soft mask: the mask `/S` is `subtype`, the `/Group` dictionary of the mask group
+/// is `group` (`None`: no `/Group`), the mask content is `body`.
 fn masked(subtype: &str, group: Option<&str>, body: &str, resources: &str) -> Page {
     let extra = group.map(|g| format!(" /Group {g}")).unwrap_or_default();
     let res = format!(
@@ -38,9 +38,9 @@ fn masked(subtype: &str, group: Option<&str>, body: &str, resources: &str) -> Pa
         .obj(11, &stream(b"/N 3", b"icc"))
 }
 
-/// `soft_mask_cie` — по условию `open_mask`: пространство `/CS`, иначе `/ColorSpace`,
-/// ICCBased, CalGray, CalRGB или Lab; любой `/S` маски и словаря группы; без `/Group`
-/// маска не строится — признака нет.
+/// `soft_mask_cie` is by the `open_mask` condition: the `/CS` space, else `/ColorSpace`, ICCBased,
+/// CalGray, CalRGB or Lab; any mask `/S` and group dictionary; without `/Group` the mask is not
+/// built: no feature.
 #[test]
 fn soft_mask_cie_follows_open_mask() {
     let cie = |space: &str| matches!(space, ICC | CAL_RGB | CAL_GRAY | LAB);
@@ -86,9 +86,9 @@ fn soft_mask_cie_follows_open_mask() {
     assert!(!without.contains(&Feature::SoftMaskCie));
 }
 
-/// Пространства рисования для `cal_in_soft_mask`: имя ресурса, есть ли Cal в дереве,
-/// которое готовит рендер (само, база Indexed, запасное Separation и DeviceN, в том числе
-/// `/All`).
+/// The drawing spaces for `cal_in_soft_mask`: the resource name, whether there is a Cal in the tree
+/// that the render prepares (itself, the Indexed base, the Separation and DeviceN alternate, `/All`
+/// included).
 fn cal_spaces() -> (String, Vec<(&'static str, bool)>) {
     let fn1 = "<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 0.5 1] /N 1 >>";
     let cmyk = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 0 0] /N 1 >>";
@@ -120,9 +120,9 @@ fn components(name: &str) -> &'static str {
     }
 }
 
-/// `cal_in_soft_mask` — только в содержимом мягкой маски и во вложенных в него группах
-/// (цель рендера — маска); на странице и в группе вне маски Cal рисуется — признака нет.
-/// Запасное Separation и DeviceN, база Indexed — тоже.
+/// `cal_in_soft_mask` is only in the soft mask content and the groups nested in it (the render
+/// target is the mask); on a page and in a group outside a mask Cal is drawn: no feature. The
+/// Separation and DeviceN alternate and the Indexed base too.
 #[test]
 fn cal_in_soft_mask_only_inside_mask() {
     let (spaces, list) = cal_spaces();
@@ -165,21 +165,21 @@ fn cal_in_soft_mask_only_inside_mask() {
         assert_eq!(
             inside.contains(&Feature::CalInSoftMask),
             cal,
-            "{name} в маске"
+            "{name} in the mask"
         );
         assert_eq!(
             deep.contains(&Feature::CalInSoftMask),
             cal,
-            "{name} во вложенной группе маски"
+            "{name} in a nested mask group"
         );
         assert!(
             !outside.contains(&Feature::CalInSoftMask),
-            "{name} вне маски"
+            "{name} outside the mask"
         );
     }
 }
 
-/// `cal_in_soft_mask` у изображения и шейдинга (`sh`) в маске; вне маски — нет.
+/// `cal_in_soft_mask` for an image and a shading (`sh`) in a mask; outside a mask none.
 #[test]
 fn cal_in_soft_mask_images_and_shadings() {
     let image = stream(
@@ -198,16 +198,19 @@ fn cal_in_soft_mask_images_and_shadings() {
         );
         let outside =
             features(Page::new(body.as_bytes(), format!("<< {res} >>").as_bytes()).obj(14, &image));
-        assert!(inside.contains(&Feature::CalInSoftMask), "{body} в маске");
+        assert!(
+            inside.contains(&Feature::CalInSoftMask),
+            "{body} in the mask"
+        );
         assert!(
             !outside.contains(&Feature::CalInSoftMask),
-            "{body} вне маски"
+            "{body} outside the mask"
         );
     }
 }
 
-/// Новые признаки — до `Transfer` (последние четыре держит `s114.rs`), задачи — «R10»
-/// (`soft_mask_cie` готов с S1-40, бриф Р6) и «R5+».
+/// The new features are before `Transfer` (the last four are held by `s114.rs`), the tasks are
+/// 'R10' (`soft_mask_cie` is ready since S1-40, brief R6) and 'R5+'.
 #[test]
 fn s129_features_and_tasks() {
     let all = Feature::ALL;

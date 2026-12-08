@@ -1,12 +1,12 @@
-//! Модель пакета по ISO 16684-1:2012: обёртка (§7.3.2), пространства имён, формы свойств
-//! и значения (§7.4–7.9), отказы по видам ошибки.
+//! The model of a packet by ISO 16684-1:2012: the wrapper (§7.3.2), namespaces, property forms and
+//! values (§7.4–7.9), refusals by error kinds.
 use ifpdf_xmp::{
     Encoding, ErrorKind, Form, Packet, Property, RDF, Value, XMP_ATTRS, XMP_DEPTH, XPacket, parse,
 };
 
 const NS: &str = "http://ns.example/a/";
 
-/// Текст пакета с телом `body` верхнего `rdf:Description`.
+/// The packet text with the body `body` of the top `rdf:Description`.
 fn source(body: &str) -> String {
     format!(
         "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\">\
@@ -38,15 +38,15 @@ fn simple_values() {
     assert_eq!(value("<a:p> </a:p>", "p"), text(" "));
     assert_eq!(value("<a:p></a:p>", "p"), text(""));
     assert_eq!(value("<a:p/>", "p"), text(""));
-    // Прил. C, C.2.12: правило 1 — `rdf:value`, правило 2 — URI (§7.5), правило 4 —
-    // поля-атрибуты (§7.9.2.4).
+    // Annex C, C.2.12: rule 1 is `rdf:value`, rule 2 is a URI (§7.5), rule 4 is attribute fields
+    // (§7.9.2.4).
     assert_eq!(value("<a:p rdf:value=\"v\" a:q=\"1\"/>", "p"), text("v"));
     assert_eq!(
         value("<a:p rdf:resource=\"http://x/\"/>", "p"),
         Value::Uri("http://x/".into())
     );
     let Value::Struct(fields) = value("<a:p a:f=\"1\" xml:lang=\"en\"/>", "p") else {
-        panic!("поля-атрибуты — структура");
+        panic!("attribute fields are a structure");
     };
     assert_eq!(fields.len(), 1);
     assert_eq!(
@@ -58,8 +58,8 @@ fn simple_values() {
 
 #[test]
 fn empty_element_rules_in_order() {
-    // Прил. C, C.2.12: правила применяются по порядку, `rdf:value` (1) раньше
-    // `rdf:resource` (2); порядок атрибутов в теге не важен. span — значение `rdf:value`.
+    // Annex C, C.2.12: the rules apply in order, `rdf:value` (1) before `rdf:resource` (2); the
+    // order of attributes in the tag does not matter. span is the value of `rdf:value`.
     for body in [
         "<a:p rdf:value=\"v\" rdf:resource=\"http://x/\" a:q=\"1\"/>",
         "<a:p rdf:resource=\"http://x/\" a:q=\"1\" rdf:value=\"v\"/>",
@@ -125,7 +125,7 @@ fn arrays_and_structures() {
             (NS.into(), "f".into(), text("1"))
         ]
     );
-    // §7.8: квалифицированное значение — структура с полем `rdf:value`.
+    // §7.8: a qualified value is a structure with the field `rdf:value`.
     let qualified = value(
         "<a:p rdf:parseType=\"Resource\"><rdf:value>v</rdf:value><a:q>1</a:q></a:p>",
         "p",
@@ -177,7 +177,7 @@ fn properties_of_every_top_description() {
     assert_eq!(packet.encoding(), Encoding::Utf8);
 }
 
-/// Пакет с атрибутами `attributes` верхнего `rdf:Description` и телом `body`.
+/// A packet with the attributes `attributes` of the top `rdf:Description` and the body `body`.
 fn described(attributes: &str, body: &str) -> Packet {
     let text = format!(
         "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\">\
@@ -187,10 +187,9 @@ fn described(attributes: &str, body: &str) -> Packet {
     parse(text.as_bytes()).unwrap()
 }
 
-/// RDF/XML (W3C REC-rdf-syntax-grammar-20040210, 6.1.4): неквалифицированные `ID`, `about`,
-/// `resource`, `parseType`, `type` — атрибуты `rdf:`. Пакет с неквалифицированным атрибутом
-/// и пакет с его `rdf:`-двойником дают одну модель; четыре пробела вместо `rdf:` сохраняют
-/// места в байтах.
+/// RDF/XML (W3C REC-rdf-syntax-grammar-20040210, 6.1.4): unqualified `ID`, `about`, `resource`,
+/// `parseType`, `type` are `rdf:` attributes. A packet with an unqualified attribute and a packet
+/// with its `rdf:` twin give one model; four spaces instead of `rdf:` keep the places in bytes.
 fn twins(bare: &Packet, qualified: &Packet) {
     assert_eq!(bare, qualified);
     assert!(bare.properties().iter().all(|p| !p.uri.is_empty()));
@@ -230,8 +229,8 @@ fn bare_parse_type_is_rdf_parse_type() {
     );
 }
 
-/// `rdf:type` — свойство XMP (ISO 16684-1, 7.9.2.5): неквалифицированный `type` — оно же,
-/// с префиксом как в файле.
+/// `rdf:type` is an XMP property (ISO 16684-1, 7.9.2.5): an unqualified `type` is the same one,
+/// with the prefix as in the file.
 #[test]
 fn bare_type_is_rdf_type() {
     let bare = described("    type=\"http://x/T\"", "");
@@ -288,16 +287,16 @@ fn deep_nesting_is_cut_not_refused() {
 
 #[test]
 fn truncation_is_visible() {
-    // Законная пустая структура — то же значение, что и срез, но пакет не помечен.
+    // A legal empty structure is the same value as a cut, but the packet is not marked.
     let empty = packet("<a:p rdf:parseType=\"Resource\"/>");
     assert_eq!(empty.get(NS, "p").unwrap().value, Value::Struct(vec![]));
     assert!(!empty.truncated());
-    // `n` вложенных `a:p`: самый глубокий — на уровне `n - 1`; срез — с уровня `XMP_DEPTH`.
+    // `n` nested `a:p`: the deepest is at level `n - 1`; the cut is from level `XMP_DEPTH`.
     for (depth, truncated) in [(XMP_DEPTH, false), (XMP_DEPTH + 1, true)] {
         let body = format!("{}x{}", "<a:p>".repeat(depth), "</a:p>".repeat(depth));
         assert_eq!(packet(&body).truncated(), truncated, "{depth}");
     }
-    // Массивы и `rdf:Description` считают уровни так же.
+    // Arrays and `rdf:Description` count the levels the same way.
     let seq = format!(
         "<a:p>{}x{}</a:p>",
         "<rdf:Seq><rdf:li>".repeat(XMP_DEPTH),

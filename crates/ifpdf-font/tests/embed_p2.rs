@@ -1,5 +1,5 @@
-//! Встраивание шрифтов, посадка 2 — CID-шрифты (бриф S1-58, П2, «Проверки»): Type0 с
-//! невстроенным потомком → CIDFontType2 + подмножество PDFE CJK Sans (Т13).
+//! Font embedding, part 2 — CID fonts (brief S1-58, P2, 'Checks'): a Type0 with a non-embedded
+//! descendant → CIDFontType2 + a subset of PDFE CJK Sans (T13).
 
 mod embed;
 
@@ -12,13 +12,13 @@ use ifpdf_font::cidtable::Lists;
 use ifpdf_font::embed::{Class, Limits, Reason, Report, Unavailable, run};
 use ifpdf_font::{Fonts, Outline};
 
-/// Файл: 1 — каталог, 2 — страницы, 3 — Type0 `/F1`, 4 — CIDFont, 5 — дескриптор, дальше
-/// `extra` с номера 6, затем по странице — словарь и поток содержимого.
+/// The file: 1 — catalog, 2 — pages, 3 — Type0 `/F1`, 4 — CIDFont, 5 — descriptor, then `extra`
+/// from number 6, then per page — a dictionary and a content stream.
 fn cid_pdf(type0: &str, child: &str, desc: &str, extra: &[String], pages: &[String]) -> Vec<u8> {
     cid_pdf_with(type0, child, desc, extra, pages, "/F1 3 0 R")
 }
 
-/// То же, ресурсы шрифтов страницы — `fonts`.
+/// The same, the page's font resources — `fonts`.
 fn cid_pdf_with(
     type0: &str,
     child: &str,
@@ -89,7 +89,7 @@ fn child(subtype: &str, w: &str) -> String {
     )
 }
 
-/// Показ кодов по два байта кеглями 6, 9, 24, 100.
+/// Showing codes two bytes each at sizes 6, 9, 24, 100.
 fn show(codes: &[u32]) -> String {
     let hex: String = codes.iter().map(|c| format!("{c:04X}")).collect();
     lines(&format!("<{hex}> Tj"))
@@ -99,7 +99,7 @@ fn japan1() -> Arc<Lists> {
     ifpdf_font::cidtable::lists(b"Japan1").expect("Japan1")
 }
 
-/// Наименьший CID Japan1, в списке которого есть `u`.
+/// The smallest Japan1 CID whose list contains `u`.
 fn cid_of(u: u32) -> u32 {
     let l = japan1();
     (0..0x1_0000u32)
@@ -107,9 +107,9 @@ fn cid_of(u: u32) -> u32 {
         .expect("CID")
 }
 
-/// Два CID Japan1 с одним юникодом: сперва — с одинаковыми списками, иначе — второй содержит
-/// первый юникод первого (поиск через `contains`, как `cid_of`). Что глиф подстановки у них
-/// один, тест проверяет рычагом «весь файл» (`whole_gids`).
+/// Two Japan1 CIDs with one Unicode: first those with identical lists, otherwise the second
+/// contains the first one's Unicode (a `contains` search, as `cid_of`). That the substitution glyph
+/// is the same for them, the test checks with the 'whole file' lever (`whole_gids`).
 fn twins() -> (u32, u32) {
     let l = japan1();
     let mut same: BTreeMap<Vec<u32>, u32> = BTreeMap::new();
@@ -138,14 +138,15 @@ fn twins() -> (u32, u32) {
             return (a.min(c), a.max(c));
         }
     }
-    panic!("нет двойников")
+    panic!("no twins")
 }
 
-/// Распакованный поток `key` словаря `num` выхода; `desc` — сперва перейти в `/FontDescriptor`.
+/// The unpacked stream `key` of the output's dictionary `num`; `desc` — first go into
+/// `/FontDescriptor`.
 fn stream_of(bytes: &[u8], num: u32, desc: bool, key: &[u8]) -> Vec<u8> {
     use std::io::Read as _;
     let doc = open(bytes);
-    let value = |id: ifpdf_model::ObjId| doc.value(id).expect("объект").expect("есть");
+    let value = |id: ifpdf_model::ObjId| doc.value(id).expect("object").expect("present");
     let mut d = value(ifpdf_model::ObjId::new(num, 0));
     if desc {
         let at = d
@@ -159,10 +160,9 @@ fn stream_of(bytes: &[u8], num: u32, desc: bool, key: &[u8]) -> Vec<u8> {
         .dict()
         .and_then(|d| d.get(key))
         .and_then(|o| o.as_ref_id())
-        .expect("ссылка на поток");
-    let ifpdf_model::Body::Stream(s) = &doc.get(at).expect("поток").expect("есть").body
-    else {
-        panic!("не поток");
+        .expect("reference to a stream");
+    let ifpdf_model::Body::Stream(s) = &doc.get(at).expect("stream").expect("present").body else {
+        panic!("not a stream");
     };
     let mut out = Vec::new();
     flate2::read::ZlibDecoder::new(&*s.data)
@@ -171,13 +171,14 @@ fn stream_of(bytes: &[u8], num: u32, desc: bool, key: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Глиф CID `cid` по `CIDToGIDMap` потомка `num` выхода.
+/// The glyph of CID `cid` by the `CIDToGIDMap` of the output's descendant `num`.
 fn gid_in(map: &[u8], cid: u32) -> u16 {
     let at = 2 * cid as usize;
     u16::from_be_bytes([map[at], map[at + 1]])
 }
 
-/// Глифы исходника CID `cids` — по `CIDToGIDMap` выхода с рычагом «весь файл».
+/// The source glyphs of the CIDs `cids` — by the output's `CIDToGIDMap` with the 'whole file'
+/// lever.
 fn whole_gids(input: &[u8], cids: &[u32]) -> Vec<u16> {
     let limits = ifpdf_font::embed::Limits {
         whole_cid: true,
@@ -188,7 +189,8 @@ fn whole_gids(input: &[u8], cids: &[u32]) -> Vec<u16> {
     cids.iter().map(|&c| gid_in(&map, c)).collect()
 }
 
-/// Показы страницы `page` (с 1): номер словаря шрифта, шрифт и глифы — по порядку показа.
+/// The shows of page `page` (from 1): the font dictionary number, the font and the glyphs — in show
+/// order.
 fn shows(doc: &ifpdf_model::Document, page: usize) -> Vec<(u32, Arc<Font>, Vec<Glyph>)> {
     struct Shows(Vec<(u32, Arc<Font>, Vec<Glyph>)>);
     impl Sink for Shows {
@@ -201,20 +203,21 @@ fn shows(doc: &ifpdf_model::Document, page: usize) -> Vec<(u32, Arc<Font>, Vec<G
         }
     }
     let interpreter = Interpreter::new(doc, Options::default())
-        .expect("интерпретатор")
+        .expect("interpreter")
         .value;
-    let page = doc.page(page).expect("страница").expect("есть");
+    let page = doc.page(page).expect("page").expect("present");
     let mut sink = Shows(Vec::new());
-    interpreter.run(&page, &mut sink).expect("проход");
+    interpreter.run(&page, &mut sink).expect("pass");
     sink.0
 }
 
-/// (а), условия (ii) и (iii) класса «автохинтер подмножества без байт-кода» (постановление 2
-/// координатора 2026-12-05), на каждом показанном CID: (ii) контур глифа выхода (встроенное
-/// подмножество) точно равен контуру глифа входа (подстановка) — `Fonts::outline`, путь
-/// `ifpdf-text-paths`, без хинтинга, глиф CID — по первому коду страницы (`Fonts::cid_code`, как
-/// у рендера); (iii) ширина, с которой рендер выхода ставит следующий знак, равна `/W` (`/DW`)
-/// входа, а `hmtx` глифа выхода — та же ширина в единицах программы, округлённая.
+/// (a), conditions (ii) and (iii) of the class 'subset autohinter without bytecode' (coordinator
+/// ruling 2 of 2026-12-05), on every shown CID: (ii) the outline of the output glyph (embedded
+/// subset) is exactly equal to the outline of the input glyph (substitution) — `Fonts::outline`,
+/// the `ifpdf-text-paths` path, without hinting, the CID's glyph by the first code of the page
+/// (`Fonts::cid_code`, as in the render); (iii) the width with which the output's render places the
+/// next character equals `/W` (`/DW`) of the input, and the output glyph's `hmtx` is the same width
+/// in program units, rounded.
 fn glyphs_same(name: &str, input: &[u8], output: &[u8], pages: usize) {
     let (din, dout) = (open(input), open(output));
     let limits = ifpdf_font::Limits::default();
@@ -223,11 +226,11 @@ fn glyphs_same(name: &str, input: &[u8], output: &[u8], pages: usize) {
     let mut checked = 0usize;
     for page in 1..=pages {
         let (a, b) = (shows(&din, page), shows(&dout, page));
-        assert_eq!(a.len(), b.len(), "{name}: показов на стр. {page}");
-        let mut fin = Fonts::new(&din, &lib, &limits).expect("Fonts входа");
-        let mut fout = Fonts::new(&dout, &lib, &limits).expect("Fonts выхода");
+        assert_eq!(a.len(), b.len(), "{name}: shows on p. {page}");
+        let mut fin = Fonts::new(&din, &lib, &limits).expect("Fonts of the input");
+        let mut fout = Fonts::new(&dout, &lib, &limits).expect("Fonts of the output");
         for ((num, fi, gi), (num_out, fo, go)) in a.iter().zip(&b) {
-            assert_eq!(num, num_out, "{name}: шрифт показа, стр. {page}");
+            assert_eq!(num, num_out, "{name}: show font, p. {page}");
             let type0 = fi.value.dict().and_then(|d| d.get(b"Subtype")).is_some_and(
                 |s| matches!(s, ifpdf_model::Object::Name(n) if n.as_bytes() == b"Type0"),
             );
@@ -238,33 +241,34 @@ fn glyphs_same(name: &str, input: &[u8], output: &[u8], pages: usize) {
             let prog = program(output, child);
             let upem = upem_of(&prog) as f64;
             let map = stream_of(output, child, false, b"CIDToGIDMap");
-            assert_eq!(gi.len(), go.len(), "{name}: глифов показа, стр. {page}");
+            assert_eq!(gi.len(), go.len(), "{name}: show glyphs, p. {page}");
             for (x, y) in gi.iter().zip(go) {
                 let cid = x.code;
                 assert_eq!(
                     (cid, x.raw, x.len),
                     (y.code, y.raw, y.len),
-                    "{name}: коды показа"
+                    "{name}: show codes"
                 );
-                fin.cid_code(fi, cid, x.raw, x.len).expect("cid_code входа");
+                fin.cid_code(fi, cid, x.raw, x.len)
+                    .expect("cid_code of the input");
                 fout.cid_code(fo, cid, y.raw, y.len)
-                    .expect("cid_code выхода");
-                let oi = shape(fin.outline(fi, cid).expect("контур входа"));
-                let oo = shape(fout.outline(fo, cid).expect("контур выхода"));
-                assert!(oi == oo, "{name}: (а)(ii) контур CID {cid}, стр. {page}");
+                    .expect("cid_code of the output");
+                let oi = shape(fin.outline(fi, cid).expect("outline of the input"));
+                let oo = shape(fout.outline(fo, cid).expect("outline of the output"));
+                assert!(oi == oo, "{name}: (a)(ii) outline of CID {cid}, p. {page}");
                 let w = fi.width(cid);
                 assert_eq!(
                     fo.width(cid),
                     w,
-                    "{name}: (а)(iii) ширина рендера CID {cid}"
+                    "{name}: (a)(iii) render width of CID {cid}"
                 );
                 let gid = gid_in(&map, cid);
                 if gid != 0 {
-                    let w = w.expect("ширина CID по /W или /DW");
+                    let w = w.expect("CID width by /W or /DW");
                     assert_eq!(
                         advance_of(&prog, usize::from(gid)) as f64,
                         (w * upem).round(),
-                        "{name}: (а)(iii) hmtx CID {cid} (GID {gid}), U = {upem}, /W {}",
+                        "{name}: (a)(iii) hmtx of CID {cid} (GID {gid}), U = {upem}, /W {}",
                         w * 1000.0
                     );
                 }
@@ -272,20 +276,22 @@ fn glyphs_same(name: &str, input: &[u8], output: &[u8], pages: usize) {
             }
         }
     }
-    assert!(checked > 0, "{name}: (а)(ii) нет показанных CID");
+    assert!(checked > 0, "{name}: (a)(ii) no shown CIDs");
 }
 
-/// (а) по страницам (последней — чтобы откаты (д) и (е) видели свою проверку). `children` —
-/// номера словарей входа, чей потомок в выходе несёт программу (CIDFont или Type0).
+/// (a) by pages (last — so that the rollbacks of (d) and (e) see their own check). `children` — the
+/// numbers of the input dictionaries whose descendant carries the program in the output (CIDFont or
+/// Type0).
 fn engine_a(name: &str, input: &[u8], output: &[u8], pages: usize, children: &[u32]) {
-    // (а) по страницам: 0 разных, кроме временного класса «автохинтер подмножества без
-    // байт-кода» (бриф, «Принцип», постановления координатора 2026-12-05, 1-е и 2-е):
-    // программа выхода — TrueType без байт-кода, которую `ifpdf-font` грузит путём CID TrueType
-    // (CIDFontType2 + `FontFile2`) без `NO_AUTOHINT`. Порога в пикселях нет; условия класса:
-    // (i) контроль причины — тот же вход со всем файлом подстановки в выходе
-    // (`Limits::whole_cid`) даёт 0 разных (без контроля класса нет); (ii) контуры и (iii)
-    // ширины — `glyphs_same`, на каждом входе. Разные и дальние — числами в stderr. Временный:
-    // снимается, когда `ifpdf-font` станет грузить CID TrueType так же, как простой TrueType.
+    // (a) by pages: 0 differing, except the temporary class 'subset autohinter without bytecode'
+    // (brief, 'Principle', coordinator rulings 2026-12-05, the 1st and the 2nd): the output program
+    // is a TrueType without bytecode, which `ifpdf-font` loads by the CID TrueType path
+    // (CIDFontType2 + `FontFile2`) without `NO_AUTOHINT`. There is no pixel threshold; the class
+    // conditions: (i) a check of the cause — the same input with the whole substitution file in the
+    // output (`Limits::whole_cid`) gives 0 differing (without the check there is no class); (ii)
+    // outlines and (iii) widths — `glyphs_same`, on every input. Differing and far ones — as
+    // numbers on stderr. Temporary: removed when `ifpdf-font` loads CID TrueType the same way as
+    // simple TrueType.
     glyphs_same(name, input, output, pages);
     let free = children
         .iter()
@@ -298,13 +304,11 @@ fn engine_a(name: &str, input: &[u8], output: &[u8], pages: usize, children: &[u
                 continue;
             }
             eprintln!(
-                "{name}: (а) класс «автохинтер подмножества без байт-кода», стр. {page}, \
-                 {dpi} dpi: разных {n}, дальних {far}, краски {ink}"
+                "{name}: (a) class 'subset autohinter without bytecode', p. {page}, {dpi} dpi: differing {n}, distant {far}, colourant {ink}"
             );
             assert!(
                 free,
-                "{name}: (а) стр. {page}, {dpi} dpi: {n} разных; программа с байт-кодом — \
-                 класс не действует"
+                "{name}: (a) p. {page}, {dpi} dpi: {n} differing; a program with bytecode — the class does not apply"
             );
             control = true;
         }
@@ -318,30 +322,34 @@ fn engine_a(name: &str, input: &[u8], output: &[u8], pages: usize, children: &[u
             for (dpi, n, _, _) in engine_diff_page(input, whole, page) {
                 assert_eq!(
                     n, 0,
-                    "{name}: (а)(i) контроль «весь файл», страница {page}, {dpi} dpi"
+                    "{name}: (a)(i) control 'whole file', page {page}, {dpi} dpi"
                 );
             }
         }
     }
 }
 
-/// Номер CIDFont выхода: сам `num`, если это потомок, иначе первый `/DescendantFonts` Type0.
+/// The number of the output's CIDFont: `num` itself, if it is a descendant, otherwise the first
+/// `/DescendantFonts` of the Type0.
 fn child_of(bytes: &[u8], num: u32) -> u32 {
     let doc = open(bytes);
     let v = doc
         .value(ifpdf_model::ObjId::new(num, 0))
-        .expect("объект")
-        .expect("есть");
-    let d = v.dict().expect("словарь");
+        .expect("object")
+        .expect("present");
+    let d = v.dict().expect("dictionary");
     match d.get(b"DescendantFonts") {
         Some(ifpdf_model::Object::Array(kids)) => {
-            kids[0].as_ref_id().expect("ссылка на потомка").num
+            kids[0]
+                .as_ref_id()
+                .expect("reference to the descendant")
+                .num
         }
         _ => num,
     }
 }
 
-/// Проверки (а)–(е) CID-случая (Т13): выход и отчёт.
+/// Checks (a)–(e) of the CID case (T13): the output and the report.
 fn check(name: &str, input: &[u8], pages: usize, used: &[u32], empty: &[u32]) -> (Vec<u8>, Report) {
     let (output, report) = embed(input, &all(Unavailable::Fail));
     assert_eq!(report.embedded.len(), 1, "{name}: {report:?}");
@@ -353,45 +361,45 @@ fn check(name: &str, input: &[u8], pages: usize, used: &[u32], empty: &[u32]) ->
         .collect();
     got.sort_unstable();
     assert_eq!(got, empty, "{name}: Report.empty_cids");
-    // (г) через info движка.
+    // (g) through the engine's info.
     let info = ifpdf_info::info(&open(&output), &ifpdf_info::Limits::default()).expect("info");
     let font = info
         .data
         .fonts
         .iter()
         .find(|f| f.object.as_deref() == Some("3 0"))
-        .expect("Type0 в info");
-    assert!(font.embedded && font.subset, "{name}: (г) info {font:?}");
+        .expect("Type0 in info");
+    assert!(font.embedded && font.subset, "{name}: (g) info {font:?}");
     if !external_ready(name) {
         engine_a(name, input, &output, pages, &[4]);
         return (output, report);
     }
-    // (б) у CID — отчётом (постановление координатора 2026-12-05, п. 4): gs 10.08.0 рисует вход
-    // своей подстановкой CIDFont, `-sCIDFSUBSTPATH`/`-sCIDFSUBSTFONT` на PDF-входе не действуют
-    // (`measurements.md`, «Посадка 2, (б) на CID»); выход gs открывает и рисует.
+    // (b) for CID — by the report (coordinator ruling 2026-12-05, item 4): gs 10.08.0 draws the
+    // input with its own CIDFont substitution, `-sCIDFSUBSTPATH`/`-sCIDFSUBSTFONT` have no effect
+    // on a PDF input (`measurements.md`, 'Part 2, (b) on CID'); gs opens and draws the output.
     for page in 1..=pages {
         for (dpi, n, far, ink) in gs_diff_cid(name, input, &output, page) {
             eprintln!(
-                "{name}: (б) отчётом, стр. {page}, {dpi} dpi: разных {n}, дальних {far}, краски {ink}"
+                "{name}: (b) by the report, p. {page}, {dpi} dpi: differing {n}, distant {far}, colourant {ink}"
             );
         }
     }
-    // (в)
+    // (v)
     assert_eq!(
         pdftotext(name, "out", &output),
         pdftotext(name, "in", input),
-        "{name}: (в)"
+        "{name}: (v)"
     );
-    // (г) через pdffonts.
+    // (g) through pdffonts.
     let base = base_font(&output, 3);
     let rows = pdffonts(name, &output);
-    let row = rows.iter().find(|r| r.0 == base).expect("(г) pdffonts");
+    let row = rows.iter().find(|r| r.0 == base).expect("(g) pdffonts");
     assert_eq!(
         (row.1.as_str(), row.2.as_str(), row.3.as_str()),
         ("CID TrueType", "yes", "yes"),
-        "{name}: (г) {row:?}"
+        "{name}: (g) {row:?}"
     );
-    // (д)
+    // (d)
     let dir = temp_dir(&format!("{name}-src"));
     let ttf = dir.join(ifpdf_font::cjk::FILE);
     std::fs::write(&ttf, &*ifpdf_font::cjk::bytes().expect("CJK")).expect("ttf");
@@ -402,11 +410,11 @@ fn check(name: &str, input: &[u8], pages: usize, used: &[u32], empty: &[u32]) ->
     }
     args.push(format!("--cidempty=3:{}", list(empty)));
     let (ok, text) = check_py(name, &output, &args);
-    assert!(ok, "{name}: (д)\n{text}");
-    // (е)
+    assert!(ok, "{name}: (d)\n{text}");
+    // (e)
     if let Some(xml) = verapdf(name, &output) {
         let failed = vera_font_failures(&xml, &base);
-        assert!(failed.is_empty(), "{name}: (е) {failed:?}");
+        assert!(failed.is_empty(), "{name}: (e) {failed:?}");
     }
     engine_a(name, input, &output, pages, &[4]);
     (output, report)
@@ -426,9 +434,10 @@ fn identity_h_two_pages() {
     let mut used: Vec<u32> = one.iter().chain(&two).copied().collect();
     used.sort_unstable();
     let (output, _) = check("cid_identity_h", &input, 2, &used, &[]);
-    // Невмешательство: правлены только Type0, потомок и дескриптор (на месте, Т7, Т13).
+    // Non-interference: only the Type0, the descendant and the descriptor are edited (in place, T7,
+    // T13).
     untouched(&input, &output, &[3, 4, 5]);
-    // Повторный `run` на выходе ничего не меняет.
+    // A repeated `run` on the output changes nothing.
     let (again, report) = embed(&output, &all(Unavailable::Fail));
     assert!(report.embedded.is_empty(), "{report:?}");
     assert_eq!(again, save(&open(&output)));
@@ -438,7 +447,8 @@ fn identity_h_two_pages() {
 fn predefined_cmap_unijis() {
     let input = cid_pdf(
         &type0("/UniJIS-UCS2-H"),
-        // `Supplement` потомка ≤ `Supplement` CMap (4) — иначе вход нарушает 19005-2 §6.2.11.3.1.
+        // The descendant's `Supplement` ≤ the CMap's `Supplement` (4) — otherwise the input
+        // violates 19005-2 §6.2.11.3.1.
         &child("CIDFontType0", "/DW 1000").replace("/Supplement 6", "/Supplement 4"),
         DESC,
         &[],
@@ -451,10 +461,10 @@ fn predefined_cmap_unijis() {
 fn widths_conflict_dw_and_empty() {
     let (a, b) = twins();
     let plain = cid_of(0x5C71);
-    // CID без списка (GID = CID — пустой глиф 1…PAD подстановки).
+    // A CID without a list (GID = CID — an empty glyph 1…PAD of the substitution).
     let none = (23_100..30_000u32)
         .find(|c| japan1().get(*c).is_none())
-        .expect("CID без списка");
+        .expect("CID without a list");
     let w = format!("/DW 800 /W [{a} [1000] {b} [500]]");
     let input = cid_pdf(
         &type0("/Identity-H"),
@@ -463,11 +473,12 @@ fn widths_conflict_dw_and_empty() {
         &[],
         &[show(&[a, b, plain, none])],
     );
-    // Условие случая: у двойников один глиф подстановки — ширины `/W` 1000 и 500 в конфликте.
+    // The case condition: twins have one substitution glyph — the `/W` widths 1000 and 500 are in
+    // conflict.
     let gids = whole_gids(&input, &[a, b]);
     assert!(
         gids[0] == gids[1] && gids[0] != 0,
-        "двойники {a}, {b}: {gids:?}"
+        "twins {a}, {b}: {gids:?}"
     );
     let mut used = vec![a, b, plain, none];
     used.sort_unstable();
@@ -501,18 +512,18 @@ fn cidset_rewritten() {
     let mut used = cids.to_vec();
     used.sort_unstable();
     let (output, _) = check("cid_cidset", &input, 1, &used, &[]);
-    // `CIDSet` — все CID, которые покрывает `CIDToGIDMap` (ISO 19005-2 §6.2.11.4.2;
-    // постановление координатора 2026-12-05, п. 2): биты 0…N, остаток последнего байта — 0.
+    // `CIDSet` — all CIDs that the `CIDToGIDMap` covers (ISO 19005-2 §6.2.11.4.2; coordinator
+    // ruling 2026-12-05, item 2): bits 0…N, the rest of the last byte — 0.
     let n = stream_of(&output, 4, false, b"CIDToGIDMap").len() / 2;
     let set = stream_of(&output, 4, true, b"CIDSet");
-    assert_eq!(set.len(), n.div_ceil(8), "длина CIDSet");
+    assert_eq!(set.len(), n.div_ceil(8), "CIDSet length");
     for cid in 0..8 * set.len() {
         let bit = set[cid / 8] & (0x80 >> (cid % 8)) != 0;
-        assert_eq!(bit, cid < n, "бит CID {cid} из {n}");
+        assert_eq!(bit, cid < n, "bit of CID {cid} of {n}");
     }
 }
 
-/// Встроенная CMap: код 0x0001 → CID `big`, 0x0002 → CID `cid`.
+/// An embedded CMap: code 0x0001 → CID `big`, 0x0002 → CID `cid`.
 fn big_cid(big: u32, cid: u32) -> Vec<u8> {
     let body = format!(
         "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Big def \
@@ -534,9 +545,9 @@ fn big_cid(big: u32, cid: u32) -> Vec<u8> {
     )
 }
 
-/// Предел CID (постановление координатора 2026-12-05, п. 3): CID выше 65 535 — шрифт не
-/// встраивается, причина в отчёте, без паники и без выделения `CIDToGIDMap` по CID; размер
-/// `CIDToGIDMap` и `CIDSet` — в счёт `Limits::bytes`.
+/// The CID limit (coordinator ruling 2026-12-05, item 3): a CID above 65 535 — the font is not
+/// embedded, the reason is in the report, no panic and no allocation of a `CIDToGIDMap` by the CID;
+/// the sizes of `CIDToGIDMap` and `CIDSet` count into `Limits::bytes`.
 #[test]
 fn cid_limit() {
     let cid = cid_of(0x4E00);
@@ -548,17 +559,21 @@ fn cid_limit() {
             matches!(&report.kept[..], [k] if matches!(&k.reason, Reason::Subset(w) if w.contains(&big.to_string()))),
             "CID {big}: {report:?}"
         );
-        assert_eq!(output, save(&open(&input)), "CID {big}: документ прежний");
+        assert_eq!(
+            output,
+            save(&open(&input)),
+            "CID {big}: the document unchanged"
+        );
         let mut doc = open(&input);
         assert!(run(&mut doc, &all(Unavailable::Fail), &Limits::default()).is_err());
         assert_eq!(
             save(&doc),
             save(&open(&input)),
-            "CID {big}: документ прежний"
+            "CID {big}: the document unchanged"
         );
     }
-    // На пределе — встраивается; предел байт: программа + `CIDToGIDMap` (2 байта на CID 0…N)
-    // + `CIDSet` (бит на CID 0…N).
+    // At the limit — it is embedded; the byte limit: program + `CIDToGIDMap` (2 bytes per CID 0…N)
+    // + `CIDSet` (a bit per CID 0…N).
     let input = big_cid(0xFFFF, cid);
     let (_, report) = embed(&input, &all(Unavailable::Fail));
     assert_eq!(report.embedded.len(), 1, "{report:?}");
@@ -570,14 +585,14 @@ fn cid_limit() {
         };
         let mut doc = open(&input);
         let got = run(&mut doc, &all(Unavailable::Fail), &limits);
-        assert_eq!(got.is_ok(), ok, "предел {bytes}: {got:?}");
+        assert_eq!(got.is_ok(), ok, "limit {bytes}: {got:?}");
         if !ok {
             assert_eq!(got.unwrap_err().code, ifpdf_font::embed::LIMIT);
         }
     }
 }
 
-/// Встроенная CMap: коды 0x0041 и 0x0042 — один CID 100; `ToUnicode` — разные знаки.
+/// An embedded CMap: codes 0x0041 and 0x0042 — one CID 100; `ToUnicode` — different characters.
 fn hinted(pages: &[String]) -> Vec<u8> {
     let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
                 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 0 >> def\n\
@@ -604,14 +619,14 @@ fn hinted(pages: &[String]) -> Vec<u8> {
 
 #[test]
 fn glyph_by_first_code_per_page() {
-    // Одна страница: рендер держит глиф CID 100 по первому коду — встраивается.
+    // One page: the render holds the glyph of CID 100 by the first code — it is embedded.
     let input = hinted(&[show(&[0x41, 0x42])]);
     let (output, report) = embed(&input, &all(Unavailable::Fail));
     assert_eq!(report.embedded.len(), 1, "{report:?}");
     for (dpi, n, _, _) in engine_diff_page(&input, &output, 1) {
-        assert_eq!(n, 0, "(а) {dpi} dpi");
+        assert_eq!(n, 0, "(a) {dpi} dpi");
     }
-    // Две страницы с разными первыми кодами: глиф CID 100 — не функция CID → `cmap`.
+    // Two pages with different first codes: the glyph of CID 100 is not a function of CID → `cmap`.
     let input = hinted(&[show(&[0x41]), show(&[0x42])]);
     let (_, report) = embed(&input, &all(Unavailable::Keep));
     assert!(report.embedded.is_empty(), "{report:?}");
@@ -619,8 +634,8 @@ fn glyph_by_first_code_per_page() {
     assert_eq!(report.kept[0].reason, Reason::Cmap);
 }
 
-/// Общий потомок двух Type0 с разными наборами глифов — у каждого копия (Т7, Т13): потомок и
-/// дескриптор входа нетронуты, программ две.
+/// A shared descendant of two Type0 with different sets of glyphs — each gets a copy (T7, T13): the
+/// input's descendant and descriptor are untouched, two programs.
 #[test]
 fn shared_child_copies() {
     let (a, b) = (cid_of(0x4E00), cid_of(0x65E5));
@@ -642,7 +657,10 @@ fn shared_child_copies() {
     assert_eq!(report.programs, 2, "{report:?}");
     untouched(&input, &output, &[3, 6]);
     let (c3, c6) = (child_of(&output, 3), child_of(&output, 6));
-    assert!(c3 != 4 && c6 != 4 && c3 != c6, "копии потомка: {c3}, {c6}");
+    assert!(
+        c3 != 4 && c6 != 4 && c3 != c6,
+        "copies of the descendant: {c3}, {c6}"
+    );
     engine_a("cid_shared", &input, &output, 1, &[3, 6]);
 }
 
@@ -663,33 +681,33 @@ fn determinism_two_processes_cid() {
     };
     if let Some(path) = std::env::var_os("S158_DETERMINISM_CID_OUT") {
         let (output, _) = embed(&input(), &all(Unavailable::Fail));
-        std::fs::write(path, output).expect("запись");
+        std::fs::write(path, output).expect("write");
         return;
     }
     let dir = temp_dir("determinism-cid");
     let mut outs = Vec::new();
     for k in 0..2 {
         let path = dir.join(format!("out{k}.pdf"));
-        let status = std::process::Command::new(std::env::current_exe().expect("тест"))
+        let status = std::process::Command::new(std::env::current_exe().expect("test"))
             .args(["--exact", "determinism_two_processes_cid", "--nocapture"])
             .env("S158_DETERMINISM_CID_OUT", &path)
             .status()
-            .expect("процесс");
+            .expect("process");
         assert!(status.success());
-        outs.push(std::fs::read(&path).expect("выход"));
+        outs.push(std::fs::read(&path).expect("output"));
     }
     assert_eq!(outs[0], outs[1]);
     let (_, report) = embed(&input(), &all(Unavailable::Fail));
     assert_eq!(report.embedded.len(), 1, "{report:?}");
 }
 
-/// Битый CID-вход: ошибка или «оставить», не паника; при ошибке документ прежний.
+/// A broken CID input: an error or 'leave', no panic; on an error the document is as before.
 #[test]
 fn bombs_cid() {
     let cid = cid_of(0x4E00);
     let ok_child = child("CIDFontType2", "/DW 1000");
     let cases: Vec<(String, String, String)> = vec![
-        // Type0 без потомков и с потомком не того типа.
+        // A Type0 without descendants and with a descendant of the wrong type.
         (
             "<< /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H >>".into(),
             ok_child.clone(),
@@ -709,13 +727,13 @@ fn bombs_cid() {
             ok_child.clone(),
             show(&[cid]),
         ),
-        // `/W` с диапазоном до 2^32 − 1 и вложенным мусором.
+        // `/W` with a range up to 2^32 − 1 and nested garbage.
         (
             type0("/Identity-H"),
             child("CIDFontType2", "/W [0 4294967295 500 1 [/A (b) -7]]"),
             show(&[cid]),
         ),
-        // Неизвестная CMap, неизвестный `Ordering`, нечётная длина строки.
+        // An unknown CMap, an unknown `Ordering`, an odd string length.
         (type0("/NoSuch-H"), ok_child.clone(), show(&[cid])),
         (
             type0("/Identity-H"),
@@ -723,7 +741,8 @@ fn bombs_cid() {
             show(&[cid]),
         ),
         (type0("/Identity-H"), ok_child.clone(), lines("<4E0000> Tj")),
-        // `CIDToGIDMap` входа — имя не `Identity` и битый поток вместо дескриптора.
+        // The input's `CIDToGIDMap` — a name other than `Identity` and a broken stream instead of a
+        // descriptor.
         (
             type0("/Identity-H"),
             child("CIDFontType2", "/CIDToGIDMap /Foo"),
@@ -738,14 +757,14 @@ fn bombs_cid() {
                 assert_eq!(
                     save(&doc),
                     save(&open(&input)),
-                    "случай {i}: документ прежний"
+                    "case {i}: the document unchanged"
                 );
             }
         }
     }
 }
 
-/// Номера объектов файла, недостижимых от трейлера.
+/// The file's object numbers unreachable from the trailer.
 fn unreachable(bytes: &[u8]) -> Vec<u32> {
     use ifpdf_model::Object;
     fn refs(o: &Object, out: &mut Vec<ifpdf_model::ObjId>) {
@@ -764,7 +783,7 @@ fn unreachable(bytes: &[u8]) -> Vec<u32> {
         if !seen.insert(id.num) {
             continue;
         }
-        let Some(p) = doc.get(id).expect("объект") else {
+        let Some(p) = doc.get(id).expect("object") else {
             continue;
         };
         match &p.body {
@@ -779,8 +798,8 @@ fn unreachable(bytes: &[u8]) -> Vec<u32> {
         .collect()
 }
 
-/// Ревью диффа П2, Д1: одни знаки через `UniGB-UCS2-H` и `GBK-EUC-H` (1 и 2 байта) — у первого
-/// `ToUnicode` с двухбайтовыми пространствами, у второго `ToUnicode` нет (§9.10.3).
+/// Diff review P2, D1: the same characters through `UniGB-UCS2-H` and `GBK-EUC-H` (1 and 2 bytes) —
+/// the first has a `ToUnicode` with two-byte spaces, the second has no `ToUnicode` (§9.10.3).
 #[test]
 fn tounicode_only_full_two_byte_cmap() {
     let gb1 = |encoding: &str, content: String| {
@@ -802,12 +821,12 @@ fn tounicode_only_full_two_byte_cmap() {
         (1, 1),
         "{r1:?} {r2:?}"
     );
-    let cmap = String::from_utf8(stream_of(&ucs2, 3, false, b"ToUnicode")).expect("текст");
+    let cmap = String::from_utf8(stream_of(&ucs2, 3, false, b"ToUnicode")).expect("text");
     let spaces = cmap
         .split("begincodespacerange\n")
         .nth(1)
         .and_then(|r| r.split("endcodespacerange").next())
-        .expect("пространства кодов");
+        .expect("code spaces");
     assert!(
         !spaces.is_empty() && spaces.lines().all(|l| l.len() == "<0000> <FFFF>".len()),
         "{cmap}"
@@ -815,17 +834,17 @@ fn tounicode_only_full_two_byte_cmap() {
     let doc = open(&gbk);
     let font = doc
         .value(ifpdf_model::ObjId::new(3, 0))
-        .expect("объект")
-        .expect("есть");
+        .expect("object")
+        .expect("present");
     assert!(
-        !font.dict().expect("словарь").contains_key(b"ToUnicode"),
-        "GBK-EUC-H: ToUnicode с одним <0000> <FFFF> не согласован с кодировкой"
+        !font.dict().expect("dictionary").contains_key(b"ToUnicode"),
+        "GBK-EUC-H: ToUnicode with a single <0000> <FFFF> disagrees with the encoding"
     );
     engine_a("cid_gbk", &gbk_in, &gbk, 1, &[3]);
 }
 
-/// Ревью диффа П2, Д2: общий потомок двух Type0 с одинаковыми глифами — правится на месте один
-/// раз; новых объектов без ссылок нет.
+/// Diff review P2, D2: a shared descendant of two Type0 with identical glyphs — edited in place
+/// once; no new objects without references.
 #[test]
 fn shared_child_same_glyphs() {
     let a = cid_of(0x4E00);
@@ -849,8 +868,8 @@ fn shared_child_same_glyphs() {
     engine_a("cid_shared_same", &input, &output, 1, &[3, 6]);
 }
 
-/// Ревью диффа П2, Д4: `DescendantFonts` косвенным массивом — недостижимых в отчёте столько
-/// же, сколько даёт обход от трейлера.
+/// Diff review P2, D4: `DescendantFonts` as an indirect array — as many unreachable ones in the
+/// report as the walk from the trailer gives.
 #[test]
 fn indirect_descendants_unreachable() {
     let input = cid_pdf(

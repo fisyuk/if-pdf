@@ -1,8 +1,8 @@
-//! Цвет отсчёта изображения (бриф S1-17, Р8; `research/24` §8): [`Converter::image`] —
-//! тот же конвейер, что у заливки (число вне области — ближайшее допустимое, ISO 32000-1
-//! §8.9.5.2), флаг и OPM оверпринта — явные.
+//! The colour of an image sample (brief S1-17, R8; `research/24` §8): [`Converter::image`] — the
+//! same pipeline as for a fill (a number outside the range — the nearest permitted one, ISO 32000-1
+//! §8.9.5.2), the overprint flag and OPM are explicit.
 //!
-//! Отношения: равно [`Converter::convert`] внутри [0, 1] и вне; OPM — явный.
+//! Relations: equals [`Converter::convert`] inside [0, 1] and outside; OPM is explicit.
 mod common;
 
 use std::collections::BTreeMap;
@@ -13,7 +13,7 @@ use ifpdf_color::quant::Intent;
 use ifpdf_color::{Converter, Ink, Options, Painted, planes};
 use ifpdf_content::{ColorSpace, Interpreter};
 
-/// Значения четырёх процессных плоскостей у `image` и у `convert` для чисел `c`.
+/// The values of the four process planes of `image` and of `convert` for the numbers `c`.
 fn both(space: ColorSpace, c: &[f32], flag: bool, mode: u8) -> ([u16; 4], [u16; 4], Vec<bool>) {
     let doc = open(file(b"", "<<>>", &BTreeMap::new()));
     let interpreter = Interpreter::new(&doc, ifpdf_content::Options::default())
@@ -46,10 +46,10 @@ fn both(space: ColorSpace, c: &[f32], flag: bool, mode: u8) -> ([u16; 4], [u16; 
     (image, out[..4].try_into().unwrap(), drawn)
 }
 
-/// Вход изображения равен входу заливки и внутри [0, 1] (V26), и вне: значение вне
-/// области — ближайшее допустимое (ISO 32000-1 §8.9.5.2; решение 2026-11-29 «стандарт
-/// сильнее gs»). gs заворачивает u mod 2¹⁶ (`research/24` §3.6 п. 1; V4, V5: f = −0,1 →
-/// K 19, f = 1,05 → K F3) — известное расхождение, `docs/tasks/S1-17/measurements.md`.
+/// The image input equals the fill input both inside [0, 1] (V26) and outside: a value outside the
+/// range — the nearest permitted one (ISO 32000-1 §8.9.5.2; decision of 2026-11-29 'the standard is
+/// stronger than gs'). gs wraps u mod 2¹⁶ (`research/24` §3.6 item 1; V4, V5: f = −0.1 → K 19, f =
+/// 1.05 → K F3) — a known divergence, `docs/tasks/S1-17/measurements.md`.
 #[test]
 fn image_equals_fill_inside_and_outside_unit_range() {
     for c in [
@@ -72,13 +72,13 @@ fn image_equals_fill_inside_and_outside_unit_range() {
         let (image, fill, _) = both(ColorSpace::DeviceGray, &[c], false, 0);
         assert_eq!(image, fill, "Gray {c}");
     }
-    // Вне [0, 1] — край области: −0,1 как 0, 1,05 как 1.
+    // Outside [0, 1] — the edge of the range: −0.1 as 0, 1.05 as 1.
     let gray = |c: f32| both(ColorSpace::DeviceGray, &[c], false, 0).0;
     assert_eq!((gray(-0.1), gray(1.05)), (gray(0.0), gray(1.0)));
 }
 
-/// OPM явно: CMYK при флаге и OPM 0 рисует все четыре процессные, при OPM 1 — только
-/// компоненты > 0,5/255 (§8: у изображения OPM 0, M6).
+/// OPM explicit: CMYK with the flag and OPM 0 paints all four process planes, with OPM 1 — only the
+/// components > 0.5/255 (§8: an image has OPM 0, M6).
 #[test]
 fn explicit_overprint_mode() {
     let c = [0.0, 0.0, 0.0, 0.5];

@@ -1,4 +1,4 @@
-//! Разбор значений: ссылки, словари, повтор ключа, вложенность и ошибки значения.
+//! Parsing values: references, dictionaries, a repeated key, nesting and value errors.
 use super::*;
 use crate::ErrorKind;
 
@@ -54,7 +54,7 @@ fn scalars_arrays_and_references() {
     assert_eq!(dict.get(b"Missing"), None);
 }
 
-/// §7.3.7 нарушен, Ghostscript берёт первое значение: случай 2.
+/// §7.3.7 is violated, Ghostscript takes the first value: case 2.
 #[test]
 fn duplicate_key_keeps_the_first_value_and_warns() {
     let (value, warnings) = parse(b"<< /ca 0.2 /K [1] /ca 1 /K [2] >>").unwrap();
@@ -67,7 +67,7 @@ fn duplicate_key_keeps_the_first_value_and_warns() {
     assert!(warnings[0].text.contains("/ca"), "{}", warnings[0]);
     assert_eq!(warnings[0].object, Some(ObjId::new(7, 0)));
     assert_eq!(warnings[0].offset, Some(100 + 18));
-    // Значение повтора разбирается: его ошибка — ошибка значения.
+    // The value of a repeat is parsed: its error is a value error.
     assert_eq!(
         parse(b"<< /A 1 /A 1e0 >>").unwrap_err().kind,
         ErrorKind::Malformed
@@ -115,8 +115,8 @@ fn nesting_deeper_than_64_is_a_limit() {
     assert_eq!(error.offset, Some(100 + 64));
 }
 
-/// Повтор ключа ищется по множеству: словарь из 300 000 ключей с повтором в конце
-/// разбирается за линейное время, а не за квадратичное (принцип 7).
+/// A repeated key is looked up in a set: a dictionary of 300 000 keys with a repeat at the end is
+/// parsed in linear time, not quadratic (principle 7).
 #[test]
 fn large_dictionaries_are_parsed_in_linear_time() {
     const KEYS: usize = 300_000;
@@ -134,7 +134,7 @@ fn large_dictionaries_are_parsed_in_linear_time() {
     assert!(elapsed < std::time::Duration::from_secs(20), "{elapsed:?}");
 }
 
-/// Предел элементов одного массива или словаря — `Limit` со смещением элемента.
+/// The limit of items of one array or dictionary — `Limit` with the offset of the item.
 #[test]
 fn items_beyond_the_limit_are_a_limit() {
     let limits = Limits {
@@ -150,19 +150,20 @@ fn items_beyond_the_limit_are_a_limit() {
     }
 }
 
-/// `Limits::value_items` — сумма элементов массивов и пар словарей всего значения,
-/// граница включительно; сверх — `Limit` с объектом и смещением элемента (S1-11, п. 12).
+/// `Limits::value_items` is the sum of the items of arrays and the pairs of dictionaries of the
+/// whole value, the bound is inclusive; beyond it — `Limit` with the object and the offset of the
+/// item (S1-11, item 12).
 #[test]
 fn value_items_bound_the_whole_value() {
     let limits = Limits {
         value_items: 6,
         ..Limits::default()
     };
-    // Ровно 6: массив из 6 элементов; 2 + 4 во вложенных; 2 пары и 4 элемента.
+    // Exactly 6: an array of 6 items; 2 + 4 in the nested ones; 2 pairs and 4 items.
     parse_with(b"[1 2 3 4 5 6]", &limits).unwrap();
     parse_with(b"[[1 2] [3 4]]", &limits).unwrap();
     parse_with(b"<</A [1 2] /B [3 4]>>", &limits).unwrap();
-    // Повтор ключа тоже разбирается и считается.
+    // A repeated key is also parsed and counted.
     parse_with(b"<</A 1 /A 2 /A 3 /A 4 /A 5 /A 6>>", &limits).unwrap();
     for (source, at) in [
         (&b"[1 2 3 4 5 6 7]"[..], 13),
@@ -180,7 +181,7 @@ fn value_items_bound_the_whole_value() {
     }
 }
 
-/// Массив ровно из `value_items` элементов по умолчанию (1 000 000) принимается.
+/// An array of exactly `value_items` items by default (1 000 000) is accepted.
 #[test]
 fn an_array_of_exactly_value_items_is_accepted() {
     let limits = Limits::default();
@@ -189,7 +190,7 @@ fn an_array_of_exactly_value_items_is_accepted() {
     source.push(b']');
     let (value, _) = parse_with(&source, &limits).unwrap();
     let Object::Array(items) = value else {
-        panic!("не массив")
+        panic!("not an array")
     };
     assert_eq!(items.len(), limits.value_items);
     let mut over = b"[[0] ".to_vec();
@@ -201,13 +202,13 @@ fn an_array_of_exactly_value_items_is_accepted() {
     );
 }
 
-/// Индекс большого словаря находит то же, что перебор пар: каждый ключ — значение
-/// первого вхождения, чужой ключ — ничего. Границы индекса — 31, 32 и 33 пары.
+/// The index of a large dictionary finds the same as a walk over the pairs: each key — the value of
+/// the first occurrence, a foreign key — nothing. The index bounds are 31, 32 and 33 pairs.
 #[test]
 fn a_large_dictionary_finds_every_key_like_a_small_one() {
     for pairs in [1usize, 31, 32, 33, 200] {
         let mut source = b"<<".to_vec();
-        // Ключи не по порядку и разной длины; повтор первого ключа в конце.
+        // Keys out of order and of different length; a repeat of the first key at the end.
         for key in (0..pairs).rev() {
             source.extend_from_slice(format!("/K{} {key} ", key * 7919 % 1000).as_bytes());
         }
@@ -229,8 +230,8 @@ fn a_large_dictionary_finds_every_key_like_a_small_one() {
     }
 }
 
-/// Поиск ключа в большом словаре — за O(log n): 20 000 поисков в словаре из 300 000
-/// пар. Перебором это 3·10⁹ сравнений имён.
+/// A key lookup in a large dictionary is O(log n): 20 000 lookups in a dictionary of 300 000 pairs.
+/// By a walk that is 3·10⁹ name comparisons.
 #[test]
 fn key_lookup_in_a_large_dictionary_is_logarithmic() {
     const KEYS: usize = 300_000;
@@ -251,9 +252,9 @@ fn key_lookup_in_a_large_dictionary_is_logarithmic() {
     assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
 }
 
-/// Цитата ключа в тексте предупреждения — не длиннее 64 байт (перепроверка ревью диффа
-/// S1-11): ключ из 64 байт — целиком; из 65 и из 1 000 000 — первые 64 байта, «…» и
-/// полная длина; символ UTF-8 на границе не режется.
+/// A key quote in the text of a warning is at most 64 bytes (a re-check of the diff review of
+/// S1-11): a key of 64 bytes — whole; of 65 and of 1 000 000 — the first 64 bytes, '…' and the full
+/// length; a UTF-8 character at the boundary is not cut.
 #[test]
 fn a_long_duplicate_key_is_quoted_with_its_length() {
     let warned = |key: &str| {
@@ -272,7 +273,8 @@ fn a_long_duplicate_key_is_quoted_with_its_length() {
         );
         assert!(text.len() < 200, "{}", text.len());
     }
-    // 1 + 40 × 2 байта: 65-й байт — продолжение «Ж», цитата — «K» и 31 «Ж».
+    // 1 + 40 × 2 bytes: the 65th byte is a continuation of U+0416, the quote is 'K' and 31 of
+    // U+0416.
     let text = warned(&format!("K{}", "Ж".repeat(40)));
     assert!(
         text.contains(&format!("/K{}… (81 bytes) ", "Ж".repeat(31))),
@@ -280,8 +282,8 @@ fn a_long_duplicate_key_is_quoted_with_its_length() {
     );
 }
 
-/// Предупреждений о повторе ключа в одном значении — не больше 16, остальные — в одном
-/// сводном с тем же кодом и их числом (перепроверка ревью диффа S1-11, `b13`).
+/// At most 16 warnings about a repeated key in one value, the rest — in one summary warning with
+/// the same code and their number (a re-check of the diff review of S1-11, `b13`).
 #[test]
 fn duplicate_key_warnings_are_capped_per_value() {
     for repeats in [16, 17, 1_000] {
@@ -311,8 +313,8 @@ fn first_operand(source: &[u8]) -> (Result<(Object, Vec<Warning>), Error>, usize
     (result, lexer.position())
 }
 
-/// Операнд содержимого разбирается по правилам значений (бриф S1-12, п. 11): то же
-/// значение, что у `Values`, и лексер стоит за операндом.
+/// A content operand is parsed by the rules of values (brief S1-12, item 11): the same value as
+/// that of `Values`, and the lexer stands after the operand.
 #[test]
 fn operands_follow_the_value_rules() {
     for source in [
@@ -332,8 +334,8 @@ fn operands_follow_the_value_rules() {
     }
 }
 
-/// Повтор ключа — первое значение и `pdf.duplicate_key` со смещением в срезе;
-/// пределы `items` и `depth` — `Limit`, как у значений объектов.
+/// A repeated key — the first value and `pdf.duplicate_key` with the offset in the slice; the
+/// limits `items` and `depth` — `Limit`, as for object values.
 #[test]
 fn operand_duplicates_and_limits() {
     let (result, _) = first_operand(b"<</A 1 /A 2>> BDC");
@@ -361,7 +363,7 @@ fn operand_duplicates_and_limits() {
     assert_eq!(position, 4);
 }
 
-/// Цитата байтов файла — публичная: до 64 байт как есть, длиннее — 64 байта и длина.
+/// A quote of file bytes is public: up to 64 bytes as they are, longer — 64 bytes and the length.
 #[test]
 fn quote_is_public_and_bounded() {
     assert_eq!(crate::quote(b"SpotA"), "SpotA");
@@ -376,7 +378,7 @@ fn real(lexeme: &[u8]) -> Real {
     real
 }
 
-/// `Real::gs`: примеры `research/21` §1.1 и §9.3 (B01, B21, B22) — замеры gs.
+/// `Real::gs`: the examples of `research/21` §1.1 and §9.3 (B01, B21, B22) are gs measurements.
 #[test]
 fn gs_reading_examples() {
     assert_eq!(real(b"1000010.97").gs(), (1_000_011.0, false));
@@ -392,9 +394,9 @@ fn gs_reading_examples() {
     assert_eq!(real(b"+5.").gs(), (5.0, false));
 }
 
-/// Длинные дроби (`research/23` §5.1, замер gs): u = ⌊v·65535⌋ — 4625 у `0.070588235`
-/// и 5140 у `0.078431373`; у `f32` от точного `0.070588235` — 4626. `0.261699855` и
-/// `0.261715114` — u 17 150 и 17 151 (`research/21` §6, H22, H23).
+/// Long fractions (`research/23` §5.1, a gs measurement): u = ⌊v·65535⌋ — 4625 for `0.070588235`
+/// and 5140 for `0.078431373`; for `f32` of the exact `0.070588235` — 4626. `0.261699855` and
+/// `0.261715114` — u 17 150 and 17 151 (`research/21` §6, H22, H23).
 #[test]
 fn gs_reading_long_fractions() {
     let u = |lexeme: &[u8]| (f64::from(real(lexeme).gs().0) * 65535.0).floor() as u32;
@@ -407,8 +409,8 @@ fn gs_reading_long_fractions() {
     assert_eq!((f64::from(exact.0) * 65535.0).floor(), 4626.0);
 }
 
-/// Целая часть знаковая 32-битная (бриф S1-14, Р15): от 2³¹ — предел gs, значение по
-/// стандарту.
+/// The integer part is a signed 32-bit one (brief S1-14, R15): from 2³¹ — the gs limit, the value
+/// by the standard.
 #[test]
 fn gs_reading_limits() {
     assert_eq!(
@@ -427,11 +429,11 @@ fn gs_reading_limits() {
         let real = real(lexeme);
         assert_eq!(real.gs(), (real.value() as f32, true), "{real:?}");
     }
-    // Ведущие нули целой части не в счёт.
+    // Leading zeros of the integer part do not count.
     assert_eq!(real(b"0000000000002.5").gs(), (2.5, false));
 }
 
-/// Лексема вещественного: знак, цифры до точки, точка, цифры после (бриф S1-37, B3).
+/// A real token: a sign, digits before the point, the point, digits after (brief S1-37, B3).
 fn random_real(state: &mut u64) -> Vec<u8> {
     let mut next = || {
         *state ^= *state << 13;
@@ -445,7 +447,8 @@ fn random_real(state: &mut u64) -> Vec<u8> {
         1 => out.push(b'+'),
         _ => {}
     }
-    // чаще короткие, иногда длинные (за 2⁵³, больше 22 цифр после точки, лексема > 22 байт)
+    // more often short, sometimes long (beyond 2⁵³, more than 22 digits after the point, a token >
+    // 22 bytes)
     let long = next() % 8 == 0;
     let int_digits = (next() % if long { 26 } else { 7 }) as usize;
     let frac_digits = (next() % if long { 30 } else { 7 }) as usize;
@@ -464,8 +467,8 @@ fn random_real(state: &mut u64) -> Vec<u8> {
     out
 }
 
-/// Быстрый разбор вещественного (S1-37, Р8): побитно то же `f64`, что `str::parse`, та же
-/// лексема и то же `Real::gs` — у значения из разбора и у быстрого пути отдельно.
+/// The fast parse of a real (S1-37, R8): bit for bit the same `f64` as `str::parse`, the same token
+/// and the same `Real::gs` — for the value from the parse and for the fast path separately.
 #[test]
 fn real_fast_path_equals_parse() {
     let fixed: [&[u8]; 12] = [
@@ -512,11 +515,11 @@ fn real_fast_path_equals_parse() {
             "{text}"
         );
     }
-    assert!(fast > total / 2, "быстрым путём {fast} из {total}");
+    assert!(fast > total / 2, "by the fast path {fast} of {total}");
 }
 
-/// Лексема в самом `Real` и в куче: та же лексема, то же сравнение и тот же `Debug`, что у
-/// прежней лексемы `Vec<u8>`.
+/// A token in `Real` itself and on the heap: the same token, the same comparison and the same
+/// `Debug` as the former `Vec<u8>` token.
 #[test]
 fn real_lexeme_short_and_long_compare_and_print_as_bytes() {
     for lexeme in [

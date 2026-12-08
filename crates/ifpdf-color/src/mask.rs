@@ -31,16 +31,17 @@ use crate::iccw::{self, D50, Tag};
 use crate::link::{Link, LinkError, LinkErrorKind, Model, Space};
 use crate::quant::{Intent, path_c, path_k};
 
-/// Y-строка матрицы RGB маски (§8.3). Происхождение — замер выхода gs: с этими числами
-/// все строки RGB замера З1 совпадают, а каждый сосед ±1/65536 (шаг s15Fixed16 профиля)
-/// любой из трёх компонент ломает хотя бы одну (тест `y_row_neighbours_break_rgb`).
+/// The Y row of the RGB mask matrix (§8.3). Origin — a measurement of the gs output: with these
+/// numbers all the RGB rows of the Z1 measurement match, and each neighbour ±1/65536 (the
+/// s15Fixed16 step of the profile) of any of the three components breaks at least one (the test
+/// `y_row_neighbours_break_rgb`).
 pub(crate) const Y_ROW: [f64; 3] = [0.311096, 0.625656, 0.063217];
 
-/// Выход B2A0 по K — точка чёрного CMYK маски для BPC (§8.3: подбор по выходу gs,
-/// 65308 и 65309 дают полное совпадение).
+/// The B2A0 output at K — the CMYK black point of the mask for BPC (§8.3: fitted to the gs output,
+/// 65308 and 65309 give a full match).
 pub(crate) const BLACK_K: u16 = 65308;
 
-/// Y узла PostScript-перевода CMYK → RGB → Y (§8.3), в `f64`.
+/// Y of a node of the PostScript conversion CMYK → RGB → Y (§8.3), in `f64`.
 pub(crate) fn y_ps(c: f64, m: f64, y: f64, k: f64) -> f64 {
     let r = 1.0 - (c + k).min(1.0);
     let g = 1.0 - (m + k).min(1.0);
@@ -48,7 +49,7 @@ pub(crate) fn y_ps(c: f64, m: f64, y: f64, k: f64) -> f64 {
     Y_ROW[0] * r + Y_ROW[1] * g + Y_ROW[2] * b
 }
 
-/// Профиль серого маски.
+/// The gray profile of the mask.
 pub(crate) fn gray_bytes() -> Vec<u8> {
     iccw::profile(
         b"mntr",
@@ -67,8 +68,8 @@ pub(crate) fn gray_bytes() -> Vec<u8> {
     )
 }
 
-/// Профиль RGB маски с Y-строкой `y`. X и Z основных на серый не влияют (§8.3); здесь
-/// — строки sRGB, приведённого к D50.
+/// The RGB profile of the mask with the Y row `y`. X and Z of the primaries do not affect gray
+/// (§8.3); here — the rows of sRGB adapted to D50.
 pub(crate) fn rgb_bytes(y: [f64; 3]) -> Vec<u8> {
     const X: [f64; 3] = [0.436075, 0.385065, 0.143080];
     const Z: [f64; 3] = [0.013932, 0.097104, 0.714173];
@@ -85,8 +86,8 @@ pub(crate) fn rgb_bytes(y: [f64; 3]) -> Vec<u8> {
     iccw::profile(b"mntr", b"RGB ", b"XYZ ", &tags)
 }
 
-/// Профиль CMYK маски: Y узла — формула PostScript; `black` — выход B2A0 по K (`None` —
-/// без B2A0, откат).
+/// The CMYK profile of the mask: Y of a node — the PostScript formula; `black` — the B2A0 output at
+/// K (`None` — without B2A0, a rollback).
 pub(crate) fn cmyk_bytes(black: Option<u16>) -> Vec<u8> {
     let mut clut = Vec::with_capacity(625 * 3);
     let level = |i: usize| i as f64 / 4.0;

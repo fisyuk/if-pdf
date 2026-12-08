@@ -1,26 +1,26 @@
 #!/bin/bash
-# Сборка шрифтов подстановки невстроенных Symbol и ZapfDingbats (бриф S1-74, Р2–Р4):
-# PDFESymbol-Regular.pfa, PDFEDingbats-Regular.pfa. Средство подготовки, не часть сборки движка:
-# fontTools 4.60.1 (MIT) — в venv вне репозитория.
+# Build of the substitution fonts for the non-embedded Symbol and ZapfDingbats (brief S1-74, R2–R4):
+# PDFESymbol-Regular.pfa, PDFEDingbats-Regular.pfa. A preparation tool, not part of the engine build:
+# fontTools 4.60.1 (MIT) — in a venv outside the repository.
 #
-#   make.sh <venv> <загрузки> <рабочая папка> [<папка выхода>]
+#   make.sh <venv> <downloads> <working folder> [<output folder>]
 #
 # venv:      python3 -m venv <venv> && <venv>/bin/pip install fonttools==4.60.1
-# загрузки:  dejavu-fonts-ttf-2.37.tar.bz2, Symbol.afm, ZapfDingbats.afm, MustRead.html —
-#            адреса и суммы в UPSTREAM. AGL glyphlist.txt, zapfdingbats.txt — из ../agl/.
-# Выход (по умолчанию — папка этого скрипта): два .pfa, LICENSE, Symbol.afm, ZapfDingbats.afm,
-# MustRead.html (побайтно), SHA256SUMS.
+# downloads: dejavu-fonts-ttf-2.37.tar.bz2, Symbol.afm, ZapfDingbats.afm, MustRead.html —
+#            addresses and sums in UPSTREAM. AGL glyphlist.txt, zapfdingbats.txt — from ../agl/.
+# Output (by default the folder of this script): two .pfa, LICENSE, Symbol.afm, ZapfDingbats.afm,
+# MustRead.html (byte for byte), SHA256SUMS.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 V=$1; D=$2; W=$3; OUT=${4:-$HERE}
 PY="$V/bin/python -I"
-check() { [ "$(shasum -a 256 "$1" | cut -d' ' -f1)" = "$2" ] || { echo "SHA-256 не тот: $1" >&2; exit 1; }; }
+check() { [ "$(shasum -a 256 "$1" | cut -d' ' -f1)" = "$2" ] || { echo "SHA-256 mismatch: $1" >&2; exit 1; }; }
 check "$D/dejavu-fonts-ttf-2.37.tar.bz2" fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7
 check "$D/Symbol.afm" 13eeef80def2f9a8d3a31a980731376823e8b48340ff3891ffc1cc0299c0b4fe
 check "$D/ZapfDingbats.afm" d3e7b9f6366ab0df06acbb217c8586c5962ff2efbd4e1b5566c7eaf5b745dd41
 check "$D/MustRead.html" b226bfc00e1b8b8a80c7b3cfbbc322d13b4b0401f94cdeafdd93b2210ad802eb
 ( cd "$HERE/../agl" && shasum -a 256 -c --quiet SHA256SUMS )
-[ "$($PY -c 'import fontTools; print(fontTools.version)')" = 4.60.1 ] || { echo "нужен fontTools 4.60.1" >&2; exit 1; }
+[ "$($PY -c 'import fontTools; print(fontTools.version)')" = 4.60.1 ] || { echo "fontTools 4.60.1 is needed" >&2; exit 1; }
 mkdir -p "$W" "$OUT"
 tar -xjf "$D/dejavu-fonts-ttf-2.37.tar.bz2" -C "$W" \
   dejavu-fonts-ttf-2.37/ttf/DejaVuSans.ttf dejavu-fonts-ttf-2.37/LICENSE

@@ -1,12 +1,11 @@
-//! Предикторы Flate и LZW (ISO 32000-1, §7.4.4.4, табл. 10) потоковым переходником на
-//! выходе последнего звена цепочки (бриф S1-17, Р4; `research/24` §6.5): держит одну
-//! прошлую строку и отдаёт строки дальше по мере распаковки.
+//! Flate and LZW predictors (ISO 32000-1, §7.4.4.4, Table 10) as a streaming adapter on the output
+//! of the last link of the chain (brief S1-17, R4; `research/24` §6.5): holds one previous row and
+//! passes rows on as decompression goes.
 //!
-//! - TIFF 2: разность по компонентам по модулю 2^BPC (1, 2, 4, 8, 16; 16 — старший байт
-//!   первым).
-//! - PNG 10–15: строку открывает байт-тег 0–4, он и решает фильтр, а не число
-//!   `/Predictor`; тег 5 и больше — ошибка после отданных строк.
-//! - Неполная последняя строка не отдаётся.
+//! - TIFF 2: a difference by components modulo 2^BPC (1, 2, 4, 8, 16; for 16 the high byte first).
+//! - PNG 10–15: a row opens with a tag byte 0–4, it decides the filter, not the number
+//!   `/Predictor`; a tag of 5 or more is an error after the rows already passed.
+//! - An incomplete last row is not passed.
 
 use crate::error::{Error, limit, malformed};
 
@@ -75,21 +74,21 @@ impl Predictor {
     }
 }
 
-/// Переходник: копит строку, восстанавливает её и отдаёт.
+/// The adapter: accumulates a row, restores it and passes it on.
 pub(super) struct Unpredict {
     predictor: Predictor,
-    /// Строка входа: у PNG — тег и данные.
+    /// An input row: for PNG — the tag and the data.
     row: Vec<u8>,
     filled: usize,
     previous: Vec<u8>,
-    /// Новая строка PNG до обмена с `previous`.
+    /// A new PNG row before the exchange with `previous`.
     current: Vec<u8>,
-    /// Ошибка строки: дальше ничего не отдаётся.
+    /// A row error: nothing is passed on after it.
     pub(super) error: Option<Error>,
 }
 
 impl Unpredict {
-    /// Строка длиннее `budget` — отказ до выделения.
+    /// A row longer than `budget` — a refusal before allocation.
     pub(super) fn new(predictor: Predictor, budget: usize) -> Result<Self, Error> {
         let data = predictor.row_bytes();
         let input = data + u64::from(predictor.kind == PredictorKind::Png);
@@ -134,7 +133,7 @@ impl Unpredict {
         }
     }
 
-    /// TIFF 2: строка восстанавливается в `previous`.
+    /// TIFF 2: the row is restored in `previous`.
     fn tiff(&mut self) {
         let p = self.predictor;
         let row = &self.row;
@@ -182,8 +181,8 @@ impl Unpredict {
         }
     }
 
-    /// PNG: тег строки решает фильтр (RFC 2083, §6). Новая строка пишется в
-    /// `current` по прошлой `previous`, затем они меняются местами.
+    /// PNG: the row tag decides the filter (RFC 2083, §6). The new row is written to `current` by
+    /// the previous `previous`, then they are swapped.
     fn png(&mut self) -> Result<(), Error> {
         let bpp = self.predictor.pixel_bytes();
         let (tag, data) = self

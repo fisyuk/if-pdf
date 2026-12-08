@@ -1,15 +1,15 @@
-//! Правка на месте (бриф S1-53, П1а, «Проверки»): выход = вход, где заменены (удалены)
-//! только байты `span` (`whole`); повторный разбор даёт новое значение, прочие свойства —
-//! те же значения. Пакеты UTF-8 (с меткой и без), UTF-16BE, UTF-16LE.
+//! In-place edit (brief S1-53, P1a, 'Checks'): the output = the input with only the bytes of `span`
+//! (`whole`) replaced (removed); a repeated parse gives the new value, the other properties the
+//! same values. UTF-8 packets (with a mark and without), UTF-16BE, UTF-16LE.
 use ifpdf_xmp::{ErrorKind, Form, Packet, Property, Value, parse, remove, set_text};
 
 const PDF: &str = "http://ns.adobe.com/pdf/1.3/";
 const XMP: &str = "http://ns.adobe.com/xap/1.0/";
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 
-/// Пакет с обёрткой и заполнителем: свойство-атрибут `pdf:Trapped`, элементы
-/// `xmp:ModifyDate`, `xmp:CreateDate` (не ASCII рядом — проверка смещений UTF-16),
-/// массив `dc:title`, пустой элемент `xmp:Label`.
+/// A packet with a wrapper and padding: the attribute property `pdf:Trapped`, the elements
+/// `xmp:ModifyDate`, `xmp:CreateDate` (non-ASCII next to it: a check of UTF-16 offsets), the array
+/// `dc:title`, the empty element `xmp:Label`.
 fn packet_text() -> String {
     format!(
         "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
@@ -49,7 +49,7 @@ fn encode(text: &str, enc: Enc) -> Vec<u8> {
     }
 }
 
-/// Байты входа в кодировке `enc` — текстом.
+/// The bytes of the input in the encoding `enc`, as text.
 fn decode(bytes: &[u8], enc: Enc) -> String {
     match enc {
         Enc::Utf8 | Enc::Utf8Bom => String::from_utf8(bytes.to_vec()).unwrap(),
@@ -70,7 +70,7 @@ fn get<'a>(packet: &'a Packet, uri: &str, name: &str) -> &'a Property {
     packet.get(uri, name).unwrap_or_else(|| panic!("{name}"))
 }
 
-/// Значения всех верхних свойств, кроме (`uri`, `name`).
+/// The values of all top properties except (`uri`, `name`).
 fn others(packet: &Packet, uri: &str, name: &str) -> Vec<(String, String, Value)> {
     packet
         .properties()
@@ -80,12 +80,12 @@ fn others(packet: &Packet, uri: &str, name: &str) -> Vec<(String, String, Value)
         .collect()
 }
 
-/// Выход отличается от входа только на месте `range`: голова и хвост — те же байты.
+/// The output differs from the input only at `range`: the head and the tail are the same bytes.
 fn only_changed(before: &[u8], after: &[u8], range: &std::ops::Range<usize>) {
-    assert_eq!(after[..range.start], before[..range.start], "голова");
+    assert_eq!(after[..range.start], before[..range.start], "head");
     let tail = before.len() - range.end;
     assert!(after.len() >= range.start + tail);
-    assert_eq!(after[after.len() - tail..], before[range.end..], "хвост");
+    assert_eq!(after[after.len() - tail..], before[range.end..], "tail");
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn set_text_refuses_non_text_and_empty_tag() {
     assert_eq!(error.kind, ErrorKind::Unsupported);
     let error = set_text(&bytes, &packet, get(&packet, PDF, "Trapped"), "\u{1}").unwrap_err();
     assert_eq!(error.kind, ErrorKind::Unsupported);
-    // Свойство не из этих байтов: место вне входа.
+    // A property not from these bytes: a place outside the input.
     let short = &bytes[..10];
     let error = set_text(short, &packet, get(&packet, XMP, "ModifyDate"), "x").unwrap_err();
     assert_eq!(error.kind, ErrorKind::Argument);

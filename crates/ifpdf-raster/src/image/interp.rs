@@ -1,14 +1,13 @@
-//! `/Interpolate`: когда включается (§4.1), прямоугольник на устройстве (§4.2), признак
-//! уменьшения и включение сглаживающего увеличения у `ImageMask` (§4.3).
+//! `/Interpolate`: when it turns on (§4.1), the rectangle on the device (§4.2), the reduction flag
+//! and turning on smoothing enlargement for `ImageMask` (§4.3).
 
 use std::ops::Range;
 
 use super::place::{Context, Orientation, Placement};
 use crate::region::PixelRect;
 
-/// Округление `fixed` к пикселю с правилом ½ у отрицательных (§4.2,
-/// `round_to_pixel`): (v + 127) >> 8, кроме отрицательного v с дробью ровно ½ —
-/// тогда ⌊v/256⌋ + 1.
+/// Rounding of `fixed` to a pixel with the ½ rule for negatives (§4.2, `round_to_pixel`):
+/// (v + 127) >> 8, except a negative v with a fraction of exactly ½ — then ⌊v/256⌋ + 1.
 pub(crate) fn round_to_pixel(v: i64) -> i64 {
     if v < 0 && v & 255 == 128 {
         (v >> 8) + 1
@@ -111,7 +110,8 @@ impl Placement {
                 let wout = if by_extent {
                     width(rx)
                 } else {
-                    // Откат: правый край по правилу центра от края, а не от ширины.
+                    // Rollback: the right edge by the centre rule from the edge, not from the
+                    // width.
                     (((left + rx.abs() + 127) >> 8) - x0).max(0) as u32
                 };
                 let hout = width(cy);

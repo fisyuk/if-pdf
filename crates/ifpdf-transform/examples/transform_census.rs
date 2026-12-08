@@ -1,109 +1,114 @@
-//! Перепись корпуса S1-52, шаг 0 посадки П1а (бриф, «Шаги», 0): строка на страницу.
+//! Census of the S1-52 corpus, step 0 of part P1a (brief, 'Steps', 0): a line per page.
 //!
-//! `cargo run -p ifpdf-transform --example transform_census -- <список>` — список строк
-//! `метка\tпуть` (переписи S1-49, `corpus-private/s149/{pub,web,prod}.tsv`); прогон с
-//! таймаутом и параллельно — `docs/tasks/S1-52/method/s152_census_run.py`, сводка —
+//! `cargo run -p ifpdf-transform --example transform_census -- <list>` — a list of lines
+//! `label\tpath` (censuses of S1-49, `corpus-private/s149/{pub,web,prod}.tsv`); a run with a
+//! timeout and in parallel — `docs/tasks/S1-52/method/s152_census_run.py`, the summary —
 //! `s152_census_agg.py`.
 //!
-//! Проход — `Interpreter::run` с печатными аннотациями (все вызовы, повторы не
-//! пропускаются); места в группах мягких масок не считаются (Т6). Пространство цвета — то,
-//! что интерпретатор держит в состоянии после замены `/Default*` (§8.6.5.6).
+//! The pass is `Interpreter::run` with printing annotations (all calls, repeats are not
+//! skipped); places in soft mask groups are not counted (T6). The colour space is what
+//! the interpreter holds in its state after the `/Default*` substitution (§8.6.5.6).
 //!
-//! Столбцы TSV: метка, страница (с 1), затем `ключ=значение`:
-//! - виды П1а (число покрасок вне масок): `rgb` (DeviceRGB), `icc1`, `icc3`, `icc4`
-//!   (ICCBased с профилем ≠ P), `iccp` (ICCBased = P, Т3), `lab`, `cal` (CalGray, CalRGB);
-//!   `rgbop` — исполненных `rg`/`RG`, `rgbcs` — `/DeviceRGB cs`/`CS` операндом;
-//!   `default` — область с `/Default*`, заменившим Device-цвет (`Outcome::default_applied`);
-//! - виды следующих посадок (п. 10 брифа): `indexed`, `patbase`, `sep`, `devn`, `nchan`
-//!   (с переводимой базой или запасным), `groupcs` (группа с `/CS` ≠ цели вне масок),
-//!   `image` (изображение в переводимом пространстве), `shading` (`sh` и узор типа 2); `opm` — покраска в
-//!   переводимом пространстве или ICC = P под действующим флагом наложения и `OPM 1`
-//!   (кандидат п. 7: нуль после перевода перепись не считает — верхняя граница);
-//! - признаки отказов П1а: `mask` — поток с переводимым цветом, исполненный и в маске
-//!   (п. 6), `maskres` — словарь ресурсов, в котором ищут пространство и в маске, и вне её
-//!   (верхняя граница п. 6); `context` — место установки цвета (span), которое по всем
-//!   вызовам документа видит разные намерения или разные источники Device-цвета (п. 3,
-//!   верхняя граница: одинаковые записанные байты перепись не сравнивает); `ubpc` —
-//!   `ExtGState` с ключом `/UseBlackPtComp` в ресурсах покраски (п. 5); `needapp` —
-//!   `/NeedAppearances true` (п. 9, на весь документ);
-//! - потоки без вызовов (п. 3; корни и обход — как `run.rs` и `lexical.rs`): `unp` — виды
-//!   непечатных аннотаций, `down` — `/D`, `roll` — `/R`, `as` — невыбранные состояния `/N`,
-//!   `unused` — формы ресурсов страницы и (по цепочке) вошедших форм, сами не вошедшие; у
-//!   каждого `…rgb` — из них с переводимым цветом видов П1а (DeviceRGB, ICCBased, Lab, Cal —
-//!   оператором или по имени ресурса) в самом потоке, вызванных им формах и не вошедших
-//!   формах его ресурсов (лексически); `uncnext` — корни с видами следующих посадок там же
-//!   (изображение и `sh` в переводимом пространстве, Indexed, Pattern, Separation, DeviceN
-//!   с переводимой базой, узор, шрифт Type 3: лексический путь им отказывает);
-//! - подробности видов П1б (бриф П1б, шаг 0; число покрасок): `idx.<база>`, `pat.<база>`,
-//!   `sep.<запасное>`, `devn.<запасное>`, `nchan.<запасное>` — и с непереводимой базой или
-//!   запасным (`dgray`, `dcmyk` — Device без `/Default*` потока, `dgrayd`, `dcmykd`, `rgbd` —
-//!   с ним, `rgb`, `icc1`, `icc3`, `icc4`, `iccp` (= P), `icclab` (ICCBased с профилем Lab),
-//!   `lab`, `cal`, `idx`, `sep`, `devn`, `pat`, `other`); `idxhi` — наибольшее hival + 1,
-//!   `idxshort` — таблица короче (hival + 1)·m; `fn0`, `fn2`, `fn3`, `fn4`, `fnx` — тип функции
-//!   запасного; `nmax` — наибольшее n DeviceN; `nsamp` — n от 7 до 20 (`transform.sampled`),
-//!   `nbig` — n > 20; `proc.<вид>` — `/Process /ColorSpace` DeviceN (вид — как у запасного);
-//!   `colorants` — записи `/Colorants` с переводимым запасным, `col.<запасное>` — по видам;
-//!   признаки отказов П1б п. 4: `alab` — переводимое запасное или запись `/Colorants` с
-//!   профилем Lab, `procbad` — `/Process` не DeviceCMYK и не P; `opm1b` — узор с переводимой
-//!   базой под действующим флагом наложения и `OPM 1` (верхняя граница, бриф П1б,
-//!   «Наложение»); `image1b`, `shading1b` — изображение и шейдинг в пространстве П1б с
-//!   переводом (п. 7); `mask`, `maskres`, `context` считают и виды П1б;
-//! - документ: `oi` — output intent с профилем ≠ P (число), `pdfx`, `pdfa` — заявления
-//!   (`/GTS_PDFXVersion`; XMP — по URI пространств имён, Т10); аннотации страницы — `da`,
-//!   `mk`, `c`, `ic` (записи `/DA`, `/MK`, `/C`, `/IC`);
-//! - `error` — отказ открытия или прогона (код).
+//! TSV columns: label, page (from 1), then `key=value`:
+//! - kinds of P1a (the number of paintings outside masks): `rgb` (DeviceRGB), `icc1`, `icc3`,
+//!   `icc4` (ICCBased with a profile ≠ P), `iccp` (ICCBased = P, T3), `lab`, `cal` (CalGray,
+//!   CalRGB); `rgbop` — executed `rg`/`RG`, `rgbcs` — `/DeviceRGB cs`/`CS` as the operand;
+//!   `default` — a scope with a `/Default*` that replaced a Device colour
+//!   (`Outcome::default_applied`);
+//! - kinds of the next parts (item 10 of the brief): `indexed`, `patbase`, `sep`, `devn`, `nchan`
+//!   (with a convertible base or alternate), `groupcs` (a group with `/CS` ≠ the target outside
+//!   masks), `image` (an image in a convertible space), `shading` (`sh` and a type 2 pattern);
+//!   `opm` — a painting in a convertible space or ICC = P under an effective overprint flag and
+//!   `OPM 1` (candidate of item 7: a zero after conversion is not counted by the census — an upper
+//!   bound);
+//! - refusal signs of P1a: `mask` — a stream with a convertible colour, executed in a mask too
+//!   (item 6), `maskres` — a resource dictionary in which a space is looked up both in a mask and
+//!   outside it (upper bound of item 6); `context` — a colour-setting place (span) that sees,
+//!   across all calls of the document, different intents or different Device colour sources (item
+//!   3, an upper bound: the census does not compare identical written bytes); `ubpc` — an
+//!   `ExtGState` with the key `/UseBlackPtComp` in the painting resources (item 5); `needapp` —
+//!   `/NeedAppearances true` (item 9, for the whole document);
+//! - streams without calls (item 3; roots and traversal — as `run.rs` and `lexical.rs`): `unp` —
+//!   kinds of non-printing annotations, `down` — `/D`, `roll` — `/R`, `as` — unselected states of
+//!   `/N`, `unused` — forms of the page resources and (along the chain) of the forms entered,
+//!   themselves not entered; for each `…rgb` — those of them with a convertible colour of the P1a
+//!   kinds (DeviceRGB, ICCBased, Lab, Cal — by an operator or by a resource name) in the stream
+//!   itself, the forms it calls and the forms of its resources not entered (lexically); `uncnext` —
+//!   roots with the kinds of the next parts in the same places (an image and `sh` in a convertible
+//!   space, Indexed, Pattern, Separation, DeviceN with a convertible base, a pattern, a Type 3
+//!   font: the lexical path refuses them);
+//! - details of the P1b kinds (brief P1b, step 0; the number of paintings): `idx.<base>`,
+//!   `pat.<base>`, `sep.<alternate>`, `devn.<alternate>`, `nchan.<alternate>` — and with a
+//!   non-convertible base or alternate (`dgray`, `dcmyk` — Device without the stream's `/Default*`,
+//!   `dgrayd`, `dcmykd`, `rgbd` — with it, `rgb`, `icc1`, `icc3`, `icc4`, `iccp` (= P), `icclab`
+//!   (ICCBased with a Lab profile), `lab`, `cal`, `idx`, `sep`, `devn`, `pat`, `other`); `idxhi` —
+//!   the greatest hival + 1, `idxshort` — a table shorter than (hival + 1)·m; `fn0`, `fn2`, `fn3`,
+//!   `fn4`, `fnx` — the function type of the alternate; `nmax` — the greatest n of DeviceN; `nsamp`
+//!   — n from 7 to 20 (`transform.sampled`), `nbig` — n > 20; `proc.<kind>` — `/Process
+//!   /ColorSpace` of DeviceN (the kind as for the alternate); `colorants` — `/Colorants` entries
+//!   with a convertible alternate, `col.<alternate>` — by kinds; refusal signs of P1b item 4:
+//!   `alab` — a convertible alternate or a `/Colorants` entry with a Lab profile, `procbad` —
+//!   `/Process` neither DeviceCMYK nor P; `opm1b` — a pattern with a convertible base under an
+//!   effective overprint flag and `OPM 1` (an upper bound, brief P1b, 'Overprint'); `image1b`,
+//!   `shading1b` — an image and a shading in a P1b space with a conversion (item 7); `mask`,
+//!   `maskres`, `context` count the P1b kinds too;
+//! - document: `oi` — an output intent with a profile ≠ P (a number), `pdfx`, `pdfa` — claims
+//!   (`/GTS_PDFXVersion`; XMP — by the URIs of the namespaces, T10); page annotations — `da`, `mk`,
+//!   `c`, `ic` (entries `/DA`, `/MK`, `/C`, `/IC`);
+//! - `error` — an open or run refusal (the code).
 //!
-//! Модель (S1-72 П1, бриф п. 12): `transform_census [--model cmyk|gray|rgb] [--p <профиль>]
-//! <список>`; по умолчанию `cmyk` (вывод прежний байт в байт), P — встроенный CMYK, у `gray` —
-//! `sGrey-v4.icc`, у `rgb` — `sRGB.icc` (`crates/ifpdf-color/profiles/`). Виды — по модели
-//! (свои, не из крейта; S1-72 `design.md`, Р2): у `gray` и `rgb` ещё `cmyk` (DeviceCMYK),
-//! `calcmyk` (CalCMYK), `cmykop` (`k`/`K`), `cmykcs` (`/DeviceCMYK cs`); у `rgb` DeviceRGB,
-//! `rg` и `/DeviceRGB cs` не считаются; `iccp` — ICCBased с N модели и профилем P;
-//! DeviceGray вне `/Default*` не переводится ни одной моделью. `opm` у `gray` и `rgb` — покраска
-//! под действующим флагом наложения при любом `OPM` («наложение», бриф п. 12: такие страницы —
-//! без ворот). Потоки без вызовов (`…rgb`) — переводимое по модели.
+//! Model (S1-72 P1, brief item 12): `transform_census [--model cmyk|gray|rgb] [--p <profile>]
+//! <list>`; `cmyk` by default (the output is as before, byte for byte), P is the built-in CMYK, for
+//! `gray` it is `sGrey-v4.icc`, for `rgb` `sRGB.icc` (`crates/ifpdf-color/profiles/`). Kinds are by
+//! model (their own, not from the crate; S1-72 `design.md`, R2): for `gray` and `rgb` also `cmyk`
+//! (DeviceCMYK), `calcmyk` (CalCMYK), `cmykop` (`k`/`K`), `cmykcs` (`/DeviceCMYK cs`); for `rgb`
+//! DeviceRGB, `rg` and `/DeviceRGB cs` are not counted; `iccp` — ICCBased with the model's N and
+//! profile P; DeviceGray outside `/Default*` is converted by no model. `opm` for `gray` and `rgb`
+//! is a painting under an effective overprint flag at any `OPM` ('overprint', brief item 12: such
+//! pages are without a gate). Streams without calls (`…rgb`) — what is convertible by the model.
 //!
-//! Столбцы П1в (бриф П1в, шаг 0в; группа — `/Group` страницы, формы, вида аннотации вне
-//! масок; пространство — `/CS`, без него `/ColorSpace`):
-//! - `grp.<место>.<пространство>` — входы в группы с пространством: место `page`, `formi`
-//!   (форма с `/I true`), `formn` (без него), `lex` (поток без вызовов, по потоку);
-//!   пространство `dgray`, `drgb`, `dcmyk` (Device; с суффиксом `d` — под `/Default*` своего
-//!   семейства в ресурсах содержимого группы, у формы без своих — вызывающего), `icc1`,
-//!   `icc3`, `icc4` (≠ P), `icc1p`, `icc3p`, `icc4p` (N модели и профиль P), `cal`, `lab`,
-//!   `other`; `grpcsonly` — пространство только из `/ColorSpace`; действующая группа —
-//!   страницы (при любом `/I`) и изолированной формы (п. 1);
-//! - признаки отказов П1в: `grpcie` — перевод (покраска, изображение, шейдинг), у которого
-//!   ближайшая действующая группа CIE с N модели (Device-группы не прерывают) ≠ P (Т6 (а),
-//!   `Keep`); `grpdef` — действующая группа с Device-пространством под `/Default*` его
-//!   семейства или группа ≠ имени Device модели под `/Default*` модели (верхняя граница:
-//!   переводимость `/Default*` не проверяется); `grpmask` — словарь группы или поток формы,
-//!   которые `Replace` правит, достижимые из мягкой маски; `grpopm` — DeviceCMYK под флагом
-//!   и `OPM 1` в ближайшей действующей группе, которую `Replace` делает DeviceCMYK (только
-//!   `cmyk`); `grpdev` — покраска в Device-пространстве модели под ближайшей CIE-группой
-//!   модели ≠ P; `keepshared` — потоки с переводом вне области `KeepContent` (группа ≠ цели и
-//!   всё внутри) и словари ресурсов с переводимым пространством вне её, исполненные и в ней;
-//!   `keepinh` — покраска в области переводимым цветом, установленным до входа в неё (Т6
-//!   (г)); `maskinh` — то же в мягкой маске (`QUEUE.md` 2026-12-05);
-//! - наложение (`cmyk`): `opm.path`, `opm.text`, `opm.do`, `opm.bi` — `opm` по видам
-//!   (трафарет — `Do` или `BI`); `opmicc` — ICCBased = P под флагом и `OPM 1`; `opmidx` —
-//!   Indexed с переводимой базой там же (верхняя граница: нуль элемента не проверяется);
-//!   `opmsc` — места установки цвета под правилом `Visible`, где правка установки
-//!   невозможна (после неё до установки пространства канала — `sc`/`scn` канала, форма или
-//!   глиф Type 3; или та же установка красит и вне правила); `opmlex` — поток без вызовов с
-//!   переводимым цветом и `gs` с `/OPM 1` (лексически); `grpmaskgwg` — группы в мягких
-//!   масках с `/CS` ≠ DeviceCMYK (у `/G` маски Luminosity — и ≠ DeviceGray; GWG 2015 §4.25).
+//! Columns of P1v (brief P1v, step 0v; a group is the `/Group` of a page, a form, an annotation
+//! appearance outside masks; a space is `/CS`, without it `/ColorSpace`):
+//! - `grp.<place>.<space>` — entries into groups with a space: the place `page`, `formi` (a form
+//!   with `/I true`), `formn` (without it), `lex` (a stream without calls, by the stream); the
+//!   space `dgray`, `drgb`, `dcmyk` (Device; with the suffix `d` — under the `/Default*` of its own
+//!   family in the resources of the group's content, for a form without its own — the caller's),
+//!   `icc1`, `icc3`, `icc4` (≠ P), `icc1p`, `icc3p`, `icc4p` (the model's N and profile P), `cal`,
+//!   `lab`, `other`; `grpcsonly` — a space only from `/ColorSpace`; the effective group is the
+//!   page's (at any `/I`) and an isolated form's (item 1);
+//! - refusal signs of P1v: `grpcie` — a conversion (a painting, an image, a shading) whose nearest
+//!   effective group is CIE with the model's N (Device groups do not interrupt) ≠ P (T6 (a),
+//!   `Keep`); `grpdef` — an effective group with a Device space under the `/Default*` of its family
+//!   or a group ≠ the name of the model's Device under the model's `/Default*` (an upper bound: the
+//!   convertibility of `/Default*` is not checked); `grpmask` — a group dictionary or a form stream
+//!   that `Replace` edits, reachable from a soft mask; `grpopm` — DeviceCMYK under the flag and
+//!   `OPM 1` in the nearest effective group that `Replace` makes DeviceCMYK (only `cmyk`); `grpdev`
+//!   — a painting in the model's Device space under the nearest CIE group of the model ≠ P;
+//!   `keepshared` — streams with a conversion outside the `KeepContent` scope (a group ≠ the target
+//!   and everything inside) and resource dictionaries with a convertible space outside it, executed
+//!   in it too; `keepinh` — a painting in the scope with a convertible colour set before entering
+//!   it (T6 (g)); `maskinh` — the same in a soft mask (`QUEUE.md` 2026-12-05);
+//! - overprint (`cmyk`): `opm.path`, `opm.text`, `opm.do`, `opm.bi` — `opm` by kinds (a stencil is
+//!   `Do` or `BI`); `opmicc` — ICCBased = P under the flag and `OPM 1`; `opmidx` — Indexed with a
+//!   convertible base likewise (an upper bound: the zero of an element is not checked); `opmsc` —
+//!   colour-setting places under the `Visible` rule where editing the setting is impossible (after
+//!   it, before the channel's space is set — `sc`/`scn` of the channel, a form or a Type 3 glyph;
+//!   or the same setting also paints outside the rule); `opmlex` — a stream without calls with a
+//!   convertible colour and a `gs` with `/OPM 1` (lexically); `grpmaskgwg` — groups in soft masks
+//!   with `/CS` ≠ DeviceCMYK (for the `/G` of a Luminosity mask — and ≠ DeviceGray; GWG 2015
+//!   §4.25).
 //!
-//! Плашки через API (бриф П1г, шаг 2а): `--inks <шаблоны>` (через запятую; `all` —
-//! `Convert { inks: ["*"] }`). У страниц с плашками (`sep`, `devn`, `nchan`) — страница-документ
-//! (прочие страницы сняты, как у стенда), план `ifpdf_inks::plan_to` с правилом «ICC в файле =
-//! P» (`ifpdf_transform::same_profile`, P переписи) и `run` с планом стенда (`cmyk`, `Keep`) и
-//! `inks`, без рендера:
-//! - `inkdef.<выход>` — заменяемые записи `/ColorSpace` по виду выхода (`cmyk`, `procn`,
-//!   `gray`, `alt` — запасное как есть), `inkimg.<выход>`, `inksh.<выход>` — изображения и
-//!   шейдинги; `inkcol` — заменяемые DeviceN с непустым `/Colorants` (верхняя граница
-//!   записей П1б); `inkplanerr=<код>` — отказ плана;
-//! - `inkrun=ok` или `inkrun=<код>`; при отказе `inkref.<вид>=1` — виды из текста отказа
-//!   (без приставки «not supported yet: », через `; `, пробелы — `_`).
+//! Spot colourants through the API (brief P1g, step 2a): `--inks <patterns>` (separated by commas;
+//! `all` — `Convert { inks: ["*"] }`). For pages with spot colourants (`sep`, `devn`, `nchan`) — a
+//! page document (other pages removed, as in the stand), the plan `ifpdf_inks::plan_to` with the
+//! rule 'ICC in the file = P' (`ifpdf_transform::same_profile`, the census's P) and `run` with the
+//! stand's plan (`cmyk`, `Keep`) and `inks`, without rendering:
+//! - `inkdef.<output>` — replaced `/ColorSpace` entries by the kind of output (`cmyk`, `procn`,
+//!   `gray`, `alt` — the alternate as is), `inkimg.<output>`, `inksh.<output>` — images and
+//!   shadings; `inkcol` — replaced DeviceN with a non-empty `/Colorants` (an upper bound of the P1b
+//!   entries); `inkplanerr=<code>` — a plan refusal;
+//! - `inkrun=ok` or `inkrun=<code>`; on refusal `inkref.<kind>=1` — the kinds from the refusal text
+//!   (without the prefix 'not supported yet: ', separated by `; `, blanks become `_`).
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::process::ExitCode;
@@ -117,10 +122,10 @@ use ifpdf_content::{
 use ifpdf_model::filter::Work;
 use ifpdf_model::{Body, Bytes, Category, Dict, Document, Limits, ObjId, Object, Page};
 
-/// Предел распаковки профиля и XMP переписи.
+/// Limit of unpacking a profile and the XMP of the census.
 const DECODE: usize = 64 << 20;
 
-/// Модель переписи (S1-72 П1).
+/// Census model (S1-72 P1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Model {
     Cmyk,
@@ -138,7 +143,7 @@ impl Model {
         }
     }
 
-    /// Число компонент Device-пространства модели.
+    /// Number of components of the model's Device space.
     fn components(self) -> u8 {
         match self {
             Model::Cmyk => 4,
@@ -147,7 +152,7 @@ impl Model {
         }
     }
 
-    /// P по умолчанию: встроенный CMYK, `sGrey-v4`, `sRGB`.
+    /// Default P: the built-in CMYK, `sGrey-v4`, `sRGB`.
     pub(crate) fn default_p(self) -> &'static [u8] {
         match self {
             Model::Cmyk => ifpdf_color::builtin_cmyk_profile(),
@@ -157,7 +162,7 @@ impl Model {
     }
 }
 
-/// Модель и P прогона.
+/// Model and P of the run.
 pub(crate) struct Target {
     pub(crate) model: Model,
     pub(crate) p: Vec<u8>,
@@ -165,18 +170,18 @@ pub(crate) struct Target {
 
 static TARGET: OnceLock<Target> = OnceLock::new();
 
-/// Шаблоны `--inks` (бриф П1г, шаг 2а); `None` — ключа нет.
+/// Patterns of `--inks` (brief P1g, step 2a); `None` — no key.
 static INKS: OnceLock<Option<Vec<String>>> = OnceLock::new();
 
-/// `--run` (бриф П1д–П3, шаг 0.2): `run` стенда на каждой странице-документе.
+/// `--run` (brief P1d–P3, step 0.2): the stand's `run` on each page document.
 static RUN: OnceLock<bool> = OnceLock::new();
 
-/// Шаблоны `--inks`: `all` — `["*"]`, иначе через запятую.
+/// Patterns of `--inks`: `all` — `["*"]`, otherwise separated by commas.
 pub(crate) fn inks() -> Option<&'static [String]> {
     INKS.get_or_init(|| None).as_deref()
 }
 
-/// Задать модель и P до первой переписи; повтор не действует.
+/// Set the model and P before the first census; a repeat has no effect.
 pub(crate) fn set_target(model: Model, p: Option<Vec<u8>>) {
     let p = p.unwrap_or_else(|| model.default_p().to_vec());
     let _ = TARGET.set(Target { model, p });
@@ -189,7 +194,7 @@ pub(crate) fn target() -> &'static Target {
     })
 }
 
-/// Ключи `--model <модель>` и `--p <профиль>` и путь списка; `Err` — текст отказа.
+/// The keys `--model <model>` and `--p <profile>` and the list path; `Err` — the refusal text.
 pub(crate) fn args() -> Result<(Model, Option<Vec<u8>>, String), String> {
     let mut model = Model::Cmyk;
     let mut p = None;
@@ -220,16 +225,16 @@ pub(crate) fn args() -> Result<(Model, Option<Vec<u8>>, String), String> {
             "--run" => {
                 let _ = RUN.set(true);
             }
-            // Ключ стенда (`transform_stand`, П1в): перепись его значение не читает.
+            // A stand key (`transform_stand`, P1v): the census does not read its value.
             "--blend" => {
                 args.next();
             }
             _ if list.is_none() => list = Some(arg),
-            _ => return Err(format!("лишний аргумент {arg}")),
+            _ => return Err(format!("extra argument {arg}")),
         }
     }
     let _ = INKS.set(inks);
-    Ok((model, p, list.ok_or("нет списка")?))
+    Ok((model, p, list.ok_or("no list")?))
 }
 
 fn main() -> ExitCode {
@@ -237,8 +242,7 @@ fn main() -> ExitCode {
         Ok(parsed) => parsed,
         Err(e) => {
             eprintln!(
-                "transform_census [--model cmyk|gray|rgb] [--p <профиль>] [--inks <шаблоны>] \
-                 <список метка\\tпуть>: {e}"
+                "transform_census [--model cmyk|gray|rgb] [--p <profile>] [--inks <patterns>] <list label\\tpath>: {e}"
             );
             return ExitCode::from(2);
         }
@@ -264,7 +268,7 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Распакованные байты потока объекта `id`.
+/// Unpacked bytes of the stream of object `id`.
 fn decoded(doc: &Document, id: ObjId) -> Option<Vec<u8>> {
     let parsed = doc.get(id).ok()??;
     let Body::Stream(stream) = &parsed.body else {
@@ -279,7 +283,7 @@ fn decoded(doc: &Document, id: ObjId) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// Сведения документа: столбцы на все страницы.
+/// Document data: columns for all pages.
 struct DocFacts {
     oi: usize,
     pdfx: bool,
@@ -327,7 +331,7 @@ fn doc_facts(doc: &Document) -> DocFacts {
     }
 }
 
-/// Строки страниц одного файла.
+/// Page lines of one file.
 fn file(label: &str, path: &str) -> Vec<String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
@@ -349,8 +353,9 @@ fn file(label: &str, path: &str) -> Vec<String> {
     rows
 }
 
-/// Отказы `run` стенда (`cmyk`, `Keep`, `Flate`, без `inks`) по страницам-документам (бриф
-/// П1д–П3, шаг 0.2): `run=ok` или `run=<код>`, при отказе `ref.<вид>=1` — виды из текста.
+/// Refusals of the stand's `run` (`cmyk`, `Keep`, `Flate`, without `inks`) by page documents (brief
+/// P1d–P3, step 0.2): `run=ok` or `run=<code>`, on refusal `ref.<kind>=1` — the kinds from the
+/// text.
 fn run_columns(bytes: &Bytes, count: usize, rows: &mut [String]) {
     let mut plan = inks_plan(&ifpdf_inks::Convert::default());
     plan.inks = None;
@@ -389,7 +394,7 @@ fn run_columns(bytes: &Bytes, count: usize, rows: &mut [String]) {
     }
 }
 
-/// Строка страницы с плашками (`sep`, `devn`, `nchan`).
+/// A line of a page with spot colourants (`sep`, `devn`, `nchan`).
 fn has_spots(row: &str) -> bool {
     row.split('\t').skip(2).any(|field| {
         ["sep.", "devn.", "nchan."]
@@ -398,7 +403,7 @@ fn has_spots(row: &str) -> bool {
     })
 }
 
-/// План `run` стенда (`cmyk`, `Keep`, P переписи) с `inks`.
+/// Plan of the stand's `run` (`cmyk`, `Keep`, the census's P) with `inks`.
 fn inks_plan(convert: &ifpdf_inks::Convert) -> ifpdf_transform::Plan {
     use std::sync::Arc;
     let sources = ifpdf_transform::Sources::new(
@@ -416,7 +421,8 @@ fn inks_plan(convert: &ifpdf_inks::Convert) -> ifpdf_transform::Plan {
     plan
 }
 
-/// Столбцы плашек через API (шаг 2а) у строк страниц с плашками.
+/// Columns of spot colourants through the API (step 2a) for the lines of pages with spot
+/// colourants.
 fn inks_api_columns(bytes: &Bytes, count: usize, patterns: &[String], rows: &mut [String]) {
     let convert = ifpdf_inks::Convert {
         inks: patterns.to_vec(),
@@ -435,7 +441,7 @@ fn inks_api_columns(bytes: &Bytes, count: usize, patterns: &[String], rows: &mut
     }
 }
 
-/// Столбцы страницы `number`: план и `run` на странице-документе.
+/// Columns of the page `number`: the plan and `run` on a page document.
 fn inks_page(
     bytes: &Bytes,
     count: usize,
@@ -519,7 +525,7 @@ fn inks_page(
     fields
 }
 
-/// Значение записи `ifpdf-inks` (держатель и путь) — DeviceN с непустым `/Colorants`.
+/// A value of an `ifpdf-inks` entry (holder and path) — DeviceN with a non-empty `/Colorants`.
 fn colorants(doc: &Document, holder: ObjId, path: &[ifpdf_inks::walk::Step]) -> bool {
     let mut at = doc.value(holder).ok().flatten();
     for step in path {
@@ -546,11 +552,11 @@ fn colorants(doc: &Document, holder: ObjId, path: &[ifpdf_inks::walk::Step]) -> 
     )
 }
 
-/// Столбцы П1г (бриф П1г, шаг 0а) у первой строки документа с плашками (страница с
-/// `sep`, `devn` или `nchan`): перепись наложения S1-43 (`ifpdf_inks::Plan::overprint_census`
-/// при `Convert { inks: ["*"] }`, правило профиля рендера — справочно) — `inkop.none`,
-/// `inkop.opm1`, `inkop.other`, `inkop.mixed`, `inkop.wrapped`, `inkop.sites`; отказ плана —
-/// `inkerr=<код>`.
+/// Columns of P1g (brief P1g, step 0a) of the first line of a document with spot colourants (a page
+/// with `sep`, `devn` or `nchan`): the S1-43 overprint census (`ifpdf_inks::Plan::overprint_census`
+/// at `Convert { inks: ["*"] }`, the render profile rule is for reference) — `inkop.none`,
+/// `inkop.opm1`, `inkop.other`, `inkop.mixed`, `inkop.wrapped`, `inkop.sites`; a plan refusal —
+/// `inkerr=<code>`.
 fn inks_columns(doc: &Document, rows: &mut [String]) {
     let spots = |row: &String| {
         row.split('\t').skip(2).any(|field| {
@@ -591,8 +597,8 @@ fn inks_columns(doc: &Document, rows: &mut [String]) {
     }
 }
 
-/// Строки переписи открытого документа (стенд зовёт её на выходе перевода: «осталось не
-/// CMYK»).
+/// Census lines of an open document (the stand calls it on the conversion output: 'remained not
+/// CMYK').
 pub(crate) fn rows(label: &str, doc: &Document) -> Vec<String> {
     let options = Options {
         annotations: true,
@@ -667,7 +673,7 @@ pub(crate) fn rows(label: &str, doc: &Document) -> Vec<String> {
         .collect()
 }
 
-/// Счётчики страницы по имени столбца (порядок — по имени).
+/// Page counters by column name (the order is by name).
 #[derive(Default)]
 struct Counts(BTreeMap<String, usize>);
 
@@ -682,42 +688,42 @@ impl Counts {
     }
 }
 
-/// Вид области прохода.
+/// Kind of the pass scope.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Frame {
     Plain,
     Mask,
-    /// Глиф `d1` или ячейка `PaintType 2`: цвет задаёт вызывающий.
+    /// A `d1` glyph or a `PaintType 2` cell: the caller sets the colour.
     Uncolored,
 }
 
-/// Контексты места (намерение, источник) и страницы, где место исполнялось.
+/// Contexts of a place (intent, source) and the pages where the place was executed.
 type Contexts = (BTreeSet<(Vec<u8>, String)>, BTreeSet<usize>);
 
-/// Место оператора: поток и смещение.
+/// Operator place: stream and offset.
 type Place = (ObjId, u64);
 
-/// Действующая группа уровня (п. 1 брифа П1в).
+/// The effective group of the level (item 1 of the brief of P1v).
 #[derive(Clone, Copy)]
 struct Grp {
-    /// Имя Device-пространства модели: `Replace` её не трогает.
+    /// Name of the model's Device space: `Replace` does not touch it.
     device: bool,
-    /// CIE с N модели: `Some(профиль P)`.
+    /// CIE with the model's N: `Some(profile P)`.
     cie: Option<bool>,
 }
 
-/// Уровень прохода: вид области, объект и признаки П1в.
+/// Pass level: the scope kind, the object and the P1v signs.
 #[derive(Clone)]
 struct Level {
     frame: Frame,
     group: Option<Grp>,
-    /// `/Default*` ресурсов содержимого уровня (Gray, RGB, CMYK).
+    /// `/Default*` of the level's content resources (Gray, RGB, CMYK).
     defaults: [bool; 3],
-    /// Отметка входа в область `KeepContent` (у неё и вложенных).
+    /// Mark of entering a `KeepContent` scope (at it and the nested ones).
     region: Option<u64>,
-    /// Отметка входа в мягкую маску.
+    /// Mark of entering a soft mask.
     mask: Option<u64>,
-    /// Места установки цвета (заливка, обводка) с последней установки пространства канала.
+    /// Colour-setting places (fill, stroke) since the last setting of the channel's space.
     open: [Vec<Place>; 2],
     saved: Vec<[Vec<Place>; 2]>,
 }
@@ -727,43 +733,46 @@ struct Census<'d> {
     page: usize,
     counts: Counts,
     frames: Vec<Level>,
-    /// Отметка — число операторов прохода; у места установки цвета — последнее исполнение.
+    /// The mark is the number of the pass's operators; for a colour-setting place — the last
+    /// execution.
     tick: u64,
     set_tick: BTreeMap<Place, u64>,
-    /// `/Default*` ресурсов страницы.
+    /// `/Default*` of the page resources.
     page_defaults: [bool; 3],
-    /// Группа страницы: виды аннотаций рисуются в её пространстве.
+    /// Page group: annotation appearances are drawn in its space.
     page_group: (Option<Grp>, Option<u64>),
-    /// Места установки под правилом `Visible`, с покраской вне правила, с правкой невозможной.
+    /// Setting places under the `Visible` rule, with painting outside the rule, with editing
+    /// impossible.
     rule_places: BTreeMap<Place, BTreeSet<usize>>,
     plain_places: BTreeSet<Place>,
     bad_places: BTreeSet<Place>,
-    /// Что правит `Replace` (поток формы, косвенный словарь группы) и что достижимо из масок.
+    /// What `Replace` edits (a form stream, an indirect group dictionary) and what is reachable
+    /// from masks.
     edit_objs: BTreeMap<ObjId, BTreeSet<usize>>,
     mask_objs: BTreeSet<ObjId>,
-    /// Потоки и ресурсы: в области `KeepContent` и с переводом вне её.
+    /// Streams and resources: in the `KeepContent` scope and with a conversion outside it.
     kc_objs: BTreeSet<ObjId>,
     out_objs: BTreeMap<ObjId, BTreeSet<usize>>,
-    /// Формы, вошедшие в проход страницы.
+    /// Forms entered in the page pass.
     entered: BTreeSet<ObjId>,
-    /// Профиль ICCBased равен P — по номеру объекта профиля.
+    /// The ICCBased profile equals P — by the number of the profile object.
     same_p: BTreeMap<ObjId, bool>,
-    /// Профиль ICCBased — Lab, по номеру объекта профиля.
+    /// The ICCBased profile is Lab, by the number of the profile object.
     lab: BTreeMap<ObjId, bool>,
-    /// `/Default*` по словарю ресурсов (или его держателю).
+    /// `/Default*` by the resource dictionary (or its holder).
     defaults: BTreeMap<ObjId, [bool; 3]>,
-    /// `/UseBlackPtComp` в ресурсах — по объекту словаря ресурсов (или его держателю).
+    /// `/UseBlackPtComp` in resources — by the resource dictionary object (or its holder).
     ubpc: BTreeMap<ObjId, bool>,
-    /// Место установки цвета → контексты (намерение, источник) и страницы.
+    /// Colour-setting place → contexts (intent, source) and pages.
     places: BTreeMap<(ObjId, u64), Contexts>,
     mask_streams: BTreeSet<ObjId>,
     free_streams: BTreeMap<ObjId, BTreeSet<usize>>,
     mask_res: BTreeSet<ObjId>,
     free_res: BTreeMap<ObjId, BTreeSet<usize>>,
-    /// Вызванных форм в стеке прохода (`formdepth`, бриф П1г, п. 6).
+    /// Called forms in the pass stack (`formdepth`, brief P1g, item 6).
     forms: usize,
-    /// Изображения-XObject и косвенные шейдинги в переводимом пространстве → контексты
-    /// (намерение, источник) и страницы (бриф П1д–П3, шаг 0.2: `imctx`, `shctx`).
+    /// Image XObjects and indirect shadings in a convertible space → contexts
+    /// (intent, source) and pages (brief P1d–P3, step 0.2: `imctx`, `shctx`).
     image_ctx: BTreeMap<ObjId, Contexts>,
     shading_ctx: BTreeMap<ObjId, Contexts>,
 }
@@ -819,7 +828,7 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Уровень, вложенный в верхний: `/Default*`, область и маска — его.
+    /// A level nested in the top one: `/Default*`, scope and mask are its own.
     fn child(&self, frame: Frame) -> Level {
         let top = self.frames.last();
         Level {
@@ -833,7 +842,7 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Ближайшая действующая группа CIE с N модели: `Some(= P)` (Т6 (а)).
+    /// The nearest effective CIE group with the model's N: `Some(= P)` (T6 (a)).
     fn chain(&self) -> Option<bool> {
         self.frames
             .iter()
@@ -842,7 +851,7 @@ impl<'d> Census<'d> {
             .find_map(|g| g.cie)
     }
 
-    /// Ближайшая действующая группа (пространство смешения покраски).
+    /// The nearest effective group (the blending space of a painting).
     fn blend_group(&self) -> Option<Grp> {
         self.frames.iter().rev().find_map(|l| l.group)
     }
@@ -863,7 +872,7 @@ impl<'d> Census<'d> {
         same
     }
 
-    /// Вид пространства: `Some((столбец, П1а))`; `None` — не переводится.
+    /// Space kind: `Some((column, P1a))`; `None` — not converted.
     fn kind(&mut self, space: &ColorSpace) -> Option<(&'static str, bool)> {
         let model = target().model;
         Some(match space {
@@ -908,7 +917,7 @@ impl<'d> Census<'d> {
         })
     }
 
-    /// Профиль ICCBased — Lab (заголовок ICC.1, байты 16–19 `Lab `).
+    /// The ICCBased profile is Lab (ICC.1 header, bytes 16–19 `Lab `).
     fn is_lab(&mut self, profile: &Src) -> bool {
         let Some(id) = profile.value().and_then(|v| v.id()) else {
             return false;
@@ -921,7 +930,7 @@ impl<'d> Census<'d> {
         lab
     }
 
-    /// `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` в ресурсах потока.
+    /// `/DefaultGray`, `/DefaultRGB`, `/DefaultCMYK` in the stream's resources.
     fn defaults_of(&mut self, resources: &ifpdf_model::Resources<'_>) -> [bool; 3] {
         let key = resources
             .id()
@@ -945,7 +954,7 @@ impl<'d> Census<'d> {
         found
     }
 
-    /// Вид базы или запасного пространства для столбцов П1б.
+    /// Kind of the base or alternate space for the P1b columns.
     fn alt(&mut self, space: &ColorSpace, defaults: [bool; 3]) -> &'static str {
         match space {
             ColorSpace::DeviceGray if defaults[0] => "dgrayd",
@@ -976,12 +985,12 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Запасное переводится (бриф П1б, п. 4, «Переводимое пространство»).
+    /// The alternate is converted (brief P1b, item 4, 'Convertible space').
     fn alt_translates(key: &str) -> bool {
         !matches!(key, "dgray" | "dcmyk" | "iccp")
     }
 
-    /// Подробности видов П1б (шапка, «подробности видов П1б»).
+    /// Details of the P1b kinds (header, 'details of the P1b kinds').
     fn detail(&mut self, space: &ColorSpace, resources: &ifpdf_model::Resources<'_>, depth: usize) {
         if depth > 4 {
             return;
@@ -1053,7 +1062,7 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Длина таблицы Indexed: строка или поток (распакованный).
+    /// Length of an Indexed table: a string or a stream (unpacked).
     fn table_len(&self, lookup: &Src) -> Option<usize> {
         if let Some(id) = lookup.value().and_then(|v| v.id())
             && let Some(bytes) = decoded(self.doc, id)
@@ -1066,7 +1075,7 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Столбец типа функции запасного.
+    /// Column of the alternate's function type.
     fn function_type(&self, tint: &Src) -> &'static str {
         let dict = tint
             .value()
@@ -1086,7 +1095,7 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// `/Process` и `/Colorants` атрибутов DeviceN (табл. 70, 71).
+    /// `/Process` and `/Colorants` of the DeviceN attributes (Tables 70, 71).
     fn attributes(&mut self, attributes: &Src, defaults: [bool; 3]) {
         let Some(dict) = attributes.object().and_then(|o| dict_of(self.doc, o)) else {
             return;
@@ -1125,7 +1134,7 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Вид пространства по значению файла (записи атрибутов): как [`Census::alt`].
+    /// Space kind by the file's value (attribute entries): as [`Census::alt`].
     fn space_key(&mut self, value: &Object, defaults: [bool; 3]) -> &'static str {
         let value = resolve(self.doc, value)
             .ok()
@@ -1181,7 +1190,7 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Подпись источника: вид и объект профиля (для `context`).
+    /// Source label: the kind and the profile object (for `context`).
     fn source(space: &ColorSpace) -> String {
         let id = |src: &Src| src.value().and_then(|v| v.id()).map_or(0, |id| id.num);
         match space {
@@ -1201,7 +1210,7 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Покраска цветом `color` (заливка или обводка) в состоянии `state`.
+    /// Painting with the colour `color` (fill or stroke) in the state `state`.
     #[allow(clippy::too_many_arguments)]
     fn used(
         &mut self,
@@ -1212,8 +1221,8 @@ impl<'d> Census<'d> {
         resources: &ifpdf_model::Resources<'_>,
         what: &str,
     ) {
-        // Узор типа 2 (§8.7.4.2): шейдинг в переводимом пространстве — `shading`, как `sh`
-        // (бриф П1б, п. 7; ревью диффа, рд6).
+        // A type 2 pattern (§8.7.4.2): a shading in a convertible space — `shading`, as `sh`
+        // (brief P1b, item 7; diff review, rd6).
         if let Some(pattern) = color.pattern.as_ref()
             && let Some((space, _)) = pattern.shading.as_ref()
             && let Some((cls, own)) = self.kind(space)
@@ -1234,7 +1243,7 @@ impl<'d> Census<'d> {
         };
         let model = target().model;
         let cmyk = model == Model::Cmyk;
-        // У серого и RGB — «наложение»: любая покраска под флагом (бриф S1-72, п. 12).
+        // For gray and RGB — 'overprint': any painting under the flag (brief S1-72, item 12).
         if !cmyk && flag {
             self.counts.add("opm", 1);
         }
@@ -1311,7 +1320,7 @@ impl<'d> Census<'d> {
         }
     }
 
-    /// Страницы с местом, у которого больше одного контекста: число мест.
+    /// Pages with a place that has more than one context: the number of places.
     fn conflicts(&self) -> BTreeMap<usize, usize> {
         let mut pages: BTreeMap<usize, usize> = BTreeMap::new();
         for (contexts, on) in self.places.values() {
@@ -1370,7 +1379,8 @@ impl Sink for Census<'_> {
                 }
                 self.forms += 1;
                 self.counts.max("formdepth", self.forms);
-                // Форма с вызовом — места установки вызывающего правке недоступны.
+                // A form with a call — the caller's colour-setting places are unavailable for
+                // editing.
                 self.close_open();
                 let mut level = self.child(Frame::Plain);
                 if let Some(found) = ifpdf_model::Resources::of(self.doc, form)
@@ -1415,7 +1425,7 @@ impl Sink for Census<'_> {
                 self.child(frame)
             }
             Scope::Annotation { .. } => {
-                // Вид рисуется в пространстве группы страницы (табл. 145).
+                // The kind is drawn in the space of the page group (Table 145).
                 let mut level = self.child(Frame::Plain);
                 if level.group.is_none() && !self.frames.iter().any(|l| l.group.is_some()) {
                     level.group = self.page_group.0;
@@ -1595,8 +1605,8 @@ impl Sink for Census<'_> {
 }
 
 impl Census<'_> {
-    /// Вход в группу вне масок (п. 1 брифа П1в): столбцы `grp.*`, что правит `Replace`,
-    /// действующая группа уровня, область `KeepContent`, `grpdef`.
+    /// Entry into a group outside masks (item 1 of the brief of P1v): the `grp.*` columns, what
+    /// `Replace` edits, the level's effective group, the `KeepContent` scope, `grpdef`.
     fn grp_enter(
         &mut self,
         group: &ifpdf_content::Group,
@@ -1614,8 +1624,9 @@ impl Census<'_> {
         let model = target().model;
         let n = model.components();
         let d = level.defaults;
-        // Device-семейство — по имени в словаре группы: `ifpdf-content` читает его уже через
-        // `/Default*` ресурсов (табл. 145), разобранное занижало `dgrayd`, `drgbd`, `dcmykd`.
+        // The Device family — by name in the group dictionary: `ifpdf-content` reads it already via
+        // `/Default*` of the resources (Table 145), the parsed one understated `dgrayd`, `drgbd`,
+        // `dcmykd`.
         let name_key: &[u8] = if group.space.is_some() {
             b"CS"
         } else {
@@ -1690,8 +1701,8 @@ impl Census<'_> {
         }
     }
 
-    /// Группа в мягкой маске против GWG 2015 §4.25 (только `cmyk`): `/CS` DeviceCMYK, у
-    /// `/G` маски Luminosity — и DeviceGray.
+    /// A group in a soft mask against GWG 2015 §4.25 (only `cmyk`): `/CS` DeviceCMYK, for the
+    /// `/G` of a Luminosity mask — and DeviceGray.
     fn gwg(&mut self, group: &ifpdf_content::Group, gray: bool) {
         if target().model != Model::Cmyk {
             return;
@@ -1706,7 +1717,8 @@ impl Census<'_> {
         }
     }
 
-    /// Вызов формы или глифа Type 3: места установки, действующие в нём, правке недоступны.
+    /// A form call or a Type 3 glyph: the setting places in effect in it are unavailable for
+    /// editing.
     fn close_open(&mut self) {
         let open: Vec<Place> = self
             .frames
@@ -1716,7 +1728,7 @@ impl Census<'_> {
         self.bad_places.extend(open);
     }
 
-    /// Места установки цвета канала с последней установки пространства (`opmsc`).
+    /// Channel colour-setting places since the last space setting (`opmsc`).
     fn track(&mut self, name: &[u8], place: Place) {
         let channel = match name {
             b"cs" | b"g" | b"rg" | b"k" | b"sc" | b"scn" => 0,
@@ -1739,7 +1751,8 @@ impl Census<'_> {
             _ => return,
         };
         if matches!(name, b"sc" | b"scn" | b"SC" | b"SCN") {
-            // Цвет в прежнем пространстве: установки, действующие сейчас, правке недоступны.
+            // A colour in the previous space: the settings in effect now are unavailable for
+            // editing.
             let open: Vec<Place> = self
                 .frames
                 .iter()
@@ -1757,7 +1770,7 @@ impl Census<'_> {
         }
     }
 
-    /// Покраска в мягкой маске переводимым цветом, установленным до входа в неё.
+    /// Painting in a soft mask with a convertible colour set before entering it.
     fn mask_inherited(&mut self, paint: &Paint<'_>) {
         let Some(start) = self.frames.iter().rev().find_map(|l| l.mask) else {
             return;
@@ -1789,7 +1802,8 @@ impl Census<'_> {
         }
     }
 
-    /// Изображение или шейдинг с переводом: Т6 (а) и объект вне области `KeepContent`.
+    /// An image or a shading with a conversion: T6 (a) and an object outside the `KeepContent`
+    /// scope.
     fn translated_object(&mut self, stream: Option<ObjId>) {
         if self.chain() == Some(false) {
             self.counts.add("grpcie", 1);
@@ -1801,8 +1815,8 @@ impl Census<'_> {
         }
     }
 
-    /// Страницы с признаками П1в после прохода всех страниц: `grpmask`, `keepshared`,
-    /// `opmsc` — число объектов или мест.
+    /// Pages with the P1v signs after the pass of all pages: `grpmask`, `keepshared`,
+    /// `opmsc` — the number of objects or places.
     fn p1v_pages(&self) -> [BTreeMap<usize, usize>; 3] {
         let mut out: [BTreeMap<usize, usize>; 3] = Default::default();
         let mut add = |slot: usize, pages: &BTreeSet<usize>| {
@@ -1835,7 +1849,7 @@ impl Census<'_> {
         let Some(space) = group.space.as_ref().or(group.color_space.as_ref()) else {
             return;
         };
-        // Группа цели: Device-пространство модели или ICCBased с её N и профилем P.
+        // Target group: the model's Device space or ICCBased with its N and profile P.
         let model = target().model;
         let own = match (model, space.as_ref()) {
             (Model::Cmyk, ColorSpace::DeviceCMYK)
@@ -1851,7 +1865,7 @@ impl Census<'_> {
         }
     }
 
-    /// Признаки «общего с маской» страницы (п. 6) — после прохода всех страниц.
+    /// Signs of a page 'shared with a mask' (item 6) — after the pass of all pages.
     fn mask_pages(&self) -> (BTreeMap<usize, usize>, BTreeMap<usize, usize>) {
         let mut streams = BTreeMap::new();
         for (id, pages) in &self.free_streams {
@@ -1872,10 +1886,10 @@ impl Census<'_> {
         (streams, res)
     }
 
-    /// Изображение в переводимом пространстве (бриф П1д–П3, шаг 0.2): `im.<вид>.<фильтр>.<бит>`,
-    /// `im.bi` (встроенное), `im.key` / `im.keybi` (цветовой ключ), `im.matte` (`/SMask` с
-    /// `/Matte`), `im.decode` (`/Decode`), `im.smid` (`/SMaskInData` ≠ 0); контекст
-    /// изображения-XObject — намерение (`/Intent`, иначе текущее, Т7) и источник (Т9).
+    /// An image in a convertible space (brief P1d–P3, step 0.2): `im.<kind>.<filter>.<bit>`,
+    /// `im.bi` (inline), `im.key` / `im.keybi` (colour key), `im.matte` (`/SMask` with `/Matte`),
+    /// `im.decode` (`/Decode`), `im.smid` (`/SMaskInData` ≠ 0); the context of an image XObject is
+    /// the intent (`/Intent`, otherwise the current one, T7) and the source (T9).
     fn p2_image(
         &mut self,
         image: &ifpdf_content::Image,
@@ -1930,7 +1944,8 @@ impl Census<'_> {
         }
     }
 
-    /// JPX без `/ColorSpace` и не трафарет: `im.jpxown`, с `/SMaskInData` ≠ 0 — и `im.smid`.
+    /// JPX without `/ColorSpace` and not a stencil: `im.jpxown`, with `/SMaskInData` ≠ 0 — also
+    /// `im.smid`.
     fn p2_jpx_own(&mut self, image: &ifpdf_content::Image) {
         if image.masks.stencil || filter_short(&image.filters) != "jpx" {
             return;
@@ -1943,10 +1958,10 @@ impl Census<'_> {
         }
     }
 
-    /// Шейдинг в переводимом пространстве (`sh` и узор типа 2): `sh.<тип>.<вид>.<функция>`
-    /// (функция `0`, `2`, `3`, `4`, `arr` — массив, `none`, `x` — не прочитана), `sh.bg`
-    /// (`/Background`), у сеток 4–7 — `meshcells` (наибольшая оценка числа ячеек сверху по
-    /// длине данных); контекст косвенного шейдинга — как у изображения.
+    /// A shading in a convertible space (`sh` and a type 2 pattern): `sh.<type>.<kind>.<function>`
+    /// (function `0`, `2`, `3`, `4`, `arr` — an array, `none`, `x` — not read), `sh.bg`
+    /// (`/Background`), for meshes 4–7 — `meshcells` (the greatest upper estimate of the number of
+    /// cells by the data length); the context of an indirect shading is as for an image.
     fn p3_shading(
         &mut self,
         shading: &ifpdf_model::Value,
@@ -2020,8 +2035,8 @@ impl Census<'_> {
         }
     }
 
-    /// Страницы с объектом в нескольких контекстах (бриф П1д–П3, шаг 0.2): изображения,
-    /// шейдинги, формы с местом установки цвета в нескольких контекстах — число объектов.
+    /// Pages with an object in several contexts (brief P1d–P3, step 0.2): images,
+    /// shadings, forms with a colour-setting place in several contexts — the number of objects.
     fn p2_contexts(&self) -> [BTreeMap<usize, usize>; 3] {
         let mut out: [BTreeMap<usize, usize>; 3] = Default::default();
         let mut add = |slot: usize, pages: &BTreeSet<usize>| {
@@ -2054,7 +2069,7 @@ impl Census<'_> {
     }
 }
 
-/// Последний фильтр изображения коротким именем (бриф П1д–П3, шаг 0.2).
+/// Last image filter by short name (brief P1d–P3, step 0.2).
 fn filter_short(filters: &[ifpdf_model::Name]) -> &'static str {
     match filters.last().map(|n| n.as_bytes()) {
         None => "none",
@@ -2075,25 +2090,25 @@ fn smask_in_data(dict: &Dict) -> bool {
     matches!(dict.get(b"SMaskInData"), Some(Object::Int(n)) if *n != 0)
 }
 
-/// Что лексический путь (`src/lexical.rs`) видит в потоке без вызовов.
+/// What the lexical path (`src/lexical.rs`) sees in a stream without calls.
 #[derive(Clone, Copy, Default)]
 struct Found {
-    /// Переводимый цвет видов П1а: `rg`/`RG`, `cs`/`CS` с DeviceRGB, ICCBased, Lab, CalGray,
-    /// CalRGB — и именем, и по имени ресурса.
+    /// Convertible colour of the P1a kinds: `rg`/`RG`, `cs`/`CS` with DeviceRGB, ICCBased, Lab,
+    /// CalGray, CalRGB — both by name and by resource name.
     own: bool,
-    /// Виды следующих посадок (лексический путь им отказывает): изображение и `sh` в
-    /// переводимом пространстве или без него, `cs`/`CS` с Indexed, Pattern, Separation,
-    /// DeviceN с переводимой базой, узор (`scn`/`SCN` с именем), шрифт Type 3.
+    /// Kinds of the next parts (the lexical path refuses them): an image and `sh` in a
+    /// convertible space or without it, `cs`/`CS` with Indexed, Pattern, Separation,
+    /// DeviceN with a convertible base, a pattern (`scn`/`SCN` with a name), a Type 3 font.
     next: bool,
-    /// `gs` с `/OPM 1` (`opmlex`).
+    /// `gs` with `/OPM 1` (`opmlex`).
     opm: bool,
 }
 
-/// Класс пространства по значению ресурса (как `translatable` лексического пути).
+/// The space class by the resource value (as `translatable` of the lexical path).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Class {
     None,
-    /// ICCBased с профилем P: лексический путь его не трогает.
+    /// ICCBased with the profile P: the lexical path does not touch it.
     P,
     Own,
     Next,
@@ -2149,7 +2164,8 @@ fn class(doc: &Document, value: &Object, depth: usize) -> Class {
     }
 }
 
-/// Значение ресурса `name` категории `category` словаря ресурсов `resources`.
+/// The value of the resource `name` of the category `category` of the resource dictionary
+/// `resources`.
 fn resource(doc: &Document, resources: &Dict, category: &[u8], name: &[u8]) -> Option<Object> {
     let sub = resources
         .get(category)
@@ -2157,7 +2173,7 @@ fn resource(doc: &Document, resources: &Dict, category: &[u8], name: &[u8]) -> O
     sub.get(name).cloned()
 }
 
-/// Словарь потока `id`.
+/// The dictionary of the stream `id`.
 fn stream_dict(doc: &Document, id: ObjId) -> Option<Dict> {
     let parsed = doc.get(id).ok().flatten()?;
     match &parsed.body {
@@ -2166,7 +2182,7 @@ fn stream_dict(doc: &Document, id: ObjId) -> Option<Dict> {
     }
 }
 
-/// Словарь потока по ссылке или словарь значения `value`.
+/// A stream dictionary by reference, or the dictionary of the value `value`.
 fn dict_of(doc: &Document, value: &Object) -> Option<Dict> {
     value
         .as_ref_id()
@@ -2174,7 +2190,7 @@ fn dict_of(doc: &Document, value: &Object) -> Option<Dict> {
         .or_else(|| resolve_dict(doc, value).ok().flatten())
 }
 
-/// `/Resources` потока `id`.
+/// The `/Resources` of the stream `id`.
 fn stream_resources(doc: &Document, id: ObjId) -> Dict {
     let Some(parsed) = doc.get(id).ok().flatten() else {
         return Dict::default();
@@ -2196,7 +2212,7 @@ fn is_form(doc: &Document, id: ObjId) -> bool {
     })
 }
 
-/// Формы `/XObject` ресурсов потока `id`.
+/// The `/XObject` forms of the resources of the stream `id`.
 fn resource_forms(doc: &Document, id: ObjId) -> Vec<ObjId> {
     stream_resources(doc, id)
         .get(b"XObject")
@@ -2210,9 +2226,9 @@ fn resource_forms(doc: &Document, id: ObjId) -> Vec<ObjId> {
         .unwrap_or_default()
 }
 
-/// Лексический обзор потока `id` без вызовов: что в нём самом и куда идёт обход дальше —
-/// формы, которые он вызывает, и формы его ресурсов, не вошедшие в проход (как
-/// `lexical::walk`).
+/// The lexical survey of the stream `id` without calls: what is in it itself and where the
+/// traversal goes next — the forms it calls and the forms of its resources not entered in the pass
+/// (as `lexical::walk`).
 fn scan(doc: &Document, id: ObjId, entered: &BTreeSet<ObjId>) -> (Found, Vec<ObjId>) {
     let resources = stream_resources(doc, id);
     let model = target().model;
@@ -2279,7 +2295,7 @@ fn scan(doc: &Document, id: ObjId, entered: &BTreeSet<ObjId>) -> (Found, Vec<Obj
                     } else if let Some(d) = stream_dict(doc, xid)
                         && d.get(b"Subtype").and_then(Object::as_name) == Some(&b"Image"[..])
                     {
-                        // Трафарет рисуется текущей заливкой (как `lexical::walk`).
+                        // A stencil is painted with the current fill (as `lexical::walk`).
                         let mask = d
                             .get(b"ImageMask")
                             .and_then(|v| resolve(doc, v).ok().flatten())
@@ -2317,10 +2333,10 @@ fn scan(doc: &Document, id: ObjId, entered: &BTreeSet<ObjId>) -> (Found, Vec<Obj
     (found, next)
 }
 
-/// Потоки без вызовов страницы (п. 3; корни — как `run.rs`): виды аннотаций, формы
-/// ресурсов страницы и (по цепочке) вошедших в проход форм и выбранных видов, сами в проход
-/// не вошедшие. У каждого корня обход идёт в формы, которые он вызывает, и формы его
-/// ресурсов, не вошедшие в проход.
+/// Streams without calls of a page (item 3; roots as `run.rs`): annotation appearances, forms of
+/// the page resources and (along the chain) of the forms entered in the pass and the chosen
+/// appearances, themselves not entered in the pass. For each root the traversal goes into the forms
+/// it calls and the forms of its resources not entered in the pass.
 fn uncalled(doc: &Document, page: &Page<'_>, entered: &BTreeSet<ObjId>, counts: &mut Counts) {
     let mut found: Vec<(&'static str, ObjId)> = Vec::new();
     let mut views: Vec<ObjId> = Vec::new();
@@ -2415,8 +2431,8 @@ fn uncalled(doc: &Document, page: &Page<'_>, entered: &BTreeSet<ObjId>, counts: 
     }
 }
 
-/// Пространство `/Group` потока без вызовов (`/CS`, без него `/ColorSpace`) — ключ столбца
-/// `grp.lex.*`, как у прохода.
+/// The `/Group` space of a stream without calls (`/CS`, without it `/ColorSpace`) — the key of the
+/// column `grp.lex.*`, as in the pass.
 fn lex_group(doc: &Document, id: ObjId) -> Option<&'static str> {
     let dict = stream_dict(doc, id)?;
     let group = dict_of(doc, dict.get(b"Group")?)?;
@@ -2483,7 +2499,7 @@ fn lex_group(doc: &Document, id: ObjId) -> Option<&'static str> {
     })
 }
 
-/// Потоки записи `/AP` `key`: поток или словарь состояний.
+/// The streams of an `/AP` entry `key`: a stream or a dictionary of states.
 fn appearance_streams(doc: &Document, ap: &Dict, key: &[u8]) -> Vec<ObjId> {
     let Some(entry) = ap.get(key) else {
         return Vec::new();
@@ -2505,7 +2521,7 @@ fn appearance_streams(doc: &Document, ap: &Dict, key: &[u8]) -> Vec<ObjId> {
     ids
 }
 
-/// Записи `/DA`, `/MK`, `/C`, `/IC` аннотаций страницы (п. 9).
+/// The `/DA`, `/MK`, `/C`, `/IC` entries of the page annotations (item 9).
 fn annotation_entries(page: &Page<'_>, counts: &mut Counts) {
     let Ok(read) = page.annotations() else {
         return;

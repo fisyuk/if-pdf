@@ -1,7 +1,8 @@
-//! Сжатие с масштабом таблиц (бриф S1-56, Т7): маркеры и выборка — как у DCT gs
-//! `pdfwrite` (замер `docs/tasks/S1-56/measurements.md`, «Посадка 1, шаг 0», DCT у RGB,
-//! CMYK, Lab; `research/24` §10.10.2); коды преобразования маркера Adobe — Adobe TN 5116
-//! (0 — без, 1 — YCbCr, 2 — YCCK). Таблицы DQT по Annex K — `ifpdf-image/tests/encode.rs`.
+//! Compression with table scaling (brief S1-56, T7): the markers and the sampling are as in the gs
+//! `pdfwrite` DCT (the measurement of `docs/tasks/S1-56/measurements.md`, 'Part 1, step 0', DCT for
+//! RGB, CMYK, Lab; `research/24` §10.10.2); the Adobe marker transform codes are by Adobe TN 5116
+//! (0 is none, 1 is YCbCr, 2 is YCCK). The DQT tables by Annex K are in
+//! `ifpdf-image/tests/encode.rs`.
 
 use super::golden::chunks;
 use super::images;
@@ -18,7 +19,7 @@ fn options(subsampling: Subsampling, ycc: Option<bool>) -> ScaledOptions {
     }
 }
 
-/// (h, v) компонент из SOF0.
+/// (h, v) of the components from SOF0.
 fn sampling(jpeg: &[u8]) -> Vec<(u8, u8)> {
     let parts = chunks(jpeg);
     let (_, sof) = parts.iter().find(|(m, _)| *m == 0xC0).expect("SOF0");
@@ -31,8 +32,8 @@ fn sampling(jpeg: &[u8]) -> Vec<(u8, u8)> {
         .collect()
 }
 
-/// Маркер Adobe есть, JFIF нет; код преобразования, пространство и выборка — по полю
-/// при любой раскладке.
+/// An Adobe marker is present, JFIF is not; the transform code, the space and the sampling go by
+/// the field for any layout.
 #[test]
 fn markers_and_sampling_follow_options() {
     let cases = [
@@ -67,7 +68,7 @@ fn markers_and_sampling_follow_options() {
     }
 }
 
-/// Строки частями и сразу — одни и те же байты.
+/// Rows in parts and all at once give the same bytes.
 #[test]
 fn rows_in_parts_give_same_bytes() {
     for pixels in [Pixels::Gray, Pixels::Rgb, Pixels::Cmyk] {

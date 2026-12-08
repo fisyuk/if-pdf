@@ -1,34 +1,34 @@
-Шрифты подстановки невстроенных Symbol и ZapfDingbats (бриф S1-74, Р2–Р4): PDFESymbol-Regular.pfa
-(«PDFE Symbol») и PDFEDingbats-Regular.pfa («PDFE Dingbats») — Type 1, производные DejaVu Sans 2.37.
+Substitution fonts for the non-embedded Symbol and ZapfDingbats (brief S1-74, R2–R4): PDFESymbol-Regular.pfa
+('PDFE Symbol') and PDFEDingbats-Regular.pfa ('PDFE Dingbats') — Type 1, derivatives of DejaVu Sans 2.37.
 
-Глифы — DejaVu Sans 2.37 (Bitstream Vera Fonts Copyright, раздел Arev Fonts Copyright; правки DejaVu —
-общественное достояние). Текст разрешения — LICENSE этой папки побайтно и комментариями % в шапке
-каждого .pfa (типографские кавычки — ASCII); строки уведомлений — /Copyright и /Notice в FontInfo.
-В именах шрифтов нет «Bitstream», «Vera», «Arev», «Tavmjong Bah»; отдельно не продаются.
-  Архив: https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2
-  SHA-256 архива: fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7
+Glyphs — DejaVu Sans 2.37 (Bitstream Vera Fonts Copyright, the Arev Fonts Copyright section; DejaVu changes —
+public domain). The permission text — LICENSE of this folder byte for byte and in % comments in the header
+of each .pfa (typographic quotes — ASCII); notice lines — /Copyright and /Notice in FontInfo.
+The font names contain no 'Bitstream', 'Vera', 'Arev', 'Tavmjong Bah'; they are not sold separately.
+  Archive: https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.tar.bz2
+  SHA-256 of the archive: fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7
   dejavu-fonts-ttf-2.37/ttf/DejaVuSans.ttf: 7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954
   dejavu-fonts-ttf-2.37/LICENSE:            7a083b136e64d064794c3419751e5c7dd10d2f64c108fe5ba161eae5e5958a93
-  Загружен: 2026-12-05
+  Downloaded: 2026-12-05
 
-Ширины — Adobe Core 14 AFM (Symbol.afm, ZapfDingbats.afm, 1997) из Apache PDFBox; условия Adobe —
-MustRead.html того же каталога (APAFML). AFM и MustRead.html лежат здесь побайтно, не изменены.
-Изменение по APAFML: ширины WX перенесены из AFM в hsbw программ Type 1 (отмечено и в шапке .pfa).
-  Коммит apache/pdfbox: c2ad5412e59ae5d6a2189c3245c2af35950472c0
+Widths — Adobe Core 14 AFM (Symbol.afm, ZapfDingbats.afm, 1997) from Apache PDFBox; Adobe's terms —
+MustRead.html of the same directory (APAFML). AFM and MustRead.html lie here byte for byte, unchanged.
+Change under the APAFML: the WX widths are moved from the AFM into the hsbw of the Type 1 programs (also noted in the .pfa header).
+  Commit apache/pdfbox: c2ad5412e59ae5d6a2189c3245c2af35950472c0
   https://raw.githubusercontent.com/apache/pdfbox/c2ad5412e59ae5d6a2189c3245c2af35950472c0/pdfbox/src/main/resources/org/apache/pdfbox/resources/afm/Symbol.afm
     SHA-256 13eeef80def2f9a8d3a31a980731376823e8b48340ff3891ffc1cc0299c0b4fe
   …/afm/ZapfDingbats.afm  SHA-256 d3e7b9f6366ab0df06acbb217c8586c5962ff2efbd4e1b5566c7eaf5b745dd41
   …/afm/MustRead.html     SHA-256 b226bfc00e1b8b8a80c7b3cfbbc322d13b4b0401f94cdeafdd93b2210ad802eb
-  Загружены: 2026-12-05
+  Downloaded: 2026-12-05
 
-Имя (D.5/D.6, добавки AFM) → юникод: pua.tsv (замены PUA-имён Symbol и angleleft/angleright), затем AGL
-(../agl/glyphlist.txt; для ZapfDingbats — ../agl/zapfdingbats.txt, затем glyphlist.txt).
-Встроенная кодировка и имена глифов — таблицы SYMBOL (D.5) и ZAPF_DINGBATS (D.6) из src/encodings.rs
-и коды AFM (C >= 0) вне таблицы: у ZapfDingbats — 128–141 из ZapfDingbats.afm (a85–a96, a205,
-a206; решение 2026-12-06, S1-74 П3), у Symbol — нет; build.py сверяет имена AFM с таблицей.
-Контур × 1000/2048, точки округлены до целых, сдвиг по x — округлённая половина разницы ширины AFM
-и ширины DejaVu; FontMatrix 0.001; .notdef пустой, ширина 0; без хинтов (BlueValues []), lenIV 4,
-eexec (hex); затравки шифрования нулевые, дат нет — два запуска побайтно равны.
-Сборка: make.sh <venv с fonttools==4.60.1> <загрузки> <рабочая папка> [<выход>]; суммы — SHA256SUMS.
-Глифов: Symbol 190 (189 кодов D.5 и .notdef), Dingbats 203 (188 кодов D.6, 14 кодов AFM и
-.notdef); пустых по Р4 нет (U+2502, U+2500, U+2768–U+2775 в DejaVu Sans есть).
+Name (D.5/D.6, AFM additions) → Unicode: pua.tsv (replacements of the PUA names of Symbol and angleleft/angleright), then the AGL
+(../agl/glyphlist.txt; for ZapfDingbats — ../agl/zapfdingbats.txt, then glyphlist.txt).
+The built-in encoding and glyph names — the tables SYMBOL (D.5) and ZAPF_DINGBATS (D.6) of src/encodings.rs
+and the AFM codes (C >= 0) outside the table: for ZapfDingbats — 128–141 of ZapfDingbats.afm (a85–a96, a205,
+a206; decision 2026-12-06, S1-74 P3), for Symbol — none; build.py checks the AFM names against the table.
+Outline × 1000/2048, points rounded to integers, the x offset — the rounded half of the difference between the AFM width
+and the DejaVu width; FontMatrix 0.001; .notdef empty, width 0; no hints (BlueValues []), lenIV 4,
+eexec (hex); encryption seeds are zero, no dates — two runs are byte-identical.
+Build: make.sh <venv with fonttools==4.60.1> <downloads> <working folder> [<output>]; sums — SHA256SUMS.
+Glyphs: Symbol 190 (189 D.5 codes and .notdef), Dingbats 203 (188 D.6 codes, 14 AFM codes and
+.notdef); no empty ones by R4 (U+2502, U+2500, U+2768–U+2775 exist in DejaVu Sans).

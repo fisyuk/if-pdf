@@ -1,9 +1,9 @@
-//! Чёрный текст и вектор (бриф S1-54, Ч2; Т7–Т12): `BlackPaint` — шаг `run` перед
-//! переводом цвета. Класс — по событиям интерпретатора (Т7, замер §1), значение — Lab
-//! цвета через профиль источника связью Relative с BPC (Т8), запись — по наложению и
-//! `/Default*` области (Т9), правка — вставками перед рисованием и возвратом прежнего
-//! цвета перед следующим оператором, которому он нужен (Т10). Поток не пересобирается:
-//! только вставки по span, остальное — байт в байт (принцип 1).
+//! Black text and vector (brief S1-54, Ch2; T7–T12): `BlackPaint` is a `run` step before colour
+//! conversion. The class is by interpreter events (T7, measurement §1), the value is the Lab of the
+//! colour through the source profile by a Relative link with BPC (T8), the write is by overprint
+//! and the scope's `/Default*` (T9), the edit is by insertions before painting and a return of the
+//! previous colour before the next operator that needs it (T10). The stream is not rebuilt: only
+//! insertions by span, the rest is byte for byte (principle 1).
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -40,7 +40,7 @@ pub struct BlackPaint {
 }
 
 impl BlackPaint {
-    /// Пороги — любое конечное число (§6; решение 6), иначе `transform.black_threshold`.
+    /// Thresholds — any finite number (§6; decision 6), otherwise `transform.black_threshold`.
     pub(crate) fn check(&self) -> Result<(), Error> {
         if self.threshold_l.is_finite() && self.threshold_c.is_finite() {
             return Ok(());
@@ -68,15 +68,15 @@ pub struct BlackReport {
     pub inserted_bytes: usize,
 }
 
-/// Результат порога (Т8).
+/// The result of a threshold (T8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Shade {
     Black,
     White,
 }
 
-/// Т8: белый — L\* ≥ `l` и max(|a\*|, |b\*|) ≤ `c` (квадрат с центром в нейтрали CIELAB,
-/// ISO 13655 §5.3.2), иначе чёрный.
+/// T8: white is L\* ≥ `l` and max(|a\*|, |b\*|) ≤ `c` (a square centred on the CIELAB neutral,
+/// ISO 13655 §5.3.2), otherwise black.
 pub(crate) fn shade(lab: [f64; 3], l: f64, c: f64) -> Shade {
     let [lightness, a, b] = lab;
     if lightness >= l && a.abs().max(b.abs()) <= c {
@@ -86,7 +86,7 @@ pub(crate) fn shade(lab: [f64; 3], l: f64, c: f64) -> Shade {
     }
 }
 
-/// Ключ связи в Lab.
+/// The key of a link in Lab.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum LinkKey {
     Gray,
@@ -96,7 +96,7 @@ enum LinkKey {
     Cal(Vec<u8>),
 }
 
-/// Связи источник → Lab D50, Relative, BPC (Т8); `None` — профиль не читается.
+/// Links source → Lab D50, Relative, BPC (T8); `None` — the profile is not read.
 #[derive(Default)]
 struct Labs {
     links: BTreeMap<LinkKey, Option<Link>>,
@@ -115,12 +115,12 @@ impl Labs {
     }
 }
 
-/// Байты профиля источника — только при первой связи ключа.
+/// The source profile bytes — only at the first link of a key.
 type ProfileBytes<'a> = Box<dyn FnOnce() -> Option<Vec<u8>> + 'a>;
 
-/// Lab D50 цвета (Т8): Device — профили `sources`, ICCBased — свой профиль, Cal — профиль
-/// по параметрам, как у рендера, Lab — значения как есть. `None` — не класс или профиль
-/// не читается (объект не трогается).
+/// The Lab D50 of a colour (T8): Device — the `sources` profiles, ICCBased — its own profile, Cal —
+/// a profile by the parameters, as in the render, Lab — the values as is. `None` — not the class or
+/// the profile is not read (the object is not touched).
 fn lab_of(
     doc: &Document,
     sources: &Profiles,
@@ -170,7 +170,8 @@ fn lab_of(
     let mut out = [0u16; 3];
     link.apply(&input, &mut out).ok()?;
     let [l, a, b] = out.map(f64::from);
-    // Lab v4 16 бит (ICC.1:2022 §6.3.4.2, табл. 12): L\* = v·100/65535, a\*, b\* = v·255/65535 − 128.
+    // Lab v4 16 bit (ICC.1:2022 §6.3.4.2, Table 12): L\* = v·100/65535, a\*, b\* = v·255/65535 −
+    // 128.
     Some([
         l * 100.0 / 65535.0,
         a * 255.0 / 65535.0 - 128.0,
@@ -186,10 +187,10 @@ fn number(object: &Object) -> Option<f32> {
     }
 }
 
-/// Профиль CalGray или CalRGB по параметрам словаря, как у рендера (`transform_api`);
-/// без `/WhitePoint` или с неверными массивами — `None` (рендер такие не рисует).
-/// `src` у Cal — словарь параметров (второй элемент массива пространства), не массив, и на
-/// вызываемом пути (`ifpdf-content`), и в потоках без вызовов (`space_of`).
+/// A CalGray or CalRGB profile by the dictionary parameters, as in the render (`transform_api`);
+/// without `/WhitePoint` or with wrong arrays — `None` (the render does not paint such). `src` of a
+/// Cal is the parameter dictionary (the second element of the space array), not an array, both on
+/// the called path (`ifpdf-content`) and in streams without calls (`space_of`).
 fn cal_bytes(doc: &Document, src: &Src, rgb: bool) -> Option<Vec<u8>> {
     let dict = resolve_dict(doc, src.object()?).ok()??;
     let numbers = |key: &[u8]| -> Option<Option<Vec<f32>>> {
@@ -227,8 +228,8 @@ fn cal_bytes(doc: &Document, src: &Src, rgb: bool) -> Option<Vec<u8>> {
     ))
 }
 
-/// Пространство класса (Т7): Device, ICCBased N = 1, 3, 4, Cal, Lab (после подмены
-/// `/Default*`). Indexed, Separation, DeviceN, Pattern — нет.
+/// The class space (T7): Device, ICCBased N = 1, 3, 4, Cal, Lab (after the `/Default*`
+/// substitution). Indexed, Separation, DeviceN, Pattern — no.
 fn class_space(space: &ColorSpace) -> bool {
     match space {
         ColorSpace::DeviceGray
@@ -243,14 +244,14 @@ fn class_space(space: &ColorSpace) -> bool {
     }
 }
 
-/// Возврат цвета (Т10): копии операторов потока или синтез Device-оператора для цвета
-/// вызывающего; байты — после прохода (с переводом — его записи).
+/// Return of the colour (T10): copies of the stream's operators or a synthesis of a Device operator
+/// for the caller's colour; the bytes — after the pass (with conversion — its write).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Restore {
-    /// Span операторов (`cs`/`CS` и оператор значения) по порядку.
+    /// The span of operators (`cs`/`CS` and the value operator) in order.
     Copy(Vec<Span>),
-    /// Цвет вызывающего в Device-пространстве: операнды оператора `from` (или числа
-    /// начального цвета) и оператор `g`/`rg`/`k` канала.
+    /// The caller's colour in a Device space: the operands of the operator `from` (or the numbers
+    /// of the initial colour) and the channel's operator `g`/`rg`/`k`.
     Synth {
         from: Option<Span>,
         numbers: String,
@@ -258,34 +259,35 @@ enum Restore {
     },
 }
 
-/// Серия рисований класса с одним результатом без смены исходного цвета (Т10).
+/// A series of paintings of the class with one result without a change of the source colour (T10).
 #[derive(Clone)]
 struct Series {
-    /// Уровень `q` кадра в начале серии: `Q` ниже него снимает и правку, и нужду в возврате.
+    /// The `q` level of the frame at the start of the series: a `Q` below it removes both the edit
+    /// and the need for a return.
     depth: usize,
     source: Option<Span>,
     components: Arc<[f64]>,
     space: Arc<ColorSpace>,
     bytes: Vec<u8>,
     stream: StreamRef,
-    /// `cs`/`CS` действующего цвета в этом кадре (по состоянию с `q`/`Q`).
+    /// The `cs`/`CS` of the current colour in this frame (by the state with `q`/`Q`).
     cs: Option<Span>,
 }
 
-/// Кадр исполнения: поток (страница — все части `/Contents`), уровень `q`, серии по
-/// каналам (0 — заливка, 1 — обводка), `cs`/`CS` кадра по пространству; на `q`
-/// сохраняются и `cs`/`CS`, и серии: вставленный цвет серии после `Q` снова действует (Т10).
+/// An execution frame: the stream (a page — all parts of `/Contents`), the `q` level, series per
+/// channel (0 — fill, 1 — stroke), the frame's `cs`/`CS` by space; at `q` both `cs`/`CS` and series
+/// are saved: the series' inserted colour after `Q` is in effect again (T10).
 struct Frame {
     act: bool,
     depth: usize,
     series: [Option<Series>; 2],
-    /// `cs`/`CS` действующего цвета по каналам (`None` — цвет задан `g`/`rg`/`k` или
-    /// унаследован) и их копии по уровням `q`.
+    /// The `cs`/`CS` of the current colour per channel (`None` — the colour is set by `g`/`rg`/`k`
+    /// or inherited) and their copies per `q` level.
     cs: [Option<Span>; 2],
     saved: Vec<Saved>,
 }
 
-/// Состояние кадра на `q`: `cs`/`CS` и серии по каналам.
+/// The frame state at `q`: `cs`/`CS` and series per channel.
 type Saved = ([Option<Span>; 2], [Option<Series>; 2]);
 
 impl Frame {
@@ -300,8 +302,8 @@ impl Frame {
     }
 }
 
-/// Цвет рисования для шага: пространство, компоненты и оператор установки — из события
-/// интерпретатора или из лексического учёта потока без вызовов.
+/// The painting colour for a step: the space, components and the setting operator — from an
+/// interpreter event or from the lexical account of a stream without calls.
 #[derive(Clone, Copy)]
 struct Ink<'a> {
     space: &'a Arc<ColorSpace>,
@@ -319,7 +321,7 @@ impl<'a> Ink<'a> {
     }
 }
 
-/// Цвет лексического учёта (Т11): пространство вне класса — `Pattern` без основы.
+/// A colour of the lexical account (T11): a space outside the class — `Pattern` without a base.
 #[derive(Clone)]
 struct Owned {
     space: Arc<ColorSpace>,
@@ -337,8 +339,8 @@ impl Owned {
     }
 }
 
-/// Состояние лексического учёта потока без вызовов (Т11): цвета, наложение (`OP`/`op`,
-/// `OPM 1`), `Tr` и шрифт Type 3. Начальное — §8.4.1: DeviceGray 0, наложения нет, `Tr` 0.
+/// The state of the lexical account of a stream without calls (T11): colours, overprint (`OP`/`op`,
+/// `OPM 1`), `Tr` and a Type 3 font. The initial one is §8.4.1: DeviceGray 0, no overprint, `Tr` 0.
 #[derive(Clone)]
 struct Lex {
     fill: Owned,
@@ -360,8 +362,8 @@ impl Lex {
     }
 }
 
-/// Форма под `Do`, в которую интерпретатор не вошёл (выключенный `/OC`, цикл, предел):
-/// обходится лексически с состоянием вызывающего (Т11, как Т9 S1-52).
+/// A form under `Do` that the interpreter did not enter (a disabled `/OC`, a cycle, a limit):
+/// it is traversed lexically with the caller's state (T11, as T9 of S1-52).
 #[derive(Clone)]
 struct Called {
     form: ObjId,
@@ -369,7 +371,8 @@ struct Called {
     lex: Lex,
 }
 
-/// Ключ повторов скрытых форм: форма, страница, операторы цветов, компоненты, флаги.
+/// The key of repeats of hidden forms: the form, the page, the colour operators, the components,
+/// the flags.
 type CalledKey = (
     ObjId,
     usize,
@@ -406,17 +409,18 @@ impl Called {
     }
 }
 
-/// Слоты вставки в одном месте: возвраты раньше новых цветов.
+/// Insertion slots in one place: returns before new colours.
 const RESTORE: [u8; 2] = [0, 1];
 const SET: [u8; 2] = [2, 3];
 
-/// Собранное шагом: вставки по вызовам и отказы.
+/// What the step collected: insertions per call and refusals.
 #[derive(Default)]
 pub(crate) struct Collected {
-    /// (место, слот) → вставки по вызовам; `None` — вызов, где рисование вне класса.
+    /// (place, slot) → insertions per call; `None` — a call where the painting is outside the
+    /// class.
     sets: BTreeMap<(Pos, u8), BTreeSet<Option<Vec<u8>>>>,
     restores: BTreeMap<(Pos, u8), BTreeSet<Restore>>,
-    /// Отказы `transform.context`: вид → места.
+    /// Refusals `transform.context`: kind → places.
     pub refusals: BTreeMap<String, BTreeSet<String>>,
     pub report: BlackReport,
     pub work: u64,
@@ -431,33 +435,34 @@ impl Collected {
     }
 }
 
-/// Приёмник шага `BlackPaint`.
+/// The `BlackPaint` step sink.
 pub(crate) struct Black<'d> {
     doc: &'d Document,
     options: &'d BlackPaint,
-    /// P записи Т9.
+    /// The P of a T9 write.
     p: Arc<[u8]>,
     labs: Labs,
     same_p: BTreeMap<ObjId, bool>,
     frames: Vec<Frame>,
-    /// Распакованные потоки страницы для имени оператора-источника возврата: без кеша
-    /// каждый возврат распаковывал поток заново — время квадратично числу возвратов.
+    /// Unpacked streams of the page for the name of the operator that is the source of a return:
+    /// without a cache each return unpacked the stream again — the time is quadratic in the number
+    /// of returns.
     decoded: BTreeMap<ObjId, Option<Vec<u8>>>,
     work_limit: u64,
-    /// DeviceGray, DeviceRGB, DeviceCMYK и «вне класса» лексического учёта (один `Arc` на
-    /// шаг: серии сравнивают пространство по указателю).
+    /// DeviceGray, DeviceRGB, DeviceCMYK and 'outside the class' of the lexical account (one `Arc`
+    /// per step: series compare the space by pointer).
     device: [Arc<ColorSpace>; 4],
-    /// Формы, в которые вошёл интерпретатор (не потоки без вызовов).
+    /// Forms that the interpreter entered (not streams without calls).
     entered: BTreeSet<ObjId>,
-    /// Номер страницы прохода (по `start`).
+    /// The page number of the pass (by `start`).
     page: usize,
-    /// Форма последнего поиска `XObject` в действующем кадре.
+    /// The form of the last `XObject` lookup in the current frame.
     pending_form: Option<ObjId>,
-    /// Форма после `Do`: «не вошли» — если следующим событием не стал вход в неё.
+    /// The form after `Do`: 'not entered' — if the next event was not an entry into it.
     after_do: Option<Called>,
     hidden: Vec<Called>,
     hidden_keys: BTreeSet<CalledKey>,
-    /// Обходы с начальным состоянием: поток и держатель ресурсов страницы.
+    /// Traversals with an initial state: the stream and the holder of the page resources.
     walked: BTreeSet<(ObjId, Option<ObjId>)>,
     pub stopped: bool,
     pub out: Collected,
@@ -497,7 +502,7 @@ impl<'d> Black<'d> {
         }
     }
 
-    /// Начало страницы.
+    /// The page start.
     pub(crate) fn start(&mut self) {
         self.settle();
         self.page += 1;
@@ -528,7 +533,7 @@ impl<'d> Black<'d> {
         same
     }
 
-    /// `/DefaultCMYK` области — не P (Т9): DeviceCMYK там идёт через связь.
+    /// The scope's `/DefaultCMYK` is not P (T9): DeviceCMYK goes there through a link.
     fn default_cmyk_not_p(&mut self, resources: Option<&Resources<'_>>) -> bool {
         let Some(value) = resources.and_then(|r| lookup(r, b"DefaultCMYK")) else {
             return false;
@@ -558,7 +563,7 @@ impl<'d> Black<'d> {
         !same
     }
 
-    /// Запись чёрного или белого (Т9); `Err` — вид отказа `transform.context`.
+    /// A write of black or white (T9); `Err` — a `transform.context` kind of refusal.
     fn write(
         &mut self,
         shade: Shade,
@@ -586,8 +591,9 @@ impl<'d> Black<'d> {
         Ok(cmyk_bytes(shade, fill))
     }
 
-    /// Рисование каналом `ch` (0 — заливка, 1 — обводка), вставка — в `at`; `overprint` —
-    /// наложение канала при `OPM 1`. `true` — рисование класса (перевод его не видит).
+    /// Painting by the channel `ch` (0 — fill, 1 — stroke), the insertion is at `at`; `overprint` —
+    /// the channel's overprint at `OPM 1`. `true` — a painting of the class (the conversion does
+    /// not see it).
     #[allow(clippy::too_many_arguments)]
     fn used(
         &mut self,
@@ -612,7 +618,7 @@ impl<'d> Black<'d> {
             None
         };
         let Some(lab) = lab else {
-            // Вне класса: нужен прежний цвет.
+            // Outside the class: the previous colour is needed.
             self.close(ch, at.from);
             self.record_set(at.from, ch, None);
             return false;
@@ -680,7 +686,8 @@ impl<'d> Black<'d> {
         self.out.sets.entry((at, *slot)).or_default().insert(bytes);
     }
 
-    /// Серия канала кончается перед оператором, которому нужен прежний цвет: возврат в `at`.
+    /// A channel's series ends before an operator that needs the previous colour: the return is at
+    /// `at`.
     fn close(&mut self, ch: usize, at: Pos) {
         let Some(series) = self
             .frames
@@ -709,7 +716,7 @@ impl<'d> Black<'d> {
         }
     }
 
-    /// Чем вернуть цвет серии (Т10).
+    /// What to return the series' colour with (T10).
     fn restore(&mut self, series: &Series, ch: usize) -> Result<Restore, &'static str> {
         let fill = ch == 0;
         let device_op = |space: &ColorSpace| -> Option<&'static str> {
@@ -724,7 +731,7 @@ impl<'d> Black<'d> {
             })
         };
         let Some(source) = series.source else {
-            // Начальный цвет потока без установки: синтез по числам.
+            // The initial colour of a stream without a setting: a synthesis by numbers.
             let op = device_op(&series.space).ok_or("initial color in a named space")?;
             return Ok(Restore::Synth {
                 from: None,
@@ -744,7 +751,8 @@ impl<'d> Black<'d> {
                     if let Some(cs) = series.cs {
                         return Ok(Restore::Copy(vec![cs, source]));
                     }
-                    // Пространство задано вызывающим: Device — синтез с числами `sc`.
+                    // The space is set by the caller: Device — a synthesis with the numbers of
+                    // `sc`.
                     let op = device_op(&series.space).ok_or("color space set in another stream")?;
                     Ok(Restore::Synth {
                         from: Some(source),
@@ -754,7 +762,8 @@ impl<'d> Black<'d> {
                 }
             };
         }
-        // Цвет вызывающего (форма, ячейка, вид): Device — синтез, прочее — отказ.
+        // The caller's colour (a form, a cell, an appearance): Device — a synthesis, the rest — a
+        // refusal.
         let op = device_op(&series.space).ok_or("inherited color in a named space")?;
         Ok(Restore::Synth {
             from: Some(source),
@@ -767,14 +776,14 @@ impl<'d> Black<'d> {
         })
     }
 
-    /// Имя оператора в конце span.
+    /// The operator name at the end of the span.
     fn op_name(&mut self, span: &Span) -> Option<Vec<u8>> {
         let bytes = span_bytes(self.doc, span, &mut self.decoded)?;
         Some(last_token(&bytes).to_vec())
     }
 }
 
-/// Поиск записи `/ColorSpace` в словаре ресурсов области.
+/// Lookup of a `/ColorSpace` entry in the scope's resource dictionary.
 fn lookup(resources: &Resources<'_>, name: &[u8]) -> Option<ifpdf_model::Value> {
     resources
         .lookup(Category::ColorSpace, name)
@@ -782,7 +791,7 @@ fn lookup(resources: &Resources<'_>, name: &[u8]) -> Option<ifpdf_model::Value> 
         .and_then(|read| read.value)
 }
 
-/// Один поток для возврата: части `/Contents` — один поток (§7.7.3.3, табл. 31).
+/// One stream for a return: the parts of `/Contents` are one stream (§7.7.3.3, Table 31).
 fn same_stream(a: StreamRef, b: StreamRef) -> bool {
     match (a, b) {
         (StreamRef::Contents { .. }, StreamRef::Contents { .. }) => true,
@@ -810,7 +819,7 @@ fn numbers_text(components: &[f64]) -> String {
         .join(" ")
 }
 
-/// Последняя лексема (имя оператора).
+/// The last token (the operator name).
 fn last_token(bytes: &[u8]) -> &[u8] {
     let end = bytes
         .iter()
@@ -824,7 +833,7 @@ fn last_token(bytes: &[u8]) -> &[u8] {
     head.get(start..).unwrap_or_default()
 }
 
-/// Байты span в одной части; кеш распакованных потоков.
+/// The span bytes in one part; a cache of unpacked streams.
 fn span_bytes(
     doc: &Document,
     span: &Span,
@@ -844,7 +853,7 @@ fn span_bytes(
 }
 
 impl Black<'_> {
-    /// Покраска: `true` — все каналы покраски класса (перевод её не видит).
+    /// Painting: `true` — all channels of a painting of the class (the conversion does not see it).
     fn on_paint(&mut self, paint: &Paint<'_>) -> bool {
         self.settle();
         let Some(first) = paint.spans.first().copied() else {
@@ -924,8 +933,8 @@ impl Black<'_> {
                 any && all
             }
             PaintKind::Image(image) => {
-                // Цветом заливки рисуется только маска-трафарет (Т10); другому изображению
-                // прежний цвет не нужен.
+                // Only a stencil mask is painted with the fill colour (T10); another image
+                // does not need the previous colour.
                 if image.masks.stencil {
                     self.close(0, first.from);
                 }
@@ -935,7 +944,8 @@ impl Black<'_> {
         }
     }
 
-    /// Учёт оператора в кадре: уровень `q`, `cs`/`CS` и конец серий (Т10).
+    /// Accounting of an operator in the frame: the `q` level, `cs`/`CS` and the end of series
+    /// (T10).
     fn on_op(&mut self, name: &[u8], span: Span) {
         let Some(frame) = self.frames.last_mut() else {
             return;
@@ -988,12 +998,12 @@ impl Black<'_> {
         }
     }
 
-    /// Оператор события: скрытая форма под `Do` (Т11) и учёт кадра.
+    /// The event operator: a hidden form under `Do` (T11) and the frame accounting.
     fn on_operator(&mut self, op: &Operator<'_>) {
         self.settle();
         if op.name == b"Do" && self.pending_form.is_none() {
-            // `Do` изображения: прежний цвет нужен только трафарету — его серию кончает
-            // `on_paint` (Т10). Лексический обход кончает серии на любом `Do` (`on_op`).
+            // `Do` of an image: only a stencil needs the previous colour — its series is ended by
+            // `on_paint` (T10). The lexical traversal ends series at any `Do` (`on_op`).
             return;
         }
         if op.name == b"Do"
@@ -1017,7 +1027,7 @@ impl Black<'_> {
         self.on_op(op.name, op.span);
     }
 
-    /// Поиск `XObject` в действующем кадре: форма для `Do`.
+    /// Lookup of an `XObject` in the current frame: the form for `Do`.
     fn on_lookup(&mut self, lookup: &Lookup<'_>) {
         if lookup.category != Category::XObject {
             return;
@@ -1029,7 +1039,7 @@ impl Black<'_> {
             .filter(|id| act && crate::lexical::is_form(self.doc, *id));
     }
 
-    /// Форма последнего `Do` без входа в неё — в список скрытых.
+    /// The form of the last `Do` without an entry into it — to the list of hidden ones.
     fn settle(&mut self) {
         if let Some(called) = self.after_do.take()
             && self.hidden_keys.insert(called.key())
@@ -1047,7 +1057,7 @@ impl Black<'_> {
                 self.after_do = None;
             }
         }
-        // Группа мягкой маски исполнена (вне класса, Т11): не поток без вызовов.
+        // A soft mask group is executed (outside the class, T11): not a stream without calls.
         if let Scope::SoftMask { mask, .. } = scope
             && let Some(id) = mask.group.id()
         {
@@ -1104,8 +1114,8 @@ impl Sink for Black<'_> {
     }
 }
 
-/// Приёмник прохода с переводом (Т12): покраски класса — шагу `BlackPaint`, прочее —
-/// проходу перевода S1-52, чтобы объекты класса не попадали в перевод.
+/// The pass sink with conversion (T12): paintings of the class go to the `BlackPaint` step, the
+/// rest to the S1-52 conversion pass, so that objects of the class do not get into the conversion.
 pub(crate) struct Both<'a, 'c, 'd> {
     pub black: &'a mut Black<'d>,
     pub pass: &'a mut Pass<'c, 'd>,
@@ -1150,8 +1160,9 @@ impl Sink for Both<'_, '_, '_> {
     }
 }
 
-/// Вставки шага по местам (Т10): возвраты — копии байтов (с переводом — его записи для
-/// этого оператора) или синтез; разные вставки одного места по вызовам — `transform.context`.
+/// The step's insertions by place (T10): returns are copies of bytes (with conversion — its write
+/// for this operator) or a synthesis; different insertions of one place per call —
+/// `transform.context`.
 pub(crate) fn inserts(
     doc: &Document,
     out: &mut Collected,
@@ -1197,7 +1208,7 @@ pub(crate) fn inserts(
     merged
 }
 
-/// Байты возврата; `None` — не читаются.
+/// The return bytes; `None` — not read.
 fn materialize(
     doc: &Document,
     restore: &Restore,
@@ -1234,7 +1245,7 @@ fn materialize(
                     let name = last_token(&bytes);
                     let device = matches!(name, b"g" | b"rg" | b"k" | b"G" | b"RG" | b"K");
                     if places.is_some_and(|p| p.contains_key(span)) {
-                        // С переводом: оператор вызывающего, как его пишет перевод.
+                        // With conversion: the caller's operator, as the conversion writes it.
                         if !device {
                             return None;
                         }
@@ -1252,7 +1263,7 @@ fn materialize(
 }
 
 impl<'d> Black<'d> {
-    /// Начальное состояние потока без вызовов (§8.4.1).
+    /// The initial state of a stream without calls (§8.4.1).
     fn initial(&self) -> Lex {
         let gray = Owned {
             space: self.device[0].clone(),
@@ -1270,9 +1281,9 @@ impl<'d> Black<'d> {
         }
     }
 
-    /// Потоки без вызовов (Т11) после прохода страниц: виды непечатных аннотаций, `/D`,
-    /// `/R`, невыбранные `/N`, неиспользуемые формы ресурсов — с начальным состоянием;
-    /// скрытые формы — с состоянием вызывающего. Корни — как у перевода (Т9 S1-52).
+    /// Streams without calls (T11) after the pass of the pages: kinds of non-printing annotations,
+    /// `/D`, `/R`, unselected `/N`, unused forms of the resources — with the initial state; hidden
+    /// forms — with the caller's state. The roots are as for the conversion (T9 of S1-52).
     pub(crate) fn uncalled(&mut self, limits: &Limits) -> Result<(), Error> {
         self.settle();
         let doc = self.doc;
@@ -1312,7 +1323,8 @@ impl<'d> Black<'d> {
                     }
                 }
             }
-            // Формы ресурсов страницы и вошедших форм, которые сами не вошли и не скрыты.
+            // Forms of the page resources and of the entered forms that were neither entered
+            // themselves nor hidden.
             let mut forms: Vec<ObjId> = resources
                 .entries(Category::XObject)
                 .map(|read| {
@@ -1347,7 +1359,7 @@ impl<'d> Black<'d> {
         Ok(())
     }
 
-    /// Обход с начальным состоянием, один раз на поток и ресурсы страницы.
+    /// A traversal with an initial state, once per stream and page resources.
     fn root(
         &mut self,
         id: ObjId,
@@ -1365,8 +1377,8 @@ impl<'d> Black<'d> {
         self.walk(id, lex, fallback, depth, limits)
     }
 
-    /// Пространство по значению ресурса или массиву (Т7): Device, ICCBased N = 1, 3, 4,
-    /// Cal, Lab; прочее — «вне класса».
+    /// The space by a resource value or array (T7): Device, ICCBased N = 1, 3, 4,
+    /// Cal, Lab; the rest — 'outside the class'.
     fn space_of(&self, object: &Object) -> Arc<ColorSpace> {
         let doc = self.doc;
         let [gray, rgb, cmyk, other] = &self.device;
@@ -1383,8 +1395,8 @@ impl<'d> Black<'d> {
             },
             Some(Object::Array(items)) => {
                 let family = items.first().and_then(Object::as_name).map(<[u8]>::to_vec);
-                // Cal и Lab — словарь параметров (второй элемент), как у `ifpdf-content` на
-                // вызываемом пути: одна форма `src` для `cal_bytes`.
+                // Cal and Lab — the parameter dictionary (the second element), as in
+                // `ifpdf-content` on the called path: one form of `src` for `cal_bytes`.
                 let inline = || Src::Inline(items.get(1).cloned().unwrap_or(Object::Null));
                 match family.as_deref() {
                     Some(b"ICCBased") => {
@@ -1420,7 +1432,7 @@ impl<'d> Black<'d> {
         }
     }
 
-    /// Рисование лексического учёта: `/Default*` области подменяет Device-пространство.
+    /// Painting of the lexical account: the scope's `/Default*` replaces the Device space.
     #[allow(clippy::too_many_arguments)]
     fn lex_used(
         &mut self,
@@ -1451,10 +1463,11 @@ impl<'d> Black<'d> {
         self.used(ch, text, enabled, ink, op && lex.opm, resources, at);
     }
 
-    /// Лексический обход потока без вызовов (Т11) с состоянием `lex`; ресурсы — свои, без
-    /// них — `fallback` (страницы или вызывающего, §7.8.3). Вложенные формы — с состоянием
-    /// вызывающего; формы ресурсов, которые поток не вызывает и проход не исполнял, — с
-    /// начальным. Узоры, `sh`, изображения не обходятся: они только кончают серию.
+    /// The lexical traversal of a stream without calls (T11) with the state `lex`; its own
+    /// resources, without them `fallback` (the page's or the caller's, §7.8.3). Nested forms — with
+    /// the caller's state; forms of the resources that the stream does not call and the pass did
+    /// not execute — with the initial one. Patterns, `sh`, images are not traversed: they only end
+    /// a series.
     fn walk(
         &mut self,
         id: ObjId,
@@ -1576,7 +1589,7 @@ impl<'d> Black<'d> {
                             Some(Object::Bool(b)) => Some(b),
                             _ => None,
                         };
-                        // Табл. 57: `OP` — обводка и, без `op`, заливка.
+                        // Table 57: `OP` — stroke and, without `op`, fill.
                         if let Some(op) = flag(b"OP") {
                             lex.op_stroke = op;
                             if d.get(b"op").is_none() {
@@ -1630,7 +1643,7 @@ impl<'d> Black<'d> {
                         self.lex_used(1, true, enabled, &lex, &defaults, resources, span);
                     }
                 }
-                // Встроенное изображение (трафарет — цветом заливки) кончает серию заливки.
+                // An inline image (a stencil — with the fill colour) ends the fill series.
                 b"BI" => self.close(0, span.from),
                 b"Do" => {
                     if let Some(form) = operand
@@ -1655,7 +1668,7 @@ impl<'d> Black<'d> {
     }
 }
 
-/// Потоки записи `/AP` `key`: поток или словарь состояний.
+/// The streams of an `/AP` entry `key`: a stream or a dictionary of states.
 fn appearance_streams(doc: &Document, ap: &Dict, key: &[u8]) -> Vec<ObjId> {
     let Some(entry) = ap.get(key) else {
         return Vec::new();
@@ -1677,7 +1690,7 @@ fn appearance_streams(doc: &Document, ap: &Dict, key: &[u8]) -> Vec<ObjId> {
     ids
 }
 
-/// Проход шага без перевода (P — выходной профиль `sources`).
+/// The step's pass without conversion (P is the output profile of `sources`).
 pub(crate) fn pass_alone(
     doc: &Document,
     options: &BlackPaint,
@@ -1708,7 +1721,7 @@ pub(crate) fn pass_alone(
     Ok(black.out)
 }
 
-/// Отказ шага: `transform.context` с местами.
+/// A step refusal: `transform.context` with places.
 pub(crate) fn refusal(out: &Collected) -> Result<(), Error> {
     if out.refusals.is_empty() {
         return Ok(());
@@ -1724,7 +1737,7 @@ mod tests {
 
     #[test]
     fn square_not_l1() {
-        // Т8: квадрат по a*, b* с центром в нейтрали; граница L* включительно.
+        // T8: a square by a*, b* centred on the neutral; the L* boundary is inclusive.
         assert_eq!(shade([90.0, 0.0, 0.0], 90.0, 3.0), Shade::White);
         assert_eq!(shade([89.999, 0.0, 0.0], 90.0, 3.0), Shade::Black);
         assert_eq!(shade([95.0, -2.5161, 2.2936], 90.0, 3.0), Shade::White);

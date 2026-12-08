@@ -1,24 +1,26 @@
-//! Выжимка обводок корпуса (бриф S1-24, Р16): на каждую страницу корпуса с видимой
-//! обводкой — синтетическая страница с теми же боксами, `/Rotate`, `/UserUnit` и
-//! обводками (`S`, `s`, `B`, `B*`, `b`, `b*` с их путём), CTM (`cm`), параметрами линии,
-//! `/FL`, `/SA` (незаданный — явным `false`, начальным по ISO 32000-1) и обтравкой
-//! путём. Цвет — `0 G`, `0 g`; обтравка текстом, узоры, глифы Type 3, мягкие маски и
-//! прозрачность отбрасываются. Без `/Info`.
+//! A digest of the strokes of the corpus (brief S1-24, R16): for each page of the corpus with a
+//! visible stroke — a synthetic page with the same boxes, `/Rotate`, `/UserUnit` and strokes (`S`,
+//! `s`, `B`, `B*`, `b`, `b*` with their path), CTM (`cm`), line parameters, `/FL`, `/SA` (unset —
+//! an explicit `false`, the initial one by ISO 32000-1) and the clip path. The colour — `0 G`, `0
+//! g`; a text clip, patterns, Type 3 glyphs, soft masks and transparency are dropped. Without
+//! `/Info`.
 //!
 //! ```sh
-//! cargo run --release -p ifpdf-render --example stroke_digest -- digest <pages.tsv> <папка>
+//! cargo run --release -p ifpdf-render --example stroke_digest -- digest <pages.tsv> <folder>
 //! cargo run --release -p ifpdf-render --example stroke_digest -- gradient <census.err>
 //! ```
 //!
-//! `digest`: вход — `pages.tsv` переписи (`examples/census.rs`), строки с тегом `stroke`;
-//! выход — `<папка>/<sha256 файла, 12>-p<N>.pdf`, списки стенда `list72.txt` (все) и
-//! `list300.txt` (с `/SA true` или с тонкими по §4.1 линиями при 300 dpi), в stderr —
-//! сводка. Метка в списках — имя выжимки (хеш файла и страница).
+//! `digest`: the input — the `pages.tsv` of the census (`examples/census.rs`), the lines with the
+//! tag `stroke`; the output — `<folder>/<sha256 of the file, 12>-p<N>.pdf`, the stand lists
+//! `list72.txt` (all) and `list300.txt` (with `/SA true` or with lines thin by §4.1 at 300 dpi), in
+//! stderr — a summary. The label in the lists is the name of the digest (the file hash and the
+//! page).
 //!
-//! `gradient`: вход — stderr переписи; на готовых страницах с обводкой и прозрачностью в
-//! ресурсах (строки `прозрачность`) — рендер при 72 и 300 dpi и счётчик
-//! `Spent::gradient_after` (бриф Р8): срабатывания распознавателя по памяти, которую
-//! компоновщик gs стёр бы.
+//! `gradient`: the input — the stderr of the census; on the ready pages with stroke and
+//! transparency in the resources (the lines `prozrachnost`; the marker word is Cyrillic,
+//! `census.rs` writes it as `\u{...}` escapes) — a render at 72 and 300 dpi and the counter
+//! `Spent::gradient_after` (brief R8): the firings of the recognizer by the memory that the gs
+//! compositor would have erased.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -37,13 +39,13 @@ fn main() -> ExitCode {
         Some("digest") if args.len() == 4 => digest(Path::new(&args[2]), Path::new(&args[3])),
         Some("gradient") if args.len() == 3 => gradient(Path::new(&args[2])),
         _ => {
-            eprintln!("stroke_digest digest <pages.tsv> <папка> | gradient <census.err>");
+            eprintln!("stroke_digest digest <pages.tsv> <folder> | gradient <census.err>");
             ExitCode::from(2)
         }
     }
 }
 
-/// Число, как его прочитают обе стороны: кратчайшая запись `f32` без экспоненты.
+/// A number as both sides will read it: the shortest `f32` notation without an exponent.
 fn num(v: f64) -> String {
     let s = format!("{}", v as f32);
     if s == "-0" { "0".into() } else { s }
@@ -53,7 +55,7 @@ fn apply(m: &[f64; 6], x: f64, y: f64) -> (f64, f64) {
     (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
 }
 
-/// Путь с переводом точек матрицей `m` (у обтравки) или как есть (`m` = `None`).
+/// A path with its points moved by the matrix `m` (for a clip) or as is (`m` = `None`).
 fn path(out: &mut String, segments: &[Segment], m: Option<&[f64; 6]>) {
     let p = |x: f64, y: f64| {
         let (x, y) = m.map_or((x, y), |m| apply(m, x, y));
@@ -88,7 +90,7 @@ fn path(out: &mut String, segments: &[Segment], m: Option<&[f64; 6]>) {
     }
 }
 
-/// Наибольший растяг 2 × 2 части матрицы (сингулярное число).
+/// The largest stretch of the 2 × 2 part of a matrix (the singular value).
 fn stretch(m: &[f32; 6]) -> f64 {
     let [a, b, c, d] = [m[0], m[1], m[2], m[3]].map(f64::from);
     let s = a * a + b * b + c * c + d * d;
@@ -98,17 +100,17 @@ fn stretch(m: &[f32; 6]) -> f64 {
 
 #[derive(Default)]
 struct Collect {
-    /// Открытые области: `true` — отбрасываемая (узор, глиф Type 3, мягкая маска).
+    /// The open regions: `true` — dropped (a pattern, a Type 3 glyph, a soft mask).
     scopes: Vec<bool>,
-    /// Группы обводок с одной обтравкой: узел обтравки и текст обводок.
+    /// The groups of strokes with one clip: the clip node and the text of the strokes.
     groups: Vec<(Arc<Clip>, String)>,
-    /// `/G<k>`: (`/FL` во `f32`, `/SA`).
+    /// `/G<k>`: (`/FL` in `f32`, `/SA`).
     gstates: HashMap<(u32, Option<bool>), usize>,
     strokes: usize,
     skipped: usize,
     adjust: bool,
     thin300: bool,
-    /// `/UserUnit` страницы: цепочка gs интерпретатора здесь — без матрицы устройства.
+    /// The page's `/UserUnit`: the interpreter's gs chain here — without the device matrix.
     unit: f64,
 }
 
@@ -158,7 +160,7 @@ impl Collect {
         }
     }
 
-    /// Обтравка путём от корня к листу; текстовые узлы отброшены.
+    /// A clip by a path from the root to a leaf; text nodes are dropped.
     fn clip(&mut self, clip: &Arc<Clip>) -> String {
         let mut chain = Vec::new();
         let mut node = Some(clip);
@@ -224,7 +226,7 @@ fn rect(r: &ifpdf_model::Rect) -> String {
     format!("[{} {} {} {}]", r.left, r.bottom, r.right, r.top)
 }
 
-/// PDF одной страницы без `/Info`.
+/// The PDF of one page without `/Info`.
 fn pdf(page: &str, resources: &str, content: &[u8]) -> Vec<u8> {
     let objects: [Vec<u8>; 4] = [
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -300,7 +302,7 @@ fn digest(pages: &Path, dir: &Path) -> ExitCode {
         eprintln!("{}: {e}", dir.display());
         return ExitCode::from(2);
     }
-    // Строки переписи идут по файлам: держится только текущий документ.
+    // The census lines go by files: only the current document is held.
     let mut current: Option<(PathBuf, Option<Document>)> = None;
     let (mut list72, mut list300) = (String::new(), String::new());
     let (mut written, mut failed, mut strokes, mut skipped) = (0usize, 0usize, 0usize, 0usize);
@@ -349,9 +351,9 @@ fn digest(pages: &Path, dir: &Path) -> ExitCode {
                 "/G{k} << /FL {}",
                 num(f64::from(f32::from_bits(*flat)))
             );
-            // Без `/SA` — явный `/SA false`: начальное значение по ISO 32000-1 (табл. 52),
-            // gs ниже 150 dpi включает подгонку сам (ответ координатора S1-24 2026-11-29);
-            // так выжимка — равносильный вход gs.
+            // Without `/SA` — an explicit `/SA false`: the initial value by ISO 32000-1 (Table 52),
+            // gs below 150 dpi turns on the fit by itself (the coordinator's answer S1-24
+            // 2026-11-29); so the digest is an equivalent gs input.
             let _ = write!(resources, " /SA {}", adjust.unwrap_or(false));
             resources.push_str(" >> ");
         }
@@ -371,7 +373,8 @@ fn digest(pages: &Path, dir: &Path) -> ExitCode {
             eprintln!("{}: {e}", out.display());
             return ExitCode::from(2);
         }
-        // Метка — имя выжимки (хеш файла и страница): имя файла корпуса в отчёт не идёт.
+        // The label is the name of the digest (the file hash and the page): the name of the corpus
+        // file does not go into the report.
         let line = format!("{name}\t{}\n", name.trim_end_matches(".pdf"));
         list72.push_str(&line);
         if collect.adjust || collect.thin300 {
@@ -388,8 +391,8 @@ fn digest(pages: &Path, dir: &Path) -> ExitCode {
         }
     }
     eprintln!(
-        "страниц с обводкой {}, выжимок {written}, не вышло {failed}; обводок {strokes}, \
-         пропущено (CTM с ∞ или NaN) {skipped}; при 300 dpi — {}",
+        "pages with a stroke {}, digests {written}, failed {failed}; strokes {strokes}, \
+         skipped (CTM with ∞ or NaN) {skipped}; at 300 dpi — {}",
         rows.len(),
         list300.lines().count()
     );
@@ -435,7 +438,7 @@ fn gradient(census: &Path) -> ExitCode {
         }
     }
     eprintln!(
-        "готовых страниц с обводкой и прозрачностью {pages}; прогонов со счётчиком > 0 — {fired}"
+        "ready pages with a stroke and transparency {pages}; runs with a counter > 0 — {fired}"
     );
     ExitCode::SUCCESS
 }

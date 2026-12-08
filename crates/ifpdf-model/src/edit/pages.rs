@@ -1,9 +1,9 @@
-//! Правка дерева страниц и атрибутов листа (бриф S1-26, Р3, Р5–Р8, Р16, Р17).
+//! Editing the page tree and the attributes of a leaf (brief S1-26, R3, R5–R8, R16, R17).
 //!
-//! Каждый метод — один [`Document::batch`]: одна полная пересборка вида открытия на
-//! вызов, ошибка — откат всего вызова. Меняются только затронутые объекты: `/Kids` и
-//! `/Count` узлов на пути, `/Parent` и наследуемые атрибуты перенесённых страниц, ключи
-//! правленых страниц. Объекты не освобождаются (решения 2026-11-27, 2026-11-30).
+//! Each method is one [`Document::batch`]: one full rebuild of the open view per call, an error
+//! rolls back the whole call. Only the touched objects change: `/Kids` and `/Count` of the nodes on
+//! the path, `/Parent` and the inheritable attributes of the moved pages, the keys of the edited
+//! pages. Objects are not freed (decisions 2026-11-27, 2026-11-30).
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_cos::{Body, Dict, Error, ErrorKind, Name, ObjId, Object, Put, Real, Version, Warning};
@@ -61,7 +61,7 @@ pub struct EditOptions {
     pub modified: Option<Vec<u8>>,
 }
 
-/// Ошибка вызова правки (Р16).
+/// An edit call error (R16).
 pub(crate) fn argument(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Argument, message)
 }
@@ -93,7 +93,7 @@ pub(crate) fn edit_warning(code: &'static str, object: Option<ObjId>, text: Stri
     }
 }
 
-/// Число бокса или `/UserUnit` (Р17): целое в `i32` — `Int`, иначе кратчайшее `Real`.
+/// A box number or `/UserUnit` (R17): an integer in `i32` — `Int`, otherwise the shortest `Real`.
 pub(crate) fn number_object(value: f64) -> Result<Object, Error> {
     if value.fract() == 0.0 && value >= f64::from(i32::MIN) && value <= f64::from(i32::MAX) {
         Ok(Object::Int(value as i64))
@@ -102,7 +102,7 @@ pub(crate) fn number_object(value: f64) -> Result<Object, Error> {
     }
 }
 
-/// Прямоугольник `[left bottom right top]`, нормализованный.
+/// A rectangle `[left bottom right top]`, normalized.
 pub(crate) fn rect_object(rect: &Rect) -> Result<Object, Error> {
     let rect = normalized(rect);
     Ok(Object::Array(vec![
@@ -132,7 +132,7 @@ fn empty_area(rect: &Rect) -> bool {
     rect.left == rect.right || rect.bottom == rect.top
 }
 
-/// Бокс выходит за MediaBox (§14.11.2.1).
+/// A box goes beyond the MediaBox (§14.11.2.1).
 fn outside(rect: &Rect, media: &Rect) -> bool {
     let rect = normalized(rect);
     rect.left < media.left
@@ -143,17 +143,17 @@ fn outside(rect: &Rect, media: &Rect) -> bool {
 
 const V13: Version = Version { major: 1, minor: 3 };
 
-/// Форма дерева для правки: родители, повторы, листья узлов.
+/// The tree shape for editing: parents, repeats, the leaves of nodes.
 pub(crate) struct Shape<'t> {
     tree: &'t Tree,
-    /// Первый узел, в чьих `/Kids` стоит запись.
+    /// The first node whose `/Kids` holds the entry.
     parent: Vec<Option<usize>>,
-    /// Место записи в `/Kids` первого узла (ревью диффа посадки 1, п. 3: поиск места на
-    /// каждую страницу был квадратичен).
+    /// The place of an entry in the `/Kids` of the first node (diff review of part 1, item 3: the
+    /// search for a place for each page was quadratic).
     place: Vec<Option<usize>>,
-    /// Сколько раз страница стоит среди страниц документа.
+    /// How many times a page stands among the pages of the document.
     occurrences: Vec<u32>,
-    /// Листьев с повторами под записью (страница — 1).
+    /// Leaves with repeats under an entry (a page — 1).
     leaves: Vec<usize>,
 }
 
@@ -180,8 +180,8 @@ impl<'t> Shape<'t> {
                 *slot = slot.saturating_add(1);
             }
         }
-        // Листья: обход в глубину без рекурсии, узел закрывается после детей. Циклов
-        // нет — открытие их не пропускает.
+        // Leaves: a depth-first walk without recursion, a node closes after its children. There are
+        // no cycles — open does not let them pass.
         let mut leaves = vec![0usize; n];
         let mut done = vec![false; n];
         let mut stack = vec![(0usize, false)];
@@ -229,8 +229,8 @@ impl<'t> Shape<'t> {
         }
     }
 
-    /// Запись страницы `number` и номер её объекта: страница, стоящая в дереве не один
-    /// раз, и словарь страницы прямо в `/Kids` — `Unsupported` (Р5).
+    /// The entry of page `number` and its object number: a page standing in the tree more than
+    /// once, and a page dictionary directly in `/Kids` — `Unsupported` (R5).
     pub(crate) fn page(&self, number: usize) -> Result<(usize, ObjId), Error> {
         let entry = number
             .checked_sub(1)
@@ -265,7 +265,7 @@ impl<'t> Shape<'t> {
         Ok((entry.record, id))
     }
 
-    /// Узел страницы.
+    /// The page's node.
     pub(crate) fn parent_of(&self, record: usize) -> Result<usize, Error> {
         self.parent
             .get(record)
@@ -274,7 +274,7 @@ impl<'t> Shape<'t> {
             .ok_or_else(|| malformed(None, "the page has no node in the tree"))
     }
 
-    /// Место записи в `/Kids` её узла ([`Shape::parent_of`]).
+    /// The place of the entry in the `/Kids` of its node ([`Shape::parent_of`]).
     fn place_of(&self, record: usize) -> Result<usize, Error> {
         self.place
             .get(record)
@@ -283,8 +283,8 @@ impl<'t> Shape<'t> {
             .ok_or_else(|| malformed(None, "no entry in /Kids of its node"))
     }
 
-    /// Номер объекта узла: узел — прямой словарь (корень в каталоге или словарь в
-    /// `/Kids`) — `Unsupported`.
+    /// The object number of a node: a node that is a direct dictionary (the root in the catalog or
+    /// a dictionary in `/Kids`) — `Unsupported`.
     fn node_id(&self, node: usize) -> Result<ObjId, Error> {
         let record = self
             .tree
@@ -299,7 +299,7 @@ impl<'t> Shape<'t> {
         })
     }
 
-    /// Узел и его предки до корня.
+    /// A node and its ancestors up to the root.
     fn chain(&self, node: usize) -> Vec<usize> {
         let mut chain = vec![node];
         let mut current = node;
@@ -313,14 +313,14 @@ impl<'t> Shape<'t> {
         chain
     }
 
-    /// Ближайшая запись цепочки `node` с ключом `key` (табл. 30, §7.7.3.4).
+    /// The nearest entry of the chain `node` with the key `key` (Table 30, §7.7.3.4).
     pub(crate) fn source(&self, node: usize, key: usize) -> Option<usize> {
         self.chain(node)
             .into_iter()
             .find(|record| !matches!(self.raw(*record, key), None | Some(Raw::Absent)))
     }
 
-    /// Даёт ли цепочка `node` атрибут: у какой-то записи цепочки он не `null`.
+    /// Whether the chain `node` gives the attribute: some entry of the chain has it not `null`.
     pub(crate) fn gives(&self, node: usize, key: usize) -> bool {
         self.chain(node).into_iter().any(|record| {
             !matches!(
@@ -347,7 +347,7 @@ impl<'t> Shape<'t> {
     }
 }
 
-/// Словарь объекта `id`.
+/// The dictionary of object `id`.
 fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
     match doc.store.get(id)?.as_deref().map(|parsed| &parsed.body) {
         Some(Body::Object(Object::Dict(dict))) => Ok(dict.clone()),
@@ -358,7 +358,7 @@ fn dict_of(doc: &Document, id: ObjId) -> Result<Dict, Error> {
     }
 }
 
-/// Элементы `/Kids` узла (прямой массив или по ссылке).
+/// The `/Kids` items of a node (a direct array or by reference).
 fn kids_of(doc: &Document, id: ObjId, dict: &Dict) -> Result<Vec<Object>, Error> {
     match dict.get(b"Kids") {
         Some(Object::Array(items)) => Ok(items.clone()),
@@ -371,7 +371,7 @@ fn kids_of(doc: &Document, id: ObjId, dict: &Dict) -> Result<Vec<Object>, Error>
     }
 }
 
-/// Значение ключа записи дерева, как оно лежит в файле (ссылка — ссылкой).
+/// The value of a tree entry's key as it lies in the file (a reference as a reference).
 pub(crate) fn record_value(
     doc: &Document,
     record: usize,
@@ -408,7 +408,7 @@ fn check_range(number: usize, count: usize) -> Result<(), Error> {
     Ok(())
 }
 
-/// Номера без повторов и в диапазоне.
+/// Numbers without repeats and in range.
 fn distinct(numbers: &[usize], count: usize) -> Result<(), Error> {
     let mut seen = BTreeSet::new();
     for &number in numbers {
@@ -420,8 +420,8 @@ fn distinct(numbers: &[usize], count: usize) -> Result<(), Error> {
     Ok(())
 }
 
-/// Прежнее действующее значение атрибута `key` страницы, если по цепочке `node` оно
-/// другое (Р5): ключ и значение для словаря страницы.
+/// The former effective value of the page attribute `key`, if along the chain `node` it is
+/// different (R5): the key and the value for the page dictionary.
 fn keep_attribute(
     doc: &Document,
     shape: &Shape<'_>,
@@ -465,8 +465,8 @@ fn keep_attribute(
     Ok(Some((Name::new(name), value)))
 }
 
-/// Правка словарей страниц одним `batch`: (страница, новый словарь); равный прежнему не
-/// пишется.
+/// Editing page dictionaries in one `batch`: (page, new dictionary); one equal to the former is not
+/// written.
 fn put_dicts(
     doc: &mut Document,
     dicts: Vec<(ObjId, Dict)>,
@@ -552,8 +552,8 @@ impl Document {
                             ));
                         }
                     }
-                    // CropBox при CropBox предка — замена на месте (Р17), иначе ключ
-                    // убирается (ревью диффа посадки 1, п. 5).
+                    // CropBox with an ancestor's CropBox — replaced in place (R17), otherwise the
+                    // key is removed (diff review of part 1, item 5).
                     None if kind == BoxKind::Crop
                         && shape.gives(shape.parent_of(record)?, CROP) =>
                     {
@@ -564,8 +564,8 @@ impl Document {
                     }
                 }
             }
-            // Версия растёт только вместе с правкой словаря (ревью диффа посадки 1,
-            // п. 6).
+            // The version grows only together with a dictionary edit (diff review of part 1, item
+            // 6).
             if dict != before {
                 versions.extend(version);
                 dicts.push((id, dict));
@@ -733,7 +733,7 @@ impl Document {
             ));
         }
         let shape = Shape::new(&self.tree);
-        // Страница → её номер до удаления; узел → номера детей, которые уходят.
+        // A page → its number before removal; a node → the numbers of the children that leave.
         let mut removed: BTreeMap<ObjId, usize> = BTreeMap::new();
         let mut lost: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
         let mut delta: BTreeMap<usize, usize> = BTreeMap::new();
@@ -747,7 +747,7 @@ impl Document {
                 *delta.entry(ancestor).or_default() += 1;
             }
         }
-        // Опустевшие узлы уходят из своих узлов, пока не дойдём до корня.
+        // Emptied nodes leave their nodes, until we reach the root.
         let mut gone: BTreeSet<usize> = BTreeSet::new();
         let mut queue: Vec<usize> = lost.keys().copied().collect();
         while let Some(node) = queue.pop() {
@@ -765,9 +765,9 @@ impl Document {
             queue.push(parent);
         }
         let mut puts = Vec::new();
-        // Прежние косвенные массивы `/Kids` переписанных и ушедших узлов остаются живыми
-        // объектами со ссылками на удалённые страницы: проход Р6 их не считает (ревью
-        // диффа посадки 1, п. 1).
+        // The former indirect `/Kids` arrays of rewritten and departed nodes stay as objects in use
+        // with references to the removed pages: the R6 pass does not count them (diff review of
+        // part 1, item 1).
         let mut old_kids: BTreeSet<u32> = BTreeSet::new();
         for node in &gone {
             let id = shape.node_id(*node)?;
@@ -798,7 +798,7 @@ impl Document {
             dict.insert(Name::new("Count"), Object::Int(total));
             puts.push((id, dict));
         }
-        // Узлы, которые ушли целиком, — свой подграф удалённых страниц.
+        // Nodes that left whole — the own subgraph of the removed pages.
         let mut skip: BTreeSet<u32> = gone
             .iter()
             .filter_map(|node| shape.node_id(*node).ok().map(|id| id.num))
@@ -847,7 +847,7 @@ impl Document {
             return Ok(Edited::default());
         }
         let shape = Shape::new(&self.tree);
-        // Гнёзда: (узел, место в его `/Kids`) страниц по порядку обхода.
+        // Slots: (node, place in its `/Kids`) of the pages in walk order.
         let mut slots: Vec<(usize, usize)> = Vec::with_capacity(count);
         let mut stack = vec![(0usize, 0usize)];
         while let Some((node, next)) = stack.pop() {
@@ -925,8 +925,9 @@ impl Document {
     }
 }
 
-/// План места вставки (бриф S1-35, Р2): узел, позиция в его `/Kids`, цепочка узлов с
-/// числом листьев, даёт ли цепочка `/CropBox` и `/Rotate`. Читается до транзакции.
+/// The insertion place plan (brief S1-35, R2): the node, the position in its `/Kids`, the chain of
+/// nodes with the number of leaves, whether the chain gives `/CropBox` and `/Rotate`. Read before
+/// the transaction.
 pub(crate) struct InsertPlan {
     node: ObjId,
     position: usize,
@@ -937,19 +938,19 @@ pub(crate) struct InsertPlan {
 }
 
 impl InsertPlan {
-    /// Узел, в чьи `/Kids` встают новые страницы.
+    /// The node whose `/Kids` the new pages go into.
     pub(crate) fn node(&self) -> ObjId {
         self.node
     }
 
-    /// Даёт ли цепочка узла `/CropBox` и `/Rotate`.
+    /// Whether the node's chain gives `/CropBox` and `/Rotate`.
     pub(crate) fn gives(&self) -> (bool, bool) {
         (self.crop, self.rotate)
     }
 }
 
-/// План места вставки перед страницей `at` (`at` в `1..=page_count()+1` проверяет
-/// вызывающий): шаг 1 `insert_pages`.
+/// The insertion place plan before the page `at` (`at` in `1..=page_count()+1` is checked by the
+/// caller): step 1 of `insert_pages`.
 pub(crate) fn plan_insert(doc: &Document, at: usize) -> Result<InsertPlan, Error> {
     let count = doc.page_count();
     let shape = Shape::new(&doc.tree);
@@ -983,8 +984,8 @@ pub(crate) fn plan_insert(doc: &Document, at: usize) -> Result<InsertPlan, Error
     })
 }
 
-/// Запись узлов (шаг 2 `insert_pages`): `/Kids` с новыми страницами `ids` на месте,
-/// `/Count` по цепочке.
+/// The node write (step 2 of `insert_pages`): `/Kids` with the new pages `ids` in place, `/Count`
+/// along the chain.
 pub(crate) fn write_nodes(
     batch: &mut Batch<'_>,
     plan: InsertPlan,
@@ -1006,7 +1007,7 @@ pub(crate) fn write_nodes(
     Ok(())
 }
 
-/// Словарь новой страницы (Р5).
+/// The dictionary of a new page (R5).
 fn new_page(spec: &PageSpec, parent: ObjId, crop: bool, rotate: bool) -> Result<Dict, Error> {
     let mut dict = Dict::default();
     dict.insert(Name::new("Type"), Object::Name(Name::new("Page")));
@@ -1038,7 +1039,8 @@ fn new_page(spec: &PageSpec, parent: ObjId, crop: bool, rotate: bool) -> Result<
     Ok(dict)
 }
 
-/// Аннотации страницы по ссылкам `/Annots`; номера массива и аннотаций — в `skip`.
+/// The page's annotations by the `/Annots` references; the numbers of the array and the annotations
+/// go to `skip`.
 fn own_annotations(
     doc: &Document,
     page: &Dict,
@@ -1075,7 +1077,7 @@ fn is_widget(doc: &Document, id: ObjId) -> bool {
     )
 }
 
-/// `edit.page_labels`, если в каталоге есть `/PageLabels` (Р6).
+/// `edit.page_labels`, if the catalog has `/PageLabels` (R6).
 fn page_labels(doc: &Document) -> Option<Warning> {
     doc.catalog().contains_key(b"PageLabels").then(|| {
         edit_warning(
@@ -1087,12 +1089,11 @@ fn page_labels(doc: &Document) -> Option<Warning> {
     })
 }
 
-/// Сколько номеров ссылающихся объектов называть в тексте.
+/// How many numbers of referring objects to name in the text.
 const NAMED: usize = 10;
 
-/// Ссылки на удалённые страницы из живых объектов вне их подграфа `skip` (Р6): по
-/// предупреждению `edit.page_referenced` на страницу; объект, который не читается, —
-/// пропуск и счёт.
+/// References to removed pages from objects in use outside their subgraph `skip` (R6): one
+/// `edit.page_referenced` warning per page; an object that is not read — a skip and a count.
 fn references(
     doc: &Document,
     removed: &BTreeMap<ObjId, usize>,

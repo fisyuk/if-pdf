@@ -87,8 +87,7 @@ pub struct Read<T> {
     pub warnings: Vec<Warning>,
 }
 
-/// `Document` делится между потоками, `Page` переходит в другой поток: проверка при
-/// компиляции.
+/// `Document` is shared between threads, `Page` moves to another thread: a compile-time check.
 const _: fn() = || {
     fn shared<T: Send + Sync>() {}
     fn movable<T: Send>() {}

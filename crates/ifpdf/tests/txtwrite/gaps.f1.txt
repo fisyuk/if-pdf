@@ -1,0 +1,248 @@
+<page>
+<block>
+<line>
+<span bbox="72 52 94 52" font="Helvetica" size="10.0000">
+<char bbox="72 52 78 52" c="a"/>
+<char bbox="78 52 83 52" c="b"/>
+<char bbox="83 52 88 52" c="c"/>
+<char bbox="88 52 94 52" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 72 95 72" font="Helvetica" size="10.0000">
+<char bbox="72 72 78 72" c="a"/>
+<char bbox="78 72 83 72" c="b"/>
+<char bbox="83 72 88 72" c="c"/>
+<char bbox="88 72 94 72" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 92 95 92" font="Helvetica" size="10.0000">
+<char bbox="72 92 78 92" c="a"/>
+<char bbox="78 92 83 92" c="b"/>
+<char bbox="83 92 88 92" c="c"/>
+<char bbox="88 92 94 92" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 112 96 112" font="Helvetica" size="10.0000">
+<char bbox="72 112 78 112" c="a"/>
+<char bbox="78 112 83 112" c="b"/>
+<char bbox="83 112 88 112" c="c"/>
+<char bbox="88 112 94 112" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 132 96 132" font="Helvetica" size="10.0000">
+<char bbox="72 132 78 132" c="a"/>
+<char bbox="78 132 83 132" c="b"/>
+<char bbox="83 132 88 132" c="c"/>
+<char bbox="88 132 94 132" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 152 97 152" font="Helvetica" size="10.0000">
+<char bbox="72 152 78 152" c="a"/>
+<char bbox="78 152 83 152" c="b"/>
+<char bbox="83 152 86 152" c=" "/>
+<char bbox="86 152 91 152" c="c"/>
+<char bbox="91 152 97 152" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 172 98 172" font="Helvetica" size="10.0000">
+<char bbox="72 172 78 172" c="a"/>
+<char bbox="78 172 83 172" c="b"/>
+<char bbox="83 172 87 172" c=" "/>
+<char bbox="87 172 92 172" c="c"/>
+<char bbox="92 172 98 172" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 192 99 192" font="Helvetica" size="10.0000">
+<char bbox="72 192 78 192" c="a"/>
+<char bbox="78 192 83 192" c="b"/>
+<char bbox="83 192 88 192" c=" "/>
+<char bbox="88 192 93 192" c="c"/>
+<char bbox="93 192 99 192" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 212 104 212" font="Helvetica" size="10.0000">
+<char bbox="72 212 78 212" c="a"/>
+<char bbox="78 212 83 212" c="b"/>
+<char bbox="83 212 93 212" c=" "/>
+<char bbox="93 212 98 212" c="c"/>
+<char bbox="98 212 104 212" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 232 83 232" font="Helvetica" size="10.0000">
+<char bbox="72 232 78 232" c="a"/>
+<char bbox="78 232 83 232" c="b"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="103 232 114 232" font="Helvetica" size="10.0000">
+<char bbox="103 232 108 232" c="c"/>
+<char bbox="108 232 114 232" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 252 83 252" font="Helvetica" size="10.0000">
+<char bbox="72 252 78 252" c="a"/>
+<char bbox="78 252 83 252" c="b"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="123 252 134 252" font="Helvetica" size="10.0000">
+<char bbox="123 252 128 252" c="c"/>
+<char bbox="128 252 134 252" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 272 83 272" font="Helvetica" size="10.0000">
+<char bbox="72 272 78 272" c="a"/>
+<char bbox="78 272 83 272" c="b"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="163 272 174 272" font="Helvetica" size="10.0000">
+<char bbox="163 272 168 272" c="c"/>
+<char bbox="168 272 174 272" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 292 83 292" font="Helvetica" size="10.0000">
+<char bbox="72 292 78 292" c="a"/>
+<char bbox="78 292 83 292" c="b"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 297 83 297" font="Helvetica" size="10.0000">
+<char bbox="72 297 77 297" c="c"/>
+<char bbox="77 297 83 297" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 312 83 312" font="Helvetica" size="10.0000">
+<char bbox="72 312 78 312" c="a"/>
+<char bbox="78 312 83 312" c="b"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 321 83 321" font="Helvetica" size="10.0000">
+<char bbox="72 321 77 321" c="c"/>
+<char bbox="77 321 83 321" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 329 83 329" font="Helvetica" size="10.0000">
+<char bbox="72 329 77 329" c="c"/>
+<char bbox="77 329 83 329" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 332 83 332" font="Helvetica" size="10.0000">
+<char bbox="72 332 78 332" c="a"/>
+<char bbox="78 332 83 332" c="b"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 352 122 352" font="Helvetica" size="10.0000">
+<char bbox="72 352 80 352" c="s"/>
+<char bbox="80 352 89 352" c="p"/>
+<char bbox="89 352 97 352" c="a"/>
+<char bbox="97 352 105 352" c="c"/>
+<char bbox="105 352 114 352" c="e"/>
+<char bbox="114 352 122 352" c="d"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="12 372 43 372" font="Helvetica" size="10.0000">
+<char bbox="12 372 21 372" c="o"/>
+<char bbox="21 372 29 372" c="v"/>
+<char bbox="29 372 37 372" c="e"/>
+<char bbox="37 372 43 372" c="r"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 372 105 372" font="Helvetica" size="10.0000">
+<char bbox="72 372 81 372" c="b"/>
+<char bbox="81 372 89 372" c="a"/>
+<char bbox="89 372 97 372" c="c"/>
+<char bbox="97 372 105 372" c="k"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 432 119 432" font="Helvetica" size="10.0000">
+<char bbox="72 432 81 432" c="b"/>
+<char bbox="81 432 86 432" c="l"/>
+<char bbox="86 432 94 432" c="a"/>
+<char bbox="94 432 103 432" c="n"/>
+<char bbox="103 432 111 432" c="k"/>
+<char bbox="111 432 119 432" c="1"/>
+</span>
+</line>
+</block>
+<block>
+<line>
+<span bbox="72 532 119 532" font="Helvetica" size="10.0000">
+<char bbox="72 532 81 532" c="b"/>
+<char bbox="81 532 86 532" c="l"/>
+<char bbox="86 532 94 532" c="a"/>
+<char bbox="94 532 103 532" c="n"/>
+<char bbox="103 532 111 532" c="k"/>
+<char bbox="111 532 119 532" c="2"/>
+</span>
+</line>
+</block>
+</page>

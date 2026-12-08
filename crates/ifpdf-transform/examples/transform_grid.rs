@@ -1,15 +1,15 @@
-//! S1-52 П1д–П3, step 0.3: the m × m grid of a type 1 shading (brief, decision 2).
+//! S1-52 P1d–P3, step 0.3: the m × m grid of a type 1 shading (brief, decision 2).
 //!
-//! `transform_grid <list label\tpath> <output dir>`: every type 1 shading painted on a page
-//! (`sh` and type 2 patterns, outside nothing: the whole pass) is probed at a K × K lattice
-//! of cell centres (K = 200) over its `/Domain`. Per probe the exact value is the function
+//! `transform_grid <list label\tpath> <output dir>`: every type 1 shading painted on a page (`sh`
+//! and type 2 patterns, outside nothing: the whole pass) is probed at a K × K lattice of cell
+//! centres (K = 200) over its `/Domain`. Per probe the exact value is the function
 //! (`ifpdf_color::function`, as the renderer) converted to the plates of P
-//! (`ifpdf_color::Converter`, the shading's intent, BPC off); the grid value for m = 64 … 1024
-//! is the bilinear interpolation of converted node values (a type 0 function of order 1,
-//! ISO 32000-2 §7.10.2), as a sampled replacement would render. A binary file per shading:
-//! `u32` probe count, then the exact plates and the grid plates per m (`[u16; 4]` per probe,
-//! little-endian); a stdout line per shading: label, page, index, space, function kind, file.
-//! ΔE00 (P → Lab, lcms) and the Т13 thresholds: `method/s152_grid_p2.py`.
+//! (`ifpdf_color::Converter`, the shading's intent, BPC off); the grid value for m = 64 … 1024 is
+//! the bilinear interpolation of converted node values (a type 0 function of order 1, ISO 32000-2
+//! §7.10.2), as a sampled replacement would render. A binary file per shading: `u32` probe count,
+//! then the exact plates and the grid plates per m (`[u16; 4]` per probe, little-endian); a stdout
+//! line per shading: label, page, index, space, function kind, file. ΔE00 (P → Lab, lcms) and the
+//! T13 thresholds: `method/s152_grid_p2.py`.
 use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
 use std::process::ExitCode;

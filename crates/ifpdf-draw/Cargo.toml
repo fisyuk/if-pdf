@@ -10,7 +10,7 @@ description = "PDF creation for print: new document, canvas, inks, overprint and
 [features]
 # Builds the probe-only test files below (S1-81-P5, audit B9).
 probes = []
-# Крючки тестов (подставной сбой подмножества и тег): только для своих тестов.
+# Test hooks (a stand-in subset failure and a tag): for its own tests only.
 testing = []
 
 [dependencies]

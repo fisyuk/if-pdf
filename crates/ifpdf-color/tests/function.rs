@@ -1,5 +1,6 @@
-//! Функции (бриф Р6, A2): случаи F01–F18 `research/23` §10 (выход эталона, 16 бит, C
-//! запасного DeviceCMYK) и отношения §3 и замеров Ф1–Ф4 `measurements.md`.
+//! Functions (brief R6, A2): the cases F01–F18 of `research/23` §10 (the reference output, 16 bit,
+//! C of the DeviceCMYK alternate) and the relations of §3 and the measurements F1–F4 of
+//! `measurements.md`.
 
 mod common;
 
@@ -11,7 +12,7 @@ use ifpdf_color::{Error, Limits, Reading};
 
 const CMYK: &str = "0 1 0 1 0 1 0 1";
 
-/// Отсчёты C при M = Y = K = 0.
+/// The C samples at M = Y = K = 0.
 fn c_only(c: &[u32]) -> Vec<u32> {
     c.iter().flat_map(|&c| [c, 0, 0, 0]).collect()
 }
@@ -39,17 +40,18 @@ fn t4(program: &str) -> Vec<u8> {
     calc(program, "-10 10 0 1 0 1 0 1")
 }
 
-/// Первый выход функции на тоне `token` (чтение gs) по чтению `reading`.
+/// The first output of the function at the tint `token` (the gs reading) under the reading
+/// `reading`.
 fn first(function: &Function, token: &str, reading: Reading) -> Result<f32, Fault> {
     let mut out = [0f32; 4];
     function.eval(&[gs(token)], &mut out, reading)?;
     Ok(out[0])
 }
 
-/// C 16 бит по случаю §10: функция, тон, ожидание.
+/// C 16 bit by a case of §10: the function, the tint, the expectation.
 fn c16(body: Vec<u8>, token: &str) -> u16 {
-    let function = parse(body, Reading::Gs).expect("функция");
-    alternate_c(first(&function, token, Reading::Gs).expect("вычисление"))
+    let function = parse(body, Reading::Gs).expect("function");
+    alternate_c(first(&function, token, Reading::Gs).expect("evaluation"))
 }
 
 #[test]
@@ -60,9 +62,9 @@ fn cases_f01_f18() {
     assert_eq!(c16(t0lz("/Order 3"), "0.5"), 65535, "F04");
     assert_eq!(c16(t0lz(""), "0.25"), 32767, "F05");
     assert_eq!(c16(t0l("/Encode [4 0]"), "0.3"), 46055, "F06");
-    // F07 (`/Order 3` с `/Encode`) — по стандарту, `order3_encode_applies`.
+    // F07 (`/Order 3` with `/Encode`) — by the standard, `order3_encode_applies`.
     assert_eq!(c16(t0l("/Decode [1 0 0 1 0 1 0 1]"), "0.3"), 45797, "F08");
-    // F09: данных 8 байт из 20 — ошибка создания (§2.3 п. 5).
+    // F09: 8 bytes of data out of 20 — a creation error (§2.3 item 5).
     let short = stream(
         &format!("/FunctionType 0 /Domain [0 1] /Range [{CMYK}] /Size [5] /BitsPerSample 8"),
         &[0; 8],
@@ -70,7 +72,7 @@ fn cases_f01_f18() {
     assert!(parse(short, Reading::Gs).is_err(), "F09");
     assert_eq!(c16(t2("/N 2.2"), "0.5"), 17962, "F10");
     assert_eq!(c16(t2(""), "0.5"), 58982, "F11");
-    // F12 (граница типа 3) — по стандарту, `stitching_boundary_goes_right`.
+    // F12 (the type 3 boundary) — by the standard, `stitching_boundary_goes_right`.
     assert_eq!(c16(t3(), "0.5001"), 52430, "F13");
     assert_eq!(
         c16(t4("{ 16777216 add 16777216 sub 0 0 0 }"), "0.3"),
@@ -87,8 +89,8 @@ fn cases_f01_f18() {
         21845,
         "F16"
     );
-    // F17: деление на 0 — ошибка вычисления, закраска отменяется.
-    let zero = parse(t4("{ 0 div 0 0 0 }"), Reading::Gs).expect("функция");
+    // F17: division by 0 — an evaluation error, the painting is cancelled.
+    let zero = parse(t4("{ 0 div 0 0 0 }"), Reading::Gs).expect("function");
     assert_eq!(
         first(&zero, "0.5", Reading::Gs),
         Err(Fault::DivideByZero),
@@ -101,39 +103,39 @@ fn cases_f01_f18() {
     );
 }
 
-/// С2, ISO 32000-1 §7.10.4: интервалы `/Bounds` полуоткрытые, «closed on the left and
-/// open on the right» — вход ровно на границе идёт в правую подфункцию при любом чтении.
-/// Замер gs (§10 F12): левая, f₁(1) = 0,2 → C 51; по стандарту f₂(0) = 0,8.
+/// S2, ISO 32000-1 §7.10.4: the `/Bounds` intervals are half-open, 'closed on the left and open on
+/// the right' — an input exactly on the boundary goes to the right subfunction under any reading.
+/// The gs measurement (§10 F12): the left one, f₁(1) = 0.2 → C 51; by the standard f₂(0) = 0.8.
 #[test]
 fn stitching_boundary_goes_right() {
-    let f12 = parse(t3(), Reading::Gs).expect("функция");
+    let f12 = parse(t3(), Reading::Gs).expect("function");
     let mut out = [0f32; 4];
     for reading in [Reading::Gs, Reading::Standard] {
-        let quirks = f12.eval(&[0.5], &mut out, reading).expect("вычисление");
+        let quirks = f12.eval(&[0.5], &mut out, reading).expect("evaluation");
         assert!(quirks.contains(Quirks::BOUNDARY), "{reading:?}");
-        // Правая подфункция в начале своего отрезка: f₂(0) = C0 = 0,8.
+        // The right subfunction at the start of its segment: f₂(0) = C0 = 0.8.
         assert_eq!(alternate_c(out[0]), alternate_c(0.8), "{reading:?}");
     }
-    let quirks = f12.eval(&[0.4], &mut out, Reading::Gs).expect("вычисление");
+    let quirks = f12.eval(&[0.4], &mut out, Reading::Gs).expect("evaluation");
     assert!(!quirks.contains(Quirks::BOUNDARY));
 }
 
-/// С1, ISO 32000-1 §7.10.2: eᵢ = Interpolate(xᵢ′, Domain₂ᵢ, Domain₂ᵢ₊₁, Encode₂ᵢ,
-/// Encode₂ᵢ₊₁) при любом `/Order` — `/Encode` действует и при `/Order 3`. Замер gs (§10
-/// F07): не учитывается, F07 = F01. Тождество: при `/Domain [0 1]`, `/Size [5]` и
-/// `/Encode [4 0]` e = 4 − 4x = 4·(1 − x) — та же точка, что у функции без `/Encode` на
-/// входе 1 − x (умножение на 4 точное), f(x) = f₀(1 − x) побитно при любом чтении.
+/// S1, ISO 32000-1 §7.10.2: eᵢ = Interpolate(xᵢ′, Domain₂ᵢ, Domain₂ᵢ₊₁, Encode₂ᵢ, Encode₂ᵢ₊₁) under
+/// any `/Order` — `/Encode` applies with `/Order 3` too. The gs measurement (§10 F07): not taken
+/// into account, F07 = F01. Identity: with `/Domain [0 1]`, `/Size [5]` and `/Encode [4 0]`, e = 4
+/// − 4x = 4·(1 − x) — the same point as for a function without `/Encode` at the input 1 − x (the
+/// multiplication by 4 is exact), f(x) = f₀(1 − x) bit for bit under any reading.
 #[test]
 fn order3_encode_applies() {
-    let f07 = parse(t0l("/Encode [4 0] /Order 3"), Reading::Gs).expect("функция");
+    let f07 = parse(t0l("/Encode [4 0] /Order 3"), Reading::Gs).expect("function");
     assert!(f07.quirks().contains(Quirks::ORDER3_ENCODE));
-    let f0 = parse(t0l("/Order 3"), Reading::Gs).expect("функция");
+    let f0 = parse(t0l("/Order 3"), Reading::Gs).expect("function");
     for reading in [Reading::Gs, Reading::Standard] {
         for k in 0..=200 {
             let x = k as f32 / 200.0;
             let (mut a, mut b) = ([0f32; 4], [0f32; 4]);
-            f07.eval(&[x], &mut a, reading).expect("вычисление");
-            f0.eval(&[1.0 - x], &mut b, reading).expect("вычисление");
+            f07.eval(&[x], &mut a, reading).expect("evaluation");
+            f0.eval(&[1.0 - x], &mut b, reading).expect("evaluation");
             assert_eq!(
                 a.map(f32::to_bits),
                 b.map(f32::to_bits),
@@ -141,20 +143,20 @@ fn order3_encode_applies() {
             );
         }
     }
-    // Значение gs (`/Encode` не учтён) — f₀(x), а не f₀(1 − x).
+    // The gs value (`/Encode` not taken into account) is f₀(x), not f₀(1 − x).
     let (mut a, mut b) = ([0f32; 4], [0f32; 4]);
-    f07.eval(&[0.3], &mut a, Reading::Gs).expect("вычисление");
-    f0.eval(&[0.3], &mut b, Reading::Gs).expect("вычисление");
+    f07.eval(&[0.3], &mut a, Reading::Gs).expect("evaluation");
+    f0.eval(&[0.3], &mut b, Reading::Gs).expect("evaluation");
     assert_ne!(a, b);
-    // `/Encode`, равный умолчанию, — не странность.
-    let plain = parse(t0l("/Encode [0 4] /Order 3"), Reading::Gs).expect("функция");
+    // An `/Encode` equal to the default is not an oddity.
+    let plain = parse(t0l("/Encode [0 4] /Order 3"), Reading::Gs).expect("function");
     assert!(!plain.quirks().contains(Quirks::ORDER3_ENCODE));
 }
 
-/// Код и текст предупреждений части 4 (решение координатора 2026-11-29): «по стандарту,
-/// gs иначе» — `pdf.by_standard` и текст «по стандарту (ISO 32000-1 §…), gs иначе: …»;
-/// странности недопустимого входа и чтения gs — свои коды, не `pdf.by_standard` и не
-/// `pdf.gs_limit`.
+/// The code and text of the part 4 warnings (coordinator's decision of 2026-11-29): 'by the
+/// standard, gs differs' — `pdf.by_standard` and the text 'by the standard (ISO 32000-1 §…), gs
+/// differs: …'; the oddities of invalid input and of the gs reading have their own codes, neither
+/// `pdf.by_standard` nor `pdf.gs_limit`.
 #[test]
 fn by_standard_warnings() {
     assert_eq!(ifpdf_color::BY_STANDARD, "pdf.by_standard");
@@ -166,7 +168,7 @@ fn by_standard_warnings() {
         Quirks::NOT_BOOL,
     ];
     for flag in standard {
-        let (code, text) = flag.warning().expect("предупреждение");
+        let (code, text) = flag.warning().expect("warning");
         assert_eq!(code, ifpdf_color::BY_STANDARD, "{flag:?}");
         assert!(
             text.starts_with("by the standard (ISO 32000-1 §") && text.contains("), gs differs: "),
@@ -180,7 +182,7 @@ fn by_standard_warnings() {
         Quirks::BOOL_INT,
         Quirks::BARE_IF,
     ] {
-        let (code, _) = flag.warning().expect("предупреждение");
+        let (code, _) = flag.warning().expect("warning");
         assert!(
             !matches!(code, "pdf.by_standard" | "pdf.gs_limit"),
             "{flag:?}: {code}"
@@ -188,99 +190,104 @@ fn by_standard_warnings() {
     }
 }
 
-/// Откаты «ст.» (A2) на недопустимом входе: тип 2 без `/N`, оператор из 8 букв.
+/// The 'std.' rollbacks (A2) on invalid input: a type 2 without `/N`, an operator of 8 letters.
 #[test]
 fn readings_and_standard_rollbacks() {
-    let f11 = parse(t2(""), Reading::Gs).expect("функция");
+    let f11 = parse(t2(""), Reading::Gs).expect("function");
     assert!(f11.quirks().contains(Quirks::NO_EXPONENT));
     assert!(
         parse(t2(""), Reading::Standard).is_err(),
-        "тип 2 без /N (ст.)"
+        "type 2 without /N (std.)"
     );
 
-    let f16 = parse(t4("{ 3 mul abcdefgh 3 div 0 0 0 }"), Reading::Gs).expect("функция");
+    let f16 = parse(t4("{ 3 mul abcdefgh 3 div 0 0 0 }"), Reading::Gs).expect("function");
     assert!(f16.quirks().contains(Quirks::EIGHT_LETTERS));
     assert!(
         parse(t4("{ 3 mul abcdefgh 3 div 0 0 0 }"), Reading::Standard).is_err(),
-        "оператор из 8 букв (ст.)"
+        "an operator of 8 letters (std.)"
     );
-    // Оператор из 7 букв — ошибка создания и у gs (§3.4).
+    // An operator of 7 letters is a creation error in gs too (§3.4).
     assert!(parse(t4("{ 3 mul abcdefg 3 div 0 0 0 }"), Reading::Gs).is_err());
 }
 
-/// §3.1 п. 5: при φ = 0 соседний отсчёт не читается — `/Size [2]` с ровно двумя
-/// отсчётами, вход на правом краю `/Domain` даёт последний отсчёт.
+/// §3.1 item 5: at φ = 0 the neighbouring sample is not read — `/Size [2]` with exactly two
+/// samples, an input at the right edge of `/Domain` gives the last sample.
 #[test]
 fn zero_phase_reads_no_neighbour() {
-    let function = parse(sampled(&[2], 8, &[10, 200], 1, ""), Reading::Gs).expect("функция");
+    let function = parse(sampled(&[2], 8, &[10, 200], 1, ""), Reading::Gs).expect("function");
     let mut out = [0f32; 1];
     function
         .eval(&[1.0], &mut out, Reading::Gs)
-        .expect("вычисление");
+        .expect("evaluation");
     let mut last = [0f32; 1];
-    // Тот же отсчёт напрямую: функция из одного узла.
-    let single = parse(sampled(&[1], 8, &[200], 1, ""), Reading::Gs).expect("функция");
+    // The same sample directly: a function of one node.
+    let single = parse(sampled(&[1], 8, &[200], 1, ""), Reading::Gs).expect("function");
     single
         .eval(&[0.0], &mut last, Reading::Gs)
-        .expect("вычисление");
+        .expect("evaluation");
     assert_eq!(out, last);
 }
 
-/// Ф5: `/Order 3` при Size 2 — прямая, как `/Order 1`.
+/// F5: `/Order 3` with Size 2 — a straight line, like `/Order 1`.
 #[test]
 fn cubic_of_two_nodes_is_linear() {
     let samples = c_only(&[13, 241]);
-    let linear = parse(sampled(&[2], 8, &samples, 4, ""), Reading::Gs).expect("функция");
-    let cubic = parse(sampled(&[2], 8, &samples, 4, "/Order 3"), Reading::Gs).expect("функция");
+    let linear = parse(sampled(&[2], 8, &samples, 4, ""), Reading::Gs).expect("function");
+    let cubic = parse(sampled(&[2], 8, &samples, 4, "/Order 3"), Reading::Gs).expect("function");
     for k in 0..=1000 {
         let x = k as f32 / 1000.0;
         let (mut a, mut b) = ([0f32; 4], [0f32; 4]);
-        linear.eval(&[x], &mut a, Reading::Gs).expect("вычисление");
-        cubic.eval(&[x], &mut b, Reading::Gs).expect("вычисление");
-        assert!((a[0] - b[0]).abs() <= 1e-6, "x = {x}: {} и {}", a[0], b[0]);
+        linear.eval(&[x], &mut a, Reading::Gs).expect("evaluation");
+        cubic.eval(&[x], &mut b, Reading::Gs).expect("evaluation");
+        assert!(
+            (a[0] - b[0]).abs() <= 1e-6,
+            "x = {x}: {} and {}",
+            a[0],
+            b[0]
+        );
     }
 }
 
-/// §3.4: во float `t + 2²⁴ − 2²⁴` = 0 при t ∈ (0, 1), в double было бы t.
+/// §3.4: in float `t + 2²⁴ − 2²⁴` = 0 at t ∈ (0, 1), in double it would be t.
 #[test]
 fn calculator_is_float() {
-    let function = parse(t4("{ 16777216 add 16777216 sub 0 0 0 }"), Reading::Gs).expect("функция");
+    let function = parse(t4("{ 16777216 add 16777216 sub 0 0 0 }"), Reading::Gs).expect("function");
     for k in 1..100 {
         let mut out = [1f32; 4];
         function
             .eval(&[k as f32 / 100.0], &mut out, Reading::Gs)
-            .expect("вычисление");
+            .expect("evaluation");
         assert_eq!(out[0], 0.0);
     }
 }
 
-/// `bitshift`: вправо — логический сдвиг (ревьюер: 252 вправо на 1 = 126, C 32381).
+/// `bitshift`: to the right — a logical shift (reviewer: 252 right by 1 = 126, C 32381).
 #[test]
 fn bitshift() {
     let shifted = c16(t4("{ pop 252 -1 bitshift 255 div 0 0 0 }"), "0.5");
     let direct = c16(t4("{ pop 126 255 div 0 0 0 }"), "0.5");
     assert_eq!((shifted, direct), (32381, 32381));
-    let left = parse(t4("{ pop 1 3 bitshift 0 0 0 }"), Reading::Gs).expect("функция");
+    let left = parse(t4("{ pop 1 3 bitshift 0 0 0 }"), Reading::Gs).expect("function");
     let mut out = [0f32; 4];
     left.eval(&[0.0], &mut out, Reading::Gs)
-        .expect("вычисление");
+        .expect("evaluation");
     assert_eq!(out[0], 8.0);
-    // 15 — за `/Range` [−10, 10] у `t4`: свой `/Range` шире (С3 зажал бы).
+    // 15 — beyond `/Range` [−10, 10] of `t4`: its own `/Range` is wider (S3 would clamp).
     let logical = parse(
         calc("{ pop -1 -28 bitshift 0 0 0 }", "-100 100 0 1 0 1 0 1"),
         Reading::Gs,
     )
-    .expect("функция");
+    .expect("function");
     logical
         .eval(&[0.0], &mut out, Reading::Gs)
-        .expect("вычисление");
+        .expect("evaluation");
     assert_eq!(out[0], 15.0);
-    let far = parse(t4("{ pop 1 32 bitshift 0 0 0 }"), Reading::Gs).expect("функция");
-    far.eval(&[0.0], &mut out, Reading::Gs).expect("вычисление");
+    let far = parse(t4("{ pop 1 32 bitshift 0 0 0 }"), Reading::Gs).expect("function");
+    far.eval(&[0.0], &mut out, Reading::Gs).expect("evaluation");
     assert_eq!(out[0], 0.0);
 }
 
-/// Каждая ошибка вычисления §2.3 п. 5 и §3.4 — свой вид.
+/// Each evaluation error of §2.3 item 5 and §3.4 — its own kind.
 #[test]
 fn faults_are_distinct() {
     let cases = [
@@ -302,24 +309,25 @@ fn faults_are_distinct() {
             "{program}"
         );
     }
-    // Стек больше 256.
+    // The stack larger than 256.
     let deep = format!("{{ {} }}", "dup ".repeat(256));
-    let function = parse(t4(&deep), Reading::Gs).expect("функция");
+    let function = parse(t4(&deep), Reading::Gs).expect("function");
     let mut out = [0f32; 4];
     assert_eq!(
         function.eval(&[0.5], &mut out, Reading::Gs),
         Err(Fault::StackOverflow)
     );
-    // `ln 0` — −∞ без ошибки, как gs (§3.4; стандарт §7.10.5.2 — ошибка: битый вход,
-    // случай 2, `pdf.content`); `/Range` [−10, 10] его не зажимает, зажим — у запасного.
-    let ln = parse(t4("{ pop 0 ln 0 0 0 }"), Reading::Gs).expect("функция");
+    // `ln 0` — −∞ without an error, as in gs (§3.4; the standard §7.10.5.2 — an error: broken
+    // input, case 2, `pdf.content`); `/Range` [−10, 10] does not clamp it, the clamp is in the
+    // alternate.
+    let ln = parse(t4("{ pop 0 ln 0 0 0 }"), Reading::Gs).expect("function");
     let quirks = ln.eval(&[0.5], &mut out, Reading::Gs).expect("ln 0");
     assert_eq!(out[0], f32::NEG_INFINITY);
     assert!(quirks.contains(Quirks::INFINITE));
     assert!(!quirks.contains(Quirks::RANGE));
 }
 
-/// Ошибки создания (§2.3 п. 5, §3.1, Ф1, Ф2).
+/// Creation errors (§2.3 item 5, §3.1, F1, F2).
 #[test]
 fn creation_errors() {
     let bad_bits = stream(
@@ -337,7 +345,7 @@ fn creation_errors() {
         sub("0.8 0 0 0", "1 0 0 0"),
         sub("0.4 0 0 0", "0.6 0 0 0"),
     );
-    // Ф1: длины /Bounds, /Encode, /Functions не сходятся.
+    // F1: the lengths of /Bounds, /Encode, /Functions do not agree.
     let stitch = |functions: &str, bounds: &str, encode: &str| {
         format!("<</FunctionType 3 /Domain [0 1] /Functions [{functions}] /Bounds [{bounds}] /Encode [{encode}]>>")
             .into_bytes()
@@ -352,9 +360,9 @@ fn creation_errors() {
         stitch(&format!("{g1} {g2} {g3}"), "0.5", "0 1 0 1"),
     ];
     for (index, body) in broken.into_iter().enumerate() {
-        assert!(parse(body, Reading::Gs).is_err(), "Ф1 № {index}");
+        assert!(parse(body, Reading::Gs).is_err(), "F1 No. {index}");
     }
-    // Ф2: длины /C0 и /C1 разные, в том числе нет одного ключа при n > 1.
+    // F2: the lengths of /C0 and /C1 differ, including one key missing at n > 1.
     let exponential =
         |keys: &str| format!("<</FunctionType 2 /Domain [0 1] {keys} /N 1>>").into_bytes();
     for keys in [
@@ -364,47 +372,47 @@ fn creation_errors() {
         "/C0 [0.1 0.5 0 0]",
         "/C0 [0.1 0 0] /C1 [0.9 0 0 0]",
     ] {
-        assert!(parse(exponential(keys), Reading::Gs).is_err(), "Ф2 {keys}");
+        assert!(parse(exponential(keys), Reading::Gs).is_err(), "F2 {keys}");
     }
     assert!(
         parse(exponential(""), Reading::Gs).is_ok(),
-        "умолчания /C0 [0] /C1 [1]"
+        "defaults /C0 [0] /C1 [1]"
     );
 }
 
-/// С3, ISO 32000-1 §7.10.1, табл. 38: «Output values outside the declared range shall
-/// be clipped» — свой `/Range` типа 3 и типа 4 зажимает выход при любом чтении. Замер gs
-/// Ф1: не зажимает (тип 3 с `/Range [0 0.5 …]` на 0,7 даёт f₂ > 0,5).
+/// S3, ISO 32000-1 §7.10.1, Table 38: 'Output values outside the declared range shall be clipped' —
+/// its own `/Range` of type 3 and type 4 clamps the output under any reading. The gs measurement
+/// F1: does not clamp (a type 3 with `/Range [0 0.5 …]` at 0.7 gives f₂ > 0.5).
 #[test]
 fn own_range_clips() {
-    let t3_range = String::from_utf8(t3()).expect("текст").replace(
+    let t3_range = String::from_utf8(t3()).expect("text").replace(
         "/Domain [0 1] /Bounds",
         "/Domain [0 1] /Range [0 0.5 0 1 0 1 0 1] /Bounds",
     );
-    // Тип 4 с узким `/Range` у первого выхода: та же программа, что выдаёт 0,7.
+    // A type 4 with a narrow `/Range` at the first output: the same program that yields 0.7.
     let t4_range = calc("{ pop 0.7 0 0 0 }", "0 0.5 0 1 0 1 0 1");
     for (name, body) in [("тип 3", t3_range.into_bytes()), ("тип 4", t4_range)] {
-        let function = parse(body, Reading::Gs).expect("функция");
+        let function = parse(body, Reading::Gs).expect("function");
         for reading in [Reading::Gs, Reading::Standard] {
             let mut out = [0f32; 4];
             let quirks = function
                 .eval(&[gs("0.7")], &mut out, reading)
-                .expect("вычисление");
+                .expect("evaluation");
             assert_eq!(out[0], 0.5, "{name} {reading:?}");
             assert!(quirks.contains(Quirks::RANGE), "{name} {reading:?}");
         }
     }
-    // Нижняя граница: −0,5 при `/Range [0 1 …]` — 0.
-    let low = parse(calc("{ pop -0.5 0 0 0 }", "0 1 0 1 0 1 0 1"), Reading::Gs).expect("функция");
+    // The lower bound: −0.5 with `/Range [0 1 …]` — 0.
+    let low = parse(calc("{ pop -0.5 0 0 0 }", "0 1 0 1 0 1 0 1"), Reading::Gs).expect("function");
     let mut out = [0f32; 4];
-    let quirks = low.eval(&[0.5], &mut out, Reading::Gs).expect("вычисление");
+    let quirks = low.eval(&[0.5], &mut out, Reading::Gs).expect("evaluation");
     assert_eq!(out[0], 0.0);
     assert!(quirks.contains(Quirks::RANGE));
-    // Перевёрнутый `/Range` (табл. 38 велит min ≤ max) — битый вход; gs жалуется и не
-    // строит пространство (замер ревью диффа части 4, типы 0, 2, 3, 4): правило (3) —
-    // ошибка создания функции, как у перевёрнутого `/Domain`.
+    // An inverted `/Range` (Table 38 requires min ≤ max) — broken input; gs complains and does not
+    // build the space (the measurement of the diff review of part 4, types 0, 2, 3, 4): rule (3) —
+    // a function creation error, as with an inverted `/Domain`.
     let reversed3 = String::from_utf8(t3())
-        .expect("текст")
+        .expect("text")
         .replace(
             "/Domain [0 1] /Bounds",
             "/Domain [0 1] /Range [0.5 0 0 1 0 1 0 1] /Bounds",
@@ -415,7 +423,7 @@ fn own_range_clips() {
     let at = sampled
         .windows(key.len())
         .position(|window| window == key)
-        .expect("/Range типа 0");
+        .expect("/Range of type 0");
     let mut reversed0 = sampled[..at].to_vec();
     reversed0.extend_from_slice(b"/Range [0.6 0.2 0 1 0 1 0 1]");
     reversed0.extend_from_slice(&sampled[at + key.len()..]);
@@ -427,18 +435,18 @@ fn own_range_clips() {
     ] {
         assert!(parse(body, Reading::Gs).is_err(), "{name}");
     }
-    // В пределах `/Range` — без зажима и без странности.
+    // Within `/Range` — no clamp and no oddity.
     let function =
-        parse(calc("{ pop 0.3 0 0 0 }", "0 0.5 0 1 0 1 0 1"), Reading::Gs).expect("функция");
+        parse(calc("{ pop 0.3 0 0 0 }", "0 0.5 0 1 0 1 0 1"), Reading::Gs).expect("function");
     let mut out = [0f32; 4];
     let quirks = function
         .eval(&[0.5], &mut out, Reading::Gs)
-        .expect("вычисление");
+        .expect("evaluation");
     assert_eq!(out[0], 0.3);
     assert!(!quirks.contains(Quirks::RANGE));
 }
 
-/// Ф3: лексемы чисел длиннее предела разбора.
+/// F3: number tokens longer than the parse limit.
 #[test]
 fn long_number_tokens() {
     let value = |token: &str| -> Option<f32> {
@@ -446,7 +454,7 @@ fn long_number_tokens() {
         let mut out = [0f32; 4];
         function
             .eval(&[0.5], &mut out, Reading::Gs)
-            .expect("вычисление");
+            .expect("evaluation");
         Some(out[0])
     };
     assert_eq!(value("0000000000000001"), Some(1.0));
@@ -456,16 +464,16 @@ fn long_number_tokens() {
     assert_eq!(value("00000000000000000.5"), None);
     assert_eq!(value("-0000000000000001"), None);
     assert_eq!(
-        alternate_c(value("0000000000000.987654321").expect("число")),
+        alternate_c(value("0000000000000.987654321").expect("number")),
         64225
     );
-    let function = parse(t4("{ pop 000000000000000.5 0 0 0 }"), Reading::Gs).expect("функция");
+    let function = parse(t4("{ pop 000000000000000.5 0 0 0 }"), Reading::Gs).expect("function");
     assert!(function.quirks().contains(Quirks::LONG_NUMBER));
 }
 
-/// С4, ISO 32000-1 §7.10.1, табл. 38: «Input values outside the declared domain shall be
-/// clipped» — вход типа 4 за `/Domain` зажат при любом чтении, как у типа 2 (тот же вход
-/// и то же отображение x → C). Замер gs Ф4: тип 4 не зажимает (C 52428 на 0,8).
+/// S4, ISO 32000-1 §7.10.1, Table 38: 'Input values outside the declared domain shall be clipped' —
+/// a type 4 input beyond `/Domain` is clamped under any reading, as with type 2 (the same input and
+/// the same mapping x → C). The gs measurement F4: type 4 does not clamp (C 52428 at 0.8).
 #[test]
 fn calculator_domain_clamped() {
     let body = stream(
@@ -474,71 +482,71 @@ fn calculator_domain_clamped() {
     );
     let exponential =
         b"<</FunctionType 2 /Domain [0 0.5] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1>>".to_vec();
-    let exponential = parse(exponential, Reading::Gs).expect("функция");
+    let exponential = parse(exponential, Reading::Gs).expect("function");
     let mut out = [0f32; 4];
     exponential
         .eval(&[gs("0.8")], &mut out, Reading::Gs)
-        .expect("вычисление");
+        .expect("evaluation");
     let clamped = out[0];
-    let function = parse(body, Reading::Gs).expect("функция");
+    let function = parse(body, Reading::Gs).expect("function");
     for reading in [Reading::Gs, Reading::Standard] {
         let quirks = function
             .eval(&[gs("0.8")], &mut out, reading)
-            .expect("вычисление");
+            .expect("evaluation");
         assert_eq!(out[0], clamped, "{reading:?}");
         assert!(quirks.contains(Quirks::DOMAIN4), "{reading:?}");
     }
     let quirks = function
         .eval(&[gs("0.3")], &mut out, Reading::Gs)
-        .expect("вычисление");
+        .expect("evaluation");
     assert_eq!(out[0], gs("0.3"));
     assert!(!quirks.contains(Quirks::DOMAIN4));
 }
 
-/// Оценка работы (бриф Р6): 2^m у `/Order 1`, 4^m у `/Order 3`, операторы типа 4,
-/// тип 3 — 1 и наибольшая подфункция.
+/// The work estimate (brief R6): 2^m with `/Order 1`, 4^m with `/Order 3`, the type 4 operators,
+/// type 3 — 1 and the largest subfunction.
 #[test]
 fn costs() {
-    let order1 = parse(sampled(&[2, 2, 2], 8, &[0; 8], 1, ""), Reading::Gs).expect("функция");
+    let order1 = parse(sampled(&[2, 2, 2], 8, &[0; 8], 1, ""), Reading::Gs).expect("function");
     assert_eq!(order1.cost(), 8);
     let order3 =
-        parse(sampled(&[2, 2, 2], 8, &[0; 8], 1, "/Order 3"), Reading::Gs).expect("функция");
+        parse(sampled(&[2, 2, 2], 8, &[0; 8], 1, "/Order 3"), Reading::Gs).expect("function");
     assert_eq!(order3.cost(), 64);
     let program = parse(
         t4("{ dup 0.5 gt { pop 1 } { pop 0 } ifelse 0 0 0 }"),
         Reading::Gs,
     )
-    .expect("функция");
+    .expect("function");
     assert_eq!(program.cost(), 11);
-    assert_eq!(parse(t3(), Reading::Gs).expect("функция").cost(), 2);
+    assert_eq!(parse(t3(), Reading::Gs).expect("function").cost(), 2);
 }
 
-/// `if`, `ifelse`, сравнения и стековые операторы.
+/// `if`, `ifelse`, comparisons and stack operators.
 #[test]
 fn calculator_control() {
     let function = parse(
         t4("{ dup 0.5 gt { pop 1 } { pop 0 } ifelse dup 1 eq { 0.25 } { 0.75 } ifelse 0 0 }"),
         Reading::Gs,
     )
-    .expect("функция");
+    .expect("function");
     let mut out = [0f32; 4];
     function
         .eval(&[0.7], &mut out, Reading::Gs)
-        .expect("вычисление");
+        .expect("evaluation");
     assert_eq!(&out[..2], &[1.0, 0.25]);
     function
         .eval(&[0.3], &mut out, Reading::Gs)
-        .expect("вычисление");
+        .expect("evaluation");
     assert_eq!(&out[..2], &[0.0, 0.75]);
-    // Процедура не перед if — ошибка создания.
+    // A procedure not before `if` — a creation error.
     assert!(parse(t4("{ { 1 } 0 0 0 0 }"), Reading::Gs).is_err());
 }
 
-/// С5, ISO 32000-1 §7.10.5.1: операторы типа 4 — как в PostScript, `not` булева —
-/// логическое отрицание; так при любом чтении. Замер gs В2 (`measurements.md`,
-/// `m_not.py`, 20 из 20): булево — целое 0/1, `not` побитовое, условие — «не 0»;
-/// `true not` — истина. Где gs решил бы иначе — странность `NOT_BOOL`. Столбец gs —
-/// выход замера, столбец стандарта — логика.
+/// S5, ISO 32000-1 §7.10.5.1: the type 4 operators — as in PostScript, `not` of a boolean — logical
+/// negation; so under any reading. The gs measurement V2 (`measurements.md`, `m_not.py`, 20 of 20):
+/// a boolean is the integer 0/1, `not` is bitwise, the condition is 'not 0'; `true not` — true.
+/// Where gs would decide otherwise — the oddity `NOT_BOOL`. The gs column is the output of the
+/// measurement, the standard column is the logic.
 #[test]
 fn calculator_not_of_bool() {
     for (program, gs, standard) in [
@@ -558,13 +566,13 @@ fn calculator_not_of_bool() {
     ] {
         let body = t4(&format!("{{ pop {program} {{ 1 }} {{ 0 }} ifelse 0 0 0 }}"));
         for reading in [Reading::Gs, Reading::Standard] {
-            let function = parse(body.clone(), reading).expect("функция");
+            let function = parse(body.clone(), reading).expect("function");
             let mut out = [0f32; 4];
             let quirks = function
                 .eval(&[0.5], &mut out, reading)
-                .expect("вычисление");
+                .expect("evaluation");
             assert_eq!(out[0], standard, "{program} {reading:?}");
-            // Странность — только где gs расходится с отрицанием.
+            // The oddity — only where gs differs from the negation.
             let odd = program.contains("not") && gs != standard;
             assert_eq!(
                 quirks.contains(Quirks::NOT_BOOL),
@@ -575,14 +583,14 @@ fn calculator_not_of_bool() {
     }
 }
 
-/// `eq`, `ne` булева с числом — ошибка вычисления `Fault::Type` (у gs «error executing
-/// PDF token», закраска отменена; программы ревьюера, ревью диффа шага 4, п. 3).
+/// `eq`, `ne` of a boolean with a number — the evaluation error `Fault::Type` (gs: 'error executing
+/// PDF token', the painting is cancelled; the reviewer's programs, diff review of step 4, item 3).
 #[test]
 fn calculator_bool_with_number_is_type_error() {
     for program in ["true 1 eq", "1 true eq", "true 0 ne"] {
         let body = t4(&format!("{{ pop {program} {{ 1 }} {{ 0 }} ifelse 0 0 0 }}"));
         for reading in [Reading::Gs, Reading::Standard] {
-            let function = parse(body.clone(), reading).expect("функция");
+            let function = parse(body.clone(), reading).expect("function");
             let mut out = [0f32; 4];
             assert_eq!(
                 function.eval(&[0.5], &mut out, reading),
@@ -593,10 +601,10 @@ fn calculator_bool_with_number_is_type_error() {
     }
 }
 
-/// Исход программы `{ pop … }` на тоне 0,5 при обоих чтениях: первый выход или ошибка
-/// вычисления, и странности.
+/// The outcome of the program `{ pop … }` at the tint 0.5 under both readings: the first output or
+/// an evaluation error, and the oddities.
 fn outcome(program: &str, reading: Reading) -> (Result<f32, Fault>, Quirks) {
-    let function = parse(t4(&format!("{{ pop {program} }}")), reading).expect("функция");
+    let function = parse(t4(&format!("{{ pop {program} }}")), reading).expect("function");
     let mut out = [0f32; 4];
     match function.eval(&[0.5], &mut out, reading) {
         Ok(quirks) => (Ok(out[0]), quirks | function.quirks()),
@@ -604,12 +612,13 @@ fn outcome(program: &str, reading: Reading) -> (Result<f32, Fault>, Quirks) {
     }
 }
 
-/// `and`, `or`, `xor` булева с целым (замер В4 `measurements.md`, `m_logic.py`; строка
-/// очереди шага 5): булево снизу и целое сверху gs молча считает над целыми — истина 1,
-/// `true not` −2, — итог булев (выходом — ошибка, в `eq` с числом — ошибка, с булевым —
-/// сравнение); целое снизу и булево сверху, вещественное с булевым — ошибка вычисления
-/// (у gs «error executing PDF token»). Ожидание — выход замера; странность `BOOL_INT`
-/// (`pdf.content`) — только у принятых.
+/// `and`, `or`, `xor` of a boolean with an integer (measurement V4 of `measurements.md`,
+/// `m_logic.py`; the queue line of step 5): with a boolean below and an integer above gs silently
+/// computes over integers — true is 1, `true not` is −2, — the result is a boolean (as an output —
+/// an error, in `eq` with a number — an error, with a boolean — a comparison); an integer below and
+/// a boolean above, a real with a boolean — an evaluation error (gs: 'error executing PDF token').
+/// The expectation is the output of the measurement; the oddity `BOOL_INT` (`pdf.content`) — only
+/// for the accepted ones.
 #[test]
 fn calculator_bool_with_int_on_top() {
     let branch = |b: &str| format!("{b} {{ 1 }} {{ 0 }} ifelse 0 0 0");
@@ -671,12 +680,12 @@ fn calculator_bool_with_int_on_top() {
     }
 }
 
-/// `if`, `ifelse` без процедур (замер В4; строка очереди шага 5): gs молча пропускает
-/// оператор, стек не меняется — итог верхние n значений (`… 0.25 0.75 ifelse 0 0 0` —
-/// C 0,75, программа ревьюера: C 49151); булево, оставленное пропуском наверху, — ошибка
-/// булева результата. Странность `BARE_IF` (`pdf.content`). Неверные формы с процедурами
-/// (одна у `ifelse`, две у `if`, число между процедурой и `if`) gs тоже рисует, но
-/// движок их не принимает (строка очереди) — ошибка создания.
+/// `if`, `ifelse` without procedures (measurement V4; the queue line of step 5): gs silently skips
+/// the operator, the stack does not change — the result is the top n values (`… 0.25 0.75 ifelse 0
+/// 0 0` — C 0.75, the reviewer's program: C 49151); a boolean left on top by the skip — a boolean
+/// result error. The oddity `BARE_IF` (`pdf.content`). The wrong forms with procedures (one at
+/// `ifelse`, two at `if`, a number between the procedure and `if`) gs paints too, but the engine
+/// does not accept them (the queue line) — a creation error.
 #[test]
 fn calculator_bare_if_is_skipped() {
     let skipped = [
@@ -722,10 +731,10 @@ fn calculator_bare_if_is_skipped() {
     }
 }
 
-// ---------- ревью безопасности S1-15, находка 1: повторы подфункций ----------
+// ---------- security review S1-15, finding 1: repeats of subfunctions ----------
 
-/// Тип 3 с одним входом: `/Functions` — `refs`, отрезки j/k и `/Encode` [j/k, (j+1)/k]
-/// (тождество на [0, 1]).
+/// A type 3 with one input: `/Functions` — `refs`, the segments j/k and `/Encode` [j/k, (j+1)/k]
+/// (the identity on [0, 1]).
 fn stitch(refs: &[String]) -> Vec<u8> {
     let k = refs.len();
     let bounds: Vec<String> = (1..k)
@@ -750,8 +759,8 @@ fn stitch(refs: &[String]) -> Vec<u8> {
 
 const LEAF: &[u8] = b"<</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1>>";
 
-/// Дерево из `depth` уровней по `k` ссылок; `shared` — все ссылки уровня на один объект
-/// (объект 10 — корень), иначе у каждого узла свой объект.
+/// A tree of `depth` levels with `k` references each; `shared` — all references of a level to one
+/// object (object 10 is the root), otherwise each node has its own object.
 fn tree(k: usize, depth: usize, shared: bool) -> BTreeMap<u32, Vec<u8>> {
     let mut objects = BTreeMap::new();
     if shared {
@@ -763,7 +772,7 @@ fn tree(k: usize, depth: usize, shared: bool) -> BTreeMap<u32, Vec<u8>> {
         objects.insert(10 + depth as u32, LEAF.to_vec());
         return objects;
     }
-    // Свои объекты: уровень за уровнем, номера подряд.
+    // Own objects: level by level, numbers in a row.
     let mut next = 11u32;
     let mut level = vec![10u32];
     for _ in 0..depth {
@@ -791,23 +800,23 @@ fn parse_tree(
     parse_in(&doc, limits, Reading::Gs)
 }
 
-/// Выходы C на сетке входов.
+/// C outputs on a grid of inputs.
 fn outputs(function: &Function) -> Vec<u32> {
     (0..=64)
         .map(|i| {
             let mut out = [0f32; 4];
             function
                 .eval(&[i as f32 / 64.0], &mut out, Reading::Gs)
-                .expect("вычисление");
+                .expect("evaluation");
             out[0].to_bits()
         })
         .collect()
 }
 
-/// Повтор ссылки на подфункцию берёт разобранный объект: дерево 10 ссылок × 8 уровней
-/// (10⁸ листьев из десяти объектов) разбирается в пределе `cache` 1 МиБ, а то же дерево
-/// из своих объектов на каждый узел (3 × 3) вычисляется так же, как общее. Без памяти
-/// разобранного разбор 10⁸ узлов упирается в `cache` (откат валит тест).
+/// A repeated reference to a subfunction takes the parsed object: a tree of 10 references × 8
+/// levels (10⁸ leaves from ten objects) is parsed within the `cache` limit of 1 MiB, and the same
+/// tree with its own object at each node (3 × 3) is evaluated the same as the shared one. Without
+/// the memory of the parsed, parsing 10⁸ nodes hits `cache` (the rollback fails the test).
 #[test]
 fn shared_subfunctions_parse_once() {
     let limits = Limits {
@@ -815,32 +824,32 @@ fn shared_subfunctions_parse_once() {
         ..Limits::default()
     };
     let big = parse_tree(&tree(10, 8, true), &limits)
-        .expect("в пределах")
-        .expect("функция");
-    assert!(big.memory() < 1 << 16, "память разбора {}", big.memory());
+        .expect("within the limit")
+        .expect("function");
+    assert!(big.memory() < 1 << 16, "parse memory {}", big.memory());
     let mut out = [0f32; 4];
-    big.eval(&[0.5], &mut out, Reading::Gs).expect("вычисление");
+    big.eval(&[0.5], &mut out, Reading::Gs).expect("evaluation");
     assert_eq!(alternate_c(out[0]), 32767);
     let shared = parse_tree(&tree(3, 3, true), &limits)
-        .expect("в пределах")
-        .expect("функция");
+        .expect("within the limit")
+        .expect("function");
     let own = parse_tree(&tree(3, 3, false), &limits)
-        .expect("в пределах")
-        .expect("функция");
+        .expect("within the limit")
+        .expect("function");
     assert_eq!(outputs(&shared), outputs(&own));
     assert_eq!(shared.cost(), own.cost());
     assert!(shared.memory() < own.memory());
 }
 
-/// Повтор подфункции глубже первого раза — тот же предел глубины, что у нового разбора:
-/// X высоты 2 сначала на глубине 1, затем на глубине 3 при `function_depth` 4.
+/// A repeat of a subfunction deeper than the first time — the same depth limit as for a new parse:
+/// X of height 2 first at depth 1, then at depth 3 with `function_depth` 4.
 #[test]
 fn shared_subfunction_keeps_depth_limit() {
     let limits = Limits {
         function_depth: 4,
         ..Limits::default()
     };
-    // 10 — корень [X, B]; B → C → X; X (20) → 21 → лист 22.
+    // 10 — the root [X, B]; B → C → X; X (20) → 21 → leaf 22.
     let with_x = |x_number: u32| {
         let mut objects = BTreeMap::new();
         objects.insert(10, stitch(&["20 0 R".into(), "11 0 R".into()]));
@@ -851,7 +860,7 @@ fn shared_subfunction_keeps_depth_limit() {
         objects.insert(22, LEAF.to_vec());
         objects
     };
-    // Общий X и X своим объектом (30 → 31 → 32 — копия 20 → 21 → 22).
+    // A shared X and X with its own object (30 → 31 → 32 — a copy of 20 → 21 → 22).
     let shared = with_x(20);
     let mut own = with_x(30);
     own.insert(30, stitch(&["31 0 R".into()]));
@@ -864,34 +873,35 @@ fn shared_subfunction_keeps_depth_limit() {
                 need,
                 limit: 4,
             }) => assert_eq!(need, 5),
-            other => panic!("ожидался предел глубины, получено {other:?}"),
+            other => panic!("depth limit expected, got {other:?}"),
         }
     }
 }
 
-/// Оценка памяти разбора проверяется до каждого нового узла: тип 3 из 10 000 своих
-/// (встроенных) подфункций при `cache` 64 КиБ — `Limit` `cache` при разборе (без
-/// проверки разбор доходит до конца).
+/// The parse memory estimate is checked before each new node: a type 3 of 10,000 own (embedded)
+/// subfunctions with `cache` 64 KiB — `Limit` `cache` at parsing (without the check the parse
+/// reaches the end).
 #[test]
 fn parse_budget_counts_inline_nodes() {
     let limits = Limits {
         cache: 64 << 10,
         ..Limits::default()
     };
-    let leaves = vec![String::from_utf8(LEAF.to_vec()).expect("текст"); 10_000];
+    let leaves = vec![String::from_utf8(LEAF.to_vec()).expect("text"); 10_000];
     let mut objects = BTreeMap::new();
     objects.insert(10, stitch(&leaves));
     match parse_tree(&objects, &limits) {
         Err(Error::Limit { what: "cache", .. }) => {}
-        other => panic!("ожидался предел cache, получено {other:?}"),
+        other => panic!("cache limit expected, got {other:?}"),
     }
 }
 
-// ---------- ревью безопасности S1-15, находка 2: работа типа 0 ----------
+// ---------- security review S1-15, finding 2: the work of type 0 ----------
 
-/// Работа типа 0 растёт с числом выходов и с ценой чтения отсчёта (побитовое чтение при
-/// ширине не кратной байту — шаг на бит, иначе шаг на байт): у вычисления на каждый выход
-/// свой обход узлов (откат «2^m без выходов и чтения» валит тест).
+/// The work of type 0 grows with the number of outputs and with the cost of reading a sample (a
+/// bitwise read with a width that is not a multiple of a byte — a step per bit, otherwise a step
+/// per byte): the evaluation has its own walk of the nodes for each output (the rollback '2^m
+/// without outputs and reading' fails the test).
 #[test]
 fn sampled_cost_counts_outputs_and_reads() {
     let cost = |bits: u8, outputs: usize| {
@@ -900,29 +910,29 @@ fn sampled_cost_counts_outputs_and_reads() {
             sampled(&[2, 2, 2], bits, &samples, outputs, ""),
             Reading::Gs,
         )
-        .expect("функция")
+        .expect("function")
         .cost()
     };
     let one = cost(8, 1);
     assert_eq!(cost(8, 4), 4 * one);
     assert_eq!(cost(8, 64), 64 * one);
-    // Шагов чтения: 1, 2, 4, 12 бит — по биту; 8, 16, 24, 32 — по байту.
+    // Read steps: 1, 2, 4, 12 bit — per bit; 8, 16, 24, 32 — per byte.
     for (bits, steps) in [(1, 1), (2, 2), (4, 4), (12, 12), (16, 2), (24, 3), (32, 4)] {
-        assert_eq!(cost(bits, 1), steps * one, "{bits} бит");
+        assert_eq!(cost(bits, 1), steps * one, "{bits} bit");
     }
-    // `/Order 3`: 4^m узлов на выход.
+    // `/Order 3`: 4^m nodes per output.
     let cubic = parse(
         sampled(&[3, 3, 3], 8, &vec![0; 27 * 4], 4, "/Order 3"),
         Reading::Gs,
     )
-    .expect("функция")
+    .expect("function")
     .cost();
     assert_eq!(cubic, 4 * 64);
 }
 
-/// Работа типа 0 в переводе цвета: запасное DeviceCMYK из функции на 4 выхода, 1 бит —
-/// одно вычисление стоит 2 узла × 4 выхода; при `function_ops` на единицу меньше первое
-/// же рисование — `Limit` до вычисления.
+/// The work of type 0 in colour conversion: a DeviceCMYK alternate from a function with 4 outputs,
+/// 1 bit — one evaluation costs 2 nodes × 4 outputs; with `function_ops` one less, the very first
+/// painting gives `Limit` before the evaluation.
 #[test]
 fn sampled_outputs_reach_function_ops() {
     let mut objects = BTreeMap::new();
@@ -934,11 +944,11 @@ fn sampled_outputs_reach_function_ops() {
     );
     let mut options = ifpdf_color::Options::default();
     let one = parse(sampled(&[2], 1, &[0; 8], 4, ""), Reading::Gs)
-        .expect("функция")
+        .expect("function")
         .cost();
     assert_eq!(one, 2 * 4);
     options.limits.function_ops = one;
-    let cell = common::cells::cell_of(bytes.clone(), &options).expect("в пределе");
+    let cell = common::cells::cell_of(bytes.clone(), &options).expect("within the limit");
     assert_eq!(cell.painted, [ifpdf_color::Painted::Ink]);
     options.limits.function_ops = one - 1;
     match common::cells::cell_of(bytes, &options) {
@@ -947,15 +957,15 @@ fn sampled_outputs_reach_function_ops() {
             need,
             limit,
         }) => assert_eq!((need, limit), (one, one - 1)),
-        other => panic!("ожидался предел function_ops, получено {other:?}"),
+        other => panic!("function_ops limit expected, got {other:?}"),
     }
 }
 
-/// Ревью безопасности шага 5: копия потока функции без цепочки фильтров (`/Filter` нет,
-/// `null`, `[]`, `null` по ссылке — `ifpdf-cos` отдаёт данные как есть и не списывает)
-/// идёт в счёт `decoded`. Тип 3 из двух подфункций по 100 байт данных (тип 0) и по
-/// 60 байт программы (тип 4): при остатке, равном сумме, обе разбираются, при остатке на
-/// байт меньше вторая — `Limit decoded`.
+/// Security review of step 5: a copy of the function stream without a filter chain (no `/Filter`,
+/// `null`, `[]`, `null` by reference — `ifpdf-cos` returns the data as is and does not charge)
+/// counts into `decoded`. A type 3 of two subfunctions with 100 bytes of data (type 0) and 60 bytes
+/// of program (type 4) each: with a remainder equal to the sum, both are parsed, with a remainder
+/// one byte less the second gives `Limit decoded`.
 #[test]
 fn raw_function_streams_are_charged() {
     let kinds = [
@@ -991,22 +1001,22 @@ fn raw_function_streams_are_charged() {
             };
             assert!(
                 matches!(parse_in(&doc, &limits(total), Reading::Gs), Ok(Ok(_))),
-                "{kind}, «{filter}»: остаток {total}"
+                "{kind}, '{filter}': remainder {total}"
             );
             match parse_in(&doc, &limits(total - 1), Reading::Gs) {
                 Err(Error::Limit { what, .. }) => {
                     assert_eq!(what, "decoded", "{kind}, «{filter}»")
                 }
-                other => panic!("{kind}, «{filter}»: остаток {} — {other:?}", total - 1),
+                other => panic!("{kind}, '{filter}': remainder {} — {other:?}", total - 1),
             }
         }
     }
 }
 
-/// Ревью диффа шагов 5–6, п. 5: программа типа 4 читается с бюджетом
-/// min(`function_bytes` + 1, остаток `decoded`) — короткая программа не упирается в
-/// остаток меньше `function_bytes`, а программа длиннее остатка — `Limit decoded`, а не
-/// обрезанный текст. Поток без фильтра и Flate.
+/// Diff review of steps 5–6, item 5: a type 4 program is read with a budget min(`function_bytes` +
+/// 1, the remainder of `decoded`) — a short program does not hit a remainder smaller than
+/// `function_bytes`, and a program longer than the remainder gives `Limit decoded`, not a truncated
+/// text. A stream without a filter and Flate.
 #[test]
 fn calculator_budget_is_left_decoded() {
     let program = format!("{{ {} }}", "dup pop ".repeat(7)).into_bytes();
@@ -1027,18 +1037,18 @@ fn calculator_budget_is_left_decoded() {
         };
         assert!(
             matches!(parse_in(&doc, &limits(1000), Reading::Gs), Ok(Ok(_))),
-            "«{filter}»: остаток 1000"
+            "'{filter}': remainder 1000"
         );
         match parse_in(&doc, &limits(50), Reading::Gs) {
             Err(Error::Limit {
                 what: "decoded", ..
             }) => {}
-            other => panic!("«{filter}»: остаток 50 — {other:?}"),
+            other => panic!("'{filter}': remainder 50 — {other:?}"),
         }
     }
 }
 
-/// Поток zlib из одного несжатого блока (RFC 1950, RFC 1951 §3.2.4).
+/// A zlib stream of one stored block (RFC 1950, RFC 1951 §3.2.4).
 fn zlib_stored(data: &[u8]) -> Vec<u8> {
     let mut out = vec![0x78, 0x01, 0x01];
     let len = data.len() as u16;

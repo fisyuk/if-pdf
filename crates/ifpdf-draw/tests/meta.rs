@@ -1,4 +1,4 @@
-//! `/Info` и XMP (бриф S1-27, Р6; A3).
+//! `/Info` and XMP (brief S1-27, R6; A3).
 mod common;
 
 use common::{data, dict, draw, new_doc, page, reference, reopen};
@@ -38,7 +38,7 @@ fn info_of(doc: &Document) -> (ObjId, Dict) {
     (id, dict(doc, id))
 }
 
-/// Страница, чтобы документ записывался.
+/// A page, so that the document can be written.
 fn one_page(draw: &mut ifpdf_draw::Draw, doc: &mut Document) {
     let drawing = draw.canvas().finish();
     draw.page(doc, &page(), drawing).unwrap();
@@ -60,7 +60,7 @@ fn info_strings_dates_and_order() {
         trapped: Some(Trapped::True),
         custom: vec![("Job".into(), "42".into())],
     };
-    // До первой страницы (A3).
+    // Before the first page (A3).
     let committed = draw.set_info(&mut doc, &info).unwrap();
     assert!(committed.warnings.is_empty());
     one_page(&mut draw, &mut doc);
@@ -79,8 +79,8 @@ fn info_strings_dates_and_order() {
             "Job"
         ]
     );
-    // Латиница — литерал как есть; кириллица и символ вне BMP — UTF-16BE с BOM, пара
-    // суррогатов D834 DD1E.
+    // Latin — a literal as is; Cyrillic and a character outside the BMP — UTF-16BE with a BOM, the
+    // surrogate pair D834 DD1E.
     assert_eq!(
         written.get(b"Title"),
         Some(&Object::Str(b"Sheet (1) \\ A4".to_vec()))
@@ -89,7 +89,7 @@ fn info_strings_dates_and_order() {
     let subject = utf16("Ключ 𝄞");
     assert_eq!(&subject[subject.len() - 4..], [0xd8, 0x34, 0xdd, 0x1e]);
     assert_eq!(written.get(b"Subject"), Some(&Object::Str(subject)));
-    // §7.9.4: без апострофа в конце; смещение 0 — `Z`.
+    // §7.9.4: without the trailing apostrophe; offset 0 — `Z`.
     assert_eq!(
         written.get(b"CreationDate"),
         Some(&Object::Str(b"D:20261130120000+03'00".to_vec()))
@@ -101,7 +101,7 @@ fn info_strings_dates_and_order() {
     let text = String::from_utf8_lossy(&bytes);
     assert!(text.contains("(D:20261130120000+03'00)"));
     assert!(text.contains("/Trapped /True"));
-    // Отрицательное смещение с минутами.
+    // A negative offset with minutes.
     let mut doc = new_doc();
     let mut later = date(-330);
     later.minute = 7;
@@ -164,7 +164,7 @@ fn info_refusals() {
         assert_eq!((error.kind, error.code), (ErrorKind::Usage, code));
     }
     assert!(doc.store().trailer().get(b"Info").is_none());
-    // 2024 — високосный.
+    // 2024 is a leap year.
     february.year = 2024;
     let info = Info {
         creation_date: Some(february),
@@ -173,7 +173,7 @@ fn info_refusals() {
     draw.set_info(&mut doc, &info).unwrap();
 }
 
-/// Документ с `/Info` в трейлере: `info` — тело объекта 4 или прямой словарь.
+/// A document with `/Info` in the trailer: `info` — the body of object 4 or a direct dictionary.
 fn with_info(info: &str, indirect: bool, metadata: bool) -> Document {
     let mut builder = Builder::new("1.7");
     let catalog = if metadata {
@@ -277,7 +277,7 @@ fn full_info(trapped: Trapped) -> Info {
     }
 }
 
-/// Пакет XMP документа: поток без `/Filter`.
+/// The XMP packet of the document: a stream without `/Filter`.
 fn packet(doc: &Document) -> String {
     let id = reference(doc.catalog(), b"Metadata");
     let stream = dict(doc, id);
@@ -310,21 +310,21 @@ fn xmp_packet_values() {
         "<xmp:CreateDate>2026-11-30T12:00:00+03:00</xmp:CreateDate>",
         "<xmp:ModifyDate>2026-11-30T12:00:00Z</xmp:ModifyDate>",
     ] {
-        assert!(xmp.contains(part), "нет {part}");
+        assert!(xmp.contains(part), "no {part}");
     }
     assert!(!xmp.contains("xmpMM:"));
-    // Метаданные — PDF 1.4 (табл. 28).
+    // Metadata is PDF 1.4 (Table 28).
     assert!(back.version() >= ifpdf_cos::Version { major: 1, minor: 4 });
     let report = common::required::check(&back);
     assert!(report.missing.is_empty(), "{:?}", report.missing);
     assert!(report.checked.contains_key("315") && report.checked.contains_key("317"));
-    // `Unknown` — пары `pdf:Trapped` нет.
+    // `Unknown` — no `pdf:Trapped` pair.
     let mut doc = new_doc();
     draw_fresh()
         .set_xmp(&mut doc, &full_info(Trapped::Unknown))
         .unwrap();
     assert!(!packet(&doc).contains("pdf:Trapped"));
-    // Символ вне XML 1.0 — отказ.
+    // A character outside XML 1.0 — a refusal.
     let bad = Info {
         title: Some("a\u{1}b".into()),
         ..Info::default()
@@ -337,7 +337,7 @@ fn xmp_packet_values() {
 
 #[test]
 fn core_error_code_not_repeated_in_message() {
-    // Ключ `/Info` с байтом 0 — отказ ядра: код в `code`, в тексте его нет.
+    // An `/Info` key with the byte 0 — a core refusal: the code is in `code`, not in the text.
     let mut doc = common::new_doc();
     let mut draw = common::draw();
     let info = ifpdf_draw::Info {
@@ -352,7 +352,7 @@ fn core_error_code_not_repeated_in_message() {
 
 #[test]
 fn xmp_follows_merged_info() {
-    // `set_xmp` без `set_info`: та же фиксация пишет `/Info`, значения совпадают.
+    // `set_xmp` without `set_info`: the same commit writes `/Info`, the values match.
     let mut doc = new_doc();
     let info = full_info(Trapped::True);
     let committed = draw_fresh().set_xmp(&mut doc, &info).unwrap();
@@ -364,8 +364,8 @@ fn xmp_follows_merged_info() {
     one_page(&mut draw_fresh(), &mut doc);
     one_page(&mut draw_fresh(), &mut with_info_first);
     assert_eq!(reopen(&doc).0, reopen(&with_info_first).0);
-    // Чужой `/Info` (PDFDocEncoding, даты §7.9.4, неполная дата, не строка) и вызов
-    // только с `/Producer`: пакет — из итогового `/Info`.
+    // A foreign `/Info` (PDFDocEncoding, §7.9.4 dates, an incomplete date, a non-string) and a call
+    // with only `/Producer`: the packet is from the resulting `/Info`.
     let mut doc = with_info(
         "<< /Title (A\\200B\\240) /Author <FEFF041B> /CreationDate (D:20250102030405+01'30') \
          /ModDate (D:2025) /Subject 7 /Trapped /True >>",
@@ -378,7 +378,7 @@ fn xmp_follows_merged_info() {
     };
     let committed = draw_fresh().set_xmp(&mut doc, &info).unwrap();
     let codes: Vec<&str> = committed.warnings.iter().map(|w| w.code).collect();
-    assert_eq!(codes, ["draw.xmp_value"], "/Subject не строка");
+    assert_eq!(codes, ["draw.xmp_value"], "/Subject is not a string");
     let (_, back) = reopen(&doc);
     let (_, written) = info_of(&back);
     assert_eq!(
@@ -395,15 +395,15 @@ fn xmp_follows_merged_info() {
         "<xmp:CreateDate>2025-01-02T03:04:05+01:30</xmp:CreateDate>",
         "<xmp:ModifyDate>2025</xmp:ModifyDate>",
     ] {
-        assert!(xmp.contains(part), "нет {part}: {xmp}");
+        assert!(xmp.contains(part), "no {part}: {xmp}");
     }
     assert!(!xmp.contains("dc:description"));
 }
 
 #[test]
 fn xmp_skips_values_outside_xml() {
-    // Ревью диффа посадки 2, п. 8: управляющий символ в итоговом `/Info` — значение в
-    // XMP не переносится (`draw.xmp_value`), пакет пишется.
+    // Diff review of part 2, item 8: a control character in the resulting `/Info` — the value is
+    // not carried into XMP (`draw.xmp_value`), the packet is written.
     let mut doc = new_doc();
     let mut draw = draw();
     one_page(&mut draw, &mut doc);

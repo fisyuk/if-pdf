@@ -1,9 +1,9 @@
-//! Композит CMYK и альфа из пластин (бриф S1-21, Р5 п. 2 и п. 6) и простое сглаживание
-//! усреднением блоков k × k (Р6).
+//! The CMYK composite and alpha from plates (brief S1-21, R5 items 2 and 6) and simple antialiasing
+//! by averaging k × k blocks (R6).
 //!
-//! Модуль самодостаточен — только `ifpdf_render`, `ifpdf_plates` и `ifpdf_model`: тесты
-//! `ifpdf-render` подключают его как есть (`#[path]`) и сверяют композит превью с
-//! композитом `tiffsep` на входах A2 и A3 (бриф, A4).
+//! The module is self-contained — only `ifpdf_render`, `ifpdf_plates` and `ifpdf_model`: the tests
+//! of `ifpdf-render` include it as is (`#[path]`) and compare the preview composite with the
+//! `tiffsep` composite on inputs A2 and A3 (brief, A4).
 
 use ifpdf_model::Warning;
 use ifpdf_plates::{Equivalent, composite_row8};
@@ -38,8 +38,8 @@ pub fn shift(h: u32, k: u8, out_h: u32) -> i64 {
     i64::from(h) - i64::from(k.max(1)) * i64::from(out_h)
 }
 
-/// Суммы блоков строки `i` выхода плоскости [`Samples`]: у 16 бит отсчёт — cv ≫ 8, как у
-/// пластин 8 бит (`research/23` §5.5).
+/// Block sums of row `i` of the output of the plane [`Samples`]: at 16 bit a sample is cv ≫ 8, as
+/// with 8-bit plates (`research/23` §5.5).
 #[allow(clippy::too_many_arguments)]
 fn sample_sums(
     samples: &Samples,
@@ -75,8 +75,8 @@ fn sample_sums(
     }
 }
 
-/// Строка растра k × dpi, попадающая в строку `i` выхода со сдвигом `j` (0…k − 1); вне
-/// растра — `None` (бумага).
+/// The row of the k × dpi raster that falls into row `i` of the output with the shift `j` (0…k −
+/// 1); outside the raster — `None` (paper).
 fn source_row(h: u32, k: usize, d: i64, i: usize, j: usize) -> Option<usize> {
     let r = i64::try_from(k * i + j).ok()? + d;
     (0..i64::from(h))
@@ -85,8 +85,8 @@ fn source_row(h: u32, k: usize, d: i64, i: usize, j: usize) -> Option<usize> {
         .flatten()
 }
 
-/// Суммы блоков k × k строки `i` выхода (Р6); строки и столбцы вне растра — бумага (0),
-/// лишние справа отбрасываются.
+/// The k × k block sums of row `i` of the output (R6); rows and columns outside the raster are
+/// paper (0), the excess on the right is dropped.
 #[allow(clippy::too_many_arguments)]
 fn block_sums(
     get: impl Fn(usize) -> u32,
@@ -116,7 +116,7 @@ fn block_sums(
     }
 }
 
-/// Среднее с округлением к ближайшему: ⌊(Σ + n/2) / n⌋, при n = 0 — 0.
+/// The mean rounded to nearest: ⌊(Σ + n/2) / n⌋, at n = 0 — 0.
 fn mean(sum: u32, n: u32) -> u8 {
     if n == 0 {
         return 0;
@@ -124,7 +124,7 @@ fn mean(sum: u32, n: u32) -> u8 {
     ((sum + n / 2) / n).min(255) as u8
 }
 
-/// Строка выхода на бумаге (Р6): v = ⌊(Σ + k²/2) / k²⌋.
+/// An output row on paper (R6): v = ⌊(Σ + k²/2) / k²⌋.
 fn on_paper(sums: &[u32], k: usize, out: &mut [u8]) {
     let area = (k * k) as u32;
     for (dst, &sum) in out.iter_mut().zip(sums) {
@@ -179,14 +179,14 @@ pub fn compose(plates: &Plates, k: u8, out_w: u32, out_h: u32, alpha: bool) -> C
     composer.finish()
 }
 
-/// Композит потоком (бриф S1-36, шаг 12): строки растра k × dpi приходят проходами рендера
-/// ([`Composer::feed`]), строка превью сводится, как только пришли все её строки растра,
-/// — те же байты, что [`compose`] по всей странице. Держится только хвост прохода — строки,
-/// нужные следующей строке превью.
+/// Streaming composite (brief S1-36, step 12): the rows of the k × dpi raster arrive by render
+/// passes ([`Composer::feed`]), a preview row is combined as soon as all its raster rows have
+/// arrived — the same bytes as [`compose`] over the whole page. Only the tail of a pass is kept —
+/// the rows the next preview row needs.
 pub struct Composer {
     k: usize,
     w: u32,
-    /// Высота растра k × dpi всей страницы.
+    /// The height of the k × dpi raster of the whole page.
     h: u32,
     d: i64,
     out_h: u32,
@@ -195,15 +195,15 @@ pub struct Composer {
     ink: Option<Vec<u8>>,
     opacity: Option<Vec<u8>>,
     warnings: Vec<Warning>,
-    /// Следующая строка превью.
+    /// The next preview row.
     next: usize,
-    /// Пришедшие строки растра, ещё нужные: первая строка и строки.
+    /// The arrived raster rows that are still needed: the first row and the rows.
     held: Option<(usize, Plates)>,
 }
 
 impl Composer {
-    /// Композитор страницы: `head` — пластины (имена, эквиваленты; отсчёты не нужны),
-    /// `h` — высота растра k × dpi всей страницы.
+    /// The page composer: `head` — the plates (names, equivalents; the samples are not needed), `h`
+    /// — the height of the k × dpi raster of the whole page.
     pub fn new(head: &Plates, h: u32, k: u8, out_w: u32, out_h: u32, alpha: bool) -> Composer {
         let k8 = k.max(1);
         let row = out_w as usize;
@@ -237,8 +237,8 @@ impl Composer {
         }
     }
 
-    /// Строки растра с `y0` (по порядку строк): сводятся все строки превью, чьи строки
-    /// растра пришли; хвост, нужный следующей строке превью, держится до следующего вызова.
+    /// Raster rows from `y0` (in row order): all preview rows whose raster rows have arrived are
+    /// combined; the tail the next preview row needs is kept until the next call.
     pub fn feed(&mut self, y0: u32, rows: Plates) {
         let (origin, plates) = match self.held.take() {
             None => (y0 as usize, rows),
@@ -262,7 +262,7 @@ impl Composer {
         if self.next >= self.out_h as usize {
             return;
         }
-        // Первая строка растра, нужная следующей строке превью.
+        // The first raster row the next preview row needs.
         let first = usize::try_from((self.k * self.next) as i64 + self.d).unwrap_or(0);
         let drop = first.saturating_sub(origin).min(plates.height as usize);
         let mut plates = plates;
@@ -287,8 +287,8 @@ impl Composer {
         self.held = Some((origin + drop, plates));
     }
 
-    /// Строки превью с `self.next`, чьи строки растра — в `plates` с первой строкой
-    /// `origin` (или вне растра).
+    /// Preview rows from `self.next` whose raster rows are in `plates` with the first row `origin`
+    /// (or outside the raster).
     fn rows(&mut self, plates: &Plates, origin: usize) {
         let (k, w, h, d, row) = (self.k, self.w, self.h, self.d, self.row);
         let end = origin + plates.height as usize;
@@ -311,7 +311,7 @@ impl Composer {
         let mut any = vec![false; w as usize];
         while self.next < self.out_h as usize {
             let i = self.next;
-            // Последняя строка растра этой строки превью — пришла (или вне растра).
+            // The last raster row of this preview row has arrived (or is outside the raster).
             let last = (k * i + k - 1) as i64 + d;
             if last >= 0 && last < i64::from(h) && last >= end as i64 {
                 break;
@@ -357,7 +357,7 @@ impl Composer {
         }
     }
 
-    /// Итог: строки превью, которым строк растра не пришло, — бумага.
+    /// The result: preview rows to which no raster rows arrived are paper.
     pub fn finish(self) -> Composed {
         Composed {
             width: self.row as u32,
@@ -370,7 +370,7 @@ impl Composer {
     }
 }
 
-/// Строки плоскостей с их эквивалентами — вход `composite_row8`.
+/// Plane rows with their equivalents — the input of `composite_row8`.
 fn with_equivalents<'a>(
     lines: &'a [Vec<u8>],
     inked: &[(&Samples, Equivalent)],
@@ -382,7 +382,8 @@ fn with_equivalents<'a>(
         .collect()
 }
 
-/// Строка альфы: подпиксели блока, где хоть одна плоскость > 0; их число — в `sums`.
+/// The alpha row: the subpixels of a block where at least one plane is > 0; their count is in
+/// `sums`.
 #[allow(clippy::too_many_arguments)]
 fn coverage_row(
     planes: &[&Samples],

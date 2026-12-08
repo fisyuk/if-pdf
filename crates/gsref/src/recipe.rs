@@ -1,51 +1,52 @@
-//! Рецепт эталона: устройство, разрешение, бокс, аннотации, сглаживание, профили
-//! (бриф, Р2), его ключи gs и ключ кеша (Р4).
+//! Recipe of a reference: device, resolution, box, annotations, anti-aliasing, profiles (brief,
+//! R2), its gs keys and the cache key (R4).
 use std::path::{Path, PathBuf};
 
 use crate::{Bits, Error, hex, sha256};
 
-/// Однопроходный эталон пластин (бриф S1-14, Р13): кадр страницы до 2·10⁹ байт gs
-/// держит целым, больше — режет на полосы (решение координатора S1-18, вариант 3,
-/// `docs/tasks/S1-18/review.md`). Было 10¹⁵: gs открывает устройство на Letter и держал
-/// кадр 64 компонент целым при любом разрешении — psdcmyk16 600 dpi ≈ 4,3 ГБ, 4800 dpi
-/// ≈ 275 ГБ на любой странице (`docs/tasks/S1-18/measurements.md`, «Память gs»).
+/// Single-pass reference of plates (brief S1-14, R13): gs keeps a page frame up to 2·10⁹ bytes
+/// whole, a larger one it cuts into bands (coordinator's decision of S1-18, variant 3,
+/// `docs/tasks/S1-18/review.md`). It was 10¹⁵: gs opens the device at Letter and kept a
+/// 64-component frame whole at any resolution — psdcmyk16 600 dpi ≈ 4.3 GB, 4800 dpi ≈ 275 GB on
+/// any page (`docs/tasks/S1-18/measurements.md`, 'gs memory').
 pub const MAX_BITMAP: &str = "-dMaxBitmap=2000000000";
 
-/// Граница из [`MAX_BITMAP`], байт.
+/// The bound from [`MAX_BITMAP`], bytes.
 pub const MAX_BITMAP_BYTES: u64 = 2_000_000_000;
 
-/// Порог «gs полосами»: 0,95 · [`MAX_BITMAP_BYTES`] = 1,9·10⁹ байт — запас у границы
-/// `-dMaxBitmap`, где формула кадра (64 компоненты × байт на отсчёт) не сверена с gs
-/// побайтно (короткое повторное ревью S1-18, Н5).
+/// Threshold for 'gs bands': 0.95 · [`MAX_BITMAP_BYTES`] = 1.9·10⁹ bytes — a margin from the bound
+/// of `-dMaxBitmap`, where the frame formula (64 components × bytes per sample) is not checked
+/// against gs byte for byte (short repeated review of S1-18, N5).
 pub const BANDED_BYTES: u64 = MAX_BITMAP_BYTES / 20 * 19;
 
-/// Ключ однопроходного кадра (бриф S1-36, Р8 (а)): `-dMaxBitmap=10¹⁵` — кадр страницы
-/// целым при любой площади.
+/// Key of the single-pass frame (brief S1-36, R8 (a)): `-dMaxBitmap=10¹⁵` — the page frame whole at
+/// any area.
 pub const SINGLE_BITMAP: &str = "-dMaxBitmap=1000000000000000";
 
-/// Начальный кадр 1 × 1 pt (бриф S1-36, Р8 (а)): без него на высоком разрешении gs
-/// выделяет кадр Letter на 64 компоненты (38,6 ГБ при 2540 dpi, `docs/tasks/S1-36/
-/// measurements.md` §4), а рецепт `2·10⁹` при 600 dpi с кадром Letter за порогом меняет
-/// цвет групп `/CS` (§5).
+/// Initial frame of 1 × 1 pt (brief S1-36, R8 (a)): without it at high resolution gs allocates a
+/// Letter frame of 64 components (38.6 GB at 2540 dpi, `docs/tasks/S1-36/ measurements.md` §4), and
+/// the recipe `2·10⁹` at 600 dpi with a Letter frame beyond the threshold changes the colour of
+/// `/CS` groups (§5).
 pub const ONE_POINT: [&str; 2] = ["-dDEVICEWIDTHPOINTS=1", "-dDEVICEHEIGHTPOINTS=1"];
 
-/// Пик однопроходного gs на пиксель страницы, байт: наибольший замер `tiffsep` — 43 Б
-/// (`b3-23`, `b3-71`; `docs/tasks/S1-36/measurements.md` §1, 4–43 Б по содержимому).
-/// У `psdcmyk16` — вдвое (2 байта на отсчёт; замер — A12 брифа S1-36).
+/// Peak of the single-pass gs per page pixel, bytes: the largest measurement of `tiffsep` is 43 B
+/// (`b3-23`, `b3-71`; `docs/tasks/S1-36/measurements.md` §1, 4–43 B by content). For `psdcmyk16` —
+/// twice (2 bytes per sample; measurement — A12 of the brief S1-36).
 pub const SINGLE_PEAK_PER_PIXEL: u64 = 43;
 
-/// Пик полос gs: кадр полосы не больше [`MAX_BITMAP_BYTES`] (замер 0,05–1,9 ГБ, §1).
+/// Peak of the gs bands: the band frame is not larger than [`MAX_BITMAP_BYTES`] (measurement
+/// 0.05–1.9 GB, §1).
 pub const BANDS_PEAK: u64 = MAX_BITMAP_BYTES;
 
-/// Кадр gs эталона (бриф S1-36, Р8 (а)).
+/// The gs frame of the reference (brief S1-36, R8 (a)).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Frame {
-    /// Прежний рецепт: `-dMaxBitmap=2·10⁹`, начальный кадр Letter (ключи и кеш прежние).
+    /// Earlier recipe: `-dMaxBitmap=2·10⁹`, the initial frame Letter (keys and cache as before).
     #[default]
     Recipe,
-    /// Однопроходный кадр: `-dMaxBitmap=10¹⁵`, начальный кадр 1 × 1 pt.
+    /// Single-pass frame: `-dMaxBitmap=10¹⁵`, the initial frame 1 × 1 pt.
     Single,
-    /// Полосы gs: `-dMaxBitmap=2·10⁹`, начальный кадр 1 × 1 pt.
+    /// gs bands: `-dMaxBitmap=2·10⁹`, the initial frame 1 × 1 pt.
     Bands,
 }
 
@@ -58,9 +59,10 @@ impl Frame {
         }
     }
 
-    /// Кадр эталона страницы `size` пикселей (если сторона его знает) при `dpi` — до
-    /// запуска gs (ревью Ж11): на 600 dpi и выше или при кадре gs больше порога
-    /// [`BANDED_BYTES`] — `single`, иначе прежний рецепт. У `png16m` — всегда прежний.
+    /// Frame of the reference of a page of `size` pixels (if the side knows it) at `dpi` — before
+    /// running gs (review Zh11): at 600 dpi and above or with a gs frame greater than the threshold
+    /// [`BANDED_BYTES`] — `single`, otherwise the earlier recipe. For `png16m` — always the earlier
+    /// one.
     pub fn choose(device: Device, dpi: u32, size: Option<(u32, u32)>) -> Self {
         if device == Device::Png16m {
             return Self::Recipe;
@@ -74,18 +76,19 @@ impl Frame {
     }
 }
 
-/// Компонент кадра gs у рецепта пластин: 4 краски процесса и `-dMaxSpots=60`
-/// (`docs/tasks/S1-18/measurements.md`, «Память gs»).
+/// Components of the gs frame for the plate recipe: 4 process colourants and `-dMaxSpots=60`
+/// (`docs/tasks/S1-18/measurements.md`, 'gs memory').
 pub const GS_COMPONENTS: u64 = 64;
 
-/// Устройство gs.
+/// The gs device.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Device {
-    /// 8 бит, пластины по файлу на краску.
+    /// 8 bit, plates one file per colourant.
     Tiffsep,
-    /// 16 бит, сырые плоскости PSD.
+    /// 16 bit, raw PSD planes.
     Psdcmyk16,
-    /// RGB 8 бит: база Hayro S1-13 и превью движка (сторона `preview`, бриф S1-21, Р13).
+    /// RGB 8 bit: the Hayro base of S1-13 and the engine preview (side `preview`, brief S1-21,
+    /// R13).
     Png16m,
 }
 
@@ -107,7 +110,7 @@ impl Device {
         })
     }
 
-    /// Расширение файла выхода.
+    /// Extension of the output file.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Tiffsep => "tif",
@@ -123,8 +126,8 @@ impl Device {
         }
     }
 
-    /// Кадр gs страницы `width × height` пикселей, байт: [`GS_COMPONENTS`] × байт на
-    /// отсчёт (ревью диффа S1-18 шага 4, Н5). `None` — у устройства нет `-dMaxBitmap`
+    /// The gs frame of a page of `width × height` pixels, bytes: [`GS_COMPONENTS`] × bytes per
+    /// sample (diff review of S1-18 step 4, N5). `None` — the device has no `-dMaxBitmap`
     /// (`png16m`).
     pub fn frame(self, width: u32, height: u32) -> Option<u64> {
         let bytes = match self {
@@ -140,20 +143,20 @@ impl Device {
         )
     }
 
-    /// Эталон «gs полосами»: кадр страницы больше [`MAX_BITMAP_BYTES`] — gs режет его на
-    /// полосы, каждая полоса — отдельная заливка (`docs/research/21_gs_fill_rules.md`
-    /// §1.7), и эталон не однопроходный. Порог — [`BANDED_BYTES`], с запасом. Сверка
-    /// таких страниц не проводится (Н5).
+    /// Reference 'gs bands': the page frame is greater than [`MAX_BITMAP_BYTES`] — gs cuts it into
+    /// bands, each band is a separate fill (`docs/research/21_gs_fill_rules.md` §1.7), and the
+    /// reference is not single-pass. The threshold is [`BANDED_BYTES`], with a margin. Such pages
+    /// are not compared (N5).
     pub fn banded(self, width: u32, height: u32) -> bool {
         self.frame(width, height)
             .is_some_and(|frame| frame > BANDED_BYTES)
     }
 
-    /// Ключи устройства. У пластин — `-dMaxBitmap` (бриф S1-14, Р13): иначе страница
-    /// больше 10⁷ байт рисуется полосами, и каждая полоса — отдельная заливка
-    /// (`docs/research/21_gs_fill_rules.md` §1.7). [`MAX_BITMAP`] — 2·10⁹: страница с
-    /// кадром до 2·10⁹ байт (64 компоненты × байт на отсчёт) — одним проходом, больше —
-    /// полосами. `png16m` — без ключа: база Hayro S1-13 остаётся повторимой.
+    /// Device keys. For plates — `-dMaxBitmap` (brief S1-14, R13): otherwise a page larger than 10⁷
+    /// bytes is drawn in bands, and each band is a separate fill
+    /// (`docs/research/21_gs_fill_rules.md` §1.7). [`MAX_BITMAP`] is 2·10⁹: a page with a frame up
+    /// to 2·10⁹ bytes (64 components × bytes per sample) — in one pass, larger — in bands. `png16m`
+    /// — without the key: the Hayro base of S1-13 stays repeatable.
     fn args(self) -> &'static [&'static str] {
         match self {
             Self::Tiffsep => &[
@@ -168,7 +171,7 @@ impl Device {
     }
 }
 
-/// Бокс страницы.
+/// Page box.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum PageBox {
     Media,
@@ -211,7 +214,7 @@ impl PageBox {
     }
 }
 
-/// Аннотации: печатный режим (умолчание gs при выводе в файл) или без аннотаций.
+/// Annotations: the print mode (the gs default when writing to a file) or without annotations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Annots {
     Print,
@@ -235,14 +238,14 @@ impl Annots {
     }
 }
 
-/// Файл профиля и его sha256.
+/// A profile file and its sha256.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Profile {
     pub path: PathBuf,
     pub sha256: [u8; 32],
 }
 
-/// Четыре профиля рецепта: `gray`, `rgb`, `cmyk`, `output`.
+/// The four profiles of the recipe: `gray`, `rgb`, `cmyk`, `output`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Profiles {
     pub gray: Profile,
@@ -252,7 +255,7 @@ pub struct Profiles {
 }
 
 impl Profiles {
-    /// Файл из четырёх строк `вид путь`; относительный путь — от папки файла.
+    /// A file of four lines `kind path`; a relative path is from the directory of the file.
     pub fn load(list: &Path) -> Result<Self, Error> {
         let text = std::fs::read_to_string(list)
             .map_err(|e| Error::new("args", format!("{}: {e}", list.display())))?;
@@ -262,20 +265,20 @@ impl Profiles {
             let (kind, path) = line
                 .trim()
                 .split_once(char::is_whitespace)
-                .ok_or_else(|| Error::new("args", format!("строка профилей «{line}»")))?;
+                .ok_or_else(|| Error::new("args", format!("profile line '{line}'")))?;
             let slot = match kind {
                 "gray" => 0,
                 "rgb" => 1,
                 "cmyk" => 2,
                 "output" => 3,
-                _ => return Err(Error::new("args", format!("вид профиля «{kind}»"))),
+                _ => return Err(Error::new("args", format!("profile kind '{kind}'"))),
             };
             let path = base.join(path.trim());
             let bytes = std::fs::read(&path)
                 .map_err(|e| Error::new("args", format!("{}: {e}", path.display())))?;
             let entry = slots
                 .get_mut(slot)
-                .ok_or_else(|| Error::new("args", "вид профиля"))?;
+                .ok_or_else(|| Error::new("args", "profile kind"))?;
             if entry.is_some() {
                 return Err(Error::new("args", format!("профиль {kind} дважды")));
             }
@@ -287,7 +290,7 @@ impl Profiles {
         let [Some(gray), Some(rgb), Some(cmyk), Some(output)] = slots else {
             return Err(Error::new(
                 "args",
-                "нужны четыре профиля: gray, rgb, cmyk, output",
+                "four profiles are needed: gray, rgb, cmyk, output",
             ));
         };
         Ok(Self {
@@ -298,8 +301,8 @@ impl Profiles {
         })
     }
 
-    /// Ключи и профили по видам. Профиль устройства (`-sOutputICCProfile`) у `png16m` —
-    /// `rgb` набора (бриф S1-21, Р13): RGB-устройству нужен RGB-профиль; у пластин —
+    /// Keys and profiles by kind. The device profile (`-sOutputICCProfile`) of `png16m` is the
+    /// `rgb` of the set (brief S1-21, R13): an RGB device needs an RGB profile; for plates —
     /// `output`.
     fn named(&self, device: Device) -> [(&'static str, &'static str, &Profile); 4] {
         let output = match device {
@@ -315,52 +318,54 @@ impl Profiles {
     }
 }
 
-/// Рецепт эталона одной страницы при одном разрешении.
+/// Recipe of the reference of one page at one resolution.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Recipe {
     pub device: Device,
     pub dpi: u32,
     pub page_box: PageBox,
     pub annots: Annots,
-    /// 1 или 4 (`-dGraphicsAlphaBits=4 -dTextAlphaBits=4`): `png16m` и `tiffsep` (бриф
-    /// S1-21, Р13 — класс «край сглаживания» против композита).
+    /// 1 or 4 (`-dGraphicsAlphaBits=4 -dTextAlphaBits=4`): `png16m` and `tiffsep` (brief S1-21, R13
+    /// — the class 'anti-aliasing edge' against the composite).
     pub aa: u8,
-    /// `-dOverprint=/simulate` (только `png16m`, бриф S1-21, Р13; `research/29` §4.2).
+    /// `-dOverprint=/simulate` (only `png16m`, brief S1-21, R13; `research/29` §4.2).
     pub simulate: bool,
-    /// `None` — профили gs по умолчанию.
+    /// `None` — the default gs profiles.
     pub profiles: Option<Profiles>,
-    /// Карта невстроенных шрифтов движка (`-sFONTMAP`, бриф S1-18, Р13): по умолчанию
-    /// у пластин да, у `png16m` нет (база Hayro S1-13 остаётся прежней). В ключе — пары
-    /// «имя — SHA-256» ([`crate::fonts::key`]), путь копий подставляет кеш при запуске.
+    /// Map of the engine's non-embedded fonts (`-sFONTMAP`, brief S1-18, R13): by default yes for
+    /// plates, no for `png16m` (the Hayro base of S1-13 stays as before). The key holds the pairs
+    /// 'name — SHA-256' ([`crate::fonts::key`]), the cache supplies the path of the copies at
+    /// launch.
     pub fonts: bool,
-    /// Эталон-двойник страницы, которую gs подгоняет под формат своей таблицы
-    /// (`docs/research/25_gs_text_rules.md` §24), а сторона рисует по стандарту без
-    /// подгонки: запись 0 носителей gs — размер страницы P (`-dDEVICEWIDTHPOINTS`,
-    /// `-dDEVICEHEIGHTPOINTS`). Её несоответствие 0 меньше, чем у формата, и gs страницу
-    /// не подгоняет (§24.3–24.4; замер S1-18, `measurements.md`, «Шаг 6: эталон-двойник»;
-    /// `-dNORANGEPAGESIZE` правила не выключает). `None` — обычный рецепт.
+    /// Twin reference of a page that gs fits to the format of its table
+    /// (`docs/research/25_gs_text_rules.md` §24), while the side draws by the standard without
+    /// fitting: record 0 of the gs media — the page size P (`-dDEVICEWIDTHPOINTS`,
+    /// `-dDEVICEHEIGHTPOINTS`). Its mismatch 0 is smaller than that of the format, and gs does not
+    /// fit the page (§24.3–24.4; measurement of S1-18, `measurements.md`, 'Step 6: twin reference';
+    /// `-dNORANGEPAGESIZE` does not switch the rule off). `None` — the ordinary recipe.
     pub media: Option<Media>,
-    /// Эталон-двойник страницы, где сторона подставила невстроенный CID-шрифт своим TTF
-    /// (бриф S1-41, Р8): gs подставляет тот же TTF (`-sCIDFSubstFont`, путь копии кеша —
-    /// [`crate::fonts::prepare_cid`] при запуске). В ключе — SHA-256 TTF. `None` — обычный
-    /// рецепт: ключ и кеш прежние.
+    /// Twin reference of a page where the side substituted a non-embedded CID font with its TTF
+    /// (brief S1-41, R8): gs substitutes the same TTF (`-sCIDFSubstFont`, the path of the cache
+    /// copy — [`crate::fonts::prepare_cid`] at launch). The key holds the SHA-256 of the TTF.
+    /// `None` — the ordinary recipe: the key and the cache are as before.
     pub cid_font: Option<crate::fonts::CidFont>,
-    /// Символьные шрифты карты (бриф S1-74, Р6): строки `/Symbol (путь) ;` на копии
-    /// программ Type 1 движка ([`crate::fonts::prepare_with`]); только при [`Self::fonts`].
-    /// В ключе — пары «имя — SHA-256» ([`crate::fonts::symbol_key`]). Пустой — прежний
-    /// рецепт: ключ, карта и кеш прежние.
+    /// Symbol fonts of the map (brief S1-74, R6): lines `/Symbol (path) ;` on the copies of the
+    /// Type 1 programs of the engine ([`crate::fonts::prepare_with`]); only with [`Self::fonts`].
+    /// The key holds the pairs 'name — SHA-256' ([`crate::fonts::symbol_key`]). Empty — the earlier
+    /// recipe: the key, the map and the cache are as before.
     pub symbol_fonts: Vec<crate::fonts::SymbolFont>,
-    /// Кадр gs (бриф S1-36, Р8 (а)); по умолчанию — прежний рецепт: ключ и кеш прежние.
+    /// The gs frame (brief S1-36, R8 (a)); by default — the earlier recipe: the key and the cache
+    /// as before.
     pub frame: Frame,
 }
 
-/// Размер страницы P в pt (`f32`) для эталона-двойника ([`Recipe::media`]); хранится
-/// битами `f32`, чтобы рецепт оставался `Eq`.
+/// Page size P in pt (`f32`) for the twin reference ([`Recipe::media`]); stored as `f32` bits, so
+/// that the recipe stays `Eq`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Media([u32; 2]);
 
 impl Media {
-    /// Размер страницы; неконечный или неположительный — `None`.
+    /// Page size; not finite or not positive — `None`.
     pub fn points(width: f32, height: f32) -> Option<Self> {
         let ok = |v: f32| v.is_finite() && v > 0.0;
         (ok(width) && ok(height)).then_some(Self([width.to_bits(), height.to_bits()]))
@@ -370,7 +375,7 @@ impl Media {
         self.0.map(f32::from_bits)
     }
 
-    /// Ключи gs: кратчайшая десятичная запись `f32` — gs читает её в то же `f32`.
+    /// gs keys: the shortest decimal form of the `f32` — gs reads it back into the same `f32`.
     fn args(self) -> [String; 2] {
         let [w, h] = self.size();
         [
@@ -380,14 +385,14 @@ impl Media {
     }
 }
 
-/// Формат кеша: входит в ключ рецепта, чтобы разные версии стенда не делили записи.
-/// `2` — флаг жалобы по шапке `GPL Ghostscript <версия> (` и `gs.nopage` только по
-/// строке `Requested FirstPage…` (ревью диффа): записи `1` разобраны по-старому.
+/// Cache format: part of the recipe key, so that different versions of the stand do not share
+/// entries. `2` — the complaint flag by the banner `GPL Ghostscript <version> (` and `gs.nopage`
+/// only by the line `Requested FirstPage…` (diff review): entries of `1` were parsed the old way.
 pub const CACHE_FORMAT: &str = "gsref-cache-2";
 
-/// Формат кеша рецепта `tiffsep` (бриф S1-16, Р14): `index.txt` хранит числа
-/// `%%SeparationColor`, нужные композиту. Ключи и эталоны прочих устройств прежние и не
-/// пересчитываются.
+/// Cache format of the `tiffsep` recipe (brief S1-16, R14): `index.txt` keeps the
+/// `%%SeparationColor` numbers that the composite needs. The keys and references of other devices
+/// are as before and are not recomputed.
 pub const CACHE_FORMAT_TIFFSEP: &str = "gsref-cache-3";
 
 impl Recipe {
@@ -408,7 +413,7 @@ impl Recipe {
         }
     }
 
-    /// Тот же рецепт с кадром `frame`.
+    /// The same recipe with the frame `frame`.
     pub fn with_frame(&self, frame: Frame) -> Self {
         Self {
             frame,
@@ -416,12 +421,13 @@ impl Recipe {
         }
     }
 
-    /// Оценка пика gs на странице `width × height` пикселей, байт (бриф S1-36, Р8 (в)):
-    /// однопроходный — [`SINGLE_PEAK_PER_PIXEL`] на пиксель (у `psdcmyk16` — вдвое), у
-    /// двойника ([`Recipe::media`]) — плюс 64 компоненты кадра P (ревью-2 Ж5); полосы и
-    /// прежний рецепт — [`BANDS_PEAK`] (у двойника — плюс кадр P до первой полосы, не
-    /// больше порога). Растр двойника — P при разрешении рецепта, не меньше страницы по
-    /// каждой стороне (ревью диффа посадки 1, мелочи: gs подгоняет и к большему формату).
+    /// Estimate of the gs peak on a page of `width × height` pixels, bytes (brief S1-36, R8 (v)):
+    /// single-pass — [`SINGLE_PEAK_PER_PIXEL`] per pixel (twice for `psdcmyk16`), for a twin
+    /// ([`Recipe::media`]) — plus the 64 components of the frame P (review-2 Zh5); bands and the
+    /// earlier recipe — [`BANDS_PEAK`] (for a twin — plus the frame P up to the first band, not
+    /// more than the threshold). The raster of a twin is P at the resolution of the recipe, not
+    /// smaller than the page on each side (diff review of part 1, minor points: gs fits also to a
+    /// larger format).
     pub fn gs_peak(&self, width: u32, height: u32) -> u64 {
         let (width, height) = match self.media {
             Some(media) => {
@@ -450,39 +456,39 @@ impl Recipe {
         if !(1..=4800).contains(&self.dpi) {
             return Err(Error::new(
                 "args",
-                format!("разрешение {} вне 1…4800", self.dpi),
+                format!("resolution {} outside 1…4800", self.dpi),
             ));
         }
         if self.simulate && self.device != Device::Png16m {
-            return Err(Error::new("args", "--simulate только у png16m"));
+            return Err(Error::new("args", "--simulate only with png16m"));
         }
         match self.aa {
             1 => Ok(()),
             4 if self.device != Device::Psdcmyk16 => Ok(()),
-            4 => Err(Error::new("args", "--aa 4 только у png16m и tiffsep")),
-            other => Err(Error::new("args", format!("--aa {other}: нужно 1 или 4"))),
+            4 => Err(Error::new("args", "--aa 4 only with png16m and tiffsep")),
+            other => Err(Error::new("args", format!("--aa {other}: need 1 or 4"))),
         }?;
         if self.frame != Frame::Recipe && self.device == Device::Png16m {
-            return Err(Error::new("args", "кадр single и bands — только у пластин"));
-        }
-        // Символьные шрифты — строки карты: без карты их некуда записать; имя — один раз.
-        if !self.symbol_fonts.is_empty() && !self.fonts {
             return Err(Error::new(
                 "args",
-                "символьные шрифты — только с картой шрифтов",
+                "the frame single and bands — only for plates",
             ));
+        }
+        // Symbol fonts are map lines: without a map there is nowhere to write them; a name — once.
+        if !self.symbol_fonts.is_empty() && !self.fonts {
+            return Err(Error::new("args", "symbol fonts — only with a font map"));
         }
         let mut names: Vec<&str> = self.symbol_fonts.iter().map(|f| f.name()).collect();
         names.sort_unstable();
         let count = names.len();
         names.dedup();
         if names.len() != count {
-            return Err(Error::new("args", "символьный шрифт назван дважды"));
+            return Err(Error::new("args", "a symbol font is named twice"));
         }
         Ok(())
     }
 
-    /// Ключи gs без страницы, выхода, входа и путей профилей (строка `argv=`).
+    /// gs keys without the page, output, input and profile paths (the line `argv=`).
     fn key_args(&self) -> Vec<String> {
         let mut args: Vec<String> = ["-dSAFER", "-dBATCH", "-dNOPAUSE", "-dNONATIVEFONTMAP"]
             .iter()
@@ -490,8 +496,8 @@ impl Recipe {
             .collect();
         args.push(format!("-r{}", self.dpi));
         args.extend(self.device.args().iter().map(|s| s.to_string()));
-        // Кадр (S1-36, Р8 (а)): у двойника начального кадра 1 × 1 pt нет — его начальный
-        // кадр уже P (ревью Ж2), иначе в строке два `-dDEVICE…POINTS`.
+        // Frame (S1-36, R8 (a)): a twin has no initial frame of 1 × 1 pt — its initial frame is
+        // already P (review Zh2), otherwise the line has two `-dDEVICE…POINTS`.
         if self.device != Device::Png16m {
             args.push(match self.frame {
                 Frame::Single => SINGLE_BITMAP.into(),
@@ -512,16 +518,17 @@ impl Recipe {
         if self.simulate {
             args.push("-dOverprint=/simulate".into());
         }
-        // Эталон-двойник (§24): без него ключи и канонический текст прежние.
+        // Twin reference (§24): without it the keys and the canonical text are as before.
         if let Some(media) = self.media {
             args.extend(media.args());
         }
         args
     }
 
-    /// Ключи gs рецепта: общая часть, устройство, бокс, аннотации, сглаживание, профили.
-    /// Страница, выход, вход, `-sFONTMAP` (путь копий кеша, [`crate::fonts::prepare`]) и
-    /// `-sCIDFSubstFont` ([`crate::fonts::prepare_cid`]) добавляются при запуске.
+    /// gs keys of the recipe: the common part, the device, the box, annotations, anti-aliasing,
+    /// profiles. The page, output, input, `-sFONTMAP` (the path of the cache copies,
+    /// [`crate::fonts::prepare`]) and `-sCIDFSubstFont` ([`crate::fonts::prepare_cid`]) are added
+    /// at launch.
     pub fn gs_args(&self) -> Vec<String> {
         let mut args = self.key_args();
         if let Some(profiles) = &self.profiles {
@@ -532,7 +539,7 @@ impl Recipe {
         args
     }
 
-    /// Формат кеша этого рецепта: у `tiffsep` — [`CACHE_FORMAT_TIFFSEP`].
+    /// Cache format of this recipe: for `tiffsep` — [`CACHE_FORMAT_TIFFSEP`].
     pub fn cache_format(&self) -> &'static str {
         match self.device {
             Device::Tiffsep => CACHE_FORMAT_TIFFSEP,
@@ -540,7 +547,7 @@ impl Recipe {
         }
     }
 
-    /// Канонический текст рецепта (`recipe.txt`).
+    /// Canonical text of the recipe (`recipe.txt`).
     pub fn canonical(&self) -> String {
         let mut text = format!(
             "format={}\ndevice={}\ndpi={}\nbox={}\nannots={}\naa={}\n",
@@ -551,7 +558,8 @@ impl Recipe {
             self.annots.name(),
             self.aa
         );
-        // Кадр — только не по умолчанию: ключи и кеш прежнего рецепта не меняются (ревью Ж2).
+        // The frame — only if not the default: the keys and the cache of the earlier recipe do not
+        // change (review Zh2).
         if self.frame != Frame::Recipe {
             text.push_str(&format!("frame={}\n", self.frame.name()));
         }
@@ -566,12 +574,12 @@ impl Recipe {
         if self.fonts {
             text.push_str(&format!("fontmap={}\n", crate::fonts::key()));
         }
-        // Символьные шрифты (бриф S1-74, Р6): строка — только при непустом списке.
+        // Symbol fonts (brief S1-74, R6): the line only with a non-empty list.
         if !self.symbol_fonts.is_empty() {
             let key = crate::fonts::symbol_key(&self.symbol_fonts);
             text.push_str(&format!("symfonts={key}\n"));
         }
-        // Двойник с подстановкой CID (бриф S1-41, Р8): без него текст прежний.
+        // Twin with CID substitution (brief S1-41, R8): without it the text is as before.
         if let Some(font) = &self.cid_font {
             text.push_str(&format!("cidfont={}\n", hex(&font.sha256())));
         }
@@ -579,14 +587,15 @@ impl Recipe {
         text
     }
 
-    /// Ключ рецепта: 16 шестнадцатеричных знаков sha256 канонического текста.
+    /// Recipe key: 16 hexadecimal characters of the sha256 of the canonical text.
     ///
-    /// `-dMaxBitmap` 2·10⁹ вместо 10¹⁵ (2026-11-29) сменил ключи пластин: полосы вместо
-    /// кадра Letter больше 2·10⁹ байт — ради памяти gs; выход побайтно тот же на всех
-    /// 4 946 заданиях сверки (`docs/tasks/S1-18/method/recipe_check.py`, `measurements.md`,
-    /// «Рецепт gsref: вариант 3 — полная сверка»). Граница: у всех этих заданий кадр
-    /// страницы не больше 2·10⁹ байт; страница с большим кадром — эталон «gs полосами»
-    /// ([`Device::banded`]), не однопроходный, без сверки (ревью диффа S1-18 шага 4, Н5).
+    /// `-dMaxBitmap` 2·10⁹ instead of 10¹⁵ (2026-11-29) changed the plate keys: bands instead of a
+    /// Letter frame greater than 2·10⁹ bytes — for the sake of gs memory; the output is byte for
+    /// byte the same on all 4 946 comparison tasks (`docs/tasks/S1-18/method/recipe_check.py`,
+    /// `measurements.md`, 'Recipe of gsref: variant 3 — full comparison'). The bound: for all these
+    /// tasks the page frame is not larger than 2·10⁹ bytes; a page with a larger frame — the
+    /// reference 'gs bands' ([`Device::banded`]), not single-pass, without comparison (diff review
+    /// of S1-18 step 4, N5).
     pub fn key(&self) -> String {
         hex(&sha256(self.canonical().as_bytes()))
             .chars()
@@ -599,13 +608,13 @@ impl Recipe {
 mod tests {
     use super::*;
 
-    /// Кадр и «gs полосами» (ревью диффа S1-18 шага 4, Н5): граница — число ключа
-    /// `-dMaxBitmap`; кадр ровно на границе — целым, на строку больше — полосами;
-    /// `psdcmyk16` — вдвое больше байт на отсчёт; у `png16m` ключа нет.
+    /// Frame and 'gs bands' (diff review of S1-18 step 4, N5): the bound is the number of the key
+    /// `-dMaxBitmap`; a frame exactly on the bound — whole, one row more — in bands; `psdcmyk16` —
+    /// twice the bytes per sample; `png16m` has no key.
     #[test]
     fn banded_at_max_bitmap() {
         assert_eq!(MAX_BITMAP, format!("-dMaxBitmap={MAX_BITMAP_BYTES}"));
-        // Запас 5 %: 0,95 · 2·10⁹ / 64 = 29 687 500 = 6 250 × 4 750.
+        // A margin of 5 %: 0.95 · 2·10⁹ / 64 = 29 687 500 = 6 250 × 4 750.
         assert_eq!(BANDED_BYTES * 20, MAX_BITMAP_BYTES * 19);
         let (w, h) = (6_250, 4_750);
         assert_eq!(Device::Tiffsep.frame(w, h), Some(BANDED_BYTES));
@@ -650,7 +659,7 @@ mod tests {
             "-dTextAlphaBits=4".to_string()
         ]));
 
-        // Каждое поле меняет ключ.
+        // Each field changes the key.
         let keys = [
             recipe.key(),
             Recipe::new(Device::Tiffsep, 300).key(),
@@ -676,8 +685,9 @@ mod tests {
         assert!(bad.check().is_err());
     }
 
-    /// Бриф S1-21, Р13: `aa 4` у `tiffsep` и `simulate` у `png16m` — ключи gs и ключ
-    /// кеша; без них канонический текст прежний (записи кеша прежних задач годятся).
+    /// Brief S1-21, R13: `aa 4` for `tiffsep` and `simulate` for `png16m` — gs keys and a cache
+    /// key; without them the canonical text is as before (cache entries of earlier tasks are
+    /// valid).
     #[test]
     fn aa_tiffsep_and_simulate() {
         let mut tiffsep = Recipe::new(Device::Tiffsep, 72);
@@ -716,8 +726,8 @@ profiles=gs\nargv=-dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=png1
         assert_ne!(simulate.key(), png.key());
     }
 
-    /// Р13 брифа S1-18: карта шрифтов — строка `fontmap=` ключа, без пути; рецепт без
-    /// карты даёт прежний канонический текст (старые записи кеша годятся).
+    /// R13 of the brief S1-18: the font map is the line `fontmap=` of the key, without the path; a
+    /// recipe without a map gives the earlier canonical text (old cache entries are valid).
     #[test]
     fn fontmap_in_key_only() {
         let with = Recipe::new(Device::Tiffsep, 72);
@@ -734,8 +744,8 @@ profiles=gs\nargv=-dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=png1
         assert!(Recipe::new(Device::Psdcmyk16, 72).fonts);
     }
 
-    /// Эталон-двойник (§24): ключи `-dDEVICEWIDTHPOINTS`/`-dDEVICEHEIGHTPOINTS` с числом
-    /// `f32` страницы — в ключах gs и в ключе кеша; без двойника рецепт прежний.
+    /// Twin reference (§24): the keys `-dDEVICEWIDTHPOINTS`/`-dDEVICEHEIGHTPOINTS` with the page
+    /// `f32` number — in the gs keys and in the cache key; without a twin the recipe is as before.
     #[test]
     fn media_twin_in_args_and_key() {
         let plain = Recipe::new(Device::Tiffsep, 300);
@@ -756,9 +766,9 @@ profiles=gs\nargv=-dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=png1
         assert_eq!(Media::points(0.0, 1.0), None);
     }
 
-    /// Двойник с подстановкой CID (бриф S1-41, Р8): SHA-256 TTF — в каноническом тексте и
-    /// ключе, путь — нет (его ставит кеш при запуске); без TTF текст прежний; другой TTF —
-    /// другой ключ.
+    /// Twin with CID substitution (brief S1-41, R8): the SHA-256 of the TTF is in the canonical
+    /// text and the key, the path is not (the cache sets it at launch); without a TTF the text is
+    /// as before; another TTF — another key.
     #[test]
     fn cid_font_in_key_only() {
         use std::sync::Arc;
@@ -776,9 +786,10 @@ profiles=gs\nargv=-dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=png1
         assert_ne!(other.key(), twin.key());
     }
 
-    /// Символьные шрифты (бриф S1-74, Р6): без них канонический текст прежний — строки
-    /// `symfonts=` нет; с ними — она одна, остальное как у прежнего; ключи gs те же;
-    /// другие байты или имя — другой ключ; без карты или с повтором имени — отказ.
+    /// Symbol fonts (brief S1-74, R6): without them the canonical text is as before — there is no
+    /// line `symfonts=`; with them there is one, the rest as in the earlier one; the gs keys are
+    /// the same; other bytes or name — another key; without a map or with a repeated name — a
+    /// refusal.
     #[test]
     fn symbol_fonts_in_key_only() {
         use crate::fonts::{SymbolFont, symbol_key};
@@ -809,9 +820,9 @@ profiles=gs\nargv=-dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=png1
         assert!(twice.check().is_err());
     }
 
-    /// Бриф S1-36, Р8 (а): ключи `single` и `bands`; кадр — в ключе только не по
-    /// умолчанию; у двойника нет 1 × 1 pt (одна запись `-dDEVICE…POINTS`); выбор кадра до
-    /// gs — по dpi и по кадру страницы.
+    /// Brief S1-36, R8 (a): the keys `single` and `bands`; the frame is in the key only if not the
+    /// default; a twin has no 1 × 1 pt (one `-dDEVICE…POINTS` entry); the choice of frame before gs
+    /// — by dpi and by the page frame.
     #[test]
     fn frames_in_args_and_key() {
         let plain = Recipe::new(Device::Tiffsep, 600);
@@ -833,7 +844,7 @@ profiles=gs\nargv=-dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=png1
         assert!(bands.canonical().contains("\nframe=bands\n"));
         let keys = [plain.key(), single.key(), bands.key()];
         assert!(keys[0] != keys[1] && keys[1] != keys[2] && keys[0] != keys[2]);
-        // Двойник: начальный кадр P, без 1 × 1 pt.
+        // Twin: the initial frame P, without 1 × 1 pt.
         let mut twin = single.clone();
         twin.media = Media::points(595.0, 842.0);
         let args = twin.gs_args().join(" ");
@@ -846,10 +857,10 @@ profiles=gs\nargv=-dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=png1
             twin_bands.gs_args().join(" ").matches("POINTS=1").count(),
             0
         );
-        // png16m — без кадра.
+        // png16m — without a frame.
         let png = Recipe::new(Device::Png16m, 72).with_frame(Frame::Single);
         assert!(png.check().is_err());
-        // Выбор до gs.
+        // Choice before gs.
         let choose = Frame::choose;
         assert_eq!(choose(Device::Tiffsep, 600, None), Frame::Single);
         assert_eq!(choose(Device::Tiffsep, 300, None), Frame::Recipe);
@@ -866,8 +877,8 @@ profiles=gs\nargv=-dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=png1
             Frame::Single
         );
         assert_eq!(choose(Device::Png16m, 1200, None), Frame::Recipe);
-        // Оценка пика: однопроходный — 43 Б/пкс, двойник — плюс кадр P; растр двойника —
-        // P при 600 dpi (595 × 842 pt — 4959 × 7017 px), не меньше страницы.
+        // Peak estimate: single-pass — 43 B/px, twin — plus the frame P; the raster of a twin is P
+        // at 600 dpi (595 × 842 pt — 4959 × 7017 px), not smaller than the page.
         assert_eq!(single.gs_peak(1000, 1000), 43_000_000);
         let p = 4959 * 7017;
         assert_eq!(
@@ -883,8 +894,8 @@ profiles=gs\nargv=-dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=png1
 
     #[test]
     fn only_tiffsep_key_changed_for_composite() {
-        // Р14: формат кеша сменился только у tiffsep; записи psdcmyk16 и png16m прежние —
-        // их канонический текст по-прежнему начинается с `gsref-cache-2`.
+        // R14: the cache format changed only for tiffsep; the psdcmyk16 and png16m entries are as
+        // before — their canonical text still begins with `gsref-cache-2`.
         for dpi in [72, 300] {
             for device in [Device::Psdcmyk16, Device::Png16m] {
                 let text = Recipe::new(device, dpi).canonical();
@@ -893,7 +904,8 @@ profiles=gs\nargv=-dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=png1
             let tiffsep = Recipe::new(Device::Tiffsep, dpi);
             let text = tiffsep.canonical();
             assert!(text.starts_with("format=gsref-cache-3\n"), "{text}");
-            // Ключ — хеш канонического текста: прежний текст tiffsep даёт другой ключ.
+            // The key is the hash of the canonical text: the earlier tiffsep text gives another
+            // key.
             let old = text.replacen("gsref-cache-3", "gsref-cache-2", 1);
             let old_key: String = hex(&sha256(old.as_bytes())).chars().take(16).collect();
             assert_ne!(tiffsep.key(), old_key);
@@ -926,8 +938,8 @@ profiles=gs\nargv=-dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=png1
         assert!(!a.canonical().contains("icc"));
         assert_ne!(a.key(), Recipe::new(Device::Tiffsep, 72).key());
 
-        // Бриф S1-21, Р13: профиль устройства `png16m` — `rgb` набора, у пластин —
-        // `output`; в ключе — sha256 того профиля, что идёт в `-sOutputICCProfile`.
+        // Brief S1-21, R13: the device profile of `png16m` is the `rgb` of the set, for plates —
+        // `output`; the key holds the sha256 of the profile that goes into `-sOutputICCProfile`.
         let device = |r: &Recipe| {
             r.gs_args()
                 .into_iter()
@@ -942,7 +954,7 @@ profiles=gs\nargv=-dSAFER -dBATCH -dNOPAUSE -dNONATIVEFONTMAP -r72 -sDEVICE=png1
         assert!(png.canonical().contains(&line(&a_list.rgb)));
         assert!(a.canonical().contains(&line(&a_list.output)));
 
-        // Ровно один профиль каждого вида: второй `rgb` — отказ рецепта.
+        // Exactly one profile of each kind: a second `rgb` is a recipe refusal.
         std::fs::write(
             dir.join("a/twice"),
             "gray gray.icc\nrgb rgb.icc\nrgb output.icc\ncmyk cmyk.icc\noutput output.icc\n",

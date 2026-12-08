@@ -1,5 +1,5 @@
-//! Геометрия холста (бриф S1-27, Р7): прямоугольник, матрица, путь, линия. Свои типы:
-//! `kurbo` уходит из графа вместе с Hayro.
+//! The canvas geometry (brief S1-27, R7): rectangle, matrix, path, line. Own types: `kurbo` leaves
+//! the graph together with Hayro.
 use crate::error::{Error, finite, usage, within};
 
 /// A rectangle `[llx lly urx ury]` in user units.
@@ -189,8 +189,8 @@ impl Path {
         }
         match self.segments.first() {
             None => Err(usage("draw.path", "path is empty")),
-            // §8.5.2.1: «the first one invoked shall be m or re to begin a new subpath»;
-            // `l`, `c`, `h` без текущей точки — ошибка.
+            // §8.5.2.1: 'the first one invoked shall be m or re to begin a new subpath'; `l`, `c`,
+            // `h` without a current point — an error.
             Some(Segment::Move(..) | Segment::Rect(..)) => Ok(()),
             Some(_) => Err(usage(
                 "draw.path",

@@ -1,16 +1,16 @@
-//! Стенд интерпретатора на корпусе (проверка A5 брифа S1-12).
+//! Interpreter stand on the corpus (check A5 of brief S1-12).
 //!
-//! Запуск: `cargo run --release -p ifpdf-content --example content_stand -- [--seps
-//! <jsonl>] <список> > итог.csv`. Список — строки «путь» или «путь<TAB>метка»; метка
-//! пишется в CSV вместо пути. gs стенд не запускает: `--seps` — список пластин gs
-//! (`docs/tasks/S1-12/method/corpus_gs.py`), строка на страницу.
+//! Run: `cargo run --release -p ifpdf-content --example content_stand -- [--seps <jsonl>] <list> >
+//! result.csv`. The list holds lines 'path' or 'path<TAB>label'; the label is written to the CSV
+//! instead of the path. The stand does not run gs: `--seps` is the list of gs plates
+//! (`docs/tasks/S1-12/method/corpus_gs.py`), one line per page.
 //!
-//! На каждой странице: `run` с приёмником-счётчиком, который проверяет инварианты
-//! (каждый `enter` закрыт `leave`; span в границах потока; span операторов одного
-//! потока не пересекаются и идут по возрастанию в пределах одного входа в область), и
-//! `inks`: `Outcome::inks`, `warnings` и `features` — как у `run` (группы мягких масок
-//! `inks` исполняет, Р3 п. 7 брифа S1-20). Имена плашек и тексты gs в CSV не пишутся.
-//! Время — в stderr.
+//! On every page: `run` with a counting sink that checks the invariants (every `enter` is closed by
+//! `leave`; spans lie within the stream bounds; operator spans of one stream do not overlap and
+//! ascend within one entry into a region), and `inks`: `Outcome::inks`, `warnings` and `features`
+//! equal those of `run` (`inks` executes the soft mask groups, R3 item 7 of brief S1-20). Spot
+//! colourant names and gs texts are not written to the CSV.
+//! Time goes to stderr.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -22,10 +22,10 @@ use ifpdf_content::{
 use ifpdf_cos::filter::Work;
 use ifpdf_model::{Bytes, Document, Limits, Name, ObjId};
 
-/// Плашек больше этого — у gs вне эталона (`-dMaxSpots`).
+/// More spot colourants than this: no gs reference (`-dMaxSpots`).
 const MAX_SPOTS: usize = 60;
 
-/// Строка gs одной страницы.
+/// gs line of one page.
 #[derive(Clone, Debug, Default)]
 struct GsPage {
     code: i64,
@@ -33,11 +33,11 @@ struct GsPage {
     complains: bool,
 }
 
-/// Приёмник-счётчик с проверкой инвариантов.
+/// Counting sink that checks the invariants.
 struct Checker<'d> {
     doc: &'d Document,
     lengths: &'d mut BTreeMap<ObjId, Option<u64>>,
-    /// Последний конец span операторов по потоку — на каждый вход в область.
+    /// The last end of an operator span per stream, for every entry into a region.
     stack: Vec<BTreeMap<StreamRef, Pos>>,
     violations: Vec<String>,
 }
@@ -70,11 +70,12 @@ impl Checker<'_> {
             if let Some(length) = self.length(pos.stream.id())
                 && pos.offset > length
             {
-                self.violations.push("span за границей потока".into());
+                self.violations
+                    .push("span beyond the stream boundary".into());
             }
         }
         if span.to < span.from {
-            self.violations.push("span задом наперёд".into());
+            self.violations.push("span backwards".into());
         }
     }
 }
@@ -89,7 +90,7 @@ impl Sink for Checker<'_> {
                 && span.from < *previous
             {
                 self.violations
-                    .push("span операторов пересекаются или не по возрастанию".into());
+                    .push("spans of the operators overlap or do not ascend".into());
             }
             last.insert(stream, span.to);
         }
@@ -110,12 +111,12 @@ impl Sink for Checker<'_> {
 
     fn leave(&mut self, _: &Scope<'_>) {
         if self.stack.pop().is_none() {
-            self.violations.push("leave без enter".into());
+            self.violations.push("leave without enter".into());
         }
     }
 }
 
-/// Итог файла.
+/// Result for a file.
 #[derive(Default)]
 struct Row {
     opened: bool,
@@ -160,9 +161,8 @@ fn pages(list: &[usize]) -> String {
         .join(";")
 }
 
-/// Краски, признаки и предупреждения `inks` равны тем же у `run` на всех страницах:
-/// группы мягких масок `inks` исполняет (Р3 п. 7 брифа S1-20; промежуточное ревью
-/// диффа S1-20, п. 6).
+/// The colourants, features and warnings of `inks` equal those of `run` on all pages: `inks`
+/// executes the soft mask groups (R3 item 7 of brief S1-20; interim diff review of S1-20, item 6).
 fn inks_match(run: &Outcome, inks: &Outcome) -> bool {
     run.inks == inks.inks && run.features == inks.features && run.warnings == inks.warnings
 }
@@ -208,7 +208,7 @@ fn check_file(path: &str, gs: Option<&BTreeMap<usize, GsPage>>) -> Row {
         };
         let run = interpreter.run(&page, &mut checker);
         if !checker.stack.is_empty() {
-            checker.violations.push("enter без leave".into());
+            checker.violations.push("enter without leave".into());
         }
         if !checker.violations.is_empty() {
             row.violations += 1;
@@ -280,7 +280,7 @@ fn check_file(path: &str, gs: Option<&BTreeMap<usize, GsPage>>) -> Row {
     row
 }
 
-/// Разбор строки jsonl gs: `file`, `page`, `code`, `seps` (hex), `msgs`.
+/// Parse of a gs jsonl line: `file`, `page`, `code`, `seps` (hex), `msgs`.
 fn parse_line(line: &str) -> Option<(String, usize, GsPage)> {
     let value = json::parse(line)?;
     let file = value.get("file")?.as_str()?.to_string();
@@ -325,7 +325,7 @@ fn hex(text: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Маленький разбор JSON для строк `corpus_gs.py`.
+/// Small JSON parser for the lines of `corpus_gs.py`.
 mod json {
     use std::collections::BTreeMap;
 
@@ -492,23 +492,23 @@ fn main() {
         }
     }
     let Some(list) = list else {
-        eprintln!("запуск: content_stand [--seps <jsonl>] <список>");
+        eprintln!("usage: content_stand [--seps <jsonl>] <list>");
         std::process::exit(2);
     };
     let mut reference: BTreeMap<String, BTreeMap<usize, GsPage>> = BTreeMap::new();
     if let Some(seps) = &seps {
-        let text = std::fs::read_to_string(seps).expect("список gs читается");
+        let text = std::fs::read_to_string(seps).expect("the gs list is readable");
         for line in text.lines().filter(|line| !line.trim().is_empty()) {
-            let (file, page, gs) = parse_line(line).expect("строка gs разбирается");
+            let (file, page, gs) = parse_line(line).expect("the gs line is parsed");
             reference.entry(file).or_default().insert(page, gs);
         }
     }
-    let text = std::fs::read_to_string(&list).expect("список читается");
+    let text = std::fs::read_to_string(&list).expect("the list is readable");
     let mut out = String::from(
-        "файл,открыт,страниц,страниц с Err,код Err,текст Err,страниц с repairs,страниц со \
-         сбросом,краски = gs,= gs как множество,≠ gs,вне эталона,gs жалуется,нарушений \
-         инвариантов,inks ≠ run,операторов,элементов,распаковки,сегментов,байтов лексера,глифов,\
-         записей предупреждений,удержано байт,признаки,коды предупреждений\n",
+        "file,opened,pages,pages with Err,Err code,Err text,pages with repairs,pages with \
+         drops,colourants = gs,= gs as a set,≠ gs,outside the reference,gs complains,invariant \
+         violations,inks ≠ run,operators,items,decompression,segments,lexer bytes,glyphs,\
+         warning records,bytes held,features,warning codes\n",
     );
     let mut total = Duration::ZERO;
     let mut slowest = (Duration::ZERO, String::new());
@@ -527,7 +527,7 @@ fn main() {
         if elapsed > slowest.0 {
             slowest = (elapsed, label.to_string());
         }
-        eprintln!("{label}: {:.3} с", elapsed.as_secs_f64());
+        eprintln!("{label}: {:.3} s", elapsed.as_secs_f64());
         let features = row
             .features
             .iter()
@@ -583,7 +583,7 @@ fn main() {
     }
     print!("{out}");
     eprintln!(
-        "сумма {:.3} с, самый медленный {} — {:.3} с",
+        "total {:.3} s, slowest {} — {:.3} s",
         total.as_secs_f64(),
         slowest.1,
         slowest.0.as_secs_f64()

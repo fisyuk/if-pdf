@@ -1,11 +1,11 @@
-//! Перенос страницей (бриф S1-35, Р2–Р5, Р11–Р13): словарь страницы, аннотации
-//! аннотациями. Виджеты полей перенос движка не переносит, как gs
-//! (`strict-fields-merge`, S1-63): их список — шагу вызывающего в той же сессии.
+//! Page transfer (brief S1-35, R2–R5, R11–R13): the page dictionary, annotations as annotations.
+//! The field widgets are not transferred by the engine transfer, as in gs (`strict-fields-merge`,
+//! S1-63): their list goes to the caller's step in the same session.
 //!
-//! Вызов идёт проходами. План: номер копии k каждой страницы и судьба каждой записи
-//! `/Annots` — без индексов, чтобы обход знал, у каких объектов множества Р4 и страниц
-//! будет копия. Места: индексы в порядке Р12 и обход значений. Запись
-//! (`Session::finish`), затем узлы дерева.
+//! The call goes in passes. The plan: the copy number k of each page and the fate of each `/Annots`
+//! entry — without indices, so that the walk knows which objects of the R4 set and which pages will
+//! have a copy. The places: indices in the order of R12 and the value walk. The write
+//! (`Session::finish`), then the tree nodes.
 use std::collections::BTreeMap;
 
 use ifpdf_cos::{Dict, Error, Name, ObjId, Object, Put};
@@ -16,12 +16,12 @@ use super::{Report, argument};
 use crate::edit::Batch;
 use crate::tree::{ATTRIBUTES, CROP, MEDIA, RESOURCES, ROTATE};
 
-/// Копия словаря аннотации (Р4).
+/// A copy of an annotation dictionary (R4).
 #[derive(Clone, Debug)]
 struct AnnotCopy {
     dict: Dict,
     k: usize,
-    /// Новая страница для `/P`.
+    /// A new page for `/P`.
     page: ObjId,
 }
 
@@ -54,7 +54,7 @@ impl AnnotCopy {
         Ok(pairs)
     }
 
-    /// Обход значений копии (Р12): без `/P` и `/StructParent`.
+    /// The walk of the copy's values (R12): without `/P` and `/StructParent`.
     fn walk(&self, session: &mut Session<'_, '_>, batch: &Batch<'_>) -> Result<(), Error> {
         for (key, value) in self.dict.iter() {
             match key.as_bytes() {
@@ -66,23 +66,23 @@ impl AnnotCopy {
     }
 }
 
-/// Запись `/Annots` копии страницы.
+/// The `/Annots` entry of a page copy.
 #[derive(Clone, Debug)]
 enum Entry {
     Indirect(ObjId),
     Direct(Box<AnnotCopy>),
 }
 
-/// Унаследованный атрибут копии страницы (Р2).
+/// An inherited attribute of a page copy (R2).
 #[derive(Clone, Debug)]
 enum Inherit {
-    /// Значение в терминах источника.
+    /// A value in source terms.
     Value(Object),
-    /// Общий новый объект прямых `/Resources` держателя.
+    /// A shared new object of the holder's direct `/Resources`.
     Shared(ObjId),
 }
 
-/// Копия словаря страницы (Р2).
+/// A copy of a page dictionary (R2).
 #[derive(Clone, Debug)]
 struct PageCopy {
     dict: Dict,
@@ -135,24 +135,24 @@ impl PageCopy {
     }
 }
 
-/// Судьба записи `/Annots` в плане.
+/// The fate of an `/Annots` entry in the plan.
 #[derive(Clone, Debug)]
 enum Fate {
-    /// Виджет поля: перенос движка его не переносит (S1-63), записи нет.
+    /// A field widget: the engine transfer does not transfer it (S1-63), there is no entry.
     Widget,
-    /// Копия аннотации.
+    /// An annotation copy.
     Copy { id: Option<ObjId>, dict: Dict },
 }
 
-/// План страницы вызова.
+/// The page plan of a call.
 pub(crate) struct PagePlan {
     record: usize,
     k: usize,
     dict: Dict,
     fates: Vec<Fate>,
-    /// Унаследованные атрибуты: ключ, значение, держатель прямых `/Resources`.
+    /// Inherited attributes: the key, the value, the holder of the direct `/Resources`.
     inherited: Vec<(usize, Object, Option<usize>)>,
-    /// Ключ `/Annots` есть у источника.
+    /// The `/Annots` key is in the source.
     has_annots: bool,
 }
 
@@ -173,14 +173,14 @@ pub struct PageWidget {
     pub dict: Dict,
 }
 
-/// Номер копии записи страницы `record`: копий в реестре и в вызове плюс один.
+/// The copy number of the page entry `record`: the copies in the registry and in the call plus one.
 fn next_k(session: &Session<'_, '_>, counts: &BTreeMap<usize, usize>, record: usize) -> usize {
     session.tr.page_copies.get(&record).map_or(0, Vec::len)
         + counts.get(&record).copied().unwrap_or(0)
         + 1
 }
 
-/// Проход 1 вызова `pages` (Р2–Р4): план без индексов и виджеты страниц.
+/// Pass 1 of the `pages` call (R2–R4): the plan without indices and the widgets of the pages.
 pub(crate) fn plan(
     session: &mut Session<'_, '_>,
     numbers: &[usize],
@@ -270,8 +270,9 @@ pub(crate) fn plan(
     Ok((plans, widgets))
 }
 
-/// Места вызова `pages` (Р12): места страниц, обход значений и места аннотаций (запись —
-/// проход 2, `Session::finish`); итог — номера новых страниц по порядку плана.
+/// The places of the `pages` call (R12): the page places, the value walk and the annotation places
+/// (the write is pass 2, `Session::finish`); the result is the numbers of the new pages in plan
+/// order.
 pub(crate) fn place(
     session: &mut Session<'_, '_>,
     batch: &Batch<'_>,
@@ -295,7 +296,7 @@ pub(crate) fn place(
     let mut report = Report::default();
     for (plan, (&slot, &page_id)) in plans.iter().zip(slots.iter().zip(&page_ids)) {
         let k = plan.k;
-        // Значения словаря страницы.
+        // The values of the page dictionary.
         for (key, value) in plan.dict.iter() {
             match key.as_bytes() {
                 b"Parent" | b"Annots" | b"StructParents" => {}
@@ -336,7 +337,7 @@ pub(crate) fn place(
             session.walk_live(batch, value, k)?;
             inherited.push((name, Inherit::Value(value.clone())));
         }
-        // Аннотации по порядку `/Annots`; виджеты — шаг вызывающего.
+        // Annotations in `/Annots` order; widgets — the caller's step.
         let mut entries = Vec::with_capacity(plan.fates.len());
         for fate in &plan.fates {
             let Fate::Copy { id, dict } = fate else {
@@ -390,7 +391,7 @@ pub(crate) fn place(
     Ok(page_ids)
 }
 
-/// Имя наследуемого атрибута по номеру (табл. 30).
+/// The name of an inheritable attribute by number (Table 30).
 fn attribute(key: usize) -> &'static str {
     ATTRIBUTES.get(key).copied().unwrap_or("")
 }

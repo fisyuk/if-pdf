@@ -1,16 +1,16 @@
-//! Документация из кода (бриф S1-48 П1, Р4, Р5; `design.md` §4):
-//! - Д1 — `docs/guide/cli-help.txt` побайтно равен справке `-h`; с `PDFE_DOCS_BLESS=1`
-//!   файл сначала переписывается;
-//! - Д2 — каждая команда `ifpdf` блоков ` ```sh ` в `README.md` и
-//!   `docs/guide/*.md` исполняется: код 0, выход на диске, вывод `info` — JSON;
-//! - Д3 — строки блоков вне правил — ошибка с файлом и строкой; разрешение `-r` в
-//!   примере — не выше [`MAX_DPI`] (`design.md` §4);
-//! - Д4 (бриф П2а, Р6) — каждый пример исполняется дважды: второй запуск после удаления
-//!   того, что создал первый, даёт те же файлы и тот же stdout (принцип 5);
-//! - Д5 (Р4, Р10) — имена в обратных кавычках заголовков `###` страницы `output.md` — те же,
-//!   что в строке `available:` справки (без `*`);
-//! - Д6 (Р10) — код в обратных кавычках страниц есть в `docs/guide/codes.md`;
-//! - Д7 (Р10) — в страницах нет ID задач и внутренних путей.
+//! Documentation from code (brief S1-48 P1, R4, R5; `design.md` §4):
+//! - D1 — `docs/guide/cli-help.txt` is byte-equal to the `-h` help; with `PDFE_DOCS_BLESS=1`
+//!   the file is rewritten first;
+//! - D2 — every `ifpdf` command of the ` ```sh ` blocks in `README.md` and
+//!   `docs/guide/*.md` is executed: code 0, output on disk, the `info` output is JSON;
+//! - D3 — block lines outside the rules are an error with file and line; the `-r` resolution in an
+//!   example is not above [`MAX_DPI`] (`design.md` §4);
+//! - D4 (brief P2a, R6) — every example is executed twice: the second run after deleting
+//!   what the first created gives the same files and the same stdout (principle 5);
+//! - D5 (R4, R10) — the names in backticks of the `###` headings of the page `output.md` are the
+//!   same as in the `available:` line of the help (without `*`);
+//! - D6 (R10) — code in backticks of the pages is in `docs/guide/codes.md`;
+//! - D7 (R10) — the pages hold no task IDs and no internal paths.
 
 mod common;
 
@@ -20,25 +20,25 @@ use std::path::{Path, PathBuf};
 use common::{bin, call, dir, spot_pdf};
 use ifpdf::gs::help;
 
-/// Файл справки от корня репозитория.
+/// The help file from the repository root.
 const HELP_FILE: &str = "docs/guide/cli-help.txt";
-/// Имя бинарника в примерах.
+/// The binary name in the examples.
 const PROGRAM: &str = "ifpdf";
-/// Строки ` ```sh `, которые не исполняются: установка и переход в каталог.
+/// The ` ```sh ` lines that are not executed: installation and changing into a directory.
 const SKIPPED: [&str; 3] = ["cargo ", "git clone ", "cd "];
-/// Предел разрешения в примерах, dpi: прогон примеров остаётся быстрым (`design.md` §4).
+/// The resolution limit in the examples, dpi: the example run stays fast (`design.md` §4).
 const MAX_DPI: f64 = 150.0;
-/// Каталог кодов от корня репозитория.
+/// The code catalog from the repository root.
 const CODES_FILE: &str = "docs/guide/codes.md";
-/// Страница устройств выхода от корня репозитория (Д5).
+/// The output devices page from the repository root (D5).
 const OUTPUT_FILE: &str = "docs/guide/output.md";
-/// Д6: последняя часть, которая делает текст именем файла, а не кодом (`input.pdf`).
+/// D6: the last part that makes the text a file name, not a code (`input.pdf`).
 const EXTENSIONS: [&str; 9] = [
     "pdf", "md", "txt", "tif", "png", "jpg", "pam", "json", "icc",
 ];
 /// The published `info` schema from the repository root (test `schema_file` of `ifpdf-info`).
 const SCHEMA_FILE: &str = "docs/guide/info-schema.json";
-/// Д7: внутренние пути и документы, которых нет в публичных текстах (с учётом регистра).
+/// D7: internal paths and documents that are not in the public texts (case-sensitive).
 const INTERNAL: [&str; 7] = [
     "docs/tasks/",
     "docs/research/",
@@ -53,13 +53,13 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// Д1.
+/// D1.
 #[test]
 fn cli_help_file_matches_help() {
     let path = root().join(HELP_FILE);
     let text = help();
     if std::env::var_os("PDFE_DOCS_BLESS").is_some_and(|v| v == "1") {
-        std::fs::write(&path, &text).expect("запись справки");
+        std::fs::write(&path, &text).expect("write the help");
     }
     let file = std::fs::read(&path).unwrap_or_default();
     assert!(
@@ -69,18 +69,18 @@ fn cli_help_file_matches_help() {
     );
 }
 
-/// Команда примера: строка в файле и аргументы после имени программы.
+/// An example command: the line in the file and the arguments after the program name.
 #[derive(Debug, PartialEq)]
 struct Example {
     line: usize,
     args: Vec<String>,
 }
 
-/// Команды `ifpdf` блоков ` ```sh ` текста `name`; ошибки — `<name>:<строка>: …`.
+/// The `ifpdf` commands of the ` ```sh ` blocks of the text `name`; errors are `<name>:<line>: …`.
 fn examples(name: &str, text: &str) -> Result<Vec<Example>, Vec<String>> {
     let mut out = Vec::new();
     let mut errors = Vec::new();
-    // `Some(true)` — внутри ` ```sh `, `Some(false)` — внутри другого блока.
+    // `Some(true)` — inside ` ```sh `, `Some(false)` — inside another block.
     let mut block: Option<bool> = None;
     for (index, raw) in text.lines().enumerate() {
         let line = index + 1;
@@ -146,7 +146,7 @@ fn examples(name: &str, text: &str) -> Result<Vec<Example>, Vec<String>> {
     }
 }
 
-/// `-r<N>` или `-r<X>x<Y>` с числом больше [`MAX_DPI`]; прочие аргументы — нет.
+/// `-r<N>` or `-r<X>x<Y>` with a number above [`MAX_DPI`]; other arguments — no.
 fn above_max_dpi(arg: &str) -> bool {
     arg.strip_prefix("-r").is_some_and(|value| {
         value
@@ -156,7 +156,7 @@ fn above_max_dpi(arg: &str) -> bool {
     })
 }
 
-/// Файлы примеров: `README.md` и `docs/guide/*.md`, по имени.
+/// The example files: `README.md` and `docs/guide/*.md`, by name.
 fn documents() -> Vec<String> {
     let mut names = vec!["README.md".to_owned()];
     let guide = root().join("docs/guide");
@@ -174,7 +174,7 @@ fn documents() -> Vec<String> {
     names
 }
 
-/// Выход команды на диске: `-o X` или `-sOutputFile=X`; `%d` — страница 1; `-` — мимо.
+/// The command output on disk: `-o X` or `-sOutputFile=X`; `%d` — page 1; `-` — skipped.
 fn output(args: &[String]) -> Option<String> {
     let mut found = None;
     for (i, arg) in args.iter().enumerate() {
@@ -189,12 +189,12 @@ fn output(args: &[String]) -> Option<String> {
         .map(|name| name.replace("%d", "1"))
 }
 
-/// Снимок каталога: имя файла → байты. Д4 сравнивает только файлы верхнего уровня:
-/// подкаталог (пример с выходом `out/p%d.tif`) — ошибка с его именем, а не пропуск.
+/// A directory snapshot: file name → bytes. D4 compares only top-level files:
+/// a subdirectory (an example with the output `out/p%d.tif`) is an error with its name, not a skip.
 fn snapshot(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let mut out = BTreeMap::new();
-    for entry in std::fs::read_dir(dir).expect("каталог примера") {
-        let path = entry.expect("запись каталога").path();
+    for entry in std::fs::read_dir(dir).expect("example folder") {
+        let path = entry.expect("write the catalog").path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         if path.is_dir() {
             return Err(format!(
@@ -202,13 +202,13 @@ fn snapshot(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
             ));
         }
         if path.is_file() {
-            out.insert(name, std::fs::read(&path).expect("файл примера"));
+            out.insert(name, std::fs::read(&path).expect("example file"));
         }
     }
     Ok(out)
 }
 
-/// Д4: чем второй запуск разошёлся с первым — `stdout` или имя файла; `None` — ничем.
+/// D4: how the second run differs from the first — `stdout` or a file name; `None` — not at all.
 fn differs(
     first: &BTreeMap<String, Vec<u8>>,
     second: &BTreeMap<String, Vec<u8>>,
@@ -225,20 +225,20 @@ fn differs(
         .map(|name| format!("file {name}"))
 }
 
-/// Д2, Д4: каждая команда исполняется в своём каталоге документа, где `input.pdf` —
-/// страница с плашкой, дважды: файлы, которые создал или изменил первый запуск,
-/// удаляются, и второй запуск должен дать те же файлы и тот же stdout.
+/// D2, D4: every command is executed in its own document directory, where `input.pdf` is
+/// a page with a spot ink, twice: the files that the first run created or changed
+/// are deleted, and the second run must give the same files and the same stdout.
 #[test]
 fn examples_run() {
     let mut count = 0;
     for name in documents() {
-        let text = std::fs::read_to_string(root().join(&name)).expect("документ");
+        let text = std::fs::read_to_string(root().join(&name)).expect("document");
         let list = examples(&name, &text).unwrap_or_else(|e| panic!("{}", e.join("\n")));
         if list.is_empty() {
             continue;
         }
         let work = dir(&format!("docs-{}", name.replace('/', "-")));
-        std::fs::write(work.join("input.pdf"), spot_pdf()).expect("вход");
+        std::fs::write(work.join("input.pdf"), spot_pdf()).expect("input");
         for example in list {
             let args: Vec<&str> = example.args.iter().map(String::as_str).collect();
             let place = format!("{name}:{}: {PROGRAM} {}", example.line, args.join(" "));
@@ -261,7 +261,7 @@ fn examples_run() {
             let first = snap(&work);
             for (file, bytes) in &first {
                 if before.get(file) != Some(bytes) {
-                    std::fs::remove_file(work.join(file)).expect("удаление выхода");
+                    std::fs::remove_file(work.join(file)).expect("delete the output");
                 }
             }
             let again = call(&bin(), &args, &work);
@@ -281,7 +281,7 @@ fn examples_run() {
     assert!(count > 0, "no examples executed");
 }
 
-/// Д3: строки блоков вне правил — ошибки с файлом и строкой.
+/// D3: block lines outside the rules are errors with file and line.
 #[test]
 fn example_rules() {
     let good = "text\n```sh\n# comment\n\ngit clone https://x/y.git\ncd y\n\
@@ -329,9 +329,9 @@ fn example_rules() {
     assert_eq!(examples("a.md", crate_key), Ok(vec![]));
 }
 
-/// Коды каталога (первый столбец таблиц) и пространства имён (заголовки `## `).
+/// Catalog codes (the first column of the tables) and namespaces (the `## ` headings).
 fn catalog() -> (BTreeSet<String>, BTreeSet<String>) {
-    let text = std::fs::read_to_string(root().join(CODES_FILE)).expect("каталог кодов");
+    let text = std::fs::read_to_string(root().join(CODES_FILE)).expect("code catalog");
     let mut codes = BTreeSet::new();
     let mut spaces = BTreeSet::new();
     for line in text.lines() {
@@ -345,7 +345,7 @@ fn catalog() -> (BTreeSet<String>, BTreeSet<String>) {
     (codes, spaces)
 }
 
-/// Тексты в обратных кавычках строк вне огороженных блоков: (строка, текст).
+/// Texts in backticks of lines outside fenced blocks: (line, text).
 fn spans(text: &str) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
     let mut fenced = false;
@@ -361,7 +361,7 @@ fn spans(text: &str) -> Vec<(usize, &str)> {
     out
 }
 
-/// Д6: ошибки `<name>:<строка>: …` для кодов страницы, которых нет в каталоге.
+/// D6: errors `<name>:<line>: …` for page codes that are not in the catalog.
 fn unknown_codes(
     name: &str,
     text: &str,
@@ -386,7 +386,7 @@ fn unknown_codes(
     errors
 }
 
-/// Д7: ошибки `<name>:<строка>: …` для ID задач (`S<число>-<число>`) и внутренних путей.
+/// D7: errors `<name>:<line>: …` for task IDs (`S<number>-<number>`) and internal paths.
 fn internal_refs(name: &str, text: &str) -> Vec<String> {
     let mut errors = Vec::new();
     for (index, line) in text.lines().enumerate() {
@@ -419,7 +419,7 @@ fn internal_refs(name: &str, text: &str) -> Vec<String> {
     errors
 }
 
-/// Д5: имена устройств строки `  available:` справки, без `*`.
+/// D5: the device names of the ` available:` help line, without `*`.
 fn available_devices(help: &str) -> BTreeSet<String> {
     help.lines()
         .find_map(|l| l.strip_prefix("  available:"))
@@ -431,9 +431,8 @@ fn available_devices(help: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-/// Д5: ошибки `<name>…` — устройства `devices` без заголовка `###` с их именем в обратных
-/// кавычках и имена в обратных кавычках заголовков `###` (вне блоков), которых нет в
-/// `devices`.
+/// D5: errors `<name>…` — devices `devices` without a `###` heading with their name in backticks
+/// and names in backticks of `###` headings (outside blocks) that are not in `devices`.
 fn device_headings(name: &str, text: &str, devices: &BTreeSet<String>) -> Vec<String> {
     let mut found = BTreeMap::new();
     let mut fenced = false;
@@ -468,18 +467,18 @@ fn device_headings(name: &str, text: &str, devices: &BTreeSet<String>) -> Vec<St
     errors
 }
 
-/// Д5 на `docs/guide/output.md` против `docs/guide/cli-help.txt`.
+/// D5 on `docs/guide/output.md` against `docs/guide/cli-help.txt`.
 #[test]
 fn output_device_headings() {
-    let help = std::fs::read_to_string(root().join(HELP_FILE)).expect("справка");
+    let help = std::fs::read_to_string(root().join(HELP_FILE)).expect("help");
     let devices = available_devices(&help);
     assert!(!devices.is_empty(), "{HELP_FILE}: no `available:` line");
-    let text = std::fs::read_to_string(root().join(OUTPUT_FILE)).expect("страница выхода");
+    let text = std::fs::read_to_string(root().join(OUTPUT_FILE)).expect("output page");
     let errors = device_headings(OUTPUT_FILE, &text, &devices);
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-/// Д6, Д7 на `README.md` и `docs/guide/*.md` (Д6 — кроме самого каталога).
+/// D6, D7 on `README.md` and `docs/guide/*.md` (D6 — except the catalog itself).
 #[test]
 fn pages_codes_and_internal_refs() {
     let (codes, spaces) = catalog();
@@ -489,7 +488,7 @@ fn pages_codes_and_internal_refs() {
     );
     let mut errors = Vec::new();
     for name in documents() {
-        let text = std::fs::read_to_string(root().join(&name)).expect("документ");
+        let text = std::fs::read_to_string(root().join(&name)).expect("document");
         if name != CODES_FILE {
             errors.extend(unknown_codes(&name, &text, &codes, &spaces));
         }
@@ -501,7 +500,7 @@ fn pages_codes_and_internal_refs() {
     assert!(errors.is_empty(), "{}", errors.join("\n"));
 }
 
-/// Случаи Д4, Д5, Д6, Д7.
+/// The cases D4, D5, D6, D7.
 #[test]
 fn page_rule_cases() {
     let one = BTreeMap::from([("a.tif".to_owned(), vec![1u8])]);
@@ -514,9 +513,9 @@ fn page_rule_cases() {
         Some("file a.tif".into())
     );
     let work = dir("docs-snapshot-subdir");
-    std::fs::write(work.join("a.tif"), [1u8]).expect("файл");
+    std::fs::write(work.join("a.tif"), [1u8]).expect("file");
     assert_eq!(snapshot(&work), Ok(one.clone()));
-    std::fs::create_dir(work.join("out")).expect("подкаталог");
+    std::fs::create_dir(work.join("out")).expect("subdirectory");
     let error = snapshot(&work).unwrap_err();
     assert!(error.starts_with("directory out:"), "{error}");
 
@@ -555,7 +554,7 @@ fn page_rule_cases() {
         ]
     );
 
-    // Д8: a wrong default, a missing row, an empty Meaning cell.
+    // D8: a wrong default, a missing row, an empty Meaning cell.
     let want = vec![LimitsSection {
         path: "a::Limits".to_owned(),
         paragraph: String::new(),
@@ -608,13 +607,13 @@ fn page_rule_cases() {
     );
 }
 
-// ---- Д8: the limits page ----------------------------------------------------------------
+// ---- D8: the limits page ----------------------------------------------------------------
 
 /// The limits page; its generated block lies between [`LIMITS_BEGIN`] and [`LIMITS_END`].
 const LIMITS_FILE: &str = "docs/guide/limits.md";
 const LIMITS_BEGIN: &str = "<!-- limits: begin -->";
 const LIMITS_END: &str = "<!-- limits: end -->";
-/// Directories and files under `src/` the type scan skips (as Яз does).
+/// Directories and files under `src/` the type scan skips (as Yaz does).
 const LIMITS_SKIPPED_DIRS: [&str; 4] = ["tests", "testing", "examples", "benches"];
 const LIMITS_SKIPPED_FILES: [&str; 2] = ["tests.rs", "testing.rs"];
 
@@ -1060,7 +1059,7 @@ fn limits_scan() -> BTreeSet<(String, String)> {
     out
 }
 
-/// Д8: the limits page lists every `Limits` type with its fields and defaults from code;
+/// D8: the limits page lists every `Limits` type with its fields and defaults from code;
 /// with `PDFE_DOCS_BLESS=1` the block is rewritten first (meanings and paragraphs kept).
 #[test]
 fn limits_page() {

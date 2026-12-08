@@ -6,7 +6,11 @@
 //!
 //! - by device — the samples and the file format ([`DEVICES`]): `png16m`, `jpeg`, `tiff24nc` —
 //!   RGB on white; `pngalpha`, `png16malpha` — RGBA with a transparent background, as in gs;
-//!   `pnggray`, `jpeggray`, `tiffgray` — a gray proof (`gray_from_composite`);
+//!   `pnggray`, `jpeggray`, `tiffgray` — a gray proof (`gray_from_composite`); `tiffscaled24`
+//!   and `tiffscaled8` — `tiff24nc` and `tiffgray` with `-dDownScaleFactor` on the final pixels
+//!   (brief S1-78 P5a, decision 2); `pbmraw`, `pngmono` (the default screen), `pngmonod`,
+//!   `tiffscaled` (the error diffusion) — the 1-bit halftone of the `tiffgray` image (brief
+//!   S1-78 P5b, decisions 2, 5, 6);
 //! - the computation of pixels ([`pixels`]) and the writing of a page ([`page_file`]) are separate:
 //!   writing
 //!   will also be called by the output in the device space (S1-71);
@@ -22,14 +26,18 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ifpdf_preview::{
-    EncodeError, FileProfile, Image, Preview, PreviewOptions, Samples, TiffCompression,
+    EncodeError, FileProfile, Halftone, Image, OneBitCompression, Preview, PreviewOptions, Samples,
+    Screen, ScreenInk, TiffCompression,
 };
 
 use super::boxes;
 use super::exec::{Opened, Report, repair_code};
 use super::output::Output;
 use super::plan::Plan;
-use super::raster::{created, emit, last, profiles, put, remove_user_units, resources};
+use super::raster::{
+    created, downscale_factor, emit, last, min_feature, onebit_compression, profiles, put,
+    remove_user_units, resources,
+};
 use super::switches::Kind;
 use crate::CliError;
 
@@ -39,22 +47,49 @@ pub enum Format {
     Png,
     Jpeg,
     Tiff,
+    /// PBM P4 (`pbmraw`, brief S1-78 P5b).
+    Pbm,
 }
 
 /// The proof devices: the samples and the file format (brief P5b, item 4). `pngalpha`,
 /// `png16malpha` — RGBA with a transparent background, as in gs.
-pub const DEVICES: [(&str, Samples, Format); 8] = [
+pub const DEVICES: [(&str, Samples, Format); 14] = [
     ("png16m", Samples::Rgb, Format::Png),
     ("pngalpha", Samples::Rgba, Format::Png),
     ("png16malpha", Samples::Rgba, Format::Png),
     ("jpeg", Samples::Rgb, Format::Jpeg),
     ("tiff24nc", Samples::Rgb, Format::Tiff),
+    ("tiffscaled24", Samples::Rgb, Format::Tiff),
     ("pnggray", Samples::Gray, Format::Png),
     ("jpeggray", Samples::Gray, Format::Jpeg),
     ("tiffgray", Samples::Gray, Format::Tiff),
+    ("tiffscaled8", Samples::Gray, Format::Tiff),
+    ("pbmraw", Samples::Gray, Format::Pbm),
+    ("pngmono", Samples::Gray, Format::Png),
+    ("pngmonod", Samples::Gray, Format::Png),
+    ("tiffscaled", Samples::Gray, Format::Tiff),
 ];
 
-/// Строка устройства; прочие цветопробы не дают.
+/// `tiffgray` and `tiff24nc` with `-dDownScaleFactor` (brief S1-78 P5a, decision 2); the error
+/// diffusion devices sum the N × N blocks (brief S1-78 P5b, decision 6).
+fn downscales(name: &str) -> bool {
+    matches!(
+        name,
+        "tiffscaled8" | "tiffscaled24" | "tiffscaled" | "pngmonod"
+    )
+}
+
+/// The 1-bit halftone of a gray device (brief S1-78 P5b): `Some(true)` — the default screen,
+/// `Some(false)` — the error diffusion, `None` — an 8-bit device.
+fn screened(name: &str) -> Option<bool> {
+    match name {
+        "pbmraw" | "pngmono" => Some(true),
+        "pngmonod" | "tiffscaled" => Some(false),
+        _ => None,
+    }
+}
+
+/// The device line; other proofs give none.
 fn device(name: &str) -> Result<(Samples, Format), CliError> {
     DEVICES
         .iter()
@@ -72,6 +107,9 @@ fn device(name: &str) -> Result<(Samples, Format), CliError> {
 #[derive(Clone, Debug)]
 pub struct FileParams {
     pub dpi: u32,
+    /// The TIFF resolution per axis: `dpi`, or `dpi`/N with `-dDownScaleFactor=N` (brief S1-78
+    /// P5a, decision 2). PNG and JPEG take `dpi`.
+    pub resolution: [f64; 2],
     /// The JPEG quality 1…100: `-dJPEGQ`, and `=0` and no key — 75 (measurement A).
     pub quality: u8,
     /// The TIFF compression: `-sCompression=lzw` or no compression (`none`, the gs default,
@@ -96,7 +134,7 @@ pub fn quality(plan: &Plan) -> u8 {
     }
 }
 
-/// Сжатие TIFF по `-sCompression` (бриф П5б, п. 3): `lzw` — LZW, иначе без сжатия.
+/// TIFF compression by `-sCompression` (brief P5b, item 3): `lzw` — LZW, otherwise none.
 fn compression(plan: &Plan) -> TiffCompression {
     match last(&plan.switches, "Compression").and_then(|s| s.value.text()) {
         Some("lzw") => TiffCompression::Lzw,
@@ -150,7 +188,27 @@ pub fn page_file(image: &Image, format: Format, o: &FileParams) -> Result<Vec<u8
     match format {
         Format::Png => image.png(o.dpi, profile),
         Format::Jpeg => image.jpeg(o.dpi, o.quality, profile),
-        Format::Tiff => image.tiff(o.dpi, o.compression, Some(&o.icc), o.cap),
+        Format::Tiff => image.tiff_at(o.resolution, o.compression, Some(&o.icc), o.cap),
+        Format::Pbm => Err(EncodeError("PBM: 1-bit devices only".into())),
+    }
+}
+
+/// The 1-bit page file of a halftoned gray device (brief S1-78 P5b): the halftone of the
+/// full-size `tiffgray` image, then PBM, PNG with the profile chunks of `pnggray`, or a
+/// bilevel TIFF with the profile of `tiffgray`; resolution r/N, as the 8-bit files.
+fn onebit_file(
+    image: &Image,
+    halftone: Halftone<'_>,
+    format: Format,
+    o: &FileParams,
+    compression: OneBitCompression,
+) -> Result<Vec<u8>, EncodeError> {
+    let one = image.halftone(halftone)?;
+    match format {
+        Format::Pbm => one.pbm(),
+        Format::Png => one.png(o.resolution, Some(file_profile(Samples::Gray, o)), o.cap),
+        Format::Tiff => one.tiff(o.resolution, compression, Some(&o.icc), o.cap),
+        Format::Jpeg => Err(EncodeError("JPEG: no 1-bit file".into())),
     }
 }
 
@@ -198,9 +256,9 @@ fn output_name(plan: &Plan) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Умолчание `-dTextAlphaBits` и `-dGraphicsAlphaBits` устройства: у `pngalpha` — 4
-/// (Devices.html, PNG), у `png16m`, `png16malpha` — 1; текст и графика — замер автора
-/// брифа П5а (`measurements.md`).
+/// Default of `-dTextAlphaBits` and `-dGraphicsAlphaBits` of the device: for `pngalpha` 4
+/// (Devices.html, PNG), for `png16m`, `png16malpha` 1; text and graphics — the measurement of the
+/// brief author P5a (`measurements.md`).
 fn default_alpha(device: &str) -> i64 {
     if device == "pngalpha" { 4 } else { 1 }
 }
@@ -229,8 +287,8 @@ pub fn alpha(plan: &Plan) -> (u8, Option<String>) {
     (k, warning)
 }
 
-/// Ошибка API превью (бриф П5а, Р7): код — `Error::code()`, текст — `<вход>: page N: ` и
-/// текст API без префикса кода; у предела — поля.
+/// Preview API error (brief P5a, R7): the code is `Error::code()`, the text is `<input>: page N: `
+/// and the API text without the code prefix; for a limit — the fields.
 fn api(error: &ifpdf_render::Error, label: &str, number: u32) -> CliError {
     let code = error.code();
     let text = match error {
@@ -259,6 +317,18 @@ fn model(label: &str, number: u32, e: ifpdf_model::Error) -> CliError {
 /// Execute the proof device over the inputs already opened and checked (R7).
 pub fn run(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<(), CliError> {
     let (samples, format) = device(plan.device.name)?;
+    // Before rendering and before writing, the check of the CMYK devices (brief S1-78 P5a,
+    // decision 2).
+    let factor = if downscales(plan.device.name) {
+        downscale_factor(plan)?
+    } else {
+        1
+    };
+    let feature = if screened(plan.device.name) == Some(false) {
+        min_feature(plan)?
+    } else {
+        false
+    };
     let output = plan
         .output
         .as_ref()
@@ -273,7 +343,7 @@ pub fn run(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<()
         && format == Format::Tiff
         && total > 1
     {
-        // Р7, как `tiff32nc`: до рендера; gs пишет многостраничный TIFF (замер А).
+        // R7, as `tiff32nc`: before the render; gs writes a multi-page TIFF (measurement A).
         return Err(CliError::new(
             "output.template",
             format!(
@@ -296,14 +366,44 @@ pub fn run(plan: &Plan, opened: &mut [Opened], report: &mut Report) -> Result<()
             ),
         ));
     }
-    let (k, warning) = alpha(plan);
+    // `pbmraw` and `pngmono`: the alpha switches have no action, as gs (brief S1-78 P5b,
+    // decision 8).
+    let (k, warning) = if screened(plan.device.name) == Some(true) {
+        (1, None)
+    } else {
+        alpha(plan)
+    };
     report.warnings.extend(warning);
     remove_user_units(plan, opened)?;
-    let device = (samples, format);
+    let device = (samples, format, (factor, feature));
     created(|created| pages(plan, output, opened, report, created, k, device))
 }
 
-/// Страница за страницей: вызов превью на страницу.
+/// The page image downscaled by `n` (brief S1-78 P5a, decision 2), with or without the print
+/// proof: the render is unchanged. An empty output is `separate.size`, as on the CMYK devices.
+fn scaled(image: Image, n: u32, label: &str, number: u32) -> Result<Image, CliError> {
+    if n < 2 {
+        return Ok(image);
+    }
+    let (w, h) = (image.width / n, image.height / n);
+    if w == 0 || h == 0 {
+        return Err(CliError::new(
+            "separate.size",
+            format!(
+                "{label}: page {number}: render raster {} × {} at downscale {n}: the output {w} × {h} is empty; exclude the page with pages or lower the factor",
+                image.width, image.height
+            ),
+        ));
+    }
+    image.downscale(n).map_err(|e| {
+        CliError::new(
+            "internal.encode",
+            format!("{label}: page {number}: {}", e.0),
+        )
+    })
+}
+
+/// Page by page: a preview call per page.
 fn pages(
     plan: &Plan,
     output: &Output,
@@ -311,12 +411,29 @@ fn pages(
     report: &mut Report,
     created: &Mutex<Vec<PathBuf>>,
     k: u8,
-    (samples, format): (Samples, Format),
+    (samples, format, (factor, feature)): (Samples, Format, (u32, bool)),
 ) -> Result<(), CliError> {
     let resources = resources(plan);
+    // The 1-bit devices (brief S1-78 P5b): the screen is built once per run.
+    let mode = screened(plan.device.name);
+    let screen = match mode {
+        Some(true) => Some(
+            Screen::new(f64::from(plan.dpi), f64::from(plan.dpi), ScreenInk::Gray).map_err(
+                |e| CliError::new("switch.value", format!("-r{}: screen: {e}", plan.dpi)),
+            )?,
+        ),
+        _ => None,
+    };
+    let halftone = match (&screen, mode) {
+        (Some(screen), _) => Some(Halftone::Screen(screen)),
+        (None, Some(false)) => Some(Halftone::Diffuse { n: factor, feature }),
+        _ => None,
+    };
+    let compression1 = onebit_compression(plan, OneBitCompression::None);
     let device_path = on_device(plan);
     let mut file = FileParams {
         dpi: plan.dpi,
+        resolution: [f64::from(plan.dpi) / f64::from(factor); 2],
         quality: quality(plan),
         compression: compression(plan),
         icc: Vec::new(),
@@ -333,7 +450,7 @@ fn pages(
         report
             .progress
             .push(format!("Processing pages {first} through {last_page}."));
-        // Коды починки — только строкой конца (S1-61 П4), как у растра.
+        // Repair codes — only by the end line (S1-61 P4), as for a raster.
         for w in doc.warnings().iter().filter(|w| !repair_code(w.code)) {
             report
                 .warnings
@@ -382,16 +499,17 @@ fn pages(
                     CliError::new("pages.not_found", format!("{}: page {number}", o.label))
                 })?
                 .map_err(|e| model(&o.label, number, e))?;
-            // Бокс — на каждой странице (бриф П7, п. 1); выбранный — с проверкой стороны 0
-            // на тех же параметрах рендера.
+            // The box on every page (brief P7, item 1); the selected one with a check of side 0
+            // on the same render parameters.
             let chosen = boxes::choose(&source.keys.boxes, |kind| boxes::drawn(&page, kind));
             options.render.page_box = chosen.kind;
             if let Some(name) = chosen.name {
                 let label = format!("{}: page {number}", o.label);
                 boxes::side(&page, &options.render, name, &label)?;
             }
-            // Предупреждения страницы рендер сам кладёт в `Preview::warnings` — свой цикл по
-            // ним дал бы повтор (ревью диффа П5а, п. 1); документа — нет, они выше.
+            // The render itself puts the page warnings into `Preview::warnings` — a loop of our own
+            // over them would repeat them (diff review P5a, item 1); the document's do not, they
+            // are above.
             let (image, warnings) = if device_path {
                 let page = ifpdf_preview::device_max_k(doc, &page, &options, k)
                     .map_err(|e| api(&e, &o.label, number))?;
@@ -402,7 +520,21 @@ fn pages(
                 let image = pixels(&proof, samples, &set).map_err(|e| api(&e, &o.label, number))?;
                 (image, proof.warnings)
             };
-            let bytes = page_file(&image, format, &file).map_err(|e| {
+            let bytes = match halftone {
+                Some(halftone) => {
+                    // The empty output is checked as on `tiffscaled8`; the diffusion sums the
+                    // blocks of the full-size image itself.
+                    if factor > 1 && (image.width / factor == 0 || image.height / factor == 0) {
+                        scaled(image.clone(), factor, &o.label, number)?;
+                    }
+                    onebit_file(&image, halftone, format, &file, compression1)
+                }
+                None => {
+                    let image = scaled(image, factor, &o.label, number)?;
+                    page_file(&image, format, &file)
+                }
+            }
+            .map_err(|e| {
                 CliError::new(
                     "internal.encode",
                     format!("{}: page {number}: {}", o.label, e.0),
@@ -417,8 +549,8 @@ fn pages(
             emit(output, n, &bytes, &mut stream, created)?;
         }
     }
-    // Без `%d` — файлы подряд в один файл или в stdout (Р7), как у gs; у TIFF без `%d`
-    // страница одна (проверено до рендера).
+    // Without `%d` — files in a row into one file or into stdout (R7), as in gs; a TIFF without
+    // `%d` has one page (checked before the render).
     if n > 0 {
         match output {
             Output::Stdout => report.data = stream,

@@ -1,4 +1,4 @@
-//! S1-52 П1а: остальные случаи контекста (Т9) и наложения (Т5) брифа, «Проверки».
+//! S1-52 P1a: the remaining cases of the context (T9) and overprint (T5) of the brief, 'Checks'.
 use std::sync::Arc;
 
 use ifpdf_content::edit::{OpTarget, operators};
@@ -47,8 +47,8 @@ fn icc(rel: &str, n: u8) -> Vec<u8> {
     .concat()
 }
 
-/// 1 — каталог, 2 — страницы, по паре «страница, содержимое» на элемент `pages`, затем
-/// `rest` с номера `3 + 2·pages.len()`.
+/// 1 — catalog, 2 — pages, a 'page, content' pair per element of `pages`, then
+/// `rest` from number `3 + 2·pages.len()`.
 fn document(catalog: &str, pages: &[(&str, &[u8])], rest: Vec<Vec<u8>>) -> Document {
     let kids: Vec<String> = (0..pages.len())
         .map(|i| format!("{} 0 R", 3 + 2 * i))
@@ -93,7 +93,7 @@ fn show(object: &Object) -> String {
     }
 }
 
-/// Операторы потока `num` строками «операнды оператор».
+/// The stream operators `num` as rows 'operands operator'.
 fn ops(doc: &Document, num: u32) -> Vec<String> {
     operators(doc, OpTarget::Stream(ObjId { num, r#gen: 0 }))
         .expect("operators")
@@ -111,12 +111,12 @@ fn refused(name: &str, mut doc: Document, plan: &Plan, code: &str) {
     let error = run(&mut doc, plan, &Limits::default()).expect_err(name);
     assert_eq!(error.code, code, "{name}: {error:?}");
     assert!(!error.places.is_empty(), "{name}: {error}");
-    assert_eq!(saved(&doc), before, "{name}: документ изменён");
+    assert_eq!(saved(&doc), before, "{name}: the document is changed");
 }
 
 const FORM: &str = "/Type /XObject /Subtype /Form /BBox [0 0 10 10]";
 
-/// Форма без своих ресурсов в двух вызовах с разным `/DefaultRGB` вызывающих —
+/// A form without its own resources in two calls with different `/DefaultRGB` of the callers —
 /// `transform.context`.
 #[test]
 fn callers_with_different_default_rgb() {
@@ -134,7 +134,8 @@ fn callers_with_different_default_rgb() {
     refused("default", doc, &plan(|_| {}), code::CONTEXT);
 }
 
-/// Форма, достижимая без вызовов с двух страниц с разным `/DefaultRGB`, — `transform.context`.
+/// A form reachable without calls from two pages with different `/DefaultRGB` —
+/// `transform.context`.
 #[test]
 fn uncalled_form_with_different_default_rgb() {
     let doc = document(
@@ -151,7 +152,7 @@ fn uncalled_form_with_different_default_rgb() {
     refused("uncalled", doc, &plan(|_| {}), code::CONTEXT);
 }
 
-/// Непечатный вид аннотации — переведён с начальным состоянием.
+/// A non-printing annotation appearance — converted with the initial state.
 #[test]
 fn non_printing_appearance_converted() {
     let mut doc = document(
@@ -168,8 +169,8 @@ fn non_printing_appearance_converted() {
     assert!(lines[0].ends_with(" k"), "{lines:?}");
 }
 
-/// Форма под выключенным `/OC` переводится с `ri` вызывающего: те же числа, что у той же
-/// формы, вызванной видимо при том же `ri`, и другие, чем при Relative.
+/// A form under a disabled `/OC` is converted with the caller's `ri`: the same numbers as the same
+/// form called visibly at the same `ri`, and different from those at Relative.
 #[test]
 fn hidden_form_uses_caller_intent() {
     let make = |page: &[u8], oc: &str| {
@@ -201,9 +202,9 @@ fn hidden_form_uses_caller_intent() {
 
 const OPM: &str = "/ExtGState << /GS0 << /OP true /op true /OPM 1 >> >>";
 
-/// Наложение `OP`/`op` + `OPM 1` с нулём после перевода: `Visible` — DeviceN процессных
-/// красок (П1в, п. 4), у ICC = P — `transform.not_ready`, документ прежний; `Gs` — перевод и
-/// `transform.opm_zero`.
+/// Overprint `OP`/`op` + `OPM 1` with a zero after conversion: `Visible` — the DeviceN of the
+/// process colourants (P1v, item 4), with ICC = P — `transform.not_ready`, the document is the old
+/// one; `Gs` — conversion and `transform.opm_zero`.
 fn overprint(name: &str, make: &dyn Fn() -> Document) {
     if name == "ICC = P" {
         refused(name, make(), &plan(|_| {}), code::NOT_READY);

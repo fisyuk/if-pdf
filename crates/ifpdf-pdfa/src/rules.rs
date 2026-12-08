@@ -1,5 +1,5 @@
-//! Строка таблицы правил: правило механизма, класс приведения, посадка, строка
-//! `requirements.md` (бриф S1-60, П1). Сами строки — [`crate::RULES`] (`table.rs`).
+//! A row of the rule table: the mechanism rule, the conversion class, the landing, the row of
+//! `requirements.md` (brief S1-60, P1). The rows themselves are [`crate::RULES`] (`table.rs`).
 use ifpdf_conform::Rule;
 
 /// The `PdfaTarget` field that fixes the violation (class `P:<field>`).

@@ -1,5 +1,5 @@
-//! Бомбы CMap-потока (бриф S1-41, Р13): перекрывающиеся несортированные диапазоны и
-//! длинная строка — в пределах времени; прямоугольники и `usecmap` не разворачиваются.
+//! CMap stream bombs (brief S1-41, R13): overlapping unsorted ranges and a long string are within
+//! the time limit; rectangles and `usecmap` are not expanded.
 #[path = "../../ifpdf-cos/tests/cpu_time/mod.rs"]
 mod cpu_time;
 
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use ifpdf_content::cmap::{MAX_RECORDS, load_stream, split};
 
-/// Псевдослучайные числа без зависимостей (LCG, как в прочих бомбах).
+/// Pseudo-random numbers without dependencies (LCG, as in the other bombs).
 struct Lcg(u64);
 
 impl Lcg {
@@ -28,14 +28,14 @@ fn body(records: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Пороги — замер первой версии × 3 (`measurements.md`, «Шаг 2.2»; отладочная сборка,
-/// load 10): 0,51 с и 1,64 с.
-/// The limits bound the CPU time of the test thread (`cpu_time`), not the wall clock, so
-/// that other processes loading the machine do not count (brief S1-81-P3).
+/// The thresholds are the measurement of the first version × 3 (`measurements.md`, 'Step 2.2';
+/// debug build, load 10): 0.51 s and 1.64 s. The limits bound the CPU time of the test thread
+/// (`cpu_time`), not the wall clock, so that other processes loading the machine do not count
+/// (brief S1-81-P3).
 const OVERLAP_LIMIT: Duration = Duration::from_millis(1600);
 const WIDE_LIMIT: Duration = Duration::from_secs(5);
 
-/// 100 тыс. перекрывающихся несортированных диапазонов × строка в 1 млн кодов.
+/// 100,000 overlapping unsorted ranges × a string of 1 million codes.
 #[test]
 fn overlapping_ranges_long_string() {
     let mut rng = Lcg(41);
@@ -60,12 +60,12 @@ fn overlapping_ranges_long_string() {
     let built = cpu_time::now() - start;
     let codes = split(&cmap, &text);
     let spent = cpu_time::now() - start;
-    eprintln!("разбор {built:?}, всего {spent:?}");
+    eprintln!("parse {built:?}, total {spent:?}");
     assert_eq!(codes.len(), 1_000_000);
     assert!(spent < OVERLAP_LIMIT, "{spent:?}");
 }
 
-/// Прямоугольники шириной в 65 536 строк: перебором, предел — 64 штуки; больше — ошибка.
+/// Rectangles 65,536 rows wide: by enumeration, the limit is 64 of them; more is an error.
 #[test]
 fn wide_rectangles() {
     let mut records = String::new();
@@ -80,7 +80,7 @@ fn wide_rectangles() {
     let text: Vec<u8> = (0..4_000_000u32).map(|i| (i % 251) as u8).collect();
     let (spent, codes) = cpu_time::spent(|| split(&cmap, &text));
     assert_eq!(codes.len(), 1_000_000);
-    eprintln!("перебор {spent:?}");
+    eprintln!("scan {spent:?}");
     assert!(spent < WIDE_LIMIT, "{spent:?}");
     let more = format!(
         "begincmap\n{records}1 begincidrange <00000000> <FFFFFFFF> 9 endcidrange\nendcmap\n"
@@ -88,8 +88,8 @@ fn wide_rectangles() {
     assert!(load_stream(more.as_bytes()).is_err());
 }
 
-/// Записей тела больше `MAX_RECORDS` — ошибка разбора (отказ шрифта), индекс не строится
-/// (ревью диффа посадки 2, Ж2).
+/// More body records than `MAX_RECORDS` is a parse error (a font refusal), the index is not built
+/// (diff review of part 2, Zh2).
 #[test]
 fn too_many_records() {
     let n = MAX_RECORDS + 1;
@@ -103,7 +103,7 @@ fn too_many_records() {
     assert!(err.contains("CMap entries"), "{err}");
 }
 
-/// `<00000000> <FFFFFFFF>` — одна запись, не 4 млрд кодов.
+/// `<00000000> <FFFFFFFF>` is one record, not 4 billion codes.
 #[test]
 fn whole_space_is_one_record() {
     let data = b"begincmap\n1 begincodespacerange <00000000> <FFFFFFFF> endcodespacerange\n\
@@ -113,9 +113,9 @@ fn whole_space_is_one_record() {
     assert_eq!(split(&cmap, &[0, 0, 1, 2]), [(258, 4)]);
 }
 
-/// Первое обращение к блобу (Б3 брифа): распаковка всех 141 CMap и разбор одной — один
-/// раз на процесс; второе обращение — тот же `Arc` из кеша. Время печатается
-/// (`measurements.md`, «Шаг 2.5»; release: `cargo test --release -p ifpdf-content --test
+/// The first access to the blob (B3 of the brief): unpacking all 141 CMaps and parsing one: once
+/// per process; the second access is the same `Arc` from the cache. The time is printed
+/// (`measurements.md`, 'Step 2.5'; release: `cargo test --release -p ifpdf-content --test
 /// cmap_bombs first_access -- --nocapture`).
 #[test]
 fn first_access() {
@@ -129,13 +129,14 @@ fn first_access() {
     let start = Instant::now();
     let other = load_predefined("90ms-RKSJ-V").unwrap().unwrap();
     let next = start.elapsed();
-    eprintln!("первое {spent:?}, из кеша {cached:?}, другая CMap {next:?}");
+    eprintln!("first {spent:?}, from the cache {cached:?}, another CMap {next:?}");
     assert!(std::sync::Arc::ptr_eq(&first, &again));
     assert_eq!(other.wmode(), 1);
 }
 
-/// `/ToUnicode` подстановки CID (бриф S1-41, Р7): `bfchar` и `bfrange` (строка и массив)
-/// дают то же назначение кода; 1–2 байта — юникод, длиннее — нет; повтор — поздняя запись.
+/// The `/ToUnicode` of the CID substitution (brief S1-41, R7): `bfchar` and `bfrange` (a string and
+/// an array) give the same code mapping; 1–2 bytes are Unicode, longer is not; a repeat is a later
+/// entry.
 #[test]
 fn tounicode_entries() {
     let body = b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
@@ -156,7 +157,7 @@ fn tounicode_entries() {
     assert_eq!(t.get(1, 1), None);
 }
 
-/// Диапазон `bfrange` шире предела записей — ошибка, а не 2³² записей (Р13).
+/// A `bfrange` range wider than the record limit is an error, not 2³² records (R13).
 #[test]
 fn tounicode_range_bomb() {
     let body = b"begincmap 1 beginbfrange <00000000> <FFFFFFFF> <0041> endbfrange endcmap";

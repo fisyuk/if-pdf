@@ -1,12 +1,12 @@
-//! Изображения и Indexed (бриф S1-43, Р13; ответ Ильи (Б), решения координатора
-//! 2026-12-02): Separation X → Indexed над запасным (`/Decode` свёрнут, данные байт в
-//! байт); Indexed над X — таблица переведена; DeviceN/NChannel — отсчёты переведены и
-//! записаны заново (8 бит, без фильтра). Под наложением — база DeviceN из процессных, не
-//! равных нулю тождественно (по переведённой таблице или отсчётам). Каждое вычисление
-//! функции — `Values::get` (бюджет `function_ops` и кеш правки); распаковка и новые
-//! данные — в пределах, проверенных до выделения. DeviceN с DCT (решение координатора по
-//! шагу 2.4, п. 2) распаковывает `ifpdf-image` по событию рисования интерпретатора: выход
-//! фильтра DCTDecode (с `/ColorTransform`, табл. 13), без перевода цвета.
+//! Images and Indexed (brief S1-43, R13; Ilya's answer (B), coordinator decisions of 2026-12-02):
+//! Separation X → Indexed over the alternate (`/Decode` folded, data byte for byte); Indexed over X
+//! — the table is converted; DeviceN/NChannel — the samples are converted and written anew (8 bit,
+//! no filter). Under overprint — the base is a DeviceN of process inks not identically equal to
+//! zero (by the converted table or samples). Each function evaluation — `Values::get` (the
+//! `function_ops` budget and the edit cache); decompression and new data — within the limits
+//! checked before the allocation. DeviceN with DCT (coordinator decision of step 2.4, item 2) is
+//! decompressed by `ifpdf-image` on the interpreter's draw event: the output of the DCTDecode
+//! filter (with `/ColorTransform`, Table 13), without colour conversion.
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -15,12 +15,12 @@ use ifpdf_model::{Body, Name, ObjId, Object};
 
 use super::{Conv, Converter, Error, Out};
 
-/// Пространство выхода для таблицы или отсчётов: значение и диапазоны компонент (§8.6.6.3).
+/// Output space for a table or samples: the value and the component ranges (§8.6.6.3).
 #[derive(Clone, Debug)]
 pub(crate) struct Base {
     pub(crate) space: Object,
     ranges: Vec<(f32, f32)>,
-    /// Обрезка значений до нормирования (Lab — по `/Range` исходного, ревьюер Ж7).
+    /// Clamping of values before normalization (Lab — by `/Range` of the source, reviewer Zh7).
     clip: Vec<(f32, f32)>,
     pub(crate) cmyk: bool,
 }
@@ -39,12 +39,12 @@ impl Base {
         self.ranges.len()
     }
 
-    /// Диапазоны компонент выхода (у Lab — `/Range` исходного).
+    /// Output component ranges (for Lab — `/Range` of the source).
     pub(crate) fn clip_ranges(&self) -> &[(f32, f32)] {
         &self.clip
     }
 
-    /// Байты компонент: обрезка, нормирование на диапазон, round(255 · …).
+    /// Component bytes: clamping, normalization to the range, round(255 · …).
     pub(crate) fn quantize(&self, values: &[f32], out: &mut Vec<u8>) {
         for (k, (lo, hi)) in self.ranges.iter().enumerate() {
             let (clo, chi) = self.clip.get(k).copied().unwrap_or((*lo, *hi));
@@ -60,26 +60,27 @@ impl Base {
     }
 }
 
-/// Перевод изображения до решения о наложении.
+/// Conversion of an image before the overprint decision.
 pub(crate) struct Translated {
     pub(crate) base: Base,
-    /// Indexed: `hival`; `None` — `values` — новые отсчёты потока.
+    /// Indexed: `hival`; `None` — `values` — the new samples of the stream.
     pub(crate) hival: Option<i64>,
-    /// Таблица или отсчёты: `base.n()` байт на элемент.
+    /// Table or samples: `base.n()` bytes per element.
     pub(crate) values: Vec<u8>,
-    /// Прочие ключи словаря: значение или удалить.
+    /// The other keys of the dictionary: a value or delete.
     pub(crate) keys: Vec<(Name, Option<Object>)>,
-    /// DeviceN с DCT: отсчёты — после прогона интерпретатора (`Converter::dct`).
+    /// DeviceN with DCT: the samples — after the interpreter run (`Converter::dct`).
     pub(crate) dct: Option<Dct>,
-    /// След перевода пространства (у Indexed — базы) по вычислению, если в документе есть
-    /// наложение: под наложением изображение красит весь след, нулём тоже (ревью диффа
-    /// посадки 2, ч. 7, решение 2).
+    /// Trace of the conversion of a space (for Indexed — of the bases) by evaluation, if the
+    /// document has overprint: under overprint an image paints the whole trace, a zero too (diff
+    /// review of part 2, item 7, decision 2).
     pub(crate) trace: Option<u8>,
-    /// Indexed над DeviceN следа (ч. 7, решение 3): таблица уже в каналах маски.
+    /// Indexed over the DeviceN of the trace (item 7, decision 3): the table is already in the mask
+    /// channels.
     pub(crate) process: Option<u8>,
 }
 
-/// DeviceN-изображение с DCT, ждущее распаковки: пределы уже проверены.
+/// A DeviceN image with DCT waiting for decompression: the limits are already checked.
 pub(crate) struct Dct {
     conv: Rc<Conv>,
     decode: Vec<f32>,
@@ -88,7 +89,7 @@ pub(crate) struct Dct {
 }
 
 impl Translated {
-    /// Процессные каналы, не равные нулю тождественно (маска C, M, Y, K — биты 0..3).
+    /// Process channels not identically equal to zero (the mask C, M, Y, K — bits 0..3).
     pub(crate) fn nonzero(&self) -> u8 {
         let mut mask = 0u8;
         for chunk in self.values.chunks(4) {
@@ -104,8 +105,8 @@ impl Translated {
         mask
     }
 
-    /// Маска под наложением: след (значение вне следа — отказ с объектом `at`; ч. 7,
-    /// решение 4) или, без следа, ненулевые каналы.
+    /// Mask under overprint: the trace (a value outside the trace — a refusal with the object `at`;
+    /// item 7, decision 4) or, without a trace, the non-zero channels.
     pub(crate) fn overprint_mask(&self, at: ObjId) -> Result<u8, Error> {
         let Some(trace) = self.trace else {
             return Ok(self.nonzero());
@@ -123,9 +124,9 @@ impl Translated {
         Ok(trace)
     }
 
-    /// Есть запись (отсчёт или запись таблицы), где канал маски `mask` нулевой: под
-    /// наложением такой отсчёт стирает канал (повторное ревью диффа посадки 2, М1; по всей
-    /// таблице, не по отсчётам — строка очереди).
+    /// There is an entry (a sample or a table entry) where the mask channel `mask` is zero: under
+    /// overprint such a sample erases the channel (re-review of the diff of part 2, M1; over the
+    /// whole table, not over the samples — a queue line).
     pub(crate) fn zero_in(&self, mask: u8) -> bool {
         self.values.chunks(4).any(|chunk| {
             chunk
@@ -135,7 +136,7 @@ impl Translated {
         })
     }
 
-    /// Только каналы маски (DeviceN из ненулевых процессных).
+    /// Only the mask channels (DeviceN of non-zero process inks).
     pub(crate) fn keep(&mut self, mask: u8) {
         let mut out = Vec::with_capacity(self.values.len());
         for chunk in self.values.chunks(4) {
@@ -149,7 +150,7 @@ impl Translated {
     }
 }
 
-/// Программа типа 4: компоненты маски → C, M, Y, K (нули на месте прочих).
+/// A type 4 program: mask components → C, M, Y, K (zeros in the place of the others).
 pub(crate) fn process_program(mask: u8) -> Vec<u8> {
     let channels: Vec<usize> = (0..4).filter(|k| mask & (1 << k) != 0).collect();
     let n = channels.len();
@@ -168,7 +169,7 @@ pub(crate) fn process_program(mask: u8) -> Vec<u8> {
     program.into_bytes()
 }
 
-/// Имена процессных красок маски.
+/// Names of the process inks of the mask.
 pub(crate) fn process_names(mask: u8) -> Vec<Object> {
     (0..4)
         .filter(|k| mask & (1 << k) != 0)
@@ -186,8 +187,8 @@ const STREAM_FILTERS: [&[u8]; 5] = [
 ];
 
 impl Converter<'_> {
-    /// База таблицы или отсчётов по запасному (Р13): Device* и ICCBased — само запасное,
-    /// Lab — новый массив Lab с `/Range [-128 127 -128 127]`.
+    /// The base of a table or samples by the alternate (R13): Device* and ICCBased — the alternate
+    /// itself, Lab — a new Lab array with `/Range [-128 127 -128 127]`.
     pub(super) fn base(&mut self, out: &Out) -> Result<Base, Error> {
         let unit = |n: usize, space: Object| Base {
             space,
@@ -277,7 +278,7 @@ impl Converter<'_> {
         }
     }
 
-    /// Изображение-XObject с переводимым пространством; `None` — не переводится.
+    /// An image XObject with a converted space; `None` — not converted.
     pub(crate) fn image(&mut self, id: ObjId) -> Result<Option<Translated>, Error> {
         let Some(parsed) = self.doc.get(id)? else {
             return Ok(None);
@@ -295,7 +296,7 @@ impl Converter<'_> {
         let Some((conv, object)) = found? else {
             return Ok(None);
         };
-        // След — у Indexed по базе (ревью диффа посадки 2, ч. 7, решение 2).
+        // The trace — for Indexed by the base (diff review of part 2, item 7, decision 2).
         let trace = match &*conv {
             Conv::Indexed(_) => match self.deref(cs)? {
                 Object::Array(items) => match items.get(1) {
@@ -332,9 +333,9 @@ impl Converter<'_> {
         if !matches!(bpc, 1 | 2 | 4 | 8) {
             return Err(refuse("depth is not 1, 2, 4, 8"));
         }
-        // Цветовой ключ `/Mask` сравнивается с отсчётами до `/Decode` (ISO 32000-1 §8.9.6.4):
-        // у Separation → Indexed и Indexed над X данные прежние — ключ верен; у DeviceN
-        // отсчёты переписываются — отказ (ревью диффа посадки 2, Б-М1).
+        // The colour key `/Mask` is compared with the samples before `/Decode` (ISO 32000-1
+        // §8.9.6.4): for Separation → Indexed and Indexed over X the data is as before — the key is
+        // correct; for DeviceN the samples are rewritten — a refusal (diff review of part 2, B-M1).
         let color_key = matches!(
             dict.get(b"Mask").map(|o| self.deref(o)).transpose()?,
             Some(Object::Array(_))
@@ -357,7 +358,7 @@ impl Converter<'_> {
         };
         match &*conv {
             Conv::Indexed(process) => {
-                // Запись `[/Indexed база hival таблица]` уже переведена `indexed`.
+                // The record `[/Indexed base hival table]` is already converted by `indexed`.
                 let Object::Array(items) = object else {
                     return Ok(None);
                 };
@@ -373,7 +374,8 @@ impl Converter<'_> {
                 };
                 let mut base = Base::cmyk();
                 base.space = base_space;
-                // База — DeviceN следа: таблица уже в каналах маски, повторно не маскируется.
+                // The base is the DeviceN of the trace: the table is already in the mask channels,
+                // it is not masked again.
                 base.cmyk = cmyk && process.is_none();
                 Ok(Some(Translated {
                     base,
@@ -394,7 +396,7 @@ impl Converter<'_> {
                     _ => (0.0, 1.0),
                 };
                 let hival = (1i64 << bpc) - 1;
-                // Таблица — новые данные изображения (Р15): в счёте до выделения.
+                // The table is new image data (R15): in the count before the allocation.
                 let need = (hival as u64 + 1).saturating_mul(base.n() as u64);
                 self.new_bytes = self.new_bytes.saturating_add(need);
                 if self.new_bytes > self.file_bytes {
@@ -411,8 +413,8 @@ impl Converter<'_> {
                     base.quantize(&values, &mut table);
                 }
                 if matte.is_some() {
-                    // Решение координатора по шагу 2.4, п. 4: gs(выход) с `/Matte′` — индексом
-                    // не равен gs(двойника в запасном), неверный выход недопустим.
+                    // Coordinator decision of step 2.4, item 4: gs(output) with `/Matte′` by index
+                    // is not equal to gs(the twin in the alternate), a wrong output is not allowed.
                     return Err(refuse("/Matte of a Separation image"));
                 }
                 Ok(Some(Translated {
@@ -432,7 +434,7 @@ impl Converter<'_> {
                 if matte.is_some() {
                     return Err(refuse("/Matte of a DeviceN image"));
                 }
-                // DCT — последним звеном, до него — только фильтры без кодека.
+                // DCT is the last link, before it — only filters without a codec.
                 let chain: &[Vec<u8>] = match filters.split_last() {
                     Some((last, rest)) if matches!(last.as_slice(), b"DCTDecode" | b"DCT") => rest,
                     _ => &filters,
@@ -454,8 +456,8 @@ impl Converter<'_> {
                 let base = self.base(&out)?;
                 let n_in = conv.inputs();
                 let (w, h) = (width.max(0) as u64, height.max(0) as u64);
-                // Размеры — насыщающим умножением (ревью диффа посадки 2, Б-Ж3): строка
-                // шире предела распаковки — `pdf.limit` и при нулевой высоте.
+                // Sizes — by saturating multiplication (diff review of part 2, B-Zh3): a row wider
+                // than the decompression limit — `pdf.limit`, with a zero height too.
                 let row_in = row_bytes(w, n_in, bpc as usize);
                 let need_in = row_in.saturating_mul(h);
                 let need_out = w.saturating_mul(h).saturating_mul(base.n() as u64);
@@ -514,8 +516,8 @@ impl Converter<'_> {
         }
     }
 
-    /// Отсчёты DeviceN (`n_in` компонент глубины `bpc`, строки по байту) → отсчёты базы,
-    /// 8 бит; каждое значение — `Values::get`, повторы — из кеша изображения.
+    /// DeviceN samples (`n_in` components of depth `bpc`, rows by byte) → samples of the base, 8
+    /// bit; each value — `Values::get`, repeats — from the image cache.
     fn samples(
         &mut self,
         conv: &Conv,
@@ -532,15 +534,16 @@ impl Converter<'_> {
             (Some(a), Some(b)) => (*a, *b),
             _ => (0.0, 1.0),
         };
-        // Кеш отсчёт → место первого перевода в выходе: до 8 компонент — байты отсчёта
-        // ключом u64, длиннее — байтами (дерево). Хеш — `RandomState` (ключ процесса: отсчёты
-        // задаёт автор файла, подбор одной корзины не выйдет); из таблицы берётся только
-        // значение по ключу, порядок записи — порядок отсчётов (принцип 5). Перевод — без
-        // общего кеша `Values` (свой кеш на изображение; бюджет `function_ops` тот же).
+        // Cache sample → the place of the first conversion in the output: up to 8 components — the
+        // sample bytes as a u64 key, longer — as bytes (a tree). The hash is `RandomState` (a
+        // process key: the samples are set by the file author, picking one bucket will not work);
+        // from the table only the value by key is taken, the write order is the order of the
+        // samples (principle 5). The conversion — without the shared `Values` cache (its own cache
+        // per image; the same `function_ops` budget).
         let packable = n_in <= 8;
-        // Ёмкость таблицы сразу (ревью диффа посадки 2, Б-М6): без перехеширования на
-        // первых ростах; не больше `START` — у большого изображения с немногими цветами
-        // таблица не занимает память под предел `PIXELS` заранее.
+        // Capacity of the table at once (diff review of part 2, B-M6): no rehashing at the first
+        // growths; not more than `START` — for a large image with few colours the table does not
+        // take memory for the `PIXELS` limit in advance.
         let pixels = usize::try_from(w.saturating_mul(h)).unwrap_or(usize::MAX);
         let mut packed: HashMap<u64, usize> = if packable {
             HashMap::with_capacity(pixels.min(START))
@@ -552,7 +555,8 @@ impl Converter<'_> {
         let mut samples = Vec::with_capacity(usize::try_from(need).unwrap_or(0));
         let mut raw = vec![0u8; n_in];
         let mut inputs = vec![0f32; n_in];
-        // Предыдущий пиксель: отсчёт и место его перевода — повтор подряд без таблицы (Б-М6).
+        // The previous pixel: the sample and the place of its conversion — a consecutive repeat
+        // without a table (B-M6).
         let mut last: Option<usize> = None;
         let mut last_raw = vec![0u8; n_in];
         for row in data.chunks(row_in.max(1) as usize).take(h as usize) {
@@ -604,11 +608,11 @@ impl Converter<'_> {
         Ok(samples)
     }
 
-    /// DeviceN с DCT (решение координатора по шагу 2.4, п. 2): распаковка `ifpdf-image` по
-    /// событию рисования `image` — пределы `Limits::decoded` и счётчик распаковки правки
-    /// проверяются до разжатия (`ifpdf-image`: выход × сканы по заголовку), затем перевод
-    /// отсчётов; `None` у `image` — изображение не рисуется ни разу: распаковать нечем,
-    /// `inks.convert_unsupported`.
+    /// DeviceN with DCT (coordinator decision of step 2.4, item 2): decompression by `ifpdf-image`
+    /// on the draw event `image` — the limits `Limits::decoded` and the decompression counter of
+    /// the edit are checked before inflating (`ifpdf-image`: output × scans by the header), then
+    /// the conversion of the samples; `None` at `image` — the image is never drawn: there is
+    /// nothing to decompress with, `inks.convert_unsupported`.
     pub(crate) fn dct(
         &mut self,
         id: ObjId,
@@ -679,7 +683,7 @@ impl Converter<'_> {
         Ok(())
     }
 
-    /// Запасное перевода (у NChannel — DeviceCMYK).
+    /// The alternate of the conversion (for NChannel — DeviceCMYK).
     pub(super) fn out_of(&self, conv: &Conv) -> Out {
         match conv {
             Conv::Tint { out, .. } => out.clone(),
@@ -691,16 +695,16 @@ impl Converter<'_> {
     }
 }
 
-/// Отсчёт `index` строки глубины `bpc` (старшие биты первыми, §8.9.5.2) — 8 бит.
-/// Предел кеша отсчётов изображения: у фотографий DeviceN различных отсчётов — миллионы,
-/// повторный перевод дороже записи.
+/// Sample `index` of a row of depth `bpc` (the high bits first, §8.9.5.2) — 8 bits.
+/// The limit of the image sample cache: for DeviceN photographs there are millions of distinct
+/// samples, a repeated conversion costs more than a record.
 const PIXELS: usize = 1 << 22;
 
-/// Начальная ёмкость таблицы отсчётов изображения (Б-М6): 2^16 записей — около 1 МиБ.
+/// Initial capacity of the image sample table (B-M6): 2^16 entries — about 1 MiB.
 const START: usize = 1 << 16;
 
-/// Обращение к кешу отсчётов — единица работы правки из бюджета `function_ops` (как
-/// вычисление функции): и худший случай кеша упирается в `pdf.limit`.
+/// An access to the sample cache is a unit of edit work from the `function_ops` budget (as a
+/// function evaluation): the worst case of the cache is bounded by `pdf.limit` too.
 fn charge(ops: &Cell<u64>) -> Result<(), Error> {
     let left = ops.get();
     if left == 0 {
@@ -713,7 +717,7 @@ fn charge(ops: &Cell<u64>) -> Result<(), Error> {
     Ok(())
 }
 
-/// Байт строки: ⌈w · n · bpc / 8⌉, насыщающе (Б-Ж3).
+/// Bytes of a row: ⌈w · n · bpc / 8⌉, saturating (B-Zh3).
 fn row_bytes(w: u64, n: usize, bpc: usize) -> u64 {
     w.saturating_mul(n as u64)
         .saturating_mul(bpc as u64)

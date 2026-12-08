@@ -1,4 +1,4 @@
-//! Ошибка механизма: код (`conform.*` или код ядра `pdf.*`, `edit.*`), текст, объект.
+//! Mechanism error: code (`conform.*` or a kernel code `pdf.*`, `edit.*`), text, object.
 use std::fmt;
 
 use ifpdf_model::ObjId;

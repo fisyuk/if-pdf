@@ -1,9 +1,9 @@
-//! Сверка вложенного среза C (бриф S1-17, Р1; механизм — S1-23, п. 2):
-//! `vendor/SHA256SUMS` перечисляет файлы исправленного среза с суммами SHA-256,
-//! пути — от корня архива. Набор файлов на диске должен ровно равняться списку;
-//! имена с точкой в начале (`.DS_Store`) пропускаются. Суммы заплаток сверяются
-//! со списком в `vendor/UPSTREAM`. Код — как в `ifpdf-jpeg`, плюс строки заплаток
-//! с адресом и тест восстановления «архив + заплатки = срез» (`#[ignore]`, сеть).
+//! Checking the bundled C slice (brief S1-17, R1; the mechanism is S1-23, item 2):
+//! `vendor/SHA256SUMS` lists the files of the patched slice with SHA-256 sums, paths from the
+//! archive root. The set of files on disk must equal the list exactly; names with a leading dot
+//! (`.DS_Store`) are skipped. The patch sums are checked against the list in `vendor/UPSTREAM`. The
+//! code is as in `ifpdf-jpeg`, plus the patch address lines and a restoration test 'archive +
+//! patches = slice' (`#[ignore]`, network).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -11,18 +11,18 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-/// Поля `vendor/UPSTREAM`, нужные сверке.
+/// The `vendor/UPSTREAM` fields the check needs.
 pub(crate) struct Upstream {
     pub url: String,
     pub dir: String,
     pub sha256: String,
     pub version: String,
     pub formula: String,
-    /// Заплатки в порядке наложения: (сумма, имя файла в `vendor/patches`).
+    /// Patches in the order of application: (sum, file name in `vendor/patches`).
     pub patches: Vec<(String, String)>,
-    /// Адреса заплаток в том же порядке.
+    /// The patch addresses in the same order.
     pub patch_urls: Vec<String>,
-    /// Размер архива в байтах.
+    /// The archive size in bytes.
     pub size: u64,
 }
 
@@ -39,11 +39,11 @@ pub(crate) fn read_upstream(vendor: &Path) -> Result<Upstream, String> {
         }
         let (key, value) = line
             .split_once(' ')
-            .ok_or_else(|| format!("{}: строка без значения: {line}", path.display()))?;
+            .ok_or_else(|| format!("{}: line without a value: {line}", path.display()))?;
         if key == "patch" {
             let (sum, name) = value
                 .split_once(' ')
-                .ok_or_else(|| format!("{}: заплатка без имени: {line}", path.display()))?;
+                .ok_or_else(|| format!("{}: patch without a name: {line}", path.display()))?;
             let (name, url) = name.split_once(' ').unwrap_or((name, ""));
             patches.push((sum.to_string(), name.to_string()));
             patch_urls.push(url.trim().to_string());
@@ -55,7 +55,7 @@ pub(crate) fn read_upstream(vendor: &Path) -> Result<Upstream, String> {
         fields
             .get(key)
             .cloned()
-            .ok_or_else(|| format!("{}: нет поля `{key}`", path.display()))
+            .ok_or_else(|| format!("{}: no field `{key}`", path.display()))
     };
     Ok(Upstream {
         url: field("url")?,
@@ -81,7 +81,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Файлы под `root` с путями через `/`; имена с точкой в начале пропускаются.
+/// Files under `root` with `/` paths; names with a leading dot are skipped.
 fn walk(root: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), String> {
     let entries = fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))?;
     for entry in entries {
@@ -105,8 +105,8 @@ fn walk(root: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), String> 
     Ok(())
 }
 
-/// Сверяет `vendor/<dir>` с `vendor/SHA256SUMS` и заплатки с `UPSTREAM`.
-/// Ошибка перечисляет каждый расходящийся файл.
+/// Checks `vendor/<dir>` against `vendor/SHA256SUMS` and the patches against `UPSTREAM`. The error
+/// lists every differing file.
 pub(crate) fn check_slice(vendor: &Path) -> Result<(), String> {
     let upstream = read_upstream(vendor)?;
     let sums_path = vendor.join("SHA256SUMS");
@@ -121,7 +121,7 @@ pub(crate) fn check_slice(vendor: &Path) -> Result<(), String> {
                 listed.insert(path.to_string(), sum.to_string());
             }
             _ => problems.push(format!(
-                "SHA256SUMS: строка не в формате `shasum -a 256`: {line}"
+                "SHA256SUMS: line not in the `shasum -a 256` format: {line}"
             )),
         }
     }
@@ -144,7 +144,7 @@ pub(crate) fn check_slice(vendor: &Path) -> Result<(), String> {
                 let actual = sha256_hex(&bytes);
                 if &actual != sum {
                     problems.push(format!(
-                        "{}/{path}: SHA-256 {actual}, в SHA256SUMS {sum}",
+                        "{}/{path}: SHA-256 {actual}, in SHA256SUMS {sum}",
                         upstream.dir
                     ));
                 }
@@ -160,7 +160,9 @@ pub(crate) fn check_slice(vendor: &Path) -> Result<(), String> {
     }
     for name in &patch_files {
         if !upstream.patches.iter().any(|(_, n)| n == name) {
-            problems.push(format!("patches/{name}: заплатки нет в списке UPSTREAM"));
+            problems.push(format!(
+                "patches/{name}: the patch is not in the UPSTREAM list"
+            ));
         }
     }
     for (sum, name) in &upstream.patches {
@@ -169,7 +171,7 @@ pub(crate) fn check_slice(vendor: &Path) -> Result<(), String> {
                 let actual = sha256_hex(&bytes);
                 if &actual != sum {
                     problems.push(format!(
-                        "patches/{name}: SHA-256 {actual}, в UPSTREAM {sum}"
+                        "patches/{name}: SHA-256 {actual}, in UPSTREAM {sum}"
                     ));
                 }
             }
@@ -181,7 +183,7 @@ pub(crate) fn check_slice(vendor: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "срез `vendor/` не совпадает с архивом `{}`; см. `vendor/UPSTREAM`:\n{}",
+            "the `vendor/` slice does not match the archive `{}`; see `vendor/UPSTREAM`:\n{}",
             upstream.url,
             problems.join("\n")
         ))
@@ -220,11 +222,11 @@ fn vendor_slice_matches_archive() {
     copy_tree(&vendor, &copy);
     let slice = copy.join(&upstream.dir);
 
-    // Имена с точкой в начале не считаются файлами среза.
+    // Names with a leading dot do not count as slice files.
     fs::write(slice.join(".DS_Store"), b"x").unwrap();
     check_slice(&copy).unwrap();
 
-    // Правка одного байта в первом файле списка.
+    // A one-byte edit in the first file of the list.
     let sums = fs::read_to_string(copy.join("SHA256SUMS")).unwrap();
     let first = sums
         .lines()
@@ -244,13 +246,13 @@ fn vendor_slice_matches_archive() {
     assert!(err.contains(&upstream.url), "{err}");
     fs::write(&path, &original).unwrap();
 
-    // Лишний файл.
+    // An extra file.
     fs::write(slice.join("extra.c"), b"int x;\n").unwrap();
     let err = check_slice(&copy).unwrap_err();
     assert!(err.contains("extra.c") && err.contains("лишний"), "{err}");
     fs::remove_file(slice.join("extra.c")).unwrap();
 
-    // Пропавший файл.
+    // A missing file.
     fs::remove_file(&path).unwrap();
     let err = check_slice(&copy).unwrap_err();
     assert!(err.contains(&first) && err.contains("файла нет"), "{err}");
@@ -258,21 +260,21 @@ fn vendor_slice_matches_archive() {
     fs::remove_dir_all(&copy).unwrap();
 }
 
-/// Идёт ли сверка с Homebrew: вне macOS и при `PDFE_GSREF_SKIP=1` — пропуск
-/// со строкой в stderr; на macOS без Homebrew тест падает (бриф S1-23, A3).
+/// Whether the comparison with Homebrew runs: outside macOS and with `PDFE_GSREF_SKIP=1` it is
+/// skipped with a line in stderr; on macOS without Homebrew the test fails (brief S1-23, A3).
 pub(crate) fn homebrew_ready(test: &str) -> bool {
     if !cfg!(target_os = "macos") {
-        eprintln!("{test}: пропуск — эталонные библиотеки Homebrew есть только на macOS");
+        eprintln!("{test}: skipped — the Homebrew reference libraries exist only on macOS");
         return false;
     }
     if std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|value| value == "1") {
-        eprintln!("{test}: пропуск — PDFE_GSREF_SKIP=1");
+        eprintln!("{test}: skipped — PDFE_GSREF_SKIP=1");
         return false;
     }
     true
 }
 
-/// Версия без ревизии Homebrew: `2.5.4_1` → `2.5.4`.
+/// A version without the Homebrew revision: `2.5.4_1` → `2.5.4`.
 fn strip_revision(version: &str) -> &str {
     match version.rsplit_once('_') {
         Some((base, rev)) if !rev.is_empty() && rev.bytes().all(|b| b.is_ascii_digit()) => base,
@@ -280,7 +282,7 @@ fn strip_revision(version: &str) -> &str {
     }
 }
 
-/// Версия библиотеки в манифесте эталона gs (`crates/gsref/manifest.txt`).
+/// The library version in the gs reference manifest (`crates/gsref/manifest.txt`).
 fn manifest_version(manifest: &str, formula: &str) -> Option<String> {
     manifest.lines().find_map(|line| {
         let rest = line.strip_prefix("lib ")?;
@@ -297,14 +299,14 @@ fn upstream_version_matches_gsref_manifest() {
     let manifest = fs::read_to_string(&path).unwrap();
     let version = manifest_version(&manifest, &upstream.formula).unwrap_or_else(|| {
         panic!(
-            "в {} нет строки `lib {}/…`",
+            "{} has no line `lib {}/…`",
             path.display(),
             upstream.formula
         )
     });
     assert_eq!(
         version, upstream.version,
-        "эталон gs сменил {} без смены среза `vendor/`",
+        "the gs reference changed {} without changing the `vendor/` slice",
         upstream.formula
     );
 }
@@ -317,7 +319,7 @@ fn upstream_archive_matches_homebrew_formula() {
     let upstream = read_upstream(&vendor_dir()).unwrap();
     let opt = PathBuf::from("/opt/homebrew/opt").join(&upstream.formula);
     let keg = fs::canonicalize(&opt)
-        .unwrap_or_else(|e| panic!("{}: {e} — нет кега Homebrew", opt.display()));
+        .unwrap_or_else(|e| panic!("{}: {e} — no Homebrew keg", opt.display()));
     let tail: Vec<String> = keg
         .components()
         .rev()
@@ -327,7 +329,7 @@ fn upstream_archive_matches_homebrew_formula() {
     assert_eq!(
         tail.get(2).map(String::as_str),
         Some("Cellar"),
-        "{} указывает не в Cellar: {}",
+        "{} does not point into the Cellar: {}",
         opt.display(),
         keg.display()
     );
@@ -344,11 +346,11 @@ fn upstream_archive_matches_homebrew_formula() {
     let sum = text
         .lines()
         .find_map(|line| line.trim().strip_prefix("sha256 \"")?.split('"').next())
-        .unwrap_or_else(|| panic!("{}: нет строки sha256", formula.display()));
+        .unwrap_or_else(|| panic!("{}: no sha256 line", formula.display()));
     assert_eq!(
         sum,
         upstream.sha256,
-        "SHA-256 архива в `vendor/UPSTREAM` не равна сумме формулы {}",
+        "the archive SHA-256 in `vendor/UPSTREAM` is not equal to the formula sum {}",
         formula.display()
     );
 }
@@ -384,11 +386,11 @@ fn homebrew_formula_lists_the_same_patches() {
     );
 }
 
-/// Восстановление среза (бриф S1-17, Р1): архив по `UPSTREAM`, сумма и размер,
-/// распаковка, заплатки `patch -p1`, побайтное сравнение файлов среза. Внешние
-/// `curl`, `tar`, `patch`; папка — во временной вне репозитория. Нужна сеть.
+/// Restoring the slice (brief S1-17, R1): the archive by `UPSTREAM`, sum and size, unpacking, the
+/// `patch -p1` patches, a byte-for-byte comparison of the slice files. External `curl`, `tar`,
+/// `patch`; the folder is a temporary one outside the repository. Needs the network.
 #[test]
-#[ignore = "нужна сеть: curl архива и заплаток"]
+#[ignore = "needs the network: curl of the archive and patches"]
 fn vendor_slice_restores_from_archive() {
     use std::process::Command;
     let vendor = vendor_dir();
@@ -409,8 +411,12 @@ fn vendor_slice_restores_from_archive() {
         .unwrap();
     assert!(ok.success(), "curl {}", upstream.url);
     let bytes = fs::read(&archive).unwrap();
-    assert_eq!(bytes.len() as u64, upstream.size, "размер архива");
-    assert_eq!(sha256_hex(&bytes), upstream.sha256, "SHA-256 архива");
+    assert_eq!(bytes.len() as u64, upstream.size, "archive size");
+    assert_eq!(
+        sha256_hex(&bytes),
+        upstream.sha256,
+        "SHA-256 of the archive"
+    );
     let ok = Command::new("tar")
         .arg("xzf")
         .arg(&archive)
@@ -430,11 +436,11 @@ fn vendor_slice_restores_from_archive() {
             .unwrap();
         assert!(ok.success(), "curl {url}");
         let text = fs::read(&patch).unwrap();
-        assert_eq!(&sha256_hex(&text), sum, "SHA-256 заплатки {name}");
+        assert_eq!(&sha256_hex(&text), sum, "SHA-256 of patch {name}");
         assert_eq!(
             text,
             fs::read(vendor.join("patches").join(name)).unwrap(),
-            "заплатка {name} не равна vendor/patches"
+            "patch {name} is not equal to vendor/patches"
         );
         let ok = Command::new("patch")
             .arg("-p1")
@@ -450,7 +456,7 @@ fn vendor_slice_restores_from_archive() {
         let (_, path) = line.split_once("  ").unwrap();
         let restored = fs::read(tree.join(path)).unwrap();
         let slice = fs::read(vendor.join(&upstream.dir).join(path)).unwrap();
-        assert!(restored == slice, "{path}: архив + заплатки ≠ срез");
+        assert!(restored == slice, "{path}: archive + patches ≠ slice");
     }
     fs::remove_dir_all(&work).unwrap();
 }

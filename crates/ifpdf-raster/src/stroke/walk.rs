@@ -1,7 +1,7 @@
-//! Проход по отрезкам подпутя (§2 пп. 7–8): пропуск нулевых и пометки (§11.1),
-//! векторы толщины (§3), подгонка (§5), тип вершины (§7.3), начало и окончание куска
-//! (§2), закраска куска (§12) и тонкие отрезки (§4.2). Поток: кусок строится, когда
-//! пришёл следующий отрезок; у замкнутого подпутя хранится первый.
+//! A walk over the subpath segments (§2 items 7–8): skipping zero ones and the marks (§11.1), the
+//! width vectors (§3), adjustment (§5), the vertex type (§7.3), the start and end of a piece (§2),
+//! painting a piece (§12) and thin segments (§4.2). The stream: a piece is built when the next
+//! segment has arrived; for a closed subpath the first is kept.
 
 use std::cell::{Cell, RefCell};
 
@@ -15,40 +15,40 @@ use crate::limits::{Error, Limits};
 use crate::path::{Item, Path, Subpath};
 use crate::region::{PixelRect, Runs};
 
-/// Направление точки и нулевой касательной — 1 px по x устройства при любом
-/// `/Rotate` (§11.2, §14; замер автора брифа 1, З1 шага 0).
+/// The direction of a point and of a zero tangent — 1 px along device x at any `/Rotate` (§11.2,
+/// §14; measurement of the author of brief 1, Z1 of step 0).
 const DOT: P = (256, 0);
 
-/// Постоянные одной обводки.
+/// The constants of one stroke.
 pub(crate) struct Ctx<'a> {
     pub(crate) s: &'a Stroke<'a>,
     pub(crate) matrix: Matrix,
     pub(crate) hw: f32,
-    /// Вся обводка тонкая (§4.1): нулевая толщина или ненулевая, тонкая для gs, при
+    /// The whole stroke is thin (§4.1): zero width or non-zero thin for gs, under
     /// [`Ctx::thin_as_gs`].
     pub(crate) thin: bool,
-    /// Ненулевая толщина, тонкая для gs, идёт тонким путём, как у gs: подгонка (ISO
-    /// 32000-1 §10.6.5: тоньше половины пикселя — однопиксельная линия), глиф Type 3
-    /// (§10.6.4, последний абзац) или режим gs. Иначе — кусками (§10.6.4).
+    /// A non-zero width thin for gs goes by the thin path, as in gs: adjustment (ISO 32000-1
+    /// §10.6.5: thinner than half a pixel — a single-pixel line), a Type 3 glyph (§10.6.4, last
+    /// paragraph) or gs mode. Otherwise — in pieces (§10.6.4).
     pub(crate) thin_as_gs: bool,
     pub(crate) check: f32,
-    /// В обводке правило стандарта заменило правило gs (тонкая ненулевая без подгонки,
-    /// ошибка `a[0]`, мелкий пунктир, подгонка gs при незаданном `/SA`):
+    /// In the stroke the rule of the standard replaced the gs rule (a thin non-zero width without
+    /// adjustment, the `a[0]` error, a fine dash, the gs adjustment with `/SA` unset):
     /// [`StrokeWork::gs_differs`].
     pub(crate) differs: Cell<bool>,
-    /// Рамка обтравки: тело тонкого отрезка перебирается только в ней.
+    /// The clip box: the body of a thin segment is enumerated only in it.
     pub(crate) bounds: PixelRect,
-    /// Допуск спрямления дуг куска (`research/21` §3.1).
+    /// The flattening tolerance of the piece arcs (`research/21` §3.1).
     pub(crate) tolerance: i64,
-    /// Общий путь обводки под прозрачностью ([`crate::Variant::Transparent`],
-    /// `research/27` §17.3): куски и многоугольники тонких отрезков не закрашиваются
-    /// сразу, а копятся подпутями и заливаются один раз в конце обводки; с ним — его
-    /// память в байтах (предел `memory` заливки). `None` — без прозрачности.
+    /// The common stroke path under transparency ([`crate::Variant::Transparent`], `research/27`
+    /// §17.3): the pieces and polygons of thin segments are not painted at once but accumulate by
+    /// subpaths and are filled once at the end of the stroke; with it — its memory in bytes (the
+    /// `memory` limit of the fill). `None` — without transparency.
     pub(crate) combined: RefCell<Option<(Vec<Subpath>, u64)>>,
 }
 
-/// Отрезок подпутя после спрямления и пунктира: конец, пометка «не первый» и у
-/// «отрезка-штриха» — касательная (§10.3).
+/// A subpath segment after flattening and the dash: the end, the 'not first' mark and, for a 'dash
+/// segment', the tangent (§10.3).
 #[derive(Clone, Copy, Debug)]
 struct Raw {
     o: P,
@@ -57,7 +57,7 @@ struct Raw {
     tan: Option<P>,
 }
 
-/// Отрезок, оставшийся после пропуска нулевых (§11.1).
+/// A segment left after skipping zero ones (§11.1).
 #[derive(Clone, Copy, Debug)]
 struct Eff {
     o: P,
@@ -66,25 +66,25 @@ struct Eff {
     some: bool,
     tan: Option<P>,
     zero: bool,
-    /// Точка: нулевая касательная заменена направлением [`DOT`] (§10.5, §11.2).
+    /// A point: the zero tangent replaced by the direction [`DOT`] (§10.5, §11.2).
     dot: bool,
 }
 
-/// Повторный обход подпутя: отрезки — конец, «не первый», замыкающий.
+/// A repeated subpath walk: the segments — the end, 'not first', the closing one.
 pub(crate) type Replay<'r> =
     dyn FnMut(&mut dyn FnMut(P, bool, bool) -> Result<(), Error>) -> Result<(), Error> + 'r;
 
-/// Приёмник отрезков подпутей после спрямления: обводчик или пунктир перед ним.
+/// The sink of subpath segments after flattening: the stroker or the dash before it.
 pub(crate) trait Stream {
-    /// Новый подпуть; замкнутость известна сразу.
+    /// A new subpath; whether it is closed is known at once.
     fn open(&mut self, start: P, closed: bool);
-    /// Отрезок к `e`: «не первый», замыкающий.
+    /// A segment to `e`: 'not first', the closing one.
     fn push(&mut self, e: P, nf: bool, close: bool) -> Result<(), Error>;
-    /// Конец подпутя; `replay` — повторный обход (перенос пунктира, §10.3).
+    /// The end of the subpath; `replay` — a repeated walk (the dash carry, §10.3).
     fn close(&mut self, replay: &mut Replay<'_>) -> Result<(), Error>;
-    /// Счёт отрезков за страницу до порождения (Р14): предел `stroke_segments`.
+    /// The segment count per page before generation (R14): the `stroke_segments` limit.
     fn charge(&mut self, need: u64, limit: u64) -> Result<(), Error>;
-    /// Остаток предела `stroke_segments` при пределе `limit`.
+    /// The remainder of the `stroke_segments` limit at the limit `limit`.
     fn left(&self, limit: u64) -> u64;
 }
 
@@ -110,17 +110,17 @@ impl Stream for Walker<'_, '_> {
     }
 }
 
-/// Обводчик подпутей одной обводки.
+/// The stroker of the subpaths of one stroke.
 pub(crate) struct Walker<'w, 'a> {
     ctx: &'w Ctx<'a>,
     gradient: &'w mut Gradient,
     pub(crate) spent: &'w mut StrokeWork,
     out: &'w mut dyn FnMut(&Runs) -> Result<(), Error>,
     pixels: Vec<(i64, i64)>,
-    /// Работа заливок кусков на начало обводки (`Work::total`): остаток предела `work`
-    /// считается от неё.
+    /// The work of the piece fills at the start of the stroke (`Work::total`): the remainder of the
+    /// `work` limit is counted from it.
     work_start: u64,
-    // Подпуть.
+    // Subpath.
     start: P,
     cur: P,
     closed: bool,
@@ -132,27 +132,27 @@ pub(crate) struct Walker<'w, 'a> {
     effective: u64,
     prev: Option<Seg>,
     first: Option<Seg>,
-    /// Тип вершины перед `prev`.
+    /// The vertex type before `prev`.
     prev_end: Option<End>,
-    /// Рамка контура обводки в `fixed` (`research/27` §17.5: контур «strokepath» —
-    /// куски, контуры «под стыком» и многоугольники тонких отрезков §17.4).
+    /// The stroke contour box in `fixed` (`research/27` §17.5: the 'strokepath' contour — the
+    /// pieces, the contours 'under the join' and the polygons of thin segments §17.4).
     contour: Option<[i64; 4]>,
-    /// Был тонкий отрезок без признака (тонкая линия §4.2): рамка контура — в
+    /// There was a thin segment without the flag (a thin line of §4.2): the contour box is in
     /// [`StrokeWork::thin_frame`].
     thin_plain: bool,
-    /// Тонкий отрезок «всей тонкой» обводки, ждущий следующего или конца подпутя: его
-    /// конец по `J` известен только тогда (нулевые отрезки после него пропускаются,
-    /// §11.1). Начало, конец, номер, начало по `J`.
+    /// A thin segment of an 'all thin' stroke, waiting for the next one or the end of the subpath:
+    /// its end by `J` is known only then (zero segments after it are skipped, §11.1). The start,
+    /// the end, the number, the start by `J`.
     thin_held: Option<(P, P, u64, bool)>,
 }
 
 impl<'w, 'a> Walker<'w, 'a> {
-    /// Правило стандарта заменило правило gs ([`Ctx::differs`]).
+    /// The rule of the standard replaced the gs rule ([`Ctx::differs`]).
     pub(crate) fn mark_differs(&self) {
         self.ctx.differs.set(true);
     }
 
-    /// Режим gs ([`Stroke::gs`]).
+    /// gs mode ([`Stroke::gs`]).
     pub(crate) fn gs(&self) -> bool {
         self.ctx.s.gs
     }
@@ -189,14 +189,14 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
     }
 
-    /// Конец обводки: рамка контура — в [`StrokeWork::thin_frame`], если в обводке была
-    /// тонкая линия без признака (у gs под мягкой маской это рамка временной группы,
+    /// The end of the stroke: the contour box is in [`StrokeWork::thin_frame`] if the stroke had a
+    /// thin line without the flag (in gs under a soft mask this is the box of the temporary group,
     /// `research/27` §17.5).
     pub(crate) fn finish(&mut self) {
         self.spent.thin_frame = if self.thin_plain { self.contour } else { None };
     }
 
-    /// Рамку контура расширить рамкой `f`.
+    /// Extend the contour box by the box `f`.
     fn extend_contour(&mut self, f: [i64; 4]) {
         self.contour = Some(match self.contour {
             None => f,
@@ -209,7 +209,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         });
     }
 
-    /// Новый подпуть из точки `start`; замкнутость известна сразу.
+    /// A new subpath from the point `start`; whether it is closed is known at once.
     pub(crate) fn begin(&mut self, start: P, closed: bool) {
         self.start = start;
         self.cur = start;
@@ -226,7 +226,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.thin_held = None;
     }
 
-    /// Отрезок к `e`; у «отрезка-штриха» — касательная `tan`.
+    /// A segment to `e`; for a 'dash segment' — the tangent `tan`.
     pub(crate) fn segment(&mut self, e: P, nf: bool, tan: Option<P>) -> Result<(), Error> {
         let raw = Raw {
             o: self.cur,
@@ -245,13 +245,13 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
     }
 
-    /// Конец подпутя: последний отрезок, вырожденный подпуть (§11.2), последний кусок.
+    /// The end of the subpath: the last segment, a degenerate subpath (§11.2), the last piece.
     pub(crate) fn end(&mut self) -> Result<(), Error> {
         if let Some(last) = self.pending.take() {
             self.raw(last, true)?;
         }
-        // Последний отрезок «всей тонкой» обводки, за которым шли только нулевые (§11.1),
-        // — с концом по `J` (ревью диффа шага 5в, п. 6).
+        // The last segment of an 'all thin' stroke, followed only by zero ones (§11.1), — with the
+        // end by `J` (diff review of step 5v, item 6).
         if let Some((o, e, index, start)) = self.thin_held.take() {
             let closed = self.closed && !self.all_zero;
             self.thin(o, e, index >= 1, start, !closed, false)?;
@@ -289,8 +289,8 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.piece(&last, next.as_ref(), end, self.effective - 1, true)
     }
 
-    /// Пропуск нулевых отрезков с переносом пометок (§11.1); «отрезок-штрих» нулевой
-    /// длины остаётся, если он последний в подпути (§10.5).
+    /// Skipping zero segments with the marks carried over (§11.1); a zero-length 'dash segment'
+    /// stays if it is the last in the subpath (§10.5).
     fn raw(&mut self, raw: Raw, last: bool) -> Result<(), Error> {
         if raw.o == raw.e {
             if let Some(tan) = raw.tan
@@ -339,8 +339,8 @@ impl<'w, 'a> Walker<'w, 'a> {
         )
     }
 
-    /// Отрезок обводки: тонкая обводка — сразу (§4.2); иначе векторы, подгонка и кусок
-    /// предыдущего отрезка.
+    /// A stroke segment: a thin stroke — at once (§4.2); otherwise the vectors, adjustment and the
+    /// piece of the previous segment.
     fn push(&mut self, eff: Eff, last: bool) -> Result<(), Error> {
         let index = self.effective;
         self.effective += 1;
@@ -360,15 +360,15 @@ impl<'w, 'a> Walker<'w, 'a> {
         let ctx = self.ctx;
         let u = eff.tan.unwrap_or(sub(eff.e, eff.o));
         let (c, p, thin_gs) = ctx.matrix.vectors(ctx.hw, u, ctx.s.reflected);
-        // Осевой отрезок, тонкий для gs при неравномерной матрице (§3 п. 6): при
-        // `thin_as_gs` — тонким путём, как у gs; иначе куском (ISO 32000-1 §10.6.4:
-        // толщина не нулевая) и счёт расхождения.
+        // An axial segment thin for gs with a non-uniform matrix (§3 item 6): with `thin_as_gs` —
+        // by the thin path, as in gs; otherwise as a piece (ISO 32000-1 §10.6.4: the width is not
+        // zero) and a divergence count.
         let thin = thin_gs && ctx.thin_as_gs;
         if thin_gs && !thin {
             self.mark_differs();
         }
         let mut e = eff.e;
-        // §10.5: нулевой «отрезок-штрих» с плоским концом — 1 px вперёд по касательной.
+        // §10.5: a zero 'dash segment' with a flat end — 1 px forward along the tangent.
         if eff.zero && !eff.dot && ctx.s.cap == Cap::Butt {
             let k = (256.0 / u.0.unsigned_abs().max(u.1.unsigned_abs()) as f64) as f32;
             e = add(
@@ -389,13 +389,13 @@ impl<'w, 'a> Walker<'w, 'a> {
             nf: eff.nf,
             some: eff.some,
         };
-        // §5.4: начало второго и следующих отрезков подпутя стирает память.
+        // §5.4: the start of the second and following segments of a subpath erases the memory.
         if index >= 1 {
             self.gradient.memory = None;
         }
         if !seg.thin {
-            // Подгонка gs при незаданном `/SA` (ниже 150 dpi) — там, где она применима к
-            // отрезку (§5.1: поперечный вектор осевой): счёт расхождения.
+            // The gs adjustment with `/SA` unset (below 150 dpi) — where it is applicable to the
+            // segment (§5.1: the transverse vector is axial): a divergence count.
             if ctx.s.adjust != ctx.s.gs_adjust && (seg.p.0 == 0 || seg.p.1 == 0) {
                 self.mark_differs();
             }
@@ -438,7 +438,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         Ok(())
     }
 
-    /// Тип вершины после `s` (§7.3).
+    /// The vertex type after `s` (§7.3).
     fn vertex(&self, s: &Seg, next: Option<&Seg>) -> End {
         let Some(next) = next else {
             return End::Cap;
@@ -464,8 +464,8 @@ impl<'w, 'a> Walker<'w, 'a> {
         End::Join(jt)
     }
 
-    /// Кусок отрезка `s` номер `index` (§2): начало, окончание, контур «под стыком»,
-    /// закраска.
+    /// The piece of segment `s` number `index` (§2): start, end, the contour 'under the join',
+    /// painting.
     fn piece(
         &mut self,
         s: &Seg,
@@ -523,8 +523,8 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.fill(outline)
     }
 
-    /// Закраска куска заливкой S1-14 (§12; бриф Р6): ненулевое правило, «любая часть
-    /// пикселя».
+    /// Painting a piece by the S1-14 fill (§12; brief R6): the non-zero rule, 'any part of the
+    /// pixel'.
     fn fill(&mut self, outline: Outline) -> Result<(), Error> {
         let ctx = self.ctx;
         let edges = outline.edges(ctx.tolerance);
@@ -544,8 +544,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         }
         let subpaths = outline.subpaths();
         if let Some((all, bytes)) = ctx.combined.borrow_mut().as_mut() {
-            // Память общего пути: элементы подпутей и запись подпутя — вдвое, на рост
-            // вектора подпутей (ревью диффа шага 5в, п. 3). Предел — до добавления.
+            // The memory of the common path: the subpath elements and the subpath record — twice,
+            // for the growth of the subpath vector (diff review of step 5v, item 3). The limit —
+            // before adding.
             let more: u64 = subpaths
                 .iter()
                 .map(|sub| {
@@ -568,8 +569,8 @@ impl<'w, 'a> Walker<'w, 'a> {
             return Ok(());
         }
         let path = Path::device(subpaths);
-        // Остаток предела работы, положенный вызывающим, — за вычетом работы прежних
-        // кусков этой обводки (S1-14, `Limits::work`).
+        // The remainder of the work limit given by the caller — less the work of the earlier pieces
+        // of this stroke (S1-14, `Limits::work`).
         let used = self.spent.fill.total().saturating_sub(self.work_start);
         let limits = Limits {
             work: ctx.s.fill_limits.work.saturating_sub(used),
@@ -598,12 +599,12 @@ impl<'w, 'a> Walker<'w, 'a> {
         (self.out)(&runs)
     }
 
-    /// Тонкий отрезок `a → b`: концы по `J` у начала (`cap_first`) и конца (`cap_last`)
-    /// открытого подпутя, `single` — единственный отрезок (подгонка вдоль, §5.3),
-    /// `forget` — отрезок не первый: под прозрачностью стирает память распознавателя
-    /// (§5.4). Под прозрачностью — многоугольник в общий путь обводки
-    /// ([`Walker::polygon`]); иначе тонкая линия (§4.2) внутри обтравки, а рамка
-    /// многоугольника — в рамку контура ([`StrokeWork::thin_frame`]).
+    /// A thin segment `a → b`: the ends by `J` at the start (`cap_first`) and end (`cap_last`) of
+    /// an open subpath, `single` — the only segment (adjustment along, §5.3), `forget` — a
+    /// not-first segment: under transparency it erases the recognizer memory (§5.4). Under
+    /// transparency — a polygon into the common stroke path ([`Walker::polygon`]); otherwise a thin
+    /// line (§4.2) inside the clip, and the polygon box goes into the contour box
+    /// ([`StrokeWork::thin_frame`]).
     fn thin(
         &mut self,
         a: P,
@@ -630,7 +631,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         if bounds.is_empty() {
             return Ok(());
         }
-        // Предел — до перебора (ревью безопасности, п. 2).
+        // The limit — before enumeration (security review, item 2).
         charge(
             "stroke_thin_pixels",
             &mut self.spent.thin_pixels,
@@ -649,11 +650,11 @@ impl<'w, 'a> Walker<'w, 'a> {
         (self.out)(&runs)
     }
 
-    /// Отрезок многоугольника тонкого отрезка (`research/27` §17.4 пп. 1–2): у
-    /// «горизонтального» (|dx| > |dy|) полутолщина — ½ px по y и вынос ½ px по x, иначе
-    /// наоборот; подгонка — §5.2–§5.3 с F2 = 0. Память распознавателя (§5.4) многоугольник
-    /// под прозрачностью (`memory`) пишет и стирает, как кусок; без неё не трогает. Отрезок
-    /// нулевой длины не с круглым концом — `None` (§11.2).
+    /// The polygon of a thin segment (`research/27` §17.4 items 1–2): for a 'horizontal' one
+    /// (|dx| > |dy|) the half-width is ½ px in y and the extension ½ px in x, otherwise the
+    /// reverse; adjustment — §5.2–§5.3 with F2 = 0. The polygon under transparency (`memory`)
+    /// writes and erases the recognizer memory (§5.4) as a piece does; without it, it does not
+    /// touch it. A zero-length segment with a non-round end — `None` (§11.2).
     fn polygon_seg(&mut self, o: P, e: P, single: bool, memory: bool, forget: bool) -> Option<Seg> {
         let ctx = self.ctx;
         if o == e && ctx.s.cap != Cap::Round {
@@ -683,10 +684,10 @@ impl<'w, 'a> Walker<'w, 'a> {
             some: false,
         };
         let flat = ctx.s.cap == Cap::Butt;
-        // Подгонка gs при незаданном `/SA` (ниже 150 dpi) двигает только многоугольник с
-        // признаком (без него тонкая линия не подгоняется, §17.6) и только осевой: §17.4
-        // п. 2 — поперёк, если поперечная координата концов одна; вдоль — у осевого же
-        // (ревью диффа шага 5в, п. 1). Там — счёт расхождения, как у куска.
+        // The gs adjustment with `/SA` unset (below 150 dpi) moves only a polygon with the flag
+        // (without it a thin line is not adjusted, §17.6) and only an axial one: §17.4 item 2 —
+        // across, if the transverse coordinate of the ends is one; along — also for an axial one
+        // (diff review of step 5v, item 1). There — a divergence count, as for a piece.
         if memory && ctx.s.adjust != ctx.s.gs_adjust && (o.0 == e.0 || o.1 == e.1) {
             self.mark_differs();
         }
@@ -734,8 +735,8 @@ impl<'w, 'a> Walker<'w, 'a> {
         Some(seg)
     }
 
-    /// Многоугольник тонкого отрезка (`research/27` §17.4 п. 3): концы по `J` только у
-    /// начала и конца открытого подпутя, между отрезками — торцы; в общий путь обводки.
+    /// The polygon of a thin segment (`research/27` §17.4 item 3): the ends by `J` only at the
+    /// start and end of an open subpath, between segments — flat ends; into the common stroke path.
     fn polygon(&mut self, seg: &Seg, cap_first: bool, cap_last: bool) -> Result<(), Error> {
         let ctx = self.ctx;
         let shape = Shape {
@@ -751,9 +752,9 @@ impl<'w, 'a> Walker<'w, 'a> {
         self.fill(outline)
     }
 
-    /// Рамка многоугольника тонкого отрезка — в рамку контура обводки: концы `o ± p`,
-    /// `e ± p` и вынос `c` у концов линии не с плоским `J` (полукруг радиуса ½ px лежит в
-    /// той же рамке).
+    /// The box of the polygon of a thin segment — into the stroke contour box: the ends `o ± p`, `e
+    /// ± p` and the extension `c` at line ends other than flat `J` (a half-circle of radius ½ px
+    /// lies in the same box).
     fn frame(&mut self, seg: &Seg, cap_first: bool, cap_last: bool) {
         let ext = self.ctx.s.cap != Cap::Butt;
         let (o, e) = (

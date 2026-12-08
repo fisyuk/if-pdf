@@ -1,19 +1,21 @@
-//! Обходы правил по видам (бриф S1-60, Принцип (г), Т3). Правило подаёт находку через
-//! [`Collector`]: находки правил, которые в этой проверке не идут, механизм отбрасывает.
+//! The rule traversals by kind (brief S1-60, Principle (g), T3). A rule submits a finding through
+//! [`Collector`]: the findings of the rules that do not run in this check are dropped by the
+//! mechanism.
 //!
-//! - [`file`] — устройство файла и тела из всех секций xref (байтовые правила и пределы
-//!   объектов, строки 1–5, 8, 10 `requirements.md`);
-//! - [`objects`] — словарные правила по достижимому от каталога и трейлера (строки 6, 7,
-//!   9, 12, 15, 36–43, 49–51); его обход `reachable()` собирает и потоки метаданных,
-//!   словари с `/EF` и массивы `/AF` для [`xmp`] и [`embedded`] (второго обхода нет);
-//! - [`xmp`] — потоки метаданных, пакет каталога, `/Info` ↔ XMP, `pdfaid` (строки 44, 46,
-//!   47; П2а);
-//! - [`embedded`] — вложенные файлы (строка 48; П2а);
-//! - [`schemas`] — описания расширений XMP и их индексы (строка 45; П2б-1);
-//! - [`encoding`] — кодировка пакета по байтам (Т38; правило — П2б-2);
-//! - [`content`] — проход содержимого: набор используемого, перечень потоков и их лексика
-//!   (Т3, Т27, Т43, Т45–Т47; П3а-1а);
-//! - [`graphics`] — словари графики по итогу прохода (Т44, Т50–Т53; П3а-1б).
+//! - [`file`] — the file structure and the bodies from all xref sections (the byte rules and the
+//!   object limits, rows 1–5, 8, 10 of `requirements.md`);
+//! - [`objects`] — the dictionary rules over what is reachable from the catalog and the trailer
+//!   (rows 6, 7, 9, 12, 15, 36–43, 49–51); its traversal `reachable()` also gathers the metadata
+//!   streams, the dictionaries with `/EF` and the `/AF` arrays for [`xmp`] and [`embedded`] (there
+//!   is no second traversal);
+//! - [`xmp`] — the metadata streams, the catalog packet, `/Info` ↔ XMP, `pdfaid` (rows 44, 46, 47;
+//!   P2a);
+//! - [`embedded`] — the embedded files (row 48; P2a);
+//! - [`schemas`] — the XMP extension descriptions and their indexes (row 45; P2b-1);
+//! - [`encoding`] — the packet encoding by bytes (T38; the rule — P2b-2);
+//! - [`content`] — the content pass: the set of used, the list of streams and their lexis (T3, T27,
+//!   T43, T45–T47; P3a-1a);
+//! - [`graphics`] — the graphics dictionaries by the result of the pass (T44, T50–T53; P3a-1b).
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -44,7 +46,7 @@ mod xmp;
 pub use content::{ContentTimes, PageTime, times};
 pub(crate) use nested::Nest;
 
-/// Обходы части `part` по видам `scopes`.
+/// The traversals of part `part` by kinds `scopes`.
 pub(crate) fn run(
     doc: &Document,
     part: &'static Part,
@@ -114,62 +116,66 @@ fn run_at(
     Ok(())
 }
 
-/// Что собрал обход достижимого (`objects::reachable`) для правил П2а.
+/// What the traversal of the reachable (`objects::reachable`) gathered for the P2a rules.
 #[derive(Debug, Default)]
 pub(crate) struct Found {
-    /// Обход оборван или объект в нём не разобран: причина и вид для `unchecked`.
+    /// The traversal is cut off or an object in it is not parsed: the reason and the kind for
+    /// `unchecked`.
     pub cut: Option<(String, Cause)>,
-    /// Потоки-значения `/Metadata` достижимых словарей (номер объекта).
+    /// The `/Metadata` stream values of the reachable dictionaries (the object number).
     pub metadata: BTreeSet<ObjId>,
-    /// Словари с `/EF`: владелец (косвенный объект, где лежит словарь), номер самого
-    /// словаря (если он косвенный), копия словаря и признак «элемент массива `/AF`».
+    /// The dictionaries with `/EF`: the owner (the indirect object where the dictionary lies), the
+    /// number of the dictionary itself (if it is indirect), a copy of the dictionary and the flag
+    /// 'an element of an `/AF` array'.
     pub specs: Vec<Spec>,
-    /// Номера объектов — элементы массивов `/AF`.
+    /// The object numbers that are elements of `/AF` arrays.
     pub associated: BTreeSet<ObjId>,
-    /// Массивы `/AF` по ссылке: разбираются после обхода.
+    /// The `/AF` arrays by reference: parsed after the traversal.
     pub af_arrays: BTreeSet<ObjId>,
-    /// Номера объектов на месте спецификации файла (Т33): значения дерева
-    /// `/EmbeddedFiles`, `/FS` аннотаций `FileAttachment`.
+    /// The object numbers at the place of a file specification (T33): the values of the
+    /// `/EmbeddedFiles` tree, the `/FS` of `FileAttachment` annotations.
     pub placed: BTreeSet<ObjId>,
-    /// `/FS` по ссылке у словарей с `/Subtype` по ссылке: номер `/Subtype` и номер `/FS` —
-    /// тип разыменовывается после обхода (Т33). Прямой словарь `/FS` — `Spec::placed_if`.
+    /// An `/FS` by reference of dictionaries with a `/Subtype` by reference: the number of the
+    /// `/Subtype` and the number of the `/FS` — the type is dereferenced after the traversal (T33).
+    /// A direct `/FS` dictionary — `Spec::placed_if`.
     pub fs_by_ref: Vec<(ObjId, ObjId)>,
 }
 
-/// Словарь спецификации файла с `/EF`.
+/// A file specification dictionary with `/EF`.
 #[derive(Debug)]
 pub(crate) struct Spec {
     pub owner: ObjId,
     pub id: Option<ObjId>,
     pub dict: Dict,
-    /// Прямой словарь — элемент прямого массива `/AF`.
+    /// A direct dictionary is an element of a direct `/AF` array.
     pub direct_af: bool,
-    /// Прямой словарь на месте спецификации (Т33): значение дерева `/EmbeddedFiles` или
-    /// `/FS` аннотации `FileAttachment`.
+    /// A direct dictionary at the place of a specification (T33): a value of the `/EmbeddedFiles`
+    /// tree or the `/FS` of a `FileAttachment` annotation.
     pub placed: bool,
-    /// Прямой словарь — `/FS` словаря с `/Subtype` по ссылке (номер `/Subtype`): на месте,
-    /// если ссылка ведёт на имя `FileAttachment`; разбирается после обхода.
+    /// A direct dictionary is the `/FS` of a dictionary with a `/Subtype` by reference (the number
+    /// of the `/Subtype`): at the place if the reference leads to the name `FileAttachment`; parsed
+    /// after the traversal.
     pub placed_if: Option<ObjId>,
 }
 
-/// Правильность пакета (6.6.2.1-4; ч.1 — 6.7.9-1) — для заметки `pdfa.rdf_shape`.
+/// The correctness of the packet (6.6.2.1-4; part 1 — 6.7.9-1) — for the note `pdfa.rdf_shape`.
 #[derive(Debug, Default)]
 pub(crate) struct Shape {
     pub checked: bool,
     pub violated: bool,
 }
 
-/// Распаковка не удалась: причина и вид для `unchecked`.
+/// Decompression failed: the reason and the kind for `unchecked`.
 #[derive(Debug)]
 pub(crate) struct Stop {
     pub reason: String,
     pub cause: Cause,
 }
 
-/// Приёмник находок обходов: сборщик проверки [`Collector`] или [`Silent`] замера
-/// времени (бриф П3а-1б, проверка 5) — сборщика вне `ifpdf-conform` не построить.
+/// The sink of the traversal findings: the check collector [`Collector`] or the timing [`Silent`]
+/// (brief P3a-1b, check 5) — a collector cannot be built outside `ifpdf-conform`.
 pub(crate) trait Out {
-    /// Идёт ли правило `rule` в этой проверке.
+    /// Whether rule `rule` runs in this check.
     fn wants(&self, rule: &str) -> bool;
     fn finding(&mut self, rule: &'static str, level: Level, place: Place, text: String);
     fn unchecked(&mut self, rule: &'static str, reason: String, cause: Cause);
@@ -194,7 +200,7 @@ impl Out for Collector {
     }
 }
 
-/// Глушитель замера времени: все правила идут, находки и «не проверено» отбрасываются.
+/// The timing silencer: all rules run, the findings and 'unchecked' are dropped.
 pub(crate) struct Silent;
 
 impl Out for Silent {
@@ -209,44 +215,44 @@ impl Out for Silent {
     fn note(&mut self, _code: &'static str, _text: String) {}
 }
 
-/// Состояние проверки: документ, номер части и приёмник находок.
+/// The state of a check: the document, the part number and the finding sink.
 pub(crate) struct Ctx<'a> {
     pub doc: &'a Document,
-    /// Номер части 1–3 (префикс id `pdfa<n>:`).
+    /// The part number 1–3 (the id prefix `pdfa<n>:`).
     pub number: u8,
     /// Conformance level of the part (S1-86, D2).
     pub level: Conformance,
     pub out: &'a mut dyn Out,
-    /// Остаток общего бюджета шагов словарного прохода (`Limits::ceiling.items`).
+    /// The rest of the common step budget of the dictionary pass (`Limits::ceiling.items`).
     pub budget: u64,
-    /// Общий бюджет распаковки проверки (`Limits::ceiling.decoded`): профили ICC,
-    /// потоки метаданных, вложенные файлы.
+    /// The common decompression budget of the check (`Limits::ceiling.decoded`): ICC profiles,
+    /// metadata streams, embedded files.
     pub work: Work,
-    /// Пакет каталога: разбирается один раз на проверку (строки 44, 46, 47).
+    /// The catalog packet: parsed once per check (rows 44, 46, 47).
     pub catalog: Option<Arc<xmp::Catalog>>,
     pub found: Found,
     pub shape: Shape,
-    /// PDF/A OutputIntent для правил цвета (Т62): разбор `intents()` этапа объектов или,
-    /// без него, тот же разбор без находок П1 (`color`).
+    /// The PDF/A OutputIntent for the colour rules (T62): the parse of `intents()` of the objects
+    /// stage or, without it, the same parse without P1 findings (`color`).
     pub intent: Option<Intent>,
     /// Place among nested checks (6.8-5): depth, opened nested files, the outer limits.
     pub nest: Nest,
 }
 
-/// PDF/A OutputIntent (Т62): запись `/OutputIntents` с `/S /GTS_PDFA1` и
+/// The PDF/A OutputIntent (T62): an `/OutputIntents` entry with `/S /GTS_PDFA1` and
 /// `DestOutputProfile`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Intent {
-    /// Нет.
+    /// None.
     Absent,
-    /// Модель — поле пространства заголовка профиля.
+    /// The model is the colour space field of the profile header.
     Model([u8; 4]),
-    /// Есть, профиль не читается: причина и вид.
+    /// Present, the profile is not readable: the reason and the kind.
     Unreadable(String, Cause),
 }
 
-/// Значение после разыменования ссылки: прямое — по заимствованию, косвенное — разобранный
-/// объект хранилища. Копии нет: объект, общий для N владельцев, N раз не клонируется.
+/// A value after dereferencing: a direct one — by borrowing, an indirect one — the parsed object of
+/// the store. There is no copy: an object shared by N owners is not cloned N times.
 #[derive(Clone, Debug)]
 pub(crate) enum Got<'a> {
     Direct(&'a Object),
@@ -254,7 +260,7 @@ pub(crate) enum Got<'a> {
 }
 
 impl Got<'_> {
-    /// Значение; у потока — `None`.
+    /// The value; for a stream — `None`.
     pub fn object(&self) -> Option<&Object> {
         match self {
             Got::Direct(object) => Some(object),
@@ -275,12 +281,12 @@ impl Got<'_> {
         }
     }
 
-    /// Словарь-значение (не словарь потока).
+    /// A dictionary value (not a stream dictionary).
     pub fn dict(&self) -> Option<&Dict> {
         self.object().and_then(Object::as_dict)
     }
 
-    /// Словарь-значение или словарь потока.
+    /// A dictionary value or a stream dictionary.
     pub fn any_dict(&self) -> Option<&Dict> {
         self.dict()
             .or_else(|| self.stream().map(|stream| &stream.dict))
@@ -316,9 +322,9 @@ impl Got<'_> {
         }
     }
 
-    /// Вес значения за ссылкой — цена его полного прохода или копии: байты строки и
-    /// имени, элементы массива и словаря. У прямого значения — 0: его проход уже оплачен
-    /// проходом владельца.
+    /// The weight of a value behind a reference — the cost of its full traversal or copy: the bytes
+    /// of a string and a name, the elements of an array and a dictionary. For a direct value — 0:
+    /// its traversal is already paid for by the traversal of the owner.
     pub fn weight(&self) -> u64 {
         match self {
             Got::Direct(_) => 0,
@@ -331,16 +337,16 @@ impl Got<'_> {
     }
 }
 
-/// Предел длины «короткого массива» ([`Ctx::numbers`]): бокс, `/Rect`, `/ByteRange`.
+/// The length limit of a 'short array' ([`Ctx::numbers`]): a box, `/Rect`, `/ByteRange`.
 const SHORT: usize = 8;
 
 impl Ctx<'_> {
-    /// id правила `pdfa<n>:<tail>` этой части; правила нет в таблице — `None`.
+    /// The rule id `pdfa<n>:<tail>` of this part; no rule in the table — `None`.
     pub fn id(&self, tail: &str) -> Option<&'static str> {
         crate::entry(&format!("pdfa{}:{tail}", self.number)).map(|entry| entry.rule.id)
     }
 
-    /// Списать `steps` шагов с общего бюджета; не хватило — `false` (бюджет обнулён).
+    /// Charge `steps` steps to the common budget; not enough — `false` (the budget is zeroed).
     pub fn spend(&mut self, steps: u64) -> bool {
         match self.budget.checked_sub(steps) {
             Some(left) => {
@@ -354,29 +360,29 @@ impl Ctx<'_> {
         }
     }
 
-    /// Бюджет кончился: правила `rules` — «не проверено» (`Engine`).
+    /// The budget ran out: the rules `rules` are 'unchecked' (`Engine`).
     pub fn exhausted(&mut self, rules: &[&str], what: &str) {
         for rule in rules {
             self.unchecked(rule, format!("{what}: over the step cap"), Cause::Engine);
         }
     }
 
-    /// Нарушение правила `tail`.
+    /// A violation of rule `tail`.
     pub fn fail(&mut self, tail: &str, place: Place, text: impl Into<String>) {
         if let Some(id) = self.id(tail) {
             self.out.finding(id, Level::Error, place, text.into());
         }
     }
 
-    /// Правило `tail` на этом файле не решилось.
+    /// Rule `tail` was not decided on this file.
     pub fn unchecked(&mut self, tail: &str, reason: impl Into<String>, cause: Cause) {
         if let Some(id) = self.id(tail) {
             self.out.unchecked(id, reason.into(), cause);
         }
     }
 
-    /// Разыменовать `object` (не ссылку — как есть). Объекта нет — `None`; битый объект —
-    /// `unchecked` (`File`) по правилам `rules` с кодом чтения, итог `None`.
+    /// Dereference `object` (not a reference — as is). No object — `None`; a broken object —
+    /// `unchecked` (`File`) for rules `rules` with the read code, the result `None`.
     pub fn read<'o>(&mut self, object: &'o Object, rules: &[&str]) -> Option<Got<'o>> {
         let Object::Ref(id) = object else {
             return Some(Got::Direct(object));
@@ -384,7 +390,7 @@ impl Ctx<'_> {
         self.load(*id, rules)
     }
 
-    /// Косвенный объект `id`; нет — `None`, битый — `unchecked` по `rules`.
+    /// The indirect object `id`; none — `None`, broken — `unchecked` for `rules`.
     pub fn load<'o>(&mut self, id: ObjId, rules: &[&str]) -> Option<Got<'o>> {
         match self.doc.get(id) {
             Ok(Some(parsed)) => Some(Got::Held(parsed)),
@@ -404,11 +410,10 @@ impl Ctx<'_> {
         }
     }
 
-    /// Значение ключа `key` со снятой ссылкой — единый путь чтения скаляров и коротких
-    /// массивов: `/F 5 0 R` читается как `/F 2`. Ключа нет, ссылка на отсутствующий
-    /// объект или `null` — `None` (ISO 32000-1, 7.3.9: `null` равен отсутствию ключа;
-    /// 7.3.10: ссылка на отсутствующий объект — `null`). Битый объект — `unchecked` по
-    /// `rules`.
+    /// The value of key `key` dereferenced — the single path for reading scalars and short arrays:
+    /// `/F 5 0 R` is read as `/F 2`. No key, a reference to a missing object or `null` — `None`
+    /// (ISO 32000-1, 7.3.9: `null` equals the absence of the key; 7.3.10: a reference to a missing
+    /// object is `null`). A broken object — `unchecked` for `rules`.
     pub fn value<'d>(&mut self, dict: &'d Dict, key: &[u8], rules: &[&str]) -> Option<Got<'d>> {
         let got = self.read(dict.get(key)?, rules)?;
         match got.object() {
@@ -417,9 +422,10 @@ impl Ctx<'_> {
         }
     }
 
-    /// Числа короткого массива ключа `key` (бокс, `/Rect`, `/ByteRange`): массив и его
-    /// элементы — со снятой ссылкой, нечисловые элементы пропущены. Ключа нет или значение
-    /// не массив — `None`; массив длиннее [`SHORT`] — пустой список (не четвёрка чисел).
+    /// The numbers of the short array of key `key` (a box, `/Rect`, `/ByteRange`): the array and
+    /// its elements are dereferenced, non-numeric elements are skipped. No key or the value is not
+    /// an array — `None`; an array longer than [`SHORT`] — an empty list (not a quadruple of
+    /// numbers).
     pub fn numbers(&mut self, dict: &Dict, key: &[u8], rules: &[&str]) -> Option<Vec<Object>> {
         let got = self.value(dict, key, rules)?;
         let items = got.array()?;
@@ -437,17 +443,17 @@ impl Ctx<'_> {
         Some(numbers)
     }
 
-    /// Распаковать поток `stream` (объект `id`) в счёт общего бюджета, не больше `cap`
-    /// байт. Бюджет или предел — `Engine`; ошибка фильтра и фильтр изображения — `File`.
-    /// Один раз на объект в каждой роли: потоки метаданных и вложенные файлы собраны
-    /// множествами `Found`; поток в двух ролях (`/Metadata` и `/EF`) распаковывается в
-    /// каждой — в счёт того же бюджета `work`.
+    /// Decompress stream `stream` (object `id`) against the common budget, at most `cap` bytes. The
+    /// budget or the limit — `Engine`; a filter error and an image filter — `File`. Once per object
+    /// in each role: the metadata streams and the embedded files are collected by the `Found` sets;
+    /// a stream in two roles (`/Metadata` and `/EF`) is decompressed in each — against the same
+    /// budget `work`.
     pub fn unpack(&mut self, id: ObjId, stream: &Stream, cap: usize) -> Result<Vec<u8>, Stop> {
         unpack(self.doc, &mut self.work, id, stream, cap)
     }
 
-    /// Списать вес значения за ссылкой перед его полным проходом или копией; бюджет
-    /// кончился — правила `rules` «не проверено», итог `false`.
+    /// Charge the weight of a value behind a reference before its full traversal or copy; the
+    /// budget ran out — the rules `rules` 'unchecked', the result `false`.
     pub fn charge(&mut self, got: &Got<'_>, rules: &[&str], what: &str) -> bool {
         if self.spend(got.weight()) {
             return true;
@@ -457,8 +463,8 @@ impl Ctx<'_> {
     }
 }
 
-/// [`Ctx::unpack`] без контекста: в счёт бюджета `work` (проход содержимого ведёт свой
-/// учёт и в модульных тестах живёт без сборщика находок).
+/// [`Ctx::unpack`] without a context: against the `work` budget (the content pass keeps its own
+/// accounting and in unit tests lives without a finding collector).
 pub(crate) fn unpack(
     doc: &Document,
     work: &mut Work,
@@ -492,7 +498,7 @@ pub(crate) fn unpack(
     }
 }
 
-/// Место находки: объект.
+/// The place of a finding: an object.
 pub(crate) fn at(object: Option<ObjId>) -> Place {
     Place {
         object,
@@ -500,7 +506,7 @@ pub(crate) fn at(object: Option<ObjId>) -> Place {
     }
 }
 
-/// Место находки: объект и ключ.
+/// The place of a finding: an object and a key.
 pub(crate) fn at_key(object: Option<ObjId>, key: &str) -> Place {
     Place {
         object,

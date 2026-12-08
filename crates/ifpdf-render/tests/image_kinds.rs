@@ -1,14 +1,14 @@
-//! Виды изображений по замеру gs к ревью диффа S1-17 части 3, п. 10
-//! (`docs/tasks/S1-17/method/m_short.py`). Отношения:
-//! - невидимое изображение (обтравка без пикселей) с короткими данными даёт тот же вид,
-//!   что видимое (gs: «recoverable image error» в обоих случаях);
-//! - маска `/Mask` с видом Г не рисует изображение частично: в «черновике» лист пуст,
-//!   а с полной маской — нет;
-//! - увеличение маски с короткими данными — R7+ без Г «данных меньше» (gs молчит), в
-//!   «черновике» не рисуется.
-//! - JPX `colr` 18 (sYCC) и 19 (CIEJab) без `/ColorSpace` — R7+ (перевод YCbCr и Jab не
-//!   сделан; gs 18 переводит, 19 — «error in image colour»; замер `m_std_jpx.py`), тот же
-//!   поток с `colr` 16 — рисуется.
+//! Image kinds by the gs measurement for the diff review of S1-17 part 3, item 10
+//! (`docs/tasks/S1-17/method/m_short.py`). Relations:
+//! - an invisible image (a clip without pixels) with short data gives the same kind as a visible
+//!   one (gs: 'recoverable image error' in both cases);
+//! - a `/Mask` mask with kind G does not draw the image partially: in the 'draft' the sheet is
+//!   empty, and with a full mask it is not;
+//! - a mask enlargement with short data — R7+ without G 'less data' (gs is silent), in the 'draft'
+//!   it is not drawn.
+//! - JPX `colr` 18 (sYCC) and 19 (CIEJab) without `/ColorSpace` — R7+ (the YCbCr and Jab conversion
+//!   is not done; gs converts 18, 19 — 'error in image colour'; measurement `m_std_jpx.py`), the
+//!   same stream with `colr` 16 is drawn.
 
 mod common;
 
@@ -40,7 +40,7 @@ fn kinds(result: &Result<Rendered, Error>) -> Vec<(String, String)> {
             .iter()
             .flat_map(|m| m.kinds.iter().map(|k| (m.task.to_string(), k.clone())))
             .collect(),
-        other => panic!("ждали render.not_ready, вышло {:?}", other.as_ref().err()),
+        other => panic!("expected render.not_ready, got {:?}", other.as_ref().err()),
     }
 }
 
@@ -63,12 +63,12 @@ fn invisible_image_has_the_same_kind() {
     for (name, dict, data) in [
         ("короткие данные", GRAY.to_string(), vec![0u8; 32]),
         (
-            "битый Flate",
+            "broken Flate",
             format!("{GRAY} /Filter /FlateDecode"),
             b"\x78\x9c\xff\xff\xff\xff".to_vec(),
         ),
         (
-            "ImageMask, короткие",
+            "ImageMask, short",
             "/Width 8 /Height 8 /ImageMask true".into(),
             vec![0u8; 4],
         ),
@@ -175,9 +175,9 @@ fn jpx_sycc_and_jab_are_r7_plus() {
     }
 }
 
-/// Вид Г изображения помечен приставкой «изображение: » в обоих режимах (перепись видов
-/// корпуса, шаг 8): отказ «Илья» несёт тот же текст, что жалоба `pdf.gs_repair`
-/// «черновика»; жалоба содержимого (мало операндов у `re`) приставки не получает.
+/// The kind G of an image is marked with the prefix 'image: ' in both modes (census of the corpus
+/// kinds, step 8): the 'Ilya' refusal carries the same text as the `pdf.gs_repair` complaint of the
+/// 'draft'; a content complaint (too few operands of `re`) gets no prefix.
 #[test]
 fn image_repair_is_marked_in_both_modes() {
     let bytes = page("q 64 0 0 64 0 0 cm /Im0 Do Q", GRAY, &[0u8; 32], None);
@@ -191,7 +191,7 @@ fn image_repair_is_marked_in_both_modes() {
         !image.is_empty() && image.iter().all(|k| k.starts_with("image: ")),
         "{refused:?}"
     );
-    let draft = go(&bytes, true).expect("«черновик»");
+    let draft = go(&bytes, true).expect("'draft'");
     let repairs: Vec<&str> = draft
         .repairs
         .iter()
@@ -199,10 +199,10 @@ fn image_repair_is_marked_in_both_modes() {
         .map(|w| w.text.as_str())
         .collect();
     for k in &image {
-        assert!(repairs.contains(&k.as_str()), "{k} нет в {repairs:?}");
+        assert!(repairs.contains(&k.as_str()), "{k} is not in {repairs:?}");
     }
     let content = page("0 0 10 re 0 0 10 10 re f", GRAY, &[0u8; 64], None);
-    let other = go(&content, true).expect("«черновик»");
+    let other = go(&content, true).expect("'draft'");
     let texts: Vec<&str> = other
         .repairs
         .iter()

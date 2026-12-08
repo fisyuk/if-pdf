@@ -655,7 +655,7 @@ fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
-/// Serialises the bomb tests and the veraPDF test of this file: a time ratio taken while
+/// Serializes the bomb tests and the veraPDF test of this file: a time ratio taken while
 /// another test loads the machine measures that test (the full run, K9).
 static TIMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

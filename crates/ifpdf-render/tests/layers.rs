@@ -1,18 +1,18 @@
-//! A2: слои при печати против gs (бриф S1-21, Р1). Хеши — `tests/layers.tsv`
-//! (стенд — `tests/r11/harness.rs`).
+//! A2: layers at print against gs (brief S1-21, R1). The hashes — `tests/layers.tsv` (the stand —
+//! `tests/r11/harness.rs`).
 //!
-//! Входы:
-//! - строки «Слои» `crates/ifpdf-model/tests/common/layer_cases.rs`;
-//! - входы слоёв `ifpdf-preview` S1-7 (40 × 30 pt, три OCG);
-//! - строки замера З1 (`docs/tasks/S1-21/method/z1.py`, `measurements.md`);
-//! - семейство Сл: вложенность, OCMD × `/P`, `/OC` у форм и изображений, слои в видах
-//!   аннотаций, ячейках узора, Type 3 и масках.
+//! Inputs:
+//! - the 'Layers' rows of `crates/ifpdf-model/tests/common/layer_cases.rs`;
+//! - the layer inputs of `ifpdf-preview` S1-7 (40 × 30 pt, three OCGs);
+//! - the rows of the Z1 measurement (`docs/tasks/S1-21/method/z1.py`, `measurements.md`);
+//! - the family Sl: nesting, OCMD × `/P`, `/OC` of forms and images, layers in annotation
+//!   appearances, pattern cells, Type 3 and masks.
 //!
-//! Строки «по стандарту» — `StandardAs` с двойником, по одной на строку Р1.
+//! The 'by the standard' rows — `StandardAs` with a twin, one per R1 row.
 //!
 //! Catches: optional content printed ≠ gs (OCG states, OCMD × `/P`, `/OC` on forms, images,
-//! annotations, pattern cells, Type 3 and masks); axes: `normal`/`draft`;
-//! `tiffsep`/`psdcmyk16` at 72 dpi — visibility reads no scale (S1-81-P6).
+//! annotations, pattern cells, Type 3 and masks); axes: `normal`/`draft`; `tiffsep`/`psdcmyk16` at
+//! 72 dpi — visibility reads no scale (S1-81-P6).
 
 mod common;
 #[path = "r11/harness.rs"]
@@ -24,7 +24,7 @@ use harness::{Case, Expect, case};
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/layers.tsv");
 const HINT: &str =
-    "пересчёт: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test layers";
+    "recompute: PDFE_RENDER_REGEN=1 cargo test --release -p ifpdf-render --test layers";
 const TITLE: &str = "слои S1-21";
 
 const L1: &str = "10 0 R";
@@ -33,12 +33,12 @@ const PRINT_OFF: &str = "/Usage << /Print << /PrintState /OFF >> >>";
 const PRINT_ON: &str = "/Usage << /Print << /PrintState /ON >> >>";
 const DIRECT: &str = "<< /Type /OCG /Name (D) >>";
 
-/// Пункты стандарта строк «по стандарту».
+/// The standard clauses of the 'by the standard' rows.
 const INTENT: &str = "ISO 32000-1 §8.11.2.3";
 const NO_PROPERTIES: &str = "ISO 32000-1 §8.11.4.2";
 const USAGE: &str = "ISO 32000-1 §8.11.4.4";
 
-/// PDF из тел объектов по номерам; пропуски — свободные.
+/// A PDF from object bodies by number; gaps are free.
 fn build(bodies: &[(u32, String)]) -> Vec<u8> {
     model::build("1.7", bodies, "", &[])
 }
@@ -50,8 +50,8 @@ fn stream(dict: &str, data: &str) -> String {
 const LAYERED: &str =
     "/OC /L1 BDC 1 0 0 0 k 0 0 100 100 re f EMC /OC /X BDC 0 1 0 0 k 100 0 100 100 re f EMC";
 
-/// Как `layered` З1 и `layer_cases.rs`: страница 200 × 100, слева L1 (голубой), справа
-/// `/X` (пурпурный). `props` — `/OCProperties`; `l2` — ключи OCG L2; `extra` — объекты.
+/// As `layered` of Z1 and `layer_cases.rs`: a 200 × 100 page, on the left L1 (cyan), on the right
+/// `/X` (magenta). `props` — `/OCProperties`; `l2` — the keys of OCG L2; `extra` — objects.
 fn layered(
     props: Option<&str>,
     x: &str,
@@ -93,15 +93,15 @@ fn ocmd(body: &str) -> String {
     format!("<< /Type /OCMD {body} >>")
 }
 
-/// Вход с OCMD `13 0 R` в `/X`.
+/// An input with an OCMD `13 0 R` in `/X`.
 fn with_ocmd(props: Option<&str>, l2: &str, body: &str) -> Vec<u8> {
     layered(props, "13 0 R", l2, &[(13, &ocmd(body))], LAYERED)
 }
 
-// ---------------------------------------------------------------- строки layer_cases
+// ---------------------------------------------------------------- layer_cases rows
 
-/// Строки «Слои» модели: принятые — «совпал» (кроме «по стандарту» — их двойники ниже),
-/// отказы — ошибка модели.
+/// The model's 'Layers' rows: the accepted ones — 'matched' (except 'by the standard' — their twins
+/// are below), the refusals — a model error.
 fn model_rows() -> Vec<Case> {
     let standard: [(&str, &str, Vec<u8>); 4] = [
         (
@@ -156,7 +156,7 @@ fn model_rows() -> Vec<Case> {
 
 // ---------------------------------------------------------------- ifpdf-preview S1-7
 
-/// Вход слоёв `ifpdf-preview` S1-7: 40 × 30 pt, OCG — объекты 5–7, квадраты RGB.
+/// The layer input of `ifpdf-preview` S1-7: 40 × 30 pt, OCG — objects 5–7, RGB squares.
 fn preview_source(catalog: &str) -> Vec<u8> {
     let paint = "0 0 0 rg 2 16 36 10 re f\n\
                  /OC /L1 BDC 0 0 1 rg 2 2 10 10 re f EMC\n\
@@ -202,7 +202,7 @@ fn preview_rows() -> Vec<Case> {
     .collect()
 }
 
-// ---------------------------------------------------------------- З1
+// ---------------------------------------------------------------- Z1
 
 fn z1_rows() -> Vec<Case> {
     let off = |d: &str| props(&format!("/OFF [{L2}] {d}"));
@@ -233,7 +233,7 @@ fn z1_rows() -> Vec<Case> {
             with_ocmd(Some(&off("")), PRINT_ON, &format!("/OCGs {L2}")),
         )
         .standard_as(USAGE, with_ocmd(Some(&off("")), "", &format!("/OCGs {L2}"))),
-        // OCG из `/AS` у OCMD словарём — как gs (ревью диффа части 1, п. 5).
+        // An OCG from `/AS` of an OCMD as a dictionary — as gs (diff review of part 1, item 5).
         case(
             "З1-ocmd_dict_as_alloff",
             with_ocmd(
@@ -472,8 +472,8 @@ fn z1_rows() -> Vec<Case> {
         )
         .warns("pdf.content"),
     ];
-    // Вложенность (§5 п. 7): пурпур — в скрытом уровне `at` из `depth`, жёлтый — после
-    // всех `EMC`. Глубже 100 — жалоба gs, у себя `pdf.gs_limit`; 250/250 — gs падает.
+    // Nesting (§5 item 7): magenta — in the hidden level `at` of `depth`, yellow — after all `EMC`.
+    // Deeper than 100 — a gs complaint, for us `pdf.gs_limit`; 250/250 — gs crashes.
     let nested = |depth: usize, at: usize, tag: &str| {
         let mut s = String::from("/OC /L1 BDC 1 0 0 0 k 0 0 100 100 re f EMC ");
         for level in 1..=depth {
@@ -512,7 +512,7 @@ fn z1_rows() -> Vec<Case> {
             .complaint()
             .warns("pdf.gs_limit"),
     );
-    // `Do` с `/OC` не словарём — починка gs (Р1), в «черновике» — как gs.
+    // `Do` with `/OC` not a dictionary — a gs repair (R1), in the 'draft' — as gs.
     let form = |oc: &str| {
         build(&[
             (
@@ -556,8 +556,8 @@ fn z1_rows() -> Vec<Case> {
     v
 }
 
-/// Протечка незакрытого скрытого `BDC` из ячейки узора и глифа Type 3 (§2.6; З1 п. 14):
-/// ячейка из кеша и глиф `d1` из кеша не исполняются снова.
+/// A leak of an unclosed hidden `BDC` from a pattern cell and a Type 3 glyph (§2.6; Z1 item 14):
+/// the cell from the cache and the `d1` glyph from the cache are not executed again.
 fn leak_rows() -> Vec<Case> {
     let off = props(&format!("/OFF [{L2}]"));
     let pattern = build(&[
@@ -640,8 +640,8 @@ fn leak_rows() -> Vec<Case> {
             (11, "<< /Type /OCG /Name (L2) >>".into()),
         ])
     };
-    // Ревью диффа части 1, п. 2 (С21): `BDC` без `EMC` в группе мягкой маски. Маску gs
-    // исполняет при `gs`, и первое рисование после `gs` у него видно — починка gs.
+    // Diff review of part 1, item 2 (S21): `BDC` without `EMC` in a soft mask group. gs executes
+    // the mask at `gs`, and the first drawing after `gs` is visible in it — a gs repair.
     let mask = build(&[
         (
             1,
@@ -677,21 +677,23 @@ fn leak_rows() -> Vec<Case> {
         (11, "<< /Type /OCG /Name (L2) >>".into()),
     ]);
     vec![
-        // Узор рисуется (S1-49, посадка 3); протечка из ячейки — починка (кеш gs): «Илья».
+        // The pattern is drawn (S1-49, part 3); the leak from the cell — a repair (gs cache):
+        // 'Ilya'.
         case("З1-pattern_leak", pattern).expect(Expect::NotReady("Ilya")),
         case("С21-mask_leak", mask).expect(Expect::NotReady("Ilya")),
         case("З1-type3_leak_d0", type3("1000 0 d0")).warns("pdf.content"),
-        // Глиф `d1` из кеша gs не исполняется снова: итог зависит от кеша — «Илья».
+        // A `d1` glyph from the gs cache is not executed again: the result depends on the cache —
+        // 'Ilya'.
         case("З1-type3_leak_d1", type3("1000 0 0 0 1000 1000 d1"))
             .expect(Expect::NotReady("Ilya"))
             .complaint(),
     ]
 }
 
-// ---------------------------------------------------------------- семейство Сл
+// ---------------------------------------------------------------- family Sl
 
-/// Страница 200 × 100 со слоями A (`10 0 R`, видна) и B (`11 0 R`, в `/OFF`); ресурсы
-/// `/Properties << /A /B >>` и свои; объекты `extra`.
+/// A 200 × 100 page with layers A (`10 0 R`, visible) and B (`11 0 R`, in `/OFF`); resources
+/// `/Properties << /A /B >>` and own ones; objects `extra`.
 fn sl(content: &str, resources: &str, extra: &[(u32, String)]) -> Vec<u8> {
     let mut bodies = vec![
         (
@@ -722,7 +724,7 @@ fn sl_rows() -> Vec<Case> {
     const M: &str = "0 1 0 0 k";
     const Y: &str = "0 0 1 0 k";
     let mut v = Vec::new();
-    // Вложенность.
+    // Nesting.
     for (name, content) in [
         (
             "вложено-AB",
@@ -761,7 +763,7 @@ fn sl_rows() -> Vec<Case> {
     ] {
         v.push(case(format!("Сл-{name}"), sl(&content, "", &[])));
     }
-    // OCMD × `/P` × состояние: A видна, B скрыта.
+    // OCMD × `/P` × state: A visible, B hidden.
     for (p, groups) in [
         ("AnyOn", "[10 0 R 11 0 R]"),
         ("AllOn", "[10 0 R 11 0 R]"),
@@ -782,7 +784,7 @@ fn sl_rows() -> Vec<Case> {
             pdf,
         ));
     }
-    // `/OC` у формы и изображения; изображение в скрытом `BDC`.
+    // `/OC` of a form and an image; an image in a hidden `BDC`.
     let fm = |oc: &str| {
         (
             5,
@@ -852,7 +854,7 @@ fn sl_rows() -> Vec<Case> {
             sl(content, xo, &[form, image(oc_image)]),
         ));
     }
-    // Слои в виде аннотации.
+    // Layers in an annotation appearance.
     let annotated = |ap: &str| {
         build(&[
             (
@@ -886,7 +888,8 @@ fn sl_rows() -> Vec<Case> {
             "{C} 0 0 30 60 re f /OC /B BDC {M} 30 0 30 60 re f EMC"
         )),
     ));
-    // Незакрытый скрытый `BDC` страницы прячет вид: аннотации не рисуется — готово.
+    // An unclosed hidden `BDC` of the page hides the annotation's appearance: it is not drawn —
+    // ready.
     v.push(
         case(
             "Сл-вид-незакрыт-страница",
@@ -954,7 +957,8 @@ fn sl_rows() -> Vec<Case> {
         )
         .expect(Expect::Match),
     );
-    // Ячейка узора (рисуется с посадки 3 S1-49), Type 3, маска (8 бит готовы с шагом 4 S1-20).
+    // A pattern cell (drawn since part 3 of S1-49), Type 3, a mask (8 bits are ready since step 4
+    // of S1-20).
     let pattern_cell = format!("{C} 0 0 5 10 re f /OC /B BDC {M} 5 0 5 10 re f EMC");
     v.push(
         case(
@@ -1053,10 +1057,10 @@ fn with_gs() {
     harness::with_gs(&all(), FILE, TITLE, HINT);
 }
 
-/// Семейство Сл — не меньше 20 случаев (бриф A2).
+/// Family Sl — at least 20 cases (brief A2).
 #[test]
 fn family_is_complete() {
     let cases = all();
     let sl = cases.iter().filter(|c| c.name.starts_with("Сл-")).count();
-    assert!(sl >= 20, "Сл: {sl}");
+    assert!(sl >= 20, "Sl: {sl}");
 }

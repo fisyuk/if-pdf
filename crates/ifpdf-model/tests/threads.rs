@@ -1,5 +1,5 @@
-//! A2: детерминизм под потоками — `page(n)` и все ленивые вызовы всех страниц в 4
-//! потоках против последовательного обхода: результаты и предупреждения равны.
+//! A2: determinism under threads — `page(n)` and all lazy calls of all pages in 4 threads against a
+//! sequential walk: the results and warnings are equal.
 mod common;
 
 use common::cases::cases;
@@ -18,7 +18,7 @@ fn threaded(document: &ifpdf_model::Document) -> Vec<String> {
         let handles = (0..4)
             .map(|worker| {
                 scope.spawn(move || {
-                    // Каждый поток идёт по своим страницам в обратном порядке.
+                    // Each thread goes over its own pages in reverse order.
                     (1..=count)
                         .rev()
                         .filter(|number| number % 4 == worker)
@@ -44,10 +44,10 @@ fn four_threads_give_the_same_results_and_warnings_as_one() {
             continue;
         };
         let expected = sequential(&first);
-        // Новый документ: кеш заполняют четыре потока сразу.
+        // A new document: four threads fill the cache at once.
         let fresh = open(&case.bytes).unwrap();
         assert_eq!(threaded(&fresh), expected, "{}", case.name);
-        // Тот же документ после последовательного обхода.
+        // The same document after a sequential walk.
         assert_eq!(threaded(&first), expected, "{}", case.name);
         assert_eq!(first.warnings(), fresh.warnings(), "{}", case.name);
         checked += 1;

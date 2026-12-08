@@ -1,24 +1,27 @@
-//! Модель и полная запись починенного входа по списку файлов (бриф S1-61, П2, шаг 7;
-//! проверка (д)).
+//! The model and the full write of a repaired input by a list of files (brief S1-61, P2, step 7;
+//! check (d)).
 //!
-//! Запуск: `cargo run --release -p ifpdf-model --example s161_doc -- <набор> <список>`.
-//! Набор: `off` — `Repair::off()`, `gs` — `Repair::gs()`, `safe` — `gs()` без видов со знаком
-//! «да» в столбце «Выбор». Список — строки «путь» или «путь<TAB>метка»; метка пишется
-//! вместо пути. На файл — строка JSON в stdout в порядке списка:
+//! Run: `cargo run --release -p ifpdf-model --example s161_doc -- <set> <list>`. The set: `off` —
+//! `Repair::off()`, `gs` — `Repair::gs()`, `safe` — `gs()` without the kinds with 'yes' in the
+//! 'Choice' column. The list is lines 'path' or 'path<TAB>label'; the label is written instead of
+//! the path. Per file — a JSON line on stdout in list order:
 //!
-//! - `file`; `open` — итог `File::open_with` (`ok`, код ошибки, `io`, `panic`); `xref_zero` —
-//!   число предупреждений `pdf.xref_zero` открытия;
-//! - `model` — итог `Document::open_with` с тем же набором, у отказа — `model_message`;
-//! - `save` — итог `Store::from_file(file).save(&SaveOptions::default())`: `ok` и `sha`
-//!   (SHA-256 байтов выхода) или код ошибки и `save_message`;
-//! - у записанного — сверка значений: выход открывается `File::open` (`off()`); для каждого
-//!   номера входа, чей `get` даёт тело, `get` выхода с поколением записи выхода (Т10) даёт
-//!   то же значение, у потока — те же данные и словарь без `/Length`. `checked` — сверено,
-//!   `unreadable` — номера входа с ошибкой `get` по виду записи (`direct`, `packed`, `zero`),
-//!   `differ` и `missing` — номера (не больше десяти), `missing_kinds` — вид пропавших: `objstm`, `xref`, `lin` (словарь
-//!   линеаризации), `zero` (запись со смещением 0), `other`; `reopen` — отказ открыть выход.
+//! - `file`; `open` — the result of `File::open_with` (`ok`, an error code, `io`, `panic`);
+//!   `xref_zero` — the number of `pdf.xref_zero` warnings of the open;
+//! - `model` — the result of `Document::open_with` with the same set, for a refusal —
+//!   `model_message`;
+//! - `save` — the result of `Store::from_file(file).save(&SaveOptions::default())`: `ok` and `sha`
+//!   (the SHA-256 of the output bytes) or an error code and `save_message`;
+//! - for a written one — a comparison of values: the output opens with `File::open` (`off()`); for
+//!   every input number whose `get` gives a body, the output's `get` with the generation of the
+//!   output entry (T10) gives the same value, for a stream — the same data and the dictionary
+//!   without `/Length`. `checked` — compared, `unreadable` — input numbers with a `get` error, by
+//!   entry kind (`direct`, `packed`, `zero`), `differ` and `missing` — numbers (at most ten),
+//!   `missing_kinds` — the kind of the missing ones: `objstm`, `xref`, `lin` (the linearization
+//!   parameter dictionary), `zero` (an entry with offset 0), `other`; `reopen` — a refusal to open
+//!   the output.
 //!
-//! JSON собирается вручную: новых зависимостей нет.
+//! The JSON is assembled by hand: no new dependencies.
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -28,7 +31,7 @@ use ifpdf_cos::{Body, Bytes, Entry, File, Limits, ObjId, Object, Repair, SaveOpt
 use ifpdf_model::Document;
 use sha2::{Digest, Sha256};
 
-/// Номеров в списках `differ` и `missing` — не больше.
+/// Numbers in the lists `differ` and `missing` — at most.
 const SHOWN: usize = 10;
 
 fn main() {
@@ -47,7 +50,8 @@ fn main() {
             std::process::exit(2);
         }
     };
-    // Паника — строка итога `panic`, а не обрыв прогона; её текст в stderr не нужен.
+    // A panic is the result line `panic`, not an abort of the run; its text in stderr is not
+    // needed.
     std::panic::set_hook(Box::new(|_| {}));
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -61,11 +65,11 @@ fn main() {
 }
 
 fn usage() -> ! {
-    eprintln!("использование: s161_doc <off|gs|safe> <список>");
+    eprintln!("usage: s161_doc <off|gs|safe> <list>");
     std::process::exit(2);
 }
 
-/// Строка JSON одного файла.
+/// A JSON line of one file.
 fn one(path: &str, label: &str, repair: Repair) -> String {
     let mut row = String::from("{\"file\":");
     string(&mut row, label);
@@ -137,7 +141,7 @@ fn one(path: &str, label: &str, repair: Repair) -> String {
     row
 }
 
-/// Итог модели: `ok`, код ошибки с текстом или `panic`.
+/// The model result: `ok`, an error code with text, or `panic`.
 fn push_model(row: &mut String, model: std::thread::Result<Result<(), ifpdf_cos::Error>>) {
     match model {
         Ok(Ok(())) => row.push_str(",\"model\":\"ok\""),
@@ -151,7 +155,7 @@ fn push_model(row: &mut String, model: std::thread::Result<Result<(), ifpdf_cos:
     }
 }
 
-/// Сверка значений входа и выхода.
+/// A comparison of the input and output values.
 #[derive(Default)]
 struct Report {
     checked: usize,
@@ -183,7 +187,7 @@ impl Report {
     }
 }
 
-/// Поле JSON `"key":{вид:число}`.
+/// A JSON field `"key":{kind:number}`.
 fn counts(row: &mut String, key: &str, map: &BTreeMap<&'static str, usize>) {
     let _ = write!(row, ",\"{key}\":{{");
     for (at, (kind, count)) in map.iter().enumerate() {
@@ -196,7 +200,7 @@ fn counts(row: &mut String, key: &str, map: &BTreeMap<&'static str, usize>) {
     row.push('}');
 }
 
-/// Номера входа с телом против выхода, открытого `off()`.
+/// The input numbers with a body against the output opened with `off()`.
 fn compare(input: &File, output: Bytes, limits: &Limits) -> Result<Report, ifpdf_cos::Error> {
     let output = File::open(output, limits)?;
     let mut report = Report::default();
@@ -241,7 +245,7 @@ fn compare(input: &File, output: Bytes, limits: &Limits) -> Result<Report, ifpdf
     Ok(report)
 }
 
-/// Вид пропавшего в выходе номера.
+/// The kind of a number missing in the output.
 fn missing_kind(entry: &Entry, body: &Body) -> &'static str {
     if matches!(entry, Entry::ZeroOffset { .. }) {
         return "zero";
@@ -263,7 +267,7 @@ fn missing_kind(entry: &Entry, body: &Body) -> &'static str {
     }
 }
 
-/// Одно значение: объект — равенство; поток — данные и словарь без `/Length`.
+/// One value: an object — equality; a stream — data and the dictionary without `/Length`.
 fn same(before: &Body, after: &Body) -> bool {
     match (before, after) {
         (Body::Object(left), Body::Object(right)) => left == right,
@@ -290,7 +294,7 @@ fn hex(digest: &[u8]) -> String {
     })
 }
 
-/// Строка JSON (RFC 8259): кавычка, обратная черта и управляющие — экранированы.
+/// A JSON string (RFC 8259): the quote, the backslash and control characters are escaped.
 fn string(out: &mut String, text: &str) {
     out.push('"');
     for ch in text.chars() {

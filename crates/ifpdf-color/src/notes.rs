@@ -1,5 +1,5 @@
-//! Предупреждения и починки перевода цвета (бриф Р16): без повторов, не больше
-//! предела записей (сверх — счёт по коду), без строк файла.
+//! Warnings and repairs of colour conversion (brief R16): without repeats, not more than the limit
+//! of records (beyond it — a count by code), without file strings.
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,7 +22,7 @@ pub struct Notes {
     pub dropped: BTreeMap<&'static str, u64>,
 }
 
-/// Куда идёт запись.
+/// Where a record goes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) enum Bucket {
     Warning,
@@ -33,8 +33,8 @@ pub(crate) enum Bucket {
 #[derive(Debug, Default)]
 pub(crate) struct Collector {
     notes: Notes,
-    /// Уже записанные: текст-литерал не копируется, пока запись не новая (без выделений
-    /// на повтор, бриф Р2).
+    /// Already recorded: the text literal is not copied until the record is new (no allocations on
+    /// a repeat, brief R2).
     seen: BTreeSet<(Bucket, &'static str, Cow<'static, str>)>,
     limit: usize,
 }

@@ -1,11 +1,11 @@
-//! A4 брифа S1-9: схема `Data` с настройками `pdfe-ops` (`schema_value`) и проверка
-//! данных по ней.
+//! A4 of brief S1-9: the `Data` schema with the settings of `pdfe-ops` (`schema_value`) and the
+//! check of data against it.
 use std::sync::OnceLock;
 
 use schemars::generate::SchemaSettings;
 use serde_json::Value;
 
-/// Схема `Data`: draft 2020-12, `inline_subschemas`, `for_serialize`.
+/// The `Data` schema: draft 2020-12, `inline_subschemas`, `for_serialize`.
 pub fn schema() -> &'static Value {
     static SCHEMA: OnceLock<Value> = OnceLock::new();
     SCHEMA.get_or_init(|| {
@@ -19,11 +19,11 @@ pub fn schema() -> &'static Value {
     })
 }
 
-/// Правила `check_schema` `pdfe-ops`: корень — `type: object`, нет `$ref`, у объекта с
-/// `properties` — `additionalProperties: false`.
+/// Rules of `check_schema` of `pdfe-ops`: the root is `type: object`, no `$ref`, an object with
+/// `properties` has `additionalProperties: false`.
 pub fn rules(value: &Value) -> Result<(), String> {
     if value.get("type").and_then(Value::as_str) != Some("object") {
-        return Err("корень не type: object".into());
+        return Err("the root is not type: object".into());
     }
     walk(value)
 }
@@ -38,7 +38,7 @@ fn walk(value: &Value) -> Result<(), String> {
             if map.contains_key("properties")
                 && map.get("additionalProperties") != Some(&Value::Bool(false))
             {
-                return Err(format!("нет additionalProperties: false: {value}"));
+                return Err(format!("no additionalProperties: false: {value}"));
             }
             map.values().try_for_each(walk)
         }
@@ -59,15 +59,15 @@ fn type_ok(name: &str, data: &Value) -> bool {
     }
 }
 
-/// Данные по схеме. Понимает `type` (и массивом), `properties`, `required`,
-/// `additionalProperties` (`false` или схема), `items`, `prefixItems`, `minItems`,
-/// `maxItems`, `minimum`, `maximum`, `anyOf`, `oneOf`, `const`, `enum`; пропускает
-/// аннотации `$schema`, `title`, `description`, `format`. Прочее — провал.
+/// Data against the schema. Understands `type` (also as an array), `properties`, `required`,
+/// `additionalProperties` (`false` or a schema), `items`, `prefixItems`, `minItems`, `maxItems`,
+/// `minimum`, `maximum`, `anyOf`, `oneOf`, `const`, `enum`; skips the annotations `$schema`,
+/// `title`, `description`, `format`. Anything else — a failure.
 pub fn validate(schema: &Value, data: &Value, path: &str) -> Result<(), String> {
     let Value::Object(map) = schema else {
         return match schema {
             Value::Bool(true) => Ok(()),
-            _ => Err(format!("{path}: схема не объект")),
+            _ => Err(format!("{path}: the schema is not an object")),
         };
     };
     for (key, rule) in map {
@@ -82,7 +82,7 @@ pub fn validate(schema: &Value, data: &Value, path: &str) -> Result<(), String> 
                     _ => false,
                 };
                 if !ok {
-                    return Err(format!("{path}: тип {rule} у {data}"));
+                    return Err(format!("{path}: type {rule} of {data}"));
                 }
             }
             "properties" => {
@@ -112,7 +112,7 @@ pub fn validate(schema: &Value, data: &Value, path: &str) -> Result<(), String> 
                         }
                         match rule {
                             Value::Bool(false) => {
-                                return Err(format!("{path}: лишнее поле {name}"));
+                                return Err(format!("{path}: extra field {name}"));
                             }
                             other => validate(other, found, &format!("{path}.{name}"))?,
                         }
@@ -146,7 +146,7 @@ pub fn validate(schema: &Value, data: &Value, path: &str) -> Result<(), String> 
                         items.len() <= bound
                     };
                     if !ok {
-                        return Err(format!("{path}: {key} {bound}, длина {}", items.len()));
+                        return Err(format!("{path}: {key} {bound}, length {}", items.len()));
                     }
                 }
             }
@@ -159,7 +159,7 @@ pub fn validate(schema: &Value, data: &Value, path: &str) -> Result<(), String> 
                         number <= bound
                     };
                     if !ok {
-                        return Err(format!("{path}: {key} {bound}, значение {number}"));
+                        return Err(format!("{path}: {key} {bound}, value {number}"));
                     }
                 }
             }
@@ -175,30 +175,30 @@ pub fn validate(schema: &Value, data: &Value, path: &str) -> Result<(), String> 
                     passed == 1
                 };
                 if !ok {
-                    return Err(format!("{path}: {key} — подошло {passed} у {data}"));
+                    return Err(format!("{path}: {key} — {passed} matched for {data}"));
                 }
             }
             "const" => {
                 if rule != data {
-                    return Err(format!("{path}: const {rule}, значение {data}"));
+                    return Err(format!("{path}: const {rule}, value {data}"));
                 }
             }
             "enum" => {
                 if !rule.as_array().is_some_and(|values| values.contains(data)) {
-                    return Err(format!("{path}: enum {rule}, значение {data}"));
+                    return Err(format!("{path}: enum {rule}, value {data}"));
                 }
             }
-            other => return Err(format!("{path}: неизвестное ключевое слово {other}")),
+            other => return Err(format!("{path}: unknown keyword {other}")),
         }
     }
     Ok(())
 }
 
-/// Данные проходят схему и инварианты `page_count`, `unread`.
+/// The data pass the schema and the invariants `page_count`, `unread`.
 pub fn check(data: &ifpdf_info::Data) {
     super::invariants(data);
-    let value = serde_json::to_value(data).expect("data в JSON");
+    let value = serde_json::to_value(data).expect("data into JSON");
     if let Err(problem) = validate(schema(), &value, "data") {
-        panic!("data не проходит схему: {problem}");
+        panic!("data does not pass the schema: {problem}");
     }
 }

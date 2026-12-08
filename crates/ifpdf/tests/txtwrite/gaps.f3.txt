@@ -1,0 +1,22 @@
+          abcd
+          abcd
+          abcd
+          abcd
+          abcd
+          ab cd
+          ab cd
+          ab cd
+          ab cd
+          ab  cd
+          ab    cd
+          ab         cd
+          ab
+          cd
+          ab
+          cd
+          cd
+          ab
+          spaced
+  over    back
+          blank1
+          blank2

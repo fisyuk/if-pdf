@@ -66,7 +66,7 @@ pub type Limits = ifpdf_info::Limits;
 /// The standard part a file is checked against.
 ///
 /// `set` is `"pdfx"` | `"pdfa"`; `name` is the value of the claim (`"PDF/X-4"`, `"PDF/A-2b"`);
-/// `standard` is `"ISO 15930-7:2010"`. `supported: false` means the part is recognised but has no
+/// `standard` is `"ISO 15930-7:2010"`. `supported: false` means the part is recognized but has no
 /// rules: the verdict is `Undetermined`. The report writes the part by its name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct Part {

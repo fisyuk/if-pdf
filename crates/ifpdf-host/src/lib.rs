@@ -88,21 +88,24 @@ pub fn peak_rss() -> Option<u64> {
 mod tests {
     use super::*;
 
-    /// Память и пик RSS есть и правдоподобны: пик не меньше выделенного и тронутого
-    /// буфера, физическая память больше пика.
+    /// The memory and the peak RSS are present and plausible: the peak is not less than the
+    /// allocated and touched buffer, the physical memory is more than the peak.
     #[test]
     fn memory_and_peak_are_plausible() {
         let memory = physical_memory().unwrap();
-        assert!(memory >= 256 << 20, "физическая память {memory}");
+        assert!(memory >= 256 << 20, "physical memory {memory}");
         let buffer = vec![1u8; 64 << 20];
         assert_eq!(buffer.iter().map(|&b| u64::from(b)).sum::<u64>(), 64 << 20);
         let peak = peak_rss().unwrap();
-        assert!(peak >= 64 << 20, "пик {peak}");
-        assert!(peak < memory, "пик {peak} больше памяти {memory}");
+        assert!(peak >= 64 << 20, "peak {peak}");
+        assert!(
+            peak < memory,
+            "peak {peak} is more than the memory {memory}"
+        );
         drop(buffer);
     }
 
-    /// Свободное место временной папки есть; нет пути — `None`.
+    /// The free space of the temporary folder is present; no path: `None`.
     #[test]
     fn free_space_of_temp_dir() {
         let free = free_space(&std::env::temp_dir()).unwrap();

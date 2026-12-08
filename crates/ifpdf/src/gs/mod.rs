@@ -16,6 +16,7 @@ pub mod proof;
 pub mod ps;
 pub mod raster;
 pub mod switches;
+pub mod txtwrite;
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -87,7 +88,7 @@ impl Streams {
     }
 }
 
-/// Вывод в stdout: `-`, `%stdout`, `%stdout%`.
+/// Output to stdout: `-`, `%stdout`, `%stdout%`.
 fn stdout_name(v: &str) -> bool {
     matches!(v, "-" | "%stdout" | "%stdout%")
 }
@@ -118,7 +119,7 @@ pub fn run(
     let all = match with_env(cmd.clone(), env) {
         Ok(all) => all,
         Err(env_error) => {
-            // Порядок проверок Р10: разбор раньше окружения.
+            // Order of the R10 checks: parsing before the environment.
             let e = parse::parse(&cmd, &mut read_args)
                 .err()
                 .unwrap_or(env_error);
@@ -187,7 +188,7 @@ pub fn run(
     }
     match result {
         Ok(()) => {
-            // Данные устройства в stdout (`-o -`) — после строк хода, как у gs.
+            // Device data to stdout (`-o -`) after the progress lines, as in gs.
             if !progress.data.is_empty() {
                 let _ = out.write_all(&progress.data);
                 let _ = out.flush();
@@ -202,8 +203,8 @@ fn read_args(path: &str) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| e.to_string())
 }
 
-/// `GS_OPTIONS` делится по пробелам и встаёт перед аргументами (`Use.html`; §2 G).
-/// Двойная кавычка в нём — `env.quote` (gs: «Unterminated quote», код 1).
+/// `GS_OPTIONS` is split on spaces and goes before the arguments (`Use.html`; §2 G).
+/// A double quote in it is `env.quote` (gs: 'Unterminated quote', code 1).
 fn with_env(args: Vec<String>, env: &GsEnv) -> Result<Vec<String>, CliError> {
     let Some(options) = env.options.as_deref() else {
         return Ok(args);
@@ -221,7 +222,7 @@ fn with_env(args: Vec<String>, env: &GsEnv) -> Result<Vec<String>, CliError> {
         .collect())
 }
 
-/// Раздел справки `pdfwrite` (Р12): строки `crate::pdfwrite::keys::KEYS`.
+/// The `pdfwrite` section of the help (R12): the lines `crate::pdfwrite::keys::KEYS`.
 fn pdfwrite_help() -> String {
     use crate::pdfwrite::keys::{KEYS, State};
     let mut s = String::from("pdfwrite switches (base: done by the pdfwrite pipeline):\n");
@@ -252,8 +253,8 @@ fn pdfwrite_help() -> String {
     s
 }
 
-/// Значения строки в справке: ` (value: …)`; любое значение — пусто (ревью диффа П2,
-/// п. 11: без отладочной печати Rust).
+/// Values of a help line: ` (value: …)`; any value — empty (diff review P2,
+/// item 11: without Rust debug printing).
 fn values(name: &str, when: switches::When) -> String {
     use switches::When;
     let s_key = spelled(name).starts_with("-s");
@@ -280,8 +281,8 @@ fn values(name: &str, when: switches::When) -> String {
     format!(" (value: {list})")
 }
 
-/// Как ключ пишется в справке: `-d`/`-s` по снимку справки gs; `-sstdout` — по
-/// `Use.html` («-sstdout=filename»), в снимке его нет.
+/// How a key is written in the help: `-d`/`-s` per the snapshot of the gs help; `-sstdout` per
+/// `Use.html` ('-sstdout=filename'), it is not in the snapshot.
 fn spelled(name: &str) -> String {
     match name {
         "r" | "g" => format!("-{name}"),
@@ -341,7 +342,7 @@ pub fn help() -> String {
         s.push_str(d);
     }
     s.push_str(
-        "\n\nSwitches (class on CMYK / RGB and gray devices; on nullpage output switches have no action):\n",
+        "\n\nSwitches (class on CMYK / RGB and gray devices; on nullpage, and on txtwrite except the page geometry switches, output switches have no action):\n",
     );
     let class = |c: Class| match c {
         Class::Supported => "supported",
@@ -382,13 +383,13 @@ pub fn help() -> String {
             .default
             .map(|(v, _)| format!("; gs default {v}"))
             .unwrap_or_default();
-        // Серые и строки отдельных устройств (бриф П5б, п. 5, 6).
+        // Gray devices and rows of separate devices (brief P5b, items 5, 6).
         let gray = row
             .gray
             .filter(|&g| g != row.rgb)
             .map(|g| format!("; on gray devices: {}", class(g)))
             .unwrap_or_default();
-        // Без цветопробы (brief S1-71 P2b, item 6).
+        // Without a colour proof (brief S1-71 P2b, item 6).
         let device = row
             .device
             .map(|(c, hint)| {
@@ -458,13 +459,13 @@ pub fn help() -> String {
          a page within 0.032 pt of a gs paper size, or of the -sPAPERSIZE, -dDEVICEWIDTHPOINTS, -dDEVICEWIDTH size without -dFIXEDMEDIA, -g or -dPDFFitPage, keeps its own size with a warning (gs resizes it to that size)\n  \
          pdfwrite with %d builds each page file from the whole input: on large files it is slower than gs\n  \
          tiff32nc, tiffscaled32, tiff64nc, psdcmyk, psdcmyk16 and jpegcmyk embed our output profile (ISO Coated v2 or -sOutputICCProfile), not the gs default profile\n  \
-         tiffsep, tiff32nc, tiffscaled32, tiff64nc, tiff24nc and tiffgray with more than one page need %d in the output name (gs: tiffsep writes page 1, the others a multi-page TIFF)\n  \
+         tiffsep, tiff32nc, tiffscaled32, tiff64nc, tiff24nc, tiffscaled24, tiffgray and tiffscaled8 with more than one page need %d in the output name (gs: tiffsep writes page 1, the others a multi-page TIFF)\n  \
          psdcmyk and psdcmyk16 with more than one page need %d in the output name, also with -o - (gs: an empty file, exit 0)\n  \
          psdcmyk and psdcmyk16: a side over 30000 px, more than 52 spot colours or a spot name over 255 bytes is an error before rendering (gs writes a file outside the PSD format)\n  \
          psdcmyk and psdcmyk16: every spot colour is a channel without -dMaxSpots (gs: 10 channels, the rest merged into CMYK); a spot colour declared but not painted has no channel (gs: an unnamed empty channel)\n  \
          psdcmyk and psdcmyk16: image resource sizes do not count the pad byte (gs counts it)\n  \
          jpegcmyk: -dQFactor is not applied (a warning); the quality is -dJPEGQ, 75 by default\n  \
-         -dDownScaleFactor above 8 is an error before rendering (gs: a garbage page, exit 0); so are -r below N (gs: TIFF resolution 0/1) and a page side shorter than N pixels (gs: a broken file, exit 0)\n  \
+         -dDownScaleFactor above 8 is an error before rendering (gs: a garbage page, exit 0); so are -r below N (gs: TIFF resolution 0/1) and a page side shorter than N pixels (gs on the CMYK devices: a broken file, exit 0); tiffscaled8 and tiffscaled24 find a short side after that page is rendered and leave no file\n  \
          -dDownScaleFactor with -r not divisible by N: the TIFF resolution is r/N to 1/1000 (gs: the whole part of r/N)\n  \
          tiffsep, tiff32nc and tiffscaled32 output and plate names longer than 255 bytes are errors before rendering (gs writes them as is); * ? \" < > | are written as in gs\n  \
          pdfwrite: an output name that gs refuses (** after %d is replaced by *) leaves no file (gs keeps the first page file)\n  \

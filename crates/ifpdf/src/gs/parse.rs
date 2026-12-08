@@ -117,7 +117,7 @@ pub const NAME_KEYS: [&str; 4] = [
 /// on `pdfwrite` gs gives 255 (§2 H) — a refusal by a row of the `pdfwrite` table (P2).
 pub const SLASH_ERROR_KEYS: [&str; 2] = ["PDFSETTINGS", "Overprint"];
 
-/// Ключи не на `-d`/`-s` без действия, молча (Р2; §2 E; замер П1, шаг 0).
+/// Keys not of the form `-d`/`-s` have no effect, silently (R2; §2 E; measurement P1, step 0).
 const SILENT_PREFIXES: [&str; 9] = [
     "--permit-file-read=",
     "--permit-file-write=",
@@ -137,7 +137,7 @@ pub const REPAIR: &str = "--repair";
 /// `Resources::parse_memory` (`4GiB`, `512MiB`).
 pub const MEMORY: &str = "--memory";
 
-/// Вложенность `@`-файлов.
+/// Nesting of `@` files.
 const AT_FILE_NESTING: usize = 16;
 
 /// The reader of an `@` file: a path to text.
@@ -196,7 +196,7 @@ pub fn parse(args: &[String], read: ReadArgs<'_>) -> Result<Vec<Item>, CliError>
                 ps = Some(Vec::new());
                 continue;
             }
-            // Голый `-f` — только конец `-c` (§2 C).
+            // A bare `-f` is only the end of `-c` (§2 C).
             "-f" => continue,
             "-o" => {
                 let Some((file, _)) = queue.pop_front() else {
@@ -235,8 +235,8 @@ pub fn parse(args: &[String], read: ReadArgs<'_>) -> Result<Vec<Item>, CliError>
     Ok(items)
 }
 
-/// Аргументы одного `-c`: синтаксис токенов — на этапе разбора, до окружения и
-/// устройства (Р10; ревью диффа П1, п. 6). Класс — в плане по порядку строки (Р6).
+/// Arguments of one `-c`: token syntax at the parse stage, before the environment and the
+/// device (R10; diff review P1, item 6). The class is in the plan, in line order (R6).
 fn postscript(args: Vec<String>) -> Result<Item, CliError> {
     ps::tokens(&args.join(" "))?;
     Ok(Item::PostScript(args))
@@ -251,7 +251,7 @@ fn output(raw: &str, file: String) -> Item {
     })
 }
 
-/// Один ключ, начинающийся с `-`, кроме `-`, `-c`, `-f…`, `-o…`, `-q`.
+/// One key beginning with `-`, except `-`, `-c`, `-f…`, `-o…`, `-q`.
 fn switch(arg: &str) -> Result<Switch, CliError> {
     let simple = |form: Form, name: &str| Switch {
         raw: arg.to_owned(),
@@ -260,14 +260,14 @@ fn switch(arg: &str) -> Result<Switch, CliError> {
         form,
     };
     if let Some(rest) = arg.strip_prefix("--") {
-        // Точное слово (решение 2026-12-04 «Drop-in — совместимость в одну сторону»).
+        // The exact word (decision 2026-12-04 'Drop-in — compatibility in one direction').
         if arg == REPAIR {
             return Ok(Switch {
                 value: Value::Bool(true),
                 ..simple(Form::Repair, "repair")
             });
         }
-        // Неверный размер или ключ без значения — отказ, как у неверного значения `-d`.
+        // A wrong size or a key without a value is a refusal, like a wrong `-d` value.
         if arg == MEMORY || arg.starts_with("--memory=") {
             let bytes = arg
                 .strip_prefix("--memory=")
@@ -311,8 +311,8 @@ fn switch(arg: &str) -> Result<Switch, CliError> {
                 Some((x, y)) => (number(x), number(y)),
                 None => (number(rest), number(rest)),
             };
-            // Меньше 1 — ошибка значения на любом устройстве (замер: gs при `-r0`,
-            // `-r0.5`, `-r-1` — код 255, и на `pdfwrite`; бриф S1-78 П2а, п. 5).
+            // Less than 1 is a value error on any device (measurement: gs at `-r0`,
+            // `-r0.5`, `-r-1` gives code 255, on `pdfwrite` too; brief S1-78 P2a, item 5).
             match (x, y) {
                 (Some(x), Some(y)) if x >= 1.0 && y >= 1.0 => Ok(Switch {
                     raw: arg.to_owned(),
@@ -344,7 +344,7 @@ fn switch(arg: &str) -> Result<Switch, CliError> {
     }
 }
 
-/// `-dИмя[=знач]`, `-sИмя=знач`; `#` равно `=`.
+/// `-dName[=value]`, `-sName=value`; `#` equals `=`.
 fn define(arg: &str, rest: &str, form: Form) -> Result<Switch, CliError> {
     let (name, value) = match rest.find(['=', '#']) {
         Some(i) => (&rest[..i], Some(&rest[i + 1..])),
@@ -392,7 +392,7 @@ fn define(arg: &str, rest: &str, form: Form) -> Result<Switch, CliError> {
     })
 }
 
-/// Число PostScript-формы: целое или вещественное (`300.000000`, `1e2`).
+/// A PostScript-form number: integer or real (`300.000000`, `1e2`).
 fn number(s: &str) -> Option<f64> {
     let ok = !s.is_empty()
         && s.chars()
@@ -445,13 +445,13 @@ pub fn split_quoted(text: &str) -> Option<Vec<String>> {
 mod tests {
     use super::*;
 
-    /// Ч4 S1-75 П3: `--memory=<размер>` — байты по `Resources::parse_memory`; неверный размер
-    /// и ключ без значения — отказ `switch.value`, как у неверного значения `-d`.
+    /// Ch4 S1-75 P3: `--memory=<size>` — bytes by `Resources::parse_memory`; a wrong size
+    /// and a key without a value are a `switch.value` refusal, like a wrong `-d` value.
     #[test]
     fn memory_switch() {
         for (size, bytes) in [("4GiB", 4u64 << 30), ("512MiB", 512 << 20), ("1000", 1000)] {
             let arg = format!("--memory={size}");
-            let parsed = switch(&arg).expect("ключ");
+            let parsed = switch(&arg).expect("key");
             assert_eq!(parsed.form, Form::Memory, "{arg}");
             assert_eq!(parsed.value.int(), i64::try_from(bytes).ok(), "{arg}");
             assert_eq!(

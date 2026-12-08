@@ -1,4 +1,4 @@
-//! П3: `tiffsep`, `tiff32nc`, `pamcmyk32`, `inkcov`, `ink_cov` (бриф S1-47, К2–К5).
+//! P3: `tiffsep`, `tiff32nc`, `pamcmyk32`, `inkcov`, `ink_cov` (brief S1-47, K2–K5).
 mod common;
 
 use std::collections::BTreeMap;
@@ -11,19 +11,20 @@ use ifpdf_separate::{CompositeFormat, Compression, Options, Separate};
 
 const GS: &str = gsref::manifest::DEFAULT_GS;
 
-/// Сверка с gs — только на macOS (кег `gsref`), как у прочих стендов.
+/// The check against gs is only on macOS (the `gsref` keg), as for the other stands.
 fn without_gs(test: &str) -> bool {
     let skip =
         !cfg!(target_os = "macos") || std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1");
     if skip {
-        eprintln!("{test}: сверка с gs пропущена — gs только на macOS");
+        eprintln!("{test}: the check against gs is skipped — gs only on macOS");
     }
     skip
 }
 
-/// Две страницы 72 × 36 pt (синтетика `sp.pdf` замера П3): стр. 1 — K на всю страницу и C
-/// 30 × 10 pt; стр. 2 — C на всю страницу, затем Gold 1 (`C1 [0 0.2 0.8 0.1]`) 24 × 24 pt
-/// с `/OP true` (под ним C по стандарту и у gs выбит: запасное CMYK, все компоненты).
+/// Two pages of 72 × 36 pt (synthetic `sp.pdf` of measurement P3): page 1 — K over the whole page
+/// and C 30 × 10 pt; page 2 — C over the whole page, then Gold 1 (`C1 [0 0.2 0.8 0.1]`) 24 × 24 pt
+/// with `/OP true` (under it C is knocked out, by the standard and in gs: the alternate CMYK, all
+/// components).
 fn spot_pdf() -> Vec<u8> {
     let contents = [
         "0 0 0 1 k 0 0 72 36 re f 1 0 0 0 k 10 10 30 10 re f",
@@ -53,12 +54,12 @@ fn spot_pdf() -> Vec<u8> {
 
 fn files(d: &Path) -> BTreeMap<String, Vec<u8>> {
     std::fs::read_dir(d)
-        .expect("папка")
-        .map(|e| e.expect("запись"))
+        .expect("folder")
+        .map(|e| e.expect("record"))
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            (name, std::fs::read(e.path()).expect("файл"))
+            (name, std::fs::read(e.path()).expect("file"))
         })
         .filter(|(n, _)| n != "sp.pdf")
         .collect()
@@ -68,19 +69,19 @@ fn run(d: &Path, args: &[&str]) -> std::process::Output {
     call(&bin(), args, d)
 }
 
-/// Отсчёты PAM: (ширина, высота, данные) каждого изображения подряд.
+/// PAM samples: (width, height, data) of every image in a row.
 fn pams(mut b: &[u8]) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     while !b.is_empty() {
         let end = b.windows(7).position(|w| w == b"ENDHDR\n").expect("ENDHDR") + 7;
-        let head = String::from_utf8(b[..end].to_vec()).expect("заголовок");
+        let head = String::from_utf8(b[..end].to_vec()).expect("header");
         let field = |k: &str| -> usize {
             head.lines()
                 .find_map(|l| l.strip_prefix(k))
-                .expect("поле")
+                .expect("field")
                 .trim()
                 .parse()
-                .expect("число")
+                .expect("number")
         };
         let size = field("WIDTH ") * field("HEIGHT ") * 4;
         let head: String = head
@@ -94,7 +95,7 @@ fn pams(mut b: &[u8]) -> Vec<(String, Vec<u8>)> {
     out
 }
 
-/// Запись краски и имя пластины по правилу gs (Р4; замер П1, шаг 0: таблица имён).
+/// The ink record and the plate name by the gs rule (R4; measurement P1, step 0: the name table).
 #[test]
 fn names_by_gs_rule() {
     assert_eq!(ink_record(b"Cyan"), "Cyan");
@@ -112,12 +113,12 @@ fn names_by_gs_rule() {
     assert_eq!(plate_name("o001.tif", "Gold"), "o001(Gold).tif");
 }
 
-/// К2: имена и число файлов `tiffsep` — §1, §2 E (`out%d`, `.TIF`, `%03d`); два входа —
-/// номер сквозной; ключ входа после входа.
+/// K2: names and number of `tiffsep` files — §1, §2 E (`out%d`, `.TIF`, `%03d`); two inputs —
+/// the number runs through; an input key after an input.
 #[test]
 fn k2_tiffsep_names() {
     let d = dir("k2_names");
-    std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("вход");
+    std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("input");
     let cases: [(&[&str], &[&str]); 3] = [
         (
             &["-q", "-sDEVICE=tiffsep", "-r72", "-o", "out%d", "sp.pdf"],
@@ -181,7 +182,7 @@ fn k2_tiffsep_names() {
     ];
     for (args, want) in cases {
         let d = dir("k2_names_case");
-        std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("вход");
+        std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("input");
         let out = run(&d, args);
         assert!(
             out.status.success(),
@@ -193,15 +194,16 @@ fn k2_tiffsep_names() {
     }
 }
 
-/// К3: пластины и композит `tiffsep` из CLI побайтно равны файлам `separate` той же
-/// страницы и dpi; композит `tiff32nc` — композиту `separate` с теми же `unavailable`
-/// (все плашки страницы), без сжатия и с тегом ICC; данные `pamcmyk32` — полоса того же
-/// композита (TIFF без сжатия: одна полоса сразу за заголовком в 8 байт).
+/// K3: the `tiffsep` plates and composite from the CLI are byte-equal to the `separate` files of
+/// the same page and dpi; the `tiff32nc` composite equals the `separate` composite with the same
+/// `unavailable` (all spot inks of the page), without compression and with an ICC tag; the
+/// `pamcmyk32` data are a strip of the same composite (an uncompressed TIFF: one strip right after
+/// the 8-byte header).
 #[test]
 fn k3_equals_separate() {
     let d = dir("k3");
     let pdf = spot_pdf();
-    std::fs::write(d.join("sp.pdf"), &pdf).expect("вход");
+    std::fs::write(d.join("sp.pdf"), &pdf).expect("input");
     let out = run(
         &d,
         &["-q", "-sDEVICE=tiffsep", "-r72", "-o", "t%d.tif", "sp.pdf"],
@@ -228,7 +230,7 @@ fn k3_equals_separate() {
             let name = plate_name(&format!("t{page}.tif"), &ink_record(plate.ink.as_bytes()));
             assert_eq!(sink.take(&plate.file).as_ref(), ours.get(&name), "{name}");
         }
-        let composite = data.composite.as_ref().expect("композит");
+        let composite = data.composite.as_ref().expect("composite");
         assert_eq!(
             sink.take(composite).as_ref(),
             ours.get(&format!("t{page}.tif"))
@@ -236,7 +238,7 @@ fn k3_equals_separate() {
     }
 
     let d = dir("k3_composite");
-    std::fs::write(d.join("sp.pdf"), &pdf).expect("вход");
+    std::fs::write(d.join("sp.pdf"), &pdf).expect("input");
     let out = run(
         &d,
         &["-q", "-sDEVICE=tiff32nc", "-r72", "-o", "c%d.tif", "sp.pdf"],
@@ -252,7 +254,7 @@ fn k3_equals_separate() {
     );
     assert!(pam.status.success());
     let pam = pams(&pam.stdout);
-    assert_eq!(pam.len(), 2, "без %d — изображения подряд");
+    assert_eq!(pam.len(), 2, "without %d — images in a row");
     let ours = files(&d);
     let spots: [&[&[u8]]; 2] = [&[], &[b"Gold"]];
     for page in 1..=2u32 {
@@ -274,30 +276,30 @@ fn k3_equals_separate() {
             .run(&doc, &options, &sink, ifpdf_host::Resources::default())
             .expect("separate");
         assert!(done.data.pages[0].plates.is_empty());
-        let want = sink.take(done.data.pages[0].composite.as_ref().expect("композит"));
+        let want = sink.take(done.data.pages[0].composite.as_ref().expect("composite"));
         let got = ours.get(&format!("c{page}.tif")).expect("tiff32nc");
-        assert_eq!(Some(got), want.as_ref(), "стр. {page}");
+        assert_eq!(Some(got), want.as_ref(), "page {page}");
         let strip = &got[8..8 + 72 * 36 * 4];
-        assert_eq!(pam[page as usize - 1].1, strip, "PAM стр. {page}");
+        assert_eq!(pam[page as usize - 1].1, strip, "PAM page {page}");
         assert_eq!(
             pam[page as usize - 1].0,
             "P7\nWIDTH 72\nHEIGHT 36\nDEPTH 4\nMAXVAL 255\nTUPLTYPE CMYK\nENDHDR\n"
         );
     }
-    // Плашка через запасное (Р3; §2 F: gs — (0, 51, 204, 25)); под `/OP` C выбит, как у gs
-    // (замер П3). С пустым `unavailable` C остался бы на пластине Cyan.
+    // A spot ink via the alternate (R3; §2 F: gs — (0, 51, 204, 25)); under `/OP` C is knocked out,
+    // as in gs (measurement P3). With an empty `unavailable` C would stay on the Cyan plate.
     let px = |x: usize, y: usize| pam[1].1[(y * 72 + x) * 4..(y * 72 + x) * 4 + 4].to_vec();
     assert_eq!(px(5, 30), [0, 51, 204, 25]);
     assert_eq!(px(40, 10), [255, 0, 0, 0]);
 }
 
-/// К4, ворота 1: число `inkcov`/`ink_cov` — формула по нашему композиту; формат строки —
-/// замер П3 (`%8.5f` через пробел, ` CMYK OK`). Ворота 2 — gs на той же синтетике (края
-/// на сетке пикселя при 72 dpi, на 75 dpi — правило половины вверх).
+/// K4, gate 1: the `inkcov`/`ink_cov` number is the formula on our composite; the line format —
+/// measurement P3 (`%8.5f` separated by spaces, ` CMYK OK`). Gate 2 — gs on the same synthetics
+/// (edges on the pixel grid at 72 dpi, at 75 dpi — the half-up rule).
 #[test]
 fn k4_coverage() {
     let d = dir("k4");
-    std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("вход");
+    std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("input");
     for (dev, r) in [
         ("inkcov", None),
         ("ink_cov", None),
@@ -325,12 +327,12 @@ fn k4_coverage() {
             .map(|(h, data)| {
                 let mut b = h.clone().into_bytes();
                 b.extend_from_slice(data);
-                coverage(&b, dev == "ink_cov").expect("покрытие")
+                coverage(&b, dev == "ink_cov").expect("coverage")
             })
             .collect();
         assert_eq!(String::from_utf8_lossy(&line.stdout), want, "{dev} {r:?}");
-        // Ворота 2 на CI — по записанным строкам gs 10.08.0 (замер П3, часть 2: правки по
-        // ревью диффа П3; в таблице части 1 у стр. 2 ошибочно C = 0).
+        // Gate 2 on CI — by the recorded gs 10.08.0 lines (measurement P3, part 2: edits from the
+        // diff review P3; in the table of part 1 page 2 wrongly has C = 0).
         let recorded = match (dev, r) {
             ("inkcov", None) => Some(
                 " 0.12351  0.00000  0.00000  0.85018 CMYK OK\n \
@@ -346,16 +348,16 @@ fn k4_coverage() {
             assert_eq!(
                 String::from_utf8_lossy(&line.stdout),
                 g,
-                "записано с gs: {dev} {r:?}"
+                "recorded with gs: {dev} {r:?}"
             );
         }
         if !without_gs("k4_coverage") {
-            gsref::manifest::verify(Path::new(GS)).expect("манифест gs");
+            gsref::manifest::verify(Path::new(GS)).expect("gs manifest");
             let g = call(Path::new(GS), &cov, &d);
             assert_eq!(String::from_utf8_lossy(&g.stdout), want, "gs: {dev} {r:?}");
         }
     }
-    // Без `%d` строки подряд в один файл, с `%d` — файл на страницу (Р7).
+    // Without `%d` lines in a row into one file, with `%d` a file per page (R7).
     let out = run(&d, &["-q", "-sDEVICE=inkcov", "-o", "cov.txt", "sp.pdf"]);
     assert!(out.status.success());
     let one = std::fs::read_to_string(d.join("cov.txt")).expect("cov.txt");
@@ -367,12 +369,13 @@ fn k4_coverage() {
     assert_eq!(one, two);
 }
 
-/// К5, Р7, Р10: несколько страниц без `%d` у TIFF-устройств и stdout у них — ошибка до
-/// рендера, ничего не записано; без `-q` строки хода в stdout; два запуска — те же байты.
+/// K5, R7, R10: several pages without `%d` for TIFF devices and stdout for them — an error before
+/// the render, nothing written; without `-q` the progress lines on stdout; two runs — the same
+/// bytes.
 #[test]
 fn k5_codes_and_determinism() {
     let d = dir("k5");
-    std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("вход");
+    std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("input");
     for dev in ["tiffsep", "tiff32nc"] {
         let device = format!("-sDEVICE={dev}");
         let out = run(&d, &["-q", &device, "-o", "x.tif", "sp.pdf"]);
@@ -381,7 +384,7 @@ fn k5_codes_and_determinism() {
         let out = run(&d, &["-q", &device, "-o", "-", "sp.pdf"]);
         assert_eq!(out.status.code(), Some(1));
         assert!(out.stdout.is_empty());
-        assert!(files(&d).is_empty(), "{dev}: ничего не записано");
+        assert!(files(&d).is_empty(), "{dev}: nothing is written");
     }
     let out = run(&d, &["-sDEVICE=inkcov", "-o", "c.txt", "sp.pdf"]);
     let text = String::from_utf8_lossy(&out.stdout);
@@ -391,7 +394,7 @@ fn k5_codes_and_determinism() {
         let mut seen = Vec::new();
         for threads in ["-dNumRenderingThreads=1", "-dNumRenderingThreads=4"] {
             let d = dir("k5_det");
-            std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("вход");
+            std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("input");
             let out = run(&d, &["-q", &device, threads, "-o", "d%d.out", "sp.pdf"]);
             assert!(
                 out.status.success(),
@@ -404,9 +407,9 @@ fn k5_codes_and_determinism() {
     }
 }
 
-/// BPC в режиме gs (Р5): страница DeviceRGB с `-sOutputICCProfile` (CMYK) — без ключа как
-/// `-dBlackPtComp=1` (правило gs при RelativeColorimetric), `=0` — другой пиксель тени;
-/// пиксель — как записан с gs 10.08.0 (замер П3, профили движка обеим программам) ±1.
+/// BPC in gs mode (R5): a DeviceRGB page with `-sOutputICCProfile` (CMYK) — without the key as
+/// `-dBlackPtComp=1` (the gs rule at RelativeColorimetric), `=0` — another shadow pixel; the pixel
+/// — as recorded with gs 10.08.0 (measurement P3, the engine's profiles to both programs) ±1.
 #[test]
 fn bpc_explicit() {
     let d = dir("bpc");
@@ -420,7 +423,7 @@ fn bpc_explicit() {
             content.len()
         ),
     ];
-    std::fs::write(d.join("rgb.pdf"), common::raw_pdf(&objs)).expect("вход");
+    std::fs::write(d.join("rgb.pdf"), common::raw_pdf(&objs)).expect("input");
     let profiles = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ifpdf-color/profiles");
     let out = format!(
         "-sOutputICCProfile={}",
@@ -460,7 +463,7 @@ fn bpc_explicit() {
     assert!(near(&off, [207, 205, 183, 238]), "{off:?}");
 }
 
-/// Страница 72 × 36 pt с плашками `names` по порядку (полосы равной ширины).
+/// A 72 × 36 pt page with the spot inks `names` in order (strips of equal width).
 fn spots_pdf(names: &[&str]) -> Vec<u8> {
     let w = 72 / names.len();
     let mut content = String::new();
@@ -485,17 +488,17 @@ fn spots_pdf(names: &[&str]) -> Vec<u8> {
     common::page_pdf(&content, &format!("/ColorSpace << {spaces}>>"), "", "", &[])
 }
 
-/// Имена пластин против gs (замер П3, P3-C): совпадение с процессной без учёта регистра —
-/// номер плашки на странице с 0; `* ? " < > |` — как есть. Совпадение двух плашек без
-/// учёта регистра — наименьший новый номер (сознательное отличие: у gs одно имя, и на томе
-/// без учёта регистра пластина затирается). Имя длиннее 255 байт — код 1 до рендера,
-/// ничего не записано.
+/// Plate names against gs (measurement P3, P3-C): a case-insensitive match with a process ink — the
+/// spot ink number on the page from 0; `* ? " < > |` as is. A case-insensitive match of two spot
+/// inks — the smallest new number (a deliberate difference: gs has one name, and on a
+/// case-insensitive volume the plate is overwritten). A name longer than 255 bytes — code 1 before
+/// the render, nothing written.
 #[test]
 fn p3_plate_names() {
     let cases: [(&[&str], &[&str]); 4] = [
         (&["cyan", "Black0", "BLACK"], &["BLACK2", "Black0", "cyan0"]),
-        // Номер не совпадает с записью другой краски страницы (ревью диффа П3, п. 1): у
-        // gs `(GOLD0).tif` — краска `GOLD0`, у нас тоже.
+        // The number does not match the entry of another ink of the page (diff review P3, item 1):
+        // in gs `(GOLD0).tif` is the ink `GOLD0`, in ours too.
         (&["Gold", "GOLD", "GOLD0"], &["GOLD0", "GOLD1", "Gold"]),
         (&["YELLOW", "Yellow0"], &["YELLOW00", "Yellow0"]),
         (
@@ -505,7 +508,7 @@ fn p3_plate_names() {
     ];
     for (inks, want) in cases {
         let d = dir("p3_names");
-        std::fs::write(d.join("sp.pdf"), spots_pdf(inks)).expect("вход");
+        std::fs::write(d.join("sp.pdf"), spots_pdf(inks)).expect("input");
         let o = run(
             &d,
             &["-q", "-sDEVICE=tiffsep", "-r72", "-o", "n.tif", "sp.pdf"],
@@ -521,12 +524,12 @@ fn p3_plate_names() {
         let got: Vec<String> = files(&d).into_keys().collect();
         assert_eq!(got, expect, "{inks:?}");
     }
-    // `* ? " < > |` в имени плашки пишутся, как у gs (P3-C; бриф П6б, п. 1 (в)); на Windows
-    // отказ ОС — ошибка вывода.
+    // `* ? " < > |` in a spot ink name are written, as in gs (P3-C; brief P6b, item 1 (v)); on
+    // Windows an OS refusal is an output error.
     if cfg!(unix) {
         for ink in ["A*B", "Q?R", "S\"T", "L<M", "G>H", "P|Q"] {
             let d = dir("p6b_name_chars");
-            std::fs::write(d.join("sp.pdf"), spots_pdf(&[ink])).expect("вход");
+            std::fs::write(d.join("sp.pdf"), spots_pdf(&[ink])).expect("input");
             let o = run(
                 &d,
                 &["-q", "-sDEVICE=tiffsep", "-r9", "-o", "n.tif", "sp.pdf"],
@@ -534,14 +537,15 @@ fn p3_plate_names() {
             assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
             assert!(d.join(format!("n({ink}).tif")).exists(), "{ink}");
         }
-        // Знаки в имени выхода — так же у `tiffsep` и `tiff32nc`.
+        // Characters in the output name — the same for `tiffsep` and `tiff32nc`.
         for device in ["tiffsep", "tiff32nc"] {
             for c in ['*', '?', '"', '<', '>', '|'] {
                 let d = dir("p6b_out_chars");
                 let k = common::page_pdf("0 0 0 1 k 0 0 9 9 re f", "", "", "", &[]);
-                std::fs::write(d.join("k.pdf"), k).expect("вход");
+                std::fs::write(d.join("k.pdf"), k).expect("input");
                 let dev = format!("-sDEVICE={device}");
-                // `*` вплотную к номеру — отказ `output.name` (замер Д2), поэтому `a*b%d`.
+                // `*` right next to the number is an `output.name` refusal (measurement D2), hence
+                // `a*b%d`.
                 let stem = if c == '*' {
                     "a*b".to_owned()
                 } else {
@@ -558,15 +562,15 @@ fn p3_plate_names() {
             }
         }
     }
-    // Имя длиннее 255 байт — `output.name`, код 1; плашка на стр. 2: стр. 1 без плашек не
-    // рисуется и не записана (проверка до рендера).
+    // A name longer than 255 bytes — `output.name`, code 1; a spot ink on page 2: page 1 without
+    // spot inks is not drawn and not written (the check is before the render).
     let long = "L".repeat(250);
     {
         let ink = long.as_str();
         let d = dir("p3_bad_name");
-        std::fs::write(d.join("sp.pdf"), spots_pdf(&[ink])).expect("вход");
+        std::fs::write(d.join("sp.pdf"), spots_pdf(&[ink])).expect("input");
         let k = common::page_pdf("0 0 0 1 k 0 0 9 9 re f", "", "", "", &[]);
-        std::fs::write(d.join("k.pdf"), k).expect("вход");
+        std::fs::write(d.join("k.pdf"), k).expect("input");
         let args = [
             "-sDEVICE=tiffsep",
             "-r72",
@@ -579,7 +583,7 @@ fn p3_plate_names() {
         assert_eq!(o.status.code(), Some(1), "{ink}");
         let err = String::from_utf8_lossy(&o.stderr);
         assert!(err.contains("output.name"), "{err}");
-        // До рендера: ни одной строки хода `Page N` (без `-q`).
+        // Before the render: not a single `Page N` progress line (without `-q`).
         let out = String::from_utf8_lossy(&o.stdout);
         assert!(
             !out.contains("Page ") && !err.contains("Page "),
@@ -588,10 +592,10 @@ fn p3_plate_names() {
         let left: Vec<String> = files(&d).into_keys().filter(|f| f != "k.pdf").collect();
         assert!(left.is_empty(), "{ink}: {left:?}");
     }
-    // `tiff32nc`: имя композита — так же до рендера (ревью диффа П3, п. 4).
+    // `tiff32nc`: the composite name — likewise before the render (diff review P3, item 4).
     let d = dir("p3_bad_name_nc");
     let k = common::page_pdf("0 0 0 1 k 0 0 9 9 re f", "", "", "", &[]);
-    std::fs::write(d.join("k.pdf"), k).expect("вход");
+    std::fs::write(d.join("k.pdf"), k).expect("input");
     let out = format!("a?{}%d.tif", "L".repeat(250));
     let o = run(
         &d,
@@ -609,8 +613,8 @@ fn p3_plate_names() {
     );
 }
 
-/// `-dNoUserUnit` на растре: страница с `/UserUnit 2` рисуется как та же страница без
-/// него (Р5; ревью диффа П1, п. 4); без ключа — вдвое больше.
+/// `-dNoUserUnit` on a raster: a page with `/UserUnit 2` is drawn as the same page without
+/// it (R5; diff review P1, item 4); without the key — twice as large.
 #[test]
 fn p3_no_user_unit() {
     let d = dir("p3_uu");
@@ -619,12 +623,12 @@ fn p3_no_user_unit() {
         d.join("uu.pdf"),
         common::page_pdf(content, "", "/UserUnit 2", "", &[]),
     )
-    .expect("вход");
+    .expect("input");
     std::fs::write(
         d.join("plain.pdf"),
         common::page_pdf(content, "", "", "", &[]),
     )
-    .expect("вход");
+    .expect("input");
     let pam = |args: &[&str]| -> Vec<u8> {
         let mut all = vec!["-q", "-sDEVICE=pamcmyk32", "-r72", "-o", "-"];
         all.extend_from_slice(args);
@@ -638,13 +642,13 @@ fn p3_no_user_unit() {
     assert_eq!(pam(&["-dNoUserUnit=false", "uu.pdf"]), with);
 }
 
-/// Страница: слева DeviceRGB, справа DeviceCMYK; output intents — (профиль, N, имя).
+/// A page: DeviceRGB on the left, DeviceCMYK on the right; output intents — (profile, N, name).
 fn intents_pdf(intents: &[(&str, u32, &str)]) -> Vec<u8> {
     let profiles = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut extra = Vec::new();
     let mut refs = String::new();
     for (i, (path, n, id)) in intents.iter().enumerate() {
-        let bytes = std::fs::read(profiles.join(path)).expect("профиль");
+        let bytes = std::fs::read(profiles.join(path)).expect("profile");
         let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         extra.push(common::stream(
             &format!("/N {n} /Filter /ASCIIHexDecode"),
@@ -670,10 +674,10 @@ const PSO: &str = "ifpdf-icc/tests/fixtures/icc/PSO_Uncoated_ISO12647_bas.ICC";
 const ISO: &str = "ifpdf-color/profiles/ISOcoated_v2_bas.ICC";
 const SRGB: &str = "ifpdf-color/profiles/sRGB.icc";
 
-/// `-dUsePDFX3Profile` (`cond::intent`, Р5): профиль выбранного намерения — профиль вывода и
-/// источник DeviceCMYK, как у gs (замер П3, P3-A): без числа и `=0` — первое, `=1` —
-/// второе, номер за концом — умолчание; `-sDefaultCMYKProfile` слабее; `-sUseOutputIntent`
-/// не действует. Намерение не CMYK и с `-sOutputICCProfile` — код 1.
+/// `-dUsePDFX3Profile` (`cond::intent`, R5): the profile of the selected intent is the output
+/// profile and the source of DeviceCMYK, as in gs (measurement P3, P3-A): without a number and `=0`
+/// — the first, `=1` — the second, a number past the end — the default; `-sDefaultCMYKProfile` is
+/// weaker; `-sUseOutputIntent` has no effect. A non-CMYK intent with `-sOutputICCProfile` — code 1.
 #[test]
 fn p3_output_intent() {
     let d = dir("p3_oi");
@@ -681,9 +685,9 @@ fn p3_output_intent() {
         d.join("oi2.pdf"),
         intents_pdf(&[(PSO, 4, "PSOU"), (ISO, 4, "ISOC")]),
     )
-    .expect("вход");
-    std::fs::write(d.join("rgb.pdf"), intents_pdf(&[(SRGB, 3, "sRGB")])).expect("вход");
-    std::fs::write(d.join("none.pdf"), intents_pdf(&[])).expect("вход");
+    .expect("input");
+    std::fs::write(d.join("rgb.pdf"), intents_pdf(&[(SRGB, 3, "sRGB")])).expect("input");
+    std::fs::write(d.join("none.pdf"), intents_pdf(&[])).expect("input");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let pso = root.join(PSO).display().to_string();
     let iso = root.join(ISO).display().to_string();
@@ -749,12 +753,12 @@ fn p3_output_intent() {
     );
 }
 
-/// `-dMaxSpots` (`cond::spots`, Р5; по странице — §3 C): N меньше числа плашек выбранной
-/// страницы — код 1, ничего не записано; страница без плашек или N не меньше — код 0.
+/// `-dMaxSpots` (`cond::spots`, R5; per page — §3 C): N less than the number of spot inks of the
+/// selected page — code 1, nothing written; a page without spot inks or N not less — code 0.
 #[test]
 fn p3_max_spots() {
     let d = dir("p3_maxspots");
-    std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("вход");
+    std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("input");
     let code = |keys: &[&str]| {
         let mut all = vec!["-q", "-sDEVICE=tiffsep", "-r72"];
         all.extend_from_slice(keys);
@@ -762,7 +766,7 @@ fn p3_max_spots() {
         let o = run(&d, &all);
         let written = files(&d).len();
         for f in files(&d).keys() {
-            std::fs::remove_file(d.join(f)).expect("удалить");
+            std::fs::remove_file(d.join(f)).expect("delete");
         }
         (o.status.code(), written)
     };
@@ -771,13 +775,46 @@ fn p3_max_spots() {
     assert_eq!(code(&["-dMaxSpots=1"]), (Some(0), 11));
 }
 
-/// Профиль ключа другого пространства на CMYK-устройстве — `profile.space`, код 1 до
-/// рендера, ничего не записано (ревью диффа П3, п. 3; gs — код 0); профиль своего
-/// пространства — код 0.
+/// A file condition is answered for each input by its own file information (S1-87-P2, K7): the
+/// first input has no spot inks, the second has one; `-dMaxSpots=0` refuses the run and names the
+/// second input, nothing written.
+#[test]
+fn conditions_follow_each_input() {
+    let d = dir("conditions_each_input");
+    let plain = common::page_pdf("0 0 1 0 k 0 0 72 36 re f", "", "", "", &[]);
+    std::fs::write(d.join("plain.pdf"), plain).expect("input");
+    std::fs::write(d.join("gold.pdf"), spots_pdf(&["Gold"])).expect("input");
+    let o = run(
+        &d,
+        &[
+            "-q",
+            "-sDEVICE=tiffsep",
+            "-r72",
+            "-dMaxSpots=0",
+            "-o",
+            "m%d.tif",
+            "plain.pdf",
+            "gold.pdf",
+        ],
+    );
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("gold.pdf"), "{err}");
+    assert!(!err.contains("plain.pdf"), "{err}");
+    let tifs = files(&d)
+        .into_keys()
+        .filter(|n| n.ends_with(".tif"))
+        .count();
+    assert_eq!(tifs, 0);
+}
+
+/// A profile of another space given by a key on a CMYK device — `profile.space`, code 1 before the
+/// render, nothing written (diff review P3, item 3; gs — code 0); a profile of its own space —
+/// code 0.
 #[test]
 fn p3_profile_space() {
     let d = dir("p3_space");
-    std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("вход");
+    std::fs::write(d.join("sp.pdf"), spot_pdf()).expect("input");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let srgb = root.join(SRGB).display().to_string();
     let iso = root.join(ISO).display().to_string();
@@ -810,7 +847,7 @@ fn p3_profile_space() {
         let err = String::from_utf8_lossy(&o.stderr);
         let written = files(&d);
         for f in written.keys() {
-            std::fs::remove_file(d.join(f)).expect("удалить");
+            std::fs::remove_file(d.join(f)).expect("delete");
         }
         if ok {
             assert!(o.status.success(), "{switch}: {err}");

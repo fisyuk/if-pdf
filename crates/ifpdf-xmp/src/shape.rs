@@ -1,16 +1,16 @@
-//! Вид RDF пакета XMP (ISO 16684-1:2012, §7.4, §7.9.2.5; бриф S1-60 П2а, Т32): один
-//! разбор даёт и модель [`Packet`] (та же, что у [`crate::parse`]), и нарушения вида с
-//! местом в байтах входа.
+//! The RDF shape of an XMP packet (ISO 16684-1:2012, §7.4, §7.9.2.5; brief S1-60 P2a, T32): one
+//! parse gives both the model [`Packet`] (the same as that of [`crate::parse`]) and the shape
+//! violations with a place in the bytes of the input.
 //!
-//! Это вид, а не грамматика RDF/XML: проверяются только запреты XMP на верхнем уровне —
-//! `rdf:RDF` ровно один, в нём только `rdf:Description`, непробельного текста прямо в
-//! `rdf:RDF` и в верхнем `rdf:Description` нет, непустые `rdf:about` верхних
-//! `rdf:Description` совпадают (пустой и отсутствующий терпимы, §7.4).
+//! This is a shape, not the RDF/XML grammar: only the XMP prohibitions at the top level are checked
+//! — there is exactly one `rdf:RDF`, it holds only `rdf:Description`, there is no non-whitespace
+//! text directly in `rdf:RDF` and in a top `rdf:Description`, the non-empty `rdf:about` of the top
+//! `rdf:Description` elements agree (an empty and a missing one are tolerated, §7.4).
 //!
-//! Путь и пределы — как у [`crate::parse`]; отличие одно: ограничения движка отделены от
-//! неправильного пакета. UTF-32 по метке порядка байтов (§7.1 его допускает), UTF-16 и
-//! UTF-32 без метки (§7.1: метка у них — «should»; кодировка видна по первым байтам `<?`,
-//! XML 1.0, приложение F.1) и DTD — `Unsupported`, а не `Malformed`.
+//! The path and the limits are as in [`crate::parse`]; there is one difference: the limits of the
+//! engine are separated from a wrong packet. UTF-32 by the byte order mark (§7.1 allows it), UTF-16
+//! and UTF-32 without a mark (§7.1: the mark is a 'should' for them; the encoding is seen from the
+//! first bytes `<?`, XML 1.0, Annex F.1) and a DTD are `Unsupported`, not `Malformed`.
 use std::ops::Range;
 
 use ifpdf_cos::{Error, ErrorKind};
@@ -48,7 +48,7 @@ pub struct Shape {
     pub violations: Vec<Violation>,
 }
 
-/// Начала `<?` в UTF-32 BE, LE и UTF-16 BE, LE без метки (XML 1.0, приложение F.1).
+/// The starts of `<?` in UTF-32 BE, LE and UTF-16 BE, LE without a mark (XML 1.0, Annex F.1).
 const UNMARKED: [&[u8]; 4] = [
     &[0, 0, 0, b'<'],
     &[b'<', 0, 0, 0],
@@ -106,13 +106,13 @@ fn is_rdf(node: &Node<'_, '_>, local: &str) -> bool {
     node.is_element() && node.tag_name().namespace() == Some(RDF) && node.tag_name().name() == local
 }
 
-/// Пробельные знаки XML 1.0 (§2.3, правило [3]).
+/// The whitespace characters of XML 1.0 (§2.3, rule [3]).
 fn blank(text: &str) -> bool {
     text.bytes()
         .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
-/// Нарушения вида; места — в тексте после декодирования.
+/// Shape violations; the places are in the text after decoding.
 fn faults(tree: &Document<'_>) -> Vec<Violation> {
     let mut out = Vec::new();
     let mut found = |fault: Fault, at: Range<usize>| out.push(Violation { fault, at });
@@ -159,7 +159,7 @@ fn faults(tree: &Document<'_>) -> Vec<Violation> {
     out
 }
 
-/// Места нарушений (отсортированных по началу) — из текста в байты входа.
+/// The places of the violations (sorted by start): from the text into the bytes of the input.
 fn locate(violations: &mut [Violation], decoded: &Decoded<'_>) {
     let bom = decoded.bom;
     if decoded.encoding == Encoding::Utf8 {
@@ -168,7 +168,7 @@ fn locate(violations: &mut [Violation], decoded: &Decoded<'_>) {
         }
         return;
     }
-    // UTF-16: число единиц до каждого смещения — одним проходом по возрастанию.
+    // UTF-16: the number of units before each offset, in one pass in ascending order.
     let text: &str = &decoded.text;
     let mut offsets: Vec<usize> = violations
         .iter()

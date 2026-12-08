@@ -290,7 +290,7 @@ pub struct Interpreter<'d> {
     pub(crate) force: Force,
 }
 
-/// `Interpreter` делится между потоками: проверка при компиляции.
+/// `Interpreter` is shared between threads: a compile-time check.
 const _: fn() = || {
     fn shared<T: Send + Sync>() {}
     shared::<Interpreter<'_>>();

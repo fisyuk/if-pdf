@@ -1,6 +1,6 @@
-//! Композит CMYK JPEG `jpegcmyk` (бриф S1-78, П1, п. 4 и проверки «К3-П1», «Формат», «Сверка
-//! с gs»): файл [`PageWriter`] — выход `ifpdf_jpeg` от 255 − композита PAM; после декодера —
-//! 255 − краска; против gs — ±2 после декодера.
+//! Composite CMYK JPEG `jpegcmyk` (brief S1-78, P1, item 4 and the checks 'K3-P1', 'Format',
+//! 'Comparison with gs'): the [`PageWriter`] file is the `ifpdf_jpeg` output of 255 − the PAM
+//! composite; after the decoder — 255 − ink; against gs — ±2 after the decoder.
 
 use std::io::Cursor;
 use std::path::Path;
@@ -11,7 +11,7 @@ use ifpdf_jpeg::{EncodeOptions, Image, Limits, OutColor, Pixels, Subsampling, de
 use super::*;
 use crate::size::jpeg_cmyk_worst;
 
-/// Плашка `Gold` с запасным `C1 [0 0.2 0.8 0.1]` в единицах эквивалента.
+/// The spot ink `Gold` with the alternate `C1 [0 0.2 0.8 0.1]` in units of the equivalent.
 const GOLD: Equivalent = Equivalent([0, 6552, 26208, 3276]);
 
 fn specs() -> Vec<PlateSpec> {
@@ -25,7 +25,7 @@ fn specs() -> Vec<PlateSpec> {
         .collect()
 }
 
-/// Шум: линейный конгруэнтный ряд (Кнут, MMIX), старший байт.
+/// Noise: a linear congruential series (Knuth, MMIX), the high byte.
 fn noise(n: usize, seed: u64) -> Vec<u8> {
     let mut s = seed;
     (0..n)
@@ -38,7 +38,7 @@ fn noise(n: usize, seed: u64) -> Vec<u8> {
         .collect()
 }
 
-/// Файлы композита страницы `w × h` из пластин `plates` (одна полоса, один поток).
+/// Composite files of a page `w × h` from plates `plates` (one band, one thread).
 fn composites(
     w: u32,
     h: u32,
@@ -54,13 +54,13 @@ fn composites(
         .into_iter()
         .map(|(cursor, len)| {
             let bytes = cursor.into_inner();
-            assert_eq!(bytes.len() as u64, len, "длина файла");
+            assert_eq!(bytes.len() as u64, len, "file length");
             bytes
         })
         .collect()
 }
 
-/// Данные PAM после `ENDHDR`.
+/// PAM data after `ENDHDR`.
 fn pam_data(pam: &[u8]) -> &[u8] {
     const END: &[u8] = b"ENDHDR\n";
     let at = pam
@@ -70,7 +70,7 @@ fn pam_data(pam: &[u8]) -> &[u8] {
     &pam[at + END.len()..]
 }
 
-/// `ifpdf_jpeg` от 255 − композита: `Pixels::Cmyk` без YCC, без плотности.
+/// `ifpdf_jpeg` of 255 − composite: `Pixels::Cmyk` without YCC, without density.
 fn encode_inverted(w: u32, h: u32, composite: &[u8], quality: u8, icc: Option<&[u8]>) -> Vec<u8> {
     let inverted: Vec<u8> = composite.iter().map(|v| 255 - v).collect();
     let image = Image {
@@ -94,9 +94,9 @@ fn decoded_cmyk(jpeg: &[u8], w: u32, h: u32) -> Vec<u8> {
     d.data
 }
 
-/// К3-П1: композит JPEG побайтно равен `ifpdf_jpeg` от 255 − композита PAM тех же пластин с
-/// тем же качеством и профилем (два куска APP2); на шуме q100 файл не больше оценки
-/// [`jpeg_cmyk_worst`].
+/// K3-P1: the JPEG composite is byte for byte equal to `ifpdf_jpeg` of 255 − the PAM composite of
+/// the same plates with the same quality and profile (two APP2 pieces); on q100 noise the file is
+/// not larger than the estimate [`jpeg_cmyk_worst`].
 #[test]
 fn jpeg_composite_is_pdfe_jpeg_of_inverted_pam() {
     let (w, h) = (61, 43);
@@ -122,7 +122,7 @@ fn jpeg_composite_is_pdfe_jpeg_of_inverted_pam() {
     assert!(out[1].len() as u64 <= jpeg_cmyk_worst(w, h, Some(icc.len())));
 }
 
-/// «Формат»: сплошная заливка после декодера — 255 − краска композита ±1.
+/// 'Format': a solid fill after the decoder — 255 − the composite ink ±1.
 #[test]
 fn jpeg_composite_solid_decodes_to_inverted_ink() {
     let (w, h) = (24, 16);
@@ -144,27 +144,27 @@ fn jpeg_composite_solid_decodes_to_inverted_ink() {
     let data = decoded_cmyk(&out[0], w, h);
     for (i, &v) in data.iter().enumerate() {
         let want = 255 - ink[i % 4];
-        assert!(v.abs_diff(want) <= 1, "байт {i}: {v} против {want}");
+        assert!(v.abs_diff(want) <= 1, "byte {i}: {v} against {want}");
     }
 }
 
 const GS: &str = "/opt/homebrew/bin/gs";
 
-/// Идёт ли сверка с gs: как `gs_ready` в `tests/gs_composite.rs` — вне macOS и при
-/// `PDFE_GSREF_SKIP=1` пропуск.
+/// Whether the comparison with gs runs: as `gs_ready` in `tests/gs_composite.rs` — outside macOS
+/// and with `PDFE_GSREF_SKIP=1` it is skipped.
 fn gs_ready(test: &str) -> bool {
     if !cfg!(target_os = "macos") {
-        eprintln!("{test}: пропуск — сверка с gs только на macOS");
+        eprintln!("{test}: skipped — the comparison with gs only on macOS");
         return false;
     }
     if std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1") {
-        eprintln!("{test}: пропуск — PDFE_GSREF_SKIP=1");
+        eprintln!("{test}: skipped — PDFE_GSREF_SKIP=1");
         return false;
     }
     true
 }
 
-/// Страница 40 × 24 pt из сплошных процессных заливок.
+/// A page 40 × 24 pt of solid process fills.
 fn solid_pdf() -> Vec<u8> {
     let content = "0.3 0 0 0 k 0 0 16 24 re f 0 0.6 0.2 0.1 k 16 0 13 24 re f \
                    0.1 0.9 0.8 0.05 k 29 0 11 12 re f 0 0 0 1 k 29 12 11 12 re f";
@@ -219,9 +219,9 @@ fn gs(device: &str, input: &Path, output: &Path) -> Vec<u8> {
     std::fs::read(output).unwrap()
 }
 
-/// Сверка с gs: `jpegcmyk` gs и `ifpdf_jpeg` от 255 − композита `pamcmyk32` gs той же
-/// страницы (качество 75) после декодера — ±2. Наш композит равен `pamcmyk32` gs (П3),
-/// файл `PageWriter` — `ifpdf_jpeg` от него (тест выше): сверяется запись JPEG.
+/// Comparison with gs: gs `jpegcmyk` and `ifpdf_jpeg` of 255 − the composite of gs `pamcmyk32` of
+/// the same page (quality 75) after the decoder — ±2. Our composite equals gs `pamcmyk32` (P3), the
+/// `PageWriter` file is `ifpdf_jpeg` of it (the test above): what is compared is the JPEG write.
 #[test]
 fn jpeg_composite_matches_gs_after_decoding() {
     if !gs_ready("jpeg_composite_matches_gs_after_decoding") {
@@ -253,5 +253,5 @@ fn jpeg_composite_matches_gs_after_decoding() {
         .map(|(a, b)| a.abs_diff(*b))
         .max()
         .unwrap_or(0);
-    assert!(worst <= 2, "наибольшая разница {worst}");
+    assert!(worst <= 2, "the largest difference {worst}");
 }

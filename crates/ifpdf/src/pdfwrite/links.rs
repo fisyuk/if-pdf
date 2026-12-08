@@ -1,16 +1,17 @@
-//! Ссылки на удалённые страницы (бриф S1-47, Р8, путь (А); замер П2, шаг 0, вывод 1):
-//! после выбора страниц ссылка на удалённую страницу в объектах, достижимых от трейлера
-//! не через саму удалённую страницу, — `null`, чтобы `strip_unreachable` убрал страницу
-//! и её содержимое. Правило то же, что у переноса страниц (`Transfer::pages`, S1-35 Р4,
-//! `transfer.page_ref`): массив-назначение `/Dest` или `/D` со ссылкой на удалённую
-//! страницу — `null` целиком; ключ словаря со значением `null` снимается (ISO 32000-2
-//! §7.3.7: `null` равно отсутствию ключа); элемент массива — `null`.
+//! References to removed pages (brief S1-47, R8, path (A); measurement P2, step 0, conclusion 1):
+//! after the page selection a reference to a removed page in objects reachable from the trailer not
+//! through the removed page itself is `null`, so `strip_unreachable` removes the page and its
+//! content. The rule is the same as for page transfer (`Transfer::pages`, S1-35 R4,
+//! `transfer.page_ref`): a `/Dest` or `/D` destination array with a reference to a removed page is
+//! `null` as a whole; a dictionary key with a `null` value is removed (ISO 32000-2 §7.3.7: `null`
+//! equals the absence of a key); an array element is `null`.
 
 use std::collections::BTreeSet;
 
 use ifpdf_model::{Body, Dict, Document, Error, ObjId, Object, Put};
 
-/// Заменить ссылки на страницы `removed` в достижимых объектах; итог — число замен.
+/// Replace references to the pages `removed` in reachable objects; the result is the number of
+/// replacements.
 pub fn drop_refs(doc: &mut Document, removed: &BTreeSet<ObjId>) -> Result<usize, Error> {
     doc.batch(|batch| {
         let mut count = 0usize;
@@ -61,7 +62,7 @@ pub fn drop_refs(doc: &mut Document, removed: &BTreeSet<ObjId>) -> Result<usize,
     })
 }
 
-/// Ссылки значения — в очередь обхода.
+/// References of the value go to the walk queue.
 fn refs(object: &Object, queue: &mut Vec<ObjId>) {
     match object {
         Object::Ref(id) => queue.push(*id),
@@ -75,7 +76,7 @@ fn dead(object: &Object, removed: &BTreeSet<ObjId>) -> bool {
     matches!(object, Object::Ref(id) if removed.contains(id))
 }
 
-/// Значение с заменой; `None` — замен нет.
+/// The value with replacement; `None` — no replacements.
 fn fix(object: &Object, removed: &BTreeSet<ObjId>, count: &mut usize) -> Option<Object> {
     match object {
         Object::Ref(id) if removed.contains(id) => {
@@ -101,7 +102,7 @@ fn fix(object: &Object, removed: &BTreeSet<ObjId>, count: &mut usize) -> Option<
     }
 }
 
-/// Словарь с заменой; `None` — замен нет. Порядок прочих ключей прежний.
+/// The dictionary with replacement; `None` — no replacements. The order of other keys is as before.
 fn fix_dict(dict: &Dict, removed: &BTreeSet<ObjId>, count: &mut usize) -> Option<Dict> {
     let mut out = dict.clone();
     let mut changed = false;

@@ -1,6 +1,6 @@
-//! Путь обводки в `fixed` (§2 пп. 3–6): подпути пути устройства, спрямление кривых для
-//! обводки (§9), пунктир (§10), счёт отрезков до порождения (бриф Р14) и своё правило
-//! за рабочим диапазоном gs (бриф Р13).
+//! The stroke path in `fixed` (§2 items 3–6): the subpaths of the device path, curve flattening for
+//! the stroke (§9), the dash (§10), the segment count before generation (brief R14) and our own
+//! rule beyond the gs working range (brief R13).
 
 use super::dash::{Dasher, Pattern};
 use std::cell::{Cell, RefCell};
@@ -15,14 +15,14 @@ use crate::limits::{Error, Limits};
 use crate::path::{DPoint, Item, Path};
 use crate::region::Runs;
 
-/// Элемент подпутя в `fixed`.
+/// A subpath element in `fixed`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FItem {
     Line(P),
     Curve(P, P, P),
 }
 
-/// Подпуть пути в рабочем диапазоне: точки в `fixed`.
+/// A path subpath in the working range: points in `fixed`.
 pub(crate) struct View<'p> {
     pub(crate) start: P,
     pub(crate) closed: bool,
@@ -42,7 +42,7 @@ impl View<'_> {
     }
 }
 
-/// Спрямление для обводки (§9.1): допуск `F` и расширение полосы `Ex`, `Ey`.
+/// Flattening for the stroke (§9.1): the tolerance `F` and the band extension `Ex`, `Ey`.
 pub(crate) struct Flat {
     f: i64,
     ex: i64,
@@ -51,9 +51,9 @@ pub(crate) struct Flat {
 
 impl Flat {
     fn new(m: &Matrix, hw: f32, tolerance: i64) -> Flat {
-        // Сумма, произведения и отбрасывание — в `double` от f32-элементов матрицы и
-        // `hw`: замер З5 (`measurements.md` §5), толкование модели (сумма во f32) gs
-        // опроверг.
+        // The sum, products and truncation — in `double` from the f32 elements of the matrix and
+        // `hw`: the measurement Z5 (`measurements.md` §5), gs refuted the model's reading (a sum in
+        // f32).
         let band = |a: f32, b: f32| {
             trunc((f64::from(a.abs()) + f64::from(b.abs())) * f64::from(hw) * 256.0) * 2
         };
@@ -64,7 +64,7 @@ impl Flat {
         }
     }
 
-    /// k кривой обводки (§9.1).
+    /// k of a stroke curve (§9.1).
     fn samples(&self, p: &[P; 4]) -> u32 {
         let span = |axis: fn(&P) -> i64| {
             let (lo, hi) = p
@@ -90,9 +90,9 @@ impl Flat {
         flatten::split_depth(p, f)
     }
 
-    /// Отрезков спрямлённого подпутя с замыканием — до порождения (Р14), при остатке
-    /// предела `left`. Больше остатка — нижняя граница больше `left` без досчёта (см.
-    /// [`curve_pieces`]).
+    /// The segments of a flattened subpath with the closing — before generation (R14), at the limit
+    /// remainder `left`. More than the remainder — a lower bound greater than `left` without a full
+    /// count (see [`curve_pieces`]).
     pub(crate) fn count(&self, view: &View<'_>, left: u64) -> u64 {
         let mut total: u64 = u64::from(view.closed);
         let mut at = view.start;
@@ -112,7 +112,8 @@ impl Flat {
                 }
             };
             total = total.saturating_add(n);
-            // Сумма уже больше остатка — дальше не считать (ревью безопасности части 1).
+            // The sum is already greater than the remainder — do not count further (security review
+            // of part 1).
             if total > left {
                 return total;
             }
@@ -120,8 +121,8 @@ impl Flat {
         total
     }
 
-    /// Отрезки подпутя по порядку: конец, «не первый», замыкающий (§9.2: у кривой
-    /// «первый» — только первый отрезок всей кривой).
+    /// The subpath segments in order: the end, 'not first', the closing one (§9.2: for a curve
+    /// 'first' is only the first segment of the whole curve).
     pub(crate) fn walk(
         &self,
         view: &View<'_>,
@@ -146,7 +147,7 @@ impl Flat {
         Ok(())
     }
 
-    /// Отрезки спрямлённой кривой: «первый» — только первый (§9.2).
+    /// The segments of a flattened curve: 'first' is only the first (§9.2).
     fn curve(
         &self,
         p: &[P; 4],
@@ -164,7 +165,7 @@ impl Flat {
     }
 }
 
-/// Обводка пути: параметры, предел R, подпути.
+/// A path stroke: parameters, the limit R, subpaths.
 pub(crate) fn run(
     path: &Path,
     s: &Stroke<'_>,
@@ -174,7 +175,7 @@ pub(crate) fn run(
 ) -> Result<(), Error> {
     spent.thin_frame = None;
     let m = path.matrix();
-    // Р13, З6: CTM с ∞ или NaN — обводка не рисуется.
+    // R13, Z6: a CTM with ∞ or NaN — the stroke is not drawn.
     if m.iter().any(|v| !v.is_finite()) {
         if !path.is_empty() {
             spent.beyond_gs = true;
@@ -183,7 +184,7 @@ pub(crate) fn run(
     }
     let matrix = Matrix::new(&m);
     let hw = (f64::from(s.width.abs()) / 2.0) as f32;
-    // Р13 п. 2: R — полутолщина по большей оси × max(√2, 2 при `4 j`).
+    // R13 item 2: R — the half-width along the larger axis × max(√2, 2 at `4 j`).
     let factor = if s.join == Join::Triangle {
         2.0
     } else {
@@ -201,11 +202,11 @@ pub(crate) fn run(
         return Ok(());
     }
     let tolerance = flatten::tolerance(s.flatness);
-    // Ненулевая толщина, тонкая для gs (§4.1), — тонким путём §4.2, как у gs: при подгонке
-    // (ISO 32000-1 §10.6.5: «less than half a pixel … single-pixel line»), в глифе Type 3
-    // (§10.6.4, последний абзац: растеризация глифов не задана) и в режиме gs. Без них
-    // она закрашивает каждый задетый пиксель (§10.6.4), даже тоньше пикселя (ревью диффа
-    // шагов 4–5, п. 1 и п. 3).
+    // A non-zero width that is thin for gs (§4.1) goes by the thin path of §4.2, as in gs: with
+    // adjustment (ISO 32000-1 §10.6.5: 'less than half a pixel … single-pixel line'), in a Type 3
+    // glyph (§10.6.4, last paragraph: glyph rasterization is not defined) and in gs mode. Without
+    // them it paints every touched pixel (§10.6.4), even when thinner than a pixel (diff review of
+    // steps 4–5, items 1 and 3).
     let thin_as_gs = s.adjust || s.glyph || s.gs;
     let ctx = Ctx {
         s,
@@ -230,14 +231,14 @@ pub(crate) fn run(
     if beyond {
         spent.beyond_gs = true;
     }
-    // Обводка, чья рамка не достаёт до рамки обтравки, у gs не идёт вовсе: ни пикселей,
-    // ни записи и стирания памяти распознавателя (§5.4; замер З7 `measurements.md`).
+    // A stroke whose box does not reach the clip box is not drawn at all in gs: no pixels, no
+    // recording and no erasing of the recognizer memory (§5.4; measurement Z7 `measurements.md`).
     if !reaches_clip(path, s, &m, hw) {
         return Ok(());
     }
-    // Массив пунктира обходится целиком на каждой обводке (начальное состояние §10.1,
-    // наибольший элемент §10.2): его длина — в `stroke_segments` до разбора, так что повтор
-    // `S` с длинным массивом упирается в предел страницы (промежуточное ревью диффа, п. 2).
+    // The dash array is walked entirely on every stroke (the initial state §10.1, the largest
+    // element §10.2): its length goes to `stroke_segments` before parsing, so a repeated `S` with a
+    // long array runs into the page limit (interim diff review, item 2).
     if let Some(dash) = &s.dash {
         super::charge(
             "stroke_segments",
@@ -246,17 +247,17 @@ pub(crate) fn run(
             s.limits.segments,
         )?;
     }
-    // §2 п. 6: пунктир — если задан. Мельче полупикселя (§10.2) gs рисует сплошную; по
-    // ISO 32000-1 §8.4.3.6 штрихи идут при любой длине — стандарт сильнее gs (решение
-    // Ильи 2026-11-29): штрихи и счёт расхождения; в режиме gs — сплошная.
+    // §2 item 6: the dash — if set. Finer than half a pixel (§10.2) gs draws solid; by ISO 32000-1
+    // §8.4.3.6 the dashes go at any length — the standard overrides gs (Ilya's decision of
+    // 2026-11-29): dashes and a divergence count; in gs mode — solid.
     let pattern = s.dash.as_ref().and_then(Pattern::new);
     let small = pattern.as_ref().is_some_and(|p| p.small(&matrix, hw));
     let pattern = if small && s.gs { None } else { pattern };
     if small && !s.gs {
         ctx.differs.set(true);
     }
-    // Ненулевая толщина, у gs тонкая (§4.1), без `thin_as_gs`: gs рисует её тонким путём
-    // §4.2, по стандарту — кусками, как толстую; здесь только счёт.
+    // A non-zero width that is thin in gs (§4.1), without `thin_as_gs`: gs draws it by the thin
+    // path of §4.2, by the standard — in pieces, as a thick one; here only the count.
     if hw > 0.0 && matrix.thin_everywhere(hw) && !thin_as_gs {
         ctx.differs.set(true);
     }
@@ -278,10 +279,10 @@ pub(crate) fn run(
         spent.gs_differs += 1;
     }
     result?;
-    // `research/27` §17.3: под прозрачностью куски и многоугольники тонких отрезков — один
-    // путь, одна заливка в конце (ненулевое правило, построчно); у «всей тонкой» обводки —
-    // по центру пикселя (расширение 0). Путь живёт, пока идёт заливка: его память — в
-    // память заливки, заливке — остаток предела (ревью диффа шага 5в, п. 3).
+    // `research/27` §17.3: under transparency the pieces and polygons of thin segments are one
+    // path, one fill at the end (non-zero rule, row by row); for an 'all thin' stroke — at the
+    // pixel centre (expansion 0). The path lives while the fill goes on: its memory is in the fill
+    // memory, the fill gets the remainder of the limit (diff review of step 5v, item 3).
     let Some((all, bytes)) = ctx.combined.borrow_mut().take() else {
         return Ok(());
     };
@@ -321,7 +322,7 @@ pub(crate) fn run(
     out(&runs)
 }
 
-/// Подпути обводки — в обводчик, через пунктир, если он задан.
+/// The stroke subpaths — to the stroker, through the dash if it is set.
 #[allow(clippy::too_many_arguments)]
 fn strokes(
     path: &Path,
@@ -357,9 +358,9 @@ fn strokes(
             continue;
         }
         let cut = Cut::new(s, reach, tolerance);
-        // Счёт — до порождения, без обхода точек (ревью безопасности, п. 1): каждый
-        // элемент, в том числе точки дальних кривых вне рамки; затем два прохода потоком,
-        // без копии.
+        // The count — before generation, without walking the points (security review, item 1): each
+        // element, including the points of distant curves outside the box; then two passes as a
+        // stream, without a copy.
         let left = stream.left(s.limits.segments);
         stream.charge(cut.count(sub, flat, left), s.limits.segments)?;
         let scan = cut.scan(sub)?;
@@ -369,21 +370,20 @@ fn strokes(
     Ok(())
 }
 
-/// Точный счёт отрезков кривой (§9.1, `flatten::exact_count`) при остатке предела
-/// `left` (ревью безопасности части 1). Точный счёт делит кривую пополам при k > 10 —
-/// 2^(k−10) вызовов, в ветке `f == 0` у `split_depth` внутри ±2³¹ `fixed` k до 25, за
-/// пределом gs (рамка Р13) — до ~45. Он не меньше 2^k: на каждом уровне деления сумма
-/// листьев не меньше 2^k. Поэтому при `k ≥ 63` или `2^k > left` кривая заведомо больше
-/// остатка: `Err` с нижней границей 2^k, без счёта.
+/// The exact segment count of a curve (§9.1, `flatten::exact_count`) at the limit remainder `left`
+/// (security review of part 1). The exact count halves the curve at k > 10 — 2^(k−10) calls, in the
+/// branch `f == 0` of `split_depth` inside ±2³¹ `fixed` k up to 25, beyond the gs limit (the R13
+/// box) — up to ~45. It is no less than 2^k: at each subdivision level the sum of the leaves is no
+/// less than 2^k. Therefore at `k ≥ 63` or `2^k > left` the curve is certainly larger than the
+/// remainder: `Err` with the lower bound 2^k, without counting.
 ///
-/// Работа счёта подпутя: сумма обрывается, как только превысила `left`, поэтому
-/// сосчитанные кривые вместе дают не больше `left` плюс одну последнюю (у неё 2^k ≤
-/// `left`), а вызовов у кривой не больше вдвое больше её листьев. Внутри рабочего
-/// диапазона gs лист — k = 10, 2^10 отрезков: около 2^(k−9) вызовов на кривую, итого не
-/// больше ~4·`left`/2^10 плюс постоянная на кривую (ветка `big` — коэффициент ≥ BIG ≈
-/// 2^28,4 — у точек в ±2³¹ `fixed` снимается делением за несколько уровней). За
-/// пределом gs (рамка Р13) `big` держится дольше и листья мельче: не больше ~2·`left`
-/// плюс постоянная на кривую.
+/// The work of the subpath count: the sum is cut off as soon as it exceeds `left`, so the counted
+/// curves together give no more than `left` plus one last (with 2^k ≤ `left`), and a curve has no
+/// more calls than twice its leaves. Inside the gs working range a leaf is k = 10, 2^10 segments:
+/// about 2^(k−9) calls per curve, in total no more than ~4·`left`/2^10 plus a constant per curve
+/// (the `big` branch — a coefficient ≥ BIG ≈ 2^28.4 — for points within ±2³¹ `fixed` is removed by
+/// division in a few levels). Beyond the gs limit (the R13 box) `big` holds longer and the leaves
+/// are smaller: no more than ~2·`left` plus a constant per curve.
 fn curve_pieces(p: &[P; 4], k: u32, left: u64) -> Result<u64, u64> {
     if k >= 63 {
         return Err(u64::MAX);
@@ -394,7 +394,7 @@ fn curve_pieces(p: &[P; 4], k: u32, left: u64) -> Result<u64, u64> {
     Ok(flatten::exact_count(p, k as i32))
 }
 
-/// Один подпуть: счёт отрезков, затем проход; перенос пунктира — повторным обходом.
+/// One subpath: the segment count, then the pass; the dash carry — by a repeated walk.
 fn subpath(view: &View<'_>, flat: &Flat, limit: u64, stream: &mut dyn Stream) -> Result<(), Error> {
     let left = stream.left(limit);
     stream.charge(flat.count(view, left), limit)?;
@@ -403,14 +403,14 @@ fn subpath(view: &View<'_>, flat: &Flat, limit: u64, stream: &mut dyn Stream) ->
     stream.close(&mut |out| flat.walk(view, out))
 }
 
-/// Точка в рабочем диапазоне gs ±2²³ px и конечна.
+/// A point in the gs working range ±2²³ px and finite.
 fn inside(p: DPoint) -> bool {
     let ok = |v: f64| (-FIXED_LIMIT..FIXED_LIMIT).contains(&v);
     ok(p.0) && ok(p.1)
 }
 
-/// Своё правило Р13 п. 1: путь с точкой за ±2²³ px режется в `f64` рамкой страницы,
-/// расширенной на 2R; место разреза — разрыв подпутя.
+/// Our own rule R13 item 1: a path with a point beyond ±2²³ px is cut in `f64` by the page box
+/// extended by 2R; the place of the cut is a subpath break.
 struct Cut {
     x0: f64,
     y0: f64,
@@ -419,7 +419,7 @@ struct Cut {
     tolerance: i64,
 }
 
-/// ±∞ — ±2¹⁰⁰, NaN — 0 (как охранная рамка S1-14).
+/// ±∞ — ±2¹⁰⁰, NaN — 0 (as the guard box of S1-14).
 fn sanitize(p: DPoint) -> DPoint {
     let fix = |v: f64| {
         if v.is_nan() {
@@ -433,21 +433,20 @@ fn sanitize(p: DPoint) -> DPoint {
     (fix(p.0), fix(p.1))
 }
 
-/// Достаёт ли обводка до рамки обтравки (замер З7, `measurements.md`; описания у
-/// `research/22` нет). Рамка точек пути (с опорными точками кривых) в пикселях
-/// устройства, расширенная на `hw · k` и ещё на 0,5 px, пересекается с внешней рамкой
-/// обтравки строго. `k` — наибольшее из конца (√2 у квадратного, иначе 1) и стыка
-/// (`M` у острого, 2 у треугольного, иначе 1); стык не расширяет путь из одного
-/// отрезка и путь, где все подпути замкнуты и все отрезки осевые. Расширение по оси —
-/// образ круга радиуса `hw · k`: `√(xx² + yx²)` по x, `√(xy² + yy²)` по y; при
-/// повороте и неравномерной матрице не замерено.
+/// Whether the stroke reaches the clip box (measurement Z7, `measurements.md`; there is no
+/// description in `research/22`). The box of the path points (with the control points of curves) in
+/// device pixels, extended by `hw · k` and by another 0.5 px, strictly intersects the outer clip
+/// box. `k` is the larger of the end (√2 for a square one, otherwise 1) and the join (`M` for a
+/// miter, 2 for a triangular one, otherwise 1); the join does not extend a path of one segment and
+/// a path where all subpaths are closed and all segments are axial. The extension along an axis is
+/// the image of a circle of radius `hw · k`: `√(xx² + yx²)` along x, `√(xy² + yy²)` along y; for a
+/// rotation and a non-uniform matrix not measured.
 ///
-/// Замер (72 dpi, `4 w`): круглая точка с краем на −0,45 px стирает память, на −0,5 —
-/// нет; квадратный конец с краем на −0,6 px стирает, плоский — нет; прямой угол при
-/// `2.4 M` стирает, при `1.5 M` — нет; путь из одного отрезка, замкнутый осевой
-/// прямоугольник, `L` и `m l h` при `10 M` — как без стыка; два отрезка по прямой, два
-/// подпути по отрезку, открытый прямоугольник, замкнутые треугольник и ромб, одна
-/// кривая — с `M`.
+/// The measurement (72 dpi, `4 w`): a round point with the edge at −0.45 px erases the memory, at
+/// −0.5 — not; a square end with the edge at −0.6 px erases, a flat one — not; a right angle at
+/// `2.4 M` erases, at `1.5 M` — not; a path of one segment, a closed axial rectangle, `L` and `m l
+/// h` at `10 M` — as without a join; two segments in a line, two subpaths of one segment, an open
+/// rectangle, a closed triangle and rhombus, one curve — with `M`.
 fn reaches_clip(path: &Path, s: &Stroke<'_>, m: &[f32; 6], hw: f32) -> bool {
     let clip = s.clip.outer();
     if clip.is_empty() {
@@ -483,7 +482,7 @@ fn reaches_clip(path: &Path, s: &Stroke<'_>, m: &[f32; 6], hw: f32) -> bool {
         }
     }
     if !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite()) {
-        // Неконечные точки — своё правило Р13 дальше.
+        // Non-finite points — our own rule R13 further on.
         return true;
     }
     let single = matches!(path.subpaths.as_slice(), [sub] if matches!(sub.items.as_slice(), [Item::Line(_)]) && !sub.closed);
@@ -502,8 +501,8 @@ fn reaches_clip(path: &Path, s: &Stroke<'_>, m: &[f32; 6], hw: f32) -> bool {
     let axis = |a: f32, b: f32| (f64::from(a) * f64::from(a) + f64::from(b) * f64::from(b)).sqrt();
     let ex = k * axis(m[0], m[2]) + 0.5;
     let ey = k * axis(m[1], m[3]) + 0.5;
-    // `0 w` при `M` за f32 — 0·∞ = NaN (принцип 7: ошибка, а не тихая потеря): рамка не
-    // известна — обводка идёт дальше (ревью диффа шагов 4–5, п. 5).
+    // `0 w` with `M` beyond f32 — 0·∞ = NaN (principle 7: an error, not a quiet loss): the box is
+    // not known — the stroke goes on (diff review of steps 4–5, item 5).
     if !(ex.is_finite() && ey.is_finite()) {
         return true;
     }
@@ -513,7 +512,7 @@ fn reaches_clip(path: &Path, s: &Stroke<'_>, m: &[f32; 6], hw: f32) -> bool {
         && y0 - ey < f64::from(clip.y1)
 }
 
-/// Точка в `fixed` без зажима: ⌊256·v + 0,5⌋.
+/// A point in `fixed` without a clamp: ⌊256·v + 0.5⌋.
 fn wide_fixed(p: DPoint) -> P {
     (
         (p.0 * 256.0 + 0.5).floor() as i64,
@@ -537,7 +536,7 @@ impl Cut {
         p.0 >= self.x0 && p.0 <= self.x1 && p.1 >= self.y0 && p.1 <= self.y1
     }
 
-    /// Доли [t0, t1] отрезка `p → q` внутри рамки (Лян — Барски).
+    /// The fractions [t0, t1] of the segment `p → q` inside the box (Liang–Barsky).
     fn clip(&self, p: DPoint, q: DPoint) -> Option<(f64, f64)> {
         let (dx, dy) = (q.0 - p.0, q.1 - p.1);
         let (mut t0, mut t1) = (0.0f64, 1.0f64);
@@ -563,9 +562,9 @@ impl Cut {
         (t0 <= t1).then_some((t0, t1))
     }
 
-    /// Элементы подпутя в `f64` по порядку, с замыкающим: кривая в рамке — кривой,
-    /// с опорой за рамкой — ломаной (`research/21`, S1-14 Р4). `out` вернул `false` —
-    /// обход останавливается.
+    /// The subpath elements in `f64` in order, with the closing one: a curve in the box — as a
+    /// curve, with a control point beyond the box — as a polyline (`research/21`, S1-14 R4). `out`
+    /// returned `false` — the walk stops.
     fn elements(
         &self,
         sub: &crate::path::Subpath,
@@ -625,7 +624,7 @@ impl Cut {
         Ok(())
     }
 
-    /// Что делает рамка с элементом из `at` при открытом или нет текущем куске.
+    /// What the box does with an element from `at` when the current piece is open or absent.
     fn act(&self, at: DPoint, el: &Elem, open: bool) -> Act {
         if el.controls.is_some() {
             return Act {
@@ -649,9 +648,9 @@ impl Cut {
         }
     }
 
-    /// Отрезков подпутя до порождения (Р14): отрезок — 1, кривая в рамке — по §9.1,
-    /// дальняя — 2^k точек `research/21`; точки не перебираются. Остаток предела —
-    /// `left`: больше него — нижняя граница без досчёта ([`curve_pieces`]).
+    /// The subpath segments before generation (R14): a segment — 1, a curve in the box — by §9.1, a
+    /// distant one — 2^k points of `research/21`; the points are not enumerated. The limit
+    /// remainder is `left`: more than it — a lower bound without a full count ([`curve_pieces`]).
     fn count(&self, sub: &crate::path::Subpath, flat: &Flat, left: u64) -> u64 {
         let mut total = u64::from(sub.closed);
         let mut at = sanitize(sub.start);
@@ -677,7 +676,7 @@ impl Cut {
                 }
             };
             total = total.saturating_add(n);
-            // Сумма уже больше остатка — дальше не считать.
+            // The sum is already greater than the remainder — do not count further.
             if total > left {
                 return total;
             }
@@ -685,8 +684,8 @@ impl Cut {
         total
     }
 
-    /// Первый проход: разрезан ли подпуть, где кончается кусок из начала, открыт ли
-    /// конец — без записи.
+    /// The first pass: whether the subpath is cut, where the piece from the start ends, whether the
+    /// end is open — without writing.
     fn scan(&self, sub: &crate::path::Subpath) -> Result<Scan, Error> {
         let start = sanitize(sub.start);
         let mut open = self.contains(start);
@@ -712,8 +711,8 @@ impl Cut {
         Ok(scan)
     }
 
-    /// Второй проход: куски в обводчик потоком. Замкнутый подпуть, разрезанный вне
-    /// начала, — хвост, затем голова (из начала до первого выхода) одним подпутём.
+    /// The second pass: the pieces to the stroker as a stream. A closed subpath cut away from the
+    /// start — the tail, then the head (from the start to the first exit) as one subpath.
     fn emit(
         &self,
         sub: &crate::path::Subpath,
@@ -745,7 +744,7 @@ impl Cut {
         }
         let merge = sub.closed && begins && scan.open;
         let mut open = begins;
-        // Кусок из начала при слиянии откладывается до конца.
+        // The piece from the start is deferred to the end when merging.
         let mut deferred = merge;
         let mut active = begins && !merge;
         if active {
@@ -785,7 +784,7 @@ impl Cut {
             return Ok(());
         }
         if merge {
-            // Голова: из начала до первого выхода.
+            // The head: from the start to the first exit.
             let last = scan.head.unwrap_or(0);
             let mut index = 0usize;
             let mut open = true;
@@ -806,12 +805,13 @@ impl Cut {
                 Ok(index <= last && act.open)
             })?;
         }
-        // Разрезанный подпуть открыт: переноса пунктира нет.
+        // A cut subpath is open: no dash carry.
         stream.close(&mut |_| Ok(()))
     }
 }
 
-/// Элемент обхода за пределом: конец, опоры кривой в рамке, замыкающий.
+/// A walk element beyond the limit: the end, the control points of a curve in the box, the closing
+/// one.
 #[derive(Clone, Copy, Debug)]
 struct Elem {
     q: DPoint,
@@ -829,25 +829,25 @@ impl Elem {
     }
 }
 
-/// Действие рамки над элементом: начало нового куска, конец части внутри, открыт ли
-/// кусок после элемента.
+/// The box's action on an element: the start of a new piece, the end of the part inside, whether
+/// the piece is open after the element.
 struct Act {
     begin: Option<DPoint>,
     end: Option<DPoint>,
     open: bool,
 }
 
-/// Итог первого прохода.
+/// The result of the first pass.
 struct Scan {
     cut: bool,
-    /// Номер элемента, на котором кончается кусок из начала.
+    /// The number of the element at which the piece from the start ends.
     head: Option<usize>,
-    /// Конец подпутя внутри рамки.
+    /// The end of the subpath inside the box.
     open: bool,
 }
 
-/// Часть элемента в приёмник: отрезок к `end` или кривая целиком (её `end` — конец);
-/// `close` — замыкающий отрезок подпутя, не разрезанного рамкой.
+/// A part of an element to the sink: a segment to `end` or a whole curve (its `end` is the end);
+/// `close` — the closing segment of a subpath not cut by the box.
 fn feed(
     out: &mut dyn FnMut(P, bool, bool) -> Result<(), Error>,
     flat: &Flat,
@@ -874,8 +874,8 @@ fn feed(
 mod tests {
     use super::*;
 
-    /// Своё правило Р13: отрезок через рамку режется, части вне рамки отбрасываются;
-    /// замкнутый подпуть, разрезанный вне начала, — хвост и голова одним куском.
+    /// Our own rule R13: a segment through the box is cut, the parts outside the box are dropped; a
+    /// closed subpath cut away from the start — the tail and the head as one piece.
     #[test]
     fn cut_scan_merges_tail_and_head() {
         let cut = Cut {
@@ -899,7 +899,7 @@ mod tests {
         let scan = cut.scan(&sub).unwrap();
         assert!(scan.cut && scan.open);
         assert_eq!(scan.head, Some(0));
-        // Счёт — все элементы с замыкающим, и вне рамки тоже.
+        // The count — all elements with the closing one, outside the box too.
         assert_eq!(cut.count(&sub, &flat, u64::MAX), 4);
     }
 }

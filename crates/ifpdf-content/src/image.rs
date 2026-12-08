@@ -1,10 +1,10 @@
-//! Изображение: XObject или встроенное (§8.9). Данные не распаковываются.
+//! An image: an XObject or an inline one (§8.9). The data is not unpacked.
 //!
-//! Словарь проверяется по таблице Р3 брифа S1-17 и замерам М8 (`research/24` §8): вид,
-//! на который gs жалуется, — `repair` (Г), вне стандарта, но gs молчит, — `content`
-//! (класс 2). Изображение, которое gs не рисует, не рисуется и здесь; прочее идёт со
-//! значениями gs («черновик»). Виды, которых не видно без данных, и не замеренные —
-//! у `ifpdf-image`.
+//! The dictionary is checked by the table R3 of brief S1-17 and the measurements M8 (`research/24`
+//! §8): a kind that gs complains about is `repair` (G), a kind outside the standard where gs is
+//! silent is `content` (class 2). An image that gs does not draw is not drawn here either; the rest
+//! goes with the gs values ('draft'). The kinds that are not visible without data, and the
+//! unmeasured ones, belong to `ifpdf-image`.
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -72,15 +72,15 @@ pub struct Image {
     pub declared_device: Option<ColorSpace>,
 }
 
-/// Рисует ли gs изображение с видом словаря: по замеру М8 часть видов gs находит до
-/// установки пространства (краски нет), часть — после (краска на `tiffsep` есть).
+/// Whether gs draws an image with the dictionary kind: by the measurement M8, gs finds some kinds
+/// before the space is set (no colourant), some after (there is a colourant on `tiffsep`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum Skip {
     #[default]
     No,
-    /// Пространство регистрируется, рисования нет.
+    /// The space is registered, there is no drawing.
     Paint,
-    /// Ни пространства, ни рисования.
+    /// Neither a space nor a drawing.
     All,
 }
 
@@ -97,30 +97,30 @@ impl Image {
     }
 }
 
-/// Вид словаря изображения: `repair` (Г) или `content` (класс 2).
+/// The kind of an image dictionary: `repair` (G) or `content` (class 2).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DictNote {
     pub repair: bool,
     pub text: String,
 }
 
-/// Значения ключей словаря после разыменования; массивы — по элементам (`None` —
-/// не число).
+/// The values of the dictionary keys after dereferencing; arrays by elements (`None` means not a
+/// number).
 #[derive(Default)]
 pub(crate) struct DictKeys<'o> {
     pub width: Option<&'o Object>,
     pub height: Option<&'o Object>,
     pub bits: Option<&'o Object>,
     pub decode: Option<Vec<Option<f64>>>,
-    /// `/Mask` массивом.
+    /// `/Mask` as an array.
     pub key: Option<Vec<Option<f64>>>,
     pub intent: Option<&'o Object>,
     pub interpolate: Option<&'o Object>,
-    /// Сокращения ключей в XObject (E13).
+    /// Key abbreviations in an XObject (E13).
     pub abbreviated: Vec<&'static str>,
 }
 
-/// Итог проверки: значения, которые берёт gs, виды и признак «не рисуется».
+/// The check result: the values that gs takes, the kinds and the 'not drawn' flag.
 pub(crate) struct Checked {
     pub width: f64,
     pub height: f64,
@@ -129,13 +129,13 @@ pub(crate) struct Checked {
     pub skip: Skip,
 }
 
-/// Подходящее для проверки описание изображения.
+/// An image description suitable for the check.
 pub(crate) struct Shape {
-    /// Трафарет после правила E8, E9.
+    /// The stencil mask after the rule E8, E9.
     pub stencil: bool,
-    /// Компонент пространства; `None` — неизвестно (JPX без `/ColorSpace`).
+    /// The components of a space; `None` means unknown (JPX without `/ColorSpace`).
     pub components: Option<usize>,
-    /// Последний фильтр — `JPXDecode`: разрядность и пространство даёт файл.
+    /// The last filter is `JPXDecode`: the bit depth and the space come from the file.
     pub jpx: bool,
 }
 
@@ -146,12 +146,12 @@ const INTENTS: [&[u8]; 4] = [
     b"Perceptual",
 ];
 
-/// Проверка словаря по таблице Р3 (М8). Размеры: `None` у ключа — вызывающий уже
-/// отказал («нет /Width»).
+/// The dictionary check by the table R3 (M8). The sizes: `None` at a key means the caller has
+/// already refused ('no /Width').
 pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
     let mut notes = Vec::new();
     let mut skip = Skip::No;
-    // Вид «после пространства» не отменяет вида «до него».
+    // A kind 'after the space' does not cancel a kind 'before it'.
     let paint_off = |skip: &mut Skip| {
         if *skip == Skip::No {
             *skip = Skip::Paint;
@@ -176,7 +176,7 @@ pub(crate) fn check_dict(keys: &DictKeys<'_>, shape: &Shape) -> Checked {
             return 0.0;
         };
         if number < 0.0 {
-            // Берётся 0: рисования нет после установки пространства (SG8).
+            // 0 is taken: there is no drawing after the space is set (SG8).
             repair(notes, format!("negative /{what}: 0 is taken (M8)"));
             return 0.0;
         }

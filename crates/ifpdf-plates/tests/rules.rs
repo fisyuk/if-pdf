@@ -1,6 +1,6 @@
-//! A2 брифа S1-16 для `ifpdf-plates` — отношения без gs: TIFF (теги, выравнивание, поток
-//! кодов LZW, второй декодер, libtiff), PNG (разжатие, `pHYs`), JPEG (вызов фасада,
-//! заголовок, разжатие), композит, оценки, потолок.
+//! A2 of brief S1-16 for `ifpdf-plates` — relations without gs: TIFF (tags, alignment, LZW code
+//! stream, a second decoder, libtiff), PNG (inflate, `pHYs`), JPEG (the facade call, header,
+//! decompression), composite, estimates, ceiling.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -13,11 +13,11 @@ use ifpdf_plates::{
     tiff_composite, tiff_gray, tiff_image, worst_size,
 };
 
-// ---------------------------------------------------------------- счётный распределитель
+// ---------------------------------------------------------------- counting allocator
 
-/// Считает выделения только того потока, где включён счёт (`peak_of`): тесты бинарника
-/// идут параллельно, и выделения чужих потоков — других тестов и самого libtest — в пик
-/// не входят.
+/// Counts the allocations of only the thread where counting is on (`peak_of`): the tests of the
+/// binary run in parallel, and the allocations of other threads — other tests and libtest itself —
+/// are not in the peak.
 struct Counting;
 
 thread_local! {
@@ -47,11 +47,11 @@ fn shrink(size: usize) {
     });
 }
 
-// SAFETY: все вызовы передаются `System` без изменений; счётчики — свои у потока, без
-// выделений (`const` thread_local).
+// SAFETY: all calls are passed to `System` unchanged; the counters are per thread, without
+// allocations (`const` thread_local).
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: контракт `GlobalAlloc::alloc` передаётся `System` как есть.
+        // SAFETY: the contract of `GlobalAlloc::alloc` is passed to `System` as is.
         let pointer = unsafe { System.alloc(layout) };
         if !pointer.is_null() {
             grow(layout.size());
@@ -60,7 +60,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        // SAFETY: блок выделен этим же распределителем с тем же `layout`.
+        // SAFETY: the block was allocated by this same allocator with the same `layout`.
         unsafe { System.dealloc(pointer, layout) };
         shrink(layout.size());
     }
@@ -69,7 +69,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// Пик выделений этого потока за `f`, байт.
+/// The peak of allocations of this thread during `f`, bytes.
 fn peak_of<T>(f: impl FnOnce() -> T) -> (T, usize) {
     CURRENT.with(|c| c.set(0));
     PEAK.with(|p| p.set(0));
@@ -79,13 +79,13 @@ fn peak_of<T>(f: impl FnOnce() -> T) -> (T, usize) {
     (value, PEAK.with(Cell::get))
 }
 
-/// Пик потока — только его выделения: свой 1 МиБ входит в пик, а 1 МиБ чужого потока
-/// внутри окна замера не входит (при общем счётчике в пик попадали выделения
-/// параллельных тестов) — замыкание без выделений даёт пик 0.
+/// The thread's peak is only its allocations: its own 1 MiB is in the peak, and 1 MiB of another
+/// thread inside the measuring window is not (with a shared counter the allocations of parallel
+/// tests got into the peak) — a closure without allocations gives a peak of 0.
 #[test]
 fn peak_is_of_the_measuring_thread_only() {
     let (len, own) = peak_of(|| std::hint::black_box(vec![1u8; 1 << 20]).len());
-    assert!(own >= len, "свой блок {len} байт, пик {own}");
+    assert!(own >= len, "own block {len} bytes, peak {own}");
     let go = AtomicBool::new(false);
     let done = AtomicBool::new(false);
     std::thread::scope(|s| {
@@ -104,11 +104,11 @@ fn peak_is_of_the_measuring_thread_only() {
             }
         });
         assert_eq!(other.join().unwrap(), 1 << 20);
-        assert_eq!(peak, 0, "выделено {peak} байт");
+        assert_eq!(peak, 0, "allocated {peak} bytes");
     });
 }
 
-// ---------------------------------------------------------------- вспомогательное
+// ---------------------------------------------------------------- helpers
 
 struct Rng(u64);
 
@@ -131,8 +131,8 @@ impl Rng {
     }
 }
 
-/// Запись IFD: тег, тип, число, байты значения (из записи или по смещению) и смещение,
-/// если значение вне записи.
+/// An IFD entry: tag, type, count, value bytes (from the entry or by the offset) and the offset, if
+/// the value is outside the entry.
 #[derive(Debug)]
 struct Entry {
     tag: u16,
@@ -157,7 +157,7 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
 }
 
 fn parse(b: &[u8]) -> Tiff {
-    assert_eq!(&b[..4], b"II\x2a\x00", "заголовок");
+    assert_eq!(&b[..4], b"II\x2a\x00", "header");
     let ifd = u32_at(b, 4);
     let at = ifd as usize;
     let n = u16_at(b, at) as usize;
@@ -172,7 +172,7 @@ fn parse(b: &[u8]) -> Tiff {
             4 => 4,
             5 => 8,
             7 => 1,
-            other => panic!("тип {other}"),
+            other => panic!("type {other}"),
         } * count as usize;
         let (data, outside) = if size <= 4 {
             (b[e + 8..e + 8 + size].to_vec(), None)
@@ -188,7 +188,7 @@ fn parse(b: &[u8]) -> Tiff {
             outside,
         });
     }
-    assert_eq!(u32_at(b, at + 2 + 12 * n), 0, "следующего IFD нет");
+    assert_eq!(u32_at(b, at + 2 + 12 * n), 0, "there is no next IFD");
     Tiff { ifd, entries }
 }
 
@@ -197,7 +197,7 @@ impl Tiff {
         self.entries
             .iter()
             .find(|e| e.tag == tag)
-            .unwrap_or_else(|| panic!("нет тега {tag}"))
+            .unwrap_or_else(|| panic!("no tag {tag}"))
     }
 
     fn values(&self, tag: u16) -> Vec<u32> {
@@ -232,14 +232,15 @@ impl Tiff {
     }
 }
 
-/// Разбор потока кодов LZW одной полосы (TIFF 6.0, с. 58–61; ширина с ранней сменой).
-/// Первый код — Clear, записей ≥ 4094 нет, Clear внутри полосы — сразу после записи 4093,
-/// последний — EOI, после него — нули до границы байта и конец полосы. Возвращает распакованные байты и число Clear.
+/// Parsing the LZW code stream of one strip (TIFF 6.0, p. 58–61; early-change width). The first
+/// code is Clear, there are no entries ≥ 4094, Clear inside a strip comes right after entry 4093,
+/// the last is EOI, after it zeros to a byte boundary and the end of the strip. Returns the
+/// unpacked bytes and the count of Clear.
 fn parse_codes(strip: &[u8]) -> (Vec<u8>, usize) {
     let total_bits = strip.len() * 8;
     let mut pos = 0usize;
     let read = |pos: &mut usize, width: usize| -> u16 {
-        assert!(*pos + width <= total_bits, "поток кончился без EOI");
+        assert!(*pos + width <= total_bits, "the stream ended without EOI");
         let mut code = 0u16;
         for _ in 0..width {
             let bit = (strip[*pos / 8] >> (7 - *pos % 8)) & 1;
@@ -264,18 +265,18 @@ fn parse_codes(strip: &[u8]) -> (Vec<u8>, usize) {
     loop {
         let code = read(&mut pos, width_of(table.len()));
         if first {
-            assert_eq!(code, 256, "первый код — Clear");
+            assert_eq!(code, 256, "the first code is Clear");
             first = false;
         }
         match code {
             256 => {
                 if clears > 0 || !out.is_empty() {
-                    // кодер пишет Clear сразу после записи 4093; декодер, отстающий на
-                    // запись, к этому коду знает 4093 записи (0…4092)
+                    // the encoder writes Clear right after entry 4093; the decoder, which lags by
+                    // an entry, knows 4093 entries (0…4092) by this code
                     assert_eq!(
                         table.len(),
                         4093,
-                        "Clear внутри полосы не после записи 4093"
+                        "Clear inside a strip not after entry 4093"
                     );
                 }
                 clears += 1;
@@ -286,11 +287,13 @@ fn parse_codes(strip: &[u8]) -> (Vec<u8>, usize) {
             _ => {
                 let code = code as usize;
                 let entry = if code < table.len() {
-                    assert!(!(256..258).contains(&code), "код {code}");
+                    assert!(!(256..258).contains(&code), "code {code}");
                     table[code].clone()
                 } else {
-                    let p = previous.clone().expect("код вне таблицы без предыдущего");
-                    assert_eq!(code, table.len(), "код вне таблицы");
+                    let p = previous
+                        .clone()
+                        .expect("a code outside the table without a previous one");
+                    assert_eq!(code, table.len(), "a code outside the table");
                     let mut e = p.clone();
                     e.push(p[0]);
                     e
@@ -298,7 +301,7 @@ fn parse_codes(strip: &[u8]) -> (Vec<u8>, usize) {
                 if let Some(p) = previous.take() {
                     let mut added = p;
                     added.push(entry[0]);
-                    assert!(table.len() < 4094, "запись {} ≥ 4094", table.len());
+                    assert!(table.len() < 4094, "entry {} ≥ 4094", table.len());
                     table.push(added);
                 }
                 out.extend_from_slice(&entry);
@@ -307,12 +310,12 @@ fn parse_codes(strip: &[u8]) -> (Vec<u8>, usize) {
         }
     }
     let rest = total_bits - pos;
-    assert!(rest < 8, "после EOI ещё {rest} бит");
+    assert!(rest < 8, "{rest} more bits after EOI");
     for bit in pos..total_bits {
         assert_eq!(
             (strip[bit / 8] >> (7 - bit % 8)) & 1,
             0,
-            "добивка не нулевая"
+            "the padding is not zero"
         );
     }
     (out, clears)
@@ -333,10 +336,10 @@ fn lzw_decode(strip: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Проверки устройства TIFF (Р7): теги по возрастанию, чётные смещения, заполнитель.
+/// Checks of the TIFF device (R7): tags in ascending order, even offsets, filler.
 fn check_layout(b: &[u8], composite: bool) -> Tiff {
     let t = parse(b);
-    assert_eq!(t.ifd % 2, 0, "IFD с чётного смещения");
+    assert_eq!(t.ifd % 2, 0, "the IFD is at an even offset");
     let tags: Vec<u16> = t.entries.iter().map(|e| e.tag).collect();
     let mut want = vec![
         256, 257, 258, 259, 262, 273, 277, 278, 279, 282, 283, 284, 296,
@@ -344,10 +347,10 @@ fn check_layout(b: &[u8], composite: bool) -> Tiff {
     if composite {
         want.push(332);
     }
-    assert_eq!(tags, want, "теги и порядок");
+    assert_eq!(tags, want, "tags and order");
     for e in &t.entries {
         if let Some(o) = e.outside {
-            assert_eq!(o % 2, 0, "значение тега {} с чётного смещения", e.tag);
+            assert_eq!(o % 2, 0, "the value of tag {} is at an even offset", e.tag);
         }
         assert!(e.count >= 1);
     }
@@ -357,10 +360,10 @@ fn check_layout(b: &[u8], composite: bool) -> Tiff {
         let end = (o + c) as usize;
         let next = offsets.get(i + 1).copied().unwrap_or(t.ifd) as usize;
         if c % 2 == 1 {
-            assert_eq!(next, end + 1, "заполнитель после нечётной полосы {i}");
-            assert_eq!(b[end], 0, "заполнитель — 0");
+            assert_eq!(next, end + 1, "a filler after odd strip {i}");
+            assert_eq!(b[end], 0, "the filler is 0");
         } else {
-            assert_eq!(next, end, "полоса {i} без зазора");
+            assert_eq!(next, end, "strip {i} without a gap");
         }
     }
     assert_eq!(t.values(284), [1]);
@@ -410,7 +413,11 @@ fn tiff_tags_alignment_and_two_decoders() {
                 }
             }
             assert_eq!(lzw, file_values8(&ink), "{w}×{h} {c:?}: ifpdf_cos");
-            assert_eq!(parsed, file_values8(&ink), "{w}×{h} {c:?}: разбор кодов");
+            assert_eq!(
+                parsed,
+                file_values8(&ink),
+                "{w}×{h} {c:?}: parsing the codes"
+            );
         }
     }
 }
@@ -432,7 +439,7 @@ fn lzw_noise_crosses_the_4096_table_limit() {
     assert_eq!(out, file_values8(&ink));
     assert!(
         clears > t.strips(&file).len() * 2,
-        "Clear внутри полос: {clears}"
+        "Clear inside strips: {clears}"
     );
     assert!(
         file.len() as u64 <= worst_size(Format::Tiff(TiffCompression::Lzw), w, h, Bits::Eight, 1)
@@ -441,7 +448,7 @@ fn lzw_noise_crosses_the_4096_table_limit() {
 
 #[test]
 fn lzw_every_table_boundary_round_trips() {
-    // длина данных проходит через границы ширины и Clear в последнем коде и EOI
+    // the data length passes through the width boundaries and Clear in the last code and EOI
     let mut rng = Rng(77);
     let noise = rng.bytes(9000);
     for n in (1..=600).chain(3830..3850).chain(7660..7700) {
@@ -462,8 +469,8 @@ fn lzw_every_table_boundary_round_trips() {
     }
 }
 
-/// Пластины синтетических страниц (почти пустая, плашка, градиент с шумом, шум, 16 бит) и
-/// композит: читатель `gsref` возвращает исходные отсчёты (S1-37, B3: путь серий LZW).
+/// Plates of synthetic pages (almost empty, a spot ink, a gradient with noise, noise, 16 bit) and
+/// the composite: the `gsref` reader returns the source samples (S1-37, B3: the LZW run path).
 #[test]
 fn lzw_synthetic_pages_round_trip_through_gsref() {
     let mut rng = Rng(137);
@@ -503,7 +510,7 @@ fn lzw_synthetic_pages_round_trip_through_gsref() {
     let gray = gsref::read::tiff(&file, u64::MAX).unwrap();
     assert!(
         matches!(&gray.ink, gsref::Samples::U16(v) if *v == words),
-        "16 бит"
+        "16 bit"
     );
     let plates = [
         (Ink::U8(&sparse), Equivalent::PROCESS[0]),
@@ -525,7 +532,7 @@ fn lzw_synthetic_pages_round_trip_through_gsref() {
         composite_row8(&rows, &mut out);
         want.extend_from_slice(&out);
     }
-    assert!(cmyk == want, "композит");
+    assert!(cmyk == want, "composite");
 }
 
 #[test]
@@ -551,7 +558,7 @@ fn tiff_extreme_sizes_and_16_bit_little_endian() {
                         TiffCompression::None => s.to_vec(),
                     })
                     .collect();
-                assert_eq!(got, want, "{w}×{h} {bits} бит {c:?}");
+                assert_eq!(got, want, "{w}×{h} {bits} bit {c:?}");
                 let bound = worst_size(
                     Format::Tiff(c),
                     w,
@@ -600,8 +607,8 @@ fn empty_plate_is_white_and_noise_fits_the_estimate() {
     }
 }
 
-/// Приёмник с общим буфером: что записано до отказа, видно и после того, как писатель
-/// уронил приёмник (ревью диффа посадки 2 S1-36, Ж2; как `DiskFile` в
+/// A sink with a shared buffer: what is written before the refusal is seen also after the writer
+/// dropped the sink (diff review of part 2 of S1-36, Zh2; as `DiskFile` in
 /// `ifpdf-separate/tests/files.rs`).
 #[derive(Clone, Default)]
 struct SharedFile(std::sync::Arc<std::sync::Mutex<std::io::Cursor<Vec<u8>>>>);
@@ -622,9 +629,9 @@ impl std::io::Seek for SharedFile {
     }
 }
 
-/// Больше 2³² − 1 байт по худшей оценке — BigTIFF (бриф S1-36, Р5; раньше — `Error::Size`):
-/// заголовок BigTIFF выбран сам (без `force_big`), потолок — отказ по факту записи, без
-/// буфера на всю пластину.
+/// More than 2³² − 1 bytes by the worst-case estimate — BigTIFF (brief S1-36, R5; before —
+/// `Error::Size`): the BigTIFF header is chosen by itself (without `force_big`), the ceiling is a
+/// refusal by the fact of the write, without a buffer for the whole plate.
 #[test]
 fn huge_tiff_is_bigtiff_and_cap_stops_it_without_allocation() {
     let page = |cap: u64| {
@@ -646,19 +653,19 @@ fn huge_tiff_is_bigtiff_and_cap_stops_it_without_allocation() {
         let written = file.0.lock().unwrap().get_ref().clone();
         (err, peak, written)
     };
-    // Заголовок BigTIFF — 16 байт: уместился в потолок, отказ — на первой полосе.
+    // The BigTIFF header is 16 bytes: it fitted the ceiling, the refusal is on the first strip.
     let (err, peak, written) = page(16);
     assert_eq!(err, Error::Cap { cap: 16 });
-    assert!(peak < 8 << 20, "выделено {peak} байт");
+    assert!(peak < 8 << 20, "allocated {peak} bytes");
     assert_eq!(
         written,
         b"II\x2b\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
     );
-    // В 15 байт заголовок BigTIFF не входит; классический (8 байт) вошёл бы.
+    // The BigTIFF header does not fit in 15 bytes; the classic one (8 bytes) would fit.
     let (err, _, written) = page(15);
     assert_eq!(err, Error::Cap { cap: 15 });
     assert!(written.is_empty(), "{written:?}");
-    // Функция одного файла — тот же отказ.
+    // A single-file function — the same refusal.
     let err = tiff_gray(
         50_000,
         60_000,
@@ -683,7 +690,7 @@ fn small_cap_is_cap_error() {
             Error::Cap { cap }
         );
         let exact = tiff_gray(200, 200, Ink::U8(&ink), 72, c, full.len() as u64).unwrap();
-        assert_eq!(exact, full, "потолок не меняет байты");
+        assert_eq!(exact, full, "the ceiling does not change the bytes");
     }
     let full = png_gray(200, 200, Ink::U8(&ink), 72, u64::MAX).unwrap();
     let cap = full.len() as u64 - 1;
@@ -748,9 +755,9 @@ fn usage_errors() {
 fn libtiff_reads_the_files() {
     use std::path::Path;
     use std::process::Command;
-    // Платформа — через `cfg!` в теле: атрибутов cfg по платформе в крейте нет (A1).
+    // The platform — through `cfg!` in the body: the crate has no cfg attributes by platform (A1).
     if !cfg!(target_os = "macos") {
-        eprintln!("libtiff Homebrew — только macOS: пропуск");
+        eprintln!("libtiff Homebrew — macOS only: skipped");
         return;
     }
     let tools = [
@@ -760,7 +767,7 @@ fn libtiff_reads_the_files() {
     ];
     if std::env::var_os("PDFE_GSREF_SKIP").is_some() || tools.iter().any(|t| !Path::new(t).exists())
     {
-        eprintln!("libtiff нет — пропуск");
+        eprintln!("no libtiff — skipped");
         return;
     }
     let dir = std::env::temp_dir().join(format!("pdfe-plates-libtiff-{}", std::process::id()));
@@ -889,10 +896,10 @@ fn png_phys_follows_dpi() {
             .1;
         let x = u32::from_be_bytes([phys[0], phys[1], phys[2], phys[3]]);
         let y = u32::from_be_bytes([phys[4], phys[5], phys[6], phys[7]]);
-        assert_eq!(phys[8], 1, "единица — метр");
+        assert_eq!(phys[8], 1, "the unit is a metre");
         assert_eq!(x, y);
         assert_eq!(u64::from(x), (u64::from(dpi) * 10_000 + 127) / 254);
-        // обратно в dpi — с точностью до половины точки на метр
+        // back to dpi — to within half a dot per metre
         assert!(
             (f64::from(x) * 0.0254 - f64::from(dpi)).abs() < 0.0254,
             "{dpi}: {x}"
@@ -919,19 +926,19 @@ fn png_noise_and_tiny_fit_the_estimate_and_repeat() {
         assert_eq!(
             a,
             png_gray(w, h, Ink::U8(&ink8), 300, u64::MAX).unwrap(),
-            "повтор"
+            "repeat"
         );
         let white = png_gray(w, h, Ink::Empty(Bits::Eight), 300, u64::MAX).unwrap();
         let zeros = vec![0u8; (w * h) as usize];
         assert_eq!(
             white,
             png_gray(w, h, Ink::U8(&zeros), 300, u64::MAX).unwrap(),
-            "пусто = нули"
+            "empty = zeros"
         );
     }
 }
 
-// ---------------------------------------------------------------- композит
+// ---------------------------------------------------------------- composite
 
 #[test]
 fn process_plate_lands_on_its_channel_and_full_spot_on_all() {
@@ -1059,7 +1066,7 @@ fn jpeg_is_the_facade_call_on_the_inverted_plate() {
     }
 }
 
-/// Плотность JFIF (APP0): единицы и X, Y.
+/// JFIF density (APP0): units and X, Y.
 fn jfif_density(b: &[u8]) -> Option<(u8, u16, u16)> {
     let mut at = 2;
     while at + 4 <= b.len() && b[at] == 0xFF {
@@ -1075,7 +1082,7 @@ fn jfif_density(b: &[u8]) -> Option<(u8, u16, u16)> {
     None
 }
 
-/// Маркеры до начала скана.
+/// Markers before the start of the scan.
 fn markers(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut at = 2;
@@ -1099,7 +1106,7 @@ fn jpeg_is_gray_baseline_with_density_equal_to_dpi() {
         assert_eq!(&file[..2], [0xFF, 0xD8]);
         assert_eq!(jfif_density(&file), Some((1, dpi, dpi)), "{dpi}");
         let found = markers(&file);
-        assert!(found.contains(&0xC0), "базовый SOF0: {found:x?}");
+        assert!(found.contains(&0xC0), "baseline SOF0: {found:x?}");
         assert!(
             !found
                 .iter()
@@ -1169,9 +1176,9 @@ fn jpeg_side_over_limit_is_size_error_without_allocation() {
                 limit: u64::from(JPEG_MAX_SIDE),
             }
         );
-        assert!(peak < 4096, "выделено {peak} байт");
+        assert!(peak < 4096, "allocated {peak} bytes");
     }
-    // Ровно предел — файл.
+    // Exactly the limit — a file.
     let edge = jpeg_gray(JPEG_MAX_SIDE, 1, Ink::Empty(Bits::Eight), 300, 90).unwrap();
     let header = ifpdf_jpeg::read_header(&edge, &ifpdf_jpeg::Limits::default()).unwrap();
     assert_eq!(header.width, JPEG_MAX_SIDE);
@@ -1182,22 +1189,22 @@ fn jpeg_usage_errors() {
     let usage = |r: Result<Vec<u8>, Error>| matches!(r, Err(Error::Usage(_)));
     let words = [0u16; 4];
     let bytes = [0u8; 4];
-    assert!(usage(jpeg_gray(2, 2, Ink::U16(&words), 300, 90)), "16 бит");
+    assert!(usage(jpeg_gray(2, 2, Ink::U16(&words), 300, 90)), "16 bit");
     assert!(
         usage(jpeg_gray(2, 2, Ink::Empty(Bits::Sixteen), 300, 90)),
-        "пустая 16 бит"
+        "empty 16 bit"
     );
     assert!(usage(jpeg_gray(2, 2, Ink::U8(&bytes), 300, 0)), "q 0");
     assert!(usage(jpeg_gray(2, 2, Ink::U8(&bytes), 300, 101)), "q 101");
     assert!(usage(jpeg_gray(2, 2, Ink::U8(&bytes), 0, 90)), "dpi 0");
-    assert!(usage(jpeg_gray(2, 3, Ink::U8(&bytes), 300, 90)), "длина");
-    assert!(usage(jpeg_gray(0, 2, Ink::U8(&[]), 300, 90)), "ширина 0");
+    assert!(usage(jpeg_gray(2, 3, Ink::U8(&bytes), 300, 90)), "length");
+    assert!(usage(jpeg_gray(0, 2, Ink::U8(&[]), 300, 90)), "width 0");
 }
 
-// ---------------------------------------------------------------- память выхода
+// ---------------------------------------------------------------- output memory
 
-/// Буфер выхода не держит запаса роста (ревью диффа S1-16, п. 2): `output_bytes` считает
-/// длину, а память — ёмкость.
+/// The output buffer keeps no growth reserve (diff review of S1-16, item 2): `output_bytes` counts
+/// the length, and memory is the capacity.
 #[test]
 fn outputs_have_no_spare_capacity() {
     let mut rng = Rng(23);
@@ -1206,15 +1213,15 @@ fn outputs_have_no_spare_capacity() {
     let other = rng.bytes((w * h) as usize);
     let files = [
         (
-            "TIFF LZW шум",
+            "TIFF LZW noise",
             tiff_gray(w, h, Ink::U8(&noise), 300, TiffCompression::Lzw, u64::MAX).unwrap(),
         ),
         (
-            "TIFF без сжатия",
+            "TIFF without compression",
             tiff_gray(w, h, Ink::U8(&noise), 300, TiffCompression::None, u64::MAX).unwrap(),
         ),
         (
-            "TIFF пустая",
+            "TIFF empty",
             tiff_gray(
                 w,
                 h,
@@ -1226,7 +1233,7 @@ fn outputs_have_no_spare_capacity() {
             .unwrap(),
         ),
         (
-            "композит LZW",
+            "LZW composite",
             tiff_composite(
                 w,
                 h,
@@ -1241,11 +1248,11 @@ fn outputs_have_no_spare_capacity() {
             .unwrap(),
         ),
         (
-            "PNG шум",
+            "PNG noise",
             png_gray(w, h, Ink::U8(&noise), 300, u64::MAX).unwrap(),
         ),
         (
-            "PNG пустая",
+            "PNG empty",
             png_gray(w, h, Ink::Empty(Bits::Eight), 300, u64::MAX).unwrap(),
         ),
     ];
@@ -1254,13 +1261,13 @@ fn outputs_have_no_spare_capacity() {
     }
 }
 
-/// Плоское изображение TIFF (бриф S1-47, П5б, п. 3): теги по возрастанию с 34675, отсчёты
-/// по виду, профиль — байты тега, полосы — пиксели как есть (LZW — после распаковки),
-/// `RowsPerStrip` — правило крейта ⌊65 536 / байт строки⌋ на 3000 × 32 px.
+/// A flat TIFF image (brief S1-47, P5b, item 3): tags in ascending order with 34675, samples by
+/// kind, the profile is the tag bytes, the strips are pixels as is (LZW — after decompression),
+/// `RowsPerStrip` is the crate's rule ⌊65,536 / row bytes⌋ at 3000 × 32 px.
 #[test]
 fn flat_tiff_image_rgb_and_gray() {
     let (w, h) = (3000u32, 32u32);
-    // Профиль нечётной длины — заполнитель после значения.
+    // A profile of odd length — a filler after the value.
     let icc: Vec<u8> = (0..101u32).map(|i| (i * 7 + 3) as u8).collect();
     for (samples, n, photometric, rps) in [
         (TiffSamples::Rgb, 3u32, 2u32, 7u32),
@@ -1302,9 +1309,9 @@ fn flat_tiff_image_rgb_and_gray() {
                     TiffCompression::Lzw => lzw_decode(strip),
                 })
                 .collect();
-            assert!(pixels == data, "{samples:?} {compression:?}: пиксели");
+            assert!(pixels == data, "{samples:?} {compression:?}: pixels");
         }
-        // Без профиля — без тега 34675; длина отсчётов не та — отказ.
+        // Without a profile — no tag 34675; the sample length is wrong — a refusal.
         let b = tiff_image(
             w,
             h,

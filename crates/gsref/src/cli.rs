@@ -1,11 +1,11 @@
-//! Командная строка стенда (бриф S1-13; перенос в библиотеку — бриф S1-14, Р13):
-//! разбор аргументов и прогон. Бинарник `gsref` зовёт [`main`] без своих сторон;
-//! пример `render_stand` крейта `ifpdf-render` — со стороной `pdfe`.
+//! Command line of the stand (brief S1-13; move to the library — brief S1-14, R13): argument
+//! parsing and the run. The binary `gsref` calls [`main`] without sides of its own; the example
+//! `render_stand` of the crate `ifpdf-render` — with the side `pdfe`.
 //!
-//! Коды выхода `run` — по худшему итогу, проверка по порядку: 1 — есть «расхождение» или
-//! «отказ стороны»; иначе 7 — «разбор»; 3 — «нет эталона»; 4 — «не умеем»; 5 — «gs
-//! полосами»; 9 — «по решению» (бриф S1-41, Р8); 6 — «по стандарту»; 8 — «сверено с
-//! полосами gs»; иначе 0; 2 — прогон невозможен. `ref`: 0, 3, 2.
+//! Exit codes of `run` — by the worst result, checked in order: 1 — there is a 'divergence' or
+//! 'side refusal'; otherwise 7 — 'review'; 3 — 'no reference'; 4 — 'not ready'; 5 — 'gs bands'; 9 —
+//! 'by decision' (brief S1-41, R8); 6 — 'by the standard'; 8 — 'checked against gs bands';
+//! otherwise 0; 2 — the run is impossible. `ref`: 0, 3, 2.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -85,13 +85,13 @@ gsref run  то же + --side preview|dir:R [--engine P] [--out O]
 gs: однопроходный за бюджетом или неполон); 0 — иначе;
 2 — прогон невозможен (аргументы, манифест, кеш, не macOS). ref: 0, 3 или 2";
 
-/// Предел памяти рендера своей стороны по умолчанию (бриф S1-36, Р8 (в), ревью Ж12):
-/// 16 ГиБ — не 4 ГиБ библиотеки (`b3-11` при 600 dpi — 4,09 ГБ) и ниже сторожа 32 ГБ.
+/// Default memory limit for rendering the own side (brief S1-36, R8 (v), review Zh12): 16 GiB — not
+/// the 4 GiB of the library (`b3-11` at 600 dpi — 4.09 GB) and below the 32 GB watchdog.
 pub const SIDE_MEMORY: u64 = 16 << 30;
 
-/// Предел суммы пикселей плоскостей страницы по умолчанию, млн (бриф S1-36, Р8 (ж)): под
-/// бюджет своей стороны и gs — `b3-11` при 600 dpi (4,07·10⁹ отсчётов пластин) сверяется
-/// целиком; было 1000.
+/// Default limit of the sum of pixels of the page planes, millions (brief S1-36, R8 (zh)): for the
+/// budget of the own side and gs — `b3-11` at 600 dpi (4.07·10⁹ plate samples) is compared whole;
+/// it was 1000.
 pub const MAX_MPX: u64 = 8000;
 
 #[derive(Debug)]
@@ -137,8 +137,8 @@ fn parse(args: &[String]) -> Result<Option<Config>, Error> {
     let command = match it.next().map(String::as_str) {
         Some("-h" | "--help" | "help") => return Ok(None),
         Some(c @ ("manifest" | "ref" | "run")) => c.to_string(),
-        Some(other) => return Err(args_error(format!("неизвестная команда {other}"))),
-        None => return Err(args_error("не названа команда")),
+        Some(other) => return Err(args_error(format!("unknown command {other}"))),
+        None => return Err(args_error("no command given")),
     };
     let mut config = Config {
         command,
@@ -177,13 +177,13 @@ fn parse(args: &[String]) -> Result<Option<Config>, Error> {
         let mut value = |name: &str| {
             it.next()
                 .cloned()
-                .ok_or_else(|| args_error(format!("после {name} нужно значение")))
+                .ok_or_else(|| args_error(format!("a value is needed after {name}")))
         };
         let number = |name: &str, text: String| {
             text.parse::<u64>()
                 .ok()
                 .filter(|&n| n > 0)
-                .ok_or_else(|| args_error(format!("{name}: «{text}» не положительное целое")))
+                .ok_or_else(|| args_error(format!("{name}: '{text}' is not a positive integer")))
         };
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
@@ -193,8 +193,8 @@ fn parse(args: &[String]) -> Result<Option<Config>, Error> {
             "--list" if !manifest_only => config.list = Some(PathBuf::from(value(arg)?)),
             "--device" if !manifest_only => {
                 let text = value(arg)?;
-                config.device = Device::parse(&text)
-                    .ok_or_else(|| args_error(format!("устройство «{text}»")))?;
+                config.device =
+                    Device::parse(&text).ok_or_else(|| args_error(format!("device '{text}'")))?;
             }
             "--dpi" if !manifest_only => {
                 let text = value(arg)?;
@@ -209,13 +209,13 @@ fn parse(args: &[String]) -> Result<Option<Config>, Error> {
                 unique.sort_unstable();
                 unique.dedup();
                 if unique.len() != config.dpis.len() {
-                    return Err(args_error("--dpi: повтор"));
+                    return Err(args_error("--dpi: repeated"));
                 }
             }
             "--box" if !manifest_only => {
                 let text = value(arg)?;
                 config.page_box =
-                    PageBox::parse(&text).ok_or_else(|| args_error(format!("бокс «{text}»")))?;
+                    PageBox::parse(&text).ok_or_else(|| args_error(format!("box '{text}'")))?;
             }
             "--annots" if !manifest_only => {
                 let text = value(arg)?;
@@ -261,24 +261,24 @@ fn parse(args: &[String]) -> Result<Option<Config>, Error> {
             "--engine" if config.command == "run" => {
                 config.engine = Some(PathBuf::from(value(arg)?));
             }
-            other => return Err(args_error(format!("неизвестный аргумент {other}"))),
+            other => return Err(args_error(format!("unknown argument {other}"))),
         }
     }
     if !manifest_only && config.list.is_none() {
-        return Err(args_error("нужен --list"));
+        return Err(args_error("--list is needed"));
     }
     if config.command == "run" && config.side.is_none() {
-        return Err(args_error("нужен --side"));
+        return Err(args_error("--side is needed"));
     }
     if config.resume && config.out.is_none() {
-        return Err(args_error("--resume — с --out"));
+        return Err(args_error("--resume — with --out"));
     }
     Ok(Some(config))
 }
 
-/// Разбор аргументов и прогон: то, что делает бинарник `gsref`, с дополнительными
-/// сторонами вызывающего (бриф S1-14, Р13). Сторона выбирается `--side <имя>` по
-/// [`Side::name`]; `preview` (до S1-21 — `hayro`) и `dir:R`. Итог — код выхода.
+/// Argument parsing and the run: what the binary `gsref` does, with the additional sides of the
+/// caller (brief S1-14, R13). The side is chosen by `--side <name>` by [`Side::name`]; `preview`
+/// (before S1-21 — `hayro`) and `dir:R`. The result is the exit code.
 pub fn main(args: &[String], sides: &[&dyn Side]) -> u8 {
     let config = match parse(args) {
         Ok(Some(config)) => config,
@@ -287,7 +287,7 @@ pub fn main(args: &[String], sides: &[&dyn Side]) -> u8 {
             return 0;
         }
         Err(e) => {
-            eprintln!("ошибка: {}\n\n{USAGE}", e.message);
+            eprintln!("error: {}\n\n{USAGE}", e.message);
             return 2;
         }
     };
@@ -298,7 +298,7 @@ pub fn main(args: &[String], sides: &[&dyn Side]) -> u8 {
     match result {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("ошибка: {}", e.message);
+            eprintln!("error: {}", e.message);
             2
         }
     }
@@ -330,10 +330,10 @@ fn manifest_command(config: &Config) -> Result<u8, Error> {
         println!("+ {line}");
     }
     for warning in &comparison.warnings {
-        println!("предупреждение: {warning}");
+        println!("warning: {warning}");
     }
     if comparison.matches() {
-        println!("манифест совпал: {}", actual.short());
+        println!("manifest matches: {}", actual.short());
         Ok(0)
     } else {
         eprintln!("{}", manifest::RESTORE_HINT);
@@ -341,8 +341,8 @@ fn manifest_command(config: &Config) -> Result<u8, Error> {
     }
 }
 
-/// Корень кеша эталонов: заданный, иначе `PDFE_GSREF_CACHE`, иначе
-/// `corpus-private/gsref` основной копии.
+/// Root of the reference cache: the given one, otherwise `PDFE_GSREF_CACHE`, otherwise
+/// `corpus-private/gsref` of the main copy.
 pub fn cache_root(explicit: Option<&Path>) -> Result<PathBuf, Error> {
     match (explicit, std::env::var_os("PDFE_GSREF_CACHE")) {
         (Some(path), _) => Ok(path.to_path_buf()),
@@ -351,9 +351,9 @@ pub fn cache_root(explicit: Option<&Path>) -> Result<PathBuf, Error> {
     }
 }
 
-/// Корень эталонов высокого разрешения (бриф S1-36, Р8 (з)): заданный, иначе
-/// `PDFE_GSREF_HI_CACHE`, иначе `<кеш>/hi` при заданном `--cache`, иначе
-/// `corpus-private/gsref-hi` основной копии.
+/// Root of the high-resolution references (brief S1-36, R8 (z)): the given one, otherwise
+/// `PDFE_GSREF_HI_CACHE`, otherwise `<cache>/hi` when `--cache` is given, otherwise
+/// `corpus-private/gsref-hi` of the main copy.
 pub fn hi_root(explicit: Option<&Path>, cache: Option<&Path>) -> Result<PathBuf, Error> {
     match (explicit, std::env::var_os("PDFE_GSREF_HI_CACHE"), cache) {
         (Some(path), _, _) => Ok(path.to_path_buf()),
@@ -363,7 +363,7 @@ pub fn hi_root(explicit: Option<&Path>, cache: Option<&Path>) -> Result<PathBuf,
     }
 }
 
-/// Хранилище входов: заданное, иначе `corpus-private/gsref-inputs` основной копии.
+/// Store of the inputs: the given one, otherwise `corpus-private/gsref-inputs` of the main copy.
 pub fn inputs_root(explicit: Option<&Path>) -> Result<PathBuf, Error> {
     match explicit {
         Some(path) => Ok(path.to_path_buf()),
@@ -371,39 +371,39 @@ pub fn inputs_root(explicit: Option<&Path>) -> Result<PathBuf, Error> {
     }
 }
 
-/// Папка основной копии: `<git-common-dir>/..`.
+/// Directory of the main copy: `<git-common-dir>/..`.
 pub fn main_checkout() -> Result<PathBuf, Error> {
     let output = Command::new("git")
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .output()
-        .map_err(|e| args_error(format!("git: {e}; задайте --cache и --inputs")))?;
+        .map_err(|e| args_error(format!("git: {e}; give --cache and --inputs")))?;
     if !output.status.success() {
         return Err(args_error(
-            "не в репозитории git: задайте --cache и --inputs",
+            "not in a git repository: give --cache and --inputs",
         ));
     }
     let common = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
     common
         .parent()
         .map(Path::to_path_buf)
-        .ok_or_else(|| args_error("папка git без родителя"))
+        .ok_or_else(|| args_error("the git folder has no parent"))
 }
 
-/// `target/release/ifpdf` корня workspace (`git rev-parse --show-toplevel`).
+/// `target/release/ifpdf` of the workspace root (`git rev-parse --show-toplevel`).
 fn default_engine() -> Result<PathBuf, Error> {
     let output = Command::new("git")
         .args(["rev-parse", "--show-toplevel"])
         .output()
-        .map_err(|e| args_error(format!("git: {e}; задайте --engine")))?;
+        .map_err(|e| args_error(format!("git: {e}; give --engine")))?;
     if !output.status.success() {
-        return Err(args_error("не в репозитории git: задайте --engine"));
+        return Err(args_error("not in a git repository: give --engine"));
     }
     Ok(PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()).join("target/release/ifpdf"))
 }
 
-/// Пределы и настройки прогона, меняющие итог (ревью диффа посадки 1 S1-36, Ж2): имя,
-/// значение, «по умолчанию». Все — в заголовок `progress.jsonl` (продолжение с другими
-/// пределами — ошибка, а не смешанный отчёт), не по умолчанию — в `report.json`.
+/// Limits and settings of the run that change the result (diff review of part 1 of S1-36, Zh2):
+/// name, value, 'default'. All go into the header of `progress.jsonl` (continuing with other limits
+/// is an error, not a mixed report), the non-default ones — into `report.json`.
 fn settings(config: &Config, side: Option<&dyn Side>) -> Vec<(&'static str, Value, bool)> {
     let side: serde_json::Map<String, Value> = side
         .map(|s| s.settings())
@@ -444,7 +444,7 @@ fn run_command(config: &Config, sides: &[&dyn Side]) -> Result<u8, Error> {
     if !cfg!(target_os = "macos") {
         return Err(Error::new(
             "platform",
-            "эталон gs считается только на macOS",
+            "the gs reference is computed only on macOS",
         ));
     }
     let list = config.list.clone().unwrap_or_default();
@@ -463,9 +463,10 @@ fn run_command(config: &Config, sides: &[&dyn Side]) -> Result<u8, Error> {
             aa: config.aa,
             simulate: config.simulate,
             profiles: profiles.clone(),
-            // Карта невстроенных шрифтов движка: у пластин всегда, у `png16m` — при стороне
-            // `preview` (превью рисует невстроенные шрифты по ней; бриф S1-21, часть 3,
-            // отклонение 2). Без неё ключи `png16m` прежние (база Hayro S1-13).
+            // Map of the engine's non-embedded fonts: for plates always, for `png16m` — with the
+            // side `preview` (the preview draws non-embedded fonts by it; brief S1-21, part 3,
+            // deviation 2). Without it the keys of `png16m` are the former ones (the Hayro base of
+            // S1-13).
             fonts: config.device != Device::Png16m || config.side.as_deref() == Some("preview"),
             media: None,
             cid_font: None,
@@ -483,7 +484,7 @@ fn run_command(config: &Config, sides: &[&dyn Side]) -> Result<u8, Error> {
     enum SideSpec {
         Preview(PathBuf),
         Dir(PathBuf),
-        /// Сторона вызывающего.
+        /// Side of the caller.
         Given,
     }
     let given = config
@@ -500,7 +501,7 @@ fn run_command(config: &Config, sides: &[&dyn Side]) -> Result<u8, Error> {
             };
             if !engine.is_file() {
                 return Err(args_error(format!(
-                    "нет {}: соберите `cargo build --release -p ifpdf` или задайте --engine",
+                    "no {}: build with `cargo build --release -p ifpdf` or give --engine",
                     engine.display()
                 )));
             }
@@ -510,7 +511,7 @@ fn run_command(config: &Config, sides: &[&dyn Side]) -> Result<u8, Error> {
             Some(root) if !root.is_empty() => Some(SideSpec::Dir(PathBuf::from(root))),
             _ => {
                 return Err(args_error(format!(
-                    "--side «{other}»: нужно preview, dir:R или сторона вызывающего"
+                    "--side '{other}': need preview, dir:R or the caller's side"
                 )));
             }
         },
@@ -532,7 +533,7 @@ fn run_command(config: &Config, sides: &[&dyn Side]) -> Result<u8, Error> {
             stand_memory: config.stand_memory,
         },
     )?;
-    // Временные папки превью — в tmp кеша.
+    // Temporary directories of the preview — in the tmp of the cache.
     let owned: Option<Box<dyn Side>> = match spec {
         None | Some(SideSpec::Given) => None,
         Some(SideSpec::Preview(engine)) => Some(Box::new(Preview::new(
@@ -557,7 +558,7 @@ fn run_command(config: &Config, sides: &[&dyn Side]) -> Result<u8, Error> {
     let store = Store::open(&inputs_dir)?;
     let thresholds = Thresholds::default();
     let side_name = side.map(|s| s.name());
-    // Каталог отчёта — до прогона: в нём построчные итоги (S1-36, Р8 (в)).
+    // The report directory — before the run: it holds the per-line results (S1-36, R8 (v)).
     let dir = match (config.resume, config.out.as_deref()) {
         (true, Some(out)) if out.is_dir() => out.to_path_buf(),
         _ => report::report_dir(
@@ -581,7 +582,7 @@ fn run_command(config: &Config, sides: &[&dyn Side]) -> Result<u8, Error> {
     });
     let progress = Progress::open(&dir, &header, config.resume)?;
     if !progress.is_empty() {
-        eprintln!("продолжение: готовых задач {}", progress.len());
+        eprintln!("resume: tasks done {}", progress.len());
     }
     let plan = Plan {
         cache: &cache,
@@ -622,7 +623,7 @@ fn run_command(config: &Config, sides: &[&dyn Side]) -> Result<u8, Error> {
     };
     report::write(&dir, &meta, &pages, &timing)?;
     for warning in cache.warnings() {
-        eprintln!("предупреждение: {warning}");
+        eprintln!("warning: {warning}");
     }
     let verdicts: Vec<Option<Verdict>> = pages.iter().map(|p| p.verdict()).collect();
     let count = |v: Verdict| verdicts.iter().filter(|x| **x == Some(v)).count();
@@ -643,8 +644,8 @@ fn run_command(config: &Config, sides: &[&dyn Side]) -> Result<u8, Error> {
     } else if count(Verdict::Banded) > 0 {
         5
     } else if count(Verdict::Decision) > 0 {
-        // «По решению» хуже «по стандарту» (бриф S1-41, Р8): проверка — раньше него; 7 и 8
-        // заняты «разбором» и «сверено с полосами gs» (S1-36).
+        // 'By decision' is worse than 'by the standard' (brief S1-41, R8): its check comes earlier;
+        // 7 and 8 are taken by 'review' and 'checked against gs bands' (S1-36).
         9
     } else if count(Verdict::Standard) > 0 {
         6
@@ -660,7 +661,7 @@ fn run_command(config: &Config, sides: &[&dyn Side]) -> Result<u8, Error> {
             line.push_str(&format!(", {} {n}", verdict.russian()));
         }
     }
-    // Строка «текст подстановкой» (бриф S1-41, Р6): счётчик страниц, итог не меняет.
+    // Line 'text by substitution' (brief S1-41, R6): a page counter, does not change the result.
     let substituted = pages.iter().filter(|p| p.substituted()).count();
     if substituted > 0 {
         line.push_str(&format!(", текст подстановкой {substituted}"));

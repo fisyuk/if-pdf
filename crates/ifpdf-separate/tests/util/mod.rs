@@ -1,5 +1,5 @@
-//! Общее для тестов `separate`: прогон API (`ifpdf_separate::Separate::run`, бриф S1-46, Р3),
-//! PDF из нескольких страниц, разбор TIFF вторым путём (LZW `ifpdf_cos`).
+//! Common to the `separate` tests: an API run (`ifpdf_separate::Separate::run`, brief S1-46, R3), a
+//! PDF of several pages, TIFF parsing by a second path (LZW `ifpdf_cos`).
 #![allow(dead_code)]
 
 use std::sync::Mutex;
@@ -11,7 +11,7 @@ use ifpdf_separate::{Limits, Separate};
 use serde::Serialize;
 use serde_json::Value;
 
-/// Опции API: `sep::Options { dpi: 72, ..Default::default() }`.
+/// API options: `sep::Options { dpi: 72, ..Default::default() }`.
 pub use ifpdf_separate as sep;
 
 pub fn engine() -> Separate {
@@ -25,26 +25,26 @@ pub fn engine_with(limits: Limits) -> Separate {
     }
 }
 
-/// Разрядность по числу бит тестов (8 или 16).
+/// Bit depth by the number of bits of the tests (8 or 16).
 pub fn bits_of(bits: u32) -> sep::Bits {
     match bits {
         8 => sep::Bits::Eight,
         16 => sep::Bits::Sixteen,
-        other => panic!("{other} бит"),
+        other => panic!("{other} bit"),
     }
 }
 
-/// Формат по имени тестов: `tiff`, `png`, `jpeg`.
+/// The format by the name of the tests: `tiff`, `png`, `jpeg`.
 pub fn format_of(name: &str) -> sep::Format {
     match name {
         "tiff" => sep::Format::Tiff,
         "png" => sep::Format::Png,
         "jpeg" => sep::Format::Jpeg,
-        other => panic!("формат {other}"),
+        other => panic!("format {other}"),
     }
 }
 
-/// Итог вызова: ошибка, предупреждения или чисто.
+/// The result of a call: an error, warnings or clean.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub enum Status {
     Ok,
@@ -52,15 +52,15 @@ pub enum Status {
     Error,
 }
 
-/// Сообщение итога: предупреждение API или ошибка (последней).
+/// The result message: an API warning or the (last) error.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Message {
     pub code: String,
     pub text: String,
 }
 
-/// Итог вызова API: статус, предупреждения (при ошибке — и она последней), данные
-/// `Separated::data` в JSON (при ошибке — нет).
+/// The result of an API call: status, warnings (on an error — it too, last), the data
+/// `Separated::data` in JSON (on an error — none).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Outcome {
     pub status: Status,
@@ -68,21 +68,21 @@ pub struct Outcome {
     pub data: Option<Value>,
 }
 
-/// Файл приёмника.
+/// A sink file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Output {
     pub name: String,
     pub bytes: Vec<u8>,
 }
 
-/// Прогон: итог и файлы приёмника в память в порядке создания (при ошибке — нет: вызов
-/// отказан целиком).
+/// A run: the result and the sink files in memory in the order of creation (on an error — none: the
+/// call is refused as a whole).
 pub struct Run {
     pub outcome: Outcome,
     pub outputs: Vec<Output>,
 }
 
-/// Приёмник в память `ifpdf_host::MemorySink` с порядком создания файлов.
+/// A sink into memory `ifpdf_host::MemorySink` with the order of file creation.
 #[derive(Default)]
 pub struct Memory {
     sink: MemorySink,
@@ -90,7 +90,7 @@ pub struct Memory {
 }
 
 impl Memory {
-    /// Зафиксированные файлы в порядке создания.
+    /// The committed files in the order of creation.
     pub fn files(&self) -> Vec<Output> {
         let names = self.names.lock().unwrap();
         names
@@ -118,7 +118,7 @@ impl OutputSink for Memory {
     }
 }
 
-/// Прогон API с приёмником в память и ресурсами по умолчанию.
+/// An API run with a sink into memory and default resources.
 pub fn run(engine: &Separate, options: sep::Options, pdf: &[u8]) -> Run {
     let sink = Memory::default();
     let outcome = outcome(engine, &options, pdf, &sink, Resources::default());
@@ -129,7 +129,7 @@ pub fn run(engine: &Separate, options: sep::Options, pdf: &[u8]) -> Run {
     Run { outcome, outputs }
 }
 
-/// Прогон API с приёмником `sink` и ресурсами `resources`: файлы остаются в приёмнике.
+/// An API run with the sink `sink` and resources `resources`: the files stay in the sink.
 pub fn run_with(
     engine: &Separate,
     options: &sep::Options,
@@ -143,7 +143,7 @@ pub fn run_with(
     }
 }
 
-/// Открытие документа (пределы по умолчанию) и вызов API.
+/// Opening a document (default limits) and an API call.
 fn outcome(
     engine: &Separate,
     options: &sep::Options,
@@ -164,8 +164,9 @@ fn outcome(
         Err(error) => return failed(error.kind.code(), error.message.clone()),
     };
     let result = engine.run(&doc, options, sink, resources);
-    // Документ роняется до `to_value`: иначе он и JSON данных живут разом, и пик памяти
-    // обвязки выше, чем у операции (ревью диффа П0а, п. 2; `bombs.rs`).
+    // The document is dropped before `to_value`: otherwise it and the JSON of the data live at
+    // once, and the memory peak of the harness is higher than the operation's (diff review of P0a,
+    // item 2; `bombs.rs`).
     drop(doc);
     match result {
         Ok(separated) => {
@@ -191,7 +192,7 @@ fn outcome(
     }
 }
 
-/// Код ошибки итога; `None` — не ошибка.
+/// The error code of the result; `None` — not an error.
 pub fn error_code(run: &Run) -> Option<String> {
     if run.outcome.status != Status::Error {
         return None;
@@ -199,7 +200,7 @@ pub fn error_code(run: &Run) -> Option<String> {
     run.outcome.messages.last().map(|m| m.code.clone())
 }
 
-/// Текст ошибки итога.
+/// The error text of the result.
 pub fn error_text(run: &Run) -> String {
     run.outcome
         .messages
@@ -208,19 +209,19 @@ pub fn error_text(run: &Run) -> String {
         .unwrap_or_default()
 }
 
-/// Выход по имени файла.
+/// An output by file name.
 pub fn output<'a>(run: &'a Run, name: &str) -> &'a Output {
     run.outputs
         .iter()
         .find(|o| o.name == name)
-        .unwrap_or_else(|| panic!("нет выхода {name}: {:?}", names(run)))
+        .unwrap_or_else(|| panic!("no output {name}: {:?}", names(run)))
 }
 
 pub fn names(run: &Run) -> Vec<String> {
     run.outputs.iter().map(|o| o.name.clone()).collect()
 }
 
-/// Страница: MediaBox, ресурсы без `<< >>`, содержимое.
+/// A page: MediaBox, resources without `<< >>`, content.
 #[derive(Clone, Copy)]
 pub struct PageSpec<'a> {
     pub media: &'a str,
@@ -236,7 +237,7 @@ pub fn page<'a>(media: &'a str, content: &'a str) -> PageSpec<'a> {
     }
 }
 
-/// PDF из страниц `pages`: каталог 1, дерево 2, страницы и потоки — по паре объектов.
+/// A PDF of pages `pages`: catalog 1, tree 2, pages and streams — a pair of objects each.
 pub fn pdf(pages: &[PageSpec<'_>]) -> Vec<u8> {
     let mut objects: Vec<Vec<u8>> = Vec::new();
     let kids: Vec<String> = (0..pages.len())
@@ -269,7 +270,7 @@ pub fn pdf(pages: &[PageSpec<'_>]) -> Vec<u8> {
     assemble(&objects)
 }
 
-/// Файл из тел объектов 1, 2, …
+/// A file from the bodies of objects 1, 2, …
 pub fn assemble(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
@@ -296,15 +297,16 @@ pub fn assemble(objects: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// Дерево страниц из повторов: `levels` уровней по 10 ссылок на один узел — 10^levels
-/// страниц `media` в файле около 1 КБ; содержимое — поток `content` (словарь и данные).
+/// A page tree of repeats: `levels` levels of 10 references to one node — 10^levels pages `media`
+/// in a file of about 1 KB; the content is the stream `content` (dictionary and data).
 pub fn kids(levels: u32, media: &str, content_dict: &str, content: &[u8]) -> Vec<u8> {
     let tens = |n: u32| vec![format!("{n} 0 R"); 10].join(" ");
     let mut stream =
         format!("<< /Length {} {content_dict} >>\nstream\n", content.len()).into_bytes();
     stream.extend_from_slice(content);
     stream.extend_from_slice(b"\nendstream");
-    // Уровень l — объект 2 + l со ссылками на 3 + l; страница — 2 + levels, поток — 3 + levels.
+    // Level l is object 2 + l with references to 3 + l; the page is 2 + levels, the stream is 3 +
+    // levels.
     let mut objects = vec![b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()];
     for level in 0..levels {
         let count = 10u64.pow(levels - level);
@@ -327,7 +329,7 @@ pub fn kids(levels: u32, media: &str, content_dict: &str, content: &[u8]) -> Vec
     assemble(&objects)
 }
 
-/// Поток zlib из `n` пробелов.
+/// A zlib stream of `n` spaces.
 pub fn deflated_spaces(n: usize) -> Vec<u8> {
     use std::io::Write;
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
@@ -341,10 +343,10 @@ pub fn deflated_spaces(n: usize) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
-/// Шрифт `/F1` для страницы с текстом: `MMType1` — неготово («R8+»).
+/// The font `/F1` for a page with text: `MMType1` — not ready ('R8+').
 pub const FONT: &str = "/Font << /F1 << /Type /Font /Subtype /MMType1 /BaseFont /FooBar >> >>";
 
-// ---------- TIFF вторым путём ----------
+// ---------- TIFF by a second path ----------
 
 fn u16_at(b: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([b[at], b[at + 1]])
@@ -354,9 +356,9 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
-/// Значения тега `tag` первого IFD (SHORT или LONG).
+/// The values of tag `tag` of the first IFD (SHORT or LONG).
 pub fn tiff_values(b: &[u8], tag: u16) -> Vec<u32> {
-    assert_eq!(&b[..4], b"II\x2a\x00", "заголовок TIFF");
+    assert_eq!(&b[..4], b"II\x2a\x00", "TIFF header");
     let ifd = u32_at(b, 4) as usize;
     let n = u16_at(b, ifd) as usize;
     for i in 0..n {
@@ -369,7 +371,7 @@ pub fn tiff_values(b: &[u8], tag: u16) -> Vec<u32> {
         let size = match kind {
             3 => 2,
             4 => 4,
-            other => panic!("тип {other} у тега {tag}"),
+            other => panic!("type {other} at tag {tag}"),
         };
         let at = if size * count <= 4 {
             e + 8
@@ -383,10 +385,10 @@ pub fn tiff_values(b: &[u8], tag: u16) -> Vec<u32> {
             })
             .collect();
     }
-    panic!("нет тега {tag}")
+    panic!("no tag {tag}")
 }
 
-/// Значения файла TIFF (все полосы подряд): LZW — через `ifpdf_cos` с `EarlyChange 1`.
+/// The values of a TIFF file (all strips in a row): LZW — through `ifpdf_cos` with `EarlyChange 1`.
 pub fn tiff_raw(b: &[u8]) -> Vec<u8> {
     let compression = tiff_values(b, 259)[0];
     let offsets = tiff_values(b, 273);
@@ -408,13 +410,13 @@ pub fn tiff_raw(b: &[u8]) -> Vec<u8> {
                 )
                 .expect("ifpdf_cos LZW");
             }
-            other => panic!("сжатие {other}"),
+            other => panic!("compression {other}"),
         }
     }
     out
 }
 
-/// Краска серой пластины TIFF вторым путём: 8 бит — 255 − b, 16 бит — 65535 − LE.
+/// The ink of a grey TIFF plate by a second path: 8 bit — 255 − b, 16 bit — 65535 − LE.
 pub fn tiff_ink(b: &[u8]) -> Ink {
     let raw = tiff_raw(b);
     match tiff_values(b, 258)[0] {
@@ -426,16 +428,16 @@ pub fn tiff_ink(b: &[u8]) -> Ink {
                 .map(|c| 65535 - u16::from_le_bytes(*c))
                 .collect(),
         ),
-        other => panic!("{other} бит"),
+        other => panic!("{other} bit"),
     }
 }
 
-/// Краска серой пластины PNG крейтом `png`: 8 бит — 255 − v, 16 бит — 65535 − BE.
+/// The ink of a grey PNG plate by the crate `png`: 8 bit — 255 − v, 16 bit — 65535 − BE.
 pub fn png_ink(b: &[u8]) -> (u32, u32, Ink) {
     let decoder = png::Decoder::new(std::io::Cursor::new(b));
     let mut reader = decoder.read_info().expect("PNG");
-    let mut buffer = vec![0; reader.output_buffer_size().expect("размер")];
-    let frame = reader.next_frame(&mut buffer).expect("кадр");
+    let mut buffer = vec![0; reader.output_buffer_size().expect("size")];
+    let frame = reader.next_frame(&mut buffer).expect("frame");
     assert_eq!(frame.color_type, png::ColorType::Grayscale);
     let data = &buffer[..frame.buffer_size()];
     let ink = match frame.bit_depth {
@@ -452,14 +454,14 @@ pub fn png_ink(b: &[u8]) -> (u32, u32, Ink) {
     (frame.width, frame.height, ink)
 }
 
-/// Краска пластины, разжатая тестом.
+/// The plate ink decompressed by the test.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Ink {
     U8(Vec<u8>),
     U16(Vec<u16>),
 }
 
-/// Приёмник на диск (вид `Disk`): файлы — в папку `dir` (замеры A7 S1-36).
+/// A sink to disk (kind `Disk`): files into the directory `dir` (measurements A7 of S1-36).
 pub struct FileSink {
     pub dir: std::path::PathBuf,
     names: Mutex<Vec<String>>,
@@ -473,7 +475,7 @@ impl FileSink {
         }
     }
 
-    /// Имена файлов в порядке создания.
+    /// File names in the order of creation.
     pub fn names(&self) -> Vec<String> {
         self.names.lock().unwrap().clone()
     }

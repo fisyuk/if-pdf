@@ -1,6 +1,6 @@
-//! Целевые значения мест и отказы (бриф S1-68, шаг 3; `design.md` §5–§7): на поле места
-//! (`op`, `OP`, `OPM`) — одно значение T, равное запрошенному там, где сторона выбрана, и
-//! текущему там, где не выбрана; нет такого T — `parts.context`.
+//! Target values of places and refusals (brief S1-68, step 3; `design.md` §5–§7): for a place field
+//! (`op`, `OP`, `OPM`) — one value T equal to the requested one where the side is selected, and to
+//! the current one where it is not; no such T — `parts.context`.
 use std::collections::{BTreeMap, BTreeSet};
 
 use ifpdf_content::Span;
@@ -16,7 +16,7 @@ use super::pass::{
 use super::{Definition, NewColor, Rule, Side, Tint, plus_zero};
 use crate::{Error, Warning};
 
-/// Ключи `ExtGState`, которые пишет запись: `None` — ключа нет.
+/// `ExtGState` keys that the record writes: `None` — no key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Vals {
     /// `/OP`.
@@ -27,28 +27,28 @@ pub(crate) struct Vals {
     pub mode: Option<u8>,
 }
 
-/// Способ записи места (`design.md` §6).
+/// The way of writing a place (`design.md` §6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Method {
-    /// `q /pdfeN gs <место> Q`.
+    /// `q /pdfeN gs <place> Q`.
     Wrap,
-    /// `/pdfeN gs <место> /pdfeM gs`.
+    /// `/pdfeN gs <place> /pdfeM gs`.
     Insert,
 }
 
-/// Правка места.
+/// Edit of a place.
 #[derive(Clone, Debug)]
 pub(crate) struct Edit {
     pub stream: ObjId,
     pub spans: Vec<Span>,
     pub method: Method,
     pub set: Vals,
-    /// Возврат прежних значений (только у вставки).
+    /// Restoring the former values (only for an insertion).
     pub restore: Option<Vals>,
     pub holders: BTreeSet<Holder>,
-    /// Новый цвет заливочной и обводочной стороны (П2, `design.md` §6а).
+    /// New colour of the fill and stroke side (P2, `design.md` §6a).
     pub colors: [Option<ColorVal>; 2],
-    /// Возврат прежнего цвета сторон (только у вставки).
+    /// Restoring the former colour of the sides (only for an insertion).
     pub backs: [Option<Box<[u8]>>; 2],
 }
 
@@ -100,41 +100,41 @@ pub struct Report {
     pub keys: usize,
 }
 
-/// Таблица Indexed входа как есть: тот же косвенный объект потока или те же байты строки.
+/// The Indexed table of the input as is: the same indirect stream object or the same string bytes.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Table {
     Ref(ObjId),
     Str(Box<[u8]>),
 }
 
-/// Новое пространство объекта изображения (`design.md` §6б).
+/// New space of an image object (`design.md` §6b).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ImageSpace {
-    /// `[/Indexed /DeviceCMYK hival <таблица>]` (`CmykFromGray`, Т21).
+    /// `[/Indexed /DeviceCMYK hival <table>]` (`CmykFromGray`, T21).
     Cmyk { hival: u8, table: Box<[u8]> },
-    /// Separation цели — объект определения (тот же, что у векторных частей).
+    /// The target Separation is the definition object (the same as for the vector parts).
     Sep { def: u32 },
-    /// `[/Indexed <Separation цели> hival <таблица входа>]`.
+    /// `[/Indexed <target Separation> hival <input table>]`.
     IndexedSep { def: u32, hival: u8, table: Table },
 }
 
-/// Правка словаря объекта изображения: новый `/ColorSpace`; `drop_decode` — `/Decode`
-/// свёрнут в таблицу и убирается.
+/// Edit of an image object dictionary: the new `/ColorSpace`; `drop_decode` — `/Decode` is folded
+/// into the table and removed.
 #[derive(Clone, Debug)]
 pub(crate) struct ImageEdit {
     pub id: ObjId,
     pub space: ImageSpace,
     pub drop_decode: bool,
-    /// Страницы, рисующие объект (`ImageObj::pages`).
+    /// Pages that draw the object (`ImageObj::pages`).
     pub pages: Vec<usize>,
-    /// Формы, рисующие объект (`ImageObj::forms`), по возрастанию.
+    /// Forms that draw the object (`ImageObj::forms`), ascending.
     pub forms: Vec<ObjId>,
 }
 
-/// Бюджет распаковки таблицы Indexed (`design.md` §6б).
+/// Decompression budget of an Indexed table (`design.md` §6b).
 pub(crate) const TABLE_BUDGET: usize = 4096;
 
-/// Итог решения.
+/// Result of the decision.
 pub(crate) struct Decided {
     pub edits: Vec<Edit>,
     pub images: Vec<ImageEdit>,
@@ -151,7 +151,7 @@ fn context(key: PlaceKey, text: &str) -> Error {
     }
 }
 
-/// Одно значение на все исполнения: `Err` — их больше одного.
+/// One value for all executions: `Err` — there is more than one.
 fn merge<T: PartialEq + Copy>(slot: &mut Option<T>, value: T) -> Result<(), ()> {
     match slot {
         Some(old) if *old != value => Err(()),
@@ -162,7 +162,8 @@ fn merge<T: PartialEq + Copy>(slot: &mut Option<T>, value: T) -> Result<(), ()> 
     }
 }
 
-/// Поле одной стороны записи: запрошенное (выбрана с `overprint`) или текущее.
+/// The field of one side of a record: the requested one (selected with `overprint`) or the current
+/// one.
 fn want(keys: &[KeyInfo], key: Option<u32>, current: bool) -> Option<(bool, &KeyInfo)> {
     let info = keys.get(key? as usize)?;
     Some((info.overprint.unwrap_or(current), info))
@@ -176,10 +177,11 @@ fn color_error(key: PlaceKey, text: &str) -> Error {
     }
 }
 
-/// Номера определений `New` правил по имени: `None` — число не пишется точно.
+/// Numbers of the `New` definitions of the rules by name: `None` — the number is not written
+/// exactly.
 type News = BTreeMap<Vec<u8>, Option<u32>>;
 
-/// Целевой цвет выбранной части (`design.md` §6а): нельзя записать точно — `parts.color`.
+/// Target colour of the selected part (`design.md` §6a): cannot be written exactly — `parts.color`.
 fn target(
     new: &NewColor,
     color: &SideColor,
@@ -262,8 +264,8 @@ fn target(
     }
 }
 
-/// Определение Separation цели (`design.md` §6а): `Existing` — первое разобранное, `New` —
-/// своё, если во входе нет другого.
+/// Target Separation definition (`design.md` §6a): `Existing` — the first parsed one, `New` — its
+/// own, if the input has no other.
 fn sep_def(
     name: &str,
     definition: &Definition,
@@ -305,8 +307,8 @@ fn unsupported(id: Option<ObjId>, text: &str) -> Error {
     }
 }
 
-/// Байты таблицы Indexed входа: первые `need` байт; поток — распаковка с бюджетом
-/// [`TABLE_BUDGET`]; больше бюджета или короче `need` — `parts.unsupported`.
+/// Bytes of the input Indexed table: the first `need` bytes; a stream — decompression with the
+/// budget [`TABLE_BUDGET`]; over the budget or shorter than `need` — `parts.unsupported`.
 fn table_bytes(doc: &Document, id: ObjId, table: &Table, need: usize) -> Result<Vec<u8>, Error> {
     let short = || unsupported(Some(id), "Indexed table is shorter than hival + 1");
     let bytes = match table {
@@ -323,8 +325,8 @@ fn table_bytes(doc: &Document, id: ObjId, table: &Table, need: usize) -> Result<
             let decoded = doc.decode(stream, TABLE_BUDGET, &mut work, |chunk| {
                 out.extend_from_slice(chunk)
             });
-            // `parts.unsupported` — только бюджет (§6б); прочие ошибки чтения — их коды
-            // как есть (`design.md` §7).
+            // `parts.unsupported` — only the budget (§6b); other read errors — their codes as they
+            // are (`design.md` §7).
             let over = || {
                 unsupported(
                     Some(id),
@@ -343,8 +345,8 @@ fn table_bytes(doc: &Document, id: ObjId, table: &Table, need: usize) -> Result<
     bytes.get(..need).map(<[u8]>::to_vec).ok_or_else(short)
 }
 
-/// Решение по объекту изображения (`design.md` §6б): `None` — правки нет (не запрошена или
-/// «уже»). Порядок отказов — вид, цель, запись, затем T.
+/// Decision on an image object (`design.md` §6b): `None` — no edit (not requested or 'already').
+/// Order of refusals — kind, target, write, then T.
 #[allow(clippy::too_many_arguments)]
 fn image_edit(
     doc: &Document,
@@ -365,7 +367,7 @@ fn image_edit(
         return Ok(None);
     }
     let place: PlaceKey = id.map(|id| (id, 0));
-    // Вид.
+    // Kind.
     let (Some(id), Some(info)) = (id, obj.info.as_ref()) else {
         return Err(unsupported(
             id,
@@ -375,8 +377,9 @@ fn image_edit(
     if !info.has_space || requests.iter().any(|(u, _)| u.eff == Eff::Absent) {
         return Err(unsupported(Some(id), "image without /ColorSpace"));
     }
-    // Вид объекта: альтернативное рисуется хоть в одном рисовании, и невыбранном
-    // (решение по ревью брифа П3: объект `Do` ≠ объекту рисования — `parts.unsupported`).
+    // Object kind: an alternate is drawn in at least one painting, and in an unselected one
+    // (decision of the brief review of P3: a `Do` object ≠ a painting object —
+    // `parts.unsupported`).
     if obj.uses.keys().any(|u| u.alternate) {
         return Err(unsupported(
             Some(id),
@@ -391,7 +394,7 @@ fn image_edit(
             ));
         }
     }
-    // Цель.
+    // Target.
     let defaults = obj.uses.keys().fold(0u8, |bits, u| bits | u.defaults);
     let mut defs_of = Vec::with_capacity(requests.len());
     for (u, color) in &requests {
@@ -433,7 +436,7 @@ fn image_edit(
         };
         defs_of.push(def);
     }
-    // Запись.
+    // Write.
     let mut target: Option<(ImageSpace, bool)> = None;
     for ((u, _), def) in requests.iter().zip(defs_of) {
         let value = match (def, u.eff) {
@@ -468,7 +471,7 @@ fn image_edit(
                         let hival = (1u16 << info.bits.unwrap_or(8)) - 1;
                         let mut table = Vec::with_capacity(4 * (usize::from(hival) + 1));
                         for s in 0..=hival {
-                            // hival = 2ⁿ − 1 делит 255: байт целый (Т21).
+                            // hival = 2ⁿ − 1 divides 255: the byte is whole (T21).
                             let k = match inverted {
                                 true => 255 * s / hival,
                                 false => 255 * (hival - s) / hival,
@@ -542,7 +545,8 @@ fn image_edit(
     let Some((space, drop_decode)) = target else {
         return Ok(None);
     };
-    // «Уже»: прежнее пространство равно новому (§6а; у Indexed — база, hival, таблица).
+    // 'Already': the former space equals the new one (§6a; for Indexed — the base, hival, the
+    // table).
     let already = match &space {
         ImageSpace::Cmyk { .. } => false,
         ImageSpace::Sep { def } => {
@@ -555,7 +559,7 @@ fn image_edit(
     if already {
         return Ok(None);
     }
-    // T: невыбранные, без `color`, в маске и ячейке требуют прежнего.
+    // T: unselected ones, without `color`, in a mask and a cell require the former.
     if obj.uses.keys().any(|u| color_of(u.key).is_none()) {
         return Err(context(
             place,
@@ -577,8 +581,8 @@ fn image_edit(
     }))
 }
 
-/// Цвет стороны записи: (целевой, текущий, байты возврата и пр.); `None` — стороны или
-/// учёта цвета нет.
+/// Colour of a side of a write: (target, current, return bytes, etc.); `None` — there are no sides
+/// or no colour accounting.
 fn side_color<'a>(
     keys: &[KeyInfo],
     key: Option<u32>,
@@ -601,10 +605,11 @@ fn side_color<'a>(
     Ok(Some((t, current)))
 }
 
-/// Исполнение места: запись, число, правки `op`, `OP`, `OPM` и цвета сторон.
+/// Execution of a place: the write, the number, the edits of `op`, `OP`, `OPM` and the colours of
+/// the sides.
 type PartRow<'a> = (&'a Record, u64, bool, bool, bool, [bool; 2]);
 
-/// Решение по месту: `None` — правки нет.
+/// Decision for a place: `None` — no edit.
 #[allow(clippy::too_many_arguments)]
 fn place_edit(
     key: PlaceKey,
@@ -689,14 +694,14 @@ fn place_edit(
         }
         let mode = fill_mode.or(stroke_mode).unwrap_or(record.mode);
         if mode != record.mode {
-            // Другая сторона без своего OPM — под наложением после правки и в пространстве,
-            // где OPM может действовать (`design.md` §6).
+            // The other side without its own OPM — under overprint after the edit and in a space
+            // where OPM can take effect (`design.md` §6).
             let other = match (fill_mode, stroke_mode) {
                 (Some(_), None) => stroke,
                 (None, Some(_)) => fill,
                 _ => None,
             };
-            // Пространство другой стороны — после правки её цвета (П2).
+            // Space of the other side — after the edit of its colour (P2).
             let other_color = match (fill_mode, stroke_mode) {
                 (Some(_), None) => colors[1],
                 (None, Some(_)) => colors[0],
@@ -730,7 +735,8 @@ fn place_edit(
     let over = ch_fill || ch_stroke || ch_mode;
     let changed = over || ch_colors[0] || ch_colors[1];
     for (record, count, f, s, m, c) in &parts {
-        // Правка словаря объекта изображения — правка части стороны `Image` (П3).
+        // An edit of the dictionary of an image object is an edit of a part of the `Image` side
+        // (P3).
         let image = record.image.is_some_and(|id| edited_images.contains(&id))
             && record
                 .fill
@@ -822,7 +828,7 @@ fn place_edit(
             .at(stream));
         }
     }
-    // Узор-шейдинг со своим `/ExtGState` (табл. 75).
+    // A shading pattern with its own `/ExtGState` (Table 75).
     for (record, ..) in parts.iter().filter(|_| over) {
         let clash = |gs: Option<super::pass::PatternGs>, fill_side: bool| {
             let Some(gs) = gs else { return false };
@@ -855,7 +861,7 @@ fn place_edit(
         if fills {
             set.fill = t_fill;
         } else if method == Method::Insert {
-            // Во вставке `/OP` — всегда с `/op` (табл. 57): прежнее значение заливки.
+            // In an insertion `/OP` is always with `/op` (Table 57): the former fill value.
             let mut current = None;
             for (record, ..) in &parts {
                 merge(&mut current, record.op).map_err(|()| {
@@ -935,9 +941,9 @@ fn place_edit(
     }))
 }
 
-/// Память правки места сверх элемента `Vec`: копия спанов (`len × Span`, как в проходе),
-/// копия держателей (лист первой записи, `NODE + Holder` на каждую следующую), байты
-/// возврата цвета.
+/// Memory of a place edit beyond the `Vec` element: a copy of the spans (`len × Span`, as in the
+/// pass), a copy of the holders (the leaf of the first record, `NODE + Holder` for each next one),
+/// the colour return bytes.
 fn edit_size(edit: &Edit) -> usize {
     let holders = match edit.holders.len() {
         0 => 0,
@@ -947,7 +953,7 @@ fn edit_size(edit: &Edit) -> usize {
     edit.spans.capacity() * std::mem::size_of::<Span>() + holders + backs
 }
 
-/// Память правки изображения сверх элемента `Vec`: таблица, страницы и формы.
+/// Memory of an image edit beyond the `Vec` element: the table, pages and forms.
 fn image_size(edit: &ImageEdit) -> usize {
     let table = match &edit.space {
         ImageSpace::Cmyk { table, .. } => table.len(),
@@ -970,8 +976,9 @@ fn shared(key: PlaceKey, text: &str) -> Error {
     }
 }
 
-/// Решения по всем местам, отчёт и предупреждения. Счёт памяти — в `meter` (бриф S1-76
-/// П2): начисляется растущее со входом, при выходе снимается итог прохода, кроме `Defs`.
+/// Decisions for all places, the report and warnings. The memory count is in `meter` (brief S1-76
+/// P2): what grows with the input is charged, on exit the total of the pass is released, except
+/// `Defs`.
 pub(crate) fn decide(
     doc: &Document,
     rules: &[Rule],
@@ -981,7 +988,8 @@ pub(crate) fn decide(
     let keys = &collected.keys;
     let mut defs = collected.colors.defs;
     let mut news: News = BTreeMap::new();
-    // Карта `news` живёт до конца `decide`; рост `Defs` от `New` уходит в `write`.
+    // The `news` map lives until the end of `decide`; the growth of `Defs` from `New` goes to
+    // `write`.
     let mut news_held = 0;
     for rule in rules {
         if let Some(NewColor::Separation {
@@ -1003,7 +1011,7 @@ pub(crate) fn decide(
     let mut tally = vec![[0u64; 2]; keys.len()];
     let tally_held = tally.capacity() * std::mem::size_of::<[u64; 2]>();
     meter.charge(tally_held, "side counts")?;
-    // Объекты изображений — по первому появлению (П3, `design.md` §6б).
+    // Image objects — by first appearance (P3, `design.md` §6b).
     let mut image_order: Vec<(&Option<ObjId>, &ImageObj)> = collected.images.iter().collect();
     let row = std::mem::size_of::<(&Option<ObjId>, &ImageObj)>();
     let image_order_held = image_order.capacity() * row;
@@ -1023,7 +1031,8 @@ pub(crate) fn decide(
         }
     }
     meter.release(image_order_held);
-    // Множество из итератора: `Vec` ключей и запись — на время сборки (замер аудита, §5).
+    // A set from an iterator: a `Vec` of keys and a record — for the time of assembly (audit
+    // measurement, §5).
     let set_entry = super::pass::entry::<ObjId, ()>();
     let set_temp = images.len() * std::mem::size_of::<ObjId>();
     let edited_held = images.len() * set_entry;
@@ -1037,7 +1046,7 @@ pub(crate) fn decide(
     meter.charge(order_held + scratch, "order of places")?;
     order.sort_by_key(|(_, place)| place.first);
     meter.release(scratch);
-    // Строки `parts` и `currents` одного места — на время его решения.
+    // The `parts` and `currents` rows of one place — for the time of its decision.
     let part_row = std::mem::size_of::<PartRow<'static>>()
         + std::mem::size_of::<[Option<&'static SideColor>; 2]>();
     let mut edits = Vec::new();
@@ -1066,7 +1075,7 @@ pub(crate) fn decide(
         }
     }
     meter.release(order_held);
-    // Отчёт: строки правил; множество потоков — на время счёта.
+    // The report: rule rows; the set of streams — for the time of counting.
     let streams_temp = edits.len() * (2 * std::mem::size_of::<ObjId>() + set_entry);
     meter.charge(
         rules.len() * std::mem::size_of::<RuleReport>() + streams_temp,
@@ -1115,7 +1124,7 @@ pub(crate) fn decide(
             text: format!("rule {} selected no part", index + 1),
         })
         .collect::<Vec<_>>();
-    // Стороны правил (первая запись — лист) и предупреждения.
+    // Rule sides (the first record is a leaf) and warnings.
     let side_leaf = leaf::<Side, SideCount>();
     let sides: usize = report
         .rules
@@ -1130,7 +1139,8 @@ pub(crate) fn decide(
         sides + warnings.capacity() * std::mem::size_of::<Warning>() + texts,
         "report",
     )?;
-    // Выход: временное `decide` и итог прохода, кроме `Defs` (бриф S1-76 П2, п. 3).
+    // Exit: the temporary `decide` and the total of the pass, except `Defs` (brief S1-76 P2, item
+    // 3).
     meter.release(news_held + tally_held + edited_held);
     meter.release_pass(collected.held.saturating_sub(collected.defs_held));
     Ok(Decided {

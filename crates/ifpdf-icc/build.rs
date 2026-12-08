@@ -1,17 +1,16 @@
-//! Сборка LittleCMS 2.19.1 из среза `vendor/` и прослойки `csrc/shim.c`
-//! (бриф S1-23, пп. 4 и 6). Настройки — как у `./configure` Homebrew: из макросов
-//! конфигурации только `HAVE_GMTIME_R` (эталон импортирует `gmtime_r`; на MSVC
-//! вместо него `HAVE_GMTIME_S`, ревью диффа, п. 4), плагины GPL-3 в срез не
-//! входят. `-O2` в любом профиле cargo: при `-O0` расходятся double-функции
-//! lcms2 (бриф, З4). Флаги точности (`-ffp-contract`, `-ffast-math`, `-march`,
-//! `-mfma`, `/fp:*`, `/arch:*`) не передаются, флаги из `RUSTFLAGS` не
-//! наследуются.
+//! A build of LittleCMS 2.19.1 from the slice `vendor/` and the shim `csrc/shim.c` (brief S1-23,
+//! items 4 and 6). The settings are as in Homebrew's `./configure`: of the configuration macros
+//! only `HAVE_GMTIME_R` (the reference imports `gmtime_r`; on MSVC `HAVE_GMTIME_S` instead of it,
+//! diff review, item 4), the GPL-3 plugins are not in the slice. `-O2` in any cargo profile: at
+//! `-O0` the double functions of lcms2 diverge (brief, Z4). The precision flags (`-ffp-contract`,
+//! `-ffast-math`, `-march`, `-mfma`, `/fp:*`, `/arch:*`) are not passed, the flags from `RUSTFLAGS`
+//! are not inherited.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Переменные, через которые `cc` или сам компилятор берут флаги из окружения.
+/// The variables through which `cc` or the compiler itself takes flags from the environment.
 const FLAG_VARS: [&str; 3] = ["CC", "CFLAGS", "CRATE_CC_NO_DEFAULTS"];
 const COMPILER_VARS: [&str; 2] = ["CL", "_CL_"];
 
@@ -52,7 +51,7 @@ fn read_upstream(vendor: &Path) -> Upstream {
     }
 }
 
-/// Предупреждение о флагах из окружения: они могут изменить пиксели.
+/// A warning about flags from the environment: they may change pixels.
 fn warn_env_flags() {
     let target = env::var("TARGET").unwrap_or_default();
     let target_us = target.replace(['-', '.'], "_");
@@ -89,7 +88,7 @@ fn main() {
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let vendor = root.join("vendor");
     let upstream = read_upstream(&vendor);
-    // Механизм заплаток (бриф, п. 3) пишется вместе с первой заплаткой.
+    // The patch mechanism (brief, item 3) is written together with the first patch.
     assert!(
         upstream.patches == 0,
         "vendor/UPSTREAM has patches, but build.rs does not apply them yet (brief S1-23, item 3)"
@@ -97,8 +96,8 @@ fn main() {
     warn_env_flags();
 
     let lib = vendor.join(&upstream.dir);
-    // Потокобезопасное время для `_cmsGetTime` (cmsplugin.c): без макроса
-    // lcms2 зовёт `gmtime` под общим мьютексом.
+    // Thread-safe time for `_cmsGetTime` (cmsplugin.c): without the macro lcms2 calls `gmtime`
+    // under a shared mutex.
     let gmtime = if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "msvc") {
         "HAVE_GMTIME_S"
     } else {

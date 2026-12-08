@@ -1,18 +1,17 @@
-//! A4 (бриф S1-16): файлы операции равны пластинам `ifpdf_render::render` с теми же
-//! `Options`. PDF синтетики — построители `ifpdf-render/tests` (Контракт п. 6): каждый
-//! случай `synthetic.tsv` при своём разрешении и разрядности устройства (`tiffsep` —
-//! 8 бит, `psdcmyk16` — 16) и каждый случай `color.tsv` S1-15 с встроенными профилями
-//! (обычный режим и «черновик», 72 dpi), форматы `tiff` и `png`, через `Registry::run`.
+//! A4 (brief S1-16): the operation files equal the plates of `ifpdf_render::render` with the same
+//! `Options`. The synthetic PDFs are the builders of `ifpdf-render/tests` (Contract item 6): each
+//! case of `synthetic.tsv` at its resolution and device bit depth (`tiffsep` — 8 bit, `psdcmyk16` —
+//! 16) and each case of `color.tsv` of S1-15 with built-in profiles (normal mode and 'draft', 72
+//! dpi), formats `tiff` and `png`, through `Registry::run`.
 //!
-//! - Разжатие — читатели `gsref` и вторым путём: `png` для PNG, LZW `ifpdf_cos` для TIFF.
-//! - `plane_hash` каждой пластины = хешу рендера; имена и порядок — Р4, Р5; композит при
-//!   8 бит = `tiff_composite` от тех же пластин и их `Plane::equivalent` (Р10), у
-//!   процессных — 32760 на своём канале; при 16 бит композита нет.
-//! - JPEG: байты = `ifpdf_jpeg::encode` от 255 − пластина, 1 компонента, 8 бит, базовый,
-//!   плотность JFIF = dpi; белая страница разжимается в 255; пустые пластины страницы —
-//!   одни байты.
-//! - Отказ: неготовое без «черновика» — `render.not_ready`, выходов нет, список по Р11;
-//!   растр не выделялся (счётный распределитель потока); с «черновиком» — файлы,
+//! - Decompression — `gsref` readers and by a second path: `png` for PNG, LZW `ifpdf_cos` for TIFF.
+//! - `plane_hash` of every plate = the render hash; names and order — R4, R5; the composite at 8
+//!   bit = `tiff_composite` of the same plates and their `Plane::equivalent` (R10), for process
+//!   ones — 32760 on their own channel; at 16 bit there is no composite.
+//! - JPEG: bytes = `ifpdf_jpeg::encode` of 255 − plate, 1 component, 8 bit, baseline, JFIF density
+//!   = dpi; a white page decompresses into 255; the empty plates of a page — the same bytes.
+//! - A refusal: what is not ready without 'draft' — `render.not_ready`, no outputs, the list by
+//!   R11; the raster was not allocated (the thread's counting allocator); with 'draft' — files,
 //!   `render.draft`, `skipped`.
 #![allow(unsafe_code)]
 
@@ -40,10 +39,10 @@ use ifpdf_separate::names;
 use serde_json::{Value, json};
 use util::*;
 
-// ---------- счётный распределитель потока ----------
+// ---------- the thread's counting allocator ----------
 
-/// Считает выделения только того потока, где включён счёт: тесты бинарника идут
-/// параллельно, чужие выделения в пик не входят.
+/// Counts the allocations of only the thread where counting is on: the tests of the binary run in
+/// parallel, foreign allocations are not in the peak.
 struct Counting;
 
 thread_local! {
@@ -73,11 +72,11 @@ fn shrink(size: usize) {
     });
 }
 
-// SAFETY: каждый вызов передаётся системному распределителю как есть; счётчики — свои у
-// потока, без выделений (`const` thread_local).
+// SAFETY: every call is passed to the system allocator as is; the counters are per thread, without
+// allocations (`const` thread_local).
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -86,7 +85,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        // SAFETY: тот же `layout`, что у вызывающего.
+        // SAFETY: the same `layout` as the caller's.
         let p = unsafe { System.alloc_zeroed(layout) };
         if !p.is_null() {
             grow(layout.size());
@@ -95,13 +94,13 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` выделен этим же распределителем с этим `layout`.
+        // SAFETY: `ptr` was allocated by this same allocator with this `layout`.
         unsafe { System.dealloc(ptr, layout) };
         shrink(layout.size());
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        // SAFETY: `ptr` и `layout` — от этого распределителя; новый размер не 0.
+        // SAFETY: `ptr` and `layout` are from this allocator; the new size is not 0.
         let p = unsafe { System.realloc(ptr, layout, new_size) };
         if !p.is_null() {
             grow(new_size);
@@ -114,7 +113,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// Пик выделений потока за `f`, байт.
+/// The peak of the thread's allocations during `f`, bytes.
 fn peak_of<T>(f: impl FnOnce() -> T) -> (T, usize) {
     CURRENT.with(|c| c.set(0));
     PEAK.with(|p| p.set(0));
@@ -124,7 +123,7 @@ fn peak_of<T>(f: impl FnOnce() -> T) -> (T, usize) {
     (value, PEAK.with(Cell::get))
 }
 
-// ---------- синтетика ----------
+// ---------- synthetics ----------
 
 #[derive(Clone, Copy, Debug)]
 enum Device {
@@ -161,7 +160,7 @@ fn options(job: &Job<'_>) -> Options {
     o
 }
 
-/// Опции API работы: композит — при 8 битах.
+/// API options of a job: the composite — at 8 bit.
 fn api_options(job: &Job<'_>, format: &str) -> sep::Options {
     sep::Options {
         dpi: job.dpi,
@@ -173,8 +172,8 @@ fn api_options(job: &Job<'_>, format: &str) -> sep::Options {
     }
 }
 
-/// Параллельно по работам, ошибки по порядку. Не больше 4 потоков (нагрузка машины,
-/// решение Ильи 2026-11-29).
+/// In parallel over jobs, errors in order. Not more than 4 threads (machine load, Ilya's decision
+/// 2026-11-29).
 fn parallel<T: Sync>(items: &[T], f: impl Fn(&T) -> Vec<String> + Sync) -> Vec<String> {
     let next = AtomicUsize::new(0);
     let out: Mutex<Vec<(usize, Vec<String>)>> = Mutex::new(Vec::new());
@@ -217,7 +216,7 @@ fn gsref_ink(samples: gsref::Samples) -> Ink {
     }
 }
 
-/// Хеш плоскости по `gsref::plane_hash`.
+/// The plane hash by `gsref::plane_hash`.
 fn hash(plates: &Plates, name: &[u8], ink: &Ink) -> [u8; 32] {
     let bits = match plates.bits {
         Bits::Eight => gsref::Bits::Eight,
@@ -238,8 +237,8 @@ fn hash(plates: &Plates, name: &[u8], ink: &Ink) -> [u8; 32] {
     )
 }
 
-/// Имена файлов пластин рендера по Р4, Р5 (префикс `p`, страница 1): процессные по
-/// краске, плашки — `s1`, `s2`, … по порядку.
+/// The names of the render plate files by R4, R5 (prefix `p`, page 1): process ones by ink, spot
+/// inks — `s1`, `s2`, … in order.
 fn plate_files(plates: &Plates, ext: &str) -> Vec<String> {
     let mut k = 0;
     plates
@@ -257,8 +256,8 @@ fn plate_files(plates: &Plates, ext: &str) -> Vec<String> {
         .collect()
 }
 
-/// Файлы одного прогона против пластин рендера. `composite` — флаг тикета; при 16 бит
-/// композита нет. Ошибки — строками.
+/// The files of one run against the render plates. `composite` — the ticket flag; at 16 bit there
+/// is no composite. Errors — as lines.
 fn check_files(
     run: &Run,
     plates: &Plates,
@@ -307,7 +306,7 @@ fn check_files(
         let bytes = &output(run, file).bytes;
         let own = samples_ink(&plane.samples);
         let want_hash = hash(plates, plane.name.as_bytes(), &own);
-        // Читатели gsref.
+        // The gsref readers.
         let (w, h, read) = match format {
             "tiff" => {
                 let gray = gsref::read::tiff(bytes, 1 << 32).expect("gsref TIFF");
@@ -315,37 +314,39 @@ fn check_files(
             }
             _ => match gsref::read::png(bytes, 1 << 32).expect("gsref PNG") {
                 gsref::read::PngImage::Gray(gray) => (gray.width, gray.height, gsref_ink(gray.ink)),
-                other => panic!("PNG не серый: {other:?}"),
+                other => panic!("the PNG is not grey: {other:?}"),
             },
         };
         if (w, h) != (plates.width, plates.height) {
-            fail(format!("{file}: размер {w}×{h}"));
+            fail(format!("{file}: size {w}×{h}"));
         }
         if hash(plates, plane.name.as_bytes(), &read) != want_hash {
-            fail(format!("{file}: хеш по gsref не равен рендеру"));
+            fail(format!("{file}: the gsref hash is not equal to the render"));
         }
-        // Второй путь.
+        // The second path.
         let second = match format {
             "tiff" => tiff_ink(bytes),
             _ => png_ink(bytes).2,
         };
         if second != own {
-            fail(format!("{file}: вторым путём не равно рендеру"));
+            fail(format!(
+                "{file}: by the second path not equal to the render"
+            ));
         }
     }
-    // Эквиваленты (Р10): процессная — 32760 на своём канале; без эквивалента — только
-    // «черновик», и о краске, не вошедшей в композит, есть предупреждение.
+    // Equivalents (R10): process — 32760 on its own channel; without an equivalent — only 'draft',
+    // and for an ink that did not enter the composite there is a warning.
     for plane in &plates.planes {
         let record = names::ink(plane.name.as_bytes());
         if let Some(k) = PROCESS.iter().position(|p| *p == record)
             && plane.equivalent != Some(Equivalent::PROCESS[k].0)
         {
-            fail(format!("{record}: эквивалент {:?}", plane.equivalent));
+            fail(format!("{record}: equivalent {:?}", plane.equivalent));
         }
         if composite && plane.equivalent.is_none() {
             let want = format!("'draft': ink {record} is not in the composite");
             if !run.outcome.messages.iter().any(|m| m.text.contains(&want)) {
-                fail(format!("{record}: нет эквивалента и нет предупреждения"));
+                fail(format!("{record}: no equivalent and no warning"));
             }
         }
     }
@@ -370,11 +371,11 @@ fn check_files(
         .unwrap();
         let ours = &output(run, "p1.tif").bytes;
         if *ours != want {
-            fail("композит не равен tiff_composite от тех же пластин".into());
+            fail("the composite is not equal to tiff_composite of the same plates".into());
         }
-        let (cw, ch, cmyk) = gsref::read::tiff_composite(ours, 1 << 32).expect("gsref композит");
+        let (cw, ch, cmyk) = gsref::read::tiff_composite(ours, 1 << 32).expect("gsref composite");
         if (cw, ch) != (plates.width, plates.height) || cmyk.len() != 4 * (cw * ch) as usize {
-            fail("композит: размер".into());
+            fail("composite: size".into());
         }
     }
     errors
@@ -392,9 +393,9 @@ fn jobs(cases: &[Case]) -> Vec<Job<'_>> {
     jobs
 }
 
-/// A4: каждый случай синтетики S1-14 при своём разрешении, `tiff` и `png`, 8 и 16 бит.
-/// Все 2 984 строки — `#[ignore]`, release (в debug — около 2 мин на 8 потоках macOS и
-/// больше 10 мин на CI); CI гоняет их отдельным шагом на обеих ОС:
+/// A4: every case of the S1-14 synthetics at its resolution, `tiff` and `png`, 8 and 16 bit. All
+/// 2,984 lines — `#[ignore]`, release (in debug — about 2 min on 8 macOS threads and more than 10
+/// min on CI); CI runs them as a separate step on both OSes:
 ///
 /// ```sh
 /// cargo test --release -p ifpdf-separate --test files -- --include-ignored
@@ -405,7 +406,7 @@ fn synthetic_files_all() {
     synthetic_files(1);
 }
 
-/// A4 в обычном `cargo test`: каждая 16-я строка синтетики (все семейства).
+/// A4 in ordinary `cargo test`: every 16th line of the synthetics (all families).
 #[test]
 fn synthetic_files_every_16th() {
     synthetic_files(16);
@@ -435,18 +436,18 @@ fn synthetic_files(step: usize) {
                     errors.push(format!("{label}: ждали render.not_ready"));
                 }
                 if !run.outputs.is_empty() {
-                    errors.push(format!("{label}: выходы при отказе"));
+                    errors.push(format!("{label}: outputs on a refusal"));
                 }
                 let text = error_text(&run);
                 if !text.starts_with("page 1: ") || !text.contains(task) {
-                    errors.push(format!("{label}: текст отказа {text:?}"));
+                    errors.push(format!("{label}: refusal text {text:?}"));
                 }
                 checked.fetch_add(1, Ordering::Relaxed);
                 errors
             }
-            // `Standard` (S1-24, «стандарт сильнее gs»): рендер без отказа, как у `Match`;
-            // пластины операции сверяются с рендером, а не с gs (ответ координатора
-            // S1-24 2026-11-29, ожидание соседа по Р12).
+            // `Standard` (S1-24, 'the standard is stronger than gs'): the render without a refusal,
+            // as with `Match`; the operation plates are compared with the render, not with gs (the
+            // coordinator's answer S1-24 2026-11-29, the neighbour's expectation by R12).
             (Expect::Match | Expect::Relation(_) | Expect::Standard, Ok(rendered)) => {
                 let mut errors = Vec::new();
                 for format in ["tiff", "png"] {
@@ -464,7 +465,7 @@ fn synthetic_files(step: usize) {
                 errors
             }
             (expect, rendered) => vec![format!(
-                "{label}: рендер {:?} при ожидании {expect:?}",
+                "{label}: render {:?} with the expectation {expect:?}",
                 rendered.err()
             )],
         }
@@ -472,28 +473,28 @@ fn synthetic_files(step: usize) {
     let total = jobs.len();
     assert!(
         errors.is_empty(),
-        "файлы ≠ пластины: {} ошибок:\n{}",
+        "files ≠ plates: {} errors:\n{}",
         errors.len(),
         errors.join("\n")
     );
     assert_eq!(checked.load(Ordering::Relaxed), total);
     eprintln!(
-        "A4: {total} из {total} строк синтетики (шаг {step}), {:.1} с",
+        "A4: {total} of {total} synthetics lines (step {step}), {:.1} s",
         started.elapsed().as_secs_f64()
     );
 }
 
-// ---------- синтетика цвета S1-15 ----------
+// ---------- colour synthetics of S1-15 ----------
 
-/// Работа синтетики цвета: случай × режим × устройство, 72 dpi (как `color.tsv`).
+/// A colour synthetics job: case × mode × device, 72 dpi (as `color.tsv`).
 struct ColorJob<'a> {
     case: &'a color_cases::Case,
     draft: bool,
     device: Device,
 }
 
-/// Работы всех случаев: файлы операции сверяются с рендером при тех же `Options`, набор
-/// профилей случая (`gsref`, `foreign`) задаёт только эталон gs, A4 его не берёт.
+/// The jobs of all cases: the operation files are compared with the render at the same `Options`,
+/// the case's profile set (`gsref`, `foreign`) only sets the gs reference, A4 does not take it.
 fn color_jobs(cases: &[color_cases::Case]) -> (Vec<ColorJob<'_>>, usize) {
     let mut jobs = Vec::new();
     let mut foreign = 0;
@@ -519,7 +520,7 @@ fn color_jobs(cases: &[color_cases::Case]) -> (Vec<ColorJob<'_>>, usize) {
     (jobs, foreign)
 }
 
-/// A4 на синтетике цвета S1-15, все работы — `#[ignore]`, release (шаг CI вместе с
+/// A4 on the colour synthetics of S1-15, all jobs — `#[ignore]`, release (a CI step together with
 /// [`synthetic_files_all`]).
 #[test]
 #[ignore]
@@ -527,7 +528,7 @@ fn color_files_all() {
     color_files(1);
 }
 
-/// A4 на синтетике цвета в обычном `cargo test`: каждая 8-я работа.
+/// A4 on the colour synthetics in ordinary `cargo test`: every 8th job.
 #[test]
 fn color_files_every_8th() {
     color_files(8);
@@ -556,7 +557,7 @@ fn color_files(step: usize) {
         )
         .map_err(Error::Pdf)
         .and_then(|doc| {
-            let page = doc.page(1).expect("страница 1").map_err(Error::Pdf)?;
+            let page = doc.page(1).expect("page 1").map_err(Error::Pdf)?;
             render(&doc, &page, &options)
         });
         let t = |format: &str| sep::Options {
@@ -583,7 +584,7 @@ fn color_files(step: usize) {
                 }
             }
             Err(error) => {
-                // Отказ рендера — тот же код у операции, выходов нет.
+                // A render refusal — the same code at the operation, no outputs.
                 let run = run(&engine, t("tiff"), &job.case.pdf);
                 if error_code(&run).as_deref() != Some(error.code()) || !run.outputs.is_empty() {
                     errors.push(format!(
@@ -602,14 +603,13 @@ fn color_files(step: usize) {
     let total = jobs.len();
     assert!(
         errors.is_empty(),
-        "файлы ≠ пластины (цвет): {} ошибок:\n{}",
+        "files ≠ plates (colour): {} errors:\n{}",
         errors.len(),
         errors.join("\n")
     );
     assert_eq!(checked.load(Ordering::Relaxed), total);
     eprintln!(
-        "A4 цвет: {total} из {total} работ (шаг {step}; из них случаев с набором foreign — \
-         {foreign}), {:.1} с",
+        "A4 colour: {total} of {total} jobs (step {step}; of them cases with the set foreign — {foreign}), {:.1} s",
         started.elapsed().as_secs_f64()
     );
 }
@@ -635,7 +635,7 @@ fn facade(w: u32, h: u32, ink: &[u8], dpi: u16, quality: u8) -> Vec<u8> {
     .unwrap()
 }
 
-/// Плотность JFIF (APP0): единицы и X, Y.
+/// JFIF density (APP0): units and X, Y.
 fn jfif_density(b: &[u8]) -> Option<(u8, u16, u16)> {
     let at = b.windows(5).position(|w| w == b"JFIF\0")?;
     let units = *b.get(at + 7)?;
@@ -644,15 +644,15 @@ fn jfif_density(b: &[u8]) -> Option<(u8, u16, u16)> {
     Some((units, x, y))
 }
 
-/// A4, JPEG: все случаи синтетики 8 бит при 72 dpi и своём разрешении, качество 90 и 75 —
-/// `#[ignore]`, release (шаг CI, как у [`synthetic_files_all`]).
+/// A4, JPEG: all 8-bit synthetics cases at 72 dpi and their own resolution, quality 90 and 75 —
+/// `#[ignore]`, release (a CI step, as for [`synthetic_files_all`]).
 #[test]
 #[ignore]
 fn jpeg_files_all() {
     jpeg_files(1);
 }
 
-/// A4, JPEG в обычном `cargo test`: каждый 4-й случай.
+/// A4, JPEG in ordinary `cargo test`: every 4th case.
 #[test]
 fn jpeg_files_every_4th() {
     jpeg_files(4);
@@ -690,7 +690,7 @@ fn jpeg_files(step: usize) {
                 };
                 let dpi = job.dpi as u16;
                 if *bytes != facade(plates.width, plates.height, ink, dpi, quality) {
-                    errors.push(format!("{label} q{quality} {file}: не вызов фасада"));
+                    errors.push(format!("{label} q{quality} {file}: not a facade call"));
                 }
                 let header =
                     ifpdf_jpeg::read_header(bytes, &ifpdf_jpeg::Limits::default()).unwrap();
@@ -701,31 +701,28 @@ fn jpeg_files(step: usize) {
                     errors.push(format!("{label} {file}: заголовок {header:?}"));
                 }
                 if jfif_density(bytes) != Some((1, dpi, dpi)) {
-                    errors.push(format!(
-                        "{label} {file}: плотность {:?}",
-                        jfif_density(bytes)
-                    ));
+                    errors.push(format!("{label} {file}: density {:?}", jfif_density(bytes)));
                 }
                 if ink.iter().all(|&v| v == 0) {
                     match empty {
                         Some(first) if first != bytes.as_slice() => {
-                            errors.push(format!("{label} {file}: пустые пластины — разные байты"))
+                            errors.push(format!("{label} {file}: empty plates — different bytes"))
                         }
                         _ => empty = Some(bytes),
                     }
                 }
             }
             if !output(&run, "p1.tif").bytes.starts_with(b"II\x2a\x00") {
-                errors.push(format!("{label}: композит не TIFF"));
+                errors.push(format!("{label}: the composite is not a TIFF"));
             }
         }
         errors
     });
     assert!(errors.is_empty(), "{}", errors.join("\n"));
-    eprintln!("A4 JPEG: {} работ (шаг {step})", jobs.len());
+    eprintln!("A4 JPEG: {} jobs (step {step})", jobs.len());
 }
 
-/// Белая страница: все четыре JPEG — одни байты и разжимаются в 255.
+/// A white page: all four JPEGs are the same bytes and decompress into 255.
 #[test]
 fn white_jpeg_page_decodes_to_255() {
     let pdf = pdf(&[page("0 0 30 20", "")]);
@@ -749,7 +746,7 @@ fn white_jpeg_page_decodes_to_255() {
     }
 }
 
-// ---------- отказ и «черновик» ----------
+// ---------- refusal and 'draft' ----------
 
 fn text_page(media: &str) -> PageSpec<'_> {
     PageSpec {
@@ -761,9 +758,9 @@ fn text_page(media: &str) -> PageSpec<'_> {
 
 const A4: &str = "0 0 595 842";
 
-/// Пять страниц A4, третья с текстом: без «черновика» — `render.not_ready` списком,
-/// выходов нет, растр не выделялся ни у одной страницы; с «черновиком» — файлы всех
-/// страниц, `render.draft` и `skipped` у третьей.
+/// Five A4 pages, the third with text: without 'draft' — `render.not_ready` as a list, no outputs,
+/// the raster was not allocated for any page; with 'draft' — the files of all pages, `render.draft`
+/// and `skipped` for the third.
 #[test]
 fn not_ready_page_refuses_before_any_raster() {
     let plain = page(A4, "0.2 0.4 0.6 0.8 k 10 10 500 700 re f");
@@ -788,11 +785,11 @@ fn not_ready_page_refuses_before_any_raster() {
     });
     assert_eq!(error_code(&refused).as_deref(), Some("render.not_ready"));
     assert_eq!(error_text(&refused), "page 3: R8+: text_mmtype1");
-    // Одна пластина A4 при 300 dpi — 2 480 × 3 508 байт; не выделялась ни одна.
+    // One A4 plate at 300 dpi is 2,480 × 3,508 bytes; none was allocated.
     let plane = 2480 * 3508;
-    assert!(peak < plane / 2, "пик {peak} при пластине {plane}");
+    assert!(peak < plane / 2, "peak {peak} at plate {plane}");
 
-    // То же с `pages` в обратном порядке — список по возрастанию.
+    // The same with `pages` in reverse order — the list in ascending order.
     let two = pdf_two_not_ready();
     let run2 = run(
         &engine,
@@ -840,7 +837,7 @@ fn not_ready_page_refuses_before_any_raster() {
         .collect();
     assert_eq!(warned.len(), 1, "{warned:?}");
     assert!(warned[0].starts_with("page 3: "), "{warned:?}");
-    // Страница с текстом в «черновике» — пластины прямоугольника без текста.
+    // A page with text in 'draft' — the plates of a rectangle without text.
     let rect_only = run(
         &engine,
         sep::Options {
@@ -873,7 +870,7 @@ fn pdf_two_not_ready() -> Vec<u8> {
     ])
 }
 
-/// Имена и порядок страниц тикета, `prefix`; при 16 бит композита нет.
+/// The names and order of the ticket pages, `prefix`; at 16 bit there is no composite.
 #[test]
 fn pages_order_prefix_and_sixteen_bits() {
     let pdf = pdf(&[
@@ -948,9 +945,9 @@ fn pages_order_prefix_and_sixteen_bits() {
     assert_eq!(no_composite.outputs.len(), 8);
 }
 
-// ---------- пределы операции (Р12) ----------
+// ---------- operation limits (R12) ----------
 
-/// Страница 10 × 10 pt с плашкой Separation (перепись: одна плашка).
+/// A page 10 × 10 pt with a Separation spot ink (census: one spot ink).
 fn spot_page() -> Vec<u8> {
     pdf(&[PageSpec {
         media: "0 0 10 10",
@@ -960,8 +957,9 @@ fn spot_page() -> Vec<u8> {
     }])
 }
 
-/// `samples` точно — после переписи, с плашками переписи: W·H·(4 + 1 + 4) больше
-/// предела, W·H·(4 + 0 + 4) — нет. В пределе — все пластины и композит с плашкой.
+/// `samples` exactly — after the census, with the census spot inks: W·H·(4 + 1 + 4) is larger than
+/// the limit, W·H·(4 + 0 + 4) — is not. Within the limit — all plates and the composite with the
+/// spot ink.
 #[test]
 fn samples_exact_counts_census_spots() {
     let pdf = spot_page();
@@ -1000,7 +998,7 @@ fn samples_exact_counts_census_spots() {
     assert!(error_text(&before).starts_with("before the census: plate samples 800 "));
 }
 
-/// `output_bytes` — по факту записи: TIFF и PNG упираются в потолок «предел − сумма».
+/// `output_bytes` — by the fact of the write: TIFF and PNG hit the ceiling 'limit − sum'.
 #[test]
 fn output_bytes_is_checked_by_fact() {
     let pdf = pdf(&[page("0 0 100 100", "0.5 0 0 0 k 0 0 50 50 re f"); 3]);
@@ -1058,18 +1056,19 @@ fn output_bytes_is_checked_by_fact() {
     assert!(total > 0);
 }
 
-/// Работа интерпретатора за вызов (ревью диффа шага 3, п. 1): перепись, оценка рендера
-/// (два прохода на страницу) до растра и факт рендера — одной суммой с пределом `work`.
+/// The interpreter work per call (diff review of step 3, item 1): the census, the render estimate
+/// (two passes per page) before the raster and the fact of the render — in one sum against the
+/// `work` limit.
 #[test]
 fn interpreter_work_is_summed_over_the_call() {
-    // 10 повторов страницы в `/Kids` с общим потоком Flate 256 КиБ пробелов.
+    // 10 repeats of a page in `/Kids` with a common Flate stream of 256 KiB of spaces.
     let pdf = kids(
         1,
         "0 0 10 10",
         "/Filter /FlateDecode",
         &deflated_spaces(256 << 10),
     );
-    // Работа переписи одной страницы — вторым путём, интерпретатором напрямую.
+    // The work of the census of one page — by a second path, by the interpreter directly.
     let one = {
         let doc = common::open(&pdf);
         let page = doc.page(1).unwrap().unwrap();
@@ -1106,7 +1105,7 @@ fn interpreter_work_is_summed_over_the_call() {
             &pdf,
         )
     };
-    // Перепись 10 страниц и два прохода рендера на каждую — 30 проходов.
+    // The census of 10 pages and two render passes for each — 30 passes.
     let fits = at(30 * d);
     assert_eq!(error_code(&fits), None, "{}", error_text(&fits));
     assert_eq!(fits.outputs.len(), 50);
@@ -1119,7 +1118,7 @@ fn interpreter_work_is_summed_over_the_call() {
             && text.contains("the pages field"),
         "{text}"
     );
-    // Сумма переписи сверх предела — на 6-й странице.
+    // The census sum goes over the limit — on the 6th page.
     let census = at(5 * d);
     assert_eq!(error_code(&census).as_deref(), Some("separate.limit"));
     let text = error_text(&census);
@@ -1132,8 +1131,8 @@ fn interpreter_work_is_summed_over_the_call() {
     );
 }
 
-/// Факт рендера — в той же сумме: перепись пропускает повтор формы, прогон рендера
-/// исполняет каждый, и оценка «два прохода как перепись» его не видит.
+/// The fact of the render — in the same sum: the census skips a form repeat, the render run
+/// executes each one, and the estimate 'two passes as the census' does not see it.
 #[test]
 fn interpreter_work_of_render_is_checked_by_fact() {
     let form = "q Q ".repeat(100);
@@ -1156,7 +1155,7 @@ fn interpreter_work_of_render_is_checked_by_fact() {
         )
         .into_bytes(),
     ]);
-    // Вторым путём: перепись — интерпретатором, прогон — `render`.
+    // By a second path: the census — by the interpreter, the run — `render`.
     let (census, rendered) = {
         let doc = common::open(&pdf);
         let page = doc.page(1).unwrap().unwrap();
@@ -1177,11 +1176,8 @@ fn interpreter_work_of_render_is_checked_by_fact() {
             render(&doc, &page, &options).unwrap().content.operators,
         )
     };
-    eprintln!("перепись {census} операторов, рендер {rendered}");
-    assert!(
-        rendered > 3 * census,
-        "перепись {census}, рендер {rendered}"
-    );
+    eprintln!("census {census} operators, render {rendered}");
+    assert!(rendered > 3 * census, "census {census}, render {rendered}");
     let at = |operators: u64| {
         let engine = engine_with(ifpdf_separate::Limits {
             work: ifpdf_separate::Work {
@@ -1199,7 +1195,7 @@ fn interpreter_work_of_render_is_checked_by_fact() {
             &pdf,
         )
     };
-    // Перепись и два прохода рендера, каждый — не больше `Rendered::content`.
+    // The census and two render passes, each not more than `Rendered::content`.
     let fits = at(census + 2 * rendered);
     assert_eq!(error_code(&fits), None, "{}", error_text(&fits));
     let over = at(census + 2 * rendered - 1);
@@ -1214,7 +1210,7 @@ fn interpreter_work_of_render_is_checked_by_fact() {
     );
 }
 
-/// JPEG — худшая оценка до рендера против «предел − сумма».
+/// JPEG — the worst estimate before the render against 'limit − sum'.
 #[test]
 fn jpeg_worst_size_is_checked_before_render() {
     let pdf = pdf(&[page("0 0 16 16", "")]);
@@ -1251,14 +1247,14 @@ fn jpeg_worst_size_is_checked_before_render() {
     );
 }
 
-/// Страница 14 400 × 14 400 pt при 300 dpi (60 000² px, TIFF больше 2³² − 1 байт по худшей
-/// оценке — BigTIFF, а не `separate.size`, бриф S1-36, Р5; выбор BigTIFF по размерам —
-/// `ifpdf-plates/tests/rules.rs` `huge_tiff_is_bigtiff_and_cap_stops_it_without_allocation`)
-/// при `memory` 4 ГиБ рисуется проходами (Р3; решение координатора 2026-12-02, п. 1 —
-/// раньше отказ `memory`), и работа интерпретатора до рендера оценивается на каждый проход
-/// плана (п. 2): предел, в который входят перепись и два прохода на страницу, но не на
-/// каждый проход, — отказ `separate.limit` по оценке, без растра. Полный рендер — тест
-/// `tiff_over_four_gib_renders_in_passes` (`#[ignore]`, замер A7).
+/// A page 14,400 × 14,400 pt at 300 dpi (60,000² px, a TIFF larger than 2³² − 1 bytes by the worst
+/// estimate — BigTIFF, not `separate.size`, brief S1-36, R5; the BigTIFF choice by size —
+/// `ifpdf-plates/tests/rules.rs` `huge_tiff_is_bigtiff_and_cap_stops_it_without_allocation`) at
+/// `memory` 4 GiB is drawn by passes (R3; coordinator's decision 2026-12-02, item 1 — formerly the
+/// refusal `memory`), and the interpreter work before the render is estimated per pass of the plan
+/// (item 2): a limit that holds the census and two passes per page, but not per pass, — a
+/// `separate.limit` refusal by the estimate, without a raster. The full render is the test
+/// `tiff_over_four_gib_renders_in_passes` (`#[ignore]`, measurement A7).
 #[test]
 fn large_page_work_is_estimated_per_pass() {
     let pdf = pdf(&[page("0 0 14400 14400", &"q Q ".repeat(10))]);
@@ -1312,13 +1308,13 @@ fn large_page_work_is_estimated_per_pass() {
             ) && text.contains(&format!("operators {} ", (1 + 2 * passes) * ops)),
             "{text}"
         );
-        assert!(peak < 1 << 20, "пик {peak}");
+        assert!(peak < 1 << 20, "peak {peak}");
     }
 }
 
-/// Полный рендер страницы 60 000² px при `memory` 4 ГиБ проходами с записью TIFF на диск
-/// (BigTIFF) — замер A7 брифа S1-36 (пик RSS процесса — `/usr/bin/time -l`, число — в
-/// `measurements.md`). Пишет на диск и идёт минуты: вне обычного прогона.
+/// A full render of a page 60,000² px at `memory` 4 GiB by passes with writing the TIFF to disk
+/// (BigTIFF) — measurement A7 of brief S1-36 (the process RSS peak — `/usr/bin/time -l`, the number
+/// — in `measurements.md`). It writes to disk and takes minutes: outside the ordinary run.
 #[test]
 #[ignore]
 fn tiff_over_four_gib_renders_in_passes() {
@@ -1341,22 +1337,25 @@ fn tiff_over_four_gib_renders_in_passes() {
         &sink,
         resources,
     );
-    eprintln!("A7: 60 000² px, memory 4 ГиБ — {:?}", started.elapsed());
+    eprintln!("A7: 60,000² px, memory 4 GiB — {:?}", started.elapsed());
     assert_eq!(done.outcome.status, Status::Ok, "{}", error_text(&done));
     for name in sink.names() {
         let path = dir.join(name);
         let mut head = [0u8; 4];
         std::io::Read::read_exact(&mut std::fs::File::open(&path).unwrap(), &mut head).unwrap();
         assert_eq!(head, *b"II\x2b\x00", "{path:?}: BigTIFF");
-        eprintln!("{path:?}: {} байт", std::fs::metadata(&path).unwrap().len());
+        eprintln!(
+            "{path:?}: {} bytes",
+            std::fs::metadata(&path).unwrap().len()
+        );
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Бриф S1-36, шаг 12: `separate` при нескольких проходах рендера (строки пишутся по ходу,
-/// `open_page` / `page_rows` / `close_page`) — те же файлы и отчёт, что одним проходом:
-/// TIFF, PNG, JPEG, 8 и 16 бит, с композитом, плашкой и компоновщиком; в памяти и через
-/// фабрику хоста.
+/// Brief S1-36, step 12: `separate` with several render passes (rows are written as they go,
+/// `open_page` / `page_rows` / `close_page`) — the same files and report as with one pass: TIFF,
+/// PNG, JPEG, 8 and 16 bit, with a composite, a spot ink and the compositor; in memory and through
+/// the host factory.
 #[test]
 fn passes_write_same_files() {
     let spec = PageSpec {
@@ -1414,8 +1413,8 @@ fn passes_write_same_files() {
                 ..Default::default()
             };
             let passed = run(&engine, ticket.clone(), &pdf);
-            assert_eq!(passed.outcome, one.outcome, "{ticket:?} по {pass_rows}");
-            assert!(files(&passed) == files(&one), "{ticket:?} по {pass_rows}");
+            assert_eq!(passed.outcome, one.outcome, "{ticket:?} by {pass_rows}");
+            assert!(files(&passed) == files(&one), "{ticket:?} by {pass_rows}");
             let sink = DiskSink {
                 free: None,
                 files: std::sync::Mutex::new(Vec::new()),
@@ -1427,7 +1426,7 @@ fn passes_write_same_files() {
             let streamed = run_with(&engine, ticket, &pdf, &sink, resources);
             assert_eq!(
                 streamed.outcome, one.outcome,
-                "{ticket:?} по {pass_rows}, хост"
+                "{ticket:?} by {pass_rows}, host"
             );
             let got: Vec<(String, Vec<u8>)> = sink
                 .files
@@ -1436,19 +1435,19 @@ fn passes_write_same_files() {
                 .iter()
                 .map(|(name, bytes)| (name.clone(), bytes.lock().unwrap().clone()))
                 .collect();
-            assert!(got == files(&one), "{ticket:?} по {pass_rows}, хост");
+            assert!(got == files(&one), "{ticket:?} by {pass_rows}, host");
         }
     }
 }
 
-/// Файлы тестовой фабрики хоста: имя → байты после `commit`; свободное место тома —
-/// задано.
+/// The files of the test host factory: name → bytes after `commit`; the free space of the volume is
+/// set.
 struct DiskSink {
     free: Option<u64>,
     files: std::sync::Mutex<Vec<(String, Shared)>>,
 }
 
-/// Байты файла тестовой фабрики после `commit`.
+/// The bytes of a test factory file after `commit`.
 type Shared = std::sync::Arc<std::sync::Mutex<Vec<u8>>>;
 
 struct DiskFile {
@@ -1500,9 +1499,9 @@ impl ifpdf_host::OutputSink for DiskSink {
     }
 }
 
-/// Бриф S1-36, Р4, Р5, A8: с фабрикой хоста файлы пишутся ей потоком — те же байты и имена,
-/// что в памяти, при 1 и 4 потоках; предел байтов на диске — min(1 ТиБ, свободно − 10 %):
-/// сверх него — `separate.limit` по факту (в тексте — предел).
+/// Brief S1-36, R4, R5, A8: with the host factory the files are written by it as a stream — the
+/// same bytes and names as in memory, at 1 and 4 threads; the byte limit on disk — min(1 TiB, free
+/// − 10 %): beyond it — `separate.limit` by fact (the text has the limit).
 #[test]
 fn streamed_outputs_and_disk_limit() {
     let pdf = pdf(&[page(
@@ -1552,10 +1551,10 @@ fn streamed_outputs_and_disk_limit() {
         let (run, files) = with(None, threads);
         assert_eq!(run.outcome.status, Status::Ok, "{}", error_text(&run));
         assert_eq!(run.outcome, memory.outcome);
-        assert_eq!(files, expected, "потоков {threads}");
+        assert_eq!(files, expected, "threads {threads}");
     }
-    // Свободно F: предел F − ⌊F / 10⌋. Наименьшее F, при котором сумма файлов проходит, —
-    // проходит, на байт меньше — нет.
+    // Free F: the limit F − ⌊F / 10⌋. The smallest F at which the sum of the files passes — passes,
+    // one byte less — does not.
     let mut free = (total * 10).div_ceil(9);
     while free - free / 10 < total {
         free += 1;

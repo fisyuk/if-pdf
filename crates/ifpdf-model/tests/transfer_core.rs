@@ -1,8 +1,8 @@
-//! Ядро переноса (бриф S1-33, A2): верность копии, общие объекты, номера, циклы, Р4,
-//! другая цель, откат, освобождённая копия, пределы, внешний поток, версия цели.
+//! The transfer core (brief S1-33, A2): copy fidelity, shared objects, numbers, cycles, R4, another
+//! target, rollback, a freed copy, limits, an external stream, the target version.
 //!
-//! В каждом случае цель проверяется в памяти и после записи `Classic` и нового
-//! открытия: `changed()` — ровно ожидаемое, нетронутые объекты цели — те же байты.
+//! In each case the target is checked in memory and after a `Classic` write and a new open:
+//! `changed()` is exactly the expected, the untouched objects of the target are the same bytes.
 use std::collections::BTreeSet;
 
 use ifpdf_cos::testing::flat;
@@ -18,7 +18,7 @@ fn open(bytes: &[u8]) -> Document {
     Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).unwrap()
 }
 
-/// Источник: каталог 1, дерево 2, страница 3 и тела `extra`.
+/// The source: catalog 1, tree 2, page 3 and the bodies `extra`.
 fn source_with(version: &str, extra: &[(u32, &[u8])]) -> Document {
     let mut objects: Vec<(u32, u16, &[u8])> = vec![
         (1, 0, b"<< /Type /Catalog /Pages 2 0 R >>"),
@@ -33,8 +33,8 @@ fn source_with(version: &str, extra: &[(u32, &[u8])]) -> Document {
     open(&flat(version, &objects))
 }
 
-/// Цель: файл с каталогом 1, деревом 2, страницей 3 и словарями 4, 5 — у них
-/// проверяется неизменность байтов.
+/// The target: a file with catalog 1, tree 2, page 3 and dictionaries 4, 5 — their bytes are
+/// checked for being unchanged.
 fn target_file(version: &str) -> Document {
     open(&flat(
         version,
@@ -63,8 +63,8 @@ fn changed(doc: &Document) -> BTreeSet<ObjId> {
     doc.store().changed().collect()
 }
 
-/// Запись `Classic` и новое открытие: копии читаются так же, нетронутые объекты 1–5
-/// цели (кроме тронутых) — те же байты.
+/// A `Classic` write and a new open: the copies read the same, the untouched objects 1–5 of the
+/// target (except the touched ones) are the same bytes.
 fn check_saved(doc: &Document, copies: &[ObjId]) -> Document {
     let saved = doc.save(&classic()).unwrap();
     let reopened = open(&saved.bytes);
@@ -72,7 +72,7 @@ fn check_saved(doc: &Document, copies: &[ObjId]) -> Document {
         assert_eq!(
             seen(&reopened, *copy),
             seen(doc, *copy),
-            "копия {copy:?} после записи"
+            "copy {copy:?} after the write"
         );
     }
     let touched: BTreeSet<u32> = doc.store().changed().map(|id| id.num).collect();
@@ -90,13 +90,13 @@ fn check_saved(doc: &Document, copies: &[ObjId]) -> Document {
                 .unwrap()
                 .unwrap()
                 .to_vec();
-            assert_eq!(before, after, "нетронутый объект {number}");
+            assert_eq!(before, after, "untouched object {number}");
         }
     }
     reopened
 }
 
-/// Значение и байты данных потока.
+/// The value and data bytes of a stream.
 fn seen(doc: &Document, at: ObjId) -> Option<(Object, Option<Vec<u8>>)> {
     Some(match doc.get(at).unwrap()?.body.clone() {
         Body::Object(object) => (object, None),
@@ -114,7 +114,7 @@ fn object(doc: &Document, at: ObjId) -> Object {
 fn dict_of(doc: &Document, at: ObjId) -> ifpdf_model::Dict {
     match object(doc, at) {
         Object::Dict(dict) => dict,
-        other => panic!("не словарь: {other:?}"),
+        other => panic!("not a dictionary: {other:?}"),
     }
 }
 
@@ -124,8 +124,8 @@ fn keys(dict: &ifpdf_model::Dict) -> Vec<String> {
         .collect()
 }
 
-/// Верность копии: порядок ключей, лексема `1.50`, `Int`, ссылки по карте; поток — те
-/// же байты и фильтры, `/Length` на своём месте, ссылка `/Length` не обходится.
+/// Copy fidelity: key order, the token `1.50`, `Int`, references by the map; a stream — the same
+/// bytes and filters, `/Length` in place, the `/Length` reference is not walked.
 #[test]
 fn copy_is_faithful() {
     let data = ifpdf_cos::testing::zlib(b"0 0 1 rg 0 0 10 10 re f");
@@ -151,7 +151,7 @@ fn copy_is_faithful() {
     let mut target = target_file("1.7");
     let mut transfer = Transfer::new(&source);
     let moved = transfer.objects(&mut target, &[id(6)]).unwrap();
-    // Pre-order: 6, 7, 8 — объект длины 9 не скопирован.
+    // Pre-order: 6, 7, 8 — the length object 9 is not copied.
     assert_eq!(moved.value, vec![id(6)]);
     assert_eq!(moved.report.copied, 3);
     assert_eq!(changed(&target), [id(6), id(7), id(8)].into());
@@ -165,7 +165,7 @@ fn copy_is_faithful() {
     assert_eq!(root.get(b"Ref"), Some(&Object::Ref(id(7))));
     assert_eq!(root.get(b"S"), Some(&Object::Ref(id(8))));
     let Body::Stream(copy) = target.get(id(8)).unwrap().unwrap().body.clone() else {
-        panic!("не поток");
+        panic!("not a stream");
     };
     assert_eq!(&copy.data[..], &data[..]);
     assert_eq!(keys(&copy.dict), ["Filter", "Length", "DecodeParms", "Z"]);
@@ -176,17 +176,17 @@ fn copy_is_faithful() {
     assert_eq!(copy.dict.get(b"Z"), Some(&Object::Ref(id(7))));
     let reopened = check_saved(&target, &[id(6), id(7), id(8)]);
     let Body::Stream(saved) = reopened.get(id(8)).unwrap().unwrap().body.clone() else {
-        panic!("не поток");
+        panic!("not a stream");
     };
     assert_eq!(&saved.data[..], &data[..]);
     assert!(
         reopened.get(id(9)).unwrap().is_none(),
-        "объект длины не скопирован"
+        "the length object is not copied"
     );
 }
 
-/// Общие объекты: два «ресурса» с общим шрифтом и изображением — одна копия; повтор
-/// вызова — 0 новых; три вызова с пересечением — объединение.
+/// Shared objects: two 'resources' with a shared font and image — one copy; a repeated call — 0
+/// new; three calls with an overlap — the union.
 #[test]
 fn shared_objects_are_copied_once() {
     let source = source_with(
@@ -218,8 +218,8 @@ fn shared_objects_are_copied_once() {
     check_saved(&target, &first.value);
 }
 
-/// Номера: `base` + индекс pre-order; два свежих прогона — одни номера; `[a, b]` и
-/// `[b, a]` — то же множество, номера по порядку корней.
+/// Numbers: `base` + the pre-order index; two fresh runs — the same numbers; `[a, b]` and `[b, a]`
+/// — the same set, numbers in root order.
 #[test]
 fn numbers_follow_preorder() {
     let source = source_with(
@@ -243,7 +243,7 @@ fn numbers_follow_preorder() {
     };
     let (value, copies) = run(&[id(6)]);
     assert_eq!(value, vec![id(6)]);
-    // 6 → base 6; затем 8 (первый ключ /B), 9 (из 8), 7.
+    // 6 → base 6; then 8 (the first key /B), 9 (from 8), 7.
     assert_eq!(
         copies.iter().map(|(at, _)| at.num).collect::<Vec<_>>(),
         [6, 7, 8, 9]
@@ -261,7 +261,7 @@ fn numbers_follow_preorder() {
         ),
         Object::Array(vec![Object::Ref(id(8))])
     );
-    assert_eq!(run(&[id(6)]), (value, copies), "два свежих прогона");
+    assert_eq!(run(&[id(6)]), (value, copies), "two fresh runs");
     let (ab, ab_copies) = run(&[id(7), id(8)]);
     let (ba, ba_copies) = run(&[id(8), id(7)]);
     // [7, 8]: 7 → 6, 9 → 7, 8 → 8; [8, 7]: 8 → 6, 9 → 7, 7 → 8.
@@ -270,8 +270,8 @@ fn numbers_follow_preorder() {
     assert_eq!(ab_copies.len(), ba_copies.len());
 }
 
-/// Циклы: форма ссылается на себя через `/Resources /XObject`; A ↔ B; `Popup` ↔
-/// `/Parent`; цикл из 10⁵ форм. Итог — копия того же цикла.
+/// Cycles: a form XObject refers to itself through `/Resources /XObject`; A ↔ B; `Popup` ↔
+/// `/Parent`; a cycle of 10⁵ form XObjects. The result is a copy of the same cycle.
 #[test]
 fn cycles_are_copied_as_cycles() {
     let source = source_with(
@@ -292,7 +292,7 @@ fn cycles_are_copied_as_cycles() {
     assert_eq!(moved.value, vec![id(6), id(7), id(9)]);
     let form = dict_of(&target, id(6));
     let Some(Object::Dict(resources)) = form.get(b"Resources") else {
-        panic!("ресурсы");
+        panic!("resources");
     };
     let Some(Object::Dict(xobjects)) = resources.get(b"XObject") else {
         panic!("/XObject");
@@ -319,7 +319,7 @@ fn cycles_are_copied_as_cycles() {
     check_saved(&target, &[id(6), id(7), id(8), id(9), id(10)]);
 }
 
-/// Цикл из 10⁵ форм: обход без рекурсии, копия — тот же цикл.
+/// A cycle of 10⁵ form XObjects: a walk without recursion, the copy is the same cycle.
 #[test]
 fn long_cycle_of_forms() {
     const N: u32 = 100_000;
@@ -351,10 +351,10 @@ fn long_cycle_of_forms() {
     let mut transfer = Transfer::new(&source);
     let moved = transfer.objects(&mut target, &[id(6)]).unwrap();
     assert_eq!(moved.report.copied, N as usize);
-    // Новый документ: объекты 1 и 2, копии с 3 по порядку цикла.
+    // A new document: objects 1 and 2, copies from 3 in cycle order.
     let last = dict_of(&target, id(3 + N - 1));
     let Some(Object::Dict(resources)) = last.get(b"Resources") else {
-        panic!("ресурсы");
+        panic!("resources");
     };
     let Some(Object::Dict(xobjects)) = resources.get(b"XObject") else {
         panic!("/XObject");
@@ -362,9 +362,9 @@ fn long_cycle_of_forms() {
     assert_eq!(xobjects.get(b"N"), Some(&Object::Ref(id(3))));
 }
 
-/// Р4: ссылки на страницу, узел, каталог — `null`; массив-назначение — `null` целиком;
-/// GoTo с `/D` на страницу — `/D null`; именованное назначение — как есть; ссылка на
-/// отсутствующий — `null`; `/StructParent` снят у формы и изображения.
+/// R4: references to a page, a node, the catalog — `null`; a destination array — `null` as a whole;
+/// GoTo with `/D` to a page — `/D null`; a named destination — as is; a reference to a missing one
+/// — `null`; `/StructParent` is removed from a form XObject and an image.
 #[test]
 fn references_outside_the_copy() {
     let source = source_with(
@@ -412,12 +412,12 @@ fn references_outside_the_copy() {
     assert_eq!(
         annot.get(b"StructParent"),
         Some(&Object::Int(3)),
-        "не форма и не изображение"
+        "neither a form nor an image"
     );
     check_saved(&target, &moved.value);
 }
 
-/// Другая цель — `edit.argument`, обе цели и карта прежние.
+/// Another target — `edit.argument`, both targets and the map as before.
 #[test]
 fn other_target_is_refused() {
     let source = source_with("1.7", &[(6, b"<< /A 7 0 R >>"), (7, b"1")]);
@@ -430,11 +430,11 @@ fn other_target_is_refused() {
     assert_eq!(error.code(), "edit.argument");
     assert_eq!((changed(&first), changed(&second)), before);
     let again = transfer.objects(&mut first, &[id(7)]).unwrap();
-    assert_eq!(again.report.copied, 0, "карта прежняя");
+    assert_eq!(again.report.copied, 0, "the map is as before");
 }
 
-/// Откат: ошибка на третьем корне (поток с `/F`) — цель прежняя, следующий вызов даёт
-/// номера свежего реестра.
+/// Rollback: an error at the third root (a stream with `/F`) — the target as before, the next call
+/// gives the numbers of a fresh registry.
 #[test]
 fn error_rolls_back_and_keeps_numbers() {
     let source = source_with(
@@ -461,8 +461,7 @@ fn error_rolls_back_and_keeps_numbers() {
     assert_eq!(changed(&target), changed(&fresh_target));
 }
 
-/// Освобождённая копия: следующий вызов, которому она нужна, — `edit.argument`, цель и
-/// карта прежние.
+/// A freed copy: the next call that needs it — `edit.argument`, the target and the map as before.
 #[test]
 fn freed_copy_is_refused() {
     let source = source_with(
@@ -485,11 +484,11 @@ fn freed_copy_is_refused() {
     assert_eq!(changed(&target), before);
 }
 
-/// Пределы: замыкание больше свободных `entries` — `Limit` до записи; срезы сверх
-/// `file_bytes` — `Limit`; вложенность источника сверх `depth` — ошибка; цель прежняя.
+/// Limits: a closure larger than the free `entries` — `Limit` before the write; slices beyond
+/// `file_bytes` — `Limit`; the source nesting beyond `depth` — an error; the target as before.
 #[test]
 fn limits_refuse_before_writing() {
-    // Объект 9 — поток в 2000 байт.
+    // Object 9 is a stream of 2000 bytes.
     let mut bytes_9 = b"<< /Length 2000 >>\nstream\n".to_vec();
     bytes_9.extend(std::iter::repeat_n(b'x', 2000));
     bytes_9.extend_from_slice(b"\nendstream");
@@ -507,7 +506,7 @@ fn limits_refuse_before_writing() {
     ];
     objects.push((9, 0, &bytes_9));
     let source = open(&flat("1.7", &objects));
-    // Живых у нового документа 2, новых 4: 6 > 5.
+    // A new document has 2 in use, 4 new: 6 > 5.
     let small = Limits {
         entries: 5,
         ..Limits::default()
@@ -566,7 +565,7 @@ fn limits_refuse_before_writing() {
     assert!(changed(&target).is_empty());
 }
 
-/// Внешний поток (`/F`) — `Unsupported`.
+/// An external stream (`/F`) — `Unsupported`.
 #[test]
 fn external_stream_is_unsupported() {
     let source = source_with(
@@ -581,8 +580,8 @@ fn external_stream_is_unsupported() {
     assert!(changed(&target).is_empty());
 }
 
-/// Версия цели (Р3): источник 2.0 поднимает цель 1.7 до 2.0 (выход `%PDF-2.0` с
-/// `/ID`); 1.4 её не меняет; ошибка вызова оставляет 1.7.
+/// The target version (R3): a source of 2.0 raises a target of 1.7 to 2.0 (the output `%PDF-2.0`
+/// with `/ID`); 1.4 does not change it; a call error leaves 1.7.
 #[test]
 fn target_version_follows_source() {
     let v17 = Version { major: 1, minor: 7 };
@@ -614,7 +613,8 @@ fn target_version_follows_source() {
     Transfer::new(&old).objects(&mut target, &[id(6)]).unwrap();
     assert_eq!(target.version(), v17);
 
-    // Заголовок вне списка версий: цель — наибольшая настоящая не выше, запись идёт.
+    // A header outside the version list: the target — the greatest genuine one not above, the write
+    // goes on.
     for (header, expected) in [("3.2", v20), ("1.9", v17)] {
         let odd = source_with(header, &[(6, b"<< /A 1 >>")]);
         let mut target = target_file("1.7");
@@ -624,7 +624,7 @@ fn target_version_follows_source() {
     }
 }
 
-/// Детерминизм (A10): тот же вызов на свежих документах — одни байты `Classic`.
+/// Determinism (A10): the same call on fresh documents — the same `Classic` bytes.
 #[test]
 fn same_call_same_bytes() {
     let source = source_with(

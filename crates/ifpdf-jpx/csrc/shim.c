@@ -1,10 +1,10 @@
 /*
- * Прослойка ifpdf-jpx над OpenJPEG 2.5.4 (бриф S1-17, Р1, Р11, Р13).
+ * The ifpdf-jpx shim over OpenJPEG 2.5.4 (brief S1-17, R1, R11, R13).
  *
- * Поток — из памяти; сообщения OpenJPEG собираются в отчёт (ошибки — в
- * message, предупреждения — первые 16 и счёт); бюджет памяти — счётный
- * распределитель alloc.c. Типы OpenJPEG за пределы этого файла не выходят:
- * наружу — плоские структуры pdfe_jpx_*.
+ * The stream is from memory; OpenJPEG messages are collected into the report (errors into
+ * message, warnings — the first 16 and a count); the memory budget — the counting
+ * allocator alloc.c. OpenJPEG types do not leave this file:
+ * the flat pdfe_jpx_* structures go outside.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -164,10 +164,10 @@ static void pdfe_fail(pdfe_jpx_report *report, uint32_t kind, const char *fallba
     if (pdfe_jpx_alloc_over()) {
         report->kind = PDFE_KIND_LIMIT;
         if (report->message[0] == '\0') {
-            pdfe_copy_text(report->message, sizeof(report->message), "codec_memory: превышен бюджет памяти OpenJPEG");
+            pdfe_copy_text(report->message, sizeof(report->message), "codec_memory: OpenJPEG memory budget exceeded");
         } else {
             char text[512];
-            snprintf(text, sizeof(text), "codec_memory: превышен бюджет памяти OpenJPEG (%s)", report->message);
+            snprintf(text, sizeof(text), "codec_memory: OpenJPEG memory budget exceeded (%s)", report->message);
             pdfe_copy_text(report->message, sizeof(report->message), text);
         }
         return;
@@ -178,7 +178,7 @@ static void pdfe_fail(pdfe_jpx_report *report, uint32_t kind, const char *fallba
     }
 }
 
-/* Начать: кодек, поток, заголовок. 0 — успех. */
+/* Start: codec, stream, header. 0 — success. */
 static int pdfe_open(pdfe_session *s, const uint8_t *data, size_t len, int is_jp2, int raw_palette,
                      int strict, pdfe_jpx_report *report)
 {
@@ -188,7 +188,7 @@ static int pdfe_open(pdfe_session *s, const uint8_t *data, size_t len, int is_jp
     s->source.len = len;
     s->codec = opj_create_decompress(is_jp2 ? OPJ_CODEC_JP2 : OPJ_CODEC_J2K);
     if (s->codec == NULL) {
-        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: кодек не создан");
+        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: codec not created");
         return -1;
     }
     opj_set_error_handler(s->codec, pdfe_on_error, report);
@@ -202,17 +202,17 @@ static int pdfe_open(pdfe_session *s, const uint8_t *data, size_t len, int is_jp
         pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: opj_setup_decoder");
         return -1;
     }
-    /* Строгий режим у OpenJPEG 2.5.4 по умолчанию (j2k.c, opj_j2k_create_decompress).
-     * Вызов с OPJ_TRUE ещё и выключает исправление TPsot==TNsot (j2k.c,
-     * opj_j2k_decoder_set_strict_mode); эталон З1 (method/jpx_ref.c) его не вызывает.
-     * Поэтому вызов — только для нестрогого режима (ревью диффа части 1 S1-17, п. 1). */
+    /* Strict mode is on by default in OpenJPEG 2.5.4 (j2k.c, opj_j2k_create_decompress).
+     * A call with OPJ_TRUE also switches off the TPsot==TNsot fix (j2k.c,
+     * opj_j2k_decoder_set_strict_mode); reference Z1 (method/jpx_ref.c) does not call it.
+     * So the call is made only for the non-strict mode (diff review of part 1 of S1-17, item 1). */
     if (!strict && !opj_decoder_set_strict_mode(s->codec, OPJ_FALSE)) {
         pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: opj_decoder_set_strict_mode");
         return -1;
     }
     s->stream = opj_stream_create(65536, OPJ_TRUE);
     if (s->stream == NULL) {
-        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: поток не создан");
+        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: stream not created");
         return -1;
     }
     opj_stream_set_user_data(s->stream, &s->source, NULL);
@@ -221,7 +221,7 @@ static int pdfe_open(pdfe_session *s, const uint8_t *data, size_t len, int is_jp
     opj_stream_set_skip_function(s->stream, pdfe_skip);
     opj_stream_set_seek_function(s->stream, pdfe_seek);
     if (!opj_read_header(s->stream, s->codec, &s->image) || s->image == NULL) {
-        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: заголовок не прочитан");
+        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: header not read");
         return -1;
     }
     return 0;
@@ -270,7 +270,7 @@ int pdfe_jpx_read_header(const uint8_t *data, size_t len, int is_jp2, uint64_t b
     return 0;
 }
 
-/* Разжатие. Итог — изображение OpenJPEG (освобождает pdfe_jpx_release) или NULL. */
+/* Decompression. The result is an OpenJPEG image (freed by pdfe_jpx_release) or NULL. */
 void *pdfe_jpx_decode(const uint8_t *data, size_t len, int is_jp2, uint64_t budget,
                       int raw_palette, int strict, pdfe_jpx_info *info, pdfe_jpx_comp *comps,
                       uint32_t cap, pdfe_jpx_report *report)
@@ -285,7 +285,7 @@ void *pdfe_jpx_decode(const uint8_t *data, size_t len, int is_jp2, uint64_t budg
         return NULL;
     }
     if (!opj_decode(s.codec, s.stream, s.image) || !opj_end_decompress(s.codec, s.stream)) {
-        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: разжатие не удалось");
+        pdfe_fail(report, PDFE_KIND_MALFORMED, "OpenJPEG: decompression failed");
         pdfe_close(&s);
         report->peak = pdfe_jpx_alloc_peak();
         return NULL;
@@ -298,7 +298,7 @@ void *pdfe_jpx_decode(const uint8_t *data, size_t len, int is_jp2, uint64_t budg
     return image;
 }
 
-/* Скопировать компоненту: len — число отсчётов w·h компоненты. */
+/* Copy a component: len is the number of samples w·h of the component. */
 int pdfe_jpx_copy(void *handle, uint32_t comp, int32_t *dst, size_t len)
 {
     opj_image_t *image = (opj_image_t *)handle;

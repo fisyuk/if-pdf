@@ -1,4 +1,4 @@
-//! Общее тестов CLI: одна функция вызова бинарника и синтетика PDF.
+//! Common to the CLI tests: one function to call the binary and the PDF synthetics.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
@@ -7,12 +7,12 @@ use std::process::{Command, Output};
 use ifpdf_cos::Entry as XrefEntry;
 use ifpdf_model::{Body, Bytes, Document, Limits, ObjId};
 
-/// Путь бинарника: `CARGO_BIN_EXE_*` — только здесь.
+/// The binary path: `CARGO_BIN_EXE_*` — only here.
 pub fn bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_ifpdf"))
 }
 
-/// Запуск программы без окружения gs (бриф, «Общие проверки»).
+/// Run a program without the gs environment (brief, 'Common checks').
 pub fn call(program: &Path, args: &[&str], cwd: &Path) -> Output {
     Command::new(program)
         .args(args)
@@ -20,20 +20,20 @@ pub fn call(program: &Path, args: &[&str], cwd: &Path) -> Output {
         .env_remove("GS_OPTIONS")
         .env_remove("GS_DEVICE")
         .output()
-        .expect("запуск бинарника")
+        .expect("binary run")
 }
 
-/// Пустая папка теста под `CARGO_TARGET_TMPDIR`.
+/// An empty test folder under `CARGO_TARGET_TMPDIR`.
 pub fn dir(name: &str) -> PathBuf {
     let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("s147")
         .join(name);
     let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).expect("папка теста");
+    std::fs::create_dir_all(&d).expect("test folder");
     d
 }
 
-/// PDF 1.7 без сжатия, страницы 72 × 36 pt: по потоку содержимого на страницу.
+/// PDF 1.7 without compression, pages 72 × 36 pt: a content stream per page.
 pub fn pdf(contents: &[&str]) -> Vec<u8> {
     let mut objs: Vec<String> = vec![String::new(); 3 + 2 * contents.len()];
     let mut kids = Vec::new();
@@ -72,7 +72,7 @@ pub fn pdf(contents: &[&str]) -> Vec<u8> {
     out
 }
 
-/// Поток: словарь с `extra` и `/Length`.
+/// A stream: a dictionary with `extra` and `/Length`.
 pub fn stream(extra: &str, data: &str) -> String {
     format!(
         "<< {extra} /Length {} >>\nstream\n{data}\nendstream",
@@ -80,7 +80,7 @@ pub fn stream(extra: &str, data: &str) -> String {
     )
 }
 
-/// PDF из тел объектов: `objs[0]` — объект 1 (каталог), дальше по порядку.
+/// A PDF from object bodies: `objs[0]` is object 1 (the catalog), then in order.
 pub fn raw_pdf(objs: &[String]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut offs = Vec::new();
@@ -103,8 +103,8 @@ pub fn raw_pdf(objs: &[String]) -> Vec<u8> {
     out
 }
 
-/// Одна страница 72 × 36 pt: содержимое, ресурсы, прочее словаря страницы, прочее
-/// каталога и объекты с номера 5.
+/// One page 72 × 36 pt: content, resources, the rest of the page dictionary, the rest of
+/// the catalog and objects from number 5.
 pub fn page_pdf(
     content: &str,
     resources: &str,
@@ -124,7 +124,8 @@ pub fn page_pdf(
     raw_pdf(&objs)
 }
 
-/// Аннотация `/Square` (или иной `subtype`) с `/F` (`None` — без ключа) и видом.
+/// A `/Square` annotation (or another `subtype`) with `/F` (`None` — without the key) and an
+/// appearance.
 pub fn annot_pdf(flags: Option<u32>, subtype: &str, ap: bool) -> Vec<u8> {
     let f = flags.map(|f| format!("/F {f}")).unwrap_or_default();
     let ap_key = if ap { "/AP << /N 6 0 R >>" } else { "" };
@@ -143,11 +144,11 @@ pub fn annot_pdf(flags: Option<u32>, subtype: &str, ap: bool) -> Vec<u8> {
     )
 }
 
-/// Синтетика шага 0 (`method/s147_gs_cli.py`, `synth`): файлы в `d`.
+/// Synthetics of step 0 (`method/s147_gs_cli.py`, `synth`): files in `d`.
 pub fn synth(d: &Path) {
     let rect = |c: &str| format!("{c} 10 10 30 10 re f");
     let mut broken = pdf(&[&rect("1 0 0 0 k")]);
-    // Смещения xref сдвинуты на 7 (brokenxref.pdf шага 0).
+    // The xref offsets are shifted by 7 (brokenxref.pdf of step 0).
     let text = String::from_utf8(broken.clone()).expect("ASCII");
     let at = text.find("xref\n").expect("xref") + "xref\n0 6\n0000000000 65535 f \n".len();
     let mut fixed = text[..at].to_owned();
@@ -155,7 +156,7 @@ pub fn synth(d: &Path) {
         match line.strip_suffix(" 00000 n ") {
             Some(off) => fixed.push_str(&format!(
                 "{:010} 00000 n \n",
-                off.parse::<usize>().expect("смещение") + 7
+                off.parse::<usize>().expect("offset") + 7
             )),
             None => {
                 fixed.push_str(line);
@@ -178,24 +179,24 @@ pub fn synth(d: &Path) {
         ("bad.pdf", b"%PDF-1.4\nmusor\n".to_vec()),
         ("brokenxref.pdf", broken),
         ("sp.ps", b" ".to_vec()),
-        // Не профиль ICC (табл. G посадки П1).
+        // Not an ICC profile (Table G of part P1).
         ("junk.icc", b"junk".to_vec()),
     ];
     for (name, bytes) in files {
-        std::fs::write(d.join(name), bytes).expect("синтетика");
+        std::fs::write(d.join(name), bytes).expect("synthetics");
     }
 }
 
-/// `pdfwrite`, путь (А): три страницы 72 × 36 pt с метками `%<prefix>page-N` в
-/// несжатом содержимом; оглавление o1→1, o2→2 (`/GoTo`), o3→3; дерево `/Names /Dests`
-/// n1–n3; `/Dests` d1 (массив), d3 (словарь с `/D`); на стр. 2 ссылки: `/Dest [1]`,
-/// `/GoTo [3]`, `/Dest (n3)`, `/Dest /d1`, `/Dest [2]` (`nav.pdf` замера П2, шаг 0).
-/// Номера: страницы 3–5, содержимое 6–8, оглавление 9–12, деревья 13–14, ссылки 15–19.
+/// `pdfwrite`, path (A): three pages 72 × 36 pt with marks `%<prefix>page-N` in the
+/// uncompressed content; outline o1→1, o2→2 (`/GoTo`), o3→3; the `/Names /Dests` tree
+/// n1–n3; `/Dests` d1 (an array), d3 (a dictionary with `/D`); on page 2 links: `/Dest [1]`,
+/// `/GoTo [3]`, `/Dest (n3)`, `/Dest /d1`, `/Dest [2]` (`nav.pdf` of measurement P2, step 0).
+/// Numbers: pages 3–5, content 6–8, outline 9–12, trees 13–14, links 15–19.
 pub fn nav_pdf(prefix: &str) -> Vec<u8> {
     raw_pdf(&nav_objs(prefix))
 }
 
-/// Объекты `nav_pdf` по порядку номеров (объект `n` — элемент `n - 1`).
+/// Objects of `nav_pdf` in number order (object `n` is element `n - 1`).
 pub fn nav_objs(prefix: &str) -> Vec<String> {
     let link = |x: u32, action: &str| {
         format!(
@@ -235,8 +236,8 @@ pub fn nav_objs(prefix: &str) -> Vec<String> {
     ]
 }
 
-/// Одна страница с боксами: `media` и прочее словаря страницы `more`; полоса содержимого
-/// −20…220 по ширине выходит за MediaBox (`boxes.pdf` замера П2, шаг 0).
+/// One page with boxes: `media` and the rest of the page dictionary `more`; the content strip
+/// −20…220 in width goes beyond MediaBox (`boxes.pdf` of measurement P2, step 0).
 pub fn boxes_pdf(media: &str, more: &str) -> Vec<u8> {
     raw_pdf(&[
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
@@ -251,8 +252,8 @@ pub fn boxes_pdf(media: &str, more: &str) -> Vec<u8> {
     ])
 }
 
-/// Страницы разного размера по порядку (порядок страниц выхода виден по размерам):
-/// `sizes[i]` — ширина и высота страницы `i + 1`, метка `%size-N`.
+/// Pages of different size in order (the page order of the output is visible by the sizes):
+/// `sizes[i]` is the width and height of page `i + 1`, the mark `%size-N`.
 pub fn sizes_pdf(sizes: &[(u32, u32)]) -> Vec<u8> {
     let n = sizes.len();
     let mut objs = vec![
@@ -280,15 +281,15 @@ pub fn sizes_pdf(sizes: &[(u32, u32)]) -> Vec<u8> {
     raw_pdf(&objs)
 }
 
-/// Документ из байтов с пределами по умолчанию.
+/// A document from bytes with the default limits.
 pub fn open(bytes: &[u8]) -> Document {
-    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("PDF открывается")
+    Document::open(Bytes::from(bytes.to_vec()), &Limits::default()).expect("the PDF opens")
 }
 
-/// Байты значений по номерам (`File::raw_value`), у потоков — и данные.
+/// Bytes of the values by number (`File::raw_value`), for streams the data too.
 pub fn raws(bytes: &[u8]) -> std::collections::BTreeMap<u32, Vec<u8>> {
     let doc = open(bytes);
-    let file = doc.store().file().expect("файл");
+    let file = doc.store().file().expect("file");
     let mut out = std::collections::BTreeMap::new();
     for (&number, entry) in &file.index().entries {
         let id = match entry {
@@ -298,10 +299,10 @@ pub fn raws(bytes: &[u8]) -> std::collections::BTreeMap<u32, Vec<u8>> {
         };
         let mut raw = file
             .raw_value(id)
-            .expect("сырые байты")
+            .expect("raw bytes")
             .map(|r| r.to_vec())
             .unwrap_or_default();
-        if let Some(parsed) = doc.get(id).expect("объект")
+        if let Some(parsed) = doc.get(id).expect("object")
             && let Body::Stream(s) = &parsed.body
         {
             raw.extend_from_slice(s.data.as_ref());
@@ -311,9 +312,9 @@ pub fn raws(bytes: &[u8]) -> std::collections::BTreeMap<u32, Vec<u8>> {
     out
 }
 
-/// Нетронутые объекты — байт в байт с прежними номерами (принцип 1; проверка S1-25):
-/// объект выхода с номером входа равен ему, кроме узлов дерева и страниц и номеров
-/// `changed`. Итог — число равных.
+/// Untouched objects — byte for byte with the old numbers (principle 1; check of S1-25):
+/// the output object with the input's number equals it, except tree and page nodes and the numbers
+/// `changed`. The result is the number of equal ones.
 pub fn untouched(input: &[u8], output: &[u8], changed: &[u32]) -> usize {
     let (a, b) = (raws(input), raws(output));
     let doc = open(output);
@@ -336,24 +337,25 @@ pub fn untouched(input: &[u8], output: &[u8], changed: &[u32]) -> usize {
             if matches!(n.as_bytes(), b"Page" | b"Pages"));
         assert!(
             tree || changed.contains(number),
-            "объект {number} изменён:\n{}\n→\n{text}",
+            "object {number} is changed:\n{}\n→\n{text}",
             String::from_utf8_lossy(before)
         );
     }
     same
 }
 
-/// Пластины рендера страницы.
+/// Plates of the page render.
 pub fn plates(bytes: &[u8], page: usize, options: &ifpdf_render::Options) -> ifpdf_render::Plates {
     let doc = open(bytes);
-    let page = doc.page(page).expect("страница").expect("читается");
+    let page = doc.page(page).expect("page").expect("readable");
     ifpdf_render::render(&doc, &page, options)
-        .expect("рендер")
+        .expect("render")
         .plates
 }
 
-/// Страница 72 × 36 pt с плашкой: прямоугольник CMYK и прямоугольник краски `/Orange`
-/// (Separation, запасное — DeviceCMYK). Вход примеров документации (бриф S1-48 П1, Р5).
+/// A 72 × 36 pt page with a spot ink: a CMYK rectangle and a rectangle of the ink `/Orange`
+/// (Separation, alternate DeviceCMYK). The input of the documentation examples (brief S1-48 P1,
+/// R5).
 pub fn spot_pdf() -> Vec<u8> {
     page_pdf(
         "0 0 0 1 k 4 4 30 28 re f /CS0 cs 1 scn 38 4 30 28 re f",
@@ -364,22 +366,22 @@ pub fn spot_pdf() -> Vec<u8> {
     )
 }
 
-// Brief S1-78 П2б, step 4: moved from `geometry.rs`, bodies unchanged (`stream` is now
+// Brief S1-78 P2b, step 4: moved from `geometry.rs`, bodies unchanged (`stream` is now
 // `stream_bytes`).
 
 pub const GS: &str = gsref::manifest::DEFAULT_GS;
 
-/// Сверка с gs — только на macOS (кег `gsref`), как у прочих стендов.
+/// The check against gs is only on macOS (the `gsref` keg), as for the other stands.
 pub fn without_gs(test: &str) -> bool {
     let skip =
         !cfg!(target_os = "macos") || std::env::var_os("PDFE_GSREF_SKIP").is_some_and(|v| v == "1");
     if skip {
-        eprintln!("{test}: сверка с gs пропущена — gs только на macOS");
+        eprintln!("{test}: the check against gs is skipped — gs only on macOS");
     }
     skip
 }
 
-/// PDF 1.7 из объектов (байты как есть), без сжатия.
+/// PDF 1.7 from objects (bytes as is), without compression.
 pub fn raw(objs: &[Vec<u8>]) -> Vec<u8> {
     let mut out = b"%PDF-1.7\n".to_vec();
     let mut offs = Vec::new();
@@ -411,7 +413,7 @@ pub fn stream_bytes(dict: &str, data: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Выход `pamcmyk32` в stdout: ours и gs, оба с кодом 0.
+/// The `pamcmyk32` output on stdout: ours and gs, both with code 0.
 pub fn pam_both(d: &Path, input: &str, args: &[&str]) -> (Vec<u8>, Vec<u8>) {
     let mut line = vec!["-q", "-sDEVICE=pamcmyk32", "-o", "-"];
     line.extend_from_slice(args);
@@ -427,7 +429,7 @@ pub fn pam_both(d: &Path, input: &str, args: &[&str]) -> (Vec<u8>, Vec<u8>) {
     (plain(&ours.stdout), plain(&gs.stdout))
 }
 
-/// PAM без строк комментария заголовка (gs пишет свою подпись).
+/// PAM without the header comment lines (gs writes its own signature).
 pub fn plain(b: &[u8]) -> Vec<u8> {
     let end = b.windows(7).position(|w| w == b"ENDHDR\n").expect("ENDHDR") + 7;
     let head: String = String::from_utf8_lossy(&b[..end])
@@ -440,7 +442,7 @@ pub fn plain(b: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Значения тегов 282, 283 первого IFD TIFF: (числитель, знаменатель).
+/// Values of tags 282, 283 of the first TIFF IFD: (numerator, denominator).
 pub fn tiff_resolution(tiff: &[u8]) -> [(u32, u32); 2] {
     let little = &tiff[..2] == b"II";
     let u16_at = |i: usize| {
@@ -464,14 +466,14 @@ pub fn tiff_resolution(tiff: &[u8]) -> [(u32, u32); 2] {
         let at = (0..usize::from(u16_at(ifd)))
             .map(|k| ifd + 2 + 12 * k)
             .find(|&e| u16_at(e) == t)
-            .expect("тег");
+            .expect("tag");
         let value = u32_at(at + 8) as usize;
         (u32_at(value), u32_at(value + 4))
     };
     [tag(282), tag(283)]
 }
 
-/// Данные ресурса PSD 1005.
+/// Data of the PSD resource 1005.
 pub fn psd_1005(psd: &[u8]) -> Vec<u8> {
     let be32 = |i: usize| u32::from_be_bytes(psd[i..i + 4].try_into().unwrap()) as usize;
     let mut q = 26 + 4 + be32(26) + 4;
@@ -487,9 +489,9 @@ pub fn psd_1005(psd: &[u8]) -> Vec<u8> {
     }
 }
 
-/// Страница `w × h` pt с началом MediaBox (x0, y0), ключами `extra` и содержимым `content`
-/// (по умолчанию — разметка замера: K = 1 на всю страницу, метка C 6 × 6 pt в левом
-/// верхнем углу).
+/// A page `w × h` pt with the MediaBox origin (x0, y0), keys `extra` and content `content`
+/// (by default the measurement markup: K = 1 over the whole page, a 6 × 6 pt C mark in the top
+/// left corner).
 pub fn boxed(x0: f64, y0: f64, w: f64, h: f64, extra: &str, content: Option<&str>) -> Vec<u8> {
     let marks = format!(
         "0 0 0 1 k {x0} {y0} {w} {h} re f 1 0 0 0 k {x0} {} 6 6 re f",
@@ -845,5 +847,196 @@ pub mod slots {
                 );
             }
         }
+    }
+}
+
+/// 1-bit readers (brief S1-78 P5b): `gsref::read` decodes 8 and 16 bit only. Pixels come out
+/// one byte per sample, 0 or 1 as stored; padding bits are not compared.
+pub mod onebit {
+    use std::collections::BTreeMap;
+
+    /// The first IFD of a TIFF: every tag's values (RATIONAL as numerator, denominator; an
+    /// UNDEFINED or ASCII value as its count) and the strips joined.
+    pub struct Tiff {
+        pub tags: BTreeMap<u16, Vec<u64>>,
+        pub strips: Vec<u8>,
+    }
+
+    impl Tiff {
+        pub fn tag(&self, tag: u16) -> Option<u64> {
+            self.tags.get(&tag).and_then(|v| v.first().copied())
+        }
+
+        /// Width, height, samples per pixel and the unpacked samples; the strips must be
+        /// uncompressed (tag 259 = 1).
+        pub fn pixels(&self) -> (u32, u32, u32, Vec<u8>) {
+            assert_eq!(self.tag(259), Some(1), "uncompressed strips only");
+            assert_eq!(self.tag(258).unwrap_or(1), 1, "1 bit per sample");
+            let w = self.tag(256).expect("width") as u32;
+            let h = self.tag(257).expect("height") as u32;
+            let spp = self.tag(277).unwrap_or(1) as u32;
+            (w, h, spp, unpack(&self.strips, w * spp, h))
+        }
+    }
+
+    /// TIFF 6.0 section 2: header, the first IFD, the strips.
+    pub fn tiff(t: &[u8]) -> Tiff {
+        let le = &t[..2] == b"II";
+        let u16_at = |at: usize| {
+            let b = [t[at], t[at + 1]];
+            u64::from(if le {
+                u16::from_le_bytes(b)
+            } else {
+                u16::from_be_bytes(b)
+            })
+        };
+        let u32_at = |at: usize| {
+            let b: [u8; 4] = t[at..at + 4].try_into().unwrap();
+            u64::from(if le {
+                u32::from_le_bytes(b)
+            } else {
+                u32::from_be_bytes(b)
+            })
+        };
+        let ifd = u32_at(4) as usize;
+        let mut tags = BTreeMap::new();
+        for i in 0..u16_at(ifd) as usize {
+            let at = ifd + 2 + 12 * i;
+            let (tag, kind, count) = (u16_at(at) as u16, u16_at(at + 2), u32_at(at + 4) as usize);
+            let size = match kind {
+                3 => 2,
+                4 => 4,
+                5 => 8,
+                _ => 1,
+            };
+            let src = if size * count <= 4 {
+                at + 8
+            } else {
+                u32_at(at + 8) as usize
+            };
+            let values = match kind {
+                3 => (0..count).map(|k| u16_at(src + 2 * k)).collect(),
+                4 => (0..count).map(|k| u32_at(src + 4 * k)).collect(),
+                5 => (0..2 * count).map(|k| u32_at(src + 4 * k)).collect(),
+                _ => vec![count as u64],
+            };
+            tags.insert(tag, values);
+        }
+        let mut strips = Vec::new();
+        for (&o, &c) in tags[&273].iter().zip(&tags[&279]) {
+            strips.extend_from_slice(&t[o as usize..(o + c) as usize]);
+        }
+        Tiff { tags, strips }
+    }
+
+    /// Rows of `w` bits each, padded to a byte, into one byte per bit.
+    pub fn unpack(rows: &[u8], w: u32, h: u32) -> Vec<u8> {
+        let bytes = (w as usize).div_ceil(8);
+        let mut out = Vec::with_capacity(w as usize * h as usize);
+        for row in rows.chunks_exact(bytes).take(h as usize) {
+            out.extend((0..w as usize).map(|x| (row[x / 8] >> (7 - x % 8)) & 1));
+        }
+        assert_eq!(out.len(), w as usize * h as usize, "short raster");
+        out
+    }
+
+    /// PBM P4 images one after another (Netpbm PBM): (width, height, pixels with 1 = black);
+    /// a comment line (gs writes one) is skipped.
+    pub fn pbm(mut b: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
+        let mut images = Vec::new();
+        while !b.is_empty() {
+            let mut fields = Vec::new();
+            let mut at = 2;
+            assert_eq!(&b[..2], b"P4", "P4");
+            while fields.len() < 2 {
+                match b[at] {
+                    b'#' => {
+                        while b[at] != b'\n' {
+                            at += 1;
+                        }
+                    }
+                    c if c.is_ascii_digit() => {
+                        let start = at;
+                        while b[at].is_ascii_digit() {
+                            at += 1;
+                        }
+                        let text = std::str::from_utf8(&b[start..at]).unwrap();
+                        fields.push(text.parse::<u32>().unwrap());
+                        continue;
+                    }
+                    _ => {}
+                }
+                at += 1;
+            }
+            at += 1;
+            let (w, h) = (fields[0], fields[1]);
+            let len = (w as usize).div_ceil(8) * h as usize;
+            images.push((w, h, unpack(&b[at..at + len], w, h)));
+            b = &b[at + len..];
+        }
+        images
+    }
+
+    /// PNG (3rd ed.): IHDR (width, height, bit depth, colour type), the chunk names, and the
+    /// pixels of a 1-bit gray image: IDAT inflated, each row's filter undone (§9.2, types 0–4;
+    /// below 8 bits the byte to the left is the previous byte).
+    pub fn png(b: &[u8]) -> (u32, u32, u8, u8, Vec<String>, Vec<u8>) {
+        assert_eq!(&b[..8], b"\x89PNG\r\n\x1a\n", "PNG signature");
+        let (mut at, mut names, mut idat) = (8, Vec::new(), Vec::new());
+        let mut head = (0, 0, 0, 0);
+        while at < b.len() {
+            let len = u32::from_be_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+            let name = std::str::from_utf8(&b[at + 4..at + 8]).unwrap().to_string();
+            let data = &b[at + 8..at + 8 + len];
+            if name == "IHDR" {
+                let be = |k: usize| u32::from_be_bytes(data[k..k + 4].try_into().unwrap());
+                head = (be(0), be(4), data[8], data[9]);
+            } else if name == "IDAT" {
+                idat.extend_from_slice(data);
+            }
+            names.push(name);
+            at += 12 + len;
+        }
+        let (w, h, depth, colour) = head;
+        assert_eq!((depth, colour), (1, 0), "1-bit gray PNG");
+        let mut raw = Vec::new();
+        ifpdf_cos::filter::inflate(&idat, 1 << 28, |p| raw.extend_from_slice(p)).expect("IDAT");
+        let bytes = (w as usize).div_ceil(8);
+        let mut prev = vec![0u8; bytes];
+        let mut rows = Vec::with_capacity(bytes * h as usize);
+        for line in raw.chunks_exact(bytes + 1).take(h as usize) {
+            let (kind, data) = (line[0], &line[1..]);
+            let mut cur = vec![0u8; bytes];
+            for x in 0..bytes {
+                let a = if x > 0 { cur[x - 1] } else { 0 };
+                let (up, c) = (prev[x], if x > 0 { prev[x - 1] } else { 0 });
+                let pred = match kind {
+                    0 => 0,
+                    1 => a,
+                    2 => up,
+                    3 => ((u16::from(a) + u16::from(up)) / 2) as u8,
+                    4 => {
+                        let p = i16::from(a) + i16::from(up) - i16::from(c);
+                        let (pa, pb, pc) = (
+                            (p - i16::from(a)).abs(),
+                            (p - i16::from(up)).abs(),
+                            (p - i16::from(c)).abs(),
+                        );
+                        if pa <= pb && pa <= pc {
+                            a
+                        } else if pb <= pc {
+                            up
+                        } else {
+                            c
+                        }
+                    }
+                    other => panic!("PNG filter type {other}"),
+                };
+                cur[x] = data[x].wrapping_add(pred);
+            }
+            rows.extend_from_slice(&cur);
+            prev = cur;
+        }
+        (w, h, depth, colour, names, unpack(&rows, w, h))
     }
 }

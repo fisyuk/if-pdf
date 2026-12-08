@@ -1,9 +1,9 @@
-//! Stroke adjust (§5.2, §5.3) и распознаватель «градиента из штрихов» (§5.4).
+//! Stroke adjust (§5.2, §5.3) and the 'gradient from strokes' recognizer (§5.4).
 
 use super::geom::{P, rhu};
 
-/// Память распознавателя: исходные концы, поперечный вектор и вектор последнего
-/// отрезка до подгонки и подогнанные (§5.4).
+/// The recognizer memory: the source ends, the transverse vector and the vector of the last segment
+/// before adjustment and the adjusted ones (§5.4).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Memory {
     o: P,
@@ -13,11 +13,11 @@ pub(crate) struct Memory {
     ao: P,
     ae: P,
     pa: P,
-    /// После записи были заливка, изображение или текст (бриф Р8, счётчик).
+    /// After the record there was a fill, an image or text (brief R8, the counter).
     pub(crate) before_event: bool,
 }
 
-/// Составляющая точки по оси: 0 — x, 1 — y.
+/// A point component by axis: 0 — x, 1 — y.
 fn get(p: P, axis: usize) -> i64 {
     if axis == 0 { p.0 } else { p.1 }
 }
@@ -30,7 +30,7 @@ fn set(p: &mut P, axis: usize, v: i64) {
     }
 }
 
-/// Отрезок, к которому применяется подгонка: концы и поперечный вектор меняются.
+/// The segment to which the adjustment applies: the ends and the transverse vector change.
 pub(crate) struct Target<'a> {
     pub(crate) o: &'a mut P,
     pub(crate) e: &'a mut P,
@@ -38,12 +38,11 @@ pub(crate) struct Target<'a> {
     pub(crate) u: P,
 }
 
-/// Подгонка отрезка, дошедшего до §5.1 (не тонкого, при включённом stroke adjust):
-/// распознаватель, затем §5.2 и §5.3 (`single` — отрезок единственный в открытом или
-/// нулевом подпути). `expansion` — поправка F2 заливки в `fixed`: 1 px у куска, 0 у
-/// многоугольника тонкого отрезка под прозрачностью (`research/27` §17.4 п. 2). Возвращает
-/// новую память; `fired` — распознаватель сработал по памяти, записанной до заливки,
-/// изображения или текста.
+/// Adjustment of a segment that reached §5.1 (not thin, with stroke adjust on): the recognizer,
+/// then §5.2 and §5.3 (`single` — the segment is the only one in an open or zero subpath).
+/// `expansion` — the F2 correction of the fill in `fixed`: 1 px for a piece, 0 for the polygon of a
+/// thin segment under transparency (`research/27` §17.4 item 2). Returns the new memory; `fired` —
+/// the recognizer fired by the memory recorded before the fill, image or text.
 pub(crate) fn apply(
     mut t: Target<'_>,
     flat: bool,
@@ -53,7 +52,7 @@ pub(crate) fn apply(
     fired: &mut bool,
 ) -> Option<Memory> {
     let p = *t.p;
-    // §5.1: наклонный поперечный вектор не подгоняется и стирает память.
+    // §5.1: a slanted transverse vector is not adjusted and erases the memory.
     if !(p.0 == 0 || p.1 == 0) {
         return None;
     }
@@ -76,20 +75,20 @@ pub(crate) fn apply(
         });
     }
     let (o0, e0, p0) = (*t.o, *t.e, *t.p);
-    // §5.2: ось подгонки — y у «горизонтального» (|p.x| ≤ |p.y|), иначе x.
+    // §5.2: the adjustment axis is y for a 'horizontal' one (|p.x| ≤ |p.y|), otherwise x.
     let (axis, w) = if p.0.abs() <= p.1.abs() {
         (1, p.1)
     } else {
         (0, p.0)
     };
     let w2 = rhu(2 * w.abs());
-    // п. 1: полутолщина по оси меньше ¼ px — составляющая становится 0.
+    // Item 1: the half-width along the axis is less than ¼ px — the component becomes 0.
     if w2 == 0 && w != 0 {
         set(t.p, axis, 0);
     }
     let (to, te) = (get(*t.o, axis), get(*t.e, axis));
     if to == te {
-        // п. 2: T = W2 + F2 — нечётное: середина пикселя, чётное — граница.
+        // Item 2: T = W2 + F2 — odd: the pixel middle, even — the boundary.
         let big = w2 + expansion;
         let v = if (big >> 8) & 1 == 1 {
             (to & !255) + 128
@@ -117,7 +116,7 @@ pub(crate) fn apply(
     })
 }
 
-/// §5.3: подгонка вдоль единственного отрезка не длиннее 1 px.
+/// §5.3: adjustment along the only segment of no more than 1 px.
 fn along(o: &mut P, e: &mut P, axis: usize, w: i64, flat: bool, expansion: i64) {
     let (a, b) = (get(*o, axis), get(*e, axis));
     let len = (b - a).abs();
@@ -145,19 +144,19 @@ fn along(o: &mut P, e: &mut P, axis: usize, w: i64, flat: bool, expansion: i64) 
     }
 }
 
-/// Условия срабатывания §5.4 пп. 1–4 и сдвиг кромки; подгонка 5.2–5.3 тогда не
-/// делается.
+/// The firing conditions of §5.4 items 1–4 and the edge shift; the adjustment 5.2–5.3 is then not
+/// done.
 fn recognize(t: &Target<'_>, m: &Memory) -> bool {
     let (o, e, p, u) = (*t.o, *t.e, *t.p, t.u);
     let wide = |v: i64| i128::from(v);
-    // п. 1: концы на тех же прямых, поперёк направления.
+    // Item 1: the ends on the same lines, across the direction.
     if wide(o.0 - m.o.0) * wide(u.0) != wide(o.1 - m.o.1) * wide(u.1) {
         return false;
     }
     if wide(e.0 - m.e.0) * wide(u.0) != wide(e.1 - m.e.1) * wide(u.1) {
         return false;
     }
-    // п. 2: касание.
+    // Item 2: touching.
     let (sx, sy) = ((p.0 + m.p.0).abs(), (p.1 + m.p.1).abs());
     let d = [
         (o.0 - m.o.0).abs(),
@@ -169,11 +168,11 @@ fn recognize(t: &Target<'_>, m: &Memory) -> bool {
     if !(d0 <= sx && d1 <= sy && d2 <= sx && d3 <= sy) {
         return false;
     }
-    // п. 3: малое перекрытие.
+    // Item 3: a small overlap.
     if !(d0 >= sx / 2 && d1 >= sy / 2 && d2 >= sx / 2 && d3 >= sy / 2) {
         return false;
     }
-    // п. 4: подгонка разорвала касание.
+    // Item 4: the adjustment broke the touching.
     let (ax, ay) = ((p.0 + m.pa.0).abs(), (p.1 + m.pa.1).abs());
     !((o.0 - m.ao.0).abs() <= ax
         && (o.1 - m.ao.1).abs() <= ay
@@ -181,8 +180,8 @@ fn recognize(t: &Target<'_>, m: &Memory) -> bool {
         && (e.1 - m.ae.1).abs() <= ay)
 }
 
-/// Сдвиг кромки после срабатывания (§5.4): касание слева — `+(s − dw)/2`, справа —
-/// `p −= (s_o + dw)/2`, концы `+= (s + dw)/2`; деление с отбрасыванием к нулю.
+/// The edge shift after firing (§5.4): touching on the left — `+(s − dw)/2`, on the right — `p −=
+/// (s_o + dw)/2`, the ends `+= (s + dw)/2`; division with truncation towards zero.
 fn shift(t: &mut Target<'_>, m: &Memory) {
     let (o, e, p) = (*t.o, *t.e, *t.p);
     let dw = (m.pa.0 - m.p.0, m.pa.1 - m.p.1);
@@ -228,31 +227,31 @@ mod tests {
         (o, e, p)
     }
 
-    /// §5.2: осевая линия при 72 dpi закрашивает `round½↑(W) + 1` пикселей: 1 pt (W2 =
-    /// 256, T = 2 px) — граница пикселя; 1,5 pt (W2 = 512, T = 3) — середина.
+    /// §5.2: a centre line at 72 dpi paints `round½↑(W) + 1` pixels: 1 pt (W2 = 256, T = 2 px) — a
+    /// pixel boundary; 1.5 pt (W2 = 512, T = 3) — the middle.
     #[test]
     fn transversal_snaps_by_parity() {
         let (o, e, _) = adjust((2600, 500), (2600, 5000), (128, 0), true, false);
         assert_eq!((o.0, e.0), (2560, 2560));
         let (o, _, _) = adjust((2600, 500), (2600, 5000), (192, 0), true, false);
         assert_eq!(o.0, 2560 + 128);
-        // Почти осевой (концы на разных x) не сдвигается.
+        // An almost axial one (ends at different x) is not shifted.
         let (o, e, _) = adjust((2600, 500), (2601, 5000), (128, 0), true, false);
         assert_eq!((o.0, e.0), (2600, 2601));
-        // п. 1: полутолщина меньше ¼ px обнуляется.
+        // Item 1: a half-width below ¼ px is zeroed.
         let (_, _, p) = adjust((2600, 500), (2601, 5000), (63, 0), true, false);
         assert_eq!(p, (0, 0));
     }
 
-    /// §5.3, 72 dpi, `2 w`: `0 J` 10 → 10,3 — столбец 10 (кусок [10, 11)); `1 J` — круг
-    /// с центром 10,5.
+    /// §5.3, 72 dpi, `2 w`: `0 J` 10 → 10.3 — column 10 (piece [10, 11)); `1 J` — a circle with
+    /// centre 10.5.
     #[test]
     fn longitudinal_examples() {
         let (o, e, _) = adjust((2560, 2560), (2637, 2560), (0, -256), true, true);
         assert_eq!((o.0, e.0), (2560, 2816));
         let (o, e, _) = adjust((2560, 2560), (2637, 2560), (0, -256), false, true);
         assert_eq!((o.0, e.0), (2688, 2688));
-        // Длиннее 1 px — без продольной подгонки.
+        // Longer than 1 px — no longitudinal adjustment.
         let (o, e, _) = adjust((2560, 2560), (2563 + 256, 2560), (0, -256), true, true);
         assert_eq!((o.0, e.0), (2560, 2819));
     }

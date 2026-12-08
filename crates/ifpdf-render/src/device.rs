@@ -1,7 +1,7 @@
-//! Устройство: приёмник событий интерпретатора, обтравка по узлам цепочки с кешем,
-//! заливка `ifpdf-raster`, перевод цвета `ifpdf-color` и покраска плоскостей по маске
-//! рисуемых — оверпринт на растре (брифы S1-14, Р6, Р7, Р9, Р11, Р16; S1-15, Р2, Р3,
-//! Р9, Р11). Текст — модуль [`text`] (бриф S1-18), обводка — модуль [`stroke`] (бриф
+//! The device: the interpreter's event sink, the clip by the nodes of the chain with a cache, the
+//! `ifpdf-raster` fill, the `ifpdf-color` colour conversion and the painting of the planes by the
+//! mask of the drawn ones — overprint on the raster (briefs S1-14, R6, R7, R9, R11, R16; S1-15, R2,
+//! R3, R9, R11). Text — the module [`text`] (brief S1-18), stroke — the module [`stroke`] (brief
 //! S1-24).
 
 mod stroke;
@@ -29,28 +29,28 @@ use crate::geometry::Layout;
 use crate::list::{Job, Pipeline, Target};
 use crate::{Bits, ColorSpent, Error, Features, Options, Plates, Samples, Spent};
 
-/// Наибольшее число точных индексов Indexed на страницу (С7): сверх — индекс по float
-/// разбора, как прежде. Запись есть только у лексем, чей индекс по стандарту меняет float
-/// (за пределом точности Annex C).
+/// The largest number of exact Indexed indices per page (S7): beyond it — the index by the parse
+/// float, as before. A record exists only for the tokens whose index by the standard changes the
+/// float (beyond the precision of Annex C).
 const EXACT_INDICES: usize = 4096;
 
-/// С7: запомненное точное число индекса Indexed цвета `color` (заливки или обводки) по
-/// его `set_by`; `None` — индекс по float разбора.
+/// S7: the remembered exact number of the Indexed index of the colour `color` (fill or stroke) by
+/// its `set_by`; `None` — the index by the parse float.
 fn exact_of(exact: &BTreeMap<Span, f64>, color: &Color<'_>) -> Option<f64> {
     color.set_by.and_then(|span| exact.get(&span).copied())
 }
 
-/// Процессные плоскости; за ними — плашки в порядке регистрации и общий буфер
-/// свободных мест (бриф S1-15, Р3).
+/// The process planes; after them — the spot colourants in order of registration and the shared
+/// buffer of the free slots (brief S1-15, R3).
 const PROCESS: [&[u8]; 4] = [b"Cyan", b"Magenta", b"Yellow", b"Black"];
-/// Плоскости устройства RGB (бриф S1-71, шаг 3 п. 4).
+/// The planes of an RGB device (brief S1-71, step 3 item 4).
 const DEVICE_RGB: [&[u8]; 3] = [b"Red", b"Green", b"Blue"];
 
-/// Записей кеша обтравки и бюджет его байтов (Р7): сверх — вытесняются давно не
-/// нужные; снятие записи без владельца — перед каждой вставкой.
+/// The records of the clip cache and the budget of its bytes (R7): beyond it the long-unneeded ones
+/// are evicted; the removal of an ownerless record — before every insertion.
 const CACHE_ENTRIES: usize = 256;
 
-/// Байтов одного отсчёта.
+/// Bytes of one sample.
 fn sample_bytes(bits: Bits) -> u64 {
     match bits {
         Bits::Eight => 1,
@@ -58,8 +58,8 @@ fn sample_bytes(bits: Bits) -> u64 {
     }
 }
 
-/// Оценка памяти всех плоскостей страницы: `count` плоскостей с буфером (бриф S1-15,
-/// Р14: W·H·(4 + плашки + общий буфер)·(1 или 2) байт).
+/// The memory estimate of all the page's planes: `count` planes with a buffer (brief S1-15, R14:
+/// W·H·(4 + spot colourants + shared buffer)·(1 or 2) bytes).
 pub(crate) fn planes_memory(geometry: &crate::Geometry, bits: Bits, count: usize) -> u64 {
     (count as u64)
         .saturating_mul(u64::from(geometry.width))
@@ -67,11 +67,11 @@ pub(crate) fn planes_memory(geometry: &crate::Geometry, bits: Bits, count: usize
         .saturating_mul(sample_bytes(bits))
 }
 
-/// Покраска множества пикселей текущими значениями и маской рисуемых — одна для заливки,
-/// текста и обводки: предел `pixels` страницы (фаза А), запись в полосу и снятие
-/// «плавного цвета» с записанных пикселей (бриф S1-17, Р14; сведение S1-18, Н3, и S1-24;
-/// S1-36, Р1). Поля — части устройства: обводка собирает её сама, рядом с занятой памятью
-/// распознавателя.
+/// The painting of a set of pixels with the current values and the mask of the drawn ones — one for
+/// fill, text and stroke: the page limit `pixels` (phase A), the write into the band and the
+/// removal of 'smooth colour' from the written pixels (brief S1-17, R14; flattening S1-18, N3, and
+/// S1-24; S1-36, R1). The fields are parts of the device: the stroke collects it itself, next to
+/// the memory held by the recognizer.
 pub(crate) struct Painter<'a> {
     pub(crate) target: &'a mut Target,
     pub(crate) values: &'a [u16],
@@ -95,20 +95,20 @@ impl Painter<'_> {
     }
 }
 
-/// Итог списка закраски после фазы Б.
+/// The result of the fill list after phase B.
 #[derive(Default)]
 struct ListEnd {
-    /// Пластины компоновщика по полосам ([`compose::BlendCmd::Finish`]).
+    /// The compositor plates by bands ([`compose::BlendCmd::Finish`]).
     planes: Vec<Option<Result<compose::Planes, Error>>>,
-    /// Связь lcms буфера группы отказала в какой-либо полосе.
+    /// The lcms link of the group buffer failed in some band.
     failed: bool,
-    /// Ошибка конца фазы А ([`compose::Compose::seal`]).
+    /// The error at the end of phase A ([`compose::Compose::seal`]).
     sealed: Option<Error>,
-    /// Работа `pixels` составления страницы в полосах.
+    /// The work `pixels` of composing the page in bands.
     finish_pixels: u64,
-    /// Работа полос этого прохода (без работы прошлых проходов).
+    /// The work of the bands of this pass (without the work of the past passes).
     pub(crate) bands: crate::BandWork,
-    /// Потоков у сборки страницы из полос ([`crate::band::join`]).
+    /// The threads of assembling a page from bands ([`crate::band::join`]).
     threads: usize,
 }
 
@@ -116,51 +116,52 @@ pub(crate) struct Device<'d> {
     pub(crate) doc: &'d Document,
     pub(crate) width: u32,
     pub(crate) height: u32,
-    /// Строки прохода (бриф S1-36, Р2): пластины — только их.
+    /// The rows of the pass (brief S1-36, R2): the plates — only them.
     rows: std::ops::Range<u32>,
-    /// Работа полос прошлых проходов: к работе этого (аддитивные счётчики Б, Р4).
+    /// The work of the bands of the past passes: to the work of this one (additive counters B, R4).
     carry: crate::BandWork,
     bits: Bits,
     frame: Frame,
     base: Arc<Area>,
     cache: ClipCache<Clip>,
-    /// Куда пишутся пиксели (бриф S1-36, Р1, Р2): полоса на всю страницу — сразу, или
-    /// список закраски полосам.
+    /// Where the pixels are written (brief S1-36, R1, R2): a band for the whole page — at once, or
+    /// a fill list for the bands.
     pub(crate) target: Target,
-    /// Список закраски после прохода: пластины компоновщика полос, отказ связи lcms,
-    /// ошибка конца фазы А.
+    /// The fill list after the pass: the compositor plates of the bands, the lcms link failure, the
+    /// error at the end of phase A.
     list: ListEnd,
-    /// Перевод цвета страницы; снимается [`Device::take_notes`].
+    /// The colour conversion of the page; taken by [`Device::take_notes`].
     pub(crate) converter: Option<Converter<'d>>,
-    /// Намерение состояния на `Do` (бриф S1-50, посадка 3, Ц4): ставит событие `operator`
-    /// оператора `Do` — оно приходит прямо перед входом в форму; снимают `operator` любого
-    /// другого оператора и `enter` любой области (в том числе области аннотации), прочие
-    /// события приёмника (`paint`, `leave`, `lookup`, …) его не трогают. Нет — намерение
-    /// начального состояния (вид аннотации).
+    /// The rendering intent of the state at `Do` (brief S1-50, part 3, Ts4): set by the event
+    /// `operator` of the operator `Do` — it arrives right before entering the form; cleared by
+    /// `operator` of any other operator and by `enter` of any region (an annotation region too),
+    /// the other events of the sink (`paint`, `leave`, `lookup`, …) do not touch it. None — the
+    /// intent of the initial state (the annotation appearance).
     pub(crate) do_intent: Option<ifpdf_color::Intent>,
     /// `/UseBlackPtComp` of the state at `Do` (ISO 32000-2 §11.6.6; S1-50 landing 8): the
     /// buffer of the group goes to its parent with it.
     pub(crate) do_black_point: Option<ifpdf_content::BlackPoint>,
-    /// Значения и маска рисования — буфер на страницу (бриф S1-15, Р2).
+    /// The drawing values and mask — a buffer per page (brief S1-15, R2).
     pub(crate) ink: Ink,
-    /// Маска покраски плоскостей по битам `ink.drawn` (Р9: оверпринт на растре).
+    /// The plane painting mask by the bits `ink.drawn` (R9: overprint on the raster).
     pub(crate) mask: Vec<bool>,
-    /// Ёмкость S, свободные места, есть ли общий буфер (бриф S1-15, Р3).
+    /// The capacity S, the free slots, whether there is a shared buffer (brief S1-15, R3).
     capacity: usize,
     free: usize,
     shared: bool,
-    /// Пространства рисований с неготовым видом перевода цвета (`R5+`).
+    /// The drawing spaces with a not-ready kind of colour conversion (`R5+`).
     pub(crate) unready: Features,
-    /// CMYK-эквиваленты именованных плоскостей ([`Device::equivalents`]).
+    /// The CMYK equivalents of the named planes ([`Device::equivalents`]).
     equivalents: Vec<Option<[u16; 4]>>,
-    /// Краски без эквивалента — вид отказа с именем краски (ревью диффа шага 4 S1-16,
-    /// п. 1): у неготового вида запасного (`true`, к `R5+`) и у жалобы gs (`false`, к
-    /// «Илья»); причина — в записях перевода цвета.
+    /// The colourants without an equivalent — a refusal kind with the colourant name (diff review
+    /// of step 4 S1-16, item 1): for a not-ready alternate kind (`true`, to `R5+`) and for a gs
+    /// complaint (`false`, to 'Ilya'); the cause — in the colour conversion records.
     pub(crate) equivalent_kinds: Vec<(bool, String)>,
-    /// Работа перевода цвета после снятия переводчика.
+    /// The colour conversion work after the converter is taken off.
     color: ColorSpent,
-    /// Счёт вида Ц5 на глубине рендера (бриф S1-50, Ц5а): снимок при снятии переводчика,
-    /// как [`Device::color`]; в публичном `ColorSpent` поля нет.
+    /// The count of the kind Ts5 at the render depth (brief S1-50, Ts5a): a snapshot when the
+    /// converter is taken off, like [`Device::color`]; there is no field in the public
+    /// `ColorSpent`.
     names: u64,
     /// Count of kind C7 (S1-50) after the converter is taken: [`Device::icc_alternate_spent`].
     icc_alternate: u64,
@@ -178,41 +179,43 @@ pub(crate) struct Device<'d> {
     pub(crate) spent: Spent,
     error: Option<Error>,
     unexpected: Features,
-    /// Пикселей, закрашенных дважды последним растром в компоновщике
-    /// ([`ifpdf_raster::Work::double`]): берёт нанесение объекта (запись «по стандарту»).
+    /// The pixels painted twice by the last raster in the compositor
+    /// ([`ifpdf_raster::Work::double`]): taken by the object's painting (a 'by the standard'
+    /// record).
     double: u64,
-    /// Режим gs (бриф S1-39, Р4): пиксели последней заливки в компоновщике, которые задевает
-    /// больше одного отрезка строки, — (строка, столбец) по разу на лишний отрезок
-    /// ([`ifpdf_raster::fill_twice`]); берёт нанесение объекта. Вне режима gs — пусто.
+    /// The gs mode (brief S1-39, R4): the pixels of the last fill in the compositor that more than
+    /// one row segment touches — (row, column) once per extra segment
+    /// ([`ifpdf_raster::fill_twice`]); taken by the object's painting. Outside the gs mode — empty.
     twice: Vec<(i32, i32)>,
-    /// Идёт часть `B`, `b` (заливка или обводка): признак «прозрачная покраска» у неё по
-    /// своим правилам ([`compose::Op`]).
+    /// A part of `B`, `b` (a fill or a stroke) is running: the flag 'transparent painting' follows
+    /// its own rules there ([`compose::Op`]).
     in_fill_stroke: bool,
-    /// Путь шёл через охранную рамку (точка за ±2²³ px): вне эталона gs (Р4).
+    /// The path went through the guard frame (a point beyond ±2²³ px): outside the gs reference
+    /// (R4).
     far: bool,
-    /// Изображения страницы (бриф S1-17): счётчик распаковки и виды по ходу.
+    /// The page images (brief S1-17): the decompression counter and the kinds along the way.
     pub(crate) images: crate::image::Page<'d>,
-    /// Профили набора — рецепт S1-15 (JPX `colr` 16, 17; бриф S1-17, Р11).
+    /// The profiles of the set — the recipe S1-15 (JPX `colr` 16, 17; brief S1-17, R11).
     pub(crate) recipe: crate::Recipe,
-    /// Текст: шрифты рендера страницы (бриф S1-18); `None` — перепись текста не дала.
+    /// Text: the fonts of the page render (brief S1-18); `None` — the text census gave none.
     text: Option<text::Text<'d>>,
-    /// С7: точное число индекса Indexed по `set_by` цвета заливки и обводки — только где
-    /// индекс по стандарту от лексемы и от float разбора gs расходятся (ревью диффа части
-    /// 4, п. 4; обводка — повторное ревью, п. 2).
+    /// S7: the exact number of the Indexed index by the `set_by` of the fill and stroke colour —
+    /// only where the index by the standard from the token and from the gs parse float differ (diff
+    /// review of part 4, item 4; stroke — the repeated review, item 2).
     exact_index: BTreeMap<Span, f64>,
-    /// Компоновщик прозрачности (бриф S1-20): `Some` — включён по ресурсам страницы,
-    /// всё рисование идёт через него.
+    /// The transparency compositor (brief S1-20): `Some` — on by the page resources, all drawing
+    /// goes through it.
     pub(crate) compose: Option<compose::Compose>,
-    /// Откаты правил прозрачности (тесты A3).
+    /// The rollbacks of the transparency rules (tests A3).
     rollback: crate::Rollback,
-    /// Обводка страницы (бриф S1-24): память распознавателя, счёт, умолчания.
+    /// The page stroke (brief S1-24): the recognizer memory, the count, the defaults.
     strokes: stroke::Strokes,
-    /// Depth of Type 3 glyph procedures being run: inside one every object is text for
-    /// the colour keys (`Keys::color`; brief S1-78-P3, п. 1).
+    /// Depth of Type 3 glyph procedures being run: inside one every object is text for the colour
+    /// keys (`Keys::color`; brief S1-78-P3, item 1).
     glyph_scopes: u32,
-    /// Шейдинги страницы (бриф S1-19).
+    /// The page shadings (brief S1-19).
     pub(crate) shading: crate::shading::Page,
-    /// Области рисования узорами-плитками, ждущие плиток (бриф S1-49, посадка 3).
+    /// The regions drawn with tiling patterns, waiting for tiles (brief S1-49, part 3).
     tiling_queue: Vec<tiles::Pending>,
     /// Implicit groups of `B`, `b`, `Tr` 2, 6 with a tiling part, open across events (brief
     /// S1-85, R3).
@@ -225,27 +228,29 @@ pub(crate) struct Device<'d> {
     /// The glyphs of a show painted glyph by glyph with a tiling part in the implicit group:
     /// the overlap watch's glyphs across its paints (brief S1-85, R4).
     fs_seen: std::collections::VecDeque<text::Seen>,
-    /// Узоры, чьи плитки исполняются: стек (узор в ячейке узора).
+    /// The patterns whose tiles are running: a stack (a pattern in a pattern cell).
     tilings: Vec<tiles::Active>,
-    /// Сдвиг текущей плитки, целые пиксели (правило 3): ко всем путям и изображениям.
+    /// The offset of the current tile, whole pixels (rule 3): for all paths and images.
     offset: (i32, i32),
-    /// Записи «по стандарту, gs иначе» узоров-плиток (`pdf.by_standard`), без повторов.
+    /// The records 'by the standard, gs differently' of the tiling patterns (`pdf.by_standard`),
+    /// without repeats.
     pub(crate) tiling_standard: Vec<String>,
-    /// `ca`, `CA` первого рисования узором-плиткой по ключу (узор, M на устройстве) — для
-    /// правил режима gs под компоновщиком (кеш gs; бриф S1-49, посадка 3).
+    /// `ca`, `CA` of the first drawing with a tiling pattern by key (pattern, M on the device) —
+    /// for the gs mode rules under the compositor (the gs cache; brief S1-49, part 3).
     tiling_first: std::collections::HashMap<(Option<ifpdf_model::ObjId>, [u32; 6]), (f64, f64)>,
-    /// Растр образца ускорения плиток в фазе Б (бриф S1-49, посадка 3, правило 7): наибольший
-    /// растр страницы × потоки — в оценке памяти.
+    /// The sample raster of the tile acceleration in phase B (brief S1-49, part 3, rule 7): the
+    /// largest page raster × threads — in the memory estimate.
     pub(crate) sample_memory: u64,
-    /// Текст и трафарет узором-плиткой: части области вместо покраски (бриф S1-49,
-    /// посадка 3; [`Device::tiling_collect_begin`]).
+    /// Text and stencil with a tiling pattern: the parts of the region instead of painting (brief
+    /// S1-49, part 3; [`Device::tiling_collect_begin`]).
     tiling_parts: Option<Vec<ifpdf_raster::Runs>>,
-    /// Отрезки трафарета узором-плиткой до части области.
+    /// The stencil segments with a tiling pattern before the region part.
     tiling_spans: Vec<[i32; 3]>,
-    /// Обводка текста узором-плиткой по глифу (бриф S1-73 П2, Т2, Т3): глубина плиток,
-    /// рамка обводок предыдущих глифов показа и узор обводки — для счёта расхождений с gs
-    /// у заливки следующего глифа (пачки показа — разные рисования). Снимается оператором
-    /// вне ячеек: показ кончается своим оператором.
+    /// A text stroke with a tiling pattern per glyph (brief S1-73 P2, T2, T3): the depth of the
+    /// tiles, the frame of the strokes of the previous glyphs of the show and the stroke pattern —
+    /// for counting the divergences from gs at the fill of the next glyph (the show batches are
+    /// different drawings). Cleared by an operator outside the cells: a show ends with its own
+    /// operator.
     pub(crate) text_stroked: Option<(usize, ifpdf_raster::PixelRect, Option<ifpdf_model::ObjId>)>,
 }
 
@@ -263,7 +268,8 @@ impl<'d> Device<'d> {
         pass: &crate::Pass,
     ) -> Result<Device<'d>, Error> {
         let g = &layout.geometry;
-        // Строки прохода (Р2, Р3): буферы пластин, полос и компоновщика — только их.
+        // The rows of the pass (R2, R3): the buffers of the plates, bands and compositor — only
+        // them.
         let pass_rows = pass.rows.clone().unwrap_or(0..g.height);
         let pass_rows = pass_rows.start.min(g.height)..pass_rows.end.min(g.height);
         let rows_geometry = crate::Geometry {
@@ -271,8 +277,8 @@ impl<'d> Device<'d> {
             ..*g
         };
         let converter = Converter::new(doc, planes, color)?;
-        // Устройство RGB или серого (бриф S1-71, шаг 3 п. 4): плоскости устройства и при
-        // `alpha` альфа; плашек нет.
+        // An RGB or gray device (brief S1-71, step 3 item 4): the device planes and, with `alpha`,
+        // the alpha; no spot colourants.
         let mut names: Vec<Name> = match options.process {
             crate::Process::Cmyk => PROCESS.iter().map(|name| Name::new(*name)).collect(),
             crate::Process::Rgb => DEVICE_RGB.iter().map(|name| Name::new(*name)).collect(),
@@ -303,14 +309,15 @@ impl<'d> Device<'d> {
             0
         };
         let memory = memory.saturating_add(smooth_memory);
-        // Компоновщик (бриф S1-20, Р4, Р12): пластины — плоскости его буфера страницы,
-        // их память считает он (вывод на месте); плоскости устройства не выделяются.
+        // The compositor (brief S1-20, R4, R12): the plates are the planes of its page buffer, it
+        // counts their memory (output in place); the device planes are not allocated.
         let planes_estimate = planes_memory(&rows_geometry, options.bits, count);
-        // Свободные места `psdcmyk16` (`research/23` §1.1: плоскостей 4 + S) — в буфере
-        // компоновщика 16 бит одной плашкой без имени (они всегда равны; при `All` — её
-        // плоскость): её краску дают смешение и выбивание, как у непокрашенной плашки, и с
-        // ней буфер — «с плашками» для О1 (замер M5; бриф S1-30, шаг 6, `§15-KS`). Выход —
-        // общий буфер свободных мест. 8 бит (`tiffsep` их не выводит) — без неё.
+        // The free slots of `psdcmyk16` (`research/23` §1.1: planes 4 + S) — in the 16-bit
+        // compositor buffer by one unnamed spot colourant (they are always equal; with `All` — its
+        // plane): its colourant is given by blending and knockout, as for an unpainted spot
+        // colourant, and with it the buffer is 'with spot colourants' for O1 (measurement M5; brief
+        // S1-30, step 6, `§15-KS`). The output — the shared buffer of the free slots. 8 bit
+        // (`tiffsep` does not output them) — without it.
         let spot_channels = compose::spot_channels(
             planes.spots().len(),
             planes.free(),
@@ -356,11 +363,10 @@ impl<'d> Device<'d> {
                 limit: options.limits.memory,
             });
         }
-        // Список закраски (бриф S1-36, Р2, Р4): полос больше одной — фаза Б полосами.
-        // Один поток — одна полоса на проход (решение координатора, посадка 3, дешёвые
-        // страницы): полосы нужны ради потоков, память держат проходы; вся страница —
-        // запись сразу, без списка. Явная высота полосы (тесты A2, замеры) — при любом
-        // числе потоков.
+        // The fill list (brief S1-36, R2, R4): more than one band — phase B by bands. One thread —
+        // one band per pass (the coordinator's decision, part 3, cheap pages): the bands are needed
+        // for the threads, the passes hold the memory; the whole page — a write at once, without a
+        // list. An explicit band height (tests A2, measurements) — at any number of threads.
         let rows = match options.band_rows {
             0 if options.threads <= 1 => rows_geometry.height.max(1),
             0 => crate::list::band_rows(g.width, names.len(), options.bits, composing),
@@ -398,9 +404,9 @@ impl<'d> Device<'d> {
                 jobs.push(Job::new(band, replay));
                 y0 = y1;
             }
-            // Дешёвая страница (решение координатора, посадка 3, дешёвые страницы): без
-            // компоновщика и маски «плавного цвета», высота полосы — своя; короткий список
-            // повторяется одной полосой на весь проход ([`Pipeline::settle`]).
+            // A cheap page (the coordinator's decision, part 3, cheap pages): without the
+            // compositor and the 'smooth colour' mask, the band height is its own; a short list is
+            // repeated by one band for the whole pass ([`Pipeline::settle`]).
             let single =
                 (options.band_rows == 0 && !composing && !options.smooth_mask && jobs.len() > 1)
                     .then(|| {
@@ -432,8 +438,8 @@ impl<'d> Device<'d> {
             let compose_sink = composing.then(|| sink(&pipe));
             (Target::List(sink(&pipe)), compose_sink)
         } else {
-            // Маска «плавного цвета» стороны (бриф S1-19, Р12; S1-17, Р14): источник на
-            // пиксель, запись другим рисованием его снимает.
+            // The 'smooth colour' mask of the side (brief S1-19, R12; S1-17, R14): a source per
+            // pixel, a write by another drawing removes it.
             let band = Band::new(
                 g.width,
                 g.height,
@@ -538,14 +544,15 @@ impl<'d> Device<'d> {
         Ok(device)
     }
 
-    /// Работа страницы: рендер, перевод цвета (память кешей цвета — слагаемым) и шрифты.
+    /// The page's work: the render, the colour conversion (the memory of the colour caches — as a
+    /// summand) and the fonts.
     pub(crate) fn spent(&self) -> Spent {
         let mut spent = self.spent;
         if let Some(compose) = &self.compose {
             let work = &compose.work;
             spent.pixels = spent.pixels.saturating_add(work.pixels);
-            // `memory_now` уже держит живую память компоновщика: её место занимает пик
-            // (ревью диффа шага 4, п. 3).
+            // `memory_now` already holds the live memory of the compositor: the peak takes its
+            // place (diff review of step 4, item 3).
             spent.memory = spent.memory.max(
                 self.memory_now()
                     .saturating_sub(work.memory)
@@ -586,7 +593,7 @@ impl<'d> Device<'d> {
         spent
     }
 
-    /// Отказы рисования шрифтов (бриф S1-18, Р11).
+    /// The font drawing refusals (brief S1-18, R11).
     pub(crate) fn refused(&self) -> Vec<crate::census::Refused> {
         let mut refused: Vec<crate::census::Refused> = self
             .text
@@ -597,7 +604,7 @@ impl<'d> Device<'d> {
         refused
     }
 
-    /// Предупреждения текста: подстановка невстроенного, тип не по ключу (класс 2).
+    /// The text warnings: substitution of a non-embedded font, a type not by the key (class 2).
     pub(crate) fn take_text_warnings(&mut self) -> Vec<ifpdf_model::Warning> {
         self.text
             .as_mut()
@@ -609,7 +616,7 @@ impl<'d> Device<'d> {
         match &self.converter {
             Some(converter) => {
                 let spent = converter.spent();
-                // Под-счёты Ц1 — на глубине рендера (бриф S1-50, «Счёт Ц1»).
+                // The sub-counts Ts1 — at the render depth (brief S1-50, 'Count Ts1').
                 let d = usize::from(self.bits == Bits::Sixteen);
                 ColorSpent {
                     function_ops: spent.function_ops,
@@ -627,8 +634,8 @@ impl<'d> Device<'d> {
         }
     }
 
-    /// Счёт вида Ц5 (бриф S1-50, Ц5а) на глубине рендера: из переводчика, после его снятия
-    /// — снимок.
+    /// The count of the kind Ts5 (brief S1-50, Ts5a) at the render depth: from the converter, after
+    /// it is taken off — a snapshot.
     fn names_spent(&self) -> u64 {
         match &self.converter {
             Some(converter) => {
@@ -684,7 +691,7 @@ impl<'d> Device<'d> {
         }
     }
 
-    /// Записи перевода цвета страницы: предупреждения, жалобы gs, неготовые виды.
+    /// The colour conversion records of the page: warnings, gs complaints, not-ready kinds.
     pub(crate) fn take_notes(&mut self) -> Notes {
         self.color = self.color_spent();
         self.names = self.names_spent();
@@ -698,11 +705,11 @@ impl<'d> Device<'d> {
             .unwrap_or_default()
     }
 
-    /// CMYK-эквиваленты именованных плоскостей `planes` (бриф S1-16, Р10) — после прохода,
-    /// до снятия переводчика ([`Device::take_notes`]): отказ эквивалента пишется жалобой,
-    /// неготовый вид запасного — неготовым (`R5+`, признак пространства первой
-    /// регистрации), и без «черновика» это отказ страницы (Р11); у такой плоскости
-    /// эквивалента нет.
+    /// The CMYK equivalents of the named planes `planes` (brief S1-16, R10) — after the pass,
+    /// before the converter is taken off ([`Device::take_notes`]): a failure of an equivalent is
+    /// written as a complaint, a not-ready alternate kind — as not-ready (`R5+`, the space flag of
+    /// the first registration), and without a 'draft' it is a page refusal (R11); such a plane has
+    /// no equivalent.
     pub(crate) fn equivalents(&mut self, planes: &ifpdf_color::Planes) -> Result<(), Error> {
         let Some(converter) = self.converter.as_mut() else {
             return Ok(());
@@ -728,7 +735,8 @@ impl<'d> Device<'d> {
                 Equivalent::Refused => false,
             };
             equivalents.push(None);
-            // Процессные (0…3) эквивалент имеют всегда; плашка — `spots()[plane − 4]`.
+            // The process ones (0…3) always have an equivalent; a spot colourant — `spots()[plane −
+            // 4]`.
             let name = plane
                 .checked_sub(4)
                 .and_then(|spot| planes.spots().get(spot))
@@ -744,7 +752,7 @@ impl<'d> Device<'d> {
         Ok(())
     }
 
-    /// Признаки пространств, чей перевод цвета — неготовый вид (`R5+`).
+    /// The flags of the spaces whose colour conversion is a not-ready kind (`R5+`).
     pub(crate) fn unready(&self) -> Features {
         self.unready.clone()
     }
@@ -761,12 +769,12 @@ impl<'d> Device<'d> {
         self.unexpected.clone()
     }
 
-    /// Был путь с точкой за ±2²³ пикселей.
+    /// There was a path with a point beyond ±2²³ pixels.
     pub(crate) fn far(&self) -> bool {
         self.far
     }
 
-    /// Точка за ±2²³ пикселей (шейдинг, бриф S1-19, Р13).
+    /// A point beyond ±2²³ pixels (a shading, brief S1-19, R13).
     pub(crate) fn mark_far(&mut self) {
         self.far = true;
     }
@@ -779,7 +787,7 @@ impl<'d> Device<'d> {
         self.draft
     }
 
-    /// Оценка памяти сейчас: плоскости, кеш обтравки, кеш сеток (S1-19 Р13).
+    /// The memory estimate now: the planes, the clip cache, the mesh cache (S1-19 R13).
     pub(crate) fn memory_now(&self) -> u64 {
         self.planes_memory
             .saturating_add(self.cache.memory())
@@ -791,7 +799,7 @@ impl<'d> Device<'d> {
             .saturating_add(self.images.cache_memory())
     }
 
-    /// Пределы одной заливки или области: остаток работы и памяти страницы.
+    /// The limits of one fill or region: the remainder of the page's work and memory.
     pub(crate) fn raster_limits(&self) -> ifpdf_raster::Limits {
         ifpdf_raster::Limits {
             edges: self.limits.edges,
@@ -801,7 +809,7 @@ impl<'d> Device<'d> {
         }
     }
 
-    /// Отказ растеризатора — в числах страницы.
+    /// A rasterizer refusal — in the numbers of the page.
     pub(crate) fn raster_error(&self, error: ifpdf_raster::Error) -> Error {
         let ifpdf_raster::Error::Limit { what, need, .. } = error;
         match what {
@@ -828,7 +836,7 @@ impl<'d> Device<'d> {
         }
     }
 
-    /// Работа заливки или области — в счёт страницы.
+    /// The work of a fill or region — into the page's count.
     pub(crate) fn account(&mut self, work: &Work) -> Result<(), Error> {
         self.spent.edges = self.spent.edges.max(work.edges);
         self.spent.records = self.spent.records.max(work.records);
@@ -845,15 +853,15 @@ impl<'d> Device<'d> {
         Ok(())
     }
 
-    /// Область обтравки узла: от ближнего предка в кеше или от обтравки страницы вниз
-    /// по цепочке, без рекурсии; каждый посчитанный узел — в кеш.
+    /// The clip region of a node: from the nearest ancestor in the cache or from the page clip down
+    /// the chain, without recursion; each computed node goes into the cache.
     pub(crate) fn area(&mut self, node: &Arc<Clip>) -> Result<Arc<Area>, Error> {
         self.area_on(node, None)
     }
 
-    /// Область обтравки узла над базой `base` вместо базы устройства — вся цепочка, мимо
-    /// кеша (рамка ячейки узора-плитки без области рисования узором, С3 ревью диффа
-    /// посадки 3).
+    /// The clip region of a node above the base `base` instead of the device base — the whole
+    /// chain, bypassing the cache (the cell frame of a tiling pattern without a pattern drawing
+    /// region, S3 of the diff review of part 3).
     pub(crate) fn area_over(
         &mut self,
         node: &Arc<Clip>,
@@ -901,11 +909,11 @@ impl<'d> Device<'d> {
                             self.account(&work)?;
                             Arc::new(next)
                         }
-                        // Ни пути, ни текущей точки — обтравка не меняется (G10).
+                        // No path and no current point — the clip does not change (G10).
                         None => area,
                     }
                 }
-                // Текстовая обтравка (бриф S1-18, Р9).
+                // A text clip (brief S1-18, R9).
                 Clip::Text {
                     glyphs,
                     flatness,
@@ -922,8 +930,8 @@ impl<'d> Device<'d> {
         Ok(area)
     }
 
-    /// Заливка пути `path` правилом `rule` в состоянии `state` значениями и маской
-    /// `ink`, `mask`.
+    /// A fill of the path `path` by the rule `rule` in the state `state` with the values and the
+    /// mask `ink`, `mask`.
     fn fill(
         &mut self,
         path: &ifpdf_content::Path,
@@ -936,14 +944,14 @@ impl<'d> Device<'d> {
         }
         if self.composing() {
             let result = self.compose_marks(runs, state);
-            // Список Р4 — только этой заливки, и когда нанесения не было (сбор глифа).
+            // The list R4 — of this fill only, and when there was no painting (a glyph collection).
             self.twice = Vec::new();
             return result;
         }
         self.put_runs(&runs)
     }
 
-    /// Множество заливки пути под обтравкой момента рисования, со счётом работы.
+    /// The fill set of a path under the clip of the drawing moment, with the work count.
     fn fill_runs(
         &mut self,
         path: &ifpdf_content::Path,
@@ -959,9 +967,9 @@ impl<'d> Device<'d> {
         let raster = raster_path(&path.segments, state.ctm.gs, self.offset);
         self.far |= raster.beyond_fixed();
         let limits = self.raster_limits();
-        // Вариант закраски — по состоянию объекта в компоновщике (замер шага 5в), правилом
-        // устройства и страницы без прозрачности, как у обводки (S1-71 П2а, ревью диффа);
-        // глиф Type 3 с кэшем растрируется без прозрачности.
+        // The fill variant — by the object's state in the compositor (a measurement of step 5v), by
+        // the rule of the device and the page without transparency, as for a stroke (S1-71 P2a,
+        // diff review); a Type 3 glyph with a cache is rasterized without transparency.
         let composed = self.composing() && !self.glyph_collecting();
         let fill = Fill {
             rule: raster_rule(rule),
@@ -981,8 +989,8 @@ impl<'d> Device<'d> {
             frame: &self.frame,
             limits: &limits,
         };
-        // Режим gs (бриф S1-39, Р4): пиксели двойного нанесения — списком. Части `B` — вне
-        // Р4 (запись [`compose::Part::double`]): у них списка нет.
+        // The gs mode (brief S1-39, R4): the pixels of double painting — as a list. The `B` parts
+        // are outside R4 (the record [`compose::Part::double`]): they have no list.
         let listed = composed && self.gs_mode() && !self.rollback.gs_single_paint;
         let (runs, work) = if listed && !self.in_fill_stroke {
             let (runs, work, twice) =
@@ -997,12 +1005,12 @@ impl<'d> Device<'d> {
         Ok(runs)
     }
 
-    /// Покраска множества текущими значениями и маской: заливка, текст ([`Painter`]).
+    /// The painting of a set with the current values and the mask: fill, text ([`Painter`]).
     pub(crate) fn put_runs(&mut self, runs: &Runs) -> Result<(), Error> {
         self.painter().put(runs)
     }
 
-    /// Покраска по полям устройства ([`Painter`]).
+    /// The painting by the device fields ([`Painter`]).
     pub(crate) fn painter(&mut self) -> Painter<'_> {
         Painter {
             target: &mut self.target,
@@ -1013,7 +1021,7 @@ impl<'d> Device<'d> {
         }
     }
 
-    /// Маска «плавного цвета» к выдаче: the rows of the pass (S1-75 P4c, E2).
+    /// The 'smooth colour' mask to hand out: the rows of the pass (S1-75 P4c, E2).
     pub(crate) fn take_smooth(&mut self) -> Option<crate::SmoothMask> {
         let sources = match &mut self.target {
             Target::Band(band) => band.take_smooth(),
@@ -1037,12 +1045,12 @@ impl<'d> Device<'d> {
         })
     }
 
-    /// Работа полос этого прохода (Р2, Р4).
+    /// The work of the bands of this pass (R2, R4).
     pub(crate) fn bands(&self) -> crate::BandWork {
         self.list.bands
     }
 
-    /// Труба полос списка закраски; `None` — запись сразу в полосу страницы.
+    /// The pipe of the bands of the fill list; `None` — a write at once into the page band.
     pub(crate) fn pipe(&self) -> Option<Arc<Pipeline>> {
         match &self.target {
             Target::List(sink) => Some(Arc::clone(sink.pipe())),
@@ -1050,8 +1058,8 @@ impl<'d> Device<'d> {
         }
     }
 
-    /// Конец фазы А списка закраски: составление страницы — последней командой, окна —
-    /// полосам (до [`Pipeline::close`]).
+    /// The end of phase A of the fill list: the page composition — the last command, the windows —
+    /// to the bands (before [`Pipeline::close`]).
     pub(crate) fn seal(&mut self) {
         if let Some(compose) = self.compose.as_mut() {
             self.list.sealed = compose.seal().err();
@@ -1066,8 +1074,9 @@ impl<'d> Device<'d> {
         }
     }
 
-    /// Полосы после фазы Б: счётчики компоновщика полос — к работе А (аддитивные, Р4),
-    /// ошибка полос — ошибкой устройства (раньше ошибки А: А дошла дальше неё).
+    /// The bands after phase B: the counters of the band compositor — into the work of A (additive,
+    /// R4), the band error — as the device error (earlier than the error of A: A got farther than
+    /// it).
     pub(crate) fn collect(&mut self, pipe: &Pipeline) -> Option<Error> {
         let (jobs, error) = pipe.finish();
         let mut bands = Vec::with_capacity(jobs.len());
@@ -1103,7 +1112,8 @@ impl<'d> Device<'d> {
             }
             bands.push(band);
         }
-        // Работа полос прошлых проходов (Р2): итог прохода — итог страницы.
+        // The work of the bands of the past passes (R2): the result of the pass — the result of the
+        // page.
         if let Some(compose) = self.compose.as_mut() {
             let (a, carry) = (&mut compose.work, &self.carry);
             a.pixels = a.pixels.saturating_add(carry.pixels);
@@ -1119,8 +1129,8 @@ impl<'d> Device<'d> {
         error
     }
 
-    /// Пластины компоновщика в полосу (вывод на месте, Р4): плашка свободных мест буфера
-    /// 16 бит (`Device::new`) — общий буфер.
+    /// The compositor plates into a band (output in place, R4): the free-slot spot colourant of the
+    /// 16-bit buffer (`Device::new`) — the shared buffer.
     fn adopt(&self, band: &mut Band, planes: compose::Planes) -> Option<Samples> {
         match planes {
             compose::Planes::U8(planes) => {
@@ -1139,7 +1149,7 @@ impl<'d> Device<'d> {
         }
     }
 
-    /// Пластины: непокрашенная плоскость — нули.
+    /// The plates: an unpainted plane — zeros.
     pub(crate) fn finish(mut self) -> Result<(Plates, Spent), Error> {
         let mut spent = self.spent();
         if let Some(error) = self.list.sealed.take() {
@@ -1148,9 +1158,9 @@ impl<'d> Device<'d> {
         let mut page_planes = None;
         if let Some(compose) = self.compose.take() {
             spent.image_drawn_close = compose.image_drawn_close;
-            // Вывод на месте (Р4): плоскости буфера страницы — пластины.
+            // Output in place (R4): the planes of the page buffer — the plates.
             let (planes, work) = compose.finish()?;
-            // Пик с выводом (перевод буфера страницы в `finish`).
+            // The peak with the output (the conversion of the page buffer in `finish`).
             spent.memory = spent.memory.max(
                 self.memory_now()
                     .saturating_add(work.peak)
@@ -1225,9 +1235,10 @@ impl<'d> Device<'d> {
         ))
     }
 
-    /// С7: точное число индекса Indexed у `sc`/`scn` (цвет заливки) и `SC`/`SCN` (цвет
-    /// обводки) — если индекс по стандарту от лексемы и от float разбора gs (компоненты
-    /// цвета) расходятся. Ключ — `set_by` цвета: он переживает `q`/`Q`.
+    /// S7: the exact number of the Indexed index for `sc`/`scn` (the fill colour) and `SC`/`SCN`
+    /// (the stroke colour) — if the index by the standard from the token and from the gs parse
+    /// float (the colour components) differ. The key — the `set_by` of the colour: it survives
+    /// `q`/`Q`.
     fn remember_index(&mut self, op: &Operator<'_>, color: &Color<'_>) {
         let (ColorSpace::Indexed { hival, .. }, Some(Object::Real(real)), Some(span), Some(&gs)) = (
             &*color.space,
@@ -1245,15 +1256,15 @@ impl<'d> Device<'d> {
         }
     }
 
-    /// Перевод цвета заливки (бриф S1-15, Р2): значения и маска рисуемых — в `ink`,
-    /// `mask`; `Ok(false)` — рисовать нечего (ничего, отмена «черновика», жалоба gs или
-    /// неготовый вид — их список после прохода).
+    /// The colour conversion of the fill (brief S1-15, R2): the values and the mask of the drawn
+    /// ones — into `ink`, `mask`; `Ok(false)` — nothing to draw (nothing, a 'draft' cancel, a gs
+    /// complaint or a not-ready kind — their list after the pass).
     pub(crate) fn color(&mut self, state: &GState<'_>) -> Result<bool, Error> {
         let color = &state.fill;
         if let ColorSpace::Pattern { .. } = &*color.space {
-            // Узор-плитка у текста и трафарета идёт сбором области (бриф S1-49, посадка 3),
-            // узор-шейдинг у текста — областью глифов (бриф S1-73 П2, Т1); сюда — мимо них
-            // (трафарет, глиф `d1`): защита — отказ, не тихий пропуск.
+            // A tiling pattern for text and stencil goes by region collection (brief S1-49, part
+            // 3), a shading pattern for text — by the glyph region (brief S1-73 P2, T1); here —
+            // bypassing them (a stencil, a glyph `d1`): the guard — a refusal, not a silent skip.
             match color.pattern.as_ref() {
                 Some(p) if p.tiling => self.refuse_tiling(TILING_TEXT_MASK),
                 Some(p) if p.shading.is_some() => {
@@ -1290,7 +1301,8 @@ impl<'d> Device<'d> {
         Flow::Stop
     }
 
-    /// Отказ рисования узором-плиткой вида `kind` (метка [`TILING_LATER`]), раз на вид.
+    /// A refusal to draw with a tiling pattern of the kind `kind` (the label [`TILING_LATER`]),
+    /// once per kind.
     pub(crate) fn refuse_tiling(&mut self, kind: &str) {
         let refused = &mut self.shading.refused;
         if !refused
@@ -1305,9 +1317,9 @@ impl<'d> Device<'d> {
         }
     }
 
-    /// Отказ рисования узором мимо области (бриф S1-73 П2, Т1, защита): узор-шейдинг
-    /// в [`Device::color`] (трафарет `ImageMask`, глиф `d1`) и цвет-узор в переводе цвета
-    /// обводки; метка [`stroke::TEXT_STROKE_SHADING`], раз на признак.
+    /// A refusal to draw with a pattern bypassing the region (brief S1-73 P2, T1, guard): a shading
+    /// pattern in [`Device::color`] (an `ImageMask` stencil, a glyph `d1`) and a pattern colour in
+    /// the stroke colour conversion; the label [`stroke::TEXT_STROKE_SHADING`], once per flag.
     pub(crate) fn refuse_pattern_aside(&mut self, feature: Feature) {
         let refused = &mut self.shading.refused;
         if !refused
@@ -1322,8 +1334,8 @@ impl<'d> Device<'d> {
         }
     }
 
-    /// Заливка пути узором-плиткой (бриф S1-49, посадка 3, правило 1): множество заливки
-    /// (путь ∩ обтравка) — в очередь до плиток интерпретатора.
+    /// A fill of a path with a tiling pattern (brief S1-49, part 3, rule 1): the fill set (path ∩
+    /// clip) — into the queue before the interpreter's tiles.
     fn tiling_fill(
         &mut self,
         path: &ifpdf_content::Path,
@@ -1338,9 +1350,9 @@ impl<'d> Device<'d> {
 }
 
 impl Device<'_> {
-    /// Обводка пути под компоновщиком: узором-плиткой — областью до плиток (бриф S1-49,
-    /// посадка 3), узором-шейдингом — объектом шейдинга (бриф S1-73 П2, Т4), иначе —
-    /// объектом компоновщика.
+    /// A stroke of a path under the compositor: with a tiling pattern — by a region before the
+    /// tiles (brief S1-49, part 3), with a shading pattern — by a shading object (brief S1-73 P2,
+    /// T4), otherwise — by a compositor object.
     fn compose_path_stroke(
         &mut self,
         path: &ifpdf_content::Path,
@@ -1357,33 +1369,33 @@ impl Device<'_> {
     }
 }
 
-/// Метка отказа рисования узором-плиткой, которое посадка 3 S1-49 ещё не делает.
+/// The label of a refusal to draw with a tiling pattern that part 3 of S1-49 does not do yet.
 pub(crate) const TILING_LATER: &str = "R9 tiling";
-/// Вид отказа (защита): заливка текста или трафарета узором-плиткой мимо сбора области
-/// (`Tr` 2, 6 интерпретатор делит на заливку и обводку).
+/// A refusal kind (guard): a fill of text or stencil with a tiling pattern bypassing the region
+/// collection (`Tr` 2, 6 the interpreter divides into a fill and a stroke).
 const TILING_TEXT_MASK: &str = "fill of text or a stencil mask with a tiling pattern";
-/// Вид отказа: `ImageMask` с `/Interpolate` узором-плиткой (покрытие фильтром — доли
-/// пикселя; правило gs не замерено).
+/// A refusal kind: an `ImageMask` with `/Interpolate` with a tiling pattern (the coverage by the
+/// filter — fractions of a pixel; the gs rule is not measured).
 pub(crate) const TILING_STENCIL_INTERPOLATE: &str =
     "ImageMask with /Interpolate painted with a tiling pattern";
 
-/// Цвет — плиточный узор.
+/// The colour is a tiling pattern.
 pub(crate) fn tiling_color(color: &Color<'_>) -> bool {
     matches!(&*color.space, ColorSpace::Pattern { .. })
         && color.pattern.as_ref().is_some_and(|p| p.tiling)
 }
 
-/// Объект узора цвета заливки: ключ области в очереди плиток.
+/// The pattern object of the fill colour: the region key in the tile queue.
 pub(crate) fn fill_pattern(state: &GState<'_>) -> Option<ifpdf_model::ObjId> {
     state.fill.pattern.as_ref().and_then(|p| p.id)
 }
 
-/// Заливка цветом-паттерном типа 2 (бриф S1-19, Р4).
+/// A fill with a type 2 pattern colour (brief S1-19, R4).
 fn shading_fill(state: &GState<'_>) -> bool {
     shading_fill_pattern(state).is_some()
 }
 
-/// Узор-шейдинг цвета заливки, если он есть.
+/// The shading pattern of the fill colour, if there is one.
 pub(crate) fn shading_fill_pattern<'a>(
     state: &GState<'a>,
 ) -> Option<Arc<ifpdf_content::PatternRef<'a>>> {
@@ -1398,18 +1410,19 @@ pub(crate) fn shading_fill_pattern<'a>(
     }
 }
 
-/// Вид отказа защиты узора (бриф S1-73 П2, Т1): узор, дошедший до перевода цвета мимо
-/// области рисования; рисование трафарета и глифа `d1` узором — строка очереди.
+/// A refusal kind of the pattern guard (brief S1-73 P2, T1): a pattern that reached the colour
+/// conversion bypassing the drawing region; drawing a stencil and a glyph `d1` with a pattern — a
+/// queue line.
 const PATTERN_ASIDE: &str = "pattern outside the drawing area: stencil mask or d1 glyph";
 
 impl Device<'_> {
     /// A paint event; `late` — the late stroke of an open implicit group (brief S1-85, R3).
     fn paint_event(&mut self, paint: &Paint<'_>, late: bool) -> Flow {
-        // Рисование — событие цвета: счёт видов S1-50 — по событию (бриф S1-50, «Счёт —
-        // по событию цвета»).
+        // A drawing is a colour event: the count of the S1-50 kinds — by the event (brief S1-50,
+        // 'Count — by the colour event').
         if let Some(converter) = self.converter.as_mut() {
             converter.event();
-            // The kind of the object for the colour keys (brief S1-78-P3, п. 1, п. 5).
+            // The kind of the object for the colour keys (brief S1-78-P3, item 1, item 5).
             converter.set_kind(Some(match &paint.kind {
                 _ if self.glyph_scopes > 0 => ifpdf_color::Kind::Text,
                 PaintKind::Text { .. } => ifpdf_color::Kind::Text,
@@ -1419,7 +1432,7 @@ impl Device<'_> {
             converter.set_black_point(paint.state.black_point);
         }
         if paint.visible {
-            // Память распознавателя обводки (бриф S1-24, Р8): заливка, изображение, текст.
+            // The stroke recognizer memory (brief S1-24, R8): fill, image, text.
             self.strokes.mark(&paint.kind);
         }
         match &paint.kind {
@@ -1436,14 +1449,15 @@ impl Device<'_> {
                         Err(error) => self.fail(error),
                     };
                 }
-                // Путь с обводкой под компоновщиком (шаг 5в): обводка — один объект, `B` и
-                // `b` — неявная группа ISO 32000-1 §11.7.4.4.
+                // A path with a stroke under the compositor (step 5v): the stroke is one object,
+                // `B` and `b` — the implicit group of ISO 32000-1 §11.7.4.4.
                 if *stroke && self.composing() {
-                    // Заливка цветом-паттерном типа 2 (шаг 5г): без неявной группы
-                    // (`ca` = `CA` = 1, Normal, без маски) — шейдинг, затем обводка своим
-                    // объектом; в группе — вид без модели. Обводка растрируется как часть
-                    // `B` (бриф S1-39, Р1; `research/27` §17.1: группы нет — у обеих частей
-                    // признака «прозрачная покраска» нет, и при `OP`); откат — одиночная `S`.
+                    // A fill with a type 2 pattern colour (step 5g): without an implicit group
+                    // (`ca` = `CA` = 1, Normal, no mask) — the shading, then the stroke as its own
+                    // object; in a group — a kind without a model. The stroke is rasterized as a
+                    // part of `B` (brief S1-39, R1; `research/27` §17.1: there is no group — both
+                    // parts lack the flag 'transparent painting', also at `OP`); the rollback — a
+                    // single `S`.
                     if let Some(rule) = fill
                         && shading_fill(paint.state)
                     {
@@ -1489,9 +1503,10 @@ impl Device<'_> {
                             Err(error) => self.fail(error),
                         };
                     }
-                    // Обводка узором-шейдингом (бриф S1-73 П2, Т4, Т5): заливка — объектом
-                    // компоновщика, обводка — объектом шейдинга на области обводки; `B`,
-                    // `b` под прозрачностью (неявная группа §11.7.4.4) — вид без модели.
+                    // A stroke with a shading pattern (brief S1-73 P2, T4, T5): the fill — a
+                    // compositor object, the stroke — a shading object on the stroke region; `B`,
+                    // `b` under transparency (the implicit group §11.7.4.4) — a kind without a
+                    // model.
                     if let Some(pattern) = stroke::shading_pattern(paint.state) {
                         let state = paint.state;
                         if let Some(rule) = fill
@@ -1528,9 +1543,9 @@ impl Device<'_> {
                             Err(error) => self.fail(error),
                         };
                     }
-                    // Обводка узором-плиткой (бриф S1-49, посадка 3): заливка — объектом
-                    // компоновщика, обводка — областью до плиток; `B`, `b` под
-                    // прозрачностью (неявная группа §11.7.4.4) — вид без модели.
+                    // A stroke with a tiling pattern (brief S1-49, part 3): the fill — a compositor
+                    // object, the stroke — a region before the tiles; `B`, `b` under transparency
+                    // (the implicit group §11.7.4.4) — a kind without a model.
                     if tiling_color(&paint.state.stroke) {
                         // The implicit group with a tiling stroke, open until its cell (brief
                         // S1-85, R1–R3).
@@ -1567,10 +1582,11 @@ impl Device<'_> {
                         Err(error) => self.fail(error),
                     };
                 }
-                // `B`, `b`: заливка, затем обводка — два рисования, каждое со своим
-                // цветом и флагом (бриф S1-15, Р2; S1-24, Р11).
+                // `B`, `b`: a fill, then a stroke — two drawings, each with its own colour and flag
+                // (brief S1-15, R2; S1-24, R11).
                 if let Some(rule) = fill {
-                    // Цвет-паттерн типа 2 (бриф S1-19, Р4); в компоновщике — шаг 5г S1-20.
+                    // A type 2 pattern colour (brief S1-19, R4); in the compositor — step 5g of
+                    // S1-20.
                     if let Some(pattern) = &paint.state.fill.pattern
                         && shading_fill(paint.state)
                     {
@@ -1642,18 +1658,18 @@ impl Device<'_> {
     }
 
     fn enter_event(&mut self, scope: &Scope<'_>) -> Flow {
-        // Плитка узора (бриф S1-49, посадка 3): база и сдвиг плитки.
+        // A pattern tile (brief S1-49, part 3): the base and the tile offset.
         if let Scope::Pattern { tile: Some(_), .. } = scope {
             self.tile_enter();
         }
-        // Обводка в глифе Type 3 — своё правило тонкой ненулевой (S1-24): глубина — у
-        // обводки; выход — и после пропуска области.
+        // A stroke in a Type 3 glyph — its own rule of a thin non-zero (S1-24): the depth is the
+        // stroke's; the exit — also after skipping the region.
         if let Scope::Glyph { .. } = scope {
             self.strokes.enter_glyph();
             self.glyph_scopes += 1;
         }
-        // Компоновщик (бриф S1-20): группы и маски открываются на входе в область; область
-        // открыта и при пропуске — её выход закрывает открытое.
+        // The compositor (brief S1-20): groups and masks open at the region entry; the region is
+        // open also when skipped — its exit closes what is open.
         let run = match self.compose_enter(scope) {
             Ok(run) => run,
             Err(error) => return self.fail(error),
@@ -1661,12 +1677,12 @@ impl Device<'_> {
         if !run {
             return Flow::Skip;
         }
-        // Мягкая маска без компоновщика (16 бит, «черновик»): содержимое группы маски на
-        // пластины не идёт (ревью диффа шага 4, п. 1).
+        // A soft mask without the compositor (16 bit, 'draft'): the content of the mask group does
+        // not go to the plates (diff review of step 4, item 1).
         if matches!(scope, Scope::SoftMask { .. }) && !self.composing() {
             return Flow::Skip;
         }
-        // Глиф Type 3 (бриф S1-18, Р10): в режиме 3 — пропуск.
+        // A Type 3 glyph (brief S1-18, R10): in mode 3 — a skip.
         if let Scope::Glyph { render, .. } = scope {
             return if self.enter_glyph(*render) {
                 Flow::Continue
@@ -1677,9 +1693,9 @@ impl Device<'_> {
         if !self.draft {
             return Flow::Continue;
         }
-        // «Черновик»: ячейка паттерна без плиток устройства — неготовое рисование (Р10);
-        // плитки готовых видов рисуются (бриф S1-49, посадка 3), неготовые отказаны до
-        // ячейки (`refuse_tiling`). Мягкие маски рисуются компоновщиком (бриф S1-20).
+        // 'Draft': a pattern cell without device tiles — a not-ready drawing (R10); the tiles of
+        // the ready kinds are drawn (brief S1-49, part 3), the not-ready ones are refused before
+        // the cell (`refuse_tiling`). Soft masks are drawn by the compositor (brief S1-20).
         match scope {
             Scope::Pattern { tile: None, .. } => Flow::Skip,
             _ => Flow::Continue,
@@ -1708,9 +1724,9 @@ impl Device<'_> {
 }
 
 impl Sink for Device<'_> {
-    /// `cs`, `CS` — событие регистрации плашек для связи серого страницы (бриф S1-15,
-    /// замер В1 `measurements.md`): эквивалент плашки с запасным серым строит её при
-    /// намерении на момент установки, как кеш связей gs.
+    /// `cs`, `CS` — the colourant registration event for the page's gray link (brief S1-15,
+    /// measurement V1 of `measurements.md`): the equivalent of a spot colourant with an alternate
+    /// gray builds it at the intent of the moment of setting, as the gs link cache.
     fn operator(&mut self, op: &Operator<'_>) -> Flow {
         if self.error.is_some() {
             return Flow::Stop;
@@ -1734,7 +1750,7 @@ impl Sink for Device<'_> {
         let space = match op.name {
             b"cs" => &op.state.fill.space,
             b"CS" => &op.state.stroke.space,
-            // Рамка кэша глифа Type 3 (бриф S1-18, Р10).
+            // The Type 3 glyph cache frame (brief S1-18, R10).
             b"d1" => {
                 return match self.glyph_d1(op.operands, op.state) {
                     Ok(()) => Flow::Continue,
@@ -1810,9 +1826,9 @@ impl Sink for Device<'_> {
         self.tile_at(index)
     }
 
-    /// Ширина кода из программы шрифта (бриф S1-18, Р7). Предел — ошибка страницы:
-    /// прогон останавливается на следующем событии. Отказ модели у скрытого глифа —
-    /// `None` без ошибки (короткое повторное ревью, Н2): позиция не сдвигается.
+    /// The code width from the font program (brief S1-18, R7). The limit — a page error: the run
+    /// stops at the next event. A model refusal for a hidden glyph — `None` without an error (the
+    /// short repeated review, N2): the position does not shift.
     fn width(&mut self, font: &Arc<ifpdf_content::Font>, code: u32, hidden: bool) -> Option<f64> {
         let text = self.text.as_mut()?;
         match text.width(font, code) {
@@ -1825,20 +1841,20 @@ impl Sink for Device<'_> {
         }
     }
 
-    /// FontMatrix·(1, 0) программы Type 1 или CFF для ширины цепочки gs (`research/25`
-    /// §13). Отказ шрифта — `None`: его разбирает рисование.
+    /// FontMatrix·(1, 0) of a Type 1 or CFF program for the width of the gs chain (`research/25`
+    /// §13). A font refusal — `None`: the drawing handles it.
     fn font_matrix(&mut self, font: &Arc<ifpdf_content::Font>) -> Option<[f32; 2]> {
         self.text.as_mut()?.font_matrix(font)
     }
 
-    /// FontMatrix глифа CIDFontType0 для ширины `/W` цепочки gs (`research/25` §25.1).
-    /// Отказ шрифта — `None`: его разбирает рисование.
+    /// The FontMatrix of a CIDFontType0 glyph for the `/W` width of the gs chain (`research/25`
+    /// §25.1). A font refusal — `None`: the drawing handles it.
     fn cid_matrix(&mut self, font: &Arc<ifpdf_content::Font>, code: u32) -> Option<[f32; 4]> {
         self.text.as_mut()?.cid_matrix(font, code)
     }
 }
 
-/// Ошибка создания шрифтов страницы — как ошибка модели.
+/// An error creating the page's fonts — as a model error.
 fn font_error(refusal: &ifpdf_font::Refusal) -> ifpdf_model::Error {
     ifpdf_model::Error::new(
         ifpdf_model::ErrorKind::Unsupported,
@@ -1846,10 +1862,9 @@ fn font_error(refusal: &ifpdf_font::Refusal) -> ifpdf_model::Error {
     )
 }
 
-/// Плоскость нулей; отказ ОС — предел `memory` страницы `limit`, а не аварийный выход
-/// (Р11).
-/// Путь устройства из сегментов интерпретатора и CTM момента рисования (§2), со сдвигом
-/// плитки узора на целое число пикселей `offset` (бриф S1-49, посадка 3, правило 3).
+/// A plane of zeros; an OS refusal — the page's `memory` limit `limit`, not an abort (R11).
+/// The device path from the interpreter's segments and the CTM of the drawing moment (§2), with the
+/// tile offset of the pattern by a whole number of pixels `offset` (brief S1-49, part 3, rule 3).
 pub(crate) fn raster_path(segments: &[Segment], ctm: [f32; 6], offset: (i32, i32)) -> Path {
     let mut path = Path::new(ctm).with_offset(offset.0, offset.1);
     for segment in segments {
@@ -1871,8 +1886,8 @@ fn raster_rule(rule: FillRule) -> Rule {
     }
 }
 
-/// Признак пространства — для неготового вида перевода цвета и защиты, если перепись
-/// его не дала.
+/// The space flag — for a not-ready kind of colour conversion and the guard, if the census did not
+/// give it.
 pub(crate) fn space_feature(space: &ColorSpace) -> Feature {
     match space {
         ColorSpace::DeviceGray => Feature::DeviceGray,
@@ -1894,13 +1909,13 @@ pub(crate) fn space_feature(space: &ColorSpace) -> Feature {
 mod tests {
     use super::*;
 
-    /// Файл из одной страницы 4 × 4 pt с содержимым `content` и Indexed `/IC` (база
-    /// DeviceCMYK, 4 записи).
+    /// A file of one 4 × 4 pt page with the content `content` and an Indexed `/IC` (base
+    /// DeviceCMYK, 4 entries).
     fn indexed_page(content: &[u8]) -> Vec<u8> {
         page_of(4, content)
     }
 
-    /// Файл из одной страницы `side` × `side` pt с содержимым `content` и Indexed `/IC`.
+    /// A file of one `side` × `side` pt page with the content `content` and an Indexed `/IC`.
     fn page_of(side: u32, content: &[u8]) -> Vec<u8> {
         let objects: [Vec<u8>; 4] = [
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -1937,10 +1952,10 @@ mod tests {
         pdf
     }
 
-    /// С7 у обводки (повторное ревью части 4, п. 2): `SC` с лексемой 2,4999999 (во float
-    /// ровно 2,5 — индекс 3) запоминает точное число, индекс по нему — 2; целый индекс
-    /// заливки не запоминается. Рисование обводки — S1-24: она берёт число через
-    /// [`exact_of`] цвета обводки.
+    /// S7 for the stroke (the repeated review of part 4, item 2): `SC` with the token 2.4999999
+    /// (exactly 2.5 in float — index 3) remembers the exact number, the index by it — 2; a whole
+    /// fill index is not remembered. The stroke drawing — S1-24: it takes the number through
+    /// [`exact_of`] of the stroke colour.
     #[test]
     fn stroke_index_from_lexeme() {
         let bytes = indexed_page(b"/IC CS 2.4999999 SC /IC cs 1 sc 0 0 1 1 re f");
@@ -1995,7 +2010,7 @@ mod tests {
         assert_eq!(indexed_index(f64::from(float), 3), 3);
     }
 
-    /// Полосы списка прохода (`None` — запись сразу, без списка).
+    /// The bands of the pass list (`None` — a write at once, without a list).
     fn list_spans(
         doc: &Document,
         page: &ifpdf_model::Page<'_>,
@@ -2040,9 +2055,9 @@ mod tests {
         device.pipe().map(|pipe| pipe.band_spans())
     }
 
-    /// Один поток — одна полоса на проход, вся страница — запись сразу без списка
-    /// (решение координатора, посадка 3, дешёвые страницы); явная высота полосы (A2) и
-    /// потоков больше одного — список полосами.
+    /// One thread — one band per pass, the whole page — a write at once without a list (the
+    /// coordinator's decision, part 3, cheap pages); an explicit band height (A2) and more than one
+    /// thread — the list by bands.
     #[test]
     fn one_thread_is_one_band_unless_rows_given() {
         let bytes = page_of(2000, b"0 0 0 1 k 0 0 500 500 re f");
@@ -2058,20 +2073,21 @@ mod tests {
             options.band_rows = band_rows;
             assert!(
                 crate::list::band_rows(2000, 4, Bits::Eight, false) < 2000,
-                "страница выше полосы по умолчанию"
+                "a page taller than the default band"
             );
             assert_eq!(
                 list_spans(&doc, &page, &options).is_some(),
                 list,
-                "потоков {threads}, строк в полосе {band_rows}"
+                "threads {threads}, rows in a band {band_rows}"
             );
         }
     }
 
-    /// Высота полосы по умолчанию и выход не зависят от числа потоков (A10 брифа S1-36,
-    /// принцип 5): при T = 2, 4 и 8 полосы списка — по `list::band_rows` строк (последняя
-    /// — остаток), при T = 1 — запись сразу одной полосой (решение координатора, посадка 3,
-    /// дешёвые страницы); пластины и `Spent` (кроме `memory`) одни при T = 1, 2, 4 и 8.
+    /// The default band height and the output do not depend on the number of threads (A10 of the
+    /// brief S1-36, principle 5): at T = 2, 4 and 8 the list bands are `list::band_rows` rows each
+    /// (the last — the remainder), at T = 1 — a write at once by one band (the coordinator's
+    /// decision, part 3, cheap pages); the plates and `Spent` (except `memory`) are the same at T =
+    /// 1, 2, 4 and 8.
     #[test]
     fn default_bands_and_output_do_not_depend_on_threads() {
         let bytes = page_of(
@@ -2086,28 +2102,31 @@ mod tests {
         .unwrap();
         let page = doc.page(1).unwrap().unwrap();
         let rows = i64::from(crate::list::band_rows(2000, 4, Bits::Eight, false));
-        assert!(rows < 2000, "страница выше полосы по умолчанию");
+        assert!(rows < 2000, "a page taller than the default band");
         let mut want = None;
         for threads in [1, 2, 4, 8] {
             let mut options = Options::new(72);
             options.threads = threads;
             let spans = list_spans(&doc, &page, &options);
             if threads == 1 {
-                assert_eq!(spans, None, "один поток — запись сразу");
+                assert_eq!(spans, None, "one thread — writes at once");
             } else {
-                let spans = spans.expect("список полос");
+                let spans = spans.expect("band list");
                 assert!(
                     spans.iter().all(|&(a, b)| b - a == rows || b == 2000),
-                    "потоков {threads}: полосы {spans:?}, по умолчанию {rows} строк"
+                    "threads {threads}: bands {spans:?}, default {rows} rows"
                 );
             }
-            let rendered = crate::render(&doc, &page, &options).expect("рендер");
+            let rendered = crate::render(&doc, &page, &options).expect("render");
             let mut spent = rendered.spent;
             spent.memory = 0;
             let got = (rendered.plates, format!("{spent:?}"));
             match &want {
                 None => want = Some(got),
-                Some(w) => assert!(*w == got, "потоков {threads}: выход иной, чем при одном"),
+                Some(w) => assert!(
+                    *w == got,
+                    "threads {threads}: output differs from one thread"
+                ),
             }
         }
     }

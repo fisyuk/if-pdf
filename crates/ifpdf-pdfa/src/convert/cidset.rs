@@ -1,14 +1,13 @@
-//! Part 1 `CIDSet` built from the program (row 31; 6.3.5-3; S1-60 Т14): a subset CIDFont
-//! needs a `CIDSet` that identifies every CID of its program (ISO 19005-1, 6.3.5). The
-//! step makes a new stream with one bit per CID (ISO 32000-1, 9.8.3.3, Table 124: the
-//! high-order bit of the first byte is CID 0) and points the descriptor `/CIDSet` at it.
+//! Part 1 `CIDSet` built from the program (row 31; 6.3.5-3; S1-60 T14): a subset CIDFont needs a
+//! `CIDSet` that identifies every CID of its program (ISO 19005-1, 6.3.5). The step makes a new
+//! stream with one bit per CID (ISO 32000-1, 9.8.3.3, Table 124: the high-order bit of the first
+//! byte is CID 0) and points the descriptor `/CIDSet` at it.
 //!
-//! CIDs of the program, as the check reads them (`checks::fonts`): `CIDFontType2` — the
-//! CIDs whose `CIDToGIDMap` glyph is below `maxp` `numGlyphs`; a CID-keyed CFF —
-//! `ifpdf_font::probe::cids`. CID 0 (`.notdef`, present in every program) is set too. A
-//! program that does not read, gives no CIDs, or another program kind stays class
-//! `Cannot`. Part 1 `CharSet` stays class `Cannot`: `ifpdf-font` gives glyph names only
-//! through a `ifpdf_content::Font` (rollback 3).
+//! CIDs of the program, as the check reads them (`checks::fonts`): `CIDFontType2` — the CIDs whose
+//! `CIDToGIDMap` glyph is below `maxp` `numGlyphs`; a CID-keyed CFF — `ifpdf_font::probe::cids`.
+//! CID 0 (`.notdef`, present in every program) is set too. A program that does not read, gives no
+//! CIDs, or another program kind stays class `Cannot`. Part 1 `CharSet` stays class `Cannot`:
+//! `ifpdf-font` gives glyph names only through a `ifpdf_content::Font` (rollback 3).
 use std::collections::BTreeMap;
 
 use ifpdf_conform::Error;

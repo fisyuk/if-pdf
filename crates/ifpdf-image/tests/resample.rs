@@ -1,13 +1,15 @@
-//! Понижение разрешения (бриф S1-56, П1): размеры [`plan`] против выхода gs 10.08.0
-//! (`docs/tasks/S1-56/measurements.md` §1, §2, «Посадка 1, шаг 0»; `research/24` §10.4),
-//! отношения отсчётов [`Resampler`] без gs. Сверка отсчётов с gs — `tests/gs_fixtures.rs`.
+//! Downsampling (brief S1-56, P1): the sizes of [`plan`] against the gs 10.08.0 output
+//! (`docs/tasks/S1-56/measurements.md` §1, §2, 'Part 1, step 0'; `research/24` §10.4), the sample
+//! relations of [`Resampler`] without gs. The comparison of samples with gs is in
+//! `tests/gs_fixtures.rs`.
 
 use ifpdf_image::Limits;
 use ifpdf_image::resample::{Kind, Method, Resampler, Size, plan, ppi};
 
 const KINDS: [Kind; 3] = [Kind::Subsample, Kind::Average, Kind::Bicubic];
 
-/// Счётчик кучи своего потока: тесты идут в разных потоках и друг другу не мешают.
+/// The heap counter of the own thread: tests run in different threads and do not disturb each
+/// other.
 mod heap {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
@@ -56,7 +58,8 @@ mod heap {
         }
     }
 
-    /// Итог `f` и пик кучи потока за время `f` сверх кучи до него, байт.
+    /// The result of `f` and the heap peak of the thread during `f` above the heap before it,
+    /// bytes.
     pub fn peak<T>(f: impl FnOnce() -> T) -> (T, u64) {
         NOW.set(0);
         PEAK.set(0);
@@ -70,7 +73,7 @@ mod heap {
 #[global_allocator]
 static HEAP: heap::Count = heap::Count;
 
-/// Ширина выхода или `None` (не понижено).
+/// The output width or `None` (not downsampled).
 fn width(w: u32, h: u32, matrix: [f64; 6], target: f64, threshold: f64, kind: Kind) -> Option<u32> {
     plan(w, h, ppi(matrix, w, h), target, threshold, kind).map(|s| s.width)
 }
@@ -79,7 +82,8 @@ fn square(side: f64) -> [f64; 6] {
     [side, 0.0, 0.0, side, 100.0, 100.0]
 }
 
-/// М§1: RGB 300×300 в 100 pt (216 ppi), порог 1,5; столбцы — Subsample, Average, Bicubic.
+/// M§1: RGB 300×300 in 100 pt (216 ppi), threshold 1.5; the columns are Subsample, Average,
+/// Bicubic.
 #[test]
 fn sizes_measurement_1() {
     let table: [(f64, [Option<u32>; 3]); 11] = [
@@ -100,11 +104,11 @@ fn sizes_measurement_1() {
             assert_eq!(
                 width(300, 300, square(100.0), target, 1.5, kind),
                 want,
-                "цель {target}, {kind:?}"
+                "target {target}, {kind:?}"
             );
         }
     }
-    // 290, 299, 310 отсчётов в 100 pt до 72 (f 2,9; 2,99; 3,1).
+    // 290, 299, 310 samples in 100 pt down to 72 (f 2.9; 2.99; 3.1).
     for (w, block, bicubic) in [(290, 96, 100), (299, 99, 100), (310, 103, 100)] {
         for kind in [Kind::Subsample, Kind::Average] {
             assert_eq!(
@@ -121,9 +125,9 @@ fn sizes_measurement_1() {
     }
 }
 
-/// Порог: у gs f = 216/72 из матрицы — 2,9999999999999996, поэтому порог 3,0 не
-/// понижает, 1,0 и 2,0 понижают (М§1); порог нестрогий (§10.4): ровно 2,0 при пороге
-/// 2,0 понижается (10 отсчётов в 5 pt — 144 ppi, цель 72).
+/// The threshold: in gs f = 216/72 from the matrix is 2.9999999999999996, so the threshold 3.0 does
+/// not downsample, 1.0 and 2.0 do (M§1); the threshold is non-strict (§10.4): exactly 2.0 at
+/// threshold 2.0 downsamples (10 samples in 5 pt is 144 ppi, target 72).
 #[test]
 fn threshold() {
     for kind in KINDS {
@@ -147,7 +151,7 @@ fn threshold() {
             Some(5),
             "{kind:?}"
         );
-        // Порог 0,5 при цели 300 (f = 0,72): повышения нет.
+        // Threshold 0.5 at target 300 (f = 0.72): no upsampling.
         assert_eq!(
             width(300, 300, square(100.0), 300.0, 0.5, kind),
             None,
@@ -156,7 +160,8 @@ fn threshold() {
     }
 }
 
-/// М§2: разрешение рисования — меньшая ось, поворот не влияет, сдвиг — через длины осей.
+/// M§2: the drawing resolution is the smaller axis, rotation does not matter, a shift goes through
+/// the axis lengths.
 #[test]
 fn sizes_measurement_2() {
     let average = |matrix: [f64; 6], w: u32, h: u32| {
@@ -178,12 +183,13 @@ fn sizes_measurement_2() {
         average([100.0, 0.0, 50.0, 100.0, 0.0, 0.0], 300, 300),
         Some((111, 111))
     );
-    // Форма с /Matrix [0.5 0 0 0.5 0 0] и изображение 200 pt формы — итоговая матрица 100 pt.
+    // A form with /Matrix [0.5 0 0 0.5 0 0] and a 200 pt image of the form: the final matrix is 100
+    // pt.
     assert_eq!(average(square(100.0), 300, 300), Some((100, 100)));
 }
 
-/// Шаг 0 П1: |f − round f| ровно 0,1 (W отсчётов в 72 pt, цель 100): 1,9 — не округлено
-/// («старый бикубический», 100), 2,1; 2,9; 3,1; 3,9; 4,1 — округлено.
+/// Step 0 of P1: |f − round f| exactly 0.1 (W samples in 72 pt, target 100): 1.9 is not rounded
+/// ('old bicubic', 100), 2.1; 2.9; 3.1; 3.9; 4.1 are rounded.
 #[test]
 fn rounding_boundary() {
     let matrix = [72.0, 0.0, 0.0, 1.0, 100.0, 100.0];
@@ -196,15 +202,15 @@ fn rounding_boundary() {
         (410, 102),
     ] {
         for kind in [Kind::Subsample, Kind::Average] {
-            let size = plan(w, 8, ppi(matrix, w, 8), 100.0, 1.5, kind).expect("понижается");
+            let size = plan(w, 8, ppi(matrix, w, 8), 100.0, 1.5, kind).expect("is downsampled");
             assert_eq!(size.width, want, "W = {w}, {kind:?}");
         }
     }
 }
 
-/// Шаг 0 П1, порог 1,0 и f = 1,04 (серое 104×104 в 72 pt, цель 100): Subsample и Average —
-/// понижение с k = 1 и прежним размером (gs переписал изображение, отсчёты равны входу;
-/// решение координатора по §10.12, п. 2), Bicubic — 100×100.
+/// Step 0 of P1, threshold 1.0 and f = 1.04 (gray 104×104 in 72 pt, target 100): Subsample and
+/// Average downsample with k = 1 and the former size (gs rewrote the image, the samples equal the
+/// input; coordinator decision on §10.12, item 2), Bicubic is 100×100.
 #[test]
 fn factor_rounded_to_one() {
     let matrix = square(72.0);
@@ -220,12 +226,12 @@ fn factor_rounded_to_one() {
     assert_eq!((size.width, size.height), (100, 100));
 }
 
-/// §10.4: f > W или f > H — не понижать (2×40 при f = 3); «старый бикубический» при W или
-/// H < 4 не запускается — прежний размер (3×40 при f = 2,5); 1 бит и Indexed (`Pick`) —
-/// множитель округляется при любой дробной части.
+/// §10.4: f > W or f > H: do not downsample (2×40 at f = 3); the 'old bicubic' does not start at W
+/// or H < 4: the former size (3×40 at f = 2.5); 1 bit and Indexed (`Pick`): the factor is rounded
+/// for any fractional part.
 #[test]
 fn edges() {
-    // 2×40 при f = 3: 216 ppi по обеим осям.
+    // 2×40 at f = 3: 216 ppi on both axes.
     let narrow = [2.0 * 72.0 / 216.0, 0.0, 0.0, 40.0 * 72.0 / 216.0, 0.0, 0.0];
     for kind in KINDS {
         assert_eq!(
@@ -240,7 +246,7 @@ fn edges() {
         (size.width, size.height, size.method),
         (3, 40, Method::Aborted)
     );
-    // 300 в 100 pt до 90 (f = 2,4): Pick — k = 2, Average — «старый бикубический».
+    // 300 in 100 pt down to 90 (f = 2.4): Pick is k = 2, Average is the 'old bicubic'.
     let pick = plan(
         300,
         300,
@@ -260,28 +266,28 @@ fn edges() {
         Kind::Average,
     )
     .expect("Cubic");
-    // trunc(f32(300) / f32(2,3999999999999995)) = 124 (§10.4, п. 5).
+    // trunc(f32(300) / f32(2.3999999999999995)) = 124 (§10.4, item 5).
     assert_eq!(avg.width, 124);
     assert!(matches!(avg.method, Method::Cubic(f) if (f - 2.4).abs() < 1e-5));
 }
 
-/// Изображение `w × h`, n компонент по 8 бит, через [`Resampler`].
+/// An image `w × h`, n components of 8 bits each, through [`Resampler`].
 fn run(pixels: &[u8], w: u32, h: u32, n: u8, bits: u8, size: &Size, depth: Option<u8>) -> Vec<u8> {
     let mut resampler =
-        Resampler::new(w, h, n, bits, size, depth, &Limits::default()).expect("фильтр");
+        Resampler::new(w, h, n, bits, size, depth, &Limits::default()).expect("filter");
     let row = (w as usize * usize::from(n) * usize::from(bits)).div_ceil(8);
     let mut out = Vec::new();
     for line in pixels.chunks(row) {
         resampler
             .push(line, &mut |_, r| out.extend_from_slice(r))
-            .expect("строка");
+            .expect("row");
     }
-    resampler.finish().expect("все строки");
+    resampler.finish().expect("all rows");
     out
 }
 
 fn sized(w: u32, h: u32, factor: f64, kind: Kind) -> Size {
-    // Цель 72, ppi = 72·factor: матрица w/factor pt.
+    // Target 72, ppi = 72·factor: the matrix is w/factor pt.
     let matrix = [
         f64::from(w) / factor,
         0.0,
@@ -290,14 +296,14 @@ fn sized(w: u32, h: u32, factor: f64, kind: Kind) -> Size {
         0.0,
         0.0,
     ];
-    plan(w, h, ppi(matrix, w, h), 72.0, 1.0, kind).expect("понижается")
+    plan(w, h, ppi(matrix, w, h), 72.0, 1.0, kind).expect("is downsampled")
 }
 
-/// Постоянное изображение остаётся тем же постоянным у Subsample и Average при всех
-/// множителях (и у «старого бикубического»). У Bicubic 8 бит — не дальше уровня: веса
-/// gs с множителями 255/256 и 256/255 (§10.7) дают 128 → 129, как gs 10.08.0 (фикстуры
-/// `const128_12_Bicubic_t1.5.fix` и `const128_17.5_Bicubic_t1.5.fix` — отсчёты 129).
-/// 16 бит — постоянное у всех типов.
+/// A constant image stays the same constant for Subsample and Average at all factors (and for the
+/// 'old bicubic'). For 8-bit Bicubic it stays within one level: the gs weights with the factors
+/// 255/256 and 256/255 (§10.7) give 128 → 129, as gs 10.08.0 does (fixtures
+/// `const128_12_Bicubic_t1.5.fix` and `const128_17.5_Bicubic_t1.5.fix`: samples 129). 16 bits is
+/// constant for all types.
 #[test]
 fn constant_stays() {
     for kind in KINDS {
@@ -321,14 +327,14 @@ fn constant_stays() {
             let out = run(&input, 37, 29, 1, 16, &size, None);
             assert!(
                 out.chunks(2).all(|p| p == value.to_be_bytes()),
-                "16 бит {kind:?} f {factor}"
+                "16 bits {kind:?} f {factor}"
             );
         }
     }
 }
 
-/// Average при целом f — ⌊сумма блока / f²⌋; Subsample — отсчёт ⌊f/2⌋ блока (изображение с
-/// кодом позиции); 16 бит — те же правила.
+/// Average at an integer f is ⌊block sum / f²⌋; Subsample is the sample ⌊f/2⌋ of the block (an
+/// image with a position code); 16 bits follow the same rules.
 #[test]
 fn block_rules() {
     let (w, h) = (23u32, 17u32);
@@ -350,7 +356,7 @@ fn block_rules() {
                 let src = code(k * i + k / 2, k * j + k / 2);
                 assert_eq!(out[at], src, "Subsample k {k} ({i}, {j})");
                 let v16 = u16::from_be_bytes([out16[2 * at], out16[2 * at + 1]]);
-                assert_eq!(v16, u16::from(src) * 256 + 3, "Subsample 16 бит k {k}");
+                assert_eq!(v16, u16::from(src) * 256 + 3, "Subsample 16 bits k {k}");
             }
         }
         let size = sized(w, h, f64::from(k), Kind::Average);
@@ -368,13 +374,14 @@ fn block_rules() {
                     "Average k {k} ({i}, {j})"
                 );
                 let v16 = u16::from_be_bytes([out16[2 * at], out16[2 * at + 1]]);
-                assert_eq!(u32::from(v16), sum16 / (k * k), "Average 16 бит k {k}");
+                assert_eq!(u32::from(v16), sum16 / (k * k), "Average 16 bits k {k}");
             }
         }
     }
 }
 
-/// `Pick` у 1, 2, 4 бит берёт отсчёт блока без растяжения: индексы и биты те же.
+/// `Pick` at 1, 2, 4 bits takes the block sample without stretching: the indices and bits are the
+/// same.
 #[test]
 fn pick_keeps_samples() {
     for bits in [1u8, 2, 4, 8] {
@@ -400,13 +407,14 @@ fn pick_keeps_samples() {
                 let bit = i as usize * usize::from(bits);
                 let byte = out[j as usize * row + bit / 8];
                 let got = u32::from(byte >> (8 - usize::from(bits) - bit % 8)) & max;
-                assert_eq!(got, value(2 * i + 1, 2 * j + 1), "{bits} бит ({i}, {j})");
+                assert_eq!(got, value(2 * i + 1, 2 * j + 1), "{bits} bits ({i}, {j})");
             }
         }
     }
 }
 
-/// Пределы: окно и веса считаются до выделения; f = 1000 — время и память в пределах.
+/// Limits: the window and the weights are computed before allocation; f = 1000: time and memory
+/// within the limits.
 #[test]
 fn limits() {
     let small = Limits {
@@ -420,13 +428,13 @@ fn limits() {
         let size = sized(3000, 3000, 1000.0, kind);
         let started = std::time::Instant::now();
         let mut resampler =
-            Resampler::new(3000, 3000, 1, 8, &size, None, &Limits::default()).expect("фильтр");
+            Resampler::new(3000, 3000, 1, 8, &size, None, &Limits::default()).expect("filter");
         let row = vec![200u8; 3000];
         let mut rows = 0;
         for _ in 0..3000 {
-            resampler.push(&row, &mut |_, _| rows += 1).expect("строка");
+            resampler.push(&row, &mut |_, _| rows += 1).expect("row");
         }
-        resampler.finish().expect("все строки");
+        resampler.finish().expect("all rows");
         assert_eq!(rows, 3, "{kind:?}");
         assert!(
             started.elapsed().as_secs() < 20,
@@ -436,9 +444,9 @@ fn limits() {
     }
 }
 
-/// Окно строк не растёт с множителем: наибольшая память окна за прогон не больше той, что
-/// проверил предел при создании («старый бикубический» и Bicubic при F = 50,5), а предел
-/// на байт меньше — отказ до выделения.
+/// The row window does not grow with the factor: the largest window memory over the run is at most
+/// what the limit checked at creation ('old bicubic' and Bicubic at F = 50.5), and a limit one byte
+/// lower is a refusal before allocation.
 #[test]
 fn window_memory_bounded() {
     for kind in [Kind::Average, Kind::Bicubic] {
@@ -447,18 +455,18 @@ fn window_memory_bounded() {
             assert!(matches!(size.method, Method::Cubic(_)), "{:?}", size.method);
         }
         let mut resampler =
-            Resampler::new(2000, 2000, 1, 8, &size, None, &Limits::default()).expect("фильтр");
+            Resampler::new(2000, 2000, 1, 8, &size, None, &Limits::default()).expect("filter");
         let budget = resampler.budget();
         let row = vec![90u8; 2000];
         let mut peak = 0;
         for _ in 0..2000 {
-            resampler.push(&row, &mut |_, _| {}).expect("строка");
+            resampler.push(&row, &mut |_, _| {}).expect("row");
             peak = peak.max(resampler.memory());
         }
-        resampler.finish().expect("все строки");
+        resampler.finish().expect("all rows");
         assert!(
             peak > 0 && peak <= budget,
-            "{kind:?}: пик {peak}, предел {budget}"
+            "{kind:?}: peak {peak}, limit {budget}"
         );
         let tight = Limits {
             image_bytes: 1 << 30,
@@ -474,8 +482,7 @@ fn window_memory_bounded() {
     }
 }
 
-/// Наименьший `codec_memory`, при котором [`Resampler::new`] проходит, — память, которую
-/// он проверил.
+/// The smallest `codec_memory` at which [`Resampler::new`] passes is the memory it checked.
 fn checked(w: u32, h: u32, n: u8, bits: u8, size: &Size) -> u64 {
     let (mut lo, mut hi) = (0u64, 1u64 << 40);
     while lo < hi {
@@ -493,10 +500,10 @@ fn checked(w: u32, h: u32, n: u8, bits: u8, size: &Size) -> u64 {
     lo
 }
 
-/// Вся куча прогона (создание, все строки, конец) не больше памяти, которую проверил
-/// предел при создании; при пределе ниже неё — отказ, и куча до отказа не больше предела
-/// (веса Bicubic по x и по y вместе). Случаи — проба ревью диффа П1 (М1): все типы,
-/// большой F, широкие строки, 8 и 16 бит, 1, 3, 4 компоненты.
+/// The whole heap of the run (creation, all rows, the end) is at most the memory the limit checked
+/// at creation; with a limit below it, a refusal, and the heap before the refusal is at most the
+/// limit (the Bicubic weights by x and by y together). The cases are a probe of the diff review of
+/// P1 (M1): all types, a large F, wide rows, 8 and 16 bits, 1, 3, 4 components.
 #[test]
 fn heap_within_checked_memory() {
     let cases: [(u32, u32, u8, u8, f64, Kind); 8] = [
@@ -520,22 +527,20 @@ fn heap_within_checked_memory() {
         let line = vec![123u8; (w as usize * usize::from(n) * usize::from(bits)).div_ceil(8)];
         let (rows, peak) = heap::peak(|| {
             let mut resampler =
-                Resampler::new(w, h, n, bits, &size, None, &limits).expect("фильтр");
+                Resampler::new(w, h, n, bits, &size, None, &limits).expect("filter");
             let mut rows = 0;
             for _ in 0..h {
-                resampler
-                    .push(&line, &mut |_, _| rows += 1)
-                    .expect("строка");
+                resampler.push(&line, &mut |_, _| rows += 1).expect("row");
             }
-            resampler.finish().expect("все строки");
+            resampler.finish().expect("all rows");
             rows
         });
         assert_eq!(rows, size.height, "{what}");
         println!(
-            "{what}: {:?}, пик кучи {peak}, проверено {need}",
+            "{what}: {:?}, heap peak {peak}, checked {need}",
             size.method
         );
-        assert!(peak <= need, "{what}: пик кучи {peak} > проверено {need}");
+        assert!(peak <= need, "{what}: heap peak {peak} > checked {need}");
         for part in [1, 2, 3, 4, 5, 6, 7] {
             let tight = Limits {
                 image_bytes: 1 << 40,
@@ -545,20 +550,20 @@ fn heap_within_checked_memory() {
                 heap::peak(|| Resampler::new(w, h, n, bits, &size, None, &tight).map(|_| ()));
             assert!(
                 matches!(result, Err(ifpdf_image::Error::Limit { .. })),
-                "{what}: предел {}",
+                "{what}: limit {}",
                 tight.codec_memory
             );
             assert!(
                 peak <= tight.codec_memory,
-                "{what}: до отказа куча {peak} > предел {}",
+                "{what}: heap before the refusal {peak} > limit {}",
                 tight.codec_memory
             );
         }
     }
 }
 
-/// `Size`, собранный вызывающим с блоком 0 или множителем не из [1, ∞), — ошибка
-/// `Resampler::new`, а не паника в `push` и не выход (ревью диффа П1, М8).
+/// A `Size` assembled by the caller with block 0 or a factor not in [1, ∞) is an error of
+/// `Resampler::new`, not a panic in `push` and not an output (diff review of P1, M8).
 #[test]
 fn bad_size_refused() {
     for method in [
@@ -590,7 +595,7 @@ fn bad_size_refused() {
     }
 }
 
-/// Бомба: изображение 2³¹ отсчётов — отказ пределом `image_bytes` до выделения.
+/// A bomb: an image of 2³¹ samples is refused by the `image_bytes` limit before allocation.
 #[test]
 fn bomb_refused_before_allocation() {
     for kind in [Kind::Average, Kind::Bicubic, Kind::Subsample] {

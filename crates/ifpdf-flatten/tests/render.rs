@@ -1,5 +1,5 @@
-//! Посадка П2 (бриф S1-59, «Проверки»): `Annotations::Render`, `unavailable`, слои и
-//! структура. (а) при `Render`, «без двойной печати», (б) и нетронутое — `common::flattened`.
+//! Landing P2 (brief S1-59, 'Checks'): `Annotations::Render`, `unavailable`, layers and structure.
+//! (a) with `Render`, 'no double printing', (b) and untouched — `common::flattened`.
 mod common;
 
 use common::{changed, flattened, flattened_with, id, obj, open, params, refused, saved};
@@ -8,7 +8,7 @@ use ifpdf_flatten::{AnnotRef, Annotations, Flatten, Report, error};
 use ifpdf_model::{Document, Name, Object};
 
 const ALPHA: &str = "<< /Type /ExtGState /ca 0.5 /CA 0.5 >>";
-/// Процесс и прозрачный прямоугольник (`/G` — объект 5).
+/// Process and a transparent rectangle (`/G` — object 5).
 const PAINT: &str = "0.2 0.4 0 0 k 0 0 100 100 re f /G gs 0 0 0.7 0.1 k 5 5 40 40 re f";
 const OPAQUE: &str = "0.2 0.4 0 0 k 0 0 100 100 re f";
 
@@ -18,16 +18,16 @@ fn render() -> Flatten {
     flatten
 }
 
-/// `Render` при заданном разрешении (бриф, «Проверки»: 72 и 150 dpi).
+/// `Render` at a given resolution (brief, 'Checks': 72 and 150 dpi).
 fn render_at(dpi: u32) -> Flatten {
     let mut flatten = render();
     flatten.dpi = dpi;
     flatten
 }
 
-/// Одна страница 100×100: каталог 1 (`catalog` — доп. ключи), дерево 2, страница 3
-/// (`resources` — доп. ключи `/Resources` рядом с `/ExtGState << /G 5 0 R >>`, `page` — доп.
-/// ключи), содержимое 4, `ALPHA` — 5, `rest` — с 6.
+/// One 100×100 page: catalog 1 (`catalog` — extra keys), tree 2, page 3 (`resources` — extra
+/// `/Resources` keys next to `/ExtGState << /G 5 0 R >>`, `page` — extra keys), content 4, `ALPHA`
+/// — 5, `rest` — from 6.
 fn doc(
     catalog: &str,
     resources: &str,
@@ -50,7 +50,7 @@ fn doc(
     objects
 }
 
-/// Непрозрачный вид 20×20.
+/// An opaque 20×20 appearance.
 fn view() -> Vec<u8> {
     stream_object(
         b"0 0 1 0 k 0 0 20 20 re f",
@@ -58,7 +58,7 @@ fn view() -> Vec<u8> {
     )
 }
 
-/// Прозрачный вид 20×20.
+/// A transparent 20×20 appearance.
 fn view_alpha() -> Vec<u8> {
     stream_object(
         b"/H gs 0 0 1 0 k 0 0 20 20 re f",
@@ -80,7 +80,7 @@ fn at(index: usize, num: Option<u32>) -> AnnotRef {
 }
 
 fn annots(doc: &Document, page: usize) -> Option<Object> {
-    let page = doc.page(page).expect("стр.").expect("читается");
+    let page = doc.page(page).expect("page").expect("is readable");
     page.dict().get(b"Annots").cloned()
 }
 
@@ -96,8 +96,9 @@ fn codes(report: &Report, code: &str) -> usize {
 
 #[test]
 fn printed_annotation_is_rendered_and_dropped() {
-    // `/F 4` — впечатана и снята; `/F 0`, `/F 6` и `Link` без вида с рамкой 0 — остаются,
-    // словари не тронуты (нейтрализации нет: `flattened` проверяет изменённые объекты).
+    // `/F 4` — stamped in and removed; `/F 0`, `/F 6` and `Link` without an appearance with border
+    // 0 — stay, the dictionaries are not touched (there is no neutralization: `flattened` checks
+    // the changed objects).
     let objects = doc(
         "",
         "",
@@ -123,14 +124,14 @@ fn printed_annotation_is_rendered_and_dropped() {
 
 #[test]
 fn self_drawn_views_are_refused_by_render() {
-    // Р4: свой вид gs («R11+») — `flatten.render`, документ прежний.
+    // R4: gs's own appearance ('R11+') — `flatten.render`, the document as before.
     let link = obj("<< /Type /Annot /Subtype /Link /Rect [60 60 90 90] /F 4 >>");
     let popup = obj("<< /Type /Annot /Subtype /Popup /Rect [60 60 90 90] /Open true /F 4 >>");
     for annotation in [link, popup] {
         let objects = doc("", "", "/Annots [6 0 R]", PAINT, vec![annotation]);
         assert_eq!(refused(&objects, &render()).code, error::RENDER);
     }
-    // Файл 2.0: `/CA` словаря нарисованной аннотации.
+    // A 2.0 file: the `/CA` of a drawn annotation's dictionary.
     let objects = doc(
         "/Version /2.0",
         "",
@@ -146,8 +147,8 @@ fn self_drawn_views_are_refused_by_render() {
 
 #[test]
 fn closed_popup_goes_with_its_markup() {
-    // Разметка `/F 4` и её закрытая всплывающая — обе сняты; недостижимое уходит при
-    // записи (файл без структуры и `/IRT`).
+    // A markup `/F 4` and its closed popup — both removed; the unreachable goes away at writing (a
+    // file without structure and `/IRT`).
     let objects = doc(
         "",
         "",
@@ -163,11 +164,11 @@ fn closed_popup_goes_with_its_markup() {
         let (report, output) = flattened(&objects, &render_at(dpi));
         assert_eq!(report.pages[0].rendered_annotations, vec![at(0, Some(6))]);
         assert_eq!(report.pages[0].rendered_popups, vec![at(1, Some(8))]);
-        assert_eq!(annots(&output, 1), None, "пустой /Annots убран");
+        assert_eq!(annots(&output, 1), None, "empty /Annots is removed");
         for num in [6, 7, 8] {
             assert!(
-                output.get(id(num)).expect("чтение").is_none(),
-                "объект {num}, {dpi} dpi"
+                output.get(id(num)).expect("reading").is_none(),
+                "object {num}, {dpi} dpi"
             );
         }
     }
@@ -175,8 +176,8 @@ fn closed_popup_goes_with_its_markup() {
 
 #[test]
 fn drawn_popup_of_dropped_markup_is_only_dropped() {
-    // Родитель снят П1а (непечатный, вид прозрачен), его нарисованная всплывающая — с ним,
-    // только в `dropped_annotations` (Р8).
+    // The parent is removed by P1a (not printed, the appearance is transparent), its drawn popup —
+    // with it, only in `dropped_annotations` (R8).
     let objects = doc(
         "",
         "",
@@ -204,8 +205,8 @@ fn drawn_popup_of_dropped_markup_is_only_dropped() {
 
 #[test]
 fn drawn_popup_of_kept_markup_is_unlinked() {
-    // П4, D5: the painted popup goes into the raster and leaves `/Annots`; its markup
-    // (`/F 0`, opaque view) stays and loses `/Popup`; other keys of the parent stay.
+    // P4, D5: the painted popup goes into the raster and leaves `/Annots`; its markup (`/F 0`,
+    // opaque view) stays and loses `/Popup`; other keys of the parent stay.
     let objects = doc(
         "",
         "",
@@ -236,9 +237,9 @@ fn drawn_popup_of_kept_markup_is_unlinked() {
 
 #[test]
 fn popup_of_rendered_markup_is_unlinked_from_other_markup() {
-    // П4, D5, D7: two markups share popup 8 by `/Popup`. Markup 6 is painted, so its popup
-    // leaves with it (`RenderedPopup`) and goes to `unlink`; markup 9 (`/F 0`, opaque view)
-    // stays and loses `/Popup`, its other keys stay.
+    // P4, D5, D7: two markups share popup 8 by `/Popup`. Markup 6 is painted, so its popup leaves
+    // with it (`RenderedPopup`) and goes to `unlink`; markup 9 (`/F 0`, opaque view) stays and
+    // loses `/Popup`, its other keys stay.
     let objects = doc(
         "",
         "",
@@ -271,7 +272,7 @@ fn annotation_in_hidden_layer_stays() {
     let catalog = "/OCProperties << /OCGs [8 0 R] /D << /OFF [8 0 R] >> >>";
     let ocg = obj("<< /Type /OCG /Name (x) >>");
     let annotation = square("10 10 30 30", "/F 4 /OC 8 0 R /AP << /N 7 0 R >>");
-    // Вид непрозрачен: осталась, не тронута, без `flatten.layers`.
+    // The appearance is opaque: it stayed, not touched, without `flatten.layers`.
     let objects = doc(
         catalog,
         "",
@@ -284,7 +285,8 @@ fn annotation_in_hidden_layer_stays() {
     assert!(report.neutralized.is_empty());
     assert_eq!(codes(&report, error::LAYERS), 0);
     assert_eq!(annots(&output, 1), refs(&[6]));
-    // Вид прозрачен: осталась, вид нейтрализован, `flatten.layers` (П1а).
+    // The appearance is transparent: it stayed, the appearance is neutralized, `flatten.layers`
+    // (P1a).
     let objects = doc(
         catalog,
         "",
@@ -317,8 +319,8 @@ fn direct_annotation_is_dropped_without_number() {
     assert_eq!(report.pages[0].rendered_annotations, vec![at(0, None)]);
 }
 
-/// Две страницы с общим косвенным `/Annots` 7: стр. 1 (3) — содержимое 4 `first`, стр. 2
-/// (6) — содержимое 9 `OPAQUE`; в массиве — косвенная 8 и прямой словарь `direct`; вид — 10.
+/// Two pages with a common indirect `/Annots` 7: p. 1 (3) — content 4 `first`, p. 2 (6) — content 9
+/// `OPAQUE`; in the array — an indirect 8 and a direct dictionary `direct`; the appearance — 10.
 fn shared(first: &str, direct: &str) -> Vec<Vec<u8>> {
     vec![
         obj("<< /Type /Catalog /Pages 2 0 R >>"),
@@ -343,8 +345,8 @@ fn shared(first: &str, direct: &str) -> Vec<Vec<u8>> {
 
 #[test]
 fn shared_annots_array_of_other_page_is_untouched() {
-    // Общий косвенный `/Annots` сводимой и несводимой страниц: сводимая получает свой
-    // массив, массив несводимой — байт в байт (`flattened`: объект 7 не изменён).
+    // A common indirect `/Annots` of a page to flatten and one not to flatten: the former gets its
+    // own array, the array of the latter — byte for byte (`flattened`: object 7 is not changed).
     let objects = shared(PAINT, "/F 4 /AP << /N 10 0 R >>");
     let (report, output) = flattened(&objects, &render());
     assert_eq!(
@@ -357,11 +359,13 @@ fn shared_annots_array_of_other_page_is_untouched() {
 
 #[test]
 fn shared_annots_array_kept_by_other_page_is_edited_in_place() {
-    // Р9: ветка `kept` в `move_to_pages` — прямой словарь с `/CA` снят со сводимой
-    // страницы и остался на несводимой: его правка — в самом массиве 7, его держит стр. 2.
+    // R9: the `kept` branch in `move_to_pages` — a direct dictionary with `/CA` was removed from
+    // the page to flatten and stayed on the other one: its edit is in the array 7 itself, which p.
+    // 2 holds.
     let objects = shared(PAINT, "/F 4 /CA 0.5 /AP << /N 10 0 R >>");
     let mut doc = open(&objects);
-    let report = ifpdf_flatten::flatten(&mut doc, &render(), &common::limits()).expect("сведение");
+    let report =
+        ifpdf_flatten::flatten(&mut doc, &render(), &common::limits()).expect("flattening");
     assert!(report.neutralized.contains(&(id(7), Name::new("CA"))));
     assert!(changed(&doc).contains(&id(7)));
     let output = saved(&doc);
@@ -371,7 +375,7 @@ fn shared_annots_array_kept_by_other_page_is_edited_in_place() {
 
 #[test]
 fn shared_annots_array_with_direct_dict_has_own_text() {
-    // Р9: один массив `/Annots` у двух несводимых страниц с прямым словарём — свой текст.
+    // R9: one `/Annots` array in two pages not to flatten with a direct dictionary — its own text.
     let objects = shared(OPAQUE, "/F 4 /CA 0.5 /AP << /N 10 0 R >>");
     let error = refused(&objects, &params());
     assert_eq!(error.code, error::NOT_READY);
@@ -405,9 +409,8 @@ fn key_of(doc: &Document, num: u32, key: &str) -> Option<Object> {
 
 #[test]
 fn drawn_widget_leaves_with_its_field() {
-    // П4, D7: painted widgets go into the raster and leave `/Annots` and the field tree;
-    // `/Fields` is emptied, so `/AcroForm` leaves the catalog (gs, `measurements.md` §3,
-    // case `widget`).
+    // P4, D7: painted widgets go into the raster and leave `/Annots` and the field tree; `/Fields`
+    // is emptied, so `/AcroForm` leaves the catalog (gs, `measurements.md` §3, case `widget`).
     let objects = doc(
         "/AcroForm << /Fields [6 0 R 8 0 R] >>",
         "",
@@ -603,7 +606,7 @@ fn forced_page_drops_printed_annotation() {
     assert_eq!(report.pages[0].rendered_annotations, vec![at(0, Some(6))]);
 }
 
-/// Separation `name` с запасным DeviceCMYK.
+/// Separation `name` with alternate DeviceCMYK.
 fn separation(name: &str) -> String {
     format!(
         "[/Separation /{name} /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
@@ -613,8 +616,8 @@ fn separation(name: &str) -> String {
 
 #[test]
 fn spot_only_in_annotation_view_is_a_channel() {
-    // Перепись — с аннотациями (Р1): плашка вида — канал DeviceN; ёмкости нет —
-    // `flatten.spots` до рендера.
+    // The census — with annotations (R1): the appearance's spot colourant is a DeviceN channel; no
+    // capacity — `flatten.spots` before the render.
     let spot_view = stream_object(
         b"/S cs 1 scn 0 0 20 20 re f",
         &format!(
@@ -635,8 +638,9 @@ fn spot_only_in_annotation_view_is_a_channel() {
     let mut flatten = render();
     flatten.max_channels = 4;
     assert_eq!(refused(&objects, &flatten).code, error::SPOTS);
-    // Отказ — переписью до рендера: рендер отказал бы своим кодом на `Link` без вида
-    // (Р4), перепись без аннотаций пропустила бы плашку.
+    // The refusal is by the census before the render: the render would refuse with its own code on
+    // a `Link` without an appearance (R4), the census without annotations would miss the spot
+    // colourant.
     let mut objects = objects;
     objects[2] = String::from_utf8(objects[2].clone())
         .expect("utf-8")
@@ -650,9 +654,9 @@ fn spot_only_in_annotation_view_is_a_channel() {
 
 #[test]
 fn unavailable_spots_go_through_alternate() {
-    // [S] при плашках S и T: каналы CMYK и T, (а) — против исходника с [S]; краска списка,
-    // которой нет на странице (U), в отчёт не попадает; несводимая стр. 2 с S — байт в
-    // байт (`flattened`).
+    // [S] with spot colourants S and T: channels CMYK and T, (a) — against the source with [S]; a
+    // colourant of the list that is not on the page (U) does not get into the report; the page 2
+    // not to flatten with S — byte for byte (`flattened`).
     let colors = format!(
         "/ColorSpace << /S {} /T {} >>",
         separation("S"),
@@ -688,8 +692,8 @@ fn unavailable_spots_go_through_alternate() {
 
 #[test]
 fn unavailable_spots_are_not_counted() {
-    // 5 плашек, 2 в списке, `max_channels` 7 — DeviceN из 7 каналов; без списка —
-    // `flatten.spots`.
+    // 5 spot colourants, 2 in the list, `max_channels` 7 — a DeviceN of 7 channels; without the
+    // list — `flatten.spots`.
     let names = ["A", "B", "C", "D", "E"];
     let colors: String = names
         .iter()
@@ -719,7 +723,7 @@ fn unavailable_spots_are_not_counted() {
     assert_eq!(report.pages[0].unavailable.len(), 2);
 }
 
-/// Страница со слоями: `/a` выключен, `/b` включён (OCG 6 и 7); `rest` — с 8.
+/// A page with layers: `/a` is off, `/b` is on (OCG 6 and 7); `rest` — from 8.
 fn layered(content: &str, page: &str, rest: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
     let mut objects = vec![
         obj("<< /Type /OCG /Name (a) >>"),
@@ -737,8 +741,8 @@ fn layered(content: &str, page: &str, rest: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
 
 #[test]
 fn layers_on_flattened_page_are_reported() {
-    // Р6: `/OFF` — `flatten.layers`, в растре его нет (по (а)); только `/ON` — тоже; без
-    // `/OC` — нет. `/OCProperties` не тронуты (`flattened`: каталог не изменён).
+    // R6: `/OFF` — `flatten.layers`, it is not in the raster (by (a)); only `/ON` — too; without
+    // `/OC` — no. `/OCProperties` is not touched (`flattened`: the catalog is not changed).
     for (content, expected) in [
         (
             format!("{PAINT} /OC /a BDC 0 0 1 0 k 60 60 20 20 re f EMC"),
@@ -759,8 +763,8 @@ fn layers_on_flattened_page_are_reported() {
             );
         }
     }
-    // `Keep`: слой в содержимом — `flatten.layers`; слой только в виде аннотации — нет
-    // (вид не в растре), при `Render` — есть.
+    // `Keep`: a layer in the content — `flatten.layers`; a layer only in an annotation appearance —
+    // no (the appearance is not in the raster), with `Render` — yes.
     let content = format!("{PAINT} /OC /b BDC 0 0 1 0 k 60 60 20 20 re f EMC");
     let (report, _) = flattened(&layered(&content, "", Vec::new()), &params());
     assert_eq!(codes(&report, error::LAYERS), 1);
@@ -781,8 +785,8 @@ fn layers_on_flattened_page_are_reported() {
     assert_eq!(codes(&report, error::LAYERS), 0, "Keep");
     let (report, _) = flattened(&objects, &render());
     assert_eq!(codes(&report, error::LAYERS), 1, "Render");
-    // Нарисованная аннотация с `/OC` словаря на включённый слой: при `Render` — есть
-    // (ревью диффа П2, п. 3).
+    // A drawn annotation with `/OC` of the dictionary on an enabled layer: with `Render` — yes
+    // (diff review of P2, item 3).
     let objects = layered(
         PAINT,
         "/Annots [8 0 R]",
@@ -793,14 +797,15 @@ fn layers_on_flattened_page_are_reported() {
     );
     let (report, _) = flattened(&objects, &render());
     assert_eq!(report.pages[0].rendered_annotations, vec![at(0, Some(8))]);
-    assert_eq!(codes(&report, error::LAYERS), 1, "/OC словаря");
+    assert_eq!(codes(&report, error::LAYERS), 1, "/OC of the dictionary");
 }
 
 #[test]
 fn hidden_transparency_in_kept_view_is_reported() {
-    // Ревью диффа П2, п. 1. `Keep`, сведённая страница: в виде оставленной нарисованной
-    // `/F 4` прозрачный кусок скрыт слоем — вид нейтрализован, один `flatten.layers` (П1а).
-    // `Render`: аннотация снята, нейтрализации нет, один `flatten.layers` (Р6).
+    // Diff review of P2, item 1. `Keep`, a flattened page: in the appearance of a kept drawn `/F 4`
+    // a transparent piece is hidden by a layer — the appearance is neutralized, one
+    // `flatten.layers` (P1a). `Render`: the annotation is removed, no neutralization, one
+    // `flatten.layers` (R6).
     let hidden_view = stream_object(
         b"/OC /a BDC /H gs 0 0 1 0 k 0 0 20 20 re f EMC",
         "/Type /XObject /Subtype /Form /BBox [0 0 20 20] \
@@ -832,8 +837,8 @@ fn hidden_transparency_in_kept_view_is_reported() {
 
 #[test]
 fn structure_on_flattened_page_is_reported() {
-    // Р7: тегированная — `flatten.structure`, дерево не тронуто (`flattened`: объекты 6, 7
-    // и каталог не изменены), `/StructParents` страницы на месте.
+    // R7: tagged — `flatten.structure`, the tree is not touched (`flattened`: objects 6, 7 and the
+    // catalog are not changed), the page's `/StructParents` is in place.
     let objects = doc(
         "/StructTreeRoot 6 0 R /MarkInfo << /Marked true >>",
         "",
@@ -846,9 +851,9 @@ fn structure_on_flattened_page_is_reported() {
     );
     let (report, output) = flattened(&objects, &render());
     assert_eq!(codes(&report, error::STRUCTURE), 1);
-    let page = output.page(1).expect("стр.").expect("читается");
+    let page = output.page(1).expect("page").expect("is readable");
     assert_eq!(page.dict().get(b"StructParents"), Some(&Object::Int(0)));
-    // Изображение с `/StructParent` на странице без `/StructParents`.
+    // An image with `/StructParent` on a page without `/StructParents`.
     let image = stream_object(
         &[0, 0, 0, 255],
         "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceCMYK \
@@ -863,8 +868,8 @@ fn structure_on_flattened_page_is_reported() {
     );
     let (report, _) = flattened(&objects, &render());
     assert_eq!(codes(&report, error::STRUCTURE), 1);
-    // Нарисованная аннотация с `/StructParent` на странице без `/StructParents`: при `Render`
-    // снята — есть, при `Keep` осталась — нет (ревью диффа П2, п. 3).
+    // A drawn annotation with `/StructParent` on a page without `/StructParents`: with `Render`
+    // removed — yes, with `Keep` stayed — no (diff review of P2, item 3).
     let objects = doc(
         "",
         "",
@@ -880,17 +885,17 @@ fn structure_on_flattened_page_is_reported() {
     assert_eq!(codes(&report, error::STRUCTURE), 1, "Render");
     let (report, _) = flattened(&objects, &params());
     assert_eq!(codes(&report, error::STRUCTURE), 0, "Keep");
-    // Нетегированная — нет.
+    // Untagged — no.
     let (report, _) = flattened(&doc("", "", "", PAINT, Vec::new()), &render());
     assert_eq!(codes(&report, error::STRUCTURE), 0);
 }
 
 #[test]
 fn broken_annots_is_an_error() {
-    // Принцип 7: `/Annots` не массив на сводимой странице при `Render` — не паника.
+    // Principle 7: `/Annots` not an array on a page to flatten with `Render` — not a panic.
     let objects = doc("", "", "/Annots 6 0 R", PAINT, vec![obj("(not an array)")]);
     let mut doc = open(&objects);
     let result = ifpdf_flatten::flatten(&mut doc, &render(), &common::limits());
-    let error = result.expect_err("битый /Annots — ошибка");
+    let error = result.expect_err("a broken /Annots is an error");
     assert!(changed(&doc).is_empty(), "{error}");
 }

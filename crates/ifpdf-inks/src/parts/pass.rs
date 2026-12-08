@@ -1,7 +1,7 @@
-//! Проход частей (бриф S1-68, шаг 2; `design.md` §2, §3, §5): один прогон интерпретатора
-//! на страницу, приёмник копит исполнения частей по местам. Правила считаются по
-//! различному ключу части «сторона, цвет, `visible`» через кеш; работа — через `Budget`,
-//! память — против `Limits::edit_memory`.
+//! Parts pass (brief S1-68, step 2; `design.md` §2, §3, §5): one run of the interpreter per page,
+//! the receiver accumulates the executions of parts by places. Rules are counted by the distinct
+//! part key 'side, colour, `visible`' through a cache; work — through `Budget`, memory — against
+//! `Limits::edit_memory`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -16,23 +16,23 @@ use super::{ColorTest, Family, Layers, NewColor, Rule, Side};
 use crate::Error;
 use crate::plan::Budget;
 
-/// Оценка памяти записи сверх ключа и значения там, где она не ниже `entry` (элементы
-/// `Vec`, записи с запасом; `docs/tasks/S1-76/measurements.md` §9). Одна на план частей:
-/// `color.rs` и `meter.rs` берут её отсюда.
+/// Estimate of the memory of a record beyond the key and value where it is not lower than `entry`
+/// (`Vec` elements, records with a reserve; `docs/tasks/S1-76/measurements.md` §9). One per plan of
+/// parts: `color.rs` and `meter.rs` take it from here.
 pub(crate) const NODE: usize = 48;
 
-/// Лист `BTreeMap<K, V>` (11 мест) по распределителю: `12 + 11·(K + V)`, округлённое до 8.
-/// Первая запись вложенной карты стоит целого листа. Замер —
+/// Leaf of a `BTreeMap<K, V>` (11 places) by the allocator: `12 + 11·(K + V)`, rounded to 8. The
+/// first record of a nested map costs a whole leaf. Measurement —
 /// `docs/tasks/S1-76/measurements.md` §1.
 pub(crate) const fn leaf<K, V>() -> usize {
     (12 + 11 * (std::mem::size_of::<K>() + std::mem::size_of::<V>())).next_multiple_of(8)
 }
 
-/// Запись карты по распределителю при худшем порядке ключей (бриф S1-76 П3, Т5): порядок
-/// задаёт вход. Узел, кроме корня, после вставок держит не меньше 5 ключей; внутренний
-/// узел — лист и 12 рёбер по 8 Б. Наибольшее из `⌈(2·лист + 96) / 11⌉` (12-я запись: второй
-/// лист и корень) и `⌈(6·лист + 96) / 30⌉` (все узлы по 5 ключей). Замер —
-/// `method/leaf.rs` в трёх порядках, `docs/tasks/S1-76/measurements.md` §9.
+/// A map record by the allocator at the worst key order (brief S1-76 P3, T5): the order is set by
+/// the input. A node, other than the root, holds not fewer than 5 keys after insertions; an
+/// internal node — a leaf and 12 edges of 8 B. The larger of `⌈(2·leaf + 96) / 11⌉` (12th record:
+/// the second leaf and the root) and `⌈(6·leaf + 96) / 30⌉` (all nodes with 5 keys). Measurement —
+/// `method/leaf.rs` in three orders, `docs/tasks/S1-76/measurements.md` §9.
 pub(crate) const fn entry<K, V>() -> usize {
     let leaf = leaf::<K, V>();
     let second = (2 * leaf + 96).div_ceil(11);
@@ -40,57 +40,57 @@ pub(crate) const fn entry<K, V>() -> usize {
     if second > fives { second } else { fives }
 }
 
-/// Пространство части, как его видят условия цвета (`design.md` §3).
+/// Space of a part as the colour conditions see it (`design.md` §3).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct SpaceDesc {
-    /// `None` — семейство неизвестно (изображение без `/ColorSpace`): проходит только
-    /// пустой список условий.
+    /// `None` — the family is unknown (an image without `/ColorSpace`): only an empty list of
+    /// conditions passes.
     pub family: Option<Family>,
-    /// Имя Separation или имена DeviceN.
+    /// A Separation name or DeviceN names.
     pub names: Vec<Vec<u8>>,
-    /// Пространство, где `OPM` может действовать (`design.md` §6): DeviceCMYK, CalCMYK,
-    /// ICCBased N = 4, Indexed над ними.
+    /// A space where `OPM` can take effect (`design.md` §6): DeviceCMYK, CalCMYK, ICCBased N = 4,
+    /// Indexed over them.
     pub cmyk: bool,
 }
 
-/// Ключ части для кеша правил.
+/// Part key for the rule cache.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct PartKey {
     side: Side,
-    /// Ключ стороны без правил: исполнение места в маске, ячейке или заливка плиточным
-    /// узором — невыбранное по всем полям, частью не считается (`design.md` §5).
+    /// Key of a side without rules: an execution of a place in a mask, a cell or a fill with a
+    /// tiling pattern — unselected by all fields, not counted as a part (`design.md` §5).
     neutral: bool,
     visible: bool,
     space: u32,
-    /// Компоненты (биты f32); `None` — значений нет (изображение, шейдинг, узор).
+    /// Components (bits of f32); `None` — no values (an image, shading, pattern).
     comps: Option<Box<[u32]>>,
 }
 
-/// Итог правил по ключу.
+/// Result of the rules by key.
 #[derive(Clone, Debug)]
 pub(crate) struct KeyInfo {
     pub side: Side,
     pub space: u32,
-    /// Правила, выбравшие ключ, по порядку.
+    /// Rules that selected the key, in order.
     pub rules: Box<[u16]>,
-    /// Итоговые поля: последнее правило, где поле `Some`.
+    /// Result fields: the last rule where the field is `Some`.
     pub overprint: Option<bool>,
     pub mode: Option<u8>,
     pub color: Option<NewColor>,
-    /// Не взят из-за `Layers::Visible`.
+    /// Not taken because of `Layers::Visible`.
     pub hidden: bool,
-    /// Исполнений с этим ключом.
+    /// Executions with this key.
     pub count: u64,
-    /// Ключ стороны без правил (маска, ячейка, заливка плиточным узором).
+    /// Key of a side without rules (mask, cell, fill with a tiling pattern).
     pub neutral: bool,
 }
 
-/// Держатель ресурсов потока места (`design.md` §5).
+/// Holder of the resources of the stream of the place (`design.md` §5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Holder {
-    /// Страница по номеру (1…): поток — часть её `/Contents`.
+    /// A page by number (1…): the stream is a part of its `/Contents`.
     Page(usize),
-    /// Поток со своими `/Resources`: форма, вид аннотации.
+    /// A stream with its own `/Resources`: a form, an annotation appearance.
     Stream(ObjId),
     /// A calling form with own `/Resources` of a place held by the page (brief S1-73-P3,
     /// D4): nothing is written there, its names are avoided, so gs's caller chain cannot
@@ -98,7 +98,7 @@ pub(crate) enum Holder {
     Caller(ObjId),
 }
 
-/// Значения `/ExtGState` узора-шейдинга, если он ставит наложение (табл. 75).
+/// `/ExtGState` values of a shading pattern, if it sets overprint (Table 75).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct PatternGs {
     pub stroke: Option<bool>,
@@ -106,69 +106,70 @@ pub(crate) struct PatternGs {
     pub mode: Option<u8>,
 }
 
-/// Исполнение операции у места: ключи её сторон (заливочной и обводочной) и текущее
-/// наложение.
+/// Execution of an operation at a place: the keys of its sides (fill and stroke) and the current
+/// overprint.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Record {
-    /// Сторона с флагом `op` (заливка, текст-заливка, изображение, трафарет, `sh`).
+    /// A side with the `op` flag (fill, text fill, image, stencil, `sh`).
     pub fill: Option<u32>,
-    /// Сторона с флагом `OP`.
+    /// A side with the `OP` flag.
     pub stroke: Option<u32>,
-    /// Объект изображения стороны `Image` (П3): правка его словаря — правка части.
+    /// Image object of the `Image` side (P3): an edit of its dictionary is an edit of the part.
     pub image: Option<ObjId>,
     pub op: bool,
     pub big_op: bool,
     pub mode: u8,
-    /// `/ExtGState` узора-шейдинга заливочной стороны.
+    /// `/ExtGState` of the shading pattern of the fill side.
     pub pattern: Option<PatternGs>,
-    /// `/ExtGState` узора-шейдинга обводочной стороны.
+    /// `/ExtGState` of the shading pattern of the stroke side.
     pub stroke_pattern: Option<PatternGs>,
-    /// Цвет заливочной стороны (номер в `Colors::table`; П2).
+    /// Colour of the fill side (number in `Colors::table`; P2).
     pub fill_color: Option<u32>,
-    /// Цвет обводочной стороны.
+    /// Colour of the stroke side.
     pub stroke_color: Option<u32>,
 }
 
-/// Причины отказа места, найденные проходом (`design.md` §6, §7).
+/// Reasons for the refusal of a place, found by the pass (`design.md` §6, §7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Hazards {
-    /// Чужой `gs` с `OP`/`op`/`OPM` внутри места.
+    /// A foreign `gs` with `OP`/`op`/`OPM` inside the place.
     pub foreign_gs: bool,
-    /// Непарный `q`/`Q` внутри места.
+    /// An unpaired `q`/`Q` inside the place.
     pub unpaired: bool,
-    /// Глиф `d0` показа сам ставит `OP`/`op`/`OPM`.
+    /// A `d0` glyph of a show sets `OP`/`op`/`OPM` itself.
     pub glyph_gs: bool,
-    /// Обводка в глифе `d1` показа.
+    /// A stroke in a `d1` glyph of a show.
     pub d1_stroke: bool,
-    /// Концы места разные в разных исполнениях.
+    /// The ends of the place differ in different executions.
     pub ends: bool,
-    /// Оператор цвета заливки внутри места (П2).
+    /// A fill colour operator inside the place (P2).
     pub color_fill: bool,
-    /// Оператор цвета обводки внутри места.
+    /// A stroke colour operator inside the place.
     pub color_stroke: bool,
-    /// Часть глифа `d0` заливки с цветом из глифа (Т15).
+    /// A part of a `d0` fill glyph with a colour from the glyph (T15).
     pub glyph_fill: bool,
-    /// Часть глифа `d0` обводки с цветом из глифа.
+    /// A part of a `d0` stroke glyph with a colour from the glyph.
     pub glyph_stroke: bool,
 }
 
-/// Место частей: span первого исполнения, держатели, исполнения.
+/// Place of parts: the span of the first execution, the holders, the executions.
 #[derive(Clone, Debug)]
 pub(crate) struct Place {
-    /// Порядок первого появления места в проходе.
+    /// Order of the first appearance of the place in the pass.
     pub first: usize,
     pub spans: Vec<Span>,
-    /// Обёртка `q … Q` допустима во всех исполнениях.
+    /// A `q … Q` wrapper is allowed in all executions.
     pub wrap: bool,
     pub holders: BTreeSet<Holder>,
     pub records: BTreeMap<Record, u64>,
     pub hazards: Hazards,
 }
 
-/// Ключ места: объект потока и смещение начала первого span; `None` — рисование без span.
+/// Key of a place: the stream object and the offset of the start of the first span; `None` — a
+/// painting without a span.
 pub(crate) type PlaceKey = Option<(ObjId, u64)>;
 
-/// Числа отчёта, которые считает проход.
+/// Numbers of the report that the pass counts.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Counts {
     pub parts: u64,
@@ -178,18 +179,18 @@ pub(crate) struct Counts {
     pub unreached: u64,
 }
 
-/// Вид действующего пространства рисования изображения (`design.md` §6б, Т10).
+/// Kind of the current painting space of an image (`design.md` §6b, T10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Eff {
-    /// Пространства нет (JPX без `/ColorSpace`).
+    /// No space (JPX without `/ColorSpace`).
     Absent,
     Gray,
     IndexedGray,
-    /// Separation или DeviceN из одного имени.
+    /// Separation or DeviceN of one name.
     One,
-    /// Indexed над Separation или DeviceN из одного имени.
+    /// Indexed over Separation or DeviceN of one name.
     IndexedOne,
-    /// DeviceN из нескольких имён (и базой Indexed).
+    /// DeviceN of several names (and an Indexed base).
     Many,
     Other,
 }
@@ -211,8 +212,9 @@ fn eff(space: Option<&ColorSpace>) -> Eff {
     }
 }
 
-/// Рисование объекта изображения: ключ стороны `Image`, вид действующего пространства,
-/// ключи `/Default*` словаря места, рисуется ли не тот объект, что назван `Do`.
+/// Painting of an image object: the key of the `Image` side, the kind of the current space, the
+/// `/Default*` keys of the place dictionary, whether an object other than the one named by `Do` is
+/// painted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ImageUse {
     pub key: u32,
@@ -221,7 +223,7 @@ pub(crate) struct ImageUse {
     pub alternate: bool,
 }
 
-/// `/Decode` словаря изображения.
+/// `/Decode` of the image dictionary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Decode {
     Absent,
@@ -232,61 +234,62 @@ pub(crate) enum Decode {
     Other,
 }
 
-/// Словарь объекта изображения: разбор при первом рисовании (`design.md` §6б).
+/// Dictionary of the image object: parsed at the first painting (`design.md` §6b).
 #[derive(Clone, Debug)]
 pub(crate) struct ImageInfo {
-    /// Ключ `/ColorSpace` есть.
+    /// The `/ColorSpace` key is present.
     pub has_space: bool,
     pub bits: Option<i64>,
     pub jpx: bool,
     pub decode: Decode,
-    /// `/Matte` в словаре `/SMask` (Т23).
+    /// `/Matte` in the `/SMask` dictionary (T23).
     pub matte: bool,
-    /// Номер определения Separation: объявленное пространство или база Indexed.
+    /// Number of the Separation definition: the declared space or the Indexed base.
     pub def: Option<u32>,
-    /// Объявленное — DeviceN (не Separation).
+    /// The declared one is DeviceN (not Separation).
     pub device_n: bool,
-    /// Indexed: hival и таблица как в файле (`Object::Ref` потока или `Object::Str`).
+    /// Indexed: hival and the table as in the file (`Object::Ref` of a stream or `Object::Str`).
     pub indexed: Option<(u8, Object)>,
 }
 
-/// Объект изображения-XObject; ключ `None` — все встроенные.
+/// Image XObject object; key `None` — all inline ones.
 #[derive(Clone, Debug)]
 pub(crate) struct ImageObj {
     pub first: usize,
     pub uses: BTreeMap<ImageUse, u64>,
     pub info: Option<ImageInfo>,
-    /// Страницы (номера с 1), чьё содержимое рисует объект, по возрастанию, без повторов:
-    /// им `/LastModified` при правке объекта (решение координатора 2 второй остановки П3).
+    /// Pages (numbers from 1) whose content paints the object, ascending, without repeats: they get
+    /// `/LastModified` when the object is edited (decision 2 of the coordinator at the second stop
+    /// of P3).
     pub pages: Vec<usize>,
-    /// Формы XObject, которые рисуют объект сами или через вложенную форму: им
-    /// `/LastModified` при `/PieceInfo` (постановление координатора о формах, П3).
+    /// Form XObjects that paint the object themselves or through a nested form: they get
+    /// `/LastModified` with `/PieceInfo` (the coordinator's ruling on forms, P3).
     pub forms: BTreeSet<ObjId>,
 }
 
-/// Итог прохода.
+/// Result of the pass.
 pub(crate) struct Collected {
     pub spaces: Vec<SpaceDesc>,
     pub keys: Vec<KeyInfo>,
     pub places: BTreeMap<PlaceKey, Place>,
     pub counts: Counts,
     pub colors: Colors,
-    /// Рисования изображений по объекту (П3; при учёте цвета).
+    /// Image paintings by object (P3; with colour accounting).
     pub images: BTreeMap<Option<ObjId>, ImageObj>,
-    /// Объекты, названные в `/SMask` нарисованных изображений.
+    /// Objects named in the `/SMask` of the painted images.
     pub smasks: BTreeSet<ObjId>,
-    /// Пик оценки памяти прохода (`held`; замер S1-76).
+    /// Peak of the memory estimate of the pass (`held`; S1-76 measurement).
     pub peak: usize,
-    /// Оценка памяти прохода в его конце.
+    /// Memory estimate of the pass at its end.
     pub held: usize,
-    /// Начислено под «потоки мест» (`Colors::own`).
+    /// Charged under 'streams of places' (`Colors::own`).
     pub own_held: usize,
-    /// Начислено через канон определений (`Canon::total`): `Defs` уходит в `write`, его
-    /// оценка не снимается при выходе из `decide` (бриф S1-76 П2, п. 3).
+    /// Charged through the canon of definitions (`Canon::total`): `Defs` goes to `write`, its
+    /// estimate is not released on exit from `decide` (brief S1-76 P2, item 3).
     pub defs_held: usize,
 }
 
-/// Снимок цвета стороны.
+/// Snapshot of the colour of a side.
 #[derive(Clone, Debug)]
 struct Snap {
     space: u32,
@@ -295,17 +298,17 @@ struct Snap {
     pattern: Option<PatternGs>,
 }
 
-/// Кадр глифа рисования: `d1` ли и показы (место, свой).
+/// Frame of a painting glyph: whether it is `d1`, and the shows (place, own).
 type GlyphAt = (bool, Option<(Arc<ShowAt>, Arc<ShowAt>)>);
 
-/// Показ Type 3, у которого место частей глифа.
+/// The Type 3 show that has the place of the glyph parts.
 #[derive(Clone, Debug)]
 struct ShowAt {
     spans: Vec<Span>,
     holder: Option<Holder>,
     over: Overprint,
     fill: Snap,
-    /// Цвета заливки и обводки показа (П2).
+    /// Fill and stroke colours of the show (P2).
     fill_color: Option<SideColor>,
     stroke_color: Option<SideColor>,
 }
@@ -320,19 +323,19 @@ enum Kind {
     Annotation,
 }
 
-/// Операторы кадра после его последнего рисования: событие рисования приходит до события
-/// своего оператора, поэтому что исполнено внутри места, видно по смещениям (span
-/// рисования пути начинается с построения).
+/// Operators of the frame after its last painting: a painting event comes before the event of its
+/// own operator, so what is executed inside the place is seen by offsets (the span of a path
+/// painting starts with the construction).
 #[derive(Clone, Debug, Default)]
 struct Since {
-    /// `gs` со словарём, где есть `OP`/`op`/`OPM` (0), `q` (+1), `Q` (−1), оператор цвета
-    /// заливки (2) и обводки (3).
+    /// `gs` with a dictionary holding `OP`/`op`/`OPM` (0), `q` (+1), `Q` (−1), a fill colour
+    /// operator (2) and a stroke one (3).
     marks: Vec<(Pos, i8)>,
-    /// Последний оператор.
+    /// The last operator.
     last: Option<Pos>,
 }
 
-/// Что исполнено внутри места `[from, …)` до рисования.
+/// What is executed inside the place `[from, …)` before the painting.
 #[derive(Clone, Copy, Debug, Default)]
 struct Inside {
     foreign: bool,
@@ -371,13 +374,14 @@ impl Since {
 #[derive(Clone, Debug)]
 struct Frame {
     kind: Kind,
-    /// Глиф: `Some(true)` — `d1`, `Some(false)` — `d0`.
+    /// Glyph: `Some(true)` — `d1`, `Some(false)` — `d0`.
     d1: Option<bool>,
-    /// Глиф: показ, у которого место (у вложенного — внешний), и показ этого глифа.
+    /// Glyph: the show that has the place (for a nested one — the outer), and the show of this
+    /// glyph.
     show: Option<(Arc<ShowAt>, Arc<ShowAt>)>,
     text: bool,
     since: Since,
-    /// Форма XObject (`Scope::Form`): её объект, если косвенный.
+    /// Form XObject (`Scope::Form`): its object, if indirect.
     form: Option<ObjId>,
 }
 
@@ -394,32 +398,32 @@ pub(crate) struct Pass<'a> {
     keys: Vec<KeyInfo>,
     places: BTreeMap<PlaceKey, Place>,
     counts: Counts,
-    /// Последний поиск `ExtGState` нашёл словарь с `OP`/`op`/`OPM`.
+    /// The last `ExtGState` lookup found a dictionary with `OP`/`op`/`OPM`.
     gs_sets: bool,
-    /// Последний поиск `XObject`: форма ли.
+    /// The last `XObject` lookup: whether it is a form.
     xobject_form: Option<bool>,
-    /// Событие `Do` формы было, `enter` формы ещё нет: событие `Do` идёт до `enter`, а
-    /// неисполненная форма (выключенный `/OC`, нулевой `/BBox`) `enter` не даёт —
-    /// решается по следующему событию (`design.md` §7).
+    /// The `Do` event of a form was, the `enter` of the form not yet: the `Do` event comes before
+    /// `enter`, and an unexecuted form (disabled `/OC`, zero `/BBox`) gives no `enter` — it is
+    /// decided by the next event (`design.md` §7).
     form_pending: bool,
-    /// Объект, названный последним поиском `XObject` (до подмены `/Alternates`).
+    /// The object named by the last `XObject` lookup (before the `/Alternates` substitution).
     named: Option<ObjId>,
     images: BTreeMap<Option<ObjId>, ImageObj>,
     smasks: BTreeSet<ObjId>,
     held: usize,
-    /// Пик `held`.
+    /// Peak of `held`.
     peak: usize,
-    /// Начислено под «потоки мест».
+    /// Charged under 'streams of places'.
     own_held: usize,
     cap: usize,
     budget: Budget,
     error: Option<Error>,
     colors: Colors,
-    /// Ключи `/Default*` словаря страницы.
+    /// `/Default*` keys of the page dictionary.
     page_defaults: u8,
 }
 
-/// Значение с разыменованием ссылок (не глубже 8).
+/// Value with dereferencing of references (not deeper than 8).
 fn resolve(doc: &Document, value: &Value) -> Option<Value> {
     let mut current = value.clone();
     for _ in 0..8 {
@@ -431,8 +435,8 @@ fn resolve(doc: &Document, value: &Value) -> Option<Value> {
     None
 }
 
-/// Значения наложения словаря `ExtGState` (ключи как в файле: `op` без `OP` не
-/// дополняется — это делает чтение интерпретатора).
+/// Overprint values of an `ExtGState` dictionary (keys as in the file: `op` without `OP` is not
+/// completed — the interpreter's reading does that).
 fn overprint_keys(doc: &Document, value: &Value) -> Option<PatternGs> {
     let value = resolve(doc, value)?;
     let dict = value.dict()?;
@@ -455,7 +459,7 @@ fn overprint_keys(doc: &Document, value: &Value) -> Option<PatternGs> {
     present.then_some(PatternGs { stroke, fill, mode })
 }
 
-/// Семейство и признаки пространства.
+/// Family and features of the space.
 pub(crate) fn describe(space: &ColorSpace) -> SpaceDesc {
     let (family, names) = match space {
         ColorSpace::DeviceGray => (Family::DeviceGray, Vec::new()),
@@ -493,7 +497,7 @@ fn within(v: f32, [lo, hi]: [f32; 2]) -> bool {
     lo <= v && v <= hi
 }
 
-/// Условие цвета на пространстве и компонентах (`design.md` §3).
+/// Colour condition on the space and components (`design.md` §3).
 fn test(test: &ColorTest, space: &SpaceDesc, comps: Option<&[f32]>) -> bool {
     match test {
         ColorTest::Family(f) => space.family == Some(*f),
@@ -559,7 +563,7 @@ impl<'a> Pass<'a> {
         }
     }
 
-    /// Прогон всех страниц.
+    /// Run of all pages.
     pub(crate) fn run(mut self) -> Result<Collected, Error> {
         let interpreter =
             ifpdf_content::Interpreter::new(self.doc, ifpdf_content::Options::default())
@@ -567,7 +571,7 @@ impl<'a> Pass<'a> {
                 .value;
         for number in 1..=self.doc.page_count() {
             self.page = number;
-            // Кадры, оставшиеся от прерванного прогона: их метки — из оценки (охрана).
+            // Frames left from an interrupted run: their marks are from the estimate (a guard).
             let marks: usize = self.stack.iter().map(|f| f.since.marks.len()).sum();
             self.held = self.held.saturating_sub(NODE * marks);
             self.stack.clear();
@@ -619,7 +623,7 @@ impl<'a> Pass<'a> {
         Ok(())
     }
 
-    /// Рост `Colors::own` — в оценку (бриф S1-76 П1, п. 3).
+    /// Growth of `Colors::own` — into the estimate (brief S1-76 P1, item 3).
     fn take_own(&mut self) -> Result<(), Error> {
         let grown = self.colors.take_own();
         if grown == 0 {
@@ -700,8 +704,8 @@ impl<'a> Pass<'a> {
         })
     }
 
-    /// Ключ части: новый — правила по нему, работа через `Budget`. `neutral` — ключ стороны
-    /// без правил (маска, ячейка, заливка плиточным узором): правила не считаются.
+    /// Part key: a new one — the rules by it, work through `Budget`. `neutral` — the key of a side
+    /// without rules (mask, cell, fill with a tiling pattern): rules are not counted.
     fn key(&mut self, side: Side, visible: bool, snap: &Snap, neutral: bool) -> Result<u32, Error> {
         let key = PartKey {
             side,
@@ -823,7 +827,7 @@ impl<'a> Pass<'a> {
         })
     }
 
-    /// Ближайший кадр глифа: его `d1` и показ.
+    /// The nearest glyph frame: its `d1` and show.
     fn glyph(&self) -> Option<&Frame> {
         self.stack
             .iter()
@@ -832,8 +836,8 @@ impl<'a> Pass<'a> {
     }
 
     fn paint_inner(&mut self, paint: &Paint<'_>) -> Result<(), Error> {
-        // Рисования в группе мягкой маски и в ячейке плиточного узора — не части (`masks`,
-        // `cells`), но их места — невыбранные исполнения (`design.md` §5, Т7).
+        // Paintings in a soft mask group and in a cell of a tiling pattern are not parts (`masks`,
+        // `cells`), but their places are unselected executions (`design.md` §5, T7).
         let neutral = if self.stack.iter().any(|f| f.kind == Kind::Mask) {
             self.counts.masks += 1;
             true
@@ -851,9 +855,9 @@ impl<'a> Pass<'a> {
         if let PaintKind::Text { font, .. } = &paint.kind
             && font.type3.is_some()
         {
-            // Показ Type 3 сам частью не считается: его span и состояние — место и цвет
-            // рисований глифа, которые идут следом (вход в глиф — после этого события,
-            // событие оператора показа — после глифа).
+            // A Type 3 show is not counted as a part itself: its span and state are the place and
+            // colour of the glyph paintings that follow (the entry into a glyph is after this
+            // event, the event of the show operator after the glyph).
             if glyph_hidden {
                 return Ok(());
             }
@@ -887,7 +891,7 @@ impl<'a> Pass<'a> {
             }));
             return Ok(());
         }
-        // Стороны рисования.
+        // Sides of the painting.
         let glyph = self.glyph().map(|f| (f.d1 == Some(true), f.show.clone()));
         let mut d1_stroke = false;
         let mut sides: Vec<(Side, Snap)> = Vec::with_capacity(2);
@@ -936,14 +940,15 @@ impl<'a> Pass<'a> {
                 sides.push((Side::Shading, snap));
             }
         }
-        // Рисования глифа при `Tr` 3 ничего не рисуют: не пишутся вовсе.
+        // Glyph paintings at `Tr` 3 paint nothing: they are not written at all.
         if glyph_hidden {
             if !neutral {
                 self.counts.hidden += sides.len() as u64;
             }
             return Ok(());
         }
-        // Заливка плиточным узором — не часть (Т7), но её место — невыбранное исполнение.
+        // A fill with a tiling pattern is not a part (T7), but its place is an unselected
+        // execution.
         let tiled = sides.iter().filter(|(_, snap)| snap.tiling).count();
         if !neutral {
             self.counts.cells += tiled as u64;
@@ -990,7 +995,7 @@ impl<'a> Pass<'a> {
                 record.fill_color = color;
             }
         }
-        // Изображение-XObject: рисование по объекту (П3).
+        // Image XObject: painting by object (P3).
         if let (PaintKind::Image(image), Some(key), true) =
             (&paint.kind, record.fill, self.colors.on)
             && !image.masks.stencil
@@ -1002,7 +1007,7 @@ impl<'a> Pass<'a> {
             record.image = self.image_use(image, key, paint)?;
             self.take_own()?;
         }
-        // Место.
+        // Place.
         let (spans, holder, wrap, hazards) = match &glyph {
             Some((_, Some((outer, _)))) => {
                 record.op = outer.over.fill;
@@ -1049,7 +1054,7 @@ impl<'a> Pass<'a> {
         self.place(spans, holder, wrap, hazards, record)
     }
 
-    /// Рисование изображения по объекту (`design.md` §5, §6б): отдаёт объект рисования.
+    /// Painting of an image by object (`design.md` §5, §6b): yields the painting object.
     fn image_use(
         &mut self,
         image: &ifpdf_content::Image,
@@ -1081,8 +1086,8 @@ impl<'a> Pass<'a> {
                 (ifpdf_content::Src::Value(value), Some(_)) => Some(self.image_info(image, value)?),
                 _ => None,
             };
-            // Запись карты, растущей по возрастанию ключа, — по распределителю (бриф S1-76
-            // П2, п. 5; постановление 2026-12-06).
+            // A record of a map growing by ascending key — by the allocator (brief S1-76 P2, item
+            // 5; ruling of 2026-12-06).
             self.charge(entry::<Option<ObjId>, ImageObj>(), "images")?;
             let first = self.images.len();
             self.images.insert(
@@ -1102,7 +1107,7 @@ impl<'a> Pass<'a> {
             match obj.uses.get_mut(&used) {
                 Some(count) => *count += 1,
                 None => {
-                    // Первая запись вложенной карты — целый лист (бриф S1-76 П2, п. 5).
+                    // The first record of a nested map is a whole leaf (brief S1-76 P2, item 5).
                     grow = match obj.uses.is_empty() {
                         true => leaf::<ImageUse, u64>(),
                         false => NODE + std::mem::size_of::<ImageUse>() + 8,
@@ -1110,9 +1115,9 @@ impl<'a> Pass<'a> {
                     obj.uses.insert(used, 1);
                 }
             }
-            // Страницы идут по возрастанию: повтор — только подряд.
+            // Pages come ascending: a repeat is only consecutive.
             if obj.pages.last() != Some(&page) {
-                // Первый `push` — ёмкость 4 (бриф S1-76 П2, п. 5).
+                // The first `push` — capacity 4 (brief S1-76 P2, item 5).
                 grow += match obj.pages.is_empty() {
                     true => 4 * std::mem::size_of::<usize>(),
                     false => std::mem::size_of::<usize>(),
@@ -1120,7 +1125,7 @@ impl<'a> Pass<'a> {
                 obj.pages.push(page);
             }
             for form in self.stack.iter().filter_map(|f| f.form) {
-                // Первая запись вложенного множества — целый лист (бриф S1-76 П3, п. 1).
+                // The first record of a nested set is a whole leaf (brief S1-76 P3, item 1).
                 let first = obj.forms.is_empty();
                 if obj.forms.insert(form) {
                     grow += match first {
@@ -1136,7 +1141,7 @@ impl<'a> Pass<'a> {
         Ok(drawn)
     }
 
-    /// Разбор словаря объекта изображения.
+    /// Parsing of the dictionary of an image object.
     fn image_info(
         &mut self,
         image: &ifpdf_content::Image,
@@ -1240,8 +1245,8 @@ impl<'a> Pass<'a> {
         Ok(info)
     }
 
-    /// Цвет стороны рисования вне глифа или показа Type 3: словарь места —
-    /// `Paint::resources`; у потока без своих `/Resources` — и ключи страницы (§7.8.3).
+    /// Colour of the painting side outside a glyph or Type 3 show: the place dictionary —
+    /// `Paint::resources`; for a stream without its own `/Resources` — also the page keys (§7.8.3).
     fn side_color(
         &mut self,
         color: &Color<'_>,
@@ -1262,8 +1267,9 @@ impl<'a> Pass<'a> {
             .side(self.doc, color, stroke, paint.resources, defaults, own)
     }
 
-    /// Цвет стороны части: у глифа Type 3 — цвет показа с ключами `/Default*` словаря
-    /// шрифта; `true` — часть глифа `d0` с цветом из глифа (Т15).
+    /// Colour of the side of a part: for a Type 3 glyph — the colour of the show with the
+    /// `/Default*` keys of the font dictionary; `true` — a part of a `d0` glyph with a colour from
+    /// the glyph (T15).
     fn part_color(
         &mut self,
         side: Side,
@@ -1280,8 +1286,9 @@ impl<'a> Pass<'a> {
                 let Some(mut color) = own_color(own) else {
                     return (self.plain_color(side, paint), false);
                 };
-                // Вложенный показ: место — внешний показ (`design.md` §3), цвет внешнего
-                // показа с его словарём места; цвет из внешнего глифа — цвет из глифа.
+                // A nested show: the place is the outer show (`design.md` §3), the colour of the
+                // outer show with its place dictionary; a colour from the outer glyph is a colour
+                // from the glyph.
                 let outer_color = match Arc::ptr_eq(outer, own) {
                     true => None,
                     false => own_color(outer),
@@ -1301,8 +1308,8 @@ impl<'a> Pass<'a> {
                     .set_by
                     .as_ref()
                     .map(|s| (s.from.stream.id(), s.from.offset));
-                // `d1` — цвет показа; вложенный показ с цветом из внешнего глифа — тоже
-                // цвет из глифа для места внешнего показа.
+                // `d1` — the colour of the show; a nested show with a colour from the outer glyph
+                // is also a colour from the glyph for the place of the outer show.
                 let from_glyph = match d1 {
                     true => nested,
                     false => by != color.set_by || nested,
@@ -1344,7 +1351,7 @@ impl<'a> Pass<'a> {
             _ => Vec::new(),
         };
         if !self.places.contains_key(&key) {
-            // Запись — по распределителю (S1-76 П2, постановление 2026-12-06).
+            // A record — by the allocator (S1-76 P2, ruling of 2026-12-06).
             let bytes = entry::<PlaceKey, Place>() + spans.len() * std::mem::size_of::<Span>();
             self.charge(bytes, "places of parts")?;
             let first = self.places.len();
@@ -1387,7 +1394,7 @@ impl<'a> Pass<'a> {
                 None => {
                     grow += match place.records.is_empty() {
                         true => leaf::<Record, u64>(),
-                        // Порядок исполнений задаёт вход (бриф S1-76 П3, Т5).
+                        // The order of executions is set by the input (brief S1-76 P3, T5).
                         false => entry::<Record, u64>(),
                     };
                     place.records.insert(record, 1);
@@ -1400,7 +1407,7 @@ impl<'a> Pass<'a> {
         Ok(())
     }
 
-    /// Глиф `d0` показа сам ставит наложение: отметка у места показа.
+    /// A `d0` glyph of a show sets overprint itself: a mark at the place of the show.
     fn glyph_sets(&mut self) {
         let Some(frame) = self.glyph() else {
             return;
@@ -1420,9 +1427,9 @@ impl<'a> Pass<'a> {
         match self.places.get_mut(&key) {
             Some(place) => place.hazards.glyph_gs = true,
             None => {
-                // Место появится с первой частью глифа; отметка — заранее. Начисление —
-                // как у нового места в `place` (бриф S1-76 П3, п. 1): запись, копия спанов
-                // и лист держателей.
+                // The place will appear with the first part of the glyph; the mark — beforehand.
+                // The charge — as for a new place in `place` (brief S1-76 P3, item 1): the record,
+                // the copy of the spans and the leaf of holders.
                 let bytes = entry::<PlaceKey, Place>()
                     + spans.len() * std::mem::size_of::<Span>()
                     + holder.map_or(0, |_| leaf::<Holder, ()>());
@@ -1454,7 +1461,8 @@ impl<'a> Pass<'a> {
         Flow::Stop
     }
 
-    /// Событие после `Do` формы — не её `enter`: форма не исполнена (`unreached`).
+    /// An event after the `Do` of a form that is not its `enter`: the form is not executed
+    /// (`unreached`).
     fn settle_form(&mut self) {
         if std::mem::take(&mut self.form_pending) {
             self.counts.unreached += 1;
@@ -1491,7 +1499,7 @@ impl Sink for Pass<'_> {
                 top.since.marks.push((op.span.from, mark));
                 grow = NODE;
             }
-            // Построение пути и обтравка — сами части места.
+            // Path construction and clipping are themselves parts of the place.
             if !matches!(
                 op.name,
                 b"m" | b"l" | b"c" | b"v" | b"y" | b"h" | b"re" | b"W" | b"W*"
@@ -1520,7 +1528,7 @@ impl Sink for Pass<'_> {
     fn paint(&mut self, paint: &Paint<'_>) -> Flow {
         self.settle_form();
         let result = self.paint_inner(paint);
-        // Операторы до рисования внутри мест кадра больше не нужны.
+        // Operators before a painting inside the places of the frame are no longer needed.
         if let Some(top) = self.stack.last_mut() {
             let since = std::mem::take(&mut top.since);
             self.held = self.held.saturating_sub(NODE * since.marks.len());
@@ -1568,8 +1576,7 @@ impl Sink for Pass<'_> {
 
     fn leave(&mut self, _scope: &Scope<'_>) {
         self.settle_form();
-        // Метки кадра, покинутого после последнего рисования, уходят с ним (бриф S1-76 П1,
-        // п. 2).
+        // Marks of a frame left after the last painting go with it (brief S1-76 P1, item 2).
         if let Some(frame) = self.stack.pop() {
             self.held = self.held.saturating_sub(NODE * frame.since.marks.len());
         }

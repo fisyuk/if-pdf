@@ -1,6 +1,6 @@
-//! Бомбы правки (бриф S1-45, Г2 с отчётом, Г4; S1-46, Р3 — API). `#[ignore]`, release, по одному под
-//! `/usr/bin/time -l`: `cargo test --release -p ifpdf-output-intent --test bombs --
-//! --ignored --exact <имя> --nocapture`. Время и пик RSS — в `measurements.md`.
+//! Bombs of the edit (brief S1-45, G2 with the report, G4; S1-46, R3 — API). `#[ignore]`, release,
+//! one at a time under `/usr/bin/time -l`: `cargo test --release -p ifpdf-output-intent --test
+//! bombs -- --ignored --exact <name> --nocapture`. Time and peak RSS — in `measurements.md`.
 mod common;
 
 use std::time::Instant;
@@ -8,13 +8,13 @@ use std::time::Instant;
 use common::{data, error, pdf, replace, run, srgb, stream, titled};
 use ifpdf_output_intent::{Info, Intent, edit};
 
-/// Г2: 99 990 косвенных словарей (предел xref — 100 000 записей) с одним профилем — правка, запись и отчёт
-/// (`ifpdf_info::output_intents`) линейны.
+/// G2: 99,990 indirect dictionaries (the xref limit is 100,000 entries) with one profile — the
+/// edit, the write and the report (`ifpdf_info::output_intents`) are linear.
 #[test]
 #[ignore]
 fn hundred_thousand_intents_with_report() {
-    // Предел записей xref по умолчанию — 100 000 (`ifpdf_cos::Limits::entries`):
-    // 99 990 намерений и 5 своих записей — наибольший вход, который модель открывает.
+    // The default xref entry limit is 100,000 (`ifpdf_cos::Limits::entries`): 99,990 intents and 5
+    // own entries — the largest input the model opens.
     const COUNT: usize = 99_990;
     let profile = 4 + COUNT;
     let mut objects: Vec<Vec<u8>> = (0..COUNT)
@@ -38,16 +38,17 @@ fn hundred_thousand_intents_with_report() {
     assert_eq!(edited.data.output_intents.len(), COUNT + 1);
     let report = serde_json::to_vec(&edited.data).unwrap();
     println!(
-        "Г2: {COUNT} намерений — правка, запись и отчёт {elapsed:?}; вход {} байт, выход {} \
-         байт, отчёт {} байт",
+        "G2: {COUNT} intents — edit, write and report {elapsed:?}; input {} bytes, output {} \
+         bytes, report {} bytes",
         input.len(),
         edited.bytes.len(),
         report.len()
     );
 }
 
-/// Г3 с отчётом: 16 Flate-бомб (распакованы — 64 МиБ нулей) и 17-й профиль — правка,
-/// запись и отчёт (`ifpdf_info::output_intents` разбирает профили намерений сам).
+/// G3 with the report: 16 Flate bombs (decompressed — 64 MiB of zeros) and a 17th profile — the
+/// edit, the write and the report (`ifpdf_info::output_intents` parses the intents' profiles
+/// itself).
 #[test]
 #[ignore]
 fn sixteen_flate_bombs_with_report() {
@@ -95,15 +96,15 @@ fn sixteen_flate_bombs_with_report() {
     codes.sort_unstable();
     codes.dedup();
     println!(
-        "Г3 с отчётом: вход {} байт; правка, запись и отчёт {elapsed:?}; предупреждений {}: \
+        "G3 with a report: input {} bytes; edit, write and report {elapsed:?}; warnings {}: \
          {codes:?}",
         input.len(),
         edited.warnings.len()
     );
 }
 
-/// Г4: строки намерения на границе 32 767 байт после кодирования — ASCII и UTF-16; на
-/// байт больше — `draw.intent`.
+/// G4: the intent strings at the boundary of 32,767 bytes after encoding — ASCII and UTF-16; one
+/// byte more — `draw.intent`.
 #[test]
 #[ignore]
 fn ticket_strings_at_the_limit() {
@@ -133,5 +134,5 @@ fn ticket_strings_at_the_limit() {
     ] {
         assert_eq!(error(&run(replace(intent), &input)), "draw.intent");
     }
-    println!("Г4: {:?}", start.elapsed());
+    println!("G4: {:?}", start.elapsed());
 }

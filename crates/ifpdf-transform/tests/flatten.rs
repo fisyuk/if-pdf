@@ -1,6 +1,6 @@
-//! S1-59 П3: шаг сведения в `run` (бриф П3, «Проверки» 1–7). Синтетика 72 dpi, тест растра
-//! (проверка 2) — ещё и 150. P — `ISOcoated_v2_bas.ICC`; «цвет» — CMYK на P с `bpc: true`
-//! (как режим gs), «сведение» — `Flatten` режима gs (Т17: `Render`, 32 компоненты).
+//! S1-59 P3: the flatten step in `run` (brief P3, 'Checks' 1–7). Synthetic 72 dpi, the raster test
+//! (check 2) — also 150. P — `ISOcoated_v2_bas.ICC`; 'colour' — CMYK on P with `bpc: true` (as the
+//! gs mode), 'flatten' — `Flatten` of the gs mode (T17: `Render`, 32 components).
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -30,14 +30,14 @@ fn sources() -> Sources {
     )
 }
 
-/// Цвет: CMYK на P, BPC как в режиме gs (иначе Р4 (6)).
+/// Colour: CMYK on P, BPC as in the gs mode (otherwise R4 (6)).
 fn colors() -> ColorTarget {
     let mut target = ColorTarget::new(p(), sources());
     target.bpc = true;
     target
 }
 
-/// Сведение режима gs (Т17) при `dpi`.
+/// Flatten of the gs mode (T17) at `dpi`.
 fn flatten_at(dpi: u32) -> Flatten {
     let sources = sources();
     Flatten {
@@ -69,7 +69,7 @@ fn open(objects: &[Vec<u8>]) -> Document {
     Document::open(Bytes::from(document(objects)), &OpenLimits::default()).expect("open")
 }
 
-/// Запись после сведения (Т11).
+/// The write after flatten (T11).
 fn saved(doc: &Document) -> Vec<u8> {
     doc.save(&SaveOptions {
         strip_unreachable: true,
@@ -88,16 +88,16 @@ fn id(num: u32) -> ObjId {
     ObjId::new(num, 0)
 }
 
-/// Состояние `/G` с `ca 0.5` — объект 5 в [`page_doc`].
+/// A `/G` state with `ca 0.5` — object 5 in [`page_doc`].
 const ALPHA: &str = "<< /Type /ExtGState /ca 0.5 /CA 0.5 >>";
-/// Процесс, затем прозрачный прямоугольник.
+/// A process colour, then a transparent rectangle.
 const PAINT: &str = "0.2 0.4 0 0 k 0 0 100 100 re f /G gs 1 0 0 rg 10 10 50 50 re f";
-/// Непрозрачное содержимое.
+/// Opaque content.
 const OPAQUE: &str = "0.2 0.4 0 0 k 0 0 100 100 re f";
 
-/// Одна страница 100×100: каталог 1, дерево 2, страница 3 (`page` — доп. ключи;
-/// `/Resources` — `/ExtGState << /G 5 0 R >>` и `resources`), содержимое 4, `ALPHA` — 5,
-/// `rest` — с 6.
+/// One page 100×100: catalog 1, tree 2, page 3 (`page` — extra keys;
+/// `/Resources` — `/ExtGState << /G 5 0 R >>` and `resources`), content 4, `ALPHA` — 5,
+/// `rest` — from 6.
 fn page_doc(page: &str, resources: &str, content: &str, rest: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
     let mut objects = vec![
         obj("<< /Type /Catalog /Pages 2 0 R >>"),
@@ -114,7 +114,7 @@ fn page_doc(page: &str, resources: &str, content: &str, rest: Vec<Vec<u8>>) -> V
     objects
 }
 
-/// Плашка `/SA` под прозрачностью (растр DeviceN, П1б).
+/// A spot colourant `/SA` under transparency (a DeviceN raster, P1b).
 fn spot_doc() -> Vec<Vec<u8>> {
     page_doc(
         "",
@@ -127,7 +127,7 @@ fn spot_doc() -> Vec<Vec<u8>> {
     )
 }
 
-/// Нарисованная печатная разметка на сводимой странице (`Render`, П2).
+/// Painted printing marks on a flattenable page (`Render`, P2).
 fn markup_doc() -> Vec<Vec<u8>> {
     page_doc(
         "/Annots [6 0 R]",
@@ -143,12 +143,12 @@ fn markup_doc() -> Vec<Vec<u8>> {
     )
 }
 
-/// Только нейтрализация (П1а): `/G` в ресурсах не рисует.
+/// Neutralization only (P1a): `/G` in the resources does not paint.
 fn neutral_doc() -> Vec<Vec<u8>> {
     page_doc("", "", OPAQUE, Vec::new())
 }
 
-/// Сводимая страница с `/PieceInfo` без `/LastModified`.
+/// A flattenable page with `/PieceInfo` without `/LastModified`.
 fn piece_doc() -> Vec<Vec<u8>> {
     page_doc(
         "/PieceInfo << /App << /LastModified (D:20200101000000Z) /Private 1 >> >>",
@@ -164,34 +164,34 @@ fn ok(objects: &[Vec<u8>], plan: &Plan) -> (Report, Document) {
     (report, doc)
 }
 
-/// Отказ `run`; документ после отказа побайтно прежний.
+/// A `run` refusal; the document after the refusal is byte for byte the old one.
 fn refused(objects: &[Vec<u8>], plan: &Plan) -> ifpdf_transform::Error {
     let mut doc = open(objects);
     let before = saved(&doc);
-    let error = run(&mut doc, plan, &Limits::default()).expect_err("отказ");
-    assert_eq!(saved(&doc), before, "{error}: документ прежний");
+    let error = run(&mut doc, plan, &Limits::default()).expect_err("refusal");
+    assert_eq!(saved(&doc), before, "{error}: the document is as before");
     error
 }
 
 fn parsed(doc: &Document, id: ObjId) -> Body {
     doc.get(id)
-        .expect("чтение")
-        .expect("объект есть")
+        .expect("read")
+        .expect("the object exists")
         .body
         .clone()
 }
 
 fn page_dict(doc: &Document, number: usize) -> Dict {
     doc.page(number)
-        .expect("страница")
-        .expect("страница читается")
+        .expect("page")
+        .expect("the page reads")
         .dict()
         .clone()
 }
 
-/// Значение с разрешёнными ссылками (поток — словарь и данные).
+/// A value with resolved references (a stream — the dictionary and the data).
 fn resolved(doc: &Document, value: &Object, depth: usize) -> String {
-    assert!(depth < 32, "глубина");
+    assert!(depth < 32, "depth");
     match value {
         Object::Ref(target) => match parsed(doc, *target) {
             Body::Object(object) => resolved(doc, &object, depth + 1),
@@ -225,7 +225,7 @@ fn resolved(doc: &Document, value: &Object, depth: usize) -> String {
     }
 }
 
-/// Данные потоков `/Contents` страницы по порядку.
+/// The data of the page's `/Contents` streams in order.
 fn contents(doc: &Document, number: usize) -> Vec<Vec<u8>> {
     let refs = match page_dict(doc, number).get(b"Contents") {
         Some(Object::Ref(target)) => vec![*target],
@@ -241,12 +241,12 @@ fn contents(doc: &Document, number: usize) -> Vec<Vec<u8>> {
     refs.into_iter()
         .map(|target| match parsed(doc, target) {
             Body::Stream(stream) => stream.data.to_vec(),
-            Body::Object(_) => panic!("содержимое — поток"),
+            Body::Object(_) => panic!("the content is a stream"),
         })
         .collect()
 }
 
-/// Изображения растра сведения: словарь с разрешёнными ссылками и данные потока.
+/// The flatten raster images: the dictionary with resolved references and the stream data.
 fn rasters(doc: &Document, report: &Report) -> Vec<(String, Vec<u8>)> {
     report
         .flatten
@@ -259,26 +259,23 @@ fn rasters(doc: &Document, report: &Report) -> Vec<(String, Vec<u8>)> {
                 resolved(doc, &Object::Dict(stream.dict.clone()), 0),
                 stream.data.to_vec(),
             ),
-            Body::Object(_) => panic!("изображение — поток"),
+            Body::Object(_) => panic!("the image is a stream"),
         })
         .collect()
 }
 
-/// Ключи прозрачности ISO 15930-4 §6.16 и `/CA`, `/ca`, `/BM` словарей аннотаций во всём,
-/// что достижимо со страниц (кроме `/Group` словаря страницы, Т2): копия
-/// `tests/common::residual` `ifpdf-flatten` (бриф П3, проверка 2 (б)).
+/// The transparency keys of ISO 15930-4 §6.16 and `/CA`, `/ca`, `/BM` of annotation dictionaries in
+/// everything reachable from the pages (except the `/Group` of the page dictionary, T2): a copy of
+/// `tests/common::residual` of `ifpdf-flatten` (brief P3, check 2 (b)).
 fn residual(doc: &Document) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen: BTreeSet<ObjId> = BTreeSet::new();
     let mut stack: Vec<(String, Object)> = Vec::new();
     for number in 1..=doc.page_count() {
-        let page = doc
-            .page(number)
-            .expect("страница")
-            .expect("страница читается");
+        let page = doc.page(number).expect("page").expect("the page reads");
         stack.push((format!("стр. {number}"), Object::Dict(page.dict().clone())));
         stack.push((
-            format!("ресурсы стр. {number}"),
+            format!("resources of page {number}"),
             Object::Dict(page.resources().dict().clone()),
         ));
     }
@@ -288,7 +285,7 @@ fn residual(doc: &Document) -> Vec<String> {
                 if !seen.insert(target) {
                     continue;
                 }
-                let Some(parsed) = doc.get(target).expect("чтение") else {
+                let Some(parsed) = doc.get(target).expect("read") else {
                     continue;
                 };
                 let place = format!("{} {}", target.num, target.r#gen);
@@ -346,7 +343,7 @@ fn residual(doc: &Document) -> Vec<String> {
 fn group_transparency(doc: &Document, group: &Object) -> bool {
     let dict = match group {
         Object::Dict(dict) => dict.clone(),
-        Object::Ref(target) => match doc.get(*target).expect("чтение").as_deref() {
+        Object::Ref(target) => match doc.get(*target).expect("read").as_deref() {
             Some(parsed) => match &parsed.body {
                 Body::Object(Object::Dict(dict)) => dict.clone(),
                 _ => return false,
@@ -366,8 +363,8 @@ fn number(value: &Object) -> Option<f64> {
     }
 }
 
-/// Проверка 1: `run` только со сведением побайтно равен `flatten`; сводимой странице с `/PieceInfo`
-/// ставится `/LastModified` (ISO 32000-2 §7.7.3.3, табл. 31).
+/// Check 1: `run` with flatten only is byte for byte equal to `flatten`; a flattenable page with
+/// `/PieceInfo` gets `/LastModified` (ISO 32000-2 §7.7.3.3, Table 31).
 #[test]
 fn run_with_flatten_alone_is_flatten() {
     let flatten = flatten_at(72);
@@ -391,12 +388,12 @@ fn run_with_flatten_alone_is_flatten() {
     let (_, doc) = ok(&piece_doc(), &plan(None, Some(flatten)));
     assert!(
         page_dict(&reopened(&doc), 1).get(b"LastModified").is_some(),
-        "/LastModified сводимой страницы с /PieceInfo"
+        "/LastModified of a flattenable page with /PieceInfo"
     );
 }
 
-/// Две страницы: общий косвенный `/Resources` (остаточный `/G`, `/ColorSpace` с ICCBased,
-/// форма), страница 1 сводится, страница 2 — RGB без прозрачности.
+/// Two pages: a shared indirect `/Resources` (a residual `/G`, a `/ColorSpace` with ICCBased,
+/// a form), page 1 is flattened, page 2 is RGB with no transparency.
 fn two_pages() -> Vec<Vec<u8>> {
     vec![
         obj("<< /Type /Catalog /Pages 2 0 R >>"),
@@ -425,13 +422,16 @@ fn two_pages() -> Vec<Vec<u8>> {
     ]
 }
 
-/// Проверка 2: Цвет и сведение: растр как у одного сведения, остаточных ключей нет, страница 2 и
-/// форма как у одного цвета, страница 1 — только растр, копий её содержимого нет.
+/// Check 2: Colour and flatten: the raster as with flatten alone, no residual keys, page 2 and
+/// the form as with colour alone, page 1 — the raster only, no copies of its content.
 #[test]
 fn colors_and_flatten() {
     let objects = two_pages();
     let (color_report, color_only) = ok(&objects, &plan(Some(colors()), None));
-    assert!(color_report.resources > 0, "цвет пишет запись /ColorSpace");
+    assert!(
+        color_report.resources > 0,
+        "the colour is written by the /ColorSpace entry"
+    );
     for dpi in [72, 150] {
         let flatten = flatten_at(dpi);
         let (report, doc) = ok(&objects, &plan(Some(colors()), Some(flatten.clone())));
@@ -439,24 +439,24 @@ fn colors_and_flatten() {
         let flat = report.flatten.as_ref().expect("Report::flatten");
         assert_eq!(flat.pages.len(), 1, "{dpi}");
         assert_eq!(flat.pages[0].page, 0);
-        // (а)
+        // (a)
         assert_eq!(
             rasters(&doc, &report),
             rasters(&flat_only, &flat_report),
             "{dpi}"
         );
-        // (б)
+        // (b)
         assert_eq!(residual(&doc), Vec::<String>::new(), "{dpi}");
         assert_eq!(residual(&reopened(&doc)), Vec::<String>::new(), "{dpi}");
-        // (в)
+        // (v)
         assert_eq!(contents(&doc, 2), contents(&color_only, 2), "{dpi}");
         assert_eq!(parsed(&doc, id(10)), parsed(&color_only, id(10)), "{dpi}");
-        // (г)
+        // (g)
         let page = page_dict(&doc, 1);
         assert!(page.get(b"Group").is_none());
         let resources = match page.get(b"Resources") {
             Some(Object::Dict(dict)) => dict.clone(),
-            other => panic!("прямой /Resources: {other:?}"),
+            other => panic!("direct /Resources: {other:?}"),
         };
         let keys: Vec<&[u8]> = resources.iter().map(|(key, _)| key.as_bytes()).collect();
         assert_eq!(keys, vec![&b"XObject"[..]]);
@@ -467,26 +467,26 @@ fn colors_and_flatten() {
         assert_eq!(images, vec![Object::Ref(flat.images[0])]);
         assert!(matches!(page.get(b"Contents"), Some(Object::Ref(_))));
         assert_eq!(contents(&doc, 1), contents(&flat_only, 1), "{dpi}");
-        // (д)
+        // (d)
         let out = reopened(&doc);
         let gone = [
             b"/G gs 1 0 0 rg 10 10 50 50 re f /Fm Do".to_vec(),
             contents(&color_only, 1).concat(),
         ];
         for num in 1..out.store().next_id().num {
-            if let Some(parsed) = out.get(id(num)).expect("чтение")
+            if let Some(parsed) = out.get(id(num)).expect("read")
                 && let Body::Stream(stream) = &parsed.body
             {
                 assert!(
                     !gone.contains(&stream.data.to_vec()),
-                    "{dpi}: копия содержимого страницы 1 — объект {num}"
+                    "{dpi}: a copy of the content of page 1 — object {num}"
                 );
             }
         }
     }
 }
 
-/// Две страницы со своими ресурсами и группой `group1` / `group2`: страница 1 сводится.
+/// Two pages with their own resources and the group `group1` / `group2`: page 1 is flattened.
 fn grouped(group1: &str, group2: &str) -> Vec<Vec<u8>> {
     vec![
         obj("<< /Type /Catalog /Pages 2 0 R >>"),
@@ -509,8 +509,8 @@ fn grouped(group1: &str, group2: &str) -> Vec<Vec<u8>> {
 
 const GROUP_CMYK: &str = "<< /S /Transparency /CS /DeviceCMYK >>";
 
-/// Проверка 3: Группа страницы: со сводимой снята, у несводимой — как у одного цвета; группа RGB
-/// сводимой страницы — отказ цвета (Р3).
+/// Check 3: The page group: removed from a flattenable page, for a non-flattenable one — as with
+/// colour alone; the RGB group of a flattenable page — a colour refusal (R3).
 #[test]
 fn page_group() {
     let objects = grouped(GROUP_CMYK, GROUP_CMYK);
@@ -520,17 +520,17 @@ fn page_group() {
     let group = |doc: &Document| {
         resolved(
             doc,
-            page_dict(doc, 2).get(b"Group").expect("/Group страницы 2"),
+            page_dict(doc, 2).get(b"Group").expect("/Group of page 2"),
             0,
         )
     };
     assert_eq!(group(&doc), group(&color_only));
 
     // A flattened page with an RGB group: colors alone refuse it (`blend: None` —
-    // `transform.group_space`, S1-52 П1в, п. 2); with flatten the raster replaces the
-    // page's content, so the colors pass skips it (S1-52 П1д–П3, decision 5): no refusal,
-    // the group is gone, the replaced content stream keeps its bytes, page 2 is as with
-    // colors alone on a file whose page 1 has a CMYK group.
+    // `transform.group_space`, S1-52 P1v, item 2); with flatten the raster replaces the page's
+    // content, so the colors pass skips it (S1-52 P1d–P3, decision 5): no refusal, the group is
+    // gone, the replaced content stream keeps its bytes, page 2 is as with colors alone on a file
+    // whose page 1 has a CMYK group.
     let objects = grouped("<< /S /Transparency /CS /DeviceRGB >>", GROUP_CMYK);
     let error = refused(&objects, &plan(Some(colors()), None));
     assert_eq!(error.code, code::GROUP_SPACE, "{error}");
@@ -542,8 +542,8 @@ fn page_group() {
     assert_ne!(parsed(&doc, id(6)), parsed(&open(&objects), id(6)));
 }
 
-/// Сводимая страница с нарисованной аннотацией: вид — RGB и ICCBased `/CS0`; `own` —
-/// у вида свой `/Resources`, иначе `/CS0` — из ресурсов страницы.
+/// A flattenable page with a painted annotation: the appearance is RGB and ICCBased `/CS0`; `own` —
+/// the appearance has its own `/Resources`, otherwise `/CS0` is from the page resources.
 fn kept(own: bool) -> Vec<Vec<u8>> {
     let view = b"1 0 0 rg 0 0 10 10 re f /CS0 cs 0 1 0 sc 0 0 5 5 re f";
     let (page_space, view_dict) = if own {
@@ -570,8 +570,9 @@ fn kept(own: bool) -> Vec<Vec<u8>> {
     )
 }
 
-/// Проверка 4: `Keep` на сводимой странице: вид — как у одного цвета, аннотация осталась; имена
-/// вида без своего `/Resources` в новом `/Resources` страницы — те же значения.
+/// Check 4: `Keep` on a flattenable page: the appearance as with colour alone, the annotation
+/// stays; the appearance names without its own `/Resources` in the new page `/Resources` — the same
+/// values.
 #[test]
 fn kept_annotation_on_flattened_page() {
     let mut flatten = flatten_at(72);
@@ -585,7 +586,11 @@ fn kept_annotation_on_flattened_page() {
         );
         let Ok(_) = color_alone else {
             let error = refused(&objects, &plan(Some(colors()), Some(flatten.clone())));
-            assert_eq!(Err(error), color_alone, "{own}: отказ как у одного цвета");
+            assert_eq!(
+                Err(error),
+                color_alone,
+                "{own}: a refusal as for one colour"
+            );
             continue;
         };
         let (_, color_only) = ok(&objects, &plan(Some(colors()), None));
@@ -598,7 +603,7 @@ fn kept_annotation_on_flattened_page() {
         );
         if !own {
             let space = |doc: &Document| {
-                let page = doc.page(1).expect("страница").expect("страница читается");
+                let page = doc.page(1).expect("page").expect("the page reads");
                 let resources = page.resources().dict().clone();
                 let spaces = resources.get(b"ColorSpace").expect("/ColorSpace").clone();
                 let spaces = match spaces {
@@ -627,7 +632,7 @@ fn black() -> BlackPaint {
     }
 }
 
-/// Аннотации: оставить подтипы `keep`, остальные снять (без впечатывания).
+/// Annotations: keep the subtypes `keep`, remove the rest (no stamping).
 fn annotations(keep: Types) -> AnnotationPlan {
     AnnotationPlan {
         keep,
@@ -636,9 +641,9 @@ fn annotations(keep: Types) -> AnnotationPlan {
     }
 }
 
-/// Проверка 5: Отказы сочетаний Р4 (1)–(6): код, документ прежний; (1), (4)–(6) без сводимых
-/// страниц — успех. (5) — любой непустой шаг аннотаций (по «Стыку» с S1-57, п. 3): пустой
-/// шаг на сводимой странице — успех.
+/// Check 5: Refusals of the R4 (1)–(6) combinations: the code, the document is the old one; (1),
+/// (4)–(6) without flattenable pages — success. (5) — any non-empty annotation step (by the 'Seam'
+/// with S1-57, item 3): an empty step on a flattenable page — success.
 #[test]
 fn combinations_are_refused() {
     let flat = page_doc("", "", PAINT, Vec::new());
@@ -678,7 +683,7 @@ fn combinations_are_refused() {
         );
     }
 
-    // (5): снять аннотацию — шаг непуст; оставить все — шаг пуст.
+    // (5): remove an annotation — the step is non-empty; keep all — the step is empty.
     let mut drop_all = plan(None, Some(flatten.clone()));
     drop_all.annotations = Some(annotations(Types::None));
     let mut keep_all = plan(None, Some(flatten.clone()));
@@ -735,9 +740,9 @@ fn combinations_are_refused() {
     }
 }
 
-/// Проверка 6: Ошибка сведения доходит до `run` с кодом и местом. Текст — как у самого
-/// сведения, один раз; причины страниц, отличные от текста, — через `; page N: …` (ревью
-/// диффа П3, F2).
+/// Check 6: A flatten error reaches `run` with the code and the place. The text is as in flatten
+/// itself, once; page causes that differ from the text — through `; page N: …` (diff review P3,
+/// F2).
 #[test]
 fn flatten_error_reaches_run() {
     let mut flatten = flatten_at(72);
@@ -748,7 +753,7 @@ fn flatten_error_reaches_run() {
 
     let limits = ifpdf_flatten::Limits::for_dpi(flatten.dpi);
     let direct = ifpdf_flatten::flatten(&mut open(&spot_doc()), &flatten, &limits)
-        .expect_err("отказ сведения");
+        .expect_err("flattening refusal");
     assert_eq!(error.code, direct.code, "{error}");
     assert_eq!(
         error.message.matches(direct.text.as_str()).count(),
@@ -763,7 +768,7 @@ fn flatten_error_reaches_run() {
     }
 }
 
-/// Проверка 7: `Report::flatten` и признак `strip_unreachable`.
+/// Check 7: `Report::flatten` and the `strip_unreachable` flag.
 #[test]
 fn report_of_flatten() {
     let flat = page_doc("", "", PAINT, Vec::new());

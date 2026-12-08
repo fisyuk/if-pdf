@@ -1,29 +1,29 @@
-//! Стенд модели на выходах записи (бриф S1-25, A4 и A8 части 4).
+//! The model stand on write outputs (brief S1-25, A4 and A8 of part 4).
 //!
-//! Запуск: `cargo run --release -p ifpdf-model --example save_model -- <список> <виды>
-//! --out <папка>` или `-- --bombs <имя>`.
-//! - список — строки «путь»; файлы из `corpus-private/prod/` подписываются `prod-N`: у
-//!   них в CSV только коды и числа;
-//! - виды через запятую: `classic`, `auto`, `compact`, `classic-all`, `compact-all`,
-//!   `probe-auto` (как у `save_stand` `ifpdf-cos`); виды дописывания `incremental`,
-//!   `probe-incremental` — пример продукта `pdfe-incremental` `save_model_incremental`
-//!   (бриф S1-51, Т1);
-//! - вход открывается `Document::open`, `page(n)` всех страниц — итог входа. Выход вида
-//!   пишется через `Document` (правки — одним `Document::batch`), а если модель вход не
-//!   открывает — через `Store`. Выход открывается `Document::open`: открытие и `page(n)`
-//!   всех страниц дают те же успехи и ошибки (код, текст, объект), что у входа; у
-//!   успешных страниц — те же MediaBox, CropBox, `/Rotate` и `/UserUnit`;
-//! - у видов с правками — ещё документ в памяти после правки: те же страницы, что у
-//!   входа (модель видит правки, вид открытия пересобран);
-//! - строка на файл и вид — в `<папка>/<вид>.csv` сразу после файла, готовые файлы
-//!   пропускаются (стенд возобновляемый).
+//! Run: `cargo run --release -p ifpdf-model --example save_model -- <list> <kinds> --out <folder>`
+//! or `-- --bombs <name>`.
+//! - list — lines 'path'; files from `corpus-private/prod/` are signed `prod-N`: for them the CSV
+//!   has only codes and numbers;
+//! - kinds separated by commas: `classic`, `auto`, `compact`, `classic-all`, `compact-all`,
+//!   `probe-auto` (as for `save_stand` of `ifpdf-cos`); the appending kinds `incremental`,
+//!   `probe-incremental` — the product example `pdfe-incremental` `save_model_incremental` (brief
+//!   S1-51, T1);
+//! - the input is opened by `Document::open`, `page(n)` of all pages — the result of the input. The
+//!   output of a kind is written through `Document` (edits — by one `Document::batch`), and if the
+//!   model does not open the input — through `Store`. The output is opened by `Document::open`: the
+//!   open and `page(n)` of all pages give the same successes and errors (code, text, object) as the
+//!   input; for the successful pages — the same MediaBox, CropBox, `/Rotate` and `/UserUnit`;
+//! - for the kinds with edits — also the in-memory document after the edit: the same pages as the
+//!   input (the model sees the edits, the open view is rebuilt);
+//! - a line per file and kind — into `<folder>/<kind>.csv` right after the file, finished files are
+//!   skipped (the stand is resumable).
 //!
-//! `--bombs <имя>` — замер A8 части 4 (release): `add-100000`, `pages-contents`,
-//! `pages-rotate-batch`, `pages-rotate-each` (10 000 страниц). Сводка — в stderr.
+//! `--bombs <name>` — the A8 measurement of part 4 (release): `add-100000`, `pages-contents`,
+//! `pages-rotate-batch`, `pages-rotate-each` (10,000 pages). The summary goes to stderr.
 //!
-//! `--out <папка>` is required (S1-82): the stand has no default output folder; without
-//! it or without its value — the usage line and exit code 2, nothing written. `--bombs`
-//! needs no `--out`. The former layout — `--out <main checkout>/corpus-private/s125/model`.
+//! `--out <folder>` is required (S1-82): the stand has no default output folder; without it or
+//! without its value — the usage line and exit code 2, nothing written. `--bombs` needs no `--out`.
+//! The former layout — `--out <main checkout>/corpus-private/s125/model`.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -92,9 +92,9 @@ impl Kind {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Edit {
     None,
-    /// «Переписать всё»: `edit` каждого живого объекта без изменений.
+    /// 'Rewrite everything': `edit` of every object in use without changes.
     All,
-    /// Пробная правка A4: `/PDFEProbe` в каталоге со ссылкой на новый поток `Plain`.
+    /// The A4 trial edit: `/PDFEProbe` in the catalog with a reference to a new `Plain` stream.
     Probe,
 }
 
@@ -131,7 +131,7 @@ fn main() {
                 .into_iter()
                 .find(|kind| kind.name() == name)
                 .unwrap_or_else(|| {
-                    eprintln!("неизвестный вид {name}");
+                    eprintln!("unknown kind {name}");
                     std::process::exit(2);
                 })
         })
@@ -217,7 +217,7 @@ fn labels_in(path: &Path) -> BTreeSet<String> {
     text.lines().skip(1).filter_map(first_field).collect()
 }
 
-/// Первое поле строки CSV (путь может быть в кавычках).
+/// The first field of a CSV line (the path may be in quotes).
 fn first_field(line: &str) -> Option<String> {
     if let Some(rest) = line.strip_prefix('"') {
         let mut field = String::new();
@@ -273,7 +273,7 @@ fn csv_row(out: &mut String, fields: &[String]) {
     let _ = write!(out, "{}\r\n", quoted.join(","));
 }
 
-/// Итог ошибки для сравнения: код, текст, объект (смещение у выхода другое).
+/// An error result for comparison: code, text, object (the offset differs in the output).
 fn error_key(error: &Error) -> String {
     format!(
         "{} {} {:?}",
@@ -283,11 +283,11 @@ fn error_key(error: &Error) -> String {
     )
 }
 
-/// Открытие и страницы документа.
+/// The opening and the pages of a document.
 #[derive(Clone, Debug, PartialEq)]
 struct Outcome {
     open: Result<(), String>,
-    /// По странице: боксы, поворот и `/UserUnit` или ошибка.
+    /// Per page: boxes, rotation and `/UserUnit` or an error.
     pages: Vec<Result<String, String>>,
 }
 
@@ -322,7 +322,7 @@ impl Outcome {
         }
     }
 
-    /// Равных страниц и различных.
+    /// Equal pages and different ones.
     fn compare(&self, other: &Outcome) -> (usize, usize) {
         let same = self
             .pages
@@ -335,13 +335,13 @@ impl Outcome {
     }
 }
 
-/// Строка CSV.
+/// A CSV line.
 #[derive(Default)]
 struct Line {
     input: String,
     pages: usize,
-    /// Документ в памяти после правки равен входу: `1`, `0` или `-` (правки нет или
-    /// модель вход не открывает).
+    /// The in-memory document after the edit equals the input: `1`, `0` or `-` (no edit or the
+    /// model does not open the input).
     memory: String,
     write: String,
     output: String,
@@ -425,7 +425,7 @@ fn run(kind: Kind, bytes: &[u8], input: &Outcome) -> Line {
     line
 }
 
-/// Запись через `Store`, когда модель вход не открывает.
+/// Writing through `Store` when the model does not open the input.
 fn through_store(kind: Kind, bytes: &[u8]) -> Result<Saved, Error> {
     let file = File::open(Bytes::from(bytes.to_vec()), &Limits::default())?;
     let mut store = Store::from_file(file);
@@ -437,7 +437,8 @@ fn through_store(kind: Kind, bytes: &[u8]) -> Result<Saved, Error> {
     store.save(&kind.options())
 }
 
-/// Правка и чтение — общие у `Store` (запись без модели) и ручки `Batch` модели.
+/// Editing and reading are shared by `Store` (writing without the model) and the model's `Batch`
+/// handle.
 trait Edits {
     fn store(&self) -> &Store;
     fn add(&mut self, value: Put) -> Result<ObjId, Error>;
@@ -484,8 +485,8 @@ impl Edits for Batch<'_> {
     }
 }
 
-/// `edit` каждого живого объекта без изменений; служебные потоки и объекты с ошибкой
-/// `get` `edit` не принимает — они остаются как есть.
+/// `edit` of every object in use without changes; service streams and objects with a `get` error
+/// are not accepted by `edit` — they stay as they are.
 fn rewrite_all(edits: &mut impl Edits) {
     let live: Vec<ObjId> = edits
         .store()
@@ -507,7 +508,7 @@ fn rewrite_all(edits: &mut impl Edits) {
     }
 }
 
-/// Пробная правка A4.
+/// The A4 trial edit.
 fn probe(edits: &mut impl Edits) -> Result<(), Error> {
     let root = edits
         .store()
@@ -564,7 +565,7 @@ impl std::fmt::Display for Totals {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "файлов {}, записано {}, отказы {:?}, открытие то же {}, страниц {} (равны {}), в памяти равно {} / нет {}, с pdf.signature {}, {:.1} с",
+            "files {}, written {}, refusals {:?}, open the same {}, pages {} (equal {}), in memory equal {} / not {}, with pdf.signature {}, {:.1} s",
             self.files,
             self.written,
             self.refused,
@@ -579,7 +580,7 @@ impl std::fmt::Display for Totals {
     }
 }
 
-/// Замеры A8 части 4 (release).
+/// The A8 measurements of part 4 (release).
 fn bombs(name: &str) {
     let started = Instant::now();
     match name {
@@ -594,15 +595,12 @@ fn bombs(name: &str) {
                 doc.add(Put::Object(Object::Int(index)))
                     .unwrap_or_else(fail);
             }
-            eprintln!("{name}: 10⁵ add — {:.3} с", started.elapsed().as_secs_f64());
+            eprintln!("{name}: 10⁵ add — {:.3} s", started.elapsed().as_secs_f64());
         }
         "pages-contents" | "pages-rotate-batch" | "pages-rotate-each" => {
             let mut doc =
                 Document::open(Bytes::from(pages(10_000)), &Limits::default()).unwrap_or_else(fail);
-            eprintln!(
-                "{name}: открытие — {:.3} с",
-                started.elapsed().as_secs_f64()
-            );
+            eprintln!("{name}: open — {:.3} s", started.elapsed().as_secs_f64());
             let ids: Vec<ObjId> = (1..=doc.page_count())
                 .filter_map(|number| doc.page(number)?.ok()?.id())
                 .collect();
@@ -637,7 +635,7 @@ fn bombs(name: &str) {
                 }
             }
             eprintln!(
-                "{name}: {} правок — {:.3} с",
+                "{name}: {} edits — {:.3} s",
                 ids.len(),
                 started.elapsed().as_secs_f64()
             );
@@ -648,7 +646,7 @@ fn bombs(name: &str) {
                         .is_some_and(|page| page.rotate() == 90)
                 })
                 .count();
-            eprintln!("{name}: страниц с /Rotate 90 — {rotated}");
+            eprintln!("{name}: pages with /Rotate 90 — {rotated}");
             let replaced = (1..=doc.page_count())
                 .filter(|&number| {
                     doc.page(number)
@@ -660,17 +658,17 @@ fn bombs(name: &str) {
                         })
                 })
                 .count();
-            eprintln!("{name}: страниц с новым /Contents — {replaced}");
+            eprintln!("{name}: pages with a new /Contents — {replaced}");
         }
         _ => {
-            eprintln!("неизвестный случай {name}");
+            eprintln!("unknown case {name}");
             std::process::exit(2);
         }
     }
 }
 
 fn fail<T>(error: Error) -> T {
-    eprintln!("ошибка: {error:?}");
+    eprintln!("error: {error:?}");
     std::process::exit(1);
 }
 
@@ -681,7 +679,7 @@ fn set(put: &mut Put, key: &str, value: Object) -> Result<(), Error> {
     Ok(())
 }
 
-/// Файл из `count` страниц под одним корнем с общим потоком содержимого.
+/// A file of `count` pages under one root with a shared content stream.
 fn pages(count: u32) -> Vec<u8> {
     let mut builder = Builder::new("1.7");
     let mut rows = vec![(0, Row::Free(65535))];

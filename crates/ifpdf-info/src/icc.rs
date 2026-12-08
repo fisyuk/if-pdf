@@ -1,9 +1,9 @@
-//! Заголовок и описание профиля ICC output intent (бриф S1-42, Р4): свой разбор байтов,
-//! без `ifpdf-icc` (тот тянет C-сборку lcms2). Источники: ICC.1:2022 §7.2 (заголовок),
-//! §10.15 (`mluc`); ICC.1:2001-04 табл. 9 (байты 84–127 v2), табл. 68 (`desc`).
+//! Header and description of an ICC output intent profile (brief S1-42, R4): own byte parsing,
+//! without `ifpdf-icc` (that one pulls in the C build of lcms2). Sources: ICC.1:2022 §7.2 (header),
+//! §10.15 (`mluc`); ICC.1:2001-04 Table 9 (bytes 84–127 of v2), Table 68 (`desc`).
 use crate::doc::{TEXT, cut};
 
-/// Длина заголовка ICC.
+/// Length of the ICC header.
 const HEADER: usize = 128;
 
 /// The header fields and the description; `notes` are the texts of the `info.value` notes without a
@@ -23,8 +23,8 @@ fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
     <[u8; 4]>::try_from(four).ok().map(u32::from_be_bytes)
 }
 
-/// Сигнатура: четыре байта 0x20–0x7E и первый не пробел — текстом без хвостовых
-/// пробелов, иначе `"0x"` и 8 hex строчными.
+/// Signature: four bytes 0x20–0x7E and the first is not a space — as text without trailing spaces,
+/// otherwise `"0x"` and 8 hex digits in lower case.
 fn signature(four: &[u8]) -> String {
     let printable = four.iter().all(|byte| (0x20..=0x7E).contains(byte));
     if printable && four.first() != Some(&b' ') {
@@ -80,8 +80,8 @@ pub fn parse(bytes: &[u8]) -> Header {
     header
 }
 
-/// Первая запись `desc` таблицы тегов (с байта 128: число тегов, затем записи по 12 байт
-/// «сигнатура, смещение, длина»); записей — не больше, чем умещается в профиль.
+/// The first `desc` entry of the tag table (from byte 128: the tag count, then entries of 12 bytes
+/// 'signature, offset, length'); entries — at most what fits in the profile.
 fn description(bytes: &[u8], notes: &mut Vec<String>) -> Option<String> {
     let count = u32_at(bytes, HEADER)?;
     let room = bytes.len().saturating_sub(HEADER + 4) / 12;
@@ -121,9 +121,9 @@ fn description(bytes: &[u8], notes: &mut Vec<String>) -> Option<String> {
     }
 }
 
-/// `textDescriptionType` (ICC v2): ASCII длиной из байтов 8–11 до первого нуля; байты вне
-/// 0x20–0x7E — U+FFFD. Знаков — не больше `TEXT + 1`: `cut` видит длинное, а строка не
-/// растёт втрое против профиля (ревью диффа, Ж1).
+/// `textDescriptionType` (ICC v2): ASCII of the length from bytes 8–11 up to the first zero; bytes
+/// outside 0x20–0x7E — U+FFFD. Characters — at most `TEXT + 1`: `cut` sees the long one, while the
+/// string does not grow threefold against the profile (diff review, Zh1).
 fn ascii(tag: &[u8]) -> Result<String, String> {
     let length = u32_at(tag, 8).ok_or("description: the desc tag is shorter than 12 bytes")?;
     let raw = tag
@@ -144,8 +144,8 @@ fn ascii(tag: &[u8]) -> Result<String, String> {
         .collect())
 }
 
-/// `multiLocalizedUnicodeType` (ICC.1:2022 §10.15): первая запись, UTF-16BE; непарный
-/// суррогат — U+FFFD. Знаков — не больше `TEXT + 1`, как у [`ascii`].
+/// `multiLocalizedUnicodeType` (ICC.1:2022 §10.15): the first entry, UTF-16BE; an unpaired
+/// surrogate — U+FFFD. Characters — at most `TEXT + 1`, as in [`ascii`].
 fn mluc(tag: &[u8]) -> Result<String, String> {
     let records = u32_at(tag, 8).ok_or("description: the mluc tag is shorter than 16 bytes")?;
     if records == 0 {

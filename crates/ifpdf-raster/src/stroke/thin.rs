@@ -1,17 +1,17 @@
-//! Тонкий отрезок (§4.2) и точка тонкой линии (§4.3): ровно один пиксель на строку или
-//! столбец по правилу центра, целочисленно; точная абсцисса — в `i128` (бриф Р6).
+//! A thin segment (§4.2) and a thin line point (§4.3): exactly one pixel per row or column by the
+//! centre rule, in integers; the exact abscissa — in `i128` (brief R6).
 
 use super::geom::P;
 use crate::region::{PixelRect, Runs};
 
-/// ⌈a/b⌉ при b > 0.
+/// ⌈a/b⌉ for b > 0.
 fn ceil_div(a: i128, b: i128) -> i128 {
     -((-a).div_euclid(b))
 }
 
-/// Пиксели тонкого отрезка `a → b` (`fixed`) внутри рамки `bounds`: `(строка, столбец)`.
-/// Тело перебирается только по строкам или столбцам рамки, поэтому работа не больше её
-/// стороны.
+/// The pixels of a thin segment `a → b` (`fixed`) inside the box `bounds`: `(row, column)`. The
+/// body is enumerated only over the rows or columns of the box, so the work is no more than its
+/// side.
 pub(crate) fn pixels(a: P, b: P, bounds: &PixelRect, out: &mut Vec<(i64, i64)>) {
     let inside = |c: i64, r: i64| {
         c >= i64::from(bounds.x0)
@@ -24,11 +24,11 @@ pub(crate) fn pixels(a: P, b: P, bounds: &PixelRect, out: &mut Vec<(i64, i64)>) 
             out.push((r, c));
         }
     };
-    // Оси переставляются так, что «главная» — та, по которой отрезок длиннее (или
-    // равный): почти вертикальный — главная y.
+    // The axes are swapped so that the 'main' one is that along which the segment is longer (or
+    // equal): almost vertical — the main one is y.
     let vertical = (b.0 - a.0).abs() <= (b.1 - a.1).abs();
     let swap = |p: P| if vertical { p } else { (p.1, p.0) };
-    // (поперечная, главная) → пиксель (столбец, строка).
+    // (transverse, main) → pixel (column, row).
     let mut paint = |t: i64, m: i64| {
         if vertical { put(t, m) } else { put(m, t) }
     };
@@ -38,7 +38,8 @@ pub(crate) fn pixels(a: P, b: P, bounds: &PixelRect, out: &mut Vec<(i64, i64)>) 
     }
     let ((x0, y0), (x1, y1)) = (p0, p1);
     let (dx, dy) = (x1 - x0, y1 - y0);
-    // Добавочный пиксель на конце P1: центр за концом не дальше 0,5 в норме L1.
+    // An additional pixel at the end P1: the centre beyond the end by no more than 0.5 in the L1
+    // norm.
     let f1 = y1 & 255;
     if dx == 0 {
         if f1 < 128 {
@@ -47,7 +48,7 @@ pub(crate) fn pixels(a: P, b: P, bounds: &PixelRect, out: &mut Vec<(i64, i64)>) 
     } else if f1 < 128 && (128 - f1) + ((x1 & !255) + 128 - x1).abs() <= 128 {
         paint(x1 >> 8, y1 >> 8);
     }
-    // На начале P0.
+    // At the start P0.
     let f0 = y0 & 255;
     if dx == 0 {
         if f0 > 128 {
@@ -56,7 +57,7 @@ pub(crate) fn pixels(a: P, b: P, bounds: &PixelRect, out: &mut Vec<(i64, i64)>) 
     } else if f0 > 128 && (f0 - 128) + ((x0 & !255) + 128 - x0).abs() <= 128 {
         paint(x0 >> 8, y0 >> 8);
     }
-    // Тело: строки с центром в [y0, y1) — внутри рамки.
+    // The body: the rows with the centre in [y0, y1) — inside the box.
     let (lo, hi) = if vertical {
         (bounds.y0, bounds.y1)
     } else {
@@ -80,7 +81,7 @@ pub(crate) fn pixels(a: P, b: P, bounds: &PixelRect, out: &mut Vec<(i64, i64)>) 
             i128::from(dy),
         );
         for r in r0..=r1 {
-            // Пиксель ⌈X + 1/256⌉ − 1, X — точная абсцисса на высоте r + ½.
+            // The pixel ⌈X + 1/256⌉ − 1, X — the exact abscissa at height r + ½.
             let yc = 256 * i128::from(r) + 128;
             let num = x0 * dy + dx * (yc - y0) + dy;
             let t = ceil_div(num, 256 * dy) - 1;
@@ -92,7 +93,8 @@ pub(crate) fn pixels(a: P, b: P, bounds: &PixelRect, out: &mut Vec<(i64, i64)>) 
     }
 }
 
-/// Число пикселей тела отрезка внутри рамки и два добавочных — до рисования (Р14).
+/// The number of body pixels of the segment inside the box and two additional ones — before drawing
+/// (R14).
 pub(crate) fn estimate(a: P, b: P, bounds: &PixelRect) -> u64 {
     let vertical = (b.0 - a.0).abs() <= (b.1 - a.1).abs();
     let (m0, m1, lo, hi) = if vertical {
@@ -105,7 +107,7 @@ pub(crate) fn estimate(a: P, b: P, bounds: &PixelRect) -> u64 {
     (r1 - r0).max(0) as u64 + 2
 }
 
-/// Множество пикселей по строкам; `pixels` сортируется.
+/// A set of pixels by rows; `pixels` is sorted.
 pub(crate) fn runs(pixels: &mut [(i64, i64)]) -> Runs {
     Runs::from_pixels(pixels)
 }
@@ -132,8 +134,8 @@ mod tests {
         r.row(row).to_vec()
     }
 
-    /// Примеры §4.2 при 72 dpi (y устройства = 100 − y): `10 10 m 20 10 l` — строка 90,
-    /// столбцы 10–20; `10.5 → 20.5` — 10–19; `10.75 → 20.75` — 10–20.
+    /// Examples of §4.2 at 72 dpi (device y = 100 − y): `10 10 m 20 10 l` — row 90, columns 10–20;
+    /// `10.5 → 20.5` — 10–19; `10.75 → 20.75` — 10–20.
     #[test]
     fn horizontal_ends() {
         assert_eq!(cols(&line((10.0, 90.0), (20.0, 90.0)), 90), vec![[10, 21]]);
@@ -144,7 +146,7 @@ mod tests {
         );
     }
 
-    /// Диагональ 45° `2 2 m 12 12 l` — по одному пикселю в строках 88–97 (8–17 снизу).
+    /// A 45° diagonal `2 2 m 12 12 l` — one pixel each in rows 88–97 (8–17 from the bottom).
     #[test]
     fn diagonal_one_per_row() {
         let r = line((2.0, 98.0), (12.0, 88.0));
@@ -156,7 +158,7 @@ mod tests {
         }
     }
 
-    /// §4.3: точка закрашивает свой пиксель, кроме `frac(y) = 0,5`.
+    /// §4.3: a point paints its pixel, except `frac(y) = 0.5`.
     #[test]
     fn dot_rule() {
         assert_eq!(line((20.0, 79.5), (20.0, 79.5)).count(), 0);
@@ -164,7 +166,8 @@ mod tests {
         assert_eq!(line((20.5, 79.75), (20.5, 79.75)).count(), 1);
     }
 
-    /// Тело перебирается только внутри рамки; итог тот же, что обрезка всего отрезка.
+    /// The body is enumerated only inside the box; the result is the same as clipping the whole
+    /// segment.
     #[test]
     fn bounds_limit_the_body() {
         let f = |v: f64| (v * 256.0) as i64;

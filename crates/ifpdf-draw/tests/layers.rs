@@ -1,4 +1,4 @@
-//! Слои (бриф S1-27, Р11): OCG, `/OCProperties`, разметка содержимого и форм.
+//! Layers (brief S1-27, R11): OCG, `/OCProperties`, content and form XObject markup.
 mod common;
 
 use common::{dict, draw, has_name, new_doc, object, page, reference, reopen};
@@ -21,11 +21,11 @@ fn refs(object: &Object) -> Vec<u32> {
             .iter()
             .map(|item| item.as_ref_id().unwrap().num)
             .collect(),
-        other => panic!("не массив: {other:?}"),
+        other => panic!("not an array: {other:?}"),
     }
 }
 
-/// `/OCProperties` каталога (прямой или по ссылке).
+/// The catalog's `/OCProperties` (direct or by reference).
 fn properties(doc: &Document) -> Dict {
     match doc.catalog().get(b"OCProperties").unwrap() {
         Object::Dict(dict) => dict.clone(),
@@ -42,7 +42,7 @@ fn config(doc: &Document) -> Dict {
     }
 }
 
-/// Записи `/AS`: событие, категории, номера OCG.
+/// The `/AS` entries: event, categories, OCG numbers.
 fn applications(doc: &Document) -> Vec<(String, Vec<String>, Vec<u32>)> {
     let Some(Object::Array(items)) = config(doc).get(b"AS").cloned() else {
         return Vec::new();
@@ -81,7 +81,7 @@ fn square(c: &mut ifpdf_draw::Canvas<'_>) -> Result<(), ifpdf_draw::Error> {
 fn new_document_layers_and_marking() {
     let mut doc = new_doc();
     let mut draw = draw();
-    // Слои до первой страницы (A3).
+    // Layers before the first page (A3).
     let print = draw.layer(&mut doc, &Layer::new("Print")).unwrap();
     assert!(print.warnings.is_empty());
     let cut = Layer {
@@ -115,13 +115,14 @@ fn new_document_layers_and_marking() {
     assert_eq!(text.matches("EMC").count(), 4);
     draw.page(&mut doc, &page(), drawing).unwrap();
     let (_, back) = reopen(&doc);
-    // `/Locked` — PDF 1.6 (табл. 101).
+    // `/Locked` is PDF 1.6 (Table 101).
     assert_eq!(back.version(), Version { major: 1, minor: 6 });
     let props = properties(&back);
     let groups = refs(props.get(b"OCGs").unwrap());
     assert_eq!(groups.len(), 4);
     let d = config(&back);
-    // Первый слой создал `/D` в порядке табл. 101; `/OFF` и `/Locked` дописаны позже.
+    // The first layer created `/D` in the order of Table 101; `/OFF` and `/Locked` are appended
+    // later.
     assert_eq!(keys(&d), ["AS", "Order", "OFF", "Locked"]);
     assert_eq!(refs(d.get(b"Order").unwrap()), groups);
     assert_eq!(refs(d.get(b"OFF").unwrap()), [groups[2], groups[3]]);
@@ -133,7 +134,7 @@ fn new_document_layers_and_marking() {
             ("Print".into(), vec!["Print".into()], groups.clone()),
         ]
     );
-    // OCG: ключи табл. 98, `/Usage` — табл. 102; имя не ASCII — UTF-16BE с BOM.
+    // OCG: the keys of Table 98, `/Usage` — Table 102; a non-ASCII name — UTF-16BE with a BOM.
     let ocg = dict(&back, ObjId::new(groups[2], 0));
     assert_eq!(keys(&ocg), ["Type", "Name", "Intent", "Usage"]);
     let mut name = vec![0xfe, 0xff];
@@ -152,10 +153,10 @@ fn new_document_layers_and_marking() {
             Object::Name(Name::new("Design"))
         ]))
     );
-    // Видимость по модели: печать (`/AS` `/Print`) и вид (`/D`).
+    // Visibility by the model: print (`/AS` `/Print`) and view (`/D`).
     let layers = back.layers().unwrap();
-    // Модель отмечает слой, у которого печать (`/AS`, как gs) расходится с видом по
-    // `/D` (§8.11.4.5): у «Cut» и «Скрытый», и только у них.
+    // The model marks a layer whose print (`/AS`, as gs) diverges from the view by `/D`
+    // (§8.11.4.5): 'Cut' and 'Skrytyy' (in Cyrillic), and only they.
     let noted: Vec<(&str, u32)> = layers
         .warnings()
         .iter()
@@ -170,7 +171,7 @@ fn new_document_layers_and_marking() {
     let viewed: Vec<bool> = ids.iter().map(|id| layers.is_on_default(*id)).collect();
     assert_eq!(printed, [true, false, true, false]);
     assert_eq!(viewed, [true, true, false, false]);
-    // Разметка: `/Properties` страницы.
+    // Markup: the page's `/Properties`.
     let page = back.page(1).unwrap().unwrap();
     let resources = dict(&back, page.id().unwrap())
         .get(b"Resources")
@@ -261,8 +262,8 @@ fn extends_foreign_properties_with_order() {
     assert_eq!(refs(d.get(b"Order").unwrap()), [5, ours]);
     assert_eq!(refs(d.get(b"OFF").unwrap()), [5, ours]);
     assert!(d.get(b"ON").is_none());
-    // `/Print` с категорией `[/Print]` — дописан; `/View` с `[/View /Zoom]` — не та
-    // категория: своя запись в конец.
+    // `/Print` with the category `[/Print]` — appended; `/View` with `[/View /Zoom]` — not the same
+    // category: its own entry at the end.
     assert_eq!(
         applications(&back),
         [
@@ -296,11 +297,11 @@ fn extends_indirect_properties_base_off_without_order() {
     let mut draw = draw();
     let shown = Layer::new("Theirs");
     let committed = draw.layer(&mut doc, &shown).unwrap();
-    // То же имя, что у их OCG, — предупреждение.
+    // The same name as their OCG — a warning.
     let codes: Vec<_> = committed.warnings.iter().map(|w| w.code).collect();
     assert_eq!(codes, ["draw.layer_name"]);
     let (_, back) = reopen(&doc);
-    // Каталог не тронут: правки — в объектах 6, 7, 8, 9 на месте.
+    // The catalog is not touched: the edits are in objects 6, 7, 8, 9 in place.
     assert_eq!(dict(&back, ObjId::new(1, 0)), catalog_before);
     assert_eq!(
         back.catalog().get(b"OCProperties"),
@@ -340,7 +341,7 @@ fn layer_refusals_keep_document() {
     let error = draw.layer(&mut doc, &bad).unwrap_err();
     assert_eq!((error.kind, error.code), (ErrorKind::Usage, "draw.layer"));
     assert!(doc.catalog().get(b"OCProperties").is_none());
-    // Свои ключи — после ключей ядра.
+    // Own keys — after the core's keys.
     let good = Layer {
         extra: vec![(Name::new("GTS_Metadata"), Object::Int(7))],
         ..Layer::new("X")
@@ -353,7 +354,7 @@ fn layer_refusals_keep_document() {
         keys(&ocg),
         ["Type", "Name", "Intent", "Usage", "GTS_Metadata"]
     );
-    // Предел числа слоёв.
+    // The limit of the number of layers.
     let mut small = ifpdf_draw::Draw::new(DrawLimits {
         layers: 1,
         ..DrawLimits::default()
@@ -362,7 +363,7 @@ fn layer_refusals_keep_document() {
     small.layer(&mut doc, &Layer::new("A")).unwrap();
     let error = small.layer(&mut doc, &Layer::new("B")).unwrap_err();
     assert_eq!((error.kind, error.code), (ErrorKind::Limit, "draw.layers"));
-    // Чужой `/OCProperties` не словарь — отказ, документ прежний.
+    // A foreign `/OCProperties` is not a dictionary — a refusal, the document as before.
     let catalog = "<< /Type /Catalog /Pages 2 0 R /OCProperties 7 >>";
     let mut doc = open(&[(1, catalog), (2, PAGES), (3, PAGE)]);
     let error = draw_new().layer(&mut doc, &Layer::new("A")).unwrap_err();

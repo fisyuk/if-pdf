@@ -1,5 +1,5 @@
-//! Правка цвета частей (бриф S1-68, П2): проверка правил (`parts.invalid`), затем
-//! синтетика Проверки 1.
+//! Edit of the colour of parts (brief S1-68, P2): the check of the rules (`parts.invalid`), then
+//! the synthetics of Check 1.
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
 mod support;
@@ -40,7 +40,7 @@ fn new(alternate: [f32; 4]) -> Definition {
     Definition::New { alternate }
 }
 
-// --- Проверка правил ------------------------------------------------------------------
+// --- Check of the rules ------------------------------------------------------------------
 
 #[test]
 fn check_empty_change() {
@@ -55,22 +55,22 @@ fn check_empty_change() {
 fn check_numbers() {
     let fill = |color| [rule(&[Side::PathFill], Some(color))];
     for v in [f32::NAN, -0.1, 1.5, f32::INFINITY] {
-        assert!(invalid(&fill(NewColor::Gray(v))), "серый {v}");
+        assert!(invalid(&fill(NewColor::Gray(v))), "grey {v}");
         assert!(
             invalid(&fill(NewColor::Cmyk([0.0, 0.0, v, 0.0]))),
             "CMYK {v}"
         );
         assert!(
             invalid(&fill(sep("X", Definition::Existing, Tint::Value(v)))),
-            "тон {v}"
+            "tone {v}"
         );
         assert!(
             invalid(&fill(sep("X", new([0.0, v, 0.0, 0.0]), Tint::Same))),
-            "запасное {v}"
+            "alternate {v}"
         );
     }
     for v in [-0.0, 0.0, 1.0, 0.0018984973] {
-        assert_eq!(code(&fill(NewColor::Gray(v))), None, "серый {v}");
+        assert_eq!(code(&fill(NewColor::Gray(v))), None, "grey {v}");
         assert_eq!(
             code(&fill(sep("X", new([v, 0.0, 0.0, 1.0]), Tint::Value(v)))),
             None
@@ -115,7 +115,7 @@ fn check_color_on_images_and_shadings() {
         )]),
         None
     );
-    // Наложение у изображений по-прежнему правится.
+    // Overprint of images is still edited.
     let mut overprint = rule(&[Side::Image, Side::Shading], None);
     overprint.change.overprint = Some(true);
     assert_eq!(code(&[overprint]), None);
@@ -177,7 +177,7 @@ fn new_color_json() {
     assert_eq!(rules[4].change.overprint, Some(true));
     assert_eq!(code(&rules), None);
     let back: Vec<Rule> =
-        serde_json::from_str(&serde_json::to_string(&rules).expect("запись")).expect("чтение");
+        serde_json::from_str(&serde_json::to_string(&rules).expect("entry")).expect("reading");
     assert_eq!(back, rules);
 }
 
@@ -196,7 +196,7 @@ fn new_color_json_unknown_field() {
     }
 }
 
-// --- Синтетика Проверки 1 -------------------------------------------------------------
+// --- Synthetics of Check 1 -------------------------------------------------------------
 
 const FONT: &str = "/Font <</F1 <</Type /Font /Subtype /Type1 /BaseFont /Helvetica>>>>";
 
@@ -217,34 +217,34 @@ fn planned(bytes: &[u8], rules: &[Rule]) -> Result<PartsPlan, String> {
     plan(&open(bytes), rules, &Limits::default()).map_err(|e| e.code.into_owned())
 }
 
-/// План, правка и запись; без правок — вход.
+/// Plan, edit and write; without edits — the input.
 fn edited(bytes: &[u8], rules: &[Rule]) -> (Vec<u8>, PartsPlan) {
     let mut doc = open(bytes);
-    let plan = plan(&doc, rules, &Limits::default()).expect("план");
-    let applied = apply(&mut doc, &plan, &EditOptions::default()).expect("правка");
+    let plan = plan(&doc, rules, &Limits::default()).expect("plan");
+    let applied = apply(&mut doc, &plan, &EditOptions::default()).expect("edit");
     if plan.is_empty() {
-        assert!(applied.objects.is_empty(), "пустой план ничего не пишет");
+        assert!(applied.objects.is_empty(), "an empty plan writes nothing");
         return (bytes.to_vec(), plan);
     }
-    let saved = doc.save(&SaveOptions::default()).expect("запись");
+    let saved = doc.save(&SaveOptions::default()).expect("entry");
     (saved.bytes.to_vec(), plan)
 }
 
-/// Распакованный поток объекта `number`.
+/// The unpacked stream of object `number`.
 fn data(bytes: &[u8], number: u32) -> String {
     let doc = open(bytes);
     let value = doc
         .value(ObjId::new(number, 0))
-        .expect("объект")
-        .expect("есть");
-    let stream = value.stream().expect("поток");
+        .expect("object")
+        .expect("present");
+    let stream = value.stream().expect("stream");
     let mut out = Vec::new();
     let mut work = ifpdf_model::filter::Work::new(1 << 26);
     doc.decode(stream, 1 << 24, &mut work, |chunk| {
         out.extend_from_slice(chunk)
     })
-    .expect("распаковка");
-    String::from_utf8(out).expect("текст")
+    .expect("unpacking");
+    String::from_utf8(out).expect("text")
 }
 
 fn colored(sides: &[Side], colors: Vec<ColorTest>, color: NewColor) -> Rule {
@@ -258,14 +258,18 @@ fn counts(plan: &PartsPlan, side: Side) -> (u64, u64, u64) {
     (c.selected, c.edited, c.already)
 }
 
-/// Повтор правила на выходе: ноль правок, все части «уже».
+/// A repeat of the rule on the output: zero edits, all parts 'already'.
 fn settled(out: &[u8], rules: &[Rule], side: Side) {
-    let again = planned(out, rules).expect("повтор");
-    assert!(again.is_empty(), "повтор без правок");
+    let again = planned(out, rules).expect("repeat");
+    assert!(again.is_empty(), "a repeat without edits");
     let (selected, edited, already) = counts(&again, side);
-    assert_eq!((edited, already), (0, selected), "повтор: все части «уже»");
+    assert_eq!(
+        (edited, already),
+        (0, selected),
+        "a repeat: all parts 'already'"
+    );
     let mut doc = open(out);
-    let applied = apply(&mut doc, &again, &EditOptions::default()).expect("правка");
+    let applied = apply(&mut doc, &again, &EditOptions::default()).expect("edit");
     assert!(applied.objects.is_empty());
 }
 
@@ -301,7 +305,7 @@ fn gray_and_cmyk_wrap_fill_and_stroke() {
         "0 0 0 1 k 0 0 50 50 re f 1 0 0 0 K 4 w q 0 1 0 0 K\n60 60 30 30 re S\nQ"
     );
     settled(&out, &rules, Side::PathStroke);
-    // Повтор `Gray(0.0018984973)`: операнд записи читается в те же биты.
+    // A repeat of `Gray(0.0018984973)`: the operand of the record is read into the same bits.
     let rules = [colored(
         &[Side::PathFill],
         Vec::new(),
@@ -363,19 +367,19 @@ fn separation_existing_indirect_and_direct() {
         assert_eq!(
             data(&out, 4),
             "/CSX cs 0.5 scn 60 60 30 30 re f 0 0 0 1 k q /pdfe1 cs 1 scn\n0 0 50 50 re f\nQ",
-            "прямое {direct}"
+            "direct {direct}"
         );
         assert_eq!(
             plan.report().new_spaces,
             usize::from(direct),
-            "прямое {direct}"
+            "direct {direct}"
         );
         let twin = page(
             "/CSX cs 0.5 scn 60 60 30 30 re f 0 0 0 1 k q /CSX cs 1 scn 0 0 50 50 re f Q",
             &format!("<</ColorSpace <</CSX {}>>>>", sep_array("X")),
         );
         assert_eq!(plates(&out), plates(&twin));
-        // Повтор: «уже», второй копии прямого массива нет.
+        // A repeat: 'already', there is no second copy of the direct array.
         let repeat = [colored(
             &[Side::PathFill],
             vec![ColorTest::Colorant {
@@ -398,7 +402,8 @@ fn separation_new() {
     assert_eq!(plan.report().new_spaces, 1);
     assert_eq!(data(&out, 4), "0.25 g q /pdfe1 cs 1 scn\n0 0 50 50 re f\nQ");
     settled(&out, &rules, Side::PathFill);
-    // Равное определение во входе (косвенное; числа 1.0 и 0.0 — как 1 и 0) — пишется оно.
+    // An equal definition in the input (indirect; the numbers 1.0 and 0.0 — as 1 and 0) — it is the
+    // one written.
     let equal = "[/Separation /S168Y /DeviceCMYK <</FunctionType 2 /Domain [0 1.0] \
                  /C0 [0 0 0 0.0] /C1 [0.3 0 0 0.7] /N 1>>]";
     let input = page_with(
@@ -414,7 +419,7 @@ fn separation_new() {
     let (out, plan) = edited(&input, &rules);
     assert!(data(&out, 4).contains("q /pdfe1 cs 1 scn\n0 0 50 50 re f\nQ"));
     assert_eq!(plan.report().new_spaces, 0);
-    // Другое определение во входе — `parts.color`.
+    // Another definition in the input — `parts.color`.
     let input = page(
         "/A cs 1 scn 60 60 30 30 re f 0.25 g 0 0 50 50 re f",
         &format!("<</ColorSpace <</A {}>>>>", sep_array("S168Y")),
@@ -436,7 +441,7 @@ fn cmyk_from_gray() {
     let (out, _) = edited(&input, &rules);
     assert_eq!(data(&out, 4), "0.25 g q 0 0 0 0.75 k\n0 0 50 50 re f\nQ");
     assert_eq!(plates(&out), plates(&input));
-    let again = planned(&out, &rules).expect("повтор");
+    let again = planned(&out, &rules).expect("repeat");
     assert!(again.is_empty());
     assert_eq!(again.warnings()[0].code, "parts.no_match");
 }
@@ -527,11 +532,11 @@ fn color_and_overprint_in_one_change() {
     assert_eq!(plan.report().new_states, 1);
 }
 
-/// Бомбы в определении Separation (принцип 7): DAG из ссылок и функция из многих потоков
-/// с большой распаковкой — `pdf.limit` за время `within`, без паники.
+/// Bombs in a Separation definition (principle 7): a DAG of references and a function of many
+/// streams with a large unpacking — `pdf.limit` in time `within`, without a panic.
 #[test]
 fn definition_bombs() {
-    // DAG: объект n — массив из двух ссылок на n + 1.
+    // DAG: object n is an array of two references to n + 1.
     let mut extra: Vec<(u32, Vec<u8>)> = (20..60)
         .map(|n| (n, format!("[{0} 0 R {0} 0 R]", n + 1).into_bytes()))
         .collect();
@@ -547,7 +552,7 @@ fn definition_bombs() {
         "<</ColorSpace <</CSX 11 0 R>>>>",
         &extra,
     );
-    // Функция типа 3 из 40 потоков по 4 МиБ распаковки (RunLength).
+    // A type 3 function of 40 streams of 4 MiB unpacking (RunLength).
     let zeros = vec![0u8; 4 << 20];
     let packed = ifpdf_cos::testing::run_length(&zeros);
     let mut extra: Vec<(u32, Vec<u8>)> = (20..60)
@@ -577,9 +582,9 @@ fn definition_bombs() {
         "<</ColorSpace <</CSX 11 0 R>>>>",
         &extra,
     );
-    // Память канона растёт сверх остатка `edit_memory` раньше, чем кончается бюджет
-    // распаковки: 30 000 разных малых косвенных массивов, затем потоки бомбы (ключи
-    // словаря функции — по порядку имён: `/Bomb` раньше `/Functions`).
+    // The canon memory grows beyond the remainder of `edit_memory` before the unpacking budget
+    // ends: 30,000 different small indirect arrays, then the bomb streams (the keys of the function
+    // dictionary — in name order: `/Bomb` before `/Functions`).
     let memo: Vec<String> = (0..30_000).map(|i| format!("{} 0 R", 100 + i)).collect();
     let mut grown: Vec<(u32, Vec<u8>)> = (0..30_000u32)
         .map(|i| (100 + i, format!("[{i}]").into_bytes()))
@@ -617,8 +622,8 @@ fn definition_bombs() {
         assert_eq!(error.code, "pdf.limit");
         assert!(error.text.contains("edit_memory"), "{}", error.text);
     }
-    // Общие потомки в каноне — один узел: DAG шириной 16 и глубиной 12 (16¹² путей) —
-    // план без ошибки.
+    // Shared descendants in the canon — one node: a DAG of width 16 and depth 12 (16¹² paths) — a
+    // plan without an error.
     let mut wide: Vec<(u32, Vec<u8>)> = (20..32)
         .map(|n| {
             let items = vec![format!("{} 0 R", n + 1); 16];
@@ -641,8 +646,8 @@ fn definition_bombs() {
     assert_eq!(planned, Ok(false));
 }
 
-/// Бомба цвета (Проверка 5): форма с одним путём и 10⁶ вызовов, каждый своим цветом
-/// (`i g /Fm0 Do`), при малом `edit_memory` — `pdf.limit` за время `within`.
+/// Colour bomb (Check 5): a form with one path and 10⁶ calls, each with its own colour (`i g /Fm0
+/// Do`), at a small `edit_memory` — `pdf.limit` in time `within`.
 #[test]
 fn bomb_colored_calls() {
     let mut content = String::with_capacity(20 << 20);
@@ -668,9 +673,9 @@ fn bomb_colored_calls() {
     );
 }
 
-/// Работа правил цвета — различные цвета частей × правила (Проверка 5): 40 000 цветов ×
-/// 1 024 правила с `color` > 2²⁵ — `pdf.limit` за время `within`; те же правила на 1 000
-/// цветов — план.
+/// Work of the colour rules — different colours of parts × rules (Check 5): 40,000 colours × 1,024
+/// rules with `color` > 2²⁵ — `pdf.limit` in time `within`; the same rules on 1,000 colours — a
+/// plan.
 #[test]
 fn bomb_colors_by_rules() {
     let content = |keys: usize| {
@@ -690,7 +695,7 @@ fn bomb_colors_by_rules() {
     assert_eq!(result.as_deref(), Some("pdf.limit"));
 }
 
-/// Шрифт Type 3 — объект `font`, глиф `a` — `font + 1`, ресурсы шрифта `res`.
+/// A Type 3 font — object `font`, the glyph `a` — `font + 1`, the font resources `res`.
 fn type3(font: u32, glyph: &[u8], res: &str) -> Vec<(u32, Vec<u8>)> {
     let res = if res.is_empty() {
         String::new()
@@ -710,10 +715,10 @@ fn type3(font: u32, glyph: &[u8], res: &str) -> Vec<(u32, Vec<u8>)> {
     ]
 }
 
-/// Type 3 (Проверка 1): `d1` и `d0` с цветом показа — правка у показа, поток глифа не
-/// меняется; цвет из глифа `d0` (выбранный и нет), обводка в `d1` — `parts.context`;
-/// `/DefaultCMYK` шрифта у `Cmyk` — `parts.color`. Вложенный Type 3: место — внешний
-/// показ; цвет из внешнего глифа — `parts.context`.
+/// Type 3 (Check 1): `d1` and `d0` with the colour of the show — an edit at the show, the glyph
+/// stream does not change; a colour from a `d0` glyph (selected and not), a stroke in `d1` —
+/// `parts.context`; `/DefaultCMYK` of the font at `Cmyk` — `parts.color`. A nested Type 3: the
+/// place — the outer show; a colour from the outer glyph — `parts.context`.
 #[test]
 fn type3_color() {
     let show = "BT /T3 20 Tf 0.5 g 10 10 Td (a) Tj ET";
@@ -744,7 +749,11 @@ fn type3_color() {
     for (name, input) in edits {
         let (out, plan) = edited(&input, &gray);
         assert_eq!(data(&out, 4), edited_show, "{name}");
-        assert_eq!(data(&out, 11), data(&input, 11), "{name}: глиф не меняется");
+        assert_eq!(
+            data(&out, 11),
+            data(&input, 11),
+            "{name}: the glyph does not change"
+        );
         assert_eq!(counts(&plan, Side::TextFill), (1, 1, 0), "{name}");
         settled(&out, &gray, Side::TextFill);
     }
@@ -778,7 +787,7 @@ fn type3_color() {
             "parts.context",
         ),
         (
-            "d0: цвет из глифа не выбран",
+            "d0: the colour is not taken from the glyph",
             page_with(
                 show,
                 res,
@@ -788,7 +797,7 @@ fn type3_color() {
             "parts.context",
         ),
         (
-            "d1 с обводкой",
+            "d1 with a stroke",
             page_with(
                 show,
                 res,
@@ -798,7 +807,7 @@ fn type3_color() {
             "parts.context",
         ),
         (
-            "вложенный: цвет из внешнего глифа",
+            "nested: the colour from the outer glyph",
             nested_glyph(b"1000 0 d0 1 g BT /G 1 Tf (a) Tj ET"),
             &gray,
             "parts.context",
@@ -831,7 +840,7 @@ fn type3_color() {
     }
 }
 
-/// Возврат `k` под `/DefaultCMYK` словаря места — тем же оператором (Проверка 1).
+/// A return of `k` under `/DefaultCMYK` of the place dictionary — by the same operator (Check 1).
 #[test]
 fn text_return_under_default_cmyk() {
     let resources = format!("<<{FONT} /ColorSpace <</DefaultCMYK [/ICCBased 30 0 R]>>>>");
@@ -851,7 +860,7 @@ fn text_return_under_default_cmyk() {
     settled(&out, &rules, Side::TextFill);
 }
 
-/// `B` и `Tr` 2 с правкой одной стороны: вторая сторона не меняется (Проверка 1).
+/// `B` and `Tr` 2 with an edit of one side: the other side does not change (Check 1).
 #[test]
 fn one_side_of_two() {
     let gray = |side| [colored(&[side], Vec::new(), NewColor::Gray(0.0))];
@@ -878,8 +887,9 @@ fn one_side_of_two() {
     }
 }
 
-/// Форма со своими `/Resources` без `/ExtGState` и `/ColorSpace`: цвет и наложение одной
-/// правкой — оба словаря в одном словаре ресурсов, один счётчик имён (Проверка 1).
+/// A form with its own `/Resources` without `/ExtGState` and `/ColorSpace`: the colour and
+/// overprint in one edit — both dictionaries in one resource dictionary, one name counter (Check
+/// 1).
 #[test]
 fn form_color_and_overprint_one_resources() {
     let form = common::form(b"0.3 g 0 0 1 1 re f", "<</ProcSet [/PDF]>>", "");
@@ -903,7 +913,10 @@ fn form_color_and_overprint_one_resources() {
     );
     assert_eq!((plan.report().new_states, plan.report().new_spaces), (1, 1));
     let doc = open(&out);
-    let form = doc.value(ObjId::new(10, 0)).expect("форма").expect("есть");
+    let form = doc
+        .value(ObjId::new(10, 0))
+        .expect("form")
+        .expect("present");
     let resources = form.key(b"Resources").expect("/Resources");
     let has = |category: &[u8], name: &[u8]| {
         resources
@@ -914,13 +927,13 @@ fn form_color_and_overprint_one_resources() {
     assert!(has(b"ExtGState", b"pdfe1") && has(b"ColorSpace", b"pdfe2"));
     assert!(
         resources.key(b"ProcSet").is_some(),
-        "прежние ключи на месте"
+        "the previous keys are in place"
     );
     settled(&out, &rules, Side::PathFill);
 }
 
-/// Имена: `pdfe1` занято во входе — следующее; имя краски с `#xx` — выбор по байтам,
-/// запись теми же байтами (Проверка 1).
+/// Names: `pdfe1` is taken in the input — the next one; an ink name with `#xx` — a choice by bytes,
+/// the record by the same bytes (Check 1).
 #[test]
 fn names_taken_and_escaped() {
     let input = page(
@@ -958,14 +971,14 @@ fn names_taken_and_escaped() {
         data(&out, 4),
         "/CS0 cs 0.4 scn q /pdfe1 cs 1 scn\n0 0 50 50 re f\nQ"
     );
-    assert_eq!(plan.report().new_spaces, 1, "копия прямого массива");
+    assert_eq!(plan.report().new_spaces, 1, "a copy of the direct array");
     let written = String::from_utf8_lossy(&out);
     assert_eq!(written.matches("/Separation /X#20Y").count(), 2);
     settled(&out, &rules, Side::PathFill);
 }
 
-/// Отказы правки цвета по словарю места, пространству части и определениям имени
-/// (Проверка 1), и правка цвета при чужом `gs` с `/OP` внутри пути.
+/// Refusals of a colour edit by the place dictionary, the space of the part and the definitions of
+/// the name (Check 1), and a colour edit with a foreign `gs` with `/OP` inside the path.
 #[test]
 fn color_refusals_by_place_and_definitions() {
     let fill = |color| vec![colored(&[Side::PathFill], Vec::new(), color)];
@@ -994,13 +1007,13 @@ fn color_refusals_by_place_and_definitions() {
     let bare_form = vec![(10, common::form(b"0 0 1 1 re f", "", ""))];
     let cases: Vec<(&str, Vec<u8>, Vec<Rule>, &str)> = vec![
         (
-            "Same у DeviceN из двух имён",
+            "Same at a DeviceN of two names",
             with_n("/CS0 cs 0.5 0.5 scn 0 0 50 50 re f", ""),
             fill(sep("X", black(), Tint::Same)),
             "parts.color",
         ),
         (
-            "CmykFromGray у CalGray",
+            "CmykFromGray at CalGray",
             page(
                 "/CS0 cs 0.5 sc 0 0 50 50 re f",
                 "<</ColorSpace <</CS0 [/CalGray <</WhitePoint [1 1 1]>>]>>>>",
@@ -1009,7 +1022,7 @@ fn color_refusals_by_place_and_definitions() {
             "parts.color",
         ),
         (
-            "CmykFromGray у ICCBased N = 1",
+            "CmykFromGray at ICCBased N = 1",
             page_with(
                 "/CS0 cs 0.5 sc 0 0 50 50 re f",
                 "<</ColorSpace <</CS0 [/ICCBased 30 0 R]>>>>",
@@ -1019,7 +1032,7 @@ fn color_refusals_by_place_and_definitions() {
             "parts.color",
         ),
         (
-            "Existing: имя только в сироте",
+            "Existing: the name only in an orphan",
             page_with("0.5 g 0 0 50 50 re f", "", &orphan),
             fill(sep("X", Definition::Existing, Tint::Value(1.0))),
             "parts.color",
@@ -1105,7 +1118,7 @@ fn color_refusals_by_place_and_definitions() {
         "form dictionary unchanged"
     );
     settled(&out, &rules, Side::PathFill);
-    // Чужой `gs` с `/OP` внутри пути мешает только правке наложения.
+    // A foreign `gs` with `/OP` inside a path interferes only with the overprint edit.
     let input = page(
         "0.5 g 0 0 50 50 re /G0 gs f",
         "<</ExtGState <</G0 <</OP true>>>>>>",
@@ -1116,8 +1129,9 @@ fn color_refusals_by_place_and_definitions() {
     settled(&out, &rules, Side::PathFill);
 }
 
-/// Трафарет `Do` и `BI` для каждой цели (Проверка 1): обёртка, пластины против двойника,
-/// повтор — все части «уже» (`CmykFromGray` — `parts.no_match`); повтор `Gray(0.0018984973)`.
+/// A stencil `Do` and `BI` for each target (Check 1): the wrapper, the plates against the twin, a
+/// repeat — all parts 'already' (`CmykFromGray` — `parts.no_match`); a repeat of
+/// `Gray(0.0018984973)`.
 #[test]
 fn stencil_do_and_inline_each_target() {
     let x = sep_array("X");
@@ -1239,7 +1253,7 @@ fn stencil_do_and_inline_each_target() {
         );
         assert_eq!(plates(&out), plates(&twin), "{color:?}");
         if matches!(color, NewColor::CmykFromGray) {
-            let again = planned(&out, &rules).expect("повтор");
+            let again = planned(&out, &rules).expect("repeat");
             assert!(again.is_empty());
             assert_eq!(again.warnings()[0].code, "parts.no_match");
         } else {
@@ -1269,8 +1283,8 @@ fn shading_pattern(extra: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-/// Узор: `/Pattern cs /P0 scn` в возврате показа; узор-шейдинг со своим `/ExtGState` —
-/// `parts.pattern`, без него — правка (Проверка 1).
+/// A pattern: `/Pattern cs /P0 scn` in the return of a show; a shading pattern with its own
+/// `/ExtGState` — `parts.pattern`, without it — an edit (Check 1).
 #[test]
 fn pattern_return_and_own_state() {
     let cmyk = |side| {
@@ -1312,7 +1326,7 @@ fn pattern_return_and_own_state() {
     );
 }
 
-/// Формы и цвет от вызывающего (Проверка 1).
+/// Forms and a colour from the caller (Check 1).
 #[test]
 fn form_caller_color() {
     let x = sep_array("X");
@@ -1324,7 +1338,7 @@ fn form_caller_color() {
             NewColor::Cmyk([0.0, 0.0, 0.0, 1.0]),
         )]
     };
-    // Путь с цветом вызывающего, два вызова одним цветом — одна правка формы.
+    // A path with the caller's colour, two calls with one colour — one edit of the form.
     let input = page_with(
         "0.5 g /Fm0 Do /Fm0 Do",
         "<</XObject <</Fm0 10 0 R>>>>",
@@ -1335,8 +1349,8 @@ fn form_caller_color() {
     assert_eq!(data(&out, 4), "0.5 g /Fm0 Do /Fm0 Do");
     assert_eq!(data(&out, 10), "q 0 g\n0 0 1 1 re f\nQ");
     settled(&out, &rules, Side::PathFill);
-    // Показ с цветом вызывающего: Device и имя с тем же значением файла в форме (тот же
-    // объект, `Src::same`) — возврат.
+    // A show with the caller's colour: Device and a name with the same file value in the form (the
+    // same object, `Src::same`) — a return.
     let returns = [
         ("0.5 g /Fm0 Do", format!("<<{FONT}>>"), "0.5 g"),
         (
@@ -1384,7 +1398,7 @@ fn form_caller_color() {
     };
     let cases: Vec<(&str, Vec<u8>, Vec<Rule>, &str)> = vec![
         (
-            "имя с другим значением в форме",
+            "a name with another value in the form",
             page_with(
                 "/CS0 cs 0.5 scn /Fm0 Do",
                 &page_res,
@@ -1426,7 +1440,7 @@ fn form_caller_color() {
             "parts.context",
         ),
         (
-            "два вызова с разным цветом, выбран один",
+            "two calls with different colours, one is chosen",
             page_with(
                 "0.5 g /Fm0 Do 0 0 0 1 k /Fm0 Do",
                 &page_res,
@@ -1458,9 +1472,9 @@ fn form_caller_color() {
             "{name}"
         );
     }
-    // Cmyk в обёртке формы без /Resources при /DefaultCMYK вызывающей формы: Fm1 без
-    // /Resources берёт словарь страницы (ISO 32000-2 §7.8.3, §8.6.5.6; S1-50, Ц6, Т3),
-    // /DefaultCMYK Fm0 в ней не действует — запись, не отказ.
+    // Cmyk in a form wrapper without /Resources at the calling form's /DefaultCMYK: Fm1 without
+    // /Resources takes the page dictionary (ISO 32000-2 §7.8.3, §8.6.5.6; S1-50, Ts6, T3), the
+    // /DefaultCMYK of Fm0 does not apply in it — a record, not a refusal.
     let input = nested(
         "",
         "/ColorSpace <</DefaultCMYK /DeviceGray>>",
@@ -1468,7 +1482,8 @@ fn form_caller_color() {
     );
     let (out, _) = edited(&input, &cmyk(Side::PathFill));
     assert_eq!(data(&out, 12), "q 0 0 0 1 k\n0 0 1 1 re f\nQ");
-    // Невыбранный вызов уже в цели: правка формы годится обоим вызовам — не отказ.
+    // An unselected call is already in the target: the edit of the form suits both calls — not a
+    // refusal.
     let input = page_with(
         "0.5 g /Fm0 Do 0 0 0 1 k /Fm0 Do",
         &page_res,
@@ -1483,8 +1498,8 @@ fn form_caller_color() {
     assert_eq!(data(&out, 10), "q 0 0 0 1 k\n0 0 1 1 re f\nQ");
 }
 
-/// Т19: два определения X — на стр. 1 объект с большим номером, на стр. 2 с меньшим;
-/// `Existing` берёт определение стр. 1 на обеих страницах.
+/// T19: two definitions of X — on p. 1 an object with a larger number, on p. 2 with a smaller one;
+/// `Existing` takes the definition of p. 1 on both pages.
 #[test]
 fn existing_takes_first_parsed() {
     let def = |c1: &str| {
@@ -1511,11 +1526,11 @@ fn existing_takes_first_parsed() {
     assert_eq!(counts(&plan, Side::PathFill), (2, 2, 0));
     assert_eq!(plan.report().new_spaces, 0);
     let written = String::from_utf8_lossy(&out);
-    assert_eq!(written.matches("/pdfe1 40 0 R").count(), 2, "обе страницы");
+    assert_eq!(written.matches("/pdfe1 40 0 R").count(), 2, "both pages");
     assert_eq!(written.matches("/pdfe1 30 0 R").count(), 0);
-    // Тот же косвенный массив сперва в `/Colorants` DeviceN (не выбор), затем выбором —
-    // базой `Indexed`, базой `Pattern`, пространством изображения и шейдинга: `Existing`
-    // берёт его.
+    // The same indirect array first in `/Colorants` of a DeviceN (not a selection), then by
+    // selection — an `Indexed` base, a `Pattern` base, the space of an image and of a shading:
+    // `Existing` takes it.
     let devn = "/DN [/DeviceN [/X] /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] \
                 /C1 [0 0 0 1] /N 1>> <</Colorants <</X 40 0 R>>>>]";
     let image = "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
@@ -1550,7 +1565,7 @@ fn existing_takes_first_parsed() {
                     .count()
                     != 1
                 {
-                    wrong.push(format!("{then}: не 40 0 R"));
+                    wrong.push(format!("{then}: not 40 0 R"));
                 }
             }
         }
@@ -1558,8 +1573,8 @@ fn existing_takes_first_parsed() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
-/// Равенство определений: функция типа 4 в сжатом и несжатом потоке — одно определение,
-/// части в обоих — «уже» у `Existing` с `Same`.
+/// Equality of definitions: a type 4 function in a compressed and an uncompressed stream — one
+/// definition, the parts in both — 'already' at `Existing` with `Same`.
 #[test]
 fn existing_equal_through_compression() {
     let code: &[u8] = b"{0 0 0 4 -1 roll}";
@@ -1583,12 +1598,12 @@ fn existing_equal_through_compression() {
         Vec::new(),
         sep("X", Definition::Existing, Tint::Same),
     )];
-    let plan = planned(&input, &rules).expect("план");
+    let plan = planned(&input, &rules).expect("plan");
     assert!(plan.is_empty());
     assert_eq!(counts(&plan, Side::PathFill), (2, 0, 2));
 }
 
-/// Цвет и наложение в одном `Change` у вставки (показ).
+/// Colour and overprint in one `Change` at an insertion (show).
 #[test]
 fn color_and_overprint_insert() {
     let input = page(
@@ -1607,8 +1622,8 @@ fn color_and_overprint_insert() {
     settled(&out, &rules, Side::TextFill);
 }
 
-/// Общий `OPM` по пространству после правки цвета: `mode` 1 у заливки и `CmykFromGray` у
-/// обводки под наложением — `parts.shared_mode`; `Gray` у обводки в CMYK — правка.
+/// A shared `OPM` by the space after the colour edit: `mode` 1 at the fill and `CmykFromGray` at
+/// the stroke under overprint — `parts.shared_mode`; `Gray` at a stroke in CMYK — an edit.
 #[test]
 fn shared_mode_after_color() {
     let res = "<</ExtGState <</G <</OP true>>>>>>";
@@ -1627,7 +1642,7 @@ fn shared_mode_after_color() {
     assert_eq!(
         planned(&cmyk_stroke, &[mode.clone()]).err().as_deref(),
         Some("parts.shared_mode"),
-        "без правки цвета обводки"
+        "without an edit of the stroke colour"
     );
     let rules = [
         mode,
@@ -1640,21 +1655,21 @@ fn shared_mode_after_color() {
     );
 }
 
-/// Пары для сверки с gs (`method/s168_twins.py`): при `S168_TWINS=<папка>` пишутся вход,
-/// выход механизма и двойник, где цвет записан руками.
+/// Pairs for comparison with gs (`method/s168_twins.py`): with `S168_TWINS=<directory>` the input,
+/// the mechanism's output and the twin with the colour written by hand are written.
 fn dump(name: &str, input: &[u8], out: &[u8], twin: &[u8]) {
     let Some(dir) = std::env::var_os("S168_TWINS") else {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
     for (kind, bytes) in [("in", input), ("out", out), ("twin", twin)] {
-        std::fs::write(dir.join(format!("{name}.{kind}.pdf")), bytes).expect("запись пары");
+        std::fs::write(dir.join(format!("{name}.{kind}.pdf")), bytes).expect("writing the pair");
     }
 }
 
-/// Двойники цвета (Проверка 1, сверка с gs): обёртка `Cmyk`, показ со `Separation` и
-/// возвратом имени, `d1` с `Gray`, трафарет, `New`. Пластины своего рендера выхода равны
-/// двойнику и отличаются от входа.
+/// Colour twins (Check 1, comparison with gs): a `Cmyk` wrapper, a show with `Separation` and a
+/// name return, `d1` with `Gray`, a stencil, `New`. The plates of our own renderer of the output
+/// equal the twin and differ from the input.
 #[test]
 fn twins_color() {
     let x = sep_array("X");
@@ -1741,14 +1756,14 @@ fn twins_color() {
         let twin = page_with(&twin, &res, &extra);
         let got = plates(&out);
         assert_eq!(got, plates(&twin), "{name}");
-        assert_ne!(got, plates(&input), "{name}: правка видна");
+        assert_ne!(got, plates(&input), "{name}: the edit is visible");
         dump(name, &input, &out, &twin);
     }
 }
 
-/// Ресурсы и объекты: форма `F` (11) без своего цвета, группа мягкой маски (10) и ячейки
-/// окрашенного (12) и неокрашенного (13) плиточного узора вызывают `F` с содержимым
-/// `inner`; узор `Q` (14) — своей ячейкой без `F`.
+/// Resources and objects: a form `F` (11) without its own colour, a soft mask group (10) and the
+/// cells of a coloured (12) and an uncoloured (13) tiling pattern call `F` with the content
+/// `inner`; the pattern `Q` (14) — by its own cell without `F`.
 fn mask_cell_doc(content: &str, inner: &str) -> Vec<u8> {
     let calls = "<</XObject <</F 11 0 R>>>>";
     let tiling = |paint: u8, body: &[u8], res: &str| {
@@ -1787,10 +1802,10 @@ fn mask_cell_doc(content: &str, inner: &str) -> Vec<u8> {
     )
 }
 
-/// Место формы, исполненное и со страницы, и в группе мягкой маски или ячейке плиточного
-/// узора (окрашенного и неокрашенного), и заливка узором — невыбранные исполнения по цвету
-/// (`design.md` §5, Т7): правка цвета, расходящаяся с ними, — `parts.context`; равная им —
-/// проходит, `masks` и `cells` — прежние.
+/// A form place executed both from a page and in a soft mask group or a tiling pattern cell
+/// (coloured and uncoloured), and a pattern fill — unselected executions by colour (`design.md` §5,
+/// T7): a colour edit that diverges from them — `parts.context`; one equal to them — passes,
+/// `masks` and `cells` — as before.
 #[test]
 fn color_place_also_in_mask_or_cell() {
     let gray = colored(
@@ -1812,7 +1827,7 @@ fn color_place_also_in_mask_or_cell() {
             "{content}"
         );
     }
-    // Два вызова формы: заливка узором и цвет X; тон Same X → Y — `parts.context`.
+    // Two calls of a form: a pattern fill and the colour X; the tint Same X → Y — `parts.context`.
     let same = colored(
         &[Side::PathFill],
         vec![ColorTest::Colorant {
@@ -1831,7 +1846,7 @@ fn color_place_also_in_mask_or_cell() {
     let (out, plan) = edited(&only, std::slice::from_ref(&same));
     assert_eq!(counts(&plan, Side::PathFill), (1, 1, 0));
     assert!(data(&out, 11).starts_with("q /pdfe1 cs 1 scn\n0 0 10 10 re f\nQ"));
-    // Правка, равная значениям в маске и ячейке, проходит.
+    // An edit equal to the values in the mask and the cell passes.
     let cyan = colored(
         &[Side::PathFill],
         vec![ColorTest::Components {

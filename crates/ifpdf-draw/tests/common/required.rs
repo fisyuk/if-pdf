@@ -1,7 +1,6 @@
-//! Обязательные ключи созданных объектов (бриф S1-27, A8): строка на таблицу
-//! ISO 32000-1 с её номером; типы значений и необязательные ключи не проверяются.
-//! Объекты — все живые объекты документа и словари внутри них (группы, маски,
-//! атрибуты DeviceN, `/OCProperties`).
+//! The required keys of created objects (brief S1-27, A8): one row per ISO 32000-1 table with its
+//! number; value types and optional keys are not checked. The objects are all objects in use of the
+//! document and dictionaries inside them (groups, masks, DeviceN attributes, `/OCProperties`).
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -9,7 +8,7 @@ use std::collections::BTreeMap;
 use ifpdf_cos::{Body, Dict, ObjId, Object};
 use ifpdf_model::Document;
 
-/// Таблица и её обязательные ключи.
+/// A table and its required keys.
 struct Table {
     number: &'static str,
     keys: &'static [&'static str],
@@ -31,7 +30,7 @@ const FUNCTION: Table = Table {
     number: "38",
     keys: &["FunctionType", "Domain"],
 };
-/// Табл. 38: `Range` обязателен у типов 0 и 4.
+/// Table 38: `Range` is required for types 0 and 4.
 const FUNCTION_RANGE: Table = Table {
     number: "38 (тип 0, 4)",
     keys: &["Range"],
@@ -44,7 +43,7 @@ const EXTGSTATE: Table = Table {
     number: "58",
     keys: &[],
 };
-/// Табл. 71: `Colorants` и `Process` обязательны у NChannel (при плашках и процессных).
+/// Table 71: `Colorants` and `Process` are required for NChannel (with spot and process ones).
 const NCHANNEL: Table = Table {
     number: "71",
     keys: &["Colorants", "Process"],
@@ -69,7 +68,7 @@ const OC_CONFIG: Table = Table {
     number: "101",
     keys: &[],
 };
-/// Табл. 103: запись `/AS` конфигурации.
+/// Table 103: the `/AS` entry of a configuration.
 const USAGE_APPLICATION: Table = Table {
     number: "103",
     keys: &["Event", "Category"],
@@ -88,7 +87,7 @@ const TYPE0: Table = Table {
     number: "121",
     keys: &["Type", "Subtype", "BaseFont", "Encoding", "DescendantFonts"],
 };
-/// Табл. 122: `CapHeight` — для шрифтов с латиницей (у фикстур она есть).
+/// Table 122: `CapHeight` — for fonts with Latin script (the fixtures have it).
 const DESCRIPTOR: Table = Table {
     number: "122",
     keys: &[
@@ -103,7 +102,7 @@ const DESCRIPTOR: Table = Table {
         "StemV",
     ],
 };
-/// Табл. 126: программа CIDFontType2 — `FontFile2`, CIDFontType0 — `FontFile3`.
+/// Table 126: the CIDFontType2 program is `FontFile2`, CIDFontType0 — `FontFile3`.
 const PROGRAM_TRUETYPE: Table = Table {
     number: "126",
     keys: &["FontFile2"],
@@ -112,7 +111,7 @@ const PROGRAM_CFF: Table = Table {
     number: "126",
     keys: &["FontFile3"],
 };
-/// Табл. 127: `Length1` у TrueType, `Subtype` у `FontFile3`.
+/// Table 127: `Length1` for TrueType, `Subtype` for `FontFile3`.
 const FILE_TRUETYPE: Table = Table {
     number: "127",
     keys: &["Length1"],
@@ -125,12 +124,12 @@ const IMAGE: Table = Table {
     number: "89",
     keys: &["Subtype", "Width", "Height"],
 };
-/// Табл. 89: `ColorSpace` и `BitsPerComponent` — у изображений, кроме масок-трафаретов.
+/// Table 89: `ColorSpace` and `BitsPerComponent` — for images, except stencil masks.
 const IMAGE_COLOR: Table = Table {
     number: "89",
     keys: &["ColorSpace", "BitsPerComponent"],
 };
-/// Табл. 145: у изображения `/SMask` — `ColorSpace` (DeviceGray) и `BitsPerComponent`.
+/// Table 145: an image's `/SMask` has `ColorSpace` (DeviceGray) and `BitsPerComponent`.
 const SOFT_MASK_IMAGE: Table = Table {
     number: "145",
     keys: &["ColorSpace", "BitsPerComponent"],
@@ -152,7 +151,7 @@ const INFO: Table = Table {
     keys: &[],
 };
 
-/// Итог: по таблице — сколько словарей проверено и чего не хватило.
+/// The result: per table — how many dictionaries were checked and what was missing.
 #[derive(Debug, Default)]
 pub struct Report {
     pub checked: BTreeMap<&'static str, usize>,
@@ -175,7 +174,7 @@ fn name_is(dict: &Dict, key: &[u8], value: &[u8]) -> bool {
     dict.get(key).and_then(Object::as_name) == Some(value)
 }
 
-/// Значение по ссылке.
+/// The value by reference.
 fn resolve(doc: &Document, object: &Object) -> Option<Object> {
     match object {
         Object::Ref(id) => match &doc.get(*id).ok()??.body {
@@ -186,7 +185,7 @@ fn resolve(doc: &Document, object: &Object) -> Option<Object> {
     }
 }
 
-/// Все живые объекты: номера подряд до 64 пропусков.
+/// All objects in use: numbers in a row up to 64 gaps.
 fn live(doc: &Document) -> Vec<(ObjId, Dict, Option<Vec<Object>>)> {
     let mut out = Vec::new();
     let (mut number, mut misses) = (1, 0);
@@ -211,7 +210,7 @@ fn live(doc: &Document) -> Vec<(ObjId, Dict, Option<Vec<Object>>)> {
     out
 }
 
-/// Проверка документа.
+/// A document check.
 pub fn check(doc: &Document) -> Report {
     let mut report = Report::default();
     let root = doc.store().root();
@@ -219,7 +218,7 @@ pub fn check(doc: &Document) -> Report {
     for (id, dict, array) in live(doc) {
         let place = format!("объект {}", id.num);
         if let Some(items) = array {
-            // DeviceN: атрибуты и словарь процесса (табл. 71, 72).
+            // DeviceN: the attributes and the process dictionary (Tables 71, 72).
             if items.first().and_then(Object::as_name) == Some(b"DeviceN")
                 && let Some(Object::Dict(attributes)) = items.get(4).and_then(|a| resolve(doc, a))
             {

@@ -1,6 +1,6 @@
-//! Что просили (`design.md`, «API»): `Plan` и `ColorTarget` — все поля сразу, поведение
-//! добавляют посадки. Без поведенческих умолчаний (решение 2026-12-02): поля, требующие
-//! суждения препрессника, — `Option` без умолчания.
+//! What was asked (`design.md`, 'API'): `Plan` and `ColorTarget` — all the fields at once,
+//! behaviour is added by the parts. No behavioural defaults (decision 2026-12-02): fields that call
+//! for a prepress operator's judgement are `Option` with no default.
 use std::sync::Arc;
 
 pub use ifpdf_color::Intent;
@@ -79,7 +79,7 @@ pub enum Model {
 }
 
 impl Model {
-    /// Число компонент Device-пространства модели.
+    /// The number of components of the model's Device space.
     pub(crate) fn components(self) -> usize {
         match self {
             Model::Cmyk => 4,
@@ -88,7 +88,7 @@ impl Model {
         }
     }
 
-    /// Имя Device-пространства модели.
+    /// The name of the model's Device space.
     pub(crate) fn device(self) -> &'static [u8] {
         match self {
             Model::Cmyk => b"DeviceCMYK",
@@ -97,7 +97,7 @@ impl Model {
         }
     }
 
-    /// Запись `/Default*` той же модели, что цель.
+    /// A `/Default*` entry of the same model as the target.
     pub(crate) fn default_name(self) -> &'static [u8] {
         match self {
             Model::Cmyk => b"DefaultCMYK",
@@ -106,7 +106,7 @@ impl Model {
         }
     }
 
-    /// Оператор установки цвета модели: заливка или обводка.
+    /// The operator that sets a colour of the model: fill or stroke.
     pub(crate) fn set_op(self, fill: bool) -> &'static str {
         match (self, fill) {
             (Model::Cmyk, true) => "k",
@@ -286,10 +286,10 @@ impl ColorTarget {
 mod tests {
     use super::Plan;
 
-    /// Остановка посадки (бриф S1-59 П3, «Стык», п. 3): новое поле `Plan` ломает сборку —
-    /// его сочетание со сведением (как Р4 (5) для `Plan::annotations` S1-57) вносится
-    /// отдельным заходом, затем правится образец. Тест — в крейте: вне его разбор
-    /// `#[non_exhaustive]` без `..` не собирается (E0638).
+    /// Part stop (brief S1-59 P3, 'Seam', item 3): a new `Plan` field breaks the build — its
+    /// combination with flatten (as R4 (5) for `Plan::annotations` of S1-57) is brought in by a
+    /// separate pass, then the sample is fixed. The test is in the crate: outside it a
+    /// destructuring of a `#[non_exhaustive]` struct without `..` does not build (E0638).
     #[test]
     fn plan_fields() {
         let Plan {

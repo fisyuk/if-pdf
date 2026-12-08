@@ -1,4 +1,4 @@
-//! Лексер: границы лексем (§7.2) и значения чисел, имён и строк (§7.3.3–7.3.5).
+//! The lexer: token boundaries (§7.2) and the values of numbers, names and strings (§7.3.3–7.3.5).
 use super::*;
 use crate::ErrorKind;
 
@@ -38,7 +38,7 @@ fn delimiters_whitespace_and_comments_split_tokens() {
             (Word, b">"),
         ]
     );
-    // Разбор продолжается с заданной позиции.
+    // The parse continues from a given position.
     let mut lexer = Lexer::new(source, 4);
     assert_eq!(lexer.next().unwrap().unwrap().span, 4..7);
 }
@@ -84,7 +84,7 @@ fn names_expand_hex_escapes() {
             "{broken:?}"
         );
     }
-    // `#4 ` обрывает имя на пробеле: лексема `/A#4`.
+    // `#4 ` ends the name at the space: the token `/A#4`.
     assert_eq!(
         tokens(b"/A#4 B"),
         [(TokenKind::Name, &b"/A#4"[..]), (TokenKind::Word, b"B")]
@@ -95,7 +95,7 @@ fn names_expand_hex_escapes() {
 fn literal_strings_follow_table_3() {
     assert_eq!(literal(br"a\n\r\t\b\f\(\)\\"), b"a\n\r\t\x08\x0c()\\");
     assert_eq!(literal(br"\101\7\0011"), b"A\x07\x011");
-    // Старшие биты сверх байта отбрасываются.
+    // The high bits beyond a byte are dropped.
     assert_eq!(literal(br"\777"), [0xff]);
     assert_eq!(literal(br"\q"), b"q");
     assert_eq!(literal(b"a\\\r\nb\\\nc\\\rd"), b"abcd");
@@ -116,7 +116,7 @@ fn hex_strings_skip_whitespace_and_pad() {
     assert_eq!(hex(b"4G").unwrap_err().kind, ErrorKind::Malformed);
 }
 
-/// Незакрытая строка — граница: ошибка лексера со смещением начала строки.
+/// An unclosed string is a boundary: a lexer error with the offset of the start of the string.
 #[test]
 fn unterminated_strings_are_boundary_errors() {
     for (source, offset) in [

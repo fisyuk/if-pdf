@@ -1,5 +1,5 @@
-//! Проход и сбор (бриф S1-55, Р4): один прогон интерпретатора на страницу; места
-//! операторов текста, матрицы глифов M = Trm × CTM⁻¹, исполненные потоки, отказы П1.
+//! The pass and the collection (brief S1-55, R4): one interpreter run per page; the places of the
+//! text operators, the glyph matrices M = Trm × CTM⁻¹, the executed streams, the P1 refusals.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -13,8 +13,8 @@ use ifpdf_model::{Body, Category, Document, ObjId, Object};
 
 use crate::{Error, Invisible, Place, Report, TextPaths, Unembedded, codes};
 
-/// Оператор рисования пути: заливка (режимы 0, 4), обводка (1, 5; 2, 6 при det(M) = 0
-/// или глифе из одних точек), заливка и обводка (2, 6; Т4).
+/// A path drawing operator: a fill (modes 0, 4), a stroke (1, 5; 2, 6 at det(M) = 0 or a glyph of
+/// points alone), a fill and a stroke (2, 6; T4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Op {
     Fill,
@@ -22,43 +22,43 @@ pub(crate) enum Op {
     FillStroke,
 }
 
-/// Что рисует глиф на месте показа.
+/// What a glyph draws at the place of the show.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Piece {
-    /// Байты как есть (операнды `"` и `TD`).
+    /// The bytes as they are (the operands of `"` and `TD`).
     Bytes(Vec<u8>),
-    /// Форма глифа: индекс формы и M.
+    /// A glyph shape: the shape index and M.
     Form(usize, [f64; 6]),
-    /// Форма обводки: индекс формы и сдвиг M (Р6, Т3).
+    /// A stroke shape: the shape index and the shift of M (R6, T3).
     Stroke(usize, [f64; 2]),
-    /// Путь на месте: контур, Outline::matrix × M, оператор; при обводке — и точки
-    /// контура (Т19).
+    /// A path in place: the outline, Outline::matrix × M, the operator; for a stroke also the
+    /// outline points (T19).
     Path(Arc<Outline>, [f64; 6], Op),
-    /// Обтравка на месте `ET`: контуры с Outline::matrix × M, затем `W n`.
+    /// The clip at the place of `ET`: the outlines with Outline::matrix × M, then `W n`.
     Clip(Vec<(Arc<Outline>, [f64; 6])>),
 }
 
-/// Замена места: куски и наибольший модуль CTM места (Т10).
+/// A place replacement: the pieces and the largest CTM modulus of the place (T10).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Site {
     pub pieces: Vec<Piece>,
     pub ctm: f64,
 }
 
-/// Форма обводки (Р6): контур × Outline::matrix × L, точки, оператор.
+/// A stroke shape (R6): the outline × Outline::matrix × L, the points, the operator.
 #[derive(Clone, Debug)]
 pub(crate) struct Stroke {
     pub outline: Arc<Outline>,
-    /// L — линейная часть M первого вызова.
+    /// L is the linear part of M of the first call.
     pub linear: [f64; 4],
     pub op: Op,
-    /// Наибольший модуль CTM по вызовам (Т10).
+    /// The largest CTM modulus over the calls (T10).
     pub ctm: f64,
-    /// Наибольшее по вызовам w/2 · max(предел среза, √2): запас `/BBox`.
+    /// The largest over the calls of w/2 · max(miter limit, √2): the `/BBox` margin.
     pub reach: f64,
 }
 
-/// Новая форма: глифа (П1), обводки (П2) или глифа Type 3 (П3).
+/// A new shape: of a glyph (P1), of a stroke (P2) or of a Type 3 glyph (P3).
 #[derive(Clone, Debug)]
 pub(crate) enum Form {
     Glyph(Arc<Outline>),
@@ -66,8 +66,8 @@ pub(crate) enum Form {
     Type3(Type3Form),
 }
 
-/// Ключ формы: глифа — `Outline::key`; обводки — ещё L в 10 знаках (предел знаков `cm`,
-/// Т10) и оператор; Type 3 — шрифт и поток `CharProcs` (бриф П3, п. 4).
+/// The shape key: of a glyph `Outline::key`; of a stroke also L in 10 digits (the digit limit of
+/// `cm`, T10) and the operator; of Type 3 the font and the `CharProcs` stream (brief P3, item 4).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FormKey {
     Glyph(ifpdf_font::OutlineKey),
@@ -75,59 +75,61 @@ pub(crate) enum FormKey {
     Type3(T3Key, ObjId),
 }
 
-/// Шрифт Type 3 (бриф П3, п. 4): номер словаря; у прямого словаря — держатель и имя.
+/// A Type 3 font (brief P3, item 4): the dictionary number; for a direct dictionary the holder and
+/// the name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum T3Key {
     Object(ObjId),
     Direct(ObjId, Vec<u8>),
 }
 
-/// Лексический проход потока `CharProcs` (бриф П3, пп. 4–9): рамка `d1` (нормализованная;
-/// `None` — `d0`) и отрезки потока, которые в форму не пишутся (первый оператор, п. 7).
+/// A lexical pass over a `CharProcs` stream (brief P3, items 4–9): the `d1` box (normalized; `None`
+/// is `d0`) and the stream ranges that are not written into the shape (the first operator, item 7).
 #[derive(Clone, Debug)]
 pub(crate) struct Lex {
     pub d1: Option<[f64; 4]>,
     pub cut: Vec<(u64, u64)>,
 }
 
-/// Форма глифа Type 3 (бриф П3, пп. 4–6).
+/// A Type 3 glyph shape (brief P3, items 4–6).
 #[derive(Clone, Debug)]
 pub(crate) struct Type3Form {
     pub font: T3Key,
     pub proc: ObjId,
-    /// `FontMatrix` шрифта как есть.
+    /// The `FontMatrix` of the font as is.
     pub matrix: Object,
-    /// `/Resources` шрифта: ссылка, прямой словарь (один новый объект на шрифт) или нет.
+    /// The `/Resources` of the font: a reference, a direct dictionary (one new object per font) or
+    /// none.
     pub resources: Option<Object>,
     pub lex: Lex,
 }
 
-/// Собранное по документу.
+/// What was collected over the document.
 #[derive(Default)]
 pub(crate) struct Collected {
-    /// Поток → место → варианты замены (по вызовам, без повторов).
+    /// A stream → a place → the replacement variants (by calls, without repeats).
     pub sites: BTreeMap<ObjId, BTreeMap<Span, Vec<Site>>>,
-    /// Формы по первому вхождению.
+    /// The shapes by first occurrence.
     pub forms: Vec<Form>,
     pub form_index: BTreeMap<FormKey, usize>,
-    /// Потоки, где пишется `Do`, → формы (для словарей ресурсов, Р6).
+    /// The streams where `Do` is written → the shapes (for the resource dictionaries, R6).
     pub uses: BTreeMap<ObjId, BTreeSet<usize>>,
-    /// Потоки, исполненные проходом.
+    /// Streams executed by the pass.
     pub executed: BTreeSet<ObjId>,
-    /// Потоки частей `/Contents` → страницы (с 1).
+    /// Streams of `/Contents` parts → pages (from 1).
     pub contents: BTreeMap<ObjId, BTreeSet<usize>>,
-    /// Исполненные потоки → страницы (с 1), на которых проход их исполнял.
+    /// Executed streams → pages (from 1) on which the pass executed them.
     pub pages: BTreeMap<ObjId, BTreeSet<usize>>,
     pub memory: usize,
     pub segments: usize,
-    /// Потоки `CharProcs`, рисовавшие хоть в одном вызове режимов 0, 1, 2, 4, 5, 6.
+    /// `CharProcs` streams that drew in at least one call of modes 0, 1, 2, 4, 5, 6.
     pub t3_drew: BTreeSet<ObjId>,
-    /// Рамка рисования потока `CharProcs` в пространстве глифа по всем вызовам этих
-    /// режимов (рамка `d0`, п. 6).
+    /// Drawing box of a `CharProcs` stream in glyph space over all calls of these modes (the `d0`
+    /// box, item 6).
     pub t3_ext: BTreeMap<ObjId, [f64; 4]>,
-    /// Лексический проход по (шрифт, поток `CharProcs`).
+    /// Lexical pass over (font, `CharProcs` stream).
     pub t3_lex: BTreeMap<(T3Key, ObjId), Lex>,
-    /// Словари шрифтов Type 3, показы которых переведены: их `/Resources` — по Р7.
+    /// Type 3 font dictionaries whose shows were translated: their `/Resources` follow R7.
     pub type3_fonts: BTreeSet<ObjId>,
 }
 
@@ -140,45 +142,46 @@ pub(crate) struct Pass<'d, 'l, 'c> {
     pub out: &'c mut Collected,
     pub report: &'c mut Report,
     pub error: Option<Error>,
-    /// Рисования незаконченного показа: куски строятся на событии его оператора, по
-    /// истинному режиму (бриф П2, п. 1).
+    /// Draws of an unfinished show: pieces are built at the event of its operator, by the true mode
+    /// (brief P2, item 1).
     draws: Vec<Draw>,
-    /// Глифов в `draws`.
+    /// Glyphs in `draws`.
     drawn: usize,
     outlines: HashMap<(usize, u32), Option<Arc<Outline>>>,
-    /// Есть ли у потока свои `/Resources`; нет (форма, ячейка, вид без них) — путь на
-    /// месте вместо `Do` (Т3).
+    /// Whether the stream has its own `/Resources`; if not (form, cell, appearance without them), a
+    /// path in place instead of `Do` (T3).
     own: BTreeMap<ObjId, bool>,
-    /// Открытый текстовый объект: условие Р12, Т17, обтравка.
+    /// Open text object: the condition R12, T17, clip.
     text: Option<TextObject>,
     xobject: Option<ObjId>,
     extgstate: Option<ObjId>,
     substituted: BTreeSet<usize>,
     pub objects: Vec<(ObjId, u64, u64)>,
     open: Option<(ObjId, u64)>,
-    /// Состояние потоков-вызывающих (`enter` — сохранить, `leave` — вернуть): рисования
-    /// незаконченного показа и открытый текстовый объект принадлежат своему потоку.
-    /// Ячейку узора-плитки интерпретатор исполняет посреди показа, после пачки глифов
-    /// (S1-49, посадка 3), и её операторы не должны забирать рисования показа.
+    /// State of the calling streams (`enter` saves, `leave` restores): the draws of an unfinished
+    /// show and the open text object belong to their own stream. The interpreter runs a
+    /// tiling-pattern cell in the middle of a show, after a batch of glyphs (S1-49, part 3), and
+    /// its operators must not take the draws of the show.
     callers: Vec<Caller>,
-    /// Глифов и контуров обтравки в `callers` — тоже в пределе памяти сбора (`hold`).
+    /// Glyphs and clip outlines in `callers` are also within the collection memory limit (`hold`).
     held_below: usize,
-    /// Имя последнего найденного шрифта (`Tf`): ключ прямого словаря Type 3.
+    /// Name of the last found font (`Tf`): the key of a direct Type 3 dictionary.
     font_name: Vec<u8>,
-    /// Вход в глиф Type 3 после рисования показа: CTM⁻¹ глифа и поток `CharProcs`.
+    /// Entry into a Type 3 glyph after the draw of a show: the glyph CTM⁻¹ and the `CharProcs`
+    /// stream.
     pending: Option<(Option<[f64; 6]>, Option<ObjId>)>,
-    /// Открытые вызовы глифов Type 3.
+    /// Open Type 3 glyph calls.
     glyph_calls: Vec<Call>,
 }
 
-/// Вызов глифа Type 3: CTM⁻¹ на входе, поток `CharProcs`, режим показа.
+/// Type 3 glyph call: CTM⁻¹ at entry, `CharProcs` stream, show mode.
 struct Call {
     inverse: Option<[f64; 6]>,
     proc: Option<ObjId>,
     render: u8,
 }
 
-/// Состояние потока на время вложенной области (`Sink::enter`).
+/// Stream state for the time of a nested region (`Sink::enter`).
 struct Caller {
     draws: Vec<Draw>,
     drawn: usize,
@@ -186,8 +189,8 @@ struct Caller {
     open: Option<(ObjId, u64)>,
 }
 
-/// Рисование показа (событие `paint`) до события его оператора: режим рисования и всё
-/// состояние, которое нужно куску.
+/// Draw of a show (the `paint` event) before the event of its operator: the draw mode and all the
+/// state a piece needs.
 struct Draw {
     mode: u8,
     font: Arc<Font>,
@@ -196,24 +199,24 @@ struct Draw {
     visible: bool,
     ctm: [f64; 6],
     inverse: Option<[f64; 6]>,
-    /// Узор у цвета заливки.
+    /// Pattern of the fill colour.
     fill_pattern: bool,
-    /// Узор у цвета обводки: `Some(плиточный)`.
+    /// Pattern of the stroke colour: `Some(tiling)`.
     stroke_pattern: Option<bool>,
-    /// У потока свои `/Resources`.
+    /// The stream has its own `/Resources`.
     own: bool,
-    /// Прозрачность заливки и обводки нетривиальна (правило рендера, Р12).
+    /// Transparency of fill and stroke is non-trivial (the render rule, R12).
     see_fill: bool,
     see_stroke: bool,
     tk: bool,
     width: f64,
     miter: f64,
     join: u8,
-    /// Ключ шрифта Type 3.
+    /// Type 3 font key.
     t3: Option<T3Key>,
 }
 
-/// Глиф обтравки: контур, M и CTM глифа.
+/// Clip glyph: outline, M and the glyph CTM.
 struct ClipGlyph {
     outline: Arc<Outline>,
     m: [f64; 6],
@@ -235,19 +238,19 @@ struct TextObject {
     clip_degenerate: u64,
 }
 
-/// Сравнений рамок при поиске пересечения — не больше; сверх — как пересечение (отказ, а
-/// не половина).
+/// Box comparisons in the search for an intersection are at most this many; beyond that, count as
+/// an intersection (a refusal, not half).
 const BOX_PAIRS: usize = 1 << 24;
 
-/// Байтов памяти сбора на кусок замены (оценка, `Limits::memory`).
+/// Bytes of collection memory per replacement piece (an estimate, `Limits::memory`).
 const PIECE: usize = 64;
 
-/// Глифов и контуров обтравки — в оценке памяти сбора на штуку.
+/// Glyphs and clip outlines are in the estimate of collection memory per item.
 const RECORD: usize = std::mem::size_of::<ifpdf_content::Glyph>();
 
-/// Нетривиальная прозрачность заливки и обводки — тем же правилом, что рендер открывает
-/// группу `TK` (`compose_text_show`): `ca` (у обводки — `CA`) ≠ 1, мягкая маска, `BM`
-/// не `Normal`/`Compatible` (Р12).
+/// Non-trivial fill and stroke transparency by the same rule by which the render opens a `TK` group
+/// (`compose_text_show`): `ca` (`CA` for the stroke) ≠ 1, a soft mask, `BM` not
+/// `Normal`/`Compatible` (R12).
 fn see(st: &GState<'_>) -> (bool, bool) {
     let blend = match st.blend.as_ref() {
         Object::Name(n) => Some(n.as_bytes()),
@@ -261,10 +264,10 @@ fn see(st: &GState<'_>) -> (bool, bool) {
     )
 }
 
-/// Сверка пар (бриф П2, п. 1): истинный режим 2 или 6, а рисования — в режимах 0 и 1
-/// (заливка узором-плиткой): каждое рисование режима 1 повторяет предыдущее рисование
-/// режима 0 (`same`: коды и M по порядку) и отбрасывается. Иначе — рисования только в
-/// истинном режиме. Нарушение — текст отказа.
+/// Pair check (brief P2, item 1): the true mode is 2 or 6 and the draws are in modes 0 and 1
+/// (tiling-pattern fill): each draw of mode 1 repeats the previous draw of mode 0 (`same`: codes
+/// and M in order) and is dropped. Otherwise only the draws in the true mode. A violation is the
+/// text of a refusal.
 fn pairs<T>(
     draws: Vec<T>,
     mode: u8,
@@ -301,8 +304,8 @@ fn pairs<T>(
     Ok(out)
 }
 
-/// Пересекаются ли две рамки из `boxes` (сортировка по x0 и проход; сравнений — не больше
-/// [`BOX_PAIRS`], сверх — да).
+/// Whether two boxes of `boxes` intersect (sort by x0 and a sweep; at most [`BOX_PAIRS`]
+/// comparisons, beyond that yes).
 fn overlap(boxes: &mut [[f64; 4]]) -> bool {
     boxes.sort_by(|a, b| a[0].total_cmp(&b[0]));
     let mut pairs = 0usize;
@@ -342,7 +345,7 @@ fn font_kind(fonts: &mut Fonts<'_, '_>, font: &Arc<Font>) -> String {
     }
 }
 
-/// Байты операнда-числа как в исходнике.
+/// Bytes of a number operand as in the source.
 pub(crate) fn lexeme(o: &Object) -> Option<Vec<u8>> {
     match o {
         Object::Int(i) => Some(i.to_string().into_bytes()),
@@ -351,7 +354,7 @@ pub(crate) fn lexeme(o: &Object) -> Option<Vec<u8>> {
     }
 }
 
-/// Тот же операнд со сменой знака, цифры — байтами исходника.
+/// The same operand with the sign changed, the digits as bytes of the source.
 fn negated(o: &Object) -> Option<Vec<u8>> {
     let l = lexeme(o)?;
     if l.iter().all(|b| matches!(b, b'0' | b'.' | b'-' | b'+')) {
@@ -364,7 +367,7 @@ fn negated(o: &Object) -> Option<Vec<u8>> {
     })
 }
 
-/// Число операнда.
+/// Number of an operand.
 fn number(o: &Object) -> Option<f64> {
     match o {
         Object::Int(i) => Some(*i as f64),
@@ -373,15 +376,15 @@ fn number(o: &Object) -> Option<f64> {
     }
 }
 
-/// Цветовое пространство `cs`/`CS`, `/CS` или `/ColorSpace` в `BI` — имя ресурса (бриф
-/// П3, п. 5; §8.9.7, табл. 91): не `Device*`, `G`, `RGB`, `CMYK`, `Pattern`.
+/// Colour space `cs`/`CS`, `/CS` or `/ColorSpace` in `BI` is a resource name (brief P3, item 5;
+/// §8.9.7, table 91): not `Device*`, `G`, `RGB`, `CMYK`, `Pattern`.
 fn res_space(o: &Object) -> bool {
     o.as_name().is_some_and(|n| {
         !n.starts_with(b"Device") && !matches!(n, b"G" | b"RGB" | b"CMYK" | b"Pattern")
     })
 }
 
-/// Обратная матрица; вырожденная — `None`.
+/// Inverse matrix; a degenerate one is `None`.
 fn invert(m: &[f64; 6]) -> Option<[f64; 6]> {
     let det = m[0] * m[3] - m[1] * m[2];
     if det == 0.0 || !det.is_finite() {
@@ -397,7 +400,7 @@ fn invert(m: &[f64; 6]) -> Option<[f64; 6]> {
     ])
 }
 
-/// Рамка `b` после матрицы `m`.
+/// Box `b` after matrix `m`.
 fn boxed(b: [f64; 4], m: &[f64; 6]) -> [f64; 4] {
     let pts = [[b[0], b[1]], [b[0], b[3]], [b[2], b[1]], [b[2], b[3]]]
         .map(|[x, y]| [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
@@ -424,8 +427,9 @@ fn union(a: Option<[f64; 4]>, b: [f64; 4]) -> [f64; 4] {
     })
 }
 
-/// Отказ места показа Type 3 (бриф П3, п. 9, по порядку): Р12, узор в цвете, поток без
-/// своих `/Resources`. Зовут и `record` (до лексического прохода глифа), и `build_type3`.
+/// Refusal of the place of a Type 3 show (brief P3, item 9, in order): R12, a pattern in the
+/// colour, a stream without its own `/Resources`. Called by both `record` (before the lexical pass
+/// of the glyph) and `build_type3`.
 fn t3_refusal(knockout: bool, pattern: bool, own: bool) -> Option<&'static str> {
     if knockout {
         Some("text knockout (TK) with non-trivial transparency (R12)")
@@ -440,7 +444,7 @@ fn t3_refusal(knockout: bool, pattern: bool, own: bool) -> Option<&'static str> 
     }
 }
 
-/// Флаг `true` в словаре встроенного изображения.
+/// Flag `true` in the dictionary of an inline image.
 fn inline_flag(o: &OpRecord, key: &[u8]) -> bool {
     o.inline
         .as_ref()
@@ -513,8 +517,8 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
             .entry(span)
             .or_default();
         if !variants.contains(&site) {
-            // Вес куска: обтравка держит по контуру на глиф, прочие — один (решение 3
-            // второй остановки П2); проверка — до сохранения места.
+            // Weight of a piece: a clip holds one per glyph outline, the rest one each (decision 3
+            // of the second stop of P2); the check is before the place is saved.
             let weight = site.pieces.iter().fold(1usize, |n, p| {
                 n.saturating_add(match p {
                     Piece::Clip(v) => v.len().max(1),
@@ -530,7 +534,8 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         Ok(())
     }
 
-    /// Есть ли у потока показа свои `/Resources` (части `/Contents` — ресурсы страницы).
+    /// Whether the stream of a show has its own `/Resources` (the `/Contents` parts take the
+    /// resources of the page).
     fn own_resources(&mut self, stream: Option<StreamRef>) -> bool {
         let Some(stream) = stream else {
             return true;
@@ -551,9 +556,9 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
             })
     }
 
-    /// Рисования показа копятся до его оператора, контуры обтравки — до `ET`: их память —
-    /// в пределе сбора уже по ходу, иначе показ в 2^28 глифов или 10^6 коротких показов
-    /// режима 7 съели бы память до первой проверки.
+    /// The draws of a show accumulate until its operator, the clip outlines until `ET`: their
+    /// memory is in the collection limit already on the way, otherwise a show of 2^28 glyphs or
+    /// 10^6 short shows of mode 7 would eat the memory before the first check.
     fn hold(&self) -> Result<(), Error> {
         let clip = self.text.as_ref().map_or(0, |t| t.clip.len());
         let held = RECORD.saturating_mul(self.drawn + clip + self.held_below + 1);
@@ -576,8 +581,8 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
                 return Err(Error::new(codes::FONT, text));
             }
         };
-        // Точки контура (`Outline::points`) — в том же пределе: контур в кэше держит их,
-        // даже если показ их не пишет.
+        // Outline points (`Outline::points`) are in the same limit: an outline in the cache holds
+        // them even if the show does not write them.
         if let Some(o) = &o {
             self.out.segments += o.segments.len() + o.points.len();
             if self.out.segments > self.limits.segments {
@@ -588,7 +593,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         Ok(o)
     }
 
-    /// Счёт глифов показа по виду шрифта и режиму, скрытых — отдельно.
+    /// Count of the glyphs of a show by font kind and mode, hidden ones separately.
     fn tally(&mut self, font: &Arc<Font>, mode: u8, n: u64, visible: bool) {
         let kind = font_kind(&mut self.fonts, font);
         *self.report.glyphs.entry((kind, mode)).or_default() += n;
@@ -597,9 +602,9 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         }
     }
 
-    /// Имя прямого словаря шрифта `font` в `/Font` его держателя — по равенству словаря
-    /// (ревью диффа П3, 3): последний `Tf` по `Q` не восстанавливается. Равные словари дают
-    /// равные `/Resources`, склейка их ключей безвредна. `None` — не нашли.
+    /// Name of the direct dictionary of font `font` in `/Font` of its holder, by equality of the
+    /// dictionary (diff review P3, 3): the last `Tf` is not restored by `Q`. Equal dictionaries
+    /// give equal `/Resources`, merging their keys is harmless. `None` means not found.
     fn direct_name(&self, font: &Font) -> Option<Vec<u8>> {
         let doc = self.doc;
         let want = font.value.dict()?;
@@ -623,12 +628,13 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         })
     }
 
-    /// Лексический проход потока `CharProcs` `proc` шрифта `font` (бриф П3, пп. 4–9):
-    /// первый оператор, имена без `/Resources`, `sh` без `/BBox` в `d0`, вырезаемое и
-    /// отказы `d1`, текст, `BI` с именем ресурса. Записи — по одной (`each_operator`): память
-    /// не растёт с числом операторов, а `PIECE` за проход и за каждый вырезаемый отрезок
-    /// идёт в `Limits::memory` по ходу (ревью диффа П3, 1). `d0` или `d1` не первым — отказ
-    /// (табл. 110; ревью диффа П3, 6); `Tf` — отказ п. 8, как `BT` (ревью диффа П3, 4).
+    /// Lexical pass over the `CharProcs` stream `proc` of font `font` (brief P3, items 4–9): the
+    /// first operator, names without `/Resources`, `sh` without `/BBox` in `d0`, what is cut out
+    /// and the refusals of `d1`, text, `BI` with a resource name. Records one by one
+    /// (`each_operator`): memory does not grow with the number of operators, and `PIECE` per pass
+    /// and per each cut piece goes into `Limits::memory` on the way (diff review P3, 1). `d0` or
+    /// `d1` not first is a refusal (table 110; diff review P3, 6); `Tf` is a refusal of item 8,
+    /// like `BT` (diff review P3, 4).
     fn lex(&mut self, font: &Font, proc: ObjId) -> Result<Lex, Error> {
         let doc = self.doc;
         let page = self.page;
@@ -654,7 +660,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
                 },
             )
         };
-        // `None` — первого оператора ещё не было; `Some(None)` — `d0`.
+        // `None` means the first operator has not come yet; `Some(None)` is `d0`.
         let mut d1: Option<Option<[f64; 4]>> = None;
         let mut cut: Vec<(u64, u64)> = Vec::new();
         let mut memory = self.out.memory.saturating_add(PIECE);
@@ -778,9 +784,9 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         Ok(Lex { d1, cut })
     }
 
-    /// Рисование внутри глифа Type 3 (бриф П3, п. 6): признак «рисует» и рамка в
-    /// пространстве глифа — путь по опорным точкам с запасом обводки w/2·max(предел среза,
-    /// √2), изображение — единичный квадрат, `sh` — `/BBox` шейдинга.
+    /// Drawing inside a Type 3 glyph (brief P3, item 6): the 'draws' flag and the box in glyph
+    /// space: a path by its anchor points with the stroke margin w/2·max(miter limit, √2), an image
+    /// is the unit square, `sh` is the `/BBox` of the shading.
     fn glyph_paint(&mut self, paint: &Paint<'_>) {
         let Some(call) = self.glyph_calls.last() else {
             return;
@@ -845,7 +851,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         }
     }
 
-    /// Рисование показа (событие `paint`): запись до события оператора.
+    /// Draw of a show (the `paint` event): a record before the operator event.
     fn record(
         &mut self,
         paint: &Paint<'_>,
@@ -858,8 +864,9 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         let own = self.own_resources(span.map(|s| s.from.stream));
         self.drawn += glyphs.len();
         self.hold()?;
-        // Type 3: отказы места показа (бриф П3, п. 9, по порядку — до глифа), лексический
-        // проход глифов показа в рисующих режимах (до входа в глиф) и вход в глиф.
+        // Type 3: refusals of the place of a show (brief P3, item 9, in order, before the glyph),
+        // the lexical pass of the glyphs of a show in the drawing modes (before entering the glyph)
+        // and the entry into the glyph.
         let t3 = match (font.kind, font.type3.as_ref()) {
             (FontKind::Type3, Some(t)) => {
                 let key = match font.value.id() {
@@ -932,7 +939,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         Ok(())
     }
 
-    /// Форма по ключу: найденная или новая (`make`), в пределе `Limits::forms`.
+    /// Form by key: found or new (`make`), within the `Limits::forms` limit.
     fn form(&mut self, key: FormKey, make: impl FnOnce() -> Form) -> Result<usize, Error> {
         if let Some(&i) = self.out.form_index.get(&key) {
             return Ok(i);
@@ -946,8 +953,8 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         Ok(i)
     }
 
-    /// Куски рисования `d` в истинном режиме `mode` (бриф П2, пп. 1–4); наибольший модуль
-    /// CTM — в `ctm_max`.
+    /// Pieces of draw `d` in the true mode `mode` (brief P2, items 1–4); the largest CTM modulus is
+    /// in `ctm_max`.
     fn build(
         &mut self,
         d: Draw,
@@ -965,7 +972,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         };
         let font = &d.font;
         let n = d.glyphs.len() as u64;
-        // Показанный глиф — как у интерпретатора: видимый, не Type 3 (Т17).
+        // The shown glyph is as for the interpreter: visible, not Type 3 (T17).
         if let Some(t) = self.text.as_mut() {
             t.shown |= n > 0 && d.visible && font.kind != FontKind::Type3;
         }
@@ -979,8 +986,8 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
                 place(),
             ));
         }
-        // Невидимый текст удаляется раньше проверки встроенности: его контуры не нужны,
-        // отказа `unembedded` и предупреждения о подстановке у него нет.
+        // Invisible text is removed before the embedding check: its outlines are not needed, there
+        // is no `unembedded` refusal and no substitution warning for it.
         if mode == 3 {
             debug_assert_eq!(self.plan.invisible, Some(Invisible::Drop));
             self.tally(font, mode, n, d.visible);
@@ -1014,7 +1021,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         let fill = matches!(mode, 0 | 2 | 4 | 6);
         let stroke = matches!(mode, 1 | 2 | 5 | 6);
         let clip = mode >= 4;
-        // Интерпретатор для текста исполняет только ячейку заливки (бриф П2, п. 4).
+        // For text the interpreter executes only the fill cell (brief P2, item 4).
         if stroke && d.stroke_pattern == Some(true) {
             return Err(Error::at(
                 codes::NOT_READY,
@@ -1034,8 +1041,8 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         {
             t.tk |= d.tk;
         }
-        // Рамка обводящего глифа шире на r = w/2, при `j` 0 — w/2 × предел среза
-        // (§8.4.3.5), в устройстве — по x на r·√(a² + c²), по y на r·√(b² + d²) (Р12).
+        // The box of a stroking glyph is wider by r = w/2, at `j` 0 by w/2 × the miter limit
+        // (§8.4.3.5), in device space by r·√(a² + c²) along x, by r·√(b² + d²) along y (R12).
         let r = if stroke {
             d.width / 2.0 * if d.join == 0 { d.miter } else { 1.0 }
         } else {
@@ -1045,7 +1052,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
             r * (ctm[0] * ctm[0] + ctm[2] * ctm[2]).sqrt(),
             r * (ctm[1] * ctm[1] + ctm[3] * ctm[3]).sqrt(),
         ];
-        // Запас `/BBox` формы обводки: w/2 · max(предел среза, √2) (Р6).
+        // Margin of the `/BBox` of a stroke form: w/2 · max(miter limit, √2) (R6).
         let reach = d.width / 2.0 * d.miter.max(std::f64::consts::SQRT_2);
         let fill_in_place = d.fill_pattern || !d.own;
         let stroke_in_place = d.stroke_pattern.is_some() || !d.own;
@@ -1059,10 +1066,10 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
                 ));
             };
             let m = mul(&trm.exact, &inv);
-            // Вырожденная матрица глифа при обратимой CTM (вырожденная `Tm`; показ при
-            // `0 Tf` и `0 Tz` интерпретатор пропускает с починкой): заливка и обтравка —
-            // выброс, `cm` с вырожденной матрицей не пишется; обводка — путь на месте:
-            // сжатый контур имеет длину, `S` его рисует (бриф П2, п. 2).
+            // A degenerate glyph matrix with an invertible CTM (a degenerate `Tm`; a show at `0 Tf`
+            // and `0 Tz` is skipped by the interpreter with a repair): fill and clip are dropped, a
+            // `cm` with a degenerate matrix is not written; stroke is a path in place: the squeezed
+            // outline has length, `S` draws it (brief P2, item 2).
             let degenerate = m[0] * m[3] - m[1] * m[2] == 0.0;
             if degenerate && !stroke && !clip {
                 self.report.degenerate += 1;
@@ -1073,8 +1080,8 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
             };
             let segments = !outline.segments.is_empty();
             let points = !outline.points.is_empty();
-            // Заливка и обводка глифа — одна группа с выбиванием (§11.7.4.4): отдельный `S`
-            // точек лёг бы вторым объектом.
+            // Fill and stroke of a glyph are one group with knockout (§11.7.4.4): a separate `S` of
+            // the points would lie as a second object.
             if !degenerate && matches!(mode, 2 | 6) && points && (d.see_fill || d.see_stroke) {
                 return Err(Error::at(
                     codes::NOT_READY,
@@ -1082,8 +1089,8 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
                     place(),
                 ));
             }
-            // Вырожденная обводка рисуется — она в Р12 наравне с прочими; заливка
-            // вырожденного глифа выброшена, её краска не ложится.
+            // A degenerate stroke is drawn: it is in R12 on a par with the rest; the fill of a
+            // degenerate glyph is dropped, its colourant does not lay down.
             let draws = if degenerate {
                 stroke && (segments || points)
             } else {
@@ -1114,8 +1121,8 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
                 }
             }
             if degenerate {
-                // В обтравку глиф дал бы только контуры (§9.3.6, «if any»): глиф без них
-                // в счёт вырожденных обтравки не идёт — в любом режиме 4–7.
+                // For a clip the glyph would give only outlines (§9.3.6, 'if any'): a glyph without
+                // them is not counted among the degenerate clip glyphs, in any mode 4–7.
                 if clip && segments {
                     self.report.degenerate += 1;
                     if let Some(t) = self.text.as_mut() {
@@ -1196,9 +1203,9 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         Ok(())
     }
 
-    /// Куски показа Type 3 в истинном режиме `mode` (бриф П3, пп. 3, 9): на глиф, который
-    /// рисует, — `q M cm /Имя Do Q`; режим 3 — выброс; режим 7 — ничего, в обтравку не идёт
-    /// ничего (§9.3.6).
+    /// Pieces of a Type 3 show in the true mode `mode` (brief P3, items 3, 9): for a glyph that
+    /// draws, `q M cm /Name Do Q`; mode 3 is dropped; mode 7 gives nothing, and nothing goes into
+    /// the clip (§9.3.6).
     fn build_type3(
         &mut self,
         d: Draw,
@@ -1312,8 +1319,9 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         Ok(())
     }
 
-    /// Т17: смена `Tr` 4–7 → 0–3 внутри `BT` без показанного глифа — у интерпретатора
-    /// без починки (неявные `ET`, `BT`) — отказ; с показанным — починка, `text_repair`.
+    /// T17: a change of `Tr` 4–7 → 0–3 inside `BT` without a shown glyph is, for the interpreter
+    /// without a repair (implicit `ET`, `BT`), a refusal; with a shown glyph it is a repair,
+    /// `text_repair`.
     fn operator_text(&mut self, op: &Operator<'_>) -> Result<(), Error> {
         if op.name == b"Tr"
             && let Some(t) = &self.text
@@ -1333,9 +1341,9 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
         Ok(())
     }
 
-    /// Обтравка на месте `ET` (бриф П2, п. 3): контуры глифов режимов 4–7 одним путём,
-    /// `W n`. Нет контуров или CTM(ET) вырождена — ничего; все глифы обтравки вырождены —
-    /// отказ (Т18); CTM(ET) ≠ CTM глифа — отказ.
+    /// Clip in the place of `ET` (brief P2, item 3): the outlines of the glyphs of modes 4–7 as one
+    /// path, `W n`. No outlines or a degenerate CTM(ET) gives nothing; all clip glyphs degenerate
+    /// is a refusal (T18); CTM(ET) ≠ the glyph CTM is a refusal.
     fn clip(&mut self, op: &Operator<'_>, t: TextObject) -> Result<(Vec<Piece>, f64), Error> {
         if t.clip.is_empty() {
             if t.clip_degenerate > 0 {
@@ -1379,7 +1387,7 @@ impl<'d, 'l, 'c> Pass<'d, 'l, 'c> {
             self.out.contents.entry(id).or_default().insert(self.page);
         }
         let result = self.operator_text(op);
-        // Режим объекта — после каждого оператора (`Tr`, `Q` внутри `BT`), для Т17.
+        // Object mode after each operator (`Tr`, `Q` inside `BT`), for T17.
         if let Some(t) = self.text.as_mut() {
             t.mode = op.state.text.render;
         }
@@ -1605,8 +1613,8 @@ impl Sink for Pass<'_, '_, '_> {
 mod tests {
     use super::pairs;
 
-    /// Сверка пар: обводка повторяет заливку — одна запись; не повторяет, заливка без
-    /// обводки, иной режим — отказ.
+    /// Pair check: a stroke repeating the fill is one record; not repeating it, a fill without a
+    /// stroke, another mode is a refusal.
     #[test]
     fn pairs_check_strokes_repeat_fills() {
         let run = |d: Vec<(u8, u32)>, mode| pairs(d, mode, |d| d.0, |a, b| a.1 == b.1);

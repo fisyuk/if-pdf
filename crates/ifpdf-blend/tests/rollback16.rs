@@ -1,9 +1,9 @@
-//! Откаты 16 бит (A4 брифа S1-30, таблица Р10): правило, выключенное по одному, ломает
-//! хотя бы одну сцену наборов шага 0 и проб шага 3 (ответ gs `psdcmyk16`); ошибка gs О1–О7,
-//! выключенная по одной, меняет хотя бы одну сцену. `group_alpha` на 16 битах не действует
-//! (§19.4) — его в таблице нет; `lazy` — памятью, как в `rollback.rs`. Ошибки О8–О11
-//! (текст, глифы Type 3, обводка) в сценах модели не встречаются — их откаты в харнесе
-//! `transparency` `ifpdf-render` (`docs/tasks/S1-30/measurements.md`).
+//! 16-bit rollbacks (A4 of brief S1-30, table R10): a rule switched off one at a time breaks at
+//! least one scene of the sets of step 0 and the probes of step 3 (the gs answer `psdcmyk16`); a gs
+//! error O1–O7 switched off one at a time changes at least one scene. `group_alpha` at 16 bits has
+//! no effect (§19.4) — it is not in the table; `lazy` — by memory, as in `rollback.rs`. Errors
+//! O8–O11 (text, Type 3 glyphs, stroke) do not occur in the model scenes — their rollbacks are in
+//! the `transparency` harness of `ifpdf-render` (`docs/tasks/S1-30/measurements.md`).
 
 use ifpdf_blend::scene::{Scene, model_depth, parse};
 use ifpdf_blend::{D16, Depth, GS_ERRORS, Rules};
@@ -19,7 +19,7 @@ const SETS: [&str; 8] = [
     include_str!("probes16.tsv"),
 ];
 
-/// Разные сцены наборов и ответ gs.
+/// Different scenes of the sets and the gs answer.
 fn scenes() -> Vec<(String, Scene, Vec<u16>)> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -34,9 +34,9 @@ fn scenes() -> Vec<(String, Scene, Vec<u16>)> {
             }
             let exp = f[4]
                 .split_whitespace()
-                .map(|v| v.parse().expect("число"))
+                .map(|v| v.parse().expect("number"))
                 .collect();
-            out.push((f[3].to_string(), parse(f[3]).expect("сцена"), exp));
+            out.push((f[3].to_string(), parse(f[3]).expect("scene"), exp));
         }
     }
     out
@@ -52,7 +52,7 @@ fn off(f: impl Fn(&mut Rules)) -> Rules {
     r
 }
 
-/// Сколько сцен ломает каждый откат; таблица — в выводе теста.
+/// How many scenes each rollback breaks; the table is in the test output.
 #[test]
 fn every_rule_is_caught() {
     let all = scenes();
@@ -95,23 +95,24 @@ fn every_rule_is_caught() {
             .iter()
             .filter(|(_, sc, exp)| model(sc, rules).as_ref() != Some(exp))
             .count();
-        println!("{name}\t{broken} из {}", all.len());
-        // О3 (`/Matte`) нотация сцен не выражает — модульный тест ядра ниже и A5.
+        println!("{name}\t{broken} of {}", all.len());
+        // O3 (`/Matte`) is not expressible in the scene notation — the unit test of the kernel
+        // below and A5.
         if broken == 0 && !name.starts_with("О3") {
             missed.push(*name);
         }
     }
-    assert!(missed.is_empty(), "откат не ловится: {missed:?}");
+    assert!(missed.is_empty(), "the rollback is not caught: {missed:?}");
 }
 
-/// О3 — модульно: ветка ошибки и ветка стандарта ядра `/Matte` дают разное там, где
-/// стандарт это предсказывает (§11.6.5.3: c = m + (c′ − m)/α со знаком), и одно — там, где
-/// c′ ≥ m (деление со знаком и без знака совпадают), и это одно — ISO в `f64`.
+/// O3 as a unit test: the error branch and the standard branch of the `/Matte` kernel give
+/// different results where the standard predicts it (§11.6.5.3: c = m + (c′ − m)/α, signed), and
+/// the same where c′ ≥ m (signed and unsigned division coincide), and this one is ISO in f64.
 #[test]
 fn matte_kernel() {
     use ifpdf_blend::{Ink, Layout, Mode, Params, Rect, Source, Stack, Work};
-    // Изображение K `ink` со своей маской μ = `mu` и `/Matte` K `matte` на белой странице;
-    // выход — пластина K.
+    // A K image `ink` with its own mask μ = `mu` and `/Matte` K `matte` on a white page; the output
+    // is the K plate.
     let run = |rules: Rules, mu: u16, matte: u16, ink: u16| -> u16 {
         let mut w = Work::new(u64::MAX, u64::MAX);
         let page = Rect::new(0, 0, 1, 1);
@@ -119,8 +120,8 @@ fn matte_kernel() {
             process: 4,
             spots: 0,
         };
-        let mut st = Stack::<D16>::with_depth(page, layout, None, rules, &mut w).expect("стек");
-        st.push_mask(page, None, &mut w).expect("маска");
+        let mut st = Stack::<D16>::with_depth(page, layout, None, rules, &mut w).expect("stack");
+        st.push_mask(page, None, &mut w).expect("mask");
         let gray = [mu];
         let src = Source::<D16> {
             ink: Ink::Const(&gray),
@@ -129,15 +130,15 @@ fn matte_kernel() {
             mode: Mode::Normal,
             overprint: None,
         };
-        st.mark(0, 0, 1, &src, &mut w).expect("маска");
-        let mask = st.pop_mask(false, &D16::identity(), &mut w).expect("маска");
+        st.mark(0, 0, 1, &src, &mut w).expect("mask");
+        let mask = st.pop_mask(false, &D16::identity(), &mut w).expect("mask");
         let p = Params::<D16> {
             isolated: true,
             knockout: false,
             alpha: 65535,
             mode: Mode::Normal,
         };
-        st.push_group(page, p, None, &mut w).expect("группа");
+        st.push_group(page, p, None, &mut w).expect("group");
         let ink = [0u16, 0, 0, ink];
         st.mark(
             0,
@@ -149,44 +150,44 @@ fn matte_kernel() {
             },
             &mut w,
         )
-        .expect("изображение");
+        .expect("image");
         st.pop_group_matte(Some(&mask), Some(&[0, 0, 0, matte]), None, &mut w)
-            .expect("составление");
-        st.finish(None, &mut w).expect("вывод")[3][0]
+            .expect("composing");
+        st.finish(None, &mut w).expect("output")[3][0]
     };
-    // c′ < m: `/Matte` K 1 (m = 65535), K c′ = 32896 (cv 8-битного 128), μ = 16384: по
-    // стандарту c = 1 + (0,502 − 1)/0,25 < 0 → 0; gs делит без знака, ≈ μ.
+    // c′ < m: `/Matte` K 1 (m = 65535), K c′ = 32896 (cv of 8-bit 128), μ = 16384: per the standard
+    // c = 1 + (0.502 − 1)/0.25 < 0 → 0; gs divides unsigned, ≈ μ.
     let (std, gs) = (
         run(Rules::ENGINE, 16384, 65535, 32896),
         run(Rules::GS, 16384, 65535, 32896),
     );
-    assert_eq!(std, 0, "по стандарту обрезка в 0");
-    assert!(gs > 10000, "gs: деление без знака, K {gs}");
+    assert_eq!(std, 0, "by the standard, clamp to 0");
+    assert!(gs > 10000, "gs: unsigned division, K {gs}");
     let iso = 1.0 + (32896.0 / 65535.0 - 1.0) / (16384.0 / 65535.0);
     assert!(iso < 0.0);
-    // c′ ≥ m: m = 16384, c′ = 32896, μ = 49152 — ветки совпадают; на белом выход α·c =
-    // α·m + c′ − m (ISO в f64; μ после `/TR` на 257 узлах — 49151, разница < 1).
+    // c′ ≥ m: m = 16384, c′ = 32896, μ = 49152 — the branches coincide; on white the output is α·c
+    // = α·m + c′ − m (ISO in f64; μ after `/TR` on 257 nodes — 49151, the difference < 1).
     let (std, gs) = (
         run(Rules::ENGINE, 49152, 16384, 32896),
         run(Rules::GS, 49152, 16384, 32896),
     );
-    assert_eq!(std, gs, "c′ ≥ m: ветки совпадают");
+    assert_eq!(std, gs, "c′ ≥ m: the branches agree");
     let (a, m, c1) = (49152.0 / 65535.0, 16384.0 / 65535.0, 32896.0 / 65535.0);
     let iso = 65535.0 * (a * (m + (c1 - m) / a));
     assert!(
         (f64::from(std) - iso).abs() <= 2.0,
-        "K {std} против ISO {iso}"
+        "K {std} against ISO {iso}"
     );
 }
 
-/// `/Matte` при разных профилях группы изображения и родителя (`research/27` §21.3, ветка
-/// 1): снимается до перевода, на хранимых значениях (у серого — как есть), по стандарту и в
-/// режиме gs — без ошибки О3 и без счёта. Серое изображение 0 (чёрное) с `/Matte [1]`,
-/// μ = 16384: по стандарту c = 1 + (0 − 1)/0,25 < 0 → 0; ветка О3 дала бы почти белое.
+/// `/Matte` with different profiles of the image group and the parent (`research/27` §21.3, branch
+/// 1): removed before conversion, on the stored values (for grey — as is), per the standard and in
+/// gs mode — without error O3 and without a count. A grey image 0 (black) with `/Matte [1]`, μ =
+/// 16384: per the standard c = 1 + (0 − 1)/0.25 < 0 → 0; the O3 branch would give almost white.
 #[test]
 fn matte_before_convert_is_standard() {
     use ifpdf_blend::{Convert, Ink, Layout, Mode, Params, Rect, Source, Stack, Work};
-    /// Серый в CMYK: K = 1 − серый.
+    /// Grey to CMYK: K = 1 − grey.
     struct GrayToK;
     impl Convert<u16> for GrayToK {
         fn convert(&mut self, _from: u8, _to: u8, src: &[u16], dst: &mut [u16]) {
@@ -203,8 +204,8 @@ fn matte_before_convert_is_standard() {
             process: 4,
             spots: 0,
         };
-        let mut st = Stack::<D16>::with_depth(page, layout, None, rules, &mut w).expect("стек");
-        st.push_mask(page, None, &mut w).expect("маска");
+        let mut st = Stack::<D16>::with_depth(page, layout, None, rules, &mut w).expect("stack");
+        st.push_mask(page, None, &mut w).expect("mask");
         let gray = [16384u16];
         let src = Source::<D16> {
             ink: Ink::Const(&gray),
@@ -213,8 +214,8 @@ fn matte_before_convert_is_standard() {
             mode: Mode::Normal,
             overprint: None,
         };
-        st.mark(0, 0, 1, &src, &mut w).expect("маска");
-        let mask = st.pop_mask(false, &D16::identity(), &mut w).expect("маска");
+        st.mark(0, 0, 1, &src, &mut w).expect("mask");
+        let mask = st.pop_mask(false, &D16::identity(), &mut w).expect("mask");
         let p = Params::<D16> {
             isolated: true,
             knockout: false,
@@ -226,7 +227,7 @@ fn matte_before_convert_is_standard() {
             spots: 0,
         };
         st.push_group(page, p, Some(gray_layout), &mut w)
-            .expect("группа");
+            .expect("group");
         let black = [0u16];
         st.mark(
             0,
@@ -238,16 +239,16 @@ fn matte_before_convert_is_standard() {
             },
             &mut w,
         )
-        .expect("изображение");
+        .expect("image");
         st.pop_group_matte(Some(&mask), Some(&[65535]), Some(&mut GrayToK), &mut w)
-            .expect("составление");
-        let k = st.finish(None, &mut w).expect("вывод")[3][0];
+            .expect("composing");
+        let k = st.finish(None, &mut w).expect("output")[3][0];
         (k, w.gs_differs)
     };
     let (std, counts) = run(Rules::ENGINE);
     let (gs, gs_counts) = run(Rules::GS);
-    assert_eq!(std, gs, "ветка 1: режим gs = стандарт");
-    assert_eq!((counts[2], gs_counts[2]), (0, 0), "без счёта О3");
-    // Серый 0 после `/Matte` по стандарту — 0 (обрезка), в CMYK — K 1 с альфой μ.
+    assert_eq!(std, gs, "branch 1: the gs mode = the standard");
+    assert_eq!((counts[2], gs_counts[2]), (0, 0), "without an O3 count");
+    // Grey 0 after `/Matte` per the standard is 0 (clamping), in CMYK — K 1 with alpha μ.
     assert!(std > 16000 && std < 16500, "K {std} ≈ μ");
 }

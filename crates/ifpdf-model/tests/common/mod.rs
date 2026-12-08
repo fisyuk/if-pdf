@@ -1,5 +1,5 @@
-//! Синтетика S1-11: построитель файлов, прогон вызовов модели и ожидания по столбцу
-//! «Модель» таблиц брифа.
+//! S1-11 synthetics: a file builder, a run of model calls and the expectations by the 'Model'
+//! column of the brief tables.
 #![allow(dead_code)]
 
 pub mod annot_cases;
@@ -14,7 +14,7 @@ use ifpdf_model::{
     BoxKind, Bytes, Category, Document, Error, ErrorKind, Limits, ObjId, Object, Resources, Value,
 };
 
-/// Боксы по порядку: Media, Crop, Bleed, Trim, Art.
+/// The boxes in order: Media, Crop, Bleed, Trim, Art.
 pub const BOXES: [BoxKind; 5] = [
     BoxKind::Media,
     BoxKind::Crop,
@@ -23,7 +23,7 @@ pub const BOXES: [BoxKind; 5] = [
     BoxKind::Art,
 ];
 
-/// Категории ресурсов табл. 33 по порядку.
+/// The resource categories of Table 33 in order.
 pub const CATEGORIES: [Category; 7] = [
     Category::ExtGState,
     Category::ColorSpace,
@@ -34,10 +34,11 @@ pub const CATEGORIES: [Category; 7] = [
     Category::Properties,
 ];
 
-/// Метка в левом нижнем углу MediaBox `[0 0 200 100]`: по её месту в растре виден поворот.
+/// A label in the lower left corner of the MediaBox `[0 0 200 100]`: the rotation is visible by its
+/// place in the raster.
 pub const MARK: &str = "0 g 0 0 20 20 re f";
 
-/// Поток с данными `data` и записями словаря `entries`.
+/// A stream with data `data` and dictionary entries `entries`.
 pub fn stream(entries: &str, data: &str) -> String {
     format!(
         "<< {entries} /Length {} >>\nstream\n{data}\nendstream",
@@ -45,9 +46,9 @@ pub fn stream(entries: &str, data: &str) -> String {
     )
 }
 
-/// Файл из тел `objects`; каталог — объект 1, номера `free` — свободные записи
-/// поколения 1, прочие пропуски — свободные поколения 0. Ссылка на номер от `/Size`
-/// (наибольший номер + 1) — на отсутствующий объект.
+/// A file from the bodies `objects`; the catalog is object 1, the numbers `free` are free entries
+/// of generation 1, other gaps are free of generation 0. A reference to a number from `/Size` (the
+/// greatest number + 1) is to a missing object.
 pub fn build(version: &str, objects: &[(u32, String)], trailer: &str, free: &[u32]) -> Vec<u8> {
     let mut builder = Builder::new(version);
     let mut rows = vec![(0, Row::Free(65535))];
@@ -61,7 +62,7 @@ pub fn build(version: &str, objects: &[(u32, String)], trailer: &str, free: &[u3
         rows.push((*number, Row::Free(1)));
     }
     rows.sort_by_key(|(number, _)| *number);
-    // Пропуски — свободные записи: одна подсекция с 0. Номера от `/Size` — вне таблицы.
+    // Gaps are free entries: one subsection from 0. Numbers from `/Size` are outside the table.
     let size = rows.last().map_or(1, |(number, _)| number + 1);
     let known = rows
         .iter()
@@ -92,8 +93,8 @@ pub fn objects(list: &[(u32, &str)]) -> Vec<(u32, String)> {
         .collect()
 }
 
-/// Одна страница 3 с содержимым 4: каталог `catalog`, корень `root`, страница
-/// `<< /Type /Page /Parent 2 0 R {page} /Contents 4 0 R >>` и тела `extra`.
+/// One page 3 with content 4: catalog `catalog`, root `root`, page `<< /Type /Page /Parent 2 0 R
+/// {page} /Contents 4 0 R >>` and the bodies `extra`.
 pub fn single(catalog: &str, root: &str, page: &str, extra: &[(u32, &str)]) -> Vec<u8> {
     let mut list = vec![
         (1, format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>")),
@@ -111,7 +112,7 @@ pub fn single(catalog: &str, root: &str, page: &str, extra: &[(u32, &str)]) -> V
     build("1.7", &list, "", &[])
 }
 
-/// Страница с MediaBox `[0 0 200 100]`, пустыми ресурсами и ключами `page`.
+/// A page with MediaBox `[0 0 200 100]`, empty resources and the keys `page`.
 pub fn page(page: &str, extra: &[(u32, &str)]) -> Vec<u8> {
     single(
         "",
@@ -121,7 +122,7 @@ pub fn page(page: &str, extra: &[(u32, &str)]) -> Vec<u8> {
     )
 }
 
-/// Шаг модели.
+/// A model step.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum Step {
     Open,
@@ -153,7 +154,7 @@ impl Step {
     }
 }
 
-/// Итог шага по всем его вызовам: коды предупреждений и первая ошибка.
+/// The result of a step over all its calls: the warning codes and the first error.
 #[derive(Clone, Debug, Default)]
 pub struct StepOut {
     pub codes: BTreeSet<&'static str>,
@@ -192,7 +193,7 @@ impl Outcome {
         }
     }
 
-    /// Короткая запись итога для таблицы A3.
+    /// A short result record for the A3 table.
     pub fn summary(&self) -> String {
         let mut parts = Vec::new();
         for (step, out) in &self.steps {
@@ -216,7 +217,7 @@ pub fn open(bytes: &[u8]) -> Result<Document, Error> {
     Document::open(Bytes::from(bytes.to_vec()), &Limits::default())
 }
 
-/// Все вызовы модели по порядку контракта.
+/// All model calls in the contract order.
 pub fn run(bytes: &[u8]) -> (Outcome, Option<Document>) {
     let mut outcome = Outcome::default();
     let document = match open(bytes) {
@@ -274,8 +275,8 @@ pub fn run(bytes: &[u8]) -> (Outcome, Option<Document>) {
     (outcome, Some(document))
 }
 
-/// `entries` и `lookup` каждой категории; `Resources::of` каждой формы XObject в
-/// глубину, каждая форма — один раз.
+/// `entries` and `lookup` of each category; `Resources::of` of each Form XObject in depth, each
+/// form once.
 pub fn walk_resources(
     outcome: &mut Outcome,
     document: &Document,
@@ -303,7 +304,8 @@ pub fn walk_resources(
     }
 }
 
-/// Запись `/Properties` как в файле: ссылка у косвенной, сам словарь у прямой.
+/// A `/Properties` entry as in the file: a reference for an indirect one, the dictionary itself for
+/// a direct one.
 pub fn oc_of(value: &Value) -> Object {
     match value.id() {
         Some(id) => Object::Ref(id),
@@ -317,18 +319,18 @@ pub fn is_form(value: &Value) -> bool {
             == Some(&Object::Name(ifpdf_model::Name::new("Form")))
 }
 
-/// Ожидание по столбцу «Модель».
+/// The expectation by the 'Model' column.
 #[derive(Clone, Debug)]
 pub enum Expect {
-    /// Отказ `Malformed` на шаге: подстрока текста и номер объекта ошибки.
+    /// A `Malformed` refusal at a step: a substring of the text and the number of the error object.
     Refuse(Step, &'static str, Option<u32>),
-    /// Отказ `Limit` на шаге.
+    /// A `Limit` refusal at a step.
     Limit(Step, &'static str),
-    /// Открыт; коды предупреждений по шагам ровно такие.
+    /// Opens; the warning codes by steps are exactly these.
     Accept(&'static [(Step, &'static str)]),
 }
 
-/// Сверка итога с ожиданием; `Err` — что не так.
+/// Comparison of the result with the expectation; `Err` — what is wrong.
 pub fn verify(outcome: &Outcome, expect: &Expect) -> Result<(), String> {
     match expect {
         Expect::Refuse(step, text, object) => {
@@ -357,14 +359,14 @@ fn refused(
     let errors = errors(outcome);
     let [(at, error)] = errors.as_slice() else {
         return Err(format!(
-            "ожидался один отказ на {}, итог: {}",
+            "expected one refusal on {}, result: {}",
             step.name(),
             outcome.summary()
         ));
     };
     if *at != step || error.kind != kind || !error.message.contains(text) {
         return Err(format!(
-            "ожидался отказ {kind:?} на {} с «{text}», итог: {}",
+            "expected refusal {kind:?} at {} with '{text}', result: {}",
             step.name(),
             outcome.summary()
         ));
@@ -373,19 +375,22 @@ fn refused(
         && error.object.map(|id| id.num) != Some(number)
     {
         return Err(format!(
-            "отказ в объекте {:?}, ожидался {number}",
+            "refusal in object {:?}, expected {number}",
             error.object
         ));
     }
     if error.object.is_some() && error.offset.is_none() {
-        return Err(format!("у отказа нет смещения: {error}"));
+        return Err(format!("the refusal has no offset: {error}"));
     }
     Ok(())
 }
 
 fn accepted(outcome: &Outcome, codes: &[(Step, &str)]) -> Result<(), String> {
     if !errors(outcome).is_empty() {
-        return Err(format!("ожидался приём, итог: {}", outcome.summary()));
+        return Err(format!(
+            "expected acceptance, result: {}",
+            outcome.summary()
+        ));
     }
     let mut expected: BTreeMap<Step, BTreeSet<&str>> = BTreeMap::new();
     for (step, code) in codes {
@@ -395,20 +400,17 @@ fn accepted(outcome: &Outcome, codes: &[(Step, &str)]) -> Result<(), String> {
         let want = expected.remove(step).unwrap_or_default();
         let got = out.codes.iter().copied().collect::<BTreeSet<&str>>();
         if got != want {
-            return Err(format!("{}: коды {got:?}, ожидались {want:?}", step.name()));
+            return Err(format!("{}: codes {got:?}, expected {want:?}", step.name()));
         }
     }
     if let Some((step, want)) = expected.into_iter().next() {
-        return Err(format!(
-            "{}: шага нет, ожидались коды {want:?}",
-            step.name()
-        ));
+        return Err(format!("{}: no step, expected codes {want:?}", step.name()));
     }
     Ok(())
 }
 
-/// Итог всех ленивых вызовов страницы `number` одной строкой: значения и
-/// предупреждения каждого вызова. Для сверки потоков с последовательным обходом.
+/// The result of all lazy calls of page `number` in one line: the values and warnings of each call.
+/// For comparing threads with the sequential walk.
 pub fn describe(document: &Document, number: usize) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();

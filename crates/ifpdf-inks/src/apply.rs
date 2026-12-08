@@ -50,9 +50,9 @@ fn run(
         modified: plan.modified.clone().or_else(|| options.modified.clone()),
     };
     let mut objects = Vec::new();
-    // Страницы и формы переписанных потоков перевода без `/LastModified` (`touch` = false).
+    // Pages and forms of rewritten conversion streams without `/LastModified` (`touch` = false).
     let mut rewritten = (Vec::new(), Vec::new());
-    // Правки потоков перевода — до транзакции (чтения), запись — внутри (Р12).
+    // Edits of conversion streams — before the transaction (read), the write — inside (R12).
     let prepared = match &plan.convert {
         Some(_) => {
             let mut rewrite = Rewrite::new();
@@ -64,9 +64,9 @@ fn run(
         None => None,
     };
     let edited = doc.edit_pages(|edit| {
-        // Без `/LastModified` (`touch` = false): страницы и формы переписанных потоков
-        // перевода уходят в `Applied::touched`, дату ставит вызывающий одним
-        // `touch_contents` (бриф S1-44, Р1, решение п. 13).
+        // Without `/LastModified` (`touch` = false): the pages and forms of rewritten conversion
+        // streams go into `Applied::touched`, the date is set by the caller with one
+        // `touch_contents` (brief S1-44, R1, decision, item 13).
         let Some(prepared) = prepared else {
             return Ok(Vec::new());
         };
@@ -147,14 +147,14 @@ pub fn write(edit: &mut PageEdit<'_>, plan: &Plan) -> Result<Vec<ObjId>, ifpdf_m
     Ok(objects)
 }
 
-/// Объединение `list` и `more` по возрастанию, без повторов.
+/// Union of `list` and `more` ascending, without repeats.
 fn union<T: Ord + Copy>(list: &[T], more: Vec<T>) -> Vec<T> {
     let all: BTreeSet<T> = list.iter().copied().chain(more).collect();
     all.into_iter().collect()
 }
 
-/// Функции DeviceN из процессных (записи ресурсов п. 10, изображения Р13, шейдинги Р14) —
-/// новые объекты, по одному на маску, по порядку масок.
+/// DeviceN functions from process inks (resource records item 10, images R13, shadings R14) — new
+/// objects, one per mask, in mask order.
 fn functions(
     batch: &mut ifpdf_model::Batch<'_>,
     entries: &[Entry],
@@ -184,10 +184,10 @@ fn functions(
     Ok(functions)
 }
 
-/// Переведённые пространства — один новый объект на значение (бриф, Р16; повторное ревью
-/// диффа посадки 2, В-Ж2): один исходный ключ и вариант перевода дают одно значение,
-/// держатели и изображения ссылаются на объект; исходный объект не правится. Имя
-/// устройства (`/DeviceCMYK`) остаётся именем. Новые объекты — в порядке записи.
+/// Converted spaces — one new object per value (brief, R16; re-review of the diff of part 2,
+/// V-Zh2): one source key and conversion variant give one value, holders and images refer to the
+/// object; the source object is not edited. A device name (`/DeviceCMYK`) stays a name. New objects
+/// — in write order.
 #[derive(Default)]
 struct Shared {
     written: BTreeMap<Vec<u8>, ObjId>,
@@ -215,7 +215,7 @@ impl Shared {
     }
 }
 
-/// Изображения и шейдинги перевода (Р13, Р14): словари (и данные) изображений и масок.
+/// Images and shadings of the conversion (R13, R14): dictionaries (and data) of images and masks.
 fn images(
     batch: &mut ifpdf_model::Batch<'_>,
     list: &[ImageEdit],
@@ -227,7 +227,7 @@ fn images(
     for image in list {
         let mut value = None;
         if let Some((space, table)) = &image.space {
-            // Функции нет — изображение не правится (как прежде).
+            // No function — the image is not edited (as before).
             let Some(base) = space.resolve(functions) else {
                 batch.edit(image.id, |_| Ok(()))?;
                 objects.push(image.id);
@@ -268,9 +268,9 @@ fn images(
         })?;
         objects.push(image.id);
     }
-    // Шейдинги (Р14): новые функции — потоки, затем `/ColorSpace`, `/Function`,
-    // `/Background` словаря по пути.
-    // Новая функция с тем же номером — один объект на все шейдинги (Б-С1, принцип 3).
+    // Shadings (R14): new functions — streams, then `/ColorSpace`, `/Function`, `/Background` of
+    // the dictionary along the path. A new function with the same number — one object for all
+    // shadings (B-S1, principle 3).
     let mut written: BTreeMap<usize, Option<Object>> = BTreeMap::new();
     for shading in shadings {
         let slot = shading.function.slot();
@@ -316,7 +316,7 @@ fn images(
     Ok(())
 }
 
-/// Запись ресурса перевода: держатель, путь, новое значение.
+/// Record of a conversion resource: holder, path, new value.
 type Entry = (ObjId, Vec<Step>, ImageSpace);
 
 /// The root of an edit: an object value or a stream dictionary.
@@ -382,9 +382,9 @@ fn update_object(
     }
 }
 
-/// Значение ключа правится на месте: берётся из словаря без копии поддерева (на его
-/// место — `null`) и возвращается (ревью диффа посадки 1, С3: у держателя с N местами
-/// копия поддерева на каждое место — работа N²).
+/// The value of a key is edited in place: it is taken from the dictionary without a copy of the
+/// subtree (`null` takes its place) and returned (diff review of part 1, S3: for a holder with N
+/// places a copy of the subtree for every place is N² work).
 fn update_key(
     dict: &mut Dict,
     key: &Name,

@@ -10,11 +10,13 @@ description = "PDF page content interpreter: graphics state, drawing events with
 [dependencies]
 ifpdf-model = { path = "../ifpdf-model" }
 ifpdf-cos = { path = "../ifpdf-cos" }
-# Распаковка блоба предопределённых CMap (бриф S1-41, Р1, Р11); BSD-3/MIT, уже в Cargo.lock.
+# Unpacking the blob of predefined CMaps (brief S1-41, R1, R11); BSD-3/MIT, already in Cargo.lock.
 brotli-decompressor = "5.0.3"
 
 [dev-dependencies]
 ifpdf-cos = { path = "../ifpdf-cos", features = ["testing"] }
+# The cache of gs text runs of `tests/table.rs` (S1-81-P7, decision 2).
+gsref = { path = "../gsref" }
 
 # Thread CPU clock of the linearity tests (`ifpdf-cos/tests/cpu_time`, brief S1-81-P3).
 [target.'cfg(unix)'.dev-dependencies]

@@ -1,10 +1,11 @@
-//! Харнес таблицы `research/22` §15 без устройства (бриф S1-24, Р16): поток — через
-//! интерпретатор `ifpdf-content` (числа и `cm` как в движке), путь, обтравка, заливка и
-//! обводка — через `ifpdf-raster`. Итог — канон пластины Black §15 (закрашенный пиксель
-//! — краска ≥ 1; у всех случаев цвет `0 G`/`0 g`), сверка с таблицей. Входы —
-//! `stroke_table.tsv`: строки §15 и замеров (`method/cases22.py`, числа без правки).
-//! Случаи, где движок по стандарту расходится с gs, — [`STANDARD`]: ожидание там — итог
-//! gs на равносильном входе. gs харнесу не нужен: он идёт и в CI на Linux и Windows.
+//! A harness of the `research/22` §15 table without the device (brief S1-24, R16): the stream —
+//! through the `ifpdf-content` interpreter (numbers and `cm` as in the engine), the path, clip,
+//! fill and stroke — through `ifpdf-raster`. The result is the Black plate canon of §15 (a painted
+//! pixel — colourant ≥ 1; in all cases the colour is `0 G`/`0 g`), compared with the table. The
+//! inputs — `stroke_table.tsv`: the rows of §15 and of the measurements (`method/cases22.py`, numbers
+//! without editing). The cases where the engine by the standard diverges from gs are [`STANDARD`]:
+//! the expectation there is the gs result on the equivalent input. gs is not needed by the harness:
+//! it runs in CI on Linux and Windows too.
 
 use std::sync::Arc;
 
@@ -18,7 +19,7 @@ use ifpdf_raster::{
 };
 use sha2::{Digest, Sha256};
 
-/// Строка таблицы.
+/// A table row.
 #[derive(Clone)]
 struct Case {
     name: String,
@@ -50,7 +51,7 @@ fn cases() -> Vec<Case> {
         .collect()
 }
 
-/// Тело `/G0` по столбцу SA (`research/22` §15; `cases22.py`, `extg_of`).
+/// The body of `/G0` by the SA column (`research/22` §15; `cases22.py`, `extg_of`).
 fn extg(sa: &str) -> Option<String> {
     match sa {
         "true" | "false" => Some(format!("<< /SA {sa} >>")),
@@ -86,9 +87,9 @@ fn pdf(case: &Case) -> Vec<u8> {
     ])
 }
 
-/// Геометрия страницы `MediaBox [0 0 W H]` без `/Rotate` (`research/21` §1.2, §1.3,
-/// §1.6): размер растра, матрица устройства, обтравка по умолчанию. На шаге 4 —
-/// сверка с `ifpdf_render::geometry`.
+/// The page geometry `MediaBox [0 0 W H]` without `/Rotate` (`research/21` §1.2, §1.3, §1.6): the
+/// raster size, the device matrix, the default clip. In step 4 — compared with
+/// `ifpdf_render::geometry`.
 struct Geometry {
     width: u32,
     height: u32,
@@ -106,8 +107,8 @@ fn geometry(w: &str, h: &str, dpi: u32) -> Geometry {
     let height = (f64::from(h) * dpi / 72.0 + 0.5).floor() as u32;
     let r = (dpi / 72.0) as f32;
     let yy = (-dpi / 72.0) as f32;
-    // §1.6: верх страницы — f32(f32(h·yy) + H), в `fixed` с отбрасыванием, затем к
-    // пикселю с половиной вверх.
+    // §1.6: the page top is f32(f32(h·yy) + H), into `fixed` with truncation, then to the pixel
+    // with half up.
     let top = (h * yy) + height as f32;
     let top = (((f64::from(top) * 256.0).trunc() as i64 + 128) >> 8) as i32;
     Geometry {
@@ -151,20 +152,20 @@ fn rule(r: FillRule) -> Rule {
     }
 }
 
-/// Как рисовать обводку: прямой покраской или областью (Р7, A2).
+/// How to draw the stroke: by direct painting or by an area (R7, A2).
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Direct,
     Area,
 }
 
-/// Пластина Black: закрашено или нет.
+/// The Black plate: painted or not.
 struct Painter {
     geo: Geometry,
     frame: Frame,
     dpi: u32,
     mode: Mode,
-    /// Режим gs (`Stroke::gs`, ревью диффа шагов 4–5, п. 2).
+    /// gs mode (`Stroke::gs`, diff review of steps 4–5, item 2).
     gs: bool,
     plane: Vec<bool>,
     gradient: Gradient,
@@ -202,8 +203,8 @@ impl Painter {
         }
     }
 
-    /// Область цепочки обтравки; допуск спрямления — у каждого узла свой, момента
-    /// установки обтравки (S1-14).
+    /// The clip chain area; the flattening tolerance is each node's own, from the moment the clip
+    /// was set (S1-14).
     fn area(&self, node: &Arc<Clip>) -> Area {
         match &**node {
             Clip::Page => Area::Rect(self.geo.clip),
@@ -257,9 +258,9 @@ impl Painter {
                 array: &array,
                 phase: line.dash.phase,
             }),
-            // Харнес повторяет устройство gs: `/SA` по умолчанию — ниже 150 dpi, как в
-            // каноне §15. Умолчание стандарта (`false`) — у устройства `ifpdf-render`, его
-            // сверка — `tests/stroke.rs` и `synthetic.rs` на равносильном входе.
+            // The harness repeats the gs device: `/SA` by default is below 150 dpi, as in the §15
+            // canon. The default of the standard (`false`) is in the `ifpdf-render` device, its
+            // check is `tests/stroke.rs` and `synthetic.rs` on the equivalent input.
             adjust: state.stroke_adjust.unwrap_or(self.dpi < 150),
             gs_adjust: state.stroke_adjust.unwrap_or(self.dpi < 150),
             gs: self.gs,
@@ -331,7 +332,7 @@ impl Sink for Painter {
     }
 }
 
-/// Канон §15: строки `yA-B:x1-x2,…`, одинаковые подряд — одной группой.
+/// The §15 canon: lines `yA-B:x1-x2,…`, identical consecutive ones as one group.
 fn canon(w: usize, h: usize, ink: &[bool]) -> String {
     let mut rows = Vec::with_capacity(h);
     for y in 0..h {
@@ -375,7 +376,7 @@ fn canon(w: usize, h: usize, ink: &[bool]) -> String {
     groups.join("; ")
 }
 
-/// Итог §15: короткий канон, длинный — число, рамка и хеш.
+/// The §15 result: a short canon, a long one — the count, the box and the hash.
 fn summary(w: usize, h: usize, ink: &[bool]) -> String {
     let c = canon(w, h, ink);
     if c.is_empty() {
@@ -403,18 +404,18 @@ fn summary(w: usize, h: usize, ink: &[bool]) -> String {
     format!("{} px; x {x0}–{x1}, y {y0}–{y1}; хеш {hex}", points.len())
 }
 
-/// Рендер случая: итог и счёт обводки.
+/// The render of a case: the result and the stroke count.
 fn render(case: &Case, mode: Mode) -> Result<(String, StrokeWork), String> {
     let (w, h, plane, work) = raster(case, mode)?;
     Ok((summary(w, h, &plane), work))
 }
 
-/// Рендер случая: размер, пластина, счёт обводки.
+/// The render of a case: the size, the plate, the stroke count.
 fn raster(case: &Case, mode: Mode) -> Result<(usize, usize, Vec<bool>, StrokeWork), String> {
     raster_in(case, mode, false)
 }
 
-/// То же в режиме gs или без него.
+/// The same in gs mode or without it.
 fn raster_in(
     case: &Case,
     mode: Mode,
@@ -438,7 +439,7 @@ fn raster_in(
     Ok((w, h, painter.plane, painter.work))
 }
 
-/// Случаи шага 2: без кривых и пунктира.
+/// The step 2 cases: no curves and no dash.
 fn polyline(case: &Case) -> bool {
     let curves = case
         .ops
@@ -447,39 +448,34 @@ fn polyline(case: &Case) -> bool {
     !curves && !case.sa.contains("/D")
 }
 
-/// Равносильный вход gs у известного расхождения.
+/// The gs-equivalent input for a known divergence.
 enum Equivalent {
-    /// Поток того же размера и разрешения; итог gs — в [`STANDARD`].
+    /// A stream of the same size and resolution; the gs result is in [`STANDARD`].
     Ops(&'static str),
-    /// Строка таблицы «контур» (the dump `contour_rows` that built it is deleted, S1-81-P5):
-    /// свой контур кусков заливкой при 72 dpi;
-    /// итог gs — в самой строке.
+    /// A 'contour' table row (the dump `contour_rows` that built it is deleted, S1-81-P5): its own
+    /// piece contour fill at 72 dpi; the gs result is in the row itself.
     Row(&'static str),
-    /// Нет: только счёт.
+    /// No: only the count.
     None,
 }
 
-/// Причина у тонкой ненулевой обводки (ответ координатора 2026-11-29, `review.md`).
-const THIN: &str = "ISO 32000-1 §10.6.4: ненулевая толщина — каждый задетый пиксель; у gs \
-                    тонкий путь (research/22 §4.1, §4.2); вход gs — контур кусков заливкой";
-/// То же у осевого отрезка при неравномерной матрице (`research/22` §3 п. 6).
-const THIN_AXIS: &str = "ISO 32000-1 §10.6.4: ненулевая толщина — каждый задетый пиксель; \
-                         у gs осевой отрезок неравномерной матрицы тонкий (research/22 §3 \
-                         п. 6); вход gs — контур кусков заливкой";
+/// The reason for a thin non-zero stroke (the coordinator's answer of 2026-11-29, `review.md`).
+const THIN: &str = "ISO 32000-1 §10.6.4: non-zero width — every touched pixel; gs has a thin path (research/22 §4.1, §4.2); gs input — a contour of pieces by fill";
+/// The same for an axial segment with a non-uniform matrix (`research/22` §3 item 6).
+const THIN_AXIS: &str = "ISO 32000-1 §10.6.4: non-zero width — every touched pixel; in gs an axial segment of a non-uniform matrix is thin (research/22 §3 item 6); gs input — a contour of pieces by fill";
 
-/// Известные расхождения с gs (решение Ильи 2026-11-29 «стандарт сильнее gs»;
-/// `docs/tasks/S1-24/measurements.md` §8): случай, равносильный вход для gs (тот же
-/// рисунок по стандарту, у gs без расхождения), итог gs на нём (`method/gs.py`,
-/// `page_summary`, прогон 2026-11-29; у [`Equivalent::Row`] — в строке), причина. Свой
-/// итог на случае и на равносильном входе должен быть равен итогу gs; в
-/// `StrokeWork::gs_differs` случай считается. Равносильного входа нет —
-/// [`Equivalent::None`]: тогда только счёт.
+/// Known divergences from gs (Ilya's decision of 2026-11-29 'the standard overrides gs';
+/// `docs/tasks/S1-24/measurements.md` §8): the case, the gs-equivalent input (the same picture by
+/// the standard, no divergence in gs), the gs result on it (`method/gs.py`, `page_summary`, the run
+/// of 2026-11-29; for [`Equivalent::Row`] — in the row), the reason. Our own result on the case and
+/// on the equivalent input must equal the gs result; in `StrokeWork::gs_differs` the case is
+/// counted. No equivalent input — [`Equivalent::None`]: then only the count.
 ///
-/// Ревью диффа шагов 4–5 (решения координатора): тонкая ненулевая при подгонке — тонкий
-/// путь, как у gs (§10.6.5), полоса √2 — как у gs; случаи А18, А19, А30, А36, И3, И5,
-/// И11, ТЛ-1, ТЛ-2 (подгонка харнеса ниже 150 dpi), Г9 и Г10 сверяются с каноном gs
-/// напрямую. Строки «контур» первых девяти остаются обычными случаями: заливка контура
-/// против gs.
+/// Diff review of steps 4–5 (the coordinator's decisions): a thin non-zero width with adjustment —
+/// a thin path, as in gs (§10.6.5), the √2 band — as in gs; the cases A18, A19, A30, A36, I3, I5,
+/// I11, TL-1, TL-2 (the harness adjustment below 150 dpi), G9 and G10 are compared with the gs
+/// canon directly. The 'contour' rows of the first nine remain ordinary cases: the contour fill
+/// against gs.
 const STANDARD: [(&str, Equivalent, &str, &str); 16] = [
     (
         "Ж23",
@@ -488,7 +484,7 @@ const STANDARD: [(&str, Equivalent, &str, &str); 16] = [
              10 m 4 10 l S",
         ),
         "y9-10:1-3",
-        "§8.4.3.6: мелкий пунктир — штрихи (у gs сплошная, §10.2); вход — штрихи подпутями",
+        "§8.4.3.6: fine dash pattern — dashes (gs has a solid line, §10.2); the input — dashes as subpaths",
     ),
     (
         "Ж25",
@@ -497,7 +493,7 @@ const STANDARD: [(&str, Equivalent, &str, &str); 16] = [
              10 m 4 10 l S",
         ),
         "y9-10:2-3",
-        "§8.4.3.6: мелкий пунктир — штрихи; вход — штрихи подпутями",
+        "§8.4.3.6: fine dash pattern — dashes; the input — dashes as subpaths",
     ),
     (
         "Ж27",
@@ -506,7 +502,7 @@ const STANDARD: [(&str, Equivalent, &str, &str); 16] = [
              10 m 4 10 l S",
         ),
         "y8-11:2-3",
-        "§8.4.3.6: мелкий пунктир — штрихи; вход — штрихи подпутями",
+        "§8.4.3.6: fine dash pattern — dashes; the input — dashes as subpaths",
     ),
     (
         "Ж29",
@@ -515,21 +511,19 @@ const STANDARD: [(&str, Equivalent, &str, &str); 16] = [
              3.69921875 10 m 4 10 l S",
         ),
         "y8-11:2-3",
-        "§8.4.3.6: мелкий пунктир — штрихи; вход — штрихи подпутями",
+        "§8.4.3.6: fine dash pattern — dashes; the input — dashes as subpaths",
     ),
     (
         "Ж41",
         Equivalent::Ops("0 G 1 w [2 1 3 2 1 3] 0 d 2 30 m 10 30 l 30 30 l S"),
         "y9-10:2-3,5-7,10,14-15,17-19,22,26-27,29",
-        "§8.4.3.6: массив идёт по порядку; у gs после вершины a[0] вместо a[1] (§10.3 п. 4); \
-         вход — тот же массив дважды (чётный, ошибки нет)",
+        "§8.4.3.6: the array goes in order; in gs after a vertex a[0] instead of a[1] (§10.3 item 4); the input — the same array twice (even, no error)",
     ),
     (
         "Ж49",
         Equivalent::None,
         "",
-        "§8.4.3.6: мелкий пунктир при повороте — штрихи; равносильного входа нет: подпути \
-         штрихов в повёрнутом пространстве не ложатся на сетку `fixed` точно",
+        "§8.4.3.6: fine dash pattern at a rotation — dashes; there is no equivalent input: the subpaths of dashes in a rotated space do not lie exactly on the `fixed` grid",
     ),
     ("А21", Equivalent::Row("А21-контур"), "", THIN),
     ("А22", Equivalent::Row("А22-контур"), "", THIN),
@@ -562,7 +556,7 @@ fn check(select: impl Fn(&Case) -> bool) -> (usize, Vec<String>) {
                 Equivalent::Row(row) => Some(
                     all.iter()
                         .find(|c| c.name == *row)
-                        .unwrap_or_else(|| panic!("нет строки {row}"))
+                        .unwrap_or_else(|| panic!("no row {row}"))
                         .clone(),
                 ),
                 Equivalent::None => None,
@@ -581,7 +575,7 @@ fn check(select: impl Fn(&Case) -> bool) -> (usize, Vec<String>) {
             };
             if !(counted && same) {
                 bad.push(format!(
-                    "{} (по стандарту): {:?}, ожидание {expected}",
+                    "{} (by the standard): {:?}, expected {expected}",
                     case.name,
                     ours.map(|(got, work)| (got, work.gs_differs))
                 ));
@@ -591,7 +585,7 @@ fn check(select: impl Fn(&Case) -> bool) -> (usize, Vec<String>) {
         match render(case, Mode::Direct) {
             Ok((got, _)) if got == case.expected => {}
             Ok((got, _)) => bad.push(format!(
-                "{}\n  ожидание: {}\n  итог:     {got}",
+                "{}\n  expected: {}\n  got:      {got}",
                 case.name, case.expected
             )),
             Err(e) => bad.push(format!("{}: {e}", case.name)),
@@ -600,15 +594,15 @@ fn check(select: impl Fn(&Case) -> bool) -> (usize, Vec<String>) {
     (total, bad)
 }
 
-/// Шаг 3: все случаи таблицы — §15 и замеры автора и шага 0.
+/// Step 3: all cases of the table — §15 and the measurements of the author and of step 0.
 #[test]
 fn table_all() {
     let (total, bad) = check(|_| true);
-    eprintln!("таблица: совпало {} из {total}", total - bad.len());
+    eprintln!("table: matched {} of {total}", total - bad.len());
     assert!(total >= 384, "{total}");
     assert!(
         bad.is_empty(),
-        "не совпало {} из {total}:\n{}",
+        "did not match {} of {total}:\n{}",
         bad.len(),
         bad.join("\n")
     );
@@ -620,17 +614,17 @@ fn table_polylines() {
     assert!(total > 150, "{total}");
     assert!(
         bad.is_empty(),
-        "не совпало {} из {total}:\n{}",
+        "did not match {} of {total}:\n{}",
         bad.len(),
         bad.join("\n")
     );
 }
 
-/// Ревью диффа шагов 4–5, п. 1: при подгонке ненулевая толщина тоньше пикселя —
-/// однопиксельная линия (ISO 32000-1 §10.6.5), тонкий путь gs. Диагональ А30 (`0.9999 w`
-/// под 53°, 72 dpi, подгонка харнеса) — по пикселю в строке, канон gs §15, без счёта.
-/// Тот же поток без подгонки (`/SA false`) — каждый задетый пиксель (§10.6.4): в строке
-/// больше пикселя, счёт 1. Откат (тонкий путь только у `0 w`) тест валит.
+/// Diff review of steps 4–5, item 1: with adjustment a non-zero width thinner than a pixel is a
+/// single-pixel line (ISO 32000-1 §10.6.5), the gs thin path. The diagonal A30 (`0.9999 w` at 53°,
+/// 72 dpi, harness adjustment) — a pixel per row, the gs canon §15, no count. The same stream
+/// without adjustment (`/SA false`) — every touched pixel (§10.6.4): more than a pixel in a row,
+/// count 1. The rollback (the thin path only for `0 w`) fails the test.
 #[test]
 fn thin_with_adjust_is_single_pixel_line() {
     let all = cases();
@@ -660,12 +654,12 @@ fn thin_with_adjust_is_single_pixel_line() {
     assert_eq!(counted, 1);
 }
 
-/// Режим gs (ревью диффа шагов 4–5, п. 2; повторное ревью, п. 2): каждая строка таблицы —
-/// и случаи [`STANDARD`], и строки «контур» — в режиме gs равна канону gs из таблицы, счёт
-/// 0. Переключатели растеризатора: мелкий пунктир (Ж23, Ж25, Ж27, Ж29, Ж49), ошибка `a[0]`
-/// (Ж41), тонкий путь без подгонки (А21, А22 при 150 dpi, А24…А28 выше, З8, Г25, Г26,
-/// И16 — с `/SA false` или без `/SA` при 150 dpi и выше). Откат любого из трёх тест валит
-/// (`a[0]` — на Ж41).
+/// gs mode (diff review of steps 4–5, item 2; repeated review, item 2): each table row — both the
+/// [`STANDARD`] cases and the 'contour' rows — in gs mode equals the gs canon from the table,
+/// count 0. The rasterizer switches: a fine dash (Zh23, Zh25, Zh27, Zh29, Zh49), the `a[0]`
+/// error (Zh41), a thin path without adjustment (A21, A22 at 150 dpi, A24…A28 above, Z8, G25,
+/// G26, I16 — with `/SA false` or without `/SA` at 150 dpi and above). The rollback of any of
+/// the three fails the test (`a[0]` — on Zh41).
 #[test]
 fn gs_mode_equals_gs_canon() {
     let all = cases();
@@ -676,7 +670,7 @@ fn gs_mode_equals_gs_canon() {
                 let got = summary(w, h, &ink);
                 if got != case.expected || work.gs_differs != 0 {
                     bad.push(format!(
-                        "{}: счёт {}\n  ожидание: {}\n  итог:     {got}",
+                        "{}: count {}\n  expected: {}\n  result:   {got}",
                         case.name, work.gs_differs, case.expected
                     ));
                 }
@@ -685,21 +679,21 @@ fn gs_mode_equals_gs_canon() {
         }
     }
     eprintln!(
-        "режим gs: равно канону {} из {}",
+        "gs mode: equal to the canon {} of {}",
         all.len() - bad.len(),
         all.len()
     );
     assert!(all.len() >= 384, "{}", all.len());
     assert!(
         bad.is_empty(),
-        "не равно канону gs {} из {}:\n{}",
+        "not equal to the gs canon {} of {}:\n{}",
         bad.len(),
         all.len(),
         bad.join("\n")
     );
 }
 
-/// Р7, A2: объединение кусков = множество пикселей прямой покраски, на всех случаях.
+/// R7, A2: the union of pieces = the pixel set of direct painting, on all cases.
 #[test]
 fn area_equals_direct_paint() {
     for case in &cases() {
@@ -709,10 +703,10 @@ fn area_equals_direct_paint() {
     }
 }
 
-/// A7: цель Windows — только MSVC (`mul_add` UCRT; на `windows-gnu` неверен,
+/// A7: the Windows target is MSVC only (`mul_add` UCRT; on `windows-gnu` it is wrong,
 /// rust-lang/rust#140515).
 #[test]
 fn windows_target_is_msvc() {
     let (windows, msvc) = std::hint::black_box((cfg!(windows), cfg!(target_env = "msvc")));
-    assert!(!windows || msvc, "цель Windows — x86_64-pc-windows-msvc");
+    assert!(!windows || msvc, "Windows target — x86_64-pc-windows-msvc");
 }

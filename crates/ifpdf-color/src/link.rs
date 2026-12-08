@@ -212,8 +212,8 @@ impl Link {
                 to,
             });
         }
-        // Параметры связи gs (`research/23` §4.1) — те же, что у связей S1-15; BPC
-        // выключают только откаты.
+        // The parameters of the gs link (`research/23` §4.1) — the same as for the links of S1-15;
+        // BPC is turned off only by rollbacks.
         let options = ifpdf_icc::Options {
             black_point_compensation: bpc,
             ..crate::profiles::icc_options(intent, bpc)

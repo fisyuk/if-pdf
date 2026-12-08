@@ -1,4 +1,4 @@
-//! A3 брифа S1-9, «Шрифты» и «Изображения».
+//! A3 of brief S1-9, 'Fonts' and 'Images'.
 mod common;
 
 use common::*;
@@ -214,7 +214,7 @@ fn glyph_doc(content: &[u8]) -> Doc {
 #[test]
 fn image_in_hidden_glyph() {
     assert!(images(glyph_doc(b"BT /T 1 Tf 3 Tr (a) Tj ET")).is_empty());
-    // K6: та же форма со страницы при том же Tr 3.
+    // K6: the same form from the page with the same Tr 3.
     let found = images(glyph_doc(b"BT /T 1 Tf 3 Tr (a) Tj ET /F Do"));
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].contexts, [Context::Page]);

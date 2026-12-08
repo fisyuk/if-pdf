@@ -1,9 +1,9 @@
-//! Перестройка таблицы xref сканом файла (бриф S1-61, Р3, вид `xref`).
+//! Rebuilding the xref table by scanning the file (brief S1-61, R3, kind `xref`).
 //!
-//! Цепочка не читается (закрытый список причин [`Cause`]) — таблица строится заново по
-//! лексическому скану ([`crate::scan`]) и заменяет цепочку целиком: последнее тело
-//! номера, члены найденных `/ObjStm` сильнее прямых тел, трейлер — последний кандидат с
-//! `/Root`, без трейлеров — каталог с наибольшим номером.
+//! The chain is unreadable (a closed list of reasons, [`Cause`]) — the table is built anew from the
+//! lexical scan ([`crate::scan`]) and replaces the chain entirely: the last body of a number, the
+//! compressed objects of the found `/ObjStm` beat direct bodies, the trailer is the last candidate
+//! with `/Root`, with no trailers — the catalog with the greatest number.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
@@ -21,7 +21,7 @@ use crate::repair::{Repair, RepairKind};
 use crate::scan::{self, Header, Scan};
 use crate::xref::{Raw, direct_name, optional_int, root_of};
 
-/// Перестроить таблицу входа `input`, у которого `%PDF-` на `pct` (Т7: смещения от `%`).
+/// Rebuild the table of the input `input` whose `%PDF-` is at `pct` (T7: offsets from `%`).
 pub(super) fn rebuild(
     input: Bytes,
     limits: &Limits,
@@ -79,17 +79,17 @@ pub(super) fn rebuild(
     opener.rebuild(&scan)
 }
 
-/// Член `/ObjStm`, найденный перестройкой.
+/// A compressed object found by the rebuild.
 #[derive(Clone, Copy)]
 struct Member {
     stream: u32,
     index: u32,
-    /// Смещение `/ObjStm`.
+    /// The `/ObjStm` offset.
     container: usize,
 }
 
 impl Opener {
-    /// Вид нужен перестройке: вне набора — отказ с именем вида (Р1).
+    /// The rebuild needs the kind: outside the set — a refusal naming the kind (R1).
     fn need(&self, kind: RepairKind, what: &str) -> Result<(), Error> {
         if self.repair.contains(kind) {
             Ok(())
@@ -104,11 +104,11 @@ impl Opener {
     fn rebuild(mut self, scan: &Scan) -> Result<File, Error> {
         let headers = &scan.headers;
         let length = self.bytes.len();
-        // Граница тела — начало следующего заголовка скана или конец файла.
+        // The boundary of a body is the start of the next scan header or the end of the file.
         let bound = |i: usize| headers.get(i + 1).map_or(length, |next| next.start);
         let span = |i: usize, header: &Header| header.start..header.end.unwrap_or_else(|| bound(i));
 
-        // Индекс, п. 1: последнее тело номера; тела различаются — вид `duplicate`.
+        // Index, item 1: the last body of a number; the bodies differ — the kind `duplicate`.
         let mut winners: BTreeMap<u32, usize> = BTreeMap::new();
         let mut differ = BTreeSet::new();
         for (i, head) in headers.iter().enumerate() {
@@ -131,7 +131,7 @@ impl Opener {
                 .and_then(|&i| headers.get(i).map(|h| (i, h)))
         };
 
-        // Тела: ошибка тела — нечитаемое тело (п. 2), а не отказ.
+        // Bodies: a body error is an unreadable body (item 2), not a refusal.
         let mut history = History::new();
         let mut found = BTreeMap::new();
         for (&num, &i) in &winners {
@@ -177,7 +177,7 @@ impl Opener {
             }
         }
 
-        // Индекс, п. 3: найденные `/ObjStm`; битый — отказ (Г10).
+        // Index, item 3: the found `/ObjStm`; a broken one is a refusal (G10).
         let mut containers: BTreeMap<usize, Arc<Container>> = BTreeMap::new();
         let mut members_total = 0;
         let streams = found
@@ -220,8 +220,9 @@ impl Opener {
                 containers.insert(offset, Arc::new(container));
             }
         }
-        // В-0.2: член `/ObjStm` сильнее прямого тела при любом порядке; из двух `/ObjStm` —
-        // поздний в файле. Номер самого `/ObjStm` членом не перекрывается.
+        // V-0.2: a compressed object of an `/ObjStm` beats a direct body in any order; of two
+        // `/ObjStm` the later one in the file. The number of the `/ObjStm` itself is not overridden
+        // by a compressed object.
         let mut packed: BTreeMap<u32, Member> = BTreeMap::new();
         let holders = containers
             .values()
@@ -295,7 +296,7 @@ impl Opener {
 
         self.frame_streams(&mut found, &history, &containers)?;
 
-        // Слитые записи: прямые тела (и нечитаемые) и члены `/ObjStm`.
+        // Merged entries: direct bodies (and unreadable ones) and compressed objects of `/ObjStm`.
         let mut entries = BTreeMap::new();
         for (&num, &i) in &winners {
             let Some(head) = headers.get(i) else {
@@ -331,14 +332,14 @@ impl Opener {
             _ => false,
         };
 
-        // Трейлер (Г4): кандидаты — словари после `trailer` и словарь потока xref на
-        // `startxref`; берётся последний с `/Root`.
+        // Trailer (G4): the candidates are the dictionaries after `trailer` and the dictionary of
+        // the xref stream at `startxref`; the last one with `/Root` is taken.
         let mut candidates = scan
             .trailers
             .iter()
             .map(|trailer| (trailer.at, trailer.dict.clone()))
             .collect::<Vec<_>>();
-        // Каждое смещение — один раз: повторы `startxref` на одно место не умножают разбор.
+        // Each offset once: repeats of `startxref` at one place do not multiply the parse.
         let starts = scan
             .startxrefs
             .iter()
@@ -420,7 +421,7 @@ impl Opener {
         if declared.is_none() {
             trailer.insert(Name::new(&b"Size"[..]), Object::Int(i64::from(highest)));
         }
-        // Р3, «Индекс», п. 5: `/Size` после перестройки номера не отсекает.
+        // R3, 'Index', item 5: after a rebuild `/Size` cuts no numbers.
         let size = declared.unwrap_or(0).max(highest);
 
         let mut located = BTreeMap::new();
@@ -452,7 +453,7 @@ impl Opener {
             .into_values()
             .map(|container| (container.id.num, container))
             .collect::<BTreeMap<_, _>>();
-        // Р7: порядок предупреждений — по смещению, затем по коду.
+        // R7: the order of warnings is by offset, then by code.
         self.warnings
             .sort_by(|a, b| (a.offset, a.code).cmp(&(b.offset, b.code)));
         Ok(File {
@@ -488,7 +489,7 @@ impl Opener {
         })
     }
 
-    /// Объект `id` — словарь с `/Type /Catalog`.
+    /// The object `id` is a dictionary with `/Type /Catalog`.
     fn catalog(
         &mut self,
         found: &BTreeMap<usize, Found>,
@@ -518,8 +519,8 @@ impl Opener {
         })
     }
 
-    /// Поиск каталога (Г4): прямые тела с `/Type /Catalog`, наибольший номер; члены
-    /// `/ObjStm` не видны. Один — вид `catalog`, несколько — `catalog_choice`.
+    /// Catalog search (G4): direct bodies with `/Type /Catalog`, the greatest number; compressed
+    /// objects of `/ObjStm` are not visible. One — the kind `catalog`, several — `catalog_choice`.
     fn find_catalog(
         &mut self,
         found: &BTreeMap<usize, Found>,
@@ -577,15 +578,15 @@ impl Opener {
     }
 }
 
-/// Конец пробельных и комментариев от каждого начала `starts` — то же, что
-/// `Lexer::skip_trivia` от каждого, но одним проходом вперёд (Р8): лексеры, которые в
-/// одном байте оба в пробельных или оба в комментарии, дальше идут одинаково. Поэтому в
-/// каждом байте не больше двух групп, и байт просматривается один раз, а не от каждого
-/// начала заново (`n` начал в одном участке длиной `m` дали бы n·m).
+/// The end of white space and comments from each start in `starts` — the same as
+/// `Lexer::skip_trivia` from each, but in one forward pass (R8): lexers that are both in white
+/// space or both in a comment at one byte go on the same way afterwards. So each byte has at most
+/// two groups, and a byte is looked at once, not anew from each start (`n` starts in one stretch of
+/// length `m` would give n·m).
 fn past_trivia(bytes: &[u8], starts: &BTreeSet<usize>) -> BTreeSet<usize> {
     let mut ends = BTreeSet::new();
     let mut starts = starts.iter().copied().peekable();
-    // Есть ли лексеры в пробельных (смотрят байт `at`) и внутри комментария.
+    // Whether there are lexers in white space (looking at the byte `at`) and inside a comment.
     let (mut blank, mut comment) = (false, false);
     let mut at = 0;
     loop {
@@ -602,7 +603,7 @@ fn past_trivia(bytes: &[u8], starts: &BTreeSet<usize>) -> BTreeSet<usize> {
             ends.insert(at);
             break;
         };
-        // Комментарий кончается перед CR или LF; сам перевод строки — пробельный.
+        // A comment ends before CR or LF; the line break itself is white space.
         if comment && (byte == b'\r' || byte == b'\n') {
             comment = false;
             blank = true;
@@ -617,13 +618,13 @@ fn past_trivia(bytes: &[u8], starts: &BTreeSet<usize>) -> BTreeSet<usize> {
         }
         at += 1;
     }
-    // Начала за концом байтов (их отсекает вызов): лексер остаётся на месте.
+    // Starts past the end of the bytes (the call cuts them off): the lexer stays in place.
     ends.extend(starts);
     ends
 }
 
-/// Пробный разбор перестройки в общем бюджете открытия (`Opener::items_left`): предел —
-/// ошибка открытия (`pdf.limit`), иной отказ — «не то» (`None`).
+/// A trial parse of the rebuild in the shared open budget (`Opener::items_left`): the limit is an
+/// open error (`pdf.limit`), any other refusal is 'not this one' (`None`).
 fn probe<T>(result: Result<T, Error>) -> Result<Option<T>, Error> {
     match result {
         Ok(value) => Ok(Some(value)),
@@ -632,7 +633,7 @@ fn probe<T>(result: Result<T, Error>) -> Result<Option<T>, Error> {
     }
 }
 
-/// Байты без пробельных по краям.
+/// Bytes without white space at the edges.
 fn trim(bytes: &[u8]) -> &[u8] {
     let lead = bytes.iter().take_while(|byte| whitespace(**byte)).count();
     let trail = bytes
@@ -658,9 +659,9 @@ mod tests {
     use super::past_trivia;
     use crate::lexer::Lexer;
 
-    /// Два пути к одному ответу: `past_trivia` — объединение `Lexer::skip_trivia` от
-    /// каждого начала. Все строки до 6 байтов из пробельных, `%`, CR, LF и прочего байта;
-    /// начала — каждое по одному, все сразу и через одно.
+    /// Two paths to one answer: `past_trivia` is the union of `Lexer::skip_trivia` from each start.
+    /// All strings up to 6 bytes of white space, `%`, CR, LF and any other byte; the starts — each
+    /// alone, all at once and every other one.
     #[test]
     fn past_trivia_is_skip_trivia() {
         let alphabet = *b" \t%\r\na";
@@ -693,7 +694,7 @@ mod tests {
                     assert_eq!(
                         past_trivia(bytes, &starts),
                         skip(bytes, &starts),
-                        "{:?} от {starts:?}",
+                        "{:?} from {starts:?}",
                         String::from_utf8_lossy(bytes)
                     );
                     checked += 1;

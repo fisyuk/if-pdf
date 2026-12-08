@@ -1,5 +1,5 @@
-//! Страницы и списки документа (бриф S1-9, Р3–Р8, Р11–Р13): запись страницы, перепись,
-//! группы страниц, предел вызова.
+//! Pages and lists of the document (brief S1-9, R3–R8, R11–R13): page record, census, page groups,
+//! call limit.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -16,10 +16,10 @@ use crate::read::{Reader, VALUE};
 use crate::sink::{Census, Facts, FontKey, ImageFields};
 use crate::{Equivalent, Limits, Work, text};
 
-/// Код предела вызова.
+/// Code of the call limit.
 pub const LIMIT: &str = "info.limit";
 
-/// Признаки прозрачности страницы (Р7); группа страницы сама не в счёт.
+/// Transparency flags of a page (R7); the page group itself does not count.
 const TRANSPARENCY: [Feature; 8] = [
     Feature::FormGroup,
     Feature::SoftMaskLuminosity,
@@ -31,7 +31,7 @@ const TRANSPARENCY: [Feature; 8] = [
     Feature::AnnotationOpacity,
 ];
 
-/// Добавить страницу к группе: страницы идут по возрастанию.
+/// Add a page to a group: pages go in ascending order.
 pub fn push(pages: &mut Pages, number: u32) {
     match pages.last_mut() {
         Some([_, last]) if *last == number => {}
@@ -45,18 +45,18 @@ struct InkAcc {
     plates: Option<Pages>,
     painted: Option<Pages>,
     dropped: Option<Pages>,
-    /// Определения по порядку первой регистрации: ключ значения и запись.
+    /// Definitions in the order of first registration: the key of the value and the record.
     definitions: Vec<(Key, InkDefData)>,
-    /// Ключ значения → номер в `definitions` (ревью диффа S1-43 посадки 1, М2a: без
-    /// прохода по списку на каждую страницу).
+    /// Key of the value → number in `definitions` (diff review S1-43 part 1, M2a: no pass over the
+    /// list for every page).
     positions: BTreeMap<Key, usize>,
 }
 
-/// Ключ определения по значению: SHA-256 канонической записи.
+/// Definition key by value: SHA-256 of the canonical record.
 type Key = [u8; 32];
 
-/// Определение краски первой регистрации на странице (бриф S1-43, Р2): ключ по значению
-/// и запись без страниц.
+/// Ink definition of the first registration on a page (brief S1-43, R2): the key by value and the
+/// record without pages.
 pub type Def = (Key, InkDefData);
 
 fn mark(pages: &mut Option<Pages>, number: u32) {
@@ -71,15 +71,15 @@ struct ImageAcc {
     pages: Pages,
 }
 
-/// Списки документа и записи страниц.
+/// Document lists and page records.
 #[derive(Default)]
 pub struct Book {
     pages: Vec<PageData>,
-    /// `Debug` записи страницы без номеров → её место в `pages`: `Debug` чисел — та же
-    /// кратчайшая обратимая запись, что пишет `serde_json`.
+    /// `Debug` of a page record without numbers → its place in `pages`: `Debug` of numbers is the
+    /// same shortest round-trip form that `serde_json` writes.
     index: BTreeMap<String, usize>,
     inks: BTreeMap<(InkKind, Vec<u8>), InkAcc>,
-    /// Плашки по первой регистрации документа: страница за страницей (Р2 S1-43).
+    /// Spot inks by the first registration in the document: page by page (R2 S1-43).
     registered: Vec<Vec<u8>>,
     registered_set: BTreeSet<Vec<u8>>,
     spaces: BTreeMap<(&'static str, u32), (BTreeSet<Context>, Pages)>,
@@ -87,10 +87,10 @@ pub struct Book {
     images: BTreeMap<ObjId, ImageAcc>,
 }
 
-/// Списки документа по порядку Р13.
+/// Document lists in the order of R13.
 pub struct Lists {
     pub pages: Vec<PageData>,
-    /// Номера страниц с `error`: их сведений нет в списках.
+    /// Numbers of pages with `error`: their info is not in the lists.
     pub unread: Pages,
     pub inks: Vec<InkData>,
     pub color_spaces: Vec<ColorSpaceData>,
@@ -116,8 +116,8 @@ impl Book {
         }
     }
 
-    /// Сведения прочитанной страницы — в списки документа; `defs` — определения первых
-    /// регистраций по порядку `outcome.inks.spots`.
+    /// Info of a page that was read — into the document lists; `defs` — definitions of first
+    /// registrations in the order of `outcome.inks.spots`.
     fn facts(&mut self, number: u32, outcome: &Outcome, facts: Facts, defs: Vec<Option<Def>>) {
         let mut defs = defs.into_iter();
         for name in &outcome.inks.spots {
@@ -261,9 +261,9 @@ impl Book {
     }
 }
 
-/// Порядок пластин документа (Р2 S1-43): `Cyan` 1, `Magenta` 2, `Yellow` 3, `Black` 4;
-/// плашки по первой регистрации с 5; плашки без регистрации — по байтам имени; `All` —
-/// последней.
+/// Plate order of the document (R2 S1-43): `Cyan` 1, `Magenta` 2, `Yellow` 3, `Black` 4; spot inks
+/// by first registration from 5; spot inks without a registration — by the bytes of the name; `All`
+/// — last.
 fn order<'k>(
     registered: &[Vec<u8>],
     keys: impl Iterator<Item = &'k (InkKind, Vec<u8>)>,
@@ -297,7 +297,7 @@ fn order<'k>(
     order
 }
 
-/// Определения первых регистраций страницы по порядку `outcome.inks.spots` (Р2 S1-43).
+/// Definitions of first registrations of a page in the order of `outcome.inks.spots` (R2 S1-43).
 fn definitions(
     doc: &Document,
     page: u32,
@@ -306,8 +306,8 @@ fn definitions(
     hook: Option<Equivalent>,
     sigs: &mut Sigs,
 ) -> Vec<Option<Def>> {
-    // Подписи баз по имени — один раз на страницу (ревью безопасности: множество по
-    // подписи вместо попарного сравнения).
+    // Signatures of bases by name — once per page (security review: a set by signature instead of
+    // pairwise comparison).
     let mut bases: BTreeMap<&Name, BTreeSet<Vec<u8>>> = BTreeMap::new();
     for (name, list) in &facts.bases {
         let set = list
@@ -329,7 +329,7 @@ fn definitions(
         .collect()
 }
 
-/// Подпись Separation по значению: запасное и функция.
+/// Separation signature by value: the alternate and the function.
 fn separation_sig(doc: &Document, space: &ColorSpace, sigs: &mut Sigs) -> Option<Vec<u8>> {
     let ColorSpace::Separation {
         alternate, tint, ..
@@ -343,7 +343,7 @@ fn separation_sig(doc: &Document, space: &ColorSpace, sigs: &mut Sigs) -> Option
     Some(out)
 }
 
-/// Определение одной первой регистрации: источник, запасное, функция, эквивалент, ключ.
+/// Definition of one first registration: source, alternate, function, equivalent, key.
 fn definition(
     doc: &Document,
     first: &First,
@@ -378,10 +378,9 @@ fn definition(
         } => (DefSource::Devicen, alternate, tint, names.len()),
         _ => return None,
     };
-    // Значение определения: число компонент, компонента, запасное, функция; ключ записи —
-    // ещё и вид источника.
-    // Неизвестная часть подписи (предел глубины, бюджета, ошибка чтения) — эквивалент
-    // не берётся из кеша и не кладётся в него (ревью диффа посадки 1, Ж3).
+    // Value of a definition: number of components, component, alternate, function; the record key —
+    // also the kind of the source. Unknown part of a signature (depth limit, budget, read error) —
+    // the equivalent is not taken from the cache and not put into it (diff review part 1, Zh3).
     sigs.unknown = false;
     sigs.direct = false;
     let mut hasher = Sha256::new();
@@ -397,9 +396,9 @@ fn definition(
         _ => b"separation ",
     });
     hasher.update(value);
-    // Неизвестная часть подписи прямого значения (глубже предела, значение без объекта):
-    // ключ — свой у регистрации (страница, номер), такие определения не сливаются
-    // (повторное ревью правок, М2).
+    // Unknown part of the signature of a direct value (deeper than the limit, a value without an
+    // object): the key is the registration's own (page, number), such definitions are not merged
+    // (re-review of the fixes, M2).
     if sigs.direct {
         hasher.update(format!(" ?{} {}", at.0, at.1));
     }
@@ -420,7 +419,7 @@ fn definition(
     ))
 }
 
-/// `/FunctionType` функции оттенка: 0, 2, 3, 4; иначе `None`.
+/// `/FunctionType` of a tint transform: 0, 2, 3, 4; otherwise `None`.
 fn function_type(doc: &Document, tint: &Src) -> Option<u32> {
     let kind = match tint {
         Src::Inline(object) => object.as_dict()?.get(b"FunctionType")?.as_int()?,
@@ -435,53 +434,54 @@ fn function_type(doc: &Document, tint: &Src) -> Option<u32> {
     matches!(kind, 0 | 2 | 3 | 4).then_some(kind as u32)
 }
 
-/// Глубина канонической записи внутри значения и глубина вложенных ссылок (как `sig`
-/// в `census.py`).
+/// Depth of the canonical record inside a value and depth of nested references (as `sig` in
+/// `census.py`).
 const SIG_DEPTH: usize = 12;
 
-/// Общий бюджет распаковки потоков на все подписи вызова (бомба «много потоков»).
+/// Common decompression budget of streams for all signatures of a call (the 'many streams' bomb).
 const SIG_DECODED: usize = 256 << 20;
 
-/// Общий бюджет байтов канонической записи на все подписи вызова.
+/// Common budget of bytes of the canonical record for all signatures of a call.
 const SIG_BYTES: usize = 64 << 20;
 
-/// Общий бюджет распаковки крючка эквивалента на весь сбор (ревью безопасности).
+/// Common decompression budget of the equivalent hook for the whole collection (security review).
 const EQUIVALENT_DECODED: usize = 256 << 20;
 
-/// Подпись ссылки, замкнутой в цикл.
+/// Signature of a reference closed in a cycle.
 const SIG_CYCLE: &[u8] = b"@";
 
-/// Подпись неизвестной части (сверх глубины или бюджета, ошибка чтения) у объекта `id`:
-/// своя у каждого объекта, чтобы разные объекты не совпали (ревью диффа посадки 1, Ж3).
+/// Signature of an unknown part (beyond the depth or the budget, a read error) of the object `id`:
+/// own for each object, so that different objects do not coincide (diff review of part 1, Zh3).
 fn unknown_sig(id: ObjId) -> Vec<u8> {
     format!("?{} {}", id.num, id.r#gen).into_bytes()
 }
 
-/// Каноническая запись значений по значению (Р2 S1-43): словари — по ключам, потоки —
-/// словарь без ключей кодирования и SHA-256 распакованных данных; ссылка — SHA-256
-/// записи объекта (фиксированный размер: DAG ссылок не раздувает запись), записи
-/// объектов — в кеше вызова. Распаковка и запись — в общих бюджетах вызова, сверх — `?`.
+/// Canonical record of values by value (R2 S1-43): dictionaries — by keys, streams — the dictionary
+/// without the encoding keys and the SHA-256 of the decompressed data; a reference — the SHA-256 of
+/// the object's record (fixed size: a DAG of references does not inflate the record), records of
+/// objects — in the call cache. Decompression and the record — in the common budgets of the call,
+/// beyond them — `?`.
 pub struct Sigs {
-    /// Подпись объекта и признак неизвестной части в ней.
+    /// Signature of an object and the flag of an unknown part in it.
     objects: BTreeMap<ObjId, (Vec<u8>, bool)>,
-    /// В подписи с последнего сброса есть неизвестная часть.
+    /// The signature since the last reset has an unknown part.
     pub(crate) unknown: bool,
-    /// Неизвестная часть — в прямом значении, вне ссылок (у ссылки она своя у объекта):
-    /// ключ определения — свой у регистрации (повторное ревью правок, М2).
+    /// The unknown part is in a direct value, outside references (a reference has its own for the
+    /// object): the definition key is the registration's own (re-review of the fixes, M2).
     pub(crate) direct: bool,
-    /// Предел подписей: бюджет записи или распаковки кончился, глубина больше
-    /// `SIG_DEPTH` (заметка `info.limit`).
+    /// Signature limit: the record or decompression budget ran out, the depth exceeds `SIG_DEPTH`
+    /// (note `info.limit`).
     pub(crate) limited: bool,
-    /// Ссылок в работе (глубина вложенности ссылок).
+    /// References in progress (the nesting depth of references).
     active: usize,
-    /// Байтов записи всего.
+    /// Bytes of the record in total.
     written: usize,
     work: ifpdf_model::filter::Work,
-    /// Ответы крючка эквивалента по значению определения (компоненты, запасное, функция).
+    /// Answers of the equivalent hook by definition value (components, alternate, function).
     equivalents: BTreeMap<Key, Option<[f64; 4]>>,
-    /// Бюджет распаковки крючка на весь сбор.
+    /// Decompression budget of the hook for the whole collection.
     hook_work: ifpdf_model::filter::Work,
-    /// Бюджет крючка кончился: эквиваленты дальше — `None`.
+    /// The hook budget ran out: further equivalents — `None`.
     pub(crate) hook_limited: bool,
 }
 
@@ -502,15 +502,15 @@ impl Default for Sigs {
     }
 }
 
-/// Подпись объекта по его записи: SHA-256, 32 байта.
+/// Signature of an object by its record: SHA-256, 32 bytes.
 fn digest(out: Vec<u8>) -> Vec<u8> {
     Sha256::digest(&out).to_vec()
 }
 
 impl Sigs {
-    /// Эквивалент через крючок: один вызов на значение определения, общий бюджет; бюджет
-    /// кончился — `None` без записи в кеш и отметка о пределе. Подпись значения с
-    /// неизвестной частью (`certain` ложно) — мимо кеша.
+    /// Equivalent through the hook: one call per definition value, a common budget; when the budget
+    /// runs out — `None` without a cache entry and a limit mark. A value signature with an unknown
+    /// part (`certain` false) — bypasses the cache.
     fn equivalent(
         &mut self,
         doc: &Document,
@@ -538,7 +538,7 @@ impl Sigs {
         found
     }
 
-    /// Запасное пространство: семейство, компоненты и значение файла.
+    /// Alternate colour space: the family, the components and the value of the file.
     fn space(&mut self, doc: &Document, space: &ColorSpace) -> Vec<u8> {
         let mut out = format!("{} {} ", space.family(), space.components()).into_bytes();
         match space {
@@ -580,7 +580,7 @@ impl Sigs {
             self.unknown = true;
             return unknown_sig(id);
         }
-        // Метка на время записи: цикл ссылок даёт её, а не рекурсию без конца.
+        // A mark for the time of the record: a reference cycle gives it, not endless recursion.
         self.objects.insert(id, (SIG_CYCLE.to_vec(), false));
         self.active += 1;
         let outer = std::mem::replace(&mut self.unknown, false);
@@ -591,7 +591,7 @@ impl Sigs {
             Err(_) => self.unknown = true,
         }
         self.active -= 1;
-        // Неизвестная часть — подпись своя у объекта.
+        // Unknown part — the signature is the object's own.
         let uncertain = self.unknown;
         if uncertain {
             out.extend(unknown_sig(id));
@@ -614,7 +614,7 @@ impl Sigs {
                     let hash: Key = hasher.finalize().into();
                     out.push(b'#');
                     out.extend(hash);
-                    // Распаковка с предупреждением — данные, возможно, не все.
+                    // Decompression with a warning — the data may be incomplete.
                     self.unknown |= !decoded.warnings.is_empty();
                 }
                 Err(error) => {
@@ -726,7 +726,7 @@ fn empty() -> PageData {
     }
 }
 
-/// Ошибка страницы: запись и заметка с тем же кодом.
+/// Page error: a record and a note with the same code.
 fn fail(data: &mut PageData, error: &Error, notes: &mut Vec<(&'static str, String)>) {
     data.error = Some(PageError {
         code: error.code().to_string(),
@@ -743,8 +743,8 @@ const KINDS: [(BoxKind, BoxName); 5] = [
     (BoxKind::Art, BoxName::ArtBox),
 ];
 
-/// Боксы, заданные и заданные как в файле (Р8; S1-42 Р5 — углы `Page::declared` того же
-/// чтения, по возрастанию, без прижатия); предупреждения модели — в `warnings`.
+/// Boxes, given and given as in the file (R8; S1-42 R5 — the corners of `Page::declared` from the
+/// same read, ascending, without clamping); model warnings — in `warnings`.
 fn boxes(
     page: &Page<'_>,
     notes: &mut Vec<(&'static str, String)>,
@@ -785,7 +785,7 @@ fn boxes(
     ))
 }
 
-/// Чтение страницы: запись, сведения переписи; ошибка — в `error`, прочитанное остаётся.
+/// Reading a page: the record, the census info; an error — in `error`, what was read stays.
 fn read(
     doc: &Document,
     interpreter: &Interpreter<'_>,
@@ -800,8 +800,8 @@ fn read(
             fail(&mut data, &error, notes);
             return (data, None);
         }
-        // Номер из `1..=page_count()`: страница есть всегда, но пустой записи без
-        // `error` быть не должно (ревью диффа S1-9, п. 6).
+        // A number from `1..=page_count()`: the page always exists, but an empty record without
+        // `error` must not happen (diff review S1-9, item 6).
         None => {
             let error = Error::new(
                 ErrorKind::Malformed,
@@ -883,8 +883,8 @@ fn read(
     (data, Some((outcome, facts)))
 }
 
-/// Все страницы: предел вызова сверяется перед каждой (Р12). `hook` — вычислитель
-/// эквивалента определений красок (Р2 S1-43).
+/// All pages: the call limit is checked before each one (R12). `hook` — the evaluator of the
+/// equivalent of ink definitions (R2 S1-43).
 pub fn collect(
     doc: &Document,
     interpreter: &Interpreter<'_>,
@@ -975,7 +975,7 @@ pub fn collect(
 mod tests {
     use super::*;
 
-    /// Файл из тел объектов: каталог 1, дерево 2 с пустой страницей 3, классическая таблица.
+    /// A file of object bodies: catalog 1, tree 2 with an empty page 3, classic table.
     fn file(objects: &[(u32, Vec<u8>)]) -> Document {
         file_with_page(
             b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 10 10]>>",
@@ -983,7 +983,7 @@ mod tests {
         )
     }
 
-    /// То же со словарём страницы 3 `page`.
+    /// The same with the dictionary of page 3 `page`.
     fn file_with_page(page: &[u8], objects: &[(u32, Vec<u8>)]) -> Document {
         let mut all = vec![
             (1, b"<</Type /Catalog /Pages 2 0 R>>".to_vec()),
@@ -1015,12 +1015,12 @@ mod tests {
             ifpdf_model::Bytes::from(out),
             &ifpdf_model::Limits::default(),
         )
-        .expect("файл")
+        .expect("file")
     }
 
-    /// С2 ревью диффа посадки 1: `count` раз `/DeviceRGB cs` (новое пространство на
-    /// каждый оператор) и один `/S cs` — в установленных пространствах страницы одно
-    /// Separation: адреса пространств устройства не держатся.
+    /// S2 of the diff review of part 1: `count` times `/DeviceRGB cs` (a new colour space for each
+    /// operator) and one `/S cs` — among the installed spaces of the page there is one Separation:
+    /// addresses of device spaces are not kept.
     #[test]
     fn device_cs_does_not_grow_set() {
         let count = 1_000_000;
@@ -1036,17 +1036,18 @@ mod tests {
             &[(4, contents)],
         );
         let interpreter = Interpreter::new(&doc, ifpdf_content::Options::default())
-            .expect("интерпретатор")
+            .expect("interpreter")
             .value;
         let (mut notes, mut spent) = (Vec::new(), Work::ZERO);
         let (data, read) = read(&doc, &interpreter, 1, &mut notes, &mut spent);
         assert!(data.error.is_none(), "{:?}", data.error);
-        let (_, facts) = read.expect("перепись");
+        let (_, facts) = read.expect("census");
         assert_eq!(facts.set.len(), 1);
     }
 
-    /// Ж3 ревью диффа посадки 1: бюджет записи подписей кончился — подписи двух разных
-    /// функций различаются (неизвестная часть — своя у объекта), отметка о пределе есть.
+    /// Zh3 of the diff review of part 1: the budget of the signature record ran out — the
+    /// signatures of two different functions differ (the unknown part is the object's own), the
+    /// limit mark is present.
     #[test]
     fn unknown_signature_is_per_object() {
         let doc = file(&[
@@ -1069,8 +1070,8 @@ mod tests {
         assert!(sigs.limited && sigs.unknown);
     }
 
-    /// Ж3: распаковка потока сверх общего бюджета подписей — отметка о пределе (не только
-    /// при нулевом остатке бюджета) и подпись своя у объекта.
+    /// Zh3: decompression of a stream beyond the common budget of signatures — a limit mark (not
+    /// only at a zero budget remainder) and the signature is the object's own.
     #[test]
     fn decode_limit_is_noted() {
         let zeros = ifpdf_cos::testing::zlib(&[0u8; 4096]);
@@ -1084,7 +1085,7 @@ mod tests {
             ..Sigs::default()
         };
         let sig = sigs.reference(&doc, ObjId::new(10, 0));
-        assert!(sigs.limited && sigs.unknown, "предел не отмечен");
+        assert!(sigs.limited && sigs.unknown, "the limit is not marked");
         assert_ne!(sig, Sigs::default().reference(&doc, ObjId::new(10, 0)));
     }
 
@@ -1097,8 +1098,8 @@ mod tests {
         Some([1.0, 0.0, 0.0, 0.0])
     }
 
-    /// Ж3: эквивалент значения с неизвестной частью подписи не кладётся в кеш (и не
-    /// берётся из него); известной — кладётся.
+    /// Zh3: the equivalent of a value with an unknown part of the signature is not put into the
+    /// cache (and not taken from it); a known one is put.
     #[test]
     fn uncertain_equivalent_is_not_cached() {
         let doc = file(&[]);
@@ -1116,9 +1117,9 @@ mod tests {
         assert_eq!(sigs.equivalents.len(), 1);
     }
 
-    /// М2a ревью диффа S1-43 посадки 1: 4·10⁴ страниц, у каждой своё определение краски
-    /// X — определение страницы находится по карте ключей, не проходом по списку
-    /// (проходом — 8·10⁸ сверок ключей). Порог времени — с запасом ×20.
+    /// M2a of the diff review S1-43 of part 1: 4·10⁴ pages, each with its own ink definition X —
+    /// the page definition is found by the key map, not by a pass over the list (by a pass — 8·10⁸
+    /// key comparisons). The time threshold — with a margin ×20.
     #[test]
     fn book_definitions_by_map() {
         let count = 40_000u32;
@@ -1147,10 +1148,10 @@ mod tests {
         let seconds = started.elapsed().as_secs_f64();
         let acc = book.inks.get(&(InkKind::Spot, b"X".to_vec())).expect("X");
         assert_eq!(acc.definitions.len(), count as usize);
-        assert!(seconds < 2.0, "{seconds:.2} с");
+        assert!(seconds < 2.0, "{seconds:.2} s");
     }
 
-    /// DAG «каждый объект дважды ссылается на следующий», лист — строка 1 КБ.
+    /// DAG 'each object refers twice to the next one', the leaf is a 1 KB string.
     fn dag(leaf: u8) -> Document {
         let mut objects: Vec<(u32, Vec<u8>)> = (10..20)
             .map(|k| (k, format!("[{} 0 R {} 0 R]", k + 1, k + 1).into_bytes()))
@@ -1162,16 +1163,16 @@ mod tests {
         file(&objects)
     }
 
-    /// Бомба DAG (ревью безопасности посадки 1): подпись ссылки фиксированного размера,
-    /// запись всего — линейна по числу объектов, а не 2^глубины копий листа; подпись
-    /// по-прежнему различает значения и повторяется на том же входе.
+    /// DAG bomb (security review of part 1): the signature of a reference has a fixed size, the
+    /// whole record is linear in the number of objects, not 2^depth copies of the leaf; the
+    /// signature still distinguishes values and repeats on the same input.
     #[test]
     fn bomb_signature_dag_is_linear() {
         let doc = dag(b'a');
         let mut sigs = Sigs::default();
         let sig = sigs.reference(&doc, ObjId::new(10, 0));
         assert_eq!(sig.len(), 32);
-        assert!(sigs.written <= 4096, "записано {} байт", sigs.written);
+        assert!(sigs.written <= 4096, "{} bytes written", sigs.written);
         assert_eq!(Sigs::default().reference(&doc, ObjId::new(10, 0)), sig);
         assert_ne!(
             Sigs::default().reference(&dag(b'b'), ObjId::new(10, 0)),

@@ -1622,7 +1622,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Diff review П1, item 1: 40 lines doubling one shared array make a value of 2^40
+    /// Diff review P1, item 1: 40 lines doubling one shared array make a value of 2^40
     /// nodes; building it is charged per node, so the run ends in the step limit. Catches
     /// a value built without a charge (the run then runs out of memory).
     #[test]
@@ -1642,7 +1642,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Diff review П1, item 3: a file of more than [`STEPS`] tokens is refused by the
+    /// Diff review P1, item 3: a file of more than [`STEPS`] tokens is refused by the
     /// scanner, at the token past the limit. Catches a file tokenized in full (the run then
     /// ends in the step limit, with that message).
     #[test]
@@ -1660,7 +1660,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Diff review П1, item 4: a `pdfmark` failing inside `stopped` leaves 2^16 operands
+    /// Diff review P1, item 4: a `pdfmark` failing inside `stopped` leaves 2^16 operands
     /// on the stack; 2^12 attempts (doubling procedures) pass and copy them 2^28 times in
     /// 2^12 · 4 steps. Charged per item, the run ends in the step limit. Catches the
     /// uncharged search and copy (the run then succeeds).
@@ -1683,7 +1683,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Diff review П1, item 4: defining 2n named objects takes about twice the time of n
+    /// Diff review P1, item 4: defining 2n named objects takes about twice the time of n
     /// (best of three, sizes alternating, under 2.5, as the bomb tests of `pdfa_levels`).
     /// Catches a linear search of the names per `/OBJ` (about 4).
     #[test]

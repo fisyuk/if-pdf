@@ -1,7 +1,8 @@
-//! Пунктир (§10): начальное состояние по фазе (§10.1), мелкий пунктир gs (§10.2) — только
-//! счёт расхождения, штрихи рисуются по стандарту; разбиение подпутя на штрихи с переносом через начало замкнутого (§10.3),
-//! точность положения (§10.4), «отрезки-штрихи» (§10.5), оценка числа штрихов (§10.6).
-//! Штрихи идут в обводчик потоком; перенос — повторным обходом подпутя, без копии.
+//! Dash (§10): the initial state by phase (§10.1), the gs fine dash (§10.2) — only the count of
+//! divergence, the dashes are drawn by the standard; splitting a subpath into dashes with a carry
+//! across the start of a closed one (§10.3), position accuracy (§10.4), 'segment dashes' (§10.5),
+//! the dash count estimate (§10.6). The dashes go to the stroker as a stream; the carry — by a
+//! repeated walk of the subpath, without a copy.
 
 use super::charge;
 use super::geom::{Matrix, P, fma, len, sub, trunc};
@@ -9,25 +10,25 @@ use super::walk::{Replay, Stream, Walker};
 use super::{Cap, Dash};
 use crate::limits::Error;
 
-/// Начальное состояние пунктира (§10.1). Массив не копируется: его длину вызывающий
-/// списывает в `stroke_segments` до разбора (промежуточное ревью диффа, п. 2).
+/// The initial dash state (§10.1). The array is not copied: its length is written off by the caller
+/// in `stroke_segments` before parsing (interim diff review, item 2).
 #[derive(Clone, Debug)]
 pub(crate) struct Pattern<'a> {
     a: &'a [f32],
-    /// Период: Λ, у нечётного массива — 2Λ (§10.6).
+    /// The period: Λ, for an odd array — 2Λ (§10.6).
     period: f64,
     idx: usize,
     ink: bool,
     rem: f32,
 }
 
-/// `v − ⌊q⌋·p` со слиянием (§0.1: «начальная фаза пунктира»).
+/// `v − ⌊q⌋·p` with merging (§0.1: 'the initial dash phase').
 fn reduce(v: f64, q: f64, p: f64) -> f64 {
     fma(-q.floor(), p, v)
 }
 
 impl<'a> Pattern<'a> {
-    /// Массив по чтению gs (элементы ≥ 0, сумма > 0 — проверено интерпретатором) и фаза.
+    /// The array as read by gs (elements ≥ 0, sum > 0 — checked by the interpreter) and the phase.
     pub(crate) fn new(dash: &Dash<'a>) -> Option<Pattern<'a>> {
         let a = dash.array;
         let n = a.len();
@@ -43,8 +44,8 @@ impl<'a> Pattern<'a> {
         }
         let phi = dash.phase;
         let mut ink = true;
-        // п. 1–3: период (у нечётного — удвоенный), остаток дважды; второе частное — во
-        // f32.
+        // Items 1–3: the period (for an odd one — doubled), the remainder twice; the second
+        // quotient — in f32.
         let p = if n % 2 == 1 {
             2.0 * f64::from(lam)
         } else {
@@ -57,7 +58,7 @@ impl<'a> Pattern<'a> {
             r -= lam;
             ink = false;
         }
-        // п. 4: проход по элементам.
+        // Item 4: a pass over the elements.
         let mut i = 0usize;
         loop {
             let ai = a.get(i).copied().unwrap_or(0.0);
@@ -79,9 +80,9 @@ impl<'a> Pattern<'a> {
         })
     }
 
-    /// §10.2: у gs мелкий пунктир — обводка сплошная. Здесь только для счёта
-    /// расхождений: по ISO 32000-1 §8.4.3.6 штрихи рисуются при любой длине (§13;
-    /// стандарт сильнее gs, решение Ильи 2026-11-29).
+    /// §10.2: in gs a fine dash is a solid stroke. Here only for counting divergences: by ISO
+    /// 32000-1 §8.4.3.6 the dashes are drawn at any length (§13; the standard overrides gs, Ilya's
+    /// decision of 2026-11-29).
     pub(crate) fn small(&self, m: &Matrix, hw: f32) -> bool {
         let max = self.a.iter().copied().fold(0.0f32, f32::max);
         let mut g = 128.0f32;
@@ -97,7 +98,7 @@ impl<'a> Pattern<'a> {
     }
 }
 
-/// Отрезок подпутя, ждущий следующего: «последний» станет известен потом.
+/// A subpath segment waiting for the next one: the 'last' will become known later.
 #[derive(Clone, Copy, Debug)]
 struct Pending {
     e: P,
@@ -105,14 +106,14 @@ struct Pending {
     close: bool,
 }
 
-/// Пунктир перед обводчиком: принимает отрезки подпутя, отдаёт штрихи.
+/// The dash before the stroker: takes the segments of a subpath, gives the dashes.
 pub(crate) struct Dasher<'d, 'w, 'a> {
     pattern: &'d Pattern<'d>,
     matrix: Matrix,
     cap: Cap,
     limit: u64,
     walker: &'d mut Walker<'w, 'a>,
-    // Подпуть.
+    // Subpath.
     start: P,
     closed: bool,
     wrap: bool,
@@ -123,10 +124,10 @@ pub(crate) struct Dasher<'d, 'w, 'a> {
     cur: P,
     nonzero: bool,
     pending: Option<Pending>,
-    // Штрих.
+    // Dash.
     active: bool,
     segments: u64,
-    /// Второй проход переноса кончился.
+    /// The second carry pass has ended.
     done: bool,
 }
 
@@ -167,7 +168,7 @@ impl<'d, 'w, 'a> Dasher<'d, 'w, 'a> {
         self.cur = self.start;
     }
 
-    /// Начало штриха в `p`.
+    /// The start of a dash at `p`.
     fn move_to(&mut self, p: P, closed: bool) -> Result<(), Error> {
         if self.active {
             self.walker.end()?;
@@ -178,7 +179,7 @@ impl<'d, 'w, 'a> Dasher<'d, 'w, 'a> {
         Ok(())
     }
 
-    /// Отрезок штриха: первый отрезок каждого штриха — «первый» (§10.3).
+    /// A dash segment: the first segment of each dash is 'first' (§10.3).
     fn line_to(&mut self, p: P, tan: Option<P>, nf: bool) -> Result<(), Error> {
         if !self.active {
             self.move_to(p, false)?;
@@ -188,7 +189,7 @@ impl<'d, 'w, 'a> Dasher<'d, 'w, 'a> {
         self.walker.segment(p, nf, tan)
     }
 
-    /// Отрезок к `e` (§10.3 пп. 1–4); `true` — второй проход переноса кончился.
+    /// A segment to `e` (§10.3 items 1–4); `true` — the second carry pass has ended.
     fn step(
         &mut self,
         e: P,
@@ -199,8 +200,8 @@ impl<'d, 'w, 'a> Dasher<'d, 'w, 'a> {
     ) -> Result<bool, Error> {
         let u = sub(e, self.cur);
         let length = if u == (0, 0) {
-            // п. 1: нулевой отрезок — только при круглых концах (и замыкающий
-            // ненулевого подпутя).
+            // Item 1: a zero segment — only with round caps (and the closing one of a non-zero
+            // subpath).
             if self.cap != Cap::Round && !(close && self.nonzero) {
                 return Ok(false);
             }
@@ -210,7 +211,7 @@ impl<'d, 'w, 'a> Dasher<'d, 'w, 'a> {
             let v = self.matrix.inverse(u.0 as f64, u.1 as f64);
             len(v.0, v.1) / 256.0
         };
-        // §10.6: переходов на отрезке — до порождения.
+        // §10.6: transitions on a segment — before generation.
         let n = self.pattern.a.len() as f64;
         let estimate = (length / self.pattern.period).ceil() * n + 2.0;
         let estimate = if estimate.is_finite() {
@@ -227,7 +228,7 @@ impl<'d, 'w, 'a> Dasher<'d, 'w, 'a> {
         let mut left = length;
         let mut x = self.cur;
         let size = self.pattern.a.len();
-        // п. 3: строгое `left > rem`, шаг отбрасывается отдельно.
+        // Item 3: a strict `left > rem`, the step is dropped separately.
         while left > self.rem {
             let fr = self.rem / length;
             let point = (
@@ -254,7 +255,7 @@ impl<'d, 'w, 'a> Dasher<'d, 'w, 'a> {
             self.idx = (self.idx + 1) % size;
             self.rem = self.pattern.element(self.idx);
         }
-        // п. 4: остаток элемента — в `double`.
+        // Item 4: the element remainder — in `double`.
         self.rem -= left;
         if self.ink {
             if !self.suppress {
@@ -266,7 +267,7 @@ impl<'d, 'w, 'a> Dasher<'d, 'w, 'a> {
             self.move_to(e, false)?;
             if self.rem < 1.0 / 256.0 && (last || self.rem == 0.0) {
                 if last {
-                    // Нулевой штрих в конце подпутя — от точки X (3360758).
+                    // A zero dash at the end of a subpath — from the point X (3360758).
                     let step = (e.0 - x.0).unsigned_abs() + (e.1 - x.1).unsigned_abs();
                     let tan = (step < 128 && u != (0, 0)).then_some(u);
                     self.line_to(e, tan, nf)?;
@@ -277,10 +278,10 @@ impl<'d, 'w, 'a> Dasher<'d, 'w, 'a> {
                     self.rem = self.pattern.element(self.idx);
                     self.move_to(e, false)?;
                 } else if self.idx == 0 && size >= 3 {
-                    // Индекс остаётся (ISO 32000-1 §8.4.3.6: массив идёт по порядку). У gs
-                    // здесь ошибка: индекс становится n − 1, и следующим берётся a[0]
-                    // вместо a[1] (§10.3 п. 4, §13). Стандарт сильнее gs (решение Ильи
-                    // 2026-11-29) — счёт; в режиме gs — как gs.
+                    // The index stays (ISO 32000-1 §8.4.3.6: the array goes in order). gs has an
+                    // error here: the index becomes n − 1, and the next one taken is a[0] instead
+                    // of a[1] (§10.3 item 4, §13). The standard overrides gs (Ilya's decision of
+                    // 2026-11-29) — count; in gs mode — as gs.
                     if self.walker.gs() {
                         self.idx = size - 1;
                     } else {
@@ -293,7 +294,7 @@ impl<'d, 'w, 'a> Dasher<'d, 'w, 'a> {
         Ok(false)
     }
 
-    /// Отрезок с ожиданием следующего; второй проход — до первого промежутка.
+    /// A segment waiting for the next one; the second pass — up to the first gap.
     fn take(&mut self, next: Option<Pending>, second: bool) -> Result<(), Error> {
         if self.done {
             return Ok(());
@@ -322,7 +323,7 @@ impl Stream for Dasher<'_, '_, '_> {
         self.reset();
         self.wrap = self.ink && closed;
         self.suppress = self.wrap;
-        // Без переноса подпуть начинается штрихом (или промежутком) из первой точки.
+        // Without a carry a subpath begins with a dash (or a gap) from the first point.
         if !self.wrap {
             self.walker.begin(start, false);
             self.active = true;
@@ -350,8 +351,8 @@ impl Stream for Dasher<'_, '_, '_> {
     fn close(&mut self, replay: &mut Replay<'_>) -> Result<(), Error> {
         self.take(None, false)?;
         if self.wrap {
-            // Перенос: второй проход с начала дорисовывает штрих до первого промежутка;
-            // без штрихов в первом проходе подпуть — один замкнутый штрих.
+            // Carry: the second pass from the start finishes the dash up to the first gap; with no
+            // dashes in the first pass the subpath is one closed dash.
             self.reset();
             self.suppress = false;
             if !self.active {
@@ -376,7 +377,7 @@ mod tests {
         Pattern::new(&Dash { array: a, phase }).unwrap()
     }
 
-    /// §10.1 п. 3: `−1` при `[4 2]` — то же, что фаза 5.
+    /// §10.1 item 3: `−1` with `[4 2]` is the same as phase 5.
     #[test]
     fn negative_phase_wraps() {
         let a = pattern(&[4.0, 2.0], -1.0);
@@ -385,19 +386,19 @@ mod tests {
         assert_eq!((b.idx, b.ink, b.rem), (1, false, 1.0));
     }
 
-    /// §10.1 п. 1: нечётный массив — период удваивается, во втором проходе чернила и
-    /// промежутки меняются местами.
+    /// §10.1 item 1: an odd array — the period doubles, in the second pass ink and gaps swap
+    /// places.
     #[test]
     fn odd_array_doubles_period() {
         let p = pattern(&[3.0], 4.0);
         assert_eq!((p.idx, p.ink, p.rem, p.period), (0, false, 2.0, 6.0));
-        // п. 4: нулевой элемент при остатке 0 сохраняется.
+        // Item 4: a zero element with remainder 0 is kept.
         let p = pattern(&[0.0, 2.0], 0.0);
         assert_eq!((p.idx, p.ink, p.rem), (0, true, 0.0));
     }
 
-    /// §10.2: Ж49/Ж50 — `det` 0,99999994 даёт сплошную линию у `[0.5 0.5]` при `2 w`,
-    /// `det` 1 — пунктир; 72 dpi `1 w`: 0,48828125 — сплошная, 0,5 — пунктир.
+    /// §10.2: Zh49/Zh50 — `det` 0.99999994 gives a solid line for `[0.5 0.5]` at `2 w`, `det` 1 — a
+    /// dash; 72 dpi `1 w`: 0.48828125 — solid, 0.5 — a dash.
     #[test]
     fn small_dash_threshold() {
         let ctm = |a: f32, b: f32| Matrix::new(&[a, -b, -b, -a, 0.0, 40.0]);
@@ -407,7 +408,7 @@ mod tests {
         let m = Matrix::new(&[1.0, 0.0, 0.0, -1.0, 0.0, 40.0]);
         assert!(pattern(&[0.488_281_25], 0.0).small(&m, 0.5));
         assert!(!pattern(&[0.5], 0.0).small(&m, 0.5));
-        // hw > 1: порог 0,5/hw.
+        // hw > 1: the threshold 0.5/hw.
         assert!(!pattern(&[0.300_781_25], 0.0).small(&m, 2.0));
         assert!(pattern(&[0.246_093_75], 0.0).small(&m, 2.0));
     }

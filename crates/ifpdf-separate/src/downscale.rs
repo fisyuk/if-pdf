@@ -1,11 +1,11 @@
-//! Downscale of render rows (brief S1-78 П2б, decision 1): output pixel (x, y) takes the
-//! render block [xN, xN + N) × [yN, yN + N), rows counted from the top; per plate, on ink
-//! values (0 — no ink), 8 and 16 bit alike: (Σ + ⌊N²/2⌋) div N². The right and bottom
-//! remainders are dropped: the output is ⌊W/N⌋ × ⌊H/N⌋. No standard describes it; the rule
-//! is a gs 10.08.0 measurement (`docs/tasks/S1-78/measurements.md`, sections "П2б, …").
+//! Downscale of render rows (brief S1-78 P2b, decision 1): output pixel (x, y) takes the render
+//! block [xN, xN + N) × [yN, yN + N), rows counted from the top; per plate, on ink values (0 — no
+//! ink), 8 and 16 bit alike: (Σ + ⌊N²/2⌋) div N². The right and bottom remainders are dropped: the
+//! output is ⌊W/N⌋ × ⌊H/N⌋. No standard describes it; the rule is a gs 10.08.0 measurement
+//! (`docs/tasks/S1-78/measurements.md`, sections "P2b, …").
 //!
-//! The reducer sits between the render and the page writer: it adds incoming render rows
-//! into one accumulator row per plate and holds no render rows beyond it.
+//! The reducer sits between the render and the page writer: it adds incoming render rows into one
+//! accumulator row per plate and holds no render rows beyond it.
 
 use ifpdf_render::{Plane, Plates, Samples};
 
@@ -14,9 +14,10 @@ use crate::Error;
 /// The largest factor offered: gs draws garbage above it (brief S1-78 P2b, decision 2).
 pub const DOWNSCALE_MAX: u32 = 8;
 
-/// Output side of a render side `side` at factor `n` (n ≥ 1).
+/// Output side of a render side `side` at factor `n` (n ≥ 1): the shared rule of
+/// `ifpdf_plates::downscale_side`.
 pub(crate) fn side(side: u32, n: u32) -> u32 {
-    side / n.max(1)
+    ifpdf_plates::downscale_side(side, n)
 }
 
 /// Row reducer of one page.
@@ -143,25 +144,25 @@ impl Reducer {
 }
 
 /// One plate of a chunk: adds its rows into `sums`, returns the completed output rows and
-/// their count. `shape` — (render width, first render row, factor, output height).
+/// their count. `shape` — (render width, first render row, factor, output height). The block
+/// sum and the mean are the shared rule of `ifpdf_plates` (`downscale_add`, `downscale_mean`).
 fn reduce<T: Sample>(
     samples: &[T],
     sums: &mut [u32],
     (width, y0, n, out_height): (usize, u32, u32, u32),
 ) -> (Vec<T>, u32) {
-    let area = n * n;
-    let half = area / 2;
     let mut out = Vec::new();
     let mut count = 0u32;
     for (y, row) in (y0..).zip(samples.chunks_exact(width)) {
         if y / n >= out_height {
             break;
         }
-        for (sum, block) in sums.iter_mut().zip(row.chunks_exact(n as usize)) {
-            *sum += block.iter().map(|&v| v.into()).sum::<u32>();
-        }
+        ifpdf_plates::downscale_add(sums, row, n, 1);
         if y % n == n - 1 {
-            out.extend(sums.iter().map(|&sum| T::mean((sum + half) / area)));
+            out.extend(
+                sums.iter()
+                    .map(|&sum| T::mean(ifpdf_plates::downscale_mean(sum, n))),
+            );
             sums.fill(0);
             count += 1;
         }
@@ -282,8 +283,8 @@ mod tests {
         out
     }
 
-    /// Chunks of 1, 7 and all rows give the same output, equal to the rule computed
-    /// directly over the full raster (brief S1-78 П2б, step 1).
+    /// Chunks of 1, 7 and all rows give the same output, equal to the rule computed directly over
+    /// the full raster (brief S1-78 P2b, step 1).
     #[test]
     fn chunks_equal_the_direct_rule() {
         for sixteen in [false, true] {

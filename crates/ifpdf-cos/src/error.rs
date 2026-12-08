@@ -1,4 +1,4 @@
-//! Ошибки, предупреждения и пределы разбора.
+//! Errors, warnings and parse limits.
 use std::fmt;
 
 use crate::object::ObjId;
@@ -101,7 +101,7 @@ pub(crate) fn limit(message: impl Into<String>) -> Error {
     Error::new(ErrorKind::Limit, message)
 }
 
-/// Наибольшая цитата байтов файла в тексте ошибки или предупреждения.
+/// The longest quote of file bytes in the text of an error or warning.
 const QUOTE: usize = 64;
 
 /// File bytes for the text of an error or warning: up to 64 bytes as they are, longer — the first
@@ -112,7 +112,7 @@ pub fn quote(bytes: &[u8]) -> String {
     if bytes.len() <= QUOTE {
         return String::from_utf8_lossy(bytes).into_owned();
     }
-    // Не резать посреди символа UTF-8: назад не больше чем на 3 байта продолжения.
+    // Do not cut in the middle of a UTF-8 character: back by at most 3 continuation bytes.
     let mut cut = QUOTE;
     while cut > QUOTE - 3 && bytes.get(cut).is_some_and(|byte| byte & 0xC0 == 0x80) {
         cut -= 1;
@@ -242,7 +242,7 @@ impl Default for Limits {
 mod tests {
     use super::ErrorKind;
 
-    /// Ошибка вызова правки — свой код (бриф S1-26, Р16); прежние коды не изменились.
+    /// An edit-call error has its own code (brief S1-26, R16); the former codes did not change.
     #[test]
     fn codes_of_error_kinds() {
         assert_eq!(ErrorKind::Argument.code(), "edit.argument");

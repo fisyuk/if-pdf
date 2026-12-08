@@ -1,5 +1,5 @@
-//! CID-шрифты (бриф S1-58, П2): набор глифов Type0 с невстроенным потомком, которого рендер
-//! рисует подстановкой PDFE CJK Sans (`Substitute::Cjk`; Т2, Т4, Т6, Т9).
+//! CID fonts (brief S1-58, P2): the glyph set of a Type0 with a non-embedded descendant that the
+//! render draws by substitution with PDFE CJK Sans (`Substitute::Cjk`; T2, T4, T6, T9).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -14,17 +14,18 @@ use super::{Error, PDF, Reason, refusal_error};
 use crate::select::Selector;
 use crate::{Fonts, Pick, cjk, key_of};
 
-/// Набор глифов CID-цели.
+/// The glyph set of a CID target.
 pub(crate) struct Glyphs {
-    /// CID → что пишется (по возрастанию CID): коды прохода и CID 0 (Т9).
+    /// CID → what is written (in ascending CID order): the codes of the pass and CID 0 (T9).
     pub entries: Vec<(u32, Slot)>,
-    /// Использованные CID без глифа подстановки — пустой глиф (Т2).
+    /// Used CIDs without a substitution glyph — an empty glyph (T2).
     pub empty: Vec<u32>,
-    /// `ToUnicode` (несжатый), если его не было и есть хоть одна запись (Т6).
+    /// `ToUnicode` (uncompressed), if there was none and there is at least one entry (T6).
     pub tounicode: Option<Vec<u8>>,
 }
 
-/// Отказ рендера: предел и отказ модели — ошибка, прочее — причина оставить невстроенным.
+/// A render refusal: a limit and a model refusal — an error, anything else — the reason to leave it
+/// non-embedded.
 fn refused(r: &crate::Refusal, id: ObjId) -> Result<Reason, Error> {
     match refusal_error(r, id) {
         Some(e) => Err(e),
@@ -32,9 +33,10 @@ fn refused(r: &crate::Refusal, id: ObjId) -> Result<Reason, Error> {
     }
 }
 
-/// Глифы CID-цели по выбору рендера (П2, шаг 1). Рендер держит глиф CID по первому коду
-/// строки на странице (`Fonts::cid_code`): каждый такой код проверяется на свежем `Fonts`
-/// (раунд — по одному коду на CID); глиф — функция CID, иначе `Reason::Cmap`.
+/// The glyphs of a CID target by the render's choice (P2, step 1). The render holds the CID glyph
+/// by the first code of the string on the page (`Fonts::cid_code`): each such code is checked on a
+/// fresh `Fonts` (a round — one code per CID); the glyph is a function of the CID, otherwise
+/// `Reason::Cmap`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn glyphs(
     doc: &Document,
@@ -51,8 +53,8 @@ pub(crate) fn glyphs(
             refusal_error(&r, id).unwrap_or_else(|| Error::new(PDF, r.to_string(), vec![id]))
         })
     };
-    // Предел CID (`dict::CID_MAX`): выше — не встраивается, до выбора глифов и до выделения
-    // `CIDToGIDMap` и `CIDSet` (постановление координатора 2026-12-05, п. 3).
+    // The CID limit (`dict::CID_MAX`): above it — not embedded, before choosing the glyphs and
+    // before allocating `CIDToGIDMap` and `CIDSet` (coordinator ruling 2026-12-05, item 3).
     if let Some(&last) = seen.codes.last()
         && last > super::dict::CID_MAX
     {
@@ -89,7 +91,7 @@ pub(crate) fn glyphs(
             }
         }
     }
-    // Ширины — те, с которыми рендер ставит следующий знак: `/W`, `/DW` (Т4).
+    // The widths are those with which the render places the next glyph: `/W`, `/DW` (T4).
     let mut entries = Vec::with_capacity(picks.len());
     let mut empty = Vec::new();
     for (&cid, pick) in &picks {
@@ -101,7 +103,7 @@ pub(crate) fn glyphs(
             },
         };
         let aw = (w * upem / 1000.0).round().clamp(0.0, 65535.0) as u16;
-        // Пустые глифы 1…PAD подстановки рисуют ничего — как `draw == false` (Т2).
+        // The empty glyphs 1…PAD of the substitution draw nothing — as `draw == false` (T2).
         let slot = if !pick.draw || (1..=cjk::PAD).contains(&pick.gid) {
             if seen.codes.contains(&cid) {
                 empty.push(cid);
@@ -133,11 +135,11 @@ pub(crate) fn glyphs(
     }))
 }
 
-/// Пространства кодов CMap шрифта, если все они двухбайтовые: `ToUnicode` пишется только с ними
-/// — его пространство согласовано с кодировкой шрифта (ISO 32000-2 §9.10.3, «shall»; ревью
-/// диффа П2, Д1). `Identity-H/V` — `<0000> <FFFF>`; предопределённая — по её тексту в
-/// `ifpdf-content` ([`predefined_two_byte`]); смешанные длины и CMap-поток (пространств
-/// `ifpdf-content` не отдаёт) — `None`, `ToUnicode` не пишется.
+/// The code spaces of the font's CMap, if all are two-byte: `ToUnicode` is written only with them —
+/// its space is consistent with the font's encoding (ISO 32000-2 §9.10.3, 'shall'; diff review of
+/// P2, D1). `Identity-H/V` — `<0000> <FFFF>`; a predefined one — by its text in `ifpdf-content`
+/// ([`predefined_two_byte`]); mixed lengths and a CMap stream (`ifpdf-content` does not give out
+/// its spaces) — `None`, `ToUnicode` is not written.
 fn two_byte_spaces(kind: Option<&CMapKind>) -> Option<Vec<(u64, u64)>> {
     match kind {
         Some(CMapKind::IdentityH | CMapKind::IdentityV) => Some(vec![(0, 0xFFFF)]),
@@ -148,15 +150,15 @@ fn two_byte_spaces(kind: Option<&CMapKind>) -> Option<Vec<(u64, u64)>> {
     }
 }
 
-/// Пространства предопределённой CMap `name` (с основой `usecmap`), если все — по два байта.
+/// The spaces of a predefined CMap `name` (with the base `usecmap`), if all are two bytes.
 pub(crate) fn predefined_two_byte(name: &str) -> Option<Vec<(u64, u64)>> {
     let spaces = predefined_spaces(name, 0)?;
     (!spaces.is_empty() && spaces.iter().all(|(len, ..)| *len == 2))
         .then(|| spaces.into_iter().map(|(_, lo, hi)| (lo, hi)).collect())
 }
 
-/// Пространства (длина, нижний, верхний) предопределённой CMap по её тексту; `None` — нет
-/// текста или он не разобран.
+/// The spaces (length, lower, upper) of a predefined CMap by its text; `None` — no text or it is
+/// not parsed.
 fn predefined_spaces(name: &str, depth: usize) -> Option<Vec<(usize, u64, u64)>> {
     if depth > 4 {
         return None;
@@ -192,9 +194,9 @@ fn predefined_spaces(name: &str, depth: usize) -> Option<Vec<(usize, u64, u64)>>
     Some(out)
 }
 
-/// `ToUnicode` по юникоду, через который селектор нашёл глиф CID (Т6): первый юникод
-/// списка CID (`cidtable`), у которого есть глиф подстановки; записи — по всем кодам строки
-/// этого CID. Только у CMap с двухбайтовыми пространствами ([`two_byte_spaces`]).
+/// `ToUnicode` by the Unicode through which the selector found the CID glyph (T6): the first
+/// Unicode of the CID list (`cidtable`) that has a substitution glyph; the entries — for all the
+/// string codes of this CID. Only for a CMap with two-byte spaces ([`two_byte_spaces`]).
 fn to_unicode(
     fonts: &Fonts<'_, '_>,
     font: &Arc<Font>,

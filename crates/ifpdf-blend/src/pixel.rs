@@ -1,8 +1,8 @@
-//! Правила одного пикселя: нанесение (§4), оверпринт (§9.2), выбивание (§6.5).
+//! Rules for one pixel: application (§4), overprint (§9.2), knockout (§6.5).
 //!
-//! Значения каналов — как хранит буфер: краска у вычитательных (CMYK, плашки),
-//! значение как есть у аддитивных процессных (RGB, Gray). Дополненное значение —
-//! `v ^ inv` по каналу: `inv` = `MAX` у вычитательных, 0 у аддитивных.
+//! Channel values are as the buffer stores them: colourant amount for subtractive spaces (CMYK,
+//! spot colourants), the value as is for additive process spaces (RGB, Gray). The complemented
+//! value is `v ^ inv` per channel: `inv` = `MAX` for subtractive, 0 for additive.
 
 use std::marker::PhantomData;
 
@@ -11,18 +11,18 @@ use crate::mode::{Mode, blend_with, nonsep_differs};
 use crate::rules::Rules;
 use crate::work::GS_ERRORS;
 
-/// Какие каналы смешиваются режимом (§4); прочие — как Normal.
+/// Which channels the mode blends (§4); the others — as Normal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Set {
-    /// Ни один (Normal, `CompatibleOverprint` у группы).
+    /// None (Normal, `CompatibleOverprint` of a group).
     None,
-    /// Первые `n` (процессные).
+    /// The first `n` (process channels).
     First(usize),
-    /// Все.
+    /// All.
     All,
 }
 
-/// Набор смешиваемых каналов (§4, §5.4, §6.5).
+/// The set of blended channels (§4, §5.4, §6.5).
 pub(crate) fn blended(mode: Mode, process: u8, spots: usize, knockout: bool, rules: &Rules) -> Set {
     if matches!(mode, Mode::Normal | Mode::CompatibleOverprint) {
         return Set::None;
@@ -39,11 +39,11 @@ pub(crate) fn blended(mode: Mode, process: u8, spots: usize, knockout: bool, rul
     Set::All
 }
 
-/// Ошибка gs О13 (бриф S1-49, посадка 1): SoftLight на 16 битах при альфе фона `a_b` > 0 и
-/// выключенном правиле gs §16.4 ([`Rules::gs_softlight16`]) — точка, если у смешиваемого
-/// канала (первые `first`) β по стандарту (`beta`) и по §16.4 различаются. Оценка сверху
-/// пикселей, где различается итог (при малой альфе разница β может не дойти до пластин); так
-/// же считает быстрый путь отрезка (`span::softlight13`).
+/// gs error O13 (brief S1-49, landing 1): SoftLight at 16 bits with backdrop alpha `a_b` > 0 and
+/// the gs §16.4 rule switched off ([`Rules::gs_softlight16`]) — a point if for a blended channel
+/// (the first `first`) β per the standard (`beta`) and per §16.4 differ. An upper bound of pixels
+/// where the result differs (at low alpha the β difference may not reach the plates); the span fast
+/// path (`span::softlight13`) counts the same way.
 fn differs13<D: Depth>(
     [bh, sh, beta]: [&[D::S]; 3],
     mode: Mode,
@@ -67,23 +67,23 @@ fn differs13<D: Depth>(
         })
 }
 
-/// Окружение правила: правила, число процессных каналов, маска дополнения.
+/// Rule environment: the rules, the number of process channels, the complement mask.
 pub(crate) struct Ctx<D: Depth> {
     pub rules: Rules,
     pub process: u8,
     pub inv: Vec<D::S>,
-    /// Буфер — серый без плашек (один процессный канал): ошибка gs О1 (§19.5).
+    /// The buffer is grey without spot colourants (one process channel): gs error O1 (§19.5).
     pub gray: bool,
-    /// У буфера есть плоскость альфы группы или формы (О1 при Normal).
+    /// The buffer has a group-alpha or shape plane (O1 with Normal).
     pub planes: bool,
-    /// Счёт точек, где ошибка gs дала бы другое значение (О1–О13).
+    /// Count of points where a gs error would give another value (O1–O13).
     pub differs: [u64; GS_ERRORS],
-    /// Счёт Ц8 (S1-50): точки, где β неразделимого режима по ISO и по правилу gs
-    /// различаются ([`nonsep_differs`]; в `Work` — `luminosity_differs`).
+    /// Count Ts8 (S1-50): points where β of the non-separable mode per ISO and per the gs rule
+    /// differ ([`nonsep_differs`]; in `Work` — `luminosity_differs`).
     pub lum_differs: u64,
-    /// Выбивание общим правилом (16 бит после маски на уровне, `Level::after_mask`).
+    /// Knockout by the common rule (16 bits after the mask at the level, `Level::after_mask`).
     pub general_knockout: bool,
-    /// Оверпринт без шага 4 §9.2 (вложенная группа глифа Type 3, ошибка gs О9).
+    /// Overprint without step 4 of §9.2 (nested Type 3 glyph group, gs error O9).
     pub no_scale: bool,
     bh: Vec<D::S>,
     sh: Vec<D::S>,
@@ -121,10 +121,9 @@ impl<D: Depth> Ctx<D> {
         }
     }
 
-    /// Шаги 1–3 правила §4 без шага замены: `c` (фон, альфа `a_b`) ← источник `s`
-    /// с альфой `a_s`, режим `mode`, смешиваемые каналы `set`. `ink` — смешение в
-    /// краске (быстрый путь §6.3). Возвращает итоговую альфу; при `a_r = 0` пиксель
-    /// не меняется.
+    /// Steps 1–3 of the §4 rule without the replace step: `c` (backdrop, alpha `a_b`) ← source `s`
+    /// with alpha `a_s`, mode `mode`, blended channels `set`. `ink` — blending in colourant (fast
+    /// path §6.3). Returns the result alpha; at `a_r = 0` the pixel does not change.
     #[allow(clippy::too_many_arguments)]
     pub fn composite(
         &mut self,
@@ -139,9 +138,9 @@ impl<D: Depth> Ctx<D> {
         self.composite_with(c, a_b, s, a_s, mode, set, ink, false)
     }
 
-    /// [`Ctx::composite`]; `prime` — объединение альф `U′` (быстрый путь под маской
-    /// §19.7; у 8 бит то же, что `U`). SoftLight 16 бит в работе — со счётом О13
-    /// ([`differs13`]), неразделимые режимы по ISO — со счётом Ц8 ([`nonsep_differs`]).
+    /// [`Ctx::composite`]; `prime` — union of alphas `U′` (fast path under a mask §19.7; at 8 bits
+    /// the same as `U`). SoftLight 16 bits in normal operation — with the O13 count
+    /// ([`differs13`]), non-separable modes per ISO — with the Ts8 count ([`nonsep_differs`]).
     #[allow(clippy::too_many_arguments)]
     pub fn composite_with(
         &mut self,
@@ -222,8 +221,8 @@ impl<D: Depth> Ctx<D> {
         D::S::of(a_r)
     }
 
-    /// Нанесение объекта (§4) в невыбивающий буфер. Шаг 4 (a_g, форма) — у
-    /// вызывающего. Возвращает новую альфу.
+    /// Applying an object (§4) to a non-knockout buffer. Step 4 (a_g, shape) belongs to the caller.
+    /// Returns the new alpha.
     pub fn mark(
         &mut self,
         c: &mut [D::S],
@@ -240,8 +239,8 @@ impl<D: Depth> Ctx<D> {
             c.copy_from_slice(s);
             return a_s;
         }
-        // О1 (§19.5): серый буфер без плашек при альфе фона `MAX` — gs заменяет пиксель,
-        // если режим не Normal или у буфера есть плоскость альфы группы или формы.
+        // O1 (§19.5): a grey buffer without spot colourants at backdrop alpha `MAX` — gs replaces
+        // the pixel if the mode is not Normal or the buffer has a group-alpha or shape plane.
         if D::SIXTEEN && self.gray && a_b == D::S::MAX && (mode != Mode::Normal || self.planes) {
             if self.rules.gs_gray_buffer {
                 c.copy_from_slice(s);
@@ -256,8 +255,8 @@ impl<D: Depth> Ctx<D> {
         self.composite(c, a_b, s, a_s, mode, set, false)
     }
 
-    /// Нанесение с `CompatibleOverprint` (§9.2): `drawn` — рисуемые каналы, `opm1` —
-    /// действует OPM 1 в группе CMYK (плашки тогда не рисуются).
+    /// Application with `CompatibleOverprint` (§9.2): `drawn` — the drawn channels, `opm1` — OPM 1
+    /// is in effect in a CMYK group (spot colourants are then not drawn).
     pub fn overprint(
         &mut self,
         c: &mut [D::S],
@@ -284,9 +283,9 @@ impl<D: Depth> Ctx<D> {
         let scale = ab != a_r && rules.overprint_scale && !self.no_scale;
         let q = D::overprint_k(ab, a_r);
         let is_drawn = |i: usize| drawn.get(i).copied().unwrap_or(false) && !(opm1 && i >= process);
-        // О4 (§19.12): gs 16 бит масштабирует нерисуемые каналы только до последнего
-        // рисуемого; по стандарту — все. Пустой набор рисуемых вызывающие не передают
-        // (объект не рисуется); если всё же пуст — в режиме gs без масштаба.
+        // O4 (§19.12): gs at 16 bits scales the undrawn channels only up to the last drawn one; per
+        // the standard — all. Callers do not pass an empty set of drawn channels (the object is not
+        // drawn); if it is empty all the same — in gs mode without scaling.
         let last = (0..c.len()).rev().find(|&i| is_drawn(i));
         debug_assert!(last.is_some(), "overprint without drawn channels");
         let after_last = |i: usize| D::SIXTEEN && last.is_none_or(|l| i > l);
@@ -297,7 +296,7 @@ impl<D: Depth> Ctx<D> {
                 let (b, s) = ((*cv ^ k).get(), (sv ^ k).get());
                 *cv = D::S::of(D::lerp(b, s, r, &rules)) ^ k;
             } else if scale {
-                // В краске: «краска × альфа» сохраняется.
+                // In colourant: 'colourant × alpha' is preserved.
                 let ink = (*cv ^ k ^ D::S::MAX).get();
                 let v = D::S::of(D::overprint_scale(q, ink)) ^ k ^ D::S::MAX;
                 if after_last(i) {
@@ -315,9 +314,9 @@ impl<D: Depth> Ctx<D> {
         D::S::of(a_r)
     }
 
-    /// Составление группы `TK` в режиме `CompatibleOverprint` (ошибка gs О8, `research/27`
-    /// §21.2, п. 4): при `a_b` = 0 — копия; иначе aᵣ = U(a_b, aₛ), r = R(aₛ, aᵣ), рисуемые
-    /// каналы — L(ĉ, ŝ, r), нерисуемые не меняются (β = ĉ), без шага m и без шага 4 §9.2.
+    /// Composing group `TK` in `CompatibleOverprint` mode (gs error O8, `research/27` §21.2, item
+    /// 4): at `a_b` = 0 — a copy; otherwise aᵣ = U(a_b, aₛ), r = R(aₛ, aᵣ), drawn channels — L(ĉ,
+    /// ŝ, r), undrawn ones do not change (β = ĉ), without step m and without step 4 of §9.2.
     pub fn overprint_co(
         &mut self,
         c: &mut [D::S],
@@ -350,10 +349,10 @@ impl<D: Depth> Ctx<D> {
         D::S::of(a_r)
     }
 
-    /// Составление вложенной группы глифа Type 3 (`CompatibleOverprint`) на выбивающего
-    /// родителя (ошибка gs О9, `research/27` §21.2): `c` — начальный фон BD с альфой `a_b`;
-    /// aᵣ = U(a_b, aₛ), β = ŝ у рисуемых каналов и b̂ у прочих, шаг m у всех каналов
-    /// (⌊e(a_b)/2⌋), ĉ ← L(b̂, m, R(aₛ, aᵣ)).
+    /// Composing a nested Type 3 glyph group (`CompatibleOverprint`) onto a knockout parent (gs
+    /// error O9, `research/27` §21.2): `c` — the initial backdrop BD with alpha `a_b`; aᵣ = U(a_b,
+    /// aₛ), β = ŝ for drawn channels and b̂ for the others, step m for all channels (⌊e(a_b)/2⌋), ĉ
+    /// ← L(b̂, m, R(aₛ, aᵣ)).
     pub fn composite_drawn(
         &mut self,
         c: &mut [D::S],
@@ -383,10 +382,10 @@ impl<D: Depth> Ctx<D> {
         D::S::of(a_r)
     }
 
-    /// Нанесение в выбивающей группе (§6.5). `bd` — начальный фон (краска, альфа),
-    /// `None` — изолированная группа без снимка. Возвращает `None`, если пиксель
-    /// не меняется, иначе новую альфу (цвет — в `c`). `overprint` — рисуемые каналы, OPM 1
-    /// и «заливка» ([`crate::Drawn::flat`]).
+    /// Application in a knockout group (§6.5). `bd` — the initial backdrop (colourant, alpha),
+    /// `None` — an isolated group without a snapshot. Returns `None` if the pixel does not change,
+    /// otherwise the new alpha (colour — in `c`). `overprint` — the drawn channels, OPM 1 and
+    /// 'fill' ([`crate::Drawn::flat`]).
     #[allow(clippy::too_many_arguments)]
     pub fn knockout(
         &mut self,
@@ -454,13 +453,12 @@ impl<D: Depth> Ctx<D> {
         Some(self.composite(c, a_bd, s, a_s, mode, set, false))
     }
 
-    /// Выбивание не Normal на 16 битах (§19.8, §16.5): объединение `U′`, шаг m по
-    /// ⌊a_BD/2⌋ без растяжения со своим округлением, итог по модулю 65536. `overprint` —
-    /// `CompatibleOverprint` (рисуемые каналы, OPM 1): β — ŝ у рисуемых, b̂ у прочих,
-    /// шаг m — у всех каналов (`set` = `All`), без шага 4 §9.2
-    /// ([`Rules::knockout_overprint16`]). SoftLight в работе (без `overprint`) — со
-    /// счётом О13 ([`differs13`]), неразделимые режимы по ISO — со счётом Ц8
-    /// ([`nonsep_differs`]).
+    /// Non-Normal knockout at 16 bits (§19.8, §16.5): union `U′`, step m by ⌊a_BD/2⌋ without
+    /// stretching, with its own rounding, result modulo 65536. `overprint` — `CompatibleOverprint`
+    /// (drawn channels, OPM 1): β — ŝ for drawn, b̂ for the others, step m — for all channels
+    /// (`set` = `All`), without step 4 of §9.2 ([`Rules::knockout_overprint16`]). SoftLight in
+    /// normal operation (without `overprint`) — with the O13 count ([`differs13`]), non-separable
+    /// modes per ISO — with the Ts8 count ([`nonsep_differs`]).
     #[allow(clippy::too_many_arguments)]
     fn knockout16(
         &mut self,
@@ -638,9 +636,9 @@ mod tests {
         counted_over_backdrop::<D16>();
     }
 
-    /// О1 (бриф S1-30, Р4): серый буфер без плашек, альфа фона 1, Multiply. По стандарту
-    /// (ISO 32000-1 §11.3.6, в `f64`): c = (1 − αₛ)·b + αₛ·B(b, s), альфа 1; ветка gs —
-    /// замена (s, αₛ). Сверяется шаг, где ветки расходятся.
+    /// O1 (brief S1-30, R4): a grey buffer without spot colourants, backdrop alpha 1, Multiply. Per
+    /// the standard (ISO 32000-1 §11.3.6, in `f64`): c = (1 − αₛ)·b + αₛ·B(b, s), alpha 1; the gs
+    /// branch — replacement (s, αₛ). The step where the branches diverge is compared.
     #[test]
     fn gray_buffer_kernel() {
         for (b, s, a_s) in [
@@ -655,7 +653,7 @@ mod tests {
                 (c[0], a, ctx.differs)
             };
             let (gc, ga, _) = run(Rules::GS);
-            assert_eq!((gc, ga), (s, a_s), "gs: замена");
+            assert_eq!((gc, ga), (s, a_s), "gs: replacement");
             let (c, a, d) = run(Rules::ENGINE);
             let (bf, sf, af) = (
                 f64::from(b) / 65535.0,
@@ -664,14 +662,14 @@ mod tests {
             );
             let iso = ((1.0 - af) * bf + af * bf * sf) * 65535.0;
             assert_eq!(a, 65535);
-            assert!((f64::from(c) - iso).abs() <= 2.0, "{c} против {iso}");
+            assert!((f64::from(c) - iso).abs() <= 2.0, "{c} against {iso}");
             assert_eq!(d[0], 1);
         }
     }
 
-    /// О4 (Р4): нерисуемые каналы при смене альфы — по стандарту (§11.7.4.2–3 и §11.3.6)
-    /// краска × альфа сохраняется у всех: ink_r·α_r = ink_b·α_b; gs 16 бит — только до
-    /// последнего рисуемого канала.
+    /// O4 (R4): undrawn channels when alpha changes — per the standard (§11.7.4.2–3 and §11.3.6)
+    /// colourant × alpha is preserved for all: ink_r·α_r = ink_b·α_b; gs at 16 bits — only up to
+    /// the last drawn channel.
     #[test]
     fn overprint_scale_kernel() {
         let drawn = [true, false, false, false, false];
@@ -684,13 +682,13 @@ mod tests {
             (c, a, ctx.differs)
         };
         let (gc, _, _) = run(Rules::GS);
-        assert_eq!(&gc[1..], &bg[1..], "gs: после C ничего не масштабируется");
+        assert_eq!(&gc[1..], &bg[1..], "gs: nothing is scaled after C");
         let (c, a, d) = run(Rules::ENGINE);
         for i in 1..5 {
             let iso = f64::from(bg[i]) * 32768.0 / f64::from(a);
             assert!(
                 (f64::from(c[i]) - iso).abs() <= 1.0,
-                "{i}: {} против {iso}",
+                "{i}: {} against {iso}",
                 c[i]
             );
         }

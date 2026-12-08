@@ -1,7 +1,8 @@
-//! Замена плашки процессом: изображения и Indexed (бриф S1-43, Р13, В5; ответ Ильи (Б),
-//! решения координатора 2026-12-02). Отношение без наложения — выход = вход на устройстве
-//! без краски (`unavailable`), класс ±1 (квантование таблицы и отсчётов); под наложением
-//! — каналы, не равные нулю тождественно, = эталону, прочие — страница без изображения.
+//! Replacing a spot ink with process: images and Indexed (brief S1-43, R13, V5; Ilya's answer (B),
+//! decisions of the coordinator 2026-12-02). The relation without overprint — output = input on a
+//! device without the ink (`unavailable`), class ±1 (quantization of the table and samples); under
+//! overprint — the channels not identically zero = the reference, the others — a page without the
+//! image.
 #[path = "../../ifpdf-info/tests/common/mod.rs"]
 mod common;
 mod support;
@@ -15,7 +16,7 @@ const BACK: &str = "0 1 0 0 k 0 0 100 100 re f\n";
 const X: &str = "[/Separation /X /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0.8 0 0.4 0.2] /N 1>>]";
 const GS: &str = "/ExtGState <</OP <</OP true /op true /OPM 1>>>>";
 type Plates = Vec<Vec<(String, Vec<u8>)>>;
-/// Прочие объекты документа: номер и тело.
+/// Other objects of the document: number and body.
 type Objects = Vec<(u32, Vec<u8>)>;
 
 fn convert(inks: &[&str]) -> Ticket {
@@ -43,7 +44,7 @@ fn close(got: &Plates, want: &Plates, tol: u8) {
                 .map(|(p, q)| p.abs_diff(*q))
                 .max()
                 .unwrap_or(0);
-            assert!(worst <= tol, "{name}: разница {worst}");
+            assert!(worst <= tol, "{name}: difference {worst}");
         }
     }
 }
@@ -57,7 +58,7 @@ fn ink_names(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// Страница с изображением `/Im` (объект 30) и прочими объектами; `op` — под наложением.
+/// A page with the image `/Im` (object 30) and other objects; `op` — under overprint.
 fn page_doc(op: bool, image: &[u8], extra: &[(u32, Vec<u8>)]) -> Vec<u8> {
     doc_with(op, "/Im Do", image, extra)
 }
@@ -83,8 +84,8 @@ fn image(cs: &str, extra: &str, data: &[u8]) -> Vec<u8> {
     )
 }
 
-/// Выгрузка для сверки с gs (`method/gs_convert.py`): `S143_DUMP=<папка>` — пары
-/// `c_<вид><номер>_<in|out>.pdf`.
+/// Dump for comparison with gs (`method/gs_convert.py`): `S143_DUMP=<directory>` — pairs
+/// `c_<kind><number>_<in|out>.pdf`.
 fn dump(kind: &str, input: &[u8], output: &[u8]) {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let Ok(dir) = std::env::var("S143_DUMP") else {
@@ -93,11 +94,11 @@ fn dump(kind: &str, input: &[u8], output: &[u8]) {
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     for (side, bytes) in [("in", input), ("out", output)] {
         let path = std::path::Path::new(&dir).join(format!("c_{kind}{n}_{side}.pdf"));
-        std::fs::write(path, bytes).expect("запись");
+        std::fs::write(path, bytes).expect("entry");
     }
 }
 
-/// Выход = эталон `unavailable` (±1), X нет в `inks`; вернуть выход.
+/// Output = the reference `unavailable` (±1), X is not in `inks`; return the output.
 fn like_unavailable(input: &[u8], unavailable: &[&str]) -> Vec<u8> {
     let edited = edit(input, &convert(&["X"])).unwrap();
     dump("img", input, &edited.bytes);
@@ -110,8 +111,8 @@ fn like_unavailable(input: &[u8], unavailable: &[&str]) -> Vec<u8> {
     edited.bytes
 }
 
-/// В5: Separation 8 и 1 бит, `/Decode [1 0]`, `/SMask`, `/SMask` с `/Matte` (Indexed,
-/// `/Matte′` — индекс), Indexed над X, запасное Lab — ±1; данные потока — байт в байт.
+/// V5: Separation 8 and 1 bit, `/Decode [1 0]`, `/SMask`, `/SMask` with `/Matte` (Indexed,
+/// `/Matte′` — an index), Indexed over X, alternate Lab — ±1; the stream data — byte for byte.
 #[test]
 fn b5_separation_images() {
     let smask = stream(
@@ -140,7 +141,7 @@ fn b5_separation_images() {
     for (extra, objects) in cases.iter().filter(|(e, _)| !e.contains("Decode [0.2 1]")) {
         let input = page_doc(false, &image(X, extra, &[0, 85, 170, 255]), objects);
         let output = like_unavailable(&input, &["X"]);
-        // Данные потока байт в байт (Р13): сырые байты объекта кончаются теми же отсчётами.
+        // Stream data byte for byte (R13): the raw bytes of the object end with the same samples.
         let tail = |bytes: &[u8]| {
             raws(bytes)
                 .get(&30)
@@ -148,8 +149,9 @@ fn b5_separation_images() {
         };
         assert!(tail(&input) && tail(&output), "{extra}");
     }
-    // `/SMask` с `/Matte` — отказ (решение координатора по шагу 2.4, п. 4: gs(выход) с
-    // `/Matte′` — индексом не равен gs(двойника в DeviceCMYK); `measurements.md` «Шаг 2.5»).
+    // `/SMask` with `/Matte` — refusal (decision of the coordinator on step 2.4, item 4: gs(output)
+    // with `/Matte′` an index is not equal to gs(twin in DeviceCMYK); `measurements.md` 'Step
+    // 2.5').
     let (extra, objects) = &cases[4];
     assert!(extra.contains("Decode [0.2 1]"));
     let input = page_doc(false, &image(X, extra, &[0, 85, 170, 255]), objects);
@@ -175,11 +177,11 @@ fn b5_separation_images() {
         &["X"],
     );
     let text = String::from_utf8_lossy(&output).to_string();
-    assert!(text.contains("/Range [-128 127 -128 127]"), "Lab база");
+    assert!(text.contains("/Range [-128 127 -128 127]"), "Lab base");
 }
 
-/// В5: DeviceN 8 бит — отсчёты переведены и записаны заново (DeviceN `[/X /Y]` целиком);
-/// 16 бит и JPX — `inks.convert_unsupported`.
+/// V5: DeviceN 8 bit — the samples are converted and written anew (DeviceN `[/X /Y]` as a whole);
+/// 16 bit and JPX — `inks.convert_unsupported`.
 #[test]
 fn b5_devicen_and_refusals() {
     let devicen = "[/DeviceN [/X /Y] /DeviceCMYK 40 0 R]";
@@ -210,9 +212,9 @@ fn b5_devicen_and_refusals() {
     }
 }
 
-/// Ревью диффа посадки 2, Б-М1: цветовой ключ `/Mask` у Separation (→ Indexed) и у
-/// Indexed над X — данные прежние, ключ верен (§8.9.6.4): перевод, выход = эталону ±1,
-/// `/Mask` прежний; у DeviceN — `inks.convert_unsupported`.
+/// Diff review of part 2, B-M1: the colour key `/Mask` of a Separation (→ Indexed) and of an
+/// Indexed over X — the data is as before, the key is valid (§8.9.6.4): conversion, output = the
+/// reference ±1, `/Mask` as before; for DeviceN — `inks.convert_unsupported`.
 #[test]
 fn color_key_mask_kept_unless_devicen() {
     let data = [0u8, 255, 85, 170];
@@ -266,11 +268,11 @@ fn color_key_mask_kept_unless_devicen() {
     );
 }
 
-/// Г3 (решение координатора по шагу 2.6, п. 1): кеш отсчётов DeviceN-изображения — ключ
-/// u64 до 8 компонент и байтами у 9; повторы и новые отсчёты вперемешку — выход = эталон
-/// `unavailable` (±1) по обоим путям. Повтор подряд (ревью диффа посадки 2, Б-М6: «как
-/// предыдущий пиксель» до таблицы) — серии, нулевой отсчёт после ненулевого, возврат к
-/// прежнему.
+/// G3 (decision of the coordinator on step 2.6, item 1): the sample cache of a DeviceN image — a
+/// u64 key up to 8 components and bytes for 9; repeats and new samples mixed — output = the
+/// reference `unavailable` (±1) by both paths. A repeat in a row (diff review of part 2, B-M6: 'as
+/// the previous pixel' before the table) — runs, a zero sample after a nonzero one, a return to the
+/// earlier one.
 #[test]
 fn devicen_image_cache_paths() {
     let four = stream(
@@ -342,10 +344,10 @@ fn devicen_image_cache_paths() {
     like_unavailable(&input, &["X", "Y"]);
 }
 
-/// Ревью безопасности шага 2.6: отсчёты задаёт автор файла — 100 000 различных отсчётов
-/// восьми компонент, у которых прежний фиксированный хеш кеша (`x = k·0x9E3779B97F4A7C15`,
-/// `h = x ^ (x >> 29)`) даёт одну корзину и одну метку (младшие 32 и старшие 7 бит `h`
-/// равны): с ним — квадратичное время; с хешем `RandomState` — правка в пределе времени.
+/// Security review of step 2.6: samples are set by the author of the file — 100,000 different
+/// samples of eight components for which the former fixed cache hash (`x = k·0x9E3779B97F4A7C15`,
+/// `h = x ^ (x >> 29)`) gives one bucket and one tag (the low 32 and high 7 bits of `h` are equal):
+/// with it — quadratic time; with the `RandomState` hash — the edit is within the time limit.
 #[test]
 fn bomb_image_cache_collisions() {
     const C: u64 = 0x9E37_79B9_7F4A_7C15;
@@ -378,10 +380,10 @@ fn bomb_image_cache_collisions() {
     assert!(edited.is_ok(), "{:?}", edited.err());
 }
 
-/// Ревью безопасности шага 2.6: обращение к кешу отсчётов — из бюджета `function_ops`.
-/// Функция дорогая (10⁵ операторов в неисполняемой ветви): наибольшее число u различных
-/// отсчётов, при котором правка проходит, — поиском; u различных и столько повторов
-/// одного отсчёта, сколько стоят два вычисления (новых вычислений нет), — `pdf.limit`.
+/// Security review of step 2.6: an access to the sample cache is from the `function_ops` budget.
+/// The function is expensive (10⁵ operators in a non-executed branch): the largest number u of
+/// different samples at which the edit passes — by search; u different ones and as many repeats of
+/// one sample as two evaluations cost (no new evaluations) — `pdf.limit`.
 #[test]
 fn bomb_image_cache_budget() {
     let mut program = String::from("{ 0 1 eq {");
@@ -426,8 +428,8 @@ fn bomb_image_cache_budget() {
     assert_eq!(run(pass, 2 * cost), Err("pdf.limit".to_string()));
 }
 
-/// Под наложением (ответ (Б)): каналы `nonzero` = эталону `unavailable` (±1), прочие —
-/// как страница без изображения (фон Magenta не выбит).
+/// Under overprint (answer (B)): the `nonzero` channels = the reference `unavailable` (±1), the
+/// others — as a page without the image (the Magenta background is not knocked out).
 fn overprint(input: &[u8], without: &[u8], nonzero: &[&str]) -> Vec<u8> {
     let edited = edit(input, &convert(&["X"])).unwrap();
     dump("op", input, &edited.bytes);
@@ -443,17 +445,17 @@ fn overprint(input: &[u8], without: &[u8], nonzero: &[&str]) -> Vec<u8> {
                     .map(|(p, q)| p.abs_diff(*q))
                     .max()
                     .unwrap_or(0);
-                assert!(worst <= 1, "{name}: разница с эталоном {worst}");
+                assert!(worst <= 1, "{name}: difference from the reference {worst}");
             } else {
-                assert_eq!(a, c, "{name}: не как страница без изображения");
+                assert_eq!(a, c, "{name}: not like a page without an image");
             }
         }
     }
     edited.bytes
 }
 
-/// Р13 под наложением: Separation и Indexed над X — база DeviceN `[/Cyan /Yellow /Black]`;
-/// DeviceN-изображение — отсчёты в DeviceN из ненулевых.
+/// R13 under overprint: Separation and Indexed over X — the base DeviceN `[/Cyan /Yellow /Black]`;
+/// a DeviceN image — the samples into a DeviceN of the nonzero ones.
 #[test]
 fn b5_overprint_devicen_of_nonzero() {
     let without = doc_with(
@@ -493,9 +495,8 @@ fn b5_overprint_devicen_of_nonzero() {
     overprint(&input, &without, &["Yellow"]);
 }
 
-/// Р13: все каналы нулевые под наложением — `Do` убран (`inks.convert_paints_nothing`);
-/// без наложения — DeviceCMYK (выбивает); форма, рисуемая и так и так, —
-/// `inks.convert_context`.
+/// R13: all channels zero under overprint — `Do` is removed (`inks.convert_paints_nothing`);
+/// without overprint — DeviceCMYK (knocks out); a form painted both ways — `inks.convert_context`.
 #[test]
 fn b5_paints_nothing() {
     let zero = "[/Separation /X /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0 0] /N 1>>]";
@@ -519,8 +520,8 @@ fn b5_paints_nothing() {
     assert_eq!(refused(&input, &convert(&["X"])), "inks.convert_context");
 }
 
-/// Встроенное изображение под наложением, которому нужен DeviceN из процессных (один
-/// ненулевой канал или несколько), — `inks.convert_unsupported`.
+/// An inline image under overprint that needs a DeviceN of process inks (one nonzero channel or
+/// several) — `inks.convert_unsupported`.
 #[test]
 fn b6_inline_overprint() {
     let yellow = "[/Separation /X /DeviceCMYK <</FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 0.7 0] /N 1>>]";
@@ -531,8 +532,8 @@ fn b6_inline_overprint() {
         )
         .extra(" /MediaBox [0 0 100 100]")
     };
-    // Одна процессная (Yellow) и несколько — DeviceN нужен, а в `BI` особое пространство
-    // не пишется (§8.9.7; ревью диффа посадки 2, Б-Ж1) — отказ.
+    // One process ink (Yellow) and several — a DeviceN is needed, and a special space is not
+    // written in `BI` (§8.9.7; diff review of part 2, B-Zh1) — refusal.
     for cs in [yellow, X] {
         let input = Doc::new(vec![body(cs)]).bytes();
         assert_eq!(
@@ -542,7 +543,7 @@ fn b6_inline_overprint() {
     }
 }
 
-/// Бомба (Р15): DeviceN 20 000 × 20 000 — `pdf.limit` до распаковки и выделения.
+/// Bomb (R15): DeviceN 20,000 × 20,000 — `pdf.limit` before unpacking and allocation.
 #[test]
 fn bomb_devicen_image_limited() {
     let devicen = "[/DeviceN [/X /Y] /DeviceCMYK 40 0 R]";
@@ -566,7 +567,7 @@ fn bomb_devicen_image_limited() {
     assert!(start.elapsed().as_secs() < 30);
 }
 
-/// Бомба (Р15): новые данные изображений сверх `file_bytes` документа — `pdf.limit`.
+/// Bomb (R15): the new image data beyond the `file_bytes` of the document — `pdf.limit`.
 #[test]
 fn bomb_new_image_bytes_limited() {
     let devicen = "[/DeviceN [/X /Y] /DeviceCMYK 40 0 R]";
@@ -584,7 +585,7 @@ fn bomb_new_image_bytes_limited() {
         ..ifpdf_model::Limits::default()
     };
     let doc = ifpdf_model::Document::open(ifpdf_model::Bytes::from(input), &limits).unwrap();
-    // Новых данных 4 096 × 4 = 16 384 байт > `file_bytes` (вход + 1 024).
+    // New data 4,096 × 4 = 16,384 bytes > `file_bytes` (input + 1,024).
     let code = match ifpdf_inks::plan(&doc, &convert(&["X"])) {
         Err(error) => error.code.to_string(),
         Ok(_) => "принят".to_string(),
@@ -592,8 +593,8 @@ fn bomb_new_image_bytes_limited() {
     assert_eq!(code, "pdf.limit");
 }
 
-/// Бомба (ревью безопасности): отсчёты DeviceN считаются из бюджета `function_ops` —
-/// 65 536 разных пар при функции с 10⁵ операторов в неисполняемой ветви — `pdf.limit`.
+/// Bomb (security review): DeviceN samples are counted from the `function_ops` budget — 65,536
+/// different pairs with a function of 10⁵ operators in a non-executed branch — `pdf.limit`.
 #[test]
 fn bomb_image_function_work_limited() {
     let mut program = String::from("{ 0 1 eq {");
@@ -629,8 +630,8 @@ fn bomb_image_function_work_limited() {
     assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
 }
 
-/// JPEG 8 × 8 трёх компонент: `ycc` — `None` YCbCr (Adobe 1), `Some(false)` — без
-/// преобразования (Adobe 0).
+/// JPEG 8 × 8 of three components: `ycc` — `None` YCbCr (Adobe 1), `Some(false)` — without a
+/// transform (Adobe 0).
 fn jpeg3(ycc: Option<bool>) -> Vec<u8> {
     let pixels: Vec<u8> = (0..64u32)
         .flat_map(|i| [(i * 4) as u8, (255 - i * 3) as u8, ((i * 37) % 256) as u8])
@@ -662,10 +663,10 @@ fn dct_image(devicen: &str, jpeg: &[u8]) -> Vec<u8> {
     )
 }
 
-/// DeviceN `[/X /Y /Z]` с DCT (решение координатора по шагу 2.4, п. 2): распаковка
-/// `ifpdf-image` (YCbCr и без преобразования), отсчёты переведены и записаны заново — выход
-/// = эталон `unavailable` ±1, в выходе Flate и DeviceCMYK; под наложением — DeviceN из
-/// ненулевых; не рисуется ни разу — распаковать нечем, `inks.convert_unsupported`.
+/// DeviceN `[/X /Y /Z]` with DCT (decision of the coordinator on step 2.4, item 2): unpacking by
+/// `ifpdf-image` (YCbCr and without a transform), the samples converted and written anew — output =
+/// the reference `unavailable` ±1, Flate and DeviceCMYK in the output; under overprint — a DeviceN
+/// of the nonzero ones; never painted — nothing to unpack with, `inks.convert_unsupported`.
 #[test]
 fn b5_devicen_dct() {
     let devicen = "[/DeviceN [/X /Y /Z] /DeviceCMYK 40 0 R]";
@@ -678,7 +679,7 @@ fn b5_devicen_dct() {
         let input = page_doc(false, &im, &[(40, function.clone())]);
         let output = like_unavailable(&input, &["X", "Y", "Z"]);
         let Object::Dict(dict) = object(&output, 30) else {
-            panic!("не поток");
+            panic!("not a stream");
         };
         assert_eq!(
             dict.get(b"Filter"),
@@ -704,8 +705,8 @@ fn b5_devicen_dct() {
     overprint(&input, &without, &["Yellow"]);
 }
 
-/// Бомба (Р15): DeviceN с DCT, словарь 8 × 8, заголовок JPEG — 12 000 × 12 000 —
-/// `pdf.limit` до разжатия (`ifpdf-image`: выход по заголовку против `Limits::decoded`).
+/// Bomb (R15): a DeviceN with DCT, dictionary 8 × 8, JPEG header — 12,000 × 12,000 — `pdf.limit`
+/// before decompression (`ifpdf-image`: the output by the header against `Limits::decoded`).
 #[test]
 fn bomb_devicen_dct_header() {
     let mut jpeg = jpeg3(Some(false));
@@ -713,7 +714,7 @@ fn bomb_devicen_dct_header() {
         .windows(2)
         .position(|w| w == [0xFF, 0xC0])
         .expect("SOF0");
-    // FF C0, длина (2), точность (1), высота (2), ширина (2).
+    // FF C0, length (2), precision (1), height (2), width (2).
     jpeg[sof + 5..sof + 9].copy_from_slice(&[0x2E, 0xE0, 0x2E, 0xE0]);
     let devicen = "[/DeviceN [/X /Y /Z] /DeviceCMYK 40 0 R]";
     let function = stream(
@@ -726,8 +727,8 @@ fn bomb_devicen_dct_header() {
     assert!(start.elapsed().as_secs() < 30);
 }
 
-/// A9 (посадка 2): одна замена дважды в одном процессе — одинаковые байты (DCT и
-/// Separation, под наложением и без; два процесса CLI — `convert_corpus.py --twice`).
+/// A9 (part 2): one replacement twice in one process — identical bytes (DCT and Separation, under
+/// overprint and without; two CLI processes — `convert_corpus.py --twice`).
 #[test]
 fn a9_convert_twice_same_bytes() {
     let devicen = "[/DeviceN [/X /Y /Z] /DeviceCMYK 40 0 R]";
@@ -748,9 +749,9 @@ fn a9_convert_twice_same_bytes() {
     }
 }
 
-/// Ревью безопасности Б-С1: таблица Indexed переведённого изображения (256 × 4 байт у
-/// 8 бит) — новые данные (Р15): 60 изображений X 1 × 1 при `file_bytes` 40 000 — 61 440
-/// байт таблиц сверх предела, `pdf.limit` на плане; при пределе по умолчанию — план.
+/// Security review B-S1: the Indexed table of a converted image (256 × 4 bytes at 8 bits) — new
+/// data (R15): 60 images X 1 × 1 at `file_bytes` 40,000 — 61,440 bytes of tables beyond the limit,
+/// `pdf.limit` on the plan; at the default limit — a plan.
 #[test]
 fn indexed_tables_over_file_bytes() {
     let mut names = String::new();
@@ -780,13 +781,13 @@ fn indexed_tables_over_file_bytes() {
     assert!(ifpdf_inks::plan(&open(&bytes), &convert(&["X"])).is_ok());
 }
 
-/// Повторное ревью диффа посадки 2, В-Ж2 (проба `q6` ревьюера; бриф, Р16: переведённое
-/// пространство — один объект на исходный ключ): общее косвенное Indexed над X (объект
-/// 901, база — Separation 900) у `n` словарей ресурсов и Separation 900 у `n` изображений.
-/// У всех словарей `/I` — одна ссылка на новый объект, у всех изображений `/ColorSpace` —
-/// одна ссылка; выход не больше входа плюс одна запись значения и перезапись держателей
-/// (копией в каждый держатель — около 2 КБ на словарь и на изображение); исходные 900 и
-/// 901 — байт в байт; пластины = входу без X.
+/// Re-review of the diff of part 2, V-Zh2 (reviewer's probe `q6`; brief, R16: the converted space —
+/// one object per source key): a shared indirect Indexed over X (object 901, base — Separation 900)
+/// at `n` resource dictionaries and Separation 900 at `n` images. All dictionaries have `/I` — one
+/// reference to the new object, all images have `/ColorSpace` — one reference; the output is no
+/// larger than the input plus one value record and the rewrite of holders (by a copy into each
+/// holder — about 2 KB per dictionary and per image); the source 900 and 901 — byte for byte;
+/// plates = the input without X.
 #[test]
 fn shared_space_one_object() {
     let n = 200u32;
@@ -824,13 +825,13 @@ fn shared_space_one_object() {
     let edited = edit(&input, &convert(&["X"])).unwrap();
     let out = &edited.bytes;
     eprintln!(
-        "В-Ж2, {n} держателей: вход {}, выход {}",
+        "V-Zh2, {n} holders: input {}, output {}",
         input.len(),
         out.len()
     );
     let dict = |object: Object| match object {
         Object::Dict(dict) => dict,
-        other => panic!("не словарь: {other:?}"),
+        other => panic!("not a dictionary: {other:?}"),
     };
     let mut spaces = Vec::new();
     let mut images = Vec::new();
@@ -856,11 +857,11 @@ fn shared_space_one_object() {
             list.last()
         );
     }
-    // Одна запись значения (таблица 256 × 4 — около 2 КБ) и перезапись держателей (ссылка
-    // на новый объект; запись словаря — до 16 байт длиннее); копия на держатель — 2 КБ.
+    // One value record (a table 256 × 4 — about 2 KB) and the rewrite of holders (a reference to
+    // the new object; a dictionary record — up to 16 bytes longer); a copy per holder — 2 KB.
     assert!(
         out.len() <= input.len() + 4096 + 16 * 2 * n as usize,
-        "вход {}, выход {}",
+        "input {}, output {}",
         input.len(),
         out.len()
     );

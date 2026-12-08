@@ -1,5 +1,5 @@
-//! Сведения словаря шрифта для выбора программы и глифа (бриф S1-18, Р5, Р6):
-//! `/Subtype`, `/BaseFont`, `/Flags`, `/Encoding`, поток программы, CID-потомок.
+//! The font dictionary's data for choosing a program and a glyph (brief S1-18, R5, R6): `/Subtype`,
+//! `/BaseFont`, `/Flags`, `/Encoding`, the program stream, the CID descendant.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use ifpdf_model::{Document, ObjId, Object, Value};
 use crate::program::Key;
 use crate::{Meter, Refusal};
 
-/// Значение после разыменования ссылок (не глубже 8); ссылка в никуда — `None`.
+/// The value after dereferencing references (no deeper than 8); a reference to nothing — `None`.
 pub(crate) fn resolve(doc: &Document, value: Value) -> Result<Option<Value>, Refusal> {
     let mut value = value;
     for _ in 0..8 {
@@ -26,7 +26,7 @@ pub(crate) fn resolve(doc: &Document, value: Value) -> Result<Option<Value>, Ref
     Ok(None)
 }
 
-/// Ключ словаря после разыменования.
+/// A dictionary key after dereferencing.
 pub(crate) fn get(doc: &Document, value: &Value, key: &[u8]) -> Result<Option<Value>, Refusal> {
     match value.key(key) {
         Some(v) => resolve(doc, v),
@@ -50,18 +50,19 @@ fn int_of(value: &Option<Value>) -> Option<i64> {
     }
 }
 
-/// Коды 0…255 `/Differences` и имена: по коду — последнее имя массива, по
-/// возрастанию кода (ревью диффа S1-18, п. 1: прочие коды выбору глифа не нужны).
+/// The codes 0…255 of `/Differences` and the names: per code the last name of the array, in
+/// ascending code order (diff review S1-18, item 1: other codes are not needed for the glyph
+/// choice).
 pub(crate) type Differences = Arc<[(u8, Vec<u8>)]>;
 
-/// `/Encoding` простого шрифта.
+/// The `/Encoding` of a simple font.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum EncodingSpec {
     None,
     Name(Vec<u8>),
     Dict {
         base: Option<Vec<u8>>,
-        /// `None` — элемент `/Differences` не имя и не целое (§12.3).
+        /// `None` — an element of `/Differences` is neither a name nor an integer (§12.3).
         differences: Option<Differences>,
     },
 }
@@ -71,8 +72,8 @@ impl EncodingSpec {
         !matches!(self, Self::None)
     }
 
-    /// Байты имён, которые копируются с каждой выдачей (`/Encoding` или
-    /// `/BaseEncoding`); `/Differences` — общий `Arc`, в счёт не входит.
+    /// The bytes of names that are copied with every delivery (`/Encoding` or `/BaseEncoding`);
+    /// `/Differences` is a shared `Arc`, not counted.
     fn copied(&self) -> usize {
         match self {
             Self::None => 0,
@@ -82,39 +83,38 @@ impl EncodingSpec {
     }
 }
 
-/// CID-потомок Type0.
+/// The CID descendant of a Type0.
 #[derive(Clone, Debug)]
 pub(crate) struct CidInfo {
-    /// `CIDFontType2` — TrueType, иначе CFF.
+    /// `CIDFontType2` — TrueType, otherwise CFF.
     pub truetype: bool,
     pub cid_to_gid: Option<Arc<[u8]>>,
-    /// `/Ordering` `/CIDSystemInfo` потомка при `/Registry (Adobe)`: списки юникодов
-    /// подстановки (бриф S1-41, Р7).
+    /// The `/Ordering` of the descendant's `/CIDSystemInfo` when `/Registry (Adobe)`: Unicode lists
+    /// of the substitution (brief S1-41, R7).
     pub ordering: Option<Vec<u8>>,
 }
 
-/// Сведения шрифта.
+/// Font data.
 #[derive(Clone, Debug)]
 pub(crate) struct Info {
     pub base_font: Vec<u8>,
-    /// Словарь `/Type1` или `/MMType1`: у невстроенного (подстановка TrueType по карте)
-    /// встроенная кодировка — StandardEncoding (ISO 32000-1, табл. 111 и приложение D).
+    /// A `/Type1` or `/MMType1` dictionary: for a non-embedded one (TrueType substitution by the
+    /// map) the built-in encoding is StandardEncoding (ISO 32000-1, Table 111 and Annex D).
     pub type1: bool,
     pub flags: i64,
     pub encoding: EncodingSpec,
     pub cid: Option<CidInfo>,
-    /// Поток программы и ключ.
+    /// The program stream and the key.
     pub program: Option<(Value, Key)>,
-    /// `/ToUnicode` невстроенного CID-шрифта (выбор глифа подстановки, бриф S1-41, Р7);
-    /// нет, не поток или не разобран — `None`.
+    /// The `/ToUnicode` of a non-embedded CID font (substitution glyph choice, brief S1-41, R7);
+    /// absent, not a stream or not parsed — `None`.
     pub tounicode: Option<Arc<ToUnicode>>,
 }
 
-/// Разобранное за страницу по объектам (ревью диффа S1-18, пп. 1–2): общий
-/// `/Encoding`, `/Differences` или `CIDToGIDMap` у N шрифтов разбирается и
-/// распаковывается один раз; байты `/Differences` и карты — общий `Arc` и идут
-/// в счёт `held` один раз, а имена `/Encoding` и `/BaseEncoding` копируются
-/// и идут в счёт при каждой выдаче (короткая проверка S1-18, Н1).
+/// What was parsed for the page, by object (diff review S1-18, items 1–2): an `/Encoding`,
+/// `/Differences` or `CIDToGIDMap` shared by N fonts is parsed and decompressed once; the bytes of
+/// `/Differences` and of the map are a shared `Arc` and count into `held` once, while the names of
+/// `/Encoding` and `/BaseEncoding` are copied and counted at each delivery (short check S1-18, N1).
 #[derive(Default)]
 pub(crate) struct Memo {
     encodings: HashMap<ObjId, Result<EncodingSpec, Refusal>>,
@@ -123,7 +123,7 @@ pub(crate) struct Memo {
     tounicodes: HashMap<ObjId, Option<Arc<ToUnicode>>>,
 }
 
-/// Номер объекта, если значение — ссылка.
+/// The object number, if the value is a reference.
 fn ref_of(value: Option<Value>) -> Option<ObjId> {
     match value.as_ref().and_then(Value::object) {
         Some(Object::Ref(id)) => Some(*id),
@@ -131,8 +131,8 @@ fn ref_of(value: Option<Value>) -> Option<ObjId> {
     }
 }
 
-/// Поток целиком в счёт `budget`; больше — `Limit`. Второе — пик буфера: сумма старой
-/// и новой ёмкости при росте (и при ошибке распаковки).
+/// The whole stream counts into `budget`; larger — `Limit`. The second is the buffer's peak: the
+/// sum of the old and new capacity at growth (and at a decompression error).
 pub(crate) fn decode(
     doc: &Document,
     value: &Value,
@@ -155,17 +155,18 @@ pub(crate) fn decode(
     (result.map(|_| out).map_err(Refusal::Pdf), peak)
 }
 
-/// Байт `CIDToGIDMap`, которые нужны: CID не больше 65 535 (CMap даёт 16-битные CID,
-/// ISO 32000-1, приложение C), GID — по смещению 2·CID (§12.4).
+/// The bytes of `CIDToGIDMap` that are needed: a CID is at most 65 535 (a CMap gives 16-bit CIDs,
+/// ISO 32000-1, Annex C), the GID is at offset 2·CID (§12.4).
 pub(crate) const MAP_BYTES: usize = 2 * 65_536;
 
-/// Начало потока `CIDToGIDMap` не длиннее [`MAP_BYTES`]; хвост отбрасывается.
-/// Распаковка — с бюджетом 2·`MAP_BYTES`: у FlateDecode порция не больше 8 КиБ, и
-/// при отказе бюджета начало уже собрано (замер gs: карта 10⁶ байт и CID 65 535 —
-/// как карта 131 072 байт, `measurements.md`). Начало короче — цепочка, где бюджет
-/// превысило промежуточное звено, или поток без фильтра: тогда весь поток в счёт
-/// `budget`, но хранится только начало. Работа обеих попыток (выход всех звеньев) —
-/// в счёт `programs`, хранимое начало — в счёт `held` (ревью диффа S1-18, п. 2).
+/// The beginning of a `CIDToGIDMap` stream no longer than [`MAP_BYTES`]; the tail is dropped.
+/// Decompression is with a budget of 2·`MAP_BYTES`: for FlateDecode a chunk is at most 8 KiB, and
+/// when the budget refuses, the beginning is already collected (gs measurement: a map of 10⁶ bytes
+/// and CID 65 535 is like a map of 131 072 bytes, `measurements.md`). A shorter beginning means a
+/// chain where an intermediate filter exceeded the budget, or a stream without a filter: then the
+/// whole stream counts into `budget`, but only the beginning is stored. The work of both attempts
+/// (the output of all filters) counts into `programs`, the stored beginning into `held` (diff
+/// review S1-18, item 2).
 fn map_prefix(
     doc: &Document,
     value: &Value,
@@ -184,7 +185,7 @@ fn map_prefix(
             let room = MAP_BYTES.saturating_sub(out.len());
             out.extend_from_slice(block.get(..room.min(block.len())).unwrap_or_default());
         });
-        // Без фильтров счётчик работы не меняется: тогда работа — выданные байты.
+        // Without filters the work counter does not change: then the work is the bytes delivered.
         let spent = cap.saturating_sub(work.left()).max(delivered);
         (out, result, spent as u64)
     };
@@ -205,7 +206,7 @@ fn map_prefix(
     Ok(Arc::from(out))
 }
 
-/// `CIDToGIDMap` CID-потомка: поток — один раз на объект за страницу.
+/// The `CIDToGIDMap` of a CID descendant: the stream — once per object per page.
 fn cid_to_gid(
     doc: &Document,
     descendant: &Value,
@@ -232,7 +233,7 @@ fn cid_to_gid(
     found.map(Some)
 }
 
-/// Строка значения (после разыменования).
+/// A string value (after dereferencing).
 fn str_of(value: &Option<Value>) -> Option<Vec<u8>> {
     match value.as_ref().and_then(|v| v.object()) {
         Some(Object::Str(s)) => Some(s.clone()),
@@ -240,7 +241,7 @@ fn str_of(value: &Option<Value>) -> Option<Vec<u8>> {
     }
 }
 
-/// `/Ordering` потомка при `/Registry (Adobe)` (`/CIDSystemInfo`, табл. 116).
+/// The `/Ordering` of the descendant when `/Registry (Adobe)` (`/CIDSystemInfo`, Table 116).
 fn ordering(doc: &Document, descendant: &Value) -> Result<Option<Vec<u8>>, Refusal> {
     let Some(info) = get(doc, descendant, b"CIDSystemInfo")? else {
         return Ok(None);
@@ -252,10 +253,10 @@ fn ordering(doc: &Document, descendant: &Value) -> Result<Option<Vec<u8>>, Refus
     })
 }
 
-/// `/ToUnicode` шрифта `font`: поток — один разбор на объект за страницу, работа
-/// распаковки — в счёт `programs`, записи — в счёт `held`. Не поток или не разобран —
-/// `None` (выбор глифа — по таблице, как без `/ToUnicode`).
-fn tounicode(
+/// The `/ToUnicode` of the font `font`: the stream is parsed once per object per page, the
+/// decompression work counts into `programs`, the entries into `held`. Not a stream or not parsed —
+/// `None` (glyph choice by the table, as without `/ToUnicode`).
+pub(crate) fn tounicode(
     doc: &Document,
     font: &Value,
     budget: usize,
@@ -295,8 +296,8 @@ fn tounicode(
     Ok(found)
 }
 
-/// `/Encoding` простого шрифта: по ссылке — один разбор на объект за страницу.
-fn encoding(
+/// The `/Encoding` of a simple font: by reference — one parsing per object per page.
+pub(crate) fn encoding(
     doc: &Document,
     font: &Value,
     memo: &mut Memo,
@@ -357,9 +358,9 @@ fn encoding_of(
     })
 }
 
-/// Разбор `/Differences` (§12.3): число — следующий код, имя — код и следующий;
-/// хранятся только коды 0…255 (последнее имя кода), и байты имён до записи
-/// проверяются по остатку `held`: массив из 10⁵ имён держит не больше 256.
+/// Parsing of `/Differences` (§12.3): a number is the next code, a name is a code and the next one;
+/// only codes 0…255 are stored (the last name of a code), and the bytes of names are checked
+/// against the rest of `held` before being stored: an array of 10⁵ names holds at most 256.
 fn differences(
     doc: &Document,
     diff: &Value,
@@ -421,8 +422,8 @@ fn program_of(doc: &Document, descriptor: &Value) -> Result<Option<(Value, Key)>
     Ok(None)
 }
 
-/// Сведения шрифта `font` (словарь уже разыменован); `budget` — предел
-/// `CIDToGIDMap`; общие объекты страницы — по `memo`, счёт — `meter`.
+/// Font data of `font` (the dictionary is already dereferenced); `budget` is the `CIDToGIDMap`
+/// limit; the page's shared objects go by `memo`, the count by `meter`.
 pub(crate) fn read(
     doc: &Document,
     font: &Value,

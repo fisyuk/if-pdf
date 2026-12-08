@@ -1,14 +1,14 @@
-//! A8: скорость (бриф S1-14; страницы цвета — S1-15, изображений — S1-17). Три тяжёлые
-//! синтетические страницы A4 при 300 и 600 dpi:
-//! свой рендер (открытие, перепись, прогон, плоскости) против gs с рецептом эталона
-//! (`tiffsep`, рецепт Р13, весь процесс). `#[ignore]`, release, по одному:
+//! A8: speed (brief S1-14; the colour pages are S1-15, the image pages S1-17). Three heavy
+//! synthetic A4 pages at 300 and 600 dpi: the own render (opening, census, run, planes) against gs
+//! with the reference recipe (`tiffsep`, recipe R13, the whole process). `#[ignore]`, release, one
+//! at a time:
 //!
 //! ```sh
 //! cargo test --release -p ifpdf-render --test speed -- --ignored --nocapture --test-threads=1
 //! ```
 //!
-//! Время — лучшее из трёх прогонов. Отдельно — время интерпретатора: построение
-//! `Interpreter`, перепись (`inks`) и прогон без приёмника.
+//! The time is the best of three runs. Separately, the interpreter time: building the
+//! `Interpreter`, the census (`inks`) and a run without a sink.
 
 mod common;
 mod heavy;
@@ -78,7 +78,7 @@ fn heavy_pages_against_gs() {
             });
             let ratio = ours.as_secs_f64() / gs.as_secs_f64();
             eprintln!(
-                "{name}, {dpi} dpi: свой {:.3} с, gs {:.3} с, отношение {ratio:.2}, работа {work}",
+                "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}, work {work}",
                 ours.as_secs_f64(),
                 gs.as_secs_f64()
             );
@@ -87,11 +87,13 @@ fn heavy_pages_against_gs() {
             }
         }
     }
-    assert!(slow.is_empty(), "медленнее gs вдвое и больше: {slow:?}");
+    assert!(
+        slow.is_empty(),
+        "slower than gs by a factor of two or more: {slow:?}"
+    );
 }
 
-/// Время интерпретатора на тех же страницах: построение, перепись и прогон без
-/// приёмника.
+/// The interpreter time on the same pages: building, the census and a run without a sink.
 #[test]
 #[ignore]
 fn interpreter_time() {
@@ -111,7 +113,7 @@ fn interpreter_time() {
             interpreter.run(&page, &mut NoSink).unwrap();
         });
         eprintln!(
-            "{name}: Interpreter::new {:.4} с, перепись {:.3} с, прогон {:.3} с",
+            "{name}: Interpreter::new {:.4} s, census {:.3} s, run {:.3} s",
             new.as_secs_f64(),
             inks.as_secs_f64(),
             run.as_secs_f64()
@@ -119,9 +121,9 @@ fn interpreter_time() {
     }
 }
 
-/// Три страницы A8 S1-15 (A4, по 10 000 заливок со случайными прямоугольниками, зерно в
-/// тесте): случайные DeviceRGB; Separation через тип 4; DeviceN на 20 плашек под
-/// оверпринтом (OPM 1).
+/// Three pages of A8 S1-15 (A4, 10 000 fills each with random rectangles, the seed is in the test):
+/// random DeviceRGB; Separation through type 4; DeviceN with 20 spot colourants under overprint
+/// (OPM 1).
 fn color_pages() -> [(&'static str, Vec<u8>); 3] {
     const A4: &str = "0 0 595.28 841.89";
     let mut rng = Lcg(0x5115_a8a8);
@@ -183,15 +185,18 @@ fn color_pages() -> [(&'static str, Vec<u8>); 3] {
         format!("{{ {pops}dup 0.5 mul exch dup 0.3 mul exch 0 exch }}").as_bytes(),
     )];
     [
-        ("случайные RGB", Pdf::new(A4, &rgb).bytes()),
-        ("Separation через тип 4", separation_pdf.bytes()),
-        ("DeviceN на 20 плашек под оверпринтом", device_n_pdf.bytes()),
+        ("random RGB", Pdf::new(A4, &rgb).bytes()),
+        ("Separation through type 4", separation_pdf.bytes()),
+        (
+            "DeviceN on 20 spot colourants under overprint",
+            device_n_pdf.bytes(),
+        ),
     ]
 }
 
-/// A8 (бриф S1-15): страницы цвета при 300 и 600 dpi против `gs tiffsep` с рецептом
-/// эталона и профилями `gsref.txt` (весь процесс, по одному gs разом): цель — не
-/// медленнее gs; вдвое и больше — остановка с профилем.
+/// A8 (brief S1-15): the colour pages at 300 and 600 dpi against `gs tiffsep` with the reference
+/// recipe and the profiles `gsref.txt` (the whole process, one gs at a time): the goal is not
+/// slower than gs; twice as slow or more is a stop with a profile.
 #[test]
 #[ignore]
 fn color_pages_against_gs() {
@@ -245,8 +250,7 @@ fn color_pages_against_gs() {
             let ratio = ours.as_secs_f64() / gs.as_secs_f64();
             let spent = spent.unwrap();
             eprintln!(
-                "{name}, {dpi} dpi: свой {:.3} с, gs {:.3} с, отношение {ratio:.2}; связей {}, \
-                 операций функций {}, память {} МиБ",
+                "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}; links {}, function operations {}, memory {} MiB",
                 ours.as_secs_f64(),
                 gs.as_secs_f64(),
                 spent.color.links,
@@ -258,10 +262,14 @@ fn color_pages_against_gs() {
             }
         }
     }
-    assert!(slow.is_empty(), "медленнее gs вдвое и больше: {slow:?}");
+    assert!(
+        slow.is_empty(),
+        "slower than gs by a factor of two or more: {slow:?}"
+    );
 }
 
-/// Картинка A8 S1-17: гладкие волны и шум (зерно в тесте), `n` компонент по строкам.
+/// The picture of A8 S1-17: smooth waves and noise (the seed is in the test), `n` components by
+/// rows.
 fn picture(width: usize, height: usize, n: usize, seed: u64) -> Vec<u8> {
     let mut rng = Lcg(seed);
     let mut out = Vec::with_capacity(width * height * n);
@@ -279,8 +287,8 @@ fn picture(width: usize, height: usize, n: usize, seed: u64) -> Vec<u8> {
     out
 }
 
-/// Тот же снимок RGB в JPX 9/7 (необратимое преобразование, сжатие 40:1) — `opj_compress`
-/// Homebrew во временной папке: кодировщика JPX в движке нет.
+/// The same RGB snapshot in JPX 9/7 (an irreversible transform, 40:1 compression): Homebrew
+/// `opj_compress` in a temporary folder; the engine has no JPX encoder.
 fn jpx_97(dir: &std::path::Path, width: usize, height: usize, rgb: &[u8]) -> Vec<u8> {
     let ppm = dir.join("picture.ppm");
     let mut data = format!("P6\n{width} {height}\n255\n").into_bytes();
@@ -300,11 +308,11 @@ fn jpx_97(dir: &std::path::Path, width: usize, height: usize, rgb: &[u8]) -> Vec
     std::fs::read(jp2).unwrap()
 }
 
-/// Страницы A8 S1-17 (A4): DCT 4:2:0 во всю страницу (2480 × 3508, DeviceRGB); тот же
-/// снимок в JPX 9/7; CMYK 16 бит без сжатия во всю страницу (2480 × 3508); 10 000 малых
-/// наклонных изображений (16 × 16 серое, поворот и масштаб случайные); увеличение с
-/// `/Interpolate` (CMYK 128 × 180 во всю страницу); 8 повторов JPX на листе (сетка 2 × 4,
-/// каждое `Do` разжимает заново — кеша разжатого нет, ревью диффа части 3, п. 3).
+/// Pages of A8 S1-17 (A4): DCT 4:2:0 over the whole page (2480 × 3508, DeviceRGB); the same
+/// snapshot in JPX 9/7; CMYK 16 bits uncompressed over the whole page (2480 × 3508); 10 000 small
+/// tilted images (16 × 16 gray, random rotation and scale); an enlargement with `/Interpolate`
+/// (CMYK 128 × 180 over the whole page); 8 JPX repeats on a sheet (a 2 × 4 grid, each `Do`
+/// decompresses anew: there is no cache of the decompressed data, diff review of part 3, item 3).
 fn image_pages(dir: &std::path::Path) -> Vec<(&'static str, Vec<u8>)> {
     const A4: &str = "0 0 595.28 841.89";
     let full = "q 595.28 0 0 841.89 0 0 cm /Im Do Q";
@@ -373,25 +381,25 @@ fn image_pages(dir: &std::path::Path) -> Vec<(&'static str, Vec<u8>)> {
     }
     vec![
         (
-            "DCT 4:2:0 во всю страницу",
+            "DCT 4:2:0 over the whole page",
             page(
                 full,
                 image("/Filter /DCTDecode", "/DeviceRGB", 8, w, h, "", &dct),
             ),
         ),
         (
-            "JPX 9/7 во всю страницу",
+            "JPX 9/7 over the whole page",
             page(
                 full,
                 image("/Filter /JPXDecode", "/DeviceRGB", 8, w, h, "", &jpx),
             ),
         ),
         (
-            "CMYK 16 бит без сжатия",
+            "CMYK 16 bits uncompressed",
             page(full, image("", "/DeviceCMYK", 16, w, h, "", &cmyk16)),
         ),
         (
-            "10 000 малых наклонных изображений",
+            "10 000 small slanted images",
             page(&small, image("", "/DeviceGray", 8, 16, 16, "", &gray)),
         ),
         (
@@ -402,7 +410,7 @@ fn image_pages(dir: &std::path::Path) -> Vec<(&'static str, Vec<u8>)> {
             ),
         ),
         (
-            "8 повторов JPX на листе",
+            "8 repeats of JPX on a sheet",
             page(
                 &grid,
                 image("/Filter /JPXDecode", "/DeviceRGB", 8, w, h, "", &jpx),
@@ -411,9 +419,9 @@ fn image_pages(dir: &std::path::Path) -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// A8 (бриф S1-17): страницы изображений при 300 и 600 dpi против `gs tiffsep` с рецептом
-/// эталона и профилями `gsref.txt` (весь процесс, по одному gs разом; время gs — М10).
-/// Цель — не медленнее gs; вдвое и больше — остановка с профилем.
+/// A8 (brief S1-17): the image pages at 300 and 600 dpi against `gs tiffsep` with the reference
+/// recipe and the profiles `gsref.txt` (the whole process, one gs at a time; the gs time is M10).
+/// The goal is not slower than gs; twice as slow or more is a stop with a profile.
 #[test]
 #[ignore]
 fn image_pages_against_gs() {
@@ -462,17 +470,17 @@ fn image_pages_against_gs() {
                     .output()
                     .unwrap();
                 assert!(output.status.success());
-                // Страница A8 — допустимый вход: gs молчит (жалоба — не тот вход).
+                // The A8 page is a valid input: gs is silent (a complaint would be a different
+                // input).
                 let said = [&output.stdout, &output.stderr]
                     .map(|b| String::from_utf8_lossy(b).into_owned())
                     .join("");
-                assert!(!said.contains("rror"), "{name}: gs жалуется: {said}");
+                assert!(!said.contains("rror"), "{name}: gs complains: {said}");
             });
             let ratio = ours.as_secs_f64() / gs.as_secs_f64();
             let spent = spent.unwrap();
             eprintln!(
-                "{name}, {dpi} dpi: свой {:.3} с, gs {:.3} с, отношение {ratio:.2}; \
-                 image_work {} МиБ, image_bytes {} МиБ, работа {}, память {} МиБ",
+                "{name}, {dpi} dpi: own {:.3} s, gs {:.3} s, ratio {ratio:.2}; image_work {} MiB, image_bytes {} MiB, work {}, memory {} MiB",
                 ours.as_secs_f64(),
                 gs.as_secs_f64(),
                 spent.image_work >> 20,
@@ -485,5 +493,8 @@ fn image_pages_against_gs() {
             }
         }
     }
-    assert!(slow.is_empty(), "медленнее gs вдвое и больше: {slow:?}");
+    assert!(
+        slow.is_empty(),
+        "slower than gs by a factor of two or more: {slow:?}"
+    );
 }

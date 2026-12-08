@@ -1,8 +1,8 @@
-//! sfnt своим кодом (бриф S1-27, Р16, Р17): каталог таблиц с проверками, пересборка
-//! (записи по возрастанию тега, таблицы подряд с выравниванием на 4, поля поиска
-//! пересчитаны), член коллекции `ttcf`, поля `head`, `hhea`, `OS/2`, `post`, `name`,
-//! `maxp` и обход составных глифов `glyf`. Источник форматов — OpenType spec
-//! (Microsoft, https://learn.microsoft.com/en-us/typography/opentype/spec/).
+//! sfnt by own code (brief S1-27, R16, R17): the table directory with checks, reassembly (entries
+//! in ascending tag order, tables in a row with alignment to 4, search fields recomputed), a member
+//! of a `ttcf` collection, the fields of `head`, `hhea`, `OS/2`, `post`, `name`, `maxp` and the
+//! walk over composite `glyf` glyphs. The source of the formats is the OpenType spec (Microsoft,
+//! https://learn.microsoft.com/en-us/typography/opentype/spec/).
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -34,15 +34,15 @@ fn i16_at(data: &[u8], at: usize) -> Option<i16> {
     be16(data, at).map(|value| value as i16)
 }
 
-/// Вид контуров.
+/// The kind of outlines.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Outlines {
     TrueType,
     Cff,
 }
 
-/// Пересобранный шрифт: байты (одна копия на шрифт реестра, ревью диффа посадки 2,
-/// п. 11) и таблицы по тегу.
+/// A reassembled font: bytes (one copy per registry font, diff review of part 2, item 11) and
+/// tables by tag.
 #[derive(Clone, Debug)]
 pub(crate) struct Sfnt {
     pub(crate) bytes: Arc<[u8]>,
@@ -55,10 +55,10 @@ const TRUE: u32 = u32::from_be_bytes(*b"true");
 const OTTO: u32 = u32::from_be_bytes(*b"OTTO");
 const TTCF: u32 = u32::from_be_bytes(*b"ttcf");
 
-/// Запись каталога: тег, контрольная сумма, данные.
+/// A directory entry: tag, checksum, data.
 type Record = ([u8; 4], u32, Range<usize>);
 
-/// Каталог таблиц шрифта, начинающегося в `data` с `start`: тег → диапазон данных.
+/// The table directory of a font starting in `data` at `start`: tag → data range.
 fn directory(data: &[u8], start: usize) -> Result<(u32, Vec<Record>), Error> {
     let version = be32(data, start).ok_or_else(|| input("no sfnt header"))?;
     match version {
@@ -107,8 +107,8 @@ fn directory(data: &[u8], start: usize) -> Result<(u32, Vec<Record>), Error> {
         }
         records.push((tag, checksum, offset..end));
     }
-    // Непустые диапазоны таблиц не перекрываются и не повторяются: иначе пересборка
-    // копировала бы одни байты много раз (усиление выхода сверх входа).
+    // Non-empty table ranges neither overlap nor repeat: otherwise the reassembly would copy the
+    // same bytes many times (an amplification of the output over the input).
     let mut spans: Vec<&Range<usize>> = records
         .iter()
         .map(|(_, _, range)| range)
@@ -125,7 +125,7 @@ fn directory(data: &[u8], start: usize) -> Result<(u32, Vec<Record>), Error> {
 }
 
 impl Sfnt {
-    /// Член `index` (коллекция `ttcf` — по номеру, иначе только 0), пересобранный.
+    /// The member `index` (a `ttcf` collection — by number, otherwise only 0), reassembled.
     pub(crate) fn rebuild(data: &[u8], index: u32, limits: &DrawLimits) -> Result<Sfnt, Error> {
         if data.len() > limits.font_bytes {
             return Err(limit(
@@ -167,8 +167,8 @@ impl Sfnt {
         }
         records.sort_by_key(|record| record.0);
         let count = records.len();
-        // Размер выхода до копирования: заголовок, каталог и таблицы с выравниванием на 4
-        // — не больше `font_bytes`.
+        // The output size before copying: the header, directory and tables with alignment to 4 — at
+        // most `font_bytes`.
         let total = records
             .iter()
             .try_fold(12 + 16 * count, |sum, (_, _, range)| {
@@ -268,17 +268,17 @@ impl Sfnt {
         ))
     }
 
-    /// `OS/2.version` и `fsType` (смещения 0 и 8): им хватает 10 байт. Короткая `OS/2`
-    /// версии 0 (68 байт, до `usLastCharIndex`, как у старых шрифтов Apple) права
-    /// встраивания несёт (ревью диффа посадки 2, п. 2); `None` — таблицы нет или она
-    /// короче 10 байт.
+    /// `OS/2.version` and `fsType` (offsets 0 and 8): 10 bytes are enough for them. A short `OS/2`
+    /// of version 0 (68 bytes, up to `usLastCharIndex`, as in old Apple fonts) does carry the
+    /// embedding rights (diff review of part 2, item 2); `None` — there is no table or it is
+    /// shorter than 10 bytes.
     pub(crate) fn fs_type(&self) -> Option<(u16, u16)> {
         let os2 = self.table(b"OS/2")?;
         Some((be16(os2, 0)?, be16(os2, 8)?))
     }
 
-    /// `OS/2`: usWeightClass, sTypoAscender, sTypoDescender,
-    /// sCapHeight (версия ≥ 2); `None` — таблицы нет или она короче полей.
+    /// `OS/2`: usWeightClass, sTypoAscender, sTypoDescender, sCapHeight (version ≥ 2); `None` —
+    /// there is no table or it is shorter than the fields.
     pub(crate) fn os2(&self) -> Option<Os2> {
         let os2 = self.table(b"OS/2")?;
         let version = be16(os2, 0)?;
@@ -290,7 +290,7 @@ impl Sfnt {
         })
     }
 
-    /// `post`: italicAngle (16.16 → число) и isFixedPitch.
+    /// `post`: italicAngle (16.16 → number) and isFixedPitch.
     pub(crate) fn post(&self) -> (f64, bool) {
         let Some(post) = self.table(b"post") else {
             return (0.0, false);
@@ -300,7 +300,7 @@ impl Sfnt {
         (angle, fixed)
     }
 
-    /// PostScript-имя (`name` ID 6): печатный ASCII без пробелов и разделителей; нет —
+    /// The PostScript name (`name` ID 6): printable ASCII without spaces and delimiters; none —
     /// `PDFEFont`.
     pub(crate) fn postscript_name(&self) -> String {
         let found = self.table(b"name").and_then(|name| {
@@ -353,7 +353,7 @@ impl Sfnt {
         }
     }
 
-    /// Данные глифа `gid` из `glyf` по `loca`.
+    /// The data of the glyph `gid` from `glyf` by `loca`.
     fn glyph(&self, gid: u16, glyphs: u16) -> Result<&[u8], Error> {
         let head = self.need(b"head")?;
         let long = i16_at(head, 50).ok_or_else(|| input("head: no indexToLocFormat"))? != 0;
@@ -384,7 +384,7 @@ impl Sfnt {
             .ok_or_else(|| input(format!("glyph {gid} goes past the end of glyf")))
     }
 
-    /// Компоненты составного глифа (пусто у простого и пустого).
+    /// The components of a composite glyph (empty for a simple one and for an empty one).
     fn components(&self, gid: u16, glyphs: u16) -> Result<Vec<u16>, Error> {
         let data = self.glyph(gid, glyphs)?;
         if data.is_empty() || i16_at(data, 0).is_none_or(|contours| contours >= 0) {
@@ -413,13 +413,13 @@ impl Sfnt {
         }
     }
 
-    /// Развёрнутый составной глиф (Р21; ревью диффа посадки 2, п. 1). FreeType грузит
-    /// составной глиф, разворачивая граф компонент без запоминания: число ссылок, которое
-    /// пройдёт загрузка, — E(g) = Σ (1 + E(c)) по компонентам c глифа g (0 у простого),
-    /// глубина — d(g) = max (1 + d(c)) (0 у простого). Оба числа считаются с запоминанием
-    /// `memo` (глиф → (E, d)) до первой загрузки глифа FreeType: E(g) больше
-    /// `composite_refs` — `Limit draw.composite_refs`, d(g) больше `composite_depth` —
-    /// `Limit draw.composite_depth`; цикл и компонента ≥ `numGlyphs` — `Input`.
+    /// An expanded composite glyph (R21; diff review of part 2, item 1). FreeType loads a composite
+    /// glyph expanding the component graph without remembering: the number of references the load
+    /// will pass is E(g) = Σ (1 + E(c)) over the components c of the glyph g (0 for a simple one),
+    /// the depth is d(g) = max (1 + d(c)) (0 for a simple one). Both numbers are computed with
+    /// remembering in `memo` (glyph → (E, d)) before the first FreeType load of the glyph: E(g)
+    /// above `composite_refs` — `Limit draw.composite_refs`, d(g) above `composite_depth` — `Limit
+    /// draw.composite_depth`; a cycle and a component ≥ `numGlyphs` — `Input`.
     pub(crate) fn check_expanded(
         &self,
         gid: u16,
@@ -446,11 +446,11 @@ impl Sfnt {
                 format!("composite glyph is deeper than {}", limits.composite_depth),
             )
         };
-        // Кадр пути: глиф, его непройденные компоненты, накопленные E и d.
+        // A path frame: the glyph, its components not yet passed, the accumulated E and d.
         let mut path: Vec<(u16, Vec<u16>, u64, usize)> =
             vec![(gid, self.components(gid, glyphs)?, 0, 0)];
         let mut on_path = BTreeSet::from([gid]);
-        // Учесть законченную компоненту (E, d) у верхнего кадра.
+        // Account for a finished component (E, d) at the top frame.
         let add = |path: &mut Vec<(u16, Vec<u16>, u64, usize)>, (refs, depth): (u64, usize)| {
             if let Some((_, _, total, deepest)) = path.last_mut() {
                 *total = total.saturating_add(1).saturating_add(refs);
@@ -483,7 +483,8 @@ impl Sfnt {
                 add(&mut path, known)?;
                 continue;
             }
-            // Ссылка `next` лежит на глубине `path.len()`: глубже предела — сразу отказ.
+            // The reference `next` lies at depth `path.len()`: deeper than the limit — an immediate
+            // refusal.
             if path.len() > limits.composite_depth {
                 return Err(over_depth());
             }
@@ -494,9 +495,9 @@ impl Sfnt {
         Ok(())
     }
 
-    /// Предел составных (Р17, Р21): глубина ≤ `composite_depth`, ссылок ≤
-    /// `composite_refs`, цикл и компонента ≥ `numGlyphs` — `Input`. Итог — число разных
-    /// компонент вне `used` (`extra`).
+    /// The composite limit (R17, R21): depth ≤ `composite_depth`, references ≤ `composite_refs`, a
+    /// cycle and a component ≥ `numGlyphs` — `Input`. The result is the number of distinct
+    /// components outside `used` (`extra`).
     pub(crate) fn composite_extra(
         &self,
         used: &BTreeSet<u16>,
@@ -508,13 +509,13 @@ impl Sfnt {
         let glyphs = self.num_glyphs()?;
         let mut refs = 0usize;
         let mut extra = BTreeSet::new();
-        // Глубина поддерева пройденного глифа: 0 у простого.
+        // The depth of the subtree of a glyph already passed: 0 for a simple one.
         let mut below: BTreeMap<u16, usize> = BTreeMap::new();
         for &root in used {
             if below.contains_key(&root) {
                 continue;
             }
-            // Кадр пути: глиф, его непройденные компоненты, глубина его поддерева.
+            // A path frame: the glyph, its components not yet passed, the depth of its subtree.
             let mut path: Vec<(u16, Vec<u16>, usize)> =
                 vec![(root, self.components(root, glyphs)?, 0)];
             let mut on_path = BTreeSet::from([root]);
@@ -545,7 +546,8 @@ impl Sfnt {
                 if !used.contains(&next) {
                     extra.insert(next);
                 }
-                // Глубина ссылки `next` — длина пути; поддерево пройденного — из памяти.
+                // The depth of the reference `next` is the path length; the subtree of a passed one
+                // — from memory.
                 let known = below.get(&next).copied();
                 if path.len() + known.unwrap_or(0) > limits.composite_depth {
                     return Err(limit(
@@ -568,7 +570,7 @@ impl Sfnt {
     }
 }
 
-/// Поля `OS/2`.
+/// The `OS/2` fields.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Os2 {
     pub(crate) weight: u16,
@@ -581,7 +583,7 @@ pub(crate) struct Os2 {
 mod tests {
     use super::*;
 
-    /// Шрифт-каркас: каталог из `records` (тег, смещение, длина) и данные длиной `len`.
+    /// A skeleton font: a directory of `records` (tag, offset, length) and data of length `len`.
     fn font(records: &[([u8; 4], u32, u32)], len: usize) -> Vec<u8> {
         let mut data = vec![0u8; len.max(12 + 16 * records.len())];
         data[..4].copy_from_slice(&TRUETYPE.to_be_bytes());
@@ -599,7 +601,7 @@ mod tests {
         b"cmap", b"glyf", b"head", b"hhea", b"hmtx", b"loca", b"maxp",
     ];
 
-    /// Разные теги: обязательные таблицы, затем `taaa`, `taab`… (до 26³).
+    /// Distinct tags: the required tables, then `taaa`, `taab`… (up to 26³).
     fn tags(count: usize) -> Vec<[u8; 4]> {
         let mut out: Vec<[u8; 4]> = REQUIRED.iter().map(|tag| **tag).collect();
         let letter = |n: usize| b'a' + (n % 26) as u8;
@@ -613,7 +615,7 @@ mod tests {
 
     #[test]
     fn thousand_records_on_one_table_refused() {
-        // 1 000 записей на одну таблицу 70 000 байт: копирование дало бы 70 МБ из 86 КБ.
+        // 1,000 records on one table of 70,000 bytes: copying would give 70 MB from 86 KB.
         let directory = 12 + 16 * 1000;
         let table = 70_000u32;
         let records: Vec<_> = tags(1000)
@@ -632,7 +634,7 @@ mod tests {
 
     #[test]
     fn rebuilt_size_checked_against_font_bytes() {
-        // Таблицы по 1 байту подряд: с выравниванием на 4 выход длиннее входа.
+        // Tables of 1 byte in a row: with alignment to 4 the output is longer than the input.
         let directory = 12 + 16 * REQUIRED.len();
         let records: Vec<_> = tags(REQUIRED.len())
             .into_iter()
@@ -660,7 +662,7 @@ mod tests {
 
     #[test]
     fn search_fields_out_of_u16_refused() {
-        // 4 096 таблиц: searchRange = 16 · 4 096 не помещается в u16.
+        // 4,096 tables: searchRange = 16 · 4,096 does not fit in u16.
         let count = 4096;
         let end = 12 + 16 * count;
         let records: Vec<_> = tags(count)
@@ -675,7 +677,7 @@ mod tests {
             "{error}"
         );
         assert!(error.message.contains("search"), "{error}");
-        // На единицу меньше — поля в пределах.
+        // One less — the fields are within limits.
         let end = 12 + 16 * (count - 1);
         let records: Vec<_> = tags(count - 1)
             .into_iter()
@@ -685,8 +687,8 @@ mod tests {
         Sfnt::rebuild(&data, 0, &DrawLimits::default()).unwrap();
     }
 
-    /// Синтетический TrueType: `glyf` и длинная `loca` из `glyphs`, прочие таблицы —
-    /// заглушки нужной длины.
+    /// A synthetic TrueType: `glyf` and a long `loca` from `glyphs`, the other tables are stubs of
+    /// the needed length.
     fn synthetic(glyphs: &[Vec<u8>]) -> Sfnt {
         let mut glyf = Vec::new();
         let mut loca = Vec::new();
@@ -726,7 +728,7 @@ mod tests {
         Sfnt::rebuild(&data, 0, &DrawLimits::default()).unwrap()
     }
 
-    /// Составной глиф: компоненты байтовыми сдвигами.
+    /// A composite glyph: components by byte offsets.
     fn composite(components: &[u16]) -> Vec<u8> {
         let mut out = (-1i16).to_be_bytes().to_vec();
         out.extend_from_slice(&[0; 8]);
@@ -745,7 +747,7 @@ mod tests {
 
     #[test]
     fn composite_extra_counts_components_outside_set() {
-        // 1 = [2, 3], 2 = [3], 3 — простой (пустой), 4 = [1, 3].
+        // 1 = [2, 3], 2 = [3], 3 is simple (empty), 4 = [1, 3].
         let sfnt = synthetic(&[
             Vec::new(),
             composite(&[2, 3]),
@@ -787,7 +789,7 @@ mod tests {
 
     #[test]
     fn composite_depth_and_refs_limits() {
-        // Цепочка 1 → 2 → … → 5: глубина ссылок 4.
+        // A chain 1 → 2 → … → 5: reference depth 4.
         let mut glyphs = vec![Vec::new()];
         for gid in 1..5u16 {
             glyphs.push(composite(&[gid + 1]));
@@ -801,7 +803,7 @@ mod tests {
                 ..DrawLimits::default()
             };
             let result = chain.composite_extra(&used, &limits);
-            assert_eq!(result.is_ok(), ok, "глубина {depth}: {result:?}");
+            assert_eq!(result.is_ok(), ok, "depth {depth}: {result:?}");
             if let Err(error) = result {
                 assert_eq!(
                     (error.kind, error.code),
@@ -809,7 +811,7 @@ mod tests {
                 );
             }
         }
-        // 1 = [2 × 5], 3 = [2 × 5]: ссылок 10.
+        // 1 = [2 × 5], 3 = [2 × 5]: 10 references.
         let wide = synthetic(&[
             Vec::new(),
             composite(&[2; 5]),
@@ -823,7 +825,7 @@ mod tests {
                 ..DrawLimits::default()
             };
             let result = wide.composite_extra(&used, &limits);
-            assert_eq!(result.is_ok(), ok, "ссылок {refs}: {result:?}");
+            assert_eq!(result.is_ok(), ok, "references {refs}: {result:?}");
             if let Err(error) = result {
                 assert_eq!(
                     (error.kind, error.code),

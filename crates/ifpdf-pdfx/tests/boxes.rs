@@ -1,6 +1,6 @@
-//! Boxes, annotations against boxes and `ViewerPreferences` (brief S1-53 П3в–П6, A1–A4, checks
-//! "A. Pairs"): 15930-7 §6.12, 6.17, 6.21. Pairs follow Principle (a): `error` rules of the
-//! mutation minus those of the base = E_r.
+//! Boxes, annotations against boxes and `ViewerPreferences` (brief S1-53 P3v–P6, A1–A4, checks "A.
+//! Pairs"): 15930-7 §6.12, 6.17, 6.21. Pairs follow Principle (a): `error` rules of the mutation
+//! minus those of the base = E_r.
 use std::collections::BTreeSet;
 
 use ifpdf_conform::{Cause, Level, Report};

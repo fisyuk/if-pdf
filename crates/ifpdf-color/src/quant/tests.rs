@@ -1,10 +1,10 @@
-//! Квантование по `research/23` §4.4, §5.2, §5.5. Случаи с номерами — строки таблиц
-//! `research/21` §9.3 (H) и `research/23` §10 (G), замеры gs 10.08.0; остальное —
-//! свойства формул и счёт расхождений из §4.4.
+//! Quantisation by `research/23` §4.4, §5.2, §5.5. Numbered cases — the rows of the tables of
+//! `research/21` §9.3 (H) and `research/23` §10 (G), gs 10.08.0 measurements; the rest — properties
+//! of the formulas and the count of divergences from §4.4.
 
 use super::*;
 
-/// Вещественное из потока по §5.1 (`research/21` §1.1): так его читает gs.
+/// A real from a stream by §5.1 (`research/21` §1.1): this is how gs reads it.
 fn gs(token: &str) -> f32 {
     let (int, frac) = token.split_once('.').unwrap_or((token, ""));
     let whole = int.bytes().fold(0i32, |n, d| {
@@ -21,7 +21,7 @@ fn gs(token: &str) -> f32 {
     whole as f32 + n / d
 }
 
-/// §5.2: путь K не убывает, 0 и 1 → 0, 2 → 2 (первое ненулевое), 65535 → 65535.
+/// §5.2: path K does not decrease, 0 and 1 → 0, 2 → 2 (the first nonzero), 65535 → 65535.
 #[test]
 fn path_k_properties() {
     assert_eq!(
@@ -33,7 +33,7 @@ fn path_k_properties() {
     }
 }
 
-/// u = ⌊c·65535⌋ после зажима (§5.1, §5.2 п. 1).
+/// u = ⌊c·65535⌋ after clamping (§5.1, §5.2 item 1).
 #[test]
 fn unit_clamps_and_floors() {
     assert_eq!(unit(-0.5), 0);
@@ -43,7 +43,7 @@ fn unit_clamps_and_floors() {
     assert_eq!(unit(1.0), 65535);
 }
 
-/// DeviceCMYK, `research/21` §9.3 H01–H13 (8 бит), H27, H28 (16 бит) и §5.6 (`k`).
+/// DeviceCMYK, `research/21` §9.3 H01–H13 (8 bits), H27, H28 (16 bits) and §5.6 (`k`).
 #[test]
 fn cmyk_cases() {
     let eight_bit = [
@@ -70,8 +70,8 @@ fn cmyk_cases() {
     assert_eq!(cmyk(gs("0.070321202")), 4609, "§5.6, u = 4608");
 }
 
-/// DeviceGray → K: `research/21` §9.3 H14–H23, H29–H31 и `research/23` §10 G01–G25
-/// (кроме путей C и CalGray — S1-15).
+/// DeviceGray → K: `research/21` §9.3 H14–H23, H29–H31 and `research/23` §10 G01–G25 (except the
+/// paths C and CalGray — S1-15).
 #[test]
 fn gray_cases() {
     use Intent::*;
@@ -116,15 +116,15 @@ fn gray_cases() {
     for (name, g, intent, expected) in sixteen {
         let cv = gray_k(gs(g), intent);
         assert_eq!(cv, expected, "{name}");
-        // Все случаи §10: 8 бит = 16 бит >> 8.
+        // All cases of §10: 8 bits = 16 bits >> 8.
         assert_eq!(u16::from(eight(cv)), cv >> 8, "{name}");
     }
-    // G25: DeviceCMYK от намерения не зависит — K 0.5 по пути K.
+    // G25: DeviceCMYK does not depend on the intent — K 0.5 by path K.
     assert_eq!(cmyk(gs("0.5")), 32767, "G25");
 }
 
-/// §4.4: кривая не возрастает, концы — узлы y₀ и y₄₈; Absolute = Relative, Saturation
-/// = Perceptual.
+/// §4.4: the curve does not increase, the ends are the nodes y₀ and y₄₈; Absolute = Relative,
+/// Saturation = Perceptual.
 #[test]
 fn gray_curve_properties() {
     for intent in [Intent::RelativeColorimetric, Intent::Perceptual] {
@@ -143,9 +143,9 @@ fn gray_curve_properties() {
     }
 }
 
-/// §4.4, «Где это видно в 8 битах»: простая формула K = 1 − серый (v = 65535 − u) даёт
-/// в 8 битах на 1 больше gs на 228 входах при Relative, первые — 17151, 17407, 17663;
-/// при Perceptual расходится на 29 379 входах.
+/// §4.4, 'Where this is visible in 8 bits': the simple formula K = 1 − gray (v = 65535 − u) gives
+/// in 8 bits 1 more than gs on 228 inputs at Relative, the first ones — 17151, 17407, 17663; at
+/// Perceptual it diverges on 29 379 inputs.
 #[test]
 fn simple_formula_differs_where_measured() {
     let differs = |intent: Intent| -> Vec<u16> {
@@ -163,8 +163,8 @@ fn simple_formula_differs_where_measured() {
     assert_eq!(differs(Intent::Perceptual).len(), 29_379);
 }
 
-/// §4.4: Perceptual отличается от Relative в 16 битах на 65 263 входах из 65 536, в 8
-/// битах — на 29 151.
+/// §4.4: Perceptual differs from Relative in 16 bits on 65 263 inputs of 65 536, in 8 bits — on 29
+/// 151.
 #[test]
 fn intents_differ_where_measured() {
     let k = |u: u16, intent| path_k(gray_v(u, intent));

@@ -1,6 +1,6 @@
-//! Ресурсы прогона (бриф S1-36, Р3): потоки и предел памяти рендера страницы, умолчание
-//! для машины и разбор размера памяти. В опции механизма не входят: выход от них не
-//! зависит, только скорость и отказ «не хватает памяти».
+//! The run resources (brief S1-36, R3): the threads and the page render memory limit, the machine
+//! default and the parse of a memory size. They are not in the engine options: the output does not
+//! depend on them, only the speed and the 'not enough memory' refusal.
 
 /// The default library render memory limit: 4 GiB (`ifpdf_render::Limits`).
 pub const LIBRARY_MEMORY: u64 = 4 << 30;

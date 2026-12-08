@@ -1,12 +1,12 @@
-//! Правки модели для интерпретатора (бриф S1-12, п. 11): `Value::key`, `Value::item`,
+//! Model edits for the interpreter (brief S1-12, item 11): `Value::key`, `Value::item`,
 //! `Value::holder`, `Resources::category`.
 mod common;
 
 use common::{MARK, build, objects, open, stream};
 use ifpdf_model::{Category, Document, ObjId, Object, Value};
 
-/// Страница 3 с прямым `/Resources`: `/ColorSpace` по ссылке 5 с прямой функцией в
-/// массиве, `/Font` прямо, `/ExtGState` по ссылке 7.
+/// Page 3 with a direct `/Resources`: `/ColorSpace` by reference 5 with a direct function in an
+/// array, `/Font` direct, `/ExtGState` by reference 7.
 fn file() -> Vec<u8> {
     let mut list = objects(&[
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
@@ -43,9 +43,9 @@ fn lookup(doc: &Document, category: Category, name: &[u8]) -> Value {
         .unwrap()
 }
 
-/// `key` и `item` дают дочернее значение без разыменования: ссылка остаётся ссылкой,
-/// держатель — объект, где лежит значение; разыменование `Document::value` даёт то
-/// же, что `lookup`.
+/// `key` and `item` give the child value without dereferencing: a reference stays a reference, the
+/// holder is the object where the value lies; the dereferencing `Document::value` gives the same as
+/// `lookup`.
 #[test]
 fn key_and_item_do_not_dereference() {
     let bytes = file();
@@ -73,8 +73,8 @@ fn key_and_item_do_not_dereference() {
     assert_eq!(target.id(), Some(ObjId::new(9, 0)));
 }
 
-/// `category` + `lookup` и `entries` равны `Resources::lookup` и `entries`, в том
-/// числе прямым ресурсам и ресурсам по ссылке, предупреждения подсловаря — в итоге
+/// `category` + `lookup` and `entries` equal `Resources::lookup` and `entries`, including direct
+/// resources and resources by reference, the subdictionary warnings are in the result of
 /// `category`.
 #[test]
 fn category_matches_resources_lookup() {
@@ -122,7 +122,7 @@ fn category_matches_resources_lookup() {
     );
 }
 
-/// Ошибки категории — те же тексты, что у `lookup`.
+/// The category errors are the same texts as for `lookup`.
 #[test]
 fn category_errors_match_lookup() {
     let mut list = objects(&[

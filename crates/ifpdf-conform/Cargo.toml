@@ -8,7 +8,7 @@ license.workspace = true
 description = "Checking PDF against a standard and keeping conformance (PDF/X, PDF/A): rules, report, verdict, PDF and XMP dates; veraPDF harness for tests"
 
 [features]
-# Обвязка veraPDF и игрушечный набор правил для тестов (бриф S1-53, Р7, П1а шаг 4).
+# veraPDF wrapper and a toy rule set for tests (brief S1-53, R7, P1a step 4).
 testing = ["dep:roxmltree", "dep:sha2"]
 
 [dependencies]

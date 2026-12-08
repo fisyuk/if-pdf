@@ -1,10 +1,10 @@
-//! Узоры-плитки на устройстве (бриф S1-49, посадка 3, правила 1, 3, 4, 8). Рисование узором
-//! кладёт свою область (путь ∩ обтравка, область обводки) в очередь; интерпретатор, исполняя
-//! ячейку, спрашивает число плиток ([`Device::tiles_begin`]) и затем каждую
-//! ([`Device::tile_at`]). Решётка — [`crate::tiling`] (осевая M) или точные сдвиги через M
-//! (поворот и наклон). Плитка исполняется с базовой областью «область ∩ рамка плитки» и целым
-//! сдвигом путей и изображений ([`Device::offset`]); вложенный узор — следующий уровень стека,
-//! его рамка — рамка плитки внешнего.
+//! Tiling patterns on the device (brief S1-49, part 3, rules 1, 3, 4, 8). Drawing with a pattern
+//! puts its region (path ∩ clip, the stroke area) into the queue; the interpreter, executing the
+//! cell, asks for the number of tiles ([`Device::tiles_begin`]) and then for each
+//! ([`Device::tile_at`]). The lattice — [`crate::tiling`] (axis-aligned M) or exact shifts through
+//! M (rotation and skew). A tile is executed with the base region 'region ∩ tile frame' and an
+//! integer shift of paths and images ([`Device::offset`]); a nested pattern is the next stack
+//! level, its frame is the tile frame of the outer one.
 
 use std::sync::Arc;
 
@@ -18,13 +18,13 @@ use crate::list::{Periodic, Record, Target};
 use crate::tiling::{self, Axis, AxisIn, MAX_LINES, Mode};
 use crate::{Bits, Error};
 
-/// Частей области текста или трафарета до слияния (как у объединения глифа с кэшем).
+/// Parts of a text or stencil region before merging (as for the union of a glyph with a cache).
 const MERGE: usize = 64;
 
-/// Отрезков трафарета до части области (12 байт каждый).
+/// Stencil segments before a region part (12 bytes each).
 const SPANS: usize = 1 << 16;
 
-/// Рамка отрезков [y, x0, x1].
+/// The frame of the segments [y, x0, x1].
 fn spans_bounds(spans: &[[i32; 3]]) -> Option<PixelRect> {
     let x0 = spans.iter().map(|&[_, a, _]| a).min()?;
     let x1 = spans.iter().map(|&[_, _, b]| b).max()?;
@@ -33,14 +33,14 @@ fn spans_bounds(spans: &[[i32; 3]]) -> Option<PixelRect> {
     Some(PixelRect { x0, y0, x1, y1 })
 }
 
-/// Область рисования узором-плиткой, ждущая плиток интерпретатора.
+/// The region of drawing with a tiling pattern, waiting for the tiles of the interpreter.
 pub(super) struct Pending {
     stroke: bool,
     pattern: Option<ObjId>,
     region: Arc<Area>,
-    /// Под компоновщиком — параметры состояния рисования (правило 2).
+    /// Under the compositor — the parameters of the drawing state (rule 2).
     paint: Option<TilesPaint>,
-    /// Область — трафарет (`ImageMask`; запись [`TILING_STENCIL16_ALPHA`]).
+    /// The region is a stencil (`ImageMask`; the record [`TILING_STENCIL16_ALPHA`]).
     stencil: bool,
     /// A fill under transparency: the implicit group it opens if a late stroke follows
     /// (`Tiling::then_stroke`; brief S1-85, R3), and the fill's area under a mask.
@@ -81,48 +81,51 @@ pub(crate) struct FsOpen {
     knockout: bool,
 }
 
-/// Узор, чьи плитки исполняются (стек: узор в ячейке узора).
+/// The pattern whose tiles are executed (a stack: a pattern in a pattern cell).
 pub(super) struct Active {
     region: Arc<Area>,
     grid: Grid,
     count: usize,
-    /// Сдвиг рамки рисования узором: у узора в ячейке — сдвиг плитки внешнего.
+    /// The shift of the pattern drawing frame: for a pattern in a cell — the shift of the tile of
+    /// the outer one.
     frame: (i64, i64),
-    /// Длина очереди областей при начале: области ячейки, не взятые плитками, снимаются.
+    /// The length of the region queue at the start: the cell regions not taken by tiles are
+    /// dropped.
     queue: usize,
-    /// База и сдвиг до узора — возвращаются после последней плитки.
+    /// The base and shift before the pattern — restored after the last tile.
     base: Arc<Area>,
     offset: (i32, i32),
-    /// База и сдвиг плитки из [`Device::tile_at`] — для входа в неё.
+    /// The base and shift of a tile from [`Device::tile_at`] — for entering it.
     current: Option<(Arc<Area>, (i32, i32))>,
-    /// Рамка текущей плитки осевой решётки (и образца) на устройстве — растр ячейки gs
-    /// (С3 ревью диффа посадки 3: шейдинг в ячейке строится в нём, а не в области).
+    /// The frame of the current tile of an axis-aligned lattice (and of the sample) on the device —
+    /// the gs cell raster (S3 of the diff review of part 3: a shading in a cell is built in it, not
+    /// in the region).
     cell: Option<PixelRect>,
-    /// Группа правила 2 на всю область (под компоновщиком).
+    /// The group of rule 2 for the whole region (under the compositor).
     group: Option<TilesGroup>,
-    /// Правило режима gs (запись `tiling_overlap_alpha`, откат `tiling_group_per_tile`):
-    /// группа на каждую плитку с этими параметрами; открытая — `tile_group`.
+    /// The gs mode rule (record `tiling_overlap_alpha`, rollback `tiling_group_per_tile`): a group
+    /// per tile with these parameters; the open one — `tile_group`.
     per_tile: Option<TilesPaint>,
     tile_group: Option<TilesGroup>,
-    /// Начальные `ca`, `CA` ячейки (правило режима gs; иначе 1).
+    /// The initial `ca`, `CA` of the cell (the gs mode rule; otherwise 1).
     cell_alpha: Option<(f64, f64)>,
-    /// Образец ускорения (правило 7): единственная «плитка» — ячейка в рамке плитки.
+    /// The acceleration sample (rule 7): the only 'tile' — the cell in the tile frame.
     probe: Option<Probe>,
-    /// Плиток по одной после образца, который не подошёл ([`Device::tiles_again`]).
+    /// Tiles one by one after a sample that did not fit ([`Device::tiles_again`]).
     again: Option<usize>,
 }
 
-/// Образец ячейки (бриф S1-49, посадка 3, правило 7): ячейка исполняется один раз в рамке
-/// плитки — [0, `x.clip`) × [0, `y.clip`), сдвиг 0, — её запись идёт в [`Record`], а не в
-/// список. Годится — одна команда «периодическая заливка»; нет — плитки по одной.
+/// The cell sample (brief S1-49, part 3, rule 7): the cell is executed once in the tile frame — [0,
+/// `x.clip`) × [0, `y.clip`), shift 0, — its record goes into [`Record`], not into the list. If it
+/// fits — one 'periodic fill' command; if not — tiles one by one.
 pub(super) struct Probe {
-    /// Число плиток по одной; `None` — сверх остатка `Limits::tiles`.
+    /// The number of tiles one by one; `None` — beyond the remainder of `Limits::tiles`.
     fallback: Option<usize>,
-    /// Цель записи устройства на время образца.
+    /// The device record target for the time of the sample.
     saved: Option<Target>,
 }
 
-/// Номера по одной оси в порядке рисования.
+/// The numbers along one axis in drawing order.
 #[derive(Clone, Copy, Debug)]
 struct Line {
     first: i64,
@@ -144,36 +147,36 @@ impl Line {
     }
 }
 
-/// Столбец неосевой решётки: внешний номер и внутренние в порядке рисования.
+/// A column of a non-axis-aligned lattice: the outer number and the inner ones in drawing order.
 #[derive(Clone, Copy, Debug)]
 struct Column {
     outer: i64,
     inner: Line,
-    /// Номер первой плитки столбца.
+    /// The number of the first tile of the column.
     start: usize,
 }
 
-/// Столбцы неосевой решётки — по одному, без хранения (С2 ревью диффа посадки 3: список
-/// столбцов рос до 2²⁶ × 40 байт вне `Limits::memory`): плитка по номеру — курсором от
-/// текущего столбца вперёд (плитки исполняются по порядку), номер меньше начала столбца —
-/// с первого столбца.
+/// The columns of a non-axis-aligned lattice — one at a time, without storing (S2 of the diff
+/// review of part 3: the column list grew to 2²⁶ × 40 bytes outside `Limits::memory`): a tile by
+/// number — by a cursor from the current column forward (tiles are executed in order), a number
+/// below the start of the column — from the first column.
 struct Walk {
-    /// Внешние номера [lo, hi]; столбец n — lo + n или hi − n (`outer_rising`).
+    /// The outer numbers [lo, hi]; the column n is lo + n or hi − n (`outer_rising`).
     lo: i64,
     hi: i64,
     outer_rising: bool,
     inner_rising: bool,
-    /// Шаг внешнего и внутреннего номера на устройстве, прямоугольник сдвигов (`free`).
+    /// The step of the outer and inner number on the device, the rectangle of shifts (`free`).
     o: (f64, f64),
     w: (f64, f64),
     q: (f64, f64, f64, f64),
-    /// Текущий столбец и номер n следующего за ним.
+    /// The current column and the number n of the next after it.
     current: Option<Column>,
     next: i64,
 }
 
 impl Walk {
-    /// Пустая решётка.
+    /// An empty lattice.
     fn empty() -> Walk {
         Walk {
             lo: 0,
@@ -188,7 +191,7 @@ impl Walk {
         }
     }
 
-    /// Столбец n: внешний номер и внутренние; пусто — `Ok(None)`.
+    /// The column n: the outer number and the inner ones; empty — `Ok(None)`.
     fn column(&self, n: i64) -> Result<Option<(i64, Line)>, Over> {
         let outer = if self.outer_rising {
             self.lo + n
@@ -209,7 +212,7 @@ impl Walk {
         )
     }
 
-    /// Плитка `index`: номера (внешний, внутренний).
+    /// The tile `index`: the numbers (outer, inner).
     fn at(&mut self, index: usize) -> Option<(i64, i64)> {
         if self.current.is_some_and(|c| index < c.start) {
             self.current = None;
@@ -247,8 +250,9 @@ impl Walk {
 }
 
 enum Grid {
-    /// Осевая M: по оси x устройства — столбцы, по оси y — плитки в столбце. `swap` —
-    /// поворот на 90° (xx = yy = 0): ось x устройства — `YStep` узора, ось y — `XStep`.
+    /// Axis-aligned M: along the device x axis — columns, along the y axis — the tiles in a column.
+    /// `swap` — a 90° rotation (xx = yy = 0): the device x axis is the pattern `YStep`, the y axis
+    /// is `XStep`.
     Axial {
         x: Axis,
         y: Axis,
@@ -256,22 +260,22 @@ enum Grid {
         ls: Line,
         swap: bool,
     },
-    /// Поворот и наклон: плитка (i, j) — точный сдвиг i·`XStep`, j·`YStep` через M.
+    /// Rotation and skew: the tile (i, j) — the exact shift i·`XStep`, j·`YStep` through M.
     Free {
         matrix: Matrix,
         xstep: f64,
         ystep: f64,
-        /// Внешний цикл — по i (`XStep`), иначе по j.
+        /// The outer loop is over i (`XStep`), otherwise over j.
         by_i: bool,
         walk: Walk,
-        /// Пикселей рамки ячейки на устройстве (с запасом в пиксель).
+        /// Pixels of the cell frame on the device (with a margin of a pixel).
         pixels: u64,
     },
 }
 
 impl Grid {
-    /// Пикселей рамки плитки на устройстве: обтравка плитки у осевой, рамка `BBox` у
-    /// неосевой.
+    /// Pixels of the tile frame on the device: the tile clip for an axis-aligned one, the `BBox`
+    /// frame for a non-axis-aligned one.
     fn tile_pixels(&self) -> u64 {
         match self {
             Grid::Axial { x, y, .. } => u64::try_from(x.clip.max(0))
@@ -282,89 +286,91 @@ impl Grid {
     }
 }
 
-/// Запись `pdf.by_standard` вида `tiling_tt1_spacing` (бриф S1-49, посадка 3; флаг отката того
-/// же имени).
+/// A `pdf.by_standard` record of the kind `tiling_tt1_spacing` (brief S1-49, part 3; the rollback
+/// flag of the same name).
 pub(crate) const TILING_TT1_SPACING: &str = "tiling pattern TilingType 1 or 3 with a BBox that differs from the step by more than 0.5 pixel: by the standard (ISO 32000-1 §8.7.3.1, Table 75: the step is constant and a multiple of a pixel) tiles are placed at round(step) pixels, gs places them at ⌊k·step⌋";
 
-/// Запись `pdf.by_standard` вида `tiling_overlap_alpha` (бриф S1-49, посадка 3; решение
-/// координатора В2): ресурсы узора без прозрачности (класс A) или только с `/BM` (класс C);
-/// режим наложения рисования не Normal — замер шага 10 (`measurements.md`).
+/// A `pdf.by_standard` record of the kind `tiling_overlap_alpha` (brief S1-49, part 3; coordinator
+/// decision V2): pattern resources without transparency (class A) or only with `/BM` (class C); the
+/// blend mode of the painting is not Normal — measurement of step 10 (`measurements.md`).
 pub(crate) const TILING_OVERLAP_ALPHA: &str = "tiling pattern under transparency, pattern resources without ca, CA and /SMask: by the standard (ISO 32000-2 §11.6.7, §8.7.3.1) all tiles are one implicit group with ca or CA and the painting blend mode, gs composes each tile separately (for resources with /BM, with the ca of the first painting with this pattern)";
 
-/// Запись `pdf.by_standard` вида `tiling_inherit_alpha` (бриф S1-49, посадка 3): в ресурсах
-/// узора есть прозрачность (класс B); режим наложения рисования не Normal — замер шага 10
-/// (`measurements.md`).
+/// A `pdf.by_standard` record of the kind `tiling_inherit_alpha` (brief S1-49, part 3): the pattern
+/// resources contain transparency (class B); the blend mode of the painting is not Normal —
+/// measurement of step 10 (`measurements.md`).
 pub(crate) const TILING_INHERIT_ALPHA: &str = "tiling pattern under transparency, ca, CA or /SMask in the pattern resources: by the standard (ISO 32000-2 §11.6.7) a cell starts with ca = CA = 1, tiles are composed with the painting blend mode; gs starts a cell with the ca and CA of the first painting with this pattern and composes tiles in Normal mode";
 
-/// Запись `pdf.by_standard` без правила режима gs (бриф S1-49, посадка 3, шаг 10; решение
-/// координатора на шаге 9, п. 2): узор PaintType 2 с прозрачностью в ресурсах (класс B).
-/// ISO 32000-2 §11.6.7 (последний абзац) запрета на параметры прозрачности в состоянии
-/// ячейки бесцветного узора не ставит; gs 10.08 без компоновщика такую заливку не рисует,
-/// под компоновщиком рисует иначе (замер шага 10, `measurements.md`).
+/// A `pdf.by_standard` record without a gs mode rule (brief S1-49, part 3, step 10; coordinator
+/// decision at step 9, item 2): a PaintType 2 pattern with transparency in the resources (class B).
+/// ISO 32000-2 §11.6.7 (last paragraph) does not forbid transparency parameters in the cell state
+/// of an uncoloured pattern; gs 10.08 without the compositor does not draw such a fill, under the
+/// compositor it draws it differently (measurement of step 10, `measurements.md`).
 pub(crate) const TILING_UNCOLORED_ALPHA: &str = "tiling pattern PaintType 2, ca, CA or /SMask in the pattern resources: by the standard (ISO 32000-2 §11.6.7, §8.7.3.3) a cell of an uncoloured pattern is drawn with this transparency, gs does not draw such a fill or draws it differently (there is no gs mode rule)";
 
-/// Запись `pdf.by_standard` без правила режима gs (бриф S1-49, посадка 3, шаг 10; решение
-/// координатора на шаге 9, п. 2): трафарет (`ImageMask`), закрашенный узором-плиткой с
-/// прозрачностью в ресурсах (класс B), на 16 битах. Формулы составления (ISO 32000-2 §11.3,
-/// §11.6.7) от разрядности не зависят; gs 10.08 на 8 битах (`tiffsep`) им следует, а на 16
-/// битах (`psdcmyk16`) даёт иное — |Δ| до 0,5 шкалы (замер шага 10, `measurements.md`).
+/// A `pdf.by_standard` record without a gs mode rule (brief S1-49, part 3, step 10; coordinator
+/// decision at step 9, item 2): a stencil mask (`ImageMask`) painted with a tiling pattern with
+/// transparency in the resources (class B), at 16 bits. The composition formulas (ISO 32000-2
+/// §11.3, §11.6.7) do not depend on the bit depth; gs 10.08 at 8 bits (`tiffsep`) follows them, and
+/// at 16 bits (`psdcmyk16`) gives something else — |Δ| up to 0.5 of the scale (measurement of step
+/// 10, `measurements.md`).
 pub(crate) const TILING_STENCIL16_ALPHA: &str = "stencil mask painted with a tiling pattern with ca, CA or /SMask in the pattern resources, 16 bits: by the standard (ISO 32000-2 §11.3, §11.6.7) the same formulas as on 8 bits, gs composes differently on 16 bits (there is no gs mode rule)";
 
-/// Что делает gs с плитками под компоновщиком, где стандарт велит одну группу с ячейкой
-/// при `ca` = `CA` = 1 (шаг 0, п. 4: `measurements.md`, «Предикат»).
+/// What gs does with tiles under the compositor where the standard orders one group with the cell
+/// at `ca` = `CA` = 1 (step 0, item 4: `measurements.md`, 'Predicate').
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum GsTiles {
-    /// Как стандарт (или итог не отличим).
+    /// As the standard (or the result is indistinguishable).
     Same,
-    /// Класс A с перекрытием плиток: группа на каждую плитку.
+    /// Class A with overlapping tiles: a group per tile.
     PerTile,
-    /// Класс B: ячейка с (`ca`, `CA`) первого рисования, затем одна группа.
+    /// Class B: the cell with (`ca`, `CA`) of the first drawing, then one group.
     Inherit((f64, f64)),
-    /// Класс B, режим наложения рисования не Normal: как [`GsTiles::Inherit`], а группа
-    /// плиток составляется в режиме Normal.
+    /// Class B, the blend mode of the painting is not Normal: as [`GsTiles::Inherit`], and the tile
+    /// group is composed in the Normal mode.
     InheritNormal((f64, f64)),
-    /// Класс C: ячейка с `ca` первого рисования, плитки — без группы.
+    /// Class C: the cell with the `ca` of the first drawing, the tiles — without a group.
     Baked((f64, f64)),
 }
 
-/// Ответ о числе плиток: сколько, или предел превышен (решётка — в куче: курсор неосевой
-/// решётки велик рядом с `Over`).
+/// The answer about the number of tiles: how many, or the limit exceeded (the lattice is on the
+/// heap: the cursor of a non-axis-aligned lattice is large next to `Over`).
 enum Count {
     Tiles(Box<Grid>, usize),
     Over,
 }
 
 impl Device<'_> {
-    /// Сдвиг текущей плитки, целые пиксели: ко всем путям и размещениям изображений.
+    /// The shift of the current tile, whole pixels: for all paths and image placements.
     pub(crate) fn offset(&self) -> (i32, i32) {
         self.offset
     }
 
-    /// Глубина вложенных ячеек узоров-плиток.
+    /// The nesting depth of tiling pattern cells.
     pub(crate) fn tilings_depth(&self) -> usize {
         self.tilings.len()
     }
 
-    /// Идёт ячейка узора-плитки (изображения в ней — по правилу накопителя паттерна).
+    /// A tiling pattern cell is running (images in it — by the rule of the pattern accumulator).
     pub(crate) fn in_tile(&self) -> bool {
         !self.tilings.is_empty()
     }
 
-    /// Рамка текущей плитки осевой решётки на устройстве (растр ячейки: начало —
-    /// [`Device::offset`]); у неосевой и вне ячейки — `None`.
+    /// The frame of the current tile of an axis-aligned lattice on the device (the cell raster: the
+    /// origin — [`Device::offset`]); for a non-axis-aligned one and outside a cell — `None`.
     pub(crate) fn tile_cell(&self) -> Option<PixelRect> {
         self.tilings.last().and_then(|a| a.cell)
     }
 
-    /// Запись «по стандарту, gs иначе» узоров-плиток — раз на страницу.
+    /// The 'by the standard, gs differently' record of tiling patterns — once per page.
     fn tiling_note(&mut self, text: &str) {
         if !self.tiling_standard.iter().any(|t| t == text) {
             self.tiling_standard.push(text.into());
         }
     }
 
-    /// Область рисования узором-плиткой `region` (заливки или обводки) в состоянии
-    /// `state` — в очередь до плиток. Пустая тоже: интерпретатор спросит плитки и получит 0.
+    /// The region `region` of drawing with a tiling pattern (of a fill or a stroke) in the state
+    /// `state` — into the queue before the tiles. An empty one too: the interpreter will ask for
+    /// tiles and get 0.
     pub(super) fn tiling_region(
         &mut self,
         stroke: bool,
@@ -581,26 +587,27 @@ impl Device<'_> {
         }
     }
 
-    /// Последняя область очереди — трафарет (`ImageMask`, закрашенный узором-плиткой).
+    /// The last region of the queue is a stencil (`ImageMask`, painted with a tiling pattern).
     pub(crate) fn tiling_region_stencil(&mut self) {
         if let Some(pending) = self.tiling_queue.last_mut() {
             pending.stencil = true;
         }
     }
 
-    /// Начало сбора области текста или трафарета узором-плиткой (правило 1: область —
-    /// то, что закрасила бы обычная заливка; бриф S1-49, посадка 3): покраска частей
-    /// ([`Device::tiling_part`]) уходит в сбор, конец — [`Device::tiling_collect_end`].
+    /// The start of collecting the region of text or a stencil by a tiling pattern (rule 1: the
+    /// region is what an ordinary fill would paint; brief S1-49, part 3): the painting of parts
+    /// ([`Device::tiling_part`]) goes into the collection, the end —
+    /// [`Device::tiling_collect_end`].
     pub(crate) fn tiling_collect_begin(&mut self) {
         self.tiling_parts = Some(Vec::new());
     }
 
-    /// Идёт сбор области узора-плитки.
+    /// The collection of a tiling pattern region is in progress.
     pub(crate) fn tiling_collecting(&self) -> bool {
         self.tiling_parts.is_some()
     }
 
-    /// Часть области в сбор; через [`MERGE`] частей — слияние со счётом.
+    /// A region part into the collection; after [`MERGE`] parts — a merge with a count.
     pub(crate) fn tiling_part(&mut self, runs: Runs) -> Result<(), Error> {
         let Some(parts) = self.tiling_parts.as_mut() else {
             return Ok(());
@@ -620,8 +627,8 @@ impl Device<'_> {
         Ok(())
     }
 
-    /// Отрезок [x0, x1) строки `y` в сбор (трафарет): копятся по [`SPANS`], затем — часть
-    /// области через битмап их рамки.
+    /// A segment [x0, x1) of row `y` into the collection (a stencil): they are accumulated by
+    /// [`SPANS`], then — a region part through the bitmap of their frame.
     pub(crate) fn tiling_span(&mut self, y: i32, x0: i32, x1: i32) -> Result<(), Error> {
         if x0 >= x1 || self.tiling_parts.is_none() {
             return Ok(());
@@ -633,7 +640,7 @@ impl Device<'_> {
         self.tiling_spans_flush()
     }
 
-    /// Накопленные отрезки — частью области.
+    /// The accumulated segments — as a region part.
     fn tiling_spans_flush(&mut self) -> Result<(), Error> {
         let spans = std::mem::take(&mut self.tiling_spans);
         let Some(bounds) = spans_bounds(&spans) else {
@@ -696,8 +703,8 @@ impl Device<'_> {
         self.tiling_part(runs)
     }
 
-    /// Конец сбора: область — в очередь до плиток (и пустая: интерпретатор спросит
-    /// плитки и получит 0).
+    /// The end of the collection: the region — into the queue before the tiles (an empty one too:
+    /// the interpreter will ask for tiles and get 0).
     pub(crate) fn tiling_collect_end(
         &mut self,
         pattern: Option<ObjId>,
@@ -708,8 +715,8 @@ impl Device<'_> {
         Ok(())
     }
 
-    /// Конец сбора без очереди плиток: объединение частей — область заливки текста
-    /// узором-шейдингом (бриф S1-73 П2, Т1).
+    /// The end of the collection without the tile queue: the union of the parts — the region of a
+    /// text fill by a shading pattern (brief S1-73 P2, T1).
     pub(crate) fn tiling_collect_take(&mut self) -> Result<Runs, Error> {
         let flushed = self.tiling_spans_flush();
         let parts = self.tiling_parts.take().unwrap_or_default();
@@ -720,10 +727,11 @@ impl Device<'_> {
         }
     }
 
-    /// Число плиток рисования узором `tiling` в порядке правила 4 (и в «черновике»: готовые
-    /// плитки он рисует). Сверх остатка `Limits::tiles` — отказ `render.limit` (`tiles`) до
-    /// исполнения плиток и без построения решётки: ошибка устройства, плиток 0, прогон
-    /// останавливается на следующем событии (решение координатора на шаге 8, п. 2).
+    /// The number of tiles of drawing with the pattern `tiling` in the order of rule 4 (also in a
+    /// 'draft': it draws the ready tiles). Beyond the remainder of `Limits::tiles` — the refusal
+    /// `render.limit` (`tiles`) before the execution of tiles and without building the lattice: a
+    /// device error, 0 tiles, the run stops at the next event (coordinator decision at step 8, item
+    /// 2).
     pub(super) fn tiles_begin(&mut self, tiling: &Tiling<'_>) -> Option<usize> {
         let id = tiling.pattern.id();
         let Some(at) = self
@@ -785,15 +793,17 @@ impl Device<'_> {
             y1: outer.y1.saturating_sub(frame.1 as i32),
         };
         let remaining = self.limits.tiles.saturating_sub(self.spent.tiles);
-        // Режим gs и откат `tiling_tt1_spacing` — ⌊k·s⌋ gs у TT 1/3 вне режима постоянного шага.
+        // The gs mode and the rollback `tiling_tt1_spacing` — ⌊k·s⌋ of gs for TT 1/3 outside the
+        // constant spacing mode.
         let floor = self.rollback.tiling_tt1_spacing || self.gs_mode();
         let nested = !self.tilings.is_empty();
-        // Сначала признак ускорения (правило 8, Ж1): число плиток осевой решётки — без
-        // предела, образец считается одним исполнением; предел — только плиткам по одной.
-        // Неосевой образец не подходит — её счёт до остатка (С2 ревью диффа посадки 3).
+        // First the acceleration flag (rule 8, Zh1): the number of tiles of an axis-aligned lattice
+        // — without a limit, the sample is counted as one execution; the limit — only for tiles one
+        // by one. A non-axis-aligned lattice does not fit the sample — it is counted up to the
+        // remainder (S2 of the diff review of part 3).
         let (grid, count) = match grid(tiling, &bounds, remaining, floor, nested) {
             Count::Tiles(grid, count) => (*grid, count),
-            // Сверх предела без полного счёта: нужно не меньше остатка + 1.
+            // Beyond the limit without a full count: at least the remainder + 1 is needed.
             Count::Over => {
                 self.tiles_over(remaining.saturating_add(1));
                 return Some(0);
@@ -805,8 +815,8 @@ impl Device<'_> {
             self.tiles_over(count as u64);
             return Some(0);
         }
-        // Запись `tiling_tt1_spacing`: TT 1/3 вне режима постоянного шага при дробном шаге
-        // на устройстве — постоянный шаг по стандарту там, где gs ставит ⌊k·s⌋.
+        // The record `tiling_tt1_spacing`: TT 1/3 outside the constant spacing mode with a
+        // fractional step on the device — the constant step by the standard where gs places ⌊k·s⌋.
         if count > 0
             && let Grid::Axial { x, y, .. } = &grid
             && [x, y]
@@ -846,9 +856,9 @@ impl Device<'_> {
         if count == 0 {
             return Some(0);
         }
-        // Пиксели плиток по одной — в работу страницы до исполнения (Ср3 ревью диффа
-        // посадки 3): плитка пишет до своей рамки на устройстве, перекрытие (`BBox` больше
-        // шага) множит запись; сверх `Limits::work` — `render.limit` (`work`).
+        // The pixels of tiles one by one — into the page work before execution (Sr3 of the diff
+        // review of part 3): a tile writes up to its frame on the device, an overlap (`BBox` larger
+        // than the step) multiplies the writing; beyond `Limits::work` — `render.limit` (`work`).
         let work = (count as u64).saturating_mul(grid.tile_pixels());
         self.spent.work = self.spent.work.saturating_add(work);
         if self.spent.work > self.limits.work {
@@ -868,8 +878,8 @@ impl Device<'_> {
         {
             self.tiling_note(TILING_STENCIL16_ALPHA);
         }
-        // Под компоновщиком (правило 2): одна неявная группа на область; правила режима gs
-        // и откаты — записи `tiling_overlap_alpha`, `tiling_inherit_alpha`.
+        // Under the compositor (rule 2): one implicit group per region; the gs mode rules and
+        // rollbacks — the records `tiling_overlap_alpha`, `tiling_inherit_alpha`.
         let (mut group, mut per_tile, mut cell_alpha) = (None, None, None);
         if let Some(paint) = pending.paint {
             let gs = self.gs_tiles(tiling, &grid, &paint);
@@ -932,11 +942,11 @@ impl Device<'_> {
         Some(count)
     }
 
-    /// Ускорение растром образца годится по решётке (правило 7): верхний узор без
-    /// компоновщика, ресурсы ячейки без прозрачности, осевая M, плитки — тот же растр со
-    /// сдвигом (обтравка — без клетки решётки), растр образца в пределе
-    /// `Limits::tile_raster`; не откат `tiling_raster_off` и не режим gs. Годится ли запись
-    /// ячейки — после образца ([`Device::tile_leave`]).
+    /// The acceleration by the sample raster fits the lattice (rule 7): the top pattern without a
+    /// compositor, the cell resources without transparency, axis-aligned M, the tiles — the same
+    /// raster with a shift (the clip — without the lattice cell), the sample raster within the
+    /// limit `Limits::tile_raster`; not the rollback `tiling_raster_off` and not the gs mode.
+    /// Whether the cell record fits — after the sample ([`Device::tile_leave`]).
     fn sample_fits(&self, tiling: &Tiling<'_>, grid: &Grid, nested: bool) -> bool {
         if nested
             || self.rollback.tiling_raster_off
@@ -954,14 +964,14 @@ impl Device<'_> {
             return false;
         }
         let planes = self.target.planes() as u64;
-        // Значение (2 байта) и «записано» на плоскость, покрытие — на пиксель образца.
+        // The value (2 bytes) and 'written' per plane, the coverage — per sample pixel.
         let bytes = (x.clip as u64)
             .saturating_mul(y.clip as u64)
             .saturating_mul(planes.saturating_mul(3).saturating_add(1));
         bytes <= self.limits.tile_raster
     }
 
-    /// Отказ предела плиток страницы: нужно ещё `more` плиток сверх истраченных.
+    /// A refusal of the page tile limit: `more` more tiles are needed beyond those spent.
     fn tiles_over(&mut self, more: u64) {
         self.error.get_or_insert(Error::Limit {
             what: "tiles",
@@ -970,24 +980,24 @@ impl Device<'_> {
         });
     }
 
-    /// Ещё плиток ячейки после образца, который не подошёл.
+    /// More cell tiles after a sample that did not fit.
     pub(super) fn tiles_again_answer(&mut self) -> Option<usize> {
         self.tilings.last_mut().and_then(|a| a.again.take())
     }
 
-    /// Что сделал бы gs с плитками этой области под компоновщиком (шаг 0, п. 4) — и
-    /// запоминание `ca`, `CA` первого рисования узором по ключу (узор, M на устройстве).
+    /// What gs would do with the tiles of this region under the compositor (step 0, item 4) — and
+    /// remembering the `ca`, `CA` of the first pattern drawing by key (pattern, M on the device).
     fn gs_tiles(&mut self, tiling: &Tiling<'_>, grid: &Grid, paint: &TilesPaint) -> GsTiles {
         let key = (tiling.pattern.id(), tiling.matrix.gs.map(f32::to_bits));
         let first = *self.tiling_first.entry(key).or_insert(paint.state_alpha);
-        // Маска состояния: gs — одна группа (C127 во всех классах).
+        // State mask: gs — one group (C127 in all classes).
         if paint.mask.is_some() {
             return GsTiles::Same;
         }
-        // Режим наложения не Normal (замер шага 10: Multiply, Screen, Multiply с `ca 0.5`):
-        // класс A с перекрытием — каждая плитка отдельно в режиме рисования (и при `ca` 1);
-        // класс B — ячейка с `ca`, `CA` первого рисования, группа плиток — в режиме Normal;
-        // класс C — не замерен (правила gs нет).
+        // The blend mode is not Normal (measurement of step 10: Multiply, Screen, Multiply with `ca
+        // 0.5`): class A with overlap — each tile separately in the drawing mode (also at `ca` 1);
+        // class B — the cell with the `ca`, `CA` of the first drawing, the tile group — in Normal
+        // mode; class C — not measured (no gs rule).
         if !paint.normal {
             return match tiling.transparency {
                 CellTransparency::None if overlaps(grid, tiling) => GsTiles::PerTile,
@@ -1012,8 +1022,9 @@ impl Device<'_> {
             }
             CellTransparency::Blend => {
                 let cell = (first.0, first.1);
-                // Ячейка с `ca` первого рисования без группы: = одной группе с `ca`
-                // рисования, если плитки не перекрываются, это заливка и `ca` тот же.
+                // The cell with the `ca` of the first drawing without a group: = one group with the
+                // `ca` of the drawing, if the tiles do not overlap, it is a fill and the `ca` is
+                // the same.
                 let same = first.0 == 1.0 && paint.alpha == 1.0
                     || (!tiling.stroke
                         && unit32(first.0) == paint.alpha
@@ -1027,19 +1038,20 @@ impl Device<'_> {
         }
     }
 
-    /// Плитка `index` верхнего узора: CTM ячейки и сдвиг; база плитки — для входа.
+    /// The tile `index` of the top pattern: the cell CTM and the shift; the tile base — for
+    /// entering.
     pub(super) fn tile_at(&mut self, index: usize) -> Option<Tile> {
         let active = self.tilings.last_mut()?;
         let tile = tile_of(active, index);
         if tile.is_none() && index + 1 >= active.count {
-            // Последняя плитка не исполняется: выхода из неё не будет.
+            // The last tile is not executed: there will be no exit from it.
             self.tile_done();
         }
         tile
     }
 
-    /// Вход в плитку: база «область ∩ рамка плитки», сдвиг; области ячейки прошлой плитки,
-    /// не взятые интерпретатором, — из очереди.
+    /// Entry into a tile: the base 'region ∩ tile frame', the shift; the cell regions of the
+    /// previous tile not taken by the interpreter are dropped from the queue.
     pub(super) fn tile_enter(&mut self) {
         let Some(active) = self.tilings.last() else {
             return;
@@ -1057,7 +1069,7 @@ impl Device<'_> {
                 *slot = Some(saved);
             }
         }
-        // Правило режима gs: группа на плитку — в рамке плитки (до её базы).
+        // The gs mode rule: a group per tile — in the tile frame (before its base).
         if let Some(paint) = per_tile
             && let Some((base, _)) = &current
         {
@@ -1078,7 +1090,8 @@ impl Device<'_> {
         self.tiling_queue.truncate(queue);
     }
 
-    /// Выход из плитки `index` из `count`: после последней — база и сдвиг до узора.
+    /// Exit from the tile `index` of `count`: after the last — the base and the shift before the
+    /// pattern.
     pub(super) fn tile_leave(&mut self, index: usize, count: usize) {
         if self.tilings.last().is_some_and(|a| a.probe.is_some()) {
             self.probe_leave();
@@ -1101,9 +1114,9 @@ impl Device<'_> {
         }
     }
 
-    /// Конец образца: запись годится (только множества `put`) и работа периодической
-    /// заливки — в остатке `Limits::work` — команда «периодическая заливка» вместо плиток;
-    /// нет — плитки по одной ответом [`Device::tiles_again`].
+    /// The end of the sample: the record fits (only the sets `put`) and the work of the periodic
+    /// fill — within the remainder of `Limits::work` — the command 'periodic fill' instead of
+    /// tiles; if not — tiles one by one with the answer [`Device::tiles_again`].
     fn probe_leave(&mut self) {
         let Some(active) = self.tilings.last_mut() else {
             return;
@@ -1141,11 +1154,11 @@ impl Device<'_> {
             Area::Runs(runs) => runs.count(),
         };
         let planes = self.target.planes() as u64;
-        // Работа периодической заливки (решение координатора по проверке безопасности,
-        // п. 1) — до постройки и до команды: перебор плиток по осям для начал, затем
-        // пиксели области × плоскости × смещения образца по x × по y (поиск плитки,
-        // нарисованной последней). Сверх остатка `Limits::work` — плитки по одной, где
-        // действует предел `Limits::tiles`.
+        // The work of the periodic fill (coordinator decision on the security check, item 1) —
+        // before the build and before the command: a pass over the tiles along the axes for the
+        // origins, then the pixels of the region × planes × sample offsets in x × in y (the search
+        // for the tile drawn last). Beyond the remainder of `Limits::work` — tiles one by one,
+        // where the limit `Limits::tiles` applies.
         let left = self.limits.work.saturating_sub(self.spent.work);
         let walk = u64::try_from(ks.len())
             .unwrap_or(u64::MAX)
@@ -1154,9 +1167,9 @@ impl Device<'_> {
             self.probe_fallback(probe.fallback);
             return;
         }
-        // Память: растр образца строит каждая полоса — растр × потоки (правило 7); начала
-        // плиток — одни на команду, не больше плиток оси и пикселей рамки области с
-        // обтравкой плитки. В оценке фазы Б — до постройки.
+        // Memory: the sample raster is built by each band — the raster × threads (rule 7); the tile
+        // origins — one set per command, no more than the tiles of an axis and the pixels of the
+        // region frame with the tile clip. In the phase B estimate — before the build.
         let outer = region.outer();
         let most = |len: i64, extent: i32, clip: i64| {
             u64::try_from(
@@ -1170,8 +1183,8 @@ impl Device<'_> {
             .unwrap_or(u64::MAX)
             .saturating_mul(std::mem::size_of::<i64>() as u64)
         };
-        // Строка полосы (`band.rs`, `periodic`): окно начал (24 байта), отсчёт (2) и
-        // «найдено» (1) на пиксель строки области — на поток.
+        // A band row (`band.rs`, `periodic`): the window of origins (24 bytes), the sample (2) and
+        // 'found' (1) per region row pixel — per thread.
         let row = u64::try_from(i64::from(outer.x1) - i64::from(outer.x0))
             .unwrap_or(0)
             .saturating_mul(std::mem::size_of::<(i64, &[i64])>() as u64 + 3);
@@ -1246,9 +1259,9 @@ impl Device<'_> {
         }
     }
 
-    /// Образец не подошёл: плитки по одной ответом [`Device::tiles_again`] — решётка та же,
-    /// число `fallback` уже в остатке `Limits::tiles`; `None` — сверх него: отказ
-    /// `render.limit`.
+    /// The sample did not fit: tiles one by one with the answer [`Device::tiles_again`] — the
+    /// lattice is the same, the number `fallback` is already in the remainder of `Limits::tiles`;
+    /// `None` — beyond it: the refusal `render.limit`.
     fn probe_fallback(&mut self, fallback: Option<usize>) {
         let Some(n) = fallback else {
             let count = match self.tilings.last().map(|a| &a.grid) {
@@ -1261,7 +1274,7 @@ impl Device<'_> {
             self.tiles_over(count);
             return;
         };
-        // Пиксели плиток по одной — в работу страницы (Ср3 ревью диффа посадки 3).
+        // The pixels of tiles one by one — into the page work (Sr3 of the diff review of part 3).
         let Some(work) = self
             .tilings
             .last()
@@ -1318,8 +1331,9 @@ impl Device<'_> {
     }
 }
 
-/// Плитка `index` и её база: у осевой — область ∩ рамка плитки, сдвиг рамки; у неосевой —
-/// область, сдвиг рамки узора (обтравку `BBox` ставит интерпретатор).
+/// The tile `index` and its base: for an axis-aligned one — the region ∩ tile frame, the frame
+/// shift; for a non-axis-aligned one — the region, the shift of the pattern frame (the `BBox` clip
+/// is set by the interpreter).
 fn tile_of(active: &mut Active, index: usize) -> Option<Tile> {
     if index >= active.count {
         return None;
@@ -1328,7 +1342,7 @@ fn tile_of(active: &mut Active, index: usize) -> Option<Tile> {
     if active.probe.is_some()
         && let Grid::Axial { x, y, swap, .. } = &active.grid
     {
-        // Образец: рамка плитки [0, clip) по осям, сдвиг 0.
+        // The sample: the tile frame [0, clip) along the axes, shift 0.
         let ctm = if *swap {
             [0.0, y.scale, x.scale, 0.0, x.origin, y.origin]
         } else {
@@ -1415,14 +1429,14 @@ fn tile_of(active: &mut Active, index: usize) -> Option<Tile> {
     Some(tile)
 }
 
-/// `ca` как его видит компоновщик (`f32`).
+/// `ca` as the compositor sees it (`f32`).
 fn unit32(value: f64) -> f32 {
     value.clamp(0.0, 1.0) as f32
 }
 
-/// Плитки перекрываются на устройстве: у осевой решётки — обтравка плитки длиннее
-/// наименьшего шага хоть по одной оси, где плиток больше одной (клетка решётки не
-/// перекрывается); у неосевой — `BBox` больше шага в пространстве узора.
+/// The tiles overlap on the device: for an axis-aligned lattice — the tile clip is longer than the
+/// smallest step along at least one axis where there is more than one tile (a lattice cell does not
+/// overlap); for a non-axis-aligned one — `BBox` larger than the step in pattern space.
 fn overlaps(grid: &Grid, tiling: &Tiling<'_>) -> bool {
     match grid {
         Grid::Axial { x, y, ks, ls, .. } => [(x, ks), (y, ls)].iter().any(|(axis, line)| {
@@ -1439,9 +1453,9 @@ fn overlaps(grid: &Grid, tiling: &Tiling<'_>) -> bool {
     }
 }
 
-/// Решётка узора над рамкой области `bounds` (в рамке рисования узором) и число плиток.
-/// Неосевая сверх `remaining` — [`Count::Over`]; осевая — без предела (признак ускорения,
-/// правило 8), сверх [`MAX_LINES`] линий — [`Count::Over`].
+/// The pattern lattice over the region frame `bounds` (in the pattern drawing frame) and the number
+/// of tiles. A non-axis-aligned one beyond `remaining` — [`Count::Over`]; an axis-aligned one —
+/// without a limit (the acceleration flag, rule 8), beyond [`MAX_LINES`] lines — [`Count::Over`].
 fn grid(
     tiling: &Tiling<'_>,
     bounds: &PixelRect,
@@ -1473,8 +1487,8 @@ fn grid(
     free(tiling, bounds, remaining).unwrap_or(empty)
 }
 
-/// Осевая M: оси x и y по модели шага 0 (`crate::tiling`); `None` — ячейка ничего не
-/// рисует (нулевой `BBox` или шаг).
+/// Axis-aligned M: the x and y axes by the step 0 model (`crate::tiling`); `None` — the cell draws
+/// nothing (a zero `BBox` or step).
 fn axial(
     tiling: &Tiling<'_>,
     bounds: &PixelRect,
@@ -1485,8 +1499,8 @@ fn axial(
 ) -> Option<Count> {
     let m = tiling.matrix.gs;
     let b = &tiling.bbox;
-    // Ось узора u (`XStep`, ширина `BBox`) и v (`YStep`, высота) — на ось устройства x и
-    // y; при повороте на 90° — наоборот.
+    // The pattern axis u (`XStep`, the width of `BBox`) and v (`YStep`, the height) — onto the
+    // device axes x and y; at a 90° rotation — the other way round.
     let u = |xx: f32, tx: f32| AxisIn {
         xx,
         tx,
@@ -1509,15 +1523,15 @@ fn axial(
     let mode = Mode {
         tiling_type: tiling.tiling_type,
         transparent: tiling.transparency == CellTransparency::Alpha,
-        // Движок по стандарту (табл. 75): постоянный шаг TT 1/3 вне режима; откат и режим
-        // gs — ⌊k·s⌋ gs.
+        // The engine by the standard (Table 75): a constant step of TT 1/3 outside the mode; the
+        // rollback and the gs mode — ⌊k·s⌋ of gs.
         by_standard: !floor,
         nested,
     };
     let constant = tiling::constant(tiling.tiling_type, &xin, &yin);
-    // Пустая ось — ячейка ничего не рисует; решётка дальше 2³¹ px (С1 ревью диффа посадки
-    // 3) — предел без перебора. Обе — до целых начал осей: в режиме постоянного шага они
-    // переполняли `i64` (Н1 повторного ревью).
+    // An empty axis — the cell draws nothing; a lattice beyond 2³¹ px (S1 of the diff review of
+    // part 3) — a limit without enumeration. Both — before the integer origins of the axes: in the
+    // constant spacing mode they overflowed `i64` (N1 of the repeat review).
     if tiling::empty(&xin) || tiling::empty(&yin) {
         return None;
     }
@@ -1526,7 +1540,8 @@ fn axial(
     }
     let x = tiling::axis(&xin, mode, constant)?;
     let y = tiling::axis(&yin, mode, constant)?;
-    // Линий решётки над рамкой: грубо по шагу; сверх [`MAX_LINES`] — предел без перебора.
+    // The lattice lines over the frame: roughly by the step; beyond [`MAX_LINES`] — a limit without
+    // enumeration.
     for (axis, lo, hi) in [(&x, bounds.x0, bounds.x1), (&y, bounds.y0, bounds.y1)] {
         let per = match axis.step {
             tiling::Step::Period(p) => p as f64,
@@ -1566,15 +1581,15 @@ fn axial(
     ))
 }
 
-/// Поворот и наклон (правило 3, последний пункт; порядок — шаг 0, п. 3): плитки, чья
-/// рамка на устройстве (с запасом в пиксель) задевает рамку области; внешний цикл — по i,
-/// если xx ≠ 0 и yy ≠ 0 у M, иначе по j; внешний — в сторону роста x плитки на
-/// устройстве, внутренний — роста y.
+/// Rotation and skew (rule 3, the last item; the order — step 0, item 3): the tiles whose frame on
+/// the device (with a margin of a pixel) touches the region frame; the outer loop — over i, if xx ≠
+/// 0 and yy ≠ 0 in M, otherwise over j; the outer one — in the direction of growth of the x of the
+/// tile on the device, the inner one — of the growth of y.
 ///
-/// Решётка, счёт и порядок — в пространстве устройства (в рамке рисования узором):
-/// матрица узор → устройство — цепочка gs (`Matrix::gs`, начата от матрицы устройства;
-/// ею же рисуется ячейка плитки), а не точная `Matrix::exact` — та начата от
-/// пользовательского пространства страницы, и счёт плиток рос бы как dpi².
+/// The lattice, the count and the order are in device space (in the pattern drawing frame): the
+/// matrix pattern → device is the gs chain (`Matrix::gs`, started from the device matrix; the tile
+/// cell is drawn with it too), not the exact `Matrix::exact` — that one is started from the user
+/// space of the page, and the tile count would grow as dpi².
 fn free(tiling: &Tiling<'_>, bounds: &PixelRect, remaining: u64) -> Option<Count> {
     let [a, b, c, d, e, f] = tiling.matrix.gs.map(f64::from);
     let bb = &tiling.bbox;
@@ -1597,8 +1612,8 @@ fn free(tiling: &Tiling<'_>, bounds: &PixelRect, remaining: u64) -> Option<Count
     }
     let side = |lo: f64, hi: f64| (hi.ceil() - lo.floor() + 1.0).min(u64::MAX as f64) as u64;
     let pixels = side(bx0, bx1).saturating_mul(side(by0, by1));
-    // Сдвиг плитки (i, j) на устройстве — i·u + j·v; плитка задевает рамку, если сдвиг —
-    // в открытом прямоугольнике q.
+    // The shift of the tile (i, j) on the device — i·u + j·v; the tile touches the frame if the
+    // shift is in the open rectangle q.
     let u = (tiling.xstep * a, tiling.xstep * b);
     let v = (tiling.ystep * c, tiling.ystep * d);
     let q = (
@@ -1631,7 +1646,7 @@ fn free(tiling: &Tiling<'_>, bounds: &PixelRect, remaining: u64) -> Option<Count
         current: None,
         next: 0,
     };
-    // Счёт плиток — проходом по столбцам без хранения; сверх `remaining` — предел.
+    // The tile count — by a pass over the columns without storing; beyond `remaining` — a limit.
     let mut count: u64 = 0;
     for n in 0..=(walk.hi - walk.lo) {
         let Some((_, inner)) = (match walk.column(n) {
@@ -1659,10 +1674,10 @@ fn free(tiling: &Tiling<'_>, bounds: &PixelRect, remaining: u64) -> Option<Count
     ))
 }
 
-/// Столбец длиннее [`MAX_LINES`]: предел без перебора.
+/// A column longer than [`MAX_LINES`]: a limit without enumeration.
 struct Over;
 
-/// Внутренние номера w столбца `outer`: outer·o + w·w' — в открытом прямоугольнике q.
+/// The inner numbers w of the column `outer`: outer·o + w·w' — in the open rectangle q.
 fn inner_range(
     outer: f64,
     o: (f64, f64),
@@ -1696,7 +1711,7 @@ fn inner_range(
     Ok(Some((first as i64, last as i64)))
 }
 
-/// `value < limit`; `NaN` — нет (решётка без конечных чисел — предел или пусто).
+/// `value < limit`; `NaN` — no (a lattice without finite numbers — a limit or empty).
 fn below(value: f64, limit: f64) -> bool {
     value.partial_cmp(&limit) == Some(std::cmp::Ordering::Less)
 }

@@ -149,7 +149,9 @@ Every raster device of the command line draws pages with this renderer
   alternate colour space: `tiff32nc`, `tiff64nc` (16 bits), `pamcmyk32` and `jpegcmyk`.
 - Downscaling: the page rendered at `-r` and each block of N × N pixels reduced to one,
   plates and composite (`-dDownScaleFactor=N`, N from 1 to 8, on `tiffsep`,
-  `tiffscaled32`, `psdcmyk` and `psdcmyk16`; `jpegcmyk` takes only 1); in the Rust API —
+  `tiffscaled32`, `psdcmyk` and `psdcmyk16`; `jpegcmyk` takes only 1), and the pixels of
+  the RGB and gray devices `tiffscaled24` and `tiffscaled8`, and summed before the error
+  diffusion on `tiffscaled`, `pngmonod` and `tiffscaled4`; in the Rust API —
   the `downscale` field of the separation options, where the JPEG composite above N = 1
   is not compared with Ghostscript.
 - Resolution per axis and fractional (`-r150x300`, `-r100.5`), a fixed canvas (`-g`,
@@ -178,8 +180,10 @@ Every raster device of the command line draws pages with this renderer
   codes; devices `nullpage`, `pdfwrite` (joining inputs, page selection, page boxes,
   `-dNoUserUnit`), `tiffsep`, `tiff32nc`, `tiffscaled32`, `tiff64nc`, `pamcmyk32`,
   `psdcmyk`, `psdcmyk16`, `jpegcmyk`, `inkcov` and `ink_cov` (`-dUsePDFX3Profile`); the
-  print proof on RGB and gray devices with `-difPDFProof`, and output in the device
-  colour space without it; its own version and help; the [diagnostic codes](codes.md).
+  1-bit devices `tiffsep1`, `tiffscaled4`, `pbmraw`, `pngmono`, `pngmonod` and
+  `tiffscaled` (the default screen or the error diffusion of the 8-bit image); the
+  print proof on RGB and gray devices (among them `tiffscaled24` and `tiffscaled8`) with
+  `-difPDFProof`, and output in the device colour space without it; its own version and help; the [diagnostic codes](codes.md).
 - Whole-document changes of the kind Ghostscript's `pdfwrite` makes:
   - downsampling and recompressing images (`ifpdf-downsample`); on the command line the
     `pdfwrite` switches `-dDownsample*Images`, `-d*ImageResolution` and the image
@@ -222,8 +226,12 @@ Every raster device of the command line draws pages with this renderer
   device-independent colour (`-sColorConversionStrategy=UseDeviceIndependentColor` and
   `=sRGB` are refused with `switch.unsupported`).
 
-**Not yet.** The `txtwrite` device (text extraction) is refused with
-`device.unsupported`.
+**Text extraction.** The `txtwrite` device writes the text of the selected pages, as
+Ghostscript does, in the format of `-dTextFormat`: 0 and 1 XML with the positions of
+strings and characters (1 grouped into blocks), 2 UTF-16LE text, 3 UTF-8 text (the
+default) laid out in lines, 4 XML with per-character attributes. The Unicode of a glyph
+comes from the font's `/ToUnicode`, then the glyph name or the CJK collection, then the
+character code (ISO 32000-2, 9.10.2); positions follow `-r` and the page box switches.
 
 ## Editing
 

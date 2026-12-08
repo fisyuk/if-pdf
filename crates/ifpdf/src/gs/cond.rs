@@ -53,7 +53,7 @@ pub fn printed(
     Ok(None)
 }
 
-/// Словарь по объекту, прямому или косвенному.
+/// A dictionary by object, direct or indirect.
 fn dict(doc: &Document, object: Option<&Object>) -> Option<ifpdf_model::Dict> {
     match object? {
         Object::Dict(d) => Some(d.clone()),
@@ -62,7 +62,7 @@ fn dict(doc: &Document, object: Option<&Object>) -> Option<ifpdf_model::Dict> {
     }
 }
 
-/// В `/OCProperties /D` есть непустой `/AS`.
+/// `/OCProperties /D` has a non-empty `/AS`.
 fn d_has_as(doc: &Document) -> bool {
     let Some(d) =
         dict(doc, doc.catalog().get(b"OCProperties")).and_then(|oc| dict(doc, oc.get(b"D")))
@@ -88,15 +88,17 @@ fn on(ranges: &[[u32; 2]], pages: &[u32]) -> Option<u32> {
         .find(|p| ranges.iter().any(|[a, b]| (*a..=*b).contains(p)))
 }
 
-fn facts(doc: &Document) -> Result<ifpdf_info::Data, CliError> {
+/// The file information of one input for the font and spot conditions: one full `ifpdf-info`
+/// pass. `exec::checks` computes it once per input and passes it to [`fonts`] and [`spots`].
+pub fn facts(doc: &Document) -> Result<ifpdf_info::Data, CliError> {
     ifpdf_info::info(doc, &ifpdf_info::Limits::default())
         .map(|r| r.data)
         .map_err(model)
 }
 
 /// Substitution fonts: the first non-embedded font of the selected pages (R5).
-pub fn fonts(doc: &Document, pages: &[u32]) -> Result<Option<String>, CliError> {
-    Ok(facts(doc)?.fonts.iter().find_map(|f| {
+pub fn fonts(data: &ifpdf_info::Data, pages: &[u32]) -> Option<String> {
+    data.fonts.iter().find_map(|f| {
         let page = on(&f.pages, pages)?;
         (!f.embedded).then(|| {
             format!(
@@ -104,13 +106,12 @@ pub fn fonts(doc: &Document, pages: &[u32]) -> Result<Option<String>, CliError> 
                 f.name.as_deref().unwrap_or("?")
             )
         })
-    }))
+    })
 }
 
 /// `-dMaxSpots=N`: the first selected page with more than N spot inks (R5; per page —
 /// §3 C).
-pub fn spots(doc: &Document, pages: &[u32], max: i64) -> Result<Option<String>, CliError> {
-    let data = facts(doc)?;
+pub fn spots(data: &ifpdf_info::Data, pages: &[u32], max: i64) -> Option<String> {
     for &page in pages {
         let n = data
             .inks
@@ -123,12 +124,12 @@ pub fn spots(doc: &Document, pages: &[u32], max: i64) -> Result<Option<String>, 
             })
             .count();
         if i64::try_from(n).unwrap_or(i64::MAX) > max {
-            return Ok(Some(format!(
+            return Some(format!(
                 "page {page} has {n} spot colours, more than MaxSpots={max}"
-            )));
+            ));
         }
     }
-    Ok(None)
+    None
 }
 
 /// The number of the output intent by the keys (measurement P3, P3-A): `-dUsePDFX3Profile` and `=0`
@@ -193,7 +194,7 @@ pub fn icc_space(head: &[u8]) -> Option<&[u8]> {
 /// The profile of the chosen output intent: whether it is CMYK, and the ICC bytes.
 pub type IntentProfile = (bool, Arc<[u8]>);
 
-/// Предел распаковки профиля output intent — как у `ifpdf-info` (64 МиБ).
+/// Inflate limit of the output intent profile — as in `ifpdf-info` (64 MiB).
 const PROFILE_BUDGET: usize = 64 << 20;
 
 /// `-dUsePDFX3Profile`: the reason for refusal (R5; measurement P3, P3-A). The chosen profile is
@@ -264,7 +265,7 @@ pub fn halftone(doc: &Document, pages: &[u32]) -> Result<Option<String>, CliErro
     Ok(None)
 }
 
-/// Значение ключа словаря `value`: ссылка разыменовывается.
+/// The value of dictionary key `value`: a reference is dereferenced.
 fn child(
     doc: &Document,
     value: &ifpdf_model::Value,
@@ -277,17 +278,17 @@ fn child(
     }
 }
 
-/// Узел обхода `halftone`: ресурсы, форма (узор, вид аннотации, группа мягкой маски) или
-/// словарь `ExtGState`.
+/// A node of the `halftone` walk: resources, a form (pattern, annotation appearance, soft mask
+/// group) or an `ExtGState` dictionary.
 enum Node<'a> {
     Resources(ifpdf_model::Resources<'a>),
     Form(ifpdf_model::Value),
     State(ifpdf_model::Value),
 }
 
-/// `/HT` в `ExtGState` ресурсов `start` и вложенных форм, узоров и мягких масок. Глубина
-/// узла — число форм над ним; глубже предела — `pdf.limit`. `seen` — держатели уже
-/// пройденных ресурсов (циклы и повторы).
+/// `/HT` in the `ExtGState` of the resources `start` and of nested forms, patterns and soft masks.
+/// The depth of a node is the number of forms above it; deeper than the limit — `pdf.limit`. `seen`
+/// — holders of the already walked resources (cycles and repeats).
 fn has_ht<'a>(
     doc: &'a Document,
     start: Node<'a>,

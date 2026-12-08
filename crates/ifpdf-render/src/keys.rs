@@ -1,5 +1,5 @@
-//! Printer's keys of a render: options outside ISO 32000-2, all off by default (brief
-//! S1-78-P3, п. 9).
+//! Printer's keys of a render: options outside ISO 32000-2, all off by default (brief S1-78-P3,
+//! item 9).
 
 /// Keys of a render. The default changes nothing: the plates are the bytes of a render
 /// without keys.

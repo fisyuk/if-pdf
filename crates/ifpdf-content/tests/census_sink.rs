@@ -1,10 +1,10 @@
-//! A2 брифа S1-9: перепись (`census`) против полного прогона (`run`). Приёмник собирает
-//! набор кортежей событий рисования — контекст (корень `page` или `annotation`, внутри
-//! группы мягкой маски — `smask`), вид рисования, `visible`, «внутри глифа Type 3,
-//! показанного в `Tr 3`/`Tr 7`», цвета по Р5 (семейство с `/N` у ICCBased и базой Indexed
-//! и Pattern, имена Separation и DeviceN), объект изображения и шрифта. Наборы `census`
-//! и `run` равны; `census` без приёмника даёт краски `inks`, а признаки, предупреждения и
-//! починки как множества — между `inks` и `run` (Р2).
+//! A2 of brief S1-9: the census (`census`) against a full run (`run`). The sink collects a set of
+//! tuples of drawing events: the context (the root `page` or `annotation`, inside a soft mask group
+//! `smask`), the kind of drawing, `visible`, 'inside a Type 3 glyph shown in `Tr 3`/`Tr 7`', the
+//! colours by R5 (the family with `/N` for ICCBased and for the Indexed and Pattern base, the
+//! Separation and DeviceN names), the image and font object. The `census` and `run` sets are equal;
+//! `census` without a sink gives the colourants of `inks`, and the features, warnings and repairs
+//! as sets lie between `inks` and `run` (R2).
 mod common;
 
 use std::collections::BTreeSet;
@@ -17,8 +17,8 @@ use ifpdf_content::{
 };
 use ifpdf_model::{Name, Value};
 
-/// Кортеж события: контекст, вид, `visible`, внутри скрытого глифа, цвета по Р5,
-/// изображение, шрифт.
+/// An event tuple: the context, the kind, `visible`, inside a hidden glyph, the colours by R5, the
+/// image, the font.
 type Tuple = (
     &'static str,
     String,
@@ -29,7 +29,7 @@ type Tuple = (
     Option<String>,
 );
 
-/// Запись стека областей приёмника.
+/// An entry of the sink region stack.
 #[derive(Clone, Copy, PartialEq)]
 enum Tag {
     Annotation,
@@ -48,7 +48,7 @@ fn name(name: &Name) -> String {
     String::from_utf8_lossy(name.as_bytes()).into_owned()
 }
 
-/// Семейство по Р5 с `/N`, базой и именами.
+/// A family by R5 with `/N`, the base and the names.
 fn family(space: &ColorSpace) -> String {
     match space {
         ColorSpace::Indexed { base, .. } => format!("Indexed/{}", family(base)),
@@ -65,8 +65,8 @@ fn family(space: &ColorSpace) -> String {
     }
 }
 
-/// Цвет заливки или обводки по Р5: шейдинг — его пространство, неокрашенный плиточный —
-/// база, окрашенный плиточный — ничего.
+/// The fill or stroke colour by R5: a shading is its space, an uncoloured tiling pattern is the
+/// base, a coloured tiling pattern is nothing.
 fn color(color: &Color<'_>) -> Option<String> {
     match &color.pattern {
         Some(pattern) => match &pattern.shading {
@@ -158,8 +158,8 @@ impl Sink for Set {
     }
 }
 
-/// Предупреждения без чисел сводных записей: «— ещё таких случаев: N» отрезается,
-/// сводные записи сверх `Limits::warnings` не входят (Р2).
+/// Warnings without the numbers of the summary entries: '(more such cases: N)' is cut off, the
+/// summary entries beyond `Limits::warnings` do not count (R2).
 fn notes(outcome: &Outcome) -> BTreeSet<(&'static str, String)> {
     outcome
         .warnings
@@ -176,8 +176,8 @@ fn notes(outcome: &Outcome) -> BTreeSet<(&'static str, String)> {
         .collect()
 }
 
-/// Расхождения переписи с `run` и `inks` на всех страницах файла; `Ok(false)` — `run`
-/// отказал, сравнения нет.
+/// The differences of the census from `run` and `inks` on all pages of the file; `Ok(false)`: `run`
+/// refused, no comparison.
 fn compare(bytes: &[u8]) -> Result<bool, String> {
     let doc = open(bytes);
     let Ok(read) = Interpreter::new(&doc, Options::default()) else {
@@ -196,12 +196,12 @@ fn compare(bytes: &[u8]) -> Result<bool, String> {
         let mut census = Set::default();
         let counted = it
             .census(&page, &mut census)
-            .map_err(|error| format!("стр. {number}: census отказал: {error}"))?;
+            .map_err(|error| format!("page {number}: census refused: {error}"))?;
         if full.seen != census.seen {
             let lost: Vec<_> = full.seen.difference(&census.seen).collect();
             let extra: Vec<_> = census.seen.difference(&full.seen).collect();
             return Err(format!(
-                "стр. {number}: наборы расходятся; нет в census: {lost:?}; лишнее: {extra:?}"
+                "page {number}: the sets differ; not in census: {lost:?}; extra: {extra:?}"
             ));
         }
         let bare = it
@@ -209,17 +209,19 @@ fn compare(bytes: &[u8]) -> Result<bool, String> {
             .map_err(|error| format!("стр. {number}: census без приёмника: {error}"))?;
         let inks = it
             .inks(&page)
-            .map_err(|error| format!("стр. {number}: inks отказал: {error}"))?;
+            .map_err(|error| format!("page {number}: inks refused: {error}"))?;
         if bare.inks != inks.inks || counted.inks != inks.inks {
-            return Err(format!("стр. {number}: краски census ≠ inks"));
+            return Err(format!("page {number}: census inks ≠ inks"));
         }
         if !(inks.features.is_subset(&bare.features) && bare.features.is_subset(&run.features)) {
-            return Err(format!("стр. {number}: признаки не между inks и run"));
+            return Err(format!(
+                "page {number}: the features are not between inks and run"
+            ));
         }
         let (a, b, c) = (notes(&inks), notes(&bare), notes(&run));
         if !(a.is_subset(&b) && b.is_subset(&c)) {
             return Err(format!(
-                "стр. {number}: предупреждения не между inks и run: inks − census {:?}; census − run {:?}",
+                "page {number}: the warnings are not between inks and run: inks − census {:?}; census − run {:?}",
                 a.difference(&b).collect::<Vec<_>>(),
                 b.difference(&c).collect::<Vec<_>>()
             ));
@@ -231,29 +233,29 @@ fn compare(bytes: &[u8]) -> Result<bool, String> {
 
 fn check(name: &str, bytes: &[u8]) {
     match compare(bytes) {
-        Ok(compared) => assert!(compared, "{name}: сравнения не было"),
+        Ok(compared) => assert!(compared, "{name}: there was no comparison"),
         Err(problem) => panic!("{name}: {problem}"),
     }
 }
 
-/// Набор событий `run` первой страницы.
+/// The set of `run` events of the first page.
 fn run_set(bytes: &[u8]) -> BTreeSet<Tuple> {
     let doc = open(bytes);
     let it = Interpreter::new(&doc, Options::default())
-        .expect("слои")
+        .expect("layers")
         .value;
-    let page = doc.page(1).expect("страница").expect("страница");
+    let page = doc.page(1).expect("page").expect("page");
     let mut set = Set::default();
     it.run(&page, &mut set).expect("run");
     set.seen
 }
 
-/// Форма F (объект 10) со своими пустыми ресурсами: рисует унаследованным цветом.
+/// Form F (object 10) with its own empty resources: draws with the inherited colour.
 fn inheriting() -> Vec<u8> {
     form(b"0 0 10 10 re f", Some(b"<<>>"), b"")
 }
 
-/// Шрифт Type 3 (объект 14) с глифом `a` (объект 15, код 97) и ресурсами `resources`.
+/// A Type 3 font (object 14) with the glyph `a` (object 15, code 97) and the resources `resources`.
 fn type3(resources: &[u8], glyph: &[u8]) -> Vec<(u32, Vec<u8>)> {
     let mut font = b"<</Type /Font /Subtype /Type3 /FontBBox [0 0 10 10] /FontMatrix [0.1 0 0 0.1 0 0] /CharProcs <</a 15 0 R>> /Encoding <</Differences [97 /a]>> /FirstChar 97 /LastChar 97 /Widths [10] /Resources ".to_vec();
     font.extend_from_slice(resources);
@@ -261,12 +263,13 @@ fn type3(resources: &[u8], glyph: &[u8]) -> Vec<(u32, Vec<u8>)> {
     vec![(14, font), (15, stream(b"", glyph))]
 }
 
-/// Печатная аннотация (объект 7) с видом — объектом 11.
+/// A printed annotation (object 7) with an appearance, object 11.
 const ANNOT: &[u8] = b" /Annots [7 0 R]";
 const ANNOT_OBJ: &[u8] =
     b"<</Type /Annot /Subtype /Square /Rect [100 0 150 50] /F 4 /AP <</N 11 0 R>>>>";
 
-/// K1–K6 ревью 2026-11-30 и прочие случаи перехода цвета, корня и глифа через повтор.
+/// K1–K6 of the review of 2026-11-30 and other cases of a colour, root and glyph passing through a
+/// repeat.
 fn k_cases() -> Vec<(&'static str, Vec<u8>)> {
     let icc = |n: u32| stream(format!("/N {n}").as_bytes(), b"x");
     let mask_gs = b"/ExtGState <</GS <</SMask <</S /Luminosity /G 12 0 R>>>>>>";
@@ -483,7 +486,7 @@ fn k_cases_census_equals_run() {
     }
 }
 
-/// Случаи K1–K3, K5, K6 различаются в `run`: без поля ключа перепись их теряла бы.
+/// The cases K1–K3, K5, K6 differ in `run`: without the key field the census would lose them.
 #[test]
 fn k_cases_differ_in_run() {
     let cases = k_cases();
@@ -491,7 +494,7 @@ fn k_cases_differ_in_run() {
         let (_, bytes) = cases
             .iter()
             .find(|(name, _)| name.starts_with(prefix))
-            .expect("случай");
+            .expect("case");
         run_set(bytes)
     };
     let has = |set: &BTreeSet<Tuple>, context: &str, color: &str| {
@@ -526,10 +529,10 @@ fn table_cases_census_equals_run() {
         }
     }
     println!(
-        "A2: строк таблиц сравнено {compared}, без сравнения (run отказал) {}: {refused:?}",
+        "A2: table rows compared {compared}, without a comparison (run refused) {}: {refused:?}",
         refused.len()
     );
-    assert!(compared > 300, "сравнено {compared}");
+    assert!(compared > 300, "compared {compared}");
 }
 
 #[test]

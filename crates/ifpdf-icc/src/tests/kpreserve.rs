@@ -1,6 +1,6 @@
-//! Связи с сохранением чёрного (бриф S1-54 Ч1а, «Проверки», фасад). Ожидания —
-//! `kpreserve.tsv`: lcms2 2.19.1 Homebrew через ctypes, независимо от вложенной
-//! (`docs/tasks/S1-54/method/s154_lcms_kpreserve.py`, шаг 0).
+//! Links with black preservation (brief S1-54 Ch1a, 'Checks', facade). The expectations —
+//! `kpreserve.tsv`: lcms2 2.19.1 Homebrew via ctypes, independent of the bundled one
+//! (`docs/tasks/S1-54/method/s154_lcms_kpreserve.py`, step 0).
 
 use std::path::Path;
 
@@ -11,7 +11,7 @@ use crate::{
 
 const TABLE: &str = include_str!("kpreserve.tsv");
 
-/// `<CGATS>` — профиль `scnr` с одной `A2B0` (только источник), фикстура `ifpdf-color`.
+/// `<CGATS>` — a `scnr` profile with one `A2B0` (source only), the fixture of `ifpdf-color`.
 fn cgats() -> Profile {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../ifpdf-color/tests/fixtures/CGATS001Compat-v2-micro.icc");
@@ -19,7 +19,7 @@ fn cgats() -> Profile {
     Profile::from_bytes(&bytes, &Limits::default()).unwrap()
 }
 
-/// `<PSO>` с классом `class` в байтах 12–15 заголовка (§7).
+/// `<PSO>` with the class `class` in header bytes 12–15 (§7).
 fn pso_as(class: &[u8; 4]) -> Profile {
     let mut bytes = fixture("PSO_Uncoated_ISO12647_bas.ICC");
     bytes[12..16].copy_from_slice(class);
@@ -34,7 +34,7 @@ fn options(intent: Intent, bpc: bool) -> Options {
     }
 }
 
-/// Код намерения lcms2 10–15 → намерение и режим; прочие коды — `None`.
+/// The lcms2 intent code 10–15 → an intent and a mode; the other codes — `None`.
 fn intent_of(code: u32) -> Option<(Intent, BlackPreservation)> {
     let mode = match code {
         10..=12 => BlackPreservation::KOnly,
@@ -55,13 +55,13 @@ fn apply(link: &Transform, input: &[u16]) -> Vec<u16> {
     out
 }
 
-/// Коды 10–15 × BPC вкл./выкл., `<CGATS>` → `<ISO>`: выход — константы скрипта (u16, ±0),
-/// режим связи — `Some`.
+/// Codes 10–15 × BPC on/off, `<CGATS>` → `<ISO>`: the output — the script constants (u16, ±0), the
+/// link mode is `Some`.
 #[test]
 fn modes_match_lcms_table() {
     let (src, dst) = (cgats(), profile(FOGRA39));
     let mut rows = 0;
-    // Связь — одна на код и BPC: строки таблицы идут подряд по ним.
+    // One link per code and BPC: the table rows go in a row by them.
     let mut built: Option<((u32, bool), Transform)> = None;
     for line in TABLE.lines().filter(|l| !l.starts_with('#')) {
         let v: Vec<u32> = line.split('\t').map(|x| x.parse().unwrap()).collect();
@@ -91,7 +91,7 @@ fn modes_match_lcms_table() {
         assert_eq!(
             apply(link, &input),
             expected,
-            "код {} BPC {bpc}: {line}",
+            "code {} BPC {bpc}: {line}",
             v[0]
         );
         rows += 1;
@@ -99,7 +99,7 @@ fn modes_match_lcms_table() {
     assert_eq!(rows, 6 * 2 * 8);
 }
 
-/// Обычный путь — ровно `Transform::new`, режим `None`.
+/// The ordinary path — exactly `Transform::new`, the mode `None`.
 #[test]
 fn ordinary_path_equals_new() {
     let cases: [(&str, Profile, Model, Profile, Model, Intent); 7] = [
@@ -160,7 +160,7 @@ fn ordinary_path_equals_new() {
             Intent::RelativeColorimetric,
         ),
     ];
-    // Входы: `0 0 0 1` и `0.5 0.3 0.2 0.1` (u = ⌊c·65535⌋), у моделей короче — начало.
+    // Inputs: `0 0 0 1` and `0.5 0.3 0.2 0.1` (u = ⌊c·65535⌋), for shorter models — the beginning.
     let inputs: [[u16; 4]; 2] = [[0, 0, 0, 65535], [32767, 19660, 13107, 6553]];
     for (name, src, src_model, dst, dst_model, intent) in &cases {
         for bpc in [true, false] {
@@ -200,8 +200,8 @@ fn ordinary_path_equals_new() {
     }
 }
 
-/// Наименьший бюджет, при котором `build` строится (двоичный поиск; память контекста
-/// растёт с построением, исход монотонен по бюджету).
+/// The smallest budget at which `build` is built (binary search; the context memory grows with the
+/// build, the outcome is monotonic in the budget).
 fn threshold(build: impl Fn(&Limits) -> Result<Transform, crate::Error>) -> usize {
     let (mut lo, mut hi) = (1usize, 32 << 20);
     assert!(
@@ -227,8 +227,9 @@ fn threshold(build: impl Fn(&Limits) -> Result<Transform, crate::Error>) -> usiz
     lo
 }
 
-/// Отказ памяти у связи с режимом — `Limit`, без перехода на обычную связь: бюджет между
-/// порогом `Transform::new` и порогом связи с режимом (коды 11, 14; `<CGATS>` → `<ISO>`).
+/// A memory refusal of a link with a mode — `Limit`, with no fall back to the ordinary link: a
+/// budget between the threshold of `Transform::new` and the threshold of the link with a mode
+/// (codes 11, 14; `<CGATS>` → `<ISO>`).
 #[test]
 fn limit_is_error_not_fallback() {
     let (src, dst) = (cgats(), profile(FOGRA39));
@@ -239,8 +240,8 @@ fn limit_is_error_not_fallback() {
             Transform::new_preserving_black(&src, Model::Cmyk, &dst, Model::Cmyk, &options, mode, l)
         };
         let own = threshold(build);
-        eprintln!("порог: Transform::new {plain}, {mode:?} {own}");
-        assert!(own > plain, "{mode:?}: окна нет ({own} ≤ {plain})");
+        eprintln!("threshold: Transform::new {plain}, {mode:?} {own}");
+        assert!(own > plain, "{mode:?}: no window ({own} ≤ {plain})");
         let limits = Limits {
             max_memory: plain,
             ..Limits::default()
@@ -259,7 +260,7 @@ fn side(p: &Profile) -> ffi::Side<'_> {
     }
 }
 
-/// Шим принимает коды 0–3 и 10–15; 4, 9, 16 — неверный вызов.
+/// The shim accepts codes 0–3 and 10–15; 4, 9, 16 — a wrong call.
 #[test]
 fn shim_rejects_other_codes() {
     let (src, dst) = (cgats(), profile(FOGRA39));

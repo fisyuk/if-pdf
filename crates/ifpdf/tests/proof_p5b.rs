@@ -1,6 +1,6 @@
-//! П5б: цветопроба `-difPDFProof` на `jpeg`, `tiff24nc`, `pnggray`, `jpeggray`, `tiffgray`
-//! (бриф S1-47, П5б: К8-П5б, DQT, К5, классы п. 6 и `-dJPEGQ`, действие ключей). Выход
-//! сверяется с цепочкой API `ifpdf_preview` в том же запуске.
+//! P5b: the `-difPDFProof` colour proof on `jpeg`, `tiff24nc`, `pnggray`, `jpeggray`, `tiffgray`
+//! (brief S1-47, P5b: K8-P5b, DQT, K5, the classes of item 6 and `-dJPEGQ`, the action of keys).
+//! The output is checked against the `ifpdf_preview` API chain in the same run.
 mod common;
 
 use std::path::Path;
@@ -54,8 +54,8 @@ fn ext(device: &str) -> &'static str {
     }
 }
 
-/// Страница 72 × 36 pt: заливки CMYK, плашка, DeviceRGB, DeviceGray и наклонная кромка.
-/// `catalog` — прочее каталога, `more` — объекты с номера 5.
+/// A 72 × 36 pt page: CMYK fills, a spot ink, DeviceRGB, DeviceGray and a slanted edge.
+/// `catalog` is the rest of the catalog, `more` — objects from number 5.
 fn mixed(catalog: &str, more: &[String]) -> Vec<u8> {
     let mut objs = vec![
         format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
@@ -70,7 +70,7 @@ fn mixed(catalog: &str, more: &[String]) -> Vec<u8> {
     raw_pdf(&objs)
 }
 
-/// Тот же рисунок с output intent `/GTS_PDFX`: профиль `profile` (N компонент).
+/// The same drawing with the output intent `/GTS_PDFX`: the profile `profile` (N components).
 fn with_intent(profile: &str, n: u32) -> Vec<u8> {
     let bytes = std::fs::read(profile).unwrap();
     let hex: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
@@ -83,7 +83,7 @@ fn with_intent(profile: &str, n: u32) -> Vec<u8> {
     )
 }
 
-/// Набор с заменой слотов: `None` — встроенный.
+/// A set with slot replacement: `None` — built-in.
 fn set(rgb: Option<&str>, cmyk_and_output: Option<&str>) -> Profiles {
     let b = Profiles::default();
     let b = b.bytes();
@@ -101,8 +101,8 @@ fn set(rgb: Option<&str>, cmyk_and_output: Option<&str>) -> Profiles {
     )
 }
 
-/// Цепочка API (бриф П5б, К8): `preview_max_k` с опциями П5а → серая цветопроба (серые) →
-/// файл плоского изображения с тем же dpi, качеством, сжатием и профилем.
+/// The API chain (brief P5b, K8): `preview_max_k` with the P5a options → gray proof (gray) →
+/// a flat image file with the same dpi, quality, compression and profile.
 fn chain(
     pdf: &[u8],
     device: &str,
@@ -164,7 +164,7 @@ fn chain(
     }
 }
 
-/// Файл CLI с ключами `extra` на `device`, вход `input`.
+/// The CLI file with the keys `extra` on `device`, the input `input`.
 fn file(d: &Path, device: &str, extra: &[&str], input: &str) -> Vec<u8> {
     let out = format!("c.{}", ext(device));
     let dev = format!("-sDEVICE={device}");
@@ -176,8 +176,8 @@ fn file(d: &Path, device: &str, extra: &[&str], input: &str) -> Vec<u8> {
     std::fs::read(d.join(&out)).unwrap()
 }
 
-/// К8-П5б: на пяти устройствах файл CLI побайтно равен цепочке API — 72 dpi без ключей и
-/// 150 dpi со сглаживанием 4, `-dJPEGQ=50` у JPEG, `-sCompression=lzw` у TIFF.
+/// K8-P5b: on five devices the CLI file is byte-equal to the API chain — 72 dpi without keys and
+/// 150 dpi with antialiasing 4, `-dJPEGQ=50` for JPEG, `-sCompression=lzw` for TIFF.
 #[test]
 fn k8_cli_equals_api_chain() {
     let d = dir("p5b_k8");
@@ -219,24 +219,24 @@ fn k8_cli_equals_api_chain() {
     }
 }
 
-/// Первые четыре числа таблицы квантования 0 (ITU-T T.81, B.2.4.1: порядок зигзага).
+/// The first four numbers of quantization table 0 (ITU-T T.81, B.2.4.1: zigzag order).
 fn dqt0(jpeg: &[u8]) -> [u8; 4] {
     let mut at = 2;
     loop {
-        assert_eq!(jpeg[at], 0xFF, "маркер на {at}");
+        assert_eq!(jpeg[at], 0xFF, "marker at {at}");
         let marker = jpeg[at + 1];
         let len = usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
         if marker == 0xDB {
-            assert_eq!(jpeg[at + 4], 0, "8 бит, таблица 0");
+            assert_eq!(jpeg[at + 4], 0, "8 bit, table 0");
             return jpeg[at + 5..at + 9].try_into().unwrap();
         }
-        assert_ne!(marker, 0xDA, "DQT до SOS");
+        assert_ne!(marker, 0xDA, "DQT before SOS");
         at += 2 + len;
     }
 }
 
-/// DQT по `-dJPEGQ` на `jpeg` и `jpeggray` (замер А): без ключа, `=75`, `=0` — 8, 6, 6, 7;
-/// `=50` — 16, 11, 12, 14; `=100` — 1, 1, 1, 1.
+/// DQT by `-dJPEGQ` on `jpeg` and `jpeggray` (measurement A): without a key, `=75`, `=0` — 8, 6, 6,
+/// 7; `=50` — 16, 11, 12, 14; `=100` — 1, 1, 1, 1.
 #[test]
 fn jpegq_reaches_the_quantization_table() {
     let d = dir("p5b_dqt");
@@ -255,7 +255,7 @@ fn jpegq_reaches_the_quantization_table() {
     }
 }
 
-/// Значение 16-битного тега первого IFD классического TIFF `II`.
+/// The value of a 16-bit tag of the first IFD of a classic `II` TIFF.
 fn tag(tiff: &[u8], wanted: u16) -> Option<u16> {
     let u16_at = |at: usize| u16::from_le_bytes([tiff[at], tiff[at + 1]]);
     let ifd = u32::from_le_bytes(tiff[4..8].try_into().unwrap()) as usize;
@@ -265,7 +265,7 @@ fn tag(tiff: &[u8], wanted: u16) -> Option<u16> {
         .map(|e| u16_at(e + 8))
 }
 
-/// Три страницы: `-o s%d` и `-o s` (подряд), stdout (`-q -o -`) — то же подряд и только оно.
+/// Three pages: `-o s%d` and `-o s` (in a row), stdout (`-q -o -`) — the same in a row and only it.
 fn streams(d: &Path, device: &str) {
     let dev = format!("-sDEVICE={device}");
     let e = ext(device);
@@ -285,16 +285,17 @@ fn streams(d: &Path, device: &str) {
     assert_eq!(code(&o), 0, "{device}: {}", stderr(&o));
     assert!(
         std::fs::read(d.join(format!("s.{e}"))).unwrap() == joined,
-        "{device}: подряд"
+        "{device}: in a row"
     );
     let o = run(d, &["-q", &dev, PROOF, "-o", "-", "three.pdf"]);
     assert_eq!(code(&o), 0, "{device}: {}", stderr(&o));
     assert!(o.stdout == joined, "{device}: stdout");
 }
 
-/// К5: без ключа и с ключом после входа — output in the device space (S1-71 P2b); потоки подряд у PNG и JPEG;
-/// TIFF без `%d` — одна страница или `output.template`, stdout — `output.stdout`, сжатие по
-/// `-sCompression`; «не готово» на второй странице — файл стр. 1 удалён.
+/// K5: without a key and with a key after an input — output in the device space (S1-71 P2b);
+/// streams in a row for PNG and JPEG; TIFF without `%d` — one page or `output.template`, stdout —
+/// `output.stdout`, compression by `-sCompression`; 'not ready' on the second page — the page 1
+/// file is deleted.
 #[test]
 fn k5_codes_and_streams() {
     let d = dir("p5b_k5");
@@ -326,12 +327,12 @@ fn k5_codes_and_streams() {
             stderr(&o)
         );
         assert!(!d.join("t.tif").exists());
-        // Граница отказа — две страницы (ревью диффа П5б, Д-2).
+        // The refusal boundary is two pages (diff review P5b, D-2).
         let o = run(
             &d,
             &["-q", &dev, PROOF, "-o", "two.tif", "one.pdf", "one.pdf"],
         );
-        assert_eq!(code(&o), 1, "{device}: две страницы");
+        assert_eq!(code(&o), 1, "{device}: two pages");
         assert!(
             stderr(&o).contains("Error: output.template: "),
             "{}",
@@ -360,7 +361,8 @@ fn k5_codes_and_streams() {
             assert_eq!(tag(&tiff, 277), Some(samples));
         }
     }
-    // Вторая страница «не готова» у рендера (аннотация без вида): код 1, файл стр. 1 удалён.
+    // The second page is 'not ready' at the render (an annotation without an appearance): code 1,
+    // the page 1 file is deleted.
     std::fs::write(
         d.join("nr.pdf"),
         raw_pdf(&[
@@ -382,8 +384,8 @@ fn k5_codes_and_streams() {
     }
 }
 
-/// Классы п. 6 на `pnggray` и `tiff24nc` (код и `switch.unsupported`), прежний класс на
-/// `png16m` и `tiffsep`; `-dJPEGQ` по устройству; `-dMaxSpots` на сером; пространство профиля.
+/// Item 6 classes on `pnggray` and `tiff24nc` (code and `switch.unsupported`), the earlier class on
+/// `png16m` and `tiffsep`; `-dJPEGQ` by device; `-dMaxSpots` on gray; the profile space.
 #[test]
 fn classes_by_device() {
     let d = dir("p5b_classes");
@@ -403,7 +405,7 @@ fn classes_by_device() {
         format!("-sDefaultCMYKProfile={pso}"),
         format!("-sOutputICCProfile={pso}"),
     );
-    // (ключ, вход, коды на pnggray, tiff24nc, png16m, tiffsep)
+    // (key, input, codes on pnggray, tiff24nc, png16m, tiffsep)
     let rows: [(&str, &str, [i32; 4]); 7] = [
         (&gray_p, "one.pdf", [1, 0, 0, 0]),
         (&rgb_p, "one.pdf", [0, 1, 1, 0]),
@@ -424,22 +426,22 @@ fn classes_by_device() {
                 args.insert(2, PROOF);
             }
             let o = run(&d, &args);
-            assert_eq!(code(&o), want, "{switch} на {device}: {}", stderr(&o));
+            assert_eq!(code(&o), want, "{switch} on {device}: {}", stderr(&o));
             if want == 1 && *device != "tiffsep" {
                 assert!(
                     stderr(&o).contains(&format!("Error: switch.unsupported: {switch}")),
-                    "{switch} на {device}: {}",
+                    "{switch} on {device}: {}",
                     stderr(&o)
                 );
             }
         }
     }
-    // `-dMaxSpots=1` на сером — без действия: байты как без ключа.
+    // `-dMaxSpots=1` on gray — no action: bytes as without the key.
     assert!(
         file(&d, "pnggray", &["-dMaxSpots=1"], "spots.pdf")
             == file(&d, "pnggray", &[], "spots.pdf")
     );
-    // `-dJPEGQ`: диапазон только на JPEG-устройствах.
+    // `-dJPEGQ`: the range only on JPEG devices.
     for device in ["jpeg", "jpeggray"] {
         let dev = format!("-sDEVICE={device}");
         for (q, want) in [
@@ -472,7 +474,7 @@ fn classes_by_device() {
         ],
     );
     assert_eq!(code(&o), 0, "png16m -dJPEGQ=101: {}", stderr(&o));
-    // Пространство профиля проверяется и на сером.
+    // The profile space is checked on gray too.
     let s = format!("-sDefaultCMYKProfile={srgb}");
     let o = run(
         &d,
@@ -494,9 +496,10 @@ fn classes_by_device() {
     );
 }
 
-/// Действие ключей: (а) `-dUsePDFX3Profile` с CMYK-намерением — цветопроба с профилем печати
-/// намерения, RGB-намерение — отказ, без намерения — как без ключа; (б) `-sDefaultRGBProfile`
-/// на сером доходит до источника DeviceRGB; (в) `-sDefaultGrayProfile` на сером — отказ.
+/// The action of keys: (a) `-dUsePDFX3Profile` with a CMYK intent — the proof with the print
+/// profile of the intent, an RGB intent — a refusal, without an intent — as without the key; (b)
+/// `-sDefaultRGBProfile` on gray reaches the DeviceRGB source; (v) `-sDefaultGrayProfile` on gray —
+/// a refusal.
 #[test]
 fn switches_act() {
     let d = dir("p5b_act");
@@ -517,15 +520,15 @@ fn switches_act() {
             TiffCompression::None,
             set(None, Some(&pso)),
         );
-        assert!(with == api, "{device}: цепочка с намерением");
+        assert!(with == api, "{device}: the chain with an intent");
         assert!(
             with != file(&d, device, &[], "oi_cmyk.pdf"),
-            "{device}: ключ меняет выход"
+            "{device}: the key changes the output"
         );
         assert!(file(&d, device, &x3, "p.pdf") == file(&d, device, &[], "p.pdf"));
         let dev = format!("-sDEVICE={device}");
         let o = run(&d, &["-q", &dev, PROOF, x3[0], "-o", "r.png", "oi_rgb.pdf"]);
-        assert_eq!(code(&o), 1, "{device}: RGB-намерение");
+        assert_eq!(code(&o), 1, "{device}: RGB intent");
         assert!(stderr(&o).contains("Error: switch.unsupported: -dUsePDFX3Profile"));
     }
     let rgb = format!("-sDefaultRGBProfile={WIDE}");
@@ -539,7 +542,7 @@ fn switches_act() {
         TiffCompression::None,
         set(Some(WIDE), None),
     );
-    assert!(with == api, "pnggray: цепочка с профилем DeviceRGB");
+    assert!(with == api, "pnggray: the chain with a DeviceRGB profile");
     assert!(with != file(&d, "pnggray", &[], "p.pdf"));
     let s = format!("-sDefaultGrayProfile={GREY}");
     let o = run(
@@ -549,10 +552,10 @@ fn switches_act() {
     assert_eq!(code(&o), 1);
 }
 
-/// JPEG цветопробы при dpi больше 65 535 (бриф П7, п. 2): JFIF без плотности — в APP0
-/// единицы 0, плотность 1 × 1 (байты 13–17); вне их файл равен файлу `-r65535` (страница
-/// 1 × 1 pt — тот же растр: 65 535 и 65 536 dpi дают по 910 пикселей). `jpeggray` — как
-/// `jpeg`, у `jpeg` — прежнее (П5б).
+/// The proof JPEG at dpi above 65,535 (brief P7, item 2): JFIF without density — in APP0
+/// units 0, density 1 × 1 (bytes 13–17); outside them the file equals the `-r65535` file (a page
+/// 1 × 1 pt — the same raster: 65,535 and 65,536 dpi give 910 pixels each). `jpeggray` — as
+/// `jpeg`, `jpeg` has the earlier one (P5b).
 #[test]
 fn jpeg_density_beyond_16_bits() {
     let d = dir("p7-jfif");
@@ -569,17 +572,13 @@ fn jpeg_density_beyond_16_bits() {
         let over = file(&d, device, &["-r65536"], "dot.pdf");
         assert_eq!(over[..4], [0xFF, 0xD8, 0xFF, 0xE0], "{device}: SOI, APP0");
         assert_eq!(&over[6..11], b"JFIF\0", "{device}");
-        assert_eq!(
-            over[13..18],
-            [0, 0, 1, 0, 1],
-            "{device}: единицы, плотность"
-        );
+        assert_eq!(over[13..18], [0, 0, 1, 0, 1], "{device}: units, density");
         assert_eq!(over.len(), max.len(), "{device}");
         assert!(
             over[..13] == max[..13] && over[18..] == max[18..],
-            "{device}: вне байт 13–17"
+            "{device}: outside bytes 13–17"
         );
-        // SOF0: высота и ширина — 1 pt при 65 536 dpi, округление к ближайшему.
+        // SOF0: height and width — 1 pt at 65,536 dpi, rounded to the nearest.
         let sof = over
             .windows(2)
             .position(|w| w == [0xFF, 0xC0])

@@ -1,5 +1,5 @@
-//! Forced painting rules of a run: printer's options outside ISO 32000-2, all off by
-//! default (brief S1-78-P3, п. 2–4, п. 9).
+//! Forced painting rules of a run: printer's options outside ISO 32000-2, all off by default (brief
+//! S1-78-P3, items 2–4, item 9).
 
 /// What a run paints differently from the document. The default changes nothing.
 ///

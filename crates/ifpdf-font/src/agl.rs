@@ -1,17 +1,17 @@
-//! Adobe Glyph List (бриф S1-18, Р6): `fonts/agl/glyphlist.txt` коммита
-//! `4036a9ca80a62f64f9de4f7321a9a045ad0ecfd6`. Берутся строки с одним кодом;
-//! строки с несколькими пропускаются. Имя `uniXXXX` ровно из 7 символов —
-//! юникод XXXX (research/25 §12.2, §12.3).
+//! Adobe Glyph List (brief S1-18, R6): `fonts/agl/glyphlist.txt` of the commit
+//! `4036a9ca80a62f64f9de4f7321a9a045ad0ecfd6`. Lines with one code are taken; lines with several
+//! codes are skipped. A name `uniXXXX` of exactly 7 characters — Unicode XXXX (research/25 §12.2,
+//! §12.3).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// Текст списка.
+/// The text of the list.
 pub const GLYPHLIST: &str = include_str!("../fonts/agl/glyphlist.txt");
 
 struct Tables {
     by_name: HashMap<&'static str, u32>,
-    /// Юникод → имена списка с ним (порядок списка).
+    /// Unicode → the names of the list with it (list order).
     by_code: HashMap<u32, Vec<&'static str>>,
 }
 
@@ -41,7 +41,7 @@ fn tables() -> &'static Tables {
     })
 }
 
-/// Юникод имени: строка AGL с одним кодом или `uniXXXX` ровно из 7 символов.
+/// The Unicode of a name: an AGL line with one code or `uniXXXX` of exactly 7 characters.
 pub(crate) fn unicode(name: &[u8]) -> Option<u32> {
     let text = std::str::from_utf8(name).ok()?;
     if let Some(&code) = tables().by_name.get(text) {
@@ -50,7 +50,7 @@ pub(crate) fn unicode(name: &[u8]) -> Option<u32> {
     uni(name)
 }
 
-/// Юникод имени вида `uniXXXX` ровно из 7 символов.
+/// The Unicode of a name of the form `uniXXXX` of exactly 7 characters.
 pub(crate) fn uni(name: &[u8]) -> Option<u32> {
     let text = std::str::from_utf8(name).ok()?;
     let hex = text.strip_prefix("uni").filter(|h| h.len() == 4)?;
@@ -60,7 +60,40 @@ pub(crate) fn uni(name: &[u8]) -> Option<u32> {
     u32::from_str_radix(hex, 16).ok()
 }
 
-/// Имена списка с юникодом `code` (строки с одним кодом).
+/// The names of the list with Unicode `code` (lines with one code).
 pub(crate) fn names(code: u32) -> &'static [&'static str] {
     tables().by_code.get(&code).map_or(&[], Vec::as_slice)
+}
+
+/// The Unicode values of a glyph name for text extraction (brief S1-77, decision 3; research/34
+/// §2.3): `uni` and four upper-case hex digits, 7 characters in all, gives that value; otherwise
+/// the exact name in the list, lines of two to four values included; no suffix is stripped.
+pub(crate) fn text(name: &[u8]) -> Option<Vec<char>> {
+    static ALL: OnceLock<HashMap<&'static str, Vec<char>>> = OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        GLYPHLIST
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| {
+                let (name, codes) = line.split_once(';')?;
+                let values: Option<Vec<char>> = codes
+                    .split_ascii_whitespace()
+                    .map(|c| u32::from_str_radix(c, 16).ok().and_then(char::from_u32))
+                    .collect();
+                Some((name, values?))
+            })
+            .collect()
+    });
+    let text = std::str::from_utf8(name).ok()?;
+    if let Some(hex) = text.strip_prefix("uni").filter(|h| h.len() == 4)
+        && hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+    {
+        return u32::from_str_radix(hex, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .map(|c| vec![c]);
+    }
+    all.get(text).cloned()
 }

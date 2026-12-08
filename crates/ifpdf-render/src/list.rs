@@ -1,15 +1,15 @@
-//! Список закраски (бриф S1-36, Р2, устройство II): фаза А (интерпретатор и устройство,
-//! один поток, порядок содержимого) пишет команды записи пикселей окнами; фаза Б
-//! повторяет окно на полосах строк, задачи «окно × полоса» — на любом свободном потоке
-//! (окно k полосы — после окна k − 1 той же полосы). Окно раскладывается по полосам при
-//! записи (решение координатора, посадка 3, скорость фазы Б): строчные команды и
-//! множества — только полосам, чьи строки они задевают, структура стека компоновщика —
-//! всем; полоса без команд в окне его пропускает. Работа Б — команды и задетые полосы,
-//! а не команды × полосы. Полоса — чистая функция команд и своих строк: запись команды —
-//! тот же метод [`Band`] или того же стека компоновщика, что у рендера одной полосой, с
-//! фильтром строк полосы (Р1); команда, не задевающая строк полосы, у неё ничего не
-//! пишет и не отказывает, поэтому раскладка выхода не меняет. Счётчики и решения — из А
-//! (Р4); аддитивный предел Б — `pixels` компоновщика — общий атомарный.
+//! The fill list (brief S1-36, R2, device II): phase A (the interpreter and the device, one thread,
+//! content order) writes pixel-writing commands in windows; phase B repeats the window on row
+//! bands, the 'window × band' tasks — on any free thread (window k of a band — after window k − 1
+//! of the same band). A window is laid out by bands at recording (coordinator decision, part 3,
+//! speed of phase B): row commands and sets — only to the bands whose rows they touch, the
+//! structure of the compositor stack — to all; a band without commands in the window skips it. The
+//! work of B — commands and touched bands, not commands × bands. A band is a pure function of the
+//! commands and its own rows: recording a command — the same method [`Band`] or the same compositor
+//! stack as in a one-band render, with the band row filter (R1); a command that touches no rows of
+//! the band writes nothing there and does not refuse, so the layout does not change the output. The
+//! counters and decisions — from A (R4); the additive limit of B — the compositor `pixels` — a
+//! shared atomic.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
@@ -17,58 +17,59 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use ifpdf_raster::Runs;
+use ifpdf_raster::image::Placement;
+use ifpdf_raster::{Area, PixelRect, Runs};
 
 use crate::band::Band;
 use crate::device::compose::{BlendCmd, Replay};
 use crate::{Bits, Error, Smooth};
 
-/// Байт команд в окне: окно уходит полосам, когда набрало столько (оценка).
+/// Bytes of commands in a window: the window goes to the bands when it has gathered this much (an
+/// estimate).
 const WINDOW_BYTES: usize = 4 << 20;
 
-/// Байт буферов полосы (Р4): высота полосы — от ширины, числа плоскостей и разрядности,
-/// не от числа потоков; не меньше одной строки.
+/// Bytes of the band buffers (R4): the band height — from the width, the number of planes and the
+/// bit depth, not from the number of threads; no less than one row.
 pub(crate) const BAND_BYTES: u64 = 4 << 20;
 
-/// Окон, которые труба с полосой на весь проход ([`Pipeline::with_single`]) держит до
-/// конца фазы А: список длиннее — страница не дешёвая, окна уходят полосам сразу.
-/// Дешёвые страницы замера — не больше двух окон (`measurements.md`, «Дешёвые
-/// страницы»).
+/// Windows that a pipeline with a one-pass band ([`Pipeline::with_single`]) holds until the end of
+/// phase A: a longer list — the page is not cheap, the windows go to the bands at once. The cheap
+/// pages of the measurement — no more than two windows (`measurements.md`, 'Cheap pages').
 const HOLD_WINDOWS: usize = 2;
 
-/// Работа `pixels` фазы А, не больше которой страница без компоновщика с коротким
-/// списком — дешёвая: повтор одной полосой на весь проход ([`Pipeline::settle`]).
-/// Замер (`measurements.md`, «Дешёвые страницы»): у дешёвых — до 4,2·10⁸, у страниц с
-/// выигрышем полос без компоновщика — от 1,8·10⁹; 2²⁹ ≈ 5,4·10⁸ — около четверти
-/// секунды записи одним потоком.
+/// The phase A work `pixels` no greater than which a page without a compositor with a short list is
+/// cheap: a repeat by one band for the whole pass ([`Pipeline::settle`]). Measurement
+/// (`measurements.md`, 'Cheap pages'): for the cheap ones — up to 4.2·10⁸, for pages with a gain
+/// from bands without a compositor — from 1.8·10⁹; 2²⁹ ≈ 5.4·10⁸ — about a quarter of a second of
+/// recording by one thread.
 pub(crate) const CHEAP_PIXELS: u64 = 1 << 29;
 
-/// Значения и маска рисуемых плоскостей команды (общие у соседних команд).
+/// The values and the drawn plane mask of a command (shared by neighbouring commands).
 #[derive(PartialEq, Eq)]
 pub(crate) struct Ink {
     values: Vec<u16>,
     mask: Vec<bool>,
 }
 
-/// Команда записи пикселей.
+/// A pixel-writing command.
 pub(crate) enum Cmd {
-    /// Заливка, обводка, текст ([`Band::put`]).
+    /// Fill, stroke, text ([`Band::put`]).
     Put { runs: Runs, ink: Arc<Ink> },
-    /// Пролёт изображения ([`Band::span`]).
+    /// An image run ([`Band::span`]).
     Span {
         y: i32,
         x: (usize, usize),
         ink: Arc<Ink>,
         source: Option<Smooth>,
     },
-    /// Покрытие `ImageMask` в пикселе ([`Band::cover`]).
+    /// The `ImageMask` coverage at a pixel ([`Band::cover`]).
     Cover {
         y: i32,
         x: usize,
         a: u8,
         ink: Arc<Ink>,
     },
-    /// Сплошной отрезок шейдинга ([`Band::solid`]).
+    /// A solid shading segment ([`Band::solid`]).
     Solid {
         y: i32,
         x: (i32, i32),
@@ -76,7 +77,7 @@ pub(crate) enum Cmd {
         drawn: Arc<[bool]>,
         smooth: Option<Option<Smooth>>,
     },
-    /// Линейный отрезок шейдинга ([`Band::linear`]).
+    /// A linear shading segment ([`Band::linear`]).
     Linear {
         y: i32,
         x: (i32, i32),
@@ -85,39 +86,68 @@ pub(crate) enum Cmd {
         drawn: Arc<[bool]>,
         smooth: Option<Option<Smooth>>,
     },
-    /// Периодическая заливка узором-плиткой ([`Band::periodic`]).
+    /// A periodic fill with a tiling pattern ([`Band::periodic`]).
     Periodic(Arc<Periodic>),
-    /// Действие стека компоновщика.
+    /// An action on the compositor stack.
     Blend(BlendCmd),
-    /// Проба тестов: паника полосы.
+    /// The spans of an image row ([`crate::image::paint_rows`]).
+    SourceRow(Box<SourceRow>),
+    /// A test probe: a band panic.
     #[cfg(test)]
     Panic,
 }
 
-/// Периодическая заливка (бриф S1-49, посадка 3, правило 7): образец ячейки — множества и
-/// краски в рамке плитки [0, `x.clip`) × [0, `y.clip`) — на плитках осевой решётки,
-/// обтравленный областью рисования. Растр образца строит полоса ([`Band::periodic`]).
+/// An image row painted in phase B (S1-87 P3): phase A evaluated its samples and charged its work
+/// and pixels; a band paints the spans of [`Placement::row_spans`] on its rows with the palette
+/// entries of their samples, through the clip.
+pub(crate) struct SourceRow {
+    pub(crate) draw: Arc<RowDraw>,
+    /// The image row.
+    pub(crate) j: u32,
+    /// The device rows of the draw's plan, [start, end) (the routing to the bands).
+    pub(crate) y: (i32, i32),
+    /// The palette entry of each sample; `u32::MAX` — no paint.
+    pub(crate) index: Box<[u32]>,
+    /// The palette: `planes` values and drawn flags per entry.
+    pub(crate) values: Box<[u16]>,
+    pub(crate) mask: Box<[bool]>,
+}
+
+/// The draw of the image rows of [`SourceRow`] (one per draw).
+pub(crate) struct RowDraw {
+    pub(crate) placement: Placement,
+    /// The visible pixels of the image.
+    pub(crate) vis: PixelRect,
+    /// The clip.
+    pub(crate) area: Arc<Area>,
+    pub(crate) planes: usize,
+}
+
+/// A periodic fill (brief S1-49, part 3, rule 7): the cell sample — sets and paints in the tile
+/// frame [0, `x.clip`) × [0, `y.clip`) — on the tiles of an axis-aligned lattice, clipped by the
+/// drawing region. The sample raster is built by a band ([`Band::periodic`]).
 pub(crate) struct Periodic {
     pub(crate) cells: Vec<(Runs, Arc<Ink>)>,
     pub(crate) x: crate::tiling::Axis,
     pub(crate) y: crate::tiling::Axis,
-    /// Сдвиг рамки рисования узором, px: начало плитки k — `frame` + `start` + сдвиг k.
+    /// The shift of the pattern drawing frame, px: the origin of tile k — `frame` + `start` + the
+    /// shift of k.
     pub(crate) frame: (i64, i64),
     pub(crate) region: Arc<ifpdf_raster::Area>,
-    /// Различные начала плиток по осям над областью (в рамке рисования узором).
+    /// The distinct tile origins along the axes over the region (in the pattern drawing frame).
     pub(crate) starts: (crate::tiling::Starts, crate::tiling::Starts),
 }
 
 impl Periodic {
-    /// Значения и рисуемые плоскости краски множества образца.
+    /// The values and drawn planes of the paint of the sample set.
     pub(crate) fn ink(ink: &Ink) -> (&[u16], &[bool]) {
         (&ink.values, &ink.mask)
     }
 }
 
-/// Запись образца ячейки (бриф S1-49, посадка 3, правило 7): множества [`Target::put`] в
-/// рамке плитки по порядку; иная запись пикселей (изображение, покрытие, шейдинг) — образец
-/// не годится (`other`).
+/// A cell sample record (brief S1-49, part 3, rule 7): the sets [`Target::put`] in the tile frame
+/// in order; any other pixel writing (an image, coverage, shading) — the sample does not fit
+/// (`other`).
 pub(crate) struct Record {
     pub(crate) cells: Vec<(Runs, Arc<Ink>)>,
     pub(crate) other: bool,
@@ -136,13 +166,13 @@ impl Record {
     }
 }
 
-/// Куда пишет устройство: полоса на всю страницу (запись сразу) или список команд.
+/// Where the device writes: a band for the whole page (writing at once) or a command list.
 pub(crate) enum Target {
     Band(Band),
     List(Sink),
-    /// Полосы после прохода, по порядку строк.
+    /// The bands after a pass, in row order.
     Bands(Vec<Band>),
-    /// Образец ячейки узора-плитки ([`Record`]).
+    /// A tiling pattern cell sample ([`Record`]).
     Record(Record),
 }
 
@@ -346,32 +376,35 @@ impl Target {
     }
 }
 
-/// Цвет и рисуемые плоскости отрезка шейдинга.
+/// The colour and drawn planes of a shading segment.
 type Shade = (Arc<[u16]>, Arc<[bool]>);
 
-/// Окно команд и их раскладка по полосам.
+/// A command window and its layout by bands.
 #[derive(Default)]
 pub(crate) struct Window {
     cmds: Vec<Cmd>,
-    /// Номер первой команды окна в проходе (порядок ошибок полос, [`Pipeline::finish`]).
+    /// The number of the first command of the window in the pass (the order of band errors,
+    /// [`Pipeline::finish`]).
     base: u64,
-    /// Номера команд окна для всех полос.
+    /// The command numbers of the window for all bands.
     all: Vec<u32>,
-    /// Номера команд окна по полосам: команды, задевающие строки полосы, но не всех полос.
+    /// The command numbers of the window by band: the commands that touch the rows of a band but
+    /// not of all bands.
     own: Vec<Vec<u32>>,
-    /// Полосы со своими командами в окне (по порядку; считаются до замка трубы).
+    /// The bands with their own commands in the window (in order; counted before the pipeline
+    /// lock).
     touched: Vec<usize>,
 }
 
 impl Window {
-    /// У полосы в окне нет команд.
+    /// A band has no commands in the window.
     fn idle(&self, slot: usize) -> bool {
         self.all.is_empty() && self.own.get(slot).is_none_or(Vec::is_empty)
     }
 
-    /// Раскладка окна для одной полосы на весь проход: её команды — команды всех полос и
-    /// свои команды каждой полосы, по порядку окна, каждая один раз; команда, не
-    /// задевшая ни одной полосы, не задевает и её.
+    /// The window layout for one band for the whole pass: its commands — the commands of all bands
+    /// and the band's own commands, in window order, each once; a command that touched no band does
+    /// not touch it either.
     fn merge(&mut self) {
         if self.own.is_empty() {
             return;
@@ -391,10 +424,10 @@ impl Window {
     }
 }
 
-/// Байт номера команды в раскладке окна.
+/// The bytes of a command number in the window layout.
 const INDEX_BYTES: usize = std::mem::size_of::<u32>();
 
-/// Запись команд фазы А: окно до [`WINDOW_BYTES`], затем — полосам.
+/// Recording the commands of phase A: a window up to [`WINDOW_BYTES`], then — to the bands.
 pub(crate) struct Sink {
     pipe: Arc<Pipeline>,
     window: Window,
@@ -418,12 +451,12 @@ impl Sink {
         }
     }
 
-    /// Команда в окно и в раскладку окна по полосам; `bytes` — её данные сверх самой
-    /// команды (раскладка — в счёт окна).
+    /// A command into the window and into the window layout by bands; `bytes` — its data beyond the
+    /// command itself (the layout — into the window count).
     pub(crate) fn push(&mut self, cmd: Cmd, bytes: usize) {
         if self.window.cmds.capacity() == 0 {
-            // Окно не больше `WINDOW_BYTES` — команд в нём не больше этого: без
-            // перевыделений по ходу записи.
+            // A window is no larger than `WINDOW_BYTES` — it has no more commands than that:
+            // without reallocations while recording.
             self.window
                 .cmds
                 .reserve_exact(WINDOW_BYTES / std::mem::size_of::<Cmd>() + 1);
@@ -452,7 +485,7 @@ impl Sink {
         }
     }
 
-    /// Окно — полосам.
+    /// The window — to the bands.
     pub(crate) fn flush(&mut self) {
         if self.window.cmds.is_empty() {
             return;
@@ -466,7 +499,8 @@ impl Sink {
         self.pipe.send(window);
     }
 
-    /// Краска команды: та же `Arc`, что у прошлой, если значения и маска те же.
+    /// The paint of a command: the same `Arc` as the previous one if the values and the mask are
+    /// the same.
     fn ink(&mut self, values: &[u16], mask: &[bool]) -> Arc<Ink> {
         if let Some(last) = &self.last
             && last.values == values
@@ -482,7 +516,7 @@ impl Sink {
         ink
     }
 
-    /// Цвет и рисуемые плоскости отрезка шейдинга (общие у соседних).
+    /// The colour and drawn planes of a shading segment (shared by neighbouring ones).
     fn shade(&mut self, cv: &[u16], drawn: &[bool]) -> (Arc<[u16]>, Arc<[bool]>) {
         if let Some((c, d)) = &self.shade
             && &c[..] == cv
@@ -495,21 +529,22 @@ impl Sink {
         pair
     }
 
-    /// Труба полос.
+    /// The band pipeline.
     pub(crate) fn pipe(&self) -> &Arc<Pipeline> {
         &self.pipe
     }
 }
 
-/// Полоса фазы Б: буферы, стек компоновщика полосы, первая ошибка.
+/// A phase B band: buffers, the band compositor stack, the first error.
 pub(crate) struct Job {
     pub(crate) band: Band,
     pub(crate) replay: Option<Replay>,
-    /// Первая ошибка полосы: номер команды и ошибка; дальше полоса не пишет.
+    /// The first error of a band: the command number and the error; after that the band does not
+    /// write.
     error: Option<(u64, Error)>,
-    /// Работа `pixels` компоновщика полосы, уже сложенная в общий счётчик.
+    /// The `pixels` work of the band compositor, already added to the shared counter.
     pixels: u64,
-    /// Пик памяти компоновщика полосы, уже сложенный в общую сумму пиков.
+    /// The memory peak of the band compositor, already added to the shared sum of peaks.
     peak: u64,
 }
 
@@ -524,12 +559,13 @@ impl Job {
         }
     }
 
-    /// Полоса и её стек компоновщика.
+    /// A band and its compositor stack.
     pub(crate) fn into_parts(self) -> (Band, Option<Replay>) {
         (self.band, self.replay)
     }
 
-    /// Повтор окна на полосе `slot`: её команды и команды всех полос — по порядку окна.
+    /// A repeat of the window on the band `slot`: its commands and the commands of all bands — in
+    /// window order.
     fn run(&mut self, slot: usize, window: &Window, pipe: &Pipeline) {
         let own = window.own.get(slot).map_or(&[][..], Vec::as_slice);
         let (mut own, mut all) = (own.iter().peekable(), window.all.iter().peekable());
@@ -560,9 +596,10 @@ impl Job {
                     pipe.stop.store(true, Ordering::Relaxed);
                     pipe.over.store(true, Ordering::Relaxed);
                 }
-                // Память (Р3, Р4): стеки всех полос живут весь проход — в счёт идёт
-                // сумма пиков полос. Она от расписания не зависит (пик полосы — функция
-                // её команд), а живая память полос её не превышает.
+                // Memory (R3, R4): the stacks of all bands live the whole pass — the sum of the
+                // band peaks goes into the count. It does not depend on the schedule (a band peak
+                // is a function of its commands), and the live memory of the bands does not exceed
+                // it.
                 let peak = replay.work.peak;
                 let delta = peak.saturating_sub(self.peak);
                 self.peak = peak;
@@ -605,41 +642,44 @@ impl Job {
                 band.linear(*y, *x, *l, c0, c1, drawn, *smooth)
             }
             Cmd::Periodic(periodic) => band.periodic(periodic),
+            Cmd::SourceRow(row) => crate::image::paint_rows(band, row),
             Cmd::Blend(cmd) => match self.replay.as_mut() {
                 Some(replay) => replay.apply(cmd, band),
                 None => Ok(()),
             },
             #[cfg(test)]
-            Cmd::Panic => panic!("проба теста: паника полосы"),
+            Cmd::Panic => panic!("test probe: band panic"),
         }
     }
 }
 
-/// Полосы прохода и окна команд в работе.
+/// The bands of a pass and the command windows in progress.
 pub(crate) struct Pipeline {
     state: Mutex<State>,
-    /// Потокам закраски: есть задача или конец.
+    /// To the fill threads: there is a task or the end.
     ready: Condvar,
-    /// Фазе А: окно освободилось.
+    /// To phase A: a window is freed.
     space: Condvar,
-    /// Строки полос по порядку (раскладка окна, [`Pipeline::route`]).
+    /// The band rows in order (the window layout, [`Pipeline::route`]).
     rows: Vec<(i64, i64)>,
-    /// Полосы подряд равной высоты (последняя — не выше): первая строка и высота —
-    /// номер полосы строки делением, без поиска.
+    /// Bands in a row of equal height (the last one not higher): the first row and the height — the
+    /// band number of a row by division, without search.
     step: Option<(i64, i64)>,
-    /// Применений «команда × полоса» (мера работы фазы Б: команды и задетые полосы).
+    /// Applications of 'command × band' (the measure of phase B work: commands and touched bands).
     applied: AtomicU64,
-    /// Окон в работе не больше (бюджет памяти списка).
+    /// No more windows in progress (the memory budget of the list).
     budget: usize,
-    /// Потоков закраски.
+    /// The fill threads.
     threads: usize,
-    /// Работа `pixels` компоновщика всех полос (аддитивный предел Б, Р4).
+    /// The `pixels` work of the compositor of all bands (the additive limit of B, R4).
     pixels: AtomicU64,
     pixels_limit: u64,
-    /// Сумма пиков памяти компоновщика полос и её предел (бюджет компоновщика страницы).
+    /// The sum of the memory peaks of the band compositors and its limit (the budget of the page
+    /// compositor).
     memory: AtomicU64,
     memory_limit: u64,
-    /// Полосы больше не пишут: сумма `pixels` или пиков памяти больше предела, паника.
+    /// The bands no longer write: the sum of `pixels` or of the memory peaks is above the limit, a
+    /// panic.
     stop: AtomicBool,
     over: AtomicBool,
     over_memory: AtomicBool,
@@ -647,39 +687,40 @@ pub(crate) struct Pipeline {
 }
 
 struct State {
-    /// Окна в работе и число полос, которым окно ещё нужно (полосы с командами в нём).
+    /// The windows in progress and the number of bands that still need the window (bands with
+    /// commands in it).
     windows: VecDeque<(Arc<Window>, usize)>,
-    /// Полоса на весь проход ([`Pipeline::with_single`]): пока она есть, окна А держатся
-    /// в `held` (не больше [`HOLD_WINDOWS`]); `None` — окна уходят полосам сразу.
-    /// В куче: состояние трубы под замком — маленькое (замок берут все потоки).
+    /// A band for the whole pass ([`Pipeline::with_single`]): while it exists, the windows of A are
+    /// kept in `held` (no more than [`HOLD_WINDOWS`]); `None` — the windows go to the bands at
+    /// once. On the heap: the pipeline state under the lock is small (all threads take the lock).
     single: Option<Box<Job>>,
     held: Vec<Window>,
-    /// Полосы сведены к одной ([`Pipeline::settle`]): окна — её раскладкой.
+    /// The bands are reduced to one ([`Pipeline::settle`]): the windows — by its layout.
     merged: bool,
-    /// Номер окна `windows[0]`.
+    /// The number of the window `windows[0]`.
     first: usize,
-    /// Команд в отданных окнах.
+    /// Commands in the handed-over windows.
     sent: u64,
-    /// А закончила: новых окон не будет.
+    /// A has finished: there will be no new windows.
     closed: bool,
     slots: Vec<Slot>,
-    /// Полосы с задачей: (номер окна, полоса), старейшее окно — первым.
+    /// Bands with a task: (window number, band), the oldest window first.
     queue: BinaryHeap<Reverse<(usize, usize)>>,
-    /// Полос в работе на потоках.
+    /// Bands in progress on threads.
     busy: usize,
 }
 
-/// Полоса прохода: в работе на потоке (`job` — `None`), в очереди задач (окно `next` с
-/// её командами) или ждёт окна с её командами (`waiting`).
+/// A pass band: in progress on a thread (`job` — `None`), in the task queue (the window `next` with
+/// its commands) or waiting for a window with its commands (`waiting`).
 struct Slot {
     job: Option<Job>,
-    /// Номер окна полосы: в работе или следующего с её командами ([`skip`]).
+    /// The window number of a band: in progress or the next one with its commands ([`skip`]).
     next: usize,
-    /// В окнах в работе команд полосы нет; `next` устарел.
+    /// There are no commands of the band in the windows in progress; `next` is stale.
     waiting: bool,
 }
 
-/// Задача: полоса, её окно.
+/// A task: a band, its window.
 type Task = (usize, Job, Arc<Window>);
 
 impl Pipeline {
@@ -742,17 +783,18 @@ impl Pipeline {
         }
     }
 
-    /// Дешёвая страница (решение координатора, посадка 3, дешёвые страницы): `job` —
-    /// полоса на все строки прохода. Окна А держатся до [`Pipeline::settle`], пока их не
-    /// больше [`HOLD_WINDOWS`]; дешёвая страница повторяется одной этой полосой — без
-    /// буферов полос и их сборки, выход тот же (полоса — функция команд и своих строк).
+    /// A cheap page (coordinator decision, part 3, cheap pages): `job` — a band for all rows of the
+    /// pass. The windows of A are held until [`Pipeline::settle`], while there are no more than
+    /// [`HOLD_WINDOWS`] of them; a cheap page is repeated by this one band — without band buffers
+    /// and their assembly, the output is the same (a band is a function of the commands and its own
+    /// rows).
     pub(crate) fn with_single(self, job: Job) -> Pipeline {
         self.lock().single = Some(Box::new(job));
         self
     }
 
-    /// Конец записи фазы А: `cheap` — страница дешёвая, повтор — полосой на весь проход
-    /// (если окна ещё держатся); иначе держащиеся окна — полосам.
+    /// The end of phase A recording: `cheap` — the page is cheap, the repeat — by a band for the
+    /// whole pass (if the windows are still held); otherwise the held windows — to the bands.
     pub(crate) fn settle(&self, cheap: bool) {
         let mut state = self.lock();
         let Some(single) = state.single.take() else {
@@ -775,8 +817,8 @@ impl Pipeline {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Полосы, чьи строки команда задевает: строчные команды — полоса строки `y`,
-    /// множества — полосы рамки, прочее (структура стека компоновщика) — все.
+    /// The bands whose rows a command touches: row commands — the band of the row `y`, sets — the
+    /// bands of the frame, the rest (the structure of the compositor stack) — all.
     fn route(&self, cmd: &Cmd) -> std::ops::Range<usize> {
         let rows = match cmd {
             Cmd::Periodic(periodic) => {
@@ -797,6 +839,7 @@ impl Pipeline {
             | Cmd::Solid { y, .. }
             | Cmd::Linear { y, .. } => (i64::from(*y), i64::from(*y) + 1),
             Cmd::Blend(BlendCmd::Mark { y, .. }) => (i64::from(*y), i64::from(*y) + 1),
+            Cmd::SourceRow(row) => (i64::from(row.y.0), i64::from(row.y.1)),
             _ => return 0..self.rows.len(),
         };
         if let (Some((start, height)), Some(&(_, end))) = (self.step, self.rows.last()) {
@@ -813,20 +856,20 @@ impl Pipeline {
         lo..hi.max(lo)
     }
 
-    /// Строки полос прохода: [начало, конец) каждой.
+    /// The rows of the pass bands: [start, end) of each.
     #[cfg(test)]
     pub(crate) fn band_spans(&self) -> Vec<(i64, i64)> {
         self.rows.clone()
     }
 
-    /// Применений «команда × полоса» за проход.
+    /// Applications of 'command × band' per pass.
     #[cfg(test)]
     pub(crate) fn applied(&self) -> u64 {
         self.applied.load(Ordering::Relaxed)
     }
 
-    /// Окно от А. Окон в работе больше бюджета — А сама закрашивает старейшее (при
-    /// одном потоке иначе — взаимная блокировка; ревью А-12).
+    /// A window from A. Windows in progress above the budget — A itself fills the oldest (with one
+    /// thread otherwise — a deadlock; review A-12).
     fn send(&self, window: Window) {
         let mut state = self.lock();
         if state.single.is_some() {
@@ -834,7 +877,7 @@ impl Pipeline {
                 state.held.push(window);
                 return;
             }
-            // Список длиннее: страница не дешёвая.
+            // A longer list: the page is not cheap.
             state.single = None;
             for held in std::mem::take(&mut state.held) {
                 self.dispatch(&mut state, held);
@@ -856,21 +899,21 @@ impl Pipeline {
         self.dispatch(&mut state, window);
     }
 
-    /// Окно — в работу: полосам с его командами.
+    /// The window — into work: to the bands with its commands.
     fn dispatch(&self, state: &mut State, mut window: Window) {
         if state.merged {
             window.merge();
         }
         window.base = state.sent;
         state.sent += window.cmds.len() as u64;
-        // Полосы с командами окна: все (общие команды) или свои.
+        // The bands with the commands of the window: all (shared commands) or their own.
         let targets: Vec<usize> = match window.all.is_empty() {
             true => std::mem::take(&mut window.touched),
             false => (0..state.slots.len()).collect(),
         };
         let index = state.first + state.windows.len();
         state.windows.push_back((Arc::new(window), targets.len()));
-        // Ждавшие полосы — в очередь.
+        // The waiting bands — into the queue.
         for slot in targets {
             if let Some(s) = state.slots.get_mut(slot)
                 && s.waiting
@@ -884,8 +927,8 @@ impl Pipeline {
         self.release(state);
     }
 
-    /// Задача; паника полосы — её ошибка и остановка всех полос (ни один поток не
-    /// ждёт полосу, которая не вернётся; ревью безопасности посадки 3).
+    /// A task; a band panic — its error and the stop of all bands (no thread waits for a band that
+    /// will not return; security review of part 3).
     fn run(&self, (slot, mut job, window): Task) -> (usize, Job) {
         if catch_unwind(AssertUnwindSafe(|| job.run(slot, &window, self))).is_err() {
             self.panicked.store(true, Ordering::Relaxed);
@@ -894,8 +937,8 @@ impl Pipeline {
         (slot, job)
     }
 
-    /// Полоса закрасила окно: окно ей больше не нужно; следующее окно с её командами —
-    /// в очередь; окна, не нужные ни одной полосе, освобождаются.
+    /// A band filled the window: the window is no longer needed by it; the next window with its
+    /// commands — into the queue; windows needed by no band are freed.
     fn put_back(&self, state: &mut State, (slot, job): (usize, Job)) {
         state.busy = state.busy.saturating_sub(1);
         let first = state.first;
@@ -929,7 +972,7 @@ impl Pipeline {
         }
     }
 
-    /// Окна в начале, не нужные ни одной полосе, освобождаются; А — место для окна.
+    /// The windows at the start that no band needs are freed; A — room for a window.
     fn release(&self, state: &mut State) {
         let mut freed = false;
         while state
@@ -946,12 +989,12 @@ impl Pipeline {
         }
     }
 
-    /// Поток закраски: задачи, пока А не закончила и окна не закрашены.
+    /// A fill thread: tasks while A has not finished and the windows are not filled.
     pub(crate) fn work(&self) {
         let mut state = self.lock();
         loop {
-            // Задач больше, чем потоков, — пачкой (свою долю очереди): меньше захватов
-            // замка на мелких задачах (много полос, мало команд у каждой).
+            // More tasks than threads — a batch (its share of the queue): fewer lock grabs on small
+            // tasks (many bands, few commands in each).
             let share = state.queue.len().div_ceil(self.threads).max(1);
             let tasks: Vec<Task> = std::iter::from_fn(|| take(&mut state))
                 .take(share)
@@ -974,16 +1017,16 @@ impl Pipeline {
         }
     }
 
-    /// А закончила; держащиеся окна — полосам.
+    /// A has finished; the held windows — to the bands.
     pub(crate) fn close(&self) {
         self.settle(false);
         self.lock().closed = true;
         self.ready.notify_all();
     }
 
-    /// Полосы по порядку строк (после [`Pipeline::close`] и [`Pipeline::work`]) и ошибка
-    /// Б: отказ аддитивного предела — раньше прочих; иначе — первая по порядку команд,
-    /// при равном номере — полосы с меньшим y0.
+    /// The bands in row order (after [`Pipeline::close`] and [`Pipeline::work`]) and the error of
+    /// B: a refusal of the additive limit — before the others; otherwise the first by command
+    /// order, with an equal number — the band with the smaller y0.
     pub(crate) fn finish(&self) -> (Vec<Job>, Option<Error>) {
         let mut state = self.lock();
         let jobs: Vec<Job> = state.slots.drain(..).filter_map(|s| s.job).collect();
@@ -1022,7 +1065,7 @@ impl Pipeline {
     }
 }
 
-/// Конец фазы А при любом выходе из неё (в том числе панике): потоки Б не ждут вечно.
+/// The end of phase A on any exit from it (a panic too): the B threads do not wait forever.
 pub(crate) struct Close<'a>(pub(crate) &'a Pipeline);
 
 impl Drop for Close<'_> {
@@ -1031,14 +1074,14 @@ impl Drop for Close<'_> {
     }
 }
 
-/// Прибавить к общему счётчику; итог.
+/// Add to the shared counter; the result.
 fn add(total: &AtomicU64, delta: u64) -> u64 {
     total
         .fetch_add(delta, Ordering::Relaxed)
         .saturating_add(delta)
 }
 
-/// Задача с наименьшим номером окна (старейшее окно освобождается первым).
+/// The task with the smallest window number (the oldest window is freed first).
 fn take(state: &mut State) -> Option<Task> {
     let Reverse((index, slot)) = state.queue.pop()?;
     let window = Arc::clone(&state.windows.get(index.checked_sub(state.first)?)?.0);
@@ -1047,8 +1090,8 @@ fn take(state: &mut State) -> Option<Task> {
     Some((slot, job, window))
 }
 
-/// Полоса не в работе пропускает окна, где у неё нет команд; итог — её окно (с её
-/// командами или конец), `None` — полоса в работе.
+/// A band not in progress skips the windows where it has no commands; the result — its window (with
+/// its commands or the end), `None` — the band is in progress.
 fn skip(state: &mut State, slot: usize) -> Option<usize> {
     let State {
         windows,
@@ -1069,13 +1112,13 @@ fn skip(state: &mut State, slot: usize) -> Option<usize> {
     Some(s.next)
 }
 
-/// Строк в полосе (Р4): буферы полосы — около [`BAND_BYTES`]; не меньше одной строки.
+/// Rows in a band (R4): the band buffers are about [`BAND_BYTES`]; no less than one row.
 pub(crate) fn band_rows(width: u32, planes: usize, bits: Bits, compose: bool) -> u32 {
     let sample = match bits {
         Bits::Eight => 1u64,
         Bits::Sixteen => 2,
     };
-    // Компоновщик: буфер страницы — каналы и альфа.
+    // Compositor: the page buffer — channels and alpha.
     let planes = planes as u64 + u64::from(compose);
     let row = u64::from(width)
         .saturating_mul(planes.max(1))
@@ -1094,7 +1137,8 @@ mod tests {
 
     use super::*;
 
-    /// Итог `f` не позже `seconds` секунд; зависание — провал теста, а не вечный прогон.
+    /// The result of `f` no later than `seconds` seconds; a hang is a test failure, not an endless
+    /// run.
     fn within<T: Send + 'static>(seconds: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -1102,12 +1146,12 @@ mod tests {
         });
         match rx.recv_timeout(Duration::from_secs(seconds)) {
             Ok(value) => value,
-            Err(mpsc::RecvTimeoutError::Timeout) => panic!("зависание дольше {seconds} с"),
-            Err(mpsc::RecvTimeoutError::Disconnected) => panic!("паника вместо итога"),
+            Err(mpsc::RecvTimeoutError::Timeout) => panic!("hang longer than {seconds} s"),
+            Err(mpsc::RecvTimeoutError::Disconnected) => panic!("panic instead of a result"),
         }
     }
 
-    /// Проход 8 полос по 2 строки, 20 окон; в окне `bad` — паника полосы.
+    /// A pass of 8 bands of 2 rows, 20 windows; in the window `bad` — a band panic.
     fn pass(threads: usize, bad: usize) -> Option<Error> {
         let jobs = (0..8)
             .map(|i| {
@@ -1158,7 +1202,7 @@ mod tests {
         pipe.finish().1
     }
 
-    /// Полоса строк `rows` страницы 64 × 600, одна плоскость.
+    /// A band of rows `rows` of a 64 × 600 page, one plane.
     fn strip(rows: std::ops::Range<u32>) -> Band {
         Band::new(
             64,
@@ -1171,14 +1215,14 @@ mod tests {
         )
     }
 
-    /// Плоскость полос по порядку строк.
+    /// The plane of the bands in row order.
     fn joined(bands: Vec<Band>) -> Vec<u8> {
         let parts = bands
             .into_iter()
             .map(|band| band.part(false, &[]))
             .collect();
         match crate::band::join(parts, 4)
-            .expect("сборка")
+            .expect("build")
             .0
             .pop()
             .map(|plane| plane.samples)
@@ -1188,8 +1232,8 @@ mod tests {
         }
     }
 
-    /// Команды страницы 64 × 600 и их строки: 3 600 строчных (пролёты, покрытия, отрезки
-    /// шейдинга), 40 множеств на несколько строк и одно на всю высоту.
+    /// The commands of a 64 × 600 page and their rows: 3 600 row commands (runs, coverages, shading
+    /// segments), 40 sets over several rows and one over the whole height.
     fn commands() -> Vec<(Cmd, std::ops::Range<i32>)> {
         let ink = |v: u16| {
             Arc::new(Ink {
@@ -1263,8 +1307,8 @@ mod tests {
         cmds
     }
 
-    /// Команды [`commands`] на полосах `bands` при 4 потоках: применений «команда ×
-    /// полоса», полос, задетых строками команд (счёт без раскладки), плоскость.
+    /// The commands [`commands`] on the bands `bands` at 4 threads: the applications of 'command ×
+    /// band', the bands touched by the rows of the commands (a count without layout), the plane.
     fn banded(bands: &[std::ops::Range<u32>]) -> (u64, u64, Vec<u8>) {
         let cmds = commands();
         let expected = cmds
@@ -1276,14 +1320,15 @@ mod tests {
                 bands.iter().filter(touched).count() as u64
             })
             .sum();
-        // Окна по ~500 команд: раскладка через много окон.
+        // Windows of about 500 commands: the layout through many windows.
         let (_, applied, plane) = replayed(bands, 500, None);
         (applied, expected, plane)
     }
 
-    /// Команды [`commands`] на полосах `bands` окнами по `window` команд, 4 потока;
-    /// `cheap` — труба с полосой на всю страницу ([`Pipeline::with_single`]) и итог
-    /// [`Pipeline::settle`]. Итог: полос после фазы Б, применений, плоскость.
+    /// The commands [`commands`] on the bands `bands` in windows of `window` commands, 4 threads;
+    /// `cheap` — a pipeline with a band for the whole page ([`Pipeline::with_single`]) and the
+    /// result [`Pipeline::settle`]. The result: the bands after phase B, the applications, the
+    /// plane.
     fn replayed(
         bands: &[std::ops::Range<u32>],
         window: usize,
@@ -1325,18 +1370,18 @@ mod tests {
         (count, pipe.applied(), joined(bands))
     }
 
-    /// Решение координатора (посадка 3, скорость фазы Б): работа фазы Б — команды и
-    /// задетые полосы, а не команды × полосы. Страница [`commands`] на 300 полосах по 2
-    /// строки (номер полосы — делением) и на 300 полосах по 1 и 3 строки (поиском):
-    /// применений «команда × полоса» — столько, сколько полос задевают строки команд, а
-    /// плоскость — как у одной полосы.
+    /// Coordinator decision (part 3, speed of phase B): the work of phase B — commands and touched
+    /// bands, not commands × bands. The page [`commands`] on 300 bands of 2 rows (the band number —
+    /// by division) and on 300 bands of 1 and 3 rows (by search): the applications of 'command ×
+    /// band' — as many as the bands touched by the rows of the commands, and the plane — as for one
+    /// band.
     #[test]
     fn band_work_is_linear_in_commands() {
         let mut whole = Job::new(strip(0..600), None);
         let cmds = commands();
         assert!(cmds.len() > 3600);
         for (cmd, _) in &cmds {
-            whole.apply(cmd).expect("одна полоса");
+            whole.apply(cmd).expect("one band");
         }
         let plane = joined(vec![whole.band]);
         let even: Vec<_> = (0..300).map(|i| i * 2..i * 2 + 2).collect();
@@ -1348,24 +1393,24 @@ mod tests {
             assert_eq!(
                 applied,
                 expected,
-                "команд {}, полос {}: применений {applied}, задетых полос {expected}",
+                "commands {}, bands {}: applications {applied}, bands touched {expected}",
                 cmds.len(),
                 bands.len()
             );
-            assert!(banded == plane, "плоскость полос ≠ одной полосы");
+            assert!(banded == plane, "plane of the bands ≠ one band");
         }
     }
 
-    /// Дешёвая страница (решение координатора, посадка 3, дешёвые страницы): короткий
-    /// список (окон не больше [`HOLD_WINDOWS`]) дешёвой страницы — одной полосой на всю
-    /// страницу, каждая команда, задевающая страницу, — один раз; не дешёвая или длинный
-    /// список — полосами. Плоскость — как у одной полосы.
+    /// A cheap page (coordinator decision, part 3, cheap pages): a short list (no more than
+    /// [`HOLD_WINDOWS`] windows) of a cheap page — by one band for the whole page, each command
+    /// that touches the page — once; a non-cheap page or a long list — by bands. The plane — as for
+    /// one band.
     #[test]
     fn cheap_page_is_one_band() {
         let cmds = commands();
         let mut whole = Job::new(strip(0..600), None);
         for (cmd, _) in &cmds {
-            whole.apply(cmd).expect("одна полоса");
+            whole.apply(cmd).expect("one band");
         }
         let plane = joined(vec![whole.band]);
         let on_page = cmds
@@ -1380,21 +1425,20 @@ mod tests {
             (cmds.len() / (HOLD_WINDOWS + 1), true, false),
         ] {
             let (count, applied, banded) = replayed(&bands, window, Some(cheap));
-            let case = format!("окна по {window} команд, дешёвая {cheap}");
+            let case = format!("windows of {window} commands, cheap {cheap}");
             match one {
                 true => {
-                    assert_eq!(count, 1, "{case}: полос {count}");
-                    assert_eq!(applied, on_page, "{case}: применений {applied}");
+                    assert_eq!(count, 1, "{case}: bands {count}");
+                    assert_eq!(applied, on_page, "{case}: applications {applied}");
                 }
-                false => assert_eq!(count, bands.len(), "{case}: полос {count}"),
+                false => assert_eq!(count, bands.len(), "{case}: bands {count}"),
             }
-            assert!(banded == plane, "{case}: плоскость ≠ одной полосы");
+            assert!(banded == plane, "{case}: plane ≠ one band");
         }
     }
 
-    /// Ревью безопасности посадки 3: паника полосы в потоке закраски или в потоке А (при
-    /// полном бюджете окон он закрашивает сам) — ошибка прохода, а не зависание, при 1 и
-    /// 4 потоках.
+    /// Security review of part 3: a band panic in a fill thread or in the thread of A (with a full
+    /// window budget it fills itself) — a pass error, not a hang, at 1 and 4 threads.
     #[test]
     fn band_panic_is_error_not_hang() {
         for threads in [1, 4] {
@@ -1402,7 +1446,7 @@ mod tests {
                 let error = within(120, move || pass(threads, bad).map(|e| format!("{e:?}")));
                 assert!(
                     error.as_deref().is_some_and(|e| e.contains("panic")),
-                    "потоков {threads}, окно {bad}: {error:?}"
+                    "threads {threads}, window {bad}: {error:?}"
                 );
             }
             assert!(within(120, move || pass(threads, usize::MAX).is_none()));

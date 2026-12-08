@@ -1,8 +1,8 @@
-//! Геометрия устройства gs CLI (бриф S1-78 П2а): `-r` с X ≠ Y и дробное, холст (`-g`,
-//! `-dFIXEDMEDIA`, `-sPAPERSIZE`, размеры) и вписывание (`-dPDFFitPage`). Сверка с gs —
-//! внешней программой, как в `cmyk.rs`; случаи — группы замера `method/s178_p2.py`. К3
-//! (stroke adjust по умолчанию) — в `ifpdf-render/tests/resolution.rs`: правило действует
-//! только в режиме gs рендера, CLI обводит по стандарту.
+//! The device geometry of the gs CLI (brief S1-78 P2a): `-r` with X ≠ Y and fractional, the canvas
+//! (`-g`, `-dFIXEDMEDIA`, `-sPAPERSIZE`, sizes) and fitting (`-dPDFFitPage`). Check against gs — an
+//! external program, as in `cmyk.rs`; the cases are the groups of measurement `method/s178_p2.py`.
+//! K3 (stroke adjust by default) is in `ifpdf-render/tests/resolution.rs`: the rule acts only in
+//! the gs mode of the render, the CLI strokes by the standard.
 mod common;
 
 use std::path::Path;
@@ -11,8 +11,8 @@ use common::{
     GS, bin, boxed, call, dir, pam_both, psd_1005, raw, stream_bytes, tiff_resolution, without_gs,
 };
 
-/// Страница `w × h` pt: ключи словаря `extra`, ресурсы `resources`, содержимое `content`;
-/// объекты сверх — с номера 5.
+/// A page `w × h` pt: the dictionary keys `extra`, resources `resources`, content `content`;
+/// extra objects from number 5.
 fn page(
     w: f64,
     h: f64,
@@ -35,7 +35,7 @@ fn page(
     raw(&objs)
 }
 
-/// Страница замера: K = 1 на всю страницу, метка C 6 × 6 pt в левом верхнем углу.
+/// The measurement page: K = 1 over the whole page, a 6 × 6 pt C mark in the top left corner.
 fn marked(w: f64, h: f64) -> Vec<u8> {
     let content = format!(
         "0 0 0 1 k 0 0 {w} {h} re f 1 0 0 0 k 0 {} 6 6 re f",
@@ -44,28 +44,28 @@ fn marked(w: f64, h: f64) -> Vec<u8> {
     page(w, h, "", "<< >>", &content, Vec::new())
 }
 
-/// Размер и отсчёты PAM.
+/// Size and samples of PAM.
 fn pam(b: &[u8]) -> (usize, usize, &[u8]) {
     let end = b.windows(7).position(|w| w == b"ENDHDR\n").expect("ENDHDR") + 7;
     let head = String::from_utf8_lossy(&b[..end]);
     let field = |k: &str| -> usize {
         head.lines()
             .find_map(|l| l.strip_prefix(k))
-            .expect("поле")
+            .expect("field")
             .trim()
             .parse()
-            .expect("число")
+            .expect("number")
     };
     (field("WIDTH "), field("HEIGHT "), &b[end..])
 }
 
-/// К1, группа `res`: растр `pamcmyk32` = gs побайтно.
+/// K1, group `res`: the `pamcmyk32` raster = gs byte for byte.
 #[test]
 fn k1_resolution_equals_gs() {
     if without_gs("k1_resolution_equals_gs") {
         return;
     }
-    gsref::manifest::verify(Path::new(GS)).expect("манифест gs");
+    gsref::manifest::verify(Path::new(GS)).expect("gs manifest");
     let d = dir("s178_k1_res");
     std::fs::write(d.join("p.pdf"), marked(72.0, 36.0)).unwrap();
     std::fs::write(d.join("a4.pdf"), marked(595.02, 842.0)).unwrap();
@@ -81,15 +81,15 @@ fn k1_resolution_equals_gs() {
         let (ours, gs) = pam_both(&d, input, &[r]);
         assert!(
             ours == gs,
-            "{input} {r}: {:?} против {:?}",
+            "{input} {r}: {:?} against {:?}",
             pam(&ours).0,
             pam(&gs).0
         );
     }
 }
 
-/// Страница текста: TrueType (`pdfetest-sans.ttf`) и Type 1 (`t1-dagger.pfb`) из фикстур
-/// `ifpdf-font`, кегли 6–72 pt.
+/// A text page: TrueType (`pdfetest-sans.ttf`) and Type 1 (`t1-dagger.pfb`) from the fixtures of
+/// `ifpdf-font`, sizes 6–72 pt.
 fn text_pdf() -> Vec<u8> {
     let fixture = |name: &str| {
         std::fs::read(
@@ -97,7 +97,7 @@ fn text_pdf() -> Vec<u8> {
                 .join("../ifpdf-font/tests/fixtures")
                 .join(name),
         )
-        .expect("фикстура")
+        .expect("fixture")
     };
     let mut content = String::new();
     let mut y = 470.0;
@@ -127,30 +127,30 @@ fn text_pdf() -> Vec<u8> {
     page(560.0, 500.0, "", resources, &content, more)
 }
 
-/// Доля разных с gs пикселей (пиксель — 4 байта CMYK).
+/// The share of pixels different from gs (a pixel is 4 CMYK bytes).
 fn differs(ours: &[u8], gs: &[u8]) -> f64 {
     let (w, h, a) = pam(ours);
     let (gw, gh, b) = pam(gs);
-    assert_eq!((w, h), (gw, gh), "размер растра");
+    assert_eq!((w, h), (gw, gh), "raster size");
     let n = a.chunks(4).zip(b.chunks(4)).filter(|(p, q)| p != q).count();
     n as f64 / (w * h) as f64
 }
 
-/// К2: глифы при паре осей и дробном `-r`. Доля разных с gs пикселей не больше большей из
-/// долей на той же странице при `-r trunc(rx)` и `-r trunc(ry)`.
+/// K2: glyphs at an axis pair and a fractional `-r`. The share of pixels different from gs is no
+/// more than the larger of the shares on the same page at `-r trunc(rx)` and `-r trunc(ry)`.
 #[test]
 fn k2_glyphs_by_axes() {
     if without_gs("k2_glyphs_by_axes") {
         return;
     }
-    gsref::manifest::verify(Path::new(GS)).expect("манифест gs");
+    gsref::manifest::verify(Path::new(GS)).expect("gs manifest");
     let d = dir("s178_k2");
     std::fs::write(d.join("t.pdf"), text_pdf()).unwrap();
     let share = |r: &str| {
         let (ours, gs) = pam_both(&d, "t.pdf", &[r]);
         let (w, h, _) = pam(&gs);
         let share = differs(&ours, &gs);
-        eprintln!("К2 {r}: {w} × {h}, доля {share:.6}");
+        eprintln!("K2 {r}: {w} × {h}, share {share:.6}");
         share
     };
     for (r, whole) in [
@@ -161,18 +161,18 @@ fn k2_glyphs_by_axes() {
     ] {
         let limit = share(whole[0]).max(share(whole[1]));
         let got = share(r);
-        assert!(got <= limit, "{r}: доля {got} больше {limit}");
+        assert!(got <= limit, "{r}: share {got} is above {limit}");
     }
 }
 
-/// К4: ресурс PSD 1005 = gs побайтно; TIFF — дробь round(r·1000)/1000 без общего делителя
-/// (сознательное отличие от gs: он пишет trunc(r)/1).
+/// K4: the PSD resource 1005 = gs byte for byte; TIFF — the fraction round(r·1000)/1000 without a
+/// common divisor (a deliberate difference from gs: it writes trunc(r)/1).
 #[test]
 fn k4_resolution_tags() {
     if without_gs("k4_resolution_tags") {
         return;
     }
-    gsref::manifest::verify(Path::new(GS)).expect("манифест gs");
+    gsref::manifest::verify(Path::new(GS)).expect("gs manifest");
     let d = dir("s178_k4");
     std::fs::write(d.join("p.pdf"), marked(72.0, 36.0)).unwrap();
     for (r, want) in [
@@ -216,8 +216,8 @@ fn k4_resolution_tags() {
     }
 }
 
-/// Входы групп замера `method/s178_p2.py` (`canvas`, `fit`, `rot`, `more`, `more2`, `s0`,
-/// `s0b`) и замера краёв холста (`measurements.md`, «П2а, шаги 4–6»).
+/// Inputs of the measurement groups `method/s178_p2.py` (`canvas`, `fit`, `rot`, `more`, `more2`,
+/// `s0`, `s0b`) and of the canvas edge measurement (`measurements.md`, 'P2a, steps 4–6').
 fn canvas_inputs(d: &Path) {
     let over = "0 1 0 0 k -20 -20 200 100 re f 0 0 0 1 k 0 0 72 36 re f 1 0 0 0 k 0 30 6 6 re f";
     let mut files = vec![
@@ -246,7 +246,7 @@ fn canvas_inputs(d: &Path) {
             boxed(0.0, 0.0, 50.0, 50.0, &extra, None),
         ));
     }
-    // Края бокса на дробных пикселях при вписывании.
+    // Box edges on fractional pixels when fitting.
     for (name, w, h) in [
         ("e70.pdf", 70.0, 36.0),
         ("e35.pdf", 72.0, 35.0),
@@ -263,16 +263,16 @@ fn canvas_inputs(d: &Path) {
     }
 }
 
-/// К1, группы холста и вписывания: растр `pamcmyk32` = gs побайтно. Порядок `-g` и
-/// `-dDEVICEWIDTH`/`-dDEVICEHEIGHT` — оба (постановление координатора по `stop.md`,
-/// `review.md`). gs при неизвестном имени `-sPAPERSIZE` дописывает в stdout строку
-/// «Unknown paper size» после растра: она не в счёт.
+/// K1, canvas and fit groups: the `pamcmyk32` raster = gs byte for byte. The order of `-g` and
+/// `-dDEVICEWIDTH`/`-dDEVICEHEIGHT` — both (coordinator ruling on `stop.md`, `review.md`). gs on an
+/// unknown `-sPAPERSIZE` name appends the line 'Unknown paper size' to stdout after the raster: it
+/// does not count.
 #[test]
 fn k1_canvas_equals_gs() {
     if without_gs("k1_canvas_equals_gs") {
         return;
     }
-    gsref::manifest::verify(Path::new(GS)).expect("манифест gs");
+    gsref::manifest::verify(Path::new(GS)).expect("gs manifest");
     let d = dir("s178_k1_canvas");
     canvas_inputs(&d);
     let fit = "-dPDFFitPage";
@@ -322,7 +322,7 @@ fn k1_canvas_equals_gs() {
     }
     cases.push(("rot90.pdf", vec!["-r72", "-g100x200", fit]));
     cases.push(("o.pdf", vec!["-r72", "-g200x100", fit]));
-    // rot, s0b: поворот вписывания при /Rotate 0, 90, 180, 270
+    // rot, s0b: the fit rotation at /Rotate 0, 90, 180, 270
     for name in ["rot0.pdf", "rot90.pdf", "rot180.pdf", "rot270.pdf"] {
         for g in ["-g200x100", "-g100x200", "-g200x200"] {
             cases.push((name, vec!["-r72", g, fit]));
@@ -365,7 +365,7 @@ fn k1_canvas_equals_gs() {
             fixed,
         ],
         &["-r72", "-dDEVICEWIDTH=50", fixed],
-        // s0, s0b: старшинство размеров
+        // s0, s0b: precedence of sizes
         &["-r72", "-dDEVICEWIDTHPOINTS=100", "-dDEVICEWIDTH=50", fixed],
         &["-r72", "-dDEVICEWIDTH=50", "-dDEVICEWIDTHPOINTS=100", fixed],
         &[
@@ -426,18 +426,18 @@ fn k1_canvas_equals_gs() {
         ("over.pdf", vec!["-r72", "-g300x100", fit]),
         ("overc.pdf", vec!["-r72", "-g200x100", fixed]),
         ("overc.pdf", vec!["-r72", "-g300x100", fit]),
-        // края на дробных пикселях: обтравка вписывания — наружу
+        // edges on fractional pixels: the fit clipping — outward
         ("e70.pdf", vec!["-r72", "-g300x100", fit]),
         ("e35.pdf", vec!["-r72", "-g200x100", fit]),
         ("e71.pdf", vec!["-r72", "-g300x100", fit]),
         ("e73.pdf", vec!["-r72", "-g100x200", fit]),
         ("p.pdf", vec!["-r72", "-g200x101", fit]),
-        // края на дробных пикселях: обтравка закреплённого холста — тоже наружу
+        // edges on fractional pixels: the pinned canvas clipping — also outward
         ("e72f.pdf", vec!["-r72", "-g200x100", fixed]),
         ("e72f.pdf", vec!["-r72", "-g200x100"]),
         ("e72.pdf", vec!["-r100.5", "-g201x100", fixed]),
         ("e72.pdf", vec!["-r72x50.5", "-g200x100", fixed]),
-        // несколько -sPAPERSIZE: действует последний, неизвестное имя — Letter
+        // several -sPAPERSIZE: the last one applies, an unknown name is Letter
         (
             "p.pdf",
             vec!["-r10", "-sPAPERSIZE=a4", "-sPAPERSIZE=foo", fixed],
@@ -453,14 +453,14 @@ fn k1_canvas_equals_gs() {
         };
         assert!(
             ours == gs,
-            "{input} {args:?}: {:?} против {:?}",
+            "{input} {args:?}: {:?} against {:?}",
             pam(&ours).0,
             pam(&gs).0
         );
     }
 }
 
-/// Ширина и высота (теги 256, 257) первого IFD TIFF.
+/// Width and height (tags 256, 257) of the first IFD of a TIFF.
 fn tiff_size(tiff: &[u8]) -> (u32, u32) {
     let little = &tiff[..2] == b"II";
     let n = |b: &[u8]| -> u32 {
@@ -478,7 +478,7 @@ fn tiff_size(tiff: &[u8]) -> (u32, u32) {
         let e = (0..n(&tiff[ifd..ifd + 2]) as usize)
             .map(|k| ifd + 2 + 12 * k)
             .find(|&e| n(&tiff[e..e + 2]) == t)
-            .expect("тег");
+            .expect("tag");
         match n(&tiff[e + 2..e + 4]) {
             3 => n(&tiff[e + 8..e + 10]),
             _ => n(&tiff[e + 8..e + 12]),
@@ -487,14 +487,14 @@ fn tiff_size(tiff: &[u8]) -> (u32, u32) {
     (tag(256), tag(257))
 }
 
-/// К6: `tiffsep` и `inkcov` с `-g200x100` (и с вписыванием) = gs: размеры композита и
-/// пластин, строка `inkcov`.
+/// K6: `tiffsep` and `inkcov` with `-g200x100` (and with fitting) = gs: the sizes of the composite
+/// and plates, the `inkcov` line.
 #[test]
 fn k6_tiffsep_inkcov_canvas() {
     if without_gs("k6_tiffsep_inkcov_canvas") {
         return;
     }
-    gsref::manifest::verify(Path::new(GS)).expect("манифест gs");
+    gsref::manifest::verify(Path::new(GS)).expect("gs manifest");
     let d = dir("s178_k6_sep");
     std::fs::write(d.join("p.pdf"), marked(72.0, 36.0)).unwrap();
     let run = |program: &Path, out: &str| {
@@ -518,7 +518,7 @@ fn k6_tiffsep_inkcov_canvas() {
     for plate in ["", "(Cyan)", "(Magenta)", "(Yellow)", "(Black)"] {
         let size = |stem: &str| {
             let name = format!("{stem}{plate}.tif");
-            tiff_size(&std::fs::read(d.join(&name)).expect("пластина"))
+            tiff_size(&std::fs::read(d.join(&name)).expect("plate"))
         };
         assert_eq!(size("o"), size("g"), "{plate}");
     }
@@ -537,10 +537,10 @@ fn k6_tiffsep_inkcov_canvas() {
     }
 }
 
-/// К6: `=false` у `-dFIXEDMEDIA`, `-dPDFFitPage`, `-dFitPage` — как без него; `-g200` —
-/// код 1; неизвестное имя `-sPAPERSIZE` — `switch.ignored`, Letter, код 0, с
-/// `-difPDFStrict` — ошибка; страница в допуске §24.3 от размера POINTS или
-/// DEVICEWIDTH/HEIGHT без закрепления — запись §24, без них — нет.
+/// K6: `=false` of `-dFIXEDMEDIA`, `-dPDFFitPage`, `-dFitPage` — as without it; `-g200` —
+/// code 1; an unknown `-sPAPERSIZE` name — `switch.ignored`, Letter, code 0, with
+/// `-difPDFStrict` — an error; a page within the tolerance of §24.3 of the POINTS size or
+/// DEVICEWIDTH/HEIGHT without pinning — a §24 record, without them — none.
 #[test]
 fn k6_canvas_switches() {
     let d = dir("s178_k6");
@@ -583,7 +583,7 @@ fn k6_canvas_switches() {
     );
     assert_eq!(strict.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&strict.stderr).contains("switch.ignored"));
-    // Прежние коды: `pdfwrite -r100.5` — 0 (у gs тоже, шаг 0); `tiffsep -r70000` —
+    // Old codes: `pdfwrite -r100.5` — 0 (gs too, step 0); `tiffsep -r70000` —
     // `separate.ticket`.
     let pdfwrite = call(
         &bin(),
@@ -609,7 +609,7 @@ fn k6_canvas_switches() {
     ] {
         let out = pam_of(args, "near.pdf");
         assert!(fitted(&out), "{args:?}");
-        // Размер растра — от бокса страницы, как без ключей.
+        // The raster size is from the page box, as without keys.
         assert!(pam(&out.stdout).0 == pam(&pam_of(&["-r72"], "near.pdf").stdout).0);
     }
 }

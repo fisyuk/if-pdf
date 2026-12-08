@@ -1,7 +1,7 @@
-//! Таблица правил PDF/X (Р2): все идентификаторы `requirements.md` разделов 1–4, кроме строк
-//! «оч.», с пунктами по частям. Пункт пишется как «15930-<часть> <пункт>»; часть, к
-//! которой правило не применяется, в `clauses` не названа. Статус один на все части:
-//! вариант по старой части до П6 даёт `unchecked` (lib.rs, `run`).
+//! The PDF/X rules table (R2): all identifiers of `requirements.md` sections 1–4, except the rows
+//! 'queued', with clauses by part. A clause is written as '15930-<part> <clause>'; a part to which
+//! the rule does not apply is not named in `clauses`. One status for all parts: a variant for an
+//! old part before P6 gives `unchecked` (lib.rs, `run`).
 use ifpdf_conform::{Rule, Scope, Status, Strength};
 
 use crate::{Check, X1_2001, X1a2001, X1a2003, X3_2002, X3_2003, X4, X4p};
@@ -12,9 +12,9 @@ use crate::{
 
 const OK: Status = Status::Checked;
 
-/// Правило: id, сила, обход, статус, проверка, пункты по частям. Сокращения частей:
-/// `x4` — X-4 и X-4p одним пунктом, `x4only` — только X-4, `x4p` — только X-4p, `x1` — X-1 и
-/// X-1a:2001 одним пунктом, `x3a` — X-3:2002, `x1b` — X-1a:2003, `x3b` — X-3:2003.
+/// A rule: id, severity, walk, status, check, clauses by part. Abbreviations of parts: `x4` — X-4
+/// and X-4p in one clause, `x4only` — X-4 only, `x4p` — X-4p only, `x1` — X-1 and X-1a:2001 in one
+/// clause, `x3a` — X-3:2002, `x1b` — X-1a:2003, `x3b` — X-3:2003.
 macro_rules! rule {
     ($id:literal, $strength:ident, $scope:ident, $status:expr, $check:expr,
      [$($items:tt)*]) => {

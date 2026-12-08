@@ -248,8 +248,8 @@ pub fn byte_number(b: u8) -> f32 {
         .unwrap_or(0.0) as f32
 }
 
-/// c16 цвета вида `kind` от числа в PDF: путь K у DeviceCMYK и DeviceGray, T у
-/// Separation и DeviceN.
+/// c16 of a colour of kind `kind` from a number in the PDF: path K for DeviceCMYK and DeviceGray, T
+/// for Separation and DeviceN.
 fn c16(kind: ColorKind, t: f32) -> u16 {
     match kind {
         ColorKind::Cmyk | ColorKind::Gray => path_k16(t),
@@ -257,7 +257,8 @@ fn c16(kind: ColorKind, t: f32) -> u16 {
     }
 }
 
-/// Компонента `i` цвета больше 0 как число в PDF (байт b > 0 или доля t > 0).
+/// Component `i` of the colour is greater than 0 as a number in the PDF (byte b > 0 or fraction t >
+/// 0).
 fn positive(c: &Color, i: usize) -> bool {
     match &c.dec {
         Some(dec) => dec
@@ -323,7 +324,7 @@ fn parse_color(tok: &str) -> Result<Color, SceneError> {
             if !(0.0..=1.0).contains(&f) {
                 return err(format!("colour: {tok}"));
             }
-            // Число PDF — как у gs: f64, затем f32; байт — c16 ≫ 8 (§19.4).
+            // A PDF number — as in gs: f64, then f32; a byte — c16 ≫ 8 (§19.4).
             let t = x.parse::<f64>().unwrap_or(0.0) as f32;
             let c = c16(kind, t);
             cv.push(c);
@@ -362,7 +363,7 @@ fn parse_params(text: &str, allowed: &[&str]) -> Result<Raw, SceneError> {
     let mut r = Raw::default();
     let mut i = 0;
     while let Some(&t) = toks.get(i) {
-        // `Luminosity` у маски — вид маски, у заливки и группы — режим.
+        // `Luminosity` of a mask is the mask kind, of a fill and a group — the mode.
         let key = if MODES.contains(&t) && !(t == "Luminosity" && allowed.contains(&"Luminosity")) {
             r.mode = Some(ModeName(t.to_string()));
             "mode"
@@ -447,7 +448,7 @@ fn is_item(t: &str) -> bool {
     t.starts_with("f(") || t.starts_with("g[") || t.starts_with("s[") || t == "s0"
 }
 
-/// Элемент на глубине `depth` (число объемлющих групп и масок).
+/// An element at depth `depth` (the number of enclosing groups and masks).
 fn parse_item(text: &str, depth: usize) -> Result<Item, SceneError> {
     if text == "s0" {
         return Ok(Item::NoMask);
@@ -589,12 +590,13 @@ struct Eval<'r, D: Depth> {
     work: Work,
     rules: &'r Rules,
     spots: usize,
-    /// На странице уже рисовался объект с `op` (замер S1-20, R8: после него
-    /// `CompatibleOverprint` без `op` рисуется как Normal).
+    /// An object with `op` has already been drawn on the page (measurement S1-20, R8: after it
+    /// `CompatibleOverprint` without `op` is drawn as Normal).
     op_seen: bool,
-    /// `/AIS true` действует: его ставит `ExtGState` перед `Do` формы, а pdfi внутри формы
-    /// с группой сбрасывает `ca`, `CA`, режим и маску, но не `AIS` (`research/27` §3.2,
-    /// замер S1-30, `measurements.md`) — у вложенных объектов и групп `ca` идёт в форму.
+    /// `/AIS true` is in effect: `ExtGState` sets it before `Do` of a form, and pdfi inside a form
+    /// with a group resets `ca`, `CA`, the mode and the mask, but not `AIS` (`research/27` §3.2,
+    /// measurement S1-30, `measurements.md`) — for nested objects and groups `ca` goes into the
+    /// form.
     ais: bool,
 }
 
@@ -611,14 +613,14 @@ const OUT: Rect = Rect {
     y1: 1,
 };
 
-/// Значения цвета разрядности `D`: байты у 8 бит, c16 у 16.
+/// Colour values of depth `D`: bytes at 8 bits, c16 at 16.
 fn values<D: Depth>(c: &Color) -> Vec<D::S> {
     c.cv.iter()
         .map(|&x| D::S::of(depth_value::<D>(x)))
         .collect()
 }
 
-/// c16 в разрядности `D`: как есть у 16 бит, `cv ≫ 8` у 8 бит (§19.4).
+/// c16 at depth `D`: as is at 16 bits, `cv ≫ 8` at 8 bits (§19.4).
 fn depth_value<D: Depth>(cv: u16) -> i32 {
     i32::from(if D::SIXTEEN { cv } else { cv >> 8 })
 }
@@ -628,7 +630,7 @@ impl<D: Depth> Eval<'_, D> {
         D::group_alpha(opacity, shape, self.rules)
     }
 
-    /// Значения устройства для верхнего буфера.
+    /// Device values for the top buffer.
     fn device(&self, c: &Color) -> Result<Vec<D::S>, SceneError> {
         let gray = self.stack.top_layout().process == 1;
         let cv = values::<D>(c);
@@ -659,8 +661,8 @@ impl<D: Depth> Eval<'_, D> {
         Ok(v)
     }
 
-    /// Рисуемые каналы. OPM 1 (ISO 32000-1 §8.6.7): компонента DeviceCMYK рисуется, если
-    /// число в PDF больше 0 (как `ifpdf-color`), без порога gs (§19.12).
+    /// Drawn channels. OPM 1 (ISO 32000-1 §8.6.7): a DeviceCMYK component is drawn if its number in
+    /// the PDF is greater than 0 (as `ifpdf-color`), without the gs threshold (§19.12).
     fn drawn(&self, c: &Color, opm: u8) -> (Vec<bool>, bool) {
         let n = 4 + self.spots;
         let mut d = vec![false; n];
@@ -693,8 +695,8 @@ impl<D: Depth> Eval<'_, D> {
                 Item::Fill(c, p) => {
                     let drawn = self.fill(c, p, mask.as_ref())?;
                     if drawn && let Some(m) = mask.take() {
-                        // Каждый элемент — в своём `q … Q`: маска, построенная внутри
-                        // `q`, после `Q` пропадает (замер S1-20, `measurements.md`).
+                        // Each element is in its own `q … Q`: a mask built inside `q` is lost after
+                        // `Q` (measurement S1-20, `measurements.md`).
                         m.release(&mut self.work);
                     }
                 }
@@ -760,7 +762,7 @@ impl<D: Depth> Eval<'_, D> {
         Ok(())
     }
 
-    /// Заливка; `false` — объект не рисуется.
+    /// Fill; `false` — the object is not drawn.
     fn fill(
         &mut self,
         c: &Color,
@@ -774,9 +776,9 @@ impl<D: Depth> Eval<'_, D> {
             (ca, 1.0)
         };
         let mut mode = mode_of(&p.mode)?;
-        // `/BM /CompatibleOverprint` без `op`: набор рисуемых пуст — объект не рисуется
-        // (§14, Q3), пока на странице не рисовали объект с `op`; после — как Normal
-        // (замер S1-20, R8, Q3c, Q3d).
+        // `/BM /CompatibleOverprint` without `op`: the set of drawn channels is empty — the object
+        // is not drawn (§14, Q3) until an object with `op` has been drawn on the page; after that —
+        // as Normal (measurement S1-20, R8, Q3c, Q3d).
         if mode == Mode::CompatibleOverprint && !p.op {
             if !self.op_seen {
                 return Ok(false);
@@ -890,7 +892,7 @@ pub fn model_depth<D: Depth>(
         op_seen: false,
         ais: false,
     };
-    // Первая операция страницы — вне плиток (пиксель 2).
+    // The first operation of the page is outside the tiles (pixel 2).
     let white = vec![D::S::default(); 4 + spots];
     let corner = Rect::new(2, 0, 3, 1);
     let first = Source {
@@ -935,9 +937,9 @@ pub fn model_depth<D: Depth>(
 mod tests {
     use super::*;
 
-    /// Байт b, записанный в PDF как `num(b/255)`, по путям K и T даёт c16 с `cv ≫ 8 = b`:
-    /// 8-битная модель (байт как есть) и сведение 16-битного входа совпадают (бриф S1-30,
-    /// шаг 3; §19.4).
+    /// A byte b written in the PDF as `num(b/255)` gives, by paths K and T, c16 with `cv ≫ 8 = b`:
+    /// the 8-bit model (the byte as is) and the reduction of a 16-bit input coincide (brief S1-30,
+    /// step 3; §19.4).
     #[test]
     fn byte_is_cv_shifted() {
         for b in 0..=255u8 {
@@ -947,19 +949,20 @@ mod tests {
         }
     }
 
-    /// Порог OPM 1 (бриф S1-30, Р6): по ISO 32000-1 §8.6.7 при OPM 1 компонента DeviceCMYK,
-    /// равная 0, фон не меняет, ненулевая рисуется. C 0,001 (f64: 0,001·65535 ≈ 66) над
-    /// C + M с `op` рисуется, M остаётся; gs 16 бит её не рисует (порог 0,5/255, §19.12).
+    /// OPM 1 threshold (brief S1-30, R6): per ISO 32000-1 §8.6.7 with OPM 1 a DeviceCMYK component
+    /// equal to 0 does not change the backdrop, a non-zero one is drawn. C 0.001 (f64: 0.001·65535
+    /// ≈ 66) over C + M with `op` is drawn, M stays; gs at 16 bits does not draw it (threshold
+    /// 0.5/255, §19.12).
     #[test]
     fn opm1_faint_component_is_drawn() {
-        let sc = parse("f(cmyk[255 255 0 0]); f(cmyk[0.001 0 0 0], op, OPM 1)").expect("сцена");
-        let v = model16(&sc, &Rules::ENGINE).expect("модель");
+        let sc = parse("f(cmyk[255 255 0 0]); f(cmyk[0.001 0 0 0], op, OPM 1)").expect("scene");
+        let v = model16(&sc, &Rules::ENGINE).expect("model");
         let iso = 0.001 * 65535.0;
         assert!(
             (f64::from(v[0]) - iso).abs() <= 2.0,
-            "C {} против {iso}",
+            "C {} against {iso}",
             v[0]
         );
-        assert_eq!(v[1], 65535, "M не рисуется");
+        assert_eq!(v[1], 65535, "M is not drawn");
     }
 }

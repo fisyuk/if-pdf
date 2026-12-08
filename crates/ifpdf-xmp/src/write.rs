@@ -380,7 +380,7 @@ fn escape_text(text: &str, out: &mut String) {
 }
 
 /// Escape an attribute value in double quotes: also `"` and the white space a parser
-/// normalises to a space.
+/// normalizes to a space.
 fn escape_attribute(text: &str, out: &mut String) {
     for c in text.chars() {
         match c {
